@@ -32,7 +32,8 @@
 \ 3. FAULT-MARK-CELL set in the saved r13's DATA, a fault while one is
 \    delivered: where NOT-OURS sends it, as row 2;
 \ 4. the data stack's low guard page and FLOORREC-CELL set: the thread resumes
-\    at FLOORREC-CELL's entry, the underdepth throw;
+\    at FLOORREC-CELL's entry, the underdepth throw, with a return into the
+\    faulting instruction pushed as a call leaves one (RESUME-RETURN,);
 \ 5. the page below a data, return or loop stack's base or the page at its
 \    capacity: that stack's record, `in` the word at the saved rip, and exit
 \    EXIT-STATUS:STACK-BOUNDS; a base that is zero or not PAGE-BYTES aligned
@@ -44,8 +45,9 @@
 \    less 1 when the jumping call's return point holds EXEC-MARK, a
 \    primitive's call of a passed execution token (execute, catch, c2-invoke
 \    ...), and resumes the thread at LFAULTREC with rax =
-\    EXIT-STATUS:MEMORY-FAULT and every other register as it faulted, so r13
-\    is DATA, where the kernel's THROW, throws the code.
+\    EXIT-STATUS:MEMORY-FAULT, a return pushed as for row 4 but for a fetch,
+\    and every other register as it faulted, so r13 is DATA, where the
+\    kernel's THROW, throws the code.
 \
 \ The dump writes to fd 2, one write per line: HEAD$, then sixteen lowercase
 \ hex digits per line for the signal or the exception code, the sixteen
@@ -144,9 +146,26 @@ $F constant NIBBLE
    RCX STACK-ABI:PAGE-BYTES >IMM32 ASM-SINK ENC-CMP-RI32  C-B hit JCC,
    next X64CODE:LBL, ;
 
+\ The thread resumes at a throw entry as if the faulting instruction had
+\ called it: the saved rsp drops a cell that holds the saved rip + 1, so a
+\ walk's return address less 1 lies in that instruction. A fetch's (rip = the
+\ fault address) is left alone: its jumping call's return is at [rsp]
+\ already. A store that faults is row 0's: the stack had no cell left. It
+\ clobbers rax and rcx.
+: RESUME-RETURN, ( -- )
+   X64CODE:LBL {: fetch:label :}
+   RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-CMP-RM  C-E fetch JCC,
+   RAX ASM-SINK ENC-INC
+   RCX UC-REG RSP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX CELL >IMM8 ASM-SINK ENC-SUB-RI8
+   RAX RCX MEM-AT ASM-SINK ENC-MOV-MR
+   RCX UC-REG RSP UC-GREG MEM-OFF ASM-SINK ENC-MOV-MR
+   fetch X64CODE:LBL, ;
+
 \ Row 4, rdi = DATA and rsi = the fault address: a fault in the page below the
 \ data stack's base, FLOORREC-CELL set, resumes the thread at that entry, the
-\ kernel's underdepth throw.
+\ kernel's underdepth throw, with RESUME-RETURN,'s return.
 : DATA-RECOVER, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: next:label resume:label done:label :}
    RCX RDI FLOORREC-CELL MEM-OFF ASM-SINK ENC-MOV-RM
@@ -159,6 +178,7 @@ $F constant NIBBLE
    RCX STACK-ABI:PAGE-BYTES >IMM32 ASM-SINK ENC-CMP-RI32  C-B resume JCC,
    next X64CODE:LBL,  done JMP,
    resume X64CODE:LBL,
+   RESUME-RETURN,
    RAX RDI FLOORREC-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-MR
    FAULT-RESUME,
@@ -289,6 +309,7 @@ $F constant NIBBLE
    RDX UC-REG ENGINE-GPR:X64-NDICT >R64 UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
    X64CRASH:FAULT-IN,
    s" " X64CRASH:FAULT-KEEP,
+   RESUME-RETURN,
    RAX EXIT-STATUS:MEMORY-FAULT IMM64,
    RAX UC-REG RAX UC-GREG MEM-OFF ASM-SINK ENC-MOV-MR
    RAX LFAULTREC @ >LABEL MOVABS,

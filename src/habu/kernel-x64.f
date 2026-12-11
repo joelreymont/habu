@@ -115,6 +115,15 @@ variable REWIND-NDICT-CELL
 : REWIND-NDICT-LBL ( -- label ) REWIND-NDICT-CELL @ >LABEL ;
 : EXIT-HOOK-LBL ( -- label ) X64BOOT:LEXITHOOK @ >LABEL ;
 
+\ On the condition, call a helper that never returns: (DPBAD), (OVERLAY-DIE) or
+\ (X64-SEAL-TRAP). The call leaves a return into the calling body at [rsp], so
+\ the body must hold a frame record (FPRIM); the inverse branch passes over it.
+: CALL-IF, ( condition label -- ) {: c:condition helper:label :}
+   X64CODE:LBL {: past:label :}
+   c X64ASM:CONDITION>N 1 xor X64ASM:>CONDITION past X64CODE:JCC,
+   helper X64CODE:CALL,
+   past X64CODE:LBL, ;
+
 \ A BODY'S CONTRACT. r13 is DATA, rbx the data stack, r14 and r15 the other VM
 \ registers and r12 the loop index, which each body restores before it returns;
 \ rax rcx rdx rsi rdi and r8-r11 are scratch. A body is entered by `call` and
@@ -184,7 +193,7 @@ private
 \ rax and the flags.
 : OVERLAY-GUARD, ( -- )
    RAX REPLAY-SCOPE:LATCH CELL@,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-NE OVERLAY-DIE-LBL JCC, ;
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE OVERLAY-DIE-LBL CALL-IF, ;
 
 \ The machine-stack frame DIAG-U, writes digits into: room for any cell's.
 CELL 4 * constant DIAG-BYTES
@@ -686,19 +695,18 @@ variable HEAD-ROW-CELL
    RCX DATA-REG HIDX:CLAIMS MEM-OFF ASM-SINK ENC-MOV-MR
    have X64CODE:LBL,  RECORD-CLOSE,
    REBUILD-LBL JMP,                                    \ its ret is this one's
-   fail X64CODE:LBL,  RECORD-CLOSE,
+   fail X64CODE:LBL,
    s" hb: mapping the dictionary index failed; raise the address-space limit (ulimit -v) above its size in bytes:"
-   EXIT-STATUS:SYSTEM RSI X64CRASH:DIE-LINE-VALUE,
+   EXIT-STATUS:SYSTEM RSI X64CRASH:DIE-LINE-VALUE-LEAVE,
    end X64CODE:LBL,  X64CODE:DATA-AFTER, ;
 
 \ HIDX-EMIT:LFULL's twin: the index cannot be kept, which is loud, never a quiet
 \ fall back to the scan. An insert reaches it by a jump inside the frame
-\ record of ADD-LBL, REKEY-LBL or REBUILD-LBL, which stays open to the exit:
-\ the die line's lr is their return address, [rbp+8], pushed for it.
+\ record of ADD-LBL, REKEY-LBL or REBUILD-LBL, which closes just before the die
+\ line: its lr is their return address.
 : FULL-HELPER, ( -- )
    FULL-LBL X64CODE:LBL,
-   RAX RBP CELL MEM-OFF ASM-SINK ENC-MOV-RM  RAX ASM-SINK ENC-PUSH
-   s" E-DICT-INDEX habu: dictionary index exhausted" EXIT-STATUS:INTERNAL X64CRASH:DIE-LINE, ;
+   s" E-DICT-INDEX habu: dictionary index exhausted" EXIT-STATUS:INTERNAL X64CRASH:DIE-LINE-LEAVE, ;
 
 : INDEX-HELPERS, ( -- )
    X64CODE:LBL FIND-CELL !  X64CODE:LBL FIND-PAIR-CELL !
@@ -1118,15 +1126,15 @@ private
 : CAUGHT-HELD, ( n -- )  CATCH-RUN, X64CODE:LBL, ;
 
 \ The record writers reject before their first store. Literal codes let a
-\ host without src/lib/error.f's words build these entries. A row reaches each
-\ by a jump and it opens no frame record: it throws in the row's.
+\ host without src/lib/error.f's words build these entries. A row calls each
+\ (CALL-IF,), which opens a frame record and throws.
 : DPBAD-HELPER, ( -- )
    X64CODE:LBL {: end:label :}
    s" (OVERLAY-DIE)" OVERLAY-DIE-LBL LABEL>N DPBAD-LBL LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    s" (DPBAD)" DPBAD-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
-   OVERLAY-DIE-LBL X64CODE:LBL,
+   OVERLAY-DIE-LBL X64CODE:LBL,  RECORD-OPEN,
    RAX -9852 IMM64,  THROW,                      \ E-OVERLAY-OPEN
-   DPBAD-LBL X64CODE:LBL,
+   DPBAD-LBL X64CODE:LBL,  RECORD-OPEN,
    RAX -9850 IMM64,  THROW,                      \ E-DATA-SPACE
    end X64CODE:LBL, ;
 
@@ -1503,6 +1511,19 @@ STACK-ABI:CATCH-BYTES CELL + CELL + constant CLOSED-ARM-OFF
    CLOSED-ARM-OFF CLOSED-BYTES + INVOKE,
    RECORD-CLOSE,  RET, ;
 
+\ The arms, records of their own, so each opens its frame record at its unit's
+\ start: CLOSED-CALL, passes a file's or a text's arm to its catch.
+variable FILE-ARM-CELL
+variable TEXT-ARM-CELL
+: CLOSED-ARMS, ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: file:label text:label end:label :}
+   file LABEL>N FILE-ARM-CELL !  text LABEL>N TEXT-ARM-CELL !
+   s" (SOURCE-FILE-ARM)" file LABEL>N text LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (EVALUATE-CLOSED-ARM)" text LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   file X64CODE:LBL,  false CLOSED-ARM,
+   text X64CODE:LBL,  true CLOSED-ARM,
+   end X64CODE:LBL, ;
+
 \ The idle stack's first cell links the pool. Mapping follows boot-x64's
 \ guarded allocation: an inaccessible page lies on each side of the aligned
 \ 64 KiB data extent. The source and caller descriptor wait in a machine frame
@@ -1513,7 +1534,7 @@ STACK-ABI:CATCH-BYTES CELL + CELL + constant CLOSED-ARM-OFF
    {: text:bool :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: have:label take:label map-fail:label done:label :}
-   X64CODE:LBL {: arm:label :}
+   text if TEXT-ARM-CELL else FILE-ARM-CELL then @ >LABEL {: arm:label :}
    RECORD-OPEN,
    text if s" evaluate-closed" else s" source-file-run" then TASK-GUARD,
    RSP CLOSED-BYTES >IMM8 ASM-SINK ENC-SUB-RI8
@@ -1554,8 +1575,6 @@ STACK-ABI:CATCH-BYTES CELL + CELL + constant CLOSED-ARM-OFF
    done JMP,
    map-fail X64CODE:LBL,
    S\" hb: cannot map guarded VM stack\n" EXIT-STATUS:SYSTEM STDERR-EXIT,
-   arm X64CODE:LBL,
-   text CLOSED-ARM,
    done X64CODE:LBL,
    RECORD-CLOSE, ;
 
@@ -1880,24 +1899,25 @@ STACK-ABI:CATCH-BYTES CELL + CELL + constant CLOSED-ARM-OFF
    RAX DATA-REG rot MOV-LOAD,
    RAX JMP-REG, ;
 
-\ The guard runs inside a frame record, closed before the jump.
+\ The guard runs inside a frame record, which closes just before the jump, so
+\ the return address is at [rsp] on the jump.
 : PROVIDED, ( n -- )
-   RECORD-OPEN,  ROW$ TASK-GUARD,  RECORD-CLOSE,
-   CELL-JUMP, ;
+   RECORD-OPEN,  ROW$ TASK-GUARD,
+   RAX DATA-REG rot MOV-LOAD,  RECORD-CLOSE,  RAX JMP-REG, ;
 
 \ An access below the data stack faults before touching a cell. Empty the
-\ stack before throwing; a catch restores its own cursor. The fault entry,
-\ the twin of habu1.f EMIT-FAULT-REC: the crash handler resumes a faulting
-\ thread there with the code in rax. Neither opens a frame record: each
-\ throws in the frame of the code a jump or the fault left.
+\ stack before throwing; a catch restores its own cursor. The crash handler
+\ resumes a faulting thread at the fault entry with the code in rax. At
+\ either, the crash handler has left a return into the faulting code at
+\ [rsp], as a call leaves one, so each opens a frame record.
 : THROW-ENTRIES, ( -- )
    X64BOOT:LFAULTREC @ >LABEL X64CODE:LBL {: fault:label end:label :}
    s" (FLOORREC)" FLOORREC-LBL LABEL>N fault LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    s" (LFAULTREC)" fault LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
-   FLOORREC-LBL X64CODE:LBL,
+   FLOORREC-LBL X64CODE:LBL,  RECORD-OPEN,
    DSP DATA-REG STACK-ABI:BASE-CELL MOV-LOAD,
    RAX -9851 IMM64,  THROW,                      \ E-UNDERFLOW
-   fault X64CODE:LBL,  THROW,
+   fault X64CODE:LBL,  RECORD-OPEN,  THROW,
    end X64CODE:LBL, ;
 
 public
@@ -1923,6 +1943,7 @@ public
    s" c2-records-stow" [: C2-RECORDS-STOW, ;] FPRIM
    s" die" [: DIE, ;] FPRIM
    s" die-closed" [: DIE-CLOSED, ;] FPRIM
+   CLOSED-ARMS,
    s" source-file-run" [: false CLOSED-CALL, ;] PRIM
    s" evaluate" [: PROVIDED-XT:EVALUATE-CELL PROVIDED, ;] PRIM
    s" evaluate-closed" [: true CLOSED-CALL, ;] PRIM
@@ -2047,14 +2068,14 @@ variable SEAL-TRAP-CELL
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: copy:label copied:label fill:label filled:label :}
    X64CODE:LBL X64CODE:LBL {: copy-tail:label fill-tail:label :}
    X64ASM:RSI POP,  X64ASM:RDI POP,  X64ASM:RDX POP,                        \ len, dst, src
-   X64ASM:RSI X64ASM:RSI X64CODE:ASM-SINK X64ASM:ENC-TEST-RR  X64ASM:C-E SEAL-TRAP-LBL X64CODE:JCC,    \ a window of nothing
+   X64ASM:RSI X64ASM:RSI X64CODE:ASM-SINK X64ASM:ENC-TEST-RR  X64ASM:C-E SEAL-TRAP-LBL CALL-IF,    \ a window of nothing
    X64ASM:RAX X64ASM:RDI X64ASM:RSI 1 0 X64ASM:MEM-IDX X64CODE:ASM-SINK X64ASM:ENC-LEA            \ rax = the span's end
-   X64ASM:RAX X64ASM:RDI X64CODE:ASM-SINK X64ASM:ENC-CMP-RR  X64ASM:C-B SEAL-TRAP-LBL X64CODE:JCC,     \ an unsigned wrap
+   X64ASM:RAX X64ASM:RDI X64CODE:ASM-SINK X64ASM:ENC-CMP-RR  X64ASM:C-B SEAL-TRAP-LBL CALL-IF,     \ an unsigned wrap
    X64ASM:RCX DBASE@,  X64ASM:RCX X64ASM:RCX DICT-SIZE X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-LEA
-   X64ASM:RDI X64ASM:RCX X64CODE:ASM-SINK X64ASM:ENC-CMP-RR  X64ASM:C-B SEAL-TRAP-LBL X64CODE:JCC,     \ below the code interval
+   X64ASM:RDI X64ASM:RCX X64CODE:ASM-SINK X64ASM:ENC-CMP-RR  X64ASM:C-B SEAL-TRAP-LBL CALL-IF,     \ below the code interval
    X64ASM:RCX X64ASM:RCX REGION DICT-SIZE - X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-LEA
-   X64ASM:RAX X64ASM:RCX X64CODE:ASM-SINK X64ASM:ENC-CMP-RR  X64ASM:C-A SEAL-TRAP-LBL X64CODE:JCC,     \ past the region
-   X64ASM:RDI cp X64CODE:ASM-SINK X64ASM:ENC-CMP-RR  X64ASM:C-NE SEAL-TRAP-LBL X64CODE:JCC,     \ not an append at CP
+   X64ASM:RAX X64ASM:RCX X64CODE:ASM-SINK X64ASM:ENC-CMP-RR  X64ASM:C-A SEAL-TRAP-LBL CALL-IF,     \ past the region
+   X64ASM:RDI cp X64CODE:ASM-SINK X64ASM:ENC-CMP-RR  X64ASM:C-NE SEAL-TRAP-LBL CALL-IF,     \ not an append at CP
    X64ASM:RSP PUB-FRAME X64ASM:>IMM8 X64CODE:ASM-SINK X64ASM:ENC-SUB-RI8
    X64ASM:RDX X64ASM:RSP PUB-SRC MOV-STORE,  X64ASM:RDI X64ASM:RSP PUB-DST MOV-STORE,  X64ASM:RSI X64ASM:RSP PUB-LEN MOV-STORE,
    X64ASM:RDI X64ASM:RAX SLOT-UP,  X64ASM:RDI X64ASM:RSP PUB-SLOT MOV-STORE,
@@ -2149,10 +2170,10 @@ variable SEAL-TRAP-CELL
 : RETARGET, ( -- )
    X64CODE:LBL X64CODE:LBL {: pending:label done:label :}
    RCX POP,  R9 POP,  R10 POP,                         \ the index, the length, the start
-   RCX NDICT-REG ASM-SINK ENC-CMP-RR  C-A SEAL-TRAP-LBL JCC,
+   RCX NDICT-REG ASM-SINK ENC-CMP-RR  C-A SEAL-TRAP-LBL CALL-IF,
    RAX CODE-SPAN:MAX IMM32,
-   R9 RAX ASM-SINK ENC-CMP-RR  C-A SEAL-TRAP-LBL JCC,
-   R9 R9 ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL JCC,
+   R9 RAX ASM-SINK ENC-CMP-RR  C-A SEAL-TRAP-LBL CALL-IF,
+   R9 R9 ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL CALL-IF,
    RSP 16 >IMM8 ASM-SINK ENC-SUB-RI8
    RAX ZERO-REG,  RAX RSP 0 MEM-OFF ASM-SINK ENC-MOV-MR
    RCX NDICT-REG ASM-SINK ENC-CMP-RR  C-E pending JCC,
@@ -2313,9 +2334,9 @@ private
 \ Reject rdi outside those bounds, keeping it for the diagnostic.
 : DP-CHECK, ( -- )
    RAX BOOT:DP-FLOOR-CELL CELL@,
-   RDI RAX ASM-SINK ENC-CMP-RR  C-L DPBAD-LBL JCC,
+   RDI RAX ASM-SINK ENC-CMP-RR  C-L DPBAD-LBL CALL-IF,
    RAX BOOT:DP-CEILING-CELL CELL@,
-   RDI RAX ASM-SINK ENC-CMP-RR  C-G DPBAD-LBL JCC, ;
+   RDI RAX ASM-SINK ENC-CMP-RR  C-G DPBAD-LBL CALL-IF, ;
 
 \ rax = the target checker's operation at offset n of its record; with no
 \ record or no operation it branches to the label.
@@ -2612,9 +2633,9 @@ private
    HIDX-ADD,
    RECORD-PUBLISHED,
    done JMP,
-   bad X64CODE:LBL,  RECORD-CLOSE,
+   bad X64CODE:LBL,
    s" E-SEAL-VIOLATION habu: ndict-append index not NDICT and the pending native record, or at or past DICT-CAP:"
-   EXIT-STATUS:SEAL-VIOLATION RAX X64CRASH:DIE-LINE-VALUE,
+   EXIT-STATUS:SEAL-VIOLATION RAX X64CRASH:DIE-LINE-VALUE-LEAVE,
    done X64CODE:LBL, ;
 
 : DICT-COUNT, ( -- )
@@ -2706,7 +2727,7 @@ private
    s" wordlist" [:
       OVERLAY-GUARD,
       RAX WIDN-CELL CELL@,  RAX PUSH,
-      RAX ASM-SINK ENC-INC  RAX WIDN-CELL CELL!, ;] PRIM
+      RAX ASM-SINK ENC-INC  RAX WIDN-CELL CELL!, ;] FPRIM
    s" get-current" [: RAX CUR-CELL CELL@,  RAX PUSH, ;] PRIM
    s" wide-mark" [: WIDE-MARK-BODY ;] PRIM ;
 
@@ -3014,7 +3035,8 @@ MARK-NOTES 4 4 * CELL * + constant MARK-FRAME
       hit:label missing:label rebuild:label grow:label release:label
       discard:label full:label band:label kind:label :}
    start LABEL>N MARK-CELL !
-   s" (MARK)" start LABEL>N finish LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (MARK)" start LABEL>N request LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (MARK-ROOM)" request LABEL>N finish LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    request LABEL>N ROOM-CELL !
    start X64CODE:LBL,  RECORD-OPEN,
    RSP MARK-FRAME >IMM32 ASM-SINK ENC-SUB-RI32
@@ -3173,15 +3195,15 @@ MARK-NOTES 4 4 * CELL * + constant MARK-FRAME
    MARK-UNLOCK,  MARK-REPORT,
    RAX -9855 IMM64,  THROW,                      \ E-XTCELL-GROW
    \ The die line's lr is the return into the row that called (MARK).
-   shape X64CODE:LBL,  RSP MARK-FRAME >IMM32 ASM-SINK ENC-ADD-RI32  RECORD-CLOSE,
+   shape X64CODE:LBL,
    s" E-XTCELL habu: invalid address-cell storage header" EXIT-STATUS:ADDRESS-CELL
-   X64CRASH:DIE-LINE,
-   band X64CODE:LBL,  RSP MARK-FRAME >IMM32 ASM-SINK ENC-ADD-RI32  RECORD-CLOSE,
+   X64CRASH:DIE-LINE-LEAVE,
+   band X64CODE:LBL,
    s" E-XTBAND habu: address cell out of range" EXIT-STATUS:ADDRESS-CELL
-   X64CRASH:DIE-LINE,
-   kind X64CODE:LBL,  RSP MARK-FRAME >IMM32 ASM-SINK ENC-ADD-RI32  RECORD-CLOSE,
+   X64CRASH:DIE-LINE-LEAVE,
+   kind X64CODE:LBL,
    s" E-XTKIND habu: address cell kind mismatch" EXIT-STATUS:ADDRESS-CELL
-   X64CRASH:DIE-LINE,
+   X64CRASH:DIE-LINE-LEAVE,
    finish X64CODE:LBL,  X64CODE:DATA-AFTER, ;
 
 \ A build routes header stores to the image and records their destination in
@@ -3429,11 +3451,11 @@ $3A constant NAME-COLON                \ a qualified name's separator
 \ A pending definition's record is slot NDICT, the slot a record writer fills.
 : NOT-PENDING, ( -- )
    RAX PEND-CELL CELL@,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL JCC, ;
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL CALL-IF, ;
 
 \ Slot DICT-CAP is the control-flow band, not a record.
 : DICT-ROOM, ( -- )
-   NDICT-REG DICT-CAP >IMM32 ASM-SINK ENC-CMP-RI32  C-AE SEAL-TRAP-LBL JCC, ;
+   NDICT-REG DICT-CAP >IMM32 ASM-SINK ENC-CMP-RI32  C-AE SEAL-TRAP-LBL CALL-IF, ;
 
 \ The frame's name: reject an empty one, and a long one whose slots at CP
 \ would reach the code ceiling. The compares are unsigned and never wrap: a CP
@@ -3442,14 +3464,14 @@ $3A constant NAME-COLON                \ a qualified name's separator
 : NAME-SIZE, ( -- )
    X64CODE:LBL {: fits:label :}
    RSI RSP DW-LEN MOV-LOAD,
-   RSI RSI ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL JCC,
+   RSI RSI ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL CALL-IF,
    RSI DNAME-INL >IMM8 ASM-SINK ENC-CMP-RI8  C-BE fits JCC,
    RAX DBASE@,  RAX RAX CODE-CEILING MEM-OFF ASM-SINK ENC-LEA
-   CP-REG RAX ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL JCC,
+   CP-REG RAX ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL CALL-IF,
    RAX CP-REG ASM-SINK ENC-SUB-RR                     \ rax = the room below it
-   RSI RAX ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL JCC,   \ the bytes alone reach it
+   RSI RAX ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL CALL-IF,   \ the bytes alone reach it
    RCX RSI SLOT-UP,
-   RCX RAX ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL JCC,   \ so do their slots
+   RCX RAX ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL CALL-IF,   \ so do their slots
    fits X64CODE:LBL, ;
 
 \ Reject a live record of the frame's name in the frame's wid: the
@@ -3457,11 +3479,11 @@ $3A constant NAME-COLON                \ a qualified name's separator
 : FRESH, ( -- )
    RDI RSP DW-NAME MOV-LOAD,  RSI RSP DW-LEN MOV-LOAD,  RDX RSP DW-WID MOV-LOAD,
    FIND-LBL CALL,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL JCC, ;
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL CALL-IF, ;
 
 \ Every wordlist is nonnegative; all negative values are record markers.
 : REAL-WID, ( -- )
-   RDX RDX ASM-SINK ENC-TEST-RR  C-S SEAL-TRAP-LBL JCC, ;
+   RDX RDX ASM-SINK ENC-TEST-RR  C-S SEAL-TRAP-LBL CALL-IF, ;
 
 \ rax is a package marker in the current or an imported namespace, else a jump
 \ to bad.
@@ -3469,6 +3491,12 @@ $3A constant NAME-COLON                \ a qualified name's separator
    RAX RAX ASM-SINK ENC-TEST-RR  C-NS bad JCC,
    RAX WL:RETIRED >IMM8 ASM-SINK ENC-CMP-RI8  C-E bad JCC,
    RAX WL:RETIRED-NAMESPACE >IMM8 ASM-SINK ENC-CMP-RI8  C-E bad JCC, ;
+
+\ LIVE-NAMESPACE, whose other case calls (X64-SEAL-TRAP).
+: LIVE-NAMESPACE-OR-TRAP, ( -- )
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NS SEAL-TRAP-LBL CALL-IF,
+   RAX WL:RETIRED >IMM8 ASM-SINK ENC-CMP-RI8  C-E SEAL-TRAP-LBL CALL-IF,
+   RAX WL:RETIRED-NAMESPACE >IMM8 ASM-SINK ENC-CMP-RI8  C-E SEAL-TRAP-LBL CALL-IF, ;
 
 \ Store the frame's name in record NDICT, whose address DW-REC takes: [16]
 \ its length, with DNAME-EXT for a long one; [24] and [32] the bytes inline,
@@ -3540,10 +3568,10 @@ $3A constant NAME-COLON                \ a qualified name's separator
    RCX RSI ASM-SINK ENC-CMP-RR  C-AE clean JCC,
    RAX RDI RCX 1 0 MEM-IDX ASM-SINK ENC-MOVZX-8-RM
    RAX NAME-COLON >IMM8 ASM-SINK ENC-CMP-RI8  C-NE next JCC,
-   RDX RDX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL JCC,
-   RCX RCX ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL JCC,
+   RDX RDX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL CALL-IF,
+   RCX RCX ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL CALL-IF,
    RAX RCX 1 MEM-OFF ASM-SINK ENC-LEA
-   RAX RSI ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL JCC,
+   RAX RSI ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL CALL-IF,
    RDX 1 IMM32,
    next X64CODE:LBL,
    RCX ASM-SINK ENC-INC
@@ -3576,12 +3604,12 @@ $3A constant NAME-COLON                \ a qualified name's separator
    s" namespace-private" TASK-GUARD,
    OVERLAY-GUARD,
    RCX POP,
-   RCX NDICT-REG ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL JCC,
+   RCX NDICT-REG ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL CALL-IF,
    RCX RECORD-AT,
    RAX R8 REC-WID MOV-LOAD,
-   SEAL-TRAP-LBL LIVE-NAMESPACE,
+   LIVE-NAMESPACE-OR-TRAP,
    RAX R8 REC-CODE CELL + MOV-LOAD,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL JCC,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL CALL-IF,
    R8 WRITE-ALIAS,
    RAX WIDN-CELL CELL@,
    RAX R8 REC-CODE CELL + MOV-STORE,
@@ -3602,12 +3630,12 @@ $3A constant NAME-COLON                \ a qualified name's separator
    prot OPEN-WID,
    NOT-PENDING,
    RCX RSP DW-ARG MOV-LOAD,
-   RCX NDICT-REG ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL JCC,
+   RCX NDICT-REG ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL CALL-IF,
    RCX RECORD-AT,
    RAX R8 REC-WID MOV-LOAD,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-S SEAL-TRAP-LBL JCC,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-S SEAL-TRAP-LBL CALL-IF,
    RAX DNAME-INT IMM64,
-   RAX R8 REC-FLAGS MEM-OFF ASM-SINK ENC-TEST-MR  C-NE SEAL-TRAP-LBL JCC,
+   RAX R8 REC-FLAGS MEM-OFF ASM-SINK ENC-TEST-MR  C-NE SEAL-TRAP-LBL CALL-IF,
    DICT-ROOM,
    NAME-SIZE,
    FRESH,
@@ -3697,13 +3725,13 @@ $3A constant NAME-COLON                \ a qualified name's separator
    FRAME-OPEN,
    DW-ARG POP-TO,  DW-WID POP-TO,  DW-LEN POP-TO,  DW-NAME POP-TO,
    RAX DKIND:MASK DNAME-CELL or DNAME-ALLOC or DNAME-BUFFER or DNAME-TARGET or invert IMM64,
-   RAX RSP DW-ARG MEM-OFF ASM-SINK ENC-TEST-MR  C-NE SEAL-TRAP-LBL JCC,
+   RAX RSP DW-ARG MEM-OFF ASM-SINK ENC-TEST-MR  C-NE SEAL-TRAP-LBL CALL-IF,
    RDX RSP DW-WID MOV-LOAD,
    REAL-WID,
    prot OPEN-WID,
    NOT-PENDING,
    RAX DBASE@,  RAX RAX CODE-CEILING MEM-OFF ASM-SINK ENC-LEA
-   CP-REG RAX ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL JCC,
+   CP-REG RAX ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL CALL-IF,
    DICT-ROOM,
    NAME-SIZE,
    FRESH,
@@ -3761,11 +3789,11 @@ $3A constant NAME-COLON                \ a qualified name's separator
    X64CODE:LBL {: none:label :}
    s" replay-open" TASK-GUARD,
    RAX REPLAY-SCOPE:LATCH CELL@,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL JCC,   \ an overlay is open
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL CALL-IF,   \ an overlay is open
    RCX PEND-CELL CELL@,
    RCX RCX ASM-SINK ENC-TEST-RR  C-E none JCC,
    RAX TASKS-LIVE-CELL CELL@,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL JCC,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL CALL-IF,
    NDICT-REG RECORD-AT,
    DREC 0 do  RAX R8 i MOV-LOAD,  RAX REPLAY-SCOPE:PEND-REC i + CELL!,  CELL +loop
    RCX REPLAY-SCOPE:PEND CELL!,
@@ -3790,7 +3818,7 @@ variable REPLAY-TRAP-CELL
 
 : REPLAY-REQUIRED, ( -- )
    RAX REPLAY-SCOPE:LATCH CELL@,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL JCC, ;
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL CALL-IF, ;
 
 \ A replay row can bind a checked name, but can only trap if executed.
 : REPLAY-RECORD-BODY ( -- )
@@ -3814,14 +3842,14 @@ variable REPLAY-TRAP-CELL
    X64CODE:LBL {: admitted:label :}
    r r ASM-SINK ENC-TEST-RR  C-NS admitted JCC,
    r WL:RETIRED >IMM8 ASM-SINK ENC-CMP-RI8  C-E admitted JCC,
-   r WL:RETIRED-NAMESPACE >IMM8 ASM-SINK ENC-CMP-RI8  C-NE SEAL-TRAP-LBL JCC,
+   r WL:RETIRED-NAMESPACE >IMM8 ASM-SINK ENC-CMP-RI8  C-NE SEAL-TRAP-LBL CALL-IF,
    admitted X64CODE:LBL, ;
 
 : RECORD-WID-BODY ( -- )
    s" record-wid!" TASK-GUARD,
    R10 POP,  R9 POP,
    REPLAY-REQUIRED,
-   R10 NDICT-REG ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL JCC,
+   R10 NDICT-REG ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL CALL-IF,
    R10 RECORD-AT,
    RAX R8 REC-WID MOV-LOAD,  RAX REPLAY-WID,  R9 REPLAY-WID,
    R8 WRITE-ALIAS,
@@ -3839,16 +3867,16 @@ variable REPLAY-TRAP-CELL
    s" replay-private" TASK-GUARD,
    R10 POP,  RCX POP,
    REPLAY-REQUIRED,
-   RCX NDICT-REG ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL JCC,
+   RCX NDICT-REG ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL CALL-IF,
    RCX RECORD-AT,
-   RAX R8 REC-WID MOV-LOAD,  SEAL-TRAP-LBL LIVE-NAMESPACE,
+   RAX R8 REC-WID MOV-LOAD,  LIVE-NAMESPACE-OR-TRAP,
    R9 R8 REC-CODE CELL + MOV-LOAD,
    R10 R10 ASM-SINK ENC-TEST-RR  C-NE give JCC,
    RAX REPLAY-SCOPE:WIDN CELL@,
-   R9 RAX ASM-SINK ENC-CMP-RR  C-B SEAL-TRAP-LBL JCC,
+   R9 RAX ASM-SINK ENC-CMP-RR  C-B SEAL-TRAP-LBL CALL-IF,
    R9 ZERO-REG,  store JMP,
    give X64CODE:LBL,
-   R9 R9 ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL JCC,
+   R9 R9 ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL CALL-IF,
    R9 WIDN-CELL CELL@,
    RAX R9 1 MEM-OFF ASM-SINK ENC-LEA  RAX WIDN-CELL CELL!,
    store X64CODE:LBL,
@@ -3862,20 +3890,20 @@ variable REPLAY-TRAP-CELL
    X64CODE:LBL X64CODE:LBL {: unparked:label done:label :}
    s" replay-close" TASK-GUARD,
    RAX REPLAY-SCOPE:LATCH CELL@,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL JCC,    \ no overlay
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL CALL-IF,    \ no overlay
    NOT-PENDING,
    R8 REPLAY-SCOPE:NDICT CELL@,
-   NDICT-REG R8 ASM-SINK ENC-CMP-RR  C-B SEAL-TRAP-LBL JCC,
+   NDICT-REG R8 ASM-SINK ENC-CMP-RR  C-B SEAL-TRAP-LBL CALL-IF,
    R9 REPLAY-SCOPE:HW CELL@,
-   NDICT-REG R9 ASM-SINK ENC-CMP-RR  C-A SEAL-TRAP-LBL JCC,
+   NDICT-REG R9 ASM-SINK ENC-CMP-RR  C-A SEAL-TRAP-LBL CALL-IF,
    R10 REPLAY-SCOPE:CP CELL@,
-   CP-REG R10 ASM-SINK ENC-CMP-RR  C-B SEAL-TRAP-LBL JCC,
+   CP-REG R10 ASM-SINK ENC-CMP-RR  C-B SEAL-TRAP-LBL CALL-IF,
    RAX REPLAY-SCOPE:WIDN CELL@,  RDX WIDN-CELL CELL@,
-   RDX RAX ASM-SINK ENC-CMP-RR  C-B SEAL-TRAP-LBL JCC,
+   RDX RAX ASM-SINK ENC-CMP-RR  C-B SEAL-TRAP-LBL CALL-IF,
    RAX REPLAY-SCOPE:PEND CELL@,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E unparked JCC,
    RAX TASKS-LIVE-CELL CELL@,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL JCC,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL CALL-IF,
    unparked X64CODE:LBL,
    RDI NDICT-REG DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
    RDI DBASE-AT ASM-SINK ENC-ADD-RM  RDI WRITE-ALIAS,
@@ -3904,11 +3932,11 @@ variable REPLAY-TRAP-CELL
    s" replay-widn!" TASK-GUARD,
    RCX POP,                                           \ the mark
    RAX REPLAY-SCOPE:LATCH CELL@,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL JCC,    \ no overlay
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL CALL-IF,    \ no overlay
    RAX REPLAY-SCOPE:WIDN CELL@,
-   RCX RAX ASM-SINK ENC-CMP-RR  C-B SEAL-TRAP-LBL JCC,
+   RCX RAX ASM-SINK ENC-CMP-RR  C-B SEAL-TRAP-LBL CALL-IF,
    RAX WIDN-CELL CELL@,
-   RCX RAX ASM-SINK ENC-CMP-RR  C-A SEAL-TRAP-LBL JCC,
+   RCX RAX ASM-SINK ENC-CMP-RR  C-A SEAL-TRAP-LBL CALL-IF,
    RCX WIDN-CELL CELL!, ;
 
 \ habu1.f EMIT-BCAP's BODY-SOURCE row for the run rsi/rcx landing at BODYLEN
@@ -4021,10 +4049,10 @@ variable GROW-CELL
    X64CODE:LBL X64CODE:LBL {: grow:label fits:label :}
    RCX POP,  RSI POP,                                 \ the count, the bytes
    RAX BODYLEN-CELL CELL@,
-   RAX DATA-REG BODY-TEXT:CAP-CELL MEM-OFF ASM-SINK ENC-CMP-RM  C-A SEAL-TRAP-LBL JCC,
+   RAX DATA-REG BODY-TEXT:CAP-CELL MEM-OFF ASM-SINK ENC-CMP-RM  C-A SEAL-TRAP-LBL CALL-IF,
    RDX RAX ASM-SINK ENC-MOV-RR
-   RDX RCX ASM-SINK ENC-ADD-RR  C-B SEAL-TRAP-LBL JCC,
-   RDX 1 >IMM8 ASM-SINK ENC-ADD-RI8  C-B SEAL-TRAP-LBL JCC,   \ the length past the space
+   RDX RCX ASM-SINK ENC-ADD-RR  C-B SEAL-TRAP-LBL CALL-IF,
+   RDX 1 >IMM8 ASM-SINK ENC-ADD-RI8  C-B SEAL-TRAP-LBL CALL-IF,   \ the length past the space
    R8 BODY-TEXT:BASE-CELL CELL@,
    R8 R8 ASM-SINK ENC-TEST-RR  C-E grow JCC,
    RDX DATA-REG BODY-TEXT:CAP-CELL MEM-OFF ASM-SINK ENC-CMP-RM  C-BE fits JCC,
@@ -4043,7 +4071,7 @@ variable GROW-CELL
 : PENDING-SPAN-BODY ( n n -- ) {: aoff:n uoff:n :}
    RCX POP,  RAX POP,
    RDX PEND-CELL CELL@,
-   RDX RDX ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL JCC,
+   RDX RDX ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL CALL-IF,
    RAX aoff CELL!,  RCX uoff CELL!, ;
 
 \ trust-sig! ( ^u8 n -- ): the pending definition's signature span into
@@ -4063,9 +4091,9 @@ variable GROW-CELL
 : DEF-CLOSE-BODY ( -- )
    X64CODE:LBL {: nolast:label :}
    RDX PEND-CELL CELL@,
-   RDX RDX ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL JCC,
+   RDX RDX ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL CALL-IF,
    RCX NCOMP-DISPATCH:COMP-LATCH-CELL CELL@,
-   RCX RCX ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL JCC,
+   RCX RCX ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL CALL-IF,
    RCX RDX REC-FLAGS MOV-LOAD,                        \ a published body that pushes a cell is the slot `does>` patches, set after the body as the kernel's definers set it
    RAX DKIND:MASK IMM64,  RCX RAX ASM-SINK ENC-AND-RR
    RCX RCX ASM-SINK ENC-TEST-RR  C-E nolast JCC,
@@ -4255,9 +4283,9 @@ JMP-BYTES 1+ constant PATCH-SLOT       \ the jump and the return
    RDX R8 REC-CODE MEM-OFF ASM-SINK ENC-ADD-RM
    RDX RDX PATCH-SLOT negate MEM-OFF ASM-SINK ENC-LEA
    RAX RDX MEM-AT ASM-SINK ENC-MOVZX-8-RM
-   RAX JMP-REL32 >IMM32 ASM-SINK ENC-CMP-RI32  C-NE SEAL-TRAP-LBL JCC,
+   RAX JMP-REL32 >IMM32 ASM-SINK ENC-CMP-RI32  C-NE SEAL-TRAP-LBL CALL-IF,
    RAX RDX JMP-BYTES MEM-OFF ASM-SINK ENC-MOVZX-8-RM
-   RAX RET-OP >IMM32 ASM-SINK ENC-CMP-RI32  C-NE SEAL-TRAP-LBL JCC,
+   RAX RET-OP >IMM32 ASM-SINK ENC-CMP-RI32  C-NE SEAL-TRAP-LBL CALL-IF,
    RDX RSP DP-SLOT MOV-STORE,
    RAX RSP DP-ENTRY MOV-LOAD,
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE patch JCC,
@@ -4312,9 +4340,9 @@ public
    s" package-scope!" [: PACKAGE-SCOPE-BODY ;] PRIM
    s" def-open" [: DEF-OPEN-BODY ;] FPRIM
    s" body-capture" [: BODY-APPEND-BODY ;] FPRIM
-   s" trust-sig!" [: TRUST-SIG-BODY ;] PRIM
-   s" created-sig!" [: CREATED-SIG-BODY ;] PRIM
-   s" def-close" [: DEF-CLOSE-BODY ;] PRIM
+   s" trust-sig!" [: TRUST-SIG-BODY ;] FPRIM
+   s" created-sig!" [: CREATED-SIG-BODY ;] FPRIM
+   s" def-close" [: DEF-CLOSE-BODY ;] FPRIM
    s" def-abort" [: DEF-ABORT-BODY ;] PRIM
    s" replay-open" [: REPLAY-OPEN-BODY ;] FPRIM
    s" replay-close" [: REPLAY-CLOSE-BODY ;] FPRIM

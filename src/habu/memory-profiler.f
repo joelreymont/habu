@@ -43,7 +43,9 @@
 \ Callers: the frame records' chain, on both machines. Every hooked primitive,
 \ the heap's included, passes the return address into the allocating word,
 \ the leaf, and that word's record, which holds the return address into its
-\ caller and its caller's record.
+\ caller and its caller's record. On x86-64 a return address into a code
+\ unit that keeps no frame record is one the crash handler pushed when that
+\ unit faulted; the unit's own return address is in the cell above it.
 \
 \ A snapshot, taken by the hook when the live asked bytes pass 9/8 of their
 \ value at the last one and by the exit action, reads /proc/self/smaps and
@@ -81,6 +83,7 @@ require src/lib/os-file.f
 require src/lib/os-memory.f
 require src/lib/at-exit.f
 require src/lib/engine-id.f
+require src/compiler/native/dict.f
 
 package MEMORY-PROFILER
 private
@@ -383,13 +386,41 @@ $9E3779B97F4A7C15 constant MIX     \ 2^64 over the golden ratio, odd
    os @ 0= if ord WORD-NEW os ! then
    os @ ;
 
-\ The word whose code a return address lies in, 0 when it lies in none.
+HB-TARGET-ARM64? 0= [if]
+\ Whether the code unit holding pc in record ord keeps no frame record: it
+\ does not start push rbp; mov rbp, rsp. Its units trailer gives the starts.
+: UNRECORDED? ( n n -- bool ) {: pc:n ord:n :}
+   ord XREF-REC {: rec:^ :}
+   rec XREF-START {: start:n :}
+   rec NDICT:UNITS-AT {: u:n :}
+   start
+   u 0<> if
+      u NDICT:UNITS-MORE 0 ?do
+         u i NDICT:UNIT-START {: s:n :}
+         s start >=  s pc <= and if drop s then
+      loop
+   then
+   >CELL @ $FFFFFFFF and $E5894855 <> ;
+[then]
+HB-TARGET-ARM64? [if]
+: UNRECORDED? ( n n -- bool ) 2drop false ;
+[then]
+
+\ The word whose code a return address lies in, 0 when it lies in none. Its
+\ table slot holds the word, -1 for none, or -1 less the word for a unit with
+\ no frame record.
 : WORD-OF ( n -- n ) {: ret:n :}
    ret 0 RETS PUT RETS VAL {: slot:^ :}
+   slot @ -1 < if slot @ negate 1- exit then
    slot @ 0<> if slot @ 0 max exit then
    ret 1- OWNER {: ord:n :}
    ord 0< if -1 slot ! 0 exit then
-   ord ORD-WORD dup slot ! ;
+   ord ORD-WORD {: w:n :}
+   ret 1- ord UNRECORDED? if w 1+ negate else w then slot !
+   w ;
+
+\ Whether WORD-OF found a return address in a unit with no frame record.
+: UNRECORDED-RET? ( n -- bool ) 0 RETS PUT RETS VAL @ -1 < ;
 
 \ The node for word under parent.
 : INTERN ( n n -- n ) {: parent:n w:n :}
@@ -407,13 +438,17 @@ $9E3779B97F4A7C15 constant MIX     \ 2^64 over the golden ratio, odd
    node w INTERN  w ;
 
 \ A frame record: [fp] the caller's record, [fp + 8] the return address into
-\ the caller. The walk ends at a return address into no Habu word or a record
-\ not above the last one.
+\ the caller, and above it its own when that is a faulted unit's with no
+\ record. The walk ends at a return address into no Habu word or a record not
+\ above the last one.
 : FRAME ( n n n -- n n n bool ) {: node:n last:n fp:n :}
    fp 0=  fp 7 and 0<>  or if node last fp false exit then
-   fp CELL + >CELL @ WORD-OF {: w:n :}
+   fp CELL + >CELL @ {: ret:n :}
+   ret WORD-OF {: w:n :}
    w 0= if node last fp false exit then
-   node last w LINK {: n2:n l2:n :}
+   node last w LINK
+   ret UNRECORDED-RET? if  fp 2 cells + >CELL @ WORD-OF LINK  then
+   {: n2:n l2:n :}
    fp >CELL @ {: next:n :}
    next fp <= if n2 l2 fp false exit then
    n2 l2 next true ;

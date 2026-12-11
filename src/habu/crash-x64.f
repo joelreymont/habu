@@ -230,25 +230,37 @@ variable DIE-CELL
    DIE-LINE-ROOM REJECTION:EMIT-U  s"  bytes" REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-: DIE-LINE-SITE, ( str n n -- )
-   X64CODE:LBL {: t:str status:n flag:n msg:label :}
+: DIE-LINE-SITE, ( str n n bool -- )
+   X64CODE:LBL {: t:str status:n flag:n leaving:bool msg:label :}
    t STR:LEN {: u:n :}
    u 0= u DIE-LINE-ROOM > or IF t BAD-DIE-TEXT THEN
    X64ASM:RDI status IMM32,  X64ASM:RSI msg X64CODE:MOVABS,  X64ASM:RDX u IMM32,  X64ASM:RCX flag IMM32,
+   leaving IF X64CODE:ASM-SINK X64ASM:ENC-LEAVE THEN
    DIE-LBL X64CODE:JMP,
    msg t X64CODE:DATA-AFTER ;
+
+: VALUE-TO-RAX, ( X64ASM:r64 -- ) {: reg:X64ASM:r64 :}
+   reg X64ASM:R64>N X64ASM:RAX X64ASM:R64>N <> IF X64ASM:RAX reg MOV, THEN ;
 
 public
 \ A jump to DIE with the text and the exit status. The caller places its own
 \ label before it, and rsp where its qword is the lr.
-: DIE-LINE, ( str n -- )  0 DIE-LINE-SITE, ;
+: DIE-LINE, ( str n -- )  0 false DIE-LINE-SITE, ;
 
 \ DIE-LINE, that also prints the register's value; the register is copied
 \ first, so it may be any of rax, rcx, rdx, rsi and rdi.
 : DIE-LINE-VALUE, ( str n X64ASM:r64 -- )
    {: t:str status:n reg:X64ASM:r64 :}
-   reg X64ASM:R64>N X64ASM:RAX X64ASM:R64>N <> IF X64ASM:RAX reg MOV, THEN
-   t status 1 DIE-LINE-SITE, ;
+   reg VALUE-TO-RAX,  t status 1 false DIE-LINE-SITE, ;
+
+\ DIE-LINE, from inside a frame record: the record closes (leave) just before
+\ the jump, so the lr at [rsp] is the record's return address.
+: DIE-LINE-LEAVE, ( str n -- )  0 true DIE-LINE-SITE, ;
+
+\ DIE-LINE-VALUE, from inside a frame record, as DIE-LINE-LEAVE, closes it.
+: DIE-LINE-VALUE-LEAVE, ( str n X64ASM:r64 -- )
+   {: t:str status:n reg:X64ASM:r64 :}
+   reg VALUE-TO-RAX,  t status 1 true DIE-LINE-SITE, ;
 
 public
 \ Opens a record with its code and message: rsp drops FAULT-FRAME, r9 = its

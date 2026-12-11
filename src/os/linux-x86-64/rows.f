@@ -999,6 +999,16 @@ private
    CP-REG ASM-SINK ENC-POP  NDICT-REG ASM-SINK ENC-POP  DATA-REG ASM-SINK ENC-POP
    DSP ASM-SINK ENC-POP  RBP ASM-SINK ENC-POP  INDEX-REG ASM-SINK ENC-POP ;
 
+\ SAVE-VM,'s six cells for the callback thunk, rbp's first as a frame record
+\ opened at its first instruction, so its pop, the last, closes it just
+\ before the ret.
+: CB-SAVE-VM, ( -- )
+   RECORD-OPEN,  INDEX-REG ASM-SINK ENC-PUSH  DSP ASM-SINK ENC-PUSH
+   DATA-REG ASM-SINK ENC-PUSH  NDICT-REG ASM-SINK ENC-PUSH  CP-REG ASM-SINK ENC-PUSH ;
+: CB-RESTORE-VM, ( -- )
+   CP-REG ASM-SINK ENC-POP  NDICT-REG ASM-SINK ENC-POP  DATA-REG ASM-SINK ENC-POP
+   DSP ASM-SINK ENC-POP  INDEX-REG ASM-SINK ENC-POP  RECORD-CLOSE, ;
+
 \ The entry. The xt is called as execute calls one, and the body keeps r13, so
 \ the TCB is read back through the region. A pad cell after the six pushes
 \ aligns that call, as a compiled body's prologue expects; the frame record
@@ -1096,7 +1106,7 @@ CBT-BYTES 6 cells + constant CBT-LR  \ above the six saved VM registers
       defined:label done:label row-claimed:label signal-had:label
       signal-kept:label caller-row:label region-found:label
       caller-leave:label no-region:label :}
-   SAVE-VM,
+   CB-SAVE-VM,
    X64ASM:RSP CBT-BYTES X64ASM:>IMM32 X64CODE:ASM-SINK X64ASM:ENC-SUB-RI32
    X64ASM:RDI X64ASM:RSP CBT-INTEGER X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-MOV-MR
    X64ASM:RSI X64ASM:RSP CBT-INTEGER CELL + X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-MOV-MR
@@ -1171,7 +1181,7 @@ CBT-BYTES 6 cells + constant CBT-LR  \ above the six saved VM registers
    R10 R10 ASM-SINK ENC-TEST-RR  C-E signal-had JCC,
    SIGNAL-STACK-ABSENT,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E signal-had JCC,
-   X64BOOT:SIGNAL-STACK,
+   X64BOOT:SIGNAL-STACK-IN-RECORD,
    RAX 1 IMM32,
    signal-had X64CODE:LBL,
    RSP 16 >IMM8 ASM-SINK ENC-SUB-RI8  RAX RSP MEM-AT ASM-SINK ENC-MOV-MR
@@ -1204,7 +1214,7 @@ CBT-BYTES 6 cells + constant CBT-LR  \ above the six saved VM registers
    RAX RSP CBT-INTEGER MEM-OFF ASM-SINK ENC-MOV-RM
    XMM0 RSP CBT-FLOATS MEM-OFF ASM-SINK ENC-MOVSD-RM
    RSP CBT-BYTES >IMM32 ASM-SINK ENC-ADD-RI32
-   RESTORE-VM,
+   CB-RESTORE-VM,
    RET,
    \ rax is the owner read, r8 its cell; rsp is 16-byte aligned for the C call.
    caller-row X64CODE:LBL,

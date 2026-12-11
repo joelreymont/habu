@@ -136,6 +136,11 @@ SUITE x86-64-link-run
 SUITE code-dump-x64
    test/code-dump-x64.f
 ;SUITE
+
+\ The engine's own units keep the frame records the profiler's walk reads.
+SUITE x86-64-frame-census
+   test/x86-64-frame-census.f
+;SUITE
 [then]
 
 \ The target/policy binding: src/compiler/digest.f, target.f, numeric-policy.f

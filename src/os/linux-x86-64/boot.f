@@ -252,8 +252,8 @@ public
 \ band above it is registered, so the crash handler, installed SA_ONSTACK, has
 \ a stack when a machine-stack overflow has left rsp in the kernel's guard. It
 \ clobbers rax rcx rdi rsi r11.
-: SIGNAL-STACK, ( -- )
-   X64CODE:LBL {: ok:label :}
+: SIGNAL-BAND, ( bool -- )
+   X64CODE:LBL {: recorded:bool ok:label :}
    RSP STACK-ABI:SIGNAL-BYTES >IMM32 ASM-SINK ENC-SUB-RI32
    RAX RSP ASM-SINK ENC-MOV-RR                                   \ the band's base
    RSP SS-BYTES >IMM8 ASM-SINK ENC-SUB-RI8
@@ -263,9 +263,14 @@ public
    RDI RSP ASM-SINK ENC-MOV-RR  RSI ZERO-REG,  NR-SIGALTSTACK SYS,
    RSP RSP SS-BYTES MEM-OFF ASM-SINK ENC-LEA                     \ the frame back, CF kept
    C-AE ok JCC,
-   s" hb: registering the signal stack failed (sigaltstack)"
-   EXIT-STATUS:SYSTEM X64CRASH:DIE-LINE,
+   s" hb: registering the signal stack failed (sigaltstack)" EXIT-STATUS:SYSTEM
+   recorded if X64CRASH:DIE-LINE-LEAVE, else X64CRASH:DIE-LINE, then
    ok X64CODE:LBL, ;
+
+: SIGNAL-STACK, ( -- ) false SIGNAL-BAND, ;
+
+\ SIGNAL-STACK, inside a frame record, which its die line closes first.
+: SIGNAL-STACK-IN-RECORD, ( -- ) true SIGNAL-BAND, ;
 
 \ The way out of the code that registered: SS_DISABLE, then the caller gives
 \ the band back. Its result goes unchecked because it cannot fail off the
