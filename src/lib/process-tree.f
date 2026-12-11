@@ -3,8 +3,11 @@ split-str
 \ (KILL-TREE), read the CPU time they have run (CPU-NS), or ask whether any
 \ process runs a file (RUNS?) or a group has a live member (GROUP-LIVE?).
 \ macOS asks libproc; Linux reads /proc, written from proc(5).
-\ STORAGE CLASS. PROCESS-WIDE, one walk or reading at a time (WALKING): the
-\ member table and listings grow with the tree and are released as each ends.
+\ STORAGE CLASS. PROCESS-WIDE, one walk, reading or look at a time (WALKING):
+\ the member table and listings grow with the tree and are released as each
+\ ends, and the scratch buffers each reads /proc or libproc into. SCOPE-OWNED:
+\ a kill's list of the members it killed, and the wait's line, freed however
+\ the kill ends.
 \
 \ THE TREE is the process named, every process whose parent is in it, and every
 \ process whose group a member leads (a forked orphan keeps its group). A zombie
@@ -63,18 +66,27 @@ split-str
 \ its files, for as long as it is kept off a CPU. KILL-TREE and KILL-PEERS
 \ therefore return only once every member they killed has ended: on Linux each
 \ thread of it shows Z or X or its stat is gone, on macOS it answers no live
-\ record. A zombie has ended: it holds nothing, and its parent reaps it (the
-\ caller, for the process named). No other member is a child of the caller,
-\ so no wait call answers for them: the wait reads them as the walk's checks
-\ do, on either host, sleeping between looks.
+\ record, and on either its pid now has another start time, reaped and handed
+\ to a process the wait does not wait for. A zombie has ended: it holds
+\ nothing, and its parent reaps it (the caller, for the process named). No
+\ other member is a child of the caller, so no wait call answers for them: the
+\ wait reads them as the walk's checks do, on either host, sleeping between
+\ looks.
+\ Before the kill, the walk copies each member, with its start time, into a
+\ list the call owns; the kill done, it lets WALKING go: the wait reads that
+\ list and takes WALKING for each look alone, as a look reads into the shared
+\ buffers, so a member stuck in the kernel holds its own kill and no other
+\ walk or reading.
 \ A member asleep with its SIGKILL pending ends when its call returns, and one
 \ in an uninterruptible sleep (on a disk or a file server that does not
-\ answer) may never: nothing the walk could send ends it sooner. So the wait is
-\ counted as the walk is, from nothing: the CPU time of its looks and each
-\ HELD-MS slept on a member with a thread asleep count, a sleep while every
-\ thread left is runnable does not, and at SETTLE-MS the wait is cut off with
-\ one line on fd 2 and the kill returns normally, that member still to end. A
-\ walk that throws has killed what it found and waits for none of it.
+\ answer) may never: nothing the walk could send ends it sooner, and the wait
+\ has no other end, so such a member holds the kill. The wait is counted as
+\ the walk is, from nothing: the CPU time of its looks and each HELD-MS slept
+\ on a member with a thread asleep count, a sleep while every thread left is
+\ runnable does not. At SETTLE-MS one line on fd 2 names each member still to
+\ end, with the kernel function its main thread sleeps in (its wchan, which
+\ macOS does not show), and the wait goes on. A walk that throws has killed
+\ what it found and waits for none of it.
 \
 \ CPU-NS adds up the CPU time, user and system, that a process and every live
 \ process descended from it have run, each with the time of the children it
@@ -107,12 +119,15 @@ require src/lib/fs-identity.f
 require src/lib/task.f
 require src/lib/time.f
 require src/lib/time-cpu.f
+require src/lib/memory.f
+require src/lib/heap.f
+require src/lib/vector.f
 
 package PROC-TREE
 
 private
 
-2000 constant SETTLE-MS             \ of the time the header counts
+2000 constant SETTLE-MS             \ counted: the walk's cut-off, the wait's line
 1 constant STOPPING-MS              \ slept to leave stopping threads the CPU
 10 constant HELD-MS                 \ slept on a held member, as long as a disk's wait
 
@@ -129,8 +144,8 @@ SCRATCH-VARIABLE STOPPING
 SCRATCH-VARIABLE HELD
 SCRATCH-VARIABLE UNENDED            \ the wait's look: threads still to end, members on macOS
 SCRATCH-VARIABLE SLEEPING           \ of those, the ones not runnable
-SCRATCH-VARIABLE SPENT              \ nanoseconds that count toward SETTLE-MS
-SCRATCH-VARIABLE WALKING            \ 1 while a walk or a reading holds the storage above and below
+SCRATCH-VARIABLE SPENT              \ the walk's nanoseconds that count toward SETTLE-MS
+SCRATCH-VARIABLE WALKING            \ 1 while a walk, reading or look holds the storage above and below
 
 \ SIGKILL is 9 on every host; SIGSTOP is not one number.
 9 constant SIGKILL
@@ -184,6 +199,9 @@ ENUM look ended running asleep ;ENUM
 \ four fields are the u32 pid, parent pid, group id and status; SSTOP is 4.
 \ PROC_PIDTASKINFO (4) fills a proc_taskinfo of 96 bytes whose pti_numrunning,
 \ at 88, counts the threads that are runnable.
+\ PROC_PIDTBSDINFO (3) fills a proc_bsdinfo of 136 bytes whose u64s
+\ pbi_start_tvsec and pbi_start_tvusec, at 120 and 128, are when the process
+\ started.
 \
 \ Both lists hold zombies, and a zombie's group listing holds what it forked and
 \ left. proc_pidinfo's third argument, 1, asks for a zombie's record as well
@@ -214,6 +232,10 @@ ENUM look ended running asleep ;ENUM
 4 constant TASK-FLAVOR
 96 constant TASK-BYTES
 88 constant TASK-RUNNING
+3 constant BSD-FLAVOR
+136 constant BSD-BYTES
+120 constant BSD-START-S
+128 constant BSD-START-US
 4 constant PID-BYTES
 3 constant ESRCH
 0 constant LIVE-ONLY                \ proc_pidinfo's third argument
@@ -224,6 +246,7 @@ DYNAMIC-BUFFER LIST u8
 SCRATCH-VARIABLE LIST-BYTES         \ what LIST offers the kernel, 0 outside a walk
 create SHORT SHORT-BYTES SCRATCH-ALLOT
 create TASK TASK-BYTES SCRATCH-ALLOT
+create BSD BSD-BYTES SCRATCH-ALLOT
 
 PROCESS-SYMBOLS
 
@@ -313,9 +336,10 @@ FUNCTION: PID-INFO proc_pidinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 
 \ Linux, proc(5): /proc/<pid>/stat is one line, `pid (comm) state ppid pgrp
 \ ...`. comm may itself hold spaces and parentheses, so the fields are read
-\ after the LAST `)`. The fields wanted, the walk's three and CPU-NS's 14 to 17,
-\ end within the first 400 bytes: comm is at most 64 and no number is longer
-\ than 20 digits.
+\ after the LAST `)`. The fields wanted, the walk's three, CPU-NS's 14 to 17
+\ and the start time, 22, end within STAT-CAP: the state ends by byte 89, comm
+\ being at most 64, and fields 4 to 22 add a space and at most 20 characters
+\ each.
 \
 \ That state is the main thread's alone, and any thread may spawn.
 \ /proc/<pid>/task/<tid>/stat holds each thread's, in the same form. A thread
@@ -653,12 +677,14 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
    STOPPING @ 0<> if FREEZE-STOPPING exit then
    FREEZE-SETTLED ;
 
-: SPENT+ ( n -- ) {: start:n :}
-   TIME:THREAD-CPU-NS start - SPENT +! ;
+\ Into the given count of nanoseconds toward SETTLE-MS: the walk's SPENT or
+\ a wait's own.
+: SPENT+ ( n ^n -- ) {: start:n spent:^ :}
+   TIME:THREAD-CPU-NS start - spent +! ;
 
 : CHECK ( -- freeze )
    TIME:THREAD-CPU-NS CHECK-MEMBERS {: start:n found:freeze :}
-   found FREEZE-STOPPING FREEZE-EQ 0= if start SPENT+ then
+   found FREEZE-STOPPING FREEZE-EQ 0= if start SPENT SPENT+ then
    found ;
 
 \ TRUE when the listing added a member.
@@ -666,35 +692,36 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
    TIME:THREAD-CPU-NS {: start:n :}
    0 ADDED !
    HB-TARGET-MACOS? 0= if s" /proc" [: VISIT-LINUX ;] FS-LIST:EACH then
-   start SPENT+
+   start SPENT SPENT+
    ADDED @ 0<> ;
 
-: WALK-NAME ( -- )
-   GROUP @ 0<> if s" group " SB-APPEND  GROUP @ FMT:SB-U exit then
-   ROOT @ FMT:SB-U ;
+\ The root's pid, or a peer walk's group.
+: WALK-NAME ( n n -- ) {: root:n group:n :}
+   group 0<> if s" group " SB-APPEND  group FMT:SB-U exit then
+   root FMT:SB-U ;
 
 \ A raw write, as ERROR-TEXT:TYPE: a failed diagnostic write has nowhere
 \ further to go, and this runs on a kill path.
 : CUT-OFF ( -- )
    SB-RESET
-   s" proc-tree: walk of " SB-APPEND  WALK-NAME
+   s" proc-tree: walk of " SB-APPEND  ROOT @ GROUP @ WALK-NAME
    s"  cut off at " SB-APPEND  SETTLE-MS FMT:SB-U
    s"  ms of its counted time, " SB-APPEND  MEMBER-N @ FMT:SB-U
    s"  members killed as they stood" SB-APPEND  $0A SB-APPEND-C
    2 SB$ write drop ;
 
-: SPENT-OUT? ( -- bool )
-   SPENT @ SETTLE-MS TIME:NS-PER-MS * >= ;
+: SPENT-OUT? ( ^n -- bool )
+   @ SETTLE-MS TIME:NS-PER-MS * >= ;
 
 : IN-TIME ( phase -- phase )
-   SPENT-OUT? if drop PHASE-OVERRUN then ;
+   SPENT SPENT-OUT? if drop PHASE-OVERRUN then ;
 
 : STOPPING-WAIT ( -- )
    STOPPING-MS >MS TASK:SLEEP ;
 
-: HELD-WAIT ( -- )
+: HELD-WAIT ( ^n -- ) {: spent:^ :}
    HELD-MS >MS TASK:SLEEP
-   HELD-MS TIME:NS-PER-MS * SPENT +! ;
+   HELD-MS TIME:NS-PER-MS * spent +! ;
 
 \ Freezing and confirming, given the phase after a settled check.
 : CHECK-TURN ( phase -- phase )
@@ -709,7 +736,7 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
    CHECK MATCH freeze
       settled OF PHASE-LISTING ENDOF
       stopping OF STOPPING-WAIT PHASE-HOLDING ENDOF
-      held OF HELD-WAIT PHASE-HOLDING ENDOF
+      held OF SPENT HELD-WAIT PHASE-HOLDING ENDOF
       awake OF PHASE-FREEZING ENDOF
    ;MATCH ;
 
@@ -749,6 +776,57 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
    END-MEMBERS
    ROOT @ SIGKILL kill drop ;
 
+\ A kill's member as the call keeps it: its pid and when it started, which
+\ tells it from a process handed the pid since.
+STRUCTURE killed DERIVE addr
+   FIELD who n
+   FIELD born n
+;STRUCTURE
+
+\ A kill's own: the members it killed, the walk it names and the wait's
+\ counted time.
+STRUCTURE wait DERIVE addr
+   FIELD kills ^VEC:vector<killed>
+   FIELD root n
+   FIELD group n
+   FIELD spent n
+;STRUCTURE
+
+1000 constant NS-PER-US
+
+: STAT-OF ( n -- load ) {: pid:n :}
+   TASK-DIR-U BUF-RESET
+   s" /proc/" TASK-DIR+
+   pid DIGITS+
+   s" /stat" TASK-DIR+
+   TASK-DIR TASK-DIR-U BUF-LEN@ FS:>PATHZ LOAD-STAT ;
+
+\ Field 22, in clock ticks since boot.
+: START-LINUX ( n -- n load )
+   STAT-OF {: got:load :}
+   got LOAD-LOADED LOAD-EQ 0= if 0 got exit then
+   TAKE-STATE drop
+   18 0 ?do TAKE-INT drop loop
+   TAKE-INT got ;
+
+\ In nanoseconds since the epoch; a zombie answers no live record.
+: START-MACOS ( n -- n load )
+   BSD-FLAVOR LIVE-ONLY BSD BSD-BYTES RECORD? 0= if 0 LOAD-GONE exit then
+   BSD BSD-START-S + LE:U64@ TIME:NS-PER-S *
+   BSD BSD-START-US + LE:U64@ NS-PER-US * +
+   LOAD-LOADED ;
+
+\ When pid started; gone for a pid nobody has.
+: START ( n -- n load )
+   HB-TARGET-MACOS? if START-MACOS else START-LINUX then ;
+
+\ Sleeps between tries: a walk can hold WALKING for seconds.
+: WALK-GET ( -- )
+   begin 0 1 WALKING atomic-cas 0<> while 1 >MS TASK:SLEEP repeat ;
+
+: WALK-RELEASE ( -- )
+   0 WALKING atomic! ;
+
 \ A thread still to end; asleep is whether nothing shows it runnable.
 : THREAD-UNENDED ( bool -- ) {: asleep:bool :}
    1 UNENDED +!
@@ -784,57 +862,106 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
    code FS-LIST:E-READ = if code throw then
    true THREAD-UNENDED ;
 
-\ A zombie and a pid reaped answer no live record.
-: MEMBER-ENDED-MACOS ( n -- ) {: pid:n :}
-   pid SHORT? 0= if exit then
-   pid RUNNING 0= THREAD-UNENDED ;
+\ One that has ended since its start was read answers no runnable thread.
+: MEMBER-ENDED-MACOS ( n -- )
+   RUNNING 0= THREAD-UNENDED ;
 
-: ENDED-MEMBERS ( -- look )
+\ A pid that is gone, or that a process started at another time holds, has
+\ ended; one whose stat will not read shows nothing running.
+: MEMBER-ENDED ( ^killed -- ) {: k :}
+   k KILLED-WHO @ {: pid:n :}
+   pid START {: start:n got:load :}
+   got MATCH load
+      loaded OF
+         start k KILLED-BORN @ <> if exit then
+         pid HB-TARGET-MACOS? if MEMBER-ENDED-MACOS else MEMBER-ENDED-LINUX then
+      ENDOF
+      gone OF ENDOF
+      rejected OF true THREAD-UNENDED ENDOF
+   ;MATCH ;
+
+: ENDED-MEMBERS ( ^wait -- look ) {: w :}
    0 UNENDED !
    0 SLEEPING !
-   MEMBER-N @ 0 ?do
-      i MEMBER HB-TARGET-MACOS? if MEMBER-ENDED-MACOS else MEMBER-ENDED-LINUX then
-   loop
+   w WAIT-KILLS @ {: kills :}
+   kills VEC:COUNT 0 ?do kills i VEC:AT MEMBER-ENDED loop
    SLEEPING @ 0<> if LOOK-ASLEEP exit then
    UNENDED @ 0<> if LOOK-RUNNING exit then
    LOOK-ENDED ;
 
-: ENDED-LOOK ( -- look )
-   TIME:THREAD-CPU-NS ENDED-MEMBERS {: start:n found:look :}
-   start SPENT+
+: LOOK-HELD ( ^wait -- look ) {: w :}
+   TIME:THREAD-CPU-NS w ENDED-MEMBERS {: start:n found:look :}
+   start w WAIT-SPENT SPENT+
    found ;
 
-\ A raw write, as CUT-OFF's.
-: ENDED-CUT-OFF ( -- )
-   SB-RESET
-   s" proc-tree: wait for the killed tree of " SB-APPEND  WALK-NAME
-   s"  cut off at " SB-APPEND  SETTLE-MS FMT:SB-U
-   s"  ms of its counted time, a member still to end" SB-APPEND  $0A SB-APPEND-C
-   2 SB$ write drop ;
+: ENDED-LOOK ( ^wait -- look )
+   WALK-GET
+   [: LOOK-HELD ;] [: WALK-RELEASE ;] finally ;
 
-\ TRUE when the counted time is out, the line written.
-: ENDED-OUT? ( -- bool )
-   SPENT-OUT? dup if ENDED-CUT-OFF then ;
-
-\ One look and the sleep it earns; TRUE once the wait is over.
-: ENDED-TURN ( -- bool )
-   ENDED-LOOK MATCH look
+\ One look and the sleep it earns; TRUE once no member has a thread left.
+: ENDED-TURN ( ^wait -- bool ) {: w :}
+   w ENDED-LOOK MATCH look
       ended OF true ENDOF
-      running OF ENDED-OUT? dup 0= if STOPPING-WAIT then ENDOF
-      asleep OF ENDED-OUT? dup 0= if HELD-WAIT then ENDOF
+      running OF STOPPING-WAIT false ENDOF
+      asleep OF w WAIT-SPENT HELD-WAIT false ENDOF
    ;MATCH ;
 
-\ After the kill: returns once no member has a thread left, or cut off.
-: ENDED-WAIT ( -- )
-   0 SPENT !
-   begin ENDED-TURN until ;
+: UNENDED? ( ^killed -- bool )
+   0 UNENDED !
+   0 SLEEPING !
+   MEMBER-ENDED
+   UNENDED @ 0<> ;
 
-\ Sleeps between tries: a walk can hold WALKING for seconds.
-: WALK-GET ( -- )
-   begin 0 1 WALKING atomic-cas 0<> while 1 >MS TASK:SLEEP repeat ;
+\ TASK-DIR holds the path.
+: WCHAN-PATHZ ( n -- ^u8 ) {: pid:n :}
+   TASK-DIR-U BUF-RESET
+   s" /proc/" TASK-DIR+
+   pid DIGITS+
+   s" /wchan" TASK-DIR+
+   TASK-DIR TASK-DIR-U BUF-LEN@ FS:>PATHZ ;
 
-: WALK-RELEASE ( -- )
-   0 WALKING atomic! ;
+\ A running thread's wchan reads 0; one that will not read adds nothing.
+: WCHAN+ ( n -- ) {: pid:n :}
+   HB-TARGET-MACOS? if exit then
+   pid WCHAN-PATHZ LOAD-STAT LOAD-LOADED LOAD-EQ 0= if exit then
+   s"  in " SB-APPEND  STAT STAT-U @ SB-APPEND ;
+
+\ One member still to end, built in SB and added to the line; the count of
+\ members named before it.
+: LEFT+ ( ^VEC:vector<u8> n n -- n ) {: line named:n pid:n :}
+   SB-RESET
+   named 0 > if s" ," SB-APPEND then
+   s"  " SB-APPEND  pid FMT:SB-U
+   pid WCHAN+
+   SB$ line VEC:APPEND
+   named 1+ ;
+
+\ A raw write, as CUT-OFF's, of the members still to end, read afresh; none if
+\ every member has ended since the last look.
+: LEFT-LINE ( ^VEC:vector<u8> ^wait -- ) {: line w :}
+   SB-RESET
+   s" proc-tree: wait for the killed tree of " SB-APPEND
+   w WAIT-ROOT @ w WAIT-GROUP @ WALK-NAME
+   s"  past " SB-APPEND  SETTLE-MS FMT:SB-U
+   s"  ms of its counted time, still to end:" SB-APPEND
+   SB$ line VEC:APPEND
+   w WAIT-KILLS @ {: kills :}
+   0 kills VEC:COUNT 0 ?do
+      kills i VEC:AT dup UNENDED? if KILLED-WHO @ line -rot LEFT+ else drop then
+   loop
+   $0A line VEC:PUSH c!
+   0 > if 2 line VEC:BYTES write drop then ;
+
+: ENDED-LEFT ( ^wait -- ) {: w :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: line :}
+   [: WALK-GET  line w [: LEFT-LINE ;] [: WALK-RELEASE ;] finally ;]
+   [: line VEC:DELETE ;] finally ;
+
+\ After the kill. The line at SETTLE-MS is written once.
+: ENDED-WAIT ( ^wait -- ) {: w :}
+   begin w ENDED-TURN if exit then w WAIT-SPENT SPENT-OUT? until
+   w ENDED-LEFT
+   begin w ENDED-TURN until ;
 
 \ Safe to repeat.
 : STORAGE-RELEASE ( -- )
@@ -846,17 +973,36 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
    STATUS-RELEASE
    0 STATUS-BYTES ! ;
 
-: WALK-MEMBERS ( n -- ) {: pid:n :}
+\ A member gone since the walk found it has ended and is not listed. One whose
+\ stat will not read cannot be told from a process handed its pid.
+: KILLED+ ( ^wait n -- ) {: w pid:n :}
+   pid START {: start:n got:load :}
+   got MATCH load
+      loaded OF ENDOF
+      gone OF exit ENDOF
+      rejected OF E-PROC-OUTPUT throw ENDOF
+   ;MATCH
+   w WAIT-KILLS @ VEC:PUSH {: k :}
+   pid k KILLED-WHO !
+   start k KILLED-BORN ! ;
+
+\ Into the call's list before the kill, so each start read is of the process
+\ the kill signals.
+: KILLED! ( ^wait -- ) {: w :}
+   ROOT @ w WAIT-ROOT !
+   GROUP @ w WAIT-GROUP !
+   MEMBER-N @ 0 ?do w i MEMBER KILLED+ loop ;
+
+: WALK-MEMBERS ( n ^wait -- ) {: pid:n w :}
    0 MEMBER-N !
    0 GROUP !
    pid ROOT !
-   pid [: MEMBER+ SETTLE ;] [: END-TREE ;] finally
-   ENDED-WAIT ;
+   pid [: MEMBER+ SETTLE w KILLED! ;] [: END-TREE ;] finally ;
 
-: WALK ( pid -- ) {: pid:pid :}
+: WALK ( pid ^wait -- ) {: pid:pid w :}
    getpid SELF !
    pid PID>N SELF @ = if E-PROC-OUTPUT throw then
-   pid PID>N [: WALK-MEMBERS ;] [: STORAGE-RELEASE ;] finally ;
+   pid PID>N w [: WALK-MEMBERS ;] [: STORAGE-RELEASE ;] finally ;
 
 \ The caller's process group: macOS reads its record, Linux /proc/self/stat.
 : OWN-GROUP ( -- n )
@@ -870,17 +1016,22 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
    TAKE-STATE drop
    TAKE-INT drop TAKE-INT ;
 
-: WALK-PEERS ( -- )
+: WALK-PEERS ( ^wait -- ) {: w :}
    getpid SELF !
    OWN-GROUP {: g:n :}
    g SELF @ <> if E-PROC-OUTPUT throw then
    0 MEMBER-N !
    g GROUP !
-   [: SETTLE ;] [: END-MEMBERS ;] finally
-   ENDED-WAIT ;
+   [: SETTLE w KILLED! ;] [: END-MEMBERS ;] finally ;
 
-: PEERS ( -- )
+: PEERS ( ^wait -- )
    [: WALK-PEERS ;] [: STORAGE-RELEASE ;] finally ;
+
+\ The walk given kills a tree and fills w's list, holding WALKING.
+: KILL-WAIT ( ^wait [ ^wait -- ] -- ) {: w walk :}
+   HEAP:ALLOCATOR 0 [type] killed VEC:NEW w WAIT-KILLS !
+   [: WALK-GET  w walk [: WALK-RELEASE ;] finally  w ENDED-WAIT ;]
+   [: w WAIT-KILLS @ VEC:DELETE ;] finally ;
 
 \ The caught set.
 \
@@ -982,13 +1133,6 @@ FUNCTION: TIMEBASE-INFO mach_timebase_info ( ^u8 -- i32 ) ;FUNCTION
 : TAKE-TIMES ( -- n )
    9 0 ?do TAKE-INT drop loop
    TAKE-INT TAKE-INT + TAKE-INT + TAKE-INT + ;
-
-: STAT-OF ( n -- load ) {: pid:n :}
-   TASK-DIR-U BUF-RESET
-   s" /proc/" TASK-DIR+
-   pid DIGITS+
-   s" /stat" TASK-DIR+
-   TASK-DIR TASK-DIR-U BUF-LEN@ FS:>PATHZ LOAD-STAT ;
 
 \ The root's own line; 0 once it is reaped.
 : ROOT-TICKS-LINUX ( n -- n )
@@ -1244,20 +1388,18 @@ public
 \ held asleep that long, say) is cut off: it kills the members as they stand,
 \ writes one line on fd 2 and returns normally, and a child a member makes
 \ after the last listing survives.
-\ It returns once every member it killed has ended, or its wait for one that
-\ sleeps is cut off (the header's ENDED-WAIT); a look the wait cannot read
-\ throws, every member killed by then. The caller still reaps pid.
+\ It returns once every member it killed has ended, however long that takes
+\ (the header's ENDED-WAIT), unless a read of a member throws, every member
+\ killed by then. The caller still reaps pid.
 : KILL-TREE ( pid -- ) {: pid:pid :}
    pid PID>N 1 <= if E-PROC-OUTPUT throw then
-   WALK-GET
-   pid [: WALK ;] [: WALK-RELEASE ;] finally ;
+   [type] wait [: [: pid swap WALK ;] KILL-WAIT ;] MEM:WITH-RECORD ;
 
 \ SIGKILL every process in the group the caller leads but the caller and its
 \ children, each with its tree, and return once they have ended as KILL-TREE
 \ does; a caller leading no group throws E-PROC-OUTPUT.
 : KILL-PEERS ( -- )
-   WALK-GET
-   [: PEERS ;] [: WALK-RELEASE ;] finally ;
+   [type] wait [: [: PEERS ;] KILL-WAIT ;] MEM:WITH-RECORD ;
 
 \ TRUE when pid runs a handler for signal sig; FALSE when the default action
 \ or SIG_IGN takes it, or when nobody has pid.
