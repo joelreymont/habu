@@ -260,7 +260,7 @@ variable COMMIT-BAD
    end LBL,
    8 >R32 RCX MEM-AT ASM-SINK ENC-MOV32-RM             \ the code
    R8 ASM-SINK ENC-PUSH  -1 PUSH-IMM,                  \ the current process
-   s" TerminateProcess" 2 WIN-CALL,
+   s" TerminateProcess" 2 WIN-CALL,  UD2,
    rest LBL,
    failed LBL,
    s" hb: committing data memory failed; the faulting address:"
