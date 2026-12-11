@@ -42,8 +42,8 @@
 \
 \ Callers: on arm64 the frame records' chain; on x86-64 a scan of the stack
 \ for cells that can be return addresses, which may include stale ones. The
-\ leaf, the allocating word, is exact but for a heap take on x86-64, whose
-\ chain starts with no word, so the scan gives its leaf too.
+\ leaf, the allocating word, is exact on both: every hooked primitive, the
+\ heap's included, passes the return address into it.
 \
 \ A snapshot, taken by the hook when the live asked bytes pass 9/8 of their
 \ value at the last one and by the exit action, reads /proc/self/smaps and

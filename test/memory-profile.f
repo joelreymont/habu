@@ -9,8 +9,9 @@
 \ (test/fixtures/memory-profile/shared.f). The address-cell index and entries
 \ that marking cells maps are the marking word's until a later word's marks
 \ replace them (test/fixtures/memory-profile/index.f). tools/memory-report.f prints the
-\ ended and the killed run's files, and rejects one whose container no longer
-\ sums to Rss, corrupted on disk.
+\ ended and the killed run's files, a take's owners past two generic words as
+\ its callers, and rejects one whose container no longer sums to Rss, corrupted
+\ on disk.
 \ Each case starts a fresh hb: the flag is read at its start.
 require src/lib/test/assert.f
 require src/lib/memory.f
@@ -86,9 +87,21 @@ variable BUF
 : SEES ( str n -- ) {: name:str want:n :}
    name T-LABEL  name false LIVE want T= ;
 
-\ x86-64's callers may include stale return addresses; a mapping's leaf is exact.
+\ x86-64's callers may include stale return addresses; a leaf is exact.
 : LEAF-SEES ( str n -- ) {: name:str want:n :}
    name T-LABEL  name true LIVE want T= ;
+
+\ The asked bytes live under the nodes whose leaf is the word named leaf and
+\ whose chain holds the word named name are want.
+: LEAF-HOLDS ( str str n -- ) {: leaf:str name:str want:n :}
+   name T-LABEL
+   0 RECORDS begin dup 8 AT < while
+      dup AT 1 = if
+         dup leaf LEAF?  over name HOLDS?  and if dup 24 + AT rot + swap then
+      then
+      NEXT
+   repeat drop
+   want T= ;
 
 \ Whether a node whose leaf is the word named leaf holds the word named name.
 : TAKEN? ( str str -- bool ) {: leaf:str name:str :}
@@ -129,6 +142,7 @@ variable BUF
    s" MEMORY-PROFILE-TAKES:KEEP-PAGES" 0 SEES
    s" MEMORY-PROFILE-TAKES:GROW-PAGES" 8192 LEAF-SEES
    s" MEMORY-PROFILE-TAKES:KEEP-HEAP" 500 SEES
+   s" HEAP:ALLOC-BYTES" s" MEMORY-PROFILE-TAKES:KEEP-HEAP" 500 LEAF-HOLDS
    s" MEMORY-PROFILE-TAKES:MAP-A" 0 LEAF-SEES
    s" MEMORY-PROFILE-TAKES:MAP-B" 0 LEAF-SEES
    s" MEMORY-PROFILE-TAKES:MAP-C" 0 LEAF-SEES ;
@@ -240,6 +254,9 @@ variable ERR-U
 : SAYS ( str -- ) {: text:str :}
    text T-LABEL  OUT OUT-U @ >str text STR:CONTAINS? TTRUE ;
 
+: SAYS-NOT ( str -- ) {: text:str :}
+   text T-LABEL  OUT OUT-U @ >str text STR:CONTAINS? TFALSE ;
+
 \ dir's run.prof copied to bad.prof with its last snapshot's first container
 \ a page larger.
 : CORRUPT ( str -- ) {: dir:str :}
@@ -263,6 +280,10 @@ variable ERR-U
    s" resident by allocating word, with its top callers:" SAYS
    s" 12 kB  MEMORY-PROFILE-TAKES:TOUCH-PAGES" SAYS
    s" 8 kB  table  MEMORY-PROFILE-TAKES:HELD" SAYS
+   s" 12288  MEMORY-PROFILE-TAKES:TAKE-FOR" SAYS
+   s" 8192  MEMORY-PROFILE-TAKES:OWN-A" SAYS
+   s" 4096  MEMORY-PROFILE-TAKES:OWN-B" SAYS
+   s" MEMORY-PROFILE-TAKES:TAKE-VIA" SAYS-NOT
    dir s" shared.prof" REPORTS
    s" the shared run's report" T-LABEL  0 T=
    s" shared with a forked child" SAYS

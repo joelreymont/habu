@@ -32,6 +32,13 @@ variable HELD
    8192 map-anon drop {: p:^ :}
    p NULL-PTR - HELD !
    2 0 ?do 1  p i 4096 * +  c! loop ;
+\ Two levels of generic words, TAKE-FOR the take's and TAKE-VIA, under its
+\ owners: the report names OWN-A for 8192 bytes and OWN-B for 4096, never
+\ TAKE-VIA. Its call is not its last, a tail call's jump, so it keeps a frame.
+: TAKE-FOR ( n -- ^u8 ) map-anon drop ;
+: TAKE-VIA ( n -- ^u8 ) 0 swap TAKE-FOR nip ;
+: OWN-A ( -- ) 8192 TAKE-VIA drop ;
+: OWN-B ( -- ) 4096 TAKE-VIA drop ;
 \ Unmapped oldest first, each mapping's span is dropped from before the last.
 : UNMAP-OLDEST ( -- )
    MAP-A MAP-B MAP-C {: a:^ b:^ c:^ :}
@@ -39,14 +46,15 @@ variable HELD
 
 public
 
-\ Leaves GROW-PAGES 8192 bytes, TOUCH-PAGES 12288, HELD-PAGES 8192 and
-\ KEEP-HEAP 500 live, every other word 0.
+\ Leaves GROW-PAGES 8192 bytes, TOUCH-PAGES 12288, HELD-PAGES 8192, TAKE-FOR
+\ 12288 and KEEP-HEAP 500 live, every other word 0.
 : RUN ( -- )
    TAKE-PAGES CUT-PAGES
    TAKE-HEAP RESIZE-HEAP FREE-HEAP
    KEEP-PAGES GROW-PAGES drop
    UNMAP-OLDEST
    TOUCH-PAGES HELD-PAGES
+   OWN-A OWN-B
    KEEP-HEAP drop ;
 
 \ Dies by SIGKILL with KEEP-PAGES 4096 bytes and KEEP-HEAP 500 live.

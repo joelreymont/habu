@@ -6,7 +6,11 @@
 \ containers that tile Rss, and the resident bytes of recorded memory by the
 \ word that allocated it, each with its top callers; then the asked bytes live
 \ at the last event by allocating word. A word's row is the root's child of a
-\ node's chain, a caller's the child after it. It rejects, before printing, a
+\ node's chain. A frame's bytes are those of the chains through it: its own,
+\ where a chain ends, and each caller's; it divides them when two of these hold
+\ some, as a generic grower does. A row's caller is the first frame out from
+\ the word that does not divide them, passing over those that do; a chain
+\ whose every frame divides names its node's. It rejects, before printing, a
 \ file another engine wrote, one whose snapshot's containers do not sum to its
 \ Rss, and one whose records do not hold together: every read is checked
 \ against the used bytes, and a node's parent comes before it.
@@ -63,6 +67,9 @@ variable ORDER    \ indices or offsets being sorted
 variable NORDER
 variable CALLERS  \ a word's caller rows being sorted
 variable NCALLER
+variable TOTALS   \ by node: the bytes of the chains through it
+variable PARTS    \ by node: its own bytes and its callers that hold some, counted
+variable NSLOT    \ the cells of each
 variable KB       \ nonzero: amounts print in kB
 variable SUM      \ a snapshot's containers' bytes
 variable WORD-SUM \ its K-WORD containers' bytes
@@ -178,17 +185,36 @@ variable S-END    \ the end of the snapshot's payload
    p node >= if node s" a parent recorded before its child" DAMAGED then
    p ;
 
-: STEP ( n n -- n n bool ) {: prev:n cur:n :}
-   cur PARENT {: p:n :}
-   p 0= if prev cur false exit then
-   cur p true ;
+: SLOT ( n n -- ^n ) {: base:n node:n :} node NODE-BYTES / cells base + >CELL ;
 
-\ The word in node's chain that called the primitive, and the word that called
-\ it, 0 for none.
+: CLEAR ( -- )
+   NSLOT @ 0 ?do  0 TOTALS @ i cells + >CELL !  0 PARTS @ i cells + >CELL !  loop ;
+
+\ x's total grown by bytes, a caller that first holds some counted as one of
+\ its parent's parts: x's parent.
+: UP ( n n -- n ) {: x:n bytes:n :}
+   x PARENT {: p:n :}
+   TOTALS @ x SLOT {: t:^ :}
+   t @ 0=  p 0<> and if 1  PARTS @ p SLOT  +! then
+   t @ bytes + t !
+   p ;
+
+\ bytes held at node added to the totals of its chain's frames.
+: TALLY ( n n -- ) {: node:n bytes:n :}
+   bytes 0= if exit then
+   node NODE  1  PARTS @ node SLOT  +!
+   node begin bytes UP dup 0= until drop ;
+
+\ x when its bytes are one part's, else cand: and x's parent.
+: PASS ( n n -- n n ) {: cand:n x:n :}
+   PARTS @ x SLOT @ 1 = if x else cand then  x PARENT ;
+
+\ The word in node's chain that called the primitive, and the caller the
+\ header names, 0 for none. The tallies of the chains with bytes come first.
 : CHAIN-ENDS ( n -- n n ) {: node:n :}
-   0 node begin STEP 0= until
-   {: prev:n cur:n :}
-   cur N-WORD + AT  prev 0= if 0 else prev N-WORD + AT then ;
+   node PARENT 0= if node N-WORD + AT 0 exit then
+   node node begin PASS dup PARENT 0= until
+   N-WORD + AT  swap N-WORD + AT ;
 
 \ ---- rows by word ---------------------------------------------------------------
 
@@ -319,12 +345,16 @@ variable S-END    \ the end of the snapshot's payload
    0 SUM !  0 WORD-SUM !  0 NORDER !
    rec 16 + S-HEAD cells +  ncon 0 ?do CONTAINER loop ;
 
+\ Node row i at off: its node and bytes.
+: ROW-AT ( n n -- n n ) 2 cells * +  dup AT swap CELL + AT ;
+
 \ The node rows at off, nodes of them, added to ROWS.
 : NODE-ROWS ( n n -- ) {: off:n nodes:n :}
    nodes 0<  off nodes 2 cells * + S-END @ > or
    if off s" node rows within their snapshot" DAMAGED then
-   0 NROW !
-   nodes 0 ?do  off i 2 cells * +  dup AT swap CELL + AT  NODE+  loop ;
+   0 NROW !  CLEAR
+   nodes 0 ?do  off i ROW-AT TALLY  loop
+   nodes 0 ?do  off i ROW-AT NODE+  loop ;
 
 : UNTILED ( n str -- ) {: rec:n which:str :}
    s" a snapshot's containers do not sum to its Rss" REJECT
@@ -377,12 +407,16 @@ variable S-END    \ the end of the snapshot's payload
    s"   resident by allocating word, with its top callers:" type cr
    BY-WORD ;
 
+: LIVE-TALLY ( n -- ) {: off:n :}
+   off AT T-NODE = if off  off N-LIVE + AT  TALLY then ;
+
 : LIVE-NODE ( n -- ) {: off:n :}
    off AT T-NODE = if off  off N-LIVE + AT  NODE+ then ;
 
 \ The asked bytes live at the last event, from every node's record.
 : LIVE ( -- )
-   0 NROW !  0 KB !
+   0 NROW !  0 KB !  CLEAR
+   H-BYTES begin dup USED @ < while dup LIVE-TALLY NEXT repeat drop
    H-BYTES begin dup USED @ < while dup LIVE-NODE NEXT repeat drop
    s" live asked bytes by allocating word at the last event, with its top callers:"
    type cr
@@ -399,13 +433,17 @@ variable S-END    \ the end of the snapshot's payload
    H-LIVE AT FMT:INT$ type  s"  live asked bytes at the last event" type cr ;
 
 \ Room for the rows: a node row is 16 bytes of the file, a container or node
-\ record 32, so none outnumbers the used bytes over 16.
+\ record 32, so none outnumbers the used bytes over 16; a node's tallies are at
+\ its offset over NODE-BYTES.
 : SETUP ( -- )
    USED @ 16 / 2 + {: n:n :}
    n 3 cells * MEM-ALLOC-PTR >N ROWS !
    n 2 cells * MEM-ALLOC-PTR >N WROWS !
    n cells MEM-ALLOC-PTR >N ORDER !
-   n cells MEM-ALLOC-PTR >N CALLERS ! ;
+   n cells MEM-ALLOC-PTR >N CALLERS !
+   USED @ NODE-BYTES / 1+ NSLOT !
+   NSLOT @ cells MEM-ALLOC-PTR >N TOTALS !
+   NSLOT @ cells MEM-ALLOC-PTR >N PARTS ! ;
 
 : SNAPSHOTS ( n n -- ) {: last:n peak:n :}
    last 0= if s" no snapshot: the program ended before its first" type cr exit then
