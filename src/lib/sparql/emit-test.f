@@ -1564,16 +1564,33 @@ private
    s" SELECT ?s WHERE { ?s <urn:a> ?o FILTER EXISTS { ?o <urn:b> ?w FILTER(EXISTS { ?s <urn:a> ?x . ?w <urn:b> ?y } || ?w = <urn:c>) } }"
    2 ONE-PART ;
 
-\ A semi join's own source union's arms carry no WHERE; the join tests ok.
+\ A semi join's own source union's arms carry no WHERE, the join testing ok,
+\ only where a column of it meets one outside it, by a FILTER's sameTerm too
+\ but never its `!=`, and a constant or VALUES list binds the query's
+\ solutions.
 : TEST-EXISTS-SEMI-OK ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    s" exists semi ok" T-LABEL
    REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?o0 WHERE { <urn:n:1> <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?o1 } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" AS ok FROM f.a AS u UNION ALL " STR:COUNT-SUB 1 T=
+   sql VEC:BYTES s" FROM f.q AS u) AS t2 WHERE t2.v0 = t1.v0 AND t2.ok)"
+   STR:COUNT-SUB 1 T=
+   s" SELECT ?s WHERE { VALUES ?s { <urn:n:1> } ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?o1 } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" AS t6 WHERE t6.v1 = t5.v1 AND t6.ok)" STR:COUNT-SUB 1 T=
+   s" SELECT ?o0 WHERE { <urn:n:1> <urn:a> ?o0 FILTER EXISTS { ?x <urn:a> ?y FILTER(sameTerm(?y, ?o0)) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" AS ok " STR:COUNT-SUB 1 T=
+   sql VEC:BYTES s" AS t2 WHERE t2.ok AND (t2.v2 = t1.v0))" STR:COUNT-SUB 1 T=
+   s" SELECT ?o0 WHERE { <urn:n:1> <urn:a> ?o0 FILTER EXISTS { ?x <urn:a> ?y FILTER(?y != ?o0) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" AS ok " STR:COUNT-SUB 0 T=
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?o1 } }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES {: text:str :}
-   text s" AS ok FROM f.a AS u UNION ALL " STR:COUNT-SUB 1 T=
-   text s" FROM f.q AS u) AS t2 WHERE t2.v1 = t1.v1 AND t2.ok)" STR:COUNT-SUB 1 T= ;
+   sql VEC:BYTES s" AS ok " STR:COUNT-SUB 0 T=
+   sql VEC:BYTES s" AS t2 WHERE t2.v1 = t1.v1)" STR:COUNT-SUB 1 T= ;
 
 \ Under a kept EXISTS whose patterns read no outer binding, a semi join's
 \ union arms keep their WHERE through a sub-SELECT between them.
@@ -1732,7 +1749,7 @@ private
    s" SELECT ?k (COUNT(DISTINCT ?s) AS ?n) WHERE { ?s <urn:a> ?l } GROUP BY (SUBSTR(STR(?l), 1, 1) AS ?k) HAVING (EXISTS { ?z <urn:a> ?k })"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
-   text s" AS t3 WHERE t3.v2 = f.id(t2.v2) AND t3.ok) ELSE EXISTS (" STR:COUNT-SUB 1 T=
+   text s" AS t3 WHERE t3.v2 = f.id(t2.v2)) ELSE EXISTS (" STR:COUNT-SUB 1 T=
    text s"  OFFSET 0) AS t" STR:COUNT-SUB 0 T= ;
 
 \ A HAVING EXISTS reading a variable grouping hides, or a GROUP BY variable
@@ -1757,7 +1774,7 @@ private
    s" SELECT * WHERE { ?s <urn:a> ?o BIND(UCASE(STR(?o)) AS ?u) FILTER EXISTS { ?o <urn:a> ?w } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
-   text s" AS t2 WHERE t2.v1 = t1.v1 AND t2.ok)" STR:COUNT-SUB 1 T=
+   text s" AS t2 WHERE t2.v1 = t1.v1)" STR:COUNT-SUB 1 T=
    text s" u.s = t1.v1" STR:COUNT-SUB 0 T= ;
 
 \ In a kept EXISTS, a source union that folds before an unlinked union of
@@ -1785,7 +1802,7 @@ private
    text s" WHERE u.s = t" STR:COUNT-SUB 0 T=
    text s" LATERAL" STR:COUNT-SUB 0 T=
    text s" AS t2 WHERE t2.v1 = t1.v1 AND EXISTS" STR:COUNT-SUB 1 T=
-   text s" AS t4 WHERE t4.v3 = t3.v3 AND t4.ok)" STR:COUNT-SUB 1 T=
+   text s" AS t4 WHERE t4.v3 = t3.v3)" STR:COUNT-SUB 1 T=
    text s"  OFFSET 0) AS t" STR:COUNT-SUB 0 T= ;
 
 \ A value an EXISTS merges from its substitution, read only in an EXISTS

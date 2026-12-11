@@ -583,14 +583,18 @@ private
       then
    loop true ;
 
-\ Whether an item of items other than it, and no MINUS, binds var.
+\ Whether item x is another than it and no MINUS.
+: OTHER-ITEM? ( ^item ^item -- bool )
+   {: x:^ it:^ :} x it <> x ITEM-KIND @ KIND-MINUS KIND-EQ 0= and ;
+
+\ Whether an item of items OTHER-ITEM? than it binds var.
 : BOUND-ELSEWHERE? ( nullable<VEC:vector<item>> ^item n -- bool )
    {: list it:^ var:n :}
    list MATCH nullable none OF false exit ENDOF some OF ENDOF ;MATCH
    {: items:^ :}
    items VEC:COUNT 0 ?do
       items i VEC:AT {: x:^ :}
-      x it <> x ITEM-KIND @ KIND-MINUS KIND-EQ 0= and if
+      x it OTHER-ITEM? if
          x ITEM-COLUMNS @ var FIND-COLUMN -1 > if true unloop exit then
       then
    loop false ;
@@ -1231,13 +1235,45 @@ STRUCTURE from-run DERIVE addr
    joined 0= if EDGE-EXISTS EDGE-EQ exit then
    dup EDGE-SEMI EDGE-EQ swap EDGE-MINUS EDGE-EQ or ;
 
-\ Whether the nearest kept EXISTS whose level holds level k has FACT-BOUND;
-\ true where none holds it.
+\ Whether the pattern is a VALUES binding a variable, or a triple with a
+\ constant subject or object.
+: CONSTANT-PATTERN? ( ^syntax n -- bool )
+   {: state p:n :}
+   state p NODE-K {: kind:n :}
+   kind N-VALUES = if state p NODE-A@ 0<> exit then
+   kind N-TRIPLE = kind N-OBJECTS = or 0= if false exit then
+   state p 0 PART {: s:n :}  state p 2 PART {: o:n :}
+   state s CONSTANT? state o CONSTANT? or ;
+
+\ Whether a constant or a VALUES list binds the query's solutions: its
+\ trailing VALUES or a CONSTANT-PATTERN? of its WHERE group.
+: QUERY-BOUND? ( ^plan n -- bool )
+   {: plan query:n :}
+   query 0= if false exit then
+   plan TREE {: state :}
+   state query QUERY-VALUES@ 0<> if true exit then
+   state state query NODE-B@ NODE-A@ begin dup 0<> while
+      {: list:n :}
+      state state list NODE-A@ CONSTANT-PATTERN? if true exit then
+      state list NODE-B@
+   repeat drop false ;
+
+\ The query of the nearest select level below level k, else 0.
+: QUERY-BELOW ( ^VEC:vector<level> n -- n )
+   {: ls:^ k:n :}
+   k 1- begin dup 0< 0= while
+      ls over VEC:AT LEVEL-QUERY {: q:n :}
+      q 0<> if drop q exit then
+      1-
+   repeat drop 0 ;
+
+\ Whether the probes of a semi join at level k are bounded: the nearest kept
+\ EXISTS holding it has FACT-BOUND, or none does and its query QUERY-BOUND?.
 : KEPT-BOUND? ( ^plan n -- bool )
    {: plan k:n :}
    plan PLAN-LEVELS @ {: ls:^ :}
    k 1- begin
-      dup 0< if drop true exit then
+      dup 0< if drop plan ls k QUERY-BELOW QUERY-BOUND? exit then
       ls over VEC:AT LEVEL-KIND @ EDGE-EXISTS EDGE-EQ 0=
    while 1- repeat
    ls swap VEC:AT LEVEL-FACTS @ FACT-BOUND and 0<> ;
@@ -1315,6 +1351,119 @@ STRUCTURE from-run DERIVE addr
       ENDOF
    ;MATCH ;
 
+\ Whether var is bound outside the union: by the substitution, the group's
+\ scope or another item.
+: BOUND-OUTSIDE? ( ^plan ^item ^relation n -- bool )
+   {: plan it:^ group:^ var:n :}
+   plan plan PLAN-OUTER @ var LOOKUP NULLABLE:SOME? if true exit then
+   group RELATION-BINDINGS @ var FIND-VAR -1 > if true exit then
+   plan TOP-LEVEL LEVEL-ITEMS @ it var BOUND-ELSEWHERE? ;
+
+\ A layer of bs over under, in the work arena.
+: OVER-LAYER ( ^plan ^layer ^VEC:vector<binding> -- ^layer )
+   {: plan under:^ bs:^ :}
+   plan WORK-AL [type] layer ALLOC:NEW {: l:^ :}
+   bs l LAYER-BINDINGS ! under NULLABLE:SOME l LAYER-UNDER ! l ;
+
+\ The scope a FILTER of the group meets once the union joins it: cols over
+\ the other items' columns over the group's, over the substitution.
+: JOINED-SCOPE ( ^plan ^item ^VEC:vector<binding> ^relation -- ^layer )
+   {: plan it:^ cols:^ group:^ :}
+   plan WORK-AL plan group RELATION-BINDINGS @ SEEN
+   plan TOP-LEVEL LEVEL-ITEMS @ MATCH nullable
+      none OF ENDOF
+      some OF {: items:^ :}
+         items VEC:COUNT 0 ?do
+            items i VEC:AT {: x:^ :}
+            x it OTHER-ITEM? if
+               x ITEM-COLUMNS @ MATCH nullable
+                  none OF ENDOF
+                  some OF {: xs:^ :} plan swap xs OVER-LAYER ENDOF
+               ;MATCH
+            then
+         loop
+      ENDOF
+   ;MATCH plan swap cols OVER-LAYER ;
+
+\ The operands of `=` or sameTerm e, else 0 0.
+: EQUAL-OPERANDS ( ^syntax n -- n n )
+   {: state e:n :}
+   state e OP-EQ OP? if state e NODE-A@ state e NODE-B@ exit then
+   state e OP-SAMETERM OP? 0= if 0 0 exit then
+   state e 0 ARGUMENT@ state e 1 ARGUMENT@ ;
+
+\ Whether `=` or sameTerm e of form f compares the columns of IRIs of one
+\ root.
+: IRIS-EQUAL? ( ^plan n ^form -- bool )
+   {: plan e:n f:^ :}
+   plan TREE e OP-EQ OP? if plan e f PAIR-CLASS IRIS >= exit then
+   plan e f SAME-IRIS? ;
+
+\ Whether node e is a variable a column of cols an index serves binds.
+: INDEXED-VAR? ( ^plan ^VEC:vector<binding> n -- bool )
+   {: plan cols:^ e:n :}
+   plan e FOUND-VAR {: var:n :}
+   var 0< if false exit then
+   cols var FIND-VAR {: k:n :}
+   k 0< if false exit then
+   cols k VEC:AT BARE-COLUMN? ;
+
+\ Whether node e is a variable bound outside the union.
+: OUTSIDE-VAR? ( ^plan ^item ^relation n -- bool )
+   {: plan it:^ group:^ e:n :}
+   plan e FOUND-VAR {: var:n :}
+   var 0< if false exit then
+   plan it group var BOUND-OUTSIDE? ;
+
+\ Whether test e has a conjunct, through `&&` alone, that is IRIS-EQUAL? of
+\ an INDEXED-VAR? and an OUTSIDE-VAR?, its form in PLAN-SCOPE.
+: PROBES? ( ^plan ^item ^VEC:vector<binding> ^relation n -- bool )
+   {: plan it:^ cols:^ group:^ e:n :}
+   plan TREE {: state :}
+   state e OP-AND OP? if
+      plan it cols group state e NODE-A@ RECURSE if true exit then
+      plan it cols group state e NODE-B@ RECURSE exit
+   then
+   state e EQUAL-OPERANDS {: a:n b:n :}
+   a 0= if false exit then
+   plan cols a INDEXED-VAR? plan it group b OUTSIDE-VAR? and
+   plan cols b INDEXED-VAR? plan it group a OUTSIDE-VAR? and or
+   0= if false exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan e plan e FORM-OF IRIS-EQUAL? work mark ARENA:CUT ;
+
+\ Whether a FILTER of the group PROBES? in the scope it meets once the union
+\ joins it.
+: FILTER-PROBED? ( ^plan ^item ^VEC:vector<binding> ^relation -- bool )
+   {: plan it:^ cols:^ group:^ :}
+   plan GROUP-FILTERS MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: fs:^ :}
+   plan TREE {: state :}
+   plan PLAN-SCOPE @ {: outer :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan it cols group JOINED-SCOPE NULLABLE:SOME plan PLAN-SCOPE !
+   false fs VEC:COUNT 0 ?do
+      fs i VEC:AT @ {: f:n :}
+      state f NODE-K N-FILTER = if
+         plan it cols group state f NODE-A@ PROBES?
+         if drop true leave then
+      then
+   loop outer plan PLAN-SCOPE ! work mark ARENA:CUT ;
+
+\ Whether a column of cols an index serves meets, in the WHERE of the group
+\ compiling, a binding outside the union: the substitution's, the group's
+\ or another item's, or a FILTER of the group equates it with one, the
+\ columns of IRIs of one root compared.
+: ARM-PROBED? ( ^plan ^item ^VEC:vector<binding> ^relation -- bool )
+   {: plan it:^ cols:^ group:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT {: c:^ :}
+      c BARE-COLUMN? if
+         plan it group c BINDING-VAR @ BOUND-OUTSIDE?
+         if true unloop exit then
+      then
+   loop plan it cols group FILTER-PROBED? ;
+
 \ Joins a union item of union columns cols, or leaves it unjoined where
 \ UNION-START gave it branches, which keep its JOINED-VARS; early where it
 \ folds before an unlinked driver.
@@ -1333,14 +1482,15 @@ STRUCTURE from-run DERIVE addr
    \ An arm meeting the outer row stops PostgreSQL joining an EXISTS and is
    \ scanned per row under a MINUS: joined, t's branches meet no substitution.
    plan true EXISTS-LEVEL? {: joined:bool :}
-   \ A semi join scans an arm with a WHERE whole per row; a kept EXISTS
-   \ lacking FACT-BOUND would reprobe its ok arms per run.
+   \ A semi join scans an arm with a WHERE whole per row; PostgreSQL, with no
+   \ statistics for a union's columns, misjudges a probe of one without.
    plan MARKER {: k:n :}
    joined k plan PLAN-LEVELS @ VEC:COUNT 2 - = and if
       plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
       l LEVEL-KIND @ EDGE-SEMI EDGE-EQ
       plan TREE dup l LEVEL-NODE @ NODE-A@ FILTER-CALLS-EXISTS? 0= and
       plan it FUSES? 0= and  plan k KEPT-BOUND? and
+      plan it cols group ARM-PROBED? and
    else false then {: flat:bool :}
    rows flat or {: ok:bool :}
    \ PostgreSQL copies a kept EXISTS's qual into each arm of a union it pulls

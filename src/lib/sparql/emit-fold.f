@@ -258,9 +258,11 @@
 \ it is kept. A source union of a semi join's own group, never a MINUS's,
 \ writes its arms' WHERE as ok, as a rows union does, where it does not fuse
 \ (a fused union has no ok), no FILTER of the group calls EXISTS (each
-\ pulled-up arm would copy that test) and the nearest kept EXISTS whose level
-\ holds the semi join's, if any, has a pattern reading a variable bound
-\ outside it; a nested group's branch testing ok is no append member.
+\ pulled-up arm would copy that test), a column of it an index serves meets
+\ a binding outside it, and the nearest kept EXISTS whose level holds the
+\ semi join's has a pattern reading a variable bound outside it, or, where
+\ none does, a constant or VALUES list binds the query's solutions; a nested
+\ group's branch testing ok is no append member.
 \ EXISTS-FACTS finds them in one walk of the statement that binds
 \ each variable by SPARQL's scope at the depth of the context that binds it
 \ first: the root, a sub-SELECT body, which hides those around it, or an
