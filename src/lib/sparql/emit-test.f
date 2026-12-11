@@ -3419,7 +3419,8 @@ private
    u s"  WHERE k <> e UNION ALL SELECT k,k FROM " STR:COUNT-SUB 1 T= ;
 
 \ A walk's first steps from the solutions so far join the seeds to each
-\ source of each branch, an arms union's by a LATERAL subquery.
+\ source of each branch; a sequence's steps join plainly, a predicate's
+\ further steps by a LATERAL subquery.
 : TEST-BRANCH-WALK ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a walk over a union of source unions joins the seeds to each source"
@@ -3428,11 +3429,16 @@ private
    IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: u:str :}
    u s"  AS s JOIN (" STR:COUNT-SUB 4 T=
    u s"  AS s JOIN (SELECT t" STR:COUNT-SUB 0 T=
-   s" a walk over a sequence joins the seeds to it by a LATERAL subquery"
+   s" a walk over a sequence steps plainly, over a predicate by a LATERAL"
    T-LABEL
    s" SELECT * WHERE { ?x <urn:anchor> ?y . ?x (<urn:a>/<urn:a>)+ ?o }"
+   IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: q:str :}
+   q s" s AS s JOIN (" STR:COUNT-SUB 1 T=
+   q s" w AS w JOIN (" STR:COUNT-SUB 1 T=
+   q s" CROSS JOIN LATERAL (SELECT * FROM" STR:COUNT-SUB 0 T=
+   s" SELECT * WHERE { ?x <urn:anchor> ?y . ?x <urn:a>+ ?o }"
    IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
-   s" s AS s CROSS JOIN LATERAL" STR:COUNT-SUB 1 T= ;
+   s" w AS w CROSS JOIN LATERAL (SELECT * FROM" STR:COUNT-SUB 1 T= ;
 
 \ The WHERE group's one walk seed CTE, or first of them, reads union t1 alone
 \ and has the columns.

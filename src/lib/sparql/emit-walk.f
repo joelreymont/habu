@@ -14,11 +14,15 @@
 \ whose column cannot hold it is left out. Only `*` and `?` write its seeds,
 \ which answer it at length zero. Other first steps join the seeds plainly to
 \ each base relation of the steps, a union's branch by branch, so PostgreSQL
-\ estimates them from the seeds. An arms union, and a source union the steps
-\ read whole with two sources in a row of one `from`, which read apart would
-\ scan that table once each, keep a LATERAL subquery ending OFFSET 0, as
-\ further steps do: PostgreSQL takes their work table at ten times the first
-\ steps and would hash-join all the pairs.
+\ estimates them from the seeds. Where each pair is one read of a predicate,
+\ a further step, and a first step over a source union the steps read whole
+\ with two sources in a row of one `from`, which read apart would scan that
+\ table once each, is a LATERAL subquery ending OFFSET 0, one read per row
+\ from the step's start: PostgreSQL takes the work table at ten times the
+\ first steps and would hash-join all the pairs. Other steps, a sequence's
+\ among them, may read a materialized CTE or a join that no read from the
+\ start serves: they join plainly, read once per iteration, where a LATERAL
+\ would read them once per row.
 \ `*` and `?` add each seed as its own end, by UNION, except that `*` from no
 \ given end adds it by UNION ALL beside the walk's rows whose end is not their
 \ seed, so that a LIMIT need not wait for the whole walk; `?`'s rows, not
@@ -99,6 +103,21 @@ private
 
 \ Whether the walk steps more than once: it is not `?`.
 : MORE? ( ^walk -- bool ) WALK-OP @ OP-ZERO-OR-ONE <> ;
+
+\ Whether each pair of path n is one read of a predicate: n is an IRI, a
+\ negated set, or `^` or `|` of such paths.
+: HOP? ( ^syntax n -- bool )
+   {: state path:n :}
+   state path NODE-K N-PATH <> if true exit then
+   state path NEGATED? if true exit then
+   state path OP-INVERSE OP? if state state path NODE-A@ RECURSE exit then
+   state path OP-ALTERNATIVE OP? 0= if false exit then
+   state state path NODE-A@ RECURSE state state path NODE-B@ RECURSE and ;
+
+\ Whether a step from the walk's ends is a LATERAL subquery: HOP? of its
+\ operand.
+: PROBED? ( ^plan ^walk -- bool )
+   {: plan w:^ :} plan TREE w WALK-OPERAND @ HOP? ;
 
 : WALK-CTE-NAME ( ^plan ^walk str -- str )
    {: plan w:^ s:str :} plan TREE w WALK-NAME @ s JOIN$ ;
@@ -1220,7 +1239,7 @@ STRUCTURE term-list DERIVE addr
          top 0= if
             q s" (" +SQL 0 sr plan w q +PAIRS q s" )" +TEXT
          then
-         q w WALK-ONCE @ 0= if sr RELATION-TABLE @ STR:LEN 0= else false then
+         q sr RELATION-TABLE @ STR:LEN 0= plan w PROBED? and
       ENDOF
    ;MATCH {: p:^ lateral:bool :}
    v p lateral 0= c +STEP
@@ -1270,7 +1289,8 @@ STRUCTURE term-list DERIVE addr
       v s"  UNION SELECT " +SQL k if v s" w.k," +SQL then
       v s" p.b" +SQL w KEY? if plan v w +KEY then
       v s"  FROM " +SQL v c +CTE-NAME v s"  AS w" +SQL
-      v w WALK-PAIRS @ w WALK-ONCE @ plan w plan w NEXT-AT STEP-FROM +STEP
+      plan w PROBED? 0= {: plain:bool :}
+      v w WALK-PAIRS @ plain plan w plan w NEXT-AT STEP-FROM +STEP
    then v s" )" +TEXT
    w WALK-CTES @ c LIST-CTE ;
 
