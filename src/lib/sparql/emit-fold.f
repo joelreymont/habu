@@ -521,13 +521,13 @@ private
       ENDOF
    ;MATCH ;
 
-\ The scope the OPTIONAL's FILTERs read: LeftJoin tests them on the rows the
-\ group matched, so its columns are bound as the group binds them.
+\ The scope the OPTIONAL's FILTERs read, made in al: LeftJoin tests them on
+\ the rows the group matched, so its columns are bound as the group binds them.
 : FILTER-SCOPE ( ^plan ^item ^VEC:vector<binding> ^VEC:vector<binding>
-      -- ^VEC:vector<binding> )
-   {: plan it:^ cols:^ scope:^ :}
+      ^ALLOC:allocator -- ^VEC:vector<binding> )
+   {: plan it:^ cols:^ scope:^ al:^ :}
    it ITEM-FILTERS @ LEN 0= if scope exit then
-   plan WORK-AL scope COPY-SCOPE {: seen:^ :}
+   al scope COPY-SCOPE {: seen:^ :}
    plan seen cols NULLABLE:NONE false MEET-ALL seen ;
 
 \ The OPTIONAL's derived table: its group's FROM and WHERE, or for a union's
@@ -827,10 +827,10 @@ private
 
 \ Appends `LEFT JOIN` and the OPTIONAL's table to r's FROM, its meetings in on:
 \ a lateral where GATED-OPTIONAL?, its stands before the join, else the group's
-\ FROM, its WHERE in on, or a derived table.
+\ FROM, its WHERE in on, or a derived table; answers FILTER-SCOPE, made in al.
 : +OPTIONAL-TABLE ( ^plan ^item ^VEC:vector<binding> ^relation ^clause
-      -- ^VEC:vector<binding> )
-   {: plan it:^ cols:^ r:^ on:^ :}
+      ^ALLOC:allocator -- ^VEC:vector<binding> )
+   {: plan it:^ cols:^ r:^ on:^ al:^ :}
    r RELATION-FROM @ {: from:^ :} r RELATION-BINDINGS @ {: bs:^ :}
    plan it cols bs GATED-OPTIONAL? {: gated:bool :}
    it ITEM-BRANCHES @ MATCH nullable
@@ -852,8 +852,9 @@ private
    {: met :}
    plan it cols t alias met plan it cols bs cols true SEEN-MERGES MET-FROM
    {: own :}
-   \ Before ADOPT-ALL, which consumes a list longer than the scope.
-   plan it cols bs FILTER-SCOPE {: seen:^ :}
+   \ After MET-FROM, whose NAME-MERGES renames in place the bindings seen
+   \ copies; before ADOPT-ALL, which consumes a list longer than the scope.
+   plan it cols bs al FILTER-SCOPE {: seen:^ :}
    plan it cols t alias own plan it cols bs seen false SEEN-MERGES MET-FROM
    {: u :}
    r s"  LEFT JOIN " +JOIN
@@ -880,12 +881,14 @@ private
 : +ON ( ^plan ^item ^VEC:vector<binding> ^relation ^rel ^ALLOC:allocator -- )
    {: plan it:^ cols:^ r:^ from:^ al:^ :}
    plan al CLAUSE-IN {: on:^ :}
+   \ The table's scratch ends before +FILTERS, whose EXISTS compiles the
+   \ next level; what +FILTERS reads of the table, on and seen, is in al.
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan it cols r on +OPTIONAL-TABLE {: seen:^ :}
+   plan it cols r on al +OPTIONAL-TABLE {: seen:^ :}
+   work mark ARENA:CUT
    plan PLAN-FILTERING @ {: was :}  r NULLABLE:SOME plan PLAN-FILTERING !
    plan seen it ITEM-FILTERS @ s" " on +FILTERS
    was plan PLAN-FILTERING !
-   work mark ARENA:CUT
    from s"  ON " +TEXT
    on CLAUSE-EMPTY? if from s" true" +TEXT else plan from on +CLAUSE then ;
 
