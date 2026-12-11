@@ -10049,6 +10049,10 @@ private
    e s" (SELECT u.s AS c1, u.o AS c2 FROM t.d AS u WHERE u.ok) AS t2 "
    STR:COUNT-SUB 1 T=
    e s" u.d" STR:COUNT-SUB 0 T=
+   s" a subject typed only under an OPTIONAL tests d" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p> ?o OPTIONAL { ?f <urn:subject> ?s . ?s a <urn:k> } }"
+   al CARRY-SCOPE-SQL {: h:str :}
+   h s" FROM t.d AS u WHERE u.ok AND u.d)" STR:COUNT-SUB 1 T=
    s" a subject typed elsewhere tests d where its slot carries no type" T-LABEL
    s" SELECT ?o WHERE { ?f <urn:subject> ?s . ?s a <urn:k> . ?s <urn:q> ?o }"
    al CARRY-SCOPE-SQL {: f:str :}
