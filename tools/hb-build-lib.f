@@ -52,6 +52,7 @@ TYPED-VARIABLE HBB-JSON bool
 variable HBB-REPORT-JSON
 variable HBB-SIZE-REPORT
 variable HBB-NAMES
+TYPED-VARIABLE HBB-READ-BACK bool
 TYPED-VARIABLE HBB-TARGET RTARGET:resolved-target
 variable HBB-START-NS
 variable HBB-ELAPSED-NS
@@ -142,6 +143,7 @@ variable HBB-ELAPSED-NS
    0 HBB-REPORT-JSON !
    0 HBB-SIZE-REPORT !
    0 HBB-NAMES !
+   false HBB-READ-BACK !
    RTARGET:HOST-TARGET HBB-TARGET ! ;
 
 : HBB-INC-I ( -- )
@@ -172,6 +174,7 @@ variable HBB-ELAPSED-NS
    HBB-I @ s" --report-json" HBB-ARG= if -1 HBB-REPORT-JSON ! HBB-INC-I true exit then
    HBB-I @ s" --size-report" HBB-ARG= if -1 HBB-SIZE-REPORT ! HBB-INC-I true exit then
    HBB-I @ s" --names" HBB-ARG= if -1 HBB-NAMES ! HBB-INC-I true exit then
+   HBB-I @ s" --read-back-facts" HBB-ARG= if true HBB-READ-BACK ! HBB-INC-I true exit then
    HBB-I @ s" --target" HBB-ARG= if HBB-TARGET-OPTION true exit then
    HBB-I @ HBB-ARG$ s" --" STR:= if HBB-INC-I false exit then
    HBB-ENGINE @ if HBB-I @ s" -o" HBB-ARG= if false exit then then
@@ -417,6 +420,7 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    HBB-JSON @ REJECTION:JSON!
    HBB-NAMES @ 0<> HBB-WASM? 0= and if HBB-NAMES-WASM-ONLY then
    HBB-NAMES @ 0<> LINKER:WASM-NAMES!
+   HBB-READ-BACK @ HB-BUILD-CORE:READ-BACK-FACTS!
    HBB-ENGINE @ if
       [: HBB-PREPARE-GOT HBB-GOT$ ;] HBB-TARGET @ HB-BUILD-CORE:ENGINE
    else

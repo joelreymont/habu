@@ -1,6 +1,7 @@
 \ check-hook.f - the checks the compiler calls: CHECK:DEFINITION on each
-\ definition's source, IMMEDIATE-CHECK before an immediate word inside one, and
-\ the facts text each record takes.
+\ definition's source, IMMEDIATE-CHECK before an immediate word inside one, the
+\ facts text each record takes, and FACTS-MISREADS, the read-back of those texts
+\ on demand.
 
 package CHECK
 EXPORT TFAM:MEMBER-SYM!
@@ -133,8 +134,7 @@ TCSIG-A-CELL RESERVED-PTR-U8-CELL CREATED-SIG
    EXIT-STATUS:REJECTED throw ;
 
 
-\ Appends sym's tags at TEXT-LEN, after the effect FACTS-SAID? left
-\ in TEXT.
+\ Appends sym's tags at TEXT-LEN, after the effect text TEXT holds.
 : FACTS-TAGS ( n -- )
    {: sym:n :}
    sym PDECL-FIND {: cnt:n t:str kept:bool :}
@@ -651,8 +651,6 @@ private
       then
    loop ;
 
-\ Whether primitive entry k is an active effect of sym; MORE-EFFECTS?: whether
-\ one follows entry k.
 : EFFECT-OF? ( n n -- bool ) {: sym:n k:n :} k PE-ACTIVE?  k PE-SYM@ sym =  and ;
 
 : MORE-EFFECTS? ( n n -- bool )
@@ -670,15 +668,18 @@ private
    TEXT-LEN @ 0 >  RQM @ 0=  and ;
 
 
+: .SYM ( n -- )
+   {: sym:n :}
+   sym SYM-PKG$ {: ks:str :} ks STR:LEN 0 <> if ks ERROR-TEXT:TYPE s" :" ERROR-TEXT:TYPE then
+   sym SYM-NAME$ ERROR-TEXT:TYPE ;
+
 \ Stops the build at primitive sym, whose effects TEXT cannot say in
 \ part pa pu: an engine without that text would reject every call of it as
 \ undefined.
 : EFFECTS-UNSAID ( str n -- )
    {: ps:str sym:n :}
    s" checker: facts text does not say " ERROR-TEXT:TYPE  ps ERROR-TEXT:TYPE
-   s"  of primitive " ERROR-TEXT:TYPE
-   sym SYM-PKG$ {: ks:str :} ks STR:LEN 0 <> if ks ERROR-TEXT:TYPE s" :" ERROR-TEXT:TYPE then
-   sym SYM-NAME$ ERROR-TEXT:TYPE
+   s"  of primitive " ERROR-TEXT:TYPE  sym .SYM
    s" : " ERROR-TEXT:TYPE
    TEXT TEXT-LEN @ >str EXIT-STATUS:INTERNAL die ;
 
@@ -696,7 +697,7 @@ private
    sym FACTS-TAGS
    RQM @ 0 <> if s" the tags" sym EFFECTS-UNSAID then
    more 0= if RES-TRUE exit then
-   \ Each overload's render clears RQM (REND-PASS), so each is asked at once.
+   \ Each overload's render clears RQM, so each is asked before the next.
    #PE @ k 1 + ?do
       sym i EFFECT-OF? if
          i REND-OVERLOAD drop
@@ -726,8 +727,7 @@ private
    {: ps:str ns:str :}
    ps SYM-PRIVATE ns CHECKER-PKG-SYM? EFFECTS-FACTS ;
 
-\ Whether sym's newest active effect has a facts text (FACTS-SAID?) that does
-\ not read back as it (FACTS-SAME?).
+\ Whether sym's newest active effect has a facts text that reads back as another effect.
 : READ-BACK-MISS? ( n -- bool )
    {: sym:n :}
    sym USIG-NEWEST {: rec1:n :}
@@ -743,9 +743,15 @@ private
    k PE-EFF@ FACTS-SAID-AT? 0= if RES-FALSE exit then
    sym  k PE-EFF@ FACTS-SAME-AT? 0= ;
 
-\ Whether a build asks sym's effects for a facts text: a package's own
-\ primitive (OWNED-FACTS) or a word of WL:PRIMITIVES (PRIMITIVE-FACTS), never a
-\ keyword's effect (`s"`), which no record holds.
+\ TEXT holds sym's facts text, kept by the read-back that misread it.
+: .MISREAD ( n -- )
+   {: sym:n :}
+   s" checker: facts text of " ERROR-TEXT:TYPE  sym .SYM
+   s"  reads back as another effect: " ERROR-TEXT:TYPE
+   TEXT TEXT-LEN @ >str ERROR-TEXT:TYPE  S\" \n" ERROR-TEXT:TYPE ;
+
+\ Whether a build asks sym's effects for a facts text: an owned primitive or a
+\ word of WL:PRIMITIVES, never a keyword's (`s"`).
 : LINKED-PRIM? ( n -- bool )
    {: sym:n :}
    sym SYM-PKG$ STR:LEN 0 <> if RES-TRUE exit then
@@ -761,18 +767,17 @@ private
    sym PRIM-FIRST-IDX {: first:n :}
    first 0=  sym LINKED-PRIM? 0=  or if 0 exit then
    first 1 - {: k:n :}
-   sym k PE-READ-BACK-MISS? if 1 else 0 then
+   sym k PE-READ-BACK-MISS? if sym .MISREAD 1 else 0 then
    #PE @ k 1 + ?do
-      sym i EFFECT-OF? if sym i PE-READ-BACK-MISS? if 1 + then then
+      sym i EFFECT-OF? if sym i PE-READ-BACK-MISS? if sym .MISREAD 1 + then then
    loop ;
 
 public
 \ How many symbols' newest effects and linked primitives' effects have a facts
-\ text that does not read back as the effect: a renderer or parser defect. The
-\ parse-back runs only when asked, never on a definition's or a build's path.
-: FACTS-READ-BACK-MISSES ( -- n )
+\ text that reads back as another effect: a renderer or parser defect.
+: FACTS-MISREADS ( -- n )
    0  SYM-N @ 1 ?do
-      i READ-BACK-MISS? if 1 + then
+      i READ-BACK-MISS? if i .MISREAD 1 + then
       i PRIM-READ-BACK-MISSES +
    loop ;
 

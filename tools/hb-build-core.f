@@ -60,6 +60,7 @@ create KERNEL-DIR PATH-CAP allot  variable KERNEL-DIR-U
 create KERNEL-PATH PATH-CAP allot  variable KERNEL-U
 create INPUTS-PATH PATH-CAP allot  variable INPUTS-U
 TYPED-VARIABLE KERNEL-ENGINE? bool
+TYPED-VARIABLE READ-BACK? bool
 \ the build's target, which every build stores before PATHS
 TYPED-VARIABLE TARGET RTARGET:resolved-target
 DYNAMIC-BUFFER TEXT u8                  \ the end file's text until it is written
@@ -364,6 +365,25 @@ TYPED-VARIABLE RECORD-CELL nullable<VEC:vector<u8>>   \ an inputs file's bytes w
    TEXT-RELEASE ;
 
 
+\ Runs before the close, while the checker holds the build's effects: in a cold
+\ build those its sources and primitive specs gave, not ones read from texts.
+: READ-BACK ( -- )
+   READ-BACK? @ 0= if exit then
+   CHECK:FACTS-MISREADS {: n:n :}
+   n 0= if exit then
+   s" E-COMP-STATE" REJECTION:OPEN
+   n REJECTION:EMIT-U
+   s"  facts texts read back as another effect, each listed above" REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" fix the renderer or the facts parser so each listed text reads back as its effect" REJECTION:EMIT-STR
+   EXIT-STATUS:INTERNAL REJECTION:STOP ;
+
+\ The link writes the primitives' facts texts last, so READ-BACK follows it.
+: WRITE-OUT ( -- )
+   OUT$ LINKER:WRITE
+   READ-BACK ;
+
+
 \ Seals every package the build holds, so no program source reopens one, and
 \ makes the C2-MEM entries it holds scoped entries to that source.
 : SEAL-ENGINE ( -- )
@@ -417,7 +437,7 @@ TYPED-VARIABLE RECORD-CELL nullable<VEC:vector<u8>>   \ an inputs file's bytes w
    SEAL-ENGINE
    REQUIRE-REG:COUNT false END-WRITE
    END$ INCLUDE-FILE
-   OUT$ LINKER:WRITE ;
+   WRITE-OUT ;
 
 
 \ A program's entry is its global MAIN; a program that defines none is
@@ -451,7 +471,7 @@ TYPED-VARIABLE RECORD-CELL nullable<VEC:vector<u8>>   \ an inputs file's bytes w
    ENTRY-CLOSE
    app true END-WRITE
    END$ INCLUDE-FILE
-   OUT$ LINKER:WRITE ;
+   WRITE-OUT ;
 
 
 \ A Wasm module's kernel words load ahead of the program, so its words and the
@@ -466,7 +486,7 @@ TYPED-VARIABLE RECORD-CELL nullable<VEC:vector<u8>>   \ an inputs file's bytes w
    SRC$ ENTRY-FILE
    ENTRY-CLOSE
    s" src/habu/app-end.f" INCLUDE-FILE
-   OUT$ LINKER:WRITE ;
+   WRITE-OUT ;
 
 \ The start of the tree's public word PKG:NAME, which the open build compiled.
 : TREE-WORD ( str str -- n )
@@ -670,6 +690,9 @@ SUM-U 32 + constant HEAD-U
    then ;
 
 public
+
+\ Whether the builds that follow count their misread facts texts and fail on one.
+: READ-BACK-FACTS! ( bool -- ) READ-BACK? ! ;
 
 \ Writes this tree's kernel object unless the last one written still holds (ADOPT?), then reads it for the builds
 \ that follow; run from the tree's root with an empty registry, its files load from the tree whatever the caller's root.

@@ -1,5 +1,6 @@
 \ warm-engine.f - a warm engine build writes the engine a cold build does. A
-\ copy of the checkout's sources is built cold, its checker.f gains data at its
+\ copy of the checkout's sources is built cold, reading back every facts text
+\ against its original (--read-back-facts). Its checker.f then gains data at its
 \ end, which moves every later file's data, and the copy is built again, warm
 \ over the first build's out root and cold into a fresh one. Then its linker.f
 \ gains a comment line, which leaves the engine's bytes unchanged, and is built
@@ -51,27 +52,29 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
    s" warm-engine: exited " type rc .
    s" stdout: " type CMD:OUT$ type cr  s" stderr: " type CMD:ERR$ type cr ;
 
-\ The candidate builds the copy's engine to dst, with out as its out root, and
-\ answers its status.
-: RUN-BUILD ( CMD:command str str -- CMD:command n )
-   {: out:str dst:str :}
+\ The candidate builds the copy's engine to dst, with out as its out root,
+\ reading back its facts texts when asked, and answers its status.
+: RUN-BUILD ( CMD:command str str bool -- CMD:command n )
+   {: out:str dst:str facts:bool :}
    CMD:RESET
    s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+  s" --" CMD:ARG+
-   s" --engine" CMD:ARG+  s" -o" CMD:ARG+  dst AT$ CMD:ARG+
+   s" --engine" CMD:ARG+
+   facts if s" --read-back-facts" CMD:ARG+ then
+   s" -o" CMD:ARG+  dst AT$ CMD:ARG+
    s" HABU_OUT" out AT$ CMD:ENV+
    s" TMPDIR" s" tmp" AT$ CMD:ENV+
    s" tree" AT$ CMD:CWD!
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
-: BUILD ( CMD:command str str -- CMD:command )
+: BUILD ( CMD:command str str bool -- CMD:command )
    RUN-BUILD {: rc:n :}
    rc 0<> if rc SHOW then
    rc 0 T= ;
 
 \ The build is rejected for realpath's entry.
 : REJECTED ( CMD:command str str -- CMD:command )
-   RUN-BUILD {: rc:n :}
+   false RUN-BUILD {: rc:n :}
    rc EXIT-STATUS:DATAERR <> if rc SHOW then
    rc EXIT-STATUS:DATAERR T=
    CMD:ERR$ s" E-PRIM-CELLS" STR:CONTAINS? TTRUE
@@ -160,18 +163,18 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
 
 : BUILDS ( CMD:command -- CMD:command )
    s" the copy builds cold" T-LABEL
-   s" out-warm" s" first-hb" BUILD
+   s" out-warm" s" first-hb" true BUILD
    SHARED-UTIL
    KEEP-ICODES
    PAD
    s" the padded copy builds warm" T-LABEL
-   s" out-warm" s" warm-hb" BUILD
+   s" out-warm" s" warm-hb" false BUILD
    SAME-ICODES
    s" the padded copy builds cold" T-LABEL
-   s" out-cold" s" cold-hb" BUILD
+   s" out-cold" s" cold-hb" false BUILD
    NOTE
    s" the noted copy builds warm" T-LABEL
-   s" out-warm" s" warm-hb-2" BUILD
+   s" out-warm" s" warm-hb-2" false BUILD
    WIDEN
    s" an entry whose cells differ from hb's is rejected" T-LABEL
    s" out-warm" s" wide-hb" REJECTED ;

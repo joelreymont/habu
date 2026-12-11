@@ -1,6 +1,7 @@
 \ hb-build.f - the native build command (tools/hb-build-lib.f).
 \   bin/hb --load tools/hb-build.f -- [--engine | --repl | --json-errors]
-\     [--target name] [--names] [--size-report] [--report-json] [source.f] -o out
+\     [--target name] [--names] [--size-report] [--report-json]
+\     [--read-back-facts] [source.f] -o out
 \ This tree's hb under --engine, a stripped program, or under --repl hb with the
 \ source's files, linked in this process (tools/hb-build-core.f). The source
 \ defines a checked global MAIN ( -- ), any other effect rejected, which --repl's
@@ -8,6 +9,8 @@
 \ --target names the build's target, a name RTARGET:PLATFORM? takes whose code
 \ the linker places; the host's by default.
 \ --names gives a Wasm module a name section naming each word's function.
+\ --read-back-facts, after the link, reads every facts text back against the
+\ effect it says and fails the build, listing each, if one reads back as another.
 
 require src/lib/error.f
 require src/lib/string.f
