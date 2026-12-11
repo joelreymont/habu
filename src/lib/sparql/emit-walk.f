@@ -1042,11 +1042,11 @@ STRUCTURE term-list DERIVE addr
    plan [: plan w NEW-NODE-TEST t NODE-TEST-TEST ! ;] IN-STATEMENT
    t NODE-TEST-TEST @ ;
 
-\ Whether the node is variable var.
+\ Whether the node is variable var; asking interns nothing.
 : VAR-IS? ( ^plan n n -- bool )
    {: plan node:n var:n :}
-   plan TREE node VARIABLE? 0= if false exit then
-   plan node VAR var = ;
+   plan node FOUND-VAR {: found:n :}
+   found 0< 0= found var = and ;
 
 \ Whether the item binds var to a node of its graph: a joined triple's
 \ subject or object, or a walk's end when none is given: one answers itself.

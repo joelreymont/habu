@@ -562,11 +562,13 @@ ENUM last-union
       then
    loop drop drop out s" )" +TEXT out ;
 
-\ The substitution's binding of the end when it binds it always.
+\ The substitution's binding of the end when it binds it always, none for a
+\ variable the frame has not met; asking interns nothing.
 : OUTER-ALWAYS ( ^plan n -- nullable<binding> )
    {: plan node:n :}
-   plan TREE node VARIABLE? 0= if NULLABLE:NONE exit then
-   plan plan PLAN-OUTER @ plan node VAR BOUND-IN MATCH nullable
+   plan node FOUND-VAR {: var:n :}
+   var 0< if NULLABLE:NONE exit then
+   plan plan PLAN-OUTER @ var BOUND-IN MATCH nullable
       none OF NULLABLE:NONE ENDOF
       some OF
          dup BINDING-ALWAYS? if NULLABLE:SOME else drop NULLABLE:NONE then

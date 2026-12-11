@@ -381,14 +381,6 @@ STRUCTURE extension DERIVE addr
    list LEN 0= if false exit then
    plan top [: list swap NUMBER-LISTED? ;] READS-ANY? ;
 
-\ Whether the end's value is given, as GIVEN? says, a variable the frame has
-\ not yet met being none.
-: MET-GIVEN? ( ^plan n -- bool )
-   {: plan node:n :}
-   plan TREE node VARIABLE? 0= if true exit then
-   plan node FOUND-VAR 0< if false exit then
-   plan node GIVEN? ;
-
 \ Whether walk end n is a variable r binds always, an unfolded joined item
 \ of items before at binds, or var with sure.
 : END-BOUND? ( ^plan ^VEC:vector<item> n ^relation n bool n -- bool )
@@ -649,7 +641,7 @@ STRUCTURE extension DERIVE addr
          else x ITEM-KIND @ KIND-PATH KIND-EQ if
             x ITEM-NODE @ {: t:n :}
             state t NODE-A@ {: s:n :} state t NODE-C@ {: o:n :}
-            plan s MET-GIVEN? plan o MET-GIVEN? or if false else
+            plan s GIVEN? plan o GIVEN? or if false else
                plan items i r var sure s END-BOUND?
                plan items i r var sure o END-BOUND? or
             then if items i JOINS-END else -2 then
