@@ -32,12 +32,12 @@
 \ FILTERs, an EXISTS in a BIND or a projection, a sub-SELECT at any depth,
 \ in an EXISTS too, that is sliced or whose value depends on read order
 \ (SAMPLE, GROUP_CONCAT, MIN, MAX, SUM, AVG), and a nested OPTIONAL where an
-\ EXISTS around the OPTIONAL substitutes a binding or is volatile stop it,
-\ and such an OPTIONAL's text is the LEFT JOIN's alone. The lateral
-\ writes the group once more for each meeting, and its derived table takes
-\ an alias where the group would join as it is, so an OPTIONAL takes one
-\ only where these reads keep the reads so far within MOST; else it is a
-\ plain LEFT JOIN. A merged value of
+\ EXISTS or MINUS around the OPTIONAL substitutes a binding or is volatile
+\ stop it, and such an OPTIONAL's text is the LEFT JOIN's alone. The
+\ lateral writes the group once more for each meeting, and its derived
+\ table takes an alias where the group would join as it is, so an
+\ OPTIONAL takes one only where these reads keep the reads so far within
+\ MOST; else it is a plain LEFT JOIN. A merged value of
 \ the bindings so far that the item binds maybe, or that an OPTIONAL binds,
 \ is named before the item joins; so is one an EXISTS's substitution merges
 \ that the group's FILTERs read, which each of its lookups merges again, and
@@ -124,15 +124,15 @@
 \ bind always every variable it shares with them (an arm shows the CTE's
 \ value, where a maybe binding needs the first bound of the two), a branch
 \ binds one of those natively, of its root or through its shape's `in` for
-\ a term (else every arm hashes), no EXISTS around it substitutes a binding
-\ or is volatile, as a CTE at the WITH reads no enclosing row and that row
-\ already cuts r, and it has no given subject or object, which PostgreSQL
-\ pushes into each branch itself; any other union is one derived table. Each
-\ union that meets the first two conditions, joined by arms or not, folds
-\ before the first joined item, in connected order, that shares no variable
-\ with the solutions so far, whose rows would multiply the arms' CTE; any
-\ other union folds after the joined items up to the next walk or the run's
-\ end.
+\ a term (else every arm hashes), no EXISTS or MINUS around it substitutes
+\ a binding or is volatile, as a CTE at the WITH reads no enclosing row and
+\ that row already cuts r, and it has no given subject or object, which
+\ PostgreSQL pushes into each branch itself; any other union is one derived
+\ table. Each union that meets the first two conditions, joined by arms or
+\ not, folds before the first joined item, in connected order, that shares
+\ no variable with the solutions so far, whose rows would multiply the
+\ arms' CTE; any other union folds after the joined items up to the next
+\ walk or the run's end.
 \
 \ A UNION of groups each holding only triples, BINDs, GRAPHs of such groups
 \ and FILTERs reading only variables its other members name joins by arms as
@@ -141,11 +141,11 @@
 \ Union (SPARQL 1.1 section 18.5). It folds where a union of sources does,
 \ by arms or as one derived table. Any other UNION of groups is a
 \ materialized CTE at the WITH, joined by name, where it has two or more
-\ kept branches, reads no enclosing row (no EXISTS around it substitutes a
-\ binding or is volatile), is in no walk's steps, has no given end and
-\ meets no maybe binding in its own FROM item or as the group of an
-\ OPTIONAL's lateral, which a CTE, being no index, would read whole for each
-\ row; else it is one derived table.
+\ kept branches, reads no enclosing row (no EXISTS or MINUS around it
+\ substitutes a binding or is volatile), is in no walk's steps, has no
+\ given end and meets no maybe binding in its own FROM item or as the group
+\ of an OPTIONAL's lateral, which a CTE, being no index, would read whole
+\ for each row; else it is one derived table.
 \ PostgreSQL cannot pull such a union up into the query, so where it
 \ estimates one outer row it may put the derived table inside a Nested Loop
 \ with no Material node and evaluate the whole union again for each outer
@@ -158,11 +158,12 @@
 \
 \ A group of two or more items, compiled with the enclosing items so far
 \ and holding a union that is no rows union or an OPTIONAL that joins by
-\ branch, first joins its reach, unless an EXISTS around it substitutes a
-\ binding: a statement CTE of the distinct values of V, the variables the
-\ triples of the group's first run of joined items bind that the enclosing
-\ items' single-source triples bind too, or that an enclosing sub-SELECT
-\ reading no enclosing row and in no walk's steps binds always. Its body
+\ branch, first joins its reach, unless an EXISTS or MINUS around it
+\ substitutes a binding: a statement CTE of the distinct values of V, the
+\ variables the triples of the group's first run of joined items bind that
+\ the enclosing items' single-source triples bind too, or that an
+\ enclosing sub-SELECT reading no enclosing row and in no walk's steps
+\ binds always. Its body
 \ replays those enclosing triples, joined to the reach of the enclosing
 \ group where one shares a variable, and reads each such sub-SELECT that
 \ binds a variable of V from a materialized CTE at the WITH, which the
@@ -1197,12 +1198,13 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
       then
    loop plan f END-FINDER ;
 
-\ Appends `EXISTS (SELECT 1 FROM ` from and +PIECE-WHERE's piece p of cond,
-\ ending in ` OFFSET 0` when once.
-: +MINUS-PIECE ( ^rel ^rel ^clause ^VEC:vector<n> ^VEC:vector<gate>
+\ Appends `EXISTS (`, with where it is no NULL-PTR, `SELECT 1 FROM `, from
+\ and +PIECE-WHERE's piece p of cond, ending in ` OFFSET 0` when once.
+: +MINUS-PIECE ( ^rel ^rel ^rel ^clause ^VEC:vector<n> ^VEC:vector<gate>
       ^VEC:vector<n> n bool -- )
-   {: v:^ from:^ cond:^ at:^ gs:^ ls:^ p:n once:bool :}
-   v s" EXISTS (SELECT 1 FROM " +SQL v from +REL
+   {: v:^ from:^ with:^ cond:^ at:^ gs:^ ls:^ p:n once:bool :}
+   v s" EXISTS (" +SQL with NULL-PTR <> if v with +REL then
+   v s" SELECT 1 FROM " +SQL v from +REL
    v cond at gs ls p +PIECE-WHERE
    once if v s"  OFFSET 0" +SQL then v s" )" +SQL ;
 
@@ -1216,12 +1218,11 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
       or
    loop ;
 
-\ Appends the item's FROM items to from, or its solutions as a derived
+\ Appends the group's FROM items t to from, or its solutions as a derived
 \ table where it has none; answers its columns and the WHERE for the meets.
-: +MINUS-FROM ( ^plan ^item ^VEC:vector<binding> ^rel
+: +MINUS-FROM ( ^plan ^rel nullable<clause> ^VEC:vector<binding> ^rel
       -- ^VEC:vector<binding> ^clause )
-   {: plan it:^ cols:^ from:^ :}
-   it ITEM-TABLE @ {: t:^ :} it ITEM-WHERE @ {: where:nullable<clause> :}
+   {: plan t:^ where cols:^ from:^ :}
    t EMPTY? 0= if
       from t +REL cols
       where MATCH nullable
@@ -1233,29 +1234,132 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    plan t where cols DERIVED-TABLE {: d:^ ds:^ :}
    plan d ds from +TABLE work mark ARENA:CUT plan NEW-CLAUSE ;
 
+\ The CTE list a group compiled now writes to: the statement's where it is
+\ ROW-FREE?, else a new one, in the statement's allocator, that the EXISTS or
+\ MINUS around the group writes as its own WITH.
+: NEW-HOME ( ^plan -- ^ctes )
+   {: plan :}
+   plan ROW-FREE? if plan PLAN-CTES @ exit then
+   plan PLAN-STATEMENT @ TEXTS-AL @ NEW-CTES ;
+
+\ The first CTE of a home NEW-HOME made, none where it is the statement's.
+: HOME-FIRST ( ^plan ^ctes -- nullable<cte> )
+   {: plan home:^ :}
+   home plan PLAN-CTES @ = if NULLABLE:NONE exit then home CTES-FIRST @ ;
+
+\ Whether a triple binds var, at no end of a path that may match zero
+\ length, and no member of the group but its triples and FILTERs names var.
+: MINUS-SHARED? ( ^plan n n -- bool )
+   {: plan group:n var:n :}
+   plan TREE {: state :}
+   false state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: part:n :}
+      state part NODE-K {: k:n :}
+      k N-TRIPLE = k N-OBJECTS = or if
+         state part NODE-B@ {: p:n :}
+         state p NODE-K N-PATH = if state p MATCHES-EMPTY? 0= else true then
+         plan part var PATTERN-BINDS? and or
+      else
+         k N-FILTER <> if
+            plan part [: var = ;] READS-ANY? if drop false exit then
+         then
+      then
+      state list NODE-B@
+   repeat drop ;
+
+\ A layer over the substitution of r's bindings bound always whose variable
+\ is MINUS-SHARED? and no substitution binds: bound on both sides of every
+\ pair, it is compatible where equal; none where none is.
+: MINUS-LAYER ( ^plan n ^relation -- nullable<layer> )
+   {: plan group:n r:^ :}
+   r RELATION-BINDINGS @ {: scope:^ :}
+   plan AL 0 BINDINGS-IN {: bs:^ :}
+   scope VEC:COUNT 0 ?do
+      scope i VEC:AT {: x:^ :} x BINDING-VAR @ {: var:n :}
+      x BINDING-ALWAYS? plan plan var NAME-NUMBER OUTER-NAMED? 0= and
+      plan var BLANK-VAR? 0= and if
+         plan group var MINUS-SHARED? if x bs COPY-BINDING then
+      then
+   loop
+   bs VEC:COUNT 0= if NULLABLE:NONE exit then
+   plan AL [type] layer ALLOC:NEW {: l:^ :}
+   bs l LAYER-BINDINGS ! plan PLAN-OUTER @ l LAYER-UNDER ! l NULLABLE:SOME ;
+
 \ Minus: NOT EXISTS a row of P that meets the scope with a shared variable
 \ bound on both sides, apart as a negated EXISTS; nothing when none can be.
-: MINUS-STEP ( ^plan ^item ^VEC:vector<binding> ^relation -- )
-   {: plan it:^ cols:^ r:^ :}
+\ The group compiles here, against the items before it as at ITEMS, with
+\ MINUS-LAYER as the substitution.
+: MINUS-STEP ( ^plan ^VEC:vector<item> n ^relation -- )
+   {: plan items:^ at:n r:^ :}
+   items at VEC:AT {: it:^ :} it ITEM-NODE @ {: node:n :}
+   plan TREE node NODE-A@ {: group:n :}
+   \ As in EXISTS+, the group's rels are a's, its leaves the statement's.
+   plan PLAN-REGION @ {: enclosing :} plan NESTED-REGION {: a:^ :}
+   a NULLABLE:SOME plan PLAN-REGION !
+   plan AL {: al:^ :} plan TEXTS {: was:^ :}
+   a REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
+   plan AL at [type] item VEC:NEW {: before:^ :}
+   at 0 ?do items i VEC:AT @ before i VEC:AT ! loop
+   \ The level is found again by index: pushes may move the levels.
+   plan PLAN-LEVELS @ VEC:COUNT 1- {: top:n :}
+   plan PLAN-LEVELS @ top VEC:AT LEVEL-ITEMS @ {: was-items :}
+   before NULLABLE:SOME plan PLAN-LEVELS @ top VEC:AT LEVEL-ITEMS !
+   plan group r MINUS-LAYER {: layer :}
+   plan PLAN-OUTER @ {: outer :}
+   layer NULLABLE:SOME? if plan layer PUSH-OUTER else 0 0 then
+   {: binders:n base:n :}
+   plan PLAN-HOME @ {: was-home:^ :} plan NEW-HOME {: home:^ :}
+   home plan PLAN-HOME !
+   plan PLAN-GRAPH @ {: graph:str :} it ITEM-GRAPH @ plan PLAN-GRAPH !
+   plan PLAN-FILTERING @ {: level :}  NULLABLE:NONE plan PLAN-FILTERING !
+   plan TABLE-MARK {: reads:n added:n :}
+   plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
+   plan EDGE-MINUS node NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
+   plan group before NULLABLE:SOME CLOSED {: g:^ :}
+   plan POP-LEVEL
+   plan PLAN-UNJOINED @ {: holds:bool :}
+   \ ITEM-READS: the group's reads, or 0 where its fold appended a CTE.
+   plan ADDED-CTES added = if plan PLAN-READS @ reads - else 0 then
+   it ITEM-READS !
+   level plan PLAN-FILTERING !  graph plan PLAN-GRAPH !
+   was-home plan PLAN-HOME !
+   layer NULLABLE:SOME? if plan outer binders base POP-OUTER then
+   was-items plan PLAN-LEVELS @ top VEC:AT LEVEL-ITEMS !
+   g RELATION-EMPTY? if
+      held plan PLAN-UNJOINED !
+      al plan PLAN-AL ! was plan PLAN-TEXTS ! enclosing plan PLAN-REGION !
+      a END-REGION exit
+   then
+   held holds or plan PLAN-UNJOINED !  holds it ITEM-UNJOINED !
+   g RELATION-BINDINGS @ {: cols:^ :}
+   plan home HOME-FIRST {: first :}
+   first NULLABLE:SOME? if plan NEW-SQL dup first +WITH else NULL-PTR then
+   {: with:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
-   plan scope cols SHARING {: sharing:n :}
-   sharing 0= if exit then
-   \ Cuts the item's own column list: nothing reads it after.
+   \ A substituted variable is shared, bound on both sides.
+   plan scope cols SHARING layer NULLABLE:SOME? if 2 max then {: sharing:n :}
+   sharing 0= if
+      al plan PLAN-AL ! was plan PLAN-TEXTS ! enclosing plan PLAN-REGION !
+      a END-REGION exit
+   then
+   \ Cuts the group's own column list: nothing reads it after.
    plan scope cols KEEP-MET
    plan scope cols MINUS-GATES? it ITEM-READS @ 0<> and {: gating:bool :}
    \ Only a CASE writes the table more than once, so takes it apart; with
    \ no gate it is written straight into the NOT EXISTS.
    plan NEW-SQL {: from:^ :}
-   gating 0= if from s" NOT EXISTS (SELECT 1 FROM " +SQL then
-   plan it cols from +MINUS-FROM {: occs:^ cond:^ :}
-   plan WORK-ARENA {: work:^ :}
-   work ARENA:MARK {: start:n :}
+   gating 0= if
+      from s" NOT EXISTS (" +SQL with NULL-PTR <> if from with +REL then
+      from s" SELECT 1 FROM " +SQL
+   then
+   plan g RELATION-FROM @ g RELATION-WHERE @ NULLABLE:SOME cols from +MINUS-FROM
+   {: occs:^ cond:^ :}
    plan WORK-AL 0 [type] outer-gate VEC:NEW {: recs:^ :}
    plan it plan WORK-AL scope COPY-SCOPE occs cond recs MINUS-MEETS {: rest:n :}
    \ Where every shared variable is gated, no row that binds none can share.
    sharing 1 = rest 0= and {: sole:bool :}
    sole 0= sharing 1 = and if plan scope occs cond +BOUND-BOTH then
-   plan cond recs MET-GATES {: at:^ gs:^ :} plan gs GATE-LEADERS {: ls:^ :}
+   plan cond recs MET-GATES {: ats:^ gs:^ :} plan gs GATE-LEADERS {: ls:^ :}
    0 gs VEC:COUNT 0 ?do ls i VEC:AT @ i = if 1+ then loop {: k:n :}
    it ITEM-READS @ k sole if 1- then * {: more:n :}
    gating if plan NEW-SQL else from then {: v:^ :}
@@ -1264,22 +1368,27 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
       plan more COUNT-READS
       v s" NOT " +SQL
       \ A one-WHEN CASE whose ELSE is false is its THEN, a whole conjunct.
-      k 1 = sole and if v from cond at gs ls 0 true +MINUS-PIECE
+      k 1 = sole and if v from with cond ats gs ls 0 true +MINUS-PIECE
       else
          \ PostgreSQL plans a piece under CASE twice, and so all it holds.
          plan v gs ls [: dup gs VEC:COUNT = sole and
             if drop v s" false" +SQL
-            else >r v from cond at gs ls r> it ITEM-UNJOINED @
+            else >r v from with cond ats gs ls r> it ITEM-UNJOINED @
                +MINUS-PIECE
             then
          ;] +GATE-CASE true plan PLAN-UNJOINED !
       then
    else
       sole if plan scope occs cond +BOUND-BOTH then
-      gating if v s" NOT EXISTS (SELECT 1 FROM " +SQL v from +REL then
+      gating if
+         v s" NOT EXISTS (" +SQL with NULL-PTR <> if v with +REL then
+         v s" SELECT 1 FROM " +SQL v from +REL
+      then
       plan v cond +WHERE v s"  OFFSET 0)" +SQL
    then
-   work start ARENA:CUT
+   al plan PLAN-AL ! was plan PLAN-TEXTS ! enclosing plan PLAN-REGION !
+   \ r's WHERE grows only once a, nested in its region, ends.
+   a END-REGION
    \ Its text names aliases made for it alone.
    plan r RELATION-WHERE @ v +NAMED ;
 
@@ -1991,7 +2100,7 @@ ENUM fold-on unlinked end ;ENUM
 
 \ Whether the union item, by arms or not, folds before an unlinked driver:
 \ the header's first two conditions. The third binds only arms, which no
-\ union under an EXISTS substituting a binding or volatile joins by.
+\ union under an EXISTS or MINUS substituting a binding or volatile joins by.
 : UNION-EARLY? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
    plan it r RELATION-BINDINGS @ PROBED-ALWAYS? ;
@@ -3286,6 +3395,7 @@ INSTALL-FOLD
    {: plan items:^ at:n r:^ filters:^ ext:^ :}
    items at VEC:AT {: it:^ :}
    it ITEM-KIND @ {: k:kind :}
+   k KIND-MINUS KIND-EQ if plan items at r MINUS-STEP true exit then
    it ITEM-COLUMNS @ MATCH nullable
       \ Path and bind items have no columns.
       none OF
@@ -3297,7 +3407,6 @@ INSTALL-FOLD
          k KIND-OPTIONAL KIND-EQ if
             plan items at cols r true FOLD-OPTIONAL exit
          then
-         k KIND-MINUS KIND-EQ if plan it cols r MINUS-STEP then
       ENDOF
    ;MATCH true ;
 
@@ -4391,8 +4500,7 @@ STRUCTURE split DERIVE addr
    plan plan PLAN-SCOPE @ PUSH-OUTER {: binders:n base:n :}
    plan PLAN-HOME @ {: was-home:^ :}
    \ The list outlives a, which FILTER-COPY ends before the WITH is written.
-   plan ROW-FREE? if plan PLAN-CTES @
-   else plan PLAN-STATEMENT @ TEXTS-AL @ NEW-CTES then {: home:^ :}
+   plan NEW-HOME {: home:^ :}
    home plan PLAN-HOME !
    plan AL {: al:^ :} plan TEXTS {: was:^ :}
    plan PLAN-OUTER-GATES @ {: was-gates :}
@@ -4426,8 +4534,7 @@ STRUCTURE split DERIVE addr
       held holds or plan PLAN-UNJOINED !
       negated if out s" NOT " +SQL then
       1 plan PLAN-SUBPLANS +!
-      home plan PLAN-CTES @ = if NULLABLE:NONE else home CTES-FIRST @ then
-      {: first :}
+      plan home HOME-FIRST {: first :}
       first NULLABLE:SOME? if plan NEW-SQL dup first +WITH else NULL-PTR then
       {: with:^ :}
       r RELATION-FROM @ {: from:^ :} r RELATION-WHERE @ {: where:^ :}

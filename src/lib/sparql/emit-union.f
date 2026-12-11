@@ -1220,14 +1220,15 @@ STRUCTURE from-run DERIVE addr
    r RELATION-BINDINGS @ {: scope:^ :}
    cols VEC:COUNT 0 ?do cols i VEC:AT scope COPY-BINDING loop ;
 
-\ Whether the marker below the groups compiling is an EXISTS's that, as
-\ joined says, is a semi join or is kept.
+\ Whether the marker below the groups compiling is, as joined says, a semi
+\ join's or a MINUS's level, or a kept EXISTS's.
 : EXISTS-LEVEL? ( ^plan bool -- bool )
    {: plan joined:bool :}
    plan MARKER {: k:n :}
    k 0< if false exit then
    plan PLAN-LEVELS @ k VEC:AT LEVEL-KIND @
-   joined if EDGE-SEMI else EDGE-EXISTS then EDGE-EQ ;
+   joined 0= if EDGE-EXISTS EDGE-EQ exit then
+   dup EDGE-SEMI EDGE-EQ swap EDGE-MINUS EDGE-EQ or ;
 
 \ A layer over the substitution of the group's always bindings of cols'
 \ variables: a kept level's union folded late meets them in its arms, inside
@@ -1317,8 +1318,8 @@ STRUCTURE from-run DERIVE addr
          b cols group UNJOINED exit
       ENDOF
    ;MATCH
-   \ PostgreSQL joins an EXISTS only where no FROM item refers to the enclosing
-   \ row: in one EXISTS-LEVEL? finds joined, t's branches meet no substitution.
+   \ An arm meeting the outer row stops PostgreSQL joining an EXISTS and is
+   \ scanned per row under a MINUS: joined, t's branches meet no substitution.
    plan true EXISTS-LEVEL? {: joined:bool :}
    \ PostgreSQL copies a kept EXISTS's qual into each arm of a union it pulls
    \ up, doubling the plan per nested level: a fence keeps the union whole.

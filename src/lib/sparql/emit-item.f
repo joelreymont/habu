@@ -1051,11 +1051,6 @@ STRUCTURE leaf DERIVE addr
    r RELATION-BINDINGS @ dup NULLABLE:SOME it ITEM-COLUMNS !
    r RELATION-TABLES @ it ITEM-TABLES ! ;
 
-\ The MINUS's group as it is.
-: AS-IS-ITEM ( ^plan ^VEC:vector<item> n ^relation kind -- ^item )
-   {: plan items:^ node:n r:^ k:kind :}
-   plan items node k NEW-ITEM {: it:^ :} r it AS-IS! drop it ;
-
 \ Adds to the columns, as maybe, those of the OPTIONALs after r's triple
 \ they lack.
 : +TRAIL-COLUMNS ( ^VEC:vector<binding> ^relation -- )
@@ -1295,23 +1290,11 @@ STRUCTURE leaf DERIVE addr
    plan built MET?
    work mark ARENA:CUT ;
 
-\ The MINUS's group as an item whose ITEM-READS are the group's reads but the
-\ item's own, or 0 where the group's fold appended a CTE to a WITH.
+\ The MINUS as an item, its group compiled where it folds (MINUS-STEP).
 : MINUS-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
    plan node MINUS-SHARES? 0= if exit then
-   plan TABLE-MARK {: reads:n added:n :}
-   plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
-   plan EDGE-MINUS node NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
-   plan plan TREE node NODE-A@ items NULLABLE:SOME CLOSED {: r:^ :}
-   plan POP-LEVEL
-   plan PLAN-UNJOINED @ {: holds:bool :}
-   r RELATION-EMPTY? if held plan PLAN-UNJOINED ! exit then
-   held holds or plan PLAN-UNJOINED !
-   plan items node r KIND-MINUS AS-IS-ITEM {: it:^ :}
-   holds it ITEM-UNJOINED !
-   plan ADDED-CTES added = if plan PLAN-READS @ 1- reads - else 0 then
-   it ITEM-READS ! ;
+   plan items node KIND-MINUS NEW-ITEM drop ;
 
 \ BIND: an item whose place in the fold is its Extend.
 : BIND-ITEM ( ^plan ^VEC:vector<item> n -- )

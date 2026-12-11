@@ -11,8 +11,8 @@
 \ items hold while that group stands, with no OPTIONAL set aside: a level
 \ changes only while it, or a joined group sharing its items, is the top
 \ one, and a blank node made meanwhile is none they read, a label being one
-\ group's. The substitution changes only around an EXISTS, whose level
-\ stops the scan, and while a union's arms are written, which marks
+\ group's. The substitution changes only around an EXISTS or a MINUS,
+\ whose level stops the scan, and while a union's arms are written, which marks
 \ nothing; the nodes uncounted for one NEEDED lie in the top's FILTERs; and
 \ a HAVING becomes and stops being the plan's node only while its query's
 \ level is the top.
@@ -339,11 +339,15 @@ private
    plan state triple NODE-C@ +TERM-READ ;
 
 \ Marks what the item reads as it folds: a walk's ends, a BIND's
-\ expression, else its columns and an OPTIONAL's FILTERs.
+\ expression, a MINUS what its group binds, else its columns and an
+\ OPTIONAL's FILTERs.
 : +ITEM-READS ( ^plan ^item -- )
    {: plan it:^ :}
    it ITEM-KIND @ {: k:kind :}
    k KIND-PATH KIND-EQ if plan it ITEM-NODE @ +ENDS-READ exit then
+   k KIND-MINUS KIND-EQ if
+      plan plan TREE it ITEM-NODE @ NODE-A@ +SCOPE-READS exit
+   then
    k KIND-BIND KIND-EQ if
       plan TREE it ITEM-NODE @ {: state e:n :}
       plan state e NODE-A@ state e NODE-B@ +BOUND-READS exit

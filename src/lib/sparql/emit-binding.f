@@ -577,8 +577,8 @@ private
       ;MATCH
    while repeat drop false ;
 
-\ Whether the text compiled now reads no enclosing row: no EXISTS around it
-\ substitutes a binding or is volatile.
+\ Whether the text compiled now reads no enclosing row: no EXISTS or MINUS
+\ around it substitutes a binding or is volatile.
 : ROW-FREE? ( ^plan -- bool )
    {: plan :}
    plan PLAN-OUTER @ BINDS-ANY? 0= plan PLAN-ROW @ STR:LEN 0= and ;

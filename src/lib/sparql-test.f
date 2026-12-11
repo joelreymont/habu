@@ -6667,12 +6667,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    HOLDS
    \ A MINUS after the walk reads the variables it shares.
    s" SELECT ?o WHERE { ?s a ?k . ?s t:21+ ?o MINUS { ?k rdfs:label 'Machine' } }"
-   s" t3r AS (SELECT t2.v0 AS v0, t2.v1 AS v1 FROM"
+   s" t2r AS (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM"
    s" {'head':{'vars':['o']},'results':{'bindings':[]}}"
    HOLDS
    \ One before it reads nothing after it.
    s" SELECT ?o WHERE { ?s a ?k MINUS { ?k rdfs:label 'Part' } ?s t:21+ ?o }"
-   s" t3r AS (SELECT t2.v0 AS v0 FROM" s" t2.v1 AS v1"
+   s" t3r AS (SELECT t1.v0 AS v0 FROM" s" t1.v1 AS v1"
    s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'}}]}}"
    ALONE
    \ A later group's FILTER reads its own ?k, not the outer one.

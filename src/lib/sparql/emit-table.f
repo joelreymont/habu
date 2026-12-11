@@ -64,6 +64,11 @@
 \ within a run of joins, whose slots also meet each other there. A FILTER's
 \ and a BIND's expression read their scope through the substitution, and a
 \ nested EXISTS substitutes that scope, the innermost solution first.
+\ A MINUS substitutes so, at its fold step, a variable the solutions so far
+\ and a triple of its group bind always, that no substitution binds and no
+\ member of the group but its triples and FILTERs reads: a pair it compares
+\ is compatible on such a variable only where equal. Another shared one
+\ meets in its NOT EXISTS.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
