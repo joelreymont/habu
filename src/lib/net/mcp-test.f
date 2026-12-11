@@ -7,7 +7,8 @@
 \ of the tool's own, an empty array of them and the rejections, bodies that give a bad
 \ result or none, malformed envelopes, params, arguments and JSON, ping, tools/list showing each
 \ descriptor as registered (annotations and _meta raw) with a non-object output schema's
-\ wrapper in its place, and ADD-TOOL's rejections of a bad descriptor or inputSchema. A
+\ wrapper in its place, and ADD-TOOL's rejections of a bad descriptor or inputSchema. Two
+\ tools of one ADD-TOOL-NAMED body each answer the name the body is given. A
 \ tools/call whose arguments, given or absent, break the inputSchema is a tool error that
 \ runs no body, from HANDLE and from ANSWER, as is a day that does not exist against
 \ format date from HANDLE; a number at an integer member reaches the body as its
@@ -495,6 +496,24 @@ TASK:MIN-STACK TASK:TASK STALLER
    S\" \"structuredContent\":{\"data\":{\"n\":56265}},\"isError\":false}}" SB-APPEND
    200 SB$ ANSWERED ;
 
+\ A legacy call of the named tool, with no arguments, answers {"name":<its name>}.
+: NAMED-ANSWERED ( n str -- )
+   {: id:n name:str :}
+   LEGACY
+   SB-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":" SB-APPEND id FMT:SB-U
+   S\" ,\"method\":\"tools/call\",\"params\":{\"name\":\"" SB-APPEND name SB-APPEND
+   S\" \",\"arguments\":{}}}" SB-APPEND SB$ POST
+   SB-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":" SB-APPEND id FMT:SB-U
+   S\" ,\"result\":{\"content\":[],\"structuredContent\":{\"name\":\"" SB-APPEND
+   name SB-APPEND S\" \"},\"isError\":false}}" SB-APPEND
+   200 SB$ ANSWERED ;
+
+: NAMED-TOOLS ( -- )
+   s" one ADD-TOOL-NAMED body gives left its own name" T-LABEL
+   88 s" left" NAMED-ANSWERED
+   s" one ADD-TOOL-NAMED body gives right its own name" T-LABEL
+   89 s" right" NAMED-ANSWERED ;
+
 : DATED-REJECTED ( -- )
    s" a day that does not exist against format date is a tool error and the body does not run" T-LABEL
    LEGACY
@@ -798,6 +817,12 @@ TASK:MIN-STACK TASK:TASK STALLER
 : PICTURED ( -- str )
    S\" {\"name\":\"pictured\",\"description\":\"Answer with content blocks.\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true}}" ;
 
+\ Two tools of one ADD-TOOL-NAMED body, listed as registered.
+: LEFT-TOOL ( -- str )
+   S\" {\"name\":\"left\",\"description\":\"Answer its name.\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true}}" ;
+: RIGHT-TOOL ( -- str )
+   S\" {\"name\":\"right\",\"description\":\"Answer its name.\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true}}" ;
+
 \ echo's entry, the first tools/list answers.
 : ECHO-ITEM ( -- )
    S\" {\"name\":\"echo\"," W+
@@ -840,7 +865,8 @@ TASK:MIN-STACK TASK:TASK STALLER
    s" {}" OUTPUT s" true}},{" W+
    S\" \"name\":\"whole\",\"description\":\"Echo a whole number.\",\"inputSchema\":" W+
    S\" {\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"}}}," W+
-   s" {}" OUTPUT s" true}}" W+ ;
+   s" {}" OUTPUT s" true}}" W+
+   s" ," W+ LEFT-TOOL W+ s" ," W+ RIGHT-TOOL W+ ;
 
 \ Every tool the open phase registers, as tools/list answers them, before the
 \ array's end.
@@ -1200,6 +1226,18 @@ $4000000 constant HUGE-BYTES
 : ADD-WHOLE ( -- )
    S\" {\"name\":\"whole\",\"description\":\"Echo a whole number.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"}}},\"outputSchema\":{},\"annotations\":{\"readOnlyHint\":true}}"
    [: MCP:RESULT ;] MCP:ADD-TOOL ;
+
+\ left's and right's body: its result is {"name":<the name it is given>}.
+: NAMED-BODY ( str str -- )
+   nip {: name:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   [: S\" {\"name\":\"" v VEC:APPEND  name v VEC:APPEND
+      S\" \"}" v VEC:APPEND  v VEC:BYTES MCP:RESULT ;]
+   [: v VEC:DELETE ;] finally ;
+
+: ADD-NAMED ( -- )
+   LEFT-TOOL [: NAMED-BODY ;] MCP:ADD-TOOL-NAMED
+   RIGHT-TOOL [: NAMED-BODY ;] MCP:ADD-TOOL-NAMED ;
 
 : ADD-LATE ( -- )
    S\" {\"name\":\"late\",\"description\":\"Registered while serving.\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{},\"annotations\":{\"readOnlyHint\":true}}"
@@ -2620,7 +2658,7 @@ HB-TARGET-WINDOWS? [if]
    GUIDE$ MCP:INSTRUCTIONS!
    BIG-FILL
    ADD-ECHO ADD-REJECT ADD-RAW ADD-SILENT ADD-BIG ADD-HUGE ADD-STALL ADD-SHAPE ADD-WIDGET ADD-PICK
-   ADD-FRAMED ADD-PICTURED ADD-KEYED ADD-STRICT ADD-DATED ADD-WHOLE ADD-METHODS
+   ADD-FRAMED ADD-PICTURED ADD-KEYED ADD-STRICT ADD-DATED ADD-WHOLE ADD-NAMED ADD-METHODS
    s" ADD-METHOD rejects a method Habu answers" T-LABEL
    [: s" tools/call" ADD-EMPTY ;] MCP:E-DUPLICATE TTHROWSQ
    s" ADD-METHOD rejects a registered method" T-LABEL
@@ -2698,7 +2736,7 @@ HB-TARGET-WINDOWS? [if]
    LEGACY-INITIALIZE LEGACY-INITIALIZED MODERN-DISCOVER UNSUPPORTED
    METHOD-MISMATCH UNACCEPTED UNKNOWN-METHOD ERA-METHODS METHOD-ANSWERED METHOD-FAILED
    METHOD-UNSHAPED METHOD-NOTIFIED UNKNOWN-TOOL LONG-UNKNOWN TOOL-ERROR
-   STRICT-REJECTED DATED-REJECTED WHOLE-DIGITS
+   STRICT-REJECTED DATED-REJECTED WHOLE-DIGITS NAMED-TOOLS
    TOOL-RESULT SHAPE-RESULT SHAPE-NOT-OBJECT META-LEGACY META-MODERN META-EMPTY
    META-NOT-OBJECT META-REPEATED META-SERVER-INFO
    BLOCKS-LEGACY BLOCKS-MODERN BLOCKS-OWN-TEXT BLOCKS-EMPTY BLOCKS-REJECTIONS BAD-ENVELOPE NULL-ID RESPONSE-SENT

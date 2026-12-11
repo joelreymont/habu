@@ -1,8 +1,8 @@
 \ mcp.f - an MCP server on Habu's HTTP server: the stateless, JSON-response form of
 \ streamable HTTP for MCP 2026-07-28 with server/discover, and the 2025-11-25 initialize
 \ flow. No session ID, no event stream. Before HTTP:START the host states its name with
-\ SERVER-INFO!, any guidance for the model with INSTRUCTIONS!, each tool with ADD-TOOL as
-\ the MCP Tool object tools/list shows, annotations and _meta included, each
+\ SERVER-INFO!, any guidance for the model with INSTRUCTIONS!, each tool with ADD-TOOL or
+\ ADD-TOOL-NAMED as the MCP Tool object tools/list shows, annotations and _meta included, each
 \ resource, such as an app's ui:// page, with ADD-RESOURCE, each method of its own
 \ with ADD-METHOD and each capability member beside tools and resources with
 \ ADD-CAPABILITY. RESET forgets all of these, LOG, VISIBLE!'s hook and ORIGIN!'s
@@ -49,7 +49,9 @@
 \ its inputSchema types integer and not number written as its digits, and gives its
 \ result once through RESULT, RESULT-META to give the result a _meta object, RESULT-CONTENT
 \ to give the result's content blocks, or RESULT-ERROR for a tool error, rejected arguments
-\ included; bodies may run at once on several connection tasks.
+\ included; bodies may run at once on several connection tasks. ADD-TOOL-NAMED registers
+\ a tool as ADD-TOOL does, its body given after the arguments the tool's name as
+\ registered, decoded and borrowed for the call, so one body can serve several tools.
 \ ADD-TOOL compiles the inputSchema with JSON-SCHEMA:COMPILE-ASSERTING, its
 \ root typed "object", and a tools/call whose arguments break it is a tool
 \ error before the body runs, its text `arguments` and the violation. A tool
@@ -125,9 +127,9 @@ package MCP
 public
 -9420 constant E-FIRST
 -9439 constant E-LAST
--9421 s" an MCP word ran out of turn: SERVER-INFO!, INSTRUCTIONS!, LOG, ADD-TOOL, ADD-RESOURCE, VISIBLE!, ADD-METHOD, ADD-CAPABILITY, RESET, ORIGIN! or ROUTES while HTTP serves, HANDLE or ANSWER before SERVER-INFO!, a body that does not give its result exactly once, METHOD-PARAMS or METHOD-ERROR outside a method's body before its result, RESULT-META, RESULT-CONTENT or RESULT-ERROR in one, or a client word given a closed client"
+-9421 s" an MCP word ran out of turn: SERVER-INFO!, INSTRUCTIONS!, LOG, ADD-TOOL, ADD-TOOL-NAMED, ADD-RESOURCE, VISIBLE!, ADD-METHOD, ADD-CAPABILITY, RESET, ORIGIN! or ROUTES while HTTP serves, HANDLE or ANSWER before SERVER-INFO!, a body that does not give its result exactly once, METHOD-PARAMS or METHOD-ERROR outside a method's body before its result, RESULT-META, RESULT-CONTENT or RESULT-ERROR in one, or a client word given a closed client"
    ERROR:FAULT E-STATE
--9422 s" ADD-TOOL was given a registered name or ADD-RESOURCE a registered uri, compared decoded, ADD-METHOD a method Habu answers or one registered, or ADD-CAPABILITY a member Habu writes or one added"
+-9422 s" ADD-TOOL or ADD-TOOL-NAMED was given a registered name or ADD-RESOURCE a registered uri, compared decoded, ADD-METHOD a method Habu answers or one registered, or ADD-CAPABILITY a member Habu writes or one added"
    ERROR:CODE E-DUPLICATE
 -9423 s" a client's request could not be sent or its reply received" ERROR:CODE E-TRANSFER
 -9424 s" the server's reply, at a status neither E-DENIED's nor E-UNAVAILABLE's, is neither a JSON-RPC error for the request (E-BAD-REQUEST's or E-SERVER-ERROR's) nor a 2xx JSON-RPC success for it, or holds a result without its method's shape"
@@ -210,7 +212,13 @@ TYPED-VARIABLE SERVER-NAME str
 TYPED-VARIABLE SERVER-VERSION str
 TYPED-VARIABLE INSTRUCTIONS str
 
-\ The registry: an entry to each tool, in ADD-TOOL order.
+\ A tool's body: ADD-TOOL's is plain, ADD-TOOL-NAMED's named.
+ENUM tool-body
+   VARIANT plain FIELD run [ str -- ] ;VARIANT
+   VARIANT named FIELD run-named [ str str -- ] ;VARIANT
+;ENUM
+
+\ The registry: an entry to each tool, in ADD-TOOL and ADD-TOOL-NAMED order.
 SCRATCH-VARIABLE TOOL-COUNT
 DYNAMIC-BUFFER TOOL-NAME str                \ decoded
 DYNAMIC-BUFFER TOOL-TEXT str                \ the descriptor
@@ -218,7 +226,7 @@ DYNAMIC-BUFFER TOOL-OUTPUT str              \ the descriptor's outputSchema
 DYNAMIC-BUFFER TOOL-WHOLE bool              \ TOOL-OUTPUT's "type" is "object"
 DYNAMIC-BUFFER TOOL-INPUT JSON-SCHEMA:schema \ the descriptor's inputSchema
 DYNAMIC-BUFFER TOOL-ARENA ^ARENA:arena      \ TOOL-INPUT's
-DYNAMIC-BUFFER TOOL-BODY [ str -- ]
+DYNAMIC-BUFFER TOOL-BODY tool-body
 
 \ An entry to each resource, in ADD-RESOURCE order.
 SCRATCH-VARIABLE RESOURCE-COUNT
@@ -246,7 +254,7 @@ variable LOGGING                              \ LOG's: nonzero once it ran
 \ ORIGIN!, so a built program keeps none.
 TYPED-VARIABLE ORIGINS nullable<VEC:vector<u8>> SCRATCH-ONLY
 
-\ ADD-TOOL's and ADD-RESOURCE's: both run before HTTP serves.
+\ REGISTER's and ADD-RESOURCE's: both run before HTTP serves.
 TYPED-VARIABLE SCHEMA-READER JSON:cursor SCRATCH-ONLY
 
 \ The message's carrier: response under HANDLE, whose 2025-11-25 notification is
@@ -1397,6 +1405,14 @@ TASK:+USER OWN nullable<exchange>
    v VEC:BYTES TOOL-ERROR ;
 
 
+: RUN-BODY ( str n -- )
+   {: args:str idx:n :}
+   idx TOOL-BODY @ MATCH tool-body
+      plain OF {: run :} args run execute ENDOF
+      named OF {: run :} args idx TOOL-NAME @ run execute ENDOF
+   ;MATCH ;
+
+
 \ The body gives its result once, through RESULT, RESULT-META, RESULT-CONTENT or
 \ RESULT-ERROR, before it returns.
 : RUN-TOOL ( -- )
@@ -1413,7 +1429,7 @@ TASK:+USER OWN nullable<exchange>
    idx RECORD EXCHANGE-CALLED !
    TURN-CALL MOVE-STAGE
    sent idx ADMITTED? 0= if drop exit then
-   idx TOOL-BODY @ execute
+   idx RUN-BODY
    STAGE-CALLING STAGE? if E-STATE throw then ;
 
 
@@ -1711,6 +1727,35 @@ TASK:+USER OWN nullable<exchange>
    STAGE-SENT STAGE? 0= if exit then
    answer RECORD EXCHANGE-STATUS @ HTTP:STATUS! ;
 
+\ ADD-TOOL's and ADD-TOOL-NAMED's registration of a descriptor and its body.
+: REGISTER ( str tool-body -- )
+   {: desc:str body:tool-body :}
+   HTTP:RUNNING? if E-STATE throw then
+   desc SCHEMA-READER s" descriptor" SHAPE
+   desc s" inputSchema" OBJECT-PART {: input:str :}
+   desc s" outputSchema" PART {: output:str :}
+   output SCHEMA-READER s" outputSchema" SHAPE
+   output WHOLE? {: whole:bool :}
+   TOOL-COUNT @ {: idx:n :}
+   idx 1+ TOOLS-RESERVE
+   desc s" name" [: REGISTERED? ;] DECODED-MEMBER {: name :}
+   [: ARENA:NEW ;] catch {: code:n :}
+   code 0<> if drop name MEM:FREE-SPAN code throw then
+   {: ar:^ :}
+   [: input idx ar INPUT-SCHEMA
+      name SPAN:$ idx TOOL-NAME !
+      desc idx TOOL-TEXT !
+      output idx TOOL-OUTPUT !
+      whole idx TOOL-WHOLE !
+      ar idx TOOL-ARENA !
+      body idx TOOL-BODY !
+      idx 1+ TOOL-COUNT ! ;]
+   \ A throw or a halt before the count leaves entry idx on the released
+   \ arena: no reader reaches an entry past TOOL-COUNT.
+   [: TOOL-COUNT @ idx = if name MEM:FREE-SPAN  ar ARENA:RELEASE then ;]
+   finally ;
+
+
 public
 
 \ The server's name and version in serverInfo. The texts are borrowed and
@@ -1749,31 +1794,12 @@ public
 \ non-empty string name and object schemas; an outputSchema typed "object" needs object results.
 \ A built program keeps none: it adds them at run time.
 : ADD-TOOL ( str [ str -- ] -- )
-   {: desc:str body :}
-   HTTP:RUNNING? if E-STATE throw then
-   desc SCHEMA-READER s" descriptor" SHAPE
-   desc s" inputSchema" OBJECT-PART {: input:str :}
-   desc s" outputSchema" PART {: output:str :}
-   output SCHEMA-READER s" outputSchema" SHAPE
-   output WHOLE? {: whole:bool :}
-   TOOL-COUNT @ {: idx:n :}
-   idx 1+ TOOLS-RESERVE
-   desc s" name" [: REGISTERED? ;] DECODED-MEMBER {: name :}
-   [: ARENA:NEW ;] catch {: code:n :}
-   code 0<> if drop name MEM:FREE-SPAN code throw then
-   {: ar:^ :}
-   [: input idx ar INPUT-SCHEMA
-      name SPAN:$ idx TOOL-NAME !
-      desc idx TOOL-TEXT !
-      output idx TOOL-OUTPUT !
-      whole idx TOOL-WHOLE !
-      ar idx TOOL-ARENA !
-      body idx TOOL-BODY !
-      idx 1+ TOOL-COUNT ! ;]
-   \ A throw or a halt before the count leaves entry idx on the released
-   \ arena: no reader reaches an entry past TOOL-COUNT.
-   [: TOOL-COUNT @ idx = if name MEM:FREE-SPAN  ar ARENA:RELEASE then ;]
-   finally ;
+   construct tool-body plain REGISTER ;
+
+
+\ ADD-TOOL for a body that is also given the tool's name.
+: ADD-TOOL-NAMED ( str [ str str -- ] -- )
+   construct tool-body named REGISTER ;
 
 
 \ A borrowed MCP Resource descriptor, with a non-empty string uri and string name and mimeType,
@@ -1872,9 +1898,9 @@ public
 
 \ Forgets what the host stated: the server info, the instructions, LOG, the
 \ visibility hook, every tool, resource, method and capability member and
-\ ORIGIN!'s origins, giving back what ADD-TOOL, ADD-RESOURCE and ORIGIN! took,
-\ so a host that stopped HTTP states them again, as at load, and starts it
-\ anew. No HANDLE or ANSWER may run meanwhile. E-STATE while HTTP serves.
+\ ORIGIN!'s origins, giving back what ADD-TOOL, ADD-TOOL-NAMED, ADD-RESOURCE and
+\ ORIGIN! took, so a host that stopped HTTP states them again, as at load, and
+\ starts it anew. No HANDLE or ANSWER may run meanwhile. E-STATE while HTTP serves.
 : RESET ( -- )
    HTTP:RUNNING? if E-STATE throw then
    TOOL-COUNT @ 0 ?do
