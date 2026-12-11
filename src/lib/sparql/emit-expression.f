@@ -1667,24 +1667,26 @@ defer VALUE-OF+ ( ^plan n ^form -- )
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
    v plan PLAN-OUT ! plan e f q l x ARM+ out plan PLAN-OUT ! v ;
 
-\ Whether e, written by q, reads x, of a shape, natively: f is e's form over
-\ x, g over a term.
-: NATIVE? ( ^plan n ^form ^form [ ^plan n ^form -- ] ^layer ^binding -- bool )
+\ e's arm over x, the parameter and texted counts right after it, and whether
+\ e, written by q, reads x, of a shape, natively: f is e's form over x, g over
+\ a term.
+: NATIVE? ( ^plan n ^form ^form [ ^plan n ^form -- ] ^layer ^binding
+      -- ^rel n n bool )
    {: plan e:n f:^ g:^ q l:^ x:^ :}
    plan e f q l x ARM-SQL {: a:^ :}
+   a plan PLAN-ARGUMENTS @ SEG-COUNT plan PLAN-TEXTED @ SEG-COUNT
    plan NEW-SQL {: t:^ :} plan t x +TERM
    plan PLAN-CURSORS @ a
    plan e g q l plan GENERIC t false ARM-VALUE ARM-SQL REL= 0= ;
 
-\ Stores NATIVE? at flag; the work arena drops the trial texts. The trial
-\ compiles no group or source: NODE-FORM never splits a node over an EXISTS.
+\ Stores NATIVE? at flag and answers e's arm over x, in the work arena; the
+\ trial keeps the arm's parameters where it is native. The trial compiles no
+\ group or source: NODE-FORM never splits a node over an EXISTS.
 : MARK-NATIVE ( ^plan n ^form ^form [ ^plan n ^form -- ] ^layer ^binding
-      ^bool -- )
+      ^bool -- ^rel )
    {: plan e:n f:^ g:^ q l:^ x:^ flag:^ :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan [: plan plan WORK-AL NEW-TRANSIENT
-      [: plan e f g q l x NATIVE? flag ! ;] IN-TEXTS ;] IN-TRIAL
-   work mark ARENA:CUT ;
+   plan plan WORK-AL NEW-TRANSIENT
+   [: plan [: plan e f g q l x NATIVE? ;] IN-TRIAL flag ! ;] IN-TEXTS-REL ;
 
 : ANY-SET? ( ^VEC:vector<bool> -- bool )
    {: flags:^ :}
@@ -1726,12 +1728,12 @@ defer VALUE-OF+ ( ^plan n ^form -- )
    plan shape v b BINDING-COLUMN? ARM-VALUE {: x:^ :}
    plan e l x ARM-FORM {: f:^ :}
    natives ANY-SET? {: later:bool :} natives k VEC:AT {: flag:^ :}
-   plan e f g q l x flag MARK-NATIVE
+   plan e f g q l x flag MARK-NATIVE {: arm:^ :}
    flag @ if
       plan sp k later held ARM-OPEN+
       plan PLAN-OUT @ v +REL plan s"  IS NOT NULL" SQL+
       plan held if s"  AND " else s"  THEN " then SQL+
-      plan e f q l x ARM+ held if plan s" )" SQL+ then
+      plan PLAN-OUT @ arm +REL held if plan s" )" SQL+ then
    then work mark ARENA:CUT ;
 
 \ Whether the spread ends in a term part, the only one not flagged.

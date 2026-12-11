@@ -176,24 +176,50 @@ private
    plan PLAN-ARGUMENTS @ {: args:^ :}
    v args [type] n SEG-PUSH ! args SEG-COUNT >U16 ;
 
+: STRING-HASH ( ^plan str -- n )
+   {: plan text:str :}
+   plan PLAN-STRINGS INTERNS-HASH {: sip :}
+   sip text ABSORB-TEXT sip SIPHASH:FINISH ;
+
 \ Runs trial q on its own parameters and strings in the work arena, which the
-\ caller cuts after; shared older slots TERM-TEXT writes in q are put back.
-: IN-TRIAL ( ^plan [ -- ] -- )
+\ caller cuts after; its strings table sits over the plan's, so a string the
+\ plan has keeps its number. q answers a rel, the parameter and texted counts
+\ its kept part ends at and whether to keep it: on keep the plan takes that
+\ part with the numbers q gave it, its strings interned in the plan's own
+\ interns. The rest, and shared older slots TERM-TEXT writes in it, are put
+\ back.
+: IN-TRIAL ( ^plan [ -- ^rel n n bool ] -- ^rel bool )
    {: plan q :}
    plan PLAN-ARGUMENTS @ {: args:^ :}  plan PLAN-TEXTED @ {: texted:^ :}
    plan PLAN-NUMBERS @ {: numbers:^ :}  plan PLAN-STRINGS {: strings:^ :}
    strings INTERNS-NEWEST @ {: table :}  strings INTERNS-ARENA @ {: arena:^ :}
    args SEG-COUNT {: n0:n :}  texted SEG-COUNT {: t0:n :}
-   args plan WORK-AL [type] n SEG-FORK plan PLAN-ARGUMENTS !
+   args plan WORK-AL [type] n SEG-FORK {: fargs:^ :}
+   fargs plan PLAN-ARGUMENTS !
    texted plan WORK-AL [type] argument SEG-FORK {: forked:^ :}
    forked plan PLAN-TEXTED !
    NULLABLE:NONE strings INTERNS-NEWEST !  plan WORK-ARENA strings INTERNS-ARENA !
-   q execute
-   plan PLAN-ARGUMENTS @ SEG-COUNT 1+ n0 1+ ?do
+   table strings ADD-TABLE INTERN-TABLE-OLDER !
+   q execute {: r:^ na:n ta:n keep:bool :}
+   keep if na else n0 then {: n1:n :}  keep if ta else t0 then {: t1:n :}
+   fargs SEG-COUNT 1+ n1 1+ ?do
       plan i PARAMETER-NODE {: node:n :}
       node 0 > if 0 >U16 numbers node VEC:AT ! then
    loop
-   forked SEG-COUNT t0 ?do
+   n1 n0 ?do fargs i [type] n SEG-AT @ args [type] n SEG-PUSH ! loop
+   t1 t0 ?do
+      forked i [type] argument SEG-AT {: from:^ :}
+      texted [type] argument SEG-PUSH {: to:^ :}
+      from ARGUMENT-NODE @ {: node:n :}
+      node to ARGUMENT-NODE !  from ARGUMENT-TEXT @ to ARGUMENT-TEXT !
+      node 0 > if
+         numbers node VEC:AT @ {: k:n :}
+         k 0<> k n0 <= and if
+            fargs k 1- [type] n SEG-AT @ args k 1- [type] n SEG-AT !
+         then
+      then
+   loop
+   forked SEG-COUNT t1 ?do
       forked i [type] argument SEG-AT ARGUMENT-NODE @ {: node:n :}
       node 0 > if
          numbers node VEC:AT @ {: k:n :}
@@ -201,7 +227,16 @@ private
       then
    loop
    args plan PLAN-ARGUMENTS !  texted plan PLAN-TEXTED !
-   table strings INTERNS-NEWEST !  arena strings INTERNS-ARENA ! ;
+   table strings INTERNS-NEWEST !  arena strings INTERNS-ARENA !
+   n1 n0 ?do
+      args i [type] n SEG-AT @ {: v:n :}
+      v 0< if
+         texted v invert [type] argument SEG-AT {: a:^ :}
+         a ARGUMENT-NODE @ 0 > 0= if
+            strings plan a ARGUMENT-TEXT @ STRING-HASH i 1+ +INTERN
+         then
+      then
+   loop r keep ;
 
 $FF constant PARAMETER-BYTE
 
@@ -360,11 +395,6 @@ $FF constant PARAMETER-BYTE
    had STR:LEN 0<> if had exit then
    plan TREE plan node TERM-JSON COPY$ {: text:str :}
    plan node text +TEXTED plan k PARAMETER@ ! text ;
-
-: STRING-HASH ( ^plan str -- n )
-   {: plan text:str :}
-   plan PLAN-STRINGS INTERNS-HASH {: sip :}
-   sip text ABSORB-TEXT sip SIPHASH:FINISH ;
 
 \ The parameter number of the string under the node, 0 or a KEYS-NODE,
 \ added on its first use. The text must live as long as the plan.
