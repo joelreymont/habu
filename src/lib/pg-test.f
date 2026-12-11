@@ -846,17 +846,16 @@ variable SEEN-U
    s" select count(*) from pg_stat_activity where pid=$1 and wait_event_type='Lock'"
    BACKEND-COUNT 1 = ;
 
-: AWAIT-LOCK ( PG:connection n -- )
-   {: c pid:n :}
-   [: c pid LOCKED? ;] TEST-WAIT:POLL ;
+: HELD-FAIL ( str -- )
+   T-NEXT T-FAIL
+   s" assert: the held statement returned before its backend waited: " type
+   type cr ;
 
 \ The held statement returned while its case waited on its backend: the case
 \ fails with the server's text.
 : HELD-RETURNED ( PG:result -- )
-   T-NEXT T-FAIL
-   s" assert: the held statement returned before its backend waited: " type
-   OUTCOME-TAG TAG-FAILED = if FAILED-MESSAGE$ else s" it succeeded" then type cr
-   CLEAR ;
+   OUTCOME-TAG TAG-FAILED = if FAILED-MESSAGE$ else s" it succeeded" then
+   HELD-FAIL CLEAR ;
 
 \ Waits until q answers that the backend of held, which this task owns, waits as
 \ its case needs; held's statement returning first ends the case with E-EXEC.
@@ -870,6 +869,71 @@ variable SEEN-U
 
 : AWAIT-HELD-LOCK ( PG:connection PG:connection n -- ) {: held c pid:n :}
    held [: c pid LOCKED? ;] AWAIT-HELD ;
+
+\ A task waiting on the backend of a statement another task owns cannot read
+\ that connection, so the owner hands it the statement's end. HELD-END is
+\ PENDING, which a case stores before its owner sends, until the waiter sees
+\ its condition (PASSED) or the owner sees the statement return (SUCCEEDED, or
+\ FAILED with the server's text, which END-TEXT holds before the store);
+\ whichever comes first stays.
+0 constant HELD-PENDING
+1 constant HELD-PASSED
+2 constant HELD-SUCCEEDED
+3 constant HELD-FAILED
+variable HELD-END
+$400 constant END-TEXT-CAP
+END-TEXT-CAP BUFFER: END-TEXT
+variable END-TEXT-U
+
+: HELD-RESET ( -- )   HELD-PENDING HELD-END atomic! ;
+
+: END-TEXT! ( str -- ) {: s:str :}
+   s STR:LEN END-TEXT-CAP min {: n:n :}
+   s STR:DATA END-TEXT n BYTE-COPY
+   n END-TEXT-U ! ;
+
+: END-TEXT$ ( -- str )   END-TEXT END-TEXT-U @ >str ;
+
+\ The owner's statement returned: its end goes to a waiter not yet passed.
+: HAND-HELD ( PG:result -- PG:result )
+   HELD-END atomic@ HELD-PENDING <> if exit then
+   OUTCOME-TAG TAG-FAILED = if
+      FAILED-MESSAGE$ END-TEXT! HELD-FAILED
+   else HELD-SUCCEEDED then
+   HELD-PENDING swap HELD-END atomic-cas drop ;
+
+: HELD-TAKE ( PG:result -- )   HAND-HELD CLEAR ;
+
+\ The owner's look at its held statement, which take gets once it returned.
+: HELD-ENDED? ( PG:connection [ PG:result -- ] -- bool ) {: c take :}
+   c POLL-ONCE MATCH PG:progress
+      waiting OF 2drop false ENDOF
+      completed OF take execute true ENDOF
+      connected OF drop E-EXEC throw ENDOF
+      rejected OF drop E-EXEC throw ENDOF
+   ;MATCH ;
+
+\ The waiter's condition holds: HELD-END as the waiter's claim leaves it.
+: PASS-HELD ( -- n )
+   HELD-PENDING HELD-PASSED HELD-END atomic-cas
+   dup HELD-PENDING = if drop HELD-PASSED then ;
+
+: HANDED? ( n -- bool ) {: end:n :}
+   end HELD-PENDING = if false exit then
+   end HELD-PASSED = if true exit then
+   end HELD-FAILED = if END-TEXT$ else s" it succeeded" then
+   HELD-FAIL E-EXEC throw ;
+
+\ Waits until q answers that the backend of a statement another task owns
+\ waits as its case needs; the owner handing the statement's end first ends
+\ the case with E-EXEC.
+: AWAIT-HANDED ( [ -- bool ] -- ) {: q :}
+   [: q execute if PASS-HELD else HELD-END atomic@ then HANDED? ;]
+   TEST-WAIT:POLL ;
+
+: AWAIT-LOCK ( PG:connection n -- )
+   {: c pid:n :}
+   [: c pid LOCKED? ;] AWAIT-HANDED ;
 
 : AWAIT-GONE ( PG:connection n -- )
    {: c pid:n :}
@@ -1659,7 +1723,7 @@ TASK:MIN-STACK TASK:TASK EXIT-WORKER
 : EXIT-HALT ( -- )
    EXIT-SEND
    0 EXIT-CONN @ PG:AWAIT MATCH PG:progress
-      completed OF CLEAR ENDOF
+      completed OF HELD-TAKE ENDOF
       connected OF drop E-EXEC throw ENDOF
       waiting OF 2drop E-EXEC throw ENDOF
       rejected OF drop E-EXEC throw ENDOF
@@ -1668,7 +1732,8 @@ TASK:MIN-STACK TASK:TASK EXIT-WORKER
 
 : EXIT-THROW ( -- )
    EXIT-SEND
-   [: EXIT-RELEASE atomic@ 0<> ;] TEST-WAIT:POLL
+   [: EXIT-RELEASE atomic@ 0<> if true else 0 EXIT-CONN @ ['] HELD-TAKE HELD-ENDED? then ;]
+   TEST-WAIT:POLL
    BOOM throw ;
 
 : EXIT-JOIN ( -- )
@@ -1705,6 +1770,7 @@ TASK:MIN-STACK TASK:TASK EXIT-WORKER
    peer s" update pqtcancel set value=1 where id=2" SEND
    peer c peer-pid AWAIT-HELD-LOCK
    0 EXIT-STARTED !
+   HELD-RESET
    ['] EXIT-HALT EXIT-WORKER TASK:ACTIVATE
    AWAIT-STARTED
    c EXIT-BACKEND atomic@ AWAIT-LOCK
@@ -1748,6 +1814,7 @@ TASK:MIN-STACK TASK:TASK EXIT-WORKER
    holder s" select * from pqtcancel for update" [: ;] WITH-RESULT
    0 EXIT-STARTED !
    0 EXIT-RELEASE !
+   HELD-RESET
    ['] EXIT-THROW EXIT-WORKER TASK:ACTIVATE
    AWAIT-STARTED
    c EXIT-BACKEND atomic@ AWAIT-LOCK
@@ -1909,7 +1976,7 @@ TYPED-VARIABLE WORKER-PIPE ^VEC:vector<PG:statement>
 : SLEEP-PIPE ( -- )
    WORKER-OPEN
    1 EXIT-STARTED atomic!
-   WORKER-PIPE @ PIPE-RUN
+   WORKER-PIPE @ SEEN-RESET [: HAND-HELD SEEN ;] WITH-PIPELINE
    0 TASK:RETURN ;
 
 : SECOND? ( PG:origin -- bool )
@@ -1932,7 +1999,7 @@ TYPED-VARIABLE WORKER-PIPE ^VEC:vector<PG:statement>
    ;MATCH ;
 
 : AWAIT-SLEEP ( PG:connection n -- ) {: c pid:n :}
-   [: c pid SLEEPING? ;] TEST-WAIT:POLL ;
+   [: c pid SLEEPING? ;] AWAIT-HANDED ;
 
 \ pg_terminate_backend's own wait has no unbounded timeout, so the backend's
 \ exit is awaited in pg_stat_activity.
@@ -1955,6 +2022,7 @@ TYPED-VARIABLE WORKER-PIPE ^VEC:vector<PG:statement>
    v WORKER-PIPE !
    0 EXIT-STARTED !
    true EXIT-LIVE !
+   HELD-RESET
    ['] SLEEP-PIPE EXIT-WORKER TASK:ACTIVATE
    AWAIT-STARTED
    c EXIT-BACKEND atomic@ AWAIT-SLEEP
@@ -1993,8 +2061,9 @@ TYPED-VARIABLE WORKER-PIPE ^VEC:vector<PG:statement>
    w PG:CLOSE
    0 TASK:RETURN ;
 
+\ The end goes to the worker last, so its report follows this task's asserts.
 : SEEN-CANCELLED ( PG:origin PG:result -- PG:result )
-   SEEN FAILED-SQLSTATE$ s" 57014" T$= ;
+   SEEN FAILED-SQLSTATE$ s" 57014" T$= HAND-HELD ;
 
 \ The worker cancels once the second statement sleeps.
 : PIPE-CANCEL-CASES ( PG:connection -- PG:connection ) {: c :}
@@ -2007,6 +2076,7 @@ TYPED-VARIABLE WORKER-PIPE ^VEC:vector<PG:statement>
    c 0 CROSS-CONN !
    c BACKEND CROSS-BACKEND atomic!
    0 CROSS-READY atomic!
+   HELD-RESET
    ['] CANCEL-SLEEP CROSS-WORKER TASK:ACTIVATE
    CROSS-READY 1 CROSS-WORKER TEST-WAIT:FOR-CELL
    SEEN-RESET
@@ -2403,29 +2473,35 @@ TASK:MIN-STACK TASK:TASK WAKE-WORKER
 10000 constant WAKE-REPEAT-MS
 WAKE-REPEAT-MS 2 / constant WAKE-MS
 
-: OWNER-SLEEPS? ( PG:connection -- PG:connection bool )
-   dup CROSS-BACKEND atomic@ SLEEPING? ;
+: WAKE-TAKE ( PG:result -- )
+   mono-ns WAKE-READ-AT atomic!
+   HAND-HELD OUTCOME-TAG WAKE-READ-TAG atomic! CLEAR ;
 
 \ The owner sends, then reads its cancelled statement once the main thread's
-\ CANCEL has parked.
+\ CANCEL has parked; until the main thread sees it sleep, it reads a
+\ statement that returned at once.
 : WAKE-READ ( -- )
    OPEN {: c :}
    c 0 CROSS-CONN !
    c BACKEND CROSS-BACKEND atomic!
    c ENDLESS-SLEEP$ SEND
    1 WAKE-SENT atomic!
-   TEST-WAIT:MAIN-PARKS
-   c RESULT-POLL mono-ns WAKE-READ-AT atomic!
-   OUTCOME-TAG WAKE-READ-TAG atomic! CLEAR
+   [: HELD-END atomic@ HELD-PASSED = if true else c ['] WAKE-TAKE HELD-ENDED? then ;]
+   TEST-WAIT:POLL
+   WAKE-READ-AT atomic@ 0= if TEST-WAIT:MAIN-PARKS c RESULT-POLL WAKE-TAKE then
    c PG:CLOSE
    0 TASK:RETURN ;
 
 : WAKE-CASE ( -- )
    s" the owner's read of its cancelled statement wakes the parked CANCEL" T-LABEL
    0 WAKE-SENT atomic!
+   0 WAKE-READ-AT atomic!
+   HELD-RESET
    ['] WAKE-READ WAKE-WORKER TASK:ACTIVATE
    WAKE-SENT 1 WAKE-WORKER TEST-WAIT:FOR-CELL
-   OPEN ['] OWNER-SLEEPS? TEST-WAIT:POLL PG:CLOSE
+   OPEN {: w :}
+   [: w CROSS-BACKEND atomic@ SLEEPING? ;] AWAIT-HANDED
+   w PG:CLOSE
    0 CROSS-CONN @ TIME:FOREVER PG:CANCEL
    mono-ns {: cancelled:n :}
    WAKE-WORKER TASK:JOIN MATCH result
