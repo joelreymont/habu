@@ -3610,6 +3610,19 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" joined-unsigned.f" FIXTURE!
    0 s" E-MISMATCH" s" U" s" :5:21" 5 21 143 144 REJECTED-BOTH ;
 
+\ A copy the rejection's rendering opens still holds the facts of its origin's flows.
+: TEST-RENDER-OPEN ( -- )
+   s" a cell's copy kept where its input states another effect" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KP [ -- parses ]" SB-APPEND LF+
+   s" TYPED-VARIABLE Y0PR [ [ [ -- ] -- parses ] -- renders ]" SB-APPEND LF+
+   s" TYPED-VARIABLE YRR0 [ [ [ -- renders ] -- renders ] -- ]" SB-APPEND LF+
+   s" : X ( -- ) YRR0 @ KP @ swap Y0PR ! ;" SB-APPEND LF+
+   s" render-open.f" FIXTURE!
+   s" E-MISMATCH" s" !" 4 34 178 179 REJECTED-AT
+   0 s" expected" s" [ [ [ -- ] -- parses ] -- renders ] ^[ [ [ -- ] -- parses ] -- renders ]" NOTE=
+   0 s" found" s" [ [ [ -- renders ] -- ] -- ] ^[ [ [ -- ] -- parses ] -- renders ]" NOTE= ;
+
 \ Lines 1-4: the entry is MAIN while the fixture loads, and pr<a,b> holds two values.
 : VAR-ENTRY-LINES ( -- )
    SB-RESET
@@ -6792,6 +6805,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-RECURSE-RECORD
    TEST-RECORD-DROPPED
    TEST-JOINED-QUOT
+   TEST-RENDER-OPEN
    TEST-VAR-QUOT
    TEST-CATCH-LEFT
    TEST-MAYDIE-LEFT

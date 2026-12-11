@@ -7875,7 +7875,11 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    sdin pol negate s COPY-OWN OWN-COPIES {: din:n :}   sdout pol OWN-TERM {: dout:n :}
    srin pol negate s COPY-OWN OWN-COPIES {: rin:n :}   srout pol OWN-TERM {: rout:n :}
    din q 0 OPEN-CELL!  dout q 1 OPEN-CELL!  rin q 2 OPEN-CELL!  rout q 3 OPEN-CELL!  held negate q 4 OPEN-CELL!
+   \ The copy holds what these flows carry from its bind on, though a failure came since: a
+   \ rejection's rendering opens copies with UOK clear.
+   UOK @ {: ok:bool :}   RES-TRUE UOK !
    k0 BEGIN dup FLOW-N @ <  UOK @ and WHILE dup FLOW-APPLY 1 + REPEAT drop
+   UOK @ ok and UOK !
    md FLOW-MD !  role FLOW-ROLE !  body CUR-BODY !  b FAILB !  e FAILE ! ;
 
 \ Flows from g to each quotation in type t with g's block.
