@@ -31,19 +31,20 @@
 \ point. AWAIT, CONNECT and the WITH- scopes wait through AIO:AWAIT. One
 \ operation may be pending per connection, as the EXCHANGE table keeps; a send
 \ copies its statement and parameters. A SQL rejection is the result's `failed`
-\ outcome with SQLSTATE and message, and DETAIL$ and CONSTRAINT$ read its DETAIL
-\ and its constraint name. A TASK:HALT ends a wait and leaves the connection to
-\ the task's own cleanup: CLOSE, or ABANDON under a halt. A failed wait outside
-\ a COPY, on a connection libpq still holds, and a halt in WITH-TRANSACTION's
-\ body leave it open, marked for a reset (LEAVE-OPEN), its statement running on
-\ until its owner's CLOSE cancels it. Each WITH- word runs one operation and the
-\ body over its result, WITH-PIPELINE over each result it hands over, then
-\ clears it whether the body returns or throws; the body hands the token back.
-\ The token does not survive a throw out of the body, so the scope keeps its
-\ handle in the running task's SCOPE-HEAD cell, where the cleanup reads it. A
-\ nested scope saves the cell in RES-OUTER under its own entry and its cleanup
-\ puts it back, so each cleanup retires its own result. Zero is no scope: a POOL
-\ handle's generation is odd, so the handle is at least 2^32.
+\ outcome with SQLSTATE and message, and DETAIL$, CONTEXT$ and CONSTRAINT$ read
+\ its DETAIL, its CONTEXT and its constraint name. A TASK:HALT ends a wait and
+\ leaves the connection to the task's own cleanup: CLOSE, or ABANDON under a
+\ halt. A failed wait outside a COPY, on a connection libpq still holds, and a
+\ halt in WITH-TRANSACTION's body leave it open, marked for a reset
+\ (LEAVE-OPEN), its statement running on until its owner's CLOSE cancels it.
+\ Each WITH- word runs one operation and the body over its result,
+\ WITH-PIPELINE over each result it hands over, then clears it whether the body
+\ returns or throws; the body hands the token back. The token does not survive
+\ a throw out of the body, so the scope keeps its handle in the running task's
+\ SCOPE-HEAD cell, where the cleanup reads it. A nested scope saves the cell in
+\ RES-OUTER under its own entry and its cleanup puts it back, so each cleanup
+\ retires its own result. Zero is no scope: a POOL handle's generation is odd,
+\ so the handle is at least 2^32.
 \ A close under the body leaves the token E-CLEARED; a halted task unwinds its
 \ open result scopes through their `finally` at TASK:PAUSE, as a throw does.
 \
@@ -207,6 +208,7 @@ LINEAR: RESULT>N ( PG:result -- n )
 $43 constant PG-DIAG-SQLSTATE             \ 'C'
 $4D constant PG-DIAG-MESSAGE-PRIMARY      \ 'M'
 $44 constant PG-DIAG-MESSAGE-DETAIL       \ 'D'
+$57 constant PG-DIAG-CONTEXT              \ 'W'
 $6E constant PG-DIAG-CONSTRAINT-NAME      \ 'n'
 0 constant NOTIFY-RELNAME                 \ PGnotify.relname's cell, libpq-fe.h
 2 constant NOTIFY-EXTRA                   \ PGnotify.extra's cell, libpq-fe.h: past the C int be_pid, padded to a cell
@@ -3354,6 +3356,14 @@ public
 \ made the result. It may hold a key's values: decide on it, never log it.
 : DETAIL$ ( PG:result -- PG:result str )
    PEEK RES-PG@ PG-DIAG-MESSAGE-DETAIL LIB-RESULT-ERROR-FIELD FIELD$ ;
+
+
+\ A failure's CONTEXT, in the result's bytes: a line per function the error
+\ passed through, innermost first ("PL/pgSQL function f(bigint) line 12 at
+\ assignment"); empty when it has none or libpq made the result. A line that
+\ names no function may quote a statement's text: log only the function lines.
+: CONTEXT$ ( PG:result -- PG:result str )
+   PEEK RES-PG@ PG-DIAG-CONTEXT LIB-RESULT-ERROR-FIELD FIELD$ ;
 
 
 \ A failure's constraint name, in the result's bytes: a declared constraint's

@@ -825,6 +825,23 @@ variable SEEN-U
    c ;
 
 
+: CONTEXT-HOLDS ( PG:result -- PG:result )
+   OUTCOME-TAG TAG-FAILED T=
+   FAILED-SQLSTATE$ s" 21000" T$=
+   CONTEXT$ s" PL/pgSQL function" STR:CONTAINS? TTRUE
+   CONTEXT$ s" report_ctx_f" STR:CONTAINS? TTRUE ;
+
+
+: CONTEXT-CASES ( PG:connection -- PG:connection ) {: c :}
+   s" a function's failure names the function in its CONTEXT" T-LABEL
+   c s" create function report_ctx_f() returns int language plpgsql as $$ declare n int; begin n := (select x from (values (1), (2)) v(x)); return n; end $$" EXEC-OK
+   c s" select report_ctx_f()" [: CONTEXT-HOLDS ;] WITH-RESULT
+   s" a plain statement's failure has an empty CONTEXT" T-LABEL
+   c s" select (select x from (values (1), (2)) v(x))"
+   [: OUTCOME-TAG TAG-FAILED T= CONTEXT$ s" " T$= ;] WITH-RESULT
+   c ;
+
+
 : HELD-SPAN-CASES ( PG:connection -- PG:connection ) {: c :}
    s" a failed COMMIT leaves a held failed span as it was" T-LABEL
    c s" create table held_t (x int)" EXEC-OK
@@ -3521,6 +3538,7 @@ PW-RIGHT!
    LONG-MESSAGE-CASES
    NESTED-SPAN-CASES
    REPORT-CASES
+   CONTEXT-CASES
    ROLLBACK-CASES
    COMMIT-CASES
    ANSWER-CASES
