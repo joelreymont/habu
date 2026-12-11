@@ -1465,6 +1465,7 @@ TABLE-BASE QXCPG-P   \ the TWALK-GEN of the E-COPY that last copied each quotati
 TABLE-BASE QXCPO-P   \ the node offset that copy answered
 TABLE-BASE QXWG-P   \ the TWALK-GEN of the walk that last passed each quotation term
 TABLE-BASE QXWC-P   \ the context that walk passed it with
+TABLE-BASE QXNW-P   \ two cells per quotation term: the newest variable NEWEST* found in it, the NW-GEN it holds at
 variable QE-CAP
 }SCRATCH
 : QEA ( -- ^n ) QEA-P @ ;
@@ -1503,6 +1504,7 @@ variable QE-CAP
 : QXCPO ( -- ^n ) QXCPO-P @ ;
 : QXWG ( -- ^n ) QXWG-P @ ;
 : QXWC ( -- ^n ) QXWC-P @ ;
+: QXNW ( -- ^n ) QXNW-P @ ;
 
 : QE-ENSURE ( n -- ) {: need:n :}
    need QE-CAP @ <= IF exit THEN
@@ -1526,6 +1528,7 @@ variable QE-CAP
    QXCPO-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXCPO-P !
    QXWG-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXWG-P !
    QXWC-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXWC-P !
+   QXNW-P @ QE-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW QXNW-P !
    nc QE-CAP ! ;
 
 \ Unification trail: one entry (id << 4 | tag) per binding, compression link, provenance,
@@ -1566,12 +1569,19 @@ TABLE-BASE REBIND-FLOWS   variable REBIND-FLOW-CAP   variable REBIND-FLOW-N
 11 constant PLACE-WIDTH
 TABLE-BASE PLACES-P   variable PLACES-CAP   variable PLACES-N
 }SCRATCH
+\ Advances on every trailed write, undo, proof write, loss mark and RECUR-KEEP!: a
+\ throw mask computed at one stamp holds while the stamp stands.
+variable BIND-STAMP
+variable BIND-GEN   \ moves on each bind and each LINKS-MOVED: RENEWS? answers kept at one value hold while it stands
+\ Moves on each undo or unbind, trail cut or restore, and as terms are given back.
+variable LINK-GEN
+: LINKS-MOVED ( -- ) 1 BIND-GEN +!  1 LINK-GEN +! ;
 : TRAIL ( -- ^n ) TRAIL-P @ ;
 : TRAIL-OLD ( -- ^n ) TRAIL-OLD-P @ ;
 : TRAIL-OPEN ( -- ^n ) TRAIL-OPEN-P @ ;
 : PIN-AT ( n -- ) 1 + TRAIL-PIN !  0 PIN-FAIL-N !  0 PIN-FAIL-FROM ! ;
 : UNPIN ( -- ) 0 TRAIL-PIN !  0 PIN-FAIL-N !  0 PIN-FAIL-FROM ! ;
-: TRAIL-RESET ( -- ) 0 TRAIL-N !  UNPIN  0 FAIL-MARK ! ;
+: TRAIL-RESET ( -- ) 0 TRAIL-N !  UNPIN  0 FAIL-MARK !  LINKS-MOVED ;
 : TRAIL-ENSURE ( n -- ) {: need:n :}
    need TRAIL-CAP @ <= IF exit THEN
    need TRAIL-CAP @ 2 * max TRAIL-INIT max {: nc:n :}
@@ -1581,10 +1591,6 @@ TABLE-BASE PLACES-P   variable PLACES-CAP   variable PLACES-N
    nc TRAIL-CAP ! ;
 
 
-\ Advances on every trailed write, undo, proof write, loss mark and RECUR-KEEP!: a
-\ throw mask computed at one stamp holds while the stamp stands.
-variable BIND-STAMP
-variable BIND-GEN   \ moves on each bind and each undo, and as terms are given back: RENEWS? answers kept at one value hold while it stands
 variable OPEN-AT   0 OPEN-AT !   \ while an open (Q-OPEN) runs, its term's copy height (OPEN-REC) plus one, else 0
 
 \ Tags: 0 TVT, 1 RVT, 2 kind, 3 NLINEAR, 4 TRAIL-RAN, 5 a run's first record, 6 LEFT-CALL, 7 TRAIL-KEPT, 8 NSCOPE,
@@ -1669,7 +1675,7 @@ variable OPEN-AT   0 OPEN-AT !   \ while an open (Q-OPEN) runs, its term's copy 
 \ Restores a raise's old kind, not ANY, so fences survive.
 : TRAIL-UNDO ( n -- )
    {: i:n :}
-   1 BIND-STAMP +!  1 BIND-GEN +!
+   1 BIND-STAMP +!  LINKS-MOVED
    i cells TRAIL + @ {: e:n :}
    e TRAIL-RECORD? IF EXIT THEN
    e 15 and {: tag:n :}
@@ -1807,7 +1813,7 @@ TABLE-BASE FAIL-SEEN-P   variable FAIL-SEEN-CAP   variable FAIL-SEEN-N
       e TRAIL-RECORD? 0= IF dup mark - cells PIN-SAVE + @  e TRAIL-SLOT ! THEN
       e TRAIL-COUNT? IF  dup cells TRAIL-OLD + @ e COUNT-ROW PIN-ROWS-POP  THEN
       1 +
-   REPEAT drop  1 BIND-STAMP +! ;
+   REPEAT drop  1 BIND-STAMP +!  LINKS-MOVED ;
 
 \ A count's array entry the record puts back goes over the one there, which
 \ PIN-ROWS keeps for ;AT-PIN.
@@ -1824,7 +1830,7 @@ TABLE-BASE FAIL-SEEN-P   variable FAIL-SEEN-CAP   variable FAIL-SEEN-N
          rec cell+ @ e COUNT-ROW {: row:^ w:n :}
          row w PIN-ROWS-PUSH  rec 3 cells + @ cells FAIL-ROWS-P @ +  row  w CELLS-COPY
       THEN
-   loop ;
+   loop  LINKS-MOVED ;
 : ;AT-PIN ( -- )
    TRAIL-PIN @ 0= IF EXIT THEN
    PIN-FAIL-FROM @  PIN-FAIL-N @ BEGIN 2dup < WHILE
@@ -2308,6 +2314,7 @@ TABLE-BASE PARAMCPO-P   \ the node offset that copy answered
 variable TWALK-GEN   \ bumped by TWALK-RESET, so the walk stamps need no clearing
 TABLE-BASE PARAMWG-P   \ the TWALK-GEN of the walk that last passed each param term
 TABLE-BASE PARAMWC-P   \ the context that walk passed it with
+TABLE-BASE PARAMNW-P   \ two cells per param term: the newest variable NEWEST* found in it, the NW-GEN it holds at
 \ Bumped by each entry of the occurs walk, which alone reads and writes its stamps.
 variable OCC-GEN
 TABLE-BASE PARAMOG-P   \ the OCC-GEN of the walk that found nothing under each param term
@@ -2332,6 +2339,7 @@ variable PARAM-CAP     variable PARAM-SCR-CAP-V
 : PARAMCPO ( -- ^n ) PARAMCPO-P @ ;
 : PARAMWG ( -- ^n ) PARAMWG-P @ ;
 : PARAMWC ( -- ^n ) PARAMWC-P @ ;
+: PARAMNW ( -- ^n ) PARAMNW-P @ ;
 : PARAMOG ( -- ^n ) PARAMOG-P @ ;
 : PARAMUG ( -- ^n ) PARAMUG-P @ ;
 : PARAMUB ( -- ^n ) PARAMUB-P @ ;
@@ -2362,6 +2370,7 @@ variable PARAM-CAP     variable PARAM-SCR-CAP-V
    PARAMCPO-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMCPO-P !
    PARAMWG-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMWG-P !
    PARAMWC-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMWC-P !
+   PARAMNW-P @ PARAM-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW PARAMNW-P !
    PARAMOG-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMOG-P !
    PARAMUG-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMUG-P !
    PARAMUB-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMUB-P !
@@ -4653,6 +4662,59 @@ variable VARS-KEPT    \ whether KEEP-QUOTS* also marks each plain type variable 
 : FB-MINT ( n -- n ) {: name:n :}
    name ATOM>A name ATOM>U >str  name ATOM>A name ATOM>U >str RIGID-AK-MINT  MK-ATOM-K ;
 
+SCRATCH{
+variable NW-GEN     \ the epoch the answers QXNW and PARAMNW keep hold at; 0 before the first
+variable NW-TOP     \ the newest variable an answer kept this epoch holds; -1 for none
+variable NW-TRAIL   \ the trail height up to which the epoch's binds are read
+variable NW-LINKS   \ LINK-GEN as the epoch began
+}SCRATCH
+\ Whether this epoch's NEWEST* answers stand: LINK-GEN unmoved and no bind since of a variable as old as
+\ the newest they hold, as only such a bind can link a term they read to a newer variable.
+: NEWEST-STANDS? ( -- bool )
+   NW-GEN @ 0=  NW-LINKS @ LINK-GEN @ <> or  TRAIL-N @ NW-TRAIL @ < or IF RES-FALSE EXIT THEN
+   TRAIL-N @ NW-TRAIL @ ?do
+      i cells TRAIL + @ {: e:n :}
+      e 15 and 2 <  e 4 rshift NW-TOP @ <= and IF RES-FALSE unloop EXIT THEN
+   loop
+   TRAIL-N @ NW-TRAIL !  RES-TRUE ;
+: NW-CELL ( n -- ^n ) {: x:n :}
+   x TAG T-QUOT = IF x PAY 2 * cells QXNW + EXIT THEN
+   x PAY 2 * cells PARAMNW + ;
+\ The id of the newest unbound variable or row in type or row t read as stored, -1 for none; a
+\ quotation's or family term's is kept for the epoch.
+: NEWEST* ( n -- n ) {: t:n :}
+   t R-RES dup TAG S-PUSH = IF
+      dup P>REST RECURSE  swap P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER  max EXIT
+   THEN
+   dup STALE-ROW? IF STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   dup ISROW IF PAY EXIT THEN drop
+   t T-RES {: x:n :}
+   x TAG T-VAR = IF x PAY EXIT THEN
+   x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-FORALL = IF
+      x F>PARENT TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x F>SECOND TWALK-DEEPER RECURSE TWALK-SHALLOWER max
+      x F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER max EXIT
+   THEN
+   x TAG T-QUOT =  x TAG T-PARAM = or 0= IF -1 EXIT THEN
+   x NW-CELL cell+ @ NW-GEN @ = IF x NW-CELL @ EXIT THEN
+   x TAG T-QUOT = IF
+      x QS>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x QS>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER max
+      x QS>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER max
+      x QS>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER max
+   ELSE
+      -1  x PARAM>ARGC 0 ?do x i PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER max loop
+   THEN
+   dup x NW-CELL !  NW-GEN @ x NW-CELL cell+ !  dup NW-TOP @ max NW-TOP ! ;
+\ NEWEST* of quotation x, in a new epoch once the last no longer stands.
+: NEWEST ( n -- n )
+   NEWEST-STANDS? 0= IF
+      1 NW-GEN +!  -1 NW-TOP !  LINK-GEN @ NW-LINKS !  TRAIL-N @ NW-TRAIL !
+   THEN
+   NEWEST* ;
+
 ;package
 package CHECKER-QUOT-FRESH
 EXPORT POINTER-STORAGE:TABLE-BASE
@@ -4676,6 +4738,7 @@ variable BIND-TO     \ what RENEW* puts for the binder an instance of a scheme o
 variable BIND-AT     \ that binder's depth at the term it walks
 variable REL-GEN     \ moves when a copy pair RENEWS* reads is made, dropped or changed (KEY-TERM-RENEWS?)
 variable PAIR-GEN    \ moves when a pair is made (PAIR+)
+variable COPY-LOW    \ the fewest copy pairs since KEYS-READ last read them (COPIES-TO)
 }SCRATCH
 EXPORT CHECK:COPY-FLOW
 EXPORT CHECK:FLOW-LIMIT
@@ -4771,6 +4834,8 @@ EXPORT CHECK:TWALK-SHALLOWER
 EXPORT CHECK:TV-LIMITS-AS!
 EXPORT CHECK:T-VAR
 EXPORT CHECK:ISROW
+EXPORT CHECK:ISVAR
+EXPORT CHECK:NEWEST
 EXPORT CHECK:WAIT-NODE
 EXPORT CHECK:POL-NONE
 EXPORT CHECK:MK-PLACE
@@ -5021,7 +5086,8 @@ EXPORT CHECK:MK-PLACE
    BEGIN COPIES-N @ k > WHILE
       COPIES-N @ 1 - dup COPY-OLD KEY-TERM-RENEWS? IF 1 REL-GEN +! THEN
       dup COPY-UNFILE COPIES-N !
-   REPEAT ;
+   REPEAT
+   COPIES-N @ COPY-LOW @ min COPY-LOW ! ;
 \ t's copy, 0 when it has none.
 : COPY-OF ( n -- n ) {: t:n :}
    t COPY-BASE @ COPY-FIND
@@ -5239,20 +5305,40 @@ variable RN-PGEN   variable RN-BTO   variable RN-BINDS
    THEN
    x BIND-AT @ d + RENEWS-PASS  RES-FALSE ;
 : KEY-RENEWS? ( n -- bool ) COPY-OLD KEY-TERM-RENEWS? ;
-\ How many of this walk's copy pairs KEY-RENEWS? keeps.
-: WALK-KEYS ( -- n )
-   0  COPY-BASE @ BEGIN dup COPIES-N @ < WHILE
-      dup KEY-RENEWS? IF swap 1 + swap THEN
-      1 +
-   REPEAT drop ;
-\ RENEWS* of quotation x's stored rows. An open's walk (Q-OPEN) mostly renews nothing at all and
-\ reads none. A term found to renew nothing (RN-GEN) holds while all RENEWS* reads stands: the copy
-\ pairs from COPY-BASE on (REL-GEN), the pairs (PAIR-BASE, PAIR-N, PAIR-GEN), the opened binder
-\ (BIND-TO; the stamp holds BIND-AT plus d) and what each term resolves to (BIND-GEN).
+SCRATCH{
+variable WK-BASE    \ the COPY-BASE the keys were read from
+variable WK-UPTO    \ the copy pairs read
+variable WK-BINDS   \ BIND-GEN as they were read from WK-BASE
+variable WK-N       \ how many of them KEY-RENEWS? keeps
+variable WK-OLD     \ the id of the oldest variable or row among those keys' old terms; -1 when one is neither
+}SCRATCH
+\ Reads this walk's keys, each pair once: those from WK-UPTO on, or all again once a pair below
+\ it was dropped or a bind may have moved what KEY-RENEWS? answers.
+: KEYS-READ ( -- )
+   WK-BASE @ COPY-BASE @ <>  COPY-LOW @ WK-UPTO @ < or  WK-BINDS @ BIND-GEN @ <> or IF
+      COPY-BASE @ dup WK-BASE !  WK-UPTO !  BIND-GEN @ WK-BINDS !  0 WK-N !  -1 1 rshift WK-OLD !
+   THEN
+   COPIES-N @ WK-UPTO @ ?do
+      i KEY-RENEWS? IF
+         1 WK-N +!
+         i COPY-OLD {: old:n :}
+         WK-OLD @ 0 >=  old ISVAR old ISROW or and IF old PAY WK-OLD @ min ELSE -1 THEN WK-OLD !
+      THEN
+   loop
+   COPIES-N @ dup WK-UPTO !  COPY-LOW ! ;
+\ Whether RENEWS* may find something in quotation x's stored rows, its keys read (KEYS-READ): a
+\ key no older than the newest variable they hold, a pair or an opened binder.
+: KEYS-REACH? ( n -- bool ) {: x:n :}
+   PAIR-N @ PAIR-BASE @ <>  BIND-TO @ 0 <> or IF RES-TRUE EXIT THEN
+   WK-OLD @ dup 0 < IF drop RES-TRUE EXIT THEN
+   x NEWEST <= ;
+\ RENEWS* of quotation x's stored rows. An answer of nothing (RN-GEN) holds while the copy pairs (REL-GEN),
+\ the pairs, the opened binder (BIND-AT plus d) and every binding (BIND-GEN) it read stand.
 : RENEWS? ( n -- bool ) {: x:n :}
-   WALK-KEYS {: keys:n :}
+   KEYS-READ  WK-N @ {: keys:n :}
    keys 0=  PAIR-N @ PAIR-BASE @ = and  BIND-TO @ 0= and IF RES-FALSE EXIT THEN
    TWALK-D @ {: depth:n :}
+   0 TWALK-D !  x KEYS-REACH?  depth TWALK-D !  0= IF RES-FALSE EXIT THEN
    RN-CBASE @ COPY-BASE @ =  RN-REL @ REL-GEN @ = and  RN-PBASE @ PAIR-BASE @ = and
    RN-PAIRS @ PAIR-N @ = and  RN-PGEN @ PAIR-GEN @ = and  RN-BTO @ BIND-TO @ = and
    RN-BINDS @ BIND-GEN @ = and 0= IF
@@ -8478,7 +8564,7 @@ Q-OPEN-INSTALL
 \ Unbinds var id, trailing its link and its TVP bits.
 : TV-UNLINK ( n -- ) {: id:n :}
    id TV-LINK  id 12 TRAIL-LINK   id TV-HOW  id 14 TRAIL-LINK
-   0 id cells TVT + ! ;
+   0 id cells TVT + !  LINKS-MOVED ;
 \ Unbinds var id for a term of another type: its open places wait to open on that one.
 : TV-REOPEN ( n -- ) {: id:n :}
    id TV-UNLINK
@@ -9330,7 +9416,7 @@ TABLE-BASE ROWMAP-P   variable ROWMAP-CAP   \ a row name's slot (SIG-ROW-SLOT)
    ROWMAP-P @ n cells + ;
 
 : NEW ( -- )
-   TV-RESET 0 FV ! 0 SPN ! 0 QEN ! 0 XEDGE-N ! 0 PTRN !  0 STLN !  0 FLOW-N !  0 FLOW-BASE !  1 BIND-GEN +!
+   TV-RESET 0 FV ! 0 SPN ! 0 QEN ! 0 XEDGE-N ! 0 PTRN !  0 STLN !  0 FLOW-N !  0 FLOW-BASE !  LINKS-MOVED
    0 PLACES-N !
    RIGID-RESET
    0 ATOMN ! 0 TERM-NAME-N ! 0 PARAMN ! 0 PARAM-SCR-N ! 0 PARG-N !
@@ -25276,7 +25362,7 @@ variable TCLOSE  variable TBEST  variable TREACH
    SV-FV @ TV-CLEAR-FROM         \ new-var backstop (cells never bound via TV!/RV!)
    SV-FV @ FV !
    SV-SPN @ SPN !  SV-PFN @ CATCH-PF-N !  SV-FACTS @ FACTS !
-   SV-QEN @ QEN !  SV-XEDGE-N @ XEDGE-N !  SV-PTRN @ PTRN !  SV-STLN @ STLN !  1 BIND-GEN +!
+   SV-QEN @ QEN !  SV-XEDGE-N @ XEDGE-N !  SV-PTRN @ PTRN !  SV-STLN @ STLN !  LINKS-MOVED
    SV-MEMBERS @ MEMBERS-CUT  SV-TWINS @ TWINS-CUT
    SV-OK @ OK !  SV-DCUR @ DCUR !  SV-RCUR @ RCUR !  SV-UNCK @ UNCK !
    SV-FSET @ FAILSET !  SV-DEXP @ DEXP !  SV-DEND @ DEND !  SV-DACT @ DACT !  SV-DPRE @ DPRE !  SV-RSBAD @ RSBAD !
