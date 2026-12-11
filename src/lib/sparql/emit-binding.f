@@ -1966,12 +1966,17 @@ private
    pair s BINDING-PAIR! pair 0= s BINDING-MERGED! ;
 
 \ s becomes its variable's value once o joins it; under an OPTIONAL o's
-\ side may be missing.
+\ side may be missing; an always bound s takes a sure o that ranks higher or
+\ whose native shape is within s's.
 : MERGE ( ^plan ^binding ^binding bool -- )
    {: plan s:^ o:^ optional:bool :}
    o BINDING-ALWAYS? optional 0= and {: sure:bool :}
    s BINDING-ALWAYS? if
-      sure o RANK s RANK > and if s o TAKE then exit
+      sure 0= if exit then
+      o BINDING-SHAPE @ s BINDING-SHAPE @ {: x:n y:n :}
+      x y = if exit then
+      o RANK s RANK > if s o TAKE exit then
+      x -1 > if plan x y WITHIN? if s o TAKE then then exit
    then
    sure if s o TAKE true s BINDING-ALWAYS! exit then
    plan s o COALESCED ;

@@ -4862,6 +4862,19 @@ private
    al ROW-JOIN-SQL {: deep:str :}
    deep s" k.node_rows AS u" STR:COUNT-SUB 2 T= ;
 
+\ A group binding ?m by a fact table and by an id table keeps fact, the
+\ narrower, in either order: no node row can then join it.
+: TEST-NARROW-GROUP ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   s" a group's column takes the fact shape when fact binds first" T-LABEL
+   s" SELECT ?m ?l WHERE { { SELECT ?m WHERE { ?m <urn:zen:choice> ?c . ?f <urn:zen:evidence> ?m } } OPTIONAL { ?m <http://www.w3.org/2000/01/rdf-schema#label> ?l } }"
+   file VEC:BYTES al PAIR-SQL s" knowledge.sparql_node" STR:COUNT-SUB 0 T=
+   s" a group's column takes the fact shape when id binds first" T-LABEL
+   s" SELECT ?m ?l WHERE { { SELECT ?m WHERE { ?f <urn:zen:evidence> ?m . ?m <urn:zen:choice> ?c } } OPTIONAL { ?m <http://www.w3.org/2000/01/rdf-schema#label> ?l } }"
+   file VEC:BYTES al PAIR-SQL s" knowledge.sparql_node" STR:COUNT-SUB 0 T= ;
+
 \ A nested group that is its parent's only pattern adds its items and
 \ FILTERs to the parent's, unless the parent is an OPTIONAL's group.
 : TEST-MERGED ( ^ARENA:arena -- ) {: arena:^ :}
@@ -10296,7 +10309,8 @@ private
    [: TEST-ROWS-KEPT ;] ARENA:WITH [: TEST-ROWS-KEPT-GATED ;] ARENA:WITH
    [: TEST-FUSED-KEPT-GATED ;] ARENA:WITH
    [: TEST-UNION-SEEDS ;] ARENA:WITH
-   [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
+   [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-NARROW-GROUP ;] ARENA:WITH
+   [: TEST-HELD-KNOWN ;] ARENA:WITH
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-WALK-FOLD ;] ARENA:WITH
    [: TEST-ORDER-NATIVE ;] ARENA:WITH
    [: TEST-BOOLEAN-NATIVE ;] ARENA:WITH [: TEST-ORDER-SPREAD ;] ARENA:WITH
