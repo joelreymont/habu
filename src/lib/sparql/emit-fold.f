@@ -489,23 +489,25 @@ private
    plan IN-STEPS? if false exit then
    plan cols r GIVEN-COLUMN? 0= ;
 
-\ Joins the group union item, of branches b and columns cols, into r:
-\ unjoined where BRANCHES-READ?, else a CTE where ONCE? holds and no gate fits.
+\ Joins the group union item, of branches b and columns cols, into r: unjoined
+\ where BRANCHES-READ?, else a CTE where ONCE? holds and no gate fits.
 : GROUP-UNION-STEP ( ^plan ^item ^branches ^VEC:vector<binding> ^relation -- )
    {: plan it:^ b:^ cols:^ r:^ :}
    plan cols r FOLD-ONCE? b BRANCHES-ONCE !
    plan it BRANCHES-READ? if b cols r UNJOINED exit then
+   plan b cols r IN-ARMS? {: in:bool :}
    plan ADDED-CTES {: added:n :}
-   plan b WRITE-KEPT
    plan NEW-SQL {: t:^ :}
-   b BRANCHES-SOURCE @ MATCH branch-source
-      kept OF {: bs:^ :} plan t bs cols false +UNION-TEXT ENDOF
-      item OF {: u:^ :} plan t u cols false false +UNION-OF drop ENDOF
-   ;MATCH
+   plan cols r false in false [: plan b WRITE-KEPT
+      b BRANCHES-SOURCE @ MATCH branch-source
+         kept OF plan t rot cols false +UNION-TEXT ENDOF
+         item OF plan t rot cols false false +UNION-OF drop ENDOF
+      ;MATCH false ;] WRITE-ARMS {: met held :} drop
    \ A CTE the branches made is no index: no gate copies them.
    plan ADDED-CTES added = if it ITEM-READS @ else 0 then {: reads:n :}
-   plan t b ONCE? cols 1 r reads plan it cols reads INDEXED JOIN-TABLE
-   drop ;
+   plan t b ONCE? cols 1 r reads
+   plan it cols reads INDEXED met held
+   false false false false false false JOIN-LATERAL drop ;
 
 \ Gives each binding of the scope that took an occurrence's spread a copy
 \ in AL: the work arena's next cut ends the occurrences' spreads.

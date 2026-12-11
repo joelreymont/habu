@@ -1460,6 +1460,96 @@ STRUCTURE from-run DERIVE addr
       then
    loop plan it cols group FILTER-PROBED? ;
 
+\ Whether bindings bs meet one of scope's bare: a native unguarded column
+\ against a native value, which an index probes.
+: MEETS-BARE? ( ^plan nullable<layer> ^VEC:vector<binding> -- bool )
+   {: plan scope bs:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT {: b:^ :}
+      plan scope b BINDING-VAR @ BOUND-IN MATCH nullable
+         none OF false ENDOF
+         some OF BINDING-SHAPE @ -1 > ENDOF
+      ;MATCH b BARE-COLUMN? and if true unloop exit then
+   loop false ;
+
+\ The columns of the source union r leaves unjoined; none where it has none.
+: LATE-COLUMNS ( ^relation -- nullable<VEC:vector<binding>> )
+   RELATION-BRANCHES @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: b:^ :}
+         b BRANCHES-SOURCE @ MATCH branch-source
+            kept OF drop NULLABLE:NONE ENDOF
+            item OF drop b BRANCHES-COLUMNS @ ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+
+\ Whether arm r binds each variable of met it binds only by its LATE-COLUMNS,
+\ which meet the row in the arm: no link outside the arms tests met.
+: LATE-MET? ( nullable<layer> ^relation -- bool )
+   {: met r:^ :}
+   met MATCH nullable
+      none OF true exit ENDOF
+      some OF LAYER-BINDINGS @ ENDOF
+   ;MATCH {: ms:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   r LATE-COLUMNS {: late :}
+   ms VEC:COUNT 0 ?do
+      ms i VEC:AT BINDING-VAR @ {: var:n :}
+      bs var FIND-VAR -1 > if
+         late MATCH nullable
+            none OF true ENDOF
+            some OF var FIND-VAR 0< ENDOF
+         ;MATCH if false unloop exit then
+      then
+   loop true ;
+
+\ Whether the marker below the groups compiling is a kept EXISTS's level or
+\ one nested in it, which PostgreSQL runs per outer row, and no MINUS's.
+: UNDER-KEPT? ( ^plan -- bool )
+   {: plan :}
+   plan MARKER {: k:n :}
+   k 0< if false exit then
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls k VEC:AT LEVEL-KIND @ EDGE-MINUS EDGE-EQ if false exit then
+   false k 1+ 0 ?do ls i VEC:AT LEVEL-KIND @ EDGE-EXISTS EDGE-EQ or loop ;
+
+\ Whether a group union of branches b, at a level run per outer row, meets the
+\ row in its arms: the rows so far, read first, and each arm meet it bare.
+: IN-ARMS? ( ^plan ^branches ^VEC:vector<binding> ^relation -- bool )
+   {: plan b:^ cols:^ group:^ :}
+   plan UNDER-KEPT? 0= if false exit then
+   plan plan PLAN-OUTER @ group RELATION-BINDINGS @ MEETS-BARE? 0=
+   if false exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan cols group MET-LAYER {: met :}
+   met NULLABLE:SOME? if met else plan PLAN-OUTER @ then {: scope :}
+   plan cols group HELD NULLABLE:SOME? if false else
+      plan b [: nip dup RELATION-BINDINGS @
+         plan scope rot MEETS-BARE? 0= swap
+         met swap LATE-MET? 0= or ;] ANY-OF 0=
+   then work mark ARENA:CUT ;
+
+\ Runs w, writing a union's arms of columns cols under the layer they meet:
+\ none where joined, else met and held; answers w's flag, met and held.
+: WRITE-ARMS ( ^plan ^VEC:vector<binding> ^relation bool bool
+      bool [ -- bool ] -- bool nullable<layer>
+      nullable<VEC:vector<binding>> )
+   {: plan cols:^ group:^ joined:bool kept:bool early:bool
+      w :}
+   kept early 0= and if plan cols group MET-LAYER
+   else NULLABLE:NONE then {: met :}
+   kept if plan cols group HELD else NULLABLE:NONE then
+   {: held :}
+   plan cols met held ARMS-LAYER {: arms :}
+   plan PLAN-OUTER @ {: outer :}
+   joined arms NULLABLE:SOME? or {: moved:bool :}
+   joined if NULLABLE:NONE else arms then {: pushed :}
+   moved if plan pushed PUSH-OUTER else 0 0 then
+   {: binders:n base:n :}
+   w execute
+   moved if plan outer binders base POP-OUTER then met held ;
+
 \ Joins a union item of union columns cols, or leaves it unjoined where
 \ UNION-START gave it branches, which keep its JOINED-VARS; early where it
 \ folds before an unlinked driver.
@@ -1492,18 +1582,11 @@ STRUCTURE from-run DERIVE addr
    \ PostgreSQL copies a kept EXISTS's qual into each arm of a union it pulls
    \ up, doubling the plan per nested level: a fence keeps the union whole.
    plan false EXISTS-LEVEL? {: kept:bool :}
-   kept early 0= and if plan cols group MET-LAYER else NULLABLE:NONE then
-   {: met :}
-   kept if plan cols group HELD else NULLABLE:NONE then {: held :}
-   plan cols met held ARMS-LAYER {: arms :}
-   plan PLAN-OUTER @ {: outer :}
-   joined arms NULLABLE:SOME? or {: moved:bool :}
-   moved if plan joined if NULLABLE:NONE else arms then PUSH-OUTER else 0 0 then
-   {: binders:n base:n :}
    plan NEW-SQL {: t:^ :}
-   plan t it cols rows ok +UNION-OF {: many:bool :}
+   plan cols group joined kept early
+   [: plan t it cols rows ok +UNION-OF ;] WRITE-ARMS
+   {: many:bool met held :}
    it ITEM-READS @ {: reads:n :}
-   moved if plan outer binders base POP-OUTER then
    plan t false cols 1 group reads plan cols reads ALL-INDEXED met held
    joined kept many ok false false JOIN-LATERAL drop ;
 

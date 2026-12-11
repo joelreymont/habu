@@ -1725,15 +1725,15 @@ private
    text s" AS ok FROM f.b AS u UNION ALL " STR:COUNT-SUB 1 T=
    text s" WHERE t6.v2 = t2.v2 AND t6.ok)" STR:COUNT-SUB 1 T= ;
 
-\ Query q compiles to SQL holding kept once: the text of a kept EXISTS, its
-\ union meeting the enclosing row in its arms or fenced.
+\ Query q compiles to SQL holding kept once: the text of how an EXISTS's
+\ union meets the enclosing row, in its arms, fenced or joined.
 : KEPT-EXISTS ( ^scoped ^VEC:vector<u8> str str -- )
    {: store:^ sql:^ q:str kept:str :}
    q store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES kept STR:COUNT-SUB 1 T= ;
 
 \ A whole-conjunct EXISTS of one union is kept wherever its level breaks one
-\ condition of a pull-up, as each query does.
+\ condition of a pull-up, as each query does; the last ones pin its arms' link.
 : TEST-EXISTS-KEPT ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    s" exists kept" T-LABEL
@@ -1768,7 +1768,44 @@ private
    s" FROM f.a AS u WHERE u.s = t1.v1 AND u.o = t2.s" KEPT-EXISTS
    store sql
    s" SELECT ?s ?b WHERE { { SELECT ?s (EXISTS { ?s <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a> ?o2 { SELECT ?v WHERE { ?v <urn:b> ?z } } } } AS ?b) WHERE { ?s <urn:a> ?o0 } VALUES ?v { <urn:n:5> } } }"
-   s" FROM f.a AS u WHERE u.s = t4.v4 AND u.o IS NOT NULL" KEPT-EXISTS ;
+   s" FROM f.a AS u WHERE u.s = t4.v4 AND u.o IS NOT NULL" KEPT-EXISTS
+   store sql
+   s" SELECT ?s ?b WHERE { ?s <urn:a> ?o0 BIND(EXISTS { ?o0 <urn:a> ?w . { ?w <urn:a> ?x . ?x <urn:b> ?o1 } UNION { ?o1 <urn:a> ?w } } AS ?b) }"
+   s" AS t9 WHERE t6.v3 = t9.v3)" KEPT-EXISTS
+   s" SELECT ?s ?b WHERE { ?s <urn:a> ?o0 BIND(EXISTS { ?o0 <urn:a> ?w . { ?w <urn:a> ?o1 } UNION { ?o1 <urn:a> ?w } FILTER EXISTS { ?o1 <urn:a> ?o2 } } AS ?b) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" FROM f.a AS u WHERE u.s = t2.v3 AND" STR:COUNT-SUB 1 T=
+   text s" FROM f.a AS u WHERE u.o = t2.v3 AND" STR:COUNT-SUB 1 T=
+   text s" = t6.v3" STR:COUNT-SUB 0 T=
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { { ?m1 <urn:a> ?o1 } UNION { ?o1 <urn:b> ?m1 } { ?o0 <urn:a> ?m1 } UNION { ?m1 <urn:b> ?o0 } } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: st1:str :}
+   st1 s" AS t4 CROSS JOIN (SELECT t5.v2" STR:COUNT-SUB 1 T=
+   st1 s" AS t7 WHERE t4.v2 = t7.v2)" STR:COUNT-SUB 1 T=
+   st1 s" LATERAL" STR:COUNT-SUB 0 T=
+   s" SELECT ?s ?b WHERE { ?s <urn:a> ?o0 BIND(EXISTS { ?o0 <urn:a> ?w MINUS { ?w <urn:a> ?m . { ?m <urn:a> ?o1 } UNION { ?o1 <urn:a> ?m } } } AS ?b) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: minus:str :}
+   minus s" AS t4 CROSS JOIN (SELECT t5.v4" STR:COUNT-SUB 1 T=
+   minus s" AS t7 WHERE t4.v3 = t2.v3 AND t4.v4 = t7.v4 OFFSET 0)" STR:COUNT-SUB 1 T=
+   minus s" LATERAL" STR:COUNT-SUB 0 T=
+   s" SELECT ?s ?b WHERE { ?s <urn:a> ?o0 BIND(EXISTS { ?o0 <urn:a> ?w FILTER EXISTS { ?w <urn:a> ?m . { ?m <urn:a> ?o1 } UNION { ?o1 <urn:a> ?m } } } AS ?b) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: nest:str :}
+   nest s" AS t4 CROSS JOIN LATERAL (SELECT t5.v4" STR:COUNT-SUB 1 T=
+   nest s" FROM f.a AS u WHERE u.s = t4.v4 AND" STR:COUNT-SUB 1 T=
+   nest s" LATERAL" STR:COUNT-SUB 1 T=
+   s" SELECT ?s ?b WHERE { ?s <urn:a> ?o0 BIND(EXISTS { ?o0 <urn:a> ?w . { ?w <urn:a> ?o1 } UNION { ?o1 <urn:b> ?z } } AS ?b) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: bare:str :}
+   bare s" AS t6 WHERE (t6.v3 IS NULL OR t2.v3 = t6.v3))" STR:COUNT-SUB 1 T=
+   bare s" LATERAL" STR:COUNT-SUB 0 T=
+   s" SELECT ?s ?b WHERE { ?s <urn:a> ?o0 OPTIONAL { ?o0 <urn:b> ?x } BIND(EXISTS { ?o0 <urn:a> ?w . { ?w <urn:a> ?x } UNION { ?x <urn:a> ?w } } AS ?b) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: held:str :}
+   held s" AS t15 WHERE t11.v4 = t15.v4)" STR:COUNT-SUB 1 T=
+   held s" LATERAL" STR:COUNT-SUB 0 T= ;
 
 \ Query q compiles to SQL testing a grouped sub-SELECT's keys by one hash
 \ through a CTE, n times, and joining no table.
