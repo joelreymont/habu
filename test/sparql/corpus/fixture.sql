@@ -59,7 +59,7 @@ CREATE FUNCTION f.number(t jsonb) RETURNS numeric
 
 CREATE FUNCTION f.number_term(n numeric) RETURNS jsonb
     LANGUAGE sql IMMUTABLE
-    AS $$ select jsonb_build_object('type','literal','value',n::text,'datatype','http://www.w3.org/2001/XMLSchema#decimal') $$;
+    AS $$ select case when n is not null then jsonb_build_object('type','literal','value',n::text,'datatype','http://www.w3.org/2001/XMLSchema#decimal') end $$;
 
 
 --
@@ -68,7 +68,7 @@ CREATE FUNCTION f.number_term(n numeric) RETURNS jsonb
 
 CREATE FUNCTION f.term(v bigint) RETURNS jsonb
     LANGUAGE sql IMMUTABLE
-    AS $$ SELECT jsonb_build_object('type','uri','value','urn:n:'||v) $$;
+    AS $$ SELECT CASE WHEN v IS NOT NULL THEN jsonb_build_object('type','uri','value','urn:n:'||v) END $$;
 
 
 SET default_tablespace = '';

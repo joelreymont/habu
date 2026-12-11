@@ -6,7 +6,7 @@
 \ each shape `{"in": f, "out": f, "holds": h, "type": t, "day": f}`, f a
 \ SQL function called as f(x), `in` from a term to the shape's native
 \ value, NULL and never an error for every term that is no value's `out`,
-\ and `out` back, h, optional,
+\ and `out` back, NULL for NULL, h, optional,
 \ "uri" or an array of datatype IRIs (a plain literal's is xsd:string, a
 \ language-tagged one's rdf:langString), absent for any term, t,
 \ optional, a string, the SQL type of its native values, as a key set's

@@ -2985,6 +2985,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ No shared variable: MINUS removes nothing.
    s" SELECT ?s WHERE { ?s a t:10 MINUS { ?x t:21 ?y } }"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}}]}}"
+   EXPECT
+   \ t:4's weight meets 42's typed object, whose number part is the only one
+   \ not NULL.
+   s" SELECT ?m WHERE { VALUES ?m { t:1 t:2 t:3 t:4 } MINUS { ?m t:30 ?v FILTER EXISTS { ?x t:80 ?v } } }"
+   s" {'head':{'vars':['m']},'results':{'bindings':[{'m':{'type':'uri','value':'urn:test:1'}},{'m':{'type':'uri','value':'urn:test:2'}},{'m':{'type':'uri','value':'urn:test:3'}}]}}"
    EXPECT ;
 
 : FILTER-EXISTS ( -- )
