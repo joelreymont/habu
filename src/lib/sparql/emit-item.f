@@ -2341,26 +2341,27 @@ STRUCTURE leaf DERIVE addr
    plan rows DISTINCT-TERMS? 0= if false exit then
    plan top top state node VALUES-VAR$ WALK-ENDED? 0= ;
 
-\ Whether the VALUES at list cell at is of the variable, has no rows or
-\ TERMS-ONLY? admits it, and a GRAPH of the variable meets it.
-: PICKS? ( ^plan n n n str -- bool )
-   {: plan top:n group:n at:n name:str :}
+\ Whether the VALUES at list cell at is of the variable, has no rows, is
+\ known or TERMS-ONLY? admits it, and a GRAPH of the variable meets it.
+: PICKS? ( ^plan n n n str n -- bool )
+   {: plan top:n group:n at:n name:str known:n :}
    plan TREE {: state :}
    state at NODE-A@ {: v:n :}
    state v NODE-K N-VALUES <> if false exit then
    state v VALUES-VAR$ name STR:= 0= if false exit then
-   state v NODE-B@ 0<> if
+   state v NODE-B@ 0<> v known <> and if
       plan top v TERMS-ONLY? 0= if false exit then
    then
    plan group at name [: GRAPH-OF? ;] NEAR? ;
 
-\ The group's first VALUES of the variable that PICKS? admits, else 0.
-: PICKER ( ^plan n n str -- n )
-   {: plan top:n group:n name:str :}
+\ The group's first VALUES of the variable that PICKS? admits, else 0;
+\ known is 0 or a VALUES that TERMS-ONLY? admitted for top.
+: PICKER ( ^plan n n str n -- n )
+   {: plan top:n group:n name:str known:n :}
    plan TREE {: state :}
    state group NODE-A@ begin dup 0<> while
       {: list:n :}
-      plan top group list name PICKS?
+      plan top group list name known PICKS?
       if state list NODE-A@ exit then
       state list NODE-B@
    repeat drop 0 ;
@@ -2371,7 +2372,7 @@ STRUCTURE leaf DERIVE addr
    plan TREE {: state :}
    state node NODE-A@ {: g:n :}
    state g NODE-K N-VAR <> if 0 exit then
-   plan top group state g TEXT$ PICKER ;
+   plan top group state g TEXT$ 0 PICKER ;
 
 \ The FILTER `?v IN (t, ...)` of the one-variable VALUES' terms, placed
 \ at the VALUES.
@@ -2391,7 +2392,7 @@ STRUCTURE leaf DERIVE addr
    {: plan top:n group:n at:n node:n items:^ filters:^ :}
    plan top node TERMS-ONLY? if
       plan TREE node VALUES-VAR$ {: name:str :}
-      plan top group name PICKER node = if exit then
+      plan top group name node PICKER node = if exit then
       plan group at name [: ONE-SOURCE-READS? ;] NEAR? if
          plan node IN-FILTER filters VEC:PUSH !
          plan items node NARROWING-ITEM exit
