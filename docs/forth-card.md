@@ -549,7 +549,9 @@ definer's own scratch body (it aligns `here` first). Runtime-sized buffers come
 from `src/lib/memory.f` (`MEM:ALLOC-BYTES`). `ptr-field` takes a **cell** index, not
 a byte offset. Every target's cells are eight little-endian bytes; `@` and `!`
 reach a cell at any byte address, and an atomic word's cell must be cell-aligned
-(`atomic-u32@` and `atomic-u32!` need a 4-byte-aligned address).
+(`atomic-u32@` and `atomic-u32!` need a 4-byte-aligned address). Their order
+for other threads, and what it gives plain `@` and `!`, is in forth.md
+**Habu Native Tooling Gotchas**.
 
 forth.md: **Structures And Enums**, **Habu Native Tooling Gotchas**, **Rules
 learned by rejection**.

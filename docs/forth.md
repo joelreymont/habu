@@ -2623,6 +2623,25 @@ runtime or analysis layer.
   little-endian bytes; `@` and `!` reach a cell at any byte address, and the
   cell of `atomic@`, `atomic!`, `atomic-add` or `atomic-cas` must be
   cell-aligned, the four bytes of `atomic-u32@` or `atomic-u32!` 4-byte-aligned.
+- **The atomic words order memory for other threads; plain `@` and `!` do
+  not.** On arm64 and x86-64 the atomic words are sequentially consistent
+  with one another: every thread sees them in one order that keeps each
+  thread's program order. Beside plain `@` and `!`:
+
+  | Word | Order on both targets |
+  |---|---|
+  | `atomic@`, `atomic-u32@` | acquire: no access after it takes effect before it |
+  | `atomic!`, `atomic-u32!` | release: every access before it takes effect before it |
+  | `atomic-add`, `atomic-cas` | acquire and release; a failed `atomic-cas` acquires and writes nothing |
+  | `fence` | every access before it takes effect before any after it |
+
+  So a plain `!` before an `atomic!`, `atomic-add` or `atomic-cas` that writes
+  is seen by a plain `@` on another thread once that thread's atomic word
+  has read the value written, or one a later `atomic-add` or `atomic-cas` on
+  that cell wrote. A plain `!` after an atomic store may be seen before it,
+  and a plain `@` before an atomic load may answer an older value. x86-64
+  orders more (each atomic write is a full barrier), which arm64 does not
+  give. A Wasm module has one unshared memory, so no other thread reads it.
 - **A created body's data follows its `create` before the next definition or
   datum.** A colon definition's `;` may lay its facts text at `here`, a length
   cell then its bytes, then `align`; data written after that `;` lands past
