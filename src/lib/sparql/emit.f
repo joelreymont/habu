@@ -88,7 +88,7 @@ private
    plan TREE {: state :}
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
-   bs  bs VEC:COUNT plan query EXPRESSION-COUNT +  MOST min  VEC:RESERVE-N
+   bs  bs VEC:COUNT plan query EXPRESSION-COUNT +  VEC:RESERVE-N
    plan PLAN-NODE @ {: was:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan r NEW-EXTENSION {: ext:^ :}
@@ -506,7 +506,7 @@ private
    state SYNTAX-ROOT @ {: query:n :}
    state query NODE-K {: kind:n :}
    plan EDGE-SELECT query NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
-   \ A fixed read, counted first: a rejection points at what to cut.
+   \ A fixed read, counted first, so the solutions' gates weigh it.
    kind N-SELECT = if plan +READ then
    plan query SOLUTIONS {: r:^ :}
    kind N-SELECT = if plan query r SELECT-SQL

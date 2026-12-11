@@ -46,15 +46,14 @@ private
 \ compiles ungated; no caller sees the code.
 -10003 s" a gated SPARQL compile past its reads" ERROR:CODE E-READS
 
-\ The reads, items, aliases but those naming values, and variables a statement
-\ may have. PostgreSQL's planner memory grows with them and no setting of its
-\ own bounds it: a 4 KB query of nested OPTIONALs took 8 GB.
+\ The reads, items, aliases but those naming values, and variables up to
+\ which a compile writes gate copies and per-branch forms.
 512 constant MOST
 
 \ What a rejection past MOST expects, and its fix.
 : MOST-TEXT ( -- str str )
    s" at most 512 patterns, sources they match and variables"
-   s" split the query, or state predicates so that fewer sources match" ;
+   s" nest fewer EXISTS and MINUS groups in each other, split the query, or state predicates so that fewer sources match" ;
 
 \ The characters, Unicode scalar values, a query may have.
 16384 constant MOST-CHARS
@@ -312,7 +311,6 @@ STRUCTURE syntax DERIVE addr
    FIELD serial n
    FIELD group n
    FIELD nesting n
-   FIELD patterns n  \ the triple patterns read; MOST bounds them
    FIELD interns interns  \ the IRI and literal nodes by key
    FIELD names interns
    FIELD spelled n  \ how many spellings are kept

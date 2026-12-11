@@ -676,7 +676,7 @@ STRUCTURE walk DERIVE addr
 ENUM edge DERIVE eq group minus exists semi steps select ;ENUM
 
 \ A compile's state. Gated, FROM items may meet maybe bindings in copies and a
-\ read past MOST throws E-READS; ungated, none does and it rejects the query.
+\ read past MOST throws E-READS; ungated, neither happens.
 ENUM gating DERIVE eq gated ungated ;ENUM
 
 \ A GRAPH of a variable around the group compiling.
@@ -1061,6 +1061,7 @@ STRUCTURE plan DERIVE addr
    \ two no less than the variables': its chain's newest one plus 1, else 0.
    FIELD heads ^VEC:vector<u32>
    FIELD reads n
+   FIELD nest-reads n
    FIELD gating gating  \ set before the compile, never changed
    FIELD exists bool  \ the syntax's, set before the compile
    FIELD rowed bool  \ a condition has a row, set as NEWEST-ROW! gives it
@@ -1348,6 +1349,16 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 \ Whether a walk's steps enclose the compile: the steps' table meets each
 \ walked row's start, a given end PostgreSQL pushes into each branch.
 : IN-STEPS? ( ^plan -- bool ) PLAN-STEPS @ 0<> ;
+
+\ Whether the compile is in a nest: an EXISTS's or a MINUS's group inside
+\ another's.
+: IN-NEST? ( ^plan -- bool )
+   PLAN-LEVELS @ {: ls:^ :}
+   0 ls VEC:COUNT 0 ?do
+      ls i VEC:AT LEVEL-KIND @ {: k:edge :}
+      k EDGE-EXISTS EDGE-EQ k EDGE-SEMI EDGE-EQ or k EDGE-MINUS EDGE-EQ or
+      if 1+ dup 2 = if drop true unloop exit then then
+   loop drop false ;
 
 \ Whether the top level's part, the VALUES picks aside, is all that a query's
 \ WHERE holds, each group between alone in the one around it.

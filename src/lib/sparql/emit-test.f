@@ -62,10 +62,6 @@
 \ A column slot or `cols` entry stating `present` c is tested by c where
 \ the same store without it tests the column IS NOT NULL on the slot's own
 \ row, and otherwise compiles to the same text.
-\ A `cols` whose entries state a `guard` is read in its one FROM item, each
-\ entry's value under its guard: a statement of its triples holds as many
-\ within the bound on reads as one of a single column's, and more than one
-\ of two sources of the entries.
 \ A FILTER on a BIND's copy of a guarded or a keyed value compiles to the text
 \ it does on the value.
 \ Where a fact source states `carries` on its subject and object, or beside
@@ -323,6 +319,69 @@ private
       s\"  != \"\")" q VEC:APPEND
    loop
    q s"  }" k HEAVY-REPEAT  s"  }" q VEC:APPEND ;
+
+\ k groups, each inside the one before, after FILTER EXISTS and MINUS in turn.
+: HEAVY-MINUS-EXISTS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0" q VEC:APPEND
+   k 0 ?do
+      q i 2 mod 0<> if s" MINUS" else s" FILTER EXISTS" then i HEAVY-LEVEL
+   loop
+   q s"  }" k HEAVY-REPEAT  s"  }" q VEC:APPEND ;
+
+\ k EXISTS, each the first branch's FILTER of a UNION in the one before.
+: HEAVY-UNION-EXISTS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0" q VEC:APPEND
+   k 0 ?do
+      i FMT:INT$ {: n:str :}
+      s"  FILTER EXISTS { { ?o" q VEC:APPEND  n q VEC:APPEND
+      s"  zen:has ?o" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+   loop
+   k 0 ?do
+      k 1- i - FMT:INT$ {: n:str :}
+      s"  } UNION { ?o" q VEC:APPEND  n q VEC:APPEND
+      s"  zen:of ?x" q VEC:APPEND  n q VEC:APPEND  s"  } }" q VEC:APPEND
+   loop
+   s"  }" q VEC:APPEND ;
+
+\ A group, opened by open, of 61 urn:b reads in a chain from ?o, the last of
+\ "x", which no source holds: it has no solution.
+: HEAVY-UNSOLVED ( ^VEC:vector<u8> str -- ) {: q:^ open:str :}
+   open q VEC:APPEND  s"  ?o <urn:b> ?q0" q VEC:APPEND
+   59 0 ?do
+      s"  . ?q" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  <urn:b> ?q" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+   loop
+   s\"  . ?q59 <urn:b> \"x\" }" q VEC:APPEND ;
+
+\ What extra appends, k times, then two OPTIONALs, the second's ?m bound by
+\ the first or unbound.
+: HEAVY-OPTIONALS-AFTER ( ^VEC:vector<u8> n [ ^VEC:vector<u8> -- ] -- )
+   {: q:^ k:n extra :}
+   s" SELECT * WHERE { ?s <urn:a> ?o" q VEC:APPEND
+   k 0 ?do q extra execute loop
+   s"  OPTIONAL { ?s <urn:b> ?m } OPTIONAL { ?m <urn:a> ?n } }" q VEC:APPEND ;
+
+\ A FILTER of an EXISTS of 60 urn:b reads of ?y and one of ?o whose object is
+\ "x", || ?o = <urn:k>: the EXISTS splits, and its part of ?o has no solution.
+: HEAVY-UNSOLVED-PARTS ( ^VEC:vector<u8> -- ) {: q:^ :}
+   s"  FILTER(EXISTS {" q VEC:APPEND
+   60 0 ?do
+      s"  ?y <urn:b> ?q" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s"  ." q VEC:APPEND
+   loop
+   s\"  ?o <urn:b> \"x\" } || ?o = <urn:k>)" q VEC:APPEND ;
+
+\ Three EXISTS, each inside the one before: the second holds what extra
+\ appends, then the third, a chain of k+1 urn:a reads.
+: HEAVY-CHAIN-NEST ( ^VEC:vector<u8> n [ ^VEC:vector<u8> -- ] -- )
+   {: q:^ k:n extra :}
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:b> ?z1" q VEC:APPEND
+   s"  FILTER EXISTS { ?z1 <urn:a> ?o ." q VEC:APPEND  q extra execute
+   s"  FILTER EXISTS { ?o <urn:a> ?w0" q VEC:APPEND
+   k 0 ?do
+      s"  . ?w" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  <urn:a> ?w" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+   loop
+   s"  } } } }" q VEC:APPEND ;
 
 \ One EXISTS of k triples, each filtering its new variable.
 : HEAVY-FILTERS-IN ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
@@ -2861,7 +2920,7 @@ private
    251 s" optional-joins" store q sql [: HEAVY-OPTIONAL-JOINS ;] HEAVY-FAMILY
    69 s" exists-sole" store q sql [: HEAVY-SOLE-EXISTS ;] HEAVY-FAMILY
    117 s" minus-filters" store q sql [: HEAVY-MINUS-FILTERS ;] HEAVY-FAMILY
-   101 s" minus" store q sql [: s" MINUS" HEAVY-NEST ;] HEAVY-FAMILY
+   126 s" minus" store q sql [: s" MINUS" HEAVY-NEST ;] HEAVY-FAMILY
    51 s" values-minus" store q sql [: HEAVY-VALUES-MINUS ;] HEAVY-FAMILY
    126 s" opt" store q sql [: s" OPTIONAL" HEAVY-NEST ;] HEAVY-FAMILY
    128 s" values-optionals" store q sql [: HEAVY-VALUES-OPTIONALS ;]
@@ -2878,9 +2937,9 @@ private
    2037 s" str-keys" store q sql [: HEAVY-STR-KEYS ;] HEAVY-FAMILY
    5428 s" concat" store q sql [: HEAVY-CONCAT ;] HEAVY-FAMILY
    120 s" opt-nested" store q sql [: HEAVY-OPT-NESTED ;] HEAVY-FAMILY
-   \ 81 groups of a BIND each are rejected: more than 512 patterns, sources
-   \ they match and variables.
-   80 s" opt-nested-bind" store q sql [: HEAVY-OPT-NESTED-BIND ;] HEAVY-FAMILY
+   \ 119 groups of a BIND each are rejected: a SQL list of more than 1,664
+   \ columns.
+   118 s" opt-nested-bind" store q sql [: HEAVY-OPT-NESTED-BIND ;] HEAVY-FAMILY
    4164 s" opt-nested-sum" store q sql [: HEAVY-OPT-NESTED-SUM ;]
    HEAVY-ACCEPTED
    EQUAL-STORE s" {}" arena SCOPED-READ {: equal:^ :}
@@ -2963,12 +3022,6 @@ private
    rc E-QUERY <> if rc throw then
    ps VEC:COUNT 0 T=
    out 0 VEC:RESIZE  E-QUERY REASON:TEXT$ out VEC:APPEND  REASON:RELEASE ;
-
-\ The compile of n SCAN-LINES on the store is rejected with the text.
-: SCANS-REJECTED ( n ^scoped str ^VEC:vector<u8> ^VEC:vector<u8> -- )
-   {: n:n sc:^ want:str q:^ out:^ :}
-   n q SCAN-LINES sc out [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES want T$= ;
 
 \ SELECT * of `?s`, a path of n `<urn:p:1>` steps, one a line, and `?o`.
 : PATH-LINES ( n ^VEC:vector<u8> -- str )
@@ -3156,103 +3209,113 @@ private
    s" past 1 MiB after the compile wrote parameters" T-LABEL
    q LATE-QUERY two sql [: LATE-LIMIT ;] ARENA:WITH ;
 
-\ Each bound's rejection points at the construct that crosses it: the 7th
-\ of 15 on the wide store.
+\ Nests k deep compile, and k+1 deep are rejected at the read past MOST.
+: NEST-MOST
+   ( n ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
+   {: k:n store:^ q:^ out:^ make :}
+   k q make HEAVY-TEXT store out HEAVY-COMPILE drop TTRUE
+   k 1+ q make HEAVY-TEXT store out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s" : expected at most 512 patterns, sources they match and variables, found `"
+   STR:CONTAINS? TTRUE ;
+
+\ Four patterns of any predicate, each read from every source, beside two NOT
+\ EXISTS, one in the other.
+: NEST-BESIDE ( -- str )
+   s" SELECT * WHERE { ?s ?p0 ?a0 . ?s ?p1 ?a1 . ?s ?p2 ?a2 . ?s ?p3 ?a3 . FILTER NOT EXISTS { ?s <urn:p:1> ?x FILTER NOT EXISTS { ?x <urn:p:2> ?y } } }" ;
+
+\ The second OPTIONAL is gated: one branch where the first binds ?m, one
+\ where it is NULL, and no join on `IS NULL OR`.
+: OPTIONAL-GATED ( ^VEC:vector<u8> -- ) {: out:^ :}
+   out VEC:BYTES s" AS t4 WHERE t1.o = t4.v2 UNION ALL SELECT" STR:COUNT-SUB 1 T=
+   out VEC:BYTES s" AS t4 WHERE t1.o IS NULL AND (t1.o IS NULL OR t1.o = t4.v2))"
+   STR:COUNT-SUB 1 T=
+   out VEC:BYTES s" IS NULL OR t1.o = t2.s)" STR:COUNT-SUB 0 T= ;
+
+\ A statement past MOST reads compiles where no EXISTS or MINUS group nests in
+\ another; reads inside such a nest past MOST are rejected.
 : TEST-MOST ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
    s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
    file VEC:BYTES s" {}" arena SCOPED-READ {: wide:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}  al 0 [type] u8 VEC:NEW {: out:^ :}
-   s" past MOST at the pattern whose fold crosses it" T-LABEL
-   15 wide
-   s\" 8:2: expected at most 512 patterns, sources they match and variables, found `?s6`; split the query, or state predicates so that fewer sources match\n8 |  ?s6 ?p ?v6 .\n     ^"
-   q out SCANS-REJECTED
-   s" a union's CTE name counts no read: MOST reads compile, a pattern more not"
-   T-LABEL
-   248 q ONCE-LINES wide out [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES s" WITH t4 AS MATERIALIZED (SELECT " STR:STARTS-WITH? TTRUE
-   249 q ONCE-LINES wide out [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES
-   s\" 254:2: expected at most 512 patterns, sources they match and variables, found `?f`; split the query, or state predicates so that fewer sources match\n254 |  ?f z:evidence z:248 .\n       ^"
-   T$=
-   s" past MOST at DISTINCT's read, at the first projected name" T-LABEL
-   \ 248 lines' reads fill MOST but for DISTINCT's; `*`'s first name, ?f,
-   \ is at its first place.
-   248 q DISTINCT-LINES wide out [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES
-   s\" 3:2: expected at most 512 patterns, sources they match and variables, found `?f`; split the query, or state predicates so that fewer sources match\n3 |  ?f z:base ?k .\n     ^"
-   T$=
+   s" 15 patterns of every source compile" T-LABEL
+   15 q SCAN-LINES wide out HEAVY-COMPILE drop TTRUE
+   s" a union's CTE and 249 lines compile" T-LABEL
+   249 q ONCE-LINES wide out HEAVY-COMPILE drop TTRUE
+   s" SELECT DISTINCT * of a union's CTE and 248 lines compiles" T-LABEL
+   248 q DISTINCT-LINES wide out HEAVY-COMPILE drop TTRUE
+   s" SELECT DISTINCT ?f ?o of a union's CTE and 248 lines compiles" T-LABEL
+   248 s" SELECT DISTINCT ?f ?o" s\" \n} ORDER BY ?f" q ONCE-QUERY wide out
+   HEAVY-COMPILE drop TTRUE
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLUMN ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: many:^ :}
-   s" past MOST at a path's pattern, not a step's blank node" T-LABEL
-   200 q PATH-LINES many out [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES
-   s\" 2:2: expected at most 512 patterns, sources they match and variables, found `?s`; split the query, or state predicates so that fewer sources match\n2 |  ?s <urn:p:1>\n     ^"
-   T$=
-   s" past MOST at the name `*` projects, not the query" T-LABEL
-   \ No source holds <urn:dead>: the group empties at ?m0, so the projection's
-   \ read, the group's and one for each name `*` makes cross MOST at the
-   \ 511th name, ?m509, whether or not more follow.
-   511 q OBJECT-LINES many out [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES
-   s\" 511:2: expected at most 512 patterns, sources they match and variables, found `?m509`; split the query, or state predicates so that fewer sources match\n511 |  ?m509 ,\n       ^"
-   T$=
-   510 q OBJECT-LINES many out [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES
-   s\" 511:2: expected at most 512 patterns, sources they match and variables, found `?m509`; split the query, or state predicates so that fewer sources match\n511 |  ?m509 .\n       ^"
-   T$=
-   s" past MOST at the expression SELECT names, not the query" T-LABEL
-   600 s" ?v" s" x" q EXPRESSION-LINES many out [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES
-   s\" 509:2: expected at most 512 patterns, sources they match and variables, found `(`; split the query, or state predicates so that fewer sources match\n509 |  (?v AS ?x507)\n       ^"
-   T$=
-   s" past MOST at the aggregate SELECT names, not the query" T-LABEL
-   600 s" COUNT(?v)" s" c" q EXPRESSION-LINES many out
-   [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES
-   s\" 508:2: expected at most 512 patterns, sources they match and variables, found `(`; split the query, or state predicates so that fewer sources match\n508 |  (COUNT(?v) AS ?c506)\n       ^"
-   T$=
-   s" past MOST at the GROUP BY key, not the query" T-LABEL
-   600 q GROUP-KEY-LINES many out [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES
-   s\" 509:2: expected at most 512 patterns, sources they match and variables, found `(`; split the query, or state predicates so that fewer sources match\n509 |  (?v AS ?g507)\n       ^"
-   T$=
-   s" past MOST at GROUP, not the end of the query" T-LABEL
-   507 q GROUP-KEY-LINES many out [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES
-   s\" 1:37: expected at most 512 patterns, sources they match and variables, found `GROUP`; split the query, or state predicates so that fewer sources match\n1 | SELECT ?s WHERE { ?s <urn:p:1> ?v } GROUP BY ?s\n                                        ^"
-   T$=
-   s" past MOST at the first aggregate, not the query" T-LABEL
-   169 q COUNT-LINES many out [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES
-   s\" 1:9: expected at most 512 patterns, sources they match and variables, found `COUNT`; split the query, or state predicates so that fewer sources match\n1 | SELECT (COUNT(?v) AS ?c) (SUM(?v) AS ?d) WHERE {\n            ^"
-   T$=
-   s" past MOST at a trailing VALUES, not the end of the query" T-LABEL
+   s" a path of 200 steps compiles" T-LABEL
+   200 q PATH-LINES many out HEAVY-COMPILE drop TTRUE
+   s" 510 and 511 objects of a pattern no source holds compile" T-LABEL
+   511 q OBJECT-LINES many out HEAVY-COMPILE drop TTRUE
+   510 q OBJECT-LINES many out HEAVY-COMPILE drop TTRUE
+   s" 600 expressions SELECT names compile" T-LABEL
+   600 s" ?v" s" x" q EXPRESSION-LINES many out HEAVY-COMPILE drop TTRUE
+   s" 600 aggregates SELECT names compile" T-LABEL
+   600 s" COUNT(?v)" s" c" q EXPRESSION-LINES many out HEAVY-COMPILE drop TTRUE
+   s" 600 GROUP BY keys compile" T-LABEL
+   600 q GROUP-KEY-LINES many out HEAVY-COMPILE drop TTRUE
+   s" 507 GROUP BY keys compile" T-LABEL
+   507 q GROUP-KEY-LINES many out HEAVY-COMPILE drop TTRUE
+   s" two aggregates over 170 patterns compile" T-LABEL
+   169 q COUNT-LINES many out HEAVY-COMPILE drop TTRUE
+   s" 506 GROUP BY keys and a trailing VALUES compile" T-LABEL
    506 q GROUP-KEY-LINES drop
    s\" \nVALUES ?s { <urn:a> }" q VEC:APPEND
-   q VEC:BYTES many out [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES
-   s\" 508:1: expected at most 512 patterns, sources they match and variables, found `VALUES`; split the query, or state predicates so that fewer sources match\n508 | VALUES ?s { <urn:a> }\n      ^"
-   T$=
-   s" past MOST at a volatile HAVING, not the query" T-LABEL
+   q VEC:BYTES many out HEAVY-COMPILE drop TTRUE
+   s" 506 GROUP BY keys and a volatile HAVING compile" T-LABEL
    506 q GROUP-KEY-LINES drop
    s\" \nHAVING (RAND() < 0.5)" q VEC:APPEND
-   q VEC:BYTES many out [: REJECTION-IN ;] ARENA:WITH
+   q VEC:BYTES many out HEAVY-COMPILE drop TTRUE
+   s" 508 ORDER BY keys compile" T-LABEL
+   508 q ORDER-KEY-LINES many out HEAVY-COMPILE drop TTRUE
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   file VEC:BYTES kf VEC:BYTES arena SCOPED-READ {: keyed:^ :}
+   s" MINUS groups 129 deep compile" T-LABEL
+   129 q [: s" MINUS" HEAVY-NEST ;] HEAVY-TEXT keyed out HEAVY-COMPILE drop
+   TTRUE
+   s" MINUS groups 130 deep are rejected at the read past MOST" T-LABEL
+   130 q [: s" MINUS" HEAVY-NEST ;] HEAVY-TEXT keyed out
+   [: REJECTION-IN ;] ARENA:WITH
    out VEC:BYTES
-   s\" 508:1: expected at most 512 patterns, sources they match and variables, found `HAVING`; split the query, or state predicates so that fewer sources match\n508 | HAVING (RAND() < 0.5)\n      ^"
+   s\" 2:3435: expected at most 512 patterns, sources they match and variables, found `?o129`; nest fewer EXISTS and MINUS groups in each other, split the query, or state predicates so that fewer sources match\n2 | ...128 MINUS { ?o128 zen:has ?o129 MINUS { ?o129 zen:has ?o130 } } } } } } } } } } ...\n                                               ^"
    T$=
-   s" past MOST at the ORDER BY key, not the end of the query" T-LABEL
-   508 q ORDER-KEY-LINES many out [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES
-   s\" 509:2: expected at most 512 patterns, sources they match and variables, found `(`; split the query, or state predicates so that fewer sources match\n509 |  (COALESCE(?v, ?u507))\n       ^"
-   T$=
-   s" past MOST at the name SELECT DISTINCT groups by first" T-LABEL
-   248 s" SELECT DISTINCT ?f ?o" s\" \n} ORDER BY ?f" q
-   ONCE-QUERY wide out [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES
-   s\" 2:17: expected at most 512 patterns, sources they match and variables, found `?f`; split the query, or state predicates so that fewer sources match\n2 | SELECT DISTINCT ?f ?o WHERE {\n                    ^"
-   T$= ;
+   s" exists-early nests 74 deep compile, 75 are rejected" T-LABEL
+   74 keyed q out [: HEAVY-EARLY-NEST ;] NEST-MOST
+   s" MINUS in EXISTS nests 147 deep compile, 148 are rejected" T-LABEL
+   147 keyed q out [: HEAVY-MINUS-EXISTS ;] NEST-MOST
+   s" EXISTS in UNION in EXISTS nests 65 deep compile, 66 are rejected" T-LABEL
+   65 keyed q out [: HEAVY-UNION-EXISTS ;] NEST-MOST
+   TWO-TABLE-STORE s" {}" arena SCOPED-READ {: two:^ :}
+   s" a chain of 170 reads in a nest compiles, 171 are rejected" T-LABEL
+   169 two q out [: [: drop ;] HEAVY-CHAIN-NEST ;] NEST-MOST
+   s" so beside an EXISTS of no solution that splits" T-LABEL
+   169 two q out [: [: HEAVY-UNSOLVED-PARTS ;] HEAVY-CHAIN-NEST ;] NEST-MOST
+   s" so beside an EXISTS of no solution that does not split" T-LABEL
+   169 two q out [: [: s"  FILTER EXISTS {" HEAVY-UNSOLVED ;] HEAVY-CHAIN-NEST ;]
+   NEST-MOST
+   \ A MINUS keeps the EXISTS holding it from merging into the one around it:
+   \ that EXISTS's read then counts in the nest.
+   s" so 169 beside a MINUS of no solution" T-LABEL
+   168 two q out [: [: s"  MINUS {" HEAVY-UNSOLVED ;] HEAVY-CHAIN-NEST ;]
+   NEST-MOST
+   s" an OPTIONAL after 12 NOT EXISTS of no solution is gated" T-LABEL
+   12 q [: [: s"  FILTER NOT EXISTS {" HEAVY-UNSOLVED ;] HEAVY-OPTIONALS-AFTER ;]
+   HEAVY-TEXT two out HEAVY-COMPILE drop TTRUE  out OPTIONAL-GATED
+   s" an OPTIONAL after 8 split EXISTS with a part of no solution is gated" T-LABEL
+   8 q [: [: HEAVY-UNSOLVED-PARTS ;] HEAVY-OPTIONALS-AFTER ;]
+   HEAVY-TEXT two out HEAVY-COMPILE drop TTRUE  out OPTIONAL-GATED
+   s" a nest beside 4 patterns of every source compiles on 130 sources" T-LABEL
+   NEST-BESIDE al 0 [type] u8 VEC:NEW 130 [: HEAVY-COLUMN ;] HEAVY-SOURCES
+   s" {}" arena SCOPED-READ out HEAVY-COMPILE drop TTRUE ;
 
 \ A store of n shapes dK, each holding datatype urn:dt:K: urn:p:1's object
 \ is a `cols` of one column of each, n parts; urn:seed's one column, of a
@@ -10935,19 +10998,6 @@ private
 : GATE-COPIES ( str ^ALLOC:allocator -- n )
    GATE-TEXT s" AS MATERIALIZED" STR:COUNT-SUB ;
 
-\ n OPTIONALs binding ?aK and n lines ` ?aK <urn:q> ?m .`, each a gated read.
-: GATE-LINES ( n ^VEC:vector<u8> -- str )
-   {: n:n q:^ :}
-   q 0 VEC:RESIZE  s\" SELECT ?x WHERE {\n ?x <urn:p> ?m" q VEC:APPEND
-   n 0 ?do
-      s\" \n OPTIONAL { ?x <urn:q> ?a" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
-      s"  }" q VEC:APPEND
-   loop
-   n 0 ?do
-      s\" \n ?a" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
-      s"  <urn:q> ?m ." q VEC:APPEND
-   loop  s\" \n}" q VEC:APPEND  q VEC:BYTES ;
-
 \ A triple that meets a maybe variable tests it in its own FROM item, the rows
 \ that bind it by `=` alone, for each triple that reads the item's row.
 : TEST-GATED ( ^ARENA:arena -- ) {: arena:^ :}
@@ -10991,13 +11041,6 @@ private
    s" nor does a FILTER that calls EXISTS" T-LABEL
    s" ?shown <urn:q> ?z FILTER EXISTS { ?z <urn:q> ?shown }" al GATE-TEXT
    s"  CROSS JOIN LATERAL (SELECT K1 AS v7 OFFSET 0) AS t5 CROSS JOIN LATERAL (SELECT * FROM t.prod AS t6 WHERE t5.v7 = t6.id UNION ALL SELECT * FROM t.prod AS t6 WHERE t5.v7 IS NULL AND (t5.v7 IS NULL OR t5.v7 = t6.id)) AS t6 WHERE EXISTS (SELECT 1 FROM t.prod AS t7 WHERE t7.id = t6.z AND t7.z = t6.id) AND t6.id IS NOT NULL AND t6.z IS NOT NULL) AS t8 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
-   T$=
-   s" a gated read counts once for each branch: past MOST at the line" T-LABEL
-   al 0 [type] u8 VEC:NEW {: q:^ :}  al 0 [type] u8 VEC:NEW {: out:^ :}
-   GATE-STORE s" {}" arena SCOPED-READ {: sc:^ :}
-   73 q GATE-LINES sc out [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES
-   s\" 147:2: expected at most 512 patterns, sources they match and variables, found `?a71`; split the query, or state predicates so that fewer sources match\n147 |  ?a71 <urn:q> ?m .\n       ^"
    T$= ;
 
 \ What GATE-QUERY on the store writes past the grouped table binding ?x, the
@@ -11482,23 +11525,15 @@ private
    s" SELECT ?s ?l WHERE { ?s <urn:x> ?o OPTIONAL { ?s <urn:label> ?l } }"
    s" u.label IS NOT NULL" 1 al PRESENT-SAME ;
 
-\ urn:p's object in t.f: kind 0 a `cols` of o_ref under object_ok and
-\ o_name under measure_ok, 1 o_ref alone, 2 the two in two sources, 3 kind 0
-\ and o in t.g.
+\ urn:p's object in t.f, a `cols` of o_ref under object_ok and o_name under
+\ measure_ok; for kind 1, also o in t.g.
 : GUARD-STORE ( n -- str )
    {: kind:n :}
    kind 0= if
       s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"guard\": \"object_ok\", \"indexed\": true}, {\"col\": \"o_name\", \"shape\": \"str\", \"guard\": \"measure_ok\", \"indexed\": true}]}}]}" exit
    then
-   kind 3 = if
-      s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"guard\": \"object_ok\", \"indexed\": true}, {\"col\": \"o_name\", \"shape\": \"str\", \"guard\": \"measure_ok\", \"indexed\": true}]}}, {\"from\": \"t.g\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" exit
-   then
-   kind 1 = if
-      s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}}]}" exit
-   then
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"rows\": {\"from\": \"t.f\", \"where\": \"object_ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"t.f\", \"where\": \"measure_ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_name\", \"shape\": \"str\", \"indexed\": true}}]}" ;
+      s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"guard\": \"object_ok\", \"indexed\": true}, {\"col\": \"o_name\", \"shape\": \"str\", \"guard\": \"measure_ok\", \"indexed\": true}]}}, {\"from\": \"t.g\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
-\ k triples of urn:p, each of its own subject and object.
 : GUARD-TRIPLES ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" SELECT * WHERE {" q VEC:APPEND
    k 0 ?do
@@ -11506,26 +11541,10 @@ private
       s"  <urn:p> ?o" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s"  ." q VEC:APPEND
    loop s"  }" q VEC:APPEND ;
 
-\ The most GUARD-TRIPLES a statement on the store of kind holds within its
-\ bound on reads, below 200.
-: GUARD-MOST ( n ^VEC:vector<u8> ^VEC:vector<u8> ^ARENA:arena -- n )
-   {: kind:n q:^ sql:^ arena:^ :}
-   kind GUARD-STORE s" {}" arena SCOPED-READ {: store:^ :}
-   200 store q sql [: GUARD-TRIPLES ;] HEAVY-ACCEPTS? TFALSE
-   0 200 [: store q sql [: GUARD-TRIPLES ;] HEAVY-ACCEPTS? ;] HEAVY-UPTO ;
-
-\ A guarded `cols` is read in its one source: a triple of it costs the reads
-\ of a triple of one column, where two sources of the entries cost more.
+\ A guarded `cols` is read in its one source, each entry under its guard.
 : TEST-GUARDED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}  al 0 [type] u8 VEC:NEW {: sql:^ :}
-   s" a guarded cols reads as many as one column" T-LABEL
-   0 q sql arena GUARD-MOST {: guarded:n :}
-   1 q sql arena GUARD-MOST {: one:n :}
-   2 q sql arena GUARD-MOST {: two:n :}
-   guarded one T=
-   s" two sources of the entries read more than a guarded cols" T-LABEL
-   two guarded < TTRUE
    s" a guarded cols reads its entries under their guards in one FROM item"
    T-LABEL
    1 q [: GUARD-TRIPLES ;] HEAVY-TEXT
@@ -11561,7 +11580,7 @@ private
    s" a walk over a guarded value and another source steps by its guard"
    T-LABEL
    s" SELECT ?s WHERE { ?x <urn:p> ?z . ?x ^<urn:p>+ ?s }"
-   3 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
+   1 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" p.ag AND p.an = " STR:COUNT-SUB 3 T=
    sql VEC:BYTES s" END AS an" STR:COUNT-SUB 0 T= ;
 

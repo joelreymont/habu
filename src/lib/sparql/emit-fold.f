@@ -1594,7 +1594,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    home plan PLAN-HOME !
    plan PLAN-GRAPH @ {: graph:str :} it ITEM-GRAPH @ plan PLAN-GRAPH !
    plan PLAN-FILTERING @ {: level :}  NULLABLE:NONE plan PLAN-FILTERING !
-   plan TABLE-MARK {: reads:n added:n :}
+   plan TABLE-MARK {: reads:n added:n :} plan PLAN-NEST-READS @ {: nested:n :}
    plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
    plan EDGE-MINUS node NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    plan group before NULLABLE:SOME CLOSED {: g:^ :}
@@ -1609,6 +1609,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    was-items plan PLAN-LEVELS @ top VEC:AT LEVEL-ITEMS !
    g RELATION-EMPTY? if
       held plan PLAN-UNJOINED !
+      reads plan PLAN-READS !  nested plan PLAN-NEST-READS !
       al plan PLAN-AL ! was plan PLAN-TEXTS ! enclosing plan PLAN-REGION !
       a END-REGION exit
    then
@@ -1621,6 +1622,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    \ A substituted variable is shared, bound on both sides.
    plan scope cols SHARING layer NULLABLE:SOME? if 2 max then {: sharing:n :}
    sharing 0= if
+      reads plan PLAN-READS !  nested plan PLAN-NEST-READS !
       al plan PLAN-AL ! was plan PLAN-TEXTS ! enclosing plan PLAN-REGION !
       a END-REGION exit
    then
@@ -5544,9 +5546,9 @@ STRUCTURE split DERIVE addr
 \ scope its substitution; the group's rels but the leaves are the statement's.
 \ Conjunct and anti say whether it is a whole WHERE conjunct, not negated or
 \ negated; row whether such a conjunct reads the enclosing row; edge is its
-\ level's kind and facts the bits it was judged by, its level's. Answers the
-\ reads counted in writing it and whether its group has no solution.
-: +EXISTS-CALL ( ^plan n n bool bool bool edge n -- n bool )
+\ level's kind and facts the bits it was judged by, its level's. Answers
+\ whether its group has no solution.
+: +EXISTS-CALL ( ^plan n n bool bool bool edge n -- bool )
    {: plan call:n group:n conjunct:bool anti:bool row:bool edge facts:n :}
    plan PLAN-OUT @ {: out:^ :}
    plan PLAN-OUTER @ {: outer :}
@@ -5572,7 +5574,7 @@ STRUCTURE split DERIVE addr
       plan PLAN-STATEMENT @ TEXTS-AL @ 0 [type] outer-gate VEC:NEW
       NULLABLE:SOME
    else NULLABLE:NONE then plan PLAN-OUTER-GATES !
-   plan PLAN-READS @ {: reads:n :}
+   plan PLAN-READS @ plan PLAN-NEST-READS @ {: reads:n nested:n :}
    a REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
    plan edge call NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    facts plan TOP-LEVEL LEVEL-FACTS !
@@ -5592,6 +5594,7 @@ STRUCTURE split DERIVE addr
    empty if
       \ The group compiled its members' subqueries, but none is written.
       held plan PLAN-UNJOINED !  counted plan PLAN-SUBPLANS !
+      reads plan PLAN-READS !  nested plan PLAN-NEST-READS !
       negated if out s" true" +SQL else out s" false" +SQL then
    else
       held holds or plan PLAN-UNJOINED !
@@ -5646,7 +5649,7 @@ STRUCTURE split DERIVE addr
    then
    al plan PLAN-AL ! was plan PLAN-TEXTS !
    enclosing plan PLAN-REGION !
-   rg END-REGION  plan PLAN-READS @ compiled - empty ;
+   rg END-REGION empty ;
 
 \ The tables counted on the level the conjunct tested filters, 0 for none.
 : FILTERING-TABLES ( ^plan -- u16 )
@@ -5673,24 +5676,26 @@ STRUCTURE split DERIVE addr
    {: placed:bool semi:bool :}
    plan call parts bits PART-FACTS
    plan PLAN-UNJOINED @ plan PLAN-SUBPLANS @ {: held:bool counted:n :}
-   plan FILTERING-TABLES {: tables:u16 :}
+   plan FILTERING-TABLES plan PLAN-NEST-READS @ {: tables:u16 nested:n :}
+   plan PLAN-READS @ {: reads:n :}
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :} v plan PLAN-OUT !
    negated if v s" NOT (" +SQL else v s" (" +SQL then
-   0 false parts VEC:COUNT 0 ?do
-      {: written:n empty:bool :}
+   false parts VEC:COUNT 0 ?do
+      {: empty:bool :}
       i 0<> if v s"  AND " +SQL then
       placed if bits i VEC:AT @ semi FACTS-EDGE else EDGE-EXISTS then
       {: edge :}
       parts i VEC:AT @ {: part:n :}
       plan part plan TREE part NODE-A@ conjunct false i free < 0= edge
       bits i VEC:AT @ +EXISTS-CALL
-      {: more:n none:bool :} written more + empty none or
-   loop {: written:n empty:bool :}
+      {: none:bool :} empty none or
+   loop {: empty:bool :}
    out plan PLAN-OUT !
    empty 0= if v s" )" +SQL out v +REL exit then
    \ As where the whole group has no solution: the parts are not written.
    held plan PLAN-UNJOINED !  counted plan PLAN-SUBPLANS !
-   written negate plan PLAN-READS +!  plan tables FILTERING-TABLES!
+   reads plan PLAN-READS !  nested plan PLAN-NEST-READS !
+   plan tables FILTERING-TABLES!
    negated if out s" true" +SQL else out s" false" +SQL then ;
 
 \ Appends call's EXISTS or NOT EXISTS, of group, of its parts where it
@@ -6052,6 +6057,6 @@ STRUCTURE once-key DERIVE addr
       drop plan group [: plan plan PLAN-SCOPE @ rot BOUND-IN NULLABLE:SOME? ;] READS-ANY?
    then {: row:bool :}
    plan call group conjunct anti row edge plan call CALL-FACTS +EXISTS-CALL
-   2drop ;
+   drop ;
 
 ;package

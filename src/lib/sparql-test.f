@@ -3245,43 +3245,6 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    w $ a UNQUOTE $ JSON:PARSE a ROWS
    doc $ JSON:PARSE a ROWS SAME-ROWS? TTRUE ;
 
-: MANY-IN ( ^ARENA:arena -- )
-   {: a:^ :}
-   a TEXT-VEC {: q:^ :} s"  . ?s t:20" s" " 300 q WIDE-QUERY
-   s" a query of 600 reads" T-LABEL
-   q $ a QUERY-SQL {: sql:^ ok:bool :}
-   ok TFALSE
-   sql $ s" 1:3816: expected at most 512 patterns, sources they match and variables, found `?s`; split the query, or state predicates so that fewer sources match"
-   STR:STARTS-WITH? TTRUE ;
-
-\ 300 triples and their variables pass what a statement may read.
-: MANY ( -- ) [: MANY-IN ;] ARENA:WITH ;
-
-\ Appends ` ?s ?p ?vK .`, a pattern every source matches.
-: SCAN+ ( ^VEC:vector<u8> n -- )
-   {: q:^ k:n :}
-   s"  ?s ?p ?" q VEC:APPEND q k V+ s"  ." q VEC:APPEND ;
-
-\ The statement of SELECT * of n patterns every source matches.
-: SCANS ( n ^ARENA:arena -- ^VEC:vector<u8> bool )
-   {: n:n a:^ :}
-   a TEXT-VEC {: q:^ :} s" SELECT * WHERE {" q VEC:APPEND
-   n 0 ?do q i SCAN+ loop s"  }" q VEC:APPEND
-   q $ s" 1048576" a STORE a COMPILED ;
-
-\ A pattern reads each source it matches: 100 patterns pass what a
-\ statement may read, 10 do not.
-: BRANCHED-IN ( ^ARENA:arena -- )
-   {: a:^ :}
-   s" 100 patterns of every source" T-LABEL
-   100 a SCANS {: sql:^ ok:bool :} ok TFALSE
-   sql $ s" 1:671: expected at most 512 patterns, sources they match and variables, found `?s`; split the query, or state predicates so that fewer sources match"
-   STR:STARTS-WITH? TTRUE
-   s" 10 patterns of every source" T-LABEL
-   10 a SCANS nip TTRUE ;
-
-: BRANCHED ( -- ) [: BRANCHED-IN ;] ARENA:WITH ;
-
 \ A VALUES of 2481 distinct IRIs, the most a query of 16,384 characters
 \ holds here, restricts as one keyed IN.
 : DISTINCT-CONSTANTS-IN ( ^ARENA:arena -- )
@@ -3870,14 +3833,30 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
       s" }" q VEC:APPEND
    loop s" }" q VEC:APPEND ;
 
-\ A star of n reads of the predicate joined on ?s.
-: STAR ( ^VEC:vector<u8> n str -- )
+\ n reads of the predicate joined on ?s.
+: +STAR-READS ( ^VEC:vector<u8> n str -- )
    {: q:^ n:n p:str :}
-   s" SELECT * WHERE {" q VEC:APPEND
    n 0 ?do
       s"  ?s " q VEC:APPEND p q VEC:APPEND q s"  ?o" i +N
       s"  ." q VEC:APPEND
-   loop s"  }" q VEC:APPEND ;
+   loop ;
+
+: STAR ( ^VEC:vector<u8> n str -- )
+   {: q:^ n:n p:str :}
+   s" SELECT * WHERE {" q VEC:APPEND  q n p +STAR-READS  s"  }" q VEC:APPEND ;
+
+\ A UNION of two stars of n zen:has.
+: UNION-STARS ( ^VEC:vector<u8> n -- )
+   {: q:^ n:n :}
+   s" SELECT * WHERE { {" q VEC:APPEND  q n s" <zen:has>" +STAR-READS
+   s"  } UNION {" q VEC:APPEND  q n s" <zen:has>" +STAR-READS
+   s"  } }" q VEC:APPEND ;
+
+\ SELECT DISTINCT * of a star of n zen:has.
+: DISTINCT-STAR ( ^VEC:vector<u8> n -- )
+   {: q:^ n:n :}
+   s" SELECT DISTINCT * WHERE {" q VEC:APPEND  q n s" <zen:has>" +STAR-READS
+   s"  }" q VEC:APPEND ;
 
 : SIZED ( n [ ^VEC:vector<u8> n -- ] ^ARENA:arena -- ^VEC:vector<u8> )
    {: n:n make a:^ :} a TEXT-VEC {: q:^ :} q n make execute q ;
@@ -3918,6 +3897,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" a star of one column" [: s" <urn:zen:choice>" STAR ;]
    st a LARGEST-PLANS
    s" a star of zen:has" [: s" <zen:has>" STAR ;] st a LARGEST-PLANS
+   s" a UNION of two stars" [: UNION-STARS ;] st a LARGEST-PLANS
+   s" a SELECT DISTINCT * star" [: DISTINCT-STAR ;] st a LARGEST-PLANS
    s" rollback" a SETTING ;
 
 : LARGEST-SHAPES ( -- ) [: LARGEST-SHAPES-IN ;] ARENA:WITH ;
@@ -7631,7 +7612,7 @@ TYPED-VARIABLE DRAWS PROP:config
    DECIDED-CONTAINS DECIDED-LOGIC ID-KINDS TEXT-KINDS NUMBER-KINDS
    GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS GUARDED-CONSTANTS UNMET-ROWS
    UNIONS SPREAD-MEETS MINUSES FILTER-EXISTS MAYBE-MEETS MAYBE-MINUSES
-   SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
+   SUBSTITUTIONS DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING DECIDED-KEYS AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES AGGREGATE-VALUES SPREAD-ORDERS UNBOUND-COLUMNS
    KEPT-CONSTANTS

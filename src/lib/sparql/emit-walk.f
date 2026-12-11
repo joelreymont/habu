@@ -1475,10 +1475,12 @@ STRUCTURE term-list DERIVE addr
 : +GIVEN-STEPS ( ^plan ^walk ^rel -- )
    {: plan w:^ v:^ :}
    w WALK-B @ {: b:n :}
-   \ A walk is one pattern: its pairs counted these reads, and more.
+   \ A walk is one pattern: its pairs counted these reads, the nest's
+   \ included, and more.
    plan PLAN-READS @ {: reads:n :} 0 plan PLAN-READS !
+   plan PLAN-NEST-READS @ {: nested:n :} 0 plan PLAN-NEST-READS !
    plan w w WALK-SEED @ STEPS-AT {: r:^ :}
-   reads plan PLAN-READS !
+   reads plan PLAN-READS !  nested plan PLAN-NEST-READS !
    v s" SELECT p.b AS e" +SQL w KEY? if plan v w +KEY v s"  AS n" +SQL then
    v s"  FROM (SELECT " +SQL
    r RELATION-EMPTY? if

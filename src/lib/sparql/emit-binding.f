@@ -98,14 +98,15 @@ private
 
 : NEGATED? ( ^syntax n -- bool ) OP-NEGATED-SET OP? ;
 
-\ Where n more reads pass a statement's bound on reads, throws E-READS in a
-\ gated compile and rejects the query in an ungated one.
+\ Where n more reads pass MOST, throws E-READS gated; ungated, rejects the query once
+\ its nests' reads together pass MOST, as their planning grows with the square of depth.
 : CHECK-READS ( ^plan n -- )
    {: plan more:n :}
-   plan PLAN-READS @ more + MOST > if
-      plan PLAN-GATING @ GATING-GATED GATING-EQ if E-READS throw then
-      plan MOST-TEXT TOO-MANY
-   then ;
+   plan PLAN-GATING @ GATING-GATED GATING-EQ if
+      plan PLAN-READS @ more + MOST > if E-READS throw then exit
+   then
+   plan IN-NEST? 0= if exit then
+   plan PLAN-NEST-READS @ more + MOST > if plan MOST-TEXT TOO-MANY then ;
 
 \ Rejects the query where a list of n entries passes MOST-COLUMNS. A gated
 \ compile writes no list wider than its ungated one, so it never throws.
@@ -114,7 +115,8 @@ private
 
 \ Counts n more reads.
 : COUNT-READS ( ^plan n -- )
-   {: plan more:n :} plan more CHECK-READS more plan PLAN-READS +! ;
+   {: plan more:n :} plan more CHECK-READS more plan PLAN-READS +!
+   plan IN-NEST? if more plan PLAN-NEST-READS +! then ;
 
 : +READ ( ^plan -- ) 1 COUNT-READS ;
 
@@ -126,12 +128,11 @@ private
    1 begin dup keys < while 2 * repeat {: room:n :}
    al room [type] u32 VEC:NEW-N ;
 
-\ No variables, with room for one of each key the syntax holds so far, at most
-\ MOST: each variable is a read.
+\ No variables, with room for one of each key the syntax holds so far.
 : NEW-VARIABLES ( ^ALLOC:allocator ^syntax -- ^VEC:vector<name> )
    {: al:^ state :}
    al 0 [type] name VEC:NEW {: vars:^ :}
-   vars state VAR-COUNT state SYNTAX-SERIAL @ + MOST min VEC:RESERVE-N vars ;
+   vars state VAR-COUNT state SYNTAX-SERIAL @ + VEC:RESERVE-N vars ;
 
 \ The head of the chain that holds the variables of the frame and key: a
 \ frame's keys share one only where their range is wider than the heads.
