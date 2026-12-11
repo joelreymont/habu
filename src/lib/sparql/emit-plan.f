@@ -1006,8 +1006,13 @@ STRUCTURE plan DERIVE addr
    \ By key set, none until asked, then by kept place: the place of its
    \ key name among the set's members plus 1, 0 until asked.
    FIELD places ^VEC:vector<nullable<VEC:vector<u32>>>
-   \ By node, NULL-PTR until asked: its first row + 1 in a column, 0 after it.
-   FIELD firsts ^VEC:vector<u32>
+   \ By node, NULL-PTR until a term is asked: where its entries in
+   \ term-places start, plus 1; 0 until asked.
+   FIELD term-starts ^VEC:vector<u32>
+   \ By term asked, then by key set: the place of its key name among the
+   \ set's members plus 1 where its keys there are not `{}`, else 0; times
+   \ 2, plus 1 where the set has members and its keys are not one key.
+   FIELD term-places ^VEC:vector<u32>
    \ By a fit's p, s, o and graph mixed and masked to the count, a power of
    \ two at least twice the fits': its chain's newest place plus 1, else 0.
    FIELD heads-of-fits ^VEC:vector<u32>

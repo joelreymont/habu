@@ -1462,40 +1462,56 @@ STRUCTURE leaf DERIVE addr
    s" " key KEY-SLOT-COL !
    ks VEC:PUSH {: e:^ :} key e DATA-KEY-KEY ! one e DATA-KEY-ONE ! ;
 
+\ Set ms's entry in PLAN-TERM-PLACES for the constant named name.
+: TERM-PLACE ( ^VEC:vector<member> str -- n )
+   {: ms:^ name:str :}
+   ms VEC:COUNT 0= if 0 exit then
+   ms name FIND-MEMBER {: m:n :}
+   m ms VEC:COUNT = if s" {}" else ms m VEC:AT MEMBER-KEYS @ then
+   {: keys:str :}
+   keys s" {}" STR:= if 0 else m 1+ then 2 *
+   keys ONE-ELEMENT? if 0 else 1 then or ;
+
+\ Where term t's entries in PLAN-TERM-PLACES start, made at its first ask:
+\ they read only its key name and PLAN-MEMBERS, which a plan never changes.
+: TERM-PLACES ( ^plan n -- n )
+   {: plan t:n :}
+   plan PLAN-TERM-STARTS @ NULL-PTR = if
+      plan SYNTAX-AL plan TREE SYNTAX-NODES @ SEG-COUNT [type] u32 VEC:NEW
+      plan PLAN-TERM-STARTS !
+      plan SYNTAX-AL 0 [type] u32 VEC:NEW plan PLAN-TERM-PLACES !
+   then
+   plan PLAN-TERM-STARTS @ t VEC:AT {: at:^ :}
+   at @ 0<> if at @ 1- exit then
+   plan PLAN-TERM-PLACES @ {: kept:^ :}
+   kept VEC:COUNT {: start:n :}
+   plan t KEY-NAME drop {: name:str :}
+   plan PLAN-MEMBERS @ {: sets:^ :}
+   sets VEC:COUNT 0 ?do
+      sets i VEC:AT @ name TERM-PLACE >U32 kept VEC:PUSH !
+   loop
+   start 1+ >U32 at ! start ;
+
 \ Where set i lists term t, of row idx, with keys other than `{}`, puts its
 \ place + 1 in found's i of count rows, made then; many's i 1 where not one key.
 : +TERM-PLACES ( ^plan n n n ^u8 ^VEC:vector<nullable<VEC:vector<u32>>> -- )
    {: plan t:n idx:n count:n many found:^ :}
-   plan t KEY-NAME drop {: name:str :}
-   plan PLAN-MEMBERS @ {: sets:^ :}
+   plan t TERM-PLACES {: start:n :}
+   plan PLAN-TERM-PLACES @ {: kept:^ :}
    found VEC:COUNT 0 ?do
-      sets i VEC:AT @ {: ms:^ :}
-      ms VEC:COUNT 0<> if
-         ms name FIND-MEMBER {: m:n :}
-         m ms VEC:COUNT = if s" {}" else ms m VEC:AT MEMBER-KEYS @ then
-         {: keys:str :}
-         keys ONE-ELEMENT? 0= if 1 >U8 many i + c! then
-         keys s" {}" STR:= 0= if
-            found i VEC:AT {: at:^ :}
-            at @ MATCH nullable
-               none OF
-                  plan AL count [type] u32 VEC:NEW dup NULLABLE:SOME at !
-               ENDOF
-               some OF ENDOF
-            ;MATCH {: p:^ :}
-            m 1+ >U32 p idx VEC:AT !
-         then
+      kept start i + VEC:AT @ {: e:n :}
+      e 1 and 0<> if 1 >U8 many i + c! then
+      e 1 rshift {: place:n :}
+      place 0<> if
+         found i VEC:AT {: at:^ :}
+         at @ MATCH nullable
+            none OF
+               plan AL count [type] u32 VEC:NEW dup NULLABLE:SOME at !
+            ENDOF
+            some OF ENDOF
+         ;MATCH {: p:^ :}
+         place >U32 p idx VEC:AT !
       then
-   loop ;
-
-\ Row idx's places, in each of found's, row j's.
-: COPY-PLACES ( ^VEC:vector<nullable<VEC:vector<u32>>> n n -- )
-   {: found:^ j:n idx:n :}
-   found VEC:COUNT 0 ?do
-      found i VEC:AT @ MATCH nullable
-         none OF ENDOF
-         some OF {: p:^ :} p j VEC:AT @ p idx VEC:AT ! ENDOF
-      ;MATCH
    loop ;
 
 \ Column k's key columns, of variable var, where each term but UNDEF has a
@@ -1510,11 +1526,6 @@ STRUCTURE leaf DERIVE addr
       NULLABLE:NONE exit
    then
    plan TREE {: state :}
-   plan PLAN-FIRSTS @ NULL-PTR = if
-      plan SYNTAX-AL state SYNTAX-NODES @ SEG-COUNT [type] u32 VEC:NEW
-      plan PLAN-FIRSTS !
-   then
-   plan PLAN-FIRSTS @ {: firsts:^ :}
    state rows LIST-LENGTH {: count:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    work ARENA:ALLOCATOR sets ALLOC:BYTES drop {: many :}
@@ -1524,19 +1535,10 @@ STRUCTURE leaf DERIVE addr
       {: idx:n list:n :}
       state state list NODE-A@ k ROW-CELL {: t:n :}
       state t NODE-K N-UNDEF <> if
-         firsts t VEC:AT {: first:^ :}
-         first @ 0= if
-            idx 1+ >U32 first ! plan t idx count many found +TERM-PLACES
-         else found first @ 1- idx COPY-PLACES then
+         plan t idx count many found +TERM-PLACES
       then
       idx 1+ state list NODE-B@
    repeat 2drop
-   rows begin dup 0<> while
-      {: list:n :}
-      state state list NODE-A@ k ROW-CELL {: t:n :}
-      state t NODE-K N-UNDEF <> if 0 >U32 firsts t VEC:AT ! then
-      state list NODE-B@
-   repeat drop
    plan AL 0 [type] data-key VEC:NEW {: ks:^ :}
    sets 0 ?do
       found i VEC:AT @ MATCH nullable
