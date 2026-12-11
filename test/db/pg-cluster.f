@@ -1,21 +1,22 @@
-\ pg-cluster.f - case files, the script arguments or CASE$'s list when there
-\ are none, run one after another in one database the run makes on the host's
-\ PostgreSQL server, which `habu-test` in ~/.pg_service.conf names
-\ (docs/bootstrap.md "Requirements").
+\ pg-cluster.f - case files, the script arguments before a second `--` or
+\ CASE$'s list when there are none, run one after another in one database the
+\ run makes on the host's PostgreSQL server, which `habu-test` in
+\ ~/.pg_service.conf names (docs/bootstrap.md "Requirements").
 \
-\     bin/hb --load test/db/pg-cluster.f [-- case.f ...]
+\     bin/hb --load test/db/pg-cluster.f [-- case.f ... [-- arg ...]]
 \
 \ One session, open from start to end, names the run: its application_name,
-\ habu_test_<its transaction id>, is the database the run makes and the prefix
-\ of each role a case makes. Each case file runs in a child engine given that
-\ database's conninfo; the first to fail ends the run. Every way out - a pass, a
-\ failure, a throw, a caught SIGTERM, SIGINT or SIGHUP - ends on that session
-\ (END): it drops its own database and roles, then sweeps those of dead runs,
-\ databases before the roles that may own what is in them, then closes. A run
-\ is dead once no session marks it, or only a session that began over a day
-\ ago: a SIGKILLed run's database and roles go at the next run's end. END takes
-\ no lock: a drop is `if exists`, so of two ends that pick the same name one
-\ drops it and the other finds it gone or names it left.
+\ habu_test_<its transaction id>, is the database the run makes and the
+\ prefix of each role a case makes. Each case file runs in a child engine
+\ given that database's conninfo, then the arguments after the second `--`;
+\ the first to fail ends the run. Every way out - a pass, a failure, a throw,
+\ a caught SIGTERM, SIGINT or SIGHUP - ends on that session (END): it drops
+\ its own database and roles, then sweeps those of dead runs, databases
+\ before the roles that may own what is in them, then closes. A run is dead
+\ once no session marks it, or only a session that began over a day ago:
+\ a SIGKILLed run's database and roles go at the next run's end. END takes
+\ no lock: a drop is `if exists`, so of two ends that pick the same name
+\ one drops it and the other finds it gone or names it left.
 \
 \ Every drop runs under the session's lock_timeout and statement_timeout, so no
 \ end waits without bound on a session another run or the server holds. Each
@@ -224,21 +225,29 @@ ENUM drop-end dropped left stopped ;ENUM
    ENGINE-U BUF-RESET
    ENGINE-CANDIDATE:PATH$ ENGINE PATH-CAP ENGINE-U BUF-APPEND ;
 
+\ The index of the second `--` among the script arguments, or SCRIPT-ARGC.
+: SEP ( -- n )
+   SCRIPT-ARGC 0 ?do
+      i SCRIPT-ARGV$ s" --" STR:= if i unloop exit then
+   loop
+   SCRIPT-ARGC ;
+
 \ The engine's stdout and stderr are this process's, so its report reaches the
 \ row's log as it runs.
 : RUN-FILE ( str -- bool ) {: file:str :}
    ENGINE$ PROCESS:NEW
    s" --load" PROCESS:ARG file PROCESS:ARG
    s" --" PROCESS:ARG CONNINFO$ PROCESS:ARG
+   SCRIPT-ARGC SEP 1+ ?do i SCRIPT-ARGV$ PROCESS:ARG loop
    PROCESS-STDIO:NULL PROCESS-STDIO:INHERIT PROCESS-STDIO:INHERIT PROCESS:RUN
    nip nip PROCESS:STATUS>ENDING file EXITED-0? ;
 
 : CASE-N ( -- n )
-   SCRIPT-ARGC 0= if 6 exit then
-   SCRIPT-ARGC ;
+   SEP 0= if 6 exit then
+   SEP ;
 
 : CASE$ ( n -- str ) {: i:n :}
-   SCRIPT-ARGC 0 > if i SCRIPT-ARGV$ exit then
+   SEP 0 > if i SCRIPT-ARGV$ exit then
    i 0= if s" src/lib/pg-test.f" exit then
    i 1 = if s" src/lib/pg-pool-test.f" exit then
    i 2 = if s" src/lib/pg-rows-test.f" exit then
