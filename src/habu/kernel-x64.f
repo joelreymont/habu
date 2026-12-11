@@ -116,11 +116,8 @@ variable REWIND-NDICT-CELL
 \ A BODY'S CONTRACT. r13 is DATA, rbx the data stack, r14 and r15 the other VM
 \ registers and r12 the loop index, which each body restores before it returns;
 \ rax rcx rdx rsi rdi and r8-r11 are scratch. A body is entered by `call` and
-\ leaves by the `ret` PRIM appends, so it calls a helper without a frame. A
-\ body that opens a frame record (X64RT RECORD-OPEN,), as habu1.f FPRIM's do,
-\ names its caller in the rbp chain to the code it calls, and closes the record
-\ before its `ret`; a C entry starts the chain at 0; no body writes rbp
-\ otherwise.
+\ leaves by the `ret` PRIM appends. A body that pushes, moves rsp or calls is
+\ an FPRIM's, whose frame record spans it; no body writes rbp otherwise.
 \
 \ The row being registered. Every body registers under a name src/habu/prims.f
 \ specifies: SPEC-CHECK checks each body, and ENGINE-PRIMS:COMPLETE rejects a
@@ -158,8 +155,8 @@ public
    ARGS
    false EMIT-ROW ;
 
-\ PRIM for a body that calls Habu code, as habu1.f FPRIM: its frame record
-\ spans the body, which leaves by the record's close.
+\ PRIM for a body that pushes, moves rsp or calls: its frame record spans the
+\ body, which leaves by the record's close.
 : FPRIM ( str [ -- ] -- )
    ARGS
    true EMIT-ROW ;
@@ -285,16 +282,16 @@ $20 constant FOLD-BIT
 : CP-REG ( -- r64 ) ENGINE-GPR:X64-CP >R64 ;
 
 \ When the cell is nonzero, an E-TASK-COMPILE record naming the row, its note
-\ `in` the word whose code holds [rsp], and the exit; else only rax and flags
-\ change. It runs before the row's first call or machine-stack push, so [rsp]
-\ is the caller's return address.
+\ `in` the word whose code holds the return address, and the exit; else only
+\ rax and flags change. It runs inside the row's frame record, so the return
+\ address is at [rbp+8].
 : MUTATION-GUARD, ( str str str n -- )
    {: p:str r:str h:str cell:n :}
    X64CODE:LBL {: ok:label :}
    X64ASM:RAX cell CELL@,
    X64ASM:RAX X64ASM:RAX X64CODE:ASM-SINK X64ASM:ENC-TEST-RR  X64ASM:C-E ok X64CODE:JCC,
    s" E-TASK-COMPILE"  p r FAULT-RECORD:GUARD-MSG$  X64CRASH:FAULT-OPEN,
-   X64ASM:RDI X64ASM:RSP FAULT-RECORD:FAULT-FRAME X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-MOV-RM
+   X64ASM:RDI X64ASM:RBP CELL X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-MOV-RM
    X64ASM:RSI DBASE@,
    X64ASM:RDX NDICT-REG X64CODE:ASM-SINK X64ASM:ENC-MOV-RR
    X64CRASH:FAULT-IN,
@@ -421,7 +418,8 @@ variable HEAD-ROW-CELL
    next JMP,
    done X64CODE:LBL, ;
 
-\ An entry's end ( rax = answer ): a global miss asks WL:PRIMITIVES by `entry`.
+\ An entry's end ( rax = answer ): a global miss asks WL:PRIMITIVES by `entry`,
+\ then the frame record FIND-PAIR-LBL opened closes.
 : RETRY, ( label -- ) {: entry:label :}
    X64CODE:LBL {: done:label :}
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE done JCC,
@@ -430,7 +428,7 @@ variable HEAD-ROW-CELL
    entry CALL,
    RDX BOOT:GLOBAL-WL-CELL CELL@,
    done X64CODE:LBL,
-   RET, ;
+   RECORD-CLOSE,  RET, ;
 
 \ Jumps to `miss` unless record rcx's name is r9 + 1 + rsi bytes long, rsi
 \ when r9 is 0. Clobbers rax and r10.
@@ -488,7 +486,7 @@ variable HEAD-ROW-CELL
    miss SAME-ROW,
    RSP 16 >IMM8 ASM-SINK ENC-ADD-RI8
    RAX RCX ASM-SINK ENC-MOV-RR
-   RET,
+   RECORD-CLOSE,  RET,
    miss X64CODE:LBL,
    R11 ASM-SINK ENC-POP  R10 ASM-SINK ENC-POP
    next X64CODE:LBL,
@@ -500,8 +498,12 @@ variable HEAD-ROW-CELL
    FIND-PAIR-LBL RETRY, ;
 
 \ The scan: the last matching row, kept at [rsp] while rcx walks the records.
+\ The probe branches to FIND-SCAN-LBL inside its frame record; the retry calls
+\ `entry`, which opens one.
 : SCAN, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: row:label skip:label done:label :}
+   X64CODE:LBL {: entry:label :}
+   entry X64CODE:LBL,  RECORD-OPEN,
    FIND-SCAN-LBL X64CODE:LBL,
    RAX ZERO-REG,  RAX ASM-SINK ENC-PUSH
    RCX DBASE@,
@@ -517,17 +519,18 @@ variable HEAD-ROW-CELL
    row JMP,
    done X64CODE:LBL,
    RAX ASM-SINK ENC-POP
-   FIND-SCAN-LBL RETRY, ;
+   entry RETRY, ;
 
 \ WLFIND:LENTRY's twin, by its rules: in rdi = name, rsi = length, rdx = wid;
 \ out rax = the record, code cell first, or 0. FIND-PAIR-LBL is
 \ WLFIND:LPAIR's twin: the name `first:second` without composing it, r8 =
 \ first, r9 = its length (not 0), rdi/rsi = second. Both keep rdi, rsi, rdx
 \ and r8, and clobber rcx, r10 and r11; FIND-LBL zeroes r9, the pair keeps it.
+\ The probe and the scan push, inside the frame record the pair opens.
 : FIND-HELPER, ( -- )
    FIND-LBL X64CODE:LBL,
    R9 ZERO-REG,
-   FIND-PAIR-LBL X64CODE:LBL,
+   FIND-PAIR-LBL X64CODE:LBL,  RECORD-OPEN,
    RDX WL:RETIRED >IMM8 ASM-SINK ENC-CMP-RI8  C-E FIND-SCAN-LBL JCC,
    RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX ASM-SINK ENC-TEST-RR  C-E FIND-SCAN-LBL JCC,
@@ -536,10 +539,10 @@ variable HEAD-ROW-CELL
 \ LHEADREC's twin ( rdi = head, rsi = its length ): rax = the namespace row
 \ the head names, or 0. Inside package A, or a part of it, that is A's part
 \ `A:head` first, then a top-level package. It keeps rdi and rsi and clobbers
-\ rcx, rdx and r8-r11.
+\ rcx, rdx and r8-r11. Its frame record closes before the tail jump.
 : HEAD-ROW-HELPER, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: top:label bare:label done:label :}
-   HEAD-ROW-LBL X64CODE:LBL,
+   HEAD-ROW-LBL X64CODE:LBL,  RECORD-OPEN,
    RDX BOOT:NAMESPACE-WL-CELL CELL@,
    RAX DATA-REG ENCLOSING:REC MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE top JCC,
@@ -550,10 +553,10 @@ variable HEAD-ROW-CELL
    RAX R8 RCX NAME-AT,                                 \ r8 = A's name bytes
    FIND-PAIR-LBL CALL,
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE done JCC,
-   bare X64CODE:LBL,
+   bare X64CODE:LBL,  RECORD-CLOSE,
    FIND-LBL JMP,                                       \ its ret is this one's
    done X64CODE:LBL,
-   RET, ;
+   RECORD-CLOSE,  RET, ;
 
 \ r8 = the first slot of record rdi's chain, r9 = the most slots a walk of it
 \ visits. It keeps rdi and clobbers rax rcx rdx rsi r10 r11.
@@ -607,10 +610,11 @@ variable HEAD-ROW-CELL
 
 \ HIDX-EMIT:LREBUILD's twin: zero the table and HIDX:CLAIMS, then index the live
 \ records [0, r14). With no table it returns at once. NDICT <= DICT-CAP <
-\ HIDX:LOAD-MAX, so the rebuilt table stays under the bound.
+\ HIDX:LOAD-MAX, so the rebuilt table stays under the bound. Like ADD-LBL and
+\ REKEY-LBL it opens a frame record, which FULL-LBL closes.
 : REBUILD-HELPER, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: zero:label fill:label done:label :}
-   REBUILD-LBL X64CODE:LBL,
+   REBUILD-LBL X64CODE:LBL,  RECORD-OPEN,
    RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
    RCX ZERO-REG,                                       \ rcx = the byte offset
@@ -627,13 +631,13 @@ variable HEAD-ROW-CELL
    RDI ASM-SINK ENC-INC
    fill JMP,
    done X64CODE:LBL,
-   RET, ;
+   RECORD-CLOSE,  RET, ;
 
 \ ADD-LBL indexes the record just published, r14 - 1; REKEY-LBL indexes record
 \ rdi after a store to its wid cell.
 : ADD-HELPER, ( -- )
    X64CODE:LBL X64CODE:LBL {: insert:label done:label :}
-   ADD-LBL X64CODE:LBL,
+   ADD-LBL X64CODE:LBL,  RECORD-OPEN,
    RDI NDICT-REG -1 MEM-OFF ASM-SINK ENC-LEA
    RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
@@ -643,34 +647,37 @@ variable HEAD-ROW-CELL
    RAX HIDX:LOAD-MAX >IMM32 ASM-SINK ENC-CMP-RI32  C-L done JCC,
    REBUILD-LBL CALL,
    done X64CODE:LBL,
-   RET,
-   REKEY-LBL X64CODE:LBL,
+   RECORD-CLOSE,  RET,
+   REKEY-LBL X64CODE:LBL,  RECORD-OPEN,
    RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
    done HELD,
    insert JMP, ;
 
 \ LHIDXBUILD's twin: map the table once, HIDX-BYTES of fresh zero pages with no
-\ claims, then rebuild it; a table already mapped is refilled in place.
+\ claims, then rebuild it; a table already mapped is refilled in place. The
+\ mapping runs inside a frame record, since Windows maps by a call.
 : BUILD-HELPER, ( -- )
    X64CODE:LBL X64CODE:LBL {: have:label fail:label :}
-   BUILD-LBL X64CODE:LBL,
+   BUILD-LBL X64CODE:LBL,  RECORD-OPEN,
    RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE have JCC,
    RSI HIDX-BYTES IMM32,  MAP-ANON,  C-B fail JCC,
    RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-MR
    RCX ZERO-REG,
    RCX DATA-REG HIDX:CLAIMS MEM-OFF ASM-SINK ENC-MOV-MR
-   have X64CODE:LBL,
+   have X64CODE:LBL,  RECORD-CLOSE,
    REBUILD-LBL JMP,                                    \ its ret is this one's
-   fail X64CODE:LBL,
+   fail X64CODE:LBL,  RECORD-CLOSE,
    s" hb: mapping the dictionary index failed; raise the address-space limit (ulimit -v) above its size in bytes:"
    EXIT-STATUS:SYSTEM RSI X64CRASH:DIE-LINE-VALUE,  X64CODE:DATA-AFTER, ;
 
 \ HIDX-EMIT:LFULL's twin: the index cannot be kept, which is loud, never a quiet
-\ fall back to the scan.
+\ fall back to the scan. An insert reaches it inside the frame record of
+\ ADD-LBL, REKEY-LBL or REBUILD-LBL, which it closes: the die line's lr is
+\ their return address.
 : FULL-HELPER, ( -- )
-   FULL-LBL X64CODE:LBL,
+   FULL-LBL X64CODE:LBL,  RECORD-CLOSE,
    s" E-DICT-INDEX habu: dictionary index exhausted" EXIT-STATUS:INTERNAL X64CRASH:DIE-LINE,
    X64CODE:DATA-AFTER, ;
 
@@ -976,12 +983,11 @@ private
 \ No handler: run the exit actions, call the reporter xt in UNCGH-CELL, when
 \ one is installed, with the code on the data stack, and then exit with the
 \ code, which waits on the machine stack. A throw reaches here at any depth,
-\ so [rsp] is a return address only by chance: the frame record, which never
-\ closes, links the chain for the hooks as habu2.f EM-UNCAUGHT's does, and rsp
-\ is aligned below it for their calls.
+\ inside the frame record its unit opened at entry, which links the chain for
+\ the hooks; rsp is aligned below it for their calls.
 : UNCAUGHT, ( -- )
    X64CODE:LBL {: bare:label :}
-   RECORD-OPEN,  RSP -16 >IMM8 ASM-SINK ENC-AND-RI8
+   RSP -16 >IMM8 ASM-SINK ENC-AND-RI8
    RSP 16 >IMM8 ASM-SINK ENC-SUB-RI8
    RDI RAX ASM-SINK ENC-MOV-RR  EXIT-HOOK-LBL CALL,
    RDI RSP 0 MOV-STORE,
@@ -1032,15 +1038,15 @@ private
 
 : THROW, ( -- )  COUNT-THROW,  RETHROW, ;
 
-\ The `throw` primitive's throw: the return address at [rsp] is its place
-\ unless a throw on stamped one already. It writes rcx and r8.
+\ The `throw` primitive's throw: the return address in its frame record is its
+\ place unless a throw on stamped one already. It writes rcx and r8.
 : PLACED-THROW, ( -- )
    X64CODE:LBL {: moved:label :}
    COUNT-THROW,
    R8 DATA-REG PLACE-STAMP-CELL MOV-LOAD,
    R8 RCX ASM-SINK ENC-CMP-RR  C-E moved JCC,
    RCX DATA-REG PLACE-STAMP-CELL MOV-STORE,
-   RCX RSP 0 MOV-LOAD,
+   RCX FRAME-REG CELL MOV-LOAD,
    RCX DATA-REG THROW-PLACE-CELL MOV-STORE,
    moved X64CODE:LBL,
    RETHROW, ;
@@ -1091,7 +1097,7 @@ private
    DPBAD-LBL X64CODE:LBL,
    RAX -9850 IMM64,  THROW, ;                    \ E-DATA-SPACE
 
-\ Write the span rsi, rdx to fd 1 and return: the twin of habu2.f TERMINAL-OUT,.
+\ Write the span rsi, rdx to fd 1: the twin of habu2.f TERMINAL-OUT,.
 \ OS-WRITE, keeps rdi, rsi and rdx.
 : TERMINAL-OUT, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
@@ -1108,24 +1114,22 @@ private
    lost X64CODE:LBL,
    RAX DATA-REG FS-ABI:ERRNO-OFF MOV-STORE,
    RAX E-FS-IO IMM64,  THROW,
-   done X64CODE:LBL,
-   RET, ;
+   done X64CODE:LBL, ;
 
 \ (GENIO-OUT) ( rdi = device handle, rsi = span, rdx = length ): handle 0 and a
-\ busy funnel write fd 1, so a device's own output reaches the terminal. A
-\ device's write runs inside a frame record, as habu2.f EMIT-GENIO-OUT's does,
-\ with rsp aligned for its call below the record: printers reach it at
-\ different depths.
+\ busy funnel write fd 1, so a device's own output reaches the terminal. It
+\ opens a frame record at entry, and a device's write runs with rsp aligned
+\ for its call below the record: printers reach it at different depths.
 : GENIO-HELPER, ( -- )
    LGENIOOUT @ >LABEL {: start:label :}
    X64CODE:LBL X64CODE:LBL {: term:label end:label :}
    s" (GENIO-OUT)" start LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
-   start X64CODE:LBL,
+   start X64CODE:LBL,  RECORD-OPEN,
    RDI RDI ASM-SINK ENC-TEST-RR  C-E term JCC,
    RAX DATA-REG GENIO-ABI:BUSY-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE term JCC,
    RAX DATA-REG GENIO-ABI:WRITE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
-   RECORD-OPEN,  RSP -16 >IMM8 ASM-SINK ENC-AND-RI8
+   RSP -16 >IMM8 ASM-SINK ENC-AND-RI8
    RCX DATA-REG GENIO-ABI:ACTIVE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RCX ASM-SINK ENC-PUSH  RCX ASM-SINK ENC-PUSH
    RDI DATA-REG GENIO-ABI:ACTIVE-CELL MEM-OFF ASM-SINK ENC-MOV-MR
@@ -1139,20 +1143,21 @@ private
    RET,
    term X64CODE:LBL,
    TERMINAL-OUT,
+   RECORD-CLOSE,  RET,
    end X64CODE:LBL, ;
 
 \ (LEXITHOOK): the exit actions, called with the exit code in rdi; it keeps rdi
 \ and the VM registers only. The vector and the owner cell are the main region's,
 \ at DATA-VA; the handler chain it empties is this thread's. The thread that
 \ claims EXIT-OWNER-CELL runs the vector, again on an action's `die`; any other
-\ blocks for good. The vector runs inside a frame record, as habu2.f
-\ EMIT-EXITHOOK's does, with rsp aligned for its call below the record: a die,
-\ an uncaught throw and the image's return reach it at different depths.
+\ blocks for good. It opens a frame record at entry, and the vector runs with
+\ rsp aligned for its call below the record: a die, an uncaught throw and the
+\ image's return reach it at different depths.
 : EXIT-HOOK-HELPER, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: owned:label none:label end:label :}
    s" (LEXITHOOK)" EXIT-HOOK-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
-   EXIT-HOOK-LBL X64CODE:LBL,
+   EXIT-HOOK-LBL X64CODE:LBL,  RECORD-OPEN,
    R11 SHARED-DATA,
    RAX ZERO-REG,
    DATA-REG R11 EXIT-OWNER-CELL MEM-OFF ASM-SINK ENC-LOCK-CMPXCHG-MR
@@ -1165,12 +1170,12 @@ private
    RDI R11 EXIT-CODE-CELL MOV-STORE,
    RCX ZERO-REG,  RCX R11 EXIT-HOOK-CELL MOV-STORE,
    RCX DATA-REG HND-CELL MOV-STORE,
-   RECORD-OPEN,  RSP -16 >IMM8 ASM-SINK ENC-AND-RI8
+   RSP -16 >IMM8 ASM-SINK ENC-AND-RI8
    RDI ASM-SINK ENC-PUSH  RDI ASM-SINK ENC-PUSH
    RAX ASM-SINK ENC-CALL-REG
-   RDI ASM-SINK ENC-POP  ASM-SINK ENC-LEAVE
+   RDI ASM-SINK ENC-POP  RSP FRAME-REG ASM-SINK ENC-MOV-RR
    none X64CODE:LBL,
-   RET,
+   RECORD-CLOSE,  RET,
    end X64CODE:LBL, ;
 
 \ Each entry's pushes: every scratch register its body still holds.
@@ -1463,15 +1468,14 @@ STACK-ABI:CATCH-BYTES CELL + CELL + constant CLOSED-ARM-OFF
 \ 64 KiB data extent. The source and caller descriptor wait in a machine frame
 \ across mmap and across the guarded call. The loader or interpreter checks
 \ the child stack's result; this emitter restores the caller and rethrows. Its
-\ frame record opens after the guard, which reads the return address where the
-\ body's entry left it.
+\ frame record opens at entry, before the guard.
 : CLOSED-CALL, ( bool -- )
    {: text:bool :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: have:label take:label map-fail:label done:label :}
    X64CODE:LBL {: arm:label :}
-   text if s" evaluate-closed" else s" source-file-run" then TASK-GUARD,
    RECORD-OPEN,
+   text if s" evaluate-closed" else s" source-file-run" then TASK-GUARD,
    RSP CLOSED-BYTES >IMM8 ASM-SINK ENC-SUB-RI8
    text if RAX POP,  RAX RSP CLOSED-U MOV-STORE, then
    RAX POP,  RAX RSP CLOSED-A MOV-STORE,
@@ -1528,11 +1532,11 @@ STACK-ABI:CATCH-BYTES CELL + CELL + constant CLOSED-ARM-OFF
    RCX ASM-SINK ENC-POP
    quiet X64CODE:LBL, ;
 
-\ die ( ^u8 n n -- ): the text, then the exit actions, then the exit. It never
-\ returns, so the frame record around the exit actions is never closed.
+\ die ( ^u8 n n -- ): the text, then the exit actions, then the exit. Its row
+\ opens a frame record, never closed, since it never returns.
 : DIE, ( -- )
    DIE-TEXT,
-   RDI ASM-SINK ENC-POP  RECORD-OPEN,  EXIT-HOOK-LBL CALL,
+   RDI ASM-SINK ENC-POP  EXIT-HOOK-LBL CALL,
    0 RC-EXIT, ;
 
 \ die-closed ( ^u8 n n -- ): the text, then the exit; no exit hook runs.
@@ -1541,15 +1545,11 @@ STACK-ABI:CATCH-BYTES CELL + CELL + constant CLOSED-ARM-OFF
 
 \ A defining word's CREATE calls the captured source-owned writer. The outer
 \ keyword has its own hook/registrar tail; this primitive shares its row work.
-\ The writer runs inside a frame record, as habu1.f BCREATE's FPRIM does; it
-\ opens after the guard, which reads the return address where the body's entry
-\ left it.
+\ Its row's frame record opens before the guard.
 : CREATE-BODY ( -- )
    s" create" TASK-GUARD,
-   RECORD-OPEN,
    RAX DATA-REG CREATEP-CELL MOV-LOAD,
-   RAX ASM-SINK ENC-CALL-REG
-   RECORD-CLOSE, ;
+   RAX ASM-SINK ENC-CALL-REG ;
 
 \ A source token's scope is a dictionary-record lookup. The one-wordlist
 \ FIND-LBL helper also serves the public search rows; using it here keeps
@@ -1840,8 +1840,9 @@ STACK-ABI:CATCH-BYTES CELL + CELL + constant CLOSED-ARM-OFF
    RAX DATA-REG rot MOV-LOAD,
    RAX JMP-REG, ;
 
+\ The guard runs inside a frame record, closed before the jump.
 : PROVIDED, ( n -- )
-   ROW$ TASK-GUARD,
+   RECORD-OPEN,  ROW$ TASK-GUARD,  RECORD-CLOSE,
    CELL-JUMP, ;
 
 public
@@ -1866,14 +1867,14 @@ public
    s" 2r>" [: 2R>, ;] PRIM
    s" 2r@" [: 2R@, ;] PRIM
    s" catch" [: CAUGHT,  RAX PUSH, ;] FPRIM
-   s" throw" [: RAX POP,  NONZERO-CODE,  PLACED-THROW, ;] PRIM
-   s" halt-throw" [: RAX POP,  THROW, ;] PRIM
+   s" throw" [: RAX POP,  NONZERO-CODE,  PLACED-THROW, ;] FPRIM
+   s" halt-throw" [: RAX POP,  THROW, ;] FPRIM
    s" finally" [: FINALLY, ;] FPRIM
    s" c2-invoke" [: C2-INVOKE, ;] FPRIM
-   s" c2-init-stow" [: C2-INIT-STOW, ;] PRIM
-   s" c2-records-stow" [: C2-RECORDS-STOW, ;] PRIM
-   s" die" [: DIE, ;] PRIM
-   s" die-closed" [: DIE-CLOSED, ;] PRIM
+   s" c2-init-stow" [: C2-INIT-STOW, ;] FPRIM
+   s" c2-records-stow" [: C2-RECORDS-STOW, ;] FPRIM
+   s" die" [: DIE, ;] FPRIM
+   s" die-closed" [: DIE-CLOSED, ;] FPRIM
    s" source-file-run" [: false CLOSED-CALL, ;] PRIM
    s" evaluate" [: PROVIDED-XT:EVALUATE-CELL PROVIDED, ;] PRIM
    s" evaluate-closed" [: true CLOSED-CALL, ;] PRIM
@@ -1884,11 +1885,11 @@ public
    s" ;" [: PROVIDED-XT:END-CELL PROVIDED, ;] PRIM
    s" policy-admit" [: PROVIDED-XT:POLICY-ADMIT-CELL CELL-JUMP, ;] PRIM
    s" policy-seal" [: PROVIDED-XT:POLICY-SEAL-CELL CELL-JUMP, ;] PRIM
-   s" create" [: CREATE-BODY ;] PRIM
+   s" create" [: CREATE-BODY ;] FPRIM
    s" parse-name" [: PARSE-NAME-BODY ;] PRIM
-   s" bare-tok-imm?" [: TOK-IMM-BODY ;] PRIM
-   s" bare-scope-find" [: SCOPE-FIND-BODY ;] PRIM
-   s" scope-kind?" [: RAX POP,  SCOPE-KIND-LBL CALL,  RAX PUSH, ;] PRIM ;
+   s" bare-tok-imm?" [: TOK-IMM-BODY ;] FPRIM
+   s" bare-scope-find" [: SCOPE-FIND-BODY ;] FPRIM
+   s" scope-kind?" [: RAX POP,  SCOPE-KIND-LBL CALL,  RAX PUSH, ;] FPRIM ;
 
 private
 
@@ -2216,10 +2217,10 @@ public
    trap-end X64CODE:LBL,
    s" (X64-SEAL-TRAP)" SEAL-TRAP-LBL LABEL>N trap-end LABEL>N
       ENGINE-PRIMS:HELPER-REGISTER
-   s" patch32" [: PATCH32, ;] PRIM
-   s" code-publish" [: PUBLISH, ;] PRIM
-   s" xref-retarget" [: RETARGET, ;] PRIM
-   s" does-record" [: DOES-RECORD, ;] PRIM ;
+   s" patch32" [: PATCH32, ;] FPRIM
+   s" code-publish" [: PUBLISH, ;] FPRIM
+   s" xref-retarget" [: RETARGET, ;] FPRIM
+   s" does-record" [: DOES-RECORD, ;] FPRIM ;
 
 private
 
@@ -2255,8 +2256,8 @@ private
 public
 
 : DICT-SEARCH, ( -- )
-   s" bare-search-wl" [: SEARCH-WL-BODY ;] PRIM
-   s" xref-search-wl" [: XREF-SEARCH-WL-BODY ;] PRIM ;
+   s" bare-search-wl" [: SEARCH-WL-BODY ;] FPRIM
+   s" xref-search-wl" [: XREF-SEARCH-WL-BODY ;] FPRIM ;
 
 private
 
@@ -2282,20 +2283,20 @@ private
 \ untouched. A negative count hands the new DP's DATA offset to the target
 \ checker's DP-CUT, ends the `,` run and raises the high-water to the old
 \ DP instead. The checker call keeps no scratch register: rdi waits on the
-\ machine stack, in a frame record as habu1.f BALLOT's, and the old DP is read
-\ again from its cell.
+\ machine stack, below the row's frame record, and the old
+\ DP is read again from its cell.
 : ALLOT-BODY ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: grow:label zero:label done:label no-owner:label :}
    s" allot" TASK-GUARD,  RCX POP,  RDX DP-CELL CELL@,          \ rdx = old DP
    RDI RDX ASM-SINK ENC-MOV-RR  RDI RCX ASM-SINK ENC-ADD-RR  DP-CHECK,
    RCX RCX ASM-SINK ENC-TEST-RR  C-GE grow JCC,
-   RECORD-OPEN,  RDI ASM-SINK ENC-PUSH  RDI ASM-SINK ENC-PUSH
+   RDI ASM-SINK ENC-PUSH  RDI ASM-SINK ENC-PUSH
    CHECKER-OWNER-ABI:DP-CUT-OFF no-owner DECL-TARGET,
    RCX RDI ASM-SINK ENC-MOV-RR  RCX DATA-REG ASM-SINK ENC-SUB-RR  RCX PUSH,
    RAX ASM-SINK ENC-CALL-REG
    no-owner X64CODE:LBL,
-   RDI ASM-SINK ENC-POP  ASM-SINK ENC-LEAVE
+   RDI ASM-SINK ENC-POP  RDI ASM-SINK ENC-POP
    RAX ZERO-REG,  RAX COMMA-RUN-CELL CELL!,
    RDX DP-CELL CELL@,  RDX DATA-REG ASM-SINK ENC-SUB-RR  RAX DPHW-CELL CELL@,
    RAX RDX ASM-SINK ENC-CMP-RR  C-B RAX RDX ASM-SINK ENC-CMOVCC
@@ -2332,17 +2333,17 @@ private
 \ ARM64 bodies do. `,` and c, check the DP past their store before it lands.
 : HEAP, ( -- )
    s" here" [: RAX DP-CELL CELL@,  RAX PUSH, ;] PRIM
-   s" allot" [: ALLOT-BODY ;] PRIM
+   s" allot" [: ALLOT-BODY ;] FPRIM
    s" align" [:
       s" align" TASK-GUARD,  RDI DP-CELL CELL@,
       RDI CELL 1- >IMM8 ASM-SINK ENC-ADD-RI8
       RDI CELL negate >IMM8 ASM-SINK ENC-AND-RI8
-      DP-CHECK,  RDI DP-CELL CELL!, ;] PRIM
-   s" ," [: COMMA-BODY ;] PRIM
+      DP-CHECK,  RDI DP-CELL CELL!, ;] FPRIM
+   s" ," [: COMMA-BODY ;] FPRIM
    s" c," [:
       s" c," TASK-GUARD,  RCX POP,  RDX DP-CELL CELL@,
       RDI RDX 1 MEM-OFF ASM-SINK ENC-LEA  DP-CHECK,
-      RCX R64>N >R8 RDX MEM-AT ASM-SINK ENC-MOV8-MR  RDI DP-CELL CELL!, ;] PRIM ;
+      RCX R64>N >R8 RDX MEM-AT ASM-SINK ENC-MOV8-MR  RDI DP-CELL CELL!, ;] FPRIM ;
 
 \ .s ( -- ): print each cell from the base up, one per line, and leave them.
 \ The cursor lives in SSCR-CELL, as on ARM64: a device write calls an xt that
@@ -2431,9 +2432,9 @@ private
 \ The checker's hooks and the suspended pair live in sealed DATA cells, so a
 \ direct store from the row is their only writer once the engine is sealed.
 : HOOKS, ( -- )
-   s" set-check" [: SET-CHECK-BODY ;] PRIM
+   s" set-check" [: SET-CHECK-BODY ;] FPRIM
    s" check@" [: RAX HOOK-CELL CELL@,  RAX PUSH, ;] PRIM
-   s" set-preflight" [: SET-PREFLIGHT-BODY ;] PRIM ;
+   s" set-preflight" [: SET-PREFLIGHT-BODY ;] FPRIM ;
 
 \ The twins of habu1.f BCPFETCH .. BDATAFETCH, BRBASE, BCPSET, BNDSET and
 \ BNDAPPEND; a row that moves r14 keeps the index authoritative through HIDX.
@@ -2563,7 +2564,7 @@ private
    HIDX-ADD,
    RECORD-PUBLISHED,
    done JMP,
-   bad X64CODE:LBL,
+   bad X64CODE:LBL,  RECORD-CLOSE,
    s" E-SEAL-VIOLATION habu: ndict-append index not NDICT and the pending native record, or at or past DICT-CAP:"
    EXIT-STATUS:SEAL-VIOLATION RAX X64CRASH:DIE-LINE-VALUE,
    done X64CODE:LBL, ;
@@ -2583,9 +2584,9 @@ private
       DEF-CODE-RECLAIM-BODY
       CP-REG RDI ASM-SINK ENC-MOV-RR ;] FPRIM
    s" ndict!" [: NDICT-SET-BODY ;] FPRIM
-   s" ndict-append" [: NDICT-APPEND-BODY ;] PRIM
-   s" def-occ-select" [: DEF-SELECT-BODY ;] PRIM
-   s" def-occ-resolve" [: DEF-RESOLVE-BODY ;] PRIM ;
+   s" ndict-append" [: NDICT-APPEND-BODY ;] FPRIM
+   s" def-occ-select" [: DEF-SELECT-BODY ;] FPRIM
+   s" def-occ-resolve" [: DEF-RESOLVE-BODY ;] FPRIM ;
 
 \ The twin of habu2.f BDRAINPRETRUST. The pending pre-trust defer table at
 \ PD-TABLE-OFF is a count and PD-SLOT byte slots, each a name and a signature
@@ -2693,10 +2694,10 @@ variable ROOM-CELL
 96 constant MARK-NOTED
 104 constant MARK-GIVEN
 112 constant MARK-NOTES
-\ The rows that call (MARK) open frame records, as habu2.f's FPRIM rows do, so
-\ it is entered with rsp 8 off 16-byte alignment: a pad cell aligns the hook's
+\ (MARK) and its room entry open a frame record at entry, below the one each
+\ calling row opens, so the frame keeps rsp 16-byte aligned for the hook's
 \ calls.
-MARK-NOTES 4 4 * CELL * + CELL + constant MARK-FRAME
+MARK-NOTES 4 4 * CELL * + constant MARK-FRAME
 
 \ r11 = the table's header; a syscall clobbers r11.
 : MARK-HEADER, ( -- )
@@ -2967,11 +2968,11 @@ MARK-NOTES 4 4 * CELL * + CELL + constant MARK-FRAME
    start LABEL>N MARK-CELL !
    s" (MARK)" start LABEL>N finish LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    request LABEL>N ROOM-CELL !
-   start X64CODE:LBL,
+   start X64CODE:LBL,  RECORD-OPEN,
    RSP MARK-FRAME >IMM32 ASM-SINK ENC-SUB-RI32
    RAX ZERO-REG,  RAX RSP MARK-ROOM MOV-STORE,
    enter JMP,
-   request X64CODE:LBL,
+   request X64CODE:LBL,  RECORD-OPEN,
    RSP MARK-FRAME >IMM32 ASM-SINK ENC-SUB-RI32
    RSI RSP MARK-NEED MOV-STORE,
    RAX 1 IMM32,  RAX RSP MARK-ROOM MOV-STORE,
@@ -3112,7 +3113,7 @@ MARK-NOTES 4 4 * CELL * + CELL + constant MARK-FRAME
    MARK-UNLOCK,  MARK-REPORT,
    none X64CODE:LBL,
    RSP MARK-FRAME >IMM32 ASM-SINK ENC-ADD-RI32
-   RET,
+   RECORD-CLOSE,  RET,
    discard X64CODE:LBL,
    X64CODE:LBL {: kept:label :}
    RDI RSP MARK-NEW MOV-LOAD,  RSI RSP MARK-LEN MOV-LOAD,
@@ -3124,13 +3125,13 @@ MARK-NOTES 4 4 * CELL * + CELL + constant MARK-FRAME
    MARK-UNLOCK,  MARK-REPORT,
    RAX -9855 IMM64,  THROW,                      \ E-XTCELL-GROW
    \ The die line's lr is the return into the row that called (MARK).
-   shape X64CODE:LBL,  RSP MARK-FRAME >IMM32 ASM-SINK ENC-ADD-RI32
+   shape X64CODE:LBL,  RSP MARK-FRAME >IMM32 ASM-SINK ENC-ADD-RI32  RECORD-CLOSE,
    s" E-XTCELL habu: invalid address-cell storage header" EXIT-STATUS:ADDRESS-CELL
    X64CRASH:DIE-LINE,
-   band X64CODE:LBL,  RSP MARK-FRAME >IMM32 ASM-SINK ENC-ADD-RI32
+   band X64CODE:LBL,  RSP MARK-FRAME >IMM32 ASM-SINK ENC-ADD-RI32  RECORD-CLOSE,
    s" E-XTBAND habu: address cell out of range" EXIT-STATUS:ADDRESS-CELL
    X64CRASH:DIE-LINE,
-   kind X64CODE:LBL,  RSP MARK-FRAME >IMM32 ASM-SINK ENC-ADD-RI32
+   kind X64CODE:LBL,  RSP MARK-FRAME >IMM32 ASM-SINK ENC-ADD-RI32  RECORD-CLOSE,
    s" E-XTKIND habu: address cell kind mismatch" EXIT-STATUS:ADDRESS-CELL
    X64CRASH:DIE-LINE,
    finish X64CODE:LBL,  X64CODE:DATA-AFTER, ;
@@ -3905,12 +3906,13 @@ variable GROW-CELL
 \ capacity, unmaps the old block when there was one, rebases TCSIG-A when it
 \ lies in the old text and stores BASE, CAP and SIZE. A failed map throws
 \ E-BODY-TEXT; the old block stays as it was. It keeps rax,
-\ rcx, rdx and rsi, and clobbers rdi and r8-r11.
+\ rcx, rdx and rsi, and clobbers rdi and r8-r11. Its pushes lie below the frame
+\ record it opens at entry.
 : GROW-HELPER, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: size:label sized:label kept:label fresh:label :}
    X64CODE:LBL {: fail:label :}
-   GROW-LBL X64CODE:LBL,
+   GROW-LBL X64CODE:LBL,  RECORD-OPEN,
    RAX ASM-SINK ENC-PUSH  RCX ASM-SINK ENC-PUSH
    RDX ASM-SINK ENC-PUSH  RSI ASM-SINK ENC-PUSH
    R9 BODY-TEXT:FIRST-CAP IMM32,
@@ -3950,7 +3952,7 @@ variable GROW-CELL
    RSP 2 cells >IMM8 ASM-SINK ENC-ADD-RI8
    RSI ASM-SINK ENC-POP  RDX ASM-SINK ENC-POP
    RCX ASM-SINK ENC-POP  RAX ASM-SINK ENC-POP
-   RET,
+   RECORD-CLOSE,  RET,
    fail X64CODE:LBL,
    RAX -9853 IMM64,  THROW, ;                    \ E-BODY-TEXT
 
@@ -4249,23 +4251,23 @@ public
    REPLAY-TRAP-LBL X64CODE:LBL,
    s" E-REPLAY-RECORD habu: replay record executed" EXIT-STATUS:INTERNAL X64CRASH:DIE-LINE,
    X64CODE:DATA-AFTER,
-   s" namespace-record" [: NAMESPACE-RECORD-BODY ;] PRIM
-   s" namespace-private" [: NAMESPACE-PRIVATE-BODY ;] PRIM
-   s" alias-record" [: ALIAS-RECORD-BODY ;] PRIM
+   s" namespace-record" [: NAMESPACE-RECORD-BODY ;] FPRIM
+   s" namespace-private" [: NAMESPACE-PRIVATE-BODY ;] FPRIM
+   s" alias-record" [: ALIAS-RECORD-BODY ;] FPRIM
    s" package-scope!" [: PACKAGE-SCOPE-BODY ;] PRIM
-   s" def-open" [: DEF-OPEN-BODY ;] PRIM
-   s" body-capture" [: BODY-APPEND-BODY ;] PRIM
+   s" def-open" [: DEF-OPEN-BODY ;] FPRIM
+   s" body-capture" [: BODY-APPEND-BODY ;] FPRIM
    s" trust-sig!" [: TRUST-SIG-BODY ;] PRIM
    s" created-sig!" [: CREATED-SIG-BODY ;] PRIM
    s" def-close" [: DEF-CLOSE-BODY ;] PRIM
    s" def-abort" [: DEF-ABORT-BODY ;] PRIM
-   s" replay-open" [: REPLAY-OPEN-BODY ;] PRIM
-   s" replay-close" [: REPLAY-CLOSE-BODY ;] PRIM
-   s" replay-widn!" [: REPLAY-WIDN-BODY ;] PRIM
-   s" replay-record" [: REPLAY-RECORD-BODY ;] PRIM
-   s" record-wid!" [: RECORD-WID-BODY ;] PRIM
-   s" record-rekey" [: RECORD-REKEY-BODY ;] PRIM
-   s" replay-private" [: REPLAY-PRIVATE-BODY ;] PRIM
+   s" replay-open" [: REPLAY-OPEN-BODY ;] FPRIM
+   s" replay-close" [: REPLAY-CLOSE-BODY ;] FPRIM
+   s" replay-widn!" [: REPLAY-WIDN-BODY ;] FPRIM
+   s" replay-record" [: REPLAY-RECORD-BODY ;] FPRIM
+   s" record-wid!" [: RECORD-WID-BODY ;] FPRIM
+   s" record-rekey" [: RECORD-REKEY-BODY ;] FPRIM
+   s" replay-private" [: REPLAY-PRIVATE-BODY ;] FPRIM
    s" stack-clear" [: STACK-CLEAR-BODY ;] PRIM
    s" imm-mark" [: IMM-MARK-BODY ;] PRIM
    s" does-patch" [: DOES-PATCH-BODY ;] FPRIM ;

@@ -693,17 +693,18 @@ SPN-ARGV0 constant SPN-LIFTED
    RCX -1 >IMM32 ASM-SINK ENC-MOV-RI32
    RDX RCX ASM-SINK ENC-CMP-RR  C-E skip JCC, ;
 
-\ habu1.f HOOKED's twin; the slow path, which calls the word, opens a frame
-\ record, whose cells are the return address into the calling word and that
-\ word's own record, the hook's ret and fp.
+\ habu1.f HOOKED's twin. The row opens a frame record at entry, closed on both
+\ paths: the slow one calls the word, and a libc body calls C. The record's
+\ cells are the return address into the calling word and that word's own
+\ record, the hook's ret and fp.
 : HOOKED ( [ -- ] n n -- ) {: body nargs:n kind:n :}
    X64CODE:LBL X64CODE:LBL {: slow:label skip:label :}
+   RECORD-OPEN,
    RAX SHARED-DATA,  RAX RAX PROVIDED-XT:MEMORY-CELL MOV-LOAD,
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE slow JCC,
    body execute
-   RET,
+   RECORD-CLOSE,  RET,
    slow X64CODE:LBL,
-   RECORD-OPEN,
    RSP 64 >IMM32 ASM-SINK ENC-SUB-RI32               \ [0..40] the arguments, [48] the word
    RAX RSP 48 MOV-STORE,
    nargs 0 ?do
@@ -745,7 +746,7 @@ public
    s" chmod" [: RDX POP, RSI POP, RDI AT-FDCWD, R10 ZERO-REG,  NR-CHMOD FS-SYS-PUSH, ;] PRIM
    s" symlink" [: RDX POP, RDI POP, RSI AT-FDCWD,  NR-SYMLINKAT FS-SYS-PUSH, ;] PRIM
    s" readlink" [: R10 POP, RDX POP, RSI POP, RDI AT-FDCWD,  NR-READLINKAT FS-SYS-PUSH, ;] PRIM
-   s" realpath" [: REALPATH-ROW ;] PRIM
+   s" realpath" [: REALPATH-ROW ;] FPRIM
    s" calloc" [: ['] CALLOC-ROW 2 PROVIDED-XT:MEM-CALLOC HOOKED ;] PRIM
    s" realloc" [: ['] REALLOC-ROW 2 PROVIDED-XT:MEM-REALLOC HOOKED ;] PRIM
    s" free" [: ['] FREE-ROW 1 PROVIDED-XT:MEM-FREE HOOKED ;] PRIM
@@ -756,26 +757,26 @@ public
    \ getdents64 keeps no base cookie: the pointer is dropped.
    s" getdirentries64" [: DROP,  RDX POP, RSI POP, RDI POP,  NR-GETDIRENTRIES64 FS-SYS-PUSH, ;] PRIM
    s" epoch-seconds" [: EPOCH-ROW ;] PRIM
-   s" epoch-ns" [: EPOCH-NS-ROW ;] PRIM
-   s" mono-ns" [: MONO-ROW ;] PRIM
+   s" epoch-ns" [: EPOCH-NS-ROW ;] FPRIM
+   s" mono-ns" [: MONO-ROW ;] FPRIM
    s" getpid" [: NR-GETPID SYS-PUSH, ;] PRIM
-   s" pipe" [: PIPE-ROW ;] PRIM
+   s" pipe" [: PIPE-ROW ;] FPRIM
    s" dup2" [: RSI POP, RDI POP, RDX ZERO-REG,  NR-DUP2 SYS-PUSH, ;] PRIM
    s" close-range" [: CLOSE-RANGE-ROW ;] PRIM
    s" fcntl" [: FCNTL-ROW ;] PRIM
-   s" poll" [: POLL-ROW ;] PRIM
+   s" poll" [: POLL-ROW ;] FPRIM
    s" kill" [: RSI POP, RDI POP,  NR-KILL SYS-PUSH, ;] PRIM
    s" setpgid" [: RSI POP, RDI POP,  NR-SETPGID SYS-PUSH, ;] PRIM
    s" proc-watch-open" [: BPROCWATCHOPEN ;] PRIM
    s" kill-errno" [: BKILLERRNO ;] PRIM
    s" execve" [: BEXECVE ;] PRIM
-   s" fork" [: FORK, ;] PRIM
-   s" wait-status" [: WAIT-STATUS-ROW ;] PRIM
-   s" spawn-io" [: SPAWN-IO-ROW ;] PRIM
-   s" spawn-argv-io" [: SPAWN-ARGV-IO-ROW ;] PRIM
-   s" spawn-argv-env-io" [: SPAWN-ENV-IO-ROW ;] PRIM
-   s" spawn-argv-env-cwd-io" [: SPAWN-CWD-IO-ROW ;] PRIM
-   s" spawn-fds" [: SPAWN-FDS-ROW ;] PRIM ;
+   s" fork" [: FORK, ;] FPRIM
+   s" wait-status" [: WAIT-STATUS-ROW ;] FPRIM
+   s" spawn-io" [: SPAWN-IO-ROW ;] FPRIM
+   s" spawn-argv-io" [: SPAWN-ARGV-IO-ROW ;] FPRIM
+   s" spawn-argv-env-io" [: SPAWN-ENV-IO-ROW ;] FPRIM
+   s" spawn-argv-env-cwd-io" [: SPAWN-CWD-IO-ROW ;] FPRIM
+   s" spawn-fds" [: SPAWN-FDS-ROW ;] FPRIM ;
 
 \ ffi-call and ffi-call-n: integer SysV calls through SYSV-CALL,. argbuf holds
 \ eight cells, the contract ARM64's unconditional load of x0..x7 sets; SysV
@@ -808,9 +809,9 @@ private
 \ The owner is claimed before any cursor is published. A nested outbound call
 \ on the same thread retains the claim; another thread dies 106 with the region
 \ untouched. Its record's `in` is the word at the primitive's return address,
-\ n bytes above rsp at entry: FAULT-OPEN, moves rsp, so r12 carries it, and r13,
-\ DATA, and r14, which the record never writes, still name the records.
-: CB-ENTER, ( n -- ) {: pushed:n :}
+\ in the row's frame record, and r13, DATA, and r14, which the record never
+\ writes, still name the records.
+: CB-ENTER, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: held:label busy:label done:label :}
    X64ASM:RSP CBO-BYTES X64ASM:>IMM8 X64CODE:ASM-SINK X64ASM:ENC-SUB-RI8
@@ -845,9 +846,8 @@ private
    X64CODE:LBL {: past:label :}
    past JMP,
    busy X64CODE:LBL,
-   INDEX-REG RSP CBO-BYTES pushed + MEM-OFF ASM-SINK ENC-MOV-RM
    s" E-CALLBACK" FAULT-RECORD:CB-CONTEXT-BUSY$ X64CRASH:FAULT-OPEN,
-   RDI INDEX-REG ASM-SINK ENC-MOV-RR  RSI DBASE@,
+   RDI FRAME-REG CELL MEM-OFF ASM-SINK ENC-MOV-RM  RSI DBASE@,
    RDX NDICT-REG ASM-SINK ENC-MOV-RR  X64CRASH:FAULT-IN,
    FAULT-RECORD:CB-CONTEXT-BUSY-HELP$ EXIT-STATUS:CALLBACK X64CRASH:FAULT-STOP,
    past X64CODE:LBL, ;
@@ -879,7 +879,7 @@ private
 \ With rax = argbuf, r10 = the stack cells and r11 = the function: load the
 \ register arguments, point rax at the first stack cell, call, push the answer.
 : BUF-CALL, ( -- )
-   0 CB-ENTER,
+   CB-ENTER,
    RAX REG-ARGS,
    RAX REG-CELLS CELL * >IMM8 ASM-SINK ENC-ADD-RI8
    0 SYSV-CALL,
@@ -915,7 +915,7 @@ private
    else
       R10 ZERO-REG,
    then
-   0 CB-ENTER,
+   CB-ENTER,
    k REG-CELLS min 0 ?do  i ARG-REG DSP i CELL * MOV-LOAD,  loop
    0 SYSV-CALL,
    CB-LEAVE,
@@ -935,7 +935,7 @@ private
    R9 POP,
    RCX ASM-SINK ENC-PUSH
    R9 ASM-SINK ENC-PUSH
-   2 CELL * CB-ENTER,
+   CB-ENTER,
    RCX RSP CBO-BYTES CELL + MEM-OFF ASM-SINK ENC-MOV-RM
    VEC-REGS 0 ?do  i >XMM RCX i CELL * MEM-OFF ASM-SINK ENC-MOVSD-RM  loop
    RCX RSP CBO-BYTES MEM-OFF ASM-SINK ENC-MOV-RM
@@ -957,23 +957,23 @@ public
 : FFI, ( -- )
    s" dlopen-entry" [: s" dlopen" LIBC-ENTRY, RAX PUSH, ;] PRIM
    s" dlsym-entry" [: s" dlsym" LIBC-ENTRY, RAX PUSH, ;] PRIM
-   s" ffi-call" [: FFI-CALL-BODY ;] PRIM
-   s" ffi-call-n" [: FFI-CALL-BODY ;] PRIM
-   s" ffi-call-0" [: 0 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-1" [: 1 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-2" [: 2 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-3" [: 3 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-4" [: 4 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-5" [: 5 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-6" [: 6 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-7" [: 7 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-8" [: 8 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-abi" [: FFI-CALL-ABI-BODY  RAX PUSH, ;] PRIM
-   s" ffi-call-abi-r" [: FFI-CALL-ABI-BODY  XMM0-PUSH, ;] PRIM
+   s" ffi-call" [: FFI-CALL-BODY ;] FPRIM
+   s" ffi-call-n" [: FFI-CALL-BODY ;] FPRIM
+   s" ffi-call-0" [: 0 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-1" [: 1 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-2" [: 2 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-3" [: 3 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-4" [: 4 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-5" [: 5 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-6" [: 6 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-7" [: 7 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-8" [: 8 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-abi" [: FFI-CALL-ABI-BODY  RAX PUSH, ;] FPRIM
+   s" ffi-call-abi-r" [: FFI-CALL-ABI-BODY  XMM0-PUSH, ;] FPRIM
    \ SysV records have no indirect copies. Drop the relocation bitmap's
    \ address; preserve both integer return registers for the result store.
    s" ffi-call-struct"
-      [: R11 POP, DROP, R11 PUSH, FFI-CALL-ABI-BODY RAX PUSH, RDX PUSH, ;] PRIM ;
+      [: R11 POP, DROP, R11 PUSH, FFI-CALL-ABI-BODY RAX PUSH, RDX PUSH, ;] FPRIM ;
 
 \ The twin of habu1.f BTASK-ENTRY. `task-entry` answers an immutable pthread
 \ entry, not a Habu execution token: a SysV function whose one argument, in
@@ -1266,14 +1266,14 @@ public
 : PROFILER, ( -- )
    s" sample-signal" [:
       PROF-ABI:SIGALRM PROF-ABI:LINUX-SA-PROF-FLAGS SAMPLE-ENTRY-LBL SAMPLE-RESTORER-LBL
-      X64BOOT:SIGACTION, ;] PRIM
+      X64BOOT:SIGACTION, ;] FPRIM
    s" thread-self" [: X64BOOT:CB-SELF,  RAX PUSH, ;] PRIM
    s" thread-handle" [: RAX R64>N OS-THREAD-HANDLE  RAX PUSH, ;] PRIM
    s" thread-signal" [: R8 POP,  R9 POP,
       R8 R64>N R9 R64>N OS-SIGNAL-THREAD ;] PRIM
    s" thread-release" [: RAX POP,  RAX R64>N OS-THREAD-RELEASE ;] PRIM
-   s" timer-aim" [: PROF-ABI:SIGALRM RAX R64>N OS-TIMER-AIM  RAX PUSH, ;] PRIM
-   s" timer-set" [: RDI POP,  RAX POP,  RAX R64>N RDI R64>N OS-TIMER-ARM ;] PRIM
+   s" timer-aim" [: PROF-ABI:SIGALRM RAX R64>N OS-TIMER-AIM  RAX PUSH, ;] FPRIM
+   s" timer-set" [: RDI POP,  RAX POP,  RAX R64>N RDI R64>N OS-TIMER-ARM ;] FPRIM
    s" timer-drop" [: RDI POP,  RDI R64>N OS-TIMER-DROP ;] PRIM ;
 
 \ This seam gives every prims.f row a body.

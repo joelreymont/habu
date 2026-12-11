@@ -148,7 +148,7 @@ $7FFFFFFF constant READ-MOST
 : QUERY-AT, ( -- )  RAX R9 R8 2 0 MEM-IDX ASM-SINK ENC-LEA ;
 
 \ r9 = a scratch mapping of 2 * (r8 + rdx) bytes; rsi moves to r10. A failed
-\ mapping dies.
+\ mapping closes the row's frame record and dies.
 : SCRATCH, ( -- )
    X64CODE:LBL X64CODE:LBL {: failed:label done:label :}
    R10 RSI ASM-SINK ENC-MOV-RR
@@ -156,7 +156,7 @@ $7FFFFFFF constant READ-MOST
    RSI RSI ASM-SINK ENC-ADD-RR
    MAP-ANON,  C-B failed JCC,
    R9 RAX ASM-SINK ENC-MOV-RR  done JMP,
-   failed X64CODE:LBL,
+   failed X64CODE:LBL,  RECORD-CLOSE,
    s" hb: mapping an environment name's scratch failed"
    EXIT-STATUS:SYSTEM X64CRASH:DIE-LINE,
    done X64CODE:LBL, ;
@@ -348,13 +348,13 @@ variable PATH-ERRNO-CELL
    C-E RCX R11 ASM-SINK ENC-CMOVCC ;
 
 \ (WIN-ERRNO): rax = -errno for GetLastError's code, as OS-FILE:WIN>ERRNO maps
-\ it, EIO for a code with no POSIX twin. Keeps every register but rax, rcx and
-\ r11.
+\ it, EIO for a code with no POSIX twin, inside a frame record. Keeps every
+\ register but rax, rcx and r11.
 : WIN-ERRNO-HELPER, ( -- )
    X64CODE:LBL {: end:label :}
    s" (WIN-ERRNO)" WIN-ERRNO-LBL LABEL>N end LABEL>N
       ENGINE-PRIMS:HELPER-REGISTER
-   WIN-ERRNO-LBL X64CODE:LBL,
+   WIN-ERRNO-LBL X64CODE:LBL,  RECORD-OPEN,
    s" GetLastError" 0 WIN-CALL,
    0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
    RCX EIO IMM32,
@@ -375,7 +375,7 @@ variable PATH-ERRNO-CELL
    1921 ELOOP ERRNO-OF,
    109 EPIPE ERRNO-OF,      232 EPIPE ERRNO-OF,
    RAX RCX ASM-SINK ENC-MOV-RR  RAX ASM-SINK ENC-NEG
-   X64CODE:RET,
+   RECORD-CLOSE,  X64CODE:RET,
    end X64CODE:LBL,  X64CODE:DATA-AFTER, ;
 
 \ r10 = a fresh PF-BYTES frame on the machine stack. Clobbers rcx.
@@ -413,17 +413,19 @@ variable PATH-ERRNO-CELL
    RCX ZERO-REG,  1 >R16 RDI MEM-AT ASM-SINK ENC-MOV16-MR ;
 
 \ (WIN-PATH-ERRNO): rax as (WIN-ERRNO), but ERROR-PATH-NOT-FOUND answers ENOTDIR
-\ when PF-WIDE's deepest existing ancestor is no directory. Cuts PF-WIDE.
+\ when PF-WIDE's deepest existing ancestor is no directory. Cuts PF-WIDE. Its
+\ frame record closes before the tail jump to (WIN-ERRNO).
 : PATH-ERRNO-HELPER, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: up:label missing:label out:label end:label :}
+   X64CODE:LBL {: other:label :}
    s" (WIN-PATH-ERRNO)" PATH-ERRNO-LBL LABEL>N end LABEL>N
       ENGINE-PRIMS:HELPER-REGISTER
-   PATH-ERRNO-LBL X64CODE:LBL,
+   PATH-ERRNO-LBL X64CODE:LBL,  RECORD-OPEN,
    s" GetLastError" 0 WIN-CALL,
    0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
    RAX ERROR-PATH-NOT-FOUND >IMM8 ASM-SINK ENC-CMP-RI8
-   C-NE WIN-ERRNO-LBL JCC,
+   C-NE other JCC,
    RDI ASM-SINK ENC-PUSH  WIDE-END,
    up X64CODE:LBL,
    missing CUT-PARENT,
@@ -437,7 +439,8 @@ variable PATH-ERRNO-CELL
    missing X64CODE:LBL,
    RAX ENOENT negate >IMM32 ASM-SINK ENC-MOV-RI32
    out X64CODE:LBL,
-   RDI ASM-SINK ENC-POP  X64CODE:RET,
+   RDI ASM-SINK ENC-POP  RECORD-CLOSE,  X64CODE:RET,
+   other X64CODE:LBL,  RECORD-CLOSE,  WIN-ERRNO-LBL JMP,
    end X64CODE:LBL,  X64CODE:DATA-AFTER, ;
 
 : PATH-FRAME-CLOSE, ( -- )  RSP PF-BYTES >IMM32 ASM-SINK ENC-ADD-RI32 ;
@@ -856,24 +859,24 @@ public
 \ other row is the link's E-LINK-FOREIGN-WORD.
 : SYSCALLS, ( -- )
    X64CODE:LBL WIN-ERRNO-CELL !  X64CODE:LBL PATH-ERRNO-CELL !
-   s" read" [: READ-ROW ;] PRIM
-   s" write" [: RDX POP, RSI POP, RDI POP,  OS-WRITE, FS-SYS-PUSH ;] PRIM
-   s" map-anon" [: MAP-ANON-ROW ;] PRIM
+   s" read" [: READ-ROW ;] FPRIM
+   s" write" [: RDX POP, RSI POP, RDI POP,  OS-WRITE, FS-SYS-PUSH ;] FPRIM
+   s" map-anon" [: MAP-ANON-ROW ;] FPRIM
    \ VirtualAlloc places a reservation at its 64 KiB allocation granularity.
    s" map-align" [: RAX 65536 IMM32,  RAX PUSH, ;] PRIM
-   s" munmap" [: MUNMAP-ROW ;] PRIM
-   s" mremap" [: MREMAP-ROW ;] PRIM
-   s" env-match" [: ENV-MATCH-ROW ;] PRIM
-   s" epoch-seconds" [: EPOCH-ROW ;] PRIM
-   s" epoch-ns" [: EPOCH-NS-ROW ;] PRIM
-   s" mono-ns" [: MONO-ROW ;] PRIM
-   s" getpid" [: GETPID-ROW ;] PRIM
-   s" open-rd" [: OPEN-RD-ROW ;] PRIM
-   s" close" [: CLOSE-ROW ;] PRIM
-   s" access" [: ACCESS-ROW ;] PRIM
-   s" stat64" [: 0 STAT-ROW ;] PRIM
-   s" lstat64" [: OPEN-REPARSE STAT-ROW ;] PRIM
-   s" realpath" [: REALPATH-ROW ;] PRIM
+   s" munmap" [: MUNMAP-ROW ;] FPRIM
+   s" mremap" [: MREMAP-ROW ;] FPRIM
+   s" env-match" [: ENV-MATCH-ROW ;] FPRIM
+   s" epoch-seconds" [: EPOCH-ROW ;] FPRIM
+   s" epoch-ns" [: EPOCH-NS-ROW ;] FPRIM
+   s" mono-ns" [: MONO-ROW ;] FPRIM
+   s" getpid" [: GETPID-ROW ;] FPRIM
+   s" open-rd" [: OPEN-RD-ROW ;] FPRIM
+   s" close" [: CLOSE-ROW ;] FPRIM
+   s" access" [: ACCESS-ROW ;] FPRIM
+   s" stat64" [: 0 STAT-ROW ;] FPRIM
+   s" lstat64" [: OPEN-REPARSE STAT-ROW ;] FPRIM
+   s" realpath" [: REALPATH-ROW ;] FPRIM
    WIN-ERRNO-HELPER,  PATH-ERRNO-HELPER, ;
 
 private
@@ -924,10 +927,9 @@ private
    R11 RSP CBO-FN MEM-OFF ASM-SINK ENC-MOV-RM
    past JMP,
    busy X64CODE:LBL,
-   \ r12 = the record's `in`, the return address; FAULT-OPEN, moves rsp.
-   INDEX-REG RSP CBO-BYTES MEM-OFF ASM-SINK ENC-MOV-RM
+   \ The record's `in` is the return address, in the row's frame record.
    s" E-CALLBACK" FAULT-RECORD:CB-CONTEXT-BUSY$ X64CRASH:FAULT-OPEN,
-   RDI INDEX-REG ASM-SINK ENC-MOV-RR  RSI DBASE@,
+   RDI FRAME-REG CELL MEM-OFF ASM-SINK ENC-MOV-RM  RSI DBASE@,
    RDX NDICT-REG ASM-SINK ENC-MOV-RR  X64CRASH:FAULT-IN,
    FAULT-RECORD:CB-CONTEXT-BUSY-HELP$ EXIT-STATUS:CALLBACK X64CRASH:FAULT-STOP,
    past X64CODE:LBL, ;
@@ -1313,19 +1315,19 @@ public
 : FFI, ( -- )
    s" dlopen-entry" [: s" LoadLibraryW" IMPORT-ADDR, RAX PUSH, ;] PRIM
    s" dlsym-entry" [: s" GetProcAddress" IMPORT-ADDR, RAX PUSH, ;] PRIM
-   s" ffi-call-n" [: FFI-CALL-N-BODY ;] PRIM
-   s" ffi-call-0" [: 0 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-1" [: 1 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-2" [: 2 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-3" [: 3 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-4" [: 4 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-5" [: 5 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-6" [: 6 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-7" [: 7 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-8" [: 8 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-abi" [: FFI-CALL-ABI-BODY  RAX PUSH, ;] PRIM
+   s" ffi-call-n" [: FFI-CALL-N-BODY ;] FPRIM
+   s" ffi-call-0" [: 0 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-1" [: 1 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-2" [: 2 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-3" [: 3 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-4" [: 4 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-5" [: 5 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-6" [: 6 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-7" [: 7 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-8" [: 8 FFI-CALL-K-BODY ;] FPRIM
+   s" ffi-call-abi" [: FFI-CALL-ABI-BODY  RAX PUSH, ;] FPRIM
    s" ffi-call-abi-r"
-      [: FFI-CALL-ABI-BODY  RAX XMM0 ASM-SINK ENC-MOVQ-RX  RAX PUSH, ;] PRIM ;
+      [: FFI-CALL-ABI-BODY  RAX XMM0 ASM-SINK ENC-MOVQ-RX  RAX PUSH, ;] FPRIM ;
 : TASK, ( -- )
    s" task-entry" [: TASK-ENTRY-BODY ;] PRIM
    s" write-entry" [: WRITE-ENTRY-BODY ;] PRIM

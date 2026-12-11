@@ -14,6 +14,7 @@ require src/habu/wl.f
 require src/habu/fault-record.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
+require src/arch/x86-64/rt.f
 HB-TARGET-LINUX? [if]
    require src/os/linux-x86-64/sys.f
 [then]
@@ -104,11 +105,11 @@ variable DEC-CELL
    CUR-REG 16 ADD8, ;
 
 \ PUT ( rsi = text, rdx = its length, rdi = nonzero to escape it as a JSON
-\ string's content ): the text at the cursor. Clobbers rax, rcx, rsi, rdx and
-\ r11; rdi survives.
+\ string's content ): the text at the cursor, inside a frame record, since a
+\ flush pushes. Clobbers rax, rcx, rsi, rdx and r11; rdi survives.
 : EMIT-FAULT-PUT ( -- )
    LBL LBL LBL LBL LBL {: next:label plain:label pair:label low:label done:label :}
-   PUT-LBL LBL,
+   PUT-LBL LBL,  X64RT:RECORD-OPEN,
    next LBL,
       RDX TEST,  C-E done JCC,
       6 FLUSH-BELOW,
@@ -129,7 +130,7 @@ variable DEC-CELL
       low LBL,  RCX PUT-BYTE,  next JMP,
    pair LBL,  $5C PUT-CHAR,  RCX PUT-BYTE,  next JMP,
    plain LBL,  RAX PUT-BYTE,  next JMP,
-   done LBL,  RET, ;
+   done LBL,  X64RT:RECORD-CLOSE,  RET, ;
 
 \ OWNER ( rdi = an address, rsi = the dictionary's base or 0, rdx = its record
 \ count -- rsi = the name of the word whose code holds the address, 0 for none,
@@ -165,10 +166,11 @@ variable DEC-CELL
    none LBL,  RSI ZERO-REG,  RET, ;
 
 \ DEC ( rax = a signed number ): its decimal digits at the cursor, a minus
-\ first when it is negative. Clobbers rax, rcx, rdx, rsi, rdi and r11.
+\ first when it is negative, inside a frame record, since a flush pushes.
+\ Clobbers rax, rcx, rdx, rsi, rdi and r11.
 : EMIT-FAULT-DEC ( -- )
    LBL LBL LBL {: pos:label count:label digit:label :}
-   DEC-LBL LBL,
+   DEC-LBL LBL,  X64RT:RECORD-OPEN,
    21 FLUSH-BELOW,
    RAX TEST,  C-NS pos JCC,
    $2D PUT-CHAR,  RAX ASM-SINK ENC-NEG           \ unsigned from here
@@ -182,7 +184,7 @@ variable DEC-CELL
       RDX ZERO-REG,  RCX ASM-SINK ENC-DIV  RDX $30 ADD8,
       RDI ASM-SINK ENC-DEC  RDX R64>N >R8 RDI MEM-AT ASM-SINK ENC-MOV8-MR
       RAX TEST,  C-NE digit JCC,
-   RET, ;
+   X64RT:RECORD-CLOSE,  RET, ;
 
 \ The die line's text room in the frame: the rest holds " 0x", 16 hex digits,
 \ " lr 0x", 16 hex digits and the newline.
@@ -193,11 +195,12 @@ variable DIE-CELL
 
 \ DIE ( rdi = the exit status, rsi = the text, 1 to DIE-LINE-ROOM bytes, rdx =
 \ its length, rax = a value, rcx = nonzero to print it ): entered by a jump, so
-\ the qword at rsp is the lr it prints. Writes `<text>[ <rax>] lr <lr>`, each
+\ the qword at rsp is the lr it prints, and the frame record it opens there
+\ names that lr's word to its calls. Writes `<text>[ <rax>] lr <lr>`, each
 \ `0x` and 16 hex digits, and a newline to fd 2 in one write, then exits.
 : EMIT-DIE-LINE ( -- )
    LBL {: bare:label :}
-   DIE-LBL LBL,
+   DIE-LBL LBL,  X64RT:RECORD-OPEN,
    R10 RDI MOV,
    RSP FAULT-FRAME >IMM32 ASM-SINK ENC-SUB-RI32
    FRAME-REG RSP MOV,  CUR-REG RSP MOV,
@@ -209,7 +212,7 @@ variable DIE-CELL
    bare LBL,
    $20 PUT-CHAR,  $6C PUT-CHAR,  $72 PUT-CHAR,  $20 PUT-CHAR,
    $30 PUT-CHAR,  $78 PUT-CHAR,
-   RAX FRAME-REG FAULT-FRAME MEM-OFF LOAD,  HEX,
+   RAX FRAME-REG FAULT-FRAME CELL + MEM-OFF LOAD,  HEX,
    $A PUT-CHAR,
    FLUSH,
    RDI R10 MOV,  OS-EXIT, ;

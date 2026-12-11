@@ -65,6 +65,7 @@ require src/habu/fault-record.f
 require src/habu/crash-x64.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
+require src/arch/x86-64/rt.f
 require src/os/fixed-layout.f
 require src/habu/boot-x64.f
 HB-TARGET-LINUX? [if]
@@ -98,12 +99,12 @@ $F constant NIBBLE
    S\" habu-crash regs [sig rax rcx rdx rbx rsp rbp rsi rdi r8..r15 rip] code [rip-8 rip rip+8], hex one-per-line:\n" ;
 
 \ Bind the printer at the label: called with rax = the value and rdx = the
-\ order mask, it writes one line to fd 2 in one write. It clobbers rax rcx rdx
-\ rsi rdi r8 r11.
+\ order mask, it writes one line to fd 2 in one write, its frame below the frame
+\ record it opens. It clobbers rax rcx rdx rsi rdi r8 r11.
 : HEX-LINE, ( label -- ) {: at:label :}
    X64CODE:LBL X64CODE:LBL {: digits:label next:label :}
    RDI R64>N >R8 {: low:r8 :}
-   at X64CODE:LBL,
+   at X64CODE:LBL,  X64RT:RECORD-OPEN,
    RSP LINE-FRAME >IMM8 ASM-SINK ENC-SUB-RI8
    R8 digits MOVABS,
    RCX ZERO-REG,
@@ -119,7 +120,7 @@ $F constant NIBBLE
    RDI STDERR IMM64,  RSI RSP ASM-SINK ENC-MOV-RR  RDX LINE-BYTES IMM64,
    OS-WRITE,
    X64ASM:RSP LINE-FRAME X64ASM:>IMM8 X64CODE:ASM-SINK X64ASM:ENC-ADD-RI8
-   X64CODE:RET,
+   X64RT:RECORD-CLOSE,  X64CODE:RET,
    digits HEX$ X64CODE:DATA-AFTER ;
 
 : PRINT, ( label n -- ) {: hex:label order:n :}
