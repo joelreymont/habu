@@ -389,10 +389,9 @@ STRUCTURE leaf DERIVE addr
    d NULLABLE:SOME c ITEM-BRANCHES ! cols d BRANCHES-COLUMNS !
    al b d COPY-MET d ;
 
-\ The WHERE, bindings, triple and branches of r, a source union or kept
-\ relations whose parts are copied in turn, become copies in the allocator.
-: COPY-PARTS ( ^plan ^ALLOC:allocator ^relation -- )
-   {: plan al:^ r:^ :}
+\ r's WHERE, bindings and triple are replaced by copies in the allocator.
+: COPY-OWN-PARTS ( ^ALLOC:allocator ^relation -- )
+   {: al:^ r:^ :}
    al r RELATION-WHERE @ COPY-CLAUSE r RELATION-WHERE !
    r RELATION-BINDINGS @ {: bs:^ :}
    bs al bs VEC:COUNT COPY-BINDINGS r RELATION-BINDINGS !
@@ -400,25 +399,38 @@ STRUCTURE leaf DERIVE addr
       none OF HELD-TRIPLE-NONE ENDOF
       lone OF al swap COPY-SOURCES HELD-TRIPLE-LONE ENDOF
       unfolded OF al swap COPY-SOURCES HELD-TRIPLE-UNFOLDED ENDOF
-   ;MATCH r RELATION-TRIPLE !
-   r RELATION-BRANCHES @ MATCH nullable
-      none OF ENDOF
+   ;MATCH r RELATION-TRIPLE ! ;
+
+\ A copy in al of the branches; kept relations are copied down to their own
+\ branches.
+: COPY-BRANCHES ( ^plan ^ALLOC:allocator nullable<branches>
+      -- nullable<branches> )
+   {: plan al:^ bs:nullable<branches> :}
+   bs MATCH nullable
+      none OF NULLABLE:NONE ENDOF
       some OF {: b:^ :}
          b BRANCHES-SOURCE @ MATCH branch-source
             kept OF {: ks:^ :}
                al 0 [type] relation VEC:NEW {: cs:^ :}
                cs ks VEC:COUNT VEC:RESERVE
                ks VEC:COUNT 0 ?do
-                  cs VEC:PUSH {: c:^ :} ks i VEC:AT @ c ! plan al c RECURSE
+                  cs VEC:PUSH {: c:^ :} ks i VEC:AT @ c !  al c COPY-OWN-PARTS
+                  plan al c RELATION-BRANCHES @ RECURSE c RELATION-BRANCHES !
                loop
                al cs BRANCH-SOURCE-KEPT NEW-BRANCHES {: d:^ :}
                al b BRANCHES-COLUMNS @ COPY-LIST d BRANCHES-COLUMNS !
                al b d COPY-MET  b BRANCHES-ONCE @ d BRANCHES-ONCE !  d
             ENDOF
             item OF {: u:^ :} plan al b u COPY-SOURCE-UNION ENDOF
-         ;MATCH NULLABLE:SOME r RELATION-BRANCHES !
+         ;MATCH NULLABLE:SOME
       ENDOF
    ;MATCH ;
+
+\ r's parts, its branches included, are replaced by copies in the allocator.
+: COPY-PARTS ( ^plan ^ALLOC:allocator ^relation -- )
+   {: plan al:^ r:^ :}
+   al r COPY-OWN-PARTS
+   plan al r RELATION-BRANCHES @ COPY-BRANCHES r RELATION-BRANCHES ! ;
 
 \ The group's only part, else 0.
 : SOLE-PART ( ^syntax n -- n )
@@ -1232,25 +1244,55 @@ STRUCTURE leaf DERIVE addr
       ENDOF
    ;MATCH ;
 
-\ A copy in al of r, whose lone triple x stays unfolded, and of x with its
-\ columns; r's FROM is of the leaves, which outlast the frame.
+\ COPY-OPTIONAL, with copies in al of from's branches too.
+: COPY-BRANCHED ( ^plan ^ALLOC:allocator ^item ^item -- )
+   {: plan al:^ from:^ to:^ :}
+   al from to COPY-OPTIONAL
+   plan al from ITEM-BRANCHES @ COPY-BRANCHES to ITEM-BRANCHES ! ;
+
+\ s becomes a copy in al of t, an OPTIONAL after an unfolded group's
+\ triple, but for the group t keeps unfolded.
+: COPY-TRAILING ( ^plan ^ALLOC:allocator ^item ^item -- )
+   {: plan al:^ t:^ s:^ :}
+   al t s LASTING-STEP  NULLABLE:NONE s ITEM-UNFOLDED !
+   plan al t ITEM-BRANCHES @ COPY-BRANCHES s ITEM-BRANCHES ! ;
+
+\ A copy in al of r, whose lone triple x stays unfolded, of x with its
+\ columns, and of r's trail, each OPTIONAL in it with the group it keeps
+\ unfolded; r's FROM is of the leaves, which outlast the frame.
 : COPY-UNFOLDED ( ^plan ^ALLOC:allocator ^relation ^item
       -- ^relation ^item )
    {: plan al:^ r:^ x:^ :}
    al [type] relation ALLOC:NEW {: c:^ :} r @ c !
    HELD-TRIPLE-NONE c RELATION-TRIPLE !  plan al c COPY-PARTS
    al x COPY-SOURCES {: y:^ :}
-   x ITEM-COLUMNS @ MATCH nullable
-      none OF NULLABLE:NONE ENDOF
-      some OF {: bs:^ :}
-         bs al bs VEC:COUNT COPY-BINDINGS NULLABLE:SOME
-      ENDOF
-   ;MATCH y ITEM-COLUMNS !
-   y HELD-TRIPLE-UNFOLDED c RELATION-TRIPLE !  c y ;
+   al x ITEM-COLUMNS @ COPY-LIST y ITEM-COLUMNS !
+   y HELD-TRIPLE-UNFOLDED c RELATION-TRIPLE !
+   r RELATION-TRAIL @ MATCH nullable
+      none OF c y exit ENDOF
+      some OF ENDOF
+   ;MATCH {: ts:^ :}
+   al ts VEC:COUNT [type] item VEC:NEW {: cs:^ :}  y @ cs 0 VEC:AT !
+   ts VEC:COUNT 1 ?do
+      ts i VEC:AT {: t:^ :} cs i VEC:AT {: s:^ :}
+      plan al t s COPY-TRAILING
+      t ITEM-UNFOLDED @ MATCH nullable
+         none OF ENDOF
+         some OF {: g:^ :}
+            g RELATION-TRIPLE @ MATCH held-triple
+               none OF ENDOF
+               lone OF drop ENDOF
+               unfolded OF {: gx:^ :}
+                  plan al g gx RECURSE drop NULLABLE:SOME s ITEM-UNFOLDED !
+               ENDOF
+            ;MATCH
+         ENDOF
+      ;MATCH
+   loop cs NULLABLE:SOME c RELATION-TRAIL !  c y ;
 
-\ The OPTIONAL's group, unless a SOLE-UNION?, folds in a region that ends
-\ once what its item keeps is copied out, but never where r keeps a
-\ union's branches or an unfolded triple's trail: both are read later.
+\ The OPTIONAL's group folds in a region that ends once what its item
+\ keeps is copied out; only a SOLE-UNION? group folds unframed, in the
+\ enclosing region.
 : OPTIONAL-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
    plan PLAN-OPTIONAL @ {: outer:n :}
@@ -1276,18 +1318,21 @@ STRUCTURE leaf DERIVE addr
       al plan PLAN-AL ! enclosing plan PLAN-REGION ! rg END-REGION exit
    then
    r RELATION-BRANCHES @ NULLABLE:SOME? if
-      al plan PLAN-AL ! enclosing plan PLAN-REGION !
+      plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+      plan WORK-AL {: wal:^ :}
+      wal [type] item ALLOC:NEW {: w:^ :}
+      plan group r filters as-is w OPTIONAL-FIELDS
+      plan wal w w COPY-BRANCHED
+      al plan PLAN-AL ! enclosing plan PLAN-REGION ! rg END-REGION
       plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
-      plan group r filters as-is it OPTIONAL-FIELDS exit
+      plan al w it COPY-BRANCHED
+      work mark ARENA:CUT exit
    then
    r RELATION-TRIPLE @ MATCH held-triple
       none OF ENDOF
       lone OF drop ENDOF
       unfolded OF {: x:^ :}
          al plan PLAN-AL ! enclosing plan PLAN-REGION !
-         r RELATION-TRAIL @ NULLABLE:SOME? if
-            plan items node r x filters UNFOLDED-ITEM exit
-         then
          plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
          plan WORK-AL {: wal:^ :}
          plan wal r x COPY-UNFOLDED {: w:^ wx:^ :}
