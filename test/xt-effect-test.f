@@ -569,6 +569,19 @@ create XE-EMPTY 1 allot
    SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
    SB-RESET  s" TYPED-VARIABLE K0 [ -- ]" XE-LINE
    s" : Z ( -- ) 5 {: x:n :} [: x drop ;] 2 0 do i 0 = if leave then drop K0 @ loop K0 ! ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
+   s" a start kept before the loop keeps no reader a later pass carries" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE K0 [ -- ]  TYPED-VARIABLE FL bool" XE-LINE
+   s" STRUCTURE qfrec<a> DERIVE addr FIELD v a ;STRUCTURE  TYPED-VARIABLE K0F qfrec<[ -- ]>" XE-LINE
+   s" : Z1 ( -- ) 5 {: x:n :} [: ;] dup K0 ! 2 0 do drop [: x drop ;] loop drop ;" XE-LINE
+   s" : Z2 ( -- ) 5 {: x:n :} [: ;] dup K0 ! begin drop [: x drop ;] FL @ until drop ;" XE-LINE
+   s" : Z3 ( -- ) 5 {: x:n :} K0 @ dup K0F QFREC:V ! 2 0 do drop [: x drop ;] dup execute loop execute ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   SB-RESET  s" TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" : Z ( -- ) 5 {: x:n :} [: ;] dup K0 ! 2 0 do drop [: x drop ;] dup K0 ! loop drop ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
+   SB-RESET  s" TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" : Z ( -- ) 5 {: x:n :} [: ;] dup K0 ! 2 0 do dup K0 ! drop [: x drop ;] loop drop ;" XE-LINE
    SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED ;
 
 \ T in line calls F at pos with one `a` that parses or holds a quotation that

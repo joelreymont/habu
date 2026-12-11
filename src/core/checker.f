@@ -8855,6 +8855,13 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    a T-RES b T-RES = IF a PLACE-OF b PLACE-OF = IF a b EXIT THEN THEN
    a 1 OWN-TERM  b 1 OWN-TERM ;
 
+\ Loop head q, an own term of the start's, takes a block of its own that nothing demands yet:
+\ a later pass brings another value, so a demand made on the start before the loop stays on the
+\ start, and one made on the head reaches the start along its flow. A reader's scope stays.
+: HEAD-APART ( n -- ) T-RES {: q:n :}
+   q Q>BLOCK T-RES ISVAR 0= IF EXIT THEN
+   FRESH MK-VAR q Q-BLOCK! ;
+
 \ A loop's entry row: a cell whose type is a quotation starts on an own term of the start's, as
 \ a later pass brings another value, which the back edge flows into it and not into the start.
 : ROW-ENTRY ( n -- n )
@@ -8862,7 +8869,7 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    node TAG S-PUSH <> IF node EXIT THEN
    node P>REST RECURSE {: rest:n :}
    node P>TYPE {: t:n :}
-   t T-RES TAG T-QUOT = IF t 1 OWN-TERM ELSE t THEN {: head:n :}
+   t T-RES TAG T-QUOT = IF t 1 OWN-TERM dup HEAD-APART ELSE t THEN {: head:n :}
    node P>PROOF CP-VALUE? 0=  rest node P>REST R-RES = and  head t = and IF node EXIT THEN
    node rest P-COPY {: copy:n :}
    head copy P-TYPE!
