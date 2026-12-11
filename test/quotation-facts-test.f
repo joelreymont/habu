@@ -49,6 +49,15 @@
 \ words of one family, so their types differ at most in facts or an integer's
 \ width.
 \
+\ LOCALS. One definition in three, a helper or QF-Z, starts `5 {: x:n :}`, and
+\ half its literals then start by reading x, `x drop` or `x .`. A literal that
+\ reads x, itself or through a literal it makes, is a reader, drawn on as any
+\ value is: run, dropped, joined, stored (one store in four through the field
+\ of `STRUCTURE qfrec<a> DERIVE addr FIELD v a ;STRUCTURE`), returned, handed
+\ to a helper, a runner or RECURSE, or nested. Such a QF-Z takes, half the
+\ time, a quotation input above its bool, which its `if` may join with a
+\ reader.
+\
 \ THE MODEL. A quotation value is a literal or an opaque value of a type. An
 \ opaque value of `[ ins -- F ]` run with hands does F and requires each hand to
 \ fit its input; a literal run does what its body does with the hands it is
@@ -67,8 +76,18 @@
 \ input it does not fit; a helper is also unsafe when its body is unsafe run
 \ alone, with do-nothing inputs of its shapes when unsigned and opaque inputs of
 \ its declared types when declared, a recursive one at each count from 0 to 3.
+\ A reader escapes, and the program is unsafe, when a path stores it, hands it
+\ to an opaque or do-nothing value's input or to a helper's input the helper
+\ may keep, hands RECURSE one this run of the word made (a call of a copy may
+\ take it), leaves one this run
+\ made past its end, or leaves one after the literal it is made in ran; a
+\ helper may keep an input when, run alone with that input a reader, it lets
+\ it escape. As the checker judges a body no path runs, each literal that
+\ reads is also run alone, with a do-nothing input, for escapes alone.
 \
-\ P1: a program the checker accepts is safe. P2: a program and its reordered
+\ P1: a program the checker accepts is safe, and one it rejects E-LOCAL-ESCAPE
+\ lets a reader escape, unless it may join a reader with a body's input while
+\ INPUT-JOINS is false. P2: a program and its reordered
 \ form get one answer: `if A else B then` against `0= if B else A then`;
 \ `x y QF-PICK2` against `y x swap QF-PICK2`; two stores of values on the stack
 \ made in the other order; a helper's two inputs passed the other way, its body
@@ -89,8 +108,9 @@
 \ P4: a program whose unsigned helpers are each safe run alone and its form with
 \ every call of an unsigned helper written as that helper's body get one answer,
 \ so a helper's record gives a caller what its body gives inline; declared
-\ helpers are not inlined, and the form keeps the definitions, since the checker
-\ rejects a literal's body that breaks a rule though no path runs it.
+\ helpers and those that declare x are not inlined, and the form keeps the
+\ definitions, since the checker rejects a literal's body that breaks a rule
+\ though no path runs it.
 \ P5: a program whose QF-H1 is recursive is accepted only where its unrolled form
 \ is, as a RECURSE is a call of the finished word. The form defines each recursive
 \ helper as three copies, the deepest first, each RECURSE a call of the copy
@@ -244,6 +264,7 @@ variable SHAPES-N
 22 constant K-BOX      \ a: values above the one put in a record
 23 constant K-UNBOX    \ a: values above the one taken out
 24 constant K-NEST     \ a: its tail (NT-); b: QF-W's count; c: the twins (TWINS-OF)
+25 constant K-READ     \ a: 0 reads the local x with `x drop`, 1 with `x .`
 
 4096 constant OPS-CAP
 240 constant OPS-BUDGET
@@ -259,13 +280,20 @@ variable DRAWN-OPS                \ the first op after those of bodies 0 to 3
 1024 constant BODIES-CAP
 BODIES-CAP TYPED-BUFFER BODY-HEAD n
 BODIES-CAP TYPED-BUFFER BODY-TAIL n
+BODIES-CAP TYPED-BUFFER B-LIT bool      \ a literal's body
+BODIES-CAP TYPED-BUFFER B-READS bool    \ a literal that reads a local, itself or through one it makes
+BODIES-CAP TYPED-BUFFER B-ENCL n        \ the literal a body is written in, -1 none
+BODIES-CAP TYPED-BUFFER B-NIN n
+BODIES-CAP TYPED-BUFFER B-IN n          \ its input's shape
 variable BODIES-N
 variable CUR-BODY
+variable CUR-LIT                  \ the literal being drawn, -1 none
 
 : BODY-NEW ( -- n )
    BODIES-N @ {: b:n :}
    b BODIES-CAP >= if E-STR-CAPACITY throw then
    -1 b BODY-HEAD !  -1 b BODY-TAIL !
+   false b B-LIT !  false b B-READS !  CUR-LIT @ b B-ENCL !  0 b B-NIN !
    b 1+ BODIES-N !  b ;
 
 : LINK ( n -- ) {: op:n :}
@@ -286,12 +314,32 @@ variable CUR-BODY
 : FLIP+ ( -- ) 2 PROP:RND% 0<> OPS-N @ 1- OP-FLIP ! ;
 
 : AST-RESET ( -- )
-   0 OPS-N !  0 BODIES-N !  SHAPES-RESET
+   0 OPS-N !  0 BODIES-N !  -1 CUR-LIT !  SHAPES-RESET
    4 0 ?do
       BODY-NEW CUR-BODY !
       i RENDERS and 0<> if K-RW OP0+ then
       i PARSES and 0<> if K-RP OP0+ then
    loop  OPS-N @ DRAWN-OPS ! ;
+
+\ Whether a QF-PICK2 segment pushes a literal that reads a local.
+: SEG-READS ( n -- bool )
+   BODY-HEAD @ {: op:n :}
+   op OP-KIND @ K-LIT = if op OP-A @ B-READS @ else false then ;
+
+: OP-READS ( n -- bool ) {: op:n :}
+   op OP-KIND @ {: k:n :}
+   k K-READ = if true exit then
+   k K-LIT = if op OP-A @ B-READS @ exit then
+   k K-PAIR = if op OP-A @ SEG-READS  op OP-B @ SEG-READS  or exit then
+   false ;
+
+\ Whether body b reads a local: a read, a literal that reads, or a segment
+\ that pushes one.
+: BODY-READS ( n -- bool )
+   BODY-HEAD @ begin dup 0< 0= while
+      dup OP-READS if drop true exit then
+      OP-NEXT @
+   repeat drop false ;
 
 \ Helpers. An unsigned helper's inputs and output are shapes, a declared
 \ one's are types; -1 is no output.
@@ -312,6 +360,8 @@ HELPERS-CAP TYPED-BUFFER H-REC bool      \ recursive: a count stands above the i
 HELPERS-CAP TYPED-BUFFER H-BOX n         \ bit i: input i is in a record
 HELPERS-CAP TYPED-BUFFER H-ONCE bool     \ RECURSE takes 0, not the count less one
 HELPERS-CAP TYPED-BUFFER H-LATE bool     \ the arm for count 0 is the second
+HELPERS-CAP TYPED-BUFFER H-LOCALS bool   \ the body declares the local x, which its literals may read
+HELPERS-CAP TYPED-BUFFER H-KEEPS n       \ bit i: the model finds that the helper may keep input i
 variable HELPERS-N
 3 constant MOST-COUNT             \ the largest count a call gives
 variable PROGRAMS                 \ programs drawn in this run
@@ -320,6 +370,11 @@ TYPED-VARIABLE Z-BOOL bool
 TYPED-VARIABLE REC-FIRST bool     \ QF-H1 is drawn, recursive
 TYPED-VARIABLE BOOL-LIVE bool     \ QF-Z's bool waits under its values
 variable Z-BODY
+TYPED-VARIABLE Z-LOCALS bool      \ QF-Z declares the local x
+variable Z-IN                     \ the type of QF-Z's quotation input, -1 none
+TYPED-VARIABLE LOCALS-ON bool     \ the definition being drawn declares x
+TYPED-VARIABLE NEXT-LIT bool      \ the next body drawn is a literal's
+TYPED-VARIABLE JOIN-INPUT bool    \ a reader may be joined with a body's input
 
 : AS-SHAPE ( n n -- n ) {: h:n x:n :}
    x 0< if -1 exit then
@@ -333,26 +388,44 @@ variable Z-BODY
 512 constant VARS-CAP
 VARS-CAP TYPED-BUFFER VAR-UP n
 VARS-CAP TYPED-BUFFER VAR-KNOWN bool
+VARS-CAP TYPED-BUFFER VAR-READ bool    \ it may be a literal that reads a local
+VARS-CAP TYPED-BUFFER VAR-INPUT bool   \ it may be a body's input
 variable VARS-N
 
 : VAR-NEW ( bool -- n ) {: known:bool :}
    VARS-N @ {: v:n :}
    v VARS-CAP >= if E-STR-CAPACITY throw then
-   v v VAR-UP !  known v VAR-KNOWN !  v 1+ VARS-N !  v ;
+   v v VAR-UP !  known v VAR-KNOWN !  false v VAR-READ !  false v VAR-INPUT !
+   v 1+ VARS-N !  v ;
 
 : ROOT ( n -- n ) begin dup VAR-UP @ 2dup <> while nip repeat drop ;
 : KNOWN? ( n -- bool ) ROOT VAR-KNOWN @ ;
 : PIN ( n -- ) true swap ROOT VAR-KNOWN ! ;
 
+: READ! ( n -- ) ROOT true swap VAR-READ ! ;
+: INPUT! ( n -- ) ROOT true swap VAR-INPUT ! ;
+
+\ A join of a reader with an input sets JOIN-INPUT.
 : UNION ( n n -- n ) ROOT swap ROOT {: b:n a:n :}
    a b = if a exit then
+   a VAR-READ @ b VAR-INPUT @ and  a VAR-INPUT @ b VAR-READ @ and  or
+   if true JOIN-INPUT ! then
    a b VAR-UP !
-   a VAR-KNOWN @ b VAR-KNOWN @ or a VAR-KNOWN !  a ;
+   a VAR-KNOWN @ b VAR-KNOWN @ or a VAR-KNOWN !
+   a VAR-READ @ b VAR-READ @ or a VAR-READ !
+   a VAR-INPUT @ b VAR-INPUT @ or a VAR-INPUT !  a ;
+
+\ Bit 0 VAR-READ, bit 1 VAR-INPUT, which FLOW gives another value.
+: FLAGS-OF ( n -- n ) ROOT {: r:n :}
+   r VAR-READ @ if 1 else 0 then  r VAR-INPUT @ if 2 else 0 then  or ;
+
+: FLOW ( n n -- ) {: f:n v:n :}
+   f 1 and 0<> if v READ! then  f 2 and 0<> if v INPUT! then ;
 
 -1 constant UNKNOWN-VAR           \ GEN-BODY's input: a fresh unknown type
 -2 constant KNOWN-VAR             \ a fresh known one
 
-: IN-VAR ( n -- n ) dup 0< if KNOWN-VAR = VAR-NEW then ;
+: IN-VAR ( n -- n ) dup 0< if KNOWN-VAR = VAR-NEW  dup INPUT! then ;
 
 64 constant GS-CAP
 GS-CAP TYPED-BUFFER GS n
@@ -388,10 +461,14 @@ variable LAST-VAR
 \ ( nin in0 in1 var0 var1 output level -- body )
 defer GEN-BODY ( n n n n n n n -- n )
 
+\ Pushes literal b, of shape s.
+: LIT-PUSHED ( n n -- ) {: b:n s:n :}
+   K-LIT b 0 OP+  s PUSH-KNOWN  b B-READS @ if 0 GV-PICK READ! then ;
+
 : PUSH-LIT ( n n -- ) {: s:n lvl:n :}
    s SH-NIN @  s SH-IN @  -1  UNKNOWN-VAR UNKNOWN-VAR
    s SH-NOUT @ 0 > if s SH-OUT @ else NONE then
-   lvl 1+ GEN-BODY  K-LIT swap 0 OP+  s PUSH-KNOWN ;
+   lvl 1+  true NEXT-LIT !  GEN-BODY  s LIT-PUSHED ;
 
 : FETCH-OF ( n -- ) {: lvl:n :}
    K-FETCH lvl DRAW-TYPE 0 OP+  lvl PUSH-KNOWN ;
@@ -405,24 +482,28 @@ defer GEN-BODY ( n n n n n n n -- n )
 
 : DROP-TOP ( -- ) K-DROP OP0+  GS-POP drop ;
 
+\ In a definition that declares x, one store in four goes through a record's field.
 : G-STORE ( -- )
    0 GV-PICK PIN
-   K-STORE  0 GS-PICK CELL-LEVEL DRAW-TYPE  0 OP+  GS-POP drop ;
+   K-STORE  0 GS-PICK CELL-LEVEL DRAW-TYPE  0 OP+  GS-POP drop
+   LOCALS-ON @ if 4 PROP:RND% 0= if 1 OPS-N @ 1- OP-C ! then then ;
 
 : G-RUNNER ( -- )
    0 GV-PICK PIN
    K-RUN  0 GS-PICK DRAW-TYPE  0 OP+  GS-POP drop ;
 
-: EXEC-OUT ( n -- ) {: s:n :}
-   s SH-NOUT @ 0 > if s SH-OUT @ PUSH-KNOWN then ;
+\ An output may be what the value or its hand, of flags f, was.
+: EXEC-OUT ( n n -- ) {: s:n f:n :}
+   s SH-NOUT @ 0 > if s SH-OUT @ PUSH-KNOWN  f 0 GV-PICK FLOW then ;
 
 \ Executes the known top, handing it a fresh value when it takes one.
 : EXEC-FRESH ( n -- ) {: lvl:n :}
    0 GS-PICK {: s:n :}
    s SH-NIN @ 0 > if s SH-IN @ lvl PUSH-SHAPE  K-SWAP OP0+  GS-SWAP then
+   0 GV-PICK FLAGS-OF  s SH-NIN @ 0 > if 1 GV-PICK FLAGS-OF or then {: f:n :}
    K-EXEC s 0 OP+  GS-POP drop
    s SH-NIN @ 0 > if GS-POP drop then
-   s EXEC-OUT ;
+   s f EXEC-OUT ;
 
 : HAND-BELOW? ( n -- bool ) {: s:n :}
    s SH-NIN @ 0 >  GS-DEPTH 2 >= and if 1 GS-PICK s SH-IN @ = else false then ;
@@ -435,6 +516,10 @@ defer GEN-BODY ( n n n n n n n -- n )
    0 GV-PICK PIN  1 GV-PICK PIN
    K-APPLY t 0 OP+  GS-POP drop  GS-POP drop ;
 
+: EXEC-BELOW ( n -- ) {: s:n :}
+   1 GV-PICK PIN  0 GV-PICK FLAGS-OF 1 GV-PICK FLAGS-OF or {: f:n :}
+   K-EXEC s 0 OP+  GS-POP drop  GS-POP drop  s f EXEC-OUT ;
+
 \ Executes the top, handing it the value below when that has its input; an
 \ unknown top is stored first.
 : G-EXEC ( n -- ) {: lvl:n :}
@@ -443,9 +528,7 @@ defer GEN-BODY ( n n n n n n n -- n )
       s CELL-SHAPE? 0= if DROP-TOP exit then
       K-DUP OP0+  0 GS-COPY  G-STORE
    then
-   s HAND-BELOW? if
-      1 GV-PICK PIN  K-EXEC s 0 OP+  GS-POP drop  GS-POP drop  s EXEC-OUT exit
-   then
+   s HAND-BELOW? if s EXEC-BELOW exit then
    lvl EXEC-FRESH ;
 
 \ Ends the top value without pushing another.
@@ -494,9 +577,8 @@ defer GEN-BODY ( n n n n n n n -- n )
 : G-LIT ( n -- ) {: lvl:n :}
    2 PROP:RND% {: nin:n :}
    nin 0 > if IN-DRAW else -1 then {: in:n :}
-   nin in -1 UNKNOWN-VAR UNKNOWN-VAR FREE lvl 1+ GEN-BODY {: b:n :}
-   K-LIT b 0 OP+
-   nin in LAST-NOUT @ LAST-OUT @ SHAPE PUSH-KNOWN ;
+   nin in -1 UNKNOWN-VAR UNKNOWN-VAR FREE lvl 1+  true NEXT-LIT !  GEN-BODY
+   nin in LAST-NOUT @ LAST-OUT @ SHAPE LIT-PUSHED ;
 
 : G-PUSH ( n -- ) {: lvl:n :}
    lvl 2 < if lvl G-LIT else G-FETCH then ;
@@ -524,7 +606,8 @@ defer GEN-BODY ( n n n n n n n -- n )
 : G-PAIR ( n -- ) {: lvl:n :}
    PAIR-SHAPE {: s:n :}
    s lvl SEG-BODY  s lvl SEG-BODY {: x:n y:n :}
-   K-PAIR x y OP+ FLIP+  s PUSH-KNOWN ;
+   K-PAIR x y OP+ FLIP+  s PUSH-KNOWN
+   x SEG-READS y SEG-READS or if 0 GV-PICK READ! then ;
 
 : G-PICK ( n -- ) {: lvl:n :}
    GS-DEPTH 2 >= if
@@ -584,10 +667,11 @@ defer GEN-BODY ( n n n n n n n -- n )
    K-CALL h 0 OP+
    h H-REC @ if MOST-COUNT 1+ PROP:RND% OPS-N @ 1- OP-C ! then
    h PIN-ARGS  h CALL-VAR {: v:n :}
+   0  h H-NIN @ 0 ?do i GV-PICK FLAGS-OF or loop {: f:n :}
    h H-NIN @ 0 ?do GS-POP drop loop
    h h H-OUT @ AS-SHAPE {: out:n :}
    out 0< if exit then
-   out v GS-PUSH
+   out v GS-PUSH  h H-DECL @ if f v FLOW then
    out SH-NIN @ 0 >  2 PROP:RND% 0<> and if lvl G-EXEC then ;
 
 : G-CALL ( n -- ) {: lvl:n :}
@@ -818,11 +902,16 @@ MOST-LEVEL 1- constant LEAN       \ a literal drawn here has no ops but its lead
 
 : GEN-BODY-NOW ( n n n n n n n -- n )
    {: nin:n in0:n in1:n v0:n v1:n out:n lvl:n :}
-   CUR-BODY @ GS-BASE @ {: outer:n base:n :}
+   NEXT-LIT @ {: lit:bool :}  false NEXT-LIT !
+   CUR-BODY @ GS-BASE @ CUR-LIT @ {: outer:n base:n encl:n :}
    BODY-NEW {: b:n :}
+   lit if b CUR-LIT !  true b B-LIT !  nin b B-NIN !  in0 b B-IN ! then
    b CUR-BODY !  GS-N @ GS-BASE !
    nin 0 > if in0 v0 IN-VAR GS-PUSH then
    nin 1 > if in1 v1 IN-VAR GS-PUSH then
+   lit LOCALS-ON @ and if
+      2 PROP:RND% 0= if K-READ 2 PROP:RND% 0 OP+ then
+   then
    LEAD @ {: lead:n :}
    false HOLD !  lvl LEAD-OP  HOLD @ {: hold:bool :}
    hold if 1 GS-BASE +! then
@@ -833,7 +922,8 @@ MOST-LEVEL 1- constant LEAN       \ a literal drawn here has no ops but its lead
    hold if
       NONE lvl CLOSE  -1 GS-BASE +!  1 0 GS-PICK 0 GV-PICK KEPT
    else out lvl CLOSE then
-   GS-BASE @ GS-N !  base GS-BASE !  outer CUR-BODY !  b ;
+   lit if b BODY-READS b B-READS ! then
+   GS-BASE @ GS-N !  base GS-BASE !  outer CUR-BODY !  encl CUR-LIT !  b ;
 
 : GEN-INSTALL ( -- ) [: GEN-BODY-NOW ;] is GEN-BODY ;
 GEN-INSTALL
@@ -880,7 +970,7 @@ GEN-INSTALL
    CUR-BODY @ GS-BASE @ {: outer:n base:n :}
    BODY-NEW {: b:n :}
    b CUR-BODY !  GS-N @ GS-BASE !
-   h H-NIN @ 0 ?do h i IN-SHAPE PUSH-KNOWN loop
+   h H-NIN @ 0 ?do h i IN-SHAPE PUSH-KNOWN  0 GV-PICK INPUT! loop
    h  1  h H-NIN @ 1 = if ONE-HAND else TWO-HANDS then
    K-RECUR h 0 OP+
    h H-OUT @ 0< 0= if
@@ -958,6 +1048,7 @@ GEN-INSTALL
    2 PROP:RND% 0<> if swap then  h H-IN1 !  h H-IN0 ! ;
 
 : GEN-HELPER ( n -- ) {: h:n :}
+   3 PROP:RND% 0= dup h H-LOCALS !  LOCALS-ON !
    REC-FIRST @ h 0= and if h GEN-REC exit then
    h PAIR-DRAW dup h H-PAIR !  NO-PAIR <> {: pair:bool :}
    pair if false else 2 PROP:RND% 0<> then {: decl:bool :}
@@ -994,6 +1085,8 @@ GEN-INSTALL
 
 : GEN-Z ( -- )
    2 PROP:RND% 0<> dup Z-BOOL ! BOOL-LIVE !
+   3 PROP:RND% 0= dup Z-LOCALS !  LOCALS-ON !
+   Z-LOCALS @ if 2 PROP:RND% 0<> if 2 PROP:RND% DRAW-TYPE else -1 then else -1 then Z-IN !
    HELPERS-N @ CALLABLE-N !
    KR-HELPER {: kr:n :}
    kr 0< 0= if
@@ -1003,12 +1096,13 @@ GEN-INSTALL
    rec 0< 0=  LEAD @ NO-LEAD = and if
       4 PROP:RND% 3 <> if rec LEAD-H !  LEAD-REC-Z LEAD ! then
    then
-   0 -1 -1 -1 -1 NONE 0 GEN-BODY Z-BODY !
+   Z-IN @ 0< if 0 -1 else 1 Z-IN @ TY-LEVEL then -1 KNOWN-VAR -1 NONE 0 GEN-BODY Z-BODY !
    BOOL-LIVE @ if Z-BODY @ CUR-BODY !  K-BDROP OP0+ then
-   false BOOL-LIVE ! ;
+   false BOOL-LIVE !  false LOCALS-ON ! ;
 
 : GEN-PROGRAM ( -- )
    AST-RESET  0 VARS-N !  0 GS-N !  0 GS-BASE !  false BOOL-LIVE !
+   false LOCALS-ON !  false NEXT-LIT !  false JOIN-INPUT !  false Z-LOCALS !  -1 Z-IN !
    0 HELPERS-N !  NO-LEAD LEAD !  1 PROGRAMS +!
    begin
       HELPERS-N @ 0= REC-FIRST @ and if true else
@@ -1036,6 +1130,7 @@ variable RUN-FORM
 3 constant COPIES                 \ the word itself the last
 variable COPY-AT                  \ the copy being written, 0 the deepest
 256 TYPED-BUFFER CELL-USED bool
+256 TYPED-BUFFER FIELD-USED bool       \ a record of the type, stored to through its field
 256 TYPED-BUFFER RUNNER-USED bool
 256 TYPED-BUFFER APPLY-USED bool
 3 TYPED-BUFFER EX-USED bool
@@ -1073,6 +1168,7 @@ variable WIDTHS-USED              \ bit 3 * family + width
    k K-RW = if RENDERS USE-FACTS then
    k K-RP = if PARSES USE-FACTS then
    k K-PICK = k K-PAIR = or if true PICK-USED ! then
+   k K-STORE =  op OP-C @ 0<> and if true op OP-A @ FIELD-USED ! exit then
    k K-STORE = k K-FETCH = or k K-UNDER = or if true op OP-A @ CELL-USED ! then
    k K-DUP2 = k K-STORE2 = or if
       true op OP-A @ CELL-USED !  true op OP-B @ CELL-USED !
@@ -1084,7 +1180,9 @@ variable WIDTHS-USED              \ bit 3 * family + width
    then ;
 
 : MARK-USES ( -- )
-   256 0 ?do false i CELL-USED !  false i RUNNER-USED !  false i APPLY-USED ! loop
+   256 0 ?do
+      false i CELL-USED !  false i FIELD-USED !  false i RUNNER-USED !  false i APPLY-USED !
+   loop
    3 0 ?do false i EX-USED ! loop
    0 FACTS-USED !  false PICK-USED !  false W-USED !  false RUN2-USED !  0 WIDTHS-USED !
    OPS-N @ DRAWN-OPS @ ?do i MARK-OP loop ;
@@ -1097,6 +1195,11 @@ variable WIDTHS-USED              \ bit 3 * family + width
 
 : CELL-DECL+ ( n -- ) {: t:n :}
    s" TYPED-VARIABLE " T+ t CELL-NAME+ s"  " T+ t TYPE+ SEP+ ;
+
+: FIELD-NAME+ ( n -- ) CELL-NAME+ s" F" T+ ;
+
+: FIELD-DECL+ ( n -- ) {: t:n :}
+   s" TYPED-VARIABLE " T+ t FIELD-NAME+ s"  qfrec<" T+ t TYPE+ s" >" T+ SEP+ ;
 
 : RUNNER-DECL+ ( n -- ) {: t:n :}
    s" : " T+ t RUNNER-NAME+ s"  ( " T+ t TYPE+ s"  -- ) " T+
@@ -1128,6 +1231,9 @@ variable WIDTHS-USED              \ bit 3 * family + width
    fam 2 = if s" [ -- " T+ w WIDTH+ s"  ] --" T+ then
    s"  ] ) " T+  fam 0= if s" [: 1 ;] ;" else s" [: drop ;] ;" then T+ SEP+ ;
 
+: ANY-FIELD? ( -- bool )
+   256 0 ?do i FIELD-USED @ if true unloop exit then loop  false ;
+
 : ANY-BOX? ( -- bool )
    HELPERS-N @ 0 ?do i H-BOX @ 0<> if true unloop exit then loop  false ;
 
@@ -1140,8 +1246,10 @@ variable WIDTHS-USED              \ bit 3 * family + width
    RUN2-USED @ if s" : QF-RUN2 ( a a [ a a -- ] -- ) execute ;" T+ SEP+ then
    9 0 ?do WIDTHS-USED @ 1 i lshift and 0<> if i 3 / i 3 mod TWIN-DECL+ then loop
    ANY-BOX? if s" STRUCTURE qfbox<a> FIELD v a ;STRUCTURE" T+ SEP+ then
+   ANY-FIELD? if s" STRUCTURE qfrec<a> DERIVE addr FIELD v a ;STRUCTURE" T+ SEP+ then
    RUN-FORM @ BY-HELPER = if s" : QF-ID ;" T+ SEP+ then
    256 0 ?do i CELL-USED @ if i CELL-DECL+ then loop
+   256 0 ?do i FIELD-USED @ if i FIELD-DECL+ then loop
    256 0 ?do i RUNNER-USED @ if i RUNNER-DECL+ then loop
    256 0 ?do i APPLY-USED @ if i APPLY-DECL+ then loop
    RUN-FORM @ BY-EX-LIT = if exit then
@@ -1196,7 +1304,11 @@ defer BODY+ ( n -- )
    f BY-HELPER = if s" QF-ID execute " T+ exit then
    s" execute " T+ ;
 
-: INLINED? ( n -- bool ) H-DECL @ 0=  RUN-FORM @ BY-INLINE = and ;
+\ A helper that declares x is never inlined: its readers would change owner.
+: INLINED? ( n -- bool ) {: h:n :}
+   h H-DECL @ 0=  h H-LOCALS @ 0= and  RUN-FORM @ BY-INLINE = and ;
+
+: LOCALS+ ( -- ) s" 5 {: x:n :} " T+ ;
 
 \ Runs the text's word on the value under above others.
 : UNDER-OF+ ( n str -- ) {: above:n s:str :}
@@ -1283,7 +1395,9 @@ defer BODY+ ( n -- )
       K-SWAP of s" swap " T+ endof
       K-DROP of s" drop " T+ endof
       K-OVER of s" over " T+ endof
-      K-STORE of a STORE-OF+ endof
+      K-STORE of
+         op OP-C @ 0<> if a FIELD-NAME+ s"  QFREC:V ! " T+ else a STORE-OF+ then
+      endof
       K-FETCH of a CELL-NAME+ s"  @ " T+ endof
       K-EXEC of a EXEC+ endof
       K-RUN of a RUNNER-NAME+ s"  " T+ endof
@@ -1302,6 +1416,7 @@ defer BODY+ ( n -- )
       K-BOX of a BOX+ endof
       K-UNBOX of a s" QFBOX:UNMAKE " UNDER-OF+ endof
       K-NEST of op NEST+ endof
+      K-READ of a 0= if s" x drop " else s" x . " then T+ endof
       s" drop " T+
    endcase ;
 
@@ -1333,6 +1448,7 @@ RENDER-INSTALL
    copy COPY-AT !
    s" : " T+ h copy COPY-NAME+ s"  " T+ h HELPER-SIG+
    h H-FLIPPED? if h H-REC @ if s" >r swap r> " else s" swap " then T+ then
+   h H-LOCALS @ if LOCALS+ then
    h H-BODY @ BODY+ s" ;" T+ SEP+ ;
 
 : HELPER+ ( n -- ) {: h:n :}
@@ -1340,7 +1456,9 @@ RENDER-INSTALL
    COPIES from ?do h i COPY+ loop ;
 
 : Z+ ( -- )
-   s" : QF-Z ( " T+ Z-BOOL @ if s" bool " T+ then s" -- ) " T+
+   s" : QF-Z ( " T+ Z-BOOL @ if s" bool " T+ then
+   Z-IN @ 0< 0= if Z-IN @ TYPE+ s"  " T+ then  s" -- ) " T+
+   Z-LOCALS @ if LOCALS+ then
    Z-BODY @ BODY+ s" ;" T+ SEP+ ;
 
 : PROGRAM+ ( -- )
@@ -1378,10 +1496,15 @@ RENDER-INSTALL
    loop true ;
 
 \ THE MODEL's values: a literal (its body), an opaque value (its type) or a
-\ do-nothing value (its shape).
+\ do-nothing value (its shape); a probe is an opaque or do-nothing input that
+\ a helper run alone is tested for keeping.
 0 constant V-LIT
 1 constant V-OPAQUE
 2 constant V-INERT
+3 constant V-PROBE-OPAQUE
+4 constant V-PROBE-INERT
+
+: PLAIN ( n -- n ) dup V-PROBE-OPAQUE >= if 2 - then ;
 
 256 constant MV-CAP
 MV-CAP TYPED-BUFFER MV-KIND n
@@ -1390,7 +1513,24 @@ variable MV-N
 variable EFFECTS
 TYPED-VARIABLE UNSAFE bool
 variable REC-COUNT                \ the running recursive helper's
-variable WHERE                    \ -1 while QF-Z runs, else the helper alone
+variable WHERE                    \ -1 while QF-Z runs, -2 a literal alone, else the helper alone
+TYPED-VARIABLE ESCAPED bool       \ a reader escapes
+TYPED-VARIABLE ESC-ONLY bool      \ judge escapes only: a literal runs alone
+TYPED-VARIABLE QUIET bool         \ note an escape in ESCAPED only: a probe runs
+variable ACTS                     \ definition runs so far
+variable CUR-ACT                  \ the running definition's run
+
+\ A literal's value is its body plus 1024 times the run of the definition
+\ that made it.
+: LIT-OF ( n -- n ) CUR-ACT @ 10 lshift or ;
+: BODY-OF ( n -- n ) 1023 and ;
+: ACT-OF ( n -- n ) 10 rshift ;
+: NEW-ACT ( -- ) 1 ACTS +!  ACTS @ CUR-ACT ! ;
+
+: LIT-READER? ( n n -- bool ) {: kind:n arg:n :}
+   kind V-LIT = if arg BODY-OF B-READS @ else false then ;
+
+: READER? ( n n -- bool ) over V-PROBE-OPAQUE >= if 2drop true else LIT-READER? then ;
 
 : MPUSH ( n n -- ) {: kind:n arg:n :}
    MV-N @ MV-CAP >= if E-STR-CAPACITY throw then
@@ -1437,19 +1577,37 @@ variable WHY-N
    TEXT-N @ from - WHY-CAP min {: len:n :}
    TEXT from + WHY len BYTE-COPY  len WHY-N !  from TEXT-N ! ;
 
+: WHERE+ ( -- )
+   WHERE @ -2 = if s" a literal run alone: " T+ then
+   WHERE @ 0< 0= if s" QF-H" T+ WHERE @ 1+ N+ s"  run alone: " T+ then ;
+
 : CONTEXT+ ( n n -- ) {: ctx:n t:n :}
-   WHERE @ 0< 0= if s" QF-H" T+ WHERE @ 1+ N+ s"  run alone: " T+ then
+   WHERE+
    ctx 0= if s" stored in " T+ t CELL-NAME+ s"  " T+ else s" handed to " T+ then
    t TYPE+ ;
 
 : DID-WHY ( n n n -- ) {: ctx:n t:n eff:n :}
+   ESC-ONLY @ QUIET @ or if exit then
    BROKE? 0= if exit then
    TEXT-N @  ctx t CONTEXT+  s" , a quotation that does" T+ eff FACTS+
    WHY-CLOSE ;
 
 : GOT-WHY ( n n n -- ) {: ctx:n t:n got:n :}
+   ESC-ONLY @ QUIET @ or if exit then
    BROKE? 0= if exit then
    TEXT-N @  ctx t CONTEXT+  s" , one of type " T+ got TYPE+  WHY-CLOSE ;
+
+\ A reader is kept: stored, handed to a value that may keep it, returned or
+\ held past the literal it is made in.
+: ESCAPED? ( -- bool ) true ESCAPED !  QUIET @ if false exit then  BROKE? ;
+
+: ESCAPE ( str -- ) {: what:str :}
+   ESCAPED? 0= if exit then
+   TEXT-N @  WHERE+  what T+  WHY-CLOSE ;
+
+: KEPT-WHY ( n n -- ) {: ctx:n t:n :}
+   ESCAPED? 0= if exit then
+   TEXT-N @  ctx t CONTEXT+  s" , a quotation that reads a local" T+  WHY-CLOSE ;
 
 : SUBTYPE? ( n n -- bool ) {: got:n want:n :}
    got TY-LEVEL want TY-LEVEL <> if false exit then
@@ -1471,23 +1629,40 @@ defer RUN-BODY ( n -- )
    saved EFFECTS ! ;
 
 \ ctx 0: v is stored in a cell of type t; 1: v is handed to an input of type t.
-: FITS ( n n n n -- ) {: kind:n arg:n t:n ctx:n :}
+: FITS-PLAIN ( n n n n -- ) {: kind:n arg:n t:n ctx:n :}
    kind V-INERT = if exit then
    kind V-OPAQUE = if
       arg t SUBTYPE? 0= if ctx t arg GOT-WHY then exit
    then
-   arg t ctx LIT-FITS ;
+   arg BODY-OF t ctx LIT-FITS ;
+
+: FITS ( n n n n -- ) {: kind:n arg:n t:n ctx:n :}
+   kind arg READER? if ctx t KEPT-WHY then
+   kind PLAIN arg t ctx FITS-PLAIN ;
 
 : RUN-OPAQUE ( n -- ) {: t:n :}
    t TY-LEVEL 0 > if MPOP t TY-IN 1 FITS then
    EFFECTS @ t TY-FACTS or EFFECTS ! ;
 
+\ A do-nothing value stands for an input the body does not know, which may keep its hand.
 : RUN-INERT ( n -- ) {: s:n :}
-   s SH-NIN @ 0 ?do MPOP 2drop loop
+   s SH-NIN @ 0 ?do
+      MPOP READER? if s" a quotation that reads a local handed to an input" ESCAPE then
+   loop
    s SH-NOUT @ 0 > if V-INERT s SH-OUT @ MPUSH then ;
 
-: RUN-VALUE ( n n -- ) {: kind:n arg:n :}
-   kind V-LIT = if arg RUN-BODY exit then
+\ Whether a reader that literal b made stands on the stack after b ran.
+: HELD-PAST ( n -- ) {: b:n :}
+   MV-N @ 0 ?do
+      i MV-KIND @ i MV-ARG @ LIT-READER? if
+         i MV-ARG @ BODY-OF B-ENCL @ b = if
+            s" a quotation that reads a local outlives the literal it is made in" ESCAPE
+         then
+      then
+   loop ;
+
+: RUN-VALUE ( n n -- ) swap PLAIN swap {: kind:n arg:n :}
+   kind V-LIT = if arg BODY-OF RUN-BODY  arg BODY-OF HELD-PAST exit then
    kind V-OPAQUE = if arg RUN-OPAQUE exit then
    arg RUN-INERT ;
 
@@ -1522,21 +1697,53 @@ defer RUN-BODY ( n -- )
 : M-PAIR ( n n -- ) {: a:n b:n :}
    a RUN-BODY  b RUN-BODY  M-PICK ;
 
+\ Whether a reader this run of a definition made stands at or above from.
+: MADE-HERE? ( n -- bool ) {: from:n :}
+   MV-N @ from max from ?do
+      i MV-KIND @ i MV-ARG @ LIT-READER? if
+         i MV-ARG @ ACT-OF CUR-ACT @ = if true unloop exit then
+      then
+   loop false ;
+
 \ Runs recursive helper h at count n.
 : RUN-REC ( n n -- ) {: h:n n:n :}
    REC-COUNT @ {: outer:n :}
    n REC-COUNT !  h H-BODY @ RUN-BODY  outer REC-COUNT ! ;
 
-: M-CALL ( n n -- ) {: h:n n:n :}
-   h H-REC @ if h n RUN-REC else h H-BODY @ RUN-BODY then ;
+\ Whether a reader is handed to an input h may keep.
+: TO-KEEPER ( n -- ) {: h:n :}
+   h H-NIN @ 0 ?do
+      h H-KEEPS @ 1 i lshift and 0<> if
+         h H-NIN @ 1- i - MPEEK READER? if
+            s" a quotation that reads a local handed to a word that may keep it" ESCAPE
+         then
+      then
+   loop ;
 
+\ Runs helper h as a call, in a run of its own; what it leaves is from its inputs' place up.
+: M-CALL ( n n -- ) {: h:n n:n :}
+   h TO-KEEPER
+   MV-N @ h H-NIN @ - {: from:n :}
+   CUR-ACT @ {: outer:n :}  NEW-ACT
+   h H-REC @ if h n RUN-REC else h H-BODY @ RUN-BODY then
+   from MADE-HERE? if s" a quotation that reads a local returned past it" ESCAPE then
+   outer CUR-ACT ! ;
+
+\ RECURSE is handed no reader this run made; a copy of the word may be.
 : M-RECUR ( n -- ) {: h:n :}
-   h  h H-ONCE @ if 0 else REC-COUNT @ 1- then RUN-REC ;
+   MV-N @ h H-NIN @ - {: from:n :}
+   RUN-FORM @ BY-COPIES <>  from MADE-HERE? and if
+      s" a quotation that reads a local handed to RECURSE" ESCAPE
+   then
+   CUR-ACT @ {: outer:n :}  NEW-ACT
+   h  h H-ONCE @ if 0 else REC-COUNT @ 1- then RUN-REC
+   from MADE-HERE? if s" a quotation that reads a local returned past it" ESCAPE then
+   outer CUR-ACT ! ;
 
 : RUN-OP ( n -- ) {: op:n :}
    op OP-A @ op OP-B @ {: a:n b:n :}
    op OP-KIND @ case
-      K-LIT of V-LIT a MPUSH endof
+      K-LIT of V-LIT a LIT-OF MPUSH endof
       K-DUP of 0 MPEEK MPUSH endof
       K-SWAP of M-SWAP endof
       K-DROP of MPOP 2drop endof
@@ -1570,14 +1777,17 @@ MODEL-INSTALL
    0 CHOICES-N !
    begin 0 CHOICE-AT !  0 MV-N !  0 EFFECTS !  run execute  NEXT-PATH? 0= until ;
 
-: HELPER-INPUT ( n n -- ) {: h:n x:n :}
-   h H-DECL @ if V-OPAQUE else V-INERT then x MPUSH ;
+variable PROBE-AT                 \ the input a run alone probes, -1 none
+
+: HELPER-INPUT ( n n -- ) {: h:n at:n :}
+   h H-DECL @ if V-OPAQUE else V-INERT then
+   at PROBE-AT @ = if 2 + then
+   at 0= if h H-IN0 @ else h H-IN1 @ then MPUSH ;
 
 variable ALONE-COUNT
 
 : HELPER-ALONE ( n -- ) {: h:n :}
-   h H-NIN @ 0 > if h h H-IN0 @ HELPER-INPUT then
-   h H-NIN @ 1 > if h h H-IN1 @ HELPER-INPUT then
+   h H-NIN @ 0 ?do h i HELPER-INPUT loop
    h ALONE-COUNT @ M-CALL ;
 
 \ Runs helper h alone, a recursive one at each count a call gives.
@@ -1587,11 +1797,53 @@ variable ALONE-COUNT
       i ALONE-COUNT !  [: WHERE @ HELPER-ALONE ;] PATHS
    loop ;
 
-\ Sets UNSAFE, WHY and TOO-MANY for the drawn program.
+\ Runs literal b alone, with a do-nothing input, for the escapes the
+\ checker finds in a body no path runs.
+: LIT-ALONE ( n -- ) {: b:n :}
+   b B-NIN @ 0 > if V-INERT b B-IN @ MPUSH then
+   NEW-ACT  V-LIT b LIT-OF RUN-VALUE ;
+
+\ Whether helper h run alone may keep input at: escape what is handed there.
+: KEEPS? ( n n -- bool ) {: h:n at:n :}
+   ESCAPED @ TOO-MANY @ {: e:bool m:bool :}
+   false ESCAPED !  true QUIET !  at PROBE-AT !
+   h ALONE  ESCAPED @
+   -1 PROBE-AT !  false QUIET !  e ESCAPED !  m TOO-MANY ! ;
+
+: KEEPS! ( n -- ) {: h:n :}
+   0 h H-KEEPS !
+   0  h H-NIN @ 0 ?do h i KEEPS? if 1 i lshift or then loop  h H-KEEPS ! ;
+
+: ANY-READS? ( -- bool )
+   BODIES-N @ 0 ?do i B-READS @ if true unloop exit then loop  false ;
+
+variable ALONE-LIT
+
+: LITS-ALONE ( -- )
+   -2 WHERE !  true ESC-ONLY !
+   BODIES-N @ 0 ?do
+      i B-LIT @ i B-READS @ and if
+         i ALONE-LIT !  [: ALONE-LIT @ LIT-ALONE ;] PATHS
+      then
+   loop  false ESC-ONLY ! ;
+
+: Z-RUN ( -- )
+   NEW-ACT  Z-IN @ 0< 0= if V-OPAQUE Z-IN @ MPUSH then  Z-BODY @ RUN-BODY ;
+
+: MODEL-RESET ( -- )
+   false UNSAFE !  false TOO-MANY !  0 WHY-N !  false ESCAPED !  0 ACTS !  0 CUR-ACT !
+   false ESC-ONLY !  false QUIET !  -1 PROBE-AT ! ;
+
+\ Runs helper h alone, after finding which inputs it may keep.
+: HELPER-RUNS ( n -- ) {: h:n :}
+   ANY-READS? if h KEEPS! else 0 h H-KEEPS ! then  h ALONE ;
+
+\ Sets UNSAFE, WHY, ESCAPED and TOO-MANY for the drawn program.
 : MODEL ( -- )
-   false UNSAFE !  false TOO-MANY !  0 WHY-N !
-   HELPERS-N @ 0 ?do i ALONE loop
-   -1 WHERE !  [: Z-BODY @ RUN-BODY ;] PATHS ;
+   MODEL-RESET
+   HELPERS-N @ 0 ?do i HELPER-RUNS loop
+   LITS-ALONE
+   -1 WHERE !  [: Z-RUN ;] PATHS ;
 
 \ P6'S PROGRAMS are drawn from texts in which `#` stands for the word's number,
 \ `%` for a type `[ -- F ]` and `$` for F's letter; QF-D<letter> does F.
@@ -1756,11 +2008,24 @@ variable CALLS
    s" the checker accepted it; the model: " T+ WHY$ T+
    TEXT from + TEXT-N @ from - >str PROP:FAIL ;
 
-\ P1: an accepted program is safe.
+\ The checker rejects a reader joined with a body's input, though it is only
+\ run or dropped: `: QF-H1 ( [ -- ] -- ) 5 {: x:n :} [: x drop ;] QF-PICK2 drop ;`.
+false constant INPUT-JOINS \ true once that program loads
+
+\ P1, for a rejection that names a reader's escape.
+: ESCAPE-JUDGED? ( -- bool )
+   ACCEPTED @  ESCAPED @  or if true exit then
+   DIAG$ s" error[E-LOCAL-ESCAPE]" STR:STARTS-WITH? 0= if true exit then
+   JOIN-INPUT @  INPUT-JOINS 0=  and if true exit then
+   TEXT-N @ {: from:n :}
+   s" the checker rejected a reader's escape; the model lets none escape: " T+ DIAG$ T+
+   TEXT from + TEXT-N @ from - >str PROP:FAIL ;
+
+\ P1: an accepted program is safe, and one rejected for an escape lets a reader escape.
 : SOUND? ( -- bool )
    GEN-PROGRAM  false RENDER  TEXT$ PROP:NOTE
    MODEL  TOO-MANY @ if true exit then
-   s" P1" ANNOUNCE  ACCEPTS? drop  SAFE-IF-ACCEPTED? ;
+   s" P1" ANNOUNCE  ACCEPTS? drop  SAFE-IF-ACCEPTED? drop  ESCAPE-JUDGED? ;
 
 \ P2: the program and its variant get one answer.
 : ONE-ANSWER? ( -- bool )
@@ -1809,9 +2074,9 @@ variable CALLS
 \ Whether each unsigned helper is safe run alone, none with more paths than a
 \ model run covers.
 : HELPERS-SAFE? ( -- bool )
-   false UNSAFE !  false TOO-MANY !  0 WHY-N !
+   MODEL-RESET
    HELPERS-N @ 0 ?do
-      i H-DECL @ 0= if i ALONE then
+      i H-DECL @ 0= if i HELPER-RUNS else ANY-READS? if i KEEPS! then then
    loop
    UNSAFE @ TOO-MANY @ or 0= ;
 
@@ -1863,8 +2128,17 @@ false constant BOTH-WAYS \ true with dot habu-judge-an-own-241d2213
       UNSAFE @ if s" unsafe: " T+ WHY$ T+ else s" safe" T+ then
    then 10 TC+ ;
 
+variable LOCAL-PROGRAMS
+variable ESCAPE-PROGRAMS
+
+: ANY-LOCALS? ( -- bool )
+   Z-LOCALS @ if true exit then
+   HELPERS-N @ 0 ?do i H-LOCALS @ if true unloop exit then loop  false ;
+
 : DUMP-ONE ( str n -- ) {: dir:str at:n :}
    GEN-PROGRAM  MODEL
+   ANY-LOCALS? if 1 LOCAL-PROGRAMS +! then
+   ESCAPED @  TOO-MANY @ 0= and if 1 ESCAPE-PROGRAMS +! then
    0 TEXT-N !  ANSWER+  false VARIANT !  PROGRAM+
    TEXT-N @ {: len:n :}
    dir T+ s" /q" T+  at 100000 + FMT:INT$ {: d:str :}
@@ -1873,8 +2147,11 @@ false constant BOTH-WAYS \ true with dot habu-judge-an-own-241d2213
 
 : DUMP ( str n n -- ) {: dir:str count:n seed:n :}
    dir FS:MAKE-DIRS  seed PROP:SEED!  true LINES !
+   0 LOCAL-PROGRAMS !  0 ESCAPE-PROGRAMS !
    count 0 ?do dir i DUMP-ONE loop
-   false LINES ! ;
+   false LINES !
+   s" quot-facts: " type count FMT:.INT  s"  programs, " type  LOCAL-PROGRAMS @ FMT:.INT
+   s"  declare a local, " type  ESCAPE-PROGRAMS @ FMT:.INT  s"  let a reader escape" type cr ;
 
 : ARG-N ( n -- n ) {: at:n :}
    at SCRIPT-ARGC >= if
