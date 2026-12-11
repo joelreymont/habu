@@ -27668,7 +27668,8 @@ $F0 constant CF.QNP-OFF
 $F8 constant CF.QSR-OFF
 $100 constant CF.QDS-OFF
 $108 constant CF.QDU-OFF
-$110 constant CFS-REC
+$110 constant CF.ZT-OFF
+$118 constant CFS-REC
 : CF.KND ( ^a -- ^a ) CF.KND-OFF + ;
 : CF.SA ( ^a -- ^a ) CF.SA-OFF + ;
 : CF.SB ( ^a -- ^a ) CF.SB-OFF + ;
@@ -27711,6 +27712,8 @@ $110 constant CFS-REC
 : CF.QSR ( ^a -- ^a ) CF.QSR-OFF + ;   \ SG-ROWS-N below them
 : CF.QDS ( ^a -- ^a ) CF.QDS-OFF + ;   \ the declaration's tape offset
 : CF.QDU ( ^a -- ^a ) CF.QDU-OFF + ;   \ its length; 0: undeclared
+\ CF.ZT: on a do frame, whether it is a ?do, which may leave before its first pass.
+: CF.ZT ( ^a -- ^a ) CF.ZT-OFF + ;
 
 
 SCRATCH{
@@ -27902,6 +27905,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    CF-LOOPS @ rec CF.LA !  0 rec CF.LB !
    FACTS @ rec CF.FA !  0 rec CF.FB !  0 rec CF.FT !
    0 rec CF.UNI !                        \ default non-uniform; CF-IF marks a uniform<bool> branch
+   0 rec CF.ZT !
    TRAIL-N @ rec CF.TM !
    LOOPED @ rec CF.LPD !
    k 3 =  k 5 =  or IF -1 LOOPED ! THEN   \ `while` keeps its `begin` frame
@@ -29549,6 +29553,7 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
    3 CF-LOOP-OPEN ;
 
 
+\ `until` leaves after a pass, with the rows the pass ends with.
 : CF-UNTIL
    STEP-BOOL-IN
    3 3 MD-CLOSES-NOTHING CF-AT? IF
@@ -29561,8 +29566,8 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
            CF@A CF@RA CF-TOP CF.TM @ MD-LOOP-NARROWED RUNS-CHECK
            CF@A CF@RA CF-TOP CF.TM @ KEEPS-CHECK
         THEN
-     THEN
-     CF@A DCUR !  CF@RA RCUR !  CF-LOOP-FACTS
+     ELSE CF@A DCUR !  CF@RA RCUR ! THEN
+     CF-LOOP-FACTS
      CF@LA CF-LOOPS=
      CF-LOOP-CLOSE THEN ;
 
@@ -29612,9 +29617,10 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
    PATH-DEAD CF-TOP CF.DED !
    #CFC @ CF-LOOPS ! ;
 
+\ A ?do's exit holds its entry row from the start: it may take no pass.
 : CF-?DO ( -- )
    CF-DO
-   PATH-LIVE CF-TOP CF.DED ! ;
+   PATH-LIVE CF-TOP CF.DED !  -1 CF-TOP CF.ZT ! ;
 
 
 \ Stops at the first DO (kind 5) or quotation boundary (kind 6): a `leave`
@@ -29631,8 +29637,19 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
 : CF-LOOP-WHY ( -- n )
    CF-FINDDO 0< IF MD-NO-LOOP ELSE MD-CLOSES-NOTHING THEN ;
 
+\ Takes the row data and return row ret to loop frame IDX's exit, the first that reaches it
+\ as it is, a later one joined.
+: CF-EXIT-ADD ( n n n -- ) {: idx:n data:n ret:n :}
+   idx CF-FRAME {: rec:^ :}
+   rec CF.DED @ PATH-DEAD = IF data rec CF.SB !  ret rec CF.RB ! EXIT THEN
+   rec CF.FA @ FACTS @ FACT-MEET JOIN-FACTS !
+   rec CF.SB @ data CF-JOIN-D rec CF.SB !
+   rec CF.RB @ ret CF-JOIN-R rec CF.RB ! ;
+
 \ A live latch, a zero-trip ?do or LEAVE reaches the DO-point exit row.
-\ A DO whose whole body returns or throws has no normal continuation.
+\ A DO whose whole body returns or throws has no normal continuation. A do
+\ takes its first pass, so its latch leaves with the row the pass ends with;
+\ a ?do's leaves with its entry row, which that row reaches.
 : CF-LOOP
    5 5 CF-LOOP-WHY CF-AT? IF
      [: #CFC @ CF-BACK-JOIN ;] PATH-LIVE MAY-JOIN drop
@@ -29640,6 +29657,7 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
      ELSE
         #CFC @ 1 - ARG-LOST CF-LOOP-ARGS
         #CFC @ CF-BACK-JOIN
+        CF-TOP CF.ZT @ 0= IF #CFC @ 1 - DCUR @ RCUR @ CF-EXIT-ADD THEN
         CF@DED PATH @ PATH-JOIN PATH!
      THEN
      CF@LA CF-LOOPS !
@@ -29668,7 +29686,8 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
 
 
 \ The rows at `leave` must match the DO-point's, CF.SA and CF.RA. CF.SB and CF.RB
-\ are the exit's: only they take a quotation that does more.
+\ are the exit's: only they take a quotation that does more. A do's first exit row is
+\ the first `leave`'s, a ?do's its entry row.
 : CF-LEAVE
    -1 WRAPBENT !
    CF-FINDDO {: doidx:n :}
@@ -29684,8 +29703,7 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
      doidx CF-FRAME CF.SA @ DCUR @
      doidx CF-FRAME CF.RA @ RCUR @ CFM-LEAVE CF-CARRIED=
      DCUR @ RCUR @ {: data:n ret:n :}
-     doidx CF-FRAME CF.SB @ data CF-JOIN-D doidx CF-FRAME CF.SB !
-     doidx CF-FRAME CF.RB @ ret CF-JOIN-R doidx CF-FRAME CF.RB !
+     doidx data ret CF-EXIT-ADD
      data DCUR !  ret RCUR !
      PATH-LIVE doidx CF-FRAME CF.DED !
      PATH-DEAD PATH! THEN ;

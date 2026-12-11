@@ -553,7 +553,23 @@ create XE-EMPTY 1 allot
    SB$ XE-FACT-ACCEPTED
    SB-RESET  s" : RUN0 ( [ -- ] -- ) execute ;" XE-LINE
    s" : Z ( n -- ) {: x:n :} [: drop ;] 3 0 do [: x drop ;] over execute drop [: RUN0 ;] loop drop ;" XE-LINE
-   SB$ XE-FACT-ACCEPTED ;
+   SB$ XE-FACT-ACCEPTED
+   s" do and until leave with what the last pass carries, ?do and while may leave with the start" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE K0 [ -- ]  TYPED-VARIABLE FL bool  defer RW ( -- renders )" XE-LINE
+   s" : Z1 ( -- ) 5 {: x:n :} [: x drop ;] 2 0 do drop K0 @ loop K0 ! ;" XE-LINE
+   s" : Z2 ( -- ) 5 {: x:n :} [: x drop ;] begin drop K0 @ FL @ until K0 ! ;" XE-LINE
+   s" : Z3 ( -- ) [: RW ;] 2 0 do drop K0 @ loop K0 ! ;" XE-LINE
+   s" : Z4 ( -- ) 5 {: x:n :} [: x drop ;] 2 0 do drop K0 @ FL @ if leave then loop K0 ! ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   SB-RESET  s" TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" : Z ( n -- ) 5 {: n x:n :} [: x drop ;] n 0 ?do drop K0 @ loop K0 ! ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
+   SB-RESET  s" TYPED-VARIABLE K0 [ -- ]  TYPED-VARIABLE FL bool" XE-LINE
+   s" : Z ( -- ) 5 {: x:n :} [: x drop ;] begin FL @ while drop K0 @ repeat K0 ! ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
+   SB-RESET  s" TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" : Z ( -- ) 5 {: x:n :} [: x drop ;] 2 0 do i 0 = if leave then drop K0 @ loop K0 ! ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED ;
 
 \ T in line calls F at pos with one `a` that parses or holds a quotation that
 \ does; kv declares KV. `a` widens to it, so `[: KV ! ;]` no longer fits.
