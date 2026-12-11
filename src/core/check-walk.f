@@ -1834,17 +1834,28 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
 : WALK-CUT ( n n n n n n n -- )
    CUR-DONE !  CB-N !  CUR-RN !  PU-N !  REC-CUT ;
 
+: CHECK-ASSUMING ( str -- n bool bool ) {: s:str :}
+   -1 RECUR-ASSUME !  [: s CHECK-JUDGE ;] [: 0 RECUR-ASSUME ! ;] finally ;
+
 \ States: WALK-NONE, self-calls throw nothing; WALK-ALL once RECUR-AGAIN?, every self-call
-\ throws and none is assumed, so no third walk; DONE publishes the last walk.
+\ throws and none is assumed; WALK-NONE again once both rejected and WALK-NONE's rejection
+\ is not the assumption's, so it renders; DONE publishes the last walk.
+\ The assumption only takes throw edges away, which leaves cells fresh, inputs kept and
+\ proofs whole; its one rejection is E-DEAD-CODE after a catch it makes never return.
 : CHECK   \ ( a u -- -1=certified | 0=rejected | 1=uncheckable | 2=deferred )
    {: s:str :}
    WALK-MARK {: ix:n cw:n bw:n pu:n rn:n cb:n done:n :}
-   -1 RECUR-ASSUME !  [: s CHECK-JUDGE ;] [: 0 RECUR-ASSUME ! ;] finally
-   {: v0:n may0:bool reached0:bool :}
+   s CHECK-ASSUMING {: v0:n may0:bool reached0:bool :}
    reached0 IF v0 RECUR-AGAIN? ELSE RES-FALSE THEN IF
+      v0 VERDICT-REJECTED =  REJECTION@ RF-DEAD <> and {: own0:bool :}
       SIG-EFF-DROP
       ix cw bw pu rn cb done WALK-CUT
-      s CHECK-JUDGE
+      s CHECK-JUDGE {: v1:n may1:bool reached1:bool :}
+      reached1  v1 VERDICT-REJECTED = and  own0 and IF
+         SIG-EFF-DROP
+         ix cw bw pu rn cb done WALK-CUT
+         s CHECK-ASSUMING
+      ELSE v1 may1 reached1 THEN
    ELSE v0 may0 reached0 THEN
    \ The declared effect's record SIG-EFF-CACHE! made goes with a walk that stops.
    0= IF 2drop SIG-EFF-DROP 2 EXIT THEN

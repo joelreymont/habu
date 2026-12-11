@@ -96,6 +96,7 @@ defer CS-GEN ( -- a )
 \ Its catch goes on only by a throw, which its recursive call never makes.
 : WRECUR-HANGS ( n -- n )
    dup 0 > if [: 1 - RECURSE begin again ;] catch 2drop 0 then ;
+TYPED-VARIABLE CS-RENDER [ -- renders ]
 : WKEEPACT ( n n [ n n -- ] -- n n [ n n -- ] )
    {: c s action :}
    c s action c s action execute ;
@@ -420,6 +421,9 @@ variable CS-CHILD-ERR-U
    \ ... until the word throws too
    s" W ( n -- n ) {: x:n :} x 0 > IF x [: 1 - RECURSE ;] catch drop x 0< IF 5 throw THEN ELSE x THEN"
       CS-CODE< CS-STALE? CS-CODE-END
+   \ a word that never throws is rejected for its own fault, not a stale read
+   s" WOWN ( n -- [ -- ] ) dup 0= if drop CS-RENDER @ else 1- [: RECURSE ;] catch drop then"
+      CS-CODE< s\" \"code\":\"E-MISMATCH\"" CS-CODE? CS-CODE-END
    3 WRECUR-TWICE 0 T= ;
 
 \ The evidence is per declared input, folded with AND over every throw path of
