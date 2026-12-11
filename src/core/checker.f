@@ -12183,36 +12183,38 @@ defer SIG-TYPE-XT ( str -- n nominal )
    r TAG T-PARAM <> IF RES-FALSE EXIT THEN         \ var/con: not a concrete extent
    r PARAM>FAM  EXT-PROD-FAM @ =  EXT-PROD-FAM @ 0 <>  and ;
 
+\ A family term is made only with its family's argument count, so a layout walk
+\ reads only frame cells it wrote; a rejected application stands as one cell.
+: SIG-BAD-PARAM ( n -- n ) PARAM-SCR-N !  1 MK-CON ;
+
 : SIG-END-PARAM {: base:n s:str fam:n :}
    PARAM-SCR-N @ base - {: got:n :}
-   got fam TFAM-ARITY* <> IF s fam TFAM-ARITY* got SGBAD-ARITY! THEN
-   got fam TFAM-ARITY* = IF
-      got 0 ?do
-         fam i TFAM-SCOPE-SLOT-XT IF
-            base i + cells PARAM-SCR + @ T-RES {: scope:n :}
-            scope ISVAR IF
-               scope PAY TVK@ dup ANY-KIND? swap TVK-SCOPE = or IF
-                  scope PAY TVK-SCOPE!
-               ELSE s SGBAD-SYNTAX! THEN
-            ELSE scope TAG T-BVAR <> IF s SGBAD-SYNTAX! ELSE
-               scope B>DOMAIN BIND-SCOPE <> IF s SGBAD-SYNTAX! THEN
-            THEN THEN
-         THEN
-         fam i TFAM-REGION-SLOT-XT IF
-            base i + cells PARAM-SCR + @ T-RES {: region:n :}
-            region ISVAR IF
-               region PAY TVK@ dup ANY-KIND? swap TVK-REGION = or IF
-                  region PAY TVK-REGION!
-               ELSE s SGBAD-SYNTAX! THEN
-            ELSE region TAG T-BVAR = IF
-               region B>DOMAIN BIND-REGION <> IF s SGBAD-SYNTAX! THEN
-            ELSE fam C2-ROOT-FAM @ = IF s SGBAD-SYNTAX!
-            ELSE region ROOT-REGION? region FRESH-REGION-TEMPLATE? or 0= IF
-               s SGBAD-SYNTAX! THEN
-            THEN THEN THEN
-         THEN
-      loop
-   THEN
+   got fam TFAM-ARITY* <> IF s fam TFAM-ARITY* got SGBAD-ARITY! base SIG-BAD-PARAM EXIT THEN
+   got 0 ?do
+      fam i TFAM-SCOPE-SLOT-XT IF
+         base i + cells PARAM-SCR + @ T-RES {: scope:n :}
+         scope ISVAR IF
+            scope PAY TVK@ dup ANY-KIND? swap TVK-SCOPE = or IF
+               scope PAY TVK-SCOPE!
+            ELSE s SGBAD-SYNTAX! THEN
+         ELSE scope TAG T-BVAR <> IF s SGBAD-SYNTAX! ELSE
+            scope B>DOMAIN BIND-SCOPE <> IF s SGBAD-SYNTAX! THEN
+         THEN THEN
+      THEN
+      fam i TFAM-REGION-SLOT-XT IF
+         base i + cells PARAM-SCR + @ T-RES {: region:n :}
+         region ISVAR IF
+            region PAY TVK@ dup ANY-KIND? swap TVK-REGION = or IF
+               region PAY TVK-REGION!
+            ELSE s SGBAD-SYNTAX! THEN
+         ELSE region TAG T-BVAR = IF
+            region B>DOMAIN BIND-REGION <> IF s SGBAD-SYNTAX! THEN
+         ELSE fam C2-ROOT-FAM @ = IF s SGBAD-SYNTAX!
+         ELSE region ROOT-REGION? region FRESH-REGION-TEMPLATE? or 0= IF
+            s SGBAD-SYNTAX! THEN
+         THEN THEN THEN
+      THEN
+   loop
    fam EXT-REDX-FAM @ =  EXT-REDX-FAM @ 0 <> and  got 1 = and IF
       base cells PARAM-SCR + @ EXT-REDX-BAD-ARG? IF s SGBAD-SYNTAX! THEN
    THEN
@@ -12236,12 +12238,12 @@ defer SIG-TYPE-XT ( str -- n nominal )
          drop PARAM-SCR-N @ {: base:n :}
          BEGIN
             NEXT-SIG-TOK dup s" >" STR:= IF drop base s fam SIG-END-PARAM EXIT THEN
-            dup DELIM? IF SGBAD-SYNTAX! base s fam MK-PARAM EXIT THEN
+            dup DELIM? IF SGBAD-SYNTAX! base SIG-BAD-PARAM EXIT THEN
             SIG-TYPE-XT
             PARAM-SCR+
             NEXT-SIG-TOK dup s" ," STR:= IF drop ELSE
             dup s" >" STR:= IF drop base s fam SIG-END-PARAM EXIT ELSE
-               SGBAD-SYNTAX! base s fam MK-PARAM EXIT
+               SGBAD-SYNTAX! base SIG-BAD-PARAM EXIT
             THEN THEN
          AGAIN
       ELSE
