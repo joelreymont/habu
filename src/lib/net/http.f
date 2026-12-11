@@ -405,12 +405,12 @@ ENUM opening opened ended late broken stopped ;ENUM
          ENDOF
          undelivered OF
             rec ACCESS-LINE
-            rec SLOT-STATUS@ LOG:INT+  s"  unsent" LOG:TEXT+
+            rec RESPONSE-OF STATUS@ LOG:INT+  s"  unsent" LOG:TEXT+
             rec ;ACCESS-LINE
          ENDOF
          delivered OF
             rec ACCESS-LINE
-            rec SLOT-STATUS@ LOG:INT+  s"  " LOG:TEXT+
+            rec RESPONSE-OF STATUS@ LOG:INT+  s"  " LOG:TEXT+
             rec NO-BODY? if 0 else rec BODY-LEN@ then LOG:INT+  s"  B" LOG:TEXT+
             rec ;ACCESS-LINE
          ENDOF

@@ -231,6 +231,16 @@ TYPED-VARIABLE RES ^VEC:vector<u8>
    answer 401 HTTP:STATUS! ;
 
 
+variable STATUS-UNSET
+variable STATUS-SET
+
+\ STATUS@ before any STATUS! and after STATUS! 302, kept for STATUS-READ-CASE.
+: STATUS-PROBE ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
+   answer HTTP:STATUS@ STATUS-UNSET !
+   answer 302 HTTP:STATUS!
+   answer HTTP:STATUS@ STATUS-SET ! ;
+
+
 : UNREGISTERED ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
    answer 299 HTTP:STATUS! ;
 
@@ -853,6 +863,7 @@ variable BODY-UNTAKEN              \ nonzero: LATE-BODY's read took no late budg
    s" GET" s" /api/short-idle" [: SHORT-IDLE ;] HTTP:ROUTE
    s" GET" s" /api/twice" [: TWICE ;] HTTP:ROUTE
    s" GET" s" /api/unauthorized" [: UNAUTHORIZED ;] HTTP:ROUTE
+   s" GET" s" /api/status-probe" [: STATUS-PROBE ;] HTTP:ROUTE
    s" GET" s" /api/unregistered" [: UNREGISTERED ;] HTTP:ROUTE
    s" GET" s" /api/unavailable" [: UNAVAILABLE ;] HTTP:ROUTE
    s" GET" s" /api/items/{id}" [: ITEM ;] HTTP:ROUTE
@@ -4633,6 +4644,14 @@ variable BODY-SENT
    T-LABEL-CLEAR ;
 
 
+: STATUS-READ-CASE ( -- )
+   s" STATUS@ answers 200 before STATUS! and 302 after STATUS! 302" T-LABEL
+   s" GET" s" /api/status-probe" FETCH 302 T=
+   STATUS-UNSET @ 200 T=
+   STATUS-SET @ 302 T=
+   T-LABEL-CLEAR ;
+
+
 : CURRENT-ID-CASES ( -- )
    SERVED-ID-CASE
    OWN-TASK-ID-CASE
@@ -4951,6 +4970,7 @@ HB-TARGET-LINUX? 0= [if]
    TAKE-OVER-CASES
    CLIENT-GONE-CASES
    CURRENT-ID-CASES
+   STATUS-READ-CASE
    PARAM-CASES
    COOKIE-CASE
    OWNED-BYTES-CASE

@@ -267,6 +267,12 @@ public
    status rec SLOT-STATUS! ;
 
 
+\ The status the response will be sent with: 200 until STATUS! or an error
+\ answer sets another.
+: STATUS@ ( response -- n ) {: subject:response :}
+   subject CONN-OF-RESPONSE SLOT-STATUS@ ;
+
+
 \ The caller owns the name and the value only for this call. A name that is not
 \ a token, or a value holding CR, LF or NUL, throws E-HEADER before any write.
 : HEADER! ( response str str -- )
