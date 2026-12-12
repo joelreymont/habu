@@ -3171,6 +3171,14 @@ PTX-BARRIER-DEFAULT
    node P>REST RECURSE node swap P-COPY {: copy:n :}
    0 copy P-PROOF!
    copy ;
+\ ROW-NO-PROOF but a number's cells keep its value, which holds wherever the
+\ row is read: a quotation's outputs check it against the type they meet.
+: ROW-LIT-PROOF ( n -- n )
+   R-RES {: node:n :}
+   node TAG S-PUSH <> IF node EXIT THEN
+   node P>REST RECURSE node swap P-COPY {: copy:n :}
+   node P>PROOF CP-LIT? 0= IF 0 copy P-PROOF! THEN
+   copy ;
 \ A CP-VALUE? fact as a loop's body starts with it: an input's under a fact of
 \ the loop's own, which the loop may lose, any other dropped.
 : PF-ENTRY ( n -- n )
@@ -11232,6 +11240,16 @@ EXPORT CHECKER-QUOT-FRESH:REQUOT
    row R-RES {: node:n :}
    node TAG S-PUSH <> IF node EXIT THEN
    node P>REST cnt 1 - lost RECURSE  node swap lost OUTPUT-COPY ;
+
+\ ROW-TOP-OUTPUT-LOSS for a run that returned: a number it leaves is that number.
+: ROW-TOP-RUN-OUTPUT ( n n n -- n )
+   {: row:n cnt:n lost:n :}
+   cnt 0= IF row EXIT THEN
+   row R-RES {: node:n :}
+   node TAG S-PUSH <> IF node EXIT THEN
+   node P>REST cnt 1 - lost RECURSE  node swap lost OUTPUT-COPY {: top:n :}
+   node P>PROOF CP-LIT? IF node P>PROOF top P-PROOF! THEN
+   top ;
 
 
 \ A popped caller value pairs with `din` value by value (VALUE-CELLS); it stays
@@ -29062,7 +29080,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
      ELSE
         QTT @ Q>DOUT DCUR !  QTT @ Q>ROUT RCUR !
         miss IF QTT @ Q>DIN QTT @ Q>DOUT bef JUDGED-SPLICE THEN
-        DCUR @ CWIN-DOUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS DCUR !
+        DCUR @ CWIN-DOUT-TERMS @ QUOT-LOSS @ ROW-TOP-RUN-OUTPUT DCUR !
         dopen IF window DCUR @ runpf QTT @ ROW-RUN-CUT DCUR ! THEN
         window CWIN-DOUT-TERMS @ CWIN-KEPT @ ARGS-RETURN
         RCUR @ CWIN-ROUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS RCUR !
@@ -30062,7 +30080,7 @@ variable QTMP
      ELSE XEDGE-ROWS DCUR @ BROW @ 0 0 0  k  below XEDGE-NEW XEDGES THEN {: kept:n :}
      sealed  THDEDGES @ 0=  or IF THDEDGES @
      ELSE XEDGE-FIXED  XMASK-ALL k XMASK-LOW  0 0 0 0  XMASK-BITS THDEDGES @ XEDGE-NEW THEN {: thrown:n :}
-     DCUR @ ROW-NO-PROOF DCUR !  RCUR @ ROW-NO-PROOF RCUR !
+     DCUR @ ROW-LIT-PROOF DCUR !  RCUR @ ROW-NO-PROOF RCUR !
      BROW @  DCUR @  RBROW @  RCUR @  MK-QUOT QTMP !
      kept QTMP @ Q-KEPT!
      QUOT-BLOCK-BIND

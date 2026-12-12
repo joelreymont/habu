@@ -2003,7 +2003,17 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : PICK-A ( a a -- a ) drop ; : X ( u8 -- bool ) 5 swap PICK-A ;"
    s" X ends with u8 on the stack; its signature promises bool" LIT-REJECTED
    s" : PICK-A ( a a -- a ) drop ; : X ( u8 -- bool ) 5 PICK-A ;"
-   s" X ends with u8 on the stack; its signature promises bool" LIT-REJECTED ;
+   s" X ends with u8 on the stack; its signature promises bool" LIT-REJECTED
+   \ A quotation's literal keeps its value in the quotation's type and through a
+   \ run of it.
+   s" : X ( -- [ -- u8 ] ) [: 300 ;] ;"
+   s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED
+   s" : Q8 ( [ -- u8 ] -- ) drop ; : X ( -- ) [: 300 ;] Q8 ;"
+   s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED
+   s" : X ( -- u8 ) [: 300 ;] execute ;"
+   s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED
+   s" : X ( -- ) [: 1 300 ;] execute U8C U8C ;"
+   s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED ;
 
 
 : TEST-LITERAL-ACCEPTED ( -- )
@@ -2030,7 +2040,11 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    \ A chain the pointee demands still admits a literal that fits.
    s" : X ( ^u16 -- ) 65 swap [: PT ;] K ;" LIT-ACCEPTED
    s" 255 constant K255 : X ( -- ) K255 U8C ;" LIT-ACCEPTED
-   s" 255 constant K255 K255 U8C" LIT-ACCEPTED ;
+   s" 255 constant K255 K255 U8C" LIT-ACCEPTED
+   s" : X ( -- [ -- u8 ] ) [: 255 ;] ;" LIT-ACCEPTED
+   s" : X ( -- [ -- u16 ] ) [: 300 ;] ;" LIT-ACCEPTED
+   s" : X ( -- ) [: 255 ;] execute U8C ;" LIT-ACCEPTED
+   s" : X ( u8 -- u8 ) [: 1 + ;] execute ;" LIT-ACCEPTED ;
 
 
 : TEST-LITERAL-FIT ( -- )
