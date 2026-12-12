@@ -32,7 +32,9 @@
 \ leaving the call to the model; a message that calls no tool sent back with
 \ an item asking for a call, charged, its line and entry saying so, once
 \ before a call and twice in a row, and messages ending a run at its limit;
-\ and OPEN's and WORKER+'s rejections.
+\ OPEN's and WORKER+'s rejections; and DIGEST$, the SHA-256 of the system
+\ text then the tools as sent, the same for two agents alike, changed by the
+\ system text, a tool's description or its schema, never by PART+.
 \ Every key item reads as one key from a store the test binds with
 \ SECRET:STORE!, so none reaches the desktop store.
 \ Run: bin/hb --load src/lib/net/agent-test.f
@@ -108,6 +110,7 @@ TYPED-VARIABLE ABOUT ^VEC:vector<u8>        \ look's description, overwritten
 TYPED-VARIABLE SPILT ^VEC:vector<u8>        \ the text spill answers
 TYPED-VARIABLE ENTRIES ^VEC:vector<u8>      \ the transcript's, each ended
 variable OTHER-CTX                  \ entries handed a context not CTX
+TYPED-VARIABLE DIGESTS ^VEC:vector<u8>      \ DIGEST$'s answers, end to end
 TYPED-VARIABLE GOT ^VEC:vector<u8>          \ a request's string, decoded
 
 : BYTES-NEW ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
@@ -891,12 +894,51 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
          [: SETUP ;] [: JUDGED ;] a AGENT:WORKER+ ;] AGENT:E-PRICE TTHROWSQ ;]
    [: a AGENT:CLOSE ;] finally ;
 
+\ An agent of the system text, a look tool of the description and schema,
+\ the done tool and the part: its DIGEST$ appended to DIGESTS.
+: DIGEST+ ( str str str str -- ) {: sys:str about:str schema:str part:str :}
+   s" gpt-6.1-terra" s" low" LIMIT CTX AGENT:OPEN {: a :}
+   [: sys a AGENT:SYSTEM+  part a AGENT:PART+
+      s" look" about schema [: LOOK ;] AGENT-ENDING:MORE a AGENT:TOOL+
+      s" done" s" Ends." SCHEMA$ [: DONE ;] AGENT-ENDING:FINISHED a AGENT:TOOL+
+      a AGENT:DIGEST$ DIGESTS @ VEC:APPEND ;] [: a AGENT:CLOSE ;] finally ;
+
+\ Digest k of DIGESTS.
+: DIGEST# ( n -- str ) 64 * DIGESTS @ VEC:BYTES swap 64 STR:SLICE ;
+
+\ SYSTEM$ then the tools DIGEST+ gives, as sent, hashed by sha256sum.
+: KNOWN-DIGEST$ ( -- str )
+   s" 43dc5bfa07e207d61a31c4430dfa120d9276abf1e63b20f997e9f762957ecfdc" ;
+
+: OTHER-SCHEMA$ ( -- str )
+   S\" {\qtype\q:\qobject\q,\qproperties\q:{},\qrequired\q:[],\qadditionalProperties\q:false}" ;
+
+: DIGESTED ( -- )
+   SYSTEM$ s" Looks." SCHEMA$ PART$ DIGEST+
+   SYSTEM$ s" Looks." SCHEMA$ PART$ DIGEST+
+   s" You build scrapers." s" Looks." SCHEMA$ PART$ DIGEST+
+   SYSTEM$ s" Looks around." SCHEMA$ PART$ DIGEST+
+   SYSTEM$ s" Looks." OTHER-SCHEMA$ PART$ DIGEST+
+   SYSTEM$ s" Looks." SCHEMA$ s" Platform name: Other" DIGEST+
+   s" DIGEST$ hashes the system text, then the tools as sent, in hex" T-LABEL
+   0 DIGEST# KNOWN-DIGEST$ T$=
+   s" DIGEST$ is the same for two agents of the same texts and tools" T-LABEL
+   1 DIGEST# 0 DIGEST# T$=
+   s" DIGEST$ changes with the system text" T-LABEL
+   2 DIGEST# 0 DIGEST# T$<>
+   s" DIGEST$ changes with a tool's description" T-LABEL
+   3 DIGEST# 0 DIGEST# T$<>
+   s" DIGEST$ changes with a tool's schema" T-LABEL
+   4 DIGEST# 0 DIGEST# T$<>
+   s" DIGEST$ leaves out the run's own part" T-LABEL
+   5 DIGEST# 0 DIGEST# T$= ;
+
 : MADE-ALL ( -- )
    BYTES-NEW FIRST-SENT !  BYTES-NEW SECOND-SENT !  BYTES-NEW LINES !
    BYTES-NEW SEEN-ARGS !  BYTES-NEW OUT !  BYTES-NEW ABOUT !
    BYTES-NEW THIRD-SENT !  BYTES-NEW FOURTH-SENT !
    BYTES-NEW SPILT !  BYTES-NEW GOT !  BYTES-NEW ENTRIES !
-   BYTES-NEW BRIEF ! ;
+   BYTES-NEW BRIEF !  BYTES-NEW DIGESTS ! ;
 
 : CASES ( -- )
    MADE-ALL
@@ -906,7 +948,7 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
       TWICE ASTRAYED LIMITED STOPPED LENGTHY FAILED SQUEEZED
       SPILLED SPOKE WHOLE CUT-SHORT THROWN
       TIERED REBRIEFED UNFITTED BROKE BREAKS-FREED TOLD CUT-AGAIN FILTERED UNCHARGED
-      STATED HALTED REFUSED
+      STATED HALTED REFUSED DIGESTED
       HTTP:STOP ;] CURL:WITH-LOOP ;
 
 T-RESET

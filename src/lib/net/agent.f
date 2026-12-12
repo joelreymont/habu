@@ -70,6 +70,8 @@ require src/lib/string.f
 require src/lib/fmt.f
 require src/lib/reason.f
 require src/lib/heap.f
+require src/lib/memory.f
+require src/lib/span.f
 require src/lib/vector.f
 require src/lib/fsm.f
 require src/lib/utf8-scalar.f
@@ -208,6 +210,7 @@ STRUCTURE agent OPAQUE DERIVE addr
    FIELD cut ^VEC:vector<u8>        \ a tool's cut text, then the call's output
    FIELD said ^VEC:vector<u8>       \ the last tool text the window took
    FIELD line ^VEC:vector<u8>       \ a line for report
+   FIELD digest ^VEC:vector<u8>     \ DIGEST$'s: the tools, then the digest
    FIELD jw JSON:writer
 ;STRUCTURE
 ;MUTUAL
@@ -296,16 +299,31 @@ HEAP CALL-MEM MODEL:call
    JSON:WRITE-COMMA s" strict" true JSON:WRITE-FIELD-BOOL
    JSON:WRITE-OBJECT-END ;
 
-\ The tools offered, as OpenAI's strict function tools, into the item vector.
-: TOOLS$ ( ^agent -- str ) {: a :}
-   a AGENT-JW a AGENT-ITEM @ JSON:OPEN
+\ The tools offered, as OpenAI's strict function tools, into the vector.
+: TOOLS$ ( ^VEC:vector<u8> ^agent -- str ) {: v:^ a :}
+   a AGENT-JW v JSON:OPEN
    JSON:WRITE-ARRAY-START
    a TOOL-COUNT 0 ?do
       i 0<> if JSON:WRITE-COMMA then
       a i TOOL-WRITTEN
    loop
    JSON:WRITE-ARRAY-END JSON:CLOSE
-   a AGENT-ITEM @ VEC:BYTES ;
+   v VEC:BYTES ;
+
+32 constant DIGEST-LEN              \ the bytes of a SHA-256
+64 constant HEX-LEN                 \ and of its hex
+
+\ The scratch bytes hold the context, then the digest; the tools are fed from
+\ the digest vector before its hex replaces them.
+: DIGESTED ( ^agent ^u8 NUM:alloc-byte-len -- ) drop {: a ctx:^ :}
+   ctx SHA256-CTX-BYTES + {: dg:^ :}
+   a AGENT-DIGEST @ {: v:^ :}
+   ctx SHA256-BEGIN
+   ctx a AGENT-SYSTEM @ VEC:BYTES SHA256-FEED
+   ctx v a TOOLS$ SHA256-FEED
+   ctx dg SHA256-END
+   v EMPTIED
+   dg v HEX-LEN VEC:EXTEND SPAN:$ STR:DATA SHA256>HEX ;
 
 
 \ ---- the transcript ----
@@ -757,7 +775,8 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
    BYTES-NEW a AGENT-ITEM !  BYTES-NEW a AGENT-TOOL !
    BYTES-NEW a AGENT-CALL-ID !  BYTES-NEW a AGENT-ARGS !
    BYTES-NEW a AGENT-TEXT !  BYTES-NEW a AGENT-CUT !
-   BYTES-NEW a AGENT-SAID !  BYTES-NEW a AGENT-LINE ! ;
+   BYTES-NEW a AGENT-SAID !  BYTES-NEW a AGENT-LINE !
+   BYTES-NEW a AGENT-DIGEST ! ;
 
 \ The call made, opened and given the model, effort and compaction line;
 \ one MODEL:OPEN refuses is freed here, one made is the agent's.
@@ -782,7 +801,8 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
    a AGENT-ITEM @ GONE  a AGENT-TOOL @ GONE
    a AGENT-CALL-ID @ GONE  a AGENT-ARGS @ GONE
    a AGENT-TEXT @ GONE  a AGENT-CUT @ GONE
-   a AGENT-SAID @ GONE  a AGENT-LINE @ GONE ;
+   a AGENT-SAID @ GONE  a AGENT-LINE @ GONE
+   a AGENT-DIGEST @ GONE ;
 
 \ AWAITs the call when CANCEL marks it, answering what AWAIT throws but the
 \ E-CANCELLED the mark asked for, such as a cut record's or put's failure.
@@ -811,7 +831,7 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
    a AGENT-CALL @ {: c :}
    a AGENT-SYSTEM @ VEC:BYTES {: s:str :}
    s STR:LEN 0<> if s c MODEL:CACHE-SYSTEM! then
-   a TOOLS$ c MODEL:TOOLS!  c MODEL:TOOL-OPTIONAL! ;
+   a AGENT-ITEM @ a TOOLS$ c MODEL:TOOLS!  c MODEL:TOOL-OPTIONAL! ;
 
 \ The model's index in the rate table; one with no price is E-PRICE.
 : PRICED ( str -- n ) {: model:str :}
@@ -930,6 +950,13 @@ public
    name about schema a TOOL-NEW {: t :}
    false t TOOL-WORKS !
    body t TOOL-BODY !  ends t TOOL-ENDS ! ;
+
+\ The SHA-256, in lowercase hex, of the system text then the tools as a send
+\ writes them, PART+'s text left out; it lasts until the next DIGEST$ or CLOSE.
+: DIGEST$ ( ^agent -- str ) {: a :}
+   a SHA256-CTX-BYTES DIGEST-LEN + MEM:BYTES-ALLOC-LEN
+   [: DIGESTED ;] MEM:WITH-BYTES
+   a AGENT-DIGEST @ VEC:BYTES ;
 
 \ A tool of the name, description and JSON schema of its arguments, whose body
 \ is a worker of the agent, its lead: an agent of the model at the effort,
