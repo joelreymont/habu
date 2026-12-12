@@ -106,8 +106,13 @@ split-str
 \ EACH MEMBER IS READ BEFORE ITS CHILDREN ARE. A child its parent reaps
 \ between the two reads is in neither count rather than in both, so a reading
 \ may fall short of the tree's time and never exceeds it.
-\ DESCRIBE lists CPU-NS's tree, through parents only, as CPU-NS-EACH does one
-\ root's, then reads each member's state, wchan and command line.
+\ DESCRIBE LISTS THE TREE KILL-TREE ENDS. One rule (BELONGS?) says who joins
+\ THE TREE: KILL-TREE's walk joins by it, and so does DESCRIBE, which lists the
+\ process table once and passes over the listing as CPU-NS-EACH does, joining
+\ by that rule, until a pass adds nobody. It stops nothing and lists once, so
+\ a tree that keeps forking cannot keep it walking: a process born after its
+\ listing has no line. Then it reads each member's state, wchan and command
+\ line.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -194,6 +199,16 @@ ENUM look ended running asleep ;ENUM
    pid JOIN
    pid STOP ;
 
+\ THE TREE's rule: TRUE when pid, whose parent is ppid and group pgid, joins
+\ the members: neither a member already, nor the caller or its child, and its
+\ parent a member, its group led by a member, or its group a peer walk's.
+: BELONGS? ( n n n -- bool ) {: pid:n ppid:n pgid:n :}
+   pid MEMBER? if false exit then
+   pid SELF @ = if false exit then
+   ppid SELF @ = if false exit then
+   ppid MEMBER? pgid MEMBER? or
+   GROUP @ 0 > pgid GROUP @ = and or ;
+
 \ macOS, sys/proc_info.h in the local SDK. proc_listpids filters the kernel's
 \ own process list by parent (PROC_PPID_ONLY) or by group (PROC_PGRP_ONLY) and
 \ answers the bytes it wrote, four a pid. The list holds a child from the
@@ -273,6 +288,8 @@ FUNCTION: PID-INFO proc_pidinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 : BORN? ( n -- bool )
    SHORT-FLAVOR ZOMBIE-TOO SHORT SHORT-BYTES RECORD? ;
 
+: SHORT-IDS ( -- n n ) SHORT SHORT-PPID + LE:U32@ SHORT SHORT-PGID + LE:U32@ ;
+
 \ Threads of pid that are runnable; a process that ended since has none. libproc
 \ counts RUNNABLE threads, so a thread inside a spawn blocked in the kernel
 \ before the child is made (a page-in, an allocation, a lock such as the walk's
@@ -298,14 +315,13 @@ FUNCTION: PID-INFO proc_pidinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
    then
    pid RUNNING 0 > if AWAKE @ 1+ AWAKE ! then ;
 
-\ A child of the caller is the caller's own, zombie or not; an unborn process
-\ keeps the check from settling and is met again, born, on the next.
+\ A process listed as a member's child, or in a member's or the peer walk's
+\ group, joins by its record read now, as on Linux, not by the listing; an
+\ unborn one keeps the check from settling and is met again, born, on the next.
 : CANDIDATE ( n -- ) {: pid:n :}
    pid MEMBER? if exit then
-   pid SELF @ = if exit then
    pid BORN? 0= if AWAKE @ 1+ AWAKE ! exit then
-   SHORT SHORT-PPID + LE:U32@ SELF @ = if exit then
-   pid MEMBER+ ;
+   pid SHORT-IDS BELONGS? if pid MEMBER+ then ;
 
 \ A full buffer is a list that may have been cut: the kernel fills what fits
 \ and says nothing of the rest. So a full one is asked again in twice the room,
@@ -445,23 +461,19 @@ ENUM load DERIVE eq loaded gone rejected ;ENUM
    STAT CUR @ + c@
    CUR @ 1+ CUR ! ;
 
+: STAT-IDS ( -- n n ) TAKE-STATE drop TAKE-INT TAKE-INT ;
+
 \ CUR past the state.
 : EXITING? ( -- bool )
    5 0 ?do TAKE-INT drop loop
    TAKE-INT PF-EXITING and 0<> ;
 
 : VISIT ( n n n -- ) {: pid:n ppid:n pgid:n :}
-   pid MEMBER? if exit then
-   pid SELF @ = if exit then
-   ppid SELF @ = if exit then
-   ppid MEMBER? pgid MEMBER? or
-   GROUP @ 0 > pgid GROUP @ = and or
-   if pid MEMBER+ then ;
+   pid ppid pgid BELONGS? if pid MEMBER+ then ;
 
 : VISIT-STAT ( str n -- ) {: name:^ nameu:n pid:n :}
    name nameu STAT-PATHZ LOAD-STAT LOAD-LOADED LOAD-EQ 0= if exit then
-   TAKE-STATE drop
-   TAKE-INT TAKE-INT {: ppid:n pgid:n :}
+   STAT-IDS {: ppid:n pgid:n :}
    pid ppid pgid VISIT ;
 
 : VISIT-LINUX ( str -- ) {: name:^ nameu:n :}
@@ -1181,10 +1193,16 @@ FUNCTION: TIMEBASE-INFO mach_timebase_info ( ^u8 -- i32 ) ;FUNCTION
       some OF LIST-PUT ENDOF
    ;MATCH ;
 
+\ A /proc that will not open or read is a process table that cannot be listed.
+: PROC-THROW ( n -- ) {: code:n :}
+   code 0= if exit then
+   code FS-LIST:E-OPEN = code FS-LIST:E-READ = or if E-PROC-OUTPUT throw then
+   code throw ;
+
 : LIST-TAKE ( -- )
    HB-TARGET-MACOS? if LIST-ALL 0 LIST! LISTED-N ! exit then
    0 LISTED-N !
-   s" /proc" [: LIST-VISIT-LINUX ;] FS-LIST:EACH ;
+   [: s" /proc" [: LIST-VISIT-LINUX ;] FS-LIST:EACH ;] catch PROC-THROW ;
 
 \ The member index of pid's parent, -1 for none or a pid not read. pid's record
 \ stays read: on Linux STAT with CUR past the parent, on macOS SHORT.
@@ -1282,12 +1300,6 @@ SCRATCH-VARIABLE RUN-N
       none OF ENDOF
       some OF drop name nameu EXE-PATH-LINUX EXE-MATCH ENDOF
    ;MATCH ;
-
-\ A /proc that will not open or read is a process table that cannot be listed.
-: PROC-THROW ( n -- ) {: code:n :}
-   code 0= if exit then
-   code FS-LIST:E-OPEN = code FS-LIST:E-READ = or if E-PROC-OUTPUT throw then
-   code throw ;
 
 : RUNS-LINUX ( -- )
    [: s" /proc" [: EXE-VISIT-LINUX ;] FS-LIST:EACH ;] catch PROC-THROW ;
@@ -1459,12 +1471,28 @@ SCRATCH-VARIABLE LIVE-N
    line pid EXE-PATH-MACOS TEXT+
    $0A line VEC:PUSH c! ;
 
+\ pid's parent and group, and TRUE; FALSE for a pid not read: on Linux a stat
+\ gone or rejected, on macOS a pid not born or reaped.
+: PARENT-GROUP? ( n -- n n bool ) {: pid:n :}
+   HB-TARGET-MACOS? if
+      pid BORN? 0= if 0 0 false exit then
+      SHORT-IDS true exit
+   then
+   pid STAT-OF LOAD-LOADED LOAD-EQ 0= if 0 0 false exit then
+   STAT-IDS true ;
+
+\ TRUE when pid joined THE TREE by its rule.
 : TREE-JOIN ( n -- bool ) {: pid:n :}
-   pid PARENT-AT 0 < if false exit then
+   pid PARENT-GROUP? {: ppid:n pgid:n read:bool :}
+   read 0= if false exit then
+   pid ppid pgid BELONGS? 0= if false exit then
    pid JOIN
    true ;
 
+\ The walk's own state, as KILL-TREE's: the caller, and no peer group.
 : DESCRIBE-HOST ( n ^VEC:vector<u8> -- ) {: root:n line :}
+   getpid SELF !
+   0 GROUP !
    0 MEMBER-N !
    root JOIN
    LIST-TAKE
@@ -1526,13 +1554,17 @@ public
    WALK-GET
    roots out n [: CPU-READ ;] [: WALK-RELEASE ;] finally ;
 
-\ Writes to fd one line for pid and one for each process descended from it
-\ through parents, a zombie included, pid's first: its pid, parent, state,
-\ wchan and command, a space apart. Nothing is stopped: a reading is a moment
-\ of a running tree, and a member gone before its line is read has none. A pid
-\ at or below 1 or a rejected read throws E-PROC-OUTPUT, a failed write E-FS-IO.
+\ Writes to fd one line for pid and one for each other process of the tree
+\ KILL-TREE of pid would end, by the rule its walk joins by (the header's THE
+\ TREE), a zombie included, pid's first: its pid, parent, state, wchan and
+\ command, a space apart. Nothing is stopped: a reading is a moment of a
+\ running tree, and a member gone before its line is read has none. A pid
+\ KILL-TREE rejects (at or below 1, or the caller's own), a member's record
+\ it may not read or a process table it cannot list throws E-PROC-OUTPUT, a
+\ failed write E-FS-IO.
 : DESCRIBE ( pid fd -- ) {: pid:pid fd:fd :}
    pid PID>N 1 <= if E-PROC-OUTPUT throw then
+   pid PID>N getpid = if E-PROC-OUTPUT throw then
    HEAP:ALLOCATOR VEC:NEW-BYTES {: line :}
    [: WALK-GET
       pid PID>N line [: DESCRIBE-READ ;] [: WALK-RELEASE ;] finally

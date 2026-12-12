@@ -842,6 +842,118 @@ variable IDLE-COPY-U
 : DESCRIBE-TREE ( -- )
    [: DESCRIBE-BODY ;] [: ROOT-END ;] finally ;
 
+\ DESCRIBE-ORPHAN: the root, /bin/sh, has a subshell background a sleep, write
+\ its pid to a file and exit, which leaves the sleep to a parent outside the
+\ tree, in the root's group, where KILL-TREE's tree reaches it; then it runs a
+\ sleep of its own in the foreground, before an exit that keeps bash from
+\ running that sleep in its place. DESCRIBE lists all three, as KILL-TREE ends
+\ all three, and no line for the orphan's parent.
+5000 constant ORPHAN-MS              \ well inside the sleeps' 6 s
+32 constant PID-TEXT-CAP
+
+create ORPHAN-FILE PATH-CAP allot
+variable ORPHAN-FILE-U
+create PID-TEXT PID-TEXT-CAP allot
+variable ORPHAN                      \ the backgrounded sleep's pid, 0 until read
+variable ORPHAN-PARENT               \ its line's parent, 0 while it has no line
+variable ORPHAN-LINES
+variable ROOT-LINES
+variable FOREGROUND                  \ a live line's pid whose parent is the root
+variable PARENT-LINES                \ lines for the orphan's parent
+
+: ORPHAN-FILE$ ( -- str ) ORPHAN-FILE ORPHAN-FILE-U @ >str ;
+
+: ORPHAN-SCRIPT$ ( -- str )
+   SB-RESET
+   s" (sleep 6 & echo $! > '" SB-APPEND
+   ORPHAN-FILE$ SB-APPEND
+   s" '); sleep 6; exit" SB-APPEND
+   SB$ ;
+
+\ TRUE once the file holds a whole line, its pid in ORPHAN.
+: ORPHAN-READ? ( -- bool )
+   ORPHAN-FILE$ FS:>PATHZ open-rd {: fd:n :}
+   fd 0 < if false exit then
+   fd PID-TEXT PID-TEXT-CAP SPAN:MAKE read {: got:n :}
+   fd close
+   got 1 < if false exit then
+   PID-TEXT got + 1- c@ $0A <> if false exit then
+   PID-TEXT got 1- >str FIELD-NUMBER ORPHAN !
+   ORPHAN @ 0 > ;
+
+\ FALSE past the deadline.
+: ORPHAN-WAIT ( n -- bool ) {: deadline:n :}
+   begin ORPHAN-READ? 0= while
+      deadline TIME:LEFT MS>N 0= if false exit then
+      1 >MS TASK:SLEEP
+   repeat
+   true ;
+
+: ORPHAN-LINE ( str -- ) {: line:str :}
+   line STR:LEN 0= if exit then
+   line LINE-IDS {: pid:n ppid:n tail:str :}
+   pid ROOT @ = if 1 ROOT-LINES +! then
+   pid ORPHAN @ = if 1 ORPHAN-LINES +!  ppid ORPHAN-PARENT ! then
+   ppid ROOT @ = tail s" Z" STR:STARTS-WITH? 0= and
+   if pid FOREGROUND ! then ;
+
+: PARENT-LINE ( str -- ) {: line:str :}
+   line STR:LEN 0= if exit then
+   line LINE-IDS {: pid:n ppid:n tail:str :}
+   pid ORPHAN-PARENT @ = if 1 PARENT-LINES +! then ;
+
+: ORPHAN-SCAN ( -- )
+   0 ROOT-LINES !
+   0 ORPHAN-LINES !
+   0 ORPHAN-PARENT !
+   0 FOREGROUND !
+   0 PARENT-LINES !
+   DESCRIBED {: text:str :}
+   text $0A [: ORPHAN-LINE ;] STR:EACH-SPLIT
+   text $0A [: PARENT-LINE ;] STR:EACH-SPLIT ;
+
+\ TRUE once a reading lists a live child of the root that is not the
+\ orphan's parent: the foreground sleep, the subshell gone. FALSE past the
+\ deadline.
+: FOREGROUND-WAIT ( n -- bool ) {: deadline:n :}
+   begin
+      ORPHAN-SCAN
+      FOREGROUND @ 0= FOREGROUND @ ORPHAN-PARENT @ = or
+   while
+      deadline TIME:LEFT MS>N 0= if false exit then
+      1 >MS TASK:SLEEP
+   repeat
+   true ;
+
+: DESCRIBE-ORPHAN-BODY ( -- )
+   s" proc-tree-orphan" FS:MKTEMP-DIR {: dir:str :}
+   dir FS:CLEANUP-TREE+
+   dir s" pid" ORPHAN-FILE FS:JOIN-PATH ORPHAN-FILE-U !
+   ORPHAN-SCRIPT$ ROOT-START
+   ORPHAN-MS >MS TIME:DEADLINE {: deadline:n :}
+   s" describe-orphan: the subshell wrote its sleep's pid" T-LABEL
+   deadline ORPHAN-WAIT dup TTRUE
+   0= if exit then
+   s" describe-orphan: DESCRIBE lists the root's foreground sleep" T-LABEL
+   deadline FOREGROUND-WAIT dup TTRUE
+   0= if exit then
+   s" describe-orphan: DESCRIBE lists the root once" T-LABEL
+   ROOT-LINES @ 1 T=
+   s" describe-orphan: DESCRIBE lists the sleep left in the root's group" T-LABEL
+   ORPHAN-LINES @ 1 T=
+   s" describe-orphan: no line is that sleep's parent" T-LABEL
+   PARENT-LINES @ 0 T= ;
+
+\ KILL-TREE ends the orphan with the rest and waits for it; the root, which it
+\ leaves to its caller, ROOT-END reaps.
+: DESCRIBE-ORPHAN-END ( -- )
+   ROOT @ PROCESS:NO-PID = if ROOT-END exit then
+   [: ROOT @ >PID PROC-TREE:KILL-TREE ;] [: ROOT-END ;] finally ;
+
+: DESCRIBE-ORPHAN ( -- )
+   0 ORPHAN !
+   [: DESCRIBE-ORPHAN-BODY ;] [: DESCRIBE-ORPHAN-END ;] finally ;
+
 : RUNS-BODY ( -- )
    RUNS-DIR$ s" hb" IDLE-COPY FS:JOIN-PATH IDLE-COPY-U !
    PROCESS:OWN-PATH IDLE-COPY$ FS:COPY-FILE-STREAM
@@ -934,6 +1046,7 @@ variable IDLE-COPY-U
    GROUP-LIVE
    NESTED
    DESCRIBE-TREE
+   DESCRIBE-ORPHAN
    RUNS
    HB-TARGET-MACOS? 0= if
       ONE-FD
