@@ -42,6 +42,19 @@ MAIN
 
 Run the smallest relevant check or test before rebuilding the full suite.
 
+If XREF prints only a dictionary record, read the declaration and check a
+small caller. The published Linux x86-64 v1.3.0 seed predates effect output;
+building a newer engine is required to get it.
+
+Two common native-code traps:
+
+- A row range can be empty. Use `count 0 ?do … loop` for a runtime row or
+  key count; plain `do` enters the body even when both bounds are zero.
+- `TASK:+USERS` defines an indexed accessor, not a base address.
+  After `8 TASK:+USERS SCRATCH-SLOT n`, `3 SCRATCH-SLOT` yields the address
+  of slot three; `42 3 SCRATCH-SLOT !` writes that slot. Don't add a byte
+  offset or call the accessor without an index.
+
 ## 1 Names and packages
 
 Our words UPPER-CASE, generated words too (`TCP4-READ--RESULT:DATA`), built-ins
