@@ -4,6 +4,7 @@
 require src/lib/memory.f
 require src/lib/allocator.f
 require src/lib/heap.f
+require src/lib/os-memory.f
 
 package MEMORY-PROFILE-TAKES
 private
@@ -22,16 +23,18 @@ private
 : MAP-A ( -- ^u8 ) 4096 map-anon drop ;
 : MAP-B ( -- ^u8 ) 4096 map-anon drop ;
 : MAP-C ( -- ^u8 ) 4096 map-anon drop ;
+\ The host's page, the profile's unit of written memory.
+: PAGE ( -- n ) OS-MEMORY:PAGE-SIZE ;
 \ Three pages written, their mapping held in no cell: the word's own.
 : TOUCH-PAGES ( -- )
-   12288 map-anon drop {: p:^ :}
-   3 0 ?do 1  p i 4096 * +  c! loop ;
+   3 PAGE * map-anon drop {: p:^ :}
+   3 0 ?do 1  p i PAGE * +  c! loop ;
 variable HELD
 \ Two pages written, their mapping held in HELD: HELD's table.
 : HELD-PAGES ( -- )
-   8192 map-anon drop {: p:^ :}
+   2 PAGE * map-anon drop {: p:^ :}
    p NULL-PTR - HELD !
-   2 0 ?do 1  p i 4096 * +  c! loop ;
+   2 0 ?do 1  p i PAGE * +  c! loop ;
 \ Two levels of generic words, TAKE-FOR the take's and TAKE-VIA, under its
 \ owners: the report names OWN-A for 8192 bytes and OWN-B for 4096, never
 \ TAKE-VIA. Its call is not its last, a tail call's jump, so it keeps a frame.
@@ -46,8 +49,8 @@ variable HELD
 
 public
 
-\ Leaves GROW-PAGES 8192 bytes, TOUCH-PAGES 12288, HELD-PAGES 8192, TAKE-FOR
-\ 12288 and KEEP-HEAP 500 live, every other word 0.
+\ Leaves GROW-PAGES 8192 bytes, TOUCH-PAGES three pages, HELD-PAGES two,
+\ TAKE-FOR 12288 bytes and KEEP-HEAP 500 live, every other word 0.
 : RUN ( -- )
    TAKE-PAGES CUT-PAGES
    TAKE-HEAP RESIZE-HEAP FREE-HEAP

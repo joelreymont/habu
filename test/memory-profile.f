@@ -24,6 +24,8 @@ require src/lib/engine-id.f
 require src/lib/process-argv.f
 require src/lib/string.f
 require src/lib/time.f
+require src/lib/os-memory.f
+require src/lib/fmt.f
 require test/pcap-result.f
 
 package MEMORY-PROFILE-TEST
@@ -38,6 +40,8 @@ $1000000 constant CAP
 1024 constant PATH-CAP
 create PATH-BUF PATH-CAP allot
 variable BUF
+\ The host's page, the unit the profile counts written memory in.
+: PAGE ( -- n ) OS-MEMORY:PAGE-SIZE ;
 
 \ The profile's cell at offset off.
 : AT ( n -- n ) BUF @ + >CELL @ ;
@@ -217,9 +221,9 @@ variable BUF
    112 AT s" the last snapshot's containers sum to its Rss" SUMS
    120 AT s" the peak snapshot's containers sum to its Rss" SUMS
    s" the written pages are their word's" T-LABEL
-   112 AT 10 s" MEMORY-PROFILE-TAKES:TOUCH-PAGES" HELD-BY 12288 T=
+   112 AT 10 s" MEMORY-PROFILE-TAKES:TOUCH-PAGES" HELD-BY 3 PAGE * T=
    s" the written pages are HELD's table's" T-LABEL
-   112 AT 6 s" MEMORY-PROFILE-TAKES:HELD" HELD-BY 8192 T= ;
+   112 AT 6 s" MEMORY-PROFILE-TAKES:HELD" HELD-BY 2 PAGE * T= ;
 
 \ Pages a forked child shares at the exit snapshot are the shared container's.
 : SHARED ( str -- ) {: dir:str :}
@@ -252,6 +256,11 @@ variable ERR-U
 : SAYS-NOT ( str -- ) {: text:str :}
    text T-LABEL  OUT OUT-U @ >str text STR:CONTAINS? TFALSE ;
 
+\ The report gives what pages pages, in kB, the amount whole.
+: SAYS-PAGES ( n str -- ) {: pages:n what:str :}
+   SB-RESET  s"  " SB-APPEND  pages PAGE * 1024 / FMT:SB-INT  s"  kB  " SB-APPEND  what SB-APPEND
+   SB$ SAYS ;
+
 \ dir's run.prof copied to bad.prof with its last snapshot's first container
 \ a page larger.
 : CORRUPT ( str -- ) {: dir:str :}
@@ -273,8 +282,8 @@ variable ERR-U
    s"  kB  table  " SAYS
    s" 8192  MEMORY-PROFILE-TAKES:GROW-PAGES" SAYS
    s" resident by allocating word, with its top callers:" SAYS
-   s" 12 kB  MEMORY-PROFILE-TAKES:TOUCH-PAGES" SAYS
-   s" 8 kB  table  MEMORY-PROFILE-TAKES:HELD" SAYS
+   3 s" MEMORY-PROFILE-TAKES:TOUCH-PAGES" SAYS-PAGES
+   2 s" table  MEMORY-PROFILE-TAKES:HELD" SAYS-PAGES
    s" 12288  MEMORY-PROFILE-TAKES:TAKE-FOR" SAYS
    s" 8192  MEMORY-PROFILE-TAKES:OWN-A" SAYS
    s" 4096  MEMORY-PROFILE-TAKES:OWN-B" SAYS
