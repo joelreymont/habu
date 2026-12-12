@@ -63,10 +63,12 @@ global
       i 1 +
    repeat drop ;
 
+\ Zeroes cells from..to-1, storing only over a non-zero cell, so a page no
+\ store reached holds no memory.
 : ARENA-CELLS-ZERO ( ^n n n -- ) {: base:^ from:n to:n :}
-   from begin dup to < while {: i:n :}
-      0 i cells base + ARENA-CELL!
-      i 1 +
+   from begin dup to < while
+      dup cells base + dup @ 0 <> IF 0 swap ! ELSE drop THEN
+      1 +
    repeat drop ;
 
 \ Validates the allocation capacity, not only the live prefix being copied. The

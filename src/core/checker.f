@@ -9526,28 +9526,17 @@ U-DRAIN-INSTALL
    UK-EXACT UNIFY-KIND ! ;
 
 
-\ A zero cell is never written, so a page no var reached holds no memory.
-: TV-CELL-CLEAR ( ^n -- )
-   dup @ 0 <> IF 0 swap ! ELSE drop THEN ;
-
 \ Every var id comes from FRESH, so only cells 0..FV-1 can be bound since
 \ the previous reset.
-: TV-CLEAR-FROM ( n -- )
-   BEGIN dup FV @ < WHILE
-     dup cells TVT + TV-CELL-CLEAR
-     dup cells RVT + TV-CELL-CLEAR
-     dup cells TVK + TV-CELL-CLEAR
-     dup cells NSCOPE + TV-CELL-CLEAR
-     dup cells NLINEAR + TV-CELL-CLEAR
-     dup cells TVP + TV-CELL-CLEAR
-     dup cells TVO + TV-CELL-CLEAR
-     dup cells TVI + TV-CELL-CLEAR
-     dup cells TVS + TV-CELL-CLEAR
-     dup cells TVT-AT + TV-CELL-CLEAR
-     dup cells TVL + TV-CELL-CLEAR
-     dup cells RVL + TV-CELL-CLEAR
-     1 +
-   REPEAT drop ;
+: TV-CLEAR-FROM ( n -- ) {: from:n :}
+   FV @ {: to:n :}
+   from to >= IF EXIT THEN
+   TVT from to ARENA-CELLS-ZERO      RVT from to ARENA-CELLS-ZERO
+   TVK from to ARENA-CELLS-ZERO      NSCOPE from to ARENA-CELLS-ZERO
+   NLINEAR from to ARENA-CELLS-ZERO  TVP from to ARENA-CELLS-ZERO
+   TVO from to ARENA-CELLS-ZERO      TVI from to ARENA-CELLS-ZERO
+   TVS from to ARENA-CELLS-ZERO      TVT-AT from to ARENA-CELLS-ZERO
+   TVL from to ARENA-CELLS-ZERO      RVL from to ARENA-CELLS-ZERO ;
 
 
 : TV-RESET ( -- ) 0 TV-CLEAR-FROM ;
