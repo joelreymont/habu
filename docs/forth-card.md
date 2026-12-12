@@ -7,24 +7,40 @@ when this runs out.
 
 ## Find and use a word
 
-From the engine's matching source tree:
+Pick the lookup for what you do not know:
+
+- **Which file defines it?** Run `bin/hb --load tools/locate.f -- 'PG:CONNECT'`
+  from the matching source tree. LOCATE gives the source file, package,
+  visibility and declaration. That tells you what to `require` directly.
+- **What is its checked stack effect or result type?** If you know the word
+  but not its type, run **XREF before writing the call**. Load the defining
+  file, then inspect the live word. XREF prints the checker's recorded effect
+  when one exists; it does not find unloaded words.
+- **How does a caller use the result?** Run
+  `bin/hb --load tools/where.f -- 'PG:CONNECT'` and read one caller.
+  Do not run every lookup if one has answered the question.
+
+For example, in a shell:
 
 ```sh
-bin/hb --load tools/locate.f -- PG:CONNECT
-bin/hb --load tools/where.f -- PG:CONNECT
+printf '%s\n' 'require src/lib/process-command.f' \
+  'XREF CMD:RUN-OUTCOME' 'XREF PROCESS:ENDING>RC' | bin/hb
 ```
 
-`LOCATE` gives the defining file, package/visibility and source declaration.
-`WHERE` gives actual source callers. For an unfamiliar word, establish the
-direct `require` and read one caller before writing a call; do not infer the
-package from the filename or rely on a transitive import. For example,
-`PG:CONNECT` is defined in `src/lib/pg.f` and returns a
-`PG:connect-result`, which callers match before using the connection.
+The effects are `( CMD:command str ms -- CMD:command process:ending )`
+and `( process:ending -- rc )`, respectively. Quote Forth names in shell
+commands, especially names containing `>`, `<`, or `$`, so the shell
+passes them as literal names.
 
-For a word already loaded, use `XREF PG:CONNECT` at the REPL. It prints the
-checker’s recorded effect when one exists, along with the live dictionary
-record. It is not a search for an unloaded word. Check or run the smallest
-relevant test before rebuilding the full suite.
+Place a `[: … ;]` quotation inside a definition, not at file top level.
+For a script, define the entry word, then call it at top level:
+
+```forth
+: MAIN ( -- ) [: 42 . ;] execute ;
+MAIN
+```
+
+Run the smallest relevant check or test before rebuilding the full suite.
 
 ## 1 Names and packages
 
