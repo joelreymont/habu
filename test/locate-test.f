@@ -189,7 +189,7 @@ PATH-CAP BUFFER: TREE-FILE
 : FIXTURES ( -- )
    NEW-TREE
    [:
-      s" .jj" TREE-AT$ FS:MAKE-DIRS
+      s" .jj/repo" TREE-AT$ FS:MAKE-DIRS
       s" test/fixtures/locate" AT$ [: COPY-FIXTURE ;] FS:WALK-FILES
       BARE QUALIFIED MADE USES GLOBAL-BARE GLOBAL-QUALIFIED EXPORTED PARTS
       TYPES LABELS REPL USAGE
@@ -198,7 +198,7 @@ PATH-CAP BUFFER: TREE-FILE
 \ The tree, a repository by its `.jj`: stop.f, shut.f and the directory
 \ shut, which cannot be read, and the link again to the tree itself.
 : MAKE-TREE ( -- )
-   s" .jj" TREE-AT$ FS:MAKE-DIRS
+   s" .jj/repo" TREE-AT$ FS:MAKE-DIRS
    s" stop.f" TREE-AT$
    s\" : LCS-EARLY ( -- ) 4 LCS-WORD ;\nfalse [if] s\\\" \\xZZ\" [then]\n: LCS-LATE ( -- ) 5 LCS-WORD ;\n"
    FS:WRITE-ALL
@@ -227,9 +227,10 @@ PATH-CAP BUFFER: TREE-FILE
       TREE-DIR$ FS:REMOVE-TREE
    ;] finally ;
 
-\ A repository by its `.git`: lib/one.f defines LCR-ONE, app/two.f uses it.
+\ A repository by its `.git/HEAD`: lib/one.f defines LCR-ONE, app/two.f uses it.
 : MAKE-REPO ( -- )
    s" .git" TREE-AT$ FS:MAKE-DIRS
+   s" .git/HEAD" TREE-AT$ s\" ref: refs/heads/main\n" FS:WRITE-ALL
    s" lib" TREE-AT$ FS:MAKE-DIRS
    s" lib/one.f" TREE-AT$ s\" : LCR-ONE ( -- ) ;\n" FS:WRITE-ALL
    s" app" TREE-AT$ FS:MAKE-DIRS
@@ -265,11 +266,22 @@ PATH-CAP BUFFER: TREE-FILE
    CMD:OUT$ s" /test/fixtures/locate/delta.f:3:TYPED-VARIABLE LCF-CELL n"
    STR:CONTAINS? TTRUE ;
 
+\ A worktree's .git file still marks the repository.
+: WORKTREE ( -- )
+   NEW-TREE
+   [:
+      s" .git" TREE-AT$ s\" gitdir: ../main/.git/worktrees/wt\n" FS:WRITE-ALL
+      s" one.f" TREE-AT$ s\" : LCR-ONE ( -- ) ;\n" FS:WRITE-ALL
+      s" LCR-ONE" s\" one.f:1 global\none.f:1:: LCR-ONE ( -- ) ;\n" LOCATES
+   ;] [: TREE-DIR$ FS:REMOVE-TREE ;] finally ;
+
 \ WHERE lists uses in a repository only, so it says none holds the
 \ directory.
 : OUTSIDE ( -- )
    NEW-TREE
    [:
+      s" .git" TREE-AT$ FS:MAKE-DIRS
+      s" .jj" TREE-AT$ FS:MAKE-DIRS
       [: ENGINE-IN ;] CMD:WITH-COMMAND
       SB-RESET
       s" LCF-CELL: no repository holds " SB-APPEND  TREE-DIR$ SB-APPEND
@@ -281,7 +293,7 @@ PATH-CAP BUFFER: TREE-FILE
 public
 
 : RUN ( -- )
-   FIXTURES STOPPED SIBLING OUTSIDE ;
+   FIXTURES STOPPED SIBLING WORKTREE OUTSIDE ;
 
 ;package
 

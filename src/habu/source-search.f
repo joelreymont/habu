@@ -215,15 +215,15 @@ TYPED-VARIABLE PREV-TOP bool SCRATCH-ONLY
 
 PATH-CAP 1 + BUFFER: MARK-BUF
 
-: HOLDS? ( str str -- bool ) {: d:str name:str :}
-   d name MARK-BUF FS:JOIN-PATH {: u:n :}
-   MARK-BUF u >str FS:EXISTS? ;
+: MARK-PATH ( str str -- str )
+   MARK-BUF FS:JOIN-PATH MARK-BUF swap >str ;
 
-\ Directory d is a repository's: it holds `.jj` or `.git`, of any kind, as
-\ a git worktree's `.git` is a file.
+\ An empty .git or .jj directory is not a repository. Git worktrees
+\ and submodules also use a regular .git file.
 : MARKED? ( str -- bool ) {: d:str :}
-   d s" .jj" HOLDS? if true exit then
-   d s" .git" HOLDS? ;
+   d s" .jj/repo" MARK-PATH FS:EXISTS? if true exit then
+   d s" .git/HEAD" MARK-PATH FS:FILE? if true exit then
+   d s" .git" MARK-PATH FS:FILE? ;
 
 \ The nearest directory, d itself included, that is a repository's;
 \ empty when none is.
