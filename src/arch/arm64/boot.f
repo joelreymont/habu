@@ -1,4 +1,5 @@
-\ boot.f - the arm64 start-up at offset 0 of a product's code. START, maps the
+\ boot.f - the arm64 start-up at offset 0 of a product's code. Both start-ups
+\ first fix glibc's trim threshold on Linux (HEAP-TRIM,). START, maps the
 \ stacks and DATA and places the DATA image in it: on Linux it stores the
 \ carrier's cell runs, then moves the carrier's bytes to each page run the
 \ table names; on macOS it stores the table's cell runs. It adds the load
@@ -20,6 +21,7 @@ require src/habu/xref.f
 
 HB-TARGET-LINUX? [if]
    require src/os/fixed-layout.f
+   require src/os/linux/elf.f
    require src/os/linux-aarch64/sys.f
 [then]
 HB-TARGET-MACOS? [if] require src/os/macos-aarch64/sys.f [then]
@@ -90,6 +92,15 @@ HB-TARGET-LINUX? [if]
       moved LBL,
       10 10 1 ADD,  more B,
    done LBL, ;
+
+\ mallopt(M_TRIM_THRESHOLD, ELF:HEAP-TRIM-BYTES) through the GOT, the process's
+\ first act, before any thread allocates (elf.f says why). sp is the initial
+\ one, 16-byte aligned; x0 and the other registers a C call clobbers hold
+\ nothing yet. mallopt answers 1 for a known option, so its answer is dropped.
+: HEAP-TRIM, ( label -- )
+   {: text0:label :}
+   text0 TEXT-BASE,  16 9 0 ADDI,  s" mallopt" SLOT-AT,
+   0 0 MOVN,  1 ELF:HEAP-TRIM-BYTES LIT64,  16 FOREIGN-BLR, ;
 [then]
 
 HB-TARGET-MACOS? [if]
@@ -99,6 +110,9 @@ HB-TARGET-MACOS? [if]
    text0 TEXT-BASE,
    1 start TEXT-AT,  2 end TEXT-AT,
    STORE-RUNS, ;
+
+\ macOS's malloc returns free memory itself: nothing to set.
+: HEAP-TRIM, ( label -- ) drop ;
 [then]
 
 
@@ -139,12 +153,14 @@ HB-TARGET-MACOS? [if]
    13 XREG-RBASE ARGC-CELL STR,  14 XREG-RBASE ARGV-CELL STR,  15 XREG-RBASE ENVP-CELL STR, ;
 
 
-\ The process's entry: argc/argv/envp into x13-x15, which RUNTIME-CELLS, keeps,
-\ the crash handler's stack and the boot data stack (x19).
+\ The process's entry: the heap's trim threshold, argc/argv/envp into x13-x15,
+\ which RUNTIME-CELLS, keeps, the crash handler's stack and the boot data stack
+\ (x19).
 : ENTRY, ( label -- )
    {: text0:label :}
    ASM-LEN 0<> if s" boot: the start-up must sit at code offset 0" EXIT-STATUS:INTERNAL die then
    text0 LBL,
+   text0 HEAP-TRIM,
    EM-ENTRY-ARGS
    C-SIGNAL-STACK
    STACK-ABI:BOOT-BYTES XDS STACK-GUARD:EMIT-MAP ;

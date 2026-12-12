@@ -559,6 +559,9 @@ IMAGE-UNITS 2 * constant IMAGE-SIZE-AT     \ the u32 size argument, past the uni
    RAX RBX 1 MEM-OFF ASM-SINK ENC-LEA  RAX R8 CELL MEM-OFF ASM-SINK ENC-MOV-MR
    0 >IMM32 R8 2 CELL * MEM-OFF ASM-SINK ENC-MOV-MI32 ;
 
+\ The heap is the core's BLOCK-HEAP, not glibc's: nothing to set.
+: HEAP-TRIM, ( -- ) ;
+
 \ Fills ARGC-CELL, ARGV-CELL and ENVP-CELL. Keeps every register but rax, rcx
 \ and r11.
 : ARGS, ( -- )

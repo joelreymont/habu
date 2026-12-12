@@ -171,9 +171,26 @@ public
       4 of s" calloc" endof
       5 of s" realloc" endof
       6 of s" free" endof
+      7 of s" mallopt" endof
       s" elf: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-7 constant IMPORTS
+8 constant IMPORTS
+
+\ The trim threshold every Linux start-up gives glibc's malloc, before any
+\ thread allocates: mallopt(M_TRIM_THRESHOLD, this). The heap is glibc's on
+\ every thread, and glibc's own threshold rises to twice the largest freed
+\ mmapped chunk (up to 64 MiB), so each non-main arena keeps that much free
+\ memory resident in its top chunk, which malloc_trim does not shrink, and how
+\ much depends on which thread freed last. A fixed threshold hands each top
+\ back past it on every free, so idle memory does not depend on the order of
+\ frees. It also stops glibc raising the mmap threshold above its 128 KiB
+\ start, so each block of 128 KiB or more is its own mmap and munmap, with
+\ fresh pages to fault in: a program that allocates and frees such blocks
+\ often keeps and reuses them instead. The mmap threshold stays at its start:
+\ raised, it puts those blocks back in the arenas, where a trim frees only the
+\ memory above the highest block in use, and idle memory again depends on the
+\ order of frees.
+131072 constant HEAP-TRIM-BYTES
 
 \ The slot whose C name this is; the build dies on a name the table lacks.
 : IMPORT-SLOT ( str -- n )

@@ -17,6 +17,7 @@ require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
 require src/os/linux-x86-64/sys.f
 require src/os/fixed-layout.f
+require src/os/linux/elf.f
 require src/habu/boot-x64.f
 require src/os/linux-x86-64/fault-frame.f
 require src/arch/x86-64/fault.f
@@ -118,6 +119,20 @@ private
    RAX RAX FIXED-LAYOUT:IMAGE-TEXT-SIZE-OFF MEM-OFF ASM-SINK ENC-MOV-RM
    RAX FIXED-LAYOUT:IMAGE-TEXT-CONTENT-ADJ >IMM32 ASM-SINK ENC-SUB-RI32
    RAX TEXT-SIZE-CELL CELL! ;
+
+\ The twin of src/arch/arm64/boot.f HEAP-TRIM,: mallopt(M_TRIM_THRESHOLD,
+\ ELF:HEAP-TRIM-BYTES) through the GOT, the process's first act, before any
+\ thread allocates (elf.f says why). rsp is the initial one, 16-byte aligned,
+\ and the registers the call clobbers (rax, rcx, rdx, rsi, rdi, r8-r11) hold
+\ nothing yet. mallopt answers 1 for a known option, so its answer is dropped.
+: HEAP-TRIM, ( -- )
+   s" mallopt" ELF:IMPORT-SLOT ELF:SLOT-OFF {: slot:n :}
+   RAX TEXT-BASE,
+   RAX FIXED-LAYOUT:CODE-OFF >IMM32 ASM-SINK ENC-SUB-RI32
+   RAX RAX FIXED-LAYOUT:IMAGE-TAIL-VA-OFF MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RAX slot MEM-OFF ASM-SINK ENC-MOV-RM
+   RDI -1 IMM64,  RSI ELF:HEAP-TRIM-BYTES IMM64,
+   RAX FOREIGN-CALL, ;
 
 \ The argument vector off the initial stack: [rsp] = argc, argv at rsp + 8,
 \ envp past argv's null. Clobbers rax and rcx.
