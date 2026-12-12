@@ -1700,9 +1700,16 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    [: note LIB-FREEMEM ;] finally ;
 
 
+\ The connection's next parsed notification, NULL when it holds none or act's
+\ own operation closed it: its slot may by then be another CONNECT's.
+: NEXT-NOTE ( n -- ^u8 ) {: slot:n :}
+   slot CONN-FOUND? 0= if NULL-ARG exit then
+   slot CONN-PG@ LIB-NOTIFIES ;
+
+
 \ libpq hands each parsed notification over to its caller, who frees it.
 : FREE-NOTIFIES ( n -- ) {: slot:n :}
-   begin slot CONN-PG@ LIB-NOTIFIES dup NULL-ADDR? 0= while
+   begin slot NEXT-NOTE dup NULL-ADDR? 0= while
       LIB-FREEMEM
    repeat
    drop ;
@@ -1713,7 +1720,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 : DRAIN-NOTIFIES ( n [ str str -- ] -- bool )
    {: slot:n act :}
    [: false
-      begin slot CONN-PG@ LIB-NOTIFIES dup NULL-ADDR? 0= while
+      begin slot NEXT-NOTE dup NULL-ADDR? 0= while
          act HAND-NOTIFY drop true
       repeat
       drop ;]
@@ -1960,23 +1967,13 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    again ;
 
 
-\ The options less the last backslash of an odd run that ends them: the server
-\ drops that one, and staged it would escape the space after it.
-: TRIM-ESCAPE$ ( str -- str ) {: s:str :}
-   s STR:LEN begin
-      dup 0 > if s STR:DATA over 1- + c@ [char] \ = else false then
-   while 1- repeat
-   {: start:n :}
-   s STR:DATA s STR:LEN s STR:LEN start - 1 and - >str ;
-
-
 \ The options libpq sends, as a C string; its offset. The conninfo's own come
 \ first, then the client check, which a -c of the same setting among them gives
 \ way to.
 : STAGE-OPTIONS ( ^u8 n -- n ) {: val slot:n :}
    slot ARENA-U@ {: off:n :}
    val NULL-ADDR? 0= if
-      val CSTR$ TRIM-ESCAPE$ slot ARENA-BYTES drop
+      val CSTR$ slot ARENA-BYTES drop
       STR:SPACE slot ARENA-BYTE+
    then
    s" -c client_connection_check_interval=" slot ARENA-BYTES drop
@@ -3300,7 +3297,8 @@ public
 
 \ Bounds the whole wait of each later operation from its start, but not CONNECT,
 \ AWAIT or the NOTIFIED words. An expiry closes the connection and sends no
-\ cancel; the server ends the statement within the check interval.
+\ cancel; the server ends the statement within the check interval of the
+\ close reaching it (CONNECT-START).
 : DEADLINE! ( connection ms -- )
    {: handle:connection bound:ms :}
    handle CONN-SLOT {: slot:n :}

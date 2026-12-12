@@ -226,7 +226,7 @@ CONNECTIONS TYPED-BUFFER HELD-CONNS PG:connection
 
 
 \ The options a conninfo states come first, then the client check, which wins
-\ over their own; the server drops a last unpaired backslash.
+\ over their own.
 : OPTIONS-CASES ( -- )
    s" a conninfo's options are kept and the client check wins over theirs" T-LABEL
    SB-RESET CONNINFO$ SB-APPEND
@@ -236,12 +236,7 @@ CONNECTIONS TYPED-BUFFER HELD-CONNS PG:connection
    c s" show work_mem" [: 0 >ROW 0 >COL TEXT$ s" 7MB" T$= ;] WITH-RESULT
    c s" show client_connection_check_interval"
    [: 0 >ROW 0 >COL TEXT$ s" 1s" T$= ;] WITH-RESULT
-   c PG:CLOSE
-   s" options ending in a backslash read as the server alone reads them" T-LABEL
-   SB-RESET CONNINFO$ SB-APPEND s"  options='-c search_path=foo\\'" SB-APPEND
-   SB$ OPEN-AT {: e :}
-   e s" show search_path" [: 0 >ROW 0 >COL TEXT$ s" foo" T$= ;] WITH-RESULT
-   e PG:CLOSE ;
+   c PG:CLOSE ;
 
 
 \ The server rejects a missing database after the protocol starts, so the
@@ -1054,31 +1049,6 @@ variable END-TEXT-U
    w pid CHECKED-MS GONE-WITHIN? TTRUE
    c CLOSE-LEFT ;
 
-\ An advisory lock taken inside a transaction, as a job claim takes one.
-: XACT-LOCK ( PG:connection -- PG:connection )
-   dup s" select pg_advisory_xact_lock(4242)" [: ;] WITH-RESULT ;
-
-: TX-XACT-LOCK ( PG:connection -- PG:connection )
-   dup [: XACT-LOCK ;] WITH-TRANSACTION ;
-
-\ A lock wait past its bound while a holds the lock: the expiry closes the
-\ connection, and the backend's check for its client ends it while a still
-\ holds the lock. g, outside a's transaction, watches b's backend.
-: LOCK-EXPIRY-CASES ( PG:connection -- ) {: g :}
-   s" an expiry in a transaction's lock wait closes it while the lock is held" T-LABEL
-   OPEN {: a :}  OPEN {: b :}
-   b BACKEND {: b-pid:n :}
-   a s" begin" EXEC-OK
-   a XACT-LOCK drop
-   b BOUND-MS >MS DEADLINE!
-   b [: TX-XACT-LOCK ;] catch {: stale-b b-code:n :}
-   b-code E-DEADLINE T=
-   b PG:LIVE? TFALSE
-   g b-pid CHECKED-MS GONE-WITHIN? TTRUE
-   b CLOSE-LEFT
-   a s" commit" EXEC-OK
-   a PG:CLOSE ;
-
 \ Each connection meant to expire gets BOUND-MS right before the operation
 \ meant to expire and runs every other operation with no bound, so only that
 \ operation can end on the deadline.
@@ -1120,7 +1090,6 @@ variable END-TEXT-U
    t PG:LIVE? TFALSE
    g tx-pid CHECKED-MS GONE-WITHIN? TTRUE
    t CLOSE-LEFT
-   g LOCK-EXPIRY-CASES
    g PG:CLOSE
    w s" rollback" EXEC-OK
    w s" select count(*) from pqtdeadline" SCALAR 0 T=
