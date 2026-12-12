@@ -129,11 +129,13 @@ private
 public
 \ A throw sets FS:ERRNO.
 : REMOVE-FILE ( str -- ) {: s:str :}
-   s >PATHZ OS-FILE:UNLINK 0 < if E-FS-IO throw then ;
+   s >PATHZ OS-FILE:UNLINK 0 < if s" remove" s ERRNO E-FS-IO CANNOT-STOP then ;
 
 \ A throw sets FS:ERRNO.
 : RENAME-FILE ( str str -- ) {: src:str dst:str :}
-   src >PATHZ dst >PATHZ2 OS-FILE:RENAME 0 < if E-FS-IO throw then ;
+   src >PATHZ dst >PATHZ2 OS-FILE:RENAME 0 < if
+      s" rename" src dst ERRNO E-FS-IO CANNOT-TO-STOP
+   then ;
 
 private
 
@@ -149,7 +151,9 @@ private
 public
 \ A throw sets FS:ERRNO.
 : CHMOD-MODE ( str n -- ) {: s:str mode :}
-   s >PATHZ mode OS-FILE:CHMOD 0 < if E-FS-IO throw then ;
+   s >PATHZ mode OS-FILE:CHMOD 0 < if
+      s" change the mode of" s ERRNO E-FS-IO CANNOT-STOP
+   then ;
 
 \ A throw sets FS:ERRNO.
 : CHMOD-X ( str -- ) {: s:str :}
@@ -158,16 +162,22 @@ public
 
 \ A throw sets FS:ERRNO.
 : MAKE-SYMLINK ( str str -- ) {: target:str link:str :}
-   target >PATHZ link >PATHZ2 OS-FILE:SYMLINK 0 < if E-FS-IO throw then ;
+   target >PATHZ link >PATHZ2 OS-FILE:SYMLINK 0 < if
+      s" make the symbolic link" link target ERRNO E-FS-IO CANNOT-TO-STOP
+   then ;
 
 \ A hard link; an existing LINK is E-FS-IO, not replaced. A throw sets FS:ERRNO.
 : MAKE-LINK ( str str -- )
    {: target:str link:str :}
-   target >PATHZ link >PATHZ2 OS-FILE:LINK 0<> if E-FS-IO ERRNO-FAIL then ;
+   target >PATHZ link >PATHZ2 OS-FILE:LINK 0<> if
+      s" make the hard link" link target OS-FILE:ERRNO E-FS-IO CANNOT-TO-STOP
+   then ;
 
 \ A throw sets FS:ERRNO.
 : MKDIR-MODE ( str n -- ) {: s:str mode :}
-   s >PATHZ mode OS-FILE:MKDIR 0 < if E-FS-IO throw then ;
+   s >PATHZ mode OS-FILE:MKDIR 0 < if
+      s" make the directory" s ERRNO E-FS-IO CANNOT-STOP
+   then ;
 
 \ A throw sets FS:ERRNO.
 : MAKE-DIR ( str -- )
@@ -175,7 +185,9 @@ public
 
 \ A throw sets FS:ERRNO.
 : REMOVE-DIR ( str -- ) {: s:str :}
-   s >PATHZ OS-FILE:RMDIR 0 < if E-FS-IO throw then ;
+   s >PATHZ OS-FILE:RMDIR 0 < if
+      s" remove the directory" s ERRNO E-FS-IO CANNOT-STOP
+   then ;
 
 \ WALK-UNMAP closes whatever descriptors the walk's frames still hold, however
 \ the traversal ended, so the error paths below throw plainly.
@@ -192,7 +204,7 @@ private
 
 : UNLINK-AT ( n str n -- ) {: parent:n name:str flags:n :}
    parent name >PATHZ flags OS-FILE:UNLINK-AT 0= if exit then
-   E-FS-IO ERRNO-FAIL ;
+   s" remove" name OS-FILE:ERRNO E-FS-IO CANNOT-STOP ;
 
 
 \ The directory opens one depth down, O_NOFOLLOW, so a link swapped in since
@@ -659,17 +671,6 @@ private
    s"  failed" SAY
    e SAY-END ;
 
-\ Throws the code, its FS:ERRNO the cause: "cannot VERB `PATH`: why", no why for
-\ a cause of 0.
-: CANNOT-STOP ( str str n n -- )
-   {: verb:str path:str cause:n code:n :}
-   cause CAUSE!
-   REASON:OPEN
-   s" cannot " REASON:APPEND  verb REASON:APPEND
-   s"  " REASON:APPEND  path false REASON:QUOTE
-   cause 0<> if s" : " REASON:APPEND  cause ERRNO$ REASON:APPEND then
-   code REASON:STOP ;
-
 \ Opened for search only: a directory the caller may write and search but not
 \ list still opens.
 : OPEN-DIR-SEARCH ( str -- n ) {: s:str :}
@@ -1115,9 +1116,9 @@ private
 \ cause, and an EEXIST the probe finds no entry for throws with EEXIST.
 : MKDIR-CANDIDATE? ( str -- bool ) {: s:str :}
    s >PATHZ MODE-PRIVATE-DIR OS-FILE:MKDIR 0= if 0 0= exit then
-   ERRNO EEXIST <> if E-FS-IO throw then
+   ERRNO EEXIST <> if s" make the directory" s ERRNO E-FS-IO CANNOT-STOP then
    s TMP-COLLISION? if 0 0= 0= exit then
-   E-FS-IO EEXIST CAUSE-FAIL ;
+   s" make the directory" s EEXIST E-FS-IO CANNOT-STOP ;
 
 : MKTEMP-DIR-SEED ( str str n -- str ) {: base:str prefix:str seed :}
    0 begin dup TMP-RETRIES < while
@@ -1126,7 +1127,7 @@ private
       dup MKDIR-CANDIDATE? if nip exit then
       drop 1+
    repeat drop
-   E-FS-IO EEXIST CAUSE-FAIL ;
+   s" make a temporary directory in" base EEXIST E-FS-IO CANNOT-STOP ;
 
 : MKTEMP-SEED ( str str n -- str n )
    {: base:str prefix:str seed :}
@@ -1137,7 +1138,7 @@ private
       fd 0 >= if nip fd exit then
       drop 1+
    repeat drop
-   E-FS-IO EEXIST CAUSE-FAIL ;
+   s" make a temporary file in" base EEXIST E-FS-IO CANNOT-STOP ;
 
 public
 \ FS:MKTEMP-DIR-IN makes the directory under the base as given, and the answer
@@ -1428,7 +1429,9 @@ private
 : STAGED-SYNC ( str n bool -- )
    {: tmp:str mode:n durable:bool :}
    mode 0 >= if
-      tmp TRY-STAT 0= if E-FS-IO throw then
+      tmp TRY-STAT 0= if
+         s" read the status of" tmp ERRNO E-FS-IO CANNOT-STOP
+      then
       STAT-MODE@ MODE-EXEC and mode or
    else -1 then {: kept:n :}
    tmp tmp >PATHZ O-WRONLY 0 OS-FILE:OPEN [:

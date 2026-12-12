@@ -722,6 +722,18 @@ HB-TARGET-WINDOWS? [if]
 
 : FMT-STAT-TEXT ( str str str -- )  E-FS-STAT FMT-REASON-TEXT ;
 
+: FMT-IO-TEXT ( str str str -- )  E-FS-IO FMT-REASON-TEXT ;
+
+\ The E-FS-IO text of a call on two paths: head, the first in backquotes,
+\ ` to `, the second in backquotes, `: ` and why.
+: FMT-TO-TEXT ( str str str str -- )
+   {: head:str path:str to:str why:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: tail:^ :}
+   s"  to `" tail VEC:APPEND  to tail VEC:APPEND
+   s" `: " tail VEC:APPEND  why tail VEC:APPEND
+   head path tail VEC:BYTES FMT-IO-TEXT
+   tail VEC:DELETE ;
+
 : FMT-TEST-ATOMIC-DANGLING-LINK ( -- )
    s" no-such-link-target.txt" FMT-BROKEN-LINK FS:MAKE-SYMLINK
    s" an atomic write through a dangling link is E-FS-STAT" T-LABEL
@@ -1894,7 +1906,6 @@ public
    FMT-TEST-PATH-IDENTITY
    FMT-LINK FMT-READ-BUF 64 FS:READ-ALL 11 T=
    FMT-READ-BUF 11 >str s" link-target" T$=
-   [: FMT-MAKE-SYMLINK-EXISTS ;] E-FS-IO TTHROWSQ
    FMT-LINK FS:REMOVE-FILE
    FMT-LINK FS:SYMLINK? TFALSE
    FMT-LINK-TARGET FS:FILE? TTRUE
@@ -1942,8 +1953,27 @@ create FMT-TARGET-BUF PATH-CAP allot
    s" a plain file read as a link is E-FS-IO with EINVAL" T-LABEL
    [: FMT-READ-LINK-FILE ;] E-FS-IO TTHROWSQ
    FS:ERRNO FS:EINVAL T=
+   s" cannot read the symbolic link " FMT-LINK-TARGET s" : Invalid argument"
+   FMT-IO-TEXT
    T-LABEL-CLEAR
    FMT-LINK-TARGET FS:REMOVE-FILE ;
+
+\ A failed symlink and a failed remove state what they could not do, on
+\ which paths, and the host's reason.
+: FMT-TEST-NAMED-FAILURES ( -- )
+   FMT-LINK-TARGET s" link-target" FS:WRITE-ALL
+   FMT-LINK-TARGET FMT-LINK FS:MAKE-SYMLINK
+   s" a symlink over a taken name is E-FS-IO stating both paths" T-LABEL
+   [: FMT-MAKE-SYMLINK-EXISTS ;] E-FS-IO TTHROWSQ
+   s" cannot make the symbolic link " FMT-LINK FMT-LINK-TARGET s" File exists"
+   FMT-TO-TEXT
+   FMT-LINK FS:REMOVE-FILE
+   FMT-LINK-TARGET FS:REMOVE-FILE
+   s" removing a missing file is E-FS-IO stating the path" T-LABEL
+   [: FMT-REMOVE-MISSING ;] E-FS-IO TTHROWSQ
+   s" cannot remove " s" no-such-habu-fs-remove-file"
+   s" : No such file or directory" FMT-IO-TEXT
+   T-LABEL-CLEAR ;
 
 : FMT-TEST-REMOVE-TREE ( -- )
    FMT-WRITE-TREE
@@ -2040,6 +2070,8 @@ create FMT-ROOT-PATH-BUF PATH-CAP allot
    s" removing a missing directory is E-FS-IO with ENOENT" T-LABEL
    code E-FS-IO T=
    cause FS:ENOENT T=
+   s" cannot remove the directory " s" no-such-habu-fs-rmdir"
+   s" : No such file or directory" FMT-IO-TEXT
    1 FMT-DEEP$ FS:MAKE-DIRS
    [: FMT-TREE FS:REMOVE-DIR ;] catch FS:ERRNO {: full:n full-cause:n :}
    s" removing a directory that holds one is E-FS-IO with ENOTEMPTY" T-LABEL
@@ -2062,6 +2094,7 @@ create FMT-ROOT-PATH-BUF PATH-CAP allot
    s" a deep FS:REMOVE-TREE rejected below a locked level is E-FS-IO, EACCES" T-LABEL
    code E-FS-IO T=
    cause FS:EACCES T=
+   s" cannot remove " s" d" s" : Permission denied" FMT-IO-TEXT
    s" a rejected FS:REMOVE-TREE closes every descriptor it opened" T-LABEL
    FMT-NEXT-FD before T=
    FMT-TREE FS:REMOVE-TREE ;
@@ -2788,17 +2821,21 @@ public
    FMT-TEST-SYMLINK
    FMT-TEST-BROKEN-SYMLINK
    FMT-TEST-READ-LINK
-   s" removing a missing file is E-FS-IO" T-LABEL
-   [: FMT-REMOVE-MISSING ;] E-FS-IO TTHROWSQ
+   FMT-TEST-NAMED-FAILURES
    FMT-TEST-SYNC-DIR
    s" renaming a missing file is E-FS-IO" T-LABEL
    [: FMT-RENAME-MISSING ;] E-FS-IO TTHROWSQ
+   s" cannot rename " s" no-such-habu-fs-rename-file" FMT-RENAME-DST
+   s" No such file or directory" FMT-TO-TEXT
    s" making a missing file executable is E-FS-STAT" T-LABEL
    [: FMT-CHMOD-MISSING ;] E-FS-STAT TTHROWSQ
    s" setting a missing file's mode is E-FS-IO" T-LABEL
    [: FMT-CHMOD-MODE-MISSING ;] E-FS-IO TTHROWSQ
+   s" cannot change the mode of " s" no-such-habu-fs-chmod-mode-file"
+   s" : No such file or directory" FMT-IO-TEXT
    s" making a directory that exists is E-FS-IO" T-LABEL
    [: FMT-MKDIR-EXISTS ;] E-FS-IO TTHROWSQ
+   s" cannot make the directory " FMT-MKDIR-PATH s" : File exists" FMT-IO-TEXT
    FMT-LONG!
    s" a cleanup path past PATH-CAP is E-FS-PATH" T-LABEL
    [: FMT-CLEANUP-PATH-TOO-LONG ;] E-FS-PATH TTHROWSQ

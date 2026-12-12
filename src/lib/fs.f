@@ -146,6 +146,31 @@ public
    0 data-base FS-ABI:ERRNO-OFF + ! ;
 
 private
+\ Opens the text "cannot VERB `PATH`" that CANNOT-END throws.
+: CANNOT-BEGIN ( str str -- ) {: verb:str path:str :}
+   REASON:OPEN
+   s" cannot " REASON:APPEND  verb REASON:APPEND
+   s"  " REASON:APPEND  path false REASON:QUOTE ;
+
+\ Ends the text with ": why", none for a cause of 0, and throws the code, the
+\ cause as FS:ERRNO.
+: CANNOT-END ( n n -- ) {: cause:n code:n :}
+   cause CAUSE!
+   cause 0<> if s" : " REASON:APPEND  cause ERRNO$ REASON:APPEND then
+   code REASON:STOP ;
+
+\ Throws the code, the cause as FS:ERRNO: "cannot VERB `PATH`: why".
+: CANNOT-STOP ( str str n n -- )
+   {: verb:str path:str cause:n code:n :}
+   verb path CANNOT-BEGIN  cause code CANNOT-END ;
+
+\ Throws the code, the cause as FS:ERRNO: "cannot VERB `PATH` to `TO`: why".
+: CANNOT-TO-STOP ( str str str n n -- )
+   {: verb:str path:str to:str cause:n code:n :}
+   verb path CANNOT-BEGIN
+   s"  to " REASON:APPEND  to false REASON:QUOTE
+   cause code CANNOT-END ;
+
 \ A region is a fresh zeroed mapping, so a new task's cells start at zero.
 \ layout.f loads before this file and cannot see STAT-CAP, READ-PROBE-CAP or
 \ TEXT-CAP, so BAND-AGREE checks those widths once at load.
@@ -519,11 +544,12 @@ public
    ;MATCH ;
 
 \ The link's target into buf: its length. An empty buf, or a target filling it,
-\ which readlink cuts silently, is E-FS-CAPACITY; no link, E-FS-IO with EINVAL.
+\ which readlink cuts silently, is E-FS-CAPACITY; no link, E-FS-IO with EINVAL,
+\ stating the path and the host's reason.
 : READ-LINK ( str SPAN:span<u8> -- n ) {: s:str buf :}
    buf SPAN:LEN 1 < if CAUSE-CLEAR E-FS-CAPACITY throw then
    s READ-LPATHZ buf OS-FILE:READLINK {: got:n :}
-   got 0 < if E-FS-IO throw then
+   got 0 < if s" read the symbolic link" s ERRNO E-FS-IO CANNOT-STOP then
    got buf SPAN:LEN >= if CAUSE-CLEAR E-FS-CAPACITY throw then
    got ;
 
