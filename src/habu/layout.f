@@ -753,12 +753,24 @@ SUSP-HOOK-CELL constant SUSP-HOOK-OFF
 \ region. A kernel catch throwing a code it took on (habu1.f BRETHROW) keeps it;
 \ finally's throw on counts a new one.
 $27F8 constant THROWS-CELL
-\ THROW-PLACE-CELL: the return address of the `throw` call that began the
-\ throw PLACE-STAMP-CELL numbers.
-$2860 constant THROW-PLACE-CELL
-\ PLACE-STAMP-CELL: the number of the throw THROW-PLACE-CELL is the place of, 0
-\ for none.
+\ PLACE-STAMP-CELL: the number of the throw whose call chain CHAIN-N-CELL and
+\ CHAIN-CELL hold, 0 for none.
 $2868 constant PLACE-STAMP-CELL
+\ CHAIN-N-CELL: the entries of the call chain the throw PLACE-STAMP-CELL numbers
+\ has taken, -1 when that throw has no place and so no chain; it may exceed
+\ CHAIN-SLOTS. A `throw` that begins a throw sets it to 0, and each switch to a
+\ catch (habu1.f EMIT-THROW-SWITCH, kernel-x64.f THROW-SWITCH,) appends the
+\ return address of each frame record it unwinds, innermost first.
+$2870 constant CHAIN-N-CELL
+\ CHAIN-CELL: CHAIN-SLOTS cells. Entry 0 is the place, the return address into
+\ the word that called `throw`; entry i is in slot i while i < 32, else in slot
+\ 32 + i mod 32, so the innermost 32 entries and the outermost 32 are kept.
+$2878 constant CHAIN-CELL
+64 constant CHAIN-SLOTS
+\ CHAIN-HALF: half the band, a power of two: the walks mask entries by
+\ CHAIN-HALF - 1. kernel-x64.f THROW-SWITCH, takes it as imm8 operands, which
+\ hold it only up to 64.
+CHAIN-SLOTS 2 / constant CHAIN-HALF
 \ STAMP-CELL: the number of the throw that carries the kept record, 0 for none.
 $2848 constant STAMP-CELL
 \ TEXT-STAMP-CELL: the number of the throw that carries the stated text

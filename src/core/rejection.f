@@ -1366,7 +1366,7 @@ private
 : STAMP ( -- ^n ) data-base STAMP-CELL + cell-view ;
 : TEXT-STAMP ( -- ^n ) data-base TEXT-STAMP-CELL + cell-view ;
 : PLACE-STAMP ( -- ^n ) data-base PLACE-STAMP-CELL + cell-view ;
-: THROW-PLACE ( -- ^n ) data-base THROW-PLACE-CELL + cell-view ;
+: CHAIN-N ( -- ^n ) data-base CHAIN-N-CELL + cell-view ;
 : THROWS ( -- n ) data-base THROWS-CELL + @ ;
 
 \ Each stamp equal to n, a kept count, names the throw about to begin.
@@ -1376,12 +1376,13 @@ private
    TEXT-STAMP @ kept = IF t TEXT-STAMP ! THEN
    PLACE-STAMP @ kept = IF t PLACE-STAMP ! THEN ;
 
-\ The throw about to begin goes on from an earlier one: it has the place a
-\ stamp moved to it, else none, never the `throw` of the site's own word.
+\ The throw about to begin goes on from an earlier one: it has the place and
+\ the chain a stamp moved to it, which its switches extend, else none, never
+\ the `throw` of the site's own word.
 : PLACE-ON ( -- )
    THROWS 1 + {: t:n :}
    PLACE-STAMP @ t = IF EXIT THEN
-   0 THROW-PLACE !  t PLACE-STAMP ! ;
+   -1 CHAIN-N !  t PLACE-STAMP ! ;
 
 \ T0 calls these two by name, just before the `throw` of the site. A throw on
 \ from the throw counted n, a kept count; from a catch that answered 0, -1,

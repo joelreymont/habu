@@ -108,8 +108,9 @@ create TAB
    COMPILE-PREFLIGHT-CELL             1 cells                 CLAIM COMPILE-PREFLIGHT-CELL
    SUSP-HOOK-OFF                      SUSP-HOOK-LEN           CLAIM SUSP-HOOK
    THROWS-CELL                        1 cells                 CLAIM THROWS-CELL
-   THROW-PLACE-CELL                   1 cells                 CLAIM THROW-PLACE-CELL
    PLACE-STAMP-CELL                   1 cells                 CLAIM PLACE-STAMP-CELL
+   CHAIN-N-CELL                       1 cells                 CLAIM CHAIN-N-CELL
+   CHAIN-CELL                         CHAIN-SLOTS cells       CLAIM CHAIN-CELL
    STAMP-CELL                         1 cells                 CLAIM STAMP-CELL
    TEXT-STAMP-CELL                    1 cells                 CLAIM TEXT-STAMP-CELL
    EXIT-HOOK-CELL                     1 cells                 CLAIM EXIT-HOOK-CELL

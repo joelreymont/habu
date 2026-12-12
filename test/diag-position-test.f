@@ -5,6 +5,7 @@
 
 require src/lib/error.f
 require src/lib/string.f
+require src/lib/string-option.f
 require src/lib/fmt.f
 require src/lib/test/assert.f
 require src/lib/test/ending.f
@@ -6435,12 +6436,14 @@ HB-TARGET-LINUX? 0= [if]
    s" thrown-cleanup.f" FIXTURE!
    s" E-THROW" s" :5:1" EXIT-STATUS:UNCAUGHT LOADED-AT
    GT-ERR$ s" thrown by" STR:CONTAINS? TFALSE
+   GT-ERR$ s" called by" STR:CONTAINS? TFALSE
    s" a literal throw at the top level notes no word" T-LABEL
    SB-RESET
    s" -100002 throw" SB-APPEND LF+
    s" thrown-top.f" FIXTURE!
    s" E-THROW" s" :1:9" EXIT-STATUS:UNCAUGHT LOADED-AT
    GT-ERR$ s" thrown by" STR:CONTAINS? TFALSE
+   GT-ERR$ s" called by" STR:CONTAINS? TFALSE
    s" a caught code thrown on notes the word that first threw it" T-LABEL
    SB-RESET
    s" : BODY ( -- ) -100007 throw ;" SB-APPEND LF+
@@ -6458,6 +6461,7 @@ HB-TARGET-LINUX? 0= [if]
    s" thrown-on-inner.f" FIXTURE!
    s" E-THROW" s" :4:1" EXIT-STATUS:UNCAUGHT LOADED-AT
    GT-ERR$ s" thrown by" STR:CONTAINS? TFALSE
+   GT-ERR$ s" called by" STR:CONTAINS? TFALSE
    s" a callee that throws a caught code on notes no word" T-LABEL
    SB-RESET
    s" : BODY ( -- ) -100007 throw ;" SB-APPEND LF+
@@ -6467,6 +6471,7 @@ HB-TARGET-LINUX? 0= [if]
    s" thrown-hop.f" FIXTURE!
    s" E-THROW" s" :4:1" EXIT-STATUS:UNCAUGHT LOADED-AT
    GT-ERR$ s" thrown by" STR:CONTAINS? TFALSE
+   GT-ERR$ s" called by" STR:CONTAINS? TFALSE
    s" a caught 0 thrown on notes the word that threw it" T-LABEL
    SB-RESET
    s" : BODY ( -- ) ;" SB-APPEND LF+
@@ -6475,6 +6480,85 @@ HB-TARGET-LINUX? 0= [if]
    s" thrown-zero.f" FIXTURE!
    s" E-THROW-ZERO" s" :3:1" EXIT-STATUS:UNCAUGHT LOADED-AT
    s" MAIN" THROWN-BY ;
+
+\ Appends the note line labelled k of word w in the fixture's file, then the
+\ next line's margin.
+: NOTE+ ( str str -- )
+   {: k:str w:str :}
+   s" = " SB-APPEND  k SB-APPEND  s" : `" SB-APPEND  w SB-APPEND
+   s" ` in " SB-APPEND  FX-PATH$ SB-APPEND  LF+  s"   " SB-APPEND ;
+
+: CALLED+ ( str -- )
+   {: w:str :}
+   s" called by" w NOTE+ ;
+
+\ The fixture's first lines: DEEP throws a nonzero code, and LOW calls it, not
+\ as a tail call.
+: CHAIN-FIXTURE ( -- )
+   SB-RESET
+   s" : DEEP ( n -- ) dup 0<> if throw then drop ;" SB-APPEND LF+
+   s" : LOW ( -- n ) -100011 DEEP 1 ;" SB-APPEND LF+ ;
+
+\ The first offset of b in a, else -1.
+: OFFSET-OF ( str str -- n )
+   STR:FIND-SUB MATCH option
+      none OF -1 ENDOF
+      some OF IDX>N ENDOF
+   ;MATCH ;
+
+\ The uncaught record's text from its `thrown by` note naming DEEP up to its
+\ `(N calls left out)` item, the inner half of a chain past 64 calls; empty
+\ unless both are there, in that order.
+: INNER-HALF$ ( -- str )
+   GT-ERR$ {: e:str :}
+   e s" = thrown by: `DEEP`" OFFSET-OF {: from:n :}
+   e s" = called by: (" OFFSET-OF {: to:n :}
+   from 0 <  to from <  or if  e 0 0 STR:SLICE exit  then
+   e from to from - STR:SLICE ;
+
+\ An uncaught throw's record notes, after the word whose `throw` began it,
+\ each word on its call chain up to the top-level token, innermost first:
+\ three callers; through a catch whose word throws the code on, the catching
+\ word once among them; past 64 calls, the innermost and outermost 32 with
+\ an item for the calls left out between.
+: TEST-CALLED-BY ( -- )
+   s" an uncaught throw notes the words that called its thrower" T-LABEL
+   CHAIN-FIXTURE
+   s" : MID ( -- n ) LOW 1 + ;" SB-APPEND LF+
+   s" : TOP ( -- n ) MID 1 + ;" SB-APPEND LF+
+   s" TOP drop" SB-APPEND LF+
+   s" thrown-chain.f" FIXTURE!
+   s" E-THROW" s" :5:1" EXIT-STATUS:UNCAUGHT LOADED-AT
+   SB-RESET  s" thrown by" s" DEEP" NOTE+
+   s" LOW" CALLED+  s" MID" CALLED+  s" TOP" CALLED+
+   GT-ERR$ SB$ STR:CONTAINS? TTRUE
+   GT-ERR$ s" called by" STR:COUNT-SUB 3 T=
+   s" a call chain goes on through a catch that throws on" T-LABEL
+   CHAIN-FIXTURE
+   s" : LOWER ( -- ) LOW drop ;" SB-APPEND LF+
+   s" : MID ( -- n ) ['] LOWER catch {: rc:n :}" SB-APPEND
+   s"  rc 0<> if rc throw then 1 ;" SB-APPEND LF+
+   s" : TOP ( -- n ) MID 1 + ;" SB-APPEND LF+
+   s" TOP drop" SB-APPEND LF+
+   s" thrown-chain-on.f" FIXTURE!
+   s" E-THROW" s" :6:1" EXIT-STATUS:UNCAUGHT LOADED-AT
+   SB-RESET  s" thrown by" s" DEEP" NOTE+
+   s" LOW" CALLED+  s" LOWER" CALLED+  s" MID" CALLED+  s" TOP" CALLED+
+   GT-ERR$ SB$ STR:CONTAINS? TTRUE
+   GT-ERR$ s" called by" STR:COUNT-SUB 4 T=
+   s" a call chain past 64 calls leaves out its middle" T-LABEL
+   CHAIN-FIXTURE
+   s" : R ( n -- n ) dup 0= if -100011 DEEP then 1 - recurse 1 + ;" SB-APPEND LF+
+   s" : OUTER ( -- n ) 100 R 1 + ;" SB-APPEND LF+
+   s" : TOP ( -- n ) OUTER 1 + ;" SB-APPEND LF+
+   s" TOP drop" SB-APPEND LF+
+   s" thrown-chain-far.f" FIXTURE!
+   s" E-THROW" s" :6:1" EXIT-STATUS:UNCAUGHT LOADED-AT
+   INNER-HALF$ s" = called by: `R` in " STR:COUNT-SUB 31 T=
+   INNER-HALF$ s" = called by: " STR:COUNT-SUB 31 T=
+   GT-ERR$ s" = called by: (" STR:COUNT-SUB 1 T=
+   SB-RESET  s" R" CALLED+  s" OUTER" CALLED+  s" TOP" CALLED+
+   GT-ERR$ SB$ STR:CONTAINS? TTRUE ;
 
 \ A record its throw carried survives a finally whose cleanup throws and
 \ catches: the load prints that record, not E-THROW.
@@ -7180,6 +7264,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-QUALIFIED-FUNCTION
    TEST-UNCAUGHT
    TEST-THROWN-BY
+   TEST-CALLED-BY
    TEST-FINALLY-CARRIED
    TEST-RETHROW-STACK
    TEST-RETHROW-LOCAL

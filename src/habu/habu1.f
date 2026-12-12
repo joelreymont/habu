@@ -3079,24 +3079,47 @@ public
    end LBL, ;
 
 \ Every throw that reaches a catch ends here, the only code that moves sp, x29
-\ and x30 to the catcher's.
+\ and x30 to the catcher's; x11 is its catch frame. First, while PLACE-STAMP
+\ names this throw and it has a chain (CHAIN-N >= 0), it appends to the chain
+\ the return address of each frame record from x29 up to the catch frame, the
+\ records the switch unwinds, before anything overwrites them. A `throw` that
+\ begins a throw has its own record first, its return address the place. It
+\ writes x0, x1, x16 and x17, which no catcher reads.
 : EMIT-THROW-SWITCH ( -- )
+   LBL LBL LBL {: walk:label stop:label done:label :}
    LSWITCH LABEL@ LBL,
+   16 XREG-RBASE PLACE-STAMP-CELL LDR,  17 XREG-RBASE THROWS-CELL LDR,
+   16 17 CMP,  C-NE done BCOND,
+   17 XREG-RBASE CHAIN-N-CELL LDR,  17 0 CMPI,  C-LT done BCOND,
+   16 ENGINE-GPR:A64-FRAME 0 ADDI,
+   walk LBL,
+   16 11 CMP,  C-CS stop BCOND,
+   0 16 8 LDR,
+   1 17 CHAIN-HALF 1 - ANDI,  1 1 CHAIN-HALF ORRI,  17 CHAIN-HALF CMPI,
+   1 17 1 C-LT CSEL,
+   1 1 3 LSLI,  1 1 XREG-RBASE ADD,  0 1 CHAIN-CELL STR,
+   17 17 1 ADDI,
+   0 16 0 LDR,  0 16 CMP,  C-LS stop BCOND,
+   16 0 0 ADDI,  walk B,
+   stop LBL,
+   17 XREG-RBASE CHAIN-N-CELL STR,
+   done LBL,
    SP 13 0 ADDI,  ENGINE-GPR:A64-FRAME SWITCH-FP 0 ADDI,  30 SWITCH-LINK 0 ADDI,
    SWITCH-PC BR,
    LSWITCHED LABEL@ LBL, ;
 
 private
 \ The `throw` primitive: a code of 0 throws -9854, E-THROW-ZERO, so a catch
-\ answers 0 only for a body that returned. A leaf, it keeps x30, the return
-\ address into its caller, as the throw's place unless a throw on stamped
-\ one already. It writes x11.
+\ answers 0 only for a body that returned. Unless a throw on stamped this
+\ throw already, it begins a chain: PLACE-STAMP := the throw's number and
+\ CHAIN-N := 0, so the switch reads its frame record first, whose return
+\ address into its caller is the throw's place. It writes x11.
 : BTHROW-NONZERO ( -- )
    LBL LBL {: nonzero:label moved:label :}
    A G-POP  A nonzero CBNZ,  A -9854 LIT64,
    nonzero LBL,  BTHROW-COUNT
    11 XREG-RBASE PLACE-STAMP-CELL LDR,  11 10 CMP,  C-EQ moved BCOND,
-   30 XREG-RBASE THROW-PLACE-CELL STR,  10 XREG-RBASE PLACE-STAMP-CELL STR,
+   10 XREG-RBASE PLACE-STAMP-CELL STR,  31 XREG-RBASE CHAIN-N-CELL STR,
    moved LBL,  BTHROW-UNWIND ;
 
 \ Throws on the code in x9 that a catch frame took, for a primitive that has
@@ -4139,7 +4162,7 @@ package ENGINE-EMIT
    s" rbase" ['] BRBASE FPRIM-L ;
 
 : EMIT-CHECKER-PRIMS ( -- )
-   s" catch" ['] BCATCH FPRIM   s" throw" ['] BTHROW-NONZERO FPRIM-L
+   s" catch" ['] BCATCH FPRIM   s" throw" ['] BTHROW-NONZERO FPRIM
    s" halt-throw" ['] BTHROW FPRIM
    s" finally" ['] BFINALLY FPRIM
    s" c2-invoke" ['] BC2-INVOKE FPRIM

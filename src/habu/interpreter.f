@@ -3562,8 +3562,8 @@ USE-MAX TYPED-BUFFER REPL-WIDS n
 
 EXPORT REQUIRES:NAME$
 EXPORT POINTER-STORAGE:TABLE-BASE
-TABLE-BASE THROWER-FILE              \ the bytes of THROWER's file name
-SCRATCH-VARIABLE THROWER-FILE-CAP    \ in bytes
+TABLE-BASE CHAIN-FILE                \ the bytes of a CHAIN-NOTE word's file name
+SCRATCH-VARIABLE CHAIN-FILE-CAP      \ in bytes
 
 \ The first record whose code holds address a, the word before an alias or a
 \ `;does` companion that shares it; none for an address no word's code holds,
@@ -3593,10 +3593,11 @@ SCRATCH-VARIABLE THROWER-FILE-CAP    \ in bytes
    loop
    NULLABLE:NONE ;
 
-\ The `thrown by` note of the word whose record is r: its package's name and
-\ its own, and the file it came from when one did.
-: THROWER-NOTE ( ^n -- ) {: r:^ :}
-   s" thrown by" REJECTION:NOTE  96 REJECTION:EMIT1
+\ A note labelled k of the word whose record is r: its package's name and its
+\ own, and the file it came from when one did.
+: CHAIN-NOTE ( str ^n -- )
+   {: k:str r:^ :}
+   k REJECTION:NOTE  96 REJECTION:EMIT1
    r XREF-WORDLIST WID-PACKAGE MATCH nullable
       none OF ENDOF
       some OF XREF-NAME$ REJECTION:EMIT-STR  58 REJECTION:EMIT1 ENDOF
@@ -3605,30 +3606,63 @@ SCRATCH-VARIABLE THROWER-FILE-CAP    \ in bytes
    r PTR>N XREF-ADDR>INDEX REQUIRES:RECORD-FILE {: id:n :}
    id 0= if exit then
    s"  in " REJECTION:EMIT-STR
-   id THROWER-FILE THROWER-FILE-CAP NAME$ REJECTION:EMIT-STR ;
+   id CHAIN-FILE CHAIN-FILE-CAP NAME$ REJECTION:EMIT-STR ;
 
-\ Notes the loaded word whose `throw` began the newest throw; a word hb
-\ carries, its code outside the region, is not noted. The call is the bytes
-\ before the return address, which can end the word's code.
-\ The engine keeps each word's file (REQUIRES:RECORD-FILE) but no line of its
-\ code, so the note names the word and its file.
-: THROWER ( -- )
-   PLACE-STAMP-CELL CELL@ {: stamp:n :}
-   stamp 0=  stamp THROWS-CELL CELL@ <>  or if exit then
-   THROW-PLACE-CELL CELL@ {: a:n :}
+\ Entry i of the newest throw's call chain, a return address: the slot
+\ layout.f CHAIN-CELL keeps it in.
+: CHAIN-AT ( n -- n )
+   {: i:n :}
+   i CHAIN-HALF < if i else i CHAIN-HALF 1 - and CHAIN-HALF or then
+   cells CHAIN-CELL + CELL@ ;
+
+\ Notes, labelled k, the loaded word whose call returns to address a; a word
+\ hb carries, its code outside the region, and a primitive are not noted. The
+\ call is the bytes before the return address, which can end the word's code.
+: CHAIN-WORD ( str n -- )
+   {: k:str a:n :}
    a 1 - NPUB:IN-REGION? 0= if exit then
    a 1 - CODE-OWNER MATCH nullable
       none OF ENDOF
-      some OF THROWER-NOTE ENDOF
+      some OF {: r:^ :} k r CHAIN-NOTE ENDOF
    ;MATCH ;
 
+\ Notes, each labelled `called by`, entries from to to-1 of the chain.
+: CALLERS ( n n -- )
+   {: from:n to:n :}
+   to from ?do  s" called by" i CHAIN-AT CHAIN-WORD  loop ;
+
+\ The `called by` item for the n entries between the two halves of the band,
+\ which it did not keep: one more label in the run, so JSON keeps one array.
+: LEFT-OUT ( n -- )
+   {: n:n :}
+   s" called by" REJECTION:NOTE  s" (" REJECTION:EMIT-STR
+   n REJECTION:EMIT-U  s"  calls left out)" REJECTION:EMIT-STR ;
+
+\ Notes the call chain of the newest throw, as the switches to its catches
+\ kept it (habu1.f EMIT-THROW-SWITCH): the loaded word whose `throw` began it,
+\ then each loaded word whose frame it unwound, innermost first, through each
+\ catch a throw on went on from. A word whose last call compiles as a tail
+\ call is gone from the stack while its callee runs, so it is absent. Past
+\ CHAIN-SLOTS entries only the innermost and the outermost 32 are kept, and
+\ LEFT-OUT counts those between. The engine keeps each word's file
+\ (REQUIRES:RECORD-FILE) but no line of its code, so a note names the word
+\ and its file.
+: THROW-CHAIN ( -- )
+   PLACE-STAMP-CELL CELL@ {: stamp:n :}
+   stamp 0=  stamp THROWS-CELL CELL@ <>  or if exit then
+   CHAIN-N-CELL CELL@ {: n:n :}
+   n 1 < if exit then
+   s" thrown by" 0 CHAIN-AT CHAIN-WORD
+   n CHAIN-SLOTS > 0= if  1 n CALLERS  exit  then
+   1 CHAIN-HALF CALLERS  n CHAIN-SLOTS - LEFT-OUT  n CHAIN-HALF - n CALLERS ;
+
 \ The record, at the running token, of a throw of code c that its text did not
-\ catch, with the word that threw it where THROWER finds one.
+\ catch, with the words on its call chain that THROW-CHAIN finds.
 : THROWN-AT ( n -- )
    {: c:n :}
    c ERROR:OPEN
    SRCLOC:TOKEN$ >str REJECTION:AT  s" this threw" REJECTION:EMIT-STR
-   THROWER
+   THROW-CHAIN
    c ERROR:HELP ;
 
 \ Ends the running text's inner catch with the code c `catch` answered.

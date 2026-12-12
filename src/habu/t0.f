@@ -2354,14 +2354,18 @@ variable THROW-REC                   \ throw's
 \ ---- the throw on -------------------------------------------------------------
 \ THE THROW ON. A rejection's record is carried while its throw is the newest
 \ this thread began, as THROWS-CELL counts them and STAMP-CELL names it; a
-\ stated text likewise while TEXT-STAMP-CELL names its throw, and the place of a
-\ `throw` while PLACE-STAMP-CELL does. Every cell is read through `data-base`,
-\ the running task's region. The machine, per task: cells THROWS, STAMP,
-\ TEXT-STAMP and PLACE-STAMP; per counted catch a kept count, and a kept code
-\ when a hop call names it. Inputs and transitions:
+\ stated text likewise while TEXT-STAMP-CELL names its throw, and the call
+\ chain of a `throw` while PLACE-STAMP-CELL does. Every cell is read through
+\ `data-base`, the running task's region. The machine, per task: cells THROWS,
+\ STAMP, TEXT-STAMP and PLACE-STAMP, and PLACE-STAMP's place, where its chain
+\ restarts; per counted catch a kept count, and a kept code when a hop call
+\ names it. Inputs and transitions:
 \   a throw begins       THROWS := THROWS + 1, in the kernel; at `throw`, unless
 \                        PLACE-STAMP is THROWS, PLACE-STAMP := THROWS and
-\                        its place := the call's return address;
+\                        its place := the `throw` call, its chain empty;
+\   a throw reaches      in the kernel, while PLACE-STAMP is THROWS and the
+\   a catch              place is not none, the chain gains the records it
+\                        unwound, while the place holds;
 \   a record is kept     STAMP, or TEXT-STAMP for a stated text, := the
 \                        number of the throw that carries it;
 \   a catch lands        kept count := THROWS, or -1, which no stamp holds,
@@ -2372,7 +2376,9 @@ variable THROW-REC                   \ throw's
 \                        unless PLACE-STAMP is then THROWS + 1,
 \                        PLACE-STAMP := THROWS + 1 and its place := none, as
 \                        the place it went on from is lost;
-\   `finally` goes on    the same, in the kernel;
+\   `finally` goes on    in the kernel, each stamp equal to the kept count :=
+\                        THROWS + 1; a PLACE-STAMP it does not move stays
+\                        behind THROWS, which reads as none;
 \   a hop call lands     with the code d that left the call, its count
 \                        THROWS: when d is the kept code, each stamp equal
 \                        to the kept count := THROWS + 1 and a PLACE-STAMP

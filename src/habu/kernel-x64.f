@@ -1009,9 +1009,34 @@ private
    X64BOOT:LSWITCH @ >LABEL JMP, ;
 
 \ Every throw that reaches a catch ends here, the only code that moves rsp and
-\ rbp to the catcher's; rdx is its catch frame.
+\ rbp to the catcher's; rdx is its catch frame. First, while PLACE-STAMP names
+\ this throw and it has a chain (CHAIN-N >= 0), it appends to the chain the
+\ return address of each frame record from rbp up to the catch frame, the
+\ records the switch unwinds, before anything overwrites them: the twin of
+\ habu1.f EMIT-THROW-SWITCH. It writes rcx, rdi, r9 and r10.
 : THROW-SWITCH, ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: walk:label stop:label done:label :}
    X64BOOT:LSWITCH @ >LABEL X64CODE:LBL,
+   RCX DATA-REG PLACE-STAMP-CELL MOV-LOAD,
+   RCX DATA-REG THROWS-CELL MEM-OFF ASM-SINK ENC-CMP-RM  C-NE done JCC,
+   RDI DATA-REG CHAIN-N-CELL MOV-LOAD,
+   RDI RDI ASM-SINK ENC-TEST-RR  C-S done JCC,
+   RCX FRAME-REG ASM-SINK ENC-MOV-RR
+   walk X64CODE:LBL,
+   RCX RDX ASM-SINK ENC-CMP-RR  C-AE stop JCC,
+   R9 RDI ASM-SINK ENC-MOV-RR
+   R9 CHAIN-HALF 1 - >IMM8 ASM-SINK ENC-AND-RI8
+   R9 CHAIN-HALF >IMM8 ASM-SINK ENC-OR-RI8
+   RDI CHAIN-HALF >IMM8 ASM-SINK ENC-CMP-RI8  C-L R9 RDI ASM-SINK ENC-CMOVCC
+   R10 RCX CELL MOV-LOAD,
+   R10 DATA-REG R9 CELL CHAIN-CELL MEM-IDX ASM-SINK ENC-MOV-MR
+   RDI ASM-SINK ENC-INC
+   R10 RCX 0 MOV-LOAD,
+   R10 RCX ASM-SINK ENC-CMP-RR  C-BE stop JCC,
+   RCX R10 ASM-SINK ENC-MOV-RR  walk JMP,
+   stop X64CODE:LBL,
+   RDI DATA-REG CHAIN-N-CELL MOV-STORE,
+   done X64CODE:LBL,
    RCX RDX CATCH-RET MOV-LOAD,
    RSP RDX CATCH-MSP MOV-LOAD,
    RCX RSP 0 MOV-STORE,
@@ -1082,16 +1107,17 @@ private
 
 : THROW, ( -- )  COUNT-THROW,  RETHROW, ;
 
-\ The `throw` primitive's throw: the return address in its frame record is its
-\ place unless a throw on stamped one already. It writes rcx and r8.
+\ The `throw` primitive's throw. Unless a throw on stamped this throw already,
+\ it begins a chain: PLACE-STAMP := the throw's number and CHAIN-N := 0, so the
+\ switch reads its frame record first, whose return address into its caller is
+\ the throw's place. It writes rcx and r8.
 : PLACED-THROW, ( -- )
    X64CODE:LBL {: moved:label :}
    COUNT-THROW,
    R8 DATA-REG PLACE-STAMP-CELL MOV-LOAD,
    R8 RCX ASM-SINK ENC-CMP-RR  C-E moved JCC,
    RCX DATA-REG PLACE-STAMP-CELL MOV-STORE,
-   RCX FRAME-REG CELL MOV-LOAD,
-   RCX DATA-REG THROW-PLACE-CELL MOV-STORE,
+   RCX ZERO-REG,  RCX DATA-REG CHAIN-N-CELL MOV-STORE,
    moved X64CODE:LBL,
    RETHROW, ;
 
