@@ -22,8 +22,9 @@
 \ capabilities, ADD-METHOD's rejections of a method Habu answers, one registered and
 \ any while HTTP serves, and ADD-CAPABILITY's of a non-object, a member added and any
 \ while HTTP serves. The info line a
-\ tools/call and a resources/read log, without arguments, and, after MCP:LOG, each
-\ message's line after its answer with its outcome and no arguments, a method's error
+\ tools/call and a resources/read log, without arguments, and, after MCP:LOG and
+\ HTTP:LOG, each message's note on its request's access line with its outcome and no
+\ arguments, and no line of its own, without HTTP:LOG its own line, ANSWER's line under the id its host gives, a method's error
 \ with its message, a body's throw with the reason it stated, a path, which its -32603
 \ message, the code with its declared name and text, does not hold, the warn line
 \ of an Mcp-Method, Mcp-Name or protocolVersion mismatch with both values, and of
@@ -1541,15 +1542,22 @@ $A constant LF
    FS:READ-ALL size T=
    LOG-B BUF:SPAN$ BUF:BLEN>N >str ;
 
-\ The capture's lines, less each `<stamp> info mcp: ` line: the server
-\ in this process logs one for each message it dispatches.
+\ Whether the text, a line past its stamp, is an info line of mcp or http.
+: SERVED? ( str -- bool )
+   {: t:str :}
+   t s" Z info mcp: " STR:STARTS-WITH?
+   t s" Z info http: " STR:STARTS-WITH? or ;
+
+\ The capture's lines, less each `<stamp> info mcp: ` and `<stamp> info http: `
+\ line: the server in this process logs one for each message it dispatches,
+\ and, after LOGGED-CASES' HTTP:LOG, one for each request.
 : LINES ( -- n )
    LOG$ {: s:str :}
    0 s STR:LEN 0 ?do
       s STR:DATA i + c@ LF = if 1+ then
       i 0= if true else s STR:DATA i 1- + c@ LF = then if
          s STR:DATA i DATE:TIME-LEN 1- + +  s STR:LEN i - DATE:TIME-LEN 1- - >str
-         s" Z info mcp: " STR:STARTS-WITH? if 1- then
+         SERVED? if 1- then
       then
    loop ;
 
@@ -2274,7 +2282,8 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
    ANSWER-CALL ANSWER-STRICT ANSWER-NOTIFIED ANSWER-ENVELOPE ANSWER-UNKNOWN ANSWER-FAULT ;
 
 
-: REQ-HEAD ( -- str ) s" Z info mcp: req " ;
+: REQ-HEAD ( -- str ) s" Z info http: req " ;
+: ANSWER-HEAD ( -- str ) s" Z info mcp: req " ;
 : ERROR-HEAD ( -- str ) s" Z error mcp: req " ;
 : DEBUG-HEAD ( -- str ) s" Z debug mcp: req " ;
 
@@ -2355,14 +2364,61 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
    at 0< if s" " exit then
    s STR:DATA head at ID-AT$ ;
 
-\ HEAD-ID$ of the `<stamp> info mcp: req ` line.
+\ HEAD-ID$ of the `<stamp> info mcp: req ` line ANSWER writes.
 : INFO-ID$ ( str str -- str )
    {: s:str rest:str :}
-   s REQ-HEAD rest HEAD-ID$ ;
+   s ANSWER-HEAD rest HEAD-ID$ ;
 
-\ The id, `r` and its digits, of the text's INFO-ID$ line.
+: FROM ( str n -- str ) {: s:str n:n :} s STR:DATA n + s STR:LEN n - >str ;
+
+\ The text past its start of the first text, digits and the second text,
+\ and whether it starts so.
+: PAST ( str str str -- str bool )
+   {: s:str pre:str post:str :}
+   s pre STR:STARTS-WITH? 0= if s false exit then
+   s pre STR:LEN FROM {: b:str :}
+   b DIGITS-LEN {: len:n :}
+   b len FROM {: c:str :}
+   len 0<> c post STR:STARTS-WITH? and 0= if s false exit then
+   c post STR:LEN FROM true ;
+
+\ Whether the text starts ` <digits> us in <digits> ms` and LF.
+: NOTE-TIMED? ( str -- bool )
+   s"  " s"  us in " PAST 0= if drop false exit then
+   s" " S\"  ms\n" PAST nip ;
+
+\ Where the text holds the rest followed by ` <digits> us in <digits> ms` and
+\ LF, or -1 after a failed check.
+: NOTE-AT ( str str -- n )
+   {: s:str rest:str :}
+   s rest REST-AT {: at:n :}
+   at 0< if -1 exit then
+   s at rest STR:LEN + FROM NOTE-TIMED? TTRUE
+   at ;
+
+\ The text up to its first space.
+: FIRST-WORD ( str -- str )
+   {: s:str :}
+   s s"  " STR:FIND-SUB MATCH option
+      some OF {: at:idx :} s STR:DATA at IDX>N >str ENDOF
+      none OF s ENDOF
+   ;MATCH ;
+
+\ The id, `r` and its digits, of the text's `<stamp> info http: req <id> `
+\ access line whose last note is the rest and the microseconds.
 : REQ-ID$ ( str str -- str )
-   INFO-ID$ dup REQ-ID? TTRUE ;
+   {: s:str rest:str :}
+   s rest NOTE-AT {: at:n :}
+   at 0< if s" " else s STR:DATA REQ-HEAD at ID-AT$ FIRST-WORD then
+   dup REQ-ID? TTRUE ;
+
+\ CAPTURED, kept open until it holds the rest: HTTP writes the request's
+\ access line, its note included, after the answer the client reads.
+: ACCESS-CAPTURED ( [ -- ] str -- )
+   {: q rest:str :}
+   [: q execute
+      [: LOG$ rest STR:CONTAINS? ;] TEST-WAIT:POLL ;]
+   CAPTURED ;
 
 : REQ-LOGGED ( str -- )
    {: rest:str :}
@@ -2378,9 +2434,18 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
 
 : LOGGED-ECHO ( -- )
    s" MCP:LOG logs a tools/call with ok" T-LABEL
+   s" , mcp tools/call echo -> ok" {: rest:str :}
+   [: LEGACY ECHO-LEGACY POST 200 T= ;] rest ACCESS-CAPTURED
+   rest REQ-LOGGED
+   LOG$ S\" Z info mcp: tools/call echo\n" STR:CONTAINS? TFALSE
+   s" under HTTP:LOG a message's info account is its note alone" T-LABEL
+   LOG$ ANSWER-HEAD STR:CONTAINS? TFALSE ;
+
+\ Run before HTTP:LOG.
+: LOGGED-OWN ( -- )
+   s" without HTTP:LOG a message's info account is a line of its own" T-LABEL
    [: LEGACY ECHO-LEGACY POST 200 T= ;] CAPTURED
-   s"  tools/call echo -> ok" REQ-LOGGED
-   LOG$ S\" Z info mcp: tools/call echo\n" STR:CONTAINS? TFALSE ;
+   LOG$ ANSWER-HEAD s"  tools/call echo -> ok" HEAD-ID$ REQ-ID? TTRUE ;
 
 \ The debug child's fd 2 holds the rest on an info line and, under its id, a
 \ debug line with the tool error's text.
@@ -2396,36 +2461,41 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
 : LOGGED-STRICT ( str -- )
    {: e:str :}
    s" MCP:LOG logs a schema rejection as a tool error, its text at debug" T-LABEL
-   [: STRICT-ERROR ;] CAPTURED
-   s"  tools/call strict -> tool error" REQ-LOGGED
+   s" , mcp tools/call strict -> tool error" {: rest:str :}
+   [: STRICT-ERROR ;] rest ACCESS-CAPTURED
+   rest REQ-LOGGED
    LOG$ FILTERS-TEXT STR:CONTAINS? TFALSE
-   e s"  tools/call strict -> tool error" FILTERS-TEXT ERROR-TEXTED ;
+   e rest FILTERS-TEXT ERROR-TEXTED ;
 
 : LOGGED-UNKNOWN ( -- )
    s" MCP:LOG logs an unknown tool's JSON-RPC error" T-LABEL
-   [: LEGACY S\" {\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"none\"}}" POST 400 T= ;]
-   CAPTURED
-   W-RESET s"  tools/call none -> error -32602: Unknown tool: none; " W+
+   W-RESET s" , mcp tools/call none -> error -32602: Unknown tool: none; " W+
    s" if the client's list of test-server's tools names it, that list is out of date" W+
-   W$ REQ-LOGGED ;
+   W$ {: rest:str :}
+   [: LEGACY S\" {\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"none\"}}" POST 400 T= ;]
+   rest ACCESS-CAPTURED
+   rest REQ-LOGGED ;
 
 : LOGGED-TWICE ( -- )
    s" MCP:LOG logs params naming name twice as -32600 with no method, no text and no code" T-LABEL
-   [: LEGACY 84 NAME-TWICE POST 400 T= ;] CAPTURED
-   s"  - -> error -32600" REQ-LOGGED
+   s" , mcp - -> error -32600" {: rest:str :}
+   [: LEGACY 84 NAME-TWICE POST 400 T= ;] rest ACCESS-CAPTURED
+   rest REQ-LOGGED
    LOG$ TWICE-HEAD STR:CONTAINS? TFALSE
    LOG$ s" failed, throw" STR:CONTAINS? TFALSE ;
 
 : LOGGED-METHOD ( -- )
    s" MCP:LOG logs a method's JSON-RPC error with its message" T-LABEL
-   [: LEGACY 97 SUBSCRIBE POST 200 T= ;] CAPTURED
-   s"  events/subscribe -> error -32015: Callback endpoint error" REQ-LOGGED ;
+   s" , mcp events/subscribe -> error -32015: Callback endpoint error" {: rest:str :}
+   [: LEGACY 97 SUBSCRIBE POST 200 T= ;] rest ACCESS-CAPTURED
+   rest REQ-LOGGED ;
 
 : LOGGED-NOTIFIED ( -- )
    s" MCP:LOG logs a legacy notification as notified" T-LABEL
+   s" , mcp notifications/initialized -> notified" {: rest:str :}
    [: LEGACY S\" {\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}" POST 202 T= ;]
-   CAPTURED
-   s"  notifications/initialized -> notified" REQ-LOGGED ;
+   rest ACCESS-CAPTURED
+   rest REQ-LOGGED ;
 
 : FREED-CALL ( -- ) LEGACY S\" {\"freed\":1}" KEYED-LEGACY POST 200 T= ;
 
@@ -2433,10 +2503,11 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
 : LOGGED-FREED ( str -- )
    {: e:str :}
    s" MCP:LOG logs a tool error whose text the body freed, the text at debug" T-LABEL
-   [: FREED-CALL ;] CAPTURED
-   s"  tools/call keyed -> tool error" REQ-LOGGED
+   s" , mcp tools/call keyed -> tool error" {: rest:str :}
+   [: FREED-CALL ;] rest ACCESS-CAPTURED
+   rest REQ-LOGGED
    LOG$ s" freed text" STR:CONTAINS? TFALSE
-   e s"  tools/call keyed -> tool error" s" freed text" ERROR-TEXTED ;
+   e rest s" freed text" ERROR-TEXTED ;
 
 : LOGGED-LATE ( -- )
    s" MCP:LOG logs a throw after the result as a fault at error" T-LABEL
@@ -2465,9 +2536,10 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
 
 : LOGGED-CAPPED ( -- )
    s" a body past the route's cap is HTTP's 413, its line at info naming the rejection" T-LABEL
-   [: CAPPED ECHO-LEGACY POST 413 T= ;] CAPTURED
+   s" , mcp - -> rejected 413" {: rest:str :}
+   [: CAPPED ECHO-LEGACY POST 413 T= ;] rest ACCESS-CAPTURED
    BODY$ s" body_too_large" STR:CONTAINS? TTRUE
-   s"  - -> rejected 413" REQ-LOGGED ;
+   rest REQ-LOGGED ;
 
 : WARN-HEAD ( -- str ) s" Z warn mcp: req " ;
 
@@ -2522,7 +2594,7 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
    s" POST" s" /mcp" [: MCP:HANDLE ;] HTTP:ROUTE
    s" test-server" s" 1.0" MCP:SERVER-INFO!
    BIG-FILL ADD-ECHO ADD-KEYED ADD-STRICT
-   MCP:LOG
+   MCP:LOG HTTP:LOG
    0 SERVE-ON
    LEGACY ECHO-LEGACY POST 200 T=
    LEGACY LONG-CALL POST 200 T=
@@ -2556,7 +2628,7 @@ create CHILD-ERR CHILD-CAP allot
 : LOGGED-DEBUG ( str -- )
    {: e:str :}
    s" at debug, MCP:LOG logs a tools/call's arguments under its id" T-LABEL
-   e s"  tools/call echo -> ok" REQ-ID$ {: id:str :}
+   e s" , mcp tools/call echo -> ok" REQ-ID$ {: id:str :}
    e DEBUG-HEAD S\"  arguments {\"a\":1}\n" LINE-ID$ id T$=
    s" at debug, MCP:LOG cuts arguments past 4096 bytes and gives their length" T-LABEL
    \ The first 4096 bytes: `{"b":` and 4091 of BIG.
@@ -2564,8 +2636,8 @@ create CHILD-ERR CHILD-CAP allot
    s"  [" W+ BIG-U 6 + FMT:INT$ W+ S\"  B]\n" W+
    e DEBUG-HEAD W$ LINE-ID$ drop ;
 
-\ The server again, with LOG and every tool visible: LOG and VISIBLE! are
-\ rejected while HTTP serves.
+\ The server again, with LOG and every tool visible, first without HTTP:LOG,
+\ then with it: LOG and VISIBLE! are rejected while HTTP serves.
 : LOGGED-CASES ( -- )
    HTTP:STOP
    HTTP:ROUTES-RESET
@@ -2574,6 +2646,10 @@ create CHILD-ERR CHILD-CAP allot
    s" POST" s" /capped" 16 [: MCP:HANDLE ;] HTTP:ROUTE-CAPPED
    [: drop true ;] MCP:VISIBLE!
    MCP:LOG
+   0 SERVE-ON
+   LOGGED-OWN
+   HTTP:STOP
+   HTTP:LOG
    0 SERVE-ON
    s" this file run as `-- debug` exits 0" T-LABEL
    DEBUG-ERR$ {: e:str :}

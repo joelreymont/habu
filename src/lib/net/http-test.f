@@ -850,6 +850,15 @@ variable BODY-UNTAKEN              \ nonzero: LATE-BODY's read took no late budg
    answer 200 HTTP:STATUS! ;
 
 
+variable NOTES-TAKEN               \ how many of NOTED's notes HTTP:NOTE took
+
+\ PING with two notes on its access line.
+: NOTED ( HTTP:request HTTP:response -- )
+   s" first" HTTP:NOTE if 1 NOTES-TAKEN +! then
+   s" second note" HTTP:NOTE if 1 NOTES-TAKEN +! then
+   PING ;
+
+
 \ PING on a connection whose wait for the next request is IDLE-MS: the head of
 \ this one was read under the bound the server started with.
 : SHORT-IDLE ( HTTP:request HTTP:response -- )
@@ -861,6 +870,7 @@ variable BODY-UNTAKEN              \ nonzero: LATE-BODY's read took no late budg
    HTTP:ROUTES-RESET
    s" GET" s" /api/ping" [: PING ;] HTTP:ROUTE
    s" GET" s" /api/short-idle" [: SHORT-IDLE ;] HTTP:ROUTE
+   s" GET" s" /api/noted" [: NOTED ;] HTTP:ROUTE
    s" GET" s" /api/twice" [: TWICE ;] HTTP:ROUTE
    s" GET" s" /api/unauthorized" [: UNAUTHORIZED ;] HTTP:ROUTE
    s" GET" s" /api/status-probe" [: STATUS-PROBE ;] HTTP:ROUTE
@@ -3761,6 +3771,7 @@ $20 constant ID-CAP               \ room for one request id
 
 
 : LOGGED-SERVER ( -- )
+   0 NOTES-TAKEN !
    SLOW-MS HTTP:BODY-TIMEOUT!
    LOOPBACK 0 FAR-MS SERVE-ON
    s\" GET /api/items/p-secret?token=q-secret HTTP/1.1\r\nHost: x\r\nX-Secret: h-secret\r\nConnection: close\r\n\r\n" RAW-ONE
@@ -3776,6 +3787,14 @@ $20 constant ID-CAP               \ room for one request id
    s\" POST /api/uploads HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\nabcd\r\n5\r\n" RAW-ONE
    \ Its body stalls past the body timeout, which is answered with nothing.
    s\" POST /api/uploads HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nabc" RAW-ONE
+   \ One kept connection: a noted request, then a plain one.
+   RAW-OPEN {: conn:TCP4:connection :}
+   conn s\" GET /api/noted HTTP/1.1\r\nHost: x\r\n\r\n" RAW-SEND
+   conn S\" {\qservice\q:\qhttp-test\q}" RAW-COLLECT TTRUE
+   conn s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+   RAW-SEND
+   conn RAW-DRAIN
+   conn TCP4:CLOSE DROP-TCP-STATUS
    HTTP:STOP
    0 HTTP:BODY-TIMEOUT!
    T-LABEL-CLEAR ;
@@ -3788,21 +3807,26 @@ $20 constant ID-CAP               \ room for one request id
    READ-STDERR
    s" without HTTP:LOG a request writes no access line" T-LABEL
    ACCESS-LINES 0 T=
+   s" without HTTP:LOG, HTTP:NOTE writes nothing and answers false" T-LABEL
+   NOTES-TAKEN @ 0 T=
    T-LABEL-CLEAR ;
 
 
 \ LOG is set only while no server runs: this case's own server numbers its
-\ connections from 0, one request each, and the error bodies are JSON-ERROR's.
+\ connections from 0, one request each but the last, which has two, and the
+\ error bodies are JSON-ERROR's.
 : ACCESS-LOG-CASE ( -- )
    [: JSON-ERROR ;] HTTP:ON-ERROR
    UNLOGGED-CASE
    HTTP:LOG
+   s" on a task serving no request, HTTP:NOTE answers false" T-LABEL
+   s" unserved" HTTP:NOTE TFALSE
    ERR-PATH-MAKE
    ERR-PATH$ STDERR:CAPTURE
    [: LOGGED-SERVER ;] [: STDERR:;CAPTURE HTTP-TEST:UNLOG ;] finally
    READ-STDERR
    s" after HTTP:LOG every request read writes one access line" T-LABEL
-   ACCESS-LINES 8 T=
+   ACCESS-LINES 10 T=
    s" req r0-1 GET /api/items/{id} 200 53 B " ACCESS? TTRUE
    s" req r1-1 GET - 404 79 B " ACCESS? TTRUE
    s" req r2-1 - - 400 101 B " ACCESS? TTRUE
@@ -3811,6 +3835,13 @@ $20 constant ID-CAP               \ room for one request id
    s" req r5-1 HEAD - 404 0 B " ACCESS? TTRUE
    s" req r6-1 POST /api/uploads 413 109 B " ACCESS? TTRUE
    s" req r7-1 POST /api/uploads unanswered " ACCESS? TTRUE
+   s" a handler's notes join its access line in order, before the time" T-LABEL
+   s" req r8-1 GET /api/noted 200 23 B, first, second note " ACCESS? TTRUE
+   s" HTTP:NOTE answers true when its text joined the access line" T-LABEL
+   NOTES-TAKEN @ 2 T=
+   s" the next request on the connection has none of them" T-LABEL
+   s" req r8-2 GET /api/ping 200 23 B " ACCESS? TTRUE
+   s" after HTTP:LOG no secret is written" T-LABEL
    ERR$ s" secret" STR:CONTAINS? TFALSE
    T-LABEL-CLEAR ;
 

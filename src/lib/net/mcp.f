@@ -12,7 +12,11 @@
 \ each message it dispatches, a notification included, as one LOG:INFO line
 \ `mcp: <method>`, then a tools/call's params.name or a resources/read's params.uri when it
 \ is a string, written between its quotes as sent, never the arguments, without LOG;
-\ with it, one line after the answer, `req <id> <method> <target> -> <outcome> in <n> us`, at
+\ with it, one account after the answer. HANDLE's account of a message that did not
+\ fault is a note on its request's HTTP access line (HTTP:NOTE), `mcp <method> <target>
+\ -> <outcome> <n> us`; without HTTP:LOG each account is a line of its own. A fault's
+\ account, and each of ANSWER's, is a line of its own, `req <id> <method> <target>
+\ -> <outcome> in <n> us`, at
 \ LOG ERROR for a fault and LOG INFO otherwise. id is the HTTP:REQUEST-ID$ of HANDLE's
 \ request or the id ANSWER is given; method and target are as without LOG, `-` when no
 \ method was read; n is whole microseconds from the request's start or ANSWER's
@@ -35,7 +39,8 @@
 \ is that member's JSON text. A text past 4096 bytes is cut at a character boundary
 \ and followed by ` [<n> B]`, n its length.
 \ ANSWER answers one JSON-RPC message that came by another transport into a vector, as
-\ HANDLE answers a 2026-07-28 request with no transport headers, its log lines included.
+\ HANDLE answers a 2026-07-28 request with no transport headers, its account a line of
+\ its own.
 \ VISIBLE! hides a tool from a caller its hook rejects; it does not apply to resources,
 \ which every caller may list and read. A tools/call of a tool the caller cannot call,
 \ unknown or hidden, is -32602, as UNKNOWN-TOOL states.
@@ -293,8 +298,8 @@ STRUCTURE exchange DERIVE addr
    FIELD start n
    \ Where a fault's message, a -32603 reply's or a fault line's, is written.
    FIELD fault-texts nullable<VEC:vector<u8>>
-   \ Where a method error's message is copied for its log line, written after
-   \ the body returns.
+   \ Where a method error's message is copied for the message's account, written
+   \ after the body returns.
    FIELD error-texts nullable<VEC:vector<u8>>
    \ Where a tools/call's arguments are checked: `arguments`, then their
    \ violation or the text ADMIT gives them, which the body borrows.
@@ -303,6 +308,8 @@ STRUCTURE exchange DERIVE addr
    FIELD tool-errors nullable<VEC:vector<u8>>
    \ A decoded Mcp-Name.
    FIELD names nullable<VEC:vector<u8>>
+   \ Where HANDLE's note for its request's access line is written.
+   FIELD note nullable<VEC:vector<u8>>
 ;STRUCTURE
 
 HEAP EXCHANGES exchange
@@ -343,7 +350,8 @@ TASK:+USER OWN nullable<exchange>
    w EXCHANGE-ERROR-TEXTS DROP-VEC
    w EXCHANGE-CHECKED DROP-VEC
    w EXCHANGE-TOOL-ERRORS DROP-VEC
-   w EXCHANGE-NAMES DROP-VEC ;
+   w EXCHANGE-NAMES DROP-VEC
+   w EXCHANGE-NOTE DROP-VEC ;
 
 \ The message's record, made for it and given back with all it holds however it ends.
 : WITH-RECORD ( [ -- ] -- )
@@ -854,14 +862,18 @@ TASK:+USER OWN nullable<exchange>
 
 4096 constant TEXT-MAX    \ the most bytes of one text on a LOG line
 
-\ The text, or its first bytes up to TEXT-MAX cut at a character's start and
-\ then ` [<n> B]`, n its length.
-: TEXT-CUT+ ( str -- )
-   {: s:str :}
-   s STR:LEN TEXT-MAX <= if s LOG:TEXT+ exit then
+\ The text through the sink, or its first bytes up to TEXT-MAX cut at a
+\ character's start and then ` [<n> B]`, n its length.
+: CUT-TO ( str [ str -- ] -- )
+   {: s:str out :}
+   s STR:LEN TEXT-MAX <= if s out execute exit then
    s TEXT-MAX UTF8:FIT {: cut:n :}
-   s STR:DATA cut >str LOG:TEXT+
-   s"  [" LOG:TEXT+  s STR:LEN LOG:INT+  s"  B]" LOG:TEXT+ ;
+   s STR:DATA cut >str out execute
+   s"  [" out execute  s STR:LEN FMT:INT$ out execute
+   s"  B]" out execute ;
+
+\ CUT-TO onto the open LOG line.
+: TEXT-CUT+ ( str -- )  [: LOG:TEXT+ ;] CUT-TO ;
 
 
 \ `req <id> `, which opens each line under LOG.
@@ -1482,27 +1494,29 @@ TASK:+USER OWN nullable<exchange>
    s" " ;
 
 
-: TARGET+ ( -- )
+: TARGET+ ( [ str -- ] -- )
+   {: out :}
    TARGET-KEY$ {: key:str :}
    key STR:LEN 0= PARAMS$ STR:LEN 0= or if exit then
    \ JSON-RPC's params may be an array, which FIELD? rejects.
    PARAMS$ KIND JSON:T-OBJ <> if exit then
    PARAMS$ s" params" key FIELD? 0= if drop exit then
    dup KIND JSON:T-STR <> if drop exit then
-   s"  " LOG:TEXT+  UNQUOTED$ TEXT-CUT+ ;
+   s"  " out execute  UNQUOTED$ out CUT-TO ;
 
 
 : LOGGED ( -- )
    LOGGING @ 0<> if exit then
    LOG:INFO s" mcp" LOG:LINE
-   METHOD$ UNQUOTED$ TEXT-CUT+  TARGET+
+   METHOD$ UNQUOTED$ TEXT-CUT+  [: LOG:TEXT+ ;] TARGET+
    LOG:;LINE ;
 
 
-\ The method and target; `-` when no method was read.
-: CALL+ ( -- )
-   METHOD$ STR:LEN 0= if s" -" LOG:TEXT+ exit then
-   METHOD$ UNQUOTED$ TEXT-CUT+  TARGET+ ;
+\ The method and target, through the sink; `-` when no method was read.
+: CALL+ ( [ str -- ] -- )
+   {: out :}
+   METHOD$ STR:LEN 0= if s" -" out execute exit then
+   METHOD$ UNQUOTED$ out CUT-TO  out TARGET+ ;
 
 
 \ Whether the reply SEND began is a tool error.
@@ -1511,17 +1525,24 @@ TASK:+USER OWN nullable<exchange>
 \ Whether the reply's text may quote the message's arguments.
 : QUOTES? ( -- bool ) TOOL-ERROR? RECORD EXCHANGE-REPLY @ UNREAD-REPLY = or ;
 
-\ The reply SEND began, without its text.
-: REPLY+ ( -- )
-   TOOL-ERROR? if s" tool error" LOG:TEXT+ exit then
-   ERROR? if s" error " LOG:TEXT+  RECORD EXCHANGE-CODE @ LOG:INT+ exit then
-   s" ok" LOG:TEXT+ ;
+\ The reply SEND began, without its text, through the sink.
+: REPLY+ ( [ str -- ] -- )
+   {: out :}
+   TOOL-ERROR? if s" tool error" out execute exit then
+   ERROR? if
+      s" error " out execute
+      RECORD EXCHANGE-CODE @ FMT:INT$ out execute exit
+   then
+   s" ok" out execute ;
 
-\ A failed reply's text.
-: WHY+ ( -- )
-   s" : " LOG:TEXT+
-   RECORD EXCHANGE-REPLY @ STALE-REPLY = if [: LOG:TEXT+ ;] STALE-PARTS exit then
-   TEXT$ TEXT-CUT+ ;
+\ A failed reply's text, through the sink.
+: WHY+ ( [ str -- ] -- )
+   {: out :}
+   s" : " out execute
+   RECORD EXCHANGE-REPLY @ STALE-REPLY = if
+      [: out execute ;] STALE-PARTS exit
+   then
+   TEXT$ out CUT-TO ;
 
 \ The reason the throw stated, else the code's declared text.
 : STATED$ ( str n -- str )
@@ -1546,21 +1567,24 @@ TASK:+USER OWN nullable<exchange>
 : READ-REJECTED? ( n -- bool )
    E-HTTP-BODY-READ = STAGE-IDLE STAGE? and ;
 
-\ The record's outcome, given the reason the throw stated and the message's
-\ fault or 0. A rejected body read is the status HTTP answers it with, never a
-\ fault, and `unanswered` when HTTP answers nothing.
-: OUTCOME+ ( str n -- )
-   {: why:str code:n :}
+\ The record's outcome through the sink, given the reason the throw stated and
+\ the message's fault or 0. A rejected body read is the status HTTP answers it
+\ with, never a fault, and `unanswered` when HTTP answers nothing.
+: OUTCOME+ ( str n [ str -- ] -- )
+   {: why:str code:n out :}
    code READ-REJECTED? if
       RECORD EXCHANGE-FROM @ HTTP:BODY-REJECTION {: status:n :}
-      status 0= if s" unanswered" LOG:TEXT+ exit then
-      s" rejected " LOG:TEXT+  status LOG:INT+ exit
+      status 0= if s" unanswered" out execute exit then
+      s" rejected " out execute  status FMT:INT$ out execute exit
    then
-   code 0<> if s" fault " LOG:TEXT+  why code STATED$ code FAULT$ TEXT-CUT+ exit then
+   code 0<> if
+      s" fault " out execute
+      why code STATED$ code FAULT$ out CUT-TO exit
+   then
    STAGE-SENT STAGE? if
-      REPLY+  ERROR? QUOTES? 0= and if WHY+ then exit
+      out REPLY+  ERROR? QUOTES? 0= and if out WHY+ then exit
    then
-   s" notified" LOG:TEXT+ ;
+   s" notified" out execute ;
 
 \ A tools/call's params.arguments as sent, when params is an object that has
 \ them, under the id text.
@@ -1582,29 +1606,86 @@ TASK:+USER OWN nullable<exchange>
    {: id:str code:n :}
    code 0<> STAGE-SENT STAGE? 0= or if exit then
    QUOTES? 0= if exit then
-   LOG:DEBUG s" mcp" LOG:LINE  id REQ+  REPLY+ WHY+  LOG:;LINE ;
+   LOG:DEBUG s" mcp" LOG:LINE  id REQ+
+   [: LOG:TEXT+ ;] REPLY+  [: LOG:TEXT+ ;] WHY+
+   LOG:;LINE ;
 
-\ ` in <n> us`, n the whole microseconds since the TIME:MONO-NS reading.
-: ELAPSED+ ( n -- )
-   s"  in " LOG:TEXT+  TIME:MONO-NS swap - 1000 / LOG:INT+  s"  us" LOG:TEXT+ ;
+\ The whole microseconds since the message's TIME:MONO-NS reading.
+: MICROS ( -- n )  TIME:MONO-NS RECORD EXCHANGE-START @ - 1000 / ;
+
+\ ` in <n> us`, n the message's MICROS.
+: ELAPSED+ ( -- )
+   s"  in " LOG:TEXT+  MICROS LOG:INT+  s"  us" LOG:TEXT+ ;
+
+\ Whether the account of the message is at info, given its fault or 0.
+: INFO-LEVEL? ( n -- bool )
+   {: code:n :}
+   code 0= code READ-REJECTED? or ;
 
 \ The level of the line for the message's fault or 0.
 : LEVEL ( n -- LOG:level )
-   {: code:n :}
-   code 0= code READ-REJECTED? or if LOG:INFO exit then
+   INFO-LEVEL? if LOG:INFO exit then
    LOG:ERROR ;
 
-\ With LOG, the message's line under the id text, given the reason the throw
+\ `<method> <target> -> <outcome>` through the sink, given the reason the
+\ throw stated and the message's fault or 0.
+: SUMMARY+ ( str n [ str -- ] -- )
+   {: why:str code:n out :}
+   out CALL+  s"  -> " out execute  why code out OUTCOME+ ;
+
+\ The message's line of its own under the id text, given the reason the throw
 \ stated and its fault or 0.
+: OWN-LINE ( str str n -- )
+   {: id:str why:str code:n :}
+   code LEVEL s" mcp" LOG:LINE  id REQ+
+   why code [: LOG:TEXT+ ;] SUMMARY+  ELAPSED+
+   LOG:;LINE ;
+
+\ The message's note on its request's HTTP access line, `mcp <summary> <n>
+\ us`, given the reason the throw stated and its fault or 0, and whether the
+\ line took it.
+: NOTED ( str n -- bool )
+   {: why:str code:n :}
+   RECORD EXCHANGE-NOTE MADE-VEC {: v:^ :}
+   s" mcp " v VEC:APPEND
+   why code [: v VEC:APPEND ;] SUMMARY+
+   s"  " v VEC:APPEND  MICROS FMT:INT$ v VEC:APPEND  s"  us" v VEC:APPEND
+   v VEC:BYTES HTTP:NOTE ;
+
+\ NOTED, false when its room is rejected: the line of its own then carries
+\ the account, and LOG keeps it or marks it lost.
+: NOTED? ( str n -- bool )
+   {: why:str code:n :}
+   [: why code NOTED ;] catch {: failed:n :}
+   failed 0<> if
+      failed E-MEM-MAP <> if failed throw then
+      drop false
+   then ;
+
+\ The debug lines that may quote the message, under the id text, given its
+\ fault or 0.
+: DEBUG-LOGGED ( str n -- )
+   {: id:str code:n :}
+   id ARGUMENTS-LOGGED
+   id code WHY-LOGGED ;
+
+\ With LOG, ANSWER's message's line under the id text, given the reason the
+\ throw stated and its fault or 0.
 : MESSAGE-LOGGED ( str str n -- )
    {: id:str why:str code:n :}
    LOGGING @ 0= if exit then
-   code LEVEL s" mcp" LOG:LINE  id REQ+
-   CALL+  s"  -> " LOG:TEXT+  why code OUTCOME+
-   RECORD EXCHANGE-START @ ELAPSED+
-   LOG:;LINE
-   id ARGUMENTS-LOGGED
-   id code WHY-LOGGED ;
+   id why code OWN-LINE
+   id code DEBUG-LOGGED ;
+
+\ With LOG, HANDLE's message's account: a note on its request's access line
+\ at info, else, or when HTTP writes no note, a line under the id text, given
+\ the reason the throw stated and its fault or 0.
+: REQUEST-LOGGED ( str str n -- )
+   {: id:str why:str code:n :}
+   LOGGING @ 0= if exit then
+   code INFO-LEVEL? if why code NOTED? else false then
+   0= if id why code OWN-LINE then
+   id code DEBUG-LOGGED ;
 
 \ The reply to the method Habu answers itself that the comparison finds the name to be, and
 \ true; else a reply that does nothing, and false. The 2026-07-28 era has no ping.
@@ -1718,7 +1799,7 @@ TASK:+USER OWN nullable<exchange>
    code REASON:TEXT$ {: why:str :}
    code FAULT-OF {: fault:n :}
    [: why code FAULTED ;]
-   [: answer HTTP:REQUEST-ID$ why fault MESSAGE-LOGGED ;] finally ;
+   [: answer HTTP:REQUEST-ID$ why fault REQUEST-LOGGED ;] finally ;
 
 \ The status of the reply HANDLE wrote; a 2025-11-25 notification, answered
 \ 202 at once, has none.
@@ -1775,8 +1856,9 @@ public
    INSTRUCTIONS ! ;
 
 
-\ From the next HTTP:START on each message answered writes its LOG lines; it lasts
-\ across STOP, until RESET. E-STATE while HTTP serves.
+\ From the next HTTP:START on each message answered is logged: HANDLE's info
+\ account as a note on its request's access line under HTTP:LOG, else as a
+\ line of its own; it lasts across STOP, until RESET. E-STATE while HTTP serves.
 : LOG ( -- )
    HTTP:RUNNING? if E-STATE throw then
    1 LOGGING ! ;
@@ -1867,7 +1949,7 @@ public
 
 
 \ A method body's JSON-RPC error in place of its result, status 200 over HTTP: code, message
-\ and data, a JSON object, else E-SCHEMA. The message is copied for the line logged later.
+\ and data, a JSON object, else E-SCHEMA. The message is copied for the account logged later.
 : METHOD-ERROR ( n str str -- )
    {: code:n msg:str data:str :}
    METHOD? 0= if E-STATE throw then
@@ -1916,7 +1998,7 @@ public
 \ Answers one MCP request whose authentication and Origin the host has checked.
 \ A malformed envelope is -32600, missing or malformed params -32602, invalid
 \ JSON -32700. A body read HTTP:BODY$ does not complete leaves HANDLE as
-\ E-HTTP-BODY-READ, its line at info, and HTTP answers the read's rejection.
+\ E-HTTP-BODY-READ, its account at info, and HTTP answers the read's rejection.
 \ Any other throw, a tool body's included, is -32603 Internal error, status
 \ 500, its message the code with its declared name and text, in place of any
 \ result; one while that reply is written leaves HANDLE.

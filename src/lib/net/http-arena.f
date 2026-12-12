@@ -2,9 +2,10 @@
 \ (src/lib/net/http.f): one record per accepted connection, holding its task,
 \ its socket and what its request parses and answers, with one OS-backed span
 \ carved into the input buffer, the fixed buffers and the headers of three
-\ growing ones; the JSON vector and the header and segment vectors are held
-\ beside it, the JSON vector taking room only as a response is written into
-\ it, and the request body owns a block while a request is live.
+\ growing ones; the JSON vector, the header and segment vectors and the notes
+\ vector are held beside it, the JSON vector taking room only as a response is
+\ written into it and the notes vector only while a request has notes, and the
+\ request body owns a block while a request is live.
 \ STORAGE CLASS. Records on the heap, made by the listener as it accepts and
 \ freed once the connection's task is joined; the running task's record is a
 \ TASK:+USER slot.
@@ -134,6 +135,8 @@ STRUCTURE conn DERIVE addr
    FIELD segment-n n          \ segments the matched route bound
    FIELD segments ^VEC:vector<segment> \ MAX-SEGMENTS entries
    FIELD route-at n           \ the matched route, -1 while none
+   \ The request's notes for its access line.
+   FIELD notes ^VEC:vector<u8>
    FIELD keep-alive n
    FIELD status n
    FIELD body-ptr ^u8         \ the response body, owned elsewhere
@@ -292,7 +295,8 @@ private
    HEAP:ALLOCATOR MAX-HEADERS [type] header VEC:NEW
       rec CONN-HEADERS !
    HEAP:ALLOCATOR MAX-SEGMENTS [type] segment VEC:NEW
-      rec CONN-SEGMENTS ! ;
+      rec CONN-SEGMENTS !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW rec CONN-NOTES ! ;
 
 
 \ The record of a connection and its number, otherwise zeroed: no span or
@@ -333,6 +337,7 @@ private
    then
    rec CONN-HEADERS @ VEC:DELETE
    rec CONN-SEGMENTS @ VEC:DELETE
+   rec CONN-NOTES @ VEC:DELETE
    rec CONNS-RELEASE ;
 
 

@@ -6,7 +6,11 @@
 \ the body is read when the handler asks for it (BODY$), and one it leaves
 \ unread closes the connection after the answer. After LOG, every request
 \ read writes one LOG INFO access line, and a connection that ends before its
-\ first request writes one line saying why.
+\ first request writes one line saying why. A handler adds to its request's
+\ access line with NOTE: the notes, each `, <text>` in call order, follow the
+\ outcome and precede the milliseconds, so what the handler knows of the
+\ request joins its one line. They live in the request's record with its other
+\ per-request text and are emptied once the line is written.
 \ A connection's task ends with its connection. HTTP's cleanup, the last the
 \ task runs, pushes its record on ENDED and wakes the listener, which joins
 \ the task and frees it and the record. spec/HttpServe.tla is the machine of
@@ -363,7 +367,22 @@ ENUM opening opened ended late broken stopped ;ENUM
    s"  " LOG:TEXT+ ;
 
 
+\ The request's notes, as NOTE gave them, in one text.
+: NOTES+ ( ^conn -- ) {: rec:^conn :}
+   rec CONN-NOTES @ {: v:^ :}
+   v VEC:COUNT 0= if exit then
+   v VEC:BYTES LOG:TEXT+ ;
+
+
+\ The notes given back with their room: a record between requests holds none.
+: NOTES-EMPTY ( ^conn -- ) {: rec:^conn :}
+   rec CONN-NOTES @ {: v:^ :}
+   v 0 VEC:RESIZE
+   v 0 VEC:TRIM ;
+
+
 : ;ACCESS-LINE ( ^conn -- ) {: rec:^conn :}
+   rec NOTES+
    s"  in " LOG:TEXT+
    rec START-NS@ TIME:ELAPSED-MS LOG:INT+
    s"  ms" LOG:TEXT+
@@ -393,8 +412,9 @@ ENUM opening opened ended late broken stopped ;ENUM
    ;MATCH ;
 
 
-\ Writes the line owed to a request given an id and makes the record unrequested;
-\ SENT moves it to undelivered, then delivered, and TAKE-OVER to handed-off.
+\ Writes the line owed to a request given an id, its notes included, and makes
+\ the record unrequested with no notes; SENT moves it to undelivered, then
+\ delivered, and TAKE-OVER to handed-off.
 : ACCESS-LOG ( ^conn -- ) {: rec:^conn :}
    LOGGING @ 0<> if
       rec ACCESS-STATE@
@@ -419,6 +439,7 @@ ENUM opening opened ended late broken stopped ;ENUM
          ENDOF
       ;MATCH
    then
+   rec NOTES-EMPTY
    construct access unrequested rec ACCESS-STATE! ;
 
 
@@ -1182,11 +1203,33 @@ public
 \ request did not give, and the route of a request no route matched, is `-`.
 \ In place of `<status> <n> B`, a send that failed writes `<status> unsent`, a
 \ connection its handler took `taken`, and a request given no answer
-\ `unanswered`. No header value is written. It lasts across STOP; E-STATE
+\ `unanswered`. The request's NOTE texts follow that, each as `, <text>`, before
+\ ` in <ms> ms`. No header value is written. It lasts across STOP; E-STATE
 \ while running.
 : LOG ( -- )
    NOT-RUNNING
    1 LOGGING ! ;
+
+\ Appends `, ` and the text, copied, to the access line of the request the
+\ calling task serves, handed off or not, after the notes given before it; it is
+\ escaped as LOG:TEXT+ escapes a text. It answers true when it did; with no
+\ request served, or without LOG, it writes nothing and answers false. A
+\ rejected allocation throws E-MEM-MAP and writes nothing.
+: NOTE ( str -- bool ) {: text:str :}
+   LOGGING @ 0= if false exit then
+   MY-CONN @ MATCH nullable
+      none OF false ENDOF
+      some OF {: rec:^conn :}
+         rec IN-REQUEST? if
+            rec CONN-NOTES @ {: v:^ :}
+            v  v VEC:COUNT 2 + text STR:LEN +  VEC:RESERVE
+            s" , " v VEC:APPEND  text v VEC:APPEND
+            true
+         else
+            false
+         then
+      ENDOF
+   ;MATCH ;
 
 \ Configure the incoming body bound before START. Zero accepts only empty
 \ bodies; the setting persists across STOP and a failed START.
