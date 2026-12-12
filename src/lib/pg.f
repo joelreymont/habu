@@ -36,9 +36,12 @@
 \ outcome with SQLSTATE and message, and DETAIL$, CONTEXT$ and CONSTRAINT$ read
 \ its DETAIL, its CONTEXT and its constraint name. A TASK:HALT ends a wait and
 \ leaves the connection to the task's own cleanup: CLOSE, or ABANDON under a
-\ halt. A failed wait outside a COPY, on a connection libpq still holds, and a
-\ halt in WITH-TRANSACTION's body leave it open, marked for a reset
-\ (LEAVE-OPEN), its statement running on until its owner's CLOSE cancels it.
+\ halt. A wait past the connection's DEADLINE! bound, in any operation, closes
+\ the connection with no cancel, so LIVE? answers false and the server ends its
+\ statement within the check interval. Any other failed wait outside a COPY or
+\ a pipeline, on a connection libpq still holds, and a halt in
+\ WITH-TRANSACTION's body leave it open, marked for a reset (LEAVE-OPEN), its
+\ statement running on until its owner's CLOSE cancels it.
 \ Each WITH- word runs one operation and the body over its result,
 \ WITH-PIPELINE over each result it hands over, then clears it whether the body
 \ returns or throws; the body hands the token back. The token does not survive
@@ -122,7 +125,7 @@ public
    ERROR:CODE E-TRANSACTION
 -9256 s" a handle another task owns or an image restore invalidated, a scope's token cleared or not handed back"
    ERROR:CODE E-HANDLE
--9560 s" a wait past its bound: the connection's DEADLINE! bound, which closed it only in a COPY or a pipeline, or CANCEL's, which left it open with the request perhaps sent"
+-9560 s" a wait past its bound: the connection's DEADLINE! bound, which closed the connection, or CANCEL's, which left it open with the request perhaps sent"
    ERROR:CODE E-DEADLINE
 -9562 s" the connection closed under the operation: libpq reported it lost or answered out of a pipeline's order, or the server ended the session"
    ERROR:CODE E-LOST
@@ -1636,11 +1639,14 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 : LEAVE-OPEN ( n -- ) 1 swap DIRTY! ;
 
 
-\ A failed wait leaves the protocol mid-exchange. A connection still connecting
-\ closes; any other is left open (LEAVE-OPEN). One libpq reports bad has no
-\ socket, so WAITING closed it before any wait began.
-: WAIT-FAILED ( n -- ) {: slot:n :}
+\ A failed wait leaves the protocol mid-exchange, its throw code n. A connection
+\ still connecting closes; a wait past the connection's bound closes it with no
+\ cancel, and the server ends the statement within the check interval; any
+\ other, a halt included, is left open (LEAVE-OPEN). One libpq reports bad has
+\ no socket, so WAITING closed it before any wait began.
+: WAIT-FAILED ( n n -- ) {: slot:n code:n :}
    slot EXCHANGE@ CONNECTING? if slot ABANDON-SLOT exit then
+   code E-DEADLINE = if slot FINISH-SLOT exit then
    slot LEAVE-OPEN ;
 
 
@@ -1648,7 +1654,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    {: waited:bool socket:fd events:n slot:n deadline:n :}
    socket events deadline waited [: WAIT-EVENT ;] catch {: code:n :}
    2drop 2drop   \ WAIT-EVENT's cells, stale after a caught throw
-   code 0<> if slot WAIT-FAILED OP-START code throw then ;
+   code 0<> if slot code WAIT-FAILED OP-START code throw then ;
 
 
 \ Takes and answers whether the operation has waited.
@@ -2832,7 +2838,7 @@ STRUCTURE pipe DERIVE addr
 
 
 \ The pipeline's deadline bounds the wait; PIPE-END closes the connection a
-\ failed wait leaves.
+\ failed wait leaves, an expiry included, with no cancel.
 : PIPE-WAIT ( ^pipe n -- ) {: p events:n :}
    p PIPE-SLOT @ {: slot:n :}
    slot CONN-PG@ LIB-SOCKET {: socket:n :}
@@ -3293,7 +3299,8 @@ public
 
 
 \ Bounds the whole wait of each later operation from its start, but not CONNECT,
-\ AWAIT or the NOTIFIED words. An expiry sends the server no cancel.
+\ AWAIT or the NOTIFIED words. An expiry closes the connection and sends no
+\ cancel; the server ends the statement within the check interval.
 : DEADLINE! ( connection ms -- )
    {: handle:connection bound:ms :}
    handle CONN-SLOT {: slot:n :}

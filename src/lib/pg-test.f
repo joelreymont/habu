@@ -990,6 +990,21 @@ variable END-TEXT-U
    mono-ns swap - TIME:NS-PER-MS / ;
 
 
+\ The backend checks for its client every second while its statement runs, so
+\ one whose client closed is gone within this; one that never checks runs on.
+3000 constant CHECKED-MS
+
+\ True once backend pid is gone, false when it is still there after ms.
+: GONE-WITHIN? ( PG:connection n n -- bool ) {: c pid:n ms:n :}
+   mono-ns {: started:n :}
+   [: c pid GONE? started ELAPSED-MS ms >= or ;] TEST-WAIT:POLL
+   c pid GONE? ;
+
+\ A connection a failed case left open, closed so the run goes on.
+: CLOSE-LEFT ( PG:connection -- ) {: c :}
+   c PG:LIVE? if c PG:CLOSE then ;
+
+
 200 constant BOUND-MS
 \ A bound no run of this file reaches, so work inside it completes however
 \ loaded the machine.
@@ -1018,15 +1033,16 @@ variable END-TEXT-U
    started ELAPSED-MS {: took:n :}
    code E-DEADLINE T=
    took BOUND-MS >= TTRUE
-   c PG:LIVE? TTRUE
+   c PG:LIVE? TFALSE
    c ;
 
 : ENDLESS-RESULT ( PG:connection -- PG:connection )
    dup s" select pg_sleep('infinity')" [: ;] WITH-RESULT ;
 
 \ The reply cannot be there at the one poll a passed bound makes, so the
-\ operation expires; a wait for the reply would never end. CLOSE comes before
-\ the backend may have read the statement, and the backend still ends.
+\ operation expires; a wait for the reply would never end. The expiry's close
+\ comes before the backend may have read the statement, and the backend still
+\ ends.
 : PASSED-EXPIRY ( PG:connection n -- ) {: w bound:n :}
    OPEN {: c :}
    c BACKEND {: pid:n :}
@@ -1034,9 +1050,34 @@ variable END-TEXT-U
    c DEADLINE@ MS>N bound T=
    c [: ENDLESS-RESULT ;] catch {: stale code:n :}
    code E-DEADLINE T=
-   c PG:LIVE? TTRUE
-   c PG:CLOSE
-   w pid AWAIT-GONE ;
+   c PG:LIVE? TFALSE
+   w pid CHECKED-MS GONE-WITHIN? TTRUE
+   c CLOSE-LEFT ;
+
+\ An advisory lock taken inside a transaction, as a job claim takes one.
+: XACT-LOCK ( PG:connection -- PG:connection )
+   dup s" select pg_advisory_xact_lock(4242)" [: ;] WITH-RESULT ;
+
+: TX-XACT-LOCK ( PG:connection -- PG:connection )
+   dup [: XACT-LOCK ;] WITH-TRANSACTION ;
+
+\ A lock wait past its bound while a holds the lock: the expiry closes the
+\ connection, and the backend's check for its client ends it while a still
+\ holds the lock. g, outside a's transaction, watches b's backend.
+: LOCK-EXPIRY-CASES ( PG:connection -- ) {: g :}
+   s" an expiry in a transaction's lock wait closes it while the lock is held" T-LABEL
+   OPEN {: a :}  OPEN {: b :}
+   b BACKEND {: b-pid:n :}
+   a s" begin" EXEC-OK
+   a XACT-LOCK drop
+   b BOUND-MS >MS DEADLINE!
+   b [: TX-XACT-LOCK ;] catch {: stale-b b-code:n :}
+   b-code E-DEADLINE T=
+   b PG:LIVE? TFALSE
+   g b-pid CHECKED-MS GONE-WITHIN? TTRUE
+   b CLOSE-LEFT
+   a s" commit" EXEC-OK
+   a PG:CLOSE ;
 
 \ Each connection meant to expire gets BOUND-MS right before the operation
 \ meant to expire and runs every other operation with no bound, so only that
@@ -1048,19 +1089,18 @@ variable END-TEXT-U
    OPEN {: g :}
    w s" drop table if exists pqtdeadline" EXEC-OK
    w s" create table pqtdeadline (id int)" EXEC-OK
-   s" a wait past its deadline throws, the connection open" T-LABEL
+   s" a wait past its deadline throws and closes the connection" T-LABEL
    OPEN {: c :}
    c BACKEND {: c-pid:n :}
    w s" begin" EXEC-OK
    w s" lock table pqtdeadline in exclusive mode" EXEC-OK
    c BOUND-MS >MS DEADLINE!
    c EXPIRY drop
-   \ CLOSE keeps the socket open until the insert has ended, so only CLOSE's
-   \ one cancel ends the insert; one still reading its command would drop it.
-   s" the owner's CLOSE cancels the statement an expiry left" T-LABEL
-   c g c-pid AWAIT-HELD-LOCK
-   c PG:CLOSE
-   g c-pid AWAIT-GONE
+   \ The expiry sends no cancel, so only the backend's check for its client
+   \ ends the insert while w holds the lock.
+   s" the server ends the statement an expiry closed" T-LABEL
+   g c-pid CHECKED-MS GONE-WITHIN? TTRUE
+   c CLOSE-LEFT
    w s" rollback" EXEC-OK
    w s" select count(*) from pqtdeadline" SCALAR 0 T=
    s" one bound covers every wait of an operation" T-LABEL
@@ -1068,18 +1108,19 @@ variable END-TEXT-U
    whole BOUND-MS >MS DEADLINE!
    whole [: SPLIT-WAITS ;] catch {: stale-whole whole-code:n :}
    whole-code E-DEADLINE T=
-   whole PG:CLOSE
-   s" an expiry inside a transaction body leaves it open" T-LABEL
+   whole PG:LIVE? TFALSE
+   whole CLOSE-LEFT
+   s" an expiry inside a transaction body closes the connection" T-LABEL
    OPEN {: t :}
    t BACKEND {: tx-pid:n :}
    w s" begin" EXEC-OK
    w s" lock table pqtdeadline in exclusive mode" EXEC-OK
    t [: TX-EXPIRY ;] catch {: stale-tx tx-code:n :}
    tx-code E-DEADLINE T=
-   t PG:LIVE? TTRUE
-   t g tx-pid AWAIT-HELD-LOCK
-   t PG:CLOSE
-   g tx-pid AWAIT-GONE
+   t PG:LIVE? TFALSE
+   g tx-pid CHECKED-MS GONE-WITHIN? TTRUE
+   t CLOSE-LEFT
+   g LOCK-EXPIRY-CASES
    g PG:CLOSE
    w s" rollback" EXEC-OK
    w s" select count(*) from pqtdeadline" SCALAR 0 T=
@@ -3077,16 +3118,6 @@ variable WARN-LINES
 : ABANDON-KEEP ( PG:connection -- PG:connection )
    dup PG:ABANDON ;
 
-
-\ The backend's next check for its client, a second apart, ends it; a backend
-\ that never checks waits for the lock as long as w holds it.
-3000 constant CHECKED-MS
-
-\ True once backend pid is gone, false when it is still there after ms.
-: GONE-WITHIN? ( PG:connection n n -- bool ) {: c pid:n ms:n :}
-   mono-ns {: started:n :}
-   [: c pid GONE? started ELAPSED-MS ms >= or ;] TEST-WAIT:POLL
-   c pid GONE? ;
 
 \ ABANDON sends no cancel, so only the closed socket can end the insert while w
 \ holds the lock; g, outside w's transaction, sees the backend go.
