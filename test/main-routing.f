@@ -95,7 +95,7 @@ DYNAMIC-BUFFER PADDED u8
 : VERSION ( -- )
    S\" s\" PIPE\" type cr\n" [: s" --version" GE-ARG+ ;] RUN
    s" version reports without running stdin" GE-EXPECT-OK
-   s" hb " s" version names the engine" GE-EXPECT-OUT-HAS
+   s" 🐍 Habu — Checked Forth " s" version names the product" GE-EXPECT-OUT-HAS
    s" PIPE" s" version does not interpret its stdin" GE-EXPECT-OUT-LACKS
    s" " s" version writes no diagnostics" GE-EXPECT-ERR ;
 

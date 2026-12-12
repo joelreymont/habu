@@ -324,7 +324,7 @@ private
 
 public
 
-\ The editor redraws "habu> " per key, so only a prompt after the answer shows
+\ The editor redraws "🐍> " per key, so only a prompt after the answer shows
 \ the child raw again; a ^D sent before it is read cooked and dropped as a NUL.
 : WAIT-AFTER ( str str -- bool ) {: hs:str ts:str :}
    [: hs ts AFTER? ;] WAIT-UNTIL ;
@@ -338,8 +338,8 @@ public
 \ The answer is the line just before the editor redraws its prompt: neither
 \ the echo nor the line's own output can end there.
 : WAIT-ANSWER ( -- bool )
-   s\"  ok\r\n\r\x1B[Khabu> " {: s:str :}
-   [: s IN-BUF?  s\" ?\r\n\r\x1B[Khabu> " IN-BUF? or ;]
+   s\"  ok\r\n\r\x1B[K🐍> " {: s:str :}
+   [: s IN-BUF?  s\" ?\r\n\r\x1B[K🐍> " IN-BUF? or ;]
    WAIT-UNTIL
    s IN-BUF? and ;
 

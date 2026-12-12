@@ -51,7 +51,7 @@ variable BUILD-REVISION-U
 : VERSION$ ( -- str ) s" 1.3.0" ;
 
 : SHOW-VERSION ( -- )
-   s" hb " type VERSION$ type s"  (" type
+   s" 🐍 Habu — Checked Forth " type VERSION$ type s"  (" type
    BUILD-REVISION-U @ dup 0= if drop s" unknown"
    else BUILD-REVISION swap >str then type
    s" )" type cr ;
@@ -391,7 +391,7 @@ variable PROFILE-N
       TAKE-FLAGS if [: CHECK-ROUTED ;] ERROR:TOP-LEVEL exit then
       ARGC 1 > if [: ARGV-BASE ARGC RUN ;] ERROR:TOP-LEVEL exit then
    then
-   [: LINE-EDITOR:TTY? if REPL else STDIN true RUN-ROOT then ;] ERROR:TOP-LEVEL ;
+   [: LINE-EDITOR:TTY? if SHOW-VERSION REPL else STDIN true RUN-ROOT then ;] ERROR:TOP-LEVEL ;
 
 \ Normal completion follows die's deliberate exit path, which runs the hook.
 : MAIN ( -- )

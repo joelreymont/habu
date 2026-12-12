@@ -19,7 +19,7 @@ using PTY-HARNESS
 
 : OPEN ( -- bool )
    ENGINE-CANDIDATE:PATH$ SPAWN-ON-PTY
-   s" habu> " WAIT-FOR ;
+   s" 🐍> " WAIT-FOR ;
 
 \ Reap the child and assert it exited with code want. The terminal carries both
 \ streams, and its buffer holds what the reap drained; a signal fails the case.
@@ -109,7 +109,7 @@ using PTY-HARNESS
       s" FUNCTION: FNL-PID getpid ( -- n )" STEP TTRUE
       BUF-CLEAR s" 1 drop FUNCTION: FNL-PPID getppid ( -- n )" SEND-LINE
       s" E-UNCLOSED" WAIT-FOR TTRUE
-      s" E-UNCLOSED" s" habu> " WAIT-AFTER TTRUE
+      s" E-UNCLOSED" s" 🐍> " WAIT-AFTER TTRUE
       s" error[E-UNCLOSED]" s" `FUNCTION:` is still open" AFTER? TTRUE
       s" error[E-UNCLOSED]" s" | FUNCTION: FNL-PID getpid ( -- n )" AFTER? TTRUE
       s" error[E-UNCLOSED]" s" error[E-UNCLOSED]" AFTER? TFALSE
@@ -136,7 +136,7 @@ using PTY-HARNESS
    OPEN dup TTRUE if
       BUF-CLEAR s" : REJECT-X ( -- ) NO-SUCH-WORD ;" SEND-LINE
       s" E-UNDEFINED" WAIT-FOR TTRUE
-      s" E-UNDEFINED" s" habu> " WAIT-AFTER
+      s" E-UNDEFINED" s" 🐍> " WAIT-AFTER
       {: resumed:bool :}
       resumed TTRUE
       resumed if
@@ -155,14 +155,14 @@ using PTY-HARNESS
 : ZERO-THROW-CASE ( -- )
    OPEN dup TTRUE if
       s" 5 5 - throw" STEP TFALSE
-      s\" ?\r\n\r\x1B[Khabu> " IN-BUF? TTRUE
+      s\" ?\r\n\r\x1B[K🐍> " IN-BUF? TTRUE
       s" : AFTER-ZERO ( -- n ) 56 ;" STEP TTRUE
       s" AFTER-ZERO ." STEP TTRUE
       s" 56" IN-BUF? TTRUE
       s\" s\" nofile.f\"" STEP TTRUE
       BUF-CLEAR s" included   " SEND-LINE
       s" E-MISSING-SOURCE" WAIT-FOR TTRUE
-      s" E-MISSING-SOURCE" s" habu> " WAIT-AFTER TTRUE
+      s" E-MISSING-SOURCE" s" 🐍> " WAIT-AFTER TTRUE
       s" --> <input>:1:1" IN-BUF? TTRUE
       4 SEND-BYTE
    then
@@ -197,13 +197,13 @@ using PTY-HARNESS
    then
    9 EXIT=
    s" neg" IN-BUF? TTRUE
-   s" neg" s" habu> " AFTER? TFALSE ;
+   s" neg" s" 🐍> " AFTER? TFALSE ;
 
 \ A using opened on one line remains active after an unrelated rejected line; a
 \ rejected line that closed it and filled its slot with another puts both back.
 : USING-CASE ( -- )
    ENGINE-CANDIDATE:PATH$ SPAWN-ON-PTY
-   s" habu> " WAIT-FOR TTRUE
+   s" 🐍> " WAIT-FOR TTRUE
    s" package REPL-PERSIST public : TWICE ( n -- n ) 2 * ; ;package" STEP TTRUE
    s" using REPL-PERSIST" STEP TTRUE
    s" 21 TWICE ." STEP TTRUE
@@ -213,7 +213,7 @@ using PTY-HARNESS
    s" 33" IN-BUF? TTRUE
    BUF-CLEAR s" 5 NO-SUCH-WORD" SEND-LINE
    s" error[E-UNDEFINED]" s" `NO-SUCH-WORD`" WAIT-AFTER TTRUE
-   s" `NO-SUCH-WORD`" s" habu> " WAIT-AFTER TTRUE
+   s" `NO-SUCH-WORD`" s" 🐍> " WAIT-AFTER TTRUE
    s" depth ." STEP TTRUE
    s" 0" IN-BUF? TTRUE
    s" 22 TWICE ." STEP TTRUE

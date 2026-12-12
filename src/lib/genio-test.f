@@ -643,7 +643,7 @@ variable TYPE-CLOSES
 
 : REPL-ENDING ( -- n )
    begin
-      s\"  ok\r\n\r\x1B[Khabu> " PTY-HARNESS:IN-BUF? if REPL-AT-TTY exit then
+      s\"  ok\r\n\r\x1B[K🐍> " PTY-HARNESS:IN-BUF? if REPL-AT-TTY exit then
       s" DEVICE-AFTER" s\"  ok\r\n ok\r\n" PTY-HARNESS:AFTER? if REPL-LOOPED exit then
       PTY-HARNESS:MASTER-FD PTY-HARNESS:READ-STEP 0 < if REPL-HUNG-UP exit then
    again ;
@@ -656,7 +656,7 @@ variable TYPE-CLOSES
 : T-REPL-DEVICE ( -- )
    s" the REPL reads the input device's lines and ends at its end of input" T-LABEL
    ENGINE-CANDIDATE:PATH$ PTY-HARNESS:SPAWN-ON-PTY
-   s" habu> " PTY-HARNESS:WAIT-FOR dup TTRUE if
+   s" 🐍> " PTY-HARNESS:WAIT-FOR dup TTRUE if
       PTY-HARNESS:BUF-CLEAR
       s" include test/fixtures/genio-repl-device.f" PTY-HARNESS:SEND-LINE
       REPL-ENDING {: how:n :}

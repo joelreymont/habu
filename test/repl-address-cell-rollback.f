@@ -8,12 +8,12 @@ package REPL-CELL-TEST
 using PTY-HARNESS
 
 \ The first prompt of a fresh child is the only one a plain wait may take: after
-\ a line the editor has already echoed "habu> " ahead of the answer, so the
+\ a line the editor has already echoed "🐍> " ahead of the answer, so the
 \ prompt that proves the child holds the terminal raw again is the one AFTER
 \ the answer. ^D sent on the echoed prompt lands
 \ in the cooked window and is read as a NUL, never as the end of file STOP means.
-: PROMPT ( -- ) s" habu> " WAIT-FOR TTRUE ;
-: PROMPT-AFTER ( str -- ) s" habu> " WAIT-AFTER TTRUE ;
+: PROMPT ( -- ) s" 🐍> " WAIT-FOR TTRUE ;
+: PROMPT-AFTER ( str -- ) s" 🐍> " WAIT-AFTER TTRUE ;
 : STEP ( str -- )
    BUF-CLEAR SEND-LINE WAIT-ANSWER TTRUE ;
 \ The terminal carries both of the child's streams, so BUF$ is its stdout and

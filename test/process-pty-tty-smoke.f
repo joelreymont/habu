@@ -32,7 +32,7 @@ TYPED-VARIABLE STEP-BYTES ^VEC:vector<u8>   \ RUN's, emptied for every read
 \ one, else the running engine itself (src/lib/engine-candidate.f).
 : HB$ ( -- str )        ENGINE-CANDIDATE:PATH$ ;
 
-: PROMPT$ ( -- str )    s" habu> " ;
+: PROMPT$ ( -- str )    s" 🐍> " ;
 : ANYWHERE$ ( -- str )  s" " ;      \ an empty head: the tail may be anywhere
 
 \ The buffer, compaction, span search and never-seen facts are
@@ -219,7 +219,7 @@ TYPED-VARIABLE STEP-BYTES ^VEC:vector<u8>   \ RUN's, emptied for every read
    s" PASS: teardown ends what the target started" type cr ;
 
 \ The prompt barrier itself: the FIRST prompt in the buffer the barrier ended on
-\ is one the editor redrew before the answer, which a bare `s" habu> " EXPECT!`
+\ is one the editor redrew before the answer, which a bare `s" 🐍> " EXPECT!`
 \ takes; the barrier's prompt is a later one only the finished line could print.
 : ECHO-PROMPT-REJECTED-BODY ( process-pty-handle -- process-pty-handle )
    ANYWHERE$ SETTLE

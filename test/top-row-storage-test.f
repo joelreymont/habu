@@ -598,7 +598,7 @@ private
 : CASE-REPL ( -- )
    s" a rejected REPL line names no file or definition" T-LABEL
    ENGINE-CANDIDATE:PATH$ SPAWN-ON-PTY
-   s" habu> " WAIT-FOR TTRUE
+   s" 🐍> " WAIT-FOR TTRUE
    s" variable TS-RV  here TS-RV !" STEP TFALSE
    s" error[E-RAW-CELL-PTR]: raw storage cell" IN-BUF? TTRUE
    s" a REPL line that throws, then a fresh line storing a pointer typed" T-LABEL

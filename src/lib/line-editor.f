@@ -136,7 +136,7 @@ private
 
 : REDRAW ( -- )
    13 emit  27 emit  91 emit  75 emit
-   s" habu> " type
+   s" 🐍> " type
    LBUF LLEN @ >str type
    LLEN @ LPOS @ - 0 ?do 8 emit loop ;
 
