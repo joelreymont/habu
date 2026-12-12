@@ -185,6 +185,9 @@ private
    s" PE-FEED-WIDEN-DIRECT ( [ u8 -- ] -- [ i64 -- ] )" REJECTS
    s" PE-FEED-NARROW ( feed<i64> -- feed<u8> )" CERTIFIES
    s" PE-FEED-NARROW-DIRECT ( [ i64 -- ] -- [ u8 -- ] )" CERTIFIES
+   s" PE-OUT-WIDEN-DIRECT ( [ -- u8 ] -- [ -- i64 ] )" CERTIFIES
+   s" PE-OUT-NARROW-DIRECT ( [ -- i64 ] -- [ -- u8 ] )" REJECTS
+   s" PE-OUT-WIDEN-POINTEE ( ^[ -- u8 ] -- ^[ -- i64 ] )" REJECTS
    s" PE-FEED-FROM-N ( feed<n> -- feed<i64> )" CERTIFIES
    s" PE-FEED-FROM-N-DIRECT ( [ n -- ] -- [ i64 -- ] )" CERTIFIES
    s" PE-FEED-TO-N ( feed<i64> -- feed<n> )" CERTIFIES

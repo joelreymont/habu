@@ -1529,12 +1529,24 @@ the wrong argument count) and `E-BAD-SIGNATURE` (a missing or misplaced `--`,
 ### Integer widening
 
 Widening applies only to integer-class types, only
-at the top level of a stack cell or in a family argument held only by value
-(`result<u8,n>` into `result<n,n>`), and only in an input or coercion position —
-never inside a `^` pointee or a phantom argument, never between roles, never
-between `bool` and an integer (`bool>n` converts a `bool` to -1 or 0), never
-between `r` and `f32`.
-Such an argument widens as the members holding it would written out: the other
+at the top level of a stack cell, in a quotation type's inputs and outputs or
+in a family argument held only by value (`result<u8,n>` into `result<n,n>`),
+and only in an input or coercion position — never inside a `^` pointee or a
+phantom argument, never between roles, never between `bool` and an integer
+(`bool>n` converts a `bool` to -1 or 0), never between `r` and `f32`.
+
+A quotation type's output widens and its input narrows: `[ -- u8 ]` passes as
+`[ -- i64 ]` and `[ i64 -- ]` as `[ u8 -- ]`, while `[ -- i64 ]` as
+`[ -- u8 ]` and `[ u8 -- ]` as `[ i64 -- ]` are rejected. A quotation runs the
+same code whatever type it is passed as, every integer type is one cell, and a
+widening compiles nothing, so the `u8` cell a `[ -- u8 ]` leaves is read as
+`i64` where it runs, as a word's `u8` output widens where it is called; a
+`[ i64 -- ]` handed a `u8` reads it as a `( i64 -- )` word does. The rejected
+pairs would read an `i64` as `u8`, a narrowing. A quotation in a quotation's
+input turns the direction again (`[ [ u8 -- ] -- ]` passes as
+`[ [ i64 -- ] -- ]`), and one under a `^` is a pointee, so `^[ -- u8 ]` is not
+`^[ -- i64 ]`.
+A family argument widens as the members holding it would written out: the other
 way in a quotation's input (`qv<i64>` passes as `qv<u8>` for
 `STRUCTURE qv<a> FIELD f [ a -- ] ;STRUCTURE`, `qv<u8>` not as `qv<i64>`), and
 neither way when held in both an input and an output.

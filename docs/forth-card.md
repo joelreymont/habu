@@ -178,7 +178,9 @@ and a field typed with `q` takes only pointers made there.
   cell is one cell for every run, and one a run hands a wider value takes
   that value's type. One that may be linear may be moved; a
   copy, drop or memory move of it is rejected once it binds linear.
-- Concrete integers widen when lossless (`u8 → u16 → u32 → cell/i64`). Generic
+- Concrete integers widen when lossless (`u8 → u16 → u32 → cell/i64`), in a
+  quotation type's outputs too, and its inputs the other way: `[ -- u8 ]`
+  passes as `[ -- i64 ]`, `[ i64 -- ]` as `[ u8 -- ]`. Generic
   `n` accepts structural integer stack cells in either direction: `n` can pass
   to `u32`, while `i64` needs an explicit conversion. In a body or at top level, a
   number literal, `[char]` or `constant` passes into a fixed-width input or a
