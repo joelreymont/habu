@@ -1877,19 +1877,25 @@ STRUCTURE term-list DERIVE addr
    work mark ARENA:CUT
    dup 0= absorb and if false x ITEM-FOLDED ! then ;
 
-\ Whether TEST-ANSWER tests the walk's answer, of columns cols: each column
-\ a KEYED? one that KEYS-PLAIN? holds of, or UNREAD?.
+\ Whether r meets the walk's answer, of columns cols, on plain keys it binds
+\ always, and nothing after the meet reads a column r lacks.
+: KEYS-ONLY? ( ^plan ^VEC:vector<item> ^item ^walk ^VEC:vector<binding>
+      ^relation -- bool )
+   {: plan items:^ it:^ w:^ cols:^ r:^ :}
+   plan cols OUTER-BINDS? if false exit then
+   plan r RELATION-BINDINGS @ cols KEYS-PLAIN? 0= if false exit then
+   plan cols r KEYED? 0= if false exit then
+   plan w WALK-SEED @ FOUND-VAR {: seed:n :}
+   plan it cols r items w SEED-ITEM seed UNREAD? ;
+
+\ Whether TEST-ANSWER tests the walk's answer, of columns cols.
 : TESTED? ( ^plan ^VEC:vector<item> ^item ^walk ^VEC:vector<binding>
       ^relation -- bool )
    {: plan items:^ it:^ w:^ cols:^ r:^ :}
    plan EXISTS-ONLY? 0= if false exit then
    w WALK-VALUES @ 0= plan TREE w WALK-SEED @ VARIABLE? and
    if false exit then
-   plan cols OUTER-BINDS? if false exit then
-   plan r RELATION-BINDINGS @ cols KEYS-PLAIN? 0= if false exit then
-   plan cols r KEYED? 0= if false exit then
-   plan w WALK-SEED @ FOUND-VAR {: seed:n :}
-   plan it cols r items w SEED-ITEM seed UNREAD? ;
+   plan items it w cols r KEYS-ONLY? ;
 
 \ Tests the walk's answer t, of columns cols, in r's WHERE by the hashed IN.
 : TEST-ANSWER ( ^plan ^rel ^VEC:vector<binding> ^relation -- )
@@ -1916,9 +1922,75 @@ STRUCTURE term-list DERIVE addr
    plan it NEEDED  plan var LIVE? 0=
    work mark ARENA:CUT ;
 
-\ Joins to r the walk at index at in items, of a run ending before index to,
-\ its ends meeting the substitution; r then drops the variables it settles.
-\ A spent walk's answer replaces r's solutions instead.
+\ bs, then the bindings of cols whose variables bs lacks, copied in al.
+: MEET-SCOPE ( ^ALLOC:allocator ^VEC:vector<binding> ^VEC:vector<binding>
+      -- ^VEC:vector<binding> )
+   {: al:^ bs:^ cols:^ :}
+   bs al bs VEC:COUNT cols VEC:COUNT + COPY-BINDINGS {: scope:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT {: c:^ :}
+      bs c BINDING-VAR @ FIND-VAR 0< if c scope COPY-BINDING then
+   loop scope ;
+
+\ Whether FILTER f reads a variable of cols that r does not bind.
+: MEET-FILTER? ( ^plan n ^VEC:vector<binding> ^relation -- bool )
+   {: plan f:n cols:^ r:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan plan TREE f NODE-A@
+   [: dup cols swap FIND-VAR -1 > swap bs swap FIND-VAR 0< and ;] READS-ANY? ;
+
+\ Whether SEMI-ANSWER tests r's rows by the walk's answer, of columns cols: the
+\ solutions are a set and only the FILTERs it moves read the columns r lacks.
+: SEMI? ( ^plan ^VEC:vector<item> ^item ^walk ^VEC:vector<binding>
+      ^relation -- ^VEC:vector<bool> bool )
+   {: plan items:^ it:^ w:^ cols:^ r:^ :}
+   plan SET-ONLY? 0= if NULL-PTR false exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL {: al:^ :}
+   plan GROUP-FILTERS MATCH nullable
+      none OF NULL-PTR INDEXES ENDOF
+      some OF {: fs:^ :}
+         al al NEW-TRANSIENT NEW-REL plan al CLAUSE-IN
+         al r RELATION-BINDINGS @ cols MEET-SCOPE RELATION-IN {: s:^ :}
+         plan plan AL s fs [: plan swap cols r MEET-FILTER? ;] EARLY-FLAGS
+         {: early:^ :}
+         early INDEXES fs VEC:COUNT 0 ?do
+            early i VEC:AT @ if plan swap fs i VEC:AT @ +WORK-INDEX then
+         loop
+      ENDOF
+   ;MATCH {: early:^ meet :}
+   al [type] later ALLOC:NEW {: l:^ :}
+   INDEXES l LATER-UNCOUNTED !  -1 l LATER-FENCE !  meet l LATER-EARLY !
+   plan PLAN-LATER @ {: was :}  l NULLABLE:SOME plan PLAN-LATER !
+   early plan items it w cols r KEYS-ONLY?
+   was plan PLAN-LATER !  work mark ARENA:CUT ;
+
+\ Tests r's rows by `EXISTS (SELECT 1 FROM t WHERE keys AND FILTERs)`, t the
+\ walk's answer, of columns cols, bare: PostgreSQL pulls it up as a semi join.
+: SEMI-ANSWER ( ^plan ^rel ^VEC:vector<binding> ^relation ^VEC:vector<bool>
+      -- )
+   {: plan t:^ cols:^ r:^ early:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan NEXT-ALIAS {: alias:str :} plan alias cols ALIASED {: gs:^ :}
+   plan NEW-SQL {: from:^ :} t from alias +AS-OF
+   plan NEW-CLAUSE {: where:^ :}
+   gs VEC:COUNT 0 ?do
+      gs i VEC:AT {: g:^ :}
+      bs g BINDING-VAR @ FIND-VAR {: k:n :}
+      k -1 > if plan bs k VEC:AT g where +MEETS drop then
+   loop
+   plan from where plan AL bs gs MEET-SCOPE RELATION-OF {: s:^ :}
+   plan GROUP-FILTERS MATCH nullable
+      none OF ENDOF
+      some OF {: fs:^ :} plan s fs early +FLAGGED-FILTERS ENDOF
+   ;MATCH
+   plan NEW-SQL {: v:^ :}
+   v s" EXISTS (SELECT 1 FROM " +SQL v from +REL plan v where +WHERE
+   v s" )" +SQL plan r RELATION-WHERE @ v +CONDITION
+   plan r plan bs cols SETTLED FORGET-ALL ;
+
+\ Joins to r the walk at index at in items, of a run ending before index to;
+\ a spent walk's answer replaces r's rows; a TESTED? or SEMI? one tests them.
 : JOIN-WALK ( ^plan ^VEC:vector<item> n n ^relation ^region -- ^region )
    {: plan items:^ at:n to:n r:^ held:^ :}
    items at VEC:AT {: it:^ :}
@@ -1968,6 +2040,8 @@ STRUCTURE term-list DERIVE addr
       plan PLAN-STATEMENT @ plan PLAN-TEXTS !
       plan a kept r next RETABLED  was plan PLAN-TEXTS ! exit
    then
+   plan items it w cols r SEMI? {: early:^ semi:bool :}
+   semi if plan a cols r early SEMI-ANSWER next exit then
    plan a false cols 1 r 0 NULL-PTR JOIN-TABLE drop next ;
 
 \ Joins the walk at index at in items to r, planned in a region of its own;

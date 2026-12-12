@@ -282,23 +282,25 @@ private
 : EARLY? ( ^plan ^relation ^u8 n -- bool )
    {: plan r:^ names:^ f:n :} plan r RELATION-BINDINGS @ names f EARLY-OVER? ;
 
-\ Applies to r's WHERE the filters EARLY? and test hold for. Decides all
-\ first: a nested EXISTS compiles without this level's names in the arena.
-: +EARLY-FILTERS-IF ( ^plan ^relation nullable<VEC:vector<n>> [ n -- bool ]
-      -- )
-   {: plan r:^ list test :}
-   list MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: filters:^ :}
-   filters VEC:COUNT {: pending:n :}
-   pending 0= if exit then
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan WORK-AL pending [type] bool VEC:NEW {: early:^ :}
+\ Whether each of filters is EARLY? over r and test holds, in al.
+: EARLY-FLAGS ( ^plan ^ALLOC:allocator ^relation ^VEC:vector<n> [ n -- bool ]
+      -- ^VEC:vector<bool> )
+   {: plan al:^ r:^ filters:^ test :}
+   plan WORK-ARENA {: work:^ :}
+   al filters VEC:COUNT [type] bool VEC:NEW {: early:^ :}
    work ARENA:MARK {: inner:n :}
    plan SCOPE-NAMES {: names:^ :}
-   pending 0 ?do
+   filters VEC:COUNT 0 ?do
       filters i VEC:AT @ {: f:n :}
       plan r names f EARLY? if f test execute else false then
       early i VEC:AT !
-   loop work inner ARENA:CUT
+   loop work inner ARENA:CUT early ;
+
+\ Applies to r's WHERE the filters early flags; filters keeps the rest.
+: +FLAGGED-FILTERS ( ^plan ^relation ^VEC:vector<n> ^VEC:vector<bool> -- )
+   {: plan r:^ filters:^ early:^ :}
+   filters VEC:COUNT {: pending:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan PLAN-FILTERING @ {: was :}  r NULLABLE:SOME plan PLAN-FILTERING !
    plan PLAN-EXISTS @ if
       0 pending 0 ?do
@@ -316,6 +318,18 @@ private
       loop
    then filters swap VEC:RESIZE
    was plan PLAN-FILTERING !
+   work mark ARENA:CUT ;
+
+\ Applies to r's WHERE the filters EARLY? and test hold for. Decides all
+\ first: a nested EXISTS compiles without this level's names in the arena.
+: +EARLY-FILTERS-IF ( ^plan ^relation nullable<VEC:vector<n>> [ n -- bool ]
+      -- )
+   {: plan r:^ list test :}
+   list MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: filters:^ :}
+   filters VEC:COUNT 0= if exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan plan WORK-AL r filters test EARLY-FLAGS {: early:^ :}
+   plan r filters early +FLAGGED-FILTERS
    work mark ARENA:CUT ;
 
 : +EARLY-FILTERS ( ^plan ^relation nullable<VEC:vector<n>> -- )

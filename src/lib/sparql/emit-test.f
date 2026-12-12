@@ -4899,7 +4899,7 @@ private
    s" where another column of the rest is read after the walk, its WITH in the EXISTS holds the rest" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o OPTIONAL { ?s <urn:p:2> ?q } FILTER EXISTS { ?m <urn:p:2> ?n . ?n <urn:p:1>+ ?z . ?n <urn:p:3> ?q FILTER(?z != ?m) } }"
    src al PAIR-SQL
-   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t9.v0),$3,t.term(t9.v1),$4,t.term(t9.v2)))::text AS b FROM (SELECT t2.s AS v0, t2.o AS v1, t1.o AS v2 FROM t.facts AS t2 LEFT JOIN t.facts AS t1 ON t2.s = t1.s AND t1.o IS NOT NULL WHERE EXISTS (WITH RECURSIVE t5r AS (SELECT t3.s AS v3, t3.o AS v4 FROM t.facts AS t3 CROSS JOIN t.facts AS t4 WHERE (t1.o IS NULL OR t4.o = t1.o) AND t3.o = t4.s AND t3.s IS NOT NULL AND t4.o IS NOT NULL),t5s AS (SELECT DISTINCT t5r.v4 AS k FROM t5r),t5w AS (SELECT s.k AS k,p.b AS e FROM t5s AS s JOIN (SELECT t6.s AS a,t6.o AS b FROM t.facts AS t6 WHERE t6.s IS NOT NULL AND t6.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT w.k,p.b FROM t5w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t6.s AS a,t6.o AS b FROM t.facts AS t6 WHERE t6.s IS NOT NULL AND t6.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT 1 FROM t5r AS t7 CROSS JOIN (SELECT k AS v4,e AS v5 FROM t5w) AS t8 WHERE t7.v4 = t8.v4 AND (t8.v5 <> t7.v3)) AND t2.s IS NOT NULL AND t2.o IS NOT NULL) AS t9 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t9.v0),$3,t.term(t9.v1),$4,t.term(t9.v2)))::text AS b FROM (SELECT t2.s AS v0, t2.o AS v1, t1.o AS v2 FROM t.facts AS t2 LEFT JOIN t.facts AS t1 ON t2.s = t1.s AND t1.o IS NOT NULL WHERE EXISTS (WITH RECURSIVE t5r AS (SELECT t3.s AS v3, t3.o AS v4 FROM t.facts AS t3 CROSS JOIN t.facts AS t4 WHERE (t1.o IS NULL OR t4.o = t1.o) AND t3.o = t4.s AND t3.s IS NOT NULL AND t4.o IS NOT NULL),t5s AS (SELECT DISTINCT t5r.v4 AS k FROM t5r),t5w AS (SELECT s.k AS k,p.b AS e FROM t5s AS s JOIN (SELECT t6.s AS a,t6.o AS b FROM t.facts AS t6 WHERE t6.s IS NOT NULL AND t6.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT w.k,p.b FROM t5w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t6.s AS a,t6.o AS b FROM t.facts AS t6 WHERE t6.s IS NOT NULL AND t6.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT 1 FROM t5r AS t7 WHERE EXISTS (SELECT 1 FROM (SELECT k AS v4,e AS v5 FROM t5w) AS t8 WHERE t7.v4 = t8.v4 AND (t8.v5 <> t7.v3))) AND t2.s IS NOT NULL AND t2.o IS NOT NULL) AS t9 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" an EXISTS that reads only the seed and the outer row tests each distinct seed before its walk" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?o <urn:p:2> ?n . ?n <urn:p:1>+ ?z FILTER(?z != ?o) FILTER EXISTS { ?n <urn:p:3> ?o } } }"
@@ -4921,12 +4921,20 @@ private
    s" that walk is tested by one IN, which takes its VALUES in" T-LABEL
    once s" ) IS TRUE" STR:COUNT-SUB 1 T=
    once s" (VALUES" STR:COUNT-SUB 1 T=
-   s" a walk from a VALUES whose seed is read after it is joined" T-LABEL
+   s" a walk from a VALUES whose seed only a FILTER at its meet reads is a semi join" T-LABEL
    s" SELECT * WHERE { ?s <urn:b> ?o FILTER NOT EXISTS { VALUES ?m { <urn:n:4> <urn:n:3> } ?o <urn:a> ?x . ?m <urn:a>+ ?z . ?o <urn:b> ?z FILTER(?z != ?m) } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: read:str :}
    read s"  IS TRUE" STR:COUNT-SUB 0 T=
-   read s" (VALUES" STR:COUNT-SUB 2 T=
+   read s" (VALUES" STR:COUNT-SUB 1 T=
+   read s" AND EXISTS (SELECT 1 FROM (SELECT k AS" STR:COUNT-SUB 1 T=
+   s" a walk from a VALUES whose seed a FILTER reads beside a later variable is joined" T-LABEL
+   s" SELECT * WHERE { ?s <urn:b> ?o FILTER NOT EXISTS { VALUES ?m { <urn:n:4> <urn:n:3> } ?o <urn:a> ?x . ?m <urn:a>+ ?z . ?o <urn:b> ?z OPTIONAL { ?z <urn:c> ?y } FILTER(?y != ?m) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: joined:str :}
+   joined s"  IS TRUE" STR:COUNT-SUB 0 T=
+   joined s" (VALUES" STR:COUNT-SUB 2 T=
+   joined s" AND EXISTS (SELECT 1 FROM (SELECT k AS" STR:COUNT-SUB 0 T=
    s" a walk from each seed is fenced" T-LABEL
    s" SELECT * WHERE { ?s <urn:b> ?o FILTER NOT EXISTS { ?o <urn:a> ?x . ?m <urn:a>+ ?z . ?o <urn:b> ?z } }"
    store sql HEAVY-COMPILE drop TTRUE
@@ -5172,6 +5180,21 @@ private
    q VEC:BYTES st VEC:BYTES al PAIR-SQL {: sql:str :}
    sql s" w AS (SELECT p.b AS e FROM" STR:COUNT-SUB 1 T=
    sql s" SELECT k AS v" STR:COUNT-SUB 0 T= ;
+
+: TEST-SEMI-WALK ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: st:^ :}
+   s" test/sparql/corpus/store.json" st FS:READ-FILE+ TTRUE
+   s" a walk whose end only a FILTER at the meet reads is a semi join" T-LABEL
+   s" SELECT DISTINCT ?s WHERE { ?s <urn:a> ?d . ?s <urn:b>+ ?e FILTER(?e = ?d) }"
+   st VEC:BYTES al PAIR-SQL {: semi:str :}
+   semi s" EXISTS (SELECT 1 FROM (SELECT k AS" STR:COUNT-SUB 1 T=
+   semi s" CROSS JOIN (SELECT k AS" STR:COUNT-SUB 0 T=
+   s" a walk whose end is projected joins" T-LABEL
+   s" SELECT DISTINCT ?s ?e WHERE { ?s <urn:a> ?d . ?s <urn:b>+ ?e FILTER(?e = ?d) }"
+   st VEC:BYTES al PAIR-SQL {: joined:str :}
+   joined s" EXISTS (SELECT 1 FROM (SELECT k AS" STR:COUNT-SUB 0 T=
+   joined s" CROSS JOIN (SELECT k AS" STR:COUNT-SUB 1 T= ;
 
 \ On the corpus store, where $3 is <urn:n:7>, sameTerm of ?o and it, either
 \ way round and in an OPTIONAL, writes ?o's compare once, as `=` does.
@@ -11592,6 +11615,7 @@ private
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-WALK-EACH ;] ARENA:WITH
    [: TEST-WALK-SUBSTITUTED ;] ARENA:WITH
    [: TEST-ONE-STEP ;] ARENA:WITH [: TEST-SPENT-WALK ;] ARENA:WITH
+   [: TEST-SEMI-WALK ;] ARENA:WITH
    [: TEST-SAME-ONCE ;] ARENA:WITH
    [: TEST-UNION-READS-END ;] ARENA:WITH
    [: TEST-EXISTS-FENCE ;] ARENA:WITH
