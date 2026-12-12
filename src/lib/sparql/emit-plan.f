@@ -1748,8 +1748,8 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 \ Col k of the clause, from 1.
 : COL-OF ( ^clause n -- ^col ) 1- swap CLAUSE-COLS @ swap VEC:AT ;
 
-\ Records each rel of d, COPY-CLAUSE's copy, by CLAUSE-REL; its index of
-\ conditions follows the digests RECORDED-DIGEST changes.
+\ Records each rel of d, COPY-CLAUSE's copy, by CLAUSE-REL, and indexes its
+\ conditions by the digests RECORDED-DIGEST gives.
 : RE-RECORD ( ^clause -- )
    {: d:^ :}
    d CLAUSE-CONDITIONS @ VEC:COUNT {: k:n :}
@@ -1758,13 +1758,10 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
       d a CLAUSE-REL {: v:^ :} v e CONDITION-SQL !
       e CONDITION-DIGEST @ a v RECORDED-DIGEST e CONDITION-DIGEST !
    loop
-   d CLAUSE-INDEX @ MATCH nullable
-      none OF ENDOF
-      some OF drop
-         d CLAUSE-INDEX d CLAUSE-AL @ k
-         [: d swap CONDITION-OF CONDITION-DIGEST @ ;] REINDEX
-      ENDOF
-   ;MATCH
+   k CONDITION-SCAN-MOST > if
+      d CLAUSE-INDEX d CLAUSE-AL @ k
+      [: d swap CONDITION-OF CONDITION-DIGEST @ ;] REINDEX
+   then
    d CLAUSE-COLS @ VEC:COUNT 1+ 1 ?do
       d i COL-OF {: n:^ :}
       d n COL-SQL @ CLAUSE-REL n COL-SQL !
@@ -1780,7 +1777,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    al c CLAUSE-CONDITIONS @ [type] condition COPY-VEC
    d CLAUSE-CONDITIONS !
    al c CLAUSE-COLS @ [type] col COPY-VEC d CLAUSE-COLS !
-   al c CLAUSE-INDEX @ COPY-INDEX d CLAUSE-INDEX !
+   NULLABLE:NONE d CLAUSE-INDEX !
    al c CLAUSE-COL-INDEX @ COPY-INDEX d CLAUSE-COL-INDEX !
    NULL-PTR d CLAUSE-TEXTS ! al d CLAUSE-AL ! d RE-RECORD d ;
 
