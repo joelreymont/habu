@@ -5156,6 +5156,10 @@ variable WS-ROOT-U
 : TEXT-REFS-READ-EDIT ( -- str )
    s\" \\ changed after the probe read it\n" ;
 
+\ The edit is written once d.f's list is heard, as the refs-halt cases write
+\ their next turn, and the gate holds the request's references checks until
+\ it is in the pipe: the check of e.f, which reads x.f, ends after the request
+\ can read the edit however late the test writes it.
 : REFS-PARTIAL-EDIT-TURNS ( -- )
    s" refs-read" REFS-DIR s" refs-read/w" REFS-DIR
    s" refs-read/w/d.f" TEXT-RF REFS-FILE
@@ -5169,7 +5173,9 @@ variable WS-ROOT-U
    s" refs-read/w/d.f" FIXTURE 1 CLEAN
    s" refs-read/w/x.f" FIXTURE TEXT-REFS-READ-EDIT 2 CHANGES
    s" 4" s" refs-read/w/x.f" FIXTURE OUTLINE-ASK
-   SAY HEAR s" 3" -32801 REJECTED
+   SAY
+   RELEASE
+   HEAR s" 3" -32801 REJECTED
    s" refs-read/w/x.f" FIXTURE 2 CLEAN
    s" 4" SYMBOLS-START SYMBOLS-END ;
 
@@ -7211,7 +7217,7 @@ public
 : WORKSPACE-CASES ( -- )
    s" references-unverified" [: REFS-UNV-TURNS ;] TALK
    s" references-partial-dependency" [: REFS-DEP-TURNS ;] TALK
-   s" references-partial-edit" [: REFS-PARTIAL-EDIT-TURNS ;] TALK
+   s" references-partial-edit" [: REFS-PARTIAL-EDIT-TURNS ;] HALT-TALK
    s" references-rejected-selection" [: REFS-REJECTED-TURNS ;] TALK
    s" references-undiscoverable" [: REFS-LD-TURNS ;] TALK
    s" references-unsaved" [: REFS-UNSAVED-TURNS ;] TALK
