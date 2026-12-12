@@ -1380,6 +1380,19 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s WHERE { ?s t:70 ?o }" rows EXPECT
    s" SELECT ?s WHERE { ?s t:70 ?o } VALUES () { () }" rows EXPECT ;
 
+\ A VALUES of IRIs opening a group whose triples right after it do not read
+\ its variable joins as a table, first, so the triple reading the variable
+\ meets it next, of one row or of several.
+: OPENING-VALUES ( -- )
+   s" SELECT ?s ?x WHERE { VALUES ?o { t:41 } { ?s t:71 ?x } ?x t:70 ?o }"
+   s" FROM (SELECT * FROM (VALUES ($1)) AS d(v0)) AS t1 CROSS JOIN sparql_test.fact AS t2 CROSS JOIN sparql_test.fact AS t3 WHERE t2.pid = ANY(E'{700,701}'::bigint[]) AND t2.o = sparql_test.id(t1.v0)"
+   s" {'head':{'vars':['s','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:43'},'x':{'type':'uri','value':'urn:test:40'}}]}}"
+   [: FACT-STORE ;] HOLDS-ON
+   s" SELECT ?x ?o WHERE { VALUES ?o { t:41 t:43 t:40 } { ?x ?p ?y } ?x t:70 ?o }"
+   s" FROM (SELECT * FROM (VALUES ($1),($2),($3)) AS d(v0)) AS t1 CROSS JOIN sparql_test.fact AS t2 CROSS JOIN sparql_test.fact AS t3 WHERE t2.pid = ANY(E'{700,701}'::bigint[]) AND t2.o = sparql_test.id(t1.v0)"
+   s" {'head':{'vars':['x','o']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}},{'x':{'type':'uri','value':'urn:test:42'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
+   [: FACT-STORE ;] HOLDS-ON ;
+
 \ ?o's ?p, unbound for ?o 41, NOT IN (t:70, t:99), t:99 keyed by no row,
 \ and != t:71.
 : NEGATED-70 ( -- str )
@@ -7535,7 +7548,7 @@ TYPED-VARIABLE DRAWS PROP:config
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
    STRING-KEYS FIXED-KEYS UNMATCHED-KEYS PLAIN-CONDITIONS KEY-GROUPS TWO-LOOKUPS
    FENCE-LOOKUP FENCE-ROOM MISSING-ROWS KEPT-LOOKUPS FENCE-KEYS ONE-ROW-VALUES
-   JOINED-VALUES EMPTY-ROW-VALUES
+   JOINED-VALUES EMPTY-ROW-VALUES OPENING-VALUES
    SCOPE-READS SCOPE-TWO-C TWO-WHERES-C ROWS-ARM ARM-NO-OK SCOPE-ARMS SCOPE-JOINS
    SCOPE-TERMS
    ROWS-READS CALL-STRINGS DOLLAR-CALLS ROWS-KEYED ROW-JOINS SCOPED-COUNT ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS

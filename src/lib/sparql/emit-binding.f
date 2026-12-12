@@ -1630,11 +1630,10 @@ private
       e DATA-KEY-KEY @ KEY-SET @ k = if e NULLABLE:SOME unloop exit then
    loop NULLABLE:NONE ;
 
-\ y's key column in the set of x's key k, none unless y has its table's
-\ alias and x's shape holds each term: a plain literal shares an IRI's key
-\ name.
-: DATA-KEY-OF ( ^plan ^binding ^key ^binding -- nullable<data-key> )
-   {: plan x:^ k:^ y:^ :}
+\ y's key column in the set of key k, none unless y has its table's alias
+\ and shape x holds each term: a plain literal shares an IRI's key name.
+: DATA-KEY-IN ( ^plan n ^key ^binding -- nullable<data-key> )
+   {: plan x:n k:^ y:^ :}
    y BINDING-ALIAS @ STR:LEN 0= if NULLABLE:NONE exit then
    y BINDING-DATA @ MATCH nullable
       none OF NULLABLE:NONE ENDOF
@@ -1642,11 +1641,24 @@ private
          d k KEY-SET @ SET-KEY MATCH nullable
             none OF NULLABLE:NONE ENDOF
             some OF {: e:^ :}
-               plan x BINDING-SHAPE @ d HOLDS-COLUMN?
+               plan x d HOLDS-COLUMN?
                if e NULLABLE:SOME else NULLABLE:NONE then
             ENDOF
          ;MATCH
       ENDOF
+   ;MATCH ;
+
+: DATA-KEY-OF ( ^plan ^binding ^key ^binding -- nullable<data-key> )
+   {: plan x:^ k:^ y:^ :}
+   plan x BINDING-SHAPE @ k y DATA-KEY-IN ;
+
+\ Whether x's key matches a key column of y's VALUES data, so SAME-SQL
+\ writes their meeting as that key match.
+: DATA-KEYS? ( ^plan ^binding ^binding -- bool )
+   {: plan x:^ y:^ :}
+   x BINDING-KEY@ MATCH nullable
+      none OF false ENDOF
+      some OF {: k:^ :} plan x k y DATA-KEY-OF NULLABLE:SOME? ENDOF
    ;MATCH ;
 
 \ `x's key k's column = y's`, `= ANY(y's)` where y's holds arrays of keys.
@@ -2106,7 +2118,8 @@ ENUM meet-case
    pair s BINDING-PAIR! pair 0= s BINDING-MERGED! ;
 
 \ s becomes its variable's value once o joins it, maybe under an OPTIONAL; an
-\ always bound s takes a sure o ranking higher, or a narrower native shape.
+\ always bound s takes a sure o ranking higher, or a narrower native shape,
+\ but not one its VALUES data keys: a later reader the data keys meets s too.
 : MERGE ( ^plan ^binding ^binding bool -- )
    {: plan s:^ o:^ optional:bool :}
    o BINDING-ALWAYS? optional 0= and {: sure:bool :}
@@ -2114,6 +2127,7 @@ ENUM meet-case
       sure 0= if exit then
       o BINDING-SHAPE @ s BINDING-SHAPE @ {: x:n y:n :}
       x y = if exit then
+      plan o s DATA-KEYS? if exit then
       o RANK s RANK > if s o TAKE exit then
       x -1 > if plan x y WITHIN? if x s BINDING-SHAPE ! then then exit
    then
@@ -2204,7 +2218,9 @@ ENUM meet-case
 : JOINED ( ^plan ^binding ^binding bool -- ^binding n )
    {: plan b:^ o:^ merges:bool :}
    o BINDING-ALWAYS? if
-      b BINDING-ALWAYS? 0= o RANK b RANK > or if o else b then 0 exit
+      b BINDING-ALWAYS? 0= if o 0 exit then
+      o RANK b RANK >  plan o b DATA-KEYS? 0=  and
+      if o else b then 0 exit
    then
    b BINDING-ALWAYS? merges 0= or if b 0 exit then
    plan b o COALESCED-PAIR ;

@@ -3853,8 +3853,14 @@ private
       then 1-
    repeat drop s" " ;
 
-\ A group's keyed IN list or `=` puts its key match on the triple it limits,
-\ over F where c is true for a source with `scope`, or a rows union's F.
+\ Two sources of k.fact_rows sharing its unique subject's row: one object
+\ an unkeyed column, one keyed, both of shape name.
+: IN-MIXED-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"predicates\": \"bigint[]\", \"words\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:alt\"}}, \"o\": {\"col\": \"alt\", \"shape\": \"name\"}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"rows\": {\"from\": \"k.word_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:word\"}}, \"o\": {\"col\": \"word\", \"shape\": \"text\", \"key\": {\"col\": \"w\", \"set\": \"words\"}}}]}" ;
+
+\ A group's keyed IN list or `=`, or a VALUES table's key column, puts its
+\ key match on each triple it limits, over F where c is true for a source
+\ with `scope`, or a rows union's F.
 : TEST-IN-SCOPE ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    IN-STORE {: store:str :}  IN-KEYS {: keys:str :}
@@ -3879,6 +3885,17 @@ private
    c t1 STR:COUNT-SUB 1 T=
    c s" t2.c1 = ANY(E'{1,2,3}'::bigint[])" STR:COUNT-SUB 1 T=
    c s"  = ANY(" STR:COUNT-SUB 2 T=
+   s" a VALUES table keys each triple of its variable, read where c is true" T-LABEL
+   s" SELECT ?f ?g WHERE { VALUES ?p { <urn:a> <urn:b> } { ?x <urn:word> ?w } ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p . ?g <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p }"
+   store keys al PAIR-KEYED-SQL {: k:str :}
+   k s" t2.c3 = ANY(t1.v0k0)" STR:COUNT-SUB 1 T=
+   k s" t3.c3 = ANY(t1.v0k0)" STR:COUNT-SUB 1 T=
+   k s" FROM k.fact_rows AS u WHERE u.ok) AS t" STR:COUNT-SUB 2 T=
+   s" a keyed reader after an unkeyed one in its row keeps the row's d" T-LABEL
+   s" SELECT ?f WHERE { VALUES ?p { <urn:a> <urn:b> } { ?x <urn:word> ?w } ?f <urn:alt> ?p . ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p }"
+   IN-MIXED-STORE keys al PAIR-KEYED-SQL {: m:str :}
+   m s" k.fact_rows AS u" STR:COUNT-SUB 1 T=
+   m s" FROM k.fact_rows AS u WHERE u.ok) AS t" STR:COUNT-SUB 0 T=
    s" each keyed branch of a union of sources with scope tests c, d and the key match"
    T-LABEL
    s" SELECT ?f ?o WHERE { ?f ?p ?o FILTER (?p IN (<urn:a>, <urn:b>)) }"

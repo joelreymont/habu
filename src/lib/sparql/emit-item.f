@@ -60,7 +60,10 @@
 \ with rows joins no table: GRAPH binds the variable always and the terms
 \ are distinct, so the join is that restriction; one with no rows joins its
 \ empty table. Else one with rows that a triple reading the variable through
-\ records of one source meets is `?v IN (terms)`.
+\ records of one source meets is `?v IN (terms)`, unless it opens, FILTERs
+\ aside, a group whose items no other's take, the substitution leaves its
+\ variable unbound and the triples right after it do not read the variable:
+\ then it joins as its table.
 \
 \ A one-row VALUES in a SELECT's WHERE, not nested in it, writes no column
 \ for a variable that no node but the SELECT's projection names: the
@@ -2427,6 +2430,37 @@ STRUCTURE leaf DERIVE addr
    state node NODE-TOKEN@ {: at:n :}
    state e at NODE-TOKEN! state f at NODE-TOKEN! f ;
 
+\ Whether a triple of the block of triples after list cell at, FILTERs
+\ aside, names the variable name.
+: BLOCK-BINDS? ( ^syntax n str -- bool )
+   {: state at:n name:str :}
+   state at NODE-B@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: p:n :}
+      state p NODE-K {: k:n :}
+      k N-FILTER <> if
+         k N-TRIPLE <> k N-OBJECTS <> and if false exit then
+         state p name BINDS? if true exit then
+      then
+      state list NODE-B@
+   repeat drop false ;
+
+\ Whether the VALUES at cell at opens top's own group, FILTERs aside, no
+\ triple of the block of triples after it names its variable, and the
+\ substitution leaves that variable unbound.
+: OPENS-GROUP? ( ^plan n n n n -- bool )
+   {: plan top:n group:n at:n node:n :}
+   plan TREE {: state :}
+   group top <> if false exit then
+   state group NODE-A@ begin dup at <> while
+      {: list:n :}
+      state state list NODE-A@ NODE-K N-FILTER <> if false exit then
+      state list NODE-B@
+   repeat drop
+   state at state node VALUES-VAR$ BLOCK-BINDS? if false exit then
+   plan state state node NODE-A@ NODE-A@ FOUND-VAR {: var:n :}
+   var 0< if true exit then
+   plan plan PLAN-OUTER @ var BOUND-IN NULLABLE:SOME? 0= ;
+
 \ VALUES at cell at, as the file header says: no item, `?v IN (terms)` or
 \ its joined table.
 : +VALUES ( ^plan n n n n ^VEC:vector<item> ^VEC:vector<n> -- )
@@ -2434,7 +2468,8 @@ STRUCTURE leaf DERIVE addr
    plan top node TERMS-ONLY? if
       plan TREE node VALUES-VAR$ {: name:str :}
       plan top group name node PICKER node = if exit then
-      plan group at name [: ONE-SOURCE-READS? ;] NEAR? if
+      plan group at name [: ONE-SOURCE-READS? ;] NEAR?
+      plan top group at node OPENS-GROUP? 0= and if
          plan node IN-FILTER filters VEC:PUSH !
          plan items node NARROWING-ITEM exit
       then

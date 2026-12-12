@@ -1491,6 +1491,51 @@ STRUCTURE reader DERIVE addr
       then
    loop false ;
 
+\ Whether the slot, unguarded, has a key that a key column of y's VALUES
+\ data matches, y binding its variable always.
+: SLOT-DATA-KEYED? ( ^plan ^slot ^binding -- bool )
+   {: plan sl:^ y:^ :}
+   sl SLOT-GUARD @ STR:LEN 0<> if false exit then
+   y BINDING-ALWAYS? 0= if false exit then
+   sl SLOT-KEY @ MATCH nullable
+      none OF false ENDOF
+      some OF {: key:^ :}
+         plan sl SLOT-KIND drop key y DATA-KEY-IN NULLABLE:SOME?
+      ENDOF
+   ;MATCH ;
+
+\ Whether no part of the reader before part k holds part k's variable.
+: FIRST-HOLDER? ( ^plan ^reader n -- bool )
+   {: plan rd:^ k:n :}
+   plan rd k READER-PART VAR {: v:n :}
+   k 0 ?do
+      rd i READER-CLASS PART-VAR = if
+         plan rd i READER-PART VAR v = if false unloop exit then
+      then
+   loop true ;
+
+\ Whether part k of the reader, a variable no earlier part holds, is read
+\ from one slot that SLOT-DATA-KEYED? holds of with its binding in scope.
+: PART-DATA-KEYED? ( ^plan ^reader n ^VEC:vector<binding> -- bool )
+   {: plan rd:^ k:n scope:^ :}
+   rd k READER-CLASS PART-VAR <> if false exit then
+   plan rd k ONE-SLOT? 0= if false exit then
+   plan rd k FIRST-HOLDER? 0= if false exit then
+   scope plan rd k READER-PART VAR FIND-VAR {: at:n :}
+   at 0< if false exit then
+   plan plan rd READER-RECS @ 0 VEC:AT @ k RECORD-SLOT
+   scope at VEC:AT SLOT-DATA-KEYED? ;
+
+\ Whether PART-DATA-KEYED? holds of a part of the row's first reader: its
+\ parts meet the scope first, in order, by that key match, giving d to F's
+\ rows where c is true; a later part or reader meets what they leave.
+: DATA-KEYED? ( ^plan ^reader ^VEC:vector<binding> -- bool )
+   {: plan rd:^ scope:^ :}
+   scope NULL-PTR = if false exit then
+   3 0 do
+      plan rd i scope PART-DATA-KEYED? if true unloop exit then
+   loop false ;
+
 \ Writes into r the FROM item a row's readers read through. typed: a type read
 \ of its subject tests the row; held: a read with `scope` in r binds its
 \ subject, or a column its `follows` lists; own as +READ-FROM.
@@ -1511,6 +1556,9 @@ STRUCTURE reader DERIVE addr
    kr NULL-PTR <> if
       plan r src ROW-TEST-UNSCOPED alias own +READ-FROM
       plan kr alias j where NULLABLE:SOME +SLOT-IN exit
+   then
+   plan rs 0 VEC:AT @ r RELATION-BINDINGS @ DATA-KEYED? if
+      plan r src ROW-TEST-UNSCOPED alias own +READ-FROM exit
    then
    held if plan r src ROW-TEST-UNSCOPED alias own +READ-FROM exit then
    plan ss [: PINS-SUBJECT? ;] FIRST-READER {: sr:^ :}
