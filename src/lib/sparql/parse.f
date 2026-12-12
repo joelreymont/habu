@@ -470,7 +470,8 @@ FILL-LIST-END
    state READ-QUERY
    state SYNTAX-ROOT @ {: root:n :}
    state root QUERY-SCOPE drop
-   \ The nodes a compile adds call nothing and hold no N-SELECT.
+   \ The nodes a compile adds call nothing; an N-SELECT among them is
+   \ neither sliced nor ordered.
    state SYNTAX-FLAG-CALLS @ if state root FLAG-CALLS drop then
    state root FLAG-ORDERED drop
    state FLAG-REPEATS ;
