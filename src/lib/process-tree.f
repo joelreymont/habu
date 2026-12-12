@@ -1,7 +1,8 @@
 split-str
 \ process-tree.f - end a process and every process descended from it
-\ (KILL-TREE), read the CPU time they have run (CPU-NS), or ask whether any
-\ process runs a file (RUNS?) or a group has a live member (GROUP-LIVE?).
+\ (KILL-TREE), read the CPU time they have run (CPU-NS) or what each is doing
+\ (DESCRIBE), or ask whether any process runs a file (RUNS?) or a group has a
+\ live member (GROUP-LIVE?).
 \ macOS asks libproc; Linux reads /proc, written from proc(5).
 \ STORAGE CLASS. PROCESS-WIDE, one walk, reading or look at a time (WALKING):
 \ the member table and listings grow with the tree and are released as each
@@ -105,6 +106,8 @@ split-str
 \ EACH MEMBER IS READ BEFORE ITS CHILDREN ARE. A child its parent reaps
 \ between the two reads is in neither count rather than in both, so a reading
 \ may fall short of the tree's time and never exceeds it.
+\ DESCRIBE lists CPU-NS's tree, through parents only, as CPU-NS-EACH does one
+\ root's, then reads each member's state, wchan and command line.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -122,6 +125,7 @@ require src/lib/time-cpu.f
 require src/lib/memory.f
 require src/lib/heap.f
 require src/lib/vector.f
+require src/lib/fd.f
 
 package PROC-TREE
 
@@ -794,12 +798,16 @@ STRUCTURE wait DERIVE addr
 
 1000 constant NS-PER-US
 
-: STAT-OF ( n -- load ) {: pid:n :}
+\ /proc/<pid> and the file's own part, `/stat` say, built in TASK-DIR.
+: PROC-FILEZ ( n str -- ^u8 ) {: pid:n file:^ fileu:n :}
    TASK-DIR-U BUF-RESET
    s" /proc/" TASK-DIR+
    pid DIGITS+
-   s" /stat" TASK-DIR+
-   TASK-DIR TASK-DIR-U BUF-LEN@ FS:>PATHZ LOAD-STAT ;
+   file fileu TASK-DIR+
+   TASK-DIR TASK-DIR-U BUF-LEN@ FS:>PATHZ ;
+
+: STAT-OF ( n -- load )
+   s" /stat" PROC-FILEZ LOAD-STAT ;
 
 \ Field 22, in clock ticks since boot.
 : START-LINUX ( n -- n load )
@@ -913,12 +921,8 @@ STRUCTURE wait DERIVE addr
    UNENDED @ 0<> ;
 
 \ TASK-DIR holds the path.
-: WCHAN-PATHZ ( n -- ^u8 ) {: pid:n :}
-   TASK-DIR-U BUF-RESET
-   s" /proc/" TASK-DIR+
-   pid DIGITS+
-   s" /wchan" TASK-DIR+
-   TASK-DIR TASK-DIR-U BUF-LEN@ FS:>PATHZ ;
+: WCHAN-PATHZ ( n -- ^u8 )
+   s" /wchan" PROC-FILEZ ;
 
 \ A running thread's wchan reads 0; one that will not read adds nothing.
 : WCHAN+ ( n -- ) {: pid:n :}
@@ -1182,43 +1186,45 @@ FUNCTION: TIMEBASE-INFO mach_timebase_info ( ^u8 -- i32 ) ;FUNCTION
    0 LISTED-N !
    s" /proc" [: LIST-VISIT-LINUX ;] FS-LIST:EACH ;
 
-\ TRUE when pid joined its parent's tree; its times come from the same stat line.
-: CPU-JOIN-LINUX ( n -- bool ) {: pid:n :}
-   pid STAT-OF LOAD-LOADED LOAD-EQ 0= if false exit then
+\ The member index of pid's parent, -1 for none or a pid not read. pid's record
+\ stays read: on Linux STAT with CUR past the parent, on macOS SHORT.
+: PARENT-AT ( n -- n ) {: pid:n :}
+   HB-TARGET-MACOS? if
+      pid BORN? 0= if -1 exit then
+      SHORT SHORT-PPID + LE:U32@ MEMBER-AT exit
+   then
+   pid STAT-OF LOAD-LOADED LOAD-EQ 0= if -1 exit then
    TAKE-STATE drop
-   TAKE-INT MEMBER-AT {: parent:n :}
+   TAKE-INT MEMBER-AT ;
+
+\ TRUE when pid joined its parent's tree; on Linux its times come from the
+\ same stat line.
+: CPU-JOIN ( n -- bool ) {: pid:n :}
+   pid PARENT-AT {: parent:n :}
    parent 0 < if false exit then
    parent OWNERS @ {: root:n :}
    pid root JOIN-TO
-   TAKE-TIMES root TIMES+
+   HB-TARGET-MACOS? if pid UNITS-MACOS else TAKE-TIMES then root TIMES+
    true ;
 
-: CPU-JOIN-MACOS ( n -- bool ) {: pid:n :}
-   pid BORN? 0= if false exit then
-   SHORT SHORT-PPID + LE:U32@ MEMBER-AT {: parent:n :}
-   parent 0 < if false exit then
-   parent OWNERS @ {: root:n :}
-   pid root JOIN-TO
-   pid UNITS-MACOS root TIMES+
-   true ;
-
-: CPU-LISTED ( n -- ) {: at:n :}
+\ join answers TRUE when the listed pid joined a tree, which strikes it.
+: LISTED-JOIN ( n [ n -- bool ] -- ) {: at:n join :}
    at PID-BYTES * {: off:n :}
    off LIST LE:U32@ {: pid:n :}
    pid 0= if exit then
    pid MEMBER? if 0 off LIST LE:U32! exit then
-   HB-TARGET-MACOS? if pid CPU-JOIN-MACOS else pid CPU-JOIN-LINUX then
-   if 0 off LIST LE:U32! then ;
+   pid join execute if 0 off LIST LE:U32! then ;
 
-: CPU-PASS ( -- bool )
+\ One pass over the listing; TRUE when it added nobody.
+: TREE-PASS ( [ n -- bool ] -- bool ) {: join :}
    0 ADDED !
-   LISTED-N @ 0 ?do i CPU-LISTED loop
+   LISTED-N @ 0 ?do i join LISTED-JOIN loop
    ADDED @ 0= ;
 
 : CPU-HOST ( ^n ^n n -- ) {: roots:^ out:^ n:n :}
    roots n ROOTS-JOIN
    LIST-TAKE
-   begin CPU-PASS until
+   begin [: CPU-JOIN ;] TREE-PASS until
    n 0 ?do i TIMES @ TIMES>NS out i cells + ! loop ;
 
 \ CPU-NS-EACH's reading, run with WALKING held.
@@ -1374,6 +1380,103 @@ SCRATCH-VARIABLE LIVE-N
 : LIVE-READ ( n -- bool )
    [: LIVE-SCAN ;] [: STORAGE-RELEASE ;] finally ;
 
+\ A DESCRIBE line's fields. Linux gives proc(5)'s state letter, the main
+\ thread's wchan (0 while it runs, - when it will not read) and the command
+\ line, each byte below a space made one, or for a process with none (a
+\ zombie, a kernel thread) its name in brackets. macOS gives p_stat as a
+\ letter, SRUN as R or S by whether a thread can run, - for the wchan it does
+\ not show, and the executable's path.
+
+: IDS+ ( ^VEC:vector<u8> n n n -- ) {: line pid:n ppid:n state:n :}
+   SB-RESET
+   pid FMT:SB-U  s"  " SB-APPEND
+   ppid FMT:SB-U  s"  " SB-APPEND
+   state SB-APPEND-C  s"  " SB-APPEND
+   SB$ line VEC:APPEND ;
+
+: TEXT+ ( ^VEC:vector<u8> str -- ) {: line text:^ textu:n :}
+   textu 0 ?do
+      text i + c@
+      dup STR:SPACE < if drop STR:SPACE then
+      line VEC:PUSH c!
+   loop ;
+
+: WCHAN-FIELD+ ( ^VEC:vector<u8> n -- ) {: line pid:n :}
+   pid WCHAN-PATHZ LOAD-STAT LOAD-LOADED LOAD-EQ if
+      line STAT STAT-U @ TEXT+
+   else
+      s" -" line VEC:APPEND
+   then
+   s"  " line VEC:APPEND ;
+
+\ STATUS's command line less the NUL that ends its last argument.
+: ARGS$ ( -- str )
+   0 STATUS STATUS-U @ {: buf:^ n:n :}
+   buf n + 1- c@ 0= if buf n 1- else buf n then ;
+
+: NAME+ ( ^VEC:vector<u8> n -- ) {: line pid:n :}
+   pid s" /comm" PROC-FILEZ LOAD-STAT LOAD-LOADED LOAD-EQ 0= if exit then
+   s" [" line VEC:APPEND
+   line STAT STAT-U @ STR:RTRIM TEXT+
+   s" ]" line VEC:APPEND ;
+
+: COMMAND-LINUX+ ( ^VEC:vector<u8> n -- ) {: line pid:n :}
+   pid s" /cmdline" PROC-FILEZ LOAD-STATUS LOAD-LOADED LOAD-EQ if
+      line ARGS$ TEXT+
+   else
+      line pid NAME+
+   then ;
+
+\ None for a member gone since it joined.
+: LINE-LINUX ( ^VEC:vector<u8> n -- ) {: line pid:n :}
+   pid STAT-OF MATCH load
+      loaded OF ENDOF
+      gone OF exit ENDOF
+      rejected OF E-PROC-OUTPUT throw ENDOF
+   ;MATCH
+   TAKE-STATE TAKE-INT {: state:n ppid:n :}
+   line pid ppid state IDS+
+   line pid WCHAN-FIELD+
+   line pid COMMAND-LINUX+
+   $0A line VEC:PUSH c! ;
+
+\ p_stat, sys/proc.h: SIDL 1, SRUN 2, SSTOP 4, SZOMB 5. XNU keeps every live
+\ process that is not stopped SRUN, asleep or not (it never sets SSLEEP, 3),
+\ so SRUN reads R while a thread of it can run (RUNNING) and S while none can.
+: STATE-MACOS ( n n -- n ) {: pid:n stat:n :}
+   stat 2 = if
+      pid RUNNING 0 > if [char] R else [char] S then exit
+   then
+   stat 1 < stat 5 > or if [char] ? exit then
+   s" IRSTZ" drop stat 1- + c@ ;
+
+: LINE-MACOS ( ^VEC:vector<u8> n -- ) {: line pid:n :}
+   pid BORN? 0= if exit then
+   SHORT SHORT-PPID + LE:U32@ {: ppid:n :}
+   pid SHORT SHORT-STATUS + LE:U32@ STATE-MACOS {: state:n :}
+   line pid ppid state IDS+
+   s" - " line VEC:APPEND
+   line pid EXE-PATH-MACOS TEXT+
+   $0A line VEC:PUSH c! ;
+
+: TREE-JOIN ( n -- bool ) {: pid:n :}
+   pid PARENT-AT 0 < if false exit then
+   pid JOIN
+   true ;
+
+: DESCRIBE-HOST ( n ^VEC:vector<u8> -- ) {: root:n line :}
+   0 MEMBER-N !
+   root JOIN
+   LIST-TAKE
+   begin [: TREE-JOIN ;] TREE-PASS until
+   MEMBER-N @ 0 ?do
+      line i MEMBER HB-TARGET-MACOS? if LINE-MACOS else LINE-LINUX then
+   loop ;
+
+\ DESCRIBE's reading, run with WALKING held.
+: DESCRIBE-READ ( n ^VEC:vector<u8> -- )
+   [: DESCRIBE-HOST ;] [: STORAGE-RELEASE ;] finally ;
+
 public
 
 \ SIGKILL pid and every process descended from it. A spawned child leads a
@@ -1422,6 +1525,19 @@ public
    roots n ROOTS-CHECK
    WALK-GET
    roots out n [: CPU-READ ;] [: WALK-RELEASE ;] finally ;
+
+\ Writes to fd one line for pid and one for each process descended from it
+\ through parents, a zombie included, pid's first: its pid, parent, state,
+\ wchan and command, a space apart. Nothing is stopped: a reading is a moment
+\ of a running tree, and a member gone before its line is read has none. A pid
+\ at or below 1 or a rejected read throws E-PROC-OUTPUT, a failed write E-FS-IO.
+: DESCRIBE ( pid fd -- ) {: pid:pid fd:fd :}
+   pid PID>N 1 <= if E-PROC-OUTPUT throw then
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: line :}
+   [: WALK-GET
+      pid PID>N line [: DESCRIBE-READ ;] [: WALK-RELEASE ;] finally
+      fd line VEC:BYTES FD:WRITE-FULL ;]
+   [: line VEC:DELETE ;] finally ;
 
 \ TRUE when a process the caller may inspect, itself included, runs the path's
 \ file (device and inode). E-FS-STAT: no stat; E-PROC-OUTPUT: no process list.

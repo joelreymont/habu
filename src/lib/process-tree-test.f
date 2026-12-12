@@ -776,6 +776,72 @@ variable IDLE-COPY-U
 : NESTED ( -- )
    [: NESTED-BODY ;] [: ROOT-END ;] finally ;
 
+\ DESCRIBE: a root, /bin/sh, waits on its sleeping child: one line each, the
+\ root's first, each naming its parent, and neither stopped by the reading.
+: DESCRIBE-SCRIPT$ ( -- str )
+   s" sleep 30 </dev/null >/dev/null 2>&1 & echo $!; exec >&-; wait" ;
+
+\ What DESCRIBE writes for the root's tree.
+: DESCRIBED ( -- str )
+   FD:PIPE {: r:fd w:fd :}
+   ROOT @ >PID w PROC-TREE:DESCRIBE
+   w FD>N close
+   r FD>N OUT CAP SPAN:MAKE read {: got:n :}
+   r FD>N close
+   got 0 < if E-PROC-OUTPUT throw then
+   OUT got >str ;
+
+: FIELD-NUMBER ( str -- n )
+   STR:>NUMBER? MATCH option
+      none OF -1 ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ A line's pid and parent, and the rest of it from the state on.
+: LINE-IDS ( str -- n n str )
+   STR:SPACE STR:CUT drop {: pid:str rest:str :}
+   rest STR:SPACE STR:CUT drop {: ppid:str tail:str :}
+   pid FIELD-NUMBER ppid FIELD-NUMBER tail ;
+
+\ Linux shows the root's command line; macOS its executable, the shell /bin/sh
+\ re-execs as (/private/var/select/sh: bash, dash or zsh).
+: ROOT-LINE ( str -- )
+   LINE-IDS {: pid:n ppid:n tail:str :}
+   s" describe: the root's line names it and this process as its parent" T-LABEL
+   pid ROOT @ T=
+   ppid getpid T=
+   s" describe: the root is not stopped" T-LABEL
+   tail s" T" STR:STARTS-WITH? TFALSE
+   s" describe: the root's command is its shell" T-LABEL
+   HB-TARGET-LINUX? if
+      tail s" /bin/sh" STR:CONTAINS? TTRUE
+      tail DESCRIBE-SCRIPT$ STR:ENDS-WITH? TTRUE
+   else
+      tail s" sh" STR:ENDS-WITH? TTRUE
+   then ;
+
+: CHILD-LINE ( str n -- ) {: line:str child:n :}
+   line LINE-IDS {: pid:n ppid:n tail:str :}
+   s" describe: the child's line names it and the root as its parent" T-LABEL
+   pid child T=
+   ppid ROOT @ T=
+   s" describe: the child is not stopped" T-LABEL
+   tail s" T" STR:STARTS-WITH? TFALSE ;
+
+: DESCRIBE-BODY ( -- )
+   DESCRIBE-SCRIPT$ ROOT-START
+   ROOT-READ
+   REPORTED-PID {: child:n :}
+   DESCRIBED $0A STR:CUT drop {: first:str rest:str :}
+   rest $0A STR:CUT drop {: second:str after:str :}
+   first ROOT-LINE
+   second child CHILD-LINE
+   s" describe: no line follows the child's" T-LABEL
+   after STR:LEN 0 T= ;
+
+: DESCRIBE-TREE ( -- )
+   [: DESCRIBE-BODY ;] [: ROOT-END ;] finally ;
+
 : RUNS-BODY ( -- )
    RUNS-DIR$ s" hb" IDLE-COPY FS:JOIN-PATH IDLE-COPY-U !
    PROCESS:OWN-PATH IDLE-COPY$ FS:COPY-FILE-STREAM
@@ -867,6 +933,7 @@ variable IDLE-COPY-U
    ENDED
    GROUP-LIVE
    NESTED
+   DESCRIBE-TREE
    RUNS
    HB-TARGET-MACOS? 0= if
       ONE-FD

@@ -10,6 +10,7 @@ require src/lib/memory.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
+require src/lib/process-tree.f
 require src/lib/os-process.f
 require src/lib/process-fork.f
 require src/lib/process-argv.f
@@ -68,6 +69,7 @@ create PT-DRAIN-BUF PT-CHUNK allot
 2 constant PT-ENOENT
 300 constant PT-SHORT-TIMEOUT-MS
 -9966 constant E-PT-TICK      \ thrown by this file's ticks
+-9967 constant E-PT-LOOK      \ thrown by this file's look
 
 : PT-COPY! ( str ^u8 ^n -- ) {: s:str dst:^ lenp:^ :}
    s STR:DATA dst s STR:LEN BYTE-COPY
@@ -1330,6 +1332,81 @@ variable PT-NULL-FD                      \ /dev/null: every poll finds it readab
    TIME:MONO-NS start - TIME:NS-PER-MS / PT-POLLED-MS < TTRUE
    PT-NULL-FD @ close ;
 
+\ WITH-DEADLINE-LOOK: the look runs as the deadline passes, before the
+\ capture ends the child, so DESCRIBE finds the child alive: R, S or D as the
+\ host's load has it, never stopped or a zombie.
+variable PT-LOOK-FD
+variable PT-LOOK-PID                     \ the child the look saw
+
+: PT-LOOK ( -- )
+   PROCESS:PID @ PT-LOOK-PID !
+   PT-LOOK-PID @ >PID PT-LOOK-FD @ >FD PROC-TREE:DESCRIBE ;
+
+: PT-LOOKED-RUN ( -- )
+   PROC-ARGV-RESET
+   s" 30" PROC-ARGV+
+   s" /bin/sleep" PT-OUT 32 >LEN PT-ERR 32 >LEN PT-SHORT-TIMEOUT-MS >MS
+   RUN-ARGV-CAPTURE-OUTCOME T-ENDING-TIMEOUT 2drop ;
+
+\ The look's line for the child up to its state: its pid, then this process
+\ as its parent.
+: PT-LOOK-LINE$ ( -- str )
+   SB-RESET
+   PT-LOOK-PID @ FMT:SB-INT  s"  " SB-APPEND
+   getpid FMT:SB-INT  s"  " SB-APPEND
+   SB$ ;
+
+\ The state letter after PT-LOOK-LINE$ in text, 0 past its end.
+: PT-LOOK-STATE ( str -- n ) {: text:str :}
+   PT-LOOK-LINE$ STR:LEN {: at:n :}
+   text STR:LEN at <= if 0 exit then
+   text STR:DATA at + c@ ;
+
+: TEST-DEADLINE-LOOK ( -- )
+   PT-RUN-OUT s" " FS:WRITE-ALL
+   PT-RUN-OUT FS:OPEN-APPEND-FD PT-LOOK-FD !
+   0 PT-LOOK-PID !
+   [: PT-LOOK ;] [: PT-LOOKED-RUN ;] PROCESS:WITH-DEADLINE-LOOK
+   PT-LOOK-FD @ close
+   PT-RUN-OUT$ {: text:str :}
+   s" deadline-look: the look saw the capture's child" T-LABEL
+   PT-LOOK-PID @ 0 > TTRUE
+   s" deadline-look: the child's line names it alive" T-LABEL
+   text PT-LOOK-LINE$ STR:STARTS-WITH? TTRUE
+   s" RSD" text PT-LOOK-STATE STR:COUNT-CHAR 1 T=
+   text s" /bin/sleep" STR:CONTAINS? TTRUE
+   s" deadline-look: one line, the child's" T-LABEL
+   text 10 STR:COUNT-CHAR 1 T=
+   s" deadline-look: the capture then ended the child" T-LABEL
+   PROCESS:PID @ PROCESS:NO-PID T=
+   PROCESS:RC @ 128 PROCESS:SIGKILL + T= ;
+
+variable PT-LOOKS                        \ the looks that ran
+
+: PT-LOOK-THROW ( -- )
+   1 PT-LOOKS +!
+   E-PT-LOOK throw ;
+
+: PT-LOOK-THROWN-RUN ( -- )
+   PROC-ARGV-RESET
+   s" 30" PROC-ARGV+
+   s" /bin/sleep" PT-OUT 32 >LEN PT-ERR 32 >LEN PT-SHORT-TIMEOUT-MS >MS
+   RUN-ARGV-CAPTURE PT-CAPTURE>N drop drop drop ;
+
+: PT-LOOK-THROWN ( -- )
+   [: PT-LOOK-THROW ;] [: PT-LOOK-THROWN-RUN ;] PROCESS:WITH-DEADLINE-LOOK ;
+
+\ A look that throws, on a capture that throws at its deadline: the look runs
+\ once, its throw is caught, and the capture throws its own E-PROC-TIMEOUT with
+\ the child killed and reaped.
+: TEST-DEADLINE-LOOK-THROW ( -- )
+   0 PT-LOOKS !
+   s" deadline-look: a look's throw leaves the capture's timeout and kill" T-LABEL
+   [: PT-LOOK-THROWN ;] E-PROC-TIMEOUT TTHROWSQ
+   PT-LOOKS @ 1 T=
+   PROCESS:PID @ PROCESS:NO-PID T=
+   PROCESS:RC @ 128 PROCESS:SIGKILL + T= ;
+
 : PROCESS-TEST-MAIN ( -- )
    T-RESET
    PT-PREPARE
@@ -1409,6 +1486,8 @@ variable PT-NULL-FD                      \ /dev/null: every poll finds it readab
    TEST-TICK-THROW
    TEST-TICK-GONE
    TEST-TICK-POLLS
+   TEST-DEADLINE-LOOK
+   TEST-DEADLINE-LOOK-THROW
    [: TEST-PROC-READ-NEG-LEN ;] E-PROC-OUTPUT TTHROWSQ
    [: TEST-PROC-READ-HIGH-LEN ;] E-PROC-OUTPUT TTHROWSQ
    TEST-ZCOPY-EXACT

@@ -28,7 +28,8 @@
 \ cancel descriptors and the child's exit watch (OS-PROCESS:WATCH); it drains a
 \ ready pipe, writes stdin and, with both pipes at end of file, waits for the
 \ exit alone. A poll waits no longer than the next WITH-TICK tick, which runs
-\ when due. The deadline ends the tree and reaps the child. DRAINING: once
+\ when due. The deadline runs the WITH-DEADLINE-LOOK look, then ends the tree
+\ and reaps the child. DRAINING: once
 \ the child has exited, all it wrote is in the pipes, so each open pipe's
 \ queued count is taken once and exactly that many bytes are read, a byte past
 \ a span among them throwing its overflow code. A pipe a poll before the counts
@@ -709,6 +710,35 @@ public
    body [: old TICK !  old-ms TICK-MS ! ;] finally ;
 
 private
+\ The task's deadline look; a fresh task's reads none.
+TASK:+USER LOOK option<[ -- ]>
+
+: LOOK-RUN ( [ -- ] -- )
+   catch {: code:n :}
+   s" process: the look at a child past its deadline threw, code "
+   code CODE-REPORT ;
+
+: LOOK-HEARD ( -- )
+   LOOK @ MATCH option
+     none OF ENDOF
+     some OF LOOK-RUN ENDOF
+   ;MATCH ;
+
+public
+\ Runs body with look called when a capture of this task passes its deadline,
+\ before the capture ends the child's tree: PID names the child, not yet
+\ reaped, and nothing of its tree is stopped or killed. A throw from look is
+\ reported on fd 2 and the capture ends all the same. The previous look, if
+\ any, is back when body returns or throws. look runs inside the capture, on
+\ its task: a capture the look starts on this task overwrites the running
+\ one's record.
+: WITH-DEADLINE-LOOK ( [ -- ] [ -- ] -- )
+   {: look body :}
+   LOOK @ {: old :}
+   look OPTION:SOME LOOK !
+   body [: old LOOK ! ;] finally ;
+
+private
 5 constant WATCH-SLOT
 
 \ A capture without stdin leaves that slot empty: every capture poll covers
@@ -930,6 +960,7 @@ ENUM phase running draining ended ;ENUM
    >IDX PFD-REVENTS 0<> if MEM-MAX-N else 0 then ;
 
 : DEADLINE-PASSED ( bool -- phase ) {: throws:bool :}
+   LOOK-HEARD
    throws if E-PROC-TIMEOUT THROW-CAPTURE then
    REAP-CAPTURE-TIMEOUT
    construct phase ended ;
