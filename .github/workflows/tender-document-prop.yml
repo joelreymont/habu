@@ -13,8 +13,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl -fL --retry 3 -o /tmp/hb-seed https://github.com/joelreymont/habu/releases/download/seed-02d9d4f0/hb-linux-x86-64
-          echo "6d14e22a861105fa60738430a0b7a24829c86e28f5c0c62a2af3970ce8272df9  /tmp/hb-seed" | sha256sum -c -
+          curl -fL --retry 3 -o /tmp/hb-seed https://github.com/joelreymont/habu/releases/download/v1.3.0/hb-linux-x86-64
+          echo "c9d7bc269f7f7063b92ce93794910321969c4d5ddcb0d0b8ca8db4db1790c48a  /tmp/hb-seed" | sha256sum -c -
           chmod +x /tmp/hb-seed
       - name: Rebuild Habu for the checked-out source
         shell: bash
