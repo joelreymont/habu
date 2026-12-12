@@ -27,6 +27,12 @@ ENUM encoding DERIVE eq utf8 utf16-le utf16-be us-ascii ;ENUM
 -9216 s" UTF-16 input has an odd length or a lone or cut-off surrogate" ERROR:CODE E-UTF16
 -9217 s" a lexical offset falls inside a UTF-8 sequence" ERROR:CODE E-BOUNDARY
 
+\ Whether n is an input code: a fault of the document, never a caller's.
+: INPUT-FAULT? ( n -- bool ) {: code:n :}
+   code E-MALFORMED = code E-TRUNCATED = or code E-UTF8 = or
+   code E-UTF16 = or code E-SCALAR = or code E-ENTITY = or
+   code E-NAMESPACE = or code E-DTD = or code E-ENCODING = or ;
+
 private
 \ UTF-8 and US-ASCII point lexical into original after the BOM and leave
 \ marks and copy null; UTF-16 points it at copy's elements, which never grow.

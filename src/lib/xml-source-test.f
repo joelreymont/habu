@@ -244,12 +244,13 @@ variable WIDE-BAD
    {: want:n :}
    OPEN READER
    ['] DRAIN catch want T=
-   ['] DRAIN catch XML:E-STATE T=
+   ['] DRAIN catch dup XML:E-STATE T= XML:INPUT-FAULT? TFALSE
    XML:CLOSE XML:SOURCE-CLOSE ;
 
 : BAD-INIT ( str n -- )
    {: want:n :}
-   [: dup OPEN XML:SOURCE-CLOSE ;] catch want T= drop ;
+   [: dup OPEN XML:SOURCE-CLOSE ;] catch dup want T= XML:INPUT-FAULT? TTRUE
+   drop ;
 
 \ A rejection's text: the place, what was expected, the token found and the fix.
 : SAID ( n str -- ) {: code:n ws:str :}
