@@ -341,8 +341,11 @@ variable SERVER-HITS
 variable RETRY-POST-HITS
 variable SILENT-LISTENER
 variable SILENT-PORT
-variable QUIET-SOCKET                   \ a UDP peer that hears and never answers
+\ A UDP peer that hears, and answers only through TFTP-ANSWER.
+variable QUIET-SOCKET
 variable QUIET-PORT
+create QUIET-FROM 16 allot              \ the sockaddr_in its last datagram came from
+create QUIET-FROM-LEN 8 allot           \ and its socklen_t
 variable CLOSED-LISTENER                \ opened only to learn a free port, then closed
 variable CLOSED-PORT
 variable PLAIN-LISTENER                 \ the one-shot peer that answers TLS with plain HTTP
@@ -2163,7 +2166,7 @@ HB-TARGET-WINDOWS? [if]
 
 
 : OPEN-QUIET ( -- )
-   s" a UDP socket that never answers binds on loopback" T-LABEL
+   s" a quiet UDP peer binds on loopback" T-LABEL
    LOOPBACK UDP4:ADDRESS 0 UDP4:PORT UDP4:BIND
    MATCH UDP4:open-result
       opened OF UDP4:SOCKET>N QUIET-SOCKET ! true ENDOF
@@ -2184,10 +2187,13 @@ HB-TARGET-WINDOWS? [if]
    ;MATCH TTRUE ;
 
 
-\ The quiet peer's first datagram, received without waiting, into BODY.
+\ The quiet peer's next datagram, received without waiting, into BODY, its
+\ sender into QUIET-FROM.
 : QUIET-READ ( -- bool )
    BODY-EMPTY
-   QUIET-SOCKET @ BODY BODY-CAP N>BLEN 0 >MS NULL-PTR NULL-PTR DATAGRAM:RECEIVE
+   16 QUIET-FROM-LEN LE:U32!
+   QUIET-SOCKET @ BODY BODY-CAP N>BLEN 0 >MS QUIET-FROM QUIET-FROM-LEN
+   DATAGRAM:RECEIVE
    MATCH DATAGRAM:receive-result
       packet OF drop true ENDOF
       truncated OF drop false ENDOF
@@ -2220,6 +2226,50 @@ HB-TARGET-WINDOWS? [if]
    LAST-CODE @ 42 T=
    s" the TFTP read request reaches the quiet peer" T-LABEL
    BODY$ s\" \x00\x01x\x00" STR:STARTS-WITH? TTRUE
+   CLOSE-QUIET ;
+
+
+\ The quiet peer's next datagram, or false once the transfer settled.
+: QUIET-NEXT ( CURL:handle -- bool ) {: subject:CURL:handle :}
+   [: QUIET-READ subject CURL-TEST:SETTLED? or ;] TEST-WAIT:POLL
+   BODY VEC:COUNT 0<> ;
+
+
+\ The one short DATA block that ends the file, to the last datagram's sender.
+: TFTP-ANSWER ( -- )
+   QUIET-SOCKET @ UDP4:>SOCKET LOOPBACK UDP4:ADDRESS
+   QUIET-FROM 2 + BE:U16@ UDP4:PORT s\" \x00\x03\x00\x01tftp" UDP4:SEND
+   MATCH UDP4:status
+      ok OF ENDOF
+      failed OF UDP4:ERRNO>N 0 T= ENDOF
+   ;MATCH ;
+
+
+\ The peer drops the first read request, answers the next and keeps in BODY
+\ what came after its answer. libcurl sends its ACK before it ends the
+\ transfer, so the peer waits for that datagram, not for the end.
+: TFTP-RESENT ( CURL:handle -- ) {: subject:CURL:handle :}
+   subject BODY-CAP >LEN HEADER CURL:START EXPECT-OK
+   subject QUIET-NEXT drop
+   subject QUIET-NEXT if TFTP-ANSWER [: QUIET-READ ;] TEST-WAIT:POLL then
+   subject CURL:AWAIT RECORD-RESULT ;
+
+
+\ libcurl's TFTP sets no timer for its resend: only the loop's own wake while
+\ a transfer runs sends a lost read request again. A 5 s limit makes libcurl
+\ resend after one to three seconds, and ends the transfer, 28, if it never
+\ does. libcurl acknowledging the data block shows the transfer got it.
+: TEST-TFTP-RESEND ( -- )
+   OPEN-QUIET
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject s" tftp" QUIET-PORT @ s" /x" SCHEME-URL CURL:URL! EXPECT-OK
+   subject CURL-TEST:TFTP-ADMIT EXPECT-OK
+   subject 5000 >MS CURL:TIMEOUT! EXPECT-OK
+   s" a TFTP read request the peer drops is sent again" T-LABEL
+   RESULT-RESET
+   subject [: TFTP-RESENT ;] CURL:WITH-LOOP
+   subject CURL:CLEANUP
+   BODY$ s\" \x00\x04\x00\x01" T$=
    CLOSE-QUIET ;
 
 
@@ -5496,6 +5546,7 @@ public
    TEST-RESET
    TEST-SOCKET-LIMIT
    TEST-UDP-SOCKET
+   TEST-TFTP-RESEND
    TEST-COOKIES
    TEST-COOKIE-LINES
    TEST-SENT-COOKIES

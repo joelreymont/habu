@@ -1494,9 +1494,15 @@ public
 
 private
 
-\ The largest C int: every record change wakes the poll, and libcurl shortens
-\ the wait for its own timers.
+\ The largest C int, the wait with no transfer in flight: every record change
+\ wakes the poll, and libcurl shortens the wait for its own timers.
 $7FFFFFFF constant POLL-MS
+\ The longest wait while a transfer is in flight. libcurl sets a timer for
+\ most of what it waits on, but not all: its TFTP code resends a lost request
+\ only when perform runs, and curl_multi_timeout's manual says a -1 answer
+\ still means perform must be called within a few seconds. libcurl's easy
+\ interface waits at most a second too.
+1000 constant TRANSFER-POLL-MS
 \ Bounds a stream's memory.
 $100000 constant STREAM-HOLD-BYTES
 
@@ -1595,6 +1601,7 @@ CELL BUFFER: COUNT-CELL
 MSG-BYTES BUFFER: MSG-BUF
 
 variable MULTI-CELL                       \ the CURLM* the loop drives
+variable IN-FLIGHT                        \ the running handles both multi handles answered last
 variable LOOP-LIVE                        \ atomic: a loop is running
 variable STOP-FLAG                        \ atomic: the loop takes no new record and ends
 variable LOOP-THROW                       \ what ended the loop, reported by LOOP-STOP
@@ -2286,8 +2293,10 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 : TRANSFERS-RUN ( -- n )
    MULTI-CELL atomic@ COUNT-CELL LIBCURL:MULTI-PERFORM
    dup CURLM-OK <> if exit then drop
+   COUNT-CELL LE:U32@ IN-FLIGHT !
    IMPERSONATE-MULTI @ dup 0<> if
       COUNT-CELL IMPERSONATE:MULTI-PERFORM dup CURLM-OK <> if exit then
+      COUNT-CELL LE:U32@ IN-FLIGHT +!
    then drop
    REAP-LOCKED ;
 
@@ -2321,15 +2330,19 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    multi TIMER-CELL IMPERSONATE:MULTI-TIMEOUT
    TIMER-CELL LE:U64@ swap ;
 
+\ The longest the next poll may wait.
+: WAIT-MS ( -- n )
+   IN-FLIGHT @ 0= if POLL-MS else TRANSFER-POLL-MS then ;
+
 : POLL-ALONE ( -- n )
-   MULTI-CELL atomic@ 0 0 POLL-MS COUNT-CELL LIBCURL:MULTI-POLL ;
+   MULTI-CELL atomic@ 0 0 WAIT-MS COUNT-CELL LIBCURL:MULTI-POLL ;
 
 \ The poll of the loop's own multi handle also waits on libcurl-impersonate's
 \ descriptors, at most until its next timer.
 : POLL-JOINED ( n ^VEC:vector<u8> -- n ) {: multi:n v:^ :}
    multi v WAITFDS dup CURLM-OK <> if nip exit then drop {: count:n :}
    multi TIMER dup CURLM-OK <> if nip exit then drop {: due:n :}
-   due 0 < if POLL-MS else due POLL-MS min then {: wait:n :}
+   due 0 < if WAIT-MS else due WAIT-MS min then {: wait:n :}
    MULTI-CELL atomic@ v VEC:BYTES STR:DATA FFI:>CELL count wait
    COUNT-CELL LIBCURL:MULTI-POLL ;
 
@@ -2559,6 +2572,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    multi IMPERSONATE:MULTI-CLEANUP ;
 
 : LOOP-RELEASE ( -- n )
+   0 IN-FLIGHT !
    IMPERSONATE-RELEASE
    MULTI-CELL atomic@ LIBCURL:MULTI-CLEANUP FIRST-ERROR
    0 MULTI-CELL atomic! ;
