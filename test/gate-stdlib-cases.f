@@ -815,6 +815,10 @@ SUITE bignum
    src/lib/bignum-test.f
 ;SUITE
 
+SUITE int128
+   src/lib/int128-test.f
+;SUITE
+
 SUITE fmath
    src/lib/fmath-test.f
    src/lib/fmath-basis-test.f
