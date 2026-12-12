@@ -16,12 +16,18 @@ jobs:
           curl -fL --retry 3 -o /tmp/hb-seed https://github.com/joelreymont/habu/releases/download/seed-02d9d4f0/hb-linux-x86-64
           echo "6d14e22a861105fa60738430a0b7a24829c86e28f5c0c62a2af3970ce8272df9  /tmp/hb-seed" | sha256sum -c -
           chmod +x /tmp/hb-seed
+      - name: Rebuild Habu for the checked-out source
+        shell: bash
+        run: |
+          set -euo pipefail
+          /tmp/hb-seed --load tools/hb-build.f -- --engine -o /tmp/hb-candidate
+          test -x /tmp/hb-candidate
       - name: Execute native Habu Office generators
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p test-output/tender-office
-          /tmp/hb-seed --load test/tender-document-prop.f | tee /tmp/tender-prop.log
+          /tmp/hb-candidate --load test/tender-document-prop.f | tee /tmp/tender-prop.log
           grep -Fx 'tender-office: 100 DOCX and 100 XLSX package cases passed' /tmp/tender-prop.log
       - name: Independently verify physical source coordinates and text
         shell: bash
