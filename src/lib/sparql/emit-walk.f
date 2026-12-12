@@ -47,10 +47,10 @@
 \ once per row.
 \ `*` and `?` add each seed as its own end: by UNION ALL in a walk from each
 \ seed, whose rows are only tested and may repeat; else by UNION, except that
-\ `*` from no given end, unless spent, adds it by UNION ALL beside the walk's
-\ rows whose end is not their seed, so that a LIMIT need not wait for the
-\ whole walk; `?`'s rows, not recursive, would need a DISTINCT, which reads
-\ them all.
+\ `*` from a given end, or from another unless spent, adds it by UNION ALL
+\ beside the walk's rows whose end is not the given end's value, or not their
+\ seed, so that an EXISTS or a LIMIT need not wait for the whole walk; `?`'s
+\ rows, not recursive, would need a DISTINCT, which reads them all.
 \ A walk's steps, when its operand has a walk in it, are a CTE at the
 \ statement's WITH, which reads no scope, so a nested path writes each walk
 \ once; the active graph's subjects and objects are one CTE there, which the
@@ -1530,9 +1530,20 @@ STRUCTURE term-list DERIVE addr
    w WALK-EACH @ if v w WALK-CTES @ CTES-FIRST @ +WITH then
    plan w PAIR-SEEDED? if w WALK-START @ else kind then {: ks:n :}
    plan ks s" k" VALUE {: k:^ :} plan end s" e" VALUE {: e:^ :}
-   w PLUS? 0= w MORE? and plan w SEED-READ? and {: apart:bool :}
+   w PLUS? 0= w MORE? and w WALK-EACH @ 0= and
+   plan w SEED-READ? plan w WALK-SEED @ GIVEN? or and {: apart:bool :}
    apart if plan NEW-SQL else plan PLAN-EMPTY @ then {: c:^ :}
-   apart if plan c k form +VALUE c s"  <> " +SQL plan c e form +VALUE then
+   apart if
+      plan w SEED-READ? if
+         plan c k form +VALUE c s"  <> " +SQL plan c e form +VALUE
+      else
+         \ The walk's UNION keeps its ends distinct, and this test drops the
+         \ one end equal to the given seed, so UNION ALL repeats no row.
+         plan e plan w WALK-SEED @ GIVEN SAME-SQL {: eq:^ :}
+         c s" (" +SQL eq EMPTY? if c s" true" +SQL else c eq +REL then
+         c s" ) IS NOT TRUE" +SQL
+      then
+   then
    plan w w WALK-W @ k e form c v true +PART
       {: cols:^ :}
    w PLUS? 0= if

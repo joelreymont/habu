@@ -4129,6 +4129,21 @@ private
    u s" (SELECT p.a AS k,p.b AS e FROM " STR:COUNT-SUB 1 T=
    u s"  WHERE k <> e UNION ALL SELECT k,k FROM " STR:COUNT-SUB 1 T= ;
 
+\ A star from an end a constant or the outer row gives adds its seed by
+\ UNION ALL beside the walk's ends that are not the seed.
+: TEST-GIVEN-STAR ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an EXISTS over a star to a constant adds its seed by UNION ALL" T-LABEL
+   s" SELECT * WHERE { ?s <urn:anchor> ?y FILTER EXISTS { ?x <urn:a>* <urn:c> } }"
+   IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
+   s"  WHERE (e = k.id($1)) IS NOT TRUE UNION ALL SELECT k FROM "
+   STR:COUNT-SUB 1 T=
+   s" an EXISTS over a star to the outer row adds its seed by UNION ALL" T-LABEL
+   s" SELECT * WHERE { ?s <urn:anchor> ?y FILTER EXISTS { ?x <urn:a>* ?y } }"
+   IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
+   s"  WHERE (e = t1.v1) IS NOT TRUE UNION ALL SELECT k FROM "
+   STR:COUNT-SUB 1 T= ;
+
 \ A walk's first steps from the solutions so far join the seeds to each
 \ source of each branch; a sequence's steps join plainly, a predicate's
 \ further steps by a LATERAL subquery.
@@ -11641,6 +11656,7 @@ private
    [: TEST-VALUES-BRANCHES ;] ARENA:WITH [: TEST-VALUES-ONE ;] ARENA:WITH
    [: TEST-SHAPE-LISTS ;] ARENA:WITH
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-STAR-WALK ;] ARENA:WITH
+   [: TEST-GIVEN-STAR ;] ARENA:WITH
    [: TEST-BRANCH-WALK ;] ARENA:WITH [: TEST-WALK-SEEDS ;] ARENA:WITH
    [: TEST-CONST-WALK ;] ARENA:WITH [: TEST-FILTERED-WALK ;] ARENA:WITH
    [: TEST-SHARED-REST ;] ARENA:WITH
