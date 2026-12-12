@@ -324,7 +324,9 @@
 \ and those of the EXISTS FILTERs merged into the group compiled are walks
 \ forming one chain from the key: each other variable is named by exactly
 \ two of them and otherwise only by FILTERs, and the scope binds none; a
-\ walk between two variables is a `+`; the chain ends at a constant or at a
+\ walk between two variables is a `+`, or a `*` or `?` one of whose ends the
+\ EXISTS substitutes: the key, or in a group merged a variable a triple of
+\ the group it merges into names; the chain ends at a constant or at a
 \ `+`'s object no other node names. The relation LEFT JOINs a materialized
 \ CTE of SELECT DISTINCT the key WHERE the group, compiled under no
 \ substitution, ON it meeting the relation's, and the EXISTS is whether it
@@ -5450,14 +5452,6 @@ STRUCTURE once-key DERIVE addr
    {: plan var:n :}
    plan plan PLAN-SCOPE @ var BOUND-IN NULLABLE:SOME? ;
 
-\ Whether member x is a triple of a walk.
-: WALK-TRIPLE? ( ^syntax n -- bool )
-   {: state x:n :}
-   state x NODE-K N-TRIPLE <> if false exit then
-   state x NODE-B@ {: verb:n :}
-   state verb NODE-K N-PATH <> if false exit then
-   state verb WALK? ;
-
 \ The variable node at an end of triple x, a walk whose other end is a
 \ constant; 0 for any other node.
 : WALK-END-VAR ( ^syntax n -- n )
@@ -5562,10 +5556,10 @@ STRUCTURE once-key DERIVE addr
    o 0= if false exit then
    state o VARIABLE? 0= if left 1 = exit then
    state o NODE-K N-VAR <> if false exit then
-   state state x NODE-B@ OP-ONE-OR-MORE OP? 0= if false exit then
    state o NODE-VALUE@ {: w:n :}
    state links w next NAMING drop 0= if
-      left 1 = state x NODE-C@ o = and state o ALONE? and exit
+      state state x NODE-B@ OP-ONE-OR-MORE OP?
+      left 1 = and state x NODE-C@ o = and state o ALONE? and exit
    then
    plan o FOUND-VAR {: var:n :}
    var 0< 0= if plan var SCOPE-BOUND? if false exit then then
@@ -5585,8 +5579,9 @@ STRUCTURE once-key DERIVE addr
    loop
    k ONCE-KEY-OUTER @ 0< 0= and
    dup if
-      drop plan links state k ONCE-KEY-OWN @ NODE-VALUE@ -1
-      links VEC:COUNT LINKS-CHAIN?
+      drop state k ONCE-KEY-OWN @ NODE-VALUE@ {: key:n :}
+      state group [: state swap key NUMBER-NAMED? ;] ZERO-ENDS?
+      plan links key -1 links VEC:COUNT LINKS-CHAIN? and
    then
    work mark ARENA:CUT ;
 

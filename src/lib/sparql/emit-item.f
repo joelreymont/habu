@@ -14,11 +14,10 @@
 \ In the group an EXISTS call compiles, a FILTER that is one positive EXISTS
 \ adds that call's group's items and FILTERs in its place, and so does such
 \ a FILTER of a group added, where neither group calls anything volatile,
-\ the call's group holds only FILTERs and triples, each of no path or a walk
-\ with a constant at one end or a `+` between two variables, each variable
-\ its triples or those of such FILTERs in it name is bound by a triple of
-\ the parent or named nowhere else in it, and each such blank node is named
-\ nowhere else in it. Only existence is read, so
+\ the call's group holds only FILTERs and triples, each of no path or a
+\ walk, each variable its triples or those of such FILTERs in it name is
+\ bound by a triple of the parent or named nowhere else in it, and each such
+\ blank node is named nowhere else in it. Only existence is read, so
 \ EXISTS{A FILTER EXISTS{B}} is EXISTS{A B}, and no other part of A reads a
 \ value B alone binds. PostgreSQL plans a nest of sub-SELECTs in memory that
 \ grows with the square of its depth; one group it plans in linear memory.
@@ -27,9 +26,10 @@
 \ would plan. Such a B holding none stays an EXISTS, which PostgreSQL probes
 \ once per row of A and stops at the first match, where joined it would read
 \ every match. A B holding a walk merges, nesting an EXISTS or not, only
-\ into the group ONCE+ compiles, unsubstituted. A walk between two variables
-\ is a `+`: an EXISTS's `*` or `?` from a term it substitutes answers the
-\ term at length zero, graph node or not, where joined it answers only nodes.
+\ into the group ONCE+ compiles, unsubstituted, and only where each `*` or
+\ `?` of B between two variables or blank nodes has an end a triple of A
+\ names: from a term the EXISTS substitutes such a walk answers the term at
+\ length zero, graph node or not, where joined it answers only nodes.
 \
 \ UNION being associative, a branch of a chain of UNIONs that is itself only
 \ a UNION, a path that is one or a GRAPH, alone in its group or in nested
@@ -2089,18 +2089,32 @@ STRUCTURE leaf DERIVE addr
       dup node = if drop true exit then
    repeat drop false ;
 
-\ Whether triple x's path is a walk with a constant at one end, or a `+`
-\ between two variables.
-: END-WALK? ( ^syntax n -- bool )
+\ Whether member x is a triple of a walk.
+: WALK-TRIPLE? ( ^syntax n -- bool )
    {: state x:n :}
+   state x NODE-K N-TRIPLE <> if false exit then
    state x NODE-B@ {: verb:n :}
-   state verb WALK? 0= if false exit then
-   state state x NODE-A@ VARIABLE? 0= if true exit then
-   state state x NODE-C@ VARIABLE? 0= if true exit then
-   state verb OP-ONE-OR-MORE OP? ;
+   state verb NODE-K N-PATH <> if false exit then
+   state verb WALK? ;
+
+\ Whether test holds of an end of each triple of the group whose path is
+\ a `*` or `?` between two variables or blank nodes.
+: ZERO-ENDS? ( ^syntax n [ n -- bool ] -- bool )
+   {: state group:n test :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: x:n :}
+      state x WALK-TRIPLE? if
+         state x NODE-A@ {: s:n :} state x NODE-C@ {: o:n :}
+         state state x NODE-B@ OP-ONE-OR-MORE OP? 0=
+         state s VARIABLE? and state o VARIABLE? and if
+            s test execute o test execute or 0= if false exit then
+         then
+      then
+      state list NODE-B@
+   repeat drop true ;
 
 \ The group of the call where FILTER node is one positive EXISTS, that
-\ group of FILTERs and triples, each of no path or END-WALK?, else 0.
+\ group of FILTERs and triples, each of no path or WALK-TRIPLE?, else 0.
 : EXISTS-GROUP ( ^syntax n -- n )
    {: state node:n :}
    state node NODE-K N-FILTER <> if 0 exit then
@@ -2113,7 +2127,7 @@ STRUCTURE leaf DERIVE addr
       state x NODE-K {: k:n :}
       k N-TRIPLE = k N-OBJECTS = or if
          state state x NODE-B@ NODE-K N-PATH = if
-            k N-TRIPLE = state x END-WALK? and 0= if 0 exit then
+            state x WALK-TRIPLE? 0= if 0 exit then
          then
       else k N-FILTER <> if 0 exit then then
       state list NODE-B@
@@ -2150,12 +2164,14 @@ STRUCTURE leaf DERIVE addr
       state list NODE-B@
    repeat drop false ;
 
-\ Whether g, an EXISTS-GROUP, merges as the header says, walks whether
-\ into the group ONCE+ compiles.
-: MERGES? ( ^syntax n bool -- bool )
-   {: state g:n walks:bool :}
-   state g GROUP-WALKS? if walks exit then
-   state g NESTS-EXISTS? ;
+\ Whether g, the EXISTS-GROUP of a FILTER of group top, merges as the
+\ header says, walks whether into the group ONCE+ compiles.
+: MERGES? ( ^syntax n n bool -- bool )
+   {: state top:n g:n walks:bool :}
+   state g GROUP-WALKS? 0= if state g NESTS-EXISTS? exit then
+   walks 0= if false exit then
+   state g [: state swap VARIABLE-NUMBER state top rot TRIPLE-NAMES? ;]
+   ZERO-ENDS? ;
 
 \ Whether x is no variable or blank node, a variable a triple of top names,
 \ or named by no item of top but node.
@@ -2181,7 +2197,7 @@ STRUCTURE leaf DERIVE addr
       {: list:n :} state list NODE-A@ {: x:n :}
       state x NODE-K N-FILTER = if
          state x EXISTS-GROUP {: inner:n :}
-         inner 0<> if state inner walks MERGES? else false then if
+         inner 0<> if state g inner walks MERGES? else false then if
             plan top node inner walks RECURSE 0= if false exit then
          then
       else
@@ -2199,7 +2215,7 @@ STRUCTURE leaf DERIVE addr
    plan TREE top VOLATILE? if false exit then
    plan TREE node EXISTS-GROUP {: g:n :}
    g 0= if false exit then
-   plan TREE g walks MERGES? 0= if false exit then
+   plan TREE top g walks MERGES? 0= if false exit then
    plan top node g walks NAMES-KEPT? ;
 
 \ The index of the source whose named graph a GRAPH <iri> of a joined

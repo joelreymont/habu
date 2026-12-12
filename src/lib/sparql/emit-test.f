@@ -1620,6 +1620,36 @@ private
    text s" EXISTS (" STR:COUNT-SUB 3 T=
    text s"  LEFT JOIN (WITH " STR:COUNT-SUB 0 T= ;
 
+\ A `*` nest to a constant, each link with an end its EXISTS substitutes,
+\ is answered once, its rest walks seeded with no node test.
+: TEST-STAR-NEST-ONCE ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" star walk nest answered once"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a>* ?o1 FILTER EXISTS { ?o1 <urn:a>* ?o2 FILTER EXISTS { ?o2 <urn:a>* <urn:n:1> } } } }"
+   store sql WALK-NEST-ONCE ;
+
+\ Labels a nest holding a `*` the once form does not take, and asserts that
+\ n levels stay EXISTS tested per row.
+: STAR-NEST-ROW ( str str n ^scoped ^VEC:vector<u8> -- )
+   {: label:str query:str n:n store:^ sql:^ :}
+   label T-LABEL
+   query store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" EXISTS (WITH RECURSIVE " STR:COUNT-SUB n T= ;
+
+: TEST-STAR-NEST-ROW ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" star walk with no substituted end in a merged group"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a>* ?o1 FILTER EXISTS { ?o1 <urn:a>* ?m . ?m <urn:a>* ?o2 FILTER EXISTS { ?o2 <urn:a>* <urn:n:1> } } } }"
+   2 store sql STAR-NEST-ROW
+   s" star walk away from the key"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a>+ ?m . ?m <urn:a>* ?o1 FILTER EXISTS { ?o1 <urn:a>* ?o2 FILTER EXISTS { ?o2 <urn:a>* <urn:n:1> } } } }"
+   1 store sql STAR-NEST-ROW
+   s" star walk ending the chain at a variable"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a>* ?o1 FILTER EXISTS { ?o1 <urn:a>* ?o2 } } }"
+   2 store sql STAR-NEST-ROW ;
+
 \ Two UNIONs sharing ?v6, which the row leaves unbound, a triple reading
 \ ?s and a path reading ?o.
 : PARTS-QUERY ( -- str )
@@ -2535,6 +2565,8 @@ private
    arena sql TEST-EXISTS-MERGED-ONCE
    arena sql TEST-WALK-NEST-ONCE
    arena sql TEST-WALK-NEST-ROW
+   arena sql TEST-STAR-NEST-ONCE
+   arena sql TEST-STAR-NEST-ROW
    arena sql TEST-EXISTS-KEPT-NEST
    arena sql TEST-EXISTS-KEPT-GATED
    arena sql TEST-EXISTS-KEPT-HELD

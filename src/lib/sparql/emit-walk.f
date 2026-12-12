@@ -1749,11 +1749,12 @@ STRUCTURE term-list DERIVE addr
    plan w WALK-SEED @ OUTER-ALWAYS NULLABLE:SOME? 0= ;
 
 \ Notes the rest walk's seed variable and whether its seeds are r's alone:
-\ for `+`, or where NODE? holds of item at, of a run ending before to.
+\ for `+`, in the group ONCE+ compiles, or where NODE? holds of item at.
 : REST-SEED ( ^plan ^VEC:vector<item> n n ^walk -- )
    {: plan items:^ at:n to:n w:^ :}
    plan w WALK-SEED @ VAR {: var:n :} var w WALK-VAR !
-   w PLUS? plan items var at to NODE? or w WALK-NODED ! ;
+   plan TOP-LEVEL LEVEL-NODE @ plan PLAN-ONCE @ = {: once:bool :}
+   w PLUS? once or plan items var at to NODE? or w WALK-NODED ! ;
 
 \ Whether r binds var, neither the seed nor substituted: EACH-SEED? fails.
 : REST-VAR? ( ^plan ^relation n n -- bool )

@@ -6318,6 +6318,27 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:60'}}]}}"
    EXPECT ;
 
+: STAR-NEST-ONCE-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" SELECT ?x WHERE { ?x t:26 ?y FILTER EXISTS { ?x t:26* ?a FILTER EXISTS { ?a t:26* t:62 } } }"
+   s" SELECT ?x WHERE { ?x t:26 ?y FILTER EXISTS { ?x t:26* ?a FILTER(BOUND(?y)) FILTER EXISTS { ?a t:26* t:62 } } }"
+   s" 1048576" a STORE a ANSWER-ALIKE {: once:^ each:^ :}
+   once $ s" EXISTS (" STR:CONTAINS? TFALSE
+   each $ s" EXISTS (" STR:CONTAINS? TTRUE ;
+
+\ A `*` nest answered once answers as tested per row; from t:99, of no
+\ triple, the row is kept where each `*` has a substituted end, else dropped.
+: STAR-NEST-ONCE ( -- )
+   [: STAR-NEST-ONCE-IN ;] ARENA:WITH
+   s" {'head':{'vars':['x']},'results':{'bindings':[]}}" {: nothing:str :}
+   s" SELECT ?x WHERE { VALUES ?x { t:99 t:60 } FILTER EXISTS { ?x t:26* ?a FILTER EXISTS { ?a t:26* t:99 } } }"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:99'}}]}}"
+   EXPECT
+   s" SELECT ?x WHERE { VALUES ?x { t:99 } FILTER EXISTS { ?x t:26* ?m . ?m t:26* ?a FILTER EXISTS { ?a t:26* t:99 } } }"
+   nothing EXPECT
+   s" SELECT ?x WHERE { VALUES ?x { t:99 } FILTER EXISTS { ?x t:26* ?a FILTER EXISTS { ?a t:26* ?m . ?m t:26* ?b FILTER EXISTS { ?b t:26* t:99 } } } }"
+   nothing EXPECT ;
+
 : PATHS ( -- )
    \ ^p swaps the ends; p/q joins on a hidden variable; p|q is a UNION.
    s" SELECT ?s WHERE { t:1 ^t:20 ?s }"
@@ -7579,7 +7600,7 @@ TYPED-VARIABLE DRAWS PROP:config
    VOLATILE-BINDS VOLATILE-SCANS VOLATILE-EXISTS VOLATILE-JOINS
    VOLATILE-VALUES VOLATILE-CHOICE FENCES FENCE-MAYBE FENCE-MERGED FENCE-UNION
    FENCE-STAR GROUP-STAR EARLY-EXISTS
-   DATA-BLOCKS BRANCH-SETS RESTRICTING-VALUES PATHS NEST-ONCE
+   DATA-BLOCKS BRANCH-SETS RESTRICTING-VALUES PATHS NEST-ONCE STAR-NEST-ONCE
    NODE-READS NODE-LISTS
    CTE-COLUMNS TYPE-CARRIES GUARDED-COLS GUARDED-ROWS MAYBE-MET-ROWS FETCHED-ROWS
    HOST-NAMES
