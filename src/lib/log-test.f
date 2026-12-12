@@ -824,6 +824,19 @@ HB-TARGET-WINDOWS? [if]
    s" GO" C+ ;
 
 
+\ LEVEL! before the first LINE, then again after it.
+: LEVEL-CHILD-MAKE ( -- )
+   CHILD CODEGEN:RESET
+   s" require src/lib/log.f" C+
+   s" : GO ( -- )" C+
+   S\"    LOG:DEBUG LOG:LEVEL!" C+
+   S\"    LOG:DEBUG s\" t\" LOG:LINE s\" 4\" LOG:TEXT+ LOG:;LINE" C+
+   S\"    LOG:WARN LOG:LEVEL!" C+
+   S\"    LOG:INFO s\" t\" LOG:LINE s\" 3\" LOG:TEXT+ LOG:;LINE" C+
+   S\"    LOG:WARN s\" t\" LOG:LINE s\" 2\" LOG:TEXT+ LOG:;LINE ;" C+
+   s" GO" C+ ;
+
+
 \ The child's fd 2. Its environment is only what was staged since
 \ PROC-ARGV-ENV-RESET, so this process's HABU_LOG_LEVEL never reaches it.
 : CHILD-ERR$ ( -- str )
@@ -898,6 +911,15 @@ HB-TARGET-WINDOWS? [if]
    CHILD-ERR$ LOUD-REST$ LINE-OK TO-INFO-OK ;
 
 
+: LEVEL-CASE ( -- )
+   s" LEVEL! sets the threshold over HABU_LOG_LEVEL, before and after a LINE" T-LABEL
+   LEVEL-CHILD-MAKE
+   s" error" LEVEL-SET
+   CHILD-ERR$ {: at:str :}
+   at STR:LEN DATE:TIME-LEN 2 * DEBUG-REST$ STR:LEN + WARN-REST$ STR:LEN + T=
+   at DEBUG-REST$ LINE-OK WARN-REST$ LINE-OK STR:LEN 0 T= ;
+
+
 : CTX-LINE ( str -- )
    {: s:str :}
    LOG:WARN s" t" LOG:LINE s LOG:TEXT+ LOG:;LINE ;
@@ -948,7 +970,8 @@ HB-TARGET-WINDOWS? [if]
 
 : THRESHOLD-CASES ( -- )
    CHILD-MAKE
-   UNSET-CASE EMPTY-CASE DEBUG-CASE WARN-CASE LOUD-CASE ;
+   UNSET-CASE EMPTY-CASE DEBUG-CASE WARN-CASE LOUD-CASE
+   LEVEL-CASE ;
 
 
 : LOG-RUN ( -- )

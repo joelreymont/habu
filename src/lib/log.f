@@ -7,7 +7,9 @@
 \ debug: the environment variable HABU_LOG_LEVEL, one of those names, at the
 \ process's start, info when it is unset or empty. The first LINE reads it, and
 \ the process keeps that answer. Any other value is written as one warn line,
-\ tag log, and reads as info. A LINE above the threshold writes nothing.
+\ tag log, and reads as info. LEVEL! sets the threshold from the program, before
+\ or after that read, and no later LINE reads HABU_LOG_LEVEL over it. A LINE
+\ above the threshold writes nothing.
 \ LINE opens a line, TEXT+, JSON+, INT+, CODE+ and CODE-TEXT+ append to it,
 \ CODE-TEXT+ a code with a text its caller kept, CODE+ with the text it caught;
 \ ;LINE writes it as `<YYYY-MM-DDTHH:MM:SSZ> <level> <tag>: <text>` and LF, the
@@ -55,7 +57,7 @@
 \ PROCESS-WIDE: LOCK, held for each line's write, which keeps this process's
 \ lines whole (another process writing the same fd can still split a line
 \ longer than PIPE_BUF); NOTICE, written under it; TAIL, whether fd 2's last
-\ line is whole or cut, read and written under it; and THRESHOLD, written once
+\ line is whole or cut, read and written under it; and THRESHOLD, written
 \ under it. TAIL and THRESHOLD are scratch: a saved program starts WHOLE and
 \ UNREAD.
 
@@ -120,9 +122,9 @@ TYPED-VARIABLE TAIL n SCRATCH-ONLY
 
 \ THRESHOLD, how many levels from ERROR-N are written, and its machine; a
 \ LINE that finds UNREAD reads it under LOCK.
-\ | state  | a LINE                                                  |
-\ | UNREAD | reads HABU_LOG_LEVEL, writes the warn line if bad: READ |
-\ | READ   | -                                                       |
+\ | state  | a LINE                                                  | LEVEL! |
+\ | UNREAD | reads HABU_LOG_LEVEL, writes the warn line if bad: READ | READ   |
+\ | READ   | -                                                       | READ   |
 \ READ is any count from 1 to DEBUG-N + 1, so one cell holds the machine.
 0 constant UNREAD
 TYPED-VARIABLE THRESHOLD n SCRATCH-ONLY
@@ -566,6 +568,11 @@ private
    level LEVEL>N THRESHOLD atomic@ < ;
 
 public
+
+: LEVEL! ( level -- )
+   LEVEL>N 1+
+   LOCK TASK:GET  THRESHOLD atomic!  LOCK TASK:RELEASE ;
+
 
 : LINE ( level str -- )
    {: level:level tag:str :}
