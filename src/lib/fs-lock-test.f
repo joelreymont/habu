@@ -4,7 +4,8 @@
 \ leaves a hold behind; an exec child prolongs the parent's hold; an invalid
 \ descriptor is mistaken for contention; a regular file is opened as a directory;
 \ WAIT returns while another process still holds the lock, or without taking it;
-\ RELEASE leaves the lock held while its descriptor stays open; a failed open
+\ RELEASE leaves the lock held while its descriptor stays open; a shared lock
+\ excludes another shared holder, or admits an exclusive one; a failed open
 \ leaves an older errno in FS:ERRNO or names no path.
 
 require src/core/exit-status.f
@@ -130,6 +131,36 @@ HB-TARGET-WINDOWS? [if]
    second FD>N close
    first FD>N close ;
 
+\ Two descriptions hold the shared lock at once.
+: SHARED-SHARES ( -- )
+   ROOT$ FS-LOCK:OPEN-DIR {: first:fd :}
+   ROOT$ FS-LOCK:OPEN-DIR {: second:fd :}
+   first FS-LOCK:TRY-SHARED TTRUE
+   second FS-LOCK:TRY-SHARED TTRUE
+   second FD>N close
+   first FD>N close ;
+
+\ A shared holder keeps the exclusive lock from another description until
+\ RELEASE.
+: SHARED-EXCLUDES ( -- )
+   ROOT$ FS-LOCK:OPEN-DIR {: first:fd :}
+   ROOT$ FS-LOCK:OPEN-DIR {: second:fd :}
+   first FS-LOCK:TRY-SHARED TTRUE
+   second FS-LOCK:TRY TFALSE
+   first FS-LOCK:RELEASE
+   second FS-LOCK:TRY TTRUE
+   second FD>N close
+   first FD>N close ;
+
+\ An exclusive holder keeps the shared lock from another description.
+: EXCLUSIVE-EXCLUDES ( -- )
+   ROOT$ FS-LOCK:OPEN-DIR {: first:fd :}
+   ROOT$ FS-LOCK:OPEN-DIR {: second:fd :}
+   first FS-LOCK:TRY TTRUE
+   second FS-LOCK:TRY-SHARED TFALSE
+   second FD>N close
+   first FD>N close ;
+
 : BAD-FD ( -- ) -1 >FD FS-LOCK:TRY drop ;
 : BAD-WAIT ( -- ) -1 >FD FS-LOCK:WAIT ;
 : BAD-RELEASE ( -- ) -1 >FD FS-LOCK:RELEASE ;
@@ -163,7 +194,7 @@ HB-TARGET-WINDOWS? [if]
 : RUN ( -- )
    T-RESET SETUP
    [: BUSY-AND-CLOSE DEATH-RELEASES WAIT-BLOCKS EXEC-DOES-NOT-INHERIT RELEASE-FREES
-      ERRORS ;] catch {: code:n :}
+      SHARED-SHARES SHARED-EXCLUDES EXCLUSIVE-EXCLUDES ERRORS ;] catch {: code:n :}
    ROOT$ FS:REMOVE-TREE
    code 0<> if code throw then
    T-REPORT ;

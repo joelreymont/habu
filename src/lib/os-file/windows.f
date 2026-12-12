@@ -631,6 +631,7 @@ public
 : NULL-PATH ( -- str ) s\" NUL\z" ;
 
 \ flock(2)'s operations in its numbers.
+1 constant LOCK-SH
 2 constant LOCK-EX
 4 constant LOCK-NB
 8 constant LOCK-UN
@@ -1776,8 +1777,11 @@ private
 \ Windows holds, so reads and writes never meet it.
 $40000000 constant LOCK-AT-HIGH
 
-: LOCK-FLAGS ( n -- n )
-   EXCLUSIVE-LOCK swap LOCK-NB and 0<> if FAIL-IMMEDIATELY or then ;
+\ LockFileEx's flags for flock(2)'s op: exclusive only under LOCK-EX, so
+\ LOCK-SH shares the byte with other shared holders.
+: LOCK-FLAGS ( n -- n ) {: op :}
+   op LOCK-EX and 0<> if EXCLUSIVE-LOCK else 0 then
+   op LOCK-NB and 0<> if FAIL-IMMEDIATELY or then ;
 
 \ LockFileEx or UnlockFileEx of the byte through OVL, waited for when the
 \ handle is overlapped and the call pending: whether it succeeded.

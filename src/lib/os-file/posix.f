@@ -462,6 +462,7 @@ FUNCTION: SYNCFS syncfs ( n -- i32 ) ;FUNCTION
 FUNCTION: SYNC-FILE-RANGE sync_file_range ( n n n n -- i32 ) ;FUNCTION
 
 \ flock(2)'s operations: both targets' sys/file.h.
+1 constant LOCK-SH
 2 constant LOCK-EX
 4 constant LOCK-NB
 8 constant LOCK-UN
