@@ -46,13 +46,6 @@ private
 \ compiles ungated; no caller sees the code.
 -10003 s" a gated SPARQL compile past its reads" ERROR:CODE E-READS
 
-public
-
--10002 s" a SPARQL literal whose text is not UTF-8 or holds U+0000, or whose datatype IRI is empty, not UTF-8 or holds a byte an IRIREF cannot"
-   ERROR:CODE E-LITERAL
-
-private
-
 \ The reads, items, aliases but those naming values, and variables a statement
 \ may have. PostgreSQL's planner memory grows with them and no setting of its
 \ own bounds it: a 4 KB query of nested OPTIONALs took 8 GB.

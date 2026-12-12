@@ -10,6 +10,7 @@ require src/lib/sparql/terms.f
 require src/lib/sparql/expression.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/lex.f
+require src/lib/sparql-term.f
 require src/lib/fmt.f
 require src/lib/allocator.f
 require src/lib/adt/nullable.f
@@ -371,7 +372,7 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next nullable<link> ;STRUCTURE
 : ESCAPED? ( str n n -- bool )
    {: token:str at:n cp:n :}
    cp UNICODE-VISIBLE:HIDDEN? if true exit then
-   token at JOINED-U? ;
+   token at SPARQL-TERM:JOINED-U? ;
 
 \ Appends the token's character at offset n, a byte outside UTF-8 as it
 \ is; answers the offset after it.

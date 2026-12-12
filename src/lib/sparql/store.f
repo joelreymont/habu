@@ -217,6 +217,7 @@ require src/lib/json/read.f
 require src/lib/map-core.f
 require src/lib/sort.f
 require src/lib/sparql/lex.f
+require src/lib/sparql-term.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/write.f
 
@@ -1073,7 +1074,7 @@ ENUM host-text column function type item ;ENUM
 \ Whether the string holds only bytes an IRI may hold.
 : IRI-TEXT? ( str -- bool ) {: text:str :}
    text STR:LEN 0 ?do
-      text STR:DATA i + c@ IRI-BYTE? 0= if false unloop exit then
+      text STR:DATA i + c@ SPARQL-TERM:IRI-BYTE? 0= if false unloop exit then
    loop true ;
 
 : IRI-REJECT ( JSON:place -- )

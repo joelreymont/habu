@@ -422,6 +422,8 @@ require src/os/env-base.f
 \ src/lib/scrape/run.f.
 \ Instruction counters (package PERF): -10270..-10279, minted in
 \ src/lib/perf.f.
+\ SPARQL literals (package SPARQL-TERM): -10280..-10289, minted in
+\ src/lib/sparql-term.f.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST

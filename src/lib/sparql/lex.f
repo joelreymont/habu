@@ -13,6 +13,7 @@
 \ whatever it might have become.
 
 require src/lib/sparql/syntax.f
+require src/lib/sparql-term.f
 require src/core/rejection.f
 require src/lib/reason.f
 require src/lib/utf8-scalar.f
@@ -183,16 +184,6 @@ s" ^^" ID-OF constant K-^^
 : PN-CHAR? ( n -- bool )
    dup 45 = swap VAR-CHAR? or ;
 
-: IRI-BYTE? ( n -- bool )
-   {: value:n :}
-   value 32 <= if false exit then
-   value 34 = value 92 = or if false exit then
-   value s" <>{}|^`" swap STR:INDEX-OF
-   MATCH option
-      none OF true ENDOF
-      some OF drop false ENDOF
-   ;MATCH ;
-
 : PUNCT-BYTE? ( n -- bool )
    s" {}()[];,.=<>!+-*/|^?&" swap STR:INDEX-OF
    MATCH option
@@ -219,7 +210,7 @@ s" ^^" ID-OF constant K-^^
    byte $80 >= if exit then
    byte 34 = byte 39 = or byte 92 = or byte 0= or byte 10 = or byte 13 = or
    if C-STRING xor then
-   byte IRI-BYTE? 0= if C-IRI xor then
+   byte SPARQL-TERM:IRI-BYTE? 0= if C-IRI xor then
    byte 10 = byte 13 = or if C-COMMENT xor then
    byte WHITE? if C-WHITE or then
    byte DIGIT? if C-DIGIT or then
@@ -316,15 +307,6 @@ FILL-CLASS
          s\" write the character itself or one \\U escape, as in \\U0001F600"
          REJECT-SPAN
    then point state SYNTAX-POSITION @ ;
-
-\ Whether the byte at offset n is a u or U after a \, which \u decoding
-\ joins to it.
-: JOINED-U? ( str n -- bool )
-   {: text:str at:n :}
-   at 0= if false exit then
-   text STR:DATA at + 1- c@ 92 <> if false exit then
-   text STR:DATA at + c@ {: byte:n :}
-   byte 117 = byte 85 = or ;
 
 \ Whether the position holds the \ of a \u or \U escape or a \ that ends
 \ the source.

@@ -516,6 +516,10 @@ TEST:SUITE sparql
    src/lib/sparql/results-test.f
 TEST:;SUITE
 
+SUITE sparql-term
+   src/lib/sparql-term-test.f
+;SUITE
+
 TEST:SUITE regex
    src/lib/regex-test.f
 ;SUITE

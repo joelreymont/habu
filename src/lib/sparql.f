@@ -26,12 +26,6 @@
 \ found Y; FIX`, the query's line L and a caret under column C, and no
 \ quotation is run or record pushed. A description or keys text not in its
 \ format throws JSON:E-MEMBER.
-\ SPARQL:LITERAL+ appends UTF-8 text as a string literal that reads back
-\ as exactly that text, and SPARQL:TYPED-LITERAL+ as a literal of the
-\ datatype whose IRI it is given. Each throws SPARQL:E-LITERAL, appending
-\ nothing, for text that is not UTF-8 or holds U+0000, which PARSE
-\ rejects in any string; TYPED-LITERAL+ also for an IRI that is empty,
-\ not UTF-8 or holds a byte an IRIREF cannot.
 \ CONTRACT. The statement takes its parameters as text, of the types their
 \ records hold, and answers one row of one text, the SPARQL Results
 \ JSON document; once the document passes the description's `bytes` it
@@ -81,7 +75,6 @@ require src/lib/sparql/parse.f
 require src/lib/sparql/lex.f
 require src/lib/sparql/store.f
 require src/lib/sparql/results.f
-require src/lib/utf8-scalar.f
 require src/lib/vector.f
 require src/lib/pg-parameter.f
 
@@ -123,70 +116,6 @@ public
 \ PARSE began; read inside PARSE's body, while the query lasts.
 : PEAK ( ^query -- n )
    @ QUERY-UNMAKE SYNTAX-ARENA @ ARENA:PEAK ;
-
-private
-
-\ The ECHAR escape of the byte, empty for one written as it is.
-: ECHAR ( n -- str )
-   {: byte:n :}
-   byte 34 = if s\" \\\"" exit then
-   byte 92 = if s\" \\\\" exit then
-   byte 10 = if s\" \\n" exit then
-   byte 13 = if s\" \\r" exit then
-   byte 9 = if s\" \\t" exit then
-   s" " ;
-
-\ The escape of the byte at the offset.
-: ESCAPE ( str n -- str )
-   {: text:str at:n :}
-   text STR:DATA at + c@ {: byte:n :}
-   text at JOINED-U? 0= if byte ECHAR exit then
-   byte 117 = if s\" \\u0075" exit then
-   s\" \\u0055" ;
-
-\ The bytes LITERAL+ appends for the text, quotes included.
-: LITERAL-LEN ( str -- n )
-   {: text:str :}
-   2 text STR:LEN 0 ?do text i ESCAPE STR:LEN 1 max + loop ;
-
-\ Writes the byte at the offset at the position; answers the position
-\ after it.
-: PUT ( n str n SPAN:span<u8> -- n )
-   {: pos:n text:str at:n out :}
-   text at ESCAPE {: esc:str :}
-   esc STR:LEN 0= if
-      text STR:DATA at + c@ out pos SPAN:U8! pos 1+ exit
-   then
-   esc out pos SPAN:SKIP SPAN:COPY pos esc STR:LEN + ;
-
-\ Whether the IRI is not empty and, between `<` and `>`, an IRIREF PARSE
-\ reads.
-: IRIREF? ( str -- bool )
-   {: iri:str :}
-   iri STR:LEN 0= if false exit then
-   iri UTF8:VALID? iri IRI-TEXT? and ;
-
-public
-
-\ Appends the text as a SPARQL string literal, `"…"`: `"`, `\`, LF, CR
-\ and tab written as ECHAR escapes. Rejects text that is not UTF-8 or
-\ holds U+0000.
-: LITERAL+ ( str ^VEC:vector<u8> -- )
-   {: text:str out:^ :}
-   text UTF8:VALID? 0= text s\" \x00" STR:CONTAINS? or if E-LITERAL throw then
-   out text LITERAL-LEN VEC:EXTEND {: span :}
-   34 span 0 SPAN:U8!
-   1 text STR:LEN 0 ?do text i span PUT loop
-   {: last:n :} 34 span last SPAN:U8! ;
-
-\ Appends the text as a SPARQL literal of the datatype, `"…"^^<IRI>`, the
-\ text as LITERAL+ writes it. Rejects what LITERAL+ rejects and an IRI
-\ that is empty, not UTF-8 or holds a byte an IRIREF cannot.
-: TYPED-LITERAL+ ( str str ^VEC:vector<u8> -- )
-   {: text:str iri:str out:^ :}
-   iri IRIREF? 0= if E-LITERAL throw then
-   text out LITERAL+
-   s" ^^<" out VEC:APPEND  iri out VEC:APPEND  s" >" out VEC:APPEND ;
 
 seal-package
 ;package
