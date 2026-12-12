@@ -10606,10 +10606,37 @@ variable XE-XPD  variable XE-XPOST
 \ A cell offset runs up from the tail two rows share: the known cells below plus
 \ each term below whose width is open, a symbol counted as often as it occurs.
 SCRATCH{
-create XO-OPEN XMASK-BITS cells allot   \ the open terms of the recorded offset
-variable XO-N   variable XO-K           \ their count; its known cells
+variable XO-FROM   variable XO-N   variable XO-K   \ the recorded offset's first open term (in XP), their count; its known cells
 variable XO-USED   variable XO-MK   variable XO-EXTRA   \ a match's marks, known cells, unmatched terms
 }SCRATCH
+
+\ The offsets of the two rows XMASK-OF compares, taken once per base. An entry
+\ per node, top down and the tail's last: the node, the open terms above it (an
+\ index in XP), the known cells above it, its own cells (0 when open). A node's
+\ offset is the open terms from its index to its row's end and the row's known
+\ cells less those above it.
+4 constant XN-WIDTH
+SCRATCH{
+TABLE-BASE XN-P   variable XN-CAP   variable XN-N   \ both rows' entries
+TABLE-BASE XP-P   variable XP-CAP   variable XP-N   \ both rows' open terms, top down
+variable XT-K                                       \ the known cells above the next entry
+variable XB-AT  variable XB-N  variable XB-END  variable XB-K   \ the base: first entry, pushes, open terms' end, known cells
+variable XR-AT  variable XR-N  variable XR-END  variable XR-K   \ the row compared, the same
+}SCRATCH
+: XN ( -- ^n ) XN-P @ ;
+: XP ( -- ^n ) XP-P @ ;
+: XN@ ( n n -- n ) swap XN-WIDTH * + cells XN + @ ;    \ entry, field
+: XN! ( n n n -- ) swap XN-WIDTH * + cells XN + ! ;    \ value, entry, field
+: XP@ ( n -- n ) cells XP + @ ;
+
+: XN-ADD ( n n -- ) {: node:n w:n :}
+   XN-P XN-CAP XN-N @ 1 + XN-WIDTH ARENA-ENTRIES-ENSURE
+   XN-N @ {: e:n :}
+   node e 0 XN!  XP-N @ e 1 XN!  XT-K @ e 2 XN!  w e 3 XN!
+   1 XN-N +! ;
+: XP-ADD ( n -- )
+   XP-P XP-CAP XP-N @ 1 + 1 ARENA-ENTRIES-ENSURE
+   XP-N @ cells XP + !  1 XP-N +! ;
 
 \ An unbound value, or a layout whose width reads an unbound argument.
 \ A CELL or MOVED var is one cell in every binding, so its width is known.
@@ -10630,89 +10657,94 @@ variable XO-USED   variable XO-MK   variable XO-EXTRA   \ a match's marks, known
       1 +
    REPEAT drop RES-TRUE ;
 
-\ Records the offset of the top of row node N; false when more than XMASK-BITS
-\ open-width terms lie below, an offset no match judges.
-: XO-TAKE ( n -- bool )
-   0 XO-N !  0 XO-K !
+\ Appends the entries of row N.
+: XO-BUILD ( n -- )
+   0 XT-K !
    BEGIN R-RES dup TAG S-PUSH = WHILE
-      dup P>TYPE OPEN-WIDTH? IF
-         XO-N @ XMASK-BITS >= IF drop RES-FALSE EXIT THEN
-         dup P>TYPE  XO-N @ cells XO-OPEN + !  1 XO-N +!
-      ELSE dup P>TYPE ROW-TERM-CELLS XO-K +! THEN
+      dup P>TYPE OPEN-WIDTH? IF  dup 0 XN-ADD  dup P>TYPE XP-ADD
+      ELSE  dup P>TYPE ROW-TERM-CELLS  2dup XN-ADD  XT-K +!  THEN
       P>REST
-   REPEAT drop RES-TRUE ;
+   REPEAT 0 XN-ADD ;
+
+\ Takes the offsets of row X and base row B.
+: XO-ROWS ( n n -- ) {: x:n b:n :}
+   0 XN-N !  0 XP-N !
+   0 XB-AT !  b XO-BUILD  XN-N @ 1 - XB-N !  XP-N @ XB-END !  XT-K @ XB-K !
+   XN-N @ XR-AT !  x XO-BUILD  XN-N @ XR-AT @ - 1 - XR-N !  XP-N @ XR-END !  XT-K @ XR-K ! ;
+
+\ Records the offset of the top of base node J; false when more than XMASK-BITS
+\ open-width terms lie below, an offset no match judges.
+: XO-TAKE ( n -- bool ) XB-AT @ + {: e:n :}
+   e 1 XN@ XO-FROM !  XB-END @ XO-FROM @ - XO-N !  XB-K @ e 2 XN@ - XO-K !
+   XO-N @ XMASK-BITS <= ;
 
 \ Marks the first unmarked recorded open term that is T; false when none is.
 : XO-MARK ( n -- bool ) {: t:n :}
    XO-N @ 0 ?do
       XO-USED @ i rshift 1 and 0= IF
-         i cells XO-OPEN + @ t TERM-SAME? IF
+         XO-FROM @ i + XP@ t TERM-SAME? IF
             1 i lshift XO-USED @ or XO-USED !  RES-TRUE unloop EXIT
          THEN
       THEN
    loop RES-FALSE ;
 
-\ Matches the offset of the top of row node N against the recorded one.
-: XO-MATCH ( n -- )
-   0 XO-USED !  0 XO-MK !  0 XO-EXTRA !
-   BEGIN R-RES dup TAG S-PUSH = WHILE
-      dup P>TYPE OPEN-WIDTH? IF
-         dup P>TYPE XO-MARK 0= IF 1 XO-EXTRA +! THEN
-      ELSE dup P>TYPE ROW-TERM-CELLS XO-MK +! THEN
-      P>REST
-   REPEAT drop ;
+\ Matches the offset of the top of row node J against the recorded one.
+: XO-MATCH ( n -- ) XR-AT @ + {: e:n :}
+   0 XO-USED !  0 XO-EXTRA !  XR-K @ e 2 XN@ - XO-MK !
+   XR-END @ e 1 XN@ ?do  i XP@ XO-MARK 0= IF 1 XO-EXTRA +! THEN  loop ;
 
 : XO-ALL? ( -- bool ) XO-USED @  1 XO-N @ lshift 1 -  = ;
 
-\ Whether the top of row node N lies at the recorded offset for every width.
+\ Whether the top of row node J lies at the recorded offset for every width.
 : XO-AT? ( n -- bool )
    XO-MATCH  XO-MK @ XO-K @ =  XO-EXTRA @ 0= and  XO-ALL? and ;
 
-\ Whether the top of row node N lies at or above the recorded offset for every
+\ Whether the top of row node J lies at or above the recorded offset for every
 \ width.
 : XO-ABOVE? ( n -- bool )
    XO-MATCH  XO-MK @ XO-K @ >=  XO-ALL? and ;
 
-\ Whether the top of row node N lies at or below the recorded offset for every
+\ Whether the top of row node J lies at or below the recorded offset for every
 \ width.
 : XO-BELOW? ( n -- bool )
    XO-MATCH  XO-MK @ XO-K @ <=  XO-EXTRA @ 0= and ;
 
-\ Clears the bit of each term of BASE that shares a cell with ROW's term IDX
+\ Clears the bit of each base term that shares a cell with the row's term IDX
 \ for some width.
-: XM-CLEAR-TERM ( n n n -- ) {: row:n idx:n base:n :}
+: XM-CLEAR-TERM ( n -- ) {: idx:n :}
    XM-ACC @ 0= IF EXIT THEN
-   idx row ROW-TERMS >= IF 0 XM-ACC ! EXIT THEN
-   row idx ROW-SKIP R-RES {: top:n :}
-   base R-RES
-   base ROW-TERMS XMASK-BITS min 0 ?do
-      dup XO-TAKE IF top P>REST XO-ABOVE? ELSE RES-FALSE THEN
-      over P>REST XO-TAKE IF top XO-BELOW? ELSE RES-FALSE THEN  or 0= IF i XM-CLEAR THEN
-      P>REST R-RES
-   loop drop ;
+   idx XR-N @ >= IF 0 XM-ACC ! EXIT THEN
+   XB-N @ XMASK-BITS min 0 ?do
+      i XO-TAKE IF idx 1 + XO-ABOVE? ELSE RES-FALSE THEN
+      i 1 + XO-TAKE IF idx XO-BELOW? ELSE RES-FALSE THEN  or 0= IF i XM-CLEAR THEN
+   loop ;
 
-\ Whether row X holds, at the recorded offset, the input base node BN's seed
-\ names, on as many cells.
-: XM-HELD? ( n n -- bool ) {: bn:n x:n :}
-   x BEGIN R-RES dup TAG S-PUSH = WHILE
-      dup P>REST XO-AT?  over P>TYPE ROW-TERM-CELLS bn P>TYPE ROW-TERM-CELLS =  and IF
-         dup P>PROOF bn P>PROOF ARG-HELD? IF drop RES-TRUE EXIT THEN
+\ The cells of entry E's term.
+: XN-CELLS ( n -- n ) {: e:n :}
+   e 1 + 1 XN@  e 1 XN@ = IF e 3 XN@ EXIT THEN
+   e 0 XN@ P>TYPE ROW-TERM-CELLS ;
+
+\ Whether the row holds, at the recorded offset, base node J's seed names, on
+\ as many cells.
+: XM-HELD? ( n -- bool ) XB-AT @ + {: b:n :}
+   b 0 XN@ {: bn:n :}  b XN-CELLS {: w:n :}
+   XR-N @ 0 ?do
+      i 1 + XO-AT?  XR-AT @ i + XN-CELLS w =  and IF
+         XR-AT @ i + 0 XN@ P>PROOF bn P>PROOF ARG-HELD? IF RES-TRUE unloop EXIT THEN
       THEN
-      P>REST
-   REPEAT drop RES-FALSE ;
+   loop RES-FALSE ;
 
 \ `x` is the exceptional row, `b` the body's base row: base term j is intact
 \ when x holds, at j's offset for every width, the input j's seed names.
 : XMASK-OF ( n n -- n ) {: x:n b:n :}
    x ROW-TAIL b ROW-TAIL <> IF 0 EXIT THEN
-   b ROW-TERMS {: k:n :}
+   x b XO-ROWS
+   XB-N @ {: k:n :}
    k 0= IF XMASK-ALL EXIT THEN
    XMASK-ALL XM-ACC !
-   b R-RES
    k XMASK-BITS min 0 ?do
-      dup P>REST XO-TAKE IF dup x XM-HELD? ELSE RES-FALSE THEN 0= IF i XM-CLEAR THEN
-      P>REST R-RES
-   loop drop XM-ACC @ ;
+      i 1 + XO-TAKE IF i XM-HELD? ELSE RES-FALSE THEN 0= IF i XM-CLEAR THEN
+   loop XM-ACC @ ;
 
 \ WHICH ROW A MASK'S BITS INDEX: at definition level the seeded declared input
 \ row XIN, which a does> clause's data-field address lies above.
@@ -11327,7 +11359,7 @@ variable XM-K   variable XM-CT   variable XM-ET   \ callee term; a pair's caller
       ELSE RES-FALSE THEN
       IF ELSE
          XM-CT @ 0 ?do
-            XM-I @ i +  dup popped < IF pre swap base XM-CLEAR-TERM ELSE drop THEN
+            XM-I @ i +  dup popped < IF XM-CLEAR-TERM ELSE drop THEN
          loop
       THEN
       swap VALUE-REST drop swap
@@ -11540,7 +11572,7 @@ variable QUOT-LOSS
    row base XMASK-OF XM-ACC !
    cnt 0 ?do
       i XMASK-BITS < IF keep i rshift 1 and 0= ELSE RES-TRUE THEN
-      IF row i base XM-CLEAR-TERM THEN
+      IF i XM-CLEAR-TERM THEN
    loop
    XM-ACC @ ;
 
