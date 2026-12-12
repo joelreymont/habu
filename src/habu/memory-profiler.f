@@ -122,6 +122,7 @@ $3146504D454D4248 constant MAGIC   \ "HBMEMPF1"
 1  constant T-NODE
 2  constant T-WORD
 3  constant T-SNAP
+4 constant T-PHASE
 32 constant NODE-BYTES
 8  constant N-PARENT
 16 constant N-WORD
@@ -927,13 +928,23 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    RES a USED? 0= if at exit then
    at  a >CELL @ PUT-CELL  a CELL + >CELL @ PUT-CELL ;
 
-: WRITE-SNAP ( n n -- ) {: rss:n hwm:n :}
-   SNAP-SIZE {: size:n :}
-   size SPARE {: rec:n :}
+: PHASE-BYTES ( str -- n ) STR:LEN 7 + -8 and CELL + ;
+
+: WRITE-SNAP ( n n str -- ) {: rss:n hwm:n phase:str :}
+   SNAP-SIZE {: data:n :}
+   phase STR:LEN 0<> {: named:bool :}
+   data named if phase PHASE-BYTES + then {: size:n :}
+   named if size 16 + F-TAKE else size SPARE then {: rec:n :}
+   named if T-PHASE rec F-CELL !  size rec 8 + F-CELL ! then
    rec 16 +  size PUT-CELL  rss PUT-CELL  hwm PUT-CELL  H-LIVE F-CELL @ PUT-CELL
    H-EVENTS F-CELL @ PUT-CELL  NCON @ PUT-CELL  RES T-COUNT T@ PUT-CELL
    NCON @ 0 ?do i CON-OUT loop
    RES SLOTS 0 ?do i RES-OUT loop drop
+   named if
+      phase STR:DATA  FBASE @ rec 16 + data + + >BYTES  phase STR:LEN BYTE-COPY
+      phase STR:LEN  rec 16 + size + CELL - F-CELL !
+      rec size 16 + F-COMMIT
+   then
    rec H-LAST F-CELL !
    H-PEAK F-CELL @ {: peak:n :}
    peak 0=  if true else rss  peak 24 + F-CELL @ >= then
@@ -945,7 +956,7 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
 
 \ Reads the process's mappings and their pages, and writes the containers
 \ that tile its Rss and each node's owned resident bytes.
-: SNAPSHOT ( -- )
+: PHASE-SNAPSHOT ( str -- ) {: phase:str :}
    H-LIVE F-CELL @ SNAP-LIVE !
    TABLES  RES EMPTY
    VMAS VMA-CAP @  NVMA @ 2 * VMA-BYTES * ROOM VMA-CAP !
@@ -958,7 +969,9 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    IMAGE
    0  NVMA @ 0 ?do i TILE  i 2 cells V@ + loop {: rss:n :}
    PM-FD @ OS-FILE:CLOSE
-   rss hwm WRITE-SNAP ;
+   rss hwm phase WRITE-SNAP ;
+
+: SNAPSHOT ( -- ) s" " PHASE-SNAPSHOT ;
 
 \ A snapshot is due once the live asked bytes pass 9/8 of the last one's.
 : DUE? ( -- bool ) H-LIVE F-CELL @  SNAP-LIVE @ 9 * 8 /  > ;
@@ -997,6 +1010,14 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    key STR:DATA  H-STAMP FBASE @ + >BYTES  len BYTE-COPY ;
 
 public
+
+\ An explicit build boundary, kept even if requested bytes did not grow.
+\ Bounded labels are copied into the profile; no effect when inactive.
+: CHECKPOINT ( str -- ) {: phase:str :}
+   FBASE @ 0= if exit then
+   MINE? 0= if exit then
+   phase STR:LEN dup 0= swap 96 > or if exit then
+   LOCKED? if phase PHASE-SNAPSHOT UNLOCK then ;
 
 \ Runs before code is rewound to cp or ndict falls to nd, the one not moving
 \ passed as it is: return addresses and records may then name other words.

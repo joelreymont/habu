@@ -287,14 +287,19 @@ variable FLAG-AT
 variable ROOT-N
 variable CHECK-N
 variable PROFILE-N
+PTR-VARIABLE PROFILE-PATH
 
-\ Takes the `--memory-profile` at FLAG-AT and the FILE after it, which the
-\ profile starts recording into.
+\ Takes the profile's path without opening it. A check must close every
+\ inherited descriptor before opening its own profile.
 : TAKE-PROFILE ( -- )
    FLAG-AT @ 1+ ARGC < 0= if NO-PROFILE then
-   ARGV-BASE FLAG-AT @ 1+ ptr-field @ {: z:^ :}
-   z PROFILE-TO 0= if z dup ZLEN >str CANNOT-PROFILE then
+   ARGV-BASE FLAG-AT @ 1+ ptr-field @ PROFILE-PATH !
    1 PROFILE-N +!  2 FLAG-AT +! ;
+
+: PROFILE-START ( -- )
+   PROFILE-N @ 0= if exit then
+   PROFILE-PATH @ {: z:^ :}
+   z PROFILE-TO 0= if z dup ZLEN >str CANNOT-PROFILE then ;
 
 \ Whether argv[FLAG-AT] is `--root`, the first `--check` or, on Linux, the
 \ first `--memory-profile`; ROUTE rejects a second `--check` or
@@ -388,7 +393,11 @@ variable PROFILE-N
       ARGC 2 = if
          ARGV-BASE 1 ARG s" --version" STR:= if SHOW-VERSION exit then
       then
-      TAKE-FLAGS if [: CHECK-ROUTED ;] ERROR:TOP-LEVEL exit then
+      TAKE-FLAGS if
+         [: OS-FILE:CLOSE-INHERITED 0 < if E-FS-IO throw then
+            PROFILE-START CHECK-ROUTED ;] ERROR:TOP-LEVEL exit
+      then
+      PROFILE-START
       ARGC 1 > if [: ARGV-BASE ARGC RUN ;] ERROR:TOP-LEVEL exit then
    then
    [: LINE-EDITOR:TTY? if SHOW-VERSION REPL else STDIN true RUN-ROOT then ;] ERROR:TOP-LEVEL ;

@@ -749,7 +749,6 @@ CAST: >ROUTINE ( n -- [ -- ] )
 
 : START ( -- )
    \ Each failure's cause is in the task's errno cell, where its call left it.
-   OS-FILE:CLOSE-INHERITED 0 < if E-FS-IO throw then
    FD:STDERR FD:DUPLICATE FD>N KEPT-ERR !
    OS-FILE:NULL-PATH STR:DATA FS:O-WRONLY 0 OS-FILE:OPEN {: n:n :}
    n 0 < if E-FS-OPEN throw then

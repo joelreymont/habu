@@ -2,7 +2,7 @@
 \ laid out as src/habu/memory-profiler.f's header says.
 \ Run: hb --load tools/memory-report.f -- FILE
 \ It prints whether the program ended or was killed, then, for the peak
-\ snapshot and the last, Rss, VmHWM, the live asked bytes and events, the
+\ snapshot, the last, and each named build checkpoint, Rss, VmHWM, the live asked bytes and events, the
 \ containers that tile Rss, and the resident bytes of recorded memory by the
 \ word that allocated it, each with its top callers; then the asked bytes live
 \ at the last event by allocating word. A word's row is the root's child of a
@@ -44,6 +44,7 @@ $3146504D454D4248 constant MAGIC   \ "HBMEMPF1"
 1  constant T-NODE
 2  constant T-WORD
 3  constant T-SNAP
+4 constant T-PHASE
 32 constant NODE-BYTES
 8  constant N-PARENT
 16 constant N-WORD
@@ -162,9 +163,9 @@ variable S-END    \ the end of the snapshot's payload
    off AT {: kind:n :}
    kind T-NODE = if off NODE-BYTES + exit then
    kind T-WORD = if off WORD-REC exit then
-   kind T-SNAP <> if off s" a node, word or snapshot record" DAMAGED then
+   kind T-SNAP <> kind T-PHASE <> and if off s" a node, word or snapshot record" DAMAGED then
    off 8 + AT {: room:n :}
-   room 0<  off 16 + room + USED @ > or if off s" a snapshot within the used bytes" DAMAGED then
+   room 0<  room USED @ off - 16 - > or if off s" a snapshot within the used bytes" DAMAGED then
    off 16 + room + ;
 
 : RECORDS ( -- )
@@ -334,12 +335,26 @@ variable S-END    \ the end of the snapshot's payload
 
 \ Snapshot rec's containers walked, their offsets in ORDER but the K-WORD
 \ ones', which WORD-SUM holds: the offset of its node rows.
+: PHASE$ ( n -- str ) {: rec:n :}
+   rec NEXT {: bound:n :}
+   bound rec - 80 < if rec s" a checkpoint long enough for its label" DAMAGED then
+   bound CELL - AT {: len:n :}
+   len 1 < len 96 > or if rec s" a checkpoint label from 1 to 96 bytes" DAMAGED then
+   len 7 + -8 and CELL + {: bytes:n :}
+   bound rec - 16 - S-HEAD cells - bytes < if rec s" a checkpoint label inside the record" DAMAGED then
+   bound bytes - len BYTES ;
+
 : CONTAINERS ( n -- n ) {: rec:n :}
-   rec H-BYTES <  rec AT T-SNAP <> or if rec s" a snapshot record" DAMAGED then
+   rec H-BYTES < if rec s" a snapshot record" DAMAGED then
+   rec AT {: kind:n :}
+   kind T-SNAP <> kind T-PHASE <> and if rec s" a snapshot record" DAMAGED then
    rec 0 S@ {: size:n :}
    size S-HEAD cells <  size rec 8 + AT > or  size USED @ rec - 16 - > or
    if rec s" a snapshot's bytes within its record and the used bytes" DAMAGED then
-   rec 16 + size + S-END !
+   rec 16 + size +  kind T-PHASE = if
+      size rec 8 + AT <> if rec s" an exact checkpoint payload" DAMAGED then
+      rec PHASE$ STR:LEN 7 + -8 and CELL + -
+   then S-END !
    rec S-CONS S@ {: ncon:n :}
    ncon 0<  ncon 4 cells * size > or if rec s" a container count that fits its snapshot" DAMAGED then
    0 SUM !  0 WORD-SUM !  0 NORDER !
@@ -451,6 +466,16 @@ variable S-END    \ the end of the snapshot's payload
    cr last peak = if s" last snapshot: the peak's" type cr exit then
    last s" last" SNAPSHOT ;
 
+: PHASES ( -- )
+   H-BYTES begin dup USED @ < while
+      dup AT T-PHASE = if
+         dup PHASE$ {: phase:str :}
+         dup phase CHECK
+         cr dup phase SNAPSHOT
+      then
+      NEXT
+   repeat drop ;
+
 : REPORT ( -- )
    SCRIPT-ARGC 1 <> if
       s" usage: hb --load tools/memory-report.f -- FILE" EXIT-STATUS:USAGE die
@@ -461,6 +486,7 @@ variable S-END    \ the end of the snapshot's payload
    last 0<> if last s" last" CHECK then
    peak 0<> if peak s" peak" CHECK then
    HEAD  last peak SNAPSHOTS
+   PHASES
    cr LIVE ;
 
 REPORT

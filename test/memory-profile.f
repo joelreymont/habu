@@ -329,12 +329,36 @@ variable ERR-U
    s" MEMORY-PROFILE-INDEX:BUILD" 0 SEES
    s" MEMORY-PROFILE-INDEX:RELEASE" held SEES ;
 
+\ SPARQL exercises enough allocations and distinct callers to grow FILE
+\ beyond the initial 1 MiB. Checked mode must keep its own profile descriptor.
+: CHECKED-GROWTH ( str -- ) {: dir:str :}
+   dir s" check.prof" PATH-BUF FS:JOIN-PATH PATH-BUF swap >str {: prof:str :}
+   ENGINE-CANDIDATE:PATH$ PROCESS:NEW
+   s" --check" PROCESS:ARG s" --memory-profile" PROCESS:ARG prof PROCESS:ARG
+   s" --load" PROCESS:ARG s" src/lib/sparql.f" PROCESS:ARG
+   PROCESS:SPAWN PROCESS:WAIT PROCESS:STATUS>RC RC>N
+   s" a checked profile grows without failing the check" T-LABEL 0 T=
+   prof BUF @ >BYTES CAP FS:READ-ALL drop
+   s" a checked profile was written past its initial extent" T-LABEL 8 AT $100000 > TTRUE
+   s" the checked profile ended" T-LABEL 16 AT 1 T=
+   dir s" check.prof" REPORTS
+   s" the grown checked profile is readable" T-LABEL 0 T= ;
+
+\ Explicit checkpoints must both still be readable after the exit snapshot.
+: PHASED ( str -- ) {: dir:str :}
+   dir s" phases.prof" s" test/fixtures/memory-profile/phases.f" PROFILED
+   s" named profiles run to completion" T-LABEL 0 T=
+   dir s" phases.prof" REPORTS
+   s" both named checkpoints can be read" T-LABEL 0 T=
+   s" compile phase snapshot:" SAYS
+   s" link phase snapshot:" SAYS ;
+
 : RUN ( -- )
    T-RESET
    CAP MEM-ALLOC-PTR >N BUF !
    s" memory-profile" FS:MKTEMP-DIR {: dir:str :}
    dir ENDS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir REPORTED
-   dir INDEXED
+   dir INDEXED dir CHECKED-GROWTH dir PHASED
    dir FS:REMOVE-TREE
    T-REPORT ;
 

@@ -51,10 +51,18 @@ require src/arch/x86-64/icode.f
 require src/compiler/native/shadow.f
 require src/compiler/target/model.f
 require src/habu/link-code.f
+HB-TARGET-LINUX? [if] require src/habu/memory-profiler.f [then]
 using DRIVER
 
 package LINKER
 private
+
+HB-TARGET-LINUX? [if]
+: PROFILE-LINK ( str -- ) MEMORY-PROFILER:CHECKPOINT ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: PROFILE-LINK ( str -- ) drop ;
+[then]
 EXPORT XREF:XREF-EXT?
 
 \ The kernel object's labels, which ADOPT-LABELS sets. The tail's, which the
@@ -774,9 +782,12 @@ variable COPY-RUN-AT
    {: path:str image:RTARGET:image :}
    ENGINE? @ if 0 PLACE-FACTS then
    image ENGINE? @ if LINK-ENGINE else LINK-STRIPPED then
+   s" image data placed" PROFILE-LINK
    path [: ENGINE? @ if SIGN-ID:ENGINE$ else SIGN-ID:PROG$ then swap
       image EMIT-IMAGE ;] FS:REPLACE-CACHED
-   REGIONS  path WRITTEN$ CODE-END @ WRITE-MAP ;
+   s" executable written" PROFILE-LINK
+   REGIONS  path WRITTEN$ CODE-END @ WRITE-MAP
+   s" map written" PROFILE-LINK ;
 
 public
 

@@ -41,9 +41,18 @@ require src/compiler/target/native-binding.f
 require src/habu/linker.f
 require src/habu/link-data.f
 require src/compiler/target.f
+HB-TARGET-LINUX? [if] require src/habu/memory-profiler.f [then]
 
 package HB-BUILD-CORE
 private
+
+\ Record build phases on Linux; a run without profiling does no snapshot work.
+HB-TARGET-LINUX? [if]
+: BUILD-PHASE ( str -- ) MEMORY-PROFILER:CHECKPOINT ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: BUILD-PHASE ( str -- ) drop ;
+[then]
 
 \ Where the build is (WHERE$): idle outside a build; opening in LINKER:WITH's
 \ open; between in its body outside a top-level file; loading such a file.
@@ -493,6 +502,7 @@ create GIT-ERR 1024 allot
    SEAL-ENGINE
    REQUIRE-REG:COUNT false END-WRITE
    END$ INCLUDE-FILE
+   s" engine source loaded" BUILD-PHASE
    WRITE-OUT ;
 
 
@@ -797,8 +807,11 @@ public
    target REJECT-PROGRAM-ONLY
    out OUT-Q !
    TAKE-REVISION
+   s" engine build start" BUILD-PHASE
    true target KERNEL-BUILD  ENGINE-END!
-   s" engine" target ['] ENGINE-BODY LINK ;
+   s" kernel ready" BUILD-PHASE
+   s" engine" target ['] ENGINE-BODY LINK
+   s" engine link returned" BUILD-PHASE ;
 
 \ Build hb with the source's files, the source's MAIN its entry, for the target
 \ and write it to the path the quotation answers when the build writes.
