@@ -859,6 +859,25 @@ variable NOTES-TAKEN               \ how many of NOTED's notes HTTP:NOTE took
    PING ;
 
 
+$1388 constant NOTE-LEN            \ one long note: two pass the notes' bound
+NOTE-LEN SPAN-BUFFER: NOTE-BUF
+\ which of CAPPED's notes HTTP:NOTE took: 1, 2 and 4 the first, second and third
+variable CAPPED-TAKEN
+
+\ NOTE-LEN bytes of the one byte.
+: LONG-NOTE ( u8 -- str )
+   NOTE-BUF SPAN:FILL
+   NOTE-BUF SPAN:$ ;
+
+
+\ PING with two long notes and a short one: the second would pass the bound.
+: CAPPED ( HTTP:request HTTP:response -- )
+   [char] a LONG-NOTE HTTP:NOTE if 1 CAPPED-TAKEN +! then
+   [char] b LONG-NOTE HTTP:NOTE if 2 CAPPED-TAKEN +! then
+   s" short" HTTP:NOTE if 4 CAPPED-TAKEN +! then
+   PING ;
+
+
 \ PING on a connection whose wait for the next request is IDLE-MS: the head of
 \ this one was read under the bound the server started with.
 : SHORT-IDLE ( HTTP:request HTTP:response -- )
@@ -871,6 +890,7 @@ variable NOTES-TAKEN               \ how many of NOTED's notes HTTP:NOTE took
    s" GET" s" /api/ping" [: PING ;] HTTP:ROUTE
    s" GET" s" /api/short-idle" [: SHORT-IDLE ;] HTTP:ROUTE
    s" GET" s" /api/noted" [: NOTED ;] HTTP:ROUTE
+   s" GET" s" /api/capped" [: CAPPED ;] HTTP:ROUTE
    s" GET" s" /api/twice" [: TWICE ;] HTTP:ROUTE
    s" GET" s" /api/unauthorized" [: UNAUTHORIZED ;] HTTP:ROUTE
    s" GET" s" /api/status-probe" [: STATUS-PROBE ;] HTTP:ROUTE
@@ -1491,9 +1511,10 @@ $32 constant SPLIT-MS             \ long enough for the server to read the first
 
 \ A server reports each fault on fd 2 under the id its client is given. For one
 \ server fd 2 is a file, read back while it runs or after the stop.
-\ ERR-LINE fits E-BOOM's fault line; ERR-CAP the most lines a case reads back.
+\ ERR-LINE fits E-BOOM's fault line; ERR-CAP the most lines a case reads back,
+\ and CAPPED's two long notes, should the line take both.
 E-BOOM ERROR:TEXT$ STR:LEN $80 + constant ERR-LINE
-$20 ERR-LINE * constant ERR-CAP
+$20 ERR-LINE * NOTE-LEN 2 * + constant ERR-CAP
 
 variable ERR-PATH-U
 variable ERR-U
@@ -3772,6 +3793,7 @@ $20 constant ID-CAP               \ room for one request id
 
 : LOGGED-SERVER ( -- )
    0 NOTES-TAKEN !
+   0 CAPPED-TAKEN !
    SLOW-MS HTTP:BODY-TIMEOUT!
    LOOPBACK 0 FAR-MS SERVE-ON
    s\" GET /api/items/p-secret?token=q-secret HTTP/1.1\r\nHost: x\r\nX-Secret: h-secret\r\nConnection: close\r\n\r\n" RAW-ONE
@@ -3795,6 +3817,7 @@ $20 constant ID-CAP               \ room for one request id
    RAW-SEND
    conn RAW-DRAIN
    conn TCP4:CLOSE DROP-TCP-STATUS
+   s\" GET /api/capped HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
    HTTP:STOP
    0 HTTP:BODY-TIMEOUT!
    T-LABEL-CLEAR ;
@@ -3812,8 +3835,18 @@ $20 constant ID-CAP               \ room for one request id
    T-LABEL-CLEAR ;
 
 
+\ True when CAPPED's access line holds its first note and `short` alone.
+: CAPPED-LINE? ( -- bool )
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   s" req r9-1 GET /api/capped 200 23 B, " v VEC:APPEND
+   [char] a LONG-NOTE v VEC:APPEND
+   s" , short " v VEC:APPEND
+   v VEC:BYTES ACCESS?
+   v VEC:DELETE ;
+
+
 \ LOG is set only while no server runs: this case's own server numbers its
-\ connections from 0, one request each but the last, which has two, and the
+\ connections from 0, one request each but the ninth, which has two, and the
 \ error bodies are JSON-ERROR's.
 : ACCESS-LOG-CASE ( -- )
    [: JSON-ERROR ;] HTTP:ON-ERROR
@@ -3826,7 +3859,7 @@ $20 constant ID-CAP               \ room for one request id
    [: LOGGED-SERVER ;] [: STDERR:;CAPTURE HTTP-TEST:UNLOG ;] finally
    READ-STDERR
    s" after HTTP:LOG every request read writes one access line" T-LABEL
-   ACCESS-LINES 10 T=
+   ACCESS-LINES 11 T=
    s" req r0-1 GET /api/items/{id} 200 53 B " ACCESS? TTRUE
    s" req r1-1 GET - 404 79 B " ACCESS? TTRUE
    s" req r2-1 - - 400 101 B " ACCESS? TTRUE
@@ -3841,6 +3874,9 @@ $20 constant ID-CAP               \ room for one request id
    NOTES-TAKEN @ 2 T=
    s" the next request on the connection has none of them" T-LABEL
    s" req r8-2 GET /api/ping 200 23 B " ACCESS? TTRUE
+   s" HTTP:NOTE drops a note past the bound, then takes a short one" T-LABEL
+   CAPPED-TAKEN @ 5 T=
+   CAPPED-LINE? TTRUE
    s" after HTTP:LOG no secret is written" T-LABEL
    ERR$ s" secret" STR:CONTAINS? TFALSE
    T-LABEL-CLEAR ;

@@ -7,10 +7,11 @@
 \ unread closes the connection after the answer. After LOG, every request
 \ read writes one LOG INFO access line, and a connection that ends before its
 \ first request writes one line saying why. A handler adds to its request's
-\ access line with NOTE: the notes, each `, <text>` in call order, follow the
-\ outcome and precede the milliseconds, so what the handler knows of the
-\ request joins its one line. They live in the request's record with its other
-\ per-request text and are emptied once the line is written.
+\ access line with NOTE, up to NOTES-MAX bytes: the notes, each `, <text>` in
+\ call order, follow the outcome and precede the milliseconds, so what the
+\ handler knows of the request joins its one line. They live in the request's
+\ record with its other per-request text and are emptied once the line is
+\ written.
 \ A connection's task ends with its connection. HTTP's cleanup, the last the
 \ task runs, pushes its record on ENDED and wakes the listener, which joins
 \ the task and frees it and the record. spec/HttpServe.tla is the machine of
@@ -1193,6 +1194,19 @@ ENUM opening opened ended late broken stopped ;ENUM
    true ;
 
 
+$2000 constant NOTES-MAX           \ the most bytes a request's notes take
+
+
+\ Appends `, ` and the text to the notes when they then fit, answering whether
+\ it did.
+: NOTE-TAKE ( ^VEC:vector<u8> str -- bool ) {: v:^ text:str :}
+   v VEC:COUNT 2 + text STR:LEN + {: len:n :}
+   len NOTES-MAX > if false exit then
+   v len VEC:RESERVE
+   s" , " v VEC:APPEND  text v VEC:APPEND
+   true ;
+
+
 public
 
 \ From the next START on, every request the server reads writes one LOG INFO
@@ -1213,18 +1227,18 @@ public
 \ Appends `, ` and the text, copied, to the access line of the request the
 \ calling task serves, handed off or not, after the notes given before it; it is
 \ escaped as LOG:TEXT+ escapes a text. It answers true when it did; with no
-\ request served, or without LOG, it writes nothing and answers false. A
-\ rejected allocation throws E-MEM-MAP and writes nothing.
+\ request served, or without LOG, it writes nothing and answers false. It does
+\ the same when the notes, with `, ` and the text, would pass NOTES-MAX bytes,
+\ as every byte LOG:TEXT+ escapes takes four (`\xNN`), so the notes stay within
+\ 32 KiB of the line, under journald's default LineMax of 48 KiB. A rejected
+\ allocation throws E-MEM-MAP and writes nothing.
 : NOTE ( str -- bool ) {: text:str :}
    LOGGING @ 0= if false exit then
    MY-CONN @ MATCH nullable
       none OF false ENDOF
       some OF {: rec:^conn :}
          rec IN-REQUEST? if
-            rec CONN-NOTES @ {: v:^ :}
-            v  v VEC:COUNT 2 + text STR:LEN +  VEC:RESERVE
-            s" , " v VEC:APPEND  text v VEC:APPEND
-            true
+            rec CONN-NOTES @ text NOTE-TAKE
          else
             false
          then
