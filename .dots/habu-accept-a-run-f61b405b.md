@@ -1,5 +1,5 @@
 ---
-title: "Accept a run copy's hand that never reaches a stored copy"
+title: "Keep an unsigned helper's copies apart in its record"
 status: open
 priority: 2
 issue-type: task
