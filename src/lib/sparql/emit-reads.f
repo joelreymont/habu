@@ -188,6 +188,15 @@ private
       state list NODE-B@
    repeat drop ;
 
+\ Whether node n needs no walk, being none or a term leaf the uncounted
+\ list lacks; marks such a leaf read.
+: +LEAF-READ? ( ^plan nullable<VEC:vector<n>> n -- bool )
+   {: plan uncounted node:n :}
+   node 0= if true exit then
+   plan TREE node NODE-K TERM-KIND? 0= if false exit then
+   uncounted node NUMBER-LISTED? if false exit then
+   plan node +TERM-READ true ;
+
 \ Marks each variable at or below node n read, an EXISTS's group's too,
 \ but of a subquery only its names and of an alias only its expression;
 \ a read in a repeated FILTER or conjunct, or in an uncounted one, is not
@@ -210,8 +219,15 @@ private
       kind N-SELECT = if plan node +NAMES-READ then
       state node NODE-PARTS {: one:n two:n three:n next:n :}
       kind N-SELECT = if 0 else
-         kind N-ALIAS <> if plan one RECURSE then
-         plan two RECURSE plan three RECURSE next
+         kind N-ALIAS <> if
+            plan uncounted one +LEAF-READ?
+            0= if plan one RECURSE then
+         then
+         plan uncounted two +LEAF-READ?
+         0= if plan two RECURSE then
+         plan uncounted three +LEAF-READ?
+         0= if plan three RECURSE then
+         plan uncounted next +LEAF-READ? if 0 else next then
       then
    repeat drop adds m MARKS-ADDS ! ;
 

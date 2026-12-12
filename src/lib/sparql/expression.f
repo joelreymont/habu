@@ -959,7 +959,7 @@ FILL-TERM-FOLLOWS
    a 0= b 0= or if false exit then
    state a NODE-K {: k:n :}
    state b NODE-K k <> if false exit then
-   k N-UNDEF <= if state a b SAME-NODE? exit then
+   k TERM-KIND? if state a b SAME-NODE? exit then
    state a b SAME-HEAD? 0= if false exit then
    state state a NODE-A@ state b NODE-A@ RECURSE 0= if false exit then
    state state a NODE-B@ state b NODE-B@ RECURSE 0= if false exit then
@@ -980,7 +980,7 @@ FILL-TERM-FOLLOWS
    {: state h:n e:n :}
    e 0= if h -1 FNV:STEP exit then
    state e NODE-K {: k:n :}
-   k N-UNDEF <= if
+   k TERM-KIND? if
       k N-VAR = if state e NODE-VALUE@
       else k N-BNODE = if 0 else e then then
       h k FNV:STEP swap FNV:STEP exit

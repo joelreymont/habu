@@ -293,7 +293,7 @@ FILL-LIST-END
 : NODE-PARTS ( ^syntax n -- n n n n )
    {: state node:n :}
    state node NODE-K {: kind:n :}
-   kind N-IRI >= kind N-UNDEF <= and if 0 0 0 0 exit then
+   kind TERM-KIND? if 0 0 0 0 exit then
    state node NODE-A@ state node NODE-B@ {: a:n b:n :}
    state node NODE-C@ state node NODE-D@ {: c:n d:n :}
    kind N-LIST = if a c d b exit then
@@ -391,7 +391,7 @@ FILL-LIST-END
    false top begin dup 0<> while
       {: node:n :}
       state node NODE-K {: kind:n :}
-      kind N-IRI >= kind N-UNDEF <= and if exit then
+      kind TERM-KIND? if exit then
       state node NODE-PARTS {: one:n two:n three:n next:n :}
       state one RECURSE state two RECURSE or state three RECURSE or
       kind N-SELECT = if

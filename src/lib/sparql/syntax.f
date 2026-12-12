@@ -122,6 +122,9 @@ private
 31 constant N-OFFSET
 32 constant N-QUERY-INFO
 
+\ Every term kind, and no other, is numbered N-IRI through N-UNDEF.
+: TERM-KIND? ( n -- bool ) dup N-IRI >= swap N-UNDEF <= and ;
+
 1 constant F-DISTINCT
 \ The node or one below it calls RAND, UUID or STRUUID.
 2 constant F-VOLATILE
