@@ -276,8 +276,14 @@ public
   of itself is a no-op; a stdin session has the working directory. The
   engine's source root is the working directory when it is a
   Habu tree, else the tree above the engine's executable (found through
-  symlinks) when that is one, else the working directory; so an installed `hb`
-  runs from any directory, and inside a checkout the checkout is the root.
+  symlinks) when that is one, else the working directory; a program file whose
+  first two bytes are `#!` is a command, whose engine's source root is found as
+  if the working directory were no tree, and whose relative requires search
+  only the requiring file's root and the engine's source root, so one neither
+  holds is rejected `E-MISSING-SOURCE`. So an installed `hb` runs from any
+  directory, a command loads its own engine's libraries wherever a shell runs
+  it, and inside a checkout the checkout is the root of its `--load` entries,
+  its other program files and stdin.
   Only `SOURCE-ROOT:ENGINE!` moves it, around one load. Habu's libraries always load Habu's files and an
   application's files load its own: the working directory answers only what
   neither root holds, such as a tree-relative require in an application entry
@@ -286,10 +292,10 @@ public
   the tree's files relative to itself (`../src/model.f`). A relative `--load`
   entry or program file is relative to the working directory alone; a dependency keeps the root that resolved it for
   its own loads; an absolute path bypasses the search, and its root is the
-  first of the requiring file's root, the engine root and the working
-  directory that holds it, else its own directory, so a tree placed inside a
-  Habu checkout and required by absolute path resolves its relative requires
-  from the checkout's root; the process working
+  first of the requiring file's root, the engine root and, outside a command,
+  the working directory that holds it, else its own directory, so a tree placed
+  inside a Habu checkout and required by absolute path resolves its relative
+  requires from the checkout's root; the process working
   directory never changes. So `/work/app/main.f` can require `src/model.f`,
   and that file `src/math.f`. Nested loads, file sizes and the loads a file
   makes have no fixed limit.

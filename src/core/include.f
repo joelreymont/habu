@@ -1433,11 +1433,36 @@ private
 : TREE? ( str -- bool )
    0 REQUIRE-REG:SLOT 0 REQUIRE-REG:LEN >str JOIN ZPATH-OF 0 access 0= ;
 
-\ The root's length in CANON-BUF, 0 for the working directory.
-: ENGINE-FIND-FOR ( str -- n )
-   REQUIRE-BOOT-LIMIT 0= if drop 0 exit then
-   CWD-BARE$ TREE? if drop 0 exit then
-   EXE-ROOT {: n:n :}
+2 SCRATCH-BUFFER: SHEBANG-BYTES
+
+\ The type of the file at a NUL-terminated path, as FS-ABI:S-IFREG names one;
+\ 0 when it is missing.
+: FILE-TYPE ( ^u8 -- n ) COMPILE-READS:STAMP drop nip 32 rshift ;
+
+\ Whether `hb prog.f`'s file is a regular file starting `#!`; only a regular
+\ file is opened, as a FIFO's open would block before the loader rejects it.
+: COMMAND? ( -- bool )
+   PROGRAM-ARG @ {: a:^ :}
+   a 0= if INCLUDE-FALSE exit then
+   a FILE-TYPE FS-ABI:S-IFREG = 0= if INCLUDE-FALSE exit then
+   a open-rd {: fd:n :}
+   fd 0 < if INCLUDE-FALSE exit then
+   fd SHEBANG-BYTES 2 >span read {: got:n :}
+   fd close
+   got 2 =  SHEBANG-BYTES c@ $23 = and  SHEBANG-BYTES 1 + c@ $21 = and ;
+
+\ Whether the program file is a command, as ENGINE-INIT found it; the working
+\ directory is never a command's root.
+TYPED-VARIABLE ENGINE-CMD bool SCRATCH-ONLY
+
+\ The root's length in CANON-BUF, 0 for the working directory; a command
+\ skips the working directory's tree, whose libraries need not match hb.
+: ENGINE-FIND-FOR ( str bool -- n )
+   {: exe:str cmd:bool :}
+   cmd ENGINE-CMD !
+   REQUIRE-BOOT-LIMIT 0= if 0 exit then
+   cmd 0= if CWD-BARE$ TREE? if 0 exit then then
+   exe EXE-ROOT {: n:n :}
    n 0= if 0 exit then
    CANON-BUF n >str TREE? 0= if 0 exit then
    n ;
@@ -1445,15 +1470,18 @@ private
 \ A target with no executable path, as Wasm, loads no source.
 : ENGINE-FIND ( -- n )
    HB-TARGET-MACOS? HB-TARGET-WINDOWS? or if
-      EXE-PATH$ ENGINE-FIND-FOR exit
+      EXE-PATH$ COMMAND? ENGINE-FIND-FOR exit
    then
    HB-TARGET-LINUX? if
-      s" /proc/self/exe" ENGINE-FIND-FOR exit
+      s" /proc/self/exe" COMMAND? ENGINE-FIND-FOR exit
    then
    s" include: no engine path on this target" EXIT-STATUS:INTERNAL die ;
 
+\ Every program reads the working directory, which requires.f names files
+\ below; first, as CWD-READ reuses the CANON-BUF ENGINE-FIND answers in.
 : ENGINE-INIT ( -- )
    ENGINE-READ @ 0= 0= if exit then
+   CWD-INIT
    ENGINE-FIND {: n:n :}
    CANON-BUF ENGINE-BUF n BYTE-COPY
    n ENGINE-U !
@@ -1461,8 +1489,8 @@ private
 
 public
 
-\ The working directory if it is a Habu tree or hb lies in none, else hb's tree; derived once.
-\ Each answer is recorded as itself, so its read holds wherever the root answers the same.
+\ The working directory if it is a Habu tree and the program file does not
+\ start `#!`, or if hb lies in no tree, else hb's tree; derived once.
 : ENGINE$ ( -- str )
    ENGINE-INIT
    ENGINE-U @ 0= if CWD-BARE$ else ENGINE-BUF ENGINE-U @ >str then {: s:str :}
@@ -1548,7 +1576,8 @@ private
 
 : ENGINE-SEARCHED? ( -- bool ) ENGINE$ CURRENT$ STR:= 0= ;
 : CWD-SEARCHED? ( -- bool )
-   CWD$ CURRENT$ STR:= CWD$ ENGINE$ STR:= or 0= ;
+   CWD$ CURRENT$ STR:= CWD$ ENGINE$ STR:= or 0=
+   ENGINE-CMD @ 0= and ;
 
 \ A relative request's roots in order, each once: its owner, the engine root,
 \ then the working directory. The first root whose candidate stops the search
@@ -1574,7 +1603,7 @@ private
    {: s:str exists:bool :}
    s CURRENT$ BELOW? if CURRENT$ OWNER! exit then
    s ENGINE$ BELOW? if ENGINE$ OWNER! exit then
-   s CWD$ BELOW? if CWD$ OWNER! exit then
+   s CWD$ BELOW?  ENGINE-CMD @ 0=  and if CWD$ OWNER! exit then
    exists 0= if CURRENT$ OWNER! exit then
    s DIRNAME OWNER! ;
 
@@ -1694,8 +1723,7 @@ private
 \ without read permission fails EACCES, but a stat of it succeeds.
 : SOURCE-ERRNO ( str n -- n )
    {: path:str e:n :}
-   path ZPATH-OF COMPILE-READS:STAMP drop nip 32 rshift
-   FS-ABI:S-IFDIR = if 21 exit then e ;
+   path ZPATH-OF FILE-TYPE FS-ABI:S-IFDIR = if 21 exit then e ;
 
 public
 
@@ -1873,9 +1901,13 @@ public
       s" a path given on the command line is looked up from the " REJECTION:EMIT-STR
       s" directory hb runs in" REJECTION:EMIT-STR
    else
-      s" check the path: a relative path is looked up under the root " REJECTION:EMIT-STR
-      s" the including file was found under, then Habu's source root, " REJECTION:EMIT-STR
-      s" then the directory hb runs in" REJECTION:EMIT-STR
+      s" check the path: a relative path is looked up under the root "
+      REJECTION:EMIT-STR
+      s" the including file was found under, then Habu's source root"
+      REJECTION:EMIT-STR
+      ENGINE-CMD @ 0= if
+         s" , then the directory hb runs in" REJECTION:EMIT-STR
+      then
    then
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 

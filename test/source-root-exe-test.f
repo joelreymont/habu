@@ -1,9 +1,5 @@
-\ source-root-exe-test.f - the engine finds its source root from its executable
-\ (src/core/include.f SOURCE-ROOT:ENGINE$), with no environment variable: an
-\ editor starts a language server in a working directory it cannot choose. The
-\ root is the working directory when it is a Habu tree (it holds the engine's
-\ first boot entry), else the tree two levels above the executable when that is
-\ one, else the working directory.
+\ source-root-exe-test.f - the source root comes from the executable, with no
+\ environment variable: an editor starts a language server in any directory.
 
 require src/lib/test/assert.f
 require src/lib/string.f
@@ -192,6 +188,20 @@ variable DEEP-U
    loop
    DEEP DEEP-U @ >str A$ FS:MAKE-DIRS ;
 
+\ Prints the root, then requires entropy.f, whose load shows which tree answered.
+: CMD-BODY ( -- )
+   s" SOURCE-ROOT:ENGINE$ type cr" LINE
+   s" require src/lib/entropy.f" LINE ;
+
+\ Starts a command's text: its `#!` line names the tree's engine.
+: CMD-START ( -- )
+   SB-RESET s" #!" SB-APPEND s" tree/bin/hb" HB-AT$ LINE ;
+
+\ <tmp>/<rel> holds the text built, as a file a shell may run.
+: CMD-FILE ( str -- )
+   {: rel:str :}
+   rel SB$ TEXT  rel A$ FS:CHMOD-X ;
+
 \ Each case runs a fresh child of a copy of the engine under test
 \ (src/lib/engine-candidate.f), placed in the layout it needs.
 : PREP ( -- )
@@ -250,6 +260,32 @@ variable DEEP-U
    s" wd" A$ FS:MAKE-DIR
    s" wd/src" A$ FS:MAKE-DIRS
    s" src/lib" s" wd/src/lib" GATE-LINK
+   \ A tree whose src/lib files say they ran, and three programs outside it,
+   \ all commands but plain.f.
+   s" cmd/src/lib" A$ FS:MAKE-DIRS
+   s" src/core" s" cmd/src/core" GATE-LINK
+   s" cmd/src/lib/entropy.f" S\" s\q code from the working directory ran\q type cr\n" TEXT
+   s" cmd/src/lib/source-root-exe-only.f"
+   S\" s\q code from the working directory ran\q type cr\n" TEXT
+   s" cmd-prog" A$ FS:MAKE-DIR
+   CMD-START CMD-BODY s" cmd-prog/hash.f" CMD-FILE
+   SB-RESET CMD-BODY s" cmd-prog/plain.f" SB$ TEXT
+   CMD-START s" require src/lib/source-root-exe-only.f" LINE
+   s" cmd-prog/only.f" CMD-FILE
+   \ A command below its working directory calls a word a.f's require loads.
+   s" under" A$ FS:MAKE-DIR
+   s" under/b.f" s" : SOURCE-ROOT-EXE-B ( -- n ) 7 ;" TEXT
+   s" under/a.f" s" require b.f" TEXT
+   CMD-START s" require a.f" LINE
+   s" : SOURCE-ROOT-EXE-USE ( -- n ) SOURCE-ROOT-EXE-B ;" LINE
+   s" under/cmd.f" CMD-FILE
+   \ A command that requires a file below cmd by absolute path, which requires
+   \ a library only cmd's tree holds.
+   s" cmd/sub" A$ FS:MAKE-DIR
+   s" cmd/sub/lib.f" s" require src/lib/source-root-exe-only.f" TEXT
+   s" abs" A$ FS:MAKE-DIR
+   CMD-START s" require " SB-APPEND s" cmd/sub/lib.f" A$ LINE
+   s" abs/cmd.f" CMD-FILE
    s" cd/sub" A$ FS:MAKE-DIRS
    CD-FILE s" cd/x.f" SB$ TEXT
    s" cd-load.f" S\" SOURCE-ROOT:CD cd\nrequire x.f\nSOURCE-ROOT:CD\n" TEXT
@@ -472,6 +508,36 @@ variable DEEP-U
    s" tree/bin/hb" HB-AT$ s" shadow" A$ s" " RUN-EXE
    S\" y\nx\n" 0 EXPECT ;
 
+\ The command is started as a shell starts it, by its own path; the same
+\ program without `#!` is given to the engine.
+: COMMAND ( -- )
+   s" a program file that starts #! takes its engine's tree, not the working directory's" T-LABEL
+   PROC-ARGV-RESET
+   s" cmd-prog/hash.f" HB-AT$ s" cmd" A$ s" " RUN-EXE
+   SB-RESET s" tree" A$ LINE SB$ 0 EXPECT
+   s" one without #! takes the working directory's tree" T-LABEL
+   PROC-ARGV-RESET
+   s" cmd-prog/plain.f" A$ PROC-ARGV+
+   s" tree/bin/hb" HB-AT$ s" cmd" A$ s" " RUN-EXE
+   SB-RESET s" cmd" A$ LINE s" code from the working directory ran" LINE SB$ 0 EXPECT
+   s" a command's require searches no working directory" T-LABEL
+   PROC-ARGV-RESET
+   s" cmd-prog/only.f" HB-AT$ s" cmd" A$ s" " RUN-EXE
+   s" E-MISSING-SOURCE" REJECTED
+   s" cmd-prog/src/lib/source-root-exe-only.f" A$ SAYS
+   ERR$ s" cmd/src/lib/source-root-exe-only.f" A$ STR:CONTAINS? TFALSE
+   ERR$ s" directory hb runs in" STR:CONTAINS? TFALSE
+   s" a command's absolute require below its working directory roots no search there" T-LABEL
+   PROC-ARGV-RESET
+   s" abs/cmd.f" HB-AT$ s" cmd" A$ s" " RUN-EXE
+   s" E-MISSING-SOURCE" REJECTED
+   s" a command's rejection names files below its working directory" T-LABEL
+   PROC-ARGV-RESET
+   s" under/cmd.f" HB-AT$ TOP$ s" " RUN-EXE
+   s" E-UNREQUIRED" REJECTED
+   s" `SOURCE-ROOT-EXE-B` is defined in `under/b.f`" SAYS
+   s" which `under/cmd.f` does not require" SAYS ;
+
 : ENTRY ( -- )
    s" a relative --load entry is relative to the working directory only" T-LABEL
    PROC-ARGV-RESET
@@ -666,7 +732,7 @@ variable DEEP-U
    T-RESET
    PREP
    EXE-TREE CWD-TREE LONE PARTIAL NOT-TREE
-   APP WD ENTRY ALIAS FIX-1 FIX-2
+   APP WD COMMAND ENTRY ALIAS FIX-1 FIX-2
    PATH-WORDS
    FS:CLEANUP-RUN
    T-REPORT

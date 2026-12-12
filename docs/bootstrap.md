@@ -312,21 +312,28 @@ checks; the tool's header says what it writes. Ordinary development does not
 require installation or publication.
 
 A shell that changes into `~/.local/lib/habu` stays in the tree of that moment,
-and an hb started there, by any name, reads that tree's sources. Run `./bin/hb`
-there, never `hb` or `~/.local/lib/habu/bin/hb`, whose engine may be a newer
-tree's, and change into the link again for each command: between commands
-nothing runs the tree, so an install may remove it.
+and an hb started there, by any name, reads that tree's sources, except a
+command (a program file starting `#!`, below), which reads its engine's tree.
+Run `./bin/hb` there, never `hb` or `~/.local/lib/habu/bin/hb`, whose engine
+may be a newer tree's, and change into the link again before each run:
+between runs nothing runs the tree, so an install may remove it.
 
 Build and test candidates in a workspace or a temporary directory. An install
 never waits for a client: a client that needs an older Habu keeps its own copy.
 
 Libraries loaded from source must match the installed engine. Relative paths
 resolve by the source-root rule in [forth.md](forth.md#packages), so an
-installed engine runs source-based tools from any directory:
+installed engine runs source-based tools from any directory that is not a Habu
+tree:
 
 ```sh
 ~/.local/bin/hb --load /absolute/path/to/etch/etch.f
 ```
+
+Inside a Habu tree, that tree is the root of a `--load` entry, so the tool
+loads that tree's libraries. A tool run as a command, a file whose first line
+starts `#!` (such as `#!/usr/bin/env hb`), loads its engine's libraries from
+any directory, a Habu tree included.
 
 Restart long-running source-loading tools against the updated installation.
 

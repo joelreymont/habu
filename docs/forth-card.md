@@ -743,8 +743,10 @@ forth.md: **Errors**, **Integer arithmetic**.
   that resolved the requiring file (for an entry, the `--load` entry's or
   `hb prog.f` program's own directory, or a stdin session's working
   directory), then the engine's source root
-  (the working directory when it is a Habu tree, else the tree above the
-  running `bin/hb`), then the working directory, so `require src/lib/…` names
+  (the working directory when it is a Habu tree and the program file does
+  not start `#!`, else the tree above the running `bin/hb`), then the
+  working directory, except in a command (a program file starting `#!`),
+  which never searches it, so `require src/lib/…` names
   the tree root and a working-directory copy of a Habu library never loads in
   place of one a loaded file requires (a stdin session's own requires are the
   working directory's: it is their root). A file found through the working directory keeps that root for
