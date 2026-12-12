@@ -465,9 +465,17 @@ lands the call as LAND-FAULT does, whose CURL:CLEANUP gives up a record still
 in the loop, as a halted owner does, before the call lands. Such a call never
 rests, so TakeFault leaves `resend.out` FALSE, as Dispatch set it: a receive
 throws only E-STATE (MODEL's CALL-HANDLE, CHAT-CHUNK and LOST; CURL's
-NEXT-ARM, NEXT-READY?, NEXT-TAKE and CANCEL), CURL's E-OPERAND (NEXT-ARM), or a
-buffer's, span's or memory's fault while it copies a chunk. None is in
-RESENDS?'s class, so REST-OUT? keeps the call landed. A failed transfer is no
+NEXT-ARM, NEXT-READY?, NEXT-TAKE and CANCEL), CURL's E-OPERAND (NEXT-ARM), a
+buffer's, span's or memory's fault while it copies a chunk, or, on the main
+thread of a program that set PROCESS:STOP-FD, what PROCESS:STOP throws when
+NEXT-TAKE's ask before its park hears a stop (AwaitStop, whose request still
+waits; NEXT-TAKE gives the record up before it rethrows; `CurlStop.tla` models
+the ask). That ask comes before NEXT-TAKE or AWAIT looks at the request, so a
+stop can also throw the hook's code with the request already answered, in
+AWAIT and in SERVE through TAKE, DISCARD or TAKE-HEAD's wait into NEXT-TAKE:
+TakeFault's `<<req, rec>>` states already cover it. None is in RESENDS?'s
+class, and the hook's code is never one a caller retries (PROCESS:STOP's doc),
+so REST-OUT? keeps the call landed. A failed transfer is no
 throw: NEXT-TAKE answers it as an end, which Take lands; so is the transfer a
 halted owner's take gives up, answered failed CURLE_ABORTED: FAILURE-TAKEN's
 HALT-CUT cuts the call as CANCEL does, so it lands E-CANCELLED (tcut), unless
@@ -530,14 +538,20 @@ begun, as one just after it is. A CANCEL
 or stop during a rest or a hold posts the owner's park, and RestStops shows that it
 lands the call E-CANCELLED unless the owner ends first; CancelLands shows the
 same of a CANCEL that answered true. As AWAIT makes a call idle, or CLOSE frees
-a landed one, CancelEnds checks what it shows: a CANCEL that answered true ends
-the call E-CANCELLED; an E-CANCELLED call's last CANCEL answered true, or it
-was stopped with no CANCEL answered, or a halt cut its transfer, recorder or
-journal put;
+a landed one, CancelEnds checks the stored outcome: a CANCEL that answered
+true ends the call E-CANCELLED; an E-CANCELLED call's last CANCEL answered
+true, or it was stopped with no CANCEL answered, or a halt cut its transfer,
+recorder or journal put;
 and an E-CANCELLED call whose last send is recorded (RECORDS?: its request was
 dispatched, or the recorder ran for an earlier send of the start, thrown or
 not) has exactly one record run to its end, a cut call's counted when its AWAIT
-or CLOSE runs what it owes, any other none. Once a CANCEL
+or CLOSE runs what it owes, any other none. AWAIT throws the stored outcome,
+but for a stop heard in REST-PARK's ask on the main thread of a program that
+set PROCESS:STOP-FD (RestStop): the hook throws, AWAIT CANCELs the resting or
+held call, awaits it to its E-CANCELLED landing and makes it idle, then
+rethrows the hook's code, which CancelEnds checks too: the call's outcome
+E-CANCELLED, AWAIT's own CANCEL having answered true. StopIdle shows that such
+an AWAIT leaves its call idle unless a halt unwinds the owner. Once a CANCEL
 has run since a call's START, NoSendAfterCancel shows that no send of it begins
 until the next START: a resend that lands at once is to be sent again
 (RESEND-NEXT?) while its machine is still resuming, so a CANCEL then marks it
@@ -645,16 +659,17 @@ finish of a transfer; Halt, the halt handling, the unwind and FinallyStep for
 TASK's HALT, DEFER-ENTER, DEFER-LEAVE, HALT-UNWIND and PAUSE and the caller's
 finally; and the owner's park and its counted hints for TASK's WAIT and WAKE.
 
-Check it from the repository root with its three configurations. TLC checks
-`ModelCall.cfg`. `ModelCall-two.cfg` and `ModelCall-rests.cfg` are checked by
-no TLC run since ROUTE's answer was left free and SEND-HELD built a held send
-again: their counts below are an explorer's, not TLC's.
+Check it from the repository root with its three configurations. Their counts
+below are an explorer's, not TLC's: no TLC run has checked `ModelCall.cfg`
+since AwaitStop and RestStop were added, nor `ModelCall-two.cfg` and
+`ModelCall-rests.cfg` since ROUTE's answer was left free and SEND-HELD built a
+held send again.
 
 - `ModelCall.cfg` checks one call whole, its new and tier sends free to be held
   and resting once, the send SEND-HELD builds again free to be held again
   once, its owner free to wait for its transfer's end, with every
-  invariant and property: 5,110,702 distinct states, depth 57, 25,174,496
-  generated.
+  invariant and property: 5,358,057 distinct states, depth 57, not yet
+  checked by TLC.
 - `ModelCall-two.cfg` checks what needs two calls: two calls whose replies have
   no chunk and which neither rest nor are held, the first's send free to end
   E-TIER and be sent again, the second sent once. It shows that one call's
@@ -667,7 +682,7 @@ again: their counts below are an explorer's, not TLC's.
   ChargeDispatched, IdleUncharged and OwnerEndUncharged, which hold at once
   with no call paced,
   and SilentEnds, which holds at once with neither ending silent:
-  26,597,428 distinct states, not checked by TLC. Its owner never waits for
+  27,221,188 distinct states, not checked by TLC. Its owner never waits for
   a transfer's end (EndWaits): with that wait the run had found 3,081,714
   distinct states in 16 minutes, its queue still growing. One rest more, for
   the first call, makes 26 million distinct states before any property is
@@ -675,13 +690,20 @@ again: their counts below are an explorer's, not TLC's.
   calls streaming, resting or held at once are checked by no run.
 - `ModelCall-rests.cfg` runs one call through two rests, which a resend that
   rests again needs (NoSendAfterCancel), its rests' resends free to be held and
-  its owner free to wait for its transfer's end: 4,956,759 distinct states,
+  its owner free to wait for its transfer's end: 5,192,352 distinct states,
   not checked by TLC.
+
+`ModelCall-two.cfg` leaves out StopIdle, which holds at once with no call
+resting or held. One mutant, a cfg that sets RestCancel FALSE, must fail:
+`ModelCall-stopleave.cfg`, an AWAIT that rethrows the hook's code at once and
+leaves the resting call started, violates StopIdle. It runs one call through
+one rest, with no chunk, hold or end wait.
 
 ```sh
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall.cfg spec/ModelCall.tla
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall-two.cfg spec/ModelCall.tla
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall-rests.cfg spec/ModelCall.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall-stopleave.cfg spec/ModelCall.tla
 ```
 
 A pass ends "Model checking completed. No error has been found."
@@ -1995,5 +2017,74 @@ queued, violates LinesRight:
 ```sh
 for m in deadline wait secfetch lasthop crash queue; do
   tlc -workers auto -metadir /tmp/habu-tlc -config spec/Clearance-$m.cfg spec/Clearance.tla
+done
+```
+
+## CurlStop
+
+`CurlStop.tla` models a stop heard while the main thread waits behind CURL's
+loop (`src/lib/net/curl.f`, `src/lib/net/model.f`), for a program that set
+PROCESS:STOP-FD and PROCESS:STOP (`src/lib/process.f`) before it started the
+loop: the loop task and the main thread, which share CURL's private stop
+latch. While the latch is clear the loop's poll (POLL-ALONE, POLL-JOINED)
+carries STOP-FD as one more extra descriptor; a poll that comes back with it
+readable sets the latch, then wakes the main thread (TASK:WAKE of the null
+TCB); while the latch is set the poll leaves STOP-FD out. A poll also ends on
+a pending wake, a wake with no poll running ending the next one at once, or
+when a transfer moves or its wait runs out (TRANSFER-POLL-MS while a transfer
+is in flight), which nothing makes happen. The main thread's asking waits are
+CURL:NEXT-TAKE, CURL:AWAIT and MODEL's REST-PARK: each turn asks
+(CURL:STOP-ASK) and takes the answered request and leaves, else parks
+(TASK:WAIT). NEXT-TAKE and AWAIT ask before they look at the request, so a
+turn that finds the latch set and the request answered may do either, and a
+stop can throw the hook's code with the request already answered, which
+ModelCall's TakeFault covers. An ask that finds the latch set runs
+PROCESS:STOP, which may park and take any hints pending, then takes the
+signal and returns, ends the process, throws, taking the signal or not, into
+an unwind that may wait again, never with a code a caller retries
+(PROCESS:STOP's doc), or returns without taking it; its finally clears the
+latch, then wakes the loop, and the wait starts its turn again, asking before
+it parks (REST-PARK checks STOP-ASKED? after its ask). Another taker, a
+capture's poll or SIGNAL:TAKE, may take the signal. Park hints are counted and
+any park on the main thread takes one, a park outside the waits included. It
+proves that the loop never polls STOP-FD while the latch is set
+(NoPollWhileSet), that a stop pending while the main thread is in an asking
+wait runs the hook unless the wait ends first or another taker takes it
+(Heard), that a stop pending with the latch clear is heard or taken unless the
+process ends, so re-arming is not lost (Rearmed), and that an answered wait
+ends, its answer taken, its hook's throw unwinding or the process ended
+(AnswerEnds). The loop's steps and the main thread's steps in and after a
+wait are weakly fair; a stop's arrival, another taker's take, an answer, a
+transfer's move, the start of a wait and a park outside the waits are not.
+Left out: a rest's park timing out, which comes back to the ask as a park that
+took a hint does, and a worker task's wait, which only a halt ends. The bounds
+are two stops, two waits and one hook run that leaves the signal: 15,343
+distinct states.
+
+Check it from the repository root:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/CurlStop.cfg spec/CurlStop.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Five mutants, each a cfg with one constant made FALSE, must fail:
+`CurlStop-after.cfg` (AskFirst), a wait that asks only after its park, parks
+with the latch set once a park between waits took the loop's hint, and
+violates Heard; `CurlStop-wake.cfg` (ClearFirst), a finally that wakes the
+loop before it clears the latch, lets the loop rebuild its poll without
+STOP-FD, and violates Rearmed; `CurlStop-rearm.cfg` (Rewake), a finally that
+wakes nobody, leaves the loop in a poll without STOP-FD, and violates
+Rearmed; `CurlStop-recheck.cfg` (Recheck), a wait that parks after the hook
+returns without asking again or looking at its request, sleeps with its
+request answered once the hook's park took the answer's hint, and violates
+AnswerEnds; `CurlStop-set.cfg` (SetFirst), a loop that wakes the main thread
+before it sets the latch, lets the wait's ask find the latch clear and park
+with nobody to wake it, and violates Heard:
+
+```sh
+for m in after wake rearm recheck set; do
+  tlc -workers auto -metadir /tmp/habu-tlc -config spec/CurlStop-$m.cfg spec/CurlStop.tla
 done
 ```

@@ -23,6 +23,12 @@ ASSUME Paced \subseteq Calls /\ HoldKinds \subseteq {"new", "tier", "rest", "hel
 (* (EndWait), which costs states; a run with it FALSE never waits so.      *)
 ASSUME EndWaits \in BOOLEAN
 
+(* RestCancel: AWAIT CANCELs a resting or held call whose REST-PARK heard *)
+(* a stop the hook threw for, and lets it land before it rethrows         *)
+(* (RestStop). ModelCall-stopleave.cfg sets it FALSE, a mutant whose      *)
+(* AWAIT rethrows at once, leaving the call started.                      *)
+RestCancel == TRUE
+
 (* Tiered is the calls whose sends may end E-TIER, which TIER-RESEND!      *)
 (* sends again: every call, unless a run's configuration sets this         *)
 (* definition. ModelCall-two.cfg runs two calls with no chunk, rest or     *)
@@ -93,18 +99,21 @@ ASSUME Silent \subseteq Calls
 (* when it named no tier, was routed to name none, or has fed its end.     *)
 (* The flex state itself, shared with every other call's sends, is        *)
 (* FlexState.tla's: here ROUTE's answer is free.                           *)
+(* thrown, whether the stop's hook threw while the call rested or was     *)
+(* held (RestStop): AWAIT, making the call idle, throws the hook's code   *)
+(* instead of its stored outcome. START clears it.                        *)
 VARIABLES
     lc, rest, cancelled, stopped, transport, span, starts,
     opc, hints, halted, deferred, unwound,
     rec, req, left, held, ends,
     wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
-    ecan, said, crecs, sent, hcut, tcut, quiet, begunIn, charged, route
+    ecan, said, crecs, sent, hcut, tcut, quiet, begunIn, charged, route, thrown
 
 vars == <<lc, rest, cancelled, stopped, transport, span, starts,
           opc, hints, halted, deferred, unwound,
           rec, req, left, held, ends, wroteFreed, wokeEnded, rule,
           tier, tierOut, resend, due, ecan, said, crecs, sent, hcut, tcut,
-          quiet, begunIn, charged, route>>
+          quiet, begunIn, charged, route, thrown>>
 
 Lifecycles == {"idle", "started", "landed", "closed"}
 Records == {"none", "claimed", "running", "cancel", "done",
@@ -227,6 +236,7 @@ TypeOK ==
     /\ begunIn \in BOOLEAN
     /\ charged \in [Calls -> BOOLEAN]
     /\ route \in [Calls -> {"none", "named", "probe"}]
+    /\ thrown \in [Calls -> BOOLEAN]
 
 Init ==
     /\ lc = [c \in Calls |-> "idle"]
@@ -263,6 +273,7 @@ Init ==
     /\ begunIn = FALSE
     /\ charged = [c \in Calls |-> FALSE]
     /\ route = [c \in Calls |-> "none"]
+    /\ thrown = [c \in Calls |-> FALSE]
 
 seen == <<ecan, said, crecs, sent, hcut, tcut>>
 
@@ -1022,6 +1033,35 @@ AwaitStep(c) ==
                    wroteFreed, wokeEnded, rule, tier, due, said, crecs, sent,
                    hcut, begunIn>>
 
+(* NEXT-TAKE's ask before its park (CURL:STOP-ASK, CurlStop.tla), on the  *)
+(* main thread of a program that set PROCESS:STOP-FD: a stop heard runs   *)
+(* PROCESS:STOP, whose throw NEXT-TAKE rethrows once it has given the     *)
+(* record up, and the receive lands the call as any take's fault does     *)
+(* (FaultAs), the request still waiting: the owner's wait for the loop to *)
+(* leave the record, in NEXT-TAKE's ABANDON before the rethrow here, is   *)
+(* CleanupStep's, and CLEANUP then finds the record given up. A halt      *)
+(* never reaches the main thread, so no halt is pending. Not fair: a stop *)
+(* need never come. The hook's code is never one a caller retries         *)
+(* (PROCESS:STOP's doc), so it is outside RESENDS?'s class: FaultAs       *)
+(* leaves resend.out as Dispatch set it, and the call never rests after   *)
+(* it. AWAIT throws the stored outcome, the hook's code unless a CANCEL   *)
+(* cut the call. The ask comes before NEXT-TAKE or AWAIT looks at the     *)
+(* request, so a stop can also throw the hook's code with the request     *)
+(* already answered, in AWAIT and in SERVE (through TAKE, DISCARD or      *)
+(* TAKE-HEAD's wait into NEXT-TAKE, model.f): those are TakeFault's       *)
+(* <<req, rec>> states, which Take already reaches, and this step takes   *)
+(* only the waiting request.                                              *)
+AwaitStop(c) ==
+    /\ opc = <<"await", c>>
+    /\ lc[c] = "started"
+    /\ req[c] = "waiting"
+    /\ ~halted
+    /\ FaultAs(c, <<"waiting", rec[c]>>)
+    /\ opc' = IF rec'[c] = "leaving" THEN <<"cleanup", c, "await">> ELSE opc
+    /\ UNCHANGED <<cancelled, stopped, span, starts, halted, deferred, left,
+                   ends, wroteFreed, wokeEnded, rule, tier, due, said, crecs,
+                   sent, hcut, tcut, begunIn, hints, unwound, quiet>>
+
 (* ABANDON's wait: the span is the owner's again only once the loop has   *)
 (* let go (LEFT); the owner frees the record itself.                       *)
 AbandonStep(c) ==
@@ -1314,6 +1354,38 @@ HoldStep(c, f) ==
 HoldServe(c) == opc = <<"free">> /\ HoldStep(c, "serve")
 
 HoldAwait(c) == opc = <<"await", c>> /\ HoldStep(c, "await")
+
+(* REST-PARK's ask before its park (CURL:STOP-ASK, CurlStop.tla), on the  *)
+(* main thread of a program that set PROCESS:STOP-FD, for a call resting  *)
+(* or held: a stop heard runs PROCESS:STOP, and its throw reaches AWAIT,  *)
+(* which CANCELs the call (its own CANCEL: said yes, the call cut;        *)
+(* MODEL:CANCEL also posts WAKE-STARTER to the call's owner, the main     *)
+(* thread itself, a spare hint this step leaves out) and goes on awaiting *)
+(* it, so RestAwait or HoldAwait lands it E-CANCELLED, the stored         *)
+(* outcome, and AWAIT makes it idle, then rethrows the hook's code        *)
+(* (thrown). REST-PARK asks only when STOP-ASKED? finds no stop or CANCEL *)
+(* marked, but it reads them in a gate hold of its own: another task's    *)
+(* stop or CANCEL, or one the hook makes, may come between that read and  *)
+(* the hook's throw, so this step reads no mark. A halt never reaches the *)
+(* main thread, so no halt is pending. Not fair: a stop need never come.  *)
+(* The mutant (RestCancel FALSE) rethrows at once.                        *)
+RestStop(c) ==
+    /\ opc = <<"await", c>>
+    /\ lc[c] = "started"
+    /\ due[c]
+    /\ resend[c].step \in {"resting", "held"}
+    /\ ~halted
+    /\ thrown' = [thrown EXCEPT ![c] = TRUE]
+    /\ IF RestCancel
+       THEN /\ CancelBody(c)
+            /\ Answer(c)
+            /\ UNCHANGED opc
+       ELSE /\ opc' = Back
+            /\ UNCHANGED <<cancelled, transport, rec, said>>
+    /\ UNCHANGED <<lc, rest, stopped, span, starts, hints, halted, deferred,
+                   unwound, req, left, held, ends, wroteFreed, wokeEnded,
+                   rule, tier, tierOut, resend, due, ecan, crecs, sent, hcut,
+                   tcut, quiet, begunIn, charged, route>>
 
 (* CLOSE (model.f) frees an idle or landed call's arena, a landed one once *)
 (* it has run what it owes (RunOwed); a started one is rejected.           *)
@@ -1613,7 +1685,7 @@ OwnerStep ==
     \/ \E c \in Calls :
           \/ Start(c) \/ Dispatch(c) \/ Resent(c) \/ Sense(c) \/ Publish(c)
           \/ LandCut(c) \/ BegunSense(c) \/ Cut(c) \/ Serve(c) \/ Await(c)
-          \/ AwaitStep(c)
+          \/ AwaitStep(c) \/ AwaitStop(c)
           \/ AbandonStep(c) \/ CleanupStep(c) \/ PutDone(c) \/ PutCut(c)
           \/ TierStandard(c)
           \/ Close(c) \/ RestServe(c) \/ RestAwait(c) \/ HoldServe(c)
@@ -1626,31 +1698,62 @@ LoopStep ==
         Add(c) \/ Produce(c) \/ Deliver(c) \/ Finish(c) \/ CancelRun(c)
         \/ LeaveRun(c)
 
-Next ==
-    \/ OwnerStep
-    \/ LoopStep
-    \/ Halt
-    \/ \E c \in Calls : Cancel(c) \/ Stop(c) \/ Last(c) \/ LateSettle(c)
-    \/ Ended
+(* thrown is RestStop's: every other step keeps it, but START's of the    *)
+(* call, which clears it.                                                 *)
+ThrownKept ==
+    thrown' = [c \in Calls |->
+                  IF lc[c] = "idle" /\ lc'[c] = "started" THEN FALSE
+                  ELSE thrown[c]]
 
+Next ==
+    \/ /\ \/ OwnerStep
+          \/ LoopStep
+          \/ Halt
+          \/ \E c \in Calls : Cancel(c) \/ Stop(c) \/ Last(c) \/ LateSettle(c)
+          \/ Ended
+       /\ ThrownKept
+    \/ \E c \in Calls : RestStop(c)
+
+(* Each fair step carries ThrownKept, as Next conjoins it with every step *)
+(* but RestStop, and TLC reads vars' in WF: the action alone leaves       *)
+(* thrown' unset. Each WF is written in place, since TLC cannot handle WF *)
+(* through an operator whose parameter is the action.                     *)
 Fairness ==
     /\ \A c \in Calls :
-          /\ WF_vars(Start(c)) /\ WF_vars(Dispatch(c)) /\ WF_vars(Resent(c))
-          /\ WF_vars(LandCut(c)) /\ WF_vars(Sense(c)) /\ WF_vars(Publish(c))
-          /\ WF_vars(BegunSense(c)) /\ WF_vars(Cut(c)) /\ WF_vars(Serve(c))
-          /\ WF_vars(Await(c)) /\ WF_vars(AwaitStep(c))
-          /\ WF_vars(AbandonStep(c)) /\ WF_vars(CleanupStep(c))
-          /\ WF_vars(PutDone(c) /\ ~Pending) /\ WF_vars(PutCut(c))
-          /\ WF_vars(TierStandard(c))
-          /\ WF_vars(Close(c))
-          /\ WF_vars(Add(c)) /\ WF_vars(Produce(c)) /\ WF_vars(Deliver(c))
-          /\ WF_vars(Finish(c)) /\ WF_vars(CancelRun(c))
-          /\ WF_vars(LeaveRun(c))
-          /\ WF_vars(RestServe(c)) /\ WF_vars(RestAwait(c))
-          /\ WF_vars(HoldServe(c)) /\ WF_vars(HoldAwait(c))
-          /\ WF_vars(EndWaitStep(c))
-    /\ WF_vars(WaitAny) /\ WF_vars(Resume) /\ WF_vars(HaltEnter)
-    /\ WF_vars(HaltStep) /\ WF_vars(UnwindStep) /\ WF_vars(FinallyStep)
+          /\ WF_vars(Start(c) /\ ThrownKept)
+          /\ WF_vars(Dispatch(c) /\ ThrownKept)
+          /\ WF_vars(Resent(c) /\ ThrownKept)
+          /\ WF_vars(LandCut(c) /\ ThrownKept)
+          /\ WF_vars(Sense(c) /\ ThrownKept)
+          /\ WF_vars(Publish(c) /\ ThrownKept)
+          /\ WF_vars(BegunSense(c) /\ ThrownKept)
+          /\ WF_vars(Cut(c) /\ ThrownKept)
+          /\ WF_vars(Serve(c) /\ ThrownKept)
+          /\ WF_vars(Await(c) /\ ThrownKept)
+          /\ WF_vars(AwaitStep(c) /\ ThrownKept)
+          /\ WF_vars(AbandonStep(c) /\ ThrownKept)
+          /\ WF_vars(CleanupStep(c) /\ ThrownKept)
+          /\ WF_vars(PutDone(c) /\ ~Pending /\ ThrownKept)
+          /\ WF_vars(PutCut(c) /\ ThrownKept)
+          /\ WF_vars(TierStandard(c) /\ ThrownKept)
+          /\ WF_vars(Close(c) /\ ThrownKept)
+          /\ WF_vars(Add(c) /\ ThrownKept)
+          /\ WF_vars(Produce(c) /\ ThrownKept)
+          /\ WF_vars(Deliver(c) /\ ThrownKept)
+          /\ WF_vars(Finish(c) /\ ThrownKept)
+          /\ WF_vars(CancelRun(c) /\ ThrownKept)
+          /\ WF_vars(LeaveRun(c) /\ ThrownKept)
+          /\ WF_vars(RestServe(c) /\ ThrownKept)
+          /\ WF_vars(RestAwait(c) /\ ThrownKept)
+          /\ WF_vars(HoldServe(c) /\ ThrownKept)
+          /\ WF_vars(HoldAwait(c) /\ ThrownKept)
+          /\ WF_vars(EndWaitStep(c) /\ ThrownKept)
+    /\ WF_vars(WaitAny /\ ThrownKept)
+    /\ WF_vars(Resume /\ ThrownKept)
+    /\ WF_vars(HaltEnter /\ ThrownKept)
+    /\ WF_vars(HaltStep /\ ThrownKept)
+    /\ WF_vars(UnwindStep /\ ThrownKept)
+    /\ WF_vars(FinallyStep /\ ThrownKept)
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -1704,14 +1807,13 @@ ClosedFreed ==
 RuleLands ==
     (rule /\ opc = <<"ended">>) => \A c \in Calls : lc[c] /= "started"
 
-(* What AWAIT returns or throws, as it makes the call idle, and what a     *)
-(* landed call holds as CLOSE frees it: a CANCEL that answered true ends   *)
-(* the call E-CANCELLED; an E-CANCELLED call had its last CANCEL answer    *)
-(* true, was stopped with no CANCEL answered, or had a halt cut its        *)
-(* transfer, recorder or journal put; and an E-CANCELLED call whose last  *)
-(* send is recorded (sent) has exactly one record run to its end, a cut    *)
-(* call's counted when its AWAIT or CLOSE runs what it owes, any other     *)
-(* none.                                                                   *)
+(* The stored outcome of a call AWAIT makes idle, or of a landed call     *)
+(* CLOSE frees (Verdict): a CANCEL that answered true ends the call       *)
+(* E-CANCELLED; an E-CANCELLED call had its last CANCEL answer true, was  *)
+(* stopped with no CANCEL answered, or had a halt cut its transfer,       *)
+(* recorder or journal put; and an E-CANCELLED call whose last send is    *)
+(* recorded (sent) has exactly one record run to its end, a cut call's    *)
+(* counted when its AWAIT or CLOSE runs what it owes, any other none.     *)
 Verdict(c) ==
     /\ said[c] = "yes" => ecan[c]
     /\ ecan[c] =>
@@ -1721,10 +1823,17 @@ Verdict(c) ==
           \/ hcut[c]
     /\ crecs[c] = IF ecan[c] /\ sent[c] THEN 1 ELSE 0
 
+(* What AWAIT throws as it makes the call idle: its stored outcome,       *)
+(* unless the stop's hook threw while the call rested or was held         *)
+(* (thrown); then the hook's code, the stored outcome E-CANCELLED by      *)
+(* AWAIT's own CANCEL, which answered true.                               *)
+ThrowVerdict(c) == thrown[c] => ecan[c] /\ said[c] = "yes"
+
 CancelEnds ==
     [][\A c \in Calls :
-          (   (lc[c] /= "idle" /\ lc'[c] = "idle")
-           \/ (lc[c] = "landed" /\ lc'[c] = "closed")) => Verdict(c)']_vars
+          /\ (   (lc[c] /= "idle" /\ lc'[c] = "idle")
+              \/ (lc[c] = "landed" /\ lc'[c] = "closed")) => Verdict(c)'
+          /\ (lc[c] /= "idle" /\ lc'[c] = "idle") => ThrowVerdict(c)']_vars
 
 (* The owner begins a send of c: START's, the tier machine's or a rest's.  *)
 Sends(c) == opc \in {"dispatch"} \X {c} \X Froms \X Kinds
@@ -1799,6 +1908,19 @@ OwnerEndUncharged ==
 (* end.                                                                    *)
 RouteInFlight ==
     \A c \in Calls : route[c] /= "none" => lc[c] = "started"
+
+(* The owner is in AWAIT of c: at its wait, or in a step of c's send or   *)
+(* of its record that AWAIT runs.                                         *)
+InAwait(c) ==
+    \/ opc = <<"await", c>>
+    \/ 3 \in DOMAIN opc /\ opc[2] = c /\ opc[3] = "await"
+
+(* An AWAIT that throws the stop's hook's code leaves its call idle,      *)
+(* unless a halt unwinds the owner out of it.                             *)
+StopIdle ==
+    [][\A c \in Calls :
+          (thrown'[c] /\ InAwait(c) /\ ~InAwait(c)' /\ ~unwound')
+              => lc'[c] = "idle"]_vars
 
 RecordsFreed == (opc = <<"ended">>) ~> (\A c \in Calls : rec[c] = "none")
 
