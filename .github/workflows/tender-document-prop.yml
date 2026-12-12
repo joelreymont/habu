@@ -16,8 +16,95 @@ jobs:
           curl -fL --retry 3 -o /tmp/hb-seed https://github.com/joelreymont/habu/releases/download/seed-02d9d4f0/hb-linux-x86-64
           echo "6d14e22a861105fa60738430a0b7a24829c86e28f5c0c62a2af3970ce8272df9  /tmp/hb-seed" | sha256sum -c -
           chmod +x /tmp/hb-seed
-      - name: Execute Habu property generator on x86-64
+      - name: Execute native Habu Office generators
         shell: bash
         run: |
           set -euo pipefail
-          /tmp/hb-seed --load test/tender-document-prop.f
+          mkdir -p test-output/tender-office
+          /tmp/hb-seed --load test/tender-document-prop.f | tee /tmp/tender-prop.log
+          grep -Fx 'tender-office: 100 DOCX and 100 XLSX package cases passed' /tmp/tender-prop.log
+      - name: Independently verify physical source coordinates and text
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import csv
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          from zipfile import ZipFile
+
+          root = Path('test-output/tender-office')
+          w = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+          x = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+
+          def physical_word(xml):
+              body = ET.fromstring(xml).find(w + 'body')
+              prefix = 'word/document.xml#body'
+              result = {}
+              def walk(node, address):
+                  counters = {}
+                  for child in node:
+                      name = child.tag.removeprefix(w)
+                      if name not in {'p', 'tbl', 'tr', 'tc'}:
+                          continue
+                      index = counters.get(name, 0)
+                      counters[name] = index + 1
+                      loc = f'{address}/{name}[{index}]'
+                      if name == 'p':
+                          result[loc] = ''.join(t.text or '' for t in child.iter(w + 't'))
+                      else:
+                          walk(child, loc)
+              walk(body, prefix)
+              return result
+
+          def physical_excel(xml):
+              return {
+                  'xl/worksheets/sheet1.xml#' + c.attrib['r']:
+                      ''.join(t.text or '' for t in c.iter(x + 't'))
+                  for c in ET.fromstring(xml).iter(x + 'c')
+              }
+
+          counts = {'docx': 0, 'xlsx': 0}
+          layouts = {'docx': set(), 'xlsx': set()}
+          pairs = 0
+          manifests = sorted(root.glob('*.tsv'))
+          for manifest in manifests:
+              fmt, layout, count, flavor = manifest.stem.split('-')
+              package = manifest.with_suffix('.' + fmt)
+              with ZipFile(package) as z:
+                  assert z.testzip() is None, package
+                  for name in z.namelist():
+                      ET.fromstring(z.read(name))
+                  if fmt == 'docx':
+                      actual = physical_word(z.read('word/document.xml'))
+                  else:
+                      actual = physical_excel(z.read('xl/worksheets/sheet1.xml'))
+              with manifest.open(encoding='utf-8', newline='') as f:
+                  rows = list(csv.DictReader(f, delimiter='\t'))
+              assert len(rows) == int(count), manifest
+              assert [r['question_id'] for r in rows] == [str(i+1) for i in range(len(rows))]
+              expected = {}
+              for row in rows:
+                  for role in ('question', 'slot'):
+                      address, value = row[role + '_address'], row[role + '_text']
+                      assert address not in expected, (manifest, address)
+                      expected[address] = value
+                      assert actual.get(address) == value, (manifest, address, actual.get(address), value)
+              if fmt == 'xlsx':
+                  actual = {k: v for k, v in actual.items() if v not in ('Question', 'Response')}
+              assert actual == expected, (manifest, actual, expected)
+              counts[fmt] += 1
+              layouts[fmt].add(layout)
+              pairs += len(rows)
+          assert counts['docx'] and counts['xlsx'], counts
+          assert all(v == {'0', '1'} for v in layouts.values()), layouts
+          assert set(root.glob('*.docx')) | set(root.glob('*.xlsx')) == {
+              m.with_suffix('.' + m.stem.split('-')[0]) for m in manifests
+          }
+          print(f'Independent OOXML checks passed: {counts}, {pairs} question/slot pairs')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tender-office-fixtures
+          path: test-output/tender-office/
+          if-no-files-found: warn
