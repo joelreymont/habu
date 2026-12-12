@@ -43,9 +43,10 @@
 \ part of its body there. The first libcurl error wins; an otherwise successful
 \ transfer whose reply was cut inside its header block is 18.
 \
-\ RETRY-AFTER, CONNECTION-ID, CONNECTS, SENT, UPLOADED, RESPONSE-STATUS,
-\ HEADERS-ENDED?, HTTP-VERSION, RECEIVED, FIRST-BYTE-US, CAUSE$ and
-\ EFFECTIVE-URL$ read an idle handle's last transfer, a failed one included.
+\ RETRY-AFTER, CONNECTION-ID, CONNECTS, SENT, SENT-COOKIES, UPLOADED,
+\ RESPONSE-STATUS, HEADERS-ENDED?, HTTP-VERSION, RECEIVED, FIRST-BYTE-US,
+\ CAUSE$ and EFFECTIVE-URL$ read an idle handle's last transfer, a failed
+\ one included.
 \
 \ PERFORM's callback grows the vector on the calling task. The loop task never
 \ calls a whole body's allocator, so each whole-body record holds a window: open,
@@ -227,6 +228,10 @@ OPT-FUNCTION 148 + constant OPT-SOCKOPT   \ CURLOPT_SOCKOPTFUNCTION
 OPT-OBJECT 149 + constant OPT-SOCKOPT-DATA \ CURLOPT_SOCKOPTDATA
 OPT-FUNCTION 163 + constant OPT-OPEN-SOCKET    \ CURLOPT_OPENSOCKETFUNCTION
 OPT-OBJECT 164 + constant OPT-OPEN-SOCKET-DATA \ CURLOPT_OPENSOCKETDATA
+OPT-FUNCTION 94 + constant OPT-DEBUG      \ CURLOPT_DEBUGFUNCTION
+OPT-OBJECT 95 + constant OPT-DEBUG-DATA   \ CURLOPT_DEBUGDATA
+\ libcurl calls the debug function only on a verbose handle.
+OPT-LONG 41 + constant OPT-VERBOSE        \ CURLOPT_VERBOSE
 OPT-FUNCTION 312 + constant OPT-PREREQ    \ CURLOPT_PREREQFUNCTION, libcurl 7.80.0
 OPT-OBJECT 313 + constant OPT-PREREQ-DATA \ CURLOPT_PREREQDATA
 OPT-BLOB 309 + constant OPT-CA-BLOB       \ CURLOPT_CAINFO_BLOB, libcurl 7.77.0
@@ -257,6 +262,7 @@ INFO-SLIST 28 + constant INFO-COOKIE-LIST \ CURLINFO_COOKIELIST
 7 constant CURLE-COULDNT-CONNECT
 1000 constant NOT-PUBLIC-RC               \ past every CURLcode, which libcurl numbers up from 0
 $10000001 constant WRITE-PAUSE            \ CURL_WRITEFUNC_PAUSE
+2 constant HEADER-OUT                     \ CURLINFO_HEADER_OUT
 
 1 constant PROTO-HTTP                     \ CURLPROTO_HTTP
 2 constant PROTO-HTTPS                    \ CURLPROTO_HTTPS
@@ -579,7 +585,9 @@ CAST: >BYTES ( n -- ^u8 )
 72 constant S.TARGET        \ an impersonating handle's browser target
 80 constant S.TYPE          \ TYPE!'s one-line list, 0 when unset
 88 constant S.SENT          \ the list a typed transfer sends, 0 when none
-96 constant S.CAUSE         \ libcurl's message for the transfer, NUL-ended
+96 constant S.COOKIES       \ the cookie pairs the last request carried
+104 constant S.SCAN         \ where the scan of the request's header lines is
+112 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
 256 constant CAUSE-BYTES    \ CURL_ERROR_SIZE
 S.CAUSE CAUSE-BYTES + constant STATE-BYTES
 1 constant VALID-WHOLE
@@ -663,6 +671,8 @@ CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
    0 state STATE-REJECTED!
    -1 state STATE-CONNECTION!
    0 state S.ERRNO STATE-FIELD LE:U64!
+   0 state S.COOKIES STATE-FIELD LE:U64!
+   0 state S.SCAN STATE-FIELD LE:U64!
    0 state S.CAUSE STATE-FIELD c! ;
 
 
@@ -1021,8 +1031,66 @@ CALLBACK: PREREQ ( n n n n n -- i32 ) 0 FALLBACK ;CALLBACK
 ' CONNECTION-KEEP PREREQ-BODY !
 
 
+\ The scan of a transfer's outgoing header lines, a machine over their bytes,
+\ since libcurl may hand a block, or a line, in pieces. Its state is 0 to 6,
+\ the bytes of "cookie:" matched at a line's start (any case), or one below.
+\ A block's first byte sets the count to 0, so after a followed redirect it
+\ is the last request's; each pair of a Cookie line counts once.
+7 constant SCAN-GAP     \ in a Cookie line, before a pair's first byte
+8 constant SCAN-PAIR    \ in a Cookie line, inside a pair counted
+9 constant SCAN-OTHER   \ in another line
+10 constant SCAN-ENDED  \ past a block's blank line
+
+: COOKIE-NAME$ ( -- str ) s" cookie:" ;
+
+: SCAN-NAME ( n u8 n -- n n ) {: count:n b:u8 k:n :}
+   count
+   b $0A = if k 0= if SCAN-ENDED else 0 then exit then
+   b $0D = k 0= and if 0 exit then
+   b STR:ASCII-LOWER COOKIE-NAME$ STR:DATA k + c@ <> if
+      SCAN-OTHER exit
+   then
+   k 1+ dup COOKIE-NAME$ STR:LEN = if drop SCAN-GAP then ;
+
+: SCAN-VALUE ( n u8 n -- n n ) {: count:n b:u8 state:n :}
+   b $0A = if count 0 exit then
+   b [char] ; = if count SCAN-GAP exit then
+   state SCAN-PAIR = if count SCAN-PAIR exit then
+   b SP-HT? b $0D = or if count SCAN-GAP exit then
+   count 1+ SCAN-PAIR ;
+
+: SCAN-BYTE ( n n u8 -- n n ) {: count:n state:n b:u8 :}
+   state SCAN-ENDED = if
+      b $0D = b $0A = or if count state exit then
+      0 b 0 SCAN-NAME exit
+   then
+   state SCAN-GAP < if count b state SCAN-NAME exit then
+   state SCAN-OTHER = if
+      count b $0A = if 0 else SCAN-OTHER then exit
+   then
+   count b state SCAN-VALUE ;
+
+: COOKIE-SCAN ( str n -- ) {: piece:str rec:n :}
+   rec S.COOKIES STATE-FIELD LE:U64@
+   rec S.SCAN STATE-FIELD LE:U64@
+   piece STR:LEN 0 ?do piece STR:DATA i + c@ SCAN-BYTE loop
+   rec S.SCAN STATE-FIELD LE:U64!
+   rec S.COOKIES STATE-FIELD LE:U64! ;
+
+\ int debug(CURL *, curl_infotype, char *, size_t, void *easy) for each
+\ piece a verbose handle logs; only its request header lines are read, and
+\ no cookie value is kept. libcurl ignores the answer.
+CALLBACK: DEBUG-PIECE ( n i32 str n -- i32 ) 0 FALLBACK ;CALLBACK
+
+\ Only SENT-COOKIES reads the count, on an idle handle.
+: DEBUG-SEEN ( n n str n -- n ) {: raw:n kind:n piece:str easy:n :}
+   kind HEADER-OUT = if piece easy STATE-GET COOKIE-SCAN then 0 ;
+' DEBUG-SEEN DEBUG-PIECE-BODY !
+
+
 \ No signals inside a tasked engine. OPEN-SOCKET takes a dead connection out of
 \ the pool; TLS trusts the OS's store, as libcurl's bundle path may not exist.
+\ Verbose, the handle logs to DEBUG-PIECE, never to stderr.
 : DEFAULTS ( n -- n ) {: easy:n :}
    easy OPT-NO-SIGNAL 1 SETOPT-NUM dup CURLE-OK <> if exit then drop
    easy OPT-SSL-OPTIONS SSL-NATIVE-CA SETOPT-NUM dup CURLE-OK <> if exit then drop
@@ -1039,6 +1107,9 @@ CALLBACK: PREREQ ( n n n n n -- i32 ) 0 FALLBACK ;CALLBACK
    dup CURLE-OK <> if exit then drop
    easy PREREQ OPT-PREREQ OPT-PREREQ-DATA CB-SINK
    dup CURLE-OK <> if exit then drop
+   easy DEBUG-PIECE OPT-DEBUG OPT-DEBUG-DATA CB-SINK
+   dup CURLE-OK <> if exit then drop
+   easy OPT-VERBOSE 1 SETOPT-NUM dup CURLE-OK <> if exit then drop
    easy SCHEMES ;
 
 
@@ -3025,6 +3096,16 @@ public
 \ none. libcurl 8.23 times a refused connect's pretransfer, so a time cannot
 \ tell.
 : SENT ( handle -- n ) INFO-SENT IDLE-INFO ;
+
+\ The cookie pairs the Cookie lines of an idle handle's last request
+\ carried, after a followed redirect the last request's; 0 when it sent
+\ none. libcurl picks the jar's cookies for each request by domain, path,
+\ secure flag and expiry, so the jar's count is not this.
+: SENT-COOKIES ( handle -- n )
+   {: subject:handle :}
+   subject HANDLE-CELL {: easy:n :}
+   easy HANDLE-BUSY? if E-STATE throw then
+   easy STATE-GET S.COOKIES STATE-FIELD LE:U64@ ;
 
 \ The bytes of the request's body an idle handle's last transfer sent.
 : UPLOADED ( handle -- n ) INFO-UPLOADED IDLE-INFO ;

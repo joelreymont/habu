@@ -424,6 +424,9 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : PATH-MOVED-EMPTY$ ( -- str ) s" /moved-empty" ;
 : PATH-CHAIN-A$ ( -- str ) s" /chain-a" ;
 : PATH-CHAIN-B$ ( -- str ) s" /chain-b" ;
+: PATH-SCOPED$ ( -- str ) s" /scoped/set" ;
+: PATH-SCOPED-MOVED$ ( -- str ) s" /scoped/moved" ;
+: PATH-INTO-SCOPED$ ( -- str ) s" /into-scoped" ;
 \ Read only between HUGE-ALLOC's store and HUGE-RELEASE.
 : SENT-BYTES ( -- ^u8 )
    HUGE-SENT @ MATCH nullable
@@ -1001,6 +1004,16 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    conn SEND-RESPONSE ;
 
 
+: SERVE-SCOPED ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   RES-RESET
+   s" 200 OK" STATUS-LINE
+   s" Set-Cookie: " RES+ COOKIE-PAIR$ RES+ s" ; path=/scoped" RES+ CRLF+
+   s" Set-Cookie: scoped=value2; path=/scoped" RES+ CRLF+
+   s" Content-Length: 0" RES+ CRLF+
+   s" Connection: close" RES+ CRLF+ CRLF+
+   conn SEND-RESPONSE ;
+
+
 : SERVE-MISSING ( TCP4:connection -- ) {: conn:TCP4:connection :}
    s" 404 Not Found" s" not found" RESPOND
    conn SEND-RESPONSE ;
@@ -1242,6 +1255,9 @@ HB-TARGET-WINDOWS? [if]
    PATH-MOVED-EMPTY$ PATH-IS? if conn s" 302 Found" PATH-EMPTY$ SERVE-MOVED-TO exit then
    PATH-CHAIN-A$ PATH-IS? if conn s" 302 Found" PATH-CHAIN-B$ SERVE-MOVED-TO exit then
    PATH-CHAIN-B$ PATH-IS? if conn s" 302 Found" PATH-HELLO$ SERVE-MOVED-TO exit then
+   PATH-SCOPED-MOVED$ PATH-IS? if conn s" 302 Found" PATH-SCOPED$ SERVE-MOVED-TO exit then
+   PATH-INTO-SCOPED$ PATH-IS? if conn s" 302 Found" PATH-SCOPED-MOVED$ SERVE-MOVED-TO exit then
+   PATH-SCOPED$ PATH-IS? if conn SERVE-SCOPED exit then
    s" POST" METHOD-IS? if conn SERVE-UNIMPLEMENTED exit then
    s" DELETE" METHOD-IS? if conn SERVE-UNIMPLEMENTED exit then
    PATH-STALL$ PATH-IS? if conn SERVE-STALL exit then
@@ -2213,6 +2229,28 @@ HB-TARGET-WINDOWS? [if]
 : TEST-COOKIE-LINES ( -- )
    NEW-VEC {: v:^ :}
    [: v COOKIE-LINES ;] [: v VEC:DELETE ;] finally ;
+
+
+: SCOPED-SENT ( CURL:handle str -- n ) {: subject:CURL:handle path:str :}
+   subject path URL-FOR CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject CURL:SENT-COOKIES ;
+
+
+\ /scoped/set sets two cookies for /scoped alone; /into-scoped moves to
+\ /scoped/moved, which moves to /scoped/set: 0 cookies, then 2, then 2.
+: TEST-SENT-COOKIES ( -- )
+   PATH-SCOPED$ GET-READY {: subject:CURL:handle :}
+   subject s" " CURL:COOKIE-FILE! EXPECT-OK
+   subject true CURL:FOLLOW! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   s" SENT-COOKIES answers 0 where the jar's cookies' paths do not match" T-LABEL
+   subject PATH-HELLO$ SCOPED-SENT 0 T=
+   s" SENT-COOKIES answers each pair a request carried" T-LABEL
+   subject PATH-SCOPED$ SCOPED-SENT 2 T=
+   s" SENT-COOKIES answers the last request's count past redirects" T-LABEL
+   subject PATH-INTO-SCOPED$ SCOPED-SENT 2 T=
+   subject CURL:CLEANUP ;
 
 
 : HUGE-ALLOC ( -- ^u8 )
@@ -5167,7 +5205,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   170 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   176 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
    HB-TARGET-LINUX? if 1+ then T= ;
 
 
@@ -5352,6 +5390,7 @@ public
    TEST-UDP-SOCKET
    TEST-COOKIES
    TEST-COOKIE-LINES
+   TEST-SENT-COOKIES
    TEST-LIMITS
    TEST-HUGE
    TEST-RESPONSE-HEADERS
