@@ -576,6 +576,52 @@ private
       state g SOLE-GROUP
    repeat drop false ;
 
+\ Whether expression e, 0 for none, calls EXISTS.
+: EXISTS-CALLED? ( ^syntax n -- bool )
+   {: state e:n :}
+   e 0= if false exit then
+   false state e [: EXISTS-LEAF ;] WALK ;
+
+\ Whether a sub-SELECT's `AS` projections or HAVING call EXISTS.
+: SELECT-EXISTS? ( ^syntax n -- bool )
+   {: state q:n :}
+   state state q NODE-A@ EXISTS-CALLED? if true exit then
+   state state q NODE-D@ N-HAVING KIND-NODE {: h:n :}
+   h 0<> if state state h NODE-A@ EXISTS-CALLED? else false then ;
+
+\ Whether pattern p is a MINUS, or a FILTER, BIND or sub-SELECT whose own
+\ expressions call EXISTS.
+: OWN-TEST? ( ^syntax n -- bool )
+   {: state p:n :}
+   state p NODE-K {: k:n :}
+   k N-MINUS = if true exit then
+   k N-FILTER = k N-BIND = or if
+      state state p NODE-A@ EXISTS-CALLED? exit
+   then
+   k N-SELECT = if state p SELECT-EXISTS? exit then false ;
+
+\ The two patterns or list cells TESTS? goes on to from p, 0 for none.
+: SUB-PATTERNS ( ^syntax n -- n n )
+   {: state p:n :}
+   state p NODE-K {: k:n :}
+   k N-LIST = k N-UNION = or if
+      state p NODE-A@ state p NODE-B@ exit
+   then
+   k N-GROUP = k N-OPTIONAL = or if state p NODE-A@ 0 exit then
+   k N-GRAPH = k N-SELECT = or if state p NODE-B@ 0 exit then
+   0 0 ;
+
+\ Whether group n holds, at any depth, a MINUS or an EXISTS call, each nesting
+\ a SubPlan; an IN ... IS TRUE or scalar sub-SELECT holding neither nests none.
+: TESTS? ( ^syntax n -- bool )
+   {: state group:n :}
+   group begin dup 0<> while
+      {: p:n :}
+      state p OWN-TEST? if true exit then
+      state p SUB-PATTERNS {: a:n b:n :}
+      state a RECURSE if true exit then b
+   repeat drop false ;
+
 \ Whether found or the leaf is an aggregate call; what WALK walks next.
 : AGGREGATE-FOUND ( bool ^syntax n -- bool n )
    {: found:bool state leaf:n :}

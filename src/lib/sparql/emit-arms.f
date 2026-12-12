@@ -528,13 +528,15 @@ ENUM last-union
 \ The arms' UNION ALL as a derived table, one group's ARM built, written and
 \ cut at a time: each arm every column of the CTE, width SQL columns, under
 \ its alias, then cols.
+\ screen: the table is a FROM item of the level's query, not a CTE's body.
 : ARMS-TABLE ( ^plan ^VEC:vector<relation> ^VEC:vector<n> ^cte n
-      ^VEC:vector<binding> ^VEC:vector<binding> -- ^rel )
-   {: plan bs:^ lead:^ cte:^ width:n shared:^ cols:^ :}
-   plan lead GROUP-COUNT TAKE-ALIASES {: first:n :}
+      ^VEC:vector<binding> ^VEC:vector<binding> bool -- ^rel )
+   {: plan bs:^ lead:^ cte:^ width:n shared:^ cols:^ screen:bool :}
+   lead GROUP-COUNT {: groups:n :}
+   plan groups TAKE-ALIASES {: first:n :}
    plan WORK-ARENA {: work:^ :}
    plan NEW-SQL {: out:^ :}
-   out s" (" +TEXT
+   out s" (" +TEXT groups 1 > screen and if plan out +SCREEN then
    NULL-PTR first lead VEC:COUNT 0 ?do
       lead i VEC:AT @ i = if
          {: ch:^ g:n :}
@@ -704,7 +706,7 @@ ENUM last-union
    plan x it added LOOP-UNREAD
    plan scope added SETTLED {: done :}
    plan scope added DROP-MET
-   plan bs lead cte hoisted shared added ARMS-TABLE {: t:^ :}
+   plan bs lead cte hoisted shared added true ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
    \ r's width before the arms' columns join.
    last MATCH last-union
@@ -894,7 +896,8 @@ ENUM last-union
    plan NEW-SQL {: u:^ :} free 0= if u cs CTES-FIRST @ +WITH then
    plan u outs ucols false +UNION-ALL
    plan NEW-SQL {: out:^ :}
-   out s" (" +TEXT out u +REL out s" )" +TEXT
+   out s" (" +TEXT free if plan out +SCREEN then
+   out u +REL out s" )" +TEXT
    plan NEW-SQL {: from:^ :}
    plan out ucols from +TABLE {: bound:^ :}
    from plan NEW-CLAUSE bound r INIT-RELATION 1 r +TABLES ;
@@ -913,7 +916,7 @@ ENUM last-union
    {: added:^ :}
    plan it added DROP-UNREAD
    plan scope added DROP-MET
-   plan bs lead cte width shared added ARMS-TABLE {: t:^ :}
+   plan bs lead cte width shared added false ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
    plan t from +AS {: a:str :}
    plan plan AL a scope added VEC:COUNT ALIASED-IN {: occs:^ :}
@@ -945,7 +948,8 @@ ENUM last-union
    plan AL 0 [type] relation VEC:NEW {: bs:^ :}
    plan it ITEM-TABLE @ where now RELATION-OF {: b:^ :}
    it ITEM-TABLES @ 1 max b +TABLES plan bs b +RELATION
-   plan AL bs BRANCH-SOURCE-KEPT NEW-BRANCHES dup NULLABLE:SOME it ITEM-BRANCHES !
+   plan plan AL bs BRANCH-SOURCE-KEPT NEW-BRANCHES
+   dup NULLABLE:SOME it ITEM-BRANCHES !
    now ;
 
 \ LeftJoin of a union, its arms grouped as a joined union's, else one per

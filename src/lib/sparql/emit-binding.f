@@ -378,13 +378,24 @@ private
    al [type] relation ALLOC:NEW {: r:^ :}
    from where bs r INIT-RELATION r ;
 
+\ Whether MARKER's level is a kept EXISTS's or a MINUS's whose group TESTS?.
+: SCREENS? ( ^plan -- bool )
+   {: plan :}
+   plan MARKER {: k:n :}
+   k 0< if false exit then
+   plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
+   l LEVEL-KIND @ {: kind:edge :}
+   kind EDGE-EXISTS EDGE-EQ kind EDGE-MINUS EDGE-EQ or
+   l LEVEL-TESTED @ and ;
+
 \ Branches in al of the source.
-: NEW-BRANCHES ( ^ALLOC:allocator branch-source<relation,item> -- ^branches )
-   {: al:^ src :}
+: NEW-BRANCHES ( ^plan ^ALLOC:allocator branch-source<relation,item>
+      -- ^branches )
+   {: plan al:^ src :}
    al [type] branches ALLOC:NEW {: b:^ :}
    src b BRANCHES-SOURCE ! NULLABLE:NONE b BRANCHES-COLUMNS !
    NULLABLE:NONE b BRANCHES-JOINED ! NULLABLE:NONE b BRANCHES-MEETS !
-   false b BRANCHES-ONCE ! b ;
+   false b BRANCHES-ONCE ! plan SCREENS? b BRANCHES-SCREENED ! b ;
 
 : RELATION-OF ( ^plan ^rel ^clause ^VEC:vector<binding>
       -- ^relation )
@@ -1927,19 +1938,31 @@ ENUM meet-case
    n gates VEC:COUNT < if exit then
    gates VEC:COUNT 0 ?do out s"  AND " +SQL out gates i VEC:AT 1 +GATE loop ;
 
+\ Records on MARKER's level, where there is one, that a union in its query
+\ is screened.
+: SCREENING ( ^plan -- )
+   {: plan :}
+   plan MARKER {: k:n :}
+   k 0< if exit then
+   true plan PLAN-LEVELS @ k VEC:AT LEVEL-SCREENED ! ;
+
+\ Opens a union's subquery with SCREENED's WITH where SCREENS?.
+: +SCREEN ( ^plan ^rel -- )
+   {: plan r:^ :}
+   plan SCREENS? if plan SCREENING r s" WITH t0 AS (SELECT 1) " +SQL then ;
+
 \ Appends under the alias item's rows that strict holds of and that meet the
 \ gates; the last branch reads last: item's rows the enclosing query keeps,
 \ which a copy cut on a gate's `left IS NULL` keeps where left is the item's
 \ own column: those rows meet every outer value.
-: +GATED ( ^plan ^rel ^rel ^rel str ^clause ^VEC:vector<gate> bool -- )
-   {: plan out:^ item:^ last:^ alias:str strict:^ gates:^ fence:bool :}
-   out s" (" +SQL
+: +GATED ( ^plan ^rel ^rel ^rel str ^clause ^VEC:vector<gate> -- )
+   {: plan out:^ item:^ last:^ alias:str strict:^ gates:^ :}
+   out s" (" +SQL plan out +SCREEN
    gates VEC:COUNT 1+ 0 ?do
       i 0<> if out s"  UNION ALL " +SQL then
       plan out i gates VEC:COUNT < if item else last then
       strict gates i +GATE-BRANCH
    loop
-   fence if out s"  OFFSET 0" +SQL then
    out s" ) AS " +SQL out alias +SQL ;
 
 \ The records whose test is a condition of c, each condition once, as gates

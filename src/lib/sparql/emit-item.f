@@ -409,7 +409,8 @@ STRUCTURE leaf DERIVE addr
    ;MATCH c ITEM-PROBES !
    al u ITEM-UNION-COLUMNS @ COPY-LIST {: cols :}
    cols c ITEM-UNION-COLUMNS !
-   al c BRANCH-SOURCE-ITEM NEW-BRANCHES {: d:^ :}
+   plan al c BRANCH-SOURCE-ITEM NEW-BRANCHES {: d:^ :}
+   b BRANCHES-SCREENED @ d BRANCHES-SCREENED !
    d NULLABLE:SOME c ITEM-BRANCHES ! cols d BRANCHES-COLUMNS !
    al b d COPY-MET d ;
 
@@ -442,9 +443,10 @@ STRUCTURE leaf DERIVE addr
                   cs VEC:PUSH {: c:^ :} ks i VEC:AT @ c !  al c COPY-OWN-PARTS
                   plan al c RELATION-BRANCHES @ RECURSE c RELATION-BRANCHES !
                loop
-               al cs BRANCH-SOURCE-KEPT NEW-BRANCHES {: d:^ :}
+               plan al cs BRANCH-SOURCE-KEPT NEW-BRANCHES {: d:^ :}
                al b BRANCHES-COLUMNS @ COPY-LIST d BRANCHES-COLUMNS !
-               al b d COPY-MET  b BRANCHES-ONCE @ d BRANCHES-ONCE !  d
+               al b d COPY-MET  b BRANCHES-ONCE @ d BRANCHES-ONCE !
+               b BRANCHES-SCREENED @ d BRANCHES-SCREENED !  d
             ENDOF
             item OF {: u:^ :} plan al b u COPY-SOURCE-UNION ENDOF
          ;MATCH NULLABLE:SOME
@@ -901,7 +903,7 @@ STRUCTURE leaf DERIVE addr
    branches VEC:COUNT 0= if
       plan items node plan NEW-SQL plan 0 NEW-BINDINGS 0 true CHILD-ITEM exit
    then plan items node NULL-PTR plan branches COLUMNS 1 false CHILD-ITEM
-   plan AL branches BRANCH-SOURCE-KEPT NEW-BRANCHES {: b:^ :}
+   plan plan AL branches BRANCH-SOURCE-KEPT NEW-BRANCHES {: b:^ :}
    items dup VEC:COUNT 1- VEC:AT {: it:^ :} b NULLABLE:SOME it ITEM-BRANCHES !
    exact if plan it branches LEAF-PROBES then ;
 

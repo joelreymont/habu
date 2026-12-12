@@ -1100,7 +1100,7 @@ STRUCTURE grouping DERIVE addr
 \ partial counts per FROM item and keys.
 : +BRANCHES ( ^plan n ^rel ^relation ^branches bool ^keyed -- )
    {: plan query:n from:^ r:^ b:^ partial:bool ks:^ :}
-   from s" (" +TEXT
+   from s" (" +TEXT plan from +SCREEN
    ks NULL-PTR <> if plan query from ks +SCANS exit then
    plan b [: plan query from r partial +BRANCH-GROUPS false ;] ANY-OF drop ;
 
@@ -1271,7 +1271,7 @@ STRUCTURE grouping DERIVE addr
    b BRANCHES-SOURCE @ MATCH branch-source
       kept OF drop b ENDOF
       item OF
-         drop ts TEXTS-AL @ plan b ts true BRANCHES-OF BRANCH-SOURCE-KEPT
+         drop plan ts TEXTS-AL @ plan b ts true BRANCHES-OF BRANCH-SOURCE-KEPT
          NEW-BRANCHES
       ENDOF
    ;MATCH
@@ -1311,7 +1311,8 @@ STRUCTURE grouping DERIVE addr
    plan query r LOOKUP-WHOLE? if
       plan AL 0 [type] relation VEC:NEW {: bs:^ :}
       plan bs r +RELATION
-      plan query r plan AL bs BRANCH-SOURCE-KEPT NEW-BRANCHES NULL-PTR COMBINED
+      plan query r plan plan AL bs BRANCH-SOURCE-KEPT NEW-BRANCHES NULL-PTR
+      COMBINED
       exit
    then
    plan r WRITE-WHOLE plan query r CONCAT-ROWS {: s:^ :}

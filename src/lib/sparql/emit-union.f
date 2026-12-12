@@ -1154,12 +1154,15 @@ STRUCTURE from-run DERIVE addr
          loop
          plan NEW-SQL {: t:^ :}
          plan t bs cols false +UNION-TEXT plan t b cols scope WHOLE-FROM
+         {: w:^ :} w w t = bs VEC:COUNT 1 > and
       ENDOF
       item OF {: u:^ :}
-         plan NEW-SQL {: t:^ :} plan t u cols false false +UNION-OF drop t
+         plan NEW-SQL {: t:^ :} plan t u cols false false +UNION-OF t swap
       ENDOF
-   ;MATCH {: whole:^ :}
-   plan whole from +AS {: alias:str :}
+   ;MATCH {: whole:^ many:bool :}
+   plan NEXT-ALIAS {: alias:str :}
+   many b BRANCHES-SCREENED @ and if plan whole alias SCREENED else whole then
+   from alias +AS-OF
    \ scope may have dropped a column's variable, and may bind others.
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
@@ -1551,18 +1554,6 @@ STRUCTURE from-run DERIVE addr
          met swap LATE-MET? 0= or ;] ANY-OF 0=
    then work mark ARENA:CUT ;
 
-\ Whether the substitution meets a column of cols an index serves: the arms read
-\ by it, and FILTERs inside their fence would only cut their row estimates.
-: ARMS-MEET? ( ^plan ^VEC:vector<binding> -- bool )
-   {: plan cols:^ :}
-   cols VEC:COUNT 0 ?do
-      cols i VEC:AT {: c:^ :}
-      c INDEX-SERVES? if
-         plan plan PLAN-OUTER @ c BINDING-VAR @ BOUND-IN NULLABLE:SOME?
-         if true unloop exit then
-      then
-   loop false ;
-
 \ A layer, nothing under it, binding union column a of cols to a copy of
 \ the substitution's binding of b: a's column generic and indexed in every
 \ arm, b's native, always bound and, unless same, of IRIs alone, as `=` is
@@ -1619,10 +1610,10 @@ STRUCTURE from-run DERIVE addr
 
 \ Runs w, writing a union's arms of cols under the layer they meet: given
 \ where some, pushed even where joined; else none where joined, else met
-\ if meets and held if kept; answers w's flag, met, held and ARMS-MEET?.
+\ if meets and held if kept; answers w's flag, met and held.
 : WRITE-ARMS ( ^plan ^VEC:vector<binding> ^relation bool bool
       bool nullable<layer> [ -- bool ] -- bool nullable<layer>
-      nullable<VEC:vector<binding>> bool )
+      nullable<VEC:vector<binding>> )
    {: plan cols:^ group:^ joined:bool kept:bool meets:bool given
       w :}
    given NULLABLE:SOME? if given
@@ -1637,9 +1628,8 @@ STRUCTURE from-run DERIVE addr
    {: pushed :}
    moved if plan pushed PUSH-OUTER else 0 0 then
    {: binders:n base:n :}
-   plan cols ARMS-MEET? {: probed:bool :}
    w execute
-   moved if plan outer binders base POP-OUTER then met held probed ;
+   moved if plan outer binders base POP-OUTER then met held ;
 
 \ Joins a union item of union columns cols, or leaves it unjoined where
 \ UNION-START gave it branches, which keep its JOINED-VARS; early where it
@@ -1670,8 +1660,6 @@ STRUCTURE from-run DERIVE addr
       plan it cols group ARM-PROBED? and
    else false then {: flat:bool :}
    rows flat or {: ok:bool :}
-   \ PostgreSQL copies a kept EXISTS's qual into each arm of a union it pulls
-   \ up, doubling the plan per nested level: a fence keeps the union whole.
    plan false EXISTS-LEVEL? {: kept:bool :}
    plan NEW-SQL {: t:^ :}
    kept plan STEPS-PROBED? or early 0= and {: meets:bool :}
@@ -1679,9 +1667,9 @@ STRUCTURE from-run DERIVE addr
    if plan cols FILTER-MEET else NULLABLE:NONE then {: given :}
    plan cols group joined kept meets given
    [: plan t it cols rows ok +UNION-OF ;] WRITE-ARMS
-   {: many:bool met held probed:bool :}
+   {: many:bool met held :}
    it ITEM-READS @ {: reads:n :}
    plan t false cols 1 group reads plan cols reads ALL-INDEXED met held
-   joined kept many ok false false probed JOIN-LATERAL drop ;
+   joined many ok false false JOIN-LATERAL drop ;
 
 ;package

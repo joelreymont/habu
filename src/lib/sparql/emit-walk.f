@@ -1573,9 +1573,11 @@ STRUCTURE term-list DERIVE addr
    v s" SELECT " +SQL v list +REL v s"  FROM " +SQL v t +CTE-NAME
    plan v cond +WHERE cols ;
 
-: PARENS ( ^plan ^rel -- ^rel )
-   {: plan r:^ :}
+\ r in parentheses; where union, r is a union with no WITH, opened by +SCREEN.
+: PARENS ( ^plan ^rel bool -- ^rel )
+   {: plan r:^ union:bool :}
    plan TEXTS s" (" TEXT-REL {: out:^ :}
+   union if plan out +SCREEN then
    out r +REL out s" )" +TEXT out ;
 
 \ The walk's answer and its columns; a spent walk's holds its far ends alone;
@@ -1610,7 +1612,8 @@ STRUCTURE term-list DERIVE addr
       plan w w WALK-S @ plan kind s" k" VALUE
          plan kind s" k" VALUE form plan PLAN-EMPTY @ v false +PART drop
    then
-   plan v PARENS cols ;
+   \ A walk's own WITH already keeps PostgreSQL from pulling its union up.
+   plan v w PLUS? 0= w WALK-EACH @ 0= and PARENS cols ;
 
 \ Whether paths a and b are one path: one operator over equal operands, or
 \ one term, which the query holds once.
@@ -1892,7 +1895,7 @@ STRUCTURE term-list DERIVE addr
    plan outer binders base POP-OUTER
    was plan PLAN-TEXTS !  around plan PLAN-GRAPH !
    plan a false cols 1 r 0 NULL-PTR l NULLABLE:SOME NULLABLE:NONE false false
-   false false false false false JOIN-LATERAL drop
+   false false false JOIN-LATERAL drop
    \ Behind OFFSET 0 a test reads each seed's walk as it comes, to its first
    \ match; else PostgreSQL may hash it once as if no seed changed it.
    plan PLAN-STATEMENT @ plan PLAN-TEXTS !

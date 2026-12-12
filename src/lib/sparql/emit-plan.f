@@ -371,6 +371,8 @@ STRUCTURE branches DERIVE addr
    \ Whether the fold found the union of groups row-free, in no walk's
    \ steps and with no given end: ONCE? reads it where it is written.
    FIELD once bool
+   \ Whether the union was made at a level SCREENS?: WHOLE-OF screens it.
+   FIELD screened bool
 ;STRUCTURE
 
 \ rows are none until the first is kept; branches are none unless its
@@ -732,6 +734,11 @@ STRUCTURE level DERIVE addr
    FIELD marker n  \ a group level's marker once walked, else UNKNOWN-MARKER
    \ An EXISTS call's: the fact bits its call was judged by, else 0.
    FIELD facts n
+   \ A kept EXISTS's or a MINUS's: whether its group holds an EXISTS call or a
+   \ MINUS.
+   FIELD tested bool
+   \ A kept EXISTS's or a MINUS's: whether a union of it is screened.
+   FIELD screened bool
 ;STRUCTURE
 
 \ A level keeps its pushed kind until popped, and only the top pops, so an
@@ -1389,7 +1396,8 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    NULLABLE:NONE l LEVEL-MERGED !
    NULLABLE:NONE l LEVEL-WALK ! NULLABLE:NONE l LEVEL-GIVEN !
    NULLABLE:NONE l LEVEL-REACH ! NULLABLE:NONE l LEVEL-REACH-CTE !
-   NULLABLE:NONE l LEVEL-AROUND ! ;
+   NULLABLE:NONE l LEVEL-AROUND !  false l LEVEL-TESTED !
+   false l LEVEL-SCREENED ! ;
 
 \ Level k's marker where a walk down stops at it, else UNKNOWN-MARKER.
 : LEVEL-MARK ( ^VEC:vector<level> n -- n )

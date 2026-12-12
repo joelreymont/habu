@@ -308,17 +308,18 @@
 \
 \ An EXISTS that is a whole WHERE conjunct, not negated, is a semi join, one
 \ PostgreSQL pulls up, where it is tested under a semi join or a query's
-\ solutions (not in the FILTER of a kept EXISTS, OPTIONAL, unmerged group, UNION
-\ branch, MINUS or walk), its group calls nothing volatile, and its facts
-\ hold: shaped, own, and where it is tested under a semi join, not far. Else
-\ it is kept. A source union of a semi join's own group, never a MINUS's,
-\ writes its arms' WHERE as ok, as a rows union does, where it does not fuse
-\ (a fused union has no ok), no FILTER of the group calls EXISTS (each
-\ pulled-up arm would copy that test), a column of it an index serves meets
-\ a binding outside it, or a FILTER of the group equates it with one, and the nearest kept EXISTS whose level holds the
-\ semi join's has a pattern reading a variable bound outside it, or, where
-\ none does, a constant or VALUES list binds the query's solutions; a nested
-\ group's branch testing ok is no append member.
+\ solutions (not in the FILTER of an OPTIONAL, unmerged group, UNION branch,
+\ MINUS or walk), its group calls nothing volatile, and its facts hold:
+\ shaped, own, and where it is tested under a semi join, not far; and, inside a
+\ kept EXISTS or a MINUS, its group holds no EXISTS or MINUS. Else it is kept. A
+\ source union of a semi join's own group, never a MINUS's, writes its arms'
+\ WHERE as ok, as a rows union does, where it does not fuse (a fused union has
+\ no ok), no FILTER of the group calls EXISTS (each pulled-up arm would copy
+\ that test), a column of it an index serves meets a binding outside it, or a
+\ FILTER of the group equates it with one, and the nearest kept EXISTS whose
+\ level holds the semi join's has a pattern reading a variable bound outside it,
+\ or, where none does, a constant or VALUES list binds the query's solutions; a
+\ nested group's branch testing ok is no append member.
 \ EXISTS-FACTS finds them in one walk of the statement that binds
 \ each variable by SPARQL's scope at the depth of the context that binds it
 \ first: the root, a sub-SELECT body, which hides those around it, or an
@@ -464,7 +465,7 @@ private
    it ITEM-WHOLE @ if true r RELATION-WHOLE! then
    plan it ITEM-TABLE @ false cols it -1 ITEM-MOST r reads
    plan it cols reads INDEXED NULLABLE:NONE NULLABLE:NONE
-   false false false false select nests false JOIN-LATERAL drop ;
+   false false false select nests JOIN-LATERAL drop ;
 
 \ Whether each member of the list is a constant.
 : ALL-CONSTANT? ( ^syntax n -- bool )
@@ -675,16 +676,17 @@ private
    plan NEW-SQL {: t:^ :}
    plan cols r false in in NULLABLE:NONE [: plan b WRITE-KEPT
       b BRANCHES-SOURCE @ MATCH branch-source
-         kept OF plan t rot cols pushed +PUSHED-TEXT ENDOF
-         item OF plan t rot cols false false +UNION-OF drop ENDOF
-      ;MATCH false ;] WRITE-ARMS drop {: met held :} drop
+         kept OF dup VEC:COUNT 1 > swap plan t rot cols pushed +PUSHED-TEXT
+         ENDOF
+         item OF plan t rot cols false false +UNION-OF ENDOF
+      ;MATCH ;] WRITE-ARMS {: many:bool met held :}
    \ A CTE the branches made is no index, and a pushed union reads r, so a
    \ gate's materialized copy of it runs per row: no gate copies either.
    plan ADDED-CTES added = push 0= and if it ITEM-READS @ else 0 then
    {: reads:n :}
    plan t b ONCE? cols 1 r reads
    plan it cols reads INDEXED push if pushed else met then held
-   false false false false false false false JOIN-LATERAL drop
+   false many false false false JOIN-LATERAL drop
    it MEETS-ROW? if true r RELATION-MET! then ;
 
 \ Gives each binding of the scope that took an occurrence's spread a copy
@@ -1083,7 +1085,7 @@ private
    0= if t else plan x own COPY-BODY then  alias GATE-COPY {: last:^ :}
    plan NEW-SQL {: out:^ :}
    out s" LATERAL " +SQL
-   plan out x last alias strict gates false +GATED out ;
+   plan out x last alias strict gates +GATED out ;
 
 \ Appends `LEFT JOIN` and the OPTIONAL's table to r's FROM, its meetings in on:
 \ a lateral where GATED-OPTIONAL?, its stands before the join, else the group's
@@ -1597,6 +1599,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    plan TABLE-MARK {: reads:n added:n :} plan PLAN-NEST-READS @ {: nested:n :}
    plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
    plan EDGE-MINUS node NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
+   plan TREE group TESTS? plan TOP-LEVEL LEVEL-TESTED !
    plan group before NULLABLE:SOME CLOSED {: g:^ :}
    plan POP-LEVEL
    plan PLAN-UNJOINED @ {: holds:bool :}
@@ -3730,7 +3733,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan it +UNION-READS
    plan AL 0 [type] probe VEC:NEW NULLABLE:SOME it ITEM-PROBES !
    plan it BRANCHES-READ? if
-      plan AL it BRANCH-SOURCE-ITEM NEW-BRANCHES
+      plan plan AL it BRANCH-SOURCE-ITEM NEW-BRANCHES
       NULLABLE:SOME it ITEM-BRANCHES !
    then
    plan AL 0 BINDINGS-IN {: cols:^ :} cols NULLABLE:SOME it ITEM-UNION-COLUMNS !
@@ -5320,13 +5323,20 @@ STRUCTURE scope-walk DERIVE addr
       select OF true false ENDOF
    ;MATCH ;
 
-\ EDGE-SEMI where a call's bits hold shaped and own, and not far where it is
-\ placed under a semi join; else EDGE-EXISTS.
-: FACTS-EDGE ( n bool -- edge )
-   {: bits:n semi:bool :}
+\ EDGE-SEMI where a call's bits hold shaped and own, not far where semi, and
+\ its group nests no test or no level is a kept EXISTS's or a MINUS's.
+: FACTS-EDGE ( ^plan n n bool -- edge )
+   {: plan bits:n group:n semi:bool :}
    bits FACT-SHAPED and 0<> bits FACT-OWN and 0<> and
    semi 0= bits FACT-FAR and 0= or and
-   if EDGE-SEMI else EDGE-EXISTS then ;
+   0= if EDGE-EXISTS exit then
+   plan TREE group TESTS? 0= if EDGE-SEMI exit then
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 0 ?do
+      ls i VEC:AT LEVEL-KIND @ {: kind:edge :}
+      kind EDGE-EXISTS EDGE-EQ kind EDGE-MINUS EDGE-EQ or
+      if EDGE-EXISTS unloop exit then
+   loop EDGE-SEMI ;
 
 \ The bits of the call written whole, running EXISTS-FACTS first if none ran.
 : CALL-FACTS ( ^plan n -- n )
@@ -5342,7 +5352,7 @@ STRUCTURE scope-walk DERIVE addr
    conjunct 0= state state call NODE-A@ VOLATILE? or if EDGE-EXISTS exit then
    plan EXISTS-PLACE {: placed:bool semi:bool :}
    placed 0= if EDGE-EXISTS exit then
-   plan call CALL-FACTS semi FACTS-EDGE ;
+   plan plan call CALL-FACTS state call NODE-A@ semi FACTS-EDGE ;
 
 \ The bits of each of the parts' calls, by a walk that takes them in the
 \ split call's place, into bits.
@@ -5577,12 +5587,14 @@ STRUCTURE split DERIVE addr
    a REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
    plan edge call NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    facts plan TOP-LEVEL LEVEL-FACTS !
+   plan TREE group TESTS? plan TOP-LEVEL LEVEL-TESTED !
    copy if
       plan plan group NULLABLE:NONE FILTERED-GROUP
       over RELATION-EMPTY? if drop nip a
       else 2dup plan -rot NAME-SUBSTITUTED a enclosing FILTER-COPY then
    else plan group NULLABLE:NONE CLOSED a then
    {: r:^ rg:^ :}
+   plan TOP-LEVEL LEVEL-SCREENED @ {: screened:bool :}
    plan POP-LEVEL  level plan PLAN-FILTERING !  merging plan PLAN-MERGING !
    plan outer binders base POP-OUTER was-home plan PLAN-HOME !
    plan PLAN-OUTER-GATES @ {: recs :} was-gates plan PLAN-OUTER-GATES !
@@ -5638,9 +5650,11 @@ STRUCTURE split DERIVE addr
                ENDOF
             ;MATCH
          then {: past:bool :}
-         \ PostgreSQL plans an EXISTS not pulled up twice, plain and hashed, so
-         \ all it holds; OFFSET 0 rules out a pull-up and the hashed plan.
-         apart holds anti or and past or if out s"  OFFSET 0" +SQL then
+         \ OFFSET 0 rules out a pull-up and a kept EXISTS's second, hashed plan;
+         \ pulled up, a level meets the row by a join clause no screen lets in.
+         apart holds anti or and past or
+         screened conjunct and first NULLABLE:SOME? 0= and or
+         if out s"  OFFSET 0" +SQL then
          apart anti 0= and if true plan PLAN-UNJOINED ! then
          out s" )" +SQL
       then
@@ -5682,9 +5696,10 @@ STRUCTURE split DERIVE addr
    false parts VEC:COUNT 0 ?do
       {: empty:bool :}
       i 0<> if v s"  AND " +SQL then
-      placed if bits i VEC:AT @ semi FACTS-EDGE else EDGE-EXISTS then
-      {: edge :}
       parts i VEC:AT @ {: part:n :}
+      placed if
+         plan bits i VEC:AT @ plan TREE part NODE-A@ semi FACTS-EDGE
+      else EDGE-EXISTS then {: edge :}
       plan part plan TREE part NODE-A@ conjunct false i free < 0= edge
       bits i VEC:AT @ +EXISTS-CALL
       {: none:bool :} empty none or
