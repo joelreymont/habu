@@ -55,6 +55,34 @@ in [docs/bootstrap.md](docs/bootstrap.md). The build recipes live in
 [`skills/habu-build/SKILL.md`](skills/habu-build/SKILL.md), and the test suite
 in [`test/AGENTS.md`](test/AGENTS.md).
 
+
+## Dependencies
+
+The `hb` compiler and REPL need a supported host and its normal system
+runtime. To rebuild Habu from source, start with a trusted `hb` for your
+host, as described in [Bootstrap](docs/bootstrap.md#recovery). PostgreSQL,
+HarfBuzz, and mbedTLS are **not** prerequisites for running the compiler
+or REPL. Native libraries are loaded by the features that use them.
+
+The **full native suite** exercises optional libraries and host features
+as well as the compiler:
+
+- **Database:** PostgreSQL 18 or newer, libpq 17 or newer, and the
+  dedicated `habu-test` service described in the bootstrap requirements.
+- **Fonts and document rendering:** HarfBuzz 14.2 or newer with
+  HarfBuzz Vector for shaping and glyph outlines; the rendering checks
+  also use the documented fonts, image libraries and PDF tools.
+- **Network and HTML:** mbedTLS 4 and OpenSSL for the TLS/HTTP fixtures,
+  curl-impersonate for the Linux curl tests, and libxml2 for HTML.
+- **Host tools:** the applicable tests use `jj`, a C compiler, `socat`,
+  Chrome, Bun, and `wasm-tools`. Some Linux tests also need working PTYs,
+  local sockets, and the D-Bus/keyring tools.
+
+See [the full test prerequisites](docs/bootstrap.md#requirements) for
+versions, platform-specific setup, and shared-library names. To exercise a
+particular feature, run its named tests as described in
+[the test guide](test/AGENTS.md).
+
 ## What the checker covers
 
 Checked definitions use ordinary Forth with typed stack comments. The checker
