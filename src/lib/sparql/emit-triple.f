@@ -8,11 +8,11 @@
 \ binds their COALESCE, a native binding meets it through the columns of
 \ its root, and a constant is held by one of them; a guarded entry's
 \ column is its value only where its guard is true, so the group stays one
-\ FROM item. Where an IN list of untyped constants, or an `=` of one, in a
-\ FILTER of the folding group limits such a variable, the read keeps the rows
-\ where a column taking a member holds one, under its guard, by its key or by
-\ its column and digest IN the members' values, so PostgreSQL finds them by
-\ index; none: `false`.
+\ FROM item. Where an IN list of untyped constants, or an `=` or sameTerm of
+\ one, in a FILTER of the folding group limits such a variable, the read keeps
+\ the rows where a column taking a member holds one, under its guard, by its
+\ key or by its column and digest IN the members' values, so PostgreSQL finds
+\ them by index; none: `false`.
 \ PostgreSQL pushes no join condition into a UNION ALL's branches or a
 \ materialized CTE. So where a VALUES column without UNDEF is joined around
 \ the folding group past a UNION or GRAPH, or beside a triple read as one UNION
@@ -33,8 +33,8 @@
 \ at a slot keyed on k are one pair match, `call(k, col) = ANY(call(keys,
 \ in(term)))`, in place of the key match and the object's test, so PostgreSQL
 \ estimates them from the pair's statistics, not as independent clauses. A
-\ variable object its group's FILTER `=` or IN list limits pairs the same
-\ way, the arrays of the members the column takes joined by `||`, `false`
+\ variable object its group's FILTER `=`, sameTerm or IN list limits pairs the
+\ same way, the arrays of the members the column takes joined by `||`, `false`
 \ for none, in place of the key match and that FILTER conjunct. The
 \ IRI is the object's triple's predicate, else the first such part of any
 \ reader of the row: a reified fact's rdf:predicate pairs its rdf:object.
@@ -43,7 +43,7 @@
 \ that opens it, or a later driver of its run before the first sharing no
 \ variable with the bindings so far, of a source with that F, c and d,
 \ holds a constant IRI or plain string through a key, a variable its
-\ group's keyed IN list or `=` limits there, with its key match, or a
+\ group's keyed IN list, `=` or sameTerm limits there, with its key match, or a
 \ constant subject at one column, a subject under an EXISTS that
 \ `from` holds it; so PostgreSQL's estimate multiplies
 \ in no scope test the constant makes redundant. It does so too when it
@@ -706,8 +706,15 @@ STRUCTURE reader DERIVE addr
    loop
    state c 0 CONS {: l:n :} l ls VEC:PUSH ! l ;
 
+\ The operands of `=` or sameTerm e, else 0 0.
+: EQUAL-OPERANDS ( ^syntax n -- n n )
+   {: state e:n :}
+   state e OP-EQ OP? if state e NODE-A@ state e NODE-B@ exit then
+   state e OP-SAMETERM OP? 0= if 0 0 exit then
+   state e 0 ARGUMENT@ state e 1 ARGUMENT@ ;
+
 \ The list a conjunct of e through `&&` holds SETTLES-TO? v of shape k in, and
-\ that conjunct, 0 0 for none: ALL-UNTYPED? IN's, or an `=`'s UNTYPED? EQ-LIST.
+\ it, 0 0 for none: ALL-UNTYPED? IN's, the UNTYPED? EQ-LIST of `=` or sameTerm.
 : CONJUNCT-IN ( ^plan n n n -- n n )
    {: plan e:n v:n k:n :}
    plan TREE {: state :}
@@ -721,8 +728,8 @@ STRUCTURE reader DERIVE addr
       state e NODE-B@ {: list:n :}
       plan list ALL-UNTYPED? if list e else 0 0 then exit
    then
-   state e OP-EQ OP? 0= if 0 0 exit then
-   state e NODE-A@ state e NODE-B@ {: a:n b:n :}
+   state e EQUAL-OPERANDS {: a:n b:n :}
+   a 0= if 0 0 exit then
    plan a v k SETTLES-TO? if plan b UNTYPED? if plan b EQ-LIST e exit then then
    plan b v k SETTLES-TO? if plan a UNTYPED? if plan a EQ-LIST e exit then then
    0 0 ;

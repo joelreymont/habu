@@ -70,11 +70,11 @@
 \ f(column) <= f(value) where the column is the lesser side, else >=, a
 \ float or double's value the edge its compare meets; a lowered `=` of
 \ one and a float or double adds both edges'. Each conjunct of the test
-\ stays and decides, except such an `=` that is not lowered, an `=` or IN
-\ whose implied equality is a key match, such an IN that is not lowered of a
-\ binding with no key, and an `=` of such a computed value, which the
-\ equality each adds states exactly, and an `=` or IN a read's pair states,
-\ which adds nothing.
+\ stays and decides, except such an `=` that is not lowered, an `=`, sameTerm
+\ or IN whose implied equality is a key match, such an IN that is not lowered
+\ of a binding with no key, and an `=` of such a computed value, which the
+\ equality each adds states exactly, and an `=`, sameTerm or IN a read's pair
+\ states, which adds nothing.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -684,13 +684,14 @@ private
       if true unloop exit then
    loop false ;
 
-\ Whether `=` or IN e of a variable is stated exactly by the read whose pair
-\ holds the variable's binding to e's list, or to the `=`'s constant alone.
+\ Whether `=`, sameTerm or IN e of a variable is stated exactly by the read
+\ whose pair holds the variable's binding to e's list, or to the constant alone.
 : PAIR-STATED? ( ^plan n -- bool )
    {: plan e:n :} plan TREE {: state :}
    state e OP-IN OP? if plan state e NODE-A@ e HELD-TO? exit then
-   state e OP-EQ OP? 0= if false exit then
-   plan state e NODE-A@ e HELD-TO? plan state e NODE-B@ e HELD-TO? or ;
+   state e EQUAL-OPERANDS {: a:n b:n :}
+   a 0= if false exit then
+   plan a e HELD-TO? plan b e HELD-TO? or ;
 
 \ Adds +COMPUTED of `=` e of form f, else +FIXED of an untyped constant, lowered
 \ if classed into a where holding e, or +VALUE-DIGEST of a typed one but a DAY.
@@ -716,9 +717,9 @@ private
 
 : +SAME-FIXED ( ^plan n bool ^clause -- )
    {: plan call:n holds:bool where:^ :}
+   plan call PAIR-STATED? if exit then
    plan TREE {: state :}
-   state call NODE-A@ {: list:n :}
-   state list NODE-A@ state state list NODE-B@ NODE-A@ {: a:n b:n :}
+   state call EQUAL-OPERANDS {: a:n b:n :}
    plan a b IRI-PAIR drop NULLABLE:SOME? holds and {: lowered:bool :}
    plan a b lowered where +FIXED-EITHER ;
 
@@ -1156,8 +1157,8 @@ private
       some OF {: k:^ :} plan k c KEY-FITS? ENDOF
    ;MATCH ;
 
-\ Whether e of form f is PAIR-STATED?, an `=` or IN implying a key match, an
-\ unlowered `=` of a FIXED-PAIR? or a FIXED-IN? IN, so equality is its test.
+\ Whether e of form f is stated exactly: PAIR-STATED?, an `=`, sameTerm or IN
+\ implying a key match, an unlowered `=` of a FIXED-PAIR?, or a FIXED-IN? IN.
 : EXACT-FIXED? ( ^plan n ^form -- bool )
    {: plan e:n f:^ :} plan TREE {: state :}
    plan e PAIR-STATED? if true exit then
@@ -1166,9 +1167,10 @@ private
       plan state e NODE-B@ ALL-UNTYPED? 0= if false exit then
       plan state e NODE-A@ KEYED-VAR NULLABLE:SOME? exit
    then
-   state e OP-EQ OP? 0= if false exit then
-   state e NODE-A@ state e NODE-B@ {: a:n b:n :}
+   state e EQUAL-OPERANDS {: a:n b:n :}
+   a 0= if false exit then
    plan a b KEYED-PAIR? plan b a KEYED-PAIR? or if true exit then
+   state e OP-EQ OP? 0= if false exit then
    plan e f PAIR-CLASS 0<> if false exit then
    plan a b FIXED-PAIR? plan b a FIXED-PAIR? or ;
 

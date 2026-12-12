@@ -3,9 +3,9 @@
 \
 \ A variable's fixes, each a set of terms, narrow as those terms would: a
 \ joined VALUES column with no UNDEF, a BIND of a constant, each FILTER
-\ conjunct `=` of it and a constant `=` finds equal to no other term, and
-\ each IN of it and a list of such constants. Before shape inference a
-\ joined triple loses each candidate whose slot at that variable holds
+\ conjunct `=` or sameTerm of it and a constant `=` finds equal to no other
+\ term, and each IN of it and a list of such constants. Before shape inference
+\ a joined triple loses each candidate whose slot at that variable holds
 \ none of one fix's terms. Each other conjunct of the group's
 \ FILTERs that reads one variable and is built only of `=`, `!=`, IN,
 \ NOT IN, sameTerm, isIRI, isURI, isLiteral, isBlank, STR, STRSTARTS,
@@ -322,8 +322,8 @@ STRUCTURE pinned DERIVE addr
       state list NODE-B@
    repeat drop false ;
 
-\ A fix's kind: VALUES item `item`'s column `column`, or as `term` a BIND's
-\ or `=`'s constant, a conjunct DECIDE evaluates or an IN's constant list.
+\ A fix's kind: VALUES item `item`'s column `column`, or as `term` the constant
+\ of a BIND, `=` or sameTerm, a conjunct DECIDE evaluates or IN's constants.
 0 constant BY-COLUMN
 1 constant BY-TERM
 2 constant BY-TEST
@@ -430,8 +430,8 @@ STRUCTURE fixes DERIVE addr
    plan b UNTYPED? 0= if false exit then
    plan fx a BY-TERM b +VAR-FIX ;
 
-\ Adds the fix of conjunct e when it is `=` +EQUAL-FIX takes either way round
-\ or IN of a variable and an ALL-UNTYPED? list; whether it did.
+\ Adds the fix of conjunct e when it is `=` or sameTerm +EQUAL-FIX takes
+\ either way round or IN of a variable and an ALL-UNTYPED? list; whether it did.
 : +EQUALITY ( ^plan ^fixes n -- bool )
    {: plan fx:^ e:n :}
    plan TREE {: state :}
@@ -439,8 +439,8 @@ STRUCTURE fixes DERIVE addr
       plan state e NODE-B@ ALL-UNTYPED? 0= if false exit then
       plan fx state e NODE-A@ BY-TERMS state e NODE-B@ +VAR-FIX exit
    then
-   state e OP-EQ OP? 0= if false exit then
-   state e NODE-A@ state e NODE-B@ {: a:n b:n :}
+   state e EQUAL-OPERANDS {: a:n b:n :}
+   a 0= if false exit then
    plan fx a b +EQUAL-FIX if true exit then
    plan fx b a +EQUAL-FIX ;
 

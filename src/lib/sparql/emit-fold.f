@@ -178,8 +178,9 @@
 \ push into each branch: a walk's steps meet each walked row's start there,
 \ and a given end is a column the bindings so far bind always to a known
 \ term, a BIND or a one-row VALUES of the group fixes, or a group FILTER sets
-\ `=` to a constant or IN constants, as a one-variable VALUES becomes. A
-\ union of one kept branch is no UNION ALL and stays a derived table.
+\ `=` to a constant, sameTerm to an untyped one or IN constants, as a
+\ one-variable VALUES becomes. A union of one kept branch is no UNION ALL and
+\ stays a derived table.
 \
 \ A group of two or more items, compiled with the enclosing items so far
 \ and holding a union that is no rows union or an OPTIONAL that joins by

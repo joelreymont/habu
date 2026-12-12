@@ -3541,6 +3541,10 @@ private
    s\" SELECT ?m WHERE { ?m <sized:note> ?n FILTER(?n = \"a\") }"
    paired keys al PAIR-KEYED-SQL
    s" knowledge.pair_text(E'{448,451}'::bigint[], $1::text)) AND" LIST-PAIR
+   s" a FILTER sameTerm of a paired object is one pair match" T-LABEL
+   s\" SELECT ?m WHERE { ?m <sized:note> ?n FILTER(sameTerm(?n, \"a\")) }"
+   paired keys al PAIR-KEYED-SQL
+   s" knowledge.pair_text(E'{448,451}'::bigint[], $1::text)) AND" LIST-PAIR
    s" a fact row's FILTER IN is one pair match in list form" T-LABEL
    s\" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> <sized:note> ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#object> ?n FILTER(?n IN (\"a\", \"b\")) }"
    paired keys al PAIR-KEYED-SQL two LIST-PAIR
@@ -3703,6 +3707,24 @@ private
    file VEC:BYTES kf VEC:BYTES al PAIR-KEYED-SQL {: wide:str :}
    wide s" t1.p = ANY(E'{4,139,2,137}'::bigint[])" STR:COUNT-SUB 1 T=
    wide s" sparql_name(" STR:COUNT-SUB 0 T=
+   s" a sameTerm of a keyed slot and a constant is its key match alone" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:word> ?w FILTER(sameTerm(?w, \"x\")) }"
+   ts IN-KEYS al PAIR-KEYED-SQL {: same:str :}
+   same s" = (E'{7}'::bigint[])[1]" STR:COUNT-SUB 1 T=
+   same s" k.text(" STR:COUNT-SUB 0 T=
+   same s" sparql.sameterm" STR:COUNT-SUB 0 T=
+   s" a sameTerm of a keyed predicate writes the key match = writes" T-LABEL
+   s" SELECT ?s WHERE { ?s ?p ?o FILTER(?p = <urn:a>) }"
+   IN-STORE IN-KEYS al PAIR-KEYED-SQL {: peq:str :}
+   s" SELECT ?s WHERE { ?s ?p ?o FILTER(sameTerm(?p, <urn:a>)) }"
+   IN-STORE IN-KEYS al PAIR-KEYED-SQL {: psame:str :}
+   peq s" = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 2 T=
+   psame s" = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 2 T=
+   s" a sameTerm of a keyed predicate and an unlisted IRI is the =" T-LABEL
+   s" SELECT ?s WHERE { ?s ?p ?o FILTER(sameTerm(?p, <urn:zz>)) }"
+   IN-STORE IN-KEYS al PAIR-KEYED-SQL
+   s" SELECT ?s WHERE { ?s ?p ?o FILTER(?p = <urn:zz>) }"
+   IN-STORE IN-KEYS al PAIR-KEYED-SQL T$=
    s" an = of two keyed slots compares their columns" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:word> ?w . ?t <urn:word> ?v FILTER(?w = ?v) }"
    ts IN-KEYS al PAIR-KEYED-SQL
@@ -6030,6 +6052,9 @@ private
    LATE-STORE al PAIR-SQL ONE-TABLE
    s" one whose column a FILTER sets equal to a constant stays a derived table" T-LABEL
    s" SELECT ?p ?o WHERE { ?p <urn:t> ?k . { ?p <urn:a> ?o FILTER NOT EXISTS { ?o <urn:c> ?z } } UNION { ?p <urn:b> ?o FILTER NOT EXISTS { ?p <urn:c> ?z } } FILTER(?o = <urn:y>) }"
+   LATE-STORE al PAIR-SQL ONE-TABLE
+   s" so does one a FILTER sameTerm sets to an IRI, as that = writes" T-LABEL
+   s" SELECT ?p ?o WHERE { ?p <urn:t> ?k . { ?p <urn:a> ?o FILTER NOT EXISTS { ?o <urn:c> ?z } } UNION { ?p <urn:b> ?o FILTER NOT EXISTS { ?p <urn:c> ?z } } FILTER(sameTerm(?o, <urn:y>)) }"
    LATE-STORE al PAIR-SQL ONE-TABLE
    s" one reading the row an EXISTS substitutes stays a derived table" T-LABEL
    s" SELECT ?p WHERE { ?p <urn:t> ?k FILTER EXISTS { { ?p <urn:a> ?o FILTER NOT EXISTS { ?o <urn:c> ?z } } UNION { ?p <urn:b> ?o FILTER NOT EXISTS { ?p <urn:c> ?z } } } }"

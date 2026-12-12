@@ -1550,13 +1550,6 @@ STRUCTURE chain DERIVE addr
    state f NODE-A@ {: x:n :}
    state x VOLATILE? 0= plan bs names x ALL-BOUND? and ;
 
-\ The operands of `=` or sameTerm e, else 0 0.
-: EQUAL-OPERANDS ( ^syntax n -- n n )
-   {: state e:n :}
-   state e OP-EQ OP? if state e NODE-A@ state e NODE-B@ exit then
-   state e OP-SAMETERM OP? 0= if 0 0 exit then
-   state e 0 ARGUMENT@ state e 1 ARGUMENT@ ;
-
 \ Whether node e is a variable a column of cols an index serves binds.
 : INDEXED-VAR? ( ^plan ^VEC:vector<binding> n -- bool )
    {: plan cols:^ e:n :}
