@@ -4716,6 +4716,9 @@ private
 
 \ x9 names the four-byte patch (zero for an effect-only change); x10 names the
 \ created record. Every record covering changed bytes is replaced separately.
+\ Only the created record, its aliases and later records can cover them: an
+\ older span reaching the created code lost its occurrence when CP was rewound
+\ below its end (EMIT-DEF-OCC-RECLAIM), so both scans start at x10's slot.
 : EMIT-DEF-OCC-OVERLAP ( -- )
    LBL LBL LBL LBL {: hit:label miss:label span:label end:label :}
    LBL LBL LBL LBL LBL LBL {: clear-loop:label clear-next:label cleared:label
@@ -4743,7 +4746,7 @@ private
       9 SP 0 STR,  10 SP 8 STR,  11 SP 16 STR,
       12 SP 24 STR,  13 SP 32 STR,  14 SP 40 STR,  15 SP 48 STR,
       16 SP 56 STR,  17 SP 64 STR,
-      13 0 MOVZ,
+      13 10 DBASE SUB,  11 DREC MOVZ,  13 13 11 UDIV,
    clear-loop LBL,
       13 NDICT CMP,  C-CS cleared BCOND,
       11 DREC MOVZ,  11 13 11 MUL,  11 DBASE 11 ADD,
@@ -4764,7 +4767,7 @@ private
       9 SP 0 STR,  10 SP 8 STR,  11 SP 16 STR,
       12 SP 24 STR,  13 SP 32 STR,  14 SP 40 STR,  15 SP 48 STR,
       16 SP 56 STR,  17 SP 64 STR,
-      13 0 MOVZ,
+      13 10 DBASE SUB,  11 DREC MOVZ,  13 13 11 UDIV,
    issue-loop LBL,
       13 NDICT CMP,  C-CS issued BCOND,
       11 DREC MOVZ,  11 13 11 MUL,  11 DBASE 11 ADD,
