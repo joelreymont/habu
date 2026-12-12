@@ -3720,6 +3720,58 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" render-open.f" FIXTURE!
    34 178 RENDER-OPEN-NOTES ;
 
+\ Y0RB hands the quotation a runner whose input `[ -- ]` does not admit the `[: RW RP ;]` the
+\ quotation hands that runner: the break lies two inputs down, and the head names the hand.
+: TEST-HAND-DEEP ( -- )
+   s" a keeper hands a runner whose input does not admit what the quotation hands it" T-LABEL
+   SB-RESET
+   s" defer RW ( -- renders )" SB-APPEND LF+
+   s" defer RP ( -- parses )" SB-APPEND LF+
+   s" TYPED-VARIABLE Y0RB [ [ [ -- ] -- renders ] -- renders parses ]" SB-APPEND LF+
+   s" : RUN-XBB ( [ [ -- renders parses ] -- renders parses ] -- ) [: RW RP ;] swap execute ;" SB-APPEND LF+
+   s" : Z ( -- ) [: RUN-XBB ;] Y0RB ! ;" SB-APPEND LF+
+   s" hand-deep.f" FIXTURE!
+   s" E-MISMATCH" s" !" 5 31 229 230 REJECTED-AT
+   0 s" message" s" the type that keeps this quotation hands it a quotation its input type does not allow" FIELD=
+   0 s" help" s" state `renders parses` in the input `[ -- ]` of the type that keeps it, or keep a quotation that hands that input no `renders parses`" FIELD= ;
+
+\ W's type hands the quotation a runner whose input `[ -- ]` does not admit the `[: RW ;]` RUN
+\ hands it. W keeps nothing, so the head says passed as even where RUN keeps its runner.
+: HAND-PASSED ( bool -- ) {: keeps:bool :}
+   SB-RESET
+   s" defer RW ( -- renders )" SB-APPEND LF+
+   keeps IF
+      s" TYPED-VARIABLE V [ [ -- renders ] -- ]" SB-APPEND LF+
+      s" : RUN ( [ [ -- renders ] -- ] -- ) dup V ! [: RW ;] swap execute ;" SB-APPEND LF+
+   ELSE s" : RUN ( [ [ -- renders ] -- ] -- ) [: RW ;] swap execute ;" SB-APPEND LF+ THEN
+   s" : W ( [ [ [ -- ] -- ] -- ] -- ) drop ;" SB-APPEND LF+
+   s" : Z ( -- ) [: RUN ;] W ;" SB-APPEND LF+
+   s" hand-passed.f" FIXTURE!
+   s" E-MISMATCH" s" W"  keeps IF 5 22 190 191 ELSE 4 22 143 144 THEN  REJECTED-AT
+   0 s" message" s" the type this quotation is passed as hands it a quotation its input type does not allow" FIELD=
+   0 s" label" s" passed here" FIELD=
+   0 s" help" s" state `renders` in the input `[ -- ]` of the type it is passed as, or pass a quotation that hands that input no `renders`" FIELD= ;
+: TEST-HAND-PASSED ( -- )
+   s" a quotation passed with a runner whose input does not admit what it hands that runner" T-LABEL
+   false HAND-PASSED
+   s" the same where the quotation's word keeps its runner" T-LABEL
+   true HAND-PASSED ;
+
+\ The loop's start value is kept in YP0B, whose runner is handed a `[ -- parses ]`; the pass
+\ carries a quotation that hands its runner a `[ -- renders ]`, two inputs down. The next pass
+\ keeps that quotation in YP0B, so the head names the keeper at the back edge.
+: TEST-HAND-BACK ( -- )
+   s" a loop's back edge carries a quotation the type keeping its start does not admit" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE GO bool" SB-APPEND LF+
+   s" TYPED-VARIABLE YP0B [ [ [ -- parses ] -- ] -- renders parses ]" SB-APPEND LF+
+   s" TYPED-VARIABLE YRRP [ [ [ -- renders ] -- renders ] -- parses ]" SB-APPEND LF+
+   s" : Z ( -- ) [: drop ;] begin GO @ while dup YP0B ! drop YRRP @ repeat drop ;" SB-APPEND LF+
+   s" hand-back.f" FIXTURE!
+   s" E-MISMATCH" s" repeat" 4 63 212 218 REJECTED-AT
+   0 s" message" s" the type that keeps this quotation hands it a quotation its input type does not allow" FIELD=
+   0 s" label" s" kept here" FIELD= ;
+
 \ A copy an open in the failing step makes held its origin's facts before that step, only
 \ not yet opened, so the found type shows them.
 : TEST-STEP-OPEN ( -- )
@@ -7033,6 +7085,9 @@ HB-TARGET-LINUX? 0= [if]
    TEST-RECORD-DROPPED
    TEST-JOINED-QUOT
    TEST-RENDER-OPEN
+   TEST-HAND-DEEP
+   TEST-HAND-PASSED
+   TEST-HAND-BACK
    TEST-STEP-OPEN
    TEST-RENDER-PATH
    TEST-VAR-QUOT

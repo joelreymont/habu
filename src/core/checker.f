@@ -6698,6 +6698,8 @@ variable FACT-SUBJECT   variable FACT-HANDED
 104 constant MD-FACT-UNSTATED \ a kept quotation has facts its slot's type does not state (FACT-HIT)
 105 constant MD-FACT-INPUT   \ a kept quotation is handed facts its input type does not state (FACT-HIT, FACT-TERM)
 106 constant MD-FACT-PASSED  \ a quotation is passed a quotation its input type does not state, with no type that keeps it (FACT-HIT, FACT-TERM)
+133 constant MD-INPUT-BACK   \ as MD-FACT-INPUT, where that input type lies in the keeper's type: the quotation hands it back facts it does not state
+134 constant MD-PASSED-BACK  \ as MD-FACT-PASSED, where that input type lies in the type the quotation is passed as
 127 constant MD-FACT-EXTRA   \ a type that must match a quotation states facts it does not have (FACT-HIT, FACT-TERM)
 128 constant MD-LOOP-FACTS   \ a loop's back edge carries a quotation with facts its start's lacks (FACT-HIT)
 129 constant MD-FACT-ENTRY   \ a type that must match a quotation differs on running the stated entry (FACT-HIT; FACT-TERM nonzero when the quotation runs it)
@@ -7659,6 +7661,9 @@ TABLE-BASE SELF-LINK-P   variable SELF-LINK-CAP   variable SELF-LINK-N
 
 \ The innermost open kept pair's role, 0 for none.
 variable KEPT-ROLE
+\ The reason of the outermost open pair at a quotation's input that hands it one (MD-FACT-INPUT,
+\ MD-FACT-PASSED), 0 for none: a pair under it breaks that hand, and takes its reason (PAIR-MD).
+variable HAND-MD
 
 \ The callee whose inputs are being paired: its output row, 0 for none, the row
 \ it is given, its inputs' role, and whether it is a quotation.
@@ -7763,6 +7768,25 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
       UNIFY-KIND @ UK-LOOP = IF MD-LOOP-FACTS ELSE MD-FACT-UNSTATED THEN EXIT
    THEN
    outer 0 <> IF MD-FACT-INPUT ELSE MD-FACT-PASSED THEN ;
+
+: HAND-WHY? ( n -- bool ) {: md:n :}
+   md MD-FACT-INPUT =  md MD-FACT-PASSED = or  md MD-INPUT-BACK = or  md MD-PASSED-BACK = or ;
+\ Whether owner o is kept: an own copy keeps nothing by its cap but shares the kept type's block.
+: OWNER-KEPT? ( n -- bool ) {: o:n :}
+   o 0 > 0= IF RES-FALSE EXIT THEN
+   o Q>CAP QC-KEEPS and 0 <>
+   o Q>BLOCK T-RES dup ISVAR IF PAY NSCOPE-OF NS-KEPT = ELSE drop RES-FALSE THEN  or ;
+\ A hand names a keeper where owner is kept too; a pair under a hand takes its reason, in the back
+\ form off ROLE-NEG, where the pair's second term lies in the type that hands.
+: PAIR-MD ( n n n -- n ) {: role:n kr:n owner:n :}
+   HAND-MD @ {: hm:n :}
+   hm 0 <> IF
+      role ROLE-NEG and 0 <> IF hm EXIT THEN
+      hm MD-FACT-INPUT = IF MD-INPUT-BACK ELSE MD-PASSED-BACK THEN EXIT
+   THEN
+   role kr KEPT-MD {: md:n :}
+   md HAND-WHY? 0= IF md EXIT THEN
+   owner OWNER-KEPT? IF MD-FACT-INPUT ELSE md THEN ;
 
 \ Row row below its top cnt terms.
 : ROW-BELOW ( n n -- n ) {: row:n cnt:n :}
@@ -7977,18 +8001,12 @@ TABLE-BASE UTRY   variable UTRY-CAP   variable UTRY-N
    e 6 cells + @ FAILB !  e 7 cells + @ FAILE !  why LEFT-CALL!
    b0 FAILB !  e0 FAILE ! ;
 
-\ A hand names the input it reaches, kept where the type that hands keeps: an own copy keeps
-\ nothing by its cap but shares the kept type's block.
+\ A hand names the input it reaches.
 : FLOW-WHY ( n -- n n ) {: k:n :}
    k FLOW-MD@ {: md:n :}
    md MD-LOOP-FACTS = IF md 0 EXIT THEN
-   md MD-FACT-INPUT =  md MD-FACT-PASSED = or 0= IF MD-FACT-UNSTATED 0 EXIT THEN
-   k FLOW-OWNER {: o:n :}
-   o 0 > IF
-      o Q>CAP QC-KEEPS and 0 <>
-      o Q>BLOCK T-RES dup ISVAR IF PAY NSCOPE-OF NS-KEPT = ELSE drop RES-FALSE THEN  or
-   ELSE RES-FALSE THEN {: kept:bool :}
-   kept IF MD-FACT-INPUT ELSE md THEN  k FLOW-TO ;
+   md HAND-WHY? 0= IF MD-FACT-UNSTATED 0 EXIT THEN
+   md k FLOW-TO ;
 
 SCRATCH{
 variable FLOW-HIT     \ the flow whose judgement failed first, -1 for none
@@ -8358,8 +8376,9 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    a PLACE-OF b PLACE-OF = IF EXIT THEN
    PAIR-ROLE {: role:n tvar:bool :}
    FLOW-MD @ {: md0:n :}   FLOW-ROLE @ {: role0:n :}
-   role KEPT-ROLE @ KEPT-MD FLOW-MD !  role FLOW-ROLE !
-   a b  role 0  tvar role KEPT-ROLE @ PAIR-HANDS?  PAIR-KIND  role HAND-OWNER  QUOT-FLOWS
+   role HAND-OWNER {: owner:n :}
+   role KEPT-ROLE @ owner PAIR-MD FLOW-MD !  role FLOW-ROLE !
+   a b  role 0  tvar role KEPT-ROLE @ PAIR-HANDS?  PAIR-KIND  owner  QUOT-FLOWS
    md0 FLOW-MD !  role0 FLOW-ROLE ! ;
 
 \ CUR-ROLE takes bits 0-2, 8 (ROLE-VAR) and 9 (ROLE-MEET); bits 3-7
@@ -8380,7 +8399,7 @@ variable CELLS-LATER   variable MOVED-LATER
 SCRATCH{
 TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
 }SCRATCH
-29 constant TWINS-WIDTH
+30 constant TWINS-WIDTH
 : TWINS-AT ( n -- ^n ) TWINS-WIDTH * cells TWINS-P @ + ;
 \ A new entry's index plus one.
 : TWINS-NEW ( -- n )
@@ -8423,7 +8442,7 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
    FAILB @ e 16 cells + !  FAILE @ e 17 cells + !
    MOVE-TRY @ e 18 cells + !  CALL-MARK @ e 19 cells + !  CALL-WANT @ e 20 cells + !
    CALL-RET @ e 21 cells + !  FORALL-INPUT-ROOT @ e 22 cells + !  FORALL-INPUT-MARK @ e 23 cells + !
-   STEP-MARK @ e 24 cells + ! ;
+   STEP-MARK @ e 24 cells + !  HAND-MD @ e 25 cells + ! ;
 : TWINS-CTX@ ( ^n -- ) {: e:^ :}
    e @ CUR-STRICT !  e cell+ @ CUR-UPOS !  e 2 cells + @ CUR-CALL !  e 3 cells + @ CUR-QUOT !
    e 4 cells + @ CUR-ARG !  e 5 cells + @ CUR-ROLE !  e 6 cells + @ CUR-LIT !
@@ -8433,7 +8452,7 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
    e 16 cells + @ FAILB !  e 17 cells + @ FAILE !
    e 18 cells + @ MOVE-TRY !  e 19 cells + @ CALL-MARK !  e 20 cells + @ CALL-WANT !
    e 21 cells + @ CALL-RET !  e 22 cells + @ FORALL-INPUT-ROOT !  e 23 cells + @ FORALL-INPUT-MARK !
-   e 24 cells + @ STEP-MARK ! ;
+   e 24 cells + @ STEP-MARK !  e 25 cells + @ HAND-MD ! ;
 
 : TWINS-WAIT ( n n -- ) {: g:n w:n :}
    TWINS-NEW {: i:n :}   i 1 - TWINS-AT {: e:^ :}
@@ -8497,7 +8516,7 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
       U-UNFAIL  RES-FALSE ;U-TRIAL  UNPAIR 2drop  uok UOK !
    ELSE 0 0 0 0 THEN {: kh:n khas:n kmd:n kterm:n :}
    as-kept UOK @ and {: judged:bool :}
-   role kr0 KEPT-MD {: md:n :}
+   role kr0 owner PAIR-MD {: md:n :}
    \ A pair of copies of one source, or of sources a pair made already, waits (TWINS-WAIT) until
    \ either side opens.
    again 0=  as-kept 0= and  UOK @ and
@@ -8529,6 +8548,8 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
    got Q-PAIRED!  want Q-PAIRED!
    got want role HOLD-PUSH {: g:n w:n :}
    g Q>DOUT RET-ROW !  w Q>DIN RET-FROM !  flip RET-ROLE !  -1 RET-QUOT !
+   HAND-MD @ {: hm0:n :}
+   hm0 0=  md HAND-WHY? and IF md HAND-MD ! THEN
    w PAIR-OWNER !  w Q>DIN g Q>DIN flip PAIR-QUOT
    0 PAIR-OWNER !  g Q>DOUT w Q>DOUT role PAIR-QUOT
    w PAIR-OWNER !  w Q>RIN g Q>RIN flip PAIR-QUOT
@@ -8541,7 +8562,7 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
       UNIFY-KIND @ UK-JOIN = IF w g ELSE g w THEN role JOIN-HOLD
    ELSE g w BLOCK-PAIR THEN   base U-DRAIN-XT
    rr0 RET-ROW !  rf0 RET-FROM !  rl0 RET-ROLE !  rq0 RET-QUOT !
-   kr0 KEPT-ROLE !
+   kr0 KEPT-ROLE !  hm0 HAND-MD !
    UOK @  cpos and  kind QK-MEET QK?  kind QK-BACK QK? or 0= and  again 0= and IF
       md FLOW-MD !  role FLOW-ROLE !  g RETURNS-FLOW
    THEN
@@ -9349,7 +9370,7 @@ U-DRAIN-INSTALL
    0 UF-ACT !  0 UF-EXP !  0 UF-SET !  0 TAIL-HIT !  0 LIT-HIT !  0 CYCLE-HIT !
    \ A throw out of a comparison skips its pop and the load goes on, so each
    \ UNIFY starts with no comparison open and an empty HOLD-I.
-   0 HOLD-N !  0 HOLD-B-N !  0 HOLD-I-N !  0 HOLD-BASE !  0 HOLD-I-BASE !  0 KEPT-ROLE !  -1 UF-POSN !  0 REBIND-N !  0 REBIND-FLOW-N !  0 FAIL-SEEN-N !
+   0 HOLD-N !  0 HOLD-B-N !  0 HOLD-I-N !  0 HOLD-BASE !  0 HOLD-I-BASE !  0 KEPT-ROLE !  0 HAND-MD !  -1 UF-POSN !  0 REBIND-N !  0 REBIND-FLOW-N !  0 FAIL-SEEN-N !
    \ The call's frame, which CALL-AGAIN takes the unify back to.
    U-TRIAL  ROOT-PAIR  0 U-DRAIN  RES-TRUE ;U-TRIAL
    UOK @ 0= IF mark STEP-MARK @ FAIL-UNWIND ELSE 0 FAIL-MARK !  0 FAIL-SEEN-N ! THEN
