@@ -48,7 +48,7 @@ create NL $0A c,
 create BUILD-REVISION 64 allot
 variable BUILD-REVISION-U
 
-: VERSION$ ( -- str ) s" 1.0.0" ;
+: VERSION$ ( -- str ) s" 1.3.0" ;
 
 : SHOW-VERSION ( -- )
    s" hb " type VERSION$ type s"  (" type
