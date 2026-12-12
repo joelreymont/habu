@@ -1070,10 +1070,11 @@ public
 
 \ The agent's turns run to their outcome, which RUN answers: done, stopped or
 \ limited; each turn's line, then the ending's, is handed to the word. A
-\ MODEL failure, a worker's too, throws, its tokens charged; a cut reply is
-\ asked again. An agent runs once: after RUN returns or throws, CLOSE it. A
-\ task that may be halted CLOSEs it in a finally around RUN: only RUN's task
-\ can settle the call a halt left started.
+\ MODEL failure, a worker's too, throws, its tokens charged, and so does a stop
+\ hook's code MODEL:AWAIT throws, the call idle; a cut reply is asked again.
+\ An agent runs once: after RUN returns or throws, CLOSE it. A task that may
+\ be halted CLOSEs it in a finally around RUN: only RUN's task can settle the
+\ call a halt left started.
 : RUN ( ^agent [ str -- ] -- outcome ) {: a report :}
    report a AGENT-REPORT !  a RAN ;
 

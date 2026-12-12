@@ -639,8 +639,9 @@ private
 public
 \ A program answering stops (CATCH-STOPS) sets STOP-FD and STOP, as
 \ LSP-CHECK:MAIN does. STOP runs when STOP-FD is readable: in each capture poll
-\ and reap turn, on the capturing task, and in the main thread's CURL waits,
-\ whose loop reads STOP-FD each turn, so it is set before that loop starts.
+\ and reap turn, on the capturing task, and in the main thread's waits that ask
+\ CURL:STOP-ASK, CURL's own and MODEL's rests among them; CURL's loop reads
+\ STOP-FD each turn, so it is set before that loop starts.
 \ STOP takes what made STOP-FD readable or does not return. A code it throws
 \ ends the wait it ran in and is never one a caller retries (MODEL's RESENDS?
 \ class, SCRAPE's backoff), so a stop stops every retrying caller.

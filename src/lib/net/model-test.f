@@ -3,7 +3,9 @@
 \ settings items live in a store the test binds with SECRET:STORE!, so no item
 \ reaches the desktop store. The run's stderr goes to a file in a private temp
 \ directory, where cases read MODEL's log lines. The first failed assertion ends
-\ the run.
+\ the run. A stop case, off Windows, runs a child engine of this file,
+\ `-- MODE`, which waits on a call on its main thread until this process sends
+\ it SIGTERM.
 \ Run: bin/hb --load src/lib/net/model-test.f
 require src/lib/aio.f
 require src/lib/byte-buffer.f
@@ -41,6 +43,11 @@ require src/lib/json/write.f
 require src/lib/fd.f
 require src/lib/os-file.f
 require src/lib/adt/result.f
+require src/lib/net/agent.f
+require src/lib/process.f
+require src/lib/process-argv.f
+require src/lib/signal.f
+require src/lib/test/stop-child.f
 
 package MODEL-FIXTURE
 private
@@ -6957,9 +6964,211 @@ $2000000 constant STALL-U
    ['] PEERED [: STDERR:;CAPTURE ;] finally ;
 
 
+\ ---- a stop heard while the main thread waits on a call --------------------
+\ A stop child, `-- MODE`, catches stops, sets PROCESS:STOP-FD and its hook,
+\ then calls on its main thread inside CURL's loop, and TERM-TASK writes
+\ `ready` once the main thread is parked on the call. `silent` waits on a
+\ listener that never answers and `rest` rests on the peer's 900 s
+\ Retry-After, each hook dying of SIGTERM; `chat` and `agent` rest so too,
+\ their hook throwing TERM-CODE out of MODEL:CHAT or AGENT:RUN; `cancel`
+\ rests so too, its hook parking until TERM-TASK CANCELs the call, so the
+\ hook takes the wake CANCEL posts and returns.
+-12345 constant TERM-CODE
+: TERM-TEXT$ ( -- str ) s" model-test: the hook's text" ;
+$10000 TASK:TASK TERM-TASK
+TYPED-VARIABLE TERM-CALL ^MODEL:call  \ the call TERM-TASK watches
+variable TERM-RESTS                   \ whether it waits for the call's rest
+variable TERM-PARKING                 \ atomic: TERM-PARK took the signal
+
+: TERM-DIE ( -- )
+   SIGNAL:TAKE MATCH SIGNAL:signal-result
+      signal OF {: sig:n :} s" model-test: signal" sig SIGNAL:DIE-OF ENDOF
+      timeout OF ENDOF
+   ;MATCH ;
+
+: TERM-THROW ( -- )
+   SIGNAL:TAKE MATCH SIGNAL:signal-result
+      signal OF drop TERM-TEXT$ TERM-CODE REASON:THROW ENDOF
+      timeout OF ENDOF
+   ;MATCH ;
+
+\ Takes the signal, then parks until a wake and returns.
+: TERM-PARK ( -- )
+   SIGNAL:TAKE MATCH SIGNAL:signal-result
+      signal OF drop 1 TERM-PARKING atomic! TASK:WAIT ENDOF
+      timeout OF ENDOF
+   ;MATCH ;
+
+: TERM-HOOK ( str -- ) {: mode:str :}
+   SIGNAL:CATCH-STOPS
+   mode s" chat" STR:= mode s" agent" STR:= or if
+      [: TERM-THROW ;] is PROCESS:STOP
+   else mode s" cancel" STR:= if
+      [: TERM-PARK ;] is PROCESS:STOP
+   else [: TERM-DIE ;] is PROCESS:STOP then then
+   SIGNAL:FD FD>N PROCESS:STOP-FD ! ;
+
+\ `ready` once the main thread is parked on TERM-CALL, its rest begun first
+\ where TERM-RESTS asks.
+: TERM-READY ( -- )
+   TERM-RESTS @ if [: TERM-CALL @ MODEL:RESEND-DUE 0<> ;] TEST-WAIT:POLL then
+   TEST-WAIT:MAIN-PARKS
+   1 s" ready" write drop ;
+
+: TERM-WATCH ( -- )
+   TERM-READY
+   0 TASK:RETURN ;
+
+: TERM-WATCHED ( ^MODEL:call bool -- ) {: c rests:bool :}
+   c TERM-CALL !  rests TERM-RESTS !
+   [: TERM-WATCH ;] TERM-TASK TASK:ACTIVATE ;
+
+\ As TERM-WATCH, then CANCELs the call once TERM-PARK is parked.
+: TERM-CANCEL-WATCH ( -- )
+   TERM-READY
+   [: TERM-PARKING atomic@ 0<> ;] TEST-WAIT:POLL
+   TEST-WAIT:MAIN-PARKS
+   TERM-CALL @ MODEL:CANCEL drop
+   0 TASK:RETURN ;
+
+: TERM-JOINED ( -- )
+   TERM-TASK TASK:JOIN MATCH result
+      ok OF drop ENDOF
+      err OF drop ENDOF
+   ;MATCH ;
+
+\ Whether the call is idle: SERVE refuses it E-STATE.
+: TERM-IDLE? ( ^MODEL:call -- bool ) {: c :}
+   [: c MODEL:SERVE drop ;] catch MODEL:E-STATE = ;
+
+\ The call rests on the peer's next reply, 503 with a 900 s Retry-After.
+: TERM-RESTING ( ^MODEL:call -- ) {: c :}
+   60000 c MODEL:RESEND-WAIT!
+   s" http-busy" s" 900" MODEL-PEER:FAIL-AFTER ;
+
+: TERM-SILENT ( -- )
+   SILENT-PORT {: fd:n port:n :}
+   SB-RESET s" http://127.0.0.1:" SB-APPEND port FMT:SB-INT
+   SB$ M MODEL:BASE-URL!
+   M false TERM-WATCHED
+   s" valid" PREP M MODEL:CHAT drop ;
+
+: TERM-REST ( -- )
+   M TERM-RESTING
+   M true TERM-WATCHED
+   s" valid" PREP M MODEL:CHAT drop ;
+
+: TERM-CHAT ( -- )
+   M TERM-RESTING
+   M true TERM-WATCHED
+   s" valid" PREP
+   [: M MODEL:CHAT drop ;] catch {: code:n :}
+   code REASON:TEXT$ TERM-TEXT$ STR:= {: told:bool :}
+   TERM-JOINED
+   s" MODEL:CHAT throws the code of a hook that throws in its rest" T-LABEL
+   code TERM-CODE T=
+   s" ... with the text the hook stated" T-LABEL
+   told TTRUE
+   s" ... with the call idle" T-LABEL
+   M TERM-IDLE? TTRUE ;
+
+\ A hook that took CANCEL's wake leaves the rest at once, not at its due.
+: TERM-CANCEL ( -- )
+   M TERM-RESTING
+   M TERM-CALL !  true TERM-RESTS !
+   [: TERM-CANCEL-WATCH ;] TERM-TASK TASK:ACTIVATE
+   s" valid" PREP
+   [: M MODEL:CHAT drop ;] catch {: code:n :}
+   TERM-JOINED
+   s" MODEL:CHAT throws E-CANCELLED once a parked hook took CANCEL's wake"
+   T-LABEL
+   code MODEL:E-CANCELLED T=
+   s" ... with the call idle" T-LABEL
+   M TERM-IDLE? TTRUE ;
+
+: TERM-DONE ( n str -- bool str ) drop drop true s" done" ;
+
+\ An agent on the peer, with one tool, that the run's first reply rests.
+: TERM-AGENT-MADE ( -- ^AGENT:agent )
+   s" gpt-6.1-terra" s" low" 1000000 42 AGENT:OPEN {: a :}
+   a AGENT:CALL {: c :}
+   MODEL-PEER:BASE-URL$ c MODEL:BASE-URL!
+   KEY-SERVICE$ KEY-ACCOUNT$ c MODEL:API-KEY!
+   s" assemble" a AGENT:PURPOSE!
+   s" Read source evidence." a AGENT:SYSTEM+
+   s" valid" a AGENT:PART+
+   s" done" s" Ends." SCHEMA$ [: TERM-DONE ;] AGENT-ENDING:FINISHED a AGENT:TOOL+
+   c TERM-RESTING
+   a ;
+
+: TERM-AGENT ( -- )
+   TERM-AGENT-MADE {: a :}
+   a AGENT:CALL true TERM-WATCHED
+   [: a [: drop ;] AGENT:RUN drop ;] catch {: code:n :}
+   TERM-JOINED
+   s" AGENT:RUN throws the code of a hook that throws in its call's rest" T-LABEL
+   code TERM-CODE T=
+   s" ... with the call idle" T-LABEL
+   a AGENT:CALL TERM-IDLE? TTRUE
+   a AGENT:CLOSE ;
+
+: TERM-CASE ( str -- ) {: mode:str :}
+   mode s" silent" STR:= if TERM-SILENT exit then
+   mode s" rest" STR:= if TERM-REST exit then
+   mode s" chat" STR:= if TERM-CHAT exit then
+   mode s" cancel" STR:= if TERM-CANCEL exit then
+   TERM-AGENT ;
+
+: TERM-PEERED ( str -- ) {: mode:str :}
+   MODEL-PEER:START
+   [: SETUP mode TERM-CASE M MODEL:CLOSE ;] [: MODEL-PEER:STOP ;] finally ;
+
+: TERM-CHILD ( str -- ) {: mode:str :}
+   mode TERM-HOOK
+   STORE-INSTALL
+   [: mode TERM-PEERED ;] CURL:WITH-LOOP ;
+
+
+\ The stop child in mode, captured, its `ready` read.
+: TERM-START ( str -- ) {: mode:str :}
+   PROC-ARGV-RESET
+   s" --load" PROC-ARGV+  s" src/lib/net/model-test.f" PROC-ARGV+
+   s" --" PROC-ARGV+  mode PROC-ARGV+
+   TEST-STOP-CHILD:START ;
+
+\ A child in mode, which dies of SIGTERM, ends of it within the bound.
+: TERM-ENDS ( str str -- ) {: mode:str label:str :}
+   mode TERM-START
+   TEST-STOP-CHILD:SEND {: e:PROCESS:ending :}
+   label T-LABEL
+   e TEST-STOP-CHILD:SIGNAL-OF SIGNAL:SIGTERM =
+   dup TTRUE TEST-STOP-CHILD:SHOW
+   e TEST-STOP-CHILD:END ;
+
+\ A child in mode, whose hook throws or returns, passes its own checks within
+\ the bound.
+: TERM-THROWS ( str str -- ) {: mode:str label:str :}
+   mode TERM-START
+   TEST-STOP-CHILD:SEND {: e:PROCESS:ending :}
+   label T-LABEL
+   e TEST-STOP-CHILD:EXIT-OF 0 = dup TTRUE TEST-STOP-CHILD:SHOW
+   e TEST-STOP-CHILD:END ;
+
+\ Off on Windows, where CURL's loop takes no STOP-FD and no SIGTERM is sent.
+: TEST-TERM ( -- )
+   HB-TARGET-WINDOWS? if exit then
+   s" silent" s" a SIGTERM ends a child waiting on a reply of that signal, within a second" TERM-ENDS
+   s" rest" s" a SIGTERM ends a child whose call rests of that signal, within a second" TERM-ENDS
+   s" chat" s" a hook that throws in a rest leaves MODEL:CHAT, the child's checks passing" TERM-THROWS
+   s" agent" s" a hook that throws in a rest leaves AGENT:RUN, the child's checks passing" TERM-THROWS
+   s" cancel" s" a hook that takes a CANCEL's wake ends the rest, the child's checks passing" TERM-THROWS ;
+
+
 public
 : RUN ( -- )
    T-RESET
+   SCRIPT-ARGC 0 > if 0 SCRIPT-ARGV$ TERM-CHILD T-REPORT exit then
+   TEST-TERM
    STORE-INSTALL
    LOG-INIT
    [: CAPTURED ;] CURL:WITH-LOOP

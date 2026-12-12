@@ -77,7 +77,12 @@ require src/lib/adt/result.f
 \ recorder, a journal put or CURL's ABANDON, may take the CURL loop's hint
 \ for another call, so START, START-EMBED, and a SERVE that answers false
 \ after sending its call again or resting it, post the task's park: its next
-\ TASK:WAIT returns at once. With TIER-RESEND!, a call whose send fails
+\ TASK:WAIT returns at once.
+\ On the main thread of a program that answers stops (PROCESS:STOP-FD), the
+\ task calls CURL:STOP-ASK before each TASK:WAIT: a SERVE hears a stop only
+\ in a take whose read is ready, so a round of resting calls would leave it
+\ unanswered until a rest falls due.
+\ With TIER-RESEND!, a call whose send fails
 \ E-TIER is sent again inside SERVE or AWAIT, and SERVE answers false until
 \ that send lands; and every call's chat and compaction sends that name one
 \ model's tier share one flex state (FLEX-MACHINE): once one of them fails
@@ -6943,11 +6948,14 @@ FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
    c SENT? if c RESEND-MOVE then
    c BEGUN? if c RESEND-MOVE then ;
 
-\ Parks AWAIT's task until a resting or held call is due or a hint wakes it.
+\ Parks AWAIT's task until a resting or held call is due or a hint wakes it,
+\ first answering a stop CURL's loop heard (CURL:STOP-ASK), whose throw
+\ leaves the call resting or held.
 : REST-PARK ( ^call -- )
    {: c :}
    c RESTING? 0= if exit then
    c STOP-ASKED? if exit then
+   CURL:STOP-ASK
    c RECEIPT RECEIPT-DUE @ TIME:LEFT {: left:ms :}
    left MS>N 0= if exit then
    left TASK:WAIT-MS drop ;
@@ -7086,9 +7094,13 @@ public
 
 \ Takes what a started call's transfer holds without waiting for more and
 \ answers whether the call landed, as a landed call has; AWAIT ends it. A take
-\ that faults gives the transfer up and waits until the loop leaves it. A
-\ resting call answers false, and is sent again by the SERVE that finds it due;
-\ a held one, by the SERVE that finds its window with room for it.
+\ that faults gives the transfer up and waits until the loop leaves it. On the
+\ main thread of a program that answers stops, a take runs PROCESS:STOP when
+\ CURL's loop heard one, and a code it throws is the take's fault: SERVE lands
+\ the call with it rather than throw it, so the code reaches the caller only
+\ at that call's AWAIT. A resting call answers false, and is sent again by the
+\ SERVE that finds it due; a held one, by the SERVE that finds its window with
+\ room for it.
 : SERVE ( ^call -- bool )
    {: c :}
    c REQUIRE-OPEN
@@ -7109,6 +7121,32 @@ public
       landed OF true ENDOF
    ;MATCH ;
 
+private
+
+\ Receives and rests a started call until it lands.
+: LANDS ( ^call -- )
+   {: c :}
+   begin c STARTED? while
+      [: dup RECEIVE ;] c RECEIVE-STARTED
+      c REST-PARK
+   repeat ;
+
+\ A call whose rest or hold a stop hook's throw n ended: CANCELled, it lands
+\ E-CANCELLED and is made idle, then n is thrown on with its text. A throw
+\ while it settles passes in its place.
+: REST-THREW ( n ^call -- )
+   {: code:n c :}
+   code REASON:KEEP {: kept :}
+   [: c CANCEL drop  c LANDS  c IDLE! ;] catch {: rc:n :}
+   rc 0= if kept code REASON:THROW-KEPT then
+   kept MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   rc throw ;
+
+public
+
 \ Waits for a started call to land, makes it idle and throws its fault, else
 \ keeps its result for CONTENT$, OUTPUT$ or VECTOR@. A count keeps its finished
 \ input for the next CHAT or START and leaves no result; a compaction keeps its
@@ -7118,7 +7156,11 @@ public
 \ START or CHAT sends it again. It waits through a resend TIER-RESEND! makes,
 \ and through each rest RESEND-WAIT! makes or hold PACE! makes, parked until
 \ it is due or a CANCEL or stop wakes it. A landed call first runs the
-\ recorder and journal put a halt cut.
+\ recorder and journal put a halt cut. On the main thread of a program that
+\ answers stops (PROCESS:STOP-FD), a stop heard while it waits runs
+\ PROCESS:STOP, and a code it throws is thrown here with the call idle, its
+\ record landed with that code from a transfer and with E-CANCELLED from a
+\ rest or hold.
 : AWAIT ( ^call -- )
    {: c :}
    c REQUIRE-OPEN
@@ -7130,7 +7172,8 @@ public
    ;MATCH
    begin c STARTED? while
       [: dup RECEIVE ;] c RECEIVE-STARTED
-      c REST-PARK
+      [: c REST-PARK ;] catch {: code:n :}
+      code 0<> if code c REST-THREW then
    repeat
    c IDLE!
    c OUTCOME-THROW
@@ -7297,7 +7340,8 @@ public
 
 \ A journal hit replays the recorded reply; otherwise the streaming request,
 \ and its tier resend when one is due, is read event by event until the
-\ response ends. START, AWAIT and CONTENT$.
+\ response ends. START, AWAIT and CONTENT$: a stop hook's code AWAIT throws
+\ passes on, the call idle.
 : CHAT ( ^call -- str )
    {: c :}
    c START
