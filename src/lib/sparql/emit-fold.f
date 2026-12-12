@@ -162,7 +162,8 @@
 \ not, folds before the first joined item, in connected order, that shares
 \ no variable with the solutions so far, whose rows would multiply the
 \ arms' CTE; any other union folds after the joined items up to the next
-\ walk, a sub-SELECT it binds as above, or the run's end.
+\ walk, a sub-SELECT it binds as above, or the run's end. In a probed walk's
+\ steps the walk's start counts as bound: each step meets it per row.
 \
 \ A UNION of groups each holding only triples, BINDs, GRAPHs of such groups
 \ and FILTERs reading only variables its other members name joins by arms as
@@ -2612,10 +2613,28 @@ ENUM fold-on
    {: plan it:^ r:^ :}
    plan it r RELATION-BINDINGS @ PROBED-ALWAYS? ;
 
-\ Whether the substitution or r binds the variable always.
+\ Whether var is the start of a probed walk whose further steps compile.
+: STEPS-START? ( ^plan n -- bool )
+   {: plan var:n :} plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 0 ?do
+      ls i VEC:AT {: l:^ :}
+      l LEVEL-KIND @ EDGE-STEPS EDGE-EQ if
+         l LEVEL-WALK @ MATCH nullable
+            none OF ENDOF
+            some OF
+               WALK-PROBED @ plan l STEPS-START var = and
+               if true unloop exit then
+            ENDOF
+         ;MATCH
+      then
+   loop false ;
+
+\ Whether the variable is bound always before the next item, r the rows
+\ so far.
 : BOUND-NOW? ( ^plan ^relation n -- bool )
    {: plan r:^ var:n :}
    plan var SUBSTITUTED? if true exit then
+   plan var STEPS-START? if true exit then
    plan r RELATION-BINDINGS @ var BINDS-ALWAYS? ;
 
 \ A stamp no variable carries yet, the links sized to every variable.
@@ -3456,16 +3475,8 @@ STRUCTURE ranking DERIVE addr
 \ Valid until the next push.
 : UNDER-LEVEL ( ^plan -- ^level ) PLAN-LEVELS @ dup VEC:COUNT 2 - VEC:AT ;
 
-\ The walk whose pairs the level under the top compiles; sets its start's
-\ variable.
-: STEPS-WALK ( ^plan -- nullable<walk> )
-   {: plan :}
-   plan UNDER-LEVEL {: l:^ :}
-   l LEVEL-WALK @ {: w :}
-   w MATCH nullable
-      none OF ENDOF
-      some OF plan l STEPS-START swap WALK-A ! ENDOF
-   ;MATCH w ;
+\ The walk whose pairs the level under the top compiles.
+: STEPS-WALK ( ^plan -- nullable<walk> ) UNDER-LEVEL LEVEL-WALK @ ;
 
 \ Whether branch bindings bs bind var always to a term terms lacks, which
 \ joins it; the terms outlive the branch.

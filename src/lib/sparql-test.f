@@ -5438,6 +5438,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : FACT-TYPED-ALONE ( str str str str -- )
    [: FACT-TYPED-ALONE-IN ;] ARENA:WITH ;
 
+: FACT-TYPED-TIMES-IN ( str str n str ^ARENA:arena -- )
+   {: a:^ :} a FACT-TYPED-STORE a TIMES-ON ;
+
+\ On the description of fact and typed, the query answers the expected
+\ document and its statement names t n times.
+: FACT-TYPED-TIMES ( str str n str -- ) [: FACT-TYPED-TIMES-IN ;] ARENA:WITH ;
+
 \ HELD-STORE without `only` or +HELD-SUBJECT, its text entries paired on pid.
 : PAIR-HELD-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
@@ -6779,13 +6786,14 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" t1w AS (SELECT p.b AS e," s" s.k AS k"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:61'}},{'x':{'type':'uri','value':'urn:test:62'}}]}}"
    ALONE
-   \ A rooted `?` over an operand holding a walk steps once from a seed of
-   \ the end's root: its P writes an but no a.
-   s" SELECT ?x WHERE { ?x (t:70/t:71*/t:80)? t:1 }"
-   s" t1p AS MATERIALIZED (SELECT t5.v0 AS b,COALESCE(t7.o_id,t7.o_kind) AS an FROM"
-   s" AS a,t5.v0 AS b"
+   \ A rooted `?` over an operand holding a walk steps once from a seed of the
+   \ end's root; its P writes an and no a, so ` AS a,` is only the inner walk's.
+   s" SELECT ?x WHERE { ?x (t:70/t:71*/t:80)? t:1 }" {: q:str :}
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'}},{'x':{'type':'uri','value':'urn:test:42'}}]}}"
+   {: w:str :}
+   q s" AS p ON p.an = sparql_test.id(" s" AS p ON p.a = sparql_test.id(" w
    FACT-TYPED-ALONE
+   q s"  AS a," 2 w FACT-TYPED-TIMES
    \ SELECT * reads every variable.
    s" SELECT * WHERE { ?s a ?k . ?s t:21+ ?o }"
    s" t2r AS (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM"

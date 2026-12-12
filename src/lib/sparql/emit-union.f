@@ -1499,13 +1499,29 @@ STRUCTURE from-run DERIVE addr
    ls k VEC:AT LEVEL-KIND @ EDGE-MINUS EDGE-EQ if false exit then
    false k 1+ 0 ?do ls i VEC:AT LEVEL-KIND @ EDGE-EXISTS EDGE-EQ or loop ;
 
-\ Whether a group union of branches b, at a level run per outer row, meets the
-\ row in its arms: the rows so far, read first, and each arm meet it bare.
+\ Whether a level below the top compiles the further steps of a walk whose
+\ steps are probed.
+: STEPS-PROBED? ( ^plan -- bool )
+   {: plan :} plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 1- 0 ?do
+      ls i VEC:AT {: l:^ :}
+      l LEVEL-KIND @ EDGE-STEPS EDGE-EQ if
+         l LEVEL-WALK @ MATCH nullable
+            none OF ENDOF
+            some OF WALK-PROBED @ if true unloop exit then ENDOF
+         ;MATCH
+      then
+   loop false ;
+
+\ Whether group union b meets the rows so far, found by index per outer row of
+\ a kept EXISTS or of a probed walk's steps, in its arms, each arm bare.
 : IN-ARMS? ( ^plan ^branches ^VEC:vector<binding> ^relation -- bool )
    {: plan b:^ cols:^ group:^ :}
-   plan UNDER-KEPT? 0= if false exit then
-   plan plan PLAN-OUTER @ group RELATION-BINDINGS @ MEETS-BARE? 0=
-   if false exit then
+   plan STEPS-PROBED? 0= if
+      plan UNDER-KEPT? 0= if false exit then
+      plan plan PLAN-OUTER @ group RELATION-BINDINGS @ MEETS-BARE? 0=
+      if false exit then
+   then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan cols group MET-LAYER {: met :}
    met NULLABLE:SOME? if met else plan PLAN-OUTER @ then {: scope :}
@@ -1548,20 +1564,6 @@ STRUCTURE from-run DERIVE addr
    plan cols ARMS-MEET? {: probed:bool :}
    w execute
    moved if plan outer binders base POP-OUTER then met held probed ;
-
-\ Whether a level below the top compiles the further steps of a walk whose
-\ steps are probed.
-: STEPS-PROBED? ( ^plan -- bool )
-   {: plan :} plan PLAN-LEVELS @ {: ls:^ :}
-   ls VEC:COUNT 1- 0 ?do
-      ls i VEC:AT {: l:^ :}
-      l LEVEL-KIND @ EDGE-STEPS EDGE-EQ if
-         l LEVEL-WALK @ MATCH nullable
-            none OF ENDOF
-            some OF WALK-PROBED @ if true unloop exit then ENDOF
-         ;MATCH
-      then
-   loop false ;
 
 \ Joins a union item of union columns cols, or leaves it unjoined where
 \ UNION-START gave it branches, which keep its JOINED-VARS; early where it
