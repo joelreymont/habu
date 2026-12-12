@@ -125,6 +125,25 @@ jobs:
             /tmp/hb-seed --load "test/tender-office-diverse-$fmt.f" </dev/null
           done
           diff -qr "$replay/first" "$output"
+      - name: Check DOCX merge and content-control parser witnesses
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p test-output/tender-office-docx-parser-lanes
+          /tmp/hb-seed --load test/tender-office-docx-parser-lanes.f </dev/null
+          python3 test/tender-office-docx-parser-lanes.py
+          mkdir -p test-output/tender-office-docx-tokens
+          /tmp/hb-seed --load test/tender-office-docx-tokens.f </dev/null
+          python3 test/tender-office-docx-tokens.py
+      - name: Check XLSX worksheet and Office package witnesses
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p test-output/tender-office-diverse/xlsx-lanes test-output/tender-office-package
+          /tmp/hb-seed --load test/tender-office-xlsx-parser-lanes.f </dev/null
+          python3 test/tender-office-xlsx-parser-lanes.py test-output/tender-office-diverse/xlsx-lanes/worksheet-semantics.xlsx
+          /tmp/hb-seed --load test/tender-office-package-cases.f </dev/null
+          python3 test/tender-office-package-cases.py test-output/tender-office-package
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -132,4 +151,7 @@ jobs:
           path: |
             test-output/tender-office/
             test-output/tender-office-diverse/
+            test-output/tender-office-docx-parser-lanes/
+            test-output/tender-office-docx-tokens/
+            test-output/tender-office-package/
           if-no-files-found: warn

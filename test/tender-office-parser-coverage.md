@@ -20,6 +20,24 @@ a different document/portal, authorize an insertion, or leave the target
 ambiguous. A manifest with known coordinates only proves physical
 extraction/editing, not that Tender chose an authorized output route.
 
+## Counting coverage against the reader
+
+In Zen `97cc47e47`, `docx.f` names 36 Word elements directly in
+`D-START`; `xlsx.f` names 20 worksheet entries in
+`X-SHEET-CHILD-BASE` and seven explicit cell encodings in `X-TYPE`.
+These are dispatch counts, not exhaustive totals. They include ignored
+and error/gap cases, and do not count nested branch cases, such as
+simple/complex/legacy Word fields or master/child/cached Excel formulas.
+The first randomized corpus emits only seven of the Word dispatch names
+and one worksheet dispatch name (`sheetData`), despite exercising all
+seven Excel types. Counts of corpus files never substitute for coverage.
+
+For each added branch, show the canonical feature in its generated
+package and prove the expected public parser result. Use a small,
+hand-auditable model first, then mix valid combinations with fixed seeds.
+Keep an explicit missing/skip/gap entry instead of silently counting
+preserved or ignored XML as an understood feature.
+
 ## DOCX unparser: parser coverage
 
 The fixture model describes logical question/slot pairs and their physical
