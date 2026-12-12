@@ -135,6 +135,9 @@ jobs:
           mkdir -p test-output/tender-office-docx-tokens
           /tmp/hb-seed --load test/tender-office-docx-tokens.f </dev/null
           python3 test/tender-office-docx-tokens.py
+          mkdir -p test-output/tender-office-docx-controls
+          /tmp/hb-seed --load test/tender-office-docx-controls.f </dev/null
+          python3 test/tender-office-docx-controls.py
       - name: Check XLSX worksheet and Office package witnesses
         shell: bash
         run: |
@@ -147,6 +150,12 @@ jobs:
           mkdir -p test-output/tender-office-diverse/xlsx-print
           /tmp/hb-seed --load test/tender-office-xlsx-print-lanes.f </dev/null
           python3 test/tender-office-xlsx-print-lanes.py test-output/tender-office-diverse/xlsx-print
+          mkdir -p test-output/tender-office-diverse/xlsx-hfvml
+          /tmp/hb-seed --load test/tender-office-xlsx-hfvml.f </dev/null
+          python3 test/tender-office-xlsx-hfvml.py test-output/tender-office-diverse/xlsx-hfvml/header-vml.xlsx
+          mkdir -p test-output/tender-office-encoded
+          /tmp/hb-seed --load test/tender-office-encoded-package.f </dev/null
+          python3 test/tender-office-encoded-package.py test-output/tender-office-encoded
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -156,5 +165,7 @@ jobs:
             test-output/tender-office-diverse/
             test-output/tender-office-docx-parser-lanes/
             test-output/tender-office-docx-tokens/
+            test-output/tender-office-docx-controls/
             test-output/tender-office-package/
+            test-output/tender-office-encoded/
           if-no-files-found: warn
