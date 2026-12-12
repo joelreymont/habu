@@ -1433,23 +1433,18 @@ private
 : TREE? ( str -- bool )
    0 REQUIRE-REG:SLOT 0 REQUIRE-REG:LEN >str JOIN ZPATH-OF 0 access 0= ;
 
-2 SCRATCH-BUFFER: SHEBANG-BYTES
-
 \ The type of the file at a NUL-terminated path, as FS-ABI:S-IFREG names one;
 \ 0 when it is missing.
 : FILE-TYPE ( ^u8 -- n ) COMPILE-READS:STAMP drop nip 32 rshift ;
 
-\ Whether `hb prog.f`'s file is a regular file starting `#!`; only a regular
-\ file is opened, as a FIFO's open would block before the loader rejects it.
-: COMMAND? ( -- bool )
-   PROGRAM-ARG @ {: a:^ :}
-   a 0= if INCLUDE-FALSE exit then
-   a FILE-TYPE FS-ABI:S-IFREG = 0= if INCLUDE-FALSE exit then
-   a open-rd {: fd:n :}
-   fd 0 < if INCLUDE-FALSE exit then
-   fd SHEBANG-BYTES 2 >span read {: got:n :}
-   fd close
-   got 2 =  SHEBANG-BYTES c@ $23 = and  SHEBANG-BYTES 1 + c@ $21 = and ;
+: SHEBANG? ( str -- bool ) {: s:str :}
+   s STR:LEN 2 < if INCLUDE-FALSE exit then
+   s STR:DATA c@ $23 =  s STR:DATA 1 + c@ $21 =  and ;
+
+\ Whether src, the bytes the loader read of `hb prog.f`'s file, start `#!`.
+: COMMAND? ( str -- bool ) {: src:str :}
+   PROGRAM-ARG @ 0= if INCLUDE-FALSE exit then
+   src SHEBANG? ;
 
 \ Whether the program file is a command, as ENGINE-INIT found it; the working
 \ directory is never a command's root.
@@ -1468,21 +1463,21 @@ TYPED-VARIABLE ENGINE-CMD bool SCRATCH-ONLY
    n ;
 
 \ A target with no executable path, as Wasm, loads no source.
-: ENGINE-FIND ( -- n )
+: ENGINE-FIND ( bool -- n ) {: cmd:bool :}
    HB-TARGET-MACOS? HB-TARGET-WINDOWS? or if
-      EXE-PATH$ COMMAND? ENGINE-FIND-FOR exit
+      EXE-PATH$ cmd ENGINE-FIND-FOR exit
    then
    HB-TARGET-LINUX? if
-      s" /proc/self/exe" COMMAND? ENGINE-FIND-FOR exit
+      s" /proc/self/exe" cmd ENGINE-FIND-FOR exit
    then
    s" include: no engine path on this target" EXIT-STATUS:INTERNAL die ;
 
 \ Every program reads the working directory, which requires.f names files
 \ below; first, as CWD-READ reuses the CANON-BUF ENGINE-FIND answers in.
-: ENGINE-INIT ( -- )
+: ENGINE-INIT ( bool -- ) {: cmd:bool :}
    ENGINE-READ @ 0= 0= if exit then
    CWD-INIT
-   ENGINE-FIND {: n:n :}
+   cmd ENGINE-FIND {: n:n :}
    CANON-BUF ENGINE-BUF n BYTE-COPY
    n ENGINE-U !
    1 ENGINE-READ ! ;
@@ -1492,7 +1487,7 @@ public
 \ The working directory if it is a Habu tree and the program file does not
 \ start `#!`, or if hb lies in no tree, else hb's tree; derived once.
 : ENGINE$ ( -- str )
-   ENGINE-INIT
+   INCLUDE-FALSE ENGINE-INIT
    ENGINE-U @ 0= if CWD-BARE$ else ENGINE-BUF ENGINE-U @ >str then {: s:str :}
    s COMPILE-READS:ENGINE+  s ;
 
@@ -2332,10 +2327,9 @@ public
 
 private
 
-\ Opens a frame whose text is read by reader id (REQUIRES); POP makes current
-\ again the reader current here.
-: PUSH ( n -- )
-   {: id:n :}
+\ Opens a frame awaiting its bytes, with no reader until FILE! names one; POP
+\ makes current again the reader current here.
+: PUSH-UNREAD ( -- )
    CURRENT$ {: root:str :}
    FR-PATH INCLUDE-PATH-U @ + root STR:LEN + CELL 1- + CELL negate and {: head:n :}
    head ROOM-MIN + {: bytes:n :}
@@ -2355,7 +2349,7 @@ private
    0 frame FR-CTIME-SEC + CELL-VIEW !
    0 frame FR-CTIME-NS + CELL-VIEW !
    -1 frame FR-STAMP-SIZE + CELL-VIEW !
-   id frame FR-FILE + CELL-VIEW !
+   0 frame FR-FILE + CELL-VIEW !
    TRANSIENT-MARK {: nodes:n roots:n params:n :}
    nodes frame FR-T-NODES + CELL-VIEW !
    roots frame FR-T-ROOTS + CELL-VIEW !
@@ -2365,8 +2359,15 @@ private
    root STR:DATA frame FR-PATH + INCLUDE-PATH-U @ + root STR:LEN BYTE-COPY
    REQUIRES:CURRENT@ frame FR-WAS + CELL-VIEW !
    frame TOP!
-   id REQUIRES:CURRENT!
    PUBLISH-LOCATION ;
+
+\ Makes id (REQUIRES) the reader of the top frame and the current reader.
+: FILE! ( n -- ) {: id:n :}
+   id TOP@ FR-FILE + CELL-VIEW !
+   id REQUIRES:CURRENT! ;
+
+\ Opens a frame whose text is read by reader id.
+: PUSH ( n -- ) PUSH-UNREAD FILE! ;
 
 : POP ( -- )
    s" SOURCE-ROOT:POP" CHECK-ACTIVE
@@ -2410,8 +2411,8 @@ private
    ns frame FR-CTIME-NS + CELL-VIEW !
    size frame FR-STAMP-SIZE + CELL-VIEW ! ;
 
-\ Rejects PATH unless the top frame awaits its bytes, FR-SIZE -1 from PUSH to HOLD:
-\ a word's read finds its own file's frame held, or no frame; in a build, hb's.
+\ Rejects PATH unless the top frame awaits bytes, FR-SIZE -1 from PUSH-UNREAD
+\ to HOLD: a word's read finds its file's frame held, or none; in a build, hb's.
 : READ-REJECT ( str -- ) {: path:str :}
    TOP@ 0= 0= if TOP@ FR-SIZE + CELL-VIEW @ -1 = if exit then then
    s" SOURCE-ROOT:READ-OS" path path
@@ -2470,15 +2471,6 @@ public
    s" SOURCE-ROOT:READ-OS" over GIVEN-CHECK dup READ-REJECT INCLUDE-READ-ALL ;
 
 private
-
-\ A leading `#!` line reads as a comment: its two bytes become `\ `, so every
-\ line and column stays the file's own.
-: SHEBANG-COMMENT ( ^u8 n -- ) {: a:^ u:n :}
-   u 2 < if exit then
-   a c@ $23 <> if exit then
-   a 1 + c@ $21 <> if exit then
-   $5c a c!
-   $20 a 1 + c! ;
 
 \ The loop LOAD-UNIT runs a loaded file's bytes through; USE-INTERPRETER swaps it.
 TYPED-VARIABLE INTERPRET-XT [ str n n -- nominal ]
@@ -2559,21 +2551,19 @@ private
    s 0 s STR:LEN [: INCLUDE-INTERPRET ;]
    [: -1 ROOT-RUNS+  was was-own REJECTION:ROOT-TEXT! ;] finally ;
 
-: LOAD-BYTES ( -- )
-   READ-SOURCE {: s:str :}
+\ A leading `#!` line reads as a comment: its two bytes become `\ `, so every
+\ line and column stays the file's own.
+: LOAD-BYTES ( str -- ) {: s:str :}
+   s SHEBANG? 0= if exit then
    s STR:DATA {: a:^ :}  s STR:LEN {: u:n :}
-   u 2 >= if
-      a c@ $23 = a 1 + c@ $21 = and if
-         u 1 max map-anon 0= 0= if
-            drop u 1 max s" a copy of the source" TOP-PATH$ REJECTION:MAP-PASS-FILE
-         then
-         {: copy:^ :}
-         a copy u BYTE-COPY
-         copy u SHEBANG-COMMENT
-         copy NULLABLE:SOME TOP@ FRAME-EXEC-COPY !
-         PUBLISH-LOCATION
-      then
-   then ;
+   u map-anon 0= 0= if
+      drop u s" a copy of the source" TOP-PATH$ REJECTION:MAP-PASS-FILE
+   then
+   {: copy:^ :}
+   a copy u BYTE-COPY
+   $5c copy c!  $20 copy 1 + c!
+   copy NULLABLE:SOME TOP@ FRAME-EXEC-COPY !
+   PUBLISH-LOCATION ;
 
 \ A failed fragment rolls back the require entries it added whichever loop read
 \ it; the residue check stays outside, on the unit's stack.
@@ -2762,7 +2752,7 @@ CAST: CLOSE-ACTION ( n -- [ -- ] )
 \ allotted. A throw skips the end align, which does not matter: a load that
 \ threw rejects the parent's object, so no stored segment continues the
 \ parent's data from there.
-: LOAD-UNIT ( -- )
+: LOAD-UNIT ( str -- )
    LOAD-BYTES
    align
    [: CALL-UNIT ;] source-file-run
@@ -2778,7 +2768,7 @@ CAST: CLOSE-ACTION ( n -- [ -- ] )
    {: id:n entry:n :}
    data-base SECTION-CELL + @ {: sec:n :}
    id PUSH
-   [: LOAD-UNIT ;] catch {: rc:n :}
+   [: READ-SOURCE LOAD-UNIT ;] catch {: rc:n :}
    sec data-base SECTION-CELL + !
    rc 0 <> if
       TOP@ FR-EVAL-OK + CELL-VIEW @ 0=  entry NO-ENTRY <>  and if
@@ -2822,6 +2812,16 @@ CAST: CLOSE-ACTION ( n -- [ -- ] )
    old base ROOT-LEAVE
    rc 0= 0= if rc throw then ;
 
+\ Reads the program once, as on macOS opens of /dev/fd/N share fd N's position;
+\ its `#!` sets the engine root, so nothing before this may call ENGINE$.
+: PROGRAM-UNIT ( -- )
+   READ-SOURCE {: src:str :}
+   src COMMAND? ENGINE-INIT
+   TOP-PATH$ CURRENT$ FILE-ID {: id:n :}
+   TOP-PATH$ PROGRAM? if id PROGRAM-ID ! then
+   id FILE!
+   src LOAD-UNIT ;
+
 public
 
 \ No WITH scope opens, so the frame's root is CURRENT$, at the top level the
@@ -2832,11 +2832,9 @@ public
    s" " s [: drop CANONICAL ;] LOADER:RESOLVE {: path:str exists:bool :}
    path s s" " CONFINE-AS INCLUDE-PATH0 drop
    exists 0= if s s" " INCLUDE-TRUE MISSING-SOURCE then
-   path CURRENT$ FILE-ID {: id:n :}
-   path PROGRAM? if id PROGRAM-ID ! then
-   id PUSH
+   PUSH-UNREAD
    REQUEST-AT @ {: ra:str :}  s" " REQUEST-AT !
-   [: LOAD-UNIT ;] catch {: rc:n :}
+   [: PROGRAM-UNIT ;] catch {: rc:n :}
    ra REQUEST-AT !
    POP
    was 0 <> if was PROGRAM-ID ! then  \ an outermost run's id stays, for an exit hook

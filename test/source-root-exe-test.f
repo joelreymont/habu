@@ -508,6 +508,17 @@ variable DEEP-U
    s" tree/bin/hb" HB-AT$ s" shadow" A$ s" " RUN-EXE
    S\" y\nx\n" 0 EXPECT ;
 
+\ <tmp>/tree/bin/hb runs /dev/stdin from <tmp>/cmd, its stdin the regular file
+\ <tmp>/<rel> itself, as a shell's `<` gives it: a pipe would not resolve.
+: RUN-STDIN ( str -- )
+   {: rel:str :}
+   PROC-ARGV-RESET
+   s" -c" PROC-ARGV+
+   S\" exec \q$0\q /dev/stdin < \q$1\q" PROC-ARGV+
+   s" tree/bin/hb" HB-AT$ PROC-ARGV+
+   rel A$ PROC-ARGV+
+   s" /bin/sh" s" cmd" A$ RUN-ARGS ;
+
 \ The command is started as a shell starts it, by its own path; the same
 \ program without `#!` is given to the engine.
 : COMMAND ( -- )
@@ -519,6 +530,15 @@ variable DEEP-U
    PROC-ARGV-RESET
    s" cmd-prog/plain.f" A$ PROC-ARGV+
    s" tree/bin/hb" HB-AT$ s" cmd" A$ s" " RUN-EXE
+   SB-RESET s" cmd" A$ LINE s" code from the working directory ran" LINE SB$ 0 EXPECT
+   \ On macOS opening /dev/stdin shares fd 0's position, so a second read of
+   \ the program would start past its first; this holds that failure the next
+   \ time the suite runs on a Mac. On Linux it passes before and after the fix.
+   s" a #! program read from /dev/stdin runs once, from its engine's tree" T-LABEL
+   s" cmd-prog/hash.f" RUN-STDIN
+   SB-RESET s" tree" A$ LINE SB$ 0 EXPECT
+   s" so does one without #!, from the working directory's" T-LABEL
+   s" cmd-prog/plain.f" RUN-STDIN
    SB-RESET s" cmd" A$ LINE s" code from the working directory ran" LINE SB$ 0 EXPECT
    s" a command's require searches no working directory" T-LABEL
    PROC-ARGV-RESET
