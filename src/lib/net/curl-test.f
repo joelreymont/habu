@@ -173,7 +173,7 @@ TYPED-VARIABLE PIECE-HOOK [ -- ]
 \ The cap is set as the request goes out: each start clears it.
 : SLOW-PREREQ ( n n n n n -- n )
    2drop 2drop {: easy:n :}
-   easy CONNECTION-READ
+   easy REQUEST-START
    easy OPT-MAX-RECV SLOW-RATE SETOPT-NUM ;
 
 : HOOKED-PIECE ( ^u8 n n n -- n ) PIECE-HOOK @ execute PIECE-BODY ;
@@ -187,7 +187,7 @@ TYPED-VARIABLE PIECE-HOOK [ -- ]
 
 : CURL-TEST:FULL-SPEED ( -- )
    ['] PIECE-BODY PIECE-WRITE-BODY !
-   ['] CONNECTION-KEEP PREREQ-BODY ! ;
+   ['] PREREQ-SEEN PREREQ-BODY ! ;
 
 
 \ Takes the HTTPS limit off an HTTPS-DIRECT! or PUBLIC-ONLY! handle; the
@@ -282,6 +282,9 @@ CURL:MAX-TIMEOUT 1000 / 1+ constant OVER-LONG
 $4000001 constant HUGE-BODY-U           \ one past 64 MiB: a request body has no fixed cap
 $200000 constant WAIT-BODY-U            \ 2 MiB: past 1 MiB libcurl asks for 100-continue
 $4001000 constant HUGE-U                \ a page past 64 MiB: a reply has no fixed cap
+\ Past the 64 KiB the cut peer lets out unread, under 128 KiB: libcurl 8.5.0
+\ (fixed later) sends a bodiless head's first piece and one 64 KiB buffer only.
+$18000 constant CUT-U
 251 constant HUGE-PERIOD                \ a prime period, so a shifted copy cannot match
 
 create ROOT-BUF PATH-CAP allot
@@ -427,6 +430,8 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : PATH-SCOPED$ ( -- str ) s" /scoped/set" ;
 : PATH-SCOPED-MOVED$ ( -- str ) s" /scoped/moved" ;
 : PATH-INTO-SCOPED$ ( -- str ) s" /into-scoped" ;
+: PATH-SCOPED-PRIME$ ( -- str ) s" /scoped/prime" ;
+: PATH-SCOPED-CUT$ ( -- str ) s" /scoped/cut" ;
 \ Read only between HUGE-ALLOC's store and HUGE-RELEASE.
 : SENT-BYTES ( -- ^u8 )
    HUGE-SENT @ MATCH nullable
@@ -1188,13 +1193,18 @@ HB-TARGET-WINDOWS? [if]
 [then]
 
 
+\ A 200 that leaves the connection open for libcurl to pool.
+: SEND-KEPT ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   RES-RESET
+   S\" HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok" RES+
+   conn RES-BUF RES-U @ >str TCP4:WRITE SERVER-STATUS ;
+
+
 \ Keep the priming connection live until the POST reaches that socket or a
 \ new connection reaches the listener. A reused POST is consumed and closed
 \ without a response, allowing libcurl's retry; a fresh POST is accepted next.
 : SERVE-RETRY-PRIME ( TCP4:connection -- ) {: conn:TCP4:connection :}
-   RES-RESET
-   S\" HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok" RES+
-   conn RES-BUF RES-U @ >str TCP4:WRITE SERVER-STATUS
+   conn SEND-KEPT
    conn RETRY-NEXT {: next:n :}
    next 1 = if
       conn REQ-READ if
@@ -1212,6 +1222,56 @@ HB-TARGET-WINDOWS? [if]
    conn RETRY-COUNT
    s" 200 OK" s" ok" RESPOND
    conn SEND-RESPONSE ;
+
+
+\ REQ-BUF keeps only the last bytes of a head longer than it.
+: REQ-KEEP-TAIL ( -- )
+   REQ-BUF REQ-CAP + 3 - REQ-BUF 3 BYTE-COPY
+   3 REQ-U ! ;
+
+
+\ Whether a head of any length came whole.
+: LONG-HEAD-READ ( TCP4:connection -- bool ) {: conn:TCP4:connection :}
+   0 REQ-U !
+   begin
+      HEAD-SCAN 0 > if true exit then
+      REQ-U @ REQ-CAP >= if REQ-KEEP-TAIL then
+      conn REQ-CHUNK 0= if false exit then
+   again ;
+
+
+: SERVE-RETRIED ( TCP4:connection TCP4:address TCP4:port -- )
+   {: conn:TCP4:connection peer:TCP4:address peer-port:TCP4:port :}
+   conn LONG-HEAD-READ 0= if conn TCP4:CLOSE PEER-STATUS exit then
+   s" 200 OK" s" ok" RESPOND
+   conn SEND-RESPONSE ;
+
+
+create RECV-VAL 4 allot                 \ the server task's setsockopt int
+
+\ Before the cut request, so it and SHRINK-SEND's buffer let at most 64 KiB of
+\ the cut line out unread, whichever task runs first.
+: SHRINK-RECEIVE ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   $1000 RECV-VAL LE:U32!
+   conn TCP4:CONNECTION-FD FD>N OS-SOCKET:SOL-SOCKET OS-SOCKET:SO-RCVBUF
+   RECV-VAL 4 >str OS-SOCKET:OPTION! 0 <> if 1 SERVER-BAD +! then ;
+
+
+\ The prime's connection stays pooled until the cut request reaches it: one
+\ piece of it is read and the rest reset, and libcurl's retry is served here.
+: SERVE-CUT-PRIME ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   conn SHRINK-RECEIVE
+   conn SEND-KEPT
+   conn RETRY-NEXT {: next:n :}
+   next 1 = if 0 REQ-U ! conn REQ-CHUNK drop then
+   conn TCP4:CLOSE PEER-STATUS
+   next 0< if 1 SERVER-STOP atomic-add drop exit then
+   next 0= if exit then
+   LISTENER@ TCP4:ACCEPT
+   MATCH TCP4:accept-result
+      accepted OF SERVE-RETRIED ENDOF
+      failed OF SERVER-FAILED ENDOF
+   ;MATCH ;
 
 
 : GZIP-ASKED? ( -- bool ) s" Accept-Encoding:" REQ-HAS-CI? ;
@@ -1258,6 +1318,7 @@ HB-TARGET-WINDOWS? [if]
    PATH-SCOPED-MOVED$ PATH-IS? if conn s" 302 Found" PATH-SCOPED$ SERVE-MOVED-TO exit then
    PATH-INTO-SCOPED$ PATH-IS? if conn s" 302 Found" PATH-SCOPED-MOVED$ SERVE-MOVED-TO exit then
    PATH-SCOPED$ PATH-IS? if conn SERVE-SCOPED exit then
+   PATH-SCOPED-PRIME$ PATH-IS? if conn SERVE-CUT-PRIME exit then
    s" POST" METHOD-IS? if conn SERVE-UNIMPLEMENTED exit then
    s" DELETE" METHOD-IS? if conn SERVE-UNIMPLEMENTED exit then
    PATH-STALL$ PATH-IS? if conn SERVE-STALL exit then
@@ -2251,6 +2312,53 @@ HB-TARGET-WINDOWS? [if]
    s" SENT-COOKIES answers the last request's count past redirects" T-LABEL
    subject PATH-INTO-SCOPED$ SCOPED-SENT 2 T=
    subject CURL:CLEANUP ;
+
+
+: CUT-NAME$ ( -- str ) s" X-Cut: " ;
+
+
+\ One header line of CUT-U bytes at p.
+: CUT-FILL ( ^u8 -- ) {: p:^ :}
+   CUT-NAME$ STR:DATA p CUT-NAME$ STR:LEN BYTE-COPY
+   CUT-U CUT-NAME$ STR:LEN ?do $61 p i + c! loop ;
+
+
+\ A send buffer far under the cut line, so the send is cut inside it.
+: SHRINK-SEND ( CURL:handle -- ) {: subject:CURL:handle :}
+   subject ACTIVE-SOCKET {: fd:n :}
+   $1000 OPTION-VAL LE:U32!
+   fd OS-SOCKET:SOL-SOCKET OS-SOCKET:SO-SNDBUF OPTION-VAL 4 >str
+   OS-SOCKET:OPTION! 0 T= ;
+
+
+: CUT-FETCH ( CURL:handle ^u8 -- ) {: subject:CURL:handle line:^ :}
+   subject line CUT-U >str CURL:HEADER+ EXPECT-OK
+   subject PATH-SCOPED-CUT$ URL-FOR CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN FETCH ;
+
+
+\ /scoped/prime pools a connection whose peer reads one piece of the next
+\ request, which carries two cookies and the cut line, and resets the rest.
+: CUT-CASE ( ^u8 -- ) {: line:^ :}
+   PATH-SCOPED$ GET-READY {: subject:CURL:handle :}
+   subject s" " CURL:COOKIE-FILE! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject PATH-SCOPED-PRIME$ URL-FOR CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject SHRINK-SEND
+   subject line CUT-FETCH
+   s" a request cut on a pooled connection is retried and answered" T-LABEL
+   LAST-STATUS @ 200 T=
+   s" SENT-COOKIES answers a retried request's pairs alone" T-LABEL
+   subject CURL:SENT-COOKIES 2 T=
+   subject CURL:CLEANUP ;
+
+
+: TEST-RETRIED-COOKIES ( -- )
+   CUT-U MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop {: line:^ :}
+   line CUT-FILL
+   [: line CUT-CASE ;]
+   [: line CUT-U MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;] finally ;
 
 
 : HUGE-ALLOC ( -- ^u8 )
@@ -5205,7 +5313,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   176 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   178 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
    HB-TARGET-LINUX? if 1+ then T= ;
 
 
@@ -5391,6 +5499,7 @@ public
    TEST-COOKIES
    TEST-COOKIE-LINES
    TEST-SENT-COOKIES
+   TEST-RETRIED-COOKIES
    TEST-LIMITS
    TEST-HUGE
    TEST-RESPONSE-HEADERS

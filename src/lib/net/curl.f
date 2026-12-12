@@ -1022,30 +1022,29 @@ CALLBACK: OPEN-SOCKET ( n n ^u8 -- n ) -1 FALLBACK ;CALLBACK
 \ request goes out on its connection; 0 lets it go.
 CALLBACK: PREREQ ( n n n n n -- i32 ) 0 FALLBACK ;CALLBACK
 
-\ libcurl names an ended transfer's connection only once no
-\ other uses it, so the id is read while this one holds it.
-: CONNECTION-KEEP ( n n n n n -- n )
-   2drop 2drop {: easy:n :}
+\ libcurl names an ended transfer's connection only once no other uses it, so
+\ its id is read here; the cookie scan starts afresh as each request starts.
+: REQUEST-START ( n -- ) {: easy:n :}
    easy CONNECTION-READ
-   0 ;
-' CONNECTION-KEEP PREREQ-BODY !
+   easy STATE-GET {: state:n :}
+   0 state S.COOKIES STATE-FIELD LE:U64!
+   0 state S.SCAN STATE-FIELD LE:U64! ;
+
+: PREREQ-SEEN ( n n n n n -- n ) 2drop 2drop REQUEST-START 0 ;
+' PREREQ-SEEN PREREQ-BODY !
 
 
-\ The scan of a transfer's outgoing header lines, a machine over their bytes,
-\ since libcurl may hand a block, or a line, in pieces. Its state is 0 to 6,
-\ the bytes of "cookie:" matched at a line's start (any case), or one below.
-\ A block's first byte sets the count to 0, so after a followed redirect it
-\ is the last request's; each pair of a Cookie line counts once.
+\ A machine over a request's outgoing header bytes, which libcurl hands in any
+\ pieces: 0 to 6 bytes of "cookie:" matched at a line's start, else one below.
 7 constant SCAN-GAP     \ in a Cookie line, before a pair's first byte
 8 constant SCAN-PAIR    \ in a Cookie line, inside a pair counted
 9 constant SCAN-OTHER   \ in another line
-10 constant SCAN-ENDED  \ past a block's blank line
 
 : COOKIE-NAME$ ( -- str ) s" cookie:" ;
 
 : SCAN-NAME ( n u8 n -- n n ) {: count:n b:u8 k:n :}
    count
-   b $0A = if k 0= if SCAN-ENDED else 0 then exit then
+   b $0A = if 0 exit then
    b $0D = k 0= and if 0 exit then
    b STR:ASCII-LOWER COOKIE-NAME$ STR:DATA k + c@ <> if
       SCAN-OTHER exit
@@ -1060,10 +1059,6 @@ CALLBACK: PREREQ ( n n n n n -- i32 ) 0 FALLBACK ;CALLBACK
    count 1+ SCAN-PAIR ;
 
 : SCAN-BYTE ( n n u8 -- n n ) {: count:n state:n b:u8 :}
-   state SCAN-ENDED = if
-      b $0D = b $0A = or if count state exit then
-      0 b 0 SCAN-NAME exit
-   then
    state SCAN-GAP < if count b state SCAN-NAME exit then
    state SCAN-OTHER = if
       count b $0A = if 0 else SCAN-OTHER then exit
@@ -3097,10 +3092,8 @@ public
 \ tell.
 : SENT ( handle -- n ) INFO-SENT IDLE-INFO ;
 
-\ The cookie pairs the Cookie lines of an idle handle's last request
-\ carried, after a followed redirect the last request's; 0 when it sent
-\ none. libcurl picks the jar's cookies for each request by domain, path,
-\ secure flag and expiry, so the jar's count is not this.
+\ The cookie pairs an idle handle's last request sent, a redirect's or a retry's
+\ too, else 0; libcurl picks them per request, so the jar's count is not this.
 : SENT-COOKIES ( handle -- n )
    {: subject:handle :}
    subject HANDLE-CELL {: easy:n :}
