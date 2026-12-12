@@ -1457,6 +1457,13 @@ STRUCTURE from-run DERIVE addr
       ;MATCH b INDEX-SERVES? and if true unloop exit then
    loop false ;
 
+\ Whether r's rows were each found by index per outer row: r held a union
+\ whose arms did, or binds a variable of the substitution bare.
+: ROWS-MET? ( ^plan ^relation -- bool )
+   {: plan r:^ :}
+   r RELATION-MET? if true exit then
+   plan plan PLAN-OUTER @ r RELATION-BINDINGS @ MEETS-BARE? ;
+
 \ The columns of the source union r leaves unjoined; none where it has none.
 : LATE-COLUMNS ( ^relation -- nullable<VEC:vector<binding>> )
    RELATION-BRANCHES @ MATCH nullable
@@ -1468,6 +1475,20 @@ STRUCTURE from-run DERIVE addr
          ;MATCH
       ENDOF
    ;MATCH ;
+
+\ Whether the union item's arms each met the substitution bare. A source
+\ union's columns keep the substituted variable, which RAISE sees.
+: MEETS-ROW? ( ^item -- bool )
+   ITEM-BRANCHES @ MATCH nullable
+      none OF false exit ENDOF
+      some OF BRANCHES-SOURCE @ ENDOF
+   ;MATCH MATCH branch-source
+      kept OF ENDOF
+      item OF drop false exit ENDOF
+   ;MATCH {: bs:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT RELATION-MET? 0= if false unloop exit then
+   loop true ;
 
 \ Whether arm r binds each variable of met it binds only by its LATE-COLUMNS,
 \ which meet the row in the arm: no link outside the arms tests met.
@@ -1519,8 +1540,7 @@ STRUCTURE from-run DERIVE addr
    {: plan b:^ cols:^ group:^ :}
    plan STEPS-PROBED? 0= if
       plan UNDER-KEPT? 0= if false exit then
-      plan plan PLAN-OUTER @ group RELATION-BINDINGS @ MEETS-BARE? 0=
-      if false exit then
+      plan group ROWS-MET? 0= if false exit then
    then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan cols group MET-LAYER {: met :}

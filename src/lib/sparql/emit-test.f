@@ -1811,6 +1811,14 @@ private
    text s" AS ok FROM f.b AS u UNION ALL " STR:COUNT-SUB 1 T=
    text s" WHERE t6.v2 = t2.v2 AND t6.ok)" STR:COUNT-SUB 1 T= ;
 
+\ The offset of t in the text, its length where it holds none.
+: AT-OF ( str str -- n )
+   {: text:str t:str :}
+   text t STR:FIND-SUB MATCH option
+      none OF text STR:LEN ENDOF
+      some OF IDX>N ENDOF
+   ;MATCH ;
+
 \ Query q compiles to SQL holding kept once: the text of how an EXISTS's
 \ union meets the enclosing row, in its arms, fenced or joined.
 : KEPT-EXISTS ( ^scoped ^VEC:vector<u8> str str -- )
@@ -1867,9 +1875,12 @@ private
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { { ?m1 <urn:a> ?o1 } UNION { ?o1 <urn:b> ?m1 } { ?o0 <urn:a> ?m1 } UNION { ?m1 <urn:b> ?o0 } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: st1:str :}
-   st1 s" AS t4 CROSS JOIN (SELECT t5.v2" STR:COUNT-SUB 1 T=
-   st1 s" AS t7 WHERE t4.v2 = t7.v2)" STR:COUNT-SUB 1 T=
-   st1 s" LATERAL" STR:COUNT-SUB 0 T=
+   st1 s" EXISTS (SELECT 1 FROM (SELECT t2.v2 AS v2 FROM (SELECT u.s AS v1, u.o AS v2 FROM f.a AS u WHERE u.s = t1.v1 AND" STR:COUNT-SUB 1 T=
+   st1 s" AS t3) AS t4 CROSS JOIN LATERAL (SELECT t5.v2 AS v2, t5.v3 AS v3 FROM" STR:COUNT-SUB 1 T=
+   st1 s" LATERAL" STR:COUNT-SUB 1 T=
+   st1 s" FROM f.a AS u WHERE u.s = t4.v2 AND" STR:COUNT-SUB 1 T=
+   st1 s" FROM f.b AS u WHERE u.o = t4.v2 AND" STR:COUNT-SUB 1 T=
+   st1 s" = t7.v2" STR:COUNT-SUB 0 T=
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { { ?m1 <urn:a> ?o1 } UNION { ?o1 <urn:b> ?m1 } { ?m1 <urn:b> ?z } UNION { ?o0 <urn:a> ?m1 } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" LATERAL" STR:COUNT-SUB 1 T=
@@ -1903,6 +1914,28 @@ private
    held s" AS t13 WHERE t13.v4 = t11.v4 UNION ALL " STR:COUNT-SUB 1 T=
    held s" AS t14 WHERE t14.v4 = t11.v4) AS t15)" STR:COUNT-SUB 1 T=
    held s" LATERAL" STR:COUNT-SUB 1 T= ;
+
+\ A walk in a kept EXISTS is seeded per row of the item meeting the outer row
+\ alone, a triple or a union whose arms meet it; the other item joins after.
+: TEST-EXISTS-WALK-SEED ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   \ ?s and ?o are the outer row's t1.v0 and t1.v1: the walk is seeded per
+   \ row of ?s's triple alone, and ?o's item joins after it.
+   s" exists walk seed triple" T-LABEL
+   s" SELECT * WHERE { ?s <urn:b> ?o FILTER EXISTS { ?o <urn:a> ?m . ?z (<urn:a>|<urn:d>)* ?m . ?s <urn:a> ?z } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: seed:str :}
+   seed s" LATERAL (WITH RECURSIVE" STR:COUNT-SUB 1 T=
+   seed s" = t1.v0" AT-OF seed s" WITH RECURSIVE" AT-OF < TTRUE
+   seed s" WITH RECURSIVE" AT-OF seed s" = t1.v1" AT-OF < TTRUE
+   s" exists walk seed union" T-LABEL
+   s" SELECT * WHERE { ?s <urn:b> ?o FILTER EXISTS { { ?o <urn:a> ?m } UNION { ?o <urn:d> ?m } ?z (<urn:a>|<urn:d>)* ?m . ?s <urn:a> ?z } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: arms:str :}
+   arms s" LATERAL (WITH RECURSIVE" STR:COUNT-SUB 1 T=
+   arms s" = t1.v0" AT-OF arms s" WITH RECURSIVE" AT-OF < TTRUE
+   arms s" WITH RECURSIVE" AT-OF arms s" = t1.v1" AT-OF < TTRUE ;
 
 \ Query q compiles to SQL testing a grouped sub-SELECT's keys by one hash
 \ through a CTE, n times, and joining no table.
@@ -2566,6 +2599,7 @@ private
    arena sql TEST-EXISTS-PART-KEPT
    arena sql TEST-EXISTS-UNPLACED-KEPT
    arena sql TEST-EXISTS-KEPT
+   arena sql TEST-EXISTS-WALK-SEED
    arena sql TEST-MEMBER-HASH
    arena sql TEST-EXISTS-HAVING
    arena sql TEST-EXISTS-HAVING-HIDDEN
@@ -7824,13 +7858,6 @@ private
 : HEADS-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"(SELECT * FROM t.f)\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"(SELECT * FROM t.r)\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"t.g\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"(SELECT id, label FROM t.l)\", \"on\": \"id\"}}, \"indexed\": true}}, {\"from\": \"t.fn('x')\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
-\ The offset of t in the text, its length where it holds none.
-: AT-OF ( str str -- n )
-   {: text:str t:str :}
-   text t STR:FIND-SUB MATCH option
-      none OF text STR:LEN ENDOF
-      some OF IDX>N ENDOF
-   ;MATCH ;
 
 \ The offset of F's head `tK AS NOT MATERIALIZED (SELECT * FROM F)`, which
 \ the statement holds once, and its name tK, after `WITH ` or `,`.

@@ -391,7 +391,8 @@ STRUCTURE relation DERIVE addr
    \ (from holds a join no `lookup` made), 3 whole (from holds a FROM item
    \ PostgreSQL scans whole for each row a lateral gives it), 4 closed (no
    \ fence closes its head: from begins with it as one table, was empty or
-   \ keeps it); flags, joins, tables and grouped share a cell.
+   \ keeps it), 5 met (each row was found by index per outer row); flags,
+   \ joins, tables and grouped share a cell.
    FIELD flags u8
    \ The joins +JOIN appends to from, at most 255: its FROM items but the
    \ first and each `lookup`'s LEFT JOIN.
@@ -519,6 +520,8 @@ STRUCTURE own-join DERIVE addr
 : RELATION-WHOLE! ( bool ^relation -- ) RELATION-FLAGS 8 BYTE-FLAG! ;
 : RELATION-CLOSED? ( ^relation -- bool ) RELATION-FLAGS 16 BYTE-FLAG? ;
 : RELATION-CLOSED! ( bool ^relation -- ) RELATION-FLAGS 16 BYTE-FLAG! ;
+: RELATION-MET? ( ^relation -- bool ) RELATION-FLAGS 32 BYTE-FLAG? ;
+: RELATION-MET! ( bool ^relation -- ) RELATION-FLAGS 32 BYTE-FLAG! ;
 
 \ The relation's triple item, lone, unfolded or keyed.
 : HELD-ITEM ( ^relation -- nullable<item> )

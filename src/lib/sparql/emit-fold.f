@@ -110,9 +110,14 @@
 \ one-variable VALUES becomes: written after the level, the FILTER cuts the
 \ triple's rows only in the level's head, so a run started elsewhere may
 \ leave it in a fence and cost by the rows of its start.
-\ A walk with a given end ranks as a triple of its ends. Another
-\ comes after the items that bind always a variable the bindings so far
-\ bind and before the others where they bind an end of it, else after all.
+\ The substitution gives a variable one value per row, as a probed walk's
+\ start does in its further steps, so an item linked only through such
+\ variables multiplies the rows so far: it, and a union each of whose arms
+\ meets the substitution bare, comes after the items that bind always a
+\ variable the rows so far bind and before the others. A walk with a given
+\ end ranks as a triple of its ends. Another comes after the items that bind
+\ always a variable the bindings so far bind and before the others where
+\ they bind an end of it, else after all.
 \ Of the others, one that variables the items bind always lead from to a
 \ walk with no given end comes before one they lead to none; then, after the
 \ given end, one on a walk's subject's side before one on its object's, as
@@ -670,7 +675,8 @@ private
    {: reads:n :}
    plan t b ONCE? cols 1 r reads
    plan it cols reads INDEXED push if pushed else met then held
-   false false false false false false false JOIN-LATERAL drop ;
+   false false false false false false false JOIN-LATERAL drop
+   it MEETS-ROW? if true r RELATION-MET! then ;
 
 \ Gives each binding of the scope that took an occurrence's spread a copy
 \ in AL: the work arena's next cut ends the occurrences' spreads.
@@ -2733,12 +2739,18 @@ ENUM fold-on
       then
    loop false ;
 
+\ Whether var has one value per row from outside the run: the
+\ substitution's, or a probed walk's start in its further steps.
+: ROW-GIVEN? ( ^plan n -- bool )
+   {: plan var:n :}
+   plan var SUBSTITUTED? if true exit then
+   plan var STEPS-START? ;
+
 \ Whether the variable is bound always before the next item, r the rows
 \ so far.
 : BOUND-NOW? ( ^plan ^relation n -- bool )
    {: plan r:^ var:n :}
-   plan var SUBSTITUTED? if true exit then
-   plan var STEPS-START? if true exit then
+   plan var ROW-GIVEN? if true exit then
    plan r RELATION-BINDINGS @ var BINDS-ALWAYS? ;
 
 \ A stamp no variable carries yet, the links sized to every variable.
@@ -2896,11 +2908,11 @@ STRUCTURE place DERIVE addr FIELD item ^item FIELD source n ;STRUCTURE
       es VEC:PUSH !  it WALK-ITEM? or
    loop if plan run es +WALKED then es ;
 
-\ Added to the rank of an item that shares a bound variable: such a walk
-\ with no given end comes after such TRIPLE-RANKED? items and before every
-\ other item.
-9 constant LINKED
-LINKED 2 * constant RANK-COUNT
+\ Bands over an ENDS rank, which stays below OUTER-LINKED: OUTER-LINKED where
+\ only ROW-GIVEN? variables link the item, LINKED where the rows so far do.
+9 constant OUTER-LINKED
+OUTER-LINKED 2 * constant LINKED
+OUTER-LINKED 3 * constant RANK-COUNT
 
 : SHARES? ( ^plan ^item ^relation n -- bool )
    {: plan it:^ r:^ s:n :}
@@ -2972,16 +2984,18 @@ STRUCTURE ranking DERIVE addr
       it WALK-ITEM? if 2 else it ITEM-COLUMNS @ LEN then +
    loop ;
 
-\ Binds var: each item in the running that binds it always and shares no
-\ bound variable yet ranks LINKED higher.
-: RAISE ( ^ranking n -- )
-   {: rk:^ var:n :}
+\ Binds var: each item in the running that binds it always and ranks below
+\ band moves to band, keeping its ENDS rank.
+: RAISE ( ^ranking n n -- )
+   {: rk:^ var:n band:n :}
    rk RANKING-HEADS @ var VEC:AT {: head:^ :}
    head @ begin dup 0 > while
       rk RANKING-HOLDINGS @ swap 1- VEC:AT {: h:^ :}
       h HOLDING-ITEM @ {: k:n :}
       rk RANKING-RANKS @ k VEC:AT @ {: r:n :}
-      r -1 > r LINKED < and if rk k -RANK rk k r LINKED + +RANK then
+      r -1 > r band < and if
+         rk k -RANK  rk k r OUTER-LINKED mod band + +RANK
+      then
       h HOLDING-NEXT @
    repeat drop 0 head ! ;
 
@@ -3118,9 +3132,8 @@ STRUCTURE ranking DERIVE addr
    loop drop  plan f r CLOSE-FENCE
    was plan PLAN-NODE ! ;
 
-\ The ranking of the run's items, in the work arena, each variable they hold
-\ that is BOUND-NOW? raised; a sub-SELECT is held once the others are,
-\ whose holdings HELD-ELSEWHERE? reads.
+\ The ranking of the run's items in the work arena, BOUND-NOW? variables and
+\ a MEETS-ROW? union raised; sub-SELECTs held last, as HELD-ELSEWHERE? reads.
 : NEW-RANKING ( ^plan ^VEC:vector<place> ^relation -- ^ranking )
    {: plan run:^ r:^ :}
    plan WORK-AL {: al:^ :}
@@ -3135,8 +3148,9 @@ STRUCTURE ranking DERIVE addr
    al 0 [type] n VEC:NEW {: held:^ :}  held most VEC:RESERVE-N
    run VEC:COUNT 0 ?do
       i {: k:n :}
-      rk k es k VEC:AT @ +RANK
       run k VEC:AT PLACE-ITEM @ {: it:^ :}
+      es k VEC:AT @ it MEETS-ROW? if OUTER-LINKED + then {: rank:n :}
+      rk k rank +RANK
       plan it SUB-SELECT? 0= if
          plan it [: if rk k rot held +HOLDING else drop then ;] EACH-VAR
       then
@@ -3147,7 +3161,10 @@ STRUCTURE ranking DERIVE addr
    loop
    held VEC:COUNT 0 ?do
       held i VEC:AT @ {: var:n :}
-      plan r var BOUND-NOW? if rk var RAISE then
+      plan var ROW-GIVEN? if rk var OUTER-LINKED RAISE
+      else plan r RELATION-BINDINGS @ var BINDS-ALWAYS?
+         if rk var LINKED RAISE then
+      then
    loop rk ;
 
 \ Takes the picked item out of the running and binds the variables it binds
@@ -3156,7 +3173,7 @@ STRUCTURE ranking DERIVE addr
    {: plan rk:^ run:^ k:n :}
    rk k -RANK  -1 rk RANKING-RANKS @ k VEC:AT !
    plan run k VEC:AT PLACE-ITEM @
-   [: if rk swap RAISE else drop then ;] EACH-VAR ;
+   [: if rk swap LINKED RAISE else drop then ;] EACH-VAR ;
 
 : COPY-ITEM ( ^item ^item -- )
    {: from:^ to:^ :} from @ to ! ;
@@ -3958,6 +3975,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       to last ?do plan items i VEC:AT r MEMBER-STEP loop
       plan PLAN-NODE !
    then
+   plan r ROWS-MET? r RELATION-MET!
    plan r UNSUBSTITUTE ;
 
 \ Folds the OPTIONAL's group g's unfolded triple x, then the OPTIONALs
