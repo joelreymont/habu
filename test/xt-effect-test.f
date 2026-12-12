@@ -1109,7 +1109,7 @@ create XE-EMPTY 1 allot
    SB-RESET  XE-RUN-LINE
    s" : MK2 ( -- [ [ -- renders ] -- ] ) [: RUN ;] ;" XE-LINE
    SB$ s" state `renders`" XE-FACT-REJECTED
-   s" a runner of an input stating renders, handed none, renders nothing, itself or a copy" T-LABEL
+   s" a runner of an input stating renders, bare or boxed, handed none, renders nothing, itself or a copy" T-LABEL
    SB-RESET  s" TYPED-VARIABLE KT [ [ -- ] -- ]" XE-LINE
    s" : RUNR ( [ -- renders ] -- ) execute ;" XE-LINE
    s" : W ( a -- [ a a -- ] ) drop [: 2drop ;] ;  : TKA ( a [ a a -- ] -- a ) drop ;" XE-LINE
@@ -1121,6 +1121,9 @@ create XE-EMPTY 1 allot
    s" : O3 ( -- ) [: IDR ;] dup PASS [: ;] swap execute execute KQR ! ;" XE-LINE
    s" : O4 ( -- ) [: IDR ;] dup KQR ! PASS [: ;] swap execute execute ;" XE-LINE
    s" : O5 ( -- ) [: IDR ;] dup [: ;] swap execute execute KQR ! ;" XE-LINE
+   s" STRUCTURE qbox<a> FIELD v a ;STRUCTURE  TYPED-VARIABLE KB [ qbox<[ -- ]> -- ]" XE-LINE
+   s" : RUNB ( qbox<[ -- renders ]> -- ) QBOX:UNMAKE execute ;  : B1 ( -- ) [: RUNB ;] KB ! ;" XE-LINE
+   s" : B2 ( -- ) [: ;] QBOX:MAKE [: RUNB ;] execute ;  : B3 ( -- ) ['] B2 K0 ! ;" XE-LINE
    SB$ XE-FACT-ACCEPTED
    s" a quotation type inside a quotation type keeps what it is handed" T-LABEL
    SB-RESET
