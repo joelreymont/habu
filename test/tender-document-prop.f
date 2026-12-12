@@ -4,6 +4,7 @@
 \ The TSV is the source-coordinate oracle, not extracted from the package.
 \ These tests prove ZIP/package materialization, not Zen roundtrips.
 require src/lib/property.f
+require src/lib/zip-types.f
 require src/lib/zip.f
 require src/lib/fs.f
 require src/lib/string.f
