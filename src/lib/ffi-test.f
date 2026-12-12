@@ -24,6 +24,8 @@ require tools/check-verify-core.f       \ LSP-CHECK:VERIFY-BYTES - the struct cl
 require test/decl-diag-capture.f
 require src/lib/codegen.f
 require src/lib/time.f
+require src/lib/heap.f                 \ the allocator of the vector DLOPEN-REASON appends to
+require src/lib/vector.f
 
 package FFI-TEST
 
@@ -474,6 +476,17 @@ create FFI-T-LONG-PATH PATH-CAP allot
    0 s" a" FFI-T-GLOBAL-PROBE $E8B7BE43 T=
    s" a str input works in a file without split-str" T-LABEL
    FFI-STR-UNMARKED:FFI-U-CRC-A $E8B7BE43 T= ;
+
+\ Windows' reason is a code, which names no path.
+: FFI-T-OPEN-REASON ( -- )
+   HB-TARGET-WINDOWS? if exit then
+   s" a failed open answers the loader's reason, naming the path" T-LABEL
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   s\" /no/such/ffi-t-dir/libffi-t-none.so\z" STR:DATA FFI:NOW v FFI:DLOPEN-REASON 0 T=
+   v VEC:BYTES s" /no/such/ffi-t-dir/libffi-t-none.so" STR:CONTAINS? TTRUE
+   v VEC:BYTES HB-TARGET-MACOS? if s" no such file" else s" No such file" then
+   STR:CONTAINS? TTRUE
+   v VEC:DELETE ;
 
 : FFI-T-CHECK-PASSES ( str -- )
    CHECK-QUIET-CANDIDATE! -1 T= ;
@@ -1092,7 +1105,8 @@ create FFI-T-LONG FFI-T-LONG-U allot
    FFI-T-NO-VERSION
    FFI-T-HUGE-BASE
    FFI-T-HUGE-PATH
-   FFI-T-GLOBAL ;
+   FFI-T-GLOBAL
+   FFI-T-OPEN-REASON ;
 
 FFI-RUN
 

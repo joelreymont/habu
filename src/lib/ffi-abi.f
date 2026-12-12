@@ -46,9 +46,9 @@ s" src/lib/adt/option.f" required
 s" src/lib/adt/nullable.f" required
 s" src/lib/codegen.f" required
 s" src/lib/memory.f" required
+require src/lib/vector.f
 HB-TARGET-WINDOWS? [if]
    require src/lib/heap.f
-   require src/lib/vector.f
    require src/lib/utf16.f
 [then]
 
@@ -415,28 +415,27 @@ private
    s" install the library, or name a path the loader finds" ;
 
 \ why, the loader's reason, goes on tried's note only: a later loader call
-\ replaces it, and 0 means it kept none.
+\ replaces it, and 0 means it kept none. REASON-PUT answers the line's end.
 HB-TARGET-WINDOWS? 0= [if]
 \ why is dlerror's text.
-: REASON-LEN ( n -- n ) {: why:n :}
-   s" : " STR:LEN why CELL>PTR ZLEN + ;
+: REASON-LEN ( n -- n ) CELL>PTR ZLEN ;
 
 : REASON-PUT ( ^u8 n n -- n )
    {: line:^ at:n why:n :}
-   line at s" : " PUT why CELL>PTR dup ZLEN >str PUT nip ;
+   line at why CELL>PTR dup ZLEN >str PUT nip ;
 [then]
 
 HB-TARGET-WINDOWS? [if]
 \ why is GetLastError's code, a DWORD, written in decimal.
 : REASON-LEN ( n -- n ) {: why:n :}
-   s" : Windows error " STR:LEN why
+   s" Windows error " STR:LEN why
    begin swap 1+ swap 10 / dup 0= until drop ;
 
 \ The digits go from the line's end back, lowest first.
 : REASON-PUT ( ^u8 n n -- n )
    {: line:^ at:n why:n :}
    at why REASON-LEN + {: end:n :}
-   line at s" : Windows error " PUT 2drop
+   line at s" Windows error " PUT 2drop
    why end begin
       1- over 10 mod [char] 0 + over line swap + c!
       swap 10 / swap
@@ -446,7 +445,7 @@ HB-TARGET-WINDOWS? [if]
 : NOTE-LEN ( n n n -- n )
    {: why:n tried:n lib:n :}
    NOTE$ STR:LEN lib LIB-PATH$ STR:LEN + 1+
-   why 0 <> lib tried = and if why REASON-LEN + then ;
+   why 0 <> lib tried = and if s" : " STR:LEN + why REASON-LEN + then ;
 
 \ The notes' length from lib along next.
 : NOTES-LEN ( n n n -- n )
@@ -458,7 +457,7 @@ HB-TARGET-WINDOWS? [if]
 : NOTE-PUT ( ^u8 n n n n -- str )
    {: line:^ at:n why:n tried:n lib:n :}
    line at NOTE$ PUT lib LIB-PATH$ PUT s" '" PUT nip
-   why 0 <> lib tried = and if line swap why REASON-PUT then
+   why 0 <> lib tried = and if line swap s" : " PUT why REASON-PUT then
    line swap >str ;
 
 \ One note per library from lib along next.
@@ -664,9 +663,25 @@ private
    HB-TARGET-MACOS? if s" __error" exit then
    s" __errno_location" ;
 
+: REASON-BODY ( n ^VEC:vector<u8> ^u8 NUM:alloc-byte-len -- )
+   {: why:n v:^ line:^ extent:NUM:alloc-byte-len :}
+   line line 0 why REASON-PUT >str v VEC:APPEND ;
+
 public
 
 : DLOPEN ( ^u8 n -- n ) DLOPEN-RAW ;
+
+\ DLOPEN's handle, or 0 with the loader's reason appended to v: dlerror's
+\ text, on Windows `Windows error` and GetLastError's code. The reason function
+\ resolves before the open: a loader call between them replaces the reason.
+: DLOPEN-REASON ( ^u8 n ^VEC:vector<u8> -- n )
+   {: path:^ flags:n v:^ :}
+   path flags DLERROR-FN FN-RESOLVE OPEN-RAW {: handle:n why:n :}
+   why 0 <> if
+      why v why REASON-LEN MEM:BYTES-ALLOC-LEN [: REASON-BODY ;] MEM:WITH-BYTES
+   then
+   handle ;
+
 : DLSYM ( n ^u8 -- n ) DLSYM-RAW ;
 
 \ The shared C thunk every callback stub branches to: an immutable code address,
