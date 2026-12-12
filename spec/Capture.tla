@@ -11,9 +11,9 @@
 (* hang-up (no writer left), takes the pipe's queued count, kills the tree *)
 (* when the pipe was not hung up, reads exactly the counted bytes, closes  *)
 (* every descriptor and reaps the child: ENDED. A byte is "c", the         *)
-(* child's, or "h", the holder's. stderr behaves as stdout, and stdin,     *)
-(* the stop and the cancel descriptors act only through Fail; they are     *)
-(* left out.                                                               *)
+(* child's, or "h", the holder's. stderr behaves as stdout, and stdin, the *)
+(* stop, the cancel descriptors and the tick act only through Fail; they   *)
+(* are left out.                                                           *)
 EXTENDS Naturals, Sequences
 
 CONSTANTS Writes, Cap
@@ -194,9 +194,9 @@ Finish ==
     /\ UNCHANGED <<step, kind, alive, pipe, wrote, got, late, timed, failed,
                    held, left>>
 
-(* A throw: a stop or cancellation heard, a read, poll or count that       *)
-(* fails, or a byte past a span. END-CAPTURE kills the tree, reaps the     *)
-(* child and closes every descriptor, in either phase.                     *)
+(* A throw: a stop or cancellation heard, a tick's throw, a read, poll or  *)
+(* count that fails, or a byte past a span. END-CAPTURE kills the tree,    *)
+(* reaps the child and closes every descriptor, in either phase.           *)
 Fail ==
     /\ phase \in {"running", "draining"}
     /\ KillTree /\ CloseAll

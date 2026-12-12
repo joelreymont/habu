@@ -27,7 +27,8 @@
 \ (spec/Capture.tla). RUNNING: each poll covers both pipes, stdin, the stop and
 \ cancel descriptors and the child's exit watch (OS-PROCESS:WATCH); it drains a
 \ ready pipe, writes stdin and, with both pipes at end of file, waits for the
-\ exit alone. The deadline ends the tree and reaps the child. DRAINING: once
+\ exit alone. A poll waits no longer than the next WITH-TICK tick, which runs
+\ when due. The deadline ends the tree and reaps the child. DRAINING: once
 \ the child has exited, all it wrote is in the pipes, so each open pipe's
 \ queued count is taken once and exactly that many bytes are read, a byte past
 \ a span among them throwing its overflow code. A pipe a poll before the counts
@@ -57,6 +58,7 @@ require src/lib/time.f
 s" src/lib/error.f" required
 s" src/lib/memory.f" required
 s" src/lib/adt/result.f" required            \ result<n,n> for RUN-IO-RC
+s" src/lib/adt/option.f" required            \ option<[ -- ]>, the capture's tick
 s" src/lib/task.f" required                  \ TASK:+USERS carries the per-task buffers
 s" src/lib/fd-lock.f" required               \ FD-LOCK:WITH orders descriptor creation against spawns
 s" src/lib/fd.f" required                    \ FD:PIPE, the capture pipes
@@ -660,6 +662,53 @@ private
    events FD:POLLERR FD:POLLNVAL or and 0<> if E-PROC-OUTPUT THROW-CAPTURE then
    events FD:POLLIN FD:POLLHUP or and 0<> if E-PROC-CANCELLED THROW-CAPTURE then ;
 
+\ The task's tick, its period and when it next falls due; a tick belongs to
+\ its own task's captures. A fresh task's TICK reads none.
+TASK:+USER TICK option<[ -- ]>
+TASK:+USER TICK-MS n
+TASK:+USER TICK-DUE n
+
+\ A capture's first tick falls due a period after its child starts, each
+\ later one a period after the last returned.
+: TICK-START ( -- )
+   TICK-MS @ >MS TIME:DEADLINE TICK-DUE ! ;
+
+\ When the tick next falls due; MEM-MAX-N, which no clock reaches, with none.
+: TICK-END ( -- n )
+   TICK @ MATCH option
+     none OF MEM-MAX-N ENDOF
+     some OF drop TICK-DUE @ ENDOF
+   ;MATCH ;
+
+\ A throw from the tick ends the capture as STOP-HEARD's does.
+: TICK-RUN ( [ -- ] -- ) {: tick :}
+   TICK-DUE @ TIME:MONO-NS > if exit then
+   tick catch {: code:n :}
+   TICK-START
+   code 0<> if code THROW-CAPTURE then ;
+
+: TICK-HEARD ( -- )
+   TICK @ MATCH option
+     none OF ENDOF
+     some OF TICK-RUN ENDOF
+   ;MATCH ;
+
+public
+\ Runs body with tick called every ms while a capture of this task runs; a
+\ throw from tick ends that capture as a throw from STOP does (tree killed,
+\ descriptors closed, child reaped; OUT-LEN and ERR-LEN keep what was read)
+\ and leaves body. The previous tick, if any, is back when body returns or
+\ throws. tick runs inside the capture, on its task: a capture the tick
+\ starts on this task overwrites the running one's record.
+: WITH-TICK ( [ -- ] ms [ -- ] -- )
+   {: tick period body :}
+   TICK @ {: old :}
+   TICK-MS @ {: old-ms:n :}
+   tick OPTION:SOME TICK !
+   period MS>N TICK-MS !
+   body [: old TICK !  old-ms TICK-MS ! ;] finally ;
+
+private
 5 constant WATCH-SLOT
 
 \ A capture without stdin leaves that slot empty: every capture poll covers
@@ -670,12 +719,16 @@ private
    NO-FD >FD 0 2 >IDX PFD-AT!
    WATCH @ >FD FD:POLLIN WATCH-SLOT >IDX PFD-AT! ;
 
-\ Where one poll ends: its own window, never past the capture deadline, so a
-\ restart after a signal waits out what is left of the window.
+\ Where one poll ends: its own window, never past the capture deadline or the
+\ next tick, so a restart after a signal waits out what is left of the window.
 : POLL-END ( n -- n )
    {: ms:n :}
-   ms REMAINING-MS MS>N >= if DEADLINE @ exit then
-   ms >MS TIME:DEADLINE DEADLINE @ min ;
+   ms REMAINING-MS MS>N >= if
+      DEADLINE @
+   else
+      ms >MS TIME:DEADLINE DEADLINE @ min
+   then
+   TICK-END min ;
 
 : POLL-CAPTURE-RC ( n -- n ) {: ms:n :}
    ARM-STOP-PFD
@@ -881,14 +934,21 @@ ENUM phase running draining ended ;ENUM
    REAP-CAPTURE-TIMEOUT
    construct phase ended ;
 
+\ A poll that heard nothing ended at the deadline or at a tick.
+: QUIET-TURN ( bool -- phase ) {: throws:bool :}
+   REMAINING-MS MS>N 0= if throws DEADLINE-PASSED exit then
+   construct phase running ;
+
 \ One ready read per stream survives an expired deadline, and the check after
 \ the drain ends the capture before another poll, even when a child floods
-\ output.
+\ output. The tick runs before the turn arms the poll table, so a poll it
+\ makes on this task is never read as the capture's.
 : RUNNING-TURN ( str [ n n -- ] bool -- phase ) {: in:str drain throws:bool :}
+   TICK-HEARD
    ARM-IO-PFD
    REMAINING-MS MS>N POLL-CAPTURE-RC {: rc:n :}
    rc 0 < if E-PROC-OUTPUT THROW-CAPTURE then
-   rc 0= if throws DEADLINE-PASSED exit then
+   rc 0= if throws QUIET-TURN exit then
    EXIT-HEARD? {: heard:bool :}
    in DRIVE-STDIN
    0 READY-LIMIT 1 READY-LIMIT drain execute
@@ -945,6 +1005,7 @@ ENUM phase running draining ended ;ENUM
 : RUN-MACHINE ( str [ n n -- ] bool -- ) {: in:str drain throws:bool :}
    in STR:LEN 0 <= if IN-W CLOSE-CELL then
    WATCH-START
+   TICK-START
    begin dup ENDED? 0= while
       MATCH phase
         running OF in drain throws RUNNING-TURN ENDOF

@@ -67,6 +67,7 @@ create PT-DRAIN-BUF PT-CHUNK allot
 
 2 constant PT-ENOENT
 300 constant PT-SHORT-TIMEOUT-MS
+-9966 constant E-PT-TICK      \ thrown by this file's ticks
 
 : PT-COPY! ( str ^u8 ^n -- ) {: s:str dst:^ lenp:^ :}
    s STR:DATA dst s STR:LEN BYTE-COPY
@@ -1241,6 +1242,94 @@ HB-TARGET-LINUX? 0= [if]
    s" run: the child's exit code" T-LABEL
    3 T= ;
 
+\ WITH-TICK: the tick runs only while a capture's child runs, a period apart
+\ at most often, and a throw from it ends the capture as a stop does.
+50 constant PT-TICK-MS
+variable PT-TICKS                        \ the ticks so far
+variable PT-TICK-ORPHAN                  \ the ticks that found no live child
+variable PT-TICK-PID                     \ the child the last tick saw
+
+: PT-TICK ( -- )
+   1 PT-TICKS +!
+   PROCESS:PID @ PT-TICK-PID !
+   PT-TICK-PID @ >PID PROCESS:ALIVE? 0= if 1 PT-TICK-ORPHAN +! then ;
+
+\ The script's exit code, from a capture with no deadline.
+: PT-SH-RUN ( str -- n )
+   PT-SH-REQUEST
+   PROCESS-STDIO:NULL PT-OUT 32 PT-PIPE PT-ERR 32 PT-PIPE PROCESS:RUN
+   PT-EXITED nip nip ;
+
+\ A tick is due a period after the child starts and after each tick, so the
+\ ticks times the period fit in the capture's time.
+: PT-TICKED-RUN ( -- )
+   TIME:MONO-NS {: start:n :}
+   s" exec sleep 0.4" PT-SH-RUN 0 T=
+   TIME:MONO-NS start - TIME:NS-PER-MS / {: spent:n :}
+   PT-TICKS @ {: ticks:n :}
+   s" with-tick: a capture calls the tick, a period apart" T-LABEL
+   ticks 2 >= TTRUE
+   ticks PT-TICK-MS * spent <= TTRUE
+   PT-TICK-ORPHAN @ 0 T= ;
+
+: TEST-TICK-CALLED ( -- )
+   0 PT-TICKS !
+   0 PT-TICK-ORPHAN !
+   [: PT-TICK ;] PT-TICK-MS >MS [: PT-TICKED-RUN ;] PROCESS:WITH-TICK ;
+
+\ Throws once the child's two bytes are read.
+: PT-TICK-THROW ( -- )
+   PT-TICK
+   PROCESS:OUT-LEN @ 2 = if E-PT-TICK throw then ;
+
+: PT-THROWN-RUN ( -- )
+   [: PT-TICK-THROW ;] PT-TICK-MS >MS
+   [: s" printf ab; exec sleep 5" PT-SH-RUN drop ;] PROCESS:WITH-TICK ;
+
+: TEST-TICK-THROW ( -- )
+   0 PT-TICK-PID !
+   [: PT-THROWN-RUN ;] catch {: code:n :}
+   s" with-tick: a throw from the tick ends the capture" T-LABEL
+   code E-PT-TICK T=
+   PROCESS:OUT-LEN @ 2 T=
+   PT-OUT 2 >str s" ab" T$=
+   PROCESS:PID @ PROCESS:NO-PID T=
+   PT-TICK-PID @ >PID PROCESS:ALIVE? TFALSE ;
+
+: TEST-TICK-GONE ( -- )
+   PT-TICKS @ {: ticks:n :}
+   s" exec sleep 0.2" PT-SH-RUN 0 T=
+   s" with-tick: a later capture calls no tick" T-LABEL
+   PT-TICKS @ ticks T= ;
+
+variable PT-NULL-FD                      \ /dev/null: every poll finds it readable
+2500 constant PT-POLLED-MS               \ half the child's sleep
+
+\ A poll through PROCESS on the capture's task, at every turn.
+: PT-TICK-POLL ( -- )
+   PT-NULL-FD @ 0 >MS PROCESS:POLL-IN drop ;
+
+\ Stderr is ready at once and stdout never: a turn that read the tick's poll
+\ as its own would block reading stdout past the deadline.
+: PT-POLLED-RUN ( -- )
+   PROC-ARGV-RESET
+   s" -c" PROC-ARGV+
+   s" printf e >&2; exec /bin/sleep 5" PROC-ARGV+
+   s" /bin/sh" PT-OUT 32 >LEN PT-ERR 32 >LEN PT-SHORT-TIMEOUT-MS >MS
+   RUN-ARGV-CAPTURE PT-CAPTURE>N drop drop drop ;
+
+: PT-POLLED-TICK ( -- )
+   [: PT-TICK-POLL ;] 0 >MS [: PT-POLLED-RUN ;] PROCESS:WITH-TICK ;
+
+: TEST-TICK-POLLS ( -- )
+   s" /dev/null" FS:>PATHZ open-rd PT-NULL-FD !
+   PT-NULL-FD @ 0 < if E-FS-OPEN throw then
+   TIME:MONO-NS {: start:n :}
+   s" with-tick: a tick's own poll is not read as the capture's" T-LABEL
+   [: PT-POLLED-TICK ;] E-PROC-TIMEOUT TTHROWSQ
+   TIME:MONO-NS start - TIME:NS-PER-MS / PT-POLLED-MS < TTRUE
+   PT-NULL-FD @ close ;
+
 : PROCESS-TEST-MAIN ( -- )
    T-RESET
    PT-PREPARE
@@ -1315,6 +1404,11 @@ HB-TARGET-LINUX? 0= [if]
    TEST-RUN-NULL-STARVED
    TEST-RUN-MISSING
    TEST-RUN-EXIT-CODE
+   TEST-TICK-CALLED
+   TEST-TICK-GONE
+   TEST-TICK-THROW
+   TEST-TICK-GONE
+   TEST-TICK-POLLS
    [: TEST-PROC-READ-NEG-LEN ;] E-PROC-OUTPUT TTHROWSQ
    [: TEST-PROC-READ-HIGH-LEN ;] E-PROC-OUTPUT TTHROWSQ
    TEST-ZCOPY-EXACT
