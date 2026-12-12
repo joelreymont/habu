@@ -144,6 +144,9 @@ jobs:
           python3 test/tender-office-xlsx-parser-lanes.py test-output/tender-office-diverse/xlsx-lanes/worksheet-semantics.xlsx
           /tmp/hb-seed --load test/tender-office-package-cases.f </dev/null
           python3 test/tender-office-package-cases.py test-output/tender-office-package
+          mkdir -p test-output/tender-office-diverse/xlsx-print
+          /tmp/hb-seed --load test/tender-office-xlsx-print-lanes.f </dev/null
+          python3 test/tender-office-xlsx-print-lanes.py test-output/tender-office-diverse/xlsx-print
       - uses: actions/upload-artifact@v4
         if: always()
         with:
