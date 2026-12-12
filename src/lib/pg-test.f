@@ -120,11 +120,15 @@ CONNECTIONS TYPED-BUFFER HELD-CONNS PG:connection
    0 SCRIPT-ARGV$ ;
 
 
-: OPEN ( -- PG:connection )
-   CONNINFO$ s" " CONNECT MATCH PG:connect-result
+: OPEN-AT ( str -- PG:connection )
+   s" " CONNECT MATCH PG:connect-result
       connected OF ENDOF
       rejected OF type cr E-CONNECT throw ENDOF
    ;MATCH ;
+
+
+: OPEN ( -- PG:connection )
+   CONNINFO$ OPEN-AT ;
 
 
 : OUTCOME-TAG ( PG:result -- PG:result n )
@@ -219,6 +223,25 @@ CONNECTIONS TYPED-BUFFER HELD-CONNS PG:connection
    p ENDS-LF? TFALSE
    s" an attempt on a closed port is rejected by AWAIT" T-LABEL
    s" host=127.0.0.1 port=1 dbname=none user=none" AWAIT-REJECTED ;
+
+
+\ The options a conninfo states come first, then the client check, which wins
+\ over their own; the server drops a last unpaired backslash.
+: OPTIONS-CASES ( -- )
+   s" a conninfo's options are kept and the client check wins over theirs" T-LABEL
+   SB-RESET CONNINFO$ SB-APPEND
+   s"  options='-c work_mem=7MB -c client_connection_check_interval=5s'"
+   SB-APPEND
+   SB$ OPEN-AT {: c :}
+   c s" show work_mem" [: 0 >ROW 0 >COL TEXT$ s" 7MB" T$= ;] WITH-RESULT
+   c s" show client_connection_check_interval"
+   [: 0 >ROW 0 >COL TEXT$ s" 1s" T$= ;] WITH-RESULT
+   c PG:CLOSE
+   s" options ending in a backslash read as the server alone reads them" T-LABEL
+   SB-RESET CONNINFO$ SB-APPEND s"  options='-c search_path=foo\\'" SB-APPEND
+   SB$ OPEN-AT {: e :}
+   e s" show search_path" [: 0 >ROW 0 >COL TEXT$ s" foo" T$= ;] WITH-RESULT
+   e PG:CLOSE ;
 
 
 \ The server rejects a missing database after the protocol starts, so the
@@ -952,10 +975,12 @@ variable END-TEXT-U
    {: c pid:n :}
    [: c pid LOCKED? ;] AWAIT-HANDED ;
 
+: GONE? ( PG:connection n -- bool )
+   s" select count(*) from pg_stat_activity where pid=$1" BACKEND-COUNT 0= ;
+
 : AWAIT-GONE ( PG:connection n -- )
    {: c pid:n :}
-   [: c pid s" select count(*) from pg_stat_activity where pid=$1" BACKEND-COUNT 0= ;]
-   TEST-WAIT:POLL ;
+   [: c pid GONE? ;] TEST-WAIT:POLL ;
 
 : BACKEND ( PG:connection -- n )
    s" select pg_backend_pid()" [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT ;
@@ -1030,7 +1055,7 @@ variable END-TEXT-U
    w s" lock table pqtdeadline in exclusive mode" EXEC-OK
    c BOUND-MS >MS DEADLINE!
    c EXPIRY drop
-   \ A backend waiting on a lock never notices its client gone, so only CLOSE's
+   \ CLOSE keeps the socket open until the insert has ended, so only CLOSE's
    \ one cancel ends the insert; one still reading its command would drop it.
    s" the owner's CLOSE cancels the statement an expiry left" T-LABEL
    c g c-pid AWAIT-HELD-LOCK
@@ -2754,10 +2779,7 @@ SINK-CAP BUFFER: SINK-BYTES
    ['] ROLLBACK-HELD EXIT-WORKER TASK:ACTIVATE
    lis ACCEPT-PEER {: peer :}
    lis TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T=
-   peer STARTUP-BYTES 4 READ-PEER
-   STARTUP-BYTES BE:U32@ 4 - {: rest:n :}
-   rest STARTUP-CAP > if E-EXEC throw then
-   peer STARTUP-BYTES rest READ-PEER
+   peer SKIP-STARTUP
    peer PEER-BYTES STARTUP-LEN >str PEER-WRITE
    peer STARTUP-BYTES 1 READ-PEER
    EXIT-WORKER TASK:HALT
@@ -3056,11 +3078,22 @@ variable WARN-LINES
    dup PG:ABANDON ;
 
 
-\ The server watches no client whose statement waits on a lock, so the insert
-\ commits once w lets the lock go: one row proves no cancel left the client.
+\ The backend's next check for its client, a second apart, ends it; a backend
+\ that never checks waits for the lock as long as w holds it.
+3000 constant CHECKED-MS
+
+\ True once backend pid is gone, false when it is still there after ms.
+: GONE-WITHIN? ( PG:connection n n -- bool ) {: c pid:n ms:n :}
+   mono-ns {: started:n :}
+   [: c pid GONE? started ELAPSED-MS ms >= or ;] TEST-WAIT:POLL
+   c pid GONE? ;
+
+\ ABANDON sends no cancel, so only the closed socket can end the insert while w
+\ holds the lock; g, outside w's transaction, sees the backend go.
 : ABANDON-CASES ( -- )
-   s" abandon closes a connection under a blocked statement and sends no cancel" T-LABEL
+   s" a blocked statement whose client closed ends while the lock is held" T-LABEL
    OPEN {: w :}
+   OPEN {: g :}
    w s" drop table if exists pqtabandon" EXEC-OK
    w s" create table pqtabandon (id int)" EXEC-OK
    w s" begin" EXEC-OK
@@ -3068,17 +3101,17 @@ variable WARN-LINES
    OPEN {: c :}
    c BACKEND {: backend:n :}
    c s" insert into pqtabandon values (1)" SEND
-   c w backend AWAIT-HELD-LOCK
+   c g backend AWAIT-HELD-LOCK
    c PG:ABANDON
    c PG:LIVE? TFALSE
+   g backend CHECKED-MS GONE-WITHIN? TTRUE
    w s" rollback" EXEC-OK
-   \ The insert commits, then the backend finds its client gone and ends.
-   w backend AWAIT-GONE
-   w s" select count(*) from pqtabandon" [: 0 >ROW 0 >COL INT 1 T= ;] WITH-RESULT
+   w s" select count(*) from pqtabandon" [: 0 >ROW 0 >COL INT 0 T= ;] WITH-RESULT
    w s" drop table pqtabandon" EXEC-OK
    s" abandon of a closed handle is E-HANDLE" T-LABEL
    c [: ABANDON-KEEP ;] catch {: stale code:n :}
    code E-HANDLE T=
+   g PG:CLOSE
    w PG:CLOSE ;
 
 
@@ -3600,7 +3633,8 @@ PW-RIGHT!
    TABLE-CASES
    PROGRESS-CASES
    RESULT-CAPACITY-CASES
-   CONNECT-CASES REJECTION-TEXT-CASES SOCKET-REJECTION-CASES MALFORMED-CASES
+   CONNECT-CASES OPTIONS-CASES
+   REJECTION-TEXT-CASES SOCKET-REJECTION-CASES MALFORMED-CASES
    CONNECT-TEXT-CASES CAPACITY-CASES GROWTH-CASES IDENTITY-CASES
    PREPARED-USE-CASES PREPARED-REJECT-CASES PREPARED-SWEEP-CASES
    PREPARED-HAND-CASES PREPARED-SHARE-CASES PREPARED-STALE-CASES

@@ -10,6 +10,8 @@
 \ (docs/design.md "Models taken from other Forths"). A task that needs two
 \ databases opens two.
 \ A transport failure libpq reports closes the connection and throws E-LOST.
+\ Every session ends a statement whose client is gone within about a second
+\ (CONNECT-START).
 \ PG:REJECTED$ (src/lib/pg-rows.f) answers the text of the task's last
 \ operation's failure.
 \ A libpq notice is one LOG line tagged pg, its level read from the message's
@@ -230,7 +232,10 @@ $7FFFFFFF constant BINARY-MAX             \ libpq takes a value's or a copy piec
 5 constant PROBE-S                        \ keepalives_interval: s between unanswered probes
 3 constant PROBES                         \ keepalives_count: unanswered probes that end the link without tcp_user_timeout; Windows ignores it
 30000 constant USER-TIMEOUT-MS            \ tcp_user_timeout, Linux only: ms the peer may go unheard while data or a probe is out
-7 constant LOGIN-N                        \ the four liveness settings, dbname, password and the NULL ending each array
+1000 constant CHECK-MS                    \ client_connection_check_interval: ms between a running statement's checks that its client is there
+7 constant OPTION-CELLS                   \ a PQconninfoOption's cells, libpq-fe.h: six pointers, then the C int dispsize padded to a cell
+3 constant OPTION-VAL                     \ PQconninfoOption.val's cell
+8 constant LOGIN-N                        \ the four liveness settings, dbname, options, password and the NULL ending each array
 -1 constant NO-CONN                       \ no connection, where a connection handle goes
 -1 constant NO-OWNER                      \ CONN-OWNER of a connection no task holds
 -1 constant NO-RES                        \ a pipeline statement's result slot once handed over
@@ -1054,7 +1059,7 @@ CAST: N>CANCEL-REC ( n -- ^cancel-rec )
 
 
 \ PostgreSQL drops a cancel that reaches the backend before it has read its
-\ statement, which then runs on with no client, so the cancel goes again each
+\ statement, which then runs on, so the cancel goes again each
 \ CANCEL-REPEAT-MS until the exchange has ended. A statement libpq has not
 \ finished sending gets one cancel: reading the connection would send the
 \ rest, and the close cuts it off instead, the backend ending at end of file.
@@ -1067,7 +1072,8 @@ CAST: N>CANCEL-REC ( n -- ^cancel-rec )
    until ;
 
 
-\ PQfinish alone lets a pending statement run on after the client exits. A
+\ PQfinish alone lets a pending statement run on until its backend next checks
+\ for its client. A
 \ connection whose server sent no cancel key gets no cancel attempt, as with
 \ CANCEL: CANCEL-MAKE kept no object in its cell, and only CANCEL-DROP, which
 \ the close runs after this, empties a cell that held one.
@@ -1932,12 +1938,51 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    opts ;
 
 
-\ The new arena starts at offset zero, so the staging helper can preserve its
-\ catch input row.
-: STAGE-CONNINFO ( str n -- str n ) {: s:str slot:n :}
+\ Field cell field of entry idx of PQconninfoParse's array.
+: OPTION-CELL ( ^u8 n n -- ^u8 ) {: opts idx:n field:n :}
+   opts idx OPTION-CELLS * field + ptr-field @ ;
+
+\ The val of the array's options entry, NULL when the conninfo states none;
+\ the array ends at the entry whose keyword is NULL.
+: OPTIONS-VAL ( ^u8 -- ^u8 ) {: opts :}
+   0 begin
+      opts over 0 OPTION-CELL NULL-ADDR? if drop NULL-ARG exit then
+      opts over 0 OPTION-CELL CSTR$ s" options" STR:= if
+         opts swap OPTION-VAL OPTION-CELL exit
+      then
+      1 +
+   again ;
+
+
+\ The options less the last backslash of an odd run that ends them: the server
+\ drops that one, and staged it would escape the space after it.
+: TRIM-ESCAPE$ ( str -- str ) {: s:str :}
+   s STR:LEN begin
+      dup 0 > if s STR:DATA over 1- + c@ [char] \ = else false then
+   while 1- repeat
+   {: start:n :}
+   s STR:DATA s STR:LEN s STR:LEN start - 1 and - >str ;
+
+
+\ The options libpq sends, as a C string; its offset. The conninfo's own come
+\ first, then the client check, which a -c of the same setting among them gives
+\ way to.
+: STAGE-OPTIONS ( ^u8 n -- n ) {: val slot:n :}
+   slot ARENA-U@ {: off:n :}
+   val NULL-ADDR? 0= if
+      val CSTR$ TRIM-ESCAPE$ slot ARENA-BYTES drop
+      STR:SPACE slot ARENA-BYTE+
+   then
+   s" -c client_connection_check_interval=" slot ARENA-BYTES drop
+   CHECK-MS slot ARENA-INT drop
+   off ;
+
+
+\ The conninfo at offset zero, then the options; their offset.
+: STAGE-CONNINFO ( str n -- n ) {: s:str slot:n :}
    s slot ARENA-CSTR drop
-   slot ARENA-BASE PARSE-CONNINFO LIB-CONNINFO-FREE
-   s slot ;
+   slot ARENA-BASE PARSE-CONNINFO {: opts :}
+   [: opts OPTIONS-VAL slot STAGE-OPTIONS ;] [: opts LIB-CONNINFO-FREE ;] finally ;
 
 
 \ A keyword and its decimal value, staged as C strings; their offsets.
@@ -1970,8 +2015,12 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 \ PQconnectStartParams's keyword and value arrays end the arena, written after
 \ its last growth, as PARAM-ARRAY's are; the conninfo stays at offset zero.
 \ The liveness settings come before dbname, so a conninfo that states one
-\ overrides it; the password comes after, so it overrides the conninfo's.
-: STAGE-LOGIN ( str n -- str n ) {: s:str slot:n :}
+\ overrides it; the options and the password come after, so they override the
+\ conninfo's, the options holding the conninfo's own. It hands back its
+\ inputs, so STAGE drops the same row whether it threw or not.
+: STAGE-LOGIN ( str str n -- str str n ) {: s:str ps:str slot:n :}
+   s slot STAGE-CONNINFO {: ov:n :}
+   s" options" slot ARENA-CSTR {: ok:n :}
    s" keepalives_idle" IDLE-S slot STAGE-SETTING {: k0:n v0:n :}
    s" keepalives_interval" PROBE-S slot STAGE-SETTING
    {: k1:n v1:n :}
@@ -1980,16 +2029,17 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    {: k3:n v3:n :}
    s" dbname" slot ARENA-CSTR {: db:n :}
    s" password" slot ARENA-CSTR {: key:n :}
-   s slot ARENA-CSTR {: pw:n :}
+   ps slot ARENA-CSTR {: pw:n :}
    slot LOGIN-RESERVE {: off:n :}
    slot off 0 k0 v0 LOGIN-PAIR!
    slot off 1 k1 v1 LOGIN-PAIR!
    slot off 2 k2 v2 LOGIN-PAIR!
    slot off 3 k3 v3 LOGIN-PAIR!
    slot off 4 db 0 LOGIN-PAIR!
-   slot off 5 key pw LOGIN-PAIR!
+   slot off 5 ok ov LOGIN-PAIR!
+   slot off 6 key pw LOGIN-PAIR!
    slot off LOGIN-END!
-   s slot ;
+   s ps slot ;
 
 
 : LOGIN-ARRAYS ( n -- ^u8 ^u8 ) {: slot:n :}
@@ -1997,10 +2047,11 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    end LOGIN-N 2 * cells - end LOGIN-N cells - ;
 
 
-: STAGE ( str n [ str n -- str n ] -- )
-   {: s:str slot:n step :}
-   s slot step catch {: code:n :}
-   drop drop
+\ Stages the conninfo, the options and the login; a failure frees the slot.
+: STAGE ( str str n -- )
+   {: s:str ps:str slot:n :}
+   s ps slot [: STAGE-LOGIN ;] catch {: code:n :}
+   drop drop drop
    code 0<> if slot RELEASE-CONN-SLOT code throw then ;
 
 
@@ -2015,14 +2066,21 @@ public
 \ leaving the conninfo's or libpq's default; any other overrides both.
 \ Over TCP a dead link is found within about 30 s on Linux, an idle one within
 \ about a minute elsewhere; liveness settings the conninfo itself states win.
+\ The session checks every CHECK-MS, while a statement runs, that its client is
+\ still there (client_connection_check_interval), so a statement whose client
+\ closed its socket or exited ends within about a second. The check needs
+\ PostgreSQL 14 on Linux or 15 on another Unix; a server that cannot check
+\ rejects the connection. The setting follows the options the conninfo states,
+\ so it wins over theirs and keeps the rest. Options a service file or
+\ PGOPTIONS holds are never sent: libpq reads them only for unset options, and
+\ these are always set.
 : CONNECT-START ( str str -- connection )
    {: s:str ps:str :}
    OP-START
    NOTICE TASK:CALLER-CONTEXT FFI-CB:ENTRY {: proc:n :}
    CLAIM-CONN-SLOT {: n:n :}
    n FILL-CONN-SLOT
-   s n [: STAGE-CONNINFO ;] STAGE
-   ps n [: STAGE-LOGIN ;] STAGE
+   s ps n STAGE
    n LOGIN-ARRAYS 1 LIB-CONNECT-START-PARAMS {: pg :}
    n ARENA-RELEASE
    pg NULL-ADDR? if n RELEASE-CONN-SLOT E-CONNECT throw then
@@ -2136,9 +2194,10 @@ public
 
 
 \ ABANDON closes without the cancel and without waiting on the network: the
-\ pending statement, if any, runs on the server to its end or its
-\ statement_timeout. For a cleanup under HALT or a failure that must not
-\ wait on the server, whatever the connection's bound.
+\ pending statement, if any, runs on the server until it ends or its backend
+\ finds the client gone, within about a second (CONNECT-START). For a cleanup
+\ under HALT or a failure that must not wait on the server, whatever the
+\ connection's bound.
 : ABANDON ( connection -- )
    CONN-SLOT FINISH-SLOT ;
 

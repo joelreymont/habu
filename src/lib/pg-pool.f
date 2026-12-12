@@ -49,10 +49,9 @@
 \ borrower connecting when it joined; one told to connect that is rejected
 \ 53300 had none.
 \
-\ Every session the pool makes checks for its client each second
-\ (client_connection_check_interval, which needs PostgreSQL 14 on Linux, 15
-\ elsewhere). A dropped connection's session runs on, holding the server's
-\ room and its locks, until the server ends it. So the pool shuts the
+\ Every session checks for its client each second. A dropped connection's
+\ session runs on, holding the server's room and its locks, until the server
+\ ends it. So the pool shuts the
 \ socket's write side, which the server reads as its client gone, and starts
 \ a task of the connection's own that reads the socket to end of file,
 \ discarding what arrives: the session never waits to send, so it ends
@@ -790,17 +789,8 @@ SINK-LEN SCRATCH-BUFFER: SINK
    0 b BORROW-CONN !
    p LOCK p LOSE p UNLOCK ;
 
-: COMMAND-OK ( PG:result -- PG:result )
-   OUTCOME MATCH outcome
-      ok OF ENDOF
-      rows OF E-EXEC throw ENDOF
-      failed OF drop drop E-EXEC throw ENDOF
-   ;MATCH ;
-
-\ The pool's client check, then the caller's setup.
+\ The caller's setup; pg.f's connect already set the client check.
 : PREPARE ( ^borrow -- ) {: b:^ :}
-   b HELD s" set client_connection_check_interval = 1000"
-   [: COMMAND-OK ;] WITH-RESULT
    b HELD b POOL-OF POOL-REC-SETUP @ execute ;
 
 \ A throw or a halt out of it ends the borrow outside the table, with its
