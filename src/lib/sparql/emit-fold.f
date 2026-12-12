@@ -96,7 +96,12 @@
 \ variable the bindings so far bind and have a given end, a derived table
 \ having one, else bind one, else have a given end, else of all, as
 \ PostgreSQL plans together only join_collapse_limit FROM items, in written
-\ order. A walk with a given end ranks as a triple of its ends. Another
+\ order. A triple's end, though not a fetch's or a walk's own, is given too
+\ where a FILTER of the group sets it `=` to a constant or IN constants, as a
+\ one-variable VALUES becomes: written after the level, the FILTER cuts the
+\ triple's rows only in the level's head, so a run started elsewhere may
+\ leave it in a fence and cost by the rows of its start.
+\ A walk with a given end ranks as a triple of its ends. Another
 \ comes after the items that bind always a variable the bindings so far
 \ bind and before the others where they bind an end of it, else after all.
 \ Of the others, one that variables the items bind always lead from to a
@@ -424,28 +429,36 @@ private
       state at NODE-B@
    repeat drop true ;
 
-\ Whether conjunct e, through `&&`, is `=` of a variable of cols and a
-\ constant, or IN of one and constants, which a VALUES of it becomes.
-: EQUALS-CONSTANT? ( ^plan ^VEC:vector<binding> n -- bool )
-   {: plan cols:^ e:n :}
+\ Whether conjunct e, through `&&`, is `=` of variable v and a constant, or
+\ IN of it and constants, which a VALUES of it becomes.
+: EQUALS-CONSTANT? ( ^plan n n -- bool )
+   {: plan v:n e:n :}
    plan TREE {: state :}
    state e OP-AND OP? if
-      plan cols state e NODE-A@ RECURSE if true exit then
-      plan cols state e NODE-B@ RECURSE exit
+      plan v state e NODE-A@ RECURSE if true exit then
+      plan v state e NODE-B@ RECURSE exit
    then
    state e OP-IN OP? if
       state state e NODE-B@ ALL-CONSTANT? 0= if false exit then
-      plan state e NODE-A@ FOUND-VAR {: w:n :}
-      w 0< if false exit then
-      cols w FIND-VAR -1 > exit
+      plan state e NODE-A@ FOUND-VAR v = exit
    then
    state e OP-EQ OP? 0= if false exit then
    state e NODE-A@ state e NODE-B@ {: a:n b:n :}
-   state b CONSTANT? if plan a FOUND-VAR else
-      state a CONSTANT? if plan b FOUND-VAR else -1 then
-   then {: v:n :}
+   state b CONSTANT? if plan a FOUND-VAR v = exit then
+   state a CONSTANT? if plan b FOUND-VAR v = exit then
+   false ;
+
+\ Whether a FILTER of the folding group fixes variable v, -1 for none, to
+\ constants as EQUALS-CONSTANT? says.
+: FILTER-FIXED? ( ^plan n -- bool )
+   {: plan v:n :}
    v 0< if false exit then
-   cols v FIND-VAR -1 > ;
+   plan GROUP-FILTERS MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: fs:^ :}
+   plan TREE {: state :}
+   fs VEC:COUNT 0 ?do
+      plan v state fs i VEC:AT @ NODE-A@ EQUALS-CONSTANT? if true unloop exit then
+   loop false ;
 
 \ Whether the fixes give v a constant PostgreSQL pushes into each branch: a
 \ BIND's or equality's term, or a one-row VALUES column; not a verdict.
@@ -483,12 +496,7 @@ private
    {: plan cols:^ r:^ :}
    plan cols FIXED-COLUMN? if true exit then
    cols r RELATION-BINDINGS @ KNOWN-END? if true exit then
-   plan GROUP-FILTERS MATCH nullable none OF false exit ENDOF some OF ENDOF
-   ;MATCH {: fs:^ :}
-   fs VEC:COUNT 0 ?do
-      plan cols plan TREE fs i VEC:AT @ NODE-A@ EQUALS-CONSTANT?
-      if true unloop exit then
-   loop false ;
+   cols VEC:COUNT 0 ?do plan cols i VEC:AT BINDING-VAR @ FILTER-FIXED? if true unloop exit then loop false ;
 
 \ Whether the group union of columns cols, folded into r, is row-free, in
 \ no walk's steps and has no given end, as the header's rule asks.
@@ -2628,11 +2636,15 @@ ENUM fold-on
    plan PLAN-LINKS @ var VEC:AT @ s = if true exit then
    plan r var BOUND-NOW? ;
 
+\ Whether the item has a given end, as a run's order counts it: any but a
+\ joined triple, which needs its subject or object GIVEN? or FILTER-FIXED?.
 : GIVEN-END? ( ^plan ^item -- bool )
    {: plan it:^ :}
    it JOINED-TRIPLE? 0= if true exit then
    plan it 0 ITEM-PART GIVEN? if true exit then
-   plan it 2 ITEM-PART GIVEN? ;
+   plan it 2 ITEM-PART GIVEN? if true exit then
+   plan plan it 0 ITEM-PART FOUND-VAR FILTER-FIXED? if true exit then
+   plan plan it 2 ITEM-PART FOUND-VAR FILTER-FIXED? ;
 
 : WALK-ITEM? ( ^item -- bool ) ITEM-KIND @ KIND-PATH KIND-EQ ;
 

@@ -6781,6 +6781,30 @@ private
    q VEC:BYTES STAR-STORE al PAIR-SQL {: a:str :}
    a s" OFFSET 0) AS t42 CROSS JOIN LATERAL (SELECT t47.v34 AS v34" STR:COUNT-SUB 1 T= ;
 
+\ A VALUES kept as IN gives its variable's reader a given end: the run
+\ starts at it, first in the level's head, where it otherwise starts at ?x's
+\ constant object and the reader, bound through the ninth table, joins in
+\ a fence the IN is written after.
+: TEST-VALUES-RUN ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a run starts at the reader of a VALUES kept as IN, in no fence" T-LABEL
+   s" SELECT ?x WHERE { VALUES ?v { <urn:a> } ?z <urn:r> ?v . ?x <urn:q> <urn:c> . ?x <urn:p1> ?o1 . ?x <urn:p2> ?o2 . ?x <urn:p3> ?o3 . ?x <urn:p4> ?o4 . ?x <urn:p5> ?o5 . ?x <urn:p6> ?o6 . ?x <urn:p7> ?o7 . ?x <urn:p8> ?z }"
+   STAR-STORE al PAIR-SQL {: a:str :}
+   a s" FROM (SELECT t1.o AS v1, t2.s AS v2 FROM t.f AS t1 CROSS JOIN t.f AS t2 CROSS JOIN t.f AS t3 " STR:COUNT-SUB 1 T=
+   a s" FROM (SELECT t1.o AS v1, " STR:COUNT-SUB 1 T=
+   a s"  WHERE t9.v1 IN (t.id($12))) AS t13" STR:COUNT-SUB 1 T= ;
+
+\ A FILTER IN of constants gives its variable's reader a given end as the
+\ VALUES it spells does: the run starts at the reader, first in the level's
+\ head and in no LATERAL, and the IN reads the head's column.
+: TEST-FILTER-RUN ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a run starts at the reader a FILTER IN fixes, in no fence" T-LABEL
+   s" SELECT ?x WHERE { ?z <urn:r> ?v . FILTER(?v IN (<urn:a>)) ?x <urn:q> <urn:c> . ?x <urn:p1> ?o1 . ?x <urn:p2> ?o2 . ?x <urn:p3> ?o3 . ?x <urn:p4> ?o4 . ?x <urn:p5> ?o5 . ?x <urn:p6> ?o6 . ?x <urn:p7> ?o7 . ?x <urn:p8> ?z }"
+   STAR-STORE al PAIR-SQL {: a:str :}
+   a s" FROM (SELECT t1.o AS v1, " STR:COUNT-SUB 1 T=
+   a s"  WHERE t9.v1 IN (t.id($12))) AS t13" STR:COUNT-SUB 1 T= ;
+
 \ A level of seven tables holds an EXISTS conjunct reading its row beside
 \ one reading none, which PostgreSQL runs apart and so is not counted.
 : TEST-EXISTS-PARTS-WINDOW ( ^ARENA:arena -- ) {: arena:^ :}
@@ -10285,7 +10309,7 @@ private
    s" a FILTER its own tests already hold makes no copy" T-LABEL
    s" ?st <urn:live> <urn:yes> ; <urn:of> ?shown ; <urn:live> ?l FILTER(?l = <urn:yes>)"
    al GATE-SQL
-   s"  CROSS JOIN LATERAL (SELECT K1 AS v8 OFFSET 0) AS t5 CROSS JOIN LATERAL (SELECT * FROM (SELECT u.id AS c1, u.s AS c2, u.live AS c3 FROM t.fact_rows AS u WHERE u.ok) AS t6 WHERE t5.v8 = t6.c2 UNION ALL SELECT * FROM (SELECT u.id AS c1, u.s AS c2, u.live AS c3 FROM t.fact_rows AS u WHERE u.ok) AS t6 WHERE t5.v8 IS NULL AND (t5.v8 IS NULL OR t5.v8 = t6.c2)) AS t6 WHERE t6.c3 = t.id($3) AND t6.c1 IS NOT NULL AND t6.c2 IS NOT NULL"
+   s"  CROSS JOIN LATERAL (SELECT K1 AS v8 OFFSET 0) AS t5 CROSS JOIN LATERAL (SELECT * FROM (SELECT u.id AS c1, u.live AS c2, u.s AS c3 FROM t.fact_rows AS u WHERE u.ok) AS t6 WHERE t5.v8 = t6.c3 UNION ALL SELECT * FROM (SELECT u.id AS c1, u.live AS c2, u.s AS c3 FROM t.fact_rows AS u WHERE u.ok) AS t6 WHERE t5.v8 IS NULL AND (t5.v8 IS NULL OR t5.v8 = t6.c3)) AS t6 WHERE t6.c2 = t.id($3) AND t6.c1 IS NOT NULL AND t6.c3 IS NOT NULL"
    T$=
    s" nor does a FILTER that calls EXISTS" T-LABEL
    s" ?shown <urn:q> ?z FILTER EXISTS { ?z <urn:q> ?shown }" al GATE-TEXT
@@ -11709,7 +11733,8 @@ private
    [: TEST-TABLELESS-PAST ;] ARENA:WITH [: TEST-EXISTS-PAST ;] ARENA:WITH
    [: TEST-STAR-FENCES ;] ARENA:WITH [: TEST-EXISTS-PARTS-WINDOW ;] ARENA:WITH
    [: TEST-STAR-GROUP ;] ARENA:WITH [: TEST-GROUP-ROW ;] ARENA:WITH
-   [: TEST-RUNS-GROUP ;] ARENA:WITH
+   [: TEST-RUNS-GROUP ;] ARENA:WITH [: TEST-VALUES-RUN ;] ARENA:WITH
+   [: TEST-FILTER-RUN ;] ARENA:WITH
    [: TEST-OPTIONAL-FENCES ;] ARENA:WITH [: TEST-NESTED-FENCES ;] ARENA:WITH
    [: TEST-FENCE-SPREAD ;] ARENA:WITH [: TEST-CHAIN-LEVEL ;] ARENA:WITH
    [: TEST-SUBQUERY-OPTIONAL ;] ARENA:WITH [: TEST-WHOLE-OPTIONAL ;] ARENA:WITH
