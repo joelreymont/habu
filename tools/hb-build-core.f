@@ -31,6 +31,9 @@ require src/lib/build-out.f
 require src/lib/le.f
 require src/lib/heap.f
 require src/lib/vector.f
+require src/lib/process.f
+require src/lib/process-env.f
+require src/lib/process-command.f
 require src/core/include.f
 require src/habu/boot-files.f
 require src/compiler/target/model.f
@@ -348,6 +351,49 @@ TYPED-VARIABLE RECORD-CELL nullable<VEC:vector<u8>>   \ an inputs file's bytes w
    END-DIR diru >str s" end.f" END-PATH FS:JOIN-PATH END-U ! ;
 
 
+create GIT-PATH PATH-CAP allot
+create REVISION-PATH PATH-CAP allot
+create REVISION 64 allot
+variable REVISION-U
+
+: HEX-BYTE? ( n -- bool ) {: c:n :}
+   c 48 >= c 57 <= and  c 97 >= c 102 <= and or ;
+
+: REVISION! ( str -- ) {: s:str :}
+   s STR:TRIM {: id:str :}
+   id STR:LEN {: n:n :}
+   n 40 <> n 64 <> and if exit then
+   n 0 ?do id STR:DATA i + c@ HEX-BYTE? 0= if unloop exit then loop
+   id STR:DATA REVISION n BYTE-COPY
+   n REVISION-U ! ;
+
+: ASK-GIT ( n CMD:command -- CMD:command ) swap {: u:n :}
+   SOURCE-ROOT:ENGINE$ CMD:CWD!
+   s" rev-parse" CMD:ARG+ s" --verify" CMD:ARG+
+   s" HEAD" CMD:ARG+
+   GIT-PATH u >str 5000 >MS CMD:RUN-OUTCOME
+   MATCH PROCESS:ending
+      exited OF 0= if CMD:OUT$ REVISION! then ENDOF
+      signaled OF drop ENDOF
+      timeout OF ENDOF
+   ;MATCH ;
+
+: TAKE-REVISION ( -- )
+   0 REVISION-U !
+   SOURCE-ROOT:ENGINE$ s" .git" REVISION-PATH FS:JOIN-PATH
+   REVISION-PATH swap >str FS:TRY-LSTAT if
+      s" git" GIT-PATH FIND-EXECUTABLE MATCH option
+         none OF ENDOF
+         some OF ['] ASK-GIT CMD:WITH-COMMAND ENDOF
+      ;MATCH
+      exit
+   then
+   SOURCE-ROOT:ENGINE$ s" REVISION" REVISION-PATH FS:JOIN-PATH
+   REVISION-PATH swap >str {: file:str :}
+   file FS:FILE? if
+      file GIT-PATH 128 FS:READ-ALL GIT-PATH swap >str REVISION!
+   then ;
+
 \ The end file states the build's registry entries and each file's run of records,
 \ then the installs and, under --repl, MAIN as hb's entry.
 : END-WRITE ( n bool -- )
@@ -359,6 +405,11 @@ TYPED-VARIABLE RECORD-CELL nullable<VEC:vector<u8>>   \ an inputs file's bytes w
    s\" REQUIRE-REG:PERSIST\n" TEXT+
    SPANS+
    s\" REQUIRES:PERSIST\nRUNTIME:INSTALL\n" TEXT+
+   entry 0= REVISION-U @ 0<> and if
+      s\" s\\\" " TEXT+
+      REVISION REVISION-U @ >str TEXT+
+      s\" \" COMMAND-LINE:BUILD-REVISION!\n" TEXT+
+   then
    POSIX? if s\" PROFILER:INSTALL\n" TEXT+ then
    entry if s\" ' MAIN APP-ENTRY:XT-CELL!\n" TEXT+ then
    END$ 0 TEXT TEXT-U @ >str WRITE-CHANGED
@@ -740,6 +791,7 @@ public
    {: out target:RTARGET:resolved-target :}
    target REJECT-PROGRAM-ONLY
    out OUT-Q !
+   TAKE-REVISION
    true target KERNEL-BUILD  ENGINE-END!
    s" engine" target ['] ENGINE-BODY LINK ;
 

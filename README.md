@@ -22,6 +22,12 @@ the compiler, and the PTX error codes in `src/lib/error.f`.
 
 ## Quick start
 
+Report the engine's semantic version and the source commit embedded at build
+time with `bin/hb --version`. The commit comes from the source checkout's Git
+HEAD, or the source tree's `REVISION` file when built without Git metadata.
+Unversioned source reports `unknown` for the commit. Local edits do not change
+the checkout's Git commit.
+
 Start the checked REPL:
 
 ```sh

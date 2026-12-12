@@ -45,6 +45,16 @@ $5C constant BACKSLASH
 $20 constant BLANK
 
 create NL $0A c,
+create BUILD-REVISION 64 allot
+variable BUILD-REVISION-U
+
+: VERSION$ ( -- str ) s" 1.0.0" ;
+
+: SHOW-VERSION ( -- )
+   s" hb " type VERSION$ type s"  (" type
+   BUILD-REVISION-U @ dup 0= if drop s" unknown"
+   else BUILD-REVISION swap >str then type
+   s" )" type cr ;
 
 ENUM route load plain ;ENUM
 
@@ -65,7 +75,7 @@ ENUM route load plain ;ENUM
 \ The usage help lists the routes ROUTE knows.
 : USAGE-HELP ( -- )
    REJECTION:HELP
-   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process; hb --root NAME=DIR, repeatable, before any of these names a source root the program reads with SOURCE-ROOT:NAMED; on Linux, hb --memory-profile FILE before any of these records the program's memory by caller into FILE"
+   s" usage: hb --version, hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process; hb --root NAME=DIR, repeatable, before any of these names a source root the program reads with SOURCE-ROOT:NAMED; on Linux, hb --memory-profile FILE before any of these records the program's memory by caller into FILE"
    REJECTION:EMIT-STR ;
 
 : USAGE ( str -- ) {: flag:str :}
@@ -375,6 +385,9 @@ variable PROFILE-N
    APP? if
       [: APP-RUN ;] ERROR:TOP-LEVEL
    else
+      ARGC 2 = if
+         ARGV-BASE 1 ARG s" --version" STR:= if SHOW-VERSION exit then
+      then
       TAKE-FLAGS if [: CHECK-ROUTED ;] ERROR:TOP-LEVEL exit then
       ARGC 1 > if [: ARGV-BASE ARGC RUN ;] ERROR:TOP-LEVEL exit then
    then
@@ -386,6 +399,12 @@ variable PROFILE-N
    s" " EXIT-STATUS:SUCCESS die ;
 
 public
+
+\ The build's end file sets this in the image, never at process startup.
+: BUILD-REVISION! ( str -- ) {: s:str :}
+   s STR:LEN 64 min {: n:n :}
+   s STR:DATA BUILD-REVISION n BYTE-COPY
+   n BUILD-REVISION-U ! ;
 
 \ Install MAIN as the entry the engine boot calls.
 : INSTALL ( -- )

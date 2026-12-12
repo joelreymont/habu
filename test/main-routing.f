@@ -91,6 +91,14 @@ DYNAMIC-BUFFER PADDED u8
    S\" s\" PIPE\" type cr\n" [: ;] RUN
    S\" PIPE\n" s" no args reads stdin" PASS ;
 
+\ A standalone engine flag does not read or run its stdin.
+: VERSION ( -- )
+   S\" s\" PIPE\" type cr\n" [: s" --version" GE-ARG+ ;] RUN
+   s" version reports without running stdin" GE-EXPECT-OK
+   s" hb " s" version names the engine" GE-EXPECT-OUT-HAS
+   s" PIPE" s" version does not interpret its stdin" GE-EXPECT-OUT-LACKS
+   s" " s" version writes no diagnostics" GE-EXPECT-ERR ;
+
 : STACK-SCOPE ( -- )
    s" " [: STACK-ARG ;] RUN
    70 s" root file closes the user stack" GE-EXPECT-RC
@@ -236,7 +244,7 @@ public
    ROOTS-APP-SRC$ SB$ FS:WRITE-ALL
    s" zen-a" ZEN-DIR$ FS:MAKE-DIRS  s" zen-a/seen.f" ZEN-DIR$ S\" : SEEN ( -- ) s\" A\" type cr ;\n" FS:WRITE-ALL
    s" zen-b" ZEN-DIR$ FS:MAKE-DIRS  s" zen-b/seen.f" ZEN-DIR$ S\" : SEEN ( -- ) s\" B\" type cr ;\n" FS:WRITE-ALL
-   PLAIN LOAD-ROUTE ODD-LOAD NO-ARGS STACK-SCOPE LONG-STDIN
+   PLAIN LOAD-ROUTE ODD-LOAD NO-ARGS VERSION STACK-SCOPE LONG-STDIN
    CHECK-STDIN CHECK-LOAD CHECK-USAGE CHECK-BUILT
    ROOTS-LOAD ROOTS-USAGE ROOTS-BUILT
    GT-CLEANUP
