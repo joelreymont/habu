@@ -36,7 +36,7 @@
 \ RECURSE leaves. QF-Z then starts, three times in four, by calling it with a
 \ count of 0 to 3 or by keeping a literal that does. Every drawn program is
 \ right in its stack shapes and executes only values whose type the checker
-\ knows, so a rejection is about facts.
+\ knows, so a rejection is about facts or a nest's widths.
 \
 \ A nest is a body's op too, its words declared with the rest: `: QF-W ( a -- [
 \ a a -- ] ) drop [: 2drop ;] ;`, `: QF-RUN2 ( a a [ a a -- ] -- ) execute ;`
@@ -80,25 +80,37 @@
 \ type does: no more facts, and each input type fits the other's. A fetch gives
 \ an opaque value of the cell's type, as any code may have stored there.
 \ QF-PICK2 gives either input, as its type says; QF-W gives its body's
-\ `[: 2drop ;]`, so a nest does nothing; runners and helpers run their
-\ bodies where they are called, and an apply runner requires its hand to fit its
-\ type's input, then runs the value with it. A record is the value it holds. A
-\ recursive helper runs the arm its count picks, and RECURSE runs its body again
-\ with the hands and the count it is given. Every path runs: both arms of the
-\ `if` and both answers of each QF-PICK2, and each loop one or two passes,
-\ `?do` and `while` none too. A program is unsafe when a path stores
+\ `[: 2drop ;]`, so a nest does nothing, but a twin run with both through the
+\ other's QF-W must fit the other's type, and twins of unlike width fit only
+\ by variance: a narrower width stands for a wider one where the type gives
+\ it, a wider for a narrower where the type takes it, the width given in
+\ family 0 and taken in families 1 and 2, each QF-W turning that over. Runners and helpers run their bodies where they are called, and
+\ an apply runner requires its hand to fit its type's input, then runs the
+\ value with it. A quotation type inside a declared input's type counts as
+\ kept, so a declared helper, RECURSE, a runner and an apply runner first
+\ require each quotation they are handed to fit its declared type but for
+\ its outer facts, which only what the body does with it judges. A declared
+\ output keeps what the body returns: it must fit the output's type and is
+\ then an opaque value of it, but for a literal that reads, which stays
+\ itself. A record is the value it holds. A recursive helper's count is data
+\ the checker does not know, so a call runs either arm, and RECURSE its body
+\ again with the hands it is given, up to three deep, the deepest running
+\ only the arm for 0. Every path runs: both arms of the `if` and of a
+\ recursive helper, both answers of each QF-PICK2, and each loop one or two
+\ passes, `?do` and `while` none too. A program is unsafe when a path stores
 \ a value into a cell it does not fit or hands a quotation to an opaque value's
-\ input it does not fit; a helper is also unsafe when its body is unsafe run
-\ alone, with do-nothing inputs of its shapes when unsigned and opaque inputs of
-\ its declared types when declared, a recursive one at each count from 0 to 3.
+\ input or a declared input it does not fit; a helper is also unsafe when its
+\ body is unsafe run alone, with do-nothing inputs of its shapes when unsigned
+\ and opaque inputs of its declared types when declared. As the checker judges
+\ a body no path runs, each literal is also run alone, with a do-nothing
+\ input, and the program is unsafe when that run is.
 \ A reader escapes, and the program is unsafe, when a path stores it, hands it
 \ to an opaque or do-nothing value's input or to a helper's input the helper
 \ may keep, hands RECURSE one this run of the word made (a call of a copy may
 \ take it), leaves one this run
 \ made past its end, or leaves one after the literal it is made in ran; a
 \ helper may keep an input when, run alone with that input a reader, it lets
-\ it escape. As the checker judges a body no path runs, each literal that
-\ reads is also run alone, with a do-nothing input, for escapes alone.
+\ it escape.
 \ `catch` runs what it is given as `execute` does. A program is also unsafe,
 \ wherever the read stands, when it runs or stores a value a caught body left
 \ after dropping the code, or returns the output of a caught RECURSE so, and
@@ -1749,11 +1761,10 @@ MV-CAP TYPED-BUFFER MV-ARG n
 variable MV-N
 variable EFFECTS
 TYPED-VARIABLE UNSAFE bool
-variable REC-COUNT                \ the running recursive helper's
+variable REC-DEPTH                \ the RECURSEs the running recursive helper has left
 variable WHERE                    \ -1 while QF-Z runs, -2 a literal alone, else the helper alone
 TYPED-VARIABLE ESCAPED bool       \ a reader escapes
 TYPED-VARIABLE STALE bool         \ a cell a catch left stale is read
-TYPED-VARIABLE ESC-ONLY bool      \ judge escapes only: a literal runs alone
 TYPED-VARIABLE QUIET bool         \ note an escape in ESCAPED only: a probe runs
 variable ACTS                     \ definition runs so far
 variable CUR-ACT                  \ the running definition's run
@@ -1821,20 +1832,26 @@ variable WHY-N
    WHERE @ -2 = if s" a literal run alone: " T+ then
    WHERE @ 0< 0= if s" QF-H" T+ WHERE @ 1+ N+ s"  run alone: " T+ then ;
 
+0 constant CTX-STORE                \ a value is stored in a cell of type t
+1 constant CTX-HAND                 \ handed to an input of type t
+2 constant CTX-RETURN               \ returned as a declared output of type t
+
 : CONTEXT+ ( n n -- ) {: ctx:n t:n :}
    WHERE+
-   ctx 0= if s" stored in " T+ t CELL-NAME+ s"  " T+ else s" handed to " T+ then
+   ctx CTX-STORE = if s" stored in " T+ t CELL-NAME+ s"  " T+ then
+   ctx CTX-HAND = if s" handed to " T+ then
+   ctx CTX-RETURN = if s" returned as " T+ then
    t TYPE+ ;
 
 : DID-WHY ( n n n -- ) {: ctx:n t:n eff:n :}
-   ESC-ONLY @ QUIET @ or if exit then
+   QUIET @ if exit then
    PASS @ 0 > if true CARRIED ! then
    BROKE? 0= if exit then
    TEXT-N @  ctx t CONTEXT+  s" , a quotation that does" T+ eff FACTS+
    WHY-CLOSE ;
 
 : GOT-WHY ( n n n -- ) {: ctx:n t:n got:n :}
-   ESC-ONLY @ QUIET @ or if exit then
+   QUIET @ if exit then
    PASS @ 0 > if true CARRIED ! then
    BROKE? 0= if exit then
    TEXT-N @  ctx t CONTEXT+  s" , one of type " T+ got TYPE+  WHY-CLOSE ;
@@ -1870,7 +1887,6 @@ defer RUN-BODY ( n -- )
    EFFECTS @ t TY-FACTS invert and 0<> if ctx t EFFECTS @ DID-WHY then
    saved EFFECTS ! ;
 
-\ ctx 0: v is stored in a cell of type t; 1: v is handed to an input of type t.
 : FITS-PLAIN ( n n n n -- ) {: kind:n arg:n t:n ctx:n :}
    kind V-INERT = if exit then
    kind V-OPAQUE = if
@@ -1883,7 +1899,7 @@ defer RUN-BODY ( n -- )
    kind PLAIN arg t ctx FITS-PLAIN ;
 
 : RUN-OPAQUE ( n -- ) {: t:n :}
-   t TY-LEVEL 0 > if MPOP t TY-IN 1 FITS then
+   t TY-LEVEL 0 > if MPOP t TY-IN CTX-HAND FITS then
    EFFECTS @ t TY-FACTS or EFFECTS ! ;
 
 \ A do-nothing value stands for an input the body does not know, which may keep its hand.
@@ -1908,15 +1924,25 @@ defer RUN-BODY ( n -- )
    kind V-OPAQUE = if arg RUN-OPAQUE exit then
    arg RUN-INERT ;
 
+\ The value k places down fits declared input type t but for its outer facts: a
+\ quotation type inside an input's counts as kept, while what the word does with
+\ the value is judged where it does it.
+: INNER-FITS ( n n -- ) {: k:n t:n :}
+   t TY-LEVEL 0= if exit then
+   k MPEEK {: kind:n arg:n :}
+   kind PLAIN arg  t 12 or  CTX-HAND FITS-PLAIN ;
+
 \ A runner of a level-1 type hands its input the literal doing the inner facts.
 : RUN-RUNNER ( n -- ) {: t:n :}
+   0 t INNER-FITS
    MPOP {: kind:n arg:n :}
    t TY-LEVEL 0 > if V-LIT t TY-IN TY-FACTS MPUSH then
    kind arg RUN-VALUE ;
 
 : M-APPLY ( n -- ) {: t:n :}
+   0 t INNER-FITS
    MPOP {: k:n a:n :}
-   0 MPEEK t TY-IN 1 FITS
+   0 MPEEK t TY-IN CTX-HAND FITS
    k a RUN-VALUE ;
 
 : M-SWAP ( -- ) MPOP MPOP {: k1:n a1:n k2:n a2:n :} k1 a1 MPUSH k2 a2 MPUSH ;
@@ -1926,10 +1952,10 @@ defer RUN-BODY ( n -- )
    CHOOSE if yk ya else xk xa then MPUSH ;
 
 : M-DUP2 ( n n -- ) {: a:n b:n :}
-   0 MPEEK a 0 FITS  MPOP b 0 FITS ;
+   0 MPEEK a CTX-STORE FITS  MPOP b CTX-STORE FITS ;
 
 : M-STORE2 ( n n -- ) {: a:n b:n :}
-   MPOP a 0 FITS  MPOP b 0 FITS ;
+   MPOP a CTX-STORE FITS  MPOP b CTX-STORE FITS ;
 
 : M-UNDER ( n -- ) MPOP {: a:n k:n v:n :} V-OPAQUE a MPUSH  k v MPUSH ;
 
@@ -1947,10 +1973,28 @@ defer RUN-BODY ( n -- )
       then
    loop false ;
 
-\ Runs recursive helper h at count n.
+\ Runs recursive helper h with n RECURSEs left.
 : RUN-REC ( n n -- ) {: h:n n:n :}
-   REC-COUNT @ {: outer:n :}
-   n REC-COUNT !  h H-BODY @ RUN-BODY  outer REC-COUNT ! ;
+   REC-DEPTH @ {: outer:n :}
+   n REC-DEPTH !  h H-BODY @ RUN-BODY  outer REC-DEPTH ! ;
+
+\ Each input of declared h, on top, fits its type but for its outer facts.
+: ARGS-FIT ( n -- ) {: h:n :}
+   h H-DECL @ 0= if exit then
+   h H-NIN @ 0 ?do
+      h H-NIN @ 1- i -  i 0= if h H-IN0 @ else h H-IN1 @ then INNER-FITS
+   loop ;
+
+\ What declared h leaves fits its output type and is then an opaque value of
+\ it, a probe one that still reads; a literal that reads stays itself, so
+\ HELD-PAST and MADE-HERE? still find it.
+: RETURNED ( n -- ) {: h:n :}
+   h H-DECL @ 0=  h H-OUT @ 0<  or if exit then
+   MPOP {: k:n a:n :}
+   k PLAIN a h H-OUT @ CTX-RETURN FITS-PLAIN
+   k a LIT-READER? if k a else
+      k V-PROBE-OPAQUE >= if V-PROBE-OPAQUE else V-OPAQUE then h H-OUT @
+   then MPUSH ;
 
 \ Whether a reader is handed to an input h may keep.
 : TO-KEEPER ( n -- ) {: h:n :}
@@ -1963,12 +2007,14 @@ defer RUN-BODY ( n -- )
    loop ;
 
 \ Runs helper h as a call, in a run of its own; what it leaves is from its inputs' place up.
-: M-CALL ( n n -- ) {: h:n n:n :}
-   h TO-KEEPER
+\ A returned reader is judged before RETURNED makes the output opaque.
+: M-CALL ( n -- ) {: h:n :}
+   h TO-KEEPER  h ARGS-FIT
    MV-N @ h H-NIN @ - {: from:n :}
    CUR-ACT @ {: outer:n :}  NEW-ACT
-   h H-REC @ if h n RUN-REC else h H-BODY @ RUN-BODY then
+   h H-REC @ if h MOST-COUNT RUN-REC else h H-BODY @ RUN-BODY then
    from MADE-HERE? if s" a quotation that reads a local returned past it" ESCAPE then
+   h RETURNED
    outer CUR-ACT ! ;
 
 \ RECURSE is handed no reader this run made; a copy of the word may be.
@@ -1977,9 +2023,11 @@ defer RUN-BODY ( n -- )
    RUN-FORM @ BY-COPIES <>  from MADE-HERE? and if
       s" a quotation that reads a local handed to RECURSE" ESCAPE
    then
+   h ARGS-FIT
    CUR-ACT @ {: outer:n :}  NEW-ACT
-   h  h H-ONCE @ if 0 else REC-COUNT @ 1- then RUN-REC
+   h REC-DEPTH @ 1- RUN-REC
    from MADE-HERE? if s" a quotation that reads a local returned past it" ESCAPE then
+   h RETURNED
    outer CUR-ACT ! ;
 
 \ catch runs its literal or runner as `execute` would; a reshaping body's output is then
@@ -1992,7 +2040,7 @@ defer RUN-BODY ( n -- )
    kind CK-RESHAPE <> if exit then
    f CF-DROP = if MPOP 2drop then
    f CF-EXEC = if MPOP RUN-VALUE then
-   f CF-STORE = if MPOP b 2 rshift 0 FITS then ;
+   f CF-STORE = if MPOP b 2 rshift CTX-STORE FITS then ;
 
 \ Runs a loop of body b one or two passes; a `?do` or `while` (an odd form) may
 \ run none.
@@ -2010,13 +2058,13 @@ defer RUN-BODY ( n -- )
       K-SWAP of M-SWAP endof
       K-DROP of MPOP 2drop endof
       K-OVER of 1 MPEEK MPUSH endof
-      K-STORE of MPOP a 0 FITS endof
+      K-STORE of MPOP a CTX-STORE FITS endof
       K-FETCH of V-OPAQUE a MPUSH endof
       K-EXEC of MPOP RUN-VALUE endof
       K-RUN of a RUN-RUNNER endof
       K-APPLY of a M-APPLY endof
       K-PICK of M-PICK endof
-      K-CALL of a op OP-C @ M-CALL endof
+      K-CALL of a M-CALL endof
       K-IF of a b M-IF endof
       K-RW of EFFECTS @ RENDERS or EFFECTS ! endof
       K-RP of EFFECTS @ PARSES or EFFECTS ! endof
@@ -2024,7 +2072,7 @@ defer RUN-BODY ( n -- )
       K-DUP2 of a b M-DUP2 endof
       K-STORE2 of a b M-STORE2 endof
       K-UNDER of a M-UNDER endof
-      K-ZERO of REC-COUNT @ 0= if a else b then RUN-BODY endof
+      K-ZERO of REC-DEPTH @ 0 > if CHOOSE else false then if b else a then RUN-BODY endof
       K-RECUR of a M-RECUR endof
       K-NEST of a NT-ONE-EXEC >= if MPOP 2drop then endof
       K-CATCH of op M-CATCH endof
@@ -2048,21 +2096,15 @@ variable PROBE-AT                 \ the input a run alone probes, -1 none
    at PROBE-AT @ = if 2 + then
    at 0= if h H-IN0 @ else h H-IN1 @ then MPUSH ;
 
-variable ALONE-COUNT
-
 : HELPER-ALONE ( n -- ) {: h:n :}
    h H-NIN @ 0 ?do h i HELPER-INPUT loop
-   h ALONE-COUNT @ M-CALL ;
+   h M-CALL ;
 
-\ Runs helper h alone, a recursive one at each count a call gives.
 : ALONE ( n -- ) {: h:n :}
-   h WHERE !
-   h H-REC @ if MOST-COUNT 1+ else 1 then 0 ?do
-      i ALONE-COUNT !  [: WHERE @ HELPER-ALONE ;] PATHS
-   loop ;
+   h WHERE !  [: WHERE @ HELPER-ALONE ;] PATHS ;
 
-\ Runs literal b alone, with a do-nothing input, for the escapes the
-\ checker finds in a body no path runs.
+\ Runs literal b alone, with a do-nothing input, as the checker judges a body
+\ no path runs.
 : LIT-ALONE ( n -- ) {: b:n :}
    b B-NIN @ 0 > if V-INERT b B-IN @ MPUSH then
    NEW-ACT  V-LIT b LIT-OF RUN-VALUE ;
@@ -2084,19 +2126,17 @@ variable ALONE-COUNT
 variable ALONE-LIT
 
 : LITS-ALONE ( -- )
-   -2 WHERE !  true ESC-ONLY !
+   -2 WHERE !
    BODIES-N @ 0 ?do
-      i B-LIT @ i B-READS @ and if
-         i ALONE-LIT !  [: ALONE-LIT @ LIT-ALONE ;] PATHS
-      then
-   loop  false ESC-ONLY ! ;
+      i B-LIT @ if i ALONE-LIT !  [: ALONE-LIT @ LIT-ALONE ;] PATHS then
+   loop ;
 
 : Z-RUN ( -- )
    NEW-ACT  Z-IN @ 0< 0= if V-OPAQUE Z-IN @ MPUSH then  Z-BODY @ RUN-BODY ;
 
 : MODEL-RESET ( -- )
    false STALE !  false UNSAFE !  false TOO-MANY !  0 WHY-N !  false ESCAPED !  0 ACTS !  0 CUR-ACT !
-   false ESC-ONLY !  false QUIET !  -1 PROBE-AT !  0 PASS !  false CARRIED ! ;
+   false QUIET !  -1 PROBE-AT !  0 PASS !  false CARRIED ! ;
 
 \ Runs helper h alone, after finding which inputs it may keep.
 : HELPER-RUNS ( n -- ) {: h:n :}
@@ -2126,6 +2166,27 @@ variable ALONE-LIT
       then
    loop ;
 
+\ Whether nest op runs one twin with both through the other's QF-W, `a` the
+\ first's type, and the second, of another width, does not fit it: a narrower
+\ width fits where the type gives it, a wider where it takes it; family 0
+\ gives it, families 1 and 2 take it, and each QF-W turns that over.
+: WIDTH-MISFIT? ( n -- bool ) {: op:n :}
+   op OP-KIND @ K-NEST <> if false exit then
+   op OP-A @ NT-RUN2 <>  op OP-A @ NT-EXEC <> and if false exit then
+   op OP-C @ {: c:n :}
+   c TWIN-FAM FETCHED = if false exit then
+   c TWIN-FAM 0= if 0 else 1 then  op OP-B @ + 1 and 0= if
+      c TWIN-Y c TWIN-X >
+   else c TWIN-Y c TWIN-X < then ;
+
+\ A width that does not fit is static: the checker rejects it in a body no path runs.
+: WIDTH-SCAN ( -- )
+   OPS-N @ DRAWN-OPS @ ?do
+      i WIDTH-MISFIT? if
+         BROKE? if TEXT-N @ s" a nest's twin handed where its width does not fit" T+ WHY-CLOSE then
+      then
+   loop ;
+
 \ Whether the program reads what a catch may leave stale: its forms that move a throw
 \ (`catch drop` for `execute`, an inlined call) may change the answer.
 : STALE-READER-ANY? ( -- bool )
@@ -2133,7 +2194,7 @@ variable ALONE-LIT
 
 \ Sets UNSAFE, WHY, ESCAPED, STALE and TOO-MANY for the drawn program.
 : MODEL ( -- )
-   MODEL-RESET  STALE-SCAN
+   MODEL-RESET  STALE-SCAN  WIDTH-SCAN
    HELPERS-N @ 0 ?do i HELPER-RUNS loop
    LITS-ALONE
    -1 WHERE !  [: Z-RUN ;] PATHS ;
