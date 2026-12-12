@@ -181,7 +181,9 @@ and a field typed with `q` takes only pointers made there.
 
 - A row's `str` is one string value, which `s"` gives; a file whose first
   line is `split-str` reads it as `^u8 n`. Unmarked, `s" a" STR:LTRIM` passes
-  (forth.md **Types**).
+  (forth.md **Types**). `s" a\n"` is the four characters as written;
+  `s\" a\n"` reads escapes: `\n`, `\t`, `\r`, `\"`, `\\`, `\xHH`, `\z` for
+  a zero byte (`src/habu/escape.f`).
 - A word reads bytes as `str` and writes them into a `^VEC:vector<u8>`; a
   row never says `^u8 n`. A pointer with an offset or an index is not a
   span; a block of cells or points is one, and passes as `str`.
