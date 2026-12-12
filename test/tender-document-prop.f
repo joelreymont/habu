@@ -1,6 +1,5 @@
-\ Native property-generated Office packages. Run from Habu root after
-\ mkdir -p test-output/tender-office. Every case's path is derived solely
-\ from the draws; replay and shrinking do not depend on a case counter.
+\ Exhaustive baseline Office packages. Run from Habu root after
+\ mkdir -p test-output/tender-office. Each layout/count/flavor appears once.
 \ The TSV is the source-coordinate oracle, not extracted from the package.
 \ These tests prove ZIP/package materialization, not Zen roundtrips.
 require src/lib/property.f
@@ -13,7 +12,6 @@ require src/lib/fmt.f
 package TENDER-DOC-PROP
 private
 
-TYPED-VARIABLE RUN PROP:config
 create PATH 128 allot
 variable PATH-LEN
 
@@ -192,33 +190,24 @@ variable PATH-LEN
    loop
    PATH$ PROP:BUF$ FS:WRITE-ALL ;
 
-: CASE-DRAWS ( -- n n n )
-   2 PROP:RND% {: layout:n :}
-   1 8 PROP:BETWEEN {: count:n :}
-   3 PROP:RND% {: flavor:n :}
-   s" layout=" layout PROP:NOTE-N
-   s" count=" count PROP:NOTE-N
-   s" flavor=" flavor PROP:NOTE-N
-   layout count flavor ;
-
-: WORD-CASE ( -- bool )
-   CASE-DRAWS {: layout:n count:n flavor:n :}
+: GENERATE ( n n n -- )
+   {: layout:n count:n flavor:n :}
    layout count flavor DOCX
-   true layout count flavor MANIFEST true ;
-
-: EXCEL-CASE ( -- bool )
-   CASE-DRAWS {: layout:n count:n flavor:n :}
+   true layout count flavor MANIFEST
    layout count flavor XLSX
-   false layout count flavor MANIFEST true ;
+   false layout count flavor MANIFEST ;
+
+: FLAVORS ( n n -- )
+   {: layout:n count:n :}
+   3 0 ?do layout count i GENERATE loop ;
+
+: COUNTS ( n -- )
+   {: layout:n :}
+   9 1 ?do layout i FLAVORS loop ;
 
 : MAIN ( -- )
-   100 RUN PROP-CONFIG:COUNT !
-   PROP:DEFAULT-SEED RUN PROP-CONFIG:SEED !
-   RUN [: WORD-CASE ;] PROP:CHECK
-   0= if s" DOCX materialization property failed" PROP:FAIL then
-   RUN [: EXCEL-CASE ;] PROP:CHECK
-   0= if s" XLSX materialization property failed" PROP:FAIL then
-   s" tender-office: 100 DOCX and 100 XLSX package cases passed" type cr ;
+   2 0 ?do i COUNTS loop
+   s" tender-office: 48 DOCX and 48 XLSX exhaustive package cases passed" type cr ;
 
 MAIN
 ;package

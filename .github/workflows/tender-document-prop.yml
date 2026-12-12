@@ -16,13 +16,13 @@ jobs:
           curl -fL --retry 3 -o /tmp/hb-seed https://github.com/joelreymont/habu/releases/download/v1.3.0/hb-linux-x86-64
           echo "c9d7bc269f7f7063b92ce93794910321969c4d5ddcb0d0b8ca8db4db1790c48a  /tmp/hb-seed" | sha256sum -c -
           chmod +x /tmp/hb-seed
-      - name: Execute native Habu Office generators
+      - name: Enumerate the original Office template space
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p test-output/tender-office
           /tmp/hb-seed --load test/tender-document-prop.f | tee /tmp/tender-prop.log
-          grep -Fx 'tender-office: 100 DOCX and 100 XLSX package cases passed' /tmp/tender-prop.log
+          grep -Fx 'tender-office: 48 DOCX and 48 XLSX exhaustive package cases passed' /tmp/tender-prop.log
       - name: Independently verify physical source coordinates and text
         shell: bash
         run: |
@@ -95,16 +95,41 @@ jobs:
               counts[fmt] += 1
               layouts[fmt].add(layout)
               pairs += len(rows)
-          assert counts['docx'] and counts['xlsx'], counts
+          expected_manifests = {
+              f'{fmt}-{layout}-{count}-{flavor}.tsv'
+              for fmt in ('docx', 'xlsx') for layout in range(2)
+              for count in range(1, 9) for flavor in range(3)
+          }
+          assert {m.name for m in manifests} == expected_manifests
+          assert counts == {'docx': 48, 'xlsx': 48}, counts
           assert all(v == {'0', '1'} for v in layouts.values()), layouts
           assert set(root.glob('*.docx')) | set(root.glob('*.xlsx')) == {
               m.with_suffix('.' + m.stem.split('-')[0]) for m in manifests
           }
           print(f'Independent OOXML checks passed: {counts}, {pairs} question/slot pairs')
           PY
+      - name: Generate and check diverse Office documents
+        shell: bash
+        run: |
+          set -euo pipefail
+          output=test-output/tender-office-diverse
+          mkdir -p "$output"/{docx,xlsx}
+          for fmt in docx xlsx; do
+            /tmp/hb-seed --load "test/tender-office-diverse-$fmt.f" </dev/null
+            python3 "test/tender-office-diverse-$fmt.py" "$output/$fmt"
+          done
+          replay=$(mktemp -d)
+          mv "$output" "$replay/first"
+          mkdir -p "$output"/{docx,xlsx}
+          for fmt in docx xlsx; do
+            /tmp/hb-seed --load "test/tender-office-diverse-$fmt.f" </dev/null
+          done
+          diff -qr "$replay/first" "$output"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: tender-office-fixtures
-          path: test-output/tender-office/
+          path: |
+            test-output/tender-office/
+            test-output/tender-office-diverse/
           if-no-files-found: warn
