@@ -3224,12 +3224,67 @@ TABLE-BASE UWL   variable UWL-CAP   variable USP
 11 constant UWL-WIDTH
 : UWL-AT ( n -- ^n ) UWL-WIDTH * cells UWL @ + ;
 variable UOK
-variable UF-ACT   variable UF-EXP   variable UF-SET
-variable TAIL-HIT   \ this unify let a declared callable's implicit tail escape
-variable TAIL-SKOLEM   variable TAIL-ROW   \ TAIL-HIT: the held tail and the row it escaped into (HOLD-ESCAPE?)
-variable LIT-HIT   \ this unify met a literal that does not fit its type
-variable LIT-V   variable LIT-T   \ LIT-HIT: the literal's value and the type code it did not fit
-variable CYCLE-HIT   \ this unify met a row cycle at a call's input (U-ROW CALL-CYCLE?)
+
+\ A unify's failure record: the UF capture and every hit flag with its data, one
+\ block of UREC-CELLS cells that a trial copies whole (U-TRIAL).
+25 constant UREC-CELLS
+SCRATCH{
+create UREC UREC-CELLS cells allot
+}SCRATCH
+: UF-ACT ( -- ^n ) UREC ;
+: UF-EXP ( -- ^n ) UREC 1 cells + ;
+: UF-SET ( -- ^n ) UREC 2 cells + ;
+: UF-POSN ( -- ^n ) UREC 3 cells + ;
+\ This unify met a literal that does not fit its type: the literal's value and the type code
+\ it did not fit.
+: LIT-HIT ( -- ^n ) UREC 4 cells + ;
+: LIT-V ( -- ^n ) UREC 5 cells + ;
+: LIT-T ( -- ^n ) UREC 6 cells + ;
+\ This unify met a row cycle at a call's input (U-ROW CALL-CYCLE?).
+: CYCLE-HIT ( -- ^n ) UREC 7 cells + ;
+\ This unify let a declared callable's implicit tail escape: the held tail and the row it
+\ escaped into (HOLD-ESCAPE?).
+: TAIL-HIT ( -- ^n ) UREC 8 cells + ;
+: TAIL-SKOLEM ( -- ^n ) UREC 9 cells + ;
+: TAIL-ROW ( -- ^n ) UREC 10 cells + ;
+\ A `stale<t>` met a type this token's unify demanded. It holds the stale term
+\ read, 0 for none.
+: STALE-HIT ( -- ^n ) UREC 11 cells + ;
+\ -1 when STALE-HIT is the stale row a row var met whole: a step took that
+\ row itself, not a cell of it.
+: STALE-SELF ( -- ^n ) UREC 12 cells + ;
+\ 1 = scoped storage, 2 = scope used as a value type, 3 = a quotation's block part,
+\ 4 = a stored type may hold a linear value, 5 = it hands out an atom or a width
+: SCOPE-HIT ( -- ^n ) UREC 13 cells + ;
+\ Why an undeclared cell or a base address rejected this token's value: a FENCE-
+\ reason, FENCE-OK for none.
+: RAW-FENCE ( -- ^n ) UREC 14 cells + ;
+\ Why a variable met a type it may not take in this token's unify: an MD- code
+\ (MD-ONE-CELL and those beside it), an NLINEAR reason or MD-MEMORY-ARG; 0 for none.
+: CELL-HIT ( -- ^n ) UREC 15 cells + ;
+\ The type the variable met, set with CELL-HIT.
+: CELL-HIT-TYPE ( -- ^n ) UREC 16 cells + ;
+\ The id of the variable that met it, set with CELL-HIT; for MD-STORED-LINEAR,
+\ MEMBERS-LINEAR's answer; for MD-RAW-NARROW, HIT-CELL's answer.
+: ONE-CELL-VAR ( -- ^n ) UREC 17 cells + ;
+\ For MD-CELL-NARROW, the least bytes the variable's mark stores it in.
+: CELL-HIT-MEM ( -- ^n ) UREC 18 cells + ;
+\ The facts a kept quotation has and its slot's type lacks (a back edge's: its loop's start's);
+\ for MD-FACT-EXTRA, those the type has and the quotation lacks.
+: FACT-HIT ( -- ^n ) UREC 19 cells + ;
+\ By FACT-KIND: the input type that lacks FACT-HIT's facts, a quotation its slot hands it to run,
+\ for MD-FACT-EXTRA the facts the quotation has and the type lacks, or 0.
+: FACT-TERM ( -- ^n ) UREC 20 cells + ;
+\ The fact record's kind (MD-FACT-UNSTATED and those beside it), set with FACT-HIT.
+: FACT-KIND ( -- ^n ) UREC 21 cells + ;
+\ The term the failing judgment judged at, and the facts of what that type hands a quotation to run,
+\ which no term may have (a keeper is judged, never widened); 0 for none.
+: FACT-SUBJECT ( -- ^n ) UREC 22 cells + ;
+: FACT-HANDED ( -- ^n ) UREC 23 cells + ;
+\ Which base address rejected a nominal or a pointer in this token's unify:
+\ 0 none, TVK-NULL the null, TVK-DBASE the DATA region.
+: BASE-PTR-HIT ( -- ^n ) UREC 24 cells + ;
+
 \ Entry cell 2. A strict pair unifies by equality or a var's binding, never by
 \ widening. Every pair below a pointee's is a pointee's.
 variable CUR-STRICT
@@ -3239,7 +3294,6 @@ variable CUR-STRICT
 \ Entry cell 3. >= 0 is a slot counted from the TOP of the root expected row; -1
 \ is no position; <= -2 is the root-spine cursor c encoded as -(c+2).
 variable CUR-UPOS
-variable UF-POSN
 
 \ Entry cell 4. A recorded call freezes its specialized rows when the input
 \ spine reaches its open tail, before that tail is bound to the caller's
@@ -4480,8 +4534,6 @@ TABLE-BASE INFLOW-MARK-P   variable INFLOW-MARK-CAP   variable INFLOW-MARK   \ t
    i0 INFLOWS-END ;
 
 SCRATCH{
-variable SCOPE-HIT       \ 1 = scoped storage, 2 = scope used as a value type, 3 = a quotation's block part,
-\ 4 = a stored type may hold a linear value, 5 = it hands out an atom or a width
 variable QUOT-HIT        \ true when the last NO-SCOPE? walk failed at a quotation's block part
 variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable to
 }SCRATCH
@@ -6089,23 +6141,14 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
    0 ;
 
 SCRATCH{
-\ Why a variable met a type it may not take in this token's unify: an MD- code
-\ here or below, an NLINEAR reason or MD-MEMORY-ARG; 0 for none.
+\ CELL-HIT's MD- codes.
 102 constant MD-ONE-CELL     \ a one-cell variable met a declared (T-PARAM) type
 103 constant MD-OFF-STEP     \ a stepped pointee's variable met a layout type
 110 constant MD-MOVED-LINEAR \ a MOVED variable met a one-cell type, or an UNSIZED one a type, that may be linear
 124 constant MD-CELL-NARROW  \ a marked variable met a type narrower than its mark
 131 constant MD-RAW-NARROW   \ an undeclared cell's pointee met bool, char, u16 or u32, or a byte below its mark
-variable CELL-HIT
-\ The type the variable met, set with CELL-HIT.
-variable CELL-HIT-TYPE
-\ The id of the variable that met it, set with CELL-HIT; for MD-STORED-LINEAR,
-\ MEMBERS-LINEAR's answer; for MD-RAW-NARROW, HIT-CELL's answer.
-variable ONE-CELL-VAR
 variable CLAUSE-WALK   \ -1 while CHECK-DOES-RUN walks a does> clause; CHECK-CLEAR zeroes it
 variable DOES-CELL   \ the type variable of the clause's data-field address's pointee
-\ For MD-CELL-NARROW, the least bytes the variable's mark stores it in.
-variable CELL-HIT-MEM
 }SCRATCH
 
 : CELL-HIT! ( n n n -- ) {: code:n t:n vid:n :}
@@ -6708,18 +6751,6 @@ variable NMOFF                           \ its token's offset in the checked tex
    dup ISVAR IF PAY TVK@ TVK-ADDR = ELSE drop RES-FALSE THEN ;
 
 SCRATCH{
-\ Why an undeclared cell or a base address rejected this token's value: a FENCE-
-\ reason, FENCE-OK for none.
-variable RAW-FENCE
-\ The facts a kept quotation has and its slot's type lacks (a back edge's: its loop's start's);
-\ for MD-FACT-EXTRA, those the type has and the quotation lacks.
-variable FACT-HIT
-\ By FACT-KIND: the input type that lacks FACT-HIT's facts, a quotation its slot hands it to run,
-\ for MD-FACT-EXTRA the facts the quotation has and the type lacks, or 0.
-variable FACT-TERM
-\ The term the failing judgment judged at, and the facts of what that type hands a quotation to run,
-\ which no term may have (a keeper is judged, never widened); 0 for none.
-variable FACT-SUBJECT   variable FACT-HANDED
 \ The kinds of fact record FACT-KIND holds, numbered with the MD- block below.
 104 constant MD-FACT-UNSTATED \ a kept quotation has facts its slot's type does not state (FACT-HIT)
 105 constant MD-FACT-INPUT   \ a kept quotation is handed facts its input type does not state (FACT-HIT, FACT-TERM)
@@ -6731,17 +6762,6 @@ variable FACT-SUBJECT   variable FACT-HANDED
 127 constant MD-FACT-EXTRA   \ a type that must match a quotation states facts it does not have (FACT-HIT, FACT-TERM)
 128 constant MD-LOOP-FACTS   \ a loop's back edge carries a quotation with facts its start's lacks (FACT-HIT)
 129 constant MD-FACT-ENTRY   \ a type that must match a quotation differs on running the stated entry (FACT-HIT; FACT-TERM nonzero when the quotation runs it)
-\ The fact record's kind, set with FACT-HIT.
-variable FACT-KIND
-\ Which base address rejected a nominal or a pointer in this token's unify:
-\ 0 none, TVK-NULL the null, TVK-DBASE the DATA region.
-variable BASE-PTR-HIT
-\ A `stale<t>` met a type this token's unify demanded. It holds the stale term
-\ read, 0 for none.
-variable STALE-HIT
-\ -1 when STALE-HIT is the stale row a row var met whole: a step took that
-\ row itself, not a cell of it.
-variable STALE-SELF
 \ Records a stale hit as a cell read; only SELF-STALE-NOTE marks it the row.
 : STALE-HIT! ( n -- ) STALE-HIT !  0 STALE-SELF ! ;
 
@@ -7859,30 +7879,9 @@ variable CALL-MARK
 \ drained, or a rebind's bind past its unlink when U-BIND rejects it.
 variable STEP-MARK
 
-\ A unify's failure record: the UF capture and every hit flag with its data.
-\ UREC-CELLS counts the cells UREC-COPY copies.
-26 constant UREC-CELLS
-: UREC-CELL ( ^n bool ^n -- ^n bool ) {: p:^ back:bool v:^ :}
-   back IF p @ v ! ELSE v @ p ! THEN  p cell+ back ;
-\ Copies the record into the cells at p, or back from them.
-: UREC-COPY ( ^n bool -- )
-   UF-ACT UREC-CELL  UF-EXP UREC-CELL  UF-SET UREC-CELL  UF-POSN UREC-CELL
-   LIT-HIT UREC-CELL  LIT-V UREC-CELL  LIT-T UREC-CELL  CYCLE-HIT UREC-CELL
-   TAIL-HIT UREC-CELL  TAIL-SKOLEM UREC-CELL  TAIL-ROW UREC-CELL
-   STALE-HIT UREC-CELL  STALE-SELF UREC-CELL  SCOPE-HIT UREC-CELL
-   RAW-FENCE UREC-CELL  CELL-HIT UREC-CELL  CELL-HIT-TYPE UREC-CELL
-   ONE-CELL-VAR UREC-CELL  CELL-HIT-MEM UREC-CELL  FACT-HIT UREC-CELL
-   FACT-TERM UREC-CELL  FACT-KIND UREC-CELL  FACT-SUBJECT UREC-CELL
-   FACT-HANDED UREC-CELL  BASE-PTR-HIT UREC-CELL
-   2drop ;
-SCRATCH{
-TABLE-BASE UREC-NOW-P   variable UREC-NOW-CAP
-}SCRATCH
 \ Whether the failure record differs from its copy at p.
 : UREC-MOVED? ( ^n -- bool ) {: p:^ :}
-   UREC-NOW-P UREC-NOW-CAP 1 UREC-CELLS ARENA-ENTRIES-ENSURE
-   UREC-NOW-P @ RES-FALSE UREC-COPY
-   UREC-CELLS 0 ?do  p i cells + @  UREC-NOW-P @ i cells + @ <> IF RES-TRUE unloop EXIT THEN  loop
+   UREC-CELLS 0 ?do  p i cells + @  UREC i cells + @ <> IF RES-TRUE unloop EXIT THEN  loop
    RES-FALSE ;
 
 \ Open trials, innermost last: each saves the trail height, the failure record
@@ -7899,7 +7898,7 @@ TABLE-BASE UTRY   variable UTRY-CAP   variable UTRY-N
    TRAIL-N @ e !  USP @ e cell+ !  HOLD-I-N @ e 2 cells + !
    FORALL-OPEN-N @ e 3 cells + !  INHSET @ e 4 cells + !  STEP-MARK @ e 5 cells + !
    READN @ e 6 cells + !  FAIL-SEEN-N @ e 7 cells + !
-   e 8 cells + RES-FALSE UREC-COPY
+   UREC  e 8 cells +  UREC-CELLS CELLS-COPY
    1 UTRY-N +! ;
 
 : UTRY-TOP ( -- ^n ) UTRY-N @ 1 - UTRY-AT ;
@@ -7915,7 +7914,7 @@ TABLE-BASE UTRY   variable UTRY-CAP   variable UTRY-N
    1 UNIFY-GEN +! ;
 
 \ Gives the failure record back what it held when the innermost trial opened.
-: U-UNFAIL ( -- ) UTRY-TOP {: e:^ :}  e 8 cells + RES-TRUE UREC-COPY  e 7 cells + @ FAIL-SEEN-N ! ;
+: U-UNFAIL ( -- ) UTRY-TOP {: e:^ :}  e 8 cells +  UREC  UREC-CELLS CELLS-COPY  e 7 cells + @ FAIL-SEEN-N ! ;
 
 \ Closes the innermost trial; false takes back all but its failure record.
 : ;U-TRIAL ( bool -- ) 0= IF U-UNDO THEN  -1 UTRY-N +! ;
@@ -10091,7 +10090,7 @@ variable QDEPTH
    0 OK !  -1 FAILSET ! ;
 
 : UF>DIAG ( -- )
-   UF-SET @ IF
+   UF-SET @ 0 <> IF
       UF-ACT @ DF-ACT !  UF-EXP @ DF-EXP !  UF-POSN @ DPOS !
    ELSE
       0 DF-ACT !  0 DF-EXP !  -1 DPOS !
@@ -10142,10 +10141,10 @@ TAIL-CAPTURE-DEFAULT
    THEN
    BASE-PTR-HIT @ TVK-NULL  = IF MD-NULL-PTR  MDIAG! THEN
    BASE-PTR-HIT @ TVK-DBASE = IF MD-DBASE-PTR MDIAG! THEN
-   TAIL-HIT @ IF   \ captured only when this rejection latches the reason
+   TAIL-HIT @ 0 <> IF   \ captured only when this rejection latches the reason
       MDIAG @  MD-TAIL-ESCAPE MDIAG!  MDIAG @ <> IF TAIL-CAPTURE-XT THEN
    THEN
-   LIT-HIT @ IF   \ the value and type copied only when this rejection latches the reason
+   LIT-HIT @ 0 <> IF   \ the value and type copied only when this rejection latches the reason
       MDIAG @  MD-LIT-FIT MDIAG!  MDIAG @ <> IF LIT-V @ MDIAG-LITV !  LIT-T @ MDIAG-LITT ! THEN
    THEN ;
 
@@ -10243,7 +10242,7 @@ variable SG-ROWS-PUBLISH
    CELL-DIAG!
    \ a row that would contain itself shows the row variable and the row holding
    \ it, which the whole rows trim away
-   CYCLE-HIT @ IF
+   CYCLE-HIT @ 0 <> IF
       MDIAG @  MD-ROW-CYCLE MDIAG!  MDIAG @ <> IF UF-EXP @ DEXP !  UF-ACT @ DACT ! THEN
    THEN
    -1 FAILSET ! ;
