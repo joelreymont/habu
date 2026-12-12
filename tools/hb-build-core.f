@@ -33,7 +33,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/process.f
 require src/lib/process-env.f
-require src/lib/process-command.f
+require src/lib/process-argv.f
 require src/core/include.f
 require src/habu/boot-files.f
 require src/compiler/target/model.f
@@ -367,13 +367,18 @@ variable REVISION-U
    id STR:DATA REVISION n BYTE-COPY
    n REVISION-U ! ;
 
-: ASK-GIT ( n CMD:command -- CMD:command ) swap {: u:n :}
-   SOURCE-ROOT:ENGINE$ CMD:CWD!
-   s" rev-parse" CMD:ARG+ s" --verify" CMD:ARG+
-   s" HEAD" CMD:ARG+
-   GIT-PATH u >str 5000 >MS CMD:RUN-OUTCOME
-   MATCH PROCESS:ending
-      exited OF 0= if CMD:OUT$ REVISION! then ENDOF
+create GIT-OUT 128 allot
+create GIT-ERR 1024 allot
+
+: ASK-GIT ( n -- ) {: u:n :}
+   PROC-ARGV-RESET
+   s" -C" PROC-ARGV+ SOURCE-ROOT:ENGINE$ PROC-ARGV+
+   s" rev-parse" PROC-ARGV+ s" --verify" PROC-ARGV+ s" HEAD" PROC-ARGV+
+   GIT-PATH u >str GIT-OUT 128 >LEN GIT-ERR 1024 >LEN 5000 >MS
+   RUN-ARGV-CAPTURE-OUTCOME
+   {: got:len _err:len ending :}
+   ending MATCH PROCESS:ending
+      exited OF 0= if GIT-OUT got LEN>N >str REVISION! then ENDOF
       signaled OF drop ENDOF
       timeout OF ENDOF
    ;MATCH ;
@@ -384,7 +389,7 @@ variable REVISION-U
    REVISION-PATH swap >str FS:TRY-LSTAT if
       s" git" GIT-PATH FIND-EXECUTABLE MATCH option
          none OF ENDOF
-         some OF ['] ASK-GIT CMD:WITH-COMMAND ENDOF
+         some OF ASK-GIT ENDOF
       ;MATCH
       exit
    then
