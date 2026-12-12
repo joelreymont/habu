@@ -119,6 +119,17 @@
 \ (one moved by stack words, an `if` or a word that returns it). A RECURSE
 \ throws only what its word throws otherwise.
 \
+\ PATHS. The model runs one path at a time, each taking the choices of the
+\ one before up to the last it turns, its acts numbered as that one's. What
+\ follows the end of a body's run depends only on the choices made before
+\ the run started, which fix every caller, and on the state it ends in: the
+\ stack and EFFECTS. REC-DEPTH, CUR-ACT and PASS end as they started, as each
+\ word that sets one puts it back; acts are compared only for equality and
+\ each new one is fresh, so ACTS is no part of the state either. Paths that
+\ share the choices before a run come one after another, so one that ends
+\ the run in a state an earlier one ended it in would repeat that path from
+\ there: it stops, and a path takes as many choices as it meets.
+\
 \ P1: a program the checker accepts is safe, one it rejects E-STALE-READ reads
 \ a stale value, and one it rejects E-LOCAL-ESCAPE lets a reader escape,
 \ unless it may join a reader with a body's input at a branch's join while
@@ -169,6 +180,8 @@
 \ generic, or a variant's payload; its value is a tick, a literal, a record's
 \ member, a helper's result, a local or a fetch; and the store is `!` or a
 \ helper's, which an `if` may skip.
+\ P7: the model gives a program one answer with and without the pruning PATHS
+\ describes, so the state it compares is all a run's end hands on.
 \ Each check prints a line naming its case first, so a check that never returns
 \ is named by the last line.
 \
@@ -185,6 +198,8 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/test/assert.f
 require src/lib/property.f
+require src/lib/heap.f
+require src/lib/vector.f
 
 package QUOTATION-FACTS-TEST
 private
@@ -1795,25 +1810,91 @@ TYPED-VARIABLE CARRIED bool       \ a loop's pass keeps or hands on a value that
 : MPOP ( -- n n ) 0 MPEEK  -1 MV-N +! ;
 
 \ Path choices: a run takes the recorded ones, then 0 for new ones; the next
-\ path turns the last 0 to 1 and forgets what followed it.
-10 constant CHOICES-CAP
-CHOICES-CAP TYPED-BUFFER CHOICE bool
-variable CHOICES-N
+\ path turns the last 0 to 1 and forgets what followed it. FLIP is the choice
+\ the running path turned, -1 on the first.
+TYPED-VARIABLE CHOICES ^VEC:vector<bool>
 variable CHOICE-AT
-TYPED-VARIABLE TOO-MANY bool      \ more choices than one model run covers
+variable FLIP
 
 : CHOOSE ( -- bool )
    CHOICE-AT @ {: at:n :}
-   at CHOICES-CAP >= if true TOO-MANY ! false exit then
-   at CHOICES-N @ >= if false at CHOICE !  at 1+ CHOICES-N ! then
-   at 1+ CHOICE-AT !  at CHOICE @ ;
+   at CHOICES @ VEC:COUNT >= if false CHOICES @ VEC:PUSH ! then
+   at 1+ CHOICE-AT !  CHOICES @ at VEC:AT @ ;
 
 : NEXT-PATH? ( -- bool )
-   begin CHOICES-N @ 0 > while
-      CHOICES-N @ 1- {: last:n :}
-      last CHOICE @ 0= if true last CHOICE !  true exit then
-      last CHOICES-N !
+   begin CHOICES @ VEC:COUNT 0 > while
+      CHOICES @ VEC:COUNT 1- {: last:n :}
+      CHOICES @ last VEC:AT @ 0= if true CHOICES @ last VEC:AT !  last FLIP !  true exit then
+      CHOICES @ last VEC:RESIZE
    repeat false ;
+
+\ Frame k is the k-th body a path starts: the choices made before it and the
+\ last state its runs ended in, each in ENDS after the one before and its
+\ cells' count.
+101 constant PRUNED               \ the throw of a path that repeats an earlier one
+102 constant TOO-LONG             \ the throw of an unpruned run past PATHS-LEFT
+TYPED-VARIABLE PRUNING bool       \ cleared while P7 runs the model unpruned
+variable PATHS-LEFT               \ the paths an unpruned run may still take
+variable BODY-ORD                 \ the bodies the running path has started
+TYPED-VARIABLE FRAME-AT ^VEC:vector<n>
+TYPED-VARIABLE FRAME-END ^VEC:vector<n>
+TYPED-VARIABLE ENDS ^VEC:vector<n>
+
+: PATHS-NEW ( -- )
+   HEAP:ALLOCATOR 0 [type] bool VEC:NEW CHOICES !
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW FRAME-AT !
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW FRAME-END !
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW ENDS !  true PRUNING ! ;
+
+: PATHS-CLEAR ( -- )
+   CHOICES @ 0 VEC:RESIZE  FRAME-AT @ 0 VEC:RESIZE  FRAME-END @ 0 VEC:RESIZE
+   ENDS @ 0 VEC:RESIZE  -1 FLIP ! ;
+
+\ Forgets the frames started after the turned choice, the last frames.
+: FRAMES-KEEP ( -- )
+   0  FRAME-AT @ VEC:COUNT 0 ?do FRAME-AT @ i VEC:AT @ FLIP @ <= if 1+ then loop {: k:n :}
+   FRAME-AT @ k VEC:RESIZE  FRAME-END @ k VEC:RESIZE ;
+
+: BODY-START ( -- n )
+   BODY-ORD @ {: k:n :}  1 BODY-ORD +!
+   k FRAME-AT @ VEC:COUNT = if
+      CHOICE-AT @ FRAME-AT @ VEC:PUSH !  -1 FRAME-END @ VEC:PUSH !
+   then
+   FRAME-AT @ k VEC:AT @ CHOICE-AT @ <> if s" model: a replayed path starts a body elsewhere" PROP:FAIL then
+   k ;
+
+\ EFFECTS, then each stack entry's kind and value; ENDS' count holds the depth.
+: END-CELLS ( -- n ) MV-N @ 2 * 1+ ;
+
+: END-CELL ( n -- n ) {: i:n :}
+   i 0= if EFFECTS @ exit then
+   i 1- 2 /mod {: odd:n at:n :}
+   odd 0= if at MV-KIND @ else at MV-ARG @ then ;
+
+: END-SAME? ( n -- bool ) {: r:n :}
+   ENDS @ r 1+ VEC:AT @ END-CELLS <> if false exit then
+   END-CELLS 0 ?do ENDS @ r 2 + i + VEC:AT @ i END-CELL <> if false unloop exit then loop
+   true ;
+
+: END-SEEN? ( n -- bool ) {: k:n :}
+   FRAME-END @ k VEC:AT @ begin dup 0< 0= while
+      dup END-SAME? if drop true exit then
+      ENDS @ swap VEC:AT @
+   repeat drop false ;
+
+: END+ ( n -- ) {: k:n :}
+   ENDS @ VEC:COUNT {: r:n :}
+   FRAME-END @ k VEC:AT @ ENDS @ VEC:PUSH !  END-CELLS ENDS @ VEC:PUSH !
+   END-CELLS 0 ?do i END-CELL ENDS @ VEC:PUSH ! loop
+   r FRAME-END @ k VEC:AT ! ;
+
+\ A path that made every choice up to here as the one before passes an end
+\ that one recorded.
+: BODY-END ( n -- ) {: k:n :}
+   PRUNING @ 0= if exit then
+   FLIP @ CHOICE-AT @ >= if exit then
+   k END-SEEN? if PRUNED throw then
+   k END+ ;
 
 512 constant WHY-CAP
 WHY-CAP BUFFER: WHY
@@ -2080,14 +2161,25 @@ defer RUN-BODY ( n -- )
    endcase ;
 
 : RUN-BODY-NOW ( n -- )
-   BODY-HEAD @ begin dup 0< 0= while dup RUN-OP OP-NEXT @ repeat drop ;
+   BODY-START swap
+   BODY-HEAD @ begin dup 0< 0= while dup RUN-OP OP-NEXT @ repeat drop
+   BODY-END ;
 
 : MODEL-INSTALL ( -- ) [: RUN-BODY-NOW ;] is RUN-BODY ;
 MODEL-INSTALL
 
+\ Each path starts from the state the first did; one PRUNED stops leaves
+\ REC-DEPTH, PASS and CUR-ACT as they were where it stopped.
 : PATHS ( [ -- ] -- ) {: run :}
-   0 CHOICES-N !
-   begin 0 CHOICE-AT !  0 MV-N !  0 EFFECTS !  run execute  NEXT-PATH? 0= until ;
+   PATHS-CLEAR
+   REC-DEPTH @ PASS @ CUR-ACT @ ACTS @ {: depth:n pass:n act:n acts:n :}
+   begin
+      PRUNING @ 0= if -1 PATHS-LEFT +!  PATHS-LEFT @ 0< if TOO-LONG throw then then
+      0 CHOICE-AT !  0 MV-N !  0 EFFECTS !  0 BODY-ORD !  FRAMES-KEEP  acts ACTS !
+      run catch {: code:n :}
+      code 0<>  code PRUNED <> and if code throw then
+      depth REC-DEPTH !  pass PASS !  act CUR-ACT !
+   NEXT-PATH? 0= until ;
 
 variable PROBE-AT                 \ the input a run alone probes, -1 none
 
@@ -2111,10 +2203,10 @@ variable PROBE-AT                 \ the input a run alone probes, -1 none
 
 \ Whether helper h run alone may keep input at: escape what is handed there.
 : KEEPS? ( n n -- bool ) {: h:n at:n :}
-   ESCAPED @ TOO-MANY @ {: e:bool m:bool :}
+   ESCAPED @ {: e:bool :}
    false ESCAPED !  true QUIET !  at PROBE-AT !
    h ALONE  ESCAPED @
-   -1 PROBE-AT !  false QUIET !  e ESCAPED !  m TOO-MANY ! ;
+   -1 PROBE-AT !  false QUIET !  e ESCAPED ! ;
 
 : KEEPS! ( n -- ) {: h:n :}
    0 h H-KEEPS !
@@ -2135,7 +2227,7 @@ variable ALONE-LIT
    NEW-ACT  Z-IN @ 0< 0= if V-OPAQUE Z-IN @ MPUSH then  Z-BODY @ RUN-BODY ;
 
 : MODEL-RESET ( -- )
-   false STALE !  false UNSAFE !  false TOO-MANY !  0 WHY-N !  false ESCAPED !  0 ACTS !  0 CUR-ACT !
+   false STALE !  false UNSAFE !  0 WHY-N !  false ESCAPED !  0 ACTS !  0 CUR-ACT !
    false QUIET !  -1 PROBE-AT !  0 PASS !  false CARRIED ! ;
 
 \ Runs helper h alone, after finding which inputs it may keep.
@@ -2192,7 +2284,7 @@ variable ALONE-LIT
 : STALE-READER-ANY? ( -- bool )
    OPS-N @ DRAWN-OPS @ ?do i STALE-READER? if true unloop exit then loop  false ;
 
-\ Sets UNSAFE, WHY, ESCAPED, STALE and TOO-MANY for the drawn program.
+\ Sets UNSAFE, WHY, ESCAPED, STALE and CARRIED for the drawn program.
 : MODEL ( -- )
    MODEL-RESET  STALE-SCAN  WIDTH-SCAN
    HELPERS-N @ 0 ?do i HELPER-RUNS loop
@@ -2399,7 +2491,7 @@ true constant PICK-JOINS
 \ loop's carried value has one.
 : SOUND? ( -- bool )
    GEN-PROGRAM  false RENDER  TEXT$ PROP:NOTE
-   MODEL  TOO-MANY @ if true exit then
+   MODEL
    s" P1" ANNOUNCE  ACCEPTS? drop  SAFE-IF-ACCEPTED? drop  ESCAPE-JUDGED? drop  STALE-JUDGED? drop
    LOOP-JUDGED? ;
 
@@ -2448,14 +2540,13 @@ true constant PICK-JOINS
       s" rejected the program, accepted the run form: " then T+
    DIAG$ T+  TEXT$ PROP:FAIL ;
 
-\ Whether each unsigned helper is safe run alone, none with more paths than a
-\ model run covers.
+\ Whether each unsigned helper is safe run alone.
 : HELPERS-SAFE? ( -- bool )
    MODEL-RESET
    HELPERS-N @ 0 ?do
       i H-DECL @ 0= if i HELPER-RUNS else ANY-READS? if i KEEPS! then then
    loop
-   UNSAFE @ TOO-MANY @ or 0= ;
+   UNSAFE @ 0= ;
 
 : UNSIGNED? ( -- bool )
    HELPERS-N @ 0 ?do i H-DECL @ 0= if true unloop exit then loop  false ;
@@ -2487,7 +2578,7 @@ true constant PICK-JOINS
 false constant BOTH-WAYS \ true with dot habu-judge-an-own-241d2213
 : UNROLLED-AGREES? ( -- bool )
    GEN-PROGRAM  BY-COPIES s" P5" s" unrolled" BOTH-WAYS FORM-AGREES? 0= if false exit then
-   MODEL  TOO-MANY @ if true exit then  SAFE-IF-ACCEPTED? ;
+   MODEL  SAFE-IF-ACCEPTED? ;
 
 \ P6: a program of member stores is accepted exactly when each value fits its place.
 : STORES-JUDGED? ( -- bool )
@@ -2498,13 +2589,37 @@ false constant BOTH-WAYS \ true with dot habu-judge-an-own-241d2213
       s" rejected a program whose stores all fit: " T+ DIAG$ T+ then
    TEXT$ PROP:FAIL ;
 
-\ --dump: DIR/qNNNNN.f, its first line `\ model: safe`, `\ model: unsafe:
-\ <reason>` or `\ model: unknown` (more paths than a model run covers).
+\ P7 judges a program whose unpruned run takes at most P7-PATHS paths.
+2000 constant P7-PATHS
+WHY-CAP BUFFER: WHY-FULL
+
+: B+ ( bool -- ) if s" 1" else s" 0" then T+ ;
+
+: ANSWERS+ ( bool bool bool bool -- ) {: u:bool e:bool c:bool st:bool :}
+   s" unsafe " T+ u B+  s"  escaped " T+ e B+  s"  carried " T+ c B+  s"  stale " T+ st B+ ;
+
+: PRUNE-AGREES? ( -- bool )
+   GEN-PROGRAM  false RENDER  TEXT$ PROP:NOTE
+   s" P7" ANNOUNCE
+   false PRUNING !  P7-PATHS PATHS-LEFT !
+   [: MODEL ;] catch {: code:n :}
+   true PRUNING !
+   code TOO-LONG = if true exit then
+   code 0<> if code throw then
+   UNSAFE @ ESCAPED @ CARRIED @ STALE @ WHY-N @ {: u:bool e:bool c:bool st:bool wn:n :}
+   WHY WHY-FULL wn BYTE-COPY
+   MODEL
+   u UNSAFE @ xor  e ESCAPED @ xor or  c CARRIED @ xor or  st STALE @ xor or
+   WHY-FULL wn >str WHY$ STR:= 0= or  0= if true exit then
+   0 TEXT-N !  s" pruning changed the model's answer: unpruned " T+  u e c st ANSWERS+
+   s"  `" T+ WHY-FULL wn >str T+  s" `, pruned " T+  UNSAFE @ ESCAPED @ CARRIED @ STALE @ ANSWERS+
+   s"  `" T+ WHY$ T+ s" `" T+  TEXT$ PROP:FAIL ;
+
+\ --dump: DIR/qNNNNN.f, its first line `\ model: safe` or `\ model: unsafe:
+\ <reason>`.
 : ANSWER+ ( -- )
    s" \ model: " T+
-   TOO-MANY @ if s" unknown" T+ else
-      UNSAFE @ if s" unsafe: " T+ WHY$ T+ else s" safe" T+ then
-   then 10 TC+ ;
+   UNSAFE @ if s" unsafe: " T+ WHY$ T+ else s" safe" T+ then  10 TC+ ;
 
 variable LOCAL-PROGRAMS
 variable ESCAPE-PROGRAMS
@@ -2524,7 +2639,7 @@ variable LOOP-PROGRAMS
 : DUMP-ONE ( str n -- ) {: dir:str at:n :}
    GEN-PROGRAM  MODEL
    ANY-LOCALS? if 1 LOCAL-PROGRAMS +! then
-   ESCAPED @  TOO-MANY @ 0= and if 1 ESCAPE-PROGRAMS +! then
+   ESCAPED @ if 1 ESCAPE-PROGRAMS +! then
    ANY-CATCH? if 1 CATCH-PROGRAMS +! then
    LOOP-DRAWN @ if 1 LOOP-PROGRAMS +! then
    0 TEXT-N !  ANSWER+  false VARIANT !  PROGRAM+
@@ -2561,6 +2676,7 @@ TYPED-VARIABLE FORM-RUN PROP:config
 TYPED-VARIABLE INLINE-RUN PROP:config
 TYPED-VARIABLE UNROLL-RUN PROP:config
 TYPED-VARIABLE STORES-RUN PROP:config
+TYPED-VARIABLE PRUNE-RUN PROP:config
 
 : READ-ARGS ( -- )
    CASES COUNT-ARG !  PROP:DEFAULT-SEED SEED-ARG !  -1 DUMP-AT !
@@ -2583,7 +2699,9 @@ TYPED-VARIABLE STORES-RUN PROP:config
    COUNT-ARG @ 3 / 1 max UNROLL-RUN PROP-CONFIG:COUNT !
    SEED-ARG @ 4 + UNROLL-RUN PROP-CONFIG:SEED !
    COUNT-ARG @ 3 / 1 max STORES-RUN PROP-CONFIG:COUNT !
-   SEED-ARG @ 5 + STORES-RUN PROP-CONFIG:SEED ! ;
+   SEED-ARG @ 5 + STORES-RUN PROP-CONFIG:SEED !
+   COUNT-ARG @ PRUNE-RUN PROP-CONFIG:COUNT !
+   SEED-ARG @ 6 + PRUNE-RUN PROP-CONFIG:SEED ! ;
 
 \ How often each pair helper was drawn, reductions included.
 : PAIRS. ( -- )
@@ -2604,6 +2722,8 @@ TYPED-VARIABLE STORES-RUN PROP:config
    FORM-RUN [: RUNS-AGREE? ;] PROP:CHECK TTRUE
    s" quotation facts: an unsigned helper's call and its body get one answer" T-LABEL
    INLINE-RUN [: INLINE-AGREES? ;] PROP:CHECK TTRUE
+   s" quotation facts: pruning keeps the model's answer" T-LABEL
+   PRUNE-RUN [: PRUNE-AGREES? ;] PROP:CHECK TTRUE
    s" quotation facts: RECURSE is accepted only where a call of a copy is" T-LABEL
    true REC-FIRST !
    UNROLL-RUN [: UNROLLED-AGREES? ;] PROP:CHECK TTRUE
@@ -2616,7 +2736,7 @@ public
 \ Run with the package closed, as a structure a program declares there would
 \ take the package's name.
 : MAIN ( -- )
-   false LINES !  READ-ARGS
+   false LINES !  READ-ARGS  PATHS-NEW
    DUMP-AT @ 0< if PROPERTIES exit then
    DUMP-AT @ 1+ SCRIPT-ARGV$  DUMP-AT @ 2 + ARG-N  DUMP-AT @ 3 + ARG-N DUMP ;
 
