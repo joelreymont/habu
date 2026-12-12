@@ -331,6 +331,7 @@ private
 EXPORT CHECK:HOLD-RETIRED
 EXPORT CHECK:BUILDING?
 EXPORT CHECKER-RESOLVE:REC>INDEX
+EXPORT CHECK:FACTS@
 
 \ The retirements made while a build's space is open: index, then the
 \ wordlist cell the record had.
@@ -359,6 +360,9 @@ variable BUILD-RETIRED-N
    0 BUILD-RETIRED-N !  BUILD-RETIRED-RELEASE ;
 
 public
+
+\ The checker's facts text for this exact live record, empty if none is stored.
+: EFFECT$ ( ^n -- str ) REC>INDEX FACTS@ ;
 
 \ In a build it is held with the record count, which orders it in a link's replay,
 \ and kept for REVIVE-BELOW, which gives hb's records their cells back.
@@ -706,7 +710,8 @@ public
    dup s" start" rot XREF-START XREF-N.
    dup s" len" rot XREF-LEN XREF-N.
    dup s" flags" rot XREF-FLAGS XREF-N.
-   s" wordlist" swap XREF-WORDLIST XREF-N. ;
+   dup s" wordlist" rot XREF-WORDLIST XREF-N.
+   XREF:EFFECT$ dup STR:LEN 0 > if s" effect " type type cr else drop then ;
 
 : XREF. ( nullable<n> -- )
    MATCH nullable

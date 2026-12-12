@@ -181,6 +181,8 @@ the engine under study, the only process where those records exist.
 Semantic dictionary inspection is a live-image Forth surface, not external text
 search. `src/habu/xref.f` is baked into `bin/hb`; use `XREF`, `SEE` and
 `WORDS` before source search when debugging dictionary ownership.
+`XREF NAME` also prints the exact live record's stored checker effect when one
+is present; it does not infer an effect from a same-named source definition.
 
 Source navigation uses LOCATE and WHERE, not slices and text searches:
 `hb --load tools/locate.f -- NAME`, or `LOCATE NAME` in hb's REPL, prints each

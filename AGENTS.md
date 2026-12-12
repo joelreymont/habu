@@ -6,6 +6,7 @@ Application-specific policy and model workflows stay out of the language core.
 
 - Writing Habu: [docs/forth-card.md](docs/forth-card.md), then
   [docs/forth.md](docs/forth.md) at the heading the card names.
+- Finding and calling a word: [Find and use a word](docs/forth-card.md#find-and-use-a-word).
 - Changing tools, modules or boundaries: [docs/design.md](docs/design.md#writing-and-changing-habu) "Writing and changing Habu".
 - Extending existing machinery: [docs/design.md](docs/design.md#machinery-being-replaced) "Machinery being replaced".
 - Tests: [test/AGENTS.md](test/AGENTS.md).

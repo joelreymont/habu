@@ -1378,8 +1378,10 @@ variable LABEL-U
    GE-SRC-RESET
    s" tools/xref-test-fixture.f" GE-SRC-FILE+
    s" XRT-MAIN" GE-SRC-LINE
+   s" XREF XRT-CALLER" GE-SRC-LINE
    s" hb native xref words" GE-EVAL-RUN-STDIN
-   s" xref-test: ok" s" hb native xref words output" GE-EXPECT-OUT-HAS ;
+   s" xref-test: ok" s" hb native xref words output" GE-EXPECT-OUT-HAS
+   s" effect ( n -- n )" s" XREF prints the checked effect of a loaded word" GE-EXPECT-OUT-HAS ;
 
 public
 

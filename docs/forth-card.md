@@ -5,6 +5,27 @@ on `bin/hb`; every other claim condenses the forth.md
 heading named at the end of its section; section 10 says which heading to open
 when this runs out.
 
+## Find and use a word
+
+From the engine's matching source tree:
+
+```sh
+bin/hb --load tools/locate.f -- PG:CONNECT
+bin/hb --load tools/where.f -- PG:CONNECT
+```
+
+`LOCATE` gives the defining file, package/visibility and source declaration.
+`WHERE` gives actual source callers. For an unfamiliar word, establish the
+direct `require` and read one caller before writing a call; do not infer the
+package from the filename or rely on a transitive import. For example,
+`PG:CONNECT` is defined in `src/lib/pg.f` and returns a
+`PG:connect-result`, which callers match before using the connection.
+
+For a word already loaded, use `XREF PG:CONNECT` at the REPL. It prints the
+checker’s recorded effect when one exists, along with the live dictionary
+record. It is not a search for an unloaded word. Check or run the smallest
+relevant test before rebuilding the full suite.
+
 ## 1 Names and packages
 
 Our words UPPER-CASE, generated words too (`TCP4-READ--RESULT:DATA`), built-ins
