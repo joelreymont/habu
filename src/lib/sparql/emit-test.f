@@ -1852,8 +1852,11 @@ private
    s" SELECT ?s ?b WHERE { ?s <urn:a> ?o0 BIND(EXISTS { ?o0 <urn:a> ?w . { ?w <urn:a> ?o1 } UNION { ?o1 <urn:b> ?z } } AS ?b) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: bare:str :}
-   bare s" AS t6 WHERE (t6.v3 IS NULL OR t2.v3 = t6.v3))" STR:COUNT-SUB 1 T=
-   bare s" LATERAL" STR:COUNT-SUB 0 T=
+   \ The branch binding ?w meets the group's ?w in its own WHERE, the other
+   \ leaving it unbound: the union joins LATERAL, no `IS NULL OR` outside.
+   bare s" AS t4 WHERE t4.v3 = t2.v3 UNION ALL " STR:COUNT-SUB 1 T=
+   bare s" IS NULL OR" STR:COUNT-SUB 0 T=
+   bare s" LATERAL" STR:COUNT-SUB 1 T=
    s" SELECT ?s ?b WHERE { ?s <urn:a> ?o0 OPTIONAL { ?o0 <urn:b> ?x } BIND(EXISTS { ?o0 <urn:a> ?w . { ?w <urn:a> ?x } UNION { ?x <urn:a> ?w } } AS ?b) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: held:str :}

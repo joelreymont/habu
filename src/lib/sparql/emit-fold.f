@@ -181,6 +181,14 @@
 \ `=` to a constant, sameTerm to an untyped one or IN constants, as a
 \ one-variable VALUES becomes. A union of one kept branch is no UNION ALL and
 \ stays a derived table.
+\ A union of groups that is no CTE, a column of which binds maybe a variable
+\ the bindings so far bind always, where its arms meet no row of a kept
+\ level, joins LATERAL and ungated: each branch binding the variable meets
+\ that binding in its own WHERE, by `=` where it binds it always, else by
+\ `IS NULL OR`, which PostgreSQL pushes into a union in the branch but tests
+\ above an OPTIONAL's LEFT JOIN; a branch leaving it unbound keeps its rows.
+\ Met in the group's WHERE, `IS NULL OR` reads the whole union. The lateral
+\ runs every branch again for each row so far; a CTE runs each once.
 \
 \ A group of two or more items, compiled with the enclosing items so far
 \ and holding a union that is no rows union or an OPTIONAL that joins by
@@ -490,24 +498,70 @@ private
    plan IN-STEPS? if false exit then
    plan cols r GIVEN-COLUMN? 0= ;
 
+\ MET-LAYER of the columns of kept branches b that bind their variable maybe;
+\ none for a source union's.
+: PUSHED ( ^plan ^branches ^VEC:vector<binding> ^relation -- nullable<layer> )
+   {: plan b:^ cols:^ r:^ :}
+   b BRANCHES-SOURCE @ MATCH branch-source
+      kept OF drop ENDOF
+      item OF drop NULLABLE:NONE exit ENDOF
+   ;MATCH
+   plan WORK-AL 0 BINDINGS-IN {: ms:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT {: c:^ :} c BINDING-ALWAYS? 0= if c ms COPY-BINDING then
+   loop plan ms r MET-LAYER ;
+
+\ Adds to branch kr's WHERE that its binding of each variable of ps meets ps's.
+: +MEET-INSIDE ( ^plan ^relation ^VEC:vector<binding> -- )
+   {: plan kr:^ ps:^ :}
+   kr RELATION-BINDINGS @ {: bs:^ :}
+   ps VEC:COUNT 0 ?do
+      ps i VEC:AT {: x:^ :}
+      bs x BINDING-VAR @ FIND-VAR {: k:n :}
+      k -1 > if plan bs k VEC:AT x kr RELATION-WHERE @ +MEETS drop then
+   loop ;
+
+\ +UNION-TEXT of kept branches bs, each meeting pushed's bindings inside, in
+\ a copy of its WHERE that is its own again after.
+: +PUSHED-TEXT ( ^plan ^rel ^VEC:vector<relation> ^VEC:vector<binding>
+      nullable<layer> -- )
+   {: plan t:^ bs:^ cols:^ pushed :}
+   pushed MATCH nullable
+      none OF plan t bs cols false +UNION-TEXT exit ENDOF
+      some OF LAYER-BINDINGS @ ENDOF
+   ;MATCH {: ps:^ :}
+   plan WORK-AL bs VEC:COUNT [type] ^clause VEC:NEW {: was:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT {: kr:^ :} kr RELATION-WHERE @ {: w:^ :}
+      w was i VEC:AT !
+      plan AL w COPY-CLAUSE kr RELATION-WHERE !
+      plan kr ps +MEET-INSIDE
+   loop
+   plan t bs cols false +UNION-TEXT
+   bs VEC:COUNT 0 ?do was i VEC:AT @ bs i VEC:AT RELATION-WHERE ! loop ;
+
 \ Joins the group union item, of branches b and columns cols, into r: unjoined
-\ where BRANCHES-READ?, else a CTE where ONCE? holds and no gate fits.
+\ where BRANCHES-READ?, LATERAL where PUSHED, else a CTE where ONCE?, ungated.
 : GROUP-UNION-STEP ( ^plan ^item ^branches ^VEC:vector<binding> ^relation -- )
    {: plan it:^ b:^ cols:^ r:^ :}
    plan cols r FOLD-ONCE? b BRANCHES-ONCE !
    plan it BRANCHES-READ? if b cols r UNJOINED exit then
    plan b cols r IN-ARMS? {: in:bool :}
+   in b ONCE? or if NULLABLE:NONE else plan b cols r PUSHED then {: pushed :}
+   pushed NULLABLE:SOME? {: push:bool :}
    plan ADDED-CTES {: added:n :}
    plan NEW-SQL {: t:^ :}
    plan cols r false in in [: plan b WRITE-KEPT
       b BRANCHES-SOURCE @ MATCH branch-source
-         kept OF plan t rot cols false +UNION-TEXT ENDOF
+         kept OF plan t rot cols pushed +PUSHED-TEXT ENDOF
          item OF plan t rot cols false false +UNION-OF drop ENDOF
       ;MATCH false ;] WRITE-ARMS drop {: met held :} drop
-   \ A CTE the branches made is no index: no gate copies them.
-   plan ADDED-CTES added = if it ITEM-READS @ else 0 then {: reads:n :}
+   \ A CTE the branches made is no index, and a pushed union reads r, so a
+   \ gate's materialized copy of it runs per row: no gate copies either.
+   plan ADDED-CTES added = push 0= and if it ITEM-READS @ else 0 then
+   {: reads:n :}
    plan t b ONCE? cols 1 r reads
-   plan it cols reads INDEXED met held
+   plan it cols reads INDEXED push if pushed else met then held
    false false false false false false false JOIN-LATERAL drop ;
 
 \ Gives each binding of the scope that took an occurrence's spread a copy

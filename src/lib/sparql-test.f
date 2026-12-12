@@ -2889,7 +2889,19 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT (COUNT(*) AS ?n) (COUNT(DISTINCT ?u) AS ?d) WHERE { ?p a t:10 . ?p t:21 ?k { ?p ?q ?o BIND(?o AS ?k) BIND(STRUUID() AS ?u) } UNION { ?o ?q ?p BIND(t:2 AS ?k) BIND(STRUUID() AS ?u) } }"
    s"  CROSS JOIN (WITH t3 AS MATERIALIZED ("
    s" {'head':{'vars':['n','d']},'results':{'bindings':[{'n':{'type':'literal','value':'4','datatype':'http://www.w3.org/2001/XMLSchema#integer'},'d':{'type':'literal','value':'4','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
-   HOLDS ;
+   HOLDS
+   \ ?k, bound always before the union, meets the Mill branch's kind by `=`
+   \ in its WHERE; the Spindle branch, ?k unbound, removes 3, of another kind.
+   s" SELECT ?m WHERE { ?m rdfs:label ?l FILTER NOT EXISTS { ?m a ?k . { ?s a ?k ; rdfs:label 'Mill' FILTER(?s != ?m) } UNION { ?s rdfs:label 'Spindle' FILTER(?s = ?m) } } }"
+   s" t2.kind = t4.kind UNION ALL " 1
+   s" {'head':{'vars':['m']},'results':{'bindings':[{'m':{'type':'uri','value':'urn:test:2'}},{'m':{'type':'uri','value':'urn:test:4'}},{'m':{'type':'uri','value':'urn:test:10'}},{'m':{'type':'uri','value':'urn:test:11'}},{'m':{'type':'uri','value':'urn:test:20'}},{'m':{'type':'uri','value':'urn:test:30'}},{'m':{'type':'uri','value':'urn:test:40'}},{'m':{'type':'uri','value':'urn:test:41'}},{'m':{'type':'uri','value':'urn:test:42'}},{'m':{'type':'uri','value':'urn:test:43'}}]}}"
+   ON-NODES
+   \ A branch binding ?k maybe, through a union of its own, meets it by `IS
+   \ NULL OR` in its WHERE: its Bolt row, ?k unbound, removes 1-3 and 40-43.
+   s" SELECT ?m WHERE { ?m rdfs:label ?l FILTER NOT EXISTS { ?m a ?k . { { ?s a ?k ; rdfs:label 'Mill' } UNION { ?s rdfs:label 'Bolt' } FILTER(?s != ?m) } UNION { ?s rdfs:label 'Spindle' FILTER(?s = ?m) } } }"
+   s" (t4.v2 IS NULL OR t4.v2 = t6.kind) UNION ALL " 1
+   s" {'head':{'vars':['m']},'results':{'bindings':[{'m':{'type':'uri','value':'urn:test:4'}},{'m':{'type':'uri','value':'urn:test:10'}},{'m':{'type':'uri','value':'urn:test:11'}},{'m':{'type':'uri','value':'urn:test:20'}},{'m':{'type':'uri','value':'urn:test:30'}}]}}"
+   ON-NODES ;
 
 : SETTING ( str ^ARENA:arena -- )
    {: sql:str a:^ :}
