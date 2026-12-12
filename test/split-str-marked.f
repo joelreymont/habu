@@ -18,6 +18,15 @@ s" abcd" SPM 4 T=
 \ A quotation row nested in a called row.
 : SPV ( ^u8 n -- n ) [: nip ;] SPQ ;
 
+\ A quotation literal's declared effect splits as a called row does, in its
+\ inputs, its outputs and a quotation row nested in them.
+: SPLI ( ^u8 n -- n ) [: ( str -- n ) nip ;] SPQ ;
+s" abc" SPLI 3 T=
+: SPLO ( -- n ) [: ( -- str ) s" abcde" ;] SPQO ;
+SPLO 5 T=
+: SPLN ( -- n ) [: ( [ str -- n ] -- n ) s" abcdef" rot execute ;] SPQN ;
+SPLN 6 T=
+
 \ A quotation row behind a pointer or in a family's argument.
 TYPED-VARIABLE SPSV [ str -- n ]
 : SPS ( -- ) [: SPL ;] SPSV ! ;

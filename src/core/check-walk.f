@@ -833,7 +833,7 @@ private
    QUOT-DECL-AT? 0= IF RES-FALSE EXIT THEN
    CF-TOP {: rec:^ :}
    -1 rec CF.QTK !
-   TSTART @ TADDR  TI @ TSTART @ -  >str QSIG-PARSE {: base:n :} 2drop {: din:n dout:n :}
+   TSTART @ TADDR  TI @ TSTART @ -  >str QSIG-PARSE {: base:n :} 2drop {: pin:n pout:n :}
    SGBAD-FAIL!
    SIG-UNRES @ SGBAD @ 0= and IF
       SIG-UNRES-A @ TBASE@ - FAILB !
@@ -841,6 +841,9 @@ private
       RES-TRUE EXIT
    THEN
    SGBAD @ IF RES-FALSE EXIT THEN
+   \ Under split-str the body walks and the literal's type holds ^u8 n for each
+   \ str, as a signature's rows do after SG-SPLIT.
+   pin SPLIT-MARKED  pout SPLIT-MARKED {: din:n dout:n :}
    BROW @ PAY {: floor:n :}
    BROW @ din UNIFY drop
    NP-ORIG-N @ rec CF.QNP !  SG-ROWS-N @ rec CF.QSR !

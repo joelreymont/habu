@@ -24,6 +24,8 @@ REJECTION:CAPTURE
 \ Unmarked: str is one value.
 : SPL ( str -- n ) str> nip ;
 : SPQ ( str [ str -- n ] -- n ) execute ;
+: SPQO ( [ -- str ] -- n ) execute SPL ;
+: SPQN ( [ [ str -- n ] -- n ] -- n ) ['] SPL swap execute ;
 
 include test/split-str-marked.f
 
