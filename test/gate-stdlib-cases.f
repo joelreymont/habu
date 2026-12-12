@@ -667,6 +667,10 @@ SUITE http-basic
    src/lib/net/http-basic-test.f
 ;SUITE
 
+SUITE http-param
+   src/lib/net/http-param-test.f
+;SUITE
+
 \ MCP:HANDLE on a loopback port: both eras' handshakes, tools/list and
 \ tools/call, and the protocol's rejections, answered to CURL.
 SUITE mcp
