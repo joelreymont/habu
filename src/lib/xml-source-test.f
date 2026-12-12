@@ -796,6 +796,9 @@ variable MISSED
    s" a big-endian high surrogate before another unit is placed at that unit" T-LABEL
    s\" \xFE\xFF\z<\za\z>\xD8\z\zA\z<\z/\za\z>" XML:E-UTF16 BAD-INIT
    XML:E-UTF16 s" 1:6: expected a low surrogate after the high surrogate, found unit $0041; write the low surrogate after the high one, or remove the high surrogate" SAID
+   s" a hidden read places a lone high surrogate and hides the unit after it" T-LABEL
+   [: s\" \xFE\xFF\z<\za\z>\xD8\z\zA\z<\z/\za\z>" XML:E-UTF16 BAD-INIT ;] REASON:HIDDEN
+   XML:E-UTF16 s" 1:6: expected a low surrogate after the high surrogate, found (hidden); write the low surrogate after the high one, or remove the high surrogate" SAID
    s" a UTF-16 character XML 1.0 does not allow is found as its unit" T-LABEL
    s\" \xFF\xFE<\za\z>\z\xFE\xFF<\z/\za\z>\z" XML:E-SCALAR BAD-INIT
    XML:E-SCALAR s" 1:5: expected a character XML 1.0 allows, found unit $FFFE; remove the character, or write one XML 1.0 allows" SAID

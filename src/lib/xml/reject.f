@@ -13,7 +13,7 @@
 \ refills. REASON writes the text, so it never touches SB.
 \ REJECT-UNITS places in UTF-16 bytes: a line ends at an LF unit, a column
 \ counts units, and <found> is the end of the input, `byte $HH` for a lone
-\ last byte, or `unit $HHHH`.
+\ last byte, or `unit $HHHH`, `(hidden)` inside REASON:HIDDEN.
 
 require src/lib/prelude.f
 require src/lib/utf8-scalar.f
@@ -124,6 +124,9 @@ STRUCTURE place
 : PUT-FOUND ( str n n n -- ) {: s:str off:n len:n form:n :}
    form FOUND-END = if END$ REASON:APPEND exit then
    form FOUND-BYTE = if s STR:DATA off + c@ REASON:BYTE exit then
+   form FOUND-UNIT-LE = form FOUND-UNIT-BE = or REASON:HIDDEN? and if
+      s" (hidden)" REASON:APPEND exit
+   then
    form FOUND-UNIT-LE = if
       UNIT$ REASON:APPEND
       s STR:DATA off + 1+ c@ 2 FMT:HEX-WIDTH$ REASON:APPEND
