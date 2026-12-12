@@ -635,7 +635,7 @@ public
 : TWIN-LOOP-HEAD ( -- )
    s" a copy handed a rendering quotation reaches the keeper a back edge passes as its twin" T-LABEL
    s" defer CS-TLR ( -- renders ) TYPED-VARIABLE CS-TL0 [ -- ] : CS-TLP ( a a -- a ) drop ; : CS-TLK ( [ -- ] -- ) CS-TL0 ! ; : CS-TL1 ( -- ) [: ( [ -- renders ] -- ) execute ;] dup 2 0 do CS-TLP [: CS-TLR ;] swap execute ['] CS-TLK [: ( [ -- renders ] -- ) drop ;] loop 2drop ;" 70
-   s" error[E-MISMATCH]: the type this quotation is passed as hands it a quotation its input type does not allow"
+   s" error[E-MISMATCH]: the type the loop started with hands this quotation a quotation its input type does not allow"
       SUBJECT:REJECTED? TTRUE ;
 
 : SIGNATURE-END ( -- )

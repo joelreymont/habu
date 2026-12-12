@@ -1456,6 +1456,8 @@ variable MDV-I   variable MDV-F
       MD-FACT-PASSED of s" E-MISMATCH" endof
       MD-INPUT-BACK of s" E-MISMATCH" endof
       MD-PASSED-BACK of s" E-MISMATCH" endof
+      MD-LOOP-HAND of s" E-MISMATCH" endof
+      MD-LOOP-BACK of s" E-MISMATCH" endof
       MD-FACT-EXTRA of s" E-MISMATCH" endof
       MD-FACT-ENTRY of s" E-MISMATCH" endof
       MD-CONSTRUCT-WIDE of s" E-CONSTRUCT-WIDE" endof
@@ -1606,6 +1608,8 @@ variable MDV-I   variable MDV-F
       MD-FACT-PASSED of s" state" endof
       MD-INPUT-BACK of s" state" endof
       MD-PASSED-BACK of s" state" endof
+      MD-LOOP-HAND of s" state" endof
+      MD-LOOP-BACK of s" state" endof
       MD-CONSTRUCT-WIDE of s" declare the widest variant over the type argument, or hold the argument through a one-cell `^`" endof
       MD-C2-BINDER    of s" declare the callback `forall<i inside [l,T],[ mut-view<p,i,a,init<i,T>> -- … ]>`, with `l` the view's scope and `T` the record" endof
       MD-C2-RECORDS-BINDER of s" declare the callback `forall<i inside [l,T],[ records<p,i,a,T> -- … ]>`, with `l` the view's scope and `T` the record" endof
@@ -1739,6 +1743,8 @@ variable MDV-I   variable MDV-F
       MD-FACT-PASSED of s" the type this quotation is passed as hands it a quotation its input type does not allow" endof
       MD-INPUT-BACK of s" the type that keeps this quotation hands it a quotation its input type does not allow" endof
       MD-PASSED-BACK of s" the type this quotation is passed as hands it a quotation its input type does not allow" endof
+      MD-LOOP-HAND of s" the type the loop started with hands this quotation a quotation its input type does not allow" endof
+      MD-LOOP-BACK of s" the type the loop started with hands this quotation a quotation its input type does not allow" endof
       MD-CONSTRUCT-WIDE of s" the variant is wider than the declared widest variant once its type argument is filled in" endof
       MD-C2-BINDER    of s" the callback's binder does not fit this entry's scope and record" endof
       MD-C2-RECORDS-BINDER of s" the callback's binder does not fit this entry's scope and record" endof
@@ -1841,6 +1847,8 @@ variable MDV-I   variable MDV-F
       MD-FACT-PASSED of s" passed here" endof
       MD-INPUT-BACK of s" kept here" endof
       MD-PASSED-BACK of s" passed here" endof
+      MD-LOOP-HAND of s" the next pass takes it as the loop's start type" endof
+      MD-LOOP-BACK of s" the next pass takes it as the loop's start type" endof
       MD-FACT-EXTRA of s" the type must match here" endof
       MD-FACT-ENTRY of s" the type must match here" endof
       MD-CONSTRUCT-WIDE of s" variant wider than declared" endof
@@ -3294,11 +3302,15 @@ OPTION-CELL HOLDER-FIRST
          s" ` of the type that keeps it, or keep a quotation that hands that input no " EMIT-STR
       ELSE MDIAG @ MD-PASSED-BACK = IF
          s" ` of the type it is passed as, or pass a quotation that hands that input no " EMIT-STR
+      ELSE MDIAG @ MD-LOOP-BACK = IF
+         s" ` of the type the loop started with, or carry a quotation that hands that input no " EMIT-STR
       ELSE
          s" ` of the quotation's type, or " EMIT-STR
-         MDIAG @ MD-FACT-INPUT = IF s" keep it in" ELSE s" pass it as" THEN EMIT-STR
+         MDIAG @ MD-FACT-INPUT = IF s" keep it in" ELSE
+            MDIAG @ MD-LOOP-HAND = IF s" start the loop with" ELSE s" pass it as" THEN
+         THEN EMIT-STR
          s"  a type whose input states no " EMIT-STR
-      THEN THEN
+      THEN THEN THEN
    THEN THEN
    MDIAG-CELL @ FACTS-SPAN ;
 
@@ -3422,7 +3434,8 @@ OPTION-CELL HOLDER-FIRST
       MDIAG @ MD-FACT-EXTRA = IF FACT-EXTRA-HELP EXIT THEN
       MDIAG @ MD-FACT-ENTRY = IF FACT-ENTRY-HELP EXIT THEN
       MDIAG @ MD-FACT-UNSTATED =  MDIAG @ MD-FACT-INPUT = or  MDIAG @ MD-FACT-PASSED = or
-      MDIAG @ MD-INPUT-BACK = or  MDIAG @ MD-PASSED-BACK = or  MDIAG @ MD-LOOP-FACTS = or IF
+      MDIAG @ MD-INPUT-BACK = or  MDIAG @ MD-PASSED-BACK = or  MDIAG @ MD-LOOP-FACTS = or
+      MDIAG @ MD-LOOP-HAND = or  MDIAG @ MD-LOOP-BACK = or IF
          FACT-HELP EXIT
       THEN
       MDIAG @ MD-CALLABLE-CHOSEN = IF CHOSEN-HELP EXIT THEN

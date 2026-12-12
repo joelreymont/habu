@@ -3727,6 +3727,36 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 s" message" s" the type that keeps this quotation hands it a quotation its input type does not allow" FIELD=
    0 s" label" s" kept here" FIELD= ;
 
+\ The next pass runs the loop's start value as its start type, handing it a runner; the pass
+\ carries a quotation no type keeps, so the head names that start type, not a type it is passed as.
+\ back: the carried quotation's input lies in the start type and hands it a `[ -- renders ]`.
+: HAND-LOOP ( bool -- ) {: back:bool :}
+   SB-RESET
+   back IF s" defer RW ( -- renders )" SB-APPEND LF+ THEN
+   s" TYPED-VARIABLE GO bool" SB-APPEND LF+
+   s" TYPED-VARIABLE K0 [ -- ]" SB-APPEND LF+
+   back IF
+      s" : RUN ( [ [ -- renders ] -- ] -- ) [: RW ;] swap execute ;" SB-APPEND LF+
+      s" : Z ( [ [ [ -- ] -- ] -- ] -- ) begin [: K0 ! ;] over execute drop [: RUN ;] GO @ until drop ;" SB-APPEND LF+
+   ELSE
+      s" TYPED-VARIABLE KR [ -- renders ]" SB-APPEND LF+
+      s" : Z ( [ [ -- renders ] -- ] -- ) begin dup KR @ swap execute drop [: K0 ! ;] GO @ until drop ;" SB-APPEND LF+
+   THEN
+   s" hand-loop.f" FIXTURE!
+   s" E-MISMATCH" s" until"  back IF 5 83 213 218 ELSE 4 83 163 168 THEN  REJECTED-AT
+   0 s" message" s" the type the loop started with hands this quotation a quotation its input type does not allow" FIELD=
+   0 s" label" s" the next pass takes it as the loop's start type" FIELD=
+   0 s" help"  back IF
+      s" state `renders` in the input `[ -- ]` of the type the loop started with, or carry a quotation that hands that input no `renders`"
+   ELSE
+      s" state `renders` in the input `[ -- ]` of the quotation's type, or start the loop with a type whose input states no `renders`"
+   THEN FIELD= ;
+: TEST-HAND-LOOP ( -- )
+   s" a loop's back edge carries a quotation its start type hands a runner its input does not admit" T-LABEL
+   false HAND-LOOP
+   s" the same where the carried quotation hands back what the start type's input does not admit" T-LABEL
+   true HAND-LOOP ;
+
 \ A copy an open in the failing step makes held its origin's facts before that step, only
 \ not yet opened, so the found type shows them.
 : TEST-STEP-OPEN ( -- )
@@ -7042,6 +7072,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-HAND-DEEP
    TEST-HAND-PASSED
    TEST-HAND-BACK
+   TEST-HAND-LOOP
    TEST-STEP-OPEN
    TEST-RENDER-PATH
    TEST-VAR-QUOT

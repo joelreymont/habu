@@ -570,7 +570,7 @@ create XE-EMPTY 1 allot
    XE-ERR$ s" cand.f:2:89" STR:CONTAINS? TTRUE
    SB-RESET  s" TYPED-VARIABLE K0 [ -- ]" XE-LINE
    s" : Z ( -- ) [: drop ;] 3 0 do [: parse-name drop ;] over execute drop [: K0 ! ;] loop drop ;" XE-LINE
-   SB$ s" hands it a quotation its input type does not allow" XE-FACT-REJECTED
+   SB$ s" the type the loop started with hands this quotation a quotation its input type does not allow" XE-FACT-REJECTED
    XE-ERR$ s" cand.f:2:81" STR:CONTAINS? TTRUE
    s" a pass hands its head a reader the carried quotation drops or runs" T-LABEL
    SB-RESET

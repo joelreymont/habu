@@ -6718,6 +6718,8 @@ variable FACT-SUBJECT   variable FACT-HANDED
 106 constant MD-FACT-PASSED  \ a quotation is passed a quotation its input type does not state, with no type that keeps it (FACT-HIT, FACT-TERM)
 133 constant MD-INPUT-BACK   \ as MD-FACT-INPUT, where that input type lies in the keeper's type: the quotation hands it back facts it does not state
 134 constant MD-PASSED-BACK  \ as MD-FACT-PASSED, where that input type lies in the type the quotation is passed as
+130 constant MD-LOOP-HAND    \ as MD-FACT-PASSED at a loop's back edge, where the loop's start type hands it
+135 constant MD-LOOP-BACK    \ as MD-PASSED-BACK at a loop's back edge, where that input type lies in the loop's start type
 127 constant MD-FACT-EXTRA   \ a type that must match a quotation states facts it does not have (FACT-HIT, FACT-TERM)
 128 constant MD-LOOP-FACTS   \ a loop's back edge carries a quotation with facts its start's lacks (FACT-HIT)
 129 constant MD-FACT-ENTRY   \ a type that must match a quotation differs on running the stated entry (FACT-HIT; FACT-TERM nonzero when the quotation runs it)
@@ -7685,7 +7687,7 @@ TABLE-BASE SELF-LINK-P   variable SELF-LINK-CAP   variable SELF-LINK-N
 \ The innermost open kept pair's role, 0 for none.
 variable KEPT-ROLE
 \ The reason of the outermost open pair at a quotation's input that hands it one (MD-FACT-INPUT,
-\ MD-FACT-PASSED), 0 for none: a pair under it breaks that hand, and takes its reason (PAIR-MD).
+\ MD-FACT-PASSED, MD-LOOP-HAND), 0 for none: a pair under it breaks that hand, and takes its reason (PAIR-MD).
 variable HAND-MD
 
 \ The callee whose inputs are being paired: its output row, 0 for none, the row
@@ -7784,16 +7786,19 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    q t  q Q>FACTS  t Q>FACTS  md 0 0 DUE-PUT ;
 
 \ The inputs of a join meet, so neither type hands the other anything; a loop's back edge hands
-\ on what its start's input is handed.
+\ on what its start's input is handed, so its start's type is the one that hands.
 : KEPT-MD ( n n -- n ) {: role:n outer:n :}
-   role ROLE-MEET and 0 <>  UNIFY-KIND @ UK-LOOP <> and {: meet:bool :}
+   UNIFY-KIND @ UK-LOOP = {: loop:bool :}
+   role ROLE-MEET and 0 <>  loop 0= and {: meet:bool :}
    role ROLE-NEG and 0=  meet or IF
-      UNIFY-KIND @ UK-LOOP = IF MD-LOOP-FACTS ELSE MD-FACT-UNSTATED THEN EXIT
+      loop IF MD-LOOP-FACTS ELSE MD-FACT-UNSTATED THEN EXIT
    THEN
-   outer 0 <> IF MD-FACT-INPUT ELSE MD-FACT-PASSED THEN ;
+   outer 0 <> IF MD-FACT-INPUT EXIT THEN
+   loop IF MD-LOOP-HAND ELSE MD-FACT-PASSED THEN ;
 
 : HAND-WHY? ( n -- bool ) {: md:n :}
-   md MD-FACT-INPUT =  md MD-FACT-PASSED = or  md MD-INPUT-BACK = or  md MD-PASSED-BACK = or ;
+   md MD-FACT-INPUT =  md MD-FACT-PASSED = or  md MD-INPUT-BACK = or  md MD-PASSED-BACK = or
+   md MD-LOOP-HAND = or  md MD-LOOP-BACK = or ;
 \ Whether owner o is kept: an own copy keeps nothing by its cap but shares the kept type's block.
 : OWNER-KEPT? ( n -- bool ) {: o:n :}
    o 0 > 0= IF RES-FALSE EXIT THEN
@@ -7805,7 +7810,8 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    HAND-MD @ {: hm:n :}
    hm 0 <> IF
       role ROLE-NEG and 0 <> IF hm EXIT THEN
-      hm MD-FACT-INPUT = IF MD-INPUT-BACK ELSE MD-PASSED-BACK THEN EXIT
+      hm MD-FACT-INPUT = IF MD-INPUT-BACK EXIT THEN
+      hm MD-LOOP-HAND = IF MD-LOOP-BACK ELSE MD-PASSED-BACK THEN EXIT
    THEN
    role kr KEPT-MD {: md:n :}
    md HAND-WHY? 0= IF md EXIT THEN
