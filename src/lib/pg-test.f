@@ -282,17 +282,17 @@ TASK:MIN-STACK TASK:TASK LONG-REJECTED-WORKER
    copy cu MEM:RELEASE-BYTES ;
 
 
-\ A socket directory that does not exist makes libpq reject the attempt inside
-\ PQconnectStartParams, before any AWAIT.
-: SOCKET-CONNINFO$ ( -- str )
-   s" host=/nonexistent-habu-pgtest port=5432 dbname=none user=none" ;
+\ An invalid integer port makes libpq reject the attempt in
+\ PQconnectStartParams, before any AWAIT or socket operation.
+: BAD-PORT-CONNINFO$ ( -- str )
+   s" hostaddr=127.0.0.1 port=not-a-port dbname=none user=none" ;
 
 
-: SOCKET-REJECTION-CASES ( -- )
+: EARLY-REJECTION-CASES ( -- )
    s" a connection libpq rejects at once answers its text" T-LABEL
-   SOCKET-CONNINFO$ s" " CONNECT REJECTED$ STR:LEN 0 > TTRUE
+   BAD-PORT-CONNINFO$ s" " CONNECT REJECTED$ STR:LEN 0 > TTRUE
    s" an attempt libpq rejects at once is rejected by AWAIT" T-LABEL
-   SOCKET-CONNINFO$ AWAIT-REJECTED ;
+   BAD-PORT-CONNINFO$ AWAIT-REJECTED ;
 
 
 : MALFORMED-CASES ( -- )
@@ -326,7 +326,7 @@ ATTEMPTS-HELD TYPED-BUFFER HELD-ATTEMPTS PG:connection
 : GROWTH-CASES ( -- )
    s" a connection opens past a chunk of records, earlier handles intact" T-LABEL
    ATTEMPTS-HELD 0 ?do
-      SOCKET-CONNINFO$ s" " CONNECT-START i HELD-ATTEMPTS !
+      BAD-PORT-CONNINFO$ s" " CONNECT-START i HELD-ATTEMPTS !
    loop
    OPEN {: c :}
    c s" select 42" [: 0 >ROW 0 >COL INT 42 T= ;] WITH-RESULT
@@ -3634,7 +3634,7 @@ PW-RIGHT!
    PROGRESS-CASES
    RESULT-CAPACITY-CASES
    CONNECT-CASES OPTIONS-CASES
-   REJECTION-TEXT-CASES SOCKET-REJECTION-CASES MALFORMED-CASES
+   REJECTION-TEXT-CASES EARLY-REJECTION-CASES MALFORMED-CASES
    CONNECT-TEXT-CASES CAPACITY-CASES GROWTH-CASES IDENTITY-CASES
    PREPARED-USE-CASES PREPARED-REJECT-CASES PREPARED-SWEEP-CASES
    PREPARED-HAND-CASES PREPARED-SHARE-CASES PREPARED-STALE-CASES

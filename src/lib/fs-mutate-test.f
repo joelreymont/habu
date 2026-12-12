@@ -422,7 +422,7 @@ create FMT-STREAM-DST-DATA FMT-STREAM-LEN allot
    cause FS:ENOENT T= ;
 
 : FMT-RENAME-MISSING ( -- )
-   s" no-such-habu-fs-rename-file" FMT-RENAME-DST FS:RENAME-FILE ;
+   FMT-RENAME-SRC FMT-RENAME-DST FS:RENAME-FILE ;
 
 : FMT-CHMOD-MISSING ( -- )
    s" no-such-habu-fs-chmod-file" FS:CHMOD-X ;
@@ -2825,7 +2825,7 @@ public
    FMT-TEST-SYNC-DIR
    s" renaming a missing file is E-FS-IO" T-LABEL
    [: FMT-RENAME-MISSING ;] E-FS-IO TTHROWSQ
-   s" cannot rename " s" no-such-habu-fs-rename-file" FMT-RENAME-DST
+   s" cannot rename " FMT-RENAME-SRC FMT-RENAME-DST
    s" No such file or directory" FMT-TO-TEXT
    s" making a missing file executable is E-FS-STAT" T-LABEL
    [: FMT-CHMOD-MISSING ;] E-FS-STAT TTHROWSQ

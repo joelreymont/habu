@@ -23,6 +23,7 @@ require src/lib/process-argv.f
 require src/lib/process-env.f           \ RESOLVE-EXECUTABLE finds mkfifo and cat
 require src/lib/fd.f                    \ FD:TRY-FIFO-WRITER, WRITE-FULL, READ-EXACT
 require src/lib/os-file.f               \ OS-FILE:ACCESS - the OS's path cap
+HB-TARGET-LINUX? [if] require src/lib/fs-statx.f [then]
 require src/lib/ffi-abi.f               \ geteuid, to tell whether the test runs as root
 require src/core/exit-status.f
 
@@ -1118,8 +1119,24 @@ variable VISITS
 PROCESS-SYMBOLS
 FUNCTION: GETEUID geteuid ( -- u32 ) ;FUNCTION
 
-\ FS:OWN-DIR? holds for the test's own directory alone: not for a symlink to
-\ it, a regular file, a missing path, or `/` unless the test runs as root.
+\ A sandbox root can belong to the non-root test user. On Linux compare
+\ the path predicate to the actual mount owner, read via statx.
+HB-TARGET-LINUX? [if]
+: ROOT-CHECK ( -- )
+   S\" /\z" STR:DATA OS-FILE:OPEN-RD {: file:n :}
+   file 0 >= FS-TEST-TRUE
+   file 0 < if exit then
+   file >FD FS-STATX:PERMISSIONS {: _mode:n uid:n _attributes:n :}
+   file OS-FILE:CLOSE
+   s" /" FS:OWN-DIR? uid GETEUID = if FS-TEST-TRUE else FS-TEST-FALSE then ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: ROOT-CHECK ( -- )
+   GETEUID 0<> if s" /" FS:OWN-DIR? FS-TEST-FALSE then ;
+[then]
+
+\ FS:OWN-DIR? rejects symlinks, ordinary files and missing paths; the
+\ result for an ordinary directory follows its owner.
 : OWN-DIR ( -- )
    DIR$ FS:OWN-DIR? FS-TEST-TRUE
    FS-TEST-BASE s" own-dir-link" FS-TEST-JOIN$ {: link:str :}
@@ -1130,7 +1147,7 @@ FUNCTION: GETEUID geteuid ( -- u32 ) ;FUNCTION
    FS-TEST-LINKS-PATH FS:OWN-DIR? FS-TEST-FALSE
    FS-TEST-LINKS-PATH FS:REMOVE-FILE
    s" no-such-habu-fs-path-for-stdlib-test" FS:OWN-DIR? FS-TEST-FALSE
-   GETEUID 0<> if s" /" FS:OWN-DIR? FS-TEST-FALSE then ;
+   ROOT-CHECK ;
 
 : NO-READER ( -- )
    FS-TEST-FREE-FD {: before:n :}
