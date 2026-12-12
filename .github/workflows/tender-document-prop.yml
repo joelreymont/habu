@@ -1,0 +1,23 @@
+name: Tender document property spike
+on:
+  push:
+    branches: [spike/tender-document-property-generators]
+  workflow_dispatch:
+jobs:
+  native-habu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify trusted Linux x86-64 Habu seed
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o /tmp/hb-seed https://github.com/joelreymont/habu/releases/download/seed-02d9d4f0/hb-linux-x86-64
+          echo "6d14e22a861105fa60738430a0b7a24829c86e28f5c0c62a2af3970ce8272df9  /tmp/hb-seed" | sha256sum -c -
+          chmod +x /tmp/hb-seed
+      - name: Execute Habu property generator on x86-64
+        shell: bash
+        run: |
+          set -euo pipefail
+          /tmp/hb-seed --load test/tender-document-prop.f
