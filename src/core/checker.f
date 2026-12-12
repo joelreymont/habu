@@ -52,8 +52,10 @@
 \ sides; an invariant pair adds both directions; a back edge adds what the pass
 \ carries -> the head the body starts on (ROW-ENTRY), handed by the body, as the
 \ start may be its caller's; an own copy flows from its original where a value is
-\ given, back where it is taken. Where the original has
-\ an unbound variable, the own copy has a place that reads as the variable until it
+\ given, back where it is taken, the flow back from an instance's input owned by that
+\ instance, so rule C charges each run or keep what it is handed, not its original or an
+\ own copy it was made from; an instance's cap takes none of what its original lacks.
+\ Where the original has an unbound variable, the own copy has a place that reads as the variable until it
 \ is bound and as its own copy of the bound term after (PLACES-OPEN), so no bind
 \ makes two places one term. A pair of two places of one variable adds flows that
 \ wait, and become their copies' once it is bound.
@@ -1472,6 +1474,7 @@ TABLE-BASE QXCPO-P   \ the node offset that copy answered
 TABLE-BASE QXWG-P   \ the TWALK-GEN of the walk that last passed each quotation term
 TABLE-BASE QXWC-P   \ the context that walk passed it with
 TABLE-BASE QXNW-P   \ two cells per quotation term: the newest variable NEWEST* found in it, the NW-GEN it holds at
+TABLE-BASE QXIA-P
 variable QE-CAP
 }SCRATCH
 : QEA ( -- ^n ) QEA-P @ ;
@@ -1511,6 +1514,8 @@ variable QE-CAP
 : QXWG ( -- ^n ) QXWG-P @ ;
 : QXWC ( -- ^n ) QXWC-P @ ;
 : QXNW ( -- ^n ) QXNW-P @ ;
+\ QXIA: the quotation each copy or instance was made from, 0 for none; a rejection of what a copy was charged names it as that quotation.
+: QXIA ( -- ^n ) QXIA-P @ ;
 
 : QE-ENSURE ( n -- ) {: need:n :}
    need QE-CAP @ <= IF exit THEN
@@ -1535,6 +1540,7 @@ variable QE-CAP
    QXWG-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXWG-P !
    QXWC-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXWC-P !
    QXNW-P @ QE-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW QXNW-P !
+   QXIA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXIA-P !
    nc QE-CAP ! ;
 
 \ Unification trail: one entry (id << 4 | tag) per binding, compression link, provenance,
@@ -2028,7 +2034,7 @@ CTL-CHARGED CTL-ACTS invert and constant CTL-CARRIED
    0 QEN @ cells QXCA + !
    0 QEN @ 3 * cells QXHA + !  0 QEN @ 3 * 1 + cells QXHA + !  0 QEN @ 3 * 2 + cells QXHA + !
    0 QEN @ cells QXOA + !  0 QEN @ cells QXOR + !
-   0 QEN @ cells QXTA + !  0 QEN @ cells QXMA + !  0 QEN @ cells QXPA + !
+   0 QEN @ cells QXTA + !  0 QEN @ cells QXMA + !  0 QEN @ cells QXPA + !  0 QEN @ cells QXIA + !
    FRESH MK-VAR QEN @ cells QXBA + !
    QEN @ TAG-SHIFT lshift T-QUOT or  QEN @ 1 + QEN ! ;
 \ A scheme owns one quotation term. Bound scope variables use lexical depth,
@@ -2060,6 +2066,11 @@ $10000 constant BVAR-REGION-BIT
 : QS>DOUT PAY 32 * QEA + 8 + @ ;
 : QS>RIN  PAY 32 * QEA + 16 + @ ;
 : QS>ROUT PAY 32 * QEA + 24 + @ ;
+\ Gives quotation q, made before its rows were copied, those rows.
+: QS-ROWS! ( n n n n n -- ) {: din:n dout:n rin:n rout:n q:n :}
+   q PAY 32 * QEA + {: a:^ :}  din a !  dout a 8 + !  rin a 16 + !  rout a 24 + ! ;
+: Q-COPIED ( n -- n ) PAY cells QXIA + @ ;
+: Q-COPIED! ( n n -- ) {: x:n copy:n :}  x copy PAY cells QXIA + ! ;
 defer Q-OPEN-XT ( n -- )
 \ Quotation term q, its rows made its own first (Q-OPEN).
 : Q-OPENED ( n -- n ) dup PAY cells QXOA + @ 0 > IF dup Q-OPEN-XT THEN ;
@@ -4761,7 +4772,7 @@ TABLE-BASE COPY-PREV-P   variable COPY-PREV-CAP
 variable COPY-BASE   \ the first of the pairs the walk made
 variable COPY-MODE   \ the quotations RENEW* copies: 0 none, or a COPY- mode
 variable COPY-POL    \ the flows RENEW* gives a copy at the term it walks, as COPY-FLOW's dir
-variable COPY-OWNER  \ the quotation whose input, outside its nested ones, holds that term; 0 for none
+variable COPY-OWNER  \ the copy whose input, outside its nested ones, holds that term; 0 for none
 variable BIND-TO     \ what RENEW* puts for the binder an instance of a scheme opens; 0 for none
 variable BIND-AT     \ that binder's depth at the term it walks
 variable REL-GEN     \ moves when a copy pair RENEWS* reads is made, dropped or changed (KEY-TERM-RENEWS?)
@@ -4832,6 +4843,8 @@ EXPORT CHECK:QS>DIN
 EXPORT CHECK:QS>DOUT
 EXPORT CHECK:QS>RIN
 EXPORT CHECK:QS>ROUT
+EXPORT CHECK:QS-ROWS!
+EXPORT CHECK:Q-COPIED!
 EXPORT CHECK:QXOA
 EXPORT CHECK:HELD-MAKE
 EXPORT CHECK:HELD-OWN
@@ -5069,14 +5082,16 @@ EXPORT CHECK:MK-PLACE
 \ Whether COPY-MODE makes own terms.
 : OWN-MODE? ( -- bool ) COPY-MODE @ COPY-OWN =  COPY-MODE @ COPY-PLACE = or ;
 
-: QUOT-COPY ( n n n n n -- n ) {: x:n din:n dout:n rin:n rout:n :}
-   din dout rin rout MK-QUOT {: copy:n :}
+: QUOT-INIT ( n n -- n ) {: x:n copy:n :}
    x Q>BLOCK copy Q-BLOCK!
    \ Under a copy mode the cap, and an own term's facts, come along COPY-FLOW's flows; a copy
    \ of an own term is one. Its value is any that reaches it, so it may throw.
    OWN-MODE? IF CTL-THROW ELSE x Q>FACTS THEN copy Q-FACTS!
    OWN-MODE? IF QC-OWN ELSE x Q>CAP  COPY-MODE @ 0 <> IF QC-OWN and THEN THEN copy Q-CAP!
+   COPY-MODE @ 0 <> IF x copy Q-COPIED! THEN
    copy ;
+: QUOT-COPY ( n n n n n -- n ) {: x:n din:n dout:n rin:n rout:n :}
+   x  din dout rin rout MK-QUOT  QUOT-INIT ;
 
 : REQUOT ( n n n n n n -- n ) {: t:n x:n din:n dout:n rin:n rout:n :}
    din x Q>DIN =  dout x Q>DOUT = and  rin x Q>RIN = and  rout x Q>ROUT = and IF t EXIT THEN
@@ -5193,9 +5208,9 @@ EXPORT CHECK:MK-PLACE
    COPY-OWNER @ {: own:n :}
    x c pol own COPY-FLOWED? IF EXIT THEN
    x c pol own COPY-FLOW
-   pol negate COPY-POL !  x COPY-OWNER !  x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
+   pol negate COPY-POL !  c COPY-OWNER !  x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
    pol COPY-POL !  0 COPY-OWNER !  x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
-   pol negate COPY-POL !  x COPY-OWNER !  x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
+   pol negate COPY-POL !  c COPY-OWNER !  x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
    pol COPY-POL !  0 COPY-OWNER !  x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
    own COPY-OWNER ! ;
 : COPY-AGAIN ( n -- ) COPY-MODE @ IF COPY-AGAIN* ELSE drop THEN ;
@@ -5445,13 +5460,16 @@ variable WK-OLD     \ the id of the oldest variable or row among those keys' old
             t x copy pol own COPY-DONE EXIT
          THEN
       THEN
-      pol negate COPY-POL !  x COPY-OWNER !  x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER {: din:n :}
+      \ A copy owns what its own inputs are handed, so it is made before its rows.
+      COPY-MODE @ 0= IF x ELSE x QS>DIN x QS>DOUT x QS>RIN x QS>ROUT MK-QUOT THEN {: copy:n :}
+      pol negate COPY-POL !  copy COPY-OWNER !  x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER {: din:n :}
       pol COPY-POL !  0 COPY-OWNER !  x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER {: dout:n :}
-      pol negate COPY-POL !  x COPY-OWNER !  x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER {: rin:n :}
+      pol negate COPY-POL !  copy COPY-OWNER !  x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER {: rin:n :}
       pol COPY-POL !  0 COPY-OWNER !  x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER {: rout:n :}
       own COPY-OWNER !
       COPY-MODE @ 0= IF t x din dout rin rout REQUOT EXIT THEN
-      t x  x din dout rin rout QUOT-COPY  pol own COPY-DONE EXIT
+      din dout rin rout copy QS-ROWS!
+      t x  x copy QUOT-INIT  pol own COPY-DONE EXIT
    THEN
    x TAG T-BVAR = IF x BOUND-RENEW EXIT THEN
    x TAG T-FORALL =  COPY-MODE @ 0 <> and IF
@@ -7424,25 +7442,30 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
 : QUOT-INST-OPEN ( n bool -- ) {: q:n pair?:bool :}
    pair? IF UNLIST ELSE q START THEN
    q pair? QAPP-REG ;
-: QUOT-INST-TERM ( n n n n n -- n ) {: q:n din:n dout:n rin:n rout:n :}
-   din dout rin rout MK-QUOT {: fresh:n :}
+: QUOT-INST-INIT ( n n -- n ) {: q:n fresh:n :}
    q Q>BLOCK fresh Q-BLOCK!
    q FLOW-FACTS fresh Q-FACTS!
-   q Q>CAP fresh Q-CAP!
+   \ Not what q lacks: that bounds q's own facts, which reach the instance along its flow, never
+   \ what the instance is handed.
+   q Q>CAP CTL-STATABLE invert and fresh Q-CAP!
+   q fresh Q-COPIED!
    \ The instance stands where q may stand; its rows flow with q's (RENEW*).
    q fresh 1 0 COPY-FLOW
    fresh ;
-\ Copies of q's four rows, one level, as din dout rin rout.
-: QUOT-COPY-ROWS ( n bool -- n n n n ) {: q:n pair?:bool :}
+: QUOT-INST-TERM ( n n n n n -- n ) {: q:n din:n dout:n rin:n rout:n :}
+   q  din dout rin rout MK-QUOT  QUOT-INST-INIT ;
+\ Copies of q's four rows, one level, as din dout rin rout; copy g owns what its inputs are handed.
+: QUOT-COPY-ROWS ( n bool n -- n n n n ) {: q:n pair?:bool g:n :}
    COPY-ONCE COPY-MODE !
-   -1 COPY-POL !  q COPY-OWNER !  q Q>DIN q pair? QAPP-ROW {: din:n :}
+   -1 COPY-POL !  g COPY-OWNER !  q Q>DIN q pair? QAPP-ROW {: din:n :}
    1 COPY-POL !  0 COPY-OWNER !  q Q>DOUT q pair? QAPP-ROW {: dout:n :}
-   -1 COPY-POL !  q COPY-OWNER !  q Q>RIN q pair? QAPP-ROW {: rin:n :}
+   -1 COPY-POL !  g COPY-OWNER !  q Q>RIN q pair? QAPP-ROW {: rin:n :}
    1 COPY-POL !  0 COPY-OWNER !  q Q>ROUT q pair? QAPP-ROW {: rout:n :}
    0 COPY-MODE !
    din dout rin rout ;
 : QUOT-INST-ROWS ( n bool -- n ) {: q:n pair?:bool :}
-   q  q pair? QUOT-COPY-ROWS  QUOT-INST-TERM ;
+   q QS>DIN q QS>DOUT q QS>RIN q QS>ROUT MK-QUOT {: fresh:n :}
+   q pair? fresh QUOT-COPY-ROWS fresh QS-ROWS!  q fresh QUOT-INST-INIT ;
 : QUOT-INST ( n bool -- n ) {: q:n pair?:bool :}
    q pair? QUOT-INST-OPEN  q pair? QUOT-INST-ROWS ;
 
@@ -7466,7 +7489,7 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
    COPY-WALK-SAVE
    q Q>DIN ROW-TAIL  g QS>DIN ROW-TAIL COPY-OF+   q Q>DOUT ROW-TAIL  g QS>DOUT ROW-TAIL COPY-OF+
    q Q>RIN ROW-TAIL  g QS>RIN ROW-TAIL COPY-OF+   q Q>ROUT ROW-TAIL  g QS>ROUT ROW-TAIL COPY-OF+
-   q RES-TRUE QUOT-COPY-ROWS
+   q RES-TRUE g QUOT-COPY-ROWS
    COPY-WALK-RESTORE ;
 
 
@@ -8167,7 +8190,9 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    \ Where a run bounds x, its owner does more than it may, whichever came to x first.
    x FACT-HIT @ RUN-LACKED {: j:n :}
    j 0 < IF x FACT-SUBJECT ! EXIT THEN
-   MD-FACT-UNSTATED FACT-KIND !  x FACT-TERM !  f FACT-HANDED !  j FLOW-OWNER FACT-SUBJECT ! ;
+   \ An own x holds only what reached it: the hand is what flow k brought.
+   x Q>CAP QC-OWN and 0 <> IF k FLOW-FROM ELSE x THEN FACT-HIT @ HAND-ORIGIN FACT-TERM !
+   MD-FACT-UNSTATED FACT-KIND !  f FACT-HANDED !  j FLOW-OWNER FACT-SUBJECT ! ;
 
 \ An own side takes the other's facts; two stated sides state the same. An own from may
 \ still lack facts the flow back brings.
@@ -8295,8 +8320,10 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    FLOW-N @ {: k0:n :}
    OPEN-AT @ {: at0:n :}   rth 1 + OPEN-AT !
    held HELD-KIND HELD-PROV = IF q s PROV-ROWS ELSE
-      sdin pol negate s mode OWN-COPIES   sdout pol 0 mode OWN-COPIES
-      srin pol negate s mode OWN-COPIES   srout pol 0 mode OWN-COPIES
+      \ An own copy is no run: each run or keep of it makes its own instance, which owns its hands.
+      mode COPY-OWN = IF 0 ELSE q THEN {: own:n :}
+      sdin pol negate own mode OWN-COPIES   sdout pol 0 mode OWN-COPIES
+      srin pol negate own mode OWN-COPIES   srout pol 0 mode OWN-COPIES
    THEN {: din:n dout:n rin:n rout:n :}
    din q 0 OPEN-CELL!  dout q 1 OPEN-CELL!  rin q 2 OPEN-CELL!  rout q 3 OPEN-CELL!  held negate q 4 OPEN-CELL!
    \ The copy holds what these flows carry from its bind on, though a failure came since: a

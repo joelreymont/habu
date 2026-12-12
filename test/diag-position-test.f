@@ -3498,51 +3498,6 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    2 s" recurse" 5 92 196 203 KEPT-AT
    s" E-MISMATCH" s" :5:92" 70 LOADED-AT ;
 
-\ A runner's copies kept by a type that states `renders` and one that does not: the
-\ rejection names the other keep, as one JSON `note` array and two prose lines.
-: KEPT-TWICE-LINES ( str -- ) {: z:str :}
-   SB-RESET
-   s" TYPED-VARIABLE KT [ [ -- ] -- ]" SB-APPEND LF+
-   s" TYPED-VARIABLE KR [ [ -- renders ] -- renders ]" SB-APPEND LF+
-   s" : RUNR ( [ -- renders ] -- ) execute ;" SB-APPEND LF+
-   s" : PASS ( a -- a ) ;" SB-APPEND LF+
-   z SB-APPEND LF+ ;
-: KEPT-TWICE ( str -- ) {: name:str :}
-   name FIXTURE!
-   0 s" !" 5 40 178 179 KEPT-AT
-   GJA-LINE# @ 0 > IF
-      0 GJA-LINE$ S\" \"note\":" STR:COUNT-SUB 1 T=
-      0 GJA-LINE$ S\" \"note\":[\"it may run the `[ -- renders ]` the type that keeps it hands it\",\"it is also kept as `[ [ -- ] -- ]`, which does not state `renders`\"]" STR:CONTAINS? TTRUE
-      0 GJA-LINE$ GJA-PARSE GJA-RECORD-FORM
-   THEN
-   s" E-MISMATCH" s" :5:40" 70 LOADED-AT
-   GT-ERR$ s" = note:" STR:COUNT-SUB 2 T=
-   GT-ERR$ s" = note: it is also kept as `[ [ -- ] -- ]`, which does not state `renders`"
-   STR:CONTAINS? TTRUE ;
-: TEST-KEPT-TWICE ( -- )
-   s" a runner's copies kept by a type that renders after one that does not" T-LABEL
-   s" : Z ( -- ) [: RUNR ;] PASS dup KT ! KR ! ;" KEPT-TWICE-LINES
-   s" kept-twice.f" KEPT-TWICE
-   s" the same, copied after the copy" T-LABEL
-   s" : Z ( -- ) [: RUNR ;] dup PASS KT ! KR ! ;" KEPT-TWICE-LINES
-   s" kept-twice-pass.f" KEPT-TWICE
-   s" the same, kept in the other order: the found renders, so no note" T-LABEL
-   s" : Z ( -- ) [: RUNR ;] PASS dup KR ! KT ! ;" KEPT-TWICE-LINES
-   s" kept-twice-order.f" FIXTURE!
-   s" E-MISMATCH" s" :5:40" 70 LOADED-AT
-   GT-ERR$ s" it is also kept as" STR:CONTAINS? TFALSE
-   s" the other keep lacks only some of the facts: the note names those" T-LABEL
-   SB-RESET
-   s" TYPED-VARIABLE KT0 [ [ -- ] -- ]" SB-APPEND LF+
-   s" TYPED-VARIABLE KT1 [ [ -- ] -- parses ]" SB-APPEND LF+
-   s" TYPED-VARIABLE KR [ [ -- renders parses ] -- renders parses ]" SB-APPEND LF+
-   s" : RUNR ( [ -- renders parses ] -- ) execute ;" SB-APPEND LF+
-   s" : PASS ( a -- a ) ;" SB-APPEND LF+
-   s" : Z ( -- ) [: RUNR ;] PASS dup KT1 ! dup KT0 ! KR ! ;" SB-APPEND LF+
-   s" kept-twice-some.f" FIXTURE!
-   s" E-MISMATCH" s" :6:51" 70 LOADED-AT
-   GT-ERR$ s" which does not state `renders`" STR:CONTAINS? TTRUE ;
-
 \ A callee that joins its two quotations and only runs them: a caller may keep
 \ one and not the other. One it may keep through a type's argument is kept.
 : TEST-RUN-APART ( -- )
@@ -7079,7 +7034,6 @@ HB-TARGET-LINUX? 0= [if]
    TEST-FIELD-PARAM-QUOT
    TEST-RETURNED-QUOT
    TEST-RECURSE-KEPT
-   TEST-KEPT-TWICE
    TEST-RUN-APART
    TEST-RECURSE-RECORD
    TEST-RECORD-DROPPED

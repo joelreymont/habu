@@ -1125,6 +1125,24 @@ create XE-EMPTY 1 allot
    s" : RUNB ( qbox<[ -- renders ]> -- ) QBOX:UNMAKE execute ;  : B1 ( -- ) [: RUNB ;] KB ! ;" XE-LINE
    s" : B2 ( -- ) [: ;] QBOX:MAKE [: RUNB ;] execute ;  : B3 ( -- ) ['] B2 K0 ! ;" XE-LINE
    SB$ XE-FACT-ACCEPTED
+   s" a runner kept or run, ticked or a literal, once or twice, is charged only what each copy is handed" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE KT [ [ -- ] -- ]  defer RW ( -- renders )  : PASS ( a -- a ) ;" XE-LINE
+   s" : RUNR ( [ -- renders ] -- ) execute ;" XE-LINE
+   s" : Z1 ( -- ) ['] RUNR dup KT ! ['] RW swap execute ;" XE-LINE
+   s" : Z2 ( -- ) [: RUNR ;] dup KT ! ['] RW swap execute ;" XE-LINE
+   s" : Z3 ( -- ) ['] RUNR dup ['] RW swap execute KT ! ;" XE-LINE
+   s" : Z4 ( -- ) ['] RUNR dup PASS KT ! ['] RW swap PASS execute ;" XE-LINE
+   s" : Z5 ( bool -- ) ['] RUNR swap if KT ! else ['] RW swap execute then ;" XE-LINE
+   s" TYPED-VARIABLE KR [ [ -- renders ] -- renders ]  TYPED-VARIABLE KP [ [ -- ] -- parses ]" XE-LINE
+   s" : Z6 ( -- ) [: RUNR ;] PASS dup KT ! KR ! ;  : Z7 ( -- ) [: RUNR ;] dup PASS KT ! KR ! ;" XE-LINE
+   s" : Z8 ( -- ) [: RUNR ;] PASS dup KR ! KT ! ;  : Z9 ( -- ) [: RUNR ;] PASS dup KP ! dup KT ! KR ! ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" what a copy is handed when run still charges the body that runs it" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE KT [ [ -- ] -- ]  defer RW ( -- renders )  TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" : RUNR ( [ -- renders ] -- ) execute ;" XE-LINE
+   s" : Z ( -- ) [: ['] RUNR dup KT ! ['] RW swap execute ;] K0 ! ;" XE-LINE
+   SB$ s" state `renders`" XE-FACT-REJECTED
+   XE-ERR$ s" : Z ( -- ) [: ['] RUNR dup KT ! ['] RW swap execute ;] K0 ! ;" STR:CONTAINS? TTRUE
    s" a quotation type inside a quotation type keeps what it is handed" T-LABEL
    SB-RESET
    S\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" XE-LINE
@@ -1286,22 +1304,40 @@ create XE-EMPTY 1 allot
    s" a word that keeps its input and runs it takes a quotation that keeps nothing" T-LABEL
    XE-KEEP-RUN-LINES  s" : Z ( -- ) [: drop ;] H ;" XE-LINE
    SB$ XE-FACT-ACCEPTED
-   s" a literal kept and then run on a parsing quotation is charged with what the run hands it" T-LABEL
+   s" a literal kept and run on a parsing quotation parses only where it runs" T-LABEL
    SB-RESET
    s" TYPED-VARIABLE X0 [ [ -- ] -- ]" XE-LINE
    s" : Z ( -- ) [: parse-name drop ;] [: ( [ -- ] -- ) execute ;] dup X0 ! execute ;" XE-LINE
-   SB$ s" :2:71" XE-FACT-REJECTED
-   s" a word whose literal runs its input and is kept hands the run's input what the literal lacks" T-LABEL
+   SB$ XE-FACT-ACCEPTED
+   s" a literal kept and run on a parsing quotation it keeps is rejected" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE X0 [ [ -- ] -- ]  TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" : Z ( -- ) [: parse-name drop ;] [: ( [ -- ] -- ) K0 ! ;] dup X0 ! execute ;" XE-LINE
+   SB$ s" :2:68" XE-FACT-REJECTED
+   s" a word whose literal runs its input and is kept parses only where it runs" T-LABEL
    SB-RESET
    s" TYPED-VARIABLE X0 [ [ -- ] -- ]" XE-LINE
    s" : H6 ( [ -- ] -- ) [: ( [ -- ] -- ) execute ;] dup >r execute r> X0 ! ;" XE-LINE
    s" : Z ( -- ) [: parse-name drop ;] H6 ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a word whose literal keeps its input and is kept takes no parsing quotation" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE X0 [ [ -- ] -- ]  TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" : H6 ( [ -- ] -- ) [: ( [ -- ] -- ) K0 ! ;] dup >r execute r> X0 ! ;" XE-LINE
+   s" : Z ( -- ) [: parse-name drop ;] H6 ;" XE-LINE
    SB$ s" :3:34" XE-FACT-REJECTED
-   s" an unsigned word whose literal runs its input and is kept by a callback bounds that input as inline" T-LABEL
+   s" an unsigned word whose literal runs its input and is kept by a callback parses only where it runs" T-LABEL
    SB-RESET
    s" TYPED-VARIABLE X0 [ [ -- ] -- ]" XE-LINE
    s" : RUNG ( a [ a -- ] -- ) execute ;" XE-LINE
    s" : H {: p g :} [: ( [ -- ] -- ) execute ;] {: q :} p q execute q g RUNG ;" XE-LINE
+   s" : Z ( -- ) [: parse-name drop ;] [: X0 ! ;] H ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" an unsigned word whose literal keeps its input and is kept by a callback takes no parsing quotation" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE X0 [ [ -- ] -- ]  TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" : RUNG ( a [ a -- ] -- ) execute ;" XE-LINE
+   s" : H {: p g :} [: ( [ -- ] -- ) K0 ! ;] {: q :} p q execute q g RUNG ;" XE-LINE
    s" : Z ( -- ) [: parse-name drop ;] [: X0 ! ;] H ;" XE-LINE
    SB$ s" :4:45" XE-FACT-REJECTED
    s" an unsigned word that keeps its input and returns it returns what it was handed" T-LABEL
@@ -1727,26 +1763,46 @@ create XE-EMPTY 1 allot
    s" a word that hands itself a parsing literal through `recurse` first and runs it parses" T-LABEL
    s" : D ( [ -- parses ] n -- ) 0= 0= IF drop [: parse-name drop ;] 0 recurse ELSE dup KP ! execute THEN ;" XE-REC-SELF
    SB$ s" parses" XE-FACT-REJECTED
-   s" a parsing literal handed through `recurse` to a later run then keep that lacks it is rejected" T-LABEL
+   s" a parsing literal handed through `recurse` to a later run then keep parses only where it runs" T-LABEL
    s" [ [ -- ] -- ]"
    s" : P ( [ -- ] n -- ) 0= IF drop [: parse-name drop ;] 1 recurse ELSE [: ( [ -- ] -- ) execute ;] dup >r execute r> X0 ! THEN ;"
       XE-REC-RUNKEEP
-   SB$ s" :2:56" XE-FACT-REJECTED
-   s" a parsing literal handed through `recurse` to a later keep then run that lacks it is rejected" T-LABEL
+   SB$ XE-FACT-ACCEPTED
+   s" a parsing literal handed through `recurse` to a later keep then run parses only where it runs" T-LABEL
    s" [ [ -- ] -- ]"
    s" : P ( [ -- ] n -- ) 0= IF drop [: parse-name drop ;] 1 recurse ELSE [: ( [ -- ] -- ) execute ;] dup X0 ! execute THEN ;"
       XE-REC-RUNKEEP
+   SB$ XE-FACT-ACCEPTED
+   s" a parsing literal handed through `recurse` to a later keep then run of a literal that keeps it is rejected" T-LABEL
+   s" [ [ -- ] -- ]  TYPED-VARIABLE K0 [ -- ]"
+   s" : P ( [ -- ] n -- ) 0= IF drop [: parse-name drop ;] 1 recurse ELSE [: ( [ -- ] -- ) K0 ! ;] dup X0 ! execute THEN ;"
+      XE-REC-RUNKEEP
    SB$ s" :2:56" XE-FACT-REJECTED
-   s" a parsing literal handed through `recurse` to an earlier run then keep that lacks it is rejected" T-LABEL
+   s" a parsing literal handed through `recurse` to an earlier run then keep parses only where it runs" T-LABEL
    s" [ [ -- ] -- ]"
    s" : P ( [ -- ] n -- ) 0= IF [: ( [ -- ] -- ) execute ;] dup >r execute r> X0 ! ELSE drop [: parse-name drop ;] 0 recurse THEN ;"
       XE-REC-RUNKEEP
-   SB$ s" :2:112" XE-FACT-REJECTED
-   s" a parsing literal handed through `recurse` to an earlier keep then run that lacks it is rejected" T-LABEL
+   SB$ XE-FACT-ACCEPTED
+   s" a parsing literal handed through `recurse` to an earlier run then keep of a literal that keeps it is rejected" T-LABEL
+   s" [ [ -- ] -- ]  TYPED-VARIABLE K0 [ -- ]"
+   s" : P ( [ -- ] n -- ) 0= IF [: ( [ -- ] -- ) K0 ! ;] dup >r execute r> X0 ! ELSE drop [: parse-name drop ;] 0 recurse THEN ;"
+      XE-REC-RUNKEEP
+   SB$ s" :2:109" XE-FACT-REJECTED
+   s" a parsing literal handed through `recurse` to an earlier keep then run parses only where it runs" T-LABEL
    s" [ [ -- ] -- ]"
    s" : P ( [ -- ] n -- ) 0= IF [: ( [ -- ] -- ) execute ;] dup X0 ! execute ELSE drop [: parse-name drop ;] 0 recurse THEN ;"
       XE-REC-RUNKEEP
-   SB$ s" :2:106" XE-FACT-REJECTED ;
+   SB$ XE-FACT-ACCEPTED
+   s" a parsing literal handed through `recurse` to an earlier keep then run of a literal that keeps it is rejected" T-LABEL
+   s" [ [ -- ] -- ]  TYPED-VARIABLE K0 [ -- ]"
+   s" : P ( [ -- ] n -- ) 0= IF [: ( [ -- ] -- ) K0 ! ;] dup X0 ! execute ELSE drop [: parse-name drop ;] 0 recurse THEN ;"
+      XE-REC-RUNKEEP
+   SB$ s" :2:103" XE-FACT-REJECTED
+   s" a parsing literal handed through `recurse` to a literal that keeps it is rejected" T-LABEL
+   s" [ [ -- ] -- ]  TYPED-VARIABLE K0 [ -- ]"
+   s" : P ( [ -- ] n -- ) 0= IF drop [: parse-name drop ;] 1 recurse ELSE [: ( [ -- ] -- ) K0 ! ;] dup >r execute r> X0 ! THEN ;"
+      XE-REC-RUNKEEP
+   SB$ s" :2:56" XE-FACT-REJECTED ;
 
 false [if] \ off until dot habu-judge-an-own-241d2213, then called by XE-MAIN
 \ A hand to an input the body keeps later is judged by that keeper, whichever comes first.

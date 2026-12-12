@@ -2729,12 +2729,18 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    s R-RES  k 0 ?do dup TAG S-PUSH <> IF drop 0 unloop EXIT THEN P>REST R-RES loop
    dup TAG S-PUSH <> IF drop 0 EXIT THEN
    P>TYPE T-RES  dup TAG T-QUOT <> IF drop 0 THEN ;
+\ Whether quotation s, which a judgement charged, is found or a copy made from it.
+: FOUND-CHARGED? ( n n -- bool ) {: found:n s:n :}
+   s BEGIN dup 0 <> WHILE
+      dup found = IF drop RES-TRUE EXIT THEN
+      Q-COPIED
+   REPEAT drop RES-FALSE ;
 : PAIR-NOTES ( n n -- ) {: e:n a:n :}
    RS-WANT RSIDE !  s" expected" REJECTION:NOTE  e ROW-NOTE  RS-FOUND RSIDE !
    s" found" REJECTION:NOTE
    MDIAG-SUBJECT @ 0 <> IF
       e DPOS @ ROW-QUOT-AT  a DPOS @ ROW-QUOT-AT {: want:n found:n :}
-      want MDIAG-SUBJECT @ =  found MDIAG-SUBJECT @ =  or IF found RJUDGED ! THEN
+      want MDIAG-SUBJECT @ =  found MDIAG-SUBJECT @ FOUND-CHARGED? or IF found RJUDGED ! THEN
    THEN
    a ROW-NOTE  0 RJUDGED !  RS-NONE RSIDE ! ;
 
@@ -2906,22 +2912,6 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    s" , not a type variable: to take any type there, name it another letter"
    EMIT-STR ;
 
-\ Where the expected type states the facts the judged quotation lacks, the first
-\ type that keeps a copy of it and lacks some of them; 0 for none.
-: OTHER-KEEPER ( -- n )
-   MDIAG-SUBJECT @ {: s:n :}   MDIAG-CELL @ {: bits:n :}
-   s 0=  bits 0= or IF 0 EXIT THEN
-   DEXP @ DPOS @ ROW-QUOT-AT {: want:n :}
-   want 0= IF 0 EXIT THEN
-   want bits TERM-LACKS 0 <> IF 0 EXIT THEN
-   s bits [: STEP-ON ;] [: LACKS-HERE? ;] FIRST-JOIN nip  dup s = IF drop 0 THEN ;
-: KEEPER-NOTE ( -- )
-   AT-PIN OTHER-KEEPER {: t:n :}
-   t 0 <> IF
-      s" note" REJECTION:NOTE  s" it is also kept as `" EMIT-STR  t REND-TYPE
-      s" `, which does not state " EMIT-STR  t MDIAG-CELL @ TERM-LACKS FACTS-SPAN
-   THEN ;AT-PIN ;
-
 : DIAG-NOTES ( -- )
    DKIND {: k:n :}
    k RF-IMM = IF PIN-TOK$ IMM-NOTES THEN
@@ -2935,7 +2925,6 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       AT-PIN  MDIAG-CELL-VAR @ REND-TYPE  ;AT-PIN
       s" ` the type that keeps it hands it" EMIT-STR
    THEN
-   k RF-REASON =  MDIAG @ MD-FACT-UNSTATED = and IF KEEPER-NOTE THEN
    k RF-REASON =  MDIAG @ TYPE-LIT-MD? and  MDIAG-CELL @ 0 <> and IF
       s" found" REJECTION:NOTE  AT-PIN  MDIAG-CELL @ REND-TYPE  ;AT-PIN
    THEN
