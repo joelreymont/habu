@@ -20,7 +20,8 @@
 \ limit ends and the call of a tool that throws among them; a halt
 \ of the run's task while its call rests leaving CLOSE nothing to throw;
 \ a lead and its worker on two models at two efforts, their lines, entries,
-\ tokens and spend told apart; a worker that stops, its reason the lead's
+\ tokens and spend told apart, the entries of both handed the lead's
+\ context; a worker that stops, its reason the lead's
 \ answer, and a second call that succeeds; arguments setup refuses; a limit
 \ the worker reaches, and one the lead's own turn reaches, ending the lead
 \ with no further request; a worker's failed call charged to the lead and
@@ -106,20 +107,24 @@ TYPED-VARIABLE SEEN-ARGS ^VEC:vector<u8>    \ and its arguments
 TYPED-VARIABLE ABOUT ^VEC:vector<u8>        \ look's description, overwritten
 TYPED-VARIABLE SPILT ^VEC:vector<u8>        \ the text spill answers
 TYPED-VARIABLE ENTRIES ^VEC:vector<u8>      \ the transcript's, each ended
+variable OTHER-CTX                  \ entries handed a context not CTX
 TYPED-VARIABLE GOT ^VEC:vector<u8>          \ a request's string, decoded
 
 : BYTES-NEW ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 : EMPTIED ( ^VEC:vector<u8> -- ) 0 VEC:RESIZE ;
 
 : FRESH ( -- )
-   0 STEP !  -1 SEEN-CTX !
+   0 STEP !  -1 SEEN-CTX !  0 OTHER-CTX !
    FIRST-SENT @ EMPTIED  SECOND-SENT @ EMPTIED
    THIRD-SENT @ EMPTIED  FOURTH-SENT @ EMPTIED
    LINES @ EMPTIED  SEEN-ARGS @ EMPTIED  ENTRIES @ EMPTIED ;
 
 : REPORT ( str -- ) LINES @ VEC:APPEND  s\" \n" LINES @ VEC:APPEND ;
 
-: ENTER ( str -- ) ENTRIES @ VEC:APPEND  s\" \n" ENTRIES @ VEC:APPEND ;
+: ENTER ( n str -- )
+   {: ctx:n s:str :}
+   ctx CTX <> if 1 OTHER-CTX +! then
+   s ENTRIES @ VEC:APPEND  s\" \n" ENTRIES @ VEC:APPEND ;
 
 \ The request's body kept by its place in the run.
 : SEEN ( HTTP:request -- ) {: q:HTTP:request :}
@@ -667,6 +672,8 @@ TYPED-VARIABLE WORKER ^AGENT:agent  \ the last worker setup got, for its address
    LINES @ VEC:BYTES TIER-LINES$ T$=
    s" a worker's entries stand between its call and the answer" T-LABEL
    ENTRIES @ VEC:BYTES TIER-ENTRIES$ T$=
+   s" the lead's entries and its worker's come with the lead's context" T-LABEL
+   OTHER-CTX @ 0 T=
    a TIERS-COUNTED ;
 
 : TIERED ( -- )

@@ -26,7 +26,8 @@
 \ cuts its reply. A message ends nothing: the window takes the reply, then a
 \ user item saying that the work goes on until a tool ends it, and the next
 \ turn is asked. Its line says so, "turn 3, no tool called: ...".
-\ TRANSCRIPT! gives the caller the run's transcript, a JSON object a call:
+\ TRANSCRIPT! gives the caller the run's transcript: each entry, a JSON
+\ object, is handed to its word after the agent's context. A call:
 \ {"turn":N,"tool":"...","arguments":"..."} before the call's tool runs, the
 \ arguments the string the model wrote; {"turn":N,"answer":"..."} with the
 \ answer as the window took it, its spend line included;
@@ -180,9 +181,9 @@ STRUCTURE tool OPAQUE DERIVE addr
 ;STRUCTURE
 STRUCTURE agent OPAQUE DERIVE addr
    FIELD call ^MODEL:call
-   FIELD ctx n                      \ the caller's, given to each tool body
+   FIELD ctx n                      \ the caller's, given to each tool body and entry
    FIELD report [ str -- ]          \ RUN's caller's, given each line
-   FIELD transcript [ str -- ]      \ the caller's, given each entry
+   FIELD transcript [ n str -- ]    \ the caller's, given the context and each entry
    FIELD ended outcome              \ the run's, set by its ending
    FIELD lead nullable<agent>       \ the agent a worker works for
    FIELD mark ^VEC:vector<u8>       \ a worker's tool's name, empty for no worker
@@ -318,10 +319,11 @@ HEAP CALL-MEM MODEL:call
    a MARK$ STR:LEN 0= if exit then
    s" worker" a MARK$ JSON:WRITE-FIELD-S JSON:WRITE-COMMA ;
 
-\ The entry ended and handed to the transcript's word.
+\ The entry ended and handed to the transcript's word with the context.
 : ENTERED ( ^JSON:writer ^agent -- ) {: a :}
    JSON:WRITE-OBJECT-END JSON:CLOSE
-   a AGENT-ITEM @ VEC:BYTES a AGENT-TRANSCRIPT @ execute ;
+   a AGENT-CTX @ a AGENT-ITEM @ VEC:BYTES
+   a AGENT-TRANSCRIPT @ execute ;
 
 : TURN-ENTRY ( ^agent -- ^JSON:writer ) {: a :}
    a ENTRY s" turn" a AGENT-OWN AGENT-TALLY:TURNS @ JSON:WRITE-FIELD-U JSON:WRITE-COMMA ;
@@ -822,7 +824,7 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
    AGENT-MEM-NEW {: a :}
    k a AGENT-RATED !  ctx a AGENT-CTX !  limit a AGENT-LIMIT !
    0 a AGENT-COMPACTED !
-   [: ( str -- ) drop ;] a AGENT-TRANSCRIPT !
+   [: ( n str -- ) drop drop ;] a AGENT-TRANSCRIPT !
    [: a VECTORS-MADE  model effort a CALL-MADE ;] catch {: code:n :}
    code 0<> if a FREED code throw then
    a ;
@@ -954,8 +956,9 @@ public
    setup t TOOL-SETUP !  answer t TOOL-ANSWER ! ;
 
 \ The word that gets the run's transcript, set before RUN: each call hands it
-\ one JSON object with no line end, valid until the word returns.
-: TRANSCRIPT! ( [ str -- ] ^agent -- ) AGENT-TRANSCRIPT ! ;
+\ the agent's context, a worker's its lead's, then one JSON object with no
+\ line end, valid until the word returns.
+: TRANSCRIPT! ( [ n str -- ] ^agent -- ) AGENT-TRANSCRIPT ! ;
 
 \ The agent's turns run to their outcome, which RUN answers: done, stopped or
 \ limited; each turn's line, then the ending's, is handed to the word. A
