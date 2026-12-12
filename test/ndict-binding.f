@@ -51,6 +51,8 @@ CAST: REF-WORD ( n -- [ -- n ] )
 : REF-VALUE ( n n -- n ) DEF-OCC:CALLABLE REF-WORD execute ;
 variable ROLL-SLOT
 variable ROLL-OCC
+variable MADE-SLOT
+variable MADE-OCC
 
 
 : EV ( str -- ) evaluate-closed ;
@@ -210,6 +212,25 @@ private
    ['] ROLL-REF DEF-OCC:E-STALE TTHROWS ;
 
 
+public
+: CAPTURE-MADE ( -- )
+   s" NDB-MADE" 0 RECORD DEF-OCC:SELECT
+   MADE-OCC !  MADE-SLOT ! ;
+private
+
+: MADE-REF ( -- ) MADE-SLOT @ MADE-OCC @ REF-VALUE drop ;
+
+\ does> rewrites the code of the word create made: the occurrence selected
+\ before it is stale, and the word's slot holds a new one.
+: DOES-REISSUE ( -- )
+   S\" : NDB-MAKE ( n -- ) create , NDICT-BINDING-TEST:CAPTURE-MADE does> ( -- n ) @ ; 61 NDB-MAKE NDB-MADE" EV
+   ['] MADE-REF DEF-OCC:E-STALE TTHROWS
+   s" NDB-MADE" 0 RECORD DEF-OCC:SELECT {: slot:n occ:n :}
+   slot MADE-SLOT @ T=
+   occ MADE-OCC @ T<>
+   slot occ REF-VALUE 61 T= ;
+
+
 : RUN ( -- )
    T-RESET
    s" package visibility and scope precedence" T-LABEL OPEN-SCOPE T-NEXT
@@ -219,6 +240,7 @@ private
    s" compiled calls retain the binding they captured" T-LABEL REDECLARATION T-NEXT
    s" the retired wordlist returns the latest matching record" T-LABEL RETIRED-LATEST T-NEXT
    s" failed source evaluation gives back its records and occurrences" T-LABEL ROLLBACK-CUT T-NEXT
+   s" does> reissues the created word's occurrence" T-LABEL DOES-REISSUE T-NEXT
    T-REPORT ;
 
 ' RUN

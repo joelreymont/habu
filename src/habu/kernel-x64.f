@@ -4150,6 +4150,7 @@ JMP-BYTES 1+ constant PATCH-SLOT       \ the jump and the return
 0 constant DP-ENTRY                    \ the clause's entry, 0 for the bare body
 8 constant DP-SLOT                     \ the created routine's `jmp rel32`
 16 constant DP-XT                      \ the registrar being called
+24 constant DP-PATCH                   \ the patched bytes, 0 for an effect-only change
 32 constant DP-FRAME
 
 \ Push the name the body capture starts with: its bytes up to the first space
@@ -4275,11 +4276,48 @@ JMP-BYTES 1+ constant PATCH-SLOT       \ the jump and the return
 : DOES-NONE$ ( -- str )
    S\" does> has no created word\n" ;
 
+\ The twin of habu1.f EMIT-DEF-OCC-OVERLAP, which states the rule: rsi names
+\ the patched bytes, 0 for an effect-only change; each record from LASTC's slot
+\ up that is LASTC or covers rsi has its occurrence cleared, or with the flag
+\ reissued. The two kernels emit their own machine code, so the scan is
+\ mirrored here. Clobbers rax rcx rdx r8-r11.
+: DOES-OCC, ( bool -- ) {: issue:bool :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: scan:label span:label hit:label next:label done:label :}
+   R10 LASTC-CELL CELL@,
+   RAX R10 ASM-SINK ENC-MOV-RR  RAX DBASE-AT ASM-SINK ENC-SUB-RM
+   RDX ZERO-REG,  RCX DREC IMM32,  RCX ASM-SINK ENC-DIV
+   RCX RAX ASM-SINK ENC-MOV-RR
+   scan X64CODE:LBL,
+      RCX NDICT-REG ASM-SINK ENC-CMP-RR  C-AE done JCC,
+      RCX RECORD-AT,
+      R8 R10 ASM-SINK ENC-CMP-RR  C-E hit JCC,
+      RSI RSI ASM-SINK ENC-TEST-RR  C-E next JCC,
+      R9 R8 REC-WID MEM-OFF ASM-SINK ENC-MOV-RM
+      R9 WL:RETIRED >IMM8 ASM-SINK ENC-CMP-RI8  C-E span JCC,
+      R9 R9 ASM-SINK ENC-TEST-RR  C-S next JCC,          \ a package record, live or retired
+   span X64CODE:LBL,
+      R9 R8 REC-CODE MEM-OFF ASM-SINK ENC-MOV-RM
+      R9 RSI ASM-SINK ENC-CMP-RR  C-A next JCC,
+      R11 R8 REC-CODE CELL + MEM-OFF ASM-SINK ENC-MOV-RM
+      R9 R11 ASM-SINK ENC-ADD-RR
+      R9 RSI ASM-SINK ENC-CMP-RR  C-BE next JCC,
+   hit X64CODE:LBL,
+      RAX DEF-OCC:PTR-CELL CELL@,
+      issue if
+         R11 RAX MEM-AT ASM-SINK ENC-MOV-RM  R11 ASM-SINK ENC-INC
+         R11 RAX MEM-AT ASM-SINK ENC-MOV-MR
+      else  R11 ZERO-REG,  then
+      R11 RAX RCX CELL CELL MEM-IDX ASM-SINK ENC-MOV-MR
+   next X64CODE:LBL,
+      RCX ASM-SINK ENC-INC  scan JMP,
+   done X64CODE:LBL, ;
+
 \ does-patch ( n str -- ) clause entry, facts text. The created word's routine ends in
 \ the slot, E9 at slot and C3 at slot+5; entry 0 is the bare body, which keeps its kind.
 : DOES-PATCH-BODY ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
-   {: patch:label write:label declared:label nocr:label noshadow:label :}
+   {: before:label write:label declared:label nocr:label noshadow:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: none:label have:label class:label msg:label bare:label :}
    RCX POP,  RCX CRSIG-U-CELL CELL!,
@@ -4305,11 +4343,17 @@ JMP-BYTES 1+ constant PATCH-SLOT       \ the jump and the return
    RAX RDX JMP-BYTES MEM-OFF ASM-SINK ENC-MOVZX-8-RM
    RAX RET-OP >IMM32 ASM-SINK ENC-CMP-RI32  C-NE SEAL-TRAP-LBL CALL-IF,
    RDX RSP DP-SLOT MOV-STORE,
+   RSI RDX CALL-REL32-OFF MEM-OFF ASM-SINK ENC-LEA
    RAX RSP DP-ENTRY MOV-LOAD,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-NE patch JCC,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE before JCC,
    0 >R32 RDX CALL-REL32-OFF MEM-OFF ASM-SINK ENC-MOV32-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE before JCC,
+   RSI ZERO-REG,
+   before X64CODE:LBL,
+   RSI RSP DP-PATCH MOV-STORE,
+   false DOES-OCC,
+   RAX RSP DP-PATCH MOV-LOAD,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E declared JCC,
-   patch X64CODE:LBL,
    RAX RSP DP-ENTRY MOV-LOAD,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E bare JCC,
    DOES-KIND-CLEAR,
@@ -4326,6 +4370,8 @@ JMP-BYTES 1+ constant PATCH-SLOT       \ the jump and the return
    2 >R32 RCX CALL-REL32-OFF MEM-OFF ASM-SINK ENC-MOV32-MR
    ASM-SINK ENC-CODE-SYNC
    declared X64CODE:LBL,
+   RSI RSP DP-PATCH MOV-LOAD,
+   true DOES-OCC,
    R11 NCOMP-DISPATCH:DOES-SHADOW-CELL CELL@,
    R11 R11 ASM-SINK ENC-TEST-RR  C-E noshadow JCC,
    RAX LASTC-CELL CELL@,  RAX DBASE-AT ASM-SINK ENC-SUB-RM
