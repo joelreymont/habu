@@ -6,8 +6,9 @@
 \ CHECK runs a property, a `[ -- bool ]` that draws its case through RND%,
 \ BETWEEN, MORE? and RND, once per case; a case fails when the property
 \ answers false or throws.
-\ FAIL, and AGREE or AGREE$ on a mismatch, throw E-CASE-FAILED with a reason
-\ the report prints in place of the code.
+\ FAIL and FAIL-AS, and AGREE or AGREE$ on a mismatch, throw E-CASE-FAILED
+\ with a reason the report prints in place of the code. The failure kind is
+\ a false return, an ordinary throw code, or FAIL-AS's ID for E-CASE-FAILED.
 \
 \ A draw asks for a range lo..hi. A value's rank is its place in the range,
 \ counted from 0 at the simplest value: up from lo when lo >= 0, down from hi
@@ -29,13 +30,13 @@
 \ start; delete drops each run of k draws, k from the largest power of two
 \ that fits down to 1, from the tape's end to its start; lower tries each
 \ draw at rank zero, else halves its rank toward the lowest that still
-\ fails. A candidate replaces BEST only when the property fails and the
-\ tape it drew is shorter than BEST, or as long and of lower rank at the first
-\ difference. That order has no infinite descent, so reduction ends. A value
+\ fails. A candidate replaces BEST only for the original failure kind and a
+\ shorter tape, or one as long and of lower rank at the first difference. That order has no infinite descent, so reduction ends. A value
 \ replays wherever its range still holds it, so a changed draw that picks a
 \ later draw's range, such as a coin, leaves that later value as it was.
-\ BEST is replayed last, so the note and the test's own state are those of the
-\ reported case.
+\ BEST is replayed last. A changed or vanished failure is reported as
+\ unstable, with the last matching case's note and reason. The replay must
+\ reproduce both the failure kind and the complete draw tape.
 \
 \ A generator whose every draw gives its range's simplest value ends and
 \ yields its simplest value: a repeat stops on a draw of rank zero, and a list
@@ -51,7 +52,8 @@
 \ own size.
 \
 \ STORAGE CLASS. PROCESS-WIDE: the seed, count, mode, tapes, note, reason and
-\ source buffer are static; one task runs a property at a time.
+\ source buffer are static; one task runs a property at a time. A property
+\ cannot run another CHECK while that state belongs to the outer CHECK.
 
 require src/lib/error.f
 require src/lib/fmt.f
@@ -87,6 +89,7 @@ $7FFFFFFF constant PROP-SEED-MASK
 34 constant QUOTE
 
 -2702 s" a property case failed with a reason" ERROR:CODE E-CASE-FAILED
+-2704 s" a property may not run a nested CHECK" ERROR:CODE E-PROP-NESTED
 
 variable PROP-SEED
 variable PROP-COUNT
@@ -100,6 +103,7 @@ variable PROP-BUF-LEN
 
 variable MODE
 variable CODE
+variable FAIL-ID
 variable CHANGED
 variable POS
 
@@ -118,7 +122,9 @@ TYPED-VARIABLE TRY-VEC ^VEC:vector<draw>
 TYPED-VARIABLE NOTE-VEC ^VEC:vector<u8>
 TYPED-VARIABLE REASON-VEC ^VEC:vector<u8>
 TYPED-VARIABLE HELD-VEC ^VEC:vector<u8>
+TYPED-VARIABLE HELD-NOTE-VEC ^VEC:vector<u8>
 variable HELD-CODE
+variable HELD-ID
 
 : TAPE ( ^^VEC:vector<draw> -- ^VEC:vector<draw> )
    {: cell:^ :}
@@ -137,6 +143,7 @@ variable HELD-CODE
 : NOTED ( -- ^VEC:vector<u8> ) NOTE-VEC TEXT ;
 : REASON ( -- ^VEC:vector<u8> ) REASON-VEC TEXT ;
 : HELD ( -- ^VEC:vector<u8> ) HELD-VEC TEXT ;
+: HELD-NOTE ( -- ^VEC:vector<u8> ) HELD-NOTE-VEC TEXT ;
 
 : COPY-DRAW ( ^draw ^draw -- )
    {: from:^ to:^ :}
@@ -149,6 +156,20 @@ variable HELD-CODE
    {: a:^ b:^ :}
    b a VEC:COUNT VEC:RESIZE
    a VEC:COUNT 0 ?do a i VEC:AT  b i VEC:AT COPY-DRAW loop ;
+
+: SAME-DRAW? ( ^draw ^draw -- bool )
+   {: a:^ b:^ :}
+   a DRAW-VAL @ b DRAW-VAL @ =
+   a DRAW-LO @ b DRAW-LO @ = and
+   a DRAW-HI @ b DRAW-HI @ = and
+   a DRAW-MARK @ if b DRAW-MARK @ else b DRAW-MARK @ 0= then and ;
+
+: SAME-TAPE? ( ^VEC:vector<draw> ^VEC:vector<draw> -- bool )
+   {: a:^ b:^ :}
+   a VEC:COUNT b VEC:COUNT <> if false exit then
+   a VEC:COUNT 0 ?do
+      a i VEC:AT b i VEC:AT SAME-DRAW? 0= if false unloop exit then
+   loop true ;
 
 \ The value of rank k in lo..hi, lo < 0 < hi.
 : OUTWARD ( n n n -- n )
@@ -339,13 +360,13 @@ private
    what START-REASON
    s" : got " REASON+  got FMT:INT$ REASON+
    s"  want " REASON+  want FMT:INT$ REASON+
-   CASE-FAILED ;
+   0 FAIL-ID ! CASE-FAILED ;
 
 : UNEQUAL$ ( str str str -- )
    {: got:str want:str what:str :}
    what START-REASON
    s" : got " REASON+  got QUOTED+  s"  want " REASON+  want QUOTED+
-   CASE-FAILED ;
+   0 FAIL-ID ! CASE-FAILED ;
 
 public
 
@@ -358,10 +379,15 @@ public
    {: label:str n:n :}
    label NOTE  n FMT:INT$ NOTE  s" ; " NOTE ;
 
-\ Ends the running case as failed; the report prints the reason. Outside
-\ CHECK it throws a code private to PROP with the reason as its text.
+\ Ends the case with a stable failure kind and a human-readable reason.
+\ Give distinct invariants distinct nonzero IDs; zero is the generic kind
+\ shared by FAIL and AGREE/AGREE$. The reason may vary as the case shrinks.
+: FAIL-AS ( n str -- )
+   START-REASON  FAIL-ID !  CASE-FAILED ;
+
+\ Ends the case with a generic failure. Use FAIL-AS to distinguish bugs.
 : FAIL ( str -- )
-   START-REASON  CASE-FAILED ;
+   {: reason:str :} 0 reason FAIL-AS ;
 
 \ Fails the case with "what: got G want W" unless got equals want.
 : AGREE ( n n str -- )
@@ -379,24 +405,30 @@ private
 : FAILS? ( [ -- bool ] -- bool )
    {: p :}
    SEEN 0 VEC:RESIZE  NOTED 0 VEC:RESIZE  REASON 0 VEC:RESIZE
+   0 FAIL-ID !
    p catch {: code:n :}
    code CODE !
+   code E-CASE-FAILED <> if 0 FAIL-ID ! then
    code 0<> if drop true exit then
    0= ;
 
-\ Keeps the code and reason of the run that drew BEST: a property that keeps
-\ state between runs may pass when BEST is replayed.
+\ Keep the matching failure's report even if the final replay changes.
 : HOLD ( -- )
-   CODE @ HELD-CODE !
-   HELD 0 VEC:RESIZE  REASON VEC:BYTES HELD VEC:APPEND ;
+   CODE @ HELD-CODE !  FAIL-ID @ HELD-ID !
+   HELD 0 VEC:RESIZE  REASON VEC:BYTES HELD VEC:APPEND
+   HELD-NOTE 0 VEC:RESIZE  NOTED VEC:BYTES HELD-NOTE VEC:APPEND ;
 
 : UNHOLD ( -- )
-   HELD-CODE @ CODE !
-   REASON 0 VEC:RESIZE  HELD VEC:BYTES REASON VEC:APPEND ;
+   HELD-CODE @ CODE !  HELD-ID @ FAIL-ID !
+   REASON 0 VEC:RESIZE  HELD VEC:BYTES REASON VEC:APPEND
+   NOTED 0 VEC:RESIZE  HELD-NOTE VEC:BYTES NOTED VEC:APPEND ;
+
+: SAME-FAILURE? ( -- bool )
+   CODE @ HELD-CODE @ =  FAIL-ID @ HELD-ID @ = and ;
 
 : ACCEPT? ( [ -- bool ] -- bool )
    {: p :}
-   p FAILS? if SEEN BEST SMALLER? else false then
+   p FAILS? if SAME-FAILURE?  SEEN BEST SMALLER? and else false then
    dup if SEEN BEST COPY  HOLD  true CHANGED ! then ;
 
 \ TRY becomes BEST without the n draws from n.
@@ -481,8 +513,13 @@ private
       i BEST VEC:COUNT < if p i LOWER then
    loop ;
 
-\ Whether BEST failed again on its last replay.
-: REDUCE ( [ -- bool ] -- bool )
+0 constant MATCHED
+1 constant PASSED
+2 constant DIFFERENT
+3 constant TAPE-CHANGED
+
+\ Check both the failing outcome and the draws that produced it.
+: REDUCE ( [ -- bool ] -- n )
    {: p :}
    SEEN BEST COPY  HOLD
    REPLAYING MODE !
@@ -490,13 +527,18 @@ private
       false CHANGED !
       p ELEMENT-PASS  p DELETE-PASS  p LOWER-PASS
    CHANGED @ 0= until
-   BEST TRY COPY  p FAILS?  dup 0= if UNHOLD then ;
+   BEST TRY COPY  p FAILS? 0= if UNHOLD PASSED exit then
+   SAME-FAILURE? 0= if UNHOLD DIFFERENT exit then
+   SEEN BEST SAME-TAPE? 0= if UNHOLD TAPE-CHANGED exit then
+   MATCHED ;
 
 \ How the reported case ended: FAIL's reason, or another throw's code.
 : ENDED ( n -- )
    {: code:n :}
    code E-CASE-FAILED = if
-      s" prop:   failed: " type REASON VEC:BYTES type cr exit
+      s" prop:   failed: " type REASON VEC:BYTES type
+      FAIL-ID @ 0<> if s"  (failure ID " type FAIL-ID @ FMT:.INT s" )" type then
+      cr exit
    then
    code 0= if exit then
    s" prop:   threw " type code FMT:.INT space
@@ -508,14 +550,20 @@ private
 
 \ The seed is the LCG's state when the failing case began, so a CHECK from it
 \ draws that case first.
-: REPORT ( n n n bool -- )
-   {: seed:n at:n count:n held:bool :}
+: REPORT ( n n n n -- )
+   {: seed:n at:n count:n result:n :}
    s" prop: case " type at 1+ FMT:.INT s"  of " type count FMT:.INT
    s"  failed, seed " type seed FMT:.INT
-   s" ; its smallest failing form:" type cr
+   s" ; its reduced failing form:" type cr
    NOTED VEC:COUNT 0 > if s" prop:   " type NOTED VEC:BYTES type cr then
    CODE @ ENDED
-   held 0= if STATEFUL then
+   result PASSED = if STATEFUL then
+   result DIFFERENT = if
+      s" prop:   the reduced case failed differently on replay: the property keeps state between runs" type cr
+   then
+   result TAPE-CHANGED = if
+      s" prop:   the reduced case drew a different tape on replay: the property keeps state between runs" type cr
+   then
    s" prop:   rerun: seed " type seed FMT:.INT cr ;
 
 public
@@ -524,6 +572,7 @@ public
 \ and reported.
 : CHECK ( ^config [ -- bool ] -- bool )
    {: cfg:^config p :}
+   MODE @ PLAIN <> if E-PROP-NESTED throw then
    cfg PROP-CONFIG:SEED @ SEED!
    cfg PROP-CONFIG:COUNT @ {: count:n :}
    count 1 < if E-PROP-SEED throw then

@@ -222,6 +222,7 @@ SUITE warm-engine
 ;SUITE
 
 SUITE prop
+   test/prop-shrink-identity.f
    test/prop-test.f
    test/quotation-facts-test.f
 ;SUITE
