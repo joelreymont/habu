@@ -141,6 +141,9 @@ jobs:
           mkdir -p test-output/tender-office-docx-stories
           /tmp/hb-seed --load test/tender-office-docx-stories.f </dev/null
           python3 test/tender-office-docx-stories.py test-output/tender-office-docx-stories
+          mkdir -p test-output/tender-office-docx-tables
+          /tmp/hb-seed --load test/tender-office-docx-tables.f </dev/null
+          python3 test/tender-office-docx-tables.py test-output/tender-office-docx-tables
       - name: Check XLSX worksheet and Office package witnesses
         shell: bash
         run: |
@@ -170,6 +173,7 @@ jobs:
             test-output/tender-office-docx-tokens/
             test-output/tender-office-docx-controls/
             test-output/tender-office-docx-stories/
+            test-output/tender-office-docx-tables/
             test-output/tender-office-package/
             test-output/tender-office-encoded/
           if-no-files-found: warn
