@@ -2013,6 +2013,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : X ( -- u8 ) [: 300 ;] execute ;"
    s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED
    s" : X ( -- ) [: 1 300 ;] execute U8C U8C ;"
+   s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED
+   s" : X ( bool -- ) if [: 300 ;] else [: 300 ;] then execute U8C ;"
    s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED ;
 
 
@@ -2044,7 +2046,15 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : X ( -- [ -- u8 ] ) [: 255 ;] ;" LIT-ACCEPTED
    s" : X ( -- [ -- u16 ] ) [: 300 ;] ;" LIT-ACCEPTED
    s" : X ( -- ) [: 255 ;] execute U8C ;" LIT-ACCEPTED
-   s" : X ( u8 -- u8 ) [: 1 + ;] execute ;" LIT-ACCEPTED ;
+   s" : X ( u8 -- u8 ) [: 1 + ;] execute ;" LIT-ACCEPTED
+   \ A quotation's number meets the other path's as a plain number does, in
+   \ either order; a join that keeps the first path's fact rejects the first.
+   s" : X ( bool -- ) if [: 300 ;] else [: 3 ;] then execute U8C ;" LIT-ACCEPTED
+   s" : X ( bool -- ) if [: 3 ;] else [: 300 ;] then execute U8C ;" LIT-ACCEPTED
+   s" : X ( bool -- ) if [: [: 300 ;] ;] else [: [: 3 ;] ;] then execute execute U8C ;"
+   LIT-ACCEPTED
+   s" : X ( -- ) [: 300 ;] 2 0 ?do drop [: 3 ;] loop execute U8C ;" LIT-ACCEPTED
+   s" : X ( -- ) [: 3 ;] 2 0 ?do drop [: 300 ;] loop execute U8C ;" LIT-ACCEPTED ;
 
 
 : TEST-LITERAL-FIT ( -- )

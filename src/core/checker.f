@@ -9124,20 +9124,72 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    b STALE-ROW? IF b STALE>INNER R-RES a = IF b JOIN-FACTS @ ROW-VIEW-AT dup EXIT THEN THEN
    a b ;
 
+\ Whether row or type a holds a number's fact, among what its quotations leave at
+\ any depth, that b, the row or type it joins, does not hold the same; b is 0
+\ where nothing meets a. Reads rows by shape, so opens no copy.
+: LIT-LOST? ( n n -- bool ) {: a:n b:n :}
+   a R-RES {: s:n :}
+   b 0= IF 0 ELSE b R-RES THEN {: bs:n :}
+   s TAG S-PUSH = IF
+      bs 0 <> IF bs TAG S-PUSH = ELSE RES-FALSE THEN {: bp:bool :}
+      s P>PROOF CP-LIT? IF
+         bp 0= IF RES-TRUE EXIT THEN
+         s P>PROOF bs P>PROOF CP-SAME? 0= IF RES-TRUE EXIT THEN
+      THEN
+      s P>TYPE  bp IF bs P>TYPE ELSE 0 THEN  RECURSE IF RES-TRUE EXIT THEN
+      s P>REST  bp IF bs P>REST ELSE 0 THEN  RECURSE EXIT
+   THEN
+   a T-RES {: q:n :}
+   q TAG T-QUOT <> IF RES-FALSE EXIT THEN
+   b 0= IF 0 ELSE b T-RES THEN {: u:n :}
+   u 0 <> IF u TAG T-QUOT = IF u QS>DOUT ELSE 0 THEN ELSE 0 THEN {: ud:n :}
+   q QS>DOUT ud TWALK-DEEPER RECURSE TWALK-SHALLOWER ;
+
+\ Row or type a, of an own term a join or a loop's entry made, with each fact
+\ LIT-LOST? finds dropped, as ROW-JOIN-PREP and PF-ENTRY drop a plain number's: a
+\ row is rebuilt, and a quotation's own copy takes its rebuilt outputs as it opens.
+: LIT-MEET ( n n -- n ) {: a:n b:n :}
+   a R-RES {: s:n :}
+   b 0= IF 0 ELSE b R-RES THEN {: bs:n :}
+   s TAG S-PUSH = IF
+      bs 0 <> IF bs TAG S-PUSH = ELSE RES-FALSE THEN {: bp:bool :}
+      s P>TYPE  bp IF bs P>TYPE ELSE 0 THEN  RECURSE drop
+      s P>REST  bp IF bs P>REST ELSE 0 THEN  RECURSE {: rest:n :}
+      s P>PROOF CP-LIT?
+      bp IF s P>PROOF bs P>PROOF CP-SAME? 0= ELSE RES-TRUE THEN  and {: lose:bool :}
+      lose 0=  rest s P>REST = and IF a EXIT THEN
+      s rest P-COPY {: copy:n :}
+      lose IF 0 copy P-PROOF! THEN
+      copy EXIT
+   THEN
+   a b LIT-LOST? 0= IF a EXIT THEN
+   a T-RES {: q:n :}
+   q PAY cells QXOA + @ 0= IF a EXIT THEN
+   b 0= IF 0 ELSE b T-RES THEN {: u:n :}
+   u 0 <> IF u TAG T-QUOT = IF u QS>DOUT ELSE 0 THEN ELSE 0 THEN {: ud:n :}
+   q Q>DOUT ud TWALK-DEEPER RECURSE TWALK-SHALLOWER  q 1 OPEN-CELL!
+   a ;
+
 \ Values that meet, meet at a term of their own: each flows into it by polarity and none into
 \ another. The join meets b's at a's, the row it keeps.
 : CELL-COPIES ( n n -- n n ) {: a:n b:n :}
    a T-RES b T-RES = IF a PLACE-OF b PLACE-OF = IF a b EXIT THEN THEN
    a 1 OWN-TERM  b 1 OWN-TERM ;
 
+\ CELL-COPIES, each copy keeping a number's fact as LIT-MEET does.
+: CELL-MEETS ( n n -- n n ) {: a:n b:n :}
+   a b CELL-COPIES {: at:n bt:n :}
+   at b LIT-MEET  bt a LIT-MEET ;
+
 \ A loop's entry row: a cell whose type is a quotation starts on an own term of the start's, as
-\ a later pass brings another value, which the back edge flows into it and not into the start.
+\ a later pass brings another value, which the back edge flows into it and not into the start;
+\ the term keeps no number's fact, as the cell keeps none (PF-ENTRY).
 : ROW-ENTRY ( n -- n )
    R-RES {: node:n :}
    node TAG S-PUSH <> IF node EXIT THEN
    node P>REST RECURSE {: rest:n :}
    node P>TYPE {: t:n :}
-   t T-RES TAG T-QUOT = IF t 1 OWN-TERM dup BLOCK-OWN ELSE t THEN {: head:n :}
+   t T-RES TAG T-QUOT = IF t 1 OWN-TERM dup BLOCK-OWN 0 LIT-MEET ELSE t THEN {: head:n :}
    node P>PROOF CP-VALUE? 0=  rest node P>REST R-RES = and  head t = and IF node EXIT THEN
    node rest P-COPY {: copy:n :}
    head copy P-TYPE!
@@ -9172,14 +9224,14 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    an bn LOGHID-JOIN? IF an bn bn P>REST CELL-FIELDS RECURSE EXIT THEN
    an P>REST bn P>REST RECURSE {: ar:n br:n :}
    an P>PROOF bn P>PROOF CP-SAME? IF
-      an JOIN-FACTS @ P-VIEW-TYPE  bn JOIN-FACTS @ P-VIEW-TYPE  CELL-COPIES {: at:n bt:n :}
+      an JOIN-FACTS @ P-VIEW-TYPE  bn JOIN-FACTS @ P-VIEW-TYPE  CELL-MEETS {: at:n bt:n :}
       at ar MK-PUSH {: ao:n :}
       bt br MK-PUSH {: bo:n :}
       an P>PROOF ao P-PROOF!  bn P>PROOF bo P-PROOF!
       an P>LOST bn P>LOST or dup ao P-LOST! bo P-LOST!
       ao bo EXIT
    THEN
-   an P>TYPE bn P>TYPE CELL-COPIES {: at:n bt:n :}
+   an P>TYPE bn P>TYPE CELL-MEETS {: at:n bt:n :}
    at ar MK-PUSH {: ao:n :}
    bt br MK-PUSH {: bo:n :}
    an P>PROOF bn P>PROOF QUOT-JOIN {: pf:n :}
