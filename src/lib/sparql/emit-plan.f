@@ -1658,9 +1658,8 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
       x swap NEXT-SLOT
    repeat drop drop 0 ;
 
-\ Past 16 conditions an index costs least. By instructions it pays past 8
-\ (measured 8 to 96), but its bytes in clauses of 9 to 14 lower accepted sizes.
-16 constant CONDITION-SCAN-MOST
+\ Past 8 conditions an index costs least, measured at 8 to 96 of them.
+8 constant CONDITION-SCAN-MOST
 
 \ Adds the condition, whose digest is h and CONDITION-TERM term, to the
 \ clause.
