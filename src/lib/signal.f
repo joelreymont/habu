@@ -380,9 +380,10 @@ public
 \ started and made outlives it: a spawned child that is not REAPED leads a
 \ process group of its own (src/lib/process.f) and runs on under init, and
 \ nothing removes the scratch. Such a program calls CATCH-STOPS before it
-\ starts either, asks TAKE wherever it waits, and answers a signal by
-\ ending what it started, then DIE-OF, which runs the exit actions and so removes
-\ the paths registered for removal (src/lib/fs-mutate.f). The gate root
+\ starts either, asks TAKE wherever it waits (a capture and the main thread's
+\ CURL waits ask through src/lib/process.f's STOP hook), and answers a signal
+\ by ending what it started, then DIE-OF, which runs the exit actions and so
+\ removes the paths registered for removal (src/lib/fs-mutate.f). The gate root
 \ (test/gate-pool.f), the pg harness (test/db/pg-cluster.f) and check.f
 \ (tools/check-core.f) answer so.
 \

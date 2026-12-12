@@ -628,11 +628,16 @@ public
 : REMAINING-MS ( -- ms ) DEADLINE @ TIME:LEFT ;
 
 private
-\ Each capture poll and reap turn runs STOP when STOP-FD is readable,
-\ so a program answering stops (CATCH-STOPS) hears one; LSP-CHECK:MAIN sets it.
 3 constant STOP-SLOT
 
 public
+\ A program answering stops (CATCH-STOPS) sets STOP-FD and STOP, as
+\ LSP-CHECK:MAIN does. STOP runs when STOP-FD is readable: in each capture poll
+\ and reap turn, on the capturing task, and in the main thread's CURL waits,
+\ whose loop reads STOP-FD each turn, so it is set before that loop starts.
+\ STOP takes what made STOP-FD readable or does not return. A code it throws
+\ ends the wait it ran in and is never one a caller retries (MODEL's RESENDS?
+\ class, SCRAPE's backoff), so a stop stops every retrying caller.
 variable STOP-FD
 NO-FD STOP-FD !
 

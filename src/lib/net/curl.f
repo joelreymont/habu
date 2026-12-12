@@ -65,7 +65,8 @@
 \ in curl_multi_poll and drives transfers in curl_multi_perform outside it: a
 \ callback there takes it only for what another task also reads or writes.
 \ curl_multi_poll returns once a socket either library waits on is ready, one
-\ of its timers is due or curl_multi_wakeup was called.
+\ of its timers is due, PROCESS:STOP-FD is readable, curl_multi_wakeup was
+\ called or its wait (WAIT-MS) ends.
 \
 \ A stream's pace is a machine whose state, RECORD-PAUSED, is flowing or held. A
 \ piece arriving while flowing is appended whole if the vector holds fewer than
@@ -78,8 +79,14 @@
 \ bytes).
 \
 \ curl_multi_wakeup says "a record changed": a START, a NEXT-ARM, a ready
-\ window, a CANCEL, an abandoned record or the stop; the loop scans the table
-\ after each poll. A wake with no poll running ends the next poll at once.
+\ window, a CANCEL, an abandoned record or the loop's stop; the loop scans the
+\ table after each poll. LISTEN-AGAIN's wake, once a stop is answered, has the
+\ next poll carry STOP-FD again. A wake with no poll running ends the next
+\ poll at once.
+\
+\ The poll carries PROCESS:STOP-FD, off Windows, until it is readable; the
+\ loop then wakes the main thread, whose AWAIT, NEXT-TAKE or STOP-ASK runs
+\ PROCESS:STOP there and has the poll carry STOP-FD again.
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/le.f
@@ -105,6 +112,7 @@ require src/lib/pool.f
 require src/lib/map-core.f
 require src/lib/map.f
 require src/lib/reason.f
+require src/lib/process.f
 require src/os/env-base.f
 
 package CURL
@@ -1619,6 +1627,16 @@ CELL BUFFER: TIMER-CELL
 HB-TARGET-WINDOWS? [if] 16 constant WAITFD-BYTES [then]
 HB-TARGET-WINDOWS? 0= [if] 8 constant WAITFD-BYTES [then]
 3 constant CURLM-OUT-OF-MEMORY            \ CURLM_OUT_OF_MEMORY
+4 constant WAITFD.EVENTS                  \ off Windows, after the C int fd
+6 constant WAITFD.REVENTS
+1 constant CURL-WAIT-POLLIN               \ CURL_WAIT_POLLIN
+
+\ Atomic: 1 from the loop's poll finding PROCESS:STOP-FD readable until the
+\ main thread has answered; while it is 1 the poll leaves STOP-FD out, so a
+\ descriptor that stays readable cannot spin the loop.
+variable STOP-LATCH
+\ The curl_waitfd that carries STOP-FD when no impersonating array does.
+WAITFD-BYTES BUFFER: STOP-WAITFD
 
 
 
@@ -2301,15 +2319,17 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    REAP-LOCKED ;
 
 
+\ The ask leaves the array's last entry for STOP-FD.
 : WAITFDS-ASK ( n ^VEC:vector<u8> -- n ) {: multi:n v:^ :}
    v VEC:BYTES {: room:str :}
    COUNT-CELL CELL-CLEAR
-   multi room STR:DATA FFI:>CELL room STR:LEN WAITFD-BYTES /
+   multi room STR:DATA FFI:>CELL room STR:LEN WAITFD-BYTES / 1-
    COUNT-CELL IMPERSONATE:MULTI-WAITFDS ;
 
-\ Room for twice the descriptors, and at least the count the ask answered.
+\ Room for twice the descriptors, and at least the count the ask answered
+\ and STOP-FD's entry.
 : WAITFDS-GROW ( ^VEC:vector<u8> -- ) {: v:^ :}
-   v VEC:COUNT WAITFD-BYTES / 2 *  COUNT-CELL LE:U32@ max
+   v VEC:COUNT WAITFD-BYTES / 2 *  COUNT-CELL LE:U32@ 1+ max
    WAITFD-BYTES * {: bytes:n :}
    v bytes VEC:RESIZE-N ;
 
@@ -2334,8 +2354,35 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 : WAIT-MS ( -- n )
    IN-FLIGHT @ 0= if POLL-MS else TRANSFER-POLL-MS then ;
 
+\ Never on Windows, whose curl_multi_poll takes only sockets as extra
+\ descriptors.
+: STOP-LISTEN? ( -- bool )
+   HB-TARGET-WINDOWS? if false exit then
+   PROCESS:STOP-FD @ PROCESS:NO-FD <>  STOP-LATCH atomic@ 0= and ;
+
+: STOP-ENTRY! ( ^u8 -- ) {: at:^ :}
+   PROCESS:STOP-FD @ at LE:U32!
+   CURL-WAIT-POLLIN at WAITFD.EVENTS + LE:U16!
+   0 at WAITFD.REVENTS + LE:U16! ;
+
+\ The main thread, the null TCB, answers a stop: only it may run DIE-OF.
+: STOP-READ ( ^u8 -- ) {: at:^ :}
+   at WAITFD.REVENTS + LE:U16@ 0= if exit then
+   1 STOP-LATCH atomic!
+   NULL-PTR TASK:WAKE ;
+
+\ The poll of count curl_waitfd entries at fds, and of STOP-FD's entry after
+\ them while the loop listens for a stop.
+: POLL-WITH ( ^u8 n n -- n ) {: fds:^ count:n wait:n :}
+   fds count WAITFD-BYTES * + {: stop:^ :}
+   STOP-LISTEN? {: listen:bool :}
+   listen if stop STOP-ENTRY! then
+   MULTI-CELL atomic@ fds FFI:>CELL count listen if 1+ then wait
+   COUNT-CELL LIBCURL:MULTI-POLL
+   dup CURLM-OK = listen and if stop STOP-READ then ;
+
 : POLL-ALONE ( -- n )
-   MULTI-CELL atomic@ 0 0 WAIT-MS COUNT-CELL LIBCURL:MULTI-POLL ;
+   STOP-WAITFD 0 WAIT-MS POLL-WITH ;
 
 \ The poll of the loop's own multi handle also waits on libcurl-impersonate's
 \ descriptors, at most until its next timer.
@@ -2343,8 +2390,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    multi v WAITFDS dup CURLM-OK <> if nip exit then drop {: count:n :}
    multi TIMER dup CURLM-OK <> if nip exit then drop {: due:n :}
    due 0 < if WAIT-MS else due WAIT-MS min then {: wait:n :}
-   MULTI-CELL atomic@ v VEC:BYTES STR:DATA FFI:>CELL count wait
-   COUNT-CELL LIBCURL:MULTI-POLL ;
+   v VEC:BYTES STR:DATA count wait POLL-WITH ;
 
 : POLL ( -- n )
    WAIT-FDS @ MATCH nullable
@@ -2497,6 +2543,46 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    idx ABANDON
    TASK:PAUSE
    true ;
+
+: STOP-HEARD? ( -- bool )
+   TASK:SELF-N 0=  STOP-LATCH atomic@ 0<> and ;
+
+\ Clear first, or the loop could find the latch set and poll without STOP-FD
+\ until its next wake. The wake is under CURL-LOCK and only while no LOOP-STOP
+\ has begun, so none frees the multi handle first.
+: LISTEN-AGAIN ( -- )
+   0 STOP-LATCH atomic!
+   CURL-LOCK TASK:GET
+   LOOP-LIVE atomic@ 0<>  STOP-FLAG atomic@ 0= and if
+      MULTI-CELL atomic@ LIBCURL:MULTI-WAKEUP drop
+   then
+   CURL-LOCK TASK:RELEASE ;
+
+public
+
+\ On the main thread, with a stop the loop heard on PROCESS:STOP-FD not yet
+\ answered, runs PROCESS:STOP, then has the loop listen again however the hook
+\ ended; the hook's throw passes on. A hook that returns may have parked and
+\ taken a hint the caller's wait was owed, so STOP-ASK then posts the main
+\ thread's park: the caller's next TASK:WAIT returns at once and it looks
+\ again. Elsewhere it does nothing. A wait on the main thread that CURL's own
+\ waits do not cover calls it before each park.
+: STOP-ASK ( -- )
+   STOP-HEARD? 0= if exit then
+   [: PROCESS:STOP ;] [: LISTEN-AGAIN ;] finally
+   NULL-PTR TASK:WAKE ;
+
+private
+
+\ A wait's answer to a stop: the hook's throw gives the record up, as
+\ HALT-LEFT? does, then passes on with its text.
+: STOP-ANSWER ( n -- ) {: idx:n :}
+   STOP-HEARD? 0= if exit then
+   [: STOP-ASK ;] catch {: code:n :}
+   code 0= if exit then
+   code REASON:KEEP {: why :}
+   idx ABANDON
+   why code REASON:THROW-KEPT ;
 
 
 : OWNER-MARK ( ^n n -- bool ) {: owner:^ idx:n :}
@@ -2784,7 +2870,8 @@ public
 
 
 \ Takes the armed read's answer, waiting for it if it has none yet. A pending
-\ halt comes first: the record is given up even when the answer is ready.
+\ halt comes first: the record is given up even when the answer is ready. Then
+\ STOP-ASK: what PROCESS:STOP throws is rethrown once the record is given up.
 : NEXT-TAKE ( handle -- chunk-result )
    {: subject:handle :}
    subject HANDLE-CELL OWNED-INDEX {: idx:n :}
@@ -2792,6 +2879,7 @@ public
    request REQUEST-NONE = if E-STATE throw then
    begin
       idx HALT-LEFT? if CURLE-ABORTED >CODE CURL-CHUNK--RESULT:FAILED exit then
+      idx STOP-ANSWER
       idx REC RECORD-REQUEST atomic@ REQUEST-WAITING <> if
          idx STREAM-RESULT-TAKE exit
       then
@@ -2822,12 +2910,14 @@ public
 \ A pending halt comes before a ready result: the record is given up and the
 \ task ends, or answers failed CURLE-ABORTED where termination is deferred.
 \ The vector grows here, on this task; what its allocator or VEC throws is
-\ rethrown once the transfer is given up.
+\ rethrown once the transfer is given up, and so is what PROCESS:STOP throws
+\ in STOP-ASK, which comes after a halt and before a ready result.
 : AWAIT ( handle -- fetch-result ) {: subject:handle :}
    subject HANDLE-CELL OWNED-INDEX {: idx:n :}
    idx REC-MODE@ MODE-WHOLE <> if E-STATE throw then
    begin
       idx HALT-LEFT? if CURLE-ABORTED FETCH-FAILED exit then
+      idx STOP-ANSWER
       idx REC-STATE@ STATE-DONE = if idx RESULT-TAKE exit then
       idx REC WINDOW@ WINDOW-FULL = if idx WINDOW-GROW else TASK:WAIT then
    again ;

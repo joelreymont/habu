@@ -7,7 +7,9 @@
 \ to TEST-TLS-PEER's `openssl s_server` on loopback. HABU_NET_TESTS=1 adds
 \ real HTTPS requests. A case that reads http_proxy, no_proxy or NO_PROXY runs in
 \ a child engine of this file, `-- MODE PORT`, started with the environment it
-\ needs, against this process's server on PORT.
+\ needs, against this process's server on PORT. A stop case's child, off
+\ Windows, waits in AWAIT on the listener that never answers until this
+\ process sends it SIGTERM.
 \ Run: bin/hb --load src/lib/net/curl-test.f
 \
 \ Failure hypotheses for incremental receive: the record's vector may move its
@@ -26,7 +28,11 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-command.f
+require src/lib/process-argv.f
+require src/lib/signal.f
 require src/lib/engine-candidate.f
+require src/lib/reason.f
+require src/lib/test/stop-child.f
 require src/lib/ffi-abi.f
 require src/lib/le.f
 require src/lib/be.f
@@ -1789,6 +1795,84 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
    LAST-CODE @ 7 T= ;
 
 
+\ ---- a stop heard while the main thread waits in AWAIT -----------------------
+\ A stop child, `-- MODE PORT`, catches stops, starts a transfer to PORT, the
+\ parent's listener that never answers, and waits in AWAIT, where READY-TASK
+\ writes `ready` once the main thread is parked.
+\ `stop` answers SIGTERM by dying of it, `throw` by throwing HOOK-CODE with
+\ HOOK-TEXT$, and `deaf` sets the same hook as `stop` but no PROCESS:STOP-FD.
+-12345 constant HOOK-CODE
+: HOOK-TEXT$ ( -- str ) s" curl-test: the hook's text" ;
+
+: STOP-DIE ( -- )
+   SIGNAL:TAKE MATCH SIGNAL:signal-result
+      signal OF {: sig:n :} s" curl-test: signal" sig SIGNAL:DIE-OF ENDOF
+      timeout OF ENDOF
+   ;MATCH ;
+
+: STOP-THROW ( -- )
+   SIGNAL:TAKE MATCH SIGNAL:signal-result
+      signal OF drop HOOK-TEXT$ HOOK-CODE REASON:THROW ENDOF
+      timeout OF ENDOF
+   ;MATCH ;
+
+: STOP-HOOK ( str -- ) {: mode:str :}
+   SIGNAL:CATCH-STOPS
+   mode s" throw" STR:= if [: STOP-THROW ;] is PROCESS:STOP
+   else [: STOP-DIE ;] is PROCESS:STOP then
+   mode s" deaf" STR:= if exit then
+   SIGNAL:FD FD>N PROCESS:STOP-FD ! ;
+
+TASK:MIN-STACK TASK:TASK READY-TASK
+
+\ `ready` once the main thread is parked in AWAIT.
+: READY ( -- )
+   TEST-WAIT:MAIN-PARKS
+   1 s" ready" write drop
+   0 TASK:RETURN ;
+
+: READY-JOINED ( -- )
+   READY-TASK TASK:JOIN MATCH result
+      ok OF drop ENDOF
+      err OF drop ENDOF
+   ;MATCH ;
+
+\ The hook's throw leaves AWAIT with the record already free, so the loop
+\ writes no more into the vector and LOOP-STOP finds nothing in flight.
+: STOP-WAIT ( CURL:handle ^VEC:vector<u8> -- ) {: subject:CURL:handle v:^ :}
+   subject BODY-CAP >LEN v CURL:START EXPECT-OK
+   subject CURL-TEST:INDEX {: idx:n :}
+   [: READY ;] READY-TASK TASK:ACTIVATE
+   [: subject CURL:AWAIT drop ;] catch {: code:n :}
+   code REASON:TEXT$ HOOK-TEXT$ STR:= {: told:bool :}
+   READY-JOINED
+   s" the hook's throw passes out of AWAIT" T-LABEL
+   code HOOK-CODE T=
+   s" ... with the text the hook stated" T-LABEL
+   told TTRUE
+   s" ... once the transfer is given up and its record free" T-LABEL
+   idx CURL-TEST:FREE? TTRUE ;
+
+\ `stop` transfers on an impersonating handle on Linux, so the poll that hears
+\ the stop is POLL-JOINED's; `throw` and `deaf` transfer on a plain one,
+\ POLL-ALONE's.
+: STOP-SUBJECT ( str -- CURL:handle ) {: mode:str :}
+   HB-TARGET-LINUX? mode s" stop" STR:= and if OPEN-IMPERSONATING exit then
+   OPEN-HANDLE ;
+
+: STOP-CHILD ( str -- ) {: mode:str :}
+   mode STOP-HOOK
+   mode STOP-SUBJECT {: subject:CURL:handle :}
+   subject SERVER-PORT @ PATH-STALL$ URL-AT CURL:URL! EXPECT-OK
+   NEW-VEC {: v:^ :}
+   [: subject v STOP-WAIT ;] CURL:WITH-LOOP
+   v VEC:DELETE
+   subject CURL:CLEANUP ;
+
+: STOP-MODE? ( str -- bool ) {: mode:str :}
+   mode s" stop" STR:=  mode s" throw" STR:= or  mode s" deaf" STR:= or ;
+
+
 \ The cases MODE names, in a child of this file.
 : CHILD-CASES ( str -- ) {: mode:str :}
    mode s" proxy" STR:= if PROXY-CASES UNIX-PROXY-CASE exit then
@@ -1841,6 +1925,44 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
    [: NAMED-CHILD ;] CMD:WITH-COMMAND
    [: EVERY-CHILD ;] CMD:WITH-COMMAND
    [: UPPER-CHILD ;] CMD:WITH-COMMAND ;
+
+
+\ The stop child in mode, captured against the silent listener, its `ready` read.
+: STOP-START ( str -- ) {: mode:str :}
+   PROC-ARGV-RESET
+   s" --load" PROC-ARGV+  s" src/lib/net/curl-test.f" PROC-ARGV+
+   s" --" PROC-ARGV+  mode PROC-ARGV+  SILENT-PORT @ FMT:INT$ PROC-ARGV+
+   TEST-STOP-CHILD:START ;
+
+: STOP-ENDS ( -- )
+   s" stop" STOP-START
+   TEST-STOP-CHILD:SEND {: e:PROCESS:ending :}
+   s" a SIGTERM ends a child parked in AWAIT of that signal, within a second"
+   T-LABEL
+   e TEST-STOP-CHILD:SIGNAL-OF SIGNAL:SIGTERM =
+   dup TTRUE TEST-STOP-CHILD:SHOW
+   e TEST-STOP-CHILD:END ;
+
+: STOP-THROWS ( -- )
+   s" throw" STOP-START
+   TEST-STOP-CHILD:SEND {: e:PROCESS:ending :}
+   s" a hook that throws leaves AWAIT and the child's own checks pass" T-LABEL
+   e TEST-STOP-CHILD:EXIT-OF 0 = dup TTRUE TEST-STOP-CHILD:SHOW
+   e TEST-STOP-CHILD:END ;
+
+: STOP-DEAF ( -- )
+   s" deaf" STOP-START
+   TEST-STOP-CHILD:SEND {: e:PROCESS:ending :}
+   s" a child that sets no STOP-FD still waits in AWAIT" T-LABEL
+   e TEST-STOP-CHILD:TIMED-OUT? dup TTRUE TEST-STOP-CHILD:SHOW
+   e TEST-STOP-CHILD:END ;
+
+\ Off on Windows, where the loop's poll takes no STOP-FD and no SIGTERM is sent.
+: TEST-STOP ( -- )
+   HB-TARGET-WINDOWS? if exit then
+   STOP-ENDS
+   STOP-THROWS
+   STOP-DEAF ;
 
 
 : TEST-GET ( -- )
@@ -5528,6 +5650,7 @@ HB-TARGET-WINDOWS? [if]
       some OF SERVER-PORT ! ENDOF
       none OF s" curl-test: PORT is not a number" EXIT-STATUS:USAGE die ENDOF
    ;MATCH
+   0 SCRIPT-ARGV$ STOP-MODE? if 0 SCRIPT-ARGV$ STOP-CHILD exit then
    NEW-VEC BODY-VEC !
    MAKE-ROOT
    0 SCRIPT-ARGV$ CHILD-CASES
@@ -5542,6 +5665,7 @@ public
    SCRIPT-ARGC 0 > if CHILD-RUN T-REPORT exit then
    PREPARE
    TEST-PROXY
+   TEST-STOP
    TEST-AGENT
    TEST-GET
    TEST-CONNECTION
