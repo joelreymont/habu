@@ -3205,6 +3205,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    EXPECT
    s" SELECT ?s WHERE { ?s rdfs:label ?l FILTER EXISTS { ?s a ?k BIND(EXISTS { ?s t:30 ?w FILTER(?l = 'Lathe') } AS ?b) FILTER(?b) } }"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}}]}}"
+   EXPECT
+   \ BIND ?d reads ?o, a lateral's column merged with the outer maybe bound
+   \ ?o. ?f is unbound, so all rows stay: t:20's objects t:1 t:2 t:1, and {}.
+   s" SELECT ?o WHERE { { ?s t:20 ?o } UNION { } FILTER NOT EXISTS { ?x t:80 ?y BIND(IF(?g, ?h, ?y) AS ?o) BIND(IF(BOUND(?o), STR(?o), '9') AS ?d) FILTER(?d < ?f) } }"
+   s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:1'}},{'o':{'type':'uri','value':'urn:test:2'}},{'o':{'type':'uri','value':'urn:test:1'}},{}]}}"
    EXPECT ;
 
 : V+ ( ^VEC:vector<u8> n -- )

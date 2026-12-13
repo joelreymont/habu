@@ -880,8 +880,7 @@ STRUCTURE extension DERIVE addr
    plan it r 0 +STAND drop  ext STAND-MADE ;
 
 \ Binds ?x of `(e AS ?x)`, item it NULL-PTR, or BIND(e AS ?x), item it, in
-\ r if read after it; one lateral's columns cannot read each other, so e
-\ reading the open one closes it.
+\ r if read after it.
 : +ALIAS ( ^plan ^item ^relation n ^VEC:vector<n> ^extension -- )
    {: plan it:^ r:^ e:n filters:^ ext:^ :}
    plan TREE {: state :}
@@ -945,11 +944,13 @@ STRUCTURE extension DERIVE addr
    volatile builds or 0= ext VOLATILE-PENDING? and named and if
       plan it r value ext grouped CLOSE-VOLATILE
    then
+   \ e reading the open lateral closes it first: the lateral NAME-REREAD
+   \ writes for e's merges, or e's own lateral column, would read it.
+   plan ext EXTENSION-INSIDE @ value READS-OF? if plan r ext CLOSE-LATERAL then
    plan WORK-AL 1 [type] n VEC:NEW {: own:^ :} value own 0 VEC:AT !
    plan it r own NAME-REREAD
    plan r value VALUE-OVER {: o:^ :}
    enclosing plan PLAN-ROW !
-   plan ext EXTENSION-INSIDE @ value READS-OF? {: inside:bool :}
    plan r value SURE? {: sure:bool :}
    volatile if
       plan r RELATION-WHERE @ +ENCLOSING
@@ -962,12 +963,10 @@ STRUCTURE extension DERIVE addr
          plan it r state e NODE-B@ ext grouped CLOSE-VOLATILE
       then
    else builds named or plan o WIDE? or if
-      inside if plan r ext CLOSE-LATERAL then
       plan r ext var o +LATERAL
    else
       plan r value RAISES-OVER? {: raises:bool :}
       plan r var o +COPIED  raises r RELATION-BINDINGS @ LAST BINDING-RAISES!
-      inside if plan ext var +INSIDE then
       exists if
          plan ext EXTENSION-ASKED @ var +INDEX ext EXTENSION-ASKED !
          raises 0= reads 1 > and if
