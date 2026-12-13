@@ -64,7 +64,12 @@
 \ Typed "labels" sends four labels in world, Centre at 0, 0, 0.5, Hole A at
 \ -0.5, 0.5, 0.25, Out at 2, 0, 0.5 and Behind at 0, 0, -0.25; "labels-none"
 \ sends labels of none. Typed "still" sends nothing and holds none, so
-\ resizes draw nothing until the next draw.
+\ resizes draw nothing until the next draw. Typed "settled" states the last
+\ draw or svg settled, its shown mark 0; "shown" states it settled with the mark 7;
+\ "rest" draws the last draw again, as a resize does, and states that draw
+\ settled in the same run; "blue-rest" sends "blue"'s image and states it
+\ settled with the mark 3 in the same run; "busy" states the view not
+\ settled.
 \ A resize, which clears the canvas, draws the last draw again, unless an SVG
 \ has been shown or "still" typed since.
 \ Built by `tools/hb-build.f -- --target wasm`, whose entry is MAIN.
@@ -608,6 +613,11 @@ TYPED-VARIABLE SHOWN held
    s" labels" IS? if LABELLED exit then
    s" labels-none" IS? if 19 0 0 0 RECORD exit then
    s" still" IS? if HELD-NONE SHOWN ! exit then
+   s" settled" IS? if 22 1 0 0 RECORD exit then
+   s" shown" IS? if 22 1 7 0 RECORD exit then
+   s" rest" IS? if REPAINT 22 1 0 0 RECORD exit then
+   s" blue-rest" IS? if BLUE 22 1 3 0 RECORD exit then
+   s" busy" IS? if 22 0 0 0 RECORD exit then
    s" section" IS? if SECTION! 20 SECTION BYTES>N 20 0 RECORD REPAINT exit then
    s" section-none" IS? if 20 0 0 0 RECORD REPAINT exit then
    FIT? if FIT-READ FIT 0 GROUND exit then
@@ -643,6 +653,9 @@ TYPED-VARIABLE SHOWN held
    s" negative-flag" IS? if 9 -1 0 0 RECORD exit then
    s" input-b" IS? if 9 1 1 0 RECORD exit then
    s" input-c" IS? if 9 0 0 1 RECORD exit then
+   s" settled-a" IS? if 22 2 0 0 RECORD exit then
+   s" settled-b" IS? if 22 0 7 0 RECORD exit then
+   s" settled-negative" IS? if 22 1 -1 0 RECORD exit then
    s" ground" IS? if DOWN-FIT 0 GROUND exit then
    s" ground-none" IS? if 17 0 0 0 RECORD exit then
    s" ground-c" IS? if DOWN-FIT 1 GROUND exit then

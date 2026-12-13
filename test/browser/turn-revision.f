@@ -6,6 +6,6 @@
 package TURN-REVISION
 public
 
-11 constant PROTOCOL
+12 constant PROTOCOL
 
 ;package

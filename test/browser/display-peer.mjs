@@ -25,6 +25,7 @@ const host = {
   draw: () => records.push(["draw"]),
   ground: (plane) => records.push(["ground", plane]),
   tree() {}, text: (text) => records.push(["text", text]),
+  settled: (rest, mark) => records.push(["settled", rest, mark]),
 };
 let module = await Module.load(bytes, host);
 await module.start();
@@ -51,6 +52,9 @@ for (const [command, reason] of [
   ["flag", /input a must be 0 or 1/], ["negative-flag", /input a must be 0 or 1/],
   ["input-b", /input b and c must be zero/], ["input-c", /input b and c must be zero/],
   ["occlude", /occlude 7 before any draw/],
+  ["settled-a", /settled a must be 0 or 1/],
+  ["settled-b", /settled b must be zero when a is 0/],
+  ["settled-negative", /a settled shown mark of -1, which must not be negative/],
   ["ground-c", /ground c must be zero/], ["ground-b", /a ground of 12 bytes, not 0, 40 or 84/],
   ["ground-outside", /outside the module/], ["ground-nan", /not all finite/],
 ]) {
@@ -58,6 +62,12 @@ for (const [command, reason] of [
   await assert.rejects(module.typed(command), reason, command);
   assert.equal(records.length, count, `${command} must not reach the host`);
 }
+// display.f's start sends an svg and no draw: a settled of 1 may follow it.
+// One before any draw or svg is checked on a module that has run no turn.
+await module.typed("settled");
+assert.deepEqual(records.at(-1), ["settled", true, 0n], "a settled of 1 after an svg alone");
+const fresh = await Module.load(bytes, host);
+assert.throws(() => fresh.settled(1n, 0n, 0n), /settled before any draw or svg/);
 await assert.rejects(module.focus(new Uint8Array(17)), /whole 16-byte identities/, "a partial identity");
 // A delivery the module cannot reserve, memory32's whole 4 GiB, is rejected by
 // reserve before memory grows, and the instance keeps running.
@@ -113,7 +123,7 @@ const overhead = [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, -0.0625, 0, -1, -1, 0.5, 1];
 const scene = join(output, "scene.bin");
 writeFileSync(scene, Uint8Array.of(0, 255, 16));
 const cli = Bun.spawn([process.execPath, "src/lib/browser/host-cli.mjs", file, "--typed", "on", "--typed", "zero",
-  "--typed", "draw", "--typed", "unmesh", "--typed", "seam",
+  "--typed", "settled", "--typed", "draw", "--typed", "unmesh", "--typed", "seam",
   "--typed", fitText(overhead, [-3, -2, -1, 4, 5, 0]), "--typed", "ground-none",
   "--load", scene,
   "--focus", "00".repeat(15) + "Ff",
@@ -123,7 +133,7 @@ const [stdout, stderr, code] = await Promise.all([
 ]);
 writeFileSync(join(output, "cli.txt"), stdout);
 assert.equal(code, 0, stderr);
-assert.equal(stdout, `hello\ninput 0\nsvg ${original.length} ${Buffer.from(original).toString("hex")}\ninput 1\ndraw 0\n` +
+assert.equal(stdout, `hello\ninput 0\nsvg ${original.length} ${Buffer.from(original).toString("hex")}\ninput 1\ndraw 0\nsettled 1\n` +
   "mesh 1 6 2 0 0 0\nmesh 2 3 1 0 0 0\nmesh 3 3 1 0 0 0\nhighlight 2 0200000004000000\n" +
   "draw 5 1/1/0/0/ff7314/0/32768 2/2/0/0/30a040/65535/16384 " +
   "1/3/1/-/ffffff/0/0 1/4/0/-/2060c0/0/65535 3/5/0/-/30a040/0/0\n" +
@@ -741,6 +751,7 @@ async function browser() {
     console.log("Headless Chrome: inert SVG rendering, replacement, " +
       "draw clearing, stale callbacks, errors, input control and tree " +
       "opening passed");
+    await rested();
     await mounted();
 
     // display.f's ground z = 0, +z up, under an orange unit box on it at x
@@ -1174,6 +1185,87 @@ async function browser() {
         `the shared edge's pixel ${k} of ${n + 1} is the plane's ${plane}, got ${c}`));
       console.log(`Headless Chrome seam: ${n + 1} pixels along the edge of meshes with ` +
         `different origins, each the plane's ${plane}`);
+    }
+
+    // #viewport's aria-busy (page.js busy): absent after every draw so far,
+    // which no settled record followed; from "rest", a draw and its settled
+    // in one run, "true" at once and "false" only after that draw's GPU work
+    // is done; "true" again from a later draw, kept once that draw is on
+    // screen, until a settled names it. data-shown, the shown mark of the
+    // settled record that a "false" is for, is kept while busy and follows a
+    // later settled's mark in rest. An svg and its settled in one run are
+    // "true" until the image's decode() settles, held here until released.
+    // The log keeps each aria-busy the page sets and each
+    // onSubmittedWorkDone and decode() as it settles, before viewport.js's
+    // reaction to it.
+    async function rested() {
+      const aria = "document.querySelector('#viewport').getAttribute('aria-busy')";
+      const shown = "document.querySelector('#viewport').getAttribute('data-shown')";
+      // A draw, as an SVG shows now and "rest" draws again what a resize would.
+      await command("zero");
+      assert.equal(await evaluate(aria), null,
+        "a module that sends no settled record leaves #viewport without aria-busy");
+      await settle();
+      await evaluate(`(() => {
+        window.busyLog = [];
+        const viewport = document.querySelector('#viewport');
+        viewport.setAttribute = function (name, value) {
+          if (name === 'aria-busy') busyLog.push(value);
+          return Element.prototype.setAttribute.call(this, name, value);
+        };
+        const done = GPUQueue.prototype.onSubmittedWorkDone;
+        GPUQueue.prototype.onSubmittedWorkDone = function () {
+          return done.call(this).then((v) => { busyLog.push('done'); return v; });
+        };
+      })()`);
+      await command("rest");
+      await until(() => evaluate(`${aria} === 'false'`));
+      assert.deepEqual(await evaluate("busyLog"), ["true", "done", "false"],
+        "aria-busy goes false only once the settled draw's GPU work is done");
+      await command("busy");
+      assert.equal(await evaluate(aria), "true", "a settled of 0 is busy with no draw");
+      await command("zero");
+      assert.equal(await evaluate(aria), "true", "a draw after the settled one is busy");
+      await settle();
+      assert.equal(await evaluate(aria), "true",
+        "a draw on screen that no settled record names stays busy");
+      await command("settled");
+      await until(() => evaluate(`${aria} === 'false'`));
+      assert.equal(await evaluate(shown), "0", "a settled of b 0 shows the mark 0");
+      await command("busy");
+      assert.equal(await evaluate(aria), "true", "a settled of 0 is busy again");
+      assert.equal(await evaluate(shown), "0", "busy keeps the last mark");
+      await command("shown");
+      assert.equal(await evaluate(aria), "false", "a settled of 1 naming a draw on screen rests");
+      assert.equal(await evaluate(shown), "7", "a settled of 1 with b 7 sets data-shown 7");
+      await command("settled");
+      assert.equal(await evaluate(shown), "0", "a settled of another mark in rest sets it");
+      await evaluate(`(() => {
+        const decode = HTMLImageElement.prototype.decode;
+        HTMLImageElement.prototype.decode = function () {
+          const decoding = decode.call(this);
+          return new Promise((resolve, reject) => {
+            window.releaseDecode = () => {
+              HTMLImageElement.prototype.decode = decode;
+              decoding.finally(() => busyLog.push('decoded')).then(resolve, reject);
+            };
+          });
+        };
+      })()`);
+      await command("blue-rest");
+      assert.equal(await evaluate(aria), "true", "an svg is busy until its image is decoded");
+      assert.equal(await evaluate(shown), "0", "an svg's settled waits to set its mark");
+      await evaluate("releaseDecode()");
+      await until(() => evaluate(`${aria} === 'false'`));
+      assert.equal(await evaluate(shown), "3", "an svg's settled sets its mark once decoded");
+      assert.deepEqual((await evaluate("busyLog")).slice(-3), ["true", "decoded", "false"],
+        "an svg's settled goes false only once its image's decode() settles");
+      // An svg whose image fails to decode rests once decode() rejects.
+      await command("broken");
+      await command("shown");
+      await until(() => evaluate(`${aria} === 'false' && ${shown} === '7'`))
+        .catch(() => assert.fail("an svg whose image fails to decode rests once decode() rejects"));
+      console.log(`Headless Chrome rest: aria-busy ${JSON.stringify(await evaluate("busyLog"))}`);
     }
 
     // viewport.js alone on a page that owns only a canvas: mount, turns,

@@ -71,7 +71,7 @@
 // last two the u16s in decimal, ground then the record's 10 or 21 numbers,
 // or ground none, labels <count> then each label's <x>,<y>,<z>:<its text as
 // a JSON string>, section <nx> <ny> <nz> <d> <rrggbb> or section none, svg
-// <length> <bytes in hex>, input <0|1>, text <string>; a highlight or draw of
+// <length> <bytes in hex>, input <0|1>, text <string>, settled <0|1>; a highlight or draw of
 // none prints only its count. At the end,
 // outstanding <fetch|post> <path>, outstanding request <method> <path> <id>,
 // outstanding rpc <method> <id>, outstanding pick <id> or outstanding occlude
@@ -489,6 +489,7 @@ try {
     svg: (bytes) => print(`svg ${bytes.length} ${Buffer.from(bytes).toString("hex")}`),
     input: (enabled) => print(`input ${enabled ? 1 : 0}`),
     text: (s) => print(`text ${s}`),
+    settled: (rest) => print(`settled ${rest ? 1 : 0}`),
     size: () => state.size,
     ratio: () => 1000,
   });

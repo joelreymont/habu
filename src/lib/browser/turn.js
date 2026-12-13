@@ -272,6 +272,14 @@
 //     positive i64 id. The host expands the bytes as DecompressionStream
 //     ("deflate-raw") does, natively and off the module's run, stopping as
 //     soon as they pass the limit, and answers one inflated event
+//   22 settled: a 0 or 1, c 0. With a 1 the module states that the last
+//     draw or svg before it in record order is settled: the view it shows is
+//     at rest until its next draw or svg or a settled of 0; one before any
+//     draw or svg is rejected. b is then its shown mark, a non-negative
+//     integer the module defines for what that settled view shows, 0 when it
+//     has none. With a 0, b 0, it states the view busy until a later settled
+//     of 1. A host with a screen marks the view at rest, showing that mark,
+//     once that draw or svg is on screen
 // A post or request is answered for every HTTP status. Request, rpc, read,
 // pick, occlude and inflate records are tagged. A host that takes tagged records, or
 // fetches and posts from a run that throws, provides error(error): the first
@@ -354,7 +362,7 @@ const SCROLLED = 23n;
 const LIGHT_VALUES = 12; // the light event's f32s
 const ID_BYTES = 16;
 
-const PROTOCOL = 11n;
+const PROTOCOL = 12n;
 
 // Records.
 const HELLO = 0n;
@@ -379,6 +387,7 @@ const TOOLBAR = 18n;
 const LABELS = 19n;
 const SECTION = 20n;
 const INFLATE = 21n;
+const SETTLED = 22n;
 const TAGGED = new Set([REQUEST, RPC, READ, PICK, OCCLUDE, INFLATE]);
 const BOX_BYTES = 24n; // an occlude's box: six f32
 const GROUND_BYTES = 40n; // a ground's plane and studio axes: ten f32
@@ -504,7 +513,8 @@ export class Module {
   // section(null) for none,
   // text(string), tree(tree, reveal) with the record's checked object and c
   // as a number, toolbar(entries), svg(copiedBytes),
-  // input(enabled),
+  // input(enabled), settled(rest, mark) for a settled record, rest true for
+  // a 1 and mark its b, a bigint,
   // size() -> [width, height] of the drawing buffer, and ratio() -> device
   // pixels per CSS pixel in thousandths, an integer of at least 1; 1000 for a
   // host with no screen.
@@ -523,6 +533,7 @@ export class Module {
     this.drawn = new Set(); // the handles the last draw's instances name
     this.need = 0; // the most words an instance of the last draw needs
     this.drew = false; // whether a draw record was handled, which occlude needs
+    this.shown = false; // whether a draw or svg record was handled, which a settled of 1 needs
     this.files = new Map(); // a delivered file number -> its size, for reads
   }
 
@@ -994,6 +1005,7 @@ export class Module {
         if (c !== 0n) throw new Error("svg c must be zero");
         if (b <= 0n) throw new RangeError("svg needs a positive byte length");
         this.host.svg(this.span(a, b).slice());
+        this.shown = true;
         return;
       case INPUT:
         if (b !== 0n || c !== 0n) throw new Error("input b and c must be zero");
@@ -1004,9 +1016,23 @@ export class Module {
         if (a < 0n) throw new RangeError(`an after of ${a} ms`);
         this.host.after(a, b);
         return;
+      case SETTLED:
+        this.settled(a, b, c);
+        return;
       default:
         throw new Error(`a record of kind ${kind}, which names no record`);
     }
+  }
+
+  // A settled of 1, the last draw or svg settled with its shown mark b, or
+  // of 0, the view busy.
+  settled(a, b, c) {
+    if (c !== 0n) throw new Error("settled c must be zero");
+    if (a !== 0n && a !== 1n) throw new Error("settled a must be 0 or 1");
+    if (a === 0n && b !== 0n) throw new Error("settled b must be zero when a is 0");
+    if (b < 0n) throw new RangeError(`a settled shown mark of ${b}, which must not be negative`);
+    if (a === 1n && !this.shown) throw new RangeError("settled before any draw or svg");
+    this.host.settled(a === 1n, b);
   }
 
   // A tree's object, decoded by jsonValue, checked member by member and entry
@@ -1283,6 +1309,7 @@ export class Module {
     this.drawn = drawn;
     this.need = need;
     this.drew = true;
+    this.shown = true;
   }
 
   // Copies a delivery's pieces, each a Uint8Array or an ArrayBuffer, in order

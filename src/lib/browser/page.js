@@ -3,9 +3,9 @@
 // #toolbar under a #viewport, a #tree whose parent #side scrolls it, a #text
 // and a form's input, and no file picker; view.html also holds #keys, buttons under #viewport whose data-key
 // names a zoom of a shown image. This file shows the module's text, tree,
-// toolbar, labels and SVG images, zooms and pans a shown image, enables its
-// field, and sends the view the field's text, each toolbar press, value and
-// shortcut, and each file dropped on the page. It imports nothing, so view.js
+// toolbar, labels and SVG images and whether its view is at rest, zooms and
+// pans a shown image, enables its field, and sends the view the field's text,
+// each toolbar press, value and shortcut, and each file dropped on the page. It imports nothing, so view.js
 // can import it from a blob: URL.
 //
 // SVG is shown through an img element, whose processing mode disables scripts,
@@ -34,6 +34,16 @@ export function fail(e) {
 
 export function enable(enabled) {
   field.disabled = !enabled;
+}
+
+// Whether the view is busy or at rest (viewport.js onBusy), as #viewport's
+// aria-busy, which a page that drives the view waits on before it reads the
+// view, and at rest the shown mark of what it shows (turn.js record 22), as
+// #viewport's data-shown, set first and kept while busy; aria-busy is absent
+// until the first call, and data-shown until the first at rest.
+export function busy(state, mark) {
+  if (!state) frame.setAttribute("data-shown", String(mark));
+  frame.setAttribute("aria-busy", String(state));
 }
 
 // How far a scroller's start edge moves so that a..b lies within its visible
@@ -554,13 +564,14 @@ function clearImage() {
 }
 
 // A shown image stands in the canvas's place, fitted to the frame; null
-// removes it. #keys is shown only while it shows, and its buttons act on it
+// removes it. painted, given with bytes, is called once the image's decode()
+// settles, so once it can be painted or has failed to decode. #keys is shown only while it shows, and its buttons act on it
 // (listen), never sending a key: "+" scales it by 1.25 and "-" by 1/1.25
 // about the frame's centre, and "f" fits it again. The wheel over it scales it by 1.1 per
 // 100 CSS pixels of delta about the pointer, and a primary-button drag pans it.
 // Its scale stays within 1..32. A CSS transform on the img, which #viewport
 // clips, does this; the module is not told.
-export function svg(bytes) {
+export function svg(bytes, painted) {
   clearImage();
   if (!bytes) return;
   const next = document.createElement("img");
@@ -607,6 +618,7 @@ export function svg(bytes) {
   // Before #toolbar and #keys, which then lie over it.
   canvas.after(next);
   if (zooms) zooms.hidden = false;
+  next.decode().then(painted, painted);
 }
 
 // Enter submits the field's form: its text is sent and the field cleared at

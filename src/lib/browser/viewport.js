@@ -7,7 +7,7 @@
 // record reaches the caller through a callback.
 //
 //   mount(canvas, { Module, module, fetch, rpc, onTree, onToolbar, onText, onSvg,
-//     onInput, onLabels }) -> Promise<viewport>
+//     onInput, onLabels, onBusy }) -> Promise<viewport>
 //   Module                 turn.js's Module class, which the caller imports
 //   module                 the module's URL, fetched with fetch
 //   fetch(url, init)       window.fetch's contract; the module, and every
@@ -21,9 +21,12 @@
 //                          until the next; [] removes the toolbar
 //   onText(text, error)    a text record, error false; a failure after mount
 //                          resolved, error true (it is also logged)
-//   onSvg(bytes)           an svg record's copied bytes, shown in place of the
-//                          canvas, whose visibility it hides; null when a draw
-//                          removes the shown image
+//   onSvg(bytes, painted)  an svg record's copied bytes, shown in place of the
+//                          canvas, whose visibility it hides, and painted(),
+//                          which the caller calls once the image is decoded,
+//                          to be painted with no further wait, or has failed
+//                          to decode (page.js svg); null, and no painted, when
+//                          a draw removes the shown image
 //   onInput(enabled)       true first, then each input record
 //   onLabels(placed)       after each draw, labels and svg record and each
 //                          resize: the held labels record's labels (turn.js)
@@ -33,6 +36,12 @@
 //                          its size then, so labels follow a resize the module
 //                          draws nothing after; [] before the first draw and
 //                          while an SVG shows
+//   onBusy(busy, mark)     each change of mount's rest machine (below): true
+//                          on entering busy; false on entering rest, or in
+//                          rest on a settled record of another mark, with the
+//                          shown mark (turn.js record 22) of the settled
+//                          record that rest is for, a bigint; never called
+//                          for a module that sends no settled record
 //
 //   viewport.post(event)   { kind: "typed", text }, { kind: "control", key,
 //                          act }, { kind: "scrolled", first, count }, { kind:
@@ -75,7 +84,7 @@
 // rejects, having released what it took, if WebGPU, the module's fetch or its
 // instantiation fails. The module starts while the device is made, so fetch
 // and rpc may be called before mount resolves, but the onTree, onToolbar,
-// onText, onSvg, onInput and onLabels calls made until then are held, in call
+// onText, onSvg, onInput, onLabels and onBusy calls made until then are held, in call
 // order, and delivered in a task queued as it resolves, so after every promise
 // reaction that follows the resolution, a caller's await among them; a failed
 // mount drops them.
@@ -1016,8 +1025,9 @@ async function adapterOf(signal) {
 // WebGPU on the canvas: setup's renderer, whose release destroys the device
 // and everything allocated from it. A canvas holding another context is
 // rejected before a device exists; a later setup failure releases the device.
-// The mount's signal ends the adapter's retries.
-async function gpu(canvas, fail, signal) {
+// The mount's signal ends the adapter's retries. screened(n) hears that draw n
+// is on screen.
+async function gpu(canvas, fail, signal, screened) {
   if (!navigator.gpu) throw new Error("this browser has no WebGPU");
   const context = canvas.getContext("webgpu");
   if (!context) throw new Error("the canvas already has a context other than WebGPU");
@@ -1029,7 +1039,7 @@ async function gpu(canvas, fail, signal) {
     device.destroy();
   };
   try {
-    return setup(canvas, context, device, release, fail);
+    return setup(canvas, context, device, release, fail, screened);
   } catch (e) {
     release();
     throw e;
@@ -1136,7 +1146,8 @@ function grouped(instances, count, origin) {
 //            submitted
 //   ended    the renderer is released
 // and the inputs
-//   draw     a draw record was read; last is its frame
+//   draw     a draw record was read; last is its frame, which holds the
+//            draw's number in record order
 //   probe    a pick's probe of last, encode answering its command buffer
 //   done     the GPU finished draw or probe n submitted (onSubmittedWorkDone)
 //   need     an occlude, which reads last's depth, is about to submit, or a
@@ -1147,7 +1158,8 @@ function grouped(instances, count, origin) {
 //            probe: send the probe, busy
 //   busy     draw: waiting
 //            probe: send the probe
-//            done n: idle when n is sent
+//            done n: idle when n is sent, last's draw then on screen
+//            (screened)
 //   waiting  draw: none, as last is already replaced
 //            probe: write last's instances and section, send the probe
 //            done n: when n is sent, idle, then submit, busy
@@ -1160,7 +1172,7 @@ function grouped(instances, count, origin) {
 // the GPU, and dones settle in submission order, so none reaches idle early.
 // A throw while a record is read leaves the state; a throw in a done
 // reaches fail with the state idle.
-function setup(canvas, context, device, release, fail) {
+function setup(canvas, context, device, release, fail, screened) {
   device.lost.then((info) => fail(`WebGPU device lost: ${info.message}`));
   device.addEventListener("uncapturederror", (e) => fail(`WebGPU: ${e.error.message}`));
   const format = navigator.gpu.getPreferredCanvasFormat();
@@ -1420,8 +1432,9 @@ function setup(canvas, context, device, release, fail) {
   // null before the first.
   let last = null;
 
-  // insts, count instances of held meshes (turn.js); a count of 0 clears.
-  const draw = (insts, count, clip) => {
+  // insts, count instances of held meshes (turn.js), draw n in record order;
+  // a count of 0 clears.
+  const draw = (insts, count, clip, n) => {
     const [ordered, runs, casts, markers] = grouped(insts, count,
       (h) => {
         const held = meshes.get(h);
@@ -1434,7 +1447,7 @@ function setup(canvas, context, device, release, fail) {
     const key = keyAxes(seen);
     const keyed = fit !== null && fit.length === 21 ? lit(fit, key) : null;
     last = { ordered, runs, casts, markers, count, clip: copy, view: viewed(axes, key),
-      cut: sectioned, light: keyed, cast: keyed !== null, words: highlit };
+      cut: sectioned, light: keyed, cast: keyed !== null, words: highlit, n };
     step("draw");
   };
 
@@ -1591,7 +1604,11 @@ function setup(canvas, context, device, release, fail) {
     busy: {
       draw: () => { state = "waiting"; },
       probe: probing,
-      done: (n) => { if (n === sent) state = "idle"; },
+      done: (n) => {
+        if (n !== sent) return;
+        state = "idle";
+        screened(last.n);
+      },
       need: none,
       release: ended,
     },
@@ -1796,7 +1813,7 @@ function projected(labels, m, w, h) {
 
 
 export async function mount(canvas, { Module, module: url, fetch: load, rpc, onTree, onToolbar, onText, onSvg,
-  onInput, onLabels }) {
+  onInput, onLabels, onBusy }) {
   // The caller's callbacks wait in held, each as a call, in call order, until
   // deliver runs them in a task queued as mount resolves; held is null after.
   let held = [];
@@ -1804,8 +1821,8 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
     if (held) held.push(() => fn(...args));
     else fn(...args);
   };
-  [onTree, onToolbar, onText, onSvg, onInput, onLabels] =
-    [onTree, onToolbar, onText, onSvg, onInput, onLabels].map(hold);
+  [onTree, onToolbar, onText, onSvg, onInput, onLabels, onBusy] =
+    [onTree, onToolbar, onText, onSvg, onInput, onLabels, onBusy].map(hold);
   // One signal aborts the outstanding fetches and removes every listener.
   const ending = new AbortController();
   const { signal } = ending;
@@ -1839,6 +1856,48 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
     const box = canvas.getBoundingClientRect();
     onLabels(shown || !clip ? [] : projected(labels, clip, box.width, box.height));
   };
+
+  // The rest machine: whether the view the module states settled (turn.js
+  // record 22) is on screen. Draw and svg records, each a draw here, are
+  // numbered from 1 as read; named is the draw the latest settled record
+  // names, and screened the latest draw on screen: a draw record's once the
+  // GPU machine's done took it to idle (setup), an svg's once onSvg's
+  // painted is called. A lost device settles that done too, so a draw it
+  // never finished can count as on screen, the loss reaching onText; an
+  // image that fails to decode counts as well, the failure reaching the page.
+  // An svg's image can be painted before an earlier draw's done, so screened
+  // only grows. States:
+  //   none  no settled record yet
+  //   busy  a draw or a settled of 0 came after named's settled, or named is
+  //         not on screen
+  //   rest  named is the last draw read, and it is on screen
+  // Inputs: a draw, a settled record and a draw on screen; each runs mark,
+  // which enters busy or rest by those numbers, telling onBusy of a change
+  // and, in rest, of a settled record's new shown mark. none is left only by
+  // settled, and never entered again.
+  let read = 0; // the draws read
+  let named = 0; // the draw the latest settled of 1 names, -1 after a
+                 // settled of 0, 0 in none
+  let shows = 0n; // the shown mark of the latest settled of 1
+  let screened = 0; // the latest draw on screen
+  let said; // what onBusy last had: undefined in none, true in busy, the shown mark in rest
+  const mark = () => {
+    if (named === 0) return;
+    const now = read !== named || screened !== named ? true : shows;
+    if (now === said) return;
+    said = now;
+    if (now === true) onBusy(true);
+    else onBusy(false, now);
+  };
+  // Draw n is on screen. Made here, outside the try below, so the renderer's
+  // closures, which a device outliving dispose keeps, reach no block variable
+  // of that try, which holds the module's promise; so is painted(n), svg n's
+  // onSvg callback, which a failed mount's held keeps.
+  const onScreen = live((n) => {
+    screened = Math.max(screened, n);
+    mark();
+  });
+  const painted = (n) => () => onScreen(n);
 
   const dispose = () => {
     if (!step("end")) return;
@@ -1991,9 +2050,16 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
         // The matrix names the module's memory, which a later run rewrites:
         // a draw that waits for the renderer holds this copy.
         const copy = new Float32Array(matrix.slice().buffer);
-        use((made) => made.draw(instances, count, copy));
+        const n = ++read;
+        use((made) => made.draw(instances, count, copy, n));
         clip = copy;
         place();
+        mark();
+      }),
+      settled: live((rest, b) => {
+        named = rest ? read : -1;
+        if (rest) shows = b;
+        mark();
       }),
       labels: live((held) => {
         labels = held;
@@ -2002,8 +2068,10 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
       svg: live((bytes) => {
         shown = true;
         canvas.style.visibility = "hidden";
-        onSvg(bytes);
+        const n = ++read;
+        onSvg(bytes, painted(n));
         place();
+        mark();
       }),
       input: live(onInput),
       text: live((s) => onText(s, false)),
@@ -2016,7 +2084,7 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
     // yet. A device failure before then rejects the mount at once; a load
     // failure ends the adapter's retries and rejects it once a device being
     // made has been released (below).
-    starting = gpu(canvas, fail, signal);
+    starting = gpu(canvas, fail, signal, onScreen);
     starting.then((made) => step("made", made), () => {});
     const loading = (async () => {
       const r = await load(url, { signal });

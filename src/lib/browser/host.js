@@ -8,7 +8,7 @@
 import { Module } from "./turn.js";
 import { mcpRpc } from "./mcp.js";
 import { mount } from "./viewport.js";
-import { canvas, show, fail, enable, sceneTree, toolbar, svg, labels, listen } from "./page.js";
+import { canvas, show, fail, enable, sceneTree, toolbar, svg, labels, busy, listen } from "./page.js";
 
 const rpc = mcpRpc("/mcp");
 
@@ -25,6 +25,7 @@ async function main() {
     onSvg: svg,
     onInput: enable,
     onLabels: labels,
+    onBusy: busy,
   });
   listen(view);
 }

@@ -117,7 +117,7 @@ export async function start({ meta, files, request, restart, carried, initialize
   window.addEventListener("blur", leave);
   try {
     const [{ Module }, { mount }, page, { open }] = await Promise.all(scripts.map(load));
-    const { canvas, show, enable, sceneTree, toolbar, svg, labels, listen } = page;
+    const { canvas, show, enable, sceneTree, toolbar, svg, labels, busy, listen } = page;
     let mounted = null;
     let held = []; // the socket's notifications before the module is mounted, then null
     const notify = (method, paramsJSON) => {
@@ -199,6 +199,7 @@ export async function start({ meta, files, request, restart, carried, initialize
         onSvg: svg,
         onInput: enable,
         onLabels: labels,
+        onBusy: busy,
       });
     } catch (e) {
       listening.abort();
