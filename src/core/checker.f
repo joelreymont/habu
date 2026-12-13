@@ -27586,6 +27586,21 @@ variable XG-N   variable XG-TN   variable XG-ROW
       1 +
    REPEAT drop RES-TRUE ;
 
+\ The cells XG-READ's k groups take off row, unbound; short when it reaches the tail.
+: XG-PEEK-CELLS ( n n -- n bool ) {: row:n k:n :}
+   0 row                                 \ ( acc cur )
+   k 0 ?do
+      R-RES dup TAG S-PUSH <> IF drop RES-TRUE unloop EXIT THEN
+      dup P>TYPE T-UNSTALE  dup UNSTALED-WIDTH  swap HIDDEN-PARAM? IF
+         0 ?do
+            R-RES dup TAG S-PUSH <> IF drop RES-TRUE unloop unloop EXIT THEN
+            swap 1 + swap  P>REST
+         loop
+      ELSE
+         rot + swap  P>REST
+      THEN
+   loop drop RES-FALSE ;
+
 \ The cells XG-READ took, counted as ROW-CELLS counts the row: a term not
 \ split into hidden cells, such as one of open width, is all its cells.
 : XG-CELLS ( -- n )
@@ -27721,7 +27736,9 @@ variable XG-N   variable XG-TN   variable XG-ROW
 : XPORT-APPLY ( str -- )
    {: s:str :}
    LIN-SNAPSHOT {: bef:n rbef:n :}
-   s WF-XPORT-RROW? IF RS-AT-BASE? ELSE -1 STEP-AT-BASE? THEN {: based:bool :}   \ the row read, measured before XG-READ binds its tail
+   s WF-XPORT-RROW? IF RS-AT-BASE? ELSE
+      DCUR @ s WF-XPORT-K XG-PEEK-CELLS IF 1 + STEP-AT-BASE? ELSE drop RES-FALSE THEN
+   THEN {: based:bool :}   \ the row read, measured before XG-READ binds its tail
    s WF-XPORT-RROW? IF RCUR ELSE DCUR THEN @
    0  s WF-XPORT-K 0 ?do   \ ( row cells ): each operand's logical cell of known width expanded
       2dup ROW-DROP-N R-RES  dup TAG S-PUSH <> IF drop leave THEN
@@ -28161,7 +28178,8 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
 
 : LOC-BIND-GROUPS ( -- )
    LIN-SNAPSHOT {: bef:n rbef:n :}
-   -1 STEP-AT-BASE? {: based:bool :}  UF-HAVE @ {: have:n :}
+   DCUR @  #LOC @ LGRP @ -  XG-PEEK-CELLS IF 1 + STEP-AT-BASE? ELSE drop RES-FALSE THEN
+   {: based:bool :}  UF-HAVE @ {: have:n :}
    DCUR @  #LOC @ LGRP @ -  XG-READ 0= IF EXIT THEN
    XG-TN @ {: need:n :}
    0 BEGIN dup #LOC @ LGRP @ - < WHILE
