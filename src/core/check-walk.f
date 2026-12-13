@@ -3744,7 +3744,7 @@ variable TG-MEMBERS   variable TG-TWINS
    TG-RIGID @ RIGID-N !  TG-RGN @ RGN-N !  TG-EXT @ EXT-N !  TG-GEN @ GEN-N !
    TG-FLOW-N @ FLOW-N !  TG-FLOW-BASE @ FLOW-BASE !
    TG-MEMBERS @ MEMBERS-CUT  TG-TWINS @ TWINS-CUT
-   TRAIL-RESET ;
+   TRAIL-RESET  CUT-MARK ;
 
 \ The flag is on while the step resolves and steps its token and its verdict is
 \ taken, so the judge resolves the token as the step did; a throw from either (a

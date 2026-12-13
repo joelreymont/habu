@@ -2357,6 +2357,7 @@ TABLE-BASE PARAMNW-P   \ two cells per param term: the newest variable NEWEST* f
 \ Bumped by each entry of the occurs walk, which alone reads and writes its stamps.
 variable OCC-GEN
 TABLE-BASE PARAMOG-P   \ the OCC-GEN of the walk that found nothing under each param term
+TABLE-BASE PARAMFV-P   \ FV when each param term was made, above every id its args held then
 \ A param term's stamp: the term, context and CUR-LIT this UNIFY-GEN paired it
 \ with. A repeat is dropped: a drive stops at its first failure, so that passed.
 variable UNIFY-GEN
@@ -2380,6 +2381,7 @@ variable PARAM-CAP     variable PARAM-SCR-CAP-V
 : PARAMWC ( -- ^n ) PARAMWC-P @ ;
 : PARAMNW ( -- ^n ) PARAMNW-P @ ;
 : PARAMOG ( -- ^n ) PARAMOG-P @ ;
+: PARAMFV ( -- ^n ) PARAMFV-P @ ;
 : PARAMUG ( -- ^n ) PARAMUG-P @ ;
 : PARAMUB ( -- ^n ) PARAMUB-P @ ;
 : PARAMUC ( -- ^n ) PARAMUC-P @ ;
@@ -2411,6 +2413,7 @@ variable PARAM-CAP     variable PARAM-SCR-CAP-V
    PARAMWC-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMWC-P !
    PARAMNW-P @ PARAM-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW PARAMNW-P !
    PARAMOG-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMOG-P !
+   PARAMFV-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMFV-P !
    PARAMUG-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMUG-P !
    PARAMUB-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMUB-P !
    PARAMUC-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMUC-P !
@@ -2739,6 +2742,7 @@ UK-EXACT UNIFY-KIND !
    argc PARAMN @ cells PARAMC + !
    start PARAMN @ cells PARAMOFF + !
    0 PARAMN @ cells PARAMHID + !
+   FV @ PARAMN @ cells PARAMFV + !
 
    0 BEGIN dup argc < WHILE          \ data-stack index (RECURSE-safe; ?do clobbers locals)
       dup base + cells PARAM-SCR + @
@@ -3546,6 +3550,55 @@ variable PAIR-OWNER
 
 
 : ROW-OCC? ( n n -- bool ) RES-TRUE OCC-WALK ;
+
+\ ROW-BIND-OCC? skips the walk when x and GIVEN-BELOW hold no id as new as r. That
+\ stays sound while a link that may give its variable a newer id is stored by
+\ TV-HOLD! or RV! (LINK-GIVE); any other store into an existing term GIVEs what it
+\ stores; a builder stores only into nodes nothing holds yet, within one token; and
+\ NEW, TOP-RELEASE and TRIAL-REST, which lower FV and SPN, reset the marks too.
+SCRATCH{
+variable TOKEN-FV   variable TOKEN-SPN   \ FV and SPN when the token began or at the last cut
+variable GIVEN-BELOW   \ every id a write gave an older variable or term is below it
+}SCRATCH
+
+\ Tags STORES-BELOW answers from the payload, one bit per tag: a variable or a row var.
+1 T-VAR lshift  1 S-ROW lshift or constant VAR-TAGS
+\ Tags STORES-BELOW looks through to their inner term, one bit per tag.
+1 T-PTR lshift  1 T-STALE lshift or  1 T-FORALL lshift or constant WRAP-TAGS
+
+\ A bound above every variable id OCC-WALK* meets under t before it follows a link
+\ or reads a place; an edge added to that walk is added here.
+: STORES-BELOW ( n -- n )
+   BEGIN
+      1 over TAG lshift
+      dup VAR-TAGS and 0<> IF drop PAY 1 + EXIT THEN
+      WRAP-TAGS and 0<>
+   WHILE
+      dup TAG T-PTR = IF PTR>INNER ELSE
+         dup TAG T-STALE = IF STALE>INNER ELSE F>BODY THEN
+      THEN
+   REPEAT
+   dup TAG S-PUSH = IF PAY TOKEN-SPN @ < IF TOKEN-FV @ ELSE FV @ THEN EXIT THEN
+   dup TAG T-QUOT = IF
+      dup QS>DIN RECURSE  over QS>DOUT RECURSE max  over QS>RIN RECURSE max
+      swap QS>ROUT RECURSE max  EXIT
+   THEN
+   dup TAG T-PARAM = IF PAY cells PARAMFV + @ EXIT THEN
+   PLACE? IF FV @ ELSE 0 THEN ;
+
+: GIVE ( n -- ) GIVEN-BELOW @ max GIVEN-BELOW ! ;
+\ Before variable id links to term: gives term's bound when it is above id.
+: LINK-GIVE ( n n -- ) swap STORES-BELOW tuck < IF GIVE ELSE drop THEN ;
+\ Marks the token's start.
+: TOKEN-MARK ( -- ) FV @ TOKEN-FV !  SPN @ TOKEN-SPN ! ;
+\ Starts the marks afresh, counting every id made so far as given.
+: CUT-MARK ( -- ) FV @ GIVEN-BELOW !  TOKEN-MARK ;
+\ ROW-OCC? of row var r in x, false at once when neither x nor any write holds
+\ an id as new as r's.
+: ROW-BIND-OCC? ( n n -- bool )
+   over PAY GIVEN-BELOW @ < IF ROW-OCC? EXIT THEN
+   over PAY over STORES-BELOW < IF ROW-OCC? EXIT THEN
+   2drop RES-FALSE ;
 
 \ Whether row var r occurs within one of row x's cells above node end, all of
 \ them for 0, not only as x's tail.
@@ -5686,6 +5739,7 @@ EXPORT CHECKER-QUOT-FRESH:PLACE-TERM
 EXPORT CHECKER-QUOT-FRESH:ARG-POL
 \ Place p reads as term c from now on, or waits again where c is -1, trailed.
 : PLACE-EXP! ( n n -- ) {: c:n p:n :}
+   c -1 <> IF c STORES-BELOW GIVE THEN
    p PLACE-EXP  p PAY PLACE-WIDTH * 2 + 2 CELL-TRAIL-ID  9 TRAIL-LINK
    c 1 +  p PLACE-AT 2 cells + ! ;
 
@@ -6378,6 +6432,7 @@ variable FAILSET   \ a failure is pinned
    THEN
    term HELD {: held:n :}
    held 0 <> IF id FB-VAR? 0= IF held  held FB-MINT  U-FAIL EXIT THEN THEN
+   term id LINK-GIVE
    id 0 TRAIL-PUSH term 1+ id cells TVT + !  0 id cells TVP + ARENA-CELL!
    id MK-VAR PLACES-OPEN ;
 
@@ -6390,6 +6445,7 @@ variable FAILSET   \ a failure is pinned
    THEN THEN
    row HELD {: held:n :}
    held 0 <> IF held  held FB-MINT  U-FAIL EXIT THEN
+   row id LINK-GIVE
    id 1 TRAIL-PUSH row 1+ id cells RVT + !
    id MK-ROW PLACES-OPEN ;
 
@@ -7529,6 +7585,7 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
 \ Cell j of q's open takes v, trailed.
 : OPEN-CELL! ( n n n -- ) {: v:n q:n j:n :}
    q PAY 8 * j + {: k:n :}
+   j 4 < IF v STORES-BELOW GIVE THEN
    k OPEN-CELL @  k 6 CELL-TRAIL-ID  9 TRAIL-LINK  v k OPEN-CELL ! ;
 
 \ A copy of quotation q whose rows end in QAPP-TAIL's copies and whose cells
@@ -9483,7 +9540,7 @@ variable PASS-REBINDS
    over ISROW IF
       dup ROW-VALUE? 0= IF U-FAIL EXIT THEN
       2dup QUOT-ROW-BLOCK? IF U-FAIL ELSE
-         2dup ROW-OCC? IF
+         2dup ROW-BIND-OCC? IF
             2dup SELF-STALE? IF SELF-STALE-NOTE THEN  2drop RES-FALSE UOK !
          ELSE drop  swapped IF b ELSE a THEN  a b ROW-TAKE THEN
       THEN EXIT
@@ -9491,7 +9548,7 @@ variable PASS-REBINDS
    dup ISROW IF
       over ROW-VALUE? 0= IF U-FAIL EXIT THEN
       2dup swap QUOT-ROW-BLOCK? IF U-FAIL ELSE
-         2dup swap ROW-OCC? IF
+         2dup swap ROW-BIND-OCC? IF
             2dup swap SELF-STALE? IF SELF-STALE-NOTE THEN
             2dup swap CALL-CYCLE? IF U-FAIL  -1 CYCLE-HIT UREC! ELSE 2drop RES-FALSE UOK ! THEN
          ELSE nip  swapped IF a ELSE b THEN  a b ROW-TAKE THEN
@@ -9702,7 +9759,7 @@ TABLE-BASE ROWMAP-P   variable ROWMAP-CAP   \ a row name's slot (SIG-ROW-SLOT)
    RIGID-RESET
    0 ATOMN ! 0 TERM-NAME-N ! 0 PARAMN ! 0 PARAM-SCR-N ! 0 PARG-N !
    NMAP-RESET ROWMAP-RESET  0 MEMBERS-CUT  0 TWINS-CUT
-   NEW-WALK ;
+   CUT-MARK  NEW-WALK ;
 variable VSIG
 SCRATCH{
 variable DEXP   variable DACT
@@ -14519,7 +14576,7 @@ variable FB-PASS                     \ 0 mints the caller's names, else makes th
       t idx FB-NAME !
       idx 1+ FB-N @ max FB-N !
    THEN
-   idx FB-VAR @ cell ! ;
+   idx FB-VAR @ dup STORES-BELOW GIVE  cell ! ;
 
 \ Visits each fresh-name atom in a signature cell. The caller supplies it on
 \ the input side; an input quotation's input flips that.
@@ -25949,6 +26006,7 @@ variable SV-SGWIN  variable SV-SGWOUT  variable SV-SGWRIN  variable SV-SGWROUT
 variable SV-THDEDGES  variable SV-THREDGES  variable SV-THSET
 variable SV-PIN   variable SV-PIN-FAIL   variable SV-PIN-FROM
 variable SV-MEMBERS   variable SV-TWINS
+variable SV-TOKEN-FV   variable SV-TOKEN-SPN   variable SV-GIVEN-BELOW
 variable TSEEN  variable TSOK
 \ The closest failed row's effect, how far it got, and the last trial's reach.
 variable TCLOSE  variable TBEST  variable TREACH
@@ -25960,6 +26018,7 @@ variable TCLOSE  variable TBEST  variable TREACH
    SPN @ SV-SPN !  CATCH-PF-N @ SV-PFN !  FACTS @ SV-FACTS !
    QEN @ SV-QEN !  XEDGE-N @ SV-XEDGE-N !  PTRN @ SV-PTRN !  STLN @ SV-STLN !
    MEMBERS-N @ SV-MEMBERS !  TWINS-N @ SV-TWINS !
+   TOKEN-FV @ SV-TOKEN-FV !  TOKEN-SPN @ SV-TOKEN-SPN !  GIVEN-BELOW @ SV-GIVEN-BELOW !
    OK @ SV-OK !  DCUR @ SV-DCUR !  RCUR @ SV-RCUR !  UNCK @ SV-UNCK !
    FAILSET @ SV-FSET !  DEXP @ SV-DEXP !  DEND @ SV-DEND !  DACT @ SV-DACT !  DPRE @ SV-DPRE !  RSBAD @ SV-RSBAD !
    RSR-EXP @ SV-RSR-EXP !  RSR-ACT @ SV-RSR-ACT !
@@ -25996,6 +26055,7 @@ variable TCLOSE  variable TBEST  variable TREACH
    SV-SPN @ SPN !  SV-PFN @ CATCH-PF-N !  SV-FACTS @ FACTS !
    SV-QEN @ QEN !  SV-XEDGE-N @ XEDGE-N !  SV-PTRN @ PTRN !  SV-STLN @ STLN !  LINKS-MOVED
    SV-MEMBERS @ MEMBERS-CUT  SV-TWINS @ TWINS-CUT
+   SV-TOKEN-FV @ TOKEN-FV !  SV-TOKEN-SPN @ TOKEN-SPN !  SV-GIVEN-BELOW @ GIVEN-BELOW !
    SV-OK @ OK !  SV-DCUR @ DCUR !  SV-RCUR @ RCUR !  SV-UNCK @ UNCK !
    SV-FSET @ FAILSET !  SV-DEXP @ DEXP !  SV-DEND @ DEND !  SV-DACT @ DACT !  SV-DPRE @ DPRE !  SV-RSBAD @ RSBAD !
    SV-RSR-EXP @ RSR-EXP !  SV-RSR-ACT @ RSR-ACT !
@@ -32898,6 +32958,7 @@ variable POST-A0
 \ with; DO-TOK-TAIL keeps the literal recorded here only when the step rejects.
 : DO-TOK-HEAD ( str -- bool n n n )
    {: s:str :}
+   TOKEN-MARK
    0 CALL-HIT !  0 TOK-DONE !  s NUM-CLASS TOK-NUM !  0 BWIN-HIT !
    NULLABLE:NONE TOK-ABI-EFF !  0 TOK-ABI-DONE !
    s STR:DATA TOK-SPELL-A !  s STR:LEN TOK-SPELL-U !  0 CREJECT !  0 CRTGT !
