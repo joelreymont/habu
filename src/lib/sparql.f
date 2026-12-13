@@ -67,6 +67,8 @@
 \ second quotation returns.
 
 require src/lib/sparql/emit-expression.f
+require src/lib/sparql/expression.f
+require src/lib/sparql/segs.f
 require src/lib/sparql/syntax.f
 require src/lib/reason.f
 require src/lib/sparql/emit.f
@@ -98,6 +100,53 @@ private
    q body execute true ;
 
 public
+
+private
+2048 constant SHAPE-NODE-CAP
+
+: SHAPE-KIND ( ^syntax n n [ str n -- ] str -- )
+   {: st:^ count:n kind:n report tag:str :}
+   0 count 1 ?do st i NODE-K kind = if 1+ then loop
+   dup 0= if drop else tag swap report execute then ;
+
+: SHAPE-EXISTS ( ^syntax n [ str n -- ] -- )
+   {: st:^ count:n report :}
+   0 count 1 ?do
+      st i NODE-K N-CALL = if
+         st i NODE-OP@ dup OP-EXISTS = swap OP-NOT-EXISTS = or if 1+ then
+      then
+   loop dup 0= if drop else s" exists" swap report execute then ;
+
+public
+\ Counts normalized allocated nodes in the already validated parse, not
+\ the user's spelling and not a query execution or optimizer profile.
+\ Never passes SQL, literals, identifiers, positions, token lengths, or
+\ input-dependent keys. At most the first 2048 nodes contribute to counts.
+: OPERATOR-COUNTS ( ^query [ str n -- ] -- )
+   {: q:^ report :}
+   q @ QUERY-UNMAKE {: st:^ :}
+   st SYNTAX-NODES @ SEG-COUNT {: used:n :}
+   used SHAPE-NODE-CAP 1+ min {: count:n :}
+   used count > if s" truncated" 1 report execute then
+   st st SYNTAX-ROOT @ NODE-K N-ASK = if s" form_ask" else s" form_select" then
+   1 report execute
+   st count N-SELECT report s" select" SHAPE-KIND
+   st count N-TRIPLE report s" triple" SHAPE-KIND
+   st count N-GROUP report s" group" SHAPE-KIND
+   st count N-VALUES report s" values" SHAPE-KIND
+   st count N-OPTIONAL report s" optional" SHAPE-KIND
+   st count N-UNION report s" union" SHAPE-KIND
+   st count N-MINUS report s" minus" SHAPE-KIND
+   st count N-GRAPH report s" graph" SHAPE-KIND
+   st count N-FILTER report s" filter" SHAPE-KIND
+   st count N-BIND report s" bind" SHAPE-KIND
+   st count N-PATH report s" path" SHAPE-KIND
+   st count N-ORDER report s" order" SHAPE-KIND
+   st count N-GROUPBY report s" groupby" SHAPE-KIND
+   st count N-HAVING report s" having" SHAPE-KIND
+   st count N-LIMIT report s" limit" SHAPE-KIND
+   st count N-OFFSET report s" offset" SHAPE-KIND
+   st count report SHAPE-EXISTS ;
 
 : PARSE ( str ^VEC:vector<u8> [ str -- ] [ ^query -- ] -- bool )
    [: PARSE-WITH ;] ARENA:WITH ;
