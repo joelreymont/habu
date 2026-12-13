@@ -36,11 +36,18 @@ create MIN-I64$ 57 c, 50 c, 50 c, 51 c, 51 c, 55 c, 50 c, 48 c, 51 c, 54 c, 56 c
 : FALSE ( -- bool )
    TRUE 0= ;
 
-: ASCII-LOWER ( u8 -- u8 )
+private
+\ Only uppercase ASCII letters change. Preserve every other n unchanged.
+: ASCII-LOWER-N ( n -- n )
    dup BEFORE-A > over AFTER-Z < and if SPACE + then ;
 
+public
+\ A byte stays a byte: the uppercase range shifts to 97..122.
+: ASCII-LOWER ( u8 -- u8 ) ASCII-LOWER-N >U8 ;
+
+\ The guarded lowercase range shifts to 65..90, below the u8 limit.
 : ASCII-UPPER ( u8 -- u8 )
-   dup BEFORE-LOWER-A > over AFTER-LOWER-Z < and if SPACE - then ;
+   dup BEFORE-LOWER-A > over AFTER-LOWER-Z < and if SPACE - >U8 then ;
 
 : =CI ( str str -- bool ) {: s:str t:str :}
    s STR:LEN t STR:LEN <> if 0 0= 0= exit then
@@ -114,16 +121,16 @@ create MIN-I64$ 57 c, 50 c, 50 c, 51 c, 51 c, 55 c, 50 c, 48 c, 51 c, 54 c, 56 c
 
 : HEX-DIGIT? ( n -- bool )   \ 0-9, A-F or a-f
    dup DIGIT? if drop TRUE exit then
-   ASCII-LOWER dup LOWER-A < swap LOWER-F > or 0= ;
+   ASCII-LOWER-N dup LOWER-A < swap LOWER-F > or 0= ;
 
 : ALNUM? ( n -- bool )   \ 0-9, A-Z or a-z
    dup DIGIT? if drop TRUE exit then
-   ASCII-LOWER dup BEFORE-LOWER-A >
+   ASCII-LOWER-N dup BEFORE-LOWER-A >
    swap AFTER-LOWER-Z < and ;
 
 : HEX-DIGIT-VALUE ( n -- n )   \ the value of a byte HEX-DIGIT? accepts
    dup DIGIT? if DIGIT-VALUE exit then
-   ASCII-LOWER LOWER-A - BASE + ;
+   ASCII-LOWER-N LOWER-A - BASE + ;
 
 : DIGITS? ( str -- bool ) {: s:str :}
    s STR:LEN 0= if FALSE exit then
@@ -192,7 +199,7 @@ EXPORT POINTER-STORAGE:SCRATCH-CELLS
 
 \ The byte folded as =CI folds it when ci is set.
 : FOLD ( n bool -- n )
-   if ASCII-LOWER then ;
+   if ASCII-LOWER-N then ;
 
 \ x[j+k] minus x[ms+k], negated when inv: the maximal-suffix order.
 : SUF-ORDER ( str bool bool n n n -- n )

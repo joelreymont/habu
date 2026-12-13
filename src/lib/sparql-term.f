@@ -97,7 +97,7 @@ public
 : APPEND-LITERAL ( str ^VEC:vector<u8> -- )
    {: text:str out:^ :}
    text UTF8:VALID? 0= text s\" \x00" STR:CONTAINS? or if E-LITERAL throw then
-   out text LITERAL-LEN VEC:EXTEND {: span :}
+   out text LITERAL-LEN VEC:EXTEND-N {: span :}
    34 span 0 SPAN:U8!
    1 text STR:LEN 0 ?do text i span PUT loop
    {: last:n :} 34 span last SPAN:U8! ;

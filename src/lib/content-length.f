@@ -134,8 +134,8 @@ private
    r CUT ;
 
 \ Whether a byte is RFC 7230's tchar, the bytes a header name is made of.
-: TCHAR? ( n -- bool )
-   {: c:n :}
+: TCHAR? ( u8 -- bool )
+   {: c:u8 :}
    c STR:DIGIT? if true exit then
    c STR:ASCII-LOWER {: l:n :}
    l [char] a >= l [char] z <= and if true exit then

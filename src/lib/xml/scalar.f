@@ -256,7 +256,7 @@ $7FFFFFFFFFFFFFFF constant MAX-SIZE
    {: source:str mode:n v:^ :}
    source mode DECODED-SIZE {: needed:n :}
    v VEC:COUNT {: at:n :}
-   v at needed + VEC:ENSURE
+   v at needed + VEC:ENSURE-N
    v VEC:BYTES STR:DATA at + {: out:^ :}
    source mode out DECODE-WRITE ;
 

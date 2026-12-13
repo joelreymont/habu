@@ -659,7 +659,7 @@ private
    {: size:n ms:n mns:n cs:n cns:n :}
    LINKER:INPUTS$ {: l:str :}
    l STR:LEN {: lu:n :}
-   RECORD-VEC INPUTS-HEAD-LEN lu + VEC:RESIZE
+   RECORD-VEC INPUTS-HEAD-LEN lu + VEC:RESIZE-N
    s STR:DATA 8 +  0 RECORD  SUM-U BYTE-COPY
    cs  SUM-U RECORD LE:U64!
    cns  SUM-U 8 + RECORD LE:U64!

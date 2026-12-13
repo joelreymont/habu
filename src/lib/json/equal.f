@@ -321,7 +321,7 @@ STRUCTURE walk DERIVE addr
    {: w:^ v:n :}
    HEAP:ALLOCATOR {: al:^ :}
    al 0 [type] entry VEC:NEW w WALK-ENTRIES !
-   w WALK-ENTRIES @  v ENTRIES-0  VEC:RESERVE
+   w WALK-ENTRIES @  v ENTRIES-0  VEC:RESERVE-N
    al 0 [type] u8 VEC:NEW w WALK-KEYS !
    al 0 [type] u8 VEC:NEW w WALK-BUF !
    -1 w WALK-OPEN ! ;
@@ -332,9 +332,9 @@ STRUCTURE walk DERIVE addr
 : LAY-LISTS ( ^walk -- )
    {: w:^ :}
    w WALK-MEMBER-N @ {: m:n :}
-   HEAP:ALLOCATOR m [type] n VEC:NEW w WALK-MEMBERS !
-   HEAP:ALLOCATOR m [type] n VEC:NEW w WALK-SPARE !
-   HEAP:ALLOCATOR w WALK-PEAK @ [type] frame VEC:NEW w WALK-FRAMES ! ;
+   HEAP:ALLOCATOR m [type] n VEC:NEW-N w WALK-MEMBERS !
+   HEAP:ALLOCATOR m [type] n VEC:NEW-N w WALK-SPARE !
+   HEAP:ALLOCATOR w WALK-PEAK @ [type] frame VEC:NEW-N w WALK-FRAMES ! ;
 
 
 : WALK-FREE ( ^walk -- )

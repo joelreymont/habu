@@ -3023,7 +3023,7 @@ variable WARN-LINES
 : FILE$ ( ^VEC:vector<u8> -- str ) {: v:^ :}
    PATH$ FS:FILE-SIZE {: size:n :}
    v 0 VEC:RESIZE
-   v size VEC:ENSURE
+   v size VEC:ENSURE-N
    v VEC:BYTES {: buf:str :}
    PATH$ buf STR:DATA buf STR:LEN FS:READ-ALL size T=
    v VEC:BYTES ;

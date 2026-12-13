@@ -176,7 +176,7 @@ STRUCTURE pinned DERIVE addr
    subj g PINNED-SUBJECT !
    plan WORK-AL 0 [type] pin VEC:NEW g PINNED-PINS !
    plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 3 * {: n:n :}
-   plan WORK-AL n [type] u8 VEC:NEW g PINNED-VERDICTS !
+   plan WORK-AL n [type] u8 VEC:NEW-N g PINNED-VERDICTS !
    g ;
 
 \ The subject's `pinned`, made when none.
@@ -695,7 +695,7 @@ INSTALL-NARROW
    vars most > {: keyed:bool :}
    keyed fx FIXES-KEYED !
    keyed if 1 begin dup most < while 2 * repeat else 0 then {: cap:n :}
-   plan WORK-AL keyed if cap 2 * else vars then [type] n VEC:NEW {: t:^ :}
+   plan WORK-AL keyed if cap 2 * else vars then [type] n VEC:NEW-N {: t:^ :}
    t NULLABLE:SOME fx FIXES-TABLE !
    n 0 ?do
       list i VEC:AT {: x:^ :}
@@ -747,7 +747,7 @@ INSTALL-NARROW
    {: plan x:^ n:n :}
    x FIX-VERDICTS @ MATCH nullable
       none OF
-         plan WORK-AL n [type] u8 VEC:NEW {: vs:^ :}
+         plan WORK-AL n [type] u8 VEC:NEW-N {: vs:^ :}
          vs NULLABLE:SOME x FIX-VERDICTS ! vs
       ENDOF
       some OF ENDOF
@@ -1056,7 +1056,7 @@ INSTALL-NARROW
       -- ^VEC:vector<u8> )
    {: plan items:^ asks:^ :}
    items VEC:COUNT {: n:n :}
-   plan WORK-AL n [type] u8 VEC:NEW {: flags:^ :}
+   plan WORK-AL n [type] u8 VEC:NEW-N {: flags:^ :}
    n 0 ?do
       i {: k:n :}
       0 plan items k VEC:AT TYPE-TRIPLE? if
@@ -1127,9 +1127,9 @@ INSTALL-NARROW
 : DROP-CARRIED ( ^plan ^VEC:vector<item> -- )
    {: plan items:^ :}
    items VEC:COUNT {: n:n :}
-   plan WORK-AL n 2 * [type] u8 VEC:NEW {: asks:^ :}
+   plan WORK-AL n 2 * [type] u8 VEC:NEW-N {: asks:^ :}
    plan items asks TYPE-FLAGS {: flags:^ :}
-   plan WORK-AL n [type] u8 VEC:NEW {: drops:^ :}
+   plan WORK-AL n [type] u8 VEC:NEW-N {: drops:^ :}
    n 0 ?do
       flags i VEC:AT c@ 0<> if plan items asks flags i CARRIED?
       else false then bool>n >U8 drops i VEC:AT c!
@@ -1141,7 +1141,7 @@ INSTALL-NARROW
             items i VEC:AT BYTE-VIEW over items swap VEC:AT BYTE-VIEW w BYTE-COPY
          then 1+
       then
-   loop items swap VEC:RESIZE ;
+   loop items swap VEC:RESIZE-N ;
 
 \ Narrows the items as one group with the given items under the group's
 \ FILTER nodes; the given items keep their choices.

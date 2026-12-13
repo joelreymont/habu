@@ -151,7 +151,7 @@ private
 : HELD-SPREAD ( ^plan -- ^spread )
    {: plan :} plan PLAN-SPREADS @ {: held:^ :} held VEC:COUNT {: k:n :}
    k 0 > if
-      held k 1- VEC:AT @  held k 1- VEC:RESIZE
+      held k 1- VEC:AT @  held k 1- VEC:RESIZE-N
       dup SPREAD-PARTS @ 0 VEC:RESIZE exit
    then
    plan SYNTAX-AL {: al:^ :} al [type] spread ALLOC:NEW {: c:^ :}
@@ -494,7 +494,7 @@ private
    r RELATION-BINDINGS @ {: bs:^ :}
    bs var FIND-VAR {: k:n :}
    bs VEC:COUNT 1- k ?do bs i VEC:AT bs i 1+ VEC:AT MOVE-BINDING loop
-   bs bs VEC:COUNT 1- VEC:RESIZE plan bs k LOWERED ;
+   bs bs VEC:COUNT 1- VEC:RESIZE-N plan bs k LOWERED ;
 
 \ The fresh variables a path made that the scope and occs bind: occs is the
 \ second of the two items that mention each, so nothing reads them later.
@@ -608,7 +608,7 @@ private
 : PLAIN-TEXT ( ^plan ^rel -- str )
    {: plan r:^ :}
    plan WORK-AL {: al:^ :} al VEC:NEW-BYTES {: v:^ :}
-   v r SQL-LEN VEC:RESERVE v r WRITE-REL v al DROP-BRACKETS v VEC:BYTES ;
+   v r SQL-LEN VEC:RESERVE-N v r WRITE-REL v al DROP-BRACKETS v VEC:BYTES ;
 
 \ Whether an entry +COLUMN writes for b writes key, so PostgreSQL sorts,
 \ groups or partitions by it and adds no entry.
@@ -767,7 +767,7 @@ private
 : PRESENTED-SPREAD ( ^plan ^texts ^binding ^binding ^spread -- ^spread )
    {: plan ts:^ y:^ c:^ sp:^ :}
    ts TEXTS-AL @ {: al:^ :}
-   al sp PART-COUNT [type] spread-part VEC:NEW {: ps:^ :}
+   al sp PART-COUNT [type] spread-part VEC:NEW-N {: ps:^ :}
    sp PART-COUNT 0 ?do
       ps i VEC:AT {: p:^ :} sp i PART-AT SPREAD-PART-SHAPE @ {: x:n :}
       x p SPREAD-PART-SHAPE !
@@ -874,7 +874,7 @@ STRUCTURE chain DERIVE addr
    {: plan out:^ cs:^ :}
    out REL-TEXTS @ {: ts:^ :} ts TEXTS-AL @ {: al:^ :}
    ts NEW-REL {: ch:^ :}
-   al cs VEC:COUNT [type] nullable<piece> VEC:NEW {: ends:^ :}
+   al cs VEC:COUNT [type] nullable<piece> VEC:NEW-N {: ends:^ :}
    cs VEC:COUNT 0 ?do
       i 0<> if ch s" ," +SQL then
       cs i VEC:AT {: c:^ :}
@@ -1323,7 +1323,7 @@ STRUCTURE chain DERIVE addr
       plan f scope o BINDING-VAR @ FIND-BY 0< if
          list over VEC:AT o MOVE-BINDING 1+
       then
-   loop list swap VEC:RESIZE ;
+   loop list swap VEC:RESIZE-N ;
 
 \ The list keeps only its bindings of the variables the scope binds, in
 \ their order.
@@ -1336,13 +1336,13 @@ STRUCTURE chain DERIVE addr
       plan f scope o BINDING-VAR @ FIND-BY -1 > if
          list over VEC:AT o MOVE-BINDING 1+
       then
-   loop list swap VEC:RESIZE ;
+   loop list swap VEC:RESIZE-N ;
 
 \ The list's bindings move up behind copies of the scope's.
 : SCOPE-FIRST ( ^VEC:vector<binding> ^VEC:vector<binding> -- )
    {: scope:^ list:^ :}
    scope VEC:COUNT {: s:n :} list VEC:COUNT {: m:n :}
-   list s m + VEC:RESIZE
+   list s m + VEC:RESIZE-N
    m 0 ?do
       m 1- i - {: k:n :}
       list s k + VEC:AT list k VEC:AT MOVE-BINDING
@@ -1364,7 +1364,7 @@ STRUCTURE chain DERIVE addr
       k -1 > if
          plan scope o k where NULLABLE:SOME true MEET-AT
       else o MAY-MISS list over VEC:AT o MOVE-BINDING 1+ then
-   loop list swap VEC:RESIZE scope list SCOPE-FIRST
+   loop list swap VEC:RESIZE-N scope list SCOPE-FIRST
    list r RELATION-BINDINGS ! ;
 
 \ The SELECT of a lateral table of the bindings' values, open for its
@@ -1518,7 +1518,7 @@ STRUCTURE chain DERIVE addr
 : ALL-INDEXED ( ^plan ^VEC:vector<binding> n -- ^VEC:vector<bool> )
    {: plan cols:^ reads:n :}
    reads 0= if NULL-PTR exit then
-   plan WORK-AL cols VEC:COUNT [type] bool VEC:NEW {: ix:^ :}
+   plan WORK-AL cols VEC:COUNT [type] bool VEC:NEW-N {: ix:^ :}
    cols VEC:COUNT 0 ?do true ix i VEC:AT ! loop ix ;
 
 \ Whether the list binds variable n always.
@@ -1606,7 +1606,7 @@ STRUCTURE chain DERIVE addr
    0 fs VEC:COUNT 0 ?do
       fs i VEC:AT @ {: f:n :}
       plan cols f INSIDE? if f in VEC:PUSH ! else f over fs swap VEC:AT ! 1+ then
-   loop fs swap VEC:RESIZE
+   loop fs swap VEC:RESIZE-N
    in VEC:COUNT 0<> if
       plan plan alias cols ALIASED in NULLABLE:SOME s" " where +FILTERS
    then

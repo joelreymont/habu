@@ -373,7 +373,7 @@ STRUCTURE keyed DERIVE addr
    {: plan r:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL {: al:^ :} al VEC:NEW-BYTES {: v:^ :}
-   v r SQL-LEN VEC:RESERVE v r WRITE-REL
+   v r SQL-LEN VEC:RESERVE-N v r WRITE-REL
    plan PLAN-STRINGS INTERNS-KEY v VEC:BYTES SIPHASH:BYTES
    work mark ARENA:CUT ;
 
@@ -418,8 +418,8 @@ STRUCTURE keyed DERIVE addr
    {: plan ks:^ :}
    plan ks GROUPS-KEYED? 0= if exit then
    plan WORK-AL {: al:^ :} ks KEYED-LEAVES @ VEC:COUNT {: n:n :}
-   al n [type] leaf-keys VEC:NEW ks KEYED-KEYS !
-   al n plan ks KEYED-QUERY @ KEY-COUNT * [type] n VEC:NEW ks KEYED-ROOTS !
+   al n [type] leaf-keys VEC:NEW-N ks KEYED-KEYS !
+   al n plan ks KEYED-QUERY @ KEY-COUNT * [type] n VEC:NEW-N ks KEYED-ROOTS !
    n 0 ?do plan ks i +LEAF-ENTRY loop ;
 
 \ Whether leaves i and j of ks, where they are keyed, have one same.
@@ -440,7 +440,7 @@ STRUCTURE keyed DERIVE addr
    plan WORK-AL {: al:^ :} al [type] keyed ALLOC:NEW {: ks:^ :}
    plan query r READ-COLUMNS ks KEYED-COLS !
    ls ks KEYED-LEAVES !  query ks KEYED-QUERY !  tx ks KEYED-TEXTS !
-   al ls VEC:COUNT [type] u8 VEC:NEW ks KEYED-DONE ! ks ;
+   al ls VEC:COUNT [type] u8 VEC:NEW-N ks KEYED-DONE ! ks ;
 
 : +TAKE ( ^keyed n ^VEC:vector<n> -- )
    {: ks:^ i:n ns:^ :} 1 ks KEYED-DONE @ i VEC:AT c!  i ns VEC:PUSH ! ;
@@ -450,7 +450,7 @@ STRUCTURE keyed DERIVE addr
 : ALIKE ( ^plan ^keyed n -- ^VEC:vector<n> )
    {: plan ks:^ k:n :}
    ks KEYED-LEAVES @ VEC:COUNT {: n:n :} ks KEYED-DONE @ {: done:^ :}
-   plan WORK-AL 0 [type] n VEC:NEW {: ns:^ :} ns n k - VEC:RESERVE
+   plan WORK-AL 0 [type] n VEC:NEW {: ns:^ :} ns n k - VEC:RESERVE-N
    ks k ns +TAKE
    n k 1+ ?do
       done i VEC:AT c@ 0= if
@@ -486,7 +486,7 @@ STRUCTURE keyed DERIVE addr
    plan WORK-AL 0 [type] n VEC:NEW {: ns:^ :}
    plan ks k CONSTANT-KEYS? 0= if ns exit then
    plan ks AGGREGATES-KEYED? {: agg:bool :}
-   ns n k - VEC:RESERVE  ks k ns +TAKE
+   ns n k - VEC:RESERVE-N  ks k ns +TAKE
    n k 1+ ?do
       done i VEC:AT c@ 0= if
          plan ks k i UNPIVOTS? if
@@ -585,13 +585,13 @@ STRUCTURE grouping DERIVE addr
    plan WORK-AL {: al:^ :} al [type] grouping ALLOC:NEW {: g:^ :}
    cols g GROUPING-COLS ! a g GROUPING-AGGREGATE ! tx g GROUPING-TEXTS !
    true g GROUPING-OWN ! false g GROUPING-TESTED !
-   al 0 [type] group VEC:NEW {: gs:^ :} gs n 1+ VEC:RESERVE
+   al 0 [type] group VEC:NEW {: gs:^ :} gs n 1+ VEC:RESERVE-N
    gs VEC:PUSH drop gs g GROUPING-GROUPS !
-   al 0 [type] term VEC:NEW {: ts:^ :} ts n VEC:RESERVE
+   al 0 [type] term VEC:NEW {: ts:^ :} ts n VEC:RESERVE-N
    ts g GROUPING-TERMS !
    1 begin dup n 1+ 2 * < while 2 * repeat {: size:n :}
-   al size [type] u32 VEC:NEW g GROUPING-FIRSTS !
-   al size [type] u32 VEC:NEW g GROUPING-RESTS ! g ;
+   al size [type] u32 VEC:NEW-N g GROUPING-FIRSTS !
+   al size [type] u32 VEC:NEW-N g GROUPING-RESTS ! g ;
 
 \ A new group of first condition e, of digest h, kept in g's texts,
 \ recorded in slot j.
@@ -914,7 +914,7 @@ STRUCTURE grouping DERIVE addr
                cs i VEC:AT @ {: e:^ :}
                plan w e CONDITION-SQL @ e CONDITION-DIGEST @ WRITES?
                if e over cs swap VEC:AT ! 1+ then
-            loop cs swap VEC:RESIZE cs
+            loop cs swap VEC:RESIZE-N cs
          ENDOF
       ;MATCH NULLABLE:SOME then
       rg END-FORM work mark ARENA:CUT

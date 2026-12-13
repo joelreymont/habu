@@ -99,9 +99,9 @@ SCRATCH-VARIABLE WRITTEN
 : APPEND-READY ( master ^VEC:vector<u8> n -- n )
    {: m:master v:^ cap:n :}
    v VEC:COUNT {: old:n :}
-   m v cap VEC:EXTEND READ-READY {: got:n :}
-   got 0 < if v old VEC:RESIZE E-IO throw then
-   v old got + VEC:RESIZE
+   m v cap VEC:EXTEND-N READ-READY {: got:n :}
+   got 0 < if v old VEC:RESIZE-N E-IO throw then
+   v old got + VEC:RESIZE-N
    got ;
 
 public

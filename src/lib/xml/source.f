@@ -346,8 +346,8 @@ LINEAR: SRC-ERASE ( XML:source -- ^header )
       original STR:DATA bom + lexical >str state HEADER-LEXICAL ! exit
    then
    state HEADER-ALLOCATOR @ {: al:^ :}
-   al lexical SRC-MARK-STRIDE / [type] n VEC:NEW state HEADER-MARKS !
-   al lexical [type] u8 VEC:NEW {: copy:^ :}
+   al lexical SRC-MARK-STRIDE / [type] n VEC:NEW-N state HEADER-MARKS !
+   al lexical [type] u8 VEC:NEW-N {: copy:^ :}
    copy state HEADER-COPY !
    copy VEC:BYTES state HEADER-LEXICAL !
    state SRC-WRITE-UTF16 ;
@@ -554,8 +554,8 @@ private
    {: state input:str v:^ :}
    state input SRC-ENCODE-SIZE {: needed:n :}
    v VEC:COUNT {: at:n :}
-   v at needed + input STR:DATA VEC:MAKE-ROOM {: src:^ :}
-   v at needed + VEC:ENSURE
+   v at needed + input STR:DATA VEC:MAKE-ROOM-N {: src:^ :}
+   v at needed + VEC:ENSURE-N
    state src input STR:LEN >str  v VEC:BYTES STR:DATA at +  SRC-ENCODE-WRITE ;
 
 : SRC-INTO-ARGS ( XML:source str ^VEC:vector<u8> -- XML:source ^header str ^VEC:vector<u8> )

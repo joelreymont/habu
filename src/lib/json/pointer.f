@@ -162,7 +162,7 @@ private
 
 : LOCATE-WITH ( str str ^cursor -- n n bool )
    {: text:str s:str rec:^ :}
-   HEAP:ALLOCATOR s STR:LEN [type] u8 VEC:NEW {: out:^ :}
+   HEAP:ALLOCATOR s STR:LEN [type] u8 VEC:NEW-N {: out:^ :}
    [: [: rec text s out LOCATE ;] [: rec MORE-RELEASE ;] finally ;]
    [: out VEC:DELETE ;] finally ;
 

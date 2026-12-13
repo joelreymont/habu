@@ -1073,7 +1073,7 @@ $200000 constant TWO-PIECES       \ two of PG:COPY-IN's 1 MB pieces
 : WHOLE-TEXT$ ( ^VEC:vector<u8> n -- str ) {: t row:n :}
    t 0 VEC:RESIZE
    row 26 mod $61 + >U8 {: ch:u8 :}
-   t WHOLE-TEXT row + VEC:EXTEND SPAN:$ {: s:str :}
+   t WHOLE-TEXT row + VEC:EXTEND-N SPAN:$ {: s:str :}
    s STR:LEN 0 ?do ch s STR:DATA i + c! loop
    s ;
 

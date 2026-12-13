@@ -93,7 +93,7 @@ $64 constant FLAGS
    {: cpu:n mask:^ :}
    cpu 3 rshift {: at:n :}
    begin mask VEC:COUNT at <= while 0 mask VEC:PUSH c! repeat
-   mask at VEC:AT dup c@ 1 cpu 7 and lshift or swap c! ;
+   mask at VEC:AT dup c@ 1 cpu 7 and lshift or >U8 swap c! ;
 
 : RANGE! ( str str ^VEC:vector<u8> -- )
    {: entry:str list:str mask:^ :}

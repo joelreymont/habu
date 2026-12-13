@@ -180,7 +180,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    path FS:FILE-SIZE {: size:n :}
    size TAIL-MAX 1+ min {: k:n :}
    s STATE-TAIL @ {: v:^ :}
-   v 0 VEC:RESIZE  v k VEC:EXTEND SPAN:$ {: dst:str :}
+   v 0 VEC:RESIZE  v k VEC:EXTEND-N SPAN:$ {: dst:str :}
    path size k - dst STR:DATA k FS:READ-AT ;
 
 \ Chrome's last output, trailing blanks cut; past TAIL-MAX, from its first
@@ -384,7 +384,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    v VEC:COUNT {: old:n :}
    v CHUNK VEC:EXTEND {: room :}
    s STATE-FROM @ FD>N room read {: k:n :}
-   v old k 0 max + VEC:RESIZE
+   v old k 0 max + VEC:RESIZE-N
    k 0= if s MARK-BROKEN s CLOSED then
    k 0 < if s MARK-BROKEN s" pipe" s" the read failed" E-FS-IO FAULT then ;
 
@@ -413,7 +413,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    k 0= if exit then
    v VEC:BYTES {: b:str :}
    b STR:DATA k + b STR:DATA b STR:LEN k - BYTE-COPY
-   v b STR:LEN k - VEC:RESIZE ;
+   v b STR:LEN k - VEC:RESIZE-N ;
 
 : DROP-SPENT ( ^state -- )
    {: s:^ :}

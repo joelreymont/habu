@@ -282,7 +282,7 @@ TASK:+USER TEXT-CELL nullable<VEC:vector<u8>>
    TEXT {: buf:^ :}
    v buf VEC:APPEND  [char] . buf VEC:PUSH c!
    SEALED VEC:BYTES {: s:str :}
-   buf s STR:LEN URL-LEN VEC:EXTEND {: room :}
+   buf s STR:LEN URL-LEN VEC:EXTEND-N {: room :}
    s room BASE64:ENCODE-URL drop
    buf VEC:BYTES ;
 

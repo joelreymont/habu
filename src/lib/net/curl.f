@@ -938,7 +938,7 @@ CALLBACK: HEADER-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    block STR:LEN eol -
    begin dup 0 > if block STR:DATA over 1- + c@ SP-HT? else false then
    while 1- repeat
-   v swap VEC:RESIZE
+   v swap VEC:RESIZE-N
    piece STR:TRIM {: more:str :}
    more STR:LEN 0<> if s"  " v VEC:APPEND more v VEC:APPEND then
    s\" \r\n" 2 eol - eol STR:SLICE v VEC:APPEND ;
@@ -1974,7 +1974,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 : WAITFDS-NEW ( -- ^VEC:vector<u8> )
    HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
-   [: v WAITFDS-FIRST WAITFD-BYTES * VEC:RESIZE ;] catch {: code:n :}
+   [: v WAITFDS-FIRST WAITFD-BYTES * VEC:RESIZE-N ;] catch {: code:n :}
    code 0<> if v VEC:DELETE code throw then
    v ;
 
@@ -2311,7 +2311,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 : WAITFDS-GROW ( ^VEC:vector<u8> -- ) {: v:^ :}
    v VEC:COUNT WAITFD-BYTES / 2 *  COUNT-CELL LE:U32@ max
    WAITFD-BYTES * {: bytes:n :}
-   v bytes VEC:RESIZE ;
+   v bytes VEC:RESIZE-N ;
 
 \ The descriptors' count and the CURLMcode. A short array answers
 \ CURLM_OUT_OF_MEMORY and grows until the ask fits.
@@ -2711,7 +2711,7 @@ private
 : WINDOW-GROW ( n -- ) {: idx:n :}
    idx REC {: r:^ :}
    r VEC@ {: v:^ :}
-   [: v  v VEC:COUNT r RECORD-WANTED @ +  VEC:RESERVE ;] catch {: code:n :}
+   [: v  v VEC:COUNT r RECORD-WANTED @ +  VEC:RESERVE-N ;] catch {: code:n :}
    code 0<> if idx ABANDON code throw then
    CURL-LOCK TASK:GET
    WINDOW-READY r WINDOW!

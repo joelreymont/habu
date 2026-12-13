@@ -1144,7 +1144,7 @@ ARENA NOTES note
 : BACK ( n ^place -- ) {: k:n pl:^ :}
    pl PLACE-LANE @ {: ln:^ :}
    begin k ln DROP-PIECE 0= until
-   pl OUT  k ln LANE-BEFORE @ - VEC:RESIZE ;
+   pl OUT  k ln LANE-BEFORE @ - VEC:RESIZE-N ;
 
 \ The lane's text after the place's lane's, its pieces moved.
 : ADD-LANE ( ^lane ^place -- ) {: ln:^ pl:^ :}
@@ -2421,7 +2421,7 @@ ARENA MERGES merge
    false [: drop v sc buf admit [: WALK-ROOT ;] ARENA:WITH ;] catch
    {: ok code:n :}
    code 0= if ok exit then
-   buf at VEC:RESIZE  code throw ;
+   buf at VEC:RESIZE-N  code throw ;
 
 : BUILT ( JSON:value ^ARENA:arena bool -- schema )
    {: v a:^ asserts:bool :}

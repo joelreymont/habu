@@ -241,7 +241,7 @@ public
    line head STR:= 0= if name line head REJECT-HEADER then
    head STR:TAB STR:COUNT-CHAR 1+ {: want:n :}
    text BACKSLASH STR:COUNT-CHAR 0<> if
-      buf  buf VEC:COUNT text STR:LEN +  VEC:RESERVE
+      buf  buf VEC:COUNT text STR:LEN +  VEC:RESERVE-N
    then
    HEAP:ALLOCATOR 0 [type] str VEC:NEW {: v:^ :}
    [: text name v buf q want off ROWS ;] [: v VEC:DELETE ;] finally ;

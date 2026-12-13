@@ -111,7 +111,7 @@ TASK:MIN-STACK TASK:TASK RELEASER
 \ The whole file, valid until the next read.
 : FILE$ ( -- str )
    PATH$ FS:FILE-SIZE {: size:n :}
-   FILE-B @ size VEC:RESIZE
+   FILE-B @ size VEC:RESIZE-N
    FILE-B @ VEC:BYTES {: buf:str :}
    PATH$ buf STR:DATA buf STR:LEN FS:READ-ALL size T=
    buf ;

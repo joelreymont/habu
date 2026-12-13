@@ -133,7 +133,7 @@ public
 : ENCODE ( str sequence payload-size check-kind ^VEC:vector<u8> -- )
    {: data:str sequence:sequence block:payload-size kind:check-kind output:^ :}
    data STR:LEN sequence SEQUENCE>N block PAYLOAD-SIZE>N kind CHECK-KIND>N CHECK-ENCODE
-   output block kind PACKET-BYTES BLEN>N VEC:RESERVE output 0 VEC:RESIZE
+   output block kind PACKET-BYTES BLEN>N VEC:RESERVE-N output 0 VEC:RESIZE
    sequence SEQUENCE>N block PAYLOAD-SIZE>N output HEADER+
    data block PAYLOAD-SIZE>N output PAYLOAD+
    block PAYLOAD-SIZE>N kind CHECK-KIND>N output TRAILER+ ;

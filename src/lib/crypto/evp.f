@@ -650,11 +650,11 @@ CAST: RS>BYTES ( n -- ^u8 )
 
 : RS-KEYGEN-WRITE ( n n ^VEC:vector<u8> ^VEC:vector<u8> -- )
    {: len:n k:n pem:^ modulus:^ :}
-   SIGNER SIGNER-MODULUS @ modulus k VEC:EXTEND SPAN:$ STR:DATA k BN-TO-BYTES
+   SIGNER SIGNER-MODULUS @ modulus k VEC:EXTEND-N SPAN:$ STR:DATA k BN-TO-BYTES
    k <> if
       s" BN_bn2binpad wrote the modulus at the wrong width" E-SIGN FAILED
    then
-   SIGNER SIGNER-BIO @ pem len VEC:EXTEND SPAN:$ STR:DATA len BIO-READ
+   SIGNER SIGNER-BIO @ pem len VEC:EXTEND-N SPAN:$ STR:DATA len BIO-READ
    len <> if s" BIO_read read less than the PEM" E-SIGN FAILED then ;
 
 : RS-KEYGEN-RUN ( ^VEC:vector<u8> ^VEC:vector<u8> -- )
@@ -675,7 +675,7 @@ CAST: RS>BYTES ( n -- ^u8 )
    modulus VEC:COUNT {: modulus-old:n :}
    [: len k pem modulus RS-KEYGEN-WRITE ;] catch {: rc:n :}
    rc 0<> if
-      modulus modulus-old VEC:RESIZE pem pem-old VEC:RESIZE rc throw
+      modulus modulus-old VEC:RESIZE-N pem pem-old VEC:RESIZE-N rc throw
    then ;
 
 \ AES-256-GCM (NIST SP 800-38D). EVP_CipherInit_ex's last input is 1 to
@@ -734,7 +734,7 @@ TAG-BYTES TASK:+USERS TAG-SLOT u8
 \ The bytes through the cipher, appended into room made for them.
 : CIPHER-TEXT ( n str ^VEC:vector<u8> -- )
    {: ctx:n src:str v:^ :}
-   v src STR:LEN VEC:EXTEND SPAN:$ STR:DATA {: dst :}
+   v src STR:LEN VEC:EXTEND-N SPAN:$ STR:DATA {: dst :}
    ctx dst CIPHER-LEN-BUF src CIPHER-UPDATE
    s" EVP_CipherUpdate failed" CIPHER-OK
    src STR:LEN s" EVP_CipherUpdate wrote the wrong count of bytes" WROTE ;
@@ -756,7 +756,7 @@ TAG-BYTES TASK:+USERS TAG-SLOT u8
    ctx 0= if s" EVP_CIPHER_CTX_new failed" E-CIPHER FAILED then
    [: ctx body execute ;] catch {: rc:n :}
    ctx CIPHER-CTX-FREE
-   rc 0<> if v old VEC:RESIZE rc throw then ;
+   rc 0<> if v old VEC:RESIZE-N rc throw then ;
 
 \ Room for nonce, ciphertext and tag is made at once, so the block moves at
 \ most once, keeping the text where it moved to.
@@ -764,7 +764,7 @@ TAG-BYTES TASK:+USERS TAG-SLOT u8
    {: ctx:n key:str nonce:str aad:str text:str v:^ :}
    ctx key nonce STR:DATA aad ENCRYPT CIPHER-START
    v  v VEC:COUNT NONCE-BYTES + text STR:LEN + TAG-BYTES +
-   text STR:DATA VEC:MAKE-ROOM text STR:LEN >str {: src:str :}
+   text STR:DATA VEC:MAKE-ROOM-N text STR:LEN >str {: src:str :}
    nonce v VEC:APPEND
    ctx src v CIPHER-TEXT
    ctx CIPHER-END? 0= if s" EVP_CipherFinal_ex failed" E-CIPHER FAILED then
@@ -788,7 +788,7 @@ TAG-BYTES TASK:+USERS TAG-SLOT u8
    sealed STR:LEN NONCE-BYTES - TAG-BYTES - {: len:n :}
    ctx SET-TAG TAG-BYTES sealed STR:DATA NONCE-BYTES + len +
    CIPHER-CTRL s" EVP_CIPHER_CTX_ctrl failed to set the tag" CIPHER-OK
-   v  v VEC:COUNT len +  sealed STR:DATA VEC:MAKE-ROOM
+   v  v VEC:COUNT len +  sealed STR:DATA VEC:MAKE-ROOM-N
    NONCE-BYTES + len >str {: src:str :}
    ctx src v CIPHER-TEXT
    ctx CIPHER-END? 0= if E-OPEN throw then ;
@@ -868,8 +868,8 @@ public
    k SPAN-LEN
    v VEC:COUNT {: old:n :}
    ERROR-CLEAR
-   v k VEC:EXTEND SPAN:$ STR:DATA k RANDOM-BYTES {: rc:n :}
-   rc OSSL-OK <> if v old VEC:RESIZE then
+   v k VEC:EXTEND-N SPAN:$ STR:DATA k RANDOM-BYTES {: rc:n :}
+   rc OSSL-OK <> if v old VEC:RESIZE-N then
    rc s" RAND_bytes failed" CIPHER-OK ;
 
 \ Whether both hold the same bytes, in a time that depends on the length

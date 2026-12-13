@@ -143,7 +143,7 @@ public
    HERE-OFF to hole RELAX:BRANCH+ {: k:n :}
    k 1 + BR-FORM-RESERVE  k 1 + BR-ARG-RESERVE
    form k BR-FORM !  arg k BR-ARG !
-   RAW HERE-OFF hole + VEC:ENSURE
+   RAW HERE-OFF hole + VEC:ENSURE-N
    k LABEL:>BRANCH ;
 
 : RESOLVE ( LABEL:branch -- ) HERE-OFF swap LABEL:BRANCH>N RELAX:TO! ;

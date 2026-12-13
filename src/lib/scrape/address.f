@@ -182,10 +182,10 @@ public
 : JOINED+ ( str str ^VEC:vector<u8> -- ) {: ra:^ ru:n ba:^ bu:n v:^ :}
    v VEC:COUNT {: at:n :}
    bu ru + 1+ {: most:n :}
-   v at most + VEC:RESIZE
+   v at most + VEC:RESIZE-N
    v VEC:BYTES drop at + most SPAN:MAKE {: out :}
    [: ba bu >str  ra ru >str  out URI:RESOLVE ;] catch {: code:n :}
-   code 0<> if v at VEC:RESIZE code throw then {: len:n :}
-   v at len + VEC:RESIZE ;
+   code 0<> if v at VEC:RESIZE-N code throw then {: len:n :}
+   v at len + VEC:RESIZE-N ;
 
 ;package

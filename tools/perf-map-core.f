@@ -116,7 +116,7 @@ TYPED-VARIABLE OTHER-ID ^VEC:vector<u8>
 \ ---- mapping lines -------------------------------------------------------------
 : FILES ( n -- ^VEC:vector<file> )
    {: pid:n :}
-   pid PROCESSES @ VEC:COUNT >= if PROCESSES @ pid 1+ VEC:RESIZE then
+   pid PROCESSES @ VEC:COUNT >= if PROCESSES @ pid 1+ VEC:RESIZE-N then
    PROCESSES @ pid VEC:AT PROCESS-FILES {: at:^ :}
    at @ MATCH nullable
       none OF HEAP:ALLOCATOR 0 [type] file VEC:NEW dup NULLABLE:SOME at ! ENDOF
@@ -144,7 +144,7 @@ TYPED-VARIABLE OTHER-ID ^VEC:vector<u8>
          at @ VEC:DELETE
          files VEC:COUNT 1- {: last:n :}
          files last VEC:AT FILE-TAIL @ at !
-         files last VEC:RESIZE
+         files last VEC:RESIZE-N
          unloop exit
       then
    loop ;

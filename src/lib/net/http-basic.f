@@ -73,8 +73,8 @@ E-HTTP-BASIC-PASSWORD constant E-BASIC-PASSWORD
    pass PASS-CHECKED
    v VEC:COUNT {: old:n :}
    old user STR:LEN pass STR:LEN VALUE-LEN + {: new:n :}
-   v new VEC:RESERVE
-   v new VEC:ENSURE
+   v new VEC:RESERVE-N
+   v new VEC:ENSURE-N
    user pass v VEC:SPAN old SPAN:SKIP WRITE-VALUE ;
 
 ;package

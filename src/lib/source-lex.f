@@ -482,8 +482,8 @@ private
       LIVE 0 > if LDEPTH-V TABLE LIVE 1- VEC:AT @ DEPTH @ >= else false then
    while
       LIVE 1- {: l:n :}
-      LOCAL-V TABLE l VEC:RESIZE
-      LDEPTH-V TABLE l VEC:RESIZE
+      LOCAL-V TABLE l VEC:RESIZE-N
+      LDEPTH-V TABLE l VEC:RESIZE-N
    repeat ;
 
 \ Block word k acts unless it is a name or names a live local.
@@ -690,15 +690,15 @@ private
 : KEEP ( n -- )
    dup STEPPED @ < if LOCALS-RESET then
    {: l:n :}
-   KIND-V TABLE l VEC:RESIZE
-   ADDR-V ADDR-TABLE l VEC:RESIZE
-   LEN-V TABLE l VEC:RESIZE
-   BYTE-V TABLE l VEC:RESIZE
-   LINE-V TABLE l VEC:RESIZE
-   COL-V TABLE l VEC:RESIZE
-   CADDR-V ADDR-TABLE l VEC:RESIZE
-   CLEN-V TABLE l VEC:RESIZE
-   OPND-V TABLE l VEC:RESIZE
+   KIND-V TABLE l VEC:RESIZE-N
+   ADDR-V ADDR-TABLE l VEC:RESIZE-N
+   LEN-V TABLE l VEC:RESIZE-N
+   BYTE-V TABLE l VEC:RESIZE-N
+   LINE-V TABLE l VEC:RESIZE-N
+   COL-V TABLE l VEC:RESIZE-N
+   CADDR-V ADDR-TABLE l VEC:RESIZE-N
+   CLEN-V TABLE l VEC:RESIZE-N
+   OPND-V TABLE l VEC:RESIZE-N
    SYNC-COUNT ;
 
 \ Token k, read as a plain word, steers how the scan reads the token after it.

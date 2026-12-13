@@ -131,7 +131,7 @@ private
 \ The emitter writes a grown branch over its hole and its insertion.
 : INSERT ( ^VEC:vector<u8> str n -- ) {: dst:^ fixed:str k:n :}
    k INS-BR @ FIXED = if fixed dst VEC:APPEND exit then
-   dst  dst VEC:COUNT k INS-LEN +  VEC:ENSURE ;
+   dst  dst VEC:COUNT k INS-LEN +  VEC:ENSURE-N ;
 
 public
 

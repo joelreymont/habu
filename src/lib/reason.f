@@ -110,7 +110,7 @@ public
    s t VEC:APPEND
    t VEC:BYTES STR:DATA {: p:^ :}
    p k + p s STR:LEN BYTE-COPY
-   t s STR:LEN VEC:RESIZE
+   t s STR:LEN VEC:RESIZE-N
    t VEC:BYTES code REJECTION:PASS-TEXT ;
 
 \ A heap copy of the text code n's throw stated, none when it stated none
@@ -118,7 +118,7 @@ public
 : KEEP ( n -- nullable<VEC:vector<u8>> ) {: code:n :}
    code TEXT$ {: t:str :}
    t STR:LEN 0= if NULLABLE:NONE exit then
-   [: HEAP:ALLOCATOR t STR:LEN [type] u8 VEC:NEW ;] catch {: rc:n :}
+   [: HEAP:ALLOCATOR t STR:LEN [type] u8 VEC:NEW-N ;] catch {: rc:n :}
    rc 0<> if drop NULLABLE:NONE exit then
    {: v:^ :}
    t STR:DATA v VEC:BYTES STR:DATA t STR:LEN BYTE-COPY

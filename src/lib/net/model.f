@@ -1220,7 +1220,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    {: v:^ c :}
    v VEC:COUNT c SCRATCH-TARGET {: target:n :}
    v 0 VEC:RESIZE
-   v VEC:CAP target > if v target VEC:TRIM then ;
+   v VEC:CAP target > if v target VEC:TRIM-N then ;
 
 \ No reply usage seen yet.
 : RESET-USAGE ( ^call -- )

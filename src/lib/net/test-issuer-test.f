@@ -168,10 +168,10 @@ GOT-NEW
 : GOT-ZEROED? ( -- bool )
    GOT {: v:^ :}
    v VEC:COUNT {: len:n :}
-   v v VEC:CAP VEC:ENSURE
+   v v VEC:CAP VEC:ENSURE-N
    v VEC:SPAN len SPAN:SKIP SPAN:$ {: s:str :}
    true s STR:LEN 0 ?do s STR:DATA i + c@ 0<> if drop false then loop
-   v len VEC:RESIZE ;
+   v len VEC:RESIZE-N ;
 
 \ /token-fault's answers, by FAULT-MODE.
 0 constant ECHO                     \ keeps the form in POSTED and answers a token
@@ -361,8 +361,8 @@ variable POSTED-AT                  \ the epoch second before POST's last reques
 : DECODED ( str ^VEC:vector<u8> -- )
    {: t:str v:^ :}
    v 0 VEC:RESIZE
-   t v t STR:LEN VEC:EXTEND BASE64:DECODE-URL {: n:n :}
-   v n VEC:RESIZE ;
+   t v t STR:LEN VEC:EXTEND-N BASE64:DECODE-URL {: n:n :}
+   v n VEC:RESIZE-N ;
 
 \ The answer's token under the name copied; its header, claims and signature
 \ decoded.
@@ -665,7 +665,7 @@ variable POSTED-AT                  \ the epoch second before POST's last reques
 : OVERSIZE-FILL ( -- )
    BUF {: v:^ :}
    S\" {\"access_token\":\"" v VEC:APPEND
-   [char] a v PAST-CAP 2 - v VEC:COUNT - VEC:EXTEND SPAN:FILL
+   [char] a v PAST-CAP 2 - v VEC:COUNT - VEC:EXTEND-N SPAN:FILL
    S\" \"}" v VEC:APPEND
    v OVERSIZE ! ;
 
@@ -831,7 +831,7 @@ $A constant LF
 \ The whole capture file, valid until the next read.
 : LOG$ ( -- str )
    LOG-PATH$ FS:FILE-SIZE {: size:n :}
-   LOG-B @ size VEC:RESIZE
+   LOG-B @ size VEC:RESIZE-N
    LOG-B @ VEC:BYTES {: dst:str :}
    LOG-PATH$ dst STR:DATA dst STR:LEN FS:READ-ALL size T=
    LOG-B @ VEC:BYTES ;

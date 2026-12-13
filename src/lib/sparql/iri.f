@@ -125,7 +125,7 @@ private
    out VEC:COUNT 1- begin
       dup from > if out over 1- VEC:AT c@ 47 <> else false then
    while 1- repeat
-   dup out swap VEC:RESIZE
+   dup out swap VEC:RESIZE-N
    from = if s" /" out VEC:APPEND then ;
 
 : SEGMENT+ ( ^VEC:vector<u8> n str -- )
@@ -192,7 +192,7 @@ private
    {: state base :}
    base RESOLVED-DIRECTORY {: raw:str :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
-   out raw str> nip VEC:RESERVE
+   out raw str> nip VEC:RESERVE-N
    out 0 raw PATH+ out VEC:BYTES ;
 
 \ The node is the resolved base, the text the base as written: without a
@@ -264,7 +264,7 @@ private
 : RESOLVED$ ( ^syntax str ^iri -- str )
    {: state text:str ref :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
-   out state text RESOLVED-MOST VEC:RESERVE
+   out state text RESOLVED-MOST VEC:RESERVE-N
    state out ref RESOLVED+ out ref FRAGMENT+
    out 0 VEC:TRIM out VEC:BYTES ;
 

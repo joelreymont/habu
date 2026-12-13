@@ -88,7 +88,7 @@ TYPED-VARIABLE CFG HTTP:config
 : SERVED ( str str str -- )
    {: path:str file:str type:str :}
    file FS:FILE-SIZE {: size:n :}
-   WANT @ size VEC:RESIZE
+   WANT @ size VEC:RESIZE-N
    file  WANT @ 0 VEC:AT  size FS:READ-ALL size T=
    path size 1 + GET 200 T=
    SB-RESET  s" Content-Type: " SB-APPEND  type SB-APPEND  S\" \r\n" SB-APPEND

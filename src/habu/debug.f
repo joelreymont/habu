@@ -154,7 +154,7 @@ $FFFFFF00 constant ABOVE-BYTE0
    rc X64DIS:E-LAST < rc X64DIS:E-FIRST > or if rc throw then
    false ;
 
-: BYTE+ ( n -- ) TRAMP-BUF TRAMP-U @ + c!  1 TRAMP-U +! ;
+: BYTE+ ( u8 -- ) TRAMP-BUF TRAMP-U @ + c!  1 TRAMP-U +! ;
 
 : BYTES+ ( str -- ) {: s:str :}
    s STR:LEN 0 ?do s STR:DATA i + c@ BYTE+ loop ;

@@ -435,7 +435,7 @@ STRUCTURE leaf DERIVE addr
          b BRANCHES-SOURCE @ MATCH branch-source
             kept OF {: ks:^ :}
                al 0 [type] relation VEC:NEW {: cs:^ :}
-               cs ks VEC:COUNT VEC:RESERVE
+               cs ks VEC:COUNT VEC:RESERVE-N
                ks VEC:COUNT 0 ?do
                   cs VEC:PUSH {: c:^ :} ks i VEC:AT @ c !  al c COPY-OWN-PARTS
                   plan al c RELATION-BRANCHES @ RECURSE c RELATION-BRANCHES !
@@ -574,7 +574,7 @@ STRUCTURE leaf DERIVE addr
 \ No binding of r marked, in the work arena.
 : NEW-BOUND ( ^plan ^relation -- ^VEC:vector<u8> )
    {: plan r:^ :}
-   plan WORK-AL r RELATION-BINDINGS @ VEC:COUNT [type] u8 VEC:NEW ;
+   plan WORK-AL r RELATION-BINDINGS @ VEC:COUNT [type] u8 VEC:NEW-N ;
 
 \ The bindings of r that no relation of bs binds, in the work arena;
 \ NULL-PTR for none.
@@ -808,7 +808,7 @@ STRUCTURE leaf DERIVE addr
 : FLAT ( ^plan ^branches ^texts bool -- ^VEC:vector<leaf> )
    {: plan b:^ tx:^ shared:bool :}
    plan WORK-AL 0 [type] leaf VEC:NEW {: flat:^ :}
-   flat plan b FLAT-COUNT VEC:RESERVE
+   flat plan b FLAT-COUNT VEC:RESERVE-N
    b BRANCHES-SOURCE @ MATCH branch-source
       kept OF ENDOF
       item OF {: u:^ :} plan flat u NULL-PTR tx +RUN-LEAVES flat exit ENDOF
@@ -839,7 +839,7 @@ STRUCTURE leaf DERIVE addr
       item OF {: u:^ :} plan u tx NULL-PTR BRANCHES exit ENDOF
    ;MATCH {: given:^ :}
    plan WORK-AL 0 [type] relation VEC:NEW {: bs:^ :}
-   bs plan b FLAT-COUNT VEC:RESERVE
+   bs plan b FLAT-COUNT VEC:RESERVE-N
    given VEC:COUNT 0 ?do
       given i VEC:AT {: r:^ :}
       plan r CARRIES? MATCH nullable
@@ -1241,13 +1241,13 @@ STRUCTURE leaf DERIVE addr
    ( ^plan n ^relation ^VEC:vector<n> bool ^VEC:vector<item> ^item -- )
    {: plan group:n r:^ filters:^ as-is:bool parts:^ it:^ :}
    plan AL 0 [type] item VEC:NEW {: xs:^ :}
-   xs parts VEC:COUNT 1+ VEC:RESERVE
+   xs parts VEC:COUNT 1+ VEC:RESERVE-N
    plan xs group KIND-OPTIONAL PUSH-ITEM {: h:^ :}
    plan group r filters as-is h PLAIN-FIELDS
-   h ITEM-TABLES @
+   h ITEM-TABLES @ 0 +
    parts VEC:COUNT 0 ?do
       parts i VEC:AT {: x:^ :} x ITEM-TABLES @ +  x @ xs VEC:PUSH !
-   loop 65535 min it ITEM-TABLES !
+   loop 65535 min >U16 it ITEM-TABLES !
    h ITEM-COLUMNS @ MATCH nullable
       none OF plan 0 NEW-BINDINGS ENDOF
       some OF {: hs:^ :} hs plan AL hs VEC:CAP COPY-BINDINGS ENDOF
@@ -1257,7 +1257,7 @@ STRUCTURE leaf DERIVE addr
    false it ITEM-WHOLE !  filters NULLABLE:SOME it ITEM-FILTERS !
    NULLABLE:NONE it ITEM-BRANCHES !  0 it ITEM-SUBJECT !
    plan PLAN-STATEMENT @ TEXTS-AL @ {: lasting:^ :}
-   lasting xs VEC:COUNT [type] item VEC:NEW {: ys:^ :}
+   lasting xs VEC:COUNT [type] item VEC:NEW-N {: ys:^ :}
    xs VEC:COUNT 0 ?do lasting xs i VEC:AT ys i VEC:AT LASTING-STEP loop
    ys NULLABLE:SOME it ITEM-TRAIL ! ;
 
@@ -1298,7 +1298,7 @@ STRUCTURE leaf DERIVE addr
       none OF c y exit ENDOF
       some OF ENDOF
    ;MATCH {: ts:^ :}
-   al ts VEC:COUNT [type] item VEC:NEW {: cs:^ :}  y @ cs 0 VEC:AT !
+   al ts VEC:COUNT [type] item VEC:NEW-N {: cs:^ :}  y @ cs 0 VEC:AT !
    ts VEC:COUNT 1 ?do
       ts i VEC:AT {: t:^ :} cs i VEC:AT {: s:^ :}
       plan al t s COPY-TRAILING
@@ -1412,8 +1412,8 @@ STRUCTURE leaf DERIVE addr
 
 \ Writes byte c in names, a byte per syntax name, at each name whose variable
 \ of this frame the substitution binds on every row.
-: SUBSTITUTED-NAMES! ( ^plan ^u8 n -- )
-   {: plan names:^ c:n :}
+: SUBSTITUTED-NAMES! ( ^plan ^u8 u8 -- )
+   {: plan names:^ c:u8 :}
    plan PLAN-OUTER @ begin
       MATCH nullable
          none OF NULLABLE:NONE false ENDOF
@@ -1488,7 +1488,7 @@ STRUCTURE leaf DERIVE addr
 : TERM-PLACES ( ^plan n -- n )
    {: plan t:n :}
    plan PLAN-TERM-STARTS @ NULL-PTR = if
-      plan SYNTAX-AL plan TREE SYNTAX-NODES @ SEG-COUNT [type] u32 VEC:NEW
+      plan SYNTAX-AL plan TREE SYNTAX-NODES @ SEG-COUNT [type] u32 VEC:NEW-N
       plan PLAN-TERM-STARTS !
       plan SYNTAX-AL 0 [type] u32 VEC:NEW plan PLAN-TERM-PLACES !
    then
@@ -1517,7 +1517,7 @@ STRUCTURE leaf DERIVE addr
          found i VEC:AT {: at:^ :}
          at @ MATCH nullable
             none OF
-               plan AL count [type] u32 VEC:NEW dup NULLABLE:SOME at !
+               plan AL count [type] u32 VEC:NEW-N dup NULLABLE:SOME at !
             ENDOF
             some OF ENDOF
          ;MATCH {: p:^ :}
@@ -1540,7 +1540,7 @@ STRUCTURE leaf DERIVE addr
    state rows LIST-LENGTH {: count:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    work ARENA:ALLOCATOR sets ALLOC:BYTES drop {: many :}
-   work ARENA:ALLOCATOR sets [type] nullable<VEC:vector<u32>> VEC:NEW
+   work ARENA:ALLOCATOR sets [type] nullable<VEC:vector<u32>> VEC:NEW-N
    {: found:^ :}
    0 rows begin dup 0<> while
       {: idx:n list:n :}
@@ -1579,7 +1579,7 @@ STRUCTURE leaf DERIVE addr
    {: plan :}
    plan TREE {: state :}
    state VAR-COUNT 1+ {: names:n :}
-   plan WORK-AL names [type] u8 VEC:NEW {: counts:^ :}
+   plan WORK-AL names [type] u8 VEC:NEW-N {: counts:^ :}
    state SYNTAX-NODES @ SEG-COUNT 0 ?do
       state i NODE-K N-VAR = if
          state i NODE-VALUE@ {: k:n :}
@@ -1622,7 +1622,7 @@ STRUCTURE leaf DERIVE addr
    state query QUERY-NAMES {: names:n :}
    state query NODE-FLAGS@ F-STAR and 0= {: named:bool :}
    state node NODE-A@ {: header:n :}
-   plan WORK-AL state header LIST-LENGTH [type] u8 VEC:NEW {: cells:^ :}
+   plan WORK-AL state header LIST-LENGTH [type] u8 VEC:NEW-N {: cells:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan NAME-COUNTS {: counts:^ :}
    false 0 header begin dup 0<> while
@@ -1824,7 +1824,7 @@ STRUCTURE leaf DERIVE addr
    r RELATION-BINDINGS @ {: bs:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    0 plan query bs [: 2drop 1+ ;] EACH-CELL  work mark ARENA:CUT
-   bs swap bs VEC:COUNT + VEC:RESERVE
+   bs swap bs VEC:COUNT + VEC:RESERVE-N
    0 plan query bs
    [: plan swap TERM-ARG bs -rot GENERIC swap s" " BIND ;] EACH-CELL drop
    work mark ARENA:CUT ;
@@ -1846,7 +1846,7 @@ STRUCTURE leaf DERIVE addr
       it ITEM-KIND @ KIND-NARROWING KIND-EQ 0= if
          dup i <> if it BYTE-VIEW over items swap VEC:AT BYTE-VIEW w BYTE-COPY then 1+
       then
-   loop items swap VEC:RESIZE ;
+   loop items swap VEC:RESIZE-N ;
 
 \ Whether each one-term row's term is untyped and no two rows hold one;
 \ reading makes one node per term, so a set of term node indexes finds repeats.
@@ -1861,8 +1861,8 @@ STRUCTURE leaf DERIVE addr
    n 2 * 1 begin 2dup > while 2 * repeat nip {: cap:n :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   plan WORK-AL cap [type] n VEC:NEW 0 VEC:AT {: keys:^ :}
-   plan WORK-AL cap [type] n VEC:NEW 0 VEC:AT {: used:^ :}
+   plan WORK-AL cap [type] n VEC:NEW-N 0 VEC:AT {: keys:^ :}
+   plan WORK-AL cap [type] n VEC:NEW-N 0 VEC:AT {: used:^ :}
    rows begin dup 0<> while
       {: list:n :} state state list NODE-A@ NODE-A@ {: t:n :}
       keys used cap t HM:PROBE cells {: at:n :}
@@ -2666,7 +2666,7 @@ STRUCTURE leaf DERIVE addr
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    state node N-UNION N-UNION SPINE {: spine leaf:n :}
    1 spine begin NEXT-LINK while drop swap 1+ swap repeat 2drop
-   branches swap branches VEC:COUNT + VEC:RESERVE
+   branches swap branches VEC:COUNT + VEC:RESERVE-N
    leaf spine begin
       {: group:n next :}
       state group tables WHOLE-UNION {: part:n :}

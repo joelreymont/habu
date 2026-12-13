@@ -190,15 +190,21 @@ private
    s" PE-OUT-WIDEN-POINTEE ( ^[ -- u8 ] -- ^[ -- i64 ] )" REJECTS
    s" PE-FEED-FROM-N ( feed<n> -- feed<i64> )" CERTIFIES
    s" PE-FEED-FROM-N-DIRECT ( [ n -- ] -- [ i64 -- ] )" CERTIFIES
-   s" PE-FEED-TO-N ( feed<i64> -- feed<n> )" CERTIFIES
-   s" PE-FEED-TO-N-DIRECT ( [ i64 -- ] -- [ n -- ] )" CERTIFIES
+   \ An n input is not proof of i64, even when a callable hides the use.
+   s" PE-FEED-TO-N ( feed<i64> -- feed<n> )" REJECTS
+   s" PE-FEED-TO-N-DIRECT ( [ i64 -- ] -- [ n -- ] )" REJECTS
+   s" PE-FEED-TO-N-CAST ( n feed<i64> -- ) PTR--ELEM--TEST-FEED:UNMAKE {: f :} [: >I64 f execute ;] execute" CERTIFIES
+   s" PE-FEED-TO-N-DIRECT-CAST ( n [ i64 -- ] -- ) {: f :} [: >I64 f execute ;] execute" CERTIFIES
    s" PE-FEEDER ( -- ) MAKE-FEEDER RUN-FEEDER" CERTIFIES
    s" PE-FEEDER-WIDEN ( feeder<u8> -- feeder<i64> )" CERTIFIES
    s" PE-FEEDER-WIDEN-DIRECT ( [ [ u8 -- ] -- ] -- [ [ i64 -- ] -- ] )" CERTIFIES
    s" PE-PASS-WIDEN ( pass<u8> -- pass<i64> )" REJECTS
    s" PE-PASS-WIDEN-DIRECT ( [ u8 -- u8 ] -- [ i64 -- i64 ] )" REJECTS
-   s" PE-PASS-FROM-N ( pass<n> -- pass<i64> )" CERTIFIES
-   s" PE-PASS-FROM-N-DIRECT ( [ n -- n ] -- [ i64 -- i64 ] )" CERTIFIES
+   \ The same rule applies to a callable's result, not just an input.
+   s" PE-PASS-FROM-N ( pass<n> -- pass<i64> )" REJECTS
+   s" PE-PASS-FROM-N-DIRECT ( [ n -- n ] -- [ i64 -- i64 ] )" REJECTS
+   s" PE-PASS-FROM-N-CAST ( i64 pass<n> -- i64 ) PTR--ELEM--TEST-PASS:UNMAKE {: f :} [: f execute >I64 ;] execute" CERTIFIES
+   s" PE-PASS-FROM-N-DIRECT-CAST ( i64 [ n -- n ] -- i64 ) {: f :} [: f execute >I64 ;] execute" CERTIFIES
    s" PE-OP-WIDEN ( op<u8> -- op<i64> )" REJECTS
    s" PE-OP-WIDEN-DIRECT ( [ by-value<u8> -- ] -- [ by-value<i64> -- ] )" REJECTS
    s" PE-OP-NARROW ( op<i64> -- op<u8> )" CERTIFIES

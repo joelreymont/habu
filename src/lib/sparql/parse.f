@@ -443,7 +443,7 @@ FILL-LIST-END
          state e NODE-FLAGS@ F-REPEATED and 0= and if
             seen VEC:COUNT {: before:n :}
             state seen e CONJUNCT-REPEATS drop
-            seen before VEC:RESIZE
+            seen before VEC:RESIZE-N
          then
       then state list NODE-B@
    repeat drop ;

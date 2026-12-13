@@ -72,7 +72,7 @@ private
 
 \ Pushes k as the lo of an object opened inside m others.
 : OPEN-OBJECT ( ^keys n -- n ) {: keys:^ m:n :}
-   keys KEYS-INDICES @ m 1+ VEC:ENSURE
+   keys KEYS-INDICES @ m 1+ VEC:ENSURE-N
    keys TABLE @  keys ORDER m cells + !
    m 1+ ;
 
@@ -382,7 +382,7 @@ private
 : CLOSED ( ^cursor ^VEC:vector<n> -- value ) {: state:^ starts:^ :}
    starts VEC:COUNT 1- {: top:n :}
    starts top VEC:AT @ {: at:n :}
-   starts top VEC:RESIZE
+   starts top VEC:RESIZE-N
    state CURSOR-SRC @ at  state CURSOR-TOK-AT @ 1+ at -  VALUE-MAKE ;
 
 : NEXT-EVENT ( ^cursor ^VEC:vector<n> -- event ) {: state:^ starts:^ :}
@@ -506,7 +506,7 @@ public
 \ A pointer POINTER? rejects throws E-JSON-POINTER before anything is read.
 : AT ( value str -- option<value> ) {: v s:str :}
    s POINTER? 0= if E-JSON-POINTER throw then
-   HEAP:ALLOCATOR s STR:LEN [type] u8 VEC:NEW {: out:^ :}
+   HEAP:ALLOCATOR s STR:LEN [type] u8 VEC:NEW-N {: out:^ :}
    [: v [: s out POINTED ;] WITH-CURSOR ;]
    [: out VEC:DELETE ;] finally ;
 

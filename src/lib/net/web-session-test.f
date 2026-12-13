@@ -444,7 +444,7 @@ $A constant LF
 
 : LOG$ ( -- str )
    LOG-PATH$ FS:FILE-SIZE {: size:n :}
-   LOG-B @ size VEC:RESIZE
+   LOG-B @ size VEC:RESIZE-N
    LOG-B @ VEC:BYTES {: dst:str :}
    LOG-PATH$ dst STR:DATA dst STR:LEN FS:READ-ALL size T=
    LOG-B @ VEC:BYTES ;
@@ -1109,7 +1109,7 @@ NAME-LEN BUFFER: MOVED-NAME
    NAMES-BUF NAME-LEN >str {: name:str :}
    STORE$ name FROM-PATH FS:JOIN-PATH {: from:n :}
    name MOVED-NAME COPY drop
-   name STR:DATA c@ [char] 0 = if [char] 1 else [char] 0 then
+   name STR:DATA c@ [char] 0 = if [char] 1 else [char] 0 then >U8
    MOVED-NAME c!
    STORE$ MOVED-NAME NAME-LEN >str TO-PATH FS:JOIN-PATH {: to:n :}
    FROM-PATH from >str TO-PATH to >str FS:RENAME-FILE ;

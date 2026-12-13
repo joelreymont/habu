@@ -1483,8 +1483,8 @@ and as `E-BAD-STORED-SIGNATURE` in a stored signature.
 
 ### Types
 
-- `n` is the unconstrained integer, interchangeable with every integer type in
-  both directions; `cell` is the machine word; `i64`, `u8`, `u16`, `u32`,
+- `n` is the unsized integer and `cell` is the machine word. Both accept sized
+  integers without narrowing, but neither proves a fixed width. `i64`, `u8`, `u16`, `u32`,
   `char` are sized integers; `addr` is a raw address in a sign class of its own,
   used only for a value checked code never dereferences.
 - `bool` is a flag; comparisons return it. `f` is an alias for `bool`, not a
@@ -1557,22 +1557,24 @@ way in a quotation's input (`qv<i64>` passes as `qv<u8>` for
 `STRUCTURE qv<a> FIELD f [ a -- ] ;STRUCTURE`, `qv<u8>` not as `qv<i64>`), and
 neither way when held in both an input and an output.
 
-`n` unifies with every integer type unconditionally. For the others, `got`
-flows into `want` when `width(got) <= width(want)` and one of: either sign
-class is generic (`cell`); the sign classes are equal; or `got` is unsigned,
-`want` is signed and `got` is strictly narrower. `addr` has its own sign class,
-so `n` and `cell` reach it but `u8`, `u16`, `u32`, `char` and `i64` do not, and
-an address cannot drift into `i64`. `Y` = the row type is accepted where the
-column type is declared:
+`n` and `cell` accept integer cells, including `addr`, in widening positions.
+Their computed values do not pass into a fixed-width input implicitly. Use a
+sized producer or an explicit conversion at the boundary; the latter must not
+silently truncate an unbounded count. A proven literal can pass into a sized
+integer when its value fits. Among sized integers, the width cannot decrease
+and the sign classes must agree, except that an unsigned value can widen into
+a strictly wider signed type. Neither a computed number nor a literal becomes
+an `addr` implicitly. In widening positions, `Y` accepts a value of the row
+type where the column type is declared:
 
 ```
 got \ want   n  i64  u8  u16  u32  cell  char  addr
-n            Y   Y   Y    Y    Y    Y     Y     Y
+n            Y   .   .    .    .    Y     .     .
 i64          Y   Y   .    .    .    Y     .     .
 u8           Y   Y   Y    Y    Y    Y     Y     .
 u16          Y   Y   .    Y    Y    Y     .     .
 u32          Y   Y   .    .    Y    Y     .     .
-cell         Y   Y   .    .    .    Y     .     Y
+cell         Y   .   .    .    .    Y     .     .
 char         Y   Y   Y    Y    Y    Y     Y     .
 addr         Y   .   .    .    .    Y     .     Y
 ```

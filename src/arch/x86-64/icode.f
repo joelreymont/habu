@@ -408,7 +408,7 @@ public
 
 : SPACE ( n -- ^u8 )
    ASM-LEN {: k:n at:n :}
-   ASM-SINK at k + VEC:ENSURE
+   ASM-SINK at k + VEC:ENSURE-N
    ASM-SINK VEC:SPAN at SPAN:SKIP SPAN:$ STR:DATA ;
 
 \ The bytes DATA-AFTER, lays at the label after the code unit that names them,
@@ -547,7 +547,7 @@ public
    NEND @ 0 ?do i ?END loop
    ranges k MOVE-CODE
    MOVE-SITES MOVE-ENDS MOVE-LABELS
-   ASM-SINK ASM-LEN MOVED VEC:RESIZE
+   ASM-SINK ASM-LEN MOVED VEC:RESIZE-N
    BELOW-RELEASE ;
 
 ;using

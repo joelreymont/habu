@@ -121,7 +121,7 @@ variable LINKED                       \ nonzero once this unit calls
 
 : W32+ ( n ^VEC:vector<u8> -- ) {: w:n v:^ :}
    v VEC:COUNT {: at:n :}
-   v at INSN + VEC:ENSURE
+   v at INSN + VEC:ENSURE-N
    w  v at VEC:AT  LE:U32! ;
 
 : W ( n -- ) RAW W32+ ;

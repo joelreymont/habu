@@ -758,8 +758,8 @@ STRUCTURE syntax DERIVE addr
    interns INTERNS-NEWEST @ SLOTS-FROM interns INTERNS-SLOTS @ max {: size:n :}
    interns INTERNS-ARENA @ ARENA:ALLOCATOR {: al:^ :}
    al [type] intern-table ALLOC:NEW {: t:^ :}
-   al 0 [type] u32 VEC:NEW dup size VEC:RESIZE t INTERN-TABLE-INDEXES !
-   al 0 [type] n VEC:NEW dup size VEC:RESIZE t INTERN-TABLE-HASHES !
+   al 0 [type] u32 VEC:NEW dup size VEC:RESIZE-N t INTERN-TABLE-INDEXES !
+   al 0 [type] n VEC:NEW dup size VEC:RESIZE-N t INTERN-TABLE-HASHES !
    interns INTERNS-NEWEST @ t INTERN-TABLE-OLDER !
    t NULLABLE:SOME interns INTERNS-NEWEST ! t ;
 

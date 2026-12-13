@@ -327,9 +327,9 @@ variable BEFORE-CAP
    o 1 = if r 1+  r 2 * 1+ exit then
    r 2 * 2 +  r 4 * 3 + ;
 
-: DRAWN-COUNT ( ^VEC:vector<t> -- n )
+: DRAWN-COUNT ( ^VEC:vector<t> -- u32 )
    VEC:CAP 3 PROP:RND% BAND {: lo:n hi:n :}
-   hi lo - 1+ PROP:RND% lo +  MOST min ;
+   hi lo - 1+ PROP:RND% lo +  MOST min >U32 ;
 
 : OP-SET ( ^VEC:vector<t> n -- bool )
    {: v:^ w:n :}
@@ -352,21 +352,21 @@ variable BEFORE-CAP
 
 : OP-RESIZE ( ^VEC:vector<t> n -- bool )
    {: v:^ w:n :}
-   v DRAWN-COUNT {: k:n :}
+   v DRAWN-COUNT {: k:u32 :}
    s" RESIZE " k PROP:NOTE-N
    v k VEC:RESIZE  k w * MODEL-RESIZE
    v k STAYED? ;
 
 : OP-ENSURE ( ^VEC:vector<t> n -- bool )
    {: v:^ w:n :}
-   v DRAWN-COUNT {: k:n :}
+   v DRAWN-COUNT {: k:u32 :}
    s" ENSURE " k PROP:NOTE-N
    v k VEC:ENSURE  k w *  MODEL-LEN @ max MODEL-RESIZE
    v k STAYED? ;
 
 : OP-RESERVE ( ^VEC:vector<t> n -- bool )
    {: v:^ w:n :}
-   v DRAWN-COUNT {: k:n :}
+   v DRAWN-COUNT {: k:u32 :}
    s" RESERVE " k PROP:NOTE-N
    v k VEC:RESERVE
    v VEC:CAP k >=  v k STAYED?  and ;
@@ -374,7 +374,7 @@ variable BEFORE-CAP
 : OP-EXTEND ( ^VEC:vector<t> n -- bool )
    {: v:^ w:n :}
    v VEC:COUNT {: old:n :}
-   v DRAWN-COUNT old - 0 max {: k:n :}
+   v DRAWN-COUNT old - 0 max >U32 {: k:u32 :}
    s" EXTEND " k PROP:NOTE-N
    v k VEC:EXTEND span> {: at:^ len:n :}
    old k + w * MODEL-RESIZE
@@ -383,7 +383,7 @@ variable BEFORE-CAP
 
 : OP-TRIM ( ^VEC:vector<t> n -- bool )
    {: v:^ w:n :}
-   v DRAWN-COUNT {: k:n :}
+   v DRAWN-COUNT {: k:u32 :}
    s" TRIM " k PROP:NOTE-N
    v k VEC:TRIM
    v VEC:CAP  k v VEC:COUNT max  = ;
@@ -402,7 +402,7 @@ variable BEFORE-CAP
 \ MAKE-ROOM of an address in the old block, its end included, or outside it.
 : OP-MAKE-ROOM ( ^VEC:vector<t> n -- bool )
    {: v:^ w:n :}
-   v DRAWN-COUNT {: k:n :}
+   v DRAWN-COUNT {: k:u32 :}
    v VEC:CAP w * {: held:n :}
    held 1+ PROP:RND% {: off:n :}
    2 PROP:RND% 0= {: inside:bool :}
@@ -461,20 +461,20 @@ variable BEFORE-CAP
    repeat drop true ;
 
 \ A case's vector starts with up to eight zeroed elements and room for them.
-: FRESH ( -- n )
+: FRESH ( -- u32 )
    0 MOVER-TOP !  0 MODEL-LEN !
-   9 PROP:RND% {: k:n :}
+   9 PROP:RND% >U32 {: k:u32 :}
    s" NEW " k PROP:NOTE-N
    k ;
 
 : U8-OK? ( -- bool )
-   s" u8: " PROP:NOTE  FRESH {: k:n :}
+   s" u8: " PROP:NOTE  FRESH {: k:u32 :}
    MOVER k [type] u8 VEC:NEW {: v:^ :}
    k MODEL-RESIZE
    v 1 SAME?  v VEC:CAP k =  and  [: v U8-STEP ;] RUN-OPS  and ;
 
 : N-OK? ( -- bool )
-   s" n: " PROP:NOTE  FRESH {: k:n :}
+   s" n: " PROP:NOTE  FRESH {: k:u32 :}
    MOVER k [type] n VEC:NEW {: v:^ :}
    k CELL * MODEL-RESIZE
    v CELL SAME?  v VEC:CAP k =  and  [: v N-STEP ;] RUN-OPS  and ;

@@ -1078,7 +1078,7 @@ variable CAPPED-TAKEN
       closed OF drop 0 false ENDOF
       failed OF drop 0 false ENDOF
    ;MATCH {: got:n more:bool :}
-   RES @ old got + VEC:RESIZE
+   RES @ old got + VEC:RESIZE-N
    more ;
 
 

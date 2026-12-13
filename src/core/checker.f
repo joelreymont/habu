@@ -4098,11 +4098,9 @@ EXPORT BOOT:TYPES-WL
 : INT-WIDENS? ( n n -- bool ) {: got:n want:n :}
    got want = IF RES-TRUE EXIT THEN
    got INT-FAM? want INT-FAM? and 0= IF RES-FALSE EXIT THEN
-   got CC-N = IF RES-TRUE EXIT THEN
-   want CC-N = IF RES-TRUE EXIT THEN
+   want CC-N =  want CC-CELL = or IF RES-TRUE EXIT THEN
+   got CC-N =  got CC-CELL = or IF RES-FALSE EXIT THEN
    got CT-WIDTH@ want CT-WIDTH@ <= 0= IF RES-FALSE EXIT THEN
-   got CT-SIGN@ CS-GENERIC = IF RES-TRUE EXIT THEN
-   want CT-SIGN@ CS-GENERIC = IF RES-TRUE EXIT THEN
    got CT-SIGN@ want CT-SIGN@ = IF RES-TRUE EXIT THEN
    got CT-SIGN@ CS-UNSIGNED = want CT-SIGN@ CS-SIGNED = and
    got CT-WIDTH@ want CT-WIDTH@ < and ;
@@ -4114,8 +4112,8 @@ EXPORT BOOT:TYPES-WL
 : INT-OF ( n -- n ) dup TAG T-CON = IF PAY dup CT-INT? IF EXIT THEN THEN drop 0 ;
 
 : UNIFY-WIDEN? ( -- bool )
-   INPUT-KIND? IF RES-TRUE EXIT THEN
-   UNIFY-KIND @ UK-COERCE = ;
+   INPUT-KIND?  UNIFY-KIND @ UK-COERCE = or IF RES-TRUE EXIT THEN
+   UNIFY-KIND @ UK-LOOP =  CUR-QUOT @ 0= and ;
 
 : LIT-HI ( n -- n ) {: code:n :}
    code CC-U8 =  code CC-CHAR =  or IF 255 EXIT THEN
@@ -4155,10 +4153,12 @@ variable MOVE-TRY
    CUR-STRICT @ 0 <> IF RES-FALSE EXIT THEN
    UNIFY-WIDEN? IF
       t2 PAY LIT-FITS? 0= IF RES-FALSE EXIT THEN
-      t1 PAY t2 PAY MOVE-TRY @ IF INT-BELOW? ELSE INT-WIDENS? THEN EXIT
+      MOVE-TRY @ IF t1 PAY t2 PAY INT-BELOW? EXIT THEN
+      t1 PAY CC-N =  CUR-LIT @ 0<> and IF
+         t2 PAY INT-FAM?  t2 PAY CC-ADDR <> and IF RES-TRUE EXIT THEN
+      THEN
+      t1 PAY t2 PAY INT-WIDENS? EXIT
    THEN
-   t1 PAY CC-N = t2 PAY INT-FAM? and IF RES-TRUE EXIT THEN
-   t2 PAY CC-N = t1 PAY INT-FAM? and IF RES-TRUE EXIT THEN
    RES-FALSE ;
 
 : ATOM-OK? ( n n -- bool ) {: t1:n t2:n :}
@@ -9203,8 +9203,19 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    a T-RES b T-RES = IF a PLACE-OF b PLACE-OF = IF a b EXIT THEN THEN
    a 1 OWN-TERM  b 1 OWN-TERM ;
 
+\ The concrete integer cell a join keeps on both arms; 0 for other types.
+\ Rank breaks n/cell's representation tie; numeric code breaks equal-width
+\ aliases' tie, so interchanging arms does not change the result.
+: JOIN-INTEGER ( n n -- n ) {: a:n b:n :}
+   a T-RES INT-OF {: ac:n :}
+   b T-RES INT-OF {: bc:n :}
+   ac 0=  bc 0= or IF 0 EXIT THEN
+   ac bc INT-BELOW?  bc ac INT-BELOW? and IF ac bc min MK-CON EXIT THEN
+   ac bc 0 INT-JOIN dup 0<> IF MK-CON THEN ;
+
 \ CELL-COPIES, each copy keeping a number's fact as LIT-MEET does.
 : CELL-MEETS ( n n -- n n ) {: a:n b:n :}
+   a T-RES b T-RES <> IF a b JOIN-INTEGER dup 0<> IF dup EXIT THEN drop THEN
    a b CELL-COPIES {: at:n bt:n :}
    at b LIT-MEET  bt a LIT-MEET ;
 
@@ -28031,10 +28042,22 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    LOC-CAP-HEAD @ idx cells LOCVAL + ! ;
 
 
+\ A concrete integer local is a consumer, like a typed input. Keep the
+\ occurrence's literal proof, and do not alter compound term comparison.
+: LOC-SCALAR-FIT? ( n n -- bool ) {: gi:n idx:n :}
+   gi XG-TERM0@ {: got:n :}
+   idx cells LOCTV + @ {: want:n :}
+   got T-RES INT-OF {: gc:n :}
+   want T-RES INT-OF {: wc:n :}
+   gc wc =  gc 0= or  wc 0= or IF got want UNIFY EXIT THEN
+   FRESH MK-ROW {: tail:n :}
+   XG-START gi cells + @ XG-NODE @ tail P-COPY
+   want T-RES tail MK-PUSH UNIFY-COERCE ;
+
 : LOC-SCALAR-BIND ( n n -- )
    {: gi:n idx:n :}
    1 LAYOUT-XPORT !
-   gi XG-TERM0@  idx cells LOCTV + @  UNIFY
+   gi idx LOC-SCALAR-FIT?
    0 LAYOUT-XPORT !
    dup 0=  FAILSET @ 0=  and  OK @ and  IF
       idx cells LOCTV + @ FRESH MK-ROW MK-PUSH

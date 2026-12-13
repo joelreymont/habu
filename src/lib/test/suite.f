@@ -218,7 +218,7 @@ defer RUNNER ( str -- )
 : ARG-WRITE ( str -- ) {: s:str :}
    s STR:LEN 0 < if E-STR-BOUNDS throw then
    ARG-VEC VEC:COUNT {: off:n :}
-   ARG-VEC off cell + VEC:RESIZE
+   ARG-VEC off cell + VEC:RESIZE-N
    s STR:LEN off ARG-AT LE:U64!
    s ARG-VEC VEC:APPEND ;
 

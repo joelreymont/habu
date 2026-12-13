@@ -323,7 +323,7 @@ variable BEFORE-U
 
 : PAGE! ( -- )
    MOD MOD-U @ >str FS:FILE-SIZE {: wu:n :}
-   BYTES WASM !  WASM @ wu VEC:ENSURE
+   BYTES WASM !  WASM @ wu VEC:ENSURE-N
    WASM @ VEC:BYTES {: w:str :}
    MOD MOD-U @ >str w STR:DATA w STR:LEN FS:READ-ALL
    w STR:LEN <> if E-FS-IO throw then

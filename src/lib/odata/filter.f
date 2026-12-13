@@ -221,7 +221,7 @@ STRUCTURE scopes
    p s bind RESOLVE-PATH
    v VEC:BYTES n0 TAIL$ {: r:str :}
    r PATH? if r q execute then
-   v n0 VEC:RESIZE ;
+   v n0 VEC:RESIZE-N ;
 
 : SKIP-BLANKS ( str n -- n ) [: BLANK? ;] SKIP ;
 
@@ -301,8 +301,8 @@ STRUCTURE scopes
 
 : CLOSE ( str n scopes -- n ) {: t:str i:n s:scopes :}
    s ENTRIES 0= if i UNMATCHED then
-   s SCOPE-OPENS dup VEC:COUNT 1- VEC:RESIZE
-   s SCOPE-TEXT  s s ENTRIES BOUNDARY  VEC:RESIZE
+   s SCOPE-OPENS dup VEC:COUNT 1- VEC:RESIZE-N
+   s SCOPE-TEXT  s s ENTRIES BOUNDARY  VEC:RESIZE-N
    i 1+ ;
 
 \ The token at i that is no name: punctuation, a string, a number, `$it` or

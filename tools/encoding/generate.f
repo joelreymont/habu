@@ -237,8 +237,8 @@ CODEGEN:BUFFER PATH
    s STR:LEN 0 ?do s STR:DATA i + c@ STR:ASCII-UPPER OUT-BYTE loop ;
 
 \ A variant is the encoding's name with `_` as `-`.
-: VARIANT-BYTE ( str n -- n ) {: s:str at:n :}
-   s STR:DATA at + c@ dup UNDERSCORE = if drop HYPHEN then ;
+: VARIANT-BYTE ( str n -- u8 ) {: s:str at:n :}
+   s STR:DATA at + c@ dup UNDERSCORE = if drop HYPHEN >U8 then ;
 
 \ The variant, lower case.
 : OUT-VARIANT ( str -- ) {: s:str :}

@@ -48,7 +48,7 @@ create LIST-BUF LIST-BYTES allot
 
 : PIN ( n -- ) {: cpu:n :}
    MASK-BYTES 0 ?do 0 ONE-CPU i + c! loop
-   1 cpu 7 and lshift  ONE-CPU cpu 3 rshift + c!
+   1 cpu 7 and lshift >U8  ONE-CPU cpu 3 rshift + c!
    0 MASK-BYTES ONE-CPU AFFINITY! 0 T= ;
 
 : PATH ( str -- str ) {: name:str :}

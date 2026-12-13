@@ -878,7 +878,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 \ A jcc rel8 over the code emitted until FWD8-LAND, whose distance it writes;
 \ that code is fixed bytes, which placement never splits.
 : FWD8 ( condition -- n ) 0 >REL SINK ENC-JCC-REL8  HERE-OFF ;
-: FWD8-LAND ( n -- ) {: at:n :}  HERE-OFF at -  SINK at 1- VEC:AT c! ;
+: FWD8-LAND ( n -- ) {: at:n :}  HERE-OFF at - >U8  SINK at 1- VEC:AT c! ;
 
 \ Bit 63 set: the record to rdi and its cell 0, the code, to rax; at or above CP (r15) a
 \ serialize. No mark: a fetch's return point, or a #GP's ff d0 at `call rax`, names this word.
