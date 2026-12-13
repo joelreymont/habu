@@ -297,9 +297,13 @@ STRUCTURE side DERIVE addr
 
 : BASE-PARAM ( JSON:value ^VEC:vector<PG:parameter> ^ARENA:arena -- )
    {: p:JSON:value params:^ a:^ :}
-   p s" /0" ITEM JSON:>N {: oid:n :}
+   p s" /0" ITEM {: o:JSON:value :}
+   o JSON:>N {: oid:n :}
+   oid 0 < oid $FFFFFFFF > or if
+      o s" a parameter's OID" s" write each OID as a PostgreSQL type OID, 0 to 4294967295" JSON:REJECT
+   then
    p s" /1" ITEM a VALUE-OF {: value:option<str> :}
-   oid value PG-PARAMETER:MAKE params VEC:PUSH ! ;
+   oid >U32 value PG-PARAMETER:MAKE params VEC:PUSH ! ;
 
 : BASE-COMPILED ( JSON:value ^side ^ARENA:arena -- )
    {: v:JSON:value s:^ a:^ :}
@@ -687,7 +691,7 @@ STRUCTURE scan DERIVE addr
    sc SCAN-OPENS @ {: opens:^ :}
    opens VEC:COUNT {: k:n :}
    k 0 > if
-      opens k 1- VEC:AT @ sc SCAN-DEPTH @ = if opens k 1- VEC:RESIZE then
+      opens k 1- VEC:AT @ sc SCAN-DEPTH @ = if opens k 1- VEC:RESIZE-N then
    then
    -1 sc SCAN-DEPTH +! ;
 
