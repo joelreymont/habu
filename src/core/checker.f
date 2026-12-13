@@ -12392,7 +12392,6 @@ variable FAM-K
 : DIGIT? {: c :} c 47 > c 58 < and ;
 
 : LOWER? {: c :} c 96 > c 123 < and ;
-variable NRES  variable NDI  variable NDH
 0 constant SGBAD-SYNTAX-KIND
 1 constant SGBAD-UNKNOWN-KIND
 2 constant SGBAD-BAREPTR-KIND
@@ -12543,35 +12542,36 @@ variable NPBAD-TERM          \ resolved sealed-family term (kind 0), for family 
 
 : HEXD? {: c :} c DIGIT?  c 96 > c 103 < and or  c 64 > c 71 < and or ;
 
-\ int literal: d+ | -d+ | $h+ | -$h+ (the engine's number tokens)
-: ALLDIG? {: s:str :}
+\ A token's number class: NUM-INT for an int literal, d+ | -d+ | $h+ | -$h+
+\ (the engine's number tokens); NUM-REAL for a float literal, -?d*.d+ alone; else
+\ NUM-NONE. A decimal out of range keeps its shape, so it stays a number.
+0 constant NUM-NONE
+1 constant NUM-INT
+2 constant NUM-REAL
+
+\ The first index at or past i whose byte is no digit, hex ones when hex.
+: DIGITS-END ( ^u8 n n bool -- n ) {: a:^ u:n i:n hex:bool :}
+   i BEGIN dup u < WHILE
+      dup a + c@  hex IF HEXD? ELSE DIGIT? THEN  0= IF EXIT THEN
+      1 +
+   REPEAT ;
+
+\ Whether the bytes from i to the end are one or more digits.
+: DIGITS-TAIL? ( ^u8 n n bool -- bool ) {: a:^ u:n i:n hex:bool :}
+   i u <  a u i hex DIGITS-END u =  and ;
+
+\ One scan, which stops at the first byte no number has there.
+: NUM-CLASS ( str -- n ) {: s:str :}
    s STR:DATA s STR:LEN {: a u :}
-   0 NDI !  0 NDH !
-   u 0 > IF a c@ 45 = IF 1 NDI ! THEN THEN
-   u NDI @ > IF a NDI @ + c@ 36 = IF NDI @ 1 + NDI !  1 NDH ! THEN THEN
-   u NDI @ - 0 > 0= IF 0 NRES ! ELSE -1 NRES !
-     NDI @ BEGIN dup u < WHILE
-       NDH @ IF dup a + c@ HEXD? 0= IF 0 NRES ! THEN
-       ELSE dup a + c@ DIGIT? 0= IF 0 NRES ! THEN THEN
-       1 + REPEAT drop THEN
-   NRES @ ;
-
-\ Float literal shape -?d*.d+ alone: a decimal out of range keeps the shape,
-\ so it stays claimed.
-: FLODIG-CHAR ( n bool u8 -- n bool )
-   {: dots:n valid:bool c:u8 :}
-   c 46 = IF dots 1 + valid dots 0= and EXIT THEN
-   dots valid c 47 > c 58 < and and ;
-
-: FLODIG? ( str -- bool )
-   {: s:str :}
-   s STR:LEN 2 < IF RES-FALSE EXIT THEN
-   0 RES-TRUE s STR:DATA c@ 45 = IF 1 ELSE 0 THEN
-   BEGIN dup s STR:LEN < WHILE
-      dup >r s STR:DATA swap + c@ FLODIG-CHAR r> 1 +
-   REPEAT drop
-   swap 1 = and
-   s STR:DATA s STR:LEN 1 - + c@ 46 = IF drop RES-FALSE THEN ;
+   u 0 > IF a c@ 45 = IF 1 ELSE 0 THEN ELSE 0 THEN {: i :}
+   i u < 0= IF NUM-NONE EXIT THEN
+   a i + c@ 36 = IF
+      a u i 1 + RES-TRUE DIGITS-TAIL? IF NUM-INT ELSE NUM-NONE THEN EXIT
+   THEN
+   a u i RES-FALSE DIGITS-END {: e :}
+   e u = IF NUM-INT EXIT THEN
+   a e + c@ 46 <> IF NUM-NONE EXIT THEN
+   a u e 1 + RES-FALSE DIGITS-TAIL? IF NUM-REAL ELSE NUM-NONE THEN ;
 
 1 constant PE-ACTIVE
 2 constant PE-TRUSTED-ONLY       \ prim is a trust boundary: rejected from CHECKED code, TRUSTED: only
@@ -20404,8 +20404,8 @@ package CHECKER-RESOLVE
 EXPORT CHECK:CHECKER-QUALIFIED?
 EXPORT CHECK:CHECKER-QTAIL$
 EXPORT CHECK:ARENA-BYTES-ENSURE
-EXPORT CHECK:ALLDIG?
-EXPORT CHECK:FLODIG?
+EXPORT CHECK:NUM-CLASS
+EXPORT CHECK:NUM-NONE
 
 \ The packages the verified source sealed: the verifier does not run
 \ seal-package, so their records carry no DNAME-SEALED flag.
@@ -20550,7 +20550,7 @@ TOP-KEYWORDS-SPLIT
    s" give the definition a name that does not read as a number" REJECTION:EMIT-STR ;
 
 : NAME-NUMERIC? ( str -- bool ) {: s:str :}
-   s ALLDIG? 0 <>  s FLODIG? or ;
+   s NUM-CLASS NUM-NONE <> ;
 
 \ A name's tail past its one inner colon; a name with none, an edge one or
 \ more than one stays whole, so `:}` and `foo:` are judged as written.
@@ -22747,6 +22747,7 @@ SCRATCH{
 variable FIELD-LOAN-PENDING
 }SCRATCH
 variable TOK-SYM   variable TOK-CTL   variable TOK-DONE
+variable TOK-NUM        \ NUM-CLASS of the token, taken where TOK-DONE clears
 variable TOK-IMM        \ BIND-IMM of the token's binding
 variable TOK-LIVE-REC
 variable TOK-DEAD
@@ -26007,22 +26008,23 @@ EXPORT CHECKER-TAPE:K-INT
 
 EXPORT CHECKER-TAPE:K-REAL
 
-\ A token with a number's shape whose value is out of range, which the load
-\ cannot compile either.
-: LITERAL-RANGE? ( str -- bool )
-   {: s:str :}
-   s ALLDIG?  s FLODIG?  or 0= IF RES-FALSE EXIT THEN
+\ A token of number class num (NUM-CLASS) whose value is out of range, which
+\ the load cannot compile either.
+: LITERAL-RANGE? ( str n -- bool )
+   {: s:str num:n :}
+   num NUM-NONE = IF RES-FALSE EXIT THEN
    s NUMERAL:READ drop nip nip 0= ;
 
 : LITERAL-TOK? ( str -- bool )
    {: s:str :}
-   s LITERAL-RANGE? IF
+   TOK-NUM @ {: num:n :}
+   s num LITERAL-RANGE? IF
       MD-LITERAL-RANGE MDIAG-COMPILE!  0 OK !  -1 FAILSET !  RES-TRUE EXIT
    THEN
-   s ALLDIG? IF
+   num NUM-INT = IF
       s INTEGER-LITERAL-ADMITTED? drop INT-STEP  RES-TRUE EXIT
    THEN
-   s FLODIG? IF
+   num NUM-REAL = IF
       s FLOAT-LITERAL-ADMITTED? drop
       K-REAL swap 0 EVENT!  STEP-R-OUT  RES-TRUE EXIT
    THEN
@@ -27131,7 +27133,7 @@ EXPORT CHECKER-ITEMS:POSTPONED-REC
    {: s:str :}
    TOK-DONE @ IF EXIT THEN
    BIND-CLEAR
-   s ALLDIG?  s FLODIG?  or IF EXIT THEN
+   TOK-NUM @ NUM-NONE <> IF EXIT THEN
    BIND-START
    TSTART @ s STR:LEN POSTPONED-REC MATCH nullable
       none OF s TOK-SPELL-A @ TOK-SPELL-U @ >str CHECKER-BIND-WHY ENDOF
@@ -27163,7 +27165,7 @@ EXPORT CHECKER-TAPE:K-NAME
 \ before judgment or publication can change the active name.
 : BIND-SOURCE-CALL ( str -- ) {: s:str :}
    s BIND-TOK
-   s ALLDIG? s FLODIG? or IF EXIT THEN
+   TOK-NUM @ NUM-NONE <> IF EXIT THEN
    TOK-REC @ FOUND>INDEX {: ix:n :}
    K-NAME ix 0 EVENT!
    ix 0< IF RS-KEYWORD THEN
@@ -32743,7 +32745,7 @@ variable POST-A0
 \ with; DO-TOK-TAIL keeps the literal recorded here only when the step rejects.
 : DO-TOK-HEAD ( str -- bool n n n )
    {: s:str :}
-   0 CALL-HIT !  0 TOK-DONE !  0 BWIN-HIT !
+   0 CALL-HIT !  0 TOK-DONE !  s NUM-CLASS TOK-NUM !  0 BWIN-HIT !
    NULLABLE:NONE TOK-ABI-EFF !  0 TOK-ABI-DONE !
    s STR:DATA TOK-SPELL-A !  s STR:LEN TOK-SPELL-U !  0 CREJECT !  0 CRTGT !
    0 CUSING !  -1 USING-HOLD !
@@ -32975,12 +32977,12 @@ variable ARMED   0 ARMED !
    is SCAN-XT
    1 SET ! ;
 
-EXPORT CHECK:ALLDIG?
 EXPORT CHECK:EV-LO
 EXPORT CHECK:EV-N
 EXPORT CHECK:EV-P
-EXPORT CHECK:FLODIG?
 EXPORT CHECK:NAV-CELL
+EXPORT CHECK:NUM-INT
+EXPORT CHECK:NUM-REAL
 EXPORT CHECK:REC-OFF
 EXPORT CHECK:REC-RESET
 EXPORT CHECK:REC-STEP
@@ -33000,11 +33002,11 @@ EXPORT CHECK:TKF
 : ADVANCE ( -- )
    REC-STEP ;
 
-\ It asks the two predicates DO-TOK's own literal step asks, so the tape cannot
-\ disagree with the checker about what a literal is.
-: KIND ( str -- n ) {: s:str :}
-   s ALLDIG? IF K-INT EXIT THEN
-   s FLODIG? IF K-REAL EXIT THEN
+\ The kind of a token of number class num, the class DO-TOK's own literal step
+\ reads, so the tape cannot disagree with the checker about what a literal is.
+: KIND ( n -- n ) {: num:n :}
+   num NUM-INT = IF K-INT EXIT THEN
+   num NUM-REAL = IF K-REAL EXIT THEN
    K-NAME ;
 
 : SCAN-TOKEN ( str -- ) {: s:str :}
@@ -33014,9 +33016,10 @@ EXPORT CHECK:TKF
 \ bytes of text spanned, class, and whether it is the definition's name token
 \ (parsed by the outer interpreter before compiling starts). The spanned length
 \ equals the byte count for these three classes and is carried because the
-\ string class differs.
-: TOKEN ( str n n -- ) {: s:str off:n first:n :}
-   s off s STR:LEN  first 0 = IF s KIND ELSE K-NAME THEN  first TOKEN-XT
+\ string class differs. A token other than the name takes its class from its
+\ number class num.
+: TOKEN ( str n n n -- ) {: s:str off:n first:n num:n :}
+   s off s STR:LEN  first 0 = IF num KIND ELSE K-NAME THEN  first TOKEN-XT
    REC-STEP ;
 
 \ The kind an `s"`, `c"` or `."` payload compiles, read from its opener, the
@@ -33161,7 +33164,8 @@ EXPORT CHECKER-TAPE:TOKEN
 : SCAN-PEND-REPORT ( -- )
    IS-PEND @ 0= IF EXIT THEN
    0 IS-PEND !
-   IS-PEND-OFF @ TADDR  IS-PEND-U @ >str  IS-PEND-OFF @  0  TOKEN ;
+   IS-PEND-OFF @ TADDR  IS-PEND-U @ >str {: s:str :}
+   s  IS-PEND-OFF @  0  s NUM-CLASS  TOKEN ;
 
 EXPORT CHECKER-TAPE:K-CHAR
 EXPORT CHECKER-TAPE:STRING-KIND
@@ -33237,7 +33241,7 @@ EXPORT CHECKER-TAPE:INTEGER
       TYPE-LIT-DIGITS TYPE-LIT-U @ >str  TSTART @  TI @ TSTART @ -  INTEGER
       SCAN-PEND-REPORT EXIT
    THEN
-   TSTART @ TADDR  SCAN-U @ >str  TSTART @  SCAN-TOK0 @  TOKEN
+   TSTART @ TADDR  SCAN-U @ >str  TSTART @  SCAN-TOK0 @  TOK-NUM @  TOKEN
    SCAN-PEND-REPORT ;
 
 EXPORT CHECKER-TAPE:ARMED

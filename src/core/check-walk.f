@@ -2871,7 +2871,7 @@ variable SRC-DOES-MADE
 \ packages' private ones is rejected as its call is.
 : TOP-ANSWER ( str bool -- n )
    {: s:str runs:bool :}
-   runs  s LITERAL-RANGE?  and IF s REJECTION:LITERAL-RANGE  TOP-END EXIT THEN
+   runs  s s NUM-CLASS LITERAL-RANGE?  and IF s REJECTION:LITERAL-RANGE  TOP-END EXIT THEN
    s WALK {: sym:n why:n :}
    why 0 <> IF s why WALK-REJECT THEN
    sym HIDDEN-REC? {: hidden:bool :}
@@ -3525,7 +3525,7 @@ EXPORT CHECKER-REG:TS-PTR
    CHECK-CLEAR
    BROW @ SGDBASE !
    u TOKBUF-ENSURE  a TBASE !  u TBLEN !  0 TOK0 !  u TI !  0 TSTART !
-   0 CALL-HIT !  0 TOK-DONE !  0 BWIN-HIT !  0 STALE-HIT !
+   0 CALL-HIT !  0 TOK-DONE !  a u >str NUM-CLASS TOK-NUM !  0 BWIN-HIT !  0 STALE-HIT !
    NULLABLE:NONE TOK-ABI-EFF !  0 TOK-ABI-DONE !
    a TOK-SPELL-A !  u TOK-SPELL-U !  -1 USING-HOLD !
    a u >str TOKFOLD drop
@@ -4232,9 +4232,9 @@ package CHECK
 \ there, as a top step is (TOP-GUEST): it parses above the term pools' marks,
 \ and the parser's and recorder's cells, which the caller may hold, are saved
 \ and given back however the read ends. One read is open at a time.
-\ GUEST-POOLS saves 16 cells, GUEST-PARSER 42, GUEST-LATCHES 8; GUEST-POINTERS
+\ GUEST-POOLS saves 16 cells, GUEST-PARSER 40, GUEST-LATCHES 6; GUEST-POINTERS
 \ saves 10 pointers.
-16 42 + 8 +  constant GUEST-CAP
+16 40 + 6 +  constant GUEST-CAP
 10 constant GUEST-PTRS-CAP
 SCRATCH{
 create GUEST-SAVED GUEST-CAP cells allot
@@ -4283,7 +4283,6 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    RR-SHARED save GUEST-CELL  SL save GUEST-CELL  SI save GUEST-CELL  PKU save GUEST-CELL
    PKHAVE save GUEST-CELL  BIND-DEPTH save GUEST-CELL
    FAM-N save GUEST-CELL  FAM-I save GUEST-CELL  FAM-K save GUEST-CELL
-   NRES save GUEST-CELL  NDI save GUEST-CELL  NDH save GUEST-CELL
    SGBAD save GUEST-CELL  SGBAD-U save GUEST-CELL  SGBAD-KIND save GUEST-CELL
    SGBAD-AR-DECL save GUEST-CELL  SGBAD-AR-GOT save GUEST-CELL
    SGBAD-EXP-U save GUEST-CELL  SGBAD-USED save GUEST-CELL  SGBAD-LOCAL save GUEST-CELL
