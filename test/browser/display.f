@@ -66,6 +66,7 @@
 \ sends labels of none. Typed "still" sends nothing and holds none, so
 \ resizes draw nothing until the next draw. Typed "settled" states the last
 \ draw or svg settled, its shown mark 0; "shown" states it settled with the mark 7;
+\ "fault" states it settled with the mark 7 and a fault in its place;
 \ "rest" draws the last draw again, as a resize does, and states that draw
 \ settled in the same run; "blue-rest" sends "blue"'s image and states it
 \ settled with the mark 3 in the same run; "busy" states the view not
@@ -615,6 +616,7 @@ TYPED-VARIABLE SHOWN held
    s" still" IS? if HELD-NONE SHOWN ! exit then
    s" settled" IS? if 22 1 0 0 RECORD exit then
    s" shown" IS? if 22 1 7 0 RECORD exit then
+   s" fault" IS? if 22 1 7 1 RECORD exit then
    s" rest" IS? if REPAINT 22 1 0 0 RECORD exit then
    s" blue-rest" IS? if BLUE 22 1 3 0 RECORD exit then
    s" busy" IS? if 22 0 0 0 RECORD exit then
@@ -656,6 +658,8 @@ TYPED-VARIABLE SHOWN held
    s" settled-a" IS? if 22 2 0 0 RECORD exit then
    s" settled-b" IS? if 22 0 7 0 RECORD exit then
    s" settled-negative" IS? if 22 1 -1 0 RECORD exit then
+   s" settled-c" IS? if 22 1 0 2 RECORD exit then
+   s" settled-busy-c" IS? if 22 0 0 1 RECORD exit then
    s" ground" IS? if DOWN-FIT 0 GROUND exit then
    s" ground-none" IS? if 17 0 0 0 RECORD exit then
    s" ground-c" IS? if DOWN-FIT 1 GROUND exit then

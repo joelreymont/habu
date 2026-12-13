@@ -55,6 +55,8 @@ for (const [command, reason] of [
   ["settled-a", /settled a must be 0 or 1/],
   ["settled-b", /settled b must be zero when a is 0/],
   ["settled-negative", /a settled shown mark of -1, which must not be negative/],
+  ["settled-c", /settled c must be 0 or 1/],
+  ["settled-busy-c", /settled c must be zero when a is 0/],
   ["ground-c", /ground c must be zero/], ["ground-b", /a ground of 12 bytes, not 0, 40 or 84/],
   ["ground-outside", /outside the module/], ["ground-nan", /not all finite/],
 ]) {
@@ -1193,7 +1195,9 @@ async function browser() {
     // is done; "true" again from a later draw, kept once that draw is on
     // screen, until a settled names it. data-shown, the shown mark of the
     // settled record that a "false" is for, is kept while busy and follows a
-    // later settled's mark in rest. An svg and its settled in one run are
+    // later settled's mark in rest. data-fault is "true" while a settled
+    // states a fault in its mark's place, of the same mark included, and
+    // absent at a rest that states none. An svg and its settled in one run are
     // "true" until the image's decode() settles, held here until released.
     // The log keeps each aria-busy the page sets and each
     // onSubmittedWorkDone and decode() as it settles, before viewport.js's
@@ -1201,6 +1205,7 @@ async function browser() {
     async function rested() {
       const aria = "document.querySelector('#viewport').getAttribute('aria-busy')";
       const shown = "document.querySelector('#viewport').getAttribute('data-shown')";
+      const fault = "document.querySelector('#viewport').getAttribute('data-fault')";
       // A draw, as an SVG shows now and "rest" draws again what a resize would.
       await command("zero");
       assert.equal(await evaluate(aria), null,
@@ -1238,8 +1243,13 @@ async function browser() {
       await command("shown");
       assert.equal(await evaluate(aria), "false", "a settled of 1 naming a draw on screen rests");
       assert.equal(await evaluate(shown), "7", "a settled of 1 with b 7 sets data-shown 7");
+      assert.equal(await evaluate(fault), null, "a settled of c 0 sets no data-fault");
+      await command("fault");
+      assert.equal(await evaluate(shown), "7", "a fault keeps its mark");
+      assert.equal(await evaluate(fault), "true", "a settled of c 1 of the same mark sets data-fault");
       await command("settled");
       assert.equal(await evaluate(shown), "0", "a settled of another mark in rest sets it");
+      assert.equal(await evaluate(fault), null, "a settled of c 0 removes data-fault");
       await evaluate(`(() => {
         const decode = HTMLImageElement.prototype.decode;
         HTMLImageElement.prototype.decode = function () {

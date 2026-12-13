@@ -272,14 +272,16 @@
 //     positive i64 id. The host expands the bytes as DecompressionStream
 //     ("deflate-raw") does, natively and off the module's run, stopping as
 //     soon as they pass the limit, and answers one inflated event
-//   22 settled: a 0 or 1, c 0. With a 1 the module states that the last
-//     draw or svg before it in record order is settled: the view it shows is
-//     at rest until its next draw or svg or a settled of 0; one before any
-//     draw or svg is rejected. b is then its shown mark, a non-negative
-//     integer the module defines for what that settled view shows, 0 when it
-//     has none. With a 0, b 0, it states the view busy until a later settled
-//     of 1. A host with a screen marks the view at rest, showing that mark,
-//     once that draw or svg is on screen
+//   22 settled: a 0 or 1, c 0 or 1. With a 1 the module states that the
+//     last draw or svg before it in record order is settled: the view it
+//     shows is at rest until its next draw or svg or a settled of 0; one
+//     before any draw or svg is rejected. b is then its shown mark, a
+//     non-negative integer the module defines for what that settled view
+//     shows, 0 when it has none, and c 1 when the view shows a fault the
+//     module met for that mark in its place, else 0. With a 0, b 0 and c 0,
+//     it states the view busy until a later settled of 1. A host with a
+//     screen marks the view at rest, showing that mark and whether it is a
+//     fault, once that draw or svg is on screen
 // A post or request is answered for every HTTP status. Request, rpc, read,
 // pick, occlude and inflate records are tagged. A host that takes tagged records, or
 // fetches and posts from a run that throws, provides error(error): the first
@@ -513,8 +515,8 @@ export class Module {
   // section(null) for none,
   // text(string), tree(tree, reveal) with the record's checked object and c
   // as a number, toolbar(entries), svg(copiedBytes),
-  // input(enabled), settled(rest, mark) for a settled record, rest true for
-  // a 1 and mark its b, a bigint,
+  // input(enabled), settled(rest, mark, fault) for a settled record, rest
+  // true for a 1, mark its b, a bigint, and fault true for a c of 1,
   // size() -> [width, height] of the drawing buffer, and ratio() -> device
   // pixels per CSS pixel in thousandths, an integer of at least 1; 1000 for a
   // host with no screen.
@@ -1024,15 +1026,16 @@ export class Module {
     }
   }
 
-  // A settled of 1, the last draw or svg settled with its shown mark b, or
-  // of 0, the view busy.
+  // A settled of 1, the last draw or svg settled with its shown mark b, a
+  // fault in its place when c is 1, or of 0, the view busy.
   settled(a, b, c) {
-    if (c !== 0n) throw new Error("settled c must be zero");
     if (a !== 0n && a !== 1n) throw new Error("settled a must be 0 or 1");
+    if (c !== 0n && c !== 1n) throw new Error("settled c must be 0 or 1");
     if (a === 0n && b !== 0n) throw new Error("settled b must be zero when a is 0");
+    if (a === 0n && c !== 0n) throw new Error("settled c must be zero when a is 0");
     if (b < 0n) throw new RangeError(`a settled shown mark of ${b}, which must not be negative`);
     if (a === 1n && !this.shown) throw new RangeError("settled before any draw or svg");
-    this.host.settled(a === 1n, b);
+    this.host.settled(a === 1n, b, c === 1n);
   }
 
   // A tree's object, decoded by jsonValue, checked member by member and entry

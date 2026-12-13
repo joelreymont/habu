@@ -36,12 +36,14 @@
 //                          its size then, so labels follow a resize the module
 //                          draws nothing after; [] before the first draw and
 //                          while an SVG shows
-//   onBusy(busy, mark)     each change of mount's rest machine (below): true
-//                          on entering busy; false on entering rest, or in
-//                          rest on a settled record of another mark, with the
-//                          shown mark (turn.js record 22) of the settled
-//                          record that rest is for, a bigint; never called
-//                          for a module that sends no settled record
+//   onBusy(busy, mark, fault) each change of mount's rest machine (below):
+//                          true on entering busy; false on entering rest, or
+//                          in rest on a settled record of another mark or
+//                          fault, with the shown mark (turn.js record 22) of
+//                          the settled record that rest is for, a bigint, and
+//                          whether it shows a fault in that mark's place;
+//                          never called for a module that sends no settled
+//                          record
 //
 //   viewport.post(event)   { kind: "typed", text }, { kind: "control", key,
 //                          act }, { kind: "scrolled", first, count }, { kind:
@@ -1882,21 +1884,24 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
   //   rest  named is the last draw read, and it is on screen
   // Inputs: a draw, a settled record and a draw on screen; each runs mark,
   // which enters busy or rest by those numbers, telling onBusy of a change
-  // and, in rest, of a settled record's new shown mark. none is left only by
+  // and, in rest, of a settled record's new shown mark or fault. none is left only by
   // settled, and never entered again.
   let read = 0; // the draws read
   let named = 0; // the draw the latest settled of 1 names, -1 after a
                  // settled of 0, 0 in none
   let shows = 0n; // the shown mark of the latest settled of 1
+  let faults = false; // and whether it shows a fault in that mark's place
   let screened = 0; // the latest draw on screen
   let said; // what onBusy last had: undefined in none, true in busy, the shown mark in rest
+  let saidFault = false; // and, in rest, its fault
   const mark = () => {
     if (named === 0) return;
     const now = read !== named || screened !== named ? true : shows;
-    if (now === said) return;
+    if (now === said && (now === true || faults === saidFault)) return;
     said = now;
+    saidFault = faults;
     if (now === true) onBusy(true);
-    else onBusy(false, now);
+    else onBusy(false, now, faults);
   };
   // Draw n is on screen. Made here, outside the try below, so the renderer's
   // closures, which a device outliving dispose keeps, reach no block variable
@@ -2065,9 +2070,9 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
         place();
         mark();
       }),
-      settled: live((rest, b) => {
+      settled: live((rest, b, fault) => {
         named = rest ? read : -1;
-        if (rest) shows = b;
+        if (rest) [shows, faults] = [b, fault];
         mark();
       }),
       labels: live((held) => {

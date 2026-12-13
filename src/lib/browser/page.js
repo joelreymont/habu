@@ -39,10 +39,16 @@ export function enable(enabled) {
 // Whether the view is busy or at rest (viewport.js onBusy), as #viewport's
 // aria-busy, which a page that drives the view waits on before it reads the
 // view, and at rest the shown mark of what it shows (turn.js record 22), as
-// #viewport's data-shown, set first and kept while busy; aria-busy is absent
-// until the first call, and data-shown until the first at rest.
-export function busy(state, mark) {
-  if (!state) frame.setAttribute("data-shown", String(mark));
+// #viewport's data-shown, and while it shows a fault in that mark's place,
+// #viewport's data-fault, "true", removed at a rest that shows none; both set
+// first and kept while busy. aria-busy is absent until the first call, and
+// data-shown until the first at rest.
+export function busy(state, mark, fault) {
+  if (!state) {
+    frame.setAttribute("data-shown", String(mark));
+    if (fault) frame.setAttribute("data-fault", "true");
+    else frame.removeAttribute("data-fault");
+  }
   frame.setAttribute("aria-busy", String(state));
 }
 
