@@ -339,6 +339,7 @@ EXPORT CHECK:TFAM-TYPE-SLOT-XT
 EXPORT CHECK:TFAM-WIDTH-SLOT-XT
 EXPORT CHECK:TFAM-WIDTH-XT
 EXPORT CHECK:TFM-EPOCH
+EXPORT CHECK:TFM-EPOCH+
 EXPORT CHECK:TKF
 EXPORT CHECK:TKFU
 EXPORT CHECK:TOKFOLD
@@ -599,11 +600,9 @@ private
 
 \ TFM-EPOCH dates the family facts memo (TFM, further down). Every event that can
 \ change a memoized answer moves it: the four mutators below, a variant or field
-\ record appended, the field commit watermark moving, and any rewind that retires a
-\ family, variant or field record. Records never change in place otherwise, so an
+\ record appended, the field commit watermark moving, any rewind that retires a
+\ family, variant or field record, and a store swap (STORES-OPEN, STORES-CLOSE). Records never change in place otherwise, so an
 \ answer stamped with the current epoch is still the answer a walk would give.
-
-: TFM-EPOCH+ ( -- ) TFM-EPOCH @ 1 + TFM-EPOCH ! ;
 
 \ --- field mutators.
 : TFAM-LAYOUT! ( n n -- ) {: id:n p:n :}

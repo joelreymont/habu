@@ -2452,9 +2452,10 @@ defer TFAM-CON-LIN-XT ( n -- bool )                     \ family schemas contain
 defer TFAM-MEMBERS-XT ( n -- n )                        \ layout term -> row of its field and variant payload types, instantiated over its args
 defer TFAM-LIN-N-XT ( n -- n )                         \ instantiated owning schema's linear capability count
 defer TFAM-MAY-LIN-XT ( n -- bool )                    \ possible ownership in an open schema
-\ Dates the families' facts: type-family.f moves it at each change that can alter
-\ one. It starts at 1 so a zeroed memo cell never looks current.
+\ Dates the families' facts: it moves at each change type-family.f makes that can alter
+\ one and at each store swap. It starts at 1 so a zeroed memo cell never looks current.
 variable TFM-EPOCH   1 TFM-EPOCH !
+: TFM-EPOCH+ ( -- ) TFM-EPOCH @ 1 + TFM-EPOCH ! ;
 defer CTOR-SYM?-XT ( n -- bool )                       \ symbol is a generated constructor (sum variant, product make/unmake)
 variable FIELD-FAM   -1 FIELD-FAM !              \ reserved family-id of the internal `field` ctor
 variable LOAN-FIELD-FAM -1 LOAN-FIELD-FAM !
@@ -16030,7 +16031,8 @@ EXPORT POINTER-STORAGE:DATA-CELL
    SYM-PKG-IX-DROP ;
 
 
-\ Two passes, since stores may share cells.
+\ Two passes, since stores may share cells. A swap moves TFM-EPOCH: the memos
+\ it dates key on content offsets and ids the other side's stores reuse.
 : STORES-OPEN ( n -- )
    HB-CEILING !
    ndict@ BUILD-FIRST !
@@ -16038,14 +16040,14 @@ EXPORT POINTER-STORAGE:DATA-CELL
    CELL-ENTRY-N @ 0 ?do i SAVE-CELL loop
    STORE-N @ 0 ?do i FRESH-STORE loop
    CELL-ENTRY-N @ 0 ?do i FRESH-CELL loop
-   DROP-INDEX ;
+   DROP-INDEX  TFM-EPOCH+ ;
 
 
 : STORES-CLOSE ( -- )
    STORE-N @ 0 ?do i DROP-STORE loop
    STORE-N @ 0 ?do i RESTORE-STORE loop
    CELL-ENTRY-N @ 0 ?do i RESTORE-CELL loop
-   DROP-INDEX ;
+   DROP-INDEX  TFM-EPOCH+ ;
 
 : SYM-ENSURE ( -- )
    SYM-N @ SYM-CAP-V @ < IF exit THEN
