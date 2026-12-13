@@ -24,7 +24,7 @@ package CODE-OWNER-CLI
 
    s 0 0= 0= ;
 
-: DIGIT ( n -- n ) {: c:n :}
+: DIGIT ( u8 -- n ) {: c:u8 :}
    c 48 >= c 57 <= and if c 48 - exit then
    c STR:ASCII-LOWER {: l:n :}
    l 97 >= l 102 <= and if l 87 - exit then
