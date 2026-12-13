@@ -478,7 +478,9 @@ $FF constant PARAMETER-BYTE
 
 \ Appends the call to the empty rel, each string a new parameter; its copies,
 \ below 0 where a parameter outgrows its literal, make its length and copies
-\ the call's bytes.
+\ the call's bytes. A plan made for the parameters' values, as PostgreSQL
+\ makes for an unnamed statement, sees them; a held statement's generic plan
+\ does not, and reads F without them.
 : +ROWS-CALL ( ^plan ^rel ^rows-call -- )
    {: plan v:^ c:^ :}
    c ROWS-CALL-TEXT @ {: f:str :}  c ROWS-CALL-STRINGS @ {: ss:^ :}
