@@ -1,0 +1,80 @@
+name: Diagnose Habu fault fixtures on the hosted runner
+on:
+  push:
+    branches: [ci/habu-crash-collector-qualification]
+permissions:
+  contents: read
+jobs:
+  kernel-fixtures:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        collector: [default, file-limit]
+    env:
+      QUALIFY_REF: 50dd85e718918cca40365abe430cd3c006c606e2
+      COLLECTOR: ${{ matrix.collector }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 50dd85e718918cca40365abe430cd3c006c606e2
+          persist-credentials: false
+      - name: Rebuild and verify the pinned candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$QUALIFY_REF"
+          mkdir -p bin
+          seed="$RUNNER_TEMP/hb-seed"
+          curl -fsSL --retry 3 https://github.com/joelreymont/habu/releases/download/v1.3.0/hb-linux-x86-64 -o "$seed"
+          printf 'c9d7bc269f7f7063b92ce93794910321969c4d5ddcb0d0b8ca8db4db1790c48a  %s\n' "$seed" | sha256sum -c -
+          chmod +x "$seed"
+          "$seed" --load tools/hb-build.f -- --engine -o bin/hb-g1 </dev/null
+          bin/hb-g1 --load tools/hb-build.f -- --engine -o bin/hb-g2 </dev/null
+          bin/hb-g2 --load tools/hb-build.f -- --engine -o bin/hb </dev/null
+          cmp bin/hb-g2 bin/hb
+          cmp bin/hb-g2.map bin/hb.map
+          sha256sum bin/hb bin/hb.map
+      - name: Run the real native fault tests and record crash state
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TMPDIR=$(mktemp -d "$RUNNER_TEMP/habu-crash-probe.XXXXXX")
+          old_pattern=$(sysctl -n kernel.core_pattern)
+          printf 'collector=%s original core_pattern=%s\n' "$COLLECTOR" "$old_pattern"
+          sysctl kernel.core_pipe_limit
+          uname -sr
+          ulimit -c 0
+          if [ "$COLLECTOR" = file-limit ]; then
+            sudo sysctl -w "kernel.core_pattern=$RUNNER_TEMP/habu-probe-core.%p"
+          fi
+          monitor=
+          cleanup() {
+            if [ -n "$monitor" ]; then
+              kill "$monitor" 2>/dev/null || true
+              wait "$monitor" 2>/dev/null || true
+            fi
+            if [ "$COLLECTOR" = file-limit ]; then
+              sudo sysctl -w "kernel.core_pattern=$old_pattern"
+            fi
+          }
+          trap cleanup EXIT
+          printf 'effective core_pattern=%s RLIMIT_CORE=%s\n' "$(sysctl -n kernel.core_pattern)" "$(ulimit -c)"
+          (
+            while sleep 3; do
+              for comm in /proc/[0-9]*/comm; do
+                IFS= read -r name < "$comm" 2>/dev/null || continue
+                case "$name" in
+                  hb-x64-skel*|hb-x64-kernel*)
+                    dir=${comm%/comm}
+                    printf 'fixture %s %s exe=%s wchan=%s\n' "${dir##*/}" "$name" "$(readlink "$dir/exe" 2>/dev/null || true)" "$(cat "$dir/wchan" 2>/dev/null || true)"
+                    grep -E '^(State|PPid|CoreDumping):' "$dir/status" 2>/dev/null || true
+                    ;;
+                esac
+              done
+            done
+          ) &
+          monitor=$!
+          # This bound is for diagnostics only: a timed-out arm fails the job.
+          timeout --signal=INT --kill-after=8s 45s bin/hb --load test/run.f -- x86-64-skel-image x86-64-kernel-crash </dev/null
