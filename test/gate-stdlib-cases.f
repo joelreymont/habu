@@ -1431,6 +1431,13 @@ SUITE fs-statx
 ;SUITE
 [then]
 
+\ perf_event_open(2) is Linux's: a thread's instructions on every core PMU.
+HB-TARGET-LINUX? [if]
+SUITE perf
+   src/lib/perf-test.f
+;SUITE
+[then]
+
 SUITE fs-list
    src/lib/fs-list-test.f
    src/lib/fs-cause-test.f

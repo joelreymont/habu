@@ -15,8 +15,8 @@
 \ it would take, so it is a type fault too, while one over a row the signature
 \ declares is a missing value. The tokens after a rejection check in time
 \ linear in their count, and a body over a quotation type that holds another
-\ twice at each of n levels in under 6 times as long at four times the levels
-\ (16 against 64); such a type joined with one
+\ twice at each of n levels with under 6 times the work at four times the
+\ levels (16 against 64); such a type joined with one
 \ apart only in an integer width checks. A rejection ends the load, so
 \ each rejected text runs in a child; the deepest are stored rows (`defer`). A
 \ packet is read in this process. An effect split by line breaks and tabs
@@ -36,6 +36,8 @@ require src/lib/test/rejection-text.f
 require tools/gate-json-assert-core.f
 require src/lib/time.f
 require src/lib/time-cpu.f
+HB-TARGET-LINUX? [if] require src/lib/arena.f [then]
+HB-TARGET-LINUX? [if] require src/lib/perf.f [then]
 require src/lib/process.f
 require src/habu/verify-source.f
 
@@ -139,11 +141,26 @@ TYPED-VARIABLE SRC-U len
 HB-TARGET-WINDOWS? [if] : STRAY-CLOCK ( -- n ) TIME:MONO-NS ; [then]
 HB-TARGET-WINDOWS? 0= [if] : STRAY-CLOCK ( -- n ) TIME:THREAD-CPU-NS ; [then]
 
-\ STRAY-CLOCK nanoseconds for one quiet check of k pairs, which rejects.
-: STRAY-NS ( n -- n )
-   STRAY-THEN
-   STRAY-CLOCK  SRC$ CHECK-QUIET-CANDIDATE! VERDICT-REJECTED T=
-   STRAY-CLOCK swap - ;
+\ STRAY-CLOCK's span of q.
+: CLOCKED ( [ -- ] -- n ) {: q :}
+   STRAY-CLOCK q execute STRAY-CLOCK swap - ;
+
+\ The work q does: the user-mode instructions this thread retires where the
+\ host permits a counter, else CLOCKED, which a busy host can stretch past a
+\ bound by running the thread on a slower core or faulting its pages in.
+HB-TARGET-LINUX? [if]
+: WORK ( [ -- ] -- n ) {: q :}
+   [: [: q PERF:INSTRUCTIONS ;] ARENA:WITH ;] catch {: code:n :}
+   code PERF:E-DENIED = if drop q CLOCKED exit then
+   code 0<> if drop code throw then ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: WORK ( [ -- ] -- n ) CLOCKED ;
+[then]
+
+\ WORK of one quiet check of k pairs, which rejects.
+: STRAY-WORK ( n -- n )
+   STRAY-THEN  [: SRC$ CHECK-QUIET-CANDIDATE! VERDICT-REJECTED T= ;] WORK ;
 
 \ A body over a quotation type holding another twice at each of k levels (SN-TW), met by a join, an
 \ if, words taking [ a a -- ] or [ a b -- ], execute and SN-RUN2: one case a line.
@@ -159,11 +176,9 @@ HB-TARGET-WINDOWS? 0= [if] : STRAY-CLOCK ( -- n ) TIME:THREAD-CPU-NS ; [then]
    s"  [: ;]" S+  s"  SIGNATURE-NESTING:SN-TW" k 1 - S+N  s"  dup dup SIGNATURE-NESTING:SN-TW SIGNATURE-NESTING:SN-RUN2" S+
    s"  [: ;]" S+  s"  SIGNATURE-NESTING:SN-TW" k S+N  s"  SIGNATURE-NESTING:SN-TK1" S+ ;
 
-\ STRAY-CLOCK nanoseconds for one quiet check of TWINS of k levels, which accepts (-1).
-: TWINS-NS ( n -- n )
-   TWINS
-   STRAY-CLOCK  SRC$ CHECK-QUIET-CANDIDATE! -1 T=
-   STRAY-CLOCK swap - ;
+\ WORK of one quiet check of TWINS of k levels, which accepts (-1).
+: TWINS-WORK ( n -- n )
+   TWINS  [: SRC$ CHECK-QUIET-CANDIDATE! -1 T= ;] WORK ;
 
 \ x over k levels of SN-TW, copied, then y, apart from x only in an integer width, over k
 \ levels, and tail joining them.
@@ -382,14 +397,14 @@ public
    S\" \"code\":\"E-MISMATCH\"" S\" \"token\":\"THEN\""
    S\" \"message\":\"the if arm changes the stack's depth\"" VERDICT-REJECTED PACKET-HAS
    s" the tokens after a rejection check in time linear in their count" T-LABEL
-   \ Eight times the tokens takes about 8 times the time when each token's
+   \ Eight times the tokens takes about 8 times the work when each token's
    \ cost is bounded, and up to 64 when it grows with the tokens before it.
-   1000 STRAY-NS {: small:n :}   8000 STRAY-NS {: big:n :}
+   1000 STRAY-WORK {: small:n :}   8000 STRAY-WORK {: big:n :}
    big  small 24 *  < TTRUE
    s" a body over a quotation type twice at each level checks 64 levels within 6 times 16" T-LABEL
-   \ Linear work takes about 4 times as long at four times the levels, as a call or run pairs
+   \ Linear work grows about 4 times at four times the levels, as a call or run pairs
    \ copies of one source without making the pair; 6 fails work that grows with their square.
-   16 TWINS-NS {: few:n :}   64 TWINS-NS {: many:n :}
+   16 TWINS-WORK {: few:n :}   64 TWINS-WORK {: many:n :}
    many  few 6 *  < TTRUE
    s" a quotation type twice at each level joined with one apart only in an integer width checks" T-LABEL
    s"  SIGNATURE-NESTING:SN-O8" s"  SIGNATURE-NESTING:SN-OC" WIDTH-TWINS-CHECK

@@ -9,13 +9,16 @@
 \ its own cores, so pinned, the one counter counts every instruction n
 \ retires. COUNTED reads the count. A `cpus` list is entries `N` or `N-M`
 \ split by commas, read into a cpu_set_t, CPU c bit c mod 8 of byte c/8.
+\ INSTRUCTIONS pins nothing: it opens the calling thread's counter on every
+\ directory holding `cpus`, else on `cpu`, runs a quotation and sums what
+\ each counted while the thread ran on its cores.
 \ Each failure but E-DENIED is logged with its errno, or the text that
 \ failed, before it throws; E-DENIED, a counter the kernel does not permit
 \ (EACCES or EPERM), states its errno on the throw and is not logged, so a
 \ caller can run without one.
-\ STORAGE CLASS. CALLER-OWNED: a mask, a path, perf_event_attr and each
-\ count COUNTED reads live in the caller's arena, so tasks read counters at
-\ once.
+\ STORAGE CLASS. CALLER-OWNED: a mask, a path, perf_event_attr, each
+\ count COUNTED reads and INSTRUCTIONS's counters live in the caller's arena,
+\ so tasks read counters at once.
 
 HB-TARGET-LINUX? ?TARGET
 require src/lib/error.f
@@ -51,6 +54,7 @@ PROCESS-SYMBOLS
 FUNCTION: SETAFFINITY-CALL sched_setaffinity ( n n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: PERF-OPEN syscall ( n ^u8 n n n n -- n ) 1 VARIADIC ;FUNCTION
 FUNCTION: READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
+FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 
 64 constant ATTR-BYTES          \ PERF_ATTR_SIZE_VER0: perf_event_attr to config1
 1 constant HW-INSTRUCTIONS      \ PERF_COUNT_HW_INSTRUCTIONS, of type 0
@@ -201,5 +205,45 @@ public
       s" read" s" the counter could not stay on its PMU" E-READ FAILED
    then
    text LE:U64@ ;
+
+private
+
+\ Opens the calling thread's counter on the device if it is a core PMU.
+: CORE-OPENED ( str ^VEC:vector<n> ^ARENA:arena -- )
+   {: name:str fds:^ a:^ :}
+   name s" /cpus" a DEVICE FS:EXISTS? 0= if exit then
+   0 name a COUNTER fds VEC:PUSH ! ;
+
+: CORES-OPEN ( ^VEC:vector<n> ^ARENA:arena -- )
+   {: fds:^ a:^ :}
+   DEVICES$ [: fds a CORE-OPENED ;] FS-LIST:EACH
+   fds VEC:COUNT 0<> if exit then
+   s" cpu" s" /type" a DEVICE FS:EXISTS? 0= if
+      DEVICES$ s" no CPU PMU" E-PMU FAILED
+   then
+   0 s" cpu" a COUNTER fds VEC:PUSH ! ;
+
+: SUM ( ^VEC:vector<n> ^ARENA:arena -- n )
+   {: fds:^ a:^ :}
+   0  fds VEC:COUNT 0 ?do fds i VEC:AT @ a COUNTED + loop ;
+
+: CLOSED ( ^VEC:vector<n> -- )
+   {: fds:^ :}
+   fds VEC:COUNT 0 ?do fds i VEC:AT @ CLOSE-CALL drop loop ;
+
+: RUN-COUNTED ( ^VEC:vector<n> ^ARENA:arena [ -- ] -- n )
+   {: fds:^ a:^ q :}
+   fds a CORES-OPEN
+   fds a SUM  q execute  fds a SUM swap - ;
+
+public
+
+\ Closes its counters whether q returns or throws.
+: INSTRUCTIONS ( ^ARENA:arena [ -- ] -- n )
+   {: a:^ q :}
+   a ARENA:ALLOCATOR 0 [type] n VEC:NEW {: fds:^ :}
+   [: fds a q RUN-COUNTED ;] catch {: code:n :}
+   fds CLOSED
+   code 0<> if drop code throw then ;
 
 ;package
