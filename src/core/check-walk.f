@@ -1959,6 +1959,7 @@ $70 constant RM-REC
 : STORE-MARK ( ^n -- ) {: r:^ :}
    UEND @ r RM.UEND + !
    NORET-END @ r RM.NEND + !
+   NORET-END @ NORET-MARK !
    CTN @ r RM.CTN + !
    CT-STR-U @ r RM.CTU + !
    VREC-N @ r RM.VRECN + !
@@ -2649,15 +2650,12 @@ package CHECK
    was CHECKER-REC-SYM ! ;
 
 \ A certified clause's created effect, its record's offset+1, else 0, the walk's
-\ facts in its header. A candidate scope's records are truncated: it gives none.
+\ facts as its made facts. A candidate scope's records are truncated: it gives none.
 : CREATED-EFFECT ( -- n )
    DVERD @ VERDICT-CHECKED <> IF 0 EXIT THEN
    CHK-CAND @ 0 <> IF 0 EXIT THEN
    CREATED-RECORD 1 + {: made:n :}
-   made 1 - E-PTR {: rec:^ :}
-   CTLNEW @ CTLDNEW @ CTLRNEW @ XFER-PACK rec ER.CTL !
-   CTLZNEW @ rec ER.NONZERO !
-   CTLPNEW @ rec ER.PASS !
+   made 1 -  CTLNEW @ CTLDNEW @ CTLRNEW @ XFER-PACK  CTLZNEW @  CTLPNEW @  REC-MADE!
    made ;
 
 \ Starts the walk of definer NS's DOES> body BS; false leaves it to the run. A
@@ -4355,8 +4353,8 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    SGBAD @ 0= IF s SGBAD-SYNTAX! THEN
    s ns USIG-ADD-BAD ;
 
-\ The created words' effect, offset+1, under symbol 0; 0 for none. Its header
-\ takes the facts the text's tags state.
+\ The created words' effect, offset+1, under symbol 0; 0 for none. Its made
+\ facts are those the text's tags state.
 : READ-MADE ( str -- n bool )
    {: cs:str :}
    cs STR:LEN 0= IF 0 RES-TRUE EXIT THEN
@@ -4364,8 +4362,7 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    ok 0=  SIG-TAGS-ONLY @ or IF 0 RES-FALSE EXIT THEN
    0 CHECKER-REC-SYM !
    din dout rin rout SGHASR @ E-BUILD-EFFECT {: off:n :}
-   off E-PTR {: rec:^ :}
-   SIG-CTL @ rec ER.CTL !  SIG-NONZERO @ rec ER.NONZERO !  SIG-PASS @ rec ER.PASS !
+   off SIG-CTL @ SIG-NONZERO @ SIG-PASS @ REC-MADE!
    off 1 + RES-TRUE ;
 
 \ A primitive entry of sym as the table states one, its record under symbol 0, so a

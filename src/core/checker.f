@@ -99,7 +99,7 @@
 \   NZ-OTHER  any other token, the default: NZ-TAKEN becomes all ones.
 \ A call steps the machine as it is walked (NZ-CALL-CELLS): each cell it popped
 \ that holds CP-ARG j, paired with the callee's input at its place, sets bit j
-\ of NZ-DIV or NZ-THROW where the callee's NORET.NONZERO marks that input and
+\ of NZ-DIV or NZ-THROW where the callee's NORET NONZERO marks that input and
 \ bit j of NZ-TAKEN is clear; otherwise it sets bit j of NZ-TAKEN. A cell at or
 \ under a value wider than one cell pairs inexactly: taken. A check starts with
 \ every input taken; ROW-SEED clears such an input's NZ-TAKEN bit as it seeds it,
@@ -107,7 +107,7 @@
 \ NZ-UNSET holds the inputs the run may still divide by or throw where the
 \ check cannot see: those untaken when a token leaves the rest of the body to
 \ the run (NZ-STOP), and those passed untaken to an input a callee's
-\ NORET.NONZERO leaves unsettled.
+\ NORET NONZERO leaves unsettled.
 \
 \ The linear discipline: counting concrete linear types on the stack misses a
 \ value copied or dropped while its type is still a var that later unifies
@@ -309,7 +309,7 @@
 \ The stack words carry the fact; a join keeps it where both paths hold it; a
 \ quotation run or caught gives it back to each cell its literal body or ticked
 \ word leaves in place (Q>KEPT); a called word gives it to each output its
-\ NORET.PASS names (CALL-PASS) and to each cell below a quotation input it runs
+\ NORET PASS names (CALL-PASS) and to each cell below a quotation input it runs
 \ that the input's own term leaves in place (CUT-KEPT), and a cast to its
 \ output. Any other call's output has none. A quotation run through an open row
 \ variable may replace the cells that variable binds: the run keeps there only
@@ -1489,7 +1489,7 @@ variable QE-CAP
 \ they reach whoever hands it a value, whatever the term states.
 : QXGA ( -- ^n ) QXGA-P @ ;
 \ QXKA: the window cells, as a throw mask names them, that still hold their inputs when a
-\ literal's body returns, or a ticked word's NORET.PASS leaves in place; a
+\ literal's body returns, or a ticked word's NORET PASS leaves in place; a
 \ quotation known only by its type keeps none.
 : QXKA ( -- ^n ) QXKA-P @ ;
 \ QXCA: each quotation term's cap (QC-KEEPS).
@@ -10417,7 +10417,7 @@ $FFFFF CTL-ACTS or 1 60 lshift or 1 61 lshift or 1 62 lshift or 1 63 lshift or c
    n NONZERO-INPUTS rshift XFER-MASK-ALL and
    n NONZERO-INPUTS 2 * rshift XFER-MASK-ALL and ;
 
-\ NORET.PASS: output node k from the top holds, in bits 5k to 5k+4, its input
+\ NORET PASS: output node k from the top holds, in bits 5k to 5k+4, its input
 \ node's place from the top plus one, 0 for none.
 12 constant PASS-OUTS
 5 constant PASS-BITS
@@ -12566,8 +12566,8 @@ variable SIG-CAST-MODE   0 SIG-CAST-MODE !
 \ part of the open package.
 variable SIG-EXACT-MODE   0 SIG-EXACT-MODE !
 variable SIG-CTL   \ the control word, XFER-PACK form, the last facts text's tags gave
-variable SIG-NONZERO   \ the NORET.NONZERO masks, NONZERO-PACK form, the last facts text's tags gave
-variable SIG-PASS      \ the NORET.PASS places the last facts text's tags gave
+variable SIG-NONZERO   \ the NORET NONZERO masks, NONZERO-PACK form, the last facts text's tags gave
+variable SIG-PASS      \ the NORET PASS places the last facts text's tags gave
 variable SIG-READS   -1 SIG-READS !   \ the tokens every call reads the last facts text's tags gave, -1 for none
 variable SIG-PE     \ the PE-TRUSTED-ONLY and PE-TOP-ONLY bits the last facts text's tags gave
 variable SIG-PARSES   -1 SIG-PARSES !   \ the parses count the last facts text's tags gave, -1 for none
@@ -15223,6 +15223,73 @@ variable CHX-HI
 : UIX-BASE! ( nullable<u8> -- ) UIX-BASE ! ;
 : CHX-BASE@ ( -- nullable<u8> ) CHX-BASE @ ;
 : CHX-BASE! ( nullable<u8> -- ) CHX-BASE ! ;
+
+\ A made word's facts, kept apart from its created record: the control word,
+\ NONZERO and PASS its definer's does> clause measured or its facts text's tags
+\ state, as a NORET entry's FLAG, NONZERO and PASS hold them. An entry is keyed
+\ by its record's offset plus one and written as the record is finished, so
+\ offsets rise; a record with none has facts 0 0 0, which no entry holds.
+$0 constant RMADE-OFF
+$8 constant RMADE-CTL
+$10 constant RMADE-NONZERO
+$18 constant RMADE-PASS
+$20 constant RMADE-REC
+$400 constant RMADE-INIT-CAP
+create RMADE-BOOT RMADE-INIT-CAP allot
+PERSISTED-TABLE-BASE RMADE-P     variable RMADE-CAP-V   variable RMADE-END
+RMADE-BOOT RMADE-P !   RMADE-INIT-CAP RMADE-CAP-V !   0 RMADE-END !
+
+: RMADES ( -- ^u8 ) RMADE-P @ ;
+: RMADE-CELL ( n -- ^n ) RMADES + CELL-VIEW ;
+
+: RMADE-ENSURE ( n -- ) {: need:n :}
+   need RMADE-CAP-V @ <= IF EXIT THEN
+   need RMADE-CAP-V @ 2 * max {: nc:n :}
+   RMADE-P RMADE-CAP-V @ nc GROW
+   nc RMADE-CAP-V ! ;
+
+\ The end below every entry of a record at or past offset n.
+: RMADE-KEPT ( n -- n ) {: n:n :}
+   RMADE-END @
+   BEGIN dup 0 > WHILE
+      dup RMADE-REC - RMADE-OFF + RMADE-CELL @ n > 0= IF EXIT THEN
+      RMADE-REC -
+   REPEAT ;
+
+\ Takes the entries of the records a cut at offset n takes. The table is baked,
+\ so the retired entries are zeroed.
+: RMADE-CUT ( n -- )
+   RMADE-KEPT {: k:n :}
+   RMADES CELL-VIEW  k CELL /  RMADE-END @ CELL /  ARENA-CELLS-ZERO
+   k RMADE-END ! ;
+
+\ The entry of the record at offset n, its byte offset plus one; 0 for none.
+: RMADE-AT ( n -- n ) {: off:n :}
+   RMADE-END @
+   BEGIN dup 0 > WHILE
+      RMADE-REC -
+      dup RMADE-OFF + RMADE-CELL @ off 1 + = IF 1 + EXIT THEN
+   REPEAT ;
+
+\ Gives the newest record, at offset off, made facts CTL, NZ and PASS.
+: REC-MADE! ( n n n n -- ) {: off:n ctl:n nz:n pass:n :}
+   ctl 0=  nz 0= and  pass 0= and IF EXIT THEN
+   RMADE-END @ RMADE-REC + {: need:n :}
+   need RMADE-ENSURE
+   RMADE-END @ {: e:n :}
+   off 1 + e RMADE-OFF + RMADE-CELL !
+   ctl e RMADE-CTL + RMADE-CELL !
+   nz e RMADE-NONZERO + RMADE-CELL !
+   pass e RMADE-PASS + RMADE-CELL !
+   need RMADE-END ! ;
+
+\ The made facts of the record at offset off: control word, NONZERO and PASS.
+: REC-MADE@ ( n -- n n n )
+   RMADE-AT dup 0= IF drop 0 0 0 EXIT THEN
+   1 - {: e:n :}
+   e RMADE-CTL + RMADE-CELL @  e RMADE-NONZERO + RMADE-CELL @  e RMADE-PASS + RMADE-CELL @ ;
+
+: REC-MADE-CTL@ ( n -- n ) REC-MADE@ 2drop ;
 : USX-BASE@ ( -- nullable<u8> ) USX-BASE @ ;
 : USX-BASE! ( nullable<u8> -- ) USX-BASE ! ;
 
@@ -15380,6 +15447,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-START
    0 USX-GEN !                    \ every record the index points at is being dropped
    0 RECOVERY-START
    NULLABLE:NONE CHX-BASE! 0 CHX-HI !
+   0 RMADE-CUT
    0 UEND !
    0 USIGS-HEAD ! ;
 
@@ -15959,12 +16027,7 @@ $20 constant ER-CONTENT-OFF
 \ The file the record is of, REQUIRES:FILE@: a record with no dictionary slot
 \ is judged by it (USE-CHECK).
 $28 constant ER-FILE-OFF
-\ A made word's record: the facts its definer's does> clause measured, as a
-\ NORET entry's FLAG, NONZERO and PASS hold them; 0 in every other record.
-$30 constant ER-CTL-OFF
-$38 constant ER-NONZERO-OFF
-$40 constant ER-PASS-OFF
-$48 constant EFF-REC
+$30 constant EFF-REC
 
 : ER.NEXT ( ^u8 -- ^n ) ER-NEXT-OFF + CELL-VIEW ;
 : ER.ACTIVE ( ^u8 -- ^n ) ER-ACTIVE-OFF + CELL-VIEW ;
@@ -15972,9 +16035,6 @@ $48 constant EFF-REC
 : ER.SYMPREV ( ^u8 -- ^n ) ER-SYMPREV-OFF + CELL-VIEW ;
 : ER.CONTENT ( ^u8 -- ^n ) ER-CONTENT-OFF + CELL-VIEW ;
 : ER.FILE ( ^u8 -- ^n ) ER-FILE-OFF + CELL-VIEW ;
-: ER.CTL ( ^u8 -- ^n ) ER-CTL-OFF + CELL-VIEW ;
-: ER.NONZERO ( ^u8 -- ^n ) ER-NONZERO-OFF + CELL-VIEW ;
-: ER.PASS ( ^u8 -- ^n ) ER-PASS-OFF + CELL-VIEW ;
 
 8 constant EFF-CONTENT-CELLS
 $40 constant EFF-CONTENT
@@ -17591,7 +17651,6 @@ CUR-DEFAULT
    0 p ER.CONTENT !
    0 p ER.SYMPREV !
    REQUIRES:FILE@ p ER.FILE !
-   0 p ER.CTL !  0 p ER.NONZERO !  0 p ER.PASS !
    CHECKER-REC-SYM @ p ER.SYM ! ;
 
 : E-REC-START ( -- ^u8 )
@@ -19470,6 +19529,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-REWIND
    dup RECOVERY-REWIND
    dup DL-TRUNCATE
    dup PU-TRUNCATE
+   dup RMADE-CUT
    UEND !
    UTERM! ;
 
@@ -19707,6 +19767,7 @@ variable PE-EFF-ID
 : PTABLE-START ( -- )
    NAV-CLEAR
    0 #PE !
+   0 RMADE-CUT
    0 UEND !
    UTERM! ;
 
@@ -19822,6 +19883,7 @@ SYMS-P SYM-CAP-V SYM-REC SYM-N STORE+
 SYM-STR-P SYM-STR-CAP-V 1 SYM-STR-U STORE+
 SYM-PKGS-P SYM-PKG-CAP-V SYM-PKG-REC SYM-PKG-N STORE+
 USIGS-P USIGS-CAP-U 1 UEND STORE+
+RMADE-P RMADE-CAP-V 1 RMADE-END STORE+
 PES-P PE-CAP-V PE-REC #PE STORE+
 USIGS-USER-OFF UEND @ CELL-ENTRY+
 BUILD-SYM-END BUILD-SYM-END @ CELL-ENTRY+
@@ -23746,11 +23808,15 @@ TABLE-BASE SFX-GEN-A     variable SFX-GEN-U
    ns at CHECKER-REC-NAME-AT!
    BROW @ DCUR @ 0 0 RES-FALSE at PUBLISH-BODY ;
 
-\ 64 eight-cell entries. The boot holds the grammar a product starts with
-\ (KEYWORD-AXIOMS); a load grows it on demand.
+\ An entry is a head of three cells and the facts beyond it that are not 0.
+\ The boot holds the grammar a product starts with (KEYWORD-AXIOMS); a load
+\ grows it on demand.
 $1000 constant NORET-INIT-CAP
 
-\   SYM      the symbol the facts are about; 0 terminates the store.
+\ The head:
+\   KEY      the symbol the facts are about, bits 0-31, and above them which of
+\            the facts below follow the head, bit NF-x for fact x; 0 terminates
+\            the store.
 \   FLAG     the symbol's whole CONTROL WORD in the XFER-PACK format: the flags
 \            below and, above them, which of the word's DECLARED inputs every
 \            throw path of its body left where they were — bit j counted from
@@ -23759,6 +23825,7 @@ $1000 constant NORET-INIT-CAP
 \            word with no throw edge records 0 0, which is what a caller's edge
 \            already assumes.
 \   SYMPREV  the per-symbol back-link a truncation restores the head from.
+\ The facts, in this order, each a cell after the head only when not 0:
 \   CREATES  the effect a `create … does>` definer gives every word it creates,
 \            as an effect-record offset+1, 0 when the symbol is not a definer.
 \   SOURCE   for an export, the symbol of the word it is, through any
@@ -23772,28 +23839,27 @@ $1000 constant NORET-INIT-CAP
 \            from the tops in nodes (PASS-INPUT); 0 for a word with no body.
 \   READS    the tokens every call reads after it, plus one; 0 when the calls
 \            read no one count.
-$0 constant NORET-SYM-OFF
 $8 constant NORET-FLAG-OFF
 $10 constant NORET-SYMPREV-OFF
-$18 constant NORET-CREATES-OFF
-$20 constant NORET-SOURCE-OFF
-$28 constant NORET-NONZERO-OFF
-$30 constant NORET-PASS-OFF
-$38 constant NORET-READS-OFF
-$40 constant NORET-ENTRY
-: NORET.SYM ( ^a -- ^a ) NORET-SYM-OFF + ;
+$18 constant NORET-HEAD
+32 constant NORET-HAS-SHIFT
+$FFFFFFFF constant NORET-SYM-BITS
+0 constant NF-CREATES
+1 constant NF-SOURCE
+2 constant NF-NONZERO
+3 constant NF-PASS
+4 constant NF-READS
+5 constant NORET-FACTS
 : NORET.FLAG ( ^a -- ^a ) NORET-FLAG-OFF + ;
 : NORET.SYMPREV ( ^a -- ^a ) NORET-SYMPREV-OFF + ;
-: NORET.CREATES ( ^a -- ^a ) NORET-CREATES-OFF + ;
-: NORET.SOURCE ( ^a -- ^a ) NORET-SOURCE-OFF + ;
-: NORET.NONZERO ( ^a -- ^a ) NORET-NONZERO-OFF + ;
-: NORET.PASS ( ^a -- ^a ) NORET-PASS-OFF + ;
-: NORET.READS ( ^a -- ^a ) NORET-READS-OFF + ;
 
 
 create NORETS-BOOT NORET-INIT-CAP allot
 PERSISTED-TABLE-BASE NORET-P     variable NORET-CAP-U   variable NORET-END
 NORETS-BOOT NORET-P !   NORET-INIT-CAP NORET-CAP-U !   0 NORET-END !
+\ The store's end at the latest mark (STORE-MARK), rewind or store open: no
+\ rewind reaches a state between two entries above it.
+variable NORET-MARK   0 NORET-MARK !
 
 \ Even an empty store has a readable zero-symbol terminator: the boot's zeroed
 \ first cell.
@@ -23804,6 +23870,33 @@ NORETS-BOOT NORET-P !   NORET-INIT-CAP NORET-CAP-U !   0 NORET-END !
 
 : NORET-TERM ( -- )
    0 NORET-END @ NORET-CELL ! ;
+
+\ The symbol of the entry at offset off.
+: NORET-SYM@ ( n -- n ) NORET-CELL @ NORET-SYM-BITS and ;
+
+\ The bits each value below 32 holds: the facts a KEY's NORET-FACTS bits name.
+create NORET-POP 32 allot
+: NORET-POP-FILL ( -- )
+   32 0 ?do
+      i {: m:n :}
+      0  NORET-FACTS 0 ?do m 1 i lshift and 0 <> IF 1 + THEN loop
+      >U8 m NORET-POP + c!
+   loop ;
+NORET-POP-FILL
+
+\ How many of the facts below fact f the bits HAS hold.
+: NORET-BELOW ( n n -- n ) {: has:n f:n :}
+   has 1 f lshift 1 - and NORET-POP + c@ ;
+
+\ The bytes of the entry at offset off.
+: NORET-SIZE ( n -- n )
+   NORET-CELL @ NORET-HAS-SHIFT rshift NORET-POP + c@ cells NORET-HEAD + ;
+
+\ Fact f of the entry at offset off.
+: NORET-FACT ( n n -- n ) {: off:n f:n :}
+   off NORET-CELL @ NORET-HAS-SHIFT rshift {: has:n :}
+   has 1 f lshift and 0= IF 0 EXIT THEN
+   has f NORET-BELOW cells NORET-HEAD + off + NORET-CELL @ ;
 
 \ --- per-symbol control-flag index (NRX) ---------------------------------------
 \ NORET entries are append-only and later-wins: a symbol's flags are its newest
@@ -23832,7 +23925,7 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
 }SCRATCH
 
 : NRX-ENTRY-END? ( -- bool )
-   NRX-POS @ NORET-CELL NORET.SYM @ 0= ;
+   NRX-POS @ NORET-CELL @ 0= ;
 
 : NRX-LINK ( n n -- ) {: off:n sym:n :}
    sym NRX@ off NORET-CELL NORET.SYMPREV !
@@ -23842,8 +23935,8 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
    HT-NRX IDX-HEADS-CLEAR
    0 NRX-POS !
    begin NRX-ENTRY-END? 0= while
-      NRX-POS @ dup NORET-CELL NORET.SYM @ NRX-LINK
-      NRX-POS @ NORET-ENTRY + NRX-POS !
+      NRX-POS @ dup NORET-SYM@ NRX-LINK
+      NRX-POS @ dup NORET-SIZE + NRX-POS !
    repeat
    NRX-STAMP
    HIDX-GEN @ NRX-GEN ! ;
@@ -23861,9 +23954,9 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
    begin NRX-ENTRY-END? 0= while
       NRX-POS @ NORET-CELL {: e:^ :}
       e NORET.SYMPREV @ newend <= IF
-         e NORET.SYMPREV @ e NORET.SYM @ NRX!
+         e NORET.SYMPREV @ NRX-POS @ NORET-SYM@ NRX!
       THEN
-      NRX-POS @ NORET-ENTRY + NRX-POS !
+      NRX-POS @ dup NORET-SIZE + NRX-POS !
    repeat
    newend NRX-HI ! ;
 
@@ -23873,6 +23966,7 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
    newend NRX-TRUNCATE
    NORETS newend +  NORET-END @ newend - >span ARENA-ZERO
    newend NORET-END !
+   newend NORET-MARK !
    NORET-TERM ;
 
 : NORET-NEWEST ( n -- n ) {: sym:n :}
@@ -23889,9 +23983,6 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
    need NORET-CAP-U @ <= IF exit THEN
    need NORET-GROW ;
 
-: NORET-REC ( -- ^n )
-   NORET-END @ NORET-CELL ;
-
 : NORET-CTL@ ( ^n -- n )
    NORET.FLAG @ ;
 
@@ -23902,46 +23993,74 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
    sym NORET-NEWEST dup 0= IF drop 0 EXIT THEN
    1 - off + NORET-CELL @ ;
 
+\ Fact f of sym's newest entry; 0 when sym has none.
+: NORET-NEWEST-FACT ( n n -- n )
+   {: sym:n f:n :}
+   sym 0= IF 0 EXIT THEN
+   sym NORET-NEWEST dup 0= IF drop 0 EXIT THEN
+   1 - f NORET-FACT ;
+
 \ Read from the newest entry, so a redefinition publishing no created effect
 \ retires the old one.
-: NORET-CREATES@ ( n -- n ) NORET-CREATES-OFF NORET-NEWEST@ ;
+: NORET-CREATES@ ( n -- n ) NF-CREATES NORET-NEWEST-FACT ;
 
 \ Read from the newest entry, so the entry an `undefine` appends retires it.
-: NORET-SOURCE@ ( n -- n ) NORET-SOURCE-OFF NORET-NEWEST@ ;
+: NORET-SOURCE@ ( n -- n ) NF-SOURCE NORET-NEWEST-FACT ;
 
-: NORET-NONZERO@ ( n -- n ) NORET-NONZERO-OFF NORET-NEWEST@ ;
-: NORET-PASS@ ( n -- n ) NORET-PASS-OFF NORET-NEWEST@ ;
-\ NORET.READS decoded: -1 for no one count.
-: NORET-READS@ ( n -- n ) NORET-READS-OFF NORET-NEWEST@ 1 - ;
+: NORET-NONZERO@ ( n -- n ) NF-NONZERO NORET-NEWEST-FACT ;
+: NORET-PASS@ ( n -- n ) NF-PASS NORET-NEWEST-FACT ;
+\ READS decoded: -1 for no one count.
+: NORET-READS@ ( n -- n ) NF-READS NORET-NEWEST-FACT 1 - ;
 
 \ A source the capture swept (a private word of a sealed package) keeps its id
 \ and answers no identity.
 : CHECKER-SYM-SOURCE ( n -- n ) {: sym:n :}
    sym NORET-SOURCE@ dup 0= IF drop sym THEN ;
 
+SCRATCH{
+variable NORET-AT     \ where NORET-PUT writes the next fact
+variable NORET-HAS    \ the facts NORET-PUT wrote, bit NF-x for fact x
+}SCRATCH
+
+: NORET-PUT ( n n -- ) {: v:n f:n :}
+   v 0= IF EXIT THEN
+   v NORET-AT @ NORET-CELL !
+   NORET-AT @ CELL + NORET-AT !
+   NORET-HAS @ 1 f lshift or NORET-HAS ! ;
+
 \ The only NORETS appender; NRX-ENSURE runs first, as E-REC-START's syncs do,
 \ so a new entry over a rewound tail cannot mask the rewind.
 \ A 0 symbol records nothing: CTL-FLAGS-SYM answers 0 for it without reading the
-\ store, and its SYM cell would terminate the store.
+\ store, and its KEY cell would terminate the store.
 \ Every appender carries forward the facts it has nothing to say about: the
 \ newest entry wins, so an appender writing only its own part would retire the
-\ rest.
+\ rest. When the store's newest entry is sym's and lies above NORET-MARK, the
+\ new one is written over it, keeping its back-link, and the bytes it no
+\ longer covers are zeroed.
 : NORET-APPEND {: sym:n flag:n dmask:n rmask:n creates:n source:n nonzero:n pass:n reads:n :}
    WRITE-WINDOW-CK
    sym 0= IF EXIT THEN
    flag dmask rmask XFER-PACK {: ctl:n :}
    NRX-ENSURE                    \ NRX-LINK writes into the mapping too
-   NORET-END @ NORET-ENTRY + CELL + NORET-ENSURE
-   sym NORET-REC NORET.SYM !
-   ctl NORET-REC NORET.FLAG !
-   0 NORET-REC NORET.SYMPREV !
-   creates NORET-REC NORET.CREATES !
-   source NORET-REC NORET.SOURCE !
-   nonzero NORET-REC NORET.NONZERO !
-   pass NORET-REC NORET.PASS !
-   reads 1 + NORET-REC NORET.READS !
-   NORET-END @ sym NRX-LINK
-   NORET-END @ NORET-ENTRY + NORET-END !
+   sym NRX@ 1 - {: last:n :}
+   last NORET-MARK @ >=  IF last NORET-SIZE last + NORET-END @ = ELSE RES-FALSE THEN {: same:bool :}
+   same IF last ELSE NORET-END @ THEN {: at:n :}
+   at NORET-HEAD + NORET-FACTS cells + CELL + NORET-ENSURE
+   at NORET-HEAD + NORET-AT !   0 NORET-HAS !
+   creates NF-CREATES NORET-PUT
+   source NF-SOURCE NORET-PUT
+   nonzero NF-NONZERO NORET-PUT
+   pass NF-PASS NORET-PUT
+   reads 1 + NF-READS NORET-PUT
+   NORET-HAS @ NORET-HAS-SHIFT lshift sym or at NORET-CELL !
+   ctl at NORET-CELL NORET.FLAG !
+   same 0= IF
+      0 at NORET-CELL NORET.SYMPREV !
+      at sym NRX-LINK
+   THEN
+   NORET-END @ {: was:n :}
+   NORET-AT @ NORET-END !
+   was NORET-END @ > IF NORETS NORET-END @ +  was NORET-END @ - >span ARENA-ZERO THEN
    NORET-TERM
    NRX-STAMP ;                   \ NORET-ENSURE may have moved the store
 
@@ -24214,7 +24333,7 @@ package CHECK
    s PE-SYM-OF s flag 0 1 NORET-SYM-AXIOM ;
 
 \ The axiom of a word that divides by the inputs DIV and throws the inputs
-\ THROW, as a body's NORET.NONZERO masks.
+\ THROW, as a body's NORET NONZERO masks.
 : NORET-NONZERO-AXIOM {: s:str flag:n div:n throw:n :}
    s PE-SYM-OF {: sym:n :}
    sym s flag div throw 0 NONZERO-PACK sym NORET-READS@ NORET-SYM-AXIOM ;
@@ -24347,17 +24466,18 @@ KEYWORD-AXIOMS
 \ Every entry so far names a prefix symbol (NORET-AXIOM), so a
 \ build's copy of the prefix holds no fact about an hb word.
 NORET-P NORET-CAP-U 1 NORET-END STORE+
+NORET-MARK NORET-END @ CELL-ENTRY+
 private
 
 : NORET-SOURCE-RETIRE ( n n -- )
    {: off:n src:n :}
-   off NORET-CELL NORET.SOURCE @ src <> IF EXIT THEN
-   off NORET-CELL NORET.SYM @ {: sym:n :}
+   off NF-SOURCE NORET-FACT src <> IF EXIT THEN
+   off NORET-SYM@ {: sym:n :}
    sym NORET-NEWEST off 1 + <> IF EXIT THEN
    off NORET-CELL NORET-CTL@ {: ctl:n :}
    sym ctl XFER-FLAGS ctl XFER-DMASK ctl XFER-RMASK
-   off NORET-CELL NORET.CREATES @ 0 off NORET-CELL NORET.NONZERO @
-   off NORET-CELL NORET.PASS @  off NORET-CELL NORET.READS @ 1 - NORET-APPEND ;
+   off NF-CREATES NORET-FACT 0 off NF-NONZERO NORET-FACT
+   off NF-PASS NORET-FACT  off NF-READS NORET-FACT 1 - NORET-APPEND ;
 
 \ --- kept `parses:` declarations.
 \ The `parses:` and `parses-through:` declarations the load and the source
@@ -24472,7 +24592,12 @@ PDECL-P PDECL-CAP-V 1 PDECL-END STORE+
    sym RES-FALSE DFER-ADD-SYM
    sym -1 0 PDECL-ADD
    sym 0 0 0 0 0 0 0 -1 NORET-APPEND
-   NORET-END @ NORET-ENTRY / 0 ?do i NORET-ENTRY * sym NORET-SOURCE-RETIRE loop ;
+   NORET-END @ {: stop:n :}
+   0 BEGIN dup stop < WHILE
+      dup NORET-SIZE {: size:n :}
+      dup sym NORET-SOURCE-RETIRE
+      size +
+   REPEAT drop ;
 
 
 \ HELD-UNDEFINE's text: the package's length, a cell, the visibility, a byte,
@@ -24945,7 +25070,7 @@ package CHECK
 
 \ MADE-GIVE from the facts record REC's header holds.
 : MADE-NORET ( n ^u8 -- ) {: sym:n rec:^ :}
-   sym rec ER.CTL @ rec ER.NONZERO @ rec ER.PASS @ MADE-GIVE ;
+   sym rec E-OFF REC-MADE@ MADE-GIVE ;
 
 \ Registers NS as the word a definer makes from created record MADE, offset+1;
 \ false for 0.
@@ -25010,7 +25135,7 @@ variable CURSYM
    decl VALUE-REST 0= IF 2drop 0 EXIT THEN
    at w - RECURSE ;
 
-\ The NORET.PASS places of the exit row DCUR against the declared rows.
+\ The NORET PASS places of the exit row DCUR against the declared rows.
 : PASS-FACT ( -- n )
    0  PASS-OUTS 0 ?do
       DCUR @ SGOUT @ i ROW-NODE-AT {: node:n :}
@@ -25022,7 +25147,7 @@ variable CURSYM
       THEN
    loop ;
 
-\ The outputs of the call just stepped that its callee's NORET.PASS names hold
+\ The outputs of the call just stepped that its callee's NORET PASS names hold
 \ the input or quotation facts of the inputs they are.
 : CALL-PASS ( -- )
    CURSYM @ NORET-PASS@ {: pass:n :}
@@ -25041,7 +25166,7 @@ variable CURSYM
       THEN
    loop ;
 
-\ The kept mask of quotation Q (QXKA) its word's NORET.PASS gives: input j
+\ The kept mask of quotation Q (QXKA) its word's NORET PASS gives: input j
 \ kept where it is output j plus the outputs over the inputs.
 : PASS-KEPT ( n n -- n ) {: pass:n q:n :}
    q Q>DOUT ROW-TERMS  q Q>DIN ROW-TERMS - {: shift:n :}
@@ -25145,10 +25270,10 @@ variable NZ-UNSET
    NZ-STOP
    NZ-IN @ NZ-OTHER = IF XFER-MASK-ALL NZ-TAKEN ! THEN ;
 
-\ The masks NORET.NONZERO records for the body just walked.
+\ The masks NORET NONZERO records for the body just walked.
 : NZ-FACT ( -- n ) NZ-DIV @ NZ-THROW @ NZ-UNSET @ NONZERO-PACK ;
 
-\ The masks NORET.NONZERO records for a body left at a token: only the
+\ The masks NORET NONZERO records for a body left at a token: only the
 \ unsettled inputs, as the walk past the token rests on effects it did not see.
 : NZ-LEFT-FACT ( -- n ) 0 0 NZ-UNSET @ NONZERO-PACK ;
 
@@ -30522,9 +30647,9 @@ variable TOK0
 }SCRATCH
 variable CTLNEW
 variable CTLDNEW   variable CTLRNEW   \ the intact masks recorded beside them
-variable CTLZNEW   \ the NORET.NONZERO masks
-variable CTLPNEW   \ the NORET.PASS places
-variable CTLKNEW   \ the NORET.READS count, -1 for none
+variable CTLZNEW   \ the NORET NONZERO masks
+variable CTLPNEW   \ the NORET PASS places
+variable CTLKNEW   \ the NORET READS count, -1 for none
 \ the engine folds A-Z in keyword and dict matching — fold every token the same
 \ way (into a scratch copy: the source text may live in the read-only image).
 variable TKFU
@@ -31677,7 +31802,7 @@ EXPORT CHECKER-TAPE:K-IS
    t ISROW IF t q Q>DIN q Q>RIN TAIL-NAMED? ELSE RES-TRUE THEN IF mask XMASK EXIT THEN
    XMASK-ALL dup row ROW-TERMS XMASK-LOW xor  mask or XMASK ;
 
-\ What W's term q keeps on return: the inputs NORET.PASS returns in place, and
+\ What W's term q keeps on return: the inputs NORET PASS returns in place, and
 \ the cells below its input row (TICK-MASK).
 : TICK-KEPT ( n n -- n ) {: q:n sym:n :}
    sym NORET-PASS@ q PASS-KEPT {: k:n :}

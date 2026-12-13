@@ -1051,7 +1051,7 @@ LOCSHOW-INSTALL
    s" throws " EMIT-STR  ctl XFER-DMASK RNUM  32 EMIT1  ctl XFER-RMASK RNUM  32 EMIT1 ;
 
 
-\ checker.f NORET.NONZERO n as the tag `nonzero D T U` appended at TEXT-LEN, D
+\ checker.f NORET NONZERO n as the tag `nonzero D T U` appended at TEXT-LEN, D
 \ the divisor, T the thrown and U the unsettled inputs' mask; 0 appends nothing.
 : REND-NONZERO ( n -- str )
    {: n:n :}
@@ -1150,15 +1150,15 @@ LOCSHOW-INSTALL
 : REND-RECORD-EFFECT ( n -- str ) RECORD-ROWS REND-EFFECT ;
 
 
-\ A made word's record off as its facts text at TEXT-LEN: the rows, then ER.CTL,
-\ ER.NONZERO and ER.PASS as tags, in a word's own order: the two are compared.
+\ A made word's record off as its facts text at TEXT-LEN: the rows, then its
+\ made facts (REC-MADE@) as tags, in a word's own order: the two are compared.
 : REND-MADE ( n -- str )
    {: off:n :}
    off REND-RECORD drop
-   off E-PTR {: rec:^ :}
-   rec ER.CTL @ REND-CTL drop
-   rec ER.NONZERO @ REND-NONZERO drop
-   rec ER.PASS @ REND-PASSES ;
+   off REC-MADE@ {: ctl:n nz:n pass:n :}
+   ctl REND-CTL drop
+   nz REND-NONZERO drop
+   pass REND-PASSES ;
 
 
 \ `creates-effect ` and the facts text of created effect n, its record offset + 1,

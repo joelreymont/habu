@@ -3134,8 +3134,7 @@ EXPORT CHECK:CK-CLOSED-OFF
 EXPORT CHECK:CK-PEND-SYM
 EXPORT CHECK:CTL-FLAGS-SYM
 EXPORT CHECK:CTL-ACTS
-EXPORT CHECK:E-PTR
-EXPORT CHECK:ER.CTL
+EXPORT CHECK:REC-MADE-CTL@
 
 \ No copy word: a mention would copy past the stop.
 : STOP ( n -- ) {: sym:n :}
@@ -3154,7 +3153,7 @@ EXPORT CHECK:ER.CTL
    STOP-XT @ 0=  EMPTY-CLAUSE @ 0<>  or if exit then
    NDEFINITION:M-DOES-MADE @ {: made:n :}
    made 0= if exit then
-   made 1- E-PTR ER.CTL @ CTL-ACTS and 0<> if 0 STOP then ;
+   made 1- REC-MADE-CTL@ CTL-ACTS and 0<> if 0 STOP then ;
 
 \ ---- the entry test ----------------------------------------------------------
 \ In a check a routine of the program's text begins `<multi-error flag> @ if <its
