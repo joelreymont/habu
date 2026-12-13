@@ -555,6 +555,8 @@ public
 : SOURCE-OFF ( -- )
    s" " SOURCE-TEXT!
    MAP-OFF ;
+\ Arms the text s, which lies byte bytes into a buffer whose first byte is at
+\ line, column: a record counts its line and column from that byte.
 : SOURCE! ( str n n n -- )
    {: s:str line:n col:n byte:n :}
    s SOURCE-TEXT!
@@ -625,8 +627,8 @@ private
    off 0 >=  off len <= and ;
 : SOURCE-POSITION ( n -- n n n )
    {: off:n :}
-   SOURCE-A @  SOURCE-A @ off +
-   SOURCE-LINE @ SOURCE-COLUMN @ SOURCE-BYTE @  POSITION ;
+   SOURCE-A @ SOURCE-BYTE @ -  SOURCE-A @ off +
+   SOURCE-LINE @ SOURCE-COLUMN @ 0  POSITION ;
 public
 : >SOURCE ( ^u8 -- n bool )
    {: p:^ :}

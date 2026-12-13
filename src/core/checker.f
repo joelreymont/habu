@@ -814,8 +814,8 @@
 \
 \ Source map: a rejection packet names where its token lies in the checked file.
 \ A driver that checks text it copied out of a file arms REJECTION:SOURCE! with
-\ the scanned bytes and the file line, column and byte of their first byte, and
-\ before each check hands REJECTION:MAP! the text it built with a table of the
+\ the scanned bytes, their byte offset in the file and the file's first line and
+\ column, and before each check hands REJECTION:MAP! the text it built with a table of the
 \ runs it copied: one two-cell row per run (text offset, source offset),
 \ ascending from text offset 0. REJECTION:LOCATE maps a pointer into that
 \ text, or into the source, to a file position. The engine arms the map for a

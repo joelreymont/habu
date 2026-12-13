@@ -74,7 +74,7 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
    REJECTION:INPUT$ {: in:str :}
    in STR:DATA in STR:LEN + {: e:^ :}
    nm in STR:DATA - 0 <  e nm - 0 <= or if RES-FALSE exit then
-   nm  e nm - >str  nm FILE-POS  REJECTION:SOURCE!
+   nm  e nm - >str  1 1  nm REJECTION:OWNED$ STR:DATA -  REJECTION:SOURCE!
    s  base data-base BODY-TEXT:CAP-CELL + @ + CELL-VIEW  runs  REJECTION:MAP!
    nm in STR:DATA - REJECTION:MAP-BIAS!
    RES-TRUE ;

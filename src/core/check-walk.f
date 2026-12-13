@@ -3665,33 +3665,6 @@ variable STEP-RUNS
    hit IF sym CHECKER-FIND-USIG-SYM drop THEN
    FEP-HIT? IF FEP@ BTICK-EDGE ELSE OPAQUE-XT TOP-PUSH THEN ;
 
-\ FILE-POS's last answer: a byte offset into the owned bytes, its line, its column.
-variable FPOS-OFF  variable FPOS-LN  variable FPOS-CL
-
-\ Forgets FILE-POS's last answer, which counts over the owned bytes: every
-\ publication of the owned bytes runs it.
-: FILE-POS-CLEAR ( -- )
-   0 FPOS-OFF !  1 FPOS-LN !  1 FPOS-CL ! ;
-FILE-POS-CLEAR
-
-\ The file line, column and byte of t, which lies in the bytes the loader owns,
-\ counted as REJECTION:POSITION counts from their first byte. It counts on from
-\ its last answer when t is at or past it, so a file costs one pass.
-: FILE-POS ( ^u8 -- n n n )
-   {: t:^ :}
-   REJECTION:OWNED$ STR:DATA {: b:^ :}
-   t b - {: at:n :}
-   at FPOS-OFF @ < IF FILE-POS-CLEAR THEN
-   BEGIN FPOS-OFF @ at < WHILE
-      b FPOS-OFF @ + c@ 10 = IF
-         FPOS-LN @ 1 + FPOS-LN !  1 FPOS-CL !
-      ELSE
-         FPOS-CL @ 1 + FPOS-CL !
-      THEN
-      FPOS-OFF @ 1 + FPOS-OFF !
-   REPEAT
-   FPOS-LN @ FPOS-CL @ at ;
-
 \ The wall's rejection of a duplicate, for one rejected off the wall.
 EXPORT POINTER-STORAGE:RESERVED-PTR-U8-CELL
 PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
