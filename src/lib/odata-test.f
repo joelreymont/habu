@@ -2121,6 +2121,18 @@ variable PARTS
    s\" --batch_6d0e2c1a\r\nContent-Type: multipart/mixed; boundary=changeset_6d0e2c1b\r\n\r\n--changeset_6d0e2c1b\r\nContent-Type: application/http\r\nContent-ID: 1\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n--changeset_6d0e2c1b\r\nContent-Type: application/http\r\nContent-ID: 1\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n--changeset_6d0e2c1b--\r\n\r\n--batch_6d0e2c1a--\r\n"
    RESPONSES$ drop ;
 
+\ A response whose batch Content-Type gives an empty boundary.
+: EMPTY-BOUNDARY-RESPONSE ( -- )
+   1 s\" multipart/mixed; boundary=\"\""
+   s\" --batch_6d0e2c1a\r\nContent-Type: application/http\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n--batch_6d0e2c1a--\r\n"
+   RESPONSES$ drop ;
+
+\ A changeset response whose Content-Type gives no boundary.
+: UNBOUNDED-CHANGESET-RESPONSE ( -- )
+   1 BATCH-TYPE$
+   s\" --batch_6d0e2c1a\r\nContent-Type: multipart/mixed\r\n\r\n--changeset_6d0e2c1b\r\nContent-Type: application/http\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n--changeset_6d0e2c1b--\r\n\r\n--batch_6d0e2c1a--\r\n"
+   RESPONSES$ drop ;
+
 : TEST-BATCH-RESPONSES ( -- )
    3 BATCH-TYPE$ s" test/fixtures/odata/batch-created.txt" SRC READ RESPONSES$
    s\" 2 201 [W/\"'1'\"] {\"d\":{\"Id\":\"1\"}}\n1 201 [] {\"d\":{\"Id\":\"2\"}}\n3 204 [] \n"
@@ -2145,6 +2157,12 @@ variable PARTS
    RESPONSE-REJECTS
    [: REPEATED-RESPONSE ;]
    s" 11:1: expected one part for each `Content-ID`, found a second part for `1`; each response answers one request: give it that request's Content-ID"
+   RESPONSE-REJECTS
+   [: EMPTY-BOUNDARY-RESPONSE ;]
+   s\" expected a Content-Type `multipart/mixed` with a `boundary` parameter, found `multipart/mixed; boundary=\"\"`; answer the batch as multipart/mixed with its boundary"
+   RESPONSE-REJECTS
+   [: UNBOUNDED-CHANGESET-RESPONSE ;]
+   s" 2:1: expected a `boundary` parameter in the changeset's Content-Type, found `multipart/mixed`; give the changeset's Content-Type its boundary"
    RESPONSE-REJECTS ;
 
 : TEST-MAIN ( -- )

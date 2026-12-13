@@ -58,6 +58,7 @@ require src/lib/json/value.f
 require src/lib/json/read.f
 require src/lib/json/write.f
 require src/lib/json/copy.f
+require src/lib/net/http-param.f
 
 package ODATA
 private
@@ -2489,38 +2490,17 @@ private
    s" HTTP/1.1 201 Created" SAY-QUOTED b at to FOUND-LINE
    s" start each response with its status line" RESPONSE-FIX ;
 
-\ A Content-Type's media type, trimmed, and its parameters.
-: MEDIA ( str -- str str )
-   [char] ; STR:CUT drop {: media:str params:str :}
-   media STR:TRIM params ;
+\ A Content-Type's media type, trimmed.
+: MEDIA ( str -- str )
+   [char] ; STR:CUT drop drop STR:TRIM ;
 
-\ A value's text between its double quotes, or the value when unquoted.
-: UNQUOTED ( str -- str )
-   {: s:str :}
-   s STR:LEN 2 < if s exit then
-   s STR:DATA c@ [char] " <> if s exit then
-   s STR:DATA s STR:LEN 1- + c@ [char] " <> if s exit then
-   s 1 s STR:LEN 2 - STR:SLICE ;
-
-\ The unquoted value of a `name=value` parameter, and whether its name is
-\ `boundary`.
-: BOUNDARY-PARAM ( str -- str bool )
-   [char] = STR:CUT {: name:str value:str has:bool :}
-   value STR:TRIM UNQUOTED
-   has name STR:TRIM s" boundary" STR:=CI and ;
-
-\ The value of the parameter `boundary` among `;`-separated parameters,
-\ and whether one is given that is not empty.
+\ A Content-Type's `boundary` value, and whether it is not empty.
 : BOUNDARY-OF ( str -- str bool )
-   begin dup STR:LEN 0 > while
-      [char] ; STR:CUT drop swap BOUNDARY-PARAM if
-         nip dup STR:LEN 0 > exit
-      then drop
-   repeat false ;
+   s" boundary" HTTP-PARAM:RAW$ dup STR:LEN 0 > ;
 
 : BATCH-BOUNDARY ( str -- str )
    {: ct:str :}
-   ct MEDIA BOUNDARY-OF {: media:str g:str has:bool :}
+   ct MEDIA ct BOUNDARY-OF {: media:str g:str has:bool :}
    media s" multipart/mixed" STR:=CI has and 0= if ct TYPE-REJECT then
    g ;
 
@@ -2703,7 +2683,7 @@ private
 : CHANGESET-PART ( n n str ^VEC:vector<bool> [ n n str str -- ] -- )
    {: from:n to:n b:str seen:^ q :}
    b from to PART-TYPE {: t:str head:n start:n :}
-   t MEDIA drop s" application/http" STR:=CI 0= if b from t HTTP-REJECT then
+   t MEDIA s" application/http" STR:=CI 0= if b from t HTTP-REJECT then
    b from head seen VEC:COUNT CONTENT-ID {: id:n :}
    b from id seen ANSWERED
    id b start to q RESPONSE ;
@@ -2726,7 +2706,7 @@ private
    b from len g PART-END {: to:n next:n closed:bool :}
    closed 0= if b next SECOND-PART then
    b from to PART-TYPE nip {: t:str start:n :}
-   t MEDIA BOUNDARY-OF {: media:str d:str has:bool :}
+   t MEDIA t BOUNDARY-OF {: media:str d:str has:bool :}
    media s" application/http" STR:=CI if 0 b start to q RESPONSE exit then
    media s" multipart/mixed" STR:=CI 0= if b from t PART-REJECT then
    has 0= if b from t CHANGESET-REJECT then

@@ -2,7 +2,9 @@
 \ values, read leniently: token and quoted values, a ";" inside quotes,
 \ quoted-pairs, obs-text and a CTL, unquoted values with inner SP, the name's
 \ case, the first of two, OWS around ";" and "=", the parameters skipped, and
-\ the absent, bare, empty and unclosed cases, which answer empty.
+\ the absent, bare, empty and unclosed cases, which answer empty. HTTP-PARAM:RAW$
+\ on a quoted value, one holding a quoted-pair, which it keeps, an unquoted one
+\ and an absent one.
 \ Run: bin/hb --load src/lib/net/http-param-test.f
 
 require src/lib/string.f
@@ -19,6 +21,10 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 : ASK ( str str str -- ) {: h:str name:str want:str :}
    h T-LABEL
    h name OUT @ HTTP-PARAM:VALUE$ want T$= ;
+
+: ASK-RAW ( str str str -- ) {: h:str name:str want:str :}
+   h T-LABEL
+   h name HTTP-PARAM:RAW$ want T$= ;
 
 : VALUES ( -- )
    s" text/html; charset=utf-8" s" charset" s" utf-8" ASK
@@ -73,12 +79,17 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" text/plain;; charset=utf-8" s" " s" " ASK
    s" text/plain; =utf-8" s" " s" " ASK ;
 
+: RAW ( -- )
+   s\" attachment; filename=\"a\\\"b.pdf\"" s" filename"
+      s\" a\\\"b.pdf" ASK-RAW
+   s" text/plain" s" charset" s" " ASK-RAW ;
+
 public
 
 : RUN ( -- )
    T-RESET
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW OUT !
-   VALUES  SPACING  SKIPPED  EMPTY
+   VALUES  SPACING  SKIPPED  EMPTY  RAW
    OUT @ VEC:DELETE
    T-REPORT ;
 
