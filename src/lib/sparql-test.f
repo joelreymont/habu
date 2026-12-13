@@ -816,13 +816,15 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    q s" 1048576" a ANSWER {: psql:^ pdoc:^ :}
    pdoc $ w a UNQUOTE $ a false SAME? TTRUE
    q a ROWS-STORE a ANSWER-ON {: sql:^ doc:^ :}
-   sql $ s" ) AS ok FROM t" STR:CONTAINS? TTRUE
+   sql $ s" ) AS ok FROM t" STR:CONTAINS?
+   sql $ s" ) AS ok FROM LATERAL (SELECT * FROM t" STR:CONTAINS? or TTRUE
    sql $ s"  AS NOT MATERIALIZED (SELECT * FROM (SELECT *, true AS ok FROM "
    STR:CONTAINS? TTRUE
    doc $ w a UNQUOTE $ a false SAME? TTRUE ;
 
 \ The query answers the expected document on the store and on ROWS-STORE,
-\ whose statement reads its sources' `rows` unions by their WITH names.
+\ whose statement reads its sources' `rows` unions by their WITH names, in a
+\ fence where the query gives a key.
 : ROWS-ALIKE ( str str -- ) [: ROWS-ALIKE-IN ;] ARENA:WITH ;
 
 : ROW-JOIN-IN ( str str str n ^ARENA:arena -- )
@@ -1593,8 +1595,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    [: FENCE-ROOM-STORE ;] HOLDS-ON ;
 
 \ A constant IRI at a keyed slot or a constant subject reads the fact
-\ source's F where c is true, the subject under an EXISTS on `from`; else
-\ `from`.
+\ source's F where c is true, the subject under an EXISTS on `from`, a
+\ constant subject by it alone in a fence; else `from`.
 : SCOPE-READS ( -- )
    s" SELECT ?s ?o WHERE { ?s t:70 ?o }"
    s" FROM t1 AS u WHERE u.ok AND u.pid = ANY("
@@ -1602,12 +1604,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
    SCOPED
    s" SELECT ?p ?o WHERE { t:40 ?p ?o }"
-   s" FROM t1 AS u WHERE u.ok AND EXISTS (SELECT FROM t1 AS x WHERE x.ok AND x.scope AND "
+   s" FROM LATERAL (SELECT * FROM t1 AS u WHERE u.s = sparql_test.id($1) OFFSET 0) AS u WHERE u.ok AND EXISTS (SELECT FROM t1 AS x WHERE x.ok AND x.scope AND "
    s" FROM t1 AS u WHERE u.ok AND u.scope"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'b'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:12'}},{'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:41'}},{'p':{'type':'uri','value':'urn:test:80'},'o':{'type':'uri','value':'urn:test:1'}}]}}"
    SCOPED
    s" SELECT ?p ?o WHERE { t:99 ?p ?o }"
-   s" FROM t1 AS u WHERE u.ok AND EXISTS (SELECT FROM t1 AS x WHERE x.ok AND x.scope AND "
+   s" FROM LATERAL (SELECT * FROM t1 AS u WHERE u.s = sparql_test.id($1) OFFSET 0) AS u WHERE u.ok AND EXISTS (SELECT FROM t1 AS x WHERE x.ok AND x.scope AND "
    s" FROM t1 AS u WHERE u.ok AND u.scope"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[]}}"
    SCOPED

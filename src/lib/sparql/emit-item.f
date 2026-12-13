@@ -422,6 +422,7 @@ STRUCTURE leaf DERIVE addr
       none OF HELD-TRIPLE-NONE ENDOF
       lone OF al swap COPY-SOURCES HELD-TRIPLE-LONE ENDOF
       unfolded OF al swap COPY-SOURCES HELD-TRIPLE-UNFOLDED ENDOF
+      keyed OF al swap COPY-SOURCES HELD-TRIPLE-KEYED ENDOF
    ;MATCH r RELATION-TRIPLE ! ;
 
 \ A copy in al of the branches; kept relations are copied down to their own
@@ -1132,8 +1133,8 @@ STRUCTURE leaf DERIVE addr
       ;MATCH
    loop ;
 
-\ The OPTIONAL of the unfolded group r of triple x, its columns the
-\ variables r keeps once folded.
+\ The OPTIONAL of the unfolded or keyed group r of triple x, its columns
+\ the variables r keeps once folded, its subject x's where r is unfolded.
 : UNFOLDED-ITEM ( ^plan ^VEC:vector<item> n ^relation ^item ^VEC:vector<n>
       -- )
    {: plan items:^ node:n r:^ x:^ filters:^ :}
@@ -1149,7 +1150,12 @@ STRUCTURE leaf DERIVE addr
       ENDOF
    ;MATCH it ITEM-COLUMNS !
    filters NULLABLE:SOME it ITEM-FILTERS !
-   x 0 ITEM-PART it ITEM-SUBJECT !
+   r RELATION-TRIPLE @ MATCH held-triple
+      none OF x 0 ITEM-PART ENDOF
+      lone OF drop x 0 ITEM-PART ENDOF
+      unfolded OF drop x 0 ITEM-PART ENDOF
+      keyed OF drop 0 ENDOF
+   ;MATCH it ITEM-SUBJECT !
    r NULLABLE:SOME it ITEM-UNFOLDED ! ;
 
 \ r's FROM in parentheses, which make its items one table reference; a
@@ -1283,8 +1289,8 @@ STRUCTURE leaf DERIVE addr
    al t s LASTING-STEP  NULLABLE:NONE s ITEM-UNFOLDED !
    plan al t ITEM-BRANCHES @ COPY-BRANCHES s ITEM-BRANCHES ! ;
 
-\ A copy in al of r, whose lone triple x stays unfolded, of x with its
-\ columns, and of r's trail, each OPTIONAL in it with the group it keeps
+\ A copy in al of r, whose lone triple x stays unfolded or keyed, of x with
+\ its columns, and of r's trail, each OPTIONAL in it with the group it keeps
 \ unfolded; r's FROM is of the leaves, which outlast the frame.
 : COPY-UNFOLDED ( ^plan ^ALLOC:allocator ^relation ^item
       -- ^relation ^item )
@@ -1293,7 +1299,12 @@ STRUCTURE leaf DERIVE addr
    HELD-TRIPLE-NONE c RELATION-TRIPLE !  plan al c COPY-PARTS
    al x COPY-SOURCES {: y:^ :}
    al x ITEM-COLUMNS @ COPY-LIST y ITEM-COLUMNS !
-   y HELD-TRIPLE-UNFOLDED c RELATION-TRIPLE !
+   r RELATION-TRIPLE @ MATCH held-triple
+      none OF y HELD-TRIPLE-UNFOLDED ENDOF
+      lone OF drop y HELD-TRIPLE-UNFOLDED ENDOF
+      unfolded OF drop y HELD-TRIPLE-UNFOLDED ENDOF
+      keyed OF drop y HELD-TRIPLE-KEYED ENDOF
+   ;MATCH c RELATION-TRIPLE !
    r RELATION-TRAIL @ MATCH nullable
       none OF c y exit ENDOF
       some OF ENDOF
@@ -1309,6 +1320,9 @@ STRUCTURE leaf DERIVE addr
                none OF ENDOF
                lone OF drop ENDOF
                unfolded OF {: gx:^ :}
+                  plan al g gx RECURSE drop NULLABLE:SOME s ITEM-UNFOLDED !
+               ENDOF
+               keyed OF {: gx:^ :}
                   plan al g gx RECURSE drop NULLABLE:SOME s ITEM-UNFOLDED !
                ENDOF
             ;MATCH
@@ -1355,9 +1369,13 @@ STRUCTURE leaf DERIVE addr
       work mark ARENA:CUT exit
    then
    r RELATION-TRIPLE @ MATCH held-triple
+      none OF NULLABLE:NONE ENDOF
+      lone OF drop NULLABLE:NONE ENDOF
+      unfolded OF NULLABLE:SOME ENDOF
+      keyed OF NULLABLE:SOME ENDOF
+   ;MATCH MATCH nullable
       none OF ENDOF
-      lone OF drop ENDOF
-      unfolded OF {: x:^ :}
+      some OF {: x:^ :}
          al plan PLAN-AL ! enclosing plan PLAN-REGION !
          plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
          plan WORK-AL {: wal:^ :}

@@ -184,6 +184,7 @@ STRUCTURE subject-row DERIVE addr
    FIELD slot ^slot  \ its source's s, in the store
    FIELD alias str
    FIELD maybe bool  \ left joined: NULL where its subject has no such row
+   FIELD keyed bool  \ its FROM item reads by a key KEY-FENCE gave
    \ The `lookup` joins linked into the FROM item it is read under, none
    \ until a reader of a `lookup` reads it.
    FIELD keys nullable<VEC:vector<key-join>>
@@ -324,11 +325,14 @@ ENUM branch-source<a,b>
 
 \ A relation's triple item of one description source whose solutions, each
 \ with the other bindings, all KNOWN, are the relation's: lone, its group's
-\ one triple; unfolded, an OPTIONAL's group's first, not yet folded in.
+\ one triple; unfolded, an OPTIONAL's group's first, not yet folded in;
+\ keyed, an OPTIONAL's group's one triple, folded at its turn by the key
+\ the bindings so far give it.
 ENUM held-triple<a>
    VARIANT none ;VARIANT
    VARIANT lone FIELD item ^a ;VARIANT
    VARIANT unfolded FIELD item ^a ;VARIANT
+   VARIANT keyed FIELD item ^a ;VARIANT
 ;ENUM
 
 \ One meeting of a FROM item and a binding outside it, one of them maybe,
@@ -457,6 +461,8 @@ STRUCTURE item DERIVE addr
    FIELD s u32
    FIELD p u32
    FIELD o u32
+   \ A keyed held triple's: the alias its read takes; else empty.
+   FIELD alias str
    \ The FROM items its table brings to the level it joins, at most 65535.
    FIELD tables u16
    \ A fetch's run items, itself and those it carries, at most MOST; else 0.
@@ -513,12 +519,13 @@ STRUCTURE own-join DERIVE addr
 : RELATION-CLOSED? ( ^relation -- bool ) RELATION-FLAGS 16 BYTE-FLAG? ;
 : RELATION-CLOSED! ( bool ^relation -- ) RELATION-FLAGS 16 BYTE-FLAG! ;
 
-\ The relation's triple item, lone or unfolded.
+\ The relation's triple item, lone, unfolded or keyed.
 : HELD-ITEM ( ^relation -- nullable<item> )
    RELATION-TRIPLE @ MATCH held-triple
       none OF NULLABLE:NONE ENDOF
       lone OF NULLABLE:SOME ENDOF
       unfolded OF NULLABLE:SOME ENDOF
+      keyed OF NULLABLE:SOME ENDOF
    ;MATCH ;
 
 \ The relation's triple item as lone: a copy's, or a group's once folded.
@@ -563,9 +570,14 @@ STRUCTURE own-join DERIVE addr
 : BINDING-INDEXED? ( ^binding -- bool ) BINDING-FLAGS 512 FLAG? ;
 : BINDING-INDEXED! ( bool ^binding -- ) BINDING-FLAGS 512 FLAG! ;
 \ Whether sql reads a table past an OFFSET 0 fence, which no `=` written
-\ outside the fence reaches.
+\ outside the fence reaches, other than a `rows` read's fence by key, which
+\ a row outside reads again by the key alone.
 : BINDING-FENCED? ( ^binding -- bool ) BINDING-FLAGS 1024 FLAG? ;
 : BINDING-FENCED! ( bool ^binding -- ) BINDING-FLAGS 1024 FLAG! ;
+\ Whether every value of sql comes from a read by key: of a `rows` F by a
+\ constant or a list, or by the meeting with a binding that is by key.
+: BINDING-BY-KEY? ( ^binding -- bool ) BINDING-FLAGS 2048 FLAG? ;
+: BINDING-BY-KEY! ( bool ^binding -- ) BINDING-FLAGS 2048 FLAG! ;
 \ Whether b's value may be named where read twice: a lateral evaluates it on
 \ every row, so one that can raise is not.
 : NAMEABLE? ( ^binding -- bool )

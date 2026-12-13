@@ -450,7 +450,7 @@ STRUCTURE part-test DERIVE addr
    NULLABLE:NONE it ITEM-GROUP !
    false it ITEM-LOOKUP ! 0 it ITEM-PARTS ! false it ITEM-HOISTED !
    false it ITEM-WHOLE ! false it ITEM-HELD !
-   0 it ITEM-READS !
+   0 it ITEM-READS !  s" " it ITEM-ALIAS !
    plan AL 0 [type] choice VEC:NEW it ITEM-CHOICES ! it ;
 
 : NEW-ITEM ( ^plan ^VEC:vector<item> n kind -- ^item )

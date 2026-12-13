@@ -4793,6 +4793,152 @@ private
    STR:COUNT-SUB 1 T= ;
 
 
+\ Source urn:label of `rows` k.node_rows, with `scope`, its subject the
+\ unique column id keyed on id in set ks.
+: KEYED-NODE-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"keys\": {\"ks\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true, \"key\": {\"col\": \"id\", \"set\": \"ks\"}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"indexed\": true}}]}" ;
+
+\ `rows` sources: k.fact_rows of rdf:subject, its object column s in
+\ `follows`, and of urn:assertion, its object column the boolean assertion,
+\ and k.link_rows of urn:link and k.choice_rows of urn:choice, each by its
+\ indexed subject id.
+: KEY-CHAIN-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}, \"flag\": {\"in\": \"k.flag\", \"out\": \"k.flag_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#boolean\"], \"type\": \"boolean\"}}, \"sources\": [{\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\", \"follows\": [\"s\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:assertion\"}}, \"o\": {\"col\": \"assertion\", \"shape\": \"flag\"}}, {\"rows\": {\"from\": \"k.choice_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:choice\"}}, \"o\": {\"col\": \"choice\", \"shape\": \"text\"}}, {\"rows\": {\"from\": \"k.link_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:link\"}}, \"o\": {\"col\": \"t\", \"shape\": \"id\", \"indexed\": true}}]}" ;
+
+\ A read of `rows` F whose indexed subject, or a column its `follows` lists,
+\ the query gives by constants, through any reader of its row, reads F by
+\ that comparison alone, in a fence, and tests c and d outside it.
+: TEST-KEY-FENCE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s\" {\"ks\": {\"urn:x:1\": \"{1}\", \"urn:x:2\": \"{2}\"}}" {: ks:str :}
+   s" a constant subject is read by its key alone, c outside" T-LABEL
+   s" SELECT ?o WHERE { <urn:x:1> <urn:label> ?o }"
+   KEYED-NODE-STORE ks al PAIR-KEYED-SQL
+   s" LATERAL (SELECT u.ok AS c1, u.id AS c2, u.label AS c3 FROM k.node_rows AS u WHERE u.id = (E'{1}'::bigint[])[1] OFFSET 0) AS t1 WHERE t1.c1 AND "
+   STR:COUNT-SUB 1 T=
+   s" a VALUES list of ids is read by its key alone" T-LABEL
+   s" SELECT ?o WHERE { VALUES ?s { <urn:x:1> <urn:x:2> } ?s <urn:label> ?o }"
+   KEYED-NODE-STORE ks al PAIR-KEYED-SQL
+   s" FROM k.node_rows AS u WHERE u.id = ANY(E'{1,2}'::bigint[]) OFFSET 0) AS t1 WHERE t1.c1 AND "
+   STR:COUNT-SUB 1 T=
+   s" a constant at a follows column is read by it alone, c and d outside"
+   T-LABEL
+   s" SELECT ?st WHERE { ?st <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:x:1> }"
+   al FOLLOWS-SQL
+   s" LATERAL (SELECT u.ok AS c1, u.scope AS c2, u.id AS c3, u.s AS c4 FROM k.fact_rows AS u WHERE u.s = k.id($1) OFFSET 0) AS t1 WHERE t1.c1 AND t1.c2 AND "
+   STR:COUNT-SUB 1 T=
+   s" a FILTER giving an end is read by it alone and is kept" T-LABEL
+   s" SELECT ?st WHERE { ?st <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?m FILTER(?m = <urn:x:1>) }"
+   al FOLLOWS-SQL
+   s" FROM k.fact_rows AS u WHERE u.s IN (k.id($1)) OFFSET 0) AS t1 WHERE t1.c1 AND t1.c2 AND t1.c4 = k.id($1) "
+   STR:COUNT-SUB 1 T=
+   s" a union arm of a constant subject reads F by it, its ok unchanged"
+   T-LABEL
+   s" SELECT ?p ?o WHERE { <urn:x:1> ?p ?o }" FOLLOWS-UNION-STORE al PAIR-SQL
+   s" (u.ok AND u.scope AND u.id = k.id($1) AND u.s IS NOT NULL) FROM LATERAL (SELECT * FROM k.fact_rows AS u WHERE u.id = k.id($1) OFFSET 0) AS u "
+   STR:COUNT-SUB 1 T=
+   s" a row whose second reader holds the key reads F by it" T-LABEL
+   s" SELECT ?f WHERE { ?f <urn:assertion> true ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:x:1> }"
+   KEY-CHAIN-STORE al PAIR-SQL
+   s" FROM LATERAL (SELECT u.ok AS c1, u.scope AS c2, u.id AS c3, u.assertion AS c4, u.s AS c5 FROM k.fact_rows AS u WHERE u.s = k.id($1) OFFSET 0) AS t1 WHERE t1.c1 AND t1.c2 AND t1.c4 = $2::boolean AND t1.c5 = k.id($1) AND "
+   STR:COUNT-SUB 1 T= ;
+
+\ KEY-CHAIN-STORE but urn:assertion, with k.fact_rows and k.choice_rows read
+\ by calls, each with a string of its own.
+: KEY-CALL-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"rows\": {\"from\": \"k.fact_rows(bases => '{1}')\", \"where\": \"ok\", \"scope\": \"scope\", \"follows\": [\"s\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"k.choice_rows(sets => '{2}')\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:choice\"}}, \"o\": {\"col\": \"choice\", \"shape\": \"text\"}}, {\"rows\": {\"from\": \"k.link_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:link\"}}, \"o\": {\"col\": \"t\", \"shape\": \"id\", \"indexed\": true}}]}" ;
+
+\ FETCH-STORE's k.quad as `rows` k.quad_rows.
+: FETCH-ROWS-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.quad_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
+
+\ A read of `rows` F whose key slot meets a binding read by key, always
+\ bound, reads F by that meeting in a LATERAL fence, the meeting kept outside,
+\ an OPTIONAL's in its ON, under a slice too; a kept row's column read past
+\ the fence that keeps it is by key. One meeting a binding read whole, a
+\ sub-SELECT's body, an OPTIONAL in a chain OPTIONAL and one by a unique
+\ subject read F whole.
+: TEST-KEY-CHAIN ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a read joined to a read by key reads by the binding" T-LABEL
+   s" SELECT ?c WHERE { ?b <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:x:1> . ?b <urn:choice> ?c }"
+   KEY-CHAIN-STORE al PAIR-SQL
+   s" FROM LATERAL (SELECT u.ok AS c1, u.scope AS c2, u.id AS c3, u.s AS c4 FROM k.fact_rows AS u WHERE u.s = k.id($1) OFFSET 0) AS t1 CROSS JOIN LATERAL (SELECT u.ok AS c1, u.id AS c2, u.choice AS c3 FROM k.choice_rows AS u WHERE t1.c3 = u.id OFFSET 0) AS t2 WHERE t1.c1 AND t1.c2 AND t1.c4 = k.id($1) AND t2.c1 AND t1.c3 = t2.c2 AND t2.c3 IS NOT NULL"
+   STR:COUNT-SUB 1 T=
+   s" each read of a chain reads by the read before it" T-LABEL
+   s" SELECT ?l WHERE { ?b <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:x:1> . ?b <urn:link> ?t . ?t <urn:choice> ?l }"
+   KEY-CHAIN-STORE al PAIR-SQL {: chain:str :}
+   chain s" FROM k.link_rows AS u WHERE t1.c3 = u.id OFFSET 0) AS t2 CROSS JOIN LATERAL (SELECT "
+   STR:COUNT-SUB 1 T=
+   chain s" FROM k.choice_rows AS u WHERE t2.c3 = u.id OFFSET 0) AS t3 WHERE "
+   STR:COUNT-SUB 1 T=
+   chain s"  AND t1.c3 = t2.c2 AND " STR:COUNT-SUB 1 T=
+   chain s"  AND t2.c3 = t3.c3 AND " STR:COUNT-SUB 1 T=
+   s" a read joined to a kept row of a constant subject reads by the row"
+   T-LABEL
+   s" SELECT ?l WHERE { <urn:x:1> <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?a . <urn:x:1> <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?o . ?o <urn:choice> ?l }"
+   KEY-CHAIN-STORE al PAIR-SQL
+   s" FROM k.choice_rows AS u WHERE t1.c3 = u.id OFFSET 0) AS t2 WHERE "
+   STR:COUNT-SUB 1 T=
+   s" a fetch whose subject a read by key binds reads by it" T-LABEL
+   s" SELECT ?f WHERE { <urn:X> <urn:a> ?y . ?y <urn:f> ?f }"
+   FETCH-ROWS-STORE FETCH-KEYS al PAIR-KEYED-SQL
+   s" CROSS JOIN LATERAL (SELECT t2.c4 AS v1 FROM LATERAL (SELECT u.ok AS c1, u.s AS c2, u.p AS c3, u.o AS c4 FROM k.quad_rows AS u WHERE t1.c4 = u.s OFFSET 0) AS t2 WHERE t2.c1 AND t2.c3 = (E'{3}'::bigint[])[1] AND t1.c4 = t2.c2 AND t2.c4 IS NOT NULL OFFSET 0) AS t3 "
+   STR:COUNT-SUB 1 T=
+   s" a read joined to a read of the whole base reads F whole" T-LABEL
+   s" SELECT ?c WHERE { ?b <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s . ?b <urn:choice> ?c }"
+   KEY-CHAIN-STORE al PAIR-SQL {: whole:str :}
+   whole s" OFFSET 0) AS t" STR:COUNT-SUB 0 T=
+   whole s" FROM (SELECT u.id AS c1, u.s AS c2 FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t1 CROSS JOIN (SELECT u.id AS c1, u.choice AS c2 FROM k.choice_rows AS u WHERE u.ok) AS t2 WHERE t1.c1 = t2.c1 "
+   STR:COUNT-SUB 1 T=
+   s" a GROUP_CONCAT sub-SELECT's body reads F whole" T-LABEL
+   s" SELECT ?b ?cs WHERE { ?b <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:x:1> . { SELECT ?b (GROUP_CONCAT(?c) AS ?cs) WHERE { ?b <urn:choice> ?c } GROUP BY ?b } }"
+   KEY-CHAIN-STORE al PAIR-SQL
+   s" FROM (SELECT u.id AS c1, u.choice AS c2 FROM k.choice_rows AS u WHERE u.ok AND u.scope) AS t2 WHERE t2.c1 IS NOT NULL AND t2.c2 IS NOT NULL OFFSET 0) AS t3 GROUP BY t3.v1"
+   STR:COUNT-SUB 1 T=
+   s" an OPTIONAL of a triple whose key a read by key binds reads by it" T-LABEL
+   s" SELECT ?b ?c WHERE { ?b <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:x:1> . OPTIONAL { ?b <urn:choice> ?c } }"
+   KEY-CHAIN-STORE al PAIR-SQL
+   s" LEFT JOIN LATERAL (SELECT u.ok AS c1, u.scope AS c2, u.id AS c3, u.choice AS c4 FROM k.choice_rows AS u WHERE t2.c3 = u.id OFFSET 0) AS t1 ON t1.c1 AND t1.c2 AND t2.c3 = t1.c3 AND t1.c4 IS NOT NULL WHERE "
+   STR:COUNT-SUB 1 T=
+   s" an OPTIONAL after a row its second reader keys reads by it" T-LABEL
+   s" SELECT ?f ?c WHERE { ?f <urn:assertion> true ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:x:1> . OPTIONAL { ?f <urn:choice> ?c } }"
+   KEY-CHAIN-STORE al PAIR-SQL
+   s" FROM LATERAL (SELECT u.ok AS c1, u.scope AS c2, u.id AS c3, u.assertion AS c4, u.s AS c5 FROM k.fact_rows AS u WHERE u.s = k.id($1) OFFSET 0) AS t2 LEFT JOIN LATERAL (SELECT u.ok AS c1, u.scope AS c2, u.id AS c3, u.choice AS c4 FROM k.choice_rows AS u WHERE t2.c3 = u.id OFFSET 0) AS t1 ON t1.c1 AND t1.c2 AND t2.c3 = t1.c3 AND t1.c4 IS NOT NULL WHERE "
+   STR:COUNT-SUB 1 T=
+   s" an OPTIONAL by key under a slice joins before it" T-LABEL
+   s" SELECT ?b ?c WHERE { ?b <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:x:1> . OPTIONAL { ?b <urn:choice> ?c } } ORDER BY ?b LIMIT 5"
+   KEY-CHAIN-STORE al PAIR-SQL
+   s\" SELECT $2||coalesce(string_agg(r.b,',' ORDER BY o0),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($4,k.id_term(t3.v0),$5,k.text_term(t3.v1)))::text AS b,t3.o0 FROM (SELECT t2.c3 AS v0, t1.c4 AS v1, ((k.id_term(t2.c3))->>'value') COLLATE \"C\" AS o0 FROM LATERAL (SELECT u.ok AS c1, u.scope AS c2, u.id AS c3, u.s AS c4 FROM k.fact_rows AS u WHERE u.s = k.id($1) OFFSET 0) AS t2 LEFT JOIN LATERAL (SELECT u.ok AS c1, u.scope AS c2, u.id AS c3, u.choice AS c4 FROM k.choice_rows AS u WHERE t2.c3 = u.id OFFSET 0) AS t1 ON t1.c1 AND t1.c2 AND t2.c3 = t1.c3 AND t1.c4 IS NOT NULL WHERE t2.c1 AND t2.c2 AND t2.c4 = k.id($1) AND t2.c3 IS NOT NULL ORDER BY o0 LIMIT $3::bigint) AS t3 ORDER BY o0 OFFSET 0) AS q ORDER BY o0) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" a kept row's column read past its fence keys the read it meets" T-LABEL
+   s" SELECT * WHERE { ?b <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:x:1> . ?b <urn:link> ?t1 . ?t1 <urn:link> ?t2 . ?t2 <urn:link> ?t3 . ?t3 <urn:link> ?t4 . ?t4 <urn:link> ?t5 . ?t5 <urn:link> ?t6 . ?t6 <urn:link> ?t7 . ?t7 <urn:link> ?t8 . ?y <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?t8 . BIND(1 AS ?one) ?y <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?m . ?m <urn:link> ?q }"
+   KEY-CHAIN-STORE al PAIR-SQL {: kept:str :}
+   kept s" FROM k.fact_rows AS u WHERE t10.c4 = u.s OFFSET 0) AS t11 " STR:COUNT-SUB 1 T=
+   kept s" t12.c1 AS v10, " STR:COUNT-SUB 1 T=
+   kept s" FROM k.link_rows AS u WHERE t12.c1 = u.id OFFSET 0) AS t13 " STR:COUNT-SUB 1 T=
+   s" an OPTIONAL whose key a read of the whole base binds joins whole"
+   T-LABEL
+   s" SELECT ?b ?c WHERE { ?b <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s . OPTIONAL { ?b <urn:choice> ?c } }"
+   KEY-CHAIN-STORE al PAIR-SQL
+   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,k.id_term(t3.v0),$3,k.text_term(t3.v2)))::text AS b FROM (SELECT t2.c1 AS v0, t1.c2 AS v2 FROM (SELECT u.id AS c1, u.s AS c2 FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t2 LEFT JOIN (SELECT u.id AS c1, u.choice AS c2 FROM k.choice_rows AS u WHERE u.ok AND u.scope) AS t1 ON t2.c1 = t1.c1 AND t1.c2 IS NOT NULL WHERE t2.c1 IS NOT NULL AND t2.c2 IS NOT NULL) AS t3 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" an OPTIONAL in a chain OPTIONAL joins whole" T-LABEL
+   s" SELECT ?t ?c WHERE { ?b <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:x:1> . OPTIONAL { ?b <urn:link> ?t OPTIONAL { ?t <urn:choice> ?c } } }"
+   KEY-CHAIN-STORE al PAIR-SQL
+   s" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,k.id_term(t4.v1),$4,k.text_term(t4.v2)))::text AS b FROM (SELECT t2.c2 AS v1, t1.c2 AS v2 FROM LATERAL (SELECT u.ok AS c1, u.scope AS c2, u.id AS c3, u.s AS c4 FROM k.fact_rows AS u WHERE u.s = k.id($1) OFFSET 0) AS t3 LEFT JOIN (SELECT u.id AS c1, u.t AS c2 FROM k.link_rows AS u WHERE u.ok AND u.scope) AS t2 ON t3.c3 = t2.c1 AND t2.c2 IS NOT NULL LEFT JOIN (SELECT u.id AS c1, u.choice AS c2 FROM k.choice_rows AS u WHERE u.ok AND u.scope) AS t1 ON t2.c2 = t1.c1 AND t1.c2 IS NOT NULL WHERE t3.c1 AND t3.c2 AND t3.c4 = k.id($1) AND t3.c3 IS NOT NULL) AS t4 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" a held OPTIONAL over a rows call with no key joins whole" T-LABEL
+   s" SELECT ?b ?c WHERE { ?b <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s . OPTIONAL { ?b <urn:choice> ?c } }"
+   KEY-CALL-STORE al PAIR-SQL
+   s" SELECT $3||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($4,k.id_term(t3.v0),$5,k.text_term(t3.v2)))::text AS b FROM (SELECT t2.c1 AS v0, t1.c2 AS v2 FROM (SELECT u.id AS c1, u.s AS c2 FROM k.fact_rows(bases => $1) AS u WHERE u.ok AND u.scope) AS t2 LEFT JOIN (SELECT u.id AS c1, u.choice AS c2 FROM k.choice_rows(sets => $2) AS u WHERE u.ok AND u.scope) AS t1 ON t2.c1 = t1.c1 AND t1.c2 IS NOT NULL WHERE t2.c1 IS NOT NULL AND t2.c2 IS NOT NULL) AS t3 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" an OPTIONAL by a unique subject joins whole" T-LABEL
+   s" SELECT ?t ?s WHERE { ?b <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:x:1> . ?b <urn:link> ?t . OPTIONAL { ?t <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s } }"
+   KEY-CHAIN-STORE al PAIR-SQL
+   s" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,k.id_term(t4.v1),$4,k.id_term(t4.v2)))::text AS b FROM (SELECT t2.c3 AS v1, t3.c2 AS v2 FROM LATERAL (SELECT u.ok AS c1, u.scope AS c2, u.id AS c3, u.s AS c4 FROM k.fact_rows AS u WHERE u.s = k.id($1) OFFSET 0) AS t1 CROSS JOIN LATERAL (SELECT u.ok AS c1, u.id AS c2, u.t AS c3 FROM k.link_rows AS u WHERE t1.c3 = u.id OFFSET 0) AS t2 LEFT JOIN (SELECT u.id AS c1, u.s AS c2 FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t3 ON t2.c3 = t3.c1 AND t3.c2 IS NOT NULL WHERE t1.c1 AND t1.c2 AND t1.c4 = k.id($1) AND t2.c1 AND t1.c3 = t2.c2 AND t2.c3 IS NOT NULL) AS t4 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$= ;
+
 \ urn:a of k.t, `rows`, its subject column id and its object column ID.
 : TWO-SPELLINGS-STORE ( -- str )
    s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.t\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"ID\", \"shape\": \"id\", \"indexed\": true}}]}" ;
@@ -5592,10 +5738,11 @@ private
    T-LABEL per src al PAIR-SQL
    s\" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t7.v3,$3,t7.v4))::text AS b FROM (SELECT t6.v3 AS v3, (t6.a0) AS v4 FROM (SELECT t5.v3 AS v3, sparql.number(coalesce(sum(t5.a0),0),'integer') AS a0 FROM (SELECT x.v3, x.a0 FROM (SELECT count(*) FILTER (WHERE u.c0) AS c0, count(*) FILTER (WHERE u.c1) AS c2, count(*) FILTER (WHERE u.c2) AS c4, count(*) FILTER (WHERE u.c3) AS c6 FROM (SELECT * FROM t.r AS u OFFSET 0) AS u WHERE (u.c0) OR (u.c1) OR (u.c2) OR (u.c3)) AS s CROSS JOIN LATERAL (VALUES (s.c0 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g0\"}'::jsonb, s.c0), (s.c2 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'::jsonb, s.c2), (s.c4 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g2\"}'::jsonb, s.c4), (s.c6 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g3\"}'::jsonb, s.c6)) AS x(ok, v3, a0) WHERE x.ok) AS t5 GROUP BY t5.v3) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
-   s" a count per role graph of a constant subject reads t.r unfenced" T-LABEL
+   s" a count per role graph of a constant subject reads t.r by its key"
+   T-LABEL
    s" SELECT ?g (COUNT(*) AS ?n) WHERE { VALUES ?g { <urn:g0> <urn:g1> <urn:g2> <urn:g3> } GRAPH ?g { <urn:x:1> ?p ?o } } GROUP BY ?g"
    src al PAIR-SQL
-   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($3,t7.v2,$4,t7.v3))::text AS b FROM (SELECT t6.v2 AS v2, (t6.a0) AS v3 FROM (SELECT t5.v2 AS v2, sparql.number(coalesce(sum(t5.a0),0),'integer') AS a0 FROM (SELECT x.v2, x.a0 FROM (SELECT count(*) FILTER (WHERE u.c0 AND u.s = t.id($1)) AS c0, count(*) FILTER (WHERE u.c1 AND u.s = t.id($1)) AS c2, count(*) FILTER (WHERE u.c2 AND u.s = t.id($1)) AS c4, count(*) FILTER (WHERE u.c3 AND u.s = t.id($1)) AS c6 FROM t.r AS u WHERE (u.c0 AND (u.s = t.id($1))) OR (u.c1 AND (u.s = t.id($1))) OR (u.c2 AND (u.s = t.id($1))) OR (u.c3 AND (u.s = t.id($1)))) AS s CROSS JOIN LATERAL (VALUES (s.c0 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g0\"}'::jsonb, s.c0), (s.c2 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'::jsonb, s.c2), (s.c4 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g2\"}'::jsonb, s.c4), (s.c6 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g3\"}'::jsonb, s.c6)) AS x(ok, v2, a0) WHERE x.ok) AS t5 GROUP BY t5.v2) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($3,t7.v2,$4,t7.v3))::text AS b FROM (SELECT t6.v2 AS v2, (t6.a0) AS v3 FROM (SELECT t5.v2 AS v2, sparql.number(coalesce(sum(t5.a0),0),'integer') AS a0 FROM (SELECT x.v2, x.a0 FROM (SELECT count(*) FILTER (WHERE u.c0 AND u.s = t.id($1)) AS c0, count(*) FILTER (WHERE u.c1 AND u.s = t.id($1)) AS c2, count(*) FILTER (WHERE u.c2 AND u.s = t.id($1)) AS c4, count(*) FILTER (WHERE u.c3 AND u.s = t.id($1)) AS c6 FROM LATERAL (SELECT * FROM t.r AS u WHERE u.s = t.id($1) OFFSET 0) AS u WHERE (u.c0 AND (u.s = t.id($1))) OR (u.c1 AND (u.s = t.id($1))) OR (u.c2 AND (u.s = t.id($1))) OR (u.c3 AND (u.s = t.id($1)))) AS s CROSS JOIN LATERAL (VALUES (s.c0 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g0\"}'::jsonb, s.c0), (s.c2 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'::jsonb, s.c2), (s.c4 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g2\"}'::jsonb, s.c4), (s.c6 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g3\"}'::jsonb, s.c6)) AS x(ok, v2, a0) WHERE x.ok) AS t5 GROUP BY t5.v2) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a count per role graph whose objects test presence reads t.r fenced"
    T-LABEL
@@ -5716,7 +5863,7 @@ private
    s" a branch a term narrows reads F" T-LABEL
    s" SELECT ?p (COUNT(*) AS ?n) WHERE { { <urn:x:1> <urn:p:1> ?o BIND(<urn:p:1> AS ?p) } UNION { ?s <urn:p:2> ?o BIND(<urn:p:2> AS ?p) } } GROUP BY ?p"
    SCAN-APART al PAIR-SQL {: narrow:str :}
-   narrow s" FROM t.r AS u WHERE u.ok) AS t1 WHERE t1.c1 = t.id($1)"
+   narrow s" FROM t.r AS u WHERE u.s = t.id($1) OFFSET 0) AS t1 WHERE t1.c1 AND t1.c2 = t.id($1)"
    STR:COUNT-SUB 1 T=
    narrow s" FROM t.q_scan AS u WHERE u.ok) AS t2 GROUP BY" STR:COUNT-SUB 1 T=
    s" with no aggregate each leaf probes F, never its scan" T-LABEL
@@ -6004,7 +6151,8 @@ private
    s" SELECT * WHERE { ?o <urn:seed> ?z OPTIONAL { <urn:x> ?p ?o } }"
    pair al PAIR-SQL {: arms:str :}
    arms s" EXISTS (SELECT FROM t.r AS x" STR:COUNT-SUB 1 T=
-   arms s"  CROSS JOIN t.r AS u" STR:COUNT-SUB 2 T=
+   arms s"  CROSS JOIN LATERAL (SELECT * FROM t.r AS u WHERE u.s = t.id($2) OFFSET 0) AS u "
+   STR:COUNT-SUB 2 T=
    s\" \"where\": \"c2\"" s\" \"where\": \"c1\", \"scope\": \"d1\""
    al WHERES-STORE {: late:str :}
    s" an EXISTS a source after one without it brings is written once" T-LABEL
@@ -6015,7 +6163,8 @@ private
    s" SELECT * WHERE { ?o <urn:seed> ?z OPTIONAL { <urn:x> ?p ?o } }"
    late al PAIR-SQL {: brings:str :}
    brings s" EXISTS (SELECT FROM t.r AS x" STR:COUNT-SUB 1 T=
-   brings s"  CROSS JOIN t.r AS u" STR:COUNT-SUB 2 T= ;
+   brings s"  CROSS JOIN LATERAL (SELECT * FROM t.r AS u WHERE u.s = t.id($2) OFFSET 0) AS u "
+   STR:COUNT-SUB 2 T= ;
 
 \ Sources of one rows FROM, each testing its own object column, are one read;
 \ a variable they all read at one column and the query joins is outside VALUES.
@@ -11984,7 +12133,8 @@ private
    [: TEST-SCOPE-UNION ;] ARENA:WITH
    [: TEST-SCOPE-SHARED ;] ARENA:WITH [: TEST-TWO-SPELLINGS ;] ARENA:WITH
    [: TEST-SCOPE-FOLLOWS ;] ARENA:WITH
-   [: TEST-SCOPE-FOLLOWS-UNION ;] ARENA:WITH
+   [: TEST-SCOPE-FOLLOWS-UNION ;] ARENA:WITH [: TEST-KEY-FENCE ;] ARENA:WITH
+   [: TEST-KEY-CHAIN ;] ARENA:WITH
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-WALK-EACH ;] ARENA:WITH
    [: TEST-MEET-INDEXED ;] ARENA:WITH [: TEST-INDEX-GATES ;] ARENA:WITH

@@ -45,22 +45,25 @@
 \ an RDF subject or predicate is an IRI, a term is a uri and a column's or
 \ `cols` entry's shape lists no datatype in `holds`. A datatype, in `holds` or
 \ a term, is an IRI: no byte of it is a space, a control byte or one of
-\ "\<>{}|^`. A source reading one SQL table gives, in place of `from`, `rows`,
-\ `{"from": F, "where": c, "scope": d}`, F a SQL FROM item the statement
-\ aliases and c and d, d optional, boolean columns of F: its `from` is F's
-\ rows where c and d are true. PostgreSQL can probe a union of such sources by
-\ index only where it plans each F as one table with no row test, and columns
-\ of shapes of one root have one SQL type in every F. Of F's rows
-\ where c is true, d is true in each whose column k, of a slot keyed on k, of
-\ a `cols` entry keyed on k whose `guard`, if it has one, is true there, or of
-\ the `carries` of a slot whose value the row holds in F's subject column or in
-\ a column its `follows` lists, holds one of the key set's keys, and in each
-\ whose subject column holds a value that the subject column of a row of a
-\ source with `scope`, its c and d true, holds; a statement reads such rows
-\ without testing d. `rows`' optional `"implies": [c1, ...]` lists boolean
-\ columns of F, each true in every row of F where c, and d where given, are
-\ true; a statement may read a row so tested as another source's without
-\ testing the listed columns.
+\ "\<>{}|^`. A source whose own tests are boolean columns of one SQL table
+\ gives, in place of `from`, `rows`, `{"from": F, "where": c, "scope": d}`,
+\ F a SQL FROM item the statement aliases and c and d, d optional, those
+\ columns: its `from` is F's rows where c and d are true. A statement that
+\ fixes its `indexed` subject slot, or a column its `follows` lists, by
+\ constants reads F by that comparison alone and tests c and d after the read;
+\ one that fixes it by a column of a read so fixed may. PostgreSQL can probe a
+\ union of such sources by index only where it plans each F as one table with
+\ no row test, and columns of shapes of one root have one SQL type in every F.
+\ Of F's rows where c is true, d is true in each whose column k, of a slot
+\ keyed on k, of a `cols` entry keyed on k whose `guard`, if it has one, is
+\ true there, or of the `carries` of a slot whose value the row holds in F's
+\ subject column or in a column its `follows` lists, holds one of the key
+\ set's keys, and in each whose subject column holds a value that the subject
+\ column of a row of a source with `scope`, its c and d true, holds; a
+\ statement reads such rows without testing d. `rows`' optional `"implies":
+\ [c1, ...]` lists boolean columns of F, each true in every row of F where c,
+\ and d where given, are true; a statement may read a row so tested as another
+\ source's without testing the listed columns.
 \ `rows`' optional `"follows": [k1, ...]`, given with `scope`, lists columns
 \ of F other than its subject column, each read by a slot or `cols` entry of
 \ the source's `p` or `o`, for which the subject column's rule holds: of F's

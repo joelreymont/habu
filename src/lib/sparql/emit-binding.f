@@ -1866,6 +1866,16 @@ ENUM meet-case
    plan s o SAME-SQL {: eq:^ :}
    plan eq TESTABLE? if eq NULLABLE:SOME else NULLABLE:NONE then ;
 
+\ The meeting by which a `rows` read whose slot binds o reads by the scope's
+\ s: none unless s is always bound and by key, an index serves o and a FROM
+\ item can test it.
+: KEY-MEETING ( ^plan ^binding ^binding -- nullable<rel> )
+   {: plan s:^ o:^ :}
+   s BINDING-ALWAYS? s BINDING-BY-KEY? and 0= if NULLABLE:NONE exit then
+   o INDEX-SERVES? 0= if NULLABLE:NONE exit then
+   plan s o SAME-SQL {: eq:^ :}
+   plan eq TESTABLE? if eq NULLABLE:SOME else NULLABLE:NONE then ;
+
 \ Whether a FROM item that always binds o tests its meeting with the scope's
 \ s: in strict where s is always bound, else as a gate where an index serves o.
 : INSIDE ( ^plan ^binding ^binding ^clause ^VEC:vector<gate> -- bool )
@@ -2045,7 +2055,8 @@ ENUM meet-case
    {: sql:^ b:^ kept:bool :}
    sql b BINDING-SQL ! false b BINDING-MERGED! false b BINDING-PAIR!
    false b BINDING-COLUMN! false b BINDING-LITERAL! false b BINDING-WITNESSED!
-   false b BINDING-RAISES! kept 0= if false b BINDING-INDEXED! then
+   false b BINDING-RAISES!
+   kept 0= if false b BINDING-INDEXED! false b BINDING-BY-KEY! then
    NULLABLE:NONE b BINDING-SPREAD ! b kept UNKEYED ;
 
 \ Appends part i of variable K's column of a derived table under alias, as a

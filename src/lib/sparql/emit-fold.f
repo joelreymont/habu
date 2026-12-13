@@ -76,7 +76,15 @@
 \ where nothing after it reads a variable it adds but as a projected name:
 \ it extends each solution by at most one row, and PostgreSQL never moves a
 \ LIMIT below a join. Those that share a row join after the slice only
-\ where each of them may, and share it there.
+\ where each of them may, and share it there. An OPTIONAL whose group is
+\ one triple, no path and no FILTER, of one source with `rows` read by no
+\ unique subject slot, whose subject is a key slot holding a variable the
+\ items before it bind always, stays unfolded until its turn too, unless its
+\ enclosing group is an OPTIONAL's of triples then OPTIONALs, whose parts a
+\ chain joins. At the turn, where the bindings so far bind that variable
+\ always and by key, the group folds with that binding: F is read by the key
+\ in a LATERAL fence and the group's WHERE, the meeting with it, is the LEFT
+\ JOIN's ON. Else the group folds as it would where it compiles.
 \
 \ An OPTIONAL whose group is triples, no path and no source union, then
 \ OPTIONALs, and nothing else, is a chain, by the same identity with A
@@ -1220,6 +1228,7 @@ private
             none OF NULLABLE:NONE ENDOF
             lone OF drop NULLABLE:NONE ENDOF
             unfolded OF NULLABLE:SOME ENDOF
+            keyed OF drop NULLABLE:NONE ENDOF
          ;MATCH
       ENDOF
    ;MATCH ;
@@ -1373,6 +1382,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
             unfolded OF {: x:^ :}
                plan it x r ROW-OPTIONAL 0= if plan it g x r ROW-STEP then exit
             ENDOF
+            keyed OF drop ENDOF
          ;MATCH
       ENDOF
    ;MATCH plan it cols r OPTIONAL-STEP ;
@@ -2045,6 +2055,7 @@ STRUCTURE fence DERIVE addr
       x SUBJECT-ROW-SLOT @ y SUBJECT-ROW-SLOT !
       x SUBJECT-ROW-ALIAS @ y SUBJECT-ROW-ALIAS !
       x SUBJECT-ROW-MAYBE @ y SUBJECT-ROW-MAYBE !
+      x SUBJECT-ROW-KEYED @ y SUBJECT-ROW-KEYED !
       NULLABLE:NONE y SUBJECT-ROW-KEYS !
       x SUBJECT-ROW-PAIRS @ y SUBJECT-ROW-PAIRS !
       x SUBJECT-ROW-OUTER @ y SUBJECT-ROW-OUTER !
@@ -3966,14 +3977,42 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    outer plan PLAN-COLLECTED !
    work mark ARENA:CUT ;
 
-\ Folds the OPTIONAL's group g where it is unfolded and makes the item that
-\ group as it is; answers its columns.
-: FOLD-UNFOLDED ( ^plan ^item ^relation -- ^VEC:vector<binding> )
-   {: plan it:^ g:^ :}
+\ Copies into g r's binding of the subject of keyed triple x, read by rd,
+\ where the subject is KEY-SLOT? and the binding always bound and by key.
+: SEED-PART ( ^plan ^reader ^item ^relation ^relation -- )
+   {: plan rd:^ x:^ g:^ r:^ :}
+   plan rd 0 KEY-SLOT? 0= if exit then
+   x 0 ITEM-PART {: node:n :}
+   plan TREE node NODE-K N-VAR <> if exit then
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan bs plan node VAR FIND-PLACE {: at:n :}
+   at 0< if exit then
+   bs at VEC:AT {: b:^ :}
+   b BINDING-ALWAYS? b BINDING-BY-KEY? and 0= if exit then
+   b g RELATION-BINDINGS @ COPY-BINDING ;
+
+\ Seeds g, whose keyed triple is x, with r's binding of the subject
+\ KEY-FENCE keys x's read by.
+: SEED-KEY ( ^plan ^item ^relation ^relation -- )
+   {: plan x:^ g:^ r:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan x LIVE-RECS MATCH nullable
+      none OF ENDOF
+      some OF {: recs:^ :}
+         plan x recs READER-OF {: rd:^ :} plan rd x g r SEED-PART
+      ENDOF
+   ;MATCH work mark ARENA:CUT ;
+
+\ Folds the OPTIONAL's group g where it is unfolded or keyed, a keyed one
+\ seeded from r, and makes the item that group as it is; answers its
+\ columns.
+: FOLD-UNFOLDED ( ^plan ^item ^relation ^relation -- ^VEC:vector<binding> )
+   {: plan it:^ g:^ r:^ :}
    g RELATION-TRIPLE @ MATCH held-triple
       none OF ENDOF
       lone OF drop ENDOF
       unfolded OF {: x:^ :} plan it g x FOLD-TRIPLE ENDOF
+      keyed OF {: x:^ :} plan x g r SEED-KEY  plan it g x FOLD-TRIPLE ENDOF
    ;MATCH
    g it AS-IS! {: cols:^ :}
    g RELATION-PARENS? if plan g JOINED-TABLE it ITEM-TABLE ! then
@@ -4166,7 +4205,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    ss VEC:COUNT 1 = if
       unfolded MATCH nullable
          none OF cols ENDOF
-         some OF plan it rot FOLD-UNFOLDED ENDOF
+         some OF plan it rot r FOLD-UNFOLDED ENDOF
       ;MATCH
    else cols then {: joined:^ :}
    may if plan ss r ALL-AFTER-SLICE? else false then {: late:bool :}
@@ -4629,6 +4668,67 @@ INSTALL-FOLD
       then
    loop ;
 
+\ Whether the level enclosing the top one is an OPTIONAL's group of
+\ CHAIN-SHAPE?, whose OPTIONALs may join as a chain's parts.
+: CHAIN-PART? ( ^plan -- bool )
+   {: plan :}
+   plan TREE {: state :} plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 3 < if false exit then
+   ls dup VEC:COUNT 2 - VEC:AT LEVEL-NODE @ {: e:n :}
+   ls dup VEC:COUNT 3 - VEC:AT {: l:^ :}
+   l LEVEL-KIND @ EDGE-GROUP EDGE-EQ 0= l LEVEL-CELL @ 0= or
+   if false exit then
+   state l LEVEL-CELL @ NODE-A@ {: part:n :}
+   state part NODE-K N-OPTIONAL <> state part NODE-A@ e <> or
+   if false exit then
+   state e CHAIN-SHAPE? ;
+
+\ Whether the subject of triple x, read by rd, is KEY-SLOT? and a variable
+\ marked in always.
+: ALWAYS-KEY? ( ^plan ^reader ^item ^marks -- bool )
+   {: plan rd:^ x:^ always:^ :}
+   plan rd 0 KEY-SLOT? 0= if false exit then
+   x 0 ITEM-PART {: node:n :}
+   plan TREE node NODE-K N-VAR <> if false exit then
+   plan node VAR {: var:n :}
+   plan var BLANK-VAR? if false exit then
+   always plan var NAME-NUMBER NAME-MARKED? ;
+
+\ Whether triple x of one origin, read by rd, reads that origin's `rows`
+\ by a subject key slot other than a unique subject, holding a variable the
+\ enclosing level's items bind always.
+: KEYED-READ? ( ^plan ^reader ^item -- bool )
+   {: plan rd:^ x:^ :}
+   plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ SOURCE-ORIGIN @
+   ORIGIN-ROWS @ STR:LEN 0= if false exit then
+   plan rd UNIQUE-SUBJECT? if false exit then
+   plan PLAN-MARKS @ {: was:^ :}
+   plan PLAN-LEVELS @ dup VEC:COUNT 2 - VEC:AT {: l:^ :}
+   plan NEW-MARKS plan PLAN-MARKS @ {: always:^ :}
+   plan l +ALWAYS-BUILT  was plan PLAN-MARKS !
+   plan rd x always ALWAYS-KEY? ;
+
+\ The OPTIONAL's group's triple whose read may be keyed at its turn by the
+\ bindings so far, by the file header's rule; else none.
+: KEY-TRIPLE ( ^plan n ^VEC:vector<item> -- nullable<item> )
+   {: plan group:n items:^ :}
+   plan TREE {: state :}
+   plan PLAN-OPTIONAL @ group <> if NULLABLE:NONE exit then
+   \ One part, so no FILTER.
+   state group ONE-TRIPLE? 0= if NULLABLE:NONE exit then
+   state state group NODE-A@ NODE-B@ 0<> if NULLABLE:NONE exit then
+   items VEC:COUNT 1 <> if NULLABLE:NONE exit then
+   items 0 VEC:AT {: x:^ :}
+   x ITEM-KIND @ KIND-TRIPLE KIND-EQ 0= if NULLABLE:NONE exit then
+   plan x ORIGIN-COUNT 1 <> if NULLABLE:NONE exit then
+   plan CHAIN-PART? if NULLABLE:NONE exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan x LIVE-RECS MATCH nullable
+      none OF false ENDOF
+      some OF {: recs:^ :} plan plan x recs READER-OF x KEYED-READ? ENDOF
+   ;MATCH work mark ARENA:CUT
+   if x NULLABLE:SOME else NULLABLE:NONE then ;
+
 \ Whether the group's names hold a chain to B by the file header's terms.
 : CHAIN-NAMES? ( ^plan n -- bool )
    {: plan group:n :}
@@ -4683,6 +4783,43 @@ INSTALL-FOLD
    plan AL filters [type] n COPY-VEC {: es:^ :}
    plan es true +JOINED-VALUES es ;
 
+\ Folds the group's items into r: a chain's head alone, else all of them
+\ under filters, the group's FILTERs.
+: FOLD-GROUP ( ^plan n ^VEC:vector<item> ^VEC:vector<n> ^relation -- )
+   {: plan group:n items:^ filters:^ r:^ :}
+   plan group items CHAIN-TRAIL? if
+      \ The head folds alone; the parts join where the carrier does.
+      items LEAD-TRIPLES {: lead:n :}
+      plan filters COLLECTED NULLABLE:SOME plan PLAN-COLLECTED !
+      plan items 0 lead r RUN
+      plan AL items VEC:COUNT lead - [type] item VEC:NEW-N {: parts:^ :}
+      items VEC:COUNT lead ?do
+         items i VEC:AT parts i lead - VEC:AT COPY-ITEM
+      loop parts NULLABLE:SOME r RELATION-TRAIL !
+   else
+      plan items +REACH
+      filters VEC:COUNT 0= {: bare:bool :}
+      plan filters COLLECTED NULLABLE:SOME plan PLAN-COLLECTED !
+      plan items r filters FOLD-ALL items r KEEP-BRANCHES
+      bare if
+         items LONE-TRIPLE MATCH nullable
+            none OF HELD-TRIPLE-NONE ENDOF
+            some OF HELD-TRIPLE-LONE ENDOF
+         ;MATCH r RELATION-TRIPLE !
+      then
+   then ;
+
+\ Takes the alias of keyed triple x's read where its group compiles, so the
+\ read counts in the OPTIONAL's reads as a fold there would count it.
+: KEEP-ALIAS ( ^plan ^item -- )
+   {: plan x:^ :}
+   plan x LIVE-RECS MATCH nullable
+      none OF ENDOF
+      some OF {: recs:^ :}
+         plan plan recs 0 VEC:AT @ SOURCE@ NEXT-READ-ALIAS x ITEM-ALIAS !
+      ENDOF
+   ;MATCH ;
+
 \ The group's items folded in order and its FILTERs the fold has not applied;
 \ an empty group's are those met before it was known empty.
 : GROUP ( ^plan n nullable<VEC:vector<item>> -- ^relation ^VEC:vector<n> )
@@ -4705,27 +4842,12 @@ INSTALL-FOLD
    r RELATION-EMPTY? 0= if
       plan group items ROW-TRIPLE MATCH nullable
          none OF
-            plan group items CHAIN-TRAIL? if
-               \ The head folds alone; the parts join where the carrier does.
-               items LEAD-TRIPLES {: lead:n :}
-               plan filters COLLECTED NULLABLE:SOME plan PLAN-COLLECTED !
-               plan items 0 lead r RUN
-               plan AL items VEC:COUNT lead - [type] item VEC:NEW-N {: parts:^ :}
-               items VEC:COUNT lead ?do
-                  items i VEC:AT parts i lead - VEC:AT COPY-ITEM
-               loop parts NULLABLE:SOME r RELATION-TRAIL !
-            else
-               plan items +REACH
-               filters VEC:COUNT 0= {: bare:bool :}
-               plan filters COLLECTED NULLABLE:SOME plan PLAN-COLLECTED !
-               plan items r filters FOLD-ALL items r KEEP-BRANCHES
-               bare if
-                  items LONE-TRIPLE MATCH nullable
-                     none OF HELD-TRIPLE-NONE ENDOF
-                     some OF HELD-TRIPLE-LONE ENDOF
-                  ;MATCH r RELATION-TRIPLE !
-               then
-            then
+            plan group items KEY-TRIPLE MATCH nullable
+               none OF plan group items filters r FOLD-GROUP ENDOF
+               some OF {: x:^ :}
+                  x HELD-TRIPLE-KEYED r RELATION-TRIPLE !  plan x KEEP-ALIAS
+               ENDOF
+            ;MATCH
          ENDOF
          some OF
             HELD-TRIPLE-UNFOLDED r RELATION-TRIPLE !
