@@ -1,0 +1,43 @@
+name: Verify rebuilt Habu typed XREF
+on:
+  push:
+    branches: [ci/habu-typed-xref-qualification]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    env:
+      QUALIFY_REF: 50dd85e718918cca40365abe430cd3c006c606e2
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 50dd85e718918cca40365abe430cd3c006c606e2
+          persist-credentials: false
+      - name: Verify published seed and rebuilt REPL
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$QUALIFY_REF"
+          mkdir -p bin
+          curl -fsSL --retry 3 'https://github.com/joelreymont/habu/releases/download/v1.3.0/hb-linux-x86-64' -o "$RUNNER_TEMP/hb-seed"
+          echo "c9d7bc269f7f7063b92ce93794910321969c4d5ddcb0d0b8ca8db4db1790c48a  $RUNNER_TEMP/hb-seed" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/hb-seed"
+          export PATH="$RUNNER_TEMP:$PATH"
+          hb-seed --load tools/hb-build.f -- --engine -o bin/hb-g1 </dev/null
+          bin/hb-g1 --load tools/hb-build.f -- --engine -o bin/hb-g2 </dev/null
+          bin/hb-g2 --load tools/hb-build.f -- --engine -o bin/hb </dev/null
+          cmp bin/hb-g2 bin/hb
+          cmp bin/hb-g2.map bin/hb.map
+          sha256sum bin/hb bin/hb.map
+          inspect() {
+            printf '%s\n' 'require src/lib/process-command.f' 'XREF CMD:RUN-OUTCOME' 'XREF PROCESS:ENDING>RC' | "$1"
+          }
+          inspect hb-seed > "$RUNNER_TEMP/xref-before.txt"
+          inspect bin/hb > "$RUNNER_TEMP/xref-after.txt"
+          cat "$RUNNER_TEMP"/xref-{before,after}.txt
+          ! grep -F 'effect ( CMD:command str ms -- CMD:command process:ending )' "$RUNNER_TEMP/xref-before.txt"
+          ! grep -F 'effect ( process:ending -- rc )' "$RUNNER_TEMP/xref-before.txt"
+          grep -F 'effect ( CMD:command str ms -- CMD:command process:ending )' "$RUNNER_TEMP/xref-after.txt"
+          grep -F 'effect ( process:ending -- rc )' "$RUNNER_TEMP/xref-after.txt"
