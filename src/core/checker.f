@@ -3944,9 +3944,13 @@ global
 2 constant CK-REC-FLAGS-SLOT                \ = xref.f XREF-FLAGS-SLOT
 3 constant CK-REC-NAME-SLOT                 \ = xref.f XREF-NAME-SLOT
 \ The facts text's offset from its DATA, 0 for none; in a linked image an
-\ export's holds -1 minus its source's index instead (READ-BOUND).
+\ export's holds -1 minus its source's index instead (READ-BOUND). A plain
+\ load's definition holds UNRENDERED: its text is rendered when read (FACTS-OF).
 4 constant CK-REC-FACTS-SLOT
 private
+\ Below CELL, so FACTS@ dies on it. A build renders every text it saves,
+\ so no image holds it.
+1 constant UNRENDERED
 
 \ The dictionary record at index IX; a record spans DICT-WORDLIST-SLOT and the
 \ slots before it.
@@ -4032,6 +4036,7 @@ EXPORT CHECKER-RESOLVE:REC-AT
 
 \ Record ix's own facts text, empty for none: bytes 32-39 hold its offset in the
 \ DATA owning it, and a text outside that DATA dies: the kernel bounds only writes.
+\ An UNRENDERED record has no text yet and dies here: CHECK:FACTS-OF renders it.
 : FACTS@ ( n -- str )
    {: ix:n :}
    ix REC-AT CK-REC-FACTS-SLOT cells + @ {: off:n :}

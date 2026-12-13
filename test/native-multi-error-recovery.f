@@ -102,7 +102,7 @@ TRUSTED: TRUSTED-DEFINER ( n -- ) TRUSTED-DEFINER-BAD drop create 0 , does> ( --
 CHECK-TRUSTED-DEFINER
 
 \ The withheld definer's does> frame ends with it, so a later definition's `;`
-\ still stores its facts text.
+\ still fills its facts slot.
 : CHECK-DEFINER-FACTS ( -- )
    LATEST MATCH nullable
       none OF s" native definer recovery left no record" 1 die ENDOF

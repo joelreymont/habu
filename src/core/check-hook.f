@@ -177,7 +177,9 @@ TCSIG-A-CELL RESERVED-PTR-U8-CELL CREATED-SIG
    0 TEXT-DIE ;
 
 \ Only a record this check published, at or above MARK and still active, is
-\ asked: a duplicate or an unrecorded effect publishes none.
+\ asked: a duplicate or an unrecorded effect publishes none. A build renders
+\ its text now, as it saves every text; a plain load marks it UNRENDERED, and
+\ FACTS-OF renders it when read.
 : CHECK-FACTS ( str n -- )
    {: ns:str mark:n :}
    ns CHECKER-RECORD-SYM? {: sym:n :}
@@ -186,6 +188,11 @@ TCSIG-A-CELL RESERVED-PTR-U8-CELL CREATED-SIG
    rec1 0= if exit then
    rec1 1 - mark < if exit then
    rec1 1 - E-PTR ER.ACTIVE @ EFF-ACTIVE <> if exit then
+   BUILDING? 0= if
+      CK-LIVE-PEND? 0= if exit then
+      DOES-HELD @ 0 <> if exit then
+      UNRENDERED ndict@ record-facts! exit
+   then
    sym FACTS-SAID? if
       CK-LIVE-PEND? 0= if exit then
       DOES-HELD @ 0 <> if exit then
@@ -205,6 +212,22 @@ TCSIG-A-CELL RESERVED-PTR-U8-CELL CREATED-SIG
    sym FACTS-SAID? 0= if RES-FALSE exit then
    sym FACTS-TAGS
    RQM @ 0= ;
+
+\ Record ix's facts text. An UNRENDERED one's is rendered now from its home
+\ symbol's newest effect into TEXT, which the next render reuses: empty for a
+\ retired record or a symbol with no active newest effect.
+: FACTS-OF ( n -- str )
+   {: ix:n :}
+   ix REC-AT {: rec:^ :}
+   rec CK-REC-FACTS-SLOT cells + @ UNRENDERED <> if ix FACTS@ exit then
+   rec CK-REC-WID XREF:RETIRED-WL? if s" " exit then
+   rec REC-HOME-SYM {: sym:n :}
+   sym 0= if s" " exit then
+   sym USIG-NEWEST {: rec1:n :}
+   rec1 0= if s" " exit then
+   rec1 1 - E-PTR ER.ACTIVE @ EFF-ACTIVE <> if s" " exit then
+   sym FACTS-TEXT? if TEXT TEXT-LEN @ >str exit then
+   rec CK-REC-NAME$  s" cannot say its effect" FACTS-DIE ;
 
 \ The facts text of a does> definer whose record ix is appended: it rejects
 \ nothing and marks only ix's own symbol, never a name's.
