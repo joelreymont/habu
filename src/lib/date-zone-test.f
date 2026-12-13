@@ -1,12 +1,13 @@
 \ date-zone-test.f - DATE:ZONE, DATE:HOST-ZONE, DATE:LOCAL>EPOCH,
-\ DATE:LOCAL>EPOCH-ONCE, DATE:EPOCH>LOCAL and DATE:STANDARD-OFFSET in child
-\ engines: GETENV reads
+\ DATE:LOCAL>EPOCH-ONCE, DATE:EPOCH>LOCAL, DATE:STANDARD-OFFSET,
+\ DATE:ZONE-COUNTRY and DATE:COUNTRY-ZONES in child engines: GETENV reads
 \ the environment a process started with, so the TZDIR and TZ a case needs
 \ are set when its child starts. One child reads test/fixtures/zoneinfo,
-\ another the host's database with TZDIR unset, and one per form of TZ
-\ answers HOST-ZONE beside ZONE. A child prints a line per case, a local
-\ time's answer, an instant's local time, a standard offset, or a
-\ rejection's code and text, and its output is compared whole.
+\ one reads it by a long path, another the host's database with TZDIR
+\ unset, and one per form of TZ answers HOST-ZONE beside ZONE. A child
+\ prints a line per case, a local time's answer, an instant's local time, a
+\ standard offset, a zone's country, a country's zones, or a rejection's
+\ code and text, and its output is compared whole.
 
 require src/lib/string.f
 require src/lib/test/assert.f
@@ -35,9 +36,13 @@ CODEGEN:BUFFER SAVED
 \ The child's words: AT prints a zone's answer for a local time, OCCURS-AT
 \ that answer's occurs alone, LOCAL-AT the local time of a UTC instant, STD its
 \ standard offset, HOST-AT that local time at HOST-ZONE, REJECTS the code and
-\ REASON text ZONE throws for a name, HOST-REJECTS those HOST-ZONE throws.
+\ REASON text ZONE throws for a name, HOST-REJECTS those HOST-ZONE throws,
+\ COUNTRY a zone's country, ZONES a country's zones, HAS whether those hold
+\ a zone, and TAB-REJECTS the code and text ZONE-COUNTRY throws.
 : PRELUDE ( -- )
    PROG CODEGEN:RESET  WANT CODEGEN:RESET
+   s" require src/lib/string.f" L+
+   s" require src/lib/vector.f" L+
    s" require src/lib/date.f" L+
    s" require src/lib/date-zone.f" L+
    s" require src/lib/arena.f" L+
@@ -89,6 +94,25 @@ CODEGEN:BUFFER SAVED
    s"    [: a DATE:HOST-ZONE drop ;] catch {: code:n :}" L+
    s"    code REASON:TEXT$ {: why:str :}" L+
    S\"    s\" host: \" type code ERROR:NAME$ type" L+
+   S\"    s\" : \" type why type cr a ARENA:RELEASE ;" L+
+   s" : COUNTRY ( str -- ) {: name:str :}" L+
+   S\"    ARENA:NEW {: a:^ :} name type s\"  country \" type" L+
+   s"    a name DATE:ZONE-COUNTRY type cr a ARENA:RELEASE ;" L+
+   s" : ZONES ( str -- ) {: code:str :}" L+
+   s"    ARENA:NEW {: a:^ :} a code DATE:COUNTRY-ZONES {: v:^ :}" L+
+   S\"    code type s\"  zones\" type" L+
+   s"    v VEC:COUNT 0 ?do space v i VEC:AT @ type loop" L+
+   s"    cr a ARENA:RELEASE ;" L+
+   s" : HAS ( str str -- ) {: code:str name:str :}" L+
+   s"    ARENA:NEW {: a:^ :} a code DATE:COUNTRY-ZONES {: v:^ :}" L+
+   s"    false v VEC:COUNT 0 ?do v i VEC:AT @ name STR:= or loop" L+
+   S\"    code type s\"  has \" type name type space" L+
+   S\"    if s\" yes\" else s\" no\" then type cr a ARENA:RELEASE ;" L+
+   s" : TAB-REJECTS ( str -- ) {: name:str :}" L+
+   s"    ARENA:NEW {: a:^ :}" L+
+   s"    [: a name DATE:ZONE-COUNTRY drop ;] catch {: code:n :}" L+
+   s"    code REASON:TEXT$ {: why:str :}" L+
+   S\"    name type s\" : \" type code ERROR:NAME$ type" L+
    S\"    s\" : \" type why type cr a ARENA:RELEASE ;" L+ ;
 
 \ A local time at a zone, and the answer the child must print.
@@ -126,6 +150,22 @@ CODEGEN:BUFFER SAVED
    S\" s\" " P+ name P+ S\" \" " P+
    y P# m P# d P# h P# mi P# s" STD" P+ P-LINE
    name W+ s"  standard " W+ want W+ W-LINE ;
+
+\ A zone, and the country the child must print for it.
+: COUNTRY ( str str -- ) {: name:str want:str :}
+   S\" s\" " P+ name P+ S\" \" COUNTRY" P+ P-LINE
+   name W+ s"  country " W+ want W+ W-LINE ;
+
+\ A country, and the zones the child must print for it, in order.
+: ZONES ( str str -- ) {: code:str want:str :}
+   S\" s\" " P+ code P+ S\" \" ZONES" P+ P-LINE
+   code W+ s"  zones " W+ want W+ W-LINE ;
+
+\ A country and a zone, and whether the child must find the zone among the
+\ country's.
+: HAS ( str str str -- ) {: code:str name:str want:str :}
+   S\" s\" " P+ code P+ S\" \" s\" " P+ name P+ S\" \" HAS" P+ P-LINE
+   code W+ s"  has " W+ name W+ s"  " W+ want W+ W-LINE ;
 
 \ A name ZONE rejects; the REASON text it must state follows, ended by W-LINE.
 : REJECTS ( str -- ) {: name:str :}
@@ -324,6 +364,22 @@ CODEGEN:BUFFER SAVED
    s" at byte 192 of " W+
    s" Bad/Order" AT-PATH s" , found -891581400" W+ CORRUPT ;
 
+\ What zone.tab and ICU answer alike: Etc/UTC is no country's, Kolkata is
+\ India's, and French Guiana is GF's alone.
+: TAB-SHARED ( -- )
+   s" Europe/Paris" s" FR" COUNTRY
+   s" Asia/Kolkata" s" IN" COUNTRY
+   s" Etc/UTC" s" " COUNTRY
+   s" FR" s" Europe/Paris" s" yes" HAS
+   s" FR" s" America/Cayenne" s" no" HAS ;
+
+\ The host's zone.tab lists no backward link, and lists Spain's zones in
+\ its own order.
+: TAB-ANSWERS ( -- )
+   TAB-SHARED
+   s" Europe/Kiev" s" " COUNTRY
+   s" ES" s" Europe/Madrid Africa/Ceuta Atlantic/Canary" ZONES ;
+
 : FIXTURES ( CMD:command -- CMD:command )
    s" TZDIR" s" test/fixtures/zoneinfo" CMD:ENV+
    PRELUDE ANSWERS SLIM-BERLIN SLIM-SYDNEY SLIM-TEHRAN STANDARDS
@@ -331,11 +387,25 @@ CODEGEN:BUFFER SAVED
    s" the fixture database answers each local time and rejection" T-LABEL
    COMPARE ;
 
+\ The fixture database, which holds no zone.tab, named by a path longer
+\ than QUOTED-LEN: the rejection names zone.tab's path whole.
+: TAB-LONG ( CMD:command -- CMD:command )
+   s" TZDIR" s" test/fixtures/zoneinfo/../zoneinfo/../zoneinfo" CMD:ENV+
+   PRELUDE
+   S\" s\" Europe/Paris\" TAB-REJECTS" L+
+   s" Europe/Paris: E-ZONE: expected the zone list " W+
+   s" `test/fixtures/zoneinfo/../zoneinfo/../zoneinfo/zone.tab`, " W+
+   s" found none; install the host's tz database, " W+
+   s" or set TZDIR to one that holds zone.tab" W+ W-LINE
+   s" with TZDIR a long path, the zone.tab rejection names it whole" T-LABEL
+   COMPARE ;
+
 : HOST ( CMD:command -- CMD:command )
    s" TZDIR" CMD:UNSETENV
    PRELUDE
    s" Europe/Berlin" 2026 7 1 12 0
    s" once 2026-07-01T10:00:00Z 2026-07-01T10:00:00Z" LOCAL
+   HB-TARGET-WINDOWS? if TAB-SHARED else TAB-ANSWERS then
    s" with TZDIR unset, the host's database answers" T-LABEL
    COMPARE ;
 
@@ -433,7 +503,9 @@ public
 \ Windows' zones come from ICU, which reads neither TZif files nor TZ: only
 \ HOST runs there.
 : MAIN ( -- )
-   HB-TARGET-WINDOWS? 0= if [: FIXTURES ;] CMD:WITH-COMMAND then
+   HB-TARGET-WINDOWS? 0= if
+      [: FIXTURES ;] CMD:WITH-COMMAND  [: TAB-LONG ;] CMD:WITH-COMMAND
+   then
    [: HOST ;] CMD:WITH-COMMAND
    HB-TARGET-WINDOWS? 0= if TZ-CASES then
    T-LABEL-CLEAR

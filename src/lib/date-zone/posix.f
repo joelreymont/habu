@@ -31,6 +31,10 @@
 \ of these accepts is rejected, where glibc would answer UTC.
 \ A zone file the host does not let LOOKUP or HOST-LOOKUP read throws FS's
 \ code.
+\ COUNTRY-LOOKUP and ZONES-LOOKUP read zone.tab in the same directory: a line
+\ holds a code, coordinates and a zone name, tab-separated, and one starting
+\ `#` is a comment. A zone.tab the host does not let them read throws FS's
+\ code, with a text naming the file.
 
 HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/be.f
@@ -652,5 +656,76 @@ HEAP READERS reader
    then
    tz s" :" STR:STARTS-WITH? if arena tz 1 HOST-FORM exit then
    arena tz 0 HOST-FORM ;
+
+9 constant ZONE-FIELD-END               \ a tab ends a zone.tab field
+
+\ zone.tab's path, under DIR$, appended to v.
+: TAB-PATH! ( ^VEC:vector<u8> -- ) {: v:^ :}
+   DIR$ v VEC:APPEND s" /zone.tab" v VEC:APPEND ;
+
+\ Ends the text with zone.tab's fix and throws code n.
+: TAB-FIX ( n -- )
+   REASON:FIX s" install the host's tz database, " REASON:APPEND
+   s" or set TZDIR to one that holds zone.tab" REASON:APPEND
+   REASON:STOP ;
+
+\ Throws E-ZONE: zone.tab at the path holds what.
+: TAB-REJECT ( str str -- ) {: what:str path:str :}
+   REASON:OPEN
+   REASON:EXPECTED s" the zone list " REASON:APPEND
+   path false REASON:QUOTE
+   REASON:FOUND what REASON:APPEND E-ZONE TAB-FIX ;
+
+\ zone.tab's bytes appended to bytes; a read FS rejects throws FS's code
+\ with FS's text, which names the file, and the fix.
+: TAB-LOAD ( str ^VEC:vector<u8> -- )
+   {: path:str bytes:^ :}
+   path FS:DIR? if s" a directory" path TAB-REJECT then
+   [: path bytes FS:READ-FILE+ ;] catch {: c:n :}
+   c REASON:CAUGHT$ {: why:str :}
+   c 0<> if REASON:OPEN why REASON:APPEND c TAB-FIX then
+   0= if s" none" path TAB-REJECT then ;
+
+\ zone.tab's bytes appended to bytes.
+: TAB! ( ^VEC:vector<u8> -- ) {: bytes:^ :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: path:^ :}
+   [: path TAB-PATH! path VEC:BYTES bytes TAB-LOAD ;]
+   [: path VEC:DELETE ;] finally ;
+
+\ A line's code and zone name, its first and third fields; empty for a
+\ blank line or a comment, which starts with `#`.
+: ENTRY ( str -- str str ) {: line:str :}
+   line STR:LEN 0= line s" #" STR:STARTS-WITH? or if s" " s" " exit then
+   line ZONE-FIELD-END 0 STR:SPLIT-NEXT drop {: code:str next:n :}
+   line ZONE-FIELD-END next STR:SPLIT-NEXT drop nip {: after:n :}
+   line ZONE-FIELD-END after STR:SPLIT-NEXT 2drop code swap ;
+
+\ The code of the line in tab that lists the zone, empty when none does.
+: COUNTRY-IN ( str str -- str ) {: tab:str name:str :}
+   0 begin tab ZONE-NEWLINE rot STR:SPLIT-NEXT while
+      swap ENTRY name STR:= if nip exit then drop
+   repeat 2drop s" " ;
+
+\ Pushes the line's zone, copied into the arena, when it lists it under want.
+: KEEP-ZONE ( str ^ARENA:arena ^VEC:vector<str> str -- )
+   {: line:str arena:^ v:^ want:str :}
+   line ENTRY {: code:str zone:str :}
+   zone STR:LEN 0= code want STR:= 0= or if exit then
+   zone arena ARENA:COPY v VEC:PUSH ! ;
+
+: COUNTRY-LOOKUP ( ^ARENA:arena str -- str ) {: arena:^ name:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: bytes:^ :}
+   [: bytes TAB! bytes VEC:BYTES name COUNTRY-IN arena ARENA:COPY ;]
+   [: bytes VEC:DELETE ;] finally ;
+
+: ZONES-LOOKUP ( ^ARENA:arena str -- ^VEC:vector<str> )
+   {: arena:^ code:str :}
+   arena ARENA:ALLOCATOR 0 [type] str VEC:NEW {: v:^ :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: bytes:^ :}
+   [: bytes TAB!
+      bytes VEC:BYTES ZONE-NEWLINE
+      [: arena v code KEEP-ZONE ;] STR:EACH-SPLIT ;]
+   [: bytes VEC:DELETE ;] finally
+   v ;
 
 ;package

@@ -14,6 +14,12 @@
 \ the first transition answers the zone's first offset however it rounds.
 \ HOST-LOOKUP looks up the ID of ICU's default zone, which follows Windows'
 \ time zone setting.
+\ COUNTRY-LOOKUP and ZONES-LOOKUP answer from ICU's canonical location
+\ zones, in ICU's order, where the POSIX form reads zone.tab: a zone's
+\ country is that of ICU's canonical ID for the name
+\ (ucal_getCanonicalTimeZoneID), so an alias such as Asia/Kolkata or
+\ US/Eastern answers its region, and a country's zones carry ICU's names,
+\ such as Asia/Calcutta and Europe/Kiev.
 
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/ffi-abi.f
@@ -43,8 +49,16 @@ FUNCTION: ICU-FIELD ucal_get ( ^u8 i32 ^u8 -- i32 ) READ-ONLY ;FUNCTION
 FUNCTION: ICU-CLOSE ucal_close ( ^u8 -- ) READ-ONLY ;FUNCTION
 FUNCTION: ICU-ERROR$ u_errorName ( i32 -- ^u8 ) READ-ONLY ;FUNCTION
 FUNCTION: ICU-DEFAULT ucal_getDefaultTimeZone ( nullable<u8> i32 ^u8 -- i32 ) READ-ONLY ;FUNCTION
+FUNCTION: ICU-REGIONS uregion_getAvailable ( i32 ^u8 -- ^u8 )
+   READ-ONLY
+;FUNCTION
+FUNCTION: ICU-CANONICAL ucal_getCanonicalTimeZoneID ( ^u8 i32 ^u8 i32 nullable<u8> ^u8 -- i32 )
+   READ-ONLY
+;FUNCTION
 
 0 constant ZONE-TYPE-ANY
+2 constant ZONE-TYPE-LOCATION          \ UCAL_ZONE_TYPE_CANONICAL_LOCATION
+1 constant ZONE-TERRITORY              \ URGN_TERRITORY
 1 constant ZONE-GREGORIAN
 15 constant ZONE-OFFSET-FIELD          \ ms
 16 constant ZONE-DST-FIELD             \ ms
@@ -52,6 +66,8 @@ FUNCTION: ICU-DEFAULT ucal_getDefaultTimeZone ( nullable<u8> i32 ^u8 -- i32 ) RE
 4 constant ZONE-LENGTH-AT              \ an ID's length, after the status
 8 constant ZONE-CELLS-LEN
 15 constant ZONE-OVERFLOW              \ U_BUFFER_OVERFLOW_ERROR
+1 constant ZONE-UNKNOWN                \ U_ILLEGAL_ARGUMENT_ERROR
+128 constant ZONE-ID-UNITS             \ ICU's bound on a zone ID
 \ 2^53 ms in whole seconds.
 9007199254740 constant ZONE-EXACT-SECONDS
 DATE-DAYS-ERA SECONDS-DAY * constant ZONE-ERA-SECONDS
@@ -175,5 +191,94 @@ ARENA ZONES zone
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: name:^ :}
    [: name DEFAULT-NAME arena name VEC:BYTES LOOKUP ;]
    [: name VEC:DELETE ;] finally ;
+
+\ The enumeration's next ID, and whether it had one.
+: NEXT-STR ( ^u8 ^u8 -- str bool ) {: en:^ cells:^ :}
+   en cells NEXT-ID MATCH nullable
+      none OF s" " false ENDOF
+      some OF cells ZONE-LENGTH-AT + LE:S32@ >str true ENDOF
+   ;MATCH ;
+
+\ The first ID left in the enumeration that act answers true for, and
+\ whether there is one; the ID lives until the enumeration moves on.
+: FIND-ID ( ^u8 ^u8 [ str -- bool ] -- str bool ) {: en:^ cells:^ act :}
+   begin en cells NEXT-STR while
+      dup act execute if true exit then drop
+   repeat false ;
+
+\ Whether act answers true for an ID among the canonical location zones
+\ of the region, whose code's bytes end in a zero.
+: ZONE-FIND? ( ^u8 ^u8 [ str -- bool ] -- bool )
+   {: region:^ cells:^ act :}
+   ZONE-TYPE-LOCATION region NULLABLE:SOME NULLABLE:NONE cells
+   ICU-ZONES {: en:^ :}
+   [: en cells act FIND-ID nip ;] [: en ICU-ZONES-CLOSE ;] finally
+   cells s" `ucal_openTimeZoneIDEnumeration` and `uenum_next`"
+   STATUS-CHECK ;
+
+\ Whether the region's zones hold the name.
+: IN-REGION? ( str str ^u8 -- bool )
+   {: region:str name:str cells:^ :}
+   region STR:DATA cells [: name STR:= ;] ZONE-FIND? ;
+
+: COUNTRY-SCAN ( ^u8 ^ARENA:arena str -- str )
+   {: cells:^ arena:^ name:str :}
+   0 cells LE:U32!
+   ZONE-TERRITORY cells ICU-REGIONS {: en:^ :}
+   [: en cells [: name cells IN-REGION? ;] FIND-ID
+      if arena ARENA:COPY else drop s" " then ;]
+   [: en ICU-ZONES-CLOSE ;] finally
+   cells s" `uregion_getAvailable` and `uenum_next`" STATUS-CHECK ;
+
+\ ICU's canonical ID for the name's UTF-16LE units appended to id as UTF-8,
+\ after the status in cells; nothing for a name ICU does not know, which
+\ ICU answers with U_ILLEGAL_ARGUMENT_ERROR.
+: CANONICAL-IN ( ^u8 str ^VEC:vector<u8> -- ) {: cells:^ units:str id:^ :}
+   0 cells LE:U32!
+   units STR:DATA units STR:LEN 2 /
+   cells ZONE-STATUS-LEN + ZONE-ID-UNITS NULLABLE:NONE cells ICU-CANONICAL
+   {: len:n :}
+   cells LE:S32@ ZONE-UNKNOWN = if exit then
+   cells s" `ucal_getCanonicalTimeZoneID`" STATUS-CHECK
+   cells ZONE-STATUS-LEN + len 2 * >str id UTF16:APPEND-LE>UTF8 ;
+
+\ ICU's canonical ID for the name appended to id.
+: CANONICAL ( str ^VEC:vector<u8> -- ) {: name:str id:^ :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: units:^ :}
+   [: name units UTF16:APPEND-UTF8>LE
+      ZONE-STATUS-LEN ZONE-ID-UNITS 2 * + MEM:BYTES-ALLOC-LEN
+      [: drop units VEC:BYTES id CANONICAL-IN ;] MEM:WITH-BYTES ;]
+   [: units VEC:DELETE ;] finally ;
+
+\ The country of ICU's canonical ID for the name; empty when ICU does not
+\ know the name.
+: COUNTRY-LOOKUP ( ^ARENA:arena str -- str ) {: arena:^ name:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: id:^ :}
+   [: name id CANONICAL
+      id VEC:COUNT 0= if s" " else
+         ZONE-CELLS-LEN MEM:BYTES-ALLOC-LEN
+         [: drop arena id VEC:BYTES COUNTRY-SCAN ;] MEM:WITH-BYTES
+      then ;]
+   [: id VEC:DELETE ;] finally ;
+
+\ Pushes the ID, copied into the arena, and goes on.
+: KEEP-ID ( str ^ARENA:arena ^VEC:vector<str> -- bool )
+   {: id:str arena:^ v:^ :}
+   id arena ARENA:COPY v VEC:PUSH !  false ;
+
+\ The code's bytes and a zero follow the cells.
+: ZONES-ASK ( ^u8 ^ARENA:arena str ^VEC:vector<str> -- )
+   {: cells:^ arena:^ code:str v:^ :}
+   cells ZONE-CELLS-LEN + {: region:^ :}
+   code STR:DATA region code STR:LEN BYTE-COPY
+   0 region code STR:LEN + c!
+   0 cells LE:U32!
+   region cells [: arena v KEEP-ID ;] ZONE-FIND? drop ;
+
+: ZONES-LOOKUP ( ^ARENA:arena str -- ^VEC:vector<str> )
+   {: arena:^ code:str :}
+   arena ARENA:ALLOCATOR 0 [type] str VEC:NEW {: v:^ :}
+   ZONE-CELLS-LEN code STR:LEN + 1+ MEM:BYTES-ALLOC-LEN
+   [: drop arena code v ZONES-ASK ;] MEM:WITH-BYTES  v ;
 
 ;package

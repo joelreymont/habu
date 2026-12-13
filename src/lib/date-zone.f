@@ -16,16 +16,20 @@
 \ plus the offset in effect at n. STANDARD-OFFSET answers the standard,
 \ non-daylight, UT offset in seconds in effect at instant n.
 \ HOST-ZONE answers the host's own time zone, read as the form's header states.
-\ STORAGE CLASS. CALLER-OWNED: the record lives in the caller's arena, and
-\ ZONE and HOST-ZONE free their scratch on every path; no module state. PROCESS-WIDE: the
-\ Windows form's FUNCTION: bindings; its per-call ICU cells live in
-\ MEM:WITH-BYTES scopes.
+\ ZONE-COUNTRY and COUNTRY-ZONES answer which country the tz database's
+\ zone.tab lists a zone under and which zones it lists under a country; the
+\ Windows form answers them from ICU, as its header states.
+\ STORAGE CLASS. CALLER-OWNED: what ZONE, HOST-ZONE, ZONE-COUNTRY and
+\ COUNTRY-ZONES answer lives in the caller's arena, and they free their
+\ scratch on every path; no module state. PROCESS-WIDE: the Windows form's
+\ FUNCTION: bindings; its per-call ICU cells live in MEM:WITH-BYTES scopes.
 
 HB-TARGET-MACOS? HB-TARGET-LINUX? or HB-TARGET-WINDOWS? or ?TARGET
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/fmt.f
 require src/lib/arena.f
+require src/lib/vector.f
 require src/lib/reason.f
 require src/lib/date.f
 
@@ -110,6 +114,15 @@ ENUM occurs DERIVE eq once twice never ;ENUM
    name CHECK-NAME arena name LOOKUP ;
 
 : HOST-ZONE ( ^ARENA:arena -- ^zone ) HOST-LOOKUP ;
+
+\ The ISO 3166 alpha-2 code zone.tab lists the named zone under, in the
+\ arena; empty when it lists no such name, a backward link included.
+: ZONE-COUNTRY ( ^ARENA:arena str -- str ) {: arena:^ name:str :}
+   name CHECK-NAME arena name COUNTRY-LOOKUP ;
+
+\ The zone names zone.tab lists under the code, in its order, in the arena;
+\ empty for a code it lists none under.
+: COUNTRY-ZONES ( ^ARENA:arena str -- ^VEC:vector<str> ) ZONES-LOOKUP ;
 
 : LOCAL>EPOCH ( n ^zone -- n n occurs ) {: t:n z:^ :}
    z t SECONDS-DAY - OFFSET-AT {: o1:n :}
