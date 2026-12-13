@@ -1,3 +1,11 @@
+\ Read-only, parser-only view for a host that does not compile SQL. Require
+\ this file; callers do not need the parser's private modules or the SQL compiler.
+\ STORAGE CLASS. BORROWED: AST, node IDs and returned text last only inside
+\ PARSE-AST's quotation. IDs are local to that AST, and zero means absent.
+\ The view exposes the validated, normalized query, not its original token
+\ stream, storage or SQL semantics; shapes outside this view are AST-OTHER.
+\ The host must reject any shape whose semantics it cannot implement.
+
 \ SPARQL Query grammar. PARSE-IN owns no memory: the supplied arena retains
 \ its syntax and decoded terms until the caller finishes the query.
 
@@ -9,6 +17,9 @@ require src/lib/sparql/lex.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/syntax.f
 require src/lib/vector.f
+require src/lib/arena.f
+require src/lib/error.f
+require src/lib/sparql/segs.f
 
 package SPARQL
 private
@@ -495,5 +506,112 @@ FILL-LIST-END
    ['] SELECT-QUERY is SUBQUERY ;
 
 INSTALL-PARSER
+
+public
+
+STRUCTURE read-ast OPAQUE FIELD syntax ^syntax ;STRUCTURE
+E-QUERY constant E-AST-PARSE
+
+-10004 s" invalid SPARQL AST node or field for this accessor" ERROR:CODE E-AST-NODE
+
+0 constant AST-NONE
+1 constant AST-OTHER
+2 constant AST-SELECT
+3 constant AST-LIST
+4 constant AST-VAR
+5 constant AST-IRI
+6 constant AST-GROUP
+7 constant AST-VALUES
+8 constant AST-TRIPLE
+9 constant AST-OPTIONAL
+10 constant AST-ORDER
+11 constant AST-LIMIT
+
+private
+
+: AST-WITH ( str [ ^read-ast -- ] ^ARENA:arena -- )
+   {: text:str body arena:^ :}
+   arena ARENA:ALLOCATOR [type] read-ast ALLOC:NEW {: ast:^ :}
+   text arena PARSE-MAPPED READ-AST-MAKE ast !
+   ast body execute ;
+
+: AST-SYNTAX ( ^read-ast -- ^syntax ) @ READ-AST-UNMAKE ;
+
+: CHECK-NODE ( ^read-ast n -- ^syntax n )
+   {: ast:^ id:n :}
+   ast AST-SYNTAX {: st:^ :}
+   id 0 <= id st SYNTAX-NODES @ SEG-COUNT >= or if E-AST-NODE throw then
+   st id ;
+
+: AST-REQUIRE-KIND ( ^read-ast n n -- ^syntax n )
+   {: ast:^ id:n want:n :}
+   ast id CHECK-NODE 2dup NODE-K want <> if E-AST-NODE throw then ;
+
+public
+
+\ Parses with the same limits, validation and structured rejection as the
+\ SQL parser. E-AST-PARSE throws before the quotation runs; body throws
+\ propagate without retaining the arena. This entry needs no store.
+: PARSE-AST ( str [ ^read-ast -- ] -- )
+   [: AST-WITH ;] ARENA:WITH ;
+
+: AST-ROOT ( ^read-ast -- n ) AST-SYNTAX SYNTAX-ROOT @ ;
+
+: AST-KIND ( ^read-ast n -- n )
+   dup 0= if 2drop AST-NONE exit then
+   CHECK-NODE NODE-K
+   dup N-SELECT = if drop AST-SELECT exit then
+   dup N-LIST = if drop AST-LIST exit then
+   dup N-VAR = if drop AST-VAR exit then
+   dup N-IRI = if drop AST-IRI exit then
+   dup N-GROUP = if drop AST-GROUP exit then
+   dup N-VALUES = if drop AST-VALUES exit then
+   dup N-TRIPLE = if drop AST-TRIPLE exit then
+   dup N-OPTIONAL = if drop AST-OPTIONAL exit then
+   dup N-ORDER = if drop AST-ORDER exit then
+   N-LIMIT = if AST-LIMIT exit then
+   AST-OTHER ;
+
+\ Child number is zero-based. Absent children are zero; other field
+\ selections throw. All list children are linked AST-LIST nodes.
+\ SELECT projection, group, solution modifiers
+\ LIST   item, rest
+\ GROUP  items
+\ VALUES variables, rows (each row is a list)
+\ TRIPLE subject, predicate, object
+\ OPTIONAL group
+\ ORDER  expression
+: AST-CHILD ( ^read-ast n n -- n )
+   {: ast:^ id:n field:n :}
+   ast id CHECK-NODE {: st:^ node:n :}
+   st node NODE-K {: kind:n :}
+   kind N-SELECT = if
+      field 0= if st node NODE-A@ exit then
+      field 1 = if st node NODE-B@ exit then
+      field 2 = if st node NODE-D@ exit then
+   then
+   kind N-LIST = kind N-VALUES = or kind N-TRIPLE = or if
+      field 0= if st node NODE-A@ exit then
+      field 1 = if st node NODE-B@ exit then
+      kind N-TRIPLE = field 2 = and if st node NODE-C@ exit then
+   then
+   kind N-GROUP = kind N-OPTIONAL = or kind N-ORDER = or
+   field 0= and if st node NODE-A@ exit then
+   E-AST-NODE throw ;
+
+: AST-VARIABLE$ ( ^read-ast n -- str ) N-VAR AST-REQUIRE-KIND TEXT$ ;
+\ Prefixes and BASE are resolved by the parser, never by the host.
+: AST-IRI$ ( ^read-ast n -- str ) N-IRI AST-REQUIRE-KIND WHOLE-IRI$ ;
+: AST-LIMIT@ ( ^read-ast n -- n ) N-LIMIT AST-REQUIRE-KIND NODE-VALUE@ ;
+: AST-DESCENDING? ( ^read-ast n -- bool )
+   N-ORDER AST-REQUIRE-KIND NODE-FLAGS@ F-DESC and 0<> ;
+
+\ Whether SELECT has an explicit projection and no DISTINCT, grouping or
+\ trailing VALUES. Validation can rewrite DISTINCT as grouping. A host
+\ still checks every projected item, pattern and modifier.
+: AST-PLAIN-SELECT? ( ^read-ast n -- bool )
+   N-SELECT AST-REQUIRE-KIND {: st:^ node:n :}
+   st node NODE-FLAGS@ F-DISTINCT F-STAR or and 0=
+   st node GROUP-BY-NODE 0= and st node QUERY-VALUES@ 0= and ;
 
 ;package

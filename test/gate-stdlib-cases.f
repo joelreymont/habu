@@ -510,6 +510,7 @@ SUITE json-rpc
 \ SPARQL's parser, store descriptions, statement texts and result documents;
 \ the statements' answers against PostgreSQL run in `pg`.
 TEST:SUITE sparql
+   test/sparql/ast-public.f
    src/lib/sparql/syntax-test.f
    src/lib/sparql/store-test.f
    src/lib/sparql/emit-test.f

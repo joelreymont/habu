@@ -21,6 +21,17 @@ JSON format is the header of
 [src/lib/sparql/runtime.sql](../src/lib/sparql/runtime.sql) into schema
 `sparql`; the statement calls its term functions.
 
+### Parser without SQL
+
+A native host can require [src/lib/sparql/parse.f](../src/lib/sparql/parse.f)
+and use `SPARQL:PARSE-AST ( str [ ^read-ast -- ] -- )`. It uses the same
+parser and normalization without the SQL compiler or a store description.
+The quotation receives a read-only AST; node IDs and returned strings are
+borrowed only until it returns. `E-AST-PARSE` rejects malformed input before
+the quotation runs, and `E-AST-NODE` rejects invalid access. Consult the
+public getters in the parser for node kinds and child roles. A backend
+must reject patterns and modifiers it does not implement.
+
 ## Queries
 
 A query is a SELECT or an ASK. CONSTRUCT, DESCRIBE, updates, FROM and FROM
