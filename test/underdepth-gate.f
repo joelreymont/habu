@@ -315,7 +315,15 @@ public
    s" : STEP3 ( n n -- n ) + ;  : APPLY2 ( R n [ R n -- S ] -- S ) execute ;"
    s" : V ( -- ) ['] STEP3 APPLY2 ;" UDG-COMB$ UDG-EXEC:SUBJECT
    s" APPLY2" UDG-ASSERT-UNDERDEPTH
-   UDG-ERR$ s" (needs 3, has 1)" STR:CONTAINS? TTRUE ;
+   UDG-ERR$ s" (needs 3, has 1)" STR:CONTAINS? TTRUE
+   \ The quotation's inputs widen to the option<n> cells they meet, so the call
+   \ binds the sealed base after the walk found the cells it first needed: the
+   \ count is every cell the row held, the n under them included.
+   s" a quotation widened over wide values counts every cell the row holds" T-LABEL
+   s" : V ( n option<n> option<n> -- ) [: drop drop drop drop ;] execute ;"
+      s" execute" UDG-BODY-UNDER
+   UDG-ERR$ s" the call takes more cells than the definition's declared inputs leave (needs 6, has 5)"
+      STR:CONTAINS? TTRUE ;
 
 \ --- recursion negatives: RECURSE takes its inputs as a call does ----------
 
