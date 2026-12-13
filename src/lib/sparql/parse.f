@@ -531,6 +531,7 @@ E-QUERY constant E-AST-PARSE
 14 constant AST-COMPARISON
 15 constant AST-INTEGER
 16 constant AST-EXISTS
+17 constant AST-UNION
 
 private
 
@@ -581,6 +582,7 @@ public
    dup N-VALUES = if drop AST-VALUES exit then
    dup N-TRIPLE = if drop AST-TRIPLE exit then
    dup N-OPTIONAL = if drop AST-OPTIONAL exit then
+   dup N-UNION = if drop AST-UNION exit then
    dup N-ORDER = if drop AST-ORDER exit then
    dup N-FILTER = if drop AST-FILTER exit then
    dup N-CALL = if
@@ -602,6 +604,7 @@ public
 \ VALUES variables, rows (each row is a list)
 \ TRIPLE subject, predicate, object
 \ OPTIONAL group
+ \ UNION left and right group patterns
 \ ORDER  expression
 : AST-CHILD ( ^read-ast n n -- n )
    {: ast:^ id:n field:n :}
@@ -612,7 +615,7 @@ public
       field 1 = if st node NODE-B@ exit then
       field 2 = if st node NODE-D@ exit then
    then
-   kind N-LIST = kind N-VALUES = or kind N-TRIPLE = or kind N-BINARY = or if
+   kind N-LIST = kind N-VALUES = or kind N-TRIPLE = or kind N-BINARY = or kind N-UNION = or if
       field 0= if st node NODE-A@ exit then
       field 1 = if st node NODE-B@ exit then
       kind N-TRIPLE = field 2 = and if st node NODE-C@ exit then
