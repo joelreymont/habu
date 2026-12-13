@@ -1918,10 +1918,10 @@ edge) are rejected unless they are structural closers (`else`, `then`, `loop`,
   `>MS MS>N`, `>NS NS>N`, `>TOK TOK>N`, `>REG REG>N`, `>LABEL LABEL>N`, `>VA
   VA>N`, `>SYMIDX SYMIDX>N` (`src/core/roles.f`). `>U8`, `>U16` and `>U32`
   answer the low 8, 16 or 32 bits of an `n`, and `>I64` answers an `n`
-  declared an `i64` (`src/core/util.f`). Library boundaries prefer
-  checked refinement constructors that reject negative, overflowing or
-  out-of-capacity input: `A-LEN`, `A-IDX`, `A-COUNT`, `STR-LEN`, `STR-OFF`,
-  `STR-COUNT`, `M-LEN`, `M-OFF`.
+  declared an `i64` (`src/core/util.f`); after the program has tested the
+  range, the low bits are the value. Library boundaries prefer checked
+  refinement constructors that reject negative, overflowing or
+  out-of-capacity input: `M-LEN`, `M-OFF` (`src/os/image-bytes.f`).
 - Phase roles `asm`, `img`, `snap` are ordering cells whose payload is
   ignored: each phase consumes the role the previous one produced, so the
   checker rejects a build step run out of order.
