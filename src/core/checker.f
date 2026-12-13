@@ -5971,14 +5971,18 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
 \ and a pointee counts at both. Cell-family arguments and row bases yield none.
 \ A layout argument is walked with CAST-ARG set.
 : CAST-INTRO* ( n n [ n n -- bool ] -- bool ) {: t0:n sign:n hit :}
-   t0 R-RES dup TAG S-PUSH = IF
-      BEGIN dup TAG S-PUSH = WHILE
-         dup P>TYPE sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
-         P>REST R-RES
-      REPEAT sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
-   THEN
-   ISROW IF RES-FALSE EXIT THEN
    t0 E-RES {: t:n :}
+   t0 ROW-NODE? IF
+      t TAG S-PUSH = IF
+         t BEGIN dup TAG S-PUSH = WHILE
+            dup P>TYPE sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
+            P>REST R-RES
+         REPEAT
+         dup ISROW IF drop RES-FALSE EXIT THEN
+         sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      THEN
+      t ISROW IF RES-FALSE EXIT THEN
+   THEN
    sign CAST-ARG invert and CAST-NEG <> IF t sign hit execute IF RES-TRUE EXIT THEN THEN
    t TAG T-PTR = IF t PTR>INNER CAST-BOTH sign CAST-ARG and or hit TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    t TAG T-STALE = IF t STALE>INNER sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
@@ -6174,15 +6178,16 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
       1 +
    REPEAT drop RES-FALSE ;
 
-\ Logical width in stack cells of a resolved type term. The registry-not-loaded
-\ default answers the declared family width.
-: T-WIDTH ( n -- n ) {: t:n :}
-   t T-UNSTALE {: r:n :}
+\ Logical width in stack cells of type term r, already seen through its stale
+\ wrappers (T-UNSTALE). The registry-not-loaded default answers the declared
+\ family width.
+: UNSTALED-WIDTH ( n -- n ) {: r:n :}
    r TAG T-PARAM <> IF 1 EXIT THEN
    r PARAM>FAM {: fam:n :}
    fam 0 < IF 1 EXIT THEN
    fam TFAM-LAYOUT?* 0= IF 1 EXIT THEN
    r TFAM-INST-LAYOUT-XT drop ;
+: T-WIDTH ( n -- n ) T-UNSTALE UNSTALED-WIDTH ;
 
 : HIDDEN-PARAM? ( n -- bool ) {: t:n :}
    t T-UNSTALE {: r:n :}
@@ -6439,9 +6444,10 @@ variable CALL-WANT   variable CALL-RET
 
 \ A hidden layout parameter already denotes one physical cell; charging its
 \ family's full logical width again would turn a W-cell bundle into W^2 cells.
-: ROW-TERM-CELLS ( n -- n ) {: t:n :}
-   t T-RES dup HIDDEN-PARAM? if drop 1 exit then
-   T-WIDTH ;
+: ROW-TERM-CELLS ( n -- n )
+   T-UNSTALE {: r:n :}
+   r TAG T-PARAM = IF r PARAM>HID 0 > IF 1 EXIT THEN THEN
+   r UNSTALED-WIDTH ;
 
 \ The minimum depth any call must provide. It follows a bound tail: a caller
 \ that wants a row's own entries asks before the check binds the tail.
@@ -10748,11 +10754,12 @@ variable XR-AT  variable XR-N  variable XR-END  variable XR-K   \ the row compar
 \ chain below the token's cells, so the deepest node the two share IS that row.
 : ROW-COMMON ( n n -- n )
    {: pre:n post:n :}
-   pre R-RES post R-RES = IF pre EXIT THEN
-   pre ROW-TERMS {: p:n :}
-   post ROW-TERMS {: q:n :}
-   pre p q - 0 max ROW-SKIP R-RES
-   post q p - 0 max ROW-SKIP R-RES
+   pre R-RES {: a:n :}  post R-RES {: b:n :}
+   a b = IF pre EXIT THEN
+   a ROW-TERMS {: p:n :}
+   b ROW-TERMS {: q:n :}
+   a p q - 0 max ROW-SKIP R-RES
+   b q p - 0 max ROW-SKIP R-RES
    BEGIN 2dup <> over TAG S-PUSH = and WHILE
       swap P>REST R-RES swap P>REST R-RES
    REPEAT
@@ -11291,12 +11298,15 @@ EXPORT CHECKER-QUOT-FRESH:REQUOT
    0 SCOPE-INTRO-ON !
    0 FORALL-OPEN-ON ! ;
 
-: TWO-ROW-LOSS ( n n n n -- n n ) {: pd:n pr:n od:n orow:n :}
+\ Also the node the new data row shares with pd: the copies the loss makes
+\ above it are new nodes, so the new row meets pd there too.
+: TWO-ROW-LOSS ( n n n n -- n n n ) {: pd:n pr:n od:n orow:n :}
    pd od ROW-COMMON {: cd:n :}
    pr orow ROW-COMMON {: cr:n :}
    pd cd ROW-WINDOW-LOST pr cr ROW-WINDOW-LOST or {: lost:n :}
    od cd lost ROW-OUTPUT-LOSS
-   orow cr lost ROW-OUTPUT-LOSS ;
+   orow cr lost ROW-OUTPUT-LOSS
+   cd ;
 
 : ROW-TOP-LOST ( n n -- n ) {: cnt:n :}
    0 BEGIN dup cnt < WHILE
@@ -16886,35 +16896,36 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
 
 : E-COPY* ( n -- n ) {: x:n :}
    x 0= if 0 exit then
-   x E-RES TAG case
+   x E-RES {: t:n :}
+   t TAG case
       T-CON of
          EN-CON E-NODE-NEW E-WOFF >r
-         x E-RES PAY r@ E-WPTR EN.A !
+         t PAY r@ E-WPTR EN.A !
          r>
       endof
       T-VAR of
          EN-VAR E-NODE-NEW E-WOFF >r
-         x E-RES PAY E-TV-ID r@ E-WPTR EN.A !
-         x E-RES PAY SAVED-KIND r@ E-WPTR EN.B !   \ persist the var kind for freshening + snapshot
-         x E-RES PAY NSCOPE-OF r@ E-WPTR EN.C !
-         x E-RES PAY NLINEAR-WHY r@ E-WPTR EN.D !
-         x E-RES PAY E-VAR-LETTER r@ E-WPTR EN.E !
+         t PAY E-TV-ID r@ E-WPTR EN.A !
+         t PAY SAVED-KIND r@ E-WPTR EN.B !   \ persist the var kind for freshening + snapshot
+         t PAY NSCOPE-OF r@ E-WPTR EN.C !
+         t PAY NLINEAR-WHY r@ E-WPTR EN.D !
+         t PAY E-VAR-LETTER r@ E-WPTR EN.E !
          TOP-COPYING @ IF
-            x E-RES PAY TVO@ r@ E-WPTR EN.F !  x E-RES PAY TVI@ r@ E-WPTR EN.G !
+            t PAY TVO@ r@ E-WPTR EN.F !  t PAY TVI@ r@ E-WPTR EN.G !
          THEN
          r>
       endof
       S-ROW of
          EN-ROW E-NODE-NEW E-WOFF >r
-         x E-RES PAY E-RV-ID r@ E-WPTR EN.A !
-         x E-RES PAY E-ROW-KIND r@ E-WPTR EN.B !
-         x E-RES PAY NSCOPE@ Q-FLAG>N r@ E-WPTR EN.C !
+         t PAY E-RV-ID r@ E-WPTR EN.A !
+         t PAY E-ROW-KIND r@ E-WPTR EN.B !
+         t PAY NSCOPE@ Q-FLAG>N r@ E-WPTR EN.C !
          r>
       endof
       T-PTR of
          EN-PTR E-NODE-NEW E-WOFF >r
          1 EC-DEPTH +!
-         x E-RES PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.A !
+         t PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.A !
          -1 EC-DEPTH +!
          r>
       endof
@@ -16922,7 +16933,7 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
          \ Until the tail is copied, a node's EN.B links back to the node above
          \ it; the walk back interns the nodes deepest first, the order nested
          \ copies would.
-         0 x E-RES dup ROW-CELLS ROW-EXPAND-TERMS    \ ( back cur )
+         0 t dup ROW-CELLS ROW-EXPAND-TERMS    \ ( back cur )
          BEGIN
             EN-PUSH E-NODE-NEW E-WOFF >r
             TOP-SCOPE-SEEN @  0 TOP-SCOPE-SEEN !     \ ( back cur outer ) a scope seen in this cell's type
@@ -16954,25 +16965,25 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
       T-STALE of
          TOP-COPYING @ 0= IF s" checker: stale type in stored effect" EXIT-STATUS:INTERNAL die THEN
          EN-STALE E-NODE-NEW E-WOFF >r
-         x E-RES STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.A !
-         x E-RES TOP-UNKNOWN @ = IF -1 r@ E-WPTR EN.B ! THEN   \ a cell beneath the known ones
+         t STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.A !
+         t TOP-UNKNOWN @ = IF -1 r@ E-WPTR EN.B ! THEN   \ a cell beneath the known ones
          r>
       endof
       T-QUOT of
          \ A copy that met a live scope is not kept, since each cell holding it must see the scope, nor
          \ one that numbered a quotation, since each place takes its own number.
-         x E-RES PAY {: qid:n :}
+         t PAY {: qid:n :}
          qid cells QXCPG + @ TWALK-GEN @ = IF qid cells QXCPO + @ EXIT THEN
          TOP-SCOPE-SEEN @ {: outer:n :}  0 TOP-SCOPE-SEEN !  EC-QN-N @ {: qn:n :}
          EN-QUOT E-NODE-NEW E-WOFF {: noff:n :}
-         x E-RES E-QUOT-NUM noff E-WPTR EN.G !
-         x E-RES Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.A !
-         x E-RES Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.B !
-         x E-RES Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.C !
-         x E-RES Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.D !
-         x E-RES Q>FACTS dup TYPE-FACTS swap CTL-OPAQUE CTL-ENTRY or and or noff E-WPTR EN.E !
-         x E-RES E-QUOT-CAP noff E-WPTR EN.F !
-         x E-RES Q>BLOCK TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.I !
+         t E-QUOT-NUM noff E-WPTR EN.G !
+         t Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.A !
+         t Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.B !
+         t Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.C !
+         t Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.D !
+         t Q>FACTS dup TYPE-FACTS swap CTL-OPAQUE CTL-ENTRY or and or noff E-WPTR EN.E !
+         t E-QUOT-CAP noff E-WPTR EN.F !
+         t Q>BLOCK TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.I !
          noff E-INTERN {: off:n :}
          TOP-SCOPE-SEEN @ 0=  EC-QN-N @ qn =  and IF
             TWALK-GEN @ qid cells QXCPG + !  off qid cells QXCPO + !
@@ -16982,15 +16993,15 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
       endof
       T-FORALL of
          EN-FORALL E-NODE-NEW E-WOFF >r
-         x E-RES F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.A !
-         x E-RES F>PARENT TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.B !
-         x E-RES F>SECOND TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.C !
-         x E-RES F>DOMAIN r@ E-WPTR EN.D !
+         t F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.A !
+         t F>PARENT TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.B !
+         t F>SECOND TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.C !
+         t F>DOMAIN r@ E-WPTR EN.D !
          r>
       endof
       T-BVAR of
          EN-BVAR E-NODE-NEW E-WOFF >r
-         x E-RES PAY r@ E-WPTR EN.A !
+         t PAY r@ E-WPTR EN.A !
          r>
       endof
       T-SCOPE of
@@ -17001,31 +17012,31 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
       endof
       T-ATOM of
          EN-ATOM E-NODE-NEW E-WOFF >r
-         x E-RES ATOM>A x E-RES ATOM>U >str r@ E-WPTR E-COPY-STR
-         x E-RES E-AK-SLOT r@ E-WPTR EN.C !
+         t ATOM>A t ATOM>U >str r@ E-WPTR E-COPY-STR
+         t E-AK-SLOT r@ E-WPTR EN.C !
          r>
       endof
       T-PARAM of
          \ A copy is kept for a repeat of the term unless it met a live scope or numbered a quotation, as in
          \ the T-QUOT arm.
-         x E-RES PAY {: pid:n :}
+         t PAY {: pid:n :}
          pid cells PARAMCPG + @ TWALK-GEN @ = IF pid cells PARAMCPO + @ EXIT THEN
          EC-QN-N @ {: qn:n :}
          TOP-SCOPE-SEEN @ {: outer:n :}  0 TOP-SCOPE-SEEN !
          EN-PARAM E-NODE-NEW E-WOFF {: noff:n :}      \ node offset (stable across USIGS grow)
          \ The resolved family owns the stored spelling, not CBIND:binding.
-         x E-RES PARAM>FAM REG-EXT-AOT-FAMILY-NAME-XT noff E-WPTR E-COPY-STR
+         t PARAM>FAM REG-EXT-AOT-FAMILY-NAME-XT noff E-WPTR E-COPY-STR
          \ argc is the family's arity, as on every term; the store is saved only in an
          \ image, beside the families its ids name.
-         x E-RES PARAM>ARGC {: argc:n :}
+         t PARAM>ARGC {: argc:n :}
          argc noff E-WPTR EN.C !
-         x E-RES PARAM>FAM noff E-WPTR EN.H !         \ resolved family-id (identity)
-         x E-RES PARAM>HID noff E-WPTR EN.E !         \ hidden physical-field slot+1 (0 = logical)
+         t PARAM>FAM noff E-WPTR EN.H !         \ resolved family-id (identity)
+         t PARAM>HID noff E-WPTR EN.E !         \ hidden physical-field slot+1 (0 = logical)
          argc 0 > IF
             argc E-ARGS-RESERVE {: run:n :}          \ argc-cell run in USIGS
             run noff E-WPTR EN.D !
             0 BEGIN dup argc < WHILE                 \ data-stack index (RECURSE-safe)
-               x E-RES over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER   \ ( i childoff )
+               t over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER   \ ( i childoff )
                over cells run + E-WPTR CELL-VIEW !                                     \ ( i )
                1 +
             REPEAT drop
@@ -19330,11 +19341,11 @@ variable CALL-DEAD
       rout RCUR !
    then
    E-AK-CLAIM
-   pd pr DCUR @ RCUR @ TWO-ROW-LOSS {: od:n orow:n :}
+   pd pr DCUR @ RCUR @ TWO-ROW-LOSS {: od:n orow:n cd:n :}
    od DCUR !  orow RCUR !
    \ A callee runs its quotation inputs over the row its input or output names: a
    \ cell there keeps its fact only where each such input's own term leaves it in place.
-   pd DCUR @ ROW-COMMON R-RES {: cut:n :}
+   cd R-RES {: cut:n :}
    0 XE-XPD !  0 XE-XPOST !
    ins 0 <>  cut TAG S-PUSH =  and IF
       pd din ins cut CUT-KEPT {: kept:n thrown:n :}
@@ -28637,7 +28648,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    dout DCUR !
    hasr 0 <> IF rin RSUNI-IN  rout RCUR ! THEN
    E-AK-CLAIM
-   pd pr DCUR @ RCUR @ TWO-ROW-LOSS {: od:n orow:n :}
+   pd pr DCUR @ RCUR @ TWO-ROW-LOSS drop {: od:n orow:n :}
    od DCUR !  orow RCUR !
    \ The call keeps what the definition keeps on each stack, known once it closes.
    OK @ 0 <> IF
