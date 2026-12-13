@@ -1,0 +1,114 @@
+name: Qualify exact Habu integration with current master
+on:
+  push:
+    branches: [ci/habu-integrated-runner-35948a6]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    env:
+      QUALIFY_REF: a1bb89cfe7f74ecbf5e9cbf25a1589d20492ad9d
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: a1bb89cfe7f74ecbf5e9cbf25a1589d20492ad9d
+          persist-credentials: false
+      - name: Configure native Linux dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$QUALIFY_REF"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-18 postgresql-client-18 libpq5 libxml2-16 libsqlite3-0 libpng16-16t64 libwebp7 libcurl4t64 libfreetype6 libglib2.0-0t64 libgraphite2-3 dbus-x11 gnome-keyring libsecret-tools socat qpdf librsvg2-bin poppler-utils fonts-dejavu-core fonts-urw-base35 fonts-noto-color-emoji cmake ninja-build
+          deps="$RUNNER_TEMP/habu-deps"
+          mkdir -p "$deps"/{bin,lib,deb,work}
+          cd "$deps/work"
+          get() {
+            curl -fsSL --retry 3 "$2" -o "$1"
+            printf '%s  %s\n' "$3" "$1" | sha256sum -c -
+          }
+          get harfbuzz.deb 'https://deb.debian.org/debian/pool/main/h/harfbuzz/libharfbuzz0b_14.4.0+ds-1_amd64.deb' 0c2a76a8c398d0a51775b7ceb72563eebb2083340616607411537527440cdd6b
+          get vector.deb 'https://deb.debian.org/debian/pool/main/h/harfbuzz/libharfbuzz-vector0_14.4.0+ds-1_amd64.deb' 3e5720b42973e063ebffc458bc3cdd6e6c600c905b03e2e27ed82e4761dc4183
+          dpkg-deb -x harfbuzz.deb "$deps/deb"
+          dpkg-deb -x vector.deb "$deps/deb"
+          get curl.tar.gz 'https://github.com/lexiforest/curl-impersonate/releases/download/v2.4.2/libcurl-impersonate-v2.4.2.x86_64-linux-gnu.tar.gz' 41ef1eabf946270ba55056f5e1505ce28728fc736371a6d1c8810ad6ad2c8dba
+          tar xf curl.tar.gz -C "$deps/lib" --wildcards 'libcurl-impersonate.so*'
+          get jj.tar.gz 'https://github.com/jj-vcs/jj/releases/download/v0.48.0/jj-v0.48.0-x86_64-unknown-linux-musl.tar.gz' 8b9f6a597d9c06a6e12cc4462438ce0b19c8bf493344423f8d66a099601ffd2e
+          tar xf jj.tar.gz -C "$deps/bin" ./jj
+          get wasm.tar.gz 'https://github.com/bytecodealliance/wasm-tools/releases/download/v1.264.0/wasm-tools-1.264.0-x86_64-linux.tar.gz' cd8f0476b2cf39b5ea938b1617cfd26b288323049ba623db111b49da718fd4a1
+          tar xf wasm.tar.gz -C "$deps/bin" --strip-components=1 wasm-tools-1.264.0-x86_64-linux/wasm-tools
+          get bun.zip 'https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-x64-baseline.zip' dcb23a18a1c2fff12d57bcef696dbbb42eb67fde29f43816ecb595459a24c463
+          unzip -qj bun.zip bun-linux-x64-baseline/bun -d "$deps/bin"
+          get mbed.tar.bz2 'https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-4.1.1/mbedtls-4.1.1.tar.bz2' 3359a349e23db3d5536fcee032ae7b2ecbfc08972fab643089b5cbf2a375c98c
+          tar xf mbed.tar.bz2
+          cmake -G Ninja -S mbedtls-4.1.1 -B mbed-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$deps/mbed" -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF -DUSE_SHARED_MBEDTLS_LIBRARY=ON -DUSE_SHARED_TF_PSA_CRYPTO_LIBRARY=ON
+          cmake --build mbed-build --parallel 4
+          cmake --install mbed-build
+          get "$deps/bin/hb-seed" 'https://github.com/joelreymont/habu/releases/download/v1.3.0/hb-linux-x86-64' c9d7bc269f7f7063b92ce93794910321969c4d5ddcb0d0b8ca8db4db1790c48a
+          chmod +x "$deps/bin/hb-seed" "$deps/bin/bun"
+          echo "$deps/bin" >> "$GITHUB_PATH"
+          echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=$deps/deb/usr/lib/x86_64-linux-gnu:$deps/lib:$deps/mbed/lib:$deps/mbed/lib64" >> "$GITHUB_ENV"
+      - name: Rebuild and verify convergence, then run every native suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TMPDIR=$(mktemp -d "$RUNNER_TEMP/habu-suite.XXXXXX")
+          mkdir -p bin
+          jj git init --colocate
+          jj --config 'snapshot.max-new-file-size="4MiB"' file list src/core/checker.f
+          hb-seed --load tools/hb-build.f -- --engine -o bin/hb-g1 </dev/null
+          bin/hb-g1 --load tools/hb-build.f -- --engine -o bin/hb-g2 </dev/null
+          bin/hb-g2 --load tools/hb-build.f -- --engine -o bin/hb </dev/null
+          cmp bin/hb-g2 bin/hb
+          cmp bin/hb-g2.map bin/hb.map
+          sha256sum bin/hb bin/hb.map
+          printf '%s\n' 'require src/lib/process-command.f' 'XREF CMD:RUN-OUTCOME' 'XREF PROCESS:ENDING>RC' | bin/hb | tee "$RUNNER_TEMP/xref.txt"
+          grep -F 'effect ( CMD:command str ms -- CMD:command process:ending )' "$RUNNER_TEMP/xref.txt"
+          grep -F 'effect ( process:ending -- rc )' "$RUNNER_TEMP/xref.txt"
+          pg="$RUNNER_TEMP/habu-pg"
+          initdb -D "$pg" -U habu_tester -A trust
+          sed -i '1i host all /^habu_test_[0-9]+_pw$ 127.0.0.1/32 scram-sha-256' "$pg/pg_hba.conf"
+          (ulimit -d 4194304; pg_ctl -D "$pg" -l "$RUNNER_TEMP/habu-pg.log" -o "-h 127.0.0.1 -p 55441 -c unix_socket_directories=''" -w start)
+          trap 'pg_ctl -D "$pg" -m fast stop' EXIT
+          export PGSERVICEFILE="$RUNNER_TEMP/habu-pg-service.conf"
+          printf '[habu-test]\nhost=127.0.0.1\nport=55441\nuser=habu_tester\ndbname=postgres\n' > "$PGSERVICEFILE"
+          old_core_pattern=$(sysctl -n kernel.core_pattern)
+          printf 'original core_pattern=%s RLIMIT_CORE=%s\n' "$old_core_pattern" "$(ulimit -c)"
+          sysctl kernel.core_pipe_limit
+          restore_settings() {
+            pg_ctl -D "$pg" -m fast stop || printf 'Private test PostgreSQL failed to stop\n' >&2
+            sudo sysctl -w "kernel.core_pattern=$old_core_pattern"
+          }
+          trap restore_settings EXIT
+          # The unchanged fixtures check signals and stderr, not core storage.
+          # Only this ephemeral runner uses a file pattern with a zero limit.
+          ulimit -c 0
+          sudo sysctl -w "kernel.core_pattern=$RUNNER_TEMP/habu-suite-core.%p"
+          printf 'effective core_pattern=%s RLIMIT_CORE=%s\n' "$(sysctl -n kernel.core_pattern)" "$(ulimit -c)"
+          test "$(sysctl -n kernel.core_pattern)" = "$RUNNER_TEMP/habu-suite-core.%p"
+          test "$(ulimit -c)" = 0
+          bin/hb --load src/lib/perf-test.f </dev/null
+          bin/hb --load test/run.f </dev/null
+      - name: Stage exact qualified seed without publishing a release
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/staged-seed"
+          mkdir -p "$stage"
+          install -m 0755 bin/hb "$stage/hb-linux-x86-64"
+          install -m 0644 bin/hb.map "$stage/hb-linux-x86-64.map"
+          cp "$RUNNER_TEMP/xref.txt" "$stage/xref.txt"
+          cd "$stage"
+          sha256sum hb-linux-x86-64 hb-linux-x86-64.map | tee SHA256SUMS
+          printf '%s\n' "$QUALIFY_REF" > SOURCE_SHA
+          tar -czf "$RUNNER_TEMP/habu-x86-64-linux-seed-candidate.tar.gz" \
+            hb-linux-x86-64 hb-linux-x86-64.map SHA256SUMS SOURCE_SHA xref.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: habu-linux-x86-64-candidate-a1bb89c
+          path: ${{ runner.temp }}/habu-x86-64-linux-seed-candidate.tar.gz
+          if-no-files-found: error
+          retention-days: 14
