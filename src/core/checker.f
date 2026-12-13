@@ -22049,6 +22049,7 @@ variable BIND-PEND-IX
 variable BIND-PEND-OFF
 variable BIND-SEEDED
 1 constant BIND-SCOPE-SEEDED
+variable BIND-IMM       \ the bound record is immediate to a body (FOUND-IMM?)
 
 variable BODY-WALK      \ a definition body's walk runs (CHECK-SCAN)
 
@@ -22151,6 +22152,20 @@ package CHECK
 
 EXPORT CHECKER-RESOLVE:USED-ONLY?
 
+: REC-IMM? ( ^n -- bool ) {: rec:^ :}
+   rec CK-REC-FLAGS-SLOT DICT-CELL@ DNAME-IMM and 0 <> ;
+
+\ Whether the lookup's record REC makes its token immediate to a body: an
+\ immediate the engine's own lookup finds. One only the used publics hold is
+\ not, as the interpret dispatch's lookup never reaches it.
+: FOUND-IMM? ( nullable<n> nullable<n> -- bool )
+   {: rec:nullable<n> used:nullable<n> :}
+   rec used USED-ONLY? IF RES-FALSE EXIT THEN
+   rec MATCH nullable
+      none OF RES-FALSE ENDOF
+      some OF REC-IMM? ENDOF
+   ;MATCH ;
+
 \ Binds held, the record a pending declaration's name finds, unless it is a
 \ global and a used public also holds the name.
 : BIND-HELD ( ^n nullable<n> -- ) {: held:^ used:nullable<n> :}
@@ -22162,7 +22177,7 @@ EXPORT CHECKER-RESOLVE:USED-ONLY?
 
 : LIVE-BIND ( str -- n n ) {: w:str :}
    NULLABLE:NONE BIND-REC !  0 BIND-PEND-IX !  0 BIND-PEND-OFF !
-   0 BIND-SEEDED !
+   0 BIND-SEEDED !  0 BIND-IMM !
    w CHECKER-QUALIFIED? 0= IF
       CHECKER-QBAD-TOK @ IF 0 0 EXIT THEN
       AUTHORITY 0= TOP-STEP @ 0= and IF drop drop 0 EXIT-STATUS:REJECTED EXIT THEN
@@ -22175,6 +22190,7 @@ EXPORT CHECKER-RESOLVE:USED-ONLY?
       \ has published its record. A later name query could bind another.
       w HORIZON-FIND
       {: held:nullable<n> used:nullable<n> used2:nullable<n> flags:n :}
+      held used FOUND-IMM? BIND-IMM !
       flags SCOPE-FIND-AMBIGUOUS and 0= IF
          held MATCH nullable
             none OF ENDOF
@@ -22184,6 +22200,7 @@ EXPORT CHECKER-RESOLVE:USED-ONLY?
       pending 0 EXIT
    THEN
    w HORIZON-FIND {: rec:nullable<n> used:nullable<n> used2:nullable<n> flags:n :}
+   rec used FOUND-IMM? BIND-IMM !
    flags BIND-SCOPE-SEEDED and BIND-SEEDED !
    MULTI-ERR?  BODY-WALK @ WRITE-WINDOW @ or  TOP-STEP @ TOP-ASKED @ and or  0 <> and IF
       w rec RECOVERY-BIND {: rsym:n :}
@@ -22641,6 +22658,7 @@ SCRATCH{
 variable FIELD-LOAN-PENDING
 }SCRATCH
 variable TOK-SYM   variable TOK-CTL   variable TOK-DONE
+variable TOK-IMM        \ BIND-IMM of the token's binding
 variable TOK-LIVE-REC
 variable TOK-DEAD
 variable TOK-PEND-IX   variable TOK-PEND-OFF
@@ -26437,6 +26455,15 @@ private
    ;MATCH ;
 : SCOPE-AUTH-SYM? ( n -- bool ) SCOPE-KIND-SYM 2 >= ;
 
+\ SCOPE-KIND-SYM of the token's symbol, read from the record it binds when it
+\ binds one.
+: TOK-SCOPE-KIND ( -- n )
+   TOK-SYM @ 0= IF 0 EXIT THEN
+   TOK-REC @ MATCH nullable
+      none OF TOK-SYM @ SCOPE-KIND-SYM ENDOF
+      some OF @ SCOPE-CODE-KIND ENDOF
+   ;MATCH ;
+
 \ Open only the excess supplied binders; preserve the suffix and its rows.
 : FORALL-OPEN-ONE ( n -- n ) {: scheme:n :}
    FRESH dup scheme F>DOMAIN BIND-REGION = IF TVK-REGION! ELSE TVK-SCOPE! THEN
@@ -26963,20 +26990,29 @@ TABLE-BASE NS-ROWS-P     variable NS-CAP   variable NS-SEEN   variable NS-CHANGE
    vis SYM-GLOBAL = IF t CHECKER-GLOBAL-SYM? EXIT THEN
    p vis t CHECKER-PKG-SYM? ;
 
+\ A binding to REC that no lookup made reads what one would: REC's package
+\ record and REC's name in its wordlist (COMPILE-READS:NAME+).
+: BOUND-READ ( ^n -- ) {: rec:^ :}
+   rec REC-HOME drop {: p:str vis:n :}
+   p STR:LEN 0 <> IF p BOOT:NAMESPACE-WL COMPILE-READS:NAME+ THEN
+   rec CK-REC-NAME$ rec CK-REC-WID COMPILE-READS:NAME+ ;
+
 \ The token is bound to nothing, as a number is.
 : BIND-CLEAR ( -- )
    -1 TOK-DONE !
    0 TOK-SYM !  0 TOK-CTL !  0 TOK-DEAD !
    NULLABLE:NONE TOK-REC !  0 TOK-PEND-IX !  0 TOK-PEND-OFF !  0 TOK-SEEDED !
-   0 TOK-LIVE-REC ! ;
+   0 TOK-LIVE-REC !  0 TOK-IMM ! ;
 
 : BIND-START ( -- )
-   NULLABLE:NONE BIND-REC !  0 BIND-PEND-IX !  0 BIND-PEND-OFF !  0 BIND-SEEDED ! ;
+   NULLABLE:NONE BIND-REC !  0 BIND-PEND-IX !  0 BIND-PEND-OFF !  0 BIND-SEEDED !
+   0 BIND-IMM ! ;
 
 \ The binding a record found where the definer was compiled makes, and its
 \ symbol.
 : BIND-PREC ( ^n -- n ) {: prec:^ :}
-   prec FACTS-READ-XT  prec NULLABLE:SOME BIND-REC !
+   prec FACTS-READ-XT  prec NULLABLE:SOME BIND-REC !  prec REC-IMM? BIND-IMM !
+   prec BOUND-READ
    prec CK-REC-WID WL:PRIMITIVES = IF BIND-SCOPE-SEEDED BIND-SEEDED ! THEN
    -1 WALK-REC !
    prec REC-HOME-SYM ;
@@ -26987,6 +27023,7 @@ TABLE-BASE NS-ROWS-P     variable NS-CAP   variable NS-SEEN   variable NS-CHANGE
    BIND-PEND-IX @ TOK-PEND-IX !
    BIND-PEND-OFF @ TOK-PEND-OFF !
    BIND-SEEDED @ TOK-SEEDED !
+   BIND-IMM @ TOK-IMM !
    TOK-SYM @ CTL-FLAGS-SYM CTL-DEAD and 0= IF 0 ELSE 1 THEN TOK-DEAD !
    WALK-REC @ TOK-LIVE-REC !
    why 0= IF
@@ -31131,9 +31168,10 @@ EXPORT CHECKER-OVERLAY:RETIRE
    s RETIRE
    sym SOURCE-IMM? IF sym 0 SIMM-APPEND THEN ;
 
-\ S spells the word SYM names.
-: TOK-SYM-IMM? ( str n -- bool ) {: s:str sym:n :}
-   s tok-imm? 0 <> IF RES-TRUE EXIT THEN
+\ Whether a binding to SYM is immediate: IMM, its record's flag, or the
+\ verifier's `immediate`.
+: TOK-SYM-IMM? ( bool n -- bool ) {: imm:bool sym:n :}
+   imm IF RES-TRUE EXIT THEN
    sym SOURCE-IMM? ;
 
 public
@@ -31145,10 +31183,12 @@ public
 -6 constant IMM-ROOTS
 private
 
-\ The tokens immediate S (SYM) reads: its kept `parses:` count, else 0 when the walk saw no fact
+\ The tokens immediate S (SYM, immediate by IMM) reads: its kept `parses:` count, else 0 when the walk saw no fact
 \ but CTL-OPAQUE or CTL-ACTS; else why a body rejects it, a negative IMM- answer.
-: IMM-READS ( str n -- n ) {: s:str sym:n :}
-   s sym TOK-SYM-IMM? 0= IF IMM-NONE EXIT THEN
+\ The part depends on S's spelling (COMPILE-READS:TEXT+).
+: IMM-READS ( str n bool -- n ) {: s:str sym:n imm:bool :}
+   s COMPILE-READS:TEXT+
+   imm sym TOK-SYM-IMM? 0= IF IMM-NONE EXIT THEN
    s EFFECT-QUERY 0= IF IMM-EFFECT EXIT THEN
    EFFECT-DIN-N 0 <>  EFFECT-DOUT-N 0 <>  or IF IMM-EFFECT EXIT THEN
    sym CTL-INHERITED-SYM {: all:n :}
@@ -31164,8 +31204,9 @@ private
    facts CTL-PARSES and 0 <> IF IMM-UNREAD EXIT THEN
    0 ;
 
-: NAME-IMM-READS ( str -- n )
-   dup CHECKER-FIND-ACTIVE-SYM IMM-READS ;
+: NAME-IMM-READS ( str -- n ) {: s:str :}
+   s CHECKER-FIND-ACTIVE-SYM {: sym:n :}
+   s sym BIND-IMM @ IMM-READS ;
 
 ;package
 package CHECKER-PREFLIGHT
@@ -31180,14 +31221,16 @@ variable ACTIVE
 : TARGET-A! ( ^u8 -- )
    TARGET-A ! ;
 
-EXPORT CHECK:BIND-REC
-EXPORT CHECK:CHECKER-FIND-ACTIVE-SYM
+EXPORT CHECK:BIND-TOK
 EXPORT CHECK:CHECKER-FIND-USIG-SYM
 EXPORT CHECK:CK-REC-WID
 EXPORT CHECK:IMM-READS
 EXPORT CHECK:TBLEN
 EXPORT CHECK:TBYTE@
 EXPORT CHECK:TI
+EXPORT CHECK:TOK-IMM
+EXPORT CHECK:TOK-REC
+EXPORT CHECK:TOK-SYM
 EXPORT CHECK:TOK-SYM-IMM?
 : TAIL-WS? ( -- bool )
    TI @ BEGIN dup TBLEN @ < WHILE
@@ -31228,15 +31271,16 @@ EXPORT CHECK:DICT-CELL@
 
 : BODY-TOK? ( str -- bool ) {: s:str :}
    s FORCED? IF RES-TRUE EXIT THEN
-   s CHECKER-FIND-ACTIVE-SYM  BIND-REC @  {: sym:n rec:nullable<n> :}
+   s BIND-TOK
+   TOK-SYM @ {: sym:n :}
    sym CHECKER-FIND-USIG-SYM 0= IF
-      rec MATCH nullable
+      TOK-REC @ MATCH nullable
          none OF RES-FALSE ENDOF
          some OF PRIM-IMM? ENDOF
       ;MATCH EXIT
    THEN
-   s sym IMM-READS 0 >= IF RES-FALSE EXIT THEN
-   s sym TOK-SYM-IMM? ;
+   s sym TOK-IMM @ IMM-READS 0 >= IF RES-FALSE EXIT THEN
+   TOK-IMM @ sym TOK-SYM-IMM? ;
 
 ;package
 package CHECK
@@ -32460,7 +32504,7 @@ variable POST-A0
 : CALL-PRESET ( ^n n -- ) {: run:^ sym:n :}
    -1 TOK-DONE !  sym TOK-SYM !  0 TOK-CTL !  0 TOK-DEAD !
    run NULLABLE:SOME TOK-REC !  0 TOK-PEND-IX !  0 TOK-PEND-OFF !  0 TOK-SEEDED !
-   -1 TOK-LIVE-REC ! ;
+   -1 TOK-LIVE-REC !  run REC-IMM? TOK-IMM !  run BOUND-READ ;
 
 : POSTPONE-UNDEFINED ( -- )
    TICK-PIN  TKF TKFU @ >str REJECT-UNDEFINED  IS-FAIL ;

@@ -621,6 +621,7 @@ EXPORT CHECK:DEF-NAME-REJECT?
 EXPORT CHECK:DOES-UNMADE-OPEN
 EXPORT CHECK:EXPORT-TAIL$
 EXPORT CHECK:EXPORT-UNSEEN?
+EXPORT CHECK:BIND-IMM
 EXPORT CHECK:IMM-READS
 EXPORT CHECK:LEFT-AT-CALL?
 EXPORT CHECK:MULTI-ERR?
@@ -1212,7 +1213,7 @@ variable GROUP-AT
 \ The tokens an admitted immediate's `parses:` count names are read raw, across
 \ line ends, and never join the body; a using rejection is left to the definition's check.
 : SKIP-PAYLOAD ( str -- ) {: s:str :}
-   s s CHECKER-FIND-QUIET-SYM IMM-READS {: cnt:n :}
+   s s CHECKER-FIND-QUIET-SYM  BIND-IMM @ IMM-READS {: cnt:n :}
    cnt 0 > IF cnt 0 ?DO NEXT-RAW drop LOOP THEN ;
 
 \ A `( … )` straight after `[:` is the quotation literal's declared effect: it

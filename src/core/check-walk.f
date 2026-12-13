@@ -286,7 +286,7 @@ EXPORT TFAM:TFL-VPADS
    TSTART @ s STR:LEN POSTPONED-REC NULLABLE:SOME?
    data-base EFFECT-CELL + @ 0 <>  and {: built:bool :}
    POST-ON @ 0=  built 0= and {: runs:bool :}
-   s TOK-SYM @ IMM-READS 0 <  runs 0= or IF
+   s TOK-SYM @ TOK-IMM @ IMM-READS 0 <  runs 0= or IF
       TOK-SYM @ CTL-INHERITED-SYM {: f:n :}
       f INH-JOIN  TOK-SYM @ ACTS-NOTE
       f CTL-READS and 0 <> IF runs IF TOK-SYM @ CALL-READS ELSE -1 THEN READS-ADD THEN
@@ -307,7 +307,7 @@ EXPORT TFAM:TFL-VPADS
    id INTRINSIC-ATOMIC-CAS = IF ATOMIC-CAS-TOK EXIT THEN
    id INTRINSIC-RAW-FIELD = IF RAW-FIELD-TOK? IF EXIT THEN THEN
    TOK-SYM @ CURSYM !
-   CURSYM @ SCOPE-KIND-SYM dup 2 = IF SCOPE-CHILD-STEP EXIT THEN
+   TOK-SCOPE-KIND dup 2 = IF SCOPE-CHILD-STEP EXIT THEN
    dup 3 = IF drop SCOPE-MUT-ROOT-STEP EXIT THEN
    dup 4 = IF SCOPE-CHILD-STEP EXIT THEN
    dup 5 = IF drop SCOPE-INIT-STEP EXIT THEN
@@ -563,7 +563,8 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
    ;MATCH {: rec:^ :}
    data-base EFFECT-CELL + @ 0 <> IF RES-FALSE EXIT THEN
    rec POSTPONE-IMM? 0= IF RES-FALSE EXIT THEN
-   rec CK-REC-NAME$ rec REC-HOME-SYM IMM-READS 0 < ;
+   rec CK-REC-NAME$ {: name:str :}
+   name rec REC-HOME-SYM  name tok-imm? 0 <>  IMM-READS 0 < ;
 
 \ An admitted immediate reading N operands runs while the body compiles, unless
 \ `define-word` opened the body: none of its steps are the body's.
@@ -574,7 +575,7 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
 \ True when S, bound as TOK-SYM, is an immediate whose declared operands the
 \ body skips, and skips them; a live call and a dead one share it.
 : IMM-SKIP? ( str -- bool ) {: s:str :}
-   s TOK-SYM @ IMM-READS  dup 0 < 0=  data-base EFFECT-CELL + @ 0=  and IF
+   s TOK-SYM @ TOK-IMM @ IMM-READS  dup 0 < 0=  data-base EFFECT-CELL + @ 0=  and IF
       IMM-STEP RES-TRUE EXIT
    THEN drop RES-FALSE ;
 
