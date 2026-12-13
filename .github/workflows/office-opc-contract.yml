@@ -1,0 +1,63 @@
+name: Verify parser-derived Office OPC fixtures against Zen
+on:
+  push:
+    branches: [ci/office-parser-derived-opc]
+permissions:
+  contents: read
+jobs:
+  opc:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 81834f448fe26a2aec32b64f5f64d8e9338e5fa3
+          path: generator
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 01b522f931d48a3d1601d6d0d3c590602f9974c1
+          path: habu
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: joelreymont/zen
+          ref: 5a2439f9ebbe3cc7e391731e83b4377f679b7868
+          path: zen
+          persist-credentials: false
+      - name: Generate the bounded fixture, then run the real reader independently
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C generator rev-parse HEAD)" = '81834f448fe26a2aec32b64f5f64d8e9338e5fa3'
+          test "$(git -C habu rev-parse HEAD)" = '01b522f931d48a3d1601d6d0d3c590602f9974c1'
+          test "$(git -C zen rev-parse HEAD)" = '5a2439f9ebbe3cc7e391731e83b4377f679b7868'
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/hb-seed" https://github.com/joelreymont/habu/releases/download/v1.3.0/hb-linux-x86-64
+          echo "c9d7bc269f7f7063b92ce93794910321969c4d5ddcb0d0b8ca8db4db1790c48a  $RUNNER_TEMP/hb-seed" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/hb-seed"
+          (
+            cd generator
+            mkdir -p test-output/opc-contract
+            "$RUNNER_TEMP/hb-seed" --load test/tender-office-opc-contract.f </dev/null
+            sha256sum test-output/opc-contract/* | sort > "$RUNNER_TEMP/fixtures-first"
+            "$RUNNER_TEMP/hb-seed" --load test/tender-office-opc-contract.f </dev/null
+            sha256sum test-output/opc-contract/* | sort | cmp "$RUNNER_TEMP/fixtures-first"
+          )
+          (
+            cd habu
+            mkdir -p bin
+            "$RUNNER_TEMP/hb-seed" --load tools/hb-build.f -- --engine -o bin/hb-g1 </dev/null
+            bin/hb-g1 --load tools/hb-build.f -- --engine -o bin/hb-g2 </dev/null
+            bin/hb-g2 --load tools/hb-build.f -- --engine -o bin/hb </dev/null
+            cmp bin/hb-g2 bin/hb
+            cmp bin/hb-g2.map bin/hb.map
+            echo "58156aa4173d9b9a08800aa421813760175d3f71c939a05faa5d2072f15d5652  bin/hb" | sha256sum -c -
+          )
+          mkdir -p zen/test-output
+          cp -a generator/test-output/opc-contract zen/test-output/
+          cp generator/test/zen-office-opc-contract.f zen/test/
+          (
+            cd zen
+            ../habu/bin/hb --load test/zen-office-opc-contract.f </dev/null
+          ) | tee "$RUNNER_TEMP/oracle.log"
+          grep '^PASS ' "$RUNNER_TEMP/oracle.log" | cut -d' ' -f2 | sort | tr '\n' ' ' | grep -Fx 'N05 N06 N07 N09 N10 N11 N12 N13 N14 N15 P02 P03 P04 P07 R03 '
