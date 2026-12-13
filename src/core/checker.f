@@ -1585,9 +1585,6 @@ TABLE-BASE REBIND-FLOWS   variable REBIND-FLOW-CAP   variable REBIND-FLOW-N
 11 constant PLACE-WIDTH
 TABLE-BASE PLACES-P   variable PLACES-CAP   variable PLACES-N
 }SCRATCH
-\ Advances on every trailed write, undo, proof write, loss mark and RECUR-KEEP!: a
-\ throw mask computed at one stamp holds while the stamp stands.
-variable BIND-STAMP
 variable BIND-GEN   \ moves on each bind and each LINKS-MOVED: RENEWS? answers kept at one value hold while it stands
 \ Moves on each undo or unbind, trail cut or restore, and as terms are given back.
 variable LINK-GEN
@@ -1621,7 +1618,6 @@ variable OPEN-AT   0 OPEN-AT !   \ while an open (Q-OPEN) runs, its term's copy 
 \ 9 a count or cell (0 DUE-N, 1 REBIND-N, 2 FLOW-N, 3 FLOW-DONE, else CELL-TRAIL-ID's), 10 QXFA, 11 QXCA, 12 TVT link, 13 RVT link, 14 TVP, 15 TVS.
 : TRAIL-PUSH ( n n -- )
    {: id:n tag:n :}
-   1 BIND-STAMP +!
    tag 2 < IF
       1 BIND-GEN +!
       HOLD-N @ 0 > IF
@@ -1706,7 +1702,7 @@ variable OPEN-AT   0 OPEN-AT !   \ while an open (Q-OPEN) runs, its term's copy 
 \ Restores a raise's old kind, not ANY, so fences survive.
 : TRAIL-UNDO ( n -- )
    {: i:n :}
-   1 BIND-STAMP +!  LINKS-MOVED
+   LINKS-MOVED
    i cells TRAIL + @ {: e:n :}
    e TRAIL-RECORD? IF EXIT THEN
    e 15 and {: tag:n :}
@@ -1848,7 +1844,7 @@ TABLE-BASE FAIL-SEEN-P   variable FAIL-SEEN-CAP   variable FAIL-SEEN-N
       e TRAIL-RECORD? 0= IF dup mark - cells PIN-SAVE + @  e TRAIL-SLOT ! THEN
       e TRAIL-COUNT? IF  dup cells TRAIL-OLD + @ e COUNT-ROW PIN-ROWS-POP  THEN
       1 +
-   REPEAT drop  1 BIND-STAMP +!  LINKS-MOVED ;
+   REPEAT drop  LINKS-MOVED ;
 
 \ A count's array entry the record puts back goes over the one there, which
 \ PIN-ROWS keeps for ;AT-PIN.
@@ -2186,7 +2182,7 @@ SCRATCH{
 TABLE-BASE XEDGES-P   variable XEDGE-CAP   variable XEDGE-N
 }SCRATCH
 64 constant XEDGE-INIT
-80 constant XEDGE-REC        \ bytes: kind, five inputs, base terms, the next edge, memo, its stamp
+64 constant XEDGE-REC        \ bytes: kind, five inputs, base terms, the next edge
 1 constant XEDGE-ROWS        \ a row, base: XMASK-OF
 2 constant XEDGE-CALL        \ pre row, post row, keep, base, callee input: CALL-EDGE-MASK
 3 constant XEDGE-RUN-D       \ row, window terms, base, quotation run, its ROW-QUOT: that one's data mask kept
@@ -2206,7 +2202,7 @@ TABLE-BASE XEDGES-P   variable XEDGE-CAP   variable XEDGE-N
    THEN
    h XEDGE-AT {: p:^ :}
    kind p !  a p 8 + !  b p 16 + !  c p 24 + !  d p 32 + !  e p 40 + !  k p 48 + !
-   next p 56 + !  0 p 64 + !  -1 p 72 + !
+   next p 56 + !
    h XEDGE-N !  h ;
 
 512 constant MAXATOM-INIT
@@ -2782,7 +2778,7 @@ variable SPN   TABLE-BASE SPA-P   variable SPA-CAP
 
 : P>PROOF PAY 4 * cells SPA + 16 + @ ;
 : P>LOST PAY 4 * cells SPA + 24 + @ ;
-: P-PROOF! 1 BIND-STAMP +!  PAY 4 * cells SPA + 16 + ! ;
+: P-PROOF! PAY 4 * cells SPA + 16 + ! ;
 : P-LOST! PAY 4 * cells SPA + 24 + ! ;
 : P-REST! ( n n -- ) PAY 4 * cells SPA + 8 + ! ;   \ rest node: a fresh push built top-down
 : P-TYPE! ( n n -- ) PAY 4 * cells SPA + ! ;
@@ -10600,12 +10596,20 @@ variable XE-XPD  variable XE-XPOST
       P>REST swap 1 + swap
    REPEAT drop ;
 
+\ Whether edge H's kind, inputs and base terms are these: its mask is theirs.
+: XEDGE-SAME? ( n n n n n n n n -- bool ) {: kind:n a:n b:n c:n d:n e:n k:n h:n :}
+   h 0 XEDGE@ kind =  h 1 XEDGE@ a = and  h 2 XEDGE@ b = and  h 3 XEDGE@ c = and
+   h 4 XEDGE@ d = and  h 5 XEDGE@ e = and  h 6 XEDGE@ k = and ;
+
 \ Adds an edge to the list at V; a body's first edge starts it. The edge keeps
 \ its base's width now: the cells below it lay below the edge's stack pointer.
+\ An edge equal to the list's head is not added, as the list's mask is an AND.
 : XEDGE-PUSH ( n n n n n n ^n -- ) {: kind:n a:n b:n c:n d:n e:n v:^ :}
    kind XEDGE-ROWS = IF b ELSE kind XEDGE-CALL =  kind XEDGE-RECUR =  or IF d ELSE c THEN THEN {: base:n :}
    kind XEDGE-FIXED = IF XMASK-BITS ELSE base ROW-TERMS THEN {: k:n :}
-   kind a b c d e k  THSET @ IF v @ ELSE 0 THEN  XEDGE-NEW v ! ;
+   THSET @ IF v @ ELSE 0 THEN {: next:n :}
+   next 0 <> IF  kind a b c d e k next XEDGE-SAME? IF EXIT THEN  THEN
+   kind a b c d e k next XEDGE-NEW v ! ;
 
 : ROW-SKIP ( n n -- n ) {: r:n cnt:n :}
    0 XS-I !  r
@@ -10623,17 +10627,20 @@ variable XO-FROM   variable XO-N   variable XO-K   \ the recorded offset's first
 variable XO-USED   variable XO-MK   variable XO-EXTRA   \ a match's marks, known cells, unmatched terms
 }SCRATCH
 
-\ The offsets of the two rows XMASK-OF compares, taken once per base. An entry
+\ The offsets of the two rows XMASK-OF compares, the base's first. An entry
 \ per node, top down and the tail's last: the node, the open terms above it (an
 \ index in XP), the known cells above it, its own cells (0 when open). A node's
 \ offset is the open terms from its index to its row's end and the row's known
-\ cells less those above it.
+\ cells less those above it. XMASK-OF runs only inside an XEDGES-MASK walk, which
+\ binds nothing, so the base's entries hold for the walk's later edges on that
+\ base: XB-ROW names it, -1 when none.
 4 constant XN-WIDTH
 SCRATCH{
 TABLE-BASE XN-P   variable XN-CAP   variable XN-N   \ both rows' entries
 TABLE-BASE XP-P   variable XP-CAP   variable XP-N   \ both rows' open terms, top down
 variable XT-K                                       \ the known cells above the next entry
 variable XB-AT  variable XB-N  variable XB-END  variable XB-K   \ the base: first entry, pushes, open terms' end, known cells
+variable XB-ROW
 variable XR-AT  variable XR-N  variable XR-END  variable XR-K   \ the row compared, the same
 }SCRATCH
 : XN ( -- ^n ) XN-P @ ;
@@ -10681,8 +10688,11 @@ variable XR-AT  variable XR-N  variable XR-END  variable XR-K   \ the row compar
 
 \ Takes the offsets of row X and base row B.
 : XO-ROWS ( n n -- ) {: x:n b:n :}
-   0 XN-N !  0 XP-N !
-   0 XB-AT !  b XO-BUILD  XN-N @ 1 - XB-N !  XP-N @ XB-END !  XT-K @ XB-K !
+   XB-ROW @ b <> IF
+      0 XN-N !  0 XP-N !
+      0 XB-AT !  b XO-BUILD  XN-N @ 1 - XB-N !  XP-N @ XB-END !  XT-K @ XB-K !  b XB-ROW !
+   THEN
+   XB-N @ 1 + XN-N !  XB-END @ XP-N !
    XN-N @ XR-AT !  x XO-BUILD  XN-N @ XR-AT @ - 1 - XR-N !  XP-N @ XR-END !  XT-K @ XR-K ! ;
 
 \ Records the offset of the top of base node J; false when more than XMASK-BITS
@@ -10850,7 +10860,7 @@ variable XR-AT  variable XR-N  variable XR-END  variable XR-K   \ the row compar
 \ A pass after the first may hold another value where PF named the input, so an
 \ edge that counted the cell by PF no longer keeps it.
 : ARG-LOSE ( n -- ) {: pf:n :}
-   pf ARG-LOST ARG-MARK  1 BIND-STAMP +!
+   pf ARG-LOST ARG-MARK
    pf ARG-USED ARG-MARK?  THSET @ 0 <>  and IF
       XEDGE-FIXED  1 pf CP-ID lshift invert  0 0 0 0  THDEDGES XEDGE-PUSH
    THEN ;
@@ -11628,7 +11638,7 @@ variable RK-ACC
 
 \ The definition's mask on the data stack for 0, the return stack for 1.
 : RECUR-KEEP@ ( n -- n ) 0 <> IF RECUR-RKEEP ELSE RECUR-DKEEP THEN @ ;
-: RECUR-KEEP! ( n n -- ) RECUR-RKEEP !  RECUR-DKEEP !  1 BIND-STAMP +! ;
+: RECUR-KEEP! ( n n -- ) RECUR-RKEEP !  RECUR-DKEEP ! ;
 
 : XEDGE-MASK-NOW ( n -- n ) {: e:n :}
    e 0 XEDGE@ {: kind:n :}
@@ -11656,14 +11666,13 @@ variable RK-ACC
 : XEDGE-MASK ( n -- n ) {: e:n :}
    e XEDGE-MASK-NOW  XMASK-ALL dup e 6 XEDGE@ XMASK-LOW xor  or ;
 
-\ The AND of the masks of edge E and the edges after it, kept in E while the
-\ stamp it was computed at stands.
+\ The AND of the masks of edge E and the edges after it. The base entries
+\ XO-ROWS keeps live for one walk; a walk nested in an edge's mask ends them.
 : XEDGES-MASK ( n -- n ) {: e:n :}
    e 0= IF XMASK-ALL EXIT THEN
-   e 9 XEDGE@ BIND-STAMP @ = IF e 8 XEDGE@ EXIT THEN
-   BIND-STAMP @ {: stamp:n :}
+   -1 XB-ROW !
    XMASK-ALL e BEGIN dup 0 <> WHILE  dup XEDGE-MASK rot and swap XEDGE-NEXT REPEAT drop
-   dup e XEDGE-AT 64 + !  stamp e XEDGE-AT 72 + ! ;
+   -1 XB-ROW ! ;
 : XEDGES-MASK-INSTALL ( -- ) [: XEDGES-MASK ;] is XEDGES-MASK-XT ;
 XEDGES-MASK-INSTALL
 
