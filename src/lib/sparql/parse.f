@@ -530,6 +530,7 @@ E-QUERY constant E-AST-PARSE
 13 constant AST-FILTER
 14 constant AST-COMPARISON
 15 constant AST-INTEGER
+16 constant AST-EXISTS
 
 private
 
@@ -582,6 +583,10 @@ public
    dup N-OPTIONAL = if drop AST-OPTIONAL exit then
    dup N-ORDER = if drop AST-ORDER exit then
    dup N-FILTER = if drop AST-FILTER exit then
+   dup N-CALL = if
+      drop st node NODE-OP@ dup OP-EXISTS = swap OP-NOT-EXISTS = or
+      if AST-EXISTS else AST-OTHER then exit
+   then
    dup N-BINARY = if
       drop st node NODE-OP@ dup OP-EQ >= swap OP-GE <= and
       if AST-COMPARISON else AST-OTHER then exit
@@ -615,6 +620,13 @@ public
    kind N-GROUP = kind N-OPTIONAL = or kind N-ORDER = or kind N-FILTER = or
    field 0= and if st node NODE-A@ exit then
    E-AST-NODE throw ;
+
+\ Return the WHERE group and whether this is NOT EXISTS.
+: AST-EXISTS-GROUP ( ^read-ast n -- n bool )
+   {: ast:^ id:n :}
+   ast id AST-KIND AST-EXISTS <> if E-AST-NODE throw then
+   ast id CHECK-NODE {: st:^ node:n :}
+   st node NODE-A@ st node NODE-OP@ OP-NOT-EXISTS = ;
 
 \ Stable comparison codes: 1 =, 2 !=, 3 <, 4 <=, 5 >, 6 >=.
 : AST-COMPARISON@ ( ^read-ast n -- n )
