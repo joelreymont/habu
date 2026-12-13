@@ -18692,6 +18692,13 @@ package CHECK
    pool off + {: p:^ :}
    p EN.TAG @ EN-VAR = IF p EN.C @ ELSE 0 THEN ;
 
+\ The saved kinds a variable node restores on its fresh var, one bit each.
+1 TVK-RAW lshift  1 TVK-NULL lshift or  1 TVK-DBASE lshift or  1 TVK-OFF lshift or
+1 TVK-SCOPE lshift or  1 TVK-REGION lshift or  1 TVK-CELL lshift or
+1 TVK-BASE-ONLY lshift or  1 TVK-STORED lshift or  1 TVK-ADDR lshift or
+1 TVK-MOVED lshift or  1 TVK-NOMINAL lshift or  constant E-KINDS-KEPT
+: E-KIND-KEPT? ( n -- bool ) 1 swap lshift E-KINDS-KEPT and 0 <> ;
+
 : E-INST-FROM ( n ^u8 -- n ) {: off:n pool:^ :}
    off 0= if 0 exit then
    pool off + >r
@@ -18699,18 +18706,7 @@ package CHECK
       EN-CON of  r@ EN.A @ MK-CON r> drop  endof
       EN-VAR of
          r@ EN.A @ r@ EN.E @ E-I-TV
-         r@ EN.B @ KIND-OF TVK-RAW = IF dup PAY TVK-RAW! THEN       \ restore persisted RAW kind on the fresh var
-         r@ EN.B @ KIND-OF TVK-NULL  = IF dup PAY TVK-NULL!  THEN   \ and the base-address kinds: `NULL-PTR`
-         r@ EN.B @ KIND-OF TVK-DBASE = IF dup PAY TVK-DBASE! THEN   \ and `data-base`
-         r@ EN.B @ KIND-OF TVK-OFF   = IF dup PAY TVK-OFF!   THEN   \ and an offset row's pointee provenance
-         r@ EN.B @ KIND-OF TVK-SCOPE = IF dup PAY TVK-SCOPE! THEN
-         r@ EN.B @ KIND-OF TVK-REGION = IF dup PAY TVK-REGION! THEN
-         r@ EN.B @ KIND-OF TVK-CELL = IF dup PAY TVK-CELL! THEN
-         r@ EN.B @ KIND-OF TVK-BASE-ONLY = IF dup PAY TVK-BASE-ONLY! THEN
-         r@ EN.B @ KIND-OF TVK-STORED = IF dup PAY TVK-STORED! THEN
-         r@ EN.B @ KIND-OF TVK-ADDR = IF dup PAY TVK-ADDR! THEN
-         r@ EN.B @ KIND-OF TVK-MOVED = IF dup PAY TVK-MOVED! THEN
-         r@ EN.B @ KIND-OF TVK-NOMINAL = IF dup PAY TVK-NOMINAL! THEN
+         r@ EN.B @ KIND-OF dup E-KIND-KEPT? IF over PAY TVK! ELSE drop THEN   \ restore the saved kind
          r@ EN.B @ MARK>BYTES dup 0 <> IF over PAY MEM-SET ELSE drop THEN
          r@ EN.B @ RAW-CELL and 0 <> IF dup PAY RAW-CELL! THEN
          r@ EN.C @ 0 <> IF dup PAY r@ EN.C @ NSCOPE-RAISE-TO THEN   \ a RECURSE instance shares the live one
