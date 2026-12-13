@@ -9755,6 +9755,14 @@ PTR-VARIABLE TBASE  variable TBLEN  variable TI  variable TSTART
       P>REST
    REPEAT drop ;
 
+\ Linear values in a row's cells above node cut.
+: LIN-ROW-ABOVE ( n n -- n ) {: cut:n :}
+   0 swap
+   BEGIN R-RES dup TAG S-PUSH =  over cut <>  and WHILE
+      dup P>TYPE LIN-TYPE-COUNT rot + swap
+      P>REST
+   REPEAT drop ;
+
 : LIN-TOTAL ( n n -- n )
    LIN-ROW-COUNT swap LIN-ROW-COUNT + ;
 
@@ -10067,6 +10075,13 @@ variable QDEPTH
 \ both counted now: the step's bindings may show linear values pre already held.
 : LIN-DELTA ( n n -- n ) {: pre:n rpre:n :}
    DCUR @ RCUR @ LIN-TOTAL  pre rpre LIN-TOTAL - ;
+
+\ LIN-DELTA of a step whose data row shares pre's cells below node cut: those
+\ count the same in both rows.
+: LIN-DELTA-ABOVE ( n n n -- n ) {: pre:n rpre:n cut:n :}
+   cut R-RES {: c:n :}
+   DCUR @ c LIN-ROW-ABOVE  pre c LIN-ROW-ABOVE -
+   RCUR @ LIN-ROW-COUNT +  rpre LIN-ROW-COUNT - ;
 
 \ A change names a tainted var now linear first, pinned at the token that
 \ copied, dropped or moved it through memory.
@@ -10880,10 +10895,12 @@ variable XR-AT  variable XR-N  variable XR-END  variable XR-K   \ the row compar
    node P>REST base lost RECURSE  node swap lost OUTPUT-COPY ;
 
 
-: STEP-LINEAGE ( n n -- n ) {: pre:n post:n :}
+\ The step's data row and the node it shares with pre, below which the cells
+\ are pre's own.
+: STEP-LINEAGE ( n n -- n n ) {: pre:n post:n :}
    pre post ROW-COMMON {: common:n :}
    pre common ROW-WINDOW-LOST {: lost:n :}
-   post common lost ROW-OUTPUT-LOSS ;
+   post common lost ROW-OUTPUT-LOSS  common ;
 
 PTR-VARIABLE TOK-SPELL-A   variable TOK-SPELL-U   \ the token being judged
 SCRATCH{
@@ -11087,8 +11104,8 @@ $10 constant LOST-INIT
    unj IF din dout pre SPLICE-SHAPE ELSE -1 0 THEN {: cnt:n terms:n :}
    din dout LIN-EXPLICIT? {: exp:bool :}
    din dout RES-FALSE STEP-CALL drop {: fit:bool :}
-   pre dout STEP-LINEAGE DCUR !
-   OK @ exp 0= and IF pre rpre LIN-CHECK THEN
+   pre dout STEP-LINEAGE {: cut:n :} DCUR !
+   OK @ exp 0= and IF pre rpre cut LIN-DELTA-ABOVE LIN-REJECT THEN
    armed 0= IF EXIT THEN
    unj 0= IF fit 0= IF din dout pre JUDGED-SPLICE THEN EXIT THEN
    fit 0= IF pre din cnt dout terms SPLICE-INPUTS rpre UNJ-SPLICE-ROW EXIT THEN
