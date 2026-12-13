@@ -25493,18 +25493,6 @@ variable NZ-UNSET
 : BARRIER-CUR? ( -- bool )
    CTL-FLAGS-CUR CTL-BARRIER and 0 <> ;
 
-\ --- retired-token set --------------------------------------------------------
-\ An undefined token only makes CHECK return 1, and later source could define a
-\ global of the same spelling, so a bare global use rejects with verdict 0.
-: RETIRED-TOK? ( str -- bool ) {: s:str :}
-   s s" pf-begin" STR:=CI IF RES-TRUE EXIT THEN
-   s s" pf-add" STR:=CI IF RES-TRUE EXIT THEN
-   s s" pf-publish" STR:=CI IF RES-TRUE EXIT THEN
-   s s" pf-release" STR:=CI IF RES-TRUE EXIT THEN
-   s s" pf-finalize" STR:=CI IF RES-TRUE EXIT THEN
-   s s" pf-commit" STR:=CI IF RES-TRUE EXIT THEN
-   s s" pf-rollback" STR:=CI ;
-
 \ --- unsafe definers ----------------------------------------------------------
 \ Unsafety is a property of the word, not its spelling.
 \ Ids 11..15 mark a declaration: a word that runs only at top level.
@@ -30831,11 +30819,13 @@ variable MTCH-W                      \ the bundle width the walk below really co
 EXPORT CHECKER-RESOLVE:KEYWORD-END
 EXPORT CHECKER-RESOLVE:KEYWORDS-SHAPE
 
-\ The keywords a body token is classified by. An id is its spelling's place in
+\ The spellings a body token is classified by. An id is its spelling's place in
 \ the list: the control keywords come first, so a control keyword's id is the
-\ K-CONTROL event's a0.
+\ K-CONTROL event's a0. The retired spellings come last: an undefined token
+\ only makes CHECK return 1, and later source could define a global of the same
+\ spelling, so a bare global use of one rejects with verdict 0.
 : TOK-KEYWORDS ( -- str )
-   s" [: ;] if else then case of endof endcase ;match begin until again while repeat do ?do loop +loop i j exit leave unloop recurse [char] [package] [type] construct match {: is ['] postpone" ;
+   s" [: ;] if else then case of endof endcase ;match begin until again while repeat do ?do loop +loop i j exit leave unloop recurse [char] [package] [type] construct match {: is ['] postpone pf-begin pf-add pf-publish pf-release pf-finalize pf-commit pf-rollback" ;
 TOK-KEYWORDS KEYWORDS-SHAPE constant TOK-KEYWORD-LONGEST constant TOK-KEYWORD-N
 
 \ An open-addressed table, a power of two at least twice the keywords' count:
@@ -30888,6 +30878,7 @@ s" {:" TOK-KEYWORD-ID constant TOK-LOCALS
 s" is" TOK-KEYWORD-ID constant TOK-IS
 s" [']" TOK-KEYWORD-ID constant TOK-TICK
 s" postpone" TOK-KEYWORD-ID constant TOK-POSTPONE
+s" pf-begin" TOK-KEYWORD-ID constant TOK-RETIRED    \ the first retired spelling
 TOK-CHAR-LIT constant TOK-CONTROL-N    \ the control keywords' count
 
 \ A control keyword's code, the K-CONTROL event's a0; -1 for any other
@@ -31300,10 +31291,10 @@ variable RTL-I                        \ retired-token local scan index
       RTL-I @ 1 + RTL-I !
    REPEAT RES-FALSE ;
 
-\ Locals shadow retirement as they shadow every other resolution: the
-\ checker resolves a local before any dictionary lookup.
+\ Whether retired spelling s names the global. Locals shadow retirement as they
+\ shadow every other resolution: the checker resolves a local before any
+\ dictionary lookup.
 : RETIRED-GLOBAL? ( str -- bool ) {: s:str :}
-   s RETIRED-TOK? 0= IF RES-FALSE EXIT THEN
    s LOC-NAME? IF RES-FALSE EXIT THEN
    s BIND-TOK
    TOK-SYM @ dup 0= IF drop RES-TRUE EXIT THEN

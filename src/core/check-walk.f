@@ -672,8 +672,8 @@ EXPORT CHECKER-TAPE:K-UNREACHED
    FIELD-LOAN-PENDING @ IF TKF TKFU @ >str SCOPE-FIELD-TOK  RES-TRUE EXIT THEN
    RES-FALSE ;
 
-\ A body token no mode or local took steps by its keyword id; no keyword is a
-\ retired global's spelling, and any other spelling is a call.
+\ A body token no mode or local took steps by its keyword id; a retired
+\ spelling rejects as a global's use, and any other spelling is a call.
 : KEYWORD-OR-CALL ( str -- ) {: s:str :}
    TKF TKFU @ >str {: t:str :}
    t TOK-KEYWORD-ID {: id:n :}
@@ -686,10 +686,11 @@ EXPORT CHECKER-TAPE:K-UNREACHED
    id TOK-IS = IF IS-TOK EXIT THEN
    id TOK-TICK = IF BTICK-TOK EXIT THEN
    id TOK-POSTPONE = IF POSTPONE-TOK EXIT THEN
-   id 0 < IF
+   id TOK-RETIRED >= IF
       s RETIRED-GLOBAL? IF REJECT-RETIRED EXIT THEN
       s NULLABLE:NONE CALL-STEP EXIT
    THEN
+   id 0 < IF s NULLABLE:NONE CALL-STEP EXIT THEN
    OK @ IF id 21 = id 22 = or id 12 = or IF s DEAD-OWNER! THEN THEN   \ exit, leave, again
    id CF-STEP ;
 
