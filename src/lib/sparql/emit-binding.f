@@ -1601,6 +1601,16 @@ private
    v s"  AND " +SQL plan v d x +APPLY-BARE v s"  = " +SQL
    v d +OPEN-CALL plan v x BINDING-SHAPE @ y +NATIVE-OF v s" )" +SQL ;
 
+\ Appends ` AND d(x) = d(y)`, both as +BARE writes them, for the digest d
+\ x and y share; nothing when they carry none or differ.
+: +SAME-DIGEST ( ^plan ^rel ^binding ^binding -- )
+   {: plan v:^ x:^ y:^ :}
+   x BINDING-DIGEST @ {: d:str :}
+   d STR:LEN 0= if exit then
+   d y BINDING-DIGEST @ STR:= 0= if exit then
+   v s"  AND " +SQL plan v d x +APPLY-BARE v s"  = " +SQL
+   plan v d y +APPLY-BARE ;
+
 \ The term in column k of the data block's row, whose list cells the
 \ parser made as consecutive nodes in column order.
 : ROW-CELL ( ^syntax n n -- n )
@@ -1773,6 +1783,7 @@ ENUM meet-case
          plan NEW-SQL {: v:^ :}
          plan v x +OPEN-GUARD plan v y +OPEN-GUARD
          plan v x +BARE v s"  = " +SQL plan v y +BARE
+         plan v x y +SAME-DIGEST
          v y +CLOSE-GUARD v x +CLOSE-GUARD v
       ENDOF
    ;MATCH ;

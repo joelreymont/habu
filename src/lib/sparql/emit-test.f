@@ -57,7 +57,8 @@
 \ filter's `=` or IN gives the column's variable, or a value a filter's `=`
 \ computes from no variable it sees, read through a derived table too, and
 \ through a union of sources only where each source binding the variable
-\ reads it from a column with d.
+\ reads it from a column with d. Two columns a variable meets are compared
+\ through d too where both have d, and alone where their digests differ.
 \ A column slot or `cols` entry stating `present` c is tested by c where
 \ the same store without it tests the column IS NOT NULL on the slot's own
 \ row, and otherwise compiles to the same text.
@@ -7955,6 +7956,15 @@ private
    two s" (t1.n = sparql.numeric($1)) OR" STR:COUNT-SUB 1 T=
    two s" hash_numeric(" STR:COUNT-SUB 0 T= ;
 
+: TEST-MEET-DIGEST ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" two columns of one digest meet through it too" T-LABEL
+   s" SELECT ?a ?b WHERE { ?a <urn:a> ?l . ?b <urn:a> ?l . ?c <urn:f> ?l }"
+   al DIGEST-ONE-STORE al PAIR-SQL {: sql:str :}
+   sql s" WHERE t1.o = t2.o AND md5(t1.o) = md5(t2.o) AND t1.o = t3.v AND "
+   STR:COUNT-SUB 1 T=
+   sql s" md5(" STR:COUNT-SUB 2 T= ;
+
 \ TYPED-DIGEST-STORE with hash_numeric listed in `ordered`.
 : ORDERED-DIGEST-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
    al 0 [type] u8 VEC:NEW {: a:^ :}
@@ -11986,7 +11996,8 @@ private
    [: TEST-IRI-COMPARE ;] ARENA:WITH [: TEST-IRI-COLUMNS ;] ARENA:WITH
    [: TEST-DISJOINT-IRIS ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
-   [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
+   [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-MEET-DIGEST ;] ARENA:WITH
+   [: TEST-DIGEST-HEAVY ;] ARENA:WITH
    [: TEST-UNION-HEAVY ;] ARENA:WITH
    [: TEST-OPTIONAL-BIND ;] ARENA:WITH
    [: TEST-PRESENT ;] ARENA:WITH [: TEST-UNREAD-BIND ;] ARENA:WITH
