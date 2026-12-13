@@ -3229,65 +3229,89 @@ TABLE-BASE UWL   variable UWL-CAP   variable USP
 : UWL-AT ( n -- ^n ) UWL-WIDTH * cells UWL @ + ;
 variable UOK
 
-\ A unify's failure record: the UF capture and every hit flag with its data, one
-\ block of UREC-CELLS cells that a trial copies whole (U-TRIAL).
+\ A unify's failure record: the UF capture and every hit flag with its data. Every store
+\ to it goes through UREC!, or follows UREC-SAVE with no trial opened between.
 25 constant UREC-CELLS
 SCRATCH{
 create UREC UREC-CELLS cells allot
 }SCRATCH
-: UF-ACT ( -- ^n ) UREC ;
-: UF-EXP ( -- ^n ) UREC 1 cells + ;
-: UF-SET ( -- ^n ) UREC 2 cells + ;
-: UF-POSN ( -- ^n ) UREC 3 cells + ;
+
+\ Open trials, innermost last: each saves the trail height and what a drain changes off the trail
+\ (QUOT-PAIR-AS restores its frame, UNPAIR CUR- cells); once cell 8 is set, cells 9 on hold the record as it opened.
+9 UREC-CELLS + constant UTRY-WIDTH
+SCRATCH{
+TABLE-BASE UTRY   variable UTRY-CAP   variable UTRY-N
+}SCRATCH
+: UTRY-AT ( n -- ^n ) UTRY-WIDTH * cells UTRY @ + ;
+
+\ Saves the failure record into trial e unless e holds it; true when it did.
+: UTRY-SAVE? ( ^n -- bool ) {: e:^ :}
+   e 8 cells + @ 0<> IF RES-FALSE EXIT THEN
+   -1 e 8 cells + !  UREC  e 9 cells +  UREC-CELLS CELLS-COPY  RES-TRUE ;
+
+\ Saves the failure record into each open trial that has not saved it; those are the
+\ innermost, so the walk stops at the first that has.
+: UREC-SAVE ( -- )
+   UTRY-N @ BEGIN dup 0 > WHILE  1 -  dup UTRY-AT UTRY-SAVE? 0= IF drop EXIT THEN  REPEAT drop ;
+
+\ The field words below are cell indices into the record, which no plain @ or ! takes.
+: UREC@ ( n -- n ) cells UREC + @ ;
+: UREC! ( n n -- ) UREC-SAVE cells UREC + ! ;
+\ Stores without saving the record: valid only after UREC-SAVE with no trial opened between.
+: UREC-PUT ( n n -- ) cells UREC + ! ;
+0 constant UF-ACT
+1 constant UF-EXP
+2 constant UF-SET
+3 constant UF-POSN
 \ This unify met a literal that does not fit its type: the literal's value and the type code
 \ it did not fit.
-: LIT-HIT ( -- ^n ) UREC 4 cells + ;
-: LIT-V ( -- ^n ) UREC 5 cells + ;
-: LIT-T ( -- ^n ) UREC 6 cells + ;
+4 constant LIT-HIT
+5 constant LIT-V
+6 constant LIT-T
 \ This unify met a row cycle at a call's input (U-ROW CALL-CYCLE?).
-: CYCLE-HIT ( -- ^n ) UREC 7 cells + ;
+7 constant CYCLE-HIT
 \ This unify let a declared callable's implicit tail escape: the held tail and the row it
 \ escaped into (HOLD-ESCAPE?).
-: TAIL-HIT ( -- ^n ) UREC 8 cells + ;
-: TAIL-SKOLEM ( -- ^n ) UREC 9 cells + ;
-: TAIL-ROW ( -- ^n ) UREC 10 cells + ;
+8 constant TAIL-HIT
+9 constant TAIL-SKOLEM
+10 constant TAIL-ROW
 \ A `stale<t>` met a type this token's unify demanded. It holds the stale term
 \ read, 0 for none.
-: STALE-HIT ( -- ^n ) UREC 11 cells + ;
+11 constant STALE-HIT
 \ -1 when STALE-HIT is the stale row a row var met whole: a step took that
 \ row itself, not a cell of it.
-: STALE-SELF ( -- ^n ) UREC 12 cells + ;
+12 constant STALE-SELF
 \ 1 = scoped storage, 2 = scope used as a value type, 3 = a quotation's block part,
 \ 4 = a stored type may hold a linear value, 5 = it hands out an atom or a width
-: SCOPE-HIT ( -- ^n ) UREC 13 cells + ;
+13 constant SCOPE-HIT
 \ Why an undeclared cell or a base address rejected this token's value: a FENCE-
 \ reason, FENCE-OK for none.
-: RAW-FENCE ( -- ^n ) UREC 14 cells + ;
+14 constant RAW-FENCE
 \ Why a variable met a type it may not take in this token's unify: an MD- code
 \ (MD-ONE-CELL and those beside it), an NLINEAR reason or MD-MEMORY-ARG; 0 for none.
-: CELL-HIT ( -- ^n ) UREC 15 cells + ;
+15 constant CELL-HIT
 \ The type the variable met, set with CELL-HIT.
-: CELL-HIT-TYPE ( -- ^n ) UREC 16 cells + ;
+16 constant CELL-HIT-TYPE
 \ The id of the variable that met it, set with CELL-HIT; for MD-STORED-LINEAR,
 \ MEMBERS-LINEAR's answer; for MD-RAW-NARROW, HIT-CELL's answer.
-: ONE-CELL-VAR ( -- ^n ) UREC 17 cells + ;
+17 constant ONE-CELL-VAR
 \ For MD-CELL-NARROW, the least bytes the variable's mark stores it in.
-: CELL-HIT-MEM ( -- ^n ) UREC 18 cells + ;
+18 constant CELL-HIT-MEM
 \ The facts a kept quotation has and its slot's type lacks (a back edge's: its loop's start's);
 \ for MD-FACT-EXTRA, those the type has and the quotation lacks.
-: FACT-HIT ( -- ^n ) UREC 19 cells + ;
+19 constant FACT-HIT
 \ By FACT-KIND: the input type that lacks FACT-HIT's facts, a quotation its slot hands it to run,
 \ for MD-FACT-EXTRA the facts the quotation has and the type lacks, or 0.
-: FACT-TERM ( -- ^n ) UREC 20 cells + ;
+20 constant FACT-TERM
 \ The fact record's kind (MD-FACT-UNSTATED and those beside it), set with FACT-HIT.
-: FACT-KIND ( -- ^n ) UREC 21 cells + ;
+21 constant FACT-KIND
 \ The term the failing judgment judged at, and the facts of what that type hands a quotation to run,
 \ which no term may have (a keeper is judged, never widened); 0 for none.
-: FACT-SUBJECT ( -- ^n ) UREC 22 cells + ;
-: FACT-HANDED ( -- ^n ) UREC 23 cells + ;
+22 constant FACT-SUBJECT
+23 constant FACT-HANDED
 \ Which base address rejected a nominal or a pointer in this token's unify:
 \ 0 none, TVK-NULL the null, TVK-DBASE the DATA region.
-: BASE-PTR-HIT ( -- ^n ) UREC 24 cells + ;
+24 constant BASE-PTR-HIT
 
 \ Entry cell 2. A strict pair unifies by equality or a var's binding, never by
 \ widening. Every pair below a pointee's is a pointee's.
@@ -3390,9 +3414,9 @@ variable PAIR-OWNER
 
 
 : U-FAIL ( n n -- ) {: act:n exp:n :}
-   UF-SET @ 0= IF
-      act UF-ACT !  exp UF-EXP !  -1 UF-SET !
-      CUR-UPOS @ dup 0 < IF drop -1 THEN UF-POSN !
+   UF-SET UREC@ 0= IF
+      UREC-SAVE  act UF-ACT UREC-PUT  exp UF-EXP UREC-PUT  -1 UF-SET UREC-PUT
+      CUR-UPOS @ dup 0 < IF drop -1 THEN UF-POSN UREC-PUT
    THEN
    RES-FALSE UOK ! ;
 
@@ -4143,7 +4167,7 @@ EXPORT BOOT:TYPES-WL
    CUR-LIT @ 0= IF RES-TRUE EXIT THEN
    CUR-LIT @ CP-ID {: v:n :}
    v want LIT-IN? IF RES-TRUE EXIT THEN
-   v LIT-V !  want LIT-T !  -1 LIT-HIT !
+   v LIT-V UREC!  want LIT-T UREC!  -1 LIT-HIT UREC!
    RES-FALSE ;
 
 \ Set while MOVE-FITS? pairs by the moves' order.
@@ -6176,7 +6200,7 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
 }SCRATCH
 
 : CELL-HIT! ( n n n -- ) {: code:n t:n vid:n :}
-   code CELL-HIT !  t CELL-HIT-TYPE !  vid ONE-CELL-VAR ! ;
+   code CELL-HIT UREC!  t CELL-HIT-TYPE UREC!  vid ONE-CELL-VAR UREC! ;
 
 \ The members at and below row node, and one more than the index of the first,
 \ deepest, member m for which `m lin?` is true, else 0.
@@ -6324,7 +6348,7 @@ variable FAILSET   \ a failure is pinned
    {: term:n id:n hold:n :}
    id NSCOPE-OF NS-LEFT = IF term LEFT-BIND ELSE
       id NSCOPE@ IF term  id NSCOPE-OF  NO-SCOPE? 0= IF
-         STORE-HIT SCOPE-HIT ! term id MK-VAR U-FAIL EXIT
+         STORE-HIT SCOPE-HIT UREC! term id MK-VAR U-FAIL EXIT
       THEN THEN
    THEN
    id NLINEAR-WHY {: why:n :}
@@ -6341,11 +6365,11 @@ variable FAILSET   \ a failure is pinned
          dup 4 = IF
             term T-RES T-UNSTALE {: x:n :}
             x LAYOUT-PARAM? IF x [: RES-TRUE CAST-MAY-LINEAR? ;] STORED-LINEAR-HIT! THEN
-            x LAYOUT-PARAM? 0=  ONE-CELL-VAR @ 0= or  hold 0 <> and IF
+            x LAYOUT-PARAM? 0=  ONE-CELL-VAR UREC@ 0= or  hold 0 <> and IF
                hold [: RES-TRUE CAST-MAY-LINEAR? ;] STORED-LINEAR-HIT!
             THEN
          THEN
-         SCOPE-HIT ! term id MK-VAR U-FAIL EXIT
+         SCOPE-HIT UREC! term id MK-VAR U-FAIL EXIT
       THEN drop
    THEN
    term HELD {: held:n :}
@@ -6358,7 +6382,7 @@ variable FAILSET   \ a failure is pinned
 
 : RV! ( n n -- ) {: row:n id:n :}
    id NSCOPE@ IF row  id NSCOPE-OF  NO-SCOPE? 0= IF
-      STORE-HIT SCOPE-HIT ! row id MK-ROW U-FAIL EXIT
+      STORE-HIT SCOPE-HIT UREC! row id MK-ROW U-FAIL EXIT
    THEN THEN
    row HELD {: held:n :}
    held 0 <> IF held  held FB-MINT  U-FAIL EXIT THEN
@@ -6789,7 +6813,7 @@ SCRATCH{
 128 constant MD-LOOP-FACTS   \ a loop's back edge carries a quotation with facts its start's lacks (FACT-HIT)
 129 constant MD-FACT-ENTRY   \ a type that must match a quotation differs on running the stated entry (FACT-HIT; FACT-TERM nonzero when the quotation runs it)
 \ Records a stale hit as a cell read; only SELF-STALE-NOTE marks it the row.
-: STALE-HIT! ( n -- ) STALE-HIT !  0 STALE-SELF ! ;
+: STALE-HIT! ( n -- ) STALE-HIT UREC!  0 STALE-SELF UREC! ;
 
 \ Set while a token bound to BOOT's `xt!`, the code-cell declaration, is
 \ checked: a raw cell then takes a quotation or an execution token.
@@ -6825,7 +6849,7 @@ variable XT-DECL
    v PAY NLINEAR-WHY {: nl:n :}
    nl 0 <> IF TWALK-RESET t nl NLINEAR-SPREAD* THEN
    t LAYOUT-MEM-WHY {: why:n :}
-   why MD-LINEAR-MEMORY = IF 4 SCOPE-HIT !  t ['] MEMORY-LINEAR-MEMBER? STORED-LINEAR-HIT! THEN
+   why MD-LINEAR-MEMORY = IF 4 SCOPE-HIT UREC!  t ['] MEMORY-LINEAR-MEMBER? STORED-LINEAR-HIT! THEN
    why MD-MEMORY-ARG = IF MD-MEMORY-ARG t v PAY CELL-HIT! THEN
    why 0 =  why MD-MEMORY-OPEN = or ;
 
@@ -6929,7 +6953,7 @@ variable XT-DECL
 \ RAW-FENCE keeps the strongest reason, as the FENCE- numbers rank them: an
 \ executable value, the one rule that names a base and a raw cell alike, then a
 \ pointer, then a family.
-: RAW-FENCE-HIT ( n -- ) RAW-FENCE @ max RAW-FENCE ! ;
+: RAW-FENCE-HIT ( n -- ) RAW-FENCE UREC@ max RAW-FENCE UREC! ;
 
 : RAW-OK? ( n -- bool )
    T-RES {: t:n :}
@@ -6946,29 +6970,29 @@ variable XT-DECL
    dup FENCE-STALE = IF drop t STALE-HIT! RES-TRUE EXIT THEN
    drop
    kind TVK-NULL =  POINTEE? and IF RES-FALSE EXIT THEN   \ the null inside a pointee: the pointer, not the cell
-   kind BASE-PTR-HIT ! RES-TRUE ;
+   kind BASE-PTR-HIT UREC! RES-TRUE ;
 : OFF-RIDE ( n -- ) T-RES dup ISVAR IF PAY TVK-OFF TVK-RAISE-TO ELSE drop THEN ;
 : SCOPE-BLOCK? ( n n -- bool ) {: vid:n term:n :}
    term T-RES {: t:n :}
    t TAG T-SCOPE = IF
       vid TVK@ TVK-SCOPE <> vid t TY-OCC? or IF
-         2 SCOPE-HIT ! RES-TRUE ELSE RES-FALSE THEN EXIT THEN
+         2 SCOPE-HIT UREC! RES-TRUE ELSE RES-FALSE THEN EXIT THEN
    vid TVK@ TVK-SCOPE = IF
-      t ISVAR 0= IF 2 SCOPE-HIT ! RES-TRUE EXIT THEN
-      t PAY TVK@ dup ANY-KIND? 0= swap TVK-SCOPE <> and IF 2 SCOPE-HIT ! RES-TRUE EXIT THEN
+      t ISVAR 0= IF 2 SCOPE-HIT UREC! RES-TRUE EXIT THEN
+      t PAY TVK@ dup ANY-KIND? 0= swap TVK-SCOPE <> and IF 2 SCOPE-HIT UREC! RES-TRUE EXIT THEN
       t PAY TVK-SCOPE TVK-RAISE-TO RES-FALSE EXIT
    THEN
    vid TVK@ TVK-REGION = IF
       t REGION-ATOM? t LOAN-FIELD? or t ROOT-REGION? or IF RES-FALSE EXIT THEN
-      t ISVAR 0= IF 2 SCOPE-HIT ! RES-TRUE EXIT THEN
-      t PAY TVK@ dup ANY-KIND? 0= swap TVK-REGION <> and IF 2 SCOPE-HIT ! RES-TRUE EXIT THEN
+      t ISVAR 0= IF 2 SCOPE-HIT UREC! RES-TRUE EXIT THEN
+      t PAY TVK@ dup ANY-KIND? 0= swap TVK-REGION <> and IF 2 SCOPE-HIT UREC! RES-TRUE EXIT THEN
       t PAY TVK-REGION TVK-RAISE-TO RES-FALSE EXIT
    THEN
    t ISVAR IF t PAY TVK@ TVK-SCOPE = IF
-      vid TVK@ ANY-KIND? 0= IF 2 SCOPE-HIT ! RES-TRUE EXIT THEN
+      vid TVK@ ANY-KIND? 0= IF 2 SCOPE-HIT UREC! RES-TRUE EXIT THEN
       vid TVK-SCOPE TVK-RAISE-TO
    ELSE t PAY TVK@ TVK-REGION = IF
-      vid TVK@ ANY-KIND? 0= IF 2 SCOPE-HIT ! RES-TRUE EXIT THEN
+      vid TVK@ ANY-KIND? 0= IF 2 SCOPE-HIT UREC! RES-TRUE EXIT THEN
       vid TVK-REGION TVK-RAISE-TO
    THEN
    THEN THEN
@@ -7066,7 +7090,7 @@ variable XT-DECL
       MD-RAW-NARROW t  vid HIT-CELL CELL-HIT!  RES-TRUE EXIT
    THEN
    w m < 0= IF RES-FALSE EXIT THEN
-   MD-CELL-NARROW t vid CELL-HIT!  m CELL-HIT-MEM !
+   MD-CELL-NARROW t vid CELL-HIT!  m CELL-HIT-MEM UREC!
    RES-TRUE ;
 
 : RAW-BLOCK? ( n n -- bool )
@@ -7617,7 +7641,7 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
       f HF-NK 1 + i + HF @ MK-ROW {: k:n :}
       k R-RES {: kr:n :}
       kr ISROW IF f kr PAY HF-OWN? ELSE RES-FALSE THEN 0= IF
-         k TAIL-SKOLEM !  kr TAIL-ROW !  RES-TRUE unloop EXIT
+         k TAIL-SKOLEM UREC!  kr TAIL-ROW UREC!  RES-TRUE unloop EXIT
       THEN
    loop
    HOLD-B-N @  f 0 HF @ HOLD-B-FROM ?do
@@ -7630,7 +7654,7 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
             f HF-NK 1 + i + HF @ MK-ROW {: k:n :}
             k R-RES {: kr:n :}
             kr x row? OCC-WALK IF
-               k TAIL-SKOLEM !  x TAIL-ROW !  RES-TRUE unloop unloop EXIT
+               k TAIL-SKOLEM UREC!  x TAIL-ROW UREC!  RES-TRUE unloop unloop EXIT
             THEN
          loop
       THEN
@@ -7707,7 +7731,7 @@ TABLE-BASE SELF-LINK-P   variable SELF-LINK-CAP   variable SELF-LINK-N
    ns 0= IF EXIT THEN
    q ns INFLOW-RAISE {: y:n :}
    y 0= IF EXIT THEN
-   ns NS-KEPT = IF 3 SCOPE-HIT !  y Q>BLOCK T-RES v U-FAIL EXIT THEN
+   ns NS-KEPT = IF 3 SCOPE-HIT UREC!  y Q>BLOCK T-RES v U-FAIL EXIT THEN
    ns NS-LEFT = IF DW-QUOT LEFT-CALL! THEN ;
 
 \ What to's block already demands reaches from and its inflows, as a later demand would. A branch
@@ -7728,14 +7752,14 @@ TABLE-BASE SELF-LINK-P   variable SELF-LINK-CAP   variable SELF-LINK-N
       got a T-RES INFLOW-HOLD  UOK @ IF want a T-RES INFLOW-HOLD THEN EXIT
    THEN
    a ISVAR IF
-      a PAY NSCOPE-OF NS-KEPT = IF 3 SCOPE-HIT ! a b U-FAIL EXIT THEN
+      a PAY NSCOPE-OF NS-KEPT = IF 3 SCOPE-HIT UREC! a b U-FAIL EXIT THEN
       b a PAY TV! EXIT
    THEN
    b ISVAR IF
-      b PAY NSCOPE-OF NS-KEPT = IF 3 SCOPE-HIT ! a b U-FAIL EXIT THEN
+      b PAY NSCOPE-OF NS-KEPT = IF 3 SCOPE-HIT UREC! a b U-FAIL EXIT THEN
       a b PAY TV! EXIT
    THEN
-   a b <> IF 3 SCOPE-HIT ! a b U-FAIL THEN ;
+   a b <> IF 3 SCOPE-HIT UREC! a b U-FAIL THEN ;
 
 
 \ The innermost open kept pair's role, 0 for none.
@@ -7910,21 +7934,12 @@ variable STEP-MARK
    UREC-CELLS 0 ?do  p i cells + @  UREC i cells + @ <> IF RES-TRUE unloop EXIT THEN  loop
    RES-FALSE ;
 
-\ Open trials, innermost last: each saves the trail height, the failure record
-\ and what a drain changes off the trail; QUOT-PAIR-AS restores its frame, UNPAIR CUR- cells.
-8 UREC-CELLS + constant UTRY-WIDTH
-SCRATCH{
-TABLE-BASE UTRY   variable UTRY-CAP   variable UTRY-N
-}SCRATCH
-: UTRY-AT ( n -- ^n ) UTRY-WIDTH * cells UTRY @ + ;
-
 : U-TRIAL ( -- )
    UTRY UTRY-CAP UTRY-N @ 1 + UTRY-WIDTH ARENA-ENTRIES-ENSURE
    UTRY-N @ UTRY-AT {: e:^ :}
    TRAIL-N @ e !  USP @ e cell+ !  HOLD-I-N @ e 2 cells + !
    FORALL-OPEN-N @ e 3 cells + !  INHSET @ e 4 cells + !  STEP-MARK @ e 5 cells + !
-   READN @ e 6 cells + !  FAIL-SEEN-N @ e 7 cells + !
-   UREC  e 8 cells +  UREC-CELLS CELLS-COPY
+   READN @ e 6 cells + !  FAIL-SEEN-N @ e 7 cells + !  0 e 8 cells + !
    1 UTRY-N +! ;
 
 : UTRY-TOP ( -- ^n ) UTRY-N @ 1 - UTRY-AT ;
@@ -7933,14 +7948,18 @@ TABLE-BASE UTRY   variable UTRY-CAP   variable UTRY-N
 \ UNIFY-GEN drops the PARAM-REPEAT? stamps of binds taken back.
 : U-UNDO ( -- )
    UTRY-TOP {: e:^ :}
-   e 8 cells + UREC-MOVED? IF  e @  e 7 cells + @ FAIL-SEEN-KEEP  THEN
+   e 8 cells + @ 0<> IF  e 9 cells + UREC-MOVED? IF  e @  e 7 cells + @ FAIL-SEEN-KEEP  THEN THEN
    e cell+ @ USP !  e @ TRAIL-UNWIND  e 2 cells + @ HOLD-I-N !
    e 3 cells + @ FORALL-OPEN-N !  e 4 cells + @ INHSET !  e 5 cells + @ STEP-MARK !
    e 6 cells + @ READN !
    1 UNIFY-GEN +! ;
 
-\ Gives the failure record back what it held when the innermost trial opened.
-: U-UNFAIL ( -- ) UTRY-TOP {: e:^ :}  e 8 cells +  UREC  UREC-CELLS CELLS-COPY  e 7 cells + @ FAIL-SEEN-N ! ;
+\ Gives the failure record back what it held when the innermost trial opened; a trial that
+\ has not saved it has seen no store to it.
+: U-UNFAIL ( -- )
+   UTRY-TOP {: e:^ :}
+   e 8 cells + @ 0<> IF  e 9 cells +  UREC  UREC-CELLS CELLS-COPY  THEN
+   e 7 cells + @ FAIL-SEEN-N ! ;
 
 \ Closes the innermost trial; false takes back all but its failure record.
 : ;U-TRIAL ( bool -- ) 0= IF U-UNDO THEN  -1 UTRY-N +! ;
@@ -8024,13 +8043,13 @@ TABLE-BASE UTRY   variable UTRY-CAP   variable UTRY-N
          later IF CTL-ENTRY and THEN {: diff:n :}
          \ No type prints CTL-ENTRY, so the record names it.
          diff CTL-ENTRY and 0 <> IF
-            CTL-ENTRY FACT-HIT !  MD-FACT-ENTRY FACT-KIND !  want FACT-SUBJECT !  0 FACT-HANDED !
-            lack CTL-ENTRY and FACT-TERM !
+            CTL-ENTRY FACT-HIT UREC!  MD-FACT-ENTRY FACT-KIND UREC!  want FACT-SUBJECT UREC!  0 FACT-HANDED UREC!
+            lack CTL-ENTRY and FACT-TERM UREC!
          THEN
          diff 0 <> IF got want U-FAIL THEN
       THEN
       kind QK-KEPT QK? left 0= and  stated 0 <> and IF
-         fterm FACT-TERM !  md FACT-KIND !  stated FACT-HIT !  want FACT-SUBJECT !  0 FACT-HANDED !
+         fterm FACT-TERM UREC!  md FACT-KIND UREC!  stated FACT-HIT UREC!  want FACT-SUBJECT UREC!  0 FACT-HANDED UREC!
          got want U-FAIL
       THEN
    THEN
@@ -8196,8 +8215,8 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    got want has wf QK-KEPT  named md Q-JUDGE
    {: h:n w:n due:n stated:n lacked:bool leaves:bool left:bool opaque:bool later:bool entry:bool ft:n :}
    UOK @ 0= IF
-      md MD-FACT-UNSTATED =  named 0 <> and  FACT-TERM @ named = and IF
-         named FACT-HIT @ HAND-ORIGIN FACT-TERM !
+      md MD-FACT-UNSTATED =  named 0 <> and  FACT-TERM UREC@ named = and IF
+         named FACT-HIT UREC@ HAND-ORIGIN FACT-TERM UREC!
       THEN
       was IF k FLOW-HIT ! THEN EXIT
    THEN
@@ -8227,11 +8246,11 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    f CTL-STATABLE or lack invert and late invert and  md named FLOW-JUDGE
    UOK @ IF EXIT THEN
    \ Where a run bounds x, its owner does more than it may, whichever came to x first.
-   x FACT-HIT @ RUN-LACKED {: j:n :}
-   j 0 < IF x FACT-SUBJECT ! EXIT THEN
+   x FACT-HIT UREC@ RUN-LACKED {: j:n :}
+   j 0 < IF x FACT-SUBJECT UREC! EXIT THEN
    \ An own x holds only what reached it: the hand is what flow k brought.
-   x Q>CAP QC-OWN and 0 <> IF k FLOW-FROM ELSE x THEN FACT-HIT @ HAND-ORIGIN FACT-TERM !
-   MD-FACT-UNSTATED FACT-KIND !  f FACT-HANDED !  j FLOW-OWNER FACT-SUBJECT ! ;
+   x Q>CAP QC-OWN and 0 <> IF k FLOW-FROM ELSE x THEN FACT-HIT UREC@ HAND-ORIGIN FACT-TERM UREC!
+   MD-FACT-UNSTATED FACT-KIND UREC!  f FACT-HANDED UREC!  j FLOW-OWNER FACT-SUBJECT UREC! ;
 
 \ An own side takes the other's facts; two stated sides state the same. An own from may
 \ still lack facts the flow back brings.
@@ -8282,7 +8301,7 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    f owner GOT-RAISE
    owner Q>CAP QC-KEEPS and 0 <> IF k from owner f owner Q-ADMITS MD-FACT-UNSTATED from FLOW-JUDGE
    ELSE f owner FACTS-RAISE  k owner MD-FACT-UNSTATED from FLOW-LACKS THEN
-   UOK @ 0= IF f FACT-HANDED ! EXIT THEN
+   UOK @ 0= IF f FACT-HANDED UREC! EXIT THEN
    owner Q>CAP CTL-STATABLE and  from CAP-RAISE  k from  k FLOW-WHY FLOW-LACKS ;
 
 \ The body of run flow k takes the facts its run has not charged. How often the run meets
@@ -8572,12 +8591,12 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
    want Q>FACTS {: wf0:n :}
    kind QM-MAYBE and 0 <> IF
       UOK @ {: uok:bool :}
-      got want PAIR  U-TRIAL  0 FACT-HIT !
+      got want PAIR  U-TRIAL  0 FACT-HIT UREC!
       got want RES-TRUE RES-FALSE RECURSE {: th:n thas:n tmd:n tterm:n :}
       \ Keeping want is judged on the flows it moves too, a hand charged to want among them:
       \ a fact any of them rejects is the trial's rejection.
-      UOK @ 0=  FACT-HIT @ 0 <> and IF
-         th KT-REJECT or  thas FACT-HIT @ or  FACT-KIND @  FACT-TERM @
+      UOK @ 0=  FACT-HIT UREC@ 0 <> and IF
+         th KT-REJECT or  thas FACT-HIT UREC@ or  FACT-KIND UREC@  FACT-TERM UREC@
       ELSE th thas tmd tterm THEN
       U-UNFAIL  RES-FALSE ;U-TRIAL  UNPAIR 2drop  uok UOK !
    ELSE 0 0 0 0 THEN {: kh:n khas:n kmd:n kterm:n :}
@@ -8632,7 +8651,7 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
    UOK @  cpos and  kind QK-MEET QK?  kind QK-BACK QK? or 0= and  again 0= and IF
       md FLOW-MD !  role FLOW-ROLE !  g RETURNS-FLOW
    THEN
-   UOK @ IF HOLD-ESCAPE? IF upos CUR-UPOS !  got want U-FAIL  -1 TAIL-HIT ! THEN THEN
+   UOK @ IF HOLD-ESCAPE? IF upos CUR-UPOS !  got want U-FAIL  -1 TAIL-HIT UREC! THEN THEN
    md0 FLOW-MD !  fr0 FLOW-ROLE !
    \ The flows judge the pair; as kept it is judged here, for the trial's answer.
    as-kept IF
@@ -8815,7 +8834,7 @@ Q-OPEN-INSTALL
    dup ROLE-VAR!  CUR-LIT @ IF dup LIT-FREE? IF 0 CUR-LIT ! THEN THEN
    2dup {: a:n b:n :}
    T-RES swap T-RES swap
-   2dup NO-SCOPE-PAIR? 0= IF STORE-HIT SCOPE-HIT ! U-FAIL EXIT THEN
+   2dup NO-SCOPE-PAIR? 0= IF STORE-HIT SCOPE-HIT UREC! U-FAIL EXIT THEN
    2dup = IF drop ISVAR IF a b WAIT-PAIR THEN EXIT THEN
    2dup SCOPE-INTRO-READY? IF SCOPE-INTRO-PAIR-XT EXIT THEN
    2dup FORALL-OPEN-READY? IF FORALL-OPEN-XT EXIT THEN
@@ -8924,9 +8943,9 @@ Q-OPEN-INSTALL
 : U-MOVE ( n n n -- ) {: a:n b:n v:n :}
    a T-RES b T-RES  CUR-STRICT @ 0 <>  CUR-LIT @ {: x:n y:n fix:bool lit:n :}
    1 USP +!  USP @ {: base:n :}   U-TRIAL
-   FACT-HIT @ {: hit0:n :}  0 FACT-HIT !
+   FACT-HIT UREC@ {: hit0:n :}  0 FACT-HIT UREC!
    a b U-TERMS  base U-DRAIN-XT
-   FACT-HIT @ 0 <> {: facts:bool :}  facts 0= IF hit0 FACT-HIT ! THEN
+   FACT-HIT UREC@ 0 <> {: facts:bool :}  facts 0= IF hit0 FACT-HIT UREC! THEN
    UOK @ IF RES-TRUE ;U-TRIAL  -1 USP +! EXIT THEN
    \ A strict side's value is v's type, fixed for the call; another move is made only where v strictly
    \ rises. A fact failure moves nothing: v bound wider meets the same limit along the flows.
@@ -9358,7 +9377,7 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 : SELF-STALE? ( n n -- bool ) {: r:n x:n :}
    x STALE-ROW? 0= IF RES-FALSE EXIT THEN
    x STALE>INNER R-RES r = ;
-: SELF-STALE-NOTE ( n n -- n n ) STALE-NOTE  -1 STALE-SELF ! ;
+: SELF-STALE-NOTE ( n n -- n n ) STALE-NOTE  -1 STALE-SELF UREC! ;
 
 \ Past a group wider than one cell the spine cursor is not slot-aligned.
 : GROUP-CURSOR ( n -- ) P>TYPE T-RES T-WIDTH 1 > IF -1 CUR-UPOS ! THEN ;
@@ -9460,7 +9479,7 @@ variable PASS-REBINDS
       2dup swap QUOT-ROW-BLOCK? IF U-FAIL ELSE
          2dup swap ROW-OCC? IF
             2dup swap SELF-STALE? IF SELF-STALE-NOTE THEN
-            2dup swap CALL-CYCLE? IF U-FAIL  -1 CYCLE-HIT ! ELSE 2drop RES-FALSE UOK ! THEN
+            2dup swap CALL-CYCLE? IF U-FAIL  -1 CYCLE-HIT UREC! ELSE 2drop RES-FALSE UOK ! THEN
          ELSE nip  swapped IF a ELSE b THEN  a b ROW-TAKE THEN
       THEN EXIT
    THEN
@@ -9502,10 +9521,10 @@ U-DRAIN-INSTALL
    over FORALL-INPUT-ROOT !  mark FORALL-INPUT-MARK !
    mark CALL-MARK !  dup CALL-WANT !  RET-ROW @ CALL-RET !  0 MOVE-TRY !
    0 USP !  RES-TRUE UOK !  0 FORALL-OPEN-N !
-   0 UF-ACT !  0 UF-EXP !  0 UF-SET !  0 TAIL-HIT !  0 LIT-HIT !  0 CYCLE-HIT !
+   UREC-SAVE  0 UF-ACT UREC-PUT  0 UF-EXP UREC-PUT  0 UF-SET UREC-PUT  0 TAIL-HIT UREC-PUT  0 LIT-HIT UREC-PUT  0 CYCLE-HIT UREC-PUT
    \ A throw out of a comparison skips its pop and the load goes on, so each
    \ UNIFY starts with no comparison open and an empty HOLD-I.
-   0 HOLD-N !  0 HOLD-B-N !  0 HOLD-I-N !  0 HOLD-BASE !  0 HOLD-I-BASE !  0 KEPT-ROLE !  0 HAND-MD !  -1 UF-POSN !  0 REBIND-N !  0 REBIND-FLOW-N !  0 FAIL-SEEN-N !
+   0 HOLD-N !  0 HOLD-B-N !  0 HOLD-I-N !  0 HOLD-BASE !  0 HOLD-I-BASE !  0 KEPT-ROLE !  0 HAND-MD !  -1 UF-POSN UREC-PUT  0 REBIND-N !  0 REBIND-FLOW-N !  0 FAIL-SEEN-N !
    \ The call's frame, which CALL-AGAIN takes the unify back to.
    U-TRIAL  ROOT-PAIR  0 U-DRAIN  RES-TRUE ;U-TRIAL
    UOK @ 0= IF mark STEP-MARK @ FAIL-UNWIND ELSE 0 FAIL-MARK !  0 FAIL-SEEN-N ! THEN
@@ -10147,8 +10166,8 @@ variable QDEPTH
    0 OK !  -1 FAILSET ! ;
 
 : UF>DIAG ( -- )
-   UF-SET @ 0 <> IF
-      UF-ACT @ DF-ACT !  UF-EXP @ DF-EXP !  UF-POSN @ DPOS !
+   UF-SET UREC@ 0 <> IF
+      UF-ACT UREC@ DF-ACT !  UF-EXP UREC@ DF-EXP !  UF-POSN UREC@ DPOS !
    ELSE
       0 DF-ACT !  0 DF-EXP !  -1 DPOS !
    THEN
@@ -10164,45 +10183,45 @@ TAIL-CAPTURE-DEFAULT
 \ The cell disciplines reject INSIDE the unify, so both captures below ask the
 \ same question the instant their unify answers false and while the pin is open.
 : CELL-DIAG! ( -- )
-   SCOPE-HIT @ 1 = IF MD-SCOPE-STORE MDIAG! THEN
-   SCOPE-HIT @ 2 = IF MD-SCOPE-KIND MDIAG! THEN
-   SCOPE-HIT @ 3 = IF MD-LOCAL-ESCAPE MDIAG! THEN
-   SCOPE-HIT @ 4 = IF
+   SCOPE-HIT UREC@ 1 = IF MD-SCOPE-STORE MDIAG! THEN
+   SCOPE-HIT UREC@ 2 = IF MD-SCOPE-KIND MDIAG! THEN
+   SCOPE-HIT UREC@ 3 = IF MD-LOCAL-ESCAPE MDIAG! THEN
+   SCOPE-HIT UREC@ 4 = IF
       MDIAG @  MD-STORED-LINEAR MDIAG!  MDIAG @ <>
-      CELL-HIT @ MD-STORED-LINEAR = and IF
-         CELL-HIT-TYPE @ MDIAG-CELL !  ONE-CELL-VAR @ MDIAG-CELL-VAR !
+      CELL-HIT UREC@ MD-STORED-LINEAR = and IF
+         CELL-HIT-TYPE UREC@ MDIAG-CELL !  ONE-CELL-VAR UREC@ MDIAG-CELL-VAR !
       THEN
    THEN
-   SCOPE-HIT @ 5 = IF MD-STORED-CLASS MDIAG! THEN
+   SCOPE-HIT UREC@ 5 = IF MD-STORED-CLASS MDIAG! THEN
    \ a cell with no type left to read answers before any rule about which type
    \ it is
-   STALE-HIT @ 0 <> IF
-      MDIAG @  STALE-HIT @ STALE-WHY MDIAG!  MDIAG @ <> IF
-         STALE-HIT @ MDIAG-CELL !  STALE-SELF @ MDIAG-CELL-VAR !
+   STALE-HIT UREC@ 0 <> IF
+      MDIAG @  STALE-HIT UREC@ STALE-WHY MDIAG!  MDIAG @ <> IF
+         STALE-HIT UREC@ MDIAG-CELL !  STALE-SELF UREC@ MDIAG-CELL-VAR !
       THEN
    THEN
-   RAW-FENCE @ FENCE-EXEC = IF MD-RAW-EXEC MDIAG! THEN
-   RAW-FENCE @ FENCE-PTR = IF MD-RAW-PTR MDIAG! THEN
-   RAW-FENCE @ FENCE-FAMILY = IF MD-RAW-FAMILY MDIAG! THEN
-   CELL-HIT @ 0 <> IF   \ the type copied only when this rejection latches the reason
-      MDIAG @  CELL-HIT @ MDIAG!  MDIAG @ <> IF
-         CELL-HIT-TYPE @ MDIAG-CELL !  ONE-CELL-VAR @ MDIAG-CELL-VAR !
-         CELL-HIT-MEM @ MDIAG-MEM !
+   RAW-FENCE UREC@ FENCE-EXEC = IF MD-RAW-EXEC MDIAG! THEN
+   RAW-FENCE UREC@ FENCE-PTR = IF MD-RAW-PTR MDIAG! THEN
+   RAW-FENCE UREC@ FENCE-FAMILY = IF MD-RAW-FAMILY MDIAG! THEN
+   CELL-HIT UREC@ 0 <> IF   \ the type copied only when this rejection latches the reason
+      MDIAG @  CELL-HIT UREC@ MDIAG!  MDIAG @ <> IF
+         CELL-HIT-TYPE UREC@ MDIAG-CELL !  ONE-CELL-VAR UREC@ MDIAG-CELL-VAR !
+         CELL-HIT-MEM UREC@ MDIAG-MEM !
       THEN
    THEN
-   FACT-HIT @ 0 <> IF   \ the facts copied only when this rejection latches the reason
-      MDIAG @  FACT-KIND @ MDIAG!  MDIAG @ <> IF
-         FACT-HIT @ MDIAG-CELL !  FACT-TERM @ MDIAG-CELL-VAR !
-         FACT-SUBJECT @ MDIAG-SUBJECT !  FACT-HANDED @ MDIAG-HANDED !
+   FACT-HIT UREC@ 0 <> IF   \ the facts copied only when this rejection latches the reason
+      MDIAG @  FACT-KIND UREC@ MDIAG!  MDIAG @ <> IF
+         FACT-HIT UREC@ MDIAG-CELL !  FACT-TERM UREC@ MDIAG-CELL-VAR !
+         FACT-SUBJECT UREC@ MDIAG-SUBJECT !  FACT-HANDED UREC@ MDIAG-HANDED !
       THEN
    THEN
-   BASE-PTR-HIT @ TVK-NULL  = IF MD-NULL-PTR  MDIAG! THEN
-   BASE-PTR-HIT @ TVK-DBASE = IF MD-DBASE-PTR MDIAG! THEN
-   TAIL-HIT @ 0 <> IF   \ captured only when this rejection latches the reason
+   BASE-PTR-HIT UREC@ TVK-NULL  = IF MD-NULL-PTR  MDIAG! THEN
+   BASE-PTR-HIT UREC@ TVK-DBASE = IF MD-DBASE-PTR MDIAG! THEN
+   TAIL-HIT UREC@ 0 <> IF   \ captured only when this rejection latches the reason
       MDIAG @  MD-TAIL-ESCAPE MDIAG!  MDIAG @ <> IF TAIL-CAPTURE-XT THEN
    THEN
-   LIT-HIT @ 0 <> IF   \ the value and type copied only when this rejection latches the reason
-      MDIAG @  MD-LIT-FIT MDIAG!  MDIAG @ <> IF LIT-V @ MDIAG-LITV !  LIT-T @ MDIAG-LITT ! THEN
+   LIT-HIT UREC@ 0 <> IF   \ the value and type copied only when this rejection latches the reason
+      MDIAG @  MD-LIT-FIT MDIAG!  MDIAG @ <> IF LIT-V UREC@ MDIAG-LITV !  LIT-T UREC@ MDIAG-LITT ! THEN
    THEN ;
 
 
@@ -10299,8 +10318,8 @@ variable SG-ROWS-PUBLISH
    CELL-DIAG!
    \ a row that would contain itself shows the row variable and the row holding
    \ it, which the whole rows trim away
-   CYCLE-HIT @ 0 <> IF
-      MDIAG @  MD-ROW-CYCLE MDIAG!  MDIAG @ <> IF UF-EXP @ DEXP !  UF-ACT @ DACT ! THEN
+   CYCLE-HIT UREC@ 0 <> IF
+      MDIAG @  MD-ROW-CYCLE MDIAG!  MDIAG @ <> IF UF-EXP UREC@ DEXP !  UF-ACT UREC@ DACT ! THEN
    THEN
    -1 FAILSET ! ;
 : UF-CAPTURE ( n n -- ) ROWS-PIN CAPTURE-PINNED ;
@@ -18907,7 +18926,7 @@ TABLE-BASE LVM-IN-P     TABLE-BASE LVM-OUT-P     variable LVM-CAP
 \ name's domain against the one held.
 : RIGID-HELD-REJECT ( n n -- ) {: held:n want:n :}
    FAILSET @ 0= IF
-      0 UF-SET !  -1 CUR-UPOS !
+      0 UF-SET UREC!  -1 CUR-UPOS !
       held want U-FAIL
       want FRESH MK-ROW MK-PUSH  held FRESH MK-ROW MK-PUSH  UF-CAPTURE
    THEN
@@ -28230,8 +28249,8 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    FAILSET @ 0=  OK @ and  cap gi XG-READ and IF   \ XG-ROW starts at the group's cell
       #LOC @ 1 - gi - cells LOCTV + @ {: ann:n :}
       XG-ROW @ R-RES P>TYPE {: cell:n :}
-      0 UF-SET !  -1 CUR-UPOS !  cell T-RES ann T-RES STALE-NOTE U-FAIL
-      STALE-HIT @ 0= IF cell ann LOC-OPEN-WHY THEN   \ a stale cell's read answers first
+      0 UF-SET UREC!  -1 CUR-UPOS !  cell T-RES ann T-RES STALE-NOTE U-FAIL
+      STALE-HIT UREC@ 0= IF cell ann LOC-OPEN-WHY THEN   \ a stale cell's read answers first
       ann FRESH MK-ROW MK-PUSH  cell FRESH MK-ROW MK-PUSH  UF-CAPTURE
    THEN
    0 OK ! ;
@@ -29155,19 +29174,19 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 
 \ A region's end closes the flows; a failed judgement is that end's rejection.
 : REGION-CLOSE ( -- )
-   UOK @ {: uok:bool :}   UF-SET @ {: set:n :}
-   RES-TRUE UOK !  0 UF-SET !  0 FACT-HIT !
+   UOK @ {: uok:bool :}   UF-SET UREC@ {: set:n :}
+   RES-TRUE UOK !  0 UF-SET UREC!  0 FACT-HIT UREC!
    FLOW-CLOSE
    UOK @ 0= IF
       MDIAG @ 0=  FAILSET @ 0=  and {: fresh:bool :}
-      FACT-HIT @ 0 <> IF FACT-KIND @ ELSE MD-FACT-UNSTATED THEN {: why:n :}
-      UF-EXP @ FRESH MK-ROW MK-PUSH  UF-ACT @ FRESH MK-ROW MK-PUSH  why CF-ROWS-FAIL
-      fresh  FACT-HIT @ 0 <> and IF
-         FACT-HIT @ MDIAG-CELL !  FACT-TERM @ MDIAG-CELL-VAR !
-         FACT-SUBJECT @ MDIAG-SUBJECT !  FACT-HANDED @ MDIAG-HANDED !
+      FACT-HIT UREC@ 0 <> IF FACT-KIND UREC@ ELSE MD-FACT-UNSTATED THEN {: why:n :}
+      UF-EXP UREC@ FRESH MK-ROW MK-PUSH  UF-ACT UREC@ FRESH MK-ROW MK-PUSH  why CF-ROWS-FAIL
+      fresh  FACT-HIT UREC@ 0 <> and IF
+         FACT-HIT UREC@ MDIAG-CELL !  FACT-TERM UREC@ MDIAG-CELL-VAR !
+         FACT-SUBJECT UREC@ MDIAG-SUBJECT !  FACT-HANDED UREC@ MDIAG-HANDED !
       THEN
    THEN
-   uok UOK !  set UF-SET ! ;
+   uok UOK !  set UF-SET UREC! ;
 
 \ Link i takes what the body settled for its signature input s: s's lack and run. A left s also
 \ has each hand into w judged as left, and a returned s keeps w.
@@ -29279,13 +29298,13 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 
 : RECUR-REJECT ( -- )
    MDIAG @ 0=  FAILSET @ 0=  and {: fresh:bool :}
-   FLOW-HIT @ 0 >= IF FLOW-HIT @ FACT-SUBJECT @ FACT-HIT @ FLOW-ORIGIN ELSE
-      -1  FACT-HIT @ 0 <> IF FACT-KIND @ ELSE MD-FACT-UNSTATED THEN  FACT-TERM @
+   FLOW-HIT @ 0 >= IF FLOW-HIT @ FACT-SUBJECT UREC@ FACT-HIT UREC@ FLOW-ORIGIN ELSE
+      -1  FACT-HIT UREC@ 0 <> IF FACT-KIND UREC@ ELSE MD-FACT-UNSTATED THEN  FACT-TERM UREC@
    THEN {: k:n why:n named:n :}
-   UF-EXP @ FRESH MK-ROW MK-PUSH  UF-ACT @ FRESH MK-ROW MK-PUSH  why CF-ROWS-FAIL
-   fresh  FACT-HIT @ 0 <> and IF
-      FACT-HIT @ MDIAG-CELL !  named MDIAG-CELL-VAR !
-      FACT-SUBJECT @ MDIAG-SUBJECT !  FACT-HANDED @ MDIAG-HANDED !
+   UF-EXP UREC@ FRESH MK-ROW MK-PUSH  UF-ACT UREC@ FRESH MK-ROW MK-PUSH  why CF-ROWS-FAIL
+   fresh  FACT-HIT UREC@ 0 <> and IF
+      FACT-HIT UREC@ MDIAG-CELL !  named MDIAG-CELL-VAR !
+      FACT-SUBJECT UREC@ MDIAG-SUBJECT !  FACT-HANDED UREC@ MDIAG-HANDED !
    THEN
    fresh  k 0 >= and IF k FLOW-PIN! THEN ;
 
@@ -29295,15 +29314,15 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 : RECUR-SETTLE ( -- )
    SELF-LINK-N @ 0=  OK @ 0=  or IF EXIT THEN
    LINK-BLOCKS  OK @ 0= IF EXIT THEN
-   UOK @ {: uok:bool :}   UF-SET @ {: set:n :}
+   UOK @ {: uok:bool :}   UF-SET UREC@ {: set:n :}
    FLOW-MD @ {: md0:n :}   FLOW-ROLE @ {: role0:n :}
-   RES-TRUE UOK !  0 UF-SET !  0 FACT-HIT !  -1 FLOW-HIT !  0 FLOW-MD !  0 FLOW-ROLE !
+   RES-TRUE UOK !  0 UF-SET UREC!  0 FACT-HIT UREC!  -1 FLOW-HIT !  0 FLOW-MD !  0 FLOW-ROLE !
    SELF-LINK-N @ 0 ?do  UOK @ IF i SELF-LINK-SETTLE THEN  loop
    UOK @ IF LINK-OUTS THEN
    md0 FLOW-MD !  role0 FLOW-ROLE !
    UOK @ IF FLOW-CLOSE THEN
    UOK @ 0= IF RECUR-REJECT THEN
-   uok UOK !  set UF-SET ! ;
+   uok UOK !  set UF-SET UREC! ;
 
 : IS-FAIL ( -- )
    0 OK !
@@ -32359,14 +32378,14 @@ variable XPORT-TAIL
    \ the loop's start lacks the facts the pass has.
    uk UK-JOIN =  uk UK-LOOP = or
    e 4 cells + @ MD-LOOP-FACTS <>  and {: join:bool :}
-   md FACT-KIND !  join IF 0 ELSE extra 0 <> IF extra ELSE lack THEN THEN FACT-HIT !  0 FACT-SUBJECT !  0 FACT-HANDED !
+   md FACT-KIND UREC!  join IF 0 ELSE extra 0 <> IF extra ELSE lack THEN THEN FACT-HIT UREC!  0 FACT-SUBJECT UREC!  0 FACT-HANDED UREC!
    md MD-FACT-EXTRA = IF lack ELSE
       md MD-FACT-UNSTATED = IF e 8 cells + @ ELSE md MD-LOOP-FACTS = IF 0 ELSE t THEN THEN
-   THEN FACT-TERM !
+   THEN FACT-TERM UREC!
    t QUOT-PROV-INST {: t2:n :}   f q Q-FACTS!  g t2 Q-FACTS!
    FRESH MK-ROW {: tail:n :}
    uk UK-COERCE = IF -1 DEND ! THEN
-   0 UF-SET !  t2 tail MK-PUSH  q tail MK-PUSH  UF-CAPTURE
+   0 UF-SET UREC!  t2 tail MK-PUSH  q tail MK-PUSH  UF-CAPTURE
    join IF RF-MISMATCH ELSE RF-REASON THEN {: kind:n :}
    at cs CLOSER-SPAN drop = IF cs CLOSER-PIN!  kind REJECTION !  -1 FAILSET ! ELSE
       at TADDR  end at -  >str  kind PIN-REJECTED!
@@ -32801,7 +32820,7 @@ variable POST-A0
    THEN
    s CAP-FAIL
    0 EXEC-OPAQUE !  0 CATCH-OPAQUE !
-   FENCE-OK RAW-FENCE !  0 CELL-HIT !  0 FACT-HIT !  0 BASE-PTR-HIT !  0 STALE-HIT !  0 STALE-SELF !  0 SCOPE-HIT !
+   UREC-SAVE  FENCE-OK RAW-FENCE UREC-PUT  0 CELL-HIT UREC-PUT  0 FACT-HIT UREC-PUT  0 BASE-PTR-HIT UREC-PUT  0 STALE-HIT UREC-PUT  0 STALE-SELF UREC-PUT  0 SCOPE-HIT UREC-PUT
    0 LAYOUT-XPORT !  0 XPORT-TAIL !
    NZ-OTHER NZ-IN !
    unj ok-in unck-in pin-in ;
@@ -32814,7 +32833,7 @@ variable POST-A0
    \ The raw-cell and base-address rejections name themselves where they are
    \ raised. The flags are dropped here because TRY-PRIMS applies candidate
    \ rows in turn and the next token must start clean.
-   FENCE-OK RAW-FENCE !  0 CELL-HIT !  0 FACT-HIT !  0 BASE-PTR-HIT !  0 STALE-HIT !  0 STALE-SELF !  0 SCOPE-HIT !  0 XT-DECL !
+   UREC-SAVE  FENCE-OK RAW-FENCE UREC-PUT  0 CELL-HIT UREC-PUT  0 FACT-HIT UREC-PUT  0 BASE-PTR-HIT UREC-PUT  0 STALE-HIT UREC-PUT  0 STALE-SELF UREC-PUT  0 SCOPE-HIT UREC-PUT  0 XT-DECL !
    LIN-TAINT-SCAN
    NZ-STEP
    unj IF
@@ -33158,7 +33177,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    0 MDIAG !  0 MDIAG-FAM !  0 MDIAG-SEEN !  0 MDIAG-VCNT !  0 MDIAG-NEED !  0 MDIAG-HAVE !
    0 MDIAG-LITV !  0 MDIAG-LITT !  0 MDIAG-LOCAL !  0 MDIAG-ZIN !  0 MDIAG-CELL !  0 MDIAG-CELL-VAR !  0 MDIAG-SUBJECT !  0 MDIAG-HANDED !
    0 UNFIT !
-   FENCE-OK RAW-FENCE !  0 CELL-HIT !  0 FACT-HIT !  0 BASE-PTR-HIT !  0 SCOPE-HIT !  0 XT-DECL !
+   UREC-SAVE  FENCE-OK RAW-FENCE UREC-PUT  0 CELL-HIT UREC-PUT  0 FACT-HIT UREC-PUT  0 BASE-PTR-HIT UREC-PUT  0 SCOPE-HIT UREC-PUT  0 XT-DECL !
    0 FAILSET !  0 DEXP !  0 DEND !  0 DACT !  0 DPRE !  0 DQIN !  UNPIN  0 RSBAD !  0 RSR-EXP !  0 DF-ACT !  0 DF-EXP !  -1 DVAR !  -1 CVLIVE !  -1 DPOS !  0 FAILTU !  0 SGSEEN !  0 SGDECL-BAD !  0 SGHASR !
    0 SGIN !  0 SGOUT !  0 SGRIN !  0 SGROUT !  0 SGDBASE !
    0 SGWIN !  0 SGWOUT !  0 SGWRIN !  0 SGWROUT !
