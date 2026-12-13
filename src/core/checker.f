@@ -6506,6 +6506,16 @@ variable CALL-WANT   variable CALL-RET
       P>REST
    REPEAT drop ;
 
+\ ROW-CELLS counted only until cap: tail is the terminal reached, 0 once cap
+\ cells are counted. Cap -1 counts the whole row.
+: ROW-CELLS-UPTO ( n n -- n n ) {: s:n cap:n :}
+   0 s                                   \ ( acc cur )
+   BEGIN over cap U< WHILE
+      R-RES dup TAG S-PUSH <> IF EXIT THEN
+      dup P>TYPE ROW-TERM-CELLS rot + swap
+      P>REST
+   REPEAT drop 0 ;
+
 \ The pushes row s holds above its tail.
 : ROW-PUSHES ( n -- n ) {: s:n :}
    0 s
@@ -10376,12 +10386,14 @@ SCRATCH{
 variable UF-NEED   variable UF-HAVE   variable UF-MARK   variable UF-PRE
 }SCRATCH
 
-: STEP-AT-BASE? ( -- bool )
+: STEP-AT-BASE? ( n -- bool ) {: need:n :}   \ does the data row hold fewer than need cells over the sealed base?
    SGDBASE @ 0= IF RES-FALSE EXIT THEN            \ no declared signature: no sealed base
+   DCUR @ need ROW-CELLS-UPTO {: have:n tail:n :}
+   have need U< 0= IF RES-FALSE EXIT THEN
    \ another base: an undeclared quotation body's own or a row the signature
    \ names; a locals bind keeps the declared one
-   DCUR @ ROW-TAIL  SGDBASE @ ROW-TAIL  <> IF RES-FALSE EXIT THEN
-   DCUR @ ROW-CELLS UF-HAVE !
+   tail  SGDBASE @ ROW-TAIL  <> IF RES-FALSE EXIT THEN
+   have UF-HAVE !
    TRAIL-N @ UF-MARK !  DCUR @ UF-PRE !
    RES-TRUE ;
 
@@ -10389,9 +10401,8 @@ variable UF-NEED   variable UF-HAVE   variable UF-MARK   variable UF-PRE
    ROW-CELLS UF-NEED !
    UF-NEED @ UF-HAVE @ > ;
 
-: STEP-BORROWS? ( n -- bool ) {: din:n :}
-   STEP-AT-BASE? 0= IF RES-FALSE EXIT THEN
-   din NEEDS-MORE? ;
+: STEP-BORROWS? ( n -- bool )
+   ROW-CELLS dup UF-NEED !  STEP-AT-BASE? ;
 
 : STEP-UNDERFLOW! ( -- )
    FAILSET @ 0=  OK @ and IF
@@ -10404,15 +10415,21 @@ variable UF-NEED   variable UF-HAVE   variable UF-MARK   variable UF-PRE
    THEN
    0 OK ! ;
 
+\ Whether row pre ended in the sealed base, and its cells, as the bindings
+\ stood at trail height mark.
+: BASED-AT ( n n -- bool n ) {: pre:n mark:n :}
+   mark AT-MARK
+   pre ROW-TAIL  SGDBASE @ ROW-TAIL  =  pre ROW-CELLS
+   mark ;AT-MARK ;
+
 \ A call's input unify, rejected at its token when it reaches below the
 \ declared inputs by its fixed cells or by binding the sealed base row. quot:
 \ the callee is a quotation.
 : STEP-CALL ( n n bool -- bool bool ) {: din:n dout:n quot:bool :}   \ fit, rejected for underflow
    DCUR @ {: pre:n :}
-   STEP-AT-BASE? {: based:bool :}
-   based IF din NEEDS-MORE? ELSE RES-FALSE THEN {: short:bool :}
-   based IF SGDBASE @ R-RES TAG S-ROW = ELSE RES-FALSE THEN {: open:bool :}
-   UF-HAVE @ {: have:n :}  UF-MARK @ {: mark:n :}
+   din ROW-CELLS STEP-AT-BASE? {: short:bool :}
+   TRAIL-N @ {: mark:n :}  UF-HAVE @ {: have:n :}
+   SGDBASE @ IF SGDBASE @ R-RES TAG S-ROW = ELSE RES-FALSE THEN {: open:bool :}
    dout RET-ROW !  pre RET-FROM !  ROLE-D2 RET-ROLE !  quot Q-FLAG>N RET-QUOT !
    pre din UNIFY-CALL {: fit:bool :}
    0 RET-ROW !
@@ -10420,9 +10437,12 @@ variable UF-NEED   variable UF-HAVE   variable UF-MARK   variable UF-PRE
    short fit and IF din STEP-BORROWS? ELSE short THEN {: borrows:bool :}
    fit 0=  FAILSET @ 0=  and  OK @ and  IF din pre STEP-CAPTURE THEN
    fit OK @ and OK !
-   open  SGDBASE @ R-RES TAG S-ROW <>  and  borrows or  OK @ and {: under:bool :}
+   open  SGDBASE @ R-RES TAG S-ROW <>  and  OK @ and {: bound:bool :}
+   \ a walk stopped at din's cells did not see whether pre ended in the base
+   bound short 0= and IF pre mark BASED-AT ELSE short have THEN {: based:bool seen:n :}
+   bound based and  borrows or  OK @ and {: under:bool :}
    under IF
-      pre ROW-CELLS UF-NEED !  have UF-HAVE !  mark UF-MARK !  STEP-UNDERFLOW!
+      pre ROW-CELLS UF-NEED !  seen UF-HAVE !  mark UF-MARK !  pre UF-PRE !  STEP-UNDERFLOW!
    THEN
    fit under ;
 
@@ -27671,7 +27691,7 @@ variable XG-N   variable XG-TN   variable XG-ROW
 : XPORT-APPLY ( str -- )
    {: s:str :}
    LIN-SNAPSHOT {: bef:n rbef:n :}
-   s WF-XPORT-RROW? IF RS-AT-BASE? ELSE STEP-AT-BASE? THEN {: based:bool :}   \ the row read, measured before XG-READ binds its tail
+   s WF-XPORT-RROW? IF RS-AT-BASE? ELSE -1 STEP-AT-BASE? THEN {: based:bool :}   \ the row read, measured before XG-READ binds its tail
    s WF-XPORT-RROW? IF RCUR ELSE DCUR THEN @
    0  s WF-XPORT-K 0 ?do   \ ( row cells ): each operand's logical cell of known width expanded
       2dup ROW-DROP-N R-RES  dup TAG S-PUSH <> IF drop leave THEN
@@ -28111,7 +28131,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
 
 : LOC-BIND-GROUPS ( -- )
    LIN-SNAPSHOT {: bef:n rbef:n :}
-   STEP-AT-BASE? {: based:bool :}  UF-HAVE @ {: have:n :}
+   -1 STEP-AT-BASE? {: based:bool :}  UF-HAVE @ {: have:n :}
    DCUR @  #LOC @ LGRP @ -  XG-READ 0= IF EXIT THEN
    XG-TN @ {: need:n :}
    0 BEGIN dup #LOC @ LGRP @ - < WHILE
@@ -29810,7 +29830,7 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
    q Q>RIN R-RES q Q>ROUT R-RES = and ;
 
 : RSFINALLY ( -- )
-   STEP-AT-BASE? IF 2 UF-NEED !  UF-NEED @ UF-HAVE @ > IF STEP-UNDERFLOW! EXIT THEN THEN   \ the body and the cleanup
+   2 STEP-AT-BASE? IF 2 UF-NEED !  STEP-UNDERFLOW! EXIT THEN   \ the body and the cleanup
    DCUR @ ROW-NORET? {: cdead:bool :}
    DCUR @ {: cpre:n :}
    cpre TOP-OWN? {: cmine:bool :}
@@ -29848,7 +29868,7 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
    q Q>RIN R-RES q Q>ROUT R-RES = and ;
 
 : RS-C2-INVOKE ( -- )
-   STEP-AT-BASE? IF 3 UF-NEED !  UF-NEED @ UF-HAVE @ > IF STEP-UNDERFLOW! EXIT THEN THEN   \ the body, the cleanup and the finish
+   3 STEP-AT-BASE? IF 3 UF-NEED !  STEP-UNDERFLOW! EXIT THEN   \ the body, the cleanup and the finish
    DCUR @ ROW-NORET? {: fdead:bool :}
    DCUR @ ROW-TOP-PROOF {: fpf:n :}
    DCUR @ TOP-OWN? {: fmine:bool :}
