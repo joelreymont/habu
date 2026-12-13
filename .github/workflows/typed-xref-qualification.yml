@@ -15,6 +15,11 @@ jobs:
         with:
           ref: 50dd85e718918cca40365abe430cd3c006c606e2
           persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: refs/tags/v1.3.0
+          path: published-source
+          persist-credentials: false
       - name: Verify published seed and rebuilt REPL
         shell: bash
         run: |
@@ -34,8 +39,12 @@ jobs:
           inspect() {
             printf '%s\n' 'require src/lib/process-command.f' 'XREF CMD:RUN-OUTCOME' 'XREF PROCESS:ENDING>RC' | "$1"
           }
-          inspect hb-seed > "$RUNNER_TEMP/xref-before.txt"
           inspect bin/hb > "$RUNNER_TEMP/xref-after.txt"
+          (cd published-source && inspect hb-seed) > "$RUNNER_TEMP/xref-before.txt"
+          for file in "$RUNNER_TEMP"/xref-{before,after}.txt; do
+            grep -x 'name RUN-OUTCOME' "$file"
+            grep -x 'name ENDING>RC' "$file"
+          done
           cat "$RUNNER_TEMP"/xref-{before,after}.txt
           ! grep -F 'effect ( CMD:command str ms -- CMD:command process:ending )' "$RUNNER_TEMP/xref-before.txt"
           ! grep -F 'effect ( process:ending -- rc )' "$RUNNER_TEMP/xref-before.txt"
