@@ -46,9 +46,9 @@ NEWTYPE chrome
 
 private
 
-\ How far OPEN got; broken once a write or read on the pipe failed, which can
-\ leave part of a frame in it.
-ENUM phase DERIVE eq fresh null dir live broken ;ENUM
+\ How far the launch got: spawned until a SEND gets its reply, live after;
+\ broken once a pipe write or read failed, which can leave part of a frame.
+ENUM phase DERIVE eq fresh null dir spawned live broken ;ENUM
 
 STRUCTURE state DERIVE addr
    FIELD phase phase
@@ -57,7 +57,8 @@ STRUCTURE state DERIVE addr
    FIELD from fd        \ our end of Chrome's fd 4
    FIELD child-in fd    \ Chrome's fd 3, open until the spawn
    FIELD child-out fd   \ Chrome's fd 4, open until the spawn
-   FIELD null fd        \ Chrome's fd 0 and 1, open until the spawn
+   FIELD null fd        \ Chrome's fd 0, open until the spawn
+   FIELD log fd         \ Chrome's fd 1 and 2, open until the spawn
    FIELD id n
    FIELD spent n        \ inbox bytes the last answer borrows
    FIELD taken n        \ queue bytes the last answer borrows
@@ -70,6 +71,7 @@ STRUCTURE state DERIVE addr
    FIELD method ^VEC:vector<u8>
    FIELD session ^VEC:vector<u8>
    FIELD text ^VEC:vector<u8>
+   FIELD tail ^VEC:vector<u8>
    FIELD reply-id n     \ the parsed message's id, -1 for none
    FIELD params str     \ params, result and error: as written
    FIELD result str
@@ -87,6 +89,9 @@ $10000 constant CHUNK                   \ the bytes one read asks for
 1000 constant CLOSE-MS                  \ the Browser.close write's limit
 5000 constant EXIT-MS                   \ Chrome's own exit after Browser.close
 32 constant EPIPE
+\ The most bytes of Chrome's output a failure states: 2 KiB holds Chrome's
+\ last line, which says why it stopped, and lines before it in one log line.
+2048 constant TAIL-MAX
 
 : FAULT ( str str n -- )
    {: what:str why:str code:n :}
@@ -98,9 +103,6 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    code REASON:STOP ;
 
 : BAD ( str -- ) s" message" swap E-MESSAGE FAULT ;
-
-: CLOSED ( -- )
-   s" pipe" s" Chrome closed its debugging pipe" E-CLOSED FAULT ;
 
 : MARK-BROKEN ( ^state -- ) construct phase broken swap STATE-PHASE ! ;
 
@@ -114,14 +116,14 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    PROCESS:NO-FD >FD {: none:fd :}
    none s STATE-TO !  none s STATE-FROM !
    none s STATE-CHILD-IN !  none s STATE-CHILD-OUT !
-   none s STATE-NULL ! ;
+   none s STATE-NULL !  none s STATE-LOG ! ;
 
 : VECTORS ( ^state -- )
    {: s:^ :}
    VEC-NEW s STATE-DIR !  VEC-NEW s STATE-INBOX !
    VEC-NEW s STATE-QUEUE !  VEC-NEW s STATE-REQUEST !
    VEC-NEW s STATE-METHOD !  VEC-NEW s STATE-SESSION !
-   VEC-NEW s STATE-TEXT ! ;
+   VEC-NEW s STATE-TEXT !  VEC-NEW s STATE-TAIL ! ;
 
 \ In /tmp: Chrome's singleton socket is its TMPDIR plus 45 bytes
 \ (/org.chromium.Chromium.XXXXXX/SingletonSocket), and sun_path holds 108
@@ -134,24 +136,94 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    s" chrome-" v VEC:APPEND  getpid FMT:INT$ v VEC:APPEND
    s" /tmp" v VEC:BYTES FS:MKTEMP-DIR-IN s STATE-DIR @ VEC:APPEND ;
 
-\ The null device's open failed, its errno in FS:ERRNO.
-: NULL-STOP ( -- )
+\ An open for Chrome failed, its errno in FS:ERRNO; the text says which.
+: OPEN-STOP ( str -- )
+   {: what:str :}
    FS:ERRNO FS:ERRNO$ {: why:str :}
-   REASON:OPEN
-   s" cannot open the null device for Chrome: " REASON:APPEND
-   why REASON:APPEND
+   REASON:OPEN  what REASON:APPEND  why REASON:APPEND
    E-PROC-SPAWN REASON:STOP ;
 
-\ /dev/null for Chrome's fd 0 and 1, marked close-on-exec under FD-LOCK. The
+\ /dev/null for Chrome's fd 0, marked close-on-exec under FD-LOCK. The
 \ phase is null from the open on, whichever step then throws.
 : NULL-OPEN ( ^state -- ^state )
    {: s:^ :}
    s\" /dev/null\z" STR:DATA FS:O-RDWR 0 open {: n:n :}
-   n 0 < if NULL-STOP then
+   n 0 < if s" cannot open the null device for Chrome: " OPEN-STOP then
    construct phase null s STATE-PHASE !
    n >FD s STATE-NULL !
    n >FD FD:FD-CLOEXEC!
    s ;
+
+\ The path of Chrome's output file, in its directory, in the text vector.
+: LOG-PATH ( ^state -- str )
+   {: s:^ :}
+   s STATE-TEXT @ {: v:^ :}
+   v 0 VEC:RESIZE
+   s STATE-DIR @ VEC:BYTES v VEC:APPEND  s" /output.log" v VEC:APPEND
+   v VEC:BYTES ;
+
+\ Chrome's output file for its fd 1 and 2, close-on-exec under FD-LOCK.
+: LOG-OPEN ( ^state -- ^state )
+   {: s:^ :}
+   s LOG-PATH FS:>PATHZ FS:O-WRONLY FS:O-CREAT or FS:MODE-0644 open
+   {: n:n :}
+   n 0 < if s" cannot open Chrome's output file: " OPEN-STOP then
+   n >FD s STATE-LOG !
+   n >FD FD:FD-CLOEXEC!
+   s ;
+
+\ The last TAIL-MAX bytes of Chrome's output file and the byte before them,
+\ in the tail vector.
+: TAIL-READ ( ^state -- )
+   {: s:^ :}
+   s LOG-PATH {: path:str :}
+   path FS:FILE-SIZE {: size:n :}
+   size TAIL-MAX 1+ min {: k:n :}
+   s STATE-TAIL @ {: v:^ :}
+   v 0 VEC:RESIZE  v k VEC:EXTEND SPAN:$ {: dst:str :}
+   path size k - dst STR:DATA k FS:READ-AT ;
+
+\ Chrome's last output, trailing blanks cut; past TAIL-MAX, from its first
+\ whole line, else the last TAIL-MAX bytes of its one line.
+: TAIL$ ( ^state -- str )
+   {: s:^ :}
+   s STATE-TAIL @ VEC:BYTES {: raw:str :}
+   raw STR:RTRIM {: t:str :}
+   raw STR:LEN TAIL-MAX <= if t exit then
+   t STR:LF STR:CUT {: before:str after:str found:bool :}
+   found if after exit then
+   t STR:LEN TAIL-MAX > if t 1 TAIL-MAX STR:SLICE exit then
+   t ;
+
+\ The byte, an LF written ` | ` so the lines read as one.
+: BYTE+ ( u8 ^VEC:vector<u8> -- )
+   {: b:u8 v:^ :}
+   b STR:LF = if s"  | " v VEC:APPEND exit then
+   b v VEC:PUSH c! ;
+
+: LINES+ ( str ^VEC:vector<u8> -- )
+   {: t:str v:^ :}
+   t STR:LEN 0 ?do t STR:DATA i + c@ v BYTE+ loop ;
+
+\ A failure's why, in the text vector, with Chrome's last output after it,
+\ else why that could not be read; why lies outside the text vector.
+: TOLD ( ^state str -- str )
+   {: s:^ why:str :}
+   [: s TAIL-READ ;] catch {: code:n :}
+   code REASON:CAUGHT$ {: lost:str :}
+   s STATE-TEXT @ {: v:^ :}
+   v 0 VEC:RESIZE  why v VEC:APPEND
+   code 0<> if
+      s" ; its output could not be read: " v VEC:APPEND
+      lost v VEC:APPEND  v VEC:BYTES exit
+   then
+   s TAIL$ {: t:str :}
+   t STR:LEN 0<> if s" ; its last output: " v VEC:APPEND  t v LINES+ then
+   v VEC:BYTES ;
+
+: CLOSED ( ^state -- )
+   {: s:^ :}
+   s" pipe"  s s" Chrome closed its debugging pipe" TOLD  E-CLOSED FAULT ;
 
 : PIPES ( ^state -- )
    {: s:^ :}
@@ -205,14 +277,13 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    n close
    PROCESS:NO-FD >FD cell ! ;
 
-\ The directory is Chrome's TMPDIR too, so its temp entries go with it. Chrome
-\ gets no session bus: on one, its browser process asks systemd for a scope of
-\ its own and moves into it, out of its caller's cgroup, where the caller's
-\ memory and CPU caps no longer hold it and it no longer stops with the caller.
+\ Chrome gets no session bus: on one, its browser moves into a systemd scope of
+\ its own, leaving its caller's cgroup: the caller's caps and stop miss it.
 : SPAWN ( ^state str -- )
    {: s:^ path:str :}
    s DIR-ARGS {: data:str dump:str :}
    path PROCESS:NEW
+   \ The directory is Chrome's TMPDIR too, so its temp entries go with it.
    s" TMPDIR" s STATE-DIR @ VEC:BYTES PROCESS:ENV
    s" DBUS_SESSION_BUS_ADDRESS" s" disabled:" PROCESS:ENV
    SWITCHES
@@ -223,14 +294,18 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    data PROCESS:ARG
    s" about:blank" PROCESS:ARG
    0 >FD s STATE-NULL @ PROCESS:FD
-   1 >FD s STATE-NULL @ PROCESS:FD
+   \ Chrome writes errors on every launch, the bus's among them; the caller sees
+   \ them only when Chrome dies, never answers or takes no Browser.close (TOLD).
+   1 >FD s STATE-LOG @ PROCESS:FD
+   2 >FD s STATE-LOG @ PROCESS:FD
    3 >FD s STATE-CHILD-IN @ PROCESS:FD
    4 >FD s STATE-CHILD-OUT @ PROCESS:FD
    PROCESS:SPAWN PID>N s STATE-PID !
-   construct phase live s STATE-PHASE !
+   construct phase spawned s STATE-PHASE !
    s STATE-CHILD-IN SHUT
    s STATE-CHILD-OUT SHUT
-   s STATE-NULL SHUT ;
+   s STATE-NULL SHUT
+   s STATE-LOG SHUT ;
 
 \ /dev/null opens before the directory is made: removing the directory takes a
 \ descriptor, which SHUT-ALL's close of /dev/null then frees.
@@ -240,6 +315,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    s [: NULL-OPEN ;] FD-LOCK:WITH drop
    s DIR-NEW
    construct phase dir s STATE-PHASE !
+   s [: LOG-OPEN ;] FD-LOCK:WITH drop
    s PIPES
    s path SPAWN
    s path ;
@@ -272,7 +348,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    s deadline [: PUT ;] catch {: code:n :} drop drop
    code 0= if exit then
    s MARK-BROKEN
-   code E-FS-IO = FS:ERRNO EPIPE = and if CLOSED then
+   code E-FS-IO = FS:ERRNO EPIPE = and if s CLOSED then
    code E-FS-TIMEOUT = if
       s" pipe" s" Chrome took no command within the time limit" code FAULT
    then
@@ -309,7 +385,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    v CHUNK VEC:EXTEND {: room :}
    s STATE-FROM @ FD>N room read {: k:n :}
    v old k 0 max + VEC:RESIZE
-   k 0= if s MARK-BROKEN CLOSED then
+   k 0= if s MARK-BROKEN s CLOSED then
    k 0 < if s MARK-BROKEN s" pipe" s" the read failed" E-FS-IO FAULT then ;
 
 \ Whether Chrome's fd 4 turns readable before the deadline; only a call's first
@@ -449,18 +525,28 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    v VEC:COUNT 0= if s STATE-ERROR @ exit then
    v VEC:BYTES ;
 
+: SPAWNED? ( ^state -- bool )
+   STATE-PHASE @ construct phase spawned PHASE-EQ ;
+
+\ No reply within the limit; before any SEND got its reply, the launch failed
+\ and the text holds Chrome's last output.
+: SILENT ( ^state str -- )
+   {: s:^ method:str :}
+   s" no reply within the time limit" {: why:str :}
+   s SPAWNED? if s why TOLD else why then {: told:str :}
+   method told E-FS-TIMEOUT FAULT ;
+
 \ Reads until the reply to the last command, queueing events; any other
 \ reply, as the late one to a SEND that ran out of time, is dropped.
 : AWAIT ( ^state n str -- str )
    {: s:^ deadline:n method:str :}
    begin
-      s deadline RECEIVE 0= if
-         method s" no reply within the time limit" E-FS-TIMEOUT FAULT
-      then
+      s deadline RECEIVE 0= if s method SILENT then
       s STATE-REPLY-ID @ s STATE-ID @ <>
    while
       s STATE-REPLY-ID @ 0< if s QUEUE else s DROP-SPENT then
    repeat
+   construct phase live s STATE-PHASE !
    s STATE-ERROR @ STR:LEN 0<> if method s MESSAGE$ E-COMMAND FAULT then
    s STATE-RESULT @ ;
 
@@ -480,11 +566,28 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    s [: ASK-CLOSE ;] catch {: code:n :} drop
    code 0= ;
 
+\ Logs Chrome's last output: Browser.close found no Chrome to take it.
+: GONE ( ^state -- ^state )
+   {: s:^ :}
+   s s" Chrome took no Browser.close: it was gone or did not read" TOLD
+   {: why:str :}
+   LOG:ERROR s" chrome" LOG:LINE  s" close: " LOG:TEXT+  why LOG:TEXT+
+   LOG:;LINE
+   s ;
+
+\ SENT?, logging Chrome's last output when Browser.close found no Chrome to
+\ take it; a rejected allocation loses that line, as LOG loses its own.
+: CLOSING ( ^state -- bool )
+   {: s:^ :}
+   s SENT? if true exit then
+   s [: GONE ;] catch drop drop
+   false ;
+
 : SHUT-ALL ( ^state -- )
    {: s:^ :}
    s STATE-TO SHUT  s STATE-FROM SHUT
    s STATE-CHILD-IN SHUT  s STATE-CHILD-OUT SHUT
-   s STATE-NULL SHUT ;
+   s STATE-NULL SHUT  s STATE-LOG SHUT ;
 
 \ Reads and drops what Chrome writes until EOF or the deadline, so a Chrome
 \ writing events nobody reads cannot block its own exit.
@@ -570,7 +673,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    s STATE-DIR @ VEC:DELETE  s STATE-INBOX @ VEC:DELETE
    s STATE-QUEUE @ VEC:DELETE  s STATE-REQUEST @ VEC:DELETE
    s STATE-METHOD @ VEC:DELETE  s STATE-SESSION @ VEC:DELETE
-   s STATE-TEXT @ VEC:DELETE
+   s STATE-TEXT @ VEC:DELETE  s STATE-TAIL @ VEC:DELETE
    s STATES-RELEASE ;
 
 : END-PHASE ( ^state -- )
@@ -579,7 +682,8 @@ $10000 constant CHUNK                   \ the bytes one read asks for
       fresh OF ENDOF
       null OF s SHUT-ALL ENDOF
       dir OF s SHUT-ALL  s [: DIR-REMOVE ;] STEP ENDOF
-      live OF s s SENT? END-SPAWNED ENDOF
+      spawned OF s s CLOSING END-SPAWNED ENDOF
+      live OF s s CLOSING END-SPAWNED ENDOF
       broken OF s false END-SPAWNED ENDOF
    ;MATCH ;
 
@@ -602,8 +706,8 @@ $10000 constant CHUNK                   \ the bytes one read asks for
 
 public
 
-\ Launches headless Chrome at the path, its profile and TMPDIR in a new /tmp
-\ directory, fd 0 and 1 on /dev/null and fd 2 ours; a throw leaves nothing.
+\ Launches headless Chrome at the path, its profile, TMPDIR and fd 1 and 2's
+\ file in a new /tmp directory, fd 0 on /dev/null; a throw leaves nothing.
 : OPEN ( str -- chrome )
    {: path:str :}
    STATES-NEW {: s:^ :}

@@ -6,9 +6,13 @@
 \ E-COMMAND naming the method and Chrome's message, a quiet EVENT's false,
 \ and neither a live member of Chrome's process group nor its /tmp directory
 \ left after CLOSE, of a killed Chrome too, whose fd turns readable and whose
-\ SENDs and EVENT are E-CLOSED. An OPEN with no descriptor free
-\ states its cause and leaves no directory. SEND, EVENT and CLOSE end at their
-\ limits on a fake Chrome that always has more to read.
+\ SENDs and EVENT are E-CLOSED. The clean launch writes no line of Chrome's
+\ on this engine's stderr and states its output in no failure; a Chrome that
+\ rejects --remote-debugging-pipe at once fails the first SEND with E-CLOSED
+\ stating Chrome's own line, and a fake that never answers times out stating
+\ its line. An OPEN with no descriptor free states its cause and leaves no
+\ directory. SEND, EVENT and CLOSE end at their limits on a fake Chrome that
+\ always has more to read.
 \ Chrome is a suite requirement (docs/bootstrap.md "Requirements").
 \ Run: bin/hb --load src/lib/browser/chrome-test.f
 
@@ -31,7 +35,9 @@ require src/lib/fmt.f
 require src/lib/reason.f
 require src/lib/json.f
 require src/lib/json/read.f
+require src/lib/arena.f
 require src/lib/test/assert.f
+require src/lib/test/stderr.f
 require src/lib/test/fd-limit.f
 require src/lib/browser/chrome.f
 require test/browser/find-chrome.f
@@ -54,6 +60,11 @@ PATH-CAP BUFFER: FAKE                   \ a fake Chrome's program
 variable FAKE-U
 PATH-CAP BUFFER: WROTE                  \ what the fake Chrome wrote
 variable WROTE-U
+PATH-CAP BUFFER: SHUN                   \ a Chrome given no debugging pipe
+variable SHUN-U
+PATH-CAP BUFFER: ERR                    \ where the clean launch's stderr goes
+variable ERR-U
+variable FOREIGN-N
 variable BROWSER                        \ Chrome's pid, its group's id
 variable DIR-N
 TYPED-VARIABLE PARAMS ^VEC:vector<u8>
@@ -244,8 +255,7 @@ TYPED-VARIABLE CUR2 JSON:cursor
    [: c TIME:FOREVER CHROME:EVENT drop drop drop drop ;]
    CHROME:E-CLOSED TTHROWSQ ;
 
-\ A Chrome of its own: the case kills it, while CASES' Chrome checks the clean
-\ CLOSE.
+\ A Chrome of its own: the case kills it, while CLEAN's checks the clean CLOSE.
 : KILLED ( -- )
    DIRS {: before:n :}
    EXE EXE-U @ >str CHROME:OPEN {: c:CHROME:chrome :}
@@ -275,11 +285,17 @@ TYPED-VARIABLE CUR2 JSON:cursor
 : FAKE$ ( -- str ) FAKE FAKE-U @ >str ;
 : WROTE$ ( -- str ) WROTE WROTE-U @ >str ;
 
-\ It takes every command, answers none and stays after Browser.close.
+\ It writes a line of its own, then an event, takes every command, answers
+\ none and stays after Browser.close.
 : FAKE! ( str -- )
    {: dir:str :}
    dir s" chrome" FAKE FS:JOIN-PATH FAKE-U !
-   FAKE$ s\" #!/bin/sh\nexec cat <&3 >/dev/null\n" FS:WRITE-ALL
+   PARAMS @ {: v:^ :}
+   v 0 VEC:RESIZE
+   s\" #!/bin/sh\necho fake-line >&2\n" v VEC:APPEND
+   s\" printf '{\"method\":\"Fake.up\"}\\0' >&4\n" v VEC:APPEND
+   s\" exec cat <&3 >/dev/null\n" v VEC:APPEND
+   FAKE$ v VEC:BYTES FS:WRITE-ALL
    FAKE$ FS:CHMOD-X ;
 
 \ One long event, then the reply to the first command.
@@ -319,11 +335,23 @@ TYPED-VARIABLE CUR2 JSON:cursor
    begin 0= while drop c LOOK repeat
    s" Fake.long" T$= ;
 
+\ Its event comes after its line, so a SEND it then never answers times out
+\ stating that line.
+: MUTE ( CHROME:chrome -- )
+   {: c:CHROME:chrome :}
+   c TIME:FOREVER CHROME:EVENT drop drop drop drop
+   [: c s" " s" Fake.ask" s" {}" 0 >MS CHROME:SEND drop ;] catch
+   {: code:n :}
+   code REASON:TEXT$ {: why:str :}
+   s" a Chrome that never answered times out stating its line" T-LABEL
+   code E-FS-TIMEOUT T=
+   why s" fake-line" STR:CONTAINS? TTRUE ;
+
 \ DRAIN never meets an end of file in /dev/zero.
 : BUSY ( -- )
    DIRS {: before:n :}
    FAKE$ CHROME:OPEN {: c:CHROME:chrome :}
-   [: c LIMITS ;]
+   [: c MUTE  c LIMITS ;]
    [: c s" /dev/zero" READS  c CHROME:CLOSE ;] finally
    s" CLOSE ends with always more to read, and removes the directory" T-LABEL
    DIRS before T= ;
@@ -332,6 +360,84 @@ TYPED-VARIABLE CUR2 JSON:cursor
    s" fake-chrome" FS:MKTEMP-DIR {: dir:str :}
    dir FS:CLEANUP-TREE+
    [: dir FAKE!  dir WROTE!  BUSY ;] [: FS:CLEANUP-RUN ;] finally ;
+
+\ A shell running Chrome with fds 3 and 4 closed, so it rejects its debugging
+\ pipe at once; the shell holds both until Chrome ends, so its line comes first.
+: SHUN! ( str -- )
+   {: dir:str :}
+   dir s" shun" SHUN FS:JOIN-PATH SHUN-U !
+   PARAMS @ {: v:^ :}
+   v 0 VEC:RESIZE
+   s\" #!/bin/sh\n'" v VEC:APPEND  EXE EXE-U @ >str v VEC:APPEND
+   s\" ' \"$@\" 3<&- 4>&-\n" v VEC:APPEND
+   SHUN SHUN-U @ >str v VEC:BYTES FS:WRITE-ALL
+   SHUN SHUN-U @ >str FS:CHMOD-X ;
+
+\ The failure's text in GOT, read before CLOSE can state another.
+: REJECTED ( -- )
+   SHUN SHUN-U @ >str CHROME:OPEN {: c:CHROME:chrome :}
+   [: c VERSION ;] catch {: code:n :}
+   GOT @ {: v:^ :}
+   v 0 VEC:RESIZE  code REASON:TEXT$ v VEC:APPEND
+   c CHROME:CLOSE
+   s" a Chrome that rejects its switches at once fails SEND, E-CLOSED" T-LABEL
+   code CHROME:E-CLOSED T=
+   s" the failure states Chrome's own line" T-LABEL
+   v VEC:BYTES s" Remote debugging pipe file descriptors are not open"
+   STR:CONTAINS? TTRUE ;
+
+: SHUNNED ( -- )
+   s" shun-chrome" FS:MKTEMP-DIR {: dir:str :}
+   dir FS:CLEANUP-TREE+
+   [: dir SHUN!  REJECTED ;] [: FS:CLEANUP-RUN ;] finally ;
+
+\ A line LOG wrote starts with its stamp, `YYYY-MM-DDTHH:MM:SSZ `.
+: LOGGED? ( str -- bool )
+   {: t:str :}
+   t STR:LEN 21 < if false exit then
+   t STR:DATA 4 + c@ 45 =
+   t STR:DATA 19 + c@ 90 = and
+   t STR:DATA 20 + c@ STR:SPACE = and ;
+
+: TALLY ( str -- )
+   {: t:str :}
+   t STR:LEN 0= if exit then
+   t LOGGED? if exit then
+   1 FOREIGN-N +! ;
+
+\ The count of the text's lines LOG did not write.
+: FOREIGN ( str -- n )
+   0 FOREIGN-N !
+   STR:LF [: TALLY ;] STR:EACH-SPLIT
+   FOREIGN-N @ ;
+
+: CLEAN ( -- )
+   DIRS {: before:n :}
+   EXE EXE-U @ >str CHROME:OPEN {: c:CHROME:chrome :}
+   s" OPEN makes one directory under /tmp" T-LABEL
+   DIRS before 1+ T=
+   [: c BODY ;] [: c CHROME:CLOSE ;] finally
+   s" after CLOSE no live process of Chrome's group is left" T-LABEL
+   LIVE? TFALSE
+   s" CLOSE removes the directory" T-LABEL
+   DIRS before T= ;
+
+\ The clean launch with this engine's stderr in the file ERR names.
+: CAPTURED ( ^ARENA:arena -- )
+   {: a:^ :}
+   [: CLEAN ;] ERR ERR-U @ >str a STDERR:CAPTURING {: code:n err:str :}
+   s" the clean launch writes no line of Chrome's on our stderr" T-LABEL
+   err FOREIGN 0 T=
+   s" no failure the clean launch meets states Chrome's output" T-LABEL
+   err s" its last output" STR:CONTAINS? TFALSE
+   code 0<> if code throw then ;
+
+: QUIET-LAUNCH ( -- )
+   s" chrome-stderr" FS:MKTEMP-DIR {: dir:str :}
+   dir FS:CLEANUP-TREE+
+   dir s" err" ERR FS:JOIN-PATH ERR-U !
+   ARENA:NEW {: a:^ :}
+   [: a CAPTURED ;] [: a ARENA:RELEASE  FS:CLEANUP-RUN ;] finally ;
 
 : CASES ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PARAMS !
@@ -342,16 +448,9 @@ TYPED-VARIABLE CUR2 JSON:cursor
    PREFIX!
    STARVED
    FAKED
-   DIRS {: before:n :}
-   EXE EXE-U @ >str CHROME:OPEN {: c:CHROME:chrome :}
-   s" OPEN makes one directory under /tmp" T-LABEL
-   DIRS before 1+ T=
-   [: c BODY ;] [: c CHROME:CLOSE ;] finally
-   s" after CLOSE no live process of Chrome's group is left" T-LABEL
-   LIVE? TFALSE
-   s" CLOSE removes the directory" T-LABEL
-   DIRS before T=
-   KILLED ;
+   QUIET-LAUNCH
+   KILLED
+   SHUNNED ;
 
 : RUN ( -- )
    EXE TEST-CHROME:FIND EXE-U !
