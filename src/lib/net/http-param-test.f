@@ -29,10 +29,11 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s\" attachment; filename=\"a;b.pdf\"; size=3" s" size" s" 3" ASK
    s\" attachment; filename=\"a\\\"b\"" s" filename" s\" a\"b" ASK
    s\" attachment; filename=\"a\\\\b\"" s" filename" s\" a\\b" ASK
-   \ A quoted-pair reads as its second byte (RFC 9110 5.6.4), a path's "\"
-   \ included.
+   \ Servers send Windows paths unescaped, so a "\" before any byte but DQUOTE
+   \ or "\" is kept.
    s\" attachment; filename=\"T:\\a\\b\\c.docx\"" s" filename"
-      s" T:abc.docx" ASK
+      s\" T:\\a\\b\\c.docx" ASK
+   s\" attachment; filename=\"a\\xb\"" s" filename" s\" a\\xb" ASK
    s\" attachment; filename=\"R\xE8glement.pdf\"" s" filename"
       s\" R\xE8glement.pdf" ASK
    s\" attachment; filename=\"a\x01b.pdf\"" s" filename"

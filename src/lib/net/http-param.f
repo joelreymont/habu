@@ -9,7 +9,8 @@
 \ An unquoted value runs to the next ";" or the end, its trailing OWS cut. A
 \ quoted-string (5.6.4) ends at its first DQUOTE not paired and holds any other
 \ byte, a CTL too, which 5.5 lets a recipient keep inside quotes; it is
-\ answered without its quotes and with each quoted-pair `\` c read as c, and
+\ answered without its quotes, with `\"` read as `"` and `\\` as `\` but a `\`
+\ before any other byte kept, since servers send Windows paths unescaped, and
 \ what follows it up to the next ";" is skipped. A parameter with no "=" or an
 \ empty name is skipped to the next ";"; only a quoted-string that never
 \ closes ends the scan. Everything before the first ";" is the type or token,
@@ -73,13 +74,17 @@ $5C constant BACKSLASH
    s e SKIP-OWS {: q:n :}
    s q AT EQUALS = if q else -1 then ;
 
-\ The quoted-string's content q, each quoted-pair read as its second byte:
-\ q itself without one, else its bytes unescaped into v.
+\ The quoted-string's content q, `\"` read as `"` and `\\` as `\`, a `\` before
+\ any other byte kept with it: q itself without a `\`, else its bytes unescaped
+\ into v.
 : UNESCAPED ( str ^VEC:vector<u8> -- str ) {: q:str v:^ :}
    q BACKSLASH STR:COUNT-CHAR 0= if q exit then
    v 0 VEC:RESIZE
    0 begin dup q STR:LEN < while
-      q over AT BACKSLASH = if 1+ then
+      q over AT BACKSLASH = if
+         q over 1+ AT {: c:n :}
+         c DQUOTE =  c BACKSLASH =  or if 1+ then
+      then
       q over AT v VEC:PUSH c!
       1+
    repeat drop
@@ -112,9 +117,11 @@ public
 
 \ The value of the parameter name names, matched without case, in the field
 \ value h; the first such parameter answers. Empty when no parameter has the
-\ name, or a quoted-string before or at it never closes. A value holding a
-\ quoted-pair is unescaped into v, emptied first, and viewed there until v
-\ changes, so h must not lie in v; any other is a slice of h.
+\ name, or a quoted-string before or at it never closes. A quoted value reads
+\ `\"` as `"` and `\\` as `\` but keeps a `\` before any other byte, since
+\ servers send Windows paths unescaped. A value holding a `\` is unescaped
+\ into v, emptied first, and viewed there until v changes, so h must not lie
+\ in v; any other is a slice of h.
 : VALUE$ ( str str ^VEC:vector<u8> -- str ) {: h:str name:str v:^ :}
    s" " h 0 SEMI-FROM
    begin dup 0 >=  over h STR:LEN <  and while
