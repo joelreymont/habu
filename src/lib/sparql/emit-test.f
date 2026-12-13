@@ -4841,6 +4841,11 @@ private
    s" SELECT ?f WHERE { ?f <urn:assertion> true ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:x:1> }"
    KEY-CHAIN-STORE al PAIR-SQL
    s" FROM LATERAL (SELECT u.ok AS c1, u.scope AS c2, u.id AS c3, u.assertion AS c4, u.s AS c5 FROM k.fact_rows AS u WHERE u.s = k.id($1) OFFSET 0) AS t1 WHERE t1.c1 AND t1.c2 AND t1.c4 = $2::boolean AND t1.c5 = k.id($1) AND "
+   STR:COUNT-SUB 1 T=
+   s" a constant subject's EXISTS reads F by it alone, c and d outside"
+   T-LABEL
+   s" SELECT ?t WHERE { <urn:x:1> <urn:link> ?t }" KEY-CHAIN-STORE al PAIR-SQL
+   s" EXISTS (SELECT FROM (SELECT * FROM k.link_rows AS u WHERE u.id = k.id($1) OFFSET 0) AS x WHERE x.ok AND x.scope)"
    STR:COUNT-SUB 1 T= ;
 
 \ KEY-CHAIN-STORE but urn:assertion, with k.fact_rows and k.choice_rows read
@@ -6145,24 +6150,28 @@ private
    s\" \"where\": \"c1\", \"scope\": \"d1\"" dup al WHERES-STORE {: pair:str :}
    s" an EXISTS two sources of three share is written once" T-LABEL
    s" SELECT ?p ?o WHERE { <urn:x> ?p ?o }" pair al PAIR-SQL {: one:str :}
-   one s" EXISTS (SELECT FROM t.r AS x" STR:COUNT-SUB 1 T=
-   one s" FROM t.r AS u" STR:COUNT-SUB 2 T=
+   one s" EXISTS (SELECT FROM (SELECT * FROM t.r AS u WHERE u.s = "
+   STR:COUNT-SUB 1 T=
+   one s" FROM t.r AS u" STR:COUNT-SUB 3 T=
    s" an EXISTS two arms of three share is written once" T-LABEL
    s" SELECT * WHERE { ?o <urn:seed> ?z OPTIONAL { <urn:x> ?p ?o } }"
    pair al PAIR-SQL {: arms:str :}
-   arms s" EXISTS (SELECT FROM t.r AS x" STR:COUNT-SUB 1 T=
+   arms s" EXISTS (SELECT FROM (SELECT * FROM t.r AS u WHERE u.s = "
+   STR:COUNT-SUB 1 T=
    arms s"  CROSS JOIN LATERAL (SELECT * FROM t.r AS u WHERE u.s = t.id($2) OFFSET 0) AS u "
    STR:COUNT-SUB 2 T=
    s\" \"where\": \"c2\"" s\" \"where\": \"c1\", \"scope\": \"d1\""
    al WHERES-STORE {: late:str :}
    s" an EXISTS a source after one without it brings is written once" T-LABEL
    s" SELECT ?p ?o WHERE { <urn:x> ?p ?o }" late al PAIR-SQL {: own:str :}
-   own s" EXISTS (SELECT FROM t.r AS x" STR:COUNT-SUB 1 T=
-   own s" FROM t.r AS u" STR:COUNT-SUB 3 T=
+   own s" EXISTS (SELECT FROM (SELECT * FROM t.r AS u WHERE u.s = "
+   STR:COUNT-SUB 1 T=
+   own s" FROM t.r AS u" STR:COUNT-SUB 4 T=
    s" an EXISTS an arm after one without it brings is written once" T-LABEL
    s" SELECT * WHERE { ?o <urn:seed> ?z OPTIONAL { <urn:x> ?p ?o } }"
    late al PAIR-SQL {: brings:str :}
-   brings s" EXISTS (SELECT FROM t.r AS x" STR:COUNT-SUB 1 T=
+   brings s" EXISTS (SELECT FROM (SELECT * FROM t.r AS u WHERE u.s = "
+   STR:COUNT-SUB 1 T=
    brings s"  CROSS JOIN LATERAL (SELECT * FROM t.r AS u WHERE u.s = t.id($2) OFFSET 0) AS u "
    STR:COUNT-SUB 2 T= ;
 

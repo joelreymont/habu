@@ -1260,6 +1260,8 @@ STRUCTURE reader DERIVE addr
 
 \ For a source with `rows` and `scope`, adds to where that F where c and d
 \ are true holds the triple's constant subject, which gives d to its rows.
+\ It reads F by the subject alone in an OFFSET 0 fence and tests c and d
+\ outside it, as store.f's `rows` rule says.
 : +SUBJECT-EXISTS ( ^plan ^reader ^source ^clause -- )
    {: plan rd:^ src:^ where:^ :}
    rd 0 READER-PART {: node:n :}
@@ -1267,11 +1269,12 @@ STRUCTURE reader DERIVE addr
    plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ {: f:str :}
    src SOURCE-ORIGIN @ {: o:^ :}
    plan NEW-SQL {: v:^ :}
-   v +SELECTS v s" EXISTS (SELECT FROM " +SQL plan v o +ROWS-F
-   v s"  AS x WHERE x." +SQL v o ORIGIN-WHERE @ +TEXT
-   v s"  AND x." +SQL v o ORIGIN-SCOPE @ +TEXT v s"  AND " +SQL
-   plan v sl s" x" NULL-PTR +SLOT-SQL v s"  = " +SQL
-   plan v f node +CALL-TERM v s" )" +SQL plan where v +CONDITION ;
+   v +SELECTS v s" EXISTS (SELECT FROM (SELECT * FROM " +SQL plan v o +ROWS-F
+   v s"  AS u WHERE " +SQL plan v sl s" u" NULL-PTR +SLOT-SQL v s"  = " +SQL
+   plan v f node +CALL-TERM v s"  OFFSET 0) AS x WHERE x." +SQL
+   v o ORIGIN-WHERE @ +TEXT
+   v s"  AND x." +SQL v o ORIGIN-SCOPE @ +TEXT v s" )" +SQL
+   plan where v +CONDITION ;
 
 \ Adds to where the triple's KEYED-IN-SLOT key match under alias, which
 \ narrows F's rows and gives d to F's rows where c is true.

@@ -1604,12 +1604,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
    SCOPED
    s" SELECT ?p ?o WHERE { t:40 ?p ?o }"
-   s" FROM LATERAL (SELECT * FROM t1 AS u WHERE u.s = sparql_test.id($1) OFFSET 0) AS u WHERE u.ok AND EXISTS (SELECT FROM t1 AS x WHERE x.ok AND x.scope AND "
+   s" FROM LATERAL (SELECT * FROM t1 AS u WHERE u.s = sparql_test.id($1) OFFSET 0) AS u WHERE u.ok AND EXISTS (SELECT FROM (SELECT * FROM t1 AS u WHERE u.s = sparql_test.id($1) OFFSET 0) AS x WHERE x.ok AND x.scope)"
    s" FROM t1 AS u WHERE u.ok AND u.scope"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'b'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:12'}},{'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:41'}},{'p':{'type':'uri','value':'urn:test:80'},'o':{'type':'uri','value':'urn:test:1'}}]}}"
    SCOPED
    s" SELECT ?p ?o WHERE { t:99 ?p ?o }"
-   s" FROM LATERAL (SELECT * FROM t1 AS u WHERE u.s = sparql_test.id($1) OFFSET 0) AS u WHERE u.ok AND EXISTS (SELECT FROM t1 AS x WHERE x.ok AND x.scope AND "
+   s" FROM LATERAL (SELECT * FROM t1 AS u WHERE u.s = sparql_test.id($1) OFFSET 0) AS u WHERE u.ok AND EXISTS (SELECT FROM (SELECT * FROM t1 AS u WHERE u.s = sparql_test.id($1) OFFSET 0) AS x WHERE x.ok AND x.scope)"
    s" FROM t1 AS u WHERE u.ok AND u.scope"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[]}}"
    SCOPED
@@ -1621,7 +1621,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ Sources of one `rows` F whose c differ read F once, but apart where only
 \ one tests the constant subject's EXISTS.
 : SCOPE-TWO-C ( -- )
-   s" SELECT ?p ?o WHERE { t:99 ?p ?o }" s" FROM t1 AS u" 2
+   s" SELECT ?p ?o WHERE { t:99 ?p ?o }" s" FROM t1 AS u" 3
    s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
    SCOPE-TWO
    s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER (?s = t:99) }" s" FROM t1 AS u" 1
