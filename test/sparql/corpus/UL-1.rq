@@ -1,0 +1,1 @@
+SELECT ?s WHERE { ?s <urn:a> ?k FILTER NOT EXISTS { ?s <urn:a> ?x . { ?x <urn:a> ?g } UNION { ?g <urn:b> ?x } { GRAPH <urn:n:1> { ?gw <urn:a> ?g . ?gw <urn:b> ?gt } } UNION { GRAPH <urn:n:1> { ?g <urn:b> ?gr . ?gr <urn:a> ?gt } } FILTER(?gt != ?k) } }

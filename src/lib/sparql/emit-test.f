@@ -1870,12 +1870,18 @@ private
    st1 s" AS t4 CROSS JOIN (SELECT t5.v2" STR:COUNT-SUB 1 T=
    st1 s" AS t7 WHERE t4.v2 = t7.v2)" STR:COUNT-SUB 1 T=
    st1 s" LATERAL" STR:COUNT-SUB 0 T=
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { { ?m1 <urn:a> ?o1 } UNION { ?o1 <urn:b> ?m1 } { ?m1 <urn:b> ?z } UNION { ?o0 <urn:a> ?m1 } } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LATERAL" STR:COUNT-SUB 1 T=
    s" SELECT ?s ?b WHERE { ?s <urn:a> ?o0 BIND(EXISTS { ?o0 <urn:a> ?w MINUS { ?w <urn:a> ?m . { ?m <urn:a> ?o1 } UNION { ?o1 <urn:a> ?m } } } AS ?b) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: minus:str :}
-   minus s" AS t4 CROSS JOIN (SELECT t5.v4" STR:COUNT-SUB 1 T=
-   minus s" AS t7 WHERE t4.v3 = t2.v3 AND t4.v4 = t7.v4 OFFSET 0)" STR:COUNT-SUB 1 T=
-   minus s" LATERAL" STR:COUNT-SUB 0 T=
+   \ The MINUS's union meets the ?m its group binds inside each branch.
+   minus s" AS t4 CROSS JOIN LATERAL (SELECT t5.v4" STR:COUNT-SUB 1 T=
+   minus s" AS t5 WHERE t5.v4 = t4.v4 UNION ALL " STR:COUNT-SUB 1 T=
+   minus s" AS t6 WHERE t6.v4 = t4.v4) AS t7 WHERE t4.v3 = t2.v3 OFFSET 0)"
+   STR:COUNT-SUB 1 T=
+   minus s" LATERAL" STR:COUNT-SUB 1 T=
    s" SELECT ?s ?b WHERE { ?s <urn:a> ?o0 BIND(EXISTS { ?o0 <urn:a> ?w FILTER EXISTS { ?w <urn:a> ?m . { ?m <urn:a> ?o1 } UNION { ?o1 <urn:a> ?m } } } AS ?b) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: nest:str :}
@@ -1893,8 +1899,10 @@ private
    s" SELECT ?s ?b WHERE { ?s <urn:a> ?o0 OPTIONAL { ?o0 <urn:b> ?x } BIND(EXISTS { ?o0 <urn:a> ?w . { ?w <urn:a> ?x } UNION { ?x <urn:a> ?w } } AS ?b) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: held:str :}
-   held s" AS t15 WHERE t11.v4 = t15.v4)" STR:COUNT-SUB 1 T=
-   held s" LATERAL" STR:COUNT-SUB 0 T= ;
+   \ ?w meets inside each branch, beside the held ?x's `IS NULL OR`.
+   held s" AS t13 WHERE t13.v4 = t11.v4 UNION ALL " STR:COUNT-SUB 1 T=
+   held s" AS t14 WHERE t14.v4 = t11.v4) AS t15)" STR:COUNT-SUB 1 T=
+   held s" LATERAL" STR:COUNT-SUB 1 T= ;
 
 \ Query q compiles to SQL testing a grouped sub-SELECT's keys by one hash
 \ through a CTE, n times, and joining no table.
@@ -6454,6 +6462,37 @@ private
    s" SELECT ?q ?o WHERE { ?x <urn:t> <urn:k> . ?x <urn:c> ?p { ?p ?q ?o } UNION { ?o ?q ?p } FILTER(?q != <urn:z> && ?p != <urn:y>) FILTER(?p != <urn:y> && ?x != <urn:w>) }"
    LATE-STORE al PAIR-SQL
    s" t2.id = t3.id AND coalesce(t3.c <> k.id($2),true)" STR:COUNT-SUB 1 T= ;
+
+\ A union under a NOT EXISTS meets the variable its group binds at an indexed
+\ column in each branch, as a LATERAL; after a BIND of it, it joins plainly.
+: TEST-UNION-LATERAL ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a union of groups after a binding meets it in each branch" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:t> ?k FILTER NOT EXISTS { ?s <urn:c> ?g . { ?g <urn:c> ?x . ?x <urn:a> ?y } UNION { ?g <urn:c> ?x . ?x <urn:b> ?y FILTER(?y != <urn:z>) } FILTER(?y != ?k) } }"
+   LATE-STORE al PAIR-SQL {: u:str :}
+   u s" .id = t6.c AND " STR:COUNT-SUB 2 T=
+   u s" AS t7 WHERE t6.id = t1.id AND (t7.v4 <> t1.kind)" STR:COUNT-SUB 1 T=
+   s" a union of groups after a bound term meets it in the group's WHERE" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:t> ?k FILTER NOT EXISTS { ?s <urn:c> ?w . BIND(<urn:g> AS ?g) { ?g <urn:c> ?x . ?x <urn:a> ?y } UNION { ?g <urn:c> ?x . ?x <urn:b> ?y FILTER(?y != <urn:z>) } FILTER(?y != ?k) } }"
+   LATE-STORE al PAIR-SQL {: c:str :}
+   c s" LATERAL" STR:COUNT-SUB 0 T=
+   c s" t7.v3 = k.id(($2))" STR:COUNT-SUB 1 T= ;
+
+\ A union's meet goes inside only where it probes an index in each branch:
+\ not past a window's fence, and at a level PostgreSQL joins only where a
+\ branch joins two or more FROM items, as one joined to its key's lookup does.
+: TEST-UNION-PROBES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a union whose branch binds its variable past the window joins plainly"
+   T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:t> ?k FILTER NOT EXISTS { ?s <urn:c> ?g . { ?x <urn:c> ?a1 . ?a1 <urn:c> ?a2 . ?a2 <urn:c> ?a3 . ?a3 <urn:c> ?a4 . ?a4 <urn:c> ?a5 . ?a5 <urn:c> ?a6 . ?a6 <urn:c> ?a7 . ?a7 <urn:c> ?a8 . ?a8 <urn:c> ?g } UNION { ?g <urn:c> ?x } } }"
+   LATE-STORE al PAIR-SQL s" t14.c = t15.v2" STR:COUNT-SUB 1 T=
+   s" a union of one-table branches at a joined level joins plainly" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?w1 . { ?w1 <urn:a> ?o1 } UNION { ?o1 <urn:b> ?w1 } } }"
+   REVIEW-STORE al PAIR-SQL s" LATERAL" STR:COUNT-SUB 0 T=
+   s" a union of branches joined to a lookup meets its variable inside" T-LABEL
+   s" SELECT ?s WHERE { GRAPH <urn:g0> { ?s <urn:t> ?k } FILTER NOT EXISTS { GRAPH <urn:g0> { ?s <urn:c> ?w } { GRAPH <urn:g0> { ?w <urn:a> ?x } } UNION { { GRAPH <urn:g0> { ?w <urn:a> ?f } } UNION { GRAPH <urn:g0> { ?w <urn:b> ?f } } { GRAPH <urn:g1> { ?f <urn:p> ?y } } UNION { GRAPH <urn:g1> { ?f <urn:q> ?y } } FILTER(?y != ?k) } } }"
+   SCAN-LOOKUP al PAIR-SQL s" .c1 = t7.v4 AND " STR:COUNT-SUB 2 T= ;
 
 \ In a star of source unions each later CTE reads `alias.*` of the arms table
 \ before it, all under the first's alias, till its columns pass twice r's.
@@ -12016,7 +12055,9 @@ private
    [: TEST-DOCUMENT-ORDER ;] ARENA:WITH [: TEST-SLICED-ORDER ;] ARENA:WITH
    [: TEST-DISTINCT-GROUPED ;] ARENA:WITH
    [: TEST-DISTINCT-CLOSED ;] ARENA:WITH
-   [: TEST-UNION-ARMS ;] ARENA:WITH [: TEST-GRAPH-ARMS ;] ARENA:WITH
+   [: TEST-UNION-ARMS ;] ARENA:WITH [: TEST-UNION-LATERAL ;] ARENA:WITH
+   [: TEST-UNION-PROBES ;] ARENA:WITH
+   [: TEST-GRAPH-ARMS ;] ARENA:WITH
    [: TEST-GRAPH-ARMED-EARLY ;] ARENA:WITH
    [: TEST-GRAPH-BRANCH-ARMS ;] ARENA:WITH [: TEST-UNION-ONCE ;] ARENA:WITH
    [: TEST-GRAPH-CHAIN ;] ARENA:WITH [: TEST-GRAPH-NEST-ARMS ;] ARENA:WITH

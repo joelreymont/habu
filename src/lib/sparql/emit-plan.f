@@ -562,6 +562,10 @@ STRUCTURE own-join DERIVE addr
 \ Whether an index serves `=` on sql, as on a bare column its store indexes.
 : BINDING-INDEXED? ( ^binding -- bool ) BINDING-FLAGS 512 FLAG? ;
 : BINDING-INDEXED! ( bool ^binding -- ) BINDING-FLAGS 512 FLAG! ;
+\ Whether sql reads a table past an OFFSET 0 fence, which no `=` written
+\ outside the fence reaches.
+: BINDING-FENCED? ( ^binding -- bool ) BINDING-FLAGS 1024 FLAG? ;
+: BINDING-FENCED! ( bool ^binding -- ) BINDING-FLAGS 1024 FLAG! ;
 \ Whether b's value may be named where read twice: a lateral evaluates it on
 \ every row, so one that can raise is not.
 : NAMEABLE? ( ^binding -- bool )

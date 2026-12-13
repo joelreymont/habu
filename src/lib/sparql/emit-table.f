@@ -1698,6 +1698,7 @@ STRUCTURE chain DERIVE addr
       r met NULLABLE:SOME? g f <> or
       if s"  CROSS JOIN LATERAL " else s"  CROSS JOIN " then
       +JOIN n r +TABLES  from r RELATION-FROM @ alias +AS-OF
+      g f <>
    else
       \ +GATED writes the table once more for each gate.
       plan reads gates VEC:COUNT * COUNT-READS
@@ -1707,12 +1708,14 @@ STRUCTURE chain DERIVE addr
       fence ok and if plan strict plan alias OK-TEST +NAMED then
       plan r RELATION-FROM @ x last alias strict gates fence +GATED
       plan where strict +READS
-   then
+      false
+   then {: wrapped:bool :}
    plan PLAN-COLUMN @ {: b:^ :}
    cols VEC:COUNT 0<> if plan scope FINDER else NULLABLE:NONE then {: f :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
       plan b alias c SET-COLUMN
+      fence select nests and wrapped and or b BINDING-FENCED? or b BINDING-FENCED!
       c BINDING-VAR @ {: var:n :}
       plan f scope var FIND-BY {: k:n :}
       i gated VEC:COUNT < if gated i VEC:AT @ else false then

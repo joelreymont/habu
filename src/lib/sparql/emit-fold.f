@@ -188,14 +188,27 @@
 \ `=` to a constant, sameTerm to an untyped one or IN constants, as a
 \ one-variable VALUES becomes. A union of one kept branch is no UNION ALL and
 \ stays a derived table.
-\ A union of groups that is no CTE, a column of which binds maybe a variable
-\ the bindings so far bind always, where its arms meet no row of a kept
-\ level, joins LATERAL and ungated: each branch binding the variable meets
+\ A union of groups that is no CTE, where its arms meet no row of a kept
+\ level, joins LATERAL and ungated where a column of it binds a variable
+\ the bindings so far bind always, and binds it maybe, or always at a column
+\ an index serves in each branch with no given end, no branch reading it
+\ behind a fence and not every branch reading a variable the substitution
+\ binds always, where the level runs per outer row or a branch joins two or
+\ more tables: each branch binding the variable meets
 \ that binding in its own WHERE, by `=` where it binds it always, else by
 \ `IS NULL OR`, which PostgreSQL pushes into a union in the branch but tests
 \ above an OPTIONAL's LEFT JOIN; a branch leaving it unbound keeps its rows.
-\ Met in the group's WHERE, `IS NULL OR` reads the whole union. The lateral
-\ runs every branch again for each row so far; a CTE runs each once.
+\ Met in the group's WHERE, `IS NULL OR` reads the whole union, and so does
+\ `=`, which PostgreSQL pushes into no branch it plans as a subquery, such
+\ as one joining two tables. The lateral runs every branch again for each
+\ row so far; a CTE runs each once. Of an always column it pays only where
+\ `=` probes the index there: PostgreSQL pushes a given end into each branch
+\ already; past a fence's OFFSET 0, `=` leaves the fenced table scanned
+\ whole for each row; a union whose every branch meets the outer row is
+\ found by it, once per outer row, and hashed against the rows so far, but
+\ a branch that does not is read whole for each outer row; and a union of
+\ one-table branches at a level PostgreSQL joins it flattens, probing or
+\ hashing each branch as it plans best, where the lateral rules out a hash.
 \
 \ A group of two or more items, compiled with the enclosing items so far
 \ and holding a union that is no rows union or an OPTIONAL that joins by
@@ -489,45 +502,110 @@ private
       x FIX-NEXT @
    repeat drop false ;
 
-\ Whether a BIND, a one-row VALUES of the group's items or a group FILTER
-\ equality fixes a variable of cols to a constant, as NARROW's fixes do.
-: FIXED-COLUMN? ( ^plan ^VEC:vector<binding> -- bool )
-   {: plan cols:^ :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan plan TOP-LEVEL LEVEL-ITEMS @ NULLABLE:NONE plan GROUP-FILTERS FIXES
-   {: fx:^ :}
-   false cols VEC:COUNT 0 ?do
-      plan fx cols i VEC:AT BINDING-VAR @ FIXED-TERM?
-      if drop true leave then
-   loop work mark ARENA:CUT ;
+\ Whether var has a given end: r binds it always to a known term, or a
+\ BIND, a one-row VALUES or a FILTER of the group fixes it to constants.
+: GIVEN-VAR? ( ^plan ^fixes n ^relation -- bool )
+   {: plan fx:^ var:n r:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :} bs var FIND-VAR {: k:n :}
+   k -1 > if bs k VEC:AT KNOWN-ALWAYS? if true exit then then
+   plan var FILTER-FIXED? if true exit then
+   plan fx var FIXED-TERM? ;
 
-\ Whether union columns cols have a given end: r binds a column's variable
-\ always to a known term, or the group or a group FILTER fixes it to constants.
-: GIVEN-COLUMN? ( ^plan ^VEC:vector<binding> ^relation -- bool )
-   {: plan cols:^ r:^ :}
-   plan cols FIXED-COLUMN? if true exit then
-   cols r RELATION-BINDINGS @ KNOWN-END? if true exit then
-   cols VEC:COUNT 0 ?do plan cols i VEC:AT BINDING-VAR @ FILTER-FIXED? if true unloop exit then loop false ;
+\ Whether a column of union columns cols has a given end.
+: GIVEN-COLUMN? ( ^plan ^fixes ^VEC:vector<binding> ^relation -- bool )
+   {: plan fx:^ cols:^ r:^ :}
+   false cols VEC:COUNT 0 ?do
+      plan fx cols i VEC:AT BINDING-VAR @ r GIVEN-VAR? if drop true leave then
+   loop ;
 
 \ Whether the group union of columns cols, folded into r, is row-free, in
 \ no walk's steps and has no given end, as the header's rule asks.
-: FOLD-ONCE? ( ^plan ^VEC:vector<binding> ^relation -- bool )
-   {: plan cols:^ r:^ :}
+: FOLD-ONCE? ( ^plan ^fixes ^VEC:vector<binding> ^relation -- bool )
+   {: plan fx:^ cols:^ r:^ :}
    plan ROW-FREE? 0= if false exit then
    plan IN-STEPS? if false exit then
-   plan cols r GIVEN-COLUMN? 0= ;
+   plan fx cols r GIVEN-COLUMN? 0= ;
 
-\ MET-LAYER of the columns of kept branches b that bind their variable maybe;
-\ none for a source union's.
-: PUSHED ( ^plan ^branches ^VEC:vector<binding> ^relation -- nullable<layer> )
-   {: plan b:^ cols:^ r:^ :}
+\ Whether no kept branch of bs reads its binding of var behind a fence.
+: UNFENCED? ( ^VEC:vector<relation> n -- bool )
+   {: bs:^ var:n :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT RELATION-BINDINGS @ {: xs:^ :} xs var FIND-VAR {: k:n :}
+      k -1 > if xs k VEC:AT BINDING-FENCED? if false unloop exit then then
+   loop true ;
+
+\ Whether every branch of union node reads variable var.
+: EVERY-READ? ( ^plan n n -- bool )
+   {: plan node:n var:n :}
+   plan TREE node NODE-K N-UNION = if
+      plan plan TREE node NODE-A@ var RECURSE
+      plan plan TREE node NODE-B@ var RECURSE and exit
+   then
+   plan node var NODE-READ-COUNT 0<> ;
+
+\ Whether every branch of union item it reads a variable the substitution
+\ binds always.
+: MEETS-OUTER? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   plan PLAN-OUTER @ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: l:^ :} l LAYER-BINDINGS @ {: bs:^ :}
+            bs VEC:COUNT 0 ?do
+               bs i VEC:AT {: x:^ :}
+               x BINDING-ALWAYS? if
+                  plan it ITEM-NODE @ x BINDING-VAR @ EVERY-READ?
+                  if true unloop exit then
+               then
+            loop l LAYER-UNDER @ true
+         ENDOF
+      ;MATCH
+   while repeat drop false ;
+
+\ Whether always column c of kept branches bs, folded into r, is probed in
+\ each branch met inside: indexed, with no given end and unfenced.
+: PROBED-COLUMN? ( ^plan ^fixes ^VEC:vector<relation> ^binding ^relation
+      -- bool )
+   {: plan fx:^ bs:^ c:^ r:^ :}
+   c INDEX-SERVES? 0= if false exit then
+   c BINDING-VAR @ {: var:n :}
+   plan fx var r GIVEN-VAR? if false exit then
+   bs var UNFENCED? ;
+
+\ Valid until the next push.
+: UNDER-LEVEL ( ^plan -- ^level ) PLAN-LEVELS @ dup VEC:COUNT 2 - VEC:AT ;
+
+\ Whether the run's level runs once per outer row: a kept EXISTS or a
+\ MINUS.
+: PER-ROW? ( ^plan -- bool )
+   dup PLAN-LEVELS @ VEC:COUNT 2 < if drop false exit then
+   UNDER-LEVEL LEVEL-KIND @ dup EDGE-EXISTS EDGE-EQ swap EDGE-MINUS EDGE-EQ
+   or ;
+
+\ Whether a kept branch of bs joins two or more FROM items.
+: JOINED-BRANCH? ( ^VEC:vector<relation> -- bool )
+   {: bs:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT RELATION-JOINED? if true unloop exit then
+   loop false ;
+
+\ MET-LAYER of the columns of kept branches b that bind their variable maybe
+\ or that the header's rule probes; none for a source union's.
+: PUSHED ( ^plan ^fixes ^item ^branches ^VEC:vector<binding> ^relation
+      -- nullable<layer> )
+   {: plan fx:^ it:^ b:^ cols:^ r:^ :}
    b BRANCHES-SOURCE @ MATCH branch-source
-      kept OF drop ENDOF
+      kept OF ENDOF
       item OF drop NULLABLE:NONE exit ENDOF
-   ;MATCH
+   ;MATCH {: bs:^ :}
+   plan it MEETS-OUTER? 0=
+   plan PER-ROW? bs JOINED-BRANCH? or and {: probes:bool :}
    plan WORK-AL 0 BINDINGS-IN {: ms:^ :}
    cols VEC:COUNT 0 ?do
-      cols i VEC:AT {: c:^ :} c BINDING-ALWAYS? 0= if c ms COPY-BINDING then
+      cols i VEC:AT {: c:^ :}
+      c BINDING-ALWAYS? 0= if true
+      else probes if plan fx bs c r PROBED-COLUMN? else false then then
+      if c ms COPY-BINDING then
    loop plan ms r MET-LAYER ;
 
 \ Adds to branch kr's WHERE that its binding of each variable of ps meets ps's.
@@ -563,10 +641,13 @@ private
 \ where BRANCHES-READ?, LATERAL where PUSHED, else a CTE where ONCE?, ungated.
 : GROUP-UNION-STEP ( ^plan ^item ^branches ^VEC:vector<binding> ^relation -- )
    {: plan it:^ b:^ cols:^ r:^ :}
-   plan cols r FOLD-ONCE? b BRANCHES-ONCE !
+   plan plan TOP-LEVEL LEVEL-ITEMS @ NULLABLE:NONE plan GROUP-FILTERS FIXES
+   {: fx:^ :}
+   plan fx cols r FOLD-ONCE? b BRANCHES-ONCE !
    plan it BRANCHES-READ? if b cols r UNJOINED exit then
    plan b cols r IN-ARMS? {: in:bool :}
-   in b ONCE? or if NULLABLE:NONE else plan b cols r PUSHED then {: pushed :}
+   in b ONCE? or if NULLABLE:NONE else plan fx it b cols r PUSHED then
+   {: pushed :}
    pushed NULLABLE:SOME? {: push:bool :}
    plan ADDED-CTES {: added:n :}
    plan NEW-SQL {: t:^ :}
@@ -2302,6 +2383,7 @@ STRUCTURE fence DERIVE addr
    plan NAMING-ALIAS {: alias:str :}
    plan kept alias +KEPT-FENCE
    plan r own scope VEC:COUNT base - t alias +LATERAL-SELECT
+   own VEC:COUNT 0 ?do true own i VEC:AT @ BINDING-FENCED! loop
    work mark ARENA:CUT rg END-REGION ;
 
 \ f's open fence joins its group, or r where none is open.
@@ -3484,9 +3566,6 @@ STRUCTURE ranking DERIVE addr
    n per * it ITEM-READS !
    plan n 1- per * COUNT-READS ;
 
-\ Valid until the next push.
-: UNDER-LEVEL ( ^plan -- ^level ) PLAN-LEVELS @ dup VEC:COUNT 2 - VEC:AT ;
-
 \ The walk whose pairs the level under the top compiles.
 : STEPS-WALK ( ^plan -- nullable<walk> ) UNDER-LEVEL LEVEL-WALK @ ;
 
@@ -3694,13 +3773,6 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    to at 1+ ?do
       items i VEC:AT WALK-ITEM? walk xor if i unloop exit then
    loop to ;
-
-\ Whether the run's level runs once per outer row: a kept EXISTS or a
-\ MINUS.
-: PER-ROW? ( ^plan -- bool )
-   dup PLAN-LEVELS @ VEC:COUNT 2 < if drop false exit then
-   UNDER-LEVEL LEVEL-KIND @ dup EDGE-EXISTS EDGE-EQ swap EDGE-MINUS EDGE-EQ
-   or ;
 
 \ Whether the item is a grouped sub-SELECT, live and not volatile, that
 \ reads no outer row.
