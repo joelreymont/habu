@@ -1058,7 +1058,7 @@ EXPORT POINTER-STORAGE:PERSISTED-OPTION-CELL
 \ A saved program starts with none: the planes and TV-CAP are scratch, so
 \ TV-ENSURE maps the arena on first use.
 1280 constant MAXTV-INIT
-27 constant TV-PLANES
+28 constant TV-PLANES
 $7FFFFFFFFFFFFFFF TV-PLANES CELL * / constant TV-MAX-CAP
 variable TV-CAP   TV-CAP scratch-cell-mark   0 TV-CAP !
 : MAXTV ( -- n ) TV-CAP @ ;
@@ -1089,6 +1089,8 @@ TABLE-BASE EC-LET-P
 TABLE-BASE TVT-AT-P
 \ The OLDR-GEN of the latest REACH-OLD that reached the var or row id.
 TABLE-BASE OLDR-P
+\ The NW-GEN of the latest NEWEST* epoch that found the var or row id unbound.
+TABLE-BASE NWR-P
 \ A type or row var's newest place (MK-PLACE) plus one, 0 for none.
 TABLE-BASE TVL-P  TABLE-BASE RVL-P
 
@@ -1127,6 +1129,7 @@ TABLE-BASE TVL-P  TABLE-BASE RVL-P
    base cap 23 TV-PLANE TVT-AT-P !
    base cap 24 TV-PLANE OLDR-P !
    base cap 25 TV-PLANE TVL-P !      base cap 26 TV-PLANE RVL-P !
+   base cap 27 TV-PLANE NWR-P !
    cap TV-CAP ! ;
 
 
@@ -1169,6 +1172,7 @@ TABLE-BASE TVL-P  TABLE-BASE RVL-P
 : TVP ( -- ^n ) TV-READY TVP-P @ ;
 : TVT-AT ( -- ^n ) TV-READY TVT-AT-P @ ;
 : OLDR ( -- ^n ) TV-READY OLDR-P @ ;
+: NWR ( -- ^n ) TV-READY NWR-P @ ;
 : QCON-IDS ( -- ^n ) TV-READY QCON-IDS-P @ ;
 : QCON-KINDS ( -- ^n ) TV-READY QCON-KINDS-P @ ;
 : QCON-RIDS ( -- ^n ) TV-READY QCON-RIDS-P @ ;
@@ -4764,19 +4768,26 @@ variable VARS-KEPT    \ whether KEEP-QUOTS* also marks each plain type variable 
 
 SCRATCH{
 variable NW-GEN     \ the epoch the answers QXNW and PARAMNW keep hold at; 0 before the first
-variable NW-TOP     \ the newest variable an answer kept this epoch holds; -1 for none
 variable NW-TRAIL   \ the trail height up to which the epoch's binds are read
 variable NW-LINKS   \ LINK-GEN as the epoch began
 }SCRATCH
-\ Whether this epoch's NEWEST* answers stand: LINK-GEN unmoved and no bind since of a variable as old as
-\ the newest they hold, as only such a bind can link a term they read to a newer variable.
+\ Whether this epoch's NEWEST* answers stand: LINK-GEN unmoved, and no bind since of a variable one
+\ found unbound (NWR) nor open of a quotation one read, the only ways a term they read gains a newer one.
 : NEWEST-STANDS? ( -- bool )
    NW-GEN @ 0=  NW-LINKS @ LINK-GEN @ <> or  TRAIL-N @ NW-TRAIL @ < or IF RES-FALSE EXIT THEN
    TRAIL-N @ NW-TRAIL @ ?do
       i cells TRAIL + @ {: e:n :}
-      e 15 and 2 <  e 4 rshift NW-TOP @ <= and IF RES-FALSE unloop EXIT THEN
+      e 15 and 2 <  IF e 4 rshift cells NWR + @ NW-GEN @ = IF RES-FALSE unloop EXIT THEN THEN
+      \ A row an open rewrote (OPEN-CELL!): cell k / 9 of the open cells, quotation k / 72's.
+      e 15 and 9 = IF
+         e 4 rshift 4 - {: k:n :}
+         k 0 >=  k 9 mod 6 = and  k 9 / 8 mod 4 < and IF
+            k 72 / 2 * cells QXNW + cell+ @ NW-GEN @ = IF RES-FALSE unloop EXIT THEN
+         THEN
+      THEN
    loop
    TRAIL-N @ NW-TRAIL !  RES-TRUE ;
+: NW-FOUND ( n -- ) NW-GEN @ swap cells NWR + ! ;
 : NW-CELL ( n -- ^n ) {: x:n :}
    x TAG T-QUOT = IF x PAY 2 * cells QXNW + EXIT THEN
    x PAY 2 * cells PARAMNW + ;
@@ -4787,11 +4798,15 @@ variable NW-LINKS   \ LINK-GEN as the epoch began
       dup P>REST RECURSE  swap P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER  max EXIT
    THEN
    dup STALE-ROW? IF STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   dup ISROW IF PAY EXIT THEN drop
+   dup ISROW IF PAY dup NW-FOUND EXIT THEN drop
    t T-RES {: x:n :}
-   x TAG T-VAR = IF x PAY EXIT THEN
+   x TAG T-VAR = IF x PAY dup NW-FOUND EXIT THEN
    x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-SCOPE = IF
+      x SCOPE-PARENT@ TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x SCOPE-SECOND@ TWALK-DEEPER RECURSE TWALK-SHALLOWER max EXIT
+   THEN
    x TAG T-FORALL = IF
       x F>PARENT TWALK-DEEPER RECURSE TWALK-SHALLOWER
       x F>SECOND TWALK-DEEPER RECURSE TWALK-SHALLOWER max
@@ -4807,11 +4822,11 @@ variable NW-LINKS   \ LINK-GEN as the epoch began
    ELSE
       -1  x PARAM>ARGC 0 ?do x i PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER max loop
    THEN
-   dup x NW-CELL !  NW-GEN @ x NW-CELL cell+ !  dup NW-TOP @ max NW-TOP ! ;
+   dup x NW-CELL !  NW-GEN @ x NW-CELL cell+ ! ;
 \ NEWEST* of quotation x, in a new epoch once the last no longer stands.
 : NEWEST ( n -- n )
    NEWEST-STANDS? 0= IF
-      1 NW-GEN +!  -1 NW-TOP !  LINK-GEN @ NW-LINKS !  TRAIL-N @ NW-TRAIL !
+      1 NW-GEN +!  LINK-GEN @ NW-LINKS !  TRAIL-N @ NW-TRAIL !
    THEN
    NEWEST* ;
 
@@ -8742,6 +8757,11 @@ Q-OPEN-INSTALL
    JOIN-KIND? IF RES-FALSE EXIT THEN
    t T-RES TAG T-QUOT = ;
 
+\ TY-OCC? of var id in t, with no walk where the newest variable t holds (NEWEST) is older than id.
+: BIND-OCC? ( n n -- bool ) {: id:n t:n :}
+   TWALK-RESET  t NEWEST id < IF RES-FALSE EXIT THEN
+   id t TY-OCC? ;
+
 \ The variable takes chain end e, to follow its later moves; with a place before e, the
 \ variable bound to that place.
 : U-BIND ( n n bool -- ) {: a:n b:n first:bool :}
@@ -8752,7 +8772,7 @@ Q-OPEN-INSTALL
    c 0 <> IF
       \ Through a POL-JOIN place the variable is the join's other value: no block the pair ties.
       side JOIN-WAITS? IF c BLOCK-OWN THEN
-      id c TY-OCC? IF x y U-FAIL EXIT THEN
+      id c BIND-OCC? IF x y U-FAIL EXIT THEN
       id c RAW-BLOCK? IF x y U-FAIL EXIT THEN
       c id mask TV-TAKE
       UOK @ IF  t T-RES ISVAR IF id t T-RES PAY TVS-JOIN THEN  a b PAIR THEN EXIT
@@ -8762,7 +8782,7 @@ Q-OPEN-INSTALL
       t T-RES dir OWN-TERM {: own:n :}
       dir 1 = IF own BLOCK-OWN THEN
       own t T-RES dir OWN-FLOW
-      id own TY-OCC? IF x y U-FAIL EXIT THEN
+      id own BIND-OCC? IF x y U-FAIL EXIT THEN
       id own RAW-BLOCK? IF x y U-FAIL EXIT THEN
       own id mask TV-TAKE EXIT
    THEN
@@ -8770,13 +8790,13 @@ Q-OPEN-INSTALL
    moves IF t T-VAR-END ELSE t WAIT-NODE THEN {: u:n :}
    moves IF u t T-BIND-END = ELSE RES-FALSE THEN {: end:bool :}
    t T-RES  end IF u PAY TV-HOW  u PAY TV-UNLINK ELSE 0 THEN {: ty:n how:n :}
-   id u TY-OCC? IF x y U-FAIL ELSE
+   id u BIND-OCC? IF x y U-FAIL ELSE
    id u RAW-BLOCK? IF x y U-FAIL ELSE
       u id mask TV-BIND  t T-RES ISVAR IF id t T-RES PAY TVS-JOIN THEN
    THEN THEN
    end 0= IF EXIT THEN
    u PAY {: e:n :}
-   e ty TY-OCC? IF x y U-FAIL EXIT THEN
+   e ty BIND-OCC? IF x y U-FAIL EXIT THEN
    e ty RAW-BLOCK? IF x y U-FAIL EXIT THEN
    ty e 0 TV-HOLD!  how e cells TVP + ARENA-CELL! ;
 
@@ -8938,10 +8958,11 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
       pol swap POL-THROUGH RECURSE or
    loop ;
 
-\ The polarities var id, unbound meanwhile, has in the callee's outputs.
+\ The polarities var id, unbound meanwhile, has in the callee's outputs. The link comes back
+\ untrailed, so an answer kept meanwhile (NEWEST, RENEWS?) that read id unbound stands no more.
 : OUT-POL ( n -- n ) {: id:n :}
    id TV-LINK {: was:n :}  0 id cells TVT + !  CALL-RET @ id VAR-KEEP TY-POL
-   was id cells TVT + ! ;
+   was id cells TVT + !  LINKS-MOVED ;
 
 \ Sets var id's turn bit, trailed.
 : TV-TURN! ( n n -- ) {: id:n bit:n :}
