@@ -1,7 +1,7 @@
 \ perf-test.f - PERF:INSTRUCTIONS on Linux: twice the work counts twice the
 \ instructions, a count leaves the thread's CPUs as they were, and a run
 \ moved onto the first CPU of each core PMU counts its work on each. A host
-\ that permits no counter is reported and not checked.
+\ with no usable CPU PMU reports whether it is absent or access is denied.
 \ Run: bin/hb --load src/lib/perf-test.f
 
 HB-TARGET-LINUX? ?TARGET
@@ -100,8 +100,12 @@ public
 : MAIN ( -- )
    T-RESET
    [: [: SPIN ;] COUNT ;] catch {: code:n :}
+   code PERF:E-PMU = if
+      drop s" perf-test: no CPU PMU; hardware assertions require one" type cr
+      exit
+   then
    code PERF:E-DENIED = if
-      drop s" perf-test: the host permits no counter, not checked" type cr
+      drop s" perf-test: the host denies access to the CPU PMU; hardware assertions require it" type cr
       exit
    then
    code 0<> if drop code throw then
