@@ -71,6 +71,9 @@ DYNAMIC-BUFFER TOKEN-LOST n            \ the family of a width its token lost (-
 DYNAMIC-BUFFER BODIES u8
 variable BODIES-N
 variable TOKENS                        \ the tokens laid
+\ The tokens each TOKEN- array has room for. Scratch, as the arrays' capacity
+\ is, so a written image or program holds 0 and reserves again.
+SCRATCH-VARIABLE TOKEN-CAP
 variable SPLIT                       \ a does> definer's `does>` token, or -1
 -1 constant K-NONE                   \ a token the checker filed no event for: the `does>`
 -2 constant NO-LOSS                  \ a token that lost no width
@@ -3294,12 +3297,19 @@ TYPED-VARIABLE SCAN-TXT str SCRATCH-ONLY \ the text the scan reads
 variable SCAN-BASE                   \ its offset in the definition's text
 variable SCAN-LO                     \ the ordinal of its first token
 
+\ Room for m tokens in every TOKEN- array, doubling so a token costs one test.
+: TOKEN-ROOM ( n -- ) {: m:n :}
+   m TOKEN-CAP @ <= if exit then
+   m TOKEN-CAP @ 2 * max {: c:n :}
+   c TOKEN-OFF-RESERVE  c TOKEN-LEN-RESERVE  c TOKEN-KIND-RESERVE
+   c TOKEN-A0-RESERVE  c TOKEN-A1-RESERVE  c TOKEN-U-RESERVE
+   c TOKEN-AT-RESERVE  c TOKEN-LOST-RESERVE
+   c TOKEN-CAP ! ;
+
 : LAY-TOKEN ( n n -- n ) {: off:n u:n :}
    TOKENS @ {: k:n :}
    k 1+ {: m:n :}
-   m TOKEN-OFF-RESERVE  m TOKEN-LEN-RESERVE  m TOKEN-KIND-RESERVE
-   m TOKEN-A0-RESERVE  m TOKEN-A1-RESERVE  m TOKEN-U-RESERVE
-   m TOKEN-AT-RESERVE  m TOKEN-LOST-RESERVE
+   m TOKEN-ROOM
    off k TOKEN-OFF !  u k TOKEN-LEN !  K-NONE k TOKEN-KIND !
    0 k TOKEN-A0 !  0 k TOKEN-A1 !  0 k TOKEN-U !
    -1 k TOKEN-AT !  NO-LOSS k TOKEN-LOST !
