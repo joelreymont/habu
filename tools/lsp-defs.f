@@ -451,7 +451,7 @@ private
    else
       PKG-AT PKG-U rot BYTES-DOWN NAME-AT NAME-U rot BYTES-DOWN
    then
-   BYTES @ swap VEC:RESIZE ;
+   BYTES @ swap VEC:RESIZE-N ;
 
 \ The visit of the declaration the line states, -1 unless it states a whole
 \ identity: a visit, a name, a package, empty for a global, and a
@@ -614,7 +614,7 @@ private
 
 : FILE-LINE ( -- )
    LINE-SOURCE
-   BYTES @ LINE-AT @ VEC:RESIZE
+   BYTES @ LINE-AT @ VEC:RESIZE-N
    FILE$ GROUP-AT STAMP-KEEP ;
 
 \ The line's use, last of this check's, with the identity of the
@@ -752,7 +752,7 @@ private
    dg negate GROUP-N +!
    dr negate REC-N +!
    dd negate DECL-N +!
-   BYTES @ BYTES-N dt - VEC:RESIZE
+   BYTES @ BYTES-N dt - VEC:RESIZE-N
    GROUP-N @ g0 ?do i dr dt GROUP-DOWN loop
    REC-N @ r0 ?do i dr dt REC-DOWN loop
    DECL-N @ d0 ?do i dg dt DECL-DOWN loop

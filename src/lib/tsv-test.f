@@ -157,7 +157,7 @@ TYPED-VARIABLE FIELDS ^VEC:vector<str>
 : CUT ( -- )
    OUT @ VEC:BYTES {: s:str :}
    s STR:DATA s STR:LEN 2 - + c@ STR:LF = if exit then
-   2 PROP:RND% 0<> if OUT @ s STR:LEN 1- VEC:RESIZE then ;
+   2 PROP:RND% 0<> if OUT @ s STR:LEN 1- VEC:RESIZE-N then ;
 
 \ Draws a text into OUT, its rows' transcript into WANT; answers its header.
 : DRAW-TEXT ( -- str )
@@ -195,7 +195,7 @@ TYPED-VARIABLE FIELDS ^VEC:vector<str>
 : USED ( -- ^VEC:vector<u8> )
    HEAP:WIPING 0 [type] u8 VEC:NEW {: v:^ :}
    64 PROP:RND% {: k:n :}
-   s" holding " k PROP:NOTE-N  v k VEC:RESIZE  v ;
+   s" holding " k PROP:NOTE-N  v k VEC:RESIZE-N  v ;
 
 : ROUND-TRIP-OK? ( -- bool )
    DRAW-TEXT {: head:str :}

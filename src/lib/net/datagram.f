@@ -70,10 +70,10 @@ HB-TARGET-LINUX? [if]
 : TRY ( n ^VEC:vector<u8> n ^u8 ^u8 -- n errno )
    {: fd:n v:^ most:n from from-len :}
    v VEC:COUNT {: old:n :}
-   fd v most VEC:EXTEND SPAN:$ RECEIVE-FLAGS from from-len
+   fd v most VEC:EXTEND-N SPAN:$ RECEIVE-FLAGS from from-len
    OS-SOCKET:RECEIVE-FROM
    LAST-ERROR {: got:n error:errno :}
-   v old got 0 max most min + VEC:RESIZE
+   v old got 0 max most min + VEC:RESIZE-N
    got error ;
 [then]
 
@@ -95,7 +95,7 @@ HB-TARGET-LINUX? 0= [if]
 \ Winsock's EMSGSIZE. The room is reserved first, so the append cannot throw.
 : TRY ( n ^VEC:vector<u8> n ^u8 ^u8 -- n errno )
    {: fd:n v:^ most:n from from-len :}
-   v  v VEC:COUNT most +  VEC:RESERVE
+   v  v VEC:COUNT most +  VEC:RESERVE-N
    OPTION-VALUE LE:U32@ {: size:n :}
    size MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES {: buf:^ extent:NUM:alloc-byte-len :}
    fd buf size >str OS-SOCKET:MSG-DONTWAIT from from-len

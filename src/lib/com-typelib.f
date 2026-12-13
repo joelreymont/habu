@@ -223,9 +223,9 @@ CAST: >FOREIGN ( n -- ^u8 )
    p 40 + LE:U32@ t COM-TYPE:SIZE !
    p 54 + LE:U16@ t COM-TYPE:VFT !
    p ATTR-FLAGS t COM-TYPE:FLAGS !
-   a ARENA:ALLOCATOR p 48 + LE:U16@ [type] func VEC:NEW t COM-TYPE:FUNCS !
-   a ARENA:ALLOCATOR p 50 + LE:U16@ [type] var VEC:NEW t COM-TYPE:VARS !
-   a ARENA:ALLOCATOR p 52 + LE:U16@ [type] str VEC:NEW t COM-TYPE:BASES ! ;
+   a ARENA:ALLOCATOR p 48 + LE:U16@ [type] func VEC:NEW-N t COM-TYPE:FUNCS !
+   a ARENA:ALLOCATOR p 50 + LE:U16@ [type] var VEC:NEW-N t COM-TYPE:VARS !
+   a ARENA:ALLOCATOR p 52 + LE:U16@ [type] str VEC:NEW-N t COM-TYPE:BASES ! ;
 
 : READ-ATTR ( ^ARENA:arena ^ARENA:arena unknown ^type -- )
    {: a:^ w:^ ti:unknown t:^ :}
@@ -278,7 +278,7 @@ CAST: >FOREIGN ( n -- ^u8 )
    id f COM-FUNC:ID !
    fd 40 + LE:U16@ f COM-FUNC:OFFSET !
    fd 28 + LE:U32@ f COM-FUNC:INVOKE !
-   a ARENA:ALLOCATOR fd 36 + LE:U16@ [type] param VEC:NEW {: v:^ :}
+   a ARENA:ALLOCATOR fd 36 + LE:U16@ [type] param VEC:NEW-N {: v:^ :}
    v f COM-FUNC:PARAMS !
    a w ti id v FUNC-NAMES f COM-FUNC:NAME !
    a w ti fd 48 + READ-DESC f COM-FUNC:RESULT !

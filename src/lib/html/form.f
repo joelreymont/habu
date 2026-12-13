@@ -372,7 +372,7 @@ ARENA SUBMISSIONS submission
    raw STR:TRIM [: ADDRESS-BREAK? ;] s WITHOUT {: r:str :}
    r SLASHED
    s WRITTEN {: v:^ :}
-   v base STR:LEN r STR:LEN + 1+ VEC:EXTEND {: room :}
+   v base STR:LEN r STR:LEN + 1+ VEC:EXTEND-N {: room :}
    base r room URI:RESOLVE {: k:n :}
    v VEC:BYTES 0 k STR:SLICE ;
 
@@ -410,7 +410,7 @@ ARENA SUBMISSIONS submission
 : ENCODED ( str ^submission ^VEC:vector<u8> -- )
    {: raw:str s:^ out:^ :}
    raw s CRLF {: t:str :}
-   t  out t URI:FORM-LEN VEC:EXTEND  URI:FORM-ENCODE drop ;
+   t  out t URI:FORM-LEN VEC:EXTEND-N  URI:FORM-ENCODE drop ;
 
 : BODY ( ^submission ^VEC:vector<u8> -- )
    {: s:^ out:^ :}

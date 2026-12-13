@@ -12,10 +12,10 @@
 \ INSTRUCTIONS pins nothing: it opens the calling thread's counter on every
 \ directory holding `cpus`, else on `cpu`, runs a quotation and sums what
 \ each counted while the thread ran on its cores.
-\ Each failure but E-DENIED is logged with its errno, or the text that
-\ failed, before it throws; E-DENIED, a counter the kernel does not permit
-\ (EACCES or EPERM), states its errno on the throw and is not logged, so a
-\ caller can run without one.
+\ Expected capability results are not logged: E-PMU means no CPU PMU exists
+\ and E-DENIED means access to the counter was refused (EACCES or EPERM).
+\ Both state the cause on the throw so a caller can run without a counter.
+\ Other failures are logged with their errno or the text that failed.
 \ STORAGE CLASS. CALLER-OWNED: a mask, a path, perf_event_attr, each
 \ count COUNTED reads and INSTRUCTIONS's counters live in the caller's arena,
 \ so tasks read counters at once.
@@ -77,6 +77,17 @@ $64 constant FLAGS
       text LOG:TEXT+ LOG:;LINE
    code throw ;
 
+: NO-PMU ( -- )
+   REASON:OPEN DEVICES$ REASON:APPEND s" : no CPU PMU" REASON:APPEND
+   E-PMU REASON:STOP ;
+
+\ A Linux guest can have no event-source directory, or a directory with only
+\ non-core events. Both lack a CPU PMU. Other listing errors stay hard.
+: EACH-DEVICE ( [ str -- ] -- ) {: q :}
+   [: DEVICES$ q FS-LIST:EACH ;] catch {: code:n :}
+   code FS-LIST:E-OPEN = FS:ERRNO FS:ENOENT = and if NO-PMU then
+   code 0<> if code throw then ;
+
 : ERRNO-FAILED ( str n n -- )
    {: what:str err:n code:n :}
    what err FS:ERRNO$ code FAILED ;
@@ -93,7 +104,7 @@ $64 constant FLAGS
    {: cpu:n mask:^ :}
    cpu 3 rshift {: at:n :}
    begin mask VEC:COUNT at <= while 0 mask VEC:PUSH c! repeat
-   mask at VEC:AT dup c@ 1 cpu 7 and lshift or swap c! ;
+   mask at VEC:AT dup c@ 1 cpu 7 and lshift or >U8 swap c! ;
 
 : RANGE! ( str str ^VEC:vector<u8> -- )
    {: entry:str list:str mask:^ :}
@@ -144,7 +155,7 @@ $64 constant FLAGS
    {: a:^ :}
    a ARENA:ALLOCATOR [type] str ALLOC:NEW {: found:^ :}
    s" " found !
-   DEVICES$ [: found a LISTED ;] FS-LIST:EACH
+   [: found a LISTED ;] EACH-DEVICE
    found @ ;
 
 : PMU-TYPE ( str ^ARENA:arena -- n )
@@ -192,7 +203,7 @@ public
       pid name a COUNTER exit
    then
    s" cpu" s" /type" a DEVICE FS:EXISTS? 0= if
-      DEVICES$ s" no CPU PMU" E-PMU FAILED
+      NO-PMU
    then
    pid s" cpu" a COUNTER ;
 
@@ -216,10 +227,10 @@ private
 
 : CORES-OPEN ( ^VEC:vector<n> ^ARENA:arena -- )
    {: fds:^ a:^ :}
-   DEVICES$ [: fds a CORE-OPENED ;] FS-LIST:EACH
+   [: fds a CORE-OPENED ;] EACH-DEVICE
    fds VEC:COUNT 0<> if exit then
    s" cpu" s" /type" a DEVICE FS:EXISTS? 0= if
-      DEVICES$ s" no CPU PMU" E-PMU FAILED
+      NO-PMU
    then
    0 s" cpu" a COUNTER fds VEC:PUSH ! ;
 

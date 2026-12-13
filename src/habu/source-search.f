@@ -322,11 +322,11 @@ PATH-CAP 1 + BUFFER: MARK-BUF
    s" " PART !  IN-PRIVATE SECTION ! ;
 
 : USING+ ( str -- )
-   QUAL @ STR:=CI if 1 else 0 then USING-BUF VEC:PUSH c! ;
+   QUAL @ STR:=CI if 1 else 0 then >U8 USING-BUF VEC:PUSH c! ;
 
 : USING- ( -- )
    USING-BUF VEC:COUNT {: n:n :}
-   n 0 > if USING-BUF n 1- VEC:RESIZE then ;
+   n 0 > if USING-BUF n 1- VEC:RESIZE-N then ;
 
 : USED? ( -- bool )
    USING-BUF VEC:BYTES {: s:str :}

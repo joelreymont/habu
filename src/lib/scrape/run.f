@@ -214,7 +214,7 @@ HANDLE-LOCK TASK:FACILITY-INIT
 \ The vector in the cell, made on its first use, with room for that many bytes.
 : HELD-VEC ( ^^VEC:vector<u8> n -- ^VEC:vector<u8> ) {: cell:^ cap:n :}
    cell @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] u8 VEC:NEW cell ! then
-   cell @ cap VEC:RESERVE
+   cell @ cap VEC:RESERVE-N
    cell @ ;
 
 : VEC-GONE ( ^^VEC:vector<u8> -- ) {: cell:^ :}

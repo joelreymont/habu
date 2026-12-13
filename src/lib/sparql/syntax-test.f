@@ -554,7 +554,7 @@ DOTTED-AUTHORITY
    q a b  d 0 i SUB$  pad false out REWRITE {: e:n :}
    rest d STR:LEN = if exit then
    out from e FITS? if exit then
-   out from VEC:RESIZE
+   out from VEC:RESIZE-N
    q a b  d rest FROM$  pad out RECURSE ;
 
 \ Appends q as REWRITE does with what the description d stands for: of

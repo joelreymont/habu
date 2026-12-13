@@ -275,9 +275,9 @@ STRUCTURE ctes DERIVE addr
       ;MATCH
    again ;
 
-: MARKS ( ^rel -- n )
+: MARKS ( ^rel -- u8 )
    REL-TAIL @ MATCH nullable
-      none OF 0 ENDOF
+      none OF 0 >U8 ENDOF
       some OF TAIL-MARKS c@ ENDOF
    ;MATCH ;
 
@@ -289,8 +289,8 @@ STRUCTURE ctes DERIVE addr
       some OF TAIL-MARKS c@ 0<> ENDOF
    ;MATCH ;
 
-: +MARKS ( ^rel n -- )
-   {: r:^ m:n :} r TAIL TAIL-MARKS {: a:^ :} a c@ m or a c! ;
+: +MARKS ( ^rel u8 -- )
+   {: r:^ m:u8 :} r TAIL TAIL-MARKS {: a:^ :} a c@ m or >U8 a c! ;
 
 \ Marks the rel's text as holding a subquery a source read's test runs.
 : +SELECTS ( ^rel -- ) 1 +MARKS ;

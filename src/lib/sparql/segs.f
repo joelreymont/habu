@@ -64,7 +64,7 @@ CAST: >SEGS ( ^u8 -- ^segs<t> )
 : FORK-SEGMENTS ( ^segs<t> ^ALLOC:allocator width<t> -- ^VEC:vector<^u8> )
    {: s:^ al:^ w :}
    s SEGS-SEGMENTS @ {: dir:^ :}
-   al dir VEC:COUNT [type] ^u8 VEC:NEW {: copy:^ :}
+   al dir VEC:COUNT [type] ^u8 VEC:NEW-N {: copy:^ :}
    s SEGS-COUNT @ SEG-N /mod {: rest:n full:n :}
    full 0 ?do dir i VEC:AT @ copy i VEC:AT ! loop
    rest 0<> if

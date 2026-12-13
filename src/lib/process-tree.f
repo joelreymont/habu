@@ -1409,7 +1409,7 @@ SCRATCH-VARIABLE LIVE-N
 : TEXT+ ( ^VEC:vector<u8> str -- ) {: line text:^ textu:n :}
    textu 0 ?do
       text i + c@
-      dup STR:SPACE < if drop STR:SPACE then
+      dup STR:SPACE < if drop STR:SPACE >U8 then
       line VEC:PUSH c!
    loop ;
 

@@ -437,7 +437,7 @@ HB-TARGET-WINDOWS? [if]
    at why REASON-LEN + {: end:n :}
    line at s" Windows error " PUT 2drop
    why end begin
-      1- over 10 mod [char] 0 + over line swap + c!
+      1- over 10 mod [char] 0 + >U8 over line swap + c!
       swap 10 / swap
    over 0= until 2drop end ;
 [then]
@@ -1036,6 +1036,8 @@ private
 6 constant R-FLOAT32
 7 constant R-U16
 8 constant R-U8
+9 constant R-I64
+10 constant R-ADDR
 
 \ C-REG: every argument an integer cell CALL-k passes, in registers on POSIX;
 \ the result not a float.
@@ -1377,6 +1379,8 @@ private
    s" u32" TOK-IS? if R-U32 exit then
    s" u16" TOK-IS? if R-U16 exit then
    s" u8" TOK-IS? s" char" TOK-IS? or if R-U8 exit then
+   s" i64" TOK-IS? if R-I64 exit then
+   s" addr" TOK-IS? if R-ADDR exit then
    R-VALUE ;
 
 : OUT-TOKEN ( str -- )
@@ -1859,6 +1863,9 @@ private
    {: stk:n :}
    0 SYM-BUF SYM-U @ >str CUR-LIB @ stk DECLARE-FN ;
 
+\ A declared C full-register result carries every bit, not a pointer proof.
+CAST: RESULT>ADDR ( n -- addr )
+
 \ A niche value's zero cell is none, so `some` of the returned cell reads NULL as none.
 \ No target's C ABI defines the register bits above a u8, u16 or u32 result.
 : RESULT-TAIL ( -- )
@@ -1867,7 +1874,9 @@ private
    RES-KIND @ R-I32 = if postpone >I32 exit then
    RES-KIND @ R-U32 = if postpone >U32 exit then
    RES-KIND @ R-U16 = if postpone >U16 exit then
-   RES-KIND @ R-U8 = if postpone >U8 then ;
+   RES-KIND @ R-U8 = if postpone >U8 exit then
+   RES-KIND @ R-I64 = if postpone >I64 exit then
+   RES-KIND @ R-ADDR = if postpone RESULT>ADDR then ;
 
 : STAGE-RECORD ( n -- ) {: i:n :}
    i ARG-SBYTES@ literal postpone >str

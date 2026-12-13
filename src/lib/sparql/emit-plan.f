@@ -499,8 +499,8 @@ STRUCTURE own-join DERIVE addr
 
 : BYTE-FLAG? ( ^u8 n -- bool ) swap c@ and 0<> ;
 
-: BYTE-FLAG! ( bool ^u8 n -- )
-   rot bool>n over and swap invert rot tuck c@ and rot or swap c! ;
+: BYTE-FLAG! ( bool ^u8 u8 -- )
+   rot bool>n over and swap invert rot tuck c@ and rot or >U8 swap c! ;
 
 : RELATION-EMPTY? ( ^relation -- bool ) RELATION-FLAGS 1 BYTE-FLAG? ;
 : RELATION-EMPTY! ( bool ^relation -- ) RELATION-FLAGS 1 BYTE-FLAG! ;
@@ -801,11 +801,11 @@ STRUCTURE form DERIVE addr
 \ A form's fields but roots, args and chosen are read and written only
 \ through these words, straight-line but FORM-ARM so a caller may copy them.
 : FORM-SHAPE@ ( ^form -- n ) FORM-SHAPE @ 2 - ;
-: FORM-SHAPE! ( n ^form -- ) swap 2 + swap FORM-SHAPE ! ;
+: FORM-SHAPE! ( n ^form -- ) swap 2 + >U32 swap FORM-SHAPE ! ;
 : FORM-HELD@ ( ^form -- n ) FORM-HELD @ 2 - ;
-: FORM-HELD! ( n ^form -- ) swap 2 + swap FORM-HELD ! ;
+: FORM-HELD! ( n ^form -- ) swap 2 + >U32 swap FORM-HELD ! ;
 : FORM-SPREAD@ ( ^form -- n ) FORM-SPREAD @ 2 - ;
-: FORM-SPREAD! ( n ^form -- ) swap 2 + swap FORM-SPREAD ! ;
+: FORM-SPREAD! ( n ^form -- ) swap 2 + >U32 swap FORM-SPREAD ! ;
 
 \ A leaf read from column K of its text's sub-SELECT is K's invert, stored as
 \ 4 plus K (K < 32,768: two nodes a leaf) by x plus (3 - 2x), x out of 0-3.
@@ -813,7 +813,7 @@ STRUCTURE form DERIVE addr
    FORM-TEXT @ dup dup + 3 swap - over 3 > bool>n and + ;
 
 : FORM-TEXT! ( n ^form -- )
-   swap dup dup + 3 swap - over 0< bool>n and + swap FORM-TEXT ! ;
+   swap dup dup + 3 swap - over 0< bool>n and + >U16 swap FORM-TEXT ! ;
 
 : FORM-UNFLAGGED! ( ^form -- ) 0 swap FORM-FLAGS c! ;
 
@@ -1423,7 +1423,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
       arr 3 = if was 0<> m MARKS-ALL !
       else was >U8 m e ENTRY-BYTE c! then
    loop
-   old mark VEC:RESIZE  tops idx VEC:RESIZE  new lm LOWER-MARKS-UNDER ! ;
+   old mark VEC:RESIZE-N  tops idx VEC:RESIZE-N  new lm LOWER-MARKS-UNDER ! ;
 
 \ Steps tracked marks back for a pop.
 : STEP-BACK ( ^lower-marks ^undo ^VEC:vector<level> -- )
@@ -1450,7 +1450,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    plan PLAN-LEVELS @ {: ls:^ :}
    ls ls VEC:COUNT 1- VEC:AT LEVEL-KIND @ EDGE-STEPS EDGE-EQ
    if -1 plan PLAN-STEPS +! then
-   ls ls VEC:COUNT 1- VEC:RESIZE
+   ls ls VEC:COUNT 1- VEC:RESIZE-N
    plan PLAN-LOWER @ ls LOWER-BACK
    plan PLAN-UPPER @ ls VEC:COUNT LOWER-POPPED
    plan PLAN-WHOLE @ ls VEC:COUNT 1- min plan PLAN-WHOLE ! ;
@@ -1568,7 +1568,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
       -- ^VEC:vector<t> )
    {: al:^ v:^ w :}
    v VEC:COUNT {: k:n :}
-   al k w VEC:NEW {: c:^ :} k 0= if c exit then
+   al k w VEC:NEW-N {: c:^ :} k 0= if c exit then
    v 0 VEC:AT BYTE-VIEW c 0 VEC:AT BYTE-VIEW k w width>n * BYTE-COPY c ;
 
 \ A copy of the index in the allocator.
@@ -1588,7 +1588,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 4 constant FENCE-TABLES
 
 : +TABLES ( n ^relation -- )
-   {: n:n r:^ :} r RELATION-TABLES @ n + 65535 min r RELATION-TABLES ! ;
+   {: n:n r:^ :} r RELATION-TABLES @ n + 65535 min >U16 r RELATION-TABLES ! ;
 
 \ to takes from's tables and joins.
 : TABLES-TO ( ^relation ^relation -- )
@@ -1632,7 +1632,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    {: cell:^ al:^ k:n digest :}
    cell UNINDEX
    1 begin dup k 2 * <= while 2 * repeat {: size:n :}
-   al size [type] u32 VEC:NEW {: x:^ :} x NULLABLE:SOME cell !
+   al size [type] u32 VEC:NEW-N {: x:^ :} x NULLABLE:SOME cell !
    k 1+ 1 ?do x i i digest execute INDEX-ENTRY loop ;
 
 \ Indexes entry k, the newest, whose digest is h, in the cell's index, of al.
@@ -1711,7 +1711,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 : NEWEST-ROW! ( ^plan ^clause n bool -- )
    {: plan c:^ row:n probe:bool :}
    c c CLAUSE-CONDITIONS @ VEC:COUNT CONDITION-OF {: e:^ :}
-   row e CONDITION-ROW !  probe e CONDITION-PROBE !
+   row >U32 e CONDITION-ROW !  probe e CONDITION-PROBE !
    row 0<> if true plan PLAN-ROWED ! then ;
 
 \ Adds a, of row and probe, to the clause, equal to no other: a branch that

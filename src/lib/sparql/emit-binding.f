@@ -124,14 +124,14 @@ private
    {: al:^ state :}
    state VAR-COUNT state SYNTAX-SERIAL @ + 1+ {: keys:n :}
    1 begin dup keys < while 2 * repeat {: room:n :}
-   al room [type] u32 VEC:NEW ;
+   al room [type] u32 VEC:NEW-N ;
 
 \ No variables, with room for one of each key the syntax holds so far, at most
 \ MOST: each variable is a read.
 : NEW-VARIABLES ( ^ALLOC:allocator ^syntax -- ^VEC:vector<name> )
    {: al:^ state :}
    al 0 [type] name VEC:NEW {: vars:^ :}
-   vars state VAR-COUNT state SYNTAX-SERIAL @ + MOST min VEC:RESERVE vars ;
+   vars state VAR-COUNT state SYNTAX-SERIAL @ + MOST min VEC:RESERVE-N vars ;
 
 \ The head of the chain that holds the variables of the frame and key: a
 \ frame's keys share one only where their range is wider than the heads.
@@ -180,7 +180,7 @@ private
    {: plan k:n :}
    plan PLAN-HEADS @ {: heads:^ :}
    k heads VEC:COUNT = if
-      heads 0 VEC:RESIZE  heads k 2 * VEC:RESIZE
+      heads 0 VEC:RESIZE  heads k 2 * VEC:RESIZE-N
       k 0 ?do plan i recurse loop
    then
    plan PLAN-VARIABLES @ k VEC:AT {: v:^ :}
@@ -338,7 +338,7 @@ private
 : BINDINGS-IN ( ^ALLOC:allocator n -- ^VEC:vector<binding> )
    {: al:^ k:n :}
    al 0 [type] binding VEC:NEW {: list:^ :}
-   list k VEC:RESERVE list ;
+   list k VEC:RESERVE-N list ;
 
 : NEW-BINDINGS ( ^plan n -- ^VEC:vector<binding> )
    {: plan k:n :} plan AL k BINDINGS-IN ;
@@ -368,7 +368,7 @@ private
    {: r:^ t:str :}
    r RELATION-FROM @ {: from:^ :}
    from EMPTY? if exit then
-   r RELATION-JOINS c@ 1+ 255 min r RELATION-JOINS c!
+   r RELATION-JOINS c@ 1+ 255 min >U8 r RELATION-JOINS c!
    from t +SQL true r RELATION-JOINED! true r RELATION-PARENS! ;
 
 : RELATION-IN ( ^ALLOC:allocator ^rel ^clause ^VEC:vector<binding>
@@ -426,7 +426,7 @@ private
 \ not, in one walk; in the work arena.
 : VAR-PLACES ( ^plan ^VEC:vector<binding> -- ^VEC:vector<n> )
    {: plan list:^ :}
-   plan WORK-AL plan PLAN-VARIABLES @ VEC:COUNT [type] n VEC:NEW {: at:^ :}
+   plan WORK-AL plan PLAN-VARIABLES @ VEC:COUNT [type] n VEC:NEW-N {: at:^ :}
    list VEC:COUNT 0 ?do
       at list i VEC:AT BINDING-VAR @ VEC:AT {: p:^ :}
       p @ 0= if i 1+ p ! then
@@ -436,7 +436,7 @@ private
 \ it not, in one walk; in the work arena.
 : VAR-ENDS ( ^plan ^VEC:vector<binding> -- ^VEC:vector<u16> )
    {: plan list:^ :}
-   plan WORK-AL plan PLAN-VARIABLES @ VEC:COUNT [type] u16 VEC:NEW {: at:^ :}
+   plan WORK-AL plan PLAN-VARIABLES @ VEC:COUNT [type] u16 VEC:NEW-N {: at:^ :}
    list VEC:COUNT 0 ?do
       i 1+ >U16 at list i VEC:AT BINDING-VAR @ VEC:AT !
    loop at ;
@@ -454,7 +454,7 @@ private
          plan OWN-REGION REGION-ALLOCATOR {: al:^ :}
          al [type] finder ALLOC:NEW {: x:^ :}
          plan PLAN-VARIABLES @ VEC:COUNT {: n:n :}
-         al n [type] u16 VEC:NEW x FINDER-PLACES ! x
+         al n [type] u16 VEC:NEW-N x FINDER-PLACES ! x
       ENDOF
       some OF {: x:^ :} x FINDER-NEXT @ plan PLAN-FINDERS ! x ENDOF
    ;MATCH {: x:^ :}
@@ -496,7 +496,7 @@ private
    bs VEC:COUNT {: count:n :}
    count x FINDER-UPTO @ ?do
       bs i VEC:AT BINDING-VAR @ {: v:n :}
-      v at VEC:COUNT >= if at v 1+ VEC:RESIZE then
+      v at VEC:COUNT >= if at v 1+ VEC:RESIZE-N then
       at v VEC:AT {: p:^ :} p @ {: q:n :}
       q 0<> if q 1- i < else false then
       if bs q 1- VEC:AT BINDING-VAR @ v = else false then
@@ -1535,7 +1535,7 @@ private
 : COLUMN-SPREAD ( ^plan str n ^spread -- ^spread )
    {: plan alias:str var:n sp:^ :}
    plan SYNTAX-AL {: al:^ :}
-   al sp PART-COUNT [type] spread-part VEC:NEW {: ps:^ :}
+   al sp PART-COUNT [type] spread-part VEC:NEW-N {: ps:^ :}
    sp PART-COUNT 0 ?do
       sp i PART-AT SPREAD-PART-SHAPE @ ps i VEC:AT SPREAD-PART-SHAPE !
    loop
@@ -1918,7 +1918,7 @@ ENUM meet-case
       -- ^VEC:vector<n> ^VEC:vector<gate> )
    {: plan c:^ recs:^ :}
    c CLAUSE-CONDITIONS @ VEC:COUNT {: k:n :}
-   plan WORK-AL k [type] n VEC:NEW {: at:^ :}
+   plan WORK-AL k [type] n VEC:NEW-N {: at:^ :}
    k 0 ?do 0 at i VEC:AT ! loop
    plan WORK-AL 0 [type] gate VEC:NEW {: gates:^ :}
    recs VEC:COUNT 0 ?do
@@ -1936,7 +1936,7 @@ ENUM meet-case
 : GATE-LEADERS ( ^plan ^VEC:vector<gate> -- ^VEC:vector<n> )
    {: plan gates:^ :}
    gates VEC:COUNT {: k:n :}
-   plan WORK-AL k [type] n VEC:NEW {: ls:^ :}
+   plan WORK-AL k [type] n VEC:NEW-N {: ls:^ :}
    k 0 ?do
       i {: p:n :} gates p VEC:AT GATE-LEFT @ {: a:^ :}
       p p 0 ?do
@@ -2203,7 +2203,7 @@ ENUM meet-case
          then
       ENDOF
    ;MATCH
-   ms n VEC:RESIZE ;
+   ms n VEC:RESIZE-N ;
 
 \ COALESCED-COPY of maybe bindings b and o, made once in the statement
 \ where neither operand's rel is in scratch texts, and that merge's number
@@ -2367,7 +2367,7 @@ ENUM meet-case
                al [type] substitution ALLOC:NEW {: s:^ :}
                rg s SUBSTITUTION-REGION !
                al 0 [type] binder VEC:NEW s SUBSTITUTION-BINDERS !
-               al plan PLAN-VARIABLES @ VEC:COUNT [type] u32 VEC:NEW
+               al plan PLAN-VARIABLES @ VEC:COUNT [type] u32 VEC:NEW-N
                s SUBSTITUTION-TOPS !  0 s SUBSTITUTION-BASE !
                s NULLABLE:SOME plan PLAN-SUBSTITUTION ! s
             ENDOF
@@ -2377,7 +2377,7 @@ ENUM meet-case
          s SUBSTITUTION-BASE @ {: base:n :} xs VEC:COUNT {: start:n :}
          bs VEC:COUNT 0 ?do
             bs i VEC:AT {: o:^ :} o BINDING-VAR @ {: v:n :}
-            v tops VEC:COUNT >= if tops v 1+ VEC:RESIZE then
+            v tops VEC:COUNT >= if tops v 1+ VEC:RESIZE-N then
             tops v VEC:AT {: top:^ :} top @ {: t:n :}
             t base > {: seen:bool :}
             seen if xs t 1- VEC:AT BINDER-ALWAYS @ else false then
@@ -2439,7 +2439,7 @@ ENUM meet-case
       xs count 1- i - VEC:AT {: x:^ :}
       x BINDER-BELOW @ tops x BINDER-BOUND @ BINDING-VAR @ VEC:AT !
    loop
-   xs mark VEC:RESIZE  base s SUBSTITUTION-BASE ! ;
+   xs mark VEC:RESIZE-N  base s SUBSTITUTION-BASE ! ;
 
 \ Whether the substitution binds variable n on every row, as when pushed:
 \ SPARQL 18.6 makes it a constant of the group, not one of its variables.

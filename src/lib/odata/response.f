@@ -1809,7 +1809,7 @@ CAST: >WIRE ( ^u8 -- ^wire )
       skip OF ENDOF
       wrong OF v f f WIRE-FRAME-FAULT @ FAULT ENDOF
    ;MATCH
-   c WIRE-FRAMES @ {: v:^ :} v v VEC:COUNT 1- VEC:RESIZE ;
+   c WIRE-FRAMES @ {: v:^ :} v v VEC:COUNT 1- VEC:RESIZE-N ;
 
 : WIRE-EVENT ( ^JSON:writer JSON:event ^wire -- ^JSON:writer bool )
    {: e c:^ :}
@@ -2246,7 +2246,7 @@ public
    out VEC:COUNT {: n:n :}
    [: v o out PREDICATE-BYTES MEM:BYTES-ALLOC-LEN
       [: WRITE-ARGS ;] MEM:WITH-BYTES ;] catch {: code:n :}
-   code 0<> if out n VEC:RESIZE code throw then ;
+   code 0<> if out n VEC:RESIZE-N code throw then ;
 
 \ Writes a V4 action's body from an object of its parameters' plain values.
 : CALL-BODY ( JSON:value ^operation ^JSON:writer -- ^JSON:writer )
@@ -2715,7 +2715,7 @@ private
 \ Reads the response to a request of SENT parts, with a flag for each.
 : READ-BATCH ( n str str [ n n str str -- ] -- )
    {: sent:n ct:str b:str q :}
-   HEAP:ALLOCATOR sent [type] bool VEC:NEW {: seen:^ :}
+   HEAP:ALLOCATOR sent [type] bool VEC:NEW-N {: seen:^ :}
    [: seen ct b q READ-PARTS ;] [: seen VEC:DELETE ;] finally ;
 
 public

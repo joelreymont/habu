@@ -105,7 +105,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 \ n bytes appended to SINK, zero.
 : GROW ( n -- SPAN:span<u8> ) {: k:n :}
    HERE-OFF {: at:n :}
-   SINK at k + VEC:ENSURE
+   SINK at k + VEC:ENSURE-N
    SINK VEC:SPAN at SPAN:SKIP ;
 
 : PAD32, ( n -- ) 5 GROW WLEB:U32-PAD! drop ;

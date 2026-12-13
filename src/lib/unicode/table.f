@@ -77,7 +77,7 @@ parses-through: ENTRIES 0 ( ;ENTRIES )
 \ Stores each number before `;BYTES` in the next byte from at, and
 \ answers the byte after the last.
 : BYTES ( ^u8 -- ^u8 )
-   [: ( ^u8 n -- ^u8 ) over c! 1+ ;] s" ;BYTES" 255 TOKENS ;
+   [: ( ^u8 n -- ^u8 ) >U8 over c! 1+ ;] s" ;BYTES" 255 TOKENS ;
 parses-through: BYTES 0 ( ;BYTES )
 
 \ The entry of width cells whose range holds cp, and true; else any

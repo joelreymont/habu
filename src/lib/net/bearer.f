@@ -1412,7 +1412,7 @@ private
    k buf VEC:APPEND
    [char] = buf VEC:PUSH c!
    v URI:FORM-LEN {: n:n :}
-   v buf n VEC:EXTEND URI:FORM-ENCODE drop ;
+   v buf n VEC:EXTEND-N URI:FORM-ENCODE drop ;
 
 : CREDENTIAL-PAIRS ( n [ n str str -- n ] ^client -- n )
    {: each c:^client :}
@@ -1424,7 +1424,7 @@ private
 \ and ISSUED's decode room: no secret or answer sits in storage a grow releases.
 : EMPTIED ( n ^VEC:vector<u8> -- )
    {: n:n buf:^ :}
-   buf 0 VEC:RESIZE  buf n TOKEN-CAP 2 * max VEC:RESERVE ;
+   buf 0 VEC:RESIZE  buf n TOKEN-CAP 2 * max VEC:RESERVE-N ;
 
 : GRANT-PAIRS ( n [ n str str -- n ] ^client str grant -- n )
    {: each c:^client scope:str g :}
@@ -1546,7 +1546,7 @@ POOL-LOCK TASK:FACILITY-INIT
    {: v:^ :}
    v VEC:COUNT 1- {: i:n :}
    i 0< if OPTION:NONE exit then
-   v i VEC:AT @  v i VEC:RESIZE  OPTION:SOME ;
+   v i VEC:AT @  v i VEC:RESIZE-N  OPTION:SOME ;
 
 : IDLE-HANDLE ( -- option<CURL:handle> )
    [: POOL-VEC LAST-HANDLE ;] POOLED ;
@@ -1694,7 +1694,7 @@ POOL-LOCK TASK:FACILITY-INIT
 : ISSUED ( n ^VEC:vector<u8> bool bool -- str str str n )
    {: status:n buf:^ renew:bool identify:bool :}
    buf VEC:COUNT {: u:n :}
-   buf u VEC:EXTEND {: room :}
+   buf u VEC:EXTEND-N {: room :}
    status buf VEC:SPAN u SPAN:TAKE room renew identify PARSED
    {: got:n secs:n kept:n id:n :}
    got 0< if status s" lacks an access_token string" s" " UNUSABLE then
@@ -1920,7 +1920,7 @@ TASK:+USER ID-CELL nullable<VEC:vector<u8>>
    {: id:str nonce:str :}
    id STR:LEN {: u:n :}
    ID-ROOM {: v:^ :}
-   v u 2 * VEC:RESIZE
+   v u 2 * VEC:RESIZE-N
    v VEC:SPAN {: room :}
    id STR:DATA u SPAN:MAKE PRESENTED !
    room 0 u SPAN:SUB room u u SPAN:SUB SIGNATURE-FAULT {: what:str code:n :}

@@ -238,8 +238,8 @@ A-WORK-BYTES TASK:+USERS A-WORK-SLOT u8
    work A-STAT-BUF LIBC-SIZE@ 1 + begin
       {: room:n :}
       v VEC:COUNT {: at:n :}
-      work v room VEC:EXTEND SPAN:$ at base - A-READ-FILL {: got:n ended:bool :}
-      ended if v at got + VEC:RESIZE exit then
+      work v room VEC:EXTEND-N SPAN:$ at base - A-READ-FILL {: got:n ended:bool :}
+      ended if v at got + VEC:RESIZE-N exit then
       v VEC:COUNT base -
    again ;
 : A-READ-RUN ( fd str ^VEC:vector<u8> ^u8 -- fd str ^VEC:vector<u8> ^u8 )
@@ -298,7 +298,7 @@ public
    drop drop drop drop
    ERRNO {: cause:n :}
    work code cause A-SETTLE {: failed:n why:n :}
-   failed 0<> if v old VEC:RESIZE then
+   failed 0<> if v old VEC:RESIZE-N then
    why CAUSE!
    code 0<> if code throw then
    failed 0<> if failed throw then ;

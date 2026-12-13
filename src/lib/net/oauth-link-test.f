@@ -476,7 +476,7 @@ variable ECHO-U
 : READ-BACK ( str -- str )
    {: path:str :}
    path FS:FILE-SIZE {: size:n :}
-   FILE-B @ size VEC:RESIZE
+   FILE-B @ size VEC:RESIZE-N
    FILE-B @ VEC:BYTES {: dst:str :}
    path dst STR:DATA dst STR:LEN FS:READ-ALL size T=
    FILE-B @ VEC:BYTES ;
@@ -662,7 +662,7 @@ variable REKEY
    s" a changed sealed part is 400 no_link" T-LABEL
    LINK-VALUE$ CHANGED COPY CHANGED-U !
    CHANGED SECRET-LEN + 6 + {: at:^ :}
-   at c@ [char] A = if [char] B else [char] A then at c!
+   at c@ [char] A = if [char] B else [char] A then >U8 at c!
    SESSION-ID$ CHANGED$ CALLED 400 s" no_link" ANSWERED-AS
    s" another session of the browser is 400 no_link" T-LABEL
    OTHER-ID$ LINK-VALUE$ CALLED 400 s" no_link" ANSWERED-AS

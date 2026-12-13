@@ -46,8 +46,8 @@ CAST: MAP>BYTES ( n -- ^u8 )
    0 IMGD-LEN @ 1 2 IMGD-FD @ 0 mmap IMGD-MMAP-PTR IMGD-IMG!
    IMGD-FD @ close ;
 
-: IMGD-HEX-DIGIT ( n -- option<n> )
-   {: c:n :}
+: IMGD-HEX-DIGIT ( u8 -- option<n> )
+   {: c:u8 :}
    c STR:ZERO >= c 57 <= and IF c STR:ZERO - OPTION:SOME EXIT THEN
    c STR:ASCII-LOWER IMGD-LOWER !
    IMGD-LOWER @ 97 >= IMGD-LOWER @ 102 <= and IF IMGD-LOWER @ 87 - OPTION:SOME EXIT THEN

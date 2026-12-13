@@ -238,7 +238,7 @@ TASK:+USER WRITER JSON:writer
 \ The vector as little-endian binary32, in base64, appended to text.
 : PACKED+ ( n ^VEC:vector<u8> -- )
    {: dims:n text:^ :}
-   HEAP:ALLOCATOR dims 4 * [type] u8 VEC:NEW {: raw:^ :}
+   HEAP:ALLOCATOR dims 4 * [type] u8 VEC:NEW-N {: raw:^ :}
    [: 1 s>f F32:NARROW raw VEC:BYTES STR:DATA F32-BUF:STORE
       raw VEC:BYTES text BASE64:ENCODE+ ;]
    [: raw VEC:DELETE ;] finally ;

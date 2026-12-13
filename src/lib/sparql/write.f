@@ -230,7 +230,7 @@ STRUCTURE cursors DERIVE addr
             some OF v swap ENTER-REL ENDOF
          ;MATCH
       ENDOF
-      open OF v v VEC:COUNT 1- VEC:RESIZE ENDOF
+      open OF v v VEC:COUNT 1- VEC:RESIZE-N ENDOF
    ;MATCH ;
 
 \ The part's string past the bytes passed; empty at a child.
@@ -340,7 +340,7 @@ STRUCTURE cursors DERIVE addr
 : POP-OPEN ( ^VEC:vector<n> -- n )
    {: opens:^ :}
    opens VEC:COUNT {: k:n :} k 0= if -1 exit then
-   opens k 1- VEC:AT @  opens k 1- VEC:RESIZE ;
+   opens k 1- VEC:AT @  opens k 1- VEC:RESIZE-N ;
 
 \ Whether the byte, -1 for the text's edge, may stand before a whole
 \ expression's `(`; after its `)`.
@@ -392,7 +392,7 @@ STRUCTURE cursors DERIVE addr
    {: v:^ al:^ :}
    al 0 [type] n VEC:NEW {: opens:^ :}
    0 0 begin over v VEC:COUNT < while v opens 2swap DROP-STEP repeat
-   nip v swap VEC:RESIZE ;
+   nip v swap VEC:RESIZE-N ;
 
 \ The length of the run of letters and digits the string starts with.
 : ALNUM-LEN ( str -- n )

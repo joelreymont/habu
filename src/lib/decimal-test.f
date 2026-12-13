@@ -734,7 +734,7 @@ TYPED-VARIABLE W ^DECIMAL:number
       REST @ 1 RAISE  A @ k 1- i - COLUMN  REST @ 0 VEC:AT c!
       0 begin REST @ B @ AT-LEAST? while REST @ B @ LESS 1+ repeat
       >U8 R @ k 1- i - VEC:AT c!
-      REST @  REST @ TOP 1+  VEC:RESIZE
+      REST @  REST @ TOP 1+  VEC:RESIZE-N
    loop
    REST @ TWICE  REST @ B @ AT-LEAST? if R @ PLUS-ONE then ;
 

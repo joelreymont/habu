@@ -271,19 +271,19 @@ public
 \ rejected length or input leaves the vector as it was.
 : ENCODE+ ( str ^VEC:vector<u8> -- )
    {: src:str v:^ :}
-   src v src STR:LEN MEM-MAX-N E-VEC-CAPACITY ENCODE-LEN VEC:EXTEND ENCODE drop ;
+   src v src STR:LEN MEM-MAX-N E-VEC-CAPACITY ENCODE-LEN VEC:EXTEND-N ENCODE drop ;
 : ENCODE-URL+ ( str ^VEC:vector<u8> -- )
    {: src:str v:^ :}
-   src v src STR:LEN MEM-MAX-N E-VEC-CAPACITY URL-ENCODE-LEN VEC:EXTEND ENCODE-URL drop ;
+   src v src STR:LEN MEM-MAX-N E-VEC-CAPACITY URL-ENCODE-LEN VEC:EXTEND-N ENCODE-URL drop ;
 : DECODE+ ( str ^VEC:vector<u8> -- )
    {: src:str v:^ :}
    src CHECKED {: len:n :}
-   src false TABLE v len VEC:EXTEND SPAN:$ STR:DATA len PUT-GROUPS ;
+   src false TABLE v len VEC:EXTEND-N SPAN:$ STR:DATA len PUT-GROUPS ;
 : DECODE-URL+ ( str ^VEC:vector<u8> -- )
    {: src:str v:^ :}
    src URL-LEN {: len:n :}
    src URL-CHECKED
-   src true TABLE v len VEC:EXTEND SPAN:$ STR:DATA len PUT-GROUPS ;
+   src true TABLE v len VEC:EXTEND-N SPAN:$ STR:DATA len PUT-GROUPS ;
 
 : DECODE-URL ( str SPAN:span<u8> -- n ) {: src:str s :}
    src STR:LEN 0 < if E-SPAN-LENGTH throw then

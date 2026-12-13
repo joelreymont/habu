@@ -137,7 +137,7 @@ ENUM event header end ;ENUM
    dup 0 < if FORMAT then ;
 
 : CLOSE ( ^reader -- event )
-   OPENS dup VEC:COUNT 1 - VEC:RESIZE construct event end ;
+   OPENS dup VEC:COUNT 1 - VEC:RESIZE-N construct event end ;
 
 \ X.690 8.1.5: after tag 0 one length octet 0, which only an indefinite
 \ container holds.

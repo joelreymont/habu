@@ -166,7 +166,7 @@ STRUCTURE extension DERIVE addr
 : NEW-SEEN ( ^plan n -- ^VEC:vector<hashed> )
    {: plan list:n :}
    plan AL 0 [type] hashed VEC:NEW {: seen:^ :}
-   seen plan TREE list LIST-LENGTH VEC:RESERVE seen ;
+   seen plan TREE list LIST-LENGTH VEC:RESERVE-N seen ;
 
 \ Appends the expression's SQL over the relation's bindings through the
 \ substitution to v, its scope as long-lived as v's texts.
@@ -874,7 +874,7 @@ STRUCTURE extension DERIVE addr
       plan r ext plan TREE f NODE-A@ +BARE-TESTS 0= if
          f over filters swap VEC:AT ! 1+
       then
-   loop filters swap VEC:RESIZE
+   loop filters swap VEC:RESIZE-N
    plan r filters NULLABLE:SOME +EARLY-FILTERS
    plan r ext CLOSE-LATERAL
    plan it r 0 +STAND drop  ext STAND-MADE ;

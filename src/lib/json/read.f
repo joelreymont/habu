@@ -1264,8 +1264,8 @@ private
    state REQUIRE-STRING
    state CURSOR-TOK-LEN @ {: raw:n :}
    raw 0= if 0 exit then
-   v at raw +  state CURSOR-SRC @  VEC:MAKE-ROOM  state CURSOR-SRC !
-   v at raw + VEC:ENSURE
+   v at raw +  state CURSOR-SRC @  VEC:MAKE-ROOM-N  state CURSOR-SRC !
+   v at raw + VEC:ENSURE-N
    state CURSOR-ESCAPED @ 0= if
       state RAW-SPAN$ STR:DATA  v at VEC:AT  raw BYTE-COPY  raw exit
    then
@@ -1277,7 +1277,7 @@ private
    {: state:^ v:^ :}
    v VEC:COUNT {: at:n :}
    state v at DECODE-INTO {: u:n :}
-   v at u + VEC:RESIZE ;
+   v at u + VEC:RESIZE-N ;
 
 \ Replaces the vector's bytes with the current string or key, decoded, and
 \ answers them until the vector next changes.
@@ -1630,7 +1630,7 @@ STRUCTURE place OPAQUE
    state REQUIRE-SOUND
    list LISTED {: names:str wild:bool :}
    names READ-NAME-COUNT {: count:n :}
-   seen VEC:COUNT 0= if seen list SEEN-BYTES VEC:RESIZE then
+   seen VEC:COUNT 0= if seen list SEEN-BYTES VEC:RESIZE-N then
    seen 0 VEC:AT CELL-VIEW {: held:^ :}
    seen 0 VEC:AT 1 cells + {: marks:^ :}
    held @ 0= if
@@ -1705,9 +1705,9 @@ STRUCTURE keys DERIVE addr
    al KEYS-FIRST [type] n VEC:NEW keys KEYS-TABLE !
    al KEYS-FIRST [type] n VEC:NEW keys KEYS-INDICES !
    al KEYS-FIRST [type] n VEC:NEW keys KEYS-SPARE !
-   al CLASS-COUNT 2 * [type] n VEC:NEW keys KEYS-CLASSES !
+   al CLASS-COUNT 2 * >U32 [type] n VEC:NEW keys KEYS-CLASSES !
    al KEYS-FIRST [type] n VEC:NEW keys KEYS-PLACES !
-   al KEYS-FIRST cells [type] u8 VEC:NEW keys KEYS-ROOM ! ;
+   al KEYS-FIRST cells >U32 [type] u8 VEC:NEW keys KEYS-ROOM ! ;
 
 : RUN-KEYS ( R ^keys [ R ^keys -- S ] -- S )
    over KEYS-OPEN execute ;
@@ -1764,8 +1764,8 @@ STRUCTURE keys DERIVE addr
 \ key k; the blocks may move.
 : GROW-KEYS ( ^keys n -- )
    {: keys:^ k:n :}
-   keys KEYS-TABLE @ k 3 + VEC:ENSURE
-   keys KEYS-PLACES @ k 1+ VEC:ENSURE ;
+   keys KEYS-TABLE @ k 3 + VEC:ENSURE-N
+   keys KEYS-PLACES @ k 1+ VEC:ENSURE-N ;
 
 \ On a key: records it as key k, after the k before it.
 : RECORD-KEY ( ^cursor ^keys -- )
@@ -1957,8 +1957,8 @@ STRUCTURE keys DERIVE addr
 : FIRST-REPEAT ( ^keys n -- option<n> )
    {: keys:^ lo:n :}
    keys TABLE @ {: k:n :}
-   keys KEYS-INDICES @ k VEC:ENSURE
-   keys KEYS-SPARE @ k VEC:ENSURE
+   keys KEYS-INDICES @ k VEC:ENSURE-N
+   keys KEYS-SPARE @ k VEC:ENSURE-N
    keys ORDER lo k FILL-ORDER
    keys lo k GROUP-REPEAT {: at:n :}
    at k = if OPTION:NONE exit then

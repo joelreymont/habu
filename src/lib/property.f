@@ -147,7 +147,7 @@ variable HELD-CODE
 
 : COPY ( ^VEC:vector<draw> ^VEC:vector<draw> -- )
    {: a:^ b:^ :}
-   b a VEC:COUNT VEC:RESIZE
+   b a VEC:COUNT VEC:RESIZE-N
    a VEC:COUNT 0 ?do a i VEC:AT  b i VEC:AT COPY-DRAW loop ;
 
 \ The value of rank k in lo..hi, lo < 0 < hi.

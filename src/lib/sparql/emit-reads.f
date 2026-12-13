@@ -94,7 +94,7 @@ private
    al plan TREE VAR-COUNT 1+ ALLOC:BYTES drop m MARKS-COUNTS !
    1 m MARKS-ADDS !  m lm LOWER-MARKS-MARKS !
    al VEC:NEW-BYTES {: bs:^ :}
-   bs plan PLAN-VARIABLES @ VEC:CAP VEC:RESERVE  bs lm LOWER-MARKS-BLANKS !
+   bs plan PLAN-VARIABLES @ VEC:CAP VEC:RESERVE-N  bs lm LOWER-MARKS-BLANKS !
    lm ;
 
 \ Copies marks a to b, the marks of the first n blanks.
@@ -280,7 +280,7 @@ private
    {: plan list:n :}
    plan TREE {: state :}
    plan WORK-AL 0 [type] n VEC:NEW {: cells:^ :}
-   cells state list LIST-LENGTH VEC:RESERVE
+   cells state list LIST-LENGTH VEC:RESERVE-N
    list begin dup 0<> while dup cells VEC:PUSH ! state swap NODE-B@ repeat
    drop cells ;
 
@@ -460,7 +460,7 @@ private
    state part NODE-K N-TRIPLE = if state part NODE-C@ else 0 then
    l LEVEL-TRIPLE-OBJECT !
    plan PLAN-AFTERS @ {: afters:^ :}
-   afters VEC:COUNT k <= if afters k 1+ VEC:RESIZE then
+   afters VEC:COUNT k <= if afters k 1+ VEC:RESIZE-N then
    afters k VEC:AT {: at:^ :}
    at @ MATCH nullable
       none OF
@@ -734,7 +734,7 @@ private
    state query NODE-FLAGS@ F-DISTINCT and 0<> {: distinct:bool :}
    state query QUERY-NAMES {: names:n :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR state names LIST-LENGTH [type] bool
-   VEC:NEW {: around:^ :}
+   VEC:NEW-N {: around:^ :}
    0 names begin dup 0<> while
       {: j:n list:n :} state state list NODE-A@ NODE-VALUE@ {: k:n :}
       m k NAME-MARKED? distinct or sub 0= if plan k OUTER-NAMED? or then
@@ -792,7 +792,7 @@ private
    lm LOWER-MARKS-MARKS @ {: kept:^ :}
    lm LOWER-MARKS-BLANKS @ {: bs:^ :}
    plan PLAN-VARIABLES @ VEC:COUNT {: vars:n :}
-   bs vars VEC:RESIZE  bs 0 VEC:AT kept MARKS-BLANKS !
+   bs vars VEC:RESIZE-N  bs 0 VEC:AT kept MARKS-BLANKS !
    plan plan PLAN-MARKS @ kept vars COPY-MARKS
    under lm LOWER-MARKS-UNDER !
    plan PLAN-GRAPH-STAMP @ lm LOWER-MARKS-GRAPH-STAMP !
@@ -858,7 +858,7 @@ private
 : CARRY ( ^plan ^lower-marks ^undo n -- )
    {: plan lm:^ u:^ top:n :}
    lm LOWER-MARKS-BLANKS @ {: bs:^ :}
-   bs plan PLAN-VARIABLES @ VEC:COUNT VEC:RESIZE
+   bs plan PLAN-VARIABLES @ VEC:COUNT VEC:RESIZE-N
    bs 0 VEC:AT lm LOWER-MARKS-MARKS @ MARKS-BLANKS !
    u UNDO-OLD @ VEC:COUNT {: start:n :}  plan lm u TRACK {: m:^ :}
    plan u plan PLAN-GRAPHS @ lm LOWER-MARKS-UNDER @ top 1+
@@ -940,7 +940,7 @@ private
    plan lm u TRACK {: m:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan plan TREE l LEVEL-CELL @ NODE-B@ LIST-CELLS {: cells:^ :}
-   u UNDO-TOPS @ cells VEC:COUNT VEC:RESERVE
+   u UNDO-TOPS @ cells VEC:COUNT VEC:RESERVE-N
    cells VEC:COUNT 0 ?do
       u UNDO-OLD @ VEC:COUNT >U32 u UNDO-TOPS @ VEC:PUSH !
       plan cells cells VEC:COUNT 1- i - VEC:AT @ +CELL-READS
@@ -1031,9 +1031,9 @@ private
    plan SYNTAX-AL {: al:^ :}
    al [type] loop-reads ALLOC:NEW {: x:^ :}
    NULLABLE:NONE x LOOP-READS-KEPT !
-   al plan TREE VAR-COUNT 1+ [type] u16 VEC:NEW x LOOP-READS-NAMES !
+   al plan TREE VAR-COUNT 1+ [type] u16 VEC:NEW-N x LOOP-READS-NAMES !
    al 0 [type] u16 VEC:NEW {: bs:^ :}
-   bs plan PLAN-VARIABLES @ VEC:CAP VEC:RESERVE  bs x LOOP-READS-BLANKS !
+   bs plan PLAN-VARIABLES @ VEC:CAP VEC:RESERVE-N  bs x LOOP-READS-BLANKS !
    x NULLABLE:SOME plan PLAN-LOOP !  x ;
 
 \ Adds n to the count of each column's variable.
@@ -1074,9 +1074,9 @@ private
 \ items; the folding group, above level 0 and not STOP?, is never the low level.
 : LOOP-NEEDED ( ^plan ^loop-reads -- )
    {: plan x:^ :}
-   x LOOP-READS-NAMES @ dup 0 VEC:RESIZE plan TREE VAR-COUNT 1+ VEC:RESIZE
+   x LOOP-READS-NAMES @ dup 0 VEC:RESIZE plan TREE VAR-COUNT 1+ VEC:RESIZE-N
    x LOOP-READS-BLANKS @ dup 0 VEC:RESIZE
-   plan PLAN-VARIABLES @ VEC:COUNT VEC:RESIZE
+   plan PLAN-VARIABLES @ VEC:COUNT VEC:RESIZE-N
    plan PLAN-LEVELS @ {: ls:^ :}
    ls VEC:COUNT 1- {: top:n :}
    plan top STOP-LEVEL {: low:n :}
@@ -1145,7 +1145,7 @@ private
    al [type] read-index ALLOC:NEW {: x:^ :}
    al 0 [type] filter-span VEC:NEW x READ-INDEX-SPANS !
    NULLABLE:NONE x READ-INDEX-BY-NODE !
-   al plan TREE VAR-COUNT 3 + [type] u32 VEC:NEW x READ-INDEX-STARTS !
+   al plan TREE VAR-COUNT 3 + [type] u32 VEC:NEW-N x READ-INDEX-STARTS !
    al 0 [type] u32 VEC:NEW x READ-INDEX-PLACES !
    x NULLABLE:SOME plan PLAN-READ-INDEX !  x ;
 
@@ -1163,19 +1163,19 @@ private
    plan WORK-AL 0 [type] n VEC:NEW {: later:^ :}
    fs VEC:COUNT 0 ?do plan x slots later fs i VEC:AT @ +INDEXED-READS loop
    begin later VEC:COUNT dup 0<> while
-      1- {: k:n :} later k VEC:AT @ {: part:n :}  later k VEC:RESIZE
+      1- {: k:n :} later k VEC:AT @ {: part:n :}  later k VEC:RESIZE-N
       plan x slots later part +INDEXED-READS
    repeat drop
    \ A slot's count goes two past it, so the fill leaves each start in place.
    x READ-INDEX-STARTS @ {: starts:^ :}  starts VEC:COUNT {: room:n :}
-   starts 0 VEC:RESIZE  starts room VEC:RESIZE
+   starts 0 VEC:RESIZE  starts room VEC:RESIZE-N
    slots VEC:COUNT 0 ?do
       starts slots i VEC:AT @ 2 + VEC:AT {: c:^ :}  c @ 1+ >U32 c !
    loop
    room 2 ?do
       starts i VEC:AT @ starts i 1- VEC:AT @ + >U32 starts i VEC:AT !
    loop
-   x READ-INDEX-PLACES @ {: places:^ :}  places slots VEC:COUNT VEC:RESIZE
+   x READ-INDEX-PLACES @ {: places:^ :}  places slots VEC:COUNT VEC:RESIZE-N
    slots VEC:COUNT 0 ?do
       starts slots i VEC:AT @ 1+ VEC:AT {: c:^ :}
       i >U32 places c @ VEC:AT !  c @ 1+ >U32 c !
@@ -1219,7 +1219,7 @@ private
    starts s VEC:AT @  starts s 1+ VEC:AT @
    begin 2dup < while
       {: lo:n hi:n :} lo hi + 1 rshift {: mid:n :}
-      places mid VEC:AT @ from < if mid 1+ hi else lo mid then
+      places mid VEC:AT @ from < if mid 1+ >U32 hi else lo mid >U32 then
    repeat drop ;
 
 \ Whether slot s holds a read numbered from from up to to.
@@ -1294,8 +1294,8 @@ private
 : SQL-TABLE ( ^plan n -- ^n ^n n )
    {: plan n:n :}
    n 2 * 1 begin 2dup > while 2 * repeat nip {: cap:n :}
-   plan WORK-AL cap [type] n VEC:NEW 0 VEC:AT
-   plan WORK-AL cap [type] n VEC:NEW 0 VEC:AT cap ;
+   plan WORK-AL cap [type] n VEC:NEW-N 0 VEC:AT
+   plan WORK-AL cap [type] n VEC:NEW-N 0 VEC:AT cap ;
 
 \ The used cell of sql's slot, its key set to sql: 0 until the caller sets it.
 : SQL-SLOT ( ^n ^n n ^rel -- ^n )
@@ -1309,7 +1309,7 @@ private
 : VALUE-READS ( ^plan ^VEC:vector<^binding> -- ^VEC:vector<n> )
    {: plan all:^ :}
    plan all VEC:COUNT SQL-TABLE {: keys:^ used:^ cap:n :}
-   plan WORK-AL all VEC:COUNT [type] n VEC:NEW {: ns:^ :}
+   plan WORK-AL all VEC:COUNT [type] n VEC:NEW-N {: ns:^ :}
    all VEC:COUNT 0 ?do
       all i VEC:AT @ {: m:^ :}
       keys used cap m BINDING-SQL @ SQL-SLOT {: u:^ :}
@@ -1425,7 +1425,7 @@ private
    0 list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
       plan o BINDING-VAR @ LIVE? if list over VEC:AT o MOVE-BINDING 1+ then
-   loop list swap VEC:RESIZE
+   loop list swap VEC:RESIZE-N
    work mark ARENA:CUT ;
 
 \ r drops the bindings the loop reads, found afresh, do not read.
@@ -1449,6 +1449,6 @@ private
    0 list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
       plan x o BINDING-VAR @ LOOP-LIVE? if list over VEC:AT o MOVE-BINDING 1+ then
-   loop list swap VEC:RESIZE ;
+   loop list swap VEC:RESIZE-N ;
 
 ;package

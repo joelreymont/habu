@@ -57,8 +57,8 @@ SCRATCH-VARIABLE IO-SOUT-W   SCRATCH-VARIABLE IO-SIN-R \ child-side stdout/stdin
    {: ev:n m:fd v:^ cap:n :}
    ev FD:POLLIN and 0= if -1 exit then
    v VEC:COUNT {: old:n :}
-   m v cap VEC:EXTEND IO-READ-SPAN {: got:n :}
-   v old got 0 max + VEC:RESIZE
+   m v cap VEC:EXTEND-N IO-READ-SPAN {: got:n :}
+   v old got 0 max + VEC:RESIZE-N
    got 0 > if got exit then
    -1 ;
 

@@ -382,7 +382,7 @@ CAST: >PARTY ( n -- party )
 : POP ( ^VEC:vector<idler> -- n n ) {: v:^ :}
    v v VEC:COUNT 1 - VEC:AT {: e:^ :}
    e IDLER-CONN @  e IDLER-SINCE @
-   v v VEC:COUNT 1 - VEC:RESIZE ;
+   v v VEC:COUNT 1 - VEC:RESIZE-N ;
 
 \ The newest idle connection's id and when it was given back.
 : POP-IDLE ( ^pool-rec -- n n ) POOL-REC-IDLES @ POP ;
@@ -481,7 +481,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
 : REAP ( ^pool-rec -- ) {: p:^ :}
    p POOL-REC-CLOSINGS @ {: v:^ :}
    0 v VEC:COUNT 0 ?do v i VEC:AT @ v KEEP loop
-   v swap VEC:RESIZE ;
+   v swap VEC:RESIZE-N ;
 
 : DRAIN-NEW ( n ^pool-rec -- ^closing ) {: id:n p:^ :}
    HEAP:ALLOCATOR [type] closing ALLOC:NEW {: d:^ :}
@@ -507,7 +507,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
 \ it before the task starts, so the push cannot fail once it runs.
 : DRAIN-START ( n ^pool-rec -- ) {: id:n p:^ :}
    p POOL-REC-CLOSINGS @ {: v:^ :}
-   v v VEC:COUNT 1 + VEC:RESERVE
+   v v VEC:COUNT 1 + VEC:RESERVE-N
    id p DRAIN-NEW {: d:^ :}
    [: d DRAIN-RUN ;] catch {: code:n :}
    code 0<> if HEAP:ALLOCATOR d ALLOC:DELETE code throw then
@@ -557,7 +557,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
 : SHED ( ^pool-rec -- ) {: p:^ :}
    p POOL-REC-IDLES @ {: v:^ :}
    0 v VEC:COUNT 0 ?do v i VEC:AT p SIFT loop
-   v swap VEC:RESIZE ;
+   v swap VEC:RESIZE-N ;
 
 \ When the oldest idle connection, the list's first, reaches the bound; with
 \ none idle, a deadline mono-ns never reaches.

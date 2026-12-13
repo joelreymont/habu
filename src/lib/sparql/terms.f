@@ -341,7 +341,7 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
    source str> {: text size:n :}
    source 92 CHAR-OFF size = if source exit then
    state SYNTAX-ARENA @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out:^ :}
-   out size VEC:RESERVE
+   out size VEC:RESERVE-N
    0 begin dup size < while
       {: offset:n :}
       text offset + c@ 92 = if
@@ -560,7 +560,7 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
    {: state :}
    state SYNTAX-SPELLINGS @ {: old:^ :}
    old VEC:ALLOCATOR 0 [type] spelling VEC:NEW
-   dup old VEC:COUNT 2 * 16 max VEC:RESIZE {: new:^ :}
+   dup old VEC:COUNT 2 * 16 max VEC:RESIZE-N {: new:^ :}
    old VEC:COUNT 0 ?do
       old i VEC:AT {: e:^ :}
       e SPELLING-NODE @ 0<> if

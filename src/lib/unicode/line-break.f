@@ -52,7 +52,7 @@ public
 \ growth releases it.
 : ONE-LINE+ ( str ^VEC:vector<u8> -- ) {: s:str v:^ :}
    v VEC:COUNT {: at:n :}
-   v s STR:LEN VEC:EXTEND SPAN:$ STR:DATA s PUT {: n:n :}
-   v at n + VEC:RESIZE ;
+   v s STR:LEN VEC:EXTEND-N SPAN:$ STR:DATA s PUT {: n:n :}
+   v at n + VEC:RESIZE-N ;
 
 ;package

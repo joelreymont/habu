@@ -443,8 +443,8 @@ CODEGEN:BUFFER LABEL-TEXT
 \ Labels
 
 \ A constructor's tail byte: upper case, with `_` as `-`.
-: CONSTRUCTOR-BYTE ( n -- n )
-   dup UNDERSCORE = if drop HYPHEN exit then
+: CONSTRUCTOR-BYTE ( u8 -- u8 )
+   dup UNDERSCORE = if drop HYPHEN >U8 exit then
    STR:ASCII-UPPER ;
 
 \ The encoding named, from its variant's constructor.

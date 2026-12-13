@@ -114,12 +114,19 @@ package CURL
 
 
 OPT-LONG 84 + constant OPT-HTTP-VERSION   \ CURLOPT_HTTP_VERSION
+OPT-LONG 237 + constant OPT-PIPEWAIT      \ CURLOPT_PIPEWAIT
 5 constant HTTP-2-PRIOR                   \ CURL_HTTP_VERSION_2_PRIOR_KNOWLEDGE
 
 \ Cleartext HTTP/2 from the first byte, with no upgrade from HTTP/1.1.
 : CURL-TEST:H2-PRIOR ( CURL:handle -- CURL:status ) {: subject:CURL:handle :}
    subject OPT-HTTP-VERSION HTTP-2-PRIOR SET-NUM-RAW CODE>STATUS ;
 
+
+\ Keep the second request on the first connection while libcurl confirms that
+\ it can multiplex. Otherwise a read of the peer's headers can lose the race
+\ to opening a second connection that the peer will never accept.
+: CURL-TEST:H2-PIPEWAIT ( CURL:handle -- CURL:status ) {: subject:CURL:handle :}
+   subject OPT-PIPEWAIT 1 SET-NUM-RAW CODE>STATUS ;
 
 \ The longest wait for a 100 before the body goes out.
 : CURL-TEST:EXPECT-LONG ( CURL:handle -- CURL:status )
@@ -934,10 +941,14 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    0 4 1 0 H2-HEAD+ ;                            \ SETTINGS with ACK
 
 
-: H2-HELLO+ ( n -- ) {: stream:n :}
-   1 1 4 stream H2-HEAD+ $88 RES-C+              \ HEADERS: :status 200, HPACK index 8
+: H2-OK+ ( n -- ) {: stream:n :}
+   1 1 4 stream H2-HEAD+ $88 RES-C+ ;             \ HEADERS: :status 200, HPACK index 8
+
+: H2-BODY+ ( n -- ) {: stream:n :}
    HELLO$ STR:LEN 0 1 stream H2-HEAD+ HELLO$ RES+ ;  \ DATA with END_STREAM
 
+: H2-HELLO+ ( n -- ) {: stream:n :}
+   stream H2-OK+ stream H2-BODY+ ;
 
 \ GOAWAY, no error, as Connection: close: without it the loop's next transfer
 \ reuses this connection, which the server drains and closes unanswered.
@@ -945,11 +956,11 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    8 7 0 0 H2-HEAD+ last 4 RES-BE+ 0 4 RES-BE+ ;
 
 
-\ Stream one's answer waits for a second stream's HEADERS on this connection,
-\ so the client holds both streams on it at once.
+\ The first reply's headers confirm HTTP/2 to libcurl; its body and end wait
+\ for the second stream's request, so both streams are still live together.
 : SERVE-H2-PAIR ( TCP4:connection n n -- )
    {: conn:TCP4:connection stream:n end:n :}
-   RES-RESET H2-SETTINGS+
+   RES-RESET H2-SETTINGS+ stream H2-OK+
    conn RES-BUF RES-U @ >str TCP4:WRITE SERVER-STATUS
    1 H2-SEEN atomic!
    conn end H2-HEADERS 0= if
@@ -958,7 +969,7 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    drop {: second:n :}
    1 H2-PAIRED atomic!
    RES-RESET
-   stream H2-HELLO+ second H2-HELLO+ second H2-GOAWAY+
+   stream H2-BODY+ second H2-HELLO+ second H2-GOAWAY+
    conn SEND-RESPONSE ;
 
 
@@ -5248,8 +5259,7 @@ TIGHT-FILL
    subject ;
 
 
-\ The peer answers neither stream until both are open on its one connection,
-\ so the transfer that ends first ends while the other still uses it.
+\ The peer ends neither stream until both are open on its one connection.
 : H2-SHARED ( ^VEC:vector<u8> -- ) {: v:^ :}
    v BODY-CAP VEC:RESERVE
    0 H2-SEEN atomic! 0 H2-PAIRED atomic! 1 H2-PAIR atomic!
@@ -5257,6 +5267,7 @@ TIGHT-FILL
    one BODY-CAP >LEN BODY CURL:START EXPECT-OK
    [: H2-SEEN atomic@ 0<> ;] TEST-WAIT:POLL
    H2-READY {: two:CURL:handle :}
+   two CURL-TEST:H2-PIPEWAIT EXPECT-OK
    two BODY-CAP >LEN v CURL:START EXPECT-OK
    [: H2-PAIRED atomic@ 0<> ;] TEST-WAIT:POLL
    one AWAIT-ONE

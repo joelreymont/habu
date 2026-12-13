@@ -388,7 +388,7 @@ private
 : INDEXED ( ^plan ^item ^VEC:vector<binding> n -- ^VEC:vector<bool> )
    {: plan it:^ cols:^ reads:n :}
    reads 0= if NULL-PTR exit then
-   plan WORK-AL cols VEC:COUNT [type] bool VEC:NEW {: ix:^ :}
+   plan WORK-AL cols VEC:COUNT [type] bool VEC:NEW-N {: ix:^ :}
    cols VEC:COUNT 0 ?do
       plan it cols i VEC:AT BINDING-VAR @ INDEXED-COLUMN? ix i VEC:AT !
    loop ix ;
@@ -549,7 +549,7 @@ private
       none OF plan t bs cols false +UNION-TEXT exit ENDOF
       some OF LAYER-BINDINGS @ ENDOF
    ;MATCH {: ps:^ :}
-   plan WORK-AL bs VEC:COUNT [type] ^clause VEC:NEW {: was:^ :}
+   plan WORK-AL bs VEC:COUNT [type] ^clause VEC:NEW-N {: was:^ :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: kr:^ :} kr RELATION-WHERE @ {: w:^ :}
       w was i VEC:AT !
@@ -746,7 +746,7 @@ private
          then
       then
    loop plan scope-f END-FINDER  cols scope <> if plan cols-f END-FINDER then
-   out ms VEC:COUNT VEC:RESERVE
+   out ms VEC:COUNT VEC:RESERVE-N
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    false ns VEC:COUNT 0 ?do ns i VEC:AT @ 1 = or loop
    if plan it NEEDED then
@@ -1229,7 +1229,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    r RELATION-BINDINGS @ dup o FIND-VAR VEC:AT false swap BINDING-ALWAYS!
    r RELATION-ROWS @ MATCH nullable
       none OF ENDOF
-      some OF kept VEC:RESIZE ENDOF
+      some OF kept VEC:RESIZE-N ENDOF
    ;MATCH ;
 
 \ LeftJoin of the unfolded OPTIONAL it of triple x, read from a row r keeps;
@@ -1474,7 +1474,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    a NULLABLE:SOME plan PLAN-REGION !
    plan AL {: al:^ :} plan TEXTS {: was:^ :}
    a REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
-   plan AL at [type] item VEC:NEW {: before:^ :}
+   plan AL at [type] item VEC:NEW-N {: before:^ :}
    at 0 ?do items i VEC:AT @ before i VEC:AT ! loop
    \ The level is found again by index: pushes may move the levels.
    plan PLAN-LEVELS @ VEC:COUNT 1- {: top:n :}
@@ -1727,7 +1727,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    {: plan it:^ :}
    plan it LIVE-RECORDS {: recs:^ :}
    plan WORK-AL 0 [type] n VEC:NEW {: hs:^ :}
-   hs plan it ORIGIN-COUNT VEC:RESERVE
+   hs plan it ORIGIN-COUNT VEC:RESERVE-N
    0 begin dup recs VEC:COUNT < while
       {: k:n :}
       plan recs k RUN-STOP {: stop:n :}
@@ -1855,7 +1855,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    {: plan items:^ from:n to:n :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   plan WORK-AL to from - [type] ^VEC:vector<n> VEC:NEW {: hs:^ :}
+   plan WORK-AL to from - [type] ^VEC:vector<n> VEC:NEW-N {: hs:^ :}
    to from ?do plan items i VEC:AT FOLD-HEADS hs i from - VEC:AT ! loop
    to from ?do
       plan items hs from i ROW-TARGET {: a:^ :}
@@ -2075,7 +2075,7 @@ STRUCTURE fence DERIVE addr
       b AS-READ? cols i REPEATS? 0= and if
          hs VEC:PUSH {: h:^ :}
          al VEC:NEW-BYTES {: v:^ :}  b BINDING-SQL @ {: sql:^ :}
-         v sql SQL-LEN VEC:RESERVE v sql WRITE-REL v VEC:BYTES
+         v sql SQL-LEN VEC:RESERVE-N v sql WRITE-REL v VEC:BYTES
          h HEAD-COLUMN-SQL !
          al b BINDING-VAR @ VAR-NAME h HEAD-COLUMN-NAME !
       then
@@ -2107,7 +2107,7 @@ STRUCTURE fence DERIVE addr
    {: plan it:^ r:^ :}
    r RELATION-ROWS @ {: rows :}
    rows MATCH nullable none OF 0 ENDOF some OF VEC:COUNT ENDOF ;MATCH {: k:n :}
-   plan WORK-AL k [type] bool VEC:NEW {: live:^ :}
+   plan WORK-AL k [type] bool VEC:NEW-N {: live:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan it NEEDED plan it +ITEM-READS
    rows MATCH nullable
@@ -2651,7 +2651,7 @@ ENUM fold-on
 \ A stamp no variable carries yet, the links sized to every variable.
 : NEW-LINKS ( ^plan -- n )
    {: plan :}
-   plan PLAN-LINKS @ plan PLAN-VARIABLES @ VEC:COUNT VEC:RESIZE
+   plan PLAN-LINKS @ plan PLAN-VARIABLES @ VEC:COUNT VEC:RESIZE-N
    plan PLAN-STAMP @ 1+ dup plan PLAN-STAMP ! ;
 
 \ Gives stamp s to each variable the list binds always.
@@ -2729,7 +2729,7 @@ STRUCTURE place DERIVE addr FIELD item ^item FIELD source n ;STRUCTURE
 : FOREST ( ^plan ^VEC:vector<place> -- ^VEC:vector<n> )
    {: plan run:^ :}
    plan PLAN-VARIABLES @ VEC:COUNT {: vars:n :}
-   plan WORK-AL vars run VEC:COUNT + [type] n VEC:NEW {: up:^ :}
+   plan WORK-AL vars run VEC:COUNT + [type] n VEC:NEW-N {: up:^ :}
    up VEC:COUNT 0 ?do i up i VEC:AT ! loop
    run VEC:COUNT 0 ?do
       vars i + {: x:n :} run i VEC:AT PLACE-ITEM @ {: it:^ :}
@@ -2780,11 +2780,11 @@ STRUCTURE place DERIVE addr FIELD item ^item FIELD source n ;STRUCTURE
    {: plan run:^ es:^ :}
    plan WORK-AL {: al:^ :}
    plan run FOREST {: up:^ :}
-   al up VEC:COUNT [type] bool VEC:NEW {: far:^ :}
+   al up VEC:COUNT [type] bool VEC:NEW-N {: far:^ :}
    plan run [: up far 2swap +FAR ;] EACH-OPEN-WALK
    plan run up es far false 1 +MARKED
    plan run [: up -rot JOIN-ROOTS ;] EACH-OPEN-WALK
-   al up VEC:COUNT [type] bool VEC:NEW {: walked:^ :}
+   al up VEC:COUNT [type] bool VEC:NEW-N {: walked:^ :}
    plan run [: drop up swap FOREST-ROOT walked swap VEC:AT true swap ! ;]
    EACH-OPEN-WALK
    plan run up es walked true 4 +MARKED ;
@@ -3034,12 +3034,12 @@ STRUCTURE ranking DERIVE addr
    al [type] ranking ALLOC:NEW {: rk:^ :}
    plan run ENDS {: es:^ :} es rk RANKING-RANKS !
    run VEC:COUNT 64 / 1+ {: w:n :}  w rk RANKING-SPAN !
-   al w RANK-COUNT * [type] n VEC:NEW rk RANKING-BITS !
-   al plan PLAN-VARIABLES @ VEC:COUNT [type] n VEC:NEW rk RANKING-HEADS !
+   al w RANK-COUNT * [type] n VEC:NEW-N rk RANKING-BITS !
+   al plan PLAN-VARIABLES @ VEC:COUNT [type] n VEC:NEW-N rk RANKING-HEADS !
    run HELD-COUNT {: most:n :}
    al 0 [type] holding VEC:NEW {: hs:^ :}
-   hs most VEC:RESERVE  hs rk RANKING-HOLDINGS !
-   al 0 [type] n VEC:NEW {: held:^ :}  held most VEC:RESERVE
+   hs most VEC:RESERVE-N  hs rk RANKING-HOLDINGS !
+   al 0 [type] n VEC:NEW {: held:^ :}  held most VEC:RESERVE-N
    run VEC:COUNT 0 ?do
       i {: k:n :}
       rk k es k VEC:AT @ +RANK
@@ -3071,7 +3071,7 @@ STRUCTURE ranking DERIVE addr
 \ The places of items from..to, in the work arena.
 : PLACES ( ^plan ^VEC:vector<item> n n -- ^VEC:vector<place> )
    {: plan items:^ from:n to:n :}
-   plan WORK-AL to from - [type] place VEC:NEW {: run:^ :}
+   plan WORK-AL to from - [type] place VEC:NEW-N {: run:^ :}
    to from ?do
       items i VEC:AT run i from - VEC:AT PLACE-ITEM !
    loop run ;
@@ -3146,7 +3146,7 @@ STRUCTURE ranking DERIVE addr
 \ How many of the run's items hold each variable, in the work arena.
 : HOLDERS ( ^plan ^VEC:vector<place> -- ^VEC:vector<n> )
    {: plan run:^ :}
-   plan WORK-AL plan PLAN-VARIABLES @ VEC:COUNT [type] n VEC:NEW {: hs:^ :}
+   plan WORK-AL plan PLAN-VARIABLES @ VEC:COUNT [type] n VEC:NEW-N {: hs:^ :}
    run VEC:COUNT 0 ?do
       plan run i VEC:AT PLACE-ITEM @ [: drop hs swap VEC:AT 1 swap +! ;] EACH-VAR
    loop hs ;
@@ -3332,7 +3332,7 @@ STRUCTURE ranking DERIVE addr
    {: plan run:^ k:n os :}
    os MATCH nullable
       none OF
-         plan WORK-AL run VEC:COUNT [type] n VEC:NEW
+         plan WORK-AL run VEC:COUNT [type] n VEC:NEW-N
          dup VEC:COUNT 0 ?do -1 over i VEC:AT ! loop
       ENDOF
       some OF ENDOF
@@ -3346,7 +3346,7 @@ STRUCTURE ranking DERIVE addr
 : FETCHES ( ^plan ^VEC:vector<place> ^relation ^VEC:vector<item> n
       -- nullable<VEC:vector<n>> )
    {: plan run:^ r:^ items:^ to:n :}
-   plan WORK-AL run VEC:COUNT [type] n VEC:NEW {: rs:^ :}
+   plan WORK-AL run VEC:COUNT [type] n VEC:NEW-N {: rs:^ :}
    NULLABLE:NONE run VEC:COUNT 1 ?do
       plan run i rs FETCH? if
          plan r items to plan run i VEC:AT PLACE-ITEM @ 2 ITEM-PART FOUND-VAR
@@ -3391,7 +3391,8 @@ STRUCTURE ranking DERIVE addr
                {: next:n :} i run next VEC:AT PLACE-SOURCE ! next 1+
             then
          loop
-         dup here - run k VEC:AT PLACE-ITEM @ ITEM-FETCH !
+         \ ITEM-FETCH counts at most MOST items; the run positions are native counts.
+         dup here - >U16 run k VEC:AT PLACE-ITEM @ ITEM-FETCH !
       then
    loop drop ;
 
@@ -3797,7 +3798,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    false to from ?do plan items i VEC:AT MEMBER-SHAPED? or loop
    0= if to exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan WORK-AL to from - [type] bool VEC:NEW {: ms:^ :}
+   plan WORK-AL to from - [type] bool VEC:NEW-N {: ms:^ :}
    0 to from ?do
       plan items i VEC:AT items from to r MEMBERSHIP?
       dup ms i from - VEC:AT ! if 1+ then
@@ -3823,7 +3824,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       plan plan TREE f NODE-A@
       [: dup gs swap FIND-VAR -1 > swap bs swap FIND-VAR 0< and ;] READS-ANY?
       if f moved VEC:PUSH ! else f over fs swap VEC:AT ! 1+ then
-   loop fs swap VEC:RESIZE  moved NULLABLE:SOME ;
+   loop fs swap VEC:RESIZE-N  moved NULLABLE:SOME ;
 
 \ Tests MEMBERSHIP? item g's keys in r's WHERE by one hash, as the header
 \ says, or joins g where a key pair is not KEYS-PLAIN?.
@@ -4252,7 +4253,7 @@ INSTALL-FOLD
       items k 2 - i - VEC:AT items k 1- i - VEC:AT COPY-ITEM
    loop
    items k VEC:AT items 0 VEC:AT COPY-ITEM
-   items k VEC:RESIZE ;
+   items k VEC:RESIZE-N ;
 
 \ Whether a reach replays the given item: a joined triple of one
 \ description source.
@@ -4407,7 +4408,7 @@ INSTALL-FOLD
    l LEVEL-NODE @ {: node:n :}
    plan AL 0 [type] item VEC:NEW {: items:^ :}
    \ At most the owner's reach and one item per given item.
-   items  given VEC:COUNT 1+  VEC:RESERVE
+   items  given VEC:COUNT 1+  VEC:RESERVE-N
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
    plan EDGE-GROUP node items NULLABLE:SOME
    filters NULLABLE:SOME PUSH-LEVEL
@@ -4620,7 +4621,7 @@ INSTALL-FOLD
    NULLABLE:NONE plan PLAN-UNIONS !
    plan AL 0 [type] item VEC:NEW {: items:^ :}
    \ Exact when each pattern makes one item; else the vector grows on.
-   items  plan TREE dup group NODE-A@ PATTERNS-LENGTH  VEC:RESERVE
+   items  plan TREE dup group NODE-A@ PATTERNS-LENGTH  VEC:RESERVE-N
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
    plan EDGE-GROUP group items NULLABLE:SOME
    filters NULLABLE:SOME PUSH-LEVEL
@@ -4637,7 +4638,7 @@ INSTALL-FOLD
                items LEAD-TRIPLES {: lead:n :}
                plan filters COLLECTED NULLABLE:SOME plan PLAN-COLLECTED !
                plan items 0 lead r RUN
-               plan AL items VEC:COUNT lead - [type] item VEC:NEW {: parts:^ :}
+               plan AL items VEC:COUNT lead - [type] item VEC:NEW-N {: parts:^ :}
                items VEC:COUNT lead ?do
                   items i VEC:AT parts i lead - VEC:AT COPY-ITEM
                loop parts NULLABLE:SOME r RELATION-TRAIL !
@@ -4755,7 +4756,7 @@ STRUCTURE scope-walk DERIVE addr
    begin log VEC:COUNT at > while
       log VEC:COUNT 2 - {: k:n :}
       log k 1+ VEC:AT @  w SCOPE-WALK-DEPTHS @ log k VEC:AT @ VEC:AT !
-      log k VEC:RESIZE
+      log k VEC:RESIZE-N
    repeat ;
 
 \ Enters context depth d, the least depth read reset to d.
@@ -5003,7 +5004,7 @@ STRUCTURE scope-walk DERIVE addr
    plan TREE {: state :}
    plan WORK-AL {: al:^ :}
    al [type] scope-walk ALLOC:NEW {: w:^ :}
-   al state VAR-COUNT 1+ [type] n VEC:NEW w SCOPE-WALK-DEPTHS !
+   al state VAR-COUNT 1+ [type] n VEC:NEW-N w SCOPE-WALK-DEPTHS !
    al 0 [type] n VEC:NEW w SCOPE-WALK-LOG !
    al 1 [type] n VEC:NEW w SCOPE-WALK-HITS !
    al 0 [type] n VEC:NEW w SCOPE-WALK-FOUND !
@@ -5025,8 +5026,8 @@ STRUCTURE scope-walk DERIVE addr
    found VEC:COUNT 1 begin 2dup > while 2 * repeat nip {: cap:n :}
    plan PLAN-STATEMENT @ TEXTS-AL @ {: lasting:^ :}
    lasting [type] map ALLOC:NEW {: m:^ :}
-   lasting cap [type] n VEC:NEW 0 VEC:AT m MAP-KEYS !
-   lasting cap [type] n VEC:NEW 0 VEC:AT m MAP-VALUES !
+   lasting cap [type] n VEC:NEW-N 0 VEC:AT m MAP-KEYS !
+   lasting cap [type] n VEC:NEW-N 0 VEC:AT m MAP-VALUES !
    cap m MAP-CAP !
    found VEC:COUNT 0 ?do
       found i VEC:AT @ {: call:n :}
@@ -5284,9 +5285,9 @@ STRUCTURE split DERIVE addr
       x items VEC:PUSH !  state list NODE-B@
    repeat drop
    items VEC:COUNT {: count:n :}
-   al count [type] n VEC:NEW sp SPLIT-LABELS !
-   al count [type] n VEC:NEW sp SPLIT-READS !
-   al state VAR-COUNT 1+ [type] n VEC:NEW sp SPLIT-FIRSTS !
+   al count [type] n VEC:NEW-N sp SPLIT-LABELS !
+   al count [type] n VEC:NEW-N sp SPLIT-READS !
+   al state VAR-COUNT 1+ [type] n VEC:NEW-N sp SPLIT-FIRSTS !
    al 0 [type] n VEC:NEW sp SPLIT-BLANKS !
    count 0 ?do i sp SPLIT-LABELS @ i VEC:AT ! loop
    plan sp items false SPLIT-LINKS  plan sp items true SPLIT-LINKS
@@ -5407,15 +5408,15 @@ STRUCTURE split DERIVE addr
    rg END-REGION  plan PLAN-READS @ compiled - empty ;
 
 \ The tables counted on the level the conjunct tested filters, 0 for none.
-: FILTERING-TABLES ( ^plan -- n )
+: FILTERING-TABLES ( ^plan -- u16 )
    PLAN-FILTERING @ MATCH nullable
-      none OF 0 ENDOF
+      none OF 0 >U16 ENDOF
       some OF RELATION-TABLES @ ENDOF
    ;MATCH ;
 
 \ Gives the level the conjunct tested filters its tables count n again.
-: FILTERING-TABLES! ( ^plan n -- )
-   {: plan n:n :}
+: FILTERING-TABLES! ( ^plan u16 -- )
+   {: plan n:u16 :}
    plan PLAN-FILTERING @ MATCH nullable
       none OF ENDOF
       some OF n swap RELATION-TABLES ! ENDOF
@@ -5427,12 +5428,12 @@ STRUCTURE split DERIVE addr
 \ has no solution.
 : PARTS+ ( ^plan n bool ^VEC:vector<n> n -- )
    {: plan call:n conjunct:bool parts:^ free:n :}
-   plan AL parts VEC:COUNT [type] n VEC:NEW {: bits:^ :}
+   plan AL parts VEC:COUNT [type] n VEC:NEW-N {: bits:^ :}
    conjunct if plan EXISTS-PLACE else false false then
    {: placed:bool semi:bool :}
    plan call parts bits PART-FACTS
    plan PLAN-UNJOINED @ plan PLAN-SUBPLANS @ {: held:bool counted:n :}
-   plan FILTERING-TABLES {: tables:n :}
+   plan FILTERING-TABLES {: tables:u16 :}
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :} v plan PLAN-OUT !
    v s" (" +SQL
    0 false parts VEC:COUNT 0 ?do

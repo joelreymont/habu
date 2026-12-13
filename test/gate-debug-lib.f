@@ -258,7 +258,8 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    s" : PROF-OWNER-TASK-SPIN ( -- ) 200000000 mono-ns + begin dup PROF-OWNER-LATE? until drop ;" GE-SRC-LINE
    s" TASK:MIN-STACK TASK:TASK PROF-OWNER-WORKER" GE-SRC-LINE
    s" : PROF-OWNER-TASK ( -- ) PROF-OWNER-TASK-SPIN 0 TASK:RETURN ;" GE-SRC-LINE
-   s" : PROF-OWNER-MAIN-SPIN ( -- ) 100000000 mono-ns + begin dup mono-ns <= until drop ;" GE-SRC-LINE
+   \ Sample the owner in Habu, not nearly always in mono-ns on busy hosts.
+   s" : PROF-OWNER-MAIN-SPIN ( -- ) 100000000 mono-ns + begin 250000 begin 1- dup dup * drop dup 0= until drop dup mono-ns <= until drop ;" GE-SRC-LINE
    S\" : PROF-OWNER-JOIN ( -- ) PROF-OWNER-WORKER TASK:JOIN MATCH result ok OF drop ENDOF err OF drop s\" prof-owner: task failed\" 78 die ENDOF ;MATCH ;" GE-SRC-LINE
    \ The task starts before the block: a thread inherits its creator's mask.
    s" : PROF-OWNER-GO ( -- ) 0 prof-on PROF-OWNER-MAIN-SPIN ['] PROF-OWNER-TASK PROF-OWNER-WORKER TASK:ACTIVATE 0 PROF-OWNER-MASK PROF-OWNER-JOIN prof-off prof-json cr 1 PROF-OWNER-MASK prof-json cr ;" GE-SRC-LINE

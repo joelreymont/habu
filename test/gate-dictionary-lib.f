@@ -150,7 +150,7 @@ variable LABEL-U
 
 : LONG-DICTIONARY-SOURCE ( -- )
    GE-SRC-RESET
-   s" : LONG-DICTIONARY-NAME-ADDONE ( i64 -- i64 ) 1 + ;" GE-SRC-LINE
+   s" : LONG-DICTIONARY-NAME-ADDONE ( i64 -- i64 ) 1 + >I64 ;" GE-SRC-LINE
    s" 41 LONG-DICTIONARY-NAME-ADDONE ." GE-SRC-LINE
    s" 123 constant LONG-DICTIONARY-CONSTANT" GE-SRC-LINE
    s" LONG-DICTIONARY-CONSTANT ." GE-SRC-LINE
@@ -305,10 +305,10 @@ variable LABEL-U
    GE-SRC-RESET
    s" P1 ( i64 i64 i64 i64 -- i64 i64 i64 i64 i64 i64 ) 2over" GE-SRC-CHECK-LINE
    s" P2 ( i64 i64 -- i64 i64 ) 2>r 2r>" GE-SRC-CHECK-LINE
-   s" P3 ( i64 -- i64 ) abs" GE-SRC-CHECK-LINE
-   s" P4 ( i64 i64 -- i64 i64 ) /mod" GE-SRC-CHECK-LINE
+   s" P3 ( i64 -- n ) abs" GE-SRC-CHECK-LINE
+   s" P4 ( i64 i64 -- n n ) /mod" GE-SRC-CHECK-LINE
    s" P5 ( ^u8 -- str ) count" GE-SRC-CHECK-LINE
-   s" P6 ( i64 i64 -- i64 i64 i64 ) depth" GE-SRC-CHECK-LINE
+   s" P6 ( i64 i64 -- i64 i64 n ) depth" GE-SRC-CHECK-LINE
    s" P7 ( -- n ) 0 4096 3 $1002 -1 0 mmap" GE-SRC-CHECK-LINE
    s" P8 ( ^u8 ^a -- ^u8 ) swap over 0 ptr-field ! 0 ptr-field @" GE-SRC-CHECK-LINE
    s" hb primitive checklist signatures" GE-EVAL-RUN-STDIN
@@ -331,16 +331,16 @@ variable LABEL-U
 : COMBINATOR-CHECKS ( -- )
    GE-HB-RESET
    GE-SRC-RESET
-   s" CDIP ( i64 i64 -- i64 i64 ) [: 1+ ;] DIP" GE-SRC-CHECK-LINE
-   s" CKEEP ( i64 -- i64 i64 ) [: 1+ ;] KEEP" GE-SRC-CHECK-LINE
-   s" CBI ( i64 -- i64 i64 ) [: 1+ ;] [: 2 * ;] BI" GE-SRC-CHECK-LINE
-   s" CTRI ( i64 -- i64 i64 i64 ) [: 1+ ;] [: 2 * ;] [: 3 + ;] TRI" GE-SRC-CHECK-LINE
-   s" CTIMES ( i64 -- i64 ) 5 [: 1+ ;] TIMES" GE-SRC-CHECK-LINE
+   s" CDIP ( i64 i64 -- i64 i64 ) [: 1+ >I64 ;] DIP" GE-SRC-CHECK-LINE
+   s" CKEEP ( i64 -- i64 i64 ) [: 1+ >I64 ;] KEEP" GE-SRC-CHECK-LINE
+   s" CBI ( i64 -- i64 i64 ) [: 1+ >I64 ;] [: 2 * >I64 ;] BI" GE-SRC-CHECK-LINE
+   s" CTRI ( i64 -- i64 i64 i64 ) [: 1+ >I64 ;] [: 2 * >I64 ;] [: 3 + >I64 ;] TRI" GE-SRC-CHECK-LINE
+   s" CTIMES ( i64 -- i64 ) 5 [: 1+ >I64 ;] TIMES" GE-SRC-CHECK-LINE
    \ The array's element and the quotation's operand are one type in MAP and
    \ FOLD (`^a` with `[ .. a .. ]`); `[: + ;]` and `[: 1+ ;]` are `n`
    \ arithmetic, so the array is `^n`.
    s" CMAP ( ^n i64 -- ) [: 1+ ;] MAP" GE-SRC-CHECK-LINE
-   s" CFOLD ( ^n i64 i64 -- i64 ) [: + ;] FOLD" GE-SRC-CHECK-LINE
+   s" CFOLD ( ^n i64 n -- n ) [: + ;] FOLD" GE-SRC-CHECK-LINE
    s" hb combinator/iterator verdicts" GE-EVAL-RUN-STDIN
    SB-RESET
    s" -1" GE-OUT-LINE s" -1" GE-OUT-LINE s" -1" GE-OUT-LINE s" -1" GE-OUT-LINE

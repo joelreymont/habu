@@ -990,7 +990,7 @@ TYPED-VARIABLE GT-POOL-TABLE ^VEC:vector<^child>
 \ throws ends the run.
 : GT-POOL-CPU-READ ( -- )
    GT-POOL-READ# 0= if exit then
-   GT-POOL-READ-NS @ GT-POOL-READ# VEC:RESIZE
+   GT-POOL-READ-NS @ GT-POOL-READ# VEC:RESIZE-N
    [: GT-POOL-READ-EACH ;] catch {: code:n :}
    code 0= if exit then
    s" test pool: CPU time of " type GT-POOL-READ# GT-U-TYPE

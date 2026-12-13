@@ -77,7 +77,7 @@ FUNCTION: C-DECODE WebPDecodeRGBInto
 : DECODE ( str ^VEC:vector<u8> -- n n )
    {: src:str v:^ :}
    [type] sides [: src SIDES ;] MEM:WITH-RECORD {: w:n h:n :}
-   v w h * RGB-BYTES * VEC:RESIZE
+   v w h * RGB-BYTES * VEC:RESIZE-N
    src v VEC:BYTES w RGB-BYTES * C-DECODE MATCH nullable
       none OF src w h UNDECODED ENDOF
       some OF drop ENDOF

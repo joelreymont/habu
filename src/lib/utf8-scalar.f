@@ -248,7 +248,7 @@ public
 
 : APPEND-SCALAR ( n ^VEC:vector<u8> -- )
    {: scalar:n v:^ :}
-   scalar v scalar SCALAR-WIDTH VEC:EXTEND SPAN:$ STR:DATA SCALAR! drop ;
+   scalar v scalar SCALAR-WIDTH >U32 VEC:EXTEND SPAN:$ STR:DATA SCALAR! drop ;
 
 : NEXT ( str n -- scalar-step ) {: source:str cursor:n :}
    source cursor LEAD@ {: lead:n :}

@@ -108,8 +108,8 @@ $20 constant DIGEST-BYTES           \ a SHA-256 digest
 : RAW ( str -- ^VEC:vector<u8> )
    {: text:str :}
    NEW-VEC {: v:^ :}
-   text v text STR:LEN VEC:EXTEND BASE64:DECODE-URL {: n:n :}
-   v n VEC:RESIZE v ;
+   text v text STR:LEN VEC:EXTEND-N BASE64:DECODE-URL {: n:n :}
+   v n VEC:RESIZE-N v ;
 
 \ The fixture key's n and e as unsigned big-endian bytes.
 TYPED-VARIABLE MODULUS-VEC ^VEC:vector<u8>
@@ -461,7 +461,7 @@ private
 : SPLIT ( str -- SPAN:span<u8> n SPAN:span<u8> bool )
    {: s:str :}
    SCRATCH VEC-OF {: v:^ :}
-   v 0 VEC:RESIZE  v s STR:LEN VEC:ENSURE
+   v 0 VEC:RESIZE  v s STR:LEN VEC:ENSURE-N
    v VEC:SPAN {: room :}
    s 0 [char] . FIND {: d1:n :}
    s d1 1+ [char] . FIND {: d2:n :}
@@ -797,7 +797,7 @@ STAMP-BYTES TASK:+USERS STAMPS u8
 : PROVEN? ( -- bool )
    VERIFIER FIELD$ 0= if drop false exit then {: verifier:str :}
    NOTE VEC-OF {: v:^ :}
-   v SHA256-CTX-BYTES DIGEST-BYTES + CHALLENGE-LEN + VEC:RESIZE
+   v SHA256-CTX-BYTES DIGEST-BYTES + CHALLENGE-LEN + VEC:RESIZE-N
    v VEC:SPAN SPAN:$ STR:DATA {: ctx :}
    ctx SHA256-CTX-BYTES + {: digest :}
    ctx verifier digest SHA256-IN

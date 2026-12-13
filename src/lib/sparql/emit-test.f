@@ -5315,7 +5315,7 @@ private
    sql a VEC:BYTES STR:COUNT-SUB
    10 0 ?do
       i FMT:INT$ a VEC:APPEND sql a VEC:BYTES STR:COUNT-SUB -
-      a k VEC:RESIZE
+      a k VEC:RESIZE-N
    loop 0 > ;
 
 \ Whether sql names every alias from t1 to the highest below t100 it names.
@@ -11884,9 +11884,9 @@ private
 \ is len.
 : FILLED ( ^VEC:vector<u8> n n -- str )
    {: v:^ len:n o:n :}
-   v len VEC:RESIZE
+   v len VEC:RESIZE-N
    len 0 ?do
-      i o = if PARAMETER-BYTE else i FILLER then  v i VEC:AT c!
+      i o = if PARAMETER-BYTE else i FILLER then >U8  v i VEC:AT c!
    loop v VEC:BYTES ;
 
 : CHECK-FILLED ( ^VEC:vector<u8> n n -- )

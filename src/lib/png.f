@@ -110,7 +110,7 @@ FUNCTION: C-FREE png_image_free ( ^u8 -- ) ;FUNCTION
    FORMAT-RGB p FORMAT-AT + LE:U32!
    p SIDES {: w:n h:n :}
    h U32-MAX w RGB-BYTES * / > if w h TOO-LARGE then
-   v w h * RGB-BYTES * VEC:RESIZE
+   v w h * RGB-BYTES * VEC:RESIZE-N
    p WHITE v VEC:BYTES STR:DATA 0 NULL-ARG C-FINISH
    0= if p FAIL then
    w h ;

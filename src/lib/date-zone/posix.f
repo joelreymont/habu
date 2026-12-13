@@ -188,8 +188,8 @@ ARENA SHIFTS shift
    REASON:APPEND E-ZONE REASON:STOP ;
 
 \ A count of the header at byte at.
-: COUNT@ ( str n n -- n ) {: b:str at:n field:n :}
-   b STR:DATA at + field + BE:U32@ ;
+: COUNT@ ( str n n -- u32 ) {: b:str at:n field:n :}
+   b STR:DATA at + field + BE:U32@ >U32 ;
 
 \ The bytes of the data block after the header at byte at, with transition
 \ instants of len bytes.
@@ -286,7 +286,7 @@ ARENA SHIFTS shift
 
 : TIMES-NEW ( ^ARENA:arena str n -- ^VEC:vector<n> )
    {: arena:^ b:str head:n :}
-   b head ZONE-TIME-POS COUNT@ {: count:n :}
+   b head ZONE-TIME-POS COUNT@ {: count:u32 :}
    arena ARENA:ALLOCATOR count [type] n VEC:NEW {: v:^ :}
    count 0 ?do b head i TIME-AT v i VEC:AT ! loop v ;
 
@@ -302,13 +302,13 @@ ARENA SHIFTS shift
 
 : OFFSETS-NEW ( ^ARENA:arena str n -- ^VEC:vector<n> )
    {: arena:^ b:str head:n :}
-   b head ZONE-TYPE-POS COUNT@ {: count:n :}
+   b head ZONE-TYPE-POS COUNT@ {: count:u32 :}
    arena ARENA:ALLOCATOR count [type] n VEC:NEW {: v:^ :}
    count 0 ?do b head i TYPE-AT BE:S32@ v i VEC:AT ! loop v ;
 
 : DAYLIGHTS-NEW ( ^ARENA:arena str n -- ^VEC:vector<u8> )
    {: arena:^ b:str head:n :}
-   b head ZONE-TYPE-POS COUNT@ {: count:n :}
+   b head ZONE-TYPE-POS COUNT@ {: count:u32 :}
    arena ARENA:ALLOCATOR count [type] u8 VEC:NEW {: v:^ :}
    count 0 ?do b head i TYPE-AT ZONE-DST-POS + c@ v i VEC:AT c! loop v ;
 

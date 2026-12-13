@@ -269,7 +269,7 @@ AZURE-LOCK TASK:FACILITY-INIT
 : AZURE-HOLD ( ^azure-vault str str -- )
    {: vault:^ name:str value:str :}
    vault AZURE-VAULT-ITEMS @ {: items:^ :}
-   items  items VEC:COUNT 1+  VEC:RESERVE
+   items  items VEC:COUNT 1+  VEC:RESERVE-N
    name HEAP:ALLOCATOR AZURE-COPY {: account:^ :}
    [: value HEAP:WIPING AZURE-COPY ;] catch {: code:n :}
    code 0<> if account VEC:DELETE code throw then

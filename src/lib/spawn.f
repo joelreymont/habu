@@ -275,8 +275,8 @@ HB-TARGET-WINDOWS? [if]
    drop {: h:^ fd :}
    fd FD>N 0 < if E-PROC-OUTPUT throw then
    h PASSED-VEC {: passed:^ :}
-   passed  passed VEC:COUNT 1+  VEC:RESERVE
-   h MAP @  h MAP-LEN 1+  VEC:RESERVE
+   passed  passed VEC:COUNT 1+  VEC:RESERVE-N
+   h MAP @  h MAP-LEN 1+  VEC:RESERVE-N
    fd FD>N OS-PROCESS:INHERITABLE {: d :}
    d 0 < if s" pass a descriptor to the child" d negate STEP-STOP then
    d passed VEC:PUSH !
