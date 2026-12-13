@@ -1792,7 +1792,7 @@ STRUCTURE reader DERIVE addr
 : JOINS-OF ( ^plan ^relation ^VEC:vector<key-join> -- ^joins )
    {: plan r:^ keys:^ :}
    plan WORK-AL [type] joins ALLOC:NEW {: j:^ :}
-   r j JOINS-FROM ! keys j JOINS-KEYS ! j ;
+   r j JOINS-FROM ! keys j JOINS-KEYS ! false j JOINS-KEYED ! j ;
 
 \ The keys joined into the FROM item the kept row is read under, made at
 \ the first ask by the statement's allocator, as they outlive a region.
@@ -1806,18 +1806,26 @@ STRUCTURE reader DERIVE addr
       some OF ENDOF
    ;MATCH ;
 
-\ Joins into r through the keys of its kept row; NULL-PTR where lookup is
-\ false.
+\ Joins into r through the keys of its kept row, keyed where the row's FROM
+\ item reads by key; NULL-PTR where lookup is false.
 : JOINS-THROUGH ( ^plan ^relation ^subject-row bool -- ^joins )
    {: plan r:^ row:^ lookup:bool :}
    lookup 0= if NULL-PTR exit then
-   plan r plan row ROW-KEYS JOINS-OF ;
+   plan r plan row ROW-KEYS JOINS-OF {: j:^ :}
+   row SUBJECT-ROW-KEYED @ j JOINS-KEYED ! j ;
 
 \ Joins into r with keys of their own; NULL-PTR where lookup is false.
 : NEW-JOINS ( ^plan ^relation bool -- ^joins )
    {: plan r:^ lookup:bool :}
    lookup 0= if NULL-PTR exit then
    plan r plan WORK-AL 0 [type] key-join VEC:NEW JOINS-OF ;
+
+\ Marks j keyed where key, KEY-FENCE's comparison, is not NULL-PTR; nothing
+\ where j is NULL-PTR.
+: JOINS-BY-KEY! ( ^joins ^rel -- )
+   {: j:^ key:^ :}
+   j NULL-PTR = if exit then
+   key NULL-PTR <> j JOINS-KEYED ! ;
 
 \ Keeps the row the reader's records read under the alias for its subject
 \ when their subject slot is unique; answers the kept row, else NULL-PTR.
@@ -2352,6 +2360,7 @@ defer ROW-LAST ( ^plan ^rel str ^VEC:vector<^reader> -- ^rel )
       dup NULL-PTR <> if leave then
    loop {: key:^ :}
    row NULL-PTR <> if key NULL-PTR <> row SUBJECT-ROW-KEYED ! then
+   j key JOINS-BY-KEY!
    plan rs alias j group held typed key +ROW-FROM
    plan rd group +SUBJECT
    plan rd alias j occs where NULLABLE:SOME 0 SCRATCH-SLOTS
@@ -2423,6 +2432,7 @@ defer ROW-LAST ( ^plan ^rel str ^VEC:vector<^reader> -- ^rel )
    else plan r plan rd LOOKUP-READER? NEW-JOINS then {: j:^ :}
    where NULLABLE:SOME {: w:nullable<clause> :}
    plan rd NULL-PTR KEY-FENCE {: key:^ :}
+   j key JOINS-BY-KEY!
    rows if
       plan plan recs 0 VEC:AT @ SOURCE@ c r held key +ROWS-FROM
       plan rd s" u" j w +SLOT-IN

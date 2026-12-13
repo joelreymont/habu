@@ -489,6 +489,7 @@ STRUCTURE item DERIVE addr
 STRUCTURE joins DERIVE addr
    FIELD from ^relation
    FIELD keys ^VEC:vector<key-join>
+   FIELD keyed bool  \ the column a `lookup` meets comes from a read by key
 ;STRUCTURE
 
 \ An OPTIONAL's own `lookup` join, which each read under its alias needs.

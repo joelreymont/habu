@@ -1195,24 +1195,33 @@ private
 \ Files in j under key e the late join of k's `lookup` aliased a, with `AND
 \ a.c IS NOT NULL` where c is not empty, linked into j's FROM where it stands;
 \ an empty FROM's is its item, its ON a WHERE test: the rows its reader keeps
-\ have the value, so they are the LEFT JOIN's.
+\ have the value, so they are the LEFT JOIN's. Where j is keyed, the join is
+\ `LEFT JOIN LATERAL (SELECT * FROM F2 AS a WHERE <ON's test> OFFSET 0) AS a
+\ ON true`, a probe of F2 per row: PostgreSQL can merge-join a plain join's
+\ F2, reading its rows up to the largest key, where a read by key needs a few.
+\ Any other read joins F2 plainly, once, where a probe per row could cost one
+\ for each of many rows.
 : FILE-LOOKUP ( ^plan ^joins ^key str str ^key str -- ^late-join )
    {: plan j:^ k:^ alias:str a:str e:^ c:str :}
    j JOINS-FROM @ {: r:^ :}
    r RELATION-FROM @ {: from:^ :}
    from EMPTY? {: first:bool :}
+   first 0= j JOINS-KEYED @ and {: probe:bool :}
    plan PLAN-STATEMENT @ NEW-REL {: t:^ :}
    first 0= if t s"  LEFT JOIN " +SQL true r RELATION-JOINED! then
+   probe if t s" LATERAL (SELECT * FROM " +SQL then
    k KEY-LOOKUP-HEAD @ {: h:n :}
    h 0< if t k KEY-FROM @ +TEXT else plan t h +HEAD then
    t s"  AS " +SQL t a +SQL
-   first if plan NEW-SQL else t s"  ON " +SQL t then {: on:^ :}
+   first if plan NEW-SQL
+   else t probe if s"  WHERE " else s"  ON " then +SQL t then {: on:^ :}
    on a +SQL on s" ." +SQL on k KEY-ON @ +SQL on s"  = " +SQL
    plan on k alias +KEY-COL
    c STR:LEN 0<> if
       on s"  AND " +SQL on a +SQL on s" ." +SQL on c +SQL
       on s"  IS NOT NULL" +SQL
    then
+   probe if t s"  OFFSET 0) AS " +SQL t a +SQL t s"  ON true" +SQL then
    plan t LATE-JOIN-OF {: lj:^ :}
    first if on lj +JOIN-NEED plan r RELATION-WHERE @ on +OWN-TEST then
    j JOINS-KEYS @ VEC:PUSH {: x:^ :} e x KEY-JOIN-KEY ! lj x KEY-JOIN-LATE !

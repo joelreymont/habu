@@ -4848,6 +4848,49 @@ private
    s" EXISTS (SELECT FROM (SELECT * FROM k.link_rows AS u WHERE u.id = k.id($1) OFFSET 0) AS x WHERE x.ok AND x.scope)"
    STR:COUNT-SUB 1 T= ;
 
+\ `rows` k.fact_rows, by its indexed subject s, its predicate the label of
+\ k.pred through its key p's `lookup`, and urn:link of k.link.
+: LOOKUP-PROBE-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"keys\": {\"ps\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"label\", \"shape\": \"id\", \"indexed\": true, \"key\": {\"col\": \"p\", \"set\": \"ps\", \"lookup\": {\"from\": \"k.pred\", \"on\": \"id\"}}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"k.link\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:link\"}}, \"o\": {\"col\": \"t\", \"shape\": \"id\", \"indexed\": true}}]}" ;
+
+\ `rows` k.fact_rows by its unique indexed subject id: rdf:subject, its
+\ object column s in `follows`, and rdf:predicate, its object the label of
+\ k.pred through its key p's `lookup`.
+: LOOKUP-ROW-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"keys\": {\"ps\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\", \"follows\": [\"s\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"indexed\": true, \"key\": {\"col\": \"p\", \"set\": \"ps\", \"lookup\": {\"from\": \"k.pred\", \"on\": \"id\"}}}}]}" ;
+
+\ A `lookup` joined to a read by key probes its FROM item per row, in a
+\ fence: a union's arm, a row its own reader keys, a kept row another reader
+\ keys, and an OPTIONAL's, whose value's test is inside the probe; one joined
+\ to a read of the whole base joins it once.
+: TEST-LOOKUP-PROBE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a lookup of a read by key probes its item by the key column" T-LABEL
+   s" SELECT ?p ?o WHERE { <urn:x:1> ?p ?o }" LOOKUP-PROBE-STORE al PAIR-SQL
+   s" FROM LATERAL (SELECT * FROM k.fact_rows AS u WHERE u.s = k.id($1) OFFSET 0) AS u LEFT JOIN LATERAL (SELECT * FROM k.pred AS up WHERE up.id = u.p OFFSET 0) AS up ON true WHERE "
+   STR:COUNT-SUB 1 T=
+   s" a lookup of a read of the whole base joins its item once" T-LABEL
+   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o }" LOOKUP-PROBE-STORE al PAIR-SQL
+   s" FROM k.fact_rows AS u LEFT JOIN k.pred AS up ON up.id = u.p WHERE "
+   STR:COUNT-SUB 1 T=
+   s" a lookup of a row its own reader keys probes its item" T-LABEL
+   s" SELECT ?p WHERE { <urn:x:1> <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p }"
+   LOOKUP-ROW-STORE al PAIR-SQL
+   s" FROM LATERAL (SELECT u.ok AS c1, u.id AS c2, u.p AS c3 FROM k.fact_rows AS u WHERE u.id = k.id($1) OFFSET 0) AS t1 LEFT JOIN LATERAL (SELECT * FROM k.pred AS t1o WHERE t1o.id = t1.c3 OFFSET 0) AS t1o ON true WHERE "
+   STR:COUNT-SUB 1 T=
+   s" a lookup of a row another reader keys probes, of a row read whole joins"
+   T-LABEL
+   s" SELECT ?f ?g WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:x:1> ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p . ?g <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p }"
+   LOOKUP-ROW-STORE al PAIR-SQL
+   s" AS t1 LEFT JOIN LATERAL (SELECT * FROM k.pred AS t1o WHERE t1o.id = t1.c5 OFFSET 0) AS t1o ON true CROSS JOIN (SELECT u.id AS c1, u.p AS c2 FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t2 LEFT JOIN k.pred AS t2o ON t2o.id = t2.c2 WHERE "
+   STR:COUNT-SUB 1 T=
+   s" an OPTIONAL's lookup of a row read by key tests its value in the probe"
+   T-LABEL
+   s" SELECT ?f ?p WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:x:1> OPTIONAL { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p } }"
+   LOOKUP-ROW-STORE al PAIR-SQL
+   s" AS t1 LEFT JOIN LATERAL (SELECT * FROM k.pred AS t1o WHERE t1o.id = t1.c5 AND t1o.label IS NOT NULL OFFSET 0) AS t1o ON true WHERE "
+   STR:COUNT-SUB 1 T= ;
+
 \ KEY-CHAIN-STORE but urn:assertion, with k.fact_rows and k.choice_rows read
 \ by calls, each with a string of its own.
 : KEY-CALL-STORE ( -- str )
@@ -12143,6 +12186,7 @@ private
    [: TEST-SCOPE-SHARED ;] ARENA:WITH [: TEST-TWO-SPELLINGS ;] ARENA:WITH
    [: TEST-SCOPE-FOLLOWS ;] ARENA:WITH
    [: TEST-SCOPE-FOLLOWS-UNION ;] ARENA:WITH [: TEST-KEY-FENCE ;] ARENA:WITH
+   [: TEST-LOOKUP-PROBE ;] ARENA:WITH
    [: TEST-KEY-CHAIN ;] ARENA:WITH
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-WALK-EACH ;] ARENA:WITH
