@@ -443,11 +443,13 @@ ARENA SUBMISSIONS submission
       some OF NO-UTF-16 ENCODING-ENCODING:UTF-8 ENCODING-ENCODING:EQ ENDOF
    ;MATCH ;
 
+\ Throws E-ENCTYPE when the text holds a byte above $7F, quoting it as far as
+\ REASON:SHOWN does: a page's control may hold any length.
 : ASCII-ONLY ( str -- )
    {: t:str :}
    t 0 [: $7F > ;] TO t STR:LEN = if exit then
    REASON:OPEN s" the form is not sent in UTF-8, and holds " REASON:APPEND
-   t false REASON:QUOTE  E-ENCTYPE REASON:STOP ;
+   t REASON:SHOWN REASON:QUOTE  E-ENCTYPE REASON:STOP ;
 
 \ Throws unless the entries' bytes in UTF-8 are those the form is sent in.
 : SENDABLE ( ^submission -- )

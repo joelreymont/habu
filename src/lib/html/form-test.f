@@ -9,6 +9,7 @@ require src/lib/test/assert.f
 require src/lib/adt/option.f
 require src/lib/embed.f
 require src/lib/heap.f
+require src/lib/reason.f
 require src/lib/html.f
 require src/lib/html/form.f
 require src/lib/string-option.f
@@ -171,6 +172,39 @@ s" form-test-aspx.txt" EMBED:FILE ASPX-BODY
    [: page s" https://buyer.example/" s" //form" [: drop ;] [: drop ;]
       SUBMITTED ;] code TTHROWSQ ;
 
+\ Appends n copies of `é`, two bytes each.
+: ACUTES ( n ^VEC:vector<u8> -- )
+   {: k:n v:^ :}
+   k 0 ?do s\" \xC3\xA9" v VEC:APPEND loop ;
+
+\ A form sent in Latin-1 whose one control holds the value is refused with the
+\ value quoted as said.
+: QUOTES ( str str -- )
+   {: value:str said:str :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: page:^ :}
+   s\" <form accept-charset=iso-8859-1><input name=a value=\"" page VEC:APPEND
+   value page VEC:APPEND  s\" \">" page VEC:APPEND
+   [: page VEC:BYTES s" https://buyer.example/" s" //form" [: drop ;] [: drop ;]
+      SUBMITTED ;] catch {: code:n :}
+   HTML:E-ENCTYPE REASON:TEXT$ {: got:str :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: want:^ :}
+   s" the form is not sent in UTF-8, and holds " want VEC:APPEND
+   said want VEC:APPEND
+   code HTML:E-ENCTYPE T=  got want VEC:BYTES T$=
+   want VEC:DELETE page VEC:DELETE ;
+
+\ A long value is quoted to REASON:QUOTE-MOST bytes, a short one whole.
+: QUOTE-CASES ( -- )
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: long:^ :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: said:^ :}
+   500 long ACUTES
+   s" `" said VEC:APPEND  REASON:QUOTE-MOST 2 / said ACUTES  s" ...`" said VEC:APPEND
+   s" a refusal quotes a bounded part of a long value" T-LABEL
+   long VEC:BYTES said VEC:BYTES QUOTES
+   s" a refusal quotes a short value whole" T-LABEL
+   s\" caf\xC3\xA9" s\" `caf\xC3\xA9`" QUOTES
+   said VEC:DELETE long VEC:DELETE ;
+
 \ In a browser the first form of each of the first three pages has both inputs.
 : UNSURE-CASES ( -- )
    s" a form in a form, with and without an element between" T-LABEL
@@ -183,7 +217,7 @@ s" form-test-aspx.txt" EMBED:FILE ASPX-BODY
    s" <form accept-charset=iso-8859-1><input name=a value=&eacute;>" HTML:E-ENCTYPE REFUSED ;
 
 public
-: RUN ( -- ) T-RESET PRADO-CASES ASPX-CASES RARE-CASES UNSURE-CASES T-REPORT ;
+: RUN ( -- ) T-RESET PRADO-CASES ASPX-CASES RARE-CASES UNSURE-CASES QUOTE-CASES T-REPORT ;
 ;package
 
 HTML-FORM-TEST:RUN
