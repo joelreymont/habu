@@ -2018,7 +2018,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED
 
 
-   \ A native cell after arithmetic or a merge is not proof of a byte.
+   \ A native cell after arithmetic, or a merge holding a number that does not
+   \ fit, is not proof of a byte.
    s" : X ( -- ) 300 1 - U8C ;"
    s" `U8C` takes u8; the stack holds n" LIT-REJECTED
    s" : X ( bool -- ) if 5 else 300 then U8C ;"
@@ -2036,7 +2037,13 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : X ( -- ) [: 300 ;] 2 0 ?do drop [: 3 ;] loop execute U8C ;"
    s" `U8C` takes u8; the stack holds n" LIT-REJECTED
    s" : X ( -- ) [: 3 ;] 2 0 ?do drop [: 300 ;] loop execute U8C ;"
-   s" `U8C` takes u8; the stack holds n" LIT-REJECTED ;
+   s" `U8C` takes u8; the stack holds n" LIT-REJECTED
+   s" : X ( n -- u8 ) 0 > if 1 else 300 then ;"
+   s" X ends with n on the stack; its signature promises u8" LIT-REJECTED
+   s" : X ( n -- u8 ) 0 > if -1 else 5 then ;"
+   s" X ends with n on the stack; its signature promises u8" LIT-REJECTED
+   s" : X ( u8 n -- u8 ) 0 > if drop 300 then ;"
+   s" X ends with n on the stack; its signature promises u8" LIT-REJECTED ;
 
 
 : TEST-LITERAL-ACCEPTED ( -- )
@@ -2051,6 +2058,13 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : X ( -- ) 300 begin dup >U8 U8C 1+ dup 310 = until drop ;" LIT-ACCEPTED
    s" : X ( -- ) 0 begin drop 5 dup 3 = until drop ;" LIT-ACCEPTED
    s" : X ( -- ) 300 0 swap drop U8C ;" LIT-ACCEPTED
+   \ Numbers that meet at a join or an exit, each fitting, pass into a declared
+   \ output, as does one that meets a value of that output's type.
+   s" : X ( n -- u8 ) 0 > if 1 else 65 then ;" LIT-ACCEPTED
+   s" : X ( n -- u8 ) 0 > if 1 exit then 65 ;" LIT-ACCEPTED
+   s" : X ( u8 n -- u8 ) 0 > if drop 65 then ;" LIT-ACCEPTED
+   \ Such a join keeps its own type, which a loop that carries it holds.
+   s" : X ( u8 n -- n ) 0 > if drop 65 then begin 1+ dup 100 > until ;" LIT-ACCEPTED
    \ A variable the stack's own cell binds climbs to the lowest type above `u8`
    \ that the literal fits, whichever argument binds it first.
    s" : X ( u8 -- ) 300 EQ2 ;" LIT-ACCEPTED

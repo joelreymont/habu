@@ -1199,7 +1199,7 @@ TABLE-BASE TVL-P  TABLE-BASE RVL-P
 : NLINEAR@ ( n -- bool ) NLINEAR-WHY 0 <> ;
 : NLINEAR! ( n n -- ) {: why:n id:n :} why id cells NLINEAR + ! ;
 \ TVP bits: bound from a provided side; as the first term, so it moves down;
-\ by a strict pair or none, so it stays; by a literal, CP-LIT from bit 16.
+\ by a strict pair or none, so it stays; by a literal, its CP-NUM? fact from bit 16.
 1 constant TVP-PROV   2 constant TVP-DOWN   4 constant TVP-FIX   8 constant TVP-LIT
 16 constant TVP-TURN-UP   32 constant TVP-TURN-DOWN
 : TV-HOW ( n -- n ) cells TVP + @ ;
@@ -2832,6 +2832,9 @@ variable CATCH-N  variable FACTS
 \ own term is CP-TYPE; QUOT-NORET in CP-OTHER says that quotation never returns.
 8 constant CP-QUOT
 1 constant QUOT-NORET
+\ A join's cell where differing numbers meet: CP-ID the lowest, CP-TYPE the
+\ highest. It proves no one value, so ZERO-AT? reads only CP-LIT.
+9 constant CP-LITS
 : CP-BASE ( -- ^n ) CP-P @ ;
 : CP-AT ( n -- ^n ) 1- 32 * CP-BASE + ;
 : CP-KIND ( n -- n ) CP-AT @ ;
@@ -2895,6 +2898,18 @@ private
    pf 0= IF RES-FALSE EXIT THEN
    pf CP-KIND CP-LIT = ;
 
+\ Whether pf is a number's fact: one value (CP-LIT) or a join's span (CP-LITS).
+: CP-NUM? ( n -- bool ) {: pf:n :}
+   pf 0= IF RES-FALSE EXIT THEN
+   pf CP-KIND CP-LIT =  pf CP-KIND CP-LITS = or ;
+\ The highest value of number fact pf; CP-ID is its lowest.
+: NUM-HI ( n -- n ) dup CP-LIT? IF CP-ID ELSE CP-TYPE THEN ;
+\ The fact two different number facts join to, holding every value of both; 0
+\ unless both are CP-NUM?.
+: NUM-JOIN ( n n -- n ) {: pa:n pb:n :}
+   pa CP-NUM?  pb CP-NUM? and 0= IF 0 EXIT THEN
+   CP-LITS  pa CP-ID pb CP-ID min  pa NUM-HI pb NUM-HI max  0 CP-NEW ;
+
 : CP-ARG? ( n -- bool ) {: pf:n :}
    pf 0= IF RES-FALSE EXIT THEN
    pf CP-KIND CP-ARG = ;
@@ -2934,7 +2949,7 @@ private
 \ The facts a loop's carried cell need not hold again: a number's, an input's
 \ and a quotation's.
 : CP-VALUE? ( n -- bool ) {: pf:n :}
-   pf CP-LIT?  pf CP-ARG? or  pf CP-QUOT? or ;
+   pf CP-NUM?  pf CP-ARG? or  pf CP-QUOT? or ;
 
 \ A loop's carried-cell comparison reads a CP-VALUE? fact as none.
 : PF-NO-LIT ( n -- n ) dup CP-VALUE? IF drop 0 THEN ;
@@ -3187,13 +3202,13 @@ PTX-BARRIER-DEFAULT
    node P>REST RECURSE node swap P-COPY {: copy:n :}
    0 copy P-PROOF!
    copy ;
-\ ROW-NO-PROOF but a number's cells keep its value, which holds wherever the
+\ ROW-NO-PROOF but a number's cells keep their fact, which holds wherever the
 \ row is read: a quotation's outputs check it against the type they meet.
 : ROW-LIT-PROOF ( n -- n )
    R-RES {: node:n :}
    node TAG S-PUSH <> IF node EXIT THEN
    node P>REST RECURSE node swap P-COPY {: copy:n :}
-   node P>PROOF CP-LIT? 0= IF 0 copy P-PROOF! THEN
+   node P>PROOF CP-NUM? 0= IF 0 copy P-PROOF! THEN
    copy ;
 \ A CP-VALUE? fact as a loop's body starts with it: an input's under a fact of
 \ the loop's own, which the loop may lose, any other dropped.
@@ -3346,7 +3361,7 @@ variable CUR-QUOT   variable CUR-ARG
 \ Entry cell 7, the pair's roles: bit 0 the first (actual) term's, bit 1 the
 \ second's; a set bit is demanded (a declaration), a clear one provided (a value).
 variable CUR-ROLE
-\ Entry cell 8, the pair's literal fact: the actual cell's CP-LIT proof, 0 for
+\ Entry cell 8, the pair's literal fact: the actual cell's CP-NUM? proof, 0 for
 \ none or when the wanted side demands nothing of it (LIT-FREE?); LIT-FITS? reads it.
 variable CUR-LIT
 \ Entry cells 9 and 10, the layouts on the pair's first and second side whose
@@ -4212,11 +4227,14 @@ EXPORT BOOT:TYPES-WL
    -1 ;
 
 : LIT-IN? ( n n -- bool ) LIT-HI {: v:n hi:n :}  hi 0 <  v 0 >= v hi <= and  or ;
+\ Whether type code holds every value of number fact pf (CP-NUM?).
+: NUM-IN? ( n n -- bool ) {: pf:n code:n :}
+   pf CP-ID code LIT-IN?  pf NUM-HI code LIT-IN? and ;
 
-\ Whether integer type i is above a and b and fits the literal of CP-LIT proof
+\ Whether integer type i is above a and b and holds every value of number fact
 \ lit, any for lit 0.
 : JOIN-OK? ( n n n n -- bool ) {: a:n b:n lit:n i:n :}
-   a i INT-BELOW?  b i INT-BELOW? and  lit 0 <> IF lit CP-ID i LIT-IN? and THEN ;
+   a i INT-BELOW?  b i INT-BELOW? and  lit 0 <> IF lit i NUM-IN? and THEN ;
 \ The lowest type JOIN-OK? admits, 0 for none; b where it is one, as types of
 \ one width and sign are below each other.
 : INT-JOIN ( n n n -- n ) {: a:n b:n lit:n :}
@@ -4225,8 +4243,11 @@ EXPORT BOOT:TYPES-WL
       a b lit i JOIN-OK? IF dup 0= IF drop i ELSE i over INT-BELOW? IF drop i THEN THEN THEN
    loop ;
 
+\ A join's span (CP-LITS) is judged in CON-OK?: a want that does not hold all
+\ its values takes it as a cell with no number fact, so no literal is named.
 : LIT-FITS? ( n -- bool ) {: want:n :}
    CUR-LIT @ 0= IF RES-TRUE EXIT THEN
+   CUR-LIT @ CP-LIT? 0= IF RES-TRUE EXIT THEN
    CUR-LIT @ CP-ID {: v:n :}
    v want LIT-IN? IF RES-TRUE EXIT THEN
    v LIT-V UREC!  want LIT-T UREC!  -1 LIT-HIT UREC!
@@ -4245,7 +4266,9 @@ variable MOVE-TRY
       t2 PAY LIT-FITS? 0= IF RES-FALSE EXIT THEN
       MOVE-TRY @ IF t1 PAY t2 PAY INT-BELOW? EXIT THEN
       t1 PAY CC-N =  CUR-LIT @ 0<> and IF
-         t2 PAY INT-FAM?  t2 PAY CC-ADDR <> and IF RES-TRUE EXIT THEN
+         CUR-LIT @ t2 PAY NUM-IN?  t2 PAY INT-FAM? and  t2 PAY CC-ADDR <> and IF
+            RES-TRUE EXIT
+         THEN
       THEN
       t1 PAY t2 PAY INT-WIDENS? EXIT
    THEN
@@ -9258,7 +9281,7 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    b 0= IF 0 ELSE b R-RES THEN {: bs:n :}
    s TAG S-PUSH = IF
       bs 0 <> IF bs TAG S-PUSH = ELSE RES-FALSE THEN {: bp:bool :}
-      s P>PROOF CP-LIT? IF
+      s P>PROOF CP-NUM? IF
          bp 0= IF RES-TRUE EXIT THEN
          s P>PROOF bs P>PROOF CP-SAME? 0= IF RES-TRUE EXIT THEN
       THEN
@@ -9271,9 +9294,8 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    u 0 <> IF u TAG T-QUOT = IF u QS>DOUT ELSE 0 THEN ELSE 0 THEN {: ud:n :}
    q QS>DOUT ud TWALK-DEEPER RECURSE TWALK-SHALLOWER ;
 
-\ Row or type a, of an own term a join or a loop's entry made, with each fact
-\ LIT-LOST? finds dropped, as ROW-JOIN-PREP and PF-ENTRY drop a plain number's: a
-\ row is rebuilt, and a quotation's own copy takes its rebuilt outputs as it opens.
+\ Row or type a, of an own term a join or loop entry made, less each fact LIT-LOST?
+\ finds: rows are rebuilt, and a quotation's own copy opens on its rebuilt outputs.
 : LIT-MEET ( n n -- n ) {: a:n b:n :}
    a R-RES {: s:n :}
    b 0= IF 0 ELSE b R-RES THEN {: bs:n :}
@@ -9281,7 +9303,7 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
       bs 0 <> IF bs TAG S-PUSH = ELSE RES-FALSE THEN {: bp:bool :}
       s P>TYPE  bp IF bs P>TYPE ELSE 0 THEN  RECURSE drop
       s P>REST  bp IF bs P>REST ELSE 0 THEN  RECURSE {: rest:n :}
-      s P>PROOF CP-LIT?
+      s P>PROOF CP-NUM?
       bp IF s P>PROOF bs P>PROOF CP-SAME? 0= ELSE RES-TRUE THEN  and {: lose:bool :}
       lose 0=  rest s P>REST = and IF a EXIT THEN
       s rest P-COPY {: copy:n :}
@@ -9348,9 +9370,23 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    qa Q>FACTS  qb Q>FACTS CTL-THROW and  or q Q-FACTS!
    CP-QUOT 0 q 0 CP-NEW ;
 
-\ A logical cell meeting its group joins as its W fields, each merged with the
-\ group's field, so the joined row holds the group. Cells whose facts differ
-\ keep none, but two quotations' cells share QUOT-JOIN's.
+\ The number fact for every value integer type code holds: a cell's whole range
+\ for i64, 0..LIT-HI for a narrower type; 0 (none) for n, cell, addr and the rest.
+: TYPE-SPAN ( n -- n ) {: code:n :}
+   code CC-I64 = IF CP-LITS $8000000000000000 $7FFFFFFFFFFFFFFF 0 CP-NEW EXIT THEN
+   code LIT-HI dup 0 < IF drop 0 EXIT THEN  CP-LITS 0 rot 0 CP-NEW ;
+\ Push node's number fact, else the span its integer type holds.
+: NUM-SIDE ( n -- n ) {: node:n :}
+   node P>PROOF dup CP-NUM? IF EXIT THEN drop
+   node P>TYPE T-RES INT-OF TYPE-SPAN ;
+\ The fact push nodes an and bn join to where one holds a number's: a span of
+\ both sides' values, 0 where the other's type bounds none.
+: NUM-MEET ( n n -- n ) {: an:n bn:n :}
+   an P>PROOF CP-NUM?  bn P>PROOF CP-NUM? or 0= IF 0 EXIT THEN
+   an NUM-SIDE bn NUM-SIDE NUM-JOIN ;
+
+\ A logical cell meeting its group joins as its W fields merged with the group's,
+\ so the row holds the group; differing facts join by QUOT-JOIN, NUM-MEET or none.
 : ROW-JOIN-PREP ( n n -- n n )
    {: a:n b:n :}
    a R-RES {: an:n :}  b R-RES {: bn:n :}
@@ -9371,7 +9407,8 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    an P>TYPE bn P>TYPE CELL-MEETS {: at:n bt:n :}
    at ar MK-PUSH {: ao:n :}
    bt br MK-PUSH {: bo:n :}
-   an P>PROOF bn P>PROOF QUOT-JOIN {: pf:n :}
+   an P>PROOF bn P>PROOF QUOT-JOIN
+   dup 0= IF drop  an bn NUM-MEET THEN {: pf:n :}
    pf 0 <> IF pf ao P-PROOF!  pf bo P-PROOF! THEN
    an P>LOST bn P>LOST or dup ao P-LOST! bo P-LOST!
    ao bo ;
@@ -9407,7 +9444,7 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 
 : U-CELL-PAIR ( n n n -- ) {: r1:n r2:n e:n :}
    0 CUR-CALL !
-   r1 P>PROOF dup CP-LIT? 0= IF drop 0 THEN CUR-LIT !
+   r1 P>PROOF dup CP-NUM? 0= IF drop 0 THEN CUR-LIT !
    e UPOS-TYPE CUR-UPOS !  r1 P>TYPE r2 P>TYPE PAIR ;
 
 \ A caller's var on the call's spine pairs after the rest, unless its pair is
@@ -11534,14 +11571,14 @@ EXPORT CHECKER-QUOT-FRESH:REQUOT
    node TAG S-PUSH <> IF node EXIT THEN
    node P>REST cnt 1 - lost RECURSE  node swap lost OUTPUT-COPY ;
 
-\ ROW-TOP-OUTPUT-LOSS for a run that returned: a number it leaves is that number.
+\ ROW-TOP-OUTPUT-LOSS for a run that returned: a number it leaves keeps its fact.
 : ROW-TOP-RUN-OUTPUT ( n n n -- n )
    {: row:n cnt:n lost:n :}
    cnt 0= IF row EXIT THEN
    row R-RES {: node:n :}
    node TAG S-PUSH <> IF node EXIT THEN
    node P>REST cnt 1 - lost RECURSE  node swap lost OUTPUT-COPY {: top:n :}
-   node P>PROOF CP-LIT? IF node P>PROOF top P-PROOF! THEN
+   node P>PROOF CP-NUM? IF node P>PROOF top P-PROOF! THEN
    top ;
 
 
