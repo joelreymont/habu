@@ -2754,6 +2754,8 @@ UK-EXACT UNIFY-KIND !
 $7FFFFFFFFFFFFFFF 32 / constant MAXPUSH
 SCRATCH{
 variable SPN   TABLE-BASE SPA-P   variable SPA-CAP
+TABLE-BASE ROWSEEN-P   \ one cell per push node: the stamp ROW-COMMON's latest walk left on it
+variable ROWSEEN-GEN   \ even; a ROW-COMMON walk stamps its two chains GEN and GEN+1
 }SCRATCH
 : SPA ( -- ^n ) SPA-P @ ;
 
@@ -2764,6 +2766,7 @@ variable SPN   TABLE-BASE SPA-P   variable SPA-CAP
    need MAXPUSH-INIT max
    SPA-CAP @ MAXPUSH 2 / <= IF SPA-CAP @ 2 * max THEN {: nc:n :}
    SPA-P @ SPA-CAP @ 32 * nc 32 * ARENA-BYTES-GROW SPA-P !
+   ROWSEEN-P @ SPA-CAP @ cells nc cells ARENA-BYTES-GROW ROWSEEN-P !
    nc SPA-CAP ! ;
 
 : MK-PUSH ( n n -- n )
@@ -10835,18 +10838,29 @@ variable XR-AT  variable XR-N  variable XR-END  variable XR-K   \ the row compar
 : XBASE-R ( -- n )
    QDEPTH @ 0=  SGRIN @ 0 <>  and IF SGRIN @ ELSE RBROW @ THEN ;
 
+\ Whether the other walk stamped push node X OTHER first; else X takes MINE.
+: ROW-MET? ( n n n -- bool ) {: x:n other:n mine:n :}
+   x TAG S-PUSH <> IF RES-FALSE EXIT THEN
+   x PAY cells ROWSEEN-P @ + {: s:^ :}
+   s @ other = IF RES-TRUE EXIT THEN
+   mine s !  RES-FALSE ;
+
 \ The row a throwing TOKEN leaves: the pre-op and the post-op row are the same
 \ chain below the token's cells, so the deepest node the two share IS that row.
 : ROW-COMMON ( n n -- n )
    {: pre:n post:n :}
    pre R-RES {: a:n :}  post R-RES {: b:n :}
    a b = IF pre EXIT THEN
-   a ROW-TERMS {: p:n :}
-   b ROW-TERMS {: q:n :}
-   a p q - 0 max ROW-SKIP R-RES
-   b q p - 0 max ROW-SKIP R-RES
-   BEGIN 2dup <> over TAG S-PUSH = and WHILE
-      swap P>REST R-RES swap P>REST R-RES
+   ROWSEEN-GEN @ 2 + dup ROWSEEN-GEN ! {: g:n :}
+   a b
+   BEGIN
+      over g 1 + g ROW-MET? IF drop EXIT THEN
+      dup g g 1 + ROW-MET? IF nip EXIT THEN
+      2dup = IF drop EXIT THEN
+      over TAG S-PUSH =  over TAG S-PUSH =  or
+   WHILE
+      over TAG S-PUSH = IF swap P>REST R-RES swap THEN
+      dup TAG S-PUSH = IF P>REST R-RES THEN
    REPEAT
    drop ;
 
