@@ -1,0 +1,62 @@
+name: Compare exact Habu binary revision bytes
+on:
+  push:
+    branches: [ci/habu-revision-byte-diagnostic]
+permissions:
+  contents: read
+jobs:
+  binary-diff:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: a1bb89cfe7f74ecbf5e9cbf25a1589d20492ad9d
+          path: old
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: e952cad491eab6d4469f12ef090c50f72b9138cb
+          path: new
+          persist-credentials: false
+      - name: Verify real revision labels and compare raw outputs without changing artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 'https://github.com/joelreymont/habu/releases/download/v1.3.0/hb-linux-x86-64' -o "$RUNNER_TEMP/hb-seed"
+          echo "c9d7bc269f7f7063b92ce93794910321969c4d5ddcb0d0b8ca8db4db1790c48a  $RUNNER_TEMP/hb-seed" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/hb-seed"
+          build() (
+            cd "$1"
+            test "$(git rev-parse HEAD)" = "$2"
+            mkdir -p bin
+            "$RUNNER_TEMP/hb-seed" --load tools/hb-build.f -- --engine -o bin/hb-g1 </dev/null
+            bin/hb-g1 --load tools/hb-build.f -- --engine -o bin/hb-g2 </dev/null
+            bin/hb-g2 --load tools/hb-build.f -- --engine -o bin/hb </dev/null
+            cmp bin/hb-g2 bin/hb
+            cmp bin/hb-g2.map bin/hb.map
+            sha256sum bin/hb bin/hb.map
+            bin/hb --version | tee "$RUNNER_TEMP/$1-version"
+            grep -F "$2" "$RUNNER_TEMP/$1-version"
+          )
+          build old 'a1bb89cfe7f74ecbf5e9cbf25a1589d20492ad9d'
+          build new 'e952cad491eab6d4469f12ef090c50f72b9138cb'
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          a = b"a1bb89cfe7f74ecbf5e9cbf25a1589d20492ad9d"
+          b = b"e952cad491eab6d4469f12ef090c50f72b9138cb"
+          for name in ["hb", "hb.map"]:
+              x = Path(f"old/bin/{name}").read_bytes()
+              y = Path(f"new/bin/{name}").read_bytes()
+              print(name, "size", len(x), len(y), "embedded SHA occurrences", x.count(a), y.count(b))
+              dx = [(i, X, Y) for i, (X, Y) in enumerate(zip(x, y)) if X != Y]
+              print(name, "raw delta", len(dx), "first and last differing byte", dx[:3], dx[-3:])
+              # Compare only; preserve both normal fixed-point artifacts untouched.
+              nx, ny = x.replace(a, b"@" * len(a)), y.replace(b, b"@" * len(b))
+              print(name, "equal ignoring displayed source SHA", nx == ny)
+              if nx != ny:
+                  d = [i for i, (X, Y) in enumerate(zip(nx, ny)) if X != Y]
+                  print(name, "remaining delta", len(d), "first offsets", d[:20])
+                  for i in d[:2]:
+                      print(name, "context", repr(nx[max(0,i-24):i+32]), repr(ny[max(0,i-24):i+32]))
+          PY
