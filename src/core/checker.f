@@ -2453,6 +2453,9 @@ defer TFAM-CON-LIN-XT ( n -- bool )                     \ family schemas contain
 defer TFAM-MEMBERS-XT ( n -- n )                        \ layout term -> row of its field and variant payload types, instantiated over its args
 defer TFAM-LIN-N-XT ( n -- n )                         \ instantiated owning schema's linear capability count
 defer TFAM-MAY-LIN-XT ( n -- bool )                    \ possible ownership in an open schema
+\ Dates the families' facts: type-family.f moves it at each change that can alter
+\ one. It starts at 1 so a zeroed memo cell never looks current.
+variable TFM-EPOCH   1 TFM-EPOCH !
 defer CTOR-SYM?-XT ( n -- bool )                       \ symbol is a generated constructor (sum variant, product make/unmake)
 variable FIELD-FAM   -1 FIELD-FAM !              \ reserved family-id of the internal `field` ctor
 variable LOAN-FIELD-FAM -1 LOAN-FIELD-FAM !
@@ -11096,13 +11099,13 @@ $10 constant LOST-INIT
    din dout DCUR @ JUDGED-SPLICE ;
 
 \ armed: a committed step's failure splices the pre-step rows; a caller that
-\ settles its own failure (LOC-BIND) steps unarmed.
-: CHECKER-STEP-UNJ
-   {: din dout armed:bool :}
+\ settles its own failure (LOC-BIND) steps unarmed. exp: din and dout name a
+\ linear value (LIN-EXPLICIT?), so the step's change in their count is meant.
+: CHECKER-STEP-RUN
+   {: din dout exp:bool armed:bool :}
    DCUR @ {: pre:n :}  RCUR @ {: rpre:n :}
    armed UNJ-ARMED? and {: unj:bool :}
    unj IF din dout pre SPLICE-SHAPE ELSE -1 0 THEN {: cnt:n terms:n :}
-   din dout LIN-EXPLICIT? {: exp:bool :}
    din dout RES-FALSE STEP-CALL drop {: fit:bool :}
    pre dout STEP-LINEAGE {: cut:n :} DCUR !
    OK @ exp 0= and IF pre rpre cut LIN-DELTA-ABOVE LIN-REJECT THEN
@@ -11110,6 +11113,9 @@ $10 constant LOST-INIT
    unj 0= IF fit 0= IF din dout pre JUDGED-SPLICE THEN EXIT THEN
    fit 0= IF pre din cnt dout terms SPLICE-INPUTS rpre UNJ-SPLICE-ROW EXIT THEN
    STEP-R @ 0= IF -1 UNJ-SPLICED ! THEN ;
+: CHECKER-STEP-UNJ
+   {: din dout armed:bool :}
+   din dout  din dout LIN-EXPLICIT?  armed CHECKER-STEP-RUN ;
 : CHECKER-STEP {: din dout :}
    din dout  TRIAL-DEPTH @ 0=  CHECKER-STEP-UNJ ;
 
@@ -11301,13 +11307,14 @@ EXPORT CHECKER-QUOT-FRESH:REQUOT
    CHECKER-SPLIT-STR @ 0= IF EXIT THEN
    SPLIT-ROW ;
 
-: RECORDED-STEP ( n n -- ) {: din:n dout:n :}
+: RECORDED-STEP-AS ( n n bool -- ) {: din:n dout:n exp:bool :}
    0 CALL-HIT !
    din SPLIT-MARKED dout SPLIT-MARKED
    2dup CALL-DOUT ! CALL-DIN !
    REC-ON @ CALL-ARMED !
-   CHECKER-STEP
+   exp  TRIAL-DEPTH @ 0=  CHECKER-STEP-RUN
    0 CALL-ARMED ! ;
+: RECORDED-STEP ( n n -- ) 2dup LIN-EXPLICIT? RECORDED-STEP-AS ;
 
 : SCOPE-RECORDED-STEP ( n n -- )
    -1 FORALL-OPEN-ON !
@@ -16076,6 +16083,70 @@ $40 constant EFF-CONTENT
 : E-RVN@ ( ^u8 -- n ) E-CONTENT EC.RVN @ ;
 : E-FLOWS@ ( ^u8 -- n ) E-CONTENT EC.FLOWS @ ;
 
+\ --- linear-count memo (LM): per content offset, the linear values an instance's
+\ din and dout name (LIN-TOTAL), counted at the content's first apply. A slot
+\ lives while its stamp is TFM-EPOCH, since a family's facts can change after a
+\ record names it; a rewind below LM-HI, the end of the highest content counted,
+\ frees offsets LM may hold, so E-REC-START empties LM first. Scratch: no image or
+\ object holds a count, which depends on the effects a build applied.
+SCRATCH{
+TABLE-BASE LM-P     variable LM-CAP
+variable LM-N       \ live slots, of epoch LM-AT
+variable LM-AT      variable LM-HI
+}SCRATCH
+3 constant LM-CELLS
+64 constant LM-INIT
+: LM-SLOT ( n -- ^n ) LM-CELLS * cells LM-P @ + ;
+: LM-LIVE? ( ^n -- bool ) @ TFM-EPOCH @ = ;
+
+\ The slot holding key, else the empty slot it would take. Content offsets are
+\ cell-aligned: the low bits carry nothing. One word, as every call runs it.
+: LM-FIND ( n -- ^n ) {: key:n :}
+   LM-CAP @ 1 - {: mask:n :}
+   TFM-EPOCH @ {: at:n :}
+   key 3 rshift FNV:BASIS FNV:STEP  dup 29 rshift xor  mask and
+   BEGIN dup LM-SLOT  dup @ at =  swap CELL + @ key <>  and WHILE
+      1 + mask and
+   REPEAT LM-SLOT ;
+
+: LM-PUT ( n n -- ) {: key:n k:n :}
+   key LM-FIND {: s:^ :}
+   s LM-LIVE? 0= IF LM-N @ 1 + LM-N ! THEN
+   TFM-EPOCH @ s !  key s CELL + !  k s 2 cells + ! ;
+
+: LM-MOVE ( ^n -- ) {: s:^ :}
+   s LM-LIVE? 0= IF EXIT THEN
+   s CELL + @  s 2 cells + @  LM-PUT ;
+
+\ A fresh mapping reads zero, and a zero stamp is never TFM-EPOCH.
+: LM-GROW ( -- )
+   LM-P @ {: old:^ :}
+   LM-CAP @ {: oc:n :}
+   oc 2 * LM-INIT max {: nc:n :}
+   nc LM-CELLS * cells ARENA-ALLOC LM-P !
+   nc LM-CAP !  0 LM-N !
+   0 BEGIN dup oc < WHILE
+      dup LM-CELLS * cells old + LM-MOVE
+      1 +
+   REPEAT drop
+   old oc LM-CELLS * cells ARENA-ABANDON ;
+
+: LM@ ( n -- n bool ) {: key:n :}
+   LM-CAP @ 0= IF 0 RES-FALSE EXIT THEN
+   key LM-FIND {: s:^ :}
+   s LM-LIVE? IF s 2 cells + @ RES-TRUE ELSE 0 RES-FALSE THEN ;
+
+: LM! ( n n -- ) {: key:n k:n :}
+   LM-AT @ TFM-EPOCH @ <> IF 0 LM-N !  TFM-EPOCH @ LM-AT ! THEN
+   LM-N @ 1 + 2 * LM-CAP @ > IF LM-GROW THEN
+   key k LM-PUT
+   key EFF-CONTENT + LM-HI @ max LM-HI ! ;
+
+: LM-EXACT ( -- )
+   UEND @ LM-HI @ >= IF EXIT THEN
+   LM-P @ 0 LM-CAP @ LM-CELLS * ARENA-CELLS-ZERO
+   0 LM-N !  0 LM-HI ! ;
+
 $0 constant EN-TAG-OFF
 $8 constant EN-A-OFF
 $10 constant EN-B-OFF
@@ -17677,6 +17748,7 @@ CUR-DEFAULT
    UIX-EXACT                             \ same discipline: UEND is the store's true top
                                          \ HERE, so an entry at or above it is dead and a
                                          \ regrow cannot mask the rewind that killed it.
+   LM-EXACT
    USX-ENSURE                            \ USX-LINK writes into the mapping: it has to
                                          \ exist, and be current, before the append
    UEND @ EFF-REC + CELL + USIGS-ENSURE
@@ -19392,6 +19464,14 @@ variable CALL-DEAD
    s TAG S-ROW <> IF RES-FALSE EXIT THEN
    s din pd DEAD-ARGS 0 > ;
 
+\ LIN-EXPLICIT? of h's instance din dout, from LM while its count stands.
+: E-LIN-EXPLICIT? ( ^u8 n n -- bool ) {: h:^ din:n dout:n :}
+   h ER.CONTENT @ {: key:n :}
+   key LM@ IF 0 <> EXIT THEN drop
+   din dout LIN-TOTAL {: k:n :}
+   key k LM!
+   k 0 <> ;
+
 : EFF-APPLY ( ^u8 -- ) {: h:^ :}
    0 CALL-HIT !
    DCUR @ {: pd:n :}  RCUR @ {: pr:n :}
@@ -19410,7 +19490,7 @@ variable CALL-DEAD
    SCOPE-INTRO-OPEN {: scopes:n regions:n :}
    STEP-R @ {: outer-r:n :}
    h E-HASR@ STEP-R !
-   din dout RECORDED-STEP
+   din dout  h din dout E-LIN-EXPLICIT?  RECORDED-STEP-AS
    outer-r STEP-R !
    0 SCOPE-INTRO-ON !
    h E-HASR@ 0 <> if

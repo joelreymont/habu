@@ -338,6 +338,7 @@ EXPORT CHECK:TFAM-SLOT-REACH-XT
 EXPORT CHECK:TFAM-TYPE-SLOT-XT
 EXPORT CHECK:TFAM-WIDTH-SLOT-XT
 EXPORT CHECK:TFAM-WIDTH-XT
+EXPORT CHECK:TFM-EPOCH
 EXPORT CHECK:TKF
 EXPORT CHECK:TKFU
 EXPORT CHECK:TOKFOLD
@@ -601,9 +602,6 @@ private
 \ record appended, the field commit watermark moving, and any rewind that retires a
 \ family, variant or field record. Records never change in place otherwise, so an
 \ answer stamped with the current epoch is still the answer a walk would give.
-\ It starts at 1 so a zeroed memo cell never looks current.
-
-variable TFM-EPOCH   1 TFM-EPOCH !
 
 : TFM-EPOCH+ ( -- ) TFM-EPOCH @ 1 + TFM-EPOCH ! ;
 
