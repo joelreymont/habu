@@ -58,6 +58,14 @@ variable VISITS
 : NOT-EXACT-SET ( ^SPARQL:read-ast -- ) {: ast:^ :}
    ast ast SPARQL:AST-ROOT SPARQL:AST-DISTINCT-ON-VAR? 0= TTRUE ;
 
+: VERIFY-REENTRANT ( ^SPARQL:read-ast -- ) {: outer:^ :}
+   outer FIRST-OBJECT {: obj:n :}
+   outer obj SPARQL:AST-PLAIN-LITERAL$ {: borrowed:str :}
+   S\" SELECT DISTINCT ?x WHERE { ?x <urn:p> \qcombust\q }"
+   [: SET-STRING ;] SPARQL:PARSE-AST
+   borrowed s" outer" T$=
+   outer obj SPARQL:AST-PLAIN-LITERAL$ s" outer" T$= ;
+
 public
 : RUN ( -- )
    T-RESET
@@ -90,6 +98,9 @@ public
    [: NOT-EXACT-SET ;] SPARQL:PARSE-AST
    s" SELECT DISTINCT ?x ?y WHERE { ?x <urn:p> ?y }"
    [: NOT-EXACT-SET ;] SPARQL:PARSE-AST
+   s" nested parses keep the outer borrowed AST and string alive" T-LABEL
+   S\" SELECT ?x WHERE { ?x <urn:p> \qouter\q }"
+   [: VERIFY-REENTRANT ;] SPARQL:PARSE-AST
    s" malformed input never enters the callback" T-LABEL
    0 VISITS !
    [: s" SELECT ?x WHERE {" [: COUNT-VISIT ;] SPARQL:PARSE-AST ;] catch SPARQL:E-AST-PARSE T=

@@ -32,6 +32,12 @@ the quotation runs, and `E-AST-NODE` rejects invalid access. Consult the
 public getters in the parser for node kinds and child roles. A backend
 must reject patterns and modifiers it does not implement.
 
+Node numbers are local to the active AST; strings returned by getters are
+borrowed for the duration of its callback. Copy out any string the host
+needs later. A nested parse owns a separate arena and does not invalidate
+the outer callback's AST or its borrowed strings. An unknown but valid
+node is `AST-OTHER`, not the absent child `AST-NONE`.
+
 `AST-PLAIN-LITERAL$` reads an RDF string with no language tag (including
 explicit `xsd:string`); it rejects all other kinds with `E-AST-NODE`.
 `AST-DISTINCT-ON-VAR?` recognizes a single projected variable with set
