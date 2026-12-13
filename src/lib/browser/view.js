@@ -11,6 +11,11 @@
 // the page's listeners and the tree's observer, so a restart leaves none of
 // this view's.
 //
+//   viewHit  once the module is mounted, the page's window holds
+//            viewHit(x, y), the mounted viewport's hit (viewport.js), for the
+//            page's host to call; the view's dispose removes it unless a
+//            later start has replaced it
+//
 //   rpc    a module's tools/call rpc goes over the socket (socket.call), its
 //          view/resume P is kept by the socket and answered {} at once, and
 //          every other method is host.request(method, params); the response's
@@ -210,6 +215,8 @@ export async function start({ meta, files, request, restart, carried, initialize
     for (const [method, paramsJSON] of held) mounted.notify(method, paramsJSON);
     held = null;
     listen(mounted, listening.signal);
+    const hit = (x, y) => mounted.hit(x, y);
+    window.viewHit = hit;
     const toggle = document.querySelector("#tree-toggle");
     const side = document.querySelector("#side");
     toggle.addEventListener("click", () => {
@@ -221,6 +228,7 @@ export async function start({ meta, files, request, restart, carried, initialize
       ...mounted,
       dispose() {
         step("dispose");
+        if (window.viewHit === hit) delete window.viewHit;
         listening.abort();
         socket.dispose();
         mounted.dispose();

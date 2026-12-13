@@ -70,6 +70,12 @@
 //                          post does
 //   viewport.file(file)    a file turn of a File, numbered from 1 and kept for
 //                          the module's reads; settles as post does
+//   viewport.hit(x, y)     a Promise of whether the last draw shows a pickable
+//                          instance or marker under the canvas's CSS pixel x,
+//                          y: the renderer's pick of the device pixel a pointer
+//                          event there reaches; false before any draw, while an
+//                          image stands in the canvas's place, and outside the
+//                          canvas
 //   viewport.dispose()     removes the listeners, clears the after timers,
 //                          aborts the outstanding fetches, releases the GPU
 //                          device and ends the module; no callback runs after
@@ -1762,14 +1768,17 @@ function drawingSize(canvas) {
   ];
 }
 
+// A point x, y in CSS pixels from the canvas's displayed top-left, as the
+// drawing buffer's pixel.
+function bufferAt(canvas, r, x, y) {
+  return [Math.floor((x * canvas.width) / r.width),
+    Math.floor((y * canvas.height) / r.height)];
+}
 // A pointer's position in the rectangle the canvas is displayed in, scaled to
 // its drawing buffer.
 function at(canvas, e) {
   const r = canvas.getBoundingClientRect();
-  return [
-    Math.floor(((e.clientX - r.left) * canvas.width) / r.width),
-    Math.floor(((e.clientY - r.top) * canvas.height) / r.height),
-  ];
+  return bufferAt(canvas, r, e.clientX - r.left, e.clientY - r.top);
 }
 
 // setTimeout's largest delay; a longer after waits in steps of it.
@@ -2269,6 +2278,14 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
       const number = files.size + 1;
       files.set(number, file);
       return send(() => module.file(file.name, file.size, number));
+    },
+    async hit(x, y) {
+      open();
+      const box = canvas.getBoundingClientRect();
+      if (shown || !(x >= 0 && y >= 0 && x < box.width && y < box.height)) return false;
+      const [px, py] = bufferAt(canvas, box, x, y);
+      const picked = await ask((made) => made.pick(BigInt(px), BigInt(py)));
+      return picked !== undefined && picked[0] !== NONE[0];
     },
     dispose,
   };
