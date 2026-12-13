@@ -9816,6 +9816,24 @@ PTR-VARIABLE TBASE  variable TBLEN  variable TI  variable TSTART
    TADDR c@ ;
 
 
+\ ROW ROW-TERMS less CUT ROW-TERMS for a CUT that ROW-COMMON gave with ROW: a CUT
+\ off ROW's chain is a terminal, which counts no terms.
+: TERMS-ABOVE ( n n -- n ) {: row:n cut:n :}
+   cut R-RES {: c:n :}
+   0 row
+   BEGIN R-RES dup TAG S-PUSH =  over c <>  and WHILE
+      P>REST swap 1 + swap
+   REPEAT drop ;
+
+\ Whether ROW ROW-TERMS exceeds K, walking at most K+1 nodes.
+: TERMS-OVER? ( n n -- bool ) {: row:n k:n :}
+   row 0
+   BEGIN dup k <= WHILE
+      swap R-RES dup TAG S-PUSH <> IF 2drop RES-FALSE EXIT THEN
+      P>REST swap 1 +
+   REPEAT 2drop RES-TRUE ;
+
+
 : LIN-ROW-COUNT ( n -- n )
    0 swap
    BEGIN R-RES dup TAG S-PUSH = WHILE
@@ -11467,7 +11485,7 @@ variable XM-K   variable XM-CT   variable XM-ET   \ callee term; a pair's caller
 : CALL-EDGE-MASK ( n n n n n -- n ) {: pre:n post:n keep:n base:n din:n :}
    pre base XMASK-OF XM-ACC !
    XM-ACC @ 0= IF 0 EXIT THEN                \ not comparable, or nothing intact
-   pre ROW-TERMS  pre post ROW-COMMON ROW-TERMS -  {: popped:n :}
+   pre  pre post ROW-COMMON TERMS-ABOVE {: popped:n :}
    0 XM-I !  0 XM-K !
    pre din
    BEGIN XM-I @ popped < WHILE               \ ( caller row, callee row or 0 )
@@ -11853,7 +11871,7 @@ XEDGES-MASK-INSTALL
 \ The cells from node CUT down, bit j from CUT, that input K of a call from row PD over
 \ declared row DIN leaves in place when it returns, and those it leaves in place on every path.
 : INPUT-KEPT ( n n n n -- n n ) {: pd:n din:n k:n cut:n :}
-   din k 1 + ROW-NARROW?  pd ROW-TERMS k > and 0= IF 0 0 EXIT THEN
+   din k 1 + ROW-NARROW?  pd k TERMS-OVER? and 0= IF 0 0 EXIT THEN
    pd k ROW-SKIP R-RES P>PROOF {: pf:n :}
    pf CP-QUOT? 0= IF 0 0 EXIT THEN
    pf CP-TYPE {: own:n :}
@@ -19596,7 +19614,7 @@ variable CALL-DEAD
       DCUR @ cut kept ROW-CUT-KEEP DCUR !
       pd cut thrown ROW-CUT-KEEP {: xpd:n :}
       xpd XE-XPD !
-      xpd  pd ROW-TERMS cut ROW-TERMS -  ROW-SKIP XE-XPOST !
+      xpd  pd cut TERMS-ABOVE  ROW-SKIP XE-XPOST !
    THEN
    scopes regions din dout rin rout SCOPE-INTRO-FENCE-XT
    h LIN-EFF-PASS
@@ -25376,7 +25394,7 @@ variable CURSYM
    CURSYM @ NORET-PASS@ {: pass:n :}
    pass 0= IF EXIT THEN
    WIN-STEP
-   DCUR @ ROW-TERMS  XE-PD @ DCUR @ ROW-COMMON ROW-TERMS - {: made:n :}
+   DCUR @  XE-PD @ DCUR @ ROW-COMMON TERMS-ABOVE {: made:n :}
    PASS-OUTS made min 0 ?do
       pass i PASS-INPUT {: j:n :}
       j 0 <> IF
@@ -25474,7 +25492,7 @@ variable NZ-UNSET
 
 \ The cells a call popped from row PRE to leave row POST.
 : NZ-POPPED ( n n -- n ) {: pre:n post:n :}
-   pre ROW-TERMS  pre post ROW-COMMON ROW-TERMS - ;
+   pre  pre post ROW-COMMON TERMS-ABOVE ;
 
 \ The popped cell on top of ROW, and whether its pairing with the callee's
 \ input is still exact.
@@ -27336,8 +27354,8 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
    CP-ID {: id:n :}
    prer R-RES RCUR @ R-RES <> IF EXIT THEN
    pre DCUR @ ROW-COMMON {: base:n :}
-   pre ROW-TERMS base ROW-TERMS - 1 <> IF EXIT THEN
-   DCUR @ ROW-TERMS base ROW-TERMS - 1 <> IF EXIT THEN
+   pre base TERMS-ABOVE 1 <> IF EXIT THEN
+   DCUR @ base TERMS-ABOVE 1 <> IF EXIT THEN
    DCUR @ R-RES {: output:n :}
    output TAG S-PUSH <> IF EXIT THEN
    output P>TYPE T-RES CC-BOOL MK-CON <> IF EXIT THEN
