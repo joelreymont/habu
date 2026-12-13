@@ -160,7 +160,7 @@
 \ the same magnitudes.
 \ Errors: E-MEM-MAP from ATAN2, TAN and ASIN. E-DOMAIN and E-OUTPUT are declared
 \ for callers that name them; no FMATH word throws them.
-\ Sampled accuracy: FLN-ACC.
+\ Sampled accuracy: FLN-ACC, and above SINH-POLY for FSINH, FCOSH and FATANH.
 \ STORAGE CLASS. CALLER-OWNED: pure functions over stack values; no module
 \ state. TASK-LOCAL: ATAN2's, TAN's and ASIN's work buffers, through
 \ MEM:WITH-BYTES.
@@ -4709,5 +4709,94 @@ public
    x FINITE? y FINITE? and 0= if x y POW-NONFINITE exit then
    x 0.0 f> 0= if x y POW-NEGATIVE exit then
    x y 1.0 POW-POSITIVE ;
+
+private
+
+\ FSINH, FCOSH and FATANH build on FPOW's first-phase exp and log in
+\ double-double, and on a short series near 0. A sweep of 100000 inputs each
+\ (seed 2026: magnitudes log-uniform over the whole range, uniform in [0, 1],
+\ and beside each branch's bound, 1 and the overflow) against the correctly
+\ rounded values, from 90-digit decimal exp and ln, held FSINH to 0.5055 ulp,
+\ FCOSH to 0.5005 and FATANH to 0.5018; 26, 4 and 13 answers were the
+\ neighbour of the correctly rounded one: sampled, not a bound.
+
+\ sinh x = x + x z (1/3! + z/5! + z^2/7! + z^3/9! + z^4/11!), z = x^2, for
+\ |x| < 1/8, where the first term left out, x^13/13!, is below 2^-68 |x|.
+: SINH-POLY ( r -- r ) {: x:r :}
+   x x f* {: z:r :}
+   $3E5AE64567F544E4 TRIG-BITS z f*  $3EC71DE3A556C734 TRIG-BITS f+
+   z f*  $3F2A01A01A01A01A TRIG-BITS f+
+   z f*  $3F81111111111111 TRIG-BITS f+
+   z f*  $3FC5555555555555 TRIG-BITS f+
+   z f*  x f*  x f+ ;
+
+\ a - 2 log 2 as h + l for a >= 0: FAST-TWO-SUM takes the larger magnitude
+\ first, so h + l holds a - 2 LOG2-HI exactly before 2 LOG2-LO joins l.
+: LESS-TWO-LOG2 ( r -- r r ) {: a:r :}
+   LOG2-HI -2.0 f* {: m:r :}
+   a m fnegate f> if a m else m a then FAST-TWO-SUM  LOG2-LO -2.0 f* f+ ;
+
+\ cosh a for s = 1, sinh a for s = -1, a >= 0 not a NaN, as 2G + s/(8G) for
+\ G = exp(a - 2 log 2) = e^a/4, in double-double by EXP-FIRST and DD-DIV and
+\ rounded once. From a = 22 s/(8G) is below 2^-63 of 2G and left out; past
+\ RHO2 2G overflows, so the answer is +inf.
+: HYPERBOLIC ( r r -- r ) {: a:r s:r :}
+   a LESS-TWO-LOG2 {: rh:r rl:r :}
+   rh RHO2 f> if INFINITY exit then
+   rh rl 1.0 EXP-FIRST {: gh:r gl:r :}
+   a 22.0 f>= if gh 2.0 f*  gl 2.0 f*  f+ exit then
+   1.0 0.0  gh 8.0 f*  gl 8.0 f*  DD-DIV {: qh:r ql:r :}
+   gh 2.0 f*  gl 2.0 f*  qh s f*  ql s f*  DD-ADD f+ ;
+
+\ atanh x = x + x z (1/3 + z/5 + ... + z^6/15), z = x^2, for |x| < 1/16,
+\ where the first term left out, x^17/17, is below 2^-68 |x|.
+: ATANH-POLY ( r -- r ) {: x:r :}
+   x x f* {: z:r :}
+   $3FB1111111111111 TRIG-BITS z f*  $3FB3B13B13B13B14 TRIG-BITS f+
+   z f*  $3FB745D1745D1746 TRIG-BITS f+
+   z f*  $3FBC71C71C71C71C TRIG-BITS f+
+   z f*  $3FC2492492492492 TRIG-BITS f+
+   z f*  $3FC999999999999A TRIG-BITS f+
+   z f*  $3FD5555555555555 TRIG-BITS f+
+   z f*  x f*  x f+ ;
+
+\ atanh a = log(y)/2 for 1/16 <= a < 1, y = (1 + a)/(1 - a) = yh + yl: both
+\ sums are exact and DD-DIV divides them. log y = log yh + yl/yh, LOG-FIRST's
+\ log yh, leaving out (yl/yh)^2/2 < 2^-106.
+: ATANH-LOG ( r -- r ) {: a:r :}
+   1.0 a FAST-TWO-SUM  1.0 a fnegate FAST-TWO-SUM  DD-DIV {: yh:r yl:r :}
+   yh LOG-FIRST drop {: h:r l:r :}
+   h  l yl yh f/ f+  f+  0.5 f* ;
+
+\ FATANH of |x| >= 1 or a NaN: +-inf at +-1, else NaN.
+: ATANH-EDGE ( r -- r ) {: x:r :}
+   x fabs 1.0 f= if INFINITY x f0< if fnegate then exit then
+   x INVALID ;
+
+public
+
+\ The hyperbolic sine, within 1 ulp: +-0 and +-inf answer themselves, a NaN
+\ answers NaN, and from |x| = 710.475860073944 on it overflows to +-inf (C17
+\ Annex F.10.2.5). SINH-POLY answers below |x| = 1/8 and HYPERBOLIC from
+\ there, so it never cancels.
+: FSINH ( r -- r ) {: x:r :}
+   x x f= 0= if x INVALID exit then
+   x fabs 0.125 f< if x SINH-POLY exit then
+   x fabs -1.0 HYPERBOLIC  x f0< if fnegate then ;
+
+\ The hyperbolic cosine, within 1 ulp: 1 at +-0, +inf at +-inf and from
+\ |x| = 710.475860073944 on, NaN for a NaN (C17 Annex F.10.2.4).
+: FCOSH ( r -- r ) {: x:r :}
+   x x f= 0= if x INVALID exit then
+   x fabs 1.0 HYPERBOLIC ;
+
+\ The inverse hyperbolic tangent, within 1 ulp, for -1 <= x <= 1: +-0 answer
+\ themselves, +-1 answer +-inf, and |x| > 1 or a NaN answers NaN (C17 Annex
+\ F.10.2.3). ATANH-POLY answers below |x| = 1/16 and ATANH-LOG from there,
+\ so it never cancels.
+: FATANH ( r -- r ) {: x:r :}
+   x fabs 1.0 f< 0= if x ATANH-EDGE exit then
+   x fabs 0.0625 f< if x ATANH-POLY exit then
+   x fabs ATANH-LOG  x f0< if fnegate then ;
 
 ;package
