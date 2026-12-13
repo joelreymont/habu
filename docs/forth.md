@@ -1875,18 +1875,21 @@ exceptional edge for catchable `throw` paths:
   current normal path. A word may have a normal effect and throw paths; a word
   whose every path throws kills its caller's normal path, and the edge stays
   catchable.
-- `catch` consumes a quotation whose output row ends in the same tail as its
-  input row, then pushes a throw code (`0` on normal completion). A throw it
-  takes abandons a definition opened since it began and keeps one open before
-  it. Its exceptional path leaves both stacks at the depths its row states,
-  not their contents, so a cell of the quotation's declared input window that
-  a throw path may have overwritten comes back as `stale<t>`: it may be moved,
-  dropped or bound to an untyped local; reading it is `E-STALE-READ`
-  (`keep_value_before_catch`). A cell every throw path left untouched is not
-  stale: it holds what the throw left or what the body returned, a quotation
-  there with both's facts, and the body's where the code is 0 (**Rules learned
-  by rejection**). A body that changes the stack leaves
+- `catch` consumes a quotation, then pushes a throw code (`0` on normal
+  completion). A throw it takes abandons a definition opened since it began
+  and keeps one open before it. Its exceptional path leaves both stacks at
+  the depths its row states, not their contents, so a cell of the quotation's
+  declared input window that a throw path may have overwritten comes back as
+  `stale<t>`: it may be moved, dropped or bound to an untyped local; reading it
+  is `E-STALE-READ` (`keep_value_before_catch`). A cell every throw path left
+  untouched is not stale: it holds what the throw left or what the body
+  returned, a quotation there with both's facts, and the body's where the code
+  is 0 (**Rules learned by rejection**). A body that changes the stack leaves
   each of its outputs `stale<t>` the same way, since a throw left none of them.
+  A body whose output row ends in another tail than its input row,
+  `[ R -- S ]`, leaves the whole row under the code one `stale<S>`: it may be
+  moved whole, and only the success arm of that code gives it back, so the
+  failure arm throws or dies.
 
 A guard may therefore throw directly, with no dummy value for the join:
 
@@ -2117,11 +2120,11 @@ defined again binds its earlier text against every later record too.
   `: W ( n [ -- ] -- ) {: a:n q :} q execute a 0 > if a 1- q RECURSE then ;`.
 - **Checked `catch` is quotation catch**: `[: WORD drop ;] catch`, consuming
   success outputs inside and keeping the exact code as data at an explicit
-  recovery boundary; no arbitrary-xt catch. The quotation's output row ends in
-  the same tail as its input row: `( n -- n )`, `( n -- )` and `( str --
-  JSON:value )` are accepted, a body over `[ R -- S ]` rejected. A value the
-  caught code needs travels on the data stack through the quotation; no
-  staging variable.
+  recovery boundary; no arbitrary-xt catch. `( n -- n )`, `( n -- )`,
+  `( str -- JSON:value )` and a body over `[ R -- S ]` are accepted, the last
+  read only past `code 0<> if code throw then`, as a wrapper that restates a
+  failure and throws it on reads it. A value the caught code needs travels on
+  the data stack through the quotation; no staging variable.
 
   ```forth
   : W ( n -- n )
@@ -3209,12 +3212,14 @@ sections above.
   and hookless compilation.
 - **`catch` requires a callable with a known effect.** Literal quotations,
   callable ticks, quotation parameters already on the stack and fetched
-  typed quotations are admitted, whether they keep the stack or change it over
-  the same tail. At top level, where the engine's `catch` gives back the depth
-  the body took, a body that changes the stack is `E-LAYOUT-VALUE` (`move the
-  catch inside a definition`). `catch` leaves both stacks at its row's
-  depths on throw, never their contents. Read the returned code; keep handles
-  needed for cleanup in accessible storage or on proven-intact input cells.
+  typed quotations are admitted, whether they keep the stack, change it over
+  the same tail or end their output row in another tail (`[ R -- S ]`, whose
+  row only the success arm of the code gives back). At top level, where the
+  engine's `catch` gives back the depth the body took, a body that changes the
+  stack is `E-LAYOUT-VALUE` (`move the catch inside a definition`). `catch`
+  leaves both stacks at its row's depths on throw, never their contents. Read
+  the returned code; keep handles needed for cleanup in accessible storage or
+  on proven-intact input cells.
 
 - **A caught literal leaves possibly overwritten inputs stale.** In its
   fixed input window, a cell keeps its type only if every throw path leaves

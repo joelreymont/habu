@@ -180,7 +180,7 @@ public
    s" CS-K126 ( R [ R -- S ] -- S ) [: CHECKER-SOUNDNESS:TAIL-NAMED ;] execute" CHECK-QUIET-CANDIDATE! -1 T=
    s" and a stale tail a binding made a push is renamed with the push's tail" T-LABEL
    s" : CS-EXEC ( R [ R -- R ] -- R [ R -- R ] ) dup >r execute r> ; : CS-K132 ( R [ R n -- R n ] -- R ) [: 5 swap [: [: CS-EXEC ;] catch drop drop ;] execute ;] execute ;" 70
-   s" error[E-MISMATCH]: CS-K132 ends with stale<R> on the stack" SUBJECT:REJECTED? TTRUE
+   s" error[E-MISMATCH]: CS-K132 ends with stale<R n> on the stack" SUBJECT:REJECTED? TTRUE
    s" a literal's call keeps the linear value its open row was bound to" T-LABEL
    s" CS-K127 ( CHECKER-SOUNDNESS:ltok -- CHECKER-SOUNDNESS:ltok ) [: ['] CHECKER-SOUNDNESS:LTOK-KEEP CHECKER-SOUNDNESS:TAIL-NAMED ;] CHECKER-SOUNDNESS:TAIL-NAMED"
       CHECK-QUIET-CANDIDATE! -1 T=

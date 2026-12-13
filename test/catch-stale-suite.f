@@ -17,6 +17,7 @@ require src/lib/process-env.f
 require test/pcap-result.f
 require src/lib/engine-candidate.f
 require src/lib/time.f
+require src/lib/reason.f
 
 package CS-SHADOW
 public
@@ -1016,7 +1017,7 @@ defer CS-NP ( a -- ^a )
    s\" \"expected\":\"R n n\",\"found\":\"stale<R> stale<n> n\"" CS-CODE?  CS-CODE-END
    s" O12 ( R [ R n -- R n ] -- R ) [: 5 swap [: [: CS-EXEC ;] catch drop drop ;] execute ;] execute"
       CS-CODE<
-   s\" \"label\":\"the stack holds stale<R> after this\"" CS-CODE?  CS-CODE-END
+   s\" \"label\":\"the stack holds stale<R n> after this\"" CS-CODE?  CS-CODE-END
    \ the inferred effect names its rows by its own rule, never by the pair's
    s" O13 ( R [ R -- R ] -- R ) dup >r catch drop r> execute" CS-CODE<
    s\" \"inferred\":\"R [ R -- R ] -- R\"" CS-CODE?  CS-CODE-END
@@ -1055,22 +1056,72 @@ defer CS-NP ( a -- ^a )
    s" O19 ( R [ R -- R ] -- R ) catch {: code:n :} 5 CS-NOOP [: dup drop ;] swap CS-FORALL drop code 0<> if code throw then"
       CHECK-QUIET-CANDIDATE! -1 T=
    \ each run binds a quotation's row to a row ending in the last catch's
-   \ stale row: every stale row is named by the row under all of them
+   \ stale row: every stale row is named by the row under all of them, then
+   \ shows the cells it wraps
    s" O9 ( R [ R -- R ] [ S -- S ] [ T -- T ] -- R ) {: g h :} catch drop 5 [: g catch ;] execute 6 [: h catch ;] execute"
       CS-CODE<
-   s" [ stale<R> n n -- stale<R> n n ] -- stale<R> n" CS-CODE?  CS-CODE-END
+   s" [ stale<R n> n n -- stale<R n> n n ] -- stale<R n n n> n" CS-CODE?  CS-CODE-END
    \ a body over a row of its own cannot reach the caller's
    s" O8 ( R ^u8 -- R ^u8 n ) [: WMAYBE ;] catch" CHECK-QUIET-CANDIDATE! -1 T=
    \ nor through a quotation over the caller's row below its window
    s" BW1 ( R [ R -- R ] n -- R [ R -- R ] n n ) [: WMAYBEN ;] catch"
       CHECK-QUIET-CANDIDATE! -1 T=
    \ a nested literal whose window holds a quotation over the caller's row
-   s" O9 ( R [ R -- R ] -- R ) [: [: CS-EXEC ;] catch drop drop ;] execute" CS-CODE<
+   s" O20 ( R [ R -- R ] -- R ) [: [: CS-EXEC ;] catch drop drop ;] execute" CS-CODE<
    s" stale<R>" CS-CODE?  CS-CODE-END
    \ a stale row held only in a cell's type stays one across a literal's run
    s" O10 ( R [ R -- R ] -- R [ R -- R ] ) [: [: CS-EXEC ;] catch >r [: ;] CS-TIE r> dup 0<> if throw then drop ;] execute"
       CS-CODE<
    s\" \"code\":\"E-MISMATCH\"" CS-CODE?  s" [ stale<R> stale<[ R -- R ]> --" CS-CODE?  CS-CODE-END ;
+
+\ A body whose output row ends in another tail than its input row leaves the
+\ whole row under the code one stale<S>: only the success arm of the code gives
+\ it back, so the failure arm throws or dies and no cell of it is read. CS-NAMED
+\ restates a failure and throws it on, over bodies that grow, shrink and keep
+\ the stack; CS-FAILS counts calls whose throw gave back a wrong code, then
+\ answers the cells it added, which a wrong depth would change.
+: CS-NAMED-SAY ( n -- ) {: code:n :}
+   code REASON:CAUGHT$ {: t:str :}
+   REASON:OPEN  s" body B1: " REASON:APPEND  t REASON:APPEND  code REASON:STOP ;
+: CS-NAMED ( R [ R -- S ] -- S ) catch {: code:n :} code 0<> if code CS-NAMED-SAY then ;
+: CS-GROWS ( n -- n n ) [: dup CS-TICK @ 0= if E-CS-BOOM throw then 1+ ;] CS-NAMED ;
+: CS-SHRINKS ( n n -- n ) [: + CS-TICK @ 0= if E-CS-BOOM throw then ;] CS-NAMED ;
+: CS-KEEPS ( n -- n ) [: 1+ CS-TICK @ 0= if E-CS-BOOM throw then ;] CS-NAMED ;
+: CS-SAYS ( -- ) [: s" inner text" E-CS-BOOM REASON:THROW ;] CS-NAMED ;
+variable CS-WRONG
+: CS-WRONG? ( n -- ) E-CS-BOOM <> if CS-WRONG @ 1+ CS-WRONG ! then ;
+: CS-FAILS ( n -- n n n ) {: k:n :}
+   depth {: d0:n :}  41 42  k 0 ?do
+      7 ['] CS-GROWS catch {: code:n :} drop drop code CS-WRONG?
+      8 9 ['] CS-SHRINKS catch {: code:n :} drop code CS-WRONG?
+      7 ['] CS-KEEPS catch {: code:n :} drop code CS-WRONG?
+   loop depth d0 - ;
+: CS-SAID ( -- n str )
+   [: [: CS-SAYS ;] [: ;] finally ;] catch {: code:n :} code  code REASON:TEXT$ ;
+
+: CS-SECTION-SPLIT ( -- )
+   s" a catch of a body whose rows end in two tails" T-LABEL
+   s" SP1 ( R [ R -- S ] -- S ) catch {: code:n :} code 0<> if exit then" CS-CODE<
+   s\" \"code\":\"E-STALE-READ\"" CS-CODE?  s" stale<S>" CS-CODE?  CS-CODE-END
+   s" SP2 ( R [ R -- S n ] -- S ) catch drop drop" CS-CODE<
+   s\" \"code\":\"E-STALE-READ\"" CS-CODE?  s" stale cell" CS-CODE?  s" stale<S n>" CS-CODE?
+   CS-CODE-END
+   s" SP3 ( R [ R -- S ] [ S -- S ] -- S ) {: g :} catch drop g execute" CS-CODE<
+   s\" \"code\":\"E-STALE-READ\"" CS-CODE?  s" `execute` takes cells" CS-CODE?  CS-CODE-END
+   s" SP4 ( R [ R -- S ] -- S ) catch {: code:n :} code 0<> if 5 drop then" CS-CODE<
+   s\" \"code\":\"E-STALE-READ\"" CS-CODE?  s" stale<S>" CS-CODE?  CS-CODE-END
+   \ a throw would lose the linear cell the body took
+   s" SP5 ( R CATCH-STALE-TEST:cslease [ R CATCH-STALE-TEST:cslease -- S ] -- S ) catch {: code:n :} code 0<> if code throw then"
+      CS-CODE<
+   s\" \"code\":\"E-LINEAR-DROP\"" CS-CODE?  CS-CODE-END
+   1 CS-TICK !
+   5 CS-GROWS 6 T= 5 T=
+   3 4 CS-SHRINKS 7 T=
+   9 CS-KEEPS 10 T=
+   0 CS-TICK !  0 CS-WRONG !
+   10000 CS-FAILS 2 T= 42 T= 41 T=
+   CS-WRONG @ 0 T=
+   CS-SAID s" body B1: inner text" T$=  E-CS-BOOM T= ;
 
 SUMTYPE csopt<a> VARIANT none ;VARIANT VARIANT some a ;VARIANT ;SUMTYPE
 : CS-SAME ( a a -- a ) drop ;
@@ -1175,6 +1226,7 @@ SUMTYPE csopt<a> VARIANT none ;VARIANT VARIANT some a ;VARIANT ;SUMTYPE
    CS-SECTION-LEFT
    CS-SECTION-CELLS
    CS-SECTION-OPEN
+   CS-SECTION-SPLIT
    CS-SECTION-INPUTS
    CS-SECTION-IMAGE
    T-REPORT ;

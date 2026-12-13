@@ -327,7 +327,7 @@ before the word runs, and `--load` exits 70.
 | a quotation literal that pushes a cell its caller pops: `[: >r ;] execute r>` | `E-RETURN-STACK` at `;]`, `fix_return_stack` |
 | a body or quotation literal that reads or pops a return cell it did not push: `: X r@ ;`, `: X ( -- ) r> drop ;`, `>r [: r> ;] execute` | `E-RETURN-STACK` at the read, `fix_return_stack` |
 | `: PKG:X ( -- ) ;`, `variable PKG:V` or `package PKG` where `PKG` is sealed, by its `seal-package` or as an engine package, and the open top-level package has no part `PKG`: a definition into, or the reopening of, a sealed package | `E-SEALED-PACKAGE` at the name |
-| `[: G ;] catch` where G's output row ends in another tail than its input row | `E-MISMATCH` at `catch`, with the rows |
+| `( R [ R -- S ] -- S ) catch drop`: the row under the code of a `catch` whose body's output row ends in another tail than its input row, used before the success arm of that code; `catch {: code:n :} code 0<> if code throw then` gives it back | `E-STALE-READ`, `stale<S>` |
 | a top-level `catch` of a body that changes the stack: `s" 1" [: JSON:PARSE ;] catch` | `E-LAYOUT-VALUE` at `catch`, `move the catch inside a definition` |
 | a `catch` of a body that changes the stack and takes a cell that may be linear | `E-LINEAR-DROP` at `catch`, `open the handle inside the caught body` |
 | `( -- n ) [: 1 ;] ONCE` with `ONCE ( R [ -- S ] -- S ) execute`: a callable that names its stack, or keeps it where `[ -- S ]` is declared, passed, stored, installed with `is` or joined | `E-MISMATCH`, `callable row escape: …; held row A would escape into B`; declare `[ R -- S ]` |
@@ -780,9 +780,10 @@ holds an address**.
   `$8000000000000000 -1 /` wraps to `$8000000000000000`.
 - `catch` only at explicit recovery boundaries — REPL and CLI wrappers, test
   assertions, adapters returning the code as data and the result only where
-  the code is 0. No `catch drop`. A test asserts a rejection by its exact code:
-  `[: WORD ;] E-FS-PATH TTHROWSQ` in a checked body, `' WORD TTHROWS` at top
-  level.
+  the code is 0, and a boundary that restates a caught text and throws the
+  code on (`REASON:CAUGHT$`, `REASON:STOP`). No `catch drop`. A test asserts a
+  rejection by its exact code: `[: WORD ;] E-FS-PATH TTHROWSQ` in a checked
+  body, `' WORD TTHROWS` at top level.
 
 forth.md: **Errors**, **Integer arithmetic**.
 

@@ -1414,8 +1414,9 @@ variable PTRN   TABLE-BASE PTRA-P   variable PTR-CAP
 \ diagnostic can name the lost type. Its arena is per-definition scratch like
 \ PTRA: counter reset in NEW, height saved and restored by a prim-overload
 \ trial.
-\ A stale row (MK-STALE-ROW) wraps a caught window's open tail; STLC holds the
-\ catch whose success arm gives it back, 0 for a stale cell.
+\ A stale row (MK-STALE-ROW) wraps a caught window's open tail, or the whole
+\ output row, cells included, of a body whose rows end in two tails (RSCATCH);
+\ STLC holds the catch whose success arm gives it back, 0 for a stale cell.
 1024 constant MAXSTALE-INIT
 SCRATCH{
 variable STLN   TABLE-BASE STLA-P   TABLE-BASE STLC-P   variable STL-CAP
@@ -3201,8 +3202,9 @@ variable JOIN-FACTS
 : MK-STALE ( n -- n )
    T-RES dup TAG T-STALE = IF EXIT THEN
    0 STALE-NEW ;
-\ The open tail of a caught window that a throw path may have changed: catch
-\ n's success arm (ROW-VIEW-AT) gives the tail back. Idempotent as MK-STALE.
+\ A row a throw path of catch n may have changed: a caught window's open tail,
+\ or a split body's whole output row with its cells (RSCATCH). Catch n's success
+\ arm (ROW-VIEW-AT) gives it back. Idempotent as MK-STALE.
 : MK-STALE-ROW ( n n -- n ) {: row:n catch:n :}
    row R-RES {: t:n :}
    t TAG T-STALE = IF t EXIT THEN
@@ -9850,7 +9852,6 @@ private
 101 constant MD-MEMBER-TOP   \ a generic member's word at top level runs with its declared number, which the receiver's instance moves (TFAM-MEMBER-STEP?)
 112 constant MD-CATCH-TOP    \ a top-level `catch` of a body that changes the stack (CATCH-RESHAPE-REJECT)
 113 constant MD-CATCH-LINEAR \ a `catch` of a body that changes the stack takes a cell that may be linear (CATCH-RESHAPE-REJECT)
-132 constant MD-CATCH-ROWS   \ a `catch` of a body whose output row ends in another declared row than its input row (CATCH-SPLIT?)
 114 constant MD-TYPE-LINEAR  \ a body's `[type]` names a type that may hold a linear value (TYPE-LIT-WHY)
 115 constant MD-TYPE-QUOT    \ it spells a quotation, open in its rows
 116 constant MD-TYPE-WIDTH   \ its width is open
@@ -29371,7 +29372,8 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    QTT @ Q>DIN ROW-TAIL  QTT @ Q>DOUT ROW-TAIL = ;
 
 \ Rows that end in two tails the check cannot extend, two declared rows or one
-\ and the base: a fit would make them one row, which the signature forbids.
+\ and the base: a fit would make them one row, which the signature forbids, so
+\ the catch leaves the body's whole output row stale (RSCATCH).
 : CATCH-SPLIT? ( -- bool )
    QTT @ Q>DIN ROW-TAIL  QTT @ Q>DOUT ROW-TAIL {: a:n b:n :}
    a b =  a ISROW 0= or  b ISROW 0= or IF RES-FALSE EXIT THEN
@@ -29446,12 +29448,16 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
      QTT @ QTT @ Q>DIN dmine QUOT-TAIL-REACH? {: dopen:bool :}
      QTT @ QTT @ Q>RIN rmine QUOT-TAIL-REACH? {: ropen:bool :}
      \ A body that leaves the stack it found is met with the live row; one that
-     \ changes it over the same tail is applied as `execute` applies it.
+     \ changes it over the same tail is applied as `execute` applies it; one whose
+     \ rows end in two tails leaves its output row whole, stale under the status.
      noret 0=  OK @ and IF CATCH-SPLIT? ELSE RES-FALSE THEN {: split:bool :}
      noret 0=  OK @ and  split 0= and IF CATCH-FITS? ELSE RES-FALSE THEN {: fit:bool :}
      noret 0=  OK @ and  fit 0= and IF CATCH-ONE-TAIL? ELSE RES-FALSE THEN {: reshape:bool :}
      \ A catch that does not reshape the stack gives back the depth it found,
      \ a body that never returns included: its call record states equal counts.
+     \ One over two tails states them too: its throw gives back the depth it
+     \ found, only the success arm reads the row beneath its status, and the
+     \ failure arm only throws or dies, so no depth is evened.
      reshape 0=  REC-ON @ and IF CALL-DIN @ CALL-DOUT ! THEN
      \ One that reshapes it counts both rows above their one tail, after the step.
      reshape  REC-ON @ and IF
@@ -29460,23 +29466,21 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
      THEN
      noret IF
         returns 0= IF TOKEN-DEAD! THEN
-     ELSE split IF
-        MD-CATCH-ROWS CATCH-SHAPE-REJECT
-     ELSE reshape IF
+     ELSE split reshape or IF
         CATCH-RESHAPE-REJECT
      ELSE fit 0=  miss 0= and IF   \ this unify would type miss's outputs from the live row
         DCUR @ QTT @ Q>DOUT  CATCH-MEET nip {: fits:bool :}
         fits 0=  FAILSET @ 0=  and  OK @ and  IF DCUR @ QTT @ Q>DOUT UF-CAPTURE THEN
         fits 0= IF 0 UNJ-SPLICED ! THEN   \ the rows did not apply: an unjudged scan splices
         fits OK @ and OK !
-     THEN THEN THEN THEN
+     THEN THEN THEN
      \ the body's return output, no call's input: its view keeps no failed binds
      noret 0= IF RCUR @ QTT @ Q>ROUT CATCH-MEET nip  QTT @ Q>ROUT 5 RSUNI-END THEN
      own CWIN-LIVE
      DCUR @ {: window:n :}
      DCUR @ CWIN-DTERMS @ ROW-TOP-LOST
      RCUR @ CWIN-RTERMS @ ROW-TOP-LOST or QUOT-LOSS !
-     reshape IF QTT @ Q>DOUT ELSE miss THEN {: out:n :}
+     split reshape or IF QTT @ Q>DOUT ELSE miss THEN {: out:n :}
      out 0= IF DCUR @ CWIN-DTERMS @ ELSE out CWIN-DOUT-TERMS @ THEN
      QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS DCUR !
      RCUR @ CWIN-RTERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS RCUR !
@@ -29484,7 +29488,11 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
      \ has no exceptional edge of its own. Only consumed-input loss is shared.
      OK @ 0 <> returns and IF
         noret IF 0 ELSE QTT @ Q>ROUT THEN {: nr:n :}
-        reshape IF
+        split IF
+           \ a throw leaves the input row's depth, the output's cells off the stack
+           QTT @ Q>DOUT CWIN-DOUT-TERMS @ 0 0 0 CWIN-SPREAD drop {: outs:n :}
+           DCUR @ outs ROW-EXPAND-TERMS CATCH-N @ MK-STALE-ROW DCUR !
+        ELSE reshape IF
            QTT @ Q>DOUT CWIN-DOUT-TERMS @ 0 0 0 CWIN-SPREAD drop {: outs:n :}
            DCUR @ outs ROW-EXPAND-TERMS {: dout:n :}
            \ a throw leaves the window's cells at the output's depth: the mask's places
@@ -29498,7 +29506,7 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
            noret IF 0 ELSE QTT @ Q>DOUT CWIN-DTERMS @ ROW-EXPAND-TERMS THEN {: nd:n :}
            DCUR @ nd DCUR @ CWIN-DTERMS @ CWIN-DMASK @ own Q>XHAS dopen ifloor imark ROW-STALE-TOP DCUR !
            window CWIN-DTERMS @  CWIN-KEPT @ own Q>XHAS IF CWIN-DMASK @ and THEN  ARGS-RETURN
-        THEN
+        THEN THEN
         RCUR @ nr RCUR @ CWIN-RTERMS @ own Q>XRMASK own Q>XHAS ropen ifloor imark ROW-STALE-TOP RCUR !
      THEN
      \ Only a throw the walk did not see gets past this catch; the catch's own
