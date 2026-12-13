@@ -22965,12 +22965,19 @@ $7FFFFFFFFFFFFFFF 4 cells / constant CWIN-SITE-MAX
 : CWIN-N ( -- ^n ) CWIN-STATE drop nip ;
 : CWIN-CAP ( -- ^n ) CWIN-STATE nip nip ;
 
+\ The last CWIN-FIRST: its ordinal plus one, 0 for none, and its index. The
+\ compiler asks one ordinal once per kind, so it lasts until the window next
+\ changes: CWIN-ADD, CWIN-RESET and REC-CUT clear it.
+SCRATCH{
+variable CWIN-LAST   variable CWIN-LAST-I
+}SCRATCH
+
 : CWIN-AT ( n n -- ^n )
    {: i:n f:n :}
    CWIN-P @ i CW-SITE-CELLS * f + cells + ;
 
 : CWIN-RESET ( -- )
-   0 CWIN-N !
+   0 CWIN-N !  0 CWIN-LAST !
    0 CALL-HIT !  0 CALL-ARMED !
    0 CALL-DIN !  0 CALL-DOUT !  0 QTT !
    0 COPIES-TO  0 RUNC-N !
@@ -22992,7 +22999,7 @@ $7FFFFFFFFFFFFFFF 4 cells / constant CWIN-SITE-MAX
    in   i CW-IN CWIN-AT !
    out  i CW-OUT CWIN-AT !
    kind i CW-KIND CWIN-AT !
-   i 1 + CWIN-N ! ;
+   i 1 + CWIN-N !  0 CWIN-LAST ! ;
 
 \ ---- the finalized call facts, read back by name-independent dispatch --------
 \ These read the sites through the same CWIN-STATE the writer used: a second
@@ -23001,8 +23008,10 @@ $7FFFFFFFFFFFFFFF 4 cells / constant CWIN-SITE-MAX
 \ The first site at or past ordinal ord. Sites ascend by ordinal: a field
 \ loan's go under its WITH-FIELD token's, before any of its selector's.
 : CWIN-FIRST ( n -- n ) {: ord:n :}
+   CWIN-LAST @ ord 1 + = IF CWIN-LAST-I @ EXIT THEN
    0 CWIN-N @ [: CW-ORD CWIN-AT @ ord < ;]
-   KERNEL-SEARCH:PARTITION-POINT ;
+   KERNEL-SEARCH:PARTITION-POINT
+   dup CWIN-LAST-I !  ord 1 + CWIN-LAST ! ;
 
 : CWIN-FIND? ( n n -- n n bool ) {: ord:n kind:n :}
    CWIN-N @ ord CWIN-FIRST ?do
@@ -23307,7 +23316,7 @@ private
    REC-IX @  CWIN-N @  BWIN-N @ ;
 
 : REC-CUT ( n n n -- )
-   BWIN-N !  CWIN-N !  REC-IX ! ;
+   BWIN-N !  CWIN-N !  REC-IX !  0 CWIN-LAST ! ;
 
 : REC-OFF ( -- )
    0 REC-ON ! ;
