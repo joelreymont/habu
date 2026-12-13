@@ -9,11 +9,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     env:
-      QUALIFY_REF: c8e1fb07af707b09e1fb79b5329a2797355a8e7a
+      QUALIFY_REF: 50dd85e718918cca40365abe430cd3c006c606e2
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: c8e1fb07af707b09e1fb79b5329a2797355a8e7a
+          ref: 50dd85e718918cca40365abe430cd3c006c606e2
           persist-credentials: false
       - name: Configure native Linux dependencies
         shell: bash
@@ -71,4 +71,5 @@ jobs:
           trap 'pg_ctl -D "$pg" -m fast stop' EXIT
           export PGSERVICEFILE="$RUNNER_TEMP/habu-pg-service.conf"
           printf '[habu-test]\nhost=127.0.0.1\nport=55441\nuser=habu_tester\ndbname=postgres\n' > "$PGSERVICEFILE"
+          bin/hb --load src/lib/perf-test.f </dev/null
           bin/hb --load test/run.f </dev/null
