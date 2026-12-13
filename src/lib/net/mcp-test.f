@@ -1534,12 +1534,14 @@ $A constant LF
    dir s" stderr.txt" LOG-PATH FS:JOIN-PATH LOG-PATH-U !
    LOG-B 1 BUF:N>BLEN BUF:INIT ;
 
-\ The whole capture file, valid until the next read.
+\ The capture file's first bytes, as many as it held at the call, valid until
+\ the next read. Server tasks append to the file while a case reads it, so a
+\ read to its end could find more bytes than its size gave room for.
 : LOG$ ( -- str )
    LOG-PATH$ FS:FILE-SIZE {: size:n :}
    LOG-B BUF:CLEAR
-   LOG-PATH$ LOG-B size BUF:N>BLEN BUF:GROW SPAN:$ dup STR:DATA swap STR:LEN
-   FS:READ-ALL size T=
+   LOG-B size BUF:N>BLEN BUF:GROW SPAN:$ {: dst:str :}
+   LOG-PATH$ 0 dst STR:DATA size FS:READ-AT
    LOG-B BUF:SPAN$ BUF:BLEN>N >str ;
 
 \ Whether the text, a line past its stamp, is an info line of mcp or http.
