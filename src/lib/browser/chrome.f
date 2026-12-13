@@ -205,12 +205,16 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    n close
    PROCESS:NO-FD >FD cell ! ;
 
-\ The directory is Chrome's TMPDIR too, so its temp entries go with it.
+\ The directory is Chrome's TMPDIR too, so its temp entries go with it. Chrome
+\ gets no session bus: on one, its browser process asks systemd for a scope of
+\ its own and moves into it, out of its caller's cgroup, where the caller's
+\ memory and CPU caps no longer hold it and it no longer stops with the caller.
 : SPAWN ( ^state str -- )
    {: s:^ path:str :}
    s DIR-ARGS {: data:str dump:str :}
    path PROCESS:NEW
    s" TMPDIR" s STATE-DIR @ VEC:BYTES PROCESS:ENV
+   s" DBUS_SESSION_BUS_ADDRESS" s" disabled:" PROCESS:ENV
    SWITCHES
    HB-TARGET-LINUX? if LINUX-GPU then
    s" --disable-updater-scheduler" PROCESS:ARG

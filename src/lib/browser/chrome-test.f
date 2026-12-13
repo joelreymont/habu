@@ -1,11 +1,12 @@
 \ chrome-test.f - CHROME driving the Chrome test/browser/find-chrome.f finds,
 \ over its debugging pipe: a page target made and attached in flat mode, 1+1
-\ evaluated in its session, a 3 MB reply, a SEND past its limit and the SEND
-\ after it, the attach event that SEND queued delivered by EVENT, an unknown
-\ method's E-COMMAND naming the method and Chrome's message, a quiet EVENT's
-\ false, and neither a live member of Chrome's process group nor its /tmp
-\ directory left after CLOSE, of a killed Chrome too, whose fd turns readable
-\ and whose SENDs and EVENT are E-CLOSED. An OPEN with no descriptor free
+\ evaluated in its session, on Linux the browser process in this engine's
+\ cgroup, a 3 MB reply, a SEND past its limit and the SEND after it, the
+\ attach event that SEND queued delivered by EVENT, an unknown method's
+\ E-COMMAND naming the method and Chrome's message, a quiet EVENT's false,
+\ and neither a live member of Chrome's process group nor its /tmp directory
+\ left after CLOSE, of a killed Chrome too, whose fd turns readable and whose
+\ SENDs and EVENT are E-CLOSED. An OPEN with no descriptor free
 \ states its cause and leaves no directory. SEND, EVENT and CLOSE end at their
 \ limits on a fake Chrome that always has more to read.
 \ Chrome is a suite requirement (docs/bootstrap.md "Requirements").
@@ -43,6 +44,9 @@ private
 300 constant HANG-MS                    \ the limit of a SEND that never answers
 
 300000 constant LONG-LEN                \ more than several of CHROME's reads take
+512 constant CG-CAP                     \ more than a /proc/<pid>/cgroup holds
+CG-CAP BUFFER: CG-OWN
+CG-CAP BUFFER: CG-BROWSER
 
 PATH-CAP BUFFER: EXE
 variable EXE-U
@@ -56,6 +60,7 @@ TYPED-VARIABLE PARAMS ^VEC:vector<u8>
 TYPED-VARIABLE SID ^VEC:vector<u8>
 TYPED-VARIABLE GOT ^VEC:vector<u8>
 TYPED-VARIABLE PREFIX ^VEC:vector<u8>
+TYPED-VARIABLE CG-PATH ^VEC:vector<u8>
 TYPED-VARIABLE CUR JSON:cursor
 TYPED-VARIABLE CUR2 JSON:cursor
 
@@ -106,6 +111,19 @@ TYPED-VARIABLE CUR2 JSON:cursor
    JSON:READ-FINISH
    s" SystemInfo.getProcessInfo names the browser process" T-LABEL
    BROWSER @ 0 > TTRUE ;
+
+\ Linux: the browser process's cgroup is this engine's, so its caller's caps
+\ hold it and it stops with its caller's scope.
+: SAME-CGROUP ( -- )
+   HB-TARGET-LINUX? 0= if exit then
+   CG-PATH @ {: v:^ :}
+   v 0 VEC:RESIZE
+   s" /proc/" v VEC:APPEND  BROWSER @ FMT:INT$ v VEC:APPEND
+   s" /cgroup" v VEC:APPEND
+   v VEC:BYTES CG-BROWSER CG-CAP FS:READ-ALL {: n:n :}
+   s" /proc/self/cgroup" CG-OWN CG-CAP FS:READ-ALL {: m:n :}
+   s" the browser process stays in this engine's cgroup" T-LABEL
+   CG-BROWSER n >str CG-OWN m >str T$= ;
 
 \ A page target, attached in flat mode: its session id in SID.
 : ATTACH ( CHROME:chrome -- )
@@ -187,6 +205,7 @@ TYPED-VARIABLE CUR2 JSON:cursor
    TIME:FOREVER CHROME:SEND BROWSER!
    s" Chrome leads its own process group" T-LABEL
    LIVE? TTRUE
+   SAME-CGROUP
    c ATTACH
    c EVALUATE
    c BIG
@@ -319,6 +338,7 @@ TYPED-VARIABLE CUR2 JSON:cursor
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW SID !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW GOT !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PREFIX !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW CG-PATH !
    PREFIX!
    STARVED
    FAKED
