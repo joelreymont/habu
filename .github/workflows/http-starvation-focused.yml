@@ -1,0 +1,83 @@
+name: Reproduce and isolate Habu HTTP starvation
+on:
+  push:
+    branches: [ci/habu-http-starvation-focused]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [unmodified, reserved]
+    env:
+      MODE: ${{ matrix.mode }}
+      QUALIFY_REF: 50dd85e718918cca40365abe430cd3c006c606e2
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 50dd85e718918cca40365abe430cd3c006c606e2
+          persist-credentials: false
+      - name: Compare isolated and concurrent HTTP runs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$QUALIFY_REF"
+          mkdir -p bin
+          curl -fsSL --retry 3 'https://github.com/joelreymont/habu/releases/download/v1.3.0/hb-linux-x86-64' -o "$RUNNER_TEMP/hb-seed"
+          echo "c9d7bc269f7f7063b92ce93794910321969c4d5ddcb0d0b8ca8db4db1790c48a  $RUNNER_TEMP/hb-seed" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/hb-seed"
+          export PATH="$RUNNER_TEMP:$PATH"
+          hb-seed --load tools/hb-build.f -- --engine -o bin/hb-g1 </dev/null
+          bin/hb-g1 --load tools/hb-build.f -- --engine -o bin/hb-g2 </dev/null
+          bin/hb-g2 --load tools/hb-build.f -- --engine -o bin/hb </dev/null
+          cmp bin/hb-g2 bin/hb
+          cmp bin/hb-g2.map bin/hb.map
+          sha256sum bin/hb bin/hb.map
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          p = Path("src/lib/net/http-test.f")
+          text = p.read_text()
+          if os.environ["MODE"] == "reserved":
+              pattern = ': STARVE-BODY ( HTTP:request HTTP:response -- )\n   swap BODY-WHOLE\n   STARVED-ANSWER ;'
+              reserve = '''
+          : STARVE-BODY ( HTTP:request HTTP:response -- )
+             swap BODY-WHOLE
+             [: dup 256 VEC:RESERVE  s" starved" swap VEC:APPEND ;] HTTP:BYTES!
+             STARVE ;
+          '''.strip()
+              assert text.count(pattern) == 1
+              text = text.replace(pattern, reserve)
+          for label, dump in [
+              ("a request with no room for its body is answered 500 and closed", '   s" HTTP starvation response:" type cr RES$ type cr\n'),
+              ("a failed read's access line names no other request", '   s" HTTP starvation captured log:" type cr ERR$ type cr\n'),
+          ]:
+              marker = '   s" ' + label + '" T-LABEL\n'
+              assert text.count(marker) == 1
+              text = text.replace(marker, marker + dump)
+          p.write_text(text)
+          PY
+          try() {
+            local i="$1" dir
+            dir=$(mktemp -d "$RUNNER_TEMP/http-$i.XXXXXX")
+            if TMPDIR="$dir" timeout 100s bin/hb --load src/lib/net/http-test.f </dev/null > "$dir/out" 2>&1; then
+              printf 'PASS HTTP %s\n' "$i"
+              if [ "$i" = serial ]; then sed -n '/HTTP starvation response:/,/http-test: ok/p' "$dir/out"; fi
+            else
+              printf 'FAIL HTTP %s\n' "$i"
+              cat "$dir/out"
+              return 1
+            fi
+          }
+          nproc
+          rc=0
+          try serial || rc=1
+          for batch in 1 2; do
+            pids=()
+            for i in 1 2 3 4 5 6 7 8; do try "$batch-$i" & pids+=("$!"); done
+            for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
+          done
+          exit "$rc"
