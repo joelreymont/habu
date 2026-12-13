@@ -113,10 +113,12 @@ private
       some OF old cap cb ctl ENLARGE ENDOF
    ;MATCH ;
 
+\ Two operands below 2^31 multiply within MAX-BYTES, so only a larger or
+\ negative one is divided to catch a product that wraps.
 : RESERVE ( n ^nullable<a> ^n n -- ) {: count:n cb:^ ctl:^ width:n :}
-   width 0 > if count MAX-BYTES width / > if
+   count width or 31 rshift 0<> if width 0 > if count MAX-BYTES width / > if
       count width s" a dynamic buffer" REJECTION:MAP-PASS-ELEMENTS
-   then then
+   then then then
    count width * {: need:n :}
    ctl @ {: old:n :}
    need old <= if exit then
