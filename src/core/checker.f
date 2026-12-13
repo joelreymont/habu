@@ -27168,13 +27168,21 @@ EXPORT CHECKER-TAPE:K-CONTROL
 
 \ The engine's `>r` `r>` `r@` are compile keywords with no record: a call bound
 \ to one is filed as a control event, 25 through 27 after CF-CODE's list, so a
-\ codegen tells them from an unbound name.
+\ codegen tells them from an unbound name. The token's symbol is one exactly
+\ when CK-AXIOM-SYM would answer it: the global package's symbol of that name
+\ with no user record. Its name is read, as a scope's rollback can renumber it.
 : RS-KEYWORD ( -- )
    TOK-SYM @ {: sym:n :}
    sym 0= IF EXIT THEN
-   sym s" >r" CK-AXIOM-SYM = IF K-CONTROL 25 0 EVENT! EXIT THEN
-   sym s" r>" CK-AXIOM-SYM = IF K-CONTROL 26 0 EVENT! EXIT THEN
-   sym s" r@" CK-AXIOM-SYM = IF K-CONTROL 27 0 EVENT! THEN ;
+   sym SYM-ENTRY {: e:^ :}
+   e SYM.VIS @ SYM-GLOBAL <>  e SYM.PKG @ 0 <>  or IF EXIT THEN
+   sym SYM-NAME$ {: name:str :}
+   name s" >r" STR:= IF 25 ELSE
+   name s" r>" STR:= IF 26 ELSE
+   name s" r@" STR:= IF 27 ELSE 0 THEN THEN THEN {: k:n :}
+   k 0= IF EXIT THEN
+   sym USIG-NEWEST 0 <> IF EXIT THEN
+   K-CONTROL k 0 EVENT! ;
 
 EXPORT CHECKER-TAPE:K-NAME
 
