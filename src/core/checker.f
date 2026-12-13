@@ -10169,6 +10169,12 @@ variable QDEPTH
    DCUR @ c LIN-ROW-ABOVE  pre c LIN-ROW-ABOVE -
    RCUR @ LIN-ROW-COUNT +  rpre LIN-ROW-COUNT - ;
 
+\ LIN-DELTA of a step whose rows share pre's cells below dcut and rpre's below rcut.
+: LIN-DELTA-CUT ( n n n n -- n ) {: pre:n rpre:n dcut:n rcut:n :}
+   dcut R-RES {: dc:n :}  rcut R-RES {: rc:n :}
+   DCUR @ dc LIN-ROW-ABOVE  pre dc LIN-ROW-ABOVE -
+   RCUR @ rc LIN-ROW-ABOVE +  rpre rc LIN-ROW-ABOVE - ;
+
 \ A change names a tainted var now linear first, pinned at the token that
 \ copied, dropped or moved it through memory.
 : LIN-REJECT ( n -- ) {: delta:n :}
@@ -27736,30 +27742,32 @@ variable XG-N   variable XG-TN   variable XG-ROW
 : XPORT-APPLY ( str -- )
    {: s:str :}
    LIN-SNAPSHOT {: bef:n rbef:n :}
-   s WF-XPORT-RROW? IF RS-AT-BASE? ELSE
+   s WF-XPORT-RROW? {: rrow:bool :}
+   rrow IF RS-AT-BASE? ELSE
       DCUR @ s WF-XPORT-K XG-PEEK-CELLS IF 1 + STEP-AT-BASE? ELSE drop RES-FALSE THEN
    THEN {: based:bool :}   \ the row read, measured before XG-READ binds its tail
-   s WF-XPORT-RROW? IF RCUR ELSE DCUR THEN @
+   rrow IF RCUR ELSE DCUR THEN @
    0  s WF-XPORT-K 0 ?do   \ ( row cells ): each operand's logical cell of known width expanded
       2dup ROW-DROP-N R-RES  dup TAG S-PUSH <> IF drop leave THEN
       P>TYPE CELL-TERMS  over +  rot swap ROW-EXPAND-TERMS swap
       2dup ROW-DROP-N R-RES P>TYPE T-RES  dup HIDDEN-PARAM? IF T-WIDTH ELSE drop 1 THEN  +
    loop drop
    s WF-XPORT-K  XG-READ 0= IF EXIT THEN
+   XG-ROW @ {: cut:n :}
    based IF XG-CELLS UF-NEED ! THEN
    based  UF-NEED @ UF-HAVE @ >  and {: under:bool :}   \ the read spent the caller's frame
-   OK @ under and  s WF-XPORT-RROW? 0= and IF STEP-UNDERFLOW! THEN
+   OK @ under and  rrow 0= and IF STEP-UNDERFLOW! THEN
    REC-ON @ IF s XPORT-CALL THEN
    s XP-RS? IF
       s XPORT-RS-APPLY
-      OK @ under and  s WF-XPORT-RROW? and IF RS-UNDERFLOW! THEN   \ r> and its kin: below the return cells pushed here
+      OK @ under and  rrow and IF RS-UNDERFLOW! THEN   \ r> and its kin: below the return cells pushed here
       s XP-RS-KEEP? IF s XP-RS-KEEP-SEQ$ XG-TAINT-SEQ THEN
    ELSE
       XG-ROW @ s XP-DATA-SEQ$ XG-REPLAY DCUR !
       s XP-DATA-SEQ$ XG-TAINT-SEQ
    THEN
    OK @ IF
-      bef rbef LIN-DELTA
+      rrow IF bef rbef bef cut ELSE bef rbef cut rbef THEN LIN-DELTA-CUT
       dup 0 <> IF 0 OK !  s C2-XPORT-REJECT THEN
       LIN-REJECT
    THEN ;
@@ -28181,6 +28189,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    DCUR @  #LOC @ LGRP @ -  XG-PEEK-CELLS IF 1 + STEP-AT-BASE? ELSE drop RES-FALSE THEN
    {: based:bool :}  UF-HAVE @ {: have:n :}
    DCUR @  #LOC @ LGRP @ -  XG-READ 0= IF EXIT THEN
+   XG-ROW @ {: cut:n :}
    XG-TN @ {: need:n :}
    0 BEGIN dup #LOC @ LGRP @ - < WHILE
       dup LOC-GROUP-BIND
@@ -28190,7 +28199,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    based  need have >  and  OK @ and IF
       need UF-NEED !  have UF-HAVE !  STEP-UNDERFLOW!
    THEN
-   OK @ IF bef rbef LIN-CHECK THEN ;
+   OK @ IF bef rbef cut rbef LIN-DELTA-CUT LIN-REJECT THEN ;
 
 \ `at` is the pre row below the locals above, 0 once that is unknown.
 : PRE-SKIP ( n n -- n ) {: at:n w:n :}
