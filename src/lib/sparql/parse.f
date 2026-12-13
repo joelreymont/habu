@@ -527,6 +527,9 @@ E-QUERY constant E-AST-PARSE
 10 constant AST-ORDER
 11 constant AST-LIMIT
 12 constant AST-PLAIN-LITERAL
+13 constant AST-FILTER
+14 constant AST-COMPARISON
+15 constant AST-INTEGER
 
 private
 
@@ -562,7 +565,11 @@ public
    dup 0= if 2drop AST-NONE exit then
    CHECK-NODE {: st:^ node:n :}
    st node NODE-K dup N-LITERAL = if
-      drop st node NODE-A@ 0= st node NODE-B@ 0= and
+      drop st node NODE-A@ dup 0<> if
+         st swap WHOLE-IRI$ s" http://www.w3.org/2001/XMLSchema#integer" STR:=
+         if AST-INTEGER exit then
+      else drop then
+      st node NODE-A@ 0= st node NODE-B@ 0= and
       if AST-PLAIN-LITERAL else AST-OTHER then exit
    then
    dup N-SELECT = if drop AST-SELECT exit then
@@ -574,6 +581,11 @@ public
    dup N-TRIPLE = if drop AST-TRIPLE exit then
    dup N-OPTIONAL = if drop AST-OPTIONAL exit then
    dup N-ORDER = if drop AST-ORDER exit then
+   dup N-FILTER = if drop AST-FILTER exit then
+   dup N-BINARY = if
+      drop st node NODE-OP@ dup OP-EQ >= swap OP-GE <= and
+      if AST-COMPARISON else AST-OTHER then exit
+   then
    N-LIMIT = if AST-LIMIT exit then
    AST-OTHER ;
 
@@ -595,14 +607,24 @@ public
       field 1 = if st node NODE-B@ exit then
       field 2 = if st node NODE-D@ exit then
    then
-   kind N-LIST = kind N-VALUES = or kind N-TRIPLE = or if
+   kind N-LIST = kind N-VALUES = or kind N-TRIPLE = or kind N-BINARY = or if
       field 0= if st node NODE-A@ exit then
       field 1 = if st node NODE-B@ exit then
       kind N-TRIPLE = field 2 = and if st node NODE-C@ exit then
    then
-   kind N-GROUP = kind N-OPTIONAL = or kind N-ORDER = or
+   kind N-GROUP = kind N-OPTIONAL = or kind N-ORDER = or kind N-FILTER = or
    field 0= and if st node NODE-A@ exit then
    E-AST-NODE throw ;
+
+\ Stable comparison codes: 1 =, 2 !=, 3 <, 4 <=, 5 >, 6 >=.
+: AST-COMPARISON@ ( ^read-ast n -- n )
+   N-BINARY AST-REQUIRE-KIND NODE-OP@ dup OP-EQ >= over OP-GE <= and
+   0= if drop E-AST-NODE throw then OP-EQ - 1+ ;
+
+: AST-INTEGER$ ( ^read-ast n -- str )
+   {: ast:^ id:n :}
+   ast id AST-KIND AST-INTEGER <> if E-AST-NODE throw then
+   ast id CHECK-NODE TEXT$ ;
 
 : AST-VARIABLE$ ( ^read-ast n -- str ) N-VAR AST-REQUIRE-KIND TEXT$ ;
 \ Prefixes and BASE are resolved by the parser, never by the host.
