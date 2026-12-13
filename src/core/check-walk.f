@@ -672,6 +672,27 @@ EXPORT CHECKER-TAPE:K-UNREACHED
    FIELD-LOAN-PENDING @ IF TKF TKFU @ >str SCOPE-FIELD-TOK  RES-TRUE EXIT THEN
    RES-FALSE ;
 
+\ A body token no mode or local took steps by its keyword id; no keyword is a
+\ retired global's spelling, and any other spelling is a call.
+: KEYWORD-OR-CALL ( str -- ) {: s:str :}
+   TKF TKFU @ >str {: t:str :}
+   t TOK-KEYWORD-ID {: id:n :}
+   id TOK-CHAR-LIT = IF t CHAR-LIT-TOK EXIT THEN
+   id TOK-PKG-LIT = IF t PKG-LIT-TOK EXIT THEN
+   id TOK-TYPE-LIT = IF TYPE-LIT-TOK EXIT THEN
+   id TOK-CONSTRUCT = IF CONSTRUCT-BEGIN EXIT THEN
+   id TOK-MATCH = IF MATCH-BEGIN EXIT THEN
+   id TOK-LOCALS = IF LOC-BEGIN EXIT THEN
+   id TOK-IS = IF IS-TOK EXIT THEN
+   id TOK-TICK = IF BTICK-TOK EXIT THEN
+   id TOK-POSTPONE = IF POSTPONE-TOK EXIT THEN
+   id 0 < IF
+      s RETIRED-GLOBAL? IF REJECT-RETIRED EXIT THEN
+      s NULLABLE:NONE CALL-STEP EXIT
+   THEN
+   OK @ IF id 21 = id 22 = or id 12 = or IF s DEAD-OWNER! THEN THEN   \ exit, leave, again
+   id CF-STEP ;
+
 : DO-TOK1 {: s:str :}
    s DO-TOK-HEAD
    {: unj ok-in unck-in pin-in :}
@@ -683,23 +704,8 @@ EXPORT CHECKER-TAPE:K-UNREACHED
       s TKF TKFU @ >str MATCH-TOK
    ELSE
    s BODY-LOC-REF? IF ELSE
-   TKF TKFU @ >str PARSE-LIT? IF TKF TKFU @ >str CHAR-LIT-TOK ELSE
-   TKF TKFU @ >str PKG-LIT? IF TKF TKFU @ >str PKG-LIT-TOK ELSE
-   TKF TKFU @ >str s" [type]" STR:= IF TYPE-LIT-TOK ELSE
-   TKF TKFU @ >str s" construct" STR:= IF CONSTRUCT-BEGIN ELSE
-   TKF TKFU @ >str s" match" STR:= IF MATCH-BEGIN ELSE
-   TKF TKFU @ >str s" {:" STR:= IF LOC-BEGIN ELSE
-   s RETIRED-GLOBAL? IF REJECT-RETIRED ELSE
-   TKF TKFU @ >str s" is" STR:= IF IS-TOK ELSE
-   TKF TKFU @ >str BTICK-CAND? IF BTICK-TOK ELSE
-   TKF TKFU @ >str s" postpone" STR:= IF POSTPONE-TOK ELSE
-   TKF TKFU @ >str CF-CODE {: cf:n :}
-   OK @ IF cf 21 = IF s DEAD-OWNER! THEN THEN   \ exit
-   OK @ IF cf 22 = IF s DEAD-OWNER! THEN THEN   \ leave
-   OK @ IF cf 12 = IF s DEAD-OWNER! THEN THEN   \ again
-   cf 0 >= IF cf CF-STEP THEN
-   cf 0 < IF s NULLABLE:NONE CALL-STEP THEN
-   THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN
+   s KEYWORD-OR-CALL
+   THEN THEN THEN THEN THEN
    s unj ok-in unck-in pin-in DO-TOK-TAIL ;
 
 \ The rows ( din dout rin rout ) of a schema effect, unchecked.

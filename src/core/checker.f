@@ -23110,7 +23110,7 @@ package CHECKER-TAPE
 255 constant COUNTED-MAX        \ the bytes a counted string's count byte holds
 \ The kinds below are what the checker judged a token to be, which its
 \ spelling does not say: a local named 1 is a K-LOCAL-REF of class K-INT.
-7 constant K-CONTROL            \ a0: the marker's place in CF-CODE's list, or RS-KEYWORD's;
+7 constant K-CONTROL            \ a0: the marker's place in TOK-KEYWORDS, or RS-KEYWORD's;
                                 \ a1: at `;]`, nonzero when the quotation acts
 8 constant K-LOCAL-DECL         \ a0: the local's bind sequence
 9 constant K-LOCAL-REF          \ a0: the bind sequence it reads
@@ -27616,6 +27616,7 @@ SCRATCH{
 TABLE-BASE LOCNB-P     variable LOCNB-CAP   TABLE-BASE LOCEND-P
 TABLE-BASE LOCTV-P     TABLE-BASE LOCSHOW-P
 TABLE-BASE LOCW-P     TABLE-BASE LOCVAL-P     TABLE-BASE LOCSEQIX-P
+TABLE-BASE LOCLINK-P
 variable LOC-CAP
 }SCRATCH
 : LOCNB ( -- ^u8 ) LOCNB-P @ ;
@@ -27628,7 +27629,7 @@ variable LOC-CAP
 : LOCW ( -- ^n ) LOCW-P @ ;
 : LOCVAL ( -- ^n ) LOCVAL-P @ ;  \ per-local chain of captured physical cells
 variable LOC-CAP-HEAD
-variable #LOC  variable LMODE  variable LGRP  variable LI  variable LRF
+variable #LOC  variable LMODE  variable LGRP
 \ LOCW is live-indexed and branch-scoped locals are popped at their join with
 \ their slots rebound by sibling arms, so the compiler must not read
 \ LOCW by live index after the verdict. LOCW-HW records every bind
@@ -27642,6 +27643,7 @@ SCRATCH{
 TABLE-BASE LOC-HW-P     variable LOC-HW-CAP   variable LOCSEQ   TABLE-BASE LOC-CLASS-P
 }SCRATCH
 : LOCSEQIX ( -- ^n ) LOCSEQIX-P @ ;
+: LOCLINK ( -- ^n ) LOCLINK-P @ ;
 : LOC-ENSURE ( n -- ) {: need:n :}
    need LOC-CAP @ <= IF EXIT THEN
    need LOC-CAP @ 2 * max LOC-INIT max {: nc:n :}
@@ -27651,6 +27653,7 @@ TABLE-BASE LOC-HW-P     variable LOC-HW-CAP   variable LOCSEQ   TABLE-BASE LOC-C
    LOCW-P @ LOC-CAP @ cells nc cells ARENA-BYTES-GROW LOCW-P !
    LOCVAL-P @ LOC-CAP @ cells nc cells ARENA-BYTES-GROW LOCVAL-P !
    LOCSEQIX-P @ LOC-CAP @ cells nc cells ARENA-BYTES-GROW LOCSEQIX-P !
+   LOCLINK-P @ LOC-CAP @ cells nc cells ARENA-BYTES-GROW LOCLINK-P !
    nc LOC-CAP ! ;
 : LOCNB-ENSURE ( n -- ) {: need:n :}
    need LOCNB-CAP @ <= IF EXIT THEN
@@ -27663,6 +27666,61 @@ TABLE-BASE LOC-HW-P     variable LOC-HW-CAP   variable LOCSEQ   TABLE-BASE LOC-C
 : LOC-NAME$ ( n -- str ) {: idx:n :}
    idx LOC-START {: start:n :}
    LOCNB start +  idx cells LOCEND + @ start - >str ;
+
+\ A spelling's hash for the keyword and locals tables: its length and its first
+\ and last bytes, spread by a Fibonacci multiply. A table compares the whole
+\ spelling, so spellings that share all three share only a bucket.
+: SPELL-HASH ( str -- n ) {: s:str :}
+   s STR:LEN 0= IF 0 EXIT THEN
+   s STR:DATA c@ 16 lshift  s STR:DATA s STR:LEN 1 - + c@ 8 lshift or  s STR:LEN or
+   $9E3779B97F4A7C15 *  28 rshift ;
+
+\ The locals index finds a local by its name's SPELL-HASH. LOC-HEAD holds per
+\ bucket the newest indexed slot whose name hashes there, + 1, 0 for none;
+\ LOCLINK holds per slot the next older one the same way. The slots below
+\ LOC-IX-N are indexed. A slot is opened at #LOC, which only an open raises, so
+\ opening slot ix first drops the slots from ix up, newest first, each giving
+\ its bucket back the head it replaced.
+SCRATCH{
+TABLE-BASE LOC-HEAD-P   variable LOC-HEAD-CAP   variable LOC-IX-N
+}SCRATCH
+: LOC-HEAD ( -- ^n ) LOC-HEAD-P @ ;
+
+: LOC-BUCKET ( str -- ^n )
+   SPELL-HASH  LOC-HEAD-CAP @ 1 - and  cells LOC-HEAD + ;
+
+: LOC-IX-ADD ( -- )
+   LOC-IX-N @ {: ix:n :}
+   ix LOC-NAME$ LOC-BUCKET {: head:^ :}
+   head @  ix cells LOCLINK + !
+   ix 1 + head !  ix 1 + LOC-IX-N ! ;
+
+: LOC-IX-CUT ( n -- ) {: ix:n :}
+   BEGIN LOC-IX-N @ ix > WHILE
+      LOC-IX-N @ 1 - {: j:n :}
+      j cells LOCLINK + @  j LOC-NAME$ LOC-BUCKET !
+      j LOC-IX-N !
+   REPEAT ;
+
+\ At least a bucket per slot for need slots; a grown table indexes them again.
+: LOC-HEAD-ENSURE ( n -- ) {: need:n :}
+   need LOC-HEAD-CAP @ <= IF EXIT THEN
+   LOC-HEAD-CAP @ LOC-INIT max  BEGIN dup need < WHILE 2 * REPEAT {: nc:n :}
+   LOC-HEAD-P @ LOC-HEAD-CAP @ cells nc cells ARENA-BYTES-GROW LOC-HEAD-P !
+   LOC-HEAD 0 nc ARENA-CELLS-ZERO
+   nc LOC-HEAD-CAP !
+   LOC-IX-N @ {: n:n :}
+   0 LOC-IX-N !  n 0 ?do LOC-IX-ADD loop ;
+
+\ The newest live local spelled t, -1 for none.
+: LOC-FIND ( str -- n ) {: t:str :}
+   #LOC @ 0= IF -1 EXIT THEN
+   t LOC-BUCKET @
+   BEGIN dup 0 <> WHILE
+      1 - {: j:n :}
+      j #LOC @ < IF t j LOC-NAME$ STR:= IF j EXIT THEN THEN
+      j cells LOCLINK + @
+   REPEAT 1 - ;
 : LOC-HW ( -- ^n ) LOC-HW-P @ ;
 : LOC-CLASS ( -- ^n ) LOC-CLASS-P @ ;
 : LOC-HW-GROW-CAP ( n -- n ) {: need:n :}
@@ -27757,6 +27815,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
 \ match; the name's bytes follow the previous local's.
 : LOC-OPEN ( str -- ) {: s:str :}
    #LOC @ {: ix:n :}
+   ix LOC-IX-CUT
    ix 1 + LOC-ENSURE
    ix LOC-START {: off:n :}
    off s STR:LEN + LOCNB-ENSURE
@@ -27771,7 +27830,8 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    1 LOCSEQ @ cells LOC-HW + !
    ix cells LOCTV + @  LOCSEQ @ cells LOC-CLASS + !
    K-LOCAL-DECL LOCSEQ @ 0 EVENT!
-   LOCSEQ @ 1 + LOCSEQ ! ;
+   LOCSEQ @ 1 + LOCSEQ !
+   ix 1 + LOC-HEAD-ENSURE  LOC-IX-ADD ;
 
 \ Types the slot LOC-OPEN made with term T; a type scheme is rejected at the
 \ first binder in the type's spelling S.
@@ -28381,15 +28441,10 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    K-LOCAL-REF  li cells LOCSEQIX + @  0 EVENT!
    li LOC-PUSH-REF  NZ-MOVED ;
 
-: LOC-REF?
-   {: t:str :}
-   0 LRF !  #LOC @ LI !
-   BEGIN LI @ 0 >  LRF @ 0=  and WHILE
-     LI @ 1 - LI !
-     t  LI @ LOC-NAME$  STR:= IF
-       LI @ LOC-REF-AT  -1 LRF !
-     THEN
-   REPEAT  LRF @ ;
+: LOC-REF? ( str -- bool )
+   LOC-FIND {: li:n :}
+   li 0 < IF RES-FALSE EXIT THEN
+   li LOC-REF-AT  RES-TRUE ;
 
 : CF@DED ( -- n )
    CF-TOP CF.DED @ ;
@@ -30640,36 +30695,72 @@ variable MTCH-W                      \ the bundle width the walk below really co
    CF@K 10 = IF MATCH-ENDOF EXIT THEN
    CF-ENDOF ;
 
-\ A control keyword's code is its place in this list, the K-CONTROL event's
-\ a0; -1 for any other spelling.
+EXPORT CHECKER-RESOLVE:KEYWORD-END
+EXPORT CHECKER-RESOLVE:KEYWORDS-SHAPE
+
+\ The keywords a body token is classified by. An id is its spelling's place in
+\ the list: the control keywords come first, so a control keyword's id is the
+\ K-CONTROL event's a0.
+: TOK-KEYWORDS ( -- str )
+   s" [: ;] if else then case of endof endcase ;match begin until again while repeat do ?do loop +loop i j exit leave unloop recurse [char] [package] [type] construct match {: is ['] postpone" ;
+TOK-KEYWORDS KEYWORDS-SHAPE constant TOK-KEYWORD-LONGEST constant TOK-KEYWORD-N
+
+\ An open-addressed table, a power of two at least twice the keywords' count:
+\ a slot holds id + 1, 0 when empty, at or past the spelling's SPELL-HASH.
+: TOK-KEYWORD-ROOM ( -- n )
+   1 BEGIN dup TOK-KEYWORD-N 2 * < WHILE 2 * REPEAT ;
+TOK-KEYWORD-ROOM constant TOK-KEYWORD-CAP
+create TOK-KEYWORD-SLOT TOK-KEYWORD-CAP cells allot
+create TOK-KEYWORD-START TOK-KEYWORD-N cells allot
+create TOK-KEYWORD-LEN TOK-KEYWORD-N cells allot
+
+: TOK-KEYWORD-SPELL ( n -- str ) {: id:n :}
+   TOK-KEYWORDS STR:DATA  id cells TOK-KEYWORD-START + @ +
+   id cells TOK-KEYWORD-LEN + @ >str ;
+
+: TOK-KEYWORD-HOME ( str -- n )
+   SPELL-HASH  TOK-KEYWORD-CAP 1 - and ;
+
+\ Records keyword id, whose spelling starts at s, and places it in the table.
+: TOK-KEYWORD-LINK ( n n -- ) {: s:n id:n :}
+   s id cells TOK-KEYWORD-START + !
+   TOK-KEYWORDS s KEYWORD-END s -  id cells TOK-KEYWORD-LEN + !
+   id TOK-KEYWORD-SPELL TOK-KEYWORD-HOME
+   BEGIN dup cells TOK-KEYWORD-SLOT + @ 0 <> WHILE 1 + TOK-KEYWORD-CAP 1 - and REPEAT
+   id 1 + swap cells TOK-KEYWORD-SLOT + ! ;
+
+: TOK-KEYWORDS-SPLIT ( -- )
+   TOK-KEYWORD-CAP 0 ?do  0 i cells TOK-KEYWORD-SLOT + !  loop
+   0 TOK-KEYWORD-N 0 ?do
+      dup i TOK-KEYWORD-LINK  TOK-KEYWORDS swap KEYWORD-END 1 +
+   loop drop ;
+TOK-KEYWORDS-SPLIT
+
+\ The keyword id of folded token t, -1 for any other spelling.
+: TOK-KEYWORD-ID ( str -- n ) {: t:str :}
+   t STR:LEN TOK-KEYWORD-LONGEST > IF -1 EXIT THEN
+   t TOK-KEYWORD-HOME
+   BEGIN dup cells TOK-KEYWORD-SLOT + @ dup 0 <> WHILE
+      1 - {: at:n id:n :}
+      id TOK-KEYWORD-SPELL t STR:= IF id EXIT THEN
+      at 1 + TOK-KEYWORD-CAP 1 - and
+   REPEAT 2drop -1 ;
+
+s" [char]" TOK-KEYWORD-ID constant TOK-CHAR-LIT
+s" [package]" TOK-KEYWORD-ID constant TOK-PKG-LIT
+s" [type]" TOK-KEYWORD-ID constant TOK-TYPE-LIT
+s" construct" TOK-KEYWORD-ID constant TOK-CONSTRUCT
+s" match" TOK-KEYWORD-ID constant TOK-MATCH
+s" {:" TOK-KEYWORD-ID constant TOK-LOCALS
+s" is" TOK-KEYWORD-ID constant TOK-IS
+s" [']" TOK-KEYWORD-ID constant TOK-TICK
+s" postpone" TOK-KEYWORD-ID constant TOK-POSTPONE
+TOK-CHAR-LIT constant TOK-CONTROL-N    \ the control keywords' count
+
+\ A control keyword's code, the K-CONTROL event's a0; -1 for any other
+\ spelling.
 : CF-CODE ( str -- n )
-   {: s:str :}
-   s s" [:" STR:= IF 0 EXIT THEN
-   s s" ;]" STR:= IF 1 EXIT THEN
-   s s" if" STR:= IF 2 EXIT THEN
-   s s" else" STR:= IF 3 EXIT THEN
-   s s" then" STR:= IF 4 EXIT THEN
-   s s" case" STR:= IF 5 EXIT THEN
-   s s" of" STR:= IF 6 EXIT THEN
-   s s" endof" STR:= IF 7 EXIT THEN
-   s s" endcase" STR:= IF 8 EXIT THEN
-   s s" ;match" STR:= IF 9 EXIT THEN
-   s s" begin" STR:= IF 10 EXIT THEN
-   s s" until" STR:= IF 11 EXIT THEN
-   s s" again" STR:= IF 12 EXIT THEN
-   s s" while" STR:= IF 13 EXIT THEN
-   s s" repeat" STR:= IF 14 EXIT THEN
-   s s" do" STR:= IF 15 EXIT THEN
-   s s" ?do" STR:= IF 16 EXIT THEN
-   s s" loop" STR:= IF 17 EXIT THEN
-   s s" +loop" STR:= IF 18 EXIT THEN
-   s s" i" STR:= IF 19 EXIT THEN
-   s s" j" STR:= IF 20 EXIT THEN
-   s s" exit" STR:= IF 21 EXIT THEN
-   s s" leave" STR:= IF 22 EXIT THEN
-   s s" unloop" STR:= IF 23 EXIT THEN
-   s s" recurse" STR:= IF 24 EXIT THEN
-   -1 ;
+   TOK-KEYWORD-ID dup TOK-CONTROL-N < 0= IF drop -1 THEN ;
 
 EXPORT CHECKER-RESOLVE:NAME-KEYWORD?
 
