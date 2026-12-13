@@ -38,6 +38,26 @@ variable VISITS
 : UNKNOWN-VIEW ( ^SPARQL:read-ast -- ) {: ast:^ :}
    ast ast SPARQL:AST-ROOT SPARQL:AST-KIND SPARQL:AST-OTHER T= ;
 
+\ All reads below use only public handles and accessors.
+: FIRST-OBJECT ( ^SPARQL:read-ast -- n ) {: ast:^ :}
+   ast ast ast ast ast SPARQL:AST-ROOT 1 SPARQL:AST-CHILD
+   0 SPARQL:AST-CHILD 0 SPARQL:AST-CHILD 2 SPARQL:AST-CHILD ;
+
+: SET-STRING ( ^SPARQL:read-ast -- ) {: ast:^ :}
+   ast ast SPARQL:AST-ROOT SPARQL:AST-DISTINCT-ON-VAR? TTRUE
+   ast FIRST-OBJECT {: obj:n :}
+   ast obj SPARQL:AST-KIND SPARQL:AST-PLAIN-LITERAL T=
+   ast obj SPARQL:AST-PLAIN-LITERAL$ s" combust" T$= ;
+
+: UNSUPPORTED-LITERAL ( ^SPARQL:read-ast -- ) {: ast:^ :}
+   ast FIRST-OBJECT {: obj:n :}
+   ast obj SPARQL:AST-KIND SPARQL:AST-OTHER T=
+   [: ast obj SPARQL:AST-PLAIN-LITERAL$ drop ;]
+   catch SPARQL:E-AST-NODE T= ;
+
+: NOT-EXACT-SET ( ^SPARQL:read-ast -- ) {: ast:^ :}
+   ast ast SPARQL:AST-ROOT SPARQL:AST-DISTINCT-ON-VAR? 0= TTRUE ;
+
 public
 : RUN ( -- )
    T-RESET
@@ -53,6 +73,23 @@ public
    s" trailing VALUES is not plain" T-LABEL
    s" SELECT ?x WHERE { ?x <urn:p> <urn:o> } VALUES ?x { <urn:x> }"
    [: NONPLAIN-VIEW ;] SPARQL:PARSE-AST
+   s" normalization preserves plain literal and set projection" T-LABEL
+   S\" SELECT DISTINCT ?x WHERE { ?x <urn:p> \qcombust\q }"
+   [: SET-STRING ;] SPARQL:PARSE-AST
+   S\" SELECT DISTINCT ?x WHERE { ?x <urn:p> \qcombust\q^^<http://www.w3.org/2001/XMLSchema#string> }"
+   [: SET-STRING ;] SPARQL:PARSE-AST
+   s" language and numeric literals are not plain strings" T-LABEL
+   S\" SELECT ?x WHERE { ?x <urn:p> \qcombust\q@en }"
+   [: UNSUPPORTED-LITERAL ;] SPARQL:PARSE-AST
+   s" SELECT ?x WHERE { ?x <urn:p> 1 }"
+   [: UNSUPPORTED-LITERAL ;] SPARQL:PARSE-AST
+   s" set-view rejects bag, slicing and multiple keys" T-LABEL
+   s" SELECT ?x WHERE { ?x <urn:p> ?y }"
+   [: NOT-EXACT-SET ;] SPARQL:PARSE-AST
+   s" SELECT DISTINCT ?x WHERE { ?x <urn:p> ?y } LIMIT 1"
+   [: NOT-EXACT-SET ;] SPARQL:PARSE-AST
+   s" SELECT DISTINCT ?x ?y WHERE { ?x <urn:p> ?y }"
+   [: NOT-EXACT-SET ;] SPARQL:PARSE-AST
    s" malformed input never enters the callback" T-LABEL
    0 VISITS !
    [: s" SELECT ?x WHERE {" [: COUNT-VISIT ;] SPARQL:PARSE-AST ;] catch SPARQL:E-AST-PARSE T=

@@ -32,6 +32,12 @@ the quotation runs, and `E-AST-NODE` rejects invalid access. Consult the
 public getters in the parser for node kinds and child roles. A backend
 must reject patterns and modifiers it does not implement.
 
+`AST-PLAIN-LITERAL$` reads an RDF string with no language tag (including
+explicit `xsd:string`); it rejects all other kinds with `E-AST-NODE`.
+`AST-DISTINCT-ON-VAR?` recognizes a single projected variable with set
+semantics, including equivalent grouping on just that variable, and no
+other solution modifiers or trailing VALUES.
+
 ## Queries
 
 A query is a SELECT or an ASK. CONSTRUCT, DESCRIBE, updates, FROM and FROM

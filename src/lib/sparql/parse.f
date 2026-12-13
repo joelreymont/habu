@@ -526,6 +526,7 @@ E-QUERY constant E-AST-PARSE
 9 constant AST-OPTIONAL
 10 constant AST-ORDER
 11 constant AST-LIMIT
+12 constant AST-PLAIN-LITERAL
 
 private
 
@@ -559,7 +560,11 @@ public
 
 : AST-KIND ( ^read-ast n -- n )
    dup 0= if 2drop AST-NONE exit then
-   CHECK-NODE NODE-K
+   CHECK-NODE {: st:^ node:n :}
+   st node NODE-K dup N-LITERAL = if
+      drop st node NODE-A@ 0= st node NODE-B@ 0= and
+      if AST-PLAIN-LITERAL else AST-OTHER then exit
+   then
    dup N-SELECT = if drop AST-SELECT exit then
    dup N-LIST = if drop AST-LIST exit then
    dup N-VAR = if drop AST-VAR exit then
@@ -613,5 +618,36 @@ public
    N-SELECT AST-REQUIRE-KIND {: st:^ node:n :}
    st node NODE-FLAGS@ F-DISTINCT F-STAR or and 0=
    st node GROUP-BY-NODE 0= and st node QUERY-VALUES@ 0= and ;
+
+\ An RDF string without a language tag. The parser normalizes xsd:string
+\ to the same node shape. Other RDF literal types are not string values.
+: AST-PLAIN-LITERAL$ ( ^read-ast n -- str )
+   {: ast:^ node:n :}
+   ast node AST-KIND AST-PLAIN-LITERAL <> if E-AST-NODE throw then
+   ast node CHECK-NODE TEXT$ ;
+
+\ Whether this exact one-variable projection has set semantics with no
+\ solution modifiers or trailing VALUES. Recognizes the equivalent
+\ GROUP BY made by validation, but no other grouping or aggregation.
+: AST-DISTINCT-ON-VAR? ( ^read-ast n -- bool )
+   N-SELECT AST-REQUIRE-KIND {: st:^ node:n :}
+   st node QUERY-VALUES@ 0<> if false exit then
+   st node NODE-A@ {: proj:n :}
+   proj 0= if false exit then
+   st proj NODE-B@ 0<> if false exit then
+   st proj NODE-A@ {: var:n :}
+   st var NODE-K N-VAR <> if false exit then
+   st node NODE-FLAGS@ {: flags:n :}
+   st node NODE-D@ {: mods:n :}
+   flags F-DISTINCT = if mods 0= exit then
+   flags 0<> mods 0= or if false exit then
+   st mods NODE-B@ 0<> if false exit then
+   st mods NODE-A@ {: mod:n :}
+   st mod NODE-K N-GROUPBY <> if false exit then
+   st mod NODE-A@ {: keys:n :}
+   keys 0= if false exit then
+   st keys NODE-B@ 0<> if false exit then
+   st keys NODE-A@ {: key:n :}
+   st key NODE-K N-VAR = if st key TEXT$ st var TEXT$ STR:= else false then ;
 
 ;package
