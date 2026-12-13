@@ -50,3 +50,45 @@ jobs:
           ! grep -F 'effect ( process:ending -- rc )' "$RUNNER_TEMP/xref-before.txt"
           grep -F 'effect ( CMD:command str ms -- CMD:command process:ending )' "$RUNNER_TEMP/xref-after.txt"
           grep -F 'effect ( process:ending -- rc )' "$RUNNER_TEMP/xref-after.txt"
+      - name: Stage verified x86-64 seed and qualification receipt (not a release)
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/staged-seed"
+          mkdir -p "$stage"
+          install -m 0755 bin/hb "$stage/hb-linux-x86-64"
+          install -m 0644 bin/hb.map "$stage/hb-linux-x86-64.map"
+          cd "$stage"
+          printf '%s  %s\n' \
+            020438ae766d20c55826ef2a0dcdb596989ff8ec777487db5b2ce9b582713a39 hb-linux-x86-64 \
+            0245cab5ebdd81bae3b5688923eb61ee4b6e2d9b9304909c673286ea47c8587e hb-linux-x86-64.map | sha256sum -c -
+          sha256sum hb-linux-x86-64 hb-linux-x86-64.map > SHA256SUMS
+          cat > QUALIFICATION.md <<'EOF'
+          # Habu x86-64 Linux seed candidate
+
+          Source: 50dd85e718918cca40365abe430cd3c006c606e2.
+          Built from the published v1.3.0 seed through three generations;
+          generations 2 and 3 match for binary and map. SHA256SUMS records both.
+          The new seed reports recorded checker effects for CMD:RUN-OUTCOME and
+          PROCESS:ENDING>RC via the documented XREF REPL invocation.
+          The matching v1.3.0 control finds both words but prints no effects.
+
+          Exact, non-instrumented full qualification: 376/376 native suites.
+          https://github.com/joelreymont/habu/actions/runs/49082646680/job/150986119850
+          Linux hosted job used a zero per-process core limit and a temporary
+          file-style core pattern; original system configuration was restored.
+          Kernel crash assertions still ran. The prior attempt failed HTTP once;
+          the exact retry and 17 direct HTTP reruns passed. No HTTP change is in
+          this candidate; the earlier failure's cause is not established.
+
+          Qualification only. No tag, published release or master change.
+          EOF
+          cp "$RUNNER_TEMP"/xref-{before,after}.txt .
+          tar -czf "$RUNNER_TEMP/habu-x86-64-linux-seed-candidate.tar.gz" \
+            hb-linux-x86-64 hb-linux-x86-64.map SHA256SUMS QUALIFICATION.md xref-before.txt xref-after.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: habu-linux-x86-64-candidate-50dd85e
+          path: ${{ runner.temp }}/habu-x86-64-linux-seed-candidate.tar.gz
+          if-no-files-found: error
+          retention-days: 14
