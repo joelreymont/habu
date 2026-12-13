@@ -216,8 +216,31 @@ s" form-test-aspx.txt" EMBED:FILE ASPX-BODY
    s\" <meta charset=windows-1251><form><input name=a value=\xC7>" HTML:E-ENCTYPE REFUSED
    s" <form accept-charset=iso-8859-1><input name=a value=&eacute;>" HTML:E-ENCTYPE REFUSED ;
 
+\ The code submitting the page's first form throws, 0 for none.
+: THROWN ( str -- n )
+   {: page:str :}
+   [: page s" https://buyer.example/" s" //form" [: drop ;] [: drop ;]
+      SUBMITTED ;] catch ;
+
+: REFUSAL-CASES ( -- )
+   s" the codes a page is refused with" T-LABEL
+   HTML:E-FORM HTML:FORM-REFUSED? TTRUE
+   HTML:E-ENCTYPE HTML:FORM-REFUSED? TTRUE
+   E-URI-FIRST HTML:FORM-REFUSED? TTRUE
+   E-URI-LAST HTML:FORM-REFUSED? TTRUE
+   s" <form action=mailto:a@buyer.example><input name=a>" THROWN
+   HTML:FORM-REFUSED? TTRUE
+   s" no throw, codes beside the URI's and an allocation's" T-LABEL
+   0 HTML:FORM-REFUSED? TFALSE
+   E-URI-FIRST 1+ HTML:FORM-REFUSED? TFALSE
+   E-URI-LAST 1- HTML:FORM-REFUSED? TFALSE
+   E-MEM-MAP HTML:FORM-REFUSED? TFALSE
+   HTML:E-MEMORY HTML:FORM-REFUSED? TFALSE ;
+
 public
-: RUN ( -- ) T-RESET PRADO-CASES ASPX-CASES RARE-CASES UNSURE-CASES QUOTE-CASES T-REPORT ;
+: RUN ( -- )
+   T-RESET PRADO-CASES ASPX-CASES RARE-CASES UNSURE-CASES QUOTE-CASES REFUSAL-CASES
+   T-REPORT ;
 ;package
 
 HTML-FORM-TEST:RUN

@@ -516,4 +516,12 @@ public
    {: out:^ :}
    [: SUBMISSION out REQUESTED ;] ARENA:WITH ;
 
+\ Whether FORM-REQUEST threw the code for what the page holds: the form
+\ (E-FORM), its encoding (E-ENCTYPE) or its action's address (E-URI-FIRST to
+\ E-URI-LAST); any other code is no fault of the page.
+: FORM-REFUSED? ( n -- bool )
+   {: code:n :}
+   code E-FORM =  code E-ENCTYPE = or
+   code E-URI-LAST >= code E-URI-FIRST <= and or ;
+
 ;package
