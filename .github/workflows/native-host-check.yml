@@ -1,0 +1,35 @@
+name: Habu full-suite host preflight
+on:
+  push:
+    branches: [ci/habu-full-qualification]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify native host facilities and package candidates
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test -r /sys/devices/system/cpu/online
+          test -d /sys/bus/event_source/devices
+          test -c /dev/ptmx
+          python3 - <<'PY'
+          import os, pty, socket, tempfile
+          with tempfile.TemporaryDirectory() as d, socket.socket(socket.AF_UNIX) as s:
+              s.bind(d + '/host-check.sock')
+              s.listen()
+          with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+              s.bind(('127.0.0.1', 0))
+          master, slave = pty.openpty()
+          os.close(master)
+          os.close(slave)
+          PY
+          sudo apt-get update -qq
+          apt-cache policy postgresql-18 libpq5 libharfbuzz0b libharfbuzz-vector0 libxml2-16 libmbedtls23 libmbedx509-9 libtfpsacrypto2
+          command -v google-chrome || command -v chromium
+          command -v dbus-daemon
+          command -v systemctl
+          if command -v strace; then strace -o "$RUNNER_TEMP/trace" /usr/bin/true; fi
