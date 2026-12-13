@@ -157,12 +157,12 @@ $11A7 constant TRAIL-BASE
    {: text:str at:n next:n cp:n mode:n :}
    mode AS-IS = if cp exit then
    mode SIMPLE-UPPERING = mode ORDINAL-UPPERING = or if
-      cp ASCII-LIMIT < if cp STR:ASCII-UPPER exit then
+      cp ASCII-LIMIT < if cp >U8 STR:ASCII-UPPER exit then
       cp DOTLESS-I = if cp exit then
       mode ORDINAL-UPPERING = cp LONG-S = and if cp exit then
       cp UNICODE-CASE-DATA:SIMPLE-UPPER-MAPPINGS MAPPING exit
    then
-   cp ASCII-LIMIT < if cp STR:ASCII-LOWER exit then
+   cp ASCII-LIMIT < if cp >U8 STR:ASCII-LOWER exit then
    mode FOLDING = if
       cp UNICODE-CASE-DATA:FOLD-MAPPINGS MAPPING exit
    then
@@ -219,7 +219,7 @@ $11A7 constant TRAIL-BASE
 : MAP-INTO ( str ^VEC:vector<u8> n -- )
    {: text:str v:^ mode:n :}
    text VALID-UTF8
-   text mode v text mode WALK-LENGTH VEC:EXTEND WALK-WRITE ;
+   text mode v text mode WALK-LENGTH VEC:EXTEND-N WALK-WRITE ;
 
 \ Whether two valid spans' walks answer the same scalars.
 : SAME-WALKS? ( str n str n -- bool )
@@ -449,11 +449,11 @@ public
    text VALID-UTF8
    v VEC:COUNT {: old:n :}
    text DECOMPOSED-BYTES {: size:n :}
-   v size size + VEC:EXTEND SPAN:$ STR:DATA {: at:^ :}
+   v size size + VEC:EXTEND-N SPAN:$ STR:DATA {: at:^ :}
    text at DECOMPOSE-ALL
    at size >str {: out:str :}
    out at size + REORDER
-   v old out COMPOSE + VEC:RESIZE ;
+   v old out COMPOSE + VEC:RESIZE-N ;
 
 seal-package
 ;package

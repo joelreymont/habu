@@ -96,7 +96,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    session SESSION-HANDLE @ v 1 SERIAL:BYTES
    deadline NS>N TIME:LEFT SERIAL:READ
    MATCH SERIAL:io-result
-      transferred OF drop v old VEC:AT c@ v old VEC:RESIZE ENDOF
+      transferred OF drop v old VEC:AT c@ v old VEC:RESIZE-N ENDOF
       timeout OF -1 ENDOF
       closed OF E-SXMODEM-CLOSED throw ENDOF
       failed OF session FAIL-IO ENDOF

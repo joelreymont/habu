@@ -829,13 +829,13 @@ create SQL-CLASSES
    {: name:str fold:bool :}
    name STR:LEN {: len:n :}
    name 0 BYTE-AT {: b:n :}
-   fold b 0 >= and if b STR:ASCII-LOWER else b then
+   fold b 0 >= and if b >U8 STR:ASCII-LOWER else b then
    [char] t <> if false exit then
    name 1 PAST-DIGITS {: e:n :}
    e 1 = if false exit then
    e len = if true exit then
    e 1+ len <> if false exit then
-   name e BYTE-AT fold if STR:ASCII-LOWER then {: c:n :}
+   name e BYTE-AT fold if >U8 STR:ASCII-LOWER then {: c:n :}
    c [char] p = c [char] r = or c [char] s = or c [char] w = or ;
 
 \ Whether a byte, -1 for none, separates tokens as a space does.
@@ -859,7 +859,7 @@ create SQL-CLASSES
       {: after:bool p:n :} t p PAST-SQL-TOKEN {: e:n :}
       t p BYTE-AT {: b:n :}
       b IDENT-START? t p TOKEN-LEN e p - = and if
-         e p - 1 = b STR:ASCII-LOWER [char] u = and
+         e p - 1 = b >U8 STR:ASCII-LOWER [char] u = and
          t e s\" &\"" HOLDS-HERE? and if
             t p t e 1+ PAST-SQL-TOKEN p - STR:SLICE exit
          then
@@ -1092,7 +1092,7 @@ ENUM host-text column function type item ;ENUM
       d IRI-TEXT? 0= if JSON:READ-PLACE IRI-REJECT then
       d list VEC:PUSH DATATYPE-IRI !
    repeat drop
-   rd READING-ARENA @ ARENA:ALLOCATOR list VEC:COUNT [type] datatype VEC:NEW
+   rd READING-ARENA @ ARENA:ALLOCATOR list VEC:COUNT [type] datatype VEC:NEW-N
    {: kept:^ :}
    list VEC:COUNT 0 ?do
       list i VEC:AT DATATYPE-IRI @ kept i VEC:AT DATATYPE-IRI !
@@ -1123,7 +1123,7 @@ ENUM host-text column function type item ;ENUM
 : ORDER-OF ( ^reading ^VEC:vector<member> -- ^VEC:vector<n> )
    {: rd:^ read:^ :}
    read VEC:COUNT {: n:n :}
-   rd READING-WORK @ ARENA:ALLOCATOR n [type] n VEC:NEW {: order:^ :}
+   rd READING-WORK @ ARENA:ALLOCATOR n [type] n VEC:NEW-N {: order:^ :}
    n 0 ?do i order i VEC:AT ! loop
    order 0 VEC:AT n [: read NAME-BEFORE? ;] SORT:SORT!
    order ;
@@ -1145,7 +1145,7 @@ ENUM host-text column function type item ;ENUM
 : KEEP-SORTED
    ( ^reading ^VEC:vector<member> ^VEC:vector<n> -- ^VEC:vector<member> )
    {: rd:^ read:^ order:^ :}
-   rd READING-ARENA @ ARENA:ALLOCATOR order VEC:COUNT [type] member VEC:NEW
+   rd READING-ARENA @ ARENA:ALLOCATOR order VEC:COUNT [type] member VEC:NEW-N
    {: to:^ :}
    order VEC:COUNT 0 ?do
       read order i VEC:AT @ VEC:AT {: a:^ :}  to i VEC:AT {: b:^ :}
@@ -1444,7 +1444,7 @@ ENUM host-text column function type item ;ENUM
    rd READING-WORK @ ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW rd READING-TEXT !
    al 0 [type] shape-item VEC:NEW rd READING-ITEMS !
-   rd READING-ITEMS @ count VEC:RESERVE
+   rd READING-ITEMS @ count VEC:RESERVE-N
    al 0 [type] datatype VEC:NEW rd READING-TYPES ! ;
 
 : READ-SHAPES ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
@@ -1456,7 +1456,7 @@ ENUM host-text column function type item ;ENUM
    rd READING-PLACES count rd READING-WORK @ MAP-FOR
    rd READING-ARENA @ ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] shape VEC:NEW {: shapes:^ :}
-   shapes count VEC:RESERVE
+   shapes count VEC:RESERVE-N
    shapes rd READING-STORE @ STORE-SHAPES !
    rd READING-TEXT @ {: text:^ :}
    rd READING-WORK @ ARENA:MARK {: mark:n :}
@@ -1592,7 +1592,7 @@ $2800000010000000 constant NOT-BARE-64-127
 : +FAN ( ^fan ^reading n n -- ) {: e:^ rd:^ k:n n:n :}
    rd READING-FANS @ MATCH nullable
       none OF
-         rd READING-WORK @ ARENA:ALLOCATOR n [type] nullable<fan> VEC:NEW
+         rd READING-WORK @ ARENA:ALLOCATOR n [type] nullable<fan> VEC:NEW-N
          dup NULLABLE:SOME rd READING-FANS !
       ENDOF
       some OF ENDOF
@@ -1615,7 +1615,7 @@ $2800000010000000 constant NOT-BARE-64-127
    {: rd:^ :}
    COUNT-MEMBERS {: n:n :}
    rd READING-WORK @ ARENA:ALLOCATOR 0 [type] member VEC:NEW {: read:^ :}
-   read n VEC:RESERVE
+   read n VEC:RESERVE-N
    NULLABLE:NONE rd READING-FANS !
    begin JSON:READ-NEXT JSON:T-KEY = while rd read n READ-CONSTANT repeat
    read ;
@@ -1635,7 +1635,7 @@ $2800000010000000 constant NOT-BARE-64-127
       none OF NULLABLE:NONE ENDOF
       some OF {: from:^ :}
          rd READING-ARENA @ ARENA:ALLOCATOR order VEC:COUNT
-         [type] nullable<fan> VEC:NEW {: to:^ :}
+         [type] nullable<fan> VEC:NEW-N {: to:^ :}
          order VEC:COUNT 0 ?do from order i VEC:AT @ VEC:AT @ to i VEC:AT ! loop
          to NULLABLE:SOME
       ENDOF
@@ -2519,7 +2519,7 @@ $2800000010000000 constant NOT-BARE-64-127
    rd READING-WORK @ ARENA:ALLOCATOR {: work:^ :}
    work 0 [type] call-string VEC:NEW {: ss:^ :}
    f ss ROWS-CALL? 0= if -1 exit then
-   rd READING-ARENA @ ARENA:ALLOCATOR ss VEC:COUNT [type] call-string VEC:NEW
+   rd READING-ARENA @ ARENA:ALLOCATOR ss VEC:COUNT [type] call-string VEC:NEW-N
    {: kept:^ :}
    ss VEC:COUNT 0 ?do ss i VEC:AT @ kept i VEC:AT ! loop
    rd READING-CALLS @ {: calls:^ :}  calls VEC:COUNT {: k:n :}
@@ -2543,7 +2543,7 @@ $2800000010000000 constant NOT-BARE-64-127
 \ A copy of names in the store's arena.
 : KEEP-NAMES ( ^reading ^VEC:vector<str> -- ^VEC:vector<str> )
    {: rd:^ from:^ :}
-   rd READING-ARENA @ ARENA:ALLOCATOR from VEC:COUNT [type] str VEC:NEW
+   rd READING-ARENA @ ARENA:ALLOCATOR from VEC:COUNT [type] str VEC:NEW-N
    {: to:^ :}
    from VEC:COUNT 0 ?do from i VEC:AT @ to i VEC:AT ! loop to ;
 
@@ -2552,7 +2552,7 @@ $2800000010000000 constant NOT-BARE-64-127
 : ADD-BLOCK ( ^reading n -- ^VEC:vector<source> ) {: rd:^ count:n :}
    rd READING-SOURCE @ {: src:^ :}
    rd READING-BLOCKS @ VEC:PUSH {: b:^ :}
-   rd READING-WORK @ ARENA:ALLOCATOR count [type] source VEC:NEW
+   rd READING-WORK @ ARENA:ALLOCATOR count [type] source VEC:NEW-N
    {: list:^ :}
    list b RECORD-BLOCK-RECORDS !
    b RECORD-BLOCK-ORIGIN {: org:^ :}
@@ -2662,7 +2662,7 @@ $2800000010000000 constant NOT-BARE-64-127
       -- ^VEC:vector<slot> )
    {: rd:^ alts:^ last:^ :}
    last @ alts SAME-ALTS? if last @ exit then
-   rd READING-ARENA @ ARENA:ALLOCATOR alts VEC:COUNT [type] slot VEC:NEW
+   rd READING-ARENA @ ARENA:ALLOCATOR alts VEC:COUNT [type] slot VEC:NEW-N
    {: kept:^ :}
    alts VEC:COUNT 0 ?do alts i VEC:AT @ kept i VEC:AT ! loop
    kept last ! kept ;
@@ -3014,7 +3014,7 @@ $2800000010000000 constant NOT-BARE-64-127
       read order i NEW-NAME? if
          order i VEC:AT @  over order swap VEC:AT !  1+
       then
-   loop order swap VEC:RESIZE
+   loop order swap VEC:RESIZE-N
    rd read order KEEP-SORTED store STORE-TEXTS !
    work mark ARENA:CUT ;
 
@@ -3022,7 +3022,7 @@ $2800000010000000 constant NOT-BARE-64-127
    rd READING-STORE @ {: store:^ :}
    store STORE-TERMS @ {: terms:^ :}  store STORE-TEXTS @ {: texts:^ :}
    terms VEC:COUNT {: k:n :}  texts VEC:COUNT {: c:n :}
-   rd READING-ARENA @ ARENA:ALLOCATOR c 1+ [type] n VEC:NEW {: runs:^ :}
+   rd READING-ARENA @ ARENA:ALLOCATOR c 1+ [type] n VEC:NEW-N {: runs:^ :}
    0 c 0 ?do
       texts i VEC:AT MEMBER-NAME @ {: t:str :}
       k [: terms swap VEC:AT @ store swap P-TEXT t STR:< ;]
@@ -3068,22 +3068,22 @@ $2800000010000000 constant NOT-BARE-64-127
    rd READING-ARENA @ ARENA:ALLOCATOR {: al:^ :}
    rd READING-BLOCKS @ {: blocks:^ :}
    rd READING-GRAPHS @ {: graphs:^ :}
-   al rd READING-TERMS @ [type] n VEC:NEW store STORE-TERMS !
-   al rd READING-COLUMNS @ [type] n VEC:NEW store STORE-COLUMNS !
+   al rd READING-TERMS @ [type] n VEC:NEW-N store STORE-TERMS !
+   al rd READING-COLUMNS @ [type] n VEC:NEW-N store STORE-COLUMNS !
    store STORE-TERMS @ 0 VEC:RESIZE  store STORE-COLUMNS @ 0 VEC:RESIZE
-   al graphs VEC:COUNT [type] n VEC:NEW {: kept:^ :}
+   al graphs VEC:COUNT [type] n VEC:NEW-N {: kept:^ :}
    graphs VEC:COUNT 0 ?do graphs i VEC:AT @ kept i VEC:AT ! loop
    kept store STORE-GRAPHS !
    rd READING-CALLS @ {: calls:^ :}
-   al calls VEC:COUNT [type] rows-call VEC:NEW {: called:^ :}
+   al calls VEC:COUNT [type] rows-call VEC:NEW-N {: called:^ :}
    calls VEC:COUNT 0 ?do calls i VEC:AT @ called i VEC:AT ! loop
    called store STORE-CALLS !
    rd READING-HEADS @ {: heads:^ :}
-   al heads VEC:COUNT [type] str VEC:NEW {: headed:^ :}
+   al heads VEC:COUNT [type] str VEC:NEW-N {: headed:^ :}
    heads VEC:COUNT 0 ?do heads i VEC:AT @ headed i VEC:AT ! loop
    headed store STORE-HEADS !
-   al blocks VEC:COUNT [type] origin VEC:NEW {: origins:^ :}
-   al rd READING-RECORDS @ [type] source VEC:NEW store STORE-SOURCES !
+   al blocks VEC:COUNT [type] origin VEC:NEW-N {: origins:^ :}
+   al rd READING-RECORDS @ [type] source VEC:NEW-N store STORE-SOURCES !
    0 blocks VEC:COUNT 0 ?do
       store swap blocks i VEC:AT origins i VEC:AT KEEP-BLOCK
    loop drop ;
@@ -3168,7 +3168,7 @@ $2800000010000000 constant NOT-BARE-64-127
 \ Copies the names `ordered` lists into the store's, exact.
 : KEEP-ORDERED ( ^reading -- ) {: rd:^ :}
    rd READING-ORDERED @ {: from:^ :}
-   rd READING-ARENA @ ARENA:ALLOCATOR from VEC:COUNT [type] str VEC:NEW
+   rd READING-ARENA @ ARENA:ALLOCATOR from VEC:COUNT [type] str VEC:NEW-N
    {: to:^ :}
    from VEC:COUNT 0 ?do from i VEC:AT @ to i VEC:AT ! loop
    to rd READING-STORE @ STORE-ORDERED ! ;
@@ -3214,7 +3214,7 @@ $2800000010000000 constant NOT-BARE-64-127
 \ Copies the key sets read into the store's, exact.
 : KEEP-KEYS ( ^reading -- ) {: rd:^ :}
    rd READING-SETS @ {: from:^ :}
-   rd READING-ARENA @ ARENA:ALLOCATOR from VEC:COUNT [type] key-set VEC:NEW
+   rd READING-ARENA @ ARENA:ALLOCATOR from VEC:COUNT [type] key-set VEC:NEW-N
    {: to:^ :}
    from VEC:COUNT 0 ?do
       from i VEC:AT {: a:^ :}  to i VEC:AT {: b:^ :}
@@ -3312,7 +3312,7 @@ private
    {: rd:^ :}
    rd READING-STORE @ STORE-KEYS @ VEC:COUNT {: n:n :}
    rd READING-ARENA @ ARENA:ALLOCATOR {: al:^ :}
-   al n [type] ^VEC:vector<member> VEC:NEW {: lists:^ :}
+   al n [type] ^VEC:vector<member> VEC:NEW-N {: lists:^ :}
    al 0 [type] member VEC:NEW {: none:^ :}
    n 0 ?do none lists i VEC:AT ! loop
    lists none ;
@@ -3324,7 +3324,7 @@ private
       none OF
          rd READING-ARENA @ ARENA:ALLOCATOR
          rd READING-STORE @ STORE-KEYS @ VEC:COUNT
-         [type] nullable<VEC:vector<nullable<fan>>> VEC:NEW
+         [type] nullable<VEC:vector<nullable<fan>>> VEC:NEW-N
          dup NULLABLE:SOME rd READING-SET-FANS !
       ENDOF
       some OF ENDOF

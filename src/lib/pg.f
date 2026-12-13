@@ -798,7 +798,7 @@ CAST: N>CANCEL-REC ( n -- ^cancel-rec )
 : PARAM-ROOM ( n -- ) {: slot:n :}
    slot PARAM-N@ {: used:n :}
    used PARAM-MAX >= if E-CAPACITY throw then
-   slot PARAM-VEC used 1 + VEC:ENSURE ;
+   slot PARAM-VEC used 1 + VEC:ENSURE-N ;
 
 
 : PARAM-OFF+ ( n n n n -- )
@@ -1297,7 +1297,7 @@ $7FFFFFFF constant NOTICE-MAX
    REJECTED-HOLD @ 0<> if exit then
    s STR:LEN 0= if exit then
    REJECTED-VEC {: v:^ :}
-   v  v VEC:COUNT s STR:LEN + 1+  VEC:RESERVE
+   v  v VEC:COUNT s STR:LEN + 1+  VEC:RESERVE-N
    v VEC:COUNT 0<> if STR:LF v VEC:PUSH c! then
    s v VEC:APPEND ;
 
@@ -1362,7 +1362,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 : KEEP-FAILED ( str str -- ) {: ss:str ms:str :}
    REJECTED-HOLD @ 0<> if exit then
    REJECTED-NEW {: v:^ :}
-   v ss STR:LEN ms STR:LEN + 2 + VEC:RESERVE
+   v ss STR:LEN ms STR:LEN + 2 + VEC:RESERVE-N
    ss STR:LEN 0<> if
       ss v VEC:APPEND
       s" : " v VEC:APPEND
@@ -2493,7 +2493,7 @@ private
 \ Room for one more statement in the map and the table.
 : HELD-ROOM ( n -- ) {: slot:n :}
    slot CONN-PREPARED HEAP:ALLOCATOR MAP:ROOM
-   slot TABLE dup VEC:COUNT 1 + VEC:RESERVE ;
+   slot TABLE dup VEC:COUNT 1 + VEC:RESERVE-N ;
 
 
 \ The key's bytes on the heap, for the map to own.
@@ -2530,7 +2530,7 @@ private
       t last VEC:AT @ t at VEC:AT !
       at slot CONN-PREPARED @ t at VEC:AT HELD-ENTRY-KEY @ MAP:SET
    then
-   t last VEC:RESIZE
+   t last VEC:RESIZE-N
    owned FREE-KEY ;
 
 
@@ -2544,7 +2544,7 @@ private
       ENDOF
       some OF ENDOF
    ;MATCH
-   dup dup VEC:COUNT 1 + VEC:RESERVE ;
+   dup dup VEC:COUNT 1 + VEC:RESERVE-N ;
 
 
 \ The held statement numbered num leaves the map, its name stale.
@@ -2567,7 +2567,7 @@ private
    z VEC:COUNT 0 ?do
       z i VEC:AT @ num = if
          z last VEC:AT @ z i VEC:AT !
-         z last VEC:RESIZE
+         z last VEC:RESIZE-N
          unloop exit
       then
    loop ;
@@ -2669,7 +2669,7 @@ STRUCTURE pipe DERIVE addr
 
 \ Every slot is claimed before any statement is staged or sent.
 : PIPE-RESERVE ( ^pipe n -- ) {: p k:n :}
-   HEAP:ALLOCATOR k [type] staged VEC:NEW NULLABLE:SOME p PIPE-STAGED !
+   HEAP:ALLOCATOR k [type] staged VEC:NEW-N NULLABLE:SOME p PIPE-STAGED !
    k 0 ?do NO-RES p i PIPE-ENTRY STAGED-RES ! loop
    k 0 ?do i REQUEST-QUERY p i PIPE-ENTRY STAGED-REQUEST ! loop
    k 0 ?do CLAIM-RES-SLOT p i PIPE-ENTRY STAGED-RES ! loop ;
@@ -2719,7 +2719,7 @@ STRUCTURE pipe DERIVE addr
 
 : PIPE-STAGE ( ^pipe ^VEC:vector<statement> -- ) {: p v :}
    v PARAM-TOTAL {: total:n :}
-   HEAP:ALLOCATOR total [type] n VEC:NEW p PIPE-OFFSETS !
+   HEAP:ALLOCATOR total [type] n VEC:NEW-N p PIPE-OFFSETS !
    0 v VEC:COUNT 0 ?do p swap i v i VEC:AT @ STAGE-ONE loop
    drop ;
 
@@ -3263,8 +3263,8 @@ private
    v VEC:COUNT {: k:n :}
    HEAP:ALLOCATOR 0 [type] staged VEC:NEW
    dup NULLABLE:SOME p PIPE-STAGED !
-   k 2 * VEC:RESERVE
-   HEAP:ALLOCATOR v PARAM-TOTAL [type] n VEC:NEW p PIPE-OFFSETS !
+   k 2 * VEC:RESERVE-N
+   HEAP:ALLOCATOR v PARAM-TOTAL [type] n VEC:NEW-N p PIPE-OFFSETS !
    HEAP:ALLOCATOR k 1 max 2 * >COUNT MAP:IN {: m:^ :}
    m NULLABLE:SOME p PIPE-PARSES !
    k 0<> if p z STALE-CLOSES then

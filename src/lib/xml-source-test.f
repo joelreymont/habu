@@ -714,7 +714,7 @@ variable MISSED
 : WIDE-OWNER-RANGES ( -- )
    CHILDREN 4 * 7 + 2 * 2 + {: size:n :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: wire:^ :}
-   wire size VEC:RESERVE
+   wire size VEC:RESERVE-N
    $FF wire VEC:PUSH c! $FE wire VEC:PUSH c!
    wire s" <r>" WIDE-PUT
    CHILDREN 0 ?do wire s" <a/>" WIDE-PUT loop

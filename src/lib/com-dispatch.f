@@ -205,8 +205,8 @@ CAST: >EXCEPINFO ( ^u8 -- ^excepinfo )
 \ unless a surrogate is unpaired.
 : DECODE ( str ^VEC:vector<u8> -- bool )
    {: wide:str v:^ :}
-   wide v wide STR:LEN 2 / 3 * VEC:EXTEND UTF16:LE>WTF8
-   v swap VEC:RESIZE
+   wide v wide STR:LEN 2 / 3 * VEC:EXTEND-N UTF16:LE>WTF8
+   v swap VEC:RESIZE-N
    v VEC:BYTES UTF8:VALID? ;
 
 \ Appends the moniker's display name to the empty vector as UTF-8; false

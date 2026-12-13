@@ -156,7 +156,7 @@ s" ^^" ID-OF constant K-^^
    swap 97 102 BETWEEN? or ;
 
 : HEX-VALUE ( n -- n )
-   dup DIGIT? if 48 - else STR:ASCII-LOWER 87 - then ;
+   STR:HEX-DIGIT-VALUE ;
 
 : PN-BASE? ( n -- bool )
    {: value:n :}
@@ -354,7 +354,7 @@ FILL-CLASS
 : DECODE-ESCAPES ( ^syntax ^VEC:vector<u8> ^VEC:vector<escape> -- )
    {: state out shifts :}
    state SYNTAX-SOURCE @ str> {: text size:n :}
-   out size VEC:RESERVE
+   out size VEC:RESERVE-N
    text state SYNTAX-POSITION @ >str out VEC:APPEND
    begin state SOURCE-PEEK -1 <> while
       state out shifts DECODE-CHAR

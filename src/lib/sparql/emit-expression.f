@@ -333,7 +333,7 @@ defer VALUE-OF+ ( ^plan n ^form -- )
 : TERMS+ ( ^plan n ^form ^VEC:vector<n> [ ^plan n ^form -- ] -- )
    {: plan call:n f:^ places:^ q :} plan TREE {: state :}
    plan WORK-ARENA ARENA:MARK {: m0:n :}
-   plan WORK-AL 0 [type] n VEC:NEW {: vars:^ :} vars places VEC:COUNT VEC:RESERVE
+   plan WORK-AL 0 [type] n VEC:NEW {: vars:^ :} vars places VEC:COUNT VEC:RESERVE-N
    plan WORK-ARENA ARENA:MARK {: m1:n :}
    0 state call NODE-A@ begin dup 0<> while
       {: j:n list:n :} state list NODE-A@ {: arg:n :}
@@ -357,7 +357,7 @@ defer VALUE-OF+ ( ^plan n ^form -- )
 : CONCAT-BY+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
    {: plan call:n f:^ q :}
    plan WORK-ARENA ARENA:MARK {: m0:n :}
-   plan WORK-AL plan TREE call CALL-COUNT [type] n VEC:NEW {: places:^ :}
+   plan WORK-AL plan TREE call CALL-COUNT [type] n VEC:NEW-N {: places:^ :}
    plan WORK-ARENA ARENA:MARK {: m1:n :}
    plan s" sparql.concat(" SQL+ plan LIMIT+
    plan s" ARRAY[" SQL+ plan call f places q TERMS+
@@ -995,7 +995,7 @@ defer VALUE-OF+ ( ^plan n ^form -- )
 : PATTERN$ ( ^plan str bool bool -- str )
    {: plan text:str starts:bool ends:bool :}
    plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out:^ :}
-   out text STR:LEN 2 * 2 + VEC:RESERVE
+   out text STR:LEN 2 * 2 + VEC:RESERVE-N
    starts 0= if [char] % out VEC:PUSH c! then
    text STR:LEN 0 ?do
       text STR:DATA i + c@ {: b:n :}
@@ -1774,7 +1774,7 @@ defer VALUE-OF+ ( ^plan n ^form -- )
    ;MATCH {: sp:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan e b ARM-LAYER {: l:^ :}
-   plan WORK-AL sp PART-COUNT [type] bool VEC:NEW {: natives:^ :}
+   plan WORK-AL sp PART-COUNT [type] bool VEC:NEW-N {: natives:^ :}
    plan e l plan GENERIC b BINDING-SQL @ false ARM-VALUE ARM-FORM {: g:^ :}
    sp PART-COUNT 0 ?do plan e g q l b sp i natives held COLUMN-ARM+ loop
    natives ANY-SET? if
@@ -1852,7 +1852,7 @@ defer VALUE-OF+ ( ^plan n ^form -- )
       none OF f exit ENDOF
       some OF ENDOF
    ;MATCH {: sp:^ :}
-   plan WORK-AL sp PART-COUNT [type] n VEC:NEW {: rs:^ :}
+   plan WORK-AL sp PART-COUNT [type] n VEC:NEW-N {: rs:^ :}
    sp PART-COUNT 0 ?do
       sp i PART-AT SPREAD-PART-SHAPE @ rs i VEC:AT !
    loop
@@ -1922,15 +1922,15 @@ defer VALUE-OF+ ( ^plan n ^form -- )
    state e NODE-K N-CALL = if
       state e EXISTS-CALL? state e AGGREGATE? or if NULL-PTR exit then
       state e OP-COALESCE OP? if
-         plan WORK-AL state e SPLICED-COUNT [type] nullable<form> VEC:NEW
+         plan WORK-AL state e SPLICED-COUNT [type] nullable<form> VEC:NEW-N
          {: fs:^ :} plan e fs 0 +SPLICED-FORMS drop fs exit
       then
       plan WORK-AL state e NODE-A@ state swap LIST-LENGTH
-      [type] nullable<form> VEC:NEW {: fs:^ :}
+      [type] nullable<form> VEC:NEW-N {: fs:^ :}
       plan state e NODE-A@ fs 0 +LIST-FORMS fs exit
    then
    state e NODE-B@ {: list:n :}
-   plan WORK-AL state list LIST-LENGTH 1+ [type] nullable<form> VEC:NEW
+   plan WORK-AL state list LIST-LENGTH 1+ [type] nullable<form> VEC:NEW-N
    {: fs:^ :} plan state e NODE-A@ FORM-OF NULLABLE:SOME fs 0 VEC:AT !
    plan list fs 1 +LIST-FORMS fs ;
 
@@ -2049,7 +2049,7 @@ defer VALUE-OF+ ( ^plan n ^form -- )
    plan PLAN-STORE @ STORE-SHAPES @ VEC:COUNT {: count:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    \ Nothing allocates above parts: an exit that keeps no roots cuts it.
-   plan WORK-AL count 1+ [type] n VEC:NEW {: parts:^ :}
+   plan WORK-AL count 1+ [type] n VEC:NEW-N {: parts:^ :}
    count 0 ?do -1 parts i VEC:AT ! loop
    0 plan e CHOICES ?do plan parts f i ARG-FORM +CHOICE-PARTS max loop
    {: kind:n :}
@@ -2067,7 +2067,7 @@ defer VALUE-OF+ ( ^plan n ^form -- )
       parts i VEC:AT @ dup 0< if drop else over parts swap VEC:AT ! 1+ then
    loop
    term if GENERIC over parts swap VEC:AT ! 1+ then
-   parts swap VEC:RESIZE parts NULLABLE:SOME f FORM-ROOTS ! ;
+   parts swap VEC:RESIZE-N parts NULLABLE:SOME f FORM-ROOTS ! ;
 
 \ Whether e can raise nothing and runs no subquery in a size: an error but
 \ a built text's or a REGEX's is NULL, and no size runs an EXISTS e calls.
@@ -2129,8 +2129,8 @@ defer VALUE-OF+ ( ^plan n ^form -- )
    then 3 f FORM-TEXT! ;
 
 \ An IF whose settled test chooses branch k has its value.
-: CHOSEN-FORM ( ^form n -- )
-   {: f:^ k:n :} f k ARG-FORM {: c:^ :}
+: CHOSEN-FORM ( ^form u8 -- )
+   {: f:^ k:u8 :} f k ARG-FORM {: c:^ :}
    k f FORM-CHOSEN c! c FORM-SHAPE@ f FORM-SHAPE!
    c FORM-ROOTS @ f FORM-ROOTS ! c FORM-HELD@ f FORM-HELD!
    c FORM-UNBOUND? f FORM-UNBOUND! ;
@@ -2165,7 +2165,7 @@ defer VALUE-OF+ ( ^plan n ^form -- )
    state e NODE-OP@ {: op:n :}
    op OP-COALESCE OP-IF BETWEEN? if
       plan e f STATIC-CHOICE {: k:n :}
-      k 0<> if f k CHOSEN-FORM else plan e f CHOICE-FORM then
+      k 0<> if f k >U8 CHOSEN-FORM else plan e f CHOICE-FORM then
       plan e f +HELD-TEXT exit
    then
    op OP-STR = if
@@ -2348,7 +2348,7 @@ defer VALUE-OF+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
    plan e CHOICES {: limit:n start:n :}
    plan AL 0 [type] binding VEC:NEW {: bs:^ :}
-   bs limit start - VEC:RESERVE
+   bs limit start - VEC:RESERVE-N
    state e OP-COALESCE OP? if
       plan e f [: drop plan -rot f swap bs CHOICE-VALUE ;] 0 false
       EACH-BOUND 2drop bs exit
@@ -2448,7 +2448,7 @@ defer VALUE-OF+ ( ^plan n ^form -- )
    {: plan e:n f:^ bs:^ rs:^ :}
    plan AL [type] chosen ALLOC:NEW {: c:^ :}
    plan e f IF-TEST c CHOSEN-TEST ! bs c CHOSEN-ARMS !
-   plan AL rs VEC:COUNT [type] spread-part VEC:NEW {: ps:^ :}
+   plan AL rs VEC:COUNT [type] spread-part VEC:NEW-N {: ps:^ :}
    rs VEC:COUNT 0 ?do
       rs i VEC:AT @ {: x:n :}  ps i VEC:AT {: p:^ :}
       x p SPREAD-PART-SHAPE !

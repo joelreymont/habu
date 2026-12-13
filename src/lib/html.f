@@ -513,7 +513,7 @@ CALLBACK: PARSE-NOTED ( ^u8 ^u8 -- ) ;CALLBACK
    page e lossy v DECODED PARSED {: d:document :}
    e ENCODING-ENCODING:UTF-8 ENCODING-ENCODING:EQ e UTF-16? or if d exit then
    d DOCUMENT> DOC-NOTES + {: notes:^ :}
-   notes c@ LEGACY-PAGE or notes c!
+   notes c@ LEGACY-PAGE or >U8 notes c!
    d ;
 
 \ The encoding a meta element of the tree declares, if any: its charset

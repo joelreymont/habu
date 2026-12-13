@@ -70,8 +70,8 @@ $5D constant CLOSE-BRACKET
    t STR:DATA from + len >str LOCAL? 0= if E-URI-AUTHORITY throw then
    from len + ;
 
-: NIBBLE ( n -- n )
-   {: c:n :}
+: NIBBLE ( u8 -- n )
+   {: c:u8 :}
    HEX-DIGITS c STR:ASCII-UPPER STR:INDEX-OF MATCH option
       none OF E-URI-ESCAPE throw ENDOF
       some OF IDX>N ENDOF
@@ -103,11 +103,7 @@ $5D constant CLOSE-BRACKET
    {: s:str out:^ :}
    0 0 begin dup s STR:LEN < while s out PUT repeat 2drop ;
 
-: ALNUM? ( n -- bool )
-   {: c:n :}
-   c STR:ASCII-UPPER {: up:n :}
-   up [char] A >= up [char] Z <= and
-   c [char] 0 >= c [char] 9 <= and or ;
+: ALNUM? ( n -- bool ) STR:ALNUM? ;
 
 \ RFC 3986's unreserved bytes: letters, digits and `-._~`.
 : UNRESERVED? ( n -- bool )
@@ -185,8 +181,8 @@ $5D constant CLOSE-BRACKET
    s STR:DATA at + c@ {: c:n :}
    c PERCENT <> if c at 1+ exit then
    at ESCAPE-WIDTH + s STR:LEN > if c at 1+ exit then
-   s STR:DATA at + 1+ c@ {: hi:n :}
-   s STR:DATA at + 2 + c@ {: lo:n :}
+   s STR:DATA at + 1+ c@ {: hi:u8 :}
+   s STR:DATA at + 2 + c@ {: lo:u8 :}
    hi STR:HEX-DIGIT? lo STR:HEX-DIGIT? and 0= if c at 1+ exit then
    hi NIBBLE NIBBLE-BITS lshift lo NIBBLE or >U8 at ESCAPE-WIDTH + ;
 
@@ -595,8 +591,8 @@ public
    s STR:LEN 0 < if E-SPAN-LENGTH throw then
    s kept ENCODED-LEN {: len:n :}
    v VEC:COUNT {: at:n :}
-   v at len + s STR:DATA VEC:MAKE-ROOM {: src:^ :}
-   v at len + VEC:ENSURE
+   v at len + s STR:DATA VEC:MAKE-ROOM-N {: src:^ :}
+   v at len + VEC:ENSURE-N
    v VEC:BYTES STR:DATA {: out:^ :}
    at out src s STR:LEN >str kept ENCODE-PIECE drop ;
 
@@ -627,8 +623,8 @@ public
    t q f q - STR:SLICE [: QUERY-KEPT? ;] ENCODED-LEN +
    t f t STR:LEN f - STR:SLICE [: FRAGMENT-KEPT? ;] ENCODED-LEN +  p + {: len:n :}
    v VEC:COUNT {: at:n :}
-   v at len + t STR:DATA VEC:MAKE-ROOM t STR:LEN >str {: s:str :}
-   v at len + VEC:ENSURE
+   v at len + t STR:DATA VEC:MAKE-ROOM-N t STR:LEN >str {: s:str :}
+   v at len + VEC:ENSURE-N
    v VEC:BYTES STR:DATA {: out:^ :}
    s STR:DATA out at + p BYTE-COPY
    at p + out s p q p - STR:SLICE [: PATH-KEPT? ;] ENCODE-PIECE

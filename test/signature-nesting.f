@@ -147,12 +147,12 @@ HB-TARGET-WINDOWS? 0= [if] : STRAY-CLOCK ( -- n ) TIME:THREAD-CPU-NS ; [then]
    STRAY-CLOCK q execute STRAY-CLOCK swap - ;
 
 \ The work q does: the user-mode instructions this thread retires where the
-\ host permits a counter, else CLOCKED, which a busy host can stretch past a
+\ host has an accessible CPU PMU, else CLOCKED. A busy host can stretch that past a
 \ bound by running the thread on a slower core or faulting its pages in.
 HB-TARGET-LINUX? [if]
 : WORK ( [ -- ] -- n ) {: q :}
    [: [: q PERF:INSTRUCTIONS ;] ARENA:WITH ;] catch {: code:n :}
-   code PERF:E-DENIED = if drop q CLOCKED exit then
+   code PERF:E-DENIED = code PERF:E-PMU = or if drop q CLOCKED exit then
    code 0<> if drop code throw then ;
 [then]
 HB-TARGET-LINUX? 0= [if]

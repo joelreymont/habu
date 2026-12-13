@@ -319,7 +319,7 @@ private
    {: plan it:^ :}
    it ITEM-CHOICES @ {: cs:^ :}
    plan WORK-AL 0 [type] n VEC:NEW {: recs:^ :}
-   recs it LIVE-COUNT VEC:RESERVE
+   recs it LIVE-COUNT VEC:RESERVE-N
    cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
       c CHOICE-ALIVE @ if c CHOICE-SOURCE @ recs VEC:PUSH ! then
@@ -368,7 +368,7 @@ private
 \ Records from..to of recs, in the work arena.
 : RUN-COPY ( ^plan ^VEC:vector<n> n n -- ^VEC:vector<n> )
    {: plan recs:^ from:n to:n :}
-   plan WORK-AL to from - [type] n VEC:NEW {: run:^ :}
+   plan WORK-AL to from - [type] n VEC:NEW-N {: run:^ :}
    to from ?do recs i VEC:AT @ run i from - VEC:AT ! loop run ;
 
 \ Branch b, whose first record is src, reads each rows union folded into the
@@ -491,7 +491,7 @@ private
    plan it JOINED-RECORDS {: rs:^ more:n :}
    plan it LIVE-RECORDS {: recs:^ :}
    tx TEXTS-AL @ 0 [type] relation VEC:NEW {: branches:^ :}
-   branches plan it ORIGIN-COUNT VEC:RESERVE
+   branches plan it ORIGIN-COUNT VEC:RESERVE-N
    plan tx [: plan it recs rs rows branches more +RUN-BRANCHES ;] IN-TEXTS
    work mark ARENA:CUT branches ;
 
@@ -870,7 +870,7 @@ STRUCTURE from-run DERIVE addr
          none OF false ENDOF
          some OF WRITES-NEED? ENDOF
       ;MATCH if n over ns swap VEC:AT ! 1+ then
-   loop ns swap VEC:RESIZE ;
+   loop ns swap VEC:RESIZE-N ;
 
 \ Keeps of p's common conditions those branch b's WHERE writes, and of its
 \ needs those that WHERE writes; counts b.
@@ -880,7 +880,7 @@ STRUCTURE from-run DERIVE addr
    0 cs VEC:COUNT 0 ?do
       cs i VEC:AT @ {: e:^ :}
       plan w e CONDITION-SQL @ e CONDITION-DIGEST @ WRITES? if e over cs swap VEC:AT ! 1+ then
-   loop cs swap VEC:RESIZE
+   loop cs swap VEC:RESIZE-N
    plan p FUSING-NEEDS @ w NARROW-NEEDS
    w CLAUSE-WRITES {: writes:n :}
    writes p FUSING-MOST @ max p FUSING-MOST !

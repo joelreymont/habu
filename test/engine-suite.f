@@ -965,8 +965,8 @@ s" COK-BUILD-IMAGE ( -- img ) T-ASM-CODE T-BUILD-IMAGE" T-CHECK-PASSES
 s" COK-CODESIG2 ( -- img ) T-ASM-CODE T-BUILD-IMAGE T-CODESIG2" T-CHECK-PASSES
 s" COK-SNAP-HDR ( n -- snap n ) T-BUILD-SNAP-HDR" T-CHECK-PASSES
 s" COK-SNAP-EXTRA ( -- ^u8 n ) T-SNAP-EXTRA-PTR T-SNAP-EXTRA-SIZE" T-CHECK-PASSES
-s" COK-THROW-GUARD ( i64 -- i64 ) dup 0 < if 1 throw then 1 +" T-CHECK-PASSES
-s" COK-DIE-GUARD ( i64 -- i64 ) dup 0 < if here 0 >str 1 die then 1 +" T-CHECK-PASSES
+s" COK-THROW-GUARD ( i64 -- i64 ) dup 0 < if 1 throw then 1 + >I64" T-CHECK-PASSES
+s" COK-DIE-GUARD ( i64 -- i64 ) dup 0 < if here 0 >str 1 die then 1 + >I64" T-CHECK-PASSES
 defer T-PTX-LOAD ( span<space-global,f32,extent-n> gridctx<block-256,extent-n,mask-live> -- tile<f32,block-256,mask-live> )
 defer T-PTX-ADD ( tile<f32,block-256,mask-live> tile<f32,block-256,mask-live> -- tile<f32,block-256,mask-live> )
 defer T-PTX-GRID ( span<space-global,f32,e> -- gridctx<block-256,e,fresh-mask-live> )
@@ -1624,7 +1624,7 @@ s" CBAD-KEEP ( i64 -- i64 ) [: 1+ ;] KEEP" T-CHECK-REJECTS
 s" CBAD-BI ( i64 -- i64 ) [: 1+ ;] [: drop ;] BI" T-CHECK-REJECTS
 s" CBAD-TIMES ( i64 -- i64 i64 ) 5 [: 1+ ;] TIMES" T-CHECK-REJECTS
 s" CBAD-MAP ( ^i64 i64 -- i64 ) [: 1+ ;] MAP" T-CHECK-REJECTS
-s" COK-CASE ( i64 -- i64 ) case 1 of 10 endof 2 of 20 endof 30 swap endcase" T-CHECK-PASSES
+s" COK-CASE ( i64 -- i64 ) case 1 of 10 endof 2 of 20 endof 30 swap endcase >I64" T-CHECK-PASSES
 s" CBAD-CASE-ARM ( i64 -- i64 ) case 1 of 10 11 endof 20 swap endcase" T-CHECK-REJECTS
 s" CBAD-CASE-MISSING ( i64 -- i64 ) case 1 of 10 endof" T-CHECK-REJECTS
 s" CBAD-CASE-ORPHAN ( i64 -- i64 ) 1 of 2 endof" T-CHECK-REJECTS
@@ -2022,7 +2022,7 @@ REJECTION:QUIET@ 1 - REJECTION:QUIET!
 : ES-CPX-GOOD-EXTENDED-NAME ( n -- n ) 2 + ;
 6 ES-CPX-GOOD-EXTENDED-NAME 8 T=
 
-: ES-SMOKE-SQ ( i64 -- i64 ) dup * ;
+: ES-SMOKE-SQ ( i64 -- i64 ) dup * >I64 ;
 s" smoke-checked-compile-run" T-LABEL 7 ES-SMOKE-SQ 49 T=
 s" smoke-baked-word-resolves" T-LABEL ' spawn-argv-env-cwd-io drop true TTRUE
 

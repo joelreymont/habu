@@ -671,7 +671,7 @@ RECORD-CAP BUFFER: WARM-RECORD   variable WARM-RECORD-U
    {: d:str :}
    d FULL-A$ s\" package FILE-OBJECTS-FULL\ncreate NB 15000 allot\n: ENTRY ( n n -- ) {: k:n at:n :}\n" FS:WRITE-ALL
    d FULL-A$ s\"    15 0 do  s\" create F000000 \" str> drop i + c@  NB at 15 * + i + c!  loop\n" FS:APPEND-FILE
-   d FULL-A$ s\"    k  6 0 do  dup 10 mod 48 +  NB at 15 * 13 + i - + c!  10 /  loop drop ;\n" FS:APPEND-FILE
+   d FULL-A$ s\"    k  6 0 do  dup 10 mod s\" 0123456789\" str> drop + c@  NB at 15 * 13 + i - + c!  10 /  loop drop ;\n" FS:APPEND-FILE
    d FULL-A$ s\" : CHUNK ( n n -- ) {: first:n k:n :}\n   k 0 ?do  first i +  i ENTRY  loop\n" FS:APPEND-FILE
    d FULL-A$ s\"    NB k 15 * >str evaluate-closed ;\npublic\n: FILL ( n n -- ) {: free:n first:n :}\n   " FS:APPEND-FILE
    d FULL-A$ DICT-CAP FMT:INT$ FS:APPEND-FILE

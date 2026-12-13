@@ -140,8 +140,8 @@ variable SAVED-LEN
 : LITERAL ( -- str ) LIT LEN @ >str ;
 : NEGATIVE ( -- str )
    [char] - SPELLING c! SPELLING LEN @ 1+ >str ;
-: PUT ( n -- ) LIT LEN @ + c! 1 LEN +! ;
-: PUT-DIGIT ( n -- ) [char] 0 + PUT ;
+: PUT ( u8 -- ) LIT LEN @ + c! 1 LEN +! ;
+: PUT-DIGIT ( n -- ) [char] 0 + >U8 PUT ;
 
 \ What NUMERAL:READ got wrong reading s, empty for nothing.
 : FAULT ( str bool bool -- str ) {: s:str past:bool neg:bool :}
@@ -207,7 +207,7 @@ variable DEC-LEN
 \ The nine digits of v that end count digits before DEC-END.
 : CHUNK-TEXT ( n n -- ) {: v:n count:n :}
    DEC-END count - 9 - {: at:^ :}
-   v 9 0 ?do 10 /mod swap [char] 0 + at 8 i - + c! loop drop ;
+   v 9 0 ?do 10 /mod swap [char] 0 + >U8 at 8 i - + c! loop drop ;
 
 \ big mod 10^9, big divided by 10^9.
 : NEXT-CHUNK ( ^n -- n ) {: big:^ :}
@@ -226,7 +226,7 @@ variable DEC-LEN
    repeat
    begin dup LEADING-ZERO? while 1- repeat DEC-LEN ! ;
 
-: DEC-DIGIT ( n -- n ) DEC-END DEC-LEN @ - + c@ ;
+: DEC-DIGIT ( n -- u8 ) DEC-END DEC-LEN @ - + c@ ;
 
 \ (2m+1) 2^(e-1) of bits into HALF as an integer, and its count of fraction
 \ digits k: below one it is (2m+1) 5^k / 10^k for k = 1-e.
@@ -265,7 +265,7 @@ variable DEC-LEN
    at c@ {: c:n :}
    c [char] . = if false exit then
    c [char] 0 = if [char] 9 at c! false exit then
-   c 1- at c! true ;
+   c 1- >U8 at c! true ;
 
 \ One less in the last place; the literal is above zero.
 : LOWER-LAST ( -- )

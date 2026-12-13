@@ -1825,7 +1825,7 @@ variable FLIP
    begin CHOICES @ VEC:COUNT 0 > while
       CHOICES @ VEC:COUNT 1- {: last:n :}
       CHOICES @ last VEC:AT @ 0= if true CHOICES @ last VEC:AT !  last FLIP !  true exit then
-      CHOICES @ last VEC:RESIZE
+      CHOICES @ last VEC:RESIZE-N
    repeat false ;
 
 \ Frame k is the k-th body a path starts: the choices made before it and the
@@ -1853,7 +1853,7 @@ TYPED-VARIABLE ENDS ^VEC:vector<n>
 \ Forgets the frames started after the turned choice, the last frames.
 : FRAMES-KEEP ( -- )
    0  FRAME-AT @ VEC:COUNT 0 ?do FRAME-AT @ i VEC:AT @ FLIP @ <= if 1+ then loop {: k:n :}
-   FRAME-AT @ k VEC:RESIZE  FRAME-END @ k VEC:RESIZE ;
+   FRAME-AT @ k VEC:RESIZE-N  FRAME-END @ k VEC:RESIZE-N ;
 
 : BODY-START ( -- n )
    BODY-ORD @ {: k:n :}  1 BODY-ORD +!

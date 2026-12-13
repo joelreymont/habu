@@ -236,18 +236,18 @@ FUNCTION: C-BOUND deflateBound ( ^u8 n -- u32 ) ;FUNCTION
    src SPAN-CHECK
    src STR:LEN window BOUND-FOR {: room:n :}
    v VEC:COUNT {: old:n :}
-   [: src v room VEC:EXTEND SPAN:$ window DEFLATE-INTO ;] catch
-   dup 0<> if nip v old VEC:RESIZE throw then
-   drop old + v swap VEC:RESIZE ;
+   [: src v room VEC:EXTEND-N SPAN:$ window DEFLATE-INTO ;] catch
+   dup 0<> if nip v old VEC:RESIZE-N throw then
+   drop old + v swap VEC:RESIZE-N ;
 
 : INFLATE-FOR ( str ^VEC:vector<u8> n n -- )
    {: src:str v:^ most:n window:n :}
    src SPAN-CHECK
    most 0 < most U32-MAX > or if E-SIZE throw then
    v VEC:COUNT {: old:n :}
-   [: src v most VEC:EXTEND SPAN:$ window INFLATE-INTO ;] catch
-   dup 0<> if nip v old VEC:RESIZE throw then
-   drop old + v swap VEC:RESIZE ;
+   [: src v most VEC:EXTEND-N SPAN:$ window INFLATE-INTO ;] catch
+   dup 0<> if nip v old VEC:RESIZE-N throw then
+   drop old + v swap VEC:RESIZE-N ;
 
 : RUN-BODY ( R ^zstream [ R ^zstream -- S ] -- S ) execute ;
 

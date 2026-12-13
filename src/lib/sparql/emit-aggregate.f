@@ -457,7 +457,7 @@ STRUCTURE order-key DERIVE addr
    0 ms VEC:COUNT 0 ?do
       ms i VEC:AT @ {: m:n :}
       plan r m CONSTANT-ORDER? 0= if m over ms swap VEC:AT ! 1+ then
-   loop ms swap VEC:RESIZE ms ;
+   loop ms swap VEC:RESIZE-N ms ;
 
 \ The keys of ORDER BY conditions ms over r.
 : CONDITION-KEYS ( ^plan ^relation ^VEC:vector<n> -- ^VEC:vector<order-key> )
@@ -683,7 +683,7 @@ STRUCTURE order-key DERIVE addr
    plan TREE {: state :}
    state query QUERY-AGGREGATES {: calls:n :}
    plan AL 0 [type] aggregate VEC:NEW {: as:^ :}
-   as state calls LIST-LENGTH VEC:RESERVE  as plan PLAN-AGGREGATES !
+   as state calls LIST-LENGTH VEC:RESERVE-N  as plan PLAN-AGGREGATES !
    calls begin dup 0<> while
       {: list:n :} state list NODE-A@ {: call:n :}
       state call EXPRESSION-HASH {: h:n :}
@@ -1027,7 +1027,7 @@ STRUCTURE order-key DERIVE addr
 : GROUPS-OF ( ^plan n ^relation ^relation ^rel n -- )
    {: plan query:n r:^ g:^ keys:^ hidden:n :}
    keys EMPTY? if g RELATION-BINDINGS @ VEC:COUNT else 0 then
-   g RELATION-GROUPED !
+   >U32 g RELATION-GROUPED !
    plan keys g RELATION-BINDINGS @ +KEY-COLUMNS
    g RELATION-FROM @ {: from:^ :}
    from s" (" +TEXT

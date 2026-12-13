@@ -167,7 +167,7 @@ public
    [: service account dest STORE-READ @ execute ;] catch
    {: found code:n :}
    code 0= if found if true exit then then
-   dest held VEC:RESIZE
+   dest held VEC:RESIZE-N
    code 0<> if code throw then
    false ;
 

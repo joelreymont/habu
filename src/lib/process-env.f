@@ -514,5 +514,5 @@ public
    {: cmd:str v:^ :}
    v VEC:COUNT {: old:n :}
    v PATH-CAP VEC:EXTEND SPAN:$ STR:DATA {: dst :}
-   [: cmd dst RESOLVE-EXECUTABLE old + v swap VEC:RESIZE ;] catch {: code:n :}
-   code 0<> if v old VEC:RESIZE code throw then ;
+   [: cmd dst RESOLVE-EXECUTABLE old + v swap VEC:RESIZE-N ;] catch {: code:n :}
+   code 0<> if v old VEC:RESIZE-N code throw then ;

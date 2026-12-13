@@ -792,11 +792,11 @@ STRUCTURE run-key DERIVE addr
 : REDUNDANT-READS ( ^plan -- ^VEC:vector<u8> )
    {: plan :}
    plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 2 * {: n:n :}
-   plan WORK-AL n [type] u8 VEC:NEW {: reds:^ :}
+   plan WORK-AL n [type] u8 VEC:NEW-N {: reds:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan WORK-AL n [type] run-key VEC:NEW {: keys:^ :}
+   plan WORK-AL n [type] run-key VEC:NEW-N {: keys:^ :}
    plan WORK-AL 0 [type] n VEC:NEW {: order:^ :}
-   plan WORK-AL n 3 * [type] str VEC:NEW {: tests:^ :}
+   plan WORK-AL n 3 * [type] str VEC:NEW-N {: tests:^ :}
    n 0 ?do
       plan i READ-REC i READ-END READ-TESTS
       tests i 3 * 2 + VEC:AT ! tests i 3 * 1+ VEC:AT ! tests i 3 * VEC:AT !

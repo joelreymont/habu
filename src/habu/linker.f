@@ -683,7 +683,7 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
 \ n as eight bytes, low byte first.
 : U64+ ( n ^VEC:vector<u8> -- ) {: v:n buf:^ :}
    buf VEC:COUNT {: at:n :}
-   buf at 8 + VEC:ENSURE
+   buf at 8 + VEC:ENSURE-N
    v  buf at VEC:AT  LE:U64! ;
 
 \ A key field: its length as a U64+, then its bytes, which lie outside the vector: U64+ can move its block.
@@ -747,7 +747,7 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
 : POP-KEY ( -- )
    LOADER$ {: top:str :}
    top STR:DATA FILE-KEY top STR:LEN BYTE-COPY
-   LOADERS BYTES@  LOADERS BYTES@ VEC:COUNT LOADER-BYTES -  VEC:RESIZE ;
+   LOADERS BYTES@  LOADERS BYTES@ VEC:COUNT LOADER-BYTES -  VEC:RESIZE-N ;
 
 : PATH! ( str -- )
    {: path:str :}
@@ -2540,7 +2540,7 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
    BELOW  2dup PAGE-BOUNDS nip OLD-SPACE-RESERVE  COPY-RANGE
    FIRST-REC @ 1 - {: first:n :}
    FILE-REC @ first - DREC * {: len:n :}
-   OLD-RECS BYTES@ len VEC:RESIZE
+   OLD-RECS BYTES@ len VEC:RESIZE-N
    first XREF-REC BYTE-VIEW  OLD-RECS BYTES@ BYTES$ STR:DATA  len BYTE-COPY
    NSHADOW:PATCHES OLD-PATCHES !
    CELL-ENTRIES nip FILE-CELLS ! ;
@@ -4403,7 +4403,7 @@ TYPED-VARIABLE LOG-ROOTS nullable<VEC:vector<u8>>
    a STR:DATA a STR:LEN + 32 - {: e:^ :}
    e LE:U64@ LOG-ROOT !  e 8 + LE:U64@ LOG-ROOT-U !
    e 16 + LE:U64@ LOG-PART !  e 24 + LE:U64@ LOG-PART-U !
-   LOG-ROOTS BYTES@ a STR:LEN 32 - VEC:RESIZE
+   LOG-ROOTS BYTES@ a STR:LEN 32 - VEC:RESIZE-N
    true ;
 
 \ The resolved path into the build's registry once, as `provided` stores it.

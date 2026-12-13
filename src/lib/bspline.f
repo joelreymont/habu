@@ -515,7 +515,7 @@ private
    len 3 cells / ;
 
 \ n more cells, all 0.
-: MORE ( ^VEC:vector<u8> n -- ^r ) cells VEC:EXTEND SPAN:$ REALS ;
+: MORE ( ^VEC:vector<u8> n -- ^r ) cells VEC:EXTEND-N SPAN:$ REALS ;
 
 public
 
@@ -536,16 +536,16 @@ public
    {: pts:str kv:^ pv:^ :}
    pts POINT-COUNT  pts REALS  kv VEC:COUNT {: c:n p:^ old:n :}
    c 6 +  c 2 + 3 * {: nk:n np:n :}
-   pv  pv VEC:COUNT np cells +  VEC:RESERVE
+   pv  pv VEC:COUNT np cells +  VEC:RESERVE-N
    kv  nk c 2 * +  MORE {: f:^ :}
    f 3 cells +  f nk cells + {: t:^ u:^ :}
    u c cells + {: h:^ :}
    p c t h PARAMETERS
-   h c APART? 0= if kv old VEC:RESIZE E-POINTS throw then
+   h c APART? 0= if kv old VEC:RESIZE-N E-POINTS throw then
    h u c RATIOS
    pv np MORE {: q:^ :}
    3 0 ?do h u p i cells + c q i cells + FIT loop
-   kv old nk cells + VEC:RESIZE ;
+   kv old nk cells + VEC:RESIZE-N ;
 
 private
 
@@ -708,7 +708,7 @@ public
    k s r PIECE-POLES  k KNOTS-DEGREE @  nt NET-RATIONAL @
    {: a:n m:n p:n rat:bool :}
    a p rat PIECE-CELLS {: lc:n :}
-   v  lc m p rat PIECE-CELLS +  cells VEC:EXTEND {: out :}
+   v  lc m p rat PIECE-CELLS +  cells VEC:EXTEND-N {: out :}
    out SPAN:$ REALS {: lb:^ :}
    k nt t s r lb  lb lc cells +  CUT
    out a p rat lk ln STORE

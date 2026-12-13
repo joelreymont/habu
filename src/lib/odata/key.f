@@ -461,6 +461,6 @@ public
    v VEC:COUNT {: n:n :}
    [: t q v PREDICATE-BYTES MEM:BYTES-ALLOC-LEN
       [: WRITE-PREDICATE ;] MEM:WITH-BYTES ;] catch {: code:n :}
-   code 0<> if v n VEC:RESIZE code throw then ;
+   code 0<> if v n VEC:RESIZE-N code throw then ;
 
 ;package

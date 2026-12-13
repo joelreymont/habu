@@ -70,8 +70,8 @@ STRUCTURE pruning DERIVE addr
    plan WORK-AL {: al:^ :}
    al [type] pruning ALLOC:NEW {: w:^ :}
    plan w PRUNING-PLAN !
-   al 0 [type] site VEC:NEW dup most VEC:RESERVE w PRUNING-SITES !
-   al 0 [type] domain VEC:NEW dup most VEC:RESERVE w PRUNING-DOMAINS ! w ;
+   al 0 [type] site VEC:NEW dup most VEC:RESERVE-N w PRUNING-SITES !
+   al 0 [type] domain VEC:NEW dup most VEC:RESERVE-N w PRUNING-DOMAINS ! w ;
 
 \ The index of the variable's domain, with site k added to its sites; new
 \ on its first use.
@@ -80,7 +80,7 @@ STRUCTURE pruning DERIVE addr
    w PRUNING-PLAN @ {: plan :}
    w PRUNING-OF @ MATCH nullable
       none OF
-         plan WORK-AL plan PLAN-VARIABLES @ VEC:COUNT [type] u16 VEC:NEW
+         plan WORK-AL plan PLAN-VARIABLES @ VEC:COUNT [type] u16 VEC:NEW-N
          dup NULLABLE:SOME w PRUNING-OF !
       ENDOF
       some OF ENDOF
@@ -135,7 +135,7 @@ STRUCTURE pruning DERIVE addr
    {: w:^ :}
    w PRUNING-PLAN @ WORK-AL {: al:^ :}
    w MOST-SHARED {: len:n :}
-   al len [type] kind-key VEC:NEW w PRUNING-KEYS ! ;
+   al len [type] kind-key VEC:NEW-N w PRUNING-KEYS ! ;
 
 : KEY@ ( ^kind-key -- n str )
    {: k:^ :} k KIND-KEY-SHAPE @ k KIND-KEY-TERM @ ;
@@ -162,7 +162,7 @@ STRUCTURE pruning DERIVE addr
    it ITEM-CHOICES @ {: cs:^ :}
    cs VEC:COUNT {: len:n :}
    w PRUNING-KEYS @ {: keys:^ :}
-   plan WORK-AL len [type] n VEC:NEW {: sorted:^ :}
+   plan WORK-AL len [type] n VEC:NEW-N {: sorted:^ :}
    sorted s SITE-SORTED !
    len 0 ?do
       keys i VEC:AT plan it cs i VEC:AT s SITE-KIND @ KIND@ KEY!
@@ -183,8 +183,8 @@ STRUCTURE pruning DERIVE addr
    w s SORT-KEYS {: len:n :}
    0 len 0 ?do w s i RUN-START? if 1+ then loop {: runs:n :}
    w PRUNING-PLAN @ WORK-AL {: al:^ :}
-   al runs [type] tally VEC:NEW {: held:^ :}
-   al len [type] n VEC:NEW {: index:^ :}
+   al runs [type] tally VEC:NEW-N {: held:^ :}
+   al len [type] n VEC:NEW-N {: index:^ :}
    held s SITE-HELD ! index s SITE-INDEX !
    w PRUNING-KEYS @ {: keys:^ :}
    s SITE-SORTED @ {: sorted:^ :}
@@ -347,12 +347,12 @@ STRUCTURE pruning DERIVE addr
    d DOMAIN-SITES @ VEC:COUNT {: len:n :}
    0 len 0 ?do w d i NTH-SITE SITE-HELD @ VEC:COUNT + loop {: all:n :}
    w PRUNING-PLAN @ {: plan :}
-   plan WORK-AL all [type] ^tally VEC:NEW {: hs:^ :}
+   plan WORK-AL all [type] ^tally VEC:NEW-N {: hs:^ :}
    hs d DOMAIN-HOLDINGS !
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   plan WORK-AL len 1+ [type] n VEC:NEW {: b:^ :}
-   plan WORK-AL all [type] ^tally VEC:NEW {: tmp:^ :}
+   plan WORK-AL len 1+ [type] n VEC:NEW-N {: b:^ :}
+   plan WORK-AL all [type] ^tally VEC:NEW-N {: tmp:^ :}
    w d hs b +RUNS
    b len hs tmp MERGE-ALL tmp = if
       all 0 ?do tmp i VEC:AT @ hs i VEC:AT ! loop

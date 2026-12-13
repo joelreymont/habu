@@ -100,13 +100,13 @@ private
 : SET-PLACE ( ^plan n n -- ^u32 )
    {: plan s:n k:n :}
    plan PLAN-PLACES @ {: sets:^ :}
-   sets s 1+ VEC:ENSURE
+   sets s 1+ VEC:ENSURE-N
    sets s VEC:AT {: set:^ :}
    set @ MATCH nullable
       none OF plan SYNTAX-AL 0 [type] u32 VEC:NEW dup NULLABLE:SOME set ! ENDOF
       some OF ENDOF
    ;MATCH {: v:^ :}
-   v k 1+ VEC:ENSURE
+   v k 1+ VEC:ENSURE-N
    v k VEC:AT ;
 
 \ Where key set s's members list the constant's key name (a typed literal's
@@ -534,7 +534,7 @@ STRUCTURE part-test DERIVE addr
 : WIDEN-FITS ( ^VEC:vector<u32> ^VEC:vector<fit> -- )
    {: heads:^ fits:^ :}
    heads VEC:COUNT 2 * {: n:n :}
-   heads 0 VEC:RESIZE  heads n VEC:RESIZE
+   heads 0 VEC:RESIZE  heads n VEC:RESIZE-N
    fits VEC:COUNT 0 ?do heads fits i CHAIN-FIT loop ;
 
 \ The place in fits of the fit of predicate p, subject s, object o and
@@ -606,7 +606,7 @@ STRUCTURE part-test DERIVE addr
    else plan parts ALL-FITTING then MATCH nullable
       none OF ENDOF
       some OF {: recs:^ :}
-         it ITEM-CHOICES @ recs VEC:COUNT VEC:RESERVE
+         it ITEM-CHOICES @ recs VEC:COUNT VEC:RESERVE-N
          plan it vars TRIPLE-COLUMNS
          recs VEC:COUNT 0 ?do plan it recs i VEC:AT @ TRIPLE-CHOICE loop
       ENDOF
@@ -633,7 +633,7 @@ STRUCTURE part-test DERIVE addr
 : CHILD-ITEM ( ^plan ^VEC:vector<item> n ^rel ^VEC:vector<binding> n bool
       -- )
    {: plan items:^ node:n t:^ cols:^ tables:n empty:bool :}
-   plan items node KIND-TABLE NEW-ITEM {: it:^ :} tables it ITEM-TABLES !
+   plan items node KIND-TABLE NEW-ITEM {: it:^ :} tables >U16 it ITEM-TABLES !
    t it ITEM-TABLE ! cols NULLABLE:SOME it ITEM-COLUMNS !
    empty 0= it -1 NEW-CHOICE CHOICE-ALIVE ! ;
 

@@ -1202,7 +1202,7 @@ $2000 constant NOTES-MAX           \ the most bytes a request's notes take
 : NOTE-TAKE ( ^VEC:vector<u8> str -- bool ) {: v:^ text:str :}
    v VEC:COUNT 2 + text STR:LEN + {: len:n :}
    len NOTES-MAX > if false exit then
-   v len VEC:RESERVE
+   v len VEC:RESERVE-N
    s" , " v VEC:APPEND  text v VEC:APPEND
    true ;
 

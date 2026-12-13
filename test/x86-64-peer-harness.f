@@ -134,7 +134,7 @@ TYPED-VARIABLE ERR-WANT nullable<VEC:vector<u8>>
 
 : WANT! ( str ^nullable<VEC:vector<u8>> -- ) {: s:str w:^ :}
    w WANT-CLEAR
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v :}  v s STR:LEN VEC:RESERVE
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v :}  v s STR:LEN VEC:RESERVE-N
    s v VEC:APPEND
    v WANT-SOME w ! ;
 
@@ -166,7 +166,7 @@ TYPED-VARIABLE ERR-WANT nullable<VEC:vector<u8>>
 
 \ The stream's text with each address written `0xADDR`.
 : ADDR-SHAPE ( str -- ^VEC:vector<u8> ) {: s:str :}
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v :}  v s STR:LEN VEC:RESERVE
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v :}  v s STR:LEN VEC:RESERVE-N
    0 begin dup s STR:LEN < while
       s over ADDR-AT? if
          s" 0xADDR" v VEC:APPEND  18 +

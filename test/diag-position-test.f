@@ -2015,7 +2015,28 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : X ( -- ) [: 1 300 ;] execute U8C U8C ;"
    s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED
    s" : X ( bool -- ) if [: 300 ;] else [: 300 ;] then execute U8C ;"
-   s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED ;
+   s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED
+
+
+   \ A native cell after arithmetic or a merge is not proof of a byte.
+   s" : X ( -- ) 300 1 - U8C ;"
+   s" `U8C` takes u8; the stack holds n" LIT-REJECTED
+   s" : X ( bool -- ) if 5 else 300 then U8C ;"
+   s" `U8C` takes u8; the stack holds n" LIT-REJECTED
+   s" : X ( -- ) 300 begin dup U8C 1+ dup 310 = until drop ;"
+   s" `U8C` takes u8; the stack holds n" LIT-REJECTED
+   s" : X ( u8 -- u8 ) [: 1 + ;] execute ;"
+   s" X ends with n on the stack; its signature promises u8" LIT-REJECTED
+   s" : X ( bool -- ) if [: 300 ;] else [: 3 ;] then execute U8C ;"
+   s" `U8C` takes u8; the stack holds n" LIT-REJECTED
+   s" : X ( bool -- ) if [: 3 ;] else [: 300 ;] then execute U8C ;"
+   s" `U8C` takes u8; the stack holds n" LIT-REJECTED
+   s" : X ( bool -- ) if [: [: 300 ;] ;] else [: [: 3 ;] ;] then execute execute U8C ;"
+   s" `U8C` takes u8; the stack holds n" LIT-REJECTED
+   s" : X ( -- ) [: 300 ;] 2 0 ?do drop [: 3 ;] loop execute U8C ;"
+   s" `U8C` takes u8; the stack holds n" LIT-REJECTED
+   s" : X ( -- ) [: 3 ;] 2 0 ?do drop [: 300 ;] loop execute U8C ;"
+   s" `U8C` takes u8; the stack holds n" LIT-REJECTED ;
 
 
 : TEST-LITERAL-ACCEPTED ( -- )
@@ -2023,12 +2044,11 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : X ( -- ) 0 U8C ;" LIT-ACCEPTED
    s" : X ( -- ) -1 I64C ;" LIT-ACCEPTED
    s" : X ( -- ) -1 NC ;" LIT-ACCEPTED
-   s" : X ( -- ) 300 1 - U8C ;" LIT-ACCEPTED
+   s" : X ( -- ) 300 1 - >U8 U8C ;" LIT-ACCEPTED
    s" : X ( ^u16 -- ) 65 swap ! ;" LIT-ACCEPTED
-   s" : X ( bool -- ) if 5 else 300 then U8C ;" LIT-ACCEPTED
-   \ The carried cell is an `n`, which passes into `u8`; a rule that rejects an
-   \ `n` there rejects this.
-   s" : X ( -- ) 300 begin dup U8C 1+ dup 310 = until drop ;" LIT-ACCEPTED
+   s" : X ( bool -- ) if 5 else 300 then >U8 U8C ;" LIT-ACCEPTED
+   \ A carried native cell needs an explicit conversion at its byte use.
+   s" : X ( -- ) 300 begin dup >U8 U8C 1+ dup 310 = until drop ;" LIT-ACCEPTED
    s" : X ( -- ) 0 begin drop 5 dup 3 = until drop ;" LIT-ACCEPTED
    s" : X ( -- ) 300 0 swap drop U8C ;" LIT-ACCEPTED
    \ A variable the stack's own cell binds climbs to the lowest type above `u8`
@@ -2046,15 +2066,14 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : X ( -- [ -- u8 ] ) [: 255 ;] ;" LIT-ACCEPTED
    s" : X ( -- [ -- u16 ] ) [: 300 ;] ;" LIT-ACCEPTED
    s" : X ( -- ) [: 255 ;] execute U8C ;" LIT-ACCEPTED
-   s" : X ( u8 -- u8 ) [: 1 + ;] execute ;" LIT-ACCEPTED
-   \ A quotation's number meets the other path's as a plain number does, in
-   \ either order; a join that keeps the first path's fact rejects the first.
-   s" : X ( bool -- ) if [: 300 ;] else [: 3 ;] then execute U8C ;" LIT-ACCEPTED
-   s" : X ( bool -- ) if [: 3 ;] else [: 300 ;] then execute U8C ;" LIT-ACCEPTED
-   s" : X ( bool -- ) if [: [: 300 ;] ;] else [: [: 3 ;] ;] then execute execute U8C ;"
+   s" : X ( u8 -- u8 ) [: 1 + >U8 ;] execute ;" LIT-ACCEPTED
+   \ Across paths, only the explicit conversion makes the resulting cell a byte.
+   s" : X ( bool -- ) if [: 300 ;] else [: 3 ;] then execute >U8 U8C ;" LIT-ACCEPTED
+   s" : X ( bool -- ) if [: 3 ;] else [: 300 ;] then execute >U8 U8C ;" LIT-ACCEPTED
+   s" : X ( bool -- ) if [: [: 300 ;] ;] else [: [: 3 ;] ;] then execute execute >U8 U8C ;"
    LIT-ACCEPTED
-   s" : X ( -- ) [: 300 ;] 2 0 ?do drop [: 3 ;] loop execute U8C ;" LIT-ACCEPTED
-   s" : X ( -- ) [: 3 ;] 2 0 ?do drop [: 300 ;] loop execute U8C ;" LIT-ACCEPTED ;
+   s" : X ( -- ) [: 300 ;] 2 0 ?do drop [: 3 ;] loop execute >U8 U8C ;" LIT-ACCEPTED
+   s" : X ( -- ) [: 3 ;] 2 0 ?do drop [: 300 ;] loop execute >U8 U8C ;" LIT-ACCEPTED ;
 
 
 : TEST-LITERAL-FIT ( -- )

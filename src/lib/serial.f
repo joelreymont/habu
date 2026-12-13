@@ -116,8 +116,8 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 : APPEND-RAW ( handle ^VEC:vector<u8> NUM:byte-len -- n )
    {: handle:handle v:^ capacity:NUM:byte-len :}
    v VEC:COUNT {: old:n :}
-   handle v capacity BLEN>N VEC:EXTEND READ-RAW {: got:n :}
-   v old got 0 max + VEC:RESIZE
+   handle v capacity BLEN>N VEC:EXTEND-N READ-RAW {: got:n :}
+   v old got 0 max + VEC:RESIZE-N
    got ;
 
 

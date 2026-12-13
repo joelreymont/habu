@@ -56,7 +56,7 @@ TYPED-VARIABLE T-LABEL-VEC ^VEC:vector<u8>
    s t VEC:APPEND
    t VEC:BYTES STR:DATA {: p:^ :}
    p k + p s STR:LEN BYTE-COPY
-   t s STR:LEN VEC:RESIZE ;
+   t s STR:LEN VEC:RESIZE-N ;
 
 : T-LABEL. ( -- )
    T-LABEL$ STR:LEN 0 > if s" case: " type T-LABEL$ type cr then ;

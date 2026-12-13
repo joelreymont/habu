@@ -115,7 +115,7 @@ private
 : READ-LOG ( -- str )
    LOG$ FS:FILE-SIZE {: size:n :}
    LOG-VEC {: v:^ :}
-   v size VEC:RESIZE
+   v size VEC:RESIZE-N
    LOG$ 0 v VEC:BYTES STR:DATA size FS:READ-AT
    v VEC:BYTES ;
 

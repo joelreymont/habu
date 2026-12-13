@@ -66,7 +66,7 @@ public
       pem old v buf SIGNATURE+ ;]
    catch {: rc:n :}
    buf VEC:DELETE
-   rc 0<> if v old VEC:RESIZE rc throw then ;
+   rc 0<> if v old VEC:RESIZE-N rc throw then ;
 
 \ The JWK Set of one RSA signing key: its kid, then n and e as base64url text.
 : KEY-SET ( ^JSON:writer str str str -- ^JSON:writer )

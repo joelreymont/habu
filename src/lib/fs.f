@@ -788,7 +788,7 @@ private
 \ else the descriptor closed and the rejection thrown on.
 : ROOM-OR-CLOSE ( ^VEC:vector<u8> n -- )
    {: v:^ size :}
-   [: v v VEC:COUNT size + VEC:RESERVE ;] catch
+   [: v v VEC:COUNT size + VEC:RESERVE-N ;] catch
    dup 0<> if IO-FD @ OS-FILE:CLOSE throw then drop ;
 
 \ The span filled whole and nothing left after it; IO-FAIL closes.
@@ -806,8 +806,8 @@ public
    file FD>N IO-FD !
    v VEC:COUNT {: old:n :}
    v size ROOM-OR-CLOSE
-   [: v size VEC:EXTEND FILL-EXACT ;] catch
-   dup 0<> if v old VEC:RESIZE throw then drop
+   [: v size VEC:EXTEND-N FILL-EXACT ;] catch
+   dup 0<> if v old VEC:RESIZE-N throw then drop
    IO-FD @ OS-FILE:CLOSE ;
 
 \ The whole regular file at the path appended, true; false, the vector unchanged,

@@ -133,7 +133,7 @@ HEAD-CELLS PATHZ-CAP 2 * 7 + 8 / + constant CTX-CELLS
 : GROW ( ^VEC:vector<u8> n -- SPAN:span<u8> )
    {: v:^ u:n :}
    v VEC:COUNT {: at:n :}
-   v at u + VEC:ENSURE
+   v at u + VEC:ENSURE-N
    v VEC:SPAN at SPAN:SKIP ;
 
 LINEAR: MINT ( ^n -- CMD:command )
@@ -258,7 +258,7 @@ private
    buf VEC:COUNT {: at:n :}
    [: w execute  at offs VEC:PUSH ! ;] catch {: code:n :}
    code 0= if exit then
-   buf at VEC:RESIZE  code throw ;
+   buf at VEC:RESIZE-N  code throw ;
 
 public
 
@@ -402,7 +402,7 @@ private
 \ themselves; ENV-BYTES does not grow in PREPARE and inherited entries never move.
 : NAMES-INIT ( ^n -- ) {: h:^ :}
    h ENV-COUNT 2 * >COUNT {: cap :}
-   h ENV-NAMES @ cap MAP:CELL-COUNT COUNT>N VEC:ENSURE
+   h ENV-NAMES @ cap MAP:CELL-COUNT COUNT>N VEC:ENSURE-N
    h ENV-NAMES @ 0 VEC:AT cap MAP:INIT ;
 
 \ argv: the path, each argument, the NULL. envp: the caller's entries, one per name

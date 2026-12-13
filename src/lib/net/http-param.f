@@ -29,8 +29,8 @@ $3D constant EQUALS
 $5C constant BACKSLASH
 
 \ The byte at i, or 0 past the end.
-: AT ( str n -- n ) {: s:str i:n :}
-   i s STR:LEN < if s STR:DATA i + c@ else 0 then ;
+: AT ( str n -- u8 ) {: s:str i:n :}
+   i s STR:LEN < if s STR:DATA i + c@ else 0 >U8 then ;
 
 : OWS? ( n -- bool ) dup $20 = swap 9 = or ;
 

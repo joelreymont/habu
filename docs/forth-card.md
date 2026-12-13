@@ -232,9 +232,10 @@ and a field typed with `q` takes only pointers made there.
   copy, drop or memory move of it is rejected once it binds linear.
 - Concrete integers widen when lossless (`u8 → u16 → u32 → cell/i64`), in a
   quotation type's outputs too, and its inputs the other way: `[ -- u8 ]`
-  passes as `[ -- i64 ]`, `[ i64 -- ]` as `[ u8 -- ]`. Generic
-  `n` accepts structural integer stack cells in either direction: `n` can pass
-  to `u32`, while `i64` needs an explicit conversion. In a body or at top level, a
+  passes as `[ -- i64 ]`, `[ i64 -- ]` as `[ u8 -- ]`. `n` and
+  `cell` accept integer cells, but a computed `n` or `cell` doesn't prove a
+  fixed width. For a computed in-memory count, use the vector's `-N` word
+  rather than narrowing it just to call a `u32` entry. In a body or at top level, a
   number literal, `[char]` or `constant` passes into a fixed-width input or a
   declared output only when its value fits: `65` into `u8`, never `300`. Pointer pointees stay exact; roles
   (`idx`, `len`, `fd`) never widen. Booleans are real `bool`s: `true`, `false` or a

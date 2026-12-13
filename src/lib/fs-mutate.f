@@ -1734,7 +1734,7 @@ private
    group VEC:COUNT {: at:n :}
    sib STR:LEN {: sibu:n :}
    dst STR:LEN {: dstu:n :}
-   group  at 2 cells + sibu + dstu +  VEC:ENSURE
+   group  at 2 cells + sibu + dstu +  VEC:ENSURE-N
    sibu  group at VEC:AT  LE:U64!
    dstu  group at CELL + VEC:AT  LE:U64!
    sib STR:DATA  group at 2 cells + VEC:AT  sibu BYTE-COPY

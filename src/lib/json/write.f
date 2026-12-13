@@ -129,7 +129,7 @@ create JW-ESC-W
 : JW-ROOM ( ^writer n -- ^writer ) {: w need:n :}
    w JW-OUT {: v:^ :}
    v VEC:COUNT {: used:n :}
-   v used need + VEC:RESERVE
+   v used need + VEC:RESERVE-N
    w ;
 
 : JW-C ( ^writer n -- ^writer ) {: w c:n :}
@@ -148,7 +148,7 @@ create JW-ESC-W
 : JW-BREAK-AT ( ^writer n n -- ^writer ) {: w count:n brk:n :}
    w count brk + JW-ROOM drop
    brk 0= if w exit then
-   w JW-OUT brk VEC:EXTEND {: s :}
+   w JW-OUT brk VEC:EXTEND-N {: s :}
    JW-SP s SPAN:FILL
    JW-LF s 0 SPAN:U8!
    w ;
@@ -227,7 +227,7 @@ public
 
 : WRITE-RAW ( ^writer str -- ^writer ) {: w t:str :}
    w t JW-ALIAS {: off:n :}
-   w t STR:LEN JW-TOKEN JW-OUT t STR:LEN VEC:EXTEND {: s :}
+   w t STR:LEN JW-TOKEN JW-OUT t STR:LEN VEC:EXTEND-N {: s :}
    w t off JW-REBASE s SPAN:COPY
    w ;
 
@@ -375,7 +375,7 @@ private
    w t JW-BODY-N {: body:n :}
    body delims + {: width:n :}
    w width sep + quoted if JW-TOKEN else JW-ROOM then drop
-   w JW-OUT width sep + VEC:EXTEND {: s :}
+   w JW-OUT width sep + VEC:EXTEND-N {: s :}
    quoted if
       JW-DQ s 0 SPAN:U8!
       JW-DQ s width 1- SPAN:U8!

@@ -1304,7 +1304,7 @@ private
 \ u's decimal digits at buf+len, each that fits below cap; the new length.
 : DIGITS+ ( n ^u8 n n -- n ) {: u buf:^ len cap :}
    u 9 > if u 10 / buf len cap RECURSE else len then {: at :}
-   at cap < if u 10 mod [char] 0 + buf at + c! at 1+ else at then ;
+   at cap < if u 10 mod [char] 0 + >U8 buf at + c! at 1+ else at then ;
 
 \ str at buf+len, as much as fits below cap; the new length.
 : TEXT+ ( str ^u8 n n -- n ) {: text:str buf:^ len cap :}
@@ -1914,11 +1914,11 @@ public
 
 private
 \ The type of the record info: a link, a directory or a file.
-: DT-OF ( ^u8 -- n ) {: info:^ :}
+: DT-OF ( ^u8 -- u8 ) {: info:^ :}
    info ATTRS-OFF + LE:U32@ {: attrs :}
-   attrs info REPARSE-TAG-OFF + LE:U32@ LINK-TAG? if DT-LNK exit then
-   attrs ATTR-DIRECTORY and 0<> if DT-DIR exit then
-   DT-REG ;
+   attrs info REPARSE-TAG-OFF + LE:U32@ LINK-TAG? if DT-LNK >U8 exit then
+   attrs ATTR-DIRECTORY and 0<> if DT-DIR >U8 exit then
+   DT-REG >U8 ;
 
 \ The record at off of DIR-BLOCK as a dirent64 at byte at of out's cap bytes:
 \ the byte after it, or -1 when it does not fit.

@@ -68,8 +68,8 @@ private
    source SPAN-CHECK
    source attr ESCAPED-SIZE {: needed:n :}
    v VEC:COUNT {: at:n :}
-   v at needed + source STR:DATA VEC:MAKE-ROOM {: src:^ :}
-   v at needed + VEC:ENSURE
+   v at needed + source STR:DATA VEC:MAKE-ROOM-N {: src:^ :}
+   v at needed + VEC:ENSURE-N
    src source STR:LEN >str attr  v VEC:BYTES STR:DATA at +  ESCAPE-WRITE ;
 
 public

@@ -88,7 +88,7 @@ private
    plan TREE {: state :}
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
-   bs  bs VEC:COUNT plan query EXPRESSION-COUNT +  MOST min  VEC:RESERVE
+   bs  bs VEC:COUNT plan query EXPRESSION-COUNT +  MOST min  VEC:RESERVE-N
    plan PLAN-NODE @ {: was:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan r NEW-EXTENSION {: ext:^ :}
@@ -155,7 +155,7 @@ private
    {: plan query:n :}
    plan TREE {: state :}
    state query QUERY-NAMES {: list:n :}
-   plan AL state list LIST-LENGTH [type] n VEC:NEW {: names:^ :}
+   plan AL state list LIST-LENGTH [type] n VEC:NEW-N {: names:^ :}
    list names VEC:COUNT 0 ?do
       {: l:n :} state l NODE-A@ names i VEC:AT !
       state l NODE-B@
@@ -248,7 +248,7 @@ private
    keys VEC:COUNT 0<> if 1+ plan ds keys HIDDEN-KEYS + then CHECK-WIDTH
    ds VEC:COUNT 0 ?do plan ds i VEC:AT alias false COLUMN-READ loop
    work mark ARENA:CUT
-   ds VEC:COUNT d RELATION-GROUPED !
+   ds VEC:COUNT >U32 d RELATION-GROUPED !
    d RELATION-FROM @ {: from:^ :}
    from s" (SELECT " +TEXT from cols +REL
    keys VEC:COUNT 0<> if
@@ -620,8 +620,8 @@ private
    plan TREE {: state :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR {: al:^ :}
    state SYNTAX-NODES @ SEG-COUNT {: nodes:n :}
-   al nodes [type] u16 VEC:NEW plan PLAN-NUMBERS !
-   al nodes [type] u16 VEC:NEW plan PLAN-KEPT-PLACES !
+   al nodes [type] u16 VEC:NEW-N plan PLAN-NUMBERS !
+   al nodes [type] u16 VEC:NEW-N plan PLAN-KEPT-PLACES !
    al 0 [type] u32 VEC:NEW plan PLAN-KEPT !
    al 0 [type] nullable<VEC:vector<u32>> VEC:NEW plan PLAN-PLACES !
    al 16 [type] u32 VEC:NEW plan PLAN-HEADS-OF-FITS !
@@ -658,8 +658,8 @@ private
    NULLABLE:NONE plan PLAN-GATHERED-INDEX !
    NULLABLE:NONE plan PLAN-ROWS-READS !  NULLABLE:NONE plan PLAN-FENCES !
    NULLABLE:NONE plan PLAN-SCANS !
-   al store STORE-CALLS @ VEC:COUNT [type] call-read VEC:NEW plan PLAN-CALLS !
-   al store STORE-HEADS @ VEC:COUNT [type] nullable<cte> VEC:NEW
+   al store STORE-CALLS @ VEC:COUNT [type] call-read VEC:NEW-N plan PLAN-CALLS !
+   al store STORE-HEADS @ VEC:COUNT [type] nullable<cte> VEC:NEW-N
    plan PLAN-HEAD-CTES !
    al [type] condition ALLOC:NEW {: no:^ :}
    plan TEXTS s" false" TEXT-REL {: f:^ :}
@@ -700,14 +700,14 @@ private
    lates VEC:COUNT 0 ?do lates i VEC:AT @ UNLINK-JOIN loop
    t MARK-NEEDS
    plan ctes CTES-FIRST @ t WITH-REL {: r:^ :}
-   lasting plan PLAN-ARGUMENTS @ SEG-COUNT [type] u16 VEC:NEW {: map:^ :}
+   lasting plan PLAN-ARGUMENTS @ SEG-COUNT [type] u16 VEC:NEW-N {: map:^ :}
    r map MARK-REL {: len:n :}
-   sql VEC:COUNT {: at:n :}  sql at len + VEC:RESERVE
+   sql VEC:COUNT {: at:n :}  sql at len + VEC:RESERVE-N
    map VEC:COUNT 0 ?do
       map i VEC:AT @ 0<> if plan i 1+ params SEND-PARAMETER then
    loop
    sql r WRITE-REL
-   sql VEC:BYTES at STR-SKIP map RENUMBER {: n:n :}  sql at n + VEC:RESIZE ;
+   sql VEC:BYTES at STR-SKIP map RENUMBER {: n:n :}  sql at n + VEC:RESIZE-N ;
 
 \ Answers -1, or past the arena's limit the token of the node whose compile
 \ ran.
@@ -759,7 +759,7 @@ INSTALL-EMIT
          none OF ENDOF
          some OF STR:DATA params VEC:ALLOCATOR swap ALLOC:FREE ENDOF
       ;MATCH
-   loop  params had VEC:RESIZE ;
+   loop  params had VEC:RESIZE-N ;
 
 \ COMPILE-FORK gated; past MOST's reads or MOST-MAPPED, everything cut back to
 \ the marks and COMPILE-FORK ungated: a gate never rejects what fits without it.
@@ -772,7 +772,7 @@ INSTALL-EMIT
    rc 0= if dup 0< if exit then then
    drop rc 0<> rc E-READS <> and if rc throw then
    state SYNTAX-WORK @ scratch ARENA:CUT  state SYNTAX-ARENA @ at ARENA:CUT
-   sql sql-had VEC:RESIZE  params params-had CUT-PARAMETERS
+   sql sql-had VEC:RESIZE-N  params params-had CUT-PARAMETERS
    state store keys sql params scratch GATING-UNGATED COMPILE-FORK ;
 
 \ Compiles in frames of the query's arena and its scratch, both cut on return;
@@ -790,7 +790,7 @@ INSTALL-EMIT
    [: arena 0 ARENA:LIMIT!  work scratch ARENA:CUT  arena at ARENA:CUT ;]
    finally {: token:n :}
    token 0< if exit then
-   sql sql-had VEC:RESIZE  params params-had CUT-PARAMETERS
+   sql sql-had VEC:RESIZE-N  params params-had CUT-PARAMETERS
    state token TOO-LARGE ;
 
 ;package

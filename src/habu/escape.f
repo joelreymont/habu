@@ -25,7 +25,7 @@ $0A constant NEWLINE
 
 
 \ `x` and `X` answer false: HEX-STEP reads their two digits.
-: LETTER ( n -- u8 bool ) {: c:n :}
+: LETTER ( n -- n bool ) {: c:n :}
    c QUOTE = if QUOTE 0 0= exit then
    c [char] q = if QUOTE 0 0= exit then
    c BACKSLASH = if BACKSLASH 0 0= exit then
@@ -43,7 +43,7 @@ $0A constant NEWLINE
 
 
 \ A backslash at p, `x` and two hex digits before e.
-: HEX-STEP ( ^u8 ^u8 -- u8 ^u8 bool ) {: p:^ e:^ :}
+: HEX-STEP ( ^u8 ^u8 -- n ^u8 bool ) {: p:^ e:^ :}
    p 4 + e > if 0 p 0 0= 0= exit then
    p 2 + c@ HEX {: hi:n hi-ok:bool :}
    p 3 + c@ HEX {: lo:n lo-ok:bool :}

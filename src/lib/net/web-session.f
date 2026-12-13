@@ -1147,7 +1147,7 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    s" redirect_uri" back buf PARAM
    scope STR:LEN 0 > if s" scope" scope buf PARAM then
    s" &state=" buf VEC:APPEND  c buf VEC:APPEND  [char] . buf VEC:PUSH c!
-   buf t URL-LEN VEC:EXTEND {: room :}
+   buf t URL-LEN VEC:EXTEND-N {: room :}
    buf VEC:BYTES STR:DATA t >str room BASE64:ENCODE-URL drop
    nonce if s" nonce" c buf PARAM then  s" code_challenge" c buf PARAM
    s" &code_challenge_method=S256" buf VEC:APPEND
@@ -1255,11 +1255,11 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    buf VEC:BYTES STR:DATA off + len >str {: t:str :}
    t URL-SAFE? len 3 and 1 <> and 0= if exit then
    buf VEC:COUNT {: at:n :}
-   buf len BYTES-LEN VEC:EXTEND {: room :}
+   buf len BYTES-LEN VEC:EXTEND-N {: room :}
    [: buf VEC:BYTES STR:DATA off + len >str room BASE64:DECODE-URL drop ;]
    catch {: code:n :}
    code 0= if exit then
-   buf at VEC:RESIZE
+   buf at VEC:RESIZE-N
    code E-BASE64-PAD <> if code throw then ;
 
 \ The redirect URI's origin and the target after the request's state's `.`,
@@ -1275,7 +1275,7 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    from k from - buf DECODED+
    k o + {: at:n :}
    buf VEC:BYTES STR:DATA at + buf VEC:COUNT at - >str TARGET? 0= if
-      buf at VEC:RESIZE  s" /" buf VEC:APPEND
+      buf at VEC:RESIZE-N  s" /" buf VEC:APPEND
    then
    buf VEC:BYTES {: all:str :}
    all STR:DATA k + all STR:LEN k - >str ;

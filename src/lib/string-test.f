@@ -370,7 +370,7 @@ variable STR-TEST-SEED
 \ n bytes of a, the last one b when tail is set.
 : STR-TEST-RUN-OF ( n bool -- ^VEC:vector<u8> )
    {: n:n tail:bool :}
-   HEAP:ALLOCATOR n [type] u8 VEC:NEW {: v:^VEC:vector<u8> :}
+   HEAP:ALLOCATOR n [type] u8 VEC:NEW-N {: v:^VEC:vector<u8> :}
    n 0 ?do 97 v i VEC:AT c! loop
    tail if 98 v n 1- VEC:AT c! then
    v ;

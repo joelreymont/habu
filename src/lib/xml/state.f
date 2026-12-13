@@ -249,7 +249,7 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    {: table want:n :}
    table VEC:COUNT {: cap:n :}
    want cap <= if exit then
-   table cap 2 * TABLE-START max want max VEC:RESIZE ;
+   table cap 2 * TABLE-START max want max VEC:RESIZE-N ;
 
 : FRAMES-GROW ( ^cursor n -- ) swap FRAMES swap GROW ;
 : ATTRS-GROW ( ^cursor n -- ) swap ATTRS swap GROW ;
@@ -473,20 +473,20 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    {: stream :}
    stream TOKEN-VEC VEC:COUNT CHUNK max {: need:n :}
    stream TOKEN-VEC VEC:CAP 4 / need <= if exit then
-   stream TOKEN-VEC need VEC:TRIM ;
+   stream TOKEN-VEC need VEC:TRIM-N ;
 
 : SCOPE-TRIM ( ^stream -- )
    {: stream :}
    stream SCOPE-VEC VEC:COUNT {: used:n :}
    used 16 max {: need:n :}
    stream SCOPE-VEC VEC:CAP 4 / need <= if exit then
-   stream SCOPE-VEC need VEC:TRIM ;
+   stream SCOPE-VEC need VEC:TRIM-N ;
 
 : SCOPE-CUT ( ^cursor n -- )
    {: state ref:n :}
    state INPUT? 0= if exit then
    state INPUT-STREAM {: stream :}
-   stream SCOPE-VEC ref negate 3 - VEC:RESIZE
+   stream SCOPE-VEC ref negate 3 - VEC:RESIZE-N
    stream SCOPE-TRIM ;
 
 \ Before an event, drop the consumed bytes only when the next refill would not
@@ -506,7 +506,7 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    stream STREAM-COLUMN ! stream STREAM-LINE !
    state CURSOR-SOURCE @ consumed + tail >str
       stream TOKEN-VEC VEC:SPAN SPAN:COPY
-   stream TOKEN-VEC tail VEC:RESIZE
+   stream TOKEN-VEC tail VEC:RESIZE-N
    stream TOKEN-TRIM
    stream TOKEN-VEC VEC:BYTES
       dup STR:LEN state CURSOR-SOURCE-LEN ! STR:DATA state CURSOR-SOURCE !

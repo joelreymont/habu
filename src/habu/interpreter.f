@@ -641,7 +641,7 @@ CAST: BYTES-FETCH ( [ ^u8 -- n ] -- n )
 CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
 
 : BOOL-BYTE@ ( ^u8 -- n ) c@ 0<> bool>n ;
-: BOOL-BYTE! ( n ^u8 -- ) swap 0<> bool>n swap c! ;
+: BOOL-BYTE! ( n ^u8 -- ) swap 0<> bool>n >U8 swap c! ;
 
 \ The engine's move of bytes for `@` or `!`: a fetch zero-extends, and a
 \ bool's fetch answers its flag and its store writes its truth.

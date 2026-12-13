@@ -63,7 +63,7 @@ private
 : STDIN-ROOM ( ^VEC:vector<u8> -- )
    {: v:^ :}
    v VEC:COUNT v VEC:CAP < if exit then
-   v  v VEC:CAP 2 * SOURCE-ROOM-MIN max  VEC:RESERVE ;
+   v  v VEC:CAP 2 * SOURCE-ROOM-MIN max  VEC:RESERVE-N ;
 
 \ One read into the spare room, appended; answers whether it found the end.
 : STDIN-STEP ( ^VEC:vector<u8> -- bool )
@@ -73,7 +73,7 @@ private
    v VEC:BYTES STR:DATA old + {: at:^ :}
    0 at v VEC:CAP old - SPAN:MAKE read {: got:n :}
    got 0 < if E-FS-IO throw then
-   v old got + VEC:ENSURE
+   v old got + VEC:ENSURE-N
    got 0= ;
 
 public
@@ -193,7 +193,7 @@ public
 
 private
 
-: STRING-LEAD? ( n -- bool )
+: STRING-LEAD? ( u8 -- bool )
    STR:ASCII-LOWER {: c:n :}
    c 115 = c 99 = or c $2E = or ;
 
@@ -206,13 +206,13 @@ public
    {: s:str :}
    s STR:LEN 2 <> if STR:FALSE exit then
    s STR:DATA 1 BYTE@ $22 <> if STR:FALSE exit then
-   s STR:DATA 0 BYTE@ STRING-LEAD? ;
+   s STR:DATA c@ STRING-LEAD? ;
 
 : ESC-STRING-OPENER? ( str -- bool )
    {: s:str :}
    s STR:LEN 3 <> if STR:FALSE exit then
    s STR:DATA 1 BYTE@ $5C <> if STR:FALSE exit then
    s STR:DATA 2 BYTE@ $22 <> if STR:FALSE exit then
-   s STR:DATA 0 BYTE@ STRING-LEAD? ;
+   s STR:DATA c@ STRING-LEAD? ;
 
 ;package

@@ -164,7 +164,7 @@ TYPED-VARIABLE JOB ^job
 
 : UPPER? ( n -- bool ) dup [char] A < 0= swap [char] Z > 0= and ;
 
-: BYTE-AT ( str n -- n ) swap STR:DATA + c@ ;
+: BYTE-AT ( str n -- u8 ) swap STR:DATA + c@ ;
 
 \ Whether a word starts at the name's byte i: a capital after a lower-case
 \ letter or a digit, or a capital before a lower-case letter after a capital.
@@ -187,7 +187,7 @@ TYPED-VARIABLE JOB ^job
 
 : KEBAB-BYTE ( str n bool n -- )
    {: s:str i:n up:bool start:n :}
-   s i BYTE-AT {: c:n :}
+   s i BYTE-AT {: c:u8 :}
    c [char] _ = if start DASH exit then
    s i BREAK? if start DASH then
    up if c STR:ASCII-UPPER else c STR:ASCII-LOWER then +BYTE ;
@@ -198,7 +198,7 @@ TYPED-VARIABLE JOB ^job
    TEXT-COUNT {: start:n :}
    s STR:LEN 0 ?do s i up start KEBAB-BYTE loop
    TEXT-COUNT start >  LAST-BYTE [char] - = and if
-      JOB @ JOB-TEXT @ TEXT-COUNT 1- VEC:RESIZE
+      JOB @ JOB-TEXT @ TEXT-COUNT 1- VEC:RESIZE-N
    then ;
 
 : STRIPPED ( str -- str )

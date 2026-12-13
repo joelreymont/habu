@@ -85,9 +85,26 @@ CAST: VECTOR> ( ^vector<t> -- ^u8 )
    k v VECTOR-COUNT !  k v VECTOR-ROOM !  wn v VECTOR-WIDTH !
    v ;
 
+\ Counts computed from a live vector stay in the layout's n domain.
+: RESERVE-N ( ^vector<t> n -- )
+   {: v:^ k:n :}
+   k v VECTOR-ROOM @ <= if exit then
+   v k GROW ;
+: ENSURE-N ( ^vector<t> n -- )
+   {: v:^ k:n :}
+   k v VECTOR-COUNT @ <= if exit then
+   k v VECTOR-ROOM @ > if v k GROW then
+   k v VECTOR-COUNT ! ;
+
 public
 
-: NEW ( ^ALLOC:allocator u32 width<t> -- ^vector<t> ) width>n MAKE ;
+\ Explicit native-count entry points for callers with already bounded
+\ runtime sizes. Absolute-count entry points below retain u32 checking.
+EXPORT VEC:ENSURE-N
+EXPORT VEC:RESERVE-N
+
+: NEW-N ( ^ALLOC:allocator n width<t> -- ^vector<t> ) width>n MAKE ;
+: NEW ( ^ALLOC:allocator u32 width<t> -- ^vector<t> ) NEW-N ;
 
 : NEW-BYTES ( ^ALLOC:allocator -- ^vector<u8> ) 0 [type] u8 NEW ;
 
@@ -113,29 +130,24 @@ public
 
 \ Room for k elements, COUNT kept; the block may move. Until COUNT passes k,
 \ ENSURE, RESIZE, PUSH and APPEND neither allocate nor move the block.
-: RESERVE ( ^vector<t> u32 -- )
-   {: v:^ k:n :}
-   k v VECTOR-ROOM @ <= if exit then
-   v k GROW ;
+: RESERVE ( ^vector<t> u32 -- ) RESERVE-N ;
 
 \ The block may move when k passes the room it holds.
-: ENSURE ( ^vector<t> u32 -- )
-   {: v:^ k:n :}
-   k v VECTOR-COUNT @ <= if exit then
-   k v VECTOR-ROOM @ > if v k GROW then
-   k v VECTOR-COUNT ! ;
+: ENSURE ( ^vector<t> u32 -- ) ENSURE-N ;
 
 \ Below COUNT the block stays where it is.
-: RESIZE ( ^vector<t> u32 -- )
+: RESIZE-N ( ^vector<t> n -- )
    {: v:^ k:n :}
    k v VECTOR-COUNT @ < if v k CUT exit then
-   v k ENSURE ;
+   v k ENSURE-N ;
+
+: RESIZE ( ^vector<t> u32 -- ) RESIZE-N ;
 
 \ Answers the new last element, its bytes zero, growing as ENSURE does.
 : PUSH ( ^vector<t> -- ^t )
    {: v:^ :}
    v VECTOR-COUNT @ {: i:n :}
-   v i 1 + ENSURE
+   v i 1 + ENSURE-N
    v i AT ;
 
 \ A move of the block and DELETE end the span, as they end an AT address.
@@ -148,30 +160,39 @@ public
 
 \ COUNT grown by k, answering the span of the k new elements, which are
 \ zero; the block may move, as ENSURE's does.
-: EXTEND ( ^vector<t> u32 -- SPAN:span<t> )
+: EXTEND-N ( ^vector<t> n -- SPAN:span<t> )
    {: v:^ k:n :}
    v VECTOR-COUNT @ {: old:n :}
-   v old k + ENSURE
+   v old k + ENSURE-N
    v SPAN old v VECTOR-WIDTH @ * SPAN:SKIP ;
+
+: EXTEND ( ^vector<t> u32 -- SPAN:span<t> ) EXTEND-N ;
 
 \ The elements the block holds.
 : CAP ( ^vector<t> -- n ) VECTOR-ROOM @ ;
 
 \ The block holds exactly k elements, or COUNT when that is more; the block may
 \ move.
-: TRIM ( ^vector<t> u32 -- )
+: TRIM-N ( ^vector<t> n -- )
    {: v:^ k:n :}
    v  k v VECTOR-COUNT @ max  REBLOCK ;
 
+: TRIM ( ^vector<t> u32 -- ) TRIM-N ;
+
 \ Reserves room for k elements and answers where the bytes at the address lie
 \ afterwards: an address in the old block, live elements or not, keeps its offset.
-: MAKE-ROOM ( ^vector<t> u32 ^u8 -- ^u8 )
+private
+: MAKE-ROOM-N ( ^vector<t> n ^u8 -- ^u8 )
    {: v:^ k:n s:^ :}
    s v VECTOR-DATA @ - {: off:n :}
    v VECTOR-ROOM @ v VECTOR-WIDTH @ * {: held:n :}
-   v k RESERVE
+   v k RESERVE-N
    off 0 >=  off held <  and if v VECTOR-DATA @ off + exit then
    s ;
+
+public
+EXPORT VEC:MAKE-ROOM-N
+: MAKE-ROOM ( ^vector<t> u32 ^u8 -- ^u8 ) MAKE-ROOM-N ;
 
 \ The bytes of the str, appended; they may be the vector's own, though growth
 \ moves the block.
@@ -179,7 +200,7 @@ public
    {: src:str v:^ :}
    v VECTOR-COUNT @ {: old:n :}
    v VECTOR-WIDTH @ {: w:n :}
-   v old src STR:LEN + src STR:DATA BYTE-VIEW MAKE-ROOM {: s:^ :}
+   v old src STR:LEN + src STR:DATA BYTE-VIEW MAKE-ROOM-N {: s:^ :}
    s  v VECTOR-DATA @ old w * +  src STR:LEN w * BYTE-COPY
    old src STR:LEN + v VECTOR-COUNT ! ;
 

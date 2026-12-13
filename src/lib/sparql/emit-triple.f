@@ -630,7 +630,7 @@ STRUCTURE reader DERIVE addr
 \ order, in AL, which may be the work arena's.
 : NEW-SPREAD ( ^plan ^VEC:vector<n> n str -- ^spread )
    {: plan recs:^ k:n alias:str :}
-   plan AL recs VEC:COUNT [type] spread-part VEC:NEW {: ps:^ :}
+   plan AL recs VEC:COUNT [type] spread-part VEC:NEW-N {: ps:^ :}
    recs VEC:COUNT 0 ?do
       plan recs i VEC:AT @ SOURCE@ k SOURCE-SLOT ps i VEC:AT SLOT-PART
    loop
@@ -2130,7 +2130,7 @@ STRUCTURE reader DERIVE addr
       plan rs i VEC:AT @ alias i FIRST-PART r strict gates READ-INSIDE
    loop
    gates VEC:COUNT 0= if
-      plan r INSIDES was VEC:RESIZE plan alias UNREAD
+      plan r INSIDES was VEC:RESIZE-N plan alias UNREAD
    then gates ;
 
 \ The row's readers' occurrences under the alias, in the work arena, from each

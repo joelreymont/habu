@@ -189,7 +189,7 @@ STRUCTURE row DERIVE addr FIELD value JSON:value FIELD used bool ;STRUCTURE
             map want got at 1+ RECURSE if true unloop exit then
             false r ROW-USED !
          then
-         map mark VEC:RESIZE
+         map mark VEC:RESIZE-N
       then then
    loop false ;
 

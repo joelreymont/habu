@@ -286,8 +286,8 @@ private
    {: b:n v:^ :}
    v VEC:COUNT {: old:n :}
    b BSTR>BYTES b SYS-BYTES >str
-   v b SYS-BYTES 2 / 3 * VEC:EXTEND UTF16:LE>WTF8
-   v swap old + VEC:RESIZE ;
+   v b SYS-BYTES 2 / 3 * VEC:EXTEND-N UTF16:LE>WTF8
+   v swap old + VEC:RESIZE-N ;
 
 : APPEND-BSTR ( n ^VEC:vector<u8> -- )
    {: b:n v:^ :}
@@ -326,7 +326,7 @@ private
 \ in 2 bytes a text byte, the most any byte takes.
 : NEW-BSTR ( str -- n )
    {: s:str :}
-   HEAP:ALLOCATOR s STR:LEN 2 * [type] u8 VEC:NEW {: v:^ :}
+   HEAP:ALLOCATOR s STR:LEN 2 * [type] u8 VEC:NEW-N {: v:^ :}
    [: s v VEC:SPAN UTF16:WTF8>LE 2 /  v VEC:SPAN SPAN:$ STR:DATA swap
       FRESH SYS-ALLOC ;]
    [: v VEC:DELETE ;] finally {: b:n :}

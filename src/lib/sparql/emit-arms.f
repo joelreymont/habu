@@ -287,7 +287,7 @@ private
       -- ^VEC:vector<bool> )
    {: plan al:^ r:^ filters:^ test :}
    plan WORK-ARENA {: work:^ :}
-   al filters VEC:COUNT [type] bool VEC:NEW {: early:^ :}
+   al filters VEC:COUNT [type] bool VEC:NEW-N {: early:^ :}
    work ARENA:MARK {: inner:n :}
    plan SCOPE-NAMES {: names:^ :}
    filters VEC:COUNT 0 ?do
@@ -316,7 +316,7 @@ private
             plan r RELATION-BINDINGS @ f false r RELATION-WHERE @ +FILTER
          else f over filters swap VEC:AT ! 1+ then
       loop
-   then filters swap VEC:RESIZE
+   then filters swap VEC:RESIZE-N
    was plan PLAN-FILTERING !
    work mark ARENA:CUT ;
 
@@ -410,7 +410,7 @@ ENUM last-union
    plan WORK-AL 0 BINDINGS-IN {: list:^ :}
    cols VEC:COUNT 0= if list exit then
    plan bs FINDER {: f :}
-   plan WORK-AL cols VEC:COUNT [type] n VEC:NEW {: at:^ :}
+   plan WORK-AL cols VEC:COUNT [type] n VEC:NEW-N {: at:^ :}
    cols VEC:COUNT 0 ?do
       plan f bs cols i VEC:AT BINDING-VAR @ FIND-BY at i VEC:AT !
    loop
@@ -491,7 +491,7 @@ ENUM last-union
 : LEADERS ( ^plan ^VEC:vector<relation> ^VEC:vector<binding>
       -- ^VEC:vector<n> )
    {: plan bs:^ shared:^ :}
-   plan WORK-AL bs VEC:COUNT [type] n VEC:NEW {: lead:^ :}
+   plan WORK-AL bs VEC:COUNT [type] n VEC:NEW-N {: lead:^ :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT RELATION-TABLE @ {: t:str :}
       plan bs lead shared i [: bs swap VEC:AT RELATION-TABLE @ t STR:= ;]

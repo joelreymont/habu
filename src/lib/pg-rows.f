@@ -545,7 +545,7 @@ private
 1073741823 constant FIELD-MAX     \ PostgreSQL's largest value, 1 GB less 1
 
 \ n bytes appended, zero, and where they start.
-: GROW ( ^VEC:vector<u8> n -- ^u8 )   VEC:EXTEND SPAN:$ STR:DATA ;
+: GROW ( ^VEC:vector<u8> n -- ^u8 )   VEC:EXTEND-N SPAN:$ STR:DATA ;
 
 : INT16+ ( ^VEC:vector<u8> n -- ) {: v value:n :}
    value v 2 GROW BE:U16! ;

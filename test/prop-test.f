@@ -22,6 +22,7 @@
 require src/core/exit-status.f
 require src/lib/error.f
 require src/lib/string.f
+require src/lib/adt/option.f
 require src/lib/test/assert.f
 require src/lib/test/eval.f
 require src/lib/property.f
@@ -92,26 +93,28 @@ variable EXD                               \ the depth every exit leaves, or -1 
 : STEP-LOCAL  ( -- )
    s" {: z" PROP-B+  LOCN @ BD  s"  :} z" PROP-B+  LOCN @ BD  s"  " PROP-B+
    LOCN @ 1+ LOCN ! ;
+\ Numeric primitives return n. Keep the generated i64 body explicit at each
+\ such boundary, including paths that leave or feed a loop back edge.
 \ One stack op the depth allows; DEP follows it.
 : STEP-OP  ( -- )
    DEP @ 2 >= IF 15 PROP:RND% ELSE  DEP @ 1 >= IF 6 PROP:RND% ELSE 0 THEN  THEN  K !
    K @ 0 = IF
-      LOC? @ IF NIN @ PROP:RND% BLET ELSE 10 PROP:RND% BD s"  " PROP-B+ THEN
+      LOC? @ IF NIN @ PROP:RND% BLET ELSE 10 PROP:RND% BD s"  >I64 " PROP-B+ THEN
       DEP @ 1+ DEP !  exit THEN
-   K @ 1 = IF s" 1+ " PROP-B+      exit THEN
-   K @ 2 = IF s" 1- " PROP-B+      exit THEN
-   K @ 3 = IF s" negate " PROP-B+  exit THEN
+   K @ 1 = IF s" 1+ >I64 " PROP-B+      exit THEN
+   K @ 2 = IF s" 1- >I64 " PROP-B+      exit THEN
+   K @ 3 = IF s" negate >I64 " PROP-B+  exit THEN
    K @ 4 = IF s" dup " PROP-B+   DEP @ 1+ DEP !  exit THEN
    K @ 5 = IF s" drop " PROP-B+  DEP @ 1- DEP !  exit THEN
-   K @ 6 = IF s" + " PROP-B+     DEP @ 1- DEP !  exit THEN
+   K @ 6 = IF s" + >I64 " PROP-B+     DEP @ 1- DEP !  exit THEN
    K @ 7 = IF s" over " PROP-B+  DEP @ 1+ DEP !  exit THEN
    K @ 8 = IF s" nip " PROP-B+   DEP @ 1- DEP !  exit THEN
    K @ 9 = IF s" swap " PROP-B+  exit THEN
-   K @ 10 = IF s" - " PROP-B+    DEP @ 1- DEP !  exit THEN
-   K @ 11 = IF s" * " PROP-B+    DEP @ 1- DEP !  exit THEN
-   K @ 12 = IF s" and " PROP-B+  DEP @ 1- DEP !  exit THEN
-   K @ 13 = IF s" or " PROP-B+   DEP @ 1- DEP !  exit THEN
-             s" xor " PROP-B+    DEP @ 1- DEP ! ;
+   K @ 10 = IF s" - >I64 " PROP-B+    DEP @ 1- DEP !  exit THEN
+   K @ 11 = IF s" * >I64 " PROP-B+    DEP @ 1- DEP !  exit THEN
+   K @ 12 = IF s" and >I64 " PROP-B+  DEP @ 1- DEP !  exit THEN
+   K @ 13 = IF s" or >I64 " PROP-B+   DEP @ 1- DEP !  exit THEN
+             s" xor >I64 " PROP-B+    DEP @ 1- DEP ! ;
 \ One net-0 word group the depth allows.
 : STEP-NET0  ( -- )
    DEP @ 1 >= IF 6 ELSE 2 THEN PROP:RND% K !
@@ -119,7 +122,7 @@ variable EXD                               \ the depth every exit leaves, or -1 
    K @ 1 = IF s" [: ;] execute " PROP-B+ exit THEN
    K @ 2 = IF s" >r r> " PROP-B+ exit THEN
    K @ 3 = IF s" >r r@ drop r> " PROP-B+ exit THEN
-   K @ 4 = IF s" [: 1+ ;] execute " PROP-B+ exit THEN
+   K @ 4 = IF s" [: 1+ >I64 ;] execute " PROP-B+ exit THEN
    STEP-LOCAL ;
 
 : SAME-DEPTH ( n -- ) {: d:n :}
@@ -189,7 +192,24 @@ variable EXD                               \ the depth every exit leaves, or -1 
    VALID @  DEP @ out = and  EXD @ 0< EXD @ out = or and ;
 : HEAD  ( n n n -- ) {: name-ch:n in-arity:n out-arity:n :}
    0 PBUF-U !  s" : " P+  name-ch PC  s"  ( " P+  in-arity PTY  s" -- " P+  out-arity PTY  s" ) " P+ ;
-: BODY+  ( -- )  BBUF BLEN @ >str P+  s" ; " P+ ;
+\ The n check replays the same generated instructions without the i64
+\ boundary conversions. In particular its entry and back edges stay n.
+: NATIVE-BODY+ ( str -- )
+   begin
+      dup s" >I64 " STR:FIND-SUB MATCH option
+         none OF P+ exit ENDOF
+         some OF IDX>N ENDOF
+      ;MATCH
+      {: s:str at:n :}
+      s 0 at STR:SLICE P+
+      at s" >I64 " STR:LEN + {: next:n :}
+      s next s STR:LEN next - STR:SLICE
+   again ;
+
+: BODY+  ( -- )
+   BBUF BLEN @ >str
+   TFLAG @ if NATIVE-BODY+ else P+ then
+   s" ; " P+ ;
 \ PBUF := ": G ( i64*NIN -- i64*DOUT ) <body> ;"; in three cases of ten DOUT is
 \ one above or below the body's depth, never below zero.
 : GEN  ( -- )

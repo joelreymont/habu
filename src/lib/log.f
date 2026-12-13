@@ -205,7 +205,7 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
 : STAMP ( -- )
    BUF-VEC {: v:^ :}
    v VEC:COUNT {: old:n :}
-   v old DATE:TIME-LEN + VEC:ENSURE
+   v old DATE:TIME-LEN + VEC:ENSURE-N
    v VEC:SPAN old SPAN:SKIP SPAN:$ {: s:str :}
    epoch-seconds s STR:DATA s STR:LEN DATE:FORMAT-EPOCH-UTC drop ;
 
@@ -277,7 +277,7 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
 \ growth and each escape's can move the block before the text is read.
 : ESCAPED+ ( str [ n -- bool ] [ n -- ] -- )
    {: at:str test escape :}
-   BUF-VEC dup VEC:COUNT at STR:LEN + VEC:RESERVE
+   BUF-VEC dup VEC:COUNT at STR:LEN + VEC:RESERVE-N
    0 at STR:LEN 0 ?do
       at STR:DATA i + c@ test execute if
          at STR:DATA over i RUN+
@@ -451,7 +451,7 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
    held 0= if -1 DROPPED +! exit then
    CTX @ MATCH nullable
       none OF ENDOF
-      some OF n VEC:RESIZE ENDOF
+      some OF n VEC:RESIZE-N ENDOF
    ;MATCH ;
 
 

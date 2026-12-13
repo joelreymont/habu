@@ -261,7 +261,7 @@ private
 : TRIM ( ^VEC:vector<n> -- )
    {: v:^ :}
    begin v VEC:COUNT 0 >  v TOP 0=  and while
-      v v VEC:COUNT 1- VEC:RESIZE
+      v v VEC:COUNT 1- VEC:RESIZE-N
    repeat ;
 
 \ A shift up by n digits: q whole limbs, then r more digits as 10^(18-r)
@@ -304,7 +304,7 @@ private
 : ADD-ABS ( ^VEC:vector<n> ^VEC:vector<n> n n n -- )
    {: a:^ b:^ q:n p:n m:n :}
    a VEC:COUNT  b q p m EXTENT  max 1+ {: k:n :}
-   a k VEC:ENSURE
+   a k VEC:ENSURE-N
    0 k 0 ?do
       a i LIMB +  b q p m i SHIFTED +
       dup BASE >= if BASE - 1 else 0 then
@@ -317,7 +317,7 @@ private
 : SUB-ABS ( ^VEC:vector<n> ^VEC:vector<n> n n n bool -- )
    {: a:^ b:^ q:n p:n m:n flip:bool :}
    a VEC:COUNT  b q p m EXTENT  max {: k:n :}
-   a k VEC:ENSURE
+   a k VEC:ENSURE-N
    0 k 0 ?do
       a i LIMB  b q p m i SHIFTED  flip if swap then
       - swap -
@@ -334,7 +334,7 @@ private
    x LIMBS  x s SHIFT-TO {: v:^ q:n p:n m:n :}
    v q p m EXTENT {: k:n :}
    k 0= if s x NUMBER-SCALE ! exit then
-   v k VEC:ENSURE
+   v k VEC:ENSURE-N
    0 k 1- do v q p m i SHIFTED  v i VEC:AT ! -1 +loop
    s x NUMBER-SCALE ! ;
 
@@ -483,7 +483,7 @@ private
 \ n zeroed limbs; a rejected request leaves the limbs as they were.
 : CLEAR ( ^VEC:vector<n> n -- )
    {: v:^ k:n :}
-   v k VEC:RESIZE
+   v k VEC:RESIZE-N
    k 0 ?do 0 v i VEC:AT ! loop ;
 
 1000000000 constant HALF-BASE
@@ -523,7 +523,7 @@ private
       v i 2 * 1+ VEC:AT @ HALF-BASE *
       v i 2 * VEC:AT @ +  v i VEC:AT !
    loop
-   v k VEC:RESIZE  v TRIM ;
+   v k VEC:RESIZE-N  v TRIM ;
 
 \ The integer shifted down n digits; the dropped digits are lost.
 : DROP-DIGITS ( ^VEC:vector<n> n -- )
@@ -534,7 +534,7 @@ private
       v i q + LIMB m /  v i q + 1+ LIMB m mod p *  +
       v i VEC:AT !
    loop
-   v k VEC:RESIZE  v TRIM ;
+   v k VEC:RESIZE-N  v TRIM ;
 
 \ The integer plus one; the room for one more limb is reserved.
 : INCREMENT ( ^VEC:vector<n> -- )
@@ -615,7 +615,7 @@ private
    up  w MOST-WHOLE >=  and if
       v  s n -  NINES? if w 1+ s" round to more places" WHOLE then
    then
-   v  v VEC:COUNT 1+  VEC:RESERVE
+   v  v VEC:COUNT 1+  VEC:RESERVE-N
    v  s n -  DROP-DIGITS
    up if v INCREMENT then
    n x NUMBER-SCALE !
@@ -633,7 +633,7 @@ private
    {: al:^ v:^ d:n least:n :}
    d SHIFT {: q:n p:n m:n :}
    v q p m EXTENT {: k:n :}
-   al  k 2 * 1+  least max  [type] n VEC:NEW {: h:^ :}
+   al  k 2 * 1+  least max  [type] n VEC:NEW-N {: h:^ :}
    k 0 ?do
       v q p m i SHIFTED {: l:n :}
       l HALF-BASE mod  h i 2 * VEC:AT !
@@ -725,7 +725,7 @@ private
    {: x:^ y:^ u:^ v:^ n:n ceil:bool :}
    \ Even, for PACK, and a limb more, so INCREMENT never allocates.
    u VEC:COUNT  v VEC:COUNT -  1+ 2 / 1+ 2 * {: k:n :}
-   x NUMBER-ALLOCATOR @  k [type] n VEC:NEW {: q:^ :}
+   x NUMBER-ALLOCATOR @  k [type] n VEC:NEW-N {: q:^ :}
    x NEG? bool>n  y NEG? bool>n <> {: differ:bool :}
    u v q DIVIDE
    ceil if differ 0=  u v VEC:COUNT REMAINS?  and
@@ -796,7 +796,7 @@ private
    {: x:^ y:^ :}
    x NUMBER-SCALE @  y NUMBER-SCALE @  max {: s:n :}
    x LIMBS  x s SHIFT-TO EXTENT  y LIMBS  y s SHIFT-TO EXTENT  max 1+ {: k:n :}
-   x LIMBS k VEC:RESERVE
+   x LIMBS k VEC:RESERVE-N
    x s RESCALE
    x LIMBS  y LIMBS  y s SHIFT-TO
    {: a:^ b:^ q:n p:n m:n :}
@@ -816,7 +816,7 @@ public
 : COPY ( ^number ^number -- )
    {: x:^ c:^ :}
    x LIMBS  c LIMBS {: v:^ w:^ :}
-   w  v VEC:COUNT  VEC:RESIZE
+   w  v VEC:COUNT  VEC:RESIZE-N
    v VEC:COUNT 0 ?do v i VEC:AT @  w i VEC:AT ! loop
    x NUMBER-SCALE @ c NUMBER-SCALE !
    x NEG? c NUMBER-NEGATIVE ! ;
@@ -853,7 +853,7 @@ public
    x NUMBER-SCALE @  y NUMBER-SCALE @ + {: s:n :}
    s MOST-DECIMALS > if s DECIMALS then
    x LIMBS VEC:COUNT  y LIMBS VEC:COUNT  + 2 * {: k:n :}
-   x NUMBER-ALLOCATOR @  k [type] n VEC:NEW {: r:^ :}
+   x NUMBER-ALLOCATOR @  k [type] n VEC:NEW-N {: r:^ :}
    r x LIMBS y LIMBS PRODUCT  r PACK  r s KEPT
    x LIMBS VEC:DELETE  r x NUMBER-LIMBS !
    s x NUMBER-SCALE !

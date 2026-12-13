@@ -49,7 +49,7 @@ TYPED-VARIABLE ENDS ^VEC:vector<n>
    s STR:LEN 0= if exit then
    s STR:LEN 1 = if exit then
    s STR:DATA s STR:LEN 2 - + c@ STR:LF = if exit then
-   2 PROP:RND% 0<> if TEXT @ s STR:LEN 1- VEC:RESIZE then ;
+   2 PROP:RND% 0<> if TEXT @ s STR:LEN 1- VEC:RESIZE-N then ;
 
 : DRAW-TEXT ( -- str )
    TEXT @ 0 VEC:RESIZE  ENDS @ 0 VEC:RESIZE

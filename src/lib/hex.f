@@ -72,6 +72,6 @@ public
 : DECODE+ ( str ^VEC:vector<u8> -- )
    {: src:str v:^ :}
    src CHECKED {: len:n :}
-   src len v len VEC:EXTEND SPAN:$ STR:DATA PUT ;
+   src len v len VEC:EXTEND-N SPAN:$ STR:DATA PUT ;
 
 ;package

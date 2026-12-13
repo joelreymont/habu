@@ -180,7 +180,7 @@ CAST: >CWD-CELL ( ^n -- ^nullable<u8> )
 
 \ ---- the command line ----------------------------------------------------------
 
-: PUT ( n n ^u8 -- n ) {: at b dst:^ :} b dst at + c! at 1+ ;
+: PUT ( n u8 ^u8 -- n ) {: at b:u8 dst:^ :} b dst at + c! at 1+ ;
 
 \ k backslashes from at.
 : SLASHES ( n n ^u8 -- n ) {: at k dst:^ :}
@@ -204,7 +204,7 @@ CAST: >CWD-CELL ( ^n -- ^nullable<u8> )
 \ next i and at.
 : QUOTE-STEP ( n n ^u8 ^u8 -- n n ) {: i at arg:^ dst:^ :}
    arg i BACKSLASHES {: k :}
-   arg i + k + c@ {: b :}
+   arg i + k + c@ {: b:u8 :}
    i k +
    b 0= if at k 2 * dst SLASHES exit then
    at  b 34 = if k 2 * 1+ else k then  dst SLASHES
@@ -224,7 +224,7 @@ CAST: >CWD-CELL ( ^n -- ^nullable<u8> )
 : PROGRAM+ ( ^u8 ^u8 -- n ) {: arg:^ dst:^ :}
    0 34 dst PUT
    arg ZLEN 0 ?do
-      arg i + c@ dup 47 = if drop 92 then dst PUT
+      arg i + c@ dup 47 = if drop 92 >U8 then dst PUT
    loop
    34 dst PUT ;
 
