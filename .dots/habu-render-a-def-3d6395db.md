@@ -1,9 +1,8 @@
 ---
-title: "Render a definition's facts text only when it is read"
+title: "Render a definition's facts text when it is read"
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-12-13T02:04:05.219619+01:00"
 ---
-
-Problem: FACTS-SAID-AT? costs 3.69% of tenderd's cycles: every definition's facts text is rendered and the text is discarded unless the definition is pending. Measured on Zen, tender, tenderd loads, master 0fc87715 (/tmp/jb-real3/out). Acceptance: the text rendered only where a reader needs it; the three loads' instructions fall by about that share; every verdict and message unchanged on the 9351 checker programs; warm equals cold; the nine checker suites pass. Depends: none.
+Problem: CHECK-FACTS (src/core/check-hook.f:181) renders every definition's facts text, 2.79% of tenderd's cycles (FACTS-SAID-AT? 3.69% with its callers), and stores 91% of them (FACTS!), yet a plain load reads only about 1,300 texts (FACTS@, src/core/checker.f:4030: READ-IX, READ-PENDING, ER-PROBE, ER-READ); a build needs every text for its objects (FACTS! / HOLD-FACTS near :20025). Rendering a text when it is first read, or when a build saves it, removes most of the cost, but needs: what a record's facts slot holds until then; that a text rendered later equals the one rendered now (FACTS-TAGS reads NORET, PDECL and deferral tags that may change after the definition; AMENDED already renders again); where FACTS-DIE ('cannot say its effect') runs; and that a build renders every text it saves. Acceptance: texts rendered on first read or save, byte-identical to today's; warm equals cold; the three loads' cycles fall by most of CHECK-FACTS's share; every verdict and message unchanged on the 9351 checker programs; the nine suites pass. Depends: none.
