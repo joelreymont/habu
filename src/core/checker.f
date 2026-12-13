@@ -663,13 +663,18 @@
 \ body name binds what the walk bound, so its use already withheld the
 \ definition. The definition's own name binds its own recovery record, which
 \ opens no pending window. A top-level step runs what it binds, and EXPORT
-\ publishes it, at once. So only under MULTI-ERR? inside a body's walk
-\ (BODY-WALK) or the compile window does a recovery record bind ahead of the
-\ lookup's record (RECOVERY-BIND), in the engine's search order: the open
-\ package's private then public wordlist, inside a part its package's private
-\ then public one, the globals, then the used publics in import order. A
-\ qualified name asks its package's public record, and the global record when that
-\ package is open. A hookless compile finds a rejected definition by this bind.
+\ publishes it, at once, so under MULTI-ERR? a recovery record binds ahead of
+\ the lookup's record (RECOVERY-BIND) only inside a body's walk (BODY-WALK) or
+\ the compile window, or in a check (TOP-ASKED, TOP-REJECTED): at a top-level
+\ step, which then runs nothing; at a definer's call, whose spelling the body
+\ walk then binds (CALL-RUN); and at an EXPORT, which publishes nothing and
+\ records the export rejected in turn (CHECKER-EXPORT-WITHHELD). The bind
+\ follows the engine's search order: the open package's private then public
+\ wordlist, inside a part its package's private then public one, the globals,
+\ then the used publics in import order, which EXPORT never searches. A
+\ qualified name asks its package's public record, and the global record when
+\ that package is open. A hookless compile finds a rejected definition by this
+\ bind.
 \
 \ Rendering marks: a top-level statement that calls a CTL-RENDERS word defines
 \ words, and may register nominal types, from text the source pre-pass never
@@ -22346,9 +22351,9 @@ variable BODY-WALK      \ a definition body's walk runs (CHECK-SCAN)
    CHECKER-QPKG$ pkg STR:=CI 0= IF 0 EXIT THEN
    CHECKER-QTAIL$ CHECKER-GLOBAL-SYM? RECOVERY-LIVE ;
 
-: RECOVERY-BIND ( str nullable<n> -- n ) {: s:str rec:nullable<n> :}
-   s CHECKER-QUALIFIED? IF rec RECOVERY-QUALIFIED EXIT THEN
-   rec RECOVERY-RANK {: rank:n :}
+\ The recovery record bare name s binds ahead of a lookup's record of rank
+\ RANK, 0 for none; only RB-NONE reaches the used publics.
+: RANK-BIND ( str n -- n ) {: s:str rank:n :}
    CHECKER-PKG-CONTEXT {: pkg:str mode:n :}
    mode CHECKER-PACKAGE-NONE <> IF
       rank RB-PRIVATE > IF
@@ -22375,6 +22380,10 @@ variable BODY-WALK      \ a definition body's walk runs (CHECK-SCAN)
    THEN
    rank RB-NONE = IF s RECOVERY-USED-BIND EXIT THEN
    0 ;
+
+: RECOVERY-BIND ( str nullable<n> -- n ) {: s:str rec:nullable<n> :}
+   s CHECKER-QUALIFIED? IF rec RECOVERY-QUALIFIED EXIT THEN
+   s rec RECOVERY-RANK RANK-BIND ;
 
 \ The definition of s the load rejected, when a check asks; 0 for none. The
 \ dictionary holds no record of s.
@@ -25980,6 +25989,34 @@ EXPORT CHECKER-OVERLAY:CARRIES?
 
 : CHECKER-EXPORT-DECL ( str -- ) {: s:str :}
    s  s CHECKER-EXPORT-SOURCE  RES-TRUE CHECKER-EXPORT-RECORD ;
+
+\ The definition this check rejected that an EXPORT operand names, 0 for none:
+\ one EXPORT's scope binds, which holds no used public (FIND-SCOPE), or a
+\ private one of a package not yet sealed, which EXPORT takes as
+\ EXPORT-PRIVATE does.
+: EXPORT-WITHHELD-SYM ( str -- n ) {: s:str :}
+   TOP-ASKED @ 0=  MULTI-ERR? 0=  or IF 0 EXIT THEN
+   s CHECKER-QUALIFIED? 0= IF s RB-USED RANK-BIND EXIT THEN
+   NULLABLE:NONE RECOVERY-QUALIFIED dup 0 <> IF EXIT THEN drop
+   s EXPORT-OWNER MATCH nullable
+      none OF 0 EXIT ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
+   rec PACKAGE-SEALED? IF 0 EXIT THEN
+   s CHECKER-QUALIFIED? drop
+   CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ CHECKER-PKG-SYM? RECOVERY-LIVE ;
+
+\ Declares the export of a definition this check rejected, when the operand s
+\ names one, and answers whether it did. The engine holds no record to alias,
+\ so none is published, and the export's record is rejected in turn: its
+\ callers are withheld as the source's are.
+: CHECKER-EXPORT-WITHHELD ( str -- bool ) {: s:str :}
+   s EXPORT-WITHHELD-SYM {: src:n :}
+   src 0= IF RES-FALSE EXIT THEN
+   0 WALK-USED !                          \ no used public bound it
+   s src NULLABLE:NONE EXPORT-RESOLVE
+   s src NULLABLE:NONE RES-FALSE CHECKER-EXPORT-RECORD
+   RES-TRUE ;
 ;package
 package CHECKER-REG
 EXPORT CHECK:CHECKER-EXPORT-DECL

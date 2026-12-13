@@ -1397,16 +1397,14 @@ EXPORT CHECKER-RESOLVE:EXPORT-PRIVATE
 EXPORT CHECK:EXPORT-SYM
 EXPORT CHECK:EXPORT-MISS
 EXPORT CHECK:EXPORT-UNSAFE
+EXPORT CHECK:CHECKER-EXPORT-WITHHELD
 
-\ The source must not be internal: an alias would carry its body past the
-\ interpret gate without the DNAME-INT mark, so the gate's rejection is made
-\ here. DEF-TKA and DEF-TKL take the operand, which the rejections after them
-\ name.
-: PKG-EXPORT-SOURCE ( -- ^n )
-   TOKEN$ FIND-SCOPE dup MATCH nullable
-      none OF drop TOKEN$ EXPORT-PRIVATE ENDOF
-      some OF drop ENDOF
-   ;MATCH MATCH nullable
+\ The source, the record the operand's scope found, must not be internal: an
+\ alias would carry its body past the interpret gate without the DNAME-INT
+\ mark, so the gate's rejection is made here. DEF-TKA and DEF-TKL take the
+\ operand, which the rejections after them name.
+: PKG-EXPORT-SOURCE ( nullable<n> -- ^n )
+   MATCH nullable
       none OF TOKEN$ TOKEN$ EXPORT-SYM drop EXPORT-MISS ENDOF
       some OF ENDOF
    ;MATCH {: src:^ :}
@@ -1479,7 +1477,14 @@ private
    get-current XREF:SEALED-TARGET? if
       operand dup SEALED-FAIL
    then
-   PKG-EXPORT-SOURCE {: src:^ :}
+   operand FIND-SCOPE dup MATCH nullable
+      none OF drop operand EXPORT-PRIVATE ENDOF
+      some OF drop ENDOF
+   ;MATCH {: found:nullable<n> :}
+   \ A source this check rejected has no record to alias; the checker alone
+   \ declares its export.
+   found NULLABLE:SOME? 0= if operand CHECKER-EXPORT-WITHHELD if exit then then
+   found PKG-EXPORT-SOURCE {: src:^ :}
    PKG-TAIL {: tail:str :}
    tail operand PKG-DICT-ROOM
    tail  tail get-current src ALIAS-HOLDER  PKG-DUPLICATE
@@ -2605,6 +2610,20 @@ DYNAMIC-BUFFER STRING-TEXT u8
    0 STRING-TEXT  s STR:LEN 4 + >str DEF-CAPTURE
    off PLACE-RUN ;
 
+\ Appends a call of the word S names. One this check rejected has no
+\ dictionary record: its spelling joins the capture as source with no item, so
+\ the body walk binds the rejected record and the definition is withheld
+\ quietly, as a colon definition that calls it is.
+: CALL-RUN ( str -- ) {: s:str :}
+   s LOOKUP-NAME {: found:nullable<n> :}
+   found NULLABLE:SOME? 0= if
+      s TOP-REJECTED 0<> if
+         BODYLEN-CELL CELL@ {: off:n :}
+         s DEF-CAPTURE  off PLACE-RUN exit
+      then
+   then
+   s found FOUND-CALL ;
+
 \ Runs a definer's item: ITEM-ABI op OP, spelling S, and V, a TYPE's or
 \ LOCAL's schema node or a LOCAL-REF's index. Every op but STRING takes one
 \ token.
@@ -2621,7 +2640,7 @@ DYNAMIC-BUFFER STRING-TEXT u8
    op ITEM-ABI:LOCAL-REF = if
       s LOCAL-UNBUILT  BODY-ITEM-KIND:LOCAL-REF v 0 v LOCAL$ ITEM+ exit
    then
-   op ITEM-ABI:CALL = if s  s LOOKUP-NAME  FOUND-CALL exit then
+   op ITEM-ABI:CALL = if s CALL-RUN exit then
    op ITEM-ABI:CALL-EXACT = if
       s XREF-FIND {: rec:nullable<n> :}
       s rec POLICY-CHECK-REC

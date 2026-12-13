@@ -201,6 +201,22 @@ create SPOT-BUF PATH-CAP allot
    s" dot43.f" S\" : V ( -- ) 0 EFFECT:LOCAL@ ; immediate\nTRUSTED: P ( -- ) V ;\n" PROGRAM
    s" E-UNMODELED-IMMEDIATE" s" dot43.f:2:19" 70 AGREES ;
 
+\ A word whose body calls a rejected word is withheld with no record; a
+\ definer's call of it, an export of it and a call of that export are withheld
+\ in turn, so the check lists only the rejected word's record.
+: WITHHELD ( -- )
+   s" withheld-fsm.f" S\" require src/lib/fsm.f\npackage WF\n: TAKE ( u32 -- ) drop ;\n: ROOT ( n -- ) 1+ TAKE ;\n: MID ( n -- ) ROOT ;\nENUM st go done ;ENUM\nENUM in more stop ;ENUM\n: SENSE ( n -- in ) drop construct in stop ;\nFSM:DEFINE RUN ( n ) st in\n   IN go  SENSE\n      more  MID  >go\n      stop  -    >done\n   FINAL done  -\n;DEFINE\n;package\n" PROGRAM
+   s" E-MISMATCH" s" withheld-fsm.f:4:20" 70 CHECKS
+   1 RECORDS=
+   s" withheld-export.f" S\" package WA\n: TAKE ( u32 -- ) drop ;\n: ROOT ( n -- ) 1+ TAKE ;\n: MID ( n -- ) ROOT ;\n;package\npackage WB public EXPORT WA:MID private : TOP ( n -- ) MID ; ;package\n: OUTER ( n -- ) WB:MID ;\n" PROGRAM
+   s" E-MISMATCH" s" withheld-export.f:3:20" 70 CHECKS
+   1 RECORDS=
+   \ EXPORT does not search used packages, whether or not the word was rejected.
+   s" withheld-used.f" S\" package WU public\n: TAKE ( u32 -- ) drop ;\n: ROOT ( n -- ) 1+ TAKE ;\n;package\nusing WU\npackage WV public EXPORT ROOT ;package\n;using\n" PROGRAM
+   s" E-MISMATCH" s" withheld-used.f:3:20" 70 CHECKS
+   s" error[E-EXPORT-UNDEFINED]" PROG$ GE-EXPECT-ERR-HAS
+   2 RECORDS= ;
+
 \ Before any rejection a check ends at a word that does not run, unless it is
 \ the last step, reads no text and leaves no exit action the program added.
 : STOPS-FIRST ( -- )
@@ -623,7 +639,7 @@ public
    T-RESET
    s" habu-check-run" GT-START
    s" sub" SPOT$ FS:MAKE-DIR
-   STACKS EVALUATES EXPORTS DEFINERS STOPS-FIRST EXITS-HELD ACTING SETUP RUNNING UNKNOWN ENDINGS
+   STACKS EVALUATES EXPORTS DEFINERS WITHHELD STOPS-FIRST EXITS-HELD ACTING SETUP RUNNING UNKNOWN ENDINGS
    RUN-RECORDS OWNED INHERITED
    GT-CLEANUP
    T-REPORT ;
