@@ -4349,8 +4349,7 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
 : READ-PRIM ( n n n n bool n n -- )
    {: din:n dout:n rin:n rout:n hasr:bool sym:n pe:n :}
    0 CHECKER-REC-SYM !
-   sym  din dout rin rout hasr E-BUILD-EFFECT  pe PE-ACTIVE or  PRIM-ADD
-   HIDX-VALID @ IF  HIDX-EPOCH @ 1- sym HT-PRM-E HIDX-CELL !  THEN ;
+   sym  din dout rin rout hasr E-BUILD-EFFECT  pe PE-ACTIVE or  PRIM-ADD ;
 
 \ The first entry of sym's text: a primitive entry when the text has primitive tags
 \ or entries after it, else the word's external declaration. A prefix symbol's

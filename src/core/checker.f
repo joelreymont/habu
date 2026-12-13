@@ -447,10 +447,9 @@
 \ symbols front, scope exit retires symbols newest-first (each retired symbol is
 \ at its bucket head), anything else rebuilds from SYMS. The table is sized and
 \ masked by SYM-CAP and is rehashed at a new cap on the next lookup. A
-\ per-symbol cell memoizes the first prim slot, valid only while its epoch cell
-\ equals HIDX-EPOCH: a PES truncation or a dropped mapping bumps the epoch,
-\ invalidating every answer at once, and a new entry invalidates its symbol's.
-\ Snapshot prepare drops the mapping; a restored image rebuilds lazily.
+\ per-symbol cell (HT-PRX) holds the first active PES slot+1, 0 for none:
+\ PRIM-ADD and PE-TRUNCATE keep it exact, and a dropped mapping rebuilds it
+\ from PES. Snapshot prepare drops the mapping; a restored image rebuilds lazily.
 \
 \ The interpret row: CHECKER-TOP-SAVE and CHECKER-TOP-LOAD copy it with the
 \ same node copier as stored effects, but into two process-owned buffers instead
@@ -15686,26 +15685,26 @@ package CHECK
    id SYM-PKG$ pkg STR:= 0= IF RES-FALSE EXIT THEN
    id SYM-NAME$ name STR:= ;
 
-\ --- symbol hash index and first-prim cache
+\ --- symbol hash index and per-symbol store heads
 0 constant HT-BKT
 1 constant HT-NEXT
-2 constant HT-PRM-V
-3 constant HT-PRM-E
-\ HT-USX is no epoch-memoized answer: it is the per-symbol head of the USIGS
-\ user region (offset+1 of the newest effect record, 0 for none).
-4 constant HT-USX
+\ HT-PRX is the first active PES slot+1 of the symbol, 0 when it has none.
+2 constant HT-PRX
+\ HT-USX is the per-symbol head of the USIGS user region (offset+1 of the
+\ newest effect record, 0 for none).
+3 constant HT-USX
 \ HT-NRX is the same kind of head for the no-return/control-flag store: offset+1
 \ of the newest NORETS entry for the symbol, 0 when it has none.
-5 constant HT-NRX
+4 constant HT-NRX
 global
 \ HT-SVX belongs to the variant store: the FIRST variant id (+1) whose
 \ generated constructor is that symbol.
-6 constant HT-SVX
+5 constant HT-SVX
 \ HT-MBX belongs to the family and field stores: the generic member whose
 \ generated word is that symbol.
-7 constant HT-MBX
+6 constant HT-MBX
 private
-8 constant HIDX-TABLES
+7 constant HIDX-TABLES
 TABLE-BASE HIDX-MEM
 \ The package index: open addressing over the package table, a slot holding an
 \ entry or 0, at a power-of-2 capacity of at least twice the entries. Removing
@@ -15718,7 +15717,6 @@ variable HIDX-GEN
 SCRATCH{
 variable HIDX-MEM-U    \ the mapping's bytes: SYM-GROW changes SYM-CAP before it drops it
 variable HIDX-VALID
-variable HIDX-EPOCH
 variable HIDX-H
 variable HIDX-I
 variable HIDX-CUR
@@ -15733,7 +15731,7 @@ variable SYM-PKG-IX-CAP    \ 0 while the package index is not built
 : HIDX-GEN+ ( -- )
    HIDX-GEN @ 1 + HIDX-GEN ! ;
 
-\ Unmapping drops the HT-USX, HT-NRX, HT-SVX and HT-MBX indexes that live in
+\ Unmapping drops the HT-PRX, HT-USX, HT-NRX, HT-SVX and HT-MBX indexes that live in
 \ it, so this is the one place HIDX-GEN moves.
 : HIDX-MEM-CLEAR ( -- )
    HIDX-GEN+
@@ -15856,11 +15854,7 @@ HIDX-MEM-CLEAR
 : HIDX-SYM-HASH ( n -- n ) {: id:n :}
    id SYM-PKG$ id SYM-ENTRY SYM.VIS @ id SYM-NAME$ HIDX-HASH ;
 
-: HIDX-EP0 ( n -- ) {: id:n :}
-   0 id HT-PRM-E HIDX-CELL ARENA-CELL! ;
-
 : HIDX-SYM+ ( n -- ) {: id:n :}
-   id HIDX-EP0
    id HIDX-SYM-HASH HIDX-BKT {: b:^ :}
    b @ id HT-NEXT HIDX-CELL !
    id b ! ;
@@ -15879,9 +15873,6 @@ HIDX-MEM-CLEAR
       1 -
    repeat drop ;
 
-: HIDX-EPOCH+ ( -- )
-   HIDX-EPOCH @ 1 + HIDX-EPOCH ! ;
-
 : HIDX-ALLOC ( -- )
    SYM-CAP HIDX-TABLES * cells {: u:n :}
    u map-anon 0 <> IF drop u s" the checker's symbol index" REJECTION:MAP-PASS THEN
@@ -15895,22 +15886,10 @@ HIDX-MEM-CLEAR
       HIDX-I @ HIDX-SYM+
       HIDX-I @ 1 + HIDX-I !
    repeat
-   HIDX-EPOCH+
    -1 HIDX-VALID ! ;
 
 : HIDX-ENSURE ( -- )
    HIDX-VALID @ 0= IF HIDX-BUILD THEN ;
-
-: HIDX@ ( n n n -- n bool ) {: id:n vt:n et:n :}
-   id et HIDX-CELL @ HIDX-EPOCH @ = 0= IF 0 RES-FALSE EXIT THEN
-   id vt HIDX-CELL @ RES-TRUE ;
-
-: HIDX! ( n n n n -- ) {: v:n id:n vt:n et:n :}
-   v id vt HIDX-CELL ARENA-CELL!
-   HIDX-EPOCH @ id et HIDX-CELL ! ;
-
-: HIDX-PRM@ ( n -- n bool ) HT-PRM-V HT-PRM-E HIDX@ ;
-: HIDX-PRM! ( n n -- ) HT-PRM-V HT-PRM-E HIDX! ;
 
 \ The symbol folded PKG, VIS and NAME name in bucket BKT.
 : SYM-FIND-IN ( str n str n -- n bool )
@@ -15952,8 +15931,7 @@ HIDX-MEM-CLEAR
    need SYM-CAP-NEXT {: nc:n :}
    SYMS-P SYM-CAP-V @ SYM-REC * nc SYM-REC * GROW
    nc SYM-CAP-V !
-   HIDX-MEM-CLEAR   0 HIDX-VALID !
-   HIDX-EPOCH+ ;
+   HIDX-MEM-CLEAR   0 HIDX-VALID ! ;
 
 EXPORT POINTER-STORAGE:DATA-CELL
 : PTR-CELL ( n -- ^^u8 ) STORE.PTR @ DATA-OFF DATA-CELL ;
@@ -16029,7 +16007,7 @@ EXPORT POINTER-STORAGE:DATA-CELL
 
 
 : DROP-INDEX ( -- )
-   HIDX-MEM-CLEAR  0 HIDX-VALID !  HIDX-EPOCH+
+   HIDX-MEM-CLEAR  0 HIDX-VALID !
    SYM-PKG-IX-DROP ;
 
 
@@ -19637,12 +19615,45 @@ variable BUILD-SYM-END   0 BUILD-SYM-END !
    PES-P PE-CAP-V @ PE-REC * next PE-REC * REG-GROW1
    next PE-CAP-V ! ;
 
+\ PRX, the first active entry of each symbol (HT-PRX), is built at the mapping
+\ generation PRX-GEN; an image holds 0, which is never HIDX-GEN's.
+SCRATCH{
+variable PRX-GEN
+}SCRATCH
+
+: PRX@ ( n -- n ) HT-PRX IDX-HEAD@ ;
+: PRX! ( n n -- ) HT-PRX IDX-HEAD! ;
+
+: PRX-CURRENT? ( -- bool ) PRX-GEN @ HIDX-GEN @ = ;
+
+\ Entries are linked oldest-first, so a symbol keeps its first.
+: PRX-LINK ( n -- ) {: idx:n :}
+   idx PE-ACTIVE? 0= IF EXIT THEN
+   idx PE-SYM@ {: sym:n :}
+   sym PRX@ 0= IF idx 1 + sym PRX! THEN ;
+
+\ A truncation drops a suffix of PES, so a dropped first entry leaves its
+\ symbol none.
+: PRX-UNLINK ( n -- ) {: idx:n :}
+   idx PE-SYM@ {: sym:n :}
+   sym PRX@ idx 1 + = IF 0 sym PRX! THEN ;
+
+: PRX-BUILD ( -- )
+   HT-PRX IDX-HEADS-CLEAR
+   #PE @ 0 ?do i PRX-LINK loop
+   HIDX-GEN @ PRX-GEN ! ;
+
+: PRX-ENSURE ( -- )
+   HIDX-ENSURE                          \ may rebuild the mapping, which bumps the generation
+   PRX-CURRENT? 0= IF PRX-BUILD THEN ;
+
 : PRIM-ADD ( n n n -- ) {: sym:n eff:n flags:n :}
    PRIM-ENSURE
    sym #PE @ PE-ENTRY PE.SYM !
    eff #PE @ PE-ENTRY PE.EFF !
    flags #PE @ PE-ENTRY PE.FLAGS !
    #PE @ PE-LAST !
+   PRX-CURRENT? IF #PE @ PRX-LINK THEN
    #PE @ 1 + #PE ! ;
 
 : PE-LAST-FLAG! ( n -- ) {: flag:n :}
@@ -19651,16 +19662,15 @@ variable BUILD-SYM-END   0 BUILD-SYM-END !
 private
 
 \ Drops the entries whose effect lies at or above newend, the newest entries:
-\ entries are appended as their effects are built. A dropped entry's slot can be
-\ cached as a symbol's first, so the cache goes with it.
+\ entries are appended as their effects are built.
 : PE-TRUNCATE ( n -- ) {: newend:n :}
    #PE @ {: n0:n :}
    BEGIN #PE @ 0 >  IF #PE @ 1 - PE-EFF@ newend >= ELSE RES-FALSE THEN WHILE
       #PE @ 1 - #PE !
+      PRX-CURRENT? IF #PE @ PRX-UNLINK THEN
    REPEAT
    #PE @ n0 = IF EXIT THEN
-   PE-LAST @ #PE @ >= IF -1 PE-LAST ! THEN
-   HIDX-EPOCH+ ;
+   PE-LAST @ #PE @ >= IF -1 PE-LAST ! THEN ;
 
 EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-REWIND
 
@@ -19686,29 +19696,11 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-REWIND
 : PRIM-FIXED-ABI! ( -- ) PE-FIXED-ABI PE-LAST-FLAG! ;
 private
 
-variable PRM-FIRST
-
-: PRIM-FIRST-SCAN ( n -- n ) {: sym:n :}
-   0 PRM-FIRST !
-   0 PE-I !
-   begin PE-I @ #PE @ <  PRM-FIRST @ 0 =  and while
-      PE-I @ PE-ACTIVE? IF
-         PE-I @ PE-SYM@ sym = IF PE-I @ 1 + PRM-FIRST ! THEN
-      THEN
-      PE-I @ 1 + PE-I !
-   repeat
-   PRM-FIRST @ ;
-
 \ PRIM-FIRST-IDX ( n -- n ) : first PES slot for sym + 1, 0 = none.
-\ Cached until PE-TRUNCATE moves the epoch or PE-CLOSE-SYM adds an entry for
-\ sym.
 : PRIM-FIRST-IDX {: sym:n :}
    sym 0= IF 0 EXIT THEN
-   HIDX-ENSURE
-   sym HIDX-PRM@ IF EXIT THEN
-   drop
-   sym PRIM-FIRST-SCAN
-   dup sym HIDX-PRM! ;
+   PRX-ENSURE
+   sym PRX@ ;
 
 : PRIM-FIRST-SYM ( n -- n ) {: sym:n :}
    sym PRIM-FIRST-IDX dup 0 = IF EXIT THEN
@@ -19819,12 +19811,7 @@ variable PE-EFF-ID
    dup PE-SYM-ID ! CHECKER-REC-SYM !
    PE-DIN @ PE-DOUT @ PE-RIN @ PE-ROUT @ PE-HASR @
    E-BUILD-EFFECT PE-EFF-ID !
-   PE-SYM-ID @ PE-EFF-ID @ PE-ACTIVE PRIM-ADD
-   \ A post-table entry replaces a user declaration too. Forget the symbol's old
-   \ first-entry answer; a user hit kept would hide initial overloads.
-   HIDX-VALID @ IF
-      HIDX-EPOCH @ 1- PE-SYM-ID @ HT-PRM-E HIDX-CELL !
-   THEN ;
+   PE-SYM-ID @ PE-EFF-ID @ PE-ACTIVE PRIM-ADD ;
 
 : PE-CLOSE ( -- )
    PE-NA@ PE-NU @ >str PE-SYM-OF PE-CLOSE-SYM ;
@@ -19911,6 +19898,7 @@ variable PE-EFF-ID
 : PTABLE-START ( -- )
    NAV-CLEAR
    0 #PE !
+   0 PRX-GEN !
    0 RMADE-CUT
    0 UEND !
    UTERM! ;
@@ -31678,7 +31666,7 @@ defer VIS-VISIT ( str n n n -- )
    CHECKER-QA @ CHECKER-QU @ CHECKER-TA @ CHECKER-TU @ {: s-qa:^ s-qu:n s-ta:^ s-tu:n :}
    USING-UNBOUND @ WALK-REC @ WALK-USED @ {: s-ub:n s-wr:n s-wu:n :}
    HIDX-H @ HIDX-I @ HIDX-CUR @ USX-BP @ USX-BN @ {: s-hh:n s-hi:n s-hc:n s-xp:n s-xn:n :}
-   PRM-FIRST @ PE-I @ NRX-POS @ {: s-pf:n s-pe:n s-np:n :}
+   PE-I @ NRX-POS @ {: s-pe:n s-np:n :}
    kind CHECKER-OWNER-ABI:VISIBLE-TOP = IF s VIS-TOP-PICK ELSE s VIS-BODY-PICK THEN
    {: sym:n rec1:n drec:nullable<n> ok:bool rejected:bool :}
    controls IF
@@ -31704,7 +31692,7 @@ defer VIS-VISIT ( str n n n -- )
    s-qa CHECKER-QA !  s-qu CHECKER-QU !  s-ta CHECKER-TA !  s-tu CHECKER-TU !
    s-ub USING-UNBOUND !  s-wr WALK-REC !  s-wu WALK-USED !
    s-hh HIDX-H !  s-hi HIDX-I !  s-hc HIDX-CUR !  s-xp USX-BP !  s-xn USX-BN !
-   s-pf PRM-FIRST !  s-pe PE-I !  s-np NRX-POS !
+   s-pe PE-I !  s-np NRX-POS !
    rejected IF
       0 0 NULLABLE:NONE CHECKER-OWNER-ABI:BINDING-REJECTED RES-FALSE EXIT
    THEN
