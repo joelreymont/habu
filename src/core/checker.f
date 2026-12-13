@@ -15339,6 +15339,8 @@ OPTION-CELL NRX-BASE
 OPTION-CELL UIX-BASE
 OPTION-CELL CHX-BASE
 variable CHX-HI
+\ The store the linear memo's offsets were read against.
+OPTION-CELL LM-BASE
 }SCRATCH
 
 : USIGS ( -- ^u8 ) USIGS-P @ ;
@@ -15588,6 +15590,7 @@ USIGS-CLEAR
    \ stamp is dropped: the abandoned address may be mapped again.
    old NULLABLE:SOME CHX-BASE@ = IF next NULLABLE:SOME ELSE NULLABLE:NONE THEN CHX-BASE!
    old NULLABLE:SOME UIX-BASE@ = IF next NULLABLE:SOME ELSE NULLABLE:NONE THEN UIX-BASE!
+   old NULLABLE:SOME LM-BASE @ = IF next NULLABLE:SOME ELSE NULLABLE:NONE THEN LM-BASE !
    NULLABLE:NONE USX-BASE!
    cap USIGS-CAP-U ! ;
 
@@ -16162,40 +16165,29 @@ $40 constant EFF-CONTENT
 : E-RVN@ ( ^u8 -- n ) E-CONTENT EC.RVN @ ;
 : E-FLOWS@ ( ^u8 -- n ) E-CONTENT EC.FLOWS @ ;
 
-\ --- linear-count memo (LM): per content offset, the linear values an instance's
-\ din and dout name (LIN-TOTAL), counted at the content's first apply. A slot
-\ lives while its stamp is TFM-EPOCH, since a family's facts can change after a
-\ record names it; a rewind below LM-HI, the end of the highest content counted,
-\ frees offsets LM may hold, so E-REC-START empties LM first. Scratch: no image or
-\ object holds a count, which depends on the effects a build applied.
+\ --- linear memo (LM): per content offset, LIN-TOTAL of an instance's din and dout,
+\ live while its stamp is TFM-EPOCH, and LM-BUF's list of the vars they count unequally.
 SCRATCH{
-TABLE-BASE LM-P     variable LM-CAP
-variable LM-N       \ live slots, of epoch LM-AT
-variable LM-AT      variable LM-HI
+TABLE-BASE LM-P     variable LM-CAP     variable LM-N
+TABLE-BASE LM-BUF-P     variable LM-BUF-CAP     variable LM-BUF-N
+variable LM-HI
 }SCRATCH
-3 constant LM-CELLS
+4 constant LM-CELLS
 64 constant LM-INIT
 : LM-SLOT ( n -- ^n ) LM-CELLS * cells LM-P @ + ;
-: LM-LIVE? ( ^n -- bool ) @ TFM-EPOCH @ = ;
 
-\ The slot holding key, else the empty slot it would take. Content offsets are
-\ cell-aligned: the low bits carry nothing. One word, as every call runs it.
+\ The slot holding key, else the empty slot it would take. A slot's first cell
+\ holds its key plus one, 0 while empty.
 : LM-FIND ( n -- ^n ) {: key:n :}
    LM-CAP @ 1 - {: mask:n :}
-   TFM-EPOCH @ {: at:n :}
    key 3 rshift FNV:BASIS FNV:STEP  dup 29 rshift xor  mask and
-   BEGIN dup LM-SLOT  dup @ at =  swap CELL + @ key <>  and WHILE
+   BEGIN dup LM-SLOT @  dup 0 <>  swap key 1 + <>  and WHILE
       1 + mask and
    REPEAT LM-SLOT ;
 
-: LM-PUT ( n n -- ) {: key:n k:n :}
-   key LM-FIND {: s:^ :}
-   s LM-LIVE? 0= IF LM-N @ 1 + LM-N ! THEN
-   TFM-EPOCH @ s !  key s CELL + !  k s 2 cells + ! ;
-
 : LM-MOVE ( ^n -- ) {: s:^ :}
-   s LM-LIVE? 0= IF EXIT THEN
-   s CELL + @  s 2 cells + @  LM-PUT ;
+   s @ 0= IF EXIT THEN
+   s  s @ 1 - LM-FIND  LM-CELLS ARENA-CELLS-COPY ;
 
 \ A fresh mapping reads zero, and a zero stamp is never TFM-EPOCH.
 : LM-GROW ( -- )
@@ -16203,28 +16195,35 @@ variable LM-AT      variable LM-HI
    LM-CAP @ {: oc:n :}
    oc 2 * LM-INIT max {: nc:n :}
    nc LM-CELLS * cells ARENA-ALLOC LM-P !
-   nc LM-CAP !  0 LM-N !
+   nc LM-CAP !
    0 BEGIN dup oc < WHILE
       dup LM-CELLS * cells old + LM-MOVE
       1 +
    REPEAT drop
    old oc LM-CELLS * cells ARENA-ABANDON ;
 
-: LM@ ( n -- n bool ) {: key:n :}
-   LM-CAP @ 0= IF 0 RES-FALSE EXIT THEN
-   key LM-FIND {: s:^ :}
-   s LM-LIVE? IF s 2 cells + @ RES-TRUE ELSE 0 RES-FALSE THEN ;
-
-: LM! ( n n -- ) {: key:n k:n :}
-   LM-AT @ TFM-EPOCH @ <> IF 0 LM-N !  TFM-EPOCH @ LM-AT ! THEN
+: LM-CLAIM ( n -- ^n ) {: key:n :}
    LM-N @ 1 + 2 * LM-CAP @ > IF LM-GROW THEN
-   key k LM-PUT
-   key EFF-CONTENT + LM-HI @ max LM-HI ! ;
+   key LM-FIND {: s:^ :}
+   s @ 0= IF  key 1 + s !  LM-N @ 1 + LM-N !  THEN
+   key EFF-CONTENT + LM-HI @ max LM-HI !
+   s ;
 
+: LM-BUF+ ( n -- ) {: c:n :}
+   LM-BUF-N @ LM-BUF-CAP @ >= IF
+      LM-BUF-CAP @ 2 * LM-INIT max {: nc:n :}
+      LM-BUF-P @ LM-BUF-CAP @ cells nc cells ARENA-BYTES-GROW LM-BUF-P !
+      nc LM-BUF-CAP !
+   THEN
+   c  LM-BUF-N @ cells LM-BUF-P @ +  !
+   LM-BUF-N @ 1 + LM-BUF-N ! ;
+
+\ An emptied memo holds for any store, so it takes the current one.
 : LM-EXACT ( -- )
-   UEND @ LM-HI @ >= IF EXIT THEN
+   UEND @ LM-HI @ >=  USIGS NULLABLE:SOME LM-BASE @ =  and IF EXIT THEN
    LM-P @ 0 LM-CAP @ LM-CELLS * ARENA-CELLS-ZERO
-   0 LM-N !  0 LM-HI ! ;
+   0 LM-N !  0 LM-HI !  0 LM-BUF-N !
+   USIGS NULLABLE:SOME LM-BASE ! ;
 
 $0 constant EN-TAG-OFF
 $8 constant EN-A-OFF
@@ -18926,30 +18925,42 @@ TABLE-BASE LVM-IN-P     TABLE-BASE LVM-OUT-P     variable LVM-CAP
    cells dup LVM-IN + @ swap LVM-OUT + @ <> ;
 
 
-: LIN-EFF-PASS ( ^u8 -- )
-   {: h:^ :}
-   OK @ 0= IF exit THEN
-   h ER.SYM @ CTOR-SYM?-XT IF exit THEN
+\ The list: its length, then id*2 per var din and dout count unequally, plus 1 where
+\ dout counts fewer. It depends on the content alone, so no epoch dates it.
+: LIN-EFF-LIST ( ^u8 -- n ) {: h:^ :}
+   LM-EXACT
+   h ER.CONTENT @ LM-CLAIM {: s:^ :}
+   s 3 cells + @ {: ix:n :}
+   ix 0 <> IF ix 1 - EXIT THEN
    h E-TVN@ {: tvn:n :}
    tvn LVM-CLEAR
    tvn h E-DIN@ RES-FALSE EN-COUNT
    tvn h E-DOUT@ RES-TRUE EN-COUNT
-   0 BEGIN dup tvn < WHILE
-      dup {: k:n :}
-      k cells EI-TV + @ 1 - {: r:n :}
-      r UNBOUND <> IF
-         r T-RES {: rr:n :}
-         rr LIN-CON? IF
-            k LVM-UNEQUAL? IF MD-LINEAR-EFFECT MDIAG!  0 OK ! THEN
-         ELSE
-            k LVM-UNEQUAL? IF
-               rr  k cells LVM-OUT + @  k cells LVM-IN + @ <
-               IF MD-LINEAR-TAINT-DROP ELSE MD-LINEAR-TAINT THEN LIN-TAINT-CELL
-            THEN
-         THEN
+   LM-BUF-N @ {: at:n :}
+   0 LM-BUF+
+   tvn 0 ?do
+      i LVM-UNEQUAL? IF
+         i 2 *  i cells LVM-OUT + @  i cells LVM-IN + @ <  IF 1 + THEN LM-BUF+
       THEN
-      1 +
-   REPEAT drop ;
+   loop
+   LM-BUF-N @ at - 1 -  at cells LM-BUF-P @ +  !
+   at 1 + s 3 cells + !
+   at ;
+
+\ e is a list entry; runs while EI-TV holds the applied instance.
+: LIN-EFF-JUDGE ( n -- ) {: e:n :}
+   e 1 rshift cells EI-TV + @ 1 - {: r:n :}
+   r UNBOUND = IF EXIT THEN
+   r T-RES {: rr:n :}
+   rr LIN-CON? IF MD-LINEAR-EFFECT MDIAG!  0 OK ! EXIT THEN
+   rr  e 1 and 0 <>  IF MD-LINEAR-TAINT-DROP ELSE MD-LINEAR-TAINT THEN LIN-TAINT-CELL ;
+
+: LIN-EFF-PASS ( ^u8 -- )
+   {: h:^ :}
+   OK @ 0= IF exit THEN
+   h ER.SYM @ CTOR-SYM?-XT IF exit THEN
+   h LIN-EFF-LIST {: at:n :}
+   at cells LM-BUF-P @ + @ 0 ?do  at i + 1 + cells LM-BUF-P @ + @ LIN-EFF-JUDGE  loop ;
 
 : RIGID-DOMAIN-REASON ( n n -- n )
    {: de:n da:n :}
@@ -19541,10 +19552,11 @@ variable CALL-DEAD
 
 \ LIN-EXPLICIT? of h's instance din dout, from LM while its count stands.
 : E-LIN-EXPLICIT? ( ^u8 n n -- bool ) {: h:^ din:n dout:n :}
-   h ER.CONTENT @ {: key:n :}
-   key LM@ IF 0 <> EXIT THEN drop
+   LM-EXACT
+   h ER.CONTENT @ LM-CLAIM {: s:^ :}
+   s CELL + @ TFM-EPOCH @ = IF s 2 cells + @ 0 <> EXIT THEN
    din dout LIN-TOTAL {: k:n :}
-   key k LM!
+   TFM-EPOCH @ s CELL + !  k s 2 cells + !
    k 0 <> ;
 
 : EFF-APPLY ( ^u8 -- ) {: h:^ :}
