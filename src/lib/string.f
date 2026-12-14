@@ -11,8 +11,6 @@ EXPORT STR:len
 10 constant LF
 13 constant CR
 32 constant SPACE
-64 constant BEFORE-A
-91 constant AFTER-Z
 96 constant BEFORE-LOWER-A
 123 constant AFTER-LOWER-Z
 43 constant PLUS
@@ -36,15 +34,18 @@ create MIN-I64$ 57 c, 50 c, 50 c, 51 c, 51 c, 55 c, 50 c, 48 c, 51 c, 54 c, 56 c
 : FALSE ( -- bool )
    TRUE 0= ;
 
+\ Only A-Z change: a byte less 65, modulo 256, less 26 is negative for them
+\ alone, and its sign bits shifted down to bit 5 make SPACE. Without a branch
+\ T0 copies the word into its callers.
+: ASCII-LOWER ( u8 -- u8 )
+   dup [char] A - BYTE-MAX and 26 - 58 rshift SPACE and or >U8 ;
+
 private
-\ Only uppercase ASCII letters change. Preserve every other n unchanged.
+\ A byte lowers as ASCII-LOWER lowers it; any other n stays.
 : ASCII-LOWER-N ( n -- n )
-   dup BEFORE-A > over AFTER-Z < and if SPACE + then ;
+   dup >U8 over = if >U8 ASCII-LOWER then ;
 
 public
-\ A byte stays a byte: the uppercase range shifts to 97..122.
-: ASCII-LOWER ( u8 -- u8 ) ASCII-LOWER-N >U8 ;
-
 \ The guarded lowercase range shifts to 65..90, below the u8 limit.
 : ASCII-UPPER ( u8 -- u8 )
    dup BEFORE-LOWER-A > over AFTER-LOWER-Z < and if SPACE - >U8 then ;

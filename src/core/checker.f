@@ -15929,7 +15929,7 @@ HIDX-MEM-CLEAR
    SYM-FOLD-BUF off + {: dst:^ :}
    HIDX-H @
    s STR:LEN 0 ?do
-      s STR:DATA i + c@ STR:ASCII-LOWER >U8
+      s STR:DATA i + c@ STR:ASCII-LOWER
       dup dst i + c!  FNV:STEP
    loop HIDX-H !
    dst s STR:LEN >str ;
