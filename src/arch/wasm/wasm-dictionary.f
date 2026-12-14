@@ -5,6 +5,8 @@
 \ to become visible.
 require src/habu/layout.f
 require src/lib/error.f
+require src/lib/string.f
+require src/habu/xref.f
 
 package WASM-DICTIONARY
 private
@@ -14,6 +16,8 @@ DYNAMIC-BUFFER OCCURRENCES n
 variable LIVE
 variable LAST-ISSUED
 variable READY
+
+CAST: ROW>RECORD ( ^u8 -- ^n )
 
 : CHECK-READY ( -- )
    READY @ 0= if E-COMP-STATE throw then ;
@@ -35,6 +39,18 @@ public
 : RECORD ( n -- ^u8 ) {: k:n :}
    k 0 <  k COUNT >= or if E-COMP-STATE throw then
    k DREC * ROWS ;
+
+\ Match the native fallback scan: newest live name in this wordlist,
+\ case-insensitive, using the exact inline/extended record layout.
+: LOOKUP ( str n -- nullable<n> ) {: name:str wid:n :}
+   COUNT begin dup 0 > while
+      1 - dup RECORD ROW>RECORD {: row:^ :}
+      row XREF-WORDLIST-SLOT XREF-CELL@ wid = if
+         row XREF-NAME$ name STR:=CI if
+            drop row NULLABLE:SOME exit
+         then
+      then
+   repeat drop NULLABLE:NONE ;
 
 : OCCURRENCE ( n -- n ) {: k:n :}
    k 0 <  k COUNT >= or if 0 exit then

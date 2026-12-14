@@ -24,6 +24,6 @@ printf '%s\n' 'Portable Habu: checked definition executed; repeat state retained
 "$HABU_HB" --load tools/hb-build.f -- --target wasm platform/ios/test/portable-dictionary.f -o "$out/dictionary.wasm"
 "$out/test" "$out/dictionary.wasm" --once >"$out/result"
 sed 's/ *$//' "$out/result" >"$out/actual"
-printf '%s\n' 0 1 1 2 0 1 3 65 67 >"$out/expected"
+printf '%s\n' 0 1 1 2 1 0 0 0 1 3 65 67 1 1 >"$out/expected"
 diff -u "$out/expected" "$out/actual"
 printf '%s\n' 'Portable dictionary: cut hides old occurrence; republish into the same row issues a fresh occurrence.'
