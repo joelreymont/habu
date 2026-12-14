@@ -1584,16 +1584,20 @@ STRUCTURE chain DERIVE addr
    out s" (WITH t0 AS (SELECT 1) SELECT * FROM " +SQL
    t out alias +AS-OF out s" )" +SQL out ;
 
-\ Whether the group holds a FILTER calling nothing volatile nor EXISTS over cols
-\ alone, which PostgreSQL pushes into each arm of a union not behind OFFSET 0.
+\ Whether the group holds a FILTER that PostgreSQL pushes into a union's arms:
+\ over cols and names each outer row binds, calling nothing volatile nor EXISTS.
 : PUSHES? ( ^plan ^VEC:vector<binding> -- bool )
    {: plan cols:^ :}
    plan GROUP-FILTERS MATCH nullable none OF false exit ENDOF some OF ENDOF
    ;MATCH {: fs:^ :}
    plan TREE {: state :}
+   state VAR-COUNT 1+ {: len:n :}
+   plan WORK-AL len ALLOC:BYTES drop {: names:^ :}
+   len 0 ?do 1 names i + c! loop
+   plan names 0 SUBSTITUTED-NAMES!
    fs VEC:COUNT 0 ?do
       fs i VEC:AT @ {: f:n :}
-      plan cols NULL-PTR f EARLY-OVER? if
+      plan cols names f EARLY-OVER? if
          false state state f NODE-A@ [: EXISTS-LEAF ;] WALK
          0= if true unloop exit then
       then
@@ -1672,8 +1676,8 @@ STRUCTURE chain DERIVE addr
    {: gates:^ :}
    plan SCREEN-LEVEL {: level:n :}
    many level 0< 0= probed or and {: fence:bool :}
-   gates VEC:COUNT 0= many and probed and plan cols PUSHES? and
-   {: fenced:bool :}
+   gates VEC:COUNT 0= many and probed and
+   if plan cols PUSHES? else false then {: fenced:bool :}
    gates VEC:COUNT 0= if
       fenced if plan t alias ok level FENCED
       else fence if plan t alias level SCREENED else t then then {: f:^ :}

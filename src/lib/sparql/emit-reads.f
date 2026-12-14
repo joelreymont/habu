@@ -150,15 +150,6 @@ private
       plan m MARKS-BLANKS @ 1 2 var LOGGED! exit
    then 1 m MARKS-BLANKS @ var + c! ;
 
-: BLANK-VAR? ( ^plan n -- bool )
-   {: plan var:n :}
-   plan PLAN-VARIABLES @ var VEC:AT NAME-KEY @ 1 < ;
-
-\ The syntax number of a variable's name.
-: NAME-NUMBER ( ^plan n -- n )
-   {: plan var:n :}
-   plan PLAN-VARIABLES @ var VEC:AT NAME-KEY @ ;
-
 : +VAR-READ ( ^plan n -- )
    {: plan var:n :}
    plan var BLANK-VAR? if plan var +BLANK-READ exit then

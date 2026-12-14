@@ -2518,6 +2518,33 @@ ENUM meet-case
       ENDOF
    ;MATCH ;
 
+: BLANK-VAR? ( ^plan n -- bool )
+   {: plan var:n :}
+   plan PLAN-VARIABLES @ var VEC:AT NAME-KEY @ 1 < ;
+
+\ The syntax number of a variable's name.
+: NAME-NUMBER ( ^plan n -- n )
+   {: plan var:n :}
+   plan PLAN-VARIABLES @ var VEC:AT NAME-KEY @ ;
+
+\ Writes byte c in names, a byte per syntax name, at each name whose variable
+\ of this frame the substitution binds on every row.
+: SUBSTITUTED-NAMES! ( ^plan ^u8 u8 -- )
+   {: plan names:^ c:u8 :}
+   plan PLAN-OUTER @ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: l:^ :} l LAYER-BINDINGS @ {: bs:^ :}
+            bs VEC:COUNT 0 ?do
+               bs i VEC:AT BINDING-VAR @ {: var:n :}
+               plan var SUBSTITUTED? plan var BLANK-VAR? 0= and
+               plan PLAN-VARIABLES @ var VEC:AT NAME-FRAME @ plan PLAN-FRAME @ =
+               and if c names plan var NAME-NUMBER + c! then
+            loop l LAYER-UNDER @ true
+         ENDOF
+      ;MATCH
+   while repeat drop ;
+
 \ Joins o into the scope, its condition to where unless that is none; an
 \ OPTIONAL's ON drops no row of the scope. k is o's variable's FIND-VAR there.
 : MEET-AT ( ^plan ^VEC:vector<binding> ^binding n nullable<clause> bool -- )

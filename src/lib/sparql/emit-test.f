@@ -2514,7 +2514,15 @@ private
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" EXISTS (SELECT 1 FROM (" PARENS-AFTER {: screen:str :}
    screen SCREEN-TEXT STR:STARTS-WITH? TTRUE
-   screen s"  OFFSET 0)" STR:COUNT-SUB 0 T= ;
+   screen s"  OFFSET 0)" STR:COUNT-SUB 0 T=
+   s" a union its arms read by index is fenced from a FILTER reading an outer variable" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s <urn:b> ?o FILTER(EXISTS { ?x <urn:a> ?k . ?x (<urn:a>|<urn:b>)/<urn:b> ?o . FILTER(STRLEN(CONCAT(STR(?k), STR(?o))) > 100) } || ?o = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LATERAL (SELECT * FROM " PARENS-AFTER {: outer:str :}
+   outer s"  FROM f.a AS u " STR:COUNT-SUB 1 T=
+   outer s"  OFFSET 0" STR:ENDS-WITH? TTRUE
+   outer s" sparql.strlen(" STR:COUNT-SUB 0 T=
+   sql VEC:BYTES s" sparql.strlen(" STR:COUNT-SUB 1 T= ;
 
 \ A screened MINUS level's union a sibling's column meets meets it in its arms;
 \ the sibling's union meets the outer row outside its own arms.
