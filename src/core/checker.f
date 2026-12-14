@@ -11393,7 +11393,7 @@ $10 constant LOST-INIT
       UNJ-ARMED? IF -1 UNJ-SPLICED ! THEN
    THEN
    rest DCUR !  tv RCUR @ MK-PUSH RCUR !
-   OK @ IF bef rbef LIN-CHECK THEN ;
+   OK @ IF bef rbef rest rbef LIN-DELTA-CUT LIN-REJECT THEN ;
 
 : RSR>
    LIN-SNAPSHOT {: bef:n rbef:n :}
@@ -11404,7 +11404,7 @@ $10 constant LOST-INIT
    pre rin UNIFY OK @ and OK !
    rest RCUR !  tv DCUR @ MK-PUSH DCUR !
    OK @ borrows and IF mark rin pre RS-READ-UNDER! THEN
-   OK @ IF bef rbef LIN-CHECK THEN ;
+   OK @ IF bef rbef bef rest LIN-DELTA-CUT LIN-REJECT THEN ;
 
 \ Taints cell t, copied, dropped or moved through memory at the token, with
 \ reason why: t itself when a var, else each var an open width of t reads.
@@ -11425,7 +11425,7 @@ $10 constant LOST-INIT
    tv MD-LINEAR-TAINT LIN-TAINT-CELL
    tv DCUR @ MK-PUSH DCUR !
    OK @ borrows and IF mark rin pre RS-READ-UNDER! THEN
-   OK @ IF bef rbef LIN-CHECK THEN ;
+   OK @ IF bef rbef bef rbef LIN-DELTA-CUT LIN-REJECT THEN ;
 
 : RS2->R
    LIN-SNAPSHOT {: bef:n rbef:n :}
@@ -11442,7 +11442,7 @@ $10 constant LOST-INIT
    THEN
    rest DCUR !
    t1 RCUR @ MK-PUSH  t2 swap MK-PUSH  RCUR !
-   OK @ IF bef rbef LIN-CHECK THEN ;
+   OK @ IF bef rbef rest rbef LIN-DELTA-CUT LIN-REJECT THEN ;
 
 : RS2R>
    LIN-SNAPSHOT {: bef:n rbef:n :}
@@ -11454,7 +11454,7 @@ $10 constant LOST-INIT
    rest RCUR !
    t1 DCUR @ MK-PUSH  t2 swap MK-PUSH  DCUR !
    OK @ borrows and IF mark rin pre RS-READ-UNDER! THEN
-   OK @ IF bef rbef LIN-CHECK THEN ;
+   OK @ IF bef rbef bef rest LIN-DELTA-CUT LIN-REJECT THEN ;
 
 : RS2R@
    LIN-SNAPSHOT {: bef:n rbef:n :}
@@ -11466,7 +11466,7 @@ $10 constant LOST-INIT
    t1 MD-LINEAR-TAINT LIN-TAINT-CELL  t2 MD-LINEAR-TAINT LIN-TAINT-CELL
    t1 DCUR @ MK-PUSH  t2 swap MK-PUSH  DCUR !
    OK @ borrows and IF mark rin pre RS-READ-UNDER! THEN
-   OK @ IF bef rbef LIN-CHECK THEN ;
+   OK @ IF bef rbef bef rbef LIN-DELTA-CUT LIN-REJECT THEN ;
 
 \ One of the two cells of a str value.
 : STR-CELL? ( n -- bool ) {: t:n :}
@@ -29753,6 +29753,9 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
      dmine IF QTT @ Q>DIN ROW-TAIL  QTT @ Q>DIN 0 RUN-INPUTS ELSE 0 THEN {: ins:n :}
      mine 0= IF QTT @ INH-CHARGE THEN
      QUOT-WINDOW
+     \ The tails the run's output rows keep, read before the unify ties them to the live rows.
+     QTT @ Q>DOUT ROW-TAIL {: dtail:n :}  QTT @ Q>ROUT ROW-TAIL {: rtail:n :}
+     dtail QTT @ Q>DIN ROW-TAIL =  rtail QTT @ Q>RIN ROW-TAIL =  and {: kept:bool :}
      \ Capture explicitness BEFORE UNIFY-CALL: once the quot's fresh vars unify
      \ with the stack they resolve to linears and would look falsely explicit.
      QTT @ RSEXEC-LIN-EXPLICIT? RSEXEC-EXP !
@@ -29777,7 +29780,13 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
         dopen IF window DCUR @ runpf QTT @ ROW-RUN-CUT DCUR ! THEN
         window CWIN-DOUT-TERMS @ CWIN-KEPT @ ARGS-RETURN
         RCUR @ CWIN-ROUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS RCUR !
-        OK @  RSEXEC-EXP @ 0=  and IF bef rbef LIN-CHECK THEN
+        \ A fit run that kept its tails leaves both rows below them as they were;
+        \ ROW-RUN-CUT copies the data row whole.
+        OK @  RSEXEC-EXP @ 0=  and IF
+           kept  miss 0= and  dopen 0= and IF
+              bef rbef dtail rtail LIN-DELTA-CUT LIN-REJECT
+           ELSE bef rbef LIN-CHECK THEN
+        THEN
      THEN
    ELSE QTT @ TAG T-VAR =  QTT @ OPAQUE-XT? or IF
      \ Its effect is not statically known, so executing it in checked code
