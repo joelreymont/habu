@@ -3142,7 +3142,8 @@ OPTION-CELL HOLDER-FIRST
       s"  the effect `( -- )`, or drop `immediate`" EMIT-STR EXIT
    THEN
    why IMM-WRITES = IF
-      s" write those tokens in the definition, or build the word with `define-word`" EMIT-STR EXIT
+      s" drop `immediate` from " EMIT-STR  t CODE-SPAN  s" , write what " EMIT-STR  t CODE-SPAN
+      s"  adds in the definition, or make the words it defines with `define-word`" EMIT-STR EXIT
    THEN
    why IMM-ROOTS = IF
       s" move the root at top level, before the definition" EMIT-STR EXIT

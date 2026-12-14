@@ -5480,7 +5480,9 @@ HB-TARGET-LINUX? 0= [if]
    SB-RESET s" `" SB-APPEND tok SB-APPEND
    s" ` runs while the definition compiles and may define words or add to a definition" SB-APPEND
    k s" message" SB$ FIELD=
-   k s" help" s" write those tokens in the definition, or build the word with `define-word`" FIELD= ;
+   SB-RESET s" drop `immediate` from `" SB-APPEND tok SB-APPEND s" `, write what `" SB-APPEND
+   tok SB-APPEND s" ` adds in the definition, or make the words it defines with `define-word`" SB-APPEND
+   k s" help" SB$ FIELD= ;
 
 \ An immediate calling a word whose body the check deferred: its unseen part may
 \ define words, so the check rejects it; the load sees Q made and passes.
