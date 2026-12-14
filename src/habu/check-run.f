@@ -159,9 +159,6 @@ require src/core/rejection.f
 require src/habu/layout.f
 require src/core/top-row.f
 require src/lib/error.f
-require src/lib/fs.f
-require src/lib/os-file.f
-require src/lib/fd.f
 require src/habu/xref.f
 require src/core/include.f
 require src/lib/at-exit.f
@@ -407,9 +404,8 @@ variable LOOSE-SYM       \ the word whose skip left EXACT
 3 constant OWN-READ
 variable WHERE
 READ WHERE !
-variable KEPT-ERR        \ a copy of standard error START makes
-variable NULL-ERR        \ the null device, opened by START
-variable MUTE-AT         \ REJECTION:TALLY as standard error went to NULL-ERR
+TYPED-VARIABLE MUTE [ bool -- ]  \ the host redirects its diagnostics
+variable MUTE-AT                 \ REJECTION:TALLY just before muting
 variable OWN-AT
 TYPED-VARIABLE RUN-TOKEN str   \ the token of the innermost run of a step of the
                                \ program's text, empty outside one
@@ -445,9 +441,9 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    s STATE !  w WHERE !
    w ALONE? if 0 else -1 then MULTI-ERR !
    MUTED? {: now:bool :}
-   now  was 0=  and if  NULL-ERR @ >FD FD:STDERR!  REJECTION:TALLY MUTE-AT !  exit then
+   now  was 0=  and if  true MUTE @ execute  REJECTION:TALLY MUTE-AT !  exit then
    was  now 0=  and if
-      KEPT-ERR @ >FD FD:STDERR!
+      false MUTE @ execute
       REJECTION:TALLY MUTE-AT @ -
       dup MULTI-ERR-BASE @ +  MULTI-ERR-BASE !  DROPPED @ +  DROPPED !
    then ;
@@ -747,13 +743,8 @@ CAST: >ROUTINE ( n -- [ -- ] )
       endof
    endcase ;
 
-: START ( -- )
-   \ Each failure's cause is in the task's errno cell, where its call left it.
-   OS-FILE:CLOSE-INHERITED 0 < if E-FS-IO throw then
-   FD:STDERR FD:DUPLICATE FD>N KEPT-ERR !
-   OS-FILE:NULL-PATH STR:DATA FS:O-WRONLY 0 OS-FILE:OPEN {: n:n :}
-   n 0 < if E-FS-OPEN throw then
-   n >FD FD:FD-CLOEXEC!  n NULL-ERR !
+: START ( [ bool -- ] -- )
+   MUTE !
    [: REJECTED 0<> ;] HOLD
    [: EXITING RUN-ACTIONS ;] RUN-BY
    ['] ENTERED XT>N STOP-XT !

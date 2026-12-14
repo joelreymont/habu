@@ -1,0 +1,65 @@
+\ Data owner for the portable kernel's dictionary rows and definition
+\ occurrences. Like the native kernel, rewinding active rows never rewinds
+\ the issuance sequence. This owns storage, not the checker publication
+\ policy or the callable table. Those callers decide when a row is allowed
+\ to become visible.
+require src/habu/layout.f
+require src/lib/error.f
+
+package WASM-DICTIONARY
+private
+
+DYNAMIC-BUFFER ROWS u8
+DYNAMIC-BUFFER OCCURRENCES n
+variable LIVE
+variable LAST-ISSUED
+variable READY
+
+: CHECK-READY ( -- )
+   READY @ 0= if E-COMP-STATE throw then ;
+
+public
+
+\ Reserve the existing engine's row and occurrence capacity once. No code
+\ lives at ROWS, and the rows' code cells will name Wasm callable slots.
+: OPEN ( -- )
+   READY @ 0<> if E-COMP-STATE throw then
+   DICT-CAP DREC * ROWS-RESERVE
+   DICT-CAP OCCURRENCES-RESERVE
+   0 LIVE !  0 LAST-ISSUED !  1 READY ! ;
+
+: COUNT ( -- n )
+   CHECK-READY LIVE @ ;
+
+\ Access an active row. The pending row is not exposed by this reader.
+: RECORD ( n -- ^u8 ) {: k:n :}
+   k 0 <  k COUNT >= or if E-COMP-STATE throw then
+   k DREC * ROWS ;
+
+: OCCURRENCE ( n -- n ) {: k:n :}
+   k 0 <  k COUNT >= or if 0 exit then
+   k OCCURRENCES @ ;
+
+\ Stores a row that a compiler owner has already approved. A supplied row
+\ is exactly the existing DREC layout; relocations must have been resolved
+\ before it reaches this storage owner.
+: APPEND ( str -- n ) {: row:str :}
+   COUNT {: k:n :}
+   row STR:LEN DREC <>  k DICT-CAP >= or if E-COMP-STATE throw then
+   LAST-ISSUED @ 1 + {: next:n :}
+   next 0= if E-COMP-STATE throw then
+   row STR:DATA  k DREC * ROWS  DREC BYTE-COPY
+   next k OCCURRENCES !
+   next LAST-ISSUED !
+   k 1 + LIVE !
+   k ;
+
+\ Retain row bytes for readers that still hold a data address, as native
+\ compilation failure retains its code and data. They are not live records.
+: CUT ( n -- ) {: mark:n :}
+   COUNT {: old:n :}
+   mark 0 <  mark old > or if E-COMP-STATE throw then
+   old mark ?do 0 i OCCURRENCES ! loop
+   mark LIVE ! ;
+
+;package

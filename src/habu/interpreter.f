@@ -3178,7 +3178,6 @@ public
 
 require src/lib/memory.f
 require src/habu/address-cells.f
-require src/habu/stepper.f
 require src/core/compile-reads.f
 
 package INTERPRETER
@@ -3700,8 +3699,6 @@ public
    again ;
 
 private
-
-: REPL ( -- ) ['] DEBUG:REPL-READ REPL-WITH ;
 
 \ The input base stays the buffer's first byte, so lines count from it. A range
 \ starting past it continues a run of the buffer and keeps its PKG-OUTSIDE-CELL.

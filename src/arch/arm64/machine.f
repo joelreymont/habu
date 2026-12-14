@@ -20,13 +20,13 @@ private
 31 constant ZERO-N        \ operand 31: the zero register, or the stack pointer
 
 \ AAPCS64 leaves x18 to the platform: Linux gives it to code, Darwin keeps it. An
-\ x86-64 target still loads this file (abi.f and frame.f require it, and an
-\ x86-64 build window loads it on an ARM64 host), so it answers the reserving
-\ default instead of rejecting the whole closure.
+\ A foreign host or target can load the machine description as data. Its
+\ neutral description reserves the platform register; it does not select
+\ an ARM64 calling convention for that host or target.
 : PLATFORM-RESERVED-MASK ( -- n )
    HB-TARGET-LINUX? HB-TARGET-ARM64? and if 0 exit then
    HB-TARGET-MACOS? if 1 PLATFORM-N lshift exit then
-   HB-TARGET-X86-64? if 1 PLATFORM-N lshift exit then
+   HB-TARGET-X86-64? HB-TARGET-WASM? or if 1 PLATFORM-N lshift exit then
    E-CTGT-ABI throw ;
 
 \ The registers this target gives another owner: the platform register and the

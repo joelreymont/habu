@@ -16,6 +16,7 @@ require src/core/include.f
 require src/core/rejection.f
 require src/os/env-base.f
 require src/habu/interpreter.f
+require src/habu/stepper.f
 require src/lib/line-editor.f
 require src/lib/fd.f
 require src/lib/process-reaper.f
@@ -30,7 +31,6 @@ private
 
 EXPORT BOOT:data-base
 EXPORT BOOT:xt!
-EXPORT INTERPRETER:REPL
 EXPORT FD:STD!
 EXPORT SOURCE-ROOT:RUN-ROOT
 EXPORT SOURCE-ROOT:NAMED!
@@ -352,10 +352,25 @@ variable PROFILE-N
    n >FD 0 STD!  n >FD 1 STD!
    n 2 > if n OS-FILE:CLOSE then ;
 
+variable CHECK-ERR
+variable CHECK-NULL
+
+: MUTE-CHECK ( bool -- )
+   if CHECK-NULL @ else CHECK-ERR @ then >FD FD:STDERR! ;
+
+: START-CHECK ( -- )
+   \ Each failure's cause is in the task's errno cell, where its call left it.
+   OS-FILE:CLOSE-INHERITED 0 < if E-FS-IO throw then
+   FD:STDERR FD:DUPLICATE FD>N CHECK-ERR !
+   OS-FILE:NULL-PATH STR:DATA FS:O-WRONLY 0 OS-FILE:OPEN {: n:n :}
+   n 0 < if E-FS-OPEN throw then
+   n >FD FD:FD-CLOEXEC!  n CHECK-NULL !
+   ['] MUTE-CHECK START ;
+
 \ Loads the program q runs as a check.
 : CHECKED ( [ -- ] -- ) {: q :}
    TO-NULL
-   START
+   START-CHECK
    q catch {: rc:n :}
    FINISH 0= if rc 0<> if rc throw then exit then
    rc 0 <  rc 255 >  or if rc ERROR:UNCAUGHT then
@@ -391,7 +406,7 @@ variable PROFILE-N
       TAKE-FLAGS if [: CHECK-ROUTED ;] ERROR:TOP-LEVEL exit then
       ARGC 1 > if [: ARGV-BASE ARGC RUN ;] ERROR:TOP-LEVEL exit then
    then
-   [: LINE-EDITOR:TTY? if SHOW-VERSION REPL else STDIN true RUN-ROOT then ;] ERROR:TOP-LEVEL ;
+   [: LINE-EDITOR:TTY? if SHOW-VERSION ['] DEBUG:REPL-READ INTERPRETER:REPL-WITH else STDIN true RUN-ROOT then ;] ERROR:TOP-LEVEL ;
 
 \ Normal completion follows die's deliberate exit path, which runs the hook.
 : MAIN ( -- )
