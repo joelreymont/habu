@@ -22,7 +22,6 @@ CAST: ROW>RECORD ( ^u8 -- ^n )
 : CHECK-READY ( -- )
    READY @ 0= if E-COMP-STATE throw then ;
 
-public
 
 \ Seed the existing ABI's dictionary from the relocated rows of the
 \ engine image. Occurrences belong to this live instance, not to the image.
@@ -39,6 +38,8 @@ public
    n LIVE !  n LAST-ISSUED !  1 READY ! ;
 
 : OPEN ( -- ) s" " OPEN-FROM ;
+
+: BASE ( -- ^u8 ) CHECK-READY 0 ROWS ;
 
 : COUNT ( -- n )
    CHECK-READY LIVE @ ;

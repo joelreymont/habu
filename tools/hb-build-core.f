@@ -496,6 +496,19 @@ create GIT-ERR 1024 allot
    WRITE-OUT ;
 
 
+\ A portable engine starts with its own checker, before the standard
+\ package seal. It needs no native boot object. The Wasm writer keeps
+\ the full owner-built dictionary rather than stripping it to MAIN.
+: WASM-ENGINE-BODY ( -- )
+   BETWEEN STARTUP
+   s" src/arch/wasm/kernel-words.f" REQUIRE-FILE
+   s" src/arch/wasm/wasm-dictionary-kernel.f" REQUIRE-FILE
+   s" src/arch/wasm/wasm-engine.f" REQUIRE-FILE
+   ENGINE-LIB-FILES
+   SEAL-ENGINE
+   s" src/arch/wasm/wasm-engine-end.f" INCLUDE-FILE
+   WRITE-OUT ;
+
 \ A program's entry is its global MAIN; a program that defines none is
 \ rejected once it has loaded, before its entry is named.
 : ENTRY-OPEN ( -- ) s" MAIN" CHECK:ENTRY! ;
@@ -794,8 +807,10 @@ public
 \ answers when the build writes.
 : ENGINE ( [ -- str ] RTARGET:resolved-target -- )
    {: out target:RTARGET:resolved-target :}
-   target REJECT-PROGRAM-ONLY
    out OUT-Q !
+   target TARGET-WASM? if
+      s" engine" target ['] WASM-ENGINE-BODY LINK exit
+   then
    TAKE-REVISION
    true target KERNEL-BUILD  ENGINE-END!
    s" engine" target ['] ENGINE-BODY LINK ;

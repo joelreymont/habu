@@ -124,3 +124,15 @@ tokens, stack and globals in one engine while linking accepted callable
 bodies, and implement definer operations currently absent from that
 target. The UIKit interaction remains a bundled-program witness until
 that is wired to the real interpreter.
+
+`hb --load tools/hb-build.f -- --engine --target wasm -o /tmp/hb.wasm`
+now exercises the owner-built portable engine writer. It keeps the
+ordered dictionary, uses callable table slots for entry tokens, relocates
+extended names into linear memory, and retains checked facts and alias
+origins. It fails closed, without creating or replacing the output, while
+required kernel providers remain absent. In particular, dictionary
+storage and rewind do not implement the complete definition lifecycle:
+`def-open`, sealed publication and the dynamic callable table still need
+to work together before the real evaluator can execute new input in WAMR.
+The runnable iOS build above still takes a bundled program, not this
+incomplete engine output.

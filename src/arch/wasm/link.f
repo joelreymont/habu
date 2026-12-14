@@ -100,6 +100,8 @@ DATA-START PAGE-BYTES 1- + PAGE-BYTES / PAGE-BYTES * constant DATA-BYTES
 8 constant WRAPPERS                  \ the wrappers before reserve
 SCRATCH-VARIABLE RESERVES            \ 1 once RESERVE! named reserve's callee, else 0
 SCRATCH-VARIABLE RES-FN              \ that callee
+SCRATCH-VARIABLE DICT-AT             \ engine record image offset
+SCRATCH-VARIABLE DICT-U              \ engine record image length, zero for an app
 3 constant RANKS
 
 : RANK ( WLINK:origin -- n )
@@ -346,6 +348,11 @@ SCRATCH-VARIABLE WR-RES              \ (i64) -> (i64): reserve
    WPROF:STACK-BYTES WPROF:CTX-STACK-TOP CTX!
    0 WPROF:CTX-OUT-LEN CTX!
    0 WPROF:CTX-ERR-LEN CTX!
+   DICT-U @ 0<> if
+      WPROF:DATA-VA DICT-AT @ + WPROF:CTX-DICT-BASE CTX!
+      DICT-U @ WPROF:CTX-DICT-BYTES CTX!
+      NSLOTS @ FIRST-SLOT + WPROF:CTX-CODE-NEXT CTX!
+   then
    OP-I32-LOAD ALIGN-32 WPROF:CTX-OUT-CAP CTX@  OP-I32-EQZ PUT-BYTE
    OP-IF PUT-BYTE  EMPTY-TYPE PUT-BYTE
       WPROF:OUT-BASE WPROF:CTX-OUT-BASE CTX!
@@ -675,7 +682,7 @@ public
 
 : RESET ( -- )
    0 NF !  0 BODIES-U !  0 NCALLS !  0 NADDRS !  0 IMAGE-U !  0 NCELLS !  0 NSLOTS !
-   0 RESERVES !  0 NRUNS !  0 NAMES-U !  0 NNAMED ! ;
+   0 RESERVES !  0 DICT-AT !  0 DICT-U !  0 NRUNS !  0 NAMES-U !  0 NNAMED ! ;
 
 \ A body as a code entry holds it (local declarations, code, end), the lanes in and out
 \ its emission states, its frame variant and its origin; answers its handle,
@@ -778,6 +785,12 @@ public
 \ the aligned frame: ( bytes -- address ior ).
 : RESERVE! ( n -- )
    RES-FN !  1 RESERVES ! ;
+
+\ The engine's seeded record span, already reserved in the data image.
+: ENGINE-DICTIONARY! ( n n -- ) {: off:n size:n :}
+   off 0< size 0< or off IMAGE-U @ size - > or
+   off CELL 1- and 0<> or size DREC mod 0<> or if E-SPAN-RANGE throw then
+   off DICT-AT ! size DICT-U ! ;
 
 \ The module, run calling the function e.
 : LINK ( n -- str )

@@ -36,6 +36,23 @@ CAST: >DATA ( n -- ^n )
       10 /
    repeat drop ;
 
+\ The checked bodies below lower to the existing T0 intrinsics. They
+\ also give the same primitives callable slots when the engine quotes
+\ them instead of inlining them in a compiled definition.
+: DROP-CELL ( n -- ) drop ;
+: DROP-TWO ( n n -- ) 2drop ;
+: DUP-CELL ( n -- n n ) dup ;
+: SWAP-CELLS ( n n -- n n ) swap ;
+: ROT-CELLS ( n n n -- n n n ) rot ;
+: OVER-CELL ( n n -- n n n ) over ;
+: EQ-CELL ( n n -- bool ) = ;
+: ZERO-CELL ( n -- bool ) 0= ;
+: AND-CELL ( n n -- n ) and ;
+: XOR-CELL ( n n -- n ) xor ;
+: MUL-CELL ( n n -- n ) * ;
+: FETCH-CELL ( ^n -- n ) @ ;
+: FETCH-BYTE ( ^u8 -- u8 ) c@ ;
+
 public
 
 : PAGE ( -- n ) WPROF:PAGE-BYTES ;

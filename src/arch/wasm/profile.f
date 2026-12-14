@@ -63,4 +63,10 @@ PAGES-MAX PAGE-BYTES * DATA-VA - constant DATA-MAX
 88 constant CTX-ERR-BASE                  \ the current ERR's address
 96 constant CTX-ERR-CAP                   \ the current ERR's bytes, 0 before the instance's first run
 
+\ Address and byte count of the engine's relocated seed records, zero in
+\ standalone modules. The active engine copies them into its mutable owner.
+104 constant CTX-DICT-BASE
+112 constant CTX-DICT-BYTES
+120 constant CTX-CODE-NEXT     \ first unused callable-table slot
+
 ;package

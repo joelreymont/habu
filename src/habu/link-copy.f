@@ -796,4 +796,48 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    ENGINE? @ 0= if CUT-HEADER-STRINGS then
    KEEP-LIST SORT-ENTRIES ;
 
+\ A wordlist id holds only in the process that made it. An object names none:
+\ the shift probe moves no object cell by a wordlist id.
+
+\ The first id the build minted after its global and namespace.
+: FIRST-WID ( -- n ) BOOT:GLOBAL-WL  BOOT:NAMESPACE-WL negate  max 1 + ;
+
+\ Build record r names wordlist wid, which the build did not make: the target
+\ cannot number it. The linker holds no source place, so the record is unplaced.
+: BAD-WID ( n n -- )
+   {: wid:n r:n :}
+   r XREF-REC XREF-NAME$ {: name:str :}
+   s" E-LINK-WORDLIST" REJECTION:OPEN
+   s" `" REJECTION:EMIT-STR  name REJECTION:EMIT-STR
+   s" ` names wordlist " REJECTION:EMIT-STR  wid REJECTION:EMIT-N
+   s" , which the build did not make, so the target cannot number it" REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" define `" REJECTION:EMIT-STR  name REJECTION:EMIT-STR
+   s" ` in a wordlist the build makes: its global wordlist, a package it declares or one `wordlist` answers"
+   REJECTION:EMIT-STR
+   EXIT-STATUS:REJECTED REJECTION:STOP ;
+
+\ Build record r's wordlist id wid as the target numbers it.
+: WID-MAP ( n n -- n )
+   {: wid:n r:n :}
+   wid BOOT:GLOBAL-WL = if 0 exit then
+   wid BOOT:NAMESPACE-WL = if WL:NAMESPACE exit then
+   wid 0 >=  wid FIRST-DYNAMIC-WID < and if wid exit then
+   wid XREF:RETIRED-WL? if wid exit then
+   wid FIRST-WID >=  wid WIDN-CELL HOST@ < and if FIRST-DYNAMIC-WID wid + FIRST-WID - exit then
+   wid r BAD-WID ;
+
+
+\ Build record r's source when r is an alias but not of a does> clause, else -1; an owned
+\ primitive's record has a facts text, an alias none. Asked in index order from SHADOW-AT 0.
+: EXPORT-SOURCE ( n -- n )
+   {: r:n :}
+   r XREF-REC {: rec:^ :}
+   rec CK-REC-FACTS-SLOT XREF-CELL@ 0<> if -1 exit then
+   r SHADOW-ENTRY  rec XREF-WORDLIST  KIND  KIND-ALIAS <> if -1 exit then
+   r SAME-START {: src:n :}
+   src 0 < if -1 exit then
+   src 1 - XREF-DOES-COMPANION? if -1 exit then
+   src ;
+
 ;package

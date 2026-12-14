@@ -480,6 +480,19 @@ $100000000 constant MEMORY32-BYTES     \ 65536 pages of 64 KiB
    s" an image of MAX-N bytes, whose end would wrap, is rejected" T-LABEL
    [: MAX-N WLINK:DATA-SIZE! ;] E-WLINK-MEMORY TTHROWSQ ;
 
+: DICTIONARY-TEST ( -- )
+   s" the record image must be aligned, whole and in bounds" T-LABEL
+   BASE 64 WLINK:DATA-SIZE!
+   [: 1 48 WLINK:ENGINE-DICTIONARY! ;] E-SPAN-RANGE TTHROWSQ
+   [: 0 47 WLINK:ENGINE-DICTIONARY! ;] E-SPAN-RANGE TTHROWSQ
+   [: 24 48 WLINK:ENGINE-DICTIONARY! ;] E-SPAN-RANGE TTHROWSQ
+   s" the engine entry initializes dictionary and callable-slot metadata" T-LABEL
+   0 LINKED
+   3 BODY@ nip {: app-bytes:n :}
+   8 48 WLINK:ENGINE-DICTIONARY!
+   0 LINKED
+   3 BODY@ nip app-bytes > TTRUE ;
+
 public
 
 : RUN ( -- )
@@ -499,6 +512,7 @@ public
    ADDRESS-TESTS
    SLOT-TESTS
    MEMORY-TEST
+   DICTIONARY-TEST
    T-REPORT ;
 
 ;package

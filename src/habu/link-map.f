@@ -28,43 +28,12 @@ require src/arch/arm64/icode.f
 require src/habu/link-kernel.f
 require src/habu/linker.f
 require src/habu/link-band.f
+require src/habu/link-copy.f
 require src/compiler/native/shadow.f
 require src/habu/link-code.f
 
 package LINKER
 private
-
-\ A wordlist id holds only in the process that made it. An object names none:
-\ the shift probe moves no object cell by a wordlist id.
-
-\ The first id the build minted after its global and namespace.
-: FIRST-WID ( -- n ) BOOT:GLOBAL-WL  BOOT:NAMESPACE-WL negate  max 1 + ;
-
-\ Build record r names wordlist wid, which the build did not make: the target
-\ cannot number it. The linker holds no source place, so the record is unplaced.
-: BAD-WID ( n n -- )
-   {: wid:n r:n :}
-   r XREF-REC XREF-NAME$ {: name:str :}
-   s" E-LINK-WORDLIST" REJECTION:OPEN
-   s" `" REJECTION:EMIT-STR  name REJECTION:EMIT-STR
-   s" ` names wordlist " REJECTION:EMIT-STR  wid REJECTION:EMIT-N
-   s" , which the build did not make, so the target cannot number it" REJECTION:EMIT-STR
-   REJECTION:HELP
-   s" define `" REJECTION:EMIT-STR  name REJECTION:EMIT-STR
-   s" ` in a wordlist the build makes: its global wordlist, a package it declares or one `wordlist` answers"
-   REJECTION:EMIT-STR
-   EXIT-STATUS:REJECTED REJECTION:STOP ;
-
-\ Build record r's wordlist id wid as the target numbers it.
-: WID-MAP ( n n -- n )
-   {: wid:n r:n :}
-   wid BOOT:GLOBAL-WL = if 0 exit then
-   wid BOOT:NAMESPACE-WL = if WL:NAMESPACE exit then
-   wid 0 >=  wid FIRST-DYNAMIC-WID < and if wid exit then
-   wid XREF:RETIRED-WL? if wid exit then
-   wid FIRST-WID >=  wid WIDN-CELL HOST@ < and if FIRST-DYNAMIC-WID wid + FIRST-WID - exit then
-   wid r BAD-WID ;
-
 
 TYPED-VARIABLE MAP-TEXT nullable<VEC:vector<u8>>
 TYPED-VARIABLE MAP-PATH nullable<VEC:vector<u8>>

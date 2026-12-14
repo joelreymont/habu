@@ -868,6 +868,13 @@ variable BUF-U
    OP-I64-STORE ALIGN-64 0 SCELL MEM,
    SP!,  DONE, ;
 
+\ REPL recovery discards the data stack, never the pending return frame.
+: STACK-CLEAR-BODY ( -- )
+   0 U32,
+   L-CTX GET, WPROF:CTX-STACK-BASE CTX@,
+   OP-I32-STORE ALIGN-32 WPROF:CTX-STACK-TOP MEM,
+   DONE, ;
+
 : BODY$ ( -- str )  0 BUF BUF-U @ >str ;
 
 public
@@ -933,6 +940,7 @@ public
    name s" catch" STR:=CI if CATCH-BODY BODY$ true exit then
    name s" finally" STR:=CI if FINALLY-BODY BODY$ true exit then
    \ ---- depth
+   name s" stack-clear" STR:=CI if STACK-CLEAR-BODY BODY$ true exit then
    name s" depth" STR:=CI if DEPTH-BODY BODY$ true exit then
    s" " false ;
 

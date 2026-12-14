@@ -341,18 +341,6 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 
-\ Build record r's source when r is an alias but not of a does> clause, else -1; an owned
-\ primitive's record has a facts text, an alias none. Asked in index order from SHADOW-AT 0.
-: EXPORT-SOURCE ( n -- n )
-   {: r:n :}
-   r XREF-REC {: rec:^ :}
-   rec CK-REC-FACTS-SLOT XREF-CELL@ 0<> if -1 exit then
-   r SHADOW-ENTRY  rec XREF-WORDLIST  KIND  KIND-ALIAS <> if -1 exit then
-   r SAME-START {: src:n :}
-   src 0 < if -1 exit then
-   src 1 - XREF-DOES-COMPANION? if -1 exit then
-   src ;
-
 \ Build record r at target index k: [32], the facts text's offset from the image's DATA,
 \ holds in the target's, as does an export's source index. Only an engine keeps records, and it
 \ places every routine, so each copy word's steps follow its code and DNAME-COPY holds.
@@ -798,7 +786,7 @@ public
       macho OF path image WRITE-PROGRAM ENDOF
       elf OF path image WRITE-PROGRAM ENDOF
       pe OF path image WRITE-PROGRAM ENDOF
-      wasm OF path WASM:WRITE-MODULE ENDOF
+      wasm OF path ENGINE? @ WASM:WRITE-MODULE ENDOF
    ;MATCH ;
 
 ;package

@@ -1,7 +1,19 @@
 require src/arch/wasm/wasm-dictionary.f
+require src/arch/wasm/wasm-dictionary-kernel.f
 require src/habu/layout.f
 require src/habu/xref.f
 require src/lib/le.f
+
+package DICTIONARY-FIXTURE
+private
+
+EXPORT WASM-DICTIONARY:OPEN-FROM
+EXPORT WASM-DICTIONARY:COUNT
+EXPORT WASM-DICTIONARY:APPEND
+EXPORT WASM-DICTIONARY-KERNEL:NDICT!
+EXPORT WASM-DICTIONARY:LOOKUP
+EXPORT WASM-DICTIONARY:OCCURRENCE
+EXPORT WASM-DICTIONARY:RECORD
 
 DREC BUFFER: ROW
 
@@ -13,29 +25,43 @@ DREC BUFFER: ROW
    7 ROW XREF-WORDLIST-SLOT cells + LE:U64! ;
 
 : ADD ( n u8 -- )
-   MAKE-ROW ROW DREC >str WASM-DICTIONARY:APPEND . ;
+   MAKE-ROW ROW DREC >str APPEND . ;
+
+: ADD-LONG ( str -- ) {: name:str :}
+   68 68 >U8 MAKE-ROW
+   name STR:LEN DNAME-EXT or ROW XREF-FLAGS-SLOT cells + LE:U64!
+   name STR:DATA PTR>N ROW XREF-NAME-SLOT cells + LE:U64!
+   ROW DREC >str APPEND . ;
 
 : FOUND ( str n -- )
-   WASM-DICTIONARY:LOOKUP MATCH nullable
+   LOOKUP MATCH nullable
       none OF 0 . ENDOF
       some OF drop 1 . ENDOF
    ;MATCH ;
 
+public
 : MAIN ( -- )
    65 65 >U8 MAKE-ROW
-   ROW DREC >str WASM-DICTIONARY:OPEN-FROM
-   WASM-DICTIONARY:COUNT .
-   0 WASM-DICTIONARY:OCCURRENCE .
+   ROW DREC >str OPEN-FROM
+   COUNT .
+   0 OCCURRENCE .
    66 66 >U8 ADD
-   1 WASM-DICTIONARY:OCCURRENCE .
+   1 OCCURRENCE .
    s" b" 7 FOUND
    s" b" 8 FOUND
-   1 WASM-DICTIONARY:CUT
+   1 NDICT!
    s" b" 7 FOUND
-   1 WASM-DICTIONARY:OCCURRENCE .
+   1 OCCURRENCE .
    67 67 >U8 ADD
-   1 WASM-DICTIONARY:OCCURRENCE .
-   0 WASM-DICTIONARY:RECORD LE:U64@ .
-   1 WASM-DICTIONARY:RECORD LE:U64@ .
+   1 OCCURRENCE .
+   0 RECORD LE:U64@ .
+   1 RECORD LE:U64@ .
    s" a" 7 FOUND
-   s" c" 7 FOUND ;
+   s" c" 7 FOUND
+   s" extended-dictionary-name" ADD-LONG
+   s" EXTENDED-DICTIONARY-NAME" 7 FOUND
+   s" extended-dictionary" 7 FOUND ;
+
+;package
+
+: MAIN ( -- ) DICTIONARY-FIXTURE:MAIN ;

@@ -23,6 +23,7 @@ require src/habu/linker.f
 require src/habu/link-band.f
 require src/habu/link-copy.f
 require src/arch/wasm/code.f
+require src/arch/wasm/profile.f
 
 package LINKER
 private
@@ -44,6 +45,10 @@ variable REJECTED-N
 DYNAMIC-BUFFER KERNEL-HOST n         \ kernel routine r's host address
 DYNAMIC-BUFFER KERNEL-HANDLE n       \ kernel routine r's function handle
 variable KERNEL-N                    \ the kernel routines this link added
+variable DICT-OFF                    \ engine DATA offset of the first row
+variable DICT-U                      \ bytes of engine rows, not of their names
+variable DICT-END                    \ next byte for an extended name
+DREC BUFFER: DICT-ROW
 
 
 \ The end of emission e's function k: the next function's offset, or e's size.
@@ -243,14 +248,28 @@ variable KERNEL-N                    \ the kernel routines this link added
       i KERNEL-HOST @ NAME-AT  i KERNEL-HANDLE @ WLINK:NAME!
    loop ;
 
-: REJECTIONS ( -- )
+: ENGINE-REJECTIONS ( -- )
+   s" E-WASM-NO-KERNEL-WORD" REJECTION:OPEN
+   s" the portable engine has unresolved kernel providers" REJECTION:EMIT-STR
+   REJECTED-N @ 0 ?do
+      s" missing" REJECTION:NOTE
+      i REJECTED @ NAME-AT {: name:str :}
+      name STR:LEN 0= if i REJECTED @ REJECTION:EMIT-N else
+         96 REJECTION:EMIT1 name REJECTION:EMIT-STR 96 REJECTION:EMIT1
+      then
+   loop
+   REJECTION:HELP
+   s" add the missing portable providers before publishing the engine image" REJECTION:EMIT-STR
+   EXIT-STATUS:REJECTED REJECTION:STOP ;
+
+: REJECTIONS ( bool -- ) {: engine:bool :}
    REJECTED-N @ 0= if exit then
+   engine if ENGINE-REJECTIONS then
    REJECTED-N @ 0 ?do
       i REJECTED @ REJECTED.
       i 1+ REJECTED-N @ < if REJECTION:KEEP then
    loop
    EXIT-STATUS:REJECTED REJECTION:STOP ;
-
 
 \ Every placed emission's functions, in emission order, before any site is read.
 : EMISSIONS+ ( -- )
@@ -277,32 +296,94 @@ variable KERNEL-N                    \ the kernel routines this link added
    {: from:n to:n :}
    from COPY-AT  to from -  >str  from WLINK:DATA-BYTES! ;
 
-\ Sizes WLINK's image and hands it the copy's touched pages; the copy is a
-\ fresh anonymous mapping, as the image is.
-: IMAGE+ ( -- )
+\ Seed rows have the same fields as the native record. Wasm function
+\ handles relocate through CALLEE and SLOT; the link never copies a host
+\ code address or extended-name pointer. Checked facts already live in
+\ engine DATA, and exported facts share their originating row.
+: DICT-NAMES ( -- n )
+   0 ndict@ FIRST-REC @ ?do
+      i XREF-REC {: row:^ :}
+      row XREF-FLAGS DNAME-EXT and 0<> if row XREF-NAME$ STR:LEN + then
+   loop ;
+
+: DICT-CELL! ( n n -- ) {: value:n cell:n :}
+   value DICT-ROW cell cells + LE:U64! ;
+
+: DICT-NAME+ ( ^n -- ) {: row:^ :}
+   row XREF-FLAGS DNAME-EXT and 0= if
+      row XREF-NAME-SLOT XREF-CELL@ XREF-NAME-SLOT DICT-CELL! exit
+   then
+   row XREF-NAME$ {: name:str :}
+   DICT-END @ {: off:n :}
+   name off WLINK:DATA-BYTES!
+   off WPROF:DATA-VA + XREF-NAME-SLOT DICT-CELL!
+   name STR:LEN DICT-END +! ;
+
+: DICT-RECORD+ ( n -- )
+   {: r:n :}
+   r XREF-REC {: row:^ :}
+   row XREF-WORDLIST {: wid:n :}
+   wid XREF:PACKAGE-WL? if
+      row XREF-PKG-PUBLIC r WID-MAP XREF-START-SLOT DICT-CELL!
+      row XREF-PKG-PRIVATE r WID-MAP XREF-LEN-SLOT DICT-CELL!
+      row XREF-FLAGS XREF-FLAGS-SLOT DICT-CELL!
+      row CK-REC-FACTS-SLOT XREF-CELL@ CK-REC-FACTS-SLOT DICT-CELL!
+   else
+      row XREF-START {: entry:n :}
+      entry 0<> if entry CALLEE dup 0 >= if SLOT else drop 0 then else 0 then
+      XREF-START-SLOT DICT-CELL!
+      \ Wasm slots do not have machine byte spans, native copy trailers or
+      \ quotation tables after code. The checked facts are unchanged.
+      0 XREF-LEN-SLOT DICT-CELL!
+      row XREF-FLAGS DNAME-UNITS DNAME-COPY or invert and XREF-FLAGS-SLOT DICT-CELL!
+      r EXPORT-SOURCE {: src:n :}
+      src 0 >= if -1 src FIRST-REC @ - -
+      else row CK-REC-FACTS-SLOT XREF-CELL@ then CK-REC-FACTS-SLOT DICT-CELL!
+   then
+   row DICT-NAME+
+   wid r WID-MAP XREF-WORDLIST-SLOT DICT-CELL!
+   DICT-ROW DREC >str DICT-OFF @ r FIRST-REC @ - DREC * + WLINK:DATA-BYTES! ;
+
+: DICT-PUBLISH ( -- )
+   DICT-OFF @ DICT-U @ WLINK:ENGINE-DICTIONARY!
+   0 SHADOW-AT !
+   ndict@ FIRST-REC @ ?do i DICT-RECORD+ loop
+   WIDN-CELL 0 FIRST-DYNAMIC-WID WIDN-CELL HOST@ + FIRST-WID - WLINK:DATA-CELL+
+   POLICY-NDICT-CELL 0 DICT-U @ DREC / WLINK:DATA-CELL+
+   DP-CELL NEMIT:ADDR-DATA DICT-END @ CELL 1- + -8 and WLINK:DATA-CELL+ ;
+
+\ Sizes WLINK's DATA, including the engine's relocated record image if
+\ present, then hands it the touched pages of the link copy.
+: IMAGE+ ( bool -- ) {: engine:bool :}
    DATA-IMAGE-LEN {: u:n :}
-   u WLINK:DATA-SIZE!
+   engine if
+      u CELL 1- + -8 and DICT-OFF !
+      ndict@ FIRST-REC @ - DREC * DICT-U !
+      DICT-OFF @ DICT-U @ + DICT-END !
+      DICT-END @ DICT-NAMES + CELL 1- + -8 and
+   else u then WLINK:DATA-SIZE!
    HEAP:ALLOCATOR 0 [type] n VEC:NEW {: v:^ :}
    [: 0 COPY-AT u v OS-MEMORY:TOUCHED+
       v VEC:COUNT 0 ?do  v i VEC:AT @  v i 1+ VEC:AT @  RUN-BYTES  2 +loop ;]
-   [: v VEC:DELETE ;] finally ;
+   [: v VEC:DELETE ;] finally
+   engine if DICT-PUBLISH then ;
 
 public
 
 \ Link the open space's stripped program into one Wasm module at the path, its reserve
 \ calling map-anon; the header's DP, bounds and heap start stay as the copy holds them.
-: WRITE-MODULE ( str -- )
-   {: path:str :}
+: WRITE-MODULE ( str bool -- )
+   {: path:str engine:bool :}
    false GOING
    APP-ENTRY:XT-CELL SPACE-AT @ {: entry:n :}
-   ROUTINES REACH-DATA
+   ROUTINES engine if REACH-ALL else REACH-DATA then
    EMISSIONS+
    DATA+
    entry CALLEE {: h:n :}
    s" map-anon" NAMED-ENTRY KERNEL-FUNCTION WLINK:RESERVE!
-   REJECTIONS
    WASM-NAMES? @ if NAMES+ then
-   IMAGE+
+   engine IMAGE+
+   engine REJECTIONS
    path  h WLINK:LINK  FS:ATOMIC-WRITE-FILE ;
 
 ;package
