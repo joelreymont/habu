@@ -75,19 +75,19 @@ STRUCTURE need DERIVE addr
    FIELD next nullable<need>
 ;STRUCTURE
 \ A rel's open text lies in a chunk of its texts, none when empty; it has a
-\ tail only for a piece, copies, a need, a view or a mark.
+\ tail only for a piece, a need, a view or a mark.
 STRUCTURE rel DERIVE addr
    FIELD open str
    FIELD texts ^texts
    FIELD tail nullable<tail>
+   FIELD copies n
 ;STRUCTURE
-\ A rel's pieces, its copies, its needs, newest first, its digest, which is 0
+\ A rel's pieces, its needs, newest first, its digest, which is 0
 \ until taken, and its marks, those set on it or a rel appended to it: bits
 \ 1 selects, 2 aggregate, 4 opens.
 STRUCTURE tail DERIVE addr
    FIELD first nullable<piece>
    FIELD last nullable<piece>
-   FIELD copies n
    FIELD needs nullable<need>
    FIELD digest n
    FIELD marks u8
@@ -201,10 +201,9 @@ STRUCTURE ctes DERIVE addr
    {: ts:^ :}
    ts TEXTS-AL @ [type] rel ALLOC:NEW {: r:^ :}
    s" " r REL-OPEN ! ts r REL-TEXTS !
-   NULLABLE:NONE r REL-TAIL ! r ;
+   NULLABLE:NONE r REL-TAIL ! 0 r REL-COPIES ! r ;
 
-\ The rel's tail, made with no piece, copies, need or digest when it has
-\ none.
+\ The rel's tail, made with no piece, need or digest when it has none.
 : TAIL ( ^rel -- ^tail )
    {: r:^ :}
    r REL-TAIL @ MATCH nullable
@@ -227,23 +226,11 @@ STRUCTURE ctes DERIVE addr
       some OF TAIL-LAST @ ENDOF
    ;MATCH ;
 
-: REL-COPIES@ ( ^rel -- n )
-   REL-TAIL @ MATCH nullable
-      none OF 0 ENDOF
-      some OF TAIL-COPIES @ ENDOF
-   ;MATCH ;
+: REL-COPIES@ ( ^rel -- n ) REL-COPIES @ ;
 
-: REL-COPIES! ( n ^rel -- )
-   {: k:n r:^ :}
-   r REL-TAIL @ MATCH nullable
-      none OF k 0<> if k r TAIL TAIL-COPIES ! then ENDOF
-      some OF k swap TAIL-COPIES ! ENDOF
-   ;MATCH ;
+: REL-COPIES! ( n ^rel -- ) REL-COPIES ! ;
 
-: +COPIES ( n ^rel -- )
-   {: k:n r:^ :}
-   k 0= if exit then
-   k r TAIL TAIL-COPIES +! ;
+: +COPIES ( n ^rel -- ) REL-COPIES +! ;
 
 : REL-NEEDS@ ( ^rel -- nullable<need> )
    REL-TAIL @ MATCH nullable
@@ -433,7 +420,8 @@ STRUCTURE ctes DERIVE addr
 
 \ Empties the lasting child and gives it the text.
 : REFILL ( ^rel str -- )
-   {: r:^ t:str :} NULLABLE:NONE r REL-TAIL ! r CLEAR-OPEN r t +TEXT ;
+   {: r:^ t:str :}
+   NULLABLE:NONE r REL-TAIL ! 0 r REL-COPIES ! r CLEAR-OPEN r t +TEXT ;
 
 \ The piece after p in the rel's text, none after its last, which a view's
 \ next may pass.
@@ -565,7 +553,7 @@ STRUCTURE ctes DERIVE addr
 : +SPAN ( ^rel ^rel nullable<piece> nullable<piece> n nullable<need> -- )
    {: r:^ c:^ p q k:n needs :}
    c REL-TEXTS @ NEW-REL {: v:^ :} v TAIL {: tl:^ :}
-   p tl TAIL-FIRST ! q tl TAIL-LAST ! k tl TAIL-COPIES !
+   p tl TAIL-FIRST ! q tl TAIL-LAST ! k v REL-COPIES !
    needs tl TAIL-NEEDS !
    r v NULLABLE:SOME END-OPEN ;
 
