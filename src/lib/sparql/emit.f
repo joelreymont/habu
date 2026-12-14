@@ -707,6 +707,7 @@ private
    INDEXES plan PLAN-FRESH !  NULLABLE:NONE plan PLAN-LATER !
    al NEW-CURSORS plan PLAN-CURSORS !
    al 0 [type] level VEC:NEW plan PLAN-LEVELS !  0 plan PLAN-STEPS !
+   al 0 [type] screen VEC:NEW plan PLAN-SCREENS !  -1 plan PLAN-OWNER !
    al 0 [type] nullable<VEC:vector<n>> VEC:NEW plan PLAN-AFTERS !
    -1 plan PLAN-WHOLE !
    NULLABLE:NONE plan PLAN-LOWER !  NULLABLE:NONE plan PLAN-UPPER !

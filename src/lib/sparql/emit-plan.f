@@ -375,6 +375,7 @@ STRUCTURE branches DERIVE addr
    FIELD screened bool
    \ The last level it may be pulled up through, which its screen marks.
    FIELD level u32
+   FIELD screen n  \ its union's record in the plan's screens, else -1
 ;STRUCTURE
 
 \ rows are none until the first is kept; branches are none unless its
@@ -488,6 +489,13 @@ STRUCTURE item DERIVE addr
    FIELD listed bool  \ live holds LIVE-RECS's answer
 ;STRUCTURE
 ;MUTUAL
+
+\ A union item's screen record.
+STRUCTURE screen DERIVE addr
+   \ The record of the union whose arms enclose this one, -1 for none.
+   FIELD owner n
+   FIELD arms n  \ the union's arm count once known, else 0
+;STRUCTURE
 
 \ An alias's `lookup` joins: the keys joined into from's FROM so far. A
 \ NULL-PTR ^joins reads a `lookup` by a scalar subquery.
@@ -1100,6 +1108,11 @@ STRUCTURE plan DERIVE addr
    \ The innermost EXISTS's gates on its outer bindings; none outside an
    \ EXISTS or where it records none.
    FIELD outer-gates nullable<VEC:vector<outer-gate>>
+   \ The union items' screen records, by the order opened; an EXISTS or MINUS
+   \ body's are cut when it ends.
+   FIELD screens ^VEC:vector<screen>
+   \ The record of the union whose arms compile now, -1 outside any.
+   FIELD owner n
    FIELD subplans n  \ the EXISTS calls written as subqueries
    FIELD scope nullable<layer>
    FIELD outer nullable<layer>  \ the substitution, none outside EXISTS

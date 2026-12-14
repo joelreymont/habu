@@ -412,6 +412,7 @@ STRUCTURE leaf DERIVE addr
    plan al c BRANCH-SOURCE-ITEM NEW-BRANCHES {: d:^ :}
    b BRANCHES-SCREENED @ d BRANCHES-SCREENED !
    b BRANCHES-LEVEL @ d BRANCHES-LEVEL !
+   b BRANCHES-SCREEN @ d BRANCHES-SCREEN !
    d NULLABLE:SOME c ITEM-BRANCHES ! cols d BRANCHES-COLUMNS !
    al b d COPY-MET d ;
 
@@ -448,7 +449,8 @@ STRUCTURE leaf DERIVE addr
                al b BRANCHES-COLUMNS @ COPY-LIST d BRANCHES-COLUMNS !
                al b d COPY-MET  b BRANCHES-ONCE @ d BRANCHES-ONCE !
                b BRANCHES-SCREENED @ d BRANCHES-SCREENED !
-               b BRANCHES-LEVEL @ d BRANCHES-LEVEL !  d
+               b BRANCHES-LEVEL @ d BRANCHES-LEVEL !
+               b BRANCHES-SCREEN @ d BRANCHES-SCREEN !  d
             ENDOF
             item OF {: u:^ :} plan al b u COPY-SOURCE-UNION ENDOF
          ;MATCH NULLABLE:SOME
@@ -899,13 +901,16 @@ STRUCTURE leaf DERIVE addr
    loop ;
 
 \ The node's branches, none statically empty, as the item's branches and their
-\ UNION ALL's columns; with exact, its leaves' probes: it may join by arms.
-: UNION-CHILD ( ^plan ^VEC:vector<item> n ^VEC:vector<relation> bool -- )
-   {: plan items:^ node:n branches:^ exact:bool :}
+\ UNION ALL's columns, its screen record k's arms; with exact, its leaves'
+\ probes: it may join by arms.
+: UNION-CHILD ( ^plan ^VEC:vector<item> n ^VEC:vector<relation> bool n -- )
+   {: plan items:^ node:n branches:^ exact:bool k:n :}
    branches VEC:COUNT 0= if
       plan items node plan NEW-SQL plan 0 NEW-BINDINGS 0 true CHILD-ITEM exit
    then plan items node NULL-PTR plan branches COLUMNS 1 false CHILD-ITEM
+   branches VEC:COUNT plan PLAN-SCREENS @ k VEC:AT SCREEN-ARMS !
    plan plan AL branches BRANCH-SOURCE-KEPT NEW-BRANCHES {: b:^ :}
+   k b BRANCHES-SCREEN !
    items dup VEC:COUNT 1- VEC:AT {: it:^ :} b NULLABLE:SOME it ITEM-BRANCHES !
    exact if plan it branches LEAF-PROBES then ;
 
@@ -2728,9 +2733,11 @@ STRUCTURE leaf DERIVE addr
    u REGION-ALLOCATOR plan PLAN-AL ! u NULLABLE:SOME plan PLAN-REGION !
    plan AL 0 [type] relation VEC:NEW {: branches:^ :}
    plan TABLE-MARK {: reads:n added:n :}
+   plan OPEN-SCREEN {: k:n :}  plan PLAN-OWNER @ {: owner:n :}
+   k plan PLAN-OWNER !
    plan branches node items plan 0 WHOLE-WHERE? +CHAIN
-   arms plan TOP-LEVEL LEVEL-ARMS !
-   plan items at branches exact UNION-CHILD
+   arms plan TOP-LEVEL LEVEL-ARMS !  owner plan PLAN-OWNER !
+   plan items at branches exact k UNION-CHILD
    al plan PLAN-AL ! enclosing plan PLAN-REGION !
    plan items reads added plan node PLAIN-PATTERN? +TABLE-READS ;
 
@@ -2747,10 +2754,13 @@ STRUCTURE leaf DERIVE addr
    state state node NODE-A@ VARIABLE?
    if plan picks WHOLE-WHERE? else false then {: tables:bool :}
    plan TABLE-MARK {: reads:n added:n :}
+   plan OPEN-SCREEN {: k:n :}  plan PLAN-OWNER @ {: owner:n :}
+   k plan PLAN-OWNER !
    plan node picks
    [: tables if plan branches group items NULLABLE:SOME +REGION-GROUP
       else plan branches group items false +CHAIN then ;] EACH-GRAPH
-   plan items node branches exact UNION-CHILD
+   owner plan PLAN-OWNER !
+   plan items node branches exact k UNION-CHILD
    al plan PLAN-AL ! enclosing plan PLAN-REGION !
    plan items reads added plan node PLAIN-PATTERN? +TABLE-READS ;
 

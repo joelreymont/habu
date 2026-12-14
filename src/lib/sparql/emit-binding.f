@@ -403,7 +403,8 @@ private
    src b BRANCHES-SOURCE ! NULLABLE:NONE b BRANCHES-COLUMNS !
    NULLABLE:NONE b BRANCHES-JOINED ! NULLABLE:NONE b BRANCHES-MEETS !
    false b BRANCHES-ONCE !  plan SCREEN-LEVEL {: k:n :}
-   k 0< 0= b BRANCHES-SCREENED !  k 0 max >U32 b BRANCHES-LEVEL !  b ;
+   k 0< 0= b BRANCHES-SCREENED !  k 0 max >U32 b BRANCHES-LEVEL !
+   -1 b BRANCHES-SCREEN !  b ;
 
 : RELATION-OF ( ^plan ^rel ^clause ^VEC:vector<binding>
       -- ^relation )
@@ -1952,6 +1953,13 @@ ENUM meet-case
    {: plan k:n meets:bool :}
    plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
    true l LEVEL-SCREENED !  meets 0= if true l LEVEL-UNMET ! then ;
+
+\ Pushes a screen record of the union whose arms compile now; answers its
+\ index.
+: OPEN-SCREEN ( ^plan -- n )
+   {: plan :}
+   plan PLAN-SCREENS @ {: ss:^ :} ss VEC:PUSH {: s:^ :}
+   plan PLAN-OWNER @ s SCREEN-OWNER !  0 s SCREEN-ARMS !  ss VEC:COUNT 1- ;
 
 \ Opens a union's subquery with the WITH that screens it, where SCREEN-LEVEL
 \ has a level; meets: the union meets the row.

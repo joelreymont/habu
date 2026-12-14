@@ -1598,10 +1598,13 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    plan PLAN-FILTERING @ {: level :}  NULLABLE:NONE plan PLAN-FILTERING !
    plan TABLE-MARK {: reads:n added:n :} plan PLAN-NEST-READS @ {: nested:n :}
    plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
+   plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
+   plan PLAN-OWNER @ {: owner:n :}
    plan EDGE-MINUS node NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    plan TREE group TESTS? plan TOP-LEVEL LEVEL-TESTED !
    plan group before NULLABLE:SOME CLOSED {: g:^ :}
    plan POP-LEVEL
+   plan PLAN-SCREENS @ screens VEC:RESIZE-N  owner plan PLAN-OWNER !
    plan PLAN-UNJOINED @ {: holds:bool :}
    \ ITEM-READS: the group's reads, or 0 where its fold appended a CTE.
    plan ADDED-CTES added = if plan PLAN-READS @ reads - else 0 then
@@ -5584,6 +5587,8 @@ STRUCTURE split DERIVE addr
    plan PLAN-SUBPLANS @ {: counted:n :}
    plan TREE call OP-NOT-EXISTS OP? {: negated:bool :}
    plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
+   plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
+   plan PLAN-OWNER @ {: owner:n :}
    plan PLAN-FILTERING @ {: level :}  NULLABLE:NONE plan PLAN-FILTERING !
    plan PLAN-MERGING @ {: merging:n :}  group plan PLAN-MERGING !
    plan NESTED-REGION {: a:^ :}
@@ -5615,6 +5620,7 @@ STRUCTURE split DERIVE addr
    plan TOP-LEVEL LEVEL-SCREENED @ {: screened:bool :}
    plan TOP-LEVEL LEVEL-UNMET @ {: unmet:bool :}
    plan POP-LEVEL  level plan PLAN-FILTERING !  merging plan PLAN-MERGING !
+   plan PLAN-SCREENS @ screens VEC:RESIZE-N  owner plan PLAN-OWNER !
    plan outer binders base POP-OUTER was-home plan PLAN-HOME !
    plan PLAN-OUTER-GATES @ {: recs :} was-gates plan PLAN-OUTER-GATES !
    plan PLAN-READS @ {: compiled:n :} compiled reads - {: body:n :}
