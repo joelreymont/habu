@@ -2516,6 +2516,24 @@ private
    screen SCREEN-TEXT STR:STARTS-WITH? TTRUE
    screen s"  OFFSET 0)" STR:COUNT-SUB 0 T= ;
 
+\ A screened MINUS level's union a sibling's column meets meets it in its arms;
+\ the sibling's union meets the outer row outside its own arms.
+: TEST-MINUS-SIBLING ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" a screened MINUS level's union meets its sibling in its arms" T-LABEL
+   s" SELECT ?s ?o WHERE { VALUES ?s { <urn:n:1> <urn:n:2> } ?s <urn:b> ?o MINUS { ?o <urn:a> ?m . ?m <urn:v> ?v FILTER EXISTS { ?x <urn:e> ?v } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" CROSS JOIN LATERAL (" PARENS-AFTER {: arms:str :}
+   arms s" FROM f.b AS u WHERE u.s = " STR:COUNT-SUB 1 T=
+   arms s" u.s = " STR:COUNT-SUB 2 T=
+   text s" f.a AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM f.q AS u WHERE u.p = f.id("
+   STR:COUNT-SUB 1 T=
+   \ The meets between tables name their aliases' numbers.
+   text s" t6.v2 = t7.v2" STR:COUNT-SUB 0 T=
+   text s" ) AS t7 WHERE t6.v1 = t5.v1 AND EXISTS (" STR:COUNT-SUB 1 T= ;
+
 \ An OPTIONAL two deep in a sibling after an OPTIONAL with a BIND: lower marks
 \ carried to the sibling hold the outer BIND's read of ?x7: its scans keep it.
 : TEST-SIBLING-NEST ( ^ARENA:arena ^VEC:vector<u8> -- )
@@ -3018,6 +3036,7 @@ private
    arena sql TEST-TESTED-EDGE
    arena sql TEST-SCREENS
    arena sql TEST-PROBED-FENCE
+   arena sql TEST-MINUS-SIBLING
    arena sql TEST-SIBLING-NEST
    arena sql TEST-MINUS-MEET
    arena sql TEST-MINUS-WALK

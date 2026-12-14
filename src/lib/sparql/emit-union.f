@@ -1305,6 +1305,17 @@ STRUCTURE from-run DERIVE addr
    plan WORK-AL [type] layer ALLOC:NEW {: l:^ :}
    bs l LAYER-BINDINGS ! plan PLAN-OUTER @ l LAYER-UNDER ! l NULLABLE:SOME ;
 
+\ Whether a union at a screened MINUS level meets a column an earlier item of
+\ its group binds: a screened union takes no join clause, so its arms meet it.
+: SCREENED-MINUS? ( ^plan ^VEC:vector<binding> ^relation -- bool )
+   {: plan cols:^ group:^ :}
+   plan SCREEN-LEVEL 0< if false exit then
+   plan PLAN-LEVELS @ plan MARKER VEC:AT LEVEL-KIND @
+   EDGE-MINUS EDGE-EQ 0= if false exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan cols group MET-LAYER NULLABLE:SOME?
+   work mark ARENA:CUT ;
+
 \ The substitution's maybe bindings of cols' variables the group does not
 \ bind, which a kept level's arms leave to JOIN-LATERAL; none where none is.
 : HELD ( ^plan ^VEC:vector<binding> ^relation
@@ -1662,7 +1673,9 @@ STRUCTURE from-run DERIVE addr
    ;MATCH
    \ An arm meeting the outer row stops PostgreSQL joining an EXISTS and is
    \ scanned per row under a MINUS: joined, t's branches meet no substitution.
-   plan true EXISTS-LEVEL? {: joined:bool :}
+   \ A union a sibling meets at a screened MINUS level is kept instead.
+   plan cols group SCREENED-MINUS? {: screened:bool :}
+   plan true EXISTS-LEVEL? screened 0= and {: joined:bool :}
    \ A semi join scans an arm with a WHERE whole per row; PostgreSQL, with no
    \ statistics for a union's columns, misjudges a probe of one without.
    plan MARKER {: k:n :}
@@ -1674,7 +1687,7 @@ STRUCTURE from-run DERIVE addr
       plan it cols group ARM-PROBED? and
    else false then {: flat:bool :}
    rows flat or {: ok:bool :}
-   plan false EXISTS-LEVEL? {: kept:bool :}
+   plan false EXISTS-LEVEL? screened or {: kept:bool :}
    plan NEW-SQL {: t:^ :}
    kept plan STEPS-PROBED? or early 0= and {: meets:bool :}
    joined kept 0= and meets 0= and
