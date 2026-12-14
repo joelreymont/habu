@@ -332,7 +332,7 @@ s" TDLIN-NIP ( tdlin<tdown> n -- n ) nip" CHECK-QUIET-CANDIDATE! 0 T=
 s" TDLIN-2DROP ( tdlin<tdown> n -- ) 2drop" CHECK-QUIET-CANDIDATE! 0 T=
 s" TDLIN-LOCAL ( tdlin<tdown> -- ) {: x :} x drop" CHECK-QUIET-CANDIDATE! 0 T=
 \ Move-class relaxation: a count-preserving move (>r r>) of a resolved linear
-\ bundle conserves the count (LIN-CHECK before=after) and certifies; copy/drop
+\ bundle conserves the count (before=after) and certifies; copy/drop
 \ above reject. An OPEN-arg layout moves and copies; a caller that binds the arg
 \ linear is rejected at the call by the linear count.
 s" TDLIN-TOR ( tdlin<tdown> -- tdlin<tdown> ) >r r>" CHECK-QUIET-CANDIDATE! -1 T=

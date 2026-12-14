@@ -49,7 +49,7 @@ s" A9=" type s" C9 ( ltok -- lqp<ltok,ltok> ) LQP:MAKE LQPID" CHECK-QUIET-CANDID
 cr
 
 \ Move-class transports (swap/rot/-rot/2swap, >r/2>r round trips) move the whole
-\ M+1-cell group (XG-READ-HID), so LIN-CHECK sees the count conserved and
+\ M+1-cell group (XG-READ-HID), so the linear count is conserved and
 \ certifies.
 s" M1=" type s" M1 ( lq2<ltok,n> n -- n lq2<ltok,n> ) swap" CHECK-QUIET-CANDIDATE! -1 T=
 s" M2=" type s" M2 ( lq2<ltok,n> n n -- n n lq2<ltok,n> ) rot" CHECK-QUIET-CANDIDATE! -1 T=
@@ -66,7 +66,7 @@ s" MR2=" type s" MR2 ( lq2<ltok,n> -- ) >r" CHECK-QUIET-CANDIDATE! 0 T=
 cr
 
 \ Copy-class words (dup/over/tuck/2dup, r@/2r@) raise the count and drop-class
-\ words (drop/nip/2drop) lower it, so LIN-CHECK rejects them.
+\ words (drop/nip/2drop) lower it, so the linear count rejects them.
 s" R1=" type s" B1 ( lq2<ltok,n> -- lq2<ltok,n> lq2<ltok,n> ) dup" CHECK-QUIET-CANDIDATE! 0 T=
 s" R2=" type s" B2 ( lq2<ltok,n> -- ) drop" CHECK-QUIET-CANDIDATE! 0 T=
 s" R3=" type s" B3 ( lq2<ltok,n> -- )" CHECK-QUIET-CANDIDATE! 0 T=

@@ -9951,7 +9951,7 @@ PTR-VARIABLE TBASE  variable TBLEN  variable TI  variable TSTART
 : LIN-TOTAL ( n n -- n )
    LIN-ROW-COUNT swap LIN-ROW-COUNT + ;
 
-\ A step's data and return rows before it runs, for LIN-DELTA.
+\ A step's data and return rows before it runs, for LIN-DELTA-CUT.
 : LIN-SNAPSHOT ( -- n n )
    DCUR @ RCUR @ ;
 
@@ -10257,18 +10257,15 @@ variable QDEPTH
    REPEAT drop ;
 
 \ Linear values a step made (above 0) or lost (below 0) since rows pre and rpre,
-\ both counted now: the step's bindings may show linear values pre already held.
-: LIN-DELTA ( n n -- n ) {: pre:n rpre:n :}
-   DCUR @ RCUR @ LIN-TOTAL  pre rpre LIN-TOTAL - ;
-
-\ LIN-DELTA of a step whose data row shares pre's cells below node cut: those
-\ count the same in both rows.
+\ counted above node cut, below which its data row shares pre's cells: the
+\ step's bindings may show linear values pre already held.
 : LIN-DELTA-ABOVE ( n n n -- n ) {: pre:n rpre:n cut:n :}
    cut R-RES {: c:n :}
    DCUR @ c LIN-ROW-ABOVE  pre c LIN-ROW-ABOVE -
    RCUR @ LIN-ROW-COUNT +  rpre LIN-ROW-COUNT - ;
 
-\ LIN-DELTA of a step whose rows share pre's cells below dcut and rpre's below rcut.
+\ LIN-DELTA-ABOVE of a step whose rows share pre's cells below dcut and rpre's
+\ below rcut.
 : LIN-DELTA-CUT ( n n n n -- n ) {: pre:n rpre:n dcut:n rcut:n :}
    dcut R-RES {: dc:n :}  rcut R-RES {: rc:n :}
    DCUR @ dc LIN-ROW-ABOVE  pre dc LIN-ROW-ABOVE -
@@ -10281,9 +10278,6 @@ variable QDEPTH
    LIN-TAINT-HIT? IF 0 OK ! EXIT THEN
    delta 0 > IF MD-LINEAR-COPY ELSE MD-LINEAR-DROP THEN MDIAG!
    0 OK ! ;
-
-: LIN-CHECK ( n n -- )
-   LIN-DELTA LIN-REJECT ;
 
 \ A C2 rejection names one logical value, even when its machine row contains
 \ hidden fields. Catch's stale wrapper remains visible around that value.
@@ -28217,7 +28211,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    #LOC @ 1 + #LOC ! ;
 
 \ Linear values may not launder through locals: a local reference re-pushes its
-\ binding outside LIN-SNAPSHOT/LIN-CHECK, so two references would duplicate and
+\ binding outside LIN-SNAPSHOT/LIN-REJECT, so two references would duplicate and
 \ an unreferenced local would leak.
 : LIN-LOCAL-REJECT ( -- )  0 OK !  -1 FAILSET !  -1 LINLOCBAD ! ;
 
@@ -29781,11 +29775,14 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
         window CWIN-DOUT-TERMS @ CWIN-KEPT @ ARGS-RETURN
         RCUR @ CWIN-ROUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS RCUR !
         \ A fit run that kept its tails leaves both rows below them as they were;
-        \ ROW-RUN-CUT copies the data row whole.
+        \ otherwise each row is the same nodes below where it meets its pre-run row.
         OK @  RSEXEC-EXP @ 0=  and IF
            kept  miss 0= and  dopen 0= and IF
               bef rbef dtail rtail LIN-DELTA-CUT LIN-REJECT
-           ELSE bef rbef LIN-CHECK THEN
+           ELSE
+              bef rbef  bef DCUR @ ROW-COMMON  rbef RCUR @ ROW-COMMON
+              LIN-DELTA-CUT LIN-REJECT
+           THEN
         THEN
      THEN
    ELSE QTT @ TAG T-VAR =  QTT @ OPAQUE-XT? or IF
