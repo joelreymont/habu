@@ -1584,25 +1584,6 @@ STRUCTURE chain DERIVE addr
    out s" (WITH t0 AS (SELECT 1) SELECT * FROM " +SQL
    t out alias +AS-OF out s" )" +SQL out ;
 
-\ Whether the group holds a FILTER that PostgreSQL pushes into a union's arms:
-\ over cols and names each outer row binds, calling nothing volatile nor EXISTS.
-: PUSHES? ( ^plan ^VEC:vector<binding> -- bool )
-   {: plan cols:^ :}
-   plan GROUP-FILTERS MATCH nullable none OF false exit ENDOF some OF ENDOF
-   ;MATCH {: fs:^ :}
-   plan TREE {: state :}
-   state VAR-COUNT 1+ {: len:n :}
-   plan WORK-AL len ALLOC:BYTES drop {: names:^ :}
-   len 0 ?do 1 names i + c! loop
-   plan names 0 SUBSTITUTED-NAMES!
-   fs VEC:COUNT 0 ?do
-      fs i VEC:AT @ {: f:n :}
-      plan cols names f EARLY-OVER? if
-         false state state f NODE-A@ [: EXISTS-LEAF ;] WALK
-         0= if true unloop exit then
-      then
-   loop false ;
-
 \ t past OFFSET 0, testing its ok inside where ok: PostgreSQL neither pulls it
 \ up nor pushes in a FILTER, which in arms an index reads only cuts estimates.
 : FENCED ( ^plan ^rel str bool n -- ^rel )
@@ -1650,13 +1631,13 @@ STRUCTURE chain DERIVE addr
 
 \ Joins t into r as JOIN-TABLE does, gated against held too, and tests t's ok
 \ where ok. many: two arms or more; select: a sub-SELECT; nests: holding one;
-\ probed: its arms read by index already: screened, or fenced to keep out a
-\ FILTER PostgreSQL would push in.
+\ probed: its arms read by index already: screened, or fenced where pushes,
+\ a FILTER PostgreSQL would push in.
 : JOIN-LATERAL ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
       ^VEC:vector<bool> nullable<layer> nullable<VEC:vector<binding>> bool bool
-      bool bool bool bool -- str )
+      bool bool bool bool bool -- str )
    {: plan t:^ once:bool cols:^ n:n r:^ reads:n ix:^ met held outer:bool
-      many:bool ok:bool select:bool nests:bool probed:bool :}
+      many:bool ok:bool select:bool nests:bool probed:bool pushes:bool :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    \ A CTE's name comes before every alias its join takes.
    once if plan NAMING-ALIAS else s" " then {: name:str :}
@@ -1676,8 +1657,7 @@ STRUCTURE chain DERIVE addr
    {: gates:^ :}
    plan SCREEN-LEVEL {: level:n :}
    many level 0< 0= probed or and {: fence:bool :}
-   gates VEC:COUNT 0= many and probed and
-   if plan cols PUSHES? else false then {: fenced:bool :}
+   gates VEC:COUNT 0= many and probed and pushes and {: fenced:bool :}
    gates VEC:COUNT 0= if
       fenced if plan t alias ok level FENCED
       else fence if plan t alias level SCREENED else t then then {: f:^ :}
@@ -1728,7 +1708,7 @@ STRUCTURE chain DERIVE addr
 \ item's stay for late folds.
 : JOIN-TABLE ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
       ^VEC:vector<bool> -- str )
-   NULLABLE:NONE NULLABLE:NONE false false false false false false
+   NULLABLE:NONE NULLABLE:NONE false false false false false false false
    JOIN-LATERAL ;
 
 \ Whether the substitution binds the variable of one of cols.

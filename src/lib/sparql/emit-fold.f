@@ -465,7 +465,7 @@ private
    it ITEM-WHOLE @ if true r RELATION-WHOLE! then
    plan it ITEM-TABLE @ false cols it -1 ITEM-MOST r reads
    plan it cols reads INDEXED NULLABLE:NONE NULLABLE:NONE
-   false false false select nests false JOIN-LATERAL drop ;
+   false false false select nests false false JOIN-LATERAL drop ;
 
 \ Whether each member of the list is a constant.
 : ALL-CONSTANT? ( ^syntax n -- bool )
@@ -686,7 +686,7 @@ private
    {: reads:n :}
    plan t b ONCE? cols 1 r reads
    plan it cols reads INDEXED push if pushed else met then held
-   false many false false false false JOIN-LATERAL drop
+   false many false false false false false JOIN-LATERAL drop
    it MEETS-ROW? if true r RELATION-MET! then ;
 
 \ Gives each binding of the scope that took an occurrence's spread a copy
@@ -2694,6 +2694,23 @@ STRUCTURE lookups DERIVE addr
    plan items at end l LOOKUPS>READER k g JOIN-STEP
    work mark ARENA:CUT ;
 
+\ Whether the group holds a FILTER that PostgreSQL pushes into a union's arms:
+\ over cols and outer values alone, calling nothing volatile nor EXISTS.
+: PUSHES? ( ^plan ^VEC:vector<binding> -- bool )
+   {: plan cols:^ :}
+   plan GROUP-FILTERS MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: fs:^ :}
+   plan TREE {: state :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan PLAN-MARKS @ {: was:^ :}
+   plan SCOPE-NAMES {: names:^ :}
+   false fs VEC:COUNT 0 ?do
+      fs i VEC:AT @ {: f:n :}
+      plan cols names f EARLY-OVER? if
+         false state state f NODE-A@ [: EXISTS-LEAF ;] WALK 0= or
+      then
+   loop work mark ARENA:CUT  was plan PLAN-MARKS ! ;
+
 \ Joins union item it by arms into r where DISTRIBUTED? holds, f's fence and
 \ group closed first, else as one table into FENCE-FOR's relation, its group
 \ for the step; early where it folds before an unlinked driver.
@@ -2715,7 +2732,8 @@ STRUCTURE lookups DERIVE addr
             some OF {: ucols:^ :}
                plan it ROWS-UNION? {: rows:bool :}
                rows 0= if plan it +BESIDE then
-               plan it ucols rows early u UNION-SQL
+               plan it ucols rows early u plan ucols PUSHES?
+               UNION-SQL
             ENDOF
          ;MATCH
       ENDOF

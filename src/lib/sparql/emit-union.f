@@ -1658,9 +1658,10 @@ STRUCTURE from-run DERIVE addr
 
 \ Joins a union item of union columns cols, or leaves it unjoined where
 \ UNION-START gave it branches, which keep its JOINED-VARS; early where it
-\ folds before an unlinked driver.
-: UNION-SQL ( ^plan ^item ^VEC:vector<binding> bool bool ^relation -- )
-   {: plan it:^ cols:^ rows:bool early:bool group:^ :}
+\ folds before an unlinked driver; pushes where the group holds a FILTER
+\ PostgreSQL pushes into its arms.
+: UNION-SQL ( ^plan ^item ^VEC:vector<binding> bool bool ^relation bool -- )
+   {: plan it:^ cols:^ rows:bool early:bool group:^ pushes:bool :}
    it ITEM-BRANCHES @ MATCH nullable
       none OF ENDOF
       some OF {: b:^ :}
@@ -1697,6 +1698,6 @@ STRUCTURE from-run DERIVE addr
    {: many:bool met held probed:bool :}
    it ITEM-READS @ {: reads:n :}
    plan t false cols 1 group reads plan cols reads ALL-INDEXED met held
-   joined many ok false false kept probed and JOIN-LATERAL drop ;
+   joined many ok false false kept probed and pushes JOIN-LATERAL drop ;
 
 ;package

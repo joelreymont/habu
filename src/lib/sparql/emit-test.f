@@ -2522,7 +2522,25 @@ private
    outer s"  FROM f.a AS u " STR:COUNT-SUB 1 T=
    outer s"  OFFSET 0" STR:ENDS-WITH? TTRUE
    outer s" sparql.strlen(" STR:COUNT-SUB 0 T=
-   sql VEC:BYTES s" sparql.strlen(" STR:COUNT-SUB 1 T= ;
+   sql VEC:BYTES s" sparql.strlen(" STR:COUNT-SUB 1 T=
+   s" a union its arms read by index is fenced from a FILTER reading an OPTIONAL's variable" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:b> ?o OPTIONAL { ?s <urn:a> ?f } FILTER (EXISTS { ?o <urn:a> ?k FILTER (STRLEN(STR(?k)) > STRLEN(STR(?f))) } || ?o = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" EXISTS (SELECT 1 FROM (" PARENS-AFTER {: opt:str :}
+   opt s"  OFFSET 0" STR:ENDS-WITH? TTRUE
+   sql VEC:BYTES SCREEN-TEXT STR:COUNT-SUB 0 T=
+   s" a union its arms read by index is fenced from an = of an OPTIONAL's variable" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:b> ?o OPTIONAL { ?s <urn:a> ?f } FILTER (EXISTS { ?o <urn:a> ?k FILTER (?k = ?f) } || ?o = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" EXISTS (SELECT 1 FROM (" PARENS-AFTER {: eq:str :}
+   eq s"  OFFSET 0" STR:ENDS-WITH? TTRUE
+   sql VEC:BYTES SCREEN-TEXT STR:COUNT-SUB 0 T=
+   s" a union its arms read by index stays screened from a FILTER reading a later item" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:b> ?o OPTIONAL { ?s <urn:a> ?f } FILTER (EXISTS { ?o <urn:a> ?k . ?k <urn:b> ?f FILTER (STRLEN(STR(?k)) > STRLEN(STR(?f))) } || ?o = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" EXISTS (SELECT 1 FROM (" PARENS-AFTER {: later:str :}
+   later SCREEN-TEXT STR:STARTS-WITH? TTRUE
+   later s"  OFFSET 0" STR:ENDS-WITH? TFALSE ;
 
 \ A screened MINUS level's union a sibling's column meets meets it in its arms;
 \ the sibling's union meets the outer row outside its own arms.
