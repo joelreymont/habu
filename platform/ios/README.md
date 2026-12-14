@@ -26,6 +26,17 @@ checks, not runtime signal handlers for memory accesses.
    HABU_HB=/absolute/path/to/hb platform/ios/build-app.sh
    ```
 
+   That checks the simulator slice. Compile the separate real device slice
+   without signing, or opt in to signing with your configured team:
+
+   ```sh
+   HABU_HB=/absolute/path/to/hb platform/ios/build-app.sh --device
+   HABU_HB=/absolute/path/to/hb platform/ios/build-app.sh --device --sign TEAM_ID
+   ```
+
+   A signed build does not install or launch the app. Select the connected
+   Duo in Xcode and Run to check those separately.
+
    Then open `platform/ios/Habu.xcodeproj`, select your development team,
    choose the connected Duo, and Run. Use an available app identifier if
    Xcode reports a conflict. The app should show `6 factorial = 720` and
@@ -75,3 +86,41 @@ describes JIT memory and allowlisted writes. Do not assume the macOS
 Hardened Runtime entitlement is available in an iOS signing profile, that
 ordinary debug signing grants a standalone JIT, or that the Mac runtime's
 code-publishing implementation works unchanged on a stock phone.
+
+
+## Portable execution backend
+
+For the backend that can interpret callable Habu code as data, stage upstream
+WAMR 2.4.6 and CMake. It does not require WABT. It uses the real Habu Wasm
+emitter, not the optional T0 inline-step trailer: that trailer caps its
+size and deliberately omits bodies that cannot be inlined. This runtime
+build uses software bounds checks, no executable publication, no
+WASI/builtin imports, and no AOT/JIT engine.
+
+```sh
+WAMR_SOURCE=/absolute/path/to/wamr HABU_HB=/absolute/path/to/hb \
+  platform/ios/build-app.sh --device --portable
+```
+
+The same application entry can call either runner. The portable path keeps
+one compiled module's state across calls, can have independently instantiated
+modules, and refuses incompatible exports. The Spark conformance check uses
+the documented device source artifact format and the real checker:
+
+```sh
+cmake -S platform/ios/wamr -B /tmp/habu-wamr \
+  -DWAMR_ROOT_DIR=/absolute/path/to/wamr -DHABU_WAMR_PLATFORM=linux \
+  -DHABU_WAMR_TARGET=AARCH64 -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/habu-wamr
+HABU_HB=/absolute/path/to/hb WAMR_INCLUDE=/absolute/path/to/wamr/core/iwasm/include \
+  WAMR_LIBRARY=/tmp/habu-wamr/libhabu_wamr.a platform/ios/test-portable.sh
+```
+
+Loading a module is not publishing a new word into an already running
+engine. The existing closed-program Wasm linker emits a private memory,
+table and data image per module. The engine-port work belongs at that
+linker/publication boundary: it must keep the dictionary, execution
+tokens, stack and globals in one engine while linking accepted callable
+bodies, and implement definer operations currently absent from that
+target. The UIKit interaction remains a bundled-program witness until
+that is wired to the real interpreter.

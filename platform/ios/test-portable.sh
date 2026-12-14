@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+: "${HABU_HB:=$PWD/bin/hb}"
+: "${WAMR_INCLUDE:?path to WAMR core/iwasm/include}"
+: "${WAMR_LIBRARY:?path to interpreter-only libiwasm.a}"
+out=$(mktemp -d "${TMPDIR:-/tmp}/habu-portable.XXXXXX")
+trap 'rm -rf "$out"' EXIT
+"$HABU_HB" --load tools/hb-build.f -- --target wasm platform/ios/test/portable-session.f -o "$out/valid.wasm"
+if "$HABU_HB" --load tools/hb-build.f -- --target wasm platform/ios/test/portable-reject.f -o "$out/invalid.wasm" >"$out/reject" 2>&1; then
+    echo "Checker accepted the invalid definition" >&2
+    exit 1
+fi
+grep -q 'E-MISMATCH' "$out/reject"
+test ! -e "$out/invalid.wasm"
+${CC:-cc} -std=c17 -DHABU_PORTABLE_WAMR -Wall -Wextra -Werror -Iplatform/ios -I"$WAMR_INCLUDE" \
+    platform/ios/portable.c platform/ios/test/portable.c "$WAMR_LIBRARY" -lm -lpthread -ldl -o "$out/test"
+"$out/test" "$out/valid.wasm" >"$out/result"
+sed 's/ *$//' "$out/result" >"$out/actual"
+printf '%s\n' 2 4 2 >"$out/expected"
+diff -u "$out/expected" "$out/actual"
+printf '%s\n' 'Portable Habu: checked definition executed; repeat state retained; separate module isolated; rejected definition not published.'

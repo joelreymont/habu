@@ -1,4 +1,18 @@
 #include "runner.h"
+#ifdef HABU_PORTABLE_WAMR
+#include "portable.h"
+#include "habu-bytecode.h"
+
+int habu_run_bundled(habu_output output, void *context) {
+    if (!habu_portable_start()) return -1;
+    char error[256];
+    habu_portable *module = habu_portable_open(habu_bytecode, habu_bytecode_len, error, sizeof error);
+    int result = module ? habu_portable_run(module, output, output, context) : -1;
+    habu_portable_close(module);
+    habu_portable_stop();
+    return result;
+}
+#else
 #include "habu.h"
 
 /* Call serially. The WABT runtime's init/free is process-wide.
@@ -22,3 +36,4 @@ int habu_run_bundled(habu_output output, void *context) {
     wasm_rt_free();
     return result;
 }
+#endif

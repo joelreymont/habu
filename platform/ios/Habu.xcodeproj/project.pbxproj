@@ -11,21 +11,23 @@
         100000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "generated/wasm-rt-impl.c"; sourceTree = "<group>"; };
         100000000000000000000009 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Habu.app; sourceTree = BUILT_PRODUCTS_DIR; };
         100000000000000000000010 = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
+        100000000000000000000016 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = portable.c; sourceTree = "<group>"; };
         200000000000000000000001 = {isa = PBXBuildFile; fileRef = 100000000000000000000001; };
         200000000000000000000002 = {isa = PBXBuildFile; fileRef = 100000000000000000000002; };
         200000000000000000000010 = {isa = PBXBuildFile; fileRef = 100000000000000000000004; };
         200000000000000000000011 = {isa = PBXBuildFile; fileRef = 100000000000000000000015; };
         200000000000000000000003 = {isa = PBXBuildFile; fileRef = 100000000000000000000003; };
         200000000000000000000006 = {isa = PBXBuildFile; fileRef = 100000000000000000000010; };
+        200000000000000000000012 = {isa = PBXBuildFile; fileRef = 100000000000000000000016; };
         300000000000000000000001 = {isa = PBXGroup; children = (300000000000000000000002, 300000000000000000000003, 300000000000000000000004,); sourceTree = "<group>"; };
         300000000000000000000002 = {
             isa = PBXGroup;
-            children = (100000000000000000000001, 100000000000000000000002, 100000000000000000000003, 100000000000000000000004, 100000000000000000000015, );
+            children = (100000000000000000000001, 100000000000000000000002, 100000000000000000000003, 100000000000000000000004, 100000000000000000000015, 100000000000000000000016, );
             sourceTree = "<group>";
         };
         300000000000000000000003 = {isa = PBXGroup; children = (100000000000000000000010, ); name = Frameworks; sourceTree = "<group>"; };
         300000000000000000000004 = {isa = PBXGroup; children = (100000000000000000000009,); name = Products; sourceTree = "<group>"; };
-        400000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (200000000000000000000001, 200000000000000000000002, 200000000000000000000003, 200000000000000000000010, 200000000000000000000011, ); runOnlyForDeploymentPostprocessing = 0; };
+        400000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (200000000000000000000001, 200000000000000000000002, 200000000000000000000003, 200000000000000000000010, 200000000000000000000011, 200000000000000000000012, ); runOnlyForDeploymentPostprocessing = 0; };
         400000000000000000000002 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (200000000000000000000006, ); runOnlyForDeploymentPostprocessing = 0; };
         400000000000000000000003 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
         500000000000000000000001 = {
