@@ -21047,15 +21047,100 @@ EXPORT CHECKER-RESOLVE:REC-AT
    image 0 <> if NULL-PTR BYTE-VIEW image + SEAL-NDICT-CELL + CELL-VIEW @ exit then
    data-base SEAL-NDICT-CELL + @ ;
 
+EXPORT CHECKER-REG:SCRATCH{
+EXPORT CHECKER-REG:}SCRATCH
+EXPORT POINTER-STORAGE:TABLE-BASE
+EXPORT ARENA-PAGES:ARENA-BYTES-GROW
+
+\ The xt index is the main thread's (a task or a stripped program scans) and
+\ catches up from DEF-OCC occurrences, so a cut and re-append is seen.
+SCRATCH{
+TABLE-BASE ENTRY-SLOTS-P   \ by slot: 0, or a record index plus 1
+variable ENTRY-CAP         \ slots, a power of two; 0 before the first build
+variable ENTRY-CLAIMS      \ slots filled since the build
+variable ENTRY-ISSUED      \ DEF-OCC's last issued number at the last catch-up
+}SCRATCH
+
+: ISSUED@ ( -- n )
+   NULL-PTR BYTE-VIEW  data-base DEF-OCC:PTR-CELL + @ +  CELL-VIEW @ ;
+
+\ Record k's occurrence, 0 for none.
+: OCC@ ( n -- n ) {: k:n :}
+   NULL-PTR BYTE-VIEW  data-base DEF-OCC:PTR-CELL + @ +  k 1 + cells +  CELL-VIEW @ ;
+
+\ An entry's first slot: the mixed product's top log2(ENTRY-CAP) bits.
+: ENTRY-SLOT ( n -- n )
+   HIDX-MIX *  ENTRY-CAP @ leading-zeros 1 + rshift ;
+
+\ A slot naming a record at or above ndict is reused; only a build empties a
+\ slot, so every record stays in its key's run before the first empty slot.
+: ENTRY-PUT ( n -- ) {: r:n :}
+   ENTRY-CAP @ 1 - {: mask:n :}
+   r REC-AT @ ENTRY-SLOT
+   ENTRY-CAP @ 0 ?do
+      ENTRY-SLOTS-P @ over cells + {: at:^ :}
+      at @ {: v:n :}
+      v 0= if drop  1 ENTRY-CLAIMS +!  r 1 + at !  unloop exit then
+      v 1 - r = if drop unloop exit then
+      v 1 - ndict@ >= if drop  r 1 + at !  unloop exit then
+      1 + mask and
+   loop
+   drop ;
+
+: ENTRY-BUILD ( -- )
+   ndict@ 2 * {: need:n :}
+   64 begin dup need < while 2 * repeat  ENTRY-CAP @ max {: cap:n :}
+   cap ENTRY-CAP @ > if
+      ENTRY-SLOTS-P @ ENTRY-CAP @ cells cap cells ARENA-BYTES-GROW ENTRY-SLOTS-P !
+      cap ENTRY-CAP !
+   then
+   ENTRY-SLOTS-P @ 0 ENTRY-CAP @ ARENA-CELLS-ZERO
+   0 ENTRY-CLAIMS !
+   ndict@ 0 ?do i ENTRY-PUT loop ;
+
+\ A build at 3/4 claims keeps an empty slot ending every run.
+: ENTRY-ADD ( n -- ) {: r:n :}
+   ENTRY-CLAIMS @ 4 *  ENTRY-CAP @ 3 *  >= if ENTRY-BUILD exit then
+   r ENTRY-PUT ;
+
+\ An append numbers its slot above every earlier number, so what was appended
+\ since is the top run numbered 0 or above ENTRY-ISSUED (a reclaim leaves 0).
+: ENTRY-CATCH-UP ( -- )
+   ISSUED@ {: now:n :}
+   ENTRY-CAP @ 0= if ENTRY-BUILD  now ENTRY-ISSUED !  exit then
+   now ENTRY-ISSUED @ = if exit then
+   ndict@ begin
+      dup 0 > if dup 1 - OCC@  dup 0=  swap ENTRY-ISSUED @ >  or else false then
+   while 1 - repeat
+   ndict@ swap ?do i ENTRY-ADD loop
+   now ENTRY-ISSUED ! ;
+
+: ENTRY-SCAN ( n -- n ) {: xt:n :}
+   ndict@ 0 ?do
+      i REC-AT xt NAMED-AT? if i unloop exit then
+   loop
+   -1 ;
+
 public
 \ The oldest named record entering at xt, -1 for none: an alias shares its
 \ source's entry, and a stripped private original has no name.
 : ENTRY-REC ( n -- n )
    {: xt:n :}
-   ndict@ 0 ?do
-      i REC-AT xt NAMED-AT? if i unloop exit then
+   data-base TASK-TCB-CELL + @ 0<>  data-base DEF-OCC:PTR-CELL + @ 0=  or if
+      xt ENTRY-SCAN exit
+   then
+   ENTRY-CATCH-UP
+   ndict@ {: top:n :}
+   ENTRY-CAP @ 1 - {: mask:n :}
+   top  xt ENTRY-SLOT
+   ENTRY-CAP @ 0 ?do
+      ENTRY-SLOTS-P @ over cells + @ {: v:n :}
+      v 0= if leave then
+      v 1 - {: r:n :}
+      over r > if r REC-AT xt NAMED-AT? if nip r swap then then
+      1 + mask and
    loop
-   -1 ;
+   drop  dup top = if drop -1 then ;
 
 
 \ Retires every record from index n up, keeping the count, code and data (a word

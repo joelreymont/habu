@@ -1315,6 +1315,10 @@ SUITE postpone-define
    test/postpone-define.f
 ;SUITE
 
+SUITE entry-rec
+   test/entry-rec.f
+;SUITE
+
 SUITE postpone-effect
    test/postpone-effect.f
 ;SUITE

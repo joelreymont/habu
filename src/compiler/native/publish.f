@@ -30,8 +30,10 @@ EXPORT XREF:XREF-EXT?
 : CODE-WINDOW ( str n -- ) {: s:str dst:n :}
    s STR:DATA dst s STR:LEN code-publish ;
 
-: PUBLISH-REC ( n n n -- )
-   xref-retarget ;
+\ Retargets only the pending record: a live record keeps the entry its
+\ occurrence was issued with.
+: PUBLISH-REC ( n n -- )
+   ndict@ xref-retarget ;
 
 : WIDE-REC ( -- )
    wide-mark ;
@@ -76,9 +78,9 @@ EXPORT XREF:XREF-EXT?
 : PLACE ( n n -- ) {: fn:n size:n :}
    NEMIT:BYTES size >str fn CODE-WINDOW ;
 
-: COMMIT ( n n n -- ) {: idx:n fn:n size:n :}
+: COMMIT ( n n -- ) {: fn:n size:n :}
    fn size PLACE
-   fn size idx PUBLISH-REC ;
+   fn size PUBLISH-REC ;
 
 \ One routine's commit, held where COMMIT-OWNED's quotations read it. Compiler
 \ working storage: an image carries none of it.
@@ -98,19 +100,19 @@ create TRAILER TRAILER-BYTES allot
    TRAILER TRAILER-BYTES >str slot CODE-WINDOW ;
 
 \ A record a trailer follows ends at it: its span runs to the trailer's slot.
-: TRAILED ( n n -- n ) {: idx:n fn:n :}
+: TRAILED ( n -- n ) {: fn:n :}
    cp@ {: slot:n :}
-   fn slot fn - idx PUBLISH-REC
+   fn slot fn - PUBLISH-REC
    slot ;
 
 \ A defer's trailer names the dispatch cell its body jumps through (layout.f
 \ DEFER-MAGIC).
-: DEFER-TRAILER ( n n n -- ) {: idx:n fn:n cell:n :}
-   cell  idx fn TRAILED  TRAILER-PLACE ;
+: DEFER-TRAILER ( n n -- ) {: fn:n cell:n :}
+   cell  fn TRAILED  TRAILER-PLACE ;
 
 \ A copy word's trailer holds its steps.
 : STEPS-TRAILER ( n n str -- ) {: idx:n fn:n s:str :}
-   s  idx fn TRAILED  CODE-WINDOW
+   s  fn TRAILED  CODE-WINDOW
    idx XREF-REC XREF:MARK-COPY ;
 
 \ ---- the units trailer ---------------------------------------------------------
@@ -153,9 +155,9 @@ private
    0 UNIT-BUF k 1 + 4 * >str u CODE-WINDOW
    idx XREF-REC XREF:MARK-UNITS ;
 
-: COMMIT-DEFER ( n n n n -- ) {: idx:n fn:n size:n cell:n :}
+: COMMIT-DEFER ( n n n -- ) {: fn:n size:n cell:n :}
    fn size PLACE
-   idx fn cell DEFER-TRAILER ;
+   fn cell DEFER-TRAILER ;
 
 : COMMIT-COPY ( n n n str -- ) {: idx:n fn:n size:n s:str :}
    fn size PLACE
@@ -167,9 +169,9 @@ private
       COMMIT-COPY exit
    then
    HELD-DEFER @ 0<> if
-      HELD-IDX @ HELD-FN @ HELD-SIZE @ HELD-DEFER @ COMMIT-DEFER exit
+      HELD-FN @ HELD-SIZE @ HELD-DEFER @ COMMIT-DEFER exit
    then
-   HELD-IDX @ HELD-FN @ HELD-SIZE @ COMMIT ;
+   HELD-FN @ HELD-SIZE @ COMMIT ;
 
 : COMMIT-OWNED-BODY ( -- )
    0 CHECKER-OWNER:WRITE-WINDOW
@@ -302,7 +304,7 @@ private
    size 0 <= size IMPORT-ALIGNED? 0= or if E-NPUB-RELOC throw then
    size pad TRAILED-SIZE ROOM-CK {: fn:n :}
    code fn CODE-WINDOW
-   fn size idx PUBLISH-REC
+   fn size PUBLISH-REC
    idx fn ;
 
 : IMPORT-MARKS ( bool -- )
@@ -344,7 +346,7 @@ public
 : IMPORT-PENDING-DEFER ( str bool n str -- n )
    {: code:str wide:bool cell:n offs:str :}
    code TRAILER-BYTES offs UNITS-BYTES + IMPORT-CODE {: idx:n fn:n :}
-   idx fn cell DEFER-TRAILER
+   fn cell DEFER-TRAILER
    idx fn offs UNITS-TRAILER
    idx APPEND-PENDING
    wide IMPORT-MARKS
@@ -366,7 +368,7 @@ public
    {: entry:n size:n :}
    PENDING-IDX {: idx:n :}
    idx PENDING-CK
-   entry size idx PUBLISH-REC
+   entry size PUBLISH-REC
    idx APPEND-PENDING
    idx ;
 
