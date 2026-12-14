@@ -1578,7 +1578,7 @@ STRUCTURE term-list DERIVE addr
 : PARENS ( ^plan ^rel bool -- ^rel )
    {: plan r:^ union:bool :}
    plan TEXTS s" (" TEXT-REL {: out:^ :}
-   union if plan out false +SCREEN then
+   union if plan out -1 false +SCREEN then
    out r +REL out s" )" +TEXT out ;
 
 \ The walk's answer and its columns; a spent walk's holds its far ends alone;
@@ -1896,7 +1896,7 @@ STRUCTURE term-list DERIVE addr
    plan outer binders base POP-OUTER
    was plan PLAN-TEXTS !  around plan PLAN-GRAPH !
    plan a false cols 1 r 0 NULL-PTR l NULLABLE:SOME NULLABLE:NONE false false
-   false false false false false JOIN-LATERAL drop
+   false false false false false -1 JOIN-LATERAL drop
    \ Behind OFFSET 0 a test reads each seed's walk as it comes, to its first
    \ match; else PostgreSQL may hash it once as if no seed changed it.
    plan PLAN-STATEMENT @ plan PLAN-TEXTS !

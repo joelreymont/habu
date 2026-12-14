@@ -526,16 +526,17 @@ ENUM last-union
    else plan bs lead k cte c shared cols GROUP-ARM then ;
 
 \ The arms' UNION ALL as a derived table, a group's ARM built, written and cut
-\ at a time: each arm the CTE's width SQL columns under its alias, then cols.
+\ at a time: each arm the CTE's width SQL columns under its alias, then cols;
+\ screen: the union's record, else -1.
 : ARMS-TABLE ( ^plan ^VEC:vector<relation> ^VEC:vector<n> ^cte n
-      ^VEC:vector<binding> ^VEC:vector<binding> -- ^rel )
-   {: plan bs:^ lead:^ cte:^ width:n shared:^ cols:^ :}
+      ^VEC:vector<binding> ^VEC:vector<binding> n -- ^rel )
+   {: plan bs:^ lead:^ cte:^ width:n shared:^ cols:^ screen:n :}
    lead GROUP-COUNT {: groups:n :}
    plan groups TAKE-ALIASES {: first:n :}
    plan WORK-ARENA {: work:^ :}
    plan NEW-SQL {: out:^ :}
    plan shared OUTER-BINDS? plan cols OUTER-BINDS? or {: meets:bool :}
-   out s" (" +TEXT groups 1 > if plan out meets +SCREEN then
+   out s" (" +TEXT groups 1 > if plan out screen meets +SCREEN then
    NULL-PTR first lead VEC:COUNT 0 ?do
       lead i VEC:AT @ i = if
          {: ch:^ g:n :}
@@ -673,10 +674,11 @@ ENUM last-union
 
 \ Joins the union item into r by arms, with the union's columns read off the
 \ branches: r reads the arms' UNION ALL, under the last union's arms alias
-\ where it has one, own columns first, less settled ones.
+\ where it has one, own columns first, less settled ones; screen: the union's
+\ record, else -1.
 : DISTRIBUTE ( ^plan ^item ^VEC:vector<binding> ^VEC:vector<relation>
-      ^relation last-union -- last-union )
-   {: plan it:^ cols:^ bs:^ r:^ last:last-union :}
+      ^relation last-union n -- last-union )
+   {: plan it:^ cols:^ bs:^ r:^ last:last-union screen:n :}
    plan GROUP-FILTERS LEN {: had:n :}
    plan r plan GROUP-FILTERS +EARLY-FILTERS
    plan LOOP-READS {: x:^ :}
@@ -705,7 +707,7 @@ ENUM last-union
    plan x it added LOOP-UNREAD
    plan scope added SETTLED {: done :}
    plan scope added DROP-MET
-   plan bs lead cte hoisted shared added ARMS-TABLE {: t:^ :}
+   plan bs lead cte hoisted shared added screen ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
    \ r's width before the arms' columns join.
    last MATCH last-union
@@ -896,18 +898,19 @@ ENUM last-union
    plan u outs ucols false +UNION-ALL
    plan NEW-SQL {: out:^ :}
    \ Free, the union reads no enclosing row, so it meets none.
-   out s" (" +TEXT free if plan out false +SCREEN then
+   out s" (" +TEXT free if plan out -1 false +SCREEN then
    out u +REL out s" )" +TEXT
    plan NEW-SQL {: from:^ :}
    plan out ucols from +TABLE {: bound:^ :}
    from plan NEW-CLAUSE bound r INIT-RELATION 1 r +TABLES ;
 
-\ Adds to arms the ARMS-TABLE of the union's branches bs over the CTE of
-\ width SQL columns under an alias, its WHERE the OPTIONAL's FILTERs, and to
-\ nums its rn.
+\ Adds to arms the ARMS-TABLE of the union's branches bs, of record screen,
+\ over the CTE of width SQL columns under an alias, its WHERE the OPTIONAL's
+\ FILTERs, and to nums its rn.
 : +GROUPED-ARMS ( ^plan ^item ^VEC:vector<binding> ^relation
-      ^VEC:vector<relation> ^cte n ^VEC:vector<relation> ^VEC:vector<str> -- )
-   {: plan it:^ cols:^ r:^ bs:^ cte:^ width:n arms:^ nums:^ :}
+      ^VEC:vector<relation> ^cte n ^VEC:vector<relation> ^VEC:vector<str> n
+      -- )
+   {: plan it:^ cols:^ r:^ bs:^ cte:^ width:n arms:^ nums:^ screen:n :}
    r RELATION-BINDINGS @ {: scope:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan cols r SHARED {: shared:^ :}
@@ -916,7 +919,7 @@ ENUM last-union
    {: added:^ :}
    plan it added DROP-UNREAD
    plan scope added DROP-MET
-   plan bs lead cte width shared added ARMS-TABLE {: t:^ :}
+   plan bs lead cte width shared added screen ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
    plan t from +AS {: a:str :}
    plan plan AL a scope added VEC:COUNT ALIASED-IN {: occs:^ :}
@@ -981,7 +984,8 @@ ENUM last-union
    bs VEC:COUNT 0 ?do plan bs i VEC:AT UNSUBSTITUTE loop
    plan ics r RELATION-BINDINGS @ SHARES-ALWAYS? {: grouped:bool :}
    grouped if
-      plan it ics r bs all width arms nums +GROUPED-ARMS
+      plan it ics r bs all width arms nums b BRANCHES-SCREEN @
+      +GROUPED-ARMS
    else
       bs VEC:COUNT 0 ?do
          plan NEXT-ALIAS {: c:str :}

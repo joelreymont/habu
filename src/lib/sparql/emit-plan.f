@@ -490,11 +490,15 @@ STRUCTURE item DERIVE addr
 ;STRUCTURE
 ;MUTUAL
 
-\ A union item's screen record.
+\ A union's screen place: lasting rels linked in its text, empty until
+\ filled with the text that keeps PostgreSQL from pulling the union up.
 STRUCTURE screen DERIVE addr
+   FIELD head nullable<rel>  \ before the union, none until linked
+   FIELD tail nullable<rel>  \ after it, none where its writer has none
    \ The record of the union whose arms enclose this one, -1 for none.
    FIELD owner n
    FIELD arms n  \ the union's arm count once known, else 0
+   FIELD filled bool  \ whether its slots hold the screen's text
 ;STRUCTURE
 
 \ An alias's `lookup` joins: the keys joined into from's FROM so far. A
@@ -1108,7 +1112,7 @@ STRUCTURE plan DERIVE addr
    \ The innermost EXISTS's gates on its outer bindings; none outside an
    \ EXISTS or where it records none.
    FIELD outer-gates nullable<VEC:vector<outer-gate>>
-   \ The union items' screen records, by the order opened; an EXISTS or MINUS
+   \ The unions' screen records, by the order opened; an EXISTS or MINUS
    \ body's are cut when it ends.
    FIELD screens ^VEC:vector<screen>
    \ The record of the union whose arms compile now, -1 outside any.

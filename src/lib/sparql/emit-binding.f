@@ -1954,20 +1954,44 @@ ENUM meet-case
    plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
    true l LEVEL-SCREENED !  meets 0= if true l LEVEL-UNMET ! then ;
 
-\ Pushes a screen record of the union whose arms compile now; answers its
-\ index.
+\ Pushes a union's screen record under the plan's owner; answers its index.
 : OPEN-SCREEN ( ^plan -- n )
    {: plan :}
    plan PLAN-SCREENS @ {: ss:^ :} ss VEC:PUSH {: s:^ :}
-   plan PLAN-OWNER @ s SCREEN-OWNER !  0 s SCREEN-ARMS !  ss VEC:COUNT 1- ;
+   NULLABLE:NONE s SCREEN-HEAD !  NULLABLE:NONE s SCREEN-TAIL !
+   plan PLAN-OWNER @ s SCREEN-OWNER !  0 s SCREEN-ARMS !
+   false s SCREEN-FILLED !  ss VEC:COUNT 1- ;
 
-\ Opens a union's subquery with the WITH that screens it, where SCREEN-LEVEL
-\ has a level; meets: the union meets the row.
-: +SCREEN ( ^plan ^rel bool -- )
-   {: plan r:^ meets:bool :}
-   plan SCREEN-LEVEL {: k:n :}
-   k 0< if exit then
-   plan k meets SCREENING r s" WITH t0 AS (SELECT 1) " +SQL ;
+\ Links an empty lasting rel at r's end, which a fill gives text later.
+: +SCREEN-SLOT ( ^plan ^rel -- nullable<rel> )
+   {: plan r:^ :}
+   plan PLAN-STATEMENT @ NEW-REL NULLABLE:SOME {: slot :}
+   r slot END-OPEN slot ;
+
+: FILL-SCREEN-SLOT ( nullable<rel> str -- )
+   {: slot t:str :}
+   slot MATCH nullable none OF ENDOF some OF t REFILL ENDOF ;MATCH ;
+
+\ Gives record k's linked slots the head and tail texts.
+: FILL-SCREEN ( ^plan n str str -- )
+   {: plan k:n head:str tail:str :}
+   plan PLAN-SCREENS @ k VEC:AT {: s:^ :}
+   s SCREEN-HEAD @ head FILL-SCREEN-SLOT
+   s SCREEN-TAIL @ tail FILL-SCREEN-SLOT  true s SCREEN-FILLED ! ;
+
+\ Opens a union's subquery with a head slot of record at, -1 opening one,
+\ filled with the WITH that screens it where SCREEN-LEVEL has a level;
+\ meets: the union meets the row.
+: +SCREEN ( ^plan ^rel n bool -- )
+   {: plan r:^ at:n meets:bool :}
+   at 0< if plan OPEN-SCREEN else at then {: k:n :}
+   plan PLAN-SCREENS @ k VEC:AT {: s:^ :}
+   plan r +SCREEN-SLOT s SCREEN-HEAD !  NULLABLE:NONE s SCREEN-TAIL !
+   false s SCREEN-FILLED !
+   plan SCREEN-LEVEL {: level:n :}
+   level 0< if exit then
+   plan level meets SCREENING
+   plan k s" WITH t0 AS (SELECT 1) " s" " FILL-SCREEN ;
 
 \ Appends under the alias item's rows that strict holds of and that meet the
 \ gates; the last branch reads last: item's rows the enclosing query keeps,
@@ -1975,7 +1999,7 @@ ENUM meet-case
 \ own column: those rows meet every outer value. meets: the item meets the row.
 : +GATED ( ^plan ^rel ^rel ^rel str ^clause ^VEC:vector<gate> bool -- )
    {: plan out:^ item:^ last:^ alias:str strict:^ gates:^ meets:bool :}
-   out s" (" +SQL plan out meets +SCREEN
+   out s" (" +SQL plan out -1 meets +SCREEN
    gates VEC:COUNT 1+ 0 ?do
       i 0<> if out s"  UNION ALL " +SQL then
       plan out i gates VEC:COUNT < if item else last then

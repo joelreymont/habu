@@ -465,7 +465,7 @@ private
    it ITEM-WHOLE @ if true r RELATION-WHOLE! then
    plan it ITEM-TABLE @ false cols it -1 ITEM-MOST r reads
    plan it cols reads INDEXED NULLABLE:NONE NULLABLE:NONE
-   false false false select nests false false JOIN-LATERAL drop ;
+   false false false select nests false false -1 JOIN-LATERAL drop ;
 
 \ Whether each member of the list is a constant.
 : ALL-CONSTANT? ( ^syntax n -- bool )
@@ -686,7 +686,8 @@ private
    {: reads:n :}
    plan t b ONCE? cols 1 r reads
    plan it cols reads INDEXED push if pushed else met then held
-   false many false false false false false JOIN-LATERAL drop
+   false many false false false false false b BRANCHES-SCREEN @
+   JOIN-LATERAL drop
    it MEETS-ROW? if true r RELATION-MET! then ;
 
 \ Gives each binding of the scope that took an occurrence's spread a copy
@@ -1989,10 +1990,10 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    b MATCH nullable
-      none OF plan it ts NULL-PTR BRANCHES ENDOF
-      some OF plan swap ts LEAVES ENDOF
-   ;MATCH {: bs:^ :}
-   plan it cols bs r last DISTRIBUTE
+      none OF plan it ts NULL-PTR BRANCHES -1 ENDOF
+      some OF {: g:^ :} plan g ts LEAVES g BRANCHES-SCREEN @ ENDOF
+   ;MATCH {: bs:^ screen:n :}
+   plan it cols bs r last screen DISTRIBUTE
    work mark ARENA:CUT rg END-REGION
    NULLABLE:NONE it ITEM-BRANCHES ! ;
 

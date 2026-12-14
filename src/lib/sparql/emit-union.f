@@ -1161,8 +1161,9 @@ STRUCTURE from-run DERIVE addr
       ENDOF
    ;MATCH {: whole:^ many:bool :}
    plan NEXT-ALIAS {: alias:str :}
-   many b BRANCHES-SCREENED @ and
-   if plan whole alias b BRANCHES-LEVEL @ plan cols OUTER-BINDS? SCREENED
+   many b BRANCHES-SCREENED @ and if
+      plan whole alias b BRANCHES-SCREEN @ b BRANCHES-LEVEL @
+      plan cols OUTER-BINDS? SCREENED
    else whole then
    from alias +AS-OF
    \ scope may have dropped a column's variable, and may bind others.
@@ -1699,6 +1700,7 @@ STRUCTURE from-run DERIVE addr
    {: many:bool met held probed:bool :}
    it ITEM-READS @ {: reads:n :}
    plan t false cols 1 group reads plan cols reads ALL-INDEXED met held
-   joined many ok false false kept probed and pushes JOIN-LATERAL drop ;
+   joined many ok false false kept probed and pushes -1
+   JOIN-LATERAL drop ;
 
 ;package

@@ -75,6 +75,7 @@ require src/lib/sparql/syntax.f
 require src/lib/sparql/parse.f
 require src/lib/sparql/validate.f
 require src/lib/sparql/expression.f
+require src/lib/sparql/iri.f
 require src/lib/vector.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/write.f
@@ -1583,15 +1584,21 @@ STRUCTURE chain DERIVE addr
       NULLABLE:SOME? if true unloop exit then
    loop false ;
 
-\ t under alias in a subquery whose WITH keeps PostgreSQL from pulling it up,
-\ where each arm would copy every restriction holding a SubPlan; marks level n,
-\ with whether t meets the row.
-: SCREENED ( ^plan ^rel str n bool -- ^rel )
-   {: plan t:^ alias:str n:n meets:bool :}
+\ t between the slots of record at, -1 opening one, filled with a subquery
+\ under alias whose WITH keeps PostgreSQL from pulling t up, where each arm
+\ would copy every restriction holding a SubPlan; marks level n, with whether
+\ t meets the row.
+: SCREENED ( ^plan ^rel str n n bool -- ^rel )
+   {: plan t:^ alias:str at:n n:n meets:bool :}
    n 0< 0= if plan n meets SCREENING then
+   at 0< if plan OPEN-SCREEN else at then {: k:n :}
+   plan PLAN-SCREENS @ k VEC:AT {: s:^ :}
    plan NEW-SQL {: out:^ :}
-   out s" (WITH t0 AS (SELECT 1) SELECT * FROM " +SQL
-   t out alias +AS-OF out s" )" +SQL out ;
+   plan out +SCREEN-SLOT s SCREEN-HEAD !  out t +REL
+   plan out +SCREEN-SLOT s SCREEN-TAIL !
+   plan TREE s"  AS " alias JOIN$ {: as:str :}
+   plan k s" (WITH t0 AS (SELECT 1) SELECT * FROM "
+   plan TREE as s" )" JOIN$ FILL-SCREEN out ;
 
 \ t past OFFSET 0, testing its ok inside where ok: PostgreSQL neither pulls it
 \ up nor pushes in a FILTER, which in arms an index reads only cuts estimates;
@@ -1642,12 +1649,13 @@ STRUCTURE chain DERIVE addr
 \ Joins t into r as JOIN-TABLE does, gated against held too, and tests t's ok
 \ where ok. many: two arms or more; select: a sub-SELECT; nests: holding one;
 \ probed: its arms read by index already: screened, or fenced where pushes,
-\ a FILTER PostgreSQL would push in.
+\ a FILTER PostgreSQL would push in; screen: t's union's record, else -1.
 : JOIN-LATERAL ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
       ^VEC:vector<bool> nullable<layer> nullable<VEC:vector<binding>> bool bool
-      bool bool bool bool bool -- str )
+      bool bool bool bool bool n -- str )
    {: plan t:^ once:bool cols:^ n:n r:^ reads:n ix:^ met held outer:bool
-      many:bool ok:bool select:bool nests:bool probed:bool pushes:bool :}
+      many:bool ok:bool select:bool nests:bool probed:bool pushes:bool
+      screen:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    \ A CTE's name comes before every alias its join takes.
    once if plan NAMING-ALIAS else s" " then {: name:str :}
@@ -1671,7 +1679,8 @@ STRUCTURE chain DERIVE addr
    plan cols OUTER-BINDS? {: meets:bool :}
    gates VEC:COUNT 0= if
       fenced if plan t alias ok level meets FENCED
-      else fence if plan t alias level meets SCREENED else t then then
+      else fence if plan t alias screen level meets SCREENED
+      else t then then
       {: f:^ :}
       select if plan f cols scope ix inside nests BOUND-INSIDE else f then
       {: g:^ :}
@@ -1720,7 +1729,7 @@ STRUCTURE chain DERIVE addr
 \ item's stay for late folds.
 : JOIN-TABLE ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
       ^VEC:vector<bool> -- str )
-   NULLABLE:NONE NULLABLE:NONE false false false false false false false
+   NULLABLE:NONE NULLABLE:NONE false false false false false false false -1
    JOIN-LATERAL ;
 
 \ The derived table's rows whose columns meet the substitution; t itself
