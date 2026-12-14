@@ -9855,6 +9855,9 @@ TOKBUF-INIT-CAP TOKBUF-CAP-U !
 : TKF! TKF-FIELD ! ;
 : NMB! NMB-FIELD ! ;
 : SDEC! SDEC-FIELD ! ;
+\ the engine folds A-Z in keyword and dict matching — fold every token the same
+\ way (into a scratch copy: the source text may live in the read-only image).
+variable TKFU
 : TOKBUF-ROUND-CAP {: need :}
    need 1 - TOKBUF-GRAIN / 1 + TOKBUF-GRAIN * ;
 : TOKBUF-ALLOC ( n -- ^u8 ) {: bytes:n :}
@@ -11999,8 +12002,6 @@ XEDGES-MASK-INSTALL
    a 0 < IF 0 ELSE own Q>KEPT own Q>XDMASK and a rshift THEN
    row q Q>DIN ins cut CUT-KEPT nip  or {: keep:n :}
    row cut keep ROW-CUT-KEEP ;
-
-variable RSH
 
 0 constant VR-CON
 1 constant VR-VAR
@@ -27538,36 +27539,97 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
       WF-POS-I @ 1 + WF-POS-I !
    REPEAT ;
 
-\ The operands a stack word moves; 0 for any other word.
-: WF-XPORT-K ( str -- n ) {: s:str :}
-   s s" dup"   STR:= IF 1 EXIT THEN
-   s s" drop"  STR:= IF 1 EXIT THEN
-   s s" >r"    STR:= IF 1 EXIT THEN
-   s s" r>"    STR:= IF 1 EXIT THEN
-   s s" r@"    STR:= IF 1 EXIT THEN
-   s s" rot"   STR:= IF 3 EXIT THEN
-   s s" -rot"  STR:= IF 3 EXIT THEN
-   s s" 2swap" STR:= IF 4 EXIT THEN
-   s s" 2over" STR:= IF 4 EXIT THEN
-   s s" swap"  STR:= IF 2 EXIT THEN
-   s s" over"  STR:= IF 2 EXIT THEN
-   s s" nip"   STR:= IF 2 EXIT THEN
-   s s" tuck"  STR:= IF 2 EXIT THEN
-   s s" 2dup"  STR:= IF 2 EXIT THEN
-   s s" 2drop" STR:= IF 2 EXIT THEN
-   s s" 2>r"   STR:= IF 2 EXIT THEN
-   s s" 2r>"   STR:= IF 2 EXIT THEN
-   s s" 2r@"   STR:= IF 2 EXIT THEN
-   0 ;
-: WF-XPORT-RROW? ( str -- bool ) {: s:str :}
-   s s" r>"  STR:= IF RES-TRUE EXIT THEN
-   s s" r@"  STR:= IF RES-TRUE EXIT THEN
-   s s" 2r>" STR:= IF RES-TRUE EXIT THEN
-   s s" 2r@" STR:= IF RES-TRUE EXIT THEN
-   RES-FALSE ;
-: WF-XPORT-RECORD ( str -- ) {: s:str :}
-   s WF-XPORT-RROW? IF RCUR ELSE DCUR THEN @ {: row:n :}
-   s WF-XPORT-K {: k:n :}
+EXPORT CHECKER-RESOLVE:KEYWORD-END
+EXPORT CHECKER-RESOLVE:KEYWORDS-SHAPE
+
+\ A spelling's hash for the keyword and locals tables: its length and its first
+\ and last bytes, spread by a Fibonacci multiply. A table compares the whole
+\ spelling, so spellings that share all three share only a bucket.
+: SPELL-HASH ( str -- n ) {: s:str :}
+   s STR:LEN 0= IF 0 EXIT THEN
+   s STR:DATA c@ 16 lshift  s STR:DATA s STR:LEN 1 - + c@ 8 lshift or  s STR:LEN or
+   $9E3779B97F4A7C15 *  28 rshift ;
+
+\ A spelling table finds a spelling's id, its place in a list of spellings
+\ split by single spaces. Its cells: CAP, a power of two at least twice the
+\ spellings' count; the longest spelling's length; CAP slots, each id + 1 at or
+\ past its spelling's SPELL-HASH, 0 when empty; then per id its start in the
+\ list and its length.
+: SPELL-TABLE-CAP ( n -- n ) {: n:n :}
+   1 BEGIN dup n 2 * < WHILE 2 * REPEAT ;
+
+\ The cells a spelling table of list k takes.
+: SPELL-TABLE-CELLS ( str -- n )
+   KEYWORDS-SHAPE drop  dup SPELL-TABLE-CAP  swap 2 * +  2 + ;
+
+: SPELL-TABLE-SLOT ( ^n n -- ^n ) 2 + cells + ;
+
+: SPELL-TABLE-ENTRY ( ^n n -- ^n ) {: tab:^n id:n :}
+   tab  tab @ id 2 * + 2 + cells + ;
+
+: SPELL-TABLE-SPELL ( str ^n n -- str ) {: k:str tab:^n id:n :}
+   tab id SPELL-TABLE-ENTRY {: e:^n :}
+   k STR:DATA e @ +  e cell+ @ >str ;
+
+: SPELL-TABLE-HOME ( ^n str -- n )
+   SPELL-HASH  swap @ 1 - and ;
+
+\ Records id, whose spelling starts at s in list k, and places it in the table.
+: SPELL-TABLE-LINK ( n str ^n n -- ) {: s:n k:str tab:^n id:n :}
+   tab id SPELL-TABLE-ENTRY {: e:^n :}
+   s e !  k s KEYWORD-END s -  e cell+ !
+   tab  k tab id SPELL-TABLE-SPELL  SPELL-TABLE-HOME
+   BEGIN tab over SPELL-TABLE-SLOT @ 0 <> WHILE 1 + tab @ 1 - and REPEAT
+   id 1 +  tab rot SPELL-TABLE-SLOT ! ;
+
+\ Fills table tab, of SPELL-TABLE-CELLS cells, from list k.
+: SPELL-TABLE-BUILD ( str ^n -- ) {: k:str tab:^n :}
+   k KEYWORDS-SHAPE {: n:n most:n :}
+   n SPELL-TABLE-CAP tab !  most tab cell+ !
+   tab @ 0 ?do  0 tab i SPELL-TABLE-SLOT !  loop
+   0 n 0 ?do
+      dup k tab i SPELL-TABLE-LINK  k swap KEYWORD-END 1 +
+   loop drop ;
+
+\ The id of folded token t in table tab of list k, -1 for any other spelling.
+: SPELL-TABLE-ID ( str str ^n -- n ) {: t:str k:str tab:^n :}
+   t STR:LEN  tab cell+ @ > IF -1 EXIT THEN
+   tab t SPELL-TABLE-HOME
+   BEGIN tab over SPELL-TABLE-SLOT @ dup 0 <> WHILE
+      1 - {: at:n id:n :}
+      k tab id SPELL-TABLE-SPELL t STR:= IF id EXIT THEN
+      at 1 +  tab @ 1 - and
+   REPEAT 2drop -1 ;
+
+\ The engine words a step tests by spelling, in id order: ids 0 through 5 are
+\ the return-stack transports, 0 through 9 RS-TOK?'s steps, 10 on the data
+\ transports. SPELLED-KS holds per id the operands the word moves, 0 for one
+\ that runs a quotation.
+: SPELLED-WORDS ( -- str )
+   s" >r r> r@ 2>r 2r> 2r@ execute catch finally c2-invoke dup drop rot -rot 2swap 2over swap over nip tuck 2dup 2drop" ;
+: SPELLED-KS ( -- str ) s" 1112220000113344222222" ;
+create SPELLED-TABLE SPELLED-WORDS SPELL-TABLE-CELLS cells allot
+SPELLED-WORDS SPELLED-TABLE SPELL-TABLE-BUILD
+
+variable TOK-SPELLED    \ TOK-SPELLED@'s answer, -2 until asked; TOKFOLD clears it
+-2 TOK-SPELLED !
+
+\ The SPELLED-WORDS id of the token's fold, taken on the first ask.
+: TOK-SPELLED@ ( -- n )
+   TOK-SPELLED @ dup -2 <> IF EXIT THEN
+   drop  TKF TKFU @ >str SPELLED-WORDS SPELLED-TABLE SPELL-TABLE-ID  dup TOK-SPELLED ! ;
+
+\ The operands the token's stack word moves; 0 for any other word.
+: WF-XPORT-K ( -- n )
+   TOK-SPELLED@ {: id:n :}
+   id 0 < IF 0 EXIT THEN
+   SPELLED-KS STR:DATA id + c@ [char] 0 - ;
+: WF-XPORT-RROW? ( -- bool )   \ r> r@ 2r> 2r@
+   TOK-SPELLED@ {: id:n :}
+   id 1 =  id 2 = or  id 4 = or  id 5 = or ;
+: WF-XPORT-RECORD ( -- )
+   WF-XPORT-RROW? IF RCUR ELSE DCUR THEN @ {: row:n :}
+   WF-XPORT-K {: k:n :}
    row k TSTART @ RES-FALSE WF-ROW-SCAN
    row k XP-OPEN-IN-K? IF TSTART @ row k WFN-WIDTH WFN-ADD THEN
    TSTART @ WFN-OFF !  row WFN-ROW !  k WFN-K ! ;
@@ -27774,49 +27836,49 @@ variable XG-N   variable XG-TN   variable XG-ROW
 
 \ output permutation of each data transport as group-index digits, bottom->top
 \ (group 0 = pre-op top-of-stack operand).
-: XP-DATA-SEQ$ ( str -- str ) {: s:str :}
-   s s" dup"   STR:= IF s" 00" EXIT THEN
-   s s" drop"  STR:= IF s" " EXIT THEN
-   s s" swap"  STR:= IF s" 01" EXIT THEN
-   s s" over"  STR:= IF s" 101" EXIT THEN
-   s s" nip"   STR:= IF s" 0" EXIT THEN
-   s s" tuck"  STR:= IF s" 010" EXIT THEN
-   s s" rot"   STR:= IF s" 102" EXIT THEN
-   s s" -rot"  STR:= IF s" 021" EXIT THEN
-   s s" 2dup"  STR:= IF s" 1010" EXIT THEN
-   s s" 2drop" STR:= IF s" " EXIT THEN
-   s s" 2swap" STR:= IF s" 1032" EXIT THEN
-   s s" 2over" STR:= IF s" 321032" EXIT THEN
+: XP-DATA-SEQ$ ( -- str )
+   TOK-SPELLED@ {: id:n :}
+   id 10 = IF s" 00" EXIT THEN       \ dup
+   id 11 = IF s" " EXIT THEN         \ drop
+   id 16 = IF s" 01" EXIT THEN       \ swap
+   id 17 = IF s" 101" EXIT THEN      \ over
+   id 18 = IF s" 0" EXIT THEN        \ nip
+   id 19 = IF s" 010" EXIT THEN      \ tuck
+   id 12 = IF s" 102" EXIT THEN      \ rot
+   id 13 = IF s" 021" EXIT THEN      \ -rot
+   id 20 = IF s" 1010" EXIT THEN     \ 2dup
+   id 21 = IF s" " EXIT THEN         \ 2drop
+   id 14 = IF s" 1032" EXIT THEN     \ 2swap
+   id 15 = IF s" 321032" EXIT THEN   \ 2over
    s" checker: transport seq for non-transport" EXIT-STATUS:INTERNAL die ;
 
-: XP-RS? ( str -- bool ) {: s:str :}
-   s WF-XPORT-RROW? IF RES-TRUE EXIT THEN
-   s s" >r" STR:= IF RES-TRUE EXIT THEN
-   s s" 2>r" STR:= ;
+: XP-RS? ( -- bool )   \ the return-stack transports
+   TOK-SPELLED@ {: id:n :}
+   id 0 >=  id 6 < and ;
 
-: XP-RS-KEEP? ( str -- bool ) {: s:str :}
-   s s" r@" STR:= IF RES-TRUE EXIT THEN
-   s s" 2r@" STR:= ;
+: XP-RS-KEEP? ( -- bool )   \ r@ 2r@
+   TOK-SPELLED@ {: id:n :}
+   id 2 =  id 5 = or ;
 
-: XP-RS-SEQ$ ( str -- str )   \ rs transfer order (bottom->top; RS2->R parity)
+: XP-RS-SEQ$ ( -- str )   \ rs transfer order (bottom->top; RS2->R parity)
    WF-XPORT-K 1 = IF s" 0" ELSE s" 10" THEN ;
 
 \ r@ and 2r@ as XG-TAINT-SEQ reads them: each kept group stays on the return row
 \ and lands on the data row, so it counts twice.
-: XP-RS-KEEP-SEQ$ ( str -- str )
+: XP-RS-KEEP-SEQ$ ( -- str )
    WF-XPORT-K 1 = IF s" 00" ELSE s" 1010" THEN ;
 
-: XPORT-RS-APPLY ( str -- ) {: s:str :}
-   s WF-XPORT-RROW? IF
-      s XP-RS-KEEP? IF
-         XG-ROW @ s XP-RS-SEQ$ XG-REPLAY RCUR !
+: XPORT-RS-APPLY ( -- )
+   WF-XPORT-RROW? IF
+      XP-RS-KEEP? IF
+         XG-ROW @ XP-RS-SEQ$ XG-REPLAY RCUR !
       ELSE
          XG-ROW @ RCUR !
       THEN
-      DCUR @ s XP-RS-SEQ$ XG-REPLAY DCUR !
+      DCUR @ XP-RS-SEQ$ XG-REPLAY DCUR !
    ELSE
       XG-ROW @ DCUR !
-      RCUR @ s XP-RS-SEQ$ XG-REPLAY RCUR !
+      RCUR @ XP-RS-SEQ$ XG-REPLAY RCUR !
    THEN ;
 
 \ The transport already chose its operand groups and replay sequence. Name the
@@ -27824,9 +27886,9 @@ variable XG-N   variable XG-TN   variable XG-ROW
 : C2-XPORT-TERM? ( n -- bool )
    dup SCOPED-TYPE? swap LIN-TYPE-COUNT 0 > and ;
 
-: C2-XPORT-REJECT ( str -- ) {: s:str :}
-   s XP-RS? IF
-      s XP-RS-KEEP? 0= IF EXIT THEN
+: C2-XPORT-REJECT ( -- )
+   XP-RS? IF
+      XP-RS-KEEP? 0= IF EXIT THEN
       0 BEGIN dup XG-N @ < WHILE
          dup XG-TERM0@ {: term:n :}
          term C2-XPORT-TERM? IF
@@ -27834,7 +27896,7 @@ variable XG-N   variable XG-TN   variable XG-ROW
          1 +
       REPEAT drop EXIT
    THEN
-   s XP-DATA-SEQ$ {: seq:str :}
+   XP-DATA-SEQ$ {: seq:str :}
    0 BEGIN dup XG-N @ < WHILE
       dup XG-TERM0@ {: term:n :}
       term C2-XPORT-TERM? IF
@@ -27854,49 +27916,47 @@ variable XG-N   variable XG-TN   variable XG-ROW
 
 \ The return row is no call row's to describe: r> and its kin take nothing from
 \ the data row, and >r leaves nothing on it.
-: XPORT-CALL ( str -- )
-   {: s:str :}
+: XPORT-CALL ( -- )
    FRESH MK-ROW {: base:n :}
-   s WF-XPORT-RROW? IF
+   WF-XPORT-RROW? IF
       base  base XG-PUSH-ALL
-   ELSE s XP-RS? IF
+   ELSE XP-RS? IF
       base XG-PUSH-ALL  base
    ELSE
-      base XG-PUSH-ALL  base s XP-DATA-SEQ$ XG-REPLAY
+      base XG-PUSH-ALL  base XP-DATA-SEQ$ XG-REPLAY
    THEN THEN
    CALL-DOUT !  CALL-DIN !
    CALL-FREEZE ;
 
-: XPORT-APPLY ( str -- )
-   {: s:str :}
+: XPORT-APPLY ( -- )
    LIN-SNAPSHOT {: bef:n rbef:n :}
-   s WF-XPORT-RROW? {: rrow:bool :}
+   WF-XPORT-RROW? {: rrow:bool :}
    rrow IF RS-AT-BASE? ELSE
-      DCUR @ s WF-XPORT-K XG-PEEK-CELLS IF 1 + STEP-AT-BASE? ELSE drop RES-FALSE THEN
+      DCUR @ WF-XPORT-K XG-PEEK-CELLS IF 1 + STEP-AT-BASE? ELSE drop RES-FALSE THEN
    THEN {: based:bool :}   \ the row read, measured before XG-READ binds its tail
    rrow IF RCUR ELSE DCUR THEN @
-   0  s WF-XPORT-K 0 ?do   \ ( row cells ): each operand's logical cell of known width expanded
+   0  WF-XPORT-K 0 ?do   \ ( row cells ): each operand's logical cell of known width expanded
       2dup ROW-DROP-N R-RES  dup TAG S-PUSH <> IF drop leave THEN
       P>TYPE CELL-TERMS  over +  rot swap ROW-EXPAND-TERMS swap
       2dup ROW-DROP-N R-RES P>TYPE T-RES  dup HIDDEN-PARAM? IF T-WIDTH ELSE drop 1 THEN  +
    loop drop
-   s WF-XPORT-K  XG-READ 0= IF EXIT THEN
+   WF-XPORT-K  XG-READ 0= IF EXIT THEN
    XG-ROW @ {: cut:n :}
    based IF XG-CELLS UF-NEED ! THEN
    based  UF-NEED @ UF-HAVE @ >  and {: under:bool :}   \ the read spent the caller's frame
    OK @ under and  rrow 0= and IF STEP-UNDERFLOW! THEN
-   REC-ON @ IF s XPORT-CALL THEN
-   s XP-RS? IF
-      s XPORT-RS-APPLY
+   REC-ON @ IF XPORT-CALL THEN
+   XP-RS? IF
+      XPORT-RS-APPLY
       OK @ under and  rrow and IF RS-UNDERFLOW! THEN   \ r> and its kin: below the return cells pushed here
-      s XP-RS-KEEP? IF s XP-RS-KEEP-SEQ$ XG-TAINT-SEQ THEN
+      XP-RS-KEEP? IF XP-RS-KEEP-SEQ$ XG-TAINT-SEQ THEN
    ELSE
-      XG-ROW @ s XP-DATA-SEQ$ XG-REPLAY DCUR !
-      s XP-DATA-SEQ$ XG-TAINT-SEQ
+      XG-ROW @ XP-DATA-SEQ$ XG-REPLAY DCUR !
+      XP-DATA-SEQ$ XG-TAINT-SEQ
    THEN
    OK @ IF
       rrow IF bef rbef bef cut ELSE bef rbef cut rbef THEN LIN-DELTA-CUT
-      dup 0 <> IF 0 OK !  s C2-XPORT-REJECT THEN
+      dup 0 <> IF 0 OK !  C2-XPORT-REJECT THEN
       LIN-REJECT
    THEN ;
 
@@ -27924,13 +27984,13 @@ variable XG-N   variable XG-TN   variable XG-ROW
       1 +
    REPEAT 2drop RES-FALSE ;
 
-: XPORT-STEP? ( str -- bool ) {: s:str :}
+: XPORT-STEP? ( -- bool )
    LAYOUT-XPORT @ 0= IF RES-FALSE EXIT THEN
-   s WF-XPORT-RROW? IF RCUR ELSE DCUR THEN @
-   dup s WF-XPORT-K XP-BUNDLE-IN-K?
-   swap s WF-XPORT-K XP-META-IN-K? or 0= IF RES-FALSE EXIT THEN
-   s XPORT-APPLY
-   s XP-RS? 0= IF NZ-MOVED THEN
+   WF-XPORT-RROW? IF RCUR ELSE DCUR THEN @
+   dup WF-XPORT-K XP-BUNDLE-IN-K?
+   swap WF-XPORT-K XP-META-IN-K? or 0= IF RES-FALSE EXIT THEN
+   XPORT-APPLY
+   XP-RS? 0= IF NZ-MOVED THEN
    RES-TRUE ;
 
 \ The type of the topmost cell above the row's tail var holding a layout value
@@ -28021,14 +28081,6 @@ TABLE-BASE LOC-HW-P     variable LOC-HW-CAP   variable LOCSEQ   TABLE-BASE LOC-C
 : LOC-NAME$ ( n -- str ) {: idx:n :}
    idx LOC-START {: start:n :}
    LOCNB start +  idx cells LOCEND + @ start - >str ;
-
-\ A spelling's hash for the keyword and locals tables: its length and its first
-\ and last bytes, spread by a Fibonacci multiply. A table compares the whole
-\ spelling, so spellings that share all three share only a bucket.
-: SPELL-HASH ( str -- n ) {: s:str :}
-   s STR:LEN 0= IF 0 EXIT THEN
-   s STR:DATA c@ 16 lshift  s STR:DATA s STR:LEN 1 - + c@ 8 lshift or  s STR:LEN or
-   $9E3779B97F4A7C15 *  28 rshift ;
 
 \ The locals index finds a local by its name's SPELL-HASH. LOC-HEAD holds per
 \ bucket the newest indexed slot whose name hashes there, + 1, 0 for none;
@@ -30102,23 +30154,23 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
 
 \ `>r` `r>` `r@` are keywords the engine matches before any lookup. Every other row is an engine word a
 \ package can shadow, so it counts only when `core` says the token binds the engine's own.
-: RS-TOK? {: s:str core :}
-   -1 RSH !
-   s s" >r" STR:= IF RS->R ELSE
-   s s" r>" STR:= IF RSR> ELSE
-   s s" r@" STR:= IF RSR@ ELSE
-   core IF
-      s s" 2>r" STR:= IF RS2->R ELSE
-      s s" 2r>" STR:= IF RS2R> ELSE
-      s s" 2r@" STR:= IF RS2R@ ELSE
-      s s" execute" STR:= IF RSEXEC ELSE
-      s s" catch" STR:= IF RSCATCH ELSE
-      s s" finally" STR:= IF RSFINALLY ELSE
-      s s" c2-invoke" STR:= IF RS-C2-INVOKE ELSE
-      0 RSH ! THEN THEN THEN THEN THEN THEN THEN
-   ELSE 0 RSH ! THEN
-   THEN THEN THEN
-   RSH @ ;
+: RS-TOK? ( bool -- bool ) {: core:bool :}
+   TOK-SPELLED@ {: id:n :}
+   id 0 <  id 9 > or IF RES-FALSE EXIT THEN
+   id 2 >  core 0= and IF RES-FALSE EXIT THEN
+   id case
+      0 of RS->R endof
+      1 of RSR> endof
+      2 of RSR@ endof
+      3 of RS2->R endof
+      4 of RS2R> endof
+      5 of RS2R@ endof
+      6 of RSEXEC endof
+      7 of RSCATCH endof
+      8 of RSFINALLY endof
+      9 of RS-C2-INVOKE endof
+   endcase
+   RES-TRUE ;
 
 : RAN? ( n -- bool )
    cells TRAIL + @ 15 and {: tag:n :}
@@ -31076,8 +31128,6 @@ variable MTCH-W                      \ the bundle width the walk below really co
    CF@K 10 = IF MATCH-ENDOF EXIT THEN
    CF-ENDOF ;
 
-EXPORT CHECKER-RESOLVE:KEYWORD-END
-EXPORT CHECKER-RESOLVE:KEYWORDS-SHAPE
 
 \ The spellings a body token is classified by. An id is its spelling's place in
 \ the list: the control keywords come first, so a control keyword's id is the
@@ -31086,48 +31136,11 @@ EXPORT CHECKER-RESOLVE:KEYWORDS-SHAPE
 \ spelling, so a bare global use of one rejects with verdict 0.
 : TOK-KEYWORDS ( -- str )
    s" [: ;] if else then case of endof endcase ;match begin until again while repeat do ?do loop +loop i j exit leave unloop recurse [char] [package] [type] construct match {: is ['] postpone pf-begin pf-add pf-publish pf-release pf-finalize pf-commit pf-rollback" ;
-TOK-KEYWORDS KEYWORDS-SHAPE constant TOK-KEYWORD-LONGEST constant TOK-KEYWORD-N
-
-\ An open-addressed table, a power of two at least twice the keywords' count:
-\ a slot holds id + 1, 0 when empty, at or past the spelling's SPELL-HASH.
-: TOK-KEYWORD-ROOM ( -- n )
-   1 BEGIN dup TOK-KEYWORD-N 2 * < WHILE 2 * REPEAT ;
-TOK-KEYWORD-ROOM constant TOK-KEYWORD-CAP
-create TOK-KEYWORD-SLOT TOK-KEYWORD-CAP cells allot
-create TOK-KEYWORD-START TOK-KEYWORD-N cells allot
-create TOK-KEYWORD-LEN TOK-KEYWORD-N cells allot
-
-: TOK-KEYWORD-SPELL ( n -- str ) {: id:n :}
-   TOK-KEYWORDS STR:DATA  id cells TOK-KEYWORD-START + @ +
-   id cells TOK-KEYWORD-LEN + @ >str ;
-
-: TOK-KEYWORD-HOME ( str -- n )
-   SPELL-HASH  TOK-KEYWORD-CAP 1 - and ;
-
-\ Records keyword id, whose spelling starts at s, and places it in the table.
-: TOK-KEYWORD-LINK ( n n -- ) {: s:n id:n :}
-   s id cells TOK-KEYWORD-START + !
-   TOK-KEYWORDS s KEYWORD-END s -  id cells TOK-KEYWORD-LEN + !
-   id TOK-KEYWORD-SPELL TOK-KEYWORD-HOME
-   BEGIN dup cells TOK-KEYWORD-SLOT + @ 0 <> WHILE 1 + TOK-KEYWORD-CAP 1 - and REPEAT
-   id 1 + swap cells TOK-KEYWORD-SLOT + ! ;
-
-: TOK-KEYWORDS-SPLIT ( -- )
-   TOK-KEYWORD-CAP 0 ?do  0 i cells TOK-KEYWORD-SLOT + !  loop
-   0 TOK-KEYWORD-N 0 ?do
-      dup i TOK-KEYWORD-LINK  TOK-KEYWORDS swap KEYWORD-END 1 +
-   loop drop ;
-TOK-KEYWORDS-SPLIT
+create TOK-KEYWORD-TABLE TOK-KEYWORDS SPELL-TABLE-CELLS cells allot
+TOK-KEYWORDS TOK-KEYWORD-TABLE SPELL-TABLE-BUILD
 
 \ The keyword id of folded token t, -1 for any other spelling.
-: TOK-KEYWORD-ID ( str -- n ) {: t:str :}
-   t STR:LEN TOK-KEYWORD-LONGEST > IF -1 EXIT THEN
-   t TOK-KEYWORD-HOME
-   BEGIN dup cells TOK-KEYWORD-SLOT + @ dup 0 <> WHILE
-      1 - {: at:n id:n :}
-      id TOK-KEYWORD-SPELL t STR:= IF id EXIT THEN
-      at 1 + TOK-KEYWORD-CAP 1 - and
-   REPEAT 2drop -1 ;
+: TOK-KEYWORD-ID ( str -- n ) TOK-KEYWORDS TOK-KEYWORD-TABLE SPELL-TABLE-ID ;
 
 s" [char]" TOK-KEYWORD-ID constant TOK-CHAR-LIT
 s" [package]" TOK-KEYWORD-ID constant TOK-PKG-LIT
@@ -31187,9 +31200,6 @@ variable CTLDNEW   variable CTLRNEW   \ the intact masks recorded beside them
 variable CTLZNEW   \ the NORET NONZERO masks
 variable CTLPNEW   \ the NORET PASS places
 variable CTLKNEW   \ the NORET READS count, -1 for none
-\ the engine folds A-Z in keyword and dict matching — fold every token the same
-\ way (into a scratch copy: the source text may live in the read-only image).
-variable TKFU
 SCRATCH{
 variable SKI  variable SKF
 }SCRATCH
@@ -31337,7 +31347,8 @@ variable CPAY-ON
      dup s STR:DATA + c@  dup 64 >  over 91 <  and IF 32 or >U8 THEN
      over TKF + c!  1 +
    REPEAT drop
-   s STR:LEN TKFU !  RES-TRUE ;
+   s STR:LEN TKFU !
+   -2 TOK-SPELLED !  RES-TRUE ;
 : FAIL-SPAN! ( -- )
    TSTART @ FAILB !
    FAILB @ FAILTU @ + FAILE ! ;
@@ -32529,11 +32540,11 @@ variable XPORT-TAIL
    s TOK-INTRINSIC {: id:n :}
    s BIND-SOURCE-CALL
    s TOK-CORE-OP? IF
-      s WF-XPORT-K 0 <> IF XPORT-ARM  s WF-XPORT-RECORD THEN   \ width facts from the pre-op row
+      WF-XPORT-K 0 <> IF XPORT-ARM  WF-XPORT-RECORD THEN   \ width facts from the pre-op row
    THEN
    id INTRINSIC-HIDE-ROW = IF HIDROW-STEP? EXIT THEN   \ depth/.s fail closed over a wide or open-width value
-   s XPORT-STEP? IF RES-TRUE EXIT THEN
-   s s TOK-CORE-OP? RS-TOK? IF RES-TRUE EXIT THEN
+   XPORT-STEP? IF RES-TRUE EXIT THEN
+   s TOK-CORE-OP? RS-TOK? IF RES-TRUE EXIT THEN
    id INTRINSIC-RECORD-AT = IF RECORD-AT-STEP? EXIT THEN
    RES-FALSE ;
 

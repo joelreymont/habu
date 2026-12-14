@@ -3563,8 +3563,8 @@ EXPORT CHECKER-REG:TS-PTR
 \ CHECKER-TOP-MOVE judges, and for any other word.
 : TOP-XPORT-K ( -- n )
    TKF TKFU @ >str {: s:str :}
-   s s" drop" STR:= IF 0 EXIT THEN
-   s TOK-CORE-OP? IF s WF-XPORT-K EXIT THEN
+   TOK-SPELLED@ 11 = IF 0 EXIT THEN   \ drop
+   s TOK-CORE-OP? IF WF-XPORT-K EXIT THEN
    0 ;
 
 \ The engine word spelled a u, run at top level, would take part of a
@@ -3586,7 +3586,7 @@ EXPORT CHECKER-REG:TS-PTR
 : TOP-XPORT-GUARD ( -- )
    TOP-XPORT-K {: k:n :}
    k 0= IF EXIT THEN
-   TKF TKFU @ >str WF-XPORT-RROW? IF RCUR ELSE DCUR THEN @  k
+   WF-XPORT-RROW? IF RCUR ELSE DCUR THEN @  k
    TOP-WIDE-IN-K? 0= IF EXIT THEN
    TOK-SPELL-A @ TOK-SPELL-U @ >str TOP-LAYOUT-REJECT ;
 

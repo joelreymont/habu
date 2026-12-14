@@ -2105,9 +2105,8 @@ TYPED-VARIABLE GROUP-OPEN nullable<u8>
    then ;
 
 \ The body vocabulary the capture admits.
-\ `;` is handled before the capture.
+\ `;` and a local's name are handled before the capture.
 : BODY-POLICY ( -- )
-   BODY-LOCAL? if exit then
    TOKEN$ NUMERAL:READ {: v:n flt:bool num:bool range:bool :}
    range if NUMBER-RANGE then
    POLICY-NDICT-CELL CELL@ 0= if exit then
