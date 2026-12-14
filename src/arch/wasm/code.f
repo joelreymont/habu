@@ -6,6 +6,8 @@ require src/habu/layout.f
 package WCODE
 public
 
+TYPED-VARIABLE HOST-DISPATCH bool  \ engine-only, restored when the build closes
+
 $00 constant OP-UNREACHABLE
 $01 constant OP-NOP
 $02 constant OP-BLOCK

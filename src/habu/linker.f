@@ -1,6 +1,7 @@
 \ linker.f - the cross-build: WITH opens a data space for the build's target, runs the body there and closes it, and
 \ each part of a file links its object or compiles (docs/architecture.md "Builds").
 
+require src/arch/wasm/code.f
 require src/lib/prelude.f
 require src/lib/error.f
 require src/lib/string.f
@@ -776,6 +777,9 @@ TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
 
 : BASIS! ( -- )
    LAYOUT-START BASIS-N+  ALLOT-BOUND BASIS-N+
+   \ Engine bodies call the host dispatcher rather than the static table,
+   \ including bodies in the start shared with standalone programs.
+   WCODE:HOST-DISPATCH @ if 1 BASIS-N+ then
    BASIS-CTX BASIS-SUM SHA256-END
    BASIS-SUM BASIS-HEX SHA256>HEX ;
 

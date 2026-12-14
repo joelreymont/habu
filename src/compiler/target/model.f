@@ -248,8 +248,14 @@ public
    x PROFILE@ y PROFILE@ RTARGET-PROFILE--ID:EQ
    x FEATURES@ y FEATURES@ CTARGET-FEATURES:EQ and ;
 
+HB-TARGET-WASM? [if]
+: HOST-TARGET ( -- resolved-target )
+   RTARGET-PROFILE--ID:WASM32-UNKNOWN-UNKNOWN dup DEFAULT-FEATURES RTARGET-RESOLVED--TARGET:MAKE ;
+[then]
+HB-TARGET-WASM? 0= [if]
 : HOST-TARGET ( -- resolved-target )
    DETECT-NATIVE-PROFILE NATIVE-PROFILE dup DEFAULT-FEATURES RTARGET-RESOLVED--TARGET:MAKE ;
+[then]
 
 : CORE ( resolved-target -- core-result )
    {: target:resolved-target :}

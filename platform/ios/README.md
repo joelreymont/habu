@@ -145,3 +145,8 @@ body and a stock static primitive in the same instance. It does not
 publish arbitrary iOS input: the engine must still hand checked bodies
 and relocated stable slots to the dispatcher. Unimplemented Wasm body
 instructions trap; this is not a complete dynamic execution backend yet.
+
+Engine-mode indirect calls use one typed host dispatch import. A closed
+Wasm app keeps its original static table and no imports. The host smoke
+test checks both paths, including rebuilding the standalone app after
+the engine-mode test to catch cross-mode cache contamination.

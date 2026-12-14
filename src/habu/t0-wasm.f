@@ -502,7 +502,8 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    OP-ELSE B,
       x ADDR,
    END,
-   OP-CALL-INDIRECT B,  INDIRECT-TYPE U32,  TABLE0 B,
+   HOST-DISPATCH @ if OP-CALL B, 0 U32,
+   else OP-CALL-INDIRECT B, INDIRECT-TYPE U32, TABLE0 B, then
    OP-IF OPENER,  1 I32,  OP-RETURN B,  END,
    SP@, ;
 

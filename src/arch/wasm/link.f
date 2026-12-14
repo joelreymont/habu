@@ -70,6 +70,7 @@ using WCODE
 $6D736100 constant MAGIC             \ "\0asm", low byte first
 1 constant VERSION
 1 constant SEC-TYPE
+2 constant SEC-IMPORT
 3 constant SEC-FUNCTION
 4 constant SEC-TABLE
 5 constant SEC-MEMORY
@@ -246,6 +247,7 @@ DYNAMIC-BUFFER TYPE-AT n
 DYNAMIC-BUFFER TYPE-LEN n
 SCRATCH-VARIABLE WR-I32              \ () -> (i32): run, out-base, out-len, fault-kind, err-base, err-len
 SCRATCH-VARIABLE WR-I64              \ () -> (i64): throw-code, fault-addr
+SCRATCH-VARIABLE IMPORT-DISPATCH-TYPE
 SCRATCH-VARIABLE WR-RES              \ (i64) -> (i64): reserve
 
 : TY-BYTE ( u8 -- )
@@ -300,6 +302,11 @@ SCRATCH-VARIABLE WR-RES              \ (i64) -> (i64): reserve
    0 NTYPES !  0 TYPES-U !
    0 TY-U !  FUNC-FORM TY-BYTE  0 ROW  0 ROW  INTERN drop
    [: TYPE-FN ;] IN-ORDER
+   HOST-DISPATCH @ if
+      0 TY-U ! FUNC-FORM TY-BYTE
+      2 TY-U32 I32 TY-BYTE I32 TY-BYTE 1 TY-U32 I32 TY-BYTE
+      INTERN IMPORT-DISPATCH-TYPE !
+   then
    I32 RESULT-TYPE INTERN WR-I32 !
    I64 RESULT-TYPE INTERN WR-I64 !
    RESERVES @ 0<> if
@@ -446,18 +453,26 @@ SCRATCH-VARIABLE WR-RES              \ (i64) -> (i64): reserve
    s STR:LEN PUT-U32  s PUT-BYTES  kind PUT-BYTE  idx PUT-U32 ;
 
 \ The wrappers follow the functions, so run's index is their count.
+: WRAPPER-BASE ( -- n ) NF @ HOST-DISPATCH @ if 1+ then ;
+
+: IMPORT-SEC ( -- )
+   1 PUT-U32
+   s" habu.engine" dup STR:LEN PUT-U32 PUT-BYTES
+   s" dispatch" dup STR:LEN PUT-U32 PUT-BYTES
+   EXPORT-FUNC PUT-BYTE IMPORT-DISPATCH-TYPE @ PUT-U32 ;
+
 : EXPORT-SEC ( -- )
    WRAPPERS 1+ RESERVES @ + PUT-U32
    s" memory" EXPORT-MEMORY 0 PUT-EXPORT
-   s" run" EXPORT-FUNC NF @ PUT-EXPORT
-   s" throw-code" EXPORT-FUNC NF @ 1+ PUT-EXPORT
-   s" out-base" EXPORT-FUNC NF @ 2 + PUT-EXPORT
-   s" out-len" EXPORT-FUNC NF @ 3 + PUT-EXPORT
-   s" fault-kind" EXPORT-FUNC NF @ 4 + PUT-EXPORT
-   s" fault-addr" EXPORT-FUNC NF @ 5 + PUT-EXPORT
-   s" err-base" EXPORT-FUNC NF @ 6 + PUT-EXPORT
-   s" err-len" EXPORT-FUNC NF @ 7 + PUT-EXPORT
-   RESERVES @ 0<> if  s" reserve" EXPORT-FUNC NF @ WRAPPERS + PUT-EXPORT  then ;
+   s" run" EXPORT-FUNC WRAPPER-BASE PUT-EXPORT
+   s" throw-code" EXPORT-FUNC WRAPPER-BASE 1+ PUT-EXPORT
+   s" out-base" EXPORT-FUNC WRAPPER-BASE 2 + PUT-EXPORT
+   s" out-len" EXPORT-FUNC WRAPPER-BASE 3 + PUT-EXPORT
+   s" fault-kind" EXPORT-FUNC WRAPPER-BASE 4 + PUT-EXPORT
+   s" fault-addr" EXPORT-FUNC WRAPPER-BASE 5 + PUT-EXPORT
+   s" err-base" EXPORT-FUNC WRAPPER-BASE 6 + PUT-EXPORT
+   s" err-len" EXPORT-FUNC WRAPPER-BASE 7 + PUT-EXPORT
+   RESERVES @ 0<> if  s" reserve" EXPORT-FUNC WRAPPER-BASE WRAPPERS + PUT-EXPORT  then ;
 
 : ELEMENT-SEC ( -- )
    1 PUT-U32
@@ -514,6 +529,7 @@ SCRATCH-VARIABLE WR-RES              \ (i64) -> (i64): reserve
 : WRITE-MODULE ( -- )
    MAGIC PUT-LE32  VERSION PUT-LE32
    SEC-TYPE [: TYPE-SEC ;] SECTION
+   HOST-DISPATCH @ if SEC-IMPORT [: IMPORT-SEC ;] SECTION then
    SEC-FUNCTION [: FUNCTION-SEC ;] SECTION
    NSLOTS @ 0 > if  SEC-TABLE [: TABLE-SEC ;] SECTION  then
    SEC-MEMORY [: MEMORY-SEC ;] SECTION
@@ -798,7 +814,7 @@ public
    e TABLES-CK
    NCELLS @ 0 ?do  i IMAGE-CELL!  loop
    FIND-RUNS
-   0 NEXT !  [: NUMBER ;] IN-ORDER
+   HOST-DISPATCH @ if 1 else 0 then NEXT !  [: NUMBER ;] IN-ORDER
    e FN-IDX @ ENTRY-IDX !
    TYPE-ALL
    0 AT !  1 DRY !  WRITE-MODULE

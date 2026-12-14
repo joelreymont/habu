@@ -13,6 +13,7 @@ typedef struct {
 
 typedef struct {
     void *host;
+    bool guest_dispatch_import;  /* function index 0 is dispatch(ctx, slot) */
     /* Each borrow is consumed before another call can grow Wasm memory. */
     uint8_t *(*memory)(void *host, size_t *length);
     bool (*portable_body)(void *host, uint32_t slot, habu_body *result);

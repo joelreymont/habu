@@ -21,6 +21,7 @@
 \ cleared. Builds sharing an out root write an end file whole, and only when it
 \ changes (WRITE-CHANGED), and each kernel file whole.
 
+require src/arch/wasm/code.f
 require src/core/exit-status.f
 require src/lib/error.f
 require src/lib/string.f
@@ -504,6 +505,7 @@ create GIT-ERR 1024 allot
    s" src/arch/wasm/kernel-words.f" REQUIRE-FILE
    s" src/arch/wasm/wasm-dictionary-kernel.f" REQUIRE-FILE
    s" src/arch/wasm/wasm-engine.f" REQUIRE-FILE
+   s" src/arch/wasm/wasm-source.f" REQUIRE-FILE
    ENGINE-LIB-FILES
    SEAL-ENGINE
    s" src/arch/wasm/wasm-engine-end.f" INCLUDE-FILE
@@ -809,7 +811,10 @@ public
    {: out target:RTARGET:resolved-target :}
    out OUT-Q !
    target TARGET-WASM? if
-      s" engine" target ['] WASM-ENGINE-BODY LINK exit
+      WCODE:HOST-DISPATCH @ {: prior:bool :}
+      true WCODE:HOST-DISPATCH !
+      [: s" engine" target ['] WASM-ENGINE-BODY LINK ;]
+      [: prior WCODE:HOST-DISPATCH ! ;] finally exit
    then
    TAKE-REVISION
    true target KERNEL-BUILD  ENGINE-END!

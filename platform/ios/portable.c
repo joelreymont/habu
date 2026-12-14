@@ -12,9 +12,21 @@ struct habu_portable {
     wasm_exec_env_t exec;
     wasm_function_inst_t run, out_base, out_len, err_base, err_len;
     bool trapped;
+    bool (*admitted)(void *, uint32_t, habu_body *);
+    void *owner;
 };
 
-bool habu_portable_start(void) { return wasm_runtime_init(); }
+static int32_t engine_dispatch(wasm_exec_env_t env, int32_t ctx, int32_t slot);
+static NativeSymbol engine_natives[] = {
+    {"dispatch", engine_dispatch, "(ii)i", NULL},
+};
+
+bool habu_portable_start(void) {
+    if (!wasm_runtime_init()) return false;
+    if (wasm_runtime_register_natives("habu.engine", engine_natives, 1)) return true;
+    wasm_runtime_destroy();
+    return false;
+}
 void habu_portable_stop(void) { wasm_runtime_destroy(); }
 
 void habu_portable_close(habu_portable *m) {
@@ -65,6 +77,7 @@ habu_portable *habu_portable_open(const uint8_t *bytes, uint32_t size, char *fai
         snprintf(message, sizeof message, "could not allocate the interpreter stack");
         goto error;
     }
+    wasm_runtime_set_custom_data(m->instance, m);
     return m;
 
 error:
@@ -121,7 +134,7 @@ static uint8_t *borrow(void *binding, size_t *bytes) {
 
 static bool lookup(void *binding, uint32_t slot, habu_body *body) {
     struct binding *b = binding;
-    return b->admitted(b->owner, slot, body);
+    return b->admitted && b->admitted(b->owner, slot, body);
 }
 
 static int call_static(void *binding, bool indirect, uint32_t index, uint32_t ctx) {
@@ -136,9 +149,30 @@ int habu_portable_dispatch(habu_portable *module, uint32_t slot, uint32_t ctx,
                            bool (*admitted)(void *, uint32_t, habu_body *), void *owner) {
     if (!module || module->trapped || !admitted) return -1;
     struct binding b = {module, admitted, owner};
-    habu_dispatch dispatch = {&b, borrow, lookup, call_static};
+    habu_dispatch dispatch = {&b, false, borrow, lookup, call_static};
     int status = habu_dispatch_call(&dispatch, slot, ctx);
     if (status < 0) module->trapped = true;
+    return status;
+}
+
+void habu_portable_set_owner(habu_portable *module,
+                             bool (*admitted)(void *, uint32_t, habu_body *), void *owner) {
+    if (!module || module->trapped) return;
+    module->admitted = admitted;
+    module->owner = owner;
+}
+
+static int32_t engine_dispatch(wasm_exec_env_t env, int32_t ctx, int32_t slot) {
+    wasm_module_inst_t instance = wasm_runtime_get_module_inst(env);
+    habu_portable *module = wasm_runtime_get_custom_data(instance);
+    if (!module || module->trapped) return -1;
+    struct binding b = {module, module->admitted, module->owner};
+    habu_dispatch dispatch = {&b, true, borrow, lookup, call_static};
+    int status = habu_dispatch_call(&dispatch, (uint32_t)slot, (uint32_t)ctx);
+    if (status < 0) {
+        module->trapped = true;
+        wasm_runtime_set_exception(instance, "portable callable trapped");
+    }
     return status;
 }
 #endif

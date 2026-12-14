@@ -778,7 +778,8 @@ variable BUF-U
    OP-ELSE B,
       L-SP GET,  OP-I32-LOAD ALIGN-32 0 SCELL MEM,
    OP-END B,
-   OP-CALL-INDIRECT B,  INDIRECT-TYPE U32,  TABLE0 B, ;
+   HOST-DISPATCH @ if OP-CALL B, 0 U32,
+   else OP-CALL-INDIRECT B, INDIRECT-TYPE U32, TABLE0 B, then ;
 
 
 \ execute ( xt -- ) answers the callee's status.

@@ -65,19 +65,28 @@ CAST: ROW>RECORD ( ^u8 -- ^n )
    k 0 <  k COUNT >= or if 0 exit then
    k OCCURRENCES @ ;
 
-\ Stores a row that a compiler owner has already approved. A supplied row
-\ is exactly the existing DREC layout; relocations must have been resolved
-\ before it reaches this storage owner.
-: APPEND ( str -- n ) {: row:str :}
+\ The compiler uses the row at COUNT while a definition is pending.
+: PENDING ( -- ^u8 )
+   COUNT dup DICT-CAP >= if E-COMP-STATE throw then
+   DREC * ROWS ;
+
+\ The caller already wrote and checked the pending record.
+: COMMIT ( -- n )
    COUNT {: k:n :}
-   row STR:LEN DREC <>  k DICT-CAP >= or if E-COMP-STATE throw then
+   k DICT-CAP >= if E-COMP-STATE throw then
    LAST-ISSUED @ 1 + {: next:n :}
    next 0= if E-COMP-STATE throw then
-   row STR:DATA  k DREC * ROWS  DREC BYTE-COPY
    next k OCCURRENCES !
    next LAST-ISSUED !
    k 1 + LIVE !
    k ;
+
+\ Seed fixtures and other checked inputs can copy a complete row and
+\ commit it through exactly the same occurrence path.
+: APPEND ( str -- n ) {: row:str :}
+   row STR:LEN DREC <> if E-COMP-STATE throw then
+   row STR:DATA PENDING DREC BYTE-COPY
+   COMMIT ;
 
 \ Retain row bytes for readers that still hold a data address, as native
 \ compilation failure retains its code and data. They are not live records.

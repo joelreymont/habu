@@ -44,3 +44,24 @@ ${CC:-cc} -std=c17 -DHABU_PORTABLE_WAMR -Wall -Wextra -Werror -Iplatform/ios -I"
 printf '%s\n' 30 216 30 >"$out/expected"
 diff -u "$out/expected" "$out/actual"
 printf '%s\n' 'In-instance dispatch: old/new/old compiler-bound meanings and a static primitive share one stack.'
+
+"$HABU_HB" --load platform/ios/test/dispatch-driver.f -- --target wasm --names \
+    platform/ios/test/portable-dispatch.f -o "$out/dispatch-import.wasm"
+python3 platform/ios/test/dispatch-bodies.py "$out/dispatch-import.wasm" >"$out/dispatch-bodies.h"
+${CC:-cc} -std=c17 -DHABU_PORTABLE_WAMR -Wall -Wextra -Werror -Iplatform/ios -I"$out" -I"$WAMR_INCLUDE" \
+    platform/ios/portable.c platform/ios/dispatch.c platform/ios/test/dispatch-probe.c \
+    "$WAMR_LIBRARY" -lm -lpthread -ldl -o "$out/dispatch-import"
+"$out/dispatch-import" "$out/dispatch-import.wasm" --from-guest >"$out/actual"
+printf '%s\n' 30 216 12 -16 >"$out/expected"
+diff -u "$out/expected" "$out/actual"
+printf '%s\n' 'Guest dispatch import: the emitted Habu wrapper reaches the owner-selected bodies and the original static table.'
+
+"$HABU_HB" --load tools/hb-build.f -- --target wasm --names \
+    platform/ios/test/portable-dispatch.f -o "$out/dispatch-warm.wasm"
+cmp "$out/dispatch.wasm" "$out/dispatch-warm.wasm"
+printf '%s\n' 'Standalone Wasm cold/warm bytes are identical after a host-dispatch build.'
+
+"$HABU_HB" --load tools/hb-build.f -- --target wasm platform/ios/test/portable-target.f -o "$out/target.wasm"
+"$out/test" "$out/target.wasm" --once >"$out/target.out"
+printf '%s\n' wasm32-unknown-unknown >"$out/target.wanted"
+cmp "$out/target.out" "$out/target.wanted"

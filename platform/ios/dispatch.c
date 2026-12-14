@@ -51,6 +51,25 @@ static bool pop(stack *s, uint64_t *value) {
     return true;
 }
 
+static bool compare(uint8_t op, uint64_t a, uint64_t b, uint64_t *result) {
+    if (op >= 0x46 && op <= 0x4f) {
+        op = (uint8_t)(op - 0x46);
+        a = (uint32_t)a;
+        b = (uint32_t)b;
+        if (op >= 2 && !(op & 1)) { a ^= UINT32_C(0x80000000); b ^= UINT32_C(0x80000000); }
+    } else if (op >= 0x51 && op <= 0x5a) {
+        op = (uint8_t)(op - 0x51);
+        if (op >= 2 && !(op & 1)) { a ^= UINT64_C(0x8000000000000000); b ^= UINT64_C(0x8000000000000000); }
+    } else return false;
+    if (op == 0) *result = a == b;
+    else if (op == 1) *result = a != b;
+    else if (op <= 3) *result = a < b;
+    else if (op <= 5) *result = a > b;
+    else if (op <= 7) *result = a <= b;
+    else *result = a >= b;
+    return true;
+}
+
 static bool memory_op(habu_dispatch *d, cursor *c, stack *s, uint8_t op) {
     uint64_t align, offset, addr, value = 0;
     const bool load = op <= 0x35;
@@ -189,11 +208,13 @@ static int run_body(habu_dispatch *d, habu_body body, uint32_t ctx, unsigned dep
         }
         if (op == 0x10 || op == 0x11) {
             if (!leb(&code, 32, false, &n)) goto done;
+            const bool host_dispatch = op == 0x10 && n == 0 && d->guest_dispatch_import;
             if (op == 0x11) {
                 if (n != 0 || !leb(&code, 32, false, &b) || b != 0 || !pop(&values, &n)) goto done;
             }
+            if (host_dispatch && !pop(&values, &n)) goto done;
             if (!pop(&values, &a) || a > UINT32_MAX || n > UINT32_MAX) goto done;
-            int status = op == 0x11 ? dispatch_at(d, (uint32_t)n, (uint32_t)a, depth + 1)
+            int status = (op == 0x11 || host_dispatch) ? dispatch_at(d, (uint32_t)n, (uint32_t)a, depth + 1)
                 : d->static_call(d->host, false, (uint32_t)n, (uint32_t)a);
             if (status < 0 || status > 1 || !push(&values, (unsigned)status)) goto done;
             continue;
@@ -219,12 +240,14 @@ static int run_body(habu_dispatch *d, habu_body body, uint32_t ctx, unsigned dep
         }
         if (!pop(&values, &b)) goto done;
         if (op == 0xa7 || op == 0xad) v = (uint32_t)b;
-        else if (op == 0x45 || op == 0x50) v = !b;
+        else if (op == 0x45 || op == 0x50) v = op == 0x45 ? !(uint32_t)b : !b;
         else {
             if (!pop(&values, &a)) goto done;
+            if (compare(op, a, b, &v)) {
+                if (!push(&values, v)) goto done;
+                continue;
+            }
             switch (op) {
-            case 0x46: case 0x51: v = a == b; break;
-            case 0x47: case 0x52: v = a != b; break;
             case 0x6a: v = (uint32_t)(a + b); break;
             case 0x6b: v = (uint32_t)(a - b); break;
             case 0x6c: v = (uint32_t)(a * b); break;

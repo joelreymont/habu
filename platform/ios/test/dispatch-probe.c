@@ -11,6 +11,7 @@ static bool bodies(void *unused, uint32_t slot, habu_body *out) {
     BODY(rise2)
     BODY(twofold1)
     BODY(twofold_next1)
+    BODY(branched1)
 #undef BODY
     return false;
 }
@@ -42,8 +43,13 @@ static void dispatch(habu_portable *m, uint32_t slot, uint64_t expected) {
     printf("%llu\n", (unsigned long long)value);
 }
 
+static void output(void *unused, const unsigned char *bytes, size_t size) {
+    (void)unused;
+    fwrite(bytes, 1, size, stdout);
+}
+
 int main(int argc, char **argv) {
-    assert(argc == 2);
+    assert(argc == 2 || argc == 3);
     FILE *file = fopen(argv[1], "rb");
     assert(file && !fseek(file, 0, SEEK_END));
     long size = ftell(file);
@@ -57,10 +63,15 @@ int main(int argc, char **argv) {
     habu_portable *module = habu_portable_open(bytes, (uint32_t)size, error, sizeof error);
     free(bytes);
     if (!module) { fprintf(stderr, "%s\n", error); return 1; }
-    assert(habu_portable_run(module, NULL, NULL, NULL) == 0);
-    dispatch(module, twofold1_slot, 30);
-    dispatch(module, twofold_next1_slot, 216);
-    dispatch(module, twofold1_slot, 30);
+    if (argc == 3) {
+        habu_portable_set_owner(module, bodies, NULL);
+        assert(habu_portable_run(module, output, output, NULL) == 0);
+    } else {
+        assert(habu_portable_run(module, NULL, NULL, NULL) == 0);
+        dispatch(module, twofold1_slot, 30);
+        dispatch(module, twofold_next1_slot, 216);
+        dispatch(module, twofold1_slot, 30);
+    }
     habu_portable_close(module);
     habu_portable_stop();
 }

@@ -13,9 +13,11 @@ public
    s s" get-current" STR:=CI if s" WASM-DICTIONARY-KERNEL:CURRENT-WID" exit then
    s s" dbase@" STR:=CI if s" WASM-DICTIONARY-KERNEL:DBASE" exit then
    s s" ndict@" STR:=CI if s" WASM-DICTIONARY-KERNEL:NDICT" exit then
+   s s" ndict-append" STR:=CI if s" WASM-DICTIONARY-KERNEL:NDICT-APPEND" exit then
    s s" ndict!" STR:=CI if s" WASM-DICTIONARY-KERNEL:NDICT!" exit then
    s s" xref-search-wl" STR:=CI if s" WASM-DICTIONARY-KERNEL:LOOKUP" exit then
    s s" bare-search-wl" STR:=CI if s" WASM-DICTIONARY-KERNEL:SEARCH" exit then
+   s s" parse-name" STR:=CI if s" WASM-SOURCE:PARSE-NAME" exit then
    s s" drop" STR:=CI if s" WKWORDS:DROP-CELL" exit then
    s s" 2drop" STR:=CI if s" WKWORDS:DROP-TWO" exit then
    s s" dup" STR:=CI if s" WKWORDS:DUP-CELL" exit then

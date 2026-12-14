@@ -24,6 +24,8 @@ int habu_portable_run(habu_portable *module, habu_output output, habu_output dia
    callable table. Callbacks never install a word or change ownership. */
 int habu_portable_dispatch(habu_portable *module, uint32_t slot, uint32_t ctx,
                            bool (*admitted)(void *, uint32_t, habu_body *), void *owner);
+void habu_portable_set_owner(habu_portable *module,
+                             bool (*admitted)(void *, uint32_t, habu_body *), void *owner);
 uint8_t *habu_portable_memory(habu_portable *module, size_t *length);
 
 #endif
