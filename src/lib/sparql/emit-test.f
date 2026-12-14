@@ -13317,6 +13317,82 @@ VIEW-INSTALL
    s\" SELECT GROUPED ?s#1 ?n#3 ?g#4 ?c#5 AS ?s#1 (COUNT( DISTINCT ?o#2 ;SEPARATOR=\" \" ORDER BY ) AS ?n#3) (GROUP_CONCAT( ?o#2 ;SEPARATOR=\"|\" ORDER BY DESC(?o#2) ) AS ?g#4) (COUNT( ;SEPARATOR=\" \" ORDER BY ) AS ?c#5) WHERE { (?s#1 <urn:p> ?o#2) } GROUP BY ?s#1 (STR( ?s#1 ) AS ?k#6) HAVING (COUNT( ?o#2 ;SEPARATOR=\" \" ORDER BY ) > \"1\"^^http://www.w3.org/2001/XMLSchema#integer@) ORDER BY DESC(?n#3) ORDER BY ASC(?s#1) LIMIT 5 OFFSET 2 #6"
    al VIEWS ;
 
+: RESOLVES ( ^SPARQL:query ^ALLOC:allocator str str -- )
+   {: q:^ al:^ ref:str want:str :}
+   q ref al SPARQL:RESOLVE-IRI TTRUE want T$= ;
+
+: UNRESOLVED ( ^SPARQL:query ^ALLOC:allocator str -- )
+   {: q:^ al:^ ref:str :}
+   q ref al SPARQL:RESOLVE-IRI TFALSE drop ;
+
+\ RFC 3986 section 5.4's references, normal then abnormal, against the
+\ query's BASE http://a/b/c/d;p?q, as runtime-test.sql resolves them with
+\ sparql.iri, then references IRI() rejects; the parse's arena is not
+\ touched.
+: RFC-RESOLVES ( ^SPARQL:query ^ALLOC:allocator -- )
+   {: q:^ al:^ :}
+   q SPARQL:PEAK {: was:n :}
+   q al s" eXAMPLE://a/./b/../b/%63/%7bfoo%7d#xyz" s" eXAMPLE://a/./b/../b/%63/%7bfoo%7d#xyz" RESOLVES
+   q al s" g:h" s" g:h" RESOLVES
+   q al s" g" s" http://a/b/c/g" RESOLVES
+   q al s" ./g" s" http://a/b/c/g" RESOLVES
+   q al s" g/" s" http://a/b/c/g/" RESOLVES
+   q al s" /g" s" http://a/g" RESOLVES
+   q al s" //g" s" http://g" RESOLVES
+   q al s" ?y" s" http://a/b/c/d;p?y" RESOLVES
+   q al s" g?y" s" http://a/b/c/g?y" RESOLVES
+   q al s" #s" s" http://a/b/c/d;p?q#s" RESOLVES
+   q al s" g#s" s" http://a/b/c/g#s" RESOLVES
+   q al s" g?y#s" s" http://a/b/c/g?y#s" RESOLVES
+   q al s" ;x" s" http://a/b/c/;x" RESOLVES
+   q al s" g;x" s" http://a/b/c/g;x" RESOLVES
+   q al s" g;x?y#s" s" http://a/b/c/g;x?y#s" RESOLVES
+   q al s" " s" http://a/b/c/d;p?q" RESOLVES
+   q al s" ." s" http://a/b/c/" RESOLVES
+   q al s" ./" s" http://a/b/c/" RESOLVES
+   q al s" .." s" http://a/b/" RESOLVES
+   q al s" ../" s" http://a/b/" RESOLVES
+   q al s" ../g" s" http://a/b/g" RESOLVES
+   q al s" ../.." s" http://a/" RESOLVES
+   q al s" ../../" s" http://a/" RESOLVES
+   q al s" ../../g" s" http://a/g" RESOLVES
+   q al s" ../../../g" s" http://a/g" RESOLVES
+   q al s" ../../../../g" s" http://a/g" RESOLVES
+   q al s" /./g" s" http://a/g" RESOLVES
+   q al s" /../g" s" http://a/g" RESOLVES
+   q al s" g." s" http://a/b/c/g." RESOLVES
+   q al s" .g" s" http://a/b/c/.g" RESOLVES
+   q al s" g.." s" http://a/b/c/g.." RESOLVES
+   q al s" ..g" s" http://a/b/c/..g" RESOLVES
+   q al s" ./../g" s" http://a/b/g" RESOLVES
+   q al s" ./g/." s" http://a/b/c/g/" RESOLVES
+   q al s" g/./h" s" http://a/b/c/g/h" RESOLVES
+   q al s" g/../h" s" http://a/b/c/h" RESOLVES
+   q al s" g;x=1/./y" s" http://a/b/c/g;x=1/y" RESOLVES
+   q al s" g;x=1/../y" s" http://a/b/c/y" RESOLVES
+   q al s" g?y/./x" s" http://a/b/c/g?y/./x" RESOLVES
+   q al s" g?y/../x" s" http://a/b/c/g?y/../x" RESOLVES
+   q al s" g#s/./x" s" http://a/b/c/g#s/./x" RESOLVES
+   q al s" g#s/../x" s" http://a/b/c/g#s/../x" RESOLVES
+   q al s" http:g" s" http:g" RESOLVES
+   q al s" bad space" UNRESOLVED  q al s" bad%GG" UNRESOLVED
+   q al s" bad%A" UNRESOLVED  q al s" 1a:b" UNRESOLVED
+   q SPARQL:PEAK was T= ;
+
+: NO-BASE-RESOLVES ( ^SPARQL:query ^ALLOC:allocator -- )
+   {: q:^ al:^ :}
+   q al s" g:h" s" g:h" RESOLVES  q al s" relative" UNRESOLVED ;
+
+: TEST-RESOLVE ( ^ARENA:arena -- )
+   {: arena:^ :}  arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" RESOLVE-IRI resolves RFC 3986's examples against the query's BASE"
+   T-LABEL
+   s" BASE <http://a/b/c/d;p?q> ASK {}" sql [: drop ;]
+   [: al RFC-RESOLVES ;] SPARQL:PARSE TTRUE
+   s" with no BASE, RESOLVE-IRI keeps an IRI with a scheme only" T-LABEL
+   s" ASK {}" sql [: drop ;] [: al NO-BASE-RESOLVES ;] SPARQL:PARSE TTRUE ;
+
 \ Compiles the query on the store and keys text into a and b, each
 \ parameter onto pa and pb, walking it between where walk says.
 : TWICE ( ^SPARQL:query ^SPARQL:store str bool ^VEC:vector<u8>
@@ -13370,7 +13446,7 @@ VIEW-INSTALL
    [: TEST-LITERAL ;] ARENA:WITH
    [: TEST-TYPED-LITERAL ;] ARENA:WITH [: TEST-WIDE-SLICE ;] ARENA:WITH
    [: TEST-RECORDS ;] ARENA:WITH [: TEST-VIEW ;] ARENA:WITH
-   TEST-VIEW-TYPES
+   TEST-VIEW-TYPES  [: TEST-RESOLVE ;] ARENA:WITH
    TEST-LITERAL-PROPERTY ;
 
 TEST-API

@@ -527,7 +527,7 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
    {: state :}
    state TOKEN$ str> {: text size:n :}
    state TOKEN-K T-IRI = if
-      state text 1+ size 2 - >str RESOLVE-IRI exit
+      state text 1+ size 2 - >str RESOLVE-WRITTEN exit
    then state text size >str EXPAND-NAME ;
 
 : SPELLING$ ( ^syntax ^spelling -- str )

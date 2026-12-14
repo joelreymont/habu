@@ -6,6 +6,7 @@
 \ before.
 
 require src/lib/sparql/lex.f
+require src/lib/sparql-term.f
 require src/lib/sparql/syntax.f
 require src/lib/vector.f
 
@@ -309,7 +310,7 @@ private
 
 \ The resolved IRI as a head IRI node, the bytes of it kept and the rest:
 \ no head for one with a scheme or a path RESOLVED+ changes.
-: RESOLVE-IRI ( ^syntax str -- n n str )
+: RESOLVE-WRITTEN ( ^syntax str -- n n str )
    {: state text:str :}
    state SYNTAX-REFERENCE {: ref :}
    text ref IRI-SPLIT
@@ -323,5 +324,49 @@ private
    state ref BASE-KEPT {: keep:n :}
    keep 0< if 0 0 state text ref RESOLVED$ exit then
    state SYNTAX-DECLARED-BASE @ keep text ;
+
+\ Whether the string holds only bytes an IRI may hold.
+: IRI-TEXT? ( str -- bool ) {: text:str :}
+   text STR:LEN 0 ?do
+      text STR:DATA i + c@ SPARQL-TERM:IRI-BYTE? 0= if false unloop exit then
+   loop true ;
+
+\ Whether every % in the text starts a %XX escape.
+: PERCENTS? ( str -- bool )
+   str> {: at size:n :}
+   size 0 ?do
+      at i + c@ 37 = if
+         i 2 + size >= if false unloop exit then
+         at i + 1+ c@ HEX?  at i + 2 + c@ HEX?  and 0= if
+            false unloop exit
+         then
+      then
+   loop true ;
+
+\ Whether a colon stands before any /, ? or #: in a reference without a
+\ scheme, a first segment RFC 3986 section 4.2 forbids.
+: COLON-FIRST? ( str -- bool )
+   str> {: at size:n :}
+   size 0 ?do
+      at i + c@ {: byte:n :}
+      byte 58 = if true unloop exit then
+      byte 47 = byte 63 = or byte 35 = or if false unloop exit then
+   loop false ;
+
+\ The text resolved against the declared base as RESOLVE-WRITTEN resolves
+\ a written IRI, the text itself when it has a scheme, and true; false
+\ for no IRI reference, or one without a scheme and no base. The answer
+\ and the split come from the allocator: no field of the parse is written.
+: RESOLVE-TEXT ( ^syntax str ^ALLOC:allocator -- str bool )
+   {: state text:str al:^ :}
+   text IRI-TEXT? text PERCENTS? and 0= if s" " false exit then
+   al [type] iri-parts ALLOC:NEW {: ref :}
+   text ref IRI-SPLIT
+   ref IRI-PARTS-SCHEME @ str> nip 0<> if text true exit then
+   text COLON-FIRST? state SYNTAX-DECLARED-BASE @ 0= or if
+      s" " false exit
+   then
+   al 0 [type] u8 VEC:NEW {: out :}
+   state out ref RESOLVED+  out ref FRAGMENT+  out VEC:BYTES true ;
 
 ;package

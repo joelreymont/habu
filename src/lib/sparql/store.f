@@ -1079,12 +1079,6 @@ ENUM host-text column function type item ;ENUM
    s" `uri` or an array of datatype IRIs"
    s\" write \"uri\" or list the datatypes the shape holds" JSON:READ-REJECT ;
 
-\ Whether the string holds only bytes an IRI may hold.
-: IRI-TEXT? ( str -- bool ) {: text:str :}
-   text STR:LEN 0 ?do
-      text STR:DATA i + c@ SPARQL-TERM:IRI-BYTE? 0= if false unloop exit then
-   loop true ;
-
 : IRI-REJECT ( JSON:place -- )
    s" a datatype IRI"
    s\" write the IRI without spaces, control bytes or any of \" \\ < > { } | ^ `"

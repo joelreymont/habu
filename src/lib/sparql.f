@@ -574,5 +574,13 @@ public
    QUERY-PART-UNMAKE {: state node:n :}
    state node A-PART  state node NODE-FLAGS@ F-DESC and 0<> ;
 
+\ SPARQL's IRI() of the text: resolved against the query's BASE as an
+\ IRI written in the query is, the text itself when it has a scheme, and
+\ true; false when it is no IRI reference, or has no scheme and the query
+\ no BASE. It reads the parse without writing it, so any task may call
+\ it while the query lasts; the answer and one record come from al.
+: RESOLVE-IRI ( ^query str ^ALLOC:allocator -- str bool )
+   {: q:^ text:str al:^ :} q @ QUERY-UNMAKE text al RESOLVE-TEXT ;
+
 seal-package
 ;package
