@@ -6360,9 +6360,6 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
 
 \ FIELD-INNER requires a RESOLVED param term: `t` here is usually a bound var
 \ whose payload is a VAR id, so the inner descent must go through `t T-RES`.
-SCRATCH{
-variable LTC-P
-}SCRATCH
 : LIN-TYPE-COUNT* ( n -- n ) {: t:n :}
    t T-RES {: r:n :}
    r TAG case
@@ -6375,13 +6372,12 @@ variable LTC-P
       T-ATOM of 0 endof
       T-PARAM of
          r FIELD-PARAM? IF r FIELD-INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER ELSE
-            r LTC-P !
-            LTC-P @ HIDDEN-PARAM? IF
-               LTC-P @ HIDDEN-SLOT@  LTC-P @ T-WIDTH 1 -  = IF
-                  LTC-P @ LAYOUT-LINEAR-COUNT               \ one bundle: count at the tag only
+            r HIDDEN-PARAM? IF
+               r HIDDEN-SLOT@  r T-WIDTH 1 -  = IF
+                  r LAYOUT-LINEAR-COUNT                     \ one bundle: count at the tag only
                ELSE 0 THEN
-            ELSE LTC-P @ LAYOUT-PARAM? IF
-               LTC-P @ LAYOUT-LINEAR-COUNT                  \ one conservative logical cell
+            ELSE r LAYOUT-PARAM? IF
+               r LAYOUT-LINEAR-COUNT                        \ one conservative logical cell
             ELSE 0 THEN THEN
          THEN
       endof
