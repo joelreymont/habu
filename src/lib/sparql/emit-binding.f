@@ -2006,12 +2006,29 @@ ENUM meet-case
       SCREEN-OWNER @
    repeat drop false ;
 
-\ Decides each open record of index first to before last, in index order:
-\ dropped under a record SCREENED-ABOVE? finds, whose screen holds it,
-\ else filled. Called where a WHERE or ON PostgreSQL copies into a
-\ pulled-up union's arms holds a SubPlan.
+\ Whether a level of an EXISTS or MINUS body is on the plan's levels.
+: IN-SUBPLAN? ( ^plan -- bool )
+   {: plan :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 0 ?do
+      ls i VEC:AT LEVEL-KIND @ MATCH edge
+         group OF false ENDOF
+         minus OF true ENDOF
+         exists OF true ENDOF
+         semi OF true ENDOF
+         steps OF false ENDOF
+         select OF false ENDOF
+      ;MATCH if true unloop exit then
+   loop false ;
+
+\ Inside an EXISTS or MINUS body, decides each open record of index first
+\ to before last, in index order: dropped under a record SCREENED-ABOVE?
+\ finds, whose screen holds it, else filled; elsewhere leaves them open.
+\ Called where a WHERE or ON PostgreSQL copies into a pulled-up union's
+\ arms holds a SubPlan: copies multiply only through nested SubPlans.
 : SETTLE ( ^plan n n -- )
    {: plan first:n last:n :}
+   plan IN-SUBPLAN? 0= if exit then
    plan PLAN-SCREENS @ {: ss:^ :}
    last ss VEC:COUNT min first ?do
       ss i VEC:AT {: s:^ :}

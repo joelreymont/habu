@@ -502,9 +502,11 @@ private
    plan t THROUGH-CTE ;
 
 \ { SELECT ... }: its projection, a derived table, joins the group. It reads
-\ no outer aggregate, and its variables are a frame of their own.
+\ no outer aggregate, and its variables are a frame of their own; a grouped
+\ one drops the screen records it left open.
 : SELECT-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ query:n :}
+   plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
    plan TABLE-MARK {: was:n added:n :}
    plan PLAN-FRAME @ {: outer:n :}
    plan PLAN-SCOPE @ {: scope :}
@@ -519,6 +521,9 @@ private
    plan query plan query SOLUTIONS outer NULLABLE:NONE plan query NAMES false
       SELECTED drop {: t:^ cols:^ tables:n entire:bool :}
    plan TREE query SLICED? if plan t cols SLICE-TABLE else t then {: table:^ :}
+   \ A grouped query is never pulled up, so nothing outside reaches its
+   \ unions' arms.
+   plan query GROUPS? if plan PLAN-SCREENS @ screens VEC:RESIZE-N then
    plan POP-LEVEL  whole plan PLAN-WHOLE !  selecting plan PLAN-SELECTING !
    outer plan PLAN-FRAME ! scope plan PLAN-SCOPE !
    out plan PLAN-OUT ! as plan PLAN-AGGREGATES !

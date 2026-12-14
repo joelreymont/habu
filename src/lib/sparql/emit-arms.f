@@ -906,7 +906,8 @@ ENUM last-union
 
 \ Adds to arms the ARMS-TABLE of the union's branches bs, of record screen,
 \ over the CTE of width SQL columns under an alias, its WHERE the OPTIONAL's
-\ FILTERs, and to nums its rn.
+\ FILTERs, and to nums its rn. Where that WHERE holds a SubPlan it settles
+\ the record ARMS-TABLE opens, whose screen holds every arm, else the item's.
 : +GROUPED-ARMS ( ^plan ^item ^VEC:vector<binding> ^relation
       ^VEC:vector<relation> ^cte n ^VEC:vector<relation> ^VEC:vector<str> n
       -- )
@@ -919,6 +920,7 @@ ENUM last-union
    {: added:^ :}
    plan it added DROP-UNREAD
    plan scope added DROP-MET
+   plan PLAN-SCREENS @ VEC:COUNT {: before:n :}
    plan bs lead cte width shared added screen ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
    plan t from +AS {: a:str :}
@@ -930,6 +932,11 @@ ENUM last-union
    plan PLAN-FILTERING @ {: was :}  g NULLABLE:SOME plan PLAN-FILTERING !
    plan occs it ITEM-FILTERS @ s" " g RELATION-WHERE @ +FILTERS
    was plan PLAN-FILTERING !
+   g RELATION-WHERE @ SUBPLAN-TESTED? if
+      plan PLAN-SCREENS @ VEC:COUNT {: after:n :}
+      after before > if plan before after SETTLE
+      else plan it ITEM-FIRST-SCREEN @ it ITEM-END-SCREEN @ SETTLE then
+   then
    plan arms g +RELATION
    plan TREE a s" .rn" JOIN$ nums VEC:PUSH ! ;
 
@@ -956,7 +963,8 @@ ENUM last-union
    now ;
 
 \ LeftJoin of a union, its arms grouped as a joined union's, else one per
-\ branch; each joins CTE all of r, whose join a branch's own CTE would lose.
+\ branch, a branch's WHERE holding a SubPlan settling the item's screen
+\ records; each joins CTE all of r, whose join a branch's own CTE would lose.
 : BY-BRANCH ( ^plan ^item ^VEC:vector<binding> ^relation -- )
    {: plan it:^ own:^ r:^ :}
    plan r plan GROUP-FILTERS +EARLY-FILTERS
@@ -992,6 +1000,9 @@ ENUM last-union
          plan plan AL it ITEM-FILTERS @ bs i VEC:AT all c cols JOINED-BRANCH
          {: a:^ :}
          plan a RELATION-BINDINGS @ it ITEM-FILTERS @ FAILS-IN? 0= if
+            a RELATION-WHERE @ SUBPLAN-TESTED? if
+               plan it ITEM-FIRST-SCREEN @ it ITEM-END-SCREEN @ SETTLE
+            then
             plan arms a +RELATION
             plan TREE c s" .rn" JOIN$ nums VEC:PUSH !
          then
