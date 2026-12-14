@@ -245,7 +245,7 @@ ENUM kind DERIVE eq
    narrowing
    optional minus  \ an OPTIONAL's or MINUS's group
    bind
-   path  \ a walk
+   path-walk  \ a walk
 ;ENUM
 
 \ A triple part's class: a variable or blank node, an IRI, a literal with a
@@ -599,7 +599,7 @@ STRUCTURE own-join DERIVE addr
       optional OF false ENDOF
       minus OF false ENDOF
       bind OF false ENDOF
-      path OF false ENDOF
+      path-walk OF false ENDOF
    ;MATCH ;
 
 : JOINED-TRIPLE? ( ^item -- bool )
@@ -799,7 +799,7 @@ STRUCTURE read-index DERIVE addr
 
 \ An aggregate call node and its SQL. Nothing appends to sql once it is
 \ stored.
-STRUCTURE aggregate DERIVE addr
+STRUCTURE aggregate-call DERIVE addr
    FIELD node n
    FIELD digest n  \ the node's expression hash
    FIELD sql ^rel  \ the call within the grouped query, its column above
@@ -1122,7 +1122,7 @@ STRUCTURE plan DERIVE addr
    \ Where a walk's CTEs that read an enclosing row go: the innermost
    \ EXISTS's whose text reads one, else the statement's.
    FIELD home ^ctes
-   FIELD aggregates ^VEC:vector<aggregate>
+   FIELD aggregates ^VEC:vector<aggregate-call>
    FIELD constant known-term  \ a node's term, refilled by each call
    FIELD key-name ^VEC:vector<u8>  \ a constant's key name, refilled per call
    \ A known term's text where the query holds no copy, refilled per call.

@@ -2770,7 +2770,7 @@ STRUCTURE leaf DERIVE addr
 
 \ A `+`, `*` or `?` triple, a walk the group joins after its joined items.
 : WALK-ITEM ( ^plan ^VEC:vector<item> n -- )
-   KIND-PATH NEW-ITEM drop ;
+   KIND-PATH-WALK NEW-ITEM drop ;
 
 \ The flag and the first item not yet tested, after testing the items from
 \ there: a joined item with no live choice leaves the group empty.

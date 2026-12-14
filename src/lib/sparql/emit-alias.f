@@ -191,8 +191,8 @@ STRUCTURE extension DERIVE addr
    {: plan call:n h:n :}
    plan PLAN-AGGREGATES @ {: as:^ :}
    as VEC:COUNT 0 ?do
-      as i VEC:AT AGGREGATE-DIGEST @ h = if
-         plan TREE as i VEC:AT AGGREGATE-NODE @ call SAME-EXPRESSION? if
+      as i VEC:AT AGGREGATE-CALL-DIGEST @ h = if
+         plan TREE as i VEC:AT AGGREGATE-CALL-NODE @ call SAME-EXPRESSION? if
             i unloop exit
          then
       then
@@ -213,7 +213,7 @@ STRUCTURE extension DERIVE addr
    numbers call VEC:AT @ 1- {: k:n :}
    plan PLAN-AGGREGATES @ {: as:^ :}
    k 0< k as VEC:COUNT < 0= or if -1 exit then
-   plan TREE as k VEC:AT AGGREGATE-NODE @ call SAME-EXPRESSION?
+   plan TREE as k VEC:AT AGGREGATE-CALL-NODE @ call SAME-EXPRESSION?
    if k else -1 then ;
 
 \ The index of the plan's aggregate that is one with expression e, or -1.
@@ -298,7 +298,7 @@ STRUCTURE extension DERIVE addr
    then
    plan e FIND-AGGREGATE {: k:n :}
    k 0< if false exit then
-   plan PLAN-AGGREGATES @ k VEC:AT AGGREGATE-ALWAYS @ ;
+   plan PLAN-AGGREGATES @ k VEC:AT AGGREGATE-CALL-ALWAYS @ ;
 
 : SURE? ( ^plan ^relation n -- bool )
    swap RELATION-BINDINGS @ swap -1 NULLABLE:NONE SURE-GIVEN? ;
@@ -490,7 +490,7 @@ STRUCTURE extension DERIVE addr
    {: items:^ at:n :}
    items VEC:COUNT at ?do
       items i VEC:AT {: x:^ :}
-      x JOINED-ITEM? x ITEM-KIND @ KIND-PATH KIND-EQ or 0= if i unloop exit then
+      x JOINED-ITEM? x ITEM-KIND @ KIND-PATH-WALK KIND-EQ or 0= if i unloop exit then
    loop items VEC:COUNT ;
 
 \ Whether a stand closes the run whose BINDs end before index end: no value of
@@ -588,7 +588,7 @@ STRUCTURE extension DERIVE addr
    plan WORK-AL len ALLOC:BYTES drop {: known:^ :}
    hi 0 ?do
       items i VEC:AT {: x:^ :}
-      x ITEM-FOLDED @ 0= x ITEM-KIND @ KIND-PATH KIND-EQ and i f <> and if
+      x ITEM-FOLDED @ 0= x ITEM-KIND @ KIND-PATH-WALK KIND-EQ and i f <> and if
          x ITEM-NODE @ {: t:n :}
          state t NODE-A@ {: s:n :} state t NODE-C@ {: o:n :}
          state s NODE-K N-VAR = if 1 known state s NODE-VALUE@ + c! then
@@ -639,7 +639,7 @@ STRUCTURE extension DERIVE addr
             state value BUILT? i joins > quiet 0= or and
             state value VOLATILE? or  plan asked value READS-OF? or
             if i else -2 then
-         else x ITEM-KIND @ KIND-PATH KIND-EQ if
+         else x ITEM-KIND @ KIND-PATH-WALK KIND-EQ if
             x ITEM-NODE @ {: t:n :}
             state t NODE-A@ {: s:n :} state t NODE-C@ {: o:n :}
             plan s GIVEN? plan o GIVEN? or if false else

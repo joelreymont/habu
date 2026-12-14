@@ -106,8 +106,8 @@ STRUCTURE keyed DERIVE addr
    plan PLAN-AGGREGATES @ {: as:^ :}
    as VEC:COUNT 0 ?do
       as i VEC:AT {: a:^ :}
-      plan u a AGGREGATE-NODE @ partial a AGGREGATE-NATIVE @ PART-SQL
-      a AGGREGATE-SQL !
+      plan u a AGGREGATE-CALL-NODE @ partial a AGGREGATE-CALL-NATIVE @ PART-SQL
+      a AGGREGATE-CALL-SQL !
    loop ;
 
 \ Branch b's binding of g's variable where b binds it native, else g.
@@ -504,11 +504,11 @@ STRUCTURE keyed DERIVE addr
 
 \ Appends a's count over leaf f as cols present it, filtered by f's
 \ conditions where it has some; the presentation is cut after.
-: +FILTERED ( ^plan ^rel ^VEC:vector<binding> ^leaf ^aggregate -- )
+: +FILTERED ( ^plan ^rel ^VEC:vector<binding> ^leaf ^aggregate-call -- )
    {: plan v:^ cols:^ f:^ a:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan f FORM {: b:^ rg:^ :} plan b cols PRESENTED {: u:^ :}
-   plan v u a AGGREGATE-NODE @ +COUNT
+   plan v u a AGGREGATE-CALL-NODE @ +COUNT
    plan v u RELATION-WHERE @ +COUNT-FILTER rg END-FORM work mark ARENA:CUT ;
 
 \ Whether COUNT's operand is a variable u binds always.
@@ -532,34 +532,34 @@ STRUCTURE keyed DERIVE addr
 \ A rest leaves of one group share and how many; group and digest, the rest's
 \ REL-HASH, find it in the grouping's rests, and rest is its first leaf's,
 \ kept.
-STRUCTURE term DERIVE addr
+STRUCTURE shared-rest DERIVE addr
    FIELD group n
    FIELD digest n
    FIELD rest ^rel
    FIELD count n
-   FIELD next ^term  \ the group's next, NULL-PTR after its last
+   FIELD next ^shared-rest  \ the group's next, NULL-PTR after its last
 ;STRUCTURE
 
 \ Leaves of one first condition, that of the first leaf's WHERE, kept,
-\ NULL-PTR for group 0's none: how many have no rest, and the terms of the
+\ NULL-PTR for group 0's none: how many have no rest, and the rests of the
 \ others, first to last.
-STRUCTURE group DERIVE addr
+STRUCTURE leaf-group DERIVE addr
    FIELD first ^rel
    FIELD digest n  \ the first condition's CONDITION-DIGEST
    FIELD plain n
-   FIELD terms ^term
-   FIELD last ^term
+   FIELD rests ^shared-rest
+   FIELD last ^shared-rest
 ;STRUCTURE
 
-\ Groups and terms, never moved; firsts holds group numbers, rests term
-\ numbers plus 1.
+\ Groups and terms, never moved; firsts holds group numbers, rests shared
+\ rest numbers plus 1.
 STRUCTURE grouping DERIVE addr
-   FIELD groups ^VEC:vector<group>
-   FIELD terms ^VEC:vector<term>
+   FIELD groups ^VEC:vector<leaf-group>
+   FIELD terms ^VEC:vector<shared-rest>
    FIELD firsts ^VEC:vector<u32>  \ by the first condition's digest
-   FIELD rests ^VEC:vector<u32>  \ by the term's group and digest
+   FIELD rests ^VEC:vector<u32>  \ by the shared rest's group and digest
    FIELD cols ^VEC:vector<binding>
-   FIELD aggregate ^aggregate  \ NULL-PTR for the WHERE's
+   FIELD aggregate ^aggregate-call  \ NULL-PTR for the WHERE's
    FIELD texts ^texts  \ of the kept firsts and rests
    FIELD own bool  \ every leaf is WHOLE?
    FIELD tested bool  \ some rest has an operand test, else all are the WHERE's
@@ -574,20 +574,20 @@ STRUCTURE grouping DERIVE addr
    g GROUPING-AGGREGATE @ {: a:^ :}
    a NULL-PTR <> if
       plan b g GROUPING-COLS @ PRESENTED {: u:^ :}
-      plan r u a AGGREGATE-NODE @ +OPERAND-TEST
+      plan r u a AGGREGATE-CALL-NODE @ +OPERAND-TEST
       if true g GROUPING-TESTED ! then
    then r ;
 
 \ A grouping in the work arena for n leaves, group 0 made, keeping texts in
-\ tx: room for a group per leaf beside group 0 and a term per leaf.
-: NEW-GROUPING ( ^plan ^VEC:vector<binding> ^aggregate n ^texts -- ^grouping )
+\ tx: room for a group per leaf beside group 0 and a shared rest per leaf.
+: NEW-GROUPING ( ^plan ^VEC:vector<binding> ^aggregate-call n ^texts -- ^grouping )
    {: plan cols:^ a:^ n:n tx:^ :}
    plan WORK-AL {: al:^ :} al [type] grouping ALLOC:NEW {: g:^ :}
    cols g GROUPING-COLS ! a g GROUPING-AGGREGATE ! tx g GROUPING-TEXTS !
    true g GROUPING-OWN ! false g GROUPING-TESTED !
-   al 0 [type] group VEC:NEW {: gs:^ :} gs n 1+ VEC:RESERVE-N
+   al 0 [type] leaf-group VEC:NEW {: gs:^ :} gs n 1+ VEC:RESERVE-N
    gs VEC:PUSH drop gs g GROUPING-GROUPS !
-   al 0 [type] term VEC:NEW {: ts:^ :} ts n VEC:RESERVE-N
+   al 0 [type] shared-rest VEC:NEW {: ts:^ :} ts n VEC:RESERVE-N
    ts g GROUPING-TERMS !
    1 begin dup n 1+ 2 * < while 2 * repeat {: size:n :}
    al size [type] u32 VEC:NEW-N g GROUPING-FIRSTS !
@@ -598,14 +598,14 @@ STRUCTURE grouping DERIVE addr
 : NEW-GROUP ( ^grouping ^condition n n -- n )
    {: g:^ e:^ h:n j:n :}
    g GROUPING-GROUPS @ {: gs:^ :} gs VEC:COUNT {: x:n :}
-   gs VEC:PUSH {: y:^ :} h y GROUP-DIGEST !
-   g GROUPING-TEXTS @ e CONDITION-SQL @ COPY-REL y GROUP-FIRST !
+   gs VEC:PUSH {: y:^ :} h y LEAF-GROUP-DIGEST !
+   g GROUPING-TEXTS @ e CONDITION-SQL @ COPY-REL y LEAF-GROUP-FIRST !
    x >U32 g GROUPING-FIRSTS @ j VEC:AT ! x ;
 
 \ Whether group y's first condition is e.
-: FIRST-IS? ( ^plan ^group ^condition -- bool )
+: FIRST-IS? ( ^plan ^leaf-group ^condition -- bool )
    {: plan y:^ e:^ :}
-   plan PLAN-CURSORS @ y GROUP-FIRST @ e CONDITION-SQL @ REL= ;
+   plan PLAN-CURSORS @ y LEAF-GROUP-FIRST @ e CONDITION-SQL @ REL= ;
 
 \ The number of clause c's group: 0 where it has no condition, else its
 \ first condition's, made where none is.
@@ -618,33 +618,33 @@ STRUCTURE grouping DERIVE addr
       slots j VEC:AT @ {: x:n :}
       x 0= if g e h j NEW-GROUP exit then
       gs x VEC:AT {: y:^ :}
-      y GROUP-DIGEST @ h = if plan y e FIRST-IS? if x exit then then
+      y LEAF-GROUP-DIGEST @ h = if plan y e FIRST-IS? if x exit then then
       slots j NEXT-SLOT
    again ;
 
 \ Appends group y's first condition to v, between before and after.
-: +GROUP-FIRST ( ^rel ^group str str -- )
+: +GROUP-FIRST ( ^rel ^leaf-group str str -- )
    {: v:^ y:^ before:str after:str :}
-   v before +SQL v y GROUP-FIRST @ +REL v after +SQL ;
+   v before +SQL v y LEAF-GROUP-FIRST @ +REL v after +SQL ;
 
-\ A new term of group x, digest h and count 1, of rest r, kept in g's
+\ A new shared rest of group x, digest h and count 1, of rest r, kept in g's
 \ texts, recorded in slot j.
 : FRESH-TERM ( ^grouping n n ^rel n -- )
    {: g:^ x:n h:n r:^ j:n :}
    g GROUPING-TERMS @ {: ts:^ :} ts VEC:COUNT {: k:n :}
-   ts VEC:PUSH {: t:^ :} x t TERM-GROUP ! h t TERM-DIGEST !
-   g GROUPING-TEXTS @ r COPY-REL t TERM-REST ! 1 t TERM-COUNT !
-   g GROUPING-GROUPS @ x VEC:AT {: y:^ :} y GROUP-LAST @ {: z:^ :}
-   z NULL-PTR = if t y GROUP-TERMS ! else t z TERM-NEXT ! then
-   t y GROUP-LAST ! k 1+ >U32 g GROUPING-RESTS @ j VEC:AT ! ;
+   ts VEC:PUSH {: t:^ :} x t SHARED-REST-GROUP ! h t SHARED-REST-DIGEST !
+   g GROUPING-TEXTS @ r COPY-REL t SHARED-REST-REST ! 1 t SHARED-REST-COUNT !
+   g GROUPING-GROUPS @ x VEC:AT {: y:^ :} y LEAF-GROUP-LAST @ {: z:^ :}
+   z NULL-PTR = if t y LEAF-GROUP-RESTS ! else t z SHARED-REST-NEXT ! then
+   t y LEAF-GROUP-LAST ! k 1+ >U32 g GROUPING-RESTS @ j VEC:AT ! ;
 
-\ Whether t is group x's term of digest h and rest r.
-: SAME-REST? ( ^plan ^term n n ^rel -- bool )
+\ Whether t is group x's shared rest of digest h and rest r.
+: SAME-REST? ( ^plan ^shared-rest n n ^rel -- bool )
    {: plan t:^ x:n h:n r:^ :}
-   t TERM-GROUP @ x <> t TERM-DIGEST @ h <> or if false exit then
-   plan PLAN-CURSORS @ t TERM-REST @ r REL= ;
+   t SHARED-REST-GROUP @ x <> t SHARED-REST-DIGEST @ h <> or if false exit then
+   plan PLAN-CURSORS @ t SHARED-REST-REST @ r REL= ;
 
-\ Adds 1 to the count of group x's term of rest r, made where none is.
+\ Adds 1 to the count of group x's shared rest of rest r, made where none is.
 : +REST-COUNT ( ^plan ^grouping n ^rel -- )
    {: plan g:^ x:n r:^ :}
    plan r REL-HASH {: h:n :} g GROUPING-TERMS @ {: ts:^ :}
@@ -653,12 +653,12 @@ STRUCTURE grouping DERIVE addr
       slots j VEC:AT @ {: k:n :}
       k 0= if g x h r j FRESH-TERM exit then
       ts k 1- VEC:AT {: t:^ :}
-      plan t x h r SAME-REST? if 1 t TERM-COUNT +! exit then
+      plan t x h r SAME-REST? if 1 t SHARED-REST-COUNT +! exit then
       slots j NEXT-SLOT
    again ;
 
 \ Counts leaf f in its group, but where its WHERE holds false: in its plain
-\ count where its rest is empty, else in its term.
+\ count where its rest is empty, else in its shared rest.
 : +GROUPED ( ^plan ^grouping ^leaf -- )
    {: plan g:^ f:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -669,54 +669,55 @@ STRUCTURE grouping DERIVE addr
    g GROUPING-OWN @ if b WHOLE? g GROUPING-OWN ! then
    plan g b LEAF-REST {: r:^ :}
    plan g b RELATION-WHERE @ GROUP-OF {: x:n :} rg END-FORM
-   r EMPTY? if 1 g GROUPING-GROUPS @ x VEC:AT GROUP-PLAIN +!
+   r EMPTY? if 1 g GROUPING-GROUPS @ x VEC:AT LEAF-GROUP-PLAIN +!
    else plan g x r +REST-COUNT then work mark ARENA:CUT ;
 
 \ Groups the leaves of ks at indices ns.
 : LEAF-GROUPS ( ^plan ^VEC:vector<binding> ^keyed ^VEC:vector<n>
-      ^aggregate -- ^grouping )
+      ^aggregate-call -- ^grouping )
    {: plan cols:^ ks:^ ns:^ a:^ :}
    plan cols a ns VEC:COUNT ks KEYED-TEXTS @ NEW-GROUPING {: g:^ :}
    ks KEYED-LEAVES @ {: ls:^ :}
    ns VEC:COUNT 0 ?do plan g ls ns i VEC:AT @ VEC:AT +GROUPED loop g ;
 
-: LEAVES? ( ^group -- bool )
-   {: y:^ :} y GROUP-PLAIN @ 0<> y GROUP-TERMS @ NULL-PTR <> or ;
+: LEAVES? ( ^leaf-group -- bool )
+   {: y:^ :} y LEAF-GROUP-PLAIN @ 0<> y LEAF-GROUP-RESTS @ NULL-PTR <> or ;
 
 : +WHEN ( ^rel ^rel -- )
    {: v:^ c:^ :} v s" CASE WHEN " +SQL v c +REL v s"  THEN " +SQL ;
 
 \ Appends group y's count per row: its plain count where not 0, then a
-\ CASE per term, but none where held and y's one term is all it counts.
-: +COUNTS ( ^rel ^group bool -- )
+\ CASE per shared rest, but none where held and y's one is all it counts.
+: +COUNTS ( ^rel ^leaf-group bool -- )
    {: v:^ y:^ held:bool :}
-   y GROUP-PLAIN @ {: m:n :} m 0<> if v m +INT then
-   y GROUP-TERMS @ {: t0:^ :}
+   y LEAF-GROUP-PLAIN @ {: m:n :} m 0<> if v m +INT then
+   y LEAF-GROUP-RESTS @ {: t0:^ :}
    held m 0= and if
-      t0 TERM-NEXT @ NULL-PTR = if v t0 TERM-COUNT @ +INT exit then
+      t0 SHARED-REST-NEXT @ NULL-PTR = if v t0 SHARED-REST-COUNT @ +INT exit then
    then
    t0 begin dup NULL-PTR <> while
       {: t:^ :} m 0<> t t0 <> or if v s"  + " +SQL then
-      v t TERM-REST @ +WHEN
-      v t TERM-COUNT @ +INT v s"  ELSE 0 END" +SQL
-      t TERM-NEXT @
+      v t SHARED-REST-REST @ +WHEN
+      v t SHARED-REST-COUNT @ +INT v s"  ELSE 0 END" +SQL
+      t SHARED-REST-NEXT @
    repeat drop ;
 
 \ Appends group y's count per row, in a CASE of its first condition where
 \ it has one and another group has leaves too.
-: +GROUP-SUM ( ^rel ^group bool bool -- )
+: +GROUP-SUM ( ^rel ^leaf-group bool bool -- )
    {: v:^ y:^ lone:bool held:bool :}
-   y GROUP-FIRST @ NULL-PTR = lone or if v y held +COUNTS exit then
+   y LEAF-GROUP-FIRST @ NULL-PTR = lone or if v y held +COUNTS exit then
    v y s" CASE WHEN " s"  THEN " +GROUP-FIRST
    v y held +COUNTS v s"  ELSE 0 END" +SQL ;
 
 \ The number of gs's groups with a leaf, the same in each grouping of one
 \ scan's leaves, as groups go by first condition alone.
-: LEAFY ( ^VEC:vector<group> -- n )
+: LEAFY ( ^VEC:vector<leaf-group> -- n )
    {: gs:^ :} 0 gs VEC:COUNT 0 ?do gs i VEC:AT LEAVES? if 1+ then loop ;
 
 \ `sum(...)` of the counts per row of g's groups with a leaf, `sum(0)` for
-\ none, retesting no first or term of a lone group the scan's WHERE holds.
+\ none, retesting no first or shared rest of a lone group the scan's WHERE
+\ holds.
 : SUMMED-SQL ( ^plan ^grouping -- ^rel )
    {: plan g:^ :}
    plan NEW-SQL {: v:^ :} v s" sum(" +SQL
@@ -727,9 +728,9 @@ STRUCTURE grouping DERIVE addr
       y LEAVES? if if v s"  + " +SQL then v y lone held +GROUP-SUM true then
    loop 0= if v s" 0" +SQL then v s" )" +SQL v ;
 
-: STAR? ( ^plan ^aggregate -- bool )
+: STAR? ( ^plan ^aggregate-call -- bool )
    {: plan a:^ :}
-   plan TREE a AGGREGATE-NODE @ NODE-FLAGS@ F-STAR and 0<> ;
+   plan TREE a AGGREGATE-CALL-NODE @ NODE-FLAGS@ F-STAR and 0<> ;
 
 \ Points each aggregate but COUNT(*) at the SUMMED-SQL of its LEAF-GROUPS
 \ of ks's leaves at ns, as cols present them.
@@ -740,7 +741,7 @@ STRUCTURE grouping DERIVE addr
       as i VEC:AT {: a:^ :}
       plan a STAR? 0= if
          work ARENA:MARK plan cols ks ns a LEAF-GROUPS
-         plan swap SUMMED-SQL a AGGREGATE-SQL ! work swap ARENA:CUT
+         plan swap SUMMED-SQL a AGGREGATE-CALL-SQL ! work swap ARENA:CUT
       then
    loop ;
 
@@ -750,25 +751,25 @@ STRUCTURE grouping DERIVE addr
    plan PLAN-AGGREGATES @ {: as:^ :}
    as VEC:COUNT 0 ?do
       as i VEC:AT {: a:^ :}
-      plan a STAR? if plan g SUMMED-SQL a AGGREGATE-SQL ! then
+      plan a STAR? if plan g SUMMED-SQL a AGGREGATE-CALL-SQL ! then
    loop ;
 
-: +RESTS-OR ( ^rel ^group -- )
+: +RESTS-OR ( ^rel ^leaf-group -- )
    {: v:^ y:^ :}
-   y GROUP-TERMS @ begin dup NULL-PTR <> while
-      {: t:^ :} t y GROUP-TERMS @ <> if v s"  OR " +SQL then
-      v t TERM-REST @ +REL
-      t TERM-NEXT @
+   y LEAF-GROUP-RESTS @ begin dup NULL-PTR <> while
+      {: t:^ :} t y LEAF-GROUP-RESTS @ <> if v s"  OR " +SQL then
+      v t SHARED-REST-REST @ +REL
+      t SHARED-REST-NEXT @
    repeat drop ;
 
 \ Appends `(first)` where group y has a plain count, else `(first AND
-\ (r1 OR r2 ...))` over its terms' rests; group 0 `(r1 OR r2 ...)`.
-: +GROUP-OR ( ^rel ^group -- )
+\ (r1 OR r2 ...))` over its rests; group 0 `(r1 OR r2 ...)`.
+: +GROUP-OR ( ^rel ^leaf-group -- )
    {: v:^ y:^ :}
    v s" (" +SQL
-   y GROUP-FIRST @ NULL-PTR = if v y +RESTS-OR v s" )" +SQL exit then
+   y LEAF-GROUP-FIRST @ NULL-PTR = if v y +RESTS-OR v s" )" +SQL exit then
    v y s" " s" " +GROUP-FIRST
-   y GROUP-PLAIN @ 0= if v s"  AND (" +SQL v y +RESTS-OR v s" )" +SQL then
+   y LEAF-GROUP-PLAIN @ 0= if v s"  AND (" +SQL v y +RESTS-OR v s" )" +SQL then
    v s" )" +SQL ;
 
 \ The OR of g's groups with a leaf: empty where group 0 has a plain
@@ -776,7 +777,7 @@ STRUCTURE grouping DERIVE addr
 : OR-OF ( ^plan ^grouping -- ^rel )
    {: plan g:^ :}
    plan NEW-SQL {: v:^ :} g GROUPING-GROUPS @ {: gs:^ :}
-   gs 0 VEC:AT GROUP-PLAIN @ 0<> if v exit then
+   gs 0 VEC:AT LEAF-GROUP-PLAIN @ 0<> if v exit then
    gs VEC:COUNT 0 ?do
       gs i VEC:AT {: y:^ :}
       y LEAVES? if v s"  OR " +SEP v y +GROUP-OR then
@@ -827,9 +828,9 @@ STRUCTURE grouping DERIVE addr
 
 \ Whether aggregate a counts every solution of leaf f as cols present f:
 \ COUNT(*), or COUNT of a variable f binds always, without DISTINCT.
-: SOLUTIONS? ( ^plan ^VEC:vector<binding> ^leaf ^aggregate -- bool )
+: SOLUTIONS? ( ^plan ^VEC:vector<binding> ^leaf ^aggregate-call -- bool )
    {: plan cols:^ f:^ a:^ :}
-   a AGGREGATE-NODE @ {: call:n :}
+   a AGGREGATE-CALL-NODE @ {: call:n :}
    plan TREE call NODE-FLAGS@ {: flags:n :}
    flags F-DISTINCT and 0<> if false exit then
    flags F-STAR and 0<> if true exit then
@@ -1124,8 +1125,8 @@ STRUCTURE grouping DERIVE addr
    plan PLAN-AGGREGATES @ {: as:^ :}
    as VEC:COUNT 0 ?do
       as i VEC:AT {: a:^ :}
-      plan a AGGREGATE-NODE @ a AGGREGATE-SQL @ a AGGREGATE-NATIVE @
-      COMBINED-SQL a AGGREGATE-SQL !
+      plan a AGGREGATE-CALL-NODE @ a AGGREGATE-CALL-SQL @ a AGGREGATE-CALL-NATIVE @
+      COMBINED-SQL a AGGREGATE-CALL-SQL !
    loop ;
 
 \ The groups of r's branches b, each grouped on its own.

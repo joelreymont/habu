@@ -511,7 +511,7 @@ private
    plan PLAN-AGGREGATES @ {: as:^ :}
    plan PLAN-WHOLE @ {: whole:n :}
    plan PLAN-SELECTING @ {: selecting:n :}  query plan PLAN-SELECTING !
-   plan AL 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !
+   plan AL 0 [type] aggregate-call VEC:NEW plan PLAN-AGGREGATES !
    1 plan PLAN-SERIAL +! plan PLAN-SERIAL @ plan PLAN-FRAME !
    plan EDGE-SELECT query NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    plan query plan query SOLUTIONS outer NULLABLE:NONE plan query NAMES false
@@ -674,7 +674,7 @@ private
    NULLABLE:NONE plan PLAN-TESTING !  NULLABLE:NONE plan PLAN-REGION !
    NULLABLE:NONE plan PLAN-FILTERING !  NULLABLE:NONE plan PLAN-ANCHOR !
    NULLABLE:NONE plan PLAN-UNIONS ! NULLABLE:NONE plan PLAN-LEAF-REGION !
-   al 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !
+   al 0 [type] aggregate-call VEC:NEW plan PLAN-AGGREGATES !
    al 0 [type] u8 VEC:NEW plan PLAN-KEY-NAME !
    al 0 [type] u8 VEC:NEW plan PLAN-KNOWN-TEXT !
    plan PLAN-STRINGS {: strings:^ :}

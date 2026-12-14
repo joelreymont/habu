@@ -2794,7 +2794,7 @@ ENUM fold-on
    plan plan it 0 ITEM-PART FOUND-VAR FILTER-FIXED? if true exit then
    plan plan it 2 ITEM-PART FOUND-VAR FILTER-FIXED? ;
 
-: WALK-ITEM? ( ^item -- bool ) ITEM-KIND @ KIND-PATH KIND-EQ ;
+: WALK-ITEM? ( ^item -- bool ) ITEM-KIND @ KIND-PATH-WALK KIND-EQ ;
 
 \ Whether ENDS ranks the run item as a joined triple: it is not a walk, or
 \ is one with a given end, ranked as a triple of its ends.
@@ -4699,9 +4699,9 @@ INSTALL-FOLD
    {: items:^ :}
    items VEC:COUNT 0 ?do
       items i VEC:AT {: x:^ :} x ITEM-KIND @ {: k:kind :}
-      k KIND-PATH KIND-EQ if plan x ITEM-NODE @ +ENDS-READ then
+      k KIND-PATH-WALK KIND-EQ if plan x ITEM-NODE @ +ENDS-READ then
       k KIND-OPTIONAL KIND-EQ k KIND-MINUS KIND-EQ or k KIND-BIND KIND-EQ or
-      k KIND-PATH KIND-EQ or 0= if
+      k KIND-PATH-WALK KIND-EQ or 0= if
          x ITEM-COLUMNS @ MATCH nullable
             none OF ENDOF
             some OF {: cs:^ :}

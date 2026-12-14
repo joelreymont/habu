@@ -230,7 +230,7 @@ STRUCTURE escape DERIVE addr
    FIELD original n
 ;STRUCTURE
 
-STRUCTURE iri DERIVE addr
+STRUCTURE iri-parts DERIVE addr
    FIELD scheme str
    FIELD authority str
    FIELD path str
@@ -305,8 +305,8 @@ STRUCTURE syntax DERIVE addr
    FIELD root n
    FIELD variables n  \ how many variables there are
    FIELD declared-base n
-   FIELD base ^iri
-   FIELD reference iri  \ the reference being resolved, refilled by each split
+   FIELD base ^iri-parts
+   FIELD reference iri-parts  \ the reference being resolved, refilled by each split
    FIELD directory str
    FIELD serial n
    FIELD group n

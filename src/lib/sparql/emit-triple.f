@@ -2008,7 +2008,7 @@ STRUCTURE reader DERIVE addr
 : RUN-ITEM? ( ^item -- bool )
    {: it:^ :}
    it ITEM-KIND @ {: k:kind :}
-   it JOINED-ITEM? k KIND-PATH KIND-EQ or k KIND-NARROWING KIND-EQ or ;
+   it JOINED-ITEM? k KIND-PATH-WALK KIND-EQ or k KIND-NARROWING KIND-EQ or ;
 
 \ The index of the first item of item k's run.
 : RUN-FIRST ( ^VEC:vector<item> n -- n )

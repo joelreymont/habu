@@ -398,7 +398,7 @@ private
 : +ITEM-READS ( ^plan ^item -- )
    {: plan it:^ :}
    it ITEM-KIND @ {: k:kind :}
-   k KIND-PATH KIND-EQ if plan it ITEM-NODE @ +ENDS-READ exit then
+   k KIND-PATH-WALK KIND-EQ if plan it ITEM-NODE @ +ENDS-READ exit then
    k KIND-MINUS KIND-EQ if
       plan plan TREE it ITEM-NODE @ NODE-A@ +SCOPE-READS exit
    then
@@ -1050,7 +1050,7 @@ private
 \ Whether +ITEM-READS marks the item's columns alone.
 : COLUMNS-ALONE? ( ^item -- bool )
    ITEM-KIND @ {: k:kind :}
-   k KIND-PATH KIND-EQ k KIND-BIND KIND-EQ or k KIND-OPTIONAL KIND-EQ or 0= ;
+   k KIND-PATH-WALK KIND-EQ k KIND-BIND KIND-EQ or k KIND-OPTIONAL KIND-EQ or 0= ;
 
 \ Marks the folding group's FILTERs and its unfolded items' reads, but
 \ counts those of an item that reads its columns alone.

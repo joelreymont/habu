@@ -272,21 +272,21 @@ defer VALUE-OF+ ( ^plan n ^form -- )
    else plan state base WHOLE-IRI$ STRING+ then
    plan s" )" SQL+ ;
 
-: AGGREGATE-OF ( ^plan n -- ^aggregate )
+: AGGREGATE-OF ( ^plan n -- ^aggregate-call )
    {: plan call:n :}
    plan PLAN-AGGREGATES @ plan call FIND-AGGREGATE VEC:AT ;
 
 : AGGREGATE-SHAPE ( ^plan n -- n )
    {: plan call:n :}
    plan call FIND-AGGREGATE 0< if GENERIC exit then
-   plan call AGGREGATE-OF AGGREGATE-NATIVE @ ;
+   plan call AGGREGATE-OF AGGREGATE-CALL-NATIVE @ ;
 
 : AGGREGATE+ ( ^plan n -- )
    {: plan call:n :}
    plan call AGGREGATE-OF {: a:^ :}
-   a AGGREGATE-NATIVE @ {: k:n :} plan PLAN-OUT @ {: v:^ :}
-   k 0< if v a AGGREGATE-SQL @ +REL exit then
-   v plan k SHAPE@ SHAPE-OUT @ a AGGREGATE-SQL @ +APPLY ;
+   a AGGREGATE-CALL-NATIVE @ {: k:n :} plan PLAN-OUT @ {: v:^ :}
+   k 0< if v a AGGREGATE-CALL-SQL @ +REL exit then
+   v plan k SHAPE@ SHAPE-OUT @ a AGGREGATE-CALL-SQL @ +APPLY ;
 
 : LOWER+ ( ^plan str -- )
    {: plan text:str :} plan PLAN-OUT @ {: out:^ :}
@@ -2498,7 +2498,7 @@ defer VALUE-OF+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
    f FORM-SHAPE@ 0< if plan e f GENERIC-TERM+ exit then
    state e AGGREGATE? if
-      plan PLAN-OUT @ plan e AGGREGATE-OF AGGREGATE-SQL @ +REL exit
+      plan PLAN-OUT @ plan e AGGREGATE-OF AGGREGATE-CALL-SQL @ +REL exit
    then
    f FORM-TEST? if plan e f BOOLEAN+ exit then
    state e OP-SUBSTR OP? if plan e f SUBSTR+ exit then

@@ -1187,7 +1187,7 @@ STRUCTURE chain DERIVE addr
    plan PLAN-AGGREGATES @ {: as:^ :}
    as VEC:COUNT 0 ?do
       more i 0<> or if out s" ," +SQL then
-      out s"  " +SQL out as i VEC:AT AGGREGATE-SQL @ +REL
+      out s"  " +SQL out as i VEC:AT AGGREGATE-CALL-SQL @ +REL
       named if out s"  AS a" +SQL out i +INT then
    loop ;
 
@@ -1198,7 +1198,7 @@ STRUCTURE chain DERIVE addr
    as VEC:COUNT 0 ?do
       plan NEW-SQL {: c:^ :}
       c alias +SQL c s" .a" +SQL c i +INT
-      c as i VEC:AT AGGREGATE-SQL !
+      c as i VEC:AT AGGREGATE-CALL-SQL !
    loop ;
 
 \ t, a derived table, read through a materialized CTE: PostgreSQL runs it

@@ -209,8 +209,8 @@ private
    {: plan :}
    plan TREE {: state :} plan PLAN-AGGREGATES @ {: as:^ :}
    as VEC:COUNT 0 ?do
-      as i VEC:AT {: a:^ :} a AGGREGATE-NATIVE @ {: k:n :}
-      state a AGGREGATE-NODE @ k NATIVE-EXTREME? 0= if false unloop exit then
+      as i VEC:AT {: a:^ :} a AGGREGATE-CALL-NATIVE @ {: k:n :}
+      state a AGGREGATE-CALL-NODE @ k NATIVE-EXTREME? 0= if false unloop exit then
       plan k STRINGS? if false unloop exit then
    loop true ;
 
@@ -672,9 +672,9 @@ STRUCTURE order-key DERIVE addr
    plan r call CALL-SHAPE {: k:n :}
    plan r call k CALL-SQL {: sql:^ :}
    plan PLAN-AGGREGATES @ VEC:PUSH {: a:^ :}
-   call a AGGREGATE-NODE ! h a AGGREGATE-DIGEST ! sql a AGGREGATE-SQL !
-   plan query r call BOUND-CALL? a AGGREGATE-ALWAYS !
-   k a AGGREGATE-NATIVE ! ;
+   call a AGGREGATE-CALL-NODE ! h a AGGREGATE-CALL-DIGEST ! sql a AGGREGATE-CALL-SQL !
+   plan query r call BOUND-CALL? a AGGREGATE-CALL-ALWAYS !
+   k a AGGREGATE-CALL-NATIVE ! ;
 
 \ The query's aggregates over the relation, into the plan, one for calls
 \ that are one; each call keeps its aggregate's index.
@@ -682,7 +682,7 @@ STRUCTURE order-key DERIVE addr
    {: plan query:n r:^ :}
    plan TREE {: state :}
    state query QUERY-AGGREGATES {: calls:n :}
-   plan AL 0 [type] aggregate VEC:NEW {: as:^ :}
+   plan AL 0 [type] aggregate-call VEC:NEW {: as:^ :}
    as state calls LIST-LENGTH VEC:RESERVE-N  as plan PLAN-AGGREGATES !
    calls begin dup 0<> while
       {: list:n :} state list NODE-A@ {: call:n :}
@@ -829,7 +829,7 @@ STRUCTURE order-key DERIVE addr
    plan alias g RENAME
    from OPENS? 0= if exit then
    plan PLAN-AGGREGATES @ {: as:^ :}
-   as VEC:COUNT 0 ?do as i VEC:AT AGGREGATE-SQL @ +READS-AGGREGATE loop ;
+   as VEC:COUNT 0 ?do as i VEC:AT AGGREGATE-CALL-SQL @ +READS-AGGREGATE loop ;
 
 \ Whether the expression's text is `true` or `false`, in any parentheses.
 : BOOLEAN-LITERAL? ( ^plan ^rel -- bool )

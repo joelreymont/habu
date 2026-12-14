@@ -48,36 +48,36 @@ private
       then
    loop true ;
 
-: IRI-SPLIT ( str ^iri -- )
+: IRI-SPLIT ( str ^iri-parts -- )
    {: source:str parts :}
    source str> {: text size:n :}
-   s" " parts IRI-SCHEME !  s" " parts IRI-AUTHORITY !
-   s" " parts IRI-QUERY !  s" " parts IRI-FRAGMENT !  0 parts IRI-FLAGS !
+   s" " parts IRI-PARTS-SCHEME !  s" " parts IRI-PARTS-AUTHORITY !
+   s" " parts IRI-PARTS-QUERY !  s" " parts IRI-PARTS-FRAGMENT !  0 parts IRI-PARTS-FLAGS !
    source 35 CHAR-OFF {: fragment:n :}
    fragment size < if
       text fragment + 1+ size fragment - 1- >str
-         parts IRI-FRAGMENT !
-      I-FRAGMENT parts IRI-FLAGS +!
+         parts IRI-PARTS-FRAGMENT !
+      I-FRAGMENT parts IRI-PARTS-FLAGS +!
    then
    text fragment >str 63 CHAR-OFF {: query:n :}
    query fragment < if
       text query + 1+ fragment query - 1- >str
-         parts IRI-QUERY !
-      I-QUERY parts IRI-FLAGS +!
+         parts IRI-PARTS-QUERY !
+      I-QUERY parts IRI-PARTS-FLAGS +!
    then
    text query >str 58 CHAR-OFF {: colon:n :}
    colon query < text colon >str URI-SCHEME? and if
-      text colon >str parts IRI-SCHEME !
+      text colon >str parts IRI-PARTS-SCHEME !
       colon 1+
    else 0 then {: start:n :}
    text start + query start - >str s" //" STR:STARTS-WITH? if
       start 2 + {: auth:n :}
       text auth + query auth - >str 47 CHAR-OFF {: length:n :}
-      text auth + length >str parts IRI-AUTHORITY !
-      I-AUTHORITY parts IRI-FLAGS +!
+      text auth + length >str parts IRI-PARTS-AUTHORITY !
+      I-AUTHORITY parts IRI-PARTS-FLAGS +!
       auth length +
    else start then {: path:n :}
-   text path + query path - >str parts IRI-PATH ! ;
+   text path + query path - >str parts IRI-PARTS-PATH ! ;
 
 : JOIN-IN$ ( ^ALLOC:allocator str str -- str )
    {: al:^ left:str right:str :}
@@ -175,20 +175,20 @@ private
       1-
    repeat text swap >str ;
 
-: IRI-HAS? ( ^iri n -- bool )
-   swap IRI-FLAGS @ and 0<> ;
+: IRI-HAS? ( ^iri-parts n -- bool )
+   swap IRI-PARTS-FLAGS @ and 0<> ;
 
 \ What section 5.2.3 merges before a reference's path, from a base without
 \ dot segments.
-: RESOLVED-DIRECTORY ( ^iri -- str )
+: RESOLVED-DIRECTORY ( ^iri-parts -- str )
    {: base :}
-   base IRI-PATH @ str> nip 0= base I-AUTHORITY IRI-HAS? and if
+   base IRI-PARTS-PATH @ str> nip 0= base I-AUTHORITY IRI-HAS? and if
       s" /" exit
    then
-   base IRI-PATH @ PATH-DIRECTORY ;
+   base IRI-PARTS-PATH @ PATH-DIRECTORY ;
 
 \ The same from any base.
-: DIRECTORY ( ^syntax ^iri -- str )
+: DIRECTORY ( ^syntax ^iri-parts -- str )
    {: state base :}
    base RESOLVED-DIRECTORY {: raw:str :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
@@ -201,58 +201,58 @@ private
    {: state node:n written:str :}
    node state SYNTAX-DECLARED-BASE !
    state node IRI$ {: whole:str :}
-   state SYNTAX-ARENA @ ARENA:ALLOCATOR [type] iri ALLOC:NEW {: base :}
+   state SYNTAX-ARENA @ ARENA:ALLOCATOR [type] iri-parts ALLOC:NEW {: base :}
    whole base IRI-SPLIT
    state SYNTAX-REFERENCE {: ref :}
    written ref IRI-SPLIT
    base state SYNTAX-BASE !
-   ref IRI-SCHEME @ str> nip 0<> if
+   ref IRI-PARTS-SCHEME @ str> nip 0<> if
       state base DIRECTORY state SYNTAX-DIRECTORY ! exit
    then
-   ref I-AUTHORITY IRI-HAS? ref IRI-PATH @ str> nip 0<> or if
+   ref I-AUTHORITY IRI-HAS? ref IRI-PARTS-PATH @ str> nip 0<> or if
       base RESOLVED-DIRECTORY state SYNTAX-DIRECTORY !
    then ;
 
-: AUTHORITY+ ( ^VEC:vector<u8> ^iri -- )
+: AUTHORITY+ ( ^VEC:vector<u8> ^iri-parts -- )
    {: out parts :}
    parts I-AUTHORITY IRI-HAS? if
-      s" //" out VEC:APPEND parts IRI-AUTHORITY @ out VEC:APPEND
+      s" //" out VEC:APPEND parts IRI-PARTS-AUTHORITY @ out VEC:APPEND
    then ;
 
-: QUERY+ ( ^VEC:vector<u8> ^iri -- )
+: QUERY+ ( ^VEC:vector<u8> ^iri-parts -- )
    {: out parts :}
    parts I-QUERY IRI-HAS? if
-      s" ?" out VEC:APPEND parts IRI-QUERY @ out VEC:APPEND
+      s" ?" out VEC:APPEND parts IRI-PARTS-QUERY @ out VEC:APPEND
    then ;
 
-: FRAGMENT+ ( ^VEC:vector<u8> ^iri -- )
+: FRAGMENT+ ( ^VEC:vector<u8> ^iri-parts -- )
    {: out parts :}
    parts I-FRAGMENT IRI-HAS? if
-      s" #" out VEC:APPEND parts IRI-FRAGMENT @ out VEC:APPEND
+      s" #" out VEC:APPEND parts IRI-PARTS-FRAGMENT @ out VEC:APPEND
    then ;
 
-: MERGED-PATH+ ( ^syntax ^VEC:vector<u8> ^iri -- )
+: MERGED-PATH+ ( ^syntax ^VEC:vector<u8> ^iri-parts -- )
    {: state out ref :}
    out VEC:COUNT {: from:n :}
-   ref IRI-PATH @ s" /" STR:STARTS-WITH? 0= if
+   ref IRI-PARTS-PATH @ s" /" STR:STARTS-WITH? 0= if
       state SYNTAX-DIRECTORY @ out VEC:APPEND
    then
-   out from ref IRI-PATH @ PATH+ ;
+   out from ref IRI-PARTS-PATH @ PATH+ ;
 
-: RESOLVED+ ( ^syntax ^VEC:vector<u8> ^iri -- )
+: RESOLVED+ ( ^syntax ^VEC:vector<u8> ^iri-parts -- )
    {: state out ref :}
    state SYNTAX-BASE @ {: base :}
-   base IRI-SCHEME @ out VEC:APPEND s" :" out VEC:APPEND
+   base IRI-PARTS-SCHEME @ out VEC:APPEND s" :" out VEC:APPEND
    ref I-AUTHORITY IRI-HAS? if
       out ref AUTHORITY+
-      out out VEC:COUNT ref IRI-PATH @ PATH+
+      out out VEC:COUNT ref IRI-PARTS-PATH @ PATH+
       out ref QUERY+ exit
    then
    out base AUTHORITY+
-   ref IRI-PATH @ str> nip 0<> if
+   ref IRI-PARTS-PATH @ str> nip 0<> if
       state out ref MERGED-PATH+ out ref QUERY+ exit
    then
-   base IRI-PATH @ out VEC:APPEND
+   base IRI-PARTS-PATH @ out VEC:APPEND
    out ref I-QUERY IRI-HAS? if ref else base then QUERY+ ;
 
 \ One byte is the slash of a base with an authority and no path.
@@ -261,7 +261,7 @@ private
    state state SYNTAX-DECLARED-BASE @ IRI$ str> nip
       text str> nip + 1+ ;
 
-: RESOLVED$ ( ^syntax str ^iri -- str )
+: RESOLVED$ ( ^syntax str ^iri-parts -- str )
    {: state text:str ref :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
    out state text RESOLVED-MOST VEC:RESERVE-N
@@ -286,24 +286,24 @@ private
 
 \ The base's bytes an empty path keeps: through its path, or its query
 \ when the reference has none.
-: QUERY-KEPT ( ^syntax ^iri -- n )
+: QUERY-KEPT ( ^syntax ^iri-parts -- n )
    {: state ref :}
    state SYNTAX-BASE @ {: base :}
    ref I-QUERY IRI-HAS? base I-QUERY IRI-HAS? 0= or if
-      state base IRI-PATH @ BASE-AT base IRI-PATH @ str> nip + exit
+      state base IRI-PARTS-PATH @ BASE-AT base IRI-PARTS-PATH @ str> nip + exit
    then
-   state base IRI-QUERY @ BASE-AT base IRI-QUERY @ str> nip + ;
+   state base IRI-PARTS-QUERY @ BASE-AT base IRI-PARTS-QUERY @ str> nip + ;
 
 \ How many of the base's bytes the reference's resolution starts with, the
 \ reference as written following them; -1 when RESOLVED+ changes its path.
-: BASE-KEPT ( ^syntax ^iri -- n )
+: BASE-KEPT ( ^syntax ^iri-parts -- n )
    {: state ref :}
    state SYNTAX-BASE @ {: base :}
-   ref IRI-PATH @ {: path:str :}
+   ref IRI-PARTS-PATH @ {: path:str :}
    path DOT-FREE? 0= if -1 exit then
-   ref I-AUTHORITY IRI-HAS? if base IRI-SCHEME @ str> nip 1+ exit then
+   ref I-AUTHORITY IRI-HAS? if base IRI-PARTS-SCHEME @ str> nip 1+ exit then
    path str> nip 0= if state ref QUERY-KEPT exit then
-   state base IRI-PATH @ BASE-AT {: start:n :}
+   state base IRI-PARTS-PATH @ BASE-AT {: start:n :}
    path s" /" STR:STARTS-WITH? if start exit then
    state start DIRECTORY-KEPT ;
 
@@ -313,7 +313,7 @@ private
    {: state text:str :}
    state SYNTAX-REFERENCE {: ref :}
    text ref IRI-SPLIT
-   ref IRI-SCHEME @ str> nip 0<> if
+   ref IRI-PARTS-SCHEME @ str> nip 0<> if
       0 0 text exit
    then
    state SYNTAX-DECLARED-BASE @ 0= if
