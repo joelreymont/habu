@@ -437,9 +437,9 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
 
 \ A new IRI or literal node of the key, in no table; its text follows the
 \ first keep bytes of the head, 0 for none.
-: NEW-TERM ( ^syntax n n n str n str -- n )
-   {: state kind:n head:n keep:n text:str datatype:n language:str :}
-   state kind text TEXT-NODE {: term:n :}
+: NEW-TERM ( ^syntax n n n str n str n -- n )
+   {: state kind:n head:n keep:n text:str datatype:n language:str at:n :}
+   state kind at PLACED-NODE {: term:n :}  state term text TEXT!
    state term datatype NODE-A!
    state term head NODE-C! state term keep NODE-D!
    language str> nip 0<> if
@@ -447,24 +447,24 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
    then term ;
 
 \ The IRI or literal node of the key, made when the query has none yet.
-: SHARED-TERM ( ^syntax n n n str n str -- n )
-   {: state kind:n head:n keep:n text:str datatype:n language:str :}
+: SHARED-TERM ( ^syntax n n n str n str n -- n )
+   {: state kind:n head:n keep:n text:str datatype:n language:str at:n :}
    state head keep HEAD-BYTES {: bytes:str :}
    state kind bytes text datatype language TERM-HASH {: hash:n :}
    state SYNTAX-INTERNS {: table:^ :}
    table hash [: state kind bytes text datatype language SAME-TERM? ;]
       INTERNED dup 0<> if exit then drop
-   state kind head keep text datatype language NEW-TERM {: term:n :}
+   state kind head keep text datatype language at NEW-TERM {: term:n :}
    table hash term +INTERN term ;
 
 \ The IRI that is the head's first n bytes then the text.
-: HEADED-IRI ( ^syntax n n str -- n )
-   {: state head:n keep:n text:str :}
-   state N-IRI head keep text 0 s" " SHARED-TERM ;
+: HEADED-IRI ( ^syntax n n str n -- n )
+   {: state head:n keep:n text:str at:n :}
+   state N-IRI head keep text 0 s" " at SHARED-TERM ;
 
-: IRI-NODE ( ^syntax str -- n )
-   {: state text:str :}
-   state 0 0 text HEADED-IRI ;
+: IRI-NODE ( ^syntax str n -- n )
+   {: state text:str at:n :}
+   state 0 0 text at HEADED-IRI ;
 
 : KNOWN$ ( n -- str )
    case
@@ -484,11 +484,13 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
 
 \ The node of IRI KNOWN$ n, made by IRI-NODE at its first use, so it takes
 \ its place in node order as any IRI does.
-: KNOWN-IRI ( ^syntax n -- n )
-   {: state known:n :}
+: KNOWN-AT ( ^syntax n n -- n )
+   {: state known:n at:n :}
    state SYNTAX-KNOWN @ known VEC:AT {: cell:^ :}
    cell @ 0<> if cell @ exit then
-   state known KNOWN$ IRI-NODE dup cell ! ;
+   state known KNOWN$ at IRI-NODE dup cell ! ;
+
+: KNOWN-IRI ( ^syntax n -- n ) over SYNTAX-CURSOR @ KNOWN-AT ;
 
 \ The IRI node the prefix is declared as, 0 for none.
 : PREFIX-NODE ( ^syntax str -- n )
@@ -588,7 +590,7 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
    state TOKEN$ {: text:str :}
    state text SPELLED dup 0<> if state NEXT-TOKEN exit then drop
    state SYNTAX-NODES @ SEG-COUNT {: made:n :}
-   state state IRI-PARTS HEADED-IRI {: term:n :}
+   state state IRI-PARTS state SYNTAX-CURSOR @ HEADED-IRI {: term:n :}
    term made < if state text term +SPELLED then
    term state NEXT-TOKEN ;
 
@@ -602,20 +604,20 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
 
 \ Makes the datatype whole, as a compile only reads the parse's nodes; an
 \ xsd:string literal keeps none, as RDF makes it the plain string's term.
-: LITERAL-NODE ( ^syntax str n -- n )
-   {: state text:str datatype:n :}
+: LITERAL-NODE ( ^syntax str n n -- n )
+   {: state text:str datatype:n at:n :}
    state datatype IRI$ XSD-STRING$ STR:= if 0 else datatype then {: kept:n :}
-   state N-LITERAL 0 0 text kept s" " SHARED-TERM ;
+   state N-LITERAL 0 0 text kept s" " at SHARED-TERM ;
 
 \ The literal of the text and the language tag at the cursor.
-: READ-LANGUAGE ( ^syntax str -- n )
-   {: state value:str :}
+: READ-LANGUAGE ( ^syntax str n -- n )
+   {: state value:str at:n :}
    state TOKEN$ str> {: token length:n :}
    token 1+ length 1- >str {: tag:str :}
    state NEXT-TOKEN
    state KNOWN-LANG-STRING KNOWN-IRI
       {: datatype:n :}
-   state N-LITERAL 0 0 value datatype tag SHARED-TERM ;
+   state N-LITERAL 0 0 value datatype tag at SHARED-TERM ;
 
 \ A string token's value, decoded; the token is read.
 : STRING-VALUE ( ^syntax -- str )
@@ -633,19 +635,21 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
 
 : STRING-TOKEN ( ^syntax -- n )
    {: state :}
+   state SYNTAX-CURSOR @ {: at:n :}
    state STRING-VALUE {: value:str :}
-   state value state XSD-STRING LITERAL-NODE ;
+   state value state XSD-STRING at LITERAL-NODE ;
 
 \ A string literal. A missing datatype IRI is written before a token the
 \ quotation says may follow the literal, else replaces the token.
 : READ-STRING ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
+   state SYNTAX-CURSOR @ {: at:n :}
    state STRING-VALUE {: value:str :}
    state K-^^ TAKE? if
-      state value state follows READ-IRI LITERAL-NODE exit
+      state value state follows READ-IRI at LITERAL-NODE exit
    then
-   state TOKEN-K T-LANG = if state value READ-LANGUAGE exit then
-   state value state XSD-STRING LITERAL-NODE ;
+   state TOKEN-K T-LANG = if state value at READ-LANGUAGE exit then
+   state value state XSD-STRING at LITERAL-NODE ;
 
 \ The datatype of a number token of kind n.
 : NUMERIC-TYPE ( ^syntax n -- n )
@@ -662,7 +666,7 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
    {: state :}
    state state TOKEN-K NUMERIC-TYPE {: datatype:n :}
    state TOKEN$ {: text:str :}
-   state text datatype LITERAL-NODE state NEXT-TOKEN ;
+   state text datatype state SYNTAX-CURSOR @ LITERAL-NODE state NEXT-TOKEN ;
 
 : SIGNED-NUMBER? ( ^syntax -- bool )
    {: state :}
@@ -678,9 +682,10 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
       state s" a number after + or -"
          s" write the number right after the sign" REJECT
    then
+   state SYNTAX-CURSOR @ {: at:n :}
    state TOKEN$ str> {: sign size:n :} state NEXT-TOKEN
    state state TOKEN-K NUMERIC-TYPE {: datatype:n :}
-   state sign size state TOKEN$ str> nip + >str datatype
+   state sign size state TOKEN$ str> nip + >str datatype at
       LITERAL-NODE
    state NEXT-TOKEN ;
 
@@ -688,7 +693,7 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
    {: state :}
    state K-TRUE IS? if s" true" else s" false" then
       {: text:str :}
-   state text state KNOWN-BOOLEAN KNOWN-IRI
+   state text state KNOWN-BOOLEAN KNOWN-IRI state SYNTAX-CURSOR @
       LITERAL-NODE
    state NEXT-TOKEN ;
 
@@ -743,7 +748,8 @@ FILL-PROLOGUE-NEXT
 \ The declared IRI as a node in no table: the table's terms are the
 \ constants named to the host.
 : DECLARED-NODE ( ^syntax -- n )
-   {: state :} state N-IRI state IRI-PARTS 0 s" " NEW-TERM ;
+   {: state :}
+   state N-IRI state IRI-PARTS 0 s" " state SYNTAX-CURSOR @ NEW-TERM ;
 
 : READ-PREFIX ( ^syntax -- )
    {: state :}

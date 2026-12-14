@@ -653,12 +653,16 @@ STRUCTURE syntax DERIVE addr
    state index c NODE-C! state index d NODE-D!
    state index value NODE-VALUE! state index text TEXT! ;
 
-: ADD-NODE ( ^syntax n -- n )
-   {: state kind:n :}
+\ A node of the kind at decoded offset at, where a rejection at it points:
+\ the token that makes it.
+: PLACED-NODE ( ^syntax n n -- n )
+   {: state kind:n at:n :}
    state SYNTAX-NODES @ SEG-COUNT {: index:n :}
    state SYNTAX-NODES @ [type] node SEG-PUSH {: node :}
    node kind KIND-BITS PACKED!
-   node state SYNTAX-CURSOR @ OFFSET-BITS PACKED! index ;
+   node at OFFSET-BITS PACKED! index ;
+
+: ADD-NODE ( ^syntax n -- n ) over SYNTAX-CURSOR @ PLACED-NODE ;
 
 \ Only query forms carry this node: trailing VALUES, aggregates and projected
 \ names, read by validation and emission; the offset of a projection's `*`

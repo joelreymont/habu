@@ -3200,7 +3200,7 @@ private
    s" past 1 MiB at a nested UNION's branch" T-LABEL
    120 q [: HEAVY-AROUND-VALUES ;] HEAVY-TEXT two sql [: REJECTION-IN ;] ARENA:WITH
    sql VEC:BYTES
-   s\" : expected a query that compiles in at most 1 MiB, found `{`; split the query, or state predicates so that fewer sources match\n"
+   s\" : expected a query that compiles in at most 1 MiB, found `UNION`; split the query, or state predicates so that fewer sources match\n"
    STR:CONTAINS? TTRUE
    s" past 1 MiB at each 64-byte block of a path alternative's compile" T-LABEL
    s" SELECT * WHERE { ?s (<urn:p:0>|<urn:p:1>) ?o } LIMIT 5" two sql STEP-LIMIT
@@ -3420,7 +3420,7 @@ private
    s" an arm of 1,665 columns is rejected" T-LABEL
    103 14 q ARM-LINES parts out [: REJECTION-IN ;] ARENA:WITH
    out VEC:BYTES
-   s\" 1:2356: expected at most 1,664 columns in one SQL list, found `{`; bind fewer variables in one group, or split the query\n1 | ... <urn:seed> ?m12 . ?s <urn:seed> ?m13 . { ?s <urn:p:1> ?a } UNION { ?s <urn:p:1>...\n                                               ^"
+   s\" 1:2376: expected at most 1,664 columns in one SQL list, found `UNION`; bind fewer variables in one group, or split the query\n1 | ...s <urn:seed> ?m13 . { ?s <urn:p:1> ?a } UNION { ?s <urn:p:1> ?c } FILTER(COALESC...\n                                               ^"
    T$= ;
 
 \ SELECT * of a sub-SELECT of +STAR's star sorted by STR(?m0), a key its
@@ -13516,6 +13516,78 @@ VIEW-INSTALL
    s" SELECT ?s ?o WHERE { ?s <urn:p>/<urn:q>* ?o OPTIONAL { ?o <urn:r> ?z } }"
    store keys true al SAME-TWICE ;
 
+\ The walk's rejection at the nth part of kind k is at place, found token.
+: PLACED ( str n n str str ^ALLOC:allocator -- )
+   {: text:str k:n nth:n place:str token:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: want:^ :}
+   place want VEC:APPEND
+   s" : expected a part this engine runs, found `" want VEC:APPEND
+   token want VEC:APPEND  s" `" want VEC:APPEND
+   text k nth al REJECTED-AT [char] ; STR:CUT drop drop
+   want VEC:BYTES T$= ;
+
+\ Each kind of part rejects at the token that makes it: a term at its
+\ first, an operator at its symbol, a keyword form at its keyword and a
+\ bracketed form at its opening bracket.
+: TEST-REJECT-PLACES ( ^ARENA:arena -- )
+   {: arena:^ :}  arena ARENA:ALLOCATOR {: al:^ :}
+   s\" SELECT * WHERE { ?s <urn:p> ?o , 2 ; <urn:q>/<urn:r>|^<urn:t> ?w . ?s !(<urn:a>|^<urn:b>) ?n . ?s <urn:p>* ?m . ( ?l [ ] ) <urn:q> ?r . [ <urn:p> ?y ] <urn:q> ?z OPTIONAL { ?a ?b ?c } { ?x1 ?y1 ?z1 } UNION { ?x2 ?y2 ?z2 } MINUS { ?m1 ?n1 ?q1 } GRAPH ?g { ?d ?e ?f } FILTER(?o) BIND(1 AS ?k) VALUES (?v ?u) { (3 UNDEF) (<urn:x> \"t\"@en) } VALUES () { () } VALUES ?t { 4 } { SELECT ?w2 WHERE { ?w2 ?p3 _:b } } }"
+   {: shapes:str :}
+   s\" ASK { ?s ?p ?o FILTER(?o + 1 > -?w && !BOUND(?z) || ?o IN (1, 2) || ?o NOT IN (3)) FILTER NOT EXISTS { ?s ?p2 ?o2 } FILTER(<urn:fn>(?o, \"a\"@en)) FILTER(CONCAT(?o, \"b\")) }"
+   {: exprs:str :}
+   s\" SELECT ?s (COUNT(DISTINCT ?o) AS ?c) (GROUP_CONCAT(?o ; SEPARATOR=\"|\") AS ?g) WHERE { ?s ?p ?o } GROUP BY ?s (STR(?p) AS ?gk) HAVING (COUNT(?o) > 1) ORDER BY DESC(?c) ?s ASC(STR(?s)) LIMIT 5 OFFSET 2"
+   {: mods:str :}
+   s\" SELECT ?a WHERE { ?a <urn:p> \"x\"^^<urn:t> , true , -1.5 , 'y' , ?b . ?a !<urn:a> ?f . ?a <urn:r>+ ?c . ?a <urn:r>? ?d . ?a ^<urn:s> ?e FILTER(!EXISTS { ?a ?p ?o }) FILTER EXISTS { ?a ?p ?o } { ?a ?b ?c } UNION { ?a ?b ?c } UNION { ?a ?b ?c } FILTER((?a)) FILTER(+?a) } ORDER BY (?a + 1) LIMIT 1"
+   {: more:str :}
+   s" a pattern rejects at the token that makes it" T-LABEL
+   shapes 2 6 s" 1:113" s" (" al PLACED
+   shapes 2 9 s" 1:137" s" [" al PLACED
+   shapes 2 13 s" 1:201" s" UNION" al PLACED
+   more 2 13 s" 1:224" s" UNION" al PLACED
+   shapes 2 24 s" 1:267" s" FILTER" al PLACED
+   shapes 2 30 s" 1:373" s" SELECT" al PLACED
+   s" a term rejects at its first token" T-LABEL
+   shapes 3 3 s" 1:34" s" 2" al PLACED
+   shapes 3 11 s" 1:118" s" [" al PLACED
+   shapes 3 12 s" 1:113" s" (" al PLACED
+   shapes 3 31 s" 1:312" s" UNDEF" al PLACED
+   shapes 3 32 s" 1:320" s" <urn:x>" al PLACED
+   shapes 3 33 s" 1:328" s\" \"t\"" al PLACED
+   shapes 3 36 s" 1:400" s" _:b" al PLACED
+   more 3 2 s" 1:30" s\" \"x\"" al PLACED
+   more 3 3 s" 1:45" s" true" al PLACED
+   more 3 4 s" 1:52" s" -" al PLACED
+   s" a path rejects at its operator" T-LABEL
+   shapes 4 2 s" 1:53" s" |" al PLACED
+   shapes 4 3 s" 1:45" s" /" al PLACED
+   shapes 4 6 s" 1:54" s" ^" al PLACED
+   shapes 4 8 s" 1:71" s" !" al PLACED
+   shapes 4 10 s" 1:81" s" ^" al PLACED
+   shapes 4 12 s" 1:106" s" *" al PLACED
+   more 4 6 s" 1:114" s" ?" al PLACED
+   shapes 4 17 s" 1:177" s" ?b" al PLACED
+   s" an expression rejects at its operator or name" T-LABEL
+   exprs 5 1 s" 1:66" s" ||" al PLACED
+   exprs 5 7 s" 1:28" s" 1" al PLACED
+   exprs 5 8 s" 1:32" s" -" al PLACED
+   exprs 5 11 s" 1:40" s" BOUND" al PLACED
+   exprs 5 13 s" 1:56" s" IN" al PLACED
+   exprs 5 17 s" 1:72" s" NOT" al PLACED
+   exprs 5 20 s" 1:91" s" NOT" al PLACED
+   exprs 5 21 s" 1:124" s" <urn:fn>" al PLACED
+   mods 5 2 s" 1:12" s" COUNT" al PLACED
+   more 5 2 s" 1:143" s" !" al PLACED
+   more 5 3 s" 1:172" s" EXISTS" al PLACED
+   s" a query, order key, modifier or row rejects at its keyword or bracket" T-LABEL
+   exprs 1 1 s" 1:1" s" ASK" al PLACED
+   mods 8 1 s" 1:159" s" DESC" al PLACED
+   more 8 1 s" 1:279" s" (" al PLACED
+   mods 9 6 s" 1:184" s" LIMIT" al PLACED
+   mods 9 7 s" 1:192" s" OFFSET" al PLACED
+   shapes 10 1 s" 1:309" s" (" al PLACED
+   shapes 10 3 s" 1:350" s" (" al PLACED
+   shapes 10 4 s" 1:367" s" 4" al PLACED ;
+
 : TEST-API ( -- )
    [: TEST-NAMES ;] ARENA:WITH [: TEST-HEADS ;] ARENA:WITH
    [: TEST-PARSE-REJECTS ;] ARENA:WITH [: TEST-LENGTH ;] ARENA:WITH
@@ -13526,6 +13598,7 @@ VIEW-INSTALL
    [: TEST-RECORDS ;] ARENA:WITH [: TEST-VIEW ;] ARENA:WITH
    TEST-VIEW-TYPES  [: TEST-RESOLVE ;] ARENA:WITH
    [: TEST-REJECT-PART ;] ARENA:WITH
+   [: TEST-REJECT-PLACES ;] ARENA:WITH
    TEST-LITERAL-PROPERTY ;
 
 TEST-API

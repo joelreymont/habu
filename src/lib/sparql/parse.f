@@ -153,8 +153,8 @@ FILL-LIST-END
    dup 0= if state state MODIFIER-END? NO-ORDER then
    state swap REVERSE ;
 
-: READ-SLICE ( ^syntax n -- n )
-   {: state kind:n :}
+: READ-SLICE ( ^syntax n n -- n )
+   {: state kind:n at:n :}
    state T-INTEGER s" a non-negative integer"
       [: MODIFIER-END? ;] REQUIRE-KIND
    state TOKEN$ STR:>NUMBER? MATCH option
@@ -165,7 +165,7 @@ FILL-LIST-END
       state s" an integer that fits 64 bits"
          s" write at most 9223372036854775807" REJECT
    then state NEXT-TOKEN
-   state kind ADD-NODE {: node:n :}
+   state kind at PLACED-NODE {: node:n :}
    state node value NODE-VALUE! node ;
 
 : CONCAT-LISTS ( ^syntax n n -- n )
@@ -178,7 +178,8 @@ FILL-LIST-END
 
 : ADD-SLICE ( ^syntax n n -- n )
    {: state list:n kind:n :}
-   state list state state kind READ-SLICE 0 CONS CONCAT-LISTS ;
+   state PREVIOUS-AT {: at:n :}
+   state list state state kind at READ-SLICE 0 CONS CONCAT-LISTS ;
 
 : MODIFIERS ( ^syntax n -- )
    {: state query:n :}
@@ -244,6 +245,7 @@ FILL-LIST-END
 : ASK-QUERY ( ^syntax -- n )
    {: state :}
    state N-ASK NEW-QUERY {: query:n :}
+   state K-ASK EXPECT
    state query WHERE-GROUP
    state query MODIFIERS state query TAIL-VALUES query ;
 
@@ -262,7 +264,7 @@ FILL-LIST-END
 : QUERY-FORM ( ^syntax -- n )
    {: state :}
    state K-SELECT IS? if state SELECT-QUERY exit then
-   state K-ASK TAKE? if state ASK-QUERY exit then
+   state K-ASK IS? if state ASK-QUERY exit then
    state s" SELECT or ASK" state FORM-FIX REJECT ;
 
 \ The fix of text after the query: a modifier out of order, a stray token

@@ -97,17 +97,17 @@ FILL-MEMBER-FOLLOWS
 : PATH-IRI ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
    state [char] a IS? if
-      state NEXT-TOKEN
-      state KNOWN-TYPE KNOWN-IRI
+      state KNOWN-TYPE KNOWN-IRI state NEXT-TOKEN
    else state follows READ-IRI then ;
 
 \ A member of a negated set; the quotation tests whether the current token
 \ may follow it.
 : NEGATED-MEMBER ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
+   state SYNTAX-CURSOR @ {: at:n :}
    state [char] ^ TAKE? {: inverse:bool :}
    state follows PATH-IRI {: iri:n :}
-   inverse if state N-PATH s" ^" iri 0 OPERATOR-NODE
+   inverse if state N-PATH s" ^" iri 0 at OPERATOR-NODE
    else iri then ;
 
 : FILL-MEMBER-START ( -- )
@@ -171,9 +171,10 @@ FILL-VERB
 \ asks for / or | there. The flag holds inside ( ).
 : PATH-PRIMARY ( ^syntax bool -- n )
    {: state nested:bool :}
+   state SYNTAX-CURSOR @ {: at:n :}
    state [char] ! TAKE? if
       state nested NEGATED-MEMBERS {: members:n :}
-      state N-PATH s" !" members 0 OPERATOR-NODE exit
+      state N-PATH s" !" members 0 at OPERATOR-NODE exit
    then
    state [char] ( TAKE? if
       state 1 true PATH
@@ -214,8 +215,8 @@ FILL-VERB
 
 \ The walk op of path n: (X a) b is X a where a = b, else X*; and its
 \ operand is UNWALK's under * and +.
-: PATH-WALK ( ^syntax str n -- n )
-   {: state op:str path:n :}
+: PATH-WALK ( ^syntax str n n -- n )
+   {: state op:str path:n at:n :}
    op s" +" STR:= state path MATCHES-EMPTY? and if s" *" else op then
    {: walk:str :}
    N-PATH walk OP-OF {: number:n :}
@@ -226,31 +227,34 @@ FILL-VERB
       then
       state path state state path NODE-A@ UNWALK NODE-A! path exit
    then
-   number OP-ZERO-OR-ONE = if state N-PATH walk path 0 OPERATOR-NODE exit then
-   state N-PATH walk state path UNWALK 0 OPERATOR-NODE ;
+   number OP-ZERO-OR-ONE = if
+      state N-PATH walk path 0 at OPERATOR-NODE exit
+   then state N-PATH walk state path UNWALK 0 at OPERATOR-NODE ;
 
 \ The inverse of path n: ^^X is X, ^(X a) is (^X) a, and ^(X|Y) is ^X|^Y.
-: INVERSE-PATH ( ^syntax n -- n )
-   {: state path:n :}
+: INVERSE-PATH ( ^syntax n n -- n )
+   {: state path:n at:n :}
    state path OP-INVERSE OP? if state path NODE-A@ exit then
    state path WALK? if
-      state path state state path NODE-A@ RECURSE NODE-A! path exit
+      state path state state path NODE-A@ at RECURSE NODE-A! path exit
    then
    state path OP-ALTERNATIVE OP? if
-      state path state state path NODE-A@ RECURSE NODE-A!
-      state path state state path NODE-B@ RECURSE NODE-B! path exit
-   then state N-PATH s" ^" path 0 OPERATOR-NODE ;
+      state path state state path NODE-A@ at RECURSE NODE-A!
+      state path state state path NODE-B@ at RECURSE NODE-B! path exit
+   then state N-PATH s" ^" path 0 at OPERATOR-NODE ;
 
 : PATH-ELEMENT ( ^syntax bool -- n )
    {: state nested:bool :}
+   state SYNTAX-CURSOR @ {: caret:n :}
    state [char] ^ TAKE? {: inverse:bool :}
    state nested PATH-PRIMARY {: path:n :}
    state [char] * IS? state [char] ? IS? or
    state [char] + IS? state SIGNED-NUMBER? 0= and or if
+      state SYNTAX-CURSOR @ {: at:n :}
       state TOKEN$ {: text:str :} state NEXT-TOKEN
-      state text path PATH-WALK
+      state text path at PATH-WALK
    else path then {: element:n :}
-   inverse if state element INVERSE-PATH else element then ;
+   inverse if state element caret INVERSE-PATH else element then ;
 
 : PATH-PRECEDENCE ( ^syntax -- n )
    {: state :}
@@ -267,9 +271,10 @@ FILL-VERB
    while
       {: left:n :}
       state PATH-PRECEDENCE {: precedence:n :}
+      state SYNTAX-CURSOR @ {: at:n :}
       state TOKEN$ {: text:str :} state NEXT-TOKEN
       state precedence 1+ nested PATH {: right:n :}
-      state N-PATH text left right OPERATOR-NODE
+      state N-PATH text left right at OPERATOR-NODE
    repeat state UNNEST ;
 
 : VERB ( ^syntax -- n )
@@ -323,8 +328,8 @@ FILL-VERB
 : COLLECTION ( ^syntax -- n )
    {: state :}
    state PREVIOUS-AT {: open:n :}
-   state [char] ) TAKE? if state RDF-NIL exit then
-   state ANONYMOUS {: head:n :}
+   state [char] ) TAKE? if state KNOWN-NIL open KNOWN-AT exit then
+   state ANONYMOUS {: head:n :}  state head open NODE-TOKEN!
    0 state head NODE-VALUE@ begin
       {: run:n cell:n :}
       state GRAPH-NODE? 0= if
@@ -350,8 +355,9 @@ FILL-VERB
 \ it.
 : GRAPH-NODE-BODY ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
+   state SYNTAX-CURSOR @ {: open:n :}
    state [char] [ TAKE? if
-      state ANONYMOUS {: blank:n :}
+      state ANONYMOUS {: blank:n :}  state blank open NODE-TOKEN!
       state [char] ] TAKE? 0= if
          state blank state SYNTAX-CURSOR @ true PROPERTY-LIST
          state [char] ] EXPECT
@@ -529,7 +535,7 @@ FILL-VALUE-START
 \ tests whether the current token may follow it.
 : VALUES-TERM ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
-   state K-UNDEF TAKE? if state N-UNDEF ADD-NODE exit then
+   state K-UNDEF IS? if state N-UNDEF ADD-NODE state NEXT-TOKEN exit then
    state [char] + IS? state [char] - IS? or if
       state SIGNED-NUMBER exit
    then state follows READ-TERM ;
@@ -608,10 +614,11 @@ FILL-ROW-BREAK
 
 \ The values of a row in ( ) from its first, as many as width: rejected
 \ past them as FULL-ROW says or at a ) before them. The row's width list
-\ cells are made before its values, so cell k is node k past the first.
-: ROW-VALUES ( ^syntax n -- n )
-   {: state width:n :}
-   width 0<> if state N-LIST ADD-NODE else 0 then {: row:n :}
+\ cells are made before its values, so cell k is node k past the first;
+\ a row of no values is one cell that holds none.
+: ROW-VALUES ( ^syntax n n -- n )
+   {: state width:n at:n :}
+   state N-LIST at PLACED-NODE {: row:n :}
    width 1 ?do state row i + 1- state N-LIST ADD-NODE NODE-B! loop
    row width + {: end:n :}
    row begin state [char] ) IS? 0= while
@@ -625,6 +632,7 @@ FILL-ROW-BREAK
 \ tests whether the current token may follow the block.
 : VALUES-ROW ( ^syntax bool n [ ^syntax -- bool ] -- n )
    {: state single:bool width:n follows :}
+   state SYNTAX-CURSOR @ {: at:n :}
    state VALUE-START? {: value:bool :}
    single if
       value 0= if
@@ -632,12 +640,12 @@ FILL-ROW-BREAK
             follows NO-VALUE
       then
       state state [: dup VALUE-START? swap [char] } IS? or ;] VALUES-TERM
-         0 CONS exit
+         0 CONS {: row:n :}  state row at NODE-TOKEN! row exit
    then
    state [char] ( IS? 0= if
       value if state UNOPENED then
       state s" ( or }" s" a row in parentheses" follows NO-VALUE
-   then state NEXT-TOKEN  state width ROW-VALUES ;
+   then state NEXT-TOKEN  state width at ROW-VALUES ;
 
 \ A VALUES block, read past its VALUES token, where its node is placed; the
 \ quotation tests whether the current token may follow it.
@@ -669,15 +677,15 @@ FILL-ROW-BREAK
 : UNION-PATTERN ( ^syntax -- n )
    {: state :}
    state GROUP-PATTERN
-   begin state K-UNION TAKE? while
-      {: left:n :} state GROUP-PATTERN {: right:n :}
-      state N-UNION left right BINARY-NODE
-   repeat ;
+   begin state SYNTAX-CURSOR @ state K-UNION TAKE? while
+      {: left:n at:n :} state GROUP-PATTERN {: right:n :}
+      state N-UNION left right BINARY-NODE {: union:n :}
+      state union at NODE-TOKEN! union
+   repeat drop ;
 
 \ Read at a token NONTRIPLE? holds for.
 : NONTRIPLE-BODY ( ^syntax -- n )
    {: state :}
-   state [char] { IS? if state UNION-PATTERN exit then
    state K-OPTIONAL TAKE? if
       state N-OPTIONAL state GROUP-PATTERN UNARY-NODE exit
    then
@@ -701,9 +709,11 @@ FILL-ROW-BREAK
    state NEXT-TOKEN
    state [: PATTERN-FOLLOWS? ;] VALUES ;
 
-\ A pattern other than triples, read at its first token.
+\ A pattern other than triples, read at its first token, where it is
+\ placed unless it is a group or union, which places itself.
 : NONTRIPLE ( ^syntax -- n )
    {: state :}
+   state [char] { IS? if state UNION-PATTERN exit then
    state SYNTAX-CURSOR @ {: start:n :}
    state NONTRIPLE-BODY {: pattern:n :}
    state pattern start NODE-TOKEN! pattern ;

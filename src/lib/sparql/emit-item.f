@@ -2463,10 +2463,10 @@ STRUCTURE leaf DERIVE addr
    plan TREE {: state :}
    state node 0 COLUMN-TERMS {: terms:n :}
    state state node NODE-A@ NODE-A@ {: var:n :}
-   state N-BINARY s" IN" var terms OPERATOR-NODE {: e:n :}
-   state N-FILTER e UNARY-NODE {: f:n :}
    state node NODE-TOKEN@ {: at:n :}
-   state e at NODE-TOKEN! state f at NODE-TOKEN! f ;
+   state N-BINARY s" IN" var terms at OPERATOR-NODE {: e:n :}
+   state N-FILTER e UNARY-NODE {: f:n :}
+   state f at NODE-TOKEN! f ;
 
 \ Whether a triple of the block of triples after list cell at, FILTERs
 \ aside, names the variable name.
@@ -2535,7 +2535,7 @@ STRUCTURE leaf DERIVE addr
 : ONE-WAY ( ^plan n n n n bool -- n )
    {: plan at:n s:n path:n o:n inverse:bool :}
    plan TREE {: state :}
-   state N-PATH s" !" state state path NODE-A@ inverse MEMBERS 0
+   state N-PATH s" !" state state path NODE-A@ inverse MEMBERS 0 at
    OPERATOR-NODE {: p:n :}
    inverse if plan at o p s else plan at s p o then TRIPLE-NODE ;
 

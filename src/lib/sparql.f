@@ -51,7 +51,9 @@
 \ list from blank node head, ending at rdf:nil when tail is 0, else
 \ continued by a later collection from tail; UNION and binary chains lean
 \ left and are not bounded by the nesting limit, so a walk loops on left;
-\ a term's rejection place is its first occurrence.
+\ a part's rejection place is the token that makes it: a term's first
+\ occurrence, an operator's symbol, a keyword form's keyword, a
+\ bracketed form's opening bracket.
 \ CONTRACT. The statement takes its parameters as text, of the types their
 \ records hold, and answers one row of one text, the SPARQL Results
 \ JSON document; once the document passes the description's `bytes` it
@@ -508,7 +510,9 @@ public
 
 \ A row's values, one per variable of its block.
 : ROW-VIEW ( query-part<row> -- cursor<rdf-term> )
-   QUERY-PART-UNMAKE CURSOR-MAKE ;
+   QUERY-PART-UNMAKE {: state row:n :}
+   state row NODE-A@ 0= if state 0 CURSOR-MAKE exit then
+   state row CURSOR-MAKE ;
 
 \ A variable's ordinal, from 1 in order of first use, and its name.
 : VAR-VIEW ( query-part<var> -- n str ) QUERY-PART-UNMAKE VAR-PARTS ;

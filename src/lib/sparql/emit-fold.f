@@ -5483,8 +5483,7 @@ STRUCTURE split DERIVE addr
    state call NODE-TOKEN@ {: at:n :}
    state N-GROUP ADD-NODE {: g:n :}
    state g list NODE-A!  state g at NODE-TOKEN!
-   state N-CALL s" EXISTS" g 0 OPERATOR-NODE {: part:n :}
-   state part at NODE-TOKEN! part ;
+   state N-CALL s" EXISTS" g 0 at OPERATOR-NODE ;
 
 \ Adds to parts the call of each part, by least item, that reads a
 \ variable the scope binds where bound says, else of each other.
@@ -5955,7 +5954,8 @@ STRUCTURE once-key DERIVE addr
    plan TREE {: state :}
    k ONCE-KEY-OWN @ {: key:n :}  k ONCE-KEY-END @ {: x:n :}
    state x NODE-C@ {: end:n :}
-   state N-PATH s" *" state state x NODE-B@ NODE-A@ 0 OPERATOR-NODE {: star:n :}
+   state N-PATH s" *" state state x NODE-B@ NODE-A@ 0 state SYNTAX-CURSOR @
+      OPERATOR-NODE {: star:n :}
    plan key key star end TRIPLE-NODE {: t:n :}
    plan t GROUP-NODE {: g:n :}
    plan g end ONCE-SELECT {: q:n :}

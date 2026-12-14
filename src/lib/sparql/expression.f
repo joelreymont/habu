@@ -182,9 +182,10 @@ FILL-ID-OPS
 : OP? ( ^syntax n n -- bool )
    {: state node:n op:n :} state node NODE-OP@ op = ;
 
-: OPERATOR-NODE ( ^syntax n str n n -- n )
-   {: state kind:n text:str left:n right:n :}
-   state kind left right BINARY-NODE {: node:n :}
+: OPERATOR-NODE ( ^syntax n str n n n -- n )
+   {: state kind:n text:str left:n right:n at:n :}
+   state kind at PLACED-NODE {: node:n :}
+   state node left NODE-A!  state node right NODE-B!
    state node text TEXT!
    state node kind text OP-OF NODE-OP! node ;
 
@@ -735,14 +736,14 @@ FILL-TERM-FOLLOWS
    state [char] ( EXPECT state call follows CALL-ARGUMENTS
    state call CHECK-CALL call ;
 
-: READ-EXISTS ( ^syntax bool -- n )
-   {: state negative:bool :}
+: READ-EXISTS ( ^syntax bool n -- n )
+   {: state negative:bool at:n :}
    state K-EXISTS EXPECT
    state GROUP-PATTERN {: group:n :}
    true state SYNTAX-EXISTS !
    state N-CALL
    negative if s" NOT EXISTS" else s" EXISTS" then
-   group 0 OPERATOR-NODE ;
+   group 0 at OPERATOR-NODE ;
 
 : DROPPED-CALL ( ^syntax -- )
    {: state :}
@@ -766,13 +767,14 @@ FILL-TERM-FOLLOWS
 
 : ATOM ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
+   state SYNTAX-CURSOR @ {: at:n :}
    state SIGNED-NUMBER? if state SIGNED-NUMBER exit then
    state [char] ( TAKE? if
       state 0 follows EXPRESSION
       state s" an operator" follows CLOSE-NESTED exit
    then
-   state K-NOT TAKE? if state true READ-EXISTS exit then
-   state K-EXISTS IS? if state false READ-EXISTS exit then
+   state K-NOT TAKE? if state true at READ-EXISTS exit then
+   state K-EXISTS IS? if state false at READ-EXISTS exit then
    state TOKEN-K T-WORD = if
       state DROPPED-CALL
       state TOKEN$ {: text:str :}
@@ -799,12 +801,13 @@ FILL-TERM-FOLLOWS
 
 \ Unary operator text before value; `!` before an EXISTS call is the
 \ opposite call, so no reader meets `!` over one.
-: UNARY ( ^syntax str n -- n )
-   {: state text:str value:n :}
+: UNARY ( ^syntax str n n -- n )
+   {: state text:str value:n at:n :}
    text s" !" STR:= state value EXISTS-CALL? and if
-      state value OPPOSITE-EXISTS exit
+      state value OPPOSITE-EXISTS {: call:n :}
+      state call at NODE-TOKEN! call exit
    then
-   state N-UNARY text value 0 OPERATOR-NODE ;
+   state N-UNARY text value 0 at OPERATOR-NODE ;
 
 \ Longest-token parsing makes -01 a literal and - 01 an expression.
 \ The grammar permits one unary operator before a primary expression.
@@ -813,26 +816,28 @@ FILL-TERM-FOLLOWS
    state SIGNED-NUMBER? if state SIGNED-NUMBER exit then
    state [char] ! IS? state [char] + IS? or
    state [char] - IS? or if
+      state SYNTAX-CURSOR @ {: at:n :}
       state TOKEN$ {: text:str :} state NEXT-TOKEN
       state follows ATOM {: value:n :}
-      state text value UNARY
+      state text value at UNARY
    else state follows ATOM then ;
 
 : INFIX ( ^syntax n n [ ^syntax -- bool ] -- n )
    {: state left:n precedence:n follows :}
+   state SYNTAX-CURSOR @ {: at:n :}
    state K-NOT TAKE? if
       state K-IN EXPECT state [char] ( EXPECT
       state follows ARGUMENTS {: right:n :}
-      state N-BINARY s" NOT IN" left right OPERATOR-NODE exit
+      state N-BINARY s" NOT IN" left right at OPERATOR-NODE exit
    then
    state K-IN TAKE? if
       state [char] ( EXPECT state follows ARGUMENTS
       {: right:n :}
-      state N-BINARY s" IN" left right OPERATOR-NODE exit
+      state N-BINARY s" IN" left right at OPERATOR-NODE exit
    then
    state TOKEN$ {: text:str :} state NEXT-TOKEN
    state precedence 1+ follows EXPRESSION {: right:n :}
-   state N-BINARY text left right OPERATOR-NODE ;
+   state N-BINARY text left right at OPERATOR-NODE ;
 
 : READ-EXPRESSION ( ^syntax n [ ^syntax -- bool ] -- n )
    {: state minimum:n follows :}
