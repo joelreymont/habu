@@ -1188,11 +1188,15 @@ STRUCTURE from-run DERIVE addr
       ENDOF
    ;MATCH ;
 
-\ Joins the unions b's kept branches left unjoined.
+\ Joins the unions b's kept branches left unjoined, owned by b's record.
 : WRITE-KEPT ( ^plan ^branches -- )
    {: plan b:^ :}
    b BRANCHES-SOURCE @ MATCH branch-source
-      kept OF {: bs:^ :} bs VEC:COUNT 0 ?do plan bs i VEC:AT WRITE-WHOLE loop
+      kept OF {: bs:^ :}
+         plan PLAN-OWNER @ {: owner:n :}
+         b BRANCHES-SCREEN @ dup 0< if drop owner then plan PLAN-OWNER !
+         bs VEC:COUNT 0 ?do plan bs i VEC:AT WRITE-WHOLE loop
+         owner plan PLAN-OWNER !
       ENDOF
       item OF drop ENDOF
    ;MATCH ;

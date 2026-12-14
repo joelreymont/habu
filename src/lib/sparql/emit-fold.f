@@ -1989,10 +1989,14 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    plan OWN-REGION {: rg:^ :}
    rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan PLAN-OWNER @ {: owner:n :}
    b MATCH nullable
       none OF plan it ts NULL-PTR BRANCHES -1 ENDOF
-      some OF {: g:^ :} plan g ts LEAVES g BRANCHES-SCREEN @ ENDOF
-   ;MATCH {: bs:^ screen:n :}
+      some OF {: g:^ :}
+         g BRANCHES-SCREEN @ dup 0< if drop owner then plan PLAN-OWNER !
+         plan g ts LEAVES g BRANCHES-SCREEN @
+      ENDOF
+   ;MATCH {: bs:^ screen:n :}  owner plan PLAN-OWNER !
    plan it cols bs r last screen DISTRIBUTE
    work mark ARENA:CUT rg END-REGION
    NULLABLE:NONE it ITEM-BRANCHES ! ;

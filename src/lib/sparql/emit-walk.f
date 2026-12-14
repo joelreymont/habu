@@ -1889,8 +1889,14 @@ STRUCTURE term-list DERIVE addr
    \ substitution, before its walk.
    plan r plan GROUP-FILTERS +EARLY-FILTERS
    items at VEC:AT ITEM-GRAPH @ plan PLAN-GRAPH !
-   plan w STEPS  plan w PAIRS-CTE  plan w r SEEDS
+   plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
+   plan PLAN-OWNER @ {: owner:n :}
+   plan w STEPS
+   plan PLAN-SCREENS @ screens VEC:RESIZE-N  owner plan PLAN-OWNER !
+   plan w PAIRS-CTE  plan w r SEEDS
+   plan PLAN-SCREENS @ VEC:COUNT {: written:n :}
    plan w WRITE-STEPS  plan w WALK-CTE
+   plan PLAN-SCREENS @ written VEC:RESIZE-N  owner plan PLAN-OWNER !
    plan w ANSWER {: t:^ cols:^ :}
    plan t cols SUBSTITUTED {: a:^ :}
    plan outer binders base POP-OUTER
@@ -2106,10 +2112,23 @@ STRUCTURE term-list DERIVE addr
    {: body:^ cols:n :}
    w WALK-SHARED @ if plan w body cols SHARE else NULLABLE:NONE then {: e :}
    e NULLABLE:SOME? 0= {: own:bool :}
-   own if plan NEXT-ALIAS w WALK-NAME ! plan w STEPS plan w PAIRS-CTE then
+   \ No outside test reaches the walk's CTEs: their records are cut.
+   plan PLAN-OWNER @ {: owner:n :}
+   own if
+      plan NEXT-ALIAS w WALK-NAME !
+      plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
+      plan w STEPS
+      plan PLAN-SCREENS @ screens VEC:RESIZE-N  owner plan PLAN-OWNER !
+      plan w PAIRS-CTE
+   then
    w WALK-REST @ if plan w r held body e REST
    else NULL-PTR then {: next:^ :}
-   own if plan w r SEEDS plan w WRITE-STEPS plan w WALK-CTE then
+   own if
+      plan w r SEEDS
+      plan PLAN-SCREENS @ VEC:COUNT {: written:n :}
+      plan w WRITE-STEPS  plan w WALK-CTE
+      plan PLAN-SCREENS @ written VEC:RESIZE-N  owner plan PLAN-OWNER !
+   then
    was plan PLAN-TEXTS !
    own w WALK-SHARED @ and if plan w KEEP-WALK then
    outer plan PLAN-GRAPH !
