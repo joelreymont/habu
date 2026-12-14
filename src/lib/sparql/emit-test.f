@@ -13316,6 +13316,10 @@ VIEW-INSTALL
    s" SELECT DISTINCT ?a WHERE { ?a <urn:p> ?b }"
    s" SELECT GROUPED ?a#1 AS ?a#1 WHERE { (?a#1 <urn:p> ?b#2) } GROUP BY ?a#1 #2"
    al VIEWS
+   s" a subquery's dropped ORDER BY COUNT keeps it grouped"
+   s" SELECT ?o WHERE { { SELECT (1 AS ?o) WHERE { ?s <urn:w> ?x } ORDER BY COUNT(?x) } }"
+   s\" SELECT ?o#1 AS ?o#1 WHERE { { (SELECT GROUPED ?o#1 AS (\"1\"^^http://www.w3.org/2001/XMLSchema#integer@ AS ?o#1) WHERE { (?s#2 <urn:w> ?x#3) }) } } #3"
+   al VIEWS
    s" the view holds every other pattern and a trailing VALUES"
    s" ASK { ?s <urn:p> ?o OPTIONAL { ?o <urn:q> ?z } MINUS { ?s <urn:r> <urn:a> } FILTER(?o != 2) BIND(1 AS ?w) GRAPH ?g { ?s ?v ?o } { ?s <urn:a> <urn:b> } UNION { ?s <urn:b> <urn:c> } } VALUES ?s { <urn:x> UNDEF }"
    s\" ASK WHERE { (?s#1 <urn:p> ?o#2) OPTIONAL { (?o#2 <urn:q> ?z#3) } MINUS { (?s#1 <urn:r> <urn:a>) } FILTER (?o#2 != \"2\"^^http://www.w3.org/2001/XMLSchema#integer@) BIND(\"1\"^^http://www.w3.org/2001/XMLSchema#integer@ AS ?w#4) GRAPH ?g#5 { (?s#1 ?v#6 ?o#2) } { (?s#1 <urn:a> <urn:b>) } UNION { (?s#1 <urn:b> <urn:c>) } } TRAILING VALUES ( ?s#1 ) { ( <urn:x> ) ( UNDEF ) } #6"
@@ -14114,8 +14118,38 @@ PRINT-INSTALL
    repeat drop
    out VEC:BYTES ;
 
+\ The offset of t in s, s's length where it holds none.
+: OFFSET-OF ( str str -- n )
+   {: s:str t:str :}
+   s t STR:FIND-SUB MATCH option
+      none OF s STR:LEN ENDOF
+      some OF IDX>N ENDOF
+   ;MATCH ;
+
+: SUFFIX ( str n -- str ) {: s:str i:n :} s i s STR:LEN i - STR:SLICE ;
+
+\ The length of the found token opening s, up to its `; `: a quoted
+\ token ends at a backtick.
+: FOUND-LEN ( str -- n )
+   {: s:str :}
+   s s" `" STR:STARTS-WITH? 0= if s s" ; " OFFSET-OF exit then
+   s 1 SUFFIX s" `; " OFFSET-OF 2 + ;
+
+\ A rejection's `expected X; FIX`: its first line without the place and
+\ the found token, which a reprint's layout moves.
+: EXPECTED-FIX ( str ^ALLOC:allocator -- str )
+   {: text:str al:^ :}
+   text 10 STR:CUT drop drop {: line:str :}
+   line s" : " OFFSET-OF 2 + {: x:n :}
+   line s" , found " OFFSET-OF {: f:n :}
+   line f 8 + SUFFIX FOUND-LEN f 8 + + {: k:n :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   line x f x - STR:SLICE out VEC:APPEND  line k SUFFIX out VEC:APPEND
+   out VEC:BYTES ;
+
 \ A query PARSE accepts, written back from its view, compiles on the
-\ store to the same statement and parameters, or is rejected as it is.
+\ store to the same statement and parameters, or both are rejected with
+\ the same expected and fix texts.
 : REPRINTS ( str str ^SPARQL:store ^ALLOC:allocator -- )
    {: name:str text:str store:^ al:^ :}
    al 0 [type] u8 VEC:NEW {: a:^ :}  a PARAMETERS {: pa:^ :}
@@ -14132,6 +14166,9 @@ PRINT-INSTALL
    ok ok2 and if
       a VEC:BYTES al RENUMBERED b VEC:BYTES al RENUMBERED T$=
       pa al RECORD-TEXTS pb al RECORD-TEXTS T$=
+   then
+   ok 0= ok2 0= and if
+      a VEC:BYTES al EXPECTED-FIX b VEC:BYTES al EXPECTED-FIX T$=
    then ;
 
 : FILE-REPRINTS ( str str ^SPARQL:store ^ARENA:arena -- )
