@@ -1103,13 +1103,15 @@ STRUCTURE chain DERIVE addr
 
 \ b binds column c of the derived table under alias, or its parts; its
 \ term and each part copy what c copies, set after the term is made from
-\ the parts so it counts them once; b may be c, which takes nothing.
-\ Where own, b owns its spread, which becomes its columns in place.
+\ the parts so it counts them once, and carries c's SubPlan mark; b may be
+\ c, which takes nothing. Where own, b owns its spread, which becomes its
+\ columns in place.
 : COLUMN-FROM ( ^plan ^binding str ^binding bool -- )
    {: plan b:^ alias:str c:^ own:bool :}
    c BINDING-VAR @ {: var:n :}
    c BINDING-ALWAYS? {: always:bool :} c COPIED {: copied:n :}
    c BINDING-RAISES? {: raises:bool :}
+   c BINDING-SQL @ SUBPLAN? {: kept:bool :}
    c BINDING-DATA @ {: data :} c BINDING-ALIAS @ {: was:str :}
    var >U32 b BINDING-VAR ! always b BINDING-ALWAYS! b c <> if b c TAKE then
    plan b alias own COLUMN-READ  raises b BINDING-RAISES!
@@ -1118,6 +1120,7 @@ STRUCTURE chain DERIVE addr
       data b BINDING-DATA ! alias b BINDING-ALIAS !
    then
    copied b BINDING-SQL @ REL-COPIES!
+   kept if b BINDING-SQL @ +SUBPLAN then
    copied b BINDING-SPREAD @ SET-PART-COPIES ;
 
 : SET-COLUMN ( ^plan ^binding str ^binding -- ) false COLUMN-FROM ;

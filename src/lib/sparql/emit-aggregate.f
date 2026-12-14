@@ -814,7 +814,7 @@ STRUCTURE order-key DERIVE addr
       out s"  WHERE " +TEXT plan out g RELATION-WHERE @ +CLAUSE
       r RELATION-WHERE @ {: c:^ :}
       c CLAUSE-EMPTY? 0= if out s"  AND " +SQL plan out c +CLAUSE then
-      out s" )" +TEXT exit
+      out s" )" +TEXT out +SUBPLAN exit
    then
    plan out plan r SCAN-READ +FROM-WHERE
    keys EMPTY? 0= if out s"  GROUP BY " +TEXT out keys +REL exit then

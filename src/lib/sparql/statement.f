@@ -84,7 +84,7 @@ STRUCTURE rel DERIVE addr
 ;STRUCTURE
 \ A rel's pieces, its needs, newest first, its digest, which is 0
 \ until taken, and its marks, those set on it or a rel appended to it: bits
-\ 1 selects, 2 aggregate, 4 opens.
+\ 1 selects, 2 aggregate, 4 opens, 8 subplan.
 STRUCTURE tail DERIVE addr
    FIELD first nullable<piece>
    FIELD last nullable<piece>
@@ -293,6 +293,11 @@ STRUCTURE ctes DERIVE addr
 : +OPENS ( ^rel -- ) 4 +MARKS ;
 
 : OPENS? ( ^rel -- bool ) MARKS 4 and 0<> ;
+
+\ Marks the rel's text as holding a test PostgreSQL keeps as a SubPlan.
+: +SUBPLAN ( ^rel -- ) 8 +MARKS ;
+
+: SUBPLAN? ( ^rel -- bool ) MARKS 8 and 0<> ;
 
 : OPEN$ ( ^rel -- str ) REL-OPEN @ ;
 

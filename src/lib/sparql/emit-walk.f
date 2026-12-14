@@ -2054,7 +2054,8 @@ STRUCTURE term-list DERIVE addr
    was plan PLAN-LATER !  work mark ARENA:CUT ;
 
 \ Tests r's rows by `EXISTS (SELECT 1 FROM t WHERE keys AND FILTERs)`, t the
-\ walk's answer, of columns cols, bare: PostgreSQL pulls it up as a semi join.
+\ walk's answer, of columns cols, bare so PostgreSQL may pull it up as a semi
+\ join; marked a SubPlan, as nothing shows it surely does.
 : SEMI-ANSWER ( ^plan ^rel ^VEC:vector<binding> ^relation ^VEC:vector<bool>
       -- )
    {: plan t:^ cols:^ r:^ early:^ :}
@@ -2074,7 +2075,7 @@ STRUCTURE term-list DERIVE addr
    ;MATCH
    plan NEW-SQL {: v:^ :}
    v s" EXISTS (SELECT 1 FROM " +SQL v from +REL plan v where +WHERE
-   v s" )" +SQL plan r RELATION-WHERE @ v +CONDITION
+   v s" )" +SQL v +SUBPLAN plan r RELATION-WHERE @ v +CONDITION
    plan r plan bs cols SETTLED FORGET-ALL ;
 
 \ Joins to r the walk at index at in items, of a run ending before index to;

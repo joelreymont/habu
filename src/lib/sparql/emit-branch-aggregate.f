@@ -232,7 +232,7 @@ STRUCTURE keyed DERIVE addr
 : +ANY-ROW ( ^plan ^rel ^relation -- )
    {: plan out:^ u:^ :}
    out s"  WHERE EXISTS (SELECT" +TEXT plan out u +FROM-WHERE
-   out s" )" +TEXT ;
+   out s" )" +TEXT out +SUBPLAN ;
 
 \ Appends gb's columns, constants, where u has a row.
 : +PROBE ( ^plan ^rel ^relation ^relation bool -- )

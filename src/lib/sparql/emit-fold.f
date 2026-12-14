@@ -1677,6 +1677,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
       then
       plan v cond +WHERE v s"  OFFSET 0)" +SQL
    then
+   v +SUBPLAN
    al plan PLAN-AL ! was plan PLAN-TEXTS ! enclosing plan PLAN-REGION !
    \ r's WHERE grows only once a, nested in its region, ends.
    a END-REGION
@@ -5669,6 +5670,7 @@ STRUCTURE split DERIVE addr
             plan out where at gs ls r> +PIECE-WHERE
             apart holds and if out s"  OFFSET 0" +SQL then out s" )" +SQL
          ;] +GATE-CASE
+         out +SUBPLAN
          apart if true plan PLAN-UNJOINED ! then
       else
          out s" EXISTS (" +SQL
@@ -5691,9 +5693,14 @@ STRUCTURE split DERIVE addr
          \ every screened union meets the row.
          apart holds anti or and past or
          screened unmet 0= and conjunct and first NULLABLE:SOME? 0= and or
-         if out s"  OFFSET 0" +SQL then
+         {: fence:bool :}
+         fence if out s"  OFFSET 0" +SQL then
          apart anti 0= and if true plan PLAN-UNJOINED ! then
          out s" )" +SQL
+         \ PostgreSQL pulls up a whole-conjunct semi EXISTS with no WITH
+         \ or OFFSET 0 as a join, which keeps no SubPlan.
+         with NULL-PTR = conjunct and fence 0= and
+         edge EDGE-SEMI EDGE-EQ and 0= if out +SUBPLAN then
       then
       work mark ARENA:CUT
    then
