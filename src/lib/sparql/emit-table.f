@@ -1575,12 +1575,11 @@ STRUCTURE chain DERIVE addr
    {: plan alias:str :}
    plan NEW-SQL {: ok:^ :} ok alias +SQL ok s" .ok" +SQL ok ;
 
-\ t under alias in a subquery whose WITH keeps PostgreSQL from pulling it up,
-\ so a restriction holding a SubPlan stays outside it, where one copied into
-\ each arm would double per nested level, and plain ones still reach the arms.
-: SCREENED ( ^plan ^rel str -- ^rel )
-   {: plan t:^ alias:str :}
-   plan SCREENING
+\ t under alias in a subquery whose WITH keeps PostgreSQL from pulling it up
+\ into level n; pulled up, each arm copies every restriction holding a SubPlan.
+: SCREENED ( ^plan ^rel str n -- ^rel )
+   {: plan t:^ alias:str n:n :}
+   plan n SCREENING
    plan NEW-SQL {: out:^ :}
    out s" (WITH t0 AS (SELECT 1) SELECT * FROM " +SQL
    t out alias +AS-OF out s" )" +SQL out ;
@@ -1618,12 +1617,8 @@ STRUCTURE chain DERIVE addr
       then
    loop plan t from where nests WHERE-WRAPPED ;
 
-\ Joins t, its branches met by layer met, into r as JOIN-TABLE does, gated
-\ against held too, the substitution's bindings its branches leave; r's WHERE
-\ meets the substitution where outer, held's where ungated, and tests t's ok
-\ where ok; many: t is a union of two arms or more, screened where SCREENS?;
-\ select: t is a sub-SELECT, met inside by BOUND-INSIDE where ungated; nests:
-\ its body holds a sub-SELECT.
+\ Joins t into r as JOIN-TABLE does, gated against held too, and tests t's ok
+\ where ok. many: two arms or more; select: a sub-SELECT; nests: holding one.
 : JOIN-LATERAL ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
       ^VEC:vector<bool> nullable<layer> nullable<VEC:vector<binding>> bool bool
       bool bool bool -- str )
@@ -1646,9 +1641,10 @@ STRUCTURE chain DERIVE addr
    plan r cols ix gating GATE-STANDS
    plan alias cols plan scope held GATED-BY gating ix strict gated TABLE-GATES
    {: gates:^ :}
-   many plan SCREENS? and {: fence:bool :}
+   plan SCREEN-LEVEL {: level:n :}
+   many level 0< 0= and {: fence:bool :}
    gates VEC:COUNT 0= if
-      fence if plan t alias SCREENED else t then {: f:^ :}
+      fence if plan t alias level SCREENED else t then {: f:^ :}
       select if plan f cols scope ix inside nests BOUND-INSIDE else f then
       {: g:^ :}
       once if plan g name ONCE-NAMED else g then {: from:^ :}

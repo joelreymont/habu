@@ -371,8 +371,10 @@ STRUCTURE branches DERIVE addr
    \ Whether the fold found the union of groups row-free, in no walk's
    \ steps and with no given end: ONCE? reads it where it is written.
    FIELD once bool
-   \ Whether the union was made at a level SCREENS?: WHOLE-OF screens it.
+   \ Whether a level it may be pulled up through tests, where it was made.
    FIELD screened bool
+   \ The last level it may be pulled up through, which its screen marks.
+   FIELD level u32
 ;STRUCTURE
 
 \ rows are none until the first is kept; branches are none unless its
@@ -734,10 +736,10 @@ STRUCTURE level DERIVE addr
    FIELD marker n  \ a group level's marker once walked, else UNKNOWN-MARKER
    \ An EXISTS call's: the fact bits its call was judged by, else 0.
    FIELD facts n
-   \ A kept EXISTS's or a MINUS's: whether its group holds an EXISTS call or a
-   \ MINUS.
+   \ Whether its group holds a MINUS or an EXISTS call; the statement's is never
+   \ marked: a SubPlan copied into each arm there doubles once, not per level.
    FIELD tested bool
-   \ A kept EXISTS's or a MINUS's: whether a union of it is screened.
+   \ Whether a union screened for this level was written.
    FIELD screened bool
 ;STRUCTURE
 
@@ -1407,12 +1409,16 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    l LEVEL-MARKER @ dup UNKNOWN-MARKER <> if exit then drop
    l LEVEL-KIND @ EDGE-GROUP EDGE-EQ if UNKNOWN-MARKER else k then ;
 
+\ The first level below top whose mark is known: its index and its mark.
+: MARK-BELOW ( ^VEC:vector<level> n -- n n )
+   {: ls:^ top:n :}
+   top begin 1- ls over LEVEL-MARK dup UNKNOWN-MARKER = while drop repeat ;
+
 \ Group level top's marker when it keeps none: walk down until a level answers,
 \ then keep the answer in each level above that one.
 : WALK-MARKER ( ^VEC:vector<level> n -- n )
    {: ls:^ top:n :}
-   top begin 1- ls over LEVEL-MARK dup UNKNOWN-MARKER = while drop repeat
-   {: at:n mark:n :}
+   ls top MARK-BELOW {: at:n mark:n :}
    top 1+ at 1+ ?do mark ls i VEC:AT LEVEL-MARKER ! loop
    mark ;
 

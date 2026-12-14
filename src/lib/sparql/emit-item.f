@@ -411,6 +411,7 @@ STRUCTURE leaf DERIVE addr
    cols c ITEM-UNION-COLUMNS !
    plan al c BRANCH-SOURCE-ITEM NEW-BRANCHES {: d:^ :}
    b BRANCHES-SCREENED @ d BRANCHES-SCREENED !
+   b BRANCHES-LEVEL @ d BRANCHES-LEVEL !
    d NULLABLE:SOME c ITEM-BRANCHES ! cols d BRANCHES-COLUMNS !
    al b d COPY-MET d ;
 
@@ -446,7 +447,8 @@ STRUCTURE leaf DERIVE addr
                plan al cs BRANCH-SOURCE-KEPT NEW-BRANCHES {: d:^ :}
                al b BRANCHES-COLUMNS @ COPY-LIST d BRANCHES-COLUMNS !
                al b d COPY-MET  b BRANCHES-ONCE @ d BRANCHES-ONCE !
-               b BRANCHES-SCREENED @ d BRANCHES-SCREENED !  d
+               b BRANCHES-SCREENED @ d BRANCHES-SCREENED !
+               b BRANCHES-LEVEL @ d BRANCHES-LEVEL !  d
             ENDOF
             item OF {: u:^ :} plan al b u COPY-SOURCE-UNION ENDOF
          ;MATCH NULLABLE:SOME

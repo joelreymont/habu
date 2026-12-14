@@ -525,18 +525,16 @@ ENUM last-union
       plan plan WORK-AL INDEXES bs k VEC:AT cte c shared JOINED-BRANCH
    else plan bs lead k cte c shared cols GROUP-ARM then ;
 
-\ The arms' UNION ALL as a derived table, one group's ARM built, written and
-\ cut at a time: each arm every column of the CTE, width SQL columns, under
-\ its alias, then cols.
-\ screen: the table is a FROM item of the level's query, not a CTE's body.
+\ The arms' UNION ALL as a derived table, a group's ARM built, written and cut
+\ at a time: each arm the CTE's width SQL columns under its alias, then cols.
 : ARMS-TABLE ( ^plan ^VEC:vector<relation> ^VEC:vector<n> ^cte n
-      ^VEC:vector<binding> ^VEC:vector<binding> bool -- ^rel )
-   {: plan bs:^ lead:^ cte:^ width:n shared:^ cols:^ screen:bool :}
+      ^VEC:vector<binding> ^VEC:vector<binding> -- ^rel )
+   {: plan bs:^ lead:^ cte:^ width:n shared:^ cols:^ :}
    lead GROUP-COUNT {: groups:n :}
    plan groups TAKE-ALIASES {: first:n :}
    plan WORK-ARENA {: work:^ :}
    plan NEW-SQL {: out:^ :}
-   out s" (" +TEXT groups 1 > screen and if plan out +SCREEN then
+   out s" (" +TEXT groups 1 > if plan out +SCREEN then
    NULL-PTR first lead VEC:COUNT 0 ?do
       lead i VEC:AT @ i = if
          {: ch:^ g:n :}
@@ -706,7 +704,7 @@ ENUM last-union
    plan x it added LOOP-UNREAD
    plan scope added SETTLED {: done :}
    plan scope added DROP-MET
-   plan bs lead cte hoisted shared added true ARMS-TABLE {: t:^ :}
+   plan bs lead cte hoisted shared added ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
    \ r's width before the arms' columns join.
    last MATCH last-union
@@ -916,7 +914,7 @@ ENUM last-union
    {: added:^ :}
    plan it added DROP-UNREAD
    plan scope added DROP-MET
-   plan bs lead cte width shared added false ARMS-TABLE {: t:^ :}
+   plan bs lead cte width shared added ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
    plan t from +AS {: a:str :}
    plan plan AL a scope added VEC:COUNT ALIASED-IN {: occs:^ :}

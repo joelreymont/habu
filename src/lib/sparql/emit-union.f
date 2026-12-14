@@ -1161,7 +1161,8 @@ STRUCTURE from-run DERIVE addr
       ENDOF
    ;MATCH {: whole:^ many:bool :}
    plan NEXT-ALIAS {: alias:str :}
-   many b BRANCHES-SCREENED @ and if plan whole alias SCREENED else whole then
+   many b BRANCHES-SCREENED @ and
+   if plan whole alias b BRANCHES-LEVEL @ SCREENED else whole then
    from alias +AS-OF
    \ scope may have dropped a column's variable, and may bind others.
    cols VEC:COUNT 0 ?do

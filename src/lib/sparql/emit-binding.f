@@ -378,15 +378,22 @@ private
    al [type] relation ALLOC:NEW {: r:^ :}
    from where bs r INIT-RELATION r ;
 
-\ Whether MARKER's level is a kept EXISTS's or a MINUS's whose group TESTS?.
-: SCREENS? ( ^plan -- bool )
+\ The last of the innermost level not a group's and, below each select level,
+\ the next not a group's, where one of them is tested; else -1.
+: SCREEN-LEVEL ( ^plan -- n )
    {: plan :}
+   plan PLAN-LEVELS @ {: ls:^ :}
    plan MARKER {: k:n :}
-   k 0< if false exit then
-   plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
-   l LEVEL-KIND @ {: kind:edge :}
-   kind EDGE-EXISTS EDGE-EQ kind EDGE-MINUS EDGE-EQ or
-   l LEVEL-TESTED @ and ;
+   k 0< if -1 exit then
+   false k begin
+      {: tested:bool at:n :}
+      ls at VEC:AT {: l:^ :}
+      tested l LEVEL-TESTED @ or {: any:bool :}
+      l LEVEL-KIND @ EDGE-SELECT EDGE-EQ if ls at MARK-BELOW nip
+      else -1 then {: next:n :}
+      next 0< if any if at else -1 then exit then
+      any next
+   again ;
 
 \ Branches in al of the source.
 : NEW-BRANCHES ( ^plan ^ALLOC:allocator branch-source<relation,item>
@@ -395,7 +402,8 @@ private
    al [type] branches ALLOC:NEW {: b:^ :}
    src b BRANCHES-SOURCE ! NULLABLE:NONE b BRANCHES-COLUMNS !
    NULLABLE:NONE b BRANCHES-JOINED ! NULLABLE:NONE b BRANCHES-MEETS !
-   false b BRANCHES-ONCE ! plan SCREENS? b BRANCHES-SCREENED ! b ;
+   false b BRANCHES-ONCE !  plan SCREEN-LEVEL {: k:n :}
+   k 0< 0= b BRANCHES-SCREENED !  k 0 max >U32 b BRANCHES-LEVEL !  b ;
 
 : RELATION-OF ( ^plan ^rel ^clause ^VEC:vector<binding>
       -- ^relation )
@@ -1938,18 +1946,17 @@ ENUM meet-case
    n gates VEC:COUNT < if exit then
    gates VEC:COUNT 0 ?do out s"  AND " +SQL out gates i VEC:AT 1 +GATE loop ;
 
-\ Records on MARKER's level, where there is one, that a union in its query
-\ is screened.
-: SCREENING ( ^plan -- )
-   {: plan :}
-   plan MARKER {: k:n :}
-   k 0< if exit then
-   true plan PLAN-LEVELS @ k VEC:AT LEVEL-SCREENED ! ;
+\ Records on level k that a union in its query is screened.
+: SCREENING ( ^plan n -- )
+   {: plan k:n :} true plan PLAN-LEVELS @ k VEC:AT LEVEL-SCREENED ! ;
 
-\ Opens a union's subquery with SCREENED's WITH where SCREENS?.
+\ Opens a union's subquery with the WITH that screens it, where SCREEN-LEVEL
+\ has a level.
 : +SCREEN ( ^plan ^rel -- )
    {: plan r:^ :}
-   plan SCREENS? if plan SCREENING r s" WITH t0 AS (SELECT 1) " +SQL then ;
+   plan SCREEN-LEVEL {: k:n :}
+   k 0< if exit then
+   plan k SCREENING r s" WITH t0 AS (SELECT 1) " +SQL ;
 
 \ Appends under the alias item's rows that strict holds of and that meet the
 \ gates; the last branch reads last: item's rows the enclosing query keeps,

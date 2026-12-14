@@ -611,8 +611,9 @@ private
    k N-GRAPH = k N-SELECT = or if state p NODE-B@ 0 exit then
    0 0 ;
 
-\ Whether group n holds, at any depth, a MINUS or an EXISTS call, each nesting
-\ a SubPlan; an IN ... IS TRUE or scalar sub-SELECT holding neither nests none.
+\ Whether group n holds, at any depth, a MINUS or an EXISTS call: each may nest
+\ a SubPlan, unless PostgreSQL pulls the call up into a join; an IN ... IS TRUE
+\ or scalar sub-SELECT holding neither nests none.
 : TESTS? ( ^syntax n -- bool )
    {: state group:n :}
    group begin dup 0<> while

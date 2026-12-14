@@ -1612,8 +1612,8 @@ STRUCTURE term-list DERIVE addr
       plan w w WALK-S @ plan kind s" k" VALUE
          plan kind s" k" VALUE form plan PLAN-EMPTY @ v false +PART drop
    then
-   \ A walk's own WITH already keeps PostgreSQL from pulling its union up.
-   plan v w PLUS? 0= w WALK-EACH @ 0= and PARENS cols ;
+   \ PostgreSQL never pulls up a UNION, nor a UNION ALL under the walk's WITH.
+   plan v apart PARENS cols ;
 
 \ Whether paths a and b are one path: one operator over equal operands, or
 \ one term, which the query holds once.

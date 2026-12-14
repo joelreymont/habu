@@ -2386,28 +2386,26 @@ private
    level s" SELECT 1 FROM (WITH t0 AS (SELECT 1) SELECT * FROM (" PARENS-AFTER
    s" WHERE u.s = t2.v2 AND " STR:COUNT-SUB 2 T= ;
 
-\ Each union made at a kept level that nests a test keeps its screen,
-\ wherever its text lands, except in a CTE body known to hold no test: a
-\ walk's steps, a node table and the met CTE's own arms table. A MINUS level's
-\ meet with the outer row stays outside its screen.
+\ Each union a tested level may pull up is screened wherever its text lands,
+\ but in a walk's steps and a node table; a MINUS's meet stays outside.
 : TEST-SCREENS ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
    s" no screen in a walk's steps" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:b>/<urn:a>* ?o FILTER EXISTS { ?z <urn:a> ?w } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" t3w AS (" SCREENS-IN 0 T=
+   sql VEC:BYTES s" w AS (" SCREENS-IN 0 T=
    s" no screen on a whole union with no nested test" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:b>/<urn:a>* ?o } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" WITH t0 AS (SELECT 1)" STR:COUNT-SUB 0 T=
-   s" no screen on a met arms table, a screen on each union in its arms" T-LABEL
-   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?y OPTIONAL { { ?y <urn:a> ?t } UNION { ?y <urn:b> ?u } } FILTER EXISTS { ?z <urn:a> ?w } } || ?o0 = <urn:n:1>) }"
+   s" a screen on a met arms table and on each union in its arms" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?y OPTIONAL { { ?y <urn:a> ?t } UNION { ?y <urn:b> ?u } FILTER EXISTS { ?z <urn:a> ?w } } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" t5 AS MATERIALIZED (" PARENS-AFTER {: met:str :}
-   met s"  FROM (" PARENS-AFTER {: arms:str :}
-   arms STR:LEN 0<> arms SCREEN-TEXT STR:STARTS-WITH? 0= and TTRUE
-   met SCREEN-TEXT STR:COUNT-SUB 2 T=
+   sql VEC:BYTES {: text:str :}
+   text s" .rn AS rn FROM (" PARENS-AFTER {: arms:str :}
+   arms SCREEN-TEXT STR:STARTS-WITH? TTRUE
+   arms SCREEN-TEXT STR:COUNT-SUB 3 T=
    s" no screen on an arms table with no nested test" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?y OPTIONAL { { ?y <urn:a> ?t } UNION { ?y <urn:b> ?u } } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
@@ -2415,8 +2413,7 @@ private
    s" screen the passed arms' union" T-LABEL
    s" SELECT ?s WHERE { FILTER (EXISTS { ?q <urn:a> ?w2 OPTIONAL { { ?w2 <urn:a> ?t } UNION { ?w2 <urn:b> ?u } } FILTER EXISTS { ?z <urn:a> ?w } } || false) }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" (WITH t0 AS (SELECT 1) SELECT FROM t4 AS t12 UNION ALL SELECT FROM ("
-   STR:COUNT-SUB 1 T=
+   sql VEC:BYTES s" (WITH t0 AS (SELECT 1) SELECT FROM t" STR:COUNT-SUB 1 T=
    s" no screen on the passed arms' union with no nested test" T-LABEL
    s" SELECT ?s WHERE { FILTER (EXISTS { ?q <urn:a> ?w2 OPTIONAL { { ?w2 <urn:a> ?t } UNION { ?w2 <urn:b> ?u } } } || false) }"
    store sql HEAVY-COMPILE drop TTRUE
@@ -2424,7 +2421,7 @@ private
    s" no screen in a node table" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?q <urn:a>* ?o FILTER EXISTS { ?z <urn:a> ?w } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" t5 AS (" SCREENS-IN 0 T=
+   sql VEC:BYTES s" AS k FROM (" SCREENS-IN 0 T=
    s" no screen on a node table with no nested test" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?q <urn:a>* ?o } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
@@ -2432,8 +2429,7 @@ private
    s" screen a walk's answer" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a>* ?o FILTER EXISTS { ?z <urn:a> ?w } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" SELECT 1 FROM (WITH t0 AS (SELECT 1) SELECT e AS v5 FROM t2w WHERE (e = t1.v1) IS NOT TRUE UNION ALL SELECT k FROM t2s) AS t5 "
-   STR:COUNT-SUB 1 T=
+   sql VEC:BYTES s" SELECT 1 FROM (WITH t0 AS (SELECT 1) SELECT e AS " STR:COUNT-SUB 1 T=
    s" no screen on a walk's answer with no nested test" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a>* ?o } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
@@ -2442,13 +2438,38 @@ private
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 (<urn:a>|<urn:d>)* ?m { ?m <urn:a> ?t } UNION { ?m <urn:b> ?t } FILTER EXISTS { ?z <urn:a> ?w } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
-   text s" t2w AS (" SCREENS-IN 0 T=
-   text s" t2s) AS t10 CROSS JOIN LATERAL (" PARENS-AFTER SCREEN-TEXT STR:STARTS-WITH? TTRUE
-   text s" t2s) AS t10 CROSS JOIN LATERAL (" SCREENS-IN 3 T=
+   text s" w AS (" SCREENS-IN 0 T=
+   text s"  CROSS JOIN LATERAL (WITH t0 AS (SELECT 1) SELECT * FROM ("
+   SCREENS-IN 2 T=
    s" screen a union of branches a test in its branch reads" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?y { { ?y <urn:a> ?t } UNION { ?y <urn:d> ?t } FILTER EXISTS { ?t <urn:b> ?u } } UNION { ?y <urn:d> ?t } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" ) AS t5) AS t5 WHERE EXISTS (" STR:COUNT-SUB 1 T=
+   sql VEC:BYTES s" (WITH t0 AS (SELECT 1) SELECT * FROM (SELECT t"
+   STR:COUNT-SUB 2 T=
+   s" screen a union in a sub-SELECT for the test around it" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { { SELECT ?o0 ?o1 WHERE { ?o0 <urn:a> ?o1 } } FILTER (EXISTS { { SELECT ?o1 ?o2 WHERE { ?o1 <urn:a> ?o2 } } FILTER (EXISTS { ?o2 <urn:a> ?o3 } || ?o2 = <urn:n:1>) } || ?o1 = <urn:n:1>) } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: around:str :}
+   around SCREEN-TEXT STR:COUNT-SUB 2 T=
+   around s" (WITH t0 AS (SELECT 1) SELECT * FROM (SELECT u.s AS "
+   STR:COUNT-SUB 2 T=
+   s" screen a union in a sub-SELECT for its own test" T-LABEL
+   s" SELECT ?s WHERE { { SELECT ?s WHERE { ?s <urn:a> ?o FILTER (EXISTS { ?o <urn:a> ?z } || ?o = <urn:n:1>) } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" (WITH t0 AS (SELECT 1) SELECT * FROM (SELECT u.s AS "
+   STR:COUNT-SUB 1 T=
+   s" screen a semi EXISTS's union holding a nested test" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?x FILTER (EXISTS { ?x <urn:a> ?y } || ?x = <urn:n:1>) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES
+   s" EXISTS (SELECT 1 FROM (WITH t0 AS (SELECT 1) SELECT * FROM (SELECT u.s AS "
+   STR:COUNT-SUB 1 T=
+   s" no screen on a walk's plain UNION" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a>? ?o FILTER EXISTS { ?z <urn:a> ?w } } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: plain:str :}
+   plain s"  UNION SELECT k FROM " STR:COUNT-SUB 1 T=
+   plain s" SELECT 1 FROM (SELECT e AS " STR:COUNT-SUB 1 T=
    s" G-3: a screen on each level but the innermost, none on the top union" T-LABEL
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: g3:^ :}
    s" test/sparql/corpus/G-3.rq" g3 FS:READ-FILE+ TTRUE
