@@ -37,22 +37,23 @@
 \ view word writes or allocates: several tasks may read one parse, and a
 \ COMPILE after a walk compiles as without one. The view shows the query
 \ as PARSE leaves it: SELECT DISTINCT of plain variables may arrive as a
-\ GROUP BY of the projected names; REDUCED is absent; !EXISTS arrives
-\ negated; paths are normalised; a subquery's ORDER BY with no LIMIT or
-\ OFFSET is absent, the subquery still grouped; SELECT * has an empty
-\ projection and its names hold the expansion; COUNT with no argument is
-\ COUNT(*); a call's name is a builtin's upper-case spelling or a
-\ function's whole IRI; an aggregate's separator is a space unless
+\ GROUP BY of the projected names, and is absent where the query's
+\ grouping already makes its rows distinct; REDUCED is absent; !EXISTS
+\ arrives negated; paths are normalised; a subquery's ORDER BY with no
+\ LIMIT or OFFSET is absent, the subquery still grouped; SELECT * has an
+\ empty projection and its names hold the expansion; COUNT with no
+\ argument is COUNT(*); a call's name is a builtin's upper-case spelling
+\ or a function's whole IRI; an aggregate's separator is a space unless
 \ written; each ORDER BY key is a modifier; an IRI is a prefix then a
 \ suffix whose split means nothing; a plain literal has an empty
 \ datatype; a blank node made for [ ] or ( ) has a serial of 1 or more
 \ and no label, a written one serial 0 and its label; the triples of
 \ [ ... ] stand before the triple that uses it; a collection is an RDF
 \ list from blank node head, ending at rdf:nil when tail is 0, else
-\ continued by a later collection from tail; UNION and binary chains lean
-\ left and are not bounded by the nesting limit, so a walk loops on left;
-\ a part's rejection place is the token that makes it: a term's first
-\ occurrence, an operator's symbol, a keyword form's keyword, a
+\ continued by a later collection from tail; UNION and binary chains
+\ lean left and are not bounded by the nesting limit, so a walk loops on
+\ left; a part's rejection place is the token that makes it: a term's
+\ first occurrence, an operator's symbol, a keyword form's keyword, a
 \ bracketed form's opening bracket.
 \ CONTRACT. The statement takes its parameters as text, of the types their
 \ records hold, and answers one row of one text, the SPARQL Results
