@@ -271,23 +271,48 @@ private
    plan AL 0 [type] order-key VEC:NEW {: place:^ :}
    place c s" " +ORDER-KEY d place ;
 
+\ Whether bs, at its VAR-PLACES, is the projection as it stands: name i's
+\ place i, its variable in frame into already binding i's, and no late
+\ item to add a column. FIND-IN adds no variable where VAR-IN would.
+: AS-BOUND? ( ^plan ^VEC:vector<binding> ^VEC:vector<n> ^VEC:vector<n> n
+      nullable<VEC:vector<^item>> -- bool )
+   {: plan bs:^ at:^ names:^ into:n late :}
+   late MATCH nullable
+      none OF ENDOF
+      some OF VEC:COUNT 0<> if false exit then ENDOF
+   ;MATCH
+   names VEC:COUNT bs VEC:COUNT <> if false exit then
+   names VEC:COUNT 0 ?do
+      names i VEC:AT @ {: node:n :}
+      plan node plan PLAN-FRAME @ FIND-IN {: k:n :}
+      k 0< if false unloop exit then
+      at k VAR-PLACE i <> if false unloop exit then
+      plan node into FIND-IN bs i VEC:AT BINDING-VAR @ <>
+      if false unloop exit then
+   loop true ;
+
 \ Appends ` x AS vK` for each projected variable r binds, K its name's
-\ variable in frame into, counted a read at the name's node; answers them.
+\ variable in frame into, counted a read at the name's node; answers them:
+\ r's own bindings where AS-BOUND?, which the caller then owns, else copies.
 : +PROJECTED ( ^plan ^relation ^VEC:vector<n> n ^rel
-      -- ^VEC:vector<binding> )
-   {: plan r:^ names:^ into:n v:^ :}
+      nullable<VEC:vector<^item>> -- ^VEC:vector<binding> )
+   {: plan r:^ names:^ into:n v:^ late :}
    r RELATION-BINDINGS @ {: bs:^ :}
    plan bs VAR-PLACES {: at:^ :}
-   plan names VEC:COUNT NEW-BINDINGS {: cols:^ :}
+   plan bs at names into late AS-BOUND? {: own:bool :}
+   own if bs else plan names VEC:COUNT NEW-BINDINGS then {: cols:^ :}
    plan PLAN-NODE @ {: was:n :}
    names VEC:COUNT 0 ?do
       names i VEC:AT @ {: node:n :}
       node plan PLAN-NODE !
       at plan node VAR VAR-PLACE {: k:n :}
       k -1 > if
-         bs k VEC:AT cols COPY-BINDING cols LAST {: c:^ :}
+         own if bs k VEC:AT else
+            bs k VEC:AT cols COPY-BINDING cols LAST
+         then {: c:^ :}
          plan node into VAR-IN >U32 c BINDING-VAR !
-         cols VEC:COUNT 1 > if v s" ," +SQL then
+         own if i 0<> else cols VEC:COUNT 1 > then
+         if v s" ," +SQL then
          plan v c c BINDING-SHAPE @ +COLUMN
       then
    loop  was plan PLAN-NODE !  cols ;
@@ -337,7 +362,8 @@ private
 
 \ r's solutions projected to names, a derived table in frame into, sorted and
 \ sliced, with its tables, whether PostgreSQL scans it whole and its keys,
-\ its columns where read; native where native.
+\ its columns where read; native where native. The columns may be the
+\ bindings of the relation r's groups make, r's own included: the caller's.
 : SELECTED ( ^plan n ^relation n nullable<VEC:vector<^item>> ^VEC:vector<n>
       bool -- ^rel ^VEC:vector<binding> n bool ^VEC:vector<order-key> )
    {: plan query:n r:^ into:n late names:^ read:bool :}
@@ -353,7 +379,7 @@ private
       {: grouped:bool :}
    plan NEW-SQL {: v:^ :}
    v s" (SELECT" +SQL
-   plan d names into v +PROJECTED {: cols:^ :}
+   plan d names into v late +PROJECTED {: cols:^ :}
    plan d late cols v +CARRIED-COLUMNS
    plan cols SQL-WIDTH read grouped or
    if keys VEC:COUNT else plan cols keys HIDDEN-KEYS then + CHECK-WIDTH
