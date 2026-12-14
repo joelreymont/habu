@@ -7,7 +7,8 @@
 \ `-- --chrome`: then the --chrome check writes TAB-PAGE+'s page as tab.html
 \ and MCP-APP:PAGE+ as app.html beside it, and runs tab.html in Chrome (the
 \ one test/browser/find-chrome.f finds) under test/browser/tab-peer.mjs,
-\ which plays the server and its relay.
+\ which plays the server and its relay; its line that a key pressed with no
+\ click reached the app page shows the tab focused the app page's frame.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -156,7 +157,11 @@ TYPED-VARIABLE PAGE ^VEC:vector<u8>
    s" --chrome: the tab's page hosts the app page over the relay" T-LABEL
    PEER {: rc:n :}
    OUT$ type  ERR$ type
-   rc 0 T= ;
+   rc 0 T=
+   s" --chrome: a key pressed with no click after the mount reaches the app page"
+   T-LABEL
+   OUT$ s" Headless Chrome: tab: a key pressed with no click reached the view"
+   STR:CONTAINS? TTRUE ;
 
 public
 

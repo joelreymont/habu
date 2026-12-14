@@ -5,9 +5,9 @@
 // chrome.log. The peer serves tab.html at /tab and plays the relay at RELAY:
 // resources/read of URI answers app.html, view_code answers PAGE-ID and a
 // view.js of the peer's, TOOL answers its result, echo answers its arguments
-// as text, ui/update-model-context is recorded and answered {}, and wait is
-// held until the test answers it. The peer's view.js records the tool's
-// input; once the tool's result reaches it, it asks for full screen, submits
+// as text, key and ui/update-model-context are recorded and answered {}, and
+// wait is held until the test answers it. The peer's view.js records the
+// tool's input and calls key with each keydown its page receives; once the tool's result reaches it, it asks for full screen, submits
 // a form, sends the tool's input and result, the host context, that answer
 // and whether the form's submit event fired in an echo, tells the model the
 // echo's answer and calls wait.
@@ -16,7 +16,8 @@
 // origin with WebGPU; that the view receives the tool's input and result and
 // the host context and display mode the tab answers, that a form's submit
 // event fires in it, that the echo reaches the relay and its answer comes back,
-// as the context update that carries it shows; that a 401 answering wait
+// as the context update that carries it shows; that a key pressed with no
+// click after the mount reaches the view; that a 401 answering wait
 // reloads the page once, which runs the view again; and that a 401 in a page
 // a 401 reloaded, before any relay answer there succeeded, is shown and not
 // reloaded.
@@ -36,6 +37,7 @@ const RESULT = { content: [{ type: "text", text: "part shown" }], structuredCont
 const CONTEXT = { displayMode: "fullscreen", availableDisplayModes: ["fullscreen"] };
 const VIEW = `let input = null;
 export async function start(host) {
+  document.addEventListener("keydown", (e) => host.request("tools/call", { name: "key", arguments: { key: e.key } }));
   return { notify(method, params) {
       if (method === "ui/notifications/tool-input") input = JSON.parse(params);
       if (method === "ui/notifications/tool-result") told(host, JSON.parse(params));
@@ -70,7 +72,7 @@ function answer(m) {
   const { method, params } = m;
   if (method === "resources/read" && params.uri === uri)
     return response(m, { contents: [{ uri, mimeType: "text/html;profile=mcp-app", text: app }] });
-  if (method === "ui/update-model-context") return response(m, {});
+  if (method === "ui/update-model-context" || (method === "tools/call" && params.name === "key")) return response(m, {});
   if (method !== "tools/call")
     return Response.json({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } });
   if (params.name === "view_code")
@@ -151,6 +153,18 @@ try {
   assert.deepEqual(first.map((m) => m.method).filter((m) => m.startsWith("ui/")), ["ui/update-model-context"],
     "the tab answers ui/initialize and ui/request-display-mode itself");
   console.log(`Headless Chrome: tab: relayed ${first.map((m) => m.params?.name ?? m.method).join(", ")}`);
+
+  // A key pressed with no click after the mount reaches the view: the tab
+  // focused its frame. CDP delivers a key to the page's focused frame.
+  for (const type of ["keyDown", "keyUp"])
+    await call("Input.dispatchKeyEvent", { type, key: "1", code: "Digit1", text: type === "keyDown" ? "1" : undefined,
+      windowsVirtualKeyCode: 49 });
+  const keyed = () => named(relay.log.filter((l) => l.load === 1).map((l) => l.m), "key");
+  await until(() => keyed().length > 0).catch((error) => {
+    throw new Error("a key pressed after the mount, with no click, did not reach the view's keydown", { cause: error });
+  });
+  assert.deepEqual(keyed().map((m) => m.params.arguments), [{ key: "1" }], "the view receives the key once");
+  console.log("Headless Chrome: tab: a key pressed with no click reached the view");
 
   // A 401 answering wait reloads the page once; the reload runs the view again.
   const lapse = () => { const held = relay.held; relay.held = null; held(unauthorized()); };

@@ -49,7 +49,9 @@
 // The page is a machine over phase, whose states are
 //   reading    resources/read is with the relay
 //   rereading  reading, in a page a 401 reloaded
-//   mounted    the iframe runs; its requests are answered or relayed
+//   mounted    the iframe runs and has the keyboard's focus, which it takes
+//              once it is in the page, so the app page's keys work with no
+//              click first; its requests are answered or relayed
 //   calling    the stated tool's call is with the relay
 //   running    its result was posted
 //   failed     a failure is shown and the iframe is gone
@@ -195,6 +197,7 @@ function mount(html) {
   frame.srcdoc = html;
   phase = "mounted";
   document.body.replaceChildren(frame);
+  frame.focus();
 }
 
 // The stated tool's arguments, a JSON object.
