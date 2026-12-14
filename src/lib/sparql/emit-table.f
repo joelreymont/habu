@@ -1596,12 +1596,12 @@ STRUCTURE chain DERIVE addr
       NULLABLE:SOME? if true unloop exit then
    loop false ;
 
-\ t between the slots of record at, -1 opening one, filled with a subquery
-\ under alias whose WITH keeps PostgreSQL from pulling t up, where each arm
-\ would copy every restriction holding a SubPlan; meets: t meets the row,
-\ ORed into the record's.
-: SCREENED ( ^plan ^rel str n bool -- ^rel )
-   {: plan t:^ alias:str at:n meets:bool :}
+\ t between the slots of record at, -1 opening one, which take a subquery
+\ under alias whose WITH keeps PostgreSQL from pulling t up once the record
+\ is filled, at once where now; meets: t meets the row, ORed into the
+\ record's.
+: SCREENED ( ^plan ^rel str n bool bool -- ^rel )
+   {: plan t:^ alias:str at:n meets:bool now:bool :}
    at 0< if plan OPEN-SCREEN else at then {: k:n :}
    plan PLAN-SCREENS @ k VEC:AT {: s:^ :}
    s SCREEN-MEETS @ meets or s SCREEN-MEETS !
@@ -1610,7 +1610,8 @@ STRUCTURE chain DERIVE addr
    plan out +SCREEN-SLOT s SCREEN-TAIL !
    plan TREE s"  AS " alias JOIN$ {: as:str :}
    plan k s" (WITH t0 AS (SELECT 1) SELECT * FROM "
-   plan TREE as s" )" JOIN$ FILL-SCREEN out ;
+   plan TREE as s" )" JOIN$ SCREEN-TEXTS
+   now if plan k FILL-SCREEN then out ;
 
 \ t past OFFSET 0, testing its ok inside where ok: PostgreSQL neither pulls it
 \ up nor pushes in a FILTER, which in arms an index reads only cuts estimates;
@@ -1660,8 +1661,9 @@ STRUCTURE chain DERIVE addr
 
 \ Joins t into r as JOIN-TABLE does, gated against held too, and tests t's ok
 \ where ok. many: two arms or more; select: a sub-SELECT; nests: holding one;
-\ probed: its arms read by index already: screened, or fenced where pushes,
-\ a FILTER PostgreSQL would push in; screen: t's union's record, else -1.
+\ probed: its arms read by index already: screened at once, or fenced where
+\ pushes, a FILTER PostgreSQL would push in; screen: t's union's record,
+\ else -1.
 : JOIN-LATERAL ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
       ^VEC:vector<bool> nullable<layer> nullable<VEC:vector<binding>> bool bool
       bool bool bool bool bool n -- str )
@@ -1685,13 +1687,11 @@ STRUCTURE chain DERIVE addr
    plan r cols ix gating GATE-STANDS
    plan alias cols plan scope held GATED-BY gating ix strict gated TABLE-GATES
    {: gates:^ :}
-   plan SCREEN-LEVEL {: level:n :}
-   many level 0< 0= probed or and {: fence:bool :}
    gates VEC:COUNT 0= many and probed and pushes and {: fenced:bool :}
    plan cols PUSHED-BINDS? {: meets:bool :}
    gates VEC:COUNT 0= if
       fenced if plan t alias ok meets FENCED
-      else fence if plan t alias screen meets SCREENED
+      else many if plan t alias screen meets probed SCREENED
       else t then then
       {: f:^ :}
       select if plan f cols scope ix inside nests BOUND-INSIDE else f then

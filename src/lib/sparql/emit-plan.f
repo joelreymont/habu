@@ -467,6 +467,8 @@ STRUCTURE item DERIVE addr
    FIELD s u32
    FIELD p u32
    FIELD o u32
+   \ An OPTIONAL's: the first screen record its group opened.
+   FIELD first-screen u32
    \ A keyed held triple's: the alias its read takes; else empty.
    FIELD alias str
    \ The FROM items its table brings to the level it joins, at most 65535.
@@ -487,18 +489,26 @@ STRUCTURE item DERIVE addr
    \ A MINUS's: whether its group writes an EXISTS PostgreSQL plans twice.
    FIELD unjoined bool
    FIELD listed bool  \ live holds LIVE-RECS's answer
+   \ An OPTIONAL's: the screen record count once its group was compiled.
+   FIELD end-screen u32
 ;STRUCTURE
 ;MUTUAL
+
+\ A screen record is open, then filled or dropped, never changed after.
+ENUM fate DERIVE eq open filled dropped ;ENUM
 
 \ A union's screen place: lasting rels linked in its text, empty until
 \ filled with the text that keeps PostgreSQL from pulling the union up.
 STRUCTURE screen DERIVE addr
    FIELD head nullable<rel>  \ before the union, none until linked
    FIELD tail nullable<rel>  \ after it, none where its writer has none
+   \ The texts a fill writes into head and tail, empty until linked.
+   FIELD head-text str
+   FIELD tail-text str
    \ The record of the union whose arms enclose this one, -1 for none.
    FIELD owner n
    FIELD arms n  \ the union's arm count once known, else 0
-   FIELD filled bool  \ whether its slots hold the screen's text
+   FIELD fate fate
    \ Whether its union reads a variable the innermost EXISTS's substitution
    \ binds.
    FIELD meets bool

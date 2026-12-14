@@ -1141,7 +1141,8 @@ private
    ;MATCH seen ;
 
 \ Writes the ON of r's LEFT JOIN to from, its clause made in al; where
-\ there is a guard, the ON also tests that its value is bound.
+\ there is a guard, the ON also tests that its value is bound. An ON
+\ holding a SubPlan settles the screen records its item's group opened.
 : +ON ( ^plan ^item ^VEC:vector<binding> ^relation ^rel ^ALLOC:allocator
       nullable<binding> -- )
    {: plan it:^ cols:^ r:^ from:^ al:^ guard:nullable<binding> :}
@@ -1163,6 +1164,9 @@ private
          plan on v +OWN-TEST
       ENDOF
    ;MATCH
+   on SUBPLAN-TESTED? if
+      plan it ITEM-FIRST-SCREEN @ it ITEM-END-SCREEN @ SETTLE
+   then
    from s"  ON " +TEXT
    on CLAUSE-EMPTY? if from s" true" +TEXT else plan from on +CLAUSE then ;
 
@@ -5625,7 +5629,12 @@ STRUCTURE split DERIVE addr
    copy if
       plan plan group NULLABLE:NONE FILTERED-GROUP
       over RELATION-EMPTY? if drop nip a
-      else 2dup plan -rot NAME-SUBSTITUTED a enclosing FILTER-COPY then
+      else
+         2dup plan -rot NAME-SUBSTITUTED a enclosing FILTER-COPY
+         over RELATION-WHERE @ SUBPLAN-TESTED? if
+            plan screens plan PLAN-SCREENS @ VEC:COUNT SETTLE
+         then
+      then
    else plan group NULLABLE:NONE CLOSED a then
    {: r:^ rg:^ :}
    plan PLAN-SCREENED @ plan PLAN-UNMET @ {: screened:bool unmet:bool :}

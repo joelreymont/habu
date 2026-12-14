@@ -211,13 +211,18 @@ STRUCTURE leaf DERIVE addr
       plan JOINS-MORE? if plan r grouped MATERIALIZED then
    then was plan PLAN-FILTERING ! ;
 
-\ The group with its FILTERs on all its bindings. An empty group compiles no
-\ FILTER: its SQL holds none.
+\ The group with its FILTERs on all its bindings, settling the screen
+\ records its compile opened where its WHERE holds a SubPlan. An empty
+\ group compiles no FILTER: its SQL holds none.
 : CLOSED ( ^plan n nullable<VEC:vector<item>> -- ^relation )
    {: plan group:n given :}
+   plan PLAN-SCREENS @ VEC:COUNT {: first:n :}
    plan group given FILTERED-GROUP {: r:^ filters:^ :}
    r RELATION-EMPTY? if r exit then
-   plan r filters false TESTED r ;
+   plan r filters false TESTED
+   r RELATION-WHERE @ SUBPLAN-TESTED? if
+      plan first plan PLAN-SCREENS @ VEC:COUNT SETTLE
+   then r ;
 
 \ A copy of the columns in the allocator: a sql rel not lasting the compile
 \ in the texts, a spread copied, no VALUES keys, the rest as is.
@@ -1340,6 +1345,11 @@ STRUCTURE leaf DERIVE addr
       ;MATCH
    loop cs NULLABLE:SOME c RELATION-TRAIL !  c y ;
 
+\ The item's group opened the screen records of index first to before last.
+: SCREENS-OPENED ( n n ^item -- )
+   {: first:n last:n it:^ :}
+   first >U32 it ITEM-FIRST-SCREEN !  last >U32 it ITEM-END-SCREEN ! ;
+
 \ The OPTIONAL's group folds in a region that ends once what its item
 \ keeps is copied out; only a SOLE-UNION? group folds unframed, in the
 \ enclosing region.
@@ -1353,13 +1363,16 @@ STRUCTURE leaf DERIVE addr
       NULLABLE:SOME dup plan PLAN-REGION !
    then {: nested :}
    group plan PLAN-OPTIONAL !
+   plan PLAN-SCREENS @ VEC:COUNT {: first:n :}
    plan group items NULLABLE:SOME GROUP-SQL {: r:^ filters:^ :}
+   plan PLAN-SCREENS @ VEC:COUNT {: last:n :}
    outer plan PLAN-OPTIONAL !
    r RELATION-EMPTY? 0= if r AS-IS? else false then {: as-is:bool :}
    nested MATCH nullable
       none OF
          r RELATION-EMPTY? if exit then
          plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
+         first last it SCREENS-OPENED
          plan group r filters as-is it OPTIONAL-FIELDS exit
       ENDOF
       some OF ENDOF
@@ -1375,7 +1388,7 @@ STRUCTURE leaf DERIVE addr
       plan wal w w COPY-BRANCHED
       al plan PLAN-AL ! enclosing plan PLAN-REGION ! rg END-REGION
       plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
-      plan al w it COPY-BRANCHED
+      first last it SCREENS-OPENED  plan al w it COPY-BRANCHED
       work mark ARENA:CUT exit
    then
    r RELATION-TRIPLE @ MATCH held-triple
@@ -1395,6 +1408,7 @@ STRUCTURE leaf DERIVE addr
          plan al w wx COPY-UNFOLDED {: c:^ cx:^ :}
          al wf [type] n COPY-VEC {: cf:^ :}
          plan items node c cx cf UNFOLDED-ITEM
+         first last items dup VEC:COUNT 1- VEC:AT SCREENS-OPENED
          work mark ARENA:CUT exit
       ENDOF
    ;MATCH
@@ -1404,6 +1418,7 @@ STRUCTURE leaf DERIVE addr
          plan group r filters as-is w OPTIONAL-FIELDS
          al plan PLAN-AL ! enclosing plan PLAN-REGION !
          plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
+         first last it SCREENS-OPENED
          al w it COPY-OPTIONAL rg END-REGION exit
       ENDOF
       some OF drop ENDOF
@@ -1415,7 +1430,7 @@ STRUCTURE leaf DERIVE addr
    wal w w COPY-OPTIONAL
    al plan PLAN-AL ! enclosing plan PLAN-REGION ! rg END-REGION
    plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
-   al w it COPY-OPTIONAL
+   first last it SCREENS-OPENED  al w it COPY-OPTIONAL
    work mark ARENA:CUT ;
 
 \ OPTIONAL-ITEM; the item it adds gets ITEM-READS, its group's reads, or 0

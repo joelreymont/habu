@@ -1953,13 +1953,15 @@ ENUM meet-case
    {: plan meets:bool :}
    true plan PLAN-SCREENED !  meets 0= if true plan PLAN-UNMET ! then ;
 
-\ Pushes a union's screen record under the plan's owner; answers its index.
+\ Pushes a union's open screen record under the plan's owner; answers its
+\ index.
 : OPEN-SCREEN ( ^plan -- n )
    {: plan :}
    plan PLAN-SCREENS @ {: ss:^ :} ss VEC:PUSH {: s:^ :}
    NULLABLE:NONE s SCREEN-HEAD !  NULLABLE:NONE s SCREEN-TAIL !
+   s" " s SCREEN-HEAD-TEXT !  s" " s SCREEN-TAIL-TEXT !
    plan PLAN-OWNER @ s SCREEN-OWNER !  0 s SCREEN-ARMS !
-   false s SCREEN-FILLED !  false s SCREEN-MEETS !  ss VEC:COUNT 1- ;
+   FATE-OPEN s SCREEN-FATE !  false s SCREEN-MEETS !  ss VEC:COUNT 1- ;
 
 \ Links an empty lasting rel at r's end, which a fill gives text later.
 : +SCREEN-SLOT ( ^plan ^rel -- nullable<rel> )
@@ -1971,25 +1973,72 @@ ENUM meet-case
    {: slot t:str :}
    slot MATCH nullable none OF ENDOF some OF t REFILL ENDOF ;MATCH ;
 
-\ Gives record k's linked slots the head and tail texts.
-: FILL-SCREEN ( ^plan n str str -- )
-   {: plan k:n head:str tail:str :}
-   plan PLAN-SCREENS @ k VEC:AT {: s:^ :}
-   s SCREEN-HEAD @ head FILL-SCREEN-SLOT
-   s SCREEN-TAIL @ tail FILL-SCREEN-SLOT  true s SCREEN-FILLED !
+\ Gives s's linked slots its texts; a linked head is a screen written.
+: WRITE-SCREEN ( ^plan ^screen -- )
+   {: plan s:^ :}
+   s SCREEN-HEAD @ NULLABLE:SOME? 0= if exit then
+   s SCREEN-HEAD @ s SCREEN-HEAD-TEXT @ FILL-SCREEN-SLOT
+   s SCREEN-TAIL @ s SCREEN-TAIL-TEXT @ FILL-SCREEN-SLOT
    plan s SCREEN-MEETS @ SCREEN-WRITTEN ;
 
+\ Fills record k where it is open: its texts go into its slots, now and
+\ when linked.
+: FILL-SCREEN ( ^plan n -- )
+   {: plan k:n :}
+   plan PLAN-SCREENS @ k VEC:AT {: s:^ :}
+   s SCREEN-FATE @ FATE-OPEN FATE-EQ 0= if exit then
+   FATE-FILLED s SCREEN-FATE !  plan s WRITE-SCREEN ;
+
+\ Records the texts of record k's slots, written at once where k is filled.
+: SCREEN-TEXTS ( ^plan n str str -- )
+   {: plan k:n head:str tail:str :}
+   plan PLAN-SCREENS @ k VEC:AT {: s:^ :}
+   head s SCREEN-HEAD-TEXT !  tail s SCREEN-TAIL-TEXT !
+   s SCREEN-FATE @ FATE-FILLED FATE-EQ if plan s WRITE-SCREEN then ;
+
+\ Whether a record up s's owner links, of index first or more, has two
+\ arms or more.
+: SCREENED-ABOVE? ( ^plan ^screen n -- bool )
+   {: plan s:^ first:n :}
+   plan PLAN-SCREENS @ {: ss:^ :}
+   s SCREEN-OWNER @ begin dup first < 0= while
+      ss swap VEC:AT dup SCREEN-ARMS @ 1 > if drop true exit then
+      SCREEN-OWNER @
+   repeat drop false ;
+
+\ Decides each open record of index first to before last, in index order:
+\ dropped under a record SCREENED-ABOVE? finds, whose screen holds it,
+\ else filled. Called where a WHERE or ON PostgreSQL copies into a
+\ pulled-up union's arms holds a SubPlan.
+: SETTLE ( ^plan n n -- )
+   {: plan first:n last:n :}
+   plan PLAN-SCREENS @ {: ss:^ :}
+   last ss VEC:COUNT min first ?do
+      ss i VEC:AT {: s:^ :}
+      s SCREEN-FATE @ FATE-OPEN FATE-EQ if
+         plan s first SCREENED-ABOVE? if FATE-DROPPED s SCREEN-FATE !
+         else plan i FILL-SCREEN then
+      then
+   loop ;
+
+\ Whether a condition of c holds a SubPlan.
+: SUBPLAN-TESTED? ( ^clause -- bool )
+   {: c:^ :}
+   c CLAUSE-CONDITIONS @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT CONDITION-SQL @ SUBPLAN? if true unloop exit then
+   loop false ;
+
 \ Opens a union's subquery with a head slot of record at, -1 opening one,
-\ filled with the WITH that screens it where SCREEN-LEVEL has a level;
+\ which takes the WITH that screens the union once the record is filled;
 \ meets: the union meets the row, ORed into the record's.
 : +SCREEN ( ^plan ^rel n bool -- )
    {: plan r:^ at:n meets:bool :}
    at 0< if plan OPEN-SCREEN else at then {: k:n :}
    plan PLAN-SCREENS @ k VEC:AT {: s:^ :}
    plan r +SCREEN-SLOT s SCREEN-HEAD !  NULLABLE:NONE s SCREEN-TAIL !
-   false s SCREEN-FILLED !  s SCREEN-MEETS @ meets or s SCREEN-MEETS !
-   plan SCREEN-LEVEL 0< if exit then
-   plan k s" WITH t0 AS (SELECT 1) " s" " FILL-SCREEN ;
+   s SCREEN-MEETS @ meets or s SCREEN-MEETS !
+   plan k s" WITH t0 AS (SELECT 1) " s" " SCREEN-TEXTS ;
 
 \ Appends under the alias item's rows that strict holds of and that meet the
 \ gates; the last branch reads last: item's rows the enclosing query keeps,

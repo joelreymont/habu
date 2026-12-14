@@ -1161,9 +1161,9 @@ STRUCTURE from-run DERIVE addr
       ENDOF
    ;MATCH {: whole:^ many:bool :}
    plan NEXT-ALIAS {: alias:str :}
-   many b BRANCHES-SCREENED @ and if
+   many if
       plan whole alias b BRANCHES-SCREEN @ plan cols PUSHED-BINDS?
-      SCREENED
+      false SCREENED
    else whole then
    from alias +AS-OF
    \ scope may have dropped a column's variable, and may bind others.
@@ -1311,13 +1311,16 @@ STRUCTURE from-run DERIVE addr
    plan WORK-AL [type] layer ALLOC:NEW {: l:^ :}
    bs l LAYER-BINDINGS ! plan PLAN-OUTER @ l LAYER-UNDER ! l NULLABLE:SOME ;
 
-\ Whether a union at a screened MINUS level meets a column an earlier item of
-\ its group binds: a screened union takes no join clause, so its arms meet it.
+\ Whether a union at a tested MINUS level, which may be screened, meets a
+\ column an earlier item of its group binds: a screened union takes no join
+\ clause, so its arms meet it.
 : SCREENED-MINUS? ( ^plan ^VEC:vector<binding> ^relation -- bool )
    {: plan cols:^ group:^ :}
-   plan SCREEN-LEVEL 0< if false exit then
-   plan PLAN-LEVELS @ plan MARKER VEC:AT LEVEL-KIND @
-   EDGE-MINUS EDGE-EQ 0= if false exit then
+   plan MARKER {: k:n :}
+   k 0< if false exit then
+   plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
+   l LEVEL-KIND @ EDGE-MINUS EDGE-EQ 0= if false exit then
+   l LEVEL-TESTED @ 0= if false exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan cols group MET-LAYER NULLABLE:SOME?
    work mark ARENA:CUT ;
