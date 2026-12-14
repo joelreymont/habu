@@ -12908,7 +12908,8 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
 
 \ The view tests write a parsed query as the view shows it: a term as
 \ <iri>, "text"^^datatype@language, ?name#ordinal, _:label#serial or
-\ UNDEF; a pattern, path and query in SPARQL's own words.
+\ UNDEF; a pattern, path, expression and query in SPARQL's own words,
+\ each operation in parentheses and every field of an aggregate.
 
 : TEXT-N+ ( str n ^VEC:vector<u8> -- )
    {: t:str k:n out:^ :}
@@ -12967,12 +12968,6 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
       more OF {: r rest :}
          s"  (" out VEC:APPEND  r SPARQL:ROW-VIEW out TERMS+
          s"  )" out VEC:APPEND  rest out RECURSE ENDOF
-   ;MATCH ;
-
-: PARTS ( SPARQL:cursor<k> -- n )
-   SPARQL:NEXT MATCH SPARQL:step
-      end OF 0 ENDOF
-      more OF nip RECURSE 1+ ENDOF
    ;MATCH ;
 
 defer PATH+ ( SPARQL:query-part<SPARQL:path> ^VEC:vector<u8> -- )
@@ -13049,16 +13044,136 @@ defer PATTERN+ ( SPARQL:query-part<SPARQL:pattern> ^VEC:vector<u8> -- )
    {: k:str p out:^ :}
    k out VEC:APPEND  s"  " out VEC:APPEND  p out PATTERN+ ;
 
+defer EXPRESSION+ ( SPARQL:query-part<SPARQL:expression> ^VEC:vector<u8> -- )
+
+: EXPRESSIONS+ ( SPARQL:cursor<SPARQL:expression> ^VEC:vector<u8> -- )
+   {: c out:^ :}
+   c SPARQL:NEXT MATCH SPARQL:step
+      end OF ENDOF
+      more OF {: e rest :}
+         s"  " out VEC:APPEND  e out EXPRESSION+  rest out RECURSE ENDOF
+   ;MATCH ;
+
+: ARGUMENTS+ ( SPARQL:cursor<SPARQL:expression> ^VEC:vector<u8> -- )
+   {: c out:^ :}
+   s" (" out VEC:APPEND  c out EXPRESSIONS+  s"  )" out VEC:APPEND ;
+
+: ORDER+ ( SPARQL:query-part<SPARQL:order> ^VEC:vector<u8> -- )
+   {: k out:^ :}
+   k SPARQL:ORDER-VIEW {: e desc:bool :}
+   desc if s" DESC(" else s" ASC(" then out VEC:APPEND
+   e out EXPRESSION+  s" )" out VEC:APPEND ;
+
+: ORDERS+ ( SPARQL:cursor<SPARQL:order> ^VEC:vector<u8> -- )
+   {: c out:^ :}
+   c SPARQL:NEXT MATCH SPARQL:step
+      end OF ENDOF
+      more OF {: k rest :}
+         s"  " out VEC:APPEND  k out ORDER+  rest out RECURSE ENDOF
+   ;MATCH ;
+
+\ (expression AS ?name), or the expression written alone.
+: ALIAS+ ( SPARQL:query-part<SPARQL:alias> ^VEC:vector<u8> -- )
+   {: a out:^ :}
+   a SPARQL:ALIAS-VIEW MATCH option
+      none OF out EXPRESSION+ ENDOF
+      some OF {: e v :}
+         s" (" out VEC:APPEND  e out EXPRESSION+  s"  AS " out VEC:APPEND
+         v out VAR+  s" )" out VEC:APPEND ENDOF
+   ;MATCH ;
+
+: ALIASES+ ( SPARQL:cursor<SPARQL:alias> ^VEC:vector<u8> -- )
+   {: c out:^ :}
+   c SPARQL:NEXT MATCH SPARQL:step
+      end OF ENDOF
+      more OF {: a rest :}
+         s"  " out VEC:APPEND  a out ALIAS+  rest out RECURSE ENDOF
+   ;MATCH ;
+
+: UNARY$ ( SPARQL:unary-op -- str )
+   MATCH SPARQL:unary-op
+      not OF s" !" ENDOF
+      plus OF s" +" ENDOF
+      minus OF s" -" ENDOF
+   ;MATCH ;
+
+: BINARY$ ( SPARQL:binary-op -- str )
+   MATCH SPARQL:binary-op
+      or OF s" ||" ENDOF
+      and OF s" &&" ENDOF
+      equal OF s" =" ENDOF
+      not-equal OF s" !=" ENDOF
+      less OF s" <" ENDOF
+      less-equal OF s" <=" ENDOF
+      greater OF s" >" ENDOF
+      greater-equal OF s" >=" ENDOF
+      add OF s" +" ENDOF
+      subtract OF s" -" ENDOF
+      multiply OF s" *" ENDOF
+      divide OF s" /" ENDOF
+   ;MATCH ;
+
+\ NAME( DISTINCT arguments ;SEPARATOR="text" ORDER BY keys )
+: AGGREGATE+ ( str bool SPARQL:cursor<SPARQL:expression> str
+      SPARQL:cursor<SPARQL:order> ^VEC:vector<u8> -- )
+   {: x:str d:bool as sep:str keys out:^ :}
+   x out VEC:APPEND  s" (" out VEC:APPEND
+   d if s"  DISTINCT" out VEC:APPEND then
+   as out EXPRESSIONS+  s\"  ;SEPARATOR=\"" out VEC:APPEND
+   sep out VEC:APPEND  s\" \" ORDER BY" out VEC:APPEND  keys out ORDERS+
+   s"  )" out VEC:APPEND ;
+
+: EXPRESSION-OF+ ( SPARQL:query-part<SPARQL:expression> ^VEC:vector<u8> -- )
+   {: e out:^ :}
+   e SPARQL:EXPRESSION-VIEW MATCH SPARQL:expression-view
+      var-ref OF {: k:n x:str :} s" ?" k x out NAMED+ ENDOF
+      term OF out TERM+ ENDOF
+      call OF {: x:str as :} x out VEC:APPEND  as out ARGUMENTS+ ENDOF
+      function OF {: x:str as :}
+         s" " x out IRI+  as out ARGUMENTS+ ENDOF
+      aggregate OF out AGGREGATE+ ENDOF
+      exists OF {: negated:bool g :}
+         negated if s" NOT " out VEC:APPEND then
+         s" EXISTS" g out KEYWORD+ ENDOF
+      unary OF {: op v :} op UNARY$ out VEC:APPEND  v out EXPRESSION+ ENDOF
+      binary OF {: op l r :}
+         s" (" out VEC:APPEND  l out EXPRESSION+  s"  " out VEC:APPEND
+         op BINARY$ out VEC:APPEND  s"  " out VEC:APPEND  r out EXPRESSION+
+         s" )" out VEC:APPEND ENDOF
+      in OF {: negated:bool v ms :}
+         s" (" out VEC:APPEND  v out EXPRESSION+
+         negated if s"  NOT" out VEC:APPEND then
+         s"  IN " out VEC:APPEND  ms out ARGUMENTS+  s" )" out VEC:APPEND ENDOF
+   ;MATCH ;
+
+: MODIFIER+ ( SPARQL:query-part<SPARQL:modifier> ^VEC:vector<u8> -- )
+   {: m out:^ :}
+   m SPARQL:MODIFIER-VIEW MATCH SPARQL:modifier-view
+      group-by OF s" GROUP BY" out VEC:APPEND  out ALIASES+ ENDOF
+      having OF s" HAVING" out VEC:APPEND  out EXPRESSIONS+ ENDOF
+      order-by OF s" ORDER BY " out VEC:APPEND  out ORDER+ ENDOF
+      limit OF s" LIMIT " swap out TEXT-N+ ENDOF
+      offset OF s" OFFSET " swap out TEXT-N+ ENDOF
+   ;MATCH ;
+
+: MODIFIERS+ ( SPARQL:cursor<SPARQL:modifier> ^VEC:vector<u8> -- )
+   {: c out:^ :}
+   c SPARQL:NEXT MATCH SPARQL:step
+      end OF ENDOF
+      more OF {: m rest :}
+         s"  " out VEC:APPEND  m out MODIFIER+  rest out RECURSE ENDOF
+   ;MATCH ;
+
 : FLAGS+ ( bool bool ^VEC:vector<u8> -- )
    {: d:bool g:bool out:^ :}
    d if s"  DISTINCT" out VEC:APPEND then
    g if s"  GROUPED" out VEC:APPEND then ;
 
-\ WHERE, the modifier count and a trailing VALUES.
+\ WHERE, the modifiers and a trailing VALUES.
 : BODY+ ( SPARQL:query-part<SPARQL:pattern> SPARQL:cursor<SPARQL:modifier>
       option<SPARQL:query-part<SPARQL:pattern>> ^VEC:vector<u8> -- )
    {: w ms vs out:^ :}
-   s"  WHERE" w out KEYWORD+  s"  MODIFIERS#" ms PARTS out TEXT-N+
+   s"  WHERE" w out KEYWORD+  ms out MODIFIERS+
    vs MATCH option
       none OF ENDOF
       some OF s"  TRAILING" swap out KEYWORD+ ENDOF
@@ -13069,7 +13184,7 @@ defer PATTERN+ ( SPARQL:query-part<SPARQL:pattern> ^VEC:vector<u8> -- )
    q SPARQL:QUERY-VIEW MATCH SPARQL:query-view
       select OF {: d:bool g:bool ns ps w ms vs :}
          s" SELECT" out VEC:APPEND  d g out FLAGS+  ns out VARS+
-         s"  AS#" ps PARTS out TEXT-N+  w ms vs out BODY+ ENDOF
+         s"  AS" out VEC:APPEND  ps out ALIASES+  w ms vs out BODY+ ENDOF
       ask OF {: g:bool w ms vs :}
          s" ASK" out VEC:APPEND  false g out FLAGS+  w ms vs out BODY+
       ENDOF
@@ -13088,15 +13203,18 @@ defer PATTERN+ ( SPARQL:query-part<SPARQL:pattern> ^VEC:vector<u8> -- )
       minus OF s" MINUS" swap out KEYWORD+ ENDOF
       graph OF {: g x :}
          s" GRAPH " out VEC:APPEND  g out TERM+  s" " x out KEYWORD+ ENDOF
-      filter OF drop s" FILTER" out VEC:APPEND ENDOF
-      bind OF nip s" BIND " out VEC:APPEND out VAR+ ENDOF
+      filter OF s" FILTER " out VEC:APPEND  out EXPRESSION+ ENDOF
+      bind OF {: v x :}
+         s" BIND(" out VEC:APPEND  v out EXPRESSION+  s"  AS " out VEC:APPEND
+         x out VAR+  s" )" out VEC:APPEND ENDOF
       values OF out VALUES+ ENDOF
       subquery OF
          s" (" out VEC:APPEND  out QUERY+  s" )" out VEC:APPEND ENDOF
    ;MATCH ;
 
 : VIEW-INSTALL ( -- )
-   [: PATH-OF+ ;] is PATH+  [: PATTERN-OF+ ;] is PATTERN+ ;
+   [: PATH-OF+ ;] is PATH+  [: PATTERN-OF+ ;] is PATTERN+
+   [: EXPRESSION-OF+ ;] is EXPRESSION+ ;
 
 VIEW-INSTALL
 
@@ -13142,49 +13260,61 @@ VIEW-INSTALL
    arena ARENA:ALLOCATOR {: al:^ :}
    s" the view holds a triple's further objects"
    s" SELECT ?s WHERE { ?s <urn:p> <urn:a>, <urn:b> }"
-   s" SELECT ?s#1 AS#1 WHERE { (?s#1 <urn:p> <urn:a> <urn:b>) } MODIFIERS#0 #1"
+   s" SELECT ?s#1 AS ?s#1 WHERE { (?s#1 <urn:p> <urn:a> <urn:b>) } #1"
    al VIEWS
    s" the view holds a collection; SELECT * names the expansion"
    s" SELECT * WHERE { ( ?x ) <urn:p> ?z }"
-   s" SELECT ?x#1 ?z#2 AS#0 WHERE { LIST#1 ?x#1 TAIL#0 (_:#1 <urn:p> ?z#2) } MODIFIERS#0 #2"
+   s" SELECT ?x#1 ?z#2 AS WHERE { LIST#1 ?x#1 TAIL#0 (_:#1 <urn:p> ?z#2) } #2"
    al VIEWS
    s" a collection split by a described member continues from its tail"
    s" SELECT * WHERE { ( ?x [ <urn:q> <urn:a> ] ?y ) <urn:p> ?z }"
-   s" SELECT ?x#1 ?y#2 ?z#3 AS#0 WHERE { LIST#1 ?x#1 TAIL#2 (_:#3 <urn:q> <urn:a>) LIST#2 _:#3 ?y#2 TAIL#0 (_:#1 <urn:p> ?z#3) } MODIFIERS#0 #3"
+   s" SELECT ?x#1 ?y#2 ?z#3 AS WHERE { LIST#1 ?x#1 TAIL#2 (_:#3 <urn:q> <urn:a>) LIST#2 _:#3 ?y#2 TAIL#0 (_:#1 <urn:p> ?z#3) } #3"
    al VIEWS
    s" VALUES () { () () } holds two empty rows"
    s" SELECT * WHERE { VALUES () { () () } }"
-   s" SELECT AS#0 WHERE { VALUES ( ) { ( ) ( ) } } MODIFIERS#0 #0" al VIEWS
+   s" SELECT AS WHERE { VALUES ( ) { ( ) ( ) } } #0" al VIEWS
    s" a literal's language is lower case and a plain one has no datatype"
    s\" SELECT * WHERE { ?s <urn:p> \"Hi\"@EN, \"5\"^^<urn:dt>, \"plain\" }"
-   s\" SELECT ?s#1 AS#0 WHERE { (?s#1 <urn:p> \"Hi\"^^http://www.w3.org/1999/02/22-rdf-syntax-ns#langString@en \"5\"^^urn:dt@ \"plain\"^^@) } MODIFIERS#0 #1"
+   s\" SELECT ?s#1 AS WHERE { (?s#1 <urn:p> \"Hi\"^^http://www.w3.org/1999/02/22-rdf-syntax-ns#langString@en \"5\"^^urn:dt@ \"plain\"^^@) } #1"
    al VIEWS
    s" an IRI's prefix and suffix join to its whole text"
    s" BASE <http://x/> PREFIX e: <q/> SELECT * WHERE { ?s <p> e:r }"
-   s" SELECT ?s#1 AS#0 WHERE { (?s#1 <http://x/p> <http://x/q/r>) } MODIFIERS#0 #1"
+   s" SELECT ?s#1 AS WHERE { (?s#1 <http://x/p> <http://x/q/r>) } #1"
    al VIEWS
    s" a written blank node has serial 0 and [] one of 1 or more"
    s" SELECT * WHERE { _:b1 <urn:p> [] }"
-   s" SELECT AS#0 WHERE { (_:b1#0 <urn:p> _:#1) } MODIFIERS#0 #0" al VIEWS
+   s" SELECT AS WHERE { (_:b1#0 <urn:p> _:#1) } #0" al VIEWS
    s" a variable's ordinal counts from its first use"
    s" SELECT ?b ?a WHERE { ?a <urn:p> ?b }"
-   s" SELECT ?b#1 ?a#2 AS#2 WHERE { (?a#2 <urn:p> ?b#1) } MODIFIERS#0 #2"
+   s" SELECT ?b#1 ?a#2 AS ?b#1 ?a#2 WHERE { (?a#2 <urn:p> ?b#1) } #2"
    al VIEWS
    s" the view holds each path operator"
    s" SELECT * WHERE { ?s ^<urn:a>/(<urn:b>|<urn:c>)*/<urn:d>+/<urn:e>?/!(<urn:f>|^<urn:g>) ?o }"
-   s" SELECT ?s#1 ?o#2 AS#0 WHERE { (?s#1 ((((^<urn:a>/((<urn:b>|<urn:c>))*)/(<urn:d>)+)/(<urn:e>)?)/!( <urn:f> ^<urn:g> )) ?o#2) } MODIFIERS#0 #2"
+   s" SELECT ?s#1 ?o#2 AS WHERE { (?s#1 ((((^<urn:a>/((<urn:b>|<urn:c>))*)/(<urn:d>)+)/(<urn:e>)?)/!( <urn:f> ^<urn:g> )) ?o#2) } #2"
    al VIEWS
    s" the view holds a subquery"
    s" SELECT * WHERE { ?s <urn:p> ?o { SELECT ?s WHERE { ?s <urn:q> <urn:a> } } }"
-   s" SELECT ?s#1 ?o#2 AS#0 WHERE { (?s#1 <urn:p> ?o#2) { (SELECT ?s#1 AS#1 WHERE { (?s#1 <urn:q> <urn:a>) } MODIFIERS#0) } } MODIFIERS#0 #2"
+   s" SELECT ?s#1 ?o#2 AS WHERE { (?s#1 <urn:p> ?o#2) { (SELECT ?s#1 AS ?s#1 WHERE { (?s#1 <urn:q> <urn:a>) }) } } #2"
    al VIEWS
    s" SELECT DISTINCT of a variable arrives grouped by it"
    s" SELECT DISTINCT ?a WHERE { ?a <urn:p> ?b }"
-   s" SELECT GROUPED ?a#1 AS#1 WHERE { (?a#1 <urn:p> ?b#2) } MODIFIERS#1 #2"
+   s" SELECT GROUPED ?a#1 AS ?a#1 WHERE { (?a#1 <urn:p> ?b#2) } GROUP BY ?a#1 #2"
    al VIEWS
    s" the view holds every other pattern and a trailing VALUES"
    s" ASK { ?s <urn:p> ?o OPTIONAL { ?o <urn:q> ?z } MINUS { ?s <urn:r> <urn:a> } FILTER(?o != 2) BIND(1 AS ?w) GRAPH ?g { ?s ?v ?o } { ?s <urn:a> <urn:b> } UNION { ?s <urn:b> <urn:c> } } VALUES ?s { <urn:x> UNDEF }"
-   s" ASK WHERE { (?s#1 <urn:p> ?o#2) OPTIONAL { (?o#2 <urn:q> ?z#3) } MINUS { (?s#1 <urn:r> <urn:a>) } FILTER BIND ?w#4 GRAPH ?g#5 { (?s#1 ?v#6 ?o#2) } { (?s#1 <urn:a> <urn:b>) } UNION { (?s#1 <urn:b> <urn:c>) } } MODIFIERS#0 TRAILING VALUES ( ?s#1 ) { ( <urn:x> ) ( UNDEF ) } #6"
+   s\" ASK WHERE { (?s#1 <urn:p> ?o#2) OPTIONAL { (?o#2 <urn:q> ?z#3) } MINUS { (?s#1 <urn:r> <urn:a>) } FILTER (?o#2 != \"2\"^^http://www.w3.org/2001/XMLSchema#integer@) BIND(\"1\"^^http://www.w3.org/2001/XMLSchema#integer@ AS ?w#4) GRAPH ?g#5 { (?s#1 ?v#6 ?o#2) } { (?s#1 <urn:a> <urn:b>) } UNION { (?s#1 <urn:b> <urn:c>) } } TRAILING VALUES ( ?s#1 ) { ( <urn:x> ) ( UNDEF ) } #6"
+   al VIEWS
+   s" the view holds each operator of an expression"
+   s" SELECT ?o WHERE { ?s <urn:p> ?o FILTER(!(?o = 1) || ?o != 2 && ?o < 3) FILTER(?o <= 4 && ?o > 5 && ?o >= 6) FILTER(-?o + +?o - ?o * ?o / 2 = 0) }"
+   s\" SELECT ?o#1 AS ?o#1 WHERE { (?s#2 <urn:p> ?o#1) FILTER (!(?o#1 = \"1\"^^http://www.w3.org/2001/XMLSchema#integer@) || ((?o#1 != \"2\"^^http://www.w3.org/2001/XMLSchema#integer@) && (?o#1 < \"3\"^^http://www.w3.org/2001/XMLSchema#integer@))) FILTER (((?o#1 <= \"4\"^^http://www.w3.org/2001/XMLSchema#integer@) && (?o#1 > \"5\"^^http://www.w3.org/2001/XMLSchema#integer@)) && (?o#1 >= \"6\"^^http://www.w3.org/2001/XMLSchema#integer@)) FILTER (((-?o#1 + +?o#1) - ((?o#1 * ?o#1) / \"2\"^^http://www.w3.org/2001/XMLSchema#integer@)) = \"0\"^^http://www.w3.org/2001/XMLSchema#integer@) } #2"
+   al VIEWS
+   s" the view holds IN, a call, a function and EXISTS"
+   s" SELECT ?o WHERE { ?s <urn:p> ?o FILTER(?o IN (1, 2) && ?o NOT IN (3)) FILTER(STRLEN(STR(?o)) > 0 && <urn:f>(?o)) FILTER(EXISTS { ?o <urn:q> ?z } && !EXISTS { ?o <urn:r> ?z }) }"
+   s\" SELECT ?o#1 AS ?o#1 WHERE { (?s#2 <urn:p> ?o#1) FILTER ((?o#1 IN ( \"1\"^^http://www.w3.org/2001/XMLSchema#integer@ \"2\"^^http://www.w3.org/2001/XMLSchema#integer@ )) && (?o#1 NOT IN ( \"3\"^^http://www.w3.org/2001/XMLSchema#integer@ ))) FILTER ((STRLEN( STR( ?o#1 ) ) > \"0\"^^http://www.w3.org/2001/XMLSchema#integer@) && <urn:f>( ?o#1 )) FILTER (EXISTS { (?o#1 <urn:q> ?z#3) } && NOT EXISTS { (?o#1 <urn:r> ?z#3) }) } #3"
+   al VIEWS
+   s" the view holds aggregates, grouping keys and every modifier"
+   s\" SELECT ?s (COUNT(DISTINCT ?o) AS ?n) (GROUP_CONCAT(?o ; SEPARATOR=\"|\" ; ORDER BY DESC(?o)) AS ?g) (COUNT(*) AS ?c) WHERE { ?s <urn:p> ?o } GROUP BY ?s (STR(?s) AS ?k) HAVING (COUNT(?o) > 1) ORDER BY DESC(?n) ?s LIMIT 5 OFFSET 2"
+   s\" SELECT GROUPED ?s#1 ?n#3 ?g#4 ?c#5 AS ?s#1 (COUNT( DISTINCT ?o#2 ;SEPARATOR=\" \" ORDER BY ) AS ?n#3) (GROUP_CONCAT( ?o#2 ;SEPARATOR=\"|\" ORDER BY DESC(?o#2) ) AS ?g#4) (COUNT( ;SEPARATOR=\" \" ORDER BY ) AS ?c#5) WHERE { (?s#1 <urn:p> ?o#2) } GROUP BY ?s#1 (STR( ?s#1 ) AS ?k#6) HAVING (COUNT( ?o#2 ;SEPARATOR=\" \" ORDER BY ) > \"1\"^^http://www.w3.org/2001/XMLSchema#integer@) ORDER BY DESC(?n#3) ORDER BY ASC(?s#1) LIMIT 5 OFFSET 2 #6"
    al VIEWS ;
 
 \ Compiles the query on the store and keys text into a and b, each

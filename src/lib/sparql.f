@@ -40,14 +40,17 @@
 \ negated; paths are normalised; a subquery's ORDER BY with no LIMIT or
 \ OFFSET is absent, the subquery still grouped; SELECT * has an empty
 \ projection and its names hold the expansion; COUNT with no argument is
-\ COUNT(*); an IRI is a prefix then a suffix whose split means nothing; a
-\ plain literal has an empty datatype; a blank node made for [ ] or ( )
-\ has a serial of 1 or more and no label, a written one serial 0 and its
-\ label; the triples of [ ... ] stand before the triple that uses it; a
-\ collection is an RDF list from blank node head, ending at rdf:nil when
-\ tail is 0, else continued by a later collection from tail; UNION and
-\ binary chains lean left and are not bounded by the nesting limit, so a
-\ walk loops on left; a term's rejection place is its first occurrence.
+\ COUNT(*); a call's name is a builtin's upper-case spelling or a
+\ function's whole IRI; an aggregate's separator is a space unless
+\ written; each ORDER BY key is a modifier; an IRI is a prefix then a
+\ suffix whose split means nothing; a plain literal has an empty
+\ datatype; a blank node made for [ ] or ( ) has a serial of 1 or more
+\ and no label, a written one serial 0 and its label; the triples of
+\ [ ... ] stand before the triple that uses it; a collection is an RDF
+\ list from blank node head, ending at rdf:nil when tail is 0, else
+\ continued by a later collection from tail; UNION and binary chains lean
+\ left and are not bounded by the nesting limit, so a walk loops on left;
+\ a term's rejection place is its first occurrence.
 \ CONTRACT. The statement takes its parameters as text, of the types their
 \ records hold, and answers one row of one text, the SPARQL Results
 \ JSON document; once the document passes the description's `bytes` it
@@ -258,6 +261,7 @@ private
 : C-PART ( ^syntax n -- query-part<k> ) over swap NODE-C@ QUERY-PART-MAKE ;
 : A-CURSOR ( ^syntax n -- cursor<k> ) over swap NODE-A@ CURSOR-MAKE ;
 : B-CURSOR ( ^syntax n -- cursor<k> ) over swap NODE-B@ CURSOR-MAKE ;
+: C-CURSOR ( ^syntax n -- cursor<k> ) over swap NODE-C@ CURSOR-MAKE ;
 : D-CURSOR ( ^syntax n -- cursor<k> ) over swap NODE-D@ CURSOR-MAKE ;
 
 : TWO-PARTS ( ^syntax n -- query-part<j> query-part<k> )
@@ -397,6 +401,65 @@ private
       state node A-CURSOR construct path-view negated exit
    then state node op WALK-VIEW ;
 
+: UNARY-OF ( n -- unary-op )
+   {: op:n :}
+   op OP-NOT = if construct unary-op not exit then
+   op OP-POSITIVE = if construct unary-op plus exit then
+   construct unary-op minus ;
+
+\ The operator of op, neither IN nor NOT IN.
+: BINARY-OF ( n -- binary-op )
+   {: op:n :}
+   op OP-OR = if construct binary-op or exit then
+   op OP-AND = if construct binary-op and exit then
+   op OP-EQ = if construct binary-op equal exit then
+   op OP-NE = if construct binary-op not-equal exit then
+   op OP-LT = if construct binary-op less exit then
+   op OP-LE = if construct binary-op less-equal exit then
+   op OP-GT = if construct binary-op greater exit then
+   op OP-GE = if construct binary-op greater-equal exit then
+   op OP-ADD = if construct binary-op add exit then
+   op OP-SUBTRACT = if construct binary-op subtract exit then
+   op OP-MULTIPLY = if construct binary-op multiply exit then
+   construct binary-op divide ;
+
+\ An aggregate's separator: GROUP_CONCAT's as written, else a space.
+: SEPARATOR-OF ( ^syntax n -- str )
+   {: state call:n :}
+   state call NODE-B@ {: given:n :}
+   given 0= if s"  " exit then state given TEXT$ ;
+
+\ A call's name is its text: a builtin's own spelling or a function's
+\ whole IRI, whose op is 0.
+: CALL-VIEW ( ^syntax n -- expression-view )
+   {: state call:n :}
+   state call NODE-OP@ {: op:n :}
+   op OP-EXISTS OP-NOT-EXISTS BETWEEN? if
+      op OP-NOT-EXISTS =  state call A-PART
+      construct expression-view exists exit
+   then
+   state call TEXT$  {: name:str :}
+   op OP-COUNT OP-GROUP-CONCAT BETWEEN? if
+      name  state call NODE-FLAGS@ F-DISTINCT and 0<>
+      state call A-CURSOR  state call SEPARATOR-OF  state call C-CURSOR
+      construct expression-view aggregate exit
+   then
+   name state call A-CURSOR
+   op 0= if construct expression-view function exit then
+   construct expression-view call ;
+
+\ A unary or binary node of kind k; IN and NOT IN hold their list at b.
+: OPERATION-VIEW ( ^syntax n n -- expression-view )
+   {: state node:n kind:n :}
+   state node NODE-OP@ {: op:n :}
+   kind N-UNARY = if
+      op UNARY-OF state node A-PART construct expression-view unary exit
+   then
+   op OP-IN OP-NOT-IN BETWEEN? if
+      op OP-NOT-IN =  state node A-PART  state node B-CURSOR
+      construct expression-view in exit
+   then op BINARY-OF state node TWO-PARTS construct expression-view binary ;
+
 public
 
 : PARSE ( str ^VEC:vector<u8> [ str -- ] [ ^query -- ] -- bool )
@@ -467,6 +530,49 @@ public
    kind N-VAR = if
       state node VAR-PARTS construct path-view var-ref exit
    then state node state node NODE-OP@ OPERATOR-VIEW ;
+
+: EXPRESSION-VIEW ( query-part<expression> -- expression-view )
+   QUERY-PART-UNMAKE {: state node:n :}
+   state node NODE-K {: kind:n :}
+   kind N-VAR = if
+      state node VAR-PARTS construct expression-view var-ref exit
+   then
+   kind TERM-KIND? if
+      state node QUERY-PART-MAKE construct expression-view term exit
+   then
+   kind N-CALL = if state node CALL-VIEW exit then
+   state node kind OPERATION-VIEW ;
+
+\ A GROUP BY, a HAVING, one ORDER BY key, a LIMIT or an OFFSET.
+: MODIFIER-VIEW ( query-part<modifier> -- modifier-view )
+   QUERY-PART-UNMAKE {: state node:n :}
+   state node NODE-K {: kind:n :}
+   kind N-GROUPBY = if
+      state node A-CURSOR construct modifier-view group-by exit
+   then
+   kind N-HAVING = if
+      state node A-CURSOR construct modifier-view having exit
+   then
+   kind N-LIMIT = if
+      state node NODE-VALUE@ construct modifier-view limit exit
+   then
+   kind N-OFFSET = if
+      state node NODE-VALUE@ construct modifier-view offset exit
+   then state node QUERY-PART-MAKE construct modifier-view order-by ;
+
+\ A projected or grouping expression and the variable AS names, none
+\ for an expression written alone.
+: ALIAS-VIEW ( query-part<alias>
+      -- query-part<expression> option<query-part<var>> )
+   QUERY-PART-UNMAKE {: state node:n :}
+   state node NODE-K N-ALIAS = if
+      state node TWO-PARTS OPTION:SOME exit
+   then state node QUERY-PART-MAKE OPTION:NONE ;
+
+\ An order key's expression and whether it sorts descending.
+: ORDER-VIEW ( query-part<order> -- query-part<expression> bool )
+   QUERY-PART-UNMAKE {: state node:n :}
+   state node A-PART  state node NODE-FLAGS@ F-DESC and 0<> ;
 
 seal-package
 ;package
