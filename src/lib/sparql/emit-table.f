@@ -1575,20 +1575,30 @@ STRUCTURE chain DERIVE addr
    {: plan alias:str :}
    plan NEW-SQL {: ok:^ :} ok alias +SQL ok s" .ok" +SQL ok ;
 
+\ Whether the substitution binds the variable of one of cols.
+: OUTER-BINDS? ( ^plan ^VEC:vector<binding> -- bool )
+   {: plan cols:^ :}
+   cols VEC:COUNT 0 ?do
+      plan plan PLAN-OUTER @ cols i VEC:AT BINDING-VAR @ BOUND-IN
+      NULLABLE:SOME? if true unloop exit then
+   loop false ;
+
 \ t under alias in a subquery whose WITH keeps PostgreSQL from pulling it up,
-\ where each arm would copy every restriction holding a SubPlan; marks level n.
-: SCREENED ( ^plan ^rel str n -- ^rel )
-   {: plan t:^ alias:str n:n :}
-   n 0< 0= if plan n SCREENING then
+\ where each arm would copy every restriction holding a SubPlan; marks level n,
+\ with whether t meets the row.
+: SCREENED ( ^plan ^rel str n bool -- ^rel )
+   {: plan t:^ alias:str n:n meets:bool :}
+   n 0< 0= if plan n meets SCREENING then
    plan NEW-SQL {: out:^ :}
    out s" (WITH t0 AS (SELECT 1) SELECT * FROM " +SQL
    t out alias +AS-OF out s" )" +SQL out ;
 
 \ t past OFFSET 0, testing its ok inside where ok: PostgreSQL neither pulls it
-\ up nor pushes in a FILTER, which in arms an index reads only cuts estimates.
-: FENCED ( ^plan ^rel str bool n -- ^rel )
-   {: plan t:^ alias:str ok:bool n:n :}
-   n 0< 0= if plan n SCREENING then
+\ up nor pushes in a FILTER, which in arms an index reads only cuts estimates;
+\ marks level n, with whether t meets the row.
+: FENCED ( ^plan ^rel str bool n bool -- ^rel )
+   {: plan t:^ alias:str ok:bool n:n meets:bool :}
+   n 0< 0= if plan n meets SCREENING then
    plan NEW-SQL {: out:^ :}
    out s" (SELECT * FROM " +SQL t out alias +AS-OF
    plan NEW-CLAUSE {: where:^ :}
@@ -1658,9 +1668,11 @@ STRUCTURE chain DERIVE addr
    plan SCREEN-LEVEL {: level:n :}
    many level 0< 0= probed or and {: fence:bool :}
    gates VEC:COUNT 0= many and probed and pushes and {: fenced:bool :}
+   plan cols OUTER-BINDS? {: meets:bool :}
    gates VEC:COUNT 0= if
-      fenced if plan t alias ok level FENCED
-      else fence if plan t alias level SCREENED else t then then {: f:^ :}
+      fenced if plan t alias ok level meets FENCED
+      else fence if plan t alias level meets SCREENED else t then then
+      {: f:^ :}
       select if plan f cols scope ix inside nests BOUND-INSIDE else f then
       {: g:^ :}
       once if plan g name ONCE-NAMED else g then {: from:^ :}
@@ -1674,7 +1686,7 @@ STRUCTURE chain DERIVE addr
       r s"  CROSS JOIN LATERAL " +JOIN 1 r +TABLES
       plan NEW-SQL {: x:^ :}  t x alias +AS-OF
       plan t alias GATE-COPY {: last:^ :}
-      plan r RELATION-FROM @ x last alias strict gates +GATED
+      plan r RELATION-FROM @ x last alias strict gates meets +GATED
       plan where strict +READS
       false
    then {: wrapped:bool :}
@@ -1710,14 +1722,6 @@ STRUCTURE chain DERIVE addr
       ^VEC:vector<bool> -- str )
    NULLABLE:NONE NULLABLE:NONE false false false false false false false
    JOIN-LATERAL ;
-
-\ Whether the substitution binds the variable of one of cols.
-: OUTER-BINDS? ( ^plan ^VEC:vector<binding> -- bool )
-   {: plan cols:^ :}
-   cols VEC:COUNT 0 ?do
-      plan plan PLAN-OUTER @ cols i VEC:AT BINDING-VAR @ BOUND-IN
-      NULLABLE:SOME? if true unloop exit then
-   loop false ;
 
 \ The derived table's rows whose columns meet the substitution; t itself
 \ where the substitution binds no column's variable, so +OUTER meets none.

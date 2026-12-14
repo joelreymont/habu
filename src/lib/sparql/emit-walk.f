@@ -1573,11 +1573,12 @@ STRUCTURE term-list DERIVE addr
    v s" SELECT " +SQL v list +REL v s"  FROM " +SQL v t +CTE-NAME
    plan v cond +WHERE cols ;
 
-\ r in parentheses; where union, r is a union with no WITH, opened by +SCREEN.
+\ r in parentheses; where union, r is a union with no WITH, opened by +SCREEN
+\ as meeting no row: a walk's answer meets the row only once it is joined.
 : PARENS ( ^plan ^rel bool -- ^rel )
    {: plan r:^ union:bool :}
    plan TEXTS s" (" TEXT-REL {: out:^ :}
-   union if plan out +SCREEN then
+   union if plan out false +SCREEN then
    out r +REL out s" )" +TEXT out ;
 
 \ The walk's answer and its columns; a spent walk's holds its far ends alone;

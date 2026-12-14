@@ -741,6 +741,9 @@ STRUCTURE level DERIVE addr
    FIELD tested bool
    \ Whether a union screened for this level was written.
    FIELD screened bool
+   \ Whether one of them reads no variable the substitution binds, or its
+   \ site cannot tell.
+   FIELD unmet bool
 ;STRUCTURE
 
 \ A level keeps its pushed kind until popped, and only the top pops, so an
@@ -1399,7 +1402,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    NULLABLE:NONE l LEVEL-WALK ! NULLABLE:NONE l LEVEL-GIVEN !
    NULLABLE:NONE l LEVEL-REACH ! NULLABLE:NONE l LEVEL-REACH-CTE !
    NULLABLE:NONE l LEVEL-AROUND !  false l LEVEL-TESTED !
-   false l LEVEL-SCREENED ! ;
+   false l LEVEL-SCREENED !  false l LEVEL-UNMET ! ;
 
 \ Level k's marker where a walk down stops at it, else UNKNOWN-MARKER.
 : LEVEL-MARK ( ^VEC:vector<level> n -- n )

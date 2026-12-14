@@ -1085,7 +1085,7 @@ private
    0= if t else plan x own COPY-BODY then  alias GATE-COPY {: last:^ :}
    plan NEW-SQL {: out:^ :}
    out s" LATERAL " +SQL
-   plan out x last alias strict gates +GATED out ;
+   plan out x last alias strict gates plan cols OUTER-BINDS? +GATED out ;
 
 \ Appends `LEFT JOIN` and the OPTIONAL's table to r's FROM, its meetings in on:
 \ a lateral where GATED-OPTIONAL?, its stands before the join, else the group's
@@ -5613,6 +5613,7 @@ STRUCTURE split DERIVE addr
    else plan group NULLABLE:NONE CLOSED a then
    {: r:^ rg:^ :}
    plan TOP-LEVEL LEVEL-SCREENED @ {: screened:bool :}
+   plan TOP-LEVEL LEVEL-UNMET @ {: unmet:bool :}
    plan POP-LEVEL  level plan PLAN-FILTERING !  merging plan PLAN-MERGING !
    plan outer binders base POP-OUTER was-home plan PLAN-HOME !
    plan PLAN-OUTER-GATES @ {: recs :} was-gates plan PLAN-OUTER-GATES !
@@ -5669,9 +5670,10 @@ STRUCTURE split DERIVE addr
             ;MATCH
          then {: past:bool :}
          \ OFFSET 0 rules out a pull-up and a kept EXISTS's second, hashed plan;
-         \ pulled up, a level meets the row by a join clause no screen lets in.
+         \ kept, the row's value reaches each screen, which helps only where
+         \ every screened union meets the row.
          apart holds anti or and past or
-         screened conjunct and first NULLABLE:SOME? 0= and or
+         screened unmet 0= and conjunct and first NULLABLE:SOME? 0= and or
          if out s"  OFFSET 0" +SQL then
          apart anti 0= and if true plan PLAN-UNJOINED ! then
          out s" )" +SQL

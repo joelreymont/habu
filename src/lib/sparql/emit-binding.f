@@ -1946,25 +1946,28 @@ ENUM meet-case
    n gates VEC:COUNT < if exit then
    gates VEC:COUNT 0 ?do out s"  AND " +SQL out gates i VEC:AT 1 +GATE loop ;
 
-\ Records on level k that a union in its query is screened.
-: SCREENING ( ^plan n -- )
-   {: plan k:n :} true plan PLAN-LEVELS @ k VEC:AT LEVEL-SCREENED ! ;
+\ Records on level k that a union in its query is screened, and whether it
+\ meets the row: reads a variable the substitution binds.
+: SCREENING ( ^plan n bool -- )
+   {: plan k:n meets:bool :}
+   plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
+   true l LEVEL-SCREENED !  meets 0= if true l LEVEL-UNMET ! then ;
 
 \ Opens a union's subquery with the WITH that screens it, where SCREEN-LEVEL
-\ has a level.
-: +SCREEN ( ^plan ^rel -- )
-   {: plan r:^ :}
+\ has a level; meets: the union meets the row.
+: +SCREEN ( ^plan ^rel bool -- )
+   {: plan r:^ meets:bool :}
    plan SCREEN-LEVEL {: k:n :}
    k 0< if exit then
-   plan k SCREENING r s" WITH t0 AS (SELECT 1) " +SQL ;
+   plan k meets SCREENING r s" WITH t0 AS (SELECT 1) " +SQL ;
 
 \ Appends under the alias item's rows that strict holds of and that meet the
 \ gates; the last branch reads last: item's rows the enclosing query keeps,
 \ which a copy cut on a gate's `left IS NULL` keeps where left is the item's
-\ own column: those rows meet every outer value.
-: +GATED ( ^plan ^rel ^rel ^rel str ^clause ^VEC:vector<gate> -- )
-   {: plan out:^ item:^ last:^ alias:str strict:^ gates:^ :}
-   out s" (" +SQL plan out +SCREEN
+\ own column: those rows meet every outer value. meets: the item meets the row.
+: +GATED ( ^plan ^rel ^rel ^rel str ^clause ^VEC:vector<gate> bool -- )
+   {: plan out:^ item:^ last:^ alias:str strict:^ gates:^ meets:bool :}
+   out s" (" +SQL plan out meets +SCREEN
    gates VEC:COUNT 1+ 0 ?do
       i 0<> if out s"  UNION ALL " +SQL then
       plan out i gates VEC:COUNT < if item else last then

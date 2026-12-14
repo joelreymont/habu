@@ -2381,6 +2381,20 @@ private
    level s" SELECT 1 FROM (WITH t0 AS (SELECT 1) SELECT * FROM (" PARENS-AFTER
    s" WHERE u.s = t2.v2 AND " STR:COUNT-SUB 2 T= ;
 
+\ A tested EXISTS one of whose screened unions meets only another is pulled up:
+\ kept, each outer row would read all of that union.
+: TEST-TESTED-UNMET ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" a tested EXISTS with a union meeting only another is pulled up" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?o1 . ?o1 <urn:a> ?o2 FILTER (EXISTS { ?o2 <urn:a> ?o3 } || ?o2 = <urn:n:1>) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" WHERE EXISTS (" PARENS-AFTER {: level:str :}
+   level s"  OFFSET 0" STR:ENDS-WITH? TFALSE
+   \ Its two unions are screened, apart from those of the EXISTS it nests.
+   level SCREEN-TEXT STR:COUNT-SUB level s" WHERE (EXISTS (" SCREENS-IN -
+   2 T= ;
+
 \ Each union a tested level may pull up is screened wherever its text lands,
 \ but in a walk's steps and a node table; a MINUS's meet stays outside.
 : TEST-SCREENS ( ^ARENA:arena ^VEC:vector<u8> -- )
@@ -3062,6 +3076,7 @@ private
    arena sql TEST-EXISTS-KEPT-INSIDE
    arena TEST-TESTS
    arena sql TEST-TESTED-EDGE
+   arena sql TEST-TESTED-UNMET
    arena sql TEST-SCREENS
    arena sql TEST-PROBED-FENCE
    arena sql TEST-MINUS-SIBLING

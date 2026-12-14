@@ -534,7 +534,8 @@ ENUM last-union
    plan groups TAKE-ALIASES {: first:n :}
    plan WORK-ARENA {: work:^ :}
    plan NEW-SQL {: out:^ :}
-   out s" (" +TEXT groups 1 > if plan out +SCREEN then
+   plan shared OUTER-BINDS? plan cols OUTER-BINDS? or {: meets:bool :}
+   out s" (" +TEXT groups 1 > if plan out meets +SCREEN then
    NULL-PTR first lead VEC:COUNT 0 ?do
       lead i VEC:AT @ i = if
          {: ch:^ g:n :}
@@ -894,7 +895,8 @@ ENUM last-union
    plan NEW-SQL {: u:^ :} free 0= if u cs CTES-FIRST @ +WITH then
    plan u outs ucols false +UNION-ALL
    plan NEW-SQL {: out:^ :}
-   out s" (" +TEXT free if plan out +SCREEN then
+   \ Free, the union reads no enclosing row, so it meets none.
+   out s" (" +TEXT free if plan out false +SCREEN then
    out u +REL out s" )" +TEXT
    plan NEW-SQL {: from:^ :}
    plan out ucols from +TABLE {: bound:^ :}
