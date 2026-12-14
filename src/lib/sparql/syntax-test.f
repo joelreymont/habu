@@ -780,13 +780,25 @@ DOTTED-AUTHORITY
 : INFIX? ( str -- bool )
    s" || && = != < > <= >= IN NOT + - * /" swap LISTS? ;
 
+\ The token after the EXISTS or NOT EXISTS at token j and its group,
+\ else -1.
+: EXISTS-END ( ^syntax n -- n )
+   {: state j:n :}
+   state j TOKEN s" NOT" STR:=CI if j 1+ else j then {: e:n :}
+   e 1+ state TOKENS < 0= if -1 exit then
+   state e TOKEN s" EXISTS" STR:=CI 0= if -1 exit then
+   state e 1+ TOKEN s" {" STR:= 0= if -1 exit then
+   state e 2 + 0 CONSTRUCT-END 1+ ;
+
 \ The token after the operand at token j: past a unary `!`, `-` or `+`, a
-\ bracketed group, a call with its arguments, else the one token.
+\ bracketed group, a call's arguments or an EXISTS's group, else one token.
 : OPERAND-END ( ^syntax n -- n )
    {: state j:n :}
    j 1+ state TOKENS < if
       s" ! - +" state j TOKEN LISTS? if state j 1+ RECURSE exit then
    then
+   state j EXISTS-END {: exists:n :}
+   exists 0< 0= if exists exit then
    state j TOKEN OPENER? if state j 1+ 0 CONSTRUCT-END 1+ exit then
    j 1+ state TOKENS < if
       state j 1+ TOKEN s" (" STR:= if
@@ -1861,6 +1873,11 @@ DOTTED-AUTHORITY
    s\" 1:79: expected a variable in GROUP BY or in an aggregate, found `?n`; replace it with IF(COUNT(?s) < 10,1,0)\n1 | ... WHERE { ?s ?p ?g } GROUP BY ?g HAVING (?n>0)\n                                               ^"
    s" SELECT ?g (IF(COUNT(?s)<10,1,0) AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (IF(COUNT(?s) < 10,1,0)>0)"
       REJECTS-APPLIED
+   \ In parentheses where a ! heads it.
+   s" SELECT ?g (!EXISTS { ?g ?p ?o } AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (!?n)"
+   s\" 1:80: expected a variable in GROUP BY or in an aggregate, found `?n`; replace it with (!EXISTS { ?g ?p ?o })\n1 | ...WHERE { ?s ?p ?g } GROUP BY ?g HAVING (!?n)\n                                               ^"
+   s" SELECT ?g (!EXISTS { ?g ?p ?o } AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (!(!EXISTS { ?g ?p ?o }))"
+      REJECTS-APPLIED
    \ In parentheses where a prefixed name ends it.
    s\" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?g (\"5\"^^xsd:integer AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (?n-1 > 0)"
    s\" 1:123: expected a variable in GROUP BY or in an aggregate, found `?n`; replace it with (\"5\"^^xsd:integer)\n1 | ... WHERE { ?s ?p ?g } GROUP BY ?g HAVING (?n-1 > 0)\n                                               ^"
@@ -2445,6 +2462,9 @@ DOTTED-AUTHORITY
    \ The same before a unary !.
    s" SELECT * WHERE { ?s ?p ?o FILTER !BOUND(?o) }"
    s\" 1:34: expected a condition in parentheses or a function call, found `!`; put the condition in parentheses\n1 | SELECT * WHERE { ?s ?p ?o FILTER !BOUND(?o) }\n                                     ^"
+      REJECTS
+   s" SELECT * WHERE { ?s ?p ?o FILTER !EXISTS { ?s ?p ?o } }"
+   s\" 1:34: expected a condition in parentheses or a function call, found `!`; put the condition in parentheses\n1 | SELECT * WHERE { ?s ?p ?o FILTER !EXISTS { ?s ?p ?o } }\n                                     ^"
       REJECTS
    \ An operator after a FILTER's condition.
    s" SELECT * WHERE { ?s ?p ?o FILTER (?o) = 1 }"

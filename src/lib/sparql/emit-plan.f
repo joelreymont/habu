@@ -17,11 +17,11 @@
 \
 \ A clause writes its conditions oldest first but for a row's: where those
 \ written hold, of conjuncts not volatile, a subplan test (one writing an
-\ EXISTS subquery, no whole EXISTS) and a probe (a whole NOT EXISTS or `!`
-\ EXISTS so written) reading FROM item `tK` alone, they are written once, at
-\ the first test, as `CASE WHEN <tests> THEN <probes> ELSE false END`, each
-\ list oldest first. PostgreSQL orders a scan's quals by cost alone; the CASE
-\ runs a probe only on a row tests keep.
+\ EXISTS subquery, no whole EXISTS) and a probe (a whole NOT EXISTS) reading
+\ FROM item `tK` alone, they are written once, at the first test, as
+\ `CASE WHEN <tests> THEN <probes> ELSE false END`, each list oldest first.
+\ PostgreSQL orders a scan's quals by cost alone; the CASE runs a probe only
+\ on a row tests keep.
 
 require src/lib/sparql/store.f
 require src/lib/json/write.f

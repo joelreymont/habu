@@ -334,10 +334,11 @@
 \ unjoined GRAPH or sub-SELECT's projection reads one or holds an EXISTS; and
 \ no BIND whose value is no variable, builds nothing and is not volatile reads
 \ one, directly, through a BIND of the level copying one, or below an EXISTS.
-\ A positive EXISTS whose group calls nothing volatile and holds only
-\ triples, paths, UNIONs, FILTERs and groups that are no sub-SELECT is
-\ written, where a part reads no variable bound outside at any level, as the
-\ AND of an EXISTS per part, those parts first, each with its own facts:
+\ An EXISTS, or a NOT EXISTS that is no whole conjunct, whose group calls
+\ nothing volatile and holds only triples, paths, UNIONs, FILTERs and groups
+\ that are no sub-SELECT is written, where a part reads no variable bound
+\ outside at any level, as the AND of an EXISTS per part, NOT of it for a NOT
+\ EXISTS, those parts first, each with its own facts:
 \ items sharing a variable or blank node the substitution binds not always
 \ are one part, and a FILTER joins the parts whose variables it reads, else
 \ the first item's that is no FILTER. PostgreSQL runs a part reading no
@@ -5662,12 +5663,11 @@ STRUCTURE split DERIVE addr
       some OF n swap RELATION-TABLES ! ENDOF
    ;MATCH ;
 
-\ Appends, in parentheses, the EXISTS of each of the parts' calls joined by
-\ AND, each a whole conjunct where conjunct says, as call's split, the first
-\ free reading no variable bound outside; false alone where a part's group
-\ has no solution.
+\ Appends call's split: the AND of the parts' EXISTS, each a whole conjunct
+\ where conjunct says, the first free reading no variable bound outside.
 : PARTS+ ( ^plan n bool ^VEC:vector<n> n -- )
    {: plan call:n conjunct:bool parts:^ free:n :}
+   plan TREE call OP-NOT-EXISTS OP? {: negated:bool :}
    plan AL parts VEC:COUNT [type] n VEC:NEW-N {: bits:^ :}
    conjunct if plan EXISTS-PLACE else false false then
    {: placed:bool semi:bool :}
@@ -5675,7 +5675,7 @@ STRUCTURE split DERIVE addr
    plan PLAN-UNJOINED @ plan PLAN-SUBPLANS @ {: held:bool counted:n :}
    plan FILTERING-TABLES {: tables:u16 :}
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :} v plan PLAN-OUT !
-   v s" (" +SQL
+   negated if v s" NOT (" +SQL else v s" (" +SQL then
    0 false parts VEC:COUNT 0 ?do
       {: written:n empty:bool :}
       i 0<> if v s"  AND " +SQL then
@@ -5691,10 +5691,10 @@ STRUCTURE split DERIVE addr
    \ As where the whole group has no solution: the parts are not written.
    held plan PLAN-UNJOINED !  counted plan PLAN-SUBPLANS !
    written negate plan PLAN-READS +!  plan tables FILTERING-TABLES!
-   out s" false" +SQL ;
+   negated if out s" true" +SQL else out s" false" +SQL then ;
 
-\ Appends call's positive EXISTS, of group, as the AND of its parts where
-\ it splits, each a whole conjunct where conjunct says; whether it did.
+\ Appends call's EXISTS or NOT EXISTS, of group, of its parts where it
+\ splits, each a whole conjunct where conjunct says; whether it did.
 : SPLIT+ ( ^plan n n bool -- bool )
    {: plan call:n group:n conjunct:bool :}
    plan TREE group EXISTS-SPLITS? 0= if false exit then
@@ -6046,9 +6046,7 @@ STRUCTURE once-key DERIVE addr
    \ inner rows per row, unparameterized.
    whole call = empty and {: anti:bool :}
    whole call = anti 0= and {: conjunct:bool :}
-   anti 0= state call OP-EXISTS OP? and if
-      plan call group conjunct SPLIT+ if exit then
-   then
+   anti 0= if plan call group conjunct SPLIT+ if exit then then
    plan call conjunct JOINED-EXISTS? {: edge :}
    conjunct dup if
       drop plan group [: plan plan PLAN-SCOPE @ rot BOUND-IN NULLABLE:SOME? ;] READS-ANY?

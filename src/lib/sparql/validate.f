@@ -423,7 +423,7 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next nullable<link> ;STRUCTURE
    state state alias NODE-A@ NODE-K {: k:n :}
    k N-BINARY = k N-UNARY = or
    last T-NAME = or  last T-LANG = or  last T-WORD = or
-   first T-NAME = or if
+   first T-NAME = or  e s" !" STR:STARTS-WITH? or if
       state  state s" (" e JOIN$  s" )" JOIN$
    else e then {: shown:str :}
    state s" replace it with " shown JOIN$ ;

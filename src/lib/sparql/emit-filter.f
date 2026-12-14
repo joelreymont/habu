@@ -1174,8 +1174,8 @@ private
    plan e f PAIR-CLASS 0<> if false exit then
    plan a b FIXED-PAIR? plan b a FIXED-PAIR? or ;
 
-\ TEST-ROW of conjunct e where e is a probe (a whole NOT EXISTS or `!` EXISTS)
-\ or holds an EXISTS call but is no whole EXISTS, else 0; and whether a probe.
+\ TEST-ROW of conjunct e where e is a probe (a whole NOT EXISTS) or holds an
+\ EXISTS call but is no whole EXISTS, else 0; and whether a probe.
 : CONJUNCT-ROW ( ^plan n -- n bool )
    {: plan e:n :} plan TREE {: state :}
    state e WHOLE-EXISTS {: x:n probe:bool :}

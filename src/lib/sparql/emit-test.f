@@ -1539,7 +1539,7 @@ private
    sql VEC:BYTES s" EXISTS (" STR:COUNT-SUB n T= ;
 
 \ An EXISTS in an EXISTS stays apart where its group's own EXISTS is a
-\ leaf or under `||` or `!`, or where the group around it calls something
+\ leaf, a NOT EXISTS or under `||`, or where the group around it calls something
 \ volatile. An EXISTS whose triples name a variable an OPTIONAL of the
 \ group around it binds stays apart, though its group nests an EXISTS.
 : TEST-EXISTS-APART ( ^scoped ^ARENA:arena ^VEC:vector<u8> -- )
@@ -1575,6 +1575,41 @@ private
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" AS t15 WHERE t15.v4 = t13.v4 AND t15.ok)" STR:COUNT-SUB 1 T=
    sql VEC:BYTES flat VEC:BYTES T$= ;
+
+\ `!` before an EXISTS or NOT EXISTS call compiles as the opposite call does:
+\ PostgreSQL joins an EXISTS under at most one NOT.
+: TEST-EXISTS-NEGATED ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: flat:^ :}
+   s" not before NOT EXISTS" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:b> ?o FILTER (EXISTS { { ?o <urn:a> ?m } UNION { ?o <urn:b> ?m } FILTER (!NOT EXISTS { ?m <urn:e> ?v }) } || ?o = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES flat VEC:APPEND
+   s" SELECT ?s WHERE { ?s <urn:b> ?o FILTER (EXISTS { { ?o <urn:a> ?m } UNION { ?o <urn:b> ?m } FILTER (EXISTS { ?m <urn:e> ?v }) } || ?o = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES flat VEC:BYTES T$=
+   s" not before EXISTS" T-LABEL
+   flat 0 VEC:RESIZE-N
+   s" SELECT ?s WHERE { ?s <urn:b> ?o FILTER (EXISTS { { ?o <urn:a> ?m } UNION { ?o <urn:b> ?m } FILTER (!EXISTS { ?m <urn:e> ?v }) } || ?o = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES flat VEC:APPEND
+   s" SELECT ?s WHERE { ?s <urn:b> ?o FILTER (EXISTS { { ?o <urn:a> ?m } UNION { ?o <urn:b> ?m } FILTER (NOT EXISTS { ?m <urn:e> ?v }) } || ?o = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES flat VEC:BYTES T$=
+   s" a negated EXISTS of parts is the NOT of their EXISTS" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:b> ?o FILTER(!EXISTS { ?o <urn:a> ?m . <urn:n:5> <urn:a> ?z } || ?o = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: parts:str :}
+   parts s" (NOT (" STR:COUNT-SUB 1 T=
+   parts s" EXISTS (" STR:COUNT-SUB 2 T=
+   parts s" NOT EXISTS" STR:COUNT-SUB 0 T=
+   s" a negated EXISTS of a part with no solution is true" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(!EXISTS { \"x\" <urn:b> ?y . ?o <urn:b> ?z } || ?o = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: none:str :}
+   none s" WHERE (true OR " STR:COUNT-SUB 1 T=
+   none s" false" STR:COUNT-SUB 0 T= ;
 
 \ An EXISTS answered once, its group a walk to a constant end, merges the
 \ EXISTS its group nests: one `EXISTS (` is left, the innermost's.
@@ -1782,9 +1817,8 @@ private
    text s" EXISTS (" STR:COUNT-SUB n T=
    text s"  AND EXISTS (" STR:COUNT-SUB 0 T= ;
 
-\ Parts sharing a variable the row leaves unbound, or binds maybe, are one
-\ EXISTS; so are a NOT EXISTS's, and parts that each read a variable bound
-\ outside, here or levels out.
+\ One EXISTS holds the parts sharing a variable the row binds maybe or not,
+\ a NOT EXISTS conjunct's, and parts each reading one bound outside.
 : TEST-EXISTS-ONE-PART ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    s" exists one part" T-LABEL
@@ -2690,6 +2724,7 @@ private
    arena sql TEST-EXISTS-UNION-EARLY
    arena sql TEST-EXISTS-NEST
    arena sql TEST-EXISTS-MERGED-LATE
+   arena sql TEST-EXISTS-NEGATED
    arena sql TEST-EXISTS-MERGED-ONCE
    arena sql TEST-WALK-NEST-ONCE
    arena sql TEST-WALK-NEST-ROW
@@ -5668,7 +5703,7 @@ private
    s" a whole FILTER(!EXISTS) over a nest under || is fenced" T-LABEL
    s" SELECT * WHERE { ?s <urn:p:1> ?a FILTER(!EXISTS { ?a <urn:p:1> ?b FILTER(false || EXISTS { ?b <urn:p:1> ?c FILTER(false || EXISTS { ?c <urn:p:1> ?d }) }) }) }"
    src al PAIR-SQL {: negated:str :}
-   negated s"  OFFSET 0))" STR:COUNT-SUB 2 T=
+   negated s" OFFSET 0" STR:COUNT-SUB 3 T=
    negated s" t4.o IS NOT NULL))" STR:COUNT-SUB 1 T=
    s" a whole FILTER NOT EXISTS is a subplan meeting the outer row" T-LABEL
    s" SELECT * WHERE { ?s <urn:p:1> ?a FILTER NOT EXISTS { ?a <urn:p:1> ?b } }"

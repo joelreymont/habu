@@ -638,15 +638,12 @@ FILL-TERM-FOLLOWS
 : EXISTS-CALL? ( ^syntax n -- bool )
    NODE-OP@ OP-EXISTS OP-NOT-EXISTS BETWEEN? ;
 
-\ The EXISTS call test e is or `!` negates, and whether e holds where
-\ that group has no solution; 0 and false for any other test.
+\ The EXISTS call test e is, and whether e holds where that group has
+\ no solution; 0 and false for any other test.
 : WHOLE-EXISTS ( ^syntax n -- n bool )
    {: state e:n :}
-   state e EXISTS-CALL? if e state e OP-NOT-EXISTS OP? exit then
-   state e OP-NOT OP? 0= if 0 false exit then
-   state e NODE-A@ {: x:n :}
-   state x EXISTS-CALL? 0= if 0 false exit then
-   x state x OP-EXISTS OP? ;
+   state e EXISTS-CALL? 0= if 0 false exit then
+   e state e OP-NOT-EXISTS OP? ;
 
 : CALL-COUNT ( ^syntax n -- n )
    {: state call:n :}
@@ -793,6 +790,22 @@ FILL-TERM-FOLLOWS
       state state term IRI$ follows READ-CALL
    else term then ;
 
+\ Turns EXISTS call e into the opposite call in place: no node holds e yet.
+: OPPOSITE-EXISTS ( ^syntax n -- n )
+   {: state e:n :}
+   state e OP-EXISTS OP? if OP-NOT-EXISTS else OP-EXISTS then
+   {: op:n :}
+   state e op OP-NAMES @ TEXT!  state e op NODE-OP! e ;
+
+\ Unary operator text before value; `!` before an EXISTS call is the
+\ opposite call, so no reader meets `!` over one.
+: UNARY ( ^syntax str n -- n )
+   {: state text:str value:n :}
+   text s" !" STR:= state value EXISTS-CALL? and if
+      state value OPPOSITE-EXISTS exit
+   then
+   state N-UNARY text value 0 OPERATOR-NODE ;
+
 \ Longest-token parsing makes -01 a literal and - 01 an expression.
 \ The grammar permits one unary operator before a primary expression.
 : PRIMARY ( ^syntax [ ^syntax -- bool ] -- n )
@@ -802,7 +815,7 @@ FILL-TERM-FOLLOWS
    state [char] - IS? or if
       state TOKEN$ {: text:str :} state NEXT-TOKEN
       state follows ATOM {: value:n :}
-      state N-UNARY text value 0 OPERATOR-NODE
+      state text value UNARY
    else state follows ATOM then ;
 
 : INFIX ( ^syntax n n [ ^syntax -- bool ] -- n )
@@ -866,8 +879,11 @@ FILL-TERM-FOLLOWS
       state follows CLOSE-OPERATION
       state start WHOLE-CONDITION exit
    then
+   state [char] ! IS? {: negated:bool :}
    state follows PRIMARY
-   dup state swap NODE-K N-CALL <> if state start ENCLOSE-CONDITION then
+   dup state swap NODE-K N-CALL <> negated or if
+      state start ENCLOSE-CONDITION
+   then
    state start WHOLE-CONDITION ;
 
 \ A variable condition of ORDER BY or GROUP BY.
