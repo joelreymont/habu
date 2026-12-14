@@ -202,6 +202,21 @@ HB-TARGET-LINUX? 0= [if]
    64 tail CHAIN-WORK {: few:n :}   256 tail CHAIN-WORK {: many:n :}
    many  few 5 *  < ;
 
+\ WORK of one quiet check of k literals then k drops, which accepts (-1).
+: WIDTH-WORK ( n -- n ) {: k:n :}
+   SRC-RESET  s" SN-WIDE ( -- )" S+  s"  1" k S+N  s"  drop" k S+N
+   [: SRC$ CHECK-QUIET-CANDIDATE! -1 T= ;] WORK ;
+
+\ WORK of one quiet check of n literals under k repeats of a literal, +, SN-DW,
+\ dup drop and >r r>, then n drops, which accepts (-1).
+: DEPTH-WORK ( n n -- n ) {: n:n k:n :}
+   SRC-RESET  s" SN-DEEP ( -- )" S+  s"  1" n S+N
+   s"  1 + SIGNATURE-NESTING:SN-DW dup drop >r r>" k S+N  s"  drop" n S+N
+   [: SRC$ CHECK-QUIET-CANDIDATE! -1 T= ;] WORK ;
+\ The work k repeats add over n cells.
+: REPEATS-WORK ( n n -- n ) {: n:n k:n :}
+   n k DEPTH-WORK  n 0 DEPTH-WORK - ;
+
 \ x over k levels of SN-TW, copied, then y, apart from x only in an integer width, over k
 \ levels, and tail joining them.
 : WIDTH-TWINS ( str str n str -- ) {: x:str y:str k:n tail:str :}
@@ -325,6 +340,8 @@ public
 : SN-TK2 ( a [ a a -- ] -- ) 2drop ;
 : SN-RUN2 ( a a [ a a -- ] -- ) execute ;
 : SN-TK1 ( [ a b -- ] -- ) drop ;
+\ DEPTH-WORK's word.
+: SN-DW ( n -- n ) 1+ ;
 \ WIDTH-TWINS's quotations, in pairs apart only in an integer width.
 : SN-O8 ( -- [ -- u8 ] ) [: 1 ;] ;
 : SN-OC ( -- [ -- cell ] ) [: 1 ;] ;
@@ -428,6 +445,16 @@ public
    \ cost is bounded, and up to 64 when it grows with the tokens before it.
    1000 STRAY-WORK {: small:n :}   8000 STRAY-WORK {: big:n :}
    big  small 24 *  < TTRUE
+   s" a definition of 8000 literals then drops checks within 6 times one of 2000" T-LABEL
+   \ Linear work grows about 4 times at four times the width; work that grows with
+   \ the cells or tokens before each step grows about 16 times.
+   2000 WIDTH-WORK {: narrow:n :}   8000 WIDTH-WORK {: wide:n :}
+   wide  narrow 6 *  < TTRUE
+   s" a literal, +, a call, dup drop and >r r> cost under 512 cells within 3 times under 16" T-LABEL
+   \ A step's cost bounded by the cells it touches stays near 1 time at 32 times
+   \ the depth; a step that walks the whole stack grows toward 32.
+   16 1000 REPEATS-WORK {: shallow:n :}   512 1000 REPEATS-WORK {: deep:n :}
+   deep  shallow 3 *  < TTRUE
    s" a body over a quotation type twice at each level checks 64 levels within 6 times 16" T-LABEL
    \ Linear work grows about 4 times at four times the levels, as a call or run pairs
    \ copies of one source without making the pair; 6 fails work that grows with their square.
