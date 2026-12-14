@@ -5313,8 +5313,10 @@ EXPORT CHECK:MK-PLACE
 : KEY-TERM-RENEWS? ( n -- bool ) {: old:n :}
    old TAG T-QUOT = IF RES-FALSE EXIT THEN
    old T-BOUND-VAR? 0= ;
-\ COPIES-N down to k: each pair it drops leaves its chain, newest first.
+\ COPIES-N down to k: each pair it drops leaves its chain, newest first. COPY-LOW
+\ is never above COPIES-N, so a call that drops none leaves it.
 : COPIES-TO ( n -- ) {: k:n :}
+   COPIES-N @ k > 0= IF EXIT THEN
    BEGIN COPIES-N @ k > WHILE
       COPIES-N @ 1 - dup COPY-OLD KEY-TERM-RENEWS? IF 1 REL-GEN +! THEN
       dup COPY-UNFILE COPIES-N !
@@ -9795,8 +9797,10 @@ TABLE-BASE ROWMAP-P   variable ROWMAP-CAP   \ a row name's slot (SIG-ROW-SLOT)
    THEN
    ROWMAP-P @ n cells + ;
 
+\ The copy pairs and the window's tail name variables TV-RESET releases, and
+\ dropping a pair reads its old term's link, so they go first.
 : NEW ( -- )
-   TV-RESET 0 FV ! 0 SPN ! 0 QEN ! 0 XEDGE-N ! 0 PTRN !  0 STLN !  0 FLOW-N !  0 FLOW-BASE !  LINKS-MOVED
+   0 COPIES-TO  0 WIN-TAIL !  TV-RESET 0 FV ! 0 SPN ! 0 QEN ! 0 XEDGE-N ! 0 PTRN !  0 STLN !  0 FLOW-N !  0 FLOW-BASE !  LINKS-MOVED
    0 PLACES-N !
    RIGID-RESET
    0 ATOMN ! 0 TERM-NAME-N ! 0 PARAMN ! 0 PARAM-SCR-N ! 0 PARG-N !
@@ -16635,7 +16639,8 @@ TABLE-BASE ELET-WAIT-P     variable ELET-WAIT-CAP   variable ELET-WAIT-N
    x ISVAR IF
       \ A signature's own variable keeps its letter though bound; any
       \ other term takes its root's.
-      x PAY  t PAY TVO@ 0=  t PAY TVS@ 0 <>  and IF t ELSE x THEN PAY TVS@  ELET-VAR EXIT
+      x PAY  t ISVAR IF t PAY TVO@ 0=  t PAY TVS@ 0 <>  and ELSE RES-FALSE THEN
+      IF t ELSE x THEN PAY TVS@  ELET-VAR EXIT
    THEN
    x TAG S-PUSH = IF
       ELET-ROW-N @
