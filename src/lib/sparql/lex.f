@@ -155,6 +155,18 @@ s" ^^" ID-OF constant K-^^
    dup DIGIT? over 65 70 BETWEEN? or
    swap 97 102 BETWEEN? or ;
 
+\ Whether every % in the text starts a %XX escape.
+: PERCENTS? ( str -- bool )
+   str> {: at size:n :}
+   size 0 ?do
+      at i + c@ 37 = if
+         i 2 + size >= if false unloop exit then
+         at i + 1+ c@ HEX?  at i + 2 + c@ HEX?  and 0= if
+            false unloop exit
+         then
+      then
+   loop true ;
+
 : HEX-VALUE ( n -- n )
    STR:HEX-DIGIT-VALUE ;
 
@@ -513,6 +525,11 @@ FILL-CLASS
    {: state close:n :}
    state SYNTAX-POSITION @ {: start:n :}
    close 1+ state SYNTAX-POSITION !
+   state SYNTAX-SOURCE @ str> drop start 1+ +
+   close start - 1- >str PERCENTS? 0= if
+      state start s" an IRI reference"
+         s" write % as %25 or follow it with two hex digits" REJECT-SPAN
+   then
    state T-IRI start TOKEN! ;
 
 \ Past the digits at the position; the byte after them, -1 at the end.

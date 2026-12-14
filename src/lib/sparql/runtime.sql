@@ -671,6 +671,8 @@ END $$;
 
 -- RFC 3986 section 5.2, including dot segments, query and fragment merging.
 -- An existing IRI is unchanged; string arguments use the query's base. A
+-- string is no IRI, NULL, when it holds a byte no IRIREF holds, a % that
+-- starts no %XX, or no scheme and a colon first (RFC 3986 section 4.2). A
 -- resolved IRI has at most the reference's and the base's bytes and one; it is
 -- built, then raises SQLSTATE 54000 once it passes its share of the byte limit.
 CREATE FUNCTION sparql.iri(bytes bigint,term jsonb,base text) RETURNS jsonb
@@ -682,7 +684,8 @@ DECLARE a jsonb:=sparql.normalize(term); value text:=a->>'value'; r text[]; b te
 BEGIN
     IF a->>'type'='uri' THEN RETURN a; END IF;
     IF a->>'type' IS DISTINCT FROM 'literal' OR a ? 'datatype' OR a ? 'xml:lang'
-       OR value ~ '[[:cntrl:] <>"{}|^`\\]' OR value ~ '%($|[^0-9A-Fa-f]|[0-9A-Fa-f]($|[^0-9A-Fa-f]))' THEN RETURN NULL; END IF;
+       OR value ~ '[\u0001-\u0020<>"{}|^`\\]' OR left(value,1)=':'
+       OR value ~ '%($|[^0-9A-Fa-f]|[0-9A-Fa-f]($|[^0-9A-Fa-f]))' THEN RETURN NULL; END IF;
     r:=regexp_match(value,pattern); b:=regexp_match(base,pattern);
     scheme:=coalesce(r[1],b[1]);
     IF scheme IS NULL OR scheme !~ '^[A-Za-z][A-Za-z0-9+.-]*:$' THEN RETURN NULL; END IF;

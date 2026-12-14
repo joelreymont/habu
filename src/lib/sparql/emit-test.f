@@ -12533,6 +12533,8 @@ require src/lib/sparql-term.f
 require src/lib/property.f
 require src/lib/utf8-scalar.f
 require src/lib/test/eval.f
+require src/lib/string-option.f
+require test/sparql/iri-cases.f
 
 package SPARQL-EMIT-TEST
 
@@ -13339,73 +13341,75 @@ VIEW-INSTALL
    {: q:^ al:^ ref:str :}
    q ref al SPARQL:RESOLVE-IRI TFALSE drop ;
 
-\ RFC 3986 section 5.4's references, normal then abnormal, against the
-\ query's BASE http://a/b/c/d;p?q, as runtime-test.sql resolves them with
-\ sparql.iri, then references IRI() rejects; the parse's arena is not
-\ touched.
-: RFC-RESOLVES ( ^SPARQL:query ^ALLOC:allocator -- )
+\ What RESOLVE-IRI answers for the reference is the case's answer.
+: CASE-RESOLVES ( str str bool ^SPARQL:query ^ALLOC:allocator -- )
+   {: ref:str want:str ok:bool q:^ al:^ :}
+   ok if q al ref want RESOLVES exit then  q al ref UNRESOLVED ;
+
+\ The cases under the query's BASE; the parse's arena is not touched.
+: BASED-RESOLVES ( ^SPARQL:query ^ALLOC:allocator -- )
    {: q:^ al:^ :}
    q SPARQL:PEAK {: was:n :}
-   q al s" eXAMPLE://a/./b/../b/%63/%7bfoo%7d#xyz" s" eXAMPLE://a/./b/../b/%63/%7bfoo%7d#xyz" RESOLVES
-   q al s" g:h" s" g:h" RESOLVES
-   q al s" g" s" http://a/b/c/g" RESOLVES
-   q al s" ./g" s" http://a/b/c/g" RESOLVES
-   q al s" g/" s" http://a/b/c/g/" RESOLVES
-   q al s" /g" s" http://a/g" RESOLVES
-   q al s" //g" s" http://g" RESOLVES
-   q al s" ?y" s" http://a/b/c/d;p?y" RESOLVES
-   q al s" g?y" s" http://a/b/c/g?y" RESOLVES
-   q al s" #s" s" http://a/b/c/d;p?q#s" RESOLVES
-   q al s" g#s" s" http://a/b/c/g#s" RESOLVES
-   q al s" g?y#s" s" http://a/b/c/g?y#s" RESOLVES
-   q al s" ;x" s" http://a/b/c/;x" RESOLVES
-   q al s" g;x" s" http://a/b/c/g;x" RESOLVES
-   q al s" g;x?y#s" s" http://a/b/c/g;x?y#s" RESOLVES
-   q al s" " s" http://a/b/c/d;p?q" RESOLVES
-   q al s" ." s" http://a/b/c/" RESOLVES
-   q al s" ./" s" http://a/b/c/" RESOLVES
-   q al s" .." s" http://a/b/" RESOLVES
-   q al s" ../" s" http://a/b/" RESOLVES
-   q al s" ../g" s" http://a/b/g" RESOLVES
-   q al s" ../.." s" http://a/" RESOLVES
-   q al s" ../../" s" http://a/" RESOLVES
-   q al s" ../../g" s" http://a/g" RESOLVES
-   q al s" ../../../g" s" http://a/g" RESOLVES
-   q al s" ../../../../g" s" http://a/g" RESOLVES
-   q al s" /./g" s" http://a/g" RESOLVES
-   q al s" /../g" s" http://a/g" RESOLVES
-   q al s" g." s" http://a/b/c/g." RESOLVES
-   q al s" .g" s" http://a/b/c/.g" RESOLVES
-   q al s" g.." s" http://a/b/c/g.." RESOLVES
-   q al s" ..g" s" http://a/b/c/..g" RESOLVES
-   q al s" ./../g" s" http://a/b/g" RESOLVES
-   q al s" ./g/." s" http://a/b/c/g/" RESOLVES
-   q al s" g/./h" s" http://a/b/c/g/h" RESOLVES
-   q al s" g/../h" s" http://a/b/c/h" RESOLVES
-   q al s" g;x=1/./y" s" http://a/b/c/g;x=1/y" RESOLVES
-   q al s" g;x=1/../y" s" http://a/b/c/y" RESOLVES
-   q al s" g?y/./x" s" http://a/b/c/g?y/./x" RESOLVES
-   q al s" g?y/../x" s" http://a/b/c/g?y/../x" RESOLVES
-   q al s" g#s/./x" s" http://a/b/c/g#s/./x" RESOLVES
-   q al s" g#s/../x" s" http://a/b/c/g#s/../x" RESOLVES
-   q al s" http:g" s" http:g" RESOLVES
-   q al s" bad space" UNRESOLVED  q al s" bad%GG" UNRESOLVED
-   q al s" bad%A" UNRESOLVED  q al s" 1a:b" UNRESOLVED
+   [: q al CASE-RESOLVES ;] IRI-CASES:BASED
    q SPARQL:PEAK was T= ;
 
-: NO-BASE-RESOLVES ( ^SPARQL:query ^ALLOC:allocator -- )
-   {: q:^ al:^ :}
-   q al s" g:h" s" g:h" RESOLVES  q al s" relative" UNRESOLVED ;
+: UNBASED-RESOLVES ( ^SPARQL:query ^ALLOC:allocator -- )
+   {: q:^ al:^ :} [: q al CASE-RESOLVES ;] IRI-CASES:UNBASED ;
+
+\ The text after BASE <base>, or alone when the base is empty.
+: BASED-TEXT ( str str ^ALLOC:allocator -- str )
+   {: base:str text:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   base STR:LEN 0<> if
+      s" BASE <" out VEC:APPEND  base out VEC:APPEND
+      s" > " out VEC:APPEND
+   then
+   text out VEC:APPEND out VEC:BYTES ;
 
 : TEST-RESOLVE ( ^ARENA:arena -- )
    {: arena:^ :}  arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
-   s" RESOLVE-IRI resolves RFC 3986's examples against the query's BASE"
-   T-LABEL
-   s" BASE <http://a/b/c/d;p?q> ASK {}" sql [: drop ;]
-   [: al RFC-RESOLVES ;] SPARQL:PARSE TTRUE
-   s" with no BASE, RESOLVE-IRI keeps an IRI with a scheme only" T-LABEL
-   s" ASK {}" sql [: drop ;] [: al NO-BASE-RESOLVES ;] SPARQL:PARSE TTRUE ;
+   s" RESOLVE-IRI answers each case of test/sparql/iri-cases.f" T-LABEL
+   IRI-CASES:RFC-BASE s" ASK {}" al BASED-TEXT sql [: drop ;]
+   [: al BASED-RESOLVES ;] SPARQL:PARSE TTRUE
+   s" ASK {}" sql [: drop ;] [: al UNBASED-RESOLVES ;] SPARQL:PARSE TTRUE ;
+
+\ The query asking for the reference written as <ref> under the base.
+: WRITTEN ( str str ^ALLOC:allocator -- str )
+   {: base:str ref:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   s" ASK { ?s ?p <" out VEC:APPEND  ref out VEC:APPEND
+   s" > }" out VEC:APPEND  base out VEC:BYTES al BASED-TEXT ;
+
+\ The view of WRITTEN's query whose IRI resolves to the text.
+: ASKED ( str ^ALLOC:allocator -- str )
+   {: iri:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   s" ASK WHERE { (?s#1 ?p#2 <" out VEC:APPEND  iri out VEC:APPEND
+   s" >) } #2" out VEC:APPEND out VEC:BYTES ;
+
+\ Whether the parser's rejection is one of a written IRI's.
+: IRI-REJECTION? ( str -- bool )
+   {: text:str :}
+   text s" expected an IRI reference," STR:CONTAINS?
+   text s" expected a character an IRI holds" STR:CONTAINS? or
+   text s" expected an absolute IRI," STR:CONTAINS? or ;
+
+\ The reference written under the base parses to the case's answer, or
+\ is rejected when the case has none.
+: CASE-PARSES ( str str bool str ^ALLOC:allocator -- )
+   {: ref:str want:str ok:bool base:str al:^ :}
+   base ref al WRITTEN {: query:str :}  query T-LABEL
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   query sql [: drop ;] [: out WALK ;] SPARQL:PARSE {: parsed:bool :}
+   ok if parsed TTRUE out VEC:BYTES want al ASKED T$= exit then
+   parsed TFALSE sql VEC:BYTES IRI-REJECTION? TTRUE ;
+
+: TEST-WRITTEN ( ^ARENA:arena -- )
+   {: arena:^ :}  arena ARENA:ALLOCATOR {: al:^ :}
+   [: IRI-CASES:RFC-BASE al CASE-PARSES ;] IRI-CASES:BASED
+   [: s" " al CASE-PARSES ;] IRI-CASES:UNBASED ;
 
 \ PARSE's answer and text when the walk rejects at the nth part of kind k.
 : REJECTING ( str n n ^ALLOC:allocator -- str bool )
@@ -14259,6 +14263,7 @@ PRINT-INSTALL
    [: TEST-TYPED-LITERAL ;] ARENA:WITH [: TEST-WIDE-SLICE ;] ARENA:WITH
    [: TEST-RECORDS ;] ARENA:WITH [: TEST-VIEW ;] ARENA:WITH
    TEST-VIEW-TYPES  [: TEST-RESOLVE ;] ARENA:WITH
+   [: TEST-WRITTEN ;] ARENA:WITH
    [: TEST-REJECT-PART ;] ARENA:WITH
    [: TEST-REJECT-PLACES ;] ARENA:WITH
    [: TEST-REPRINT ;] ARENA:WITH [: TEST-CHAINS ;] ARENA:WITH

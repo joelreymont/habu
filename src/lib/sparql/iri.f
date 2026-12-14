@@ -262,9 +262,9 @@ private
    state state SYNTAX-DECLARED-BASE @ IRI$ str> nip
       text str> nip + 1+ ;
 
-: RESOLVED$ ( ^syntax str ^iri-parts -- str )
-   {: state text:str ref :}
-   state SYNTAX-ARENA @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
+: RESOLVED$ ( ^syntax str ^iri-parts ^ALLOC:allocator -- str )
+   {: state text:str ref al:^ :}
+   al 0 [type] u8 VEC:NEW {: out :}
    out state text RESOLVED-MOST VEC:RESERVE-N
    state out ref RESOLVED+ out ref FRAGMENT+
    out 0 VEC:TRIM out VEC:BYTES ;
@@ -308,6 +308,16 @@ private
    path s" /" STR:STARTS-WITH? if start exit then
    state start DIRECTORY-KEPT ;
 
+\ Whether a colon stands before any /, ? or #, which RFC 3986 section 4.2
+\ forbids without a scheme: RESOLVE-WRITTEN rejects it, RESOLVE-TEXT too.
+: COLON-FIRST? ( str -- bool )
+   str> {: at size:n :}
+   size 0 ?do
+      at i + c@ {: byte:n :}
+      byte 58 = if true unloop exit then
+      byte 47 = byte 63 = or byte 35 = or if false unloop exit then
+   loop false ;
+
 \ The resolved IRI as a head IRI node, the bytes of it kept and the rest:
 \ no head for one with a scheme or a path RESOLVED+ changes.
 : RESOLVE-WRITTEN ( ^syntax str -- n n str )
@@ -317,12 +327,19 @@ private
    ref IRI-PARTS-SCHEME @ str> nip 0<> if
       0 0 text exit
    then
+   text COLON-FIRST? if
+      state s" an IRI reference"
+         s" start it with ./ or write its scheme" REJECT
+   then
    state SYNTAX-DECLARED-BASE @ 0= if
       state s" an absolute IRI"
          s" write the full IRI or declare BASE <...>" REJECT
    then
    state ref BASE-KEPT {: keep:n :}
-   keep 0< if 0 0 state text ref RESOLVED$ exit then
+   keep 0< if
+      state SYNTAX-ARENA @ ARENA:ALLOCATOR {: al:^ :}
+      0 0 state text ref al RESOLVED$ exit
+   then
    state SYNTAX-DECLARED-BASE @ keep text ;
 
 \ Whether the string holds only bytes an IRI may hold.
@@ -331,32 +348,11 @@ private
       text STR:DATA i + c@ SPARQL-TERM:IRI-BYTE? 0= if false unloop exit then
    loop true ;
 
-\ Whether every % in the text starts a %XX escape.
-: PERCENTS? ( str -- bool )
-   str> {: at size:n :}
-   size 0 ?do
-      at i + c@ 37 = if
-         i 2 + size >= if false unloop exit then
-         at i + 1+ c@ HEX?  at i + 2 + c@ HEX?  and 0= if
-            false unloop exit
-         then
-      then
-   loop true ;
-
-\ Whether a colon stands before any /, ? or #: in a reference without a
-\ scheme, a first segment RFC 3986 section 4.2 forbids.
-: COLON-FIRST? ( str -- bool )
-   str> {: at size:n :}
-   size 0 ?do
-      at i + c@ {: byte:n :}
-      byte 58 = if true unloop exit then
-      byte 47 = byte 63 = or byte 35 = or if false unloop exit then
-   loop false ;
-
-\ The text resolved against the declared base as RESOLVE-WRITTEN resolves
-\ a written IRI, the text itself when it has a scheme, and true; false
-\ for no IRI reference, or one without a scheme and no base. The answer
-\ and the split come from the allocator: no field of the parse is written.
+\ IRI() of the text as COMPILE's IRI() answers it, and true; false when a
+\ byte is not an IRIREF's, a % starts no %XX, or with no scheme a colon
+\ precedes the first /, ? or # or no base is declared. al gives the split
+\ record and the resolved text's buffer; a text with a scheme is answered
+\ as given. No field of the parse is written.
 : RESOLVE-TEXT ( ^syntax str ^ALLOC:allocator -- str bool )
    {: state text:str al:^ :}
    text IRI-TEXT? text PERCENTS? and 0= if s" " false exit then
@@ -366,7 +362,6 @@ private
    text COLON-FIRST? state SYNTAX-DECLARED-BASE @ 0= or if
       s" " false exit
    then
-   al 0 [type] u8 VEC:NEW {: out :}
-   state out ref RESOLVED+  out ref FRAGMENT+  out VEC:BYTES true ;
+   state text ref al RESOLVED$ true ;
 
 ;package

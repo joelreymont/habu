@@ -271,27 +271,6 @@ BEGIN
        THEN RAISE EXCEPTION 'numbers cast to string follow XPath'; END IF;
     IF sparql.cast(x || 'string',sparql.term('urn:zen:1','uri')) IS DISTINCT FROM sparql.term('urn:zen:1')
        OR sparql.cast(x || 'dateTime',sparql.term('2026-11-13T10:20:30Z')) IS DISTINCT FROM sparql.term('2026-11-13T10:20:30Z','literal',x || 'dateTime') THEN RAISE EXCEPTION 'string datetime constructors'; END IF;
-    IF sparql.iri(max_bytes,sparql.term('bad space'),'http://a/b/c/d;p?q') IS NOT NULL
-       OR sparql.iri(max_bytes,sparql.term('bad%GG'),'http://a/b/c/d;p?q') IS NOT NULL
-       OR sparql.iri(max_bytes,sparql.term('relative'),NULL) IS NOT NULL THEN RAISE EXCEPTION 'invalid IRI'; END IF;
-    -- RFC 3986 section 5.4 normal and abnormal resolution examples.
-    IF EXISTS (SELECT FROM (VALUES
-        ('eXAMPLE://a/./b/../b/%63/%7bfoo%7d#xyz','eXAMPLE://a/./b/../b/%63/%7bfoo%7d#xyz'),
-        ('g:h','g:h'),('g','http://a/b/c/g'),('./g','http://a/b/c/g'),('g/','http://a/b/c/g/'),
-        ('/g','http://a/g'),('//g','http://g'),('?y','http://a/b/c/d;p?y'),('g?y','http://a/b/c/g?y'),
-        ('#s','http://a/b/c/d;p?q#s'),('g#s','http://a/b/c/g#s'),('g?y#s','http://a/b/c/g?y#s'),
-        (';x','http://a/b/c/;x'),('g;x','http://a/b/c/g;x'),('g;x?y#s','http://a/b/c/g;x?y#s'),
-        ('','http://a/b/c/d;p?q'),('.','http://a/b/c/'),('./','http://a/b/c/'),('..','http://a/b/'),
-        ('../','http://a/b/'),('../g','http://a/b/g'),('../..','http://a/'),('../../','http://a/'),('../../g','http://a/g'),
-        ('../../../g','http://a/g'),('../../../../g','http://a/g'),('/./g','http://a/g'),('/../g','http://a/g'),
-        ('g.','http://a/b/c/g.'),('.g','http://a/b/c/.g'),('g..','http://a/b/c/g..'),('..g','http://a/b/c/..g'),
-        ('./../g','http://a/b/g'),('./g/.','http://a/b/c/g/'),('g/./h','http://a/b/c/g/h'),('g/../h','http://a/b/c/h'),
-        ('g;x=1/./y','http://a/b/c/g;x=1/y'),('g;x=1/../y','http://a/b/c/y'),
-        ('g?y/./x','http://a/b/c/g?y/./x'),('g?y/../x','http://a/b/c/g?y/../x'),
-        ('g#s/./x','http://a/b/c/g#s/./x'),('g#s/../x','http://a/b/c/g#s/../x'),('http:g','http:g')
-      ) t(reference,expected)
-       WHERE sparql.iri(max_bytes,sparql.term(reference),'http://a/b/c/d;p?q')->>'value' IS DISTINCT FROM expected)
-       THEN RAISE EXCEPTION 'IRI reference resolution'; END IF;
 END $$;
 DO $$
 DECLARE
