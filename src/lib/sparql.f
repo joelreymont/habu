@@ -24,8 +24,9 @@
 \ compiles, at the part being compiled. False from either: the
 \ query is rejected, the byte vector holds the text `L:C: expected X,
 \ found Y; FIX`, the query's line L and a caret under column C, and no
-\ quotation is run or record pushed. A description or keys text not in its
-\ format throws JSON:E-MEMBER.
+\ record is pushed; PARSE has run neither quotation unless the second
+\ rejected the query with REJECT-PART. A description or keys text not in
+\ its format throws JSON:E-MEMBER.
 \ VIEW. Inside PARSE's second quotation, QUERY-ROOT answers the query as a
 \ part and its highest variable ordinal. A part, a query-part of kind k,
 \ is a query, pattern, expression, term, path, variable, alias, order key,
@@ -242,17 +243,22 @@ ENUM path-view
 
 private
 
+\ Runs the quotation: true, or false with a rejection's text appended to
+\ sql; any other throw passes through.
+: CATCH-REJECTION ( [ -- ] ^VEC:vector<u8> -- bool )
+   {: run sql:^ :}
+   run catch {: rc:n :}
+   rc 0= if true exit then
+   rc E-QUERY <> if rc throw then
+   E-QUERY REASON:TEXT$ sql VEC:APPEND false ;
+
 : PARSE-WITH ( str ^VEC:vector<u8> [ str -- ] [ ^query -- ] ^ARENA:arena -- bool )
    {: text:str sql:^ named body arena:^ :}
    arena ARENA:ALLOCATOR [type] query ALLOC:NEW {: q:^ :}
-   [: text arena PARSE-MAPPED QUERY-MAKE q ! ;] catch
-   {: rc:n :}
-   rc 0<> if
-      rc E-QUERY <> if rc throw then
-      E-QUERY REASON:TEXT$ sql VEC:APPEND false exit
-   then
+   [: text arena PARSE-MAPPED QUERY-MAKE q ! ;] sql CATCH-REJECTION
+   0= if false exit then
    q @ QUERY-UNMAKE named TERM-NAMES
-   q body execute true ;
+   [: q body execute ;] sql CATCH-REJECTION ;
 
 \ The part or cursor at node n's field a, b, c or d; TWO-PARTS gives a's
 \ and b's.
@@ -469,11 +475,7 @@ public
       -- bool )
    {: q:^ store:^ keys:str sql:^ params :}
    q @ QUERY-UNMAKE {: state:^ :}
-   [: state store keys sql params COMPILE-IN ;] catch
-   {: rc:n :}
-   rc 0= if true exit then
-   rc E-QUERY <> if rc throw then
-   E-QUERY REASON:TEXT$ sql VEC:APPEND false ;
+   [: state store keys sql params COMPILE-IN ;] sql CATCH-REJECTION ;
 
 \ The most bytes the query's arena and its children have mapped since
 \ PARSE began; read inside PARSE's body, while the query lasts.
@@ -581,6 +583,16 @@ public
 \ it while the query lasts; the answer and one record come from al.
 : RESOLVE-IRI ( ^query str ^ALLOC:allocator -- str bool )
    {: q:^ text:str al:^ :} q @ QUERY-UNMAKE text al RESOLVE-TEXT ;
+
+\ Rejects the query at the part, as the parser rejects: called on the
+\ task running PARSE's second quotation, it makes PARSE answer false with
+\ the text `L:C: expected X, found Y; FIX`, the line and a caret under the
+\ part's place. It forks the parse's record in the parse's arena, so
+\ placing the caret writes nothing another reader of the parse reads.
+: REJECT-PART ( query-part<k> str str -- )
+   {: part expected:str fix:str :}
+   part QUERY-PART-UNMAKE {: state node:n :}
+   state SYNTAX-FORK node expected fix REJECT-NODE ;
 
 seal-package
 ;package

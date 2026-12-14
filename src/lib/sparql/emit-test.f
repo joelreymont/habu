@@ -12911,6 +12911,19 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
 \ UNDEF; a pattern, path, expression and query in SPARQL's own words,
 \ each operation in parentheses and every field of an aggregate.
 
+\ The walk rejects at the REJECT-LEFT-th part of kind REJECT-KIND, none
+\ for 0: 1 query, 2 pattern, 3 term, 4 path, 5 expression, 6 variable,
+\ 7 alias, 8 order key, 9 modifier, 10 VALUES row.
+variable REJECT-KIND
+0 REJECT-KIND !
+variable REJECT-LEFT
+
+: REJECT-AT ( SPARQL:query-part<k> n -- SPARQL:query-part<k> )
+   REJECT-KIND @ <> if exit then
+   -1 REJECT-LEFT +!  REJECT-LEFT @ 0= if
+      dup s" a part this engine runs" s" remove it" SPARQL:REJECT-PART
+   then ;
+
 : TEXT-N+ ( str n ^VEC:vector<u8> -- )
    {: t:str k:n out:^ :}
    t out VEC:APPEND  k FMT:INT$ out VEC:APPEND ;
@@ -12932,7 +12945,7 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
 
 : TERM+ ( SPARQL:query-part<SPARQL:rdf-term> ^VEC:vector<u8> -- )
    {: t out:^ :}
-   t SPARQL:RDF-TERM-VIEW MATCH SPARQL:rdf-term-view
+   t 3 REJECT-AT SPARQL:RDF-TERM-VIEW MATCH SPARQL:rdf-term-view
       iri OF out IRI+ ENDOF
       literal OF out LITERAL+ ENDOF
       var-ref OF {: k:n x:str :} s" ?" k x out NAMED+ ENDOF
@@ -12951,7 +12964,7 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
 
 : VAR+ ( SPARQL:query-part<SPARQL:var> ^VEC:vector<u8> -- )
    {: v out:^ :}
-   v SPARQL:VAR-VIEW {: k:n x:str :} s" ?" k x out NAMED+ ;
+   v 6 REJECT-AT SPARQL:VAR-VIEW {: k:n x:str :} s" ?" k x out NAMED+ ;
 
 : VARS+ ( SPARQL:cursor<SPARQL:var> ^VEC:vector<u8> -- )
    {: c out:^ :}
@@ -12966,7 +12979,7 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    c SPARQL:NEXT MATCH SPARQL:step
       end OF ENDOF
       more OF {: r rest :}
-         s"  (" out VEC:APPEND  r SPARQL:ROW-VIEW out TERMS+
+         s"  (" out VEC:APPEND  r 10 REJECT-AT SPARQL:ROW-VIEW out TERMS+
          s"  )" out VEC:APPEND  rest out RECURSE ENDOF
    ;MATCH ;
 
@@ -12995,7 +13008,7 @@ defer PATH+ ( SPARQL:query-part<SPARQL:path> ^VEC:vector<u8> -- )
 
 : PATH-OF+ ( SPARQL:query-part<SPARQL:path> ^VEC:vector<u8> -- )
    {: p out:^ :}
-   p SPARQL:PATH-VIEW MATCH SPARQL:path-view
+   p 4 REJECT-AT SPARQL:PATH-VIEW MATCH SPARQL:path-view
       iri OF out IRI+ ENDOF
       var-ref OF {: k:n x:str :} s" ?" k x out NAMED+ ENDOF
       inverse OF s" ^" out VEC:APPEND out PATH+ ENDOF
@@ -13060,7 +13073,7 @@ defer EXPRESSION+ ( SPARQL:query-part<SPARQL:expression> ^VEC:vector<u8> -- )
 
 : ORDER+ ( SPARQL:query-part<SPARQL:order> ^VEC:vector<u8> -- )
    {: k out:^ :}
-   k SPARQL:ORDER-VIEW {: e desc:bool :}
+   k 8 REJECT-AT SPARQL:ORDER-VIEW {: e desc:bool :}
    desc if s" DESC(" else s" ASC(" then out VEC:APPEND
    e out EXPRESSION+  s" )" out VEC:APPEND ;
 
@@ -13075,7 +13088,7 @@ defer EXPRESSION+ ( SPARQL:query-part<SPARQL:expression> ^VEC:vector<u8> -- )
 \ (expression AS ?name), or the expression written alone.
 : ALIAS+ ( SPARQL:query-part<SPARQL:alias> ^VEC:vector<u8> -- )
    {: a out:^ :}
-   a SPARQL:ALIAS-VIEW MATCH option
+   a 7 REJECT-AT SPARQL:ALIAS-VIEW MATCH option
       none OF out EXPRESSION+ ENDOF
       some OF {: e v :}
          s" (" out VEC:APPEND  e out EXPRESSION+  s"  AS " out VEC:APPEND
@@ -13125,7 +13138,7 @@ defer EXPRESSION+ ( SPARQL:query-part<SPARQL:expression> ^VEC:vector<u8> -- )
 
 : EXPRESSION-OF+ ( SPARQL:query-part<SPARQL:expression> ^VEC:vector<u8> -- )
    {: e out:^ :}
-   e SPARQL:EXPRESSION-VIEW MATCH SPARQL:expression-view
+   e 5 REJECT-AT SPARQL:EXPRESSION-VIEW MATCH SPARQL:expression-view
       var-ref OF {: k:n x:str :} s" ?" k x out NAMED+ ENDOF
       term OF out TERM+ ENDOF
       call OF {: x:str as :} x out VEC:APPEND  as out ARGUMENTS+ ENDOF
@@ -13148,7 +13161,7 @@ defer EXPRESSION+ ( SPARQL:query-part<SPARQL:expression> ^VEC:vector<u8> -- )
 
 : MODIFIER+ ( SPARQL:query-part<SPARQL:modifier> ^VEC:vector<u8> -- )
    {: m out:^ :}
-   m SPARQL:MODIFIER-VIEW MATCH SPARQL:modifier-view
+   m 9 REJECT-AT SPARQL:MODIFIER-VIEW MATCH SPARQL:modifier-view
       group-by OF s" GROUP BY" out VEC:APPEND  out ALIASES+ ENDOF
       having OF s" HAVING" out VEC:APPEND  out EXPRESSIONS+ ENDOF
       order-by OF s" ORDER BY " out VEC:APPEND  out ORDER+ ENDOF
@@ -13181,7 +13194,7 @@ defer EXPRESSION+ ( SPARQL:query-part<SPARQL:expression> ^VEC:vector<u8> -- )
 
 : QUERY+ ( SPARQL:query-part<SPARQL:query> ^VEC:vector<u8> -- )
    {: q out:^ :}
-   q SPARQL:QUERY-VIEW MATCH SPARQL:query-view
+   q 1 REJECT-AT SPARQL:QUERY-VIEW MATCH SPARQL:query-view
       select OF {: d:bool g:bool ns ps w ms vs :}
          s" SELECT" out VEC:APPEND  d g out FLAGS+  ns out VARS+
          s"  AS" out VEC:APPEND  ps out ALIASES+  w ms vs out BODY+ ENDOF
@@ -13192,7 +13205,7 @@ defer EXPRESSION+ ( SPARQL:query-part<SPARQL:expression> ^VEC:vector<u8> -- )
 
 : PATTERN-OF+ ( SPARQL:query-part<SPARQL:pattern> ^VEC:vector<u8> -- )
    {: p out:^ :}
-   p SPARQL:PATTERN-VIEW MATCH SPARQL:pattern-view
+   p 2 REJECT-AT SPARQL:PATTERN-VIEW MATCH SPARQL:pattern-view
       group OF
          s" {" out VEC:APPEND  out PATTERNS+  s"  }" out VEC:APPEND ENDOF
       triple OF out TRIPLE+ ENDOF
@@ -13393,6 +13406,71 @@ VIEW-INSTALL
    s" with no BASE, RESOLVE-IRI keeps an IRI with a scheme only" T-LABEL
    s" ASK {}" sql [: drop ;] [: al NO-BASE-RESOLVES ;] SPARQL:PARSE TTRUE ;
 
+\ PARSE's answer and text when the walk rejects at the nth part of kind k.
+: REJECTING ( str n n ^ALLOC:allocator -- str bool )
+   {: text:str k:n nth:n al:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   k REJECT-KIND !  nth REJECT-LEFT !
+   text sql [: drop ;] [: out WALK ;] SPARQL:PARSE
+   0 REJECT-KIND !  sql VEC:BYTES swap ;
+
+\ PARSE's text when the walk rejects at the nth part of kind k.
+: REJECTED-AT ( str n n ^ALLOC:allocator -- str ) REJECTING TFALSE ;
+
+: THROWS-THROUGH ( ^ALLOC:allocator -- )
+   {: al:^ :} al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" ASK {}" sql [: drop ;] [: drop 99 throw ;] SPARQL:PARSE drop ;
+
+: TEST-REJECT-PART ( ^ARENA:arena -- )
+   {: arena:^ :}  arena ARENA:ALLOCATOR {: al:^ :}
+   s" REJECT-PART at the query rejects at its place" T-LABEL
+   s" SELECT (?o AS ?x) WHERE { ?s <urn:p> ?o FILTER(?o > 1) BIND(2 AS ?b) VALUES ?v { 3 } } ORDER BY ?x"
+   1 1 al REJECTED-AT
+   s\" 1:1: expected a part this engine runs, found `SELECT`; remove it\n1 | SELECT (?o AS ?x) WHERE { ?s <urn:p> ?o ...\n    ^" T$=
+   s" REJECT-PART at a pattern rejects at its place" T-LABEL
+   s" SELECT (?o AS ?x) WHERE { ?s <urn:p> ?o FILTER(?o > 1) BIND(2 AS ?b) VALUES ?v { 3 } } ORDER BY ?x"
+   2 1 al REJECTED-AT
+   s\" 1:25: expected a part this engine runs, found `{`; remove it\n1 | SELECT (?o AS ?x) WHERE { ?s <urn:p> ?o FILTER(?o > 1) BIND(2 AS...\n                            ^" T$=
+   s" REJECT-PART at a term rejects at its place" T-LABEL
+   s" SELECT (?o AS ?x) WHERE { ?s <urn:p> ?o FILTER(?o > 1) BIND(2 AS ?b) VALUES ?v { 3 } } ORDER BY ?x"
+   3 1 al REJECTED-AT
+   s\" 1:27: expected a part this engine runs, found `?s`; remove it\n1 | SELECT (?o AS ?x) WHERE { ?s <urn:p> ?o FILTER(?o > 1) BIND(2 AS ?...\n                              ^" T$=
+   s" REJECT-PART at a path rejects at its place" T-LABEL
+   s" SELECT (?o AS ?x) WHERE { ?s <urn:p> ?o FILTER(?o > 1) BIND(2 AS ?b) VALUES ?v { 3 } } ORDER BY ?x"
+   4 1 al REJECTED-AT
+   s\" 1:30: expected a part this engine runs, found `<urn:p>`; remove it\n1 | SELECT (?o AS ?x) WHERE { ?s <urn:p> ?o FILTER(?o > 1) BIND(2 AS ?b) ...\n                                 ^" T$=
+   s" REJECT-PART at an expression rejects at its place" T-LABEL
+   s" SELECT (?o AS ?x) WHERE { ?s <urn:p> ?o FILTER(?o > 1) BIND(2 AS ?b) VALUES ?v { 3 } } ORDER BY ?x"
+   5 1 al REJECTED-AT
+   s\" 1:9: expected a part this engine runs, found `?o`; remove it\n1 | SELECT (?o AS ?x) WHERE { ?s <urn:p> ?o FILTER(?...\n            ^" T$=
+   s" REJECT-PART at a variable rejects at its place" T-LABEL
+   s" SELECT (?o AS ?x) WHERE { ?s <urn:p> ?o FILTER(?o > 1) BIND(2 AS ?b) VALUES ?v { 3 } } ORDER BY ?x"
+   6 1 al REJECTED-AT
+   s\" 1:15: expected a part this engine runs, found `?x`; remove it\n1 | SELECT (?o AS ?x) WHERE { ?s <urn:p> ?o FILTER(?o > 1)...\n                  ^" T$=
+   s" REJECT-PART at an alias rejects at its place" T-LABEL
+   s" SELECT (?o AS ?x) WHERE { ?s <urn:p> ?o FILTER(?o > 1) BIND(2 AS ?b) VALUES ?v { 3 } } ORDER BY ?x"
+   7 1 al REJECTED-AT
+   s\" 1:8: expected a part this engine runs, found `(`; remove it\n1 | SELECT (?o AS ?x) WHERE { ?s <urn:p> ?o FILTER(...\n           ^" T$=
+   s" REJECT-PART at an order key rejects at its place" T-LABEL
+   s" SELECT (?o AS ?x) WHERE { ?s <urn:p> ?o FILTER(?o > 1) BIND(2 AS ?b) VALUES ?v { 3 } } ORDER BY ?x"
+   8 1 al REJECTED-AT
+   s\" 1:97: expected a part this engine runs, found `?x`; remove it\n1 | ...IND(2 AS ?b) VALUES ?v { 3 } } ORDER BY ?x\n                                               ^" T$=
+   s" REJECT-PART at a modifier rejects at its place" T-LABEL
+   s" SELECT (?o AS ?x) WHERE { ?s <urn:p> ?o FILTER(?o > 1) BIND(2 AS ?b) VALUES ?v { 3 } } ORDER BY ?x"
+   9 1 al REJECTED-AT
+   s\" 1:97: expected a part this engine runs, found `?x`; remove it\n1 | ...IND(2 AS ?b) VALUES ?v { 3 } } ORDER BY ?x\n                                               ^" T$=
+   s" REJECT-PART at a GROUP BY rejects at GROUP" T-LABEL
+   s" SELECT ?s WHERE { ?s ?p ?o } GROUP BY ?s HAVING (COUNT(?o) > 1)"
+   9 1 al REJECTED-AT
+   s\" 1:30: expected a part this engine runs, found `GROUP`; remove it\n1 | SELECT ?s WHERE { ?s ?p ?o } GROUP BY ?s HAVING (COUNT(?o) > 1)\n                                 ^" T$=
+   s" REJECT-PART at a HAVING rejects at HAVING" T-LABEL
+   s" SELECT ?s WHERE { ?s ?p ?o } GROUP BY ?s HAVING (COUNT(?o) > 1)"
+   9 2 al REJECTED-AT
+   s\" 1:42: expected a part this engine runs, found `HAVING`; remove it\n1 | SELECT ?s WHERE { ?s ?p ?o } GROUP BY ?s HAVING (COUNT(?o) > 1)\n                                             ^" T$=
+   s" a throw from PARSE's second quotation passes through" T-LABEL
+   [: al THROWS-THROUGH ;] catch 99 T= ;
+
 \ Compiles the query on the store and keys text into a and b, each
 \ parameter onto pa and pb, walking it between where walk says.
 : TWICE ( ^SPARQL:query ^SPARQL:store str bool ^VEC:vector<u8>
@@ -13447,6 +13525,7 @@ VIEW-INSTALL
    [: TEST-TYPED-LITERAL ;] ARENA:WITH [: TEST-WIDE-SLICE ;] ARENA:WITH
    [: TEST-RECORDS ;] ARENA:WITH [: TEST-VIEW ;] ARENA:WITH
    TEST-VIEW-TYPES  [: TEST-RESOLVE ;] ARENA:WITH
+   [: TEST-REJECT-PART ;] ARENA:WITH
    TEST-LITERAL-PROPERTY ;
 
 TEST-API
