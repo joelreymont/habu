@@ -415,4 +415,13 @@ against master's 3.92 ms, both on CPU 9, timed 6.8 against 3.9 ms unpinned.
 Pin both sides to one core with `taskset -c 9`. Where instructions cannot be
 counted (`perf stat` needs kernel.perf_event_paranoid below 4) or the host
 is loaded, compare TIME:THREAD-CPU-NS (src/lib/time-cpu.f), which leaves
-out time preempted.
+out time preempted. The two core types count on two PMUs, `armv8_pmuv3_1`
+for the X925 cores and `armv8_pmuv3_0` for the A725 ones: pin to one type
+and name its PMU, or a count covers only part of the run.
+
+A word's cost per call comes from exact counts (a counter build, or
+single-stepping it under gdb), never from its sampled share of
+`instructions:u` times the total divided by its calls: a sample lands on the
+instruction after a load that misses cache, so a word that misses looks
+dearer than it is. SYM-FIND-IN sampled as 285 instructions a call and counts
+71.8 when stepped; its samples sat just after its bucket load.
