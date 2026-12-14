@@ -1070,8 +1070,8 @@ variable TV-CAP   TV-CAP scratch-cell-mark   0 TV-CAP !
 \ TVK-RAW marks a var minted by a raw storage definer
 \ (here , create variable) or by a constant whose value's type is unknown: it
 \ admits only a plain scalar and never absorbs a nominal atom, arity-0 family,
-\ layout or nominal-bearing pointer. TVK is zeroed (TVK-ANY) on grow, reset and
-\ trial rollback; stored effect records (EN.B on var nodes) keep it in an image.
+\ layout or nominal-bearing pointer. TVK starts at TVK-ANY (zero) when FRESH mints
+\ the var; stored effect records (EN.B on var nodes) keep it in an image.
 TABLE-BASE TVT-P     TABLE-BASE RVT-P
 TABLE-BASE VRC-TV-P  TABLE-BASE VRC-RV-P   TABLE-BASE VRI-TV-P  TABLE-BASE VRI-RV-P
 TABLE-BASE EC-TV-P   TABLE-BASE EC-RV-P    TABLE-BASE EI-TV-P   TABLE-BASE EI-RV-P
@@ -1970,9 +1970,19 @@ variable TCMP                            \ path-compression walk cursor
 variable FV   0 FV !   \ the next var id FRESH hands out
 
 
+\ An id at or above FV keeps the cells its last var left until FRESH mints it
+\ again: nothing may read one.
+: TV-MINT ( n -- ) cells {: off:n :}
+   0 off TVT-P @ + !      0 off RVT-P @ + !
+   0 off TVK-P @ + !      0 off NSCOPE-P @ + !
+   0 off NLINEAR-P @ + !  0 off TVP-P @ + !
+   0 off TVO-P @ + !      0 off TVI-P @ + !
+   0 off TVS-P @ + !      0 off TVT-AT-P @ + !
+   0 off TVL-P @ + !      0 off RVL-P @ + ! ;
+
 : FRESH ( -- n )
    FV @ 1 + TV-ENSURE
-   FV @ dup 1 + FV ! ;
+   FV @ dup TV-MINT  dup 1 + FV ! ;
 
 \ Control-effect flags are append-only and later-wins. CTL-DEAD: a call has no
 \ normal continuation. CTL-THROW: a call may reach a catchable throw edge.
@@ -4293,6 +4303,7 @@ variable MOVE-TRY
 create FO-BOOT FO-INIT-CAP cells allot
 PERSISTED-TABLE-BASE FO-P
 variable FO-CAP
+variable FO-HI   \ one past the highest cell FO-MATCH? set since FO-RESET
 FO-BOOT FO-P !  FO-INIT-CAP FO-CAP !
 
 : FO-ENSURE ( n -- ) {: need:n :}
@@ -4302,18 +4313,18 @@ FO-BOOT FO-P !  FO-INIT-CAP FO-CAP !
    cap FO-CAP ! ;
 
 : FO-RESET ( -- )
-   FO-P @ 0 FO-CAP @ ARENA-CELLS-ZERO ;
+   FO-P @ 0 FO-HI @ ARENA-CELLS-ZERO  0 FO-HI ! ;
 
 : FO-MATCH? ( n n -- bool )
    {: id:n idx:n :}
    idx cells FO-P @ + @ {: prior:n :}
    prior 0= 0= IF prior id = EXIT THEN
    0 0= 0=
-   FO-CAP @ 0 ?do
+   FO-HI @ 0 ?do
       i cells FO-P @ + @ id = or
    loop
    IF 0 0= 0= EXIT THEN
-   id idx cells FO-P @ + !
+   id idx cells FO-P @ + !  idx 1 + FO-HI @ max FO-HI !
    0 0= ;
 
 $2000 constant TWALK-MAX-DEPTH
@@ -9702,20 +9713,6 @@ U-DRAIN-INSTALL
    UK-EXACT UNIFY-KIND ! ;
 
 
-\ Every var id comes from FRESH, so only cells 0..FV-1 can be bound since
-\ the previous reset.
-: TV-CLEAR-FROM ( n -- ) {: from:n :}
-   FV @ {: to:n :}
-   from to >= IF EXIT THEN
-   TVT from to ARENA-CELLS-ZERO      RVT from to ARENA-CELLS-ZERO
-   TVK from to ARENA-CELLS-ZERO      NSCOPE from to ARENA-CELLS-ZERO
-   NLINEAR from to ARENA-CELLS-ZERO  TVP from to ARENA-CELLS-ZERO
-   TVO from to ARENA-CELLS-ZERO      TVI from to ARENA-CELLS-ZERO
-   TVS from to ARENA-CELLS-ZERO      TVT-AT from to ARENA-CELLS-ZERO
-   TVL from to ARENA-CELLS-ZERO      RVL from to ARENA-CELLS-ZERO ;
-
-
-: TV-RESET ( -- ) 0 TV-CLEAR-FROM ;
 \ THDEDGES/THREDGES: the throw edges of the body being checked, on each stack,
 \ whose masks AND to its intact mask. THSET counts those edges, and LOOP-EDGES is its
 \ value where the body's outermost open loop began, -1 outside any loop.
@@ -9797,10 +9794,10 @@ TABLE-BASE ROWMAP-P   variable ROWMAP-CAP   \ a row name's slot (SIG-ROW-SLOT)
    THEN
    ROWMAP-P @ n cells + ;
 
-\ The copy pairs and the window's tail name variables TV-RESET releases, and
+\ The copy pairs and the window's tail name variables resetting FV releases, and
 \ dropping a pair reads its old term's link, so they go first.
 : NEW ( -- )
-   0 COPIES-TO  0 WIN-TAIL !  TV-RESET 0 FV ! 0 SPN ! 0 QEN ! 0 XEDGE-N ! 0 PTRN !  0 STLN !  0 FLOW-N !  0 FLOW-BASE !  LINKS-MOVED
+   0 COPIES-TO  0 WIN-TAIL !  0 FV ! 0 SPN ! 0 QEN ! 0 XEDGE-N ! 0 PTRN !  0 STLN !  0 FLOW-N !  0 FLOW-BASE !  LINKS-MOVED
    0 PLACES-N !
    RIGID-RESET
    0 ATOMN ! 0 TERM-NAME-N ! 0 PARAMN ! 0 PARAM-SCR-N ! 0 PARG-N !
@@ -10366,6 +10363,7 @@ TAIL-CAPTURE-DEFAULT
 create SG-ROWS 26 cells allot
 create SG-ROWS-LET 26 cells allot
 variable SG-ROWS-N
+variable SG-ROWS-HI   \ the most SG-ROWS-N reached since SG-ROWS-RESET: no cell above it is set
 variable SG-ROWS-PUBLISH
 
 \ One pairing of COVER-WALK: one value off each side, whatever its width on the
@@ -13500,9 +13498,9 @@ variable SQUOT-N   0 SQUOT-N !
 : SQUOT@ ( n -- n ) 1 - cells SQUOT-P @ + @ ;
 
 : SG-ROWS-RESET ( -- )
-   SG-ROWS 0 26 ARENA-CELLS-ZERO
-   SG-ROWS-LET 0 26 ARENA-CELLS-ZERO
-   0 SG-ROWS-N !  0 SG-ROWS-PUBLISH ! ;
+   SG-ROWS 0 SG-ROWS-HI @ ARENA-CELLS-ZERO
+   SG-ROWS-LET 0 SG-ROWS-HI @ ARENA-CELLS-ZERO
+   0 SG-ROWS-HI !  0 SG-ROWS-N !  0 SG-ROWS-PUBLISH ! ;
 
 \ Appends the row letters minted at or past FLOOR: a quotation literal's own
 \ sit above the definition's.
@@ -13511,7 +13509,7 @@ variable SQUOT-N   0 SQUOT-N !
       i ROWMAP-SLOT @ dup UNBOUND <>  over floor >=  and IF
          MK-ROW SG-ROWS-N @ cells SG-ROWS + !
          i 65 + SG-ROWS-N @ cells SG-ROWS-LET + !
-         1 SG-ROWS-N +!
+         1 SG-ROWS-N +!  SG-ROWS-N @ SG-ROWS-HI @ max SG-ROWS-HI !
       ELSE drop THEN
    loop ;
 
@@ -26209,7 +26207,6 @@ variable TCLOSE  variable TBEST  variable TREACH
    \ a pin the trial made goes with its rows
    SV-PIN @ 0= IF UNPIN ELSE SV-PIN @ 1 - PIN-AT THEN  SV-PIN-FAIL @ PIN-FAIL-N !
    SV-PIN-FROM @ PIN-FAIL-FROM !
-   SV-FV @ TV-CLEAR-FROM         \ new-var backstop (cells never bound via TV!/RV!)
    SV-FV @ FV !
    SV-SPN @ SPN !  SV-PFN @ CATCH-PF-N !  SV-FACTS @ FACTS !
    SV-QEN @ QEN !  SV-XEDGE-N @ XEDGE-N !  SV-PTRN @ PTRN !  SV-STLN @ STLN !  LINKS-MOVED

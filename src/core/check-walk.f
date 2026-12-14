@@ -3737,7 +3737,6 @@ variable TG-MEMBERS   variable TG-TWINS
    NEW-WALK ;
 
 : TOP-RELEASE ( -- )
-   TG-FV @ TV-CLEAR-FROM
    TG-FV @ FV !  TG-SPN @ SPN !  TG-QEN @ QEN !  TG-PTRN @ PTRN !  TG-STLN @ STLN !  LINKS-MOVED
    TG-XEDGE-N @ XEDGE-N !
    TG-ATOMN @ ATOMN !  TG-TERM-NAME @ TERM-NAME-N !  TG-PARAMN @ PARAMN !  TG-PSCR @ PARAM-SCR-N !  TG-PARG @ PARG-N !
@@ -4214,7 +4213,7 @@ SCRATCH{
 create GUEST-SAVED GUEST-CAP cells allot
 GUEST-PTRS-CAP ADDRESS-SLOTS GUEST-SAVED-PTRS
 variable GUEST-OPEN
-variable GUEST-TRAIL   \ the trail's height: READ-LEAVE drops the entries above it with their ids
+variable GUEST-TRAIL   \ the trail's height: READ-LEAVE drops the entries above it without undoing them
 variable GUEST-MEMBERS   \ the member rows' count: READ-LEAVE drops those the read kept
 variable GUEST-TWINS    \ the twins entries' count: READ-LEAVE drops those the read made
 PTR-TABLE-BASE GUEST-FAM-A-P
@@ -4243,7 +4242,6 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    LOOP
    k cnt + ;
 
-\ The term pools' counters, FV first: READ-LEAVE clears the variables above it.
 : GUEST-POOLS ( n bool -- n ) {: save:bool :}
    FV save GUEST-CELL  SPN save GUEST-CELL  QEN save GUEST-CELL  PTRN save GUEST-CELL
    STLN save GUEST-CELL  ATOMN save GUEST-CELL  TERM-NAME-N save GUEST-CELL
@@ -4309,7 +4307,7 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
 \ check's scratch: the drop of the host's signature cache (SIG-EFF-DROP) stops
 \ above them, and the cache record stays, unnamed.
 : READ-LEAVE ( -- )
-   GUEST-SAVED @ TV-CLEAR-FROM  GUEST-TRAIL @ TRAIL-DROP  GUEST-MEMBERS @ MEMBERS-CUT  GUEST-TWINS @ TWINS-CUT
+   GUEST-TRAIL @ TRAIL-DROP  GUEST-MEMBERS @ MEMBERS-CUT  GUEST-TWINS @ TWINS-CUT
    LINKS-MOVED
    RES-FALSE GUEST-KEEP  0 GUEST-OPEN !
    RECEFF-ON? IF UEND @ RECEFF-UEND ! THEN ;
