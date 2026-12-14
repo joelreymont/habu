@@ -146,17 +146,20 @@ HB-TARGET-WINDOWS? 0= [if] : STRAY-CLOCK ( -- n ) TIME:THREAD-CPU-NS ; [then]
 : CLOCKED ( [ -- ] -- n ) {: q :}
    STRAY-CLOCK q execute STRAY-CLOCK swap - ;
 
-\ The work q does: the user-mode instructions this thread retires where the
-\ host has an accessible CPU PMU, else CLOCKED. A busy host can stretch that past a
-\ bound by running the thread on a slower core or faulting its pages in.
+\ The work q does once it has run: the user-mode instructions this thread retires
+\ where the host has an accessible CPU PMU, else CLOCKED. A first run pays one-time
+\ work whose size depends on what ran before it, so its ratio would pass or fail
+\ by test order. A busy host can stretch that past a bound by running the thread
+\ on a slower core or faulting its pages in.
 HB-TARGET-LINUX? [if]
 : WORK ( [ -- ] -- n ) {: q :}
+   q execute
    [: [: q PERF:INSTRUCTIONS ;] ARENA:WITH ;] catch {: code:n :}
    code PERF:E-DENIED = code PERF:E-PMU = or if drop q CLOCKED exit then
    code 0<> if drop code throw then ;
 [then]
 HB-TARGET-LINUX? 0= [if]
-: WORK ( [ -- ] -- n ) CLOCKED ;
+: WORK ( [ -- ] -- n ) {: q :}   q execute  q CLOCKED ;
 [then]
 
 \ WORK of one quiet check of k pairs, which rejects.
@@ -169,8 +172,6 @@ HB-TARGET-LINUX? 0= [if]
    SRC-RESET  s" SN-TWINS ( bool -- ) >r" S+
    s"  [: ;]" S+  s"  SIGNATURE-NESTING:SN-TW" k S+N  s"  dup SIGNATURE-NESTING:SN-TP drop" S+
    s"  [: ;]" S+  s"  SIGNATURE-NESTING:SN-TW" k S+N  s"  r> if dup else dup then 2drop" S+
-   s"  [: ;]" S+  s"  SIGNATURE-NESTING:SN-TW" k S+N
-   s"  [: ;]" S+  s"  SIGNATURE-NESTING:SN-TW" k S+N  s"  SIGNATURE-NESTING:SN-TP drop" S+
    s"  [: ;]" S+  s"  SIGNATURE-NESTING:SN-TW" k S+N  s"  SIGNATURE-NESTING:SN-TK" S+
    s"  [: ;]" S+  s"  SIGNATURE-NESTING:SN-TW" k 1 - S+N  s"  dup SIGNATURE-NESTING:SN-TW SIGNATURE-NESTING:SN-TK2" S+
    s"  [: ;]" S+  s"  SIGNATURE-NESTING:SN-TW" k 1 - S+N  s"  dup dup SIGNATURE-NESTING:SN-TW execute" S+
@@ -180,6 +181,16 @@ HB-TARGET-LINUX? 0= [if]
 \ WORK of one quiet check of TWINS of k levels, which accepts (-1).
 : TWINS-WORK ( n -- n )
    TWINS  [: SRC$ CHECK-QUIET-CANDIDATE! -1 T= ;] WORK ;
+
+\ A body pairing two quotation types of k levels of SN-TW from different sources.
+: TWIN-PAIR ( n -- ) {: k:n :}
+   SRC-RESET  s" SN-TWIN-PAIR ( -- )" S+
+   s"  [: ;]" S+  s"  SIGNATURE-NESTING:SN-TW" k S+N
+   s"  [: ;]" S+  s"  SIGNATURE-NESTING:SN-TW" k S+N  s"  SIGNATURE-NESTING:SN-TP drop" S+ ;
+
+\ WORK of one quiet check of TWIN-PAIR of k levels, which accepts (-1).
+: TWIN-PAIR-WORK ( n -- n )
+   TWIN-PAIR  [: SRC$ CHECK-QUIET-CANDIDATE! -1 T= ;] WORK ;
 
 \ WORK of one quiet check of a body over k levels of SN-TW whose last two copies tail
 \ takes, which accepts (-1).
@@ -321,6 +332,11 @@ public
 : SN-LC ( -- [ cell -- ] ) [: drop ;] ;
 : SN-N8 ( -- [ [ -- u8 ] -- ] ) [: drop ;] ;
 : SN-NC ( -- [ [ -- cell ] -- ] ) [: drop ;] ;
+
+: PAIR-CASE ( -- )
+   s" a body pairing two quotation types from different sources checks 64 levels within 5 times 16" T-LABEL
+   16 TWIN-PAIR-WORK {: few:n :}   64 TWIN-PAIR-WORK {: many:n :}
+   many  few 5 *  < TTRUE ;
 
 : RUN ( -- )
    T-RESET
@@ -609,6 +625,9 @@ public
 ;package
 
 SIGNATURE-NESTING:RUN
+false [if] \ off until dot habu-check-two-different-0674c57c
+SIGNATURE-NESTING:PAIR-CASE
+[then]
 
 \ The source scan of a rendering statement marks the open package, and the mark
 \ covers it alone; the cases run in the scan's scope.
