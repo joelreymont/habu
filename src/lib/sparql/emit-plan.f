@@ -371,10 +371,6 @@ STRUCTURE branches DERIVE addr
    \ Whether the fold found the union of groups row-free, in no walk's
    \ steps and with no given end: ONCE? reads it where it is written.
    FIELD once bool
-   \ Whether a level it may be pulled up through tests, where it was made.
-   FIELD screened bool
-   \ The last level it may be pulled up through, which its screen marks.
-   FIELD level u32
    FIELD screen n  \ its union's record in the plan's screens, else -1
 ;STRUCTURE
 
@@ -761,8 +757,8 @@ STRUCTURE level DERIVE addr
    FIELD marker n  \ a group level's marker once walked, else UNKNOWN-MARKER
    \ An EXISTS call's: the fact bits its call was judged by, else 0.
    FIELD facts n
-   \ Whether its group holds a MINUS or an EXISTS call; the statement's is never
-   \ marked: a SubPlan copied into each arm there doubles once, not per level.
+   \ A MINUS level's: whether its group holds a MINUS or an EXISTS call, where
+   \ a union at the level may be screened.
    FIELD tested bool
 ;STRUCTURE
 

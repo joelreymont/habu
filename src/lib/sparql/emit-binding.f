@@ -378,33 +378,14 @@ private
    al [type] relation ALLOC:NEW {: r:^ :}
    from where bs r INIT-RELATION r ;
 
-\ The last of the innermost level not a group's and, below each select level,
-\ the next not a group's, where one of them is tested; else -1.
-: SCREEN-LEVEL ( ^plan -- n )
-   {: plan :}
-   plan PLAN-LEVELS @ {: ls:^ :}
-   plan MARKER {: k:n :}
-   k 0< if -1 exit then
-   false k begin
-      {: tested:bool at:n :}
-      ls at VEC:AT {: l:^ :}
-      tested l LEVEL-TESTED @ or {: any:bool :}
-      l LEVEL-KIND @ EDGE-SELECT EDGE-EQ if ls at MARK-BELOW nip
-      else -1 then {: next:n :}
-      next 0< if any if at else -1 then exit then
-      any next
-   again ;
-
 \ Branches in al of the source.
-: NEW-BRANCHES ( ^plan ^ALLOC:allocator branch-source<relation,item>
+: NEW-BRANCHES ( ^ALLOC:allocator branch-source<relation,item>
       -- ^branches )
-   {: plan al:^ src :}
+   {: al:^ src :}
    al [type] branches ALLOC:NEW {: b:^ :}
    src b BRANCHES-SOURCE ! NULLABLE:NONE b BRANCHES-COLUMNS !
    NULLABLE:NONE b BRANCHES-JOINED ! NULLABLE:NONE b BRANCHES-MEETS !
-   false b BRANCHES-ONCE !  plan SCREEN-LEVEL {: k:n :}
-   k 0< 0= b BRANCHES-SCREENED !  k 0 max >U32 b BRANCHES-LEVEL !
-   -1 b BRANCHES-SCREEN !  b ;
+   false b BRANCHES-ONCE !  -1 b BRANCHES-SCREEN !  b ;
 
 : RELATION-OF ( ^plan ^rel ^clause ^VEC:vector<binding>
       -- ^relation )

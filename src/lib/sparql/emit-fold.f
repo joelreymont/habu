@@ -3764,7 +3764,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan it +UNION-READS
    plan AL 0 [type] probe VEC:NEW NULLABLE:SOME it ITEM-PROBES !
    plan it BRANCHES-READ? if
-      plan plan AL it BRANCH-SOURCE-ITEM NEW-BRANCHES
+      plan AL it BRANCH-SOURCE-ITEM NEW-BRANCHES
       NULLABLE:SOME it ITEM-BRANCHES !
    then
    plan AL 0 BINDINGS-IN {: cols:^ :} cols NULLABLE:SOME it ITEM-UNION-COLUMNS !
@@ -5625,7 +5625,6 @@ STRUCTURE split DERIVE addr
    a REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
    plan edge call NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    facts plan TOP-LEVEL LEVEL-FACTS !
-   plan TREE group TESTS? plan TOP-LEVEL LEVEL-TESTED !
    copy if
       plan plan group NULLABLE:NONE FILTERED-GROUP
       over RELATION-EMPTY? if drop nip a

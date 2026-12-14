@@ -1277,7 +1277,7 @@ STRUCTURE grouping DERIVE addr
    b BRANCHES-SOURCE @ MATCH branch-source
       kept OF drop b ENDOF
       item OF
-         drop plan ts TEXTS-AL @ plan b ts true BRANCHES-OF BRANCH-SOURCE-KEPT
+         drop ts TEXTS-AL @ plan b ts true BRANCHES-OF BRANCH-SOURCE-KEPT
          NEW-BRANCHES
       ENDOF
    ;MATCH
@@ -1317,7 +1317,7 @@ STRUCTURE grouping DERIVE addr
    plan query r LOOKUP-WHOLE? if
       plan AL 0 [type] relation VEC:NEW {: bs:^ :}
       plan bs r +RELATION
-      plan query r plan plan AL bs BRANCH-SOURCE-KEPT NEW-BRANCHES NULL-PTR
+      plan query r plan AL bs BRANCH-SOURCE-KEPT NEW-BRANCHES NULL-PTR
       COMBINED
       exit
    then

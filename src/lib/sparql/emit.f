@@ -517,7 +517,6 @@ private
    plan AL 0 [type] aggregate-call VEC:NEW plan PLAN-AGGREGATES !
    1 plan PLAN-SERIAL +! plan PLAN-SERIAL @ plan PLAN-FRAME !
    plan EDGE-SELECT query NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
-   plan TREE query TESTS? plan TOP-LEVEL LEVEL-TESTED !
    plan query plan query SOLUTIONS outer NULLABLE:NONE plan query NAMES false
       SELECTED drop {: t:^ cols:^ tables:n entire:bool :}
    plan TREE query SLICED? if plan t cols SLICE-TABLE else t then {: table:^ :}

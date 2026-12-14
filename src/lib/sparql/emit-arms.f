@@ -958,7 +958,7 @@ ENUM last-union
    plan AL 0 [type] relation VEC:NEW {: bs:^ :}
    plan it ITEM-TABLE @ where now RELATION-OF {: b:^ :}
    it ITEM-TABLES @ 1 max b +TABLES plan bs b +RELATION
-   plan plan AL bs BRANCH-SOURCE-KEPT NEW-BRANCHES
+   plan AL bs BRANCH-SOURCE-KEPT NEW-BRANCHES
    dup NULLABLE:SOME it ITEM-BRANCHES !
    now ;
 
