@@ -5472,8 +5472,18 @@ HB-TARGET-LINUX? 0= [if]
    1 s" code" s" E-UNDEFINED" FIELD=  1 s" Q" 5 12 140 141 AT
    s" E-MISMATCH" s" :3:48" 70 LOADED-AT ;
 
-\ An immediate calling a word whose body the check deferred: the walk saw no fact of it, so every
-\ reader admits it.
+\ Record K of the check: the immediate TOK at LINE:COL (BS BE), whose body the
+\ check left at a token, so it may define words.
+: OPAQUE-IMM ( n str n n n n -- ) {: k:n tok:str line:n col:n bs:n be:n :}
+   k s" code" s" E-UNMODELED-IMMEDIATE" FIELD=
+   k tok line col bs be AT
+   SB-RESET s" `" SB-APPEND tok SB-APPEND
+   s" ` runs while the definition compiles and may define words or add to a definition" SB-APPEND
+   k s" message" SB$ FIELD=
+   k s" help" s" write those tokens in the definition, or build the word with `define-word`" FIELD= ;
+
+\ An immediate calling a word whose body the check deferred: its unseen part may
+\ define words, so the check rejects it; the load sees Q made and passes.
 : TEST-IMM-CALLS-DEFERRED ( -- )
    s" an immediate calling a word whose body the check deferred" T-LABEL
    SB-RESET
@@ -5484,9 +5494,26 @@ HB-TARGET-LINUX? 0= [if]
    s" : P ( -- ) S ;" SB-APPEND LF+
    s" P" SB-APPEND LF+
    s" imm-dq-call.f" FIXTURE!
-   s" " 0 CHECK-EXIT  GJA-LINE# @ 0 T=
-   s" --verify-only" 0 CHECK-EXIT  GJA-LINE# @ 2 T=
+   s" " 70 CHECK-EXIT  GJA-LINE# @ 1 T=  0 s" S" 5 12 114 115 OPAQUE-IMM
+   s" --verify-only" 70 CHECK-EXIT  GJA-LINE# @ 3 T=  2 s" S" 5 12 114 115 OPAQUE-IMM
    s" " 0 LOADED ;
+
+\ An immediate calling MADE, which a top-level `evaluate` defines to redefine W:
+\ the check cannot see MADE's body, so it rejects IMMX rather than certify USER
+\ against the W the run replaces.
+: TEST-IMM-OPAQUE ( -- )
+   s" an immediate whose body the check cannot follow" T-LABEL
+   SB-RESET
+   s" : W ( -- n ) 1 ;" SB-APPEND LF+
+   s\" : W2SRC ( -- str ) s\" : W ( -- n n ) 2 3 ;\" ;" SB-APPEND LF+
+   s\" s\" : MADE ( -- ) W2SRC evaluate-closed ;\" evaluate" SB-APPEND LF+
+   s" : IMMX ( -- ) MADE ; immediate" SB-APPEND LF+
+   s" : USER ( -- n ) IMMX W ;" SB-APPEND LF+
+   s" USER . . cr" SB-APPEND LF+
+   s" imm-opaque.f" FIXTURE!
+   s" " 70 CHECK-EXIT  GJA-LINE# @ 1 T=  0 s" IMMX" 5 17 161 165 OPAQUE-IMM
+   s" --verify-only" 70 CHECK-EXIT  GJA-LINE# @ 3 T=  2 s" IMMX" 5 17 161 165 OPAQUE-IMM
+   s" E-UNMODELED-IMMEDIATE" s" :5:17" 70 LOADED-AT ;
 
 \ The check with FLAG gives one record, the immediate `V` at 2:14, which may
 \ move the source root.
@@ -7098,6 +7125,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-IMM-CLAUSE
    TEST-COMPILE-KEPT
    TEST-IMM-CALLS-DEFERRED
+   TEST-IMM-OPAQUE
    TEST-IMM-ROOTS
    TEST-IMM-DEFERRED-CALL
    TEST-IMM-LINE-END

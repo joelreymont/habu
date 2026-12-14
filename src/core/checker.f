@@ -31788,7 +31788,7 @@ public
 private
 
 \ The tokens immediate S (SYM, immediate by IMM) reads: its kept `parses:` count, else 0 when the walk saw no fact
-\ but CTL-OPAQUE or CTL-ACTS; else why a body rejects it, a negative IMM- answer.
+\ but CTL-ACTS; else why a body rejects it, a negative IMM- answer.
 \ The part depends on S's spelling (COMPILE-READS:TEXT+).
 : IMM-READS ( str n bool -- n ) {: s:str sym:n imm:bool :}
    s COMPILE-READS:TEXT+
@@ -31798,7 +31798,7 @@ private
    sym CTL-INHERITED-SYM {: all:n :}
    CK-ENTRY-U @ 0 <>  all CTL-ENTRY and 0 <>  and IF IMM-ENTRY EXIT THEN
    all CTL-ENTRY CTL-ACTS or invert and {: facts:n :}
-   facts CTL-PARSES CTL-READS-MORE or CTL-OPAQUE or CTL-ROOTS or invert and 0 <> IF
+   facts CTL-PARSES CTL-READS-MORE or CTL-ROOTS or invert and 0 <> IF
       IMM-WRITES EXIT
    THEN
    facts CTL-ROOTS and 0 <> IF IMM-ROOTS EXIT THEN
