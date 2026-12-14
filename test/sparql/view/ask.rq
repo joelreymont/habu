@@ -1,0 +1,1 @@
+ASK WHERE { VALUES () { () () } FILTER NOT EXISTS { <urn:s> <urn:p> <urn:o> . } } LIMIT 0

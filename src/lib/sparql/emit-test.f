@@ -12528,6 +12528,7 @@ TEST-EMIT
 ;package
 
 require src/lib/sparql.f
+require src/lib/fs-list.f
 require src/lib/sparql-term.f
 require src/lib/property.f
 require src/lib/utf8-scalar.f
@@ -13588,6 +13589,667 @@ VIEW-INSTALL
    shapes 10 3 s" 1:350" s" (" al PLACED
    shapes 10 4 s" 1:367" s" 4" al PLACED ;
 
+\ The reprint tests write each query back as SPARQL from the view alone,
+\ then check that PARSE and COMPILE treat it as they treat the query.
+
+defer PRINT-PATH ( SPARQL:query-part<SPARQL:path> ^VEC:vector<u8> -- )
+defer PRINT-EXPRESSION
+   ( SPARQL:query-part<SPARQL:expression> ^VEC:vector<u8> -- )
+defer PRINT-PATTERN ( SPARQL:query-part<SPARQL:pattern> ^VEC:vector<u8> -- )
+defer PRINT-QUERY ( SPARQL:query-part<SPARQL:query> ^VEC:vector<u8> -- )
+defer PRINT-NODE ( SPARQL:query-part<SPARQL:rdf-term>
+   SPARQL:cursor<SPARQL:pattern> ^VEC:vector<n> ^VEC:vector<u8> -- )
+
+: EACH-PART ( SPARQL:cursor<k> [ SPARQL:query-part<k> -- ] -- )
+   {: c run :}
+   c begin dup SPARQL:NEXT MATCH SPARQL:step
+      end OF false ENDOF
+      more OF {: p rest :} drop p run execute rest true ENDOF
+   ;MATCH while repeat drop ;
+
+: ESCAPE$ ( u8 -- str )
+   {: b :}
+   b 34 = if s\" \\\"" exit then
+   b 92 = if s\" \\\\" exit then
+   b 10 = if s\" \\n" exit then
+   b 13 = if s\" \\r" exit then
+   s" " ;
+
+: QUOTED+ ( str ^VEC:vector<u8> -- )
+   {: x:str out:^ :}
+   s\" \"" out VEC:APPEND
+   x STR:LEN 0 ?do
+      x STR:DATA i + c@ {: b :}  b ESCAPE$ {: e:str :}
+      e STR:LEN 0<> if e out VEC:APPEND else b out VEC:PUSH c! then
+   loop
+   s\" \"" out VEC:APPEND ;
+
+: TYPED+ ( str str str ^VEC:vector<u8> -- )
+   {: x:str d:str l:str out:^ :}
+   x out QUOTED+
+   l STR:LEN 0<> if s" @" out VEC:APPEND  l out VEC:APPEND exit then
+   d STR:LEN 0= if exit then
+   s" ^^" out VEC:APPEND  s" " d out IRI+ ;
+
+: VAR-NAME+ ( str ^VEC:vector<u8> -- )
+   {: x:str out:^ :}
+   s" ?" out VEC:APPEND  x out VEC:APPEND ;
+
+\ A term outside a triple; a blank made for [ ] cannot stand there.
+: PRINT-TERM ( SPARQL:query-part<SPARQL:rdf-term> ^VEC:vector<u8> -- )
+   {: t out:^ :}
+   t SPARQL:RDF-TERM-VIEW MATCH SPARQL:rdf-term-view
+      iri OF out IRI+ ENDOF
+      literal OF out TYPED+ ENDOF
+      var-ref OF {: k:n x:str :} x out VAR-NAME+ ENDOF
+      blank OF {: k:n x:str :} s" _:" out VEC:APPEND  x out VEC:APPEND ENDOF
+      undef OF s" UNDEF" out VEC:APPEND ENDOF
+   ;MATCH ;
+
+: PRINT-VAR ( SPARQL:query-part<SPARQL:var> ^VEC:vector<u8> -- )
+   {: v out:^ :}
+   v SPARQL:VAR-VIEW {: k:n x:str :} x out VAR-NAME+ ;
+
+\ (left op right)
+: PATH-PAIR+ ( SPARQL:query-part<SPARQL:path>
+      SPARQL:query-part<SPARQL:path> str ^VEC:vector<u8> -- )
+   {: l r op:str out:^ :}
+   s" (" out VEC:APPEND  l out PRINT-PATH  op out VEC:APPEND
+   r out PRINT-PATH  s" )" out VEC:APPEND ;
+
+\ (path)op
+: PATH-AFTER+ ( SPARQL:query-part<SPARQL:path> str ^VEC:vector<u8> -- )
+   {: p op:str out:^ :}
+   s" (" out VEC:APPEND  p out PRINT-PATH  s" )" out VEC:APPEND
+   op out VEC:APPEND ;
+
+\ A member of !( ), where an inverse takes no parentheses.
+: NEGATED+ ( SPARQL:query-part<SPARQL:path> ^VEC:vector<u8> -- )
+   {: p out:^ :}
+   p SPARQL:PATH-VIEW MATCH SPARQL:path-view
+      iri OF out IRI+ ENDOF
+      inverse OF s" ^" out VEC:APPEND  out PRINT-PATH ENDOF
+      var-ref OF drop drop p out PRINT-PATH ENDOF
+      sequence OF drop drop p out PRINT-PATH ENDOF
+      alternative OF drop drop p out PRINT-PATH ENDOF
+      zero-or-more OF drop p out PRINT-PATH ENDOF
+      one-or-more OF drop p out PRINT-PATH ENDOF
+      zero-or-one OF drop p out PRINT-PATH ENDOF
+      negated OF drop p out PRINT-PATH ENDOF
+   ;MATCH ;
+
+: PATH-PRINT ( SPARQL:query-part<SPARQL:path> ^VEC:vector<u8> -- )
+   {: p out:^ :}
+   p SPARQL:PATH-VIEW MATCH SPARQL:path-view
+      iri OF out IRI+ ENDOF
+      var-ref OF {: k:n x:str :} x out VAR-NAME+ ENDOF
+      inverse OF s" ^" out VEC:APPEND  s" " out PATH-AFTER+ ENDOF
+      sequence OF s" /" out PATH-PAIR+ ENDOF
+      alternative OF s" |" out PATH-PAIR+ ENDOF
+      zero-or-more OF s" *" out PATH-AFTER+ ENDOF
+      one-or-more OF s" +" out PATH-AFTER+ ENDOF
+      zero-or-one OF s" ?" out PATH-AFTER+ ENDOF
+      negated OF {: ms :}
+         out VEC:COUNT {: start:n :}  s" !(" out VEC:APPEND
+         ms [: out VEC:COUNT start 2 + > if s" |" out VEC:APPEND then
+            out NEGATED+ ;] EACH-PART
+         s" )" out VEC:APPEND ENDOF
+   ;MATCH ;
+
+: COMMAS+ ( SPARQL:cursor<SPARQL:expression> ^VEC:vector<u8> -- )
+   {: c out:^ :}
+   out VEC:COUNT {: start:n :}
+   c [: out VEC:COUNT start > if s" , " out VEC:APPEND then
+      out PRINT-EXPRESSION ;] EACH-PART ;
+
+: ARGS+ ( SPARQL:cursor<SPARQL:expression> ^VEC:vector<u8> -- )
+   {: c out:^ :}
+   s" (" out VEC:APPEND  c out COMMAS+  s" )" out VEC:APPEND ;
+
+: PRINT-ORDER ( SPARQL:query-part<SPARQL:order> ^VEC:vector<u8> -- )
+   {: k out:^ :}
+   k SPARQL:ORDER-VIEW {: e desc:bool :}
+   desc if s" DESC(" else s" ASC(" then out VEC:APPEND
+   e out PRINT-EXPRESSION  s" )" out VEC:APPEND ;
+
+\ ; ORDER BY keys, or nothing for no keys.
+: ORDER-KEYS+ ( SPARQL:cursor<SPARQL:order> ^VEC:vector<u8> -- )
+   {: keys out:^ :}
+   out VEC:COUNT {: before:n :}
+   s"  ; ORDER BY" out VEC:APPEND  out VEC:COUNT {: after:n :}
+   keys [: s"  " out VEC:APPEND  out PRINT-ORDER ;] EACH-PART
+   out VEC:COUNT after = if out before VEC:RESIZE-N then ;
+
+\ * stands for no arguments; only GROUP_CONCAT takes a SEPARATOR.
+: AGGREGATE-OF ( str bool SPARQL:cursor<SPARQL:expression> str
+      SPARQL:cursor<SPARQL:order> ^VEC:vector<u8> -- )
+   {: x:str d:bool as sep:str keys out:^ :}
+   x out VEC:APPEND  s" (" out VEC:APPEND
+   d if s" DISTINCT " out VEC:APPEND then
+   out VEC:COUNT {: start:n :}  as out COMMAS+
+   out VEC:COUNT start = if s" *" out VEC:APPEND then
+   x s" GROUP_CONCAT" STR:=CI if
+      s"  ; SEPARATOR=" out VEC:APPEND  sep out QUOTED+ then
+   keys out ORDER-KEYS+  s" )" out VEC:APPEND ;
+
+: EXPRESSION-PRINT
+      ( SPARQL:query-part<SPARQL:expression> ^VEC:vector<u8> -- )
+   {: e out:^ :}
+   e SPARQL:EXPRESSION-VIEW MATCH SPARQL:expression-view
+      var-ref OF {: k:n x:str :} x out VAR-NAME+ ENDOF
+      term OF out PRINT-TERM ENDOF
+      call OF {: x:str as :} x out VEC:APPEND  as out ARGS+ ENDOF
+      function OF {: x:str as :} s" " x out IRI+  as out ARGS+ ENDOF
+      aggregate OF out AGGREGATE-OF ENDOF
+      exists OF {: negated:bool g :}
+         negated if s" NOT " out VEC:APPEND then
+         s" EXISTS " out VEC:APPEND  g out PRINT-PATTERN ENDOF
+      unary OF {: op v :}
+         s" (" out VEC:APPEND  op UNARY$ out VEC:APPEND  s"  " out VEC:APPEND
+         v out PRINT-EXPRESSION  s" )" out VEC:APPEND ENDOF
+      binary OF {: op l r :}
+         s" (" out VEC:APPEND  l out PRINT-EXPRESSION  s"  " out VEC:APPEND
+         op BINARY$ out VEC:APPEND  s"  " out VEC:APPEND
+         r out PRINT-EXPRESSION  s" )" out VEC:APPEND ENDOF
+      in OF {: negated:bool v ms :}
+         s" (" out VEC:APPEND  v out PRINT-EXPRESSION
+         negated if s"  NOT" out VEC:APPEND then
+         s"  IN " out VEC:APPEND  ms out ARGS+  s" )" out VEC:APPEND ENDOF
+   ;MATCH ;
+
+\ A group's blanks made for [ ] or ( ), by serial: written as an object
+\ or a list member, a triple's subject, a list's head, a list that
+\ continues another, already written.
+1 constant B-USED  2 constant B-SUBJECT  4 constant B-HEAD
+8 constant B-REST  16 constant B-DONE
+
+: FLAGS-AT ( ^VEC:vector<n> n -- ^n )
+   {: fs:^ k:n :}
+   fs VEC:COUNT k <= if fs k 1+ VEC:RESIZE-N then
+   fs k VEC:AT ;
+
+: FLAG? ( ^VEC:vector<n> n n -- bool )
+   {: fs:^ k:n f:n :} fs k FLAGS-AT @ f and 0<> ;
+
+: FLAG! ( ^VEC:vector<n> n n -- )
+   {: fs:^ k:n f:n :} fs k FLAGS-AT {: at:^ :} at @ f or at ! ;
+
+\ A blank's serial when it was made for [ ] or ( ), else 0.
+: SERIAL ( SPARQL:query-part<SPARQL:rdf-term> -- n )
+   SPARQL:RDF-TERM-VIEW MATCH SPARQL:rdf-term-view
+      iri OF drop drop 0 ENDOF
+      literal OF drop drop drop 0 ENDOF
+      var-ref OF drop drop 0 ENDOF
+      blank OF drop ENDOF
+      undef OF 0 ENDOF
+   ;MATCH ;
+
+: MARK-USED ( SPARQL:query-part<SPARQL:rdf-term> ^VEC:vector<n> -- )
+   {: t fs:^ :}
+   t SERIAL {: k:n :}  k 0<> if fs k B-USED FLAG! then ;
+
+: MARK-MEMBER ( SPARQL:query-part<SPARQL:pattern> ^VEC:vector<n> -- )
+   {: p fs:^ :}
+   p SPARQL:PATTERN-VIEW MATCH SPARQL:pattern-view
+      triple OF {: s v o more :}
+         s SERIAL {: k:n :}  k 0<> if fs k B-SUBJECT FLAG! then
+         o fs MARK-USED  more [: fs MARK-USED ;] EACH-PART ENDOF
+      collection OF {: head:n ms tail:n :}
+         fs head B-HEAD FLAG!  tail 0<> if fs tail B-REST FLAG! then
+         ms [: fs MARK-USED ;] EACH-PART ENDOF
+      group OF drop ENDOF  optional OF drop ENDOF
+      union OF drop drop ENDOF  minus OF drop ENDOF
+      graph OF drop drop ENDOF  filter OF drop ENDOF
+      bind OF drop drop ENDOF  values OF drop drop ENDOF
+      subquery OF drop ENDOF
+   ;MATCH ;
+
+: OBJECTS+ ( SPARQL:query-part<SPARQL:path>
+      SPARQL:query-part<SPARQL:rdf-term> SPARQL:cursor<SPARQL:rdf-term>
+      SPARQL:cursor<SPARQL:pattern> ^VEC:vector<n> ^VEC:vector<u8> -- )
+   {: v o more g fs:^ out:^ :}
+   s"  " out VEC:APPEND  v out PRINT-PATH  s"  " out VEC:APPEND
+   o g fs out PRINT-NODE
+   more [: s" , " out VEC:APPEND  g fs out PRINT-NODE ;] EACH-PART ;
+
+\ The verb and objects of the part when it is a triple whose subject is
+\ blank k, after a semicolon unless out has not grown past start.
+: PROPERTY+ ( SPARQL:query-part<SPARQL:pattern> n n
+      SPARQL:cursor<SPARQL:pattern> ^VEC:vector<n> ^VEC:vector<u8> -- )
+   {: p k:n start:n g fs:^ out:^ :}
+   p SPARQL:PATTERN-VIEW MATCH SPARQL:pattern-view
+      triple OF {: s v o more :}
+         s SERIAL k = if
+            out VEC:COUNT start > if s"  ;" out VEC:APPEND then
+            v o more g fs out OBJECTS+
+         then ENDOF
+      collection OF drop drop drop ENDOF
+      group OF drop ENDOF  optional OF drop ENDOF
+      union OF drop drop ENDOF  minus OF drop ENDOF
+      graph OF drop drop ENDOF  filter OF drop ENDOF
+      bind OF drop drop ENDOF  values OF drop drop ENDOF
+      subquery OF drop ENDOF
+   ;MATCH ;
+
+: PROPERTIES+ ( n SPARQL:cursor<SPARQL:pattern> ^VEC:vector<n>
+      ^VEC:vector<u8> -- )
+   {: k:n g fs:^ out:^ :}
+   out VEC:COUNT {: start:n :}
+   g [: k start g fs out PROPERTY+ ;] EACH-PART ;
+
+\ The members of the part when it is the list from head at, which then
+\ moves to the list continuing it.
+: LIST-PART ( SPARQL:query-part<SPARQL:pattern> ^n
+      SPARQL:cursor<SPARQL:pattern> ^VEC:vector<n> ^VEC:vector<u8> -- )
+   {: p at:^ g fs:^ out:^ :}
+   p SPARQL:PATTERN-VIEW MATCH SPARQL:pattern-view
+      collection OF {: head:n ms tail:n :}
+         head at @ = if
+            ms [: s"  " out VEC:APPEND  g fs out PRINT-NODE ;] EACH-PART
+            tail at !
+         then ENDOF
+      triple OF drop drop drop drop ENDOF
+      group OF drop ENDOF  optional OF drop ENDOF
+      union OF drop drop ENDOF  minus OF drop ENDOF
+      graph OF drop drop ENDOF  filter OF drop ENDOF
+      bind OF drop drop ENDOF  values OF drop drop ENDOF
+      subquery OF drop ENDOF
+   ;MATCH ;
+
+\ ( members ) of the list from head k and of the lists continuing it.
+: PRINT-LIST ( n SPARQL:cursor<SPARQL:pattern> ^VEC:vector<n>
+      ^VEC:vector<u8> -- )
+   {: k:n g fs:^ out:^ :}
+   out VEC:ALLOCATOR [type] n ALLOC:NEW {: at:^ :}  k at !
+   s" (" out VEC:APPEND
+   g [: at g fs out LIST-PART ;] EACH-PART
+   s"  )" out VEC:APPEND ;
+
+\ A blank made for ( ) or [ ] is written out where it stands.
+: NODE-PRINT ( SPARQL:query-part<SPARQL:rdf-term>
+      SPARQL:cursor<SPARQL:pattern> ^VEC:vector<n> ^VEC:vector<u8> -- )
+   {: t g fs:^ out:^ :}
+   t SERIAL {: k:n :}
+   k 0= if t out PRINT-TERM exit then
+   fs k B-HEAD FLAG? if k g fs out PRINT-LIST exit then
+   fs k B-SUBJECT FLAG? 0= if s" []" out VEC:APPEND exit then
+   s" [" out VEC:APPEND  k g fs out PROPERTIES+  s"  ]" out VEC:APPEND ;
+
+\ A triple whose subject is a blank made for [ ] or ( ) is written with
+\ the others of that subject, where the blank stands.
+: TRIPLE-MEMBER ( SPARQL:query-part<SPARQL:rdf-term>
+      SPARQL:query-part<SPARQL:path> SPARQL:query-part<SPARQL:rdf-term>
+      SPARQL:cursor<SPARQL:rdf-term> SPARQL:cursor<SPARQL:pattern>
+      ^VEC:vector<n> ^VEC:vector<u8> -- )
+   {: s v o more g fs:^ out:^ :}
+   s SERIAL {: k:n :}
+   k 0= if
+      s"  " out VEC:APPEND  s out PRINT-TERM  v o more g fs out OBJECTS+
+      s"  ." out VEC:APPEND exit
+   then
+   fs k B-USED B-DONE or FLAG? if exit then
+   fs k B-DONE FLAG!  s"  " out VEC:APPEND
+   fs k B-HEAD FLAG? if k g fs out PRINT-LIST else s" []" out VEC:APPEND then
+   k g fs out PROPERTIES+  s"  ." out VEC:APPEND ;
+
+\ A list alone, unless a term or triple writes it or it continues one.
+: LIST-MEMBER ( n SPARQL:cursor<SPARQL:rdf-term> n
+      SPARQL:cursor<SPARQL:pattern> ^VEC:vector<n> ^VEC:vector<u8> -- )
+   {: head:n ms tail:n g fs:^ out:^ :}
+   fs head B-USED B-SUBJECT or B-REST or FLAG? if exit then
+   s"  " out VEC:APPEND  head g fs out PRINT-LIST  s"  ." out VEC:APPEND ;
+
+: OTHER+ ( SPARQL:query-part<SPARQL:pattern> ^VEC:vector<u8> -- )
+   {: p out:^ :}
+   s"  " out VEC:APPEND  p out PRINT-PATTERN ;
+
+: PRINT-MEMBER ( SPARQL:query-part<SPARQL:pattern>
+      SPARQL:cursor<SPARQL:pattern> ^VEC:vector<n> ^VEC:vector<u8> -- )
+   {: p g fs:^ out:^ :}
+   p SPARQL:PATTERN-VIEW MATCH SPARQL:pattern-view
+      triple OF g fs out TRIPLE-MEMBER ENDOF
+      collection OF g fs out LIST-MEMBER ENDOF
+      group OF drop p out OTHER+ ENDOF
+      optional OF drop p out OTHER+ ENDOF
+      union OF drop drop p out OTHER+ ENDOF
+      minus OF drop p out OTHER+ ENDOF
+      graph OF drop drop p out OTHER+ ENDOF
+      filter OF drop p out OTHER+ ENDOF
+      bind OF drop drop p out OTHER+ ENDOF
+      values OF drop drop p out OTHER+ ENDOF
+      subquery OF drop p out OTHER+ ENDOF
+   ;MATCH ;
+
+: GROUP-OF ( SPARQL:cursor<SPARQL:pattern> ^VEC:vector<u8> -- )
+   {: g out:^ :}
+   out VEC:ALLOCATOR 0 [type] n VEC:NEW {: fs:^ :}
+   g [: fs MARK-MEMBER ;] EACH-PART
+   s" {" out VEC:APPEND  g [: g fs out PRINT-MEMBER ;] EACH-PART
+   s"  }" out VEC:APPEND ;
+
+: ROW+ ( SPARQL:query-part<SPARQL:row> ^VEC:vector<u8> -- )
+   {: r out:^ :}
+   s"  (" out VEC:APPEND
+   r SPARQL:ROW-VIEW [: s"  " out VEC:APPEND  out PRINT-TERM ;] EACH-PART
+   s"  )" out VEC:APPEND ;
+
+: VALUES-OF ( SPARQL:cursor<SPARQL:var> SPARQL:cursor<SPARQL:row>
+      ^VEC:vector<u8> -- )
+   {: vs rs out:^ :}
+   s" VALUES (" out VEC:APPEND
+   vs [: s"  " out VEC:APPEND  out PRINT-VAR ;] EACH-PART
+   s"  ) {" out VEC:APPEND  rs [: out ROW+ ;] EACH-PART
+   s"  }" out VEC:APPEND ;
+
+\ A triple or list stands only in a group, which writes it.
+: PATTERN-PRINT ( SPARQL:query-part<SPARQL:pattern> ^VEC:vector<u8> -- )
+   {: p out:^ :}
+   p SPARQL:PATTERN-VIEW MATCH SPARQL:pattern-view
+      group OF out GROUP-OF ENDOF
+      triple OF drop drop drop drop ENDOF
+      collection OF drop drop drop ENDOF
+      optional OF s" OPTIONAL " out VEC:APPEND  out PRINT-PATTERN ENDOF
+      union OF {: l r :}
+         l out PRINT-PATTERN  s"  UNION " out VEC:APPEND
+         r out PRINT-PATTERN ENDOF
+      minus OF s" MINUS " out VEC:APPEND  out PRINT-PATTERN ENDOF
+      graph OF {: x g :}
+         s" GRAPH " out VEC:APPEND  x out PRINT-TERM  s"  " out VEC:APPEND
+         g out PRINT-PATTERN ENDOF
+      filter OF
+         s" FILTER(" out VEC:APPEND  out PRINT-EXPRESSION
+         s" )" out VEC:APPEND ENDOF
+      bind OF {: v x :}
+         s" BIND(" out VEC:APPEND  v out PRINT-EXPRESSION
+         s"  AS " out VEC:APPEND  x out PRINT-VAR  s" )" out VEC:APPEND ENDOF
+      values OF out VALUES-OF ENDOF
+      subquery OF out PRINT-QUERY ENDOF
+   ;MATCH ;
+
+: PRINT-ALIAS ( SPARQL:query-part<SPARQL:alias> ^VEC:vector<u8> -- )
+   {: a out:^ :}
+   a SPARQL:ALIAS-VIEW MATCH option
+      none OF out PRINT-EXPRESSION ENDOF
+      some OF {: e v :}
+         s" (" out VEC:APPEND  e out PRINT-EXPRESSION  s"  AS " out VEC:APPEND
+         v out PRINT-VAR  s" )" out VEC:APPEND ENDOF
+   ;MATCH ;
+
+\ The aliases, * for none.
+: PROJECTION+ ( SPARQL:cursor<SPARQL:alias> ^VEC:vector<u8> -- )
+   {: ps out:^ :}
+   out VEC:COUNT {: start:n :}
+   ps [: s"  " out VEC:APPEND  out PRINT-ALIAS ;] EACH-PART
+   out VEC:COUNT start = if s"  *" out VEC:APPEND then ;
+
+\ The modifier, with one ORDER BY before a run of order keys; ordered
+\ says whether the one before was an order key.
+: MODIFIER-OF ( SPARQL:query-part<SPARQL:modifier> ^bool ^VEC:vector<u8>
+      -- )
+   {: m ordered:^ out:^ :}
+   m SPARQL:MODIFIER-VIEW MATCH SPARQL:modifier-view
+      group-by OF s"  GROUP BY" out VEC:APPEND
+         [: s"  " out VEC:APPEND  out PRINT-ALIAS ;] EACH-PART false ENDOF
+      having OF s"  HAVING" out VEC:APPEND
+         [: s"  (" out VEC:APPEND  out PRINT-EXPRESSION
+            s" )" out VEC:APPEND ;] EACH-PART false ENDOF
+      order-by OF
+         ordered @ 0= if s"  ORDER BY" out VEC:APPEND then
+         s"  " out VEC:APPEND  out PRINT-ORDER true ENDOF
+      limit OF s"  LIMIT " out VEC:APPEND  FMT:INT$ out VEC:APPEND
+         false ENDOF
+      offset OF s"  OFFSET " out VEC:APPEND  FMT:INT$ out VEC:APPEND
+         false ENDOF
+   ;MATCH ordered ! ;
+
+\ WHERE, the modifiers and a trailing VALUES.
+: WHERE+ ( SPARQL:query-part<SPARQL:pattern> SPARQL:cursor<SPARQL:modifier>
+      option<SPARQL:query-part<SPARQL:pattern>> ^VEC:vector<u8> -- )
+   {: w ms vs out:^ :}
+   s"  WHERE " out VEC:APPEND  w out PRINT-PATTERN
+   out VEC:ALLOCATOR [type] bool ALLOC:NEW {: ordered:^ :}  false ordered !
+   ms [: ordered out MODIFIER-OF ;] EACH-PART
+   vs MATCH option
+      none OF ENDOF
+      some OF s"  " out VEC:APPEND  out PRINT-PATTERN ENDOF
+   ;MATCH ;
+
+: QUERY-PRINT ( SPARQL:query-part<SPARQL:query> ^VEC:vector<u8> -- )
+   {: q out:^ :}
+   q SPARQL:QUERY-VIEW MATCH SPARQL:query-view
+      select OF {: d:bool g:bool ns ps w ms vs :}
+         s" SELECT" out VEC:APPEND  d if s"  DISTINCT" out VEC:APPEND then
+         ps out PROJECTION+  w ms vs out WHERE+ ENDOF
+      ask OF {: g:bool w ms vs :}
+         s" ASK" out VEC:APPEND  w ms vs out WHERE+ ENDOF
+   ;MATCH ;
+
+: PRINT-INSTALL ( -- )
+   [: PATH-PRINT ;] is PRINT-PATH
+   [: EXPRESSION-PRINT ;] is PRINT-EXPRESSION
+   [: PATTERN-PRINT ;] is PRINT-PATTERN  [: QUERY-PRINT ;] is PRINT-QUERY
+   [: NODE-PRINT ;] is PRINT-NODE ;
+
+PRINT-INSTALL
+
+\ The empty reference resolves to the query's base.
+: BASE+ ( ^SPARQL:query ^VEC:vector<u8> -- )
+   {: q:^ out:^ :}
+   q s" " out VEC:ALLOCATOR SPARQL:RESOLVE-IRI {: base:str ok:bool :}
+   ok 0= if exit then
+   s" BASE " out VEC:APPEND  s" " base out IRI+  s"  " out VEC:APPEND ;
+
+\ Whether PARSE accepted the text: then COMPILE's SQL or rejection in
+\ sql, its parameters in pa and the text written back from the view in
+\ re, with whether COMPILE accepted it.
+: ACCEPTS ( str ^SPARQL:store ^VEC:vector<u8> ^VEC:vector<PG:parameter>
+      ^VEC:vector<u8> -- bool bool )
+   {: text:str store:^ sql:^ pa:^ re:^ :}
+   sql VEC:ALLOCATOR [type] bool ALLOC:NEW {: ok:^ :}  false ok !
+   text sql [: drop ;]
+   [: dup re BASE+  dup SPARQL:QUERY-ROOT drop re PRINT-QUERY
+      store s" {}" sql pa SPARQL:COMPILE ok ! ;] SPARQL:PARSE
+   ok @ ;
+
+: DIGIT? ( u8 -- bool ) {: b :} b [char] 0 >= b [char] 9 <= and ;
+
+: NAME-BYTE? ( u8 -- bool )
+   {: b :}
+   b DIGIT?  b [char] _ = or
+   b [char] a >= b [char] z <= and or  b [char] A >= b [char] Z <= and or ;
+
+: DIGITS-END ( str n -- n )
+   {: t:str p:n :}
+   p begin
+      dup t STR:LEN < if dup t STR:DATA + c@ DIGIT? else false then
+   while 1+ repeat ;
+
+: DIGITS-VALUE ( str n n -- n )
+   {: t:str p:n q:n :}
+   0  q p ?do 10 * t STR:DATA i + c@ [char] 0 - + loop ;
+
+\ Whether COMPILE writes a node's number after the letter in a name.
+: NUMBERED? ( u8 -- bool )
+   {: b :}
+   b [char] c =  b [char] f = or  b [char] k = or  b [char] o = or ;
+
+\ The end of a name of such a letter and digits starting at p, else p.
+: NUMBERED-END ( str n -- n )
+   {: t:str p:n :}
+   p 0 > if t STR:DATA p + 1- c@ NAME-BYTE? if p exit then then
+   t STR:DATA p + c@ {: b :}
+   b NUMBERED? 0= if p exit then
+   t p 1+ DIGITS-END {: q:n :}
+   q p 1+ = if p exit then
+   q t STR:LEN < if t STR:DATA q + c@ NAME-BYTE? if p exit then then
+   q ;
+
+\ k's place in seen, counting from 1, appended when new.
+: SEEN-AT ( ^VEC:vector<n> n -- n )
+   {: seen:^ k:n :}
+   seen VEC:COUNT 0 ?do
+      seen i VEC:AT @ k = if i 1+ unloop exit then
+   loop
+   k seen VEC:PUSH !  seen VEC:COUNT ;
+
+\ The statement with each such name numbered by first appearance: the
+\ view hides node numbers, which a PREFIX or BASE shifts.
+: RENUMBERED ( str ^ALLOC:allocator -- str )
+   {: t:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   al 0 [type] n VEC:NEW {: seen:^ :}
+   0 begin dup t STR:LEN < while
+      {: p:n :} t p NUMBERED-END {: q:n :}
+      q p = if t STR:DATA p + c@ out VEC:PUSH c! p 1+
+      else
+         t STR:DATA p + c@ {: b :}  b out VEC:PUSH c!
+         s" #" out VEC:APPEND
+         seen t p 1+ q DIGITS-VALUE 256 * b + SEEN-AT
+         FMT:INT$ out VEC:APPEND  q
+      then
+   repeat drop
+   out VEC:BYTES ;
+
+\ A query PARSE accepts, written back from its view, compiles on the
+\ store to the same statement and parameters, or is rejected as it is.
+: REPRINTS ( str str ^SPARQL:store ^ALLOC:allocator -- )
+   {: name:str text:str store:^ al:^ :}
+   al 0 [type] u8 VEC:NEW {: a:^ :}  a PARAMETERS {: pa:^ :}
+   al 0 [type] u8 VEC:NEW {: re:^ :}
+   text store a pa re ACCEPTS {: parsed:bool ok:bool :}
+   parsed 0= if exit then
+   al 0 [type] u8 VEC:NEW {: label:^ :}
+   name label VEC:APPEND  10 label VEC:PUSH c!  re VEC:BYTES label VEC:APPEND
+   label VEC:BYTES T-LABEL
+   al 0 [type] u8 VEC:NEW {: b:^ :}  b PARAMETERS {: pb:^ :}
+   re VEC:BYTES store b pb al 0 [type] u8 VEC:NEW ACCEPTS
+   {: again:bool ok2:bool :}
+   again TTRUE  ok if ok2 TTRUE else ok2 TFALSE then
+   ok ok2 and if
+      a VEC:BYTES al RENUMBERED b VEC:BYTES al RENUMBERED T$=
+      pa al RECORD-TEXTS pb al RECORD-TEXTS T$=
+   then ;
+
+: FILE-REPRINTS ( str str ^SPARQL:store ^ARENA:arena -- )
+   {: path:str head:str store:^ arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: text:^ :}  head text VEC:APPEND
+   path text FS:READ-FILE+ TTRUE
+   path text VEC:BYTES store al REPRINTS ;
+
+: DIR-FILE ( ^ARENA:arena str str ^SPARQL:store -- )
+   {: arena:^ dir:str name:str store:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: path:^ :}
+   dir path VEC:APPEND  name path VEC:APPEND
+   path VEC:BYTES s" " store arena FILE-REPRINTS ;
+
+: DIR-ENTRY ( str str ^SPARQL:store -- )
+   {: dir:str name:str store:^ :}
+   name s" .rq" STR:ENDS-WITH? 0= if exit then
+   [: dir name store DIR-FILE ;] ARENA:WITH ;
+
+: DIR-REPRINTS ( str ^SPARQL:store -- )
+   {: dir:str store:^ :}
+   dir [: dir swap store DIR-ENTRY ;] FS-LIST:EACH ;
+
+\ The suite reads a W3C query below a BASE of its URL.
+: W3C-FILE ( str ^SPARQL:store ^ARENA:arena -- )
+   {: name:str store:^ arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: path:^ :}
+   s" test/sparql/w3c/" path VEC:APPEND  name path VEC:APPEND
+   s" .rq" path VEC:APPEND
+   al 0 [type] u8 VEC:NEW {: head:^ :}
+   s" BASE <https://w3c.github.io/rdf-tests/sparql/" head VEC:APPEND
+   name head VEC:APPEND  s\" .rq>\n" head VEC:APPEND
+   path VEC:BYTES head VEC:BYTES store arena FILE-REPRINTS ;
+
+\ A manifest line is a kind, a space and the query's name.
+: W3C-ENTRY ( str ^SPARQL:store -- )
+   {: line:str store:^ :}
+   line 32 STR:CUT {: kind:str name:str ok:bool :}
+   ok if [: name store rot W3C-FILE ;] ARENA:WITH then ;
+
+: TEST-REPRINT ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/corpus/store.json" file FS:READ-FILE+ TTRUE
+   file VEC:BYTES arena SPARQL:READ-STORE {: store:^ :}
+   s" test/sparql/corpus/" store DIR-REPRINTS
+   s" test/sparql/view/" store DIR-REPRINTS
+   al 0 [type] u8 VEC:NEW {: list:^ :}
+   s" test/sparql/w3c/manifest.txt" list FS:READ-FILE+ TTRUE
+   list VEC:BYTES 10 [: store W3C-ENTRY ;] STR:EACH-SPLIT ;
+
+\ The arms of a left-leaning UNION chain, counted by a loop on left.
+: UNION-ARMS ( SPARQL:query-part<SPARQL:pattern> -- n )
+   1 swap begin dup SPARQL:PATTERN-VIEW MATCH SPARQL:pattern-view
+      union OF {: l r :} drop l swap 1+ swap true ENDOF
+      group OF drop false ENDOF  triple OF drop drop drop drop false ENDOF
+      collection OF drop drop drop false ENDOF
+      optional OF drop false ENDOF  minus OF drop false ENDOF
+      graph OF drop drop false ENDOF  filter OF drop false ENDOF
+      bind OF drop drop false ENDOF  values OF drop drop false ENDOF
+      subquery OF drop false ENDOF
+   ;MATCH while repeat drop ;
+
+\ The operands of a left-leaning operator chain, counted by a loop on
+\ left.
+: OPERANDS ( SPARQL:query-part<SPARQL:expression> -- n )
+   1 swap begin dup SPARQL:EXPRESSION-VIEW MATCH SPARQL:expression-view
+      binary OF {: op l r :} drop l swap 1+ swap true ENDOF
+      var-ref OF drop drop false ENDOF  term OF drop false ENDOF
+      call OF drop drop false ENDOF  function OF drop drop false ENDOF
+      aggregate OF drop drop drop drop drop false ENDOF
+      exists OF drop drop false ENDOF  unary OF drop drop false ENDOF
+      in OF drop drop drop false ENDOF
+   ;MATCH while repeat drop ;
+
+\ The arms of each UNION chain of the group into got.
+: GROUP-ARMS ( SPARQL:query-part<SPARQL:pattern> ^n -- )
+   {: p got:^ :}
+   p SPARQL:PATTERN-VIEW MATCH SPARQL:pattern-view
+      group OF [: UNION-ARMS got ! ;] EACH-PART ENDOF
+      triple OF drop drop drop drop ENDOF  collection OF drop drop drop ENDOF
+      optional OF drop ENDOF  union OF drop drop ENDOF  minus OF drop ENDOF
+      graph OF drop drop ENDOF  filter OF drop ENDOF
+      bind OF drop drop ENDOF  values OF drop drop ENDOF
+      subquery OF drop ENDOF
+   ;MATCH ;
+
+\ Into got, the arms of the UNION chain in WHERE, else the operands of
+\ the chain each alias names.
+: CHAIN-ARMS ( ^SPARQL:query ^n -- )
+   {: q:^ got:^ :}
+   q SPARQL:QUERY-ROOT drop SPARQL:QUERY-VIEW MATCH SPARQL:query-view
+      select OF {: d:bool g:bool ns ps w ms vs :}
+         w got GROUP-ARMS
+         ps [: SPARQL:ALIAS-VIEW drop OPERANDS got ! ;] EACH-PART ENDOF
+      ask OF {: g:bool w ms vs :} w got GROUP-ARMS ENDOF
+   ;MATCH ;
+
+\ The query's chain has k arms.
+: CHAIN-HAS ( str n ^ALLOC:allocator -- )
+   {: text:str k:n al:^ :}
+   al [type] n ALLOC:NEW {: got:^ :}  0 got !
+   text al 0 [type] u8 VEC:NEW [: drop ;] [: got CHAIN-ARMS ;]
+   SPARQL:PARSE TTRUE
+   got @ k T= ;
+
+: TEST-CHAINS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a 16,356-character UNION chain is walked by a loop on left" T-LABEL
+   al 0 [type] u8 VEC:NEW {: u:^ :}
+   s" SELECT * WHERE { { ?s <urn:p> ?o }" u VEC:APPEND
+   680 0 do s"  UNION { ?s <urn:p> ?o }" u VEC:APPEND loop
+   s"  }" u VEC:APPEND
+   u VEC:BYTES 681 al CHAIN-HAS
+   s" a 16,383-character + chain is walked by a loop on left" T-LABEL
+   al 0 [type] u8 VEC:NEW {: e:^ :}
+   s" SELECT ((?o" e VEC:APPEND  4086 0 do s"  + 1" e VEC:APPEND loop
+   s" ) AS ?x) WHERE { ?s ?p ?o }" e VEC:APPEND
+   e VEC:BYTES 4087 al CHAIN-HAS ;
+
 : TEST-API ( -- )
    [: TEST-NAMES ;] ARENA:WITH [: TEST-HEADS ;] ARENA:WITH
    [: TEST-PARSE-REJECTS ;] ARENA:WITH [: TEST-LENGTH ;] ARENA:WITH
@@ -13599,6 +14261,7 @@ VIEW-INSTALL
    TEST-VIEW-TYPES  [: TEST-RESOLVE ;] ARENA:WITH
    [: TEST-REJECT-PART ;] ARENA:WITH
    [: TEST-REJECT-PLACES ;] ARENA:WITH
+   [: TEST-REPRINT ;] ARENA:WITH [: TEST-CHAINS ;] ARENA:WITH
    TEST-LITERAL-PROPERTY ;
 
 TEST-API

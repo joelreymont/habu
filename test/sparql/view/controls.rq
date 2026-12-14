@@ -1,0 +1,12 @@
+BASE <https://example.test/a/>
+PREFIX ex: <https://example.test/p#>
+SELECT ?s (GROUP_CONCAT(DISTINCT ?v; SEPARATOR=""; ORDER BY DESC(?v)) AS ?z)
+WHERE {
+  GRAPH ex:g { ?s (ex:edge/^ex:back|!(ex:no|^ex:bad))+ ?o . }
+  VALUES (?s ?v) { (<thing> UNDEF) (ex:item "Hi"@EN) }
+  VALUES () { () () }
+  OPTIONAL { ?s ex:says ?t . } MINUS { ?s ex:skip true . }
+  FILTER(?s IN (<thing>, ex:item) && EXISTS { ?s ex:ok true })
+}
+GROUP BY ?s HAVING (COUNT(*) > 0) ORDER BY DESC(COUNT(*)) LIMIT 2 OFFSET 1
+VALUES ?s { <thing> }
