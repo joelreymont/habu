@@ -5,13 +5,15 @@ require src/lib/le.f
 
 DREC BUFFER: ROW
 
-: ADD ( n u8 -- )
+: MAKE-ROW ( n u8 -- )
    {: xt:n letter:u8 :}
    xt ROW LE:U64!
    1 ROW XREF-FLAGS-SLOT cells + LE:U64!
    letter ROW XREF-NAME-SLOT cells + c!
-   7 ROW XREF-WORDLIST-SLOT cells + LE:U64!
-   ROW DREC >str WASM-DICTIONARY:APPEND . ;
+   7 ROW XREF-WORDLIST-SLOT cells + LE:U64! ;
+
+: ADD ( n u8 -- )
+   MAKE-ROW ROW DREC >str WASM-DICTIONARY:APPEND . ;
 
 : FOUND ( str n -- )
    WASM-DICTIONARY:LOOKUP MATCH nullable
@@ -20,8 +22,9 @@ DREC BUFFER: ROW
    ;MATCH ;
 
 : MAIN ( -- )
-   WASM-DICTIONARY:OPEN
-   65 65 >U8 ADD
+   65 65 >U8 MAKE-ROW
+   ROW DREC >str WASM-DICTIONARY:OPEN-FROM
+   WASM-DICTIONARY:COUNT .
    0 WASM-DICTIONARY:OCCURRENCE .
    66 66 >U8 ADD
    1 WASM-DICTIONARY:OCCURRENCE .

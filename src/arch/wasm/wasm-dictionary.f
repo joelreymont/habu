@@ -24,13 +24,21 @@ CAST: ROW>RECORD ( ^u8 -- ^n )
 
 public
 
-\ Reserve the existing engine's row and occurrence capacity once. No code
-\ lives at ROWS, and the rows' code cells will name Wasm callable slots.
-: OPEN ( -- )
-   READY @ 0<> if E-COMP-STATE throw then
+\ Seed the existing ABI's dictionary from the relocated rows of the
+\ engine image. Occurrences belong to this live instance, not to the image.
+\ Validate the image size before opening anything.
+: OPEN-FROM ( str -- ) {: rows:str :}
+   rows STR:LEN {: bytes:n :}
+   bytes DREC mod 0<>  bytes DICT-CAP DREC * > or  READY @ 0<> or
+   if E-COMP-STATE throw then
    DICT-CAP DREC * ROWS-RESERVE
    DICT-CAP OCCURRENCES-RESERVE
-   0 LIVE !  0 LAST-ISSUED !  1 READY ! ;
+   bytes 0 > if rows STR:DATA  0 ROWS bytes BYTE-COPY then
+   bytes DREC / {: n:n :}
+   n 0 ?do i 1 + i OCCURRENCES ! loop
+   n LIVE !  n LAST-ISSUED !  1 READY ! ;
+
+: OPEN ( -- ) s" " OPEN-FROM ;
 
 : COUNT ( -- n )
    CHECK-READY LIVE @ ;
