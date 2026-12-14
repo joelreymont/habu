@@ -3952,6 +3952,7 @@ EXPORT CHECKER-REG:GROW
    CT-ENTRY ctn CTN @ ARENA-CELLS-ZERO    CT-FILE ctn CTN @ ARENA-CELLS-ZERO
    CT-SEAL ctn CTN @ ARENA-CELLS-ZERO
    CT-STR ctu +  CT-STR-U @ ctu - >span ARENA-ZERO
+   CTN @ ctn <> IF TFM-EPOCH+ THEN
    ctn CTN !
    ctu CT-STR-U ! ;
 
@@ -6293,11 +6294,109 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
 
 \ 0 when a cast's stored position may name term t, 4 when t may hold a linear
 \ value, 5 when it hands out an atom or a width (SCOPE-HIT's codes).
-: STORED-TERM-HIT ( n -- n ) {: t:n :}
+: STORED-WALK ( n -- n ) {: t:n :}
    t RES-TRUE CAST-MAY-LINEAR? IF 4 EXIT THEN
    t CAST-BOTH [: 2dup ATOM-OUT? IF 2drop RES-TRUE ELSE drop WIDTH-HIT? THEN ;]
    CAST-INTRO? IF 5 EXIT THEN
    0 ;
+\ STORED-WALK's code per closed type while TFM-EPOCH is STORED-HITS-EPOCH: it reads
+\ only structure, con classes and family facts, so a key holds no term id or binding.
+SCRATCH{
+TABLE-BASE STORED-HITS-P   variable STORED-HITS-CAP   variable STORED-HITS-N
+variable STORED-HITS-EPOCH
+TABLE-BASE STORED-KEYS-P   variable STORED-KEYS-CAP   variable STORED-KEYS-N
+variable STORED-KEY-END   \ the key being built runs from STORED-KEYS-N to here
+}SCRATCH
+6 constant STORED-HITS-WIDTH
+: STORED-HITS-CELL ( n n -- ^n )
+   swap STORED-HITS-WIDTH * + cells STORED-HITS-P @ + ;
+: STORED-HITS-HASH ( n -- ^n ) 0 STORED-HITS-CELL ;
+: STORED-HITS-NEXT ( n -- ^n ) 1 STORED-HITS-CELL ;
+: STORED-HITS-HEAD ( n -- ^n ) 2 STORED-HITS-CELL ;
+: STORED-HITS-KEY ( n -- ^n ) 3 STORED-HITS-CELL ;
+: STORED-HITS-LEN ( n -- ^n ) 4 STORED-HITS-CELL ;
+: STORED-HITS-CODE ( n -- ^n ) 5 STORED-HITS-CELL ;
+\ STORED-HITS-KEEP adds one entry at a time, so STORED-HITS-CAP doubles from 64
+\ and the mask reaches every bucket.
+: STORED-HITS-BKT ( n -- ^n ) STORED-HITS-CAP @ 1 - and STORED-HITS-HEAD ;
+\ Entry i's head cell is bucket i; a link is an entry plus one, 0 ends a chain.
+: STORED-HITS-LINK ( n -- ) {: i:n :}
+   i STORED-HITS-HASH @ STORED-HITS-BKT {: b:^ :}
+   b @ i STORED-HITS-NEXT !
+   i 1 + b ! ;
+: STORED-HITS-REHASH ( -- )
+   STORED-HITS-CAP @ 0 ?do 0 i STORED-HITS-HEAD ! loop
+   STORED-HITS-N @ 0 ?do i STORED-HITS-LINK loop ;
+: STORED-HITS-CLEAR ( -- )
+   STORED-HITS-N @ 0 ?do 0 i STORED-HITS-HASH @ STORED-HITS-BKT ! loop
+   0 STORED-HITS-N !  0 STORED-KEYS-N !  0 STORED-KEY-END ! ;
+: STORED-KEY-CELL ( n -- ^n ) cells STORED-KEYS-P @ + ;
+: STORED-KEY-PUSH ( n -- )
+   STORED-KEYS-P STORED-KEYS-CAP STORED-KEY-END @ 1 + 1 ARENA-ENTRIES-ENSURE
+   STORED-KEY-END @ STORED-KEY-CELL !
+   STORED-KEY-END @ 1 + STORED-KEY-END ! ;
+\ Each node opens with a cell naming its kind (a con's own cell, else its tag), so
+\ equal keys are equal types; a family met again is its first key's offset; false at a node
+\ it leaves out: an atom, a quotation, a row or a variable.
+: STORED-KEY+ ( n -- bool ) {: t0:n :}
+   t0 E-RES {: t:n :}
+   t TAG T-CON = IF t STORED-KEY-PUSH RES-TRUE EXIT THEN
+   t TAG T-PTR = IF
+      T-PTR STORED-KEY-PUSH
+      t PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   t TAG T-STALE = IF
+      T-STALE STORED-KEY-PUSH
+      t STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   t TAG T-PARAM <> IF RES-FALSE EXIT THEN
+   t TWALK-CTX {: seen:n :}
+   seen 0 >= IF seen TAG-SHIFT lshift T-BVAR or STORED-KEY-PUSH RES-TRUE EXIT THEN
+   STORED-KEY-END @ STORED-KEYS-N @ - {: at:n :}
+   T-PARAM STORED-KEY-PUSH  t PARAM>FAM STORED-KEY-PUSH  t PARAM>ARGC STORED-KEY-PUSH
+   0 BEGIN dup t PARAM>ARGC < WHILE               \ data-stack index (RECURSE-safe)
+      t over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
+      1 +
+   REPEAT drop  t at TWALK-PASS  RES-TRUE ;
+\ Whether entry e holds the key being built.
+: STORED-KEY= ( n -- bool ) {: e:n :}
+   STORED-KEY-END @ STORED-KEYS-N @ - {: len:n :}
+   e STORED-HITS-LEN @ len <> IF RES-FALSE EXIT THEN
+   e STORED-HITS-KEY @ {: at:n :}
+   len 0 ?do
+      i at + STORED-KEY-CELL @  i STORED-KEYS-N @ + STORED-KEY-CELL @  <> IF
+         unloop RES-FALSE EXIT
+      THEN
+   loop RES-TRUE ;
+: STORED-HITS-FIND ( n -- n bool ) {: h:n :}
+   STORED-HITS-N @ 0= IF 0 RES-FALSE EXIT THEN
+   h STORED-HITS-BKT @
+   BEGIN dup 0 <> WHILE
+      1 - dup STORED-HITS-HASH @ h = IF
+         dup STORED-KEY= IF STORED-HITS-CODE @ RES-TRUE EXIT THEN
+      THEN
+      STORED-HITS-NEXT @
+   REPEAT drop 0 RES-FALSE ;
+: STORED-HITS-KEEP ( n n -- ) {: code:n h:n :}
+   STORED-HITS-N @ {: i:n :}
+   STORED-HITS-CAP @ {: cap:n :}
+   STORED-HITS-P STORED-HITS-CAP i 1 + STORED-HITS-WIDTH ARENA-ENTRIES-ENSURE
+   h i STORED-HITS-HASH !  STORED-KEYS-N @ i STORED-HITS-KEY !
+   STORED-KEY-END @ STORED-KEYS-N @ - i STORED-HITS-LEN !  code i STORED-HITS-CODE !
+   STORED-KEY-END @ STORED-KEYS-N !
+   i 1 + STORED-HITS-N !
+   STORED-HITS-CAP @ cap = IF i STORED-HITS-LINK EXIT THEN
+   STORED-HITS-REHASH ;
+: STORED-TERM-HIT ( n -- n ) {: t:n :}
+   STORED-HITS-EPOCH @ TFM-EPOCH @ <> IF
+      STORED-HITS-CLEAR  TFM-EPOCH @ STORED-HITS-EPOCH !
+   THEN
+   STORED-KEYS-N @ STORED-KEY-END !
+   TWALK-RESET  t STORED-KEY+ 0= IF t STORED-WALK EXIT THEN
+   FNV:BASIS  STORED-KEY-END @ STORED-KEYS-N @ ?do i STORED-KEY-CELL @ FNV:STEP loop
+   {: h:n :}
+   h STORED-HITS-FIND IF EXIT THEN drop
+   t STORED-WALK dup h STORED-HITS-KEEP ;
 
 SCRATCH{
 \ CELL-HIT's MD- codes.
@@ -14806,14 +14905,16 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
 
 \ A scheme is a callback input only, so no storage holds one at any depth. A
 \ cell's type is believed at every read, so none may hold a linear value.
-: STORAGE-TERM-OK? ( -- bool )
-   LBI-T @ SCHEME-TYPE? IF -1 LBI-SCHEME ! RES-FALSE EXIT THEN
-   SIG-UNRES @ IF RES-FALSE EXIT THEN
-   LBI-T @ XT-STORED? IF -1 LBI-XT ! RES-FALSE EXIT THEN
-   LBI-T @ WIDTH-STORED? IF -1 LBI-WIDTH ! RES-FALSE EXIT THEN
-   LBI-T @ EFFECT-STORED? IF -1 LBI-EFFECT ! RES-FALSE EXIT THEN
-   LBI-T @ STORED-TERM-HIT 4 = IF -1 LBI-LINEAR ! RES-FALSE EXIT THEN
+\ The code is STORED-TERM-HIT's, 0 when an earlier rule rejects.
+: STORAGE-TERM-HIT ( -- n bool )
+   LBI-T @ SCHEME-TYPE? IF -1 LBI-SCHEME ! 0 RES-FALSE EXIT THEN
+   SIG-UNRES @ IF 0 RES-FALSE EXIT THEN
+   LBI-T @ XT-STORED? IF -1 LBI-XT ! 0 RES-FALSE EXIT THEN
+   LBI-T @ WIDTH-STORED? IF -1 LBI-WIDTH ! 0 RES-FALSE EXIT THEN
+   LBI-T @ EFFECT-STORED? IF -1 LBI-EFFECT ! 0 RES-FALSE EXIT THEN
+   LBI-T @ STORED-TERM-HIT dup 4 = IF -1 LBI-LINEAR ! RES-FALSE EXIT THEN
    LBI-T @ HIDDEN-PARAM? 0= ;
+: STORAGE-TERM-OK? ( -- bool ) STORAGE-TERM-HIT nip ;
 
 \ A definer tests a type's rows after its own rules, so a type that fails one
 \ reports that rule, which dropping its rows would not cure.
@@ -14919,9 +15020,10 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
 \ CHECKER-DYNAMIC-INFO's answer, false for an atom or a width the type hands
 \ out as a pointee.
 : ARENA-TERM-INFO ( -- n bool )
-   STORAGE-TERM-OK? 0= IF 0 RES-FALSE EXIT THEN
+   STORAGE-TERM-HIT {: hit:n ok:bool :}
+   ok 0= IF 0 RES-FALSE EXIT THEN
    DYNAMIC-BYTES 0= IF RES-FALSE EXIT THEN
-   LBI-T @ STORED-TERM-HIT 0 <> IF drop 0 RES-FALSE EXIT THEN
+   hit 0 <> IF drop 0 RES-FALSE EXIT THEN
    RES-TRUE ROW-FREE ;
 
 : CHECKER-ARENA-INFO ( str -- n bool )

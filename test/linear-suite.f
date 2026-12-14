@@ -236,6 +236,11 @@ s" : LIN-AF ( ^LIN-OWN:tok -- LIN-OWN:tok ) atomic@ ;" LIN-RUN:DECL
    s" error[E-LINEAR-MEMORY]" s" LIN-AF" s" linear value in memory" LIN-RUN:REJECTS-AT
 s" : LIN-AC ( LIN-OWN:tok LIN-OWN:tok ^LIN-OWN:tok -- LIN-OWN:tok ) atomic-cas ;" LIN-RUN:DECL
    s" error[E-LINEAR-MEMORY]" s" LIN-AC" s" linear value in memory" LIN-RUN:REJECTS-AT
+\ The failed text retires lin-sth, so the second declares its family id again.
+s" a stored check answers anew for a family retired and redeclared with a linear member" T-LABEL
+s" STRUCTURE lin-sth FIELD x n ;STRUCTURE TYPED-VARIABLE LIN-STH1 ^lin-sth 1 throw" LIN-RUN:DECL 1 T=
+s" STRUCTURE lin-sth FIELD x LIN-OWN:tok ;STRUCTURE TYPED-VARIABLE LIN-STH2 ^lin-sth" LIN-RUN:DECL
+   s" error[E-BAD-STORAGE]" s" LIN-STH2" s" stored type may hold a linear value" LIN-RUN:REJECTS-AT
 s" a generic word that moves its value through memory takes no linear one" T-LABEL
 s" : LIN-E2B ( c ^c -- c ^c ) tuck ! dup @ swap ;" LIN-RUN:DECL 0 T=
 s" : LIN-KM ( LIN-OWN:tok ^LIN-OWN:tok -- LIN-OWN:tok ^LIN-OWN:tok ) LIN-E2B ;" LIN-RUN:DECL
