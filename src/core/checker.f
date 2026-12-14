@@ -11543,14 +11543,16 @@ EXPORT CHECKER-QUOT-FRESH:REQUOT
    CHECKER-SPLIT-STR @ 0= IF EXIT THEN
    SPLIT-ROW ;
 
+\ din and dout come split as SPLIT-MARKED splits them.
 : RECORDED-STEP-AS ( n n bool -- ) {: din:n dout:n exp:bool :}
    0 CALL-HIT !
-   din SPLIT-MARKED dout SPLIT-MARKED
-   2dup CALL-DOUT ! CALL-DIN !
+   din dout  2dup CALL-DOUT ! CALL-DIN !
    REC-ON @ CALL-ARMED !
    exp  TRIAL-DEPTH @ 0=  CHECKER-STEP-RUN
    0 CALL-ARMED ! ;
-: RECORDED-STEP ( n n -- ) 2dup LIN-EXPLICIT? RECORDED-STEP-AS ;
+: RECORDED-STEP ( n n -- ) {: din:n dout:n :}
+   din dout LIN-EXPLICIT? {: exp:bool :}
+   din SPLIT-MARKED dout SPLIT-MARKED exp RECORDED-STEP-AS ;
 
 : SCOPE-RECORDED-STEP ( n n -- )
    -1 FORALL-OPEN-ON !
