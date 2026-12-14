@@ -10276,11 +10276,13 @@ variable QDEPTH
 
 \ Linear values a step made (above 0) or lost (below 0) since rows pre and rpre,
 \ counted above node cut, below which its data row shares pre's cells: the
-\ step's bindings may show linear values pre already held.
+\ step's bindings may show linear values pre already held. A return row that
+\ resolves to rpre's node changed nothing.
 : LIN-DELTA-ABOVE ( n n n -- n ) {: pre:n rpre:n cut:n :}
-   cut R-RES {: c:n :}
+   cut R-RES {: c:n :}  RCUR @ R-RES {: r:n :}  rpre R-RES {: rp:n :}
    DCUR @ c LIN-ROW-ABOVE  pre c LIN-ROW-ABOVE -
-   RCUR @ LIN-ROW-COUNT +  rpre LIN-ROW-COUNT - ;
+   r rp = IF EXIT THEN
+   r LIN-ROW-COUNT +  rp LIN-ROW-COUNT - ;
 
 \ LIN-DELTA-ABOVE of a step whose rows share pre's cells below dcut and rpre's
 \ below rcut.
