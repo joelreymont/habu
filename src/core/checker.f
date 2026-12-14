@@ -11008,7 +11008,7 @@ variable XR-AT  variable XR-N  variable XR-END  variable XR-K   \ the row compar
 : ROW-COMMON ( n n -- n )
    {: pre:n post:n :}
    pre R-RES {: a:n :}  post R-RES {: b:n :}
-   a b = IF pre EXIT THEN
+   a b = IF a EXIT THEN
    ROWSEEN-GEN @ 2 + dup ROWSEEN-GEN ! {: g:n :}
    a b
    BEGIN
@@ -11118,30 +11118,24 @@ variable XR-AT  variable XR-N  variable XR-END  variable XR-K   \ the row compar
    REPEAT drop ;
 
 \ Explicit effect windows lose positive value identity. Lost lineage flows from
-\ every consumed cell to every explicit result, on either stack.
+\ every consumed cell to every explicit result, on either stack. base: a
+\ resolved node.
 : ROW-WINDOW-LOST ( n n -- n )
-   R-RES {: base:n :}
+   {: base:n :}
    BEGIN R-RES dup base <> WHILE
       dup TAG S-PUSH <> IF drop 0 EXIT THEN
       dup P>LOST 0 <> IF drop -1 EXIT THEN
       P>REST
    REPEAT drop 0 ;
 
-
+\ base: a resolved node.
 : ROW-OUTPUT-LOSS ( n n n -- n )
    {: row:n base:n lost:n :}
    row R-RES {: node:n :}
-   node base R-RES = IF row EXIT THEN
+   node base = IF row EXIT THEN
    node TAG S-PUSH <> IF node EXIT THEN
    node P>REST base lost RECURSE  node swap lost OUTPUT-COPY ;
 
-
-\ The step's data row and the node it shares with pre, below which the cells
-\ are pre's own.
-: STEP-LINEAGE ( n n -- n n ) {: pre:n post:n :}
-   pre post ROW-COMMON {: common:n :}
-   pre common ROW-WINDOW-LOST {: lost:n :}
-   post common lost ROW-OUTPUT-LOSS  common ;
 
 PTR-VARIABLE TOK-SPELL-A   variable TOK-SPELL-U   \ the token being judged
 SCRATCH{
@@ -11150,7 +11144,19 @@ variable UNJ-SPLICED       \ a committed step settled this token's rows
 variable STEP-R            \ the applying effect has a return-stack part (EFF-APPLY)
 variable UNJ-PD   variable UNJ-PR   \ the token's pre-token data and return rows
 variable UNJ-WF0                    \ the width-fact count before the token
+variable LG-PRE   variable LG-ROW   \ the last STEP-LINEAGE's pre and the data row it gave
+variable LG-CUT   variable LG-LOST  \ its node shared with pre and its window's loss
+variable LG-BINDS                   \ BIND-GEN once its copies were made
 }SCRATCH
+
+\ The step's data row and the node it shares with pre, below which the cells
+\ are pre's own.
+: STEP-LINEAGE ( n n -- n n ) {: pre:n post:n :}
+   pre post ROW-COMMON {: common:n :}
+   pre common ROW-WINDOW-LOST {: lost:n :}
+   post common lost ROW-OUTPUT-LOSS {: row:n :}
+   pre LG-PRE !  row LG-ROW !  common LG-CUT !  lost LG-LOST !  BIND-GEN @ LG-BINDS !
+   row common ;
 
 : SPLICE-OPEN? ( n -- bool ) {: t:n :}   \ a cell whose physical width is not known yet
    t T-RES {: r:n :}
@@ -11564,12 +11570,17 @@ EXPORT CHECKER-QUOT-FRESH:REQUOT
    0 FORALL-OPEN-ON ! ;
 
 \ Also the node the new data row shares with pd: the copies the loss makes
-\ above it are new nodes, so the new row meets pd there too.
+\ above it are new nodes, so the new row meets pd there too. While od is the
+\ row STEP-LINEAGE gave from pd and no bind moved, its cut and loss stand, and
+\ od already holds the copies a loss no greater makes; so nothing run between
+\ the two may write a proof or a loss into a push node it did not make.
 : TWO-ROW-LOSS ( n n n n -- n n n ) {: pd:n pr:n od:n orow:n :}
-   pd od ROW-COMMON {: cd:n :}
+   pd LG-PRE @ =  od LG-ROW @ =  and  BIND-GEN @ LG-BINDS @ =  and {: kept:bool :}
+   kept IF LG-CUT @ ELSE pd od ROW-COMMON THEN {: cd:n :}
    pr orow ROW-COMMON {: cr:n :}
-   pd cd ROW-WINDOW-LOST pr cr ROW-WINDOW-LOST or {: lost:n :}
-   od cd lost ROW-OUTPUT-LOSS
+   kept IF LG-LOST @ ELSE pd cd ROW-WINDOW-LOST THEN {: dlost:n :}
+   dlost pr cr ROW-WINDOW-LOST or {: lost:n :}
+   kept  lost dlost =  and IF od ELSE od cd lost ROW-OUTPUT-LOSS THEN
    orow cr lost ROW-OUTPUT-LOSS
    cd ;
 
@@ -19681,11 +19692,10 @@ variable CALL-DEAD
    s d R-RES ROW-OCC? IF -1 EXIT THEN
    c ;
 
-\ Never returns when dout's base S occurs in din only as quotation output bases
-\ and each quotation pd gives there never returns: only running one makes S.
-: DEAD-CALL? ( ^u8 n n n -- bool ) {: h:^ pd:n din:n dout:n :}
+\ Never returns when dout's base s occurs in din only as quotation output bases
+\ and each quotation pd gives there never returns: only running one makes s.
+: DEAD-CALL? ( ^u8 n n n -- bool ) {: h:^ pd:n din:n s:n :}
    h E-HASR@ 0 <> IF RES-FALSE EXIT THEN
-   dout ROW-TAIL {: s:n :}
    s TAG S-ROW <> IF RES-FALSE EXIT THEN
    s din pd DEAD-ARGS 0 > ;
 
@@ -19709,8 +19719,9 @@ variable CALL-DEAD
    h E-RIN@ E-INST SPLIT-MARKED {: rin:n :}
    h E-ROUT@ E-INST SPLIT-MARKED {: rout:n :}
    mark din dout rin rout E-AK-LIST
-   h pd din dout DEAD-CALL? {: noret:bool :}
-   dout ROW-TAIL {: tail:n :}  din ROW-TAIL {: base:n :}
+   dout ROW-TAIL {: tail:n :}
+   h pd din tail DEAD-CALL? {: noret:bool :}
+   din ROW-TAIL {: base:n :}
    tail TAG S-ROW =  IF tail din 0 RUN-INPUTS ELSE 0 THEN
    base TAG S-ROW =  IF base din 0 RUN-INPUTS or THEN {: ins:n :}
    SCOPE-INTRO-OPEN {: scopes:n regions:n :}
