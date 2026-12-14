@@ -1,0 +1,105 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+        100000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
+        100000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "runner.c"; sourceTree = "<group>"; };
+        100000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "generated/habu.c"; sourceTree = "<group>"; };
+        100000000000000000000015 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "generated/wasm-rt-mem-impl.c"; sourceTree = "<group>"; };
+        100000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "generated/wasm-rt-impl.c"; sourceTree = "<group>"; };
+        100000000000000000000009 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Habu.app; sourceTree = BUILT_PRODUCTS_DIR; };
+        100000000000000000000010 = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
+        200000000000000000000001 = {isa = PBXBuildFile; fileRef = 100000000000000000000001; };
+        200000000000000000000002 = {isa = PBXBuildFile; fileRef = 100000000000000000000002; };
+        200000000000000000000010 = {isa = PBXBuildFile; fileRef = 100000000000000000000004; };
+        200000000000000000000011 = {isa = PBXBuildFile; fileRef = 100000000000000000000015; };
+        200000000000000000000003 = {isa = PBXBuildFile; fileRef = 100000000000000000000003; };
+        200000000000000000000006 = {isa = PBXBuildFile; fileRef = 100000000000000000000010; };
+        300000000000000000000001 = {isa = PBXGroup; children = (300000000000000000000002, 300000000000000000000003, 300000000000000000000004,); sourceTree = "<group>"; };
+        300000000000000000000002 = {
+            isa = PBXGroup;
+            children = (100000000000000000000001, 100000000000000000000002, 100000000000000000000003, 100000000000000000000004, 100000000000000000000015, );
+            sourceTree = "<group>";
+        };
+        300000000000000000000003 = {isa = PBXGroup; children = (100000000000000000000010, ); name = Frameworks; sourceTree = "<group>"; };
+        300000000000000000000004 = {isa = PBXGroup; children = (100000000000000000000009,); name = Products; sourceTree = "<group>"; };
+        400000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (200000000000000000000001, 200000000000000000000002, 200000000000000000000003, 200000000000000000000010, 200000000000000000000011, ); runOnlyForDeploymentPostprocessing = 0; };
+        400000000000000000000002 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (200000000000000000000006, ); runOnlyForDeploymentPostprocessing = 0; };
+        400000000000000000000003 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        500000000000000000000001 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = 600000000000000000000002;
+            buildPhases = (400000000000000000000001, 400000000000000000000002, 400000000000000000000003,);
+            buildRules = ();
+            dependencies = ();
+            name = Habu;
+            productName = Habu;
+            productReference = 100000000000000000000009;
+            productType = "com.apple.product-type.application";
+        };
+        500000000000000000000002 = {
+            isa = PBXProject;
+            attributes = {LastUpgradeCheck = 1600; };
+            buildConfigurationList = 600000000000000000000001;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = en;
+            hasScannedForEncodings = 0;
+            knownRegions = (en, Base,);
+            mainGroup = 300000000000000000000001;
+            productRefGroup = 300000000000000000000004;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (500000000000000000000001,);
+        };
+        600000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (700000000000000000000001, 700000000000000000000002,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        600000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (700000000000000000000003, 700000000000000000000004,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        700000000000000000000001 = {isa = XCBuildConfiguration; buildSettings = {
+            CLANG_ENABLE_MODULES = YES;
+            CLANG_ENABLE_OBJC_ARC = YES;
+            CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+            GCC_C_LANGUAGE_STANDARD = gnu17;
+            GCC_OPTIMIZATION_LEVEL = 0;
+            IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+            SDKROOT = iphoneos;
+        }; name = Debug; };
+        700000000000000000000002 = {isa = XCBuildConfiguration; buildSettings = {
+            CLANG_ENABLE_MODULES = YES;
+            CLANG_ENABLE_OBJC_ARC = YES;
+            CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+            GCC_C_LANGUAGE_STANDARD = gnu17;
+            IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+            SDKROOT = iphoneos;
+        }; name = Release; };
+        700000000000000000000003 = {isa = XCBuildConfiguration; buildSettings = {
+            CODE_SIGN_STYLE = Automatic;
+            GCC_PREPROCESSOR_DEFINITIONS = ("WASM_RT_USE_MMAP=0", "WASM_RT_SKIP_SIGNAL_RECOVERY=1");
+            HEADER_SEARCH_PATHS = "$(SRCROOT)/generated";
+            INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+            INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+            CURRENT_PROJECT_VERSION = 1;
+            MARKETING_VERSION = 0.1;
+            GENERATE_INFOPLIST_FILE = YES;
+            PRODUCT_BUNDLE_IDENTIFIER = id.joel.habu.ios;
+            PRODUCT_NAME = "$(TARGET_NAME)";
+            SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+            TARGETED_DEVICE_FAMILY = "1,2";
+        }; name = Debug; };
+        700000000000000000000004 = {isa = XCBuildConfiguration; buildSettings = {
+            CODE_SIGN_STYLE = Automatic;
+            GCC_PREPROCESSOR_DEFINITIONS = ("WASM_RT_USE_MMAP=0", "WASM_RT_SKIP_SIGNAL_RECOVERY=1");
+            HEADER_SEARCH_PATHS = "$(SRCROOT)/generated";
+            INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+            INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+            CURRENT_PROJECT_VERSION = 1;
+            MARKETING_VERSION = 0.1;
+            GENERATE_INFOPLIST_FILE = YES;
+            PRODUCT_BUNDLE_IDENTIFIER = id.joel.habu.ios;
+            PRODUCT_NAME = "$(TARGET_NAME)";
+            SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+            TARGETED_DEVICE_FAMILY = "1,2";
+        }; name = Release; };
+    };
+    rootObject = 500000000000000000000002;
+}
