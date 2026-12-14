@@ -23011,11 +23011,24 @@ variable EFFQ-DOUT          \ dout row offset
 : EFF-ROW-SLOT ( n n -- n )                   \ bundle slot+1 of the i-th term from the top (0-based)
    EFF-ROW-TERM EFF-TERM-SLOT ;
 
-: EFFECT-QUERY ( str -- bool )
-   FIND-SIG dup EFFQ-OK !
+: EFFECT-QUERY-SYM ( n -- bool )
+   FIND-SIG-SYM dup EFFQ-OK !
    if FEP@ E-DIN@ EFFQ-DIN !  FEP@ E-DOUT@ EFFQ-DOUT !
    else 0 EFFQ-DIN !  0 EFFQ-DOUT ! then
    EFFQ-OK @ ;
+
+: EFFECT-QUERY ( str -- bool )
+   CHECKER-FIND-ACTIVE-SYM EFFECT-QUERY-SYM ;
+
+\ EFFECT-QUERY without the scope lookup when s spells the definition the
+\ checker closed last and the engine has not published: LIVE-BIND binds s to
+\ that symbol, and no caller reads what else the bind records.
+: PENDING-QUERY ( str -- bool ) {: s:str :}
+   CK-CLOSED-SYM @ CK-CLOSED-IX @ CK-CLOSED-OFF@ CK-PEND-SYM {: sym:n :}
+   sym 0 <> IF
+      s CHECKER-RECORD-SYM? sym = IF sym EFFECT-QUERY-SYM EXIT THEN
+   THEN
+   s EFFECT-QUERY ;
 
 \ A row's width in stack cells: a three-cell term counts three here and one
 \ term above.

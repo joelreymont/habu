@@ -205,13 +205,13 @@ EXPORT CHECK:EFFECT-MATCH-CELLS
 EXPORT CHECK:EFFECT-MEMBER-OFFSET
 EXPORT CHECK:EFFECT-MEMBER-SPAN
 EXPORT CHECK:EFFECT-MEMBER-STRIDE
-EXPORT CHECK:EFFECT-QUERY
+EXPORT CHECK:PENDING-QUERY
 public
 \ ---- and how many cells a call to it moves --------------------------------
 \ CELLS and not terms: `^u8 n` is two terms and two cells, while one term of
 \ a three-cell family is one term and three cells. The checker publishes cells.
 : EFF-CELLS ( str -- n n )
-   EFFECT-QUERY if EFFECT-DIN-CELLS EFFECT-DOUT-CELLS else -1 -1 then ;
+   PENDING-QUERY if EFFECT-DIN-CELLS EFFECT-DOUT-CELLS else -1 -1 then ;
 
 private
 \ The entry a bound record offers a compiled reference and its definer kind, or
