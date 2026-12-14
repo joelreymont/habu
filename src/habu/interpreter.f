@@ -3681,17 +3681,27 @@ SCRATCH-VARIABLE THROWER-FILE-CAP    \ in bytes
    [: DEF-SOURCE-END DECL-SOURCE-END ;] catch {: code:n :}
    code 0<> if s" " code die then ;
 
-\ A definition may span lines; EOF rejects one still open.
-: REPL ( -- )
+public
+
+\ A session keeps the real dictionary, data stack, and definition capture
+\ between requests. READ returns one line at a time or false at EOF. Run on
+\ the owning engine thread with no caller data below the session's stack:
+\ a rejected line clears that stack. The next successful line can still
+\ use words published before the rejection.
+: REPL-WITH ( [ -- str bool ] -- ) {: read :}
    0 ENTRY-PEND !
    TEXT-MARK DECL-MARK !
    true REPL-OK !
    begin
       REPL-OK @ if S\"  ok\n" type then
-      DEBUG:REPL-READ {: line:str more:bool :}
+      read execute {: line:str more:bool :}
       more 0= if REPL-END exit then
       line REJECTION:KEEP-LINE REPL-LINE REPL-OK !
    again ;
+
+private
+
+: REPL ( -- ) ['] DEBUG:REPL-READ REPL-WITH ;
 
 \ The input base stays the buffer's first byte, so lines count from it. A range
 \ starting past it continues a run of the buffer and keeps its PKG-OUTSIDE-CELL.

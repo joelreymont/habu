@@ -60,3 +60,18 @@ new words. First prove that path with the same source and effects next to
 the desktop evaluator, including rejection and exception behavior, before
 exposing a writable REPL. Do not treat compilation of the bundled sample
 as evidence for interactive Habu.
+
+The interactive frontend is the same `INTERPRETER:REPL-WITH` loop used
+by the desktop console. A native host supplies a line reader on the
+engine thread; the real engine, not the app, owns input history for error
+locations, the dictionary, stack, unfinished definitions, and recovery.
+`HABU_HB=/absolute/path/to/hb platform/ios/test-repl-host.sh` builds a
+desktop engine, drives that loop without a terminal, and runs the normal
+PTY regression. That check does not enable source execution in the iOS
+app.
+
+For a JIT development backend, [Apple's porting guide](https://developer.apple.com/documentation/Apple-Silicon/porting-just-in-time-compilers-to-apple-silicon)
+describes JIT memory and allowlisted writes. Do not assume the macOS
+Hardened Runtime entitlement is available in an iOS signing profile, that
+ordinary debug signing grants a standalone JIT, or that the Mac runtime's
+code-publishing implementation works unchanged on a stock phone.
