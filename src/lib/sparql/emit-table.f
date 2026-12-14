@@ -1584,15 +1584,24 @@ STRUCTURE chain DERIVE addr
       NULLABLE:SOME? if true unloop exit then
    loop false ;
 
+\ Whether the innermost EXISTS's substitution binds the variable of one of
+\ cols; false outside an EXISTS.
+: PUSHED-BINDS? ( ^plan ^VEC:vector<binding> -- bool )
+   {: plan cols:^ :}
+   cols VEC:COUNT 0 ?do
+      plan plan PLAN-PUSHED @ cols i VEC:AT BINDING-VAR @ BOUND-IN
+      NULLABLE:SOME? if true unloop exit then
+   loop false ;
+
 \ t between the slots of record at, -1 opening one, filled with a subquery
 \ under alias whose WITH keeps PostgreSQL from pulling t up, where each arm
-\ would copy every restriction holding a SubPlan; marks level n, with whether
-\ t meets the row.
-: SCREENED ( ^plan ^rel str n n bool -- ^rel )
-   {: plan t:^ alias:str at:n n:n meets:bool :}
-   n 0< 0= if plan n meets SCREENING then
+\ would copy every restriction holding a SubPlan; meets: t meets the row,
+\ ORed into the record's.
+: SCREENED ( ^plan ^rel str n bool -- ^rel )
+   {: plan t:^ alias:str at:n meets:bool :}
    at 0< if plan OPEN-SCREEN else at then {: k:n :}
    plan PLAN-SCREENS @ k VEC:AT {: s:^ :}
+   s SCREEN-MEETS @ meets or s SCREEN-MEETS !
    plan NEW-SQL {: out:^ :}
    plan out +SCREEN-SLOT s SCREEN-HEAD !  out t +REL
    plan out +SCREEN-SLOT s SCREEN-TAIL !
@@ -1602,10 +1611,10 @@ STRUCTURE chain DERIVE addr
 
 \ t past OFFSET 0, testing its ok inside where ok: PostgreSQL neither pulls it
 \ up nor pushes in a FILTER, which in arms an index reads only cuts estimates;
-\ marks level n, with whether t meets the row.
-: FENCED ( ^plan ^rel str bool n bool -- ^rel )
-   {: plan t:^ alias:str ok:bool n:n meets:bool :}
-   n 0< 0= if plan n meets SCREENING then
+\ meets: t meets the row.
+: FENCED ( ^plan ^rel str bool bool -- ^rel )
+   {: plan t:^ alias:str ok:bool meets:bool :}
+   plan meets SCREEN-WRITTEN
    plan NEW-SQL {: out:^ :}
    out s" (SELECT * FROM " +SQL t out alias +AS-OF
    plan NEW-CLAUSE {: where:^ :}
@@ -1676,10 +1685,10 @@ STRUCTURE chain DERIVE addr
    plan SCREEN-LEVEL {: level:n :}
    many level 0< 0= probed or and {: fence:bool :}
    gates VEC:COUNT 0= many and probed and pushes and {: fenced:bool :}
-   plan cols OUTER-BINDS? {: meets:bool :}
+   plan cols PUSHED-BINDS? {: meets:bool :}
    gates VEC:COUNT 0= if
-      fenced if plan t alias ok level meets FENCED
-      else fence if plan t alias screen level meets SCREENED
+      fenced if plan t alias ok meets FENCED
+      else fence if plan t alias screen meets SCREENED
       else t then then
       {: f:^ :}
       select if plan f cols scope ix inside nests BOUND-INSIDE else f then

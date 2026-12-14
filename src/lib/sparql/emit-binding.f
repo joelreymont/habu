@@ -1947,12 +1947,11 @@ ENUM meet-case
    n gates VEC:COUNT < if exit then
    gates VEC:COUNT 0 ?do out s"  AND " +SQL out gates i VEC:AT 1 +GATE loop ;
 
-\ Records on level k that a union in its query is screened, and whether it
-\ meets the row: reads a variable the substitution binds.
-: SCREENING ( ^plan n bool -- )
-   {: plan k:n meets:bool :}
-   plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
-   true l LEVEL-SCREENED !  meets 0= if true l LEVEL-UNMET ! then ;
+\ Records that the innermost EXISTS's body wrote a screen, and one whose
+\ union does not meet the row where not meets.
+: SCREEN-WRITTEN ( ^plan bool -- )
+   {: plan meets:bool :}
+   true plan PLAN-SCREENED !  meets 0= if true plan PLAN-UNMET ! then ;
 
 \ Pushes a union's screen record under the plan's owner; answers its index.
 : OPEN-SCREEN ( ^plan -- n )
@@ -1960,7 +1959,7 @@ ENUM meet-case
    plan PLAN-SCREENS @ {: ss:^ :} ss VEC:PUSH {: s:^ :}
    NULLABLE:NONE s SCREEN-HEAD !  NULLABLE:NONE s SCREEN-TAIL !
    plan PLAN-OWNER @ s SCREEN-OWNER !  0 s SCREEN-ARMS !
-   false s SCREEN-FILLED !  ss VEC:COUNT 1- ;
+   false s SCREEN-FILLED !  false s SCREEN-MEETS !  ss VEC:COUNT 1- ;
 
 \ Links an empty lasting rel at r's end, which a fill gives text later.
 : +SCREEN-SLOT ( ^plan ^rel -- nullable<rel> )
@@ -1977,20 +1976,19 @@ ENUM meet-case
    {: plan k:n head:str tail:str :}
    plan PLAN-SCREENS @ k VEC:AT {: s:^ :}
    s SCREEN-HEAD @ head FILL-SCREEN-SLOT
-   s SCREEN-TAIL @ tail FILL-SCREEN-SLOT  true s SCREEN-FILLED ! ;
+   s SCREEN-TAIL @ tail FILL-SCREEN-SLOT  true s SCREEN-FILLED !
+   plan s SCREEN-MEETS @ SCREEN-WRITTEN ;
 
 \ Opens a union's subquery with a head slot of record at, -1 opening one,
 \ filled with the WITH that screens it where SCREEN-LEVEL has a level;
-\ meets: the union meets the row.
+\ meets: the union meets the row, ORed into the record's.
 : +SCREEN ( ^plan ^rel n bool -- )
    {: plan r:^ at:n meets:bool :}
    at 0< if plan OPEN-SCREEN else at then {: k:n :}
    plan PLAN-SCREENS @ k VEC:AT {: s:^ :}
    plan r +SCREEN-SLOT s SCREEN-HEAD !  NULLABLE:NONE s SCREEN-TAIL !
-   false s SCREEN-FILLED !
-   plan SCREEN-LEVEL {: level:n :}
-   level 0< if exit then
-   plan level meets SCREENING
+   false s SCREEN-FILLED !  s SCREEN-MEETS @ meets or s SCREEN-MEETS !
+   plan SCREEN-LEVEL 0< if exit then
    plan k s" WITH t0 AS (SELECT 1) " s" " FILL-SCREEN ;
 
 \ Appends under the alias item's rows that strict holds of and that meet the
@@ -2446,6 +2444,16 @@ ENUM meet-case
 \ merge them: none and BINDING-ALWAYS? as LOOKUP's, with no merge built.
 : BOUND-IN ( ^plan nullable<layer> n -- nullable<binding> )
    false SCOPE-BINDING ;
+
+\ Where the innermost EXISTS's substitution binds var, marks the owner's
+\ record and each above it in that EXISTS's body as meeting the row.
+: MARK-MEETS ( ^plan n -- )
+   {: plan var:n :}
+   plan plan PLAN-PUSHED @ var BOUND-IN NULLABLE:SOME? 0= if exit then
+   plan PLAN-OWNER @ begin dup plan PLAN-FIRST-SCREEN @ < 0= while
+      plan PLAN-SCREENS @ swap VEC:AT
+      true over SCREEN-MEETS !  SCREEN-OWNER @
+   repeat drop ;
 
 \ Pushes scope's layers down to stop, lowest first; a variable's lowest
 \ layer gives only its first binding there, a later one only its always.

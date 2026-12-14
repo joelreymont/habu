@@ -535,7 +535,7 @@ ENUM last-union
    plan groups TAKE-ALIASES {: first:n :}
    plan WORK-ARENA {: work:^ :}
    plan NEW-SQL {: out:^ :}
-   plan shared OUTER-BINDS? plan cols OUTER-BINDS? or {: meets:bool :}
+   plan shared PUSHED-BINDS? plan cols PUSHED-BINDS? or {: meets:bool :}
    out s" (" +TEXT groups 1 > if plan out screen meets +SCREEN then
    NULL-PTR first lead VEC:COUNT 0 ?do
       lead i VEC:AT @ i = if

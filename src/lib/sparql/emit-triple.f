@@ -185,6 +185,7 @@ private
    o MATCH nullable
       none OF true ENDOF
       some OF {: u:^ :}
+         plan var MARK-MEETS
          sl MATCH nullable none OF false ENDOF some OF BARE-INDEXED? ENDOF ;MATCH
          column and if plan b u where +OUTER-MEETS
          else plan b u where +MEETS then 0=
@@ -199,6 +200,7 @@ private
    plan plan PLAN-OUTER @ b BINDING-VAR @ LOOKUP MATCH nullable
       none OF ENDOF
       some OF {: o:^ :}
+         plan b BINDING-VAR @ MARK-MEETS
          indexed if plan b o where +OUTER-MEETS else plan b o where +MEETS then
          drop
       ENDOF

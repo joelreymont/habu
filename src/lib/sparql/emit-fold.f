@@ -1086,7 +1086,7 @@ private
    0= if t else plan x own COPY-BODY then  alias GATE-COPY {: last:^ :}
    plan NEW-SQL {: out:^ :}
    out s" LATERAL " +SQL
-   plan out x last alias strict gates plan cols OUTER-BINDS? +GATED out ;
+   plan out x last alias strict gates plan cols PUSHED-BINDS? +GATED out ;
 
 \ Appends `LEFT JOIN` and the OPTIONAL's table to r's FROM, its meetings in on:
 \ a lateral where GATED-OPTIONAL?, its stands before the join, else the group's
@@ -5592,6 +5592,9 @@ STRUCTURE split DERIVE addr
    plan PLAN-SUBPLANS @ {: counted:n :}
    plan TREE call OP-NOT-EXISTS OP? {: negated:bool :}
    plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
+   plan PLAN-PUSHED @ {: was-pushed :}
+   plan PLAN-FIRST-SCREEN @ {: was-first:n :}
+   plan PLAN-SCREENED @ plan PLAN-UNMET @ {: was-screened:bool was-unmet:bool :}
    plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
    plan PLAN-OWNER @ {: owner:n :}
    plan PLAN-FILTERING @ {: level :}  NULLABLE:NONE plan PLAN-FILTERING !
@@ -5599,6 +5602,8 @@ STRUCTURE split DERIVE addr
    plan NESTED-REGION {: a:^ :}
    a NULLABLE:SOME plan PLAN-REGION !
    plan plan PLAN-SCOPE @ PUSH-OUTER {: binders:n base:n :}
+   plan PLAN-OUTER @ plan PLAN-PUSHED !  screens plan PLAN-FIRST-SCREEN !
+   false plan PLAN-SCREENED !  false plan PLAN-UNMET !
    plan PLAN-HOME @ {: was-home:^ :}
    \ The list outlives a, which FILTER-COPY ends before the WITH is written.
    plan NEW-HOME {: home:^ :}
@@ -5622,8 +5627,9 @@ STRUCTURE split DERIVE addr
       else 2dup plan -rot NAME-SUBSTITUTED a enclosing FILTER-COPY then
    else plan group NULLABLE:NONE CLOSED a then
    {: r:^ rg:^ :}
-   plan TOP-LEVEL LEVEL-SCREENED @ {: screened:bool :}
-   plan TOP-LEVEL LEVEL-UNMET @ {: unmet:bool :}
+   plan PLAN-SCREENED @ plan PLAN-UNMET @ {: screened:bool unmet:bool :}
+   was-pushed plan PLAN-PUSHED !  was-first plan PLAN-FIRST-SCREEN !
+   was-screened plan PLAN-SCREENED !  was-unmet plan PLAN-UNMET !
    plan POP-LEVEL  level plan PLAN-FILTERING !  merging plan PLAN-MERGING !
    plan PLAN-SCREENS @ screens VEC:RESIZE-N  owner plan PLAN-OWNER !
    plan outer binders base POP-OUTER was-home plan PLAN-HOME !

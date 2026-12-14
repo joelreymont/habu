@@ -499,6 +499,9 @@ STRUCTURE screen DERIVE addr
    FIELD owner n
    FIELD arms n  \ the union's arm count once known, else 0
    FIELD filled bool  \ whether its slots hold the screen's text
+   \ Whether its union reads a variable the innermost EXISTS's substitution
+   \ binds.
+   FIELD meets bool
 ;STRUCTURE
 
 \ An alias's `lookup` joins: the keys joined into from's FROM so far. A
@@ -751,11 +754,6 @@ STRUCTURE level DERIVE addr
    \ Whether its group holds a MINUS or an EXISTS call; the statement's is never
    \ marked: a SubPlan copied into each arm there doubles once, not per level.
    FIELD tested bool
-   \ Whether a union screened for this level was written.
-   FIELD screened bool
-   \ Whether one of them reads no variable the substitution binds, or its
-   \ site cannot tell.
-   FIELD unmet bool
 ;STRUCTURE
 
 \ A level keeps its pushed kind until popped, and only the top pops, so an
@@ -1109,6 +1107,14 @@ STRUCTURE plan DERIVE addr
    \ Whether an EXISTS neither a whole conjunct nor its NOT, holding no WITH,
    \ which PostgreSQL plans twice, was written since the innermost one began.
    FIELD unjoined bool
+   \ The substitution the innermost EXISTS pushed, none outside an EXISTS.
+   FIELD pushed nullable<layer>
+   \ The first screen record of the innermost EXISTS's body, 0 outside one.
+   FIELD first-screen n
+   \ Whether the innermost EXISTS's body filled a screen, and one whose
+   \ union reads no variable pushed binds.
+   FIELD screened bool
+   FIELD unmet bool
    \ The innermost EXISTS's gates on its outer bindings; none outside an
    \ EXISTS or where it records none.
    FIELD outer-gates nullable<VEC:vector<outer-gate>>
@@ -1418,8 +1424,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    NULLABLE:NONE l LEVEL-MERGED !
    NULLABLE:NONE l LEVEL-WALK ! NULLABLE:NONE l LEVEL-GIVEN !
    NULLABLE:NONE l LEVEL-REACH ! NULLABLE:NONE l LEVEL-REACH-CTE !
-   NULLABLE:NONE l LEVEL-AROUND !  false l LEVEL-TESTED !
-   false l LEVEL-SCREENED !  false l LEVEL-UNMET ! ;
+   NULLABLE:NONE l LEVEL-AROUND !  false l LEVEL-TESTED ! ;
 
 \ Level k's marker where a walk down stops at it, else UNKNOWN-MARKER.
 : LEVEL-MARK ( ^VEC:vector<level> n -- n )

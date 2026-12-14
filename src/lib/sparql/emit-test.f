@@ -2395,6 +2395,17 @@ private
    level SCREEN-TEXT STR:COUNT-SUB level s" WHERE (EXISTS (" SCREENS-IN -
    2 T= ;
 
+\ A tested EXISTS whose screened union meets the row only through a variable
+\ its arms bind, not a column, is kept: it ends OFFSET 0.
+: TEST-TESTED-MET ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" a tested EXISTS whose union's arms meet the row is kept" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?o0 WHERE { <urn:n:5> <urn:a> ?o0 FILTER EXISTS { { ?o0 <urn:a> ?o1 } UNION { ?o1 <urn:b> ?o0 } FILTER (EXISTS { { ?o1 <urn:a> ?o2 } UNION { ?o2 <urn:b> ?o1 } } || ?o1 = <urn:n:1>) FILTER (EXISTS { ?o1 <urn:b> ?y1 } || ?o1 = <urn:n:2>) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" WHERE EXISTS (" PARENS-AFTER
+   s"  OFFSET 0" STR:ENDS-WITH? TTRUE ;
+
 \ Each union a tested level may pull up is screened wherever its text lands,
 \ but in a walk's steps and a node table; a MINUS's meet stays outside.
 : TEST-SCREENS ( ^ARENA:arena ^VEC:vector<u8> -- )
@@ -3077,6 +3088,7 @@ private
    arena TEST-TESTS
    arena sql TEST-TESTED-EDGE
    arena sql TEST-TESTED-UNMET
+   arena sql TEST-TESTED-MET
    arena sql TEST-SCREENS
    arena sql TEST-PROBED-FENCE
    arena sql TEST-MINUS-SIBLING
@@ -4653,7 +4665,8 @@ private
    s" (PARTITION BY u.rn) AS k FROM (SELECT n.*::record " e VEC:APPEND
    s" AS r, n.rn FROM t3 AS n UNION ALL SELECT NULL, " e VEC:APPEND
    s" t11.rn FROM t4 AS t11) AS u) AS w WHERE w.k = 1) " e VEC:APPEND
-   s" AS t10) AS t13 ON t14.v2 = t13.v2)) AS t15 OFFSET " e VEC:APPEND
+   s" AS t10) AS t13 ON t14.v2 = t13.v2 OFFSET 0)) " e VEC:APPEND
+   s" AS t15 OFFSET " e VEC:APPEND
    s" 0) AS q) AS r WHERE r.n IS NOT NULL" e VEC:APPEND
    q VEC:BYTES IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
    e VEC:BYTES T$= ;
