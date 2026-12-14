@@ -50,8 +50,11 @@
 \ F a SQL FROM item the statement aliases and c and d, d optional, those
 \ columns: its `from` is F's rows where c and d are true. A statement that
 \ fixes its `indexed` subject slot, or a column its `follows` lists, by
-\ constants reads F by that comparison alone and tests c and d after the read;
-\ one that fixes it by a column of a read so fixed may. PostgreSQL can probe a
+\ constants reads F by that comparison and by c, unless it writes c into a
+\ column it filters the read's rows by, and tests d after the read; one that
+\ fixes it by a column of a read so fixed may. A read that several sources
+\ of F share, as a count per graph's, reads F by the comparison alone and
+\ tests each source's c after the read. PostgreSQL can probe a
 \ union of such sources by index only where it plans each F as one table with
 \ no row test, and columns of shapes of one root have one SQL type in every F.
 \ Of F's rows where c is true, d is true in each whose column k, of a slot

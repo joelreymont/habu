@@ -1596,7 +1596,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 \ A constant IRI at a keyed slot or a constant subject reads the fact
 \ source's F where c is true, the subject under an EXISTS on `from`, a
-\ constant subject by it alone in a fence; else `from`.
+\ constant subject by it and c in a fence; else `from`.
 : SCOPE-READS ( -- )
    s" SELECT ?s ?o WHERE { ?s t:70 ?o }"
    s" FROM t1 AS u WHERE u.ok AND u.pid = ANY("
@@ -1604,12 +1604,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
    SCOPED
    s" SELECT ?p ?o WHERE { t:40 ?p ?o }"
-   s" FROM LATERAL (SELECT * FROM t1 AS u WHERE u.s = sparql_test.id($1) OFFSET 0) AS u WHERE u.ok AND EXISTS (SELECT FROM (SELECT * FROM t1 AS u WHERE u.s = sparql_test.id($1) OFFSET 0) AS x WHERE x.ok AND x.scope)"
+   s" FROM LATERAL (SELECT * FROM t1 AS u WHERE u.ok AND u.s = sparql_test.id($1) OFFSET 0) AS u WHERE EXISTS (SELECT FROM (SELECT * FROM t1 AS u WHERE u.ok AND u.s = sparql_test.id($1) OFFSET 0) AS x WHERE x.scope)"
    s" FROM t1 AS u WHERE u.ok AND u.scope"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'b'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:12'}},{'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:41'}},{'p':{'type':'uri','value':'urn:test:80'},'o':{'type':'uri','value':'urn:test:1'}}]}}"
    SCOPED
    s" SELECT ?p ?o WHERE { t:99 ?p ?o }"
-   s" FROM LATERAL (SELECT * FROM t1 AS u WHERE u.s = sparql_test.id($1) OFFSET 0) AS u WHERE u.ok AND EXISTS (SELECT FROM (SELECT * FROM t1 AS u WHERE u.s = sparql_test.id($1) OFFSET 0) AS x WHERE x.ok AND x.scope)"
+   s" FROM LATERAL (SELECT * FROM t1 AS u WHERE u.ok AND u.s = sparql_test.id($1) OFFSET 0) AS u WHERE EXISTS (SELECT FROM (SELECT * FROM t1 AS u WHERE u.ok AND u.s = sparql_test.id($1) OFFSET 0) AS x WHERE x.scope)"
    s" FROM t1 AS u WHERE u.ok AND u.scope"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[]}}"
    SCOPED
@@ -1618,21 +1618,22 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','p']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'}}]}}"
    SCOPED-EACH ;
 
-\ Sources of one `rows` F whose c differ read F once, but apart where only
-\ one tests the constant subject's EXISTS.
+\ Sources of one `rows` F whose c differ, a constant subject keying them,
+\ read F apart, each by the subject and its own c, and once more in the
+\ EXISTS of the subject that only one of them tests.
 : SCOPE-TWO-C ( -- )
    s" SELECT ?p ?o WHERE { t:99 ?p ?o }" s" FROM t1 AS u" 3
    s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
    SCOPE-TWO
-   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER (?s = t:99) }" s" FROM t1 AS u" 1
+   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER (?s = t:99) }" s" FROM t1 AS u" 2
    s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:99'},'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
    SCOPE-TWO ;
 
-\ A fused read of F answers of each source the rows its own c admits, and
-\ none of a row neither admits.
+\ Reads of F by key, one per source, each in a fence with its own c, answer
+\ of each source the rows its c admits, and none of a row neither admits.
 : TWO-WHERES-C ( -- )
    s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?s IN (t:97, t:98, t:99)) }"
-   s" FROM t1 AS u" 1
+   s" FROM t1 AS u" 2
    s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:97'},'p':{'type':'uri','value':'urn:test:91'},'o':{'type':'uri','value':'urn:test:40'}},{'s':{'type':'uri','value':'urn:test:98'},'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
    TWO-WHERES ;
 

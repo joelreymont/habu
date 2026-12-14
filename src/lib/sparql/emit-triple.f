@@ -1060,14 +1060,16 @@ STRUCTURE reader DERIVE addr
    {: plan where:^ alias:str col:str :}
    plan NEW-SQL {: v:^ :} plan v alias col +COL plan where v +OWN-TEST ;
 
-\ Appends o's `rows` F under the alias to r, read by the key under u alone in
-\ a LATERAL OFFSET 0 fence, t's c and d in r's WHERE; own as +ROWS-READ.
+\ Appends o's `rows` F under the alias to r, read in a LATERAL OFFSET 0 fence
+\ by the key under u and t's c beside it, so an index of F's rows where c is
+\ true can serve the read, and t's d in r's WHERE; own as +ROWS-READ. A read
+\ of no list that is r's own is noted tested by c alone: r's WHERE holds d.
 : +KEYED-READ ( ^plan ^relation ^origin row-test str bool ^rel -- )
    {: plan r:^ o:^ t:row-test alias:str own:bool key:^ :}
    o t ROW-TESTS {: item:str c-test:bool d-test:bool :}
    plan alias ROWS-READ-OF {: rd :}
    own rd NULLABLE:SOME? 0= and c-test and
-   if ROW-TEST-UNTESTED else t then {: noted:row-test :}
+   if ROW-TEST-UNSCOPED else t then {: noted:row-test :}
    plan r o noted alias NOTE-READ
    r item JOIN-FROM {: from:^ :}
    from s" LATERAL (SELECT " +SQL
@@ -1076,10 +1078,12 @@ STRUCTURE reader DERIVE addr
       some OF ROWS-READ-LIST @ NULLABLE:SOME from swap END-OPEN ENDOF
    ;MATCH
    from s" FROM " +SQL plan from o +ROWS-F from s"  AS u WHERE " +SQL
+   c-test if
+      from s" u." +SQL from o ORIGIN-WHERE @ +TEXT from s"  AND " +SQL
+   then
    from key +REL from s"  OFFSET 0) AS " +SQL from alias +TEXT
    r RELATION-WHERE @ {: where:^ :}
    o ORIGIN-SCOPE @ {: d:str :}
-   c-test if plan where alias o ORIGIN-WHERE @ +FENCED-TEST then
    d-test d STR:LEN 0<> and if plan where alias d +FENCED-TEST then ;
 
 \ Appends o's read under the alias to r, tested as t says, by +ROWS-SOURCE
@@ -1260,8 +1264,8 @@ STRUCTURE reader DERIVE addr
 
 \ For a source with `rows` and `scope`, adds to where that F where c and d
 \ are true holds the triple's constant subject, which gives d to its rows.
-\ It reads F by the subject alone in an OFFSET 0 fence and tests c and d
-\ outside it, as store.f's `rows` rule says.
+\ It reads F by the subject and c in an OFFSET 0 fence and tests d outside
+\ it, as store.f's `rows` rule says.
 : +SUBJECT-EXISTS ( ^plan ^reader ^source ^clause -- )
    {: plan rd:^ src:^ where:^ :}
    rd 0 READER-PART {: node:n :}
@@ -1270,10 +1274,10 @@ STRUCTURE reader DERIVE addr
    src SOURCE-ORIGIN @ {: o:^ :}
    plan NEW-SQL {: v:^ :}
    v +SELECTS v s" EXISTS (SELECT FROM (SELECT * FROM " +SQL plan v o +ROWS-F
-   v s"  AS u WHERE " +SQL plan v sl s" u" NULL-PTR +SLOT-SQL v s"  = " +SQL
+   v s"  AS u WHERE u." +SQL v o ORIGIN-WHERE @ +TEXT v s"  AND " +SQL
+   plan v sl s" u" NULL-PTR +SLOT-SQL v s"  = " +SQL
    plan v f node +CALL-TERM v s"  OFFSET 0) AS x WHERE x." +SQL
-   v o ORIGIN-WHERE @ +TEXT
-   v s"  AND x." +SQL v o ORIGIN-SCOPE @ +TEXT v s" )" +SQL
+   v o ORIGIN-SCOPE @ +TEXT v s" )" +SQL
    plan where v +CONDITION ;
 
 \ Adds to where the triple's KEYED-IN-SLOT key match under alias, which
