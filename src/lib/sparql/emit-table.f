@@ -1110,7 +1110,7 @@ STRUCTURE chain DERIVE addr
    c BINDING-ALWAYS? {: always:bool :} c COPIED {: copied:n :}
    c BINDING-RAISES? {: raises:bool :}
    c BINDING-DATA @ {: data :} c BINDING-ALIAS @ {: was:str :}
-   var b BINDING-VAR ! always b BINDING-ALWAYS! b c <> if b c TAKE then
+   var >U32 b BINDING-VAR ! always b BINDING-ALWAYS! b c <> if b c TAKE then
    plan b alias own COLUMN-READ  raises b BINDING-RAISES!
    \ Only the first table c is read under selects c's key columns.
    data NULLABLE:SOME? was STR:LEN 0= and if

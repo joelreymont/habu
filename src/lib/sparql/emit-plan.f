@@ -121,13 +121,13 @@ STRUCTURE chosen DERIVE addr
 \ A spread is the binding's it was made for; a copy (COPY-BINDING, TAKE)
 \ shares it to read; only its owner writes it.
 STRUCTURE binding DERIVE addr
-   FIELD var n
+   FIELD var u32
+   \ Bits 1 always, every row binds it; 2 merged, sql a COALESCE a meeting
+   \ names; 4 a pair, a native COALESCE of two unmerged values; 8 column.
+   FIELD flags u16
    FIELD shape n  \ a native column's shape, else GENERIC or KNOWN
    FIELD sql ^rel
    FIELD term str  \ a KNOWN or a GENERIC constant's text, else empty
-   \ Bits 1 always, every row binds it; 2 merged, sql a COALESCE a meeting
-   \ names; 4 a pair, a native COALESCE of two unmerged values; 8 column.
-   FIELD flags n
    FIELD spread nullable<spread>  \ a GENERIC binding's columns
    FIELD slot nullable<slot>  \ the store's, its guard tested in sql
    FIELD alias str  \ the FROM item slot or data keys are read under, else empty
@@ -499,11 +499,12 @@ STRUCTURE own-join DERIVE addr
    FIELD late ^late-join
 ;STRUCTURE
 
-: FLAG? ( ^n n -- bool ) swap @ and 0<> ;
+: BINDING-FLAG? ( ^binding n -- bool ) swap BINDING-FLAGS @ and 0<> ;
 
-: FLAG! ( bool ^n n -- )
-   {: on:bool flags:^ bit:n :}
-   flags @ bit invert and on if bit or then flags ! ;
+: BINDING-FLAG! ( bool ^binding n -- )
+   {: on:bool b:^ bit:n :}
+   b BINDING-FLAGS @ bit invert and on if bit or then
+   >U16 b BINDING-FLAGS ! ;
 
 : BYTE-FLAG? ( ^u8 n -- bool ) swap c@ and 0<> ;
 
@@ -539,49 +540,49 @@ STRUCTURE own-join DERIVE addr
       some OF HELD-TRIPLE-LONE ENDOF
    ;MATCH ;
 
-: BINDING-ALWAYS? ( ^binding -- bool ) BINDING-FLAGS 1 FLAG? ;
-: BINDING-ALWAYS! ( bool ^binding -- ) BINDING-FLAGS 1 FLAG! ;
-: BINDING-MERGED? ( ^binding -- bool ) BINDING-FLAGS 2 FLAG? ;
-: BINDING-MERGED! ( bool ^binding -- ) BINDING-FLAGS 2 FLAG! ;
-: BINDING-PAIR? ( ^binding -- bool ) BINDING-FLAGS 4 FLAG? ;
-: BINDING-PAIR! ( bool ^binding -- ) BINDING-FLAGS 4 FLAG! ;
+: BINDING-ALWAYS? ( ^binding -- bool ) 1 BINDING-FLAG? ;
+: BINDING-ALWAYS! ( bool ^binding -- ) 1 BINDING-FLAG! ;
+: BINDING-MERGED? ( ^binding -- bool ) 2 BINDING-FLAG? ;
+: BINDING-MERGED! ( bool ^binding -- ) 2 BINDING-FLAG! ;
+: BINDING-PAIR? ( ^binding -- bool ) 4 BINDING-FLAG? ;
+: BINDING-PAIR! ( bool ^binding -- ) 4 BINDING-FLAG! ;
 \ Whether sql reads a column under a FROM item's alias, guarded or not, or a
 \ union branch's constant or NULL; with a spread, each of its parts is one.
-: BINDING-COLUMN? ( ^binding -- bool ) BINDING-FLAGS 8 FLAG? ;
-: BINDING-COLUMN! ( bool ^binding -- ) BINDING-FLAGS 8 FLAG! ;
+: BINDING-COLUMN? ( ^binding -- bool ) 8 BINDING-FLAG? ;
+: BINDING-COLUMN! ( bool ^binding -- ) 8 BINDING-FLAG! ;
 \ Whether sql is the description text's own literal; setting other sql
 \ clears it.
-: BINDING-LITERAL? ( ^binding -- bool ) BINDING-FLAGS 16 FLAG? ;
-: BINDING-LITERAL! ( bool ^binding -- ) BINDING-FLAGS 16 FLAG! ;
+: BINDING-LITERAL? ( ^binding -- bool ) 16 BINDING-FLAG? ;
+: BINDING-LITERAL! ( bool ^binding -- ) 16 BINDING-FLAG! ;
 \ Whether sql is a constant made NULL where a column of its FROM is, so NULL
 \ where that FROM's columns are, as a column is; setting other sql clears it.
-: BINDING-WITNESSED? ( ^binding -- bool ) BINDING-FLAGS 32 FLAG? ;
-: BINDING-WITNESSED! ( bool ^binding -- ) BINDING-FLAGS 32 FLAG! ;
+: BINDING-WITNESSED? ( ^binding -- bool ) 32 BINDING-FLAG? ;
+: BINDING-WITNESSED! ( bool ^binding -- ) 32 BINDING-FLAG! ;
 
 \ Whether some branch of the union whose column it is binds none of it, or
 \ a branch after the first made the column.
-: BINDING-SKIPPED? ( ^binding -- bool ) BINDING-FLAGS 64 FLAG? ;
-: BINDING-SKIPPED! ( bool ^binding -- ) BINDING-FLAGS 64 FLAG! ;
+: BINDING-SKIPPED? ( ^binding -- bool ) 64 BINDING-FLAG? ;
+: BINDING-SKIPPED! ( bool ^binding -- ) 64 BINDING-FLAG! ;
 \ Whether the union column's parts are cast to their shapes' types, as its
 \ branches bind it through different roots or a branch's parts are cast.
-: BINDING-TYPED? ( ^binding -- bool ) BINDING-FLAGS 128 FLAG? ;
-: BINDING-TYPED! ( bool ^binding -- ) BINDING-FLAGS 128 FLAG! ;
+: BINDING-TYPED? ( ^binding -- bool ) 128 BINDING-FLAG? ;
+: BINDING-TYPED! ( bool ^binding -- ) 128 BINDING-FLAG! ;
 \ Whether evaluating sql can raise: a copied value, or a column PostgreSQL
 \ may pull up to one.
-: BINDING-RAISES? ( ^binding -- bool ) BINDING-FLAGS 256 FLAG? ;
-: BINDING-RAISES! ( bool ^binding -- ) BINDING-FLAGS 256 FLAG! ;
+: BINDING-RAISES? ( ^binding -- bool ) 256 BINDING-FLAG? ;
+: BINDING-RAISES! ( bool ^binding -- ) 256 BINDING-FLAG! ;
 \ Whether an index serves `=` on sql, as on a bare column its store indexes.
-: BINDING-INDEXED? ( ^binding -- bool ) BINDING-FLAGS 512 FLAG? ;
-: BINDING-INDEXED! ( bool ^binding -- ) BINDING-FLAGS 512 FLAG! ;
+: BINDING-INDEXED? ( ^binding -- bool ) 512 BINDING-FLAG? ;
+: BINDING-INDEXED! ( bool ^binding -- ) 512 BINDING-FLAG! ;
 \ Whether sql reads a table past an OFFSET 0 fence, which no `=` written
 \ outside the fence reaches, other than a `rows` read's fence by key, which
 \ a row outside reads again by the key alone.
-: BINDING-FENCED? ( ^binding -- bool ) BINDING-FLAGS 1024 FLAG? ;
-: BINDING-FENCED! ( bool ^binding -- ) BINDING-FLAGS 1024 FLAG! ;
+: BINDING-FENCED? ( ^binding -- bool ) 1024 BINDING-FLAG? ;
+: BINDING-FENCED! ( bool ^binding -- ) 1024 BINDING-FLAG! ;
 \ Whether every value of sql comes from a read by key: of a `rows` F by a
 \ constant or a list, or by the meeting with a binding that is by key.
-: BINDING-BY-KEY? ( ^binding -- bool ) BINDING-FLAGS 2048 FLAG? ;
-: BINDING-BY-KEY! ( bool ^binding -- ) BINDING-FLAGS 2048 FLAG! ;
+: BINDING-BY-KEY? ( ^binding -- bool ) 2048 BINDING-FLAG? ;
+: BINDING-BY-KEY! ( bool ^binding -- ) 2048 BINDING-FLAG! ;
 \ Whether b's value may be named where read twice: a lateral evaluates it on
 \ every row, so one that can raise is not.
 : NAMEABLE? ( ^binding -- bool )

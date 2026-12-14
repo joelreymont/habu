@@ -286,7 +286,7 @@ private
       at plan node VAR VAR-PLACE {: k:n :}
       k -1 > if
          bs k VEC:AT cols COPY-BINDING cols LAST {: c:^ :}
-         plan node into VAR-IN c BINDING-VAR !
+         plan node into VAR-IN >U32 c BINDING-VAR !
          cols VEC:COUNT 1 > if v s" ," +SQL then
          plan v c c BINDING-SHAPE @ +COLUMN
       then

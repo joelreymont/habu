@@ -804,7 +804,7 @@ STRUCTURE extension DERIVE addr
       some OF ENDOF
    ;MATCH {: o:^ :}
    r RELATION-BINDINGS @ {: cols:^ :}
-   o cols COPY-BINDING  cols LAST {: b:^ :}  var b BINDING-VAR !
+   o cols COPY-BINDING  cols LAST {: b:^ :}  var >U32 b BINDING-VAR !
    ext EXTENSION-INSIDE @ o BINDING-VAR @ NUMBER-LISTED? if
       plan ext var +INSIDE
    then

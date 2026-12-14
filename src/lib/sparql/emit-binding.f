@@ -407,9 +407,9 @@ private
 \ through no key.
 : SET-BINDING ( ^binding n n ^rel str -- )
    {: b:^ var:n shape:n sql:^ term:str :}
-   var b BINDING-VAR ! shape b BINDING-SHAPE !
+   var >U32 b BINDING-VAR ! shape b BINDING-SHAPE !
    sql b BINDING-SQL ! term b BINDING-TERM !
-   1 b BINDING-FLAGS ! NULLABLE:NONE b BINDING-SPREAD ! b false UNKEYED ;
+   1 >U16 b BINDING-FLAGS ! NULLABLE:NONE b BINDING-SPREAD ! b false UNKEYED ;
 
 \ Appends a binding as SET-BINDING fills it.
 : BIND ( ^VEC:vector<binding> n n ^rel str -- )
@@ -953,7 +953,7 @@ private
    {: b:^ list:^ :}
    list b BINDING-VAR @ b BINDING-SHAPE @ b BINDING-SQL @
    b BINDING-TERM @ BIND list LAST {: c:^ :}
-   b BINDING-FLAGS @ c BINDING-FLAGS !
+   b BINDING-FLAGS @ >U16 c BINDING-FLAGS !
    b BINDING-SPREAD @ c BINDING-SPREAD !
    b BINDING-SLOT @ c BINDING-SLOT ! b BINDING-ALIAS @ c BINDING-ALIAS !
    b BINDING-DIGEST @ c BINDING-DIGEST ! b BINDING-DATA @ c BINDING-DATA !
@@ -2051,7 +2051,7 @@ ENUM meet-case
    \ s keeps its always bit and takes every other flag, so a
    \ flag added later is taken too.
    o BINDING-FLAGS @ 1 invert and
-   s BINDING-FLAGS @ 1 and or s BINDING-FLAGS !
+   s BINDING-FLAGS @ 1 and or >U16 s BINDING-FLAGS !
    o BINDING-SPREAD @ s BINDING-SPREAD !
    o BINDING-TERM @ s BINDING-TERM !
    o BINDING-SLOT @ s BINDING-SLOT ! o BINDING-ALIAS @ s BINDING-ALIAS !

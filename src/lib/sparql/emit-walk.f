@@ -567,7 +567,7 @@ private
    {: rn:^ s:n cols:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT BINDING-VAR {: v:^ :}
-      rn s v @ 2 * 1+ PAIRED 2 / v !
+      rn s v @ 2 * 1+ PAIRED 2 / >U32 v !
    loop ;
 
 \ r's solutions, derived table t, become CTE nameR, else e's nameR, whose
@@ -1537,7 +1537,7 @@ STRUCTURE term-list DERIVE addr
       plan cond eq s BINDING-SQL @ NULLABLE:SOME b BINDING-SQL @ NULLABLE:SOME
       +STRICT exit
    then
-   b seen COPY-BINDING var seen LAST BINDING-VAR !
+   b seen COPY-BINDING var >U32 seen LAST BINDING-VAR !
    cols var form plan PLAN-EMPTY @ s" " BIND
    list s" ," +SEP plan list b form +VALUE
    first if list s"  AS " +SQL list var +NAME then ;

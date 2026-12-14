@@ -4640,7 +4640,7 @@ INSTALL-FOLD
    plan NEXT-ALIAS {: alias:str :}
    plan alias a ANCHOR-COLS @ ALIASED 0 VEC:AT {: b:^ :}
    plan 1 NEW-BINDINGS {: cols:^ :}  b cols COPY-BINDING  cols LAST {: c:^ :}
-   plan a ANCHOR-NODE @ VAR c BINDING-VAR !
+   plan a ANCHOR-NODE @ VAR >U32 c BINDING-VAR !
    plan NEW-SQL {: v:^ :}
    v s" (SELECT" +TEXT plan v c c BINDING-SHAPE @ +COLUMN
    v s"  FROM " +TEXT a ANCHOR-TABLE @ v alias +AS-OF v s" )" +TEXT

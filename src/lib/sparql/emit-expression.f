@@ -1638,7 +1638,7 @@ defer VALUE-OF+ ( ^plan n ^form -- )
 \ l's last binding becomes arm value x.
 : SET-ARM ( ^layer ^binding -- )
    {: l:^ x:^ :} l LAYER-BINDINGS @ LAST {: c:^ :}
-   c BINDING-VAR @ x @ c ! c BINDING-VAR ! ;
+   c BINDING-VAR @ x @ c ! >U32 c BINDING-VAR ! ;
 
 \ Whether b is a column PostgreSQL reads without computing: no spread's term
 \ and no column of a subquery it may pull up, which copies its expression.
