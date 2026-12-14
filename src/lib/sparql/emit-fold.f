@@ -354,11 +354,19 @@
 \ two of them and otherwise only by FILTERs, and the scope binds none; a
 \ walk between two variables is a `+`, or a `*` or `?` one of whose ends the
 \ EXISTS substitutes: the key, or in a group merged a variable a triple of
-\ the group it merges into names; the chain ends at a constant or at a
-\ `+`'s object no other node names. The relation LEFT JOINs a materialized
-\ CTE of SELECT DISTINCT the key WHERE the group, compiled under no
-\ substitution, ON it meeting the relation's, and the EXISTS is whether it
-\ matched. A walk to a constant is seeded from it whatever the row, and the
+\ the group it merges into names; the chain ends at a constant, at a `+`'s
+\ object no other node names, or, in a chain of two links or more, at one the
+\ scope does not bind where each link walks the end link's operand, which
+\ holds no sequence, from its subject toward the end, an index finds that
+\ operand's sources by subject, the relation reads no enclosing row or WITH,
+\ and the statement calls nothing volatile and holds no sub-SELECT that is
+\ sliced or whose aggregate depends on read order.
+\ The relation LEFT JOINs a materialized CTE of SELECT DISTINCT
+\ the key WHERE the group, compiled under no substitution, ON it meeting the
+\ relation's, and the EXISTS is whether it matched. At an end other nodes
+\ name, the group first folds a materialized CTE of the nodes the keys
+\ reach by the end link's operand, and its walks step only from those
+\ nodes. A walk to a constant is seeded from it whatever the row, and the
 \ walks of a chain fold from that end, each above it a spent rest walk, so
 \ each is walked once; correlated in a FROM subquery, an EXISTS is a SubPlan
 \ PostgreSQL runs for each outer row, hashed only while its estimate fits
@@ -4619,6 +4627,23 @@ INSTALL-FOLD
    1 false CHILD-ITEM
    items LAST-FIRST ;
 
+\ Puts first group n's anchor, its column renamed to the variable of n's
+\ frame; GROUP adds it before it chooses a fold, so each branch reads it.
+: +ANCHOR ( ^plan n ^VEC:vector<item> -- )
+   {: plan n:n items:^ :}
+   plan PLAN-ANCHOR @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: a:^ :}
+   a ANCHOR-GROUP @ n <> if exit then
+   plan NEXT-ALIAS {: alias:str :}
+   plan alias a ANCHOR-COLS @ ALIASED 0 VEC:AT {: b:^ :}
+   plan 1 NEW-BINDINGS {: cols:^ :}  b cols COPY-BINDING  cols LAST {: c:^ :}
+   plan a ANCHOR-NODE @ VAR c BINDING-VAR !
+   plan NEW-SQL {: v:^ :}
+   v s" (SELECT" +TEXT plan v c c BINDING-SHAPE @ +COLUMN
+   v s"  FROM " +TEXT a ANCHOR-TABLE @ v alias +AS-OF v s" )" +TEXT
+   plan items n v cols 1 false CHILD-ITEM
+   items LAST-FIRST ;
+
 \ Whether each item after triple x, items 1 on, binds x's object always and
 \ KEEPS-ROWS?: a join by branch tests the enclosing group's FILTERs early.
 : OBJECT-MET? ( ^plan ^item ^VEC:vector<item> -- bool )
@@ -4854,7 +4879,10 @@ INSTALL-FOLD
    filters NULLABLE:SOME PUSH-LEVEL
    given plan TOP-LEVEL LEVEL-GIVEN !
    plan group group items filters ITEMS {: dead:bool :}
-   dead 0= if plan items given filters NARROW items DROP-NARROWING then
+   dead 0= if
+      plan items given filters NARROW items DROP-NARROWING
+      plan group items +ANCHOR
+   then
    plan NEW-RELATION {: r:^ :}
    dead if true else items DEAD? then r RELATION-EMPTY!
    r RELATION-EMPTY? 0= if
@@ -5681,6 +5709,9 @@ STRUCTURE split DERIVE addr
 \ and the scope's variable it meets.
 STRUCTURE once-key DERIVE addr
    FIELD own n  FIELD outer n
+   \ The end link's triple node where the chain's end is neither alone nor
+   \ bound by the scope, else 0.
+   FIELD end n
 ;STRUCTURE
 
 : SCOPE-BOUND? ( ^plan n -- bool )
@@ -5778,11 +5809,10 @@ STRUCTURE once-key DERIVE addr
    state s v NUMBER-NAMED? 0= if s exit then
    state o v NUMBER-NAMED? if 0 else o then ;
 
-\ Whether, from variable number v reached by the link at index at, -1 for
-\ none, the left links not yet taken go on as one chain, as the file
-\ header says.
-: LINKS-CHAIN? ( ^plan ^VEC:vector<n> n n n -- bool )
-   {: plan links:^ v:n at:n left:n :}
+\ Whether the left links not yet taken go on as one chain from variable v,
+\ reached by link at (-1: none); sets k's end where another node names it.
+: LINKS-CHAIN? ( ^plan ^once-key ^VEC:vector<n> n n n -- bool )
+   {: plan k:^ links:^ v:n at:n left:n :}
    plan TREE {: state :}
    state links v at NAMING {: count:n next:n :}
    count 1 <> if false exit then
@@ -5792,13 +5822,47 @@ STRUCTURE once-key DERIVE addr
    state o VARIABLE? 0= if left 1 = exit then
    state o NODE-K N-VAR <> if false exit then
    state o NODE-VALUE@ {: w:n :}
+   plan o FOUND-VAR {: var:n :}
+   var 0< 0= if plan var SCOPE-BOUND? else false then {: bound:bool :}
    state links w next NAMING drop 0= if
       state state x NODE-B@ OP-ONE-OR-MORE OP?
-      left 1 = and state x NODE-C@ o = and state o ALONE? and exit
+      left 1 = and state x NODE-C@ o = and 0= if false exit then
+      state o ALONE? if true exit then
+      bound links VEC:COUNT 2 < or if false exit then
+      x k ONCE-KEY-END ! true exit
    then
-   plan o FOUND-VAR {: var:n :}
-   var 0< 0= if plan var SCOPE-BOUND? if false exit then then
-   plan links w next left 1- RECURSE ;
+   bound if false exit then
+   plan k links w next left 1- RECURSE ;
+
+\ Whether each link walks the end link's operand, which holds no sequence,
+\ from the key to an object of its own, never the key, indexed by subject.
+: ONE-WAY? ( ^plan ^once-key ^VEC:vector<n> -- bool )
+   {: plan k:^ links:^ :}
+   plan TREE {: state :}
+   state state k ONCE-KEY-END @ NODE-B@ NODE-A@ {: e:n :}
+   state e [: OP-SEQUENCE OP? ;] SOME-NODE? if false exit then
+   state k ONCE-KEY-OWN @ NODE-VALUE@ {: key:n :}
+   links VEC:COUNT 0 ?do
+      links i VEC:AT @ {: x:n :}
+      state state state x NODE-B@ NODE-A@ e SAME-PATH? 0=
+      state state x NODE-C@ key NUMBER-NAMED? or if false unloop exit then
+      state state x NODE-C@ VARIABLE-NUMBER {: v:n :}
+      links VEC:COUNT i 1+ ?do
+         state state links i VEC:AT @ NODE-C@ v NUMBER-NAMED?
+         if false unloop unloop exit then
+      loop
+   loop
+   plan e false true INDEXED-STEPS? ;
+
+\ Whether the relation's FROM and WHERE, read again at the statement's
+\ WITH, read the same rows, on the conditions the file header gives.
+: REPLAYS? ( ^plan -- bool )
+   {: plan :}
+   plan TREE {: state :}
+   plan ROW-FREE?
+   plan PLAN-HOME @ plan PLAN-CTES @ = and
+   state state SYNTAX-ROOT @ VOLATILE? 0= and
+   state state state SYNTAX-ROOT @ NODE-B@ READ-ORDERED? 0= and ;
 
 \ Sets k to the key of a chain the group's links form; whether they do.
 : CHAIN-KEY? ( ^plan ^once-key n -- bool )
@@ -5816,7 +5880,10 @@ STRUCTURE once-key DERIVE addr
    dup if
       drop state k ONCE-KEY-OWN @ NODE-VALUE@ {: key:n :}
       state group [: state swap key NUMBER-NAMED? ;] ZERO-ENDS?
-      plan links key -1 links VEC:COUNT LINKS-CHAIN? and
+      plan k links key -1 links VEC:COUNT LINKS-CHAIN? and
+      dup k ONCE-KEY-END @ 0<> and if
+         drop plan k links ONE-WAY? plan REPLAYS? and
+      then
    then
    work mark ARENA:CUT ;
 
@@ -5854,11 +5921,11 @@ STRUCTURE once-key DERIVE addr
    repeat drop
    k NULLABLE:SOME ;
 
-\ A SELECT DISTINCT of the key's own variable over the group, at its token.
-: ONCE-SELECT ( ^plan n ^once-key -- n )
-   {: plan group:n k:^ :}
+\ A SELECT DISTINCT of variable node v over the group, at its token.
+: ONCE-SELECT ( ^plan n n -- n )
+   {: plan group:n v:n :}
    plan TREE {: state :}
-   state k ONCE-KEY-OWN @ 0 CONS {: names:n :}
+   state v 0 CONS {: names:n :}
    state N-SELECT NEW-QUERY {: query:n :}
    state query state group NODE-TOKEN@ NODE-TOKEN!
    state query F-DISTINCT NODE-FLAGS!
@@ -5876,17 +5943,67 @@ STRUCTURE once-key DERIVE addr
       some OF LAYER-BINDINGS @ r RELATION-BINDINGS @ = ENDOF
    ;MATCH ;
 
-\ Compiles query, ONCE-SELECT's, unsubstituted, merging its group's EXISTS
-\ as an EXISTS call's does and those holding a walk too; LEFT JOINs r to it
-\ ON the key; appends if matched.
-: ONCE+ ( ^plan n ^relation bool -- )
-   {: plan query:n r:^ negated:bool :}
+\ Group n's anchor at k's end, none where statically empty. Its keys replay
+\ r's FROM and WHERE, since a statement CTE reads no row of r.
+: KEY-NODES ( ^plan n ^relation ^once-key -- nullable<anchor> )
+   {: plan n:n r:^ k:^ :}
+   plan TREE {: state :}
+   k ONCE-KEY-OWN @ {: key:n :}  k ONCE-KEY-END @ {: x:n :}
+   state x NODE-C@ {: end:n :}
+   state N-PATH s" *" state state x NODE-B@ NODE-A@ 0 OPERATOR-NODE {: star:n :}
+   plan key key star end TRIPLE-NODE {: t:n :}
+   plan t GROUP-NODE {: g:n :}
+   plan g end ONCE-SELECT {: q:n :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs bs k ONCE-KEY-OUTER @ FIND-VAR VEC:AT {: b:^ :}
+   plan PLAN-ANCHOR @ {: anchor :}  plan PLAN-ONCE @ {: once:n :}
+   plan PLAN-OUTER @ {: outer :}  plan PLAN-MERGING @ {: merging:n :}
+   plan PLAN-REGION @ {: enclosing :}
+   plan NESTED-REGION {: rg:^ :}
+   rg NULLABLE:SOME plan PLAN-REGION !
+   plan AL {: al:^ :} plan TEXTS {: was:^ :}
+   rg REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
+   plan AL 1 BINDINGS-IN {: cols:^ :}  b cols COPY-BINDING
+   plan AL [type] anchor ALLOC:NEW {: a:^ :}
+   g a ANCHOR-GROUP !  plan b r DISTINCT-OF a ANCHOR-TABLE !
+   cols a ANCHOR-COLS !  key a ANCHOR-NODE !  false a ANCHOR-BOUNDS !
+   a NULLABLE:SOME plan PLAN-ANCHOR !  g plan PLAN-ONCE !
+   NULLABLE:NONE plan PLAN-OUTER !  0 plan PLAN-MERGING !
+   plan AL 0 [type] item VEC:NEW {: items:^ :}
+   plan items q SUBQUERY-ITEM
+   anchor plan PLAN-ANCHOR !  once plan PLAN-ONCE !
+   outer plan PLAN-OUTER !  merging plan PLAN-MERGING !
+   plan PLAN-STATEMENT @ {: st:^ :}
+   items 0 VEC:AT {: it:^ :}
+   it ITEM-COLUMNS @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: cs:^ :}
+         cs VEC:COUNT 0= if NULLABLE:NONE else
+            st TEXTS-AL @ [type] anchor ALLOC:NEW {: d:^ :}
+            n d ANCHOR-GROUP !  plan it ITEM-TABLE @ ONCE-TABLE d ANCHOR-TABLE !
+            cs st TEXTS-AL @ st COPY-COLUMNS d ANCHOR-COLS !
+            end d ANCHOR-NODE !  true d ANCHOR-BOUNDS !  d NULLABLE:SOME
+         then
+      ENDOF
+   ;MATCH {: answer :}
+   al plan PLAN-AL ! was plan PLAN-TEXTS !
+   enclosing plan PLAN-REGION !
+   rg END-REGION answer ;
+
+\ Compiles ONCE-SELECT's query unsubstituted under k's anchor, merging its
+\ group's EXISTS, walks too; LEFT JOINs r ON the key; appends if matched.
+: ONCE+ ( ^plan n ^relation bool ^once-key -- )
+   {: plan query:n r:^ negated:bool k:^ :}
+   plan TREE query NODE-B@ {: group:n :}
+   k ONCE-KEY-END @ 0<> if plan group r k KEY-NODES else NULLABLE:NONE then
+   {: anchor :}
+   plan PLAN-ANCHOR @ {: around :}  anchor plan PLAN-ANCHOR !
    plan PLAN-OUTER @ {: outer :}  NULLABLE:NONE plan PLAN-OUTER !
    plan PLAN-MERGING @ {: merging:n :}  plan PLAN-ONCE @ {: once:n :}
-   plan TREE query NODE-B@ dup plan PLAN-MERGING !  plan PLAN-ONCE !
+   group plan PLAN-MERGING !  group plan PLAN-ONCE !
    plan AL 0 [type] item VEC:NEW {: items:^ :}
    plan items query SUBQUERY-ITEM  outer plan PLAN-OUTER !
-   merging plan PLAN-MERGING !  once plan PLAN-ONCE !
+   merging plan PLAN-MERGING !  once plan PLAN-ONCE !  around plan PLAN-ANCHOR !
    items 0 VEC:AT {: it:^ :}
    it ITEM-COLUMNS @ MATCH nullable none OF exit ENDOF some OF ENDOF
    ;MATCH {: cols:^ :}
@@ -5915,8 +6032,8 @@ STRUCTURE once-key DERIVE addr
             none OF ENDOF
             some OF {: r:^ :}
                plan r ROW-SCOPE? r RELATION-TABLES @ WIDEST-WINDOW < and if
-                  plan plan group k ONCE-SELECT r
-                  state call OP-NOT-EXISTS OP? ONCE+ exit
+                  plan plan group k ONCE-KEY-OWN @ ONCE-SELECT r
+                  state call OP-NOT-EXISTS OP? k ONCE+ exit
                then
             ENDOF
          ;MATCH

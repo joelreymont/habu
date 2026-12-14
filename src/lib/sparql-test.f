@@ -6353,6 +6353,44 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?x WHERE { VALUES ?x { t:99 } FILTER EXISTS { ?x t:26* ?a FILTER EXISTS { ?a t:26* ?m . ?m t:26* ?b FILTER EXISTS { ?b t:26* t:99 } } } }"
    nothing EXPECT ;
 
+\ urn:a: cycle 1-2-3, 9 and 15 each with an edge to 9; chains 4-5-6, 10-12-13
+\ and 11-14-15; 7 has no edge. urn:k's objects are the keys.
+: BOUND-ONCE-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" {'bytes':1048576,'shapes':{'id':{'in':'sparql_test.id','out':'sparql_test.id_term','holds':'uri'}},'keys':{},'sources':[{'from':'(SELECT * FROM (VALUES (1::bigint,2::bigint),(2,3),(3,1),(1,9),(2,9),(3,9),(9,9),(4,5),(5,6),(10,12),(12,13),(11,14),(14,15),(15,9)) t(s,o))','graph':null,'s':{'col':'s','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:a'}},'o':{'col':'o','shape':'id','indexed':true}},{'from':'(SELECT * FROM (VALUES (101::bigint,1::bigint),(104,4),(105,5),(107,7),(110,10),(111,11),(112,4),(113,1),(113,4)) t(s,o))','graph':null,'s':{'col':'s','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:k'}},'o':{'col':'o','shape':'id','indexed':true}}]}"
+   a UNQUOTE s" {}" a UNQUOTE a STORE-TEXTS ;
+
+\ The query and its per-row twin answer w on the store; the query's
+\ statement is the once form, the twin's tests EXISTS per row.
+: BOUND-ONCE-ASK ( str str str ^texts ^ARENA:arena -- )
+   {: q:str each:str w:str store:^ a:^ :}
+   q w store a EXPECT-ON {: once:^ :}
+   each w store a EXPECT-ON {: per:^ :}
+   once $ s"  LEFT JOIN (WITH " STR:COUNT-SUB 1 T=
+   once $ s" EXISTS (WITH RECURSIVE" STR:COUNT-SUB 0 T=
+   per $ s"  LEFT JOIN (WITH " STR:COUNT-SUB 0 T=
+   per $ s" EXISTS (WITH RECURSIVE" STR:COUNT-SUB 0 > TTRUE ;
+
+: BOUND-ONCE-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   a BOUND-ONCE-STORE {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:k> ?o0 FILTER EXISTS { ?o0 <urn:a>+ ?o1 FILTER EXISTS { ?o1 <urn:a>+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:test:9> } } } }"
+   s" SELECT ?s WHERE { ?s <urn:k> ?o0 FILTER EXISTS { ?o0 <urn:a>+ ?o1 FILTER(BOUND(?s)) FILTER EXISTS { ?o1 <urn:a>+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:test:9> } } } }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:104'}},{'s':{'type':'uri','value':'urn:test:110'}},{'s':{'type':'uri','value':'urn:test:112'}},{'s':{'type':'uri','value':'urn:test:113'}}]}}"
+   store a BOUND-ONCE-ASK
+   s" SELECT ?s WHERE { ?s <urn:k> ?o0 FILTER NOT EXISTS { ?o0 <urn:a>+ ?o1 FILTER EXISTS { ?o1 <urn:a>+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:test:9> } } } }"
+   s" SELECT ?s WHERE { ?s <urn:k> ?o0 FILTER NOT EXISTS { ?o0 <urn:a>+ ?o1 FILTER(BOUND(?s)) FILTER EXISTS { ?o1 <urn:a>+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:test:9> } } } }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:101'}},{'s':{'type':'uri','value':'urn:test:105'}},{'s':{'type':'uri','value':'urn:test:107'}},{'s':{'type':'uri','value':'urn:test:111'}},{'s':{'type':'uri','value':'urn:test:113'}}]}}"
+   store a BOUND-ONCE-ASK
+   s" SELECT ?s WHERE { ?s <urn:k> ?o0 FILTER EXISTS { ?o0 <urn:a>* ?o1 FILTER EXISTS { ?o1 <urn:a>+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:test:9> } } } }"
+   s" SELECT ?s WHERE { ?s <urn:k> ?o0 FILTER EXISTS { ?o0 <urn:a>* ?o1 FILTER(BOUND(?s)) FILTER EXISTS { ?o1 <urn:a>+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:test:9> } } } }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:104'}},{'s':{'type':'uri','value':'urn:test:105'}},{'s':{'type':'uri','value':'urn:test:110'}},{'s':{'type':'uri','value':'urn:test:111'}},{'s':{'type':'uri','value':'urn:test:112'}},{'s':{'type':'uri','value':'urn:test:113'}}]}}"
+   store a BOUND-ONCE-ASK ;
+
+\ A nest of `+` walks to an end only NOT EXISTS tests, answered once, answers
+\ as per row, around cycles and from keys with no edge or private witnesses.
+: BOUND-ONCE ( -- ) [: BOUND-ONCE-IN ;] ARENA:WITH ;
+
 : PATHS ( -- )
    \ ^p swaps the ends; p/q joins on a hidden variable; p|q is a UNION.
    s" SELECT ?s WHERE { t:1 ^t:20 ?s }"
@@ -7616,6 +7654,7 @@ TYPED-VARIABLE DRAWS PROP:config
    VOLATILE-VALUES VOLATILE-CHOICE FENCES FENCE-MAYBE FENCE-MERGED FENCE-UNION
    FENCE-STAR GROUP-STAR EARLY-EXISTS
    DATA-BLOCKS BRANCH-SETS RESTRICTING-VALUES PATHS NEST-ONCE STAR-NEST-ONCE
+   BOUND-ONCE
    NODE-READS NODE-LISTS
    CTE-COLUMNS TYPE-CARRIES GUARDED-COLS GUARDED-ROWS MAYBE-MET-ROWS FETCHED-ROWS
    HOST-NAMES

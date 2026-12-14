@@ -1632,6 +1632,89 @@ private
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a>* ?o1 FILTER EXISTS { ?o1 <urn:a>* ?o2 FILTER EXISTS { ?o2 <urn:a>* <urn:n:1> } } } }"
    store sql WALK-NEST-ONCE ;
 
+\ Labels a nest the once form does not take, and asserts that its levels
+\ stay EXISTS tested per row.
+: NEST-END-ROW ( str str ^scoped ^VEC:vector<u8> -- )
+   {: label:str query:str store:^ sql:^ :}
+   label T-LABEL
+   query store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s"  LEFT JOIN (WITH " STR:COUNT-SUB 0 T=
+   text s" EXISTS (WITH RECURSIVE" STR:COUNT-SUB 0<> TTRUE ;
+
+\ Labels a query holding n nests that end at a NOT EXISTS's variable, and
+\ asserts each is answered once with its walks bounded to its D nodes.
+: NEST-END-BOUND ( str str n ^scoped ^VEC:vector<u8> -- )
+   {: label:str query:str n:n store:^ sql:^ :}
+   label T-LABEL
+   query store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s"  LEFT JOIN (WITH " STR:COUNT-SUB n T=
+   text s"  p.* FROM " STR:COUNT-SUB n 2 * T=
+   text s" p.a AS k," STR:COUNT-SUB 0 T= ;
+
+\ A `+` end only a NOT EXISTS names, or one link's end nothing names, is
+\ answered once; a chain failing a condition for that end stays per row.
+: TEST-WALK-NEST-END ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" walk nest ending at a NOT EXISTS's variable" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a>+ ?o1 FILTER EXISTS { ?o1 <urn:a>+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:n:1> } } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s"  LEFT JOIN (WITH " STR:COUNT-SUB 1 T=
+   text s" EXISTS (WITH RECURSIVE" STR:COUNT-SUB 0 T=
+   \ D is one more materialized CTE beside the once group's own and its two
+   \ walks' pairs, and no walk starts from every pair.
+   text s"  AS MATERIALIZED (SELECT " STR:COUNT-SUB 4 T=
+   text s" WITH RECURSIVE" STR:COUNT-SUB 1 T=
+   text s" p.a AS k," STR:COUNT-SUB 0 T=
+   \ Each of the group's two walks reads pairs probed once from each D node,
+   \ their subject meeting D's column v6.
+   text s"  p.* FROM " STR:COUNT-SUB 2 T=
+   text s" .v6 OFFSET 0) AS p)" STR:COUNT-SUB 2 T=
+   text s"  CROSS JOIN LATERAL (WITH RECURSIVE" STR:COUNT-SUB 0 T=
+   s" walk nest end: two operands"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a>+ ?o1 FILTER EXISTS { ?o1 <urn:b>+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:n:1> } } } }"
+   store sql NEST-END-ROW
+   s" walk nest end: a link at the key"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o1 <urn:a>+ ?o0 FILTER EXISTS { ?o1 <urn:a>+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:n:1> } } } }"
+   store sql NEST-END-ROW
+   s" walk nest end: an operand holding a walk"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 (<urn:a>/<urn:b>*)+ ?o1 FILTER EXISTS { ?o1 (<urn:a>/<urn:b>*)+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:n:1> } } } }"
+   store sql NEST-END-ROW
+   s" walk nest end: a sequence operand"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 (<urn:a>/<urn:b>)+ ?o1 FILTER EXISTS { ?o1 (<urn:a>/<urn:b>)+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:n:1> } } } }"
+   store sql NEST-END-ROW
+   s" walk nest end: a sequence under an inverse"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 (^(<urn:a>/<urn:b>))+ ?o1 FILTER EXISTS { ?o1 (^(<urn:a>/<urn:b>))+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:n:1> } } } }"
+   store sql NEST-END-ROW
+   s" walk nest end: a sequence in an alternative"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 ((<urn:a>/<urn:b>)|<urn:c>)+ ?o1 FILTER EXISTS { ?o1 ((<urn:a>/<urn:b>)|<urn:c>)+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:n:1> } } } }"
+   store sql NEST-END-ROW
+   s" walk nest end: a volatile call"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 BIND(RAND() AS ?r) FILTER EXISTS { ?o0 <urn:a>+ ?o1 FILTER EXISTS { ?o1 <urn:a>+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:n:1> } } } }"
+   store sql NEST-END-ROW
+   s" walk nest end: a sliced sub-SELECT"
+   s" SELECT ?s WHERE { { SELECT ?s ?o0 WHERE { ?s <urn:a> ?o0 } LIMIT 5 } FILTER EXISTS { ?o0 <urn:a>+ ?o1 FILTER EXISTS { ?o1 <urn:a>+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:n:1> } } } }"
+   store sql NEST-END-ROW
+   s" walk nest end: bound by the scope"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 OPTIONAL { ?o2 <urn:b> ?z } FILTER EXISTS { ?o0 <urn:a>+ ?o1 . ?o1 <urn:a>+ ?o2 } }"
+   store sql NEST-END-ROW
+   s" walk nest end: one link to an end nothing names" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a>+ ?o1 } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s"  LEFT JOIN (WITH " STR:COUNT-SUB 1 T=
+   s" walk nest end: in a UNION branch"
+   s" SELECT ?s WHERE { { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a>+ ?o1 FILTER EXISTS { ?o1 <urn:a>+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:n:1> } } } } UNION { ?s <urn:b> ?o0 } }"
+   1 store sql NEST-END-BOUND
+   s" walk nest end: in a GRAPH group"
+   s" SELECT ?s WHERE { GRAPH <urn:n:1> { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a>+ ?o1 FILTER EXISTS { ?o1 <urn:a>+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:n:1> } } } } }"
+   1 store sql NEST-END-BOUND
+   s" walk nest end: in both UNION branches"
+   s" SELECT ?s WHERE { { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a>+ ?o1 FILTER EXISTS { ?o1 <urn:a>+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:n:1> } } } } UNION { ?s <urn:b> ?o0 FILTER EXISTS { ?o0 <urn:a>+ ?o1 FILTER EXISTS { ?o1 <urn:a>+ ?o2 FILTER NOT EXISTS { ?o2 <urn:a> <urn:n:1> } } } } }"
+   2 store sql NEST-END-BOUND ;
+
 \ Labels a nest holding a `*` the once form does not take, and asserts that
 \ n levels stay EXISTS tested per row.
 : STAR-NEST-ROW ( str str n ^scoped ^VEC:vector<u8> -- )
@@ -2610,6 +2693,7 @@ private
    arena sql TEST-EXISTS-MERGED-ONCE
    arena sql TEST-WALK-NEST-ONCE
    arena sql TEST-WALK-NEST-ROW
+   arena sql TEST-WALK-NEST-END
    arena sql TEST-STAR-NEST-ONCE
    arena sql TEST-STAR-NEST-ROW
    arena sql TEST-EXISTS-KEPT-NEST

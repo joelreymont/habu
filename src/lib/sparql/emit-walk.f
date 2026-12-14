@@ -53,7 +53,9 @@
 \ A walk's steps, when its operand has a walk in it, are a CTE at the
 \ statement's WITH, which reads no scope, so a nested path writes each walk
 \ once; the active graph's subjects and objects are one CTE there, which the
-\ seeds of every walk from every node read.
+\ seeds of every walk from every node read. A walk within an anchor reads its
+\ pairs from a statement CTE that probes the operand once from each anchor
+\ node.
 \ The node test and the node CTE leave out a column read that implies another of
 \ the active graph (one FROM item, one column under shapes of one root, every
 \ column the other tests non-null tested too), the first of equal ones kept,
@@ -228,10 +230,12 @@ private
 \ Whether path n's steps meet their start bare and a term or an index finds it.
 : INDEXED-STEPS? ( ^plan n bool bool -- bool ) PATH-START and ;
 
-\ Whether a step from the walk's ends is a LATERAL subquery: where all sources
-\ its steps read meet their start bare and an index finds it in one.
+\ Whether a step from the walk's ends is a LATERAL subquery: within no anchor,
+\ where all sources its steps read meet their start bare, an index in one.
 : PROBED? ( ^plan ^walk -- bool )
-   {: plan w:^ :} plan w WALK-OPERAND @ w WALK-INVERSE @ false INDEXED-STEPS? ;
+   {: plan w:^ :}
+   w WALK-WITHIN @ NULLABLE:SOME? if false exit then
+   plan w WALK-OPERAND @ w WALK-INVERSE @ false INDEXED-STEPS? ;
 
 \ Sets the walk's seed, far end and direction, and its probed by PROBED?
 \ in graph g, its item's.
@@ -282,16 +286,17 @@ private
    k 0< if v s" NULL::jsonb" +SQL else plan v bs k VEC:AT form +VALUE then
    v as +SQL ;
 
-\ Sets a rel of the steps' query text as the walk's pairs, until PAIRS-CTE,
-\ which makes the rel a CTE of the statement where the walk is once.
+\ Sets a rel of the steps' query text as the walk's pairs; PAIRS-CTE makes it
+\ a statement CTE where the walk is once: its operand walks, or it is within.
 : PAIRS! ( ^plan ^walk str -- )
    {: plan w:^ t:str :}
-   plan TREE w WALK-OPERAND @ WALKED? w WALK-ONCE !
+   plan TREE w WALK-OPERAND @ WALKED? w WALK-WITHIN @ NULLABLE:SOME? or
+   w WALK-ONCE !
    [: plan TEXTS t TEXT-REL w WALK-PAIRS ! ;] {: make :}
    w WALK-ONCE @ if plan make IN-STATEMENT else make execute then ;
 
-\ Makes the walk's pairs CTE nameP when its operand has a walk in it, which
-\ each step would otherwise walk again, its text growing exponentially.
+\ Makes a once walk's pairs CTE nameP, which each step would otherwise walk
+\ again, its text growing exponentially, or probe again from each anchor node.
 : PAIRS-CTE ( ^plan ^walk -- )
    {: plan w:^ :}
    w WALK-ONCE @ 0= if exit then
@@ -1143,6 +1148,13 @@ STRUCTURE term-list DERIVE addr
    plan TREE {: state :}
    items at VEC:AT ITEM-GRAPH @ {: g:str :}
    plan AL [type] walk ALLOC:NEW {: w:^ :}
+   plan PLAN-ANCHOR @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: a:^ :}
+         a ANCHOR-BOUNDS @ a ANCHOR-GROUP @ plan TOP-LEVEL LEVEL-NODE @ = and
+         if a NULLABLE:SOME else NULLABLE:NONE then
+      ENDOF
+   ;MATCH w WALK-WITHIN !
    triple w WALK-NODE !
    state triple NODE-B@ {: path:n :}
    state path NODE-OP@ w WALK-OP !
@@ -1351,22 +1363,43 @@ STRUCTURE term-list DERIVE addr
       then
    then plan v r +FROM-WHERE ;
 
+\ Adds to r's WHERE that the step's subject is the anchor's value at; a
+\ branch that binds no subject is left as it is.
+: +WITHIN ( ^plan ^walk ^relation ^binding -- )
+   {: plan w:^ r:^ at:^ :}
+   w WALK-INVERSE @ if w WALK-B @ else w WALK-A @ then {: s:n :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs s FIND-VAR {: k:n :}  k 0< if exit then
+   plan r RELATION-WHERE @ plan bs k VEC:AT at SAME-SQL +CONDITION ;
+
 \ Writes the steps into the walk's body after SEEDS, whose form SEED-SHAPE
-\ reads: holding an, one pass's branch each.
+\ reads: one branch per pass holding an; within an anchor, LATERAL from its rows.
 : WRITE-STEPS ( ^plan ^walk -- )
    {: plan w:^ :}
    w WALK-STEPS @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
    {: rp:^ :}
    w WALK-BODY @ {: v:^ :}
    v s" (" +SQL
+   w WALK-WITHIN @ MATCH nullable
+      none OF NULL-PTR ENDOF
+      some OF {: a:^ :}
+         plan NEXT-ALIAS {: alias:str :}
+         v s" SELECT p.* FROM " +SQL a ANCHOR-TABLE @ v alias +AS-OF
+         v s"  CROSS JOIN LATERAL (" +SQL
+         plan alias a ANCHOR-COLS @ ALIASED 0 VEC:AT
+      ENDOF
+   ;MATCH {: at:^ :}
+   [: at NULL-PTR <> if plan w rot at +WITHIN else drop then ;] {: within :}
    w WALK-ROOTED @ if rp RELATION-BRANCHES @ else NULLABLE:NONE then
    MATCH nullable
-      none OF plan rp WRITE-WHOLE 0 rp plan w v +PAIRS ENDOF
+      none OF plan rp WRITE-WHOLE rp within execute 0 rp plan w v +PAIRS ENDOF
       some OF {: b:^ :}
          plan b WRITE-KEPT
-         plan b [: plan w v +PAIRS false ;] ANY-OF drop
+         plan b [: dup within execute plan w v +PAIRS false ;] ANY-OF drop
       ENDOF
-   ;MATCH v s" )" +TEXT ;
+   ;MATCH
+   at NULL-PTR <> if v s"  OFFSET 0) AS p" +TEXT then
+   v s" )" +TEXT ;
 
 \ Whether nameW carries the seed k, which a part reads: it is not given
 \ and the walk is not spent.
@@ -1628,6 +1661,7 @@ STRUCTURE term-list DERIVE addr
    a WALK-VALUES @ b WALK-VALUES @ <> if false exit then
    a WALK-COLUMN @ b WALK-COLUMN @ <> if false exit then
    a WALK-GRAPH @ b WALK-GRAPH @ STR:= 0= if false exit then
+   a WALK-WITHIN @ b WALK-WITHIN @ <> if false exit then
    a WALK-SEED @ {: x:n :} b WALK-SEED @ {: y:n :}
    x y = state x VARIABLE? state y VARIABLE? and or 0= if false exit then
    state a WALK-OPERAND @ b WALK-OPERAND @ SAME-PATH? 0= if false exit then
@@ -1661,6 +1695,8 @@ STRUCTURE term-list DERIVE addr
    HM:HASH64 k KEY-MIX
    w WALK-SEED @ {: x:n :} state x VARIABLE? if -1 else x then KEY-MIX
    w WALK-VALUES @ KEY-MIX w WALK-COLUMN @ KEY-MIX
+   w WALK-WITHIN @ MATCH nullable none OF 0 ENDOF some OF PTR>N ENDOF ;MATCH
+   KEY-MIX
    w WALK-GRAPH @ FNV
    state swap w WALK-OPERAND @ PATH-KEY ;
 
@@ -1808,12 +1844,17 @@ STRUCTURE term-list DERIVE addr
    plan w WALK-OPERAND @ w WALK-INVERSE @ true INDEXED-STEPS?
    around plan PLAN-GRAPH ! ;
 
+\ The distinct values of r's binding b as a derived table.
+: DISTINCT-OF ( ^plan ^binding ^relation -- ^rel )
+   {: plan b:^ r:^ :}
+   plan NEW-SQL {: out:^ :}
+   out s" (SELECT DISTINCT" +TEXT plan out b b BINDING-SHAPE @ true +COLUMN-AS
+   plan out r +FROM-WHERE out s" )" +TEXT out ;
+
 \ The distinct values of r's one binding, the walk's seed, as a derived table.
 : SEED-TABLE ( ^plan ^relation -- ^rel )
    {: plan r:^ :}
-   r RELATION-BINDINGS @ 0 VEC:AT {: b:^ :} plan NEW-SQL {: out:^ :}
-   out s" (SELECT DISTINCT" +TEXT plan out b b BINDING-SHAPE @ true +COLUMN-AS
-   plan out r +FROM-WHERE out s" )" +TEXT out ;
+   plan r RELATION-BINDINGS @ 0 VEC:AT r DISTINCT-OF ;
 
 \ A layer of r's one binding over the substitution.
 : SEED-LAYER ( ^plan ^relation -- ^layer )

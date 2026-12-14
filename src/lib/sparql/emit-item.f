@@ -1914,18 +1914,21 @@ STRUCTURE leaf DERIVE addr
 : ORDERED? ( ^syntax n -- bool )
    NODE-K dup N-OPTIONAL = over N-MINUS = or swap N-BIND = or ;
 
-\ Whether the path has a walk in it.
-: WALKED? ( ^syntax n -- bool )
-   {: state path:n :}
+\ Whether test holds of a node of the path above any negated set.
+: SOME-NODE? ( ^syntax n [ ^syntax n -- bool ] -- bool )
+   {: state path:n test :}
    path begin {: node:n :}
       state node NODE-K N-PATH <> if false exit then
-      state node WALK? if true exit then
+      state node test execute if true exit then
       state node NEGATED? if false exit then
       state node NODE-B@ dup 0<> if
-         state swap RECURSE if true exit then
+         state swap test RECURSE if true exit then
       else drop then
       state node NODE-A@
    again ;
+
+\ Whether the path has a walk in it.
+: WALKED? ( ^syntax n -- bool ) [: WALK? ;] SOME-NODE? ;
 
 \ Whether pattern n has a walk with the variable at an end.
 : WALK-END? ( ^syntax n str -- bool )

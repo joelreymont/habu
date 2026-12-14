@@ -604,6 +604,16 @@ STRUCTURE own-join DERIVE addr
 : JOINED-TRIPLE? ( ^item -- bool )
    ITEM-KIND @ {: k:kind :} k KIND-TRIPLE KIND-EQ k KIND-UNION KIND-EQ or ;
 
+\ The rows a once group folds first, table with columns cols. Where bounds,
+\ the group's walks step only from their values.
+STRUCTURE anchor DERIVE addr
+   FIELD group n
+   FIELD table ^rel
+   FIELD cols ^VEC:vector<binding>
+   FIELD node n  \ the variable whose values the table's one column holds
+   FIELD bounds bool
+;STRUCTURE
+
 \ A walk's triple, the end it starts from (seed) and the end it reaches
 \ (far); its CTEs are named name and a letter.
 STRUCTURE walk DERIVE addr
@@ -627,6 +637,9 @@ STRUCTURE walk DERIVE addr
    FIELD b n  \ the variable of the steps' second end
    FIELD body ^rel  \ the steps' query, which pairs reads or names
    FIELD once bool  \ pairs is a CTE
+   \ The anchor whose values alone the steps start from; none where they
+   \ start from any node.
+   FIELD within nullable<anchor>
    FIELD start n  \ the form of the steps' first end
    FIELD end n  \ the form of the steps' second end
    FIELD rooted bool  \ the steps hold an, the start's columns of the end's root
@@ -1088,8 +1101,10 @@ STRUCTURE plan DERIVE addr
    \ The group whose FILTERs ITEMS may merge as EXISTS-MERGED? says: the
    \ innermost EXISTS call's, or one merged into it; 0 outside an EXISTS.
    FIELD merging n
-   \ The group ONCE+ compiles, unsubstituted; 0 outside.
+   \ The group compiled unsubstituted for an EXISTS answered once; 0 outside.
    FIELD once n
+   \ The anchor of that group; none outside.
+   FIELD anchor nullable<anchor>
    \ An alias of the solution a volatile EXISTS is tested over, set while its
    \ test or value is written; empty outside.
    FIELD row str
