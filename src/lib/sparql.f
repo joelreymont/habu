@@ -26,6 +26,28 @@
 \ found Y; FIX`, the query's line L and a caret under column C, and no
 \ quotation is run or record pushed. A description or keys text not in its
 \ format throws JSON:E-MEMBER.
+\ VIEW. Inside PARSE's second quotation, QUERY-ROOT answers the query as a
+\ part and its highest variable ordinal. A part, a query-part of kind k,
+\ is a query, pattern, expression, term, path, variable, alias, order key,
+\ VALUES row or modifier; its kind's view word answers what stands there,
+\ and NEXT steps a cursor along a list of parts of one kind. A part, a
+\ cursor and every text a view answers borrow the parse and the query
+\ text and last as the query does, until the second quotation returns. No
+\ view word writes or allocates: several tasks may read one parse, and a
+\ COMPILE after a walk compiles as without one. The view shows the query
+\ as PARSE leaves it: SELECT DISTINCT of plain variables may arrive as a
+\ GROUP BY of the projected names; REDUCED is absent; !EXISTS arrives
+\ negated; paths are normalised; a subquery's ORDER BY with no LIMIT or
+\ OFFSET is absent, the subquery still grouped; SELECT * has an empty
+\ projection and its names hold the expansion; COUNT with no argument is
+\ COUNT(*); an IRI is a prefix then a suffix whose split means nothing; a
+\ plain literal has an empty datatype; a blank node made for [ ] or ( )
+\ has a serial of 1 or more and no label, a written one serial 0 and its
+\ label; the triples of [ ... ] stand before the triple that uses it; a
+\ collection is an RDF list from blank node head, ending at rdf:nil when
+\ tail is 0, else continued by a later collection from tail; UNION and
+\ binary chains lean left and are not bounded by the nesting limit, so a
+\ walk loops on left; a term's rejection place is its first occurrence.
 \ CONTRACT. The statement takes its parameters as text, of the types their
 \ records hold, and answers one row of one text, the SPARQL Results
 \ JSON document; once the document passes the description's `bytes` it
@@ -72,16 +94,148 @@ require src/lib/reason.f
 require src/lib/sparql/emit.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/parse.f
+require src/lib/sparql/validate.f
+require src/lib/sparql/terms.f
+require src/lib/sparql/expression.f
+require src/lib/sparql/pattern.f
+require src/lib/sparql/iri.f
 require src/lib/sparql/lex.f
 require src/lib/sparql/store.f
 require src/lib/sparql/results.f
 require src/lib/vector.f
+require src/lib/adt/option.f
 require src/lib/pg-parameter.f
 
 package SPARQL
 public
 
 STRUCTURE query OPAQUE FIELD syntax ^syntax ;STRUCTURE
+
+STRUCTURE query-part<k> OPAQUE FIELD syntax ^syntax FIELD node n ;STRUCTURE
+STRUCTURE cursor<k> OPAQUE FIELD syntax ^syntax FIELD cell n ;STRUCTURE
+
+ENUM step<k>
+   VARIANT end ;VARIANT
+   VARIANT more FIELD first query-part<k> FIELD rest cursor<k> ;VARIANT
+;ENUM
+
+\ The kinds a part's k names, beside query.
+NEWTYPE pattern
+NEWTYPE expression
+NEWTYPE rdf-term
+NEWTYPE path
+NEWTYPE var
+NEWTYPE alias
+NEWTYPE order
+NEWTYPE row
+NEWTYPE modifier
+
+ENUM unary-op not plus minus ;ENUM
+ENUM binary-op or and equal not-equal less less-equal greater greater-equal
+   add subtract multiply divide ;ENUM
+
+ENUM query-view
+   VARIANT select
+      FIELD distinct bool FIELD grouped bool FIELD names cursor<var>
+      FIELD projection cursor<alias> FIELD where query-part<pattern>
+      FIELD modifiers cursor<modifier>
+      FIELD values option<query-part<pattern>>
+   ;VARIANT
+   VARIANT ask
+      FIELD grouped bool FIELD where query-part<pattern>
+      FIELD modifiers cursor<modifier>
+      FIELD values option<query-part<pattern>>
+   ;VARIANT
+;ENUM
+
+ENUM modifier-view
+   VARIANT group-by FIELD keys cursor<alias> ;VARIANT
+   VARIANT having FIELD conditions cursor<expression> ;VARIANT
+   VARIANT order-by FIELD condition query-part<order> ;VARIANT
+   VARIANT limit FIELD count n ;VARIANT
+   VARIANT offset FIELD count n ;VARIANT
+;ENUM
+
+ENUM pattern-view
+   VARIANT group FIELD members cursor<pattern> ;VARIANT
+   VARIANT triple
+      FIELD subject query-part<rdf-term> FIELD verb query-part<path>
+      FIELD object query-part<rdf-term> FIELD more cursor<rdf-term>
+   ;VARIANT
+   VARIANT collection
+      FIELD head n FIELD members cursor<rdf-term> FIELD tail n
+   ;VARIANT
+   VARIANT optional FIELD group query-part<pattern> ;VARIANT
+   VARIANT union
+      FIELD left query-part<pattern> FIELD right query-part<pattern>
+   ;VARIANT
+   VARIANT minus FIELD group query-part<pattern> ;VARIANT
+   VARIANT graph
+      FIELD name query-part<rdf-term> FIELD group query-part<pattern>
+   ;VARIANT
+   VARIANT filter FIELD condition query-part<expression> ;VARIANT
+   VARIANT bind
+      FIELD value query-part<expression> FIELD name query-part<var>
+   ;VARIANT
+   VARIANT values
+      FIELD variables cursor<var> FIELD rows cursor<row>
+   ;VARIANT
+   VARIANT subquery FIELD query query-part<query> ;VARIANT
+;ENUM
+
+ENUM expression-view
+   VARIANT var-ref FIELD ordinal n FIELD name str ;VARIANT
+   VARIANT term FIELD value query-part<rdf-term> ;VARIANT
+   VARIANT call FIELD name str FIELD arguments cursor<expression> ;VARIANT
+   VARIANT function
+      FIELD iri str FIELD arguments cursor<expression>
+   ;VARIANT
+   VARIANT aggregate
+      FIELD name str FIELD distinct bool
+      FIELD arguments cursor<expression> FIELD separator str
+      FIELD sort cursor<order>
+   ;VARIANT
+   VARIANT exists
+      FIELD negated bool FIELD group query-part<pattern>
+   ;VARIANT
+   VARIANT unary
+      FIELD operator unary-op FIELD value query-part<expression>
+   ;VARIANT
+   VARIANT binary
+      FIELD operator binary-op FIELD left query-part<expression>
+      FIELD right query-part<expression>
+   ;VARIANT
+   VARIANT in
+      FIELD negated bool FIELD value query-part<expression>
+      FIELD members cursor<expression>
+   ;VARIANT
+;ENUM
+
+ENUM rdf-term-view
+   VARIANT iri FIELD prefix str FIELD suffix str ;VARIANT
+   VARIANT literal
+      FIELD text str FIELD datatype str FIELD language str
+   ;VARIANT
+   VARIANT var-ref FIELD ordinal n FIELD name str ;VARIANT
+   VARIANT blank FIELD serial n FIELD label str ;VARIANT
+   VARIANT undef ;VARIANT
+;ENUM
+
+ENUM path-view
+   VARIANT iri FIELD prefix str FIELD suffix str ;VARIANT
+   VARIANT var-ref FIELD ordinal n FIELD name str ;VARIANT
+   VARIANT inverse FIELD of query-part<path> ;VARIANT
+   VARIANT sequence
+      FIELD first query-part<path> FIELD then query-part<path>
+   ;VARIANT
+   VARIANT alternative
+      FIELD left query-part<path> FIELD right query-part<path>
+   ;VARIANT
+   VARIANT zero-or-more FIELD of query-part<path> ;VARIANT
+   VARIANT one-or-more FIELD of query-part<path> ;VARIANT
+   VARIANT zero-or-one FIELD of query-part<path> ;VARIANT
+   VARIANT negated FIELD members cursor<path> ;VARIANT
+;ENUM
 
 private
 
@@ -96,6 +250,152 @@ private
    then
    q @ QUERY-UNMAKE named TERM-NAMES
    q body execute true ;
+
+\ The part or cursor at node n's field a, b, c or d; TWO-PARTS gives a's
+\ and b's.
+: A-PART ( ^syntax n -- query-part<k> ) over swap NODE-A@ QUERY-PART-MAKE ;
+: B-PART ( ^syntax n -- query-part<k> ) over swap NODE-B@ QUERY-PART-MAKE ;
+: C-PART ( ^syntax n -- query-part<k> ) over swap NODE-C@ QUERY-PART-MAKE ;
+: A-CURSOR ( ^syntax n -- cursor<k> ) over swap NODE-A@ CURSOR-MAKE ;
+: B-CURSOR ( ^syntax n -- cursor<k> ) over swap NODE-B@ CURSOR-MAKE ;
+: D-CURSOR ( ^syntax n -- cursor<k> ) over swap NODE-D@ CURSOR-MAKE ;
+
+: TWO-PARTS ( ^syntax n -- query-part<j> query-part<k> )
+   {: state node:n :}
+   state node A-PART state node B-PART ;
+
+\ Node n's text, empty for no node.
+: TEXT-OF ( ^syntax n -- str )
+   dup 0= if 2drop s" " exit then TEXT$ ;
+
+\ Query n's trailing VALUES block.
+: VALUES-PART ( ^syntax n -- option<query-part<pattern>> )
+   {: state query:n :}
+   state query QUERY-VALUES@ {: data:n :}
+   data 0= if OPTION:NONE exit then
+   state data QUERY-PART-MAKE OPTION:SOME ;
+
+\ Whether query n groups, by aggregates or GROUP BY.
+: GROUPED? ( ^syntax n -- bool )
+   {: state query:n :}
+   state query QUERY-AGGREGATES 0<> state query GROUP-BY-NODE 0<> or ;
+
+: SELECT-VIEW ( ^syntax n -- query-view )
+   {: state query:n :}
+   state query NODE-FLAGS@ F-DISTINCT and 0<>  state query GROUPED?
+   state state query QUERY-NAMES CURSOR-MAKE  state query A-CURSOR
+   state query B-PART  state query D-CURSOR  state query VALUES-PART
+   construct query-view select ;
+
+: ASK-VIEW ( ^syntax n -- query-view )
+   {: state query:n :}
+   state query GROUPED?  state query B-PART  state query D-CURSOR
+   state query VALUES-PART construct query-view ask ;
+
+\ A triple's further objects are an N-OBJECTS node's d, which a triple
+\ node holds as 0.
+: TRIPLE-VIEW ( ^syntax n -- pattern-view )
+   {: state node:n :}
+   state node TWO-PARTS  state node C-PART
+   state node D-CURSOR construct pattern-view triple ;
+
+\ A collection run: its first member's blank node serial, its members and
+\ the serial of the run continuing it, 0 when it ends at rdf:nil.
+: COLLECTION-VIEW ( ^syntax n -- pattern-view )
+   {: state run:n :}
+   state run NODE-A@ {: first:n :}
+   state state run NODE-VALUE@ NODE-D@ {: next:n :}
+   state first NODE-VALUE@  state run A-CURSOR
+   next 0= if 0 else state next NODE-VALUE@ then
+   construct pattern-view collection ;
+
+: GROUP-VIEW ( ^syntax n -- pattern-view )
+   A-CURSOR construct pattern-view group ;
+
+\ A FILTER, BIND or VALUES node of kind k, else a subquery.
+: DATA-VIEW ( ^syntax n n -- pattern-view )
+   {: state node:n kind:n :}
+   kind N-FILTER = if
+      state node A-PART construct pattern-view filter exit
+   then
+   kind N-BIND = if
+      state node TWO-PARTS construct pattern-view bind exit
+   then
+   kind N-VALUES = if
+      state node A-CURSOR state node B-CURSOR
+      construct pattern-view values exit
+   then state node QUERY-PART-MAKE construct pattern-view subquery ;
+
+\ An OPTIONAL, MINUS, UNION or GRAPH node of kind k, else DATA-VIEW's.
+: BRANCH-VIEW ( ^syntax n n -- pattern-view )
+   {: state node:n kind:n :}
+   kind N-OPTIONAL = if
+      state node A-PART construct pattern-view optional exit
+   then
+   kind N-MINUS = if
+      state node A-PART construct pattern-view minus exit
+   then
+   kind N-UNION = if
+      state node TWO-PARTS construct pattern-view union exit
+   then
+   kind N-GRAPH = if
+      state node TWO-PARTS construct pattern-view graph exit
+   then state node kind DATA-VIEW ;
+
+: PREFIX-SUFFIX ( ^syntax n -- str str )
+   {: state node:n :}
+   state node HEAD$ state node TEXT$ ;
+
+: VAR-PARTS ( ^syntax n -- n str )
+   {: state node:n :}
+   state node NODE-VALUE@ state node TEXT$ ;
+
+\ A tagged literal's datatype node is KNOWN-IRI's, which may be an IRI
+\ written with a prefix and so headed: its text is rdf:langString's own.
+: LITERAL-PARTS ( ^syntax n -- str str str )
+   {: state node:n :}
+   state node NODE-B@ {: tag:n :}
+   state node TEXT$
+   tag 0<> if KNOWN-LANG-STRING KNOWN$
+   else state state node NODE-A@ TEXT-OF then
+   state tag TEXT-OF ;
+
+\ A variable, blank node or UNDEF node of kind k.
+: NAME-VIEW ( ^syntax n n -- rdf-term-view )
+   {: state node:n kind:n :}
+   kind N-VAR = if
+      state node VAR-PARTS construct rdf-term-view var-ref exit
+   then
+   kind N-BNODE = if
+      state node NODE-NAME {: serial:n label:str :}
+      serial negate label construct rdf-term-view blank exit
+   then construct rdf-term-view undef ;
+
+: WALK-VIEW ( ^syntax n n -- path-view )
+   {: state node:n op:n :}
+   state node A-PART {: inner:query-part<path> :}
+   op OP-ZERO-OR-MORE = if
+      inner construct path-view zero-or-more exit
+   then
+   op OP-ONE-OR-MORE = if
+      inner construct path-view one-or-more exit
+   then inner construct path-view zero-or-one ;
+
+\ A path node of operator op.
+: OPERATOR-VIEW ( ^syntax n n -- path-view )
+   {: state node:n op:n :}
+   op OP-INVERSE = if
+      state node A-PART construct path-view inverse exit
+   then
+   op OP-SEQUENCE = if
+      state node TWO-PARTS construct path-view sequence exit
+   then
+   op OP-ALTERNATIVE = if
+      state node TWO-PARTS construct path-view alternative exit
+   then
+   op OP-NEGATED-SET = if
+      state node A-CURSOR construct path-view negated exit
+   then state node op WALK-VIEW ;
 
 public
 
@@ -116,6 +416,57 @@ public
 \ PARSE began; read inside PARSE's body, while the query lasts.
 : PEAK ( ^query -- n )
    @ QUERY-UNMAKE SYNTAX-ARENA @ ARENA:PEAK ;
+
+: QUERY-ROOT ( ^query -- query-part<query> n )
+   @ QUERY-UNMAKE {: state:^ :}
+   state state SYNTAX-ROOT @ QUERY-PART-MAKE state SYNTAX-VARIABLES @ ;
+
+: NEXT ( cursor<k> -- step<k> )
+   CURSOR-UNMAKE {: state cell:n :}
+   cell 0= if construct step end exit then
+   state cell A-PART state cell B-CURSOR construct step more ;
+
+: QUERY-VIEW ( query-part<query> -- query-view )
+   QUERY-PART-UNMAKE {: state query:n :}
+   state query NODE-K N-SELECT = if state query SELECT-VIEW exit then
+   state query ASK-VIEW ;
+
+: PATTERN-VIEW ( query-part<pattern> -- pattern-view )
+   QUERY-PART-UNMAKE {: state node:n :}
+   state node NODE-K {: kind:n :}
+   kind N-TRIPLE = kind N-OBJECTS = or if
+      state node TRIPLE-VIEW exit
+   then
+   kind N-COLLECTION = if state node COLLECTION-VIEW exit then
+   kind N-GROUP = if state node GROUP-VIEW exit then
+   state node kind BRANCH-VIEW ;
+
+\ A row's values, one per variable of its block.
+: ROW-VIEW ( query-part<row> -- cursor<rdf-term> )
+   QUERY-PART-UNMAKE CURSOR-MAKE ;
+
+\ A variable's ordinal, from 1 in order of first use, and its name.
+: VAR-VIEW ( query-part<var> -- n str ) QUERY-PART-UNMAKE VAR-PARTS ;
+
+: RDF-TERM-VIEW ( query-part<rdf-term> -- rdf-term-view )
+   QUERY-PART-UNMAKE {: state node:n :}
+   state node NODE-K {: kind:n :}
+   kind N-IRI = if
+      state node PREFIX-SUFFIX construct rdf-term-view iri exit
+   then
+   kind N-LITERAL = if
+      state node LITERAL-PARTS construct rdf-term-view literal exit
+   then state node kind NAME-VIEW ;
+
+: PATH-VIEW ( query-part<path> -- path-view )
+   QUERY-PART-UNMAKE {: state node:n :}
+   state node NODE-K {: kind:n :}
+   kind N-IRI = if
+      state node PREFIX-SUFFIX construct path-view iri exit
+   then
+   kind N-VAR = if
+      state node VAR-PARTS construct path-view var-ref exit
+   then state node state node NODE-OP@ OPERATOR-VIEW ;
 
 seal-package
 ;package

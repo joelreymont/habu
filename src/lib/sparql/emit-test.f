@@ -12531,6 +12531,7 @@ require src/lib/sparql.f
 require src/lib/sparql-term.f
 require src/lib/property.f
 require src/lib/utf8-scalar.f
+require src/lib/test/eval.f
 
 package SPARQL-EMIT-TEST
 
@@ -12905,23 +12906,306 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    s\" 1:7: expected *, a variable or (expression AS ?name), found the end of the query; write * or the variables to select\n1 | SELECT\n          ^"
    T$= ;
 
+\ The view tests write a parsed query as the view shows it: a term as
+\ <iri>, "text"^^datatype@language, ?name#ordinal, _:label#serial or
+\ UNDEF; a pattern, path and query in SPARQL's own words.
+
+: TEXT-N+ ( str n ^VEC:vector<u8> -- )
+   {: t:str k:n out:^ :}
+   t out VEC:APPEND  k FMT:INT$ out VEC:APPEND ;
+
+: IRI+ ( str str ^VEC:vector<u8> -- )
+   {: p:str x:str out:^ :}
+   s" <" out VEC:APPEND  p out VEC:APPEND  x out VEC:APPEND
+   s" >" out VEC:APPEND ;
+
+: LITERAL+ ( str str str ^VEC:vector<u8> -- )
+   {: x:str d:str l:str out:^ :}
+   s\" \"" out VEC:APPEND  x out VEC:APPEND  s\" \"^^" out VEC:APPEND
+   d out VEC:APPEND  s" @" out VEC:APPEND  l out VEC:APPEND ;
+
+\ The mark, the name and #number.
+: NAMED+ ( str n str ^VEC:vector<u8> -- )
+   {: mark:str k:n x:str out:^ :}
+   mark out VEC:APPEND  x out VEC:APPEND  s" #" k out TEXT-N+ ;
+
+: TERM+ ( SPARQL:query-part<SPARQL:rdf-term> ^VEC:vector<u8> -- )
+   {: t out:^ :}
+   t SPARQL:RDF-TERM-VIEW MATCH SPARQL:rdf-term-view
+      iri OF out IRI+ ENDOF
+      literal OF out LITERAL+ ENDOF
+      var-ref OF {: k:n x:str :} s" ?" k x out NAMED+ ENDOF
+      blank OF {: k:n x:str :} s" _:" k x out NAMED+ ENDOF
+      undef OF s" UNDEF" out VEC:APPEND ENDOF
+   ;MATCH ;
+
+\ The parts of a list, a space before each.
+: TERMS+ ( SPARQL:cursor<SPARQL:rdf-term> ^VEC:vector<u8> -- )
+   {: c out:^ :}
+   c SPARQL:NEXT MATCH SPARQL:step
+      end OF ENDOF
+      more OF {: t rest :}
+         s"  " out VEC:APPEND  t out TERM+  rest out RECURSE ENDOF
+   ;MATCH ;
+
+: VAR+ ( SPARQL:query-part<SPARQL:var> ^VEC:vector<u8> -- )
+   {: v out:^ :}
+   v SPARQL:VAR-VIEW {: k:n x:str :} s" ?" k x out NAMED+ ;
+
+: VARS+ ( SPARQL:cursor<SPARQL:var> ^VEC:vector<u8> -- )
+   {: c out:^ :}
+   c SPARQL:NEXT MATCH SPARQL:step
+      end OF ENDOF
+      more OF {: v rest :}
+         s"  " out VEC:APPEND  v out VAR+  rest out RECURSE ENDOF
+   ;MATCH ;
+
+: ROWS+ ( SPARQL:cursor<SPARQL:row> ^VEC:vector<u8> -- )
+   {: c out:^ :}
+   c SPARQL:NEXT MATCH SPARQL:step
+      end OF ENDOF
+      more OF {: r rest :}
+         s"  (" out VEC:APPEND  r SPARQL:ROW-VIEW out TERMS+
+         s"  )" out VEC:APPEND  rest out RECURSE ENDOF
+   ;MATCH ;
+
+: PARTS ( SPARQL:cursor<k> -- n )
+   SPARQL:NEXT MATCH SPARQL:step
+      end OF 0 ENDOF
+      more OF nip RECURSE 1+ ENDOF
+   ;MATCH ;
+
+defer PATH+ ( SPARQL:query-part<SPARQL:path> ^VEC:vector<u8> -- )
+
+: PATHS+ ( SPARQL:cursor<SPARQL:path> ^VEC:vector<u8> -- )
+   {: c out:^ :}
+   c SPARQL:NEXT MATCH SPARQL:step
+      end OF ENDOF
+      more OF {: p rest :}
+         s"  " out VEC:APPEND  p out PATH+  rest out RECURSE ENDOF
+   ;MATCH ;
+
+\ (left op right)
+: BINARY-PATH+ ( SPARQL:query-part<SPARQL:path>
+      SPARQL:query-part<SPARQL:path> str ^VEC:vector<u8> -- )
+   {: l r op:str out:^ :}
+   s" (" out VEC:APPEND  l out PATH+  op out VEC:APPEND  r out PATH+
+   s" )" out VEC:APPEND ;
+
+\ (path)op
+: POSTFIX-PATH+ ( SPARQL:query-part<SPARQL:path> str ^VEC:vector<u8> -- )
+   {: p op:str out:^ :}
+   s" (" out VEC:APPEND  p out PATH+  s" )" out VEC:APPEND
+   op out VEC:APPEND ;
+
+: PATH-OF+ ( SPARQL:query-part<SPARQL:path> ^VEC:vector<u8> -- )
+   {: p out:^ :}
+   p SPARQL:PATH-VIEW MATCH SPARQL:path-view
+      iri OF out IRI+ ENDOF
+      var-ref OF {: k:n x:str :} s" ?" k x out NAMED+ ENDOF
+      inverse OF s" ^" out VEC:APPEND out PATH+ ENDOF
+      sequence OF s" /" out BINARY-PATH+ ENDOF
+      alternative OF s" |" out BINARY-PATH+ ENDOF
+      zero-or-more OF s" *" out POSTFIX-PATH+ ENDOF
+      one-or-more OF s" +" out POSTFIX-PATH+ ENDOF
+      zero-or-one OF s" ?" out POSTFIX-PATH+ ENDOF
+      negated OF
+         s" !(" out VEC:APPEND  out PATHS+  s"  )" out VEC:APPEND ENDOF
+   ;MATCH ;
+
+defer PATTERN+ ( SPARQL:query-part<SPARQL:pattern> ^VEC:vector<u8> -- )
+
+: PATTERNS+ ( SPARQL:cursor<SPARQL:pattern> ^VEC:vector<u8> -- )
+   {: c out:^ :}
+   c SPARQL:NEXT MATCH SPARQL:step
+      end OF ENDOF
+      more OF {: p rest :}
+         s"  " out VEC:APPEND  p out PATTERN+  rest out RECURSE ENDOF
+   ;MATCH ;
+
+\ (subject verb object), each further object after it.
+: TRIPLE+ ( SPARQL:query-part<SPARQL:rdf-term>
+      SPARQL:query-part<SPARQL:path> SPARQL:query-part<SPARQL:rdf-term>
+      SPARQL:cursor<SPARQL:rdf-term> ^VEC:vector<u8> -- )
+   {: s v o more out:^ :}
+   s" (" out VEC:APPEND  s out TERM+  s"  " out VEC:APPEND  v out PATH+
+   s"  " out VEC:APPEND  o out TERM+  more out TERMS+
+   s" )" out VEC:APPEND ;
+
+: COLLECTION+ ( n SPARQL:cursor<SPARQL:rdf-term> n ^VEC:vector<u8> -- )
+   {: head:n members tail:n out:^ :}
+   s" LIST#" head out TEXT-N+  members out TERMS+
+   s"  TAIL#" tail out TEXT-N+ ;
+
+\ (variables) { (row) ... }
+: VALUES+ ( SPARQL:cursor<SPARQL:var> SPARQL:cursor<SPARQL:row>
+      ^VEC:vector<u8> -- )
+   {: vs rs out:^ :}
+   s" VALUES (" out VEC:APPEND  vs out VARS+  s"  ) {" out VEC:APPEND
+   rs out ROWS+  s"  }" out VEC:APPEND ;
+
+\ The keyword, a space and the part.
+: KEYWORD+ ( str SPARQL:query-part<SPARQL:pattern> ^VEC:vector<u8> -- )
+   {: k:str p out:^ :}
+   k out VEC:APPEND  s"  " out VEC:APPEND  p out PATTERN+ ;
+
+: FLAGS+ ( bool bool ^VEC:vector<u8> -- )
+   {: d:bool g:bool out:^ :}
+   d if s"  DISTINCT" out VEC:APPEND then
+   g if s"  GROUPED" out VEC:APPEND then ;
+
+\ WHERE, the modifier count and a trailing VALUES.
+: BODY+ ( SPARQL:query-part<SPARQL:pattern> SPARQL:cursor<SPARQL:modifier>
+      option<SPARQL:query-part<SPARQL:pattern>> ^VEC:vector<u8> -- )
+   {: w ms vs out:^ :}
+   s"  WHERE" w out KEYWORD+  s"  MODIFIERS#" ms PARTS out TEXT-N+
+   vs MATCH option
+      none OF ENDOF
+      some OF s"  TRAILING" swap out KEYWORD+ ENDOF
+   ;MATCH ;
+
+: QUERY+ ( SPARQL:query-part<SPARQL:query> ^VEC:vector<u8> -- )
+   {: q out:^ :}
+   q SPARQL:QUERY-VIEW MATCH SPARQL:query-view
+      select OF {: d:bool g:bool ns ps w ms vs :}
+         s" SELECT" out VEC:APPEND  d g out FLAGS+  ns out VARS+
+         s"  AS#" ps PARTS out TEXT-N+  w ms vs out BODY+ ENDOF
+      ask OF {: g:bool w ms vs :}
+         s" ASK" out VEC:APPEND  false g out FLAGS+  w ms vs out BODY+
+      ENDOF
+   ;MATCH ;
+
+: PATTERN-OF+ ( SPARQL:query-part<SPARQL:pattern> ^VEC:vector<u8> -- )
+   {: p out:^ :}
+   p SPARQL:PATTERN-VIEW MATCH SPARQL:pattern-view
+      group OF
+         s" {" out VEC:APPEND  out PATTERNS+  s"  }" out VEC:APPEND ENDOF
+      triple OF out TRIPLE+ ENDOF
+      collection OF out COLLECTION+ ENDOF
+      optional OF s" OPTIONAL" swap out KEYWORD+ ENDOF
+      union OF {: l r :}
+         l out PATTERN+  s"  UNION" r out KEYWORD+ ENDOF
+      minus OF s" MINUS" swap out KEYWORD+ ENDOF
+      graph OF {: g x :}
+         s" GRAPH " out VEC:APPEND  g out TERM+  s" " x out KEYWORD+ ENDOF
+      filter OF drop s" FILTER" out VEC:APPEND ENDOF
+      bind OF nip s" BIND " out VEC:APPEND out VAR+ ENDOF
+      values OF out VALUES+ ENDOF
+      subquery OF
+         s" (" out VEC:APPEND  out QUERY+  s" )" out VEC:APPEND ENDOF
+   ;MATCH ;
+
+: VIEW-INSTALL ( -- )
+   [: PATH-OF+ ;] is PATH+  [: PATTERN-OF+ ;] is PATTERN+ ;
+
+VIEW-INSTALL
+
+\ Writes the query as the view shows it, then # and its highest variable
+\ ordinal; the walk maps no byte.
+: WALK ( ^SPARQL:query ^VEC:vector<u8> -- )
+   {: q:^ out:^ :}
+   q SPARQL:PEAK {: was:n :}
+   q SPARQL:QUERY-ROOT {: root n:n :}
+   root out QUERY+  s"  #" n out TEXT-N+
+   q SPARQL:PEAK was T= ;
+
+\ The query's walk.
+: VIEW-OF ( str ^ALLOC:allocator -- str )
+   {: text:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   text sql [: drop ;] [: out WALK ;] SPARQL:PARSE TTRUE
+   out VEC:BYTES ;
+
+\ The label, then whether the query's walk is the text.
+: VIEWS ( str str str ^ALLOC:allocator -- )
+   {: label:str query:str want:str al:^ :}
+   label T-LABEL  query al VIEW-OF want T$= ;
+
+\ Whether the program stops with the rejection status, its record naming
+\ the code.
+: REJECTED? ( str str -- bool )
+   {: text:str code:str :}
+   REJECTION:CAPTURE
+   text TEST-EVAL:RC 70 =  REJECTION:BUFFER$ code STR:CONTAINS? and
+   REJECTION:BUFFER-OFF ;
+
+: TEST-VIEW-TYPES ( -- )
+   s" a term part given to PATH-VIEW is rejected" T-LABEL
+   s" : VIEW-BAD-PATH ( SPARQL:query-part<SPARQL:rdf-term> -- SPARQL:path-view ) SPARQL:PATH-VIEW ;"
+   s" E-MISMATCH" REJECTED? TTRUE
+   s" a MATCH on a pattern's view missing an arm is rejected" T-LABEL
+   s" : VIEW-BAD-ARMS ( SPARQL:pattern-view -- ) MATCH SPARQL:pattern-view group OF drop ENDOF ;MATCH ;"
+   s" E-MATCH-NONEXHAUSTIVE" REJECTED? TTRUE ;
+
+: TEST-VIEW ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" the view holds a triple's further objects"
+   s" SELECT ?s WHERE { ?s <urn:p> <urn:a>, <urn:b> }"
+   s" SELECT ?s#1 AS#1 WHERE { (?s#1 <urn:p> <urn:a> <urn:b>) } MODIFIERS#0 #1"
+   al VIEWS
+   s" the view holds a collection; SELECT * names the expansion"
+   s" SELECT * WHERE { ( ?x ) <urn:p> ?z }"
+   s" SELECT ?x#1 ?z#2 AS#0 WHERE { LIST#1 ?x#1 TAIL#0 (_:#1 <urn:p> ?z#2) } MODIFIERS#0 #2"
+   al VIEWS
+   s" a collection split by a described member continues from its tail"
+   s" SELECT * WHERE { ( ?x [ <urn:q> <urn:a> ] ?y ) <urn:p> ?z }"
+   s" SELECT ?x#1 ?y#2 ?z#3 AS#0 WHERE { LIST#1 ?x#1 TAIL#2 (_:#3 <urn:q> <urn:a>) LIST#2 _:#3 ?y#2 TAIL#0 (_:#1 <urn:p> ?z#3) } MODIFIERS#0 #3"
+   al VIEWS
+   s" VALUES () { () () } holds two empty rows"
+   s" SELECT * WHERE { VALUES () { () () } }"
+   s" SELECT AS#0 WHERE { VALUES ( ) { ( ) ( ) } } MODIFIERS#0 #0" al VIEWS
+   s" a literal's language is lower case and a plain one has no datatype"
+   s\" SELECT * WHERE { ?s <urn:p> \"Hi\"@EN, \"5\"^^<urn:dt>, \"plain\" }"
+   s\" SELECT ?s#1 AS#0 WHERE { (?s#1 <urn:p> \"Hi\"^^http://www.w3.org/1999/02/22-rdf-syntax-ns#langString@en \"5\"^^urn:dt@ \"plain\"^^@) } MODIFIERS#0 #1"
+   al VIEWS
+   s" an IRI's prefix and suffix join to its whole text"
+   s" BASE <http://x/> PREFIX e: <q/> SELECT * WHERE { ?s <p> e:r }"
+   s" SELECT ?s#1 AS#0 WHERE { (?s#1 <http://x/p> <http://x/q/r>) } MODIFIERS#0 #1"
+   al VIEWS
+   s" a written blank node has serial 0 and [] one of 1 or more"
+   s" SELECT * WHERE { _:b1 <urn:p> [] }"
+   s" SELECT AS#0 WHERE { (_:b1#0 <urn:p> _:#1) } MODIFIERS#0 #0" al VIEWS
+   s" a variable's ordinal counts from its first use"
+   s" SELECT ?b ?a WHERE { ?a <urn:p> ?b }"
+   s" SELECT ?b#1 ?a#2 AS#2 WHERE { (?a#2 <urn:p> ?b#1) } MODIFIERS#0 #2"
+   al VIEWS
+   s" the view holds each path operator"
+   s" SELECT * WHERE { ?s ^<urn:a>/(<urn:b>|<urn:c>)*/<urn:d>+/<urn:e>?/!(<urn:f>|^<urn:g>) ?o }"
+   s" SELECT ?s#1 ?o#2 AS#0 WHERE { (?s#1 ((((^<urn:a>/((<urn:b>|<urn:c>))*)/(<urn:d>)+)/(<urn:e>)?)/!( <urn:f> ^<urn:g> )) ?o#2) } MODIFIERS#0 #2"
+   al VIEWS
+   s" the view holds a subquery"
+   s" SELECT * WHERE { ?s <urn:p> ?o { SELECT ?s WHERE { ?s <urn:q> <urn:a> } } }"
+   s" SELECT ?s#1 ?o#2 AS#0 WHERE { (?s#1 <urn:p> ?o#2) { (SELECT ?s#1 AS#1 WHERE { (?s#1 <urn:q> <urn:a>) } MODIFIERS#0) } } MODIFIERS#0 #2"
+   al VIEWS
+   s" SELECT DISTINCT of a variable arrives grouped by it"
+   s" SELECT DISTINCT ?a WHERE { ?a <urn:p> ?b }"
+   s" SELECT GROUPED ?a#1 AS#1 WHERE { (?a#1 <urn:p> ?b#2) } MODIFIERS#1 #2"
+   al VIEWS
+   s" the view holds every other pattern and a trailing VALUES"
+   s" ASK { ?s <urn:p> ?o OPTIONAL { ?o <urn:q> ?z } MINUS { ?s <urn:r> <urn:a> } FILTER(?o != 2) BIND(1 AS ?w) GRAPH ?g { ?s ?v ?o } { ?s <urn:a> <urn:b> } UNION { ?s <urn:b> <urn:c> } } VALUES ?s { <urn:x> UNDEF }"
+   s" ASK WHERE { (?s#1 <urn:p> ?o#2) OPTIONAL { (?o#2 <urn:q> ?z#3) } MINUS { (?s#1 <urn:r> <urn:a>) } FILTER BIND ?w#4 GRAPH ?g#5 { (?s#1 ?v#6 ?o#2) } { (?s#1 <urn:a> <urn:b>) } UNION { (?s#1 <urn:b> <urn:c>) } } MODIFIERS#0 TRAILING VALUES ( ?s#1 ) { ( <urn:x> ) ( UNDEF ) } #6"
+   al VIEWS ;
+
 \ Compiles the query on the store and keys text into a and b, each
-\ parameter onto pa and pb.
-: TWICE ( ^SPARQL:query ^SPARQL:store str ^VEC:vector<u8>
+\ parameter onto pa and pb, walking it between where walk says.
+: TWICE ( ^SPARQL:query ^SPARQL:store str bool ^VEC:vector<u8>
       ^VEC:vector<PG:parameter> ^VEC:vector<u8> ^VEC:vector<PG:parameter>
       -- )
-   {: q:^ store:^ keys:str a:^ pa:^ b:^ pb:^ :}
+   {: q:^ store:^ keys:str walk:bool a:^ pa:^ b:^ pb:^ :}
    q store keys a pa SPARQL:COMPILE TTRUE a EMIT-TEST-HIDDEN-CTES
+   walk if q a VEC:ALLOCATOR 0 [type] u8 VEC:NEW WALK then
    q store keys b pb SPARQL:COMPILE TTRUE b EMIT-TEST-HIDDEN-CTES ;
 
-\ The query, parsed once and compiled twice on the store, appends the same
-\ statement and parameters both times.
-: SAME-TWICE ( str ^SPARQL:store str ^ALLOC:allocator -- )
-   {: query:str store:^ keys:str al:^ :}
+\ The query, parsed once and compiled twice on the store, a walk between
+\ where walk says, appends the same statement and parameters both times.
+: SAME-TWICE ( str ^SPARQL:store str bool ^ALLOC:allocator -- )
+   {: query:str store:^ keys:str walk:bool al:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
    al 0 [type] u8 VEC:NEW {: a:^ :}  a PARAMETERS {: pa:^ :}
    al 0 [type] u8 VEC:NEW {: b:^ :}  b PARAMETERS {: pb:^ :}
-   query sql [: drop ;] [: store keys a pa b pb TWICE ;] SPARQL:PARSE TTRUE
+   query sql [: drop ;]
+   [: store keys walk a pa b pb TWICE ;] SPARQL:PARSE TTRUE
    a VEC:COUNT 0 > TTRUE  pa VEC:COUNT 0 > TTRUE
    a VEC:BYTES b VEC:BYTES T$=  pa al RECORD-TEXTS pb al RECORD-TEXTS T$= ;
 
@@ -12935,15 +13219,18 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    file VEC:BYTES arena SPARQL:READ-STORE {: store:^ :}
    s" COMPILE twice on one parsed query appends the same both times" T-LABEL
    s\" SELECT ?m ?n WHERE { ?m <sized:weight> 100 . ?m <zen:text> ?n FILTER(?n != \"a\") }"
-   store keys al SAME-TWICE
+   store keys false al SAME-TWICE
    s" COMPILE twice appends the same with a property path" T-LABEL
-   s" SELECT ?s ?o WHERE { ?s <urn:p>/<urn:q>* ?o }" store keys al SAME-TWICE
+   s" SELECT ?s ?o WHERE { ?s <urn:p>/<urn:q>* ?o }" store keys false al SAME-TWICE
    s" COMPILE twice appends the same with IN" T-LABEL
    s" SELECT ?s ?o WHERE { ?s <zen:text> ?o FILTER(?o IN (<urn:a>, <urn:b>)) }"
-   store keys al SAME-TWICE
+   store keys false al SAME-TWICE
    s" COMPILE twice appends the same with GROUP BY and COUNT" T-LABEL
    s" SELECT ?s (COUNT(?o) AS ?n) WHERE { ?s <zen:text> ?o } GROUP BY ?s"
-   store keys al SAME-TWICE ;
+   store keys false al SAME-TWICE
+   s" COMPILE after a walk appends what it appends before it" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s <urn:p>/<urn:q>* ?o OPTIONAL { ?o <urn:r> ?z } }"
+   store keys true al SAME-TWICE ;
 
 : TEST-API ( -- )
    [: TEST-NAMES ;] ARENA:WITH [: TEST-HEADS ;] ARENA:WITH
@@ -12952,7 +13239,8 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    [: TEST-TWICE ;] ARENA:WITH
    [: TEST-LITERAL ;] ARENA:WITH
    [: TEST-TYPED-LITERAL ;] ARENA:WITH [: TEST-WIDE-SLICE ;] ARENA:WITH
-   [: TEST-RECORDS ;] ARENA:WITH
+   [: TEST-RECORDS ;] ARENA:WITH [: TEST-VIEW ;] ARENA:WITH
+   TEST-VIEW-TYPES
    TEST-LITERAL-PROPERTY ;
 
 TEST-API
