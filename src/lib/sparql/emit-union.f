@@ -1563,22 +1563,78 @@ STRUCTURE from-run DERIVE addr
       then
    loop false ;
 
-\ Runs w, writing a union's arms of cols under the layer they meet: none
-\ where joined, else met if meets and held if kept; answers w's flag, met,
-\ held and ARMS-MEET?.
+\ A layer, nothing under it, binding union column a of cols to a copy of
+\ the substitution's binding of b: a's column generic and indexed in every
+\ arm, b's native, always bound and, unless same, of IRIs alone, as `=` is
+\ sameTerm only on IRIs; else none.
+: EQUAL-MEET ( ^plan ^VEC:vector<binding> bool n n -- nullable<layer> )
+   {: plan cols:^ same:bool a:n b:n :}
+   plan a FOUND-VAR {: z:n :}  plan b FOUND-VAR {: m:n :}
+   z 0< m 0< or if NULLABLE:NONE exit then
+   cols z FIND-VAR {: k:n :}
+   k 0< if NULLABLE:NONE exit then
+   cols m FIND-VAR -1 > if NULLABLE:NONE exit then
+   cols k VEC:AT {: c:^ :}
+   c BINDING-INDEXED? 0= if NULLABLE:NONE exit then
+   c BINDING-SHAPE @ -1 > if NULLABLE:NONE exit then
+   plan plan PLAN-OUTER @ m LOOKUP MATCH nullable
+      none OF NULLABLE:NONE exit ENDOF
+      some OF ENDOF
+   ;MATCH {: u:^ :}
+   u BINDING-SHAPE @ 0< if NULLABLE:NONE exit then
+   u BINDING-ALWAYS? 0= if NULLABLE:NONE exit then
+   same 0= if
+      plan u BINDING-SHAPE @ IRIS? 0= if NULLABLE:NONE exit then
+   then
+   plan WORK-AL 0 BINDINGS-IN {: bs:^ :}
+   u bs COPY-BINDING  z >U32 bs LAST BINDING-VAR !
+   plan WORK-AL [type] layer ALLOC:NEW {: l:^ :}
+   bs l LAYER-BINDINGS !  NULLABLE:NONE l LAYER-UNDER !
+   l NULLABLE:SOME ;
+
+\ EQUAL-MEET of the first group FILTER that is `=` or sameTerm of two
+\ variables, either way round, that FILTER taken out of GROUP-FILTERS.
+: FILTER-MEET ( ^plan ^VEC:vector<binding> -- nullable<layer> )
+   {: plan cols:^ :}
+   plan GROUP-FILTERS MATCH nullable none OF NULLABLE:NONE exit ENDOF
+      some OF ENDOF
+   ;MATCH {: fs:^ :}
+   plan TREE {: state :}
+   fs VEC:COUNT 0 ?do
+      state fs i VEC:AT @ NODE-A@ {: x:n :}
+      state x OP-SAMETERM OP? {: same:bool :}
+      state x EQUAL-OPERANDS {: a:n b:n :}
+      a 0<> if
+         plan cols same a b EQUAL-MEET {: m0 :}
+         m0 NULLABLE:SOME? if m0
+         else plan cols same b a EQUAL-MEET then {: m :}
+         m NULLABLE:SOME? if
+            fs VEC:COUNT 1- i ?do
+               fs i 1+ VEC:AT @ fs i VEC:AT !
+            loop
+            fs fs VEC:COUNT 1- VEC:RESIZE-N  m unloop exit
+         then
+      then
+   loop NULLABLE:NONE ;
+
+\ Runs w, writing a union's arms of cols under the layer they meet: given
+\ where some, pushed even where joined; else none where joined, else met
+\ if meets and held if kept; answers w's flag, met, held and ARMS-MEET?.
 : WRITE-ARMS ( ^plan ^VEC:vector<binding> ^relation bool bool
-      bool [ -- bool ] -- bool nullable<layer>
+      bool nullable<layer> [ -- bool ] -- bool nullable<layer>
       nullable<VEC:vector<binding>> bool )
-   {: plan cols:^ group:^ joined:bool kept:bool meets:bool
+   {: plan cols:^ group:^ joined:bool kept:bool meets:bool given
       w :}
-   meets if plan cols group MET-LAYER
-   else NULLABLE:NONE then {: met :}
+   given NULLABLE:SOME? if given
+   else meets if plan cols group MET-LAYER
+   else NULLABLE:NONE then then {: met :}
    kept if plan cols group HELD else NULLABLE:NONE then
    {: held :}
    plan cols met held ARMS-LAYER {: arms :}
    plan PLAN-OUTER @ {: outer :}
    joined arms NULLABLE:SOME? or {: moved:bool :}
-   joined if NULLABLE:NONE else arms then {: pushed :}
+   joined given NULLABLE:SOME? 0= and if NULLABLE:NONE else arms then
+   {: pushed :}
    moved if plan pushed PUSH-OUTER else 0 0 then
    {: binders:n base:n :}
    plan cols ARMS-MEET? {: probed:bool :}
@@ -1619,7 +1675,9 @@ STRUCTURE from-run DERIVE addr
    plan false EXISTS-LEVEL? {: kept:bool :}
    plan NEW-SQL {: t:^ :}
    kept plan STEPS-PROBED? or early 0= and {: meets:bool :}
-   plan cols group joined kept meets
+   joined kept 0= and meets 0= and
+   if plan cols FILTER-MEET else NULLABLE:NONE then {: given :}
+   plan cols group joined kept meets given
    [: plan t it cols rows ok +UNION-OF ;] WRITE-ARMS
    {: many:bool met held probed:bool :}
    it ITEM-READS @ {: reads:n :}

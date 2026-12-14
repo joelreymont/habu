@@ -673,7 +673,7 @@ private
    pushed NULLABLE:SOME? {: push:bool :}
    plan ADDED-CTES {: added:n :}
    plan NEW-SQL {: t:^ :}
-   plan cols r false in in [: plan b WRITE-KEPT
+   plan cols r false in in NULLABLE:NONE [: plan b WRITE-KEPT
       b BRANCHES-SOURCE @ MATCH branch-source
          kept OF plan t rot cols pushed +PUSHED-TEXT ENDOF
          item OF plan t rot cols false false +UNION-OF drop ENDOF

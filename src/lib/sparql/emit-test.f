@@ -10163,6 +10163,33 @@ private
    s" SELECT ?e WHERE { ?m <urn:v> ?v OPTIONAL { ?z <urn:r> ?x } BIND(?z = ?m AS ?e) }"
    s" (CASE WHEN (t1.s IS NOT NULL) THEN false END)" al DECIDES-DISJOINT ;
 
+\ Subjects: f.b's, f.q's and f.r's, f.r's in shape id2, whose IRIs shape id
+\ holds none of; more follows f.q's and f.r's subject columns' notnull.
+: MEET-STORE ( str ^ALLOC:allocator -- str )
+   {: more:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: d:^ :}
+   s\" {\"bytes\":16777216,\"shapes\":{\"id\":{\"in\":\"f.id\",\"out\":\"f.term\",\"holds\":\"uri\",\"type\":\"bigint\"},\"num\":{\"in\":\"f.number\",\"out\":\"f.number_term\",\"holds\":[\"http://www.w3.org/2001/XMLSchema#integer\",\"http://www.w3.org/2001/XMLSchema#decimal\"],\"type\":\"numeric\"},\"id2\":{\"in\":\"f.id2\",\"out\":\"f.term2\",\"holds\":\"uri\",\"type\":\"bigint\"}},\"sources\":[{\"from\":\"f.b\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true,\"notnull\":true,\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:b\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"notnull\":true,\"indexed\":true}},{\"from\":\"f.b\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true,\"notnull\":true,\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:v\"}},\"o\":{\"col\":\"n\",\"shape\":\"num\",\"notnull\":true}},{\"from\":\"f.q\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"notnull\":true"
+   d VEC:APPEND  more d VEC:APPEND
+   s\" },\"p\":{\"col\":\"p\",\"shape\":\"id\",\"notnull\":true},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"notnull\":true,\"indexed\":true}},{\"from\":\"f.r\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id2\",\"notnull\":true"
+   d VEC:APPEND  more d VEC:APPEND
+   s\" },\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:r\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"notnull\":true,\"indexed\":true}}]}"
+   d VEC:APPEND  d VEC:BYTES ;
+
+\ = of a union column and an outer IRI column is met inside each arm where
+\ every arm indexes the column, else compared by sparql.equal.
+: TEST-ARM-MEET ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" SELECT ?s ?o WHERE { VALUES ?s { <urn:n:1> <urn:n:2> } ?s <urn:b> ?o FILTER(EXISTS { ?m <urn:v> ?v FILTER(?m != ?o) FILTER EXISTS { ?z <urn:r> ?x FILTER(?z = ?m) } } || ?o = <urn:n:1>) }"
+   {: q:str :}
+   s" = met in indexed arms" T-LABEL
+   q s\" ,\"indexed\":true" al MEET-STORE al PAIR-SQL {: got:str :}
+   got s" FROM f.q AS u WHERE u.s = t6.v2 AND" STR:COUNT-SUB 1 T=
+   got s" FROM f.r AS u WHERE false)" STR:COUNT-SUB 1 T=
+   got s" sparql.equal(" STR:COUNT-SUB 0 T=
+   s" = of unindexed arms is generic" T-LABEL
+   q s" " al MEET-STORE al PAIR-SQL
+   s" sparql.equal(" STR:COUNT-SUB 1 T= ;
+
 : +CELL ( ^VEC:vector<n> n -- ) swap VEC:PUSH ! ;
 
 \ Appends nodes 0 to k-1, each its packed cell, a and b.
@@ -12401,7 +12428,7 @@ private
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH
    [: TEST-CARRIED ;] ARENA:WITH [: TEST-CARRIED-CONSTANT ;] ARENA:WITH
    [: TEST-IRI-COMPARE ;] ARENA:WITH [: TEST-IRI-COLUMNS ;] ARENA:WITH
-   [: TEST-DISJOINT-IRIS ;] ARENA:WITH
+   [: TEST-DISJOINT-IRIS ;] ARENA:WITH [: TEST-ARM-MEET ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-MEET-DIGEST ;] ARENA:WITH
    [: TEST-DIGEST-HEAVY ;] ARENA:WITH
