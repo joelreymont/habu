@@ -1575,14 +1575,41 @@ STRUCTURE chain DERIVE addr
    {: plan alias:str :}
    plan NEW-SQL {: ok:^ :} ok alias +SQL ok s" .ok" +SQL ok ;
 
-\ t under alias in a subquery whose WITH keeps PostgreSQL from pulling it up
-\ into level n; pulled up, each arm copies every restriction holding a SubPlan.
+\ t under alias in a subquery whose WITH keeps PostgreSQL from pulling it up,
+\ where each arm would copy every restriction holding a SubPlan; marks level n.
 : SCREENED ( ^plan ^rel str n -- ^rel )
    {: plan t:^ alias:str n:n :}
-   plan n SCREENING
+   n 0< 0= if plan n SCREENING then
    plan NEW-SQL {: out:^ :}
    out s" (WITH t0 AS (SELECT 1) SELECT * FROM " +SQL
    t out alias +AS-OF out s" )" +SQL out ;
+
+\ Whether the group holds a FILTER calling nothing volatile nor EXISTS over cols
+\ alone, which PostgreSQL pushes into each arm of a union not behind OFFSET 0.
+: PUSHES? ( ^plan ^VEC:vector<binding> -- bool )
+   {: plan cols:^ :}
+   plan GROUP-FILTERS MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: fs:^ :}
+   plan TREE {: state :}
+   fs VEC:COUNT 0 ?do
+      fs i VEC:AT @ {: f:n :}
+      plan cols NULL-PTR f EARLY-OVER? if
+         false state state f NODE-A@ [: EXISTS-LEAF ;] WALK
+         0= if true unloop exit then
+      then
+   loop false ;
+
+\ t past OFFSET 0, testing its ok inside where ok: PostgreSQL neither pulls it
+\ up nor pushes in a FILTER, which in arms an index reads only cuts estimates.
+: FENCED ( ^plan ^rel str bool n -- ^rel )
+   {: plan t:^ alias:str ok:bool n:n :}
+   n 0< 0= if plan n SCREENING then
+   plan NEW-SQL {: out:^ :}
+   out s" (SELECT * FROM " +SQL t out alias +AS-OF
+   plan NEW-CLAUSE {: where:^ :}
+   ok if plan where plan alias OK-TEST +NAMED then
+   plan out where +WHERE
+   out s"  OFFSET 0)" +SQL out ;
 
 : WHERE-WRAPPED ( ^plan ^rel ^rel ^clause bool -- ^rel )
    {: plan t:^ from:^ where:^ fenced:bool :}
@@ -1618,12 +1645,14 @@ STRUCTURE chain DERIVE addr
    loop plan t from where nests WHERE-WRAPPED ;
 
 \ Joins t into r as JOIN-TABLE does, gated against held too, and tests t's ok
-\ where ok. many: two arms or more; select: a sub-SELECT; nests: holding one.
+\ where ok. many: two arms or more; select: a sub-SELECT; nests: holding one;
+\ probed: its arms read by index already: screened, or fenced to keep out a
+\ FILTER PostgreSQL would push in.
 : JOIN-LATERAL ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
       ^VEC:vector<bool> nullable<layer> nullable<VEC:vector<binding>> bool bool
-      bool bool bool -- str )
+      bool bool bool bool -- str )
    {: plan t:^ once:bool cols:^ n:n r:^ reads:n ix:^ met held outer:bool
-      many:bool ok:bool select:bool nests:bool :}
+      many:bool ok:bool select:bool nests:bool probed:bool :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    \ A CTE's name comes before every alias its join takes.
    once if plan NAMING-ALIAS else s" " then {: name:str :}
@@ -1642,9 +1671,12 @@ STRUCTURE chain DERIVE addr
    plan alias cols plan scope held GATED-BY gating ix strict gated TABLE-GATES
    {: gates:^ :}
    plan SCREEN-LEVEL {: level:n :}
-   many level 0< 0= and {: fence:bool :}
+   many level 0< 0= probed or and {: fence:bool :}
+   gates VEC:COUNT 0= many and probed and plan cols PUSHES? and
+   {: fenced:bool :}
    gates VEC:COUNT 0= if
-      fence if plan t alias level SCREENED else t then {: f:^ :}
+      fenced if plan t alias ok level FENCED
+      else fence if plan t alias level SCREENED else t then then {: f:^ :}
       select if plan f cols scope ix inside nests BOUND-INSIDE else f then
       {: g:^ :}
       once if plan g name ONCE-NAMED else g then {: from:^ :}
@@ -1667,7 +1699,8 @@ STRUCTURE chain DERIVE addr
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
       plan b alias c SET-COLUMN
-      select nests and wrapped and b BINDING-FENCED? or b BINDING-FENCED!
+      fenced select nests and wrapped and or b BINDING-FENCED? or
+      b BINDING-FENCED!
       c BINDING-VAR @ {: var:n :}
       plan f scope var FIND-BY {: k:n :}
       i gated VEC:COUNT < if gated i VEC:AT @ else false then
@@ -1683,7 +1716,7 @@ STRUCTURE chain DERIVE addr
       ;MATCH or in or if NULLABLE:NONE else where NULLABLE:SOME then {: w :}
       plan scope b k w false MEET-AT
    loop plan r done FORGET-ALL
-   ok if plan where plan alias OK-TEST +NAMED then
+   ok fenced 0= and if plan where plan alias OK-TEST +NAMED then
    work mark ARENA:CUT alias ;
 
 \ Joins t, which brings n tables ungated, into r under the alias it answers,
@@ -1691,7 +1724,7 @@ STRUCTURE chain DERIVE addr
 \ item's stay for late folds.
 : JOIN-TABLE ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
       ^VEC:vector<bool> -- str )
-   NULLABLE:NONE NULLABLE:NONE false false false false false
+   NULLABLE:NONE NULLABLE:NONE false false false false false false
    JOIN-LATERAL ;
 
 \ Whether the substitution binds the variable of one of cols.

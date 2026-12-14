@@ -465,7 +465,7 @@ private
    it ITEM-WHOLE @ if true r RELATION-WHOLE! then
    plan it ITEM-TABLE @ false cols it -1 ITEM-MOST r reads
    plan it cols reads INDEXED NULLABLE:NONE NULLABLE:NONE
-   false false false select nests JOIN-LATERAL drop ;
+   false false false select nests false JOIN-LATERAL drop ;
 
 \ Whether each member of the list is a constant.
 : ALL-CONSTANT? ( ^syntax n -- bool )
@@ -679,14 +679,14 @@ private
          kept OF dup VEC:COUNT 1 > swap plan t rot cols pushed +PUSHED-TEXT
          ENDOF
          item OF plan t rot cols false false +UNION-OF ENDOF
-      ;MATCH ;] WRITE-ARMS {: many:bool met held :}
+      ;MATCH ;] WRITE-ARMS drop {: many:bool met held :}
    \ A CTE the branches made is no index, and a pushed union reads r, so a
    \ gate's materialized copy of it runs per row: no gate copies either.
    plan ADDED-CTES added = push 0= and if it ITEM-READS @ else 0 then
    {: reads:n :}
    plan t b ONCE? cols 1 r reads
    plan it cols reads INDEXED push if pushed else met then held
-   false many false false false JOIN-LATERAL drop
+   false many false false false false JOIN-LATERAL drop
    it MEETS-ROW? if true r RELATION-MET! then ;
 
 \ Gives each binding of the scope that took an occurrence's spread a copy

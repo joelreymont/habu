@@ -1546,7 +1546,7 @@ private
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?o1 . ?o1 <urn:a> ?o2 } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
-   text s" CROSS JOIN LATERAL (SELECT u.s AS v2, u.o AS v3 FROM f.a AS u WHERE u.s = t2.v2 AND " STR:COUNT-SUB 1 T=
+   text s" CROSS JOIN LATERAL (WITH t0 AS (SELECT 1) SELECT * FROM (SELECT u.s AS v2, u.o AS v3 FROM f.a AS u WHERE u.s = t2.v2 AND " STR:COUNT-SUB 1 T=
    text s" FROM f.q AS u WHERE u.s = t2.v2 AND " STR:COUNT-SUB 1 T=
    text s" t2.v2 = t3.v2" STR:COUNT-SUB 0 T=
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 . ?o0 <urn:a> ?o1 . ?o1 <urn:a> ?o2 }"
@@ -2236,20 +2236,20 @@ private
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s"  AS v2 OFFSET 0) AS t5 " STR:COUNT-SUB 1 T= ;
 
-\ A nest of EXISTS under OR, or of NOT EXISTS, screens the union of each level
-\ whose group nests another, with no OFFSET 0 around a union.
+\ A nest of EXISTS under OR, or of NOT EXISTS, screens each nested level's union
+\ (the innermost as its arms read by index), with no OFFSET 0 around a union.
 : TEST-EXISTS-KEPT-NEST ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    s" exists kept nest" T-LABEL
    REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?o1 FILTER (EXISTS { ?o1 <urn:a> ?o2 FILTER (EXISTS { ?o2 <urn:a> ?o3 } || ?o2 = <urn:n:1>) } || ?o1 = <urn:n:1>) } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" WITH t0 AS (SELECT 1) " STR:COUNT-SUB 2 T=
+   sql VEC:BYTES s" WITH t0 AS (SELECT 1) " STR:COUNT-SUB 3 T=
    s" exists not nest screened" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?o1 FILTER NOT EXISTS { ?o1 <urn:a> ?o2 FILTER NOT EXISTS { ?o2 <urn:a> ?o3 FILTER NOT EXISTS { ?o3 <urn:a> ?o4 } } } } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: nsp:str :}
-   nsp s" WITH t0 AS (SELECT 1) " STR:COUNT-SUB 3 T=
+   nsp s" WITH t0 AS (SELECT 1) " STR:COUNT-SUB 4 T=
    nsp s" OFFSET 0) AS t" STR:COUNT-SUB 0 T= ;
 
 \ A gated maybe binding under a kept EXISTS: each gate's equality stays in its
@@ -2308,7 +2308,7 @@ private
    s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?o1 . ?o0 <urn:e> ?f1 FILTER (?o1 = <urn:n:0>) } || ?o0 = <urn:n:0>) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: outside:str :}
-   outside s" u.o IS NOT NULL) AS t2 CROSS JOIN (" STR:COUNT-SUB 1 T=
+   outside s" u.o IS NOT NULL) AS t2 OFFSET 0) AS t2 CROSS JOIN (" STR:COUNT-SUB 1 T=
    outside s"  AND t2.v2 = f.id($4)) OR " STR:COUNT-SUB 1 T= ;
 
 \ TESTS? finds a MINUS or an EXISTS call in nested groups and sub-SELECTs.
@@ -2395,10 +2395,10 @@ private
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:b>/<urn:a>* ?o FILTER EXISTS { ?z <urn:a> ?w } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" w AS (" SCREENS-IN 0 T=
-   s" no screen on a whole union with no nested test" T-LABEL
+   s" no screen on a whole union with no nested test, but on one read by index" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:b>/<urn:a>* ?o } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" WITH t0 AS (SELECT 1)" STR:COUNT-SUB 0 T=
+   sql VEC:BYTES s" WITH t0 AS (SELECT 1)" STR:COUNT-SUB 1 T=
    s" a screen on a met arms table and on each union in its arms" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?y OPTIONAL { { ?y <urn:a> ?t } UNION { ?y <urn:b> ?u } FILTER EXISTS { ?z <urn:a> ?w } } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
@@ -2406,10 +2406,10 @@ private
    text s" .rn AS rn FROM (" PARENS-AFTER {: arms:str :}
    arms SCREEN-TEXT STR:STARTS-WITH? TTRUE
    arms SCREEN-TEXT STR:COUNT-SUB 3 T=
-   s" no screen on an arms table with no nested test" T-LABEL
+   s" no screen on an arms table with no nested test, but on one read by index" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?y OPTIONAL { { ?y <urn:a> ?t } UNION { ?y <urn:b> ?u } } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" WITH t0 AS (SELECT 1)" STR:COUNT-SUB 0 T=
+   sql VEC:BYTES s" WITH t0 AS (SELECT 1)" STR:COUNT-SUB 1 T=
    s" screen the passed arms' union" T-LABEL
    s" SELECT ?s WHERE { FILTER (EXISTS { ?q <urn:a> ?w2 OPTIONAL { { ?w2 <urn:a> ?t } UNION { ?w2 <urn:b> ?u } } FILTER EXISTS { ?z <urn:a> ?w } } || false) }"
    store sql HEAVY-COMPILE drop TTRUE
@@ -2450,20 +2450,24 @@ private
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { { SELECT ?o0 ?o1 WHERE { ?o0 <urn:a> ?o1 } } FILTER (EXISTS { { SELECT ?o1 ?o2 WHERE { ?o1 <urn:a> ?o2 } } FILTER (EXISTS { ?o2 <urn:a> ?o3 } || ?o2 = <urn:n:1>) } || ?o1 = <urn:n:1>) } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: around:str :}
-   around SCREEN-TEXT STR:COUNT-SUB 2 T=
+   around SCREEN-TEXT STR:COUNT-SUB 3 T=
    around s" (WITH t0 AS (SELECT 1) SELECT * FROM (SELECT u.s AS "
-   STR:COUNT-SUB 2 T=
+   STR:COUNT-SUB 3 T=
    s" screen a union in a sub-SELECT for its own test" T-LABEL
    s" SELECT ?s WHERE { { SELECT ?s WHERE { ?s <urn:a> ?o FILTER (EXISTS { ?o <urn:a> ?z } || ?o = <urn:n:1>) } } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" (WITH t0 AS (SELECT 1) SELECT * FROM (SELECT u.s AS "
-   STR:COUNT-SUB 1 T=
+   STR:COUNT-SUB 2 T=
    s" screen a semi EXISTS's union holding a nested test" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?x FILTER (EXISTS { ?x <urn:a> ?y } || ?x = <urn:n:1>) } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES
    s" EXISTS (SELECT 1 FROM (WITH t0 AS (SELECT 1) SELECT * FROM (SELECT u.s AS "
-   STR:COUNT-SUB 1 T=
+   STR:COUNT-SUB 2 T=
+   s" screen each sub-SELECT's union beside an OPTIONAL in a nest" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { OPTIONAL { ?o0 <urn:b> ?m1 } { SELECT ?m1 ?o1 WHERE { ?m1 <urn:a> ?o1 } } FILTER (EXISTS { OPTIONAL { ?o1 <urn:b> ?m2 } { SELECT ?m2 ?o2 WHERE { ?m2 <urn:a> ?o2 } } } || ?o1 = <urn:n:1>) } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES SCREEN-TEXT STR:COUNT-SUB 4 T=
    s" no screen on a walk's plain UNION" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a>? ?o FILTER EXISTS { ?z <urn:a> ?w } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
@@ -2491,6 +2495,26 @@ private
    STR:COUNT-SUB 1 T=
    m s" ) AS t3) AS t3 WHERE t3.v2 = t2.v2 AND NOT EXISTS (" STR:COUNT-SUB 1 T=
    m s" WHERE t3.v2 = t2.v2 AND NOT EXISTS (" SCREENS-IN 0 T= ;
+
+\ A kept union whose arms an index reads from the outer row is fenced by
+\ OFFSET 0 against a FILTER of its group, else screened at any level.
+: TEST-PROBED-FENCE ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" a union its arms read by index is fenced, its FILTERs outside" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?o1 . ?o0 <urn:e> ?f1 FILTER (?o1 = <urn:n:0>) } || ?o0 = <urn:n:0>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" EXISTS (SELECT 1 FROM (" PARENS-AFTER {: fence:str :}
+   fence s" SELECT * FROM (SELECT u.s AS v1, u.o AS v2 FROM f.a AS u "
+   STR:STARTS-WITH? TTRUE
+   fence s"  OFFSET 0" STR:ENDS-WITH? TTRUE
+   fence s" SELECT * FROM (" PARENS-AFTER s" u.o = " STR:COUNT-SUB 0 T=
+   s" a union its arms read by index is screened, untested" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:b> ?o FILTER (EXISTS { ?o <urn:a> ?x } || ?o = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" EXISTS (SELECT 1 FROM (" PARENS-AFTER {: screen:str :}
+   screen SCREEN-TEXT STR:STARTS-WITH? TTRUE
+   screen s"  OFFSET 0)" STR:COUNT-SUB 0 T= ;
 
 \ An OPTIONAL two deep in a sibling after an OPTIONAL with a BIND: lower marks
 \ carried to the sibling hold the outer BIND's read of ?x7: its scans keep it.
@@ -2993,6 +3017,7 @@ private
    arena TEST-TESTS
    arena sql TEST-TESTED-EDGE
    arena sql TEST-SCREENS
+   arena sql TEST-PROBED-FENCE
    arena sql TEST-SIBLING-NEST
    arena sql TEST-MINUS-MEET
    arena sql TEST-MINUS-WALK
@@ -4531,12 +4556,13 @@ private
    s" u.s, u.o FROM k.d2 AS u WHERE u.p = " e VEC:APPEND
    s" (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o " e VEC:APPEND
    s" IS NOT NULL) AS t1 WHERE EXISTS (SELECT 1 FROM " e VEC:APPEND
+   s" (WITH t0 AS (SELECT 1) SELECT * FROM " e VEC:APPEND
    s" (SELECT u.s AS v1, u.o AS v2 FROM " e VEC:APPEND
    s" k.d1_rows AS u WHERE u.ok AND u.s = t1.v1 AND u.p " e VEC:APPEND
    s" = (E'{5}'::bigint[])[1] AND u.o IS NOT NULL UNION " e VEC:APPEND
    s" ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.s = " e VEC:APPEND
    s" t1.v1 AND u.p = (E'{5}'::bigint[])[1] AND u.o IS " e VEC:APPEND
-   s" NOT NULL) AS t14 LEFT JOIN (WITH " e VEC:APPEND
+   s" NOT NULL) AS t14) AS t14 LEFT JOIN (WITH " e VEC:APPEND
    s" t3 AS MATERIALIZED (SELECT t2.v2 AS v2, t2.v3 AS " e VEC:APPEND
    s" v3, row_number() OVER () AS rn FROM " e VEC:APPEND
    s" (SELECT u.s AS v2, u.o AS v3 FROM k.d1_rows AS u " e VEC:APPEND
@@ -6776,7 +6802,7 @@ private
    s" a rows union under a kept EXISTS tests ok in its level's WHERE" T-LABEL
    s" SELECT * WHERE { ?x <urn:t> ?s FILTER (EXISTS { ?s <urn:e> ?o } || ?x = <urn:n:1>) }"
    al ROWS-STORE IN-LATE-KEYS al PAIR-KEYED-SQL {: got:str :}
-   got s" FROM k.e2_rows AS u) AS t2 WHERE t2.ok)" STR:COUNT-SUB 1 T=
+   got s" FROM k.e2_rows AS u) AS t2) AS t2 WHERE t2.ok)" STR:COUNT-SUB 1 T=
    got s" OFFSET 0) AS t2" STR:COUNT-SUB 0 T= ;
 
 \ A rows union under a kept EXISTS whose column meets a maybe binding tests ok
