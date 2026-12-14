@@ -20692,11 +20692,6 @@ variable SEALS-N
    wid 0= IF NULLABLE:NONE EXIT THEN
    CHECKER-QTAIL$ wid WL-PROBE ;
 
-\ The interpreter runs these top-level keywords before it looks the token up,
-\ so at top level none is a word. An id is its spelling's place in the list.
-: TOP-KEYWORDS ( -- str )
-   s" package public private global ;package host target seal-package using ;using export split-str : kernel: trusted: create variable constant defer cast: linear: immediate" ;
-
 \ The end of the spelling that starts at s in list k.
 : KEYWORD-END ( str n -- n ) {: k:str s:n :}
    s BEGIN dup k STR:LEN < WHILE  k STR:DATA over + c@ 32 = IF EXIT THEN  1 + REPEAT ;
@@ -20709,63 +20704,119 @@ variable SEALS-N
       n 1 +  most e s - max  e 1 +
    REPEAT
    drop ;
-TOP-KEYWORDS KEYWORDS-SHAPE constant TOP-KEYWORD-LONGEST constant TOP-KEYWORD-N
-\ The keywords split once: each id's start in TOP-KEYWORDS, and per length a
-\ chain of the ids that long, from the first to the next, -1 ending it.
-create TOP-KEYWORD-START TOP-KEYWORD-N cells allot
-create TOP-KEYWORD-NEXT TOP-KEYWORD-N cells allot
-create TOP-KEYWORD-FIRST TOP-KEYWORD-LONGEST 1 + cells allot
-: TOP-KEYWORD-LINK ( n n -- ) {: s:n id:n :}
-   s id cells TOP-KEYWORD-START + !
-   TOP-KEYWORDS s KEYWORD-END s -  cells TOP-KEYWORD-FIRST + {: head:^ :}
-   head @  id cells TOP-KEYWORD-NEXT + !  id head ! ;
-: TOP-KEYWORDS-SPLIT ( -- )
-   TOP-KEYWORD-LONGEST 1 + 0 ?do  -1 i cells TOP-KEYWORD-FIRST + !  loop
-   0 TOP-KEYWORD-N 0 ?do
-      dup i TOP-KEYWORD-LINK  TOP-KEYWORDS swap KEYWORD-END 1 +
+
+\ A nonempty spelling's hash for the keyword and locals tables: its length and
+\ its first and last bytes, spread by a Fibonacci multiply. A table compares the
+\ whole spelling, so spellings that share all three share only a bucket.
+\ Setting bit 5 folds a letter's case and maps any other byte alike in both
+\ spellings, so spellings equal but for case share a home.
+: SPELL-HASH ( ^u8 n -- n ) {: at:^ len:n :}
+   at c@ $20 or 16 lshift  at len 1 - + c@ $20 or 8 lshift or  len or
+   $9E3779B97F4A7C15 *  28 rshift ;
+
+\ A spelling table finds a spelling's id, its place in a list of spellings
+\ split by single spaces, folding case. Its cells: CAP; the longest spelling's
+\ length; CAP slots, each at or past its spelling's SPELL-HASH, 0 when empty;
+\ then per id its start in the list and its length.
+\ Open addressing in a power of two at least eight times the spellings' count,
+\ so a token that is none mostly finds its home empty: a slot holds id + 1.
+: SPELL-TABLE-CAP ( n -- n ) {: n:n :}
+   1 BEGIN dup n 8 * < WHILE 2 * REPEAT ;
+
+\ The cells a spelling table of list k takes.
+: SPELL-TABLE-CELLS ( str -- n )
+   KEYWORDS-SHAPE drop  dup SPELL-TABLE-CAP  swap 2 * +  2 + ;
+
+: SPELL-TABLE-SLOT ( ^n n -- ^n ) 2 + cells + ;
+
+: SPELL-TABLE-ENTRY ( ^n n -- ^n ) {: tab:^n id:n :}
+   tab  tab @ id 2 * + 2 + cells + ;
+
+: SPELL-TABLE-SPELL ( str ^n n -- str ) {: k:str tab:^n id:n :}
+   tab id SPELL-TABLE-ENTRY {: e:^n :}
+   k STR:DATA e @ +  e cell+ @ >str ;
+
+: SPELL-TABLE-HOME ( ^n ^u8 n -- n ) {: tab:^n at:^ len:n :}
+   at len SPELL-HASH  tab @ 1 - and ;
+
+\ Records id, whose spelling starts at s in list k, and places it in the table.
+: SPELL-TABLE-LINK ( n str ^n n -- ) {: s:n k:str tab:^n id:n :}
+   tab id SPELL-TABLE-ENTRY {: e:^n :}
+   s e !  k s KEYWORD-END s -  e cell+ !
+   tab  k STR:DATA s +  e cell+ @  SPELL-TABLE-HOME
+   BEGIN tab over SPELL-TABLE-SLOT @ 0 <> WHILE 1 + tab @ 1 - and REPEAT
+   id 1 +  tab rot SPELL-TABLE-SLOT ! ;
+
+\ Fills table tab, of SPELL-TABLE-CELLS cells, from list k.
+: SPELL-TABLE-BUILD ( str ^n -- ) {: k:str tab:^n :}
+   k KEYWORDS-SHAPE {: n:n most:n :}
+   n SPELL-TABLE-CAP tab !  most tab cell+ !
+   tab @ 0 ?do  0 tab i SPELL-TABLE-SLOT !  loop
+   0 n 0 ?do
+      dup k tab i SPELL-TABLE-LINK  k swap KEYWORD-END 1 +
    loop drop ;
-TOP-KEYWORDS-SPLIT
-\ The id of top-level keyword t, folding case, or -1.
-: TOP-KEYWORD-ID ( str -- n ) {: t:str :}
-   t STR:LEN TOP-KEYWORD-LONGEST > IF -1 EXIT THEN
-   t STR:LEN cells TOP-KEYWORD-FIRST + @
-   BEGIN dup 0 >= WHILE
-      {: id:n :}
-      TOP-KEYWORDS STR:DATA  id cells TOP-KEYWORD-START + @ +
-      t STR:LEN >str  t STR:=CI IF id EXIT THEN
-      id cells TOP-KEYWORD-NEXT + @
-   REPEAT ;
+
+\ The id of token t in table tab of list k, folding case, or -1.
+: SPELL-TABLE-ID ( str str ^n -- n ) {: t:str k:str tab:^n :}
+   t STR:LEN {: len:n :}
+   len 0=  len tab cell+ @ >  or IF -1 EXIT THEN
+   tab  t STR:DATA len  SPELL-TABLE-HOME
+   BEGIN tab over SPELL-TABLE-SLOT @ dup 0 <> WHILE
+      1 - {: pos:n id:n :}
+      k tab id SPELL-TABLE-SPELL t STR:=CI IF id EXIT THEN
+      pos 1 +  tab @ 1 - and
+   REPEAT 2drop -1 ;
+
+\ Every keyword, in runs the ids below split; of these only the engine's
+\ `create` and `;` and a program's `host` and `target` can name a word.
+: KEYWORDS ( -- str )
+   S\" if begin do ?do case of match [: then until repeat again loop +loop endof endcase ;match ;] else while construct s\q c\q .\q s\\\q c\\\q .\\\q ['] [char] [package] [type] does> is i >r r> r@ exit recurse j leave unloop {: postpone :} char ' package public private global ;package seal-package using ;using export split-str : kernel: trusted: variable constant defer cast: linear: immediate create host target ;" ;
+create KEYWORD-TABLE KEYWORDS SPELL-TABLE-CELLS cells allot
+KEYWORDS KEYWORD-TABLE SPELL-TABLE-BUILD
+
+\ The id of keyword t, folding case, or -1.
+: KEYWORD-ID ( str -- n ) KEYWORDS KEYWORD-TABLE SPELL-TABLE-ID ;
+
+s" then" KEYWORD-ID constant BLOCK-OPENER-N
+s" else" KEYWORD-ID constant BLOCK-N
+s" :}" KEYWORD-ID constant BODY-KW-N
+s" char" KEYWORD-ID constant PARSER-START
+s" package" KEYWORD-ID constant TOP-START
+s" create" KEYWORD-ID constant HELD-START
+s" host" KEYWORD-ID constant HOST-ID
+s" ;" KEYWORD-ID constant SEMI-ID
+
+: UNHELD-ID? ( n -- bool ) {: id:n :}
+   id 0 >=  id HELD-START <  and ;
+
+: BLOCK-OPENER-ID? ( n -- bool ) {: id:n :}
+   id 0 >=  id BLOCK-OPENER-N <  and ;
+
+: BLOCK-CLOSER-ID? ( n -- bool ) {: id:n :}
+   id BLOCK-OPENER-N >=  id BLOCK-N <  and ;
+
+\ The interpreter runs a top-level keyword before it looks the token up, so at
+\ top level none is a word. An id is its place among the top-level keywords.
+: TOP-KEYWORD-ID ( str -- n )
+   KEYWORD-ID {: id:n :}
+   id TOP-START >=  id SEMI-ID <  and if id TOP-START - else -1 then ;
 : TOP-KEYWORD? ( str -- bool ) TOP-KEYWORD-ID 0 >= ;
 \ The top-level parsers, whose body forms are `[char]` and `[']`.
-: TOP-PARSER? ( str -- bool ) {: s:str :}
-   s s" char" STR:=CI IF RES-TRUE EXIT THEN
-   s s" '" STR:=CI IF RES-TRUE EXIT THEN
-   RES-FALSE ;
+: TOP-PARSER? ( str -- bool )
+   KEYWORD-ID {: id:n :}
+   id PARSER-START >=  id TOP-START <  and ;
 
 \ The keywords a body's compiler reads before it looks a word up: a word named
 \ by one could never be called from a body.
 : BODY-KEYWORD? ( str -- bool )
-   {: w:str :}
-   S\" if then else begin until again while repeat case of endof endcase construct match ;match s\q c\q .\q s\\\q c\\\q .\\\q ['] [char] [package] [type] does> [: is ;] do loop i >r r> r@ exit recurse ?do +loop j leave unloop {: postpone"
-   {: t:str :}
-   0 BEGIN dup t STR:LEN < WHILE
-      {: s:n :}
-      t s KEYWORD-END {: e:n :}
-      w  t STR:DATA s +  e s - >str  STR:=CI IF RES-TRUE EXIT THEN
-      e 1 +
-   REPEAT
-   drop RES-FALSE ;
+   KEYWORD-ID {: id:n :}
+   id 0 >=  id BODY-KW-N <  and ;
 
 \ A spelling no definition may take. `host` and `target` may name a word,
 \ which their top-level use then rejects (E-SECTION-WORD).
-: NAME-KEYWORD? ( str -- bool ) {: s:str :}
-   s BODY-KEYWORD? IF RES-TRUE EXIT THEN
-   s s" host" STR:=CI IF RES-FALSE EXIT THEN
-   s s" target" STR:=CI IF RES-FALSE EXIT THEN
-   s TOP-KEYWORD? IF RES-TRUE EXIT THEN
-   s s" ;" STR:=CI IF RES-TRUE EXIT THEN
-   s s" :}" STR:=CI IF RES-TRUE EXIT THEN
-   s TOP-PARSER? ;
+: NAME-KEYWORD? ( str -- bool )
+   KEYWORD-ID {: id:n :}
+   id 0 >=  id HOST-ID <  and  id SEMI-ID =  or ;
 
 : DEF-KEYWORD-REJECT ( str str -- ) {: s:str t:str :}
    s" E-RESERVED-DEFINITION" REJECTION:OPEN
@@ -27664,67 +27715,10 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
       WF-POS-I @ 1 + WF-POS-I !
    REPEAT ;
 
-EXPORT CHECKER-RESOLVE:KEYWORD-END
-EXPORT CHECKER-RESOLVE:KEYWORDS-SHAPE
-
-\ A spelling's hash for the keyword and locals tables: its length and its first
-\ and last bytes, spread by a Fibonacci multiply. A table compares the whole
-\ spelling, so spellings that share all three share only a bucket.
-: SPELL-HASH ( str -- n ) {: s:str :}
-   s STR:LEN 0= IF 0 EXIT THEN
-   s STR:DATA c@ 16 lshift  s STR:DATA s STR:LEN 1 - + c@ 8 lshift or  s STR:LEN or
-   $9E3779B97F4A7C15 *  28 rshift ;
-
-\ A spelling table finds a spelling's id, its place in a list of spellings
-\ split by single spaces. Its cells: CAP, a power of two at least twice the
-\ spellings' count; the longest spelling's length; CAP slots, each id + 1 at or
-\ past its spelling's SPELL-HASH, 0 when empty; then per id its start in the
-\ list and its length.
-: SPELL-TABLE-CAP ( n -- n ) {: n:n :}
-   1 BEGIN dup n 2 * < WHILE 2 * REPEAT ;
-
-\ The cells a spelling table of list k takes.
-: SPELL-TABLE-CELLS ( str -- n )
-   KEYWORDS-SHAPE drop  dup SPELL-TABLE-CAP  swap 2 * +  2 + ;
-
-: SPELL-TABLE-SLOT ( ^n n -- ^n ) 2 + cells + ;
-
-: SPELL-TABLE-ENTRY ( ^n n -- ^n ) {: tab:^n id:n :}
-   tab  tab @ id 2 * + 2 + cells + ;
-
-: SPELL-TABLE-SPELL ( str ^n n -- str ) {: k:str tab:^n id:n :}
-   tab id SPELL-TABLE-ENTRY {: e:^n :}
-   k STR:DATA e @ +  e cell+ @ >str ;
-
-: SPELL-TABLE-HOME ( ^n str -- n )
-   SPELL-HASH  swap @ 1 - and ;
-
-\ Records id, whose spelling starts at s in list k, and places it in the table.
-: SPELL-TABLE-LINK ( n str ^n n -- ) {: s:n k:str tab:^n id:n :}
-   tab id SPELL-TABLE-ENTRY {: e:^n :}
-   s e !  k s KEYWORD-END s -  e cell+ !
-   tab  k tab id SPELL-TABLE-SPELL  SPELL-TABLE-HOME
-   BEGIN tab over SPELL-TABLE-SLOT @ 0 <> WHILE 1 + tab @ 1 - and REPEAT
-   id 1 +  tab rot SPELL-TABLE-SLOT ! ;
-
-\ Fills table tab, of SPELL-TABLE-CELLS cells, from list k.
-: SPELL-TABLE-BUILD ( str ^n -- ) {: k:str tab:^n :}
-   k KEYWORDS-SHAPE {: n:n most:n :}
-   n SPELL-TABLE-CAP tab !  most tab cell+ !
-   tab @ 0 ?do  0 tab i SPELL-TABLE-SLOT !  loop
-   0 n 0 ?do
-      dup k tab i SPELL-TABLE-LINK  k swap KEYWORD-END 1 +
-   loop drop ;
-
-\ The id of folded token t in table tab of list k, -1 for any other spelling.
-: SPELL-TABLE-ID ( str str ^n -- n ) {: t:str k:str tab:^n :}
-   t STR:LEN  tab cell+ @ > IF -1 EXIT THEN
-   tab t SPELL-TABLE-HOME
-   BEGIN tab over SPELL-TABLE-SLOT @ dup 0 <> WHILE
-      1 - {: at:n id:n :}
-      k tab id SPELL-TABLE-SPELL t STR:= IF id EXIT THEN
-      at 1 +  tab @ 1 - and
-   REPEAT 2drop -1 ;
+EXPORT CHECKER-RESOLVE:SPELL-HASH
+EXPORT CHECKER-RESOLVE:SPELL-TABLE-CELLS
+EXPORT CHECKER-RESOLVE:SPELL-TABLE-BUILD
+EXPORT CHECKER-RESOLVE:SPELL-TABLE-ID
 
 \ The engine words a step tests by spelling, in id order: ids 0 through 5 are
 \ the return-stack transports, 0 through 9 RS-TOK?'s steps, 10 on the data
@@ -28218,8 +28212,9 @@ TABLE-BASE LOC-HEAD-P   variable LOC-HEAD-CAP   variable LOC-IX-N
 }SCRATCH
 : LOC-HEAD ( -- ^n ) LOC-HEAD-P @ ;
 
-: LOC-BUCKET ( str -- ^n )
-   SPELL-HASH  LOC-HEAD-CAP @ 1 - and  cells LOC-HEAD + ;
+: LOC-BUCKET ( str -- ^n ) {: s:str :}
+   s STR:LEN 0= IF 0 ELSE s STR:DATA s STR:LEN SPELL-HASH THEN
+   LOC-HEAD-CAP @ 1 - and  cells LOC-HEAD + ;
 
 : LOC-IX-ADD ( -- )
    LOC-IX-N @ {: ix:n :}

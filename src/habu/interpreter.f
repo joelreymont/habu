@@ -1563,6 +1563,10 @@ EXPORT CHECK:CHILD
 EXPORT CHECK:EFFECT-RULES?
 EXPORT CHECKER-RESOLVE:REJECT-QUALIFIED
 EXPORT CHECKER-PREFIX:BIND?
+EXPORT CHECKER-RESOLVE:KEYWORD-ID
+EXPORT CHECKER-RESOLVE:UNHELD-ID?
+EXPORT CHECKER-RESOLVE:BLOCK-OPENER-ID?
+EXPORT CHECKER-RESOLVE:BLOCK-CLOSER-ID?
 
 \ The capture reads locals before syntax. These cells describe lexical
 \ lifetime only.
@@ -2094,21 +2098,25 @@ TYPED-VARIABLE GROUP-OPEN nullable<u8>
       LOCN-CELL CELL@ 1- LOCN-CELL CELL!
    repeat ;
 
-: BODY-BLOCK-STEP ( -- )
+: BODY-BLOCK-STEP ( n -- ) {: kw:n :}
    LOCN-CELL CELL@ 0= if exit then
-   TOKEN$ SOURCE-SYNTAX:BLOCK-OPENER? if
+   kw BLOCK-OPENER-ID? if
       CAPDEPTH-CELL CELL@ 1+ CAPDEPTH-CELL CELL! exit
    then
    s" else" TOKEN-IS? if BODY-BLOCK-DROP exit then
-   TOKEN$ SOURCE-SYNTAX:BLOCK-CLOSER? if
+   kw BLOCK-CLOSER-ID? if
       BODY-BLOCK-DROP  CAPDEPTH-CELL CELL@ 1- CAPDEPTH-CELL CELL!
    then ;
 
-\ The body vocabulary the capture admits.
-\ `;` and a local's name are handled before the capture.
-: BODY-POLICY ( -- )
+\ Whether the token is a numeral; one out of range is rejected.
+: BODY-NUMERAL? ( -- bool )
    TOKEN$ NUMERAL:READ {: v:n flt:bool num:bool range:bool :}
    range if NUMBER-RANGE then
+   num ;
+
+\ The body vocabulary the capture admits.
+\ `;` and a local's name are handled before the capture.
+: BODY-POLICY ( bool -- ) {: num:bool :}
    POLICY-NDICT-CELL CELL@ 0= if exit then
    num if exit then
    TOKEN$ FIND-SCOPE {: rec:nullable<n> :}
@@ -2136,8 +2144,9 @@ TYPED-VARIABLE GROUP-OPEN nullable<u8>
    TOKEN$ TRUSTED-CELL CELL@ 0<> IMMEDIATE-CHECK ;
 
 \ The immediate the token names and the raw tokens it reads, none unless the
-\ checker admits it (NAME-IMM-READS); any other but `does>` meets the preflight.
-: DEF-IMMEDIATE ( -- nullable<n> n )
+\ checker admits it (NAME-IMM-READS); any other meets the preflight.
+: DEF-IMMEDIATE ( bool -- nullable<n> n ) {: unheld:bool :}
+   unheld if NULLABLE:NONE 0 exit then
    TOKEN$ FIND-SCOPE {: found:nullable<n> :}
    found MATCH nullable
       none OF NULLABLE:NONE 0 exit ENDOF
@@ -2147,7 +2156,7 @@ TYPED-VARIABLE GROUP-OPEN nullable<u8>
    TOKEN$ found POLICY-CHECK-REC
    TOKEN$ NAME-IMM-READS {: cnt:n :}
    cnt 0 >= if found cnt exit then
-   s" does>" TOKEN-IS? 0= if DEF-PREFLIGHT then
+   DEF-PREFLIGHT
    NULLABLE:NONE cnt ;
 
 \ The occurrence is selected before the preflight, so a preflight that retires
@@ -2175,7 +2184,7 @@ TYPED-VARIABLE GROUP-OPEN nullable<u8>
    else  execute-floor FLOORED  then
    cnt 0 > if ine INPUT-END !  end CURSOR ! then ;
 
-: DEF-IMMEDIATE? ( -- bool )
+: DEF-IMMEDIATE? ( bool -- bool )
    DEF-IMMEDIATE swap MATCH nullable
       none OF drop false ENDOF
       some OF swap DEF-RUN true ENDOF
@@ -2680,12 +2689,14 @@ variable QUOT-HEAD   false QUOT-HEAD !
    BODY-LOCAL? if
       TOKEN$ DEF-CAPTURE  DEF-PREFIX-BIND  true exit
    then
-   BODY-POLICY
+   BODY-NUMERAL? {: num:bool :}
+   num BODY-POLICY
    TOKEN$ DEF-CAPTURE
    s" [:" TOKEN-IS? QUOT-HEAD !
    s" {:" TOKEN-IS? if BODY-LOCAL-GROUP DEF-PREFIX-BIND true exit then
-   BODY-BLOCK-STEP
-   DEF-IMMEDIATE? if true exit then
+   TOKEN$ KEYWORD-ID {: kw:n :}
+   kw BODY-BLOCK-STEP
+   num kw UNHELD-ID? or DEF-IMMEDIATE? if true exit then
    DEF-DOES? if true exit then
    DEF-STRING-TEXT
    TOKEN$ SOURCE-SYNTAX:BODY-PARSING-KEYWORD? if -1 RAWNEXT-CELL CELL! then
