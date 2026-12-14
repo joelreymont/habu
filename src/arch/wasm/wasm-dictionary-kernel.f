@@ -8,6 +8,7 @@ require src/lib/error.f
 require src/core/exit-status.f
 require src/core/checker-owner-abi.f
 require src/core/checker-owner-guard.f
+require src/lib/heap.f
 
 package WASM-DICTIONARY-KERNEL
 private
@@ -81,5 +82,63 @@ CAST: AS-PUBLISHED ( n -- [ n -- ] )
    else 0 then {: hook:n :}
    COMMIT {: row:n :}
    hook 0<> if row hook AS-PUBLISHED execute then ;
+
+: CLEAR-DEFINITION ( -- )
+   0 NCOMP-DISPATCH:COMP-LATCH-CELL DATA-CELL !
+   0 TSIG-A-CELL DATA-CELL !  0 TSIG-U-CELL DATA-CELL !
+   0 TCSIG-A-CELL DATA-CELL !  0 TCSIG-U-CELL DATA-CELL !
+   0 DOESB-CELL DATA-CELL !  0 TRUSTED-CELL DATA-CELL !
+   0 CLAUSE-CELL DATA-CELL ! ;
+
+: BAD-OPEN ( -- )
+   s" E-SEAL-VIOLATION" REJECTION:OPEN
+   s" def-open needs a fresh name, open wordlist, and no pending definition, task or overlay" REJECTION:EMIT-STR
+   EXIT-STATUS:SEAL-VIOLATION REJECTION:STOP ;
+
+: OPEN-CHECK ( str n n -- ) {: name:str wid:n kind:n :}
+   kind DKIND:MASK DNAME-CELL or DNAME-ALLOC or DNAME-BUFFER or DNAME-TARGET or invert and 0<>
+   wid 0 < or  PEND-CELL DATA-CELL @ 0<> or  NDICT DICT-CAP >= or
+   name STR:LEN 0= or  name STR:LEN DNAME-LEN-MASK > or
+   TASK-TCB-CELL DATA-CELL @ 0<> or  REPLAY-SCOPE:LATCH DATA-CELL @ 0<> or
+   if BAD-OPEN then
+   SEAL-NDICT-CELL DATA-CELL @ 0<> if
+      wid OWNER-API-PUB-WID =  wid OWNER-API-PRI-WID = or if
+         s" E-SEAL-WORDLIST" REJECTION:OPEN
+         s" def-open into a wordlist protected by the seal" REJECTION:EMIT-STR
+         EXIT-STATUS:SEAL-WORDLIST REJECTION:STOP
+      then
+   then
+   name wid SEARCH 0<> if BAD-OPEN then ;
+
+: DEF-OPEN ( str n n -- ) {: name:str wid:n kind:n :}
+   name wid kind OPEN-CHECK
+   PENDING {: row:^ :}
+   name STR:LEN {: len:n :}
+   len DNAME-INL > if
+      len BLOCK-HEAP:TAKE {: saved:^ :}
+      name STR:DATA saved len BYTE-COPY
+      saved PTR>N
+   else 0 then {: ext:n :}
+   WPROF:CTX-CODE-NEXT CONTEXT-CELL @ row CELL-VIEW !
+   0 row CELL + CELL-VIEW !
+   kind len or  ext 0<> if DNAME-EXT or then  row 16 + CELL-VIEW !
+   ext row 24 + CELL-VIEW !  0 row 32 + CELL-VIEW !
+   ext 0= if name STR:DATA row 24 + len BYTE-COPY then
+   wid row 40 + CELL-VIEW !
+   CLEAR-DEFINITION
+   row PTR>N PEND-CELL DATA-CELL !
+   TKA-CELL DATA-CELL @ PENDTKA-CELL DATA-CELL !
+   NCOMP-DISPATCH:COMP-CELL DATA-CELL @ 0<> if 1 else 0 then
+   NCOMP-DISPATCH:COMP-LATCH-CELL DATA-CELL ! ;
+
+: DEF-CLOSE ( -- )
+   PEND-CELL DATA-CELL @ {: row:n :}
+   row 0=  NCOMP-DISPATCH:COMP-LATCH-CELL DATA-CELL @ 0= or if BAD-OPEN then
+   row 16 + >BYTES CELL-VIEW @ DKIND:MASK and {: kind:n :}
+   kind 0<>  kind DKIND:CAST <> and if row LASTC-CELL DATA-CELL ! then
+   CLEAR-DEFINITION
+   0 LOCN-CELL DATA-CELL !  0 CAPDEPTH-CELL DATA-CELL !  0 RAWNEXT-CELL DATA-CELL !
+   0 TOKLOCN-CELL DATA-CELL !  0 TOKDEPTH-CELL DATA-CELL !  0 TOKRAW-CELL DATA-CELL !
+   0 PEND-CELL DATA-CELL ! ;
 
 ;package

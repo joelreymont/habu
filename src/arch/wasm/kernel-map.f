@@ -14,6 +14,8 @@ public
    s s" dbase@" STR:=CI if s" WASM-DICTIONARY-KERNEL:DBASE" exit then
    s s" ndict@" STR:=CI if s" WASM-DICTIONARY-KERNEL:NDICT" exit then
    s s" ndict-append" STR:=CI if s" WASM-DICTIONARY-KERNEL:NDICT-APPEND" exit then
+   s s" def-open" STR:=CI if s" WASM-DICTIONARY-KERNEL:DEF-OPEN" exit then
+   s s" def-close" STR:=CI if s" WASM-DICTIONARY-KERNEL:DEF-CLOSE" exit then
    s s" ndict!" STR:=CI if s" WASM-DICTIONARY-KERNEL:NDICT!" exit then
    s s" xref-search-wl" STR:=CI if s" WASM-DICTIONARY-KERNEL:LOOKUP" exit then
    s s" bare-search-wl" STR:=CI if s" WASM-DICTIONARY-KERNEL:SEARCH" exit then
