@@ -97,4 +97,48 @@ int habu_portable_run(habu_portable *m, habu_output output, habu_output diagnost
     if (diagnostic && error) diagnostic(context, (const uint8_t *)error, strlen(error));
     return -1;
 }
+
+uint8_t *habu_portable_memory(habu_portable *m, size_t *length) {
+    *length = 0;
+    if (!m || m->trapped) return NULL;
+    wasm_memory_inst_t memory = wasm_runtime_get_default_memory(m->instance);
+    if (!memory) return NULL;
+    uint64_t count = (uint64_t)wasm_memory_get_bytes_per_page(memory) * wasm_memory_get_cur_page_count(memory);
+    if (count > SIZE_MAX) return NULL;
+    *length = (size_t)count;
+    return wasm_memory_get_base_address(memory);
+}
+
+struct binding {
+    habu_portable *module;
+    bool (*admitted)(void *, uint32_t, habu_body *);
+    void *owner;
+};
+
+static uint8_t *borrow(void *binding, size_t *bytes) {
+    return habu_portable_memory(((struct binding *)binding)->module, bytes);
+}
+
+static bool lookup(void *binding, uint32_t slot, habu_body *body) {
+    struct binding *b = binding;
+    return b->admitted(b->owner, slot, body);
+}
+
+static int call_static(void *binding, bool indirect, uint32_t index, uint32_t ctx) {
+    struct binding *b = binding;
+    /* The published body must relocate engine calls to callable table slots.
+       Raw internal function indices have no meaning across publication. */
+    if (!indirect || !wasm_runtime_call_indirect(b->module->exec, index, 1, &ctx)) return -1;
+    return ctx <= 1 ? (int)ctx : -1;
+}
+
+int habu_portable_dispatch(habu_portable *module, uint32_t slot, uint32_t ctx,
+                           bool (*admitted)(void *, uint32_t, habu_body *), void *owner) {
+    if (!module || module->trapped || !admitted) return -1;
+    struct binding b = {module, admitted, owner};
+    habu_dispatch dispatch = {&b, borrow, lookup, call_static};
+    int status = habu_dispatch_call(&dispatch, slot, ctx);
+    if (status < 0) module->trapped = true;
+    return status;
+}
 #endif

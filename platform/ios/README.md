@@ -136,3 +136,12 @@ storage and rewind do not implement the complete definition lifecycle:
 to work together before the real evaluator can execute new input in WAMR.
 The runnable iOS build above still takes a bundled program, not this
 incomplete engine output.
+
+The portable runtime can dispatch a compiled Habu body against the existing
+WAMR instance's memory. Admission belongs to the engine owner, and unclaimed
+slots still call the original Wasm table. The host regression uses real
+compiler-emitted bodies before and after `undefine` and invokes another
+body and a stock static primitive in the same instance. It does not
+publish arbitrary iOS input: the engine must still hand checked bodies
+and relocated stable slots to the dispatcher. Unimplemented Wasm body
+instructions trap; this is not a complete dynamic execution backend yet.
