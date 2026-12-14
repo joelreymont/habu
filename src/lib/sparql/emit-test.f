@@ -2296,7 +2296,7 @@ private
    text s" u.v IS NOT NULL) AS t5)" STR:COUNT-SUB 1 T= ;
 
 \ A kept EXISTS's union leaves the group's FILTER on an indexed column to the
-\ level's WHERE, whether or not its arms meet the outer row by an index.
+\ level's WHERE.
 : TEST-EXISTS-KEPT-INSIDE ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    s" exists kept inside" T-LABEL
@@ -2304,12 +2304,7 @@ private
    s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER (EXISTS { ?x <urn:a> ?o1 . ?x <urn:e> ?f1 FILTER (?o1 = <urn:n:0>) } || ?o0 = <urn:n:0>) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: inside:str :}
-   inside s" AS t3 WHERE t2.v3 = f.id($4)) OR " STR:COUNT-SUB 1 T=
-   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?o1 . ?o0 <urn:e> ?f1 FILTER (?o1 = <urn:n:0>) } || ?o0 = <urn:n:0>) }"
-   store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES {: outside:str :}
-   outside s" u.o IS NOT NULL) AS t2 OFFSET 0) AS t2 CROSS JOIN (" STR:COUNT-SUB 1 T=
-   outside s"  AND t2.v2 = f.id($4)) OR " STR:COUNT-SUB 1 T= ;
+   inside s" AS t3 WHERE t2.v3 = f.id($4)) OR " STR:COUNT-SUB 1 T= ;
 
 \ TESTS? finds a MINUS or an EXISTS call in nested groups and sub-SELECTs.
 : TEST-TESTS ( ^ARENA:arena -- )
@@ -2398,7 +2393,10 @@ private
    s" no screen on a whole union with no nested test, but on one read by index" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:b>/<urn:a>* ?o } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" WITH t0 AS (SELECT 1)" STR:COUNT-SUB 1 T=
+   sql VEC:BYTES {: whole:str :}
+   whole SCREEN-TEXT STR:COUNT-SUB 1 T=
+   whole s" (WITH t0 AS (SELECT 1) SELECT * FROM (SELECT u.s AS v1, u.o AS v2 FROM f.b AS u WHERE u.s = "
+   STR:COUNT-SUB 1 T=
    s" a screen on a met arms table and on each union in its arms" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?y OPTIONAL { { ?y <urn:a> ?t } UNION { ?y <urn:b> ?u } FILTER EXISTS { ?z <urn:a> ?w } } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
@@ -2409,7 +2407,10 @@ private
    s" no screen on an arms table with no nested test, but on one read by index" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?y OPTIONAL { { ?y <urn:a> ?t } UNION { ?y <urn:b> ?u } } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" WITH t0 AS (SELECT 1)" STR:COUNT-SUB 1 T=
+   sql VEC:BYTES {: table:str :}
+   table SCREEN-TEXT STR:COUNT-SUB 1 T=
+   table s" (WITH t0 AS (SELECT 1) SELECT * FROM (SELECT u.s AS v1, u.o AS v2 FROM f.a AS u WHERE u.s = "
+   STR:COUNT-SUB 1 T=
    s" screen the passed arms' union" T-LABEL
    s" SELECT ?s WHERE { FILTER (EXISTS { ?q <urn:a> ?w2 OPTIONAL { { ?w2 <urn:a> ?t } UNION { ?w2 <urn:b> ?u } } FILTER EXISTS { ?z <urn:a> ?w } } || false) }"
    store sql HEAVY-COMPILE drop TTRUE
@@ -2509,6 +2510,7 @@ private
    STR:STARTS-WITH? TTRUE
    fence s"  OFFSET 0" STR:ENDS-WITH? TTRUE
    fence s" SELECT * FROM (" PARENS-AFTER s" u.o = " STR:COUNT-SUB 0 T=
+   sql VEC:BYTES s" .v2 = f.id($4)) OR " STR:COUNT-SUB 1 T=
    s" a union its arms read by index is screened, untested" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:b> ?o FILTER (EXISTS { ?o <urn:a> ?x } || ?o = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
