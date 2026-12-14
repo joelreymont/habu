@@ -3252,10 +3252,16 @@ variable JOIN-FACTS
 
 \ Type n seen through each stale wrapper it reaches: the type the wrapper holds.
 : T-UNSTALE ( n -- n )
-   T-RES BEGIN dup TAG T-STALE = WHILE STALE>INNER T-RES REPEAT ;
+   BEGIN
+      dup TAG dup T-VAR =  swap T-PLACE = or IF T-RES THEN
+      dup TAG T-STALE =
+   WHILE STALE>INNER REPEAT ;
 \ Row n's root seen through each stale tail it reaches: the row the tail wraps.
 : R-UNSTALE ( n -- n )
-   R-RES BEGIN dup STALE-ROW? WHILE STALE>INNER R-RES REPEAT ;
+   BEGIN
+      dup TAG dup S-ROW =  swap R-PLACE = or IF R-RES THEN
+      dup STALE-ROW?
+   WHILE STALE>INNER REPEAT ;
 
 \ The unify worklist: one entry per queued pair, USP entries in use. An entry
 \ holds the actual term, the expected term, then the pair's CUR- cells declared
@@ -3460,12 +3466,14 @@ variable PAIR-OWNER
 
 : FIELD-PARAM? ( n -- bool ) {: t:n :}
    FIELD-FAM @ 0 < IF RES-FALSE EXIT THEN   \ field family not registered
-   t T-RES TAG T-PARAM <> IF RES-FALSE EXIT THEN
-   t T-RES PARAM>FAM FIELD-FAM @ = ;   \ identity by reserved family-id, not spelling
+   t T-RES {: r:n :}
+   r TAG T-PARAM <> IF RES-FALSE EXIT THEN
+   r PARAM>FAM FIELD-FAM @ = ;   \ identity by reserved family-id, not spelling
 
 : ROW-ELT-FAM? ( n n -- bool ) {: t:n fam:n :}
-   t T-RES TAG T-PARAM <> IF RES-FALSE EXIT THEN
-   t T-RES PARAM>FAM fam = ;
+   t T-RES {: r:n :}
+   r TAG T-PARAM <> IF RES-FALSE EXIT THEN
+   r PARAM>FAM fam = ;
 
 : ROW-HAS-FAM? ( n n -- bool ) {: fam:n :}
    fam 0= IF drop RES-FALSE EXIT THEN
@@ -4360,7 +4368,10 @@ variable TWALK-D
    TWALK-CELLS swap @ TWALK-GEN @ <> IF drop -1 EXIT THEN @ ;
 
 : E-RES ( n -- n ) {: x:n :}
-   x TAG S-ROW = x TAG S-PUSH = or x TAG R-PLACE = or if x R-RES else x T-RES then ;
+   x TAG {: t:n :}
+   t S-ROW =  t R-PLACE = or IF x R-RES EXIT THEN
+   t T-VAR =  t T-PLACE = or IF x T-RES EXIT THEN
+   x ;
 
 \ TERM-DEPTH: the depth EFFECT-DEPTH-MAX bounds for a recursive walk of a
 \ recorded term. A row of k plain entries is k deep.
@@ -4708,7 +4719,8 @@ variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable t
 : NO-SCOPE? ( n n -- bool ) SCOPE-STATE !  TWALK-RESET 0 QUOT-HIT ! NO-SCOPE?* ;
 : STORE-HIT ( -- n ) QUOT-HIT @ IF 3 ELSE 1 THEN ;
 : NO-SCOPE-PTR? ( n -- bool )
-   T-RES dup TAG T-PTR <> IF drop RES-TRUE EXIT THEN
+   dup TAG dup T-VAR =  swap T-PLACE = or IF T-RES THEN
+   dup TAG T-PTR <> IF drop RES-TRUE EXIT THEN
    PTR>INNER NS-KEPT NO-SCOPE? ;
 
 : FLOW-IS? ( n n n n n -- bool ) {: k:n from:n to:n owner:n role:n :}
@@ -5953,7 +5965,7 @@ TABLE-BASE OPEN-SCR-P   variable OPEN-SCR-CAP   variable OPEN-SCR-N
 \ closed in U-TYPE unless LAYOUT-BLOCK? admits the pairing; only a var, con, ptr
 \ or atom pairing reaches this guard.
 : LAYOUT-PARAM? ( n -- bool ) {: t:n :}
-   t T-UNSTALE {: r:n :}                    \ a stale cell is still a cell of its family
+   t dup TAG T-PARAM <> IF T-UNSTALE THEN {: r:n :}   \ a stale cell is still a cell of its family
    r TAG T-PARAM <> IF RES-FALSE EXIT THEN
    r PARAM>FAM dup 0 < IF drop RES-FALSE EXIT THEN
    TFAM-LAYOUT?* ;
@@ -6308,7 +6320,7 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
    r TAG S-PUSH <> IF 0 0 EXIT THEN
    r P>REST lin? RECURSE {: below:n hit:n :}
    hit 0 <> IF below 1 + hit EXIT THEN
-   r P>TYPE T-RES T-UNSTALE lin? execute
+   r P>TYPE T-UNSTALE lin? execute
    IF below 1 + dup ELSE below 1 + 0 THEN ;
 
 : STORED-LINEAR-HIT! ( n [ n -- bool ] -- ) {: t:n lin? :}
@@ -6333,16 +6345,17 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
 : T-WIDTH ( n -- n ) T-UNSTALE UNSTALED-WIDTH ;
 
 : HIDDEN-PARAM? ( n -- bool ) {: t:n :}
-   t T-UNSTALE {: r:n :}
+   t dup TAG T-PARAM <> IF T-UNSTALE THEN {: r:n :}
    r TAG T-PARAM <> IF RES-FALSE EXIT THEN
    r PARAM>HID 0 > ;
 : HIDDEN-SLOT@ ( n -- n ) {: t:n :}
-   t T-UNSTALE PARAM>HID 1 - ;
+   t dup TAG T-PARAM <> IF T-UNSTALE THEN PARAM>HID 1 - ;
 
 : LAYOUT-LINEAR-COUNT ( n -- n ) TFAM-LIN-N-XT ;
 
 : LIN-CON? ( n -- bool )
-   T-RES dup TAG T-CON <> IF drop RES-FALSE EXIT THEN
+   dup TAG dup T-VAR =  swap T-PLACE = or IF T-RES THEN
+   dup TAG T-CON <> IF drop RES-FALSE EXIT THEN
    PAY CT-LINEAR? ;
 
 \ FIELD-INNER requires a RESOLVED param term: `t` here is usually a bound var
@@ -6351,17 +6364,18 @@ SCRATCH{
 variable LTC-P
 }SCRATCH
 : LIN-TYPE-COUNT* ( n -- n ) {: t:n :}
-   t T-RES TAG case
-      T-CON of t LIN-CON? IF 1 ELSE 0 THEN endof
+   t T-RES {: r:n :}
+   r TAG case
+      T-CON of r LIN-CON? IF 1 ELSE 0 THEN endof
       \ A linear cell a throw left stale is still the caller's to account for:
       \ the stale wrapper hides the type, never the ownership.
-      T-STALE of t T-RES STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER endof
+      T-STALE of r STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER endof
       T-PTR of 0 endof
       T-QUOT of 0 endof
       T-ATOM of 0 endof
       T-PARAM of
-         t FIELD-PARAM? IF t T-RES FIELD-INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER ELSE
-            t T-RES LTC-P !
+         r FIELD-PARAM? IF r FIELD-INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER ELSE
+            r LTC-P !
             LTC-P @ HIDDEN-PARAM? IF
                LTC-P @ HIDDEN-SLOT@  LTC-P @ T-WIDTH 1 -  = IF
                   LTC-P @ LAYOUT-LINEAR-COUNT               \ one bundle: count at the tag only
@@ -6585,7 +6599,7 @@ variable CALL-WANT   variable CALL-RET
 
 \ The family a row cell belongs to, stale or not: a raw PARAM>FAM on a wrapper
 \ reads the stale arena index as a param index (a fail-open garbage family).
-: CELL>FAM ( n -- n ) T-UNSTALE PARAM>FAM ;
+: CELL>FAM ( n -- n ) dup TAG T-PARAM <> IF T-UNSTALE THEN PARAM>FAM ;
 
 \ A hidden layout parameter already denotes one physical cell; charging its
 \ family's full logical width again would turn a W-cell bundle into W^2 cells.
