@@ -20876,8 +20876,12 @@ variable SEALS-N
 create KEYWORD-TABLE KEYWORDS SPELL-TABLE-CELLS cells allot
 KEYWORDS KEYWORD-TABLE SPELL-TABLE-BUILD
 
-\ The id of keyword t, folding case, or -1.
+public
+\ The id of keyword t, folding case, or -1. SOURCE-SYNTAX, which a program
+\ loads past this package's seal, reads block tokens through it and the two
+\ BLOCK- predicates below.
 : KEYWORD-ID ( str -- n ) KEYWORDS KEYWORD-TABLE SPELL-TABLE-ID ;
+private
 
 s" then" KEYWORD-ID constant BLOCK-OPENER-N
 s" else" KEYWORD-ID constant BLOCK-N
@@ -20891,11 +20895,14 @@ s" ;" KEYWORD-ID constant SEMI-ID
 : UNHELD-ID? ( n -- bool ) {: id:n :}
    id 0 >=  id HELD-START <  and ;
 
+public
+\ Whether keyword id opens a block, and whether it closes one.
 : BLOCK-OPENER-ID? ( n -- bool ) {: id:n :}
    id 0 >=  id BLOCK-OPENER-N <  and ;
 
 : BLOCK-CLOSER-ID? ( n -- bool ) {: id:n :}
    id BLOCK-OPENER-N >=  id BLOCK-N <  and ;
+private
 
 \ The interpreter runs a top-level keyword before it looks the token up, so at
 \ top level none is a word. An id is its place among the top-level keywords.
