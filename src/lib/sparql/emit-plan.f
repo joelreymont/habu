@@ -1121,6 +1121,8 @@ STRUCTURE plan DERIVE addr
    \ union reads no variable pushed binds.
    FIELD screened bool
    FIELD unmet bool
+   \ Whether the innermost EXISTS's body met its substitution by built terms.
+   FIELD term-met bool
    \ The innermost EXISTS's gates on its outer bindings; none outside an
    \ EXISTS or where it records none.
    FIELD outer-gates nullable<VEC:vector<outer-gate>>

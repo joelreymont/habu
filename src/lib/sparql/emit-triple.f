@@ -155,11 +155,21 @@ private
    sp b BINDING-SPREAD ! sl b BINDING-SLOT ! alias b BINDING-ALIAS !
    d b BINDING-DIGEST ! fr b BINDING-FRAGMENTS ! ;
 
-\ +MEETS of b and the substitution's u, adding its gate to the innermost
-\ EXISTS's while it takes them; not while the texts are a region's, which
-\ ends before the EXISTS reads its gates.
-: +OUTER-MEETS ( ^plan ^binding ^binding ^clause -- bool )
-   {: plan b:^ u:^ where:^ :}
+\ +MEETS of b and the substitution's u, noting a meet by built terms; indexed,
+\ adds its gate, but not in a region's texts, which end before gates are read.
+: +OUTER-MEETS ( ^plan ^binding ^binding ^clause bool -- bool )
+   {: plan b:^ u:^ where:^ indexed:bool :}
+   plan b u MEET-FORM MATCH meet-case
+      none OF false ENDOF
+      one OF false ENDOF
+      keyed OF 2drop 2drop false ENDOF
+      spreads OF 2drop false ENDOF
+      native OF 2drop false ENDOF
+      plain OF {: x:^ y:^ :} x BINDING-SHAPE @ 0< y BINDING-SHAPE @ 0< or ENDOF
+   ;MATCH
+   plan plan PLAN-PUSHED @ u BINDING-VAR @ BOUND-IN NULLABLE:SOME? and
+   if true plan PLAN-TERM-MET ! then
+   indexed 0= if plan b u where +MEETS exit then
    plan PLAN-OUTER-GATES @ MATCH nullable
       none OF plan b u where +MEETS exit ENDOF
       some OF ENDOF
@@ -187,22 +197,20 @@ private
       some OF {: u:^ :}
          plan var MARK-MEETS
          sl MATCH nullable none OF false ENDOF some OF BARE-INDEXED? ENDOF ;MATCH
-         column and if plan b u where +OUTER-MEETS
-         else plan b u where +MEETS then 0=
+         column and {: indexed:bool :} plan b u where indexed +OUTER-MEETS 0=
          plan PLAN-CURSORS @ sql u BINDING-SQL @ REL= 0= and
       ENDOF
    ;MATCH ;
 
-\ Adds to where that b meets the substitution's binding of its variable,
-\ through +OUTER-MEETS where indexed: an index serves b's column.
+\ Adds to where that b meets the substitution's binding of its variable;
+\ indexed: an index serves b's column.
 : +OUTER ( ^plan ^binding ^clause bool -- )
    {: plan b:^ where:^ indexed:bool :}
    plan plan PLAN-OUTER @ b BINDING-VAR @ LOOKUP MATCH nullable
       none OF ENDOF
       some OF {: o:^ :}
          plan b BINDING-VAR @ MARK-MEETS
-         indexed if plan b o where +OUTER-MEETS else plan b o where +MEETS then
-         drop
+         plan b o where indexed +OUTER-MEETS drop
       ENDOF
    ;MATCH ;
 

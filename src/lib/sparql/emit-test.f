@@ -2252,6 +2252,24 @@ private
    nsp s" WITH t0 AS (SELECT 1) " STR:COUNT-SUB 4 T=
    nsp s" OFFSET 0) AS t" STR:COUNT-SUB 0 T= ;
 
+\ A kept EXISTS body whose inner EXISTS meets it by built terms screens its
+\ union; one met by native columns, or a pulled-up body, leaves it bare.
+: TEST-EXISTS-TERM-MET ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" exists term met screened" T-LABEL
+   s" SELECT ?s ?o WHERE { VALUES ?s { <urn:n:1> <urn:n:2> } ?s <urn:b> ?o FILTER(EXISTS { ?m <urn:v> ?v FILTER(?m != ?o) FILTER EXISTS { ?m <urn:e> ?v } } || ?o = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" WITH t0 AS (SELECT 1) " STR:COUNT-SUB 1 T=
+   s" exists native met bare" T-LABEL
+   s" SELECT ?s ?o WHERE { VALUES ?s { <urn:n:1> <urn:n:2> } ?s <urn:b> ?o FILTER(EXISTS { ?m <urn:v> ?v FILTER(?m != ?o) FILTER EXISTS { ?m <urn:a> ?w } } || ?o = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" WITH t0 AS (SELECT 1) " STR:COUNT-SUB 0 T=
+   s" exists term met joined bare" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:v> ?v FILTER EXISTS { ?x <urn:e> ?v } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" WITH t0 AS (SELECT 1) " STR:COUNT-SUB 0 T= ;
+
 \ A gated maybe binding under a kept EXISTS: each gate's equality stays in its
 \ branch; its unions are screened only where the group tests a correlated EXISTS.
 : TEST-EXISTS-KEPT-GATED ( ^ARENA:arena ^VEC:vector<u8> -- )
@@ -3121,6 +3139,7 @@ private
    arena sql TEST-STAR-NEST-ONCE
    arena sql TEST-STAR-NEST-ROW
    arena sql TEST-EXISTS-KEPT-NEST
+   arena sql TEST-EXISTS-TERM-MET
    arena sql TEST-EXISTS-KEPT-GATED
    arena sql TEST-EXISTS-KEPT-HELD
    arena sql TEST-EXISTS-KEPT-FUSED

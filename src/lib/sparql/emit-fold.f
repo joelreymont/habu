@@ -5358,6 +5358,16 @@ STRUCTURE scope-walk DERIVE addr
       select OF true false ENDOF
    ;MATCH ;
 
+\ Whether a level is a kept EXISTS's or a MINUS's, whose body is planned apart.
+: KEPT-LEVEL? ( ^plan -- bool )
+   {: plan :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 0 ?do
+      ls i VEC:AT LEVEL-KIND @ {: kind:edge :}
+      kind EDGE-EXISTS EDGE-EQ kind EDGE-MINUS EDGE-EQ or
+      if true unloop exit then
+   loop false ;
+
 \ EDGE-SEMI where a call's bits hold shaped and own, not far where semi, and
 \ its group nests no test or no level is a kept EXISTS's or a MINUS's.
 : FACTS-EDGE ( ^plan n n bool -- edge )
@@ -5366,12 +5376,7 @@ STRUCTURE scope-walk DERIVE addr
    semi 0= bits FACT-FAR and 0= or and
    0= if EDGE-EXISTS exit then
    plan TREE group TESTS? 0= if EDGE-SEMI exit then
-   plan PLAN-LEVELS @ {: ls:^ :}
-   ls VEC:COUNT 0 ?do
-      ls i VEC:AT LEVEL-KIND @ {: kind:edge :}
-      kind EDGE-EXISTS EDGE-EQ kind EDGE-MINUS EDGE-EQ or
-      if EDGE-EXISTS unloop exit then
-   loop EDGE-SEMI ;
+   plan KEPT-LEVEL? if EDGE-EXISTS else EDGE-SEMI then ;
 
 \ The bits of the call written whole, running EXISTS-FACTS first if none ran.
 : CALL-FACTS ( ^plan n -- n )
@@ -5604,7 +5609,8 @@ STRUCTURE split DERIVE addr
    plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
    plan PLAN-PUSHED @ {: was-pushed :}
    plan PLAN-FIRST-SCREEN @ {: was-first:n :}
-   plan PLAN-SCREENED @ plan PLAN-UNMET @ {: was-screened:bool was-unmet:bool :}
+   plan PLAN-SCREENED @ plan PLAN-UNMET @ plan PLAN-TERM-MET @
+   {: was-screened:bool was-unmet:bool was-met:bool :}
    plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
    plan PLAN-OWNER @ {: owner:n :}
    plan PLAN-FILTERING @ {: level :}  NULLABLE:NONE plan PLAN-FILTERING !
@@ -5617,6 +5623,7 @@ STRUCTURE split DERIVE addr
    plan plan PLAN-SCOPE @ PUSH-OUTER {: binders:n base:n :}
    plan PLAN-OUTER @ plan PLAN-PUSHED !  screens plan PLAN-FIRST-SCREEN !
    false plan PLAN-SCREENED !  false plan PLAN-UNMET !
+   false plan PLAN-TERM-MET !
    plan PLAN-HOME @ {: was-home:^ :}
    \ The list outlives a, which FILTER-COPY ends before the WITH is written.
    plan NEW-HOME {: home:^ :}
@@ -5637,16 +5644,22 @@ STRUCTURE split DERIVE addr
       plan plan group NULLABLE:NONE FILTERED-GROUP
       over RELATION-EMPTY? if drop nip a
       else
+         \ The WHERE written is the body's, whose records start at screens.
+         plan PLAN-FROM-SCREEN @ {: from-screen:n :}
+         screens plan PLAN-FROM-SCREEN !
          2dup plan -rot NAME-SUBSTITUTED a enclosing FILTER-COPY
+         from-screen plan PLAN-FROM-SCREEN !
          over RELATION-WHERE @ SUBPLAN-TESTED? if
             plan screens plan PLAN-SCREENS @ VEC:COUNT SETTLE
          then
       then
    else plan group NULLABLE:NONE CLOSED a then
    {: r:^ rg:^ :}
-   plan PLAN-SCREENED @ plan PLAN-UNMET @ {: screened:bool unmet:bool :}
+   plan PLAN-SCREENED @ plan PLAN-UNMET @ plan PLAN-TERM-MET @
+   {: screened:bool unmet:bool term-met:bool :}
    was-pushed plan PLAN-PUSHED !  was-first plan PLAN-FIRST-SCREEN !
    was-screened plan PLAN-SCREENED !  was-unmet plan PLAN-UNMET !
+   was-met plan PLAN-TERM-MET !
    plan POP-LEVEL  level plan PLAN-FILTERING !  merging plan PLAN-MERGING !
    plan PLAN-SCREENS @ screens VEC:RESIZE-N  owner plan PLAN-OWNER !
    plan outer binders base POP-OUTER was-home plan PLAN-HOME !
@@ -5714,9 +5727,14 @@ STRUCTURE split DERIVE addr
          out s" )" +SQL
          \ A whole-conjunct semi EXISTS with no WITH or OFFSET 0 is pulled
          \ up as a join; an uncorrelated one is an InitPlan, run once.
-         with NULL-PTR = conjunct and fence 0= and
-         edge EDGE-SEMI EDGE-EQ and 0= correlated and
-         if out +SUBPLAN then
+         with NULL-PTR = conjunct and fence 0= and edge EDGE-SEMI EDGE-EQ and
+         {: joined:bool :}
+         joined 0= correlated and if out +SUBPLAN then
+         \ Planned apart for its first row, a term-keyed semi join is made unique and
+         \ probes a FROM's bare union per row; screened, the union is read once.
+         joined term-met and plan KEPT-LEVEL? and if
+            plan plan PLAN-FROM-SCREEN @ screens SETTLE
+         then
       then
       work mark ARENA:CUT
    then
