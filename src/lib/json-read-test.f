@@ -718,6 +718,50 @@ create JRT-DEEP-BUF JRT-DEEP-CAP allot
    JSON:COPY-VALUE
    JSON:WRITTEN$ src T$= ;
 
+\ The text copied by COPY-EDITED with the two bodies.
+: JRT-EDIT ( str [ JSON:value -- bool ] [ ^JSON:writer JSON:value JSON:value -- ^JSON:writer ] -- str )
+   {: src:str pick edit :}
+   src JSON:PARSE
+   JRT-WRITER JRT-WRITE-OUT @ JSON:OPEN
+   pick edit JSON:COPY-EDITED JSON:WRITTEN$ ;
+
+: JRT-ZY? ( JSON:value -- bool )
+   {: name :}
+   name s" z" JSON:STRING=  name s" y" JSON:STRING= or ;
+
+: JRT-OMIT ( ^JSON:writer JSON:value JSON:value -- ^JSON:writer )
+   {: name v :} ;
+
+\ "z" first, middle and last in objects at the top, nested and in an array;
+\ "y" last at the top.
+: JRT-OMIT-SRC$ ( -- str )
+   s\" {\"z\":1,\"b\":{\"c\":2,\"z\":3,\"d\":4},\"e\":[{\"f\":5,\"z\":[6,{\"z\":0}]}],\"g\":{\"z\":{}},\"y\":true}" ;
+
+: JRT-TEST-EDIT-OMIT ( -- )
+   s" COPY-EDITED leaves out members first, middle and last at any depth" T-LABEL
+   JRT-OMIT-SRC$ [: JRT-ZY? ;] [: JRT-OMIT ;] JRT-EDIT
+   JSON:PARSE JSON:TEXT$
+   s\" {\"b\":{\"c\":2,\"d\":4},\"e\":[{\"f\":5}],\"g\":{}}" T$= ;
+
+: JRT-UW? ( JSON:value -- bool )
+   {: name :}
+   name s" u" JSON:STRING=  name s" w" JSON:STRING= or ;
+
+\ Writes the member under its own name: "w" with its value inside an array,
+\ any other with the string "n".
+: JRT-REWRITE ( ^JSON:writer JSON:value JSON:value -- ^JSON:writer )
+   {: name v :}
+   JSON:WRITE-COMMA name [: JSON:WRITE-KEY ;] JSON:WITH-STRING
+   name s" w" JSON:STRING= 0= if s" n" JSON:WRITE-STRING exit then
+   JSON:WRITE-ARRAY-START v swap JSON:COPY-VALUE JSON:WRITE-ARRAY-END ;
+
+: JRT-TEST-EDIT-REWRITE ( -- )
+   s" COPY-EDITED hands a picked member's whole value to be rewritten" T-LABEL
+   s\" {\"u\":\"o\",\"a\":{\"w\":{\"u\":1},\"u\":[2]}}"
+   [: JRT-UW? ;] [: JRT-REWRITE ;] JRT-EDIT
+   s\" {\"u\":\"n\",\"a\":{\"w\":[{\"u\":1}],\"u\":\"n\"}}" T$= ;
+
+
 \ CODE's REASON text, then released, so a later case's plain throw of CODE
 \ cannot match it.
 : JRT-SAID ( n str -- ) {: code:n ws:str :}
@@ -2441,6 +2485,7 @@ TASK:MIN-STACK TASK:TASK JRT-HALT-TASK
    JRT-TEST-COPY-LAYOUT  JRT-TEST-COPY-MEMBERS
    JRT-TEST-COPY-SCALARS
    JRT-TEST-COPY-DEEP
+   JRT-TEST-EDIT-OMIT  JRT-TEST-EDIT-REWRITE
    JRT-TEST-FIND-HIT
    JRT-TEST-FIND-SKIP
    JRT-TEST-FIND-MISS

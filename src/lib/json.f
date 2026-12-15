@@ -53,6 +53,8 @@
 \ WRITE-STRING-PART appends whole UTF-8 scalars, escaped.
 \ COPY-VALUE writes a JSON:value through the writer's tokens, keeping member
 \ order and numeric lexemes, and answers the writer.
+\ COPY-EDITED copies as COPY-VALUE does, handing each member whose name its
+\ first body picks to its second body to rewrite or leave out.
 \ VALUE= answers whether two texts, each one JSON value, hold the same value,
 \ whatever their member order, spacing and escapes; numbers are equal when their
 \ mathematical values are, as JSON Schema defines equality: 1, 1.0, 1e0 and
