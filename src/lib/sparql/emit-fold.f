@@ -2527,10 +2527,8 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    work mark ARENA:CUT
    to from ?do plan items i VEC:AT JOIN-COLUMNS loop ;
 
-\ Joins the union item into r by arms over a source union's branches or a
-\ group union's leaves, of its branches b, none for a source union; r then
-\ drops the variables it settles. The arms read none of the item's union
-\ tables, so it keeps no branches to write.
+\ Joins the union item into r by arms over its branches b, none for a source
+\ union; the arms read no union table, so the item keeps no branches.
 : ARMS-STEP ( ^plan ^item nullable<branches> ^VEC:vector<binding> ^relation
       last-union -- last-union )
    {: plan it:^ b:nullable<branches> cols:^ r:^ last:last-union :}
@@ -2545,8 +2543,8 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
          plan g ts LEAVES g BRANCHES-SCREEN @
       ENDOF
    ;MATCH {: bs:^ screen:n :}  owner plan PLAN-OWNER !
-   plan it cols bs r last screen ts DISTRIBUTE
-   work mark ARENA:CUT rg END-REGION
+   plan it cols bs r last screen ts rg DISTRIBUTE
+   work mark ARENA:CUT
    NULLABLE:NONE it ITEM-BRANCHES ! ;
 
 \ Gives the source union item's branches each VALUES its group joins as a
@@ -3309,6 +3307,7 @@ STRUCTURE lookups DERIVE addr
       plan it b cols r last ARMS-STEP  NULLABLE:NONE it ITEM-GROUP !
       plan it r ANCHOR-ITEM exit
    then
+   plan r last KEEP-BODY
    plan it f r FENCE-FOR {: u:^ :}  u NULLABLE:SOME it ITEM-GROUP !
    b MATCH nullable
       none OF
@@ -3857,7 +3856,7 @@ STRUCTURE ranking DERIVE addr
             then
          ENDOF
       ;MATCH
-   loop drop  plan f r CLOSE-FENCE
+   loop plan r rot KEEP-BODY  plan f r CLOSE-FENCE
    was plan PLAN-NODE ! ;
 
 \ The run's work-arena ranking, HELD-KIND? items last; raised: a MEETS-ROW?
@@ -4481,7 +4480,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
             some OF {: cols:^ :}
                c LATE-UNION? if
                   plan c c GROUP-BRANCHES cols f r LAST-UNION-OTHER false
-                  JOIN-UNION drop
+                  JOIN-UNION plan r rot KEEP-BODY
                else c ITEM-KIND @ KIND-TRIPLE KIND-EQ if
                   plan items i end f r FENCE-STEP
                else
