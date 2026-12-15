@@ -22,7 +22,9 @@
 \ apart only in an integer width checks. A store of a value whose type holds
 \ one type twice at each of n levels checks 20 levels with under 4 times the
 \ work of 8, and a quotation literal over n such quotation levels checks 16 with
-\ under 4 times the work of 8. A rejection ends the load, so
+\ under 4 times the work of 8. The supplied-root check of a declaration whose type
+\ holds one 64 levels deep at 256 places adds under a tenth of the check. A
+\ rejection ends the load, so
 \ each rejected text runs in a child; the deepest are stored rows (`defer`). A
 \ packet is read in this process. An effect split by line breaks and tabs
 \ loads, and an unknown type
@@ -224,6 +226,20 @@ HB-TARGET-LINUX? 0= [if]
    s"  ;] drop" S+
    [: SRC$ CHECK-QUIET-CANDIDATE! -1 T= ;] WORK ;
 
+\ WORK of one quiet check, which rejects, of a declaration whose input holds
+\ SN-RL64 at 256 places (8 levels of SN-RP2), between head and tail.
+: ROOT-WORK ( str str -- n ) {: head:str tail:str :}
+   SRC-RESET  head S+  s"  SIGNATURE-NESTING:SN-RL64" S+  s"  SIGNATURE-NESTING:SN-RP2" 8 S+N
+   s"  SIGNATURE-NESTING:SN-TP" S+  tail S+
+   [: SRC$ CHECK-QUIET-CANDIDATE! VERDICT-REJECTED T= ;] WORK ;
+\ Whether a `root<a>` view beside that input adds under a tenth of the check without it.
+: ROOT-ADDS-LITTLE? ( -- bool )
+   s" SN-ROOTS ( b -- b )"  s"  [: ( b -- ) drop ;] drop"  ROOT-WORK {: plain:n :}
+   s" SN-ROOTS ( b mut-view<p,p,C2-MEM:root<a>,u8> -- b mut-view<p,p,C2-MEM:root<a>,u8> ) >r"
+   s"  r> [: ( b mut-view<p,p,C2-MEM:root<a>,u8> -- mut-view<p,p,C2-MEM:root<a>,u8> ) nip ;] drop"
+   ROOT-WORK {: rooted:n :}
+   rooted plain -  10 *  plain < ;
+
 \ WORK of one quiet check of k literals then k drops, which accepts (-1).
 : WIDTH-WORK ( n -- n ) {: k:n :}
    SRC-RESET  s" SN-WIDE ( -- )" S+  s"  1" k S+N  s"  drop" k S+N
@@ -375,6 +391,20 @@ public
 STRUCTURE sn-sp<a,b> FIELD spa ^a FIELD spb ^b ;STRUCTURE
 defer SN-SP2 ( a -- ^sn-sp<a,a> )
 defer SN-BOX ( a -- a ^a )
+\ ROOT-WORK's levels: a pair of one type, and a quotation over a type 64 levels deep.
+NEWTYPE sn-rp<a,b>
+defer SN-RP2 ( a -- sn-rp<a,a> )
+defer SN-RL64 ( -- [
+   sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<
+   sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<
+   sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<
+   sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<sn-rp<
+   n
+   ,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>
+   ,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>
+   ,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>
+   ,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>,n>
+   -- ] )
 
 : PAIR-CASE ( -- )
    s" a body pairing two quotation types from different sources checks 64 levels within 5 times 16" T-LABEL
@@ -504,6 +534,9 @@ defer SN-BOX ( a -- a ^a )
    \ A walk of the literal's type that opens each copy it passes doubles its work at each level.
    8 HELD-WORK {: few:n :}   16 HELD-WORK {: many:n :}
    many  few 4 *  < TTRUE
+   s" a root check over a type holding one 64 levels deep at 256 places adds under a tenth" T-LABEL
+   \ A root walk that passes the shared deep type again pays its 64 levels at each place.
+   ROOT-ADDS-LITTLE? TTRUE
    s" a quotation type twice at each level joined with one apart only in an integer width checks" T-LABEL
    s"  SIGNATURE-NESTING:SN-O8" s"  SIGNATURE-NESTING:SN-OC" WIDTH-TWINS-CHECK
    s"  SIGNATURE-NESTING:SN-OC" s"  SIGNATURE-NESTING:SN-O8" WIDTH-TWINS-CHECK

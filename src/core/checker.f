@@ -188,7 +188,10 @@
 \ regions its forall chain binds. ROOT-NEEDS* builds each node's record from its
 \ children's, bottom-up: per polarity, what its made roots need when a source
 \ above reaches it through no `±` slot (NEED) and when none does (LONE), and
-\ what it holds given (HOLD). A layout value's hidden cells count once.
+\ what it holds given (HOLD). A layout value's hidden cells count once. A
+\ family's or quotation's record depends only on the forall levels it is met
+\ at, so the walk reuses a term's newest record when it meets the term again at
+\ those levels, and a shared type met at one level costs its size.
 \
 \ Raw cells: a raw storage definer (here, create, variable) mints a RAW
 \ type var marked RAW-CELL, and a fetch from the cell yields a fresh RAW var,
@@ -4361,10 +4364,11 @@ variable TWALK-D
 \ The context this walk passed x with; -1 when it has not.
 : TWALK-CTX ( n -- n )
    TWALK-CELLS dup @ TWALK-GEN @ <> IF drop -1 EXIT THEN cell+ @ ;
-\ SCOPE-SORT?* and PTR-RECORD-RESTRICT* call walks that may open a copy, and go on in the generation
-\ that open's walks stamp in, so each stamps with a context no other walk stamps.
+\ No two walks share a context below -1: a walk that may open a copy goes on in the generation
+\ that open's walks stamp in. ROOT-NEEDS* takes ROOT-NEEDS-CTX and below (ROOT-MEMO-CELLS).
 -2 constant SCOPE-SORT-CTX
 -3 constant PTR-RECORD-CTX
+-4 constant ROOT-NEEDS-CTX
 
 : E-RES ( n -- n ) {: x:n :}
    x TAG {: t:n :}
@@ -13931,6 +13935,7 @@ SCRATCH{
 TABLE-BASE ROOT-RG-P   variable ROOT-RG-CAP   variable ROOT-RG-N
 TABLE-BASE ROOT-SET-P   variable ROOT-SET-CAP   variable ROOT-SET-N
 variable ROOT-SET-W
+TABLE-BASE ROOT-MEMO-P   variable ROOT-MEMO-CAP   variable ROOT-MEMO-N
 }SCRATCH
 0 constant ROOT-NEED   2 constant ROOT-LONE   4 constant ROOT-HOLD
 : ROOT-REC-CELLS ( -- n ) ROOT-SET-W @ 6 * ;
@@ -14007,10 +14012,12 @@ variable ROOT-SET-W
    x TAG T-PARAM <> IF EXIT THEN
    x ROOT-REGION? IF x 0 PARAM>ARG T-RES ROOT-RG+ EXIT THEN
    x PARAM>FAM 0 < IF EXIT THEN
+   x 0 TWALK-PASSED? IF EXIT THEN
    0 BEGIN dup x PARAM>ARGC < WHILE
       x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
       1 +
-   REPEAT drop ;
+   REPEAT drop
+   x 0 TWALK-PASS ;
 : ROOT-BINDS? ( n n n -- bool ) {: x:n lo:n hi:n :}
    x TAG T-BVAR <> IF RES-FALSE EXIT THEN
    x B>DOMAIN BIND-REGION <> IF RES-FALSE EXIT THEN
@@ -14131,7 +14138,26 @@ variable ROOT-SET-W
 : HIDDEN-LATER? ( n -- bool ) {: t:n :}
    t HIDDEN-PARAM? 0= IF RES-FALSE EXIT THEN
    t HIDDEN-SLOT@ 0 <> ;
-\ The record of T, whose forall chain binds levels LO to DEPTH - 1.
+\ A kept record: DEPTH and LO, then the record; its term is stamped
+\ ROOT-NEEDS-CTX less its index.
+: ROOT-MEMO-CELLS ( -- n ) ROOT-REC-CELLS 2 + ;
+: ROOT-MEMO ( n n -- ^n ) swap ROOT-MEMO-CELLS * + cells ROOT-MEMO-P @ + ;
+\ The index of the kept record of X met at DEPTH and LO, -1 when there is none.
+: ROOT-MEMO@ ( n n n -- n ) {: x:n depth:n lo:n :}
+   ROOT-NEEDS-CTX x TWALK-CTX - {: k:n :}
+   k 0 < IF -1 EXIT THEN  k 0 ROOT-MEMO @ depth =  k 1 ROOT-MEMO @ lo =  and IF k ELSE -1 THEN ;
+\ Keeps REC as the record of X met at DEPTH and LO.
+: ROOT-MEMO! ( n n n n -- ) {: x:n depth:n lo:n rec:n :}
+   ROOT-MEMO-N @ {: k:n :}
+   ROOT-MEMO-P ROOT-MEMO-CAP k 1 + ROOT-MEMO-CELLS * 1 ARENA-ENTRIES-ENSURE
+   depth k 0 ROOT-MEMO !  lo k 1 ROOT-MEMO !
+   ROOT-REC-CELLS 0 ?do rec i + ROOT-SET @  k i 2 + ROOT-MEMO ! loop
+   k 1 + ROOT-MEMO-N !  x ROOT-NEEDS-CTX k - TWALK-PASS ;
+\ Record REC gets kept record K.
+: ROOT-MEMO-COPY ( n n -- ) {: rec:n k:n :}
+   ROOT-REC-CELLS 0 ?do k i 2 + ROOT-MEMO @  rec i + ROOT-SET ! loop ;
+\ The record of T, whose forall chain binds levels LO to DEPTH - 1. It reads a
+\ quotation's stored rows, as ROOT-REGIONS* does, so the regions it meets are those listed.
 : ROOT-NEEDS* ( n n n -- n ) {: t:n depth:n lo:n :}
    6 ROOT-SETS+ {: rec:n :}
    t R-RES dup TAG S-PUSH = IF
@@ -14155,23 +14181,25 @@ variable ROOT-SET-W
       rec ROOT-SIBS rec EXIT
    THEN
    x TAG T-QUOT = IF
-      x Q>DOUT depth depth TWALK-DEEPER RECURSE TWALK-SHALLOWER drop
-      x Q>ROUT depth depth TWALK-DEEPER RECURSE TWALK-SHALLOWER drop
-      x Q>DIN depth depth TWALK-DEEPER RECURSE TWALK-SHALLOWER drop
-      x Q>RIN depth depth TWALK-DEEPER RECURSE TWALK-SHALLOWER drop
-      rec depth lo ROOT-QUOT rec EXIT
+      x depth lo ROOT-MEMO@ dup 0 < 0= IF rec swap ROOT-MEMO-COPY rec EXIT THEN drop
+      x QS>DOUT depth depth TWALK-DEEPER RECURSE TWALK-SHALLOWER drop
+      x QS>ROUT depth depth TWALK-DEEPER RECURSE TWALK-SHALLOWER drop
+      x QS>DIN depth depth TWALK-DEEPER RECURSE TWALK-SHALLOWER drop
+      x QS>RIN depth depth TWALK-DEEPER RECURSE TWALK-SHALLOWER drop
+      rec depth lo ROOT-QUOT  x depth lo rec ROOT-MEMO! rec EXIT
    THEN
    x TAG T-PARAM <> IF rec EXIT THEN
    x HIDDEN-LATER? IF rec EXIT THEN
    x ROOT-REGION? IF rec x ROOT-ROOT rec EXIT THEN
    x PARAM>FAM 0 < IF rec EXIT THEN
+   x depth lo ROOT-MEMO@ dup 0 < 0= IF rec swap ROOT-MEMO-COPY rec EXIT THEN drop
    x ROOT-VAR-AT {: at:n :}
    0 BEGIN dup x PARAM>ARGC < WHILE
       x over PARAM>ARG depth depth TWALK-DEEPER RECURSE TWALK-SHALLOWER
       over x at rot ROOT-SLOT-VAR ROOT-VARY
       1 +
    REPEAT drop
-   rec ROOT-SIBS rec ;
+   rec ROOT-SIBS  x depth lo rec ROOT-MEMO! rec ;
 \ Whether every made `root<x>` in a word's rows is supplied: the word joins as a
 \ made quotation no source is above.
 : ROOT-SUPPLIED? ( n n n n -- bool ) {: din:n dout:n rin:n rout:n :}
@@ -14179,7 +14207,7 @@ variable ROOT-SET-W
    din ROOT-REGIONS*  dout ROOT-REGIONS*  rin ROOT-REGIONS*  rout ROOT-REGIONS*
    ROOT-RG-N @ 0= IF RES-TRUE EXIT THEN
    ROOT-RG-N @ ROOT-BITS 1 - + ROOT-BITS / ROOT-SET-W !
-   ROOT-GEN @ 1 + ROOT-GEN !  0 ROOT-VAR-N !  0 ROOT-LEVEL !  0 ROOT-SET-N !
+   ROOT-GEN @ 1 + ROOT-GEN !  0 ROOT-VAR-N !  0 ROOT-LEVEL !  0 ROOT-SET-N !  0 ROOT-MEMO-N !
    6 ROOT-SETS+ {: rec:n :}
    dout 0 0 ROOT-NEEDS* drop  rout 0 0 ROOT-NEEDS* drop
    din 0 0 ROOT-NEEDS* drop  rin 0 0 ROOT-NEEDS* drop
