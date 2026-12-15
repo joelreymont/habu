@@ -2094,6 +2094,8 @@ variable REACH-TOP   variable REACH-READER
       loop EXIT
    THEN
    0 ;
+\ The roots MEMBERS-BUILD walks: an ENUM parses FIELD only inside a VARIANT, so
+\ each record in a named-payload sum's field range lies in one variant's slice.
 : FAM-SLOT-REACH ( n n -- n ) {: fam:n slot:n :}
    fam 0 [: slot 1 CAST-POS lshift RES-FALSE SCH-REACH ;] DECL-ROOTS-OR ;
 \ Walks the top to-do pair; a mask that grows queues the pair's readers.
