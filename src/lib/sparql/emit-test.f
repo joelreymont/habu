@@ -2254,7 +2254,8 @@ private
 
 \ A kept EXISTS body whose inner EXISTS meets it by built terms screens its
 \ union; one met by native columns, or a pulled-up body, leaves it bare.
-\ A MINUS body's screens leave its parent EXISTS fenced.
+\ A MINUS body's screens leave its parent EXISTS fenced. A body fenced past a
+\ full level is kept, so its union is screened too.
 : TEST-EXISTS-TERM-MET ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
@@ -2275,7 +2276,19 @@ private
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
    text s"  OFFSET 0)" STR:COUNT-SUB 3 T=
-   text s" WITH t0 AS (SELECT 1) " STR:COUNT-SUB 2 T= ;
+   text s" WITH t0 AS (SELECT 1) " STR:COUNT-SUB 2 T=
+   s" exists term met past a full level screened" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:p0> ?o0 . ?s <urn:p1> ?x1 . ?s <urn:p2> ?x2 . ?s <urn:p3> ?x3 . ?s <urn:p4> ?x4 . ?s <urn:p5> ?x5 . ?s <urn:p6> ?x6 . ?s <urn:p7> ?x7  FILTER EXISTS { ?o0 <urn:v> ?v FILTER EXISTS { ?x <urn:e> ?v } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: q1:str :}
+   q1 s" AS t9) AS t9" STR:COUNT-SUB 1 T=
+   q1 s"  OFFSET 0)" STR:COUNT-SUB 2 T=
+   s" exists term met nested past a full level screened" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:p0> ?o0 . ?s <urn:p1> ?x1 . ?s <urn:p2> ?x2 . ?s <urn:p3> ?x3 . ?s <urn:p4> ?x4 . ?s <urn:p5> ?x5 . ?s <urn:p6> ?x6 . ?s <urn:p7> ?x7  FILTER EXISTS { ?o0 <urn:b> ?g FILTER EXISTS { ?g <urn:v> ?v FILTER EXISTS { ?x <urn:e> ?v } } FILTER (!BOUND(?v)) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: q3:str :}
+   q3 s" AS t10) AS t10" STR:COUNT-SUB 1 T=
+   q3 s"  OFFSET 0)" STR:COUNT-SUB 4 T= ;
 
 \ A gated maybe binding under a kept EXISTS: each gate's equality stays in its
 \ branch; its unions are screened only where a nested test reads them: the

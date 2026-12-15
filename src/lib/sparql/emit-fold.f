@@ -5390,11 +5390,19 @@ STRUCTURE scope-walk DERIVE addr
    plan call FACT-BITS ;
 
 \ EDGE-SEMI where PostgreSQL surely pulls up the call's EXISTS written whole,
-\ conjunct if it is a whole WHERE conjunct, not negated; else EDGE-EXISTS.
-: JOINED-EXISTS? ( ^plan n bool -- edge )
-   {: plan call:n conjunct:bool :}
+\ conjunct if it is a whole WHERE conjunct, not negated, row if it reads the
+\ enclosing row; else EDGE-EXISTS, as where +EXISTS-CALL fences it past a full
+\ level.
+: JOINED-EXISTS? ( ^plan n bool bool -- edge )
+   {: plan call:n conjunct:bool row:bool :}
    plan TREE {: state :}
    conjunct 0= state state call NODE-A@ VOLATILE? or if EDGE-EXISTS exit then
+   row if
+      plan PLAN-FILTERING @ MATCH nullable
+         none OF false ENDOF
+         some OF RELATION-TABLES @ WIDEST-WINDOW < 0= ENDOF
+      ;MATCH if EDGE-EXISTS exit then
+   then
    plan EXISTS-PLACE {: placed:bool semi:bool :}
    placed 0= if EDGE-EXISTS exit then
    plan plan call CALL-FACTS state call NODE-A@ semi FACTS-EDGE ;
@@ -6149,10 +6157,10 @@ STRUCTURE once-key DERIVE addr
    whole call = empty and {: anti:bool :}
    whole call = anti 0= and {: conjunct:bool :}
    anti 0= if plan call group conjunct SPLIT+ if exit then then
-   plan call conjunct JOINED-EXISTS? {: edge :}
    conjunct dup if
       drop plan group [: plan plan PLAN-SCOPE @ rot BOUND-IN NULLABLE:SOME? ;] READS-ANY?
    then {: row:bool :}
+   plan call conjunct row JOINED-EXISTS? {: edge :}
    plan call group conjunct anti row edge plan call CALL-FACTS +EXISTS-CALL
    drop ;
 
