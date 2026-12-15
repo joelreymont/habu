@@ -9789,13 +9789,21 @@ variable PASS-REBINDS
    copy ;
 : CALL-CELLS ( n -- n ) dup CALL-CELLS* ;
 
+\ Row var v takes x; of two unbound ones outside an open frame, whose checks read which var bound,
+\ the younger links to the older, which takes x's kind: each call's base stays its chain's root.
+: RV-TAKE ( n n -- ) {: x:n v:n :}
+   x ISROW  HOLD-N @ 0= and  IF x PAY v PAY > IF
+      v x PAY RV!  v PAY  x PAY TVK@  TVK-LOWER-TO EXIT
+   THEN THEN
+   x v PAY RV! ;
+
 \ Row var v on side side of pair a b meets the other side: v takes it, a copy apart from it
 \ (BIND-APART?) or, at a call, CALL-CELLS of it, and the pair runs again.
 : ROW-TAKE ( n n n n -- ) {: v:n side:n a:n b:n :}
    side a = IF b ELSE a THEN {: t:n :}
    side t APART-COPY {: c:n :}
    c 0=  UNIFY-KIND @ UK-CALL = and  side a = and IF t CALL-CELLS ELSE c THEN {: u:n :}
-   u 0=  u t R-RES = or IF t WAIT-NODE v PAY RV! EXIT THEN
+   u 0=  u t R-RES = or IF t WAIT-NODE v RV-TAKE EXIT THEN
    u v PAY RV!
    UOK @ IF a b PAIR THEN ;
 
