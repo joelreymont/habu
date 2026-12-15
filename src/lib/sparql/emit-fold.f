@@ -1603,10 +1603,17 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
    plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
    plan PLAN-OWNER @ {: owner:n :}
+   \ The body is planned apart: its screens are not the parent's.
+   plan PLAN-SCREENED @ plan PLAN-UNMET @ plan PLAN-TERM-MET @
+   {: was-screened:bool was-unmet:bool was-met:bool :}
+   false plan PLAN-SCREENED !  false plan PLAN-UNMET !
+   false plan PLAN-TERM-MET !
    plan EDGE-MINUS node NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    plan TREE group TESTS? plan TOP-LEVEL LEVEL-TESTED !
    plan group before NULLABLE:SOME CLOSED {: g:^ :}
    plan POP-LEVEL
+   was-screened plan PLAN-SCREENED !  was-unmet plan PLAN-UNMET !
+   was-met plan PLAN-TERM-MET !
    plan PLAN-SCREENS @ screens VEC:RESIZE-N  owner plan PLAN-OWNER !
    plan PLAN-UNJOINED @ {: holds:bool :}
    \ ITEM-READS: the group's reads, or 0 where its fold appended a CTE.

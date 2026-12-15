@@ -2254,6 +2254,7 @@ private
 
 \ A kept EXISTS body whose inner EXISTS meets it by built terms screens its
 \ union; one met by native columns, or a pulled-up body, leaves it bare.
+\ A MINUS body's screens leave its parent EXISTS fenced.
 : TEST-EXISTS-TERM-MET ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
@@ -2268,7 +2269,13 @@ private
    s" exists term met joined bare" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:v> ?v FILTER EXISTS { ?x <urn:e> ?v } } }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" WITH t0 AS (SELECT 1) " STR:COUNT-SUB 0 T= ;
+   sql VEC:BYTES s" WITH t0 AS (SELECT 1) " STR:COUNT-SUB 0 T=
+   s" exists minus screens apart" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?v MINUS { SELECT ?v WHERE { ?v <urn:v> ?z FILTER EXISTS { ?x <urn:e> ?z } } } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s"  OFFSET 0)" STR:COUNT-SUB 3 T=
+   text s" WITH t0 AS (SELECT 1) " STR:COUNT-SUB 2 T= ;
 
 \ A gated maybe binding under a kept EXISTS: each gate's equality stays in its
 \ branch; its unions are screened only where the group tests a correlated EXISTS.
