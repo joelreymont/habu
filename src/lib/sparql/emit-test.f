@@ -2206,6 +2206,19 @@ private
    text s" AS t9 CROSS JOIN LATERAL (" STR:COUNT-SUB 1 T=
    text s" WHERE t7.v4 = t9.v4) AS t10 WHERE t8.v2 = t9.v2)" STR:COUNT-SUB 1 T= ;
 
+\ In a kept EXISTS, a triple on a constant BIND's variable and the outer row
+\ reads before a union of groups on that variable alone.
+: TEST-EXISTS-BIND-ORDER ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists bind order" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER (EXISTS { BIND (<urn:n:7> AS ?o1) { ?o1 <urn:a> ?y } UNION { ?y <urn:b> ?o1 } ?o0 <urn:a> ?o1 . ?o0 <urn:e> ?f1 FILTER (?o1 = <urn:n:7>) } || ?o0 = <urn:n:0>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" UNION ALL SELECT t" STR:COUNT-SUB 1 T=
+   text s" FROM f.a AS u WHERE u.s = t1.v1" AT-OF
+   text s" UNION ALL SELECT t" AT-OF < TTRUE ;
+
 \ A nest of EXISTS each of one union meets the enclosing level in its WHERE,
 \ never inside a branch, so PostgreSQL joins each.
 : TEST-EXISTS-NEST ( ^ARENA:arena ^VEC:vector<u8> -- )
@@ -3259,6 +3272,7 @@ private
    arena sql TEST-EXISTS-HAVING-HIDDEN
    arena sql TEST-EXISTS-EARLY
    arena sql TEST-EXISTS-UNION-EARLY
+   arena sql TEST-EXISTS-BIND-ORDER
    arena sql TEST-EXISTS-NEST
    arena sql TEST-EXISTS-MERGED-LATE
    arena sql TEST-EXISTS-NEGATED
@@ -5059,6 +5073,10 @@ private
    s" a walk is seeded from the side with a given end" T-LABEL
    s" ?s <urn:anchor> ?k . ?o <urn:b> <urn:c> . ?s <urn:a>? ?o"
    s" t1.v2 AS v2" al SEEDED-FROM
+   s" a walk is seeded from the constant a BIND gives its subject alone" T-LABEL
+   s" SELECT * WHERE { BIND (<urn:n:7> AS ?x) ?x <urn:a>+ ?y . ?y <urn:b> ?v }"
+   REVIEW-STORE al PAIR-SQL
+   s" WITH RECURSIVE t1r AS (SELECT ($1) AS v2)," STR:COUNT-SUB 1 T=
    s" a pattern unconnected to a walk joins after it" T-LABEL
    s" ?z <urn:b> <urn:c> . ?s <urn:anchor> ?k . ?s <urn:a>+ ?o"
    s" t1.v1 AS v1, t1.v2 AS v2" al SEEDED-FROM
@@ -8085,6 +8103,16 @@ private
    STAR-STORE al PAIR-SQL {: a:str :}
    a s" FROM (SELECT t1.o AS v1, " STR:COUNT-SUB 1 T=
    a s"  WHERE t9.v1 IN (t.id($12))) AS t13" STR:COUNT-SUB 1 T= ;
+
+\ A constant BIND's variable gives a triple a given end: it reads first.
+: TEST-BIND-GIVEN-END ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" bind given end" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT * WHERE { BIND (<urn:n:7> AS ?x) ?z <urn:b> ?w . ?x <urn:a> ?y }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" f.a AS u" AT-OF text s" f.b AS u" AT-OF < TTRUE ;
 
 \ A level of seven tables holds an EXISTS conjunct reading its row beside
 \ one reading none, which PostgreSQL runs apart and so is not counted.
@@ -13011,7 +13039,7 @@ private
    [: TEST-STAR-FENCES ;] ARENA:WITH [: TEST-EXISTS-PARTS-WINDOW ;] ARENA:WITH
    [: TEST-STAR-GROUP ;] ARENA:WITH [: TEST-GROUP-ROW ;] ARENA:WITH
    [: TEST-RUNS-GROUP ;] ARENA:WITH [: TEST-VALUES-RUN ;] ARENA:WITH
-   [: TEST-FILTER-RUN ;] ARENA:WITH
+   [: TEST-FILTER-RUN ;] ARENA:WITH [: TEST-BIND-GIVEN-END ;] ARENA:WITH
    [: TEST-OPTIONAL-FENCES ;] ARENA:WITH [: TEST-NESTED-FENCES ;] ARENA:WITH
    [: TEST-FENCE-SPREAD ;] ARENA:WITH [: TEST-CHAIN-LEVEL ;] ARENA:WITH
    [: TEST-SUBQUERY-OPTIONAL ;] ARENA:WITH [: TEST-WHOLE-OPTIONAL ;] ARENA:WITH

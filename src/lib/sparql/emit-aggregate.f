@@ -428,8 +428,7 @@ STRUCTURE order-key DERIVE addr
    r RELATION-BINDINGS @ {: bs:^ :}
    bs plan e FOUND-VAR FIND-VAR {: k:n :}
    k 0< if true exit then
-   bs k VEC:AT {: b:^ :}
-   b BINDING-ALWAYS? b BINDING-TERM @ STR:LEN 0<> and ;
+   bs k VEC:AT CONSTANT-BINDING? ;
 
 \ Whether condition m's value is the same in each of r's solutions.
 : CONSTANT-ORDER? ( ^plan ^relation n -- bool )

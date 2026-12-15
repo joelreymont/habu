@@ -109,7 +109,9 @@
 \ where a FILTER of the group sets it `=` to a constant or IN constants, as a
 \ one-variable VALUES becomes: written after the level, the FILTER cuts the
 \ triple's rows only in the level's head, so a run started elsewhere may
-\ leave it in a fence and cost by the rows of its start.
+\ leave it in a fence and cost by the rows of its start. An end a BIND before
+\ the run sets to a constant is given too, a walk's but not a fetch's own:
+\ one value in every row, it links no item to the rows the run starts from.
 \ The substitution gives a variable one value per row, as a probed walk's
 \ start does in its further steps, so an item linked only through such
 \ variables multiplies the rows so far: it, and a union each of whose arms
@@ -2818,6 +2820,15 @@ ENUM fold-on
    plan var ROW-GIVEN? if true exit then
    plan r RELATION-BINDINGS @ var BINDS-ALWAYS? ;
 
+\ Whether r binds variable var, -1 for none, always to one constant term.
+: BINDS-CONSTANT? ( ^plan ^relation n -- bool )
+   {: plan r:^ var:n :}
+   var 0< if false exit then
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan bs var FIND-PLACE {: k:n :}
+   k 0< if false exit then
+   bs k VEC:AT CONSTANT-BINDING? ;
+
 \ A stamp no variable carries yet, the links sized to every variable.
 : NEW-LINKS ( ^plan -- n )
    {: plan :}
@@ -2839,25 +2850,30 @@ ENUM fold-on
    plan r var BOUND-NOW? ;
 
 \ Whether the item has a given end, as a run's order counts it: any but a
-\ joined triple, which needs its subject or object GIVEN? or FILTER-FIXED?.
-: GIVEN-END? ( ^plan ^item -- bool )
-   {: plan it:^ :}
+\ joined triple, which needs an end GIVEN?, FILTER-FIXED? or r BINDS-CONSTANT?.
+: GIVEN-END? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
    it JOINED-TRIPLE? 0= if true exit then
    plan it 0 ITEM-PART GIVEN? if true exit then
    plan it 2 ITEM-PART GIVEN? if true exit then
-   plan plan it 0 ITEM-PART FOUND-VAR FILTER-FIXED? if true exit then
-   plan plan it 2 ITEM-PART FOUND-VAR FILTER-FIXED? ;
+   plan it 0 ITEM-PART FOUND-VAR  plan it 2 ITEM-PART FOUND-VAR {: s:n o:n :}
+   plan s FILTER-FIXED? if true exit then
+   plan o FILTER-FIXED? if true exit then
+   plan r s BINDS-CONSTANT? if true exit then  plan r o BINDS-CONSTANT? ;
 
 : WALK-ITEM? ( ^item -- bool ) ITEM-KIND @ KIND-PATH-WALK KIND-EQ ;
 
 \ Whether ENDS ranks the run item as a joined triple: it is not a walk, or
 \ is one with a given end, ranked as a triple of its ends.
-: TRIPLE-RANKED? ( ^plan ^item -- bool )
-   {: plan it:^ :}
+: TRIPLE-RANKED? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
    it WALK-ITEM? 0= if true exit then
    plan TREE it ITEM-NODE @ {: state triple:n :}
-   plan state triple NODE-A@ GIVEN? if true exit then
-   plan state triple NODE-C@ GIVEN? ;
+   state triple NODE-A@ state triple NODE-C@ {: s:n o:n :}
+   plan s GIVEN? if true exit then
+   plan o GIVEN? if true exit then
+   plan r plan s FOUND-VAR BINDS-CONSTANT? if true exit then
+   plan r plan o FOUND-VAR BINDS-CONSTANT? ;
 
 \ Runs act on the walk's end node where it is a variable, always bound.
 : END-VAR ( ^plan n [ n bool -- ] -- )
@@ -2896,42 +2912,40 @@ STRUCTURE place DERIVE addr FIELD item ^item FIELD source n ;STRUCTURE
 
 \ The run's forest: the plan's variables, then the run's items, each
 \ TRIPLE-RANKED? one linked to the variables it binds always.
-: FOREST ( ^plan ^VEC:vector<place> -- ^VEC:vector<n> )
-   {: plan run:^ :}
+: FOREST ( ^plan ^VEC:vector<place> ^relation -- ^VEC:vector<n> )
+   {: plan run:^ r:^ :}
    plan PLAN-VARIABLES @ VEC:COUNT {: vars:n :}
    plan WORK-AL vars run VEC:COUNT + [type] n VEC:NEW-N {: up:^ :}
    up VEC:COUNT 0 ?do i up i VEC:AT ! loop
    run VEC:COUNT 0 ?do
       vars i + {: x:n :} run i VEC:AT PLACE-ITEM @ {: it:^ :}
-      plan it TRIPLE-RANKED? if
+      plan it r TRIPLE-RANKED? if
          plan it [: if up x rot JOIN-ROOTS else drop then ;] EACH-VAR
       then
    loop up ;
 
 \ Runs act on the subject and object variables of each walk of the run with
 \ no given end.
-: EACH-OPEN-WALK ( ^plan ^VEC:vector<place> [ n n -- ] -- )
-   {: plan run:^ act :}
+: EACH-OPEN-WALK ( ^plan ^VEC:vector<place> ^relation [ n n -- ] -- )
+   {: plan run:^ r:^ act :}
    plan TREE {: state :}
    run VEC:COUNT 0 ?do
       run i VEC:AT PLACE-ITEM @ {: it:^ :}
-      it WALK-ITEM? if
+      plan it r TRIPLE-RANKED? 0= if
          it ITEM-NODE @ {: triple:n :}
          state triple NODE-A@ state triple NODE-C@ {: s:n o:n :}
-         plan s GIVEN? plan o GIVEN? or 0= if
-            plan s VAR plan o VAR act execute
-         then
+         plan s VAR plan o VAR act execute
       then
    loop ;
 
 \ Adds more to the rank of each TRIPLE-RANKED? item whose root's mark is
 \ want.
-: +MARKED ( ^plan ^VEC:vector<place> ^VEC:vector<n> ^VEC:vector<n>
+: +MARKED ( ^plan ^VEC:vector<place> ^relation ^VEC:vector<n> ^VEC:vector<n>
       ^VEC:vector<bool> bool n -- )
-   {: plan run:^ up:^ es:^ marks:^ want:bool more:n :}
+   {: plan run:^ r:^ up:^ es:^ marks:^ want:bool more:n :}
    up VEC:COUNT run VEC:COUNT - {: vars:n :}
    run VEC:COUNT 0 ?do
-      plan run i VEC:AT PLACE-ITEM @ TRIPLE-RANKED? if
+      plan run i VEC:AT PLACE-ITEM @ r TRIPLE-RANKED? if
          marks up vars i + FOREST-ROOT VEC:AT @ want xor 0=
          if more es i VEC:AT +! then
       then
@@ -2946,32 +2960,32 @@ STRUCTURE place DERIVE addr FIELD item ^item FIELD source n ;STRUCTURE
 \ Ranks TRIPLE-RANKED? items by walks with no given end: 1 higher unless
 \ items lead to one's object, not subject; 4 higher where items, such walks
 \ too, lead to one.
-: +WALKED ( ^plan ^VEC:vector<place> ^VEC:vector<n> -- )
-   {: plan run:^ es:^ :}
+: +WALKED ( ^plan ^VEC:vector<place> ^relation ^VEC:vector<n> -- )
+   {: plan run:^ r:^ es:^ :}
    plan WORK-AL {: al:^ :}
-   plan run FOREST {: up:^ :}
+   plan run r FOREST {: up:^ :}
    al up VEC:COUNT [type] bool VEC:NEW-N {: far:^ :}
-   plan run [: up far 2swap +FAR ;] EACH-OPEN-WALK
-   plan run up es far false 1 +MARKED
-   plan run [: up -rot JOIN-ROOTS ;] EACH-OPEN-WALK
+   plan run r [: up far 2swap +FAR ;] EACH-OPEN-WALK
+   plan run r up es far false 1 +MARKED
+   plan run r [: up -rot JOIN-ROOTS ;] EACH-OPEN-WALK
    al up VEC:COUNT [type] bool VEC:NEW-N {: walked:^ :}
-   plan run [: drop up swap FOREST-ROOT walked swap VEC:AT true swap ! ;]
+   plan run r [: drop up swap FOREST-ROOT walked swap VEC:AT true swap ! ;]
    EACH-OPEN-WALK
-   plan run up es walked true 4 +MARKED ;
+   plan run r up es walked true 4 +MARKED ;
 
 \ Each item's rank while it shares no bound variable: 0 for a walk with no
 \ given end; for a TRIPLE-RANKED? item 1, 2 more with a given end, and what
 \ +WALKED adds.
-: ENDS ( ^plan ^VEC:vector<place> -- ^VEC:vector<n> )
-   {: plan run:^ :}
+: ENDS ( ^plan ^VEC:vector<place> ^relation -- ^VEC:vector<n> )
+   {: plan run:^ r:^ :}
    plan WORK-AL 0 [type] n VEC:NEW {: es:^ :}
    false run VEC:COUNT 0 ?do
       run i VEC:AT PLACE-ITEM @ {: it:^ :}
-      plan it TRIPLE-RANKED? if
-         plan it GIVEN-END? if 3 else 1 then
+      plan it r TRIPLE-RANKED? if
+         plan it r GIVEN-END? if 3 else 1 then
       else 0 then
       es VEC:PUSH !  it WALK-ITEM? or
-   loop if plan run es +WALKED then es ;
+   loop if plan run r es +WALKED then es ;
 
 \ Bands over an ENDS rank, which stays below OUTER-LINKED: OUTER-LINKED where
 \ only ROW-GIVEN? variables link the item, LINKED where the rows so far do.
@@ -3081,7 +3095,7 @@ STRUCTURE ranking DERIVE addr
 \ always, or a column the sub-SELECT whose body compiles projects.
 : BINDER? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
-   plan it GIVEN-END? plan it r plan NEW-LINKS SHARES? or
+   plan it r GIVEN-END? plan it r plan NEW-LINKS SHARES? or
    plan it PROJECTED? or ;
 
 \ Whether an item of the run but k, no sub-SELECT, holds var always and is a
@@ -3197,13 +3211,13 @@ STRUCTURE ranking DERIVE addr
    loop drop  plan f r CLOSE-FENCE
    was plan PLAN-NODE ! ;
 
-\ The ranking of the run's items in the work arena, BOUND-NOW? variables and
+\ The run's ranking in the work arena, non-constant BOUND-NOW? variables and
 \ a MEETS-ROW? union raised; sub-SELECTs held last, as HELD-ELSEWHERE? reads.
 : NEW-RANKING ( ^plan ^VEC:vector<place> ^relation -- ^ranking )
    {: plan run:^ r:^ :}
    plan WORK-AL {: al:^ :}
    al [type] ranking ALLOC:NEW {: rk:^ :}
-   plan run ENDS {: es:^ :} es rk RANKING-RANKS !
+   plan run r ENDS {: es:^ :} es rk RANKING-RANKS !
    run VEC:COUNT 64 / 1+ {: w:n :}  w rk RANKING-SPAN !
    al w RANK-COUNT * [type] n VEC:NEW-N rk RANKING-BITS !
    al plan PLAN-VARIABLES @ VEC:COUNT [type] n VEC:NEW-N rk RANKING-HEADS !
@@ -3228,6 +3242,7 @@ STRUCTURE ranking DERIVE addr
       held i VEC:AT @ {: var:n :}
       plan var ROW-GIVEN? if rk var OUTER-LINKED RAISE
       else plan r RELATION-BINDINGS @ var BINDS-ALWAYS?
+         plan r var BINDS-CONSTANT? 0= and
          if rk var LINKED RAISE then
       then
    loop rk ;
@@ -3430,13 +3445,10 @@ STRUCTURE ranking DERIVE addr
 
 \ Whether the item is restricted: a given end, a type its row matches, or a
 \ FILTER of the group on its variables alone.
-: RESTRICTED? ( ^plan ^item -- bool )
-   {: plan it:^ :}
-   it WALK-ITEM? if
-      plan TREE it ITEM-NODE @ {: state triple:n :}
-      plan state triple NODE-A@ GIVEN? plan state triple NODE-C@ GIVEN? or exit
-   then
-   plan it GIVEN-END? if true exit then
+: RESTRICTED? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   it WALK-ITEM? if plan it r TRIPLE-RANKED? exit then
+   plan it r GIVEN-END? if true exit then
    plan it TYPE-MATCHED? if true exit then
    it ITEM-COLUMNS @ MATCH nullable none OF false exit ENDOF some OF ENDOF
    ;MATCH {: cols:^ :}
@@ -3459,16 +3471,19 @@ STRUCTURE ranking DERIVE addr
 
 \ Whether place k's item is RESTRICTED?, asked once and kept in rs: 0 until
 \ asked, else 1 for false and 2 for true.
-: RUN-RESTRICTED? ( ^plan ^VEC:vector<place> ^VEC:vector<n> n -- bool )
-   {: plan run:^ rs:^ k:n :}
+: RUN-RESTRICTED? ( ^plan ^VEC:vector<place> ^relation ^VEC:vector<n> n
+      -- bool )
+   {: plan run:^ r:^ rs:^ k:n :}
    rs k VEC:AT {: at:^ :}
-   at @ 0= if plan run k VEC:AT PLACE-ITEM @ RESTRICTED? if 2 else 1 then at ! then
+   at @ 0= if
+      plan run k VEC:AT PLACE-ITEM @ r RESTRICTED? if 2 else 1 then at !
+   then
    at @ 2 = ;
 
 \ Whether item b of the run is a fetch by the header's rule, the items it
 \ would carry and what reads its object outside aside: FETCHES tests those.
-: FETCH? ( ^plan ^VEC:vector<place> n ^VEC:vector<n> -- bool )
-   {: plan run:^ b:n rs:^ :}
+: FETCH? ( ^plan ^VEC:vector<place> ^relation n ^VEC:vector<n> -- bool )
+   {: plan run:^ r:^ b:n rs:^ :}
    run b VEC:AT PLACE-ITEM @ {: it:^ :}
    it ITEM-KIND @ KIND-TRIPLE KIND-EQ 0= if false exit then
    plan it 0 ITEM-PART GIVEN? plan it 2 ITEM-PART GIVEN? or if false exit then
@@ -3483,7 +3498,7 @@ STRUCTURE ranking DERIVE addr
    run VEC:COUNT 0 ?do
       i b <> if
          plan run i VEC:AT PLACE-ITEM @ o ITEMS-HOLD? 0= if
-            plan run rs i RUN-RESTRICTED? if true unloop exit then
+            plan run r rs i RUN-RESTRICTED? if true unloop exit then
          then
       then
    loop false ;
@@ -3523,7 +3538,7 @@ STRUCTURE ranking DERIVE addr
    {: plan run:^ r:^ items:^ to:n :}
    plan WORK-AL run VEC:COUNT [type] n VEC:NEW-N {: rs:^ :}
    NULLABLE:NONE run VEC:COUNT 1 ?do
-      plan run i rs FETCH? if
+      plan run r i rs FETCH? if
          plan r items to plan run i VEC:AT PLACE-ITEM @ 2 ITEM-PART FOUND-VAR
          READ-OUTSIDE? 0= if {: os :} plan run i os +FETCH then
       then

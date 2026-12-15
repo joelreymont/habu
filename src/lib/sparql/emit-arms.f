@@ -824,7 +824,7 @@ ENUM last-union
    var -1 > if scope var FIND-VAR else -1 then {: k:n :}
    k -1 > if
       scope k VEC:AT {: b:^ :}
-      b BINDING-ALWAYS? b BINDING-TERM @ STR:LEN 0<> and if
+      b CONSTANT-BINDING? if
          plan e b BINDING-TERM @ TERM-OUT? exit
       then
    then

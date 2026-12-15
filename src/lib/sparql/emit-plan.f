@@ -581,6 +581,9 @@ STRUCTURE own-join DERIVE addr
 
 : BINDING-ALWAYS? ( ^binding -- bool ) 1 BINDING-FLAG? ;
 : BINDING-ALWAYS! ( bool ^binding -- ) 1 BINDING-FLAG! ;
+\ Whether b is bound always to one constant term.
+: CONSTANT-BINDING? ( ^binding -- bool )
+   {: b:^ :} b BINDING-ALWAYS? b BINDING-TERM @ STR:LEN 0<> and ;
 : BINDING-MERGED? ( ^binding -- bool ) 2 BINDING-FLAG? ;
 : BINDING-MERGED! ( bool ^binding -- ) 2 BINDING-FLAG! ;
 : BINDING-PAIR? ( ^binding -- bool ) 4 BINDING-FLAG? ;
