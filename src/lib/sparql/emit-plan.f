@@ -1127,6 +1127,8 @@ STRUCTURE plan DERIVE addr
    \ The unions' screen records, by the order opened; an EXISTS or MINUS
    \ body's are cut when it ends.
    FIELD screens ^VEC:vector<screen>
+   \ The screens count where the FROM of the relation compiled now began.
+   FIELD from-screen n
    \ The record of the union whose arms compile now, -1 outside any.
    FIELD owner n
    FIELD subplans n  \ the EXISTS calls written as subqueries

@@ -2027,6 +2027,13 @@ ENUM meet-case
       cs i VEC:AT CONDITION-SQL @ SUBPLAN? if true unloop exit then
    loop false ;
 
+\ Settles the records opened since the running relation's FROM began where
+\ r, that relation, holds a SubPlan in its WHERE.
+: SETTLE-WHERE ( ^plan ^relation -- )
+   {: plan r:^ :}
+   r RELATION-WHERE @ SUBPLAN-TESTED? 0= if exit then
+   plan plan PLAN-FROM-SCREEN @ plan PLAN-SCREENS @ VEC:COUNT SETTLE ;
+
 \ Opens a union's subquery with a head slot of record at, -1 opening one,
 \ which takes the WITH that screens the union once the record is filled;
 \ meets: the union meets the row, ORed into the record's.

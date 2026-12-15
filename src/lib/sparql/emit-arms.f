@@ -680,7 +680,7 @@ ENUM last-union
       ^relation last-union n -- last-union )
    {: plan it:^ cols:^ bs:^ r:^ last:last-union screen:n :}
    plan GROUP-FILTERS LEN {: had:n :}
-   plan r plan GROUP-FILTERS +EARLY-FILTERS
+   plan r plan GROUP-FILTERS +EARLY-FILTERS  plan r SETTLE-WHERE
    plan LOOP-READS {: x:^ :}
    \ Only an early FILTER compiles a group between unions; one moved changes
    \ the loop reads, found afresh then; else only the last union's columns die.
@@ -967,7 +967,7 @@ ENUM last-union
 \ records; each joins CTE all of r, whose join a branch's own CTE would lose.
 : BY-BRANCH ( ^plan ^item ^VEC:vector<binding> ^relation -- )
    {: plan it:^ own:^ r:^ :}
-   plan r plan GROUP-FILTERS +EARLY-FILTERS
+   plan r plan GROUP-FILTERS +EARLY-FILTERS  plan r SETTLE-WHERE
    plan it r DROP-BEFORE
    plan NEW-SQL {: t:^ :}
    t s" (" +TEXT plan t r s" row_number() OVER ()" +NUMBERED {: width:n :}

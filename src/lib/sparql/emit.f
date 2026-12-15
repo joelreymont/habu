@@ -371,7 +371,12 @@ private
    plan query r +CELL-BINDINGS
    plan query r GROUPS {: s:^ :}
    plan plan TREE query NODE-D@ ORDER-CONDITIONS {: ms:^ :}
-   plan query s EXTEND
+   \ A grouped s's FROM holds r as a subquery, the end of its unions' path.
+   plan PLAN-FROM-SCREEN @ {: first:n :}
+   plan query GROUPS? if
+      plan PLAN-SCREENS @ VEC:COUNT plan PLAN-FROM-SCREEN !
+   then
+   plan query s EXTEND  first plan PLAN-FROM-SCREEN !
    plan TREE query NODE-FLAGS@ F-DISTINCT and 0<> {: distinct:bool :}
    distinct if
       plan query s names ms DISTINCT-ORDERED
@@ -436,7 +441,8 @@ private
    plan NAMING-ALIAS {: alias:str :}  t from alias +AS-OF
    plan alias late cols READ-PROJECTION
    plan from where cols RELATION-OF {: p:^ :} tables p +TABLES
-   plan PLAN-NODE @ {: was:n :}
+   plan PLAN-NODE @ {: was:n :} plan PLAN-FROM-SCREEN @ {: first:n :}
+   plan PLAN-SCREENS @ VEC:COUNT plan PLAN-FROM-SCREEN !
    late VEC:COUNT 0 ?do
       late i VEC:AT @ {: it:^ :} plan it AT-ITEM
       \ Only OPTIONALs are set aside; path and bind items have no columns.
@@ -444,7 +450,7 @@ private
          none OF ENDOF
          some OF {: cols:^ :} plan it cols p OPTIONAL-JOIN ENDOF
       ;MATCH
-   loop  was plan PLAN-NODE !
+   loop  was plan PLAN-NODE !  first plan PLAN-FROM-SCREEN !
    plan NEW-SQL {: row:^ :} plan p names row +OBJECT row s"  AS b" +SQL
    \ The keys themselves, not a row number of the slice: PostgreSQL 18 sorts
    \ such a number again where the join kept its order.
@@ -517,8 +523,10 @@ private
    plan AL 0 [type] aggregate-call VEC:NEW plan PLAN-AGGREGATES !
    1 plan PLAN-SERIAL +! plan PLAN-SERIAL @ plan PLAN-FRAME !
    plan EDGE-SELECT query NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
+   plan PLAN-FROM-SCREEN @ {: first:n :}  screens plan PLAN-FROM-SCREEN !
    plan query plan query SOLUTIONS outer NULLABLE:NONE plan query NAMES false
       SELECTED drop {: t:^ cols:^ tables:n entire:bool :}
+   first plan PLAN-FROM-SCREEN !
    plan TREE query SLICED? if plan t cols SLICE-TABLE else t then {: table:^ :}
    \ A grouped query is never pulled up, so nothing outside reaches its
    \ unions' arms.

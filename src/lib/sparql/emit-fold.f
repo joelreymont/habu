@@ -4595,10 +4595,12 @@ INSTALL-FOLD
       plan POP-LEVEL st TEXTS-AL @ 0 BINDINGS-IN NULLABLE:NONE exit
    then
    plan NEW-RELATION {: r:^ :}
+   plan PLAN-FROM-SCREEN @ {: first:n :}
+   plan PLAN-SCREENS @ VEC:COUNT plan PLAN-FROM-SCREEN !
    plan PLAN-COLLECTED @ {: outer :}
    filters NULLABLE:SOME plan PLAN-COLLECTED !
    plan items r filters FOLD-ALL
-   outer plan PLAN-COLLECTED !
+   outer plan PLAN-COLLECTED !  first plan PLAN-FROM-SCREEN !
    plan vs r RELATION-BINDINGS @ KEEP-MET
    plan r HOIST-DISTINCT {: c:^ :}
    r RELATION-BINDINGS @ st TEXTS-AL @ st COPY-COLUMNS
@@ -4906,8 +4908,10 @@ INSTALL-FOLD
    {: plan group:n given :}
    plan PLAN-COLLECTED @ {: outer :}
    plan PLAN-NODE @ {: was:n :} plan PLAN-UNIONS @ {: unions :}
+   plan PLAN-FROM-SCREEN @ {: first:n :}
    NULLABLE:NONE plan PLAN-COLLECTED !  group plan PLAN-NODE !
    NULLABLE:NONE plan PLAN-UNIONS !
+   plan PLAN-SCREENS @ VEC:COUNT plan PLAN-FROM-SCREEN !
    plan AL 0 [type] item VEC:NEW {: items:^ :}
    \ Exact when each pattern makes one item; else the vector grows on.
    items  plan TREE dup group NODE-A@ PATTERNS-LENGTH  VEC:RESERVE-N
@@ -4940,7 +4944,7 @@ INSTALL-FOLD
    then
    plan r END-UNIONS
    outer plan PLAN-COLLECTED !  was plan PLAN-NODE !  unions plan PLAN-UNIONS !
-   plan POP-LEVEL r filters ;
+   first plan PLAN-FROM-SCREEN !  plan POP-LEVEL r filters ;
 
 \ The FILTERs compiled over r's copy in b, made in a's place once a ends,
 \ so r and the filters reach b through the work arena. No rel of wr is in a:

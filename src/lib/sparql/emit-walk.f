@@ -1887,7 +1887,7 @@ STRUCTURE term-list DERIVE addr
    plan l NULLABLE:SOME PUSH-OUTER {: binders:n base:n :}
    \ A FILTER of the seed alone tests each distinct seed, read as its
    \ substitution, before its walk.
-   plan r plan GROUP-FILTERS +EARLY-FILTERS
+   plan r plan GROUP-FILTERS +EARLY-FILTERS  plan r SETTLE-WHERE
    items at VEC:AT ITEM-GRAPH @ plan PLAN-GRAPH !
    plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
    plan PLAN-OWNER @ {: owner:n :}
@@ -2076,7 +2076,7 @@ STRUCTURE term-list DERIVE addr
    plan NEW-SQL {: v:^ :}
    v s" EXISTS (SELECT 1 FROM " +SQL v from +REL plan v where +WHERE
    v s" )" +SQL v +SUBPLAN plan r RELATION-WHERE @ v +CONDITION
-   plan r plan bs cols SETTLED FORGET-ALL ;
+   plan r SETTLE-WHERE  plan r plan bs cols SETTLED FORGET-ALL ;
 
 \ Joins to r the walk at index at in items, of a run ending before index to;
 \ a spent walk's answer replaces r's rows; a TESTED? or SEMI? one tests them.
@@ -2091,12 +2091,12 @@ STRUCTURE term-list DERIVE addr
          \ one reading a REST-VAR? applies first.
          plan w WALK-SEED @ VAR {: seed:n :}
          plan r plan GROUP-FILTERS [: plan swap r seed READS-REST? ;]
-         +EARLY-FILTERS-IF  plan it r DROP-BEFORE
+         +EARLY-FILTERS-IF  plan r SETTLE-WHERE  plan it r DROP-BEFORE
          plan items at w r EACH-SEED? if
             plan items at to w r held JOIN-EACH exit
          then
       then
-      plan r plan GROUP-FILTERS +EARLY-FILTERS
+      plan r plan GROUP-FILTERS +EARLY-FILTERS  plan r SETTLE-WHERE
       plan it r DROP-BEFORE plan items at to w REST-SEED
       plan it w r SPENT? w WALK-SPENT !
    else plan r held KEEP-COLUMNS then
