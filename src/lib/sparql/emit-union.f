@@ -119,6 +119,16 @@ private
    query 0= if false exit then
    plan query k GROUPS-BRANCHES? ;
 
+\ Node n's naming key: a variable's number, past those a generated blank's
+\ serial; 0 for any other node, a labelled blank included.
+: NAMING-KEY ( ^plan n -- n )
+   {: plan node:n :}
+   plan TREE {: state :}
+   state node VARIABLE? 0= if 0 exit then
+   state node NODE-NAME drop {: name:n :}
+   name 0 > if name exit then
+   name 0< if state VAR-COUNT name - else 0 then ;
+
 \ Whether a node at or below node top, outside EXISTS call skip (0 for none),
 \ names variable node var, by name, so it holds before the plan registers them.
 : HOLDS-VAR? ( ^plan n n n -- bool )
@@ -135,6 +145,34 @@ private
       next
    repeat drop false ;
 
+\ Adds delta to the count of each naming key met in HOLDS-VAR?'s walk from
+\ top; a key past the counts, named after they were made, is skipped.
+: +NAME-COUNTS ( ^plan ^VEC:vector<u32> n n -- )
+   {: plan counts:^ top:n delta:n :}
+   plan TREE {: state :}
+   top begin dup 0<> while
+      {: node:n :} plan node NAMING-KEY {: k:n :}
+      k 0<> k counts VEC:COUNT < and
+      if counts k VEC:AT {: c:^ :} c @ delta + >U32 c ! then
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      plan counts one delta RECURSE
+      plan counts two delta RECURSE
+      plan counts three delta RECURSE next
+   repeat drop ;
+
+\ The plan's key counts, made and counted at the first call.
+: QUERY-COUNTS ( ^plan -- ^key-counts )
+   {: plan :}
+   plan PLAN-COUNTS @ MATCH nullable none OF ENDOF some OF exit ENDOF ;MATCH
+   plan TREE {: state :}
+   state VAR-COUNT state SYNTAX-SERIAL @ + 1+ {: keys:n :}
+   plan SYNTAX-AL {: al:^ :}
+   al [type] key-counts ALLOC:NEW {: c:^ :}
+   al keys [type] u32 VEC:NEW-N {: query:^ :}  query c KEY-COUNTS-QUERY !
+   al keys [type] u32 VEC:NEW-N c KEY-COUNTS-MEMBERS !
+   plan PLAN-EXISTS @ if plan query state SYNTAX-ROOT @ 1 +NAME-COUNTS then
+   c NULLABLE:SOME plan PLAN-COUNTS !  c ;
+
 \ Whether a member of the group other than a FILTER names variable node
 \ var.
 : MEMBER-HOLDS? ( ^plan n n -- bool )
@@ -147,46 +185,85 @@ private
       then state list NODE-B@
    repeat drop false ;
 
-\ Whether a non-FILTER member of the group names each variable at or below
-\ top but one only its outermost EXISTS names; top is in EXISTS call ex, or 0.
-: MEMBERS-HOLD? ( ^plan n n n -- bool )
-   {: plan group:n top:n ex:n :}
-   plan TREE {: state :}
-   ex top begin dup 0<> while
-      {: e:n node:n :}
-      state node VARIABLE? if
-         e 0= if true else
-            plan state SYNTAX-ROOT @ e node HOLDS-VAR?
-         then if plan group node MEMBER-HOLDS? 0= if false exit then then
-      then
-      e 0= state node EXISTS-CALL? and if node else e then {: inner:n :}
-      state node NODE-PARTS {: one:n two:n three:n next:n :}
-      plan group one inner RECURSE 0= if false exit then
-      plan group two inner RECURSE 0= if false exit then
-      plan group three inner RECURSE 0= if false exit then
-      inner next
-   repeat 2drop true ;
-
-\ Whether the member joins an arm as SPARQL joins its group: a triple, a BIND,
-\ or a FILTER whose every variable a non-FILTER member or only its EXISTS names.
-: EXACT-MEMBER? ( ^plan n n -- bool )
-   {: plan group:n node:n :}
-   plan TREE node NODE-K {: k:n :}
-   k N-FILTER = if plan group plan TREE node NODE-A@ 0 MEMBERS-HOLD? exit then
-   k N-TRIPLE = k N-OBJECTS = or k N-COLLECTION = or k N-BIND = or ;
-
-\ Whether each member of the group is an EXACT-MEMBER? or a GRAPH whose
-\ group is one in turn.
-: EXACT-MEMBERS? ( ^plan n -- bool )
-   {: plan group:n :}
+\ Adds delta to counts for the namings of each member of the group but its
+\ FILTERs.
+: +MEMBER-COUNTS ( ^plan ^VEC:vector<u32> n n -- )
+   {: plan counts:^ group:n delta:n :}
    plan TREE {: state :}
    state group NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: node:n :}
-      state node NODE-K N-GRAPH =
-      if plan state node NODE-B@ RECURSE
-      else plan group node EXACT-MEMBER? then 0= if false exit then
+      state node NODE-K N-FILTER <> if plan counts node delta +NAME-COUNTS then
       state list NODE-B@
-   repeat drop true ;
+   repeat drop ;
+
+\ Whether a member names var where MEMBERS-HOLD? needs one, var in EXISTS call
+\ e or 0; members counts the members' namings, query those outside e's walk.
+: NAME-HELD? ( ^plan ^VEC:vector<u32> ^VEC:vector<u32> n n n -- bool )
+   {: plan members:^ query:^ group:n var:n e:n :}
+   plan var NAMING-KEY {: k:n :}
+   k 0= k members VEC:COUNT >= or if
+      e 0= if true else plan plan TREE SYNTAX-ROOT @ e var HOLDS-VAR? then
+      if plan group var MEMBER-HOLDS? else true then exit
+   then
+   e 0<> if query k VEC:AT @ 0= if true exit then then
+   members k VEC:AT @ 0<> ;
+
+\ Whether a non-FILTER member of the group names each variable at or below
+\ top but one only its outermost EXISTS names; top is in EXISTS call ex, or 0.
+: MEMBERS-HOLD? ( ^plan ^VEC:vector<u32> ^VEC:vector<u32> n n n -- bool )
+   {: plan members:^ query:^ group:n top:n ex:n :}
+   plan TREE {: state :}
+   ex top true begin over 0<> over and while
+      drop {: e:n node:n :}
+      state node VARIABLE?
+      if plan members query group node e NAME-HELD? else true then
+      {: ok:bool :}
+      ok e 0= and state node EXISTS-CALL? and if node else e then {: inner:n :}
+      inner e <> if plan query inner -1 +NAME-COUNTS then
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      ok if plan members query group one inner RECURSE else false then
+      dup if drop plan members query group two inner RECURSE then
+      dup if drop plan members query group three inner RECURSE then
+      {: held:bool :} inner next held
+   repeat nip {: e:n held:bool :}
+   e ex <> if plan query e 1 +NAME-COUNTS then held ;
+
+\ Whether the member joins an arm as SPARQL joins its group: a triple, a BIND,
+\ or a FILTER whose every variable a non-FILTER member or only its EXISTS names.
+: EXACT-MEMBER? ( ^plan ^VEC:vector<u32> ^VEC:vector<u32> n n -- bool )
+   {: plan members:^ query:^ group:n node:n :}
+   plan TREE node NODE-K {: k:n :}
+   k N-FILTER = if
+      plan members query group plan TREE node NODE-A@ 0 MEMBERS-HOLD? exit
+   then
+   k N-TRIPLE = k N-OBJECTS = or k N-COLLECTION = or k N-BIND = or ;
+
+\ Whether each member of the group is an EXACT-MEMBER? or a GRAPH whose
+\ group is one in turn; the group's FILTERs are checked before its GRAPH groups.
+: EXACT-MEMBERS? ( ^plan n -- bool )
+   {: plan group:n :}
+   plan TREE {: state :}
+   plan QUERY-COUNTS {: c:^ :}
+   c KEY-COUNTS-MEMBERS @ {: members:^ :}  c KEY-COUNTS-QUERY @ {: query:^ :}
+   state group HOLDS-FILTER? {: filtered:bool :}
+   filtered if plan members group 1 +MEMBER-COUNTS then
+   true state group NODE-A@ begin 2dup 0<> and while
+      nip {: list:n :} state list NODE-A@ {: node:n :}
+      state node NODE-K N-FILTER =
+      if plan members query group node EXACT-MEMBER? else true then
+      state list NODE-B@
+   repeat drop {: exact:bool :}
+   filtered if plan members group -1 +MEMBER-COUNTS then
+   exact 0= if false exit then
+   true state group NODE-A@ begin 2dup 0<> and while
+      nip {: list:n :} state list NODE-A@ {: node:n :}
+      state node NODE-K {: k:n :}
+      k N-GRAPH = if plan state node NODE-B@ RECURSE else
+         k N-FILTER =
+         if true else plan members query group node EXACT-MEMBER? then
+      then
+      state list NODE-B@
+   repeat drop ;
 
 \ How many branches b has: its source union item's sources where it has one,
 \ else its kept branches.

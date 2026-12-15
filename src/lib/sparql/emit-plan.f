@@ -842,6 +842,13 @@ STRUCTURE read-index DERIVE addr
    FIELD places ^VEC:vector<u32>  \ read numbers, by name then in walk order
 ;STRUCTURE
 
+\ By naming key: query, if the query calls EXISTS, how often it names it less
+\ the open EXISTS walk's namings, else 0; members, zero between uses.
+STRUCTURE key-counts DERIVE addr
+   FIELD query ^VEC:vector<u32>
+   FIELD members ^VEC:vector<u32>
+;STRUCTURE
+
 \ An aggregate call node and its SQL. Nothing appends to sql once it is
 \ stored.
 STRUCTURE aggregate-call DERIVE addr
@@ -1263,6 +1270,7 @@ STRUCTURE plan DERIVE addr
    \ Whether the reads before the expressions count once.
    FIELD select-once bool
    FIELD read-index nullable<read-index>  \ none until a scan needs one
+   FIELD counts nullable<key-counts>  \ none until asked
    FIELD loop nullable<loop-reads>  \ none until a union joins by arms
    \ The highest level whose group is whole, else lower: a query's WHERE, or
    \ at the cell of a whole group whose list holds that cell alone.

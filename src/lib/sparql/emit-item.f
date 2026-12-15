@@ -2196,13 +2196,15 @@ STRUCTURE leaf DERIVE addr
    ZERO-ENDS? ;
 
 \ Whether x is no variable or blank node, a variable a triple of top names,
-\ or named by no item of top but node.
-: NAME-KEPT? ( n ^plan n n -- bool )
-   {: x:n plan top:n node:n :}
+\ or named by no item of top but node, whose namings others counts.
+: NAME-KEPT? ( n ^plan ^VEC:vector<u32> n n -- bool )
+   {: x:n plan others:^ top:n node:n :}
    plan TREE {: state :}
    state x VARIABLE? 0= if true exit then
    state x VARIABLE-NUMBER {: k:n :}
    k 0<> if state top k TRIPLE-NAMES? if true exit then then
+   plan x NAMING-KEY {: key:n :}
+   key 0<> key others VEC:COUNT < and if others key VEC:AT @ 0= exit then
    state top NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: y:n :}
       y node <> if plan y 0 x HOLDS-VAR? if false exit then then
@@ -2212,22 +2214,32 @@ STRUCTURE leaf DERIVE addr
 \ Whether NAME-KEPT? holds of each part of the triples of g, an
 \ EXISTS-GROUP, and of those of each EXISTS-GROUP of its FILTERs that
 \ MERGES?, which ITEMS may add too.
-: NAMES-KEPT? ( ^plan n n n bool -- bool )
-   {: plan top:n node:n g:n walks:bool :}
+: NAMES-KEPT? ( ^plan ^VEC:vector<u32> n n n bool -- bool )
+   {: plan others:^ top:n node:n g:n walks:bool :}
    plan TREE {: state :}
    state g NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: x:n :}
       state x NODE-K N-FILTER = if
          state x EXISTS-GROUP {: inner:n :}
          inner 0<> if state g inner walks MERGES? else false then if
-            plan top node inner walks RECURSE 0= if false exit then
+            plan others top node inner walks RECURSE 0= if false exit then
          then
       else
-         state x [: plan top node NAME-KEPT? 0= ;] SOME-PART?
+         state x [: plan others top node NAME-KEPT? 0= ;] SOME-PART?
          if false exit then
       then
       state list NODE-B@
    repeat drop true ;
+
+\ Adds delta to counts for the namings of each item of top but node.
+: +OTHER-COUNTS ( ^plan ^VEC:vector<u32> n n n -- )
+   {: plan counts:^ top:n node:n delta:n :}
+   plan TREE {: state :}
+   state top NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: y:n :}
+      y node <> if plan counts y delta +NAME-COUNTS then
+      state list NODE-B@
+   repeat drop ;
 
 \ Whether ITEMS adds the group of FILTER node's EXISTS to top's, top the
 \ group of an EXISTS call or of one merged into it, as the header says;
@@ -2238,7 +2250,10 @@ STRUCTURE leaf DERIVE addr
    plan TREE node EXISTS-GROUP {: g:n :}
    g 0= if false exit then
    plan TREE top g walks MERGES? 0= if false exit then
-   plan top node g walks NAMES-KEPT? ;
+   plan QUERY-COUNTS KEY-COUNTS-MEMBERS @ {: others:^ :}
+   plan others top node 1 +OTHER-COUNTS
+   plan others top node g walks NAMES-KEPT? {: kept:bool :}
+   plan others top node -1 +OTHER-COUNTS  kept ;
 
 \ The index of the source whose named graph a GRAPH <iri> of a joined
 \ group makes active, else -1.

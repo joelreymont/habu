@@ -978,6 +978,25 @@ private
 : HEAVY-EMPTY-BRANCHES ( ^VEC:vector<u8> n -- )
    s" SELECT * WHERE{" 480 HEAVY-BRANCHES-AFTER ;
 
+\ Name i of ?aaa, ?aab, ... ?a9z, ?baa: three letters or digits.
+: HEAVY-VAR ( ^VEC:vector<u8> n -- ) {: q:^ i:n :}
+   s" abcdefghijklmnopqrstuvwxyz0123456789" {: abc:str :}
+   s" ?" q VEC:APPEND
+   i 936 /  i 26 / 36 mod  i 26 mod
+   rot abc STR:DATA + c@ >U8 q VEC:PUSH c!
+   swap abc STR:DATA + c@ >U8 q VEC:PUSH c!
+   abc STR:DATA + c@ >U8 q VEC:PUSH c! ;
+
+\ A UNION whose second branch nests 100 GRAPHs, each beside a triple, then a
+\ BIND of k distinct variables.
+: HEAVY-GRAPH-NEST ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT ?s WHERE { ?s <urn:p> ?o { ?s <urn:p> ?o } UNION { " q VEC:APPEND
+   q s" ?s <urn:p> ?o GRAPH <urn:g> {" 100 HEAVY-REPEAT
+   s"  ?s <urn:p> ?o " q VEC:APPEND  q s" }" 100 HEAVY-REPEAT
+   s"  } BIND (" q VEC:APPEND
+   k 0 ?do q i HEAVY-VAR  s" +" q VEC:APPEND loop
+   s" 1 AS ?z) }" q VEC:APPEND ;
+
 \ HEAVY-BRANCHES-AFTER of 460 variables, after an OPTIONAL that binds ?shown
 \ maybe and a gated OPTIONAL that meets it.
 : HEAVY-GATED-BRANCHES ( ^VEC:vector<u8> n -- )
@@ -3394,6 +3413,8 @@ private
    HEAVY-REJECTED
    s" gated branches past 1 MiB compile ungated" T-LABEL
    400 q [: HEAVY-GATED-BRANCHES ;] HEAVY-TEXT slots sql GATED-FALLBACK
+   2600 s" 100 GRAPHs deep beside a BIND" slots q sql [: HEAVY-GRAPH-NEST ;]
+   HEAVY-ACCEPTED
    46 s" listed" store q sql [: HEAVY-LISTED ;] HEAVY-FAMILY
    20 s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    151 s" last branch" store q sql [: HEAVY-LAST-BRANCH ;] HEAVY-FAMILY
