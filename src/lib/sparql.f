@@ -36,9 +36,10 @@
 \ text and last as the query does, until the second quotation returns. No
 \ view word writes or allocates: several tasks may read one parse, and a
 \ COMPILE after a walk compiles as without one. The view shows the query
-\ as PARSE leaves it: SELECT DISTINCT of plain variables may arrive as a
-\ GROUP BY of the projected names, and is absent where the query's
-\ grouping already makes its rows distinct; REDUCED is absent; !EXISTS
+\ as PARSE leaves it: SELECT DISTINCT is absent where the grouping of
+\ the query, or of the one subquery it reads alone, already makes its
+\ rows distinct, and DISTINCT of plain variables may otherwise arrive as
+\ a GROUP BY of the projected names; REDUCED is absent; !EXISTS
 \ arrives negated; paths are normalised; a subquery's ORDER BY with no
 \ LIMIT or OFFSET is absent, the subquery still grouped; SELECT * has an
 \ empty projection and its names hold the expansion; COUNT with no

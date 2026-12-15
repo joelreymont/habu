@@ -13345,7 +13345,6 @@ VIEW-INSTALL
    {: q:^ al:^ ref:str :}
    q ref al SPARQL:RESOLVE-IRI TFALSE drop ;
 
-\ What RESOLVE-IRI answers for the reference is the case's answer.
 : CASE-RESOLVES ( str str bool ^SPARQL:query ^ALLOC:allocator -- )
    {: ref:str want:str ok:bool q:^ al:^ :}
    ok if q al ref want RESOLVES exit then  q al ref UNRESOLVED ;

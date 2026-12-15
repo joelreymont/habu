@@ -309,7 +309,7 @@ private
    state start DIRECTORY-KEPT ;
 
 \ Whether a colon stands before any /, ? or #, which RFC 3986 section 4.2
-\ forbids without a scheme: RESOLVE-WRITTEN rejects it, RESOLVE-TEXT too.
+\ forbids in a reference without a scheme.
 : COLON-FIRST? ( str -- bool )
    str> {: at size:n :}
    size 0 ?do
@@ -348,11 +348,6 @@ private
       text STR:DATA i + c@ SPARQL-TERM:IRI-BYTE? 0= if false unloop exit then
    loop true ;
 
-\ IRI() of the text as COMPILE's IRI() answers it, and true; false when a
-\ byte is not an IRIREF's, a % starts no %XX, or with no scheme a colon
-\ precedes the first /, ? or # or no base is declared. al gives the split
-\ record and the resolved text's buffer; a text with a scheme is answered
-\ as given. No field of the parse is written.
 : RESOLVE-TEXT ( ^syntax str ^ALLOC:allocator -- str bool )
    {: state text:str al:^ :}
    text IRI-TEXT? text PERCENTS? and 0= if s" " false exit then
