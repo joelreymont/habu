@@ -1,0 +1,66 @@
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+  <edmx:Reference Uri="core">
+    <edmx:Include Namespace="Org.OData.Core.V1" Alias="SAP__core"/>
+  </edmx:Reference>
+  <edmx:DataServices>
+    <Schema Namespace="N" Alias="SAP__self" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+      <EntityType Name="Row">
+        <Key>
+          <PropertyRef Name="Id"/>
+        </Key>
+        <Property Name="Id" Type="Edm.String" Nullable="false"/>
+        <Property Name="Computed" Type="Edm.String">
+          <Annotation Term="Org.OData.Core.V1.Computed"/>
+        </Property>
+        <Property Name="ComputedTrue" Type="Edm.String">
+          <Annotation Term="Org.OData.Core.V1.Computed" Bool="true"/>
+        </Property>
+        <Property Name="ComputedFalse" Type="Edm.String">
+          <Annotation Term="Org.OData.Core.V1.Computed" Bool="false"/>
+        </Property>
+        <Property Name="Immutable" Type="Edm.String">
+          <Annotation Term="Org.OData.Core.V1.Immutable"/>
+        </Property>
+        <Property Name="ImmutableTrue" Type="Edm.String">
+          <Annotation Term="Org.OData.Core.V1.Immutable" Bool="true"/>
+        </Property>
+        <Property Name="ImmutableFalse" Type="Edm.String">
+          <Annotation Term="Org.OData.Core.V1.Immutable" Bool="false"/>
+        </Property>
+        <Property Name="BlockComputed" Type="Edm.String"/>
+        <Property Name="BlockComputedTrue" Type="Edm.String"/>
+        <Property Name="BlockComputedFalse" Type="Edm.String"/>
+        <Property Name="BlockImmutable" Type="Edm.String"/>
+        <Property Name="BlockImmutableTrue" Type="Edm.String"/>
+        <Property Name="BlockImmutableFalse" Type="Edm.String"/>
+        <Property Name="RecordComputed" Type="Edm.String"/>
+      </EntityType>
+      <EntityContainer Name="C">
+        <EntitySet Name="Rows" EntityType="N.Row"/>
+      </EntityContainer>
+      <Annotations Target="SAP__self.Row/BlockComputed">
+        <Annotation Term="SAP__core.Computed"/>
+      </Annotations>
+      <Annotations Target="SAP__self.Row/BlockComputedTrue">
+        <Annotation Term="SAP__core.Computed" Bool="true"/>
+      </Annotations>
+      <Annotations Target="SAP__self.Row/BlockComputedFalse">
+        <Annotation Term="SAP__core.Computed" Bool="false"/>
+      </Annotations>
+      <Annotations Target="SAP__self.Row/BlockImmutable">
+        <Annotation Term="SAP__core.Immutable"/>
+      </Annotations>
+      <Annotations Target="SAP__self.Row/BlockImmutableTrue">
+        <Annotation Term="SAP__core.Immutable" Bool="true"/>
+      </Annotations>
+      <Annotations Target="SAP__self.Row/BlockImmutableFalse">
+        <Annotation Term="SAP__core.Immutable" Bool="false"/>
+      </Annotations>
+      <Annotations Target="SAP__self.Row/RecordComputed">
+        <Annotation Term="SAP__core.Computed">
+          <Record/>
+        </Annotation>
+      </Annotations>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

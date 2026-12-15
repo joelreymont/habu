@@ -1,0 +1,19 @@
+<edmx:Edmx Version="1.0" xmlns:edmx="http://schemas.microsoft.com/ado/2007/06/edmx" xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata" xmlns:sap="http://www.sap.com/Protocols/SAPData">
+  <edmx:DataServices m:DataServiceVersion="2.0">
+    <Schema Namespace="N" xmlns="http://schemas.microsoft.com/ado/2008/09/edm">
+      <EntityType Name="Row">
+        <Key>
+          <PropertyRef Name="Id"/>
+        </Key>
+        <Property Name="Id" Type="Edm.String" Nullable="false"/>
+        <Property Name="Fixed" Type="Edm.String" sap:updatable="false"/>
+        <Property Name="Later" Type="Edm.String" sap:creatable="false"/>
+        <Property Name="Neither" Type="Edm.String" sap:creatable="false" sap:updatable="false"/>
+        <Property Name="Both" Type="Edm.String" sap:creatable="true" sap:updatable="true"/>
+      </EntityType>
+      <EntityContainer Name="C" m:IsDefaultEntityContainer="true">
+        <EntitySet Name="Rows" EntityType="N.Row"/>
+      </EntityContainer>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

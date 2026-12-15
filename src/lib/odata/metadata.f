@@ -3793,6 +3793,13 @@ CAST: >RECORD ( n -- ^t )
    PARAMETER-PROPERTY @ PROPERTY-ANNOTATIONS @
    CORE$ s" OptionalParameter" ANNOTATION-OF NULLABLE:SOME? ;
 
+\ Whether LIST holds Core's tag term NAME as true: valueless or `true`.
+: CORE-TAG? ( nullable<annotation> str -- bool )
+   {: list name:str :}
+   list CORE$ name ANNOTATION 0= if drop false exit then
+   {: v:str :}
+   v STR:LEN 0= v s" true" STR:= or ;
+
 public
 
 : METADATA ( ^ARENA:arena str -- ^metadata )
@@ -3930,6 +3937,21 @@ public
       none OF false ENDOF
       some OF RESTRICTION-REQUIRED-PATHS @ p LISTS? ENDOF
    ;MATCH ;
+
+\ Whether an update may set PROP: false when PROP's sap:updatable is false
+\ or it carries Core.Computed or Core.Immutable, else true.
+: UPDATABLE? ( ^property -- bool )
+   PROPERTY-ANNOTATIONS @ {: list :}
+   list s" updatable" s" false" SAP?
+   list s" Computed" CORE-TAG? or
+   list s" Immutable" CORE-TAG? or 0= ;
+
+\ Whether a create may set PROP: false when PROP's sap:creatable is false or
+\ it carries Core.Computed, else true.
+: CREATABLE? ( ^property -- bool )
+   PROPERTY-ANNOTATIONS @ {: list :}
+   list s" creatable" s" false" SAP?
+   list s" Computed" CORE-TAG? or 0= ;
 
 \ The operation NAME bound to TYPE, or unbound for none.
 : OPERATION ( ^metadata str nullable<entity-type> -- nullable<operation> )

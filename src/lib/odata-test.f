@@ -12,8 +12,11 @@
 \ name with types they do not derive from; a navigation of another type
 \ leading to no set; properties and navigations looked up by name; a constant
 \ annotation named like a restriction kept; a valueless term in an
-\ Annotations block kept with empty text, and one holding a Record not; a
-\ type and its set each declared twice read as one; the records of expanded
+\ Annotations block kept with empty text, and one holding a Record not; each
+\ property's CREATABLE? and UPDATABLE? over settable-v2.xml's sap:creatable
+\ and sap:updatable, and settable-v4.xml's Core.Computed and Core.Immutable,
+\ valueless, true and false, inline and in Annotations blocks under an alias,
+\ and one holding a Record; a type and its set each declared twice read as one; the records of expanded
 \ navigations given in order, or rejected with COPY-ENTITY's texts; records'
 \ key objects, read back by KEY, or rejected; V2 date-time texts written and
 \ read back, zoned ones read as UTC, and ones out of range or malformed read
@@ -546,6 +549,30 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    p COMMON$ s" Label" ODATA:PROPERTY-ANNOTATION$ TTRUE s" Id" T$=
    p COMMON$ s" ValueList" ODATA:PROPERTY-ANNOTATION$ TFALSE drop
    a ARENA:RELEASE ;
+
+\ `NAME`, then ` creatable` and ` updatable` where a write may set it.
+: SHOW-SETTABLE ( ^ODATA:property -- )
+   {: p:^ :}
+   p ODATA:PROPERTY-NAME$ ADD
+   p ODATA:CREATABLE? if s"  creatable" ADD then
+   p ODATA:UPDATABLE? if s"  updatable" ADD then NL ;
+
+\ The properties of the set Rows in the document at XML, printed against TEXT.
+: SETTABLE ( str str -- )
+   {: xml:str text:str :}
+   0 DESC-LEN !
+   ARENA:NEW {: a:^ :}
+   a xml MODEL s" Rows" SET-TYPE [: SHOW-SETTABLE ;] ODATA:EACH-PROPERTY
+   DESC$ text T$=
+   a ARENA:RELEASE ;
+
+: TEST-SETTABLE ( -- )
+   s" test/fixtures/odata/settable-v2.xml"
+   s\" Id creatable updatable\nFixed creatable\nLater updatable\nNeither\nBoth creatable updatable\n"
+   SETTABLE
+   s" test/fixtures/odata/settable-v4.xml"
+   s\" Id creatable updatable\nComputed\nComputedTrue\nComputedFalse creatable updatable\nImmutable creatable\nImmutableTrue creatable\nImmutableFalse creatable updatable\nBlockComputed\nBlockComputedTrue\nBlockComputedFalse creatable updatable\nBlockImmutable creatable\nBlockImmutableTrue creatable\nBlockImmutableFalse creatable updatable\nRecordComputed creatable updatable\n"
+   SETTABLE ;
 
 : BODY ( str -- str ) SRC READ ;
 
@@ -2214,6 +2241,7 @@ variable PARTS
    TEST-REPEATED-TYPE
    TEST-CONSTANT-RESTRICTION
    TEST-VALUELESS-TERM
+   TEST-SETTABLE
    TEST-READ-RULES
    TEST-METADATA-SITE-TEXTS
    TEST-RESOLVE-SITE-TEXTS
