@@ -439,9 +439,8 @@ with no entry and an entry with no body.
 ### Native Compiler ABI
 
 Habu-to-Habu calls use Habu's internal contract on every target: arguments and
-results occupy data-stack slots, the register pool is scratch, frames are
-16-byte aligned. No compiler consumer uses platform variadic or stack-argument
-rules; `src/compiler/native/abi.f` maps each target to its foreign convention.
+results occupy data-stack slots, frames are 16-byte aligned. No compiler
+consumer uses platform variadic or stack-argument rules.
 
 ### Syscalls And Signals
 

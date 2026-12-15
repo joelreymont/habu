@@ -156,20 +156,7 @@ require src/os/env-base.f
 -8000 constant E-COMP-FIRST
 -8999 constant E-COMP-LAST
 
-\ ARM64 routine machine-effect contracts (package NEFF): -8200..-8219, declared
-\ at this file's end.
-\ Minted for src/compiler/native-effect.f: what an emitted ARM64 routine does
-\ to the registers, flags, link register, stack pointer and control.
-
 \ The does> cut of a definition's source: -8400..-8409, declared at this file's end.
-
-\ Native ARM64 data-stack calling convention: -8480..-8499, declared at this
-\ file's end.
-\
-\ A position of a calling convention is a PLACE: a register or a data-stack
-\ slot. Rejections another authority owns keep its name: a non-canonical place
-\ list is NEFF's E-NEFF-SEQ, a register no routine may hold state in E-NEFF-GPR,
-\ an operand outside its field the assembler's.
 
 \ Native ARM64 control flow: -8500..-8519, declared at this file's end.
 
@@ -181,9 +168,6 @@ require src/os/env-base.f
 \ Native publication, continued: -8621..-8623, declared at this file's end.
 
 \ Native emission and string storage: -8635..-8639, declared at this file's end.
-
-\ The register-file description and the machine description over it:
-\ -8670..-8672, declared at this file's end.
 
 \ The shadow target's routines: -8680..-8689, declared at this file's end.
 \
@@ -768,19 +752,7 @@ generates: FAULT ( -- n )
 -6630 s" contraction is allowed but the target has no fused multiply-add" ERROR:CODE E-CBIND-CONTRACT
 -6860 s" a shared checker-model vector index or table slot is outside its declared table" ERROR:FAULT E-CMP-INDEX
 -6863 s" the frozen schema's own string pool or table is full" ERROR:FAULT E-CMP-POOL
--8200 s" a general-register set naming a register no routine can hold state in: x18 is platform-reserved, x30 is the link register and has its own field, 31 is the zero register or the stack pointer, or the bit is past the 32-register file" ERROR:CODE E-NEFF-GPR
--8201 s" a floating-register set bit past the 32-register file" ERROR:CODE E-NEFF-FPR
--8202 s" one register in two roles that exclude each other: a declared result that is also declared destroyed" ERROR:CODE E-NEFF-ROLE
--8203 s" a frame size that is negative, not a multiple of the stack alignment, or past the reach of the load and store offset field" ERROR:CODE E-NEFF-FRAME
--8204 s" a stack-pointer delta that rises above the caller's stack, is not a multiple of the stack alignment, is deeper than the declared frame, or is nonzero on a routine whose control returns" ERROR:CODE E-NEFF-SP
--8205 s" a link-register effect that cannot hold: control returns or tail-calls while x30 is declared destroyed" ERROR:CODE E-NEFF-LINK
--8206 s" results declared on a routine that never returns" ERROR:CODE E-NEFF-CONTROL
--8207 s" a trait mask holding a bit outside the vocabulary of things a routine can do" ERROR:CODE E-NEFF-TRAIT
--8208 s" a frame slot the routine cannot address: a width no load or store form carries, a negative or unaligned offset, an offset past the frame, or an offset past the reach of that width's offset field" ERROR:CODE E-NEFF-SLOT
--8209 s" an ordered register list no calling convention can have: more positions than one cell holds, a register no routine can hold state in, one register named at two positions, or bits set past the last position" ERROR:CODE E-NEFF-SEQ
--8210 s" a contract whose declared convention and whose places are two different statements: a data-stack convention naming a register, or a register convention naming a slot of the caller's data stack" ERROR:CODE E-NEFF-CONV
 -8407 s" the does> cut the engine recorded is not just past a `does> ` in the definition source: it lies outside the source, or after other bytes - the source and the pending definition disagree" ERROR:FAULT E-NFEED-CUT
--8480 s" a place read as the kind it is not: the register of a data-stack slot, or the slot index of a register" ERROR:CODE E-NEFF-KIND
 -8506 s" a branch distance that is not a whole instruction or does not fit the field its form encodes it in, or an adr or adrp distance its 21-bit field cannot hold" ERROR:CODE E-A64EMIT-REACH
 -8563 s" an instruction whose source-map offset does not lie inside the emission it belongs to, or that is not instruction aligned" ERROR:FAULT E-NPUB-OFFSET
 -8564 s" a reader asked src/compiler/native/emission.f about an emission no backend has sealed, or that CLEAR has cleared; an emission opened over a live one, or added to while none is open; a placement asked of an unplaced emission" ERROR:FAULT E-NEMIT-STATE
@@ -799,8 +771,6 @@ generates: FAULT ( -- n )
 -8622 s" the pending record is not the unpublished slot the dictionary count points at" ERROR:FAULT E-NPUB-PENDING
 -8623 s" a sealed emission for another machine than the engine publishing it runs on: the code region holds only that machine's instructions, so another's bytes are rejected before anything about the record is asked" ERROR:CODE E-NPUB-TARGET
 -8638 s" a string interned in a build's data space after DP moved back inside it: intern every string before moving DP back, or end the build there" ERROR:CODE E-INTERN-REWIND
--8670 s" a register-file description that cannot describe a machine: a file of no registers or more than one set's bit mask holds, a reserved register outside the file it is reserved from, a file whose every register is reserved so nothing is allocatable at all, a call-destroyed register that is not allocatable in the first place, or a spill slot width that is not a positive power of two" ERROR:CODE E-NREGFILE
--8671 s" a machine description that cannot describe a machine: a link register set holding more than one register, a link register or a stack pointer that is not a register of the general file or that the file says is allocatable, a stack alignment that is not a positive power of two, a frame bound that is negative or not a multiple of that alignment, or a negative offset-field reach" ERROR:CODE E-NMACH
 -8680 s" a shadow opened over an open one or natively with no address rewriter installed, or its binding, a count or a source function asked of none" ERROR:CODE E-NSHADOW-STATE
 -8681 s" a patched record the shadow does not hold, a taken emission whose bytes or entries are not as stated, or a `does>` clause function the taken emission does not have or that starts where the definer enters" ERROR:CODE E-NSHADOW-ENTRY
 -8682 s" an emission taken for another machine than the one the shadow's binding names" ERROR:CODE E-NSHADOW-TARGET

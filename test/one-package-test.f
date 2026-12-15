@@ -353,10 +353,7 @@ private
    s" src/compiler/native/definition.f" s" habu-name-the-pkgs-29ed26cb" each execute
    s" src/compiler/native/dict.f" s" habu-name-the-pkgs-29ed26cb" each execute
    s" src/compiler/native/emission.f" s" habu-name-the-pkgs-29ed26cb" each execute
-   s" src/compiler/native/frame.f" s" habu-name-the-pkgs-29ed26cb" each execute
-   s" src/compiler/native/machine.f" s" habu-name-the-pkgs-29ed26cb" each execute
    s" src/compiler/native/publish.f" s" habu-name-the-pkgs-29ed26cb" each execute
-   s" src/compiler/native/regfile.f" s" habu-name-the-pkgs-29ed26cb" each execute
    s" src/compiler/native/shadow.f" s" habu-name-the-pkgs-29ed26cb" each execute
    s" src/arch/x86-64/asm.f" s" habu-name-the-pkgs-288c8270" each execute
    s" src/arch/x86-64/boot.f" s" habu-name-the-pkgs-288c8270" each execute
@@ -378,7 +375,6 @@ private
    s" src/arch/arm64/boot.f" s" habu-name-the-pkgs-6291fba7" each execute
    s" src/arch/arm64/disasm.f" s" habu-name-the-pkgs-6291fba7" each execute
    s" src/arch/arm64/icode.f" s" habu-name-the-pkgs-6291fba7" each execute
-   s" src/arch/arm64/machine.f" s" habu-name-the-pkgs-6291fba7" each execute
    s" src/arch/arm64/mnem.f" s" habu-name-the-pkgs-6291fba7" each execute
    s" src/arch/arm64/target.f" s" habu-name-the-pkgs-6291fba7" each execute
    s" src/arch/wasm/code.f" s" habu-name-the-pkgs-a005a4f8" each execute
@@ -391,7 +387,6 @@ private
    s" src/compiler/binding.f" s" habu-name-the-pkgs-54063011" each execute
    s" src/compiler/digest.f" s" habu-name-the-pkgs-54063011" each execute
    s" src/compiler/fixed-body.f" s" habu-name-the-pkgs-54063011" each execute
-   s" src/compiler/native-effect.f" s" habu-name-the-pkgs-54063011" each execute
    s" src/compiler/numeric-policy.f" s" habu-name-the-pkgs-54063011" each execute
    s" src/compiler/target.f" s" habu-name-the-pkgs-54063011" each execute
    s" src/compiler/workspace.f" s" habu-name-the-pkgs-54063011" each execute
