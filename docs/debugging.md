@@ -434,3 +434,9 @@ single-stepping it under gdb), never from its sampled share of
 instruction after a load that misses cache, so a word that misses looks
 dearer than it is. SYM-FIND-IN sampled as 285 instructions a call and counts
 71.8 when stepped; its samples sat just after its bucket load.
+
+The two engines run from trees whose paths have the same length: every path
+a load handles grows with its tree's, and the Zen load counts about 0.5M more
+instructions per byte. Two byte-identical engines in `jb-t0pool-base` and
+`jb-t0pool` differed by 2.38M; built where the names were equally long, by
+noise alone.
