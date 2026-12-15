@@ -27,6 +27,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/test/stderr.f
 require src/lib/pg.f
+require src/lib/pg-pool.f
 require src/lib/pg-parameter.f
 require src/lib/pg-rows.f
 require src/lib/adt/result.f
@@ -120,15 +121,18 @@ CONNECTIONS TYPED-BUFFER HELD-CONNS PG:connection
    0 SCRIPT-ARGV$ ;
 
 
-: OPEN-AT ( str -- PG:connection )
-   s" " CONNECT MATCH PG:connect-result
+\ The quotation's connection, made again after each 53300 as a pool's
+\ borrow is: the server's room is every client's, so others' load delays a
+\ case and never fails it.
+: OPEN-WAITING ( [ -- PG:connect-result ] -- PG:connection )
+   CONNECT-WAITING MATCH PG:connect-result
       connected OF ENDOF
       rejected OF type cr E-CONNECT throw ENDOF
    ;MATCH ;
 
 
 : OPEN ( -- PG:connection )
-   CONNINFO$ OPEN-AT ;
+   [: CONNINFO$ s" " CONNECT ;] OPEN-WAITING ;
 
 
 : OUTCOME-TAG ( PG:result -- PG:result n )
@@ -232,7 +236,7 @@ CONNECTIONS TYPED-BUFFER HELD-CONNS PG:connection
    SB-RESET CONNINFO$ SB-APPEND
    s"  options='-c work_mem=7MB -c client_connection_check_interval=5s'"
    SB-APPEND
-   SB$ OPEN-AT {: c :}
+   [: SB$ s" " CONNECT ;] OPEN-WAITING {: c :}
    c s" show work_mem" [: 0 >ROW 0 >COL TEXT$ s" 7MB" T$= ;] WITH-RESULT
    c s" show client_connection_check_interval"
    [: 0 >ROW 0 >COL TEXT$ s" 1s" T$= ;] WITH-RESULT
@@ -244,7 +248,7 @@ CONNECTIONS TYPED-BUFFER HELD-CONNS PG:connection
 : MISSING-DB ( str -- PG:connect-result )
    {: name:str :}
    SB-RESET CONNINFO$ SB-APPEND s"  dbname=" SB-APPEND name SB-APPEND
-   SB$ s" " CONNECT ;
+   [: SB$ s" " CONNECT ;] CONNECT-WAITING ;
 
 : REJECTED$ ( PG:connect-result -- str )
    MATCH PG:connect-result
@@ -377,19 +381,25 @@ TYPED-VARIABLE HELD-ID n
 \ there may wait: a waiting call would keep that task from releasing the lock.
 : AWAIT-READY ( fd n -- ) [: 2dup READY? ;] TEST-WAIT:POLL 2drop ;
 
-: POLL-CONNECTED ( PG:connection -- PG:connection ) {: c :}
+: POLL-RESULT ( PG:connection -- PG:connect-result ) {: c :}
    begin
       c POLL-ONCE MATCH PG:progress
          waiting OF AWAIT-READY ENDOF
-         connected OF exit ENDOF
-         rejected OF drop E-CONNECT throw ENDOF
+         connected OF PG-CONNECT--RESULT:CONNECTED exit ENDOF
+         rejected OF PG-CONNECT--RESULT:REJECTED exit ENDOF
          completed OF CLEAR E-CONNECT throw ENDOF
       ;MATCH
       TASK:PAUSE
    again ;
 
+: POLL-CONNECTED ( PG:connection -- PG:connection )
+   POLL-RESULT MATCH PG:connect-result
+      connected OF ENDOF
+      rejected OF drop E-CONNECT throw ENDOF
+   ;MATCH ;
+
 : OPEN-POLL ( -- PG:connection )
-   CONNINFO$ s" " CONNECT-START POLL-CONNECTED ;
+   [: CONNINFO$ s" " CONNECT-START POLL-RESULT ;] OPEN-WAITING ;
 
 : RESULT-POLL ( PG:connection -- PG:result ) {: c :}
    begin
@@ -1759,14 +1769,20 @@ TASK:MIN-STACK TASK:TASK EXIT-WORKER
    ;MATCH
    0 TASK:RETURN ;
 
-: EXIT-SEND ( -- )
-   CONNINFO$ s" " CONNECT-START 0 EXIT-CONN !
-   0 EXIT-CONN @ PG:AWAIT MATCH PG:progress
-      connected OF drop ENDOF
-      rejected OF drop E-CONNECT throw ENDOF
+: AWAIT-RESULT ( PG:connection -- PG:connect-result )
+   PG:AWAIT MATCH PG:progress
+      connected OF PG-CONNECT--RESULT:CONNECTED ENDOF
+      rejected OF PG-CONNECT--RESULT:REJECTED ENDOF
       waiting OF 2drop E-CONNECT throw ENDOF
       completed OF CLEAR E-CONNECT throw ENDOF
-   ;MATCH
+   ;MATCH ;
+
+: EXIT-ATTEMPT ( -- PG:connect-result )
+   CONNINFO$ s" " CONNECT-START 0 EXIT-CONN !
+   0 EXIT-CONN @ AWAIT-RESULT ;
+
+: EXIT-SEND ( -- )
+   [: EXIT-ATTEMPT ;] OPEN-WAITING drop
    0 EXIT-CONN @ s" select pg_backend_pid()"
    [: 0 >ROW 0 >COL INT EXIT-BACKEND atomic! ;] WITH-RESULT
    0 EXIT-CONN @ s" update pqtcancel set value=1 where id=1" SEND
@@ -3182,11 +3198,11 @@ PW-RIGHT!
    c PW-ROLE!
    c CREATE-ROLE
    s" a password argument signs in to a role that needs one" T-LABEL
-   PW-CONNINFO$ PW-RIGHT$ CONNECT SIGNED-IN? TTRUE
+   [: PW-CONNINFO$ PW-RIGHT$ CONNECT ;] CONNECT-WAITING SIGNED-IN? TTRUE
    s" a password argument overrides the one the conninfo holds" T-LABEL
-   PW-HELD$ PW-RIGHT$ CONNECT SIGNED-IN? TTRUE
+   [: PW-HELD$ PW-RIGHT$ CONNECT ;] CONNECT-WAITING SIGNED-IN? TTRUE
    s" a wrong password argument is rejected and its text omits it" T-LABEL
-   PW-CONNINFO$ PW-WRONG$ CONNECT REJECTED$
+   [: PW-CONNINFO$ PW-WRONG$ CONNECT ;] CONNECT-WAITING REJECTED$
    PW-WRONG$ STR:CONTAINS? TFALSE
    PW-ROLE @ VEC:DELETE
    c ;
@@ -3616,6 +3632,60 @@ PW-RIGHT!
    REUSE-CASES ;
 
 
+\ A role's CONNECTION LIMIT answers 53300 for that role alone, so the case
+\ makes a full room without filling the server every client shares.
+TYPED-VARIABLE ROOM-INFO ^VEC:vector<u8>  \ conninfo of the case's role
+variable ROOM-REFUSED                     \ rejections the role's opens met
+variable ROOM-PID                         \ backend of the waiter's open
+TASK:MIN-STACK TASK:TASK ROOM-WAITER
+
+: ROOM-INFO! ( PG:connection -- ) {: c :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: role:^ :}
+   c s" select current_database() || '_room'"
+   [: 0 >ROW 0 >COL TEXT$ role VEC:APPEND ;] WITH-RESULT
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: sql:^ :}
+   s" create role " sql VEC:APPEND
+   role VEC:BYTES sql VEC:APPEND
+   s"  login connection limit 1" sql VEC:APPEND
+   c sql VEC:BYTES EXEC-OK
+   sql VEC:DELETE
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   CONNINFO$ v VEC:APPEND
+   s"  user=" v VEC:APPEND
+   role VEC:BYTES v VEC:APPEND
+   role VEC:DELETE
+   v ROOM-INFO ! ;
+
+: ROOM-CONNECT ( -- PG:connect-result )
+   ROOM-INFO @ VEC:BYTES s" " CONNECT MATCH PG:connect-result
+      connected OF PG-CONNECT--RESULT:CONNECTED ENDOF
+      rejected OF 1 ROOM-REFUSED atomic-add drop PG-CONNECT--RESULT:REJECTED ENDOF
+   ;MATCH ;
+
+: ROOM-OPEN ( -- )
+   [: ROOM-CONNECT ;] OPEN-WAITING {: c :}
+   c BACKEND ROOM-PID !
+   c PG:CLOSE
+   0 TASK:RETURN ;
+
+: ROOM-CASES ( -- )
+   s" an open waits through a 53300 and opens once its holder closes" T-LABEL
+   OPEN {: c :}
+   c ROOM-INFO!
+   c PG:CLOSE
+   [: ROOM-CONNECT ;] OPEN-WAITING {: holder :}
+   0 ROOM-REFUSED !  0 ROOM-PID !
+   ['] ROOM-OPEN ROOM-WAITER TASK:ACTIVATE
+   [: ROOM-REFUSED @ 0 > ;] TEST-WAIT:POLL
+   holder PG:CLOSE
+   ROOM-WAITER TASK:JOIN MATCH result
+      ok OF 0 T= ENDOF
+      err OF throw ENDOF
+   ;MATCH
+   ROOM-PID @ 0 > TTRUE
+   ROOM-INFO @ VEC:DELETE ;
+
+
 \ The EXCHANGE table is spec/PgTable.tla whole, so the table
 \ spec/PgFollows.tla ties to the model spec/Pg.tla is the code's; DRAIN-PIPE
 \ is spec/PgPipeTable.tla, which spec/PgPipeFollows.tla ties to PgPipe.tla.
@@ -3633,7 +3703,7 @@ PW-RIGHT!
    TABLE-CASES
    PROGRESS-CASES
    RESULT-CAPACITY-CASES
-   CONNECT-CASES OPTIONS-CASES
+   CONNECT-CASES OPTIONS-CASES ROOM-CASES
    REJECTION-TEXT-CASES EARLY-REJECTION-CASES MALFORMED-CASES
    CONNECT-TEXT-CASES CAPACITY-CASES GROWTH-CASES IDENTITY-CASES
    PREPARED-USE-CASES PREPARED-REJECT-CASES PREPARED-SWEEP-CASES

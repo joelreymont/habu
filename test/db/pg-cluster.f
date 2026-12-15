@@ -34,6 +34,7 @@ require src/lib/spawn.f
 require src/lib/signal.f
 require src/lib/engine-candidate.f
 require src/lib/pg.f
+require src/lib/pg-pool.f
 require src/lib/pg-rows.f
 
 package PG-CLUSTER
@@ -77,8 +78,10 @@ TYPED-VARIABLE CONN PG:connection
    s" pg-cluster: " type what type s"  threw " type code FMT:.INT cr ;
 
 
+\ Waits for room as a pool's borrow does.
 : CONNECT ( -- )
-   s" service=habu-test" s" " PG:CONNECT MATCH PG:connect-result
+   [: s" service=habu-test" s" " PG:CONNECT ;] PG:CONNECT-WAITING
+   MATCH PG:connect-result
       connected OF CONN ! ENDOF
       rejected OF
          type cr
@@ -263,10 +266,12 @@ ENUM drop-end dropped left stopped ;ENUM
    CASE-N 1- CASE$ dup RUN-FILE ;
 
 \ A signal caught after the last capture's poll is answered once the end has run.
+\ The stops are caught once connected: a stop while CONNECT waits for room,
+\ with no database made, ends the run at once.
 : MAIN ( -- )
-   CATCH-STOPS
    ENGINE!
    CONNECT
+   CATCH-STOPS
    MARK
    [: MAKE CASES ;] [: END DIE-IF-ASKED ;] finally {: what:str passed:bool :}
    passed if exit then

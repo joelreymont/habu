@@ -15,6 +15,7 @@ require src/lib/adt/option.f
 require src/lib/fs.f
 require src/lib/json.f
 require src/lib/pg.f
+require src/lib/pg-pool.f
 require src/lib/pg-parameter.f
 require src/lib/sparql.f
 require src/lib/sparql/store.f
@@ -47,7 +48,7 @@ TYPED-VARIABLE COMPILE-OK bool
    ;MATCH swap ;
 
 : CONNECT ( -- )
-   0 SCRIPT-ARGV$ s" " PG:CONNECT MATCH PG:connect-result
+   [: 0 SCRIPT-ARGV$ s" " PG:CONNECT ;] PG:CONNECT-WAITING MATCH PG:connect-result
       connected OF ENDOF
       rejected OF type cr PG:E-CONNECT throw ENDOF
    ;MATCH CONN ! ;

@@ -69,14 +69,15 @@ TASK:MIN-STACK TASK:TASK LONE-SLEEPER
 TASK:MIN-STACK TASK:TASK SETTING-UP
 
 
-\ A connection outside any pool, of the conninfo given.
-: CLIENT ( str -- PG:connection )
-   s" " CONNECT MATCH PG:connect-result
+\ A connection outside any pool, the quotation's, which waits for room as a
+\ pool's borrow does.
+: CLIENT ( [ -- PG:connect-result ] -- PG:connection )
+   CONNECT-WAITING MATCH PG:connect-result
       connected OF ENDOF
       rejected OF type cr E-CONNECT throw ENDOF
    ;MATCH ;
 
-: SUPER ( -- PG:connection ) 0 SCRIPT-ARGV$ CLIENT ;
+: SUPER ( -- PG:connection ) [: 0 SCRIPT-ARGV$ s" " CONNECT ;] CLIENT ;
 
 : SQL ( PG:connection str -- ) [: ;] WITH-RESULT ;
 
@@ -667,7 +668,7 @@ TASK:MIN-STACK TASK:TASK CROWDED-NEXT
 \ The client holding the role's one connection.
 : CROWD ( str -- PG:connection )
    ROLE-INFO FULL-INFO !
-   FULL-INFO @ VEC:BYTES CLIENT ;
+   [: FULL-INFO @ VEC:BYTES s" " CONNECT ;] CLIENT ;
 
 : UNCROWD ( -- )
    CASE-POOL @ POOL-CLOSE

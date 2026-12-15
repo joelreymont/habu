@@ -24,6 +24,7 @@ require src/lib/vector.f
 require src/lib/reason.f
 require src/lib/test-fsm.f
 require src/lib/pg.f
+require src/lib/pg-pool.f
 require src/lib/pg-rows.f
 require src/lib/adt/result.f
 require src/lib/pool.f
@@ -64,8 +65,9 @@ TYPED-VARIABLE CONN PG:connection
    0 SCRIPT-ARGV$ ;
 
 
-: OPEN ( str -- PG:connection )
-   s" " PG:CONNECT MATCH PG:connect-result
+\ Waits for room as a pool's borrow does.
+: OPEN ( -- PG:connection )
+   [: CONNINFO$ s" " PG:CONNECT ;] PG:CONNECT-WAITING MATCH PG:connect-result
       connected OF ENDOF
       rejected OF drop PG:E-CONNECT throw ENDOF
    ;MATCH ;
@@ -246,8 +248,8 @@ TYPED-VARIABLE LOST-C PG:connection
 
 
 : OPEN-AB ( -- )
-   CONNINFO$ OPEN LOST-A !
-   CONNINFO$ OPEN LOST-B ! ;
+   OPEN LOST-A !
+   OPEN LOST-B ! ;
 
 : CLOSE-LOST ( -- )
    LOST-A @ PG:LIVE? if LOST-A @ PG:CLOSE then
@@ -335,7 +337,7 @@ TYPED-VARIABLE LOST-C PG:connection
 \ B's end of A is sent first, since a later send empties A's rejection text, and
 \ waits on C's lock until A's rejection has answered; AWAIT starts no operation.
 : C-LOCKS ( -- )
-   CONNINFO$ OPEN LOST-C !
+   OPEN LOST-C !
    LOST-C @ PG:PARAMS
    LOST-C @ s" select pg_advisory_lock(7)" [: ;] PG:WITH-RESULT ;
 
@@ -584,7 +586,7 @@ TASK:MIN-STACK TASK:TASK SIDE-B
 
 
 : SIDE ( n -- ) {: k:n :}
-   CONNINFO$ OPEN k SIDE-CONN !
+   OPEN k SIDE-CONN !
    k 0<> if [: ARRIVED atomic@ 1 >= ;] TEST-WAIT:POLL then
    k SIDE-CONN @ k 1 + ID-OF k 1 + = if 1 else 0 then k SIDE-READ !
    k 0= if
@@ -795,7 +797,7 @@ variable PIECE-AT                 \ the bytes a sending body has answered
 
 : LATE-COPY-CASES ( -- )
    s" a copy whose rows are ready past its bound ends at the bound" T-LABEL
-   CONNINFO$ OPEN {: c :}
+   OPEN {: c :}
    c s" select pg_backend_pid()" PG:ONE-INT {: pid:n :}
    c COPY-BOUND-MS >MS PG:DEADLINE!
    [: c LATE-ROW$ [: pid OUTLAST-BOUND ;] PG:WITH-COPY-OUT ;]
@@ -855,7 +857,7 @@ variable HALT-ASKED               \ the pieces the halting body was asked for
 
 
 : HALT-COPY ( -- )
-   CONNINFO$ OPEN 0 HALT-CONN !
+   OPEN 0 HALT-CONN !
    0 HALT-CONN @ s" copy copy_halt from stdin (format csv)"
    [: HALTING-PIECE ;] PG:WITH-COPY-IN
    0 TASK:RETURN ;
@@ -1203,7 +1205,7 @@ variable LEN-STEP                 \ the pieces LEN-PIECE has answered
 
 
 : SESSION ( -- )
-   CONNINFO$ OPEN CONN !
+   OPEN CONN !
    SEED
    PAGE-CASES
    REJECTION-CASES

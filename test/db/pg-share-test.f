@@ -26,6 +26,7 @@ require src/lib/test/assert.f
 require src/lib/test/wait.f
 require src/lib/time.f
 require src/lib/pg.f
+require src/lib/pg-pool.f
 require src/lib/pg-rows.f
 
 package PG-SHARE-TEST
@@ -51,8 +52,10 @@ NAME-CAP BUFFER: NAME           variable NAME-U
 : NAME$ ( -- str )  NAME NAME-U @ >str ;
 
 
+\ This connect and the cases' wait for room as a pool's borrow does.
 : CONNECT ( -- )
-   s" service=habu-test" s" " PG:CONNECT MATCH PG:connect-result
+   [: s" service=habu-test" s" " PG:CONNECT ;] PG:CONNECT-WAITING
+   MATCH PG:connect-result
       connected OF CONN ! ENDOF
       rejected OF
          type cr
@@ -89,11 +92,12 @@ TEXT-CAP BUFFER: TEXT           variable TEXT-U
 
 : HOLD-TEXT ( -- str )
    TEXT-U BUF-RESET
-   s\" require src/lib/pg.f\nrequire src/lib/pg-rows.f\npackage PG-SHARE-HOLD\n" TEXT+
+   s\" require src/lib/pg.f\nrequire src/lib/pg-pool.f\nrequire src/lib/pg-rows.f\npackage PG-SHARE-HOLD\n" TEXT+
    s\" TYPED-VARIABLE CONN PG:connection\nTYPED-VARIABLE WAITER PG:connection\n" TEXT+
-   s\" : OPEN ( str -- PG:connection )\n   s\" \" PG:CONNECT MATCH PG:connect-result\n" TEXT+
+   s\" : OPEN ( [ -- PG:connect-result ] -- PG:connection )\n   PG:CONNECT-WAITING MATCH PG:connect-result\n" TEXT+
    s\"       connected OF ENDOF\n      rejected OF drop PG:E-CONNECT throw ENDOF\n   ;MATCH ;\n" TEXT+
-   s\" : MAIN ( -- )\n   0 SCRIPT-ARGV$ OPEN CONN !\n   s\" service=habu-test\" OPEN WAITER !\n" TEXT+
+   s\" : MAIN ( -- )\n   [: 0 SCRIPT-ARGV$ s\" \" PG:CONNECT ;] OPEN CONN !\n" TEXT+
+   s\"    [: s\" service=habu-test\" s\" \" PG:CONNECT ;] OPEN WAITER !\n" TEXT+
    s" CONN" TAG+
    s" WAITER" TAG+
    s\"    CONN @ PG:PARAMS\n" TEXT+
@@ -107,9 +111,10 @@ TEXT-CAP BUFFER: TEXT           variable TEXT-U
 \ prefix with pg_share_<KEY>, which B-LEFT counts.
 : PASS-TEXT ( -- str )
    TEXT-U BUF-RESET
-   s\" require src/lib/pg.f\nrequire src/lib/pg-rows.f\npackage PG-SHARE-PASS\n" TEXT+
+   s\" require src/lib/pg.f\nrequire src/lib/pg-pool.f\nrequire src/lib/pg-rows.f\npackage PG-SHARE-PASS\n" TEXT+
    s\" TYPED-VARIABLE CONN PG:connection\n" TEXT+
-   s\" : MAIN ( -- )\n   0 SCRIPT-ARGV$ s\" \" PG:CONNECT MATCH PG:connect-result\n" TEXT+
+   s\" : MAIN ( -- )\n   [: 0 SCRIPT-ARGV$ s\" \" PG:CONNECT ;] PG:CONNECT-WAITING\n" TEXT+
+   s\"    MATCH PG:connect-result\n" TEXT+
    s\"       connected OF CONN ! ENDOF\n      rejected OF drop PG:E-CONNECT throw ENDOF\n" TEXT+
    s\"    ;MATCH\n   CONN @ PG:PARAMS\n   CONN @ s\" do $$ begin " TEXT+
    s" execute format('comment on database %I is %L', current_database(), 'pg_share_" TEXT+
