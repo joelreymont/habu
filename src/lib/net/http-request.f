@@ -2,11 +2,12 @@
 \ record. Every span the parser records addresses the record's own input buffer
 \ and lives until the connection's next request starts.
 \ The head is read before the handler runs; the body when the handler first
-\ asks for it (BODY$), else after the handler, before its answer. Limits are
-\ answered, not thrown: a head past HEAD-CAP is 431, a body past the route or
-\ server cap is 413, a transfer coding other than chunked is 501, and anything
-\ the grammar rejects is 400; a body read after the handler that does not
-\ complete has the handler's answer, which closes.
+\ asks for it (BODY$), else after the handler and before its answer, or, when
+\ the head declares a length past the cap, before the 413 and with no handler.
+\ Limits are answered, not thrown: a head past HEAD-CAP is 431, a body past the
+\ route or server cap is 413, a transfer coding other than chunked is 501, and
+\ anything the grammar rejects is 400; a body read after the handler or before
+\ a 413 that does not complete has that answer, which closes.
 \ DEADLINES. HTTP's START deadline bounds each head; a configured body timeout
 \ starts as the body's read begins, otherwise that same deadline also bounds
 \ the body. Before its deadline a fill reads what the socket holds, serving a
@@ -894,8 +895,8 @@ private
 
 \ The body framing the head declares, rejected from the headers alone before
 \ any handler runs (RFC 9112 6.3): both framings at once or a malformed length
-\ is 400, a coding other than chunked 501, a length over the cap 413.
-: CHECK-BODY ( ^conn n -- parse-result ) {: rec:^conn cap:n :}
+\ is 400, a coding other than chunked 501.
+: CHECK-BODY ( ^conn -- parse-result ) {: rec:^conn :}
    rec s" transfer-encoding" HEADER$ nip {: coded:bool :}
    rec CONTENT-LENGTH {: declared:n :}
    coded declared -1 <> and if BAD exit then
@@ -904,7 +905,12 @@ private
       OK exit
    then
    declared -2 = if BAD exit then
-   declared cap > if TOO-MUCH-BODY exit then
+   OK ;
+
+
+\ A length the head declares past the cap is 413; a chunked head declares none.
+: CHECK-LENGTH ( ^conn n -- parse-result ) {: rec:^conn cap:n :}
+   rec CONTENT-LENGTH cap > if TOO-MUCH-BODY exit then
    OK ;
 
 
@@ -956,8 +962,8 @@ private
 E-HTTP-BODY-READ constant E-BODY-READ
 
 
-\ What the body read needs once the handler asks: the request's deadline and
-\ the selected route's cap.
+\ What a body read needs, the handler's or the server's drain: the request's
+\ deadline and the selected route's cap.
 : BODY-AWAIT ( ^conn n n -- ) {: rec:^conn deadline:n cap:n :}
    deadline rec CONN-REQUEST-DEADLINE !
    cap rec CONN-BODY-BOUND !

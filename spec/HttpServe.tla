@@ -562,12 +562,12 @@ TakeWake(c) ==
 
 (* Where an answer sends a connection: keep-open waits for the next        *)
 (* request; answered lingers, then closes. An answer that reads STOPPING?  *)
-(* true is never keep-open (ANSWER, src/lib/net/http.f:538).               *)
+(* true is never keep-open (ANSWER, src/lib/net/http.f:541).               *)
 Answered == IF run = "stopping" THEN {"lingering"} ELSE {"idle", "lingering"}
 
 (* Bytes begin a request, complete the one being read, or complete the     *)
 (* body being drained, whose answer then goes (DRAIN-READ,                 *)
-(* src/lib/net/http.f:496; ANSWER at :536-539).                            *)
+(* src/lib/net/http.f:499; ANSWER at :539-542).                            *)
 Bytes(c) ==
     /\ Serving(c, Reads)
     /\ wstep[c] \in {"parked", "linger"}
@@ -595,14 +595,17 @@ WaitThrows(c) ==
     /\ End(c)
 
 (* The handler returns: its answer goes, or first the body it left unread  *)
-(* is drained (DRAIN, src/lib/net/http.f:523, called at :536).             *)
+(* is drained (DRAIN, src/lib/net/http.f:526, called at :539). A head the  *)
+(* server rejects is a handler that returns at once: a declared length     *)
+(* past the cap is drained before its 413 (SERVE-ONE-RUN, :590), then the  *)
+(* connection closes (REJECT, :470), an end Bytes and DrainEnds allow.     *)
 Returns(c) ==
     /\ Serving(c, {"handling"})
     /\ \E s \in Answered \cup {"draining"} : Moves(c, s)
 
 (* A drain that ends short of the whole body, at its deadline, a peer's    *)
 (* close, a body past the cap or a throw in its read or its wait, sends    *)
-(* the answer, which closes (DRAIN-CAUGHT, src/lib/net/http.f:514; :539).  *)
+(* the answer, which closes (DRAIN-CAUGHT, src/lib/net/http.f:517; :542).  *)
 (* One whose send fails ends the body as Deadline or PeerCloses does.      *)
 DrainEnds(c) ==
     /\ Serving(c, {"draining"})

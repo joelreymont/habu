@@ -102,6 +102,13 @@ package HTTP
       none OF 0 ENDOF
       some OF BODY-U@ ENDOF
    ;MATCH ;
+\ Bytes of its body read so far, those stored or those a drain dropped; 0 while
+\ it is one of the first n connections accepted since START.
+: HTTP-TEST:BODY-GOT ( n -- n ) {: first:n :}
+   LIVE @ MATCH nullable
+      none OF 0 ENDOF
+      some OF dup CONN-NUMBER @ first >= if BODY-GOT else drop 0 then ENDOF
+   ;MATCH ;
 \ Bytes the connection has read into its input since it began.
 : HTTP-TEST:HEAD-TAKEN ( -- n )
    LIVE @ MATCH nullable
@@ -938,6 +945,7 @@ variable CAPPED-TAKEN
    s" POST" s" /api/empty" 0 [: ECHO ;] HTTP:ROUTE-CAPPED
    s" POST" s" /api/admit" [: ADMIT ;] HTTP:ROUTE
    s" POST" s" /api/refuse" [: REFUSE ;] HTTP:ROUTE
+   s" POST" s" /api/refuse-tiny" 3 [: REFUSE ;] HTTP:ROUTE-CAPPED
    s" GET" s" /api/cookie" [: COOKIE ;] HTTP:ROUTE
    s" POST" s" /api/swallow" 3 [: SWALLOW ;] HTTP:ROUTE-CAPPED
    s" POST" s" /api/body-probe" [: BODY-PROBE ;] HTTP:ROUTE
@@ -1174,6 +1182,16 @@ variable CAPPED-TAKEN
 
 : RAW-ONE ( str -- )
    REQ-RESET REQ+ REQ$ RAW-EXCHANGE ;
+
+
+\ Bytes sent, then the sending side shut: a body they declare and do not hold
+\ ends at that close, so a drain of it ends short and the answer goes.
+: RAW-SHUT ( str -- ) {: bytes:str :}
+   RAW-OPEN {: conn:TCP4:connection :}
+   conn bytes RAW-SEND
+   conn TCP4:SENDING TCP4:SHUTDOWN DROP-TCP-STATUS
+   conn RAW-DRAIN
+   conn TCP4:CLOSE DROP-TCP-STATUS ;
 
 
 $32 constant SPLIT-MS             \ long enough for the server to read the first write
@@ -2331,7 +2349,7 @@ variable V6-TARGET
 
 
 : BIG-BODY-CASE ( -- )
-   s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nContent-Length: 4000000\r\n\r\n" RAW-ONE
+   s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nContent-Length: 4000000\r\n\r\n" RAW-SHUT
    s" HTTP/1.1 413" BEGINS? TTRUE
    s" body_too_large: " HAS? TTRUE
    s" body-too-large" TRANSCRIBE ;
@@ -2344,7 +2362,7 @@ variable V6-TARGET
    s" GET /api/items/" REQ+
    FILL-BYTE 257 REQ-FILL
    s\"  HTTP/1.1\r\nHost: x\r\nContent-Length: 1048577\r\nConnection: close\r\n\r\n" REQ+
-   REQ$ RAW-EXCHANGE
+   REQ$ RAW-SHUT
    s" HTTP/1.1 413" BEGINS? TTRUE
    s" body_too_large: " HAS? TTRUE ;
 
@@ -2375,7 +2393,7 @@ variable V6-TARGET
 : LARGE-CONTENT-CASE ( -- )
    0 LARGE-SPAN @ SPAN:$ s" /api/large-echo" POST-JSON 200 T=
    RES$ s"  " T$=
-   s\" POST /api/large-echo HTTP/1.1\r\nHost: x\r\nContent-Length: 2097154\r\n\r\n" RAW-ONE
+   s\" POST /api/large-echo HTTP/1.1\r\nHost: x\r\nContent-Length: 2097154\r\n\r\n" RAW-SHUT
    s" HTTP/1.1 413" BEGINS? TTRUE
    s" body_too_large: " HAS? TTRUE
    [: 0 OLD-REQUEST @ HTTP:BODY$ drop ;] HTTP:E-HANDLE TTHROWSQ
@@ -2501,25 +2519,6 @@ variable V6-TARGET
    ;MATCH ;
 
 
-\ One byte over the body limit is the request reader's own rejection, from the
-\ head: 413 at once, with Connection: close, before any handler runs and with
-\ no wait for the body, and the server takes the next request on a new
-\ connection.
-: OVER-BODY-CASE ( -- )
-   HTTP-TEST:UNMARK
-   RAW-OPEN {: conn:TCP4:connection :}
-   conn s\" POST /api/refuse HTTP/1.1\r\nHost: x\r\nContent-Length: 1048577\r\n\r\n" RAW-SEND
-   conn S\" )\n" RAW-COLLECT TTRUE
-   s" HTTP/1.1 413" BEGINS? TTRUE
-   s" body_too_large: " HAS? TTRUE
-   s" Connection: close" HAS? TTRUE
-   conn CLOSED-WITHIN? TTRUE
-   conn TCP4:CLOSE DROP-TCP-STATUS
-   HTTP-TEST:REFUSED? TFALSE
-   s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
-   s" HTTP/1.1 200 OK" BEGINS? TTRUE ;
-
-
 \ Whether the server has written to the connection or closed it.
 : ANSWERED? ( TCP4:connection -- bool )
    TCP4:READABLE?
@@ -2528,6 +2527,61 @@ variable V6-TARGET
       idle OF false ENDOF
       failed OF drop true ENDOF
    ;MATCH ;
+
+
+\ True once the server has answered, or has read n bytes of the body of a
+\ connection accepted after the first m; the record is read only while no
+\ answer has ended it.
+: BODY-READ? ( TCP4:connection n n -- bool )
+   {: conn:TCP4:connection n:n first:n :}
+   conn ANSWERED? if true exit then
+   first HTTP-TEST:BODY-GOT n >= ;
+
+
+\ A head that declares a length past the route's cap, and the first 3 of its 6
+\ bytes: once they are read, nothing is answered and none is stored.
+: OVER-BODY-HALF ( -- TCP4:connection )
+   HTTP-TEST:UNMARK
+   HTTP-TEST:TAKEN {: first:n :}
+   RAW-OPEN {: conn:TCP4:connection :}
+   conn s\" POST /api/refuse-tiny HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nabc" RAW-SEND
+   conn first [: 2dup 3 swap BODY-READ? ;] TEST-WAIT:POLL 2drop
+   s" an over-cap body is read and dropped, with nothing answered until it ends" T-LABEL
+   conn ANSWERED? TFALSE
+   conn ANSWERED? 0= if HTTP-TEST:BODY-TAKEN 0 T= then
+   conn ;
+
+
+\ A length over the route's cap is the request reader's own rejection, from the
+\ head, with no handler: 413 with Connection: close once the body is read, and
+\ the server takes the next request on a new connection.
+: OVER-BODY-CASE ( -- )
+   OVER-BODY-HALF {: conn:TCP4:connection :}
+   conn s" def" RAW-SEND
+   s" an over-cap body that ends is answered 413, then closed, with no handler" T-LABEL
+   conn S\" )\n" RAW-COLLECT TTRUE
+   s" HTTP/1.1 413" BEGINS? TTRUE
+   s" body_too_large: " HAS? TTRUE
+   s" Connection: close" HAS? TTRUE
+   conn CLOSED-WITHIN? TTRUE
+   conn TCP4:CLOSE DROP-TCP-STATUS
+   HTTP-TEST:REFUSED? TFALSE
+   T-LABEL-CLEAR
+   s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE ;
+
+
+\ An over-cap body its peer never finishes gets its 413 once the body deadline
+\ passes, then the close.
+: OVER-DEADLINE-CASE ( -- )
+   OVER-BODY-HALF {: conn:TCP4:connection :}
+   s" an over-cap body cut short by the body deadline is answered 413, then closed" T-LABEL
+   conn RAW-DRAIN
+   s" HTTP/1.1 413" BEGINS? TTRUE
+   s" Connection: close" HAS? TTRUE
+   conn TCP4:CLOSE DROP-TCP-STATUS
+   HTTP-TEST:REFUSED? TFALSE
+   T-LABEL-CLEAR ;
 
 
 \ True once the server has answered, or has read n bytes of the body REFUSE
@@ -2695,6 +2749,23 @@ variable V6-TARGET
    T-LABEL-CLEAR ;
 
 
+\ A head that declares both a chunked coding and a length is rejected before its
+\ framing passes, so the partial chunk after it is not drained: the 400 goes at
+\ once, though the body deadline is far off, and the connection closes. The
+\ chunk stops inside its size line: a new connection's record bounds a body at
+\ zero, so a drain would refuse a whole size line at once, not wait for it.
+: FRAMING-REJECT-CASE ( -- )
+   RAW-OPEN {: conn:TCP4:connection :}
+   conn s\" POST /api/refuse HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n5" RAW-SEND
+   s" a head rejected for its framing drains no body before its 400" T-LABEL
+   conn RAW-DRAIN
+   s" HTTP/1.1 400" BEGINS? TTRUE
+   s" Connection: close" HAS? TTRUE
+   conn CLOSED-WITHIN? TTRUE
+   conn TCP4:CLOSE DROP-TCP-STATUS
+   T-LABEL-CLEAR ;
+
+
 \ Timeout and STOP can interrupt an allocated body. A fresh request is served
 \ after timeout; a stop waits to its bound for a body read and a head read its
 \ stalled peer holds, their deadlines far off, and kills each reader; a fresh
@@ -2707,11 +2778,13 @@ variable V6-TARGET
    late CLOSED-WITHIN? TTRUE
    late TCP4:CLOSE DROP-TCP-STATUS
    SHORT-DRAIN-CASE
+   OVER-DEADLINE-CASE
    s" GET" s" /api/ping" FETCH 200 T=
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
    FAR-MS HTTP:BODY-TIMEOUT!
    LOOPBACK 0 FAR-MS SERVE-ON
+   FRAMING-REJECT-CASE
    RAW-OPEN {: held:TCP4:connection :}
    held LARGE-HALF
    [: HTTP-TEST:BODY-TAKEN 0 > ;] TEST-WAIT:POLL
@@ -2970,7 +3043,7 @@ variable V6-TARGET
 
 
 : CAP-FRAMING-CASE ( -- )
-   s\" POST /api/tiny HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\n"
+   s\" POST /api/tiny HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nabcd"
    s" HTTP/1.1 413" RAW-ASK TTRUE
    s\" POST /api/uploads HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\nabcd\r\n5\r\n"
    s" HTTP/1.1 413" RAW-ASK TTRUE ;
@@ -2997,8 +3070,8 @@ variable V6-TARGET
    T-LABEL-CLEAR ;
 
 
-\ The default is set after registration. One server answers all cases;
-\ a rejection without body bytes must arrive before its body timeout.
+\ The default is set after registration. One server answers all cases; a chunk
+\ past the cap is rejected without its bytes, before its body timeout.
 : ROUTE-CAP-CASES ( -- )
    [: REJECTED-ROUTE-CAP ;] HTTP:E-CAPACITY TTHROWSQ
    4 HTTP:BODY-CAP!

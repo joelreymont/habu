@@ -241,8 +241,11 @@ ENUM opening opened ended late broken stopped ;ENUM
    ;MATCH ;
 
 
+\ A request has no body to read until its head's framing passes, so a head
+\ rejected before then drains nothing; one past the cap is awaited, and drained.
 : READ-REQUEST ( TCP4:connection ^conn n -- parse-result )
    {: conn:TCP4:connection rec:^conn deadline:n :}
+   WHOLE rec CONN-BODY-STATE !
    rec MAKE-ROOM
    rec IN-AT@ {: start:n :}
    conn rec deadline READ-HEAD {: head:parse-result :}
@@ -254,10 +257,10 @@ ENUM opening opened ended late broken stopped ;ENUM
    rec FIND-ROUTE {: route:n :}
    route rec ROUTE-AT!
    route ROUTE-BODY-CAP {: cap:n :}
-   rec cap CHECK-BODY {: framing:parse-result :}
+   rec CHECK-BODY {: framing:parse-result :}
    framing COMPLETE? 0= if framing exit then
    rec deadline cap BODY-AWAIT
-   OK ;
+   rec cap CHECK-LENGTH ;
 
 
 : DISPATCH ( ^conn -- ) {: rec:^conn :}
@@ -485,14 +488,14 @@ ENUM drained whole short ;ENUM
    construct drained whole ;
 
 
-\ The body the handler left unread, but not one a peer that expects
-\ 100-continue holds until a 100 it is not sent.
+\ The body no read has begun, but not one a peer that expects 100-continue
+\ holds until a 100 it is not sent.
 : DRAINABLE? ( ^conn -- bool ) {: rec:^conn :}
    rec CONN-BODY-STATE @ UNREAD = rec EXPECTS-CONTINUE? 0= and ;
 
 
-\ Reads the rest of the body to the route's cap and the body deadline,
-\ dropping it; whole once its framing completes.
+\ Reads the rest of the body by the body deadline, dropping it: a declared
+\ length whole, past the cap too, a chunked one to the cap; whole once complete.
 : DRAIN-READ ( TCP4:connection ^conn -- ) {: conn:TCP4:connection rec:^conn :}
    0 rec CONN-DRAINED !
    DRAINING rec CONN-BODY-STATE !
@@ -518,8 +521,8 @@ ENUM drained whole short ;ENUM
    rec BODY-END ;
 
 
-\ The answer waits until the body the handler left unread is read: a proxy may
-\ turn an answer sent while its client still sends into a reset it never reads.
+\ An answer waits until the body left unread is read: a proxy may turn an
+\ answer sent mid-body into a reset.
 : DRAIN ( TCP4:connection ^conn -- drained ) {: conn:TCP4:connection rec:^conn :}
    rec DRAINABLE? 0= if rec BODY-END exit then
    conn rec DRAIN-CAUGHT ;
@@ -584,6 +587,7 @@ ENUM drained whole short ;ENUM
    result REJECTION-STATUS {: status:n :}
    status 0= if construct served silent exit then
    rec MAKE-ID
+   conn rec DRAIN drop
    conn rec status REJECT ;
 
 
@@ -1316,12 +1320,14 @@ public
    limit HEAD-LIMIT ! ;
 
 \ Zero shares START's absolute deadline across head and body. A positive value
-\ grants the body a fresh absolute deadline when its read begins, at the
-\ handler's first BODY$. Progress renews neither. Past each
-\ deadline the task reads only the bytes the socket holds when its first read
-\ finds that deadline passed, however late that read comes. A request those
-\ bytes leave incomplete gets no answer: its connection is closed plainly, so
-\ a peer still sending reads a reset.
+\ grants the body a fresh absolute deadline when its read begins: the
+\ handler's first BODY$, or the server's own read of a body left unread, after
+\ the handler or before a 413. Progress renews neither. Past each deadline the
+\ task reads only the bytes the socket holds when its first read finds that
+\ deadline passed, however late that read comes. A handler's read those bytes
+\ leave incomplete gets no answer: its connection is closed plainly, so a peer
+\ still sending reads a reset. The server's own read sends its answer, then
+\ closes.
 : BODY-TIMEOUT! ( n -- ) {: ms:n :}
    NOT-RUNNING
    ms 0 < if E-CAPACITY throw then
