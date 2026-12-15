@@ -700,10 +700,10 @@ TASK:+USER TICK-DUE n
    ;MATCH ;
 
 public
-\ Runs body with tick called every ms while a capture of this task runs; a
-\ throw from tick ends that capture as a throw from STOP does (tree killed,
-\ descriptors closed, child reaped; OUT-LEN and ERR-LEN keep what was read)
-\ and leaves body. The previous tick, if any, is back when body returns or
+\ Runs body with tick called at most once every ms while a capture of this
+\ task runs; a throw from tick ends that capture as a throw from STOP does
+\ (tree killed, descriptors closed, child reaped; OUT-LEN and ERR-LEN keep what
+\ was read) and leaves body. The previous tick, if any, is back when body returns or
 \ throws. tick runs inside the capture, on its task: a capture the tick
 \ starts on this task overwrites the running one's record.
 : WITH-TICK ( [ -- ] ms [ -- ] -- )

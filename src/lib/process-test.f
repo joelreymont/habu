@@ -1250,11 +1250,18 @@ HB-TARGET-LINUX? 0= [if]
 variable PT-TICKS                        \ the ticks so far
 variable PT-TICK-ORPHAN                  \ the ticks that found no live child
 variable PT-TICK-PID                     \ the child the last tick saw
+variable PT-TICK-W                       \ the ticked child's stdin write end, or -1
+-1 PT-TICK-W !
 
+\ The second tick closes PT-TICK-W, if open, so the ticked child sees EOF.
 : PT-TICK ( -- )
    1 PT-TICKS +!
    PROCESS:PID @ PT-TICK-PID !
-   PT-TICK-PID @ >PID PROCESS:ALIVE? 0= if 1 PT-TICK-ORPHAN +! then ;
+   PT-TICK-PID @ >PID PROCESS:ALIVE? 0= if 1 PT-TICK-ORPHAN +! then
+   PT-TICKS @ 2 = PT-TICK-W @ 0 >= and if
+      PT-TICK-W @ close
+      -1 PT-TICK-W !
+   then ;
 
 \ The script's exit code, from a capture with no deadline.
 : PT-SH-RUN ( str -- n )
@@ -1263,11 +1270,18 @@ variable PT-TICK-PID                     \ the child the last tick saw
    PT-EXITED nip nip ;
 
 \ A tick is due a period after the child starts and after each tick, so the
-\ ticks times the period fit in the capture's time.
+\ ticks times the period fit in the capture's time. The child is cat reading
+\ a pipe the second tick closes: it exits once two ticks ran, however long
+\ this process waits to be scheduled, and a missing tick leaves it running.
 : PT-TICKED-RUN ( -- )
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   w FD>N PT-TICK-W !
    TIME:MONO-NS {: start:n :}
-   s" exec sleep 0.4" PT-SH-RUN 0 T=
+   s" exec cat" PT-SH-REQUEST 0 >FD r PROCESS:FD
+   PROCESS-STDIO:INHERIT PT-OUT 32 PT-PIPE PT-ERR 32 PT-PIPE PROCESS:RUN
+   PT-EXITED nip nip 0 T=
    TIME:MONO-NS start - TIME:NS-PER-MS / {: spent:n :}
+   r FD>N close
    PT-TICKS @ {: ticks:n :}
    s" with-tick: a capture calls the tick, a period apart" T-LABEL
    ticks 2 >= TTRUE
