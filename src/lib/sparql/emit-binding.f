@@ -1953,6 +1953,11 @@ ENUM meet-case
    k 2 + dup 65535 > if drop 0 then >U16 b BINDING-SCREEN !
    true plan PLAN-SCREENS @ k VEC:AT SCREEN-TRACED ! ;
 
+\ Each binding of bs reads a column of union record k.
+: RECORD-COLUMNS ( ^plan ^VEC:vector<binding> n -- )
+   {: plan bs:^ k:n :}
+   bs VEC:COUNT 0 ?do plan bs i VEC:AT k RECORD-COLUMN loop ;
+
 \ Links an empty lasting rel at r's end, which a fill gives text later.
 : +SCREEN-SLOT ( ^plan ^rel -- nullable<rel> )
    {: plan r:^ :}

@@ -722,8 +722,8 @@ ENUM last-union
    ;MATCH {: alias:str before:n :}
    added VEC:COUNT 0 ?do
       scope VEC:PUSH {: o:^ :} plan o alias added i VEC:AT SET-COLUMN
-      rec -1 > if plan o rec RECORD-COLUMN then
    loop
+   rec -1 > if plan scope rec RECORD-COLUMNS then
    from plan NEW-CLAUSE scope r INIT-RELATION 1 r +TABLES
    added SQL-WIDTH {: aw:n :}
    plan r done FORGET-ALL
@@ -905,9 +905,7 @@ ENUM last-union
    out u +REL out s" )" +TEXT
    plan NEW-SQL {: from:^ :}
    plan out ucols from +TABLE {: bound:^ :}
-   rec -1 > if
-      bound VEC:COUNT 0 ?do plan bound i VEC:AT rec RECORD-COLUMN loop
-   then
+   rec -1 > if plan bound rec RECORD-COLUMNS then
    from plan NEW-CLAUSE bound r INIT-RELATION 1 r +TABLES ;
 
 \ Adds to arms the ARMS-TABLE of the union's branches bs, of record screen,
@@ -933,8 +931,8 @@ ENUM last-union
    plan plan AL a scope added VEC:COUNT ALIASED-IN {: occs:^ :}
    added VEC:COUNT 0 ?do
       occs VEC:PUSH {: o:^ :} plan o a added i VEC:AT SET-COLUMN
-      rec -1 > if plan o rec RECORD-COLUMN then
-   loop work mark ARENA:CUT
+   loop
+   rec -1 > if plan occs rec RECORD-COLUMNS then work mark ARENA:CUT
    plan from plan NEW-CLAUSE occs RELATION-OF {: g:^ :} 1 g +TABLES
    plan PLAN-FILTERING @ {: was :}  g NULLABLE:SOME plan PLAN-FILTERING !
    plan occs it ITEM-FILTERS @ s" " g RELATION-WHERE @ +FILTERS

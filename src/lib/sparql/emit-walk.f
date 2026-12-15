@@ -1623,9 +1623,7 @@ STRUCTURE term-list DERIVE addr
    then
    \ PostgreSQL never pulls up a UNION, nor a UNION ALL under the walk's WITH.
    plan v apart PARENS {: rec:n :}
-   rec -1 > if
-      cols VEC:COUNT 0 ?do plan cols i VEC:AT rec RECORD-COLUMN loop
-   then cols ;
+   rec -1 > if plan cols rec RECORD-COLUMNS then cols ;
 
 \ Whether paths a and b are one path: one operator over equal operands, or
 \ one term, which the query holds once.

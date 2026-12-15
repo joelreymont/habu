@@ -2460,7 +2460,8 @@ private
    sql VEC:BYTES s" WHERE EXISTS (" PARENS-AFTER
    s"  OFFSET 0" STR:ENDS-WITH? TTRUE ;
 
-\ A SubPlan FILTER leaves bare t11, a union of its EXISTS body it does not read.
+\ A SubPlan FILTER leaves bare t11, a union of its EXISTS body it does not read;
+\ an OPTIONAL's, reading only ?y from before its arms union t13, screens t13.
 : TEST-SCREEN-READS ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    s" a SubPlan FILTER screens only the unions it reads" T-LABEL
@@ -2473,7 +2474,11 @@ private
    text s" AS t13) AS t13" STR:COUNT-SUB 1 T=
    text s" AS t14) AS t14" STR:COUNT-SUB 1 T=
    text s" AS t15) AS t15" STR:COUNT-SUB 1 T=
-   text s" AS t19) AS t19" STR:COUNT-SUB 1 T= ;
+   text s" AS t19) AS t19" STR:COUNT-SUB 1 T=
+   s" an OPTIONAL's SubPlan FILTER screens its arms union" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { { ?o0 <urn:a> ?y } UNION { ?y <urn:b> ?o0 } OPTIONAL { { ?y <urn:c> ?x } UNION { ?x <urn:d> ?y } FILTER (EXISTS { ?y <urn:e> ?w } || ?y = <urn:n:1>) } FILTER (!BOUND(?x)) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" (WITH t0 AS (SELECT 1) SELECT t11.*, t8.v3 AS v3 FROM t5 AS t11 CROSS JOIN " STR:COUNT-SUB 1 T= ;
 
 \ An ON's SubPlan screens the OPTIONAL union t6 it reads; t7 is read by index.
 : TEST-SCREEN-ON ( ^ARENA:arena ^VEC:vector<u8> -- )
