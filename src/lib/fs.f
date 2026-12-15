@@ -810,13 +810,41 @@ public
    dup 0<> if v old VEC:RESIZE-N throw then drop
    IO-FD @ OS-FILE:CLOSE ;
 
+private
+\ Bytes of room each turn of READ-TURN reserves and fills.
+4096 constant READ-STEP
+
+\ Room for READ-STEP more bytes, filled from IO-FD up to its end and cut to
+\ what came; true when the turn filled whole, so more may follow.
+: READ-TURN ( ^VEC:vector<u8> -- bool )
+   {: v:^ :}
+   v READ-STEP ROOM-OR-CLOSE
+   v VEC:COUNT {: at:n :}
+   v READ-STEP VEC:EXTEND-N SPAN:$ STR:DATA
+   READ-STEP READ-FILL {: got:n :}
+   v at got + VEC:RESIZE-N
+   got READ-STEP = ;
+
+\ Append the file to its end, whatever its size, and close the descriptor on
+\ every path; a throw keeps COUNT.
+: READ-TO-END ( fd ^VEC:vector<u8> -- )
+   {: file:fd v:^ :}
+   file FD>N IO-FD !
+   v VEC:COUNT {: old:n :}
+   [: begin v READ-TURN 0= until ;] catch
+   dup 0<> if v old VEC:RESIZE-N throw then drop
+   IO-FD @ OS-FILE:CLOSE ;
+
+public
 \ The whole regular file at the path appended, true; false, the vector unchanged,
-\ when the path names nothing. A throw keeps COUNT and leaves no descriptor open.
+\ when the path names nothing. A file whose size reads 0, as a /proc file's
+\ does, is read to its end; any other is READ-SIZED's, by its size. A throw
+\ keeps COUNT and leaves no descriptor open.
 : READ-FILE+ ( str ^VEC:vector<u8> -- bool )
    {: path:str v:^ :}
    path OPEN-SIZED {: file:fd size:n found:bool :}
    found 0= if false exit then
-   file v size READ-SIZED
+   size 0= if file v READ-TO-END else file v size READ-SIZED then
    true ;
 
 \ The open descriptor's file: change time, seconds then nanoseconds, and size.

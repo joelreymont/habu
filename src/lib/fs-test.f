@@ -974,6 +974,24 @@ TASK:MIN-STACK TASK:TASK FS-TEST-RACE-TASK
    FS-TEST-LINKS-PATH FS:REMOVE-FILE
    T-FAILURES 0 FS-TEST= ;
 
+\ A /proc file's size reads 0 although it holds bytes: READ-FILE+ appends
+\ them all, here argv's NUL-ended words.
+HB-TARGET-LINUX? [if]
+: FS-TEST-READ-PROC ( -- )
+   s" /proc/self/cmdline" {: path:str :}
+   path FS:FILE-SIZE 0 FS-TEST=
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   s" xy" v VEC:APPEND
+   path v FS:READ-FILE+ FS-TEST-TRUE
+   v VEC:COUNT 2 > FS-TEST-TRUE
+   v VEC:BYTES s" xy" STR:STARTS-WITH? FS-TEST-TRUE
+   v VEC:BYTES s\" \z" STR:ENDS-WITH? FS-TEST-TRUE
+   v VEC:DELETE ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: FS-TEST-READ-PROC ( -- ) ;
+[then]
+
 : FS-TEST-READ-FILE ( -- )
    FS-TEST-LINKS-PATH s" abc" FS:WRITE-ALL
    FS-TEST-BASE s" read-link" FS-TEST-JOIN$ {: link:str :}
@@ -1246,6 +1264,7 @@ public
    FS-TEST-FD-LINKS
    FS-TEST-READ-SIZED-FAIL
    FS-TEST-READ-FILE
+   FS-TEST-READ-PROC
    FS-TEST-PARALLEL
    FS-TEST-RACED-REJECTION
    FS-TEST-FIFO:RUN
