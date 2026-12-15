@@ -5992,39 +5992,62 @@ TABLE-BASE OPEN-SCR-P   variable OPEN-SCR-CAP   variable OPEN-SCR-N
 \ its callers.
 : MINT-HIT? ( n -- bool ) {: t:n :}
    t TAG T-PTR =  t TAG T-QUOT =  or ;
-\ Both cast-walk sets, each entry marked with its own. Entry i's head cell is
-\ bucket i; a link is an entry plus one, 0 ends a chain.
+\ A chained hash table, named by its base, cap and count cells and its entry
+\ width. Entry i's cell 0 holds its key's hash, cell 1 its link and cell 2 the
+\ head of bucket i; a link is an entry plus one, 0 ends a chain. CHAIN-ADD adds
+\ one entry at a time, so the cap doubles from 64. A bucket is the mixed hash's
+\ top log2(cap) bits: an FNV fold's low bits come from its terms' low bits
+\ alone, which are mostly tag.
+0 constant CHAIN-HASH
+1 constant CHAIN-NEXT
+2 constant CHAIN-HEAD
+\ Entry i of a table w cells wide.
+: CHAIN-AT ( n ^^n n -- ^n ) rot * cells swap @ + ;
+: CHAIN-BKT ( n ^^n ^n n -- ^n ) {: h:n pv:^ capv:^ w:n :}
+   h HIDX-MIX *  capv @ leading-zeros 1 + rshift  pv w CHAIN-AT  CHAIN-HEAD cells + ;
+\ The first link of h's chain, read only while the table holds an entry. A probe
+\ compares an entry's hash before its key.
+: CHAIN-FIRST ( n ^^n ^n ^n n -- n ) nip CHAIN-BKT @ ;
+: CHAIN-LINK ( n ^^n ^n n -- ) {: i:n pv:^ capv:^ w:n :}
+   i pv w CHAIN-AT {: e:^ :}
+   e @ pv capv w CHAIN-BKT {: b:^ :}
+   b @  e CHAIN-NEXT cells + !
+   i 1 + b ! ;
+: CHAIN-REHASH ( ^^n ^n ^n n -- ) {: pv:^ capv:^ nv:^ w:n :}
+   capv @ 0 ?do 0  i pv w CHAIN-AT CHAIN-HEAD cells + ! loop
+   nv @ 0 ?do i pv capv w CHAIN-LINK loop ;
+\ Appends an entry with hash h, linked; its other cells are the caller's to fill.
+: CHAIN-ADD ( n ^^n ^n ^n n -- n ) {: h:n pv:^ capv:^ nv:^ w:n :}
+   nv @ {: i:n :}
+   capv @ {: cap:n :}
+   pv capv i 1 + w ARENA-ENTRIES-ENSURE
+   h  i pv w CHAIN-AT !
+   i 1 + nv !
+   capv @ cap = IF i pv capv w CHAIN-LINK ELSE pv capv nv w CHAIN-REHASH THEN
+   i ;
+: CHAIN-CLEAR ( ^^n ^n ^n n -- ) {: pv:^ capv:^ nv:^ w:n :}
+   nv @ 0 ?do 0  i pv w CHAIN-AT @ pv capv w CHAIN-BKT ! loop
+   0 nv ! ;
+\ Drops entries newest first down to n: each is the head of its bucket.
+: CHAIN-CUT ( n ^^n ^n ^n n -- ) {: n:n pv:^ capv:^ nv:^ w:n :}
+   nv @ BEGIN dup n > WHILE
+      1 -  dup pv w CHAIN-AT  dup CHAIN-NEXT cells + @  swap @ pv capv w CHAIN-BKT !
+   REPEAT nv ! ;
+\ Both cast-walk sets, each entry marked with its own.
 SCRATCH{
 TABLE-BASE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
 }SCRATCH
 6 constant CAST-SEEN-WIDTH
+: CAST-SEEN ( -- ^^n ^n ^n n ) CAST-SEEN-P CAST-SEEN-CAP CAST-SEEN-N CAST-SEEN-WIDTH ;
 : CAST-SEEN-CELL ( n n -- ^n )
-   swap CAST-SEEN-WIDTH * + cells CAST-SEEN-P @ + ;
-: CAST-SEEN-TERM ( n -- ^n ) 0 CAST-SEEN-CELL ;
-: CAST-SEEN-SIGN ( n -- ^n ) 1 CAST-SEEN-CELL ;
-: CAST-SEEN-HASH ( n -- ^n ) 2 CAST-SEEN-CELL ;
-: CAST-SEEN-NEXT ( n -- ^n ) 3 CAST-SEEN-CELL ;
-: CAST-SEEN-HEAD ( n -- ^n ) 4 CAST-SEEN-CELL ;
+   swap CAST-SEEN-P CAST-SEEN-WIDTH CHAIN-AT swap cells + ;
+: CAST-SEEN-TERM ( n -- ^n ) 3 CAST-SEEN-CELL ;
+: CAST-SEEN-SIGN ( n -- ^n ) 4 CAST-SEEN-CELL ;
 : CAST-SEEN-SET ( n -- ^n ) 5 CAST-SEEN-CELL ;
 \ The instance set matches an instance, the family set any of its family.
 0 constant CAST-INSTANCES
 1 constant CAST-FAMILIES
-\ CAST-SEEN+ adds one entry at a time, so CAST-SEEN-CAP doubles from 64. A bucket
-\ is the mixed product's top log2(CAST-SEEN-CAP) bits: an FNV fold's low bits
-\ come from its terms' low bits alone, which are mostly tag.
-: CAST-SEEN-BKT ( n -- ^n )
-   HIDX-MIX *  CAST-SEEN-CAP @ leading-zeros 1 + rshift  CAST-SEEN-HEAD ;
-: CAST-SEEN-LINK ( n -- ) {: i:n :}
-   i CAST-SEEN-HASH @ CAST-SEEN-BKT {: b:^ :}
-   b @ i CAST-SEEN-NEXT !
-   i 1 + b ! ;
-: CAST-SEEN-REHASH ( -- )
-   CAST-SEEN-CAP @ 0 ?do 0 i CAST-SEEN-HEAD ! loop
-   CAST-SEEN-N @ 0 ?do i CAST-SEEN-LINK loop ;
-: CAST-WALK-RESET ( -- )
-   TWALK-RESET
-   CAST-SEEN-N @ 0 ?do 0 i CAST-SEEN-HASH @ CAST-SEEN-BKT ! loop
-   0 CAST-SEEN-N ! ;
+: CAST-WALK-RESET ( -- ) TWALK-RESET  CAST-SEEN CHAIN-CLEAR ;
 \ Hashes what CAST-SAME-INSTANCE? and the sign compare.
 : CAST-INST-HASH ( n n -- n ) {: t:n sign:n :}
    FNV:BASIS sign FNV:STEP  t PARAM>FAM FNV:STEP
@@ -6069,70 +6092,50 @@ CAST-ARG CAST-BOTH or 1 + constant CAST-SIGNS
    i CAST-SEEN-TERM @ t CAST-SAME-INSTANCE? ;
 : CAST-SEEN? ( n n n -- bool ) {: t:n sign:n set:n :}
    CAST-SEEN-N @ 0= IF RES-FALSE EXIT THEN
-   t sign set CAST-SEEN-HASH-OF CAST-SEEN-BKT @
+   t sign set CAST-SEEN-HASH-OF {: h:n :}
+   h CAST-SEEN CHAIN-FIRST
    BEGIN dup 0 <> WHILE
-      1 - dup t sign set CAST-SEEN-MATCH? IF drop RES-TRUE EXIT THEN
-      CAST-SEEN-NEXT @
+      1 -
+      dup CHAIN-HASH CAST-SEEN-CELL @ h = IF
+         dup t sign set CAST-SEEN-MATCH? IF drop RES-TRUE EXIT THEN
+      THEN
+      CHAIN-NEXT CAST-SEEN-CELL @
    REPEAT drop RES-FALSE ;
 : CAST-SEEN+ ( n n n -- ) {: t:n sign:n set:n :}
-   CAST-SEEN-N @ {: i:n :}
-   CAST-SEEN-CAP @ {: cap:n :}
-   CAST-SEEN-P CAST-SEEN-CAP i 1 + CAST-SEEN-WIDTH ARENA-ENTRIES-ENSURE
-   t i CAST-SEEN-TERM !  sign i CAST-SEEN-SIGN !  set i CAST-SEEN-SET !
-   t sign set CAST-SEEN-HASH-OF i CAST-SEEN-HASH !
-   i 1 + CAST-SEEN-N !
-   CAST-SEEN-CAP @ cap = IF i CAST-SEEN-LINK EXIT THEN
-   CAST-SEEN-REHASH ;
+   t sign set CAST-SEEN-HASH-OF  CAST-SEEN CHAIN-ADD {: i:n :}
+   t i CAST-SEEN-TERM !  sign i CAST-SEEN-SIGN !  set i CAST-SEEN-SET ! ;
 \ Kept member rows, one per layout instance. A row lies in the term pools, so
 \ whatever rolls the pools back cuts this table to the mark it saved with them.
 SCRATCH{
 TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
 }SCRATCH
 6 constant MEMBERS-WIDTH
+: MEMBERS ( -- ^^n ^n ^n n ) MEMBERS-P MEMBERS-CAP MEMBERS-N MEMBERS-WIDTH ;
 : MEMBERS-CELL ( n n -- ^n )
-   swap MEMBERS-WIDTH * + cells MEMBERS-P @ + ;
-: MEMBERS-TERM ( n -- ^n ) 0 MEMBERS-CELL ;
-: MEMBERS-HASH ( n -- ^n ) 1 MEMBERS-CELL ;
-: MEMBERS-NEXT ( n -- ^n ) 2 MEMBERS-CELL ;
-: MEMBERS-HEAD ( n -- ^n ) 3 MEMBERS-CELL ;
+   swap MEMBERS-P MEMBERS-WIDTH CHAIN-AT swap cells + ;
+: MEMBERS-TERM ( n -- ^n ) 3 MEMBERS-CELL ;
 : MEMBERS-ROW ( n -- ^n ) 4 MEMBERS-CELL ;
 : MEMBERS-STAMP ( n -- ^n ) 5 MEMBERS-CELL ;
-: MEMBERS-BKT ( n -- ^n )
-   HIDX-MIX *  MEMBERS-CAP @ leading-zeros 1 + rshift  MEMBERS-HEAD ;
 : MEMBERS-KEY ( n -- n ) CAST-NEG CAST-INST-HASH ;
-: MEMBERS-LINK ( n -- ) {: i:n :}
-   i MEMBERS-HASH @ MEMBERS-BKT {: b:^ :}
-   b @ i MEMBERS-NEXT !
-   i 1 + b ! ;
-: MEMBERS-REHASH ( -- )
-   MEMBERS-CAP @ 0 ?do 0 i MEMBERS-HEAD ! loop
-   MEMBERS-N @ 0 ?do i MEMBERS-LINK loop ;
 \ The newest row kept for instance t and the epoch it was built under.
 : MEMBERS-FIND ( n -- n n bool ) {: t:n :}
    MEMBERS-N @ 0= IF 0 0 RES-FALSE EXIT THEN
-   t MEMBERS-KEY MEMBERS-BKT @
+   t MEMBERS-KEY {: h:n :}
+   h MEMBERS CHAIN-FIRST
    BEGIN dup 0 <> WHILE
-      1 - dup MEMBERS-TERM @ t CAST-SAME-INSTANCE? IF
-         dup MEMBERS-ROW @  swap MEMBERS-STAMP @  RES-TRUE EXIT
+      1 -
+      dup CHAIN-HASH MEMBERS-CELL @ h = IF
+         dup MEMBERS-TERM @ t CAST-SAME-INSTANCE? IF
+            dup MEMBERS-ROW @  swap MEMBERS-STAMP @  RES-TRUE EXIT
+         THEN
       THEN
-      MEMBERS-NEXT @
+      CHAIN-NEXT MEMBERS-CELL @
    REPEAT drop 0 0 RES-FALSE ;
 : MEMBERS-KEEP ( n n n -- ) {: t:n row:n stamp:n :}
-   MEMBERS-N @ {: i:n :}
-   MEMBERS-CAP @ {: cap:n :}
-   MEMBERS-P MEMBERS-CAP i 1 + MEMBERS-WIDTH ARENA-ENTRIES-ENSURE
-   t i MEMBERS-TERM !  row i MEMBERS-ROW !  stamp i MEMBERS-STAMP !
-   t MEMBERS-KEY i MEMBERS-HASH !
-   i 1 + MEMBERS-N !
-   MEMBERS-CAP @ cap = IF i MEMBERS-LINK EXIT THEN
-   MEMBERS-REHASH ;
-\ Drops the newest entry, the head of its bucket.
-: MEMBERS-DROP ( -- )
-   MEMBERS-N @ 1 - {: i:n :}
-   i MEMBERS-NEXT @  i MEMBERS-HASH @ MEMBERS-BKT !
-   i MEMBERS-N ! ;
-: MEMBERS-CUT ( n -- ) {: n:n :}
-   BEGIN MEMBERS-N @ n > WHILE MEMBERS-DROP REPEAT ;
+   t MEMBERS-KEY  MEMBERS CHAIN-ADD {: i:n :}
+   t i MEMBERS-TERM !  row i MEMBERS-ROW !  stamp i MEMBERS-STAMP ! ;
+\ Most cuts find the table at its mark already.
+: MEMBERS-CUT ( n -- ) dup MEMBERS-N @ < IF MEMBERS CHAIN-CUT EXIT THEN drop ;
 \ A destination position introduces unless negative; consumed rows flip the sign
 \ and a pointee counts at both. Cell-family arguments and row bases yield none.
 \ A layout argument is walked with CAST-ARG set.
@@ -6318,28 +6321,15 @@ TABLE-BASE STORED-KEYS-P   variable STORED-KEYS-CAP   variable STORED-KEYS-N
 variable STORED-KEY-END   \ the key being built runs from STORED-KEYS-N to here
 }SCRATCH
 6 constant STORED-HITS-WIDTH
+: STORED-HITS ( -- ^^n ^n ^n n )
+   STORED-HITS-P STORED-HITS-CAP STORED-HITS-N STORED-HITS-WIDTH ;
 : STORED-HITS-CELL ( n n -- ^n )
-   swap STORED-HITS-WIDTH * + cells STORED-HITS-P @ + ;
-: STORED-HITS-HASH ( n -- ^n ) 0 STORED-HITS-CELL ;
-: STORED-HITS-NEXT ( n -- ^n ) 1 STORED-HITS-CELL ;
-: STORED-HITS-HEAD ( n -- ^n ) 2 STORED-HITS-CELL ;
+   swap STORED-HITS-P STORED-HITS-WIDTH CHAIN-AT swap cells + ;
 : STORED-HITS-KEY ( n -- ^n ) 3 STORED-HITS-CELL ;
 : STORED-HITS-LEN ( n -- ^n ) 4 STORED-HITS-CELL ;
 : STORED-HITS-CODE ( n -- ^n ) 5 STORED-HITS-CELL ;
-\ STORED-HITS-KEEP adds one entry at a time, so STORED-HITS-CAP doubles from 64
-\ and the mask reaches every bucket.
-: STORED-HITS-BKT ( n -- ^n ) STORED-HITS-CAP @ 1 - and STORED-HITS-HEAD ;
-\ Entry i's head cell is bucket i; a link is an entry plus one, 0 ends a chain.
-: STORED-HITS-LINK ( n -- ) {: i:n :}
-   i STORED-HITS-HASH @ STORED-HITS-BKT {: b:^ :}
-   b @ i STORED-HITS-NEXT !
-   i 1 + b ! ;
-: STORED-HITS-REHASH ( -- )
-   STORED-HITS-CAP @ 0 ?do 0 i STORED-HITS-HEAD ! loop
-   STORED-HITS-N @ 0 ?do i STORED-HITS-LINK loop ;
 : STORED-HITS-CLEAR ( -- )
-   STORED-HITS-N @ 0 ?do 0 i STORED-HITS-HASH @ STORED-HITS-BKT ! loop
-   0 STORED-HITS-N !  0 STORED-KEYS-N !  0 STORED-KEY-END ! ;
+   STORED-HITS CHAIN-CLEAR  0 STORED-KEYS-N !  0 STORED-KEY-END ! ;
 : STORED-KEY-CELL ( n -- ^n ) cells STORED-KEYS-P @ + ;
 : STORED-KEY-PUSH ( n -- )
    STORED-KEYS-P STORED-KEYS-CAP STORED-KEY-END @ 1 + 1 ARENA-ENTRIES-ENSURE
@@ -6380,23 +6370,19 @@ variable STORED-KEY-END   \ the key being built runs from STORED-KEYS-N to here
    loop RES-TRUE ;
 : STORED-HITS-FIND ( n -- n bool ) {: h:n :}
    STORED-HITS-N @ 0= IF 0 RES-FALSE EXIT THEN
-   h STORED-HITS-BKT @
+   h STORED-HITS CHAIN-FIRST
    BEGIN dup 0 <> WHILE
-      1 - dup STORED-HITS-HASH @ h = IF
+      1 -
+      dup CHAIN-HASH STORED-HITS-CELL @ h = IF
          dup STORED-KEY= IF STORED-HITS-CODE @ RES-TRUE EXIT THEN
       THEN
-      STORED-HITS-NEXT @
+      CHAIN-NEXT STORED-HITS-CELL @
    REPEAT drop 0 RES-FALSE ;
 : STORED-HITS-KEEP ( n n -- ) {: code:n h:n :}
-   STORED-HITS-N @ {: i:n :}
-   STORED-HITS-CAP @ {: cap:n :}
-   STORED-HITS-P STORED-HITS-CAP i 1 + STORED-HITS-WIDTH ARENA-ENTRIES-ENSURE
-   h i STORED-HITS-HASH !  STORED-KEYS-N @ i STORED-HITS-KEY !
+   h STORED-HITS CHAIN-ADD {: i:n :}
+   STORED-KEYS-N @ i STORED-HITS-KEY !
    STORED-KEY-END @ STORED-KEYS-N @ - i STORED-HITS-LEN !  code i STORED-HITS-CODE !
-   STORED-KEY-END @ STORED-KEYS-N !
-   i 1 + STORED-HITS-N !
-   STORED-HITS-CAP @ cap = IF i STORED-HITS-LINK EXIT THEN
-   STORED-HITS-REHASH ;
+   STORED-KEY-END @ STORED-KEYS-N ! ;
 : STORED-TERM-HIT ( n -- n ) {: t:n :}
    STORED-HITS-EPOCH @ TFM-EPOCH @ <> IF
       STORED-HITS-CLEAR  TFM-EPOCH @ STORED-HITS-EPOCH !
