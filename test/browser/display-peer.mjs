@@ -1052,7 +1052,9 @@ async function browser() {
     // The share V of the key's softbox the ground z = 0 sees at each [x, y]
     // past boxes, in a view whose right and up are right and up: 60 x 36 rays
     // over the softbox's half extents 0.45 and 0.27 about the key's
-    // direction, the view's.
+    // direction, the view's. A point on a box's edge counts as under it;
+    // traced() judges no point whose filter reads one, where the map keeps
+    // its error (viewport.js's SHADOW_SIDE).
     function shares(points, boxes, right, up) {
       const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
       const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
@@ -1072,7 +1074,7 @@ async function browser() {
           const [s, t] = [(b[k] - p[k]) / d[k], (b[3 + k] - p[k]) / d[k]];
           [near, far] = [Math.max(near, Math.min(s, t)), Math.min(far, Math.max(s, t))];
         }
-        return near < far;
+        return near <= far;
       };
       return points.map(([x, y]) =>
         1 - rays.filter((d) => boxes.some((b) => hits([x, y, 0], d, b))).length / rays.length);
@@ -1101,10 +1103,21 @@ async function browser() {
     // 40 mm a side at the origin with box B 80 x 80 x 200 at x 38, y -232;
     // A alone; a wall 300 x 4 x 200 beside a box 60 x 60 x 40; and a plate
     // 120 x 120 x 10 floating at z 150 over a base 50 x 50 x 30. Over a grid
-    // of ground points at least 6 from every box seen from above, which hides
-    // the ground under the plate, the greys are the traced rays', and at
-    // -22, 44, where rays see 0.432 of the softbox past A and B, 0.501 past A
-    // and 0.854 past B, the grey is 210..226, about the rays' 218.
+    // of ground pixels more than a pixel from every box seen from above (a
+    // box's own top, which hides the ground under the plate, and the edge
+    // pixels multisampling blends with it) and whose filter reads no texel
+    // centred exactly on the edge of a box's footprint on the ground, inside
+    // the closed footprint and outside the open one (there the shadow map's
+    // edge lies, which keeps its error of up to a map texel, viewport.js's
+    // SHADOW_SIDE, so the rays cannot say its V), the grey is that of the V
+    // viewport.js's shadow reads, which this case models: its box over
+    // shade's texels about the fragment, weighed as shadow weighs them, of
+    // the traced rays' V at each texel's centre (shade is half the canvas,
+    // its texel two pixels square from the top left), the ground hidden
+    // under a box included, so a point near a box or a sharp shadow edge
+    // carries them as the renderer does. At -22, 44, where rays see 0.432 of
+    // the softbox past A and B, 0.501 past A and 0.854 past B, the grey is
+    // 210..226, about the rays' 218.
     async function traced() {
       const A = [0, 0, 0, 40, 40, 40], B = [38, -232, 0, 118, -152, 200];
       const wall = [-150, 0, 0, 150, 4, 200], low = [-30, 25, 0, 30, 85, 40];
@@ -1114,9 +1127,22 @@ async function browser() {
       const [sx, sy] = [height / width / 270, 1 / 270];
       const view = [-sx, 0, 0, 0, 0, -sy, 0, 0, 0, 0, -1 / 400, 0, 0, 0, 0.75, 1];
       const world = ([x, y]) => [-x / sx, -y / sy];
-      const places = [];
-      for (let y = 2; y < height; y += 5) for (let x = 2; x < width; x += 5)
-        places.push([(2 * x + 1) / width - 1, 1 - (2 * y + 1) / height]);
+      const clip = ([x, y]) => [(2 * x + 1) / width - 1, 1 - (2 * y + 1) / height];
+      const cells = [];
+      for (let y = 2; y < height; y += 5) for (let x = 2; x < width; x += 5) cells.push([x, y]);
+      // World units per canvas pixel, along x and y.
+      const pixel = Math.max(2 / width / sx, 2 / height / sy);
+      // Shade's size, and the texels and weights the box over shade reads
+      // along one axis for the fragment at canvas pixel c, as shadow's a, n
+      // and e place them.
+      const size = [Math.ceil(width / 2), Math.ceil(height / 2)];
+      const taps = (c, s) => {
+        const a = Math.max(Math.min(0.5 * (c + 0.5) - 2, s - 4), 0), n = Math.floor(a), e = a - n;
+        return [[n, 1 - e], [n + 1, 1], [n + 2, 1], [n + 3, 1], [n + 4, e]]
+          .filter(([, w]) => w > 0).map(([k, w]) => [k, w / 4]);
+      };
+      // The world point at the centre of shade's texel t, numbered by rows.
+      const centre = (t) => world(clip([2 * (t % size[0]) + 0.5, 2 * Math.floor(t / size[0]) + 0.5]));
       const seen = [];
       for (const [scene, boxes] of [["A and B", [A, B]], ["A", [A]],
         ["a wall and a low box", [wall, low]], ["a plate over a base", [base, plate]]]) {
@@ -1124,27 +1150,37 @@ async function browser() {
           .concat([3, 4, 5].map((k) => Math.max(...boxes.map((b) => b[k]))));
         await fit(view, all);
         await evaluate(`boxes(${JSON.stringify(view)}, ${JSON.stringify(boxes)})`);
-        const here = places.filter((p) => { const [x, y] = world(p); return boxes.every((b) =>
-          Math.hypot(Math.max(b[0] - x, x - b[3], 0), Math.max(b[1] - y, y - b[4], 0)) >= 6); });
-        const rays = shares(here.map(world), boxes, [-1, 0, 0], [0, -1, 0]);
+        const edge = ([x, y]) => boxes.some((b) => b[2] <= 0 && b[5] >= 0 &&
+          x >= b[0] && x <= b[3] && y >= b[1] && y <= b[4] &&
+          !(x > b[0] && x < b[3] && y > b[1] && y < b[4]));
+        const judged = cells.map((c) => [c, taps(c[0], size[0]).flatMap(([i, wi]) =>
+          taps(c[1], size[1]).map(([j, wj]) => [j * size[0] + i, wi * wj]))])
+          .filter(([c, box]) => { const [x, y] = world(clip(c)); return boxes.every((b) =>
+            Math.hypot(Math.max(b[0] - x, x - b[3], 0), Math.max(b[1] - y, y - b[4], 0)) > pixel) &&
+            box.every(([t]) => !edge(centre(t))); });
+        const here = judged.map(([c]) => clip(c)), boxed = judged.map(([, box]) => box);
+        const texels = [...new Set(boxed.flat().map(([t]) => t))];
+        const share = new Map(shares(texels.map(centre), boxes, [-1, 0, 0], [0, -1, 0])
+          .map((v, k) => [texels[k], v]));
+        const means = boxed.map((box) => box.reduce((v, [t, w]) => v + w * share.get(t), 0));
         const colours = await pixels(here);
-        const wrong = off(colours, rays);
-        const shaded = rays.filter((v) => v < 1).length;
+        const wrong = off(colours, means);
+        const shaded = means.filter((v) => v < 1).length;
         assert.ok(shaded > 100 && wrong.length === 0, `under ${scene} the ` +
-          `ground's greys are the rays' at ${shaded} shaded points, got ${wrong.length} wrong, first ${wrong.slice(0, 8).map((k) =>
-          `${colours[k]} at ${world(here[k])} for ${rays[k]}`).join("; ")}`);
-        if (scene !== "A and B") { seen.push(`${scene} ${shaded} shaded points`); continue; }
-        const [at] = await pixels([[-sx * point[0], -sy * point[1]]]);
-        assert.ok(at.every((v) => v >= 210 && v <= 226), `under A and B the grey at ` +
-          `-22, 44 is the rays' ${greyed(shares([point], boxes, [-1, 0, 0], [0, -1, 0])[0])}, got ${at}`);
-        seen.push(`${scene} ${shaded} shaded points, ${at} at -22, 44`);
+          `ground's greys are the filtered rays' at ${shaded} shaded points, got ${wrong.length} wrong, first ${wrong.slice(0, 8).map((k) =>
+          `${colours[k]} at ${world(here[k])} for ${means[k]}`).join("; ")}`);
+        if (scene !== "A and B") { seen.push(`${scene} ${here.length} points, ${shaded} shaded`); continue; }
+        const [grey] = await pixels([[-sx * point[0], -sy * point[1]]]);
+        assert.ok(grey.every((v) => v >= 210 && v <= 226), `under A and B the grey at ` +
+          `-22, 44 is the rays' ${greyed(shares([point], boxes, [-1, 0, 0], [0, -1, 0])[0])}, got ${grey}`);
+        seen.push(`${scene} ${here.length} points, ${shaded} shaded, ${grey} at -22, 44`);
       }
       const shot = await call("Page.captureScreenshot", { format: "png" });
       writeFileSync(join(output, "traced.png"), Buffer.from(shot.data, "base64"));
       await command("ground-none");
       await evaluate(`subject.host.draw(new Uint8Array(0), 0, Float32Array.from(${JSON.stringify(view)}));
         subject.host.unmesh(100)`);
-      console.log(`Headless Chrome traced rays: the ground's greys are the rays', ${seen.join("; ")}`);
+      console.log(`Headless Chrome traced rays: the ground's greys are the filtered rays', ${seen.join("; ")}`);
     }
 
     // display.f's seam: meshes 4 and 5, one orange plane split along a shared

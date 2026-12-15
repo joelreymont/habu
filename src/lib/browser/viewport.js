@@ -166,10 +166,12 @@
 // ground over π, as keyed's Lambert term takes it, which V scales, in linear
 // light and not tone-mapped, so an unshadowed ground reads white as the
 // clear does.
-// occlude's key test draws each box's 64 footprints, one per ray, the ground
-// whose ray can cross it, in shade's pixels, where crossed passes when the ray
-// is one of the pixel's, its bit in clears is set and it crosses the box; a
-// box whose eight corners all lie on the side cut cuts away has none.
+// occlude's key test draws each box's 256 footprints, one per ray m of turn
+// k, the ground whose ray can cross it, into the quarter target, the top left
+// of shade's attachment a quarter its width and height, whose pixel q stands
+// for shade's pixel 4 q + place(k), the one of its 4x4 block whose turn is k;
+// crossed passes there when the ray's bit in clears is set and it crosses the
+// box; a box whose eight corners all lie on the side cut cuts away has none.
 // box draws one occlude box per instance, under the camera's matrix, as the
 // 12 triangles of its faces:
 // vertex k takes corner corners[k], whose bit j picks the highest coordinate j
@@ -664,30 +666,67 @@ fn traced(at: vec2<f32>, dir: vec2<f32>) -> f32 {
   return 1.0;
 }
 
-// Ray i of 64 from a ground point, in map texels per unit of height share: it
-// leaves at c, -1 to 1 across the softbox, column i and row 19 i mod 64, a
-// lattice taking each row and column once, and rises 1 + slope.c times as
-// fast as the key's.
-fn ray(i: u32) -> vec2<f32> {
+// The ray from a ground point toward c, -1 to 1 across the softbox, in map
+// texels per unit of height share: it rises 1 + slope.c times as fast as the
+// key's.
+fn toward(c: vec2<f32>) -> vec2<f32> {
   let reach = 0.5 * f32(SIDE) * light.reach.z * light.reach.xy;
   let slope = light.ground.xy * light.reach.xy;
-  let c = (2.0 * vec2<f32>(vec2<u32>(i, (19u * i) % 64u)) + 1.0) / 64.0 - 1.0;
   return reach * c * vec2<f32>(1.0, -1.0) / (1.0 + dot(slope, c));
 }
 
-// The turn of shade's pixel px: a 2x2 block of pixels takes its four turns,
-// a pixel's 16 rays i = 4 m + turn, so shadow's four taps give each all 64.
-fn turn(px: vec2<f32>) -> u32 {
-  return (u32(px.x) & 1u) + 2u * (u32(px.y) & 1u);
+// Ray m of a pixel's 16, turned by o: toward the point (m, 3 m mod 16) / 16
+// + o of the softbox, 0 to 1 across it, taken mod 1.
+fn ray(m: u32, o: vec2<f32>) -> vec2<f32> {
+  let u = fract(vec2<f32>(vec2<u32>(m, (3u * m) % 16u)) / 16.0 + o);
+  return toward(2.0 * u - 1.0);
 }
 
-// Bit m set when ray 4 m + turn(px) from the ground point q, light x and y,
-// traces clear, for shade's pixel px.
+// The k of shade's pixel px, 0 to 15, fixed by px mod 4: 4 b(x mod 2, y mod
+// 2) + b(x / 2 mod 2, y / 2 mod 2), b(0, 0) = 0, b(1, 1) = 1, b(1, 0) = 2,
+// b(0, 1) = 3, the 4x4 Bayer order.
+fn order(px: vec2<f32>) -> u32 {
+  let p = vec2<u32>(px);
+  let low = p & vec2<u32>(1u);
+  let high = (p >> vec2<u32>(1u)) & vec2<u32>(1u);
+  return 4u * (2u * (low.x ^ low.y) + low.y) + 2u * (high.x ^ high.y) + high.y;
+}
+
+// The x mod 4, y mod 4 of the shade pixels whose k is k: order's inverse.
+fn place(k: u32) -> vec2<f32> {
+  let b = vec2<u32>(k >> 2u, k & 3u);
+  let y = b & vec2<u32>(1u);
+  let x = (b >> vec2<u32>(1u)) ^ y;
+  return vec2<f32>(f32(x.x + 2u * x.y), f32(y.x + 2u * y.y));
+}
+
+// The turn of the shade pixels whose k is k, their rays' offset over the
+// softbox: k (1, 19) / 256, which, k in order's Bayer order, puts any 4x4
+// block's rays on the lattice (j, 19 j mod 256) / 256 and an even 2x2
+// block's on one of its 64-point lattices, so near pixels' rays lie apart and
+// fill the softbox together; plus s_k (14, 10) / 256 + t_k (-13, 9) / 256,
+// (s_k, t_k) = 0.5 + k (0.7549, 0.5698) mod 1, a place of its own in the
+// lattice's cell, which (14, 10) / 256 and (-13, 9) / 256 span. So a 4x4
+// block's 256 rays lie one in each cell, and the shift breaks up the
+// lattice's lines, along which many rays' shadows would coincide as a band,
+// an offset copy of an outline; shadow's 4x4 box takes all 256. The turn is
+// fixed per k, so a ray's shadow moves only with the ground point and two
+// draws of a view give the same pixels.
+fn turned(k: u32) -> vec2<f32> {
+  let x = f32(k);
+  let s = fract(0.5 + x * vec2<f32>(0.7548777, 0.5698403));
+  return (x * vec2<f32>(1.0, 19.0) + s.x * vec2<f32>(14.0, 10.0) +
+    s.y * vec2<f32>(-13.0, 9.0)) / 256.0;
+}
+
+// Bit m set when ray m, turned by turned(order(px)), from the ground point q,
+// light x and y, traces clear, for shade's pixel px.
 fn clearing(q: vec2<f32>, px: vec2<f32>) -> u32 {
   let at = mapped(q) * f32(SIDE);
+  let o = turned(order(px));
   var bits = 0u;
   for (var m = 0u; m < 16u; m++) {
-    if (traced(at, ray(4u * m + turn(px))) == 0.0) { bits |= 1u << m; }
+    if (traced(at, ray(m, o)) == 0.0) { bits |= 1u << m; }
   }
   return bits;
 }
@@ -704,13 +743,25 @@ struct Seen {
 }
 
 @fragment fn shadow(f: Floor) -> @location(0) vec4<f32> {
-  let at = f.at.xy / (2.0 * vec2<f32>(textureDimensions(shade)));
-  // Four taps half a texel apart weigh a 2x2 block's turns of V alike.
-  let h = 0.5 / vec2<f32>(textureDimensions(shade));
-  let v = 0.25 * (textureSampleLevel(shade, filtered, at + h, 0.0).x
-    + textureSampleLevel(shade, filtered, at - h, 0.0).x
-    + textureSampleLevel(shade, filtered, at + vec2<f32>(h.x, -h.y), 0.0).x
-    + textureSampleLevel(shade, filtered, at - vec2<f32>(h.x, -h.y), 0.0).x);
+  // V's mean over the 4x4 box of shade's pixels centred on the fragment, or
+  // the nearest inside shade, so each turn weighs alike (a shade under 4
+  // pixels a side repeats its edge pixels): along each axis pixels n to n + 4
+  // weigh 1 - e, 1, 1, 1 and e over 4, taken by three linear taps, n + e
+  // being the box's lowest edge in shade's pixels.
+  let size = vec2<f32>(textureDimensions(shade));
+  let a = max(min(0.5 * f.at.xy - 2.0, size - 4.0), vec2<f32>(0.0));
+  let n = floor(a);
+  let e = a - n;
+  var w = array<vec2<f32>, 3>(2.0 - e, vec2<f32>(1.0), 1.0 + e);
+  var p = array<vec2<f32>, 3>(n + 0.5 + 1.0 / (2.0 - e), n + 2.5, n + 3.5 + e / (1.0 + e));
+  var v = 0.0;
+  for (var i = 0u; i < 3u; i++) {
+    for (var j = 0u; j < 3u; j++) {
+      v += w[i].x * w[j].y * textureSampleLevel(shade, filtered,
+        vec2<f32>(p[i].x, p[j].y) / size, 0.0).x;
+    }
+  }
+  v /= 16.0;
   let up = vec3<f32>(0.0, 1.0, 0.0);
   let ambient = sky(up, 1.0);
   let key = 3.0 * keyward().y / PI;
@@ -728,13 +779,14 @@ fn share(q: vec4<f32>) -> f32 {
   return (plane(q.xy) - q.z) / light.reach.z;
 }
 
-// Ray r's footprint of a box, the ground whose ray r can cross it, in shade's
-// pixels: the ground's world point; the box grown by a map texel and traced's
-// nudge in light x and y and a slice in height share, as the world's axes take
-// them, so every ray a mark of a triangle in the box blocks crosses it: the
-// mark lies in the ray's texel and slice; the world steps of a map texel in
-// light x and in y at a fixed height share, and of a unit of height share at
-// a fixed light x, y; and r.
+// Ray r's footprint of a box, the ground whose ray r can cross it, in the
+// quarter target's pixels: the ground's world point; the box grown by a map
+// texel and traced's nudge in light x and y and a slice in height share, as
+// the world's axes take them, so every ray a mark of a triangle in the box
+// blocks crosses it: the mark lies in the ray's texel and slice; the world
+// steps of a map texel in light x and in y at a fixed height share, and of a
+// unit of height share at a fixed light x, y; and r, 16 k + m for ray m of
+// turn k.
 struct Reach {
   @builtin(position) at: vec4<f32>,
   @location(0) world: vec3<f32>,
@@ -746,13 +798,22 @@ struct Reach {
   @location(6) @interpolate(flat) r: u32,
 }
 
-// Vertex v % 6 of ray v / 6's footprint: the light-space rectangle of the
-// grown box's corners in map texels, widened the other way by how far the ray
-// goes between its lowest and highest height shares, each 0 or more,
+// Vertex v % 6 of ray r = v / 6's footprint: the light-space rectangle of
+// the grown box's corners in map texels, widened the other way by how far
+// the ray goes between its lowest and highest height shares, each 0 or more,
 // cut to the catcher's, and laid on the catcher's plane: light x, y is affine
-// along it, so the catcher's corners place it. A box whose eight corners the
-// section all cuts away has no footprint: every vertex lies outside clip
-// space, as stamp marks nothing of it.
+// along it, so the catcher's corners place it. Then into the quarter target:
+// clip x and y moved so that its pixel q's centre lies where shade pixel
+// 4 q + place(r / 16)'s did, an affine map of the screen that keeps w, so the
+// interpolated world point at each pixel is the one shade's pixel had. A
+// box's 256 rays so cover about 16 A_r fragments, A_r a ray's footprint in
+// view in shade's pixels, at one cross test each at most, where one footprint
+// over every ray would cover its union, (1 + S / b)^2 A_r for a penumbra of S
+// over a box of b pixels, at up to 16 tests each; for that a box runs this
+// vertex 6 * 256 times, each doing the box's work again, which outweighs its
+// fragments for a box of few pixels. A box whose eight corners the section
+// all cuts away has no footprint: every vertex lies outside clip space, as
+// stamp marks nothing of it.
 @vertex fn footprint(@builtin(vertex_index) v: u32, @location(0) lo: vec3<f32>,
     @location(1) hi: vec3<f32>) -> Reach {
   let k = v % 6u;
@@ -790,19 +851,24 @@ struct Reach {
     top = max(top, share(q));
     low = min(low, share(q));
   }
-  let most = max(ray(r) * max(top, 0.0), ray(r) * max(low, 0.0));
-  let least = min(ray(r) * max(top, 0.0), ray(r) * max(low, 0.0));
+  let d = ray(r % 16u, turned(r / 16u));
+  let most = max(d * max(top, 0.0), d * max(low, 0.0));
+  let least = min(d * max(top, 0.0), d * max(low, 0.0));
   let e0 = mapped((light.clip * light.corners[0]).xy) * f32(SIDE);
   let e2 = mapped((light.clip * light.corners[2]).xy) * f32(SIDE);
   let f0 = max(r0 - most, min(e0, e2));
   let f1 = max(min(r1 - least, max(e0, e2)), f0);
-  var order = array<vec2<f32>, 6>(vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0),
+  var quad = array<vec2<f32>, 6>(vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0),
     vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0));
-  let u = (mix(f0, f1, order[k]) - e0) / (e2 - e0);
+  let u = (mix(f0, f1, quad[k]) - e0) / (e2 - e0);
   let p = light.corners[0] + u.x * (light.corners[1] - light.corners[0]) +
     u.y * (light.corners[3] - light.corners[0]);
   let c = clip * p;
-  return Reach(vec4<f32>(c.xy, 0.5 * c.w, c.w), p.xyz, a, b, wx, wy, wh, r);
+  let size = vec2<f32>(textureDimensions(clears));
+  let o = (1.5 - place(r / 16u)) / (2.0 * size);
+  let x = 0.25 * (c.x + c.w) + c.w * (o.x - 1.0);
+  let y = c.w * (1.0 - o.y) - 0.25 * (c.w - c.y);
+  return Reach(vec4<f32>(x, y, 0.5 * c.w, c.w), p.xyz, a, b, wx, wy, wh, r);
 }
 
 // Whether the ray from world point p, going d a unit of height share, crosses
@@ -817,11 +883,14 @@ fn crosses(p: vec3<f32>, d: vec3<f32>, lo: vec3<f32>, hi: vec3<f32>) -> bool {
   return t0 <= t1;
 }
 
+// Passes at the quarter target's pixel when its shade pixel, inside shade,
+// has ray f.r's bit in clears set and that ray crosses the box.
 @fragment fn crossed(f: Reach) {
-  if ((f.r & 3u) != turn(f.at.xy)) { discard; }
-  let bits = textureLoad(clears, vec2<i32>(f.at.xy), 0).x;
-  let d = ray(f.r);
-  if (((bits >> (f.r / 4u)) & 1u) == 1u &&
+  let px = 4.0 * floor(f.at.xy) + place(f.r / 16u);
+  if (any(px >= vec2<f32>(textureDimensions(clears)))) { discard; }
+  let bits = textureLoad(clears, vec2<i32>(px), 0).x;
+  let d = ray(f.r % 16u, turned(f.r / 16u));
+  if (((bits >> (f.r % 16u)) & 1u) == 1u &&
       crosses(f.world, d.x * f.wx + d.y * f.wy + f.wh, f.lo, f.hi)) { return; }
   discard;
 }
@@ -1131,8 +1200,8 @@ function grouped(instances, count, origin) {
 // buffer's size is held, and released by a submitted draw without markers; a
 // pick's probe likewise draws them over its texel in a
 // pass of their own, against its texel depth cleared again. occlude draws its
-// boxes against the depth, and their
-// footprints into shade's pixels against clears when the last draw drew a
+// boxes against the depth, and their footprints into the quarter target, at
+// shade's top left, against clears when the last draw drew a
 // shadow and marks are held, in passes of at most QUERIES occlusion queries,
 // one per box, and reads the resolved sample counts back through buffers of
 // its own, released once read, so a box passes a test when any sample does.
@@ -1651,12 +1720,14 @@ function setup(canvas, context, device, release, fail, screened) {
     const held = device.createBuffer({ size: boxes.byteLength, usage: VERTEX, mappedAtCreation: true });
     new Float32Array(held.getMappedRange()).set(boxes);
     held.unmap();
-    // A test's bit is its place here: its pipeline, bind group, vertex count
-    // and attachments.
+    // A test's bit is its place here: its pipeline, bind group, vertex count,
+    // attachments and, for the key test, the quarter target's size, to which
+    // a scissor keeps its draw.
     const tests = [[occluder, boxBind, 36, () => ({ colorAttachments: [],
       depthStencilAttachment: { view: depth.createView(), depthReadOnly: true } })]];
-    if (last.cast && shadows) tests.push([keyOccluder, shadows.key, 6 * 64, () => ({
-      colorAttachments: [{ view: shadows.shade.createView(), loadOp: "load", storeOp: "store" }] })]);
+    if (last.cast && shadows) tests.push([keyOccluder, shadows.key, 6 * 256, () => ({
+      colorAttachments: [{ view: shadows.shade.createView(), loadOp: "load", storeOp: "store" }] }),
+      [Math.ceil(shadows.shade.width / 4), Math.ceil(shadows.shade.height / 4)]]);
     // A test's counts, the u64s rounded up to the 256 bytes a resolve aligns to.
     const span = 256 * Math.ceil(count / 32);
     const size = tests.length * span;
@@ -1667,13 +1738,14 @@ function setup(canvas, context, device, release, fail, screened) {
       const encoder = device.createCommandEncoder();
       for (let first = 0; first < count; first += QUERIES) {
         const n = Math.min(QUERIES, count - first);
-        tests.forEach(([tester, bound, vertices, attachments], t) => {
+        tests.forEach(([tester, bound, vertices, attachments, quarter], t) => {
           const set = device.createQuerySet({ type: "occlusion", count: n });
           sets.push(set);
           const pass = encoder.beginRenderPass({ ...attachments(), occlusionQuerySet: set });
           pass.setPipeline(tester);
           pass.setBindGroup(0, bound);
           pass.setVertexBuffer(0, held);
+          if (quarter) pass.setScissorRect(0, 0, ...quarter);
           for (let i = 0; i < n; i++) {
             pass.beginOcclusionQuery(i);
             pass.draw(vertices, 1, 0, first + i);
