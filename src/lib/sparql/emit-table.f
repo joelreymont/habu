@@ -1227,12 +1227,13 @@ STRUCTURE chain DERIVE addr
    v s" (SELECT * FROM " +SQL v item +REL plan v own +WHERE
    v s" )" +SQL v ;
 
-\ A rel of the name of a materialized CTE of the statement's WITH whose
-\ body is the derived table t.
+\ A rel naming a materialized CTE of the statement's WITH whose body is the
+\ derived table t; body and name are the statement's, living as long as it.
 : ONCE-NAMED ( ^plan ^rel str -- ^rel )
    {: plan t:^ name:str :}
-   plan PLAN-STATEMENT @ NEW-REL {: body:^ :} body t +REL
-   plan TEXTS plan name CTE-AS-MATERIALIZED body +STATEMENT-CTE NAME-REL ;
+   plan PLAN-STATEMENT @ {: st:^ :}
+   st NEW-REL {: body:^ :} body t +REL
+   st plan name CTE-AS-MATERIALIZED body +STATEMENT-CTE NAME-REL ;
 
 \ ONCE-NAMED under a new name.
 : ONCE-TABLE ( ^plan ^rel -- ^rel ) over NAMING-ALIAS ONCE-NAMED ;

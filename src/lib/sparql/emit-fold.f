@@ -377,6 +377,55 @@
 \ each is walked once; correlated in a FROM subquery, an EXISTS is a SubPlan
 \ PostgreSQL runs for each outer row, hashed only while its estimate fits
 \ hash memory, which a join need not.
+\
+\ A NOT EXISTS not answered once, written in the WHERE of a relation r on the
+\ same conditions but the group's form, heads a keyed nest where its group
+\ holds in its FILTERs a further NOT EXISTS, each NOT EXISTS of the nest a
+\ level and none an EXISTS: a NOT EXISTS holds only once its group's every row
+\ is read, so correlated levels multiply per path, where an EXISTS stops at
+\ its first row. The first reads exactly one variable at or below its group
+\ (its key) that the scope binds, which r binds always, and each other exactly
+\ one bound outside its group, which a member of the group of the level
+\ holding it names in each solution; each group calls nothing volatile. A
+\ level is tested once per distinct key, where each correlated level would run
+\ once per row above it. The statement's WITH gains materialized CTEs: r's
+\ distinct keys; for a level holding further levels, its group's rows from its
+\ keys, compiled once unsubstituted with its FILTERs but those holding an
+\ EXISTS, projecting its key and what those FILTERs read; each further level's
+\ keys, distinct over its holder's rows. Then from the deepest up a level's
+\ set: of a holder, its distinct keys among its rows passing its EXISTS
+\ FILTERs, each further level a membership of its key in that level's set; of
+\ a last level, its keys with an EXISTS of its group keyed by the key, which
+\ stops at its first row. A holder's member tested only for existence, a
+\ triple with no constant end sharing one variable alone with the rest of
+\ the level, which is its key or bound by the other members in each solution,
+\ at an end an index finds it by, is a FILTER EXISTS of it: a last level whose
+\ set is built first, a SubPlan per key fenced by OFFSET 0, and the holder's
+\ NOT EXISTS levels take their keys from its rows that pass it. A FILTER at a
+\ level's group's top reads only that group and the key, so it holds wherever
+\ the group is read; a level whose key a MINUS or BIND member, or a FILTER,
+\ BIND, MINUS or OPTIONAL below a member, names is not keyed. Each level is
+\ that membership, with no OFFSET 0: a set of distinct keys built once. A level
+\ is keyed only where a triple of its group, not a path, or a VALUES with no
+\ UNDEF in the key's column names its key in each solution: a row leaving the
+\ key unbound meets every key, and a key only a FILTER or a walk reads is met
+\ beside every row of the group. A level holding further levels is not keyed
+\ where two members of its group but FILTERs and MINUSes name a variable but
+\ its key that one may leave unbound, as any may but a member naming it in each
+\ solution or a BIND of a constant, with no member before it naming the
+\ variable in each solution: its set reads every row of its group, where a NOT
+\ EXISTS stops at a row's first, and each row leaving the variable unbound
+\ joins every row of the other.
+\ A nest in a query or sub-SELECT that stops at its first rows, an ASK or a
+\ LIMIT with no ORDER BY, GROUP BY or aggregate, is not keyed: its sets are
+\ built whole before its first row. A sub-SELECT with none of the three
+\ stops where the query reading it lazily does.
+\ Where r's group joins the key to a constant, or to a variable its FILTERs
+\ fix or r binds to one, a holder's rows are a LATERAL per key and a last
+\ level's EXISTS a SubPlan per key, each fenced by OFFSET 0, so each level
+\ reads only what its keys reach, never a hashed scan of whole tables.
+\ A nest whose first set or every second level's set is statically empty
+\ keeps the form it has without sets, which nothing then reads.
 
 require src/lib/sparql/store.f
 require src/lib/map.f
@@ -1127,6 +1176,39 @@ STRUCTURE body-flags
       k -1 > if plan r bs k VEC:AT +VALUE-STAND then
    loop ;
 
+\ Whether r binds variable var, -1 for none, always to one constant term.
+: BINDS-CONSTANT? ( ^plan ^relation n -- bool )
+   {: plan r:^ var:n :}
+   var 0< if false exit then
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan bs var FIND-PLACE {: k:n :}
+   k 0< if false exit then
+   bs k VEC:AT CONSTANT-BINDING? ;
+
+\ Sets anchored on r's binding of triple end at's variable where other is a
+\ constant, or a variable the folding group's FILTERs fix or r binds to one.
+: ANCHOR-END ( ^plan ^relation n n -- )
+   {: plan r:^ at:n other:n :}
+   plan TREE {: state :}
+   at 0= other 0= or if exit then
+   state at VARIABLE? 0= if exit then
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs plan at FOUND-VAR FIND-VAR {: k:n :}
+   k 0< if exit then
+   state other VARIABLE? if
+      plan other FOUND-VAR {: v:n :}
+      plan v FILTER-FIXED? plan r v BINDS-CONSTANT? or 0= if exit then
+   then
+   true bs k VEC:AT BINDING-ANCHORED! ;
+
+\ Sets anchored on r's binding of joined triple item it's variable ends
+\ where ANCHOR-END says, once the item joined r.
+: ANCHOR-ITEM ( ^plan ^item ^relation -- )
+   {: plan it:^ r:^ :}
+   it JOINED-TRIPLE? 0= if exit then
+   it 0 ITEM-PART it 2 ITEM-PART {: s:n o:n :}
+   plan r s o ANCHOR-END  plan r o s ANCHOR-END ;
+
 \ Joins item at into r less settled variables, the drivers after it before
 \ index to join this r; a triple through by, none for no record, at row k.
 : JOIN-STEP
@@ -1149,6 +1231,7 @@ STRUCTURE body-flags
             plan rd occs r MEET-READ
             plan r done FORGET-ALL
             plan scope occs KEEP-SPREADS
+            plan it r ANCHOR-ITEM
          ENDOF
       ;MATCH
       work mark ARENA:CUT exit
@@ -3189,7 +3272,8 @@ STRUCTURE lookups DERIVE addr
    plan it r ARM-STANDS
    plan it r DISTRIBUTED? if
       plan f r CLOSE-FENCE  r NULLABLE:SOME it ITEM-GROUP !
-      plan it b cols r last ARMS-STEP  NULLABLE:NONE it ITEM-GROUP ! exit
+      plan it b cols r last ARMS-STEP  NULLABLE:NONE it ITEM-GROUP !
+      plan it r ANCHOR-ITEM exit
    then
    plan it f r FENCE-FOR {: u:^ :}  u NULLABLE:SOME it ITEM-GROUP !
    b MATCH nullable
@@ -3206,7 +3290,8 @@ STRUCTURE lookups DERIVE addr
          ;MATCH
       ENDOF
       some OF plan it rot cols u GROUP-UNION-STEP ENDOF
-   ;MATCH NULLABLE:NONE it ITEM-GROUP ! LAST-UNION-OTHER ;
+   ;MATCH NULLABLE:NONE it ITEM-GROUP !  plan it u ANCHOR-ITEM
+   LAST-UNION-OTHER ;
 
 \ The inputs a stretch's waiting unions fold on: before the driver that
 \ starts a stretch, one UNLINKED? holds of or another, and at its end.
@@ -3229,15 +3314,6 @@ ENUM fold-on
    {: plan r:^ var:n :}
    plan var ROW-GIVEN? if true exit then
    plan r RELATION-BINDINGS @ var BINDS-ALWAYS? ;
-
-\ Whether r binds variable var, -1 for none, always to one constant term.
-: BINDS-CONSTANT? ( ^plan ^relation n -- bool )
-   {: plan r:^ var:n :}
-   var 0< if false exit then
-   r RELATION-BINDINGS @ {: bs:^ :}
-   plan bs var FIND-PLACE {: k:n :}
-   k 0< if false exit then
-   bs k VEC:AT CONSTANT-BINDING? ;
 
 \ A stamp no variable carries yet, the links sized to every variable.
 : NEW-LINKS ( ^plan -- n )
@@ -6130,6 +6206,13 @@ STRUCTURE split DERIVE addr
 : PART-READS? ( ^split n -- bool )
    swap SPLIT-READS @ swap VEC:AT @ 0<> ;
 
+\ An EXISTS call, placed at token at, of a group of list's items.
+: LIST-CALL ( ^syntax n n -- n )
+   {: state list:n at:n :}
+   state N-GROUP ADD-NODE {: g:n :}
+   state g list NODE-A!  state g at NODE-TOKEN!
+   state N-CALL s" EXISTS" g 0 at OPERATOR-NODE ;
+
 \ An EXISTS call, placed at call's token, of a group of part l's items in
 \ the order written.
 : PART-CALL ( ^plan ^split ^VEC:vector<n> n n -- n )
@@ -6139,10 +6222,7 @@ STRUCTURE split DERIVE addr
       items VEC:COUNT 1- i - {: k:n :}
       ls k VEC:AT @ l = if state items k VEC:AT @ rot CONS then
    loop {: list:n :}
-   state call NODE-TOKEN@ {: at:n :}
-   state N-GROUP ADD-NODE {: g:n :}
-   state g list NODE-A!  state g at NODE-TOKEN!
-   state N-CALL s" EXISTS" g 0 at OPERATOR-NODE ;
+   state list state call NODE-TOKEN@ LIST-CALL ;
 
 \ Adds to parts the call of each part, by least item, that reads a
 \ variable the scope binds where bound says, else of each other.
@@ -6241,21 +6321,15 @@ ENUM probe-duty none settle mark ;ENUM
    joined term-met and 0= if PROBE-DUTY-NONE exit then
    plan KEPT-LEVEL? if PROBE-DUTY-SETTLE else PROBE-DUTY-MARK then ;
 
-\ Appends [NOT] EXISTS ([WITH] SELECT 1 ...) of the call's group to out, the
-\ scope its substitution; the group's rels but the leaves are the statement's.
-\ Conjunct and anti say whether it is a whole WHERE conjunct, not negated or
-\ negated; row whether such a conjunct reads the enclosing row; edge is its
-\ level's kind and facts the bits it was judged by, its level's. Answers
-\ whether its group has no solution. Only a correlated EXISTS is marked a
-\ SubPlan: PostgreSQL runs an uncorrelated one once, as an InitPlan.
-: +EXISTS-CALL ( ^plan n n bool bool bool edge n -- bool )
-   {: plan call:n group:n conjunct:bool anti:bool row:bool edge facts:n :}
-   plan PLAN-OUT @ {: out:^ :}
+\ Compiles call's group as an EXISTS body in a nested region, left the plan's
+\ until the caller restores its allocator, texts and region and ends it.
+: EXISTS-BODY ( ^plan n n edge n -- ^relation ^region body-flags
+      nullable<VEC:vector<outer-gate>> ^ctes n bool )
+   {: plan call:n group:n edge facts:n :}
    plan PLAN-OUTER @ {: outer :}
    plan PLAN-REGION @ {: enclosing :}
    plan TREE group FILTER-CALLS-EXISTS? {: copy:bool :}
    plan PLAN-SUBPLANS @ {: counted:n :}
-   plan TREE call OP-NOT-EXISTS OP? {: negated:bool :}
    plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
    plan PLAN-PUSHED @ {: was-pushed :}
    plan PLAN-FIRST-SCREEN @ {: was-first:n :}
@@ -6265,9 +6339,6 @@ ENUM probe-duty none settle mark ;ENUM
    plan PLAN-MERGING @ {: merging:n :}  group plan PLAN-MERGING !
    plan NESTED-REGION {: a:^ :}
    a NULLABLE:SOME plan PLAN-REGION !
-   plan group [: dup plan plan PLAN-SCOPE @ rot BOUND-IN NULLABLE:SOME?
-      swap plan plan PLAN-OUTER @ rot BOUND-IN NULLABLE:SOME? or ;]
-   READS-ANY? {: correlated:bool :}
    plan plan PLAN-SCOPE @ PUSH-OUTER {: binders:n base:n :}
    plan PLAN-OUTER @ plan PLAN-PUSHED !  screens plan PLAN-FIRST-SCREEN !
    plan BODY-ENTER {: flags :}
@@ -6275,7 +6346,6 @@ ENUM probe-duty none settle mark ;ENUM
    \ The list outlives a, which FILTER-COPY ends before the WITH is written.
    plan NEW-HOME {: home:^ :}
    home plan PLAN-HOME !
-   plan AL {: al:^ :} plan TEXTS {: was:^ :}
    plan PLAN-OUTER-GATES @ {: was-gates :}
    plan PLAN-GATING @ GATING-GATED GATING-EQ if
       \ Records are added in a's nested regions, which are cut: the vector
@@ -6312,16 +6382,36 @@ ENUM probe-duty none settle mark ;ENUM
    plan PLAN-OUTER-GATES @ {: recs :} was-gates plan PLAN-OUTER-GATES !
    plan PLAN-READS @ {: compiled:n :} compiled reads - {: body:n :}
    plan PLAN-UNJOINED @ {: holds:bool :}
-   r RELATION-EMPTY? {: empty:bool :}
-   \ PostgreSQL plans nothing of an EXISTS written as true or false.
-   empty if
+   r RELATION-EMPTY? if
       plan PLAN-SCREENS @ screens VEC:RESIZE-N
       \ The group compiled its members' subqueries, but none is written.
       held plan PLAN-UNJOINED !  counted plan PLAN-SUBPLANS !
       reads plan PLAN-READS !  nested plan PLAN-NEST-READS !
+   else held holds or plan PLAN-UNJOINED ! then
+   r rg screened unmet term-met probed BODY-FLAGS-MAKE recs home body holds ;
+
+\ Appends EXISTS of call's group, NOT where negated, the scope its
+\ substitution; whether the group has no solution.
+: +EXISTS-OF ( ^plan n n bool bool bool edge n bool -- bool )
+   {: plan call:n group:n conjunct:bool anti:bool row:bool edge facts:n
+      negated:bool :}
+   plan PLAN-OUT @ {: out:^ :}
+   plan PLAN-REGION @ {: enclosing :}
+   plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
+   plan PLAN-FILTERING @ {: level :}
+   plan group [: dup plan plan PLAN-SCOPE @ rot BOUND-IN NULLABLE:SOME?
+      swap plan plan PLAN-OUTER @ rot BOUND-IN NULLABLE:SOME? or ;]
+   READS-ANY? {: correlated:bool :}
+   plan AL {: al:^ :} plan TEXTS {: was:^ :}
+   plan call group edge facts EXISTS-BODY
+   {: r:^ rg:^ flags recs home:^ body:n holds:bool :}
+   flags BODY-FLAGS-UNMAKE
+   {: screened:bool unmet:bool term-met:bool probed:bool :}
+   r RELATION-EMPTY? {: empty:bool :}
+   \ PostgreSQL plans nothing of an EXISTS written as true or false.
+   empty if
       negated if out s" true" +SQL else out s" false" +SQL then
    else
-      held holds or plan PLAN-UNJOINED !
       negated if out s" NOT " +SQL then
       1 plan PLAN-SUBPLANS +!
       plan home HOME-FIRST {: first :}
@@ -6346,6 +6436,7 @@ ENUM probe-duty none settle mark ;ENUM
             plan out where at gs ls r> +PIECE-WHERE
             apart holds and if out s"  OFFSET 0" +SQL then out s" )" +SQL
          ;] +GATE-CASE
+         \ An uncorrelated EXISTS runs once, as an InitPlan: unmarked.
          correlated if out +SUBPLAN then
          apart if true plan PLAN-UNJOINED ! then
          plan screens probed false BODY-DUTY RUN-BODY-DUTY
@@ -6395,6 +6486,12 @@ ENUM probe-duty none settle mark ;ENUM
    al plan PLAN-AL ! was plan PLAN-TEXTS !
    enclosing plan PLAN-REGION !
    rg END-REGION empty ;
+
+\ +EXISTS-OF of the call's group, NOT where the call is NOT EXISTS.
+: +EXISTS-CALL ( ^plan n n bool bool bool edge n -- bool )
+   {: plan call:n group:n conjunct:bool anti:bool row:bool edge facts:n :}
+   plan call group conjunct anti row edge facts
+   plan TREE call OP-NOT-EXISTS OP? +EXISTS-OF ;
 
 \ The tables counted on the level the conjunct tested filters, 0 for none.
 : FILTERING-TABLES ( ^plan -- u16 )
@@ -6672,11 +6769,11 @@ STRUCTURE once-key DERIVE addr
    repeat drop
    k NULLABLE:SOME ;
 
-\ A SELECT DISTINCT of variable node v over the group, at its token.
+\ A SELECT DISTINCT of the variable nodes of list names over the group, at
+\ its token.
 : ONCE-SELECT ( ^plan n n -- n )
-   {: plan group:n v:n :}
+   {: plan group:n names:n :}
    plan TREE {: state :}
-   state v 0 CONS {: names:n :}
    state N-SELECT NEW-QUERY {: query:n :}
    state query state group NODE-TOKEN@ NODE-TOKEN!
    state query F-DISTINCT NODE-FLAGS!
@@ -6705,7 +6802,7 @@ STRUCTURE once-key DERIVE addr
       OPERATOR-NODE {: star:n :}
    plan key key star end TRIPLE-NODE {: t:n :}
    plan t GROUP-NODE {: g:n :}
-   plan g end ONCE-SELECT {: q:n :}
+   plan g state end 0 CONS ONCE-SELECT {: q:n :}
    r RELATION-BINDINGS @ {: bs:^ :}
    bs bs k ONCE-KEY-OUTER @ FIND-VAR VEC:AT {: b:^ :}
    plan PLAN-ANCHOR @ {: anchor :}  plan PLAN-ONCE @ {: once:n :}
@@ -6771,12 +6868,745 @@ STRUCTURE once-key DERIVE addr
    plan PLAN-OUT @ {: out:^ :}
    negated if out s" NOT " +SQL then  plan g +IS-BOUND ;
 
-\ Appends call's EXISTS as the file header says: answered once where it
-\ may be, else of its parts where it splits, else whole.
+\ A keyed nest's level: its call and group, a node of the variable it reads
+\ from outside, and its holder's index in the levels, -1 for the first.
+STRUCTURE nest-level DERIVE addr
+   FIELD call n  FIELD group n  FIELD node n  FIELD parent n
+;STRUCTURE
+
+\ Pushes to nodes each variable node at or below top whose number none
+\ there has.
+: +VAR-NODES ( ^plan n ^VEC:vector<n> -- )
+   {: plan top:n nodes:^ :} plan TREE {: state :}
+   top begin dup 0<> while
+      {: node:n :} state node NODE-K N-SELECT = if
+         state node QUERY-NAMES begin dup 0<> while
+            {: list:n :} plan state list NODE-A@ nodes RECURSE
+            state list NODE-B@
+         repeat drop 0
+      else
+         state node NODE-K N-VAR = if
+            false nodes VEC:COUNT 0 ?do
+               state nodes i VEC:AT @ NODE-VALUE@ state node NODE-VALUE@ = or
+            loop 0= if node nodes VEC:PUSH ! then
+         then
+         state node NODE-PARTS {: one:n two:n three:n next:n :}
+         plan one nodes RECURSE  plan two nodes RECURSE
+         plan three nodes RECURSE  next
+      then
+   repeat drop ;
+
+\ Whether a member of the group, FILTERs aside, names variable number k.
+: MEMBER-NAMES? ( ^plan n n -- bool )
+   {: plan group:n k:n :}
+   plan TREE {: state :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL 0 [type] n VEC:NEW {: nodes:^ :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: x:n :}
+      state x NODE-K N-FILTER <> if plan x nodes +VAR-NODES then
+      state list NODE-B@
+   repeat drop
+   false nodes VEC:COUNT 0 ?do
+      state nodes i VEC:AT @ NODE-VALUE@ k = or
+   loop work mark ARENA:CUT ;
+
+\ Whether variable node v is bound outside the group of level at: by a
+\ member of a level's group above it, or by the scope.
+: NEST-OUTSIDE? ( ^plan ^VEC:vector<nest-level> n n -- bool )
+   {: plan levels:^ at:n v:n :}
+   at 0< if
+      plan v FOUND-VAR {: var:n :}
+      var 0< if false exit then
+      plan plan PLAN-SCOPE @ var BOUND-IN NULLABLE:SOME?
+      plan plan PLAN-OUTER @ var BOUND-IN NULLABLE:SOME? or exit
+   then
+   levels at VEC:AT {: l:^ :}
+   plan l NEST-LEVEL-GROUP @ plan TREE v NODE-VALUE@ MEMBER-NAMES?
+   if true exit then
+   plan levels l NEST-LEVEL-PARENT @ v RECURSE ;
+
+\ Whether a triple of each branch of pattern node, its verb a path only where
+\ paths, or a VALUES with no UNDEF in its column names variable number k.
+: NAMED-ALWAYS? ( ^syntax n n bool -- bool )
+   {: state node:n k:n paths:bool :}
+   state node NODE-K {: kind:n :}
+   kind N-VALUES = if
+      0 state node NODE-A@ begin dup 0<> while
+         {: i:n list:n :}
+         state state list NODE-A@ k NUMBER-NAMED? if
+            state state node NODE-B@ i UNDEF-AT? 0= exit
+         then
+         i 1+ state list NODE-B@
+      repeat 2drop false exit
+   then
+   kind N-TRIPLE = kind N-OBJECTS = or if
+      paths 0= state state node 1 PART NODE-K N-PATH = and if false exit then
+      3 0 do
+         state state node i PART k NUMBER-NAMED? if true unloop exit then
+      loop
+      kind N-OBJECTS <> if false exit then
+      state state node NODE-D@ k LIST-NAMED? exit
+   then
+   kind N-UNION = if
+      state state node NODE-A@ k paths RECURSE
+      state state node NODE-B@ k paths RECURSE and exit
+   then
+   kind N-GROUP <> if false exit then
+   state node NODE-A@ begin dup 0<> while
+      {: list:n :} state state list NODE-A@ k paths RECURSE if true exit then
+      state list NODE-B@
+   repeat drop false ;
+
+\ Pushes to calls an EXISTS call ending the walk found; any other leaf
+\ walks on.
+: +CALL-LEAF ( ^VEC:vector<n> ^syntax n -- ^VEC:vector<n> n )
+   {: calls:^ state leaf:n :}
+   state leaf NODE-K N-CALL = if
+      state leaf EXISTS-CALL? if leaf calls VEC:PUSH ! calls 0 exit then
+   then calls state leaf OPERAND ;
+
+\ Whether a variable node of nodes has number k.
+: NAMED-IN? ( ^syntax ^VEC:vector<n> n -- bool )
+   {: state nodes:^ k:n :}
+   false nodes VEC:COUNT 0 ?do state nodes i VEC:AT @ NODE-VALUE@ k = or loop ;
+
+\ Whether a FILTER, BIND or MINUS at or below pattern top, or an OPTIONAL
+\ below where the walk began (top too if below), names k, outside sub-SELECTs.
+: SCOPED-READ? ( ^plan n n bool -- bool )
+   {: plan top:n k:n below:bool :}
+   plan TREE {: state :}
+   top begin dup 0<> while
+      {: node:n :} state node NODE-K {: kind:n :}
+      kind N-FILTER = kind N-BIND = or kind N-MINUS = or
+      kind N-OPTIONAL = below node top <> or and or if
+         plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+         plan WORK-AL 0 [type] n VEC:NEW {: nodes:^ :}
+         plan node nodes +VAR-NODES
+         state nodes k NAMED-IN? {: reads:bool :}  work mark ARENA:CUT
+         reads exit
+      then
+      kind N-SELECT = if false exit then
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      plan one k true RECURSE if true exit then
+      plan two k true RECURSE if true exit then
+      plan three k true RECURSE if true exit then
+      next
+   repeat drop false ;
+
+\ Whether a level of group may be keyed by key node v, as the file header
+\ says.
+: KEYED-AT? ( ^plan n n -- bool )
+   {: plan group:n v:n :}
+   plan TREE {: state :}
+   state v NODE-VALUE@ {: k:n :}
+   state group k false NAMED-ALWAYS? 0= if false exit then
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: x:n :}
+      state x NODE-K N-FILTER <> if
+         plan x k false SCOPED-READ? if false exit then
+      then state list NODE-B@
+   repeat drop true ;
+
+\ Whether the query, or the sub-SELECT whose body compiles, stops at its first
+\ rows: the innermost ASK or query level that orders, groups or limits decides.
+: STOPS-EARLY? ( ^plan -- bool )
+   {: plan :}
+   plan TREE {: state :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT begin dup 0<> while
+      1- {: k:n :}  ls k VEC:AT LEVEL-QUERY {: query:n :}
+      query 0<> if
+         state query NODE-K N-ASK = if true exit then
+         state query NODE-D@ {: list:n :}
+         state list N-ORDER HOLDS-KIND? plan query GROUPS? or
+         if false exit then
+         state list N-LIMIT HOLDS-KIND? if true exit then
+      then k
+   repeat drop false ;
+
+\ The node of the one variable member shares with the rest of group or the
+\ key node where member is tested only for existence, else 0.
+: TESTED-END ( ^plan n n n -- n )
+   {: plan group:n member:n key:n :}
+   plan TREE {: state :}
+   state member NODE-K N-TRIPLE <> if 0 exit then
+   state member 0 PART {: s:n :}  state member 2 PART {: o:n :}
+   state s VARIABLE? state o VARIABLE? and
+   state state member 1 PART VARIABLE? 0= and 0= if 0 exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL 0 [type] n VEC:NEW {: rest:^ :}  key rest VEC:PUSH !
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: x:n :}
+      x member <> if plan x rest +VAR-NODES then
+      state list NODE-B@
+   repeat drop
+   plan WORK-AL 0 [type] n VEC:NEW {: own:^ :}  plan member own +VAR-NODES
+   0 0 own VEC:COUNT 0 ?do
+      own i VEC:AT @ {: x:n :}
+      state rest state x NODE-VALUE@ NAMED-IN? if drop x swap 1+ swap then
+   loop {: count:n v:n :}
+   work mark ARENA:CUT
+   count 1 <> if 0 exit then
+   state v NODE-VALUE@ {: k:n :}
+   k state key NODE-VALUE@ = state group NODE-A@ begin dup 0<> while
+      {: seen:bool list:n :} state list NODE-A@ {: x:n :}
+      x member <> if state x k true NAMED-ALWAYS? else false then seen or
+      state list NODE-B@
+   repeat drop {: named:bool :}
+   named 0= if 0 exit then
+   state s NODE-VALUE@ state v NODE-VALUE@ = {: forward:bool :}
+   forward if s else o then {: end:n :}
+   plan state member 1 PART forward 0= true INDEXED-STEPS? if end else 0 then ;
+
+\ Where level at holds further levels, puts a FILTER of its EXISTS in place
+\ of a member tested only for existence; levels gains it as a positive leaf.
+: +TESTED-LEVEL ( ^plan ^VEC:vector<nest-level> n -- )
+   {: plan levels:^ at:n :}
+   plan TREE {: state :}
+   levels at VEC:AT {: l:^ :}
+   l NEST-LEVEL-GROUP @ {: group:n :}  l NEST-LEVEL-CALL @ {: call:n :}
+   l NEST-LEVEL-NODE @ {: key:n :}
+   0 0 state group NODE-A@ begin dup 0<> while
+      {: member:n v:n list:n :}
+      v 0= if
+         state list NODE-A@ {: x:n :}  plan group x key TESTED-END {: y:n :}
+         y 0<> if x y else member v then
+      else member v then
+      state list NODE-B@
+   repeat drop {: member:n v:n :}
+   v 0= if exit then
+   state call NODE-TOKEN@ {: token:n :}
+   state state member 0 CONS token LIST-CALL {: c:n :}
+   state N-FILTER ADD-NODE {: f:n :}
+   state f c NODE-A!  state f token NODE-TOKEN!
+   0 state group NODE-A@ begin dup 0<> while
+      {: kept:n list:n :} state list NODE-A@ {: x:n :}
+      x member = if f else x then {: y:n :}  state y kept CONS
+      state list NODE-B@
+   repeat drop {: kept:n :}
+   state N-GROUP ADD-NODE {: g:n :}
+   state g state group NODE-TOKEN@ NODE-TOKEN!
+   state g state kept REVERSE NODE-A!  g l NEST-LEVEL-GROUP !
+   levels VEC:PUSH {: p:^ :}
+   c p NEST-LEVEL-CALL !  state c NODE-A@ p NEST-LEVEL-GROUP !
+   v p NEST-LEVEL-NODE !  at p NEST-LEVEL-PARENT ! ;
+
+\ Whether two members of group but FILTERs and MINUSes name a variable but
+\ key node v that one of them binds maybe, as the file header says.
+: JOINS-MAYBE? ( ^plan n n -- bool )
+   {: plan group:n v:n :}
+   plan TREE {: state :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL 0 [type] n VEC:NEW {: vars:^ :}  plan group vars +VAR-NODES
+   false vars VEC:COUNT 0 ?do
+      state vars i VEC:AT @ NODE-VALUE@ {: k:n :}
+      k state v NODE-VALUE@ <> if
+         false false 0 state group NODE-A@ begin dup 0<> while
+            {: sure:bool maybe:bool count:n list:n :}
+            state list NODE-A@ {: x:n :}  state x NODE-K {: kind:n :}
+            work ARENA:MARK {: here:n :}
+            plan WORK-AL 0 [type] n VEC:NEW {: nodes:^ :}
+            plan x nodes +VAR-NODES
+            kind N-FILTER <> kind N-MINUS <> and state nodes k NAMED-IN? and
+            {: names:bool :}
+            work here ARENA:CUT
+            kind N-BIND = if names state state x NODE-A@ CONSTANT? and
+            else state x k true NAMED-ALWAYS? then {: always:bool :}
+            names sure 0= and always 0= and maybe or {: open:bool :}
+            sure always or  open  count names if 1+ then
+            state list NODE-B@
+         repeat drop rot drop {: opened:bool many:n :}
+         opened many 1 > and or
+      then
+   loop work mark ARENA:CUT ;
+
+\ Pushes to levels call's level below parent, those its group's FILTERs'
+\ calls make and +TESTED-LEVEL's; whether each is keyed.
+: NEST-LEVELS? ( ^plan ^VEC:vector<nest-level> n n n -- bool )
+   {: plan levels:^ call:n group:n parent:n :}
+   plan TREE {: state :}
+   state call OP-NOT-EXISTS OP? 0= if false exit then
+   state group VOLATILE? if false exit then
+   parent 0< plan STOPS-EARLY? and if false exit then
+   plan AL 0 [type] n VEC:NEW {: nodes:^ :}
+   plan group nodes +VAR-NODES
+   0 0 nodes VEC:COUNT 0 ?do
+      nodes i VEC:AT @ {: v:n :}
+      plan levels parent v NEST-OUTSIDE? if drop v swap 1+ swap then
+   loop {: count:n node:n :}
+   count 1 <> if false exit then
+   parent 0< if plan node KEY-VAR 0< if false exit then
+   else
+      state levels parent VEC:AT NEST-LEVEL-GROUP @
+      state node NODE-VALUE@ true NAMED-ALWAYS? 0= if false exit then
+   then
+   plan group node KEYED-AT? 0= if false exit then
+   levels VEC:PUSH {: l:^ :}
+   call l NEST-LEVEL-CALL !  group l NEST-LEVEL-GROUP !
+   node l NEST-LEVEL-NODE !  parent l NEST-LEVEL-PARENT !
+   levels VEC:COUNT 1- {: at:n :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: x:n :}
+      state x NODE-K N-FILTER = if
+         plan AL 0 [type] n VEC:NEW state state x NODE-A@ [: +CALL-LEAF ;] WALK
+         {: calls:^ :}
+         calls VEC:COUNT 0 ?do
+            calls i VEC:AT @ {: c:n :}
+            plan levels c state c NODE-A@ at RECURSE
+            0= if false unloop exit then
+         loop
+      then state list NODE-B@
+   repeat drop
+   levels VEC:COUNT at 1+ > if
+      plan group node JOINS-MAYBE? if false exit then
+      plan levels at +TESTED-LEVEL
+   then true ;
+
+\ Whether FILTER x holds an EXISTS call.
+: EXISTS-FILTER? ( ^plan n -- bool )
+   {: plan x:n :}
+   plan TREE {: state :}
+   plan AL 0 [type] n VEC:NEW state state x NODE-A@ [: +CALL-LEAF ;] WALK
+   VEC:COUNT 0<> ;
+
+\ A group of the group's members but its FILTERs that hold an EXISTS call.
+: BARE-GROUP ( ^plan n -- n )
+   {: plan group:n :}
+   plan TREE {: state :}
+   0 state group NODE-A@ begin dup 0<> while
+      {: kept:n list:n :} state list NODE-A@ {: x:n :}
+      state x NODE-K N-FILTER = plan x EXISTS-FILTER? and
+      if kept else state x kept CONS then
+      state list NODE-B@
+   repeat drop {: kept:n :}
+   state N-GROUP ADD-NODE {: g:n :}
+   state g state group NODE-TOKEN@ NODE-TOKEN!
+   state g state kept REVERSE NODE-A! g ;
+
+\ What answer makes of the relation make builds in frame f under anchor a,
+\ unsubstituted; their region ends once answer has copied out what it keeps.
+\ The texts' region is their own: a nested group's end on rg's would cut them.
+: KEY-TABLE ( ^plan n n n nullable<anchor> [ -- ^relation ]
+      [ ^relation n -- nullable<anchor> ] -- nullable<anchor> )
+   {: plan group:n names:n f:n a make answer :}
+   plan group names ONCE-SELECT {: q:n :}
+   plan PLAN-ANCHOR @ {: around :}  plan PLAN-ONCE @ {: once:n :}
+   plan PLAN-OUTER @ {: outer :}  plan PLAN-MERGING @ {: merging:n :}
+   plan PLAN-FILTERING @ {: level :}
+   plan PLAN-FRAME @ {: frame:n :}  plan PLAN-SCOPE @ {: scope :}
+   plan PLAN-OUT @ {: out:^ :}  plan PLAN-WHOLE @ {: whole:n :}
+   plan PLAN-SELECTING @ {: selecting:n :}
+   plan PLAN-FROM-SCREEN @ {: first:n :}
+   plan PLAN-REGION @ {: enclosing :}
+   plan NESTED-REGION {: rg:^ :}
+   rg NULLABLE:SOME plan PLAN-REGION !
+   plan AL {: al:^ :}  plan TEXTS {: was:^ :}
+   plan PLAN-MERGES @ VEC:COUNT {: merges:n :}
+   rg REGION-ALLOCATOR plan PLAN-AL !
+   plan OWN-REGION {: tr:^ :}  tr REGION-ALLOCATOR NEW-FRAMED plan PLAN-TEXTS !
+   a plan PLAN-ANCHOR !  0 plan PLAN-ONCE !
+   NULLABLE:NONE plan PLAN-OUTER !  0 plan PLAN-MERGING !
+   NULLABLE:NONE plan PLAN-FILTERING !  q plan PLAN-SELECTING !
+   f plan PLAN-FRAME !
+   plan EDGE-SELECT q NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
+   plan PLAN-SCREENS @ VEC:COUNT plan PLAN-FROM-SCREEN !
+   make execute {: r:^ :}
+   plan plan TREE names NODE-A@ FOUND-VAR {: var:n :}
+   plan POP-LEVEL
+   around plan PLAN-ANCHOR !  once plan PLAN-ONCE !
+   outer plan PLAN-OUTER !  merging plan PLAN-MERGING !
+   level plan PLAN-FILTERING !  selecting plan PLAN-SELECTING !
+   scope plan PLAN-SCOPE !
+   out plan PLAN-OUT !  whole plan PLAN-WHOLE !  first plan PLAN-FROM-SCREEN !
+   \ answer reads its variables in f.
+   r var answer execute {: set :}  frame plan PLAN-FRAME !
+   al plan PLAN-AL !  was plan PLAN-TEXTS !  enclosing plan PLAN-REGION !
+   plan merges CUT-MERGES
+   tr END-REGION rg END-REGION set ;
+
+\ The index of var's binding in r, -1 where r is statically empty or leaves
+\ var unbound.
+: BOUND-AT ( ^relation n -- n )
+   {: r:^ var:n :}
+   r RELATION-EMPTY? var 0< or if -1 exit then
+   r RELATION-BINDINGS @ var FIND-VAR ;
+
+\ An anchor of the statement's texts on the materialized CTE of t, its
+\ columns cols.
+: SET-ANCHOR ( ^plan ^rel ^VEC:vector<binding> -- nullable<anchor> )
+   {: plan t:^ cols:^ :}
+   plan PLAN-STATEMENT @ {: st:^ :}
+   st TEXTS-AL @ [type] anchor ALLOC:NEW {: d:^ :}
+   plan t ONCE-TABLE d ANCHOR-TABLE !
+   cols st TEXTS-AL @ st COPY-COLUMNS d ANCHOR-COLS !
+   0 d ANCHOR-GROUP !  0 d ANCHOR-NODE !  false d ANCHOR-BOUNDS !
+   d NULLABLE:SOME ;
+
+\ The set of the distinct values of var over r; none where BOUND-AT is -1.
+: KEY-DISTINCT ( ^plan ^relation n -- nullable<anchor> )
+   {: plan r:^ var:n :}
+   r var BOUND-AT {: k:n :}
+   k 0< if NULLABLE:NONE exit then
+   r RELATION-BINDINGS @ k VEC:AT {: b:^ :}
+   plan AL 1 BINDINGS-IN {: cols:^ :}  b cols COPY-BINDING
+   plan plan b r DISTINCT-OF cols SET-ANCHOR ;
+
+\ The rows of r projecting var and each variable a FILTER of tests reads;
+\ none where BOUND-AT is -1.
+: KEY-ROWS ( ^plan ^relation n ^VEC:vector<n> -- nullable<anchor> )
+   {: plan r:^ var:n tests:^ :}
+   r var BOUND-AT {: key:n :}
+   key 0< if NULLABLE:NONE exit then
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan AL bs VEC:COUNT BINDINGS-IN {: cols:^ :}
+   bs VEC:COUNT 0 ?do
+      i {: k:n :}
+      k key = tests VEC:COUNT 0 ?do
+         plan tests i VEC:AT @ [: bs swap FIND-VAR k = ;] READS-ANY? or
+      loop if bs k VEC:AT cols COPY-BINDING then
+   loop
+   plan NEW-SQL {: out:^ :}  out s" (SELECT" +TEXT
+   cols VEC:COUNT 0 ?do
+      i 0<> if out s" ," +TEXT then
+      cols i VEC:AT {: c:^ :}  plan out c c BINDING-SHAPE @ true +COLUMN-AS
+   loop
+   plan out r +FROM-WHERE  out s" )" +TEXT
+   plan out cols SET-ANCHOR ;
+
+\ A relation of the rows of g's table.
+: ANCHOR-ROWS ( ^plan ^anchor -- ^relation )
+   {: plan g:^ :}
+   plan NEXT-ALIAS {: alias:str :}
+   plan NEW-SQL {: from:^ :}  g ANCHOR-TABLE @ from alias +AS-OF
+   plan from plan NEW-CLAUSE plan alias g ANCHOR-COLS @ ALIASED RELATION-OF
+   {: r:^ :}  1 r +TABLES r ;
+
+\ Appends g, a body EXISTS-BODY compiled with home, as a fenced SELECT whose
+\ list xt writes; does the body's duty for the screens from screens on.
+: +KEYED-BODY ( ^plan ^rel ^relation ^ctes body-flags n [ ^rel -- ] -- )
+   {: plan t:^ g:^ home:^ flags screens:n list :}
+   plan home HOME-FIRST {: first :}
+   first NULLABLE:SOME? if plan NEW-SQL dup first +WITH t swap +REL then
+   t s" SELECT" +SQL  t list execute
+   g RELATION-FROM @ {: f:^ :}
+   f EMPTY? 0= if t s"  FROM " +SQL t f +REL then
+   plan t g RELATION-WHERE @ +WHERE  t s"  OFFSET 0)" +SQL
+   flags BODY-FLAGS-UNMAKE {: screened:bool unmet:bool met:bool probed:bool :}
+   plan screens probed false BODY-DUTY RUN-BODY-DUTY ;
+
+\ The rows of a's table for which call's group has a solution, node's variable
+\ bound to the row's key: one EXISTS per key, fenced where kept.
+: KEY-EXISTS ( ^plan n n ^anchor bool -- ^relation )
+   {: plan call:n node:n a:^ kept:bool :}
+   plan a ANCHOR-ROWS {: r:^ :}
+   plan node VAR >U32 r RELATION-BINDINGS @ 0 VEC:AT BINDING-VAR !
+   plan PLAN-SCOPE @ {: scope :}  plan PLAN-OUT @ {: out:^ :}
+   plan PLAN-CONJUNCT @ {: conjunct:n :}  0 plan PLAN-CONJUNCT !
+   plan AL plan r RELATION-BINDINGS @ SEEN NULLABLE:SOME plan PLAN-SCOPE !
+   plan NEW-SQL {: v:^ :}  v plan PLAN-OUT !
+   kept if
+      plan PLAN-REGION @ {: enclosing :}  plan AL {: al:^ :}
+      plan TEXTS {: was:^ :}
+      plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
+      plan call plan TREE call NODE-A@ EDGE-EXISTS plan call CALL-FACTS
+      EXISTS-BODY
+      {: g:^ rg:^ flags recs home:^ body:n holds:bool :}
+      g RELATION-EMPTY? {: none:bool :}
+      none 0= if
+         v s" EXISTS (" +SQL
+         plan v g home flags screens [: s"  1" +SQL ;] +KEYED-BODY
+         v +SUBPLAN  1 plan PLAN-SUBPLANS +!
+      then
+      al plan PLAN-AL !  was plan PLAN-TEXTS !  enclosing plan PLAN-REGION !
+      rg END-REGION  none
+   else
+      plan call plan TREE call NODE-A@ true false true
+      plan call true true JOINED-EXISTS? plan call CALL-FACTS false +EXISTS-OF
+   then {: empty:bool :}
+   out plan PLAN-OUT !  scope plan PLAN-SCOPE !  conjunct plan PLAN-CONJUNCT !
+   empty if true r RELATION-EMPTY! r exit then
+   plan r RELATION-WHERE @ v +CONDITION r ;
+
+\ The rows of a's table, each beside group's rows with node's variable bound
+\ to the row's key; its columns are the key and each variable tests read.
+: KEY-LATERAL ( ^plan n n n ^anchor ^VEC:vector<n> -- ^relation )
+   {: plan call:n group:n node:n a:^ tests:^ :}
+   plan a ANCHOR-ROWS {: r:^ :}
+   plan node VAR {: key:n :}
+   r RELATION-BINDINGS @ {: bs:^ :}  key >U32 bs 0 VEC:AT BINDING-VAR !
+   plan PLAN-SCOPE @ {: scope :}  plan PLAN-OUT @ {: out:^ :}
+   plan PLAN-CONJUNCT @ {: conjunct:n :}  0 plan PLAN-CONJUNCT !
+   plan AL plan bs SEEN NULLABLE:SOME plan PLAN-SCOPE !
+   plan NEW-SQL {: t:^ :}  t plan PLAN-OUT !
+   \ The body's region ends before r is read, and its end would cut what r's
+   \ region gains meanwhile: the columns are the statement's.
+   plan PLAN-STATEMENT @ {: st:^ :}  st TEXTS-AL @ 0 BINDINGS-IN {: cols:^ :}
+   plan PLAN-REGION @ {: enclosing :}  plan AL {: al:^ :}
+   plan TEXTS {: was:^ :}
+   plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
+   plan call group EDGE-EXISTS plan call CALL-FACTS EXISTS-BODY
+   {: g:^ rg:^ flags recs home:^ body:n holds:bool :}
+   out plan PLAN-OUT !  scope plan PLAN-SCOPE !  conjunct plan PLAN-CONJUNCT !
+   g RELATION-EMPTY? {: empty:bool :}
+   empty if s" " else plan NEXT-ALIAS then {: alias:str :}
+   empty 0= if
+      g RELATION-BINDINGS @ {: gs:^ :}
+      gs VEC:COUNT 0 ?do
+         gs i VEC:AT {: b:^ :}  b BINDING-VAR @ {: var:n :}
+         false tests VEC:COUNT 0 ?do
+            plan tests i VEC:AT @ [: var = ;] READS-ANY? or
+         loop var key <> and if b cols COPY-BINDING then
+      loop
+      t s" (" +SQL
+      plan t g home flags screens [:
+         cols VEC:COUNT 0 ?do
+            i 0<> if dup s" ," +SQL then
+            plan over cols i VEC:AT dup BINDING-SHAPE @ +COLUMN
+         loop drop ;] +KEYED-BODY
+      st TEXTS-AL @ plan PLAN-AL !
+      cols VEC:COUNT 0 ?do
+         cols i VEC:AT {: c:^ :}  plan c alias c SET-COLUMN
+      loop
+   then
+   al plan PLAN-AL !  was plan PLAN-TEXTS !  enclosing plan PLAN-REGION !
+   rg END-REGION
+   empty if true r RELATION-EMPTY! r exit then
+   cols VEC:COUNT 0 ?do cols i VEC:AT bs COPY-BINDING loop
+   r s"  CROSS JOIN LATERAL " +JOIN 1 r +TABLES
+   t r RELATION-FROM @ alias +AS-OF r ;
+
+\ g's rows that pass the FILTERs tests.
+: TESTED-ROWS ( ^plan ^anchor ^VEC:vector<n> -- ^relation )
+   {: plan g:^ tests:^ :}
+   plan g ANCHOR-ROWS {: r:^ :}
+   plan PLAN-SCREENS @ VEC:COUNT {: first:n :}
+   plan r tests false TESTED
+   plan first plan PLAN-SCREENS @ VEC:COUNT r RELATION-WHERE @ SUBPLAN-REACH
+   SETTLE r ;
+
+\ A names list of node, then of each variable node the FILTERs tests read
+\ that a member of group names, each name once.
+: ROW-NAMES ( ^plan n n ^VEC:vector<n> -- n )
+   {: plan group:n node:n tests:^ :}
+   plan TREE {: state :}
+   plan AL 0 [type] n VEC:NEW {: nodes:^ :}  node nodes VEC:PUSH !
+   tests VEC:COUNT 0 ?do plan tests i VEC:AT @ nodes +VAR-NODES loop
+   0 nodes VEC:COUNT 1 ?do
+      {: rest:n :} nodes i VEC:AT @ {: x:n :}
+      plan group state x NODE-VALUE@ MEMBER-NAMES?
+      if state x rest CONS else rest then
+   loop {: rest:n :}
+   state node rest CONS ;
+
+\ Level at's key set among a's keys, none where statically empty; its levels'
+\ sets first. Its compiles share a frame, so G's columns are its variables.
+: LEVEL-SET ( ^plan ^VEC:vector<nest-level> n ^anchor bool
+      -- nullable<anchor> )
+   {: plan levels:^ at:n a:^ given:bool :}
+   plan TREE {: state :}
+   levels at VEC:AT {: l:^ :}
+   l NEST-LEVEL-GROUP @ {: group:n :}  l NEST-LEVEL-NODE @ {: node:n :}
+   1 plan PLAN-SERIAL +! plan PLAN-SERIAL @ {: frame:n :}
+   false levels VEC:COUNT at 1+ ?do
+      levels i VEC:AT NEST-LEVEL-PARENT @ at = or
+   loop 0= if
+      state l NEST-LEVEL-CALL @ OP-NOT-EXISTS OP? 0= given or {: kept:bool :}
+      plan group state node 0 CONS frame NULLABLE:NONE
+      [: plan l NEST-LEVEL-CALL @ node a kept KEY-EXISTS ;]
+      [: plan -rot plan AL 0 [type] n VEC:NEW KEY-ROWS ;] KEY-TABLE exit
+   then
+   \ The levels below at, positive ones first.
+   plan AL 0 [type] n VEC:NEW {: order:^ :}
+   2 0 do
+      i 0= {: first:bool :}
+      levels VEC:COUNT at 1+ ?do
+         levels i VEC:AT {: c:^ :}
+         c NEST-LEVEL-PARENT @ at =
+         state c NEST-LEVEL-CALL @ OP-NOT-EXISTS OP? first xor and
+         if i order VEC:PUSH ! then
+      loop
+   loop
+   plan AL 0 [type] n VEC:NEW {: tests:^ :}
+   plan AL 0 [type] n VEC:NEW {: passed:^ :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: x:n :}
+      state x NODE-K N-FILTER = plan x EXISTS-FILTER? and if
+         x tests VEC:PUSH !
+         false order VEC:COUNT 0 ?do
+            levels order i VEC:AT @ VEC:AT NEST-LEVEL-CALL @ {: c:n :}
+            state c OP-NOT-EXISTS OP? 0= state x NODE-A@ c = and or
+         loop if x passed VEC:PUSH ! then
+      then
+      state list NODE-B@
+   repeat drop
+   plan group BARE-GROUP {: bare:n :}
+   given if
+      plan bare plan group node tests ROW-NAMES frame NULLABLE:NONE
+      [: plan l NEST-LEVEL-CALL @ bare node a tests KEY-LATERAL ;]
+   else
+      node a ANCHOR-NODE !  bare a ANCHOR-GROUP !
+      plan bare plan group node tests ROW-NAMES frame a NULLABLE:SOME
+      [: plan bare NULLABLE:NONE CLOSED ;]
+   then
+   [: plan -rot tests KEY-ROWS ;] KEY-TABLE {: rows :}
+   order VEC:COUNT 0 ?do
+      order i VEC:AT @ {: k:n :}  levels k VEC:AT {: c:^ :}
+      state c NEST-LEVEL-CALL @ OP-NOT-EXISTS OP? passed VEC:COUNT 0<> and
+      {: tested:bool :}
+      rows MATCH nullable
+         none OF NULLABLE:NONE ENDOF
+         some OF {: g:^ :}
+            plan bare state c NEST-LEVEL-NODE @ 0 CONS frame NULLABLE:NONE
+            tested if [: plan g passed TESTED-ROWS ;]
+            else [: plan g ANCHOR-ROWS ;] then
+            [: plan -rot KEY-DISTINCT ;] KEY-TABLE
+            MATCH nullable
+               none OF NULLABLE:NONE ENDOF
+               some OF {: r:^ :} plan levels k r given RECURSE ENDOF
+            ;MATCH
+         ENDOF
+      ;MATCH {: set :}
+      plan PLAN-NESTS @ VEC:PUSH {: s:^ :}
+      c NEST-LEVEL-CALL @ s NEST-SET-CALL !
+      c NEST-LEVEL-NODE @ s NEST-SET-NODE !  set s NEST-SET-SET !
+   loop
+   rows MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: g:^ :}
+         plan bare state node 0 CONS frame NULLABLE:NONE
+         [: plan g tests TESTED-ROWS ;]
+         [: plan -rot KEY-DISTINCT ;] KEY-TABLE
+      ENDOF
+   ;MATCH ;
+
+: ANCHOR-GIVEN? ( ^plan ^relation n -- bool )
+   {: plan r:^ var:n :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs var FIND-VAR {: k:n :}
+   k 0< if false exit then
+   bs k VEC:AT BINDING-ANCHORED? ;
+
+\ Whether the list holds the CTE.
+: CTE-LISTED? ( ^ctes ^cte -- bool )
+   {: list:^ c:^ :}
+   list CTES-FIRST @ begin
+      MATCH nullable
+         none OF false exit ENDOF
+         some OF {: x:^ :} x c = if true exit then x CTE-NEXT @ ENDOF
+      ;MATCH
+   again ;
+
+\ Whether the list holds each CTE the rel, or a rel it links, reads.
+: LISTS-READS? ( ^ctes ^rel -- bool )
+   {: list:^ r:^ :}
+   r REL-NEEDS@ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: d:^ :}
+            d NEED-CTE @ MATCH nullable
+               none OF ENDOF
+               some OF list swap CTE-LISTED? 0= if false exit then ENDOF
+            ;MATCH
+            d NEED-NEXT @ true
+         ENDOF
+      ;MATCH
+   while repeat drop
+   r REL-FIRST@ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: p:^ :}
+            p PIECE-REL @ MATCH nullable
+               none OF ENDOF
+               some OF list swap RECURSE 0= if false exit then ENDOF
+            ;MATCH
+            r p NEXT-PIECE true
+         ENDOF
+      ;MATCH
+   while repeat drop true ;
+
+\ Writes the key sets of call's nest where it is keyed, as the file header
+\ says, r's keys those of the scope's binding r replays at the WITH. A CTE
+\ r reads that the WITH lists only later, as an OPTIONAL arm's union does,
+\ leaves the nest unkeyed: the key set, listed now, could not read it.
+: NEST-SETS ( ^plan n n -- )
+   {: plan call:n group:n :}
+   plan PLAN-FILTERING @ MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: r:^ :}
+   plan r ROW-SCOPE? r RELATION-TABLES @ WIDEST-WINDOW < and plan REPLAYS? and
+   0= if exit then
+   plan AL 0 [type] nest-level VEC:NEW {: levels:^ :}
+   plan levels call group -1 NEST-LEVELS? 0= if exit then
+   levels VEC:COUNT 2 < if exit then
+   levels 0 VEC:AT NEST-LEVEL-NODE @ {: node:n :}
+   plan node FOUND-VAR {: key:n :}
+   plan TEXTS {: was:^ :}  plan PLAN-STATEMENT @ {: st:^ :}
+   st plan PLAN-TEXTS !
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs bs key FIND-VAR VEC:AT {: b:^ :}
+   plan b r DISTINCT-OF {: keys:^ :}
+   plan PLAN-CTES @ keys LISTS-READS? 0= if was plan PLAN-TEXTS ! exit then
+   st TEXTS-AL @ [type] anchor ALLOC:NEW {: a:^ :}
+   plan keys ONCE-TABLE a ANCHOR-TABLE !
+   st TEXTS-AL @ 1 BINDINGS-IN {: cols:^ :}  b cols COPY-BINDING
+   cols a ANCHOR-COLS !  false a ANCHOR-BOUNDS !
+   plan PLAN-NESTS @ {: sets:^ :}  sets VEC:COUNT {: from:n :}
+   plan levels 0 a plan r key ANCHOR-GIVEN? LEVEL-SET {: set :}
+   false sets VEC:COUNT from ?do
+      sets i VEC:AT {: s:^ :}
+      levels VEC:COUNT 1 ?do
+         levels i VEC:AT {: l:^ :}
+         l NEST-LEVEL-PARENT @ 0= l NEST-LEVEL-CALL @ s NEST-SET-CALL @ = and
+         s NEST-SET-SET @ NULLABLE:SOME? and or
+      loop
+   loop {: live:bool :}
+   set NULLABLE:SOME? live and 0= if
+      sets from VEC:RESIZE-N  was plan PLAN-TEXTS ! exit
+   then
+   sets VEC:PUSH {: s:^ :}
+   call s NEST-SET-CALL !  node s NEST-SET-NODE !  set s NEST-SET-SET !
+   was plan PLAN-TEXTS ! ;
+
+\ Appends call's EXISTS as its key's membership in its key set, where it
+\ has one and the scope binds the key; whether it did.
+: NEST-MEMBER+ ( ^plan n -- bool )
+   {: plan call:n :}
+   plan TREE {: state :}
+   plan PLAN-NESTS @ {: sets:^ :}
+   -1 sets VEC:COUNT 0 ?do
+      sets i VEC:AT NEST-SET-CALL @ call = if drop i then
+   loop {: at:n :}
+   at 0< if false exit then
+   sets at VEC:AT {: s:^ :}
+   plan s NEST-SET-NODE @ FOUND-VAR {: var:n :}
+   var 0< if false exit then
+   plan plan PLAN-SCOPE @ var BOUND-IN MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: b:^ :}
+   plan PLAN-OUT @ {: out:^ :}
+   state call OP-NOT-EXISTS OP? {: negated:bool :}
+   s NEST-SET-SET @ MATCH nullable
+      none OF negated if out s" true" +SQL else out s" false" +SQL then ENDOF
+      some OF {: d:^ :}
+         plan NEXT-ALIAS {: alias:str :}
+         plan alias d ANCHOR-COLS @ ALIASED 0 VEC:AT {: g:^ :}
+         plan NEW-CLAUSE {: on:^ :}  plan b g on +MEETS drop
+         negated if out s" NOT " +SQL then
+         out s" EXISTS (SELECT 1 FROM " +SQL  d ANCHOR-TABLE @ out alias +AS-OF
+         plan out on +WHERE  out s" )" +SQL
+      ENDOF
+   ;MATCH true ;
+
+\ Appends call's EXISTS as the file header says: a keyed nest's membership,
+\ answered once, of its parts where it splits, or whole, the first that may.
 : EXISTS+ ( ^plan n -- )
    {: plan call:n :}
    plan TREE {: state :}
    state call NODE-A@ {: group:n :}
+   plan call NEST-MEMBER+ if exit then
    plan group ONCE-KEY MATCH nullable
       none OF ENDOF
       some OF {: k:^ :}
@@ -6784,13 +7614,15 @@ STRUCTURE once-key DERIVE addr
             none OF ENDOF
             some OF {: r:^ :}
                plan r ROW-SCOPE? r RELATION-TABLES @ WIDEST-WINDOW < and if
-                  plan plan group k ONCE-KEY-OWN @ ONCE-SELECT r
+                  plan plan group state k ONCE-KEY-OWN @ 0 CONS ONCE-SELECT r
                   state call OP-NOT-EXISTS OP? k ONCE+ exit
                then
             ENDOF
          ;MATCH
       ENDOF
    ;MATCH
+   plan call group NEST-SETS
+   plan call NEST-MEMBER+ if exit then
    plan PLAN-CONJUNCT @ {: c:n :}
    c 0<> if state c WHOLE-EXISTS else 0 false then
    {: whole:n empty:bool :}

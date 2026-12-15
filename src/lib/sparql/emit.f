@@ -692,6 +692,7 @@ private
    NULLABLE:NONE plan PLAN-FILTERING !  NULLABLE:NONE plan PLAN-ANCHOR !
    NULLABLE:NONE plan PLAN-UNIONS ! NULLABLE:NONE plan PLAN-LEAF-REGION !
    al 0 [type] aggregate-call VEC:NEW plan PLAN-AGGREGATES !
+   al 0 [type] nest-set VEC:NEW plan PLAN-NESTS !
    al 0 [type] u8 VEC:NEW plan PLAN-KEY-NAME !
    al 0 [type] u8 VEC:NEW plan PLAN-KNOWN-TEXT !
    plan PLAN-STRINGS {: strings:^ :}

@@ -618,12 +618,16 @@ ENUM last-union
       then
    loop ;
 
-\ Whether the group's relation holds one item alone, a source read.
+\ Whether the group's relation holds one item alone, a source read or the
+\ anchor's read of its statement CTE, which a second CTE would only copy.
 : LONE-SCAN? ( ^plan -- bool )
    {: plan :}
    plan TOP-LEVEL LONE-FOLDED {: d:^ :}
    d NULL-PTR = if false exit then
-   d ITEM-KIND @ KIND-TRIPLE KIND-EQ ;
+   d ITEM-KIND @ KIND-TRIPLE KIND-EQ if true exit then
+   plan PLAN-ANCHOR @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: a:^ :}
+   d ITEM-KIND @ KIND-TABLE KIND-EQ d ITEM-NODE @ a ANCHOR-GROUP @ = and ;
 
 \ r, judged while columns cols were counted, forgets its bindings of them the
 \ loop reads not; answers r's SQL width, n where it forgets none.

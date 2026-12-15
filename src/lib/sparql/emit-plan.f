@@ -630,6 +630,10 @@ STRUCTURE own-join DERIVE addr
 \ constant or a list, or by the meeting with a binding that is by key.
 : BINDING-BY-KEY? ( ^binding -- bool ) 2048 BINDING-FLAG? ;
 : BINDING-BY-KEY! ( bool ^binding -- ) 2048 BINDING-FLAG! ;
+\ Whether a triple joined the variable to a constant, or to a variable its
+\ group's FILTERs fix or its relation binds to one; set as the triple joins.
+: BINDING-ANCHORED? ( ^binding -- bool ) 4096 BINDING-FLAG? ;
+: BINDING-ANCHORED! ( bool ^binding -- ) 4096 BINDING-FLAG! ;
 \ Whether b's value may be named where read twice: a lateral evaluates it on
 \ every row, so one that can raise is not.
 : NAMEABLE? ( ^binding -- bool )
@@ -660,6 +664,14 @@ STRUCTURE anchor DERIVE addr
    FIELD cols ^VEC:vector<binding>
    FIELD node n  \ the variable whose values the table's one column holds
    FIELD bounds bool
+;STRUCTURE
+
+\ A keyed nest's call's key set: the keys its group has a solution for, none
+\ where statically none; node is a node of the variable it reads.
+STRUCTURE nest-set DERIVE addr
+   FIELD call n
+   FIELD node n
+   FIELD set nullable<anchor>
 ;STRUCTURE
 
 \ A walk's triple, the end it starts from (seed) and the end it reaches
@@ -1184,6 +1196,8 @@ STRUCTURE plan DERIVE addr
    FIELD once n
    \ The anchor of that group; none outside.
    FIELD anchor nullable<anchor>
+   \ The key sets of the keyed nests' calls written so far.
+   FIELD nests ^VEC:vector<nest-set>
    \ An alias of the solution a volatile EXISTS is tested over, set while its
    \ test or value is written; empty outside.
    FIELD row str

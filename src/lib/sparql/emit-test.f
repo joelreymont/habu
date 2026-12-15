@@ -1823,6 +1823,133 @@ private
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a>* ?o1 FILTER EXISTS { ?o1 <urn:a>* ?o2 FILTER EXISTS { ?o2 <urn:a>* <urn:n:1> } } } }"
    store sql WALK-NEST-ONCE ;
 
+\ A keyed nest of NOT EXISTS compiles to r's distinct keys, each level's set
+\ and r's membership test, with no correlated NOT EXISTS of a group.
+: KEYED-NEST ( str str ^scoped ^VEC:vector<u8> -- )
+   {: label:str query:str store:^ sql:^ :}
+   label T-LABEL
+   query store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" WITH t" STR:COUNT-SUB 1 T=
+   text s" AS MATERIALIZED (SELECT DISTINCT " STR:COUNT-SUB 3 T=
+   text s" NOT EXISTS (SELECT 1 FROM t" STR:COUNT-SUB 2 T=
+   text s" NOT EXISTS (SELECT 1 FROM (" STR:COUNT-SUB 0 T=
+   text s" OFFSET 0)" STR:COUNT-SUB 1 T= ;
+
+\ Labels a nest keying would answer wrongly or slowly, and asserts it has no
+\ set of distinct keys: its other CTEs may be MATERIALIZED or NOT.
+: UNKEYED-NEST ( str str ^scoped ^VEC:vector<u8> -- )
+   {: label:str query:str store:^ sql:^ :}
+   label T-LABEL
+   query store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" MATERIALIZED (SELECT DISTINCT " STR:COUNT-SUB 0 T= ;
+
+: TEST-KEYED-NEST ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" keyed nest of a union per level as sets"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER NOT EXISTS { { ?o0 <urn:a> ?o1 } UNION { ?o1 <urn:b> ?o0 } FILTER NOT EXISTS { { ?o1 <urn:a> ?o2 } UNION { ?o2 <urn:b> ?o1 } } } }"
+   store sql KEYED-NEST
+   s" keyed nest reads the anchor's CTE where it is, uncopied" T-LABEL
+   sql VEC:BYTES s"  AS MATERIALIZED (" STR:COUNT-SUB 5 T=
+   s" keyed nest reads its first level's group's tables once" T-LABEL
+   sql VEC:BYTES s" CROSS JOIN f.b AS u" STR:COUNT-SUB 1 T=
+   s" keyed nest's last level's set is an EXISTS per key" T-LABEL
+   sql VEC:BYTES s" WHERE EXISTS (SELECT 1 FROM (" STR:COUNT-SUB 1 T=
+   s" keyed nest under an OR as sets"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?w1 . { ?w1 <urn:a> ?o1 } UNION { ?o1 <urn:b> ?w1 } FILTER (NOT EXISTS { ?o1 <urn:a> ?w2 . { ?w2 <urn:a> ?o2 } UNION { ?o2 <urn:b> ?w2 } } || ?o1 = <urn:n:1>) } }"
+   store sql KEYED-NEST
+   s" keyed nest whose level holds a nested group"
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?o1 . { ?o1 <urn:c> ?y OPTIONAL { ?y <urn:e> ?z } } FILTER NOT EXISTS { ?y <urn:d> ?o2 } } }"
+   store sql KEYED-NEST
+   s" keyed nest whose level's key a VALUES names in each row"
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?o1 . VALUES (?y ?x) { (UNDEF <urn:n:1>) (UNDEF <urn:n:2>) } ?o1 <urn:e> ?x FILTER NOT EXISTS { ?o1 <urn:d> ?o2 } } }"
+   store sql KEYED-NEST
+   s" keyed nest from a constant reads each level by key" T-LABEL
+   s" SELECT ?o0 WHERE { <urn:n:5> <urn:a> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?w1 . { ?w1 <urn:a> ?o1 } UNION { ?o1 <urn:b> ?w1 } FILTER (NOT EXISTS { ?o1 <urn:a> ?w2 . { ?w2 <urn:a> ?o2 } UNION { ?o2 <urn:b> ?w2 } FILTER NOT EXISTS { ?o2 <urn:a> ?w3 . { ?w3 <urn:a> ?o3 } UNION { ?o3 <urn:b> ?w3 } } } || ?o1 = <urn:n:1>) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: kt:str :}
+   kt s" CROSS JOIN LATERAL (" STR:COUNT-SUB 5 T=
+   kt s"  OFFSET 0) AS t" STR:COUNT-SUB 2 T=
+   kt s" WHERE EXISTS (SELECT 1 FROM (" STR:COUNT-SUB 1 T=
+   kt s"  OFFSET 0))" STR:COUNT-SUB 1 T=
+   s" keyed nest from a constant reads each level by key past a second triple" T-LABEL
+   s" SELECT ?o0 WHERE { <urn:n:5> <urn:a> ?o0 . ?o0 <urn:b> ?x FILTER NOT EXISTS { ?o0 <urn:a> ?w1 . { ?w1 <urn:a> ?o1 } UNION { ?o1 <urn:b> ?w1 } FILTER (NOT EXISTS { ?o1 <urn:a> ?w2 . { ?w2 <urn:a> ?o2 } UNION { ?o2 <urn:b> ?w2 } FILTER NOT EXISTS { ?o2 <urn:a> ?w3 . { ?w3 <urn:a> ?o3 } UNION { ?o3 <urn:b> ?w3 } } } || ?o1 = <urn:n:1>) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: kl:str :}
+   kl s" CROSS JOIN LATERAL (" STR:COUNT-SUB 5 T=
+   kl s"  OFFSET 0) AS t" STR:COUNT-SUB 2 T=
+   kl s" WHERE EXISTS (SELECT 1 FROM (" STR:COUNT-SUB 1 T=
+   kl s"  OFFSET 0))" STR:COUNT-SUB 1 T=
+   s" keyed nest tests a member tested only for existence per key" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?o1 . ?o1 <urn:e> ?f1 FILTER NOT EXISTS { ?o1 <urn:a> ?o2 . ?o2 <urn:e> ?f2 FILTER NOT EXISTS { ?o2 <urn:a> ?o3 . ?o3 <urn:e> ?f3 } } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: kp:str :}
+   kp s" WHERE EXISTS (SELECT 1 FROM (" STR:COUNT-SUB 3 T=
+   kp s"  OFFSET 0))" STR:COUNT-SUB 2 T=
+   s" keyed nest's forward set applies its level's FILTER" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER NOT EXISTS { { ?o0 <urn:a> ?o1 } UNION { ?o1 <urn:b> ?o0 } FILTER (?o1 = <urn:n:7>) FILTER NOT EXISTS { { ?o1 <urn:a> ?o2 } UNION { ?o2 <urn:b> ?o1 } FILTER (?o2 = <urn:n:7>) } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" = f.id($3)" STR:COUNT-SUB 2 T=
+   s" nest whose second level reads two outer variables keeps its form" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER NOT EXISTS { { ?o0 <urn:a> ?o1 } UNION { ?o1 <urn:b> ?o0 } FILTER NOT EXISTS { ?o1 <urn:a> ?o0 } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" MATERIALIZED" STR:COUNT-SUB 0 T=
+   s" nest whose key a MINUS member names keeps its form"
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?o1 MINUS { ?o0 <urn:c> ?zz } FILTER NOT EXISTS { ?o1 <urn:d> ?o2 } } }"
+   store sql UNKEYED-NEST
+   s" nest whose key a FILTER in a UNION branch reads keeps its form"
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?o1 . { ?o1 <urn:c> ?y } UNION { ?o1 <urn:d> ?y FILTER (?y != ?o0) } FILTER NOT EXISTS { ?y <urn:d> ?o2 } } }"
+   store sql UNKEYED-NEST
+   s" nest whose key only an OPTIONAL binds keeps its form"
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { OPTIONAL { ?o0 <urn:c> ?o1 } ?o1 <urn:d> ?f1 FILTER NOT EXISTS { ?o1 <urn:c> ?o2 } } }"
+   store sql UNKEYED-NEST
+   s" nest whose holder joins what a leading OPTIONAL binds keeps its form"
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { OPTIONAL { ?o0 <urn:c> ?o1 } ?o1 <urn:d> ?f1 . ?o0 <urn:a> ?q FILTER NOT EXISTS { ?q <urn:c> ?o2 } } }"
+   store sql UNKEYED-NEST
+   s" nest whose holder joins what a later OPTIONAL binds keeps its form"
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?q OPTIONAL { ?o0 <urn:c> ?o1 } ?o1 <urn:d> ?f1 FILTER (NOT EXISTS { ?q <urn:c> ?o2 } && ?o1 != <urn:n:5>) } }"
+   store sql UNKEYED-NEST
+   s" nest whose holder joins what a nested group's OPTIONAL binds keeps its form"
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { { OPTIONAL { ?o0 <urn:c> ?o1 } } ?o1 <urn:d> ?f1 . ?o0 <urn:a> ?q FILTER NOT EXISTS { ?q <urn:c> ?o2 } } }"
+   store sql UNKEYED-NEST
+   s" nest whose holder joins what one union branch binds keeps its form"
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { { ?o0 <urn:c> ?o1 } UNION { ?o0 <urn:d> ?zz } ?o1 <urn:d> ?f1 FILTER NOT EXISTS { ?o1 <urn:c> ?o2 } } }"
+   store sql UNKEYED-NEST
+   s" nest whose key only a FILTER reads keeps its form"
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { ?x <urn:a> ?o1 FILTER (?x != ?o0) FILTER NOT EXISTS { ?o1 <urn:c> ?o2 } } }"
+   store sql UNKEYED-NEST
+   s" nest whose level's key a walk names keeps its form"
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?o1 FILTER NOT EXISTS { ?o1 <urn:c>* ?o2 FILTER NOT EXISTS { ?o2 <urn:d> ?o3 } } } }"
+   store sql UNKEYED-NEST
+   s" nest under a LIMIT keeps its form"
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?o1 FILTER NOT EXISTS { ?o1 <urn:c> ?o2 } } } LIMIT 5"
+   store sql UNKEYED-NEST
+   s" nest under an ASK keeps its form"
+   s" ASK { ?s <urn:b> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?o1 FILTER NOT EXISTS { ?o1 <urn:c> ?o2 } } }"
+   store sql UNKEYED-NEST
+   s" nest in a sub-SELECT under a LIMIT keeps its form"
+   s" SELECT ?s WHERE { { SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?o1 FILTER NOT EXISTS { ?o1 <urn:c> ?o2 } } } } } LIMIT 5"
+   store sql UNKEYED-NEST
+   s" nest whose key a FILTER in a nested group reads keeps its form"
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?o1 . { ?o1 <urn:c> ?y FILTER (?y != ?o0) } FILTER NOT EXISTS { ?y <urn:d> ?o2 } } }"
+   store sql UNKEYED-NEST
+   s" nest whose key an OPTIONAL in a nested group names keeps its form"
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?o1 . { ?o1 <urn:c> ?y OPTIONAL { ?y <urn:e> ?o0 } } FILTER NOT EXISTS { ?o1 <urn:d> ?o2 } } }"
+   store sql UNKEYED-NEST
+   s" nest whose key an OPTIONAL in a UNION branch names keeps its form"
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?o1 . { ?o1 <urn:c> ?y } UNION { ?o1 <urn:d> ?y OPTIONAL { ?y <urn:e> ?o0 } } FILTER NOT EXISTS { ?y <urn:d> ?o2 } } }"
+   store sql UNKEYED-NEST
+   s" nest in an OPTIONAL arm whose CTE the WITH lists later keeps its form"
+   s" SELECT ?s ?x WHERE { ?s <urn:b> ?o0 OPTIONAL { ?o0 <urn:c> ?x FILTER NOT EXISTS { ?x <urn:a> ?o1 FILTER NOT EXISTS { ?o1 <urn:c> ?o2 } } } }"
+   store sql UNKEYED-NEST
+   s" nest of EXISTS levels keeps its correlated form" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { { ?o0 <urn:a> ?o1 } UNION { ?o1 <urn:b> ?o0 } FILTER EXISTS { { ?o1 <urn:a> ?o2 } UNION { ?o2 <urn:b> ?o1 } } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: ex:str :}
+   ex s" EXISTS (SELECT 1 FROM t" STR:COUNT-SUB 0 T=
+   ex s" EXISTS (SELECT 1 FROM (" STR:COUNT-SUB 2 T= ;
+
 \ Labels a nest the once form does not take, and asserts that its levels
 \ stay EXISTS tested per row.
 : NEST-END-ROW ( str str ^scoped ^VEC:vector<u8> -- )
@@ -2368,11 +2495,13 @@ private
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?o1 FILTER (EXISTS { ?o1 <urn:a> ?o2 FILTER (EXISTS { ?o2 <urn:a> ?o3 } || ?o2 = <urn:n:1>) } || ?o1 = <urn:n:1>) } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" WITH t0 AS (SELECT 1) " STR:COUNT-SUB 3 T=
-   s" exists not nest screened" T-LABEL
+   s" a NOT EXISTS nest of four levels is four memberships, unscreened" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?o1 FILTER NOT EXISTS { ?o1 <urn:a> ?o2 FILTER NOT EXISTS { ?o2 <urn:a> ?o3 FILTER NOT EXISTS { ?o3 <urn:a> ?o4 } } } } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: nsp:str :}
-   nsp s" WITH t0 AS (SELECT 1) " STR:COUNT-SUB 4 T=
+   nsp s" NOT EXISTS (SELECT 1 FROM t" STR:COUNT-SUB 4 T=
+   nsp s" NOT EXISTS (SELECT 1 FROM (" STR:COUNT-SUB 0 T=
+   nsp s" WITH t0 AS (SELECT 1) " STR:COUNT-SUB 0 T=
    nsp s" OFFSET 0) AS t" STR:COUNT-SUB 0 T= ;
 
 \ An inner EXISTS met by built terms, not native columns, screens its union once
@@ -3459,6 +3588,7 @@ private
    arena sql TEST-WALK-NEST-END
    arena sql TEST-STAR-NEST-ONCE
    arena sql TEST-STAR-NEST-ROW
+   arena sql TEST-KEYED-NEST
    arena sql TEST-EXISTS-KEPT-NEST
    arena sql TEST-EXISTS-TERM-MET
    arena sql TEST-EXISTS-KEPT-GATED
@@ -11170,6 +11300,17 @@ private
    s" SELECT ?e WHERE { ?m <urn:v> ?v OPTIONAL { ?z <urn:r> ?x } BIND(?z = ?m AS ?e) }"
    s" (CASE WHEN (t1.s IS NOT NULL) THEN false END)" al DECIDES-DISJOINT ;
 
+\ A NOT EXISTS nest whose second level is statically empty keeps the form
+\ it has without sets: no set CTE, no membership, the proof of that level.
+: TEST-DEAD-NEST ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" nest whose second level matches no source keeps its proof" T-LABEL
+   s" SELECT * WHERE { ?s <urn:a> ?o FILTER NOT EXISTS { ?o <urn:c> ?x FILTER NOT EXISTS { ?x <urn:none> ?y } } }"
+   LATE-STORE al PAIR-SQL {: late:str :}
+   late s" MATERIALIZED" STR:COUNT-SUB 0 T=
+   late s" EXISTS (SELECT 1 FROM t" STR:COUNT-SUB 0 T=
+   late s" WHERE true AND " STR:COUNT-SUB 1 T= ;
+
 \ Subjects: f.b's, f.q's and f.r's, f.r's in shape id2, whose IRIs shape id
 \ holds none of; more follows f.q's and f.r's subject columns' notnull.
 : MEET-STORE ( str ^ALLOC:allocator -- str )
@@ -13450,7 +13591,8 @@ private
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH
    [: TEST-CARRIED ;] ARENA:WITH [: TEST-CARRIED-CONSTANT ;] ARENA:WITH
    [: TEST-IRI-COMPARE ;] ARENA:WITH [: TEST-IRI-COLUMNS ;] ARENA:WITH
-   [: TEST-DISJOINT-IRIS ;] ARENA:WITH [: TEST-ARM-MEET ;] ARENA:WITH
+   [: TEST-DISJOINT-IRIS ;] ARENA:WITH [: TEST-DEAD-NEST ;] ARENA:WITH
+   [: TEST-ARM-MEET ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-MEET-DIGEST ;] ARENA:WITH
    [: TEST-DIGEST-HEAVY ;] ARENA:WITH
