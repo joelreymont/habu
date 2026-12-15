@@ -1,6 +1,7 @@
 \ html.f - an HTML page read by structure, package HTML: libxml2's HTML parser
 \ makes its tree, XPath 1.0 selects the tree's nodes, and a node answers its
-\ name, text, attributes, markup and next sibling.
+\ name, text, attributes, markup and next sibling. FOLD folds a text's white
+\ space as a page shows it.
 \
 \ ENCODING. OPEN decodes the page to UTF-8 in the encoding the HTML standard
 \ settles on, named by the WHATWG Encoding Standard's labels, before libxml2
@@ -41,10 +42,10 @@
 \ E-PARSE, as the tree would lack the rest.
 \
 \ STORAGE CLASS. CALLER-OWNED: the caller deletes a document, and its nodes and
-\ every text a node answers last until then; TEXT and MARKUP append to the
-\ caller's vector, and DECODE replaces its bytes, so the text DECODE reads may
-\ not lie in it. A selection, a serialization and an open's decoded text are
-\ freed when their word returns or throws.
+\ every text a node answers last until then; TEXT, MARKUP and FOLD append to
+\ the caller's vector, and DECODE replaces its bytes, so the text FOLD or DECODE
+\ reads may not lie in it. A selection, a serialization and an open's decoded
+\ text are freed when their word returns or throws.
 
 require src/lib/error.f
 require src/lib/ffi-abi.f
@@ -629,5 +630,44 @@ public
    ;MATCH {: e:ENCODING:encoding :}
    text e false v DECODE-INTO
    v VEC:BYTES ;
+
+private
+
+\ ---- folding -------------------------------------------------------------
+
+\ The bytes of the blank at i: one for a space, tab, line feed or carriage
+\ return, two for a no-break space (C2 A0), else 0. A form feed is text.
+: BLANK ( str n -- n )
+   {: s:str i:n :}
+   s i BYTE-AT {: b:n :}
+   b 32 = b 9 = or b 10 = or b 13 = or if 1 exit then
+   b $C2 = s i 1+ BYTE-AT $A0 = and if 2 else 0 then ;
+
+\ The index of the first byte from i on that begins no blank, or the length.
+: PAST-BLANKS ( str n -- n )
+   {: s:str i:n :}
+   i begin s over BLANK dup 0<> while + repeat drop ;
+
+\ The index of the first blank from i on, or the length.
+: BLANK-FROM ( str n -- n )
+   {: s:str i:n :}
+   i begin dup s STR:LEN < if s over BLANK 0= else false then
+   while 1+ repeat ;
+
+public
+
+\ Appends the text with each run of blanks as one space and none at its ends.
+\ It reads no character reference and drops no tag, so a value ATTR$ answers
+\ is read once.
+: FOLD ( str ^VEC:vector<u8> -- )
+   {: s:str v:^ :}
+   s 0 PAST-BLANKS begin dup s STR:LEN < while
+      {: i:n :}
+      s i BLANK-FROM {: e:n :}
+      s i e BETWEEN v VEC:APPEND
+      s e PAST-BLANKS {: j:n :}
+      j s STR:LEN < if s"  " v VEC:APPEND then
+      j
+   repeat drop ;
 
 ;package

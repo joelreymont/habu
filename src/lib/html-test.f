@@ -2,8 +2,8 @@
 \ buyer's page that writes one of its items `<li  style=` and the others
 \ `<li style=`, and on pages the cases write: attributes and unclosed elements,
 \ encodings, bytes no encoding decodes, text DECODE decodes, a parse libxml2
-\ halts, paths libxml2 rejects, allocations libxml2 cannot make, and what
-\ opening and deleting leaves on the heap.
+\ halts, paths libxml2 rejects, allocations libxml2 cannot make, what
+\ opening and deleting leaves on the heap, and texts FOLD folds.
 \ Run: bin/hb --load src/lib/html-test.f </dev/null
 
 require src/lib/test/assert.f
@@ -237,6 +237,26 @@ s" html-test.html" EMBED:FILE INVITATIONS
    s\" <meta charset=windows-1251>\xC3\xA9" DECODES
    s\" a\x0Cb\x01c\xEF\xBF\xBF" s" " s\" a\x0Cb\x01c\xEF\xBF\xBF" DECODES ;
 
+\ ---- folding -------------------------------------------------------------
+
+: FOLDS ( str str -- )
+   {: text:str want:str :}
+   FRESH {: v:^ :}
+   text v HTML:FOLD  v VEC:BYTES want T$=
+   v VEC:DELETE ;
+
+: FOLDING ( -- )
+   s" a run of blanks is one space" T-LABEL
+   s" a  b" s" a b" FOLDS
+   s\" a\xC2\xA0\xC2\xA0b" s" a b" FOLDS
+   s\" a\r\nb\tc" s" a b c" FOLDS
+   s" a text's ends lose their blanks" T-LABEL
+   s\"  \ta b\n " s" a b" FOLDS
+   s" " s" " FOLDS
+   s\"  \xC2\xA0\n" s" " FOLDS
+   s" references and tags stay as written" T-LABEL
+   s" A &amp; B <b>x</b>" s" A &amp; B <b>x</b>" FOLDS ;
+
 \ ---- failures ------------------------------------------------------------
 
 : DEEP ( -- ^VEC:vector<u8> )
@@ -446,7 +466,8 @@ public
 : RUN ( -- )
    T-RESET COUNT-BLOCKS
    INVITATION-CASES ATTRIBUTES UNCLOSED CONTEXT READING
-   SERVED-LABELS META-LABELS LATE-LABELS UNDECODABLE DECODING HALTED LONG-DOCTYPE
+   SERVED-LABELS META-LABELS LATE-LABELS UNDECODABLE DECODING FOLDING HALTED
+   LONG-DOCTYPE
    FAILURES IN-TASKS STARVED STARVED-PATH BALANCED
    T-REPORT ;
 ;package
