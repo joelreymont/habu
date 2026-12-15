@@ -3689,6 +3689,45 @@ private
       query sc i MOST-MAPPED peak - 1+ sql [: STEP-REJECTED ;] ARENA:WITH
    loop ;
 
+\ 200 patterns `?s <urn:a> ?xI` and `?s <urn:b> ?z` filtered by ?z IN
+\ n ?z, beside a UNION.
+: REPEAT-IN-QUERY ( ^VEC:vector<u8> n -- )
+   {: q:^ k:n :}
+   s" SELECT * WHERE { {" q VEC:APPEND
+   201 1 ?do
+      s"  ?s <urn:a> ?x" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  ." q VEC:APPEND
+   loop
+   s"  ?s <urn:b> ?z FILTER (?z IN (?z" q VEC:APPEND
+   k 1 ?do s" ,?z" q VEC:APPEND loop
+   s" )) } UNION { ?s <urn:b> ?z } }" q VEC:APPEND ;
+
+\ Whether the statement's first IN lists one member.
+: ONE-IN-MEMBER? ( str -- bool )
+   {: t:str :}
+   t s"  IN (" STR:FIND-SUB MATCH option
+      none OF false exit ENDOF
+      some OF IDX>N 5 + ENDOF
+   ;MATCH {: at:n :}
+   t at t STR:LEN at - STR:SLICE {: rest:str :}
+   rest s" )" STR:FIND-SUB MATCH option
+      none OF false exit ENDOF
+      some OF IDX>N ENDOF
+   ;MATCH {: end:n :}
+   rest 0 end STR:SLICE s" ," STR:CONTAINS? 0= ;
+
+\ The repeats of the largest REPEAT-IN-QUERY are read once, so it compiles
+\ on the corpus store.
+: REPEAT-IN ( ^VEC:vector<u8> ^VEC:vector<u8> ^ARENA:arena -- )
+   {: q:^ sql:^ arena:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: st:^ :}
+   s" test/sparql/corpus/store.json" st FS:READ-FILE+ TTRUE
+   st VEC:BYTES s" {}" arena SCOPED-READ {: sc:^ :}
+   4205 q [: REPEAT-IN-QUERY ;] HEAVY-FITS? TTRUE
+   4206 q [: REPEAT-IN-QUERY ;] HEAVY-FITS? TFALSE
+   4205 q [: REPEAT-IN-QUERY ;] HEAVY-TEXT sc sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES ONE-IN-MEMBER? TTRUE ;
+
 \ A compile past 1 MiB is rejected at the part of the query being compiled.
 : TEST-MAPPED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -3711,7 +3750,9 @@ private
    s" SELECT * WHERE { ?s <urn:p:1> ?o }" two sql
    [: FULL-REJECTED ;] ARENA:WITH
    s" past 1 MiB after the compile wrote parameters" T-LABEL
-   q LATE-QUERY two sql [: LATE-LIMIT ;] ARENA:WITH ;
+   q LATE-QUERY two sql [: LATE-LIMIT ;] ARENA:WITH
+   s" a repeated IN member costs no memory" T-LABEL
+   q sql arena REPEAT-IN ;
 
 \ Nests k deep compile, and k+1 deep are rejected at the read past MOST.
 : NEST-MOST
@@ -10860,6 +10901,18 @@ private
    s" PREFIX xsd:<http://www.w3.org/2001/XMLSchema#> SELECT ?a WHERE { FILTER(DATATYPE(?n) = xsd:dateTime) ?a <zen:text> ?n . ?a <sized:weight> 100 . ?a <zen:of> ?b . ?b <zen:of> ?c . ?c <zen:of> ?d . ?d <zen:of> ?e . ?e <zen:of> ?f . ?f <zen:of> ?g . ?g <zen:of> ?h . ?h <zen:of> ?i . ?i <zen:of> ?j }"
    store keys KEPT ;
 
+: TEST-SEG-FORK ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a fork after a drop to a segment's end pushes into its own segment" T-LABEL
+   al SEG-NEW {: s:^segs<n> :}
+   33 0 do i s [type] n SEG-PUSH ! loop
+   s [type] n SEG-DROP
+   s al [type] n SEG-FORK {: f:^segs<n> :}
+   32 f [type] n SEG-PUSH !
+   f SEG-COUNT 33 T=
+   f 31 [type] n SEG-AT @ 31 T=
+   f 32 [type] n SEG-AT @ 32 T= ;
+
 \ A region on the spare list that asks n bytes and ends.
 : ASK-AND-END ( ^ALLOC:allocator ^nullable<block> n -- )
    {: al:^ spare:^ n:n :}
@@ -13052,7 +13105,8 @@ private
    [: TEST-ROW-PATTERN ;] ARENA:WITH
    [: TEST-LOOKUP-PRESENT ;] ARENA:WITH [: TEST-LOOKUP-WALK ;] ARENA:WITH
    [: TEST-WRITTEN-ONCE ;] ARENA:WITH [: TEST-WALK-UNREAD-HEAD ;] ARENA:WITH
-   [: TEST-KEPT ;] ARENA:WITH [: TEST-REGION-CLASSES ;] ARENA:WITH
+   [: TEST-KEPT ;] ARENA:WITH [: TEST-SEG-FORK ;] ARENA:WITH
+   [: TEST-REGION-CLASSES ;] ARENA:WITH
    [: TEST-REGION-SPLIT ;] ARENA:WITH [: TEST-REGION-UNMAPS ;] ARENA:WITH
    [: TEST-REGION-GRANULES ;] ARENA:WITH
    [: TEST-REGION-ADOPTS ;] ARENA:WITH [: TEST-REGION-LENT-ENDS ;] ARENA:WITH

@@ -38,6 +38,7 @@
 
 require src/lib/sparql/terms.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/segs.f
 require src/lib/sparql/iri.f
 require src/lib/fmt.f
 require src/lib/sparql/lex.f
@@ -390,13 +391,33 @@ FILL-TERM-FOLLOWS
    state CONTINUED-OPERAND
    state s" an operator" follows CLOSE-PAREN ;
 
-\ Expressions separated by commas; one after the last asks for a , before
-\ it, or once there are most of them, for an operator before it when one
-\ follows it, else for its removal.
-: EXPRESSIONS ( ^syntax n [ ^syntax -- bool ] -- n )
-   {: state most:n follows :}
+\ Whether two nodes are one variable, or constants that are one term.
+: SAME-NODE? ( ^syntax n n -- bool )
+   {: state a:n b:n :}
+   state a NODE-K {: k:n :}
+   state b NODE-K k <> if false exit then
+   k N-VAR = if state a NODE-VALUE@ state b NODE-VALUE@ = exit then
+   k N-BNODE = if state a b ONE-NAME? exit then
+   a b = ;
+
+\ `||` is idempotent, so `x IN (a, a)` is `x IN (a)`. A repeat read as the
+\ newest node is given back: no node holds it.
+: +IN-MEMBER ( ^syntax n n -- n )
+   {: state member:n list:n :}
+   list 0<> if
+      state member state list NODE-A@ SAME-NODE? if
+         state SYNTAX-NODES @ {: nodes:^ :}
+         nodes SEG-COUNT 1- member = if nodes [type] node SEG-DROP then
+         list exit
+      then
+   then state member list CONS ;
+
+\ Expressions separated by commas, each joined to the list by the second
+\ quotation; most is the most the construct takes.
+: EXPRESSIONS ( ^syntax n [ ^syntax -- bool ] [ ^syntax n n -- n ] -- n )
+   {: state most:n follows add :}
    0 begin
-      state 0 follows EXPRESSION state swap rot CONS
+      state 0 follows EXPRESSION state swap rot add execute
       state [char] , TAKE? 0=
    until {: list:n :}
    state [char] ) IS? 0=  state EXPRESSION-START? and if
@@ -409,7 +430,7 @@ FILL-TERM-FOLLOWS
 : ARGUMENTS ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
    state [char] ) TAKE? if 0 exit then
-   state MEM-MAX-N follows EXPRESSIONS
+   state MEM-MAX-N follows [: +IN-MEMBER ;] EXPRESSIONS
    state s" an operator" follows CLOSE-NESTED ;
 
 \ Rejects a SEPARATOR at the current token, after or in the ORDER BY of
@@ -627,7 +648,7 @@ FILL-TERM-FOLLOWS
       state call state call NODE-FLAGS@ F-STAR + NODE-FLAGS!
    else
       state [char] ) TAKE? if exit then
-      state state call CALL-MOST follows EXPRESSIONS
+      state state call CALL-MOST follows [: CONS ;] EXPRESSIONS
       state call rot NODE-A!
    then
    state call follows CALL-CLAUSES
@@ -931,15 +952,6 @@ FILL-TERM-FOLLOWS
    state N-ALIAS value name BINARY-NODE {: alias:n :}
    state alias open NODE-TOKEN!
    state alias  from past from - >str  TEXT!  alias ;
-
-\ Whether two nodes are one variable, or constants that are one term.
-: SAME-NODE? ( ^syntax n n -- bool )
-   {: state a:n b:n :}
-   state a NODE-K {: k:n :}
-   state b NODE-K k <> if false exit then
-   k N-VAR = if state a NODE-VALUE@ state b NODE-VALUE@ = exit then
-   k N-BNODE = if state a b ONE-NAME? exit then
-   a b = ;
 
 : NUMBER-NAMED? ( ^syntax n n -- bool )
    {: state node:n k:n :}

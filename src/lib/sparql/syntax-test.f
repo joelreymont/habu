@@ -125,6 +125,32 @@ GRAMMAR
 
 OPERATORS
 
+\ How many members the first IN's list holds, -1 for none.
+: IN-MEMBERS ( ^syntax -- n )
+   {: state :}
+   state SYNTAX-NODES @ SEG-COUNT 1 ?do
+      state i NODE-K N-BINARY = if
+         state i TEXT$ s" IN" STR:= if
+            state state i NODE-B@ LIST-LENGTH unloop exit
+         then
+      then
+   loop -1 ;
+
+: IN-REPEATS-IN ( ^ARENA:arena -- )
+   {: arena :}
+   s" an IN member alike the one before it is read once" T-LABEL
+   s" SELECT * { ?s <urn:p> ?z FILTER(?z IN (?z, ?z, ?a, ?a, ?z)) }"
+   arena PARSE-IN IN-MEMBERS 3 T=
+   s" an IN member read once adds no node" T-LABEL
+   s" SELECT * { ?s <urn:p> ?z FILTER(?z IN (?z, ?z)) }"
+   arena PARSE-IN SYNTAX-NODES @ SEG-COUNT
+   s" SELECT * { ?s <urn:p> ?z FILTER(?z IN (?z)) }"
+   arena PARSE-IN SYNTAX-NODES @ SEG-COUNT T= ;
+
+: IN-REPEATS ( -- ) [: IN-REPEATS-IN ;] ARENA:WITH ;
+
+IN-REPEATS
+
 : STAR-ORDER-IN ( ^ARENA:arena -- )
    {: arena :}
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}

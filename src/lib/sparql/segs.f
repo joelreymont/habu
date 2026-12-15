@@ -5,6 +5,7 @@
 
 require src/lib/allocator.f
 require src/lib/vector.f
+require src/lib/span.f
 
 package SPARQL
 private
@@ -37,8 +38,8 @@ CAST: >SEGS ( ^u8 -- ^segs<t> )
    SEG-SHIFT rshift cells swap SEGS-TABLE @ swap + @
    swap +  >SEG-ELEM ;
 
-\ Elements past the count are zero: a segment comes zeroed, and the count
-\ never falls.
+\ Elements past the count are zero: a segment comes zeroed, and SEG-DROP
+\ zeroes what it gives back.
 : SEG-ENSURE ( ^segs<t> n width<t> -- )
    {: s:^ k:n w :}
    k s SEGS-COUNT @ <= if exit then
@@ -59,13 +60,21 @@ CAST: >SEGS ( ^u8 -- ^segs<t> )
    s i 1+ w SEG-ENSURE
    s i w SEG-AT ;
 
+\ Gives back the newest element, which no fork shares and the caller
+\ holds nowhere.
+: SEG-DROP ( ^segs<t> width<t> -- )
+   {: s:^ w :}
+   s SEGS-COUNT @ 1- {: i:n :}
+   0  s i w SEG-AT BYTE-VIEW w width>n SPAN:MAKE SPAN:FILL
+   i s SEGS-COUNT ! ;
+
 \ A new directory from al holding the record's full segments, and a copy
 \ of a part-filled last one.
 : FORK-SEGMENTS ( ^segs<t> ^ALLOC:allocator width<t> -- ^VEC:vector<^u8> )
    {: s:^ al:^ w :}
    s SEGS-SEGMENTS @ {: dir:^ :}
-   al dir VEC:COUNT [type] ^u8 VEC:NEW-N {: copy:^ :}
    s SEGS-COUNT @ SEG-N /mod {: rest:n full:n :}
+   al full rest 0<> if 1+ then [type] ^u8 VEC:NEW-N {: copy:^ :}
    full 0 ?do dir i VEC:AT @ copy i VEC:AT ! loop
    rest 0<> if
       al SEG-N w width>n * ALLOC:BYTES drop {: seg:^ :}
