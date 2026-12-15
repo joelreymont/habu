@@ -75,16 +75,18 @@
 \ its group's FILTER or of a VALUES joined around a keyed slot, or by the
 \ meeting with a binding of the group that is always bound and by key, where
 \ an index serves `=` on the slot, reads F as `LATERAL (SELECT ... FROM F AS
-\ u WHERE u.col = keys OFFSET 0)`, the list carrying out c and d where they
-\ are tested, outside with every other test; a rows branch, keyed by a constant
-\ or a list alone, reads `LATERAL (SELECT * FROM F AS u WHERE u.col = keys
-\ OFFSET 0) AS u` in place of F, its ok column as it is. A binding is by key
-\ where its values come from such a read, or from the row a read keeps for
-\ its subject where that subject's binding is by key. PostgreSQL, planning
-\ the key apart from c and d, reads it by index however few rows it
-\ estimates c and d keep; LATERAL lets the key name an earlier FROM item's
-\ column. The comparison stays outside as well, where the read's other words
-\ find it.
+\ u WHERE u.col = keys AND held OFFSET 0)`, held each constant a reader of the
+\ row tests by +CONSTANT alone at one column of F, the list carrying out c
+\ and d where they are tested, outside with every other test; a rows branch,
+\ keyed by a constant or a list alone, reads `LATERAL (SELECT * FROM F AS u
+\ WHERE u.col = keys AND held OFFSET 0) AS u` in place of F, its ok column as
+\ it is. c may probe each row it reads, so it probes only those the key and
+\ held keep. A binding is by key where its values come from such a read, or
+\ from the row a read keeps for its subject where that subject's binding is
+\ by key. PostgreSQL, planning the key apart from c and d, reads it by index
+\ however few rows it estimates c and d keep; LATERAL lets the key name an
+\ earlier FROM item's column. The comparison and held stay outside as well,
+\ where the read's other words find them.
 \
 \ A slot with a `lookup` is read through one LEFT JOIN per row and key,
 \ appended to the row's FROM the first time a variable or !(...) reads it;
@@ -1675,8 +1677,39 @@ STRUCTURE reader DERIVE addr
    plan rd 2 KEY-SLOT? if plan rd 2 scope PART-KEY exit then
    NULL-PTR ;
 
-\ Writes into r the FROM item a row's readers read through, by key, the
-\ first comparison KEY-FENCE finds for one of them, unless it is NULL-PTR.
+\ Whether part k of the reader is a constant +CONSTANT alone tests at one
+\ column of F: no `!(...)`, pair side, guard or KEY-SLOT?, which may be the key.
+: FENCE-CONSTANT? ( ^plan ^reader n -- bool )
+   {: plan rd:^ k:n :}
+   rd k READER-CLASS PART-VAR = if false exit then
+   plan TREE rd k READER-PART NEGATED? if false exit then
+   plan rd k ONE-SLOT? 0= if false exit then
+   plan rd k PAIRED-PART? if false exit then
+   k 1 <> if plan rd k KEY-SLOT? if false exit then then
+   plan rd READER-RECS @ 0 VEC:AT @ k RECORD-SLOT {: sl:^ :}
+   sl SLOT-GUARD @ STR:LEN 0<> if false exit then
+   sl SLOT-KIND drop -1 > ;
+
+\ key, KEY-FENCE's comparison for the readers of one read of F, and after it
+\ each constant FENCE-CONSTANT? finds of theirs; NULL-PTR for none.
+: FENCE-KEY ( ^plan ^VEC:vector<^reader> ^rel -- ^rel )
+   {: plan rs:^ key:^ :}
+   key NULL-PTR = if NULL-PTR exit then
+   plan NEW-SQL {: v:^ :} v key +REL
+   rs VEC:COUNT 0 ?do
+      rs i VEC:AT @ {: rd:^ :}
+      rd READER-RECS @ 0 VEC:AT @ {: rec:n :}
+      3 0 do
+         plan rd i FENCE-CONSTANT? if
+            v s"  AND " +SQL
+            plan rd i READER-PART plan rec i RECORD-SLOT s" u" v +CONSTANT
+            drop
+         then
+      loop
+   loop v ;
+
+\ Writes into r the FROM item a row's readers read through, by key, FENCE-KEY's
+\ comparison for them, unless it is NULL-PTR.
 \ typed: a type read of its subject tests the row; held: a read with `scope`
 \ in r binds its subject, or a column its `follows` lists; own as +READ-FROM.
 : +TRIPLE-FROM
@@ -1824,7 +1857,7 @@ STRUCTURE reader DERIVE addr
    lookup 0= if NULL-PTR exit then
    plan r plan WORK-AL 0 [type] key-join VEC:NEW JOINS-OF ;
 
-\ Marks j keyed where key, KEY-FENCE's comparison, is not NULL-PTR; nothing
+\ Marks j keyed where key, FENCE-KEY's comparison, is not NULL-PTR; nothing
 \ where j is NULL-PTR.
 : JOINS-BY-KEY! ( ^joins ^rel -- )
    {: j:^ key:^ :}
@@ -2362,7 +2395,8 @@ defer ROW-LAST ( ^plan ^rel str ^VEC:vector<^reader> -- ^rel )
    NULL-PTR rs VEC:COUNT 0 ?do
       drop plan rs i VEC:AT @ group RELATION-BINDINGS @ KEY-FENCE
       dup NULL-PTR <> if leave then
-   loop {: key:^ :}
+   loop {: found:^ :}
+   plan rs found FENCE-KEY {: key:^ :}
    row NULL-PTR <> if key NULL-PTR <> row SUBJECT-ROW-KEYED ! then
    j key JOINS-BY-KEY!
    plan rs alias j group held typed key +ROW-FROM
@@ -2435,7 +2469,7 @@ defer ROW-LAST ( ^plan ^rel str ^VEC:vector<^reader> -- ^rel )
    rows if NULL-PTR
    else plan r plan rd LOOKUP-READER? NEW-JOINS then {: j:^ :}
    where NULLABLE:SOME {: w:nullable<clause> :}
-   plan rd NULL-PTR KEY-FENCE {: key:^ :}
+   plan plan rd NEW-READERS plan rd NULL-PTR KEY-FENCE FENCE-KEY {: key:^ :}
    j key JOINS-BY-KEY!
    rows if
       plan plan recs 0 VEC:AT @ SOURCE@ c r held key +ROWS-FROM

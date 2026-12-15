@@ -2406,7 +2406,7 @@ private
    HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: keyed:str :}
    keyed s" sum(2) AS a0 " STR:COUNT-SUB 1 T=
-   keyed s" WHERE u.c1 AND u.s = t.id($2) OFFSET 0) AS u WHERE (u.s = t.id($2) AND (u.o = t.id($2)))"
+   keyed s" WHERE u.c1 AND u.s = t.id($2) AND u.o = t.id($2) OFFSET 0) AS u WHERE (u.s = t.id($2) AND (u.o = t.id($2)))"
    STR:COUNT-SUB 1 T=
    keyed s" CASE" STR:COUNT-SUB 0 T=
    s" SELECT (COUNT(STR(?o)) AS ?n) WHERE { ?s ?p ?o }"
@@ -5054,10 +5054,11 @@ private
    s" SELECT ?p ?o WHERE { <urn:x:1> ?p ?o }" FOLLOWS-UNION-STORE al PAIR-SQL
    s" (u.ok AND u.scope AND u.id = k.id($1) AND u.s IS NOT NULL) FROM LATERAL (SELECT * FROM k.fact_rows AS u WHERE u.id = k.id($1) OFFSET 0) AS u "
    STR:COUNT-SUB 1 T=
-   s" a row whose second reader holds the key reads F by it" T-LABEL
+   s" a row whose second reader holds the key reads F by it and the first's"
+   T-LABEL
    s" SELECT ?f WHERE { ?f <urn:assertion> true ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:x:1> }"
    KEY-CHAIN-STORE al PAIR-SQL
-   s" FROM LATERAL (SELECT u.scope AS c1, u.id AS c2, u.assertion AS c3, u.s AS c4 FROM k.fact_rows AS u WHERE u.ok AND u.s = k.id($1) OFFSET 0) AS t1 WHERE t1.c1 AND t1.c3 = $2::boolean AND t1.c4 = k.id($1) AND "
+   s" FROM LATERAL (SELECT u.scope AS c1, u.id AS c2, u.assertion AS c3, u.s AS c4 FROM k.fact_rows AS u WHERE u.ok AND u.s = k.id($1) AND u.assertion = $2::boolean OFFSET 0) AS t1 WHERE t1.c1 AND t1.c3 = $2::boolean AND t1.c4 = k.id($1) AND "
    STR:COUNT-SUB 1 T=
    s" a constant subject's EXISTS reads F by it and c, d outside" T-LABEL
    s" SELECT ?t WHERE { <urn:x:1> <urn:link> ?t }" KEY-CHAIN-STORE al PAIR-SQL
@@ -5107,6 +5108,17 @@ private
    s" AS t1 LEFT JOIN LATERAL (SELECT * FROM k.pred AS t1o WHERE t1o.id = t1.c4 AND t1o.label IS NOT NULL OFFSET 0) AS t1o ON true WHERE "
    STR:COUNT-SUB 1 T= ;
 
+\ A read of F by a VALUES list's key tests a reader's constant predicate in
+\ the fence too.
+: TEST-FENCE-PREDICATE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s\" {\"ps\": {\"urn:p:1\": \"{7}\"}}" {: ps:str :}
+   s" a VALUES list's row reads its constant predicate in the fence" T-LABEL
+   s" SELECT ?f WHERE { VALUES ?n { <urn:x:1> <urn:x:2> } ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?n ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> <urn:p:1> }"
+   LOOKUP-ROW-STORE ps al PAIR-KEYED-SQL
+   s" FROM k.fact_rows AS u WHERE u.ok AND u.s IN (k.id($1),k.id($2)) AND u.p = (E'{7}'::bigint[])[1] OFFSET 0) AS t1 WHERE "
+   STR:COUNT-SUB 1 T= ;
+
 \ KEY-CHAIN-STORE but urn:assertion, with k.fact_rows and k.choice_rows read
 \ by calls, each with a string of its own.
 : KEY-CALL-STORE ( -- str )
@@ -5147,7 +5159,7 @@ private
    s" a fetch whose subject a read by key binds reads by it" T-LABEL
    s" SELECT ?f WHERE { <urn:X> <urn:a> ?y . ?y <urn:f> ?f }"
    FETCH-ROWS-STORE FETCH-KEYS al PAIR-KEYED-SQL
-   s" CROSS JOIN LATERAL (SELECT t2.c3 AS v1 FROM LATERAL (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM k.quad_rows AS u WHERE u.ok AND t1.c3 = u.s OFFSET 0) AS t2 WHERE t2.c2 = (E'{3}'::bigint[])[1] AND t1.c3 = t2.c1 AND t2.c3 IS NOT NULL OFFSET 0) AS t3 "
+   s" CROSS JOIN LATERAL (SELECT t2.c3 AS v1 FROM LATERAL (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM k.quad_rows AS u WHERE u.ok AND t1.c3 = u.s AND u.p = (E'{3}'::bigint[])[1] OFFSET 0) AS t2 WHERE t2.c2 = (E'{3}'::bigint[])[1] AND t1.c3 = t2.c1 AND t2.c3 IS NOT NULL OFFSET 0) AS t3 "
    STR:COUNT-SUB 1 T=
    s" a read joined to a read of the whole base reads F whole" T-LABEL
    s" SELECT ?c WHERE { ?b <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s . ?b <urn:choice> ?c }"
@@ -5168,7 +5180,7 @@ private
    s" an OPTIONAL after a row its second reader keys reads by it" T-LABEL
    s" SELECT ?f ?c WHERE { ?f <urn:assertion> true ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:x:1> . OPTIONAL { ?f <urn:choice> ?c } }"
    KEY-CHAIN-STORE al PAIR-SQL
-   s" FROM LATERAL (SELECT u.scope AS c1, u.id AS c2, u.assertion AS c3, u.s AS c4 FROM k.fact_rows AS u WHERE u.ok AND u.s = k.id($1) OFFSET 0) AS t2 LEFT JOIN LATERAL (SELECT u.scope AS c1, u.id AS c2, u.choice AS c3 FROM k.choice_rows AS u WHERE u.ok AND t2.c2 = u.id OFFSET 0) AS t1 ON t1.c1 AND t2.c2 = t1.c2 AND t1.c3 IS NOT NULL WHERE "
+   s" FROM LATERAL (SELECT u.scope AS c1, u.id AS c2, u.assertion AS c3, u.s AS c4 FROM k.fact_rows AS u WHERE u.ok AND u.s = k.id($1) AND u.assertion = $2::boolean OFFSET 0) AS t2 LEFT JOIN LATERAL (SELECT u.scope AS c1, u.id AS c2, u.choice AS c3 FROM k.choice_rows AS u WHERE u.ok AND t2.c2 = u.id OFFSET 0) AS t1 ON t1.c1 AND t2.c2 = t1.c2 AND t1.c3 IS NOT NULL WHERE "
    STR:COUNT-SUB 1 T=
    s" an OPTIONAL by key under a slice joins before it" T-LABEL
    s" SELECT ?b ?c WHERE { ?b <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:x:1> . OPTIONAL { ?b <urn:choice> ?c } } ORDER BY ?b LIMIT 5"
@@ -12384,7 +12396,7 @@ private
    [: TEST-SCOPE-SHARED ;] ARENA:WITH [: TEST-TWO-SPELLINGS ;] ARENA:WITH
    [: TEST-SCOPE-FOLLOWS ;] ARENA:WITH
    [: TEST-SCOPE-FOLLOWS-UNION ;] ARENA:WITH [: TEST-KEY-FENCE ;] ARENA:WITH
-   [: TEST-LOOKUP-PROBE ;] ARENA:WITH
+   [: TEST-LOOKUP-PROBE ;] ARENA:WITH [: TEST-FENCE-PREDICATE ;] ARENA:WITH
    [: TEST-KEY-CHAIN ;] ARENA:WITH
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-WALK-EACH ;] ARENA:WITH

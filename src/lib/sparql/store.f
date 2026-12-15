@@ -51,12 +51,14 @@
 \ columns: its `from` is F's rows where c and d are true. A statement that
 \ fixes its `indexed` subject slot, or a column its `follows` lists, by
 \ constants reads F by that comparison and by c, unless it writes c into a
-\ column it filters the read's rows by, and tests d after the read; one that
-\ fixes it by a column of a read so fixed may. A read that several sources
-\ of F share, as a count per graph's, reads F by the comparison alone and
-\ tests each source's c after the read. PostgreSQL can probe a
-\ union of such sources by index only where it plans each F as one table with
-\ no row test, and columns of shapes of one root have one SQL type in every F.
+\ column it filters the read's rows by, and may read it by constants it gives
+\ other columns of that row too, and tests d after the read; one that fixes
+\ it by a column of a read so fixed may. A read that several sources of F
+\ share, as a count per graph's, reads F by the comparison and any such
+\ constants alone and tests each source's c after the read. PostgreSQL can
+\ probe a union of such sources by index only where it plans each F as one
+\ table with no row test, and columns of shapes of one root have one SQL type
+\ in every F.
 \ Of F's rows where c is true, d is true in each whose column k, of a slot
 \ keyed on k, of a `cols` entry keyed on k whose `guard`, if it has one, is
 \ true there, or of the `carries` of a slot whose value the row holds in F's
