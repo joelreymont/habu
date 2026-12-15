@@ -138,7 +138,7 @@ create PT-DRAIN-BUF PT-CHUNK allot
    PT-CAPTURE-HANG s" : HANG ( -- ) begin again ; HANG" PT-WRITE-SCRIPT
    PT-CAPTURE-ERR-LONG s" create E 97 c, 98 c, 99 c, 100 c, 101 c, 102 c, 2 E 6 >str write drop" PT-WRITE-SCRIPT
    PT-CAPTURE-FALSE s\" s\q \q 1 die" PT-WRITE-SCRIPT
-   PT-CAPTURE-EOF s" 111 emit 107 emit 1 close 2 close : HANG ( -- ) begin again ; HANG" PT-WRITE-SCRIPT ;
+   PT-CAPTURE-EOF s" create O 111 c, 107 c, 1 O 2 >str write drop 1 close 2 close : HANG ( -- ) begin again ; HANG" PT-WRITE-SCRIPT ;
 
 : PT-PREPARE ( -- )
    FS:CLEANUP-RESET
@@ -445,7 +445,9 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    T-ENDING-TIMEOUT LEN>N 0 T= LEN>N 0 T=
    PROCESS:CAPTURE-ENDING T-ENDING-TIMEOUT ;             \ derived getter agrees
 
-\ The deadline starts once stdout holds bytes: a host may start the child late.
+\ The child writes all its output, "ok", in one write, so stdout holds all of it
+\ once it holds a byte. The deadline starts only then, without a bound on the
+\ wait: a host may start or run the child late, and a missing write hangs here.
 : PT-EOF-START ( -- )
    PROC-ARGV-RESET
    PT-CAPTURE-EOF PROC-ARGV+
@@ -464,6 +466,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    PROCESS:CAPTURE-FINISH-RC PT-CAPTURE>N drop 2drop ;
 
 : TEST-CAPTURE-EARLY-EOF ( -- )
+   s" capture: a child that closes its output early ends at the deadline" T-LABEL
    [: PT-RUN-EARLY-EOF ;] E-PROC-TIMEOUT TTHROWSQ
    PROCESS:OUT-LEN @ 2 T= PT-OUT 2 >str s" ok" T$=
    PROCESS:PID @ PROCESS:NO-PID T=
