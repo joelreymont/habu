@@ -2,9 +2,18 @@
 \ COMP.
 \
 \ Implements the EMIT- operations src/habu/t0-emit.f states for every target;
-\ this file holds only arm64 encodings and register choices. FILL-SLOT stores
-\ its words into the EMIT- and src/habu/t0-label.f (LABEL) cells for
-\ CTARGET-ARCH:AARCH64.
+\ this file holds the arm64 encodings, register choices and the peephole.
+\ FILL-SLOT stores its words into the EMIT- and src/habu/t0-label.f (LABEL)
+\ cells for CTARGET-ARCH:AARCH64.
+\
+\ THE PEEPHOLE. The last words COPY, a run of SHIFT-LITs or ADD-RR emitted are
+\ described from PEEP-AT to the end of RAW while nothing follows them, and the
+\ next word that overwrites their result rewrites them: an operation on a copy
+\ reads the copy's source instead (SRC), the shifts of one register become one
+\ bitfield move (FIELD-OUT), a left shift under an add becomes the add's
+\ shifted operand, and a load into an add's sum takes the add's operands as
+\ base and index. A head or a landing, where a path that did not run the words
+\ joins, and a new unit forget them.
 \
 \ PLACE (src/habu/t0-place.f) places the units. LINKED adds the standard frame
 \ record to the frame, so a debugger or `perf --call-graph fp` follows the
@@ -89,10 +98,9 @@ C-GE CC-GE CC>N CONDS !
 C-LE CC-LE CC>N CONDS !
 C-GT CC-GT CC>N CONDS !
 
-\ The register form of each ALU operation, and the bitmask-immediate form of
-\ the logical ones, OP-AND first.
+\ The register form of each ALU operation but add, which ADD-RR emits, and the
+\ bitmask-immediate form of the logical ones, OP-AND first.
 5 TYPED-BUFFER ALU-RR [ n n n -- n ]
-' ENC-ADD OP-ADD ALU>N ALU-RR !
 ' ENC-SUB OP-SUB ALU>N ALU-RR !
 ' ENC-AND OP-AND ALU>N ALU-RR !
 ' ENC-ORR OP-OR ALU>N ALU-RR !
@@ -106,10 +114,6 @@ C-GT CC-GT CC>N CONDS !
 2 TYPED-BUFFER SH-RR [ n n n -- n ]
 ' ENC-LSLV SH-LEFT SHIFTER>N SH-RR !
 ' ENC-LSRV SH-RIGHT SHIFTER>N SH-RR !
-
-2 TYPED-BUFFER SH-RI [ n n n -- n ]
-' ENC-LSLI SH-LEFT SHIFTER>N SH-RI !
-' ENC-LSRI SH-RIGHT SHIFTER>N SH-RI !
 
 variable LINKED                       \ nonzero once this unit calls
 
@@ -245,8 +249,105 @@ variable LINKED                       \ nonzero once this unit calls
    ADR XREG-RBASE STACK-ABI:RETURN-BASE-CELL ENC-LDR W
    ADR ADR TMP 3 ENC-ADD-LSL W ;
 
+\ ---- the peephole ------------------------------------------------------------
+0 constant PK-NONE
+1 constant PK-MOV                     \ mov rd, rn
+2 constant PK-FIELD                   \ rd = bits lo .. lo+w-1 of rn placed at bit p
+3 constant PK-ADD                     \ add rd, rn, rm, lsl #p
+variable PEEP-KIND
+variable PEEP-AT
+variable PEEP-END
+variable PEEP-RD
+variable PEEP-RN
+variable PEEP-RM
+variable PEEP-LO
+variable PEEP-W
+variable PEEP-P
+
+: PEEP-OFF ( -- ) PK-NONE PEEP-KIND ! ;
+
+\ Whether the last words are a k description of register rd.
+: PEEP? ( n n -- bool ) {: k:n rd:n :}
+   PEEP-KIND @ k =  PEEP-RD @ rd = and  PEEP-END @ HERE-OFF = and ;
+
+\ The words from raw offset at to here described as kind k.
+: PEEP! ( n n n n n -- ) {: k:n at:n rd:n rn:n rm:n :}
+   k PEEP-KIND !  at PEEP-AT !  HERE-OFF PEEP-END !
+   rd PEEP-RD !  rn PEEP-RN !  rm PEEP-RM !  0 PEEP-P ! ;
+
+: UNDO ( -- ) RAW PEEP-AT @ VEC:RESIZE  PEEP-OFF ;
+
+\ The register an operation about to overwrite rd reads rd's value from: a
+\ copy's source, the copy then cut.
+: SRC ( n -- n ) {: rd:n :}
+   PK-MOV rd PEEP? 0= if rd exit then
+   PEEP-RN @  UNDO ;
+
+\ mov rd, rs, which SRC may cut.
+: COPY ( n n -- ) {: rd:n rs:n :}
+   HERE-OFF {: at:n :}
+   rd rs ENC-MOV W
+   PK-MOV at rd rs 0 PEEP! ;
+
+\ rd becomes bits lo .. lo+w-1 of rn at bit p (lo + w, p + w at most 64), or 0
+\ when w is not above 0; two words only when lo and p differ and neither is 0.
+: FIELD-OUT ( n n n n n -- ) {: rd:n rn:n lo:n w:n p:n :}
+   w 0 <= if rd XZR ENC-MOV W exit then
+   w 64 = if rd rn <> if rd rn ENC-MOV W then exit then
+   lo p = if rd rn  1 w lshift 1- p lshift >LIMM ENC-ANDI W exit then
+   lo 0 = if rd rn  64 p - 63 and  w 1- ENC-UBFM W exit then
+   p 0 = if rd rn lo  lo w + 1- ENC-UBFM W exit then
+   rd rn lo  lo w + 1- ENC-UBFM W
+   rd rd p ENC-LSLI W ;
+
+\ The field moved right by a: the bits that pass bit 0 leave it.
+: FIELD>> ( n -- ) {: a:n :}
+   PEEP-P @ a - {: p:n :}
+   p 0< if
+      PEEP-LO @ p - PEEP-LO !  PEEP-W @ p + PEEP-W !  0 PEEP-P ! exit
+   then
+   p PEEP-P ! ;
+
+\ The field moved left by b: the bits that pass bit 63 leave it.
+: FIELD<< ( n -- ) {: b:n :}
+   PEEP-P @ b + {: p:n :}
+   p PEEP-P !  PEEP-W @ 64 p - min PEEP-W ! ;
+
+\ rd becomes rn + rm; a lone left shift of rd just emitted, rm another
+\ register, becomes the add's shifted operand.
+: ADD-RR ( n n n -- ) {: rd:n rn:n rm:n :}
+   PK-FIELD rd PEEP?  rm rd <> and  PEEP-LO @ 0= and
+   PEEP-W @ 0 > and  PEEP-W @ PEEP-P @ + 64 = and if
+      PEEP-AT @ PEEP-RN @ PEEP-P @ {: at:n x:n k:n :}
+      UNDO
+      rd rm x k ENC-ADD-LSL W
+      PK-ADD at rd rm x PEEP!  k PEEP-P ! exit
+   then
+   HERE-OFF {: at:n :}
+   rd rn rm ENC-ADD W
+   PK-ADD at rd rn rm PEEP! ;
+
+\ Whether an n-byte load into rd may read the add that left rd: its shift,
+\ if any, scales the index by n.
+: INDEXED? ( n n -- bool ) {: rd:n n:n :}
+   PK-ADD rd PEEP? 0= if false exit then
+   PEEP-P @ 0=  n 1 > PEEP-P @ n POW2-EXP = and  or ;
+
+\ An n-byte load into rt at the add's base and index, the add cut.
+: LOAD-RR ( n n -- ) {: rt:n n:n :}
+   PEEP-RN @ PEEP-RM @ PEEP-P @ 0<> {: b:n x:n s:bool :}
+   UNDO
+   n 1 = if rt b x ENC-LDRB-RR W exit then
+   n 2 = if rt b x s ENC-LDRH-RR W exit then
+   n 4 = if rt b x s ENC-LDRW-RR W exit then
+   rt b x s ENC-LDR-RR W ;
+
+\ A head or a landing here.
+: JOIN-MARK ( -- LABEL:head ) PEEP-OFF PLACE:MARK ;
+: JOIN-RESOLVE ( LABEL:branch -- ) PEEP-OFF PLACE:RESOLVE ;
+
 \ ---- PLACE's hooks -----------------------------------------------------------
-: UNIT-RESET ( -- ) 0 LINKED ! ;
+: UNIT-RESET ( -- ) 0 LINKED !  PEEP-OFF ;
 
 : PROLOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
    LINKED @ if
@@ -393,9 +494,10 @@ variable LINKED                       \ nonzero once this unit calls
 
 : MOV ( vreg vreg -- )
    {: d:vreg s:vreg :}
-   d R+ s R+ MOVE-R ;
+   d FLOAT? s FLOAT? or if d R+ s R+ MOVE-R exit then
+   d REG s REG COPY ;
 
-: BASE ( vreg -- ) REG XREG-RBASE ENC-MOV W ;
+: BASE ( vreg -- ) REG XREG-RBASE COPY ;
 
 \ a goes through x16, or d0 for a float vreg.
 : EXCHANGE ( vreg vreg -- )
@@ -442,41 +544,63 @@ variable LINKED                       \ nonzero once this unit calls
 \ ---- arithmetic --------------------------------------------------------------
 : OP ( vreg vreg alu -- )
    {: d:vreg s:vreg o:alu :}
-   d REG d REG s REG o ALU>N ALU-RR @ execute W ;
+   d REG s REG {: rd:n rs:n :}
+   rd SRC {: rn:n :}
+   rs rd = if rn else rs then {: rm:n :}
+   o ALU>N OP-ADD ALU>N = if rd rn rm ADD-RR exit then
+   rd rn rm o ALU>N ALU-RR @ execute W ;
 
 : OP-LIT ( vreg n alu -- )
    {: d:vreg v:n o:alu :}
    d REG {: r:n :}  o ALU>N {: k:n :}
-   k OP-ADD ALU>N = if r r v ADD-IMM exit then
-   k OP-SUB ALU>N = if r r v negate ADD-IMM exit then
+   r SRC {: s:n :}
+   k OP-ADD ALU>N = if r s v ADD-IMM exit then
+   k OP-SUB ALU>N = if r s v negate ADD-IMM exit then
    v LIMM? if
-      r r v >LIMM  k OP-AND ALU>N - ALU-LOGI @ execute W exit
+      r s v >LIMM  k OP-AND ALU>N - ALU-LOGI @ execute W exit
    then
    v TMP LIT-R
-   r r TMP k ALU-RR @ execute W ;
+   r s TMP k ALU-RR @ execute W ;
 
 : ADD-LIT ( vreg vreg n -- )
    {: d:vreg a:vreg v:n :}
-   d REG a REG v ADD-IMM ;
+   d REG a REG {: rd:n ra:n :}
+   rd  ra rd = if rd SRC else ra then  v ADD-IMM ;
 
 \ The hardware masks a register count to six bits; SHIFT-LIT masks its own.
 : SHIFT ( vreg vreg shifter -- )
    {: d:vreg s:vreg o:shifter :}
-   d REG d REG s REG o SHIFTER>N SH-RR @ execute W ;
+   d REG s REG {: rd:n rs:n :}
+   rd SRC {: rn:n :}
+   rd rn  rs rd = if rn else rs then  o SHIFTER>N SH-RR @ execute W ;
 
+\ A run of shifts on rd is the field of its source they keep, which the run's
+\ words are rewritten to after each.
 : SHIFT-LIT ( vreg n shifter -- )
    {: d:vreg v:n o:shifter :}
-   d REG d REG v 63 and o SHIFTER>N SH-RI @ execute W ;
+   d REG {: rd:n :}
+   PK-FIELD rd PEEP? 0= if
+      rd SRC {: rn:n :}
+      PK-FIELD HERE-OFF rd rn 0 PEEP!  0 PEEP-LO !  64 PEEP-W !
+   then
+   v 63 and  o SHIFTER>N SH-LEFT SHIFTER>N = if FIELD<< else FIELD>> then
+   RAW PEEP-AT @ VEC:RESIZE
+   rd PEEP-RN @ PEEP-LO @ PEEP-W @ PEEP-P @ FIELD-OUT
+   HERE-OFF PEEP-END ! ;
 
 : MULX ( vreg vreg -- )
    {: d:vreg s:vreg :}
-   d REG d REG s REG ENC-MUL W ;
+   d REG s REG {: rd:n rs:n :}
+   rd SRC {: rn:n :}
+   rd rn  rs rd = if rn else rs then  ENC-MUL W ;
 
 \ arm64 multiplies registers only.
 : MUL-LIT ( vreg n -- )
    {: d:vreg v:n :}
+   d REG {: rd:n :}
+   rd SRC {: rn:n :}
    v TMP LIT-R
-   d REG d REG TMP ENC-MUL W ;
+   rd rn TMP ENC-MUL W ;
 
 \ rd becomes rn, plus 2^k - 1 when rn is negative, so that dropping its low k
 \ bits rounds toward zero; k is 1 to 62.
@@ -518,10 +642,10 @@ variable LINKED                       \ nonzero once this unit calls
    ADR r TMP ENC-SDIV W
    r ADR TMP r ENC-MSUB W ;
 
-: NEG ( vreg -- ) REG dup ENC-NEG W ;
-: NOT ( vreg -- ) REG dup ENC-MVN W ;
-: CLZ ( vreg -- ) REG dup ENC-CLZ W ;
-: CTZ ( vreg -- ) REG {: r:n :}  r r ENC-RBIT W  r r ENC-CLZ W ;
+: NEG ( vreg -- ) REG dup SRC ENC-NEG W ;
+: NOT ( vreg -- ) REG dup SRC ENC-MVN W ;
+: CLZ ( vreg -- ) REG dup SRC ENC-CLZ W ;
+: CTZ ( vreg -- ) REG {: r:n :}  r r SRC ENC-RBIT W  r r ENC-CLZ W ;
 
 \ csel keeps d where the compare's condition holds.
 : MINMAX ( vreg vreg cc -- ) {: d:vreg s:vreg c:cc :}
@@ -604,14 +728,19 @@ variable LINKED                       \ nonzero once this unit calls
 : DISP? ( n width -- bool ) WIDTH>N {: off:n w:n :}
    off 0 >=  off w 1- and 0= and  off w IMM12-LIM * < and ;
 
+\ A load into the register that holds its address reads that register's
+\ value where the peephole holds it: an add's base and index, a copy's source.
 : LOAD ( vreg vreg n width -- )
    {: d:vreg a:vreg off:n w:width :}
    w WIDTH>N {: n:n :}
-   n 1 = if d REG a REG off ENC-LDRB W exit then
-   n 2 = if d REG a REG off ENC-LDRH W exit then
-   n 4 = if d REG a REG off ENC-LDRW W exit then
-   d FLOAT? if d DREG a REG off ENC-LDRD W exit then
-   d REG a REG off ENC-LDR W ;
+   n 8 = d FLOAT? and if d DREG a REG off ENC-LDRD W exit then
+   d REG a REG {: rt:n ra:n :}
+   rt ra = off 0= and if rt n INDEXED? if rt n LOAD-RR exit then then
+   rt ra = if ra SRC else ra then {: rb:n :}
+   n 1 = if rt rb off ENC-LDRB W exit then
+   n 2 = if rt rb off ENC-LDRH W exit then
+   n 4 = if rt rb off ENC-LDRW W exit then
+   rt rb off ENC-LDR W ;
 
 : STORE ( vreg vreg n width -- )
    {: s:vreg a:vreg off:n w:width :}
@@ -768,7 +897,7 @@ variable LINKED                       \ nonzero once this unit calls
    ADR ADR STACK-ABI:LOOP-FRAME-BYTES ENC-SUBI W
    LTOP! ;
 
-: LOOP-I ( vreg -- ) REG IDX ENC-MOV W ;
+: LOOP-I ( vreg -- ) REG IDX COPY ;
 
 \ The step is x25's, so this target leaves the free vreg alone.
 : LOOP-NEXT ( vreg LABEL:head -- )
@@ -897,7 +1026,7 @@ variable LINKED                       \ nonzero once this unit calls
    ['] LABEL:LOOP-STEP k EMIT-LOOP-STEP-XT !
    ['] LABEL:LOOP-CLOSE k EMIT-LOOP-CLOSE-XT !
    ['] IMM? k EMIT-IMM?-XT !
-   ['] PLACE:MARK k LABEL:MARK-XT !
+   ['] JOIN-MARK k LABEL:MARK-XT !
    ['] FWD-JUMP k LABEL:FWD-JUMP-XT !
    ['] FWD-ZERO k LABEL:FWD-ZERO-XT !
    ['] FWD-NE k LABEL:FWD-NE-XT !
@@ -907,7 +1036,7 @@ variable LINKED                       \ nonzero once this unit calls
    ['] BACK-JUMP k LABEL:BACK-JUMP-XT !
    ['] BACK-ZERO k LABEL:BACK-ZERO-XT !
    ['] BACK-CC k LABEL:BACK-CC-XT !
-   ['] PLACE:RESOLVE k LABEL:RESOLVE-XT !
+   ['] JOIN-RESOLVE k LABEL:RESOLVE-XT !
    ['] ENTRY-EQ k LABEL:ENTRY-EQ-XT !
    ['] LOOP-NEXT k LABEL:LOOP-NEXT-XT !
    ['] LOOP-STEP k LABEL:LOOP-STEP-XT !

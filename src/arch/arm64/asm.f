@@ -274,15 +274,17 @@ public
 
 : ENC-SUBI-LSL12 ( n n n -- n ) XRDI ?IMM12 $D1400000 RRI ;
 
+\ Operands: rd rn immr imms. With imms at least immr, bits immr .. imms of rn go
+\ to bit 0 (UBFX); below it, bits 0 .. imms go to bit 64 - immr (UBFIZ).
+: ENC-UBFM ( n n n n -- n )
+   ?SHIFT swap ?SHIFT swap 2swap XR2 2swap {: rd:n rn:n immr:n imms:n :}
+   $D3400000 rd or  rn 5 lshift or  immr 16 lshift or  imms 10 lshift or MSK ;
+
 \ LSL and LSR immediate are UBFM aliases.
 : ENC-LSLI ( n n n -- n )
-   XRDI ?SHIFT {: rd:n rn:n sh:n :}
-   $D3400000 rd or  rn 5 lshift or
-   $40 sh - $3F and 16 lshift or  $3F sh - 10 lshift or MSK ;
+   ?SHIFT {: sh:n :} 64 sh - 63 and 63 sh - ENC-UBFM ;
 
-: ENC-LSRI ( n n n -- n )
-   XRDI ?SHIFT {: rd:n rn:n sh:n :}
-   $D340FC00 rd or  rn 5 lshift or  sh 16 lshift or MSK ;
+: ENC-LSRI ( n n n -- n ) 63 ENC-UBFM ;
 
 \ CMP is SUBS into xzr.
 : ENC-CMP ( n n -- n )
@@ -349,6 +351,19 @@ public
 : ENC-LDRW ( n n n -- n ) XRDI 4 SCALE/ ?IMM12 $B9400000 RRI ;
 
 : ENC-STRW ( n n n -- n ) XRDI 4 SCALE/ ?IMM12 $B9000000 RRI ;
+
+\ Register offsets, operands rt rn rm s: rt at rn + rm, rm shifted left by the
+\ log2 of the access's width when s (S, bit 12); a byte's is never shifted.
+: ENC-LDR-RR ( n n n bool -- n )
+   {: s:bool :} XR3 $F8606800 RRR  s if $1000 or then ;
+
+: ENC-LDRW-RR ( n n n bool -- n )
+   {: s:bool :} XR3 $B8606800 RRR  s if $1000 or then ;
+
+: ENC-LDRH-RR ( n n n bool -- n )
+   {: s:bool :} XR3 $78606800 RRR  s if $1000 or then ;
+
+: ENC-LDRB-RR ( n n n -- n ) XR3 $38606800 RRR ;
 
 \ The D-file forms differ in bit 26 (V), the SIMD&FP file. DDI 0487 C6.2.
 : ENC-LDRD ( n n n -- n ) DRXN 8 SCALE/ ?IMM12 $FD400000 RRI ;

@@ -17,6 +17,8 @@ require src/lib/vector.f
 require src/lib/property.f
 require src/lib/string.f
 require src/habu/prim-ref.f
+require src/lib/le.f
+require src/lib/test/assert.f
 
 package T0-SPELLING
 public
@@ -203,5 +205,122 @@ public
    0 GOT-CELL !
    [: TEXT VEC:BYTES evaluate-closed ;] catch {: code:n :}
    GOT-CELL @ code ;
+
+\ ---- chains --------------------------------------------------------------------
+\ CHAINS. Two literal shifts `x a op1 b op2 x +`, a literal shift under an add,
+\ `x k lshift y +` and `y x k lshift +`, for every amount of AMOUNTS, answer as
+\ the same words with their amounts in locals, on each of XS; x is read again,
+\ so its first read is a copy. An access `p i <scale> + <fetch>`, and
+\ `i <scale> p +`, of each width answers as the one with its scale in a local.
+
+private
+
+10 constant NAMOUNTS
+NAMOUNTS TYPED-BUFFER AMOUNTS n
+0 0 AMOUNTS !  1 1 AMOUNTS !  3 2 AMOUNTS !  8 3 AMOUNTS !  31 4 AMOUNTS !
+32 5 AMOUNTS !  60 6 AMOUNTS !  63 7 AMOUNTS !  64 8 AMOUNTS !  70 9 AMOUNTS !
+
+6 constant NXS
+NXS TYPED-BUFFER XS n
+0 0 XS !  -1 1 XS !  1 2 XS !  MIN-N 3 XS !  MAX-N 4 XS !
+$123456789ABCDEF0 5 XS !
+
+$1111 constant ADDEND
+
+NXS TYPED-BUFFER GOTS n
+variable NGOT
+
+: CHAIN-LL ( n n n -- n ) {: x:n a:n b:n :} x a lshift b lshift x + ;
+: CHAIN-LR ( n n n -- n ) {: x:n a:n b:n :} x a lshift b rshift x + ;
+: CHAIN-RL ( n n n -- n ) {: x:n a:n b:n :} x a rshift b lshift x + ;
+: CHAIN-RR ( n n n -- n ) {: x:n a:n b:n :} x a rshift b rshift x + ;
+: UNDER-ADD ( n n n -- n ) {: x:n k:n y:n :} x k lshift y + ;
+: OVER-ADD ( n n n -- n ) {: x:n k:n y:n :} y x k lshift + ;
+
+\ Chain o, two bits: op1 is rshift when bit 1 is set, op2 when bit 0 is.
+: CHAIN-REF ( n n n n -- n ) {: x:n a:n b:n o:n :}
+   o 0 = if x a b CHAIN-LL exit then
+   o 1 = if x a b CHAIN-LR exit then
+   o 2 = if x a b CHAIN-RL exit then
+   x a b CHAIN-RR ;
+
+: SHIFT$ ( bool -- str ) if s" rshift" else s" lshift" then ;
+
+: T+ ( str -- ) TEXT VEC:APPEND ;
+: N+ ( n -- ) s"  " T+  FMT:INT$ T+ ;
+: NAME+ ( -- ) s"  T0-SPELLING-" T+  NAMES @ FMT:INT$ T+ ;
+
+\ The definition TEXT holds, then a call on each of XS (and ADDEND when two),
+\ each answer kept in GOTS.
+: CALLS ( bool -- ) {: two:bool :}
+   NXS 0 ?do
+      i XS @ N+  two if ADDEND N+ then  NAME+  s"  T0-SPELLING:GOT+" T+
+   loop
+   0 NGOT !
+   TEXT VEC:BYTES evaluate-closed ;
+
+: CHAIN ( n n n -- ) {: a:n b:n o:n :}
+   NAMES @ 1+ NAMES !  TEXT 0 VEC:RESIZE
+   s" :" T+ NAME+  s"  ( n -- n ) {: x:n :} x" T+
+   a N+  s"  " T+ o 2 and 0<> SHIFT$ T+
+   b N+  s"  " T+ o 1 and 0<> SHIFT$ T+  s"  x + ;" T+
+   false CALLS
+   NXS 0 ?do i GOTS @  i XS @ a b o CHAIN-REF T= loop ;
+
+: UNDER ( n bool -- ) {: k:n flip:bool :}
+   NAMES @ 1+ NAMES !  TEXT 0 VEC:RESIZE
+   s" :" T+ NAME+  s"  ( n n -- n ) {: x:n y:n :}" T+
+   flip if s"  y x" T+ k N+ s"  lshift + ;" T+
+   else s"  x" T+ k N+ s"  lshift y + ;" T+ then
+   true CALLS
+   NXS 0 ?do
+      i GOTS @  i XS @ k ADDEND  flip if OVER-ADD else UNDER-ADD then  T=
+   loop ;
+
+: CHAINS-OF ( n -- ) {: o:n :}
+   NAMOUNTS 0 ?do NAMOUNTS 0 ?do  j AMOUNTS @ i AMOUNTS @ o CHAIN  loop loop ;
+
+create CHAIN-BUF 72 allot
+
+: F1 ( ^u8 n -- n ) {: p:^u8 i:n :} p i + c@ ;
+: F1R ( ^u8 n -- n ) {: p:^u8 i:n :} i p + c@ ;
+: F2 ( ^u8 n -- n ) {: p:^u8 i:n :} p i 2 * + LE:U16@ ;
+: F2R ( ^u8 n -- n ) {: p:^u8 i:n :} i 2 * p + LE:U16@ ;
+: F4 ( ^u8 n -- n ) {: p:^u8 i:n :} p i 4 * + LE:U32@ ;
+: F4R ( ^u8 n -- n ) {: p:^u8 i:n :} i 4 * p + LE:U32@ ;
+: F8 ( ^u8 n -- n ) {: p:^u8 i:n :} p i cells + CELL-VIEW @ ;
+: F8R ( ^u8 n -- n ) {: p:^u8 i:n :} i cells p + CELL-VIEW @ ;
+
+\ The w-byte access at p + i * 2^k.
+: FETCH-REF ( ^u8 n n n -- n ) {: p:^u8 i:n k:n w:n :}
+   w 1 = if p i k lshift + c@ exit then
+   w 2 = if p i k lshift + LE:U16@ exit then
+   w 4 = if p i k lshift + LE:U32@ exit then
+   p i k lshift + CELL-VIEW @ ;
+
+: FETCHES ( -- )
+   72 0 ?do i 37 * 5 + >U8 CHAIN-BUF i + c! loop
+   8 0 ?do
+      CHAIN-BUF i F1  CHAIN-BUF i 0 1 FETCH-REF T=
+      CHAIN-BUF i F1R  CHAIN-BUF i 0 1 FETCH-REF T=
+      CHAIN-BUF i F2  CHAIN-BUF i 1 2 FETCH-REF T=
+      CHAIN-BUF i F2R  CHAIN-BUF i 1 2 FETCH-REF T=
+      CHAIN-BUF i F4  CHAIN-BUF i 2 4 FETCH-REF T=
+      CHAIN-BUF i F4R  CHAIN-BUF i 2 4 FETCH-REF T=
+      CHAIN-BUF i F8  CHAIN-BUF i 3 8 FETCH-REF T=
+      CHAIN-BUF i F8R  CHAIN-BUF i 3 8 FETCH-REF T=
+   loop ;
+
+public
+
+: GOT+ ( n -- ) NGOT @ GOTS !  NGOT @ 1+ NGOT ! ;
+
+: CHAINS ( -- )
+   s" tier 0's literal shift chains answer as their amounts in locals" T-LABEL
+   4 0 ?do i CHAINS-OF loop
+   s" tier 0's literal shift under an add answers as its amount in a local" T-LABEL
+   NAMOUNTS 0 ?do i AMOUNTS @ false UNDER  i AMOUNTS @ true UNDER loop
+   s" tier 0's scaled accesses answer as their scale in a local" T-LABEL
+   FETCHES ;
 
 ;package

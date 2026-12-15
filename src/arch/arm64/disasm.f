@@ -40,7 +40,7 @@ variable DTB-N
 48 constant K-FCSEL   49 constant K-DX      50 constant K-XD      51 constant K-VLP
 52 constant K-VL      53 constant K-VMOV    54 constant K-V3B     55 constant K-V3
 56 constant K-V2B     57 constant K-SHAH    58 constant K-V3S     59 constant K-V2S
-60 constant K-DDDD     61 constant K-RR
+60 constant K-DDDD     61 constant K-RR      62 constant K-LDRR
 
 
 \ Data-processing rows decode the 64-bit forms only. A K-SYS row's name is the
@@ -119,6 +119,9 @@ variable DTB-N
    $FFC00000 $79000000 K-LDU s" strh" ROW,
    $BBC00000 $B9400000 K-LDU s" ldr" ROW,
    $BBC00000 $B9000000 K-LDU s" str" ROW,
+   $FFE0EC00 $38606800 K-LDRR s" ldrb" ROW,
+   $FFE0EC00 $78606800 K-LDRR s" ldrh" ROW,
+   $BFE0EC00 $B8606800 K-LDRR s" ldr" ROW,
    $BBE00C00 $B8400000 K-LD9 s" ldur" ROW,
    $BBE00C00 $B8000000 K-LD9 s" stur" ROW,
    $BBE00C00 $B8400C00 K-PRE s" ldr" ROW,
@@ -398,6 +401,13 @@ create CHB 4 allot
    {: rn off :}
    91 EMITC rn .XSP off 0<> IF CM off #D THEN 93 EMITC ;
 
+\ A register offset with option lsl: the index shifted by the access's log2
+\ width when S, bit 12, is set.
+: .MEMR ( n -- )
+   {: w :}
+   91 EMITC w FRN .XSP CM w FRM .X
+   w 12 rshift 1 and 0<> IF s" , lsl #" type w FSIZE FMT:.INT THEN 93 EMITC ;
+
 
 : .PRE ( n n -- )
    {: rn off :}
@@ -526,6 +536,7 @@ create CHB 4 allot
    {: w kind :}
    kind K-LDU = IF w w FRD .RT CM w FRN w FI12 w FSIZE lshift .MEM EXIT THEN
    kind K-LD9 = IF w w FRD .RT CM w FRN w FI9 .MEM EXIT THEN
+   kind K-LDRR = IF w w FRD .RT CM w .MEMR EXIT THEN
    kind K-PRE = IF w w FRD .RT CM w FRN w FI9 .PRE EXIT THEN
    kind K-POST = IF w w FRD .RT CM w FRN w FI9 .POST EXIT THEN
    kind K-PAIR = IF w FRD .X CM w FRA .X CM w FRN w FI7 .MEM EXIT THEN

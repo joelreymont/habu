@@ -684,6 +684,7 @@ s" test/prim-float-cases.f" included
 
 REF-RESOLVES
 SPELLINGS
+T0-SPELLING:CHAINS
 REPORT
 T-REPORT
 
