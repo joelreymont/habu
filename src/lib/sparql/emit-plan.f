@@ -211,7 +211,7 @@ STRUCTURE condition DERIVE addr
    FIELD sql ^rel  FIELD digest n  FIELD term bool
    \ Whether it is a probe, else a subplan test, where row is not 0.
    FIELD probe bool
-   \ Whether the screen records its reads are marked on (SCREEN-READ).
+   \ Whether each variable it reads names its union record or a kept table.
    FIELD exact bool
    \ K of the one FROM item `tK` a probe or subplan test reads alone, else 0.
    FIELD row u32
@@ -498,9 +498,8 @@ STRUCTURE item DERIVE addr
 \ A screen record is open, then filled or dropped, never changed after.
 ENUM fate DERIVE eq open filled dropped ;ENUM
 
-\ How far a clause's SubPlan conditions reach the open screen records:
-\ none, those an exact condition reads, those a pulled-up term-keyed semi
-\ join probes, every one.
+\ What a clause's SubPlan conditions reach of the open screen records: none,
+\ those an exact one reads, those a pulled-up semi join probes, or all.
 ENUM reach DERIVE eq none read probed every ;ENUM
 
 \ A union's screen place: lasting rels linked in its text, empty until
@@ -520,7 +519,7 @@ STRUCTURE screen DERIVE addr
    FIELD meets bool
    \ Whether an exact condition holding a SubPlan reads its union.
    FIELD read bool
-   \ Whether a term-keyed semi join pulled up past it probes its union per row.
+   \ Whether a term-keyed semi join pulled up beside its union probes it per row.
    FIELD probed bool
    FIELD traced bool  \ whether its union's columns name it
 ;STRUCTURE

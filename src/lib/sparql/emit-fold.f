@@ -1140,9 +1140,8 @@ private
       some OF {: where:^ :} plan on where ABSORB ENDOF
    ;MATCH seen ;
 
-\ Writes the ON of r's LEFT JOIN to from, its clause made in al; where
-\ there is a guard, the ON also tests that its value is bound. The ON
-\ settles the screen records its item's group opened by its reach.
+\ Writes the ON of r's LEFT JOIN to from, made in al, testing a guard's value
+\ bound; by its reach it settles the records its item's group opened.
 : +ON ( ^plan ^item ^VEC:vector<binding> ^relation ^rel ^ALLOC:allocator
       nullable<binding> -- )
    {: plan it:^ cols:^ r:^ from:^ al:^ guard:nullable<binding> :}
@@ -1572,13 +1571,11 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    plan AL [type] layer ALLOC:NEW {: l:^ :}
    bs l LAYER-BINDINGS ! plan PLAN-OUTER @ l LAYER-UNDER ! l NULLABLE:SOME ;
 
-\ The plan's screened, unmet, term-met and probed flags, which a body planned
-\ apart sets for itself.
+\ The flags a body planned apart sets for itself, saved around it.
 STRUCTURE body-flags
    FIELD screened bool FIELD unmet bool FIELD term-met bool FIELD probed bool
 ;STRUCTURE
 
-\ Saves the plan's body flags and clears them for a body planned apart.
 : BODY-ENTER ( ^plan -- body-flags )
    {: plan :}
    plan PLAN-SCREENED @ plan PLAN-UNMET @ plan PLAN-TERM-MET @
@@ -5405,10 +5402,8 @@ STRUCTURE scope-walk DERIVE addr
    plan PLAN-FACTS @ NULLABLE:SOME? 0= if plan EXISTS-FACTS then
    plan call FACT-BITS ;
 
-\ EDGE-SEMI where PostgreSQL surely pulls up the call's EXISTS written whole,
-\ conjunct if it is a whole WHERE conjunct, not negated, row if it reads the
-\ enclosing row; else EDGE-EXISTS, as where +EXISTS-CALL fences it past a full
-\ level.
+\ EDGE-SEMI where PostgreSQL surely pulls up the call's EXISTS, a whole WHERE
+\ conjunct, unnegated; a row reader on a full level is fenced; else EDGE-EXISTS.
 : JOINED-EXISTS? ( ^plan n bool bool -- edge )
    {: plan call:n conjunct:bool row:bool :}
    plan TREE {: state :}

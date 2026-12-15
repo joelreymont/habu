@@ -2252,11 +2252,8 @@ private
    nsp s" WITH t0 AS (SELECT 1) " STR:COUNT-SUB 4 T=
    nsp s" OFFSET 0) AS t" STR:COUNT-SUB 0 T= ;
 
-\ A kept EXISTS body whose inner EXISTS meets it by built terms screens its
-\ union; one met by native columns, or a pulled-up body, leaves it bare.
-\ A MINUS body's screens leave its parent EXISTS fenced. A body fenced past a
-\ full level is kept, so its union is screened too.
-\ A semi parent under a gate CASE, or pulled up into one, screens each piece.
+\ An inner EXISTS met by built terms, not native columns, screens its union once
+\ its parent is kept, fenced or under a gate CASE; a MINUS body leaves the fence.
 : TEST-EXISTS-TERM-MET ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
@@ -2305,8 +2302,7 @@ private
    gp s" AS t3) AS t3" STR:COUNT-SUB 0 T= ;
 
 \ A gated maybe binding under a kept EXISTS: each gate's equality stays in its
-\ branch; its unions are screened only where a nested test reads them: the
-\ inner test reads ?o1 alone, so the OPTIONAL's union of ?m stays bare.
+\ branch; a nested test reading ?o1 alone screens ?o1's union, not ?m's.
 : TEST-EXISTS-KEPT-GATED ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    s" exists kept gated" T-LABEL
@@ -2491,7 +2487,7 @@ private
    text s" AS t6) AS t6" STR:COUNT-SUB 1 T=
    text s" AS t7) AS t7" STR:COUNT-SUB 1 T= ;
 
-\ A SubPlan condition whose reads cannot be told keeps TEST-SCREEN-READS's t11.
+\ A SubPlan condition whose reads cannot be told screens every union in reach.
 : TEST-SCREEN-UNTOLD ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}

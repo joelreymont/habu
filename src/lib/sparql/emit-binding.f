@@ -1958,7 +1958,6 @@ ENUM meet-case
    k 2 + dup 65535 > if drop 0 then >U16 b BINDING-SCREEN !
    true plan PLAN-SCREENS @ k VEC:AT SCREEN-TRACED ! ;
 
-\ Each binding of bs reads a column of union record k.
 : RECORD-COLUMNS ( ^plan ^VEC:vector<binding> n -- )
    {: plan bs:^ k:n :}
    bs VEC:COUNT 0 ?do plan bs i VEC:AT k RECORD-COLUMN loop ;
@@ -2021,9 +2020,8 @@ ENUM meet-case
       ;MATCH if true unloop exit then
    loop false ;
 
-\ Of the open records first to before last, drops each a screened one holds
-\ and fills each the reach takes: every one, each SCREEN-PROBED marks, or
-\ each SCREEN-READ marks or none of whose columns is traced.
+\ Of the open records first to before last, drops each a screened one holds and
+\ fills those the reach takes; read takes too each whose columns nothing traced.
 : FILL-OPEN ( ^plan n n reach -- )
    {: plan first:n last:n r:reach :}
    r REACH-NONE REACH-EQ if exit then
@@ -2078,10 +2076,8 @@ ENUM meet-case
    plan plan PLAN-FROM-SCREEN @ plan PLAN-SCREENS @ VEC:COUNT
    r RELATION-WHERE @ SUBPLAN-REACH SETTLE ;
 
-\ Opens a union's subquery with a head slot of record at, -1 opening one,
-\ which takes the WITH that screens the union once the record is filled;
-\ meets: the union meets the row, ORed into the record's. Answers the
-\ record.
+\ Opens a union's subquery at a head slot of record at, -1 opening one, that
+\ takes the WITH once filled; meets ORs into the record's. Answers the record.
 : +SCREEN ( ^plan ^rel n bool -- n )
    {: plan r:^ at:n meets:bool :}
    at 0< if plan OPEN-SCREEN else at then {: k:n :}
@@ -2090,11 +2086,8 @@ ENUM meet-case
    s SCREEN-MEETS @ meets or s SCREEN-MEETS !
    plan k s" WITH t0 AS (SELECT 1) " s" " SCREEN-TEXTS k ;
 
-\ Appends under the alias item's rows that strict holds of and that meet the
-\ gates; the last branch reads last: item's rows the enclosing query keeps,
-\ which a copy cut on a gate's `left IS NULL` keeps where left is the item's
-\ own column: those rows meet every outer value. meets: the item meets the row.
-\ Answers the union's record.
+\ Appends under alias item's rows strict holds of that meet the gates, and last:
+\ the kept rows, which meet every outer value. Answers the union's record.
 : +GATED ( ^plan ^rel ^rel ^rel str ^clause ^VEC:vector<gate> bool -- n )
    {: plan out:^ item:^ last:^ alias:str strict:^ gates:^ meets:bool :}
    out s" (" +SQL plan out -1 meets +SCREEN {: k:n :}

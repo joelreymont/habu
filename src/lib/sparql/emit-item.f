@@ -211,9 +211,8 @@ STRUCTURE leaf DERIVE addr
       plan JOINS-MORE? if plan r grouped MATERIALIZED then
    then was plan PLAN-FILTERING ! ;
 
-\ The group with its FILTERs on all its bindings, settling the screen
-\ records its compile opened by the reach of its WHERE. An empty group
-\ compiles no FILTER: its SQL holds none.
+\ The group with its FILTERs on all its bindings, settling by its WHERE's reach
+\ the records it opened; an empty group compiles no FILTER.
 : CLOSED ( ^plan n nullable<VEC:vector<item>> -- ^relation )
    {: plan group:n given :}
    plan PLAN-SCREENS @ VEC:COUNT {: first:n :}

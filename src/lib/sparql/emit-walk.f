@@ -534,9 +534,8 @@ private
    plan PLAN-LEAVES @ {: leaves:^ :} ts plan PLAN-LEAVES !
    plan alias cols RELABEL leaves plan PLAN-LEAVES ! ;
 
-\ r becomes table t, its solutions of columns cols, whose rels held holds;
-\ answers the region holding r's columns. Where kept, PostgreSQL keeps t
-\ whole, so its columns read no union inside it.
+\ r becomes table t of cols, whose rels held holds; answers the region of r's
+\ columns. Kept, t stays whole to PostgreSQL: its columns read no union.
 : RETABLED ( ^plan ^rel ^VEC:vector<binding> ^relation ^region bool -- ^region )
    {: plan t:^ cols:^ r:^ held:^ kept:bool :}
    plan OWN-REGION {: next:^ :}
@@ -1577,9 +1576,8 @@ STRUCTURE term-list DERIVE addr
    v s" SELECT " +SQL v list +REL v s"  FROM " +SQL v t +CTE-NAME
    plan v cond +WHERE cols ;
 
-\ r in parentheses and its union's record, else -1; where union, r is a union
-\ with no WITH, opened by +SCREEN as meeting no row: a walk's answer meets
-\ the row only once it is joined.
+\ r in parentheses and, where union, its record opened meeting no row, else -1:
+\ a walk's answer meets the row only once it is joined.
 : PARENS ( ^plan ^rel bool -- ^rel n )
    {: plan r:^ union:bool :}
    plan TEXTS s" (" TEXT-REL {: out:^ :}

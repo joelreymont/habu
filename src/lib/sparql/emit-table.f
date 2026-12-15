@@ -1101,11 +1101,8 @@ STRUCTURE chain DERIVE addr
    {: plan t:^ from:^ :}
    plan NEXT-ALIAS {: alias:str :} t from alias +AS-OF alias ;
 
-\ b binds column c of the derived table under alias, or its parts; its
-\ term and each part copy what c copies, set after the term is made from
-\ the parts so it counts them once, and carries c's SubPlan mark and union
-\ record; b may be c, which takes nothing. Where own, b owns its spread,
-\ which becomes its columns in place.
+\ b binds column c of the table under alias, or its parts, set after the term so
+\ it counts c's copies once; it keeps c's SubPlan mark and record. own: in place.
 : COLUMN-FROM ( ^plan ^binding str ^binding bool -- )
    {: plan b:^ alias:str c:^ own:bool :}
    c BINDING-VAR @ {: var:n :}
@@ -1597,10 +1594,8 @@ STRUCTURE chain DERIVE addr
 : PUSHED-BINDS? ( ^plan ^VEC:vector<binding> -- bool )
    {: plan cols:^ :} plan plan PLAN-PUSHED @ cols LAYER-BINDS? ;
 
-\ t between the slots of record at, -1 opening one, which take a subquery
-\ under alias whose WITH keeps PostgreSQL from pulling t up once the record
-\ is filled, at once where now; meets: t meets the row, ORed into the
-\ record's. Answers the subquery and the record.
+\ t under alias between the slots of record at, -1 opening one, its WITH written
+\ at once where now; meets ORs into the record's. Answers it and the record.
 : SCREENED ( ^plan ^rel str n bool bool -- ^rel n )
    {: plan t:^ alias:str at:n meets:bool now:bool :}
    at 0< if plan OPEN-SCREEN else at then {: k:n :}

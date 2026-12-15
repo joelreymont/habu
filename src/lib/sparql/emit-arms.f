@@ -525,10 +525,8 @@ ENUM last-union
       plan plan WORK-AL INDEXES bs k VEC:AT cte c shared JOINED-BRANCH
    else plan bs lead k cte c shared cols GROUP-ARM then ;
 
-\ The arms' UNION ALL as a derived table, a group's ARM built, written and cut
-\ at a time: each arm the CTE's width SQL columns under its alias, then cols;
-\ screen: the union's record, else -1. Answers the table and its union's
-\ record, -1 for one group.
+\ The UNION ALL of the arms, each written and cut in turn: the CTE's width columns
+\ then cols. Answers it and its record: screen, -1 opening one; -1 for one group.
 : ARMS-TABLE ( ^plan ^VEC:vector<relation> ^VEC:vector<n> ^cte n
       ^VEC:vector<binding> ^VEC:vector<binding> n -- ^rel n )
    {: plan bs:^ lead:^ cte:^ width:n shared:^ cols:^ screen:n :}
@@ -908,10 +906,8 @@ ENUM last-union
    rec -1 > if plan bound rec RECORD-COLUMNS then
    from plan NEW-CLAUSE bound r INIT-RELATION 1 r +TABLES ;
 
-\ Adds to arms the ARMS-TABLE of the union's branches bs, of record screen,
-\ over the CTE of width SQL columns under an alias, its WHERE the OPTIONAL's
-\ FILTERs, and to nums its rn. By that WHERE's reach it settles the record
-\ ARMS-TABLE opens, whose screen holds every arm, else the item's.
+\ Adds to arms the ARMS-TABLE of bs over cte, its WHERE the OPTIONAL's FILTERs,
+\ and to nums its rn; that WHERE's reach settles the union's records.
 : +GROUPED-ARMS ( ^plan ^item ^VEC:vector<binding> ^relation
       ^VEC:vector<relation> ^cte n ^VEC:vector<relation> ^VEC:vector<str> n
       -- )
@@ -967,8 +963,7 @@ ENUM last-union
    now ;
 
 \ LeftJoin of a union, its arms grouped as a joined union's, else one per
-\ branch, a branch's WHERE settling the item's screen records by its reach;
-\ each joins CTE all of r, whose join a branch's own CTE would lose.
+\ branch, each joining CTE all of r, whose join a branch's own CTE would lose.
 : BY-BRANCH ( ^plan ^item ^VEC:vector<binding> ^relation -- )
    {: plan it:^ own:^ r:^ :}
    plan r plan GROUP-FILTERS +EARLY-FILTERS  plan r SETTLE-WHERE
