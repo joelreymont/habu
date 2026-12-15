@@ -6549,13 +6549,15 @@ variable FAILSET   \ a failure is pinned
 : LEFT-BIND ( n -- )
    T-RES dup ISVAR IF PAY NS-LEFT NSCOPE-RAISE-TO ELSE drop DW-QUOT LEFT-CALL! THEN ;
 
-\ Hold is the layout whose field holds term, 0 for none. A rejection names the
-\ term's own member that may be linear, else hold's field.
-: TV-HOLD! ( n n n -- )
+\ Whether var id may take term: the walks every bind of id runs, its scope state's,
+\ its linear spread and the held identities, raise their marks on term or fail the
+\ unify and answer false. Hold is the layout whose field holds term, 0 for none. A
+\ rejection names the term's own member that may be linear, else hold's field.
+: TV-JUDGE ( n n n -- bool )
    {: term:n id:n hold:n :}
    id NSCOPE-OF NS-LEFT = IF term LEFT-BIND ELSE
       id NSCOPE@ IF term  id NSCOPE-OF  NO-SCOPE? 0= IF
-         STORE-HIT SCOPE-HIT UREC! term id MK-VAR U-FAIL EXIT
+         STORE-HIT SCOPE-HIT UREC! term id MK-VAR U-FAIL RES-FALSE EXIT
       THEN THEN
    THEN
    id NLINEAR-WHY {: why:n :}
@@ -6563,7 +6565,7 @@ variable FAILSET   \ a failure is pinned
    \ A taint rejects a term holding a linear value now; an atom or a width passes,
    \ and the spread above keeps the term's variables from turning linear later.
    why 0 <>  why MD-STORED-LINEAR <>  and IF
-      term LIN-TYPE-COUNT 0 > IF why term id CELL-HIT!  term id MK-VAR U-FAIL EXIT THEN
+      term LIN-TYPE-COUNT 0 > IF why term id CELL-HIT!  term id MK-VAR U-FAIL RES-FALSE EXIT THEN
    THEN
    why MD-STORED-LINEAR = IF
       \ A region atom passes the stored check as a region variable does in
@@ -6576,11 +6578,16 @@ variable FAILSET   \ a failure is pinned
                hold [: RES-TRUE CAST-MAY-LINEAR? ;] STORED-LINEAR-HIT!
             THEN
          THEN
-         SCOPE-HIT UREC! term id MK-VAR U-FAIL EXIT
+         SCOPE-HIT UREC! term id MK-VAR U-FAIL RES-FALSE EXIT
       THEN drop
    THEN
    term HELD {: held:n :}
-   held 0 <> IF id FB-VAR? 0= IF held  held FB-MINT  U-FAIL EXIT THEN THEN
+   held 0 <> IF id FB-VAR? 0= IF held  held FB-MINT  U-FAIL RES-FALSE EXIT THEN THEN
+   RES-TRUE ;
+
+: TV-HOLD! ( n n n -- )
+   {: term:n id:n hold:n :}
+   term id hold TV-JUDGE 0= IF EXIT THEN
    term id LINK-GIVE
    id 0 TRAIL-PUSH term 1+ id cells TVT + !  0 id cells TVP + ARENA-CELL!
    id MK-VAR PLACES-OPEN ;
@@ -6588,6 +6595,9 @@ variable FAILSET   \ a failure is pinned
 : TV! ( n n -- ) 0 TV-HOLD! ;
 
 
+\ A row var holds no NLINEAR reason, so no linear spread, and no NS-LEFT
+\ state: every raise to NS-LEFT is of a type variable (ISVAR), and a row takes
+\ only NS-KEPT (NSCOPE-RAISE, NSCOPE!).
 : RV! ( n n -- ) {: row:n id:n :}
    id NSCOPE@ IF row  id NSCOPE-OF  NO-SCOPE? 0= IF
       STORE-HIT SCOPE-HIT UREC! row id MK-ROW U-FAIL EXIT
@@ -9146,12 +9156,14 @@ Q-OPEN-INSTALL
 
 \ Binds rebind i again as it was recorded, with the flows its bind made, and records it again:
 \ an own copy it holds keeps its copy flow, so its origin and facts. The bind is
-\ judged again: the undo took back the mark and RAW-CELL it raised.
+\ judged again, by RAW-BLOCK? and TV-JUDGE: the undo took back the marks its first
+\ judgement raised, RAW-CELL and the scope and linear marks on the term's variables.
 : REBIND-AGAIN ( n -- ) REBIND-WIDTH * cells REBINDS @ + {: e:^ :}
    e @ {: id:n :}   e cell+ @ {: link:n :}   e 3 cells + @ {: first:n :}   e 4 cells + @ {: n:n :}
    id TV-REOPEN
    first n FLOWS-AGAIN
    id link 1 - RAW-BLOCK? IF id MK-VAR link 1 - U-FAIL THEN
+   link 1 - id 0 TV-JUDGE drop
    id 0 TRAIL-PUSH  link id cells TVT + !
    e 2 cells + @ id cells TVP + ARENA-CELL!
    link 1 - dup ISVAR IF id swap PAY TVS-JOIN ELSE drop THEN
@@ -12591,7 +12603,7 @@ defer VREC-READ-XT ( str n -- n nominal )
       VR-VAR of
          node VN.A@ VREC-I-TV
          node VN.B@ 0 <> IF dup PAY NSCOPE! THEN
-         node VN.C@ 0 <> IF node VN.C@ over PAY NLINEAR! THEN
+         node VN.C@ 0 <> IF node VN.C@ over PAY NLINEAR-RAISE THEN
       endof
       VR-ROW of
          node VN.A@ VREC-I-RV
@@ -19011,7 +19023,7 @@ package CHECK
          r@ EN.B @ MARK>BYTES dup 0 <> IF over PAY MEM-SET ELSE drop THEN
          r@ EN.B @ RAW-CELL and 0 <> IF dup PAY RAW-CELL! THEN
          r@ EN.C @ 0 <> IF dup PAY r@ EN.C @ NSCOPE-RAISE-TO THEN   \ a RECURSE instance shares the live one
-         r@ EN.D @ 0 <> IF r@ EN.D @ over PAY NLINEAR! THEN
+         r@ EN.D @ 0 <> IF r@ EN.D @ over PAY NLINEAR-RAISE THEN
          pool TOP-READ-POOL? IF r@ EN.F @ over PAY TVO!  r@ EN.G @ over PAY TVI! THEN
          r> drop
       endof
