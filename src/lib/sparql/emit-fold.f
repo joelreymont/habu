@@ -5591,7 +5591,8 @@ STRUCTURE split DERIVE addr
 \ Conjunct and anti say whether it is a whole WHERE conjunct, not negated or
 \ negated; row whether such a conjunct reads the enclosing row; edge is its
 \ level's kind and facts the bits it was judged by, its level's. Answers
-\ whether its group has no solution.
+\ whether its group has no solution. Only a correlated EXISTS is marked a
+\ SubPlan: PostgreSQL runs an uncorrelated one once, as an InitPlan.
 : +EXISTS-CALL ( ^plan n n bool bool bool edge n -- bool )
    {: plan call:n group:n conjunct:bool anti:bool row:bool edge facts:n :}
    plan PLAN-OUT @ {: out:^ :}
@@ -5610,6 +5611,9 @@ STRUCTURE split DERIVE addr
    plan PLAN-MERGING @ {: merging:n :}  group plan PLAN-MERGING !
    plan NESTED-REGION {: a:^ :}
    a NULLABLE:SOME plan PLAN-REGION !
+   plan group [: dup plan plan PLAN-SCOPE @ rot BOUND-IN NULLABLE:SOME?
+      swap plan plan PLAN-OUTER @ rot BOUND-IN NULLABLE:SOME? or ;]
+   READS-ANY? {: correlated:bool :}
    plan plan PLAN-SCOPE @ PUSH-OUTER {: binders:n base:n :}
    plan PLAN-OUTER @ plan PLAN-PUSHED !  screens plan PLAN-FIRST-SCREEN !
    false plan PLAN-SCREENED !  false plan PLAN-UNMET !
@@ -5682,7 +5686,7 @@ STRUCTURE split DERIVE addr
             plan out where at gs ls r> +PIECE-WHERE
             apart holds and if out s"  OFFSET 0" +SQL then out s" )" +SQL
          ;] +GATE-CASE
-         out +SUBPLAN
+         correlated if out +SUBPLAN then
          apart if true plan PLAN-UNJOINED ! then
       else
          out s" EXISTS (" +SQL
@@ -5709,10 +5713,11 @@ STRUCTURE split DERIVE addr
          fence if out s"  OFFSET 0" +SQL then
          apart anti 0= and if true plan PLAN-UNJOINED ! then
          out s" )" +SQL
-         \ PostgreSQL pulls up a whole-conjunct semi EXISTS with no WITH
-         \ or OFFSET 0 as a join, which keeps no SubPlan.
+         \ A whole-conjunct semi EXISTS with no WITH or OFFSET 0 is pulled
+         \ up as a join; an uncorrelated one is an InitPlan, run once.
          with NULL-PTR = conjunct and fence 0= and
-         edge EDGE-SEMI EDGE-EQ and 0= if out +SUBPLAN then
+         edge EDGE-SEMI EDGE-EQ and 0= correlated and
+         if out +SUBPLAN then
       then
       work mark ARENA:CUT
    then
