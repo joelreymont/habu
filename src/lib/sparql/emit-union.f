@@ -119,18 +119,19 @@ private
    query 0= if false exit then
    plan query k GROUPS-BRANCHES? ;
 
-\ Whether a node at or below node top names variable node var: by name,
-\ so the answer holds before the plan registers either.
-: HOLDS-VAR? ( ^plan n n -- bool )
-   {: plan top:n var:n :}
+\ Whether a node at or below node top, outside EXISTS call skip (0 for none),
+\ names variable node var, by name, so it holds before the plan registers them.
+: HOLDS-VAR? ( ^plan n n n -- bool )
+   {: plan top:n skip:n var:n :}
    plan TREE {: state :}
    top begin dup 0<> while
       {: node:n :}
+      node skip = if false exit then
       state node var ONE-NAME? if true exit then
       state node NODE-PARTS {: one:n two:n three:n next:n :}
-      plan one var RECURSE if true exit then
-      plan two var RECURSE if true exit then
-      plan three var RECURSE if true exit then
+      plan one skip var RECURSE if true exit then
+      plan two skip var RECURSE if true exit then
+      plan three skip var RECURSE if true exit then
       next
    repeat drop false ;
 
@@ -142,33 +143,36 @@ private
    state group NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: node:n :}
       state node NODE-K N-FILTER <> if
-         plan node var HOLDS-VAR? if true exit then
+         plan node 0 var HOLDS-VAR? if true exit then
       then state list NODE-B@
    repeat drop false ;
 
-\ Whether a member of the group other than a FILTER names each variable at
-\ or below node top.
-: MEMBERS-HOLD? ( ^plan n n -- bool )
-   {: plan group:n top:n :}
+\ Whether a non-FILTER member of the group names each variable at or below
+\ top but one only its outermost EXISTS names; top is in EXISTS call ex, or 0.
+: MEMBERS-HOLD? ( ^plan n n n -- bool )
+   {: plan group:n top:n ex:n :}
    plan TREE {: state :}
-   top begin dup 0<> while
-      {: node:n :}
+   ex top begin dup 0<> while
+      {: e:n node:n :}
       state node VARIABLE? if
-         plan group node MEMBER-HOLDS? 0= if false exit then
+         e 0= if true else
+            plan state SYNTAX-ROOT @ e node HOLDS-VAR?
+         then if plan group node MEMBER-HOLDS? 0= if false exit then then
       then
+      e 0= state node EXISTS-CALL? and if node else e then {: inner:n :}
       state node NODE-PARTS {: one:n two:n three:n next:n :}
-      plan group one RECURSE 0= if false exit then
-      plan group two RECURSE 0= if false exit then
-      plan group three RECURSE 0= if false exit then
-      next
-   repeat drop true ;
+      plan group one inner RECURSE 0= if false exit then
+      plan group two inner RECURSE 0= if false exit then
+      plan group three inner RECURSE 0= if false exit then
+      inner next
+   repeat 2drop true ;
 
 \ Whether the member joins an arm as SPARQL joins its group: a triple, a BIND,
-\ or a FILTER reading only variables that members other than FILTERs name.
+\ or a FILTER whose every variable a non-FILTER member or only its EXISTS names.
 : EXACT-MEMBER? ( ^plan n n -- bool )
    {: plan group:n node:n :}
    plan TREE node NODE-K {: k:n :}
-   k N-FILTER = if plan group plan TREE node NODE-A@ MEMBERS-HOLD? exit then
+   k N-FILTER = if plan group plan TREE node NODE-A@ 0 MEMBERS-HOLD? exit then
    k N-TRIPLE = k N-OBJECTS = or k N-COLLECTION = or k N-BIND = or ;
 
 \ Whether each member of the group is an EXACT-MEMBER? or a GRAPH whose

@@ -7422,6 +7422,16 @@ private
    LATE-STORE al PAIR-SQL {: u:str :}
    u s" .id = t6.c AND " STR:COUNT-SUB 2 T=
    u s" AS t7 WHERE t6.id = t1.id AND (t7.v4 <> t1.kind)" STR:COUNT-SUB 1 T=
+   s" a branch's FILTER EXISTS of a variable of its own leaves the union joined by arms"
+   T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m1 . { ?m1 <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:b> ?z1 } } UNION { ?o1 <urn:b> ?m1 } } || ?o0 = <urn:n:1>) }"
+   REVIEW-STORE al PAIR-SQL {: own:str :}
+   own s" .v2 = t4.v2" STR:COUNT-SUB 2 T=
+   s" a branch's FILTER EXISTS of a variable named outside it keeps the union whole"
+   T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m1 . ?m1 <urn:c> ?z1 . { ?m1 <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:b> ?z1 } } UNION { ?o1 <urn:b> ?m1 } } || ?o0 = <urn:n:1>) }"
+   REVIEW-STORE al PAIR-SQL {: named:str :}
+   named s" u.o = t5.v2" STR:COUNT-SUB 2 T=
    s" a union of groups after a bound term meets it in the group's WHERE" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:t> ?k FILTER NOT EXISTS { ?s <urn:c> ?w . BIND(<urn:g> AS ?g) { ?g <urn:c> ?x . ?x <urn:a> ?y } UNION { ?g <urn:c> ?x . ?x <urn:b> ?y FILTER(?y != <urn:z>) } FILTER(?y != ?k) } }"
    LATE-STORE al PAIR-SQL {: c:str :}

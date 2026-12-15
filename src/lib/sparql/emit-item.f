@@ -2205,7 +2205,7 @@ STRUCTURE leaf DERIVE addr
    k 0<> if state top k TRIPLE-NAMES? if true exit then then
    state top NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: y:n :}
-      y node <> if plan y x HOLDS-VAR? if false exit then then
+      y node <> if plan y 0 x HOLDS-VAR? if false exit then then
       state list NODE-B@
    repeat drop true ;
 
