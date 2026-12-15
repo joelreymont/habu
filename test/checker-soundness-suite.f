@@ -751,6 +751,14 @@ public
    s\" \"message\":\"this quotation does more than the type that keeps it states\"" SUBJECT:REJECTED? TTRUE ;
 
 
+: KEPT-OCCURS ( -- )
+   s" a call that renames a variable an occurs check read still finds it in a term holding itself" T-LABEL
+   \ CS-OKEEP keeps the pointer's greatest age, the input's; each later call renames the input to a
+   \ newer variable, which must take that age, or CS-OSAME's bind skips its occurs check.
+   s" STRUCTURE cs-osp<a,b> FIELD ospa ^a FIELD ospb ^b ;STRUCTURE defer CS-OSP ( a b -- ^cs-osp<a,b> ) defer CS-OKEEP ( c -- c ) defer CS-OID ( c -- c ) defer CS-OSAME ( ^cs-osp<n,d> d -- ) : CS-O1 0 over CS-OSP CS-OKEEP swap CS-OID swap CS-OSAME ;" 70
+   s" error[E-MISMATCH]: `CS-OSAME` takes" SUBJECT:REJECTED? TTRUE ;
+
+
 : RUN ( -- )
    T-RESET
    QUOTATION-INPUTS
@@ -768,6 +776,7 @@ public
    SIGNATURE-END
    WIDE-COUNT
    LINEAR-LATE-COPY
+   KEPT-OCCURS
    T-REPORT ;
 
 ;package

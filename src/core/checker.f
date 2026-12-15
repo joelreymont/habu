@@ -892,6 +892,81 @@
 \ Both read a quotation's stored rows: an open renames nothing, and its copy's
 \ places read the origin's variables, whose NLINEAR and kind they read.
 \
+\ Kept occurs answers: a variable's age is its id or less (AGE-P). NEWEST answers the
+\ greatest age of an unbound variable or row a type holds and keeps a quotation's or
+\ family term's answer (QXNW, PARAMNW) for an epoch (NW-GEN); BIND-OCC? skips an
+\ occurs walk, and KEYS-REACH? a RENEWS* walk, where that answer is below the age they
+\ seek. NWR marks the variables the epoch's NEWEST* found. The cache's states: none
+\ (NW-GEN 0), standing (each kept answer at least every age its term holds) and ended
+\ (NEWEST-STANDS? false: the next NEWEST begins an epoch, so every kept answer of the last
+\ is stale at once). The events, and what each does to a standing epoch:
+\   mint                 a new var keeps the age its id's last var left (AGE-P); no kept
+\                        term holds it.
+\   bind of a marked id  a marked row bound, or a marked var bound to a term that does
+\                        not read as an unbound var (NEWEST-STANDS? reads its trail
+\                        entry): ends.
+\   rename               a marked var x bound to a term that reads as an unbound var y
+\                        (END-TAKES): y's age falls to the lesser of the two, y takes
+\                        the mark and x's clears; stands, as a term that held x now
+\                        holds y, whose age is no greater.
+\   LINKS-MOVED          an unbind, an undo or a reset moves LINK-GEN: ends; so does a
+\                        trail below the height the epoch read.
+\   quotation open       an open rewrites the rows of a quotation the epoch read
+\                        (OPEN-CELL!, its tag 9 entry): ends.
+\ An age is never raised and a lowered one is not undone: both readers compare against a
+\ fresh greatest age when an epoch ends, so they hold for any ages.
+\
+\ Open stored terms: a pointer, stale-cell or param term each of whose nodes is
+\ a con, pointer, stale cell, param or unbound type variable is open;
+\ quotations, rows, atoms, foralls, bound variables and scopes stay out, as for
+\ keys. Only the stored-path probe (TYPE-KEY*) keeps facts on an open term, in
+\ its key cells stamped with FOUND-STAMP, and it marks each unbound variable it
+\ reaches found at FOUND-GEN. All facts die when FOUND-GEN moves. A caller of a
+\ walk may skip a term whose fact stands, and a walk sets a fact only when it is
+\ exact: a subwalk answered true and made all its raises, or a whole cast walk
+\ answered false. The cache's states: none (FOUND-GEN 0, at which every id reads
+\ found), standing (each kept fact what a fresh walk would answer) and ended
+\ (FOUND-GEN moved: every kept fact is stale at once). The events, and what each
+\ does to a standing one:
+\   mint                 FRESH's var lies in no kept term; a FOUND-P cell its id's
+\                        last var left only moves FOUND-GEN more: stands.
+\   found                TYPE-KEY* marks each unbound var an open term reaches
+\                        (FOUND!): stands.
+\   bind of a found id   a found var bound to a term that does not read as an
+\                        unbound var of its kind (END-TAKES): ends.
+\   rename               a found var x bound to a term that reads as an unbound var
+\                        y of x's kind (END-TAKES): y takes the mark; stands (A).
+\   kind change          TVK! of a found var to another kind: ends.
+\   LINKS-MOVED          an unbind, undo, restore or give-back: ends.
+\   rebind or pin        REBIND-AGAIN binds after TV-REOPEN's LINKS-MOVED, probing only its
+\                        term, and AT-PIN binds before its own LINKS-MOVED: ends.
+\   TFM-EPOCH+           a change a family's facts read: ends.
+\ Each fact is what a fresh walk would answer:
+\ A. A term reads as it did while FOUND-GEN stands, but for a rename: every other
+\ write of a found variable's link or kind ends it (above); a place expands only
+\ once its end variable is bound or unlinked; no walk reads marks; NSCOPE and
+\ NLINEAR only rise outside an undo. After a rename of x to y, each term that held
+\ x reads y through x's link, and each fact below holds at y as at x:
+\ TV-JUDGE raised y's NSCOPE to at least x's state, y's NLINEAR is nonzero when
+\ x's is, and MD-STORED-LINEAR when x's is (NLINEAR-RAISE), and their kinds are
+\ equal.
+\ B. The scope bit of a state: NO-SCOPE?* answered true at it with its raises
+\ made, so each reachable variable is a scope or region or holds that state or
+\ NS-KEPT, and no binder was reached, nor a view unless the state is NS-HELD,
+\ which passes views. A fresh walk at that state answers true and pushes
+\ nothing, and an NS-HELD walk does so after an NS-KEPT one too.
+\ C. The spread bit: only a stored spread sets it, so each reachable variable
+\ holds MD-STORED-LINEAR, where NLINEAR-RAISE stops; a taint spread reaches no
+\ more.
+\ D. The cast bits: set only after a whole false walk. CAST-MAY-LINEAR*'s test
+\ of a variable reads its NLINEAR, which only rises, and its kind (A);
+\ CAST-INTRO* never hits at a variable, and one bit serves both signs, since no
+\ atom lies in an open term and a field cannot name one.
+\ E. The probe keeps facts on a term only when each child has a key or is open,
+\ an open child marked at this FOUND-GEN, and no walk moves FOUND-GEN partway
+\ through a subwalk whose cell it then writes: an open of a quotation can bind,
+\ but no ancestor of a quotation holds a cell.
+\
 \ Rollback frames: every checker scope and candidate probe pushes a frame
 \ holding every mutable high-water mark, and its end pops it, so nested
 \ candidates and scopes cannot overwrite a parent's marks.
@@ -1084,7 +1159,7 @@ EXPORT POINTER-STORAGE:PERSISTED-OPTION-CELL
 \ A saved program starts with none: the planes and TV-CAP are scratch, so
 \ TV-ENSURE maps the arena on first use.
 1280 constant MAXTV-INIT
-29 constant TV-PLANES
+31 constant TV-PLANES
 $7FFFFFFFFFFFFFFF TV-PLANES CELL * / constant TV-MAX-CAP
 variable TV-CAP   TV-CAP scratch-cell-mark   0 TV-CAP !
 : MAXTV ( -- n ) TV-CAP @ ;
@@ -1117,6 +1192,10 @@ TABLE-BASE TVT-AT-P
 TABLE-BASE OLDR-P
 \ The NW-GEN of the latest NEWEST* epoch that found the var or row id unbound.
 TABLE-BASE NWR-P
+\ A var or row id's age (AGE@), kept as its id less the age, so a zero cell reads as the id.
+TABLE-BASE AGE-P
+\ The FOUND-GEN at which TYPE-KEY* last found the var unbound, or a rename passed it on.
+TABLE-BASE FOUND-P
 \ A type or row var's newest place (MK-PLACE) plus one, 0 for none.
 TABLE-BASE TVL-P  TABLE-BASE RVL-P
 \ The LTNT-GEN of the latest taint scan whose kept entry reached the var; an
@@ -1160,6 +1239,8 @@ TABLE-BASE LTNT-SEEN-P
    base cap 25 TV-PLANE TVL-P !      base cap 26 TV-PLANE RVL-P !
    base cap 27 TV-PLANE NWR-P !
    base cap 28 TV-PLANE LTNT-SEEN-P !
+   base cap 29 TV-PLANE AGE-P !
+   base cap 30 TV-PLANE FOUND-P !
    cap TV-CAP ! ;
 
 
@@ -1203,6 +1284,17 @@ TABLE-BASE LTNT-SEEN-P
 : TVT-AT ( -- ^n ) TV-READY TVT-AT-P @ ;
 : OLDR ( -- ^n ) TV-READY OLDR-P @ ;
 : NWR ( -- ^n ) TV-READY NWR-P @ ;
+\ Var or row id's age; the id is minted, so the planes are mapped. It takes no branch, so T0 copies
+\ it into each caller.
+: AGE@ ( n -- n ) dup cells AGE-P @ + @ - ;
+SCRATCH{
+\ The generation FOUND-P marks and FOUND-STAMP facts are kept at; 0 before its first move.
+variable FOUND-GEN
+}SCRATCH
+\ Var id's found mark; the id is minted, so the planes are mapped. They take no branch, so T0 copies
+\ them into each caller.
+: FOUND! ( n -- ) FOUND-GEN @ swap cells FOUND-P @ + ! ;
+: FOUND? ( n -- bool ) cells FOUND-P @ + @ FOUND-GEN @ = ;
 : QCON-IDS ( -- ^n ) TV-READY QCON-IDS-P @ ;
 : QCON-KINDS ( -- ^n ) TV-READY QCON-KINDS-P @ ;
 : QCON-RIDS ( -- ^n ) TV-READY QCON-RIDS-P @ ;
@@ -1295,7 +1387,10 @@ MEM-MARK RAW-CELL or constant KIND-MARKS
 \ The kind in a TVK cell or a saved one, without its marks.
 : KIND-OF ( n -- n ) $FF and ;
 : TVK@ ( n -- n ) KIND-CELL @ KIND-OF ;
-: TVK! ( n n -- ) KIND-CELL dup @ KIND-MARKS and rot or swap ! ;
+: TVK! ( n n -- )
+   tuck KIND-CELL                                 \ id k c
+   2dup @ KIND-OF  swap KIND-OF <> IF  rot FOUND? IF 1 FOUND-GEN +! THEN  ELSE  rot drop  THEN
+   dup @ KIND-MARKS and rot or swap ! ;
 : RAW-CELL? ( n -- bool ) KIND-CELL @ RAW-CELL and 0 <> ;
 \ Marks var id a raw cell's, untrailed, as a definer's effect is built.
 : RAW-CELL! ( n -- ) KIND-CELL dup @ RAW-CELL or swap ! ;
@@ -1515,7 +1610,7 @@ TABLE-BASE QXCPO-P   \ the node offset that copy answered
 \ By a quotation's or param's tag, two cells per term of that tag: the TWALK-GEN
 \ of the walk that last passed it, then the context that walk passed it with.
 TAG-MASK 1 + TABLE-BASES TWALK-BASES
-TABLE-BASE QXNW-P   \ two cells per quotation term: the newest variable NEWEST* found in it, the NW-GEN it holds at
+TABLE-BASE QXNW-P   \ two cells per quotation term: the greatest age NEWEST* found in it, the NW-GEN it holds at
 TABLE-BASE QXIA-P
 variable QE-CAP
 }SCRATCH
@@ -1628,7 +1723,7 @@ TABLE-BASE PLACES-P   variable PLACES-CAP   variable PLACES-N
 variable BIND-GEN   \ moves on each bind and each LINKS-MOVED: RENEWS? answers kept at one value hold while it stands
 \ Moves on each undo or unbind, trail cut or restore, and as terms are given back.
 variable LINK-GEN
-: LINKS-MOVED ( -- ) 1 BIND-GEN +!  1 LINK-GEN +! ;
+: LINKS-MOVED ( -- ) 1 BIND-GEN +!  1 LINK-GEN +!  1 FOUND-GEN +! ;
 : TRAIL ( -- ^n ) TRAIL-P @ ;
 : TRAIL-OLD ( -- ^n ) TRAIL-OLD-P @ ;
 : TRAIL-OPEN ( -- ^n ) TRAIL-OPEN-P @ ;
@@ -2404,7 +2499,7 @@ TABLE-BASE PARAMHID-P   \ hidden physical-field slot+1 per param term (0 = logic
 TABLE-BASE PARAMCPG-P   \ the TWALK-GEN of the E-COPY that last copied each param term
 TABLE-BASE PARAMCPO-P   \ the node offset that copy answered
 variable TWALK-GEN   \ bumped by TWALK-RESET, so the walk stamps need no clearing
-TABLE-BASE PARAMNW-P   \ two cells per param term: the newest variable NEWEST* found in it, the NW-GEN it holds at
+TABLE-BASE PARAMNW-P   \ two cells per param term: the greatest age NEWEST* found in it, the NW-GEN it holds at
 \ Bumped by each entry of the occurs walk, which alone reads and writes its stamps.
 variable OCC-GEN
 TABLE-BASE PARAMOG-P   \ the OCC-GEN of the walk that found nothing under each param term
@@ -2508,7 +2603,7 @@ defer TFAM-MAY-LIN-XT ( n -- bool )                    \ possible ownership in a
 \ Dates the families' facts: it moves at each change type-family.f makes that can alter
 \ one and at each store swap. It starts at 1 so a zeroed memo cell never looks current.
 variable TFM-EPOCH   1 TFM-EPOCH !
-: TFM-EPOCH+ ( -- ) TFM-EPOCH @ 1 + TFM-EPOCH ! ;
+: TFM-EPOCH+ ( -- ) TFM-EPOCH @ 1 + TFM-EPOCH !  1 FOUND-GEN +! ;
 defer CTOR-SYM?-XT ( n -- bool )                       \ symbol is a generated constructor (sum variant, product make/unmake)
 variable FIELD-FAM   -1 FIELD-FAM !              \ reserved family-id of the internal `field` ctor
 variable LOAN-FIELD-FAM -1 LOAN-FIELD-FAM !
@@ -4782,8 +4877,6 @@ TABLE-BASE KEY-CELLS-P   variable KEY-CELLS-CAP   variable KEY-CELLS-N
 : KEY-SCOPED! ( n -- ) KEY-FACTS dup @ 1 or swap ! ;
 \ Bits 1 and 2: a whole CAST-MAY-LINEAR? answered false through the key, unsplit and split. Bit 3: STORED-WALK's
 \ CAST-INTRO* did, at either sign: only a region atom's hit reads CAST-ARG, and a keyed node reaches none.
-: KEY-CLEAR? ( n n -- bool ) {: k:n bit:n :}
-   k KEY-FACTS @  1 bit lshift and 0 <> ;
 : KEY-CLEAR! ( n n -- ) {: k:n bit:n :}
    k KEY-FACTS {: f:^ :}
    f @  1 bit lshift or  f ! ;
@@ -4826,7 +4919,7 @@ TABLE-BASE KEY-CELLS-P   variable KEY-CELLS-CAP   variable KEY-CELLS-N
 \ so their sum grows at each move of either and never returns to a value it had. TFM-EPOCH starts
 \ at 1, so a zeroed cell never holds.
 : KEY-STAMP ( -- n ) LINK-GEN @  TFM-EPOCH @ + ;
-\ The key cells of a pointer, stale cell or param term.
+\ The two cells of a pointer, stale cell or param term: KEY-STAMP and its key, or FOUND-STAMP and its facts.
 : KEY-PAIR ( n -- ^n ) dup TAG KEY-BASE @  swap PAY 2 * cells + ;
 \ Whether a resolved term's tag keeps a key: only a pointer, stale cell or param does.
 1 T-PTR lshift  1 T-STALE lshift or  1 T-PARAM lshift or constant KEYED-TAGS
@@ -4834,19 +4927,34 @@ TABLE-BASE KEY-CELLS-P   variable KEY-CELLS-CAP   variable KEY-CELLS-N
 \ Resolved term t's kept key, t of a KEYED-TAG? tag; 0 for none or once LINK-GEN or TFM-EPOCH
 \ moved since it was kept. It takes no branch, so T0 copies it into each caller.
 : TYPE-KEY@ ( n -- n ) KEY-PAIR  dup @ KEY-STAMP = bool>n  swap cell+ @ and ;
-\ A family's argument keys wait on PARAM-SCR above base while its later ones intern.
+\ Bit 63 keeps it apart from KEY-STAMP, a sum of two counters that never reaches 2^63.
+: FOUND-STAMP ( -- n ) FOUND-GEN @  1 63 lshift or ;
+\ Resolved term t's facts, t of a KEYED-TAG? tag; 0 for none or once FOUND-GEN moved since they were
+\ kept. Bit 0 is set in every kept cell. It takes no branch, so T0 copies it into each caller.
+: TERM-FACTS@ ( n -- n ) KEY-PAIR  dup @ FOUND-STAMP = bool>n  swap cell+ @ and ;
+\ Sets fact bit of term t while its facts stand.
+: TERM-FACT! ( n n -- ) {: t:n bit:n :}
+   t TERM-FACTS@ 0= IF EXIT THEN
+   t KEY-PAIR cell+ {: f:^ :}
+   f @  1 bit lshift or  f ! ;
+\ Term t's key, -1 for an open term (cells FOUND-STAMP and 1, each unbound var FOUND!), else 0; a
+\ family's argument answers wait on PARAM-SCR above base while its later ones intern.
 : TYPE-KEY* ( n -- n ) {: t0:n :}
    t0 E-RES {: t:n :}
    t TAG T-CON = IF t 0 KEY-CELL!  1 KEY-INTERN EXIT THEN
+   t TAG T-VAR = IF t PAY FOUND! -1 EXIT THEN
    t KEYED-TAG? 0= IF 0 EXIT THEN
-   t TYPE-KEY@ dup 0 <> IF EXIT THEN drop
+   t KEY-PAIR {: c:^ :}
+   c @  dup KEY-STAMP = IF drop c cell+ @ EXIT THEN
+   FOUND-STAMP = IF -1 EXIT THEN
    PARAM-SCR-N @ {: base:n :}
    t TAG T-PARAM = IF
-      0 BEGIN dup t PARAM>ARGC < WHILE               \ data-stack index (RECURSE-safe)
+      false 0 BEGIN dup t PARAM>ARGC < WHILE         \ open, data-stack index (RECURSE-safe)
          t over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
-         dup 0= IF nip base PARAM-SCR-N ! EXIT THEN
-         PARAM-SCR+  1 +
+         dup 0= IF nip nip base PARAM-SCR-N ! EXIT THEN
+         dup PARAM-SCR+  0< rot or swap  1 +
       REPEAT drop
+      IF base PARAM-SCR-N !  t KEY-PAIR  FOUND-STAMP over !  1 swap cell+ !  -1 EXIT THEN
       T-PARAM 0 KEY-CELL!  t PARAM>FAM 1 KEY-CELL!  t PARAM>ARGC 2 KEY-CELL!
       t READ-VIEW?  t MUT-VIEW? or
       t PARAM>ARGC 0 ?do
@@ -4858,20 +4966,26 @@ TABLE-BASE KEY-CELLS-P   variable KEY-CELLS-CAP   variable KEY-CELLS-N
       t TAG T-PTR = IF t PTR>INNER ELSE t STALE>INNER THEN
       TWALK-DEEPER RECURSE TWALK-SHALLOWER
       dup 0= IF EXIT THEN
+      dup 0< IF drop  t KEY-PAIR  FOUND-STAMP over !  1 swap cell+ !  -1 EXIT THEN
       dup KEY-SCOPED? swap
       t TAG 0 KEY-CELL!  1 KEY-CELL!  2 KEY-INTERN
    THEN
    swap IF dup KEY-SCOPED! THEN
-   t KEY-PAIR {: c:^ :}
-   KEY-STAMP c !  dup c cell+ ! ;
-\ Term t's key, 0 for an open type; the probe keeps each nonzero key it finds in its term's cells.
-: TYPE-KEY ( n -- n ) KEYS-STAND TYPE-KEY* ;
+   t KEY-PAIR {: p:^ :}
+   KEY-STAMP p !  dup p cell+ ! ;
+\ Term t's key, 0 for none; the probe keeps each key and each open term's facts in its term's cells.
+: TYPE-KEY ( n -- n ) KEYS-STAND TYPE-KEY* 0 max ;
 
 \ A bind inside an open runs a NO-SCOPE? walk of its own: TWINS-MAKE keeps both across it.
 SCRATCH{
 variable QUOT-HIT        \ true when the last NO-SCOPE? walk failed at a quotation's block part
 variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable to
 }SCRATCH
+\ The fact bit of a NO-SCOPE?* pass: 5 at NS-HELD (held), else 4, as a walk runs only at NS-KEPT
+\ or NS-HELD.
+: SCOPE-BIT ( bool -- n ) bool>n 4 swap - ;
+\ The fact bits that answer a NO-SCOPE?* walk: bit 4, and bit 5 too at NS-HELD (held).
+: SCOPE-MASK ( bool -- n ) bool>n $20 and $10 or ;
 
 \ Storage constrains the whole pointee, unresolved quotation rows and later bindings included.
 \ Held (NS-HELD) limits only quotations: each keeps its block, its rows unwalked.
@@ -4880,7 +4994,16 @@ variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable t
 : NO-SCOPE?* ( n -- bool ) {: x:n :}   \ x resolved (E-RES)
    SCOPE-STATE @ NS-HELD = {: held:bool :}
    \ A keyed type holds no variable, row or quotation, so its walk raises nothing: SCOPED answers.
-   x KEYED-TAG? IF x TYPE-KEY@ dup 0 <> IF KEY-SCOPED? 0= held or EXIT THEN drop THEN
+   \ An open term's scope bit answers too, and at NS-HELD so does NS-KEPT's.
+   0 x KEYED-TAG? IF
+      drop x KEY-PAIR {: c:^ :}
+      c @  dup KEY-STAMP = IF drop c cell+ @ KEY-SCOPED? 0= held or EXIT THEN
+      dup 0< 0= IF drop 0 ELSE
+         FOUND-STAMP = IF
+            c cell+ @  dup held SCOPE-MASK and 0 <> IF drop RES-TRUE EXIT THEN
+         ELSE 0 THEN
+      THEN
+   THEN {: f:n :}   \ x's facts, 0 for none
    x TAG S-PUSH = IF
       x BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE E-RES TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
@@ -4897,8 +5020,14 @@ variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable t
    held 0=  x READ-VIEW? x MUT-VIEW? or  and IF RES-FALSE EXIT THEN
    x TAG T-BVAR = x TAG T-SCOPE = or IF held EXIT THEN
    x TAG T-FORALL = IF held EXIT THEN
-   x TAG T-STALE = IF x STALE>INNER E-RES TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   x TAG T-PTR = IF x PTR>INNER E-RES TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-STALE = IF
+      x STALE>INNER E-RES TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      dup  f 0 <>  and IF x held SCOPE-BIT TERM-FACT! THEN EXIT
+   THEN
+   x TAG T-PTR = IF
+      x PTR>INNER E-RES TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      dup  f 0 <>  and IF x held SCOPE-BIT TERM-FACT! THEN EXIT
+   THEN
    x TAG T-QUOT = IF
       x SCOPE-STATE @ TWALK-PASSED? IF RES-TRUE EXIT THEN
       x NS-KEPT INFLOW-RAISE 0 <> IF -1 QUOT-HIT ! RES-FALSE EXIT THEN
@@ -4917,6 +5046,7 @@ variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable t
          1 +
       REPEAT drop
       x SCOPE-STATE @ TWALK-PASS
+      f 0 <> IF x held SCOPE-BIT TERM-FACT! THEN
    THEN
    RES-TRUE ;
 \ Reads only keys already kept, never probing: a probe at every unified pointer pair costs more
@@ -5109,12 +5239,12 @@ variable VARS-KEPT    \ whether KEEP-QUOTS* also marks each plain type variable 
    name ATOM>A name ATOM>U >str  name ATOM>A name ATOM>U >str RIGID-AK-MINT  MK-ATOM-K ;
 
 SCRATCH{
-variable NW-GEN     \ the epoch the answers QXNW and PARAMNW keep hold at; 0 before the first
+variable NW-GEN     \ the epoch the greatest ages QXNW and PARAMNW keep hold at; 0 before the first
 variable NW-TRAIL   \ the trail height up to which the epoch's binds are read
 variable NW-LINKS   \ LINK-GEN as the epoch began
 }SCRATCH
-\ Whether this epoch's NEWEST* answers stand: LINK-GEN unmoved, and no bind since of a variable one
-\ found unbound (NWR) nor open of a quotation one read, the only ways a term they read gains a newer one.
+\ Whether this epoch's NEWEST* answers stand: LINK-GEN unmoved, no bind since of a var one found
+\ unbound (NWR) but a rename (END-TAKES), and no open of a quotation one read.
 : NEWEST-STANDS? ( -- bool )
    NW-GEN @ 0=  NW-LINKS @ LINK-GEN @ <> or  TRAIL-N @ NW-TRAIL @ < or IF RES-FALSE EXIT THEN
    TRAIL-N @ NW-TRAIL @ ?do
@@ -5133,16 +5263,16 @@ variable NW-LINKS   \ LINK-GEN as the epoch began
 : NW-CELL ( n -- ^n ) {: x:n :}
    x TAG T-QUOT = IF x PAY 2 * cells QXNW + EXIT THEN
    x PAY 2 * cells PARAMNW + ;
-\ The id of the newest unbound variable or row in type or row t read as stored, -1 for none; a
-\ quotation's or family term's is kept for the epoch.
+\ The greatest age (AGE@) of an unbound variable or row in type or row t read as stored, -1 for
+\ none; a quotation's or family term's is kept for the epoch.
 : NEWEST* ( n -- n ) {: t:n :}
    t R-RES dup TAG S-PUSH = IF
       dup P>REST RECURSE  swap P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER  max EXIT
    THEN
    dup STALE-ROW? IF STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   dup ISROW IF PAY dup NW-FOUND EXIT THEN drop
+   dup ISROW IF PAY dup NW-FOUND AGE@ EXIT THEN drop
    t T-RES {: x:n :}
-   x TAG T-VAR = IF x PAY dup NW-FOUND EXIT THEN
+   x TAG T-VAR = IF x PAY dup NW-FOUND AGE@ EXIT THEN
    x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-SCOPE = IF
@@ -5295,6 +5425,7 @@ EXPORT CHECK:T-VAR
 EXPORT CHECK:ISROW
 EXPORT CHECK:ISVAR
 EXPORT CHECK:NEWEST
+EXPORT CHECK:AGE@
 EXPORT CHECK:WAIT-NODE
 EXPORT CHECK:POL-NONE
 EXPORT CHECK:MK-PLACE
@@ -5781,7 +5912,7 @@ variable WK-BASE    \ the COPY-BASE the keys were read from
 variable WK-UPTO    \ the copy pairs read
 variable WK-BINDS   \ BIND-GEN as they were read from WK-BASE
 variable WK-N       \ how many of them KEY-RENEWS? keeps
-variable WK-OLD     \ the id of the oldest variable or row among those keys' old terms; -1 when one is neither
+variable WK-OLD     \ the least age (AGE@) of a variable or row among those keys' old terms; -1 when one is neither
 }SCRATCH
 \ Reads this walk's keys, each pair once: those from WK-UPTO on, or all again once a pair below
 \ it was dropped or a bind may have moved what KEY-RENEWS? answers.
@@ -5793,12 +5924,12 @@ variable WK-OLD     \ the id of the oldest variable or row among those keys' old
       i KEY-RENEWS? IF
          1 WK-N +!
          i COPY-OLD {: old:n :}
-         WK-OLD @ 0 >=  old ISVAR old ISROW or and IF old PAY WK-OLD @ min ELSE -1 THEN WK-OLD !
+         WK-OLD @ 0 >=  old ISVAR old ISROW or and IF old PAY AGE@ WK-OLD @ min ELSE -1 THEN WK-OLD !
       THEN
    loop
    COPIES-N @ dup WK-UPTO !  COPY-LOW ! ;
 \ Whether RENEWS* may find something in quotation x's stored rows, its keys read (KEYS-READ): a
-\ key no older than the newest variable they hold, a pair or an opened binder.
+\ key whose age is no greater than the greatest they hold, a pair or an opened binder.
 : KEYS-REACH? ( n -- bool ) {: x:n :}
    PAIR-N @ PAIR-BASE @ <>  BIND-TO @ 0 <> or IF RES-TRUE EXIT THEN
    WK-OLD @ dup 0 < IF drop RES-TRUE EXIT THEN
@@ -6212,27 +6343,34 @@ TABLE-BASE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
 \ The instance set matches an instance, the family set any of its family.
 0 constant CAST-INSTANCES
 1 constant CAST-FAMILIES
-\ The (key, bit) pairs of the keyed nodes a cast walk entered with the bit clear. A node a whole
-\ walk entered reaches no hit when the walk answers false, so CAST-CLEARED! then sets each bit.
+\ The (term, bit) pairs a cast walk entered with the bit clear in the term's key or facts: a whole
+\ false walk reached no hit below them, so CAST-CLEARED! sets each.
 SCRATCH{
-TABLE-BASE CAST-KEYED-P   variable CAST-KEYED-CAP   variable CAST-KEYED-N
+TABLE-BASE CAST-KEPT-P   variable CAST-KEPT-CAP   variable CAST-KEPT-N
 }SCRATCH
-: CAST-KEYED-AT ( n -- ^n ) 2 * cells CAST-KEYED-P @ + ;
-: CAST-KEYED+ ( n n -- ) {: k:n bit:n :}
-   CAST-KEYED-P CAST-KEYED-CAP CAST-KEYED-N @ 1 + 2 ARENA-ENTRIES-ENSURE
-   CAST-KEYED-N @ CAST-KEYED-AT {: e:^ :}
-   k e !  bit e cell+ !  1 CAST-KEYED-N +! ;
+: CAST-KEPT-AT ( n -- ^n ) 2 * cells CAST-KEPT-P @ + ;
+: CAST-KEPT+ ( n n -- ) {: t:n bit:n :}
+   CAST-KEPT-P CAST-KEPT-CAP CAST-KEPT-N @ 1 + 2 ARENA-ENTRIES-ENSURE
+   CAST-KEPT-N @ CAST-KEPT-AT {: e:^ :}
+   t e !  bit e cell+ !  1 CAST-KEPT-N +! ;
 : CAST-CLEARED! ( -- )
-   CAST-KEYED-N @ 0 ?do  i CAST-KEYED-AT dup @ swap cell+ @ KEY-CLEAR!  loop ;
-\ Whether resolved t's key has bit set; logs the key with bit otherwise.
-: CAST-KEY-CLEAR? ( n n -- bool ) {: t:n bit:n :}
+   CAST-KEPT-N @ 0 ?do
+      i CAST-KEPT-AT dup @ swap cell+ @   \ ( t bit )
+      over TYPE-KEY@ dup 0 <> IF rot drop swap KEY-CLEAR! ELSE drop TERM-FACT! THEN
+   loop ;
+\ Whether resolved t's key, else its facts, has bit set; logs t with bit when either is kept with
+\ the bit clear.
+: CAST-CLEAR? ( n n -- bool ) {: t:n bit:n :}
    t KEYED-TAG? 0= IF RES-FALSE EXIT THEN
-   t TYPE-KEY@ {: k:n :}
-   k 0= IF RES-FALSE EXIT THEN
-   k bit KEY-CLEAR? IF RES-TRUE EXIT THEN
-   k bit CAST-KEYED+  RES-FALSE ;
+   t KEY-PAIR {: c:^ :}
+   c @  dup KEY-STAMP = IF drop c cell+ @ KEY-FACTS @ ELSE
+      dup 0< 0= IF drop RES-FALSE EXIT THEN
+      FOUND-STAMP <> IF RES-FALSE EXIT THEN  c cell+ @
+   THEN
+   1 bit lshift and 0 <> IF RES-TRUE EXIT THEN
+   t bit CAST-KEPT+  RES-FALSE ;
 \ A cast walk opens nothing (it reads quotations' stored rows), so no walk nests inside it.
-: CAST-WALK-RESET ( -- ) TWALK-RESET  CAST-SEEN CHAIN-CLEAR  0 CAST-KEYED-N ! ;
+: CAST-WALK-RESET ( -- ) TWALK-RESET  CAST-SEEN CHAIN-CLEAR  0 CAST-KEPT-N ! ;
 \ Hashes what CAST-SAME-INSTANCE? and the sign compare.
 : CAST-INST-HASH ( n n -- n ) {: t:n sign:n :}
    FNV:BASIS sign FNV:STEP  t PARAM>FAM FNV:STEP
@@ -6337,7 +6475,7 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
       THEN
       t ISROW IF RES-FALSE EXIT THEN
    THEN
-   stored IF  t 3 CAST-KEY-CLEAR? IF RES-FALSE EXIT THEN  THEN
+   stored IF  t 3 CAST-CLEAR? IF RES-FALSE EXIT THEN  THEN
    sign CAST-ARG invert and CAST-NEG <> IF t sign hit execute IF RES-TRUE EXIT THEN THEN
    t TAG T-PTR = IF t PTR>INNER CAST-BOTH sign CAST-ARG and or hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    t TAG T-STALE = IF t STALE>INNER sign hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
@@ -6392,7 +6530,7 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
       t PAY TVK@ dup TVK-SCOPE = swap TVK-REGION = or 0= EXIT
    THEN
    t TAG T-CON = IF t PAY CT-LINEAR? EXIT THEN
-   t  split IF 2 ELSE 1 THEN  CAST-KEY-CLEAR? IF RES-FALSE EXIT THEN
+   t  split IF 2 ELSE 1 THEN  CAST-CLEAR? IF RES-FALSE EXIT THEN
    t TAG T-PTR = IF t PTR>INNER split TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    t TAG T-STALE = IF t STALE>INNER split TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    t TAG T-QUOT = IF
@@ -6618,11 +6756,26 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
    ISROW IF EXIT THEN
    t E-RES {: x:n :}
    x ISVAR IF why x PAY NLINEAR-RAISE EXIT THEN
+   \ A keyed term holds no variable to raise, and a stored spread raised each one an open term holds
+   \ while its bit 6 stands.
+   0 stored x KEYED-TAG? and IF
+      drop x KEY-PAIR {: c:^ :}
+      c @  dup KEY-STAMP = IF drop EXIT THEN
+      dup 0< 0= IF drop 0 ELSE
+         FOUND-STAMP = IF
+            c cell+ @  dup $40 and 0 <> IF drop EXIT THEN
+         ELSE 0 THEN
+      THEN
+   THEN {: f:n :}   \ x's facts, 0 for none
    x TAG T-STALE = IF
-      x STALE>INNER why TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      x STALE>INNER why TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      f 0 <> IF x 6 TERM-FACT! THEN EXIT
    THEN
    stored 0= IF x TAG T-PTR =  x TAG T-QUOT = or IF EXIT THEN THEN
-   x TAG T-PTR = IF x PTR>INNER why TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PTR = IF
+      x PTR>INNER why TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      f 0 <> IF x 6 TERM-FACT! THEN EXIT
+   THEN
    x TAG T-QUOT =  x TAG T-PARAM = or 0= IF EXIT THEN
    x NLINEAR-CTX TWALK-PASSED? IF EXIT THEN
    x TAG T-QUOT = IF
@@ -6638,7 +6791,8 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
          1 +
       REPEAT drop
    THEN
-   x NLINEAR-CTX TWALK-PASS ;
+   x NLINEAR-CTX TWALK-PASS
+   f 0 <> IF x 6 TERM-FACT! THEN ;
 
 EXPORT CHECKER-QUOT-FRESH:HELD
 
@@ -6705,9 +6859,32 @@ variable FAILSET   \ a failure is pinned
    held 0 <> IF id FB-VAR? 0= IF held  held FB-MINT  U-FAIL RES-FALSE EXIT THEN THEN
    RES-TRUE ;
 
+\ Whether var id holds this epoch's NWR mark (or NW-GEN is 0) or is found: END-TAKES may have
+\ work. It takes no branch, so T0 copies it into TV-HOLD!.
+: END-TAKES? ( n -- bool )
+   cells dup NWR-P @ + @ NW-GEN @ =  swap FOUND-P @ + @ FOUND-GEN @ =  or ;
+
+\ Var id takes term: a rename (term reads as an unbound var) passes id's NWR mark and age, and at
+\ equal kinds its found mark, on; any other bind of a found id moves FOUND-GEN.
+: END-TAKES ( n n -- ) {: term:n id:n :}
+   id cells NWR-P @ + @ {: mark:n :}
+   mark 0<>  mark NW-GEN @ = and {: nw:bool :}
+   id FOUND? {: found:bool :}
+   nw found or 0= IF EXIT THEN
+   term T-RES-WALK {: y:n :}
+   y ISVAR 0= IF  found IF 1 FOUND-GEN +! THEN  EXIT THEN
+   y PAY {: yid:n :}
+   nw IF
+      yid  yid AGE@ id AGE@ min -  yid cells AGE-P @ + !
+      yid NW-FOUND  0 id cells NWR-P @ + !
+   THEN
+   found 0= IF EXIT THEN
+   yid TVK@ id TVK@ = IF yid FOUND! ELSE 1 FOUND-GEN +! THEN ;
+
 : TV-HOLD! ( n n n -- )
    {: term:n id:n hold:n :}
    term id hold TV-JUDGE 0= IF EXIT THEN
+   id END-TAKES? IF term id END-TAKES THEN
    term id LINK-GIVE
    id 0 TRAIL-PUSH term 1+ id cells TVT + !  0 id cells TVP + ARENA-CELL!
    id MK-VAR PLACES-OPEN ;
@@ -9138,9 +9315,9 @@ Q-OPEN-INSTALL
    JOIN-KIND? IF RES-FALSE EXIT THEN
    t T-RES TAG T-QUOT = ;
 
-\ TY-OCC? of var id in t, with no walk where the newest variable t holds (NEWEST) is older than id.
+\ TY-OCC? of var id in t, with no walk where the greatest age t holds (NEWEST) is below id's.
 : BIND-OCC? ( n n -- bool ) {: id:n t:n :}
-   TWALK-RESET  t NEWEST id < IF RES-FALSE EXIT THEN
+   TWALK-RESET  t NEWEST id AGE@ < IF RES-FALSE EXIT THEN
    id t TY-OCC? ;
 
 \ The variable takes chain end e, to follow its later moves; with a place before e, the

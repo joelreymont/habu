@@ -22,7 +22,9 @@
 \ an integer width checks. A body that copies and drops an open value n times
 \ checks 320 with under 6 times the work of 80. A store of a value whose type
 \ holds one type twice at each of n levels checks 20 levels with under 4 times
-\ the work of 8 and 320 with under 5 times that of 80, and a quotation literal
+\ the work of 8 and 320 with under 5 times that of 80; one whose type holds the
+\ input's type variable at each level checks 320 with under 5 times the work of
+\ 80, and a quotation literal
 \ over n such quotation levels checks 16 with under 4 times the work of 8. The
 \ supplied-root check of a declaration whose type holds one 64 levels deep at
 \ 256 places adds under a tenth of the check. A rejection ends the load, so
@@ -228,6 +230,13 @@ variable SPREAD-K   variable SPREAD-RUNS
 \ WORK of SPREAD-RUN over k levels.
 : SPREAD-WORK ( n -- n ) SPREAD-K !  0 SPREAD-RUNS !  [: SPREAD-RUN ;] WORK ;
 
+\ WORK of one quiet check of a store over k levels of SN-SP3, each holding the input's type
+\ variable, which accepts (-1).
+: VAR-SPREAD-WORK ( n -- n ) {: k:n :}
+   SRC-RESET  s" SN-VAR-SPREAD ( b -- b ) 0" S+
+   s"  over SIGNATURE-NESTING:SN-SP3" k S+N  s"  SIGNATURE-NESTING:SN-BOX !" S+
+   [: SRC$ CHECK-QUIET-CANDIDATE! -1 T= ;] WORK ;
+
 \ WORK of one quiet check of a quotation literal over k levels of SN-TW, which accepts (-1).
 : HELD-WORK ( n -- n ) {: k:n :}
    SRC-RESET  s" SN-HELD ( -- ) [: 0" S+  s"  SIGNATURE-NESTING:SN-TW" k S+N
@@ -401,9 +410,10 @@ public
 : SN-LC ( -- [ cell -- ] ) [: drop ;] ;
 : SN-N8 ( -- [ [ -- u8 ] -- ] ) [: drop ;] ;
 : SN-NC ( -- [ [ -- cell ] -- ] ) [: drop ;] ;
-\ SPREAD-WORK's levels, a record of two pointers to one type, and a base type.
+\ SPREAD-WORK's and VAR-SPREAD-WORK's levels, a record of two pointers, and a base type.
 STRUCTURE sn-sp<a,b> FIELD spa ^a FIELD spb ^b ;STRUCTURE
 defer SN-SP2 ( a -- ^sn-sp<a,a> )
+defer SN-SP3 ( a b -- ^sn-sp<a,b> )
 defer SN-BOX ( a -- a ^a )
 defer SN-U8 ( -- u8 )
 \ ROOT-WORK's levels: a pair of one type, and a quotation over a type 64 levels deep.
@@ -554,6 +564,11 @@ defer SN-RL64 ( -- [
    \ A scope, spread or stored walk of the whole term at each level grows with the levels' square;
    \ answers kept on the type's structure key grow about 4 times.
    80 SPREAD-WORK {: few:n :}   320 SPREAD-WORK {: many:n :}
+   many  few 5 *  < TTRUE
+   s" a store over a type holding the input's type variable at each level checks 320 levels within 5 times 80" T-LABEL
+   \ An open type has no structure key: answers kept on it pass to the var a call renames its own
+   \ to, so the work grows about 4 times, not with the square.
+   80 VAR-SPREAD-WORK {: few:n :}   320 VAR-SPREAD-WORK {: many:n :}
    many  few 5 *  < TTRUE
    s" a quotation literal over a quotation type twice at each level checks 16 levels within 4 times 8" T-LABEL
    \ A walk of the literal's type that opens each copy it passes doubles its work at each level.
