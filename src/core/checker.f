@@ -4681,6 +4681,8 @@ variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable t
 
 \ Storage constrains the whole pointee, unresolved quotation rows and later bindings included.
 \ Held (NS-HELD) limits only quotations: each keeps its block, its rows unwalked.
+\ A false answer ends the walk, so a param or quotation term passed answers
+\ true again at once in the same walk.
 : NO-SCOPE?* ( n -- bool ) {: t:n :}
    SCOPE-STATE @ NS-HELD = {: held:bool :}
    t R-RES dup TAG S-PUSH = IF
@@ -4703,18 +4705,23 @@ variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable t
    x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
+      x SCOPE-STATE @ TWALK-PASSED? IF RES-TRUE EXIT THEN
       x NS-KEPT INFLOW-RAISE 0 <> IF -1 QUOT-HIT ! RES-FALSE EXIT THEN
-      held IF RES-TRUE EXIT THEN
-      x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
-      x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
-      x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
-      x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      held 0= IF
+         x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
+         x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
+         x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
+         x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
+      THEN
+      x SCOPE-STATE @ TWALK-PASS RES-TRUE EXIT
    THEN
    x TAG T-PARAM = IF
+      x SCOPE-STATE @ TWALK-PASSED? IF RES-TRUE EXIT THEN
       0 BEGIN dup x PARAM>ARGC < WHILE
          x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
          1 +
       REPEAT drop
+      x SCOPE-STATE @ TWALK-PASS
    THEN
    RES-TRUE ;
 : NO-SCOPE? ( n n -- bool ) SCOPE-STATE !  TWALK-RESET 0 QUOT-HIT ! NO-SCOPE?* ;
@@ -6492,7 +6499,8 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
 
 \ Raises NLINEAR with reason why on each type variable in term t, rows passing
 \ through; a taint stops at a pointee, a quotation or an argument no width
-\ slot holds: moving the cell moves none of them.
+\ slot holds: moving the cell moves none of them. A raise repeated does nothing,
+\ so a param or quotation term this walk passed with why is not walked again.
 : NLINEAR-SPREAD* ( n n -- ) {: t:n why:n :}
    why MD-STORED-LINEAR = {: stored:bool :}
    t R-RES dup TAG S-PUSH = IF
@@ -6509,20 +6517,22 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
    THEN
    stored 0= IF x TAG T-PTR =  x TAG T-QUOT = or IF EXIT THEN THEN
    x TAG T-PTR = IF x PTR>INNER why TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-QUOT =  x TAG T-PARAM = or 0= IF EXIT THEN
+   x why TWALK-PASSED? IF EXIT THEN
    x TAG T-QUOT = IF
       x Q>DIN why TWALK-DEEPER RECURSE TWALK-SHALLOWER
       x Q>DOUT why TWALK-DEEPER RECURSE TWALK-SHALLOWER
       x Q>RIN why TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>ROUT why TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
-   THEN
-   x TAG T-PARAM = IF
+      x Q>ROUT why TWALK-DEEPER RECURSE TWALK-SHALLOWER
+   ELSE
       0 BEGIN dup x PARAM>ARGC < WHILE
          stored IF RES-TRUE ELSE x over TAINT-ARG? THEN IF
             x over PARAM>ARG why TWALK-DEEPER RECURSE TWALK-SHALLOWER
          THEN
          1 +
       REPEAT drop
-   THEN ;
+   THEN
+   x why TWALK-PASS ;
 
 EXPORT CHECKER-QUOT-FRESH:HELD
 

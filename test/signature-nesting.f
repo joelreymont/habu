@@ -18,7 +18,9 @@
 \ twice at each of n levels with under 6 times the work at four times the
 \ levels (16 against 64), and under 5 times where a call or run takes its
 \ last two copies (64 against 256); such a type joined with one
-\ apart only in an integer width checks. A rejection ends the load, so
+\ apart only in an integer width checks. A store of a value whose type holds
+\ one type twice at each of n levels checks 20 levels with under 4 times the
+\ work of 8. A rejection ends the load, so
 \ each rejected text runs in a child; the deepest are stored rows (`defer`). A
 \ packet is read in this process. An effect split by line breaks and tabs
 \ loads, and an unknown type
@@ -202,6 +204,12 @@ HB-TARGET-LINUX? 0= [if]
    64 tail CHAIN-WORK {: few:n :}   256 tail CHAIN-WORK {: many:n :}
    many  few 5 *  < ;
 
+\ WORK of one quiet check of a store over k levels of SN-SP2, which accepts (-1).
+: SPREAD-WORK ( n -- n ) {: k:n :}
+   SRC-RESET  s" SN-SPREAD ( -- ) 0" S+  s"  SIGNATURE-NESTING:SN-SP2" k S+N
+   s"  SIGNATURE-NESTING:SN-BOX !" S+
+   [: SRC$ CHECK-QUIET-CANDIDATE! -1 T= ;] WORK ;
+
 \ WORK of one quiet check of k literals then k drops, which accepts (-1).
 : WIDTH-WORK ( n -- n ) {: k:n :}
    SRC-RESET  s" SN-WIDE ( -- )" S+  s"  1" k S+N  s"  drop" k S+N
@@ -349,6 +357,10 @@ public
 : SN-LC ( -- [ cell -- ] ) [: drop ;] ;
 : SN-N8 ( -- [ [ -- u8 ] -- ] ) [: drop ;] ;
 : SN-NC ( -- [ [ -- cell ] -- ] ) [: drop ;] ;
+\ SPREAD-WORK's levels: a record of two pointers to one type.
+STRUCTURE sn-sp<a,b> FIELD spa ^a FIELD spb ^b ;STRUCTURE
+defer SN-SP2 ( a -- ^sn-sp<a,a> )
+defer SN-BOX ( a -- a ^a )
 
 : PAIR-CASE ( -- )
    s" a body pairing two quotation types from different sources checks 64 levels within 5 times 16" T-LABEL
@@ -465,6 +477,10 @@ public
    \ work with the levels' square, past 5 times; the rest of the work stays under 4 times.
    s"  dup SIGNATURE-NESTING:SN-TW SIGNATURE-NESTING:SN-TK2" CHAIN-LINEAR? TTRUE
    s"  dup dup SIGNATURE-NESTING:SN-TW SIGNATURE-NESTING:SN-RUN2" CHAIN-LINEAR? TTRUE
+   s" a store over a type holding one type twice at each level checks 20 levels within 4 times 8" T-LABEL
+   \ A walk of the stored type that passes a shared part again doubles its work at each level.
+   8 SPREAD-WORK {: few:n :}   20 SPREAD-WORK {: many:n :}
+   many  few 4 *  < TTRUE
    s" a quotation type twice at each level joined with one apart only in an integer width checks" T-LABEL
    s"  SIGNATURE-NESTING:SN-O8" s"  SIGNATURE-NESTING:SN-OC" WIDTH-TWINS-CHECK
    s"  SIGNATURE-NESTING:SN-OC" s"  SIGNATURE-NESTING:SN-O8" WIDTH-TWINS-CHECK
