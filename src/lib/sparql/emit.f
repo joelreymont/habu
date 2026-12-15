@@ -817,8 +817,8 @@ INSTALL-EMIT
    sql sql-had VEC:RESIZE-N  params params-had CUT-PARAMETERS
    state store keys sql params scratch GATING-UNGATED COMPILE-FORK ;
 
-\ Compiles in frames of the query's arena and its scratch, both cut on return;
-\ a compile past MOST-MAPPED leaves sql and params as they were.
+\ Compiles in frames of the query's arena and scratch, both cut on return, so
+\ sql and params live elsewhere; past MOST-MAPPED it leaves them as they were.
 : COMPILE-IN ( ^syntax ^store str ^VEC:vector<u8> ^VEC:vector<PG:parameter>
       -- )
    {: state:^ store:^ keys:str sql:^ params :}
