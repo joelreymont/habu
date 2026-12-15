@@ -1088,6 +1088,7 @@ STRUCTURE grouping DERIVE addr
 \ two are ONE-FROM?, where two are ONE-SCAN? or UNPIVOTS?; else NULL-PTR.
 : SCANNED ( ^plan n ^relation ^branches ^texts -- ^keyed )
    {: plan query:n r:^ b:^ tx:^ :}
+   \ Unaggregated, each leaf's EXISTS stops at its first row; one shared scan would not.
    plan b tx plan TREE query QUERY-AGGREGATES 0<> FLAT {: ls:^ :}
    plan ls SHARE-FROM? 0= if NULL-PTR exit then
    plan query r ls tx KEYED-BRANCHES {: ks:^ :} plan ks +KEYS
