@@ -19,13 +19,15 @@
 \ and index. A head or a landing, where a path that did not run the words joins,
 \ and a new unit forget them.
 \
-\ PLACE (src/habu/t0-place.f) places the units. A unit that calls (LINKED)
-\ keeps the standard frame record, so a debugger or `perf --call-graph fp`
-\ follows the chain; a `ret` and a tail `b` take an epilogue. The record is the
-\ frame's bottom LINK-BYTES, under PLACE's cells, so one `stp` makes a frame of
-\ at most PAIR-MAX bytes and one `ldp` ends it; a unit that keeps cells but
-\ calls nothing leaves those bytes unused. A branch never leaves its unit, so
-\ EMIT-PATCH leaves it alone; one its field cannot reach throws E-A64EMIT-REACH.
+\ PLACE (src/habu/t0-place.f) places the units. A unit that calls (LINKED) or
+\ binds a home keeps the standard frame record, so a debugger or `perf
+\ --call-graph fp` follows the chain; a `ret` and a tail `b` take an epilogue.
+\ The record is the frame's bottom LINK-BYTES, under PLACE's cells, so one `stp`
+\ makes a frame of at most PAIR-MAX bytes and one `ldp` ends it; a unit that
+\ keeps cells but has no record leaves those bytes unused. The homes the unit
+\ binds are saved in pairs above PLACE's cells (HOME-PAIRS). A branch never
+\ leaves its unit, so EMIT-PATCH leaves it alone; one its field cannot reach
+\ throws E-A64EMIT-REACH.
 \
 \ A data address is two words, `movz lsl16`, `movk`, when the emission's ABI is
 \ AAPCS64 Linux and its offset from data-base is in [0, FIXED-LAYOUT:DATA-LOW),
@@ -60,7 +62,7 @@ package ARM64
 using A64ASM
 using PLACE
 
-14 constant NVREG
+18 constant NVREG
 16 constant NFREG                     \ float vregs NVREG .., d16 to d31
 16 constant FBASE                     \ the d register of float vreg NVREG
 16 constant TMP
@@ -77,11 +79,12 @@ ENGINE-GPR:A64-INDEX constant IDX
 \ Registers. x19 is the data stack and grows up. x19, x20 (XREG-RBASE), x26, x27
 \ and x28 are the engine's; compiled code writes none of them except x19 as
 \ the stack. x18 is Darwin's. x25 is the innermost loop index. x29 is the link
-\ of the frame record a calling unit keeps. x16 and x17 are this file's
+\ of the frame record a unit keeps (RECORDED?). x16 and x17 are this file's
 \ temporaries, a literal and an address, and hold no value between two of its
 \ words; d0 is its float temporary likewise. x4 carries a reading quotation's
-\ record into its body. T0 uses x21 to x24 for nothing. The float vregs are d16
-\ to d31. A body is entered by `bl` or `blr` and leaves by `ret` through x30.
+\ record into its body. x21 to x24 are the homes, vregs 14 to 17 (t0-emit.f THE
+\ HOMES). The float vregs are d16 to d31. A body is entered by `bl` or `blr`
+\ and leaves by `ret` through x30.
 \
 \ The machine register of each integer vreg; an index past it, a float vreg,
 \ throws E-LAYOUT-BOUNDS.
@@ -89,6 +92,7 @@ NVREG TYPED-BUFFER REGS n
  9 0 REGS !  10 1 REGS !  11 2 REGS !  12 3 REGS !  13 4 REGS !
 14 5 REGS !  15 6 REGS !   0 7 REGS !   1 8 REGS !   2 9 REGS !
  3 10 REGS !  6 11 REGS !  7 12 REGS !  8 13 REGS !
+21 14 REGS ! 22 15 REGS ! 23 16 REGS ! 24 17 REGS !
 
 : REG ( vreg -- n ) VREG>N REGS @ ;
 
@@ -390,26 +394,53 @@ variable PEEP-P
 
 : FP ( -- n ) ENGINE-GPR:A64-FRAME ;
 
-\ The frame's bytes for PLACE's bytes: the record's too unless the unit
-\ neither calls nor keeps a cell.
+\ Whether the unit keeps a frame record: it calls or binds a home.
+: RECORDED? ( -- bool ) LINKED @ 0<>  HOMES @ 0<>  or ;
+
+\ The bytes of the pairs of homes the unit saves.
+: HOME-BYTES ( -- n ) HOMES @ 1+ 2 / 16 * ;
+
+\ The frame's bytes for PLACE's bytes: the record's too unless the unit has
+\ none and keeps no cell, and the home pairs'.
 : FRAME-SIZE ( n -- n ) {: bytes:n :}
-   bytes 0=  LINKED @ 0=  and if 0 exit then
-   bytes LINK-BYTES + ;
+   bytes 0=  RECORDED? 0=  and if 0 exit then
+   bytes LINK-BYTES + HOME-BYTES + ;
+
+\ The base and offset of the home pairs at sp + at: x17 when the last pair's
+\ offset is past an `stp`'s reach, made by one `add` while at fits its field.
+: HOME-BASE ( n ^VEC:vector<u8> -- n n ) {: at:n buf:^ :}
+   at HOME-BYTES + 16 - PAIR-MAX <= if SP at exit then
+   at IMM12-LIM < if  ADR SP at ENC-ADDI buf W32+  ADR 0 exit then
+   ADR SP 0 ENC-ADDI buf W32+
+   at TMP buf LIT-IN
+   ADR ADR TMP ENC-ADD buf W32+
+   ADR 0 ;
+
+\ The homes the unit binds stored at sp + at, or loaded when ld, in pairs.
+: HOME-PAIRS ( n bool ^VEC:vector<u8> -- ) {: at:n ld:bool buf:^ :}
+   HOMES @ 0= if exit then
+   at buf HOME-BASE {: b:n o:n :}
+   HOMES @ 1+ 2 / 0 ?do
+      ENGINE-GPR:A64-HOME0 i 2 * + {: r:n :}
+      r r 1+ b o i 16 * +  ld if ENC-LDP else ENC-STP then buf W32+
+   loop ;
 
 : PROLOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
    bytes FRAME-SIZE {: f:n :}
-   LINKED @ 0= if f false buf SP-ADJ exit then
+   RECORDED? 0= if f false buf SP-ADJ exit then
    f PAIR-MAX <= if
       FP LR SP f negate ENC-STPPRE buf W32+
    else
       f LINK-BYTES - false buf SP-ADJ
       FP LR SP LINK-BYTES negate ENC-STPPRE buf W32+
    then
-   FP SP 0 ENC-ADDI buf W32+ ;
+   FP SP 0 ENC-ADDI buf W32+
+   bytes LINK-BYTES + false buf HOME-PAIRS ;
 
 : EPILOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
    bytes FRAME-SIZE {: f:n :}
-   LINKED @ 0= if f true buf SP-ADJ exit then
+   RECORDED? 0= if f true buf SP-ADJ exit then
+   bytes LINK-BYTES + true buf HOME-PAIRS
    f PAIR-MAX <= if FP LR SP f ENC-LDPPOST buf W32+ exit then
    FP LR SP LINK-BYTES ENC-LDPPOST buf W32+
    f LINK-BYTES - true buf SP-ADJ ;
@@ -1006,6 +1037,7 @@ variable PEEP-P
    {: k:n :}
    NVREG NFREG + k EMIT-VREGS-N !
    NVREG k EMIT-IREGS-N !
+   ENGINE-GPR:A64-HOMES k EMIT-HOMES-N !
    ['] PLACE:OPEN k EMIT-OPEN-XT !
    ['] PLACE:QUOT-OPEN k EMIT-QUOT-OPEN-XT !
    ['] PLACE:UNIT-OPEN k EMIT-UNIT-OPEN-XT !

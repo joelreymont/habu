@@ -195,9 +195,9 @@ ARCHES TYPED-BUFFER EMIT-IREGS-N n
 \ k, or cell n of the record the unit was called with, whose key is n invert.
 \ EMIT-SLOT-STORE, EMIT-SLOT-LOAD and EMIT-ENV-LOAD: the vreg holds the cell, and
 \ the vreg that held it is unknown. Any other EMIT- word that writes a vreg makes
-\ it unknown, and so does a local's last read, in its unit's text or a replay's
-\ steps, for the vreg the read pushes, unless an open loop's head keeps the
-\ cell. A call, a tail, a return, a counted loop's exit and a unit's start:
+\ it unknown (WRITES), and so does a local's last read, in its unit's text or a
+\ replay's steps, for the vreg the read pushes, unless an open loop's head keeps
+\ the cell. A call, a tail, a return, a counted loop's exit and a unit's start:
 \ every vreg is unknown; a branch's fallthrough changes none.
 \
 \ These are the facts. Any other label's facts are those all its live arrivals
@@ -258,6 +258,38 @@ DYNAMIC-BUFFER CACHE-KEYS n           \ entry k's CACHE-KEY from k*EMIT-VREGS
    from CACHE-MASK @ to CACHE-MASK !
    EMIT-VREGS 0 ?do from i KEPT-KEY @ to i KEPT-KEY ! loop ;
 
+\ ---- the homes ---------------------------------------------------------------
+\ THE HOMES. The last EMIT-HOMES integer vregs are homes, registers every call
+\ preserves: a unit that binds one saves it on entry and restores it on every
+\ way out, a catch gives it back to the word that caught, and foreign code
+\ preserves it. The front end binds a local's cell into a home (HOME-BIND
+\ before the one write of it) and only reads it after, so the cell lives
+\ across calls. Any other write of a home throws E-T0-OPERAND as it is emitted
+\ (WRITES). HOMES is one past the highest home the open unit binds, which the
+\ emitter's frame saves.
+ARCHES TYPED-BUFFER EMIT-HOMES-N n
+: EMIT-HOMES ( -- n ) CUR @ EMIT-HOMES-N @ ;
+
+: HOME? ( vreg -- bool ) VREG>N {: v:n :}
+   v EMIT-IREGS <  v EMIT-IREGS EMIT-HOMES - >= and ;
+
+variable HOMES
+variable BOUND                        \ the home HOME-BIND allows the next write of, or -1
+
+: HOMES-RESET ( -- ) 0 HOMES !  -1 BOUND ! ;
+
+: HOME-BIND ( vreg -- ) VREG>N {: v:n :}
+   v BOUND !
+   v EMIT-IREGS EMIT-HOMES - - 1+  HOMES @ max  HOMES ! ;
+
+\ The vreg is written: it holds no cell after.
+: WRITES ( vreg -- ) {: v:vreg :}
+   v HOME? if
+      v VREG>N BOUND @ <> if E-T0-OPERAND throw then
+      -1 BOUND !
+   then
+   v CACHE-DROP ;
+
 \ ---- the body ----------------------------------------------------------------
 \ THE SINK. EMIT-OPEN empties the emitter's sink and the seam's sites;
 \ EMIT-CLOSE ends a unit; EMIT-SEAL hands the emission to NEMIT. The caller runs
@@ -300,7 +332,7 @@ CAST: CALLABLE>N ( [ R -- S ] -- n )
 
 : EMIT-OPEN ( -- )
    SITES-CLEAR  0 PLACED-AT !  construct emission open PHASE !
-   EMIT-VREGS CACHE-KEY-RESERVE  CACHE-CLEAR
+   EMIT-VREGS CACHE-KEY-RESERVE  CACHE-CLEAR  HOMES-RESET
    CUR @ EMIT-OPEN-XT @ execute ;
 
 \ Begin quotation unit n, which EMIT-ADDR-QUOT named, and bind the address
@@ -308,14 +340,14 @@ CAST: CALLABLE>N ( [ R -- S ] -- n )
 \ far.
 : EMIT-QUOT-OPEN ( n -- )
    SLOT? if E-T0-SLOT throw then
-   CACHE-CLEAR
+   CACHE-CLEAR  HOMES-RESET
    CUR @ EMIT-QUOT-OPEN-XT @ execute ;
 
 \ Begin the next unit with no address bound to it, for a does> definer's
 \ empty clause, whose parent pushes no clause address.
 : EMIT-UNIT-OPEN ( -- )
    SLOT? if E-T0-SLOT throw then
-   CACHE-CLEAR
+   CACHE-CLEAR  HOMES-RESET
    CUR @ EMIT-UNIT-OPEN-XT @ FILLED execute ;
 
 \ Leave the word, from the middle of its body or at its end.
@@ -346,11 +378,11 @@ ARCHES TYPED-BUFFER EMIT-SLOTS-XT [ n -- ]
 ARCHES TYPED-BUFFER EMIT-SLOT-STORE-XT [ vreg n -- ]
 ARCHES TYPED-BUFFER EMIT-SLOT-LOAD-XT [ vreg n -- ]
 
-: EMIT-LIT ( n vreg -- ) dup CACHE-DROP  CUR @ EMIT-LIT-XT @ execute ;
+: EMIT-LIT ( n vreg -- ) dup WRITES  CUR @ EMIT-LIT-XT @ execute ;
 : EMIT-ADDR-DATA ( n vreg -- )
-   dup CACHE-DROP  CUR @ EMIT-ADDR-DATA-XT @ execute ;
+   dup WRITES  CUR @ EMIT-ADDR-DATA-XT @ execute ;
 : EMIT-ADDR-CODE ( n vreg -- )
-   dup CACHE-DROP  CUR @ EMIT-ADDR-CODE-XT @ execute ;
+   dup WRITES  CUR @ EMIT-ADDR-CODE-XT @ execute ;
 
 \ A target holds a build's data no further above its data-base than this process
 \ does, so on a Linux target an address this admits lies below 4 GiB.
@@ -360,10 +392,10 @@ ARCHES TYPED-BUFFER EMIT-SLOT-LOAD-XT [ vreg n -- ]
 
 \ The address of quotation unit n, which EMIT-QUOT-OPEN begins later.
 : EMIT-ADDR-QUOT ( n vreg -- )
-   dup CACHE-DROP  CUR @ EMIT-ADDR-QUOT-XT @ execute ;
+   dup WRITES  CUR @ EMIT-ADDR-QUOT-XT @ execute ;
 
 \ The running task's data base, `data-base`'s value.
-: EMIT-BASE ( vreg -- ) dup CACHE-DROP  CUR @ EMIT-BASE-XT @ execute ;
+: EMIT-BASE ( vreg -- ) dup WRITES  CUR @ EMIT-BASE-XT @ execute ;
 
 \ Up is the data stack's growth, whichever way a target lays it out. EMIT-SPILL, EMIT-SPILL-LIT and EMIT-FILL address the
 \ cell k cells above the stack pointer without moving it; EMIT-DSP+ moves it by
@@ -373,17 +405,17 @@ ARCHES TYPED-BUFFER EMIT-SLOT-LOAD-XT [ vreg n -- ]
 \ no instruction of its own where the target writes back.
 : EMIT-PUSH ( vreg n -- ) CUR @ EMIT-PUSH-XT @ execute ;
 : EMIT-PUSH-LIT ( n n -- ) CUR @ EMIT-PUSH-LIT-XT @ execute ;
-: EMIT-POP ( vreg n -- ) over CACHE-DROP  CUR @ EMIT-POP-XT @ execute ;
+: EMIT-POP ( vreg n -- ) over WRITES  CUR @ EMIT-POP-XT @ execute ;
 : EMIT-SPILL ( vreg n -- ) CUR @ EMIT-SPILL-XT @ execute ;
 : EMIT-SPILL-LIT ( n n -- ) CUR @ EMIT-SPILL-LIT-XT @ execute ;
 : EMIT-FILL ( vreg n -- )
-   over CACHE-DROP  CUR @ EMIT-FILL-XT @ execute ;
+   over WRITES  CUR @ EMIT-FILL-XT @ execute ;
 : EMIT-DSP+ ( n -- ) CUR @ EMIT-DSP+-XT @ execute ;
 : EMIT-MOV ( vreg vreg -- )
-   over CACHE-DROP  CUR @ EMIT-MOV-XT @ execute ;
+   over WRITES  CUR @ EMIT-MOV-XT @ execute ;
 \ The two vregs' values swapped, a join's register cycle.
 : EMIT-EXCHANGE ( vreg vreg -- )
-   2dup CACHE-DROP CACHE-DROP  CUR @ EMIT-EXCHANGE-XT @ execute ;
+   2dup WRITES WRITES  CUR @ EMIT-EXCHANGE-XT @ execute ;
 
 \ The frame: EMIT-SLOTS makes it hold at least n cells, EMIT-SLOT-STORE and
 \ EMIT-SLOT-LOAD move a cell between a vreg and slot k.
@@ -391,7 +423,8 @@ ARCHES TYPED-BUFFER EMIT-SLOT-LOAD-XT [ vreg n -- ]
 : EMIT-SLOT-STORE ( vreg n -- )
    2dup CACHE-FILE  CUR @ EMIT-SLOT-STORE-XT @ execute ;
 : EMIT-SLOT-LOAD ( vreg n -- )
-   2dup CACHE-FILE  CUR @ EMIT-SLOT-LOAD-XT @ execute ;
+   over WRITES  2dup CACHE-FILE
+   CUR @ EMIT-SLOT-LOAD-XT @ execute ;
 
 \ A reading quotation's record lies in the frame of the unit it is written in, on Wasm in
 \ return-stack cells that unit takes: cell 0 its unit's code, then the locals. Its value
@@ -414,12 +447,13 @@ ARCHES TYPED-BUFFER EMIT-ENV-LOAD-XT [ vreg n -- ]
 
 \ The vreg becomes the quotation value of the record starting at record cell n.
 : EMIT-REC-QUOT ( n vreg -- )
-   dup CACHE-DROP  CUR @ EMIT-REC-QUOT-XT @ FILLED execute ;
+   dup WRITES  CUR @ EMIT-REC-QUOT-XT @ FILLED execute ;
 
 \ The vreg becomes cell n of the record the open unit was called with; cell 0
 \ is its code address.
 : EMIT-ENV-LOAD ( vreg n -- )
-   2dup invert CACHE-FILE  CUR @ EMIT-ENV-LOAD-XT @ FILLED execute ;
+   over WRITES  2dup invert CACHE-FILE
+   CUR @ EMIT-ENV-LOAD-XT @ FILLED execute ;
 
 \ ---- arithmetic --------------------------------------------------------------
 ARCHES TYPED-BUFFER EMIT-OP-XT [ vreg vreg alu -- ]
@@ -460,29 +494,29 @@ ARCHES TYPED-BUFFER EMIT-F>S-XT [ vreg vreg -- ]
 : EMIT-IMM? ( n -- bool ) CUR @ EMIT-IMM?-XT @ execute ;
 
 : EMIT-OP ( vreg vreg alu -- ) {: d:vreg s:vreg o:alu :}
-   d CACHE-DROP  d s o CUR @ EMIT-OP-XT @ execute ;
+   d WRITES  d s o CUR @ EMIT-OP-XT @ execute ;
 : EMIT-OP-LIT ( vreg n alu -- ) {: d:vreg v:n o:alu :}
-   d CACHE-DROP  d v o CUR @ EMIT-OP-LIT-XT @ execute ;
+   d WRITES  d v o CUR @ EMIT-OP-LIT-XT @ execute ;
 
 \ EMIT-OP where no later word reads s, which may then hold any value.
 : EMIT-OP-LAST ( vreg vreg alu -- ) {: d:vreg s:vreg o:alu :}
-   d CACHE-DROP  d s o CUR @ EMIT-OP-LAST-XT @ execute ;
+   d WRITES  d s o CUR @ EMIT-OP-LAST-XT @ execute ;
 
 \ d becomes a plus n; d may be a.
 : EMIT-ADD ( vreg vreg n -- ) {: d:vreg a:vreg v:n :}
-   d CACHE-DROP  d a v CUR @ EMIT-ADD-XT @ execute ;
+   d WRITES  d a v CUR @ EMIT-ADD-XT @ execute ;
 
 \ A shift count is masked to six bits, as Habu's `lshift` and `rshift` are (a
 \ count of 64 shifts by nothing); SH-RIGHT is logical.
 : EMIT-SHIFT ( vreg vreg shifter -- ) {: d:vreg s:vreg o:shifter :}
-   d CACHE-DROP  d s o CUR @ EMIT-SHIFT-XT @ execute ;
+   d WRITES  d s o CUR @ EMIT-SHIFT-XT @ execute ;
 : EMIT-SHIFT-LIT ( vreg n shifter -- ) {: d:vreg v:n o:shifter :}
-   d CACHE-DROP  d v o CUR @ EMIT-SHIFT-LIT-XT @ execute ;
+   d WRITES  d v o CUR @ EMIT-SHIFT-LIT-XT @ execute ;
 
 : EMIT-MULX ( vreg vreg -- )
-   over CACHE-DROP  CUR @ EMIT-MULX-XT @ execute ;
+   over WRITES  CUR @ EMIT-MULX-XT @ execute ;
 : EMIT-MUL-LIT ( vreg n -- )
-   over CACHE-DROP  CUR @ EMIT-MUL-LIT-XT @ execute ;
+   over WRITES  CUR @ EMIT-MUL-LIT-XT @ execute ;
 
 \ DIVISION. `/` and `mod` by a literal divisor other than 0 and -1 are
 \ EMIT-DIV-LIT and EMIT-MOD-LIT. A zero divisor stays a kernel call,
@@ -495,9 +529,9 @@ ARCHES TYPED-BUFFER EMIT-F>S-XT [ vreg vreg -- ]
 \ as the kernel's `/` and `mod` compute them; n is neither 0 nor -1. Every
 \ other vreg keeps its value.
 : EMIT-DIV-LIT ( vreg n -- )
-   over CACHE-DROP  CUR @ EMIT-DIV-LIT-XT @ execute ;
+   over WRITES  CUR @ EMIT-DIV-LIT-XT @ execute ;
 : EMIT-MOD-LIT ( vreg n -- )
-   over CACHE-DROP  CUR @ EMIT-MOD-LIT-XT @ execute ;
+   over WRITES  CUR @ EMIT-MOD-LIT-XT @ execute ;
 
 \ k when n is 2^k and k is 0 to 62, else -1.
 : POW2-EXP ( n -- n )
@@ -505,30 +539,30 @@ ARCHES TYPED-BUFFER EMIT-F>S-XT [ vreg vreg -- ]
    63 0 ?do 1 i lshift n = if i unloop exit then loop
    -1 ;
 
-: EMIT-NEG ( vreg -- ) dup CACHE-DROP  CUR @ EMIT-NEG-XT @ execute ;
-: EMIT-NOT ( vreg -- ) dup CACHE-DROP  CUR @ EMIT-NOT-XT @ execute ;
-: EMIT-CLZ ( vreg -- ) dup CACHE-DROP  CUR @ EMIT-CLZ-XT @ execute ;
-: EMIT-CTZ ( vreg -- ) dup CACHE-DROP  CUR @ EMIT-CTZ-XT @ execute ;
+: EMIT-NEG ( vreg -- ) dup WRITES  CUR @ EMIT-NEG-XT @ execute ;
+: EMIT-NOT ( vreg -- ) dup WRITES  CUR @ EMIT-NOT-XT @ execute ;
+: EMIT-CLZ ( vreg -- ) dup WRITES  CUR @ EMIT-CLZ-XT @ execute ;
+: EMIT-CTZ ( vreg -- ) dup WRITES  CUR @ EMIT-CTZ-XT @ execute ;
 
 \ d keeps its value where d c s holds, signed, else takes s's: CC-GE makes
 \ `max`, CC-LE `min`. d may be s; every other vreg keeps its value, and the
 \ condition codes may be overwritten.
 : EMIT-MINMAX ( vreg vreg cc -- ) {: d:vreg s:vreg c:cc :}
-   d CACHE-DROP  d s c CUR @ EMIT-MINMAX-XT @ execute ;
+   d WRITES  d s c CUR @ EMIT-MINMAX-XT @ execute ;
 
 \ Each atomic orders memory as the kernel's primitive body does. EMIT-ATOMIC-ADD
 \ and EMIT-ATOMIC-CAS write the value the cell held over n or e, which shares no
 \ vreg with a or w; EMIT-ATOMIC-FETCH32 zero-extends.
 : EMIT-ATOMIC-FETCH ( vreg vreg -- )
-   over CACHE-DROP  CUR @ EMIT-ATOMIC-FETCH-XT @ execute ;
+   over WRITES  CUR @ EMIT-ATOMIC-FETCH-XT @ execute ;
 : EMIT-ATOMIC-FETCH32 ( vreg vreg -- )
-   over CACHE-DROP  CUR @ EMIT-ATOMIC-FETCH32-XT @ execute ;
+   over WRITES  CUR @ EMIT-ATOMIC-FETCH32-XT @ execute ;
 : EMIT-ATOMIC-STORE ( vreg vreg -- ) CUR @ EMIT-ATOMIC-STORE-XT @ execute ;
 : EMIT-ATOMIC-STORE32 ( vreg vreg -- ) CUR @ EMIT-ATOMIC-STORE32-XT @ execute ;
 : EMIT-ATOMIC-ADD ( vreg vreg -- )
-   over CACHE-DROP  CUR @ EMIT-ATOMIC-ADD-XT @ execute ;
+   over WRITES  CUR @ EMIT-ATOMIC-ADD-XT @ execute ;
 : EMIT-ATOMIC-CAS ( vreg vreg vreg -- ) {: e:vreg w:vreg a:vreg :}
-   e CACHE-DROP  e w a CUR @ EMIT-ATOMIC-CAS-XT @ execute ;
+   e WRITES  e w a CUR @ EMIT-ATOMIC-CAS-XT @ execute ;
 : EMIT-FENCE ( -- ) CUR @ EMIT-FENCE-XT @ execute ;
 
 \ EMIT-CMP and EMIT-CMP-LIT compare a with b (or with n) and set the condition
@@ -545,9 +579,9 @@ ARCHES TYPED-BUFFER EMIT-F>S-XT [ vreg vreg -- ]
 : EMIT-CMP ( vreg vreg -- ) CUR @ EMIT-CMP-XT @ execute ;
 : EMIT-CMP-LIT ( vreg n -- ) CUR @ EMIT-CMP-LIT-XT @ execute ;
 : EMIT-FLAG ( vreg vreg vreg cc -- ) {: d:vreg a:vreg b:vreg c:cc :}
-   d CACHE-DROP  d a b c CUR @ EMIT-FLAG-XT @ execute ;
+   d WRITES  d a b c CUR @ EMIT-FLAG-XT @ execute ;
 : EMIT-FLAG-LIT ( vreg vreg n cc -- ) {: d:vreg a:vreg v:n c:cc :}
-   d CACHE-DROP  d a v c CUR @ EMIT-FLAG-LIT-XT @ execute ;
+   d WRITES  d a v c CUR @ EMIT-FLAG-LIT-XT @ execute ;
 
 \ EMIT-FOP replaces the double in d with d o s, or with o d when o is unary (s
 \ is then d), by the target's bare instruction: a NaN it makes or passes has
@@ -556,22 +590,22 @@ ARCHES TYPED-BUFFER EMIT-F>S-XT [ vreg vreg -- ]
 \ NaN. d may be a or b where they share a class; every other vreg keeps its
 \ value, and both may overwrite the condition codes.
 : EMIT-FOP ( vreg vreg fop -- ) {: d:vreg s:vreg o:fop :}
-   d CACHE-DROP  d s o CUR @ EMIT-FOP-XT @ execute ;
+   d WRITES  d s o CUR @ EMIT-FOP-XT @ execute ;
 : EMIT-FFLAG ( vreg vreg vreg fcc -- ) {: d:vreg a:vreg b:vreg c:fcc :}
-   d CACHE-DROP  d a b c CUR @ EMIT-FFLAG-XT @ execute ;
+   d WRITES  d a b c CUR @ EMIT-FFLAG-XT @ execute ;
 
 \ d becomes d*a + z rounded once, by the target's bare instruction, and no other
 \ vreg changes; a and z may be d or each other. EMIT-FMA?: the emitter has one.
 : EMIT-FMA ( vreg vreg vreg -- ) {: d:vreg a:vreg z:vreg :}
-   d CACHE-DROP  d a z CUR @ EMIT-FMA-XT @ FILLED execute ;
+   d WRITES  d a z CUR @ EMIT-FMA-XT @ FILLED execute ;
 : EMIT-FMA? ( -- bool ) CUR @ EMIT-FMA-XT @ CALLABLE>N 0<> ;
 
 \ d, of the other class (THE CLASSES), becomes s rounded to nearest even (S>F)
 \ or as docs/xcomp.md "Numeric admission" says (F>S); no other vreg changes.
 : EMIT-S>F ( vreg vreg -- ) {: d:vreg s:vreg :}
-   d CACHE-DROP  d s CUR @ EMIT-S>F-XT @ execute ;
+   d WRITES  d s CUR @ EMIT-S>F-XT @ execute ;
 : EMIT-F>S ( vreg vreg -- ) {: d:vreg s:vreg :}
-   d CACHE-DROP  d s CUR @ EMIT-F>S-XT @ execute ;
+   d WRITES  d s CUR @ EMIT-F>S-XT @ execute ;
 
 \ ---- memory ------------------------------------------------------------------
 ARCHES TYPED-BUFFER EMIT-DISP?-XT [ n width -- bool ]
@@ -587,7 +621,7 @@ ARCHES TYPED-BUFFER EMIT-STORE-LAST-XT [ vreg vreg n width -- ]
 \ low w bytes there and sets no vreg. Neither checks the address, nor do kernel
 \ primitives.
 : EMIT-LOAD ( vreg vreg n width -- ) {: d:vreg a:vreg off:n w:width :}
-   d CACHE-DROP  d a off w CUR @ EMIT-LOAD-XT @ execute ;
+   d WRITES  d a off w CUR @ EMIT-LOAD-XT @ execute ;
 : EMIT-STORE ( vreg vreg n width -- ) CUR @ EMIT-STORE-XT @ execute ;
 
 \ EMIT-STORE where no later word reads a, which may then hold any value.
@@ -605,7 +639,8 @@ ARCHES TYPED-BUFFER EMIT-EXECUTE-XT [ vreg -- ]
 
 \ `execute` of the xt in x, run in this body's frame as the kernel's primitive
 \ runs it; x is written, and every other vreg is as after a call.
-: EMIT-EXECUTE ( vreg -- ) CACHE-CLEAR  CUR @ EMIT-EXECUTE-XT @ FILLED execute ;
+: EMIT-EXECUTE ( vreg -- )
+   dup WRITES  CACHE-CLEAR  CUR @ EMIT-EXECUTE-XT @ FILLED execute ;
 
 \ `recurse`: a call of byte 0, the definition, from any unit.
 : EMIT-CALL-SELF ( -- ) CACHE-CLEAR  CUR @ EMIT-CALL-SELF-XT @ execute ;
@@ -684,16 +719,16 @@ ARCHES TYPED-BUFFER EMIT-RFETCH-XT [ ^vreg n n -- ]
 
 : VREG-AT ( ^vreg n -- vreg ) cells + @ ;
 
-: CACHE-DROPS ( ^vreg n -- ) {: p:^ n:n :}
-   n 0 ?do p i VREG-AT CACHE-DROP loop ;
+: WRITES-N ( ^vreg n -- ) {: p:^ n:n :}
+   n 0 ?do p i VREG-AT WRITES loop ;
 
 \ The n vregs at p, at most EMIT-VREGS, are n adjacent slots, the first the deepest;
 \ EMIT-RFETCH copies the n whose nearest the top is k slots under it.
 : EMIT-TOR ( ^vreg n -- ) CUR @ EMIT-TOR-XT @ execute ;
 : EMIT-RFROM ( ^vreg n -- )
-   2dup CACHE-DROPS  CUR @ EMIT-RFROM-XT @ execute ;
+   2dup WRITES-N  CUR @ EMIT-RFROM-XT @ execute ;
 : EMIT-RFETCH ( ^vreg n n -- ) {: p:^ n:n k:n :}
-   p n CACHE-DROPS  p n k CUR @ EMIT-RFETCH-XT @ execute ;
+   p n WRITES-N  p n k CUR @ EMIT-RFETCH-XT @ execute ;
 
 \ ---- loops -------------------------------------------------------------------
 ARCHES TYPED-BUFFER EMIT-LOOP-PUSH-XT [ vreg vreg -- ]
@@ -715,9 +750,9 @@ ARCHES TYPED-BUFFER EMIT-LOOP-CLOSE-XT [ -- ]
 
 \ The index of the innermost frame and of the one outside it into the vreg.
 : EMIT-LOOP-I ( vreg -- )
-   dup CACHE-DROP  CUR @ EMIT-LOOP-I-XT @ execute ;
+   dup WRITES  CUR @ EMIT-LOOP-I-XT @ execute ;
 : EMIT-LOOP-J ( vreg -- )
-   dup CACHE-DROP  CUR @ EMIT-LOOP-J-XT @ execute ;
+   dup WRITES  CUR @ EMIT-LOOP-J-XT @ execute ;
 
 \ Open a level whose head is here. With entry true it is `?do`'s: past the
 \ level unless start s < limit l.
@@ -729,12 +764,12 @@ ARCHES TYPED-BUFFER EMIT-LOOP-CLOSE-XT [ -- ]
 \ `loop`: step the index by one and branch back to the head while it is below
 \ the limit. t is a free vreg it may clobber.
 : EMIT-LOOP-NEXT ( vreg -- )
-   dup CACHE-DROP  CUR @ EMIT-LOOP-NEXT-XT @ execute ;
+   dup WRITES  CUR @ EMIT-LOOP-NEXT-XT @ execute ;
 
 \ `+loop`: step the index by s and branch back to the head unless it crossed
 \ the boundary. s and t are clobbered; t is a free vreg.
 : EMIT-LOOP-STEP ( vreg vreg -- )
-   2dup CACHE-DROP CACHE-DROP  CUR @ EMIT-LOOP-STEP-XT @ execute ;
+   2dup WRITES WRITES  CUR @ EMIT-LOOP-STEP-XT @ execute ;
 
 \ Land the innermost level's `leave` exits and entry here, close it and pop
 \ its frame.

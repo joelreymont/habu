@@ -176,7 +176,10 @@ target-free: it emits through the emitter the target selects.
   `src/habu/layout.f` declares the reserved set once; compiler code running on
   the ARM64 engine names the x86-64 set from there.
 - **Calls between compiled words** use the ARM64 internal convention: stack
-  cells in memory, live values in registers within a routine.
+  cells in memory, live values in registers within a routine. On arm64 a
+  local read after a call keeps its cell in one of x21 to x24, which a routine
+  that binds one saves and restores and a catch gives back; x86-64 and Wasm
+  have no such registers.
 - **Traps** use the same mmap protections; the handler reads `RIP` and `RSP`.
 
 ### The shadow

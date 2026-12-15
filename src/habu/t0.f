@@ -305,6 +305,7 @@ EXPORT CHECKER-TAPE:K-CONTROL
 
 DYNAMIC-BUFFER CS-KIND n
 DYNAMIC-BUFFER CS-LOC n              \ the locals' slots in scope where the block opened
+DYNAMIC-BUFFER CS-HOME n             \ and the homes they held (HOME-USE)
 DYNAMIC-BUFFER CS-WID n              \ a MATCH's cells under its tag, all a niche's
 DYNAMIC-BUFFER CS-LAY n              \ layout k's vregs from k*EMIT-VREGS, bottom first
 DYNAMIC-BUFFER CS-LAY-N n            \ layout k's count, -1 unrecorded
@@ -373,21 +374,26 @@ DYNAMIC-BUFFER VS-OFF n             \ 0 for a constant
 variable VS-N
 variable FREE                       \ bit k set: no entry holds vreg k
 
-: ALL-FREE ( -- n ) 1 EMIT-VREGS lshift 1- ;
+\ The integer vregs an entry is allocated, every one but the homes (THE HOMES).
+: POOL ( -- n ) EMIT-IREGS EMIT-HOMES - ;
+
+: HOME-MASK ( -- n ) 1 EMIT-IREGS lshift  1 POOL lshift - ;
+
+: ALL-FREE ( -- n ) 1 EMIT-VREGS lshift 1-  HOME-MASK xor ;
 
 \ The class a want of class fl gets: float only where the target has float
 \ vregs.
 : CLASS ( bool -- bool ) EMIT-IREGS EMIT-VREGS < and ;
 
-: INT-MASK ( -- n ) 1 EMIT-IREGS lshift 1- ;
+: INT-MASK ( -- n ) 1 POOL lshift 1- ;
 
 \ The vregs of class fl.
 : CLASS-MASK ( bool -- n ) if ALL-FREE INT-MASK xor else INT-MASK then ;
 
 : VS-MAX ( -- n )
    EMIT-VREGS EMIT-IREGS - {: f:n :}
-   f 0= if EMIT-IREGS exit then
-   EMIT-IREGS f min ;
+   f 0= if POOL exit then
+   POOL f min ;
 
 : TOP ( -- n ) VS-N @ 1- ;
 
@@ -402,7 +408,9 @@ variable FREE                       \ bit k set: no entry holds vreg k
    0 VS-N @ 0 ?do i x <> i REG? and i VS-VAL @ v = and if 1+ then loop ;
 
 \ Free a vreg once no entry holds it; one an entry still holds stays allocated.
+\ A home is never allocated.
 : RELEASE ( vreg -- )
+   dup HOME? if drop exit then
    VREG>N {: n:n :}
    n NO-ENTRY HOLDERS 0<> if exit then
    1 n lshift FREE @ or FREE ! ;
@@ -457,16 +465,16 @@ variable FREE                       \ bit k set: no entry holds vreg k
    loop ;
 
 \ Entry k's offset added, for it and the entries of the same vreg and offset: in
-\ place, or in another vreg when an entry holds the vreg at another offset or
-\ KEEP-CELL? keeps its cell. An integer vreg is then free: KEEP-CELL? saw one, or
-\ two entries share one and the entries and taken vregs are at most VS-MAX. So
-\ nothing is evicted and k stays put.
+\ place, or in another vreg when an entry holds the vreg at another offset,
+\ KEEP-CELL? keeps its cell or it is a home. An integer vreg is then free:
+\ KEEP-CELL? saw one, or k's vreg is a home or shared while the entries and
+\ taken vregs are at most VS-MAX. So nothing is evicted and k stays put.
 : ADD-OFF ( n -- ) {: k:n :}
    k VS-OFF @ {: off:n :}
    off 0= if exit then
    k VREG@ {: a:vreg :}
    a VREG>N {: v:n :}
-   v NO-ENTRY HOLDERS  v off AT-OFF  <>  a KEEP-CELL?  or
+   v NO-ENTRY HOLDERS  v off AT-OFF  <>  a KEEP-CELL? or  a HOME? or
    if FREE @ INT-MASK and LOWEST else a then {: d:vreg :}
    d a off EMIT-ADD
    v off d VREG>N REBASE
@@ -649,18 +657,18 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
 : SHARED? ( n n -- bool ) {: k:n x:n :} k VS-VAL @ x HOLDERS 1 > ;
 
 \ Entry k moved to a fresh vreg of class fl. A vreg of the class is free, as
-\ one is while k's is shared, KEEP-CELL? holds or k's is of the other class,
-\ so ALLOC evicts nothing and k stays put.
+\ one is while k's is shared, KEEP-CELL? holds, k's is a home or of the other
+\ class, so ALLOC evicts nothing and k stays put.
 : RELABEL ( n bool -- vreg ) {: k:n fl:bool :}
    fl ALLOC {: d:vreg :}
    K-REG d VREG>N k ENTRY!
    d ;
 
 \ Whether entry k, written in place while entry x is consumed, is in a vreg
-\ shared with a third entry or one whose cell KEEP-CELL? keeps.
+\ shared with a third entry, one whose cell KEEP-CELL? keeps or a home.
 : COPIES? ( n n -- bool ) {: k:n x:n :}
    k REG? 0= if false exit then
-   k x SHARED?  k VREG@ KEEP-CELL?  or ;
+   k x SHARED?  k VREG@ KEEP-CELL? or  k VREG@ HOME? or ;
 
 \ Entry k in a vreg of class fl no entry other than k and x holds, for an
 \ operation that writes it in place (d op= s) and consumes entry x, NO-ENTRY
@@ -678,11 +686,11 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
 
 \ Entry k's vreg for an operation that overwrites it whole and reads the old
 \ value only as an input register: an entry that shares its vreg, or whose vreg
-\ KEEP-CELL? keeps, gets a fresh one, and nothing is copied into it. The old
-\ vreg may be free, so the caller emits before it allocates again.
+\ KEEP-CELL? keeps or is a home, gets a fresh one, and nothing is copied into
+\ it. The old vreg may be free, so the caller emits before it allocates again.
 : WRITE-TARGET ( n -- vreg ) {: k:n :}
    k MAT {: r:vreg :}
-   k NO-ENTRY SHARED?  r KEEP-CELL?  or 0= if r exit then
+   k NO-ENTRY SHARED?  r KEEP-CELL? or  r HOME? or  0= if r exit then
    k false RELABEL
    r RELEASE ;
 
@@ -1041,19 +1049,23 @@ variable WS-K                        \ operands the word moves
 \ next group. A local is its bind sequence, the checker's number for it in the
 \ unit's scan: a K-LOCAL-DECL token names the next one, a K-LOCAL-REF token the
 \ one it reads. The locals' slots follow the throw counts the unit keeps (THE
-\ THROW ON).
-DYNAMIC-BUFFER L-SLOT n              \ by sequence: the first of its frame slots
+\ THROW ON). A local may live in homes instead (THE HOMES).
+DYNAMIC-BUFFER L-SLOT n              \ by sequence: its first cell's key, a slot or HOME-KEY0 plus a home
 variable L-N                         \ the frame slots the locals in scope hold
 variable G-CELLS                     \ the cells the open group's names hold so far
 DYNAMIC-BUFFER G-CLASS n             \ by cell of the open group: its bind's class
+variable G-FIRST                     \ the open group's first sequence
 variable BINDS                       \ binds so far: the next one's sequence
 variable CLAUSE                      \ a does> definer's clause unit, else -1
+DYNAMIC-BUFFER G-KEY n               \ by cell of the group being bound: its key
+variable HOME-USE                    \ the homes the locals in scope hold
 
 : DECLARE ( n n -- ) {: seq:n at:n :}
    at SPLIT-BINDS {: first:n count:n :}
    seq count >= if E-T0-BINDS throw then
    first seq + BIND-WIDTHS @ {: w:n :}
    first seq + BIND-CLASS @ {: cls:n :}
+   G-CELLS @ 0= if seq G-FIRST ! then
    seq 1+ BINDS !
    seq 1+ L-SLOT-RESERVE
    L-N @ G-CELLS @ +  seq L-SLOT !
@@ -1066,33 +1078,52 @@ variable CLAUSE                      \ a does> definer's clause unit, else -1
    v FLOAT? k SLOT-FL!
    v k EMIT-SLOT-STORE ;
 
-\ Pop c cells into slots base .. base+c-1, the top cell into the last. A cell
-\ in a vreg stays in its class. A cell filled from memory whose place in the
-\ group, counted from the deepest, has a float class in G-CLASS goes to a float
-\ vreg, so its slot reloads in float (THE SLOT CLASSES); every other fill goes
-\ to integer.
-: BIND-CELLS ( n n -- ) {: base:n c:n :}
+\ A cell in home vreg h has key HOME-KEY0 + h, past every slot's.
+1 40 lshift constant HOME-KEY0
+
+\ The home vreg of key k, or -1 for a slot's or a record cell's.
+: HOME-AT ( n -- n ) {: k:n :}
+   k HOME-KEY0 < if -1 exit then
+   k HOME-KEY0 - ;
+
+\ Entry k bound into home h, the one write of it (t0-emit.f THE HOMES).
+: HOME-PUT ( n vreg -- ) {: k:n h:vreg :}
+   k CONST? if  h HOME-BIND  k VS-VAL @ h EMIT-LIT  exit then
+   k VREG@  k VS-OFF @ {: r:vreg off:n :}
+   h HOME-BIND
+   off 0= if h r EMIT-MOV exit then
+   h r off EMIT-ADD ;
+
+\ Pop c cells to the keys G-KEY names, the top cell to the last: a slot or a
+\ home. A cell in a vreg stays in its class. A cell filled from memory whose
+\ place in the group, counted from the deepest, has a float class in G-CLASS
+\ goes to a float vreg, so its slot reloads in float (THE SLOT CLASSES); every
+\ other fill goes to integer.
+: BIND-CELLS ( n -- ) {: c:n :}
    VS-N @ c min {: v:n :}
    v 0 ?do
-      TOP MAT-ANY  base c + 1- i -  SLOT-PUT
+      c 1- i - G-KEY @ {: k:n :}
+      k HOME-AT {: h:n :}
+      h 0< if TOP MAT-ANY k SLOT-PUT else TOP h >VREG HOME-PUT then
       TOP REMOVE
    loop
    c v ?do
       c 1- i - {: j:n :}
-      j G-CLASS @ WF-FAM-R = ALLOC {: r:vreg :}
+      j G-KEY @ {: k:n :}
+      k HOME-AT {: h:n :}
+      h 0< if j G-CLASS @ WF-FAM-R = ALLOC else h >VREG dup HOME-BIND then
+      {: r:vreg :}
       i v - 1+ {: d:n :}
       i c 1- = if r d EMIT-POP else r d negate EMIT-FILL then
-      r  base j +  SLOT-PUT
-      r RELEASE
+      h 0< if  r k SLOT-PUT  r RELEASE  then
    loop ;
 
-\ Bind n cells from the stack into the slots from L-N, which then holds them.
+\ A replay's bind: n cells from the stack into the slots from L-N, which then
+\ holds them.
 : BIND-GROUP ( n -- ) {: n:n :}
    L-N @ {: base:n :}
-   base n + EMIT-SLOTS  base n BIND-CELLS  base n + L-N ! ;
-
-\ The group's names come into scope only once their cells are bound.
-: CLOSE-GROUP ( -- ) G-CELLS @ BIND-GROUP  0 G-CELLS ! ;
+   n G-KEY-RESERVE  n 0 ?do base i + i G-KEY ! loop
+   base n + EMIT-SLOTS  n BIND-CELLS  base n + L-N ! ;
 
 \ The cells of bind sequence seq in the scan that holds text offset at.
 : LOCAL-CELLS ( n n -- n ) {: seq:n at:n :}
@@ -1254,8 +1285,10 @@ variable PENDING
 \ ---- opening and closing structures ------------------------------------------
 : CS-PUSH ( n n -- ) {: kind:n loc:n :}
    CS-N @ {: k:n :}
-   k 1+ CS-KIND-RESERVE  k 1+ CS-LOC-RESERVE  k 1+ CS-KEPT-RESERVE  k LAY-ROOM
-   kind k CS-KIND !  loc k CS-LOC !  -1 k CS-LAY-N !  k CACHE-VOID  0 k CS-KEPT !
+   k 1+ CS-KIND-RESERVE  k 1+ CS-LOC-RESERVE  k 1+ CS-HOME-RESERVE
+   k 1+ CS-KEPT-RESERVE  k LAY-ROOM
+   kind k CS-KIND !  loc k CS-LOC !  HOME-USE @ k CS-HOME !
+   -1 k CS-LAY-N !  k CACHE-VOID  0 k CS-KEPT !
    k 1+ CS-N ! ;
 
 : CS-POP2 ( n n -- ) {: a:n b:n :}
@@ -1274,7 +1307,7 @@ variable PENDING
 \ Valid only after a pop: the popped structure's slot sits at CS-N.
 : CS-LOC@ ( -- n ) CS-N @ CS-LOC @ ;
 
-: SCOPE-END ( -- ) CS-LOC@ L-N ! ;
+: SCOPE-END ( -- ) CS-LOC@ L-N !  CS-N @ CS-HOME @ HOME-USE ! ;
 
 : CC? ( -- bool ) PENDING @ 0<> ;
 
@@ -1299,15 +1332,16 @@ variable PENDING
    k VS-VAL @ {: v:n :}
    false k 0 ?do i REG? i VS-VAL @ v = and or loop ;
 
-\ FREE is exactly the vregs no entry holds (ADOPT), less those the caller took
-\ (TAKE), so the entries and the taken vregs, at most VS-MAX, leave ALLOC a free
-\ vreg each time and it evicts nothing. EMIT-LIT, EMIT-ADD and EMIT-MOV keep the
-\ condition codes for a fused branch.
+\ A layout's vregs are distinct and no home. FREE is exactly the vregs no entry
+\ holds (ADOPT), less those the caller took (TAKE), so the entries and the
+\ taken vregs, at most VS-MAX, leave ALLOC a free vreg each time and it evicts
+\ nothing. EMIT-LIT, EMIT-ADD and EMIT-MOV keep the condition codes for a fused
+\ branch.
 : SETTLE ( -- )
    ADD-OFFS
    VS-N @ 0 ?do
       i CONST? if i  i VS-KIND @ K-FCONST =  MAT-AS drop else
-         i HELD-BELOW? if
+         i HELD-BELOW?  i VREG@ HOME? or  if
             i VREG@ {: s:vreg :}
             i s FLOAT? RELABEL s EMIT-MOV
          then
@@ -1503,7 +1537,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    end 0< if CACHE-CLEAR exit then
    k CS-LAY-N @ {: n:n :}
    j 1+ end READ-MASK  CACHED @ and  INT-MASK and  k n HELD-BACK invert and {: m:n :}
-   k CS-KIND @ CS-DO = if m  EMIT-IREGS n - 2 - 0 max  LOWEST-BITS else m then
+   k CS-KIND @ CS-DO = if m  POOL n - 2 - 0 max  LOWEST-BITS else m then
    CACHED !
    k CACHE-KEEP  1 k CS-KEPT ! ;
 
@@ -1560,16 +1594,19 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    EMIT-BEGIN, ;
 
 \ The exit's layout is recorded under the head's, which moves up a slot with
-\ its kept facts; the body continues in the exit's.
+\ its kept facts; the body continues in the exit's. Both end the scope where
+\ the `begin` began it.
 : DO-WHILE ( -- )
    CS-BEGIN CS-POP
    CS-LOC@ {: loc:n :}
    CS-N @ {: k:n :}
+   k CS-HOME @ {: homes:n :}
    k CS-LAY-N @ {: head:n :}
    k CACHE-MASK @  k CS-KEPT @ {: facts:n kept:n :}
    k 1+ LAY-ROOM  k k 1+ LAY-COPY
    CS-WHILE loc CS-PUSH
    CS-BEGIN loc CS-PUSH  head k 1+ CS-LAY-N !
+   homes k CS-HOME !  homes k 1+ CS-HOME !
    facts k 1+ CACHE-MASK !  kept k 1+ CS-KEPT !
    CC? if
       CC-TAKE {: c:cc :}
@@ -1860,10 +1897,13 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
 \ Where the running engine's `execute` starts once OPS-MAP ran, else 0.
 SCRATCH-VARIABLE EXEC-START
 
+\ The xt's vreg is written, so a home's is copied first.
 : DO-EXECUTE ( -- )
    TAKE {: x:vreg :}
    SPILL-ALL
-   x EMIT-EXECUTE ;
+   x HOME? 0= if x EMIT-EXECUTE exit then
+   false ALLOC {: d:vreg :}
+   d x EMIT-MOV  d EMIT-EXECUTE  d RELEASE ;
 
 \ A call spills first. A body's last token outside every structure tail-calls a callee in the code
 \ region; a unit that built a record calls instead, since a tail call would free the record's frame.
@@ -1907,13 +1947,14 @@ SCRATCH-VARIABLE EXEC-START
 : BOOL-TRUTH ( -- ) 1 ENSURE  TOP CONST? if [: 0<> bool>n ;] FOLD1 exit then  BOOL-VALUE ;
 
 \ The top address in a vreg no entry holds, and how far past the address it is;
-\ one an entry shares is copied: that entry's REMOVE, EVICT's too, frees it.
+\ a home, or a vreg an entry shares (that entry's REMOVE or EVICT frees it), is
+\ copied.
 : TAKE-BASE ( -- vreg n )
    1 ENSURE
    TOP VS-OFF @ {: off:n :}
    0 TOP VS-OFF !
    TAKE {: r:vreg :}
-   r VREG>N NO-ENTRY HOLDERS 0= if r off negate exit then
+   r VREG>N NO-ENTRY HOLDERS 0=  r HOME? 0= and  if r off negate exit then
    false ALLOC {: d:vreg :}
    d r off EMIT-ADD
    d 0 ;
@@ -2094,8 +2135,11 @@ variable READS-N                    \ the entries READS holds
    loop
    READS-N @ at - ;
 
-\ A vreg holding the cell of key k, loaded in the class SLOT-FL? names.
+\ A vreg holding the cell of key k: its home, or loaded in the class SLOT-FL?
+\ names.
 : KEY-CELL ( n -- vreg ) {: k:n :}
+   k HOME-AT {: h:n :}
+   h 0 >= if h >VREG exit then
    k KEY-VREG {: v:n :}
    v 0< if
       k SLOT-FL? ALLOC {: r:vreg :}
@@ -2593,7 +2637,9 @@ DYNAMIC-BUFFER HOP-SLOT n
 EXPORT CHECKER-TAPE:K-IS
 
 \ Whether token k becomes a call, as CALL-TOKEN and WORD-CALL lower it: a
-\ wrong answer costs only speed (THE LOOP HEADS).
+\ wrong answer costs only speed, at a loop head (THE LOOP HEADS) and for a
+\ home (THE HOMES), as a unit that binds a home saves it whether it calls or
+\ not.
 : CALLS? ( n -- bool ) {: k:n :}
    k TOKEN-KIND @ {: kind:n :}
    kind K-PRINTED-STRING =  kind K-IS = or if true exit then
@@ -2633,6 +2679,146 @@ EXPORT CHECKER-TAPE:K-IS
       dup 0= if drop exit then
       swap NEXT-OWN
    repeat 2drop -1 ;
+
+\ ---- the homes ---------------------------------------------------------------
+\ THE HOMES (t0-emit.f). A local's cells live in a run of homes rather than
+\ slots when the local is read after a token that becomes a call (CALLS?), or
+\ in a loop that calls, so no call makes it load again: CLOSE-GROUP gives the
+\ free homes, in bind order, to the integer locals of the group CROSSING names
+\ in one walk of the group's scope, and a homed local takes no slot; its key is
+\ HOME-KEY0 plus its home. A home is free while no local in scope holds it
+\ (HOME-USE, which a block's end restores as it does L-N) and no entry holds
+\ it. It holds its cell from the bind, its one write, to its scope's end: an
+\ entry that holds it shares it (COPIES?, WRITE-TARGET, ADD-OFF, TAKE-BASE,
+\ DO-EXECUTE), a layout copies it out (SETTLE), RELEASE never frees it, and a
+\ reading quotation's record copies it (MAKE-RECORD). A replay's binds take no
+\ home.
+
+\ Local seq's bit among the open group's locals, counted from G-FIRST; 0 outside
+\ the group or past its 64th.
+: GROUP-BIT ( n -- n ) G-FIRST @ - {: k:n :}
+   k 0<  k BINDS @ G-FIRST @ - >= or  k 63 > or if 0 exit then
+   1 k lshift ;
+
+\ CROSSING's walk. X-D counts the structures and X-L the loops opened since the
+\ bind; X-RIN holds the locals a loop still open read before any call, and
+\ X-CROSS those a read or a loop's call crosses.
+variable X-SEEN                      \ nonzero once a call passed
+variable X-RIN
+variable X-CROSS
+variable X-D
+variable X-L
+
+\ The locals of mask r read: crossed after a call, which is all that matters
+\ once one passed.
+: CROSS-READ ( n -- ) {: r:n :}
+   X-SEEN @ 0<> if  r X-CROSS @ or X-CROSS !  exit then
+   X-L @ 0 > if r X-RIN @ or X-RIN ! then ;
+
+: CROSS-CALL ( -- )
+   1 X-SEEN !
+   X-L @ 0 > if X-RIN @ X-CROSS @ or X-CROSS ! then ;
+
+\ Control word c passed: false past the scope, which a closer of a structure
+\ opened before the bind ends, or an `else` or `endof` of one.
+: CROSS-CONTROL ( n -- bool ) {: c:n :}
+   c CF-RECURSE = if  X-SEEN @ 0= if CROSS-CALL then  true exit then
+   c LOOP-OPENER? if X-L @ 1+ X-L ! then
+   c LOOP-CLOSER? if  X-L @ 1- dup X-L !  0= if 0 X-RIN ! then  then
+   X-D @ {: d:n :}
+   c CF-IF =  c CF-CASE = or  c CF-WHILE = or  c LOOP-OPENER? or if
+      d 1+ X-D !  true exit
+   then
+   c CF-REPEAT = if  d 2 - dup X-D !  0 >= exit then
+   c CF-THEN =  c CF-ENDCASE = or  c LOOP-CLOSER? or if  d 1- dup X-D !  0 >= exit then
+   c CF-ELSE =  c CF-ENDOF = or  d 0= and 0= ;
+
+\ The walk past token t: the next token of the unit, past a quotation whose
+\ record reads at its `[:`, or -1 at the scope's or the unit's end.
+: CROSS-STEP ( n -- n ) {: t:n :}
+   t TOKEN-KIND @ {: kind:n :}
+   kind K-LOCAL-REF = if  t TOKEN-A0 @ GROUP-BIT CROSS-READ  t 1+ exit then
+   kind K-CONTROL = if
+      t TOKEN-A0 @ {: c:n :}
+      c CF-QUOT-OPEN = if
+         t 1+ SPAN-END {: e:n :}
+         0  e t 1+ ?do
+            i TOKEN-KIND @ K-LOCAL-REF = if i TOKEN-A0 @ GROUP-BIT or then
+         loop CROSS-READ
+         e 1+ exit
+      then
+      c CF-QUOT-CLOSE = if -1 exit then
+      c CROSS-CONTROL if t 1+ else -1 then exit
+   then
+   kind K-MATCH = if  X-D @ 1+ X-D !  t 1+ exit then
+   kind K-MATCH-END = if  X-D @ 1- dup X-D !  0< if -1 else t 1+ then exit then
+   X-SEEN @ 0= if  t CALLS? if CROSS-CALL then  then
+   t 1+ ;
+
+\ Of the locals of mask want in the group closed at token j, those read after a
+\ token that becomes a call, or in a loop opened after j that calls, before
+\ their scope ends: one walk from j, which stops once every one crossed.
+: CROSSING ( n n -- n ) {: want:n j:n :}
+   0 X-SEEN !  0 X-RIN !  0 X-CROSS !  0 X-D !  0 X-L !
+   SPLIT @ j > if SPLIT @ else TOKENS @ then {: end:n :}
+   j 1+ begin dup end < while
+      CROSS-STEP {: t:n :}
+      t 0<  X-CROSS @ want and want =  or if X-CROSS @ exit then
+      t
+   repeat drop X-CROSS @ ;
+
+\ The homes no local in scope and no entry holds.
+: FREE-HOMES ( -- n )
+   HOME-MASK HOME-USE @ invert and
+   VS-N @ 0 ?do  i REG? if 1 i VS-VAL @ lshift invert and then  loop ;
+
+\ Whether a cell of local seq, from cell g of the open group, is not float.
+: INT-CELL? ( n n -- bool ) {: seq:n g:n :}
+   false  seq ORD @ 1- TOKEN-OFF @ LOCAL-CELLS 0 ?do
+      g i + G-CLASS @ WF-FAM-R <> or
+   loop ;
+
+\ The open group's locals that may take a home, as GROUP-BIT names them.
+: HOME-WANT ( -- n )
+   0  BINDS @ G-FIRST @ ?do
+      i  i L-SLOT @ L-N @ -  INT-CELL? if i GROUP-BIT or then
+   loop ;
+
+\ The lowest home h of mask m with h .. h+w-1 all in m, or -1.
+: HOME-RUN ( n n -- n ) {: m:n w:n :}
+   1 w lshift 1- {: run:n :}
+   EMIT-IREGS w - 1+  POOL ?do
+      run i lshift  dup m and = if i unloop exit then
+   loop -1 ;
+
+\ Local seq of the open group placed after slot s: in a run of the homes m
+\ holds when x names it, else in slots from s. Its key and its cells' G-KEY,
+\ the homes left and the next slot.
+: PLACE-LOCAL ( n n n n -- n n ) {: m:n s:n x:n seq:n :}
+   seq L-SLOT @ L-N @ - {: g:n :}
+   seq ORD @ 1- TOKEN-OFF @ LOCAL-CELLS {: w:n :}
+   seq GROUP-BIT x and 0<>  w 0 > and if m w HOME-RUN else -1 then {: h:n :}
+   h 0< if s else h HOME-KEY0 + then {: key:n :}
+   key seq L-SLOT !
+   w 0 ?do  key i +  g i +  G-KEY !  loop
+   h 0< if m  s w + exit then
+   1 w lshift 1- h lshift {: run:n :}
+   run HOME-USE @ or HOME-USE !
+   m run invert and  s ;
+
+\ The group's names come into scope only once their cells are bound, the
+\ group's close being the token before the cursor. Its locals that cross a
+\ call take free homes in bind order and no slot.
+: CLOSE-GROUP ( -- )
+   G-CELLS @ {: c:n :}
+   L-N @ {: base:n :}
+   c 0= if  base EMIT-SLOTS  exit then
+   c G-KEY-RESERVE
+   FREE-HOMES {: m:n :}
+   m 0<> if HOME-WANT else 0 then {: want:n :}
+   want 0<> if want  ORD @ 1- CROSSING  want and else 0 then {: x:n :}
+   m base  BINDS @ G-FIRST @ ?do  x i PLACE-LOCAL  loop {: s:n :} drop
+   s EMIT-SLOTS  c BIND-CELLS  s L-N !  0 G-CELLS ! ;
 
 \ The address of this thread's throw count pushed.
 : THROWS-AT ( -- ) PUSH-BASE  THROWS-CELL PUSH-CONST [: + ;] OP-ADD true ALU2 ;
@@ -3379,7 +3565,7 @@ EXPORT CHECK:MULTI-ERR
    EMIT-VREGS 1+ VS-OFF-RESERVE  EMIT-VREGS RS-V-RESERVE
    0 VS-N !  ALL-FREE FREE !  0 CS-N !  0 DO-N !  0 L-N !  0 TAILED !
    0 DEAD !  0 PENDING !  0 G-CELLS !  0 REC-NEXT !  -1 STEPS-LEFT !
-   0 SLOT-FL-N ! ;
+   0 SLOT-FL-N !  0 HOME-USE ! ;
 
 \ The token that ended a body short of a `;]`: the split's `does>`, or `;` past
 \ the last token.

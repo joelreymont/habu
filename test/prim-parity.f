@@ -7,8 +7,9 @@
 \ entry. A case passes its operands through locals; the
 \ property SPELLINGS holds tier 0's literal and folded
 \ spellings of the binary operators to PRIM-REF,
-\ test/t0-frame.f tier 0's frames around many locals and test/t0-loop.f its
-\ locals kept across loop heads.
+\ test/t0-frame.f tier 0's frames around many locals, test/t0-loop.f its
+\ locals kept across loop heads and test/t0-homes.f its locals kept across
+\ calls.
 
 require src/core/exit-status.f
 require src/lib/test/assert.f
@@ -22,6 +23,7 @@ require src/lib/property.f
 require test/t0-spelling.f
 require test/t0-frame.f
 require test/t0-loop.f
+require test/t0-homes.f
 
 package PARITY
 private
@@ -691,6 +693,7 @@ SPELLINGS
 T0-SPELLING:CHAINS
 T0-FRAME:FRAMES
 T0-LOOP:LOOPS
+T0-HOMES:HOMED
 REPORT
 T-REPORT
 
