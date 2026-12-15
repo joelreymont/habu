@@ -385,11 +385,14 @@ $5D constant CLOSE-BRACKET
 : HTTP-END ( str -- n )
    HTTP-AT {: s:n h:str p:n end:n :} end ;
 
+\ HTTP-AT's answers for a host that may also hold well-formed non-ASCII UTF-8.
+: IDN-AT ( str -- n str n n )
+   [: IDN-HOST-LEN ;] HTTP-READ-WITH {: code:n :}
+   code 0<> if code throw then ;
+
 \ HTTP-END's answer for a host that may also hold well-formed non-ASCII UTF-8.
 : IDN-END ( str -- n )
-   [: IDN-HOST-LEN ;] HTTP-READ-WITH {: s:n h:str p:n end:n code:n :}
-   code 0<> if code throw then
-   end ;
+   IDN-AT {: s:n h:str p:n end:n :} end ;
 
 \ The offset of the last `/` below w, or 0.
 : LAST-SLASH ( str -- n )
@@ -615,8 +618,7 @@ public
 \ for a host's well-formed non-ASCII UTF-8.
 : URL-ESCAPE+ ( str ^VEC:vector<u8> -- )
    {: t:str v:^ :}
-   t [: IDN-HOST-LEN ;] HTTP-READ-WITH {: sl:n h:str port:n p:n code:n :}
-   code 0<> if code throw then
+   t IDN-AT {: sl:n h:str port:n p:n :}
    t p PATH-END {: q:n :}
    t HASH-END {: f:n :}
    t p q p - STR:SLICE [: PATH-KEPT? ;] ENCODED-LEN
@@ -632,24 +634,27 @@ public
    out s f s STR:LEN f - STR:SLICE [: FRAGMENT-KEPT? ;] ENCODE-PIECE drop ;
 
 \ The scheme, the host, brackets kept, and the port HTTP-AT reads from an
-\ http(s) URL. Rejected as HTTP-AT rejects.
+\ http(s) URL. Rejected as HTTP-AT rejects, but for a host's well-formed
+\ non-ASCII UTF-8.
 : ORIGIN ( str -- str str n )
    {: t:str :}
-   t HTTP-AT {: s:n h:str p:n end:n :}
+   t IDN-AT {: s:n h:str p:n end:n :}
    t STR:DATA s >str h p ;
 
 \ Whether the text is an http(s) URL's origin alone: `http://` or `https://`, a
-\ host and an optional port as HTTP-READ reads them, and no byte after. An
-\ origin writes its port's digits or omits the port: a trailing `:` is false.
+\ host and an optional port as HTTP-READ reads them, but for a host's
+\ well-formed non-ASCII UTF-8, and no byte after. An origin writes its port's
+\ digits or omits the port: a trailing `:` is false.
 : ORIGIN? ( str -- bool )
    {: t:str :}
-   t HTTP-READ {: s:n h:str p:n end:n code:n :}
+   t [: IDN-HOST-LEN ;] HTTP-READ-WITH {: s:n h:str p:n end:n code:n :}
    code 0<>  end t STR:LEN <> or if false exit then
    t STR:DATA end + 1- c@ [char] : <> ;
 
 \ Whether two http(s) URLs share an origin: schemes equal without case, hosts
-\ without ASCII case, ports as numbers, defaults applied. Rejected as HTTP-AT
-\ rejects.
+\ without ASCII case and other bytes exactly, ports as numbers, defaults
+\ applied. Rejected as HTTP-AT rejects, but for a host's well-formed non-ASCII
+\ UTF-8.
 : SAME-ORIGIN? ( str str -- bool )
    {: a:str b:str :}
    a ORIGIN {: s:str h:str p:n :}

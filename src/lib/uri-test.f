@@ -521,6 +521,19 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" http://a.example:/x" URI:ORIGIN 80 T= drop drop
    [: s" http://a.example:0/x" ORIGIN-DROP ;] E-URI-HOST TTHROWSQ ;
 
+\ A host's well-formed non-ASCII UTF-8 read as URL-ESCAPE+ reads it: its ASCII
+\ case folds and its other bytes compare exactly; a host whose UTF-8 is not
+\ well-formed is rejected.
+: ORIGIN-IDN ( -- )
+   s" https://bücher.example:8443/a" URI:ORIGIN
+   8443 T=  s" bücher.example" T$=  s" https" T$=
+   s" https://bücher.example" URI:ORIGIN? TTRUE
+   s" https://bücher.example/" URI:ORIGIN? TFALSE
+   s\" https://b\xFCcher.example" URI:ORIGIN? TFALSE
+   s" https://BüCHER.example/a" s" https://bücher.example/b" URI:SAME-ORIGIN? TTRUE
+   s" https://BÜCHER.example/a" s" https://bücher.example/b" URI:SAME-ORIGIN? TFALSE
+   [: s\" https://b\xFCcher.example/a" ORIGIN-DROP ;] E-URI-HOST TTHROWSQ ;
+
 \ The path and query without the fragment; none after a bare authority.
 : REQUEST-TARGETS ( -- )
    s" https://h/sap/X/A?$skiptoken=5#f" URI:REQUEST-TARGET$
@@ -711,6 +724,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    SAME-ORIGINS
    ORIGINS-ALONE
    ORIGIN-PORTS
+   ORIGIN-IDN
    REQUEST-TARGETS
    QUERY-ENCODES
    QUERY-OWN
