@@ -4799,8 +4799,10 @@ TABLE-BASE KEY-CELLS-P   variable KEY-CELLS-CAP   variable KEY-CELLS-N
    KEY-EPOCH @ TFM-EPOCH @ = IF EXIT THEN
    TYPE-KEYS CHAIN-CLEAR  0 KEY-CELLS-N !  TFM-EPOCH @ KEY-EPOCH ! ;
 \ A term's kept key holds while this stands: only an unbind, an undo or a reused term id changes
-\ what a keyed term reads, and each moves LINK-GEN. TFM-EPOCH starts at 1, so a zeroed cell never holds.
-: KEY-STAMP ( -- n ) LINK-GEN @  TFM-EPOCH @ 32 lshift or ;
+\ what a keyed term reads, and each moves LINK-GEN. LINK-GEN and TFM-EPOCH only grow, one at a time,
+\ so their sum grows at each move of either and never returns to a value it had. TFM-EPOCH starts
+\ at 1, so a zeroed cell never holds.
+: KEY-STAMP ( -- n ) LINK-GEN @  TFM-EPOCH @ + ;
 \ The key cells of a pointer, stale cell or param term.
 : KEY-PAIR ( n -- ^n ) dup TAG KEY-BASE @  swap PAY 2 * cells + ;
 \ Whether a resolved term's tag keeps a key: only a pointer, stale cell or param does.
