@@ -615,6 +615,12 @@ create SPOT-BUF PATH-CAP allot
    s" " s" " 0 AGREES
    s" a4.f" S\" : MK ( n -- ) create , does> ( -- n ) @ ;\n7 MK Z\n' Z execute 7 <> [if] : WRONG ( -- n ) ; [then]\n" PROGRAM
    s" " s" " 0 AGREES
+   \ SQ and E have entry units: a step enters SQ at its xt, TW calls it past
+   \ its xt, and E's rejection throws as own-x.f's does.
+   s" a6.f" S\" : SQ ( n -- n ) dup * ;\n: TW ( n -- n ) SQ SQ ;\n3 SQ 9 <>  4 ' SQ execute 16 <> or  3 TW 81 <> or [if] : WRONG ( -- n ) ; [then]\n" PROGRAM
+   s" " s" " 0 AGREES
+   s" own-e.f" S\" : E ( n -- n ) s\" : BAD ( -- n ) 1 2 ;\" evaluate-closed  begin again ;\n1 E drop\n" PROGRAM
+   s" E-MISMATCH" s" own-e.f:2:3" 70 AGREES
    \ After the skip what R's run records, the rejection its `catch` owns
    \ included, is not the check's: R0's record is the only one.
    s" mute1.f" S\" require src/lib/fs.f\nrequire src/core/rejection.f\nrequire src/core/exit-status.f\ns\" %/x\" s\" a\" FS:WRITE-ALL\n: R ( -- ) [: s\" E-X\" REJECTION:OPEN  s\" x\" REJECTION:EMIT-STR  EXIT-STATUS:REJECTED REJECTION:STOP ;] catch drop ;\n' R execute\n" LOOSE-PROGRAM

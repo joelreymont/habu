@@ -1809,9 +1809,15 @@ variable DO-N                       \ the open levels
 \ True once the body has left through a tail call: nothing follows it.
 variable TAILED
 variable REC-NEXT                    \ the open unit's next free record cell
+\ 1 while unit 0 is an entry unit (ENTRY-UNIT) and the body is unit 1, else 0;
+\ quotation k is unit k + UNIT0.
+variable UNIT0
+variable UNIT-M                      \ the results the open unit gives back in registers
+
+: QUNIT ( n -- n ) UNIT0 @ + ;
 
 : DO-EXIT ( -- ) SPILL-ALL EMIT-RETURN 1 DEAD ! ;
-: DO-RECURSE ( -- ) SPILL-ALL EMIT-CALL-SELF ;
+: DO-RECURSE ( -- ) SPILL-ALL UNIT0 @ EMIT-CALL-UNIT ;
 
 DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
                                      \ return-stack move's vregs, the deepest
@@ -1891,15 +1897,16 @@ SCRATCH-VARIABLE EXEC-START
    false ALLOC {: d:vreg :}
    d x EMIT-MOV  d EMIT-EXECUTE  d RELEASE ;
 
-\ A call spills first. A body's last token outside every structure tail-calls a callee in the code
-\ region; a unit that built a record calls instead, since a tail call would free the record's frame.
+\ A call to `to`, whose callee gives back m results in registers, spills first. A body's last token
+\ outside every structure tail-calls a callee in the code region that gives back as many as the
+\ unit; a unit that built a record calls instead, since a tail call would free the record's frame.
 \ `execute` is no call: DO-EXECUTE runs its xt in place. A kernel callee stays a call: a jump there
 \ saves about 1 KB of 2.4 MB of code and would make a kernel build's code differ from an engine
 \ build's, so the two could not share start-up objects.
-: DO-CALL ( n n -- ) {: to:n loc:n :}
+: DO-CALL ( n n n -- ) {: to:n m:n loc:n :}
    to EXEC-START @ = if DO-EXECUTE exit then
    SPILL-ALL
-   CS-N @ 0= AT-END? and to NPUB:IN-REGION? and REC-NEXT @ 0= and if
+   CS-N @ 0= AT-END? and to NPUB:IN-REGION? and REC-NEXT @ 0= and  m UNIT-M @ = and if
       to loc EMIT-TAIL
       1 TAILED ! exit
    then
@@ -2029,7 +2036,7 @@ CAST: XT>N ( xt -- n )
    v PUSH-ADDR
    counted if exit then
    u PUSH-CONST
-   kind K-PRINTED-STRING = if ['] type XT>N k TOKEN-OFF @ DO-CALL then ;
+   kind K-PRINTED-STRING = if ['] type XT>N 0 k TOKEN-OFF @ DO-CALL then ;
 
 \ ---- is ----------------------------------------------------------------------
 \ `is W` pushes W's cell (NDICT:REC-DEFER-CELL) and calls `xt!`; a W that is missing or no deferred word is E-T0-DEFER.
@@ -2041,7 +2048,7 @@ CAST: XT>N ( xt -- n )
    r XREF-REC NDICT:REC-DEFER-CELL {: cell:n :}
    cell 0= if tok NOT-DEFER then
    cell PUSH-ADDR
-   ['] xt! CALLABLE>N loc DO-CALL ;
+   ['] xt! CALLABLE>N 0 loc DO-CALL ;
 
 \ ---- quotations --------------------------------------------------------------
 \ A quotation is a unit of its own in the same emission (src/habu/t0-emit.f
@@ -2163,7 +2170,7 @@ variable READS-N                    \ the entries READS holds
    lo 1- TOKEN-OFF @ {: at:n :}
    REC-NEXT @ {: base:n :}
    false ALLOC {: r:vreg :}
-   k r EMIT-ADDR-QUOT  r base EMIT-REC-STORE  r RELEASE
+   k QUNIT r EMIT-ADDR-QUOT  r base EMIT-REC-STORE  r RELEASE
    base 1+  k QR-AT @ dup k QR-N @ + swap ?do
       i READS @ {: seq:n :}
       seq at LOCAL-CELLS 0 ?do
@@ -2183,7 +2190,7 @@ variable READS-N                    \ the entries READS holds
    k 1+ NQ !
    READS-N @ k QR-AT !
    ORD @ KEEP-READS k QR-N !
-   k QR-N @ 0= if SKIP-QUOT  ORD @ 1- TOKEN-A1 @ k QACTS !  k PUSH-UNIT exit then
+   k QR-N @ 0= if SKIP-QUOT  ORD @ 1- TOKEN-A1 @ k QACTS !  k QUNIT PUSH-UNIT exit then
    k ORD @ MAKE-RECORD
    SKIP-QUOT  ORD @ 1- TOKEN-A1 @ k QACTS ! ;
 
@@ -2218,7 +2225,7 @@ EXPORT CHECKER-TAPE:K-NAME
 \ The clause's patch.
 : DOES-TAIL ( -- )
    NQ @ NESTED @ + CLAUSE !
-   EMPTY-CLAUSE @ if 0 PUSH-CONST else CLAUSE @ PUSH-UNIT then
+   EMPTY-CLAUSE @ if 0 PUSH-CONST else CLAUSE @ QUNIT PUSH-UNIT then
    NDEFINITION:DOES-TEXT {: s:str :}
    s INTERN:STRING PUSH-ADDR
    s STR:LEN PUSH-CONST
@@ -3363,6 +3370,14 @@ EXPORT CHECK:WF-N@
    then
    false ;
 
+\ Where a call of record rec, which enters at to, lands, and the results it
+\ gives back in registers: its body, unit 1, when unit 0 is an entry unit.
+: ENTERED ( ^n n -- n n ) {: rec:^ to:n :}
+   rec NDICT:UNITS-AT {: u:n :}
+   u NDICT:UNIT-SHAPE {: n:n m:n :}
+   n m or 0= if to 0 exit then
+   u 0 NDICT:UNIT-START  m EMIT-PASS min ;
+
 \ A fixed word is its stamped value and a cast compiles nothing; r files a DATA
 \ address so publication relocates it. The literals a call takes on top of its
 \ inputs go under a copy word's steps as they go under a call.
@@ -3383,7 +3398,7 @@ EXPORT CHECK:WF-N@
    r REPLAYED? if loc REPLAY exit then
    LOSE
    at HOP? r XREF-REC NDICT:TICK-REJECTED? 0= and if to loc at HOP-CALL exit then
-   to loc DO-CALL ;
+   r XREF-REC to ENTERED loc DO-CALL ;
 
 : CALL-TOKEN ( str n n -- )
    {: tok:str r:n loc:n :}
@@ -3525,10 +3540,11 @@ variable OWN-XT
 
 EXPORT CHECK:MULTI-ERR
 
-: OWN-TEST ( -- )
+\ The address is unit u's: unit 0's for a definition's body.
+: OWN-TEST ( n -- ) {: u:n :}
    OWN-XT @ 0= if exit then
    MULTI-ERR PTR>N PUSH-ADDR  CELL-W false FETCH  DO-IF
-   N-UNITS @ 1- PUSH-UNIT  SPILL-ALL  OWN-XT @ 0 EMIT-CALL  DO-EXIT
+   u PUSH-UNIT  SPILL-ALL  OWN-XT @ 0 EMIT-CALL  DO-EXIT
    DO-THEN ;
 
 \ ---- one unit ----------------------------------------------------------------
@@ -3547,7 +3563,7 @@ EXPORT CHECK:MULTI-ERR
    EMIT-VREGS 1+ VS-OFF-RESERVE  EMIT-VREGS RS-V-RESERVE
    0 VS-N !  ALL-FREE FREE !  0 CS-N !  0 DO-N !  0 L-N !  0 TAILED !
    0 DEAD !  0 PENDING !  0 G-CELLS !  0 REC-NEXT !  -1 STEPS-LEFT !
-   0 SLOT-FL-N !  0 HOME-USE ! ;
+   0 SLOT-FL-N !  0 HOME-USE !  0 UNIT-M ! ;
 
 \ The token that ended a body short of a `;]`: the split's `does>`, or `;` past
 \ the last token.
@@ -3563,11 +3579,11 @@ EXPORT CHECK:MULTI-ERR
 : QUOT ( n -- ) {: k:n :}
    k QORD @ ORD !
    RESET-STATE
-   k EMIT-QUOT-OPEN
+   k QUNIT EMIT-QUOT-OPEN
    k QORD @ OPEN-RECORD
    k QORD @ KEEP-COUNTS
    \ A quotation that reads a local runs only inside its definition: no test.
-   k QR-N @ 0 > if k READER !  EMIT-ENV-OPEN else -1 READER !  OWN-TEST then
+   k QR-N @ 0 > if k READER !  EMIT-ENV-OPEN else -1 READER !  k QUNIT OWN-TEST then
    STOP-XT @ 0<>  k QACTS @ 0<>  and if 0 STOP then
    BODY 0= if END$ UNCLOSED then
    ORD @ 1- TOKEN$ FINISH ;
@@ -3584,14 +3600,29 @@ EXPORT CHECK:MULTI-ERR
 \ parent pushed 0.
 : DO-CLAUSE ( n -- ) {: k:n :}
    CLAUSE-ORD @ ORD !  k 1+ NQ !  RESET-STATE  0 BINDS !  -1 READER !
-   EMPTY-CLAUSE @ if EMIT-UNIT-OPEN else k EMIT-QUOT-OPEN then
+   EMPTY-CLAUSE @ if EMIT-UNIT-OPEN else k QUNIT EMIT-QUOT-OPEN then
    CLAUSE-ORD @ OPEN-RECORD
    CLAUSE-ORD @ KEEP-COUNTS
-   EMPTY-CLAUSE @ 0= if OWN-TEST then
+   EMPTY-CLAUSE @ 0= if k QUNIT OWN-TEST then
    CLAUSE-STOP
    BODY if CONTROL-FAULT then
    END$ FINISH
    CUT @ BINDS-CK ;
+
+\ T0 code calls a word past its xt when its unit 0 is an entry unit, which
+\ enters its body, unit 1: a colon definition with no `does>`, not TRUSTED:,
+\ whose effect has fixed cells over one row tail, not ( -- ). The test is the
+\ same on every target, so a cross build's two walks emit the same units.
+: ENTRY-UNIT ( -- )
+   0 UNIT0 !
+   NDEFINITION:M-DOES @ 0<>  NDEFINITION:TRUSTED? or if exit then
+   NDEFINITION:NAME$ NDICT:SPELL-FIXED-ARITY {: i:n o:n :}
+   i 0 <  i o + 0= or if exit then
+   i 7 min  o 7 min EMIT-SHAPE!
+   1 UNIT0 !
+   1 EMIT-TAIL-UNIT  EMIT-CLOSE
+   EMIT-UNIT-OPEN
+   o 7 min EMIT-PASS min UNIT-M ! ;
 
 \ The name is token 0, so the body starts at token 1.
 : WALK ( -- )
@@ -3604,9 +3635,10 @@ EXPORT CHECK:MULTI-ERR
    RECORD-START
    RESET-STATE
    EMIT-OPEN
+   ENTRY-UNIT
    1 OPEN-RECORD
    1 KEEP-COUNTS
-   OWN-TEST
+   0 OWN-TEST
    PENDING-STOP
    BODY if CONTROL-FAULT then
    cut 0<> if
@@ -3903,7 +3935,7 @@ EXPORT CHECKER-TAPE:DISARM
    ARITY-CK
    STUB-ARM
    [: WALK ;] SHADOWED
-   [: TARGET-WORD? if NQ @ ERROR-EMIT else WALK then ;] HOSTED ;
+   [: TARGET-WORD? if NQ @ UNIT0 @ + ERROR-EMIT else WALK then ;] HOSTED ;
 
 \ The compile window, the emission, the armed stub and a shadow copy no
 \ publication claimed end on every exit.

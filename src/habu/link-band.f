@@ -559,18 +559,6 @@ NOTES TYPED-BUFFER NOTE-REC n
       REC-NEXT @
    repeat ;
 
-\ The register shape, n and m, of the units trailer of emission e's host
-\ record, 0 0 for none.
-: EM-SHAPE ( n -- n n )
-   {: e:n :}
-   e EM-FIRST @
-   begin dup 0 >= while
-      dup NSHADOW:RECORD@ XREF-REC NDICT:UNITS-AT {: u:n :}
-      u 0<> if drop u NDICT:UNIT-SHAPE exit then
-      REC-NEXT @
-   repeat
-   drop 0 0 ;
-
 \ The first target code slot at or past offset n: the running image's reader
 \ rounds the address, and TEXT-VA is a page.
 : SLOT-UP ( n -- n ) NATIVE:X64? if 15 + -16 and exit then  3 + -4 and ;
@@ -616,8 +604,8 @@ NOTES TYPED-BUFFER NOTE-REC n
 
 
 \ A host address's link address: a placed target routine's entry, a kernel
-\ primitive's, a placed quotation's, or -1. ROUTINES builds the table and
-\ PLACE-ROUTINES the offsets.
+\ primitive's, a placed later function's, a unit or a quotation, or -1. ROUTINES
+\ builds the table and PLACE-ROUTINES the offsets.
 : LINK-ADDRESS ( n -- n )
    {: a:n :}
    a LINK-REC {: r:n :}
@@ -628,8 +616,9 @@ NOTES TYPED-BUFFER NOTE-REC n
    then
    a NATIVE:KERNEL-ENTRY {: off:n :}
    off 0 >= if NATIVE:TEXT-VA off + exit then
-   \ Only a value no record or kernel entry matched scans every emission's
-   \ functions: (quotation xt cells) x (functions), here and in QUOTE-ROOT.
+   \ A value no record or kernel entry matched starts a later function, which
+   \ SOURCE-FUNCTION finds by a hashed lookup, as UNIT-REC does for
+   \ LIVE-TARGET, NOTE-AT and QUOTE-ROOT.
    a NSHADOW:SOURCE-FUNCTION {: qe:n qf:n :}
    qe 0< if -1 exit then
    qe PLACED @ 0= if -1 exit then
@@ -680,20 +669,19 @@ NOTES TYPED-BUFFER NOTE-REC n
    rec NDICT:COPY-TRAILER data MAPPED-STEPS NATIVE:BYTES, ;
 
 \ Emission e's units trailer, at the first code slot past what PLACE-ONE laid:
-\ the count past the first with its host record's shape (EM-SHAPE), then each
-\ one's distance back from the trailer.
+\ the count past the first with e's shape, then each one's distance back to it.
 : PLACE-UNITS ( n -- )
    {: e:n :}
    e UNITS-K @ {: k:n :}
    k 0= if exit then
-   e EM-SHAPE {: n:n m:n :}
+   e NSHADOW:SHAPE@ {: n:n m:n :}
    NATIVE:SIZE {: at:n :}
    at SLOT-UP {: u:n :}
    u at - {: pad:n :}
    pad k 1 + 4 * + {: len:n :}
    len UNITS-OUT-RESERVE
    pad 0 ?do 0 >U8 i UNITS-OUT c! loop
-   m 3 lshift n or 24 lshift k or  pad UNITS-OUT LE:U32!
+   k n m NDICT:UNITS-WORD  pad UNITS-OUT LE:U32!
    k 0 ?do
       u  e OFFSET@ e i 1 + NSHADOW:FUNCTION-OFFSET@ +  -
       pad i 1 + 4 * + UNITS-OUT LE:U32!

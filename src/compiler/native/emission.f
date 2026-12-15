@@ -33,6 +33,8 @@ variable N-ADDRS
 DYNAMIC-BUFFER ADDR-OFF-BUF n        \ where an address chain starts
 DYNAMIC-BUFFER ADDR-KIND-BUF n       \ which kind of address it carries
 DYNAMIC-BUFFER ADDR-VALUE-BUF n      \ the address, or its own function's offset
+variable SHAPE-IN                    \ the record's register shape: cells it takes
+variable SHAPE-OUT                   \ and gives back in registers
 
 : SEAL-CK ( -- )
    ST @
@@ -127,6 +129,11 @@ ADDR-CODE constant ADDR-KIND-MAX
 : ADDR-SITE-VALUE@ ( n -- n )
    SEAL-CK N-ADDRS @ IDX-CK ADDR-VALUE-BUF @ ;
 
+\ The register shape its record's units trailer records, n then m; 0 0 for an
+\ emission whose unit 0 is no entry unit.
+: SHAPE ( -- n n )
+   SEAL-CK SHAPE-IN @ SHAPE-OUT @ ;
+
 \ ---- filling the tables, which only a backend does ---------------------------
 \ Nonthrowing: the backend runs it on both paths, the rejecting one
 \ included.
@@ -136,7 +143,8 @@ ADDR-CODE constant ADDR-KIND-MAX
    0 CODE-N !
    -1 PATCH-AT !
    0 HAS-PLACE !  0 PLACE-N !
-   0 N-FUNS !  0 N-CALLS !  0 N-ADDRS ! ;
+   0 N-FUNS !  0 N-CALLS !  0 N-ADDRS !
+   0 SHAPE-IN !  0 SHAPE-OUT ! ;
 
 \ The bytes stay the backend's: they are read in place until CLEAR. OPEN over an
 \ uncleared emission is rejected, and the architecture it names makes a reader
@@ -198,6 +206,9 @@ ADDR-CODE constant ADDR-KIND-MAX
    kind k ADDR-KIND-BUF !
    value k ADDR-VALUE-BUF !
    k 1+ N-ADDRS ! ;
+
+: SHAPE! ( n n -- ) {: n:n m:n :}
+   OPEN-CK n SHAPE-IN !  m SHAPE-OUT ! ;
 
 : SEAL ( -- )
    OPEN-CK construct state sealed ST ! ;

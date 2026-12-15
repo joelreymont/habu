@@ -36,14 +36,15 @@ public
 \ UNIT-RESET clears the target's own state. PROLOGUE and EPILOGUE append the
 \ code for a machine frame of n bytes; PROLOGUE runs once the frame is final,
 \ before RAW is copied, and may patch RAW. The rest take placed offsets in OUT:
-\ SELF-PUT writes the `recurse` call at n to byte 0, ADR-PUT puts the quotation
-\ address at the first n to the second, and BRANCH-PUT writes branch k
+\ UNIT-PUT writes the call, or the tail branch when its flag is true, at the
+\ first n to the unit at the second, ADR-PUT puts the quotation address at the
+\ first n to the second, and BRANCH-PUT writes branch k
 \ ( k at to ). BRANCH-LEN ( k d ) answers the bytes branch k takes beyond its
 \ placeholder, d the distance from the placeholder's start to the target.
 ARCHES TYPED-BUFFER UNIT-RESET-XT [ -- ]
 ARCHES TYPED-BUFFER PROLOGUE-XT [ n ^VEC:vector<u8> -- ]
 ARCHES TYPED-BUFFER EPILOGUE-XT [ n ^VEC:vector<u8> -- ]
-ARCHES TYPED-BUFFER SELF-PUT-XT [ n -- ]
+ARCHES TYPED-BUFFER UNIT-PUT-XT [ n n bool -- ]
 ARCHES TYPED-BUFFER ADR-PUT-XT [ n n -- ]
 ARCHES TYPED-BUFFER BRANCH-LEN-XT [ n n -- n ]
 ARCHES TYPED-BUFFER BRANCH-PUT-XT [ n n n -- ]
@@ -95,8 +96,14 @@ DYNAMIC-BUFFER PCALL-AT n             \ the open unit's call and tail sites: raw
 DYNAMIC-BUFFER PCALL-KIND n           \ first byte, kind, target, loc
 DYNAMIC-BUFFER PCALL-TO n
 DYNAMIC-BUFFER PCALL-LOC n
-variable NSELF
-DYNAMIC-BUFFER SELF-AT n              \ the open unit's `recurse` sites, raw
+variable NUSITE
+DYNAMIC-BUFFER USITE-AT n             \ the open unit's sites calling a unit: raw
+DYNAMIC-BUFFER USITE-UNIT n           \ first byte, unit, and whether a tail branch
+DYNAMIC-BUFFER USITE-TAIL bool
+variable NFWD
+DYNAMIC-BUFFER FWD-AT n               \ closed units' such sites to a unit not begun:
+DYNAMIC-BUFFER FWD-UNIT n             \ placed first byte, unit, tail flag
+DYNAMIC-BUFFER FWD-TAIL bool
 DYNAMIC-BUFFER QUOT-SITE n            \ the address in OUT that names each unit
 
 : SLOT ( -- n ) EMIT-SELECTED ;
@@ -104,7 +111,7 @@ DYNAMIC-BUFFER QUOT-SITE n            \ the address in OUT that names each unit
 : UNIT-RESET ( -- ) SLOT UNIT-RESET-XT @ execute ;
 : PROLOGUE ( n ^VEC:vector<u8> -- ) SLOT PROLOGUE-XT @ execute ;
 : EPILOGUE ( n ^VEC:vector<u8> -- ) SLOT EPILOGUE-XT @ execute ;
-: SELF-PUT ( n -- ) SLOT SELF-PUT-XT @ execute ;
+: UNIT-PUT ( n n bool -- ) SLOT UNIT-PUT-XT @ execute ;
 : ADR-PUT ( n n -- ) SLOT ADR-PUT-XT @ execute ;
 : BRANCH-LEN ( n n -- n ) SLOT BRANCH-LEN-XT @ execute ;
 : BRANCH-PUT ( n n n -- ) SLOT BRANCH-PUT-XT @ execute ;
@@ -129,11 +136,11 @@ public
    at k PCALL-AT !  kind k PCALL-KIND !  to k PCALL-TO !  loc k PCALL-LOC !
    k 1 + NPCALL ! ;
 
-: SELF+ ( n -- ) {: at:n :}
-   NSELF @ {: k:n :}
-   k 1 + SELF-AT-RESERVE
-   at k SELF-AT !
-   k 1 + NSELF ! ;
+: UNIT+ ( n n bool -- ) {: at:n u:n tail:bool :}
+   NUSITE @ {: k:n :}
+   k 1 + USITE-AT-RESERVE  k 1 + USITE-UNIT-RESERVE  k 1 + USITE-TAIL-RESERVE
+   at k USITE-AT !  u k USITE-UNIT !  tail k USITE-TAIL !
+   k 1 + NUSITE ! ;
 
 \ The epilogue goes in before the instruction emitted next.
 : EPI+ ( -- ) HERE-OFF RELAX:FIXED+ ;
@@ -229,7 +236,23 @@ private
       EMIT-CALL-SITE+
    loop ;
 
-: PUT-SELVES ( -- ) NSELF @ 0 ?do i SELF-AT @ PLACED SELF-PUT loop ;
+: FWD+ ( n n bool -- ) {: at:n u:n tail:bool :}
+   NFWD @ {: k:n :}
+   k 1 + FWD-AT-RESERVE  k 1 + FWD-UNIT-RESERVE  k 1 + FWD-TAIL-RESERVE
+   at k FWD-AT !  u k FWD-UNIT !  tail k FWD-TAIL !
+   k 1 + NFWD ! ;
+
+\ A site to a unit begun is written now, one to a later unit when it begins.
+: PUT-UNITS ( -- )
+   NUSITE @ 0 ?do
+      i USITE-AT @ PLACED  i USITE-UNIT @  i USITE-TAIL @ {: at:n u:n tail:bool :}
+      u NUNIT @ < if at  u EMIT-UNIT  tail UNIT-PUT else at u tail FWD+ then
+   loop ;
+
+: PUT-FORWARD ( -- )
+   NFWD @ 0 ?do
+      i FWD-UNIT @ NUNIT @ = if  i FWD-AT @  OUT-OFF  i FWD-TAIL @  UNIT-PUT  then
+   loop ;
 
 : PUT-BRANCHES ( -- )
    RELAX:BRANCHES 0 ?do
@@ -237,11 +260,12 @@ private
    loop ;
 
 : UNIT-BEGIN ( -- )
+   PUT-FORWARD
    RAW 0 VEC:RESIZE
    OUT-OFF EMIT-UNIT+
    NUNIT @ 1 + NUNIT !
    0 FRAME-CELLS !  0 REC-CELLS !  0 ENV !
-   0 NPEND !  0 NPCALL !  0 NSELF !  0 NSTORE !  0 NREAD !  RELAX:RESET
+   0 NPEND !  0 NPCALL !  0 NUSITE !  0 NSTORE !  0 NREAD !  RELAX:RESET
    UNIT-RESET ;
 
 public
@@ -249,7 +273,7 @@ public
 \ ---- the units ---------------------------------------------------------------
 : OPEN ( -- )
    OUT 0 VEC:RESIZE
-   0 NUNIT !
+   0 NUNIT !  0 NFWD !
    LABEL:RESET
    UNIT-BEGIN ;
 
@@ -272,7 +296,7 @@ public
    bytes EPI EPILOGUE
    EPI VEC:COUNT ['] BRANCH-LEN RELAX:SIZE
    RAW OUT EPI VEC:BYTES RELAX:COPY
-   FILE-ADDRS FILE-CALLS PUT-SELVES PUT-BRANCHES ;
+   FILE-ADDRS FILE-CALLS PUT-UNITS PUT-BRANCHES ;
 
 : BYTES ( -- str ) OUT VEC:BYTES ;
 

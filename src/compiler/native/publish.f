@@ -121,10 +121,6 @@ create TRAILER TRAILER-BYTES allot
 DYNAMIC-BUFFER OFFS-BUF u8
 DYNAMIC-BUFFER UNIT-BUF u8
 
-\ The register shape the next units trailer records, n and m (SHAPE!), packed
-\ as the count word's bits 24-29 hold them.
-0 CWORK-VARIABLE SHAPE-BITS n
-
 \ A `does>` clause's companion record k shares its definer's units trailer.
 : COMPANION-UNITS ( str n -- ) {: offs:str k:n :}
    offs STR:LEN 0= if exit then
@@ -146,20 +142,21 @@ private
    offs STR:LEN 4 + CODE-SPACE:SLOTS ;
 
 \ Record idx's units trailer for offs, at CP, the code slot past its code at fn
-\ and any other trailer, with the pending shape, which it resets to 0 0.
-: UNITS-TRAILER ( n n str -- ) {: idx:n fn:n offs:str :}
-   SHAPE-BITS @ {: shape:n :}
-   0 SHAPE-BITS !
+\ and any other trailer, with the register shape n m.
+: SHAPED-TRAILER ( n n str n n -- ) {: idx:n fn:n offs:str n:n m:n :}
    offs STR:LEN 0= if exit then
    cp@ {: u:n :}
    offs STR:LEN 4 / {: k:n :}
    k 1 + 4 * UNIT-BUF-RESERVE
-   k shape or 0 UNIT-BUF LE:U32!
+   k n m NDICT:UNITS-WORD 0 UNIT-BUF LE:U32!
    k 0 ?do
       u  fn offs STR:DATA i 4 * + LE:U32@ +  -  i 1 + 4 * UNIT-BUF LE:U32!
    loop
    0 UNIT-BUF k 1 + 4 * >str u CODE-WINDOW
    idx XREF-REC XREF:MARK-UNITS ;
+
+\ The units trailer of the emission NEMIT holds, with its shape.
+: UNITS-TRAILER ( n n str -- ) NEMIT:SHAPE SHAPED-TRAILER ;
 
 : COMMIT-DEFER ( n n n -- ) {: fn:n size:n cell:n :}
    fn size PLACE
@@ -245,11 +242,6 @@ EXPORT CHECK:REC-WIDE-PUBLISH
 
 public
 
-\ The register shape the next units trailer records: n stack cells taken in
-\ registers and m results given back in them, each 0..7.
-: SHAPE! ( n n -- ) {: n:n m:n :}
-   m 3 lshift n or 24 lshift SHAPE-BITS ! ;
-
 \ Each publishes the emission NEMIT holds sealed, so it runs before
 \ NEMIT:CLEAR clears it.
 : PUBLISH-PENDING ( -- )
@@ -326,11 +318,12 @@ public
 \ A prepared definition reuses the interpreter's pending record, whose name and
 \ wordlist the source definition wrote. All references are prepared before
 \ this call. Each import takes the body's units past its first as offs, as
-\ NEMIT-UNITS states them, and lays their trailer as a fresh publication does.
-: IMPORT-PENDING ( str bool str -- n )
-   {: code:str wide:bool offs:str :}
+\ NEMIT-UNITS states them, and its register shape n m, as NEMIT:SHAPE states it,
+\ and lays their trailer as a fresh publication does.
+: IMPORT-PENDING ( str bool str n n -- n )
+   {: code:str wide:bool offs:str n:n m:n :}
    code offs UNITS-BYTES IMPORT-CODE {: idx:n fn:n :}
-   idx fn offs UNITS-TRAILER
+   idx fn offs n m SHAPED-TRAILER
    idx APPEND-PENDING
    wide IMPORT-MARKS
    idx ;
@@ -339,13 +332,13 @@ public
 \ body and publishes as the next record, as PUBLISH-PENDING-DOES lays it out.
 \ The checker slice installed beside it carries the clause's checker facts.
 \ PART-FRESH? links a part only when its records fit, so the clause has its record.
-: IMPORT-PENDING-DOES ( str bool n str -- n )
-   {: code:str wide:bool off:n offs:str :}
+: IMPORT-PENDING-DOES ( str bool n str n n -- n )
+   {: code:str wide:bool off:n offs:str n:n m:n :}
    off 0 <= off code STR:LEN >= or off IMPORT-ALIGNED? 0= or
    if E-NPUB-RELOC throw then
    PENDING-IDX {: idx:n :}
    code idx DOES-NAME-PAD offs UNITS-BYTES + IMPORT-CODE {: at:n fn:n :}
-   at fn offs UNITS-TRAILER
+   at fn offs n m SHAPED-TRAILER
    fn off + code STR:LEN off - does-record
    offs at 1+ COMPANION-UNITS
    at APPEND-PENDING
@@ -354,21 +347,21 @@ public
    at ;
 
 \ The trailer follows the host's aligned code slot, as for a fresh defer.
-: IMPORT-PENDING-DEFER ( str bool n str -- n )
-   {: code:str wide:bool cell:n offs:str :}
+: IMPORT-PENDING-DEFER ( str bool n str n n -- n )
+   {: code:str wide:bool cell:n offs:str n:n m:n :}
    code TRAILER-BYTES offs UNITS-BYTES + IMPORT-CODE {: idx:n fn:n :}
    fn cell DEFER-TRAILER
-   idx fn offs UNITS-TRAILER
+   idx fn offs n m SHAPED-TRAILER
    idx APPEND-PENDING
    wide IMPORT-MARKS
    idx ;
 
 \ The steps' trailer follows the host's code slot, as for a fresh copy word.
-: IMPORT-PENDING-COPY ( str bool str str -- n )
-   {: code:str wide:bool s:str offs:str :}
+: IMPORT-PENDING-COPY ( str bool str str n n -- n )
+   {: code:str wide:bool s:str offs:str n:n m:n :}
    code s STR:LEN CODE-SPACE:SLOTS offs UNITS-BYTES + IMPORT-CODE {: idx:n fn:n :}
    idx fn s STEPS-TRAILER
-   idx fn offs UNITS-TRAILER
+   idx fn offs n m SHAPED-TRAILER
    idx APPEND-PENDING
    wide IMPORT-MARKS
    idx ;

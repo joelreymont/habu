@@ -142,6 +142,8 @@ DYNAMIC-BUFFER ADDR-KIND-AT n
 DYNAMIC-BUFFER ADDR-TO n
 variable SLOT-AT                      \ the patch slot's offset, or -1
 variable STUB-AT                      \ the callback stub's offset once stamped, or -1
+variable SHAPE-N                      \ the register shape NEMIT seals (EMIT-SHAPE!)
+variable SHAPE-M
 
 \ The emission's phase: shut from EMIT-SEAL to EMIT-OPEN, open from EMIT-OPEN,
 \ placed from EMIT-PLACE; only these three words write it.
@@ -150,7 +152,8 @@ TYPED-VARIABLE PHASE emission
 variable PLACED-AT
 
 : SITES-CLEAR ( -- )
-   0 N-UNITS !  0 N-CALLS !  0 N-ADDRS !  -1 SLOT-AT !  -1 STUB-AT ! ;
+   0 N-UNITS !  0 N-CALLS !  0 N-ADDRS !  -1 SLOT-AT !  -1 STUB-AT !
+   0 SHAPE-N !  0 SHAPE-M ! ;
 : SLOT? ( -- bool ) SLOT-AT @ 0 >= ;
 
 : EMIT-UNIT+ ( n -- ) {: at:n :}
@@ -173,6 +176,9 @@ variable PLACED-AT
    k 1+ N-ADDRS ! ;
 
 : EMIT-PATCH-SLOT! ( n -- ) SLOT-AT ! ;
+
+\ Unit 0 is an entry unit, and its record's units trailer records the shape n m.
+: EMIT-SHAPE! ( n n -- ) SHAPE-M !  SHAPE-N ! ;
 
 : EMIT-UNIT ( n -- n ) UNIT-AT @ ;
 : EMIT-CALL-SITES ( -- n ) N-CALLS @ ;
@@ -270,6 +276,11 @@ DYNAMIC-BUFFER CACHE-KEYS n           \ entry k's CACHE-KEY from k*EMIT-VREGS
 ARCHES TYPED-BUFFER EMIT-HOMES-N n
 : EMIT-HOMES ( -- n ) CUR @ EMIT-HOMES-N @ ;
 
+\ The top stack cells a call passes in registers, and the results it gives
+\ back in them, at most.
+ARCHES TYPED-BUFFER EMIT-PASS-N n
+: EMIT-PASS ( -- n ) CUR @ EMIT-PASS-N @ ;
+
 : HOME? ( vreg -- bool ) VREG>N {: v:n :}
    v EMIT-IREGS <  v EMIT-IREGS EMIT-HOMES - >= and ;
 
@@ -299,10 +310,11 @@ variable BOUND                        \ the home HOME-BIND allows the next write
 \
 \ THE UNITS. A definition and its quotations are one emission: unit 0 is the
 \ definition at byte 0, and each quotation is a later unit that EMIT-QUOT-OPEN
-\ begins where the previous EMIT-CLOSE left off. A `does>` clause is a later
-\ unit too, begun by EMIT-QUOT-OPEN when the parent pushed its address, else by
-\ EMIT-UNIT-OPEN. Sealing files one NEMIT function per unit. `recurse` in any
-\ unit calls byte 0.
+\ begins where the previous EMIT-CLOSE left off. A definition with an entry
+\ unit (EMIT-SHAPE!) has its body in unit 1, which EMIT-UNIT-OPEN begins, and
+\ its quotations after it. A `does>` clause is a later unit too, begun by
+\ EMIT-QUOT-OPEN when the parent pushed its address, else by EMIT-UNIT-OPEN.
+\ Sealing files one NEMIT function per unit.
 \
 \ THE PATCH SLOT. EMIT-SLOT-CLOSE closes a unit whose return is the does> patch
 \ slot (EMIT-PATCH-SLOT!). The kernel finds the slot from the record's length,
@@ -343,8 +355,8 @@ CAST: CALLABLE>N ( [ R -- S ] -- n )
    CACHE-CLEAR  HOMES-RESET
    CUR @ EMIT-QUOT-OPEN-XT @ execute ;
 
-\ Begin the next unit with no address bound to it, for a does> definer's
-\ empty clause, whose parent pushes no clause address.
+\ Begin the next unit with no address bound to it: a body after its entry unit,
+\ or a does> definer's empty clause, whose parent pushes no clause address.
 : EMIT-UNIT-OPEN ( -- )
    SLOT? if E-T0-SLOT throw then
    CACHE-CLEAR  HOMES-RESET
@@ -630,7 +642,8 @@ ARCHES TYPED-BUFFER EMIT-STORE-LAST-XT [ vreg vreg n width -- ]
 \ ---- calls -------------------------------------------------------------------
 ARCHES TYPED-BUFFER EMIT-CALL-XT [ n n -- ]
 ARCHES TYPED-BUFFER EMIT-TAIL-XT [ n n -- ]
-ARCHES TYPED-BUFFER EMIT-CALL-SELF-XT [ -- ]
+ARCHES TYPED-BUFFER EMIT-CALL-UNIT-XT [ n -- ]
+ARCHES TYPED-BUFFER EMIT-TAIL-UNIT-XT [ n -- ]
 ARCHES TYPED-BUFFER EMIT-EXECUTE-XT [ vreg -- ]
 
 \ A call or tail branch to address to, for the token at body offset loc.
@@ -642,8 +655,9 @@ ARCHES TYPED-BUFFER EMIT-EXECUTE-XT [ vreg -- ]
 : EMIT-EXECUTE ( vreg -- )
    dup WRITES  CACHE-CLEAR  CUR @ EMIT-EXECUTE-XT @ FILLED execute ;
 
-\ `recurse`: a call of byte 0, the definition, from any unit.
-: EMIT-CALL-SELF ( -- ) CACHE-CLEAR  CUR @ EMIT-CALL-SELF-XT @ execute ;
+\ A call or tail branch to unit n of this emission, which may begin later.
+: EMIT-CALL-UNIT ( n -- ) CACHE-CLEAR  CUR @ EMIT-CALL-UNIT-XT @ execute ;
+: EMIT-TAIL-UNIT ( n -- ) CACHE-CLEAR  CUR @ EMIT-TAIL-UNIT-XT @ execute ;
 
 \ ---- control -----------------------------------------------------------------
 \ CONTROL. The front end rejects a structure out of order before calling one,
@@ -831,6 +845,7 @@ ARCHES TYPED-BUFFER EMIT-LOOP-CLOSE-XT [ -- ]
       i CALL-AT @  i CALL-KIND-AT @  i CALL-TO @  0  i CALL-LOC @  NEMIT:CALL-SITE+
    loop
    N-ADDRS @ 0 ?do i EMIT-ADDR-SITE NEMIT:ADDR-SITE+ loop
+   SHAPE-N @ SHAPE-M @ NEMIT:SHAPE!
    NEMIT:SEAL ;
 
 \ The stub goes in before EMIT-BYTES answers the emission it ends.

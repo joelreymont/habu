@@ -479,13 +479,27 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 
 \ A nonzero status propagates the throw with the context's top where the
 \ throw left it.
-: CALL ( n n -- ) {: to:n loc:n :}
-   NEMIT:CALL to loc CALL-SITE
+: RETURNED ( -- )
    OP-IF OPENER,  1 I32,  OP-RETURN B,  END,
    SP@, ;
 
-\ `recurse` calls function offset 0, unit 0.
-: CALL-SELF ( -- ) 0 0 CALL ;
+: CALL ( n n -- ) {: to:n loc:n :}
+   NEMIT:CALL to loc CALL-SITE  RETURNED ;
+
+\ A unit of this emission is called at its function's offset; PLACE files a
+\ site to a unit not yet begun once it begins (UNIT-PUT). A begun unit's site
+\ is filed in order with the unit's other calls, which an object holds ascending.
+: UNIT-SITE ( n bool -- ) {: u:n tail:bool :}
+   u N-UNITS @ < if
+      tail if NEMIT:TAIL else NEMIT:CALL then  u EMIT-UNIT  0 CALL-SITE exit
+   then
+   SYNC  L-CTX GET,
+   HERE-OFF u tail UNIT+
+   OP-CALL B,  0 PAD32, ;
+
+: CALL-UNIT ( n -- ) false UNIT-SITE  RETURNED ;
+
+: TAIL-UNIT ( n -- ) true UNIT-SITE  OP-RETURN B, ;
 
 \ x's upper half, an i32.
 : HIGH, ( vreg -- ) GET-REG  32 I64,  OP-I64-SHR-U B,  OP-I32-WRAP-I64 B, ;
@@ -735,16 +749,21 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 \ The link writes the field: a quotation's address is its function's table slot.
 : ADR-PUT ( n n -- ) {: at:n to:n :}  at NEMIT:ADDR-CODE to EMIT-ADDR-SITE+ ;
 
+: UNIT-PUT ( n n bool -- ) {: at:n to:n tail:bool :}
+   at  tail if NEMIT:TAIL else NEMIT:CALL then  to 0 EMIT-CALL-SITE+ ;
+
 \ ---- the seam ----------------------------------------------------------------
 : FILL-SLOT ( n -- )
    {: k:n :}
    NVREG NFREG + k EMIT-VREGS-N !
    NVREG k EMIT-IREGS-N !
+   0 k EMIT-PASS-N !
    ['] PLACE:OPEN k EMIT-OPEN-XT !
    ['] PLACE:QUOT-OPEN k EMIT-QUOT-OPEN-XT !
    ['] PLACE:UNIT-OPEN k EMIT-UNIT-OPEN-XT !
    ['] ADDR-QUOT k EMIT-ADDR-QUOT-XT !
-   ['] CALL-SELF k EMIT-CALL-SELF-XT !
+   ['] CALL-UNIT k EMIT-CALL-UNIT-XT !
+   ['] TAIL-UNIT k EMIT-TAIL-UNIT-XT !
    ['] RETURN k EMIT-RETURN-XT !
    ['] END-UNIT k EMIT-CLOSE-XT !
    ['] SLOT-CLOSE k EMIT-SLOT-CLOSE-XT !
@@ -840,7 +859,8 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    ['] UNIT-RESET k PLACE:UNIT-RESET-XT !
    ['] PROLOGUE k PLACE:PROLOGUE-XT !
    ['] EPILOGUE k PLACE:EPILOGUE-XT !
-   ['] ADR-PUT k PLACE:ADR-PUT-XT ! ;
+   ['] ADR-PUT k PLACE:ADR-PUT-XT !
+   ['] UNIT-PUT k PLACE:UNIT-PUT-XT ! ;
 
 CTARGET-ARCH:WASM ' FILL-SLOT EMIT-PROVIDE
 

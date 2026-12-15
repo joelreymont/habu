@@ -445,7 +445,8 @@ variable PEEP-P
    FP LR SP LINK-BYTES ENC-LDPPOST buf W32+
    f LINK-BYTES - true buf SP-ADJ ;
 
-: SELF-PUT ( n -- ) {: at:n :}  at negate ENC-BL  at W32! ;
+: UNIT-PUT ( n n bool -- ) {: at:n to:n tail:bool :}
+   to at -  tail if ENC-B else ENC-BL then  at W32! ;
 
 \ The `adr` in OUT holds its register in its first byte.
 : ADR-PUT ( n n -- ) {: at:n to:n :}
@@ -912,10 +913,15 @@ variable PEEP-P
    0 ENC-B W ;
 
 
-: CALL-SELF ( -- )
+: CALL-UNIT ( n -- ) {: u:n :}
    1 LINKED !
-   HERE-OFF SELF+
+   HERE-OFF u false UNIT+
    0 ENC-BL W ;
+
+: TAIL-UNIT ( n -- ) {: u:n :}
+   EPI+
+   HERE-OFF u true UNIT+
+   0 ENC-B W ;
 
 \ Bit 63 set: the record to x4 and its cell 0, the code, to x; at or above CP an isb.
 \ No mark: a fetch fault's lr - 4 is this blr, which names this word.
@@ -1038,6 +1044,7 @@ variable PEEP-P
    NVREG NFREG + k EMIT-VREGS-N !
    NVREG k EMIT-IREGS-N !
    ENGINE-GPR:A64-HOMES k EMIT-HOMES-N !
+   0 k EMIT-PASS-N !
    ['] PLACE:OPEN k EMIT-OPEN-XT !
    ['] PLACE:QUOT-OPEN k EMIT-QUOT-OPEN-XT !
    ['] PLACE:UNIT-OPEN k EMIT-UNIT-OPEN-XT !
@@ -1109,7 +1116,8 @@ variable PEEP-P
    ['] RFETCH k EMIT-RFETCH-XT !
    ['] CALL k EMIT-CALL-XT !
    ['] TAIL k EMIT-TAIL-XT !
-   ['] CALL-SELF k EMIT-CALL-SELF-XT !
+   ['] CALL-UNIT k EMIT-CALL-UNIT-XT !
+   ['] TAIL-UNIT k EMIT-TAIL-UNIT-XT !
    ['] XT-CALL k EMIT-EXECUTE-XT !
    ['] LABEL:IF, k EMIT-IF,-XT !
    ['] LABEL:ELSE, k EMIT-ELSE,-XT !
@@ -1154,7 +1162,7 @@ variable PEEP-P
    ['] UNIT-RESET k PLACE:UNIT-RESET-XT !
    ['] PROLOGUE k PLACE:PROLOGUE-XT !
    ['] EPILOGUE k PLACE:EPILOGUE-XT !
-   ['] SELF-PUT k PLACE:SELF-PUT-XT !
+   ['] UNIT-PUT k PLACE:UNIT-PUT-XT !
    ['] ADR-PUT k PLACE:ADR-PUT-XT !
    ['] BRANCH-LEN k PLACE:BRANCH-LEN-XT !
    ['] BRANCH-PUT k PLACE:BRANCH-PUT-XT ! ;

@@ -206,6 +206,9 @@ EXPORT CHECK:EFFECT-MEMBER-OFFSET
 EXPORT CHECK:EFFECT-MEMBER-SPAN
 EXPORT CHECK:EFFECT-MEMBER-STRIDE
 EXPORT CHECK:PENDING-QUERY
+EXPORT CHECK:EFFQ-DIN
+EXPORT CHECK:EFFQ-DOUT
+EXPORT CHECK:EFF-ROW-TAIL
 public
 \ ---- and how many cells a call to it moves --------------------------------
 \ CELLS and not terms: `^u8 n` is two terms and two cells, while one term of
@@ -286,6 +289,14 @@ public
    EFF-CELLS {: din:n dout:n :}
    din 0 < if ARITY-NONE ARITY-NONE exit then
    dout 0 < if ARITY-NONE ARITY-NONE exit then
+   din dout ;
+
+\ SPELL-ARITY when din and dout share one row tail, so the cells under both are
+\ one stack; else ARITY-NONE ARITY-NONE.
+: SPELL-FIXED-ARITY ( str -- n n )
+   SPELL-ARITY {: din:n dout:n :}
+   din 0 <  EFFQ-DIN @ EFF-ROW-TAIL  EFFQ-DOUT @ EFF-ROW-TAIL <>  or
+   if ARITY-NONE ARITY-NONE exit then
    din dout ;
 
 \ ---- and how many cells a layout token really moves ---------------------------
@@ -401,6 +412,10 @@ public
 
 \ The count of units after the first whose starts trailer U holds.
 : UNITS-MORE ( n -- n ) U32-AT $FFFFFF and ;
+
+\ A count word for k units past the first and the register shape n m.
+: UNITS-WORD ( n n n -- n ) {: k:n n:n m:n :}
+   m 3 lshift n or 24 lshift k or ;
 
 \ Trailer U's register shape, n then m; 0 0 for U = 0.
 : UNIT-SHAPE ( n -- n n ) {: u:n :}

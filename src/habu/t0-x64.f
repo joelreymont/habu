@@ -300,8 +300,9 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    bytes SHORT? if RSP bytes >IMM8 buf ENC-ADD-RI8 exit then
    RSP bytes >IMM32 buf ENC-ADD-RI32 ;
 
-\ The call is E8 rel32, and the address lea its REX, opcode, ModRM and disp32.
-: SELF-PUT ( n -- ) {: at:n :}  at 5 + negate  at 1 + REL32! ;
+\ The call is E8 rel32 and the tail branch E9 rel32, and the address lea its REX,
+\ opcode, ModRM and disp32.
+: UNIT-PUT ( n n bool -- ) drop {: at:n to:n :}  to at 5 + -  at 1 + REL32! ;
 
 : ADR-PUT ( n n -- ) {: at:n to:n :}  to at 7 + -  at 3 + REL32! ;
 
@@ -869,11 +870,17 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    0 >REL SINK ENC-JMP-REL32
    1 GONE ! ;
 
-: CALL-SELF ( -- )
+: CALL-UNIT ( n -- ) {: u:n :}
    SETTLE
    1 LINKED !
-   HERE-OFF SELF+
+   HERE-OFF u false UNIT+
    0 >REL SINK ENC-CALL-REL32 ;
+
+: TAIL-UNIT ( n -- ) {: u:n :}
+   SETTLE EPI+
+   HERE-OFF u true UNIT+
+   0 >REL SINK ENC-JMP-REL32
+   1 GONE ! ;
 
 \ A jcc rel8 over the code emitted until FWD8-LAND, whose distance it writes;
 \ that code is fixed bytes, which placement never splits.
@@ -1067,6 +1074,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    {: k:n :}
    NVREG NFREG + k EMIT-VREGS-N !
    NVREG k EMIT-IREGS-N !
+   0 k EMIT-PASS-N !
    ['] PLACE:OPEN k EMIT-OPEN-XT !
    ['] PLACE:QUOT-OPEN k EMIT-QUOT-OPEN-XT !
    ['] PLACE:UNIT-OPEN k EMIT-UNIT-OPEN-XT !
@@ -1135,7 +1143,8 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    ['] STORE k EMIT-STORE-LAST-XT !
    ['] CALL k EMIT-CALL-XT !
    ['] TAIL k EMIT-TAIL-XT !
-   ['] CALL-SELF k EMIT-CALL-SELF-XT !
+   ['] CALL-UNIT k EMIT-CALL-UNIT-XT !
+   ['] TAIL-UNIT k EMIT-TAIL-UNIT-XT !
    ['] XT-CALL k EMIT-EXECUTE-XT !
    ['] LABEL:IF, k EMIT-IF,-XT !
    ['] LABEL:ELSE, k EMIT-ELSE,-XT !
@@ -1183,7 +1192,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    ['] UNIT-RESET k PLACE:UNIT-RESET-XT !
    ['] PROLOGUE k PLACE:PROLOGUE-XT !
    ['] EPILOGUE k PLACE:EPILOGUE-XT !
-   ['] SELF-PUT k PLACE:SELF-PUT-XT !
+   ['] UNIT-PUT k PLACE:UNIT-PUT-XT !
    ['] ADR-PUT k PLACE:ADR-PUT-XT !
    ['] BRANCH-LEN k PLACE:BRANCH-LEN-XT !
    ['] BRANCH-PUT k PLACE:BRANCH-PUT-XT ! ;

@@ -109,8 +109,12 @@ private
 : DOES-SIG-FIELD ( -- ^^u8 )
    data-base TCSIG-A-CELL CELL / ptr-field ;
 
+public
+
 : TRUSTED? ( -- bool )
    data-base TRUSTED-CELL + @ 0<> ;
+
+private
 
 : TRUST-SIG-A-FIELD ( -- ^^u8 )
    data-base TSIG-A-CELL CELL / ptr-field ;

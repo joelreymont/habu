@@ -1,10 +1,10 @@
 \ ndict-units.f - where each code unit of a record starts (NDICT:UNITS-AT): the
-\ image's records, a runtime definition's quotations, a `does>` companion and
-\ the register shape NPUB:SHAPE! gives a trailer (NDICT:UNIT-SHAPE).
+\ image's records, a runtime definition's body and quotations, a `does>`
+\ companion, the register shape a trailer records (NDICT:UNIT-SHAPE), and a word
+\ with an entry unit run directly, by xt and through a deferred word.
 
 require src/lib/test/assert.f
 require src/compiler/native/dict.f
-require src/compiler/native/publish.f
 require src/habu/xref.f
 
 package NDICT-UNITS-TEST
@@ -41,10 +41,28 @@ ndict@ 1- constant CLAUSE-IDX
    u k STARTS-ASCEND? 0= if false exit then
    rec XREF-START u k OWN-START? ;
 
-\ A two-unit word published with the shape 3 2.
-3 2 NPUB:SHAPE!
-: NDU-SHAPED ( -- [ n -- n ] ) [: 1+ ;] ;
-ndict@ 1- constant SHAPED-IDX
+: NDU-PAIR ( n n -- n ) + ;
+ndict@ 1- constant PAIR-IDX
+
+: NDU-WIDE ( n n n n n n n n -- n n n n n n n n ) ;
+ndict@ 1- constant WIDE-IDX
+
+TRUSTED: NDU-TRUSTED ( -- [ n -- n ] ) [: 1+ ;] ;
+ndict@ 1- constant TRUSTED-IDX
+
+\ n!, recursing from the body and from a quotation, each a call of unit 1.
+: NDU-FACT ( n -- n )
+   dup 2 < if drop 1 exit then
+   dup 1 - recurse * ;
+ndict@ 1- constant FACT-IDX
+
+: NDU-FACTQ ( n -- n )
+   dup 2 < if drop 1 exit then
+   dup 1 - [: recurse ;] execute * ;
+
+defer NDU-DEFERRED ( n n -- n )
+: NDU-AIM ( -- ) ['] NDU-PAIR is NDU-DEFERRED ;
+: NDU-CALLS ( n -- n ) 1 NDU-PAIR NDU-FACT ;
 
 variable UNITS-SEEN
 
@@ -61,10 +79,10 @@ variable UNITS-SEEN
 : QUOTATIONS ( -- )
    QUOTES-IDX XREF-REC UNITS-AT {: u:n :}
    u 0<> TTRUE
-   u UNITS-MORE 2 T=
+   u UNITS-MORE 3 T=
    NDU-QUOTES XT>N {: two:n :} XT>N {: one:n :}
-   u 0 UNIT-START one T=
-   u 1 UNIT-START two T=
+   u 1 UNIT-START one T=
+   u 2 UNIT-START two T=
    QUOTES-IDX DECODES? TTRUE ;
 
 : COMPANION ( -- )
@@ -77,24 +95,38 @@ variable UNITS-SEEN
    CLAUSE-IDX 1 - DECODES? TTRUE
    CLAUSE-IDX DECODES? TTRUE ;
 
+: SHAPE= ( n n n -- ) {: idx:n n:n m:n :}
+   idx XREF-REC UNITS-AT UNIT-SHAPE {: n1:n m1:n :}
+   n1 n T=  m1 m T= ;
+
 : SHAPE ( -- )
-   SHAPED-IDX XREF-REC UNITS-AT {: u:n :}
-   u 0<> TTRUE
-   u UNITS-MORE 1 T=
-   u UNIT-SHAPE {: n:n m:n :}
-   n 3 T=  m 2 T=
-   QUOTES-IDX XREF-REC UNITS-AT UNIT-SHAPE {: n0:n m0:n :}
-   n0 0 T=  m0 0 T=
-   0 UNIT-SHAPE {: n1:n m1:n :}
-   n1 0 T=  m1 0 T=
-   SHAPED-IDX DECODES? TTRUE ;
+   PAIR-IDX XREF-REC UNITS-AT UNITS-MORE 1 T=
+   PAIR-IDX DECODES? TTRUE
+   PAIR-IDX 2 1 SHAPE=
+   WIDE-IDX 7 7 SHAPE=
+   QUOTES-IDX 0 2 SHAPE=
+   TRUSTED-IDX XREF-REC UNITS-AT UNITS-MORE 1 T=
+   TRUSTED-IDX 0 0 SHAPE=
+   CLAUSE-IDX 1 - 0 0 SHAPE= ;
+
+\ A word with an entry unit gives the same results however it is entered.
+: ENTRIES ( -- )
+   FACT-IDX 1 1 SHAPE=
+   3 4 NDU-PAIR 7 T=
+   3 4 ['] NDU-PAIR execute 7 T=
+   NDU-AIM  3 4 NDU-DEFERRED 7 T=
+   5 NDU-FACT 120 T=
+   5 ['] NDU-FACT execute 120 T=
+   5 NDU-FACTQ 120 T=
+   4 NDU-CALLS 120 T= ;
 
 : RUN ( -- )
    T-RESET
    s" every image record's units ascend below its trailer" T-LABEL BAKED-RECORDS T-NEXT
-   s" a definition's units start at its quotations" T-LABEL QUOTATIONS T-NEXT
+   s" a definition's units start at its body and quotations" T-LABEL QUOTATIONS T-NEXT
    s" a does> definer and its companion share one trailer" T-LABEL COMPANION T-NEXT
-   s" a trailer keeps the shape published with it" T-LABEL SHAPE T-NEXT
+   s" a trailer records a word's register shape" T-LABEL SHAPE T-NEXT
+   s" a word runs alike called, executed and deferred" T-LABEL ENTRIES T-NEXT
    T-REPORT ;
 
 ' RUN

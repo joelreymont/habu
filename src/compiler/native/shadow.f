@@ -50,6 +50,8 @@ DYNAMIC-BUFFER EM-ADDRS n
 DYNAMIC-BUFFER EM-PATCH n            \ created-word does> jump, or -1
 DYNAMIC-BUFFER EM-PATCH-TGT n        \ later clause entry, or zero
 DYNAMIC-BUFFER EM-HOST n             \ its host emission: itself, e+1, or -1
+DYNAMIC-BUFFER EM-SHAPE-IN n         \ its register shape (NEMIT:SHAPE)
+DYNAMIC-BUFFER EM-SHAPE-OUT n
 
 variable N-FUNS
 DYNAMIC-BUFFER FUN-OFF n             \ where a function starts
@@ -224,7 +226,8 @@ private
    n EM-FUN0-RESERVE  n EM-FUNS-RESERVE
    n EM-CALL0-RESERVE  n EM-CALLS-RESERVE
    n EM-ADDR0-RESERVE  n EM-ADDRS-RESERVE
-   n EM-PATCH-RESERVE  n EM-PATCH-TGT-RESERVE  n EM-HOST-RESERVE ;
+   n EM-PATCH-RESERVE  n EM-PATCH-TGT-RESERVE  n EM-HOST-RESERVE
+   n EM-SHAPE-IN-RESERVE  n EM-SHAPE-OUT-RESERVE ;
 
 \ Where emission e starts in each buffer: a target or native copy at the counts,
 \ a host copy past the pending target's bytes, functions and sites.
@@ -243,6 +246,7 @@ private
    NEMIT:ADDR-SITES e EM-ADDRS !
    NEMIT:PATCH-SLOT e EM-PATCH !
    0 e EM-PATCH-TGT !
+   NEMIT:SHAPE e EM-SHAPE-OUT !  e EM-SHAPE-IN !
    NATIVE? past or if e else -1 then  e EM-HOST ! ;
 
 \ Room for the records is made here, so PUBLISH, which runs after publication
@@ -351,6 +355,7 @@ private
    EM-CALL0-RELEASE  EM-CALLS-RELEASE
    EM-ADDR0-RELEASE  EM-ADDRS-RELEASE
    EM-PATCH-RELEASE  EM-PATCH-TGT-RELEASE  EM-HOST-RELEASE
+   EM-SHAPE-IN-RELEASE  EM-SHAPE-OUT-RELEASE
    FUN-OFF-RELEASE  FUN-SOURCE-RELEASE
    CALL-OFF-RELEASE  CALL-KIND-RELEASE  CALL-TGT-RELEASE
    ADDR-OFF-RELEASE  ADDR-KIND-RELEASE  ADDR-VALUE-RELEASE
@@ -580,6 +585,10 @@ EXPORT TRIM
 
 : FUNCTIONS ( n -- n )
    EM-FUNS @ ;
+
+\ Its register shape, n then m, as NEMIT sealed it.
+: SHAPE@ ( n -- n n ) {: e:n :}
+   e EM-SHAPE-IN @  e EM-SHAPE-OUT @ ;
 
 : FUNCTION-OFFSET@ ( n n -- n )
    FUN-IDX FUN-OFF @ ;
