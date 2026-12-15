@@ -410,7 +410,8 @@ private
    {: b:^ var:n shape:n sql:^ term:str :}
    var >U32 b BINDING-VAR ! shape b BINDING-SHAPE !
    sql b BINDING-SQL ! term b BINDING-TERM !
-   1 >U16 b BINDING-FLAGS ! NULLABLE:NONE b BINDING-SPREAD ! b false UNKEYED ;
+   1 >U16 b BINDING-FLAGS ! 0 >U16 b BINDING-SCREEN !
+   NULLABLE:NONE b BINDING-SPREAD ! b false UNKEYED ;
 
 \ Appends a binding as SET-BINDING fills it.
 : BIND ( ^VEC:vector<binding> n n ^rel str -- )
@@ -955,6 +956,7 @@ private
    list b BINDING-VAR @ b BINDING-SHAPE @ b BINDING-SQL @
    b BINDING-TERM @ BIND list LAST {: c:^ :}
    b BINDING-FLAGS @ >U16 c BINDING-FLAGS !
+   b BINDING-SCREEN @ >U16 c BINDING-SCREEN !
    b BINDING-SPREAD @ c BINDING-SPREAD !
    b BINDING-SLOT @ c BINDING-SLOT ! b BINDING-ALIAS @ c BINDING-ALIAS !
    b BINDING-DIGEST @ c BINDING-DIGEST ! b BINDING-DATA @ c BINDING-DATA !
@@ -1943,7 +1945,13 @@ ENUM meet-case
    s" " s SCREEN-HEAD-TEXT !  s" " s SCREEN-TAIL-TEXT !
    plan PLAN-OWNER @ s SCREEN-OWNER !  0 s SCREEN-ARMS !
    FATE-OPEN s SCREEN-FATE !  false s SCREEN-MEETS !  false s SCREEN-READ !
-   ss VEC:COUNT 1- ;
+   false s SCREEN-TRACED !  ss VEC:COUNT 1- ;
+
+\ b reads a column of union record k; past the field's range, unknown.
+: RECORD-COLUMN ( ^plan ^binding n -- )
+   {: plan b:^ k:n :}
+   k 2 + dup 65535 > if drop 0 then >U16 b BINDING-SCREEN !
+   true plan PLAN-SCREENS @ k VEC:AT SCREEN-TRACED ! ;
 
 \ Links an empty lasting rel at r's end, which a fill gives text later.
 : +SCREEN-SLOT ( ^plan ^rel -- nullable<rel> )
@@ -2047,28 +2055,30 @@ ENUM meet-case
 
 \ Opens a union's subquery with a head slot of record at, -1 opening one,
 \ which takes the WITH that screens the union once the record is filled;
-\ meets: the union meets the row, ORed into the record's.
-: +SCREEN ( ^plan ^rel n bool -- )
+\ meets: the union meets the row, ORed into the record's. Answers the
+\ record.
+: +SCREEN ( ^plan ^rel n bool -- n )
    {: plan r:^ at:n meets:bool :}
    at 0< if plan OPEN-SCREEN else at then {: k:n :}
    plan PLAN-SCREENS @ k VEC:AT {: s:^ :}
    plan r +SCREEN-SLOT s SCREEN-HEAD !  NULLABLE:NONE s SCREEN-TAIL !
    s SCREEN-MEETS @ meets or s SCREEN-MEETS !
-   plan k s" WITH t0 AS (SELECT 1) " s" " SCREEN-TEXTS ;
+   plan k s" WITH t0 AS (SELECT 1) " s" " SCREEN-TEXTS k ;
 
 \ Appends under the alias item's rows that strict holds of and that meet the
 \ gates; the last branch reads last: item's rows the enclosing query keeps,
 \ which a copy cut on a gate's `left IS NULL` keeps where left is the item's
 \ own column: those rows meet every outer value. meets: the item meets the row.
-: +GATED ( ^plan ^rel ^rel ^rel str ^clause ^VEC:vector<gate> bool -- )
+\ Answers the union's record.
+: +GATED ( ^plan ^rel ^rel ^rel str ^clause ^VEC:vector<gate> bool -- n )
    {: plan out:^ item:^ last:^ alias:str strict:^ gates:^ meets:bool :}
-   out s" (" +SQL plan out -1 meets +SCREEN
+   out s" (" +SQL plan out -1 meets +SCREEN {: k:n :}
    gates VEC:COUNT 1+ 0 ?do
       i 0<> if out s"  UNION ALL " +SQL then
       plan out i gates VEC:COUNT < if item else last then
       strict gates i +GATE-BRANCH
    loop
-   out s" ) AS " +SQL out alias +SQL ;
+   out s" ) AS " +SQL out alias +SQL k ;
 
 \ The records whose test is a condition of c, each condition once, as gates
 \ in record order; and per condition, the place+1 of the gate it writes, 0
@@ -2180,6 +2190,7 @@ ENUM meet-case
    \ flag added later is taken too.
    o BINDING-FLAGS @ 1 invert and
    s BINDING-FLAGS @ 1 and or >U16 s BINDING-FLAGS !
+   o BINDING-SCREEN @ >U16 s BINDING-SCREEN !
    o BINDING-SPREAD @ s BINDING-SPREAD !
    o BINDING-TERM @ s BINDING-TERM !
    o BINDING-SLOT @ s BINDING-SLOT ! o BINDING-ALIAS @ s BINDING-ALIAS !
@@ -2193,7 +2204,7 @@ ENUM meet-case
    {: sql:^ b:^ kept:bool :}
    sql b BINDING-SQL ! false b BINDING-MERGED! false b BINDING-PAIR!
    false b BINDING-COLUMN! false b BINDING-LITERAL! false b BINDING-WITNESSED!
-   false b BINDING-RAISES!
+   false b BINDING-RAISES! 0 >U16 b BINDING-SCREEN !
    kept 0= if false b BINDING-INDEXED! false b BINDING-BY-KEY! then
    NULLABLE:NONE b BINDING-SPREAD ! b kept UNKEYED ;
 

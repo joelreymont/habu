@@ -1103,18 +1103,19 @@ STRUCTURE chain DERIVE addr
 
 \ b binds column c of the derived table under alias, or its parts; its
 \ term and each part copy what c copies, set after the term is made from
-\ the parts so it counts them once, and carries c's SubPlan mark; b may be
-\ c, which takes nothing. Where own, b owns its spread, which becomes its
-\ columns in place.
+\ the parts so it counts them once, and carries c's SubPlan mark and union
+\ record; b may be c, which takes nothing. Where own, b owns its spread,
+\ which becomes its columns in place.
 : COLUMN-FROM ( ^plan ^binding str ^binding bool -- )
    {: plan b:^ alias:str c:^ own:bool :}
    c BINDING-VAR @ {: var:n :}
    c BINDING-ALWAYS? {: always:bool :} c COPIED {: copied:n :}
-   c BINDING-RAISES? {: raises:bool :}
+   c BINDING-RAISES? {: raises:bool :} c BINDING-SCREEN @ {: rec:n :}
    c BINDING-SQL @ SUBPLAN? {: kept:bool :}
    c BINDING-DATA @ {: data :} c BINDING-ALIAS @ {: was:str :}
    var >U32 b BINDING-VAR ! always b BINDING-ALWAYS! b c <> if b c TAKE then
    plan b alias own COLUMN-READ  raises b BINDING-RAISES!
+   rec >U16 b BINDING-SCREEN !
    \ Only the first table c is read under selects c's key columns.
    data NULLABLE:SOME? was STR:LEN 0= and if
       data b BINDING-DATA ! alias b BINDING-ALIAS !
@@ -1599,8 +1600,8 @@ STRUCTURE chain DERIVE addr
 \ t between the slots of record at, -1 opening one, which take a subquery
 \ under alias whose WITH keeps PostgreSQL from pulling t up once the record
 \ is filled, at once where now; meets: t meets the row, ORed into the
-\ record's.
-: SCREENED ( ^plan ^rel str n bool bool -- ^rel )
+\ record's. Answers the subquery and the record.
+: SCREENED ( ^plan ^rel str n bool bool -- ^rel n )
    {: plan t:^ alias:str at:n meets:bool now:bool :}
    at 0< if plan OPEN-SCREEN else at then {: k:n :}
    plan PLAN-SCREENS @ k VEC:AT {: s:^ :}
@@ -1611,7 +1612,7 @@ STRUCTURE chain DERIVE addr
    plan TREE s"  AS " alias JOIN$ {: as:str :}
    plan k s" (WITH t0 AS (SELECT 1) SELECT * FROM "
    plan TREE as s" )" JOIN$ SCREEN-TEXTS
-   now if plan k FILL-SCREEN then out ;
+   now if plan k FILL-SCREEN then out k ;
 
 \ t past OFFSET 0, testing its ok inside where ok: PostgreSQL neither pulls it
 \ up nor pushes in a FILTER, which in arms an index reads only cuts estimates;
@@ -1686,10 +1687,12 @@ STRUCTURE chain DERIVE addr
    {: gates:^ :}
    gates VEC:COUNT 0= many and probed and pushes and {: fenced:bool :}
    plan cols PUSHED-BINDS? {: meets:bool :}
+   \ Each branch leaves under its table the union record its columns read,
+   \ else -1.
    gates VEC:COUNT 0= if
-      fenced if plan t alias ok meets FENCED
-      else many if plan t alias screen meets probed SCREENED
-      else t then then
+      fenced if -1 plan t alias ok meets FENCED
+      else many if plan t alias screen meets probed SCREENED swap
+      else -1 t then then
       {: f:^ :}
       select if plan f cols scope ix inside nests BOUND-INSIDE else f then
       {: g:^ :}
@@ -1707,12 +1710,13 @@ STRUCTURE chain DERIVE addr
       plan r RELATION-FROM @ x last alias strict gates meets +GATED
       plan where strict +READS
       false
-   then {: wrapped:bool :}
+   then {: rec:n wrapped:bool :}
    plan PLAN-COLUMN @ {: b:^ :}
    cols VEC:COUNT 0<> if plan scope FINDER else NULLABLE:NONE then {: f :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
       plan b alias c SET-COLUMN
+      rec -1 > if plan b rec RECORD-COLUMN then
       fenced select nests and wrapped and or b BINDING-FENCED? or
       b BINDING-FENCED!
       c BINDING-VAR @ {: var:n :}

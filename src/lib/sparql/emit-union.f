@@ -1164,13 +1164,16 @@ STRUCTURE from-run DERIVE addr
    many if
       plan whole alias b BRANCHES-SCREEN @ plan cols PUSHED-BINDS?
       false SCREENED
-   else whole then
+   else whole -1 then {: rec:n :}
    from alias +AS-OF
    \ scope may have dropped a column's variable, and may bind others.
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
       scope c BINDING-VAR @ FIND-VAR {: k:n :}
-      k -1 > if plan scope k VEC:AT alias c SET-COLUMN then
+      k -1 > if
+         plan scope k VEC:AT alias c SET-COLUMN
+         rec -1 > if plan scope k VEC:AT rec RECORD-COLUMN then
+      then
    loop
    b BRANCHES-MEETS @ MATCH nullable none OF exit ENDOF some OF ENDOF
    ;MATCH {: ms:^ :}

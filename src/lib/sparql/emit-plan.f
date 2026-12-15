@@ -125,6 +125,9 @@ STRUCTURE binding DERIVE addr
    \ Bits 1 always, every row binds it; 2 merged, sql a COALESCE a meeting
    \ names; 4 a pair, a native COALESCE of two unmerged values; 8 column.
    FIELD flags u16
+   \ The union record its column reads, as k+2; 0 unknown (1 is kept for a
+   \ table PostgreSQL keeps whole).
+   FIELD screen u16
    FIELD shape n  \ a native column's shape, else GENERIC or KNOWN
    FIELD sql ^rel
    FIELD term str  \ a KNOWN or a GENERIC constant's text, else empty
@@ -516,6 +519,7 @@ STRUCTURE screen DERIVE addr
    FIELD meets bool
    \ Whether an exact condition holding a SubPlan reads its union.
    FIELD read bool
+   FIELD traced bool  \ whether its union's columns name it
 ;STRUCTURE
 
 \ An alias's `lookup` joins: the keys joined into from's FROM so far. A

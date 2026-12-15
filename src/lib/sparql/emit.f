@@ -502,6 +502,7 @@ private
    {: plan t:^ cols:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: b:^ :} plan PLAN-EMPTY @ b BINDING-SQL !
+      0 >U16 b BINDING-SCREEN !
       false b BINDING-LITERAL! false b BINDING-WITNESSED!
    loop
    plan t THROUGH-CTE ;

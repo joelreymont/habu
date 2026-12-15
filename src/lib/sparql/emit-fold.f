@@ -1086,7 +1086,7 @@ private
    0= if t else plan x own COPY-BODY then  alias GATE-COPY {: last:^ :}
    plan NEW-SQL {: out:^ :}
    out s" LATERAL " +SQL
-   plan out x last alias strict gates plan cols PUSHED-BINDS? +GATED out ;
+   plan out x last alias strict gates plan cols PUSHED-BINDS? +GATED drop out ;
 
 \ Appends `LEFT JOIN` and the OPTIONAL's table to r's FROM, its meetings in on:
 \ a lateral where GATED-OPTIONAL?, its stands before the join, else the group's

@@ -1102,7 +1102,7 @@ STRUCTURE grouping DERIVE addr
 : +BRANCHES ( ^plan n ^rel ^relation ^branches bool ^keyed -- )
    {: plan query:n from:^ r:^ b:^ partial:bool ks:^ :}
    \ A sub-SELECT's union reads no substitution: it is taken to meet no row.
-   from s" (" +TEXT plan from b BRANCHES-SCREEN @ false +SCREEN
+   from s" (" +TEXT plan from b BRANCHES-SCREEN @ false +SCREEN drop
    plan PLAN-OWNER @ {: owner:n :}
    b BRANCHES-SCREEN @ dup 0< if drop owner then plan PLAN-OWNER !
    ks NULL-PTR <> if plan query from ks +SCANS

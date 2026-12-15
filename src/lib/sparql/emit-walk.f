@@ -1573,13 +1573,14 @@ STRUCTURE term-list DERIVE addr
    v s" SELECT " +SQL v list +REL v s"  FROM " +SQL v t +CTE-NAME
    plan v cond +WHERE cols ;
 
-\ r in parentheses; where union, r is a union with no WITH, opened by +SCREEN
-\ as meeting no row: a walk's answer meets the row only once it is joined.
-: PARENS ( ^plan ^rel bool -- ^rel )
+\ r in parentheses and its union's record, else -1; where union, r is a union
+\ with no WITH, opened by +SCREEN as meeting no row: a walk's answer meets
+\ the row only once it is joined.
+: PARENS ( ^plan ^rel bool -- ^rel n )
    {: plan r:^ union:bool :}
    plan TEXTS s" (" TEXT-REL {: out:^ :}
-   union if plan out -1 false +SCREEN then
-   out r +REL out s" )" +TEXT out ;
+   union if plan out -1 false +SCREEN else -1 then {: k:n :}
+   out r +REL out s" )" +TEXT out k ;
 
 \ The walk's answer and its columns; a spent walk's holds its far ends alone;
 \ an end is native where the seeds and the steps' ends share a shape.
@@ -1614,7 +1615,10 @@ STRUCTURE term-list DERIVE addr
          plan kind s" k" VALUE form plan PLAN-EMPTY @ v false +PART drop
    then
    \ PostgreSQL never pulls up a UNION, nor a UNION ALL under the walk's WITH.
-   plan v apart PARENS cols ;
+   plan v apart PARENS {: rec:n :}
+   rec -1 > if
+      cols VEC:COUNT 0 ?do plan cols i VEC:AT rec RECORD-COLUMN loop
+   then cols ;
 
 \ Whether paths a and b are one path: one operator over equal operands, or
 \ one term, which the query holds once.

@@ -527,16 +527,18 @@ ENUM last-union
 
 \ The arms' UNION ALL as a derived table, a group's ARM built, written and cut
 \ at a time: each arm the CTE's width SQL columns under its alias, then cols;
-\ screen: the union's record, else -1.
+\ screen: the union's record, else -1. Answers the table and its union's
+\ record, -1 for one group.
 : ARMS-TABLE ( ^plan ^VEC:vector<relation> ^VEC:vector<n> ^cte n
-      ^VEC:vector<binding> ^VEC:vector<binding> n -- ^rel )
+      ^VEC:vector<binding> ^VEC:vector<binding> n -- ^rel n )
    {: plan bs:^ lead:^ cte:^ width:n shared:^ cols:^ screen:n :}
    lead GROUP-COUNT {: groups:n :}
    plan groups TAKE-ALIASES {: first:n :}
    plan WORK-ARENA {: work:^ :}
    plan NEW-SQL {: out:^ :}
    plan shared PUSHED-BINDS? plan cols PUSHED-BINDS? or {: meets:bool :}
-   out s" (" +TEXT groups 1 > if plan out screen meets +SCREEN then
+   out s" (" +TEXT
+   groups 1 > if plan out screen meets +SCREEN else -1 then {: rec:n :}
    NULL-PTR first lead VEC:COUNT 0 ?do
       lead i VEC:AT @ i = if
          {: ch:^ g:n :}
@@ -547,7 +549,7 @@ ENUM last-union
          plan out a c width cols g first = ch +ARM {: nc:^ :}
          work mark ARENA:CUT nc g 1+
       then
-   loop drop drop out s" )" +TEXT out ;
+   loop drop drop out s" )" +TEXT out rec ;
 
 \ The substitution's binding of the end when it binds it always, none for a
 \ variable the frame has not met; asking interns nothing.
@@ -707,7 +709,7 @@ ENUM last-union
    plan x it added LOOP-UNREAD
    plan scope added SETTLED {: done :}
    plan scope added DROP-MET
-   plan bs lead cte hoisted shared added screen ARMS-TABLE {: t:^ :}
+   plan bs lead cte hoisted shared added screen ARMS-TABLE {: t:^ rec:n :}
    plan NEW-SQL {: from:^ :}
    \ r's width before the arms' columns join.
    last MATCH last-union
@@ -719,7 +721,8 @@ ENUM last-union
       ENDOF
    ;MATCH {: alias:str before:n :}
    added VEC:COUNT 0 ?do
-      plan scope VEC:PUSH alias added i VEC:AT SET-COLUMN
+      scope VEC:PUSH {: o:^ :} plan o alias added i VEC:AT SET-COLUMN
+      rec -1 > if plan o rec RECORD-COLUMN then
    loop
    from plan NEW-CLAUSE scope r INIT-RELATION 1 r +TABLES
    added SQL-WIDTH {: aw:n :}
@@ -898,10 +901,13 @@ ENUM last-union
    plan u outs ucols false +UNION-ALL
    plan NEW-SQL {: out:^ :}
    \ Free, the union reads no enclosing row, so it meets none.
-   out s" (" +TEXT free if plan out -1 false +SCREEN then
+   out s" (" +TEXT free if plan out -1 false +SCREEN else -1 then {: rec:n :}
    out u +REL out s" )" +TEXT
    plan NEW-SQL {: from:^ :}
    plan out ucols from +TABLE {: bound:^ :}
+   rec -1 > if
+      bound VEC:COUNT 0 ?do plan bound i VEC:AT rec RECORD-COLUMN loop
+   then
    from plan NEW-CLAUSE bound r INIT-RELATION 1 r +TABLES ;
 
 \ Adds to arms the ARMS-TABLE of the union's branches bs, of record screen,
@@ -921,12 +927,13 @@ ENUM last-union
    plan it added DROP-UNREAD
    plan scope added DROP-MET
    plan PLAN-SCREENS @ VEC:COUNT {: before:n :}
-   plan bs lead cte width shared added screen ARMS-TABLE {: t:^ :}
+   plan bs lead cte width shared added screen ARMS-TABLE {: t:^ rec:n :}
    plan NEW-SQL {: from:^ :}
    plan t from +AS {: a:str :}
    plan plan AL a scope added VEC:COUNT ALIASED-IN {: occs:^ :}
    added VEC:COUNT 0 ?do
-      plan occs VEC:PUSH a added i VEC:AT SET-COLUMN
+      occs VEC:PUSH {: o:^ :} plan o a added i VEC:AT SET-COLUMN
+      rec -1 > if plan o rec RECORD-COLUMN then
    loop work mark ARENA:CUT
    plan from plan NEW-CLAUSE occs RELATION-OF {: g:^ :} 1 g +TABLES
    plan PLAN-FILTERING @ {: was :}  g NULLABLE:SOME plan PLAN-FILTERING !
