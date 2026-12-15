@@ -299,7 +299,7 @@ FILL-LIST-END
    state node NODE-A@ state node NODE-B@ {: a:n b:n :}
    state node NODE-C@ state node NODE-D@ {: c:n d:n :}
    kind N-LIST = if a c d b exit then
-   kind N-SELECT = if b a d state node QUERY-VALUES@ exit then
+   kind N-SELECT = kind N-ASK = or if b a d state node QUERY-VALUES@ exit then
    b c d a ;
 
 : +FLAG ( ^syntax n n -- )

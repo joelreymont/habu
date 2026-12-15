@@ -7561,6 +7561,13 @@ private
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m1 . { ?m1 <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:b> ?z1 } } UNION { ?o1 <urn:b> ?m1 } } || ?o0 = <urn:n:1>) }"
    REVIEW-STORE al PAIR-SQL {: own:str :}
    own s" .v2 = t4.v2" STR:COUNT-SUB 2 T=
+   s" a variable such an EXISTS and the trailing VALUES name is its own" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m1 . { ?m1 <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:b> ?z1 } } UNION { ?o1 <urn:b> ?m1 } } || ?o0 = <urn:n:1>) } VALUES ?z1 { <urn:n:1> }"
+   REVIEW-STORE al PAIR-SQL s" .v2 = t4.v2" STR:COUNT-SUB 2 T=
+   s" an EXISTS in the projection joins its union by arms as in the WHERE"
+   T-LABEL
+   s" SELECT ?s (EXISTS { ?s <urn:a> ?m1 . { ?m1 <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:b> ?z1 } } UNION { ?o1 <urn:b> ?m1 } } AS ?b) WHERE { ?s <urn:a> ?o0 }"
+   REVIEW-STORE al PAIR-SQL s" WHERE t5.v3 = t4.v3) AS t6" STR:COUNT-SUB 1 T=
    s" a branch's FILTER EXISTS of a variable named outside it keeps the union whole"
    T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m1 . ?m1 <urn:c> ?z1 . { ?m1 <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:b> ?z1 } } UNION { ?o1 <urn:b> ?m1 } } || ?o0 = <urn:n:1>) }"

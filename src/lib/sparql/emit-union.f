@@ -160,7 +160,8 @@ private
       plan counts three delta RECURSE next
    repeat drop ;
 
-\ The plan's key counts, made and counted at the first call.
+\ The plan's key counts, made and counted at the first call; query counts each
+\ naming but the trailing VALUES', which joins outside every group.
 : QUERY-COUNTS ( ^plan -- ^key-counts )
    {: plan :}
    plan PLAN-COUNTS @ MATCH nullable none OF ENDOF some OF exit ENDOF ;MATCH
@@ -170,7 +171,12 @@ private
    al [type] key-counts ALLOC:NEW {: c:^ :}
    al keys [type] u32 VEC:NEW-N {: query:^ :}  query c KEY-COUNTS-QUERY !
    al keys [type] u32 VEC:NEW-N c KEY-COUNTS-MEMBERS !
-   plan PLAN-EXISTS @ if plan query state SYNTAX-ROOT @ 1 +NAME-COUNTS then
+   plan PLAN-EXISTS @ if
+      state state SYNTAX-ROOT @ NODE-PARTS drop {: one:n two:n three:n :}
+      plan query one 1 +NAME-COUNTS
+      plan query two 1 +NAME-COUNTS
+      plan query three 1 +NAME-COUNTS
+   then
    c NULLABLE:SOME plan PLAN-COUNTS !  c ;
 
 \ Whether a member of the group other than a FILTER names variable node
@@ -197,7 +203,7 @@ private
    repeat drop ;
 
 \ Whether a member names var where MEMBERS-HOLD? needs one, var in EXISTS call
-\ e or 0; members counts the members' namings, query those outside e's walk.
+\ e or 0; members counts the members' namings, query those outside e.
 : NAME-HELD? ( ^plan ^VEC:vector<u32> ^VEC:vector<u32> n n n -- bool )
    {: plan members:^ query:^ group:n var:n e:n :}
    plan var NAMING-KEY {: k:n :}
