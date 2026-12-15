@@ -19038,7 +19038,7 @@ package CHECK
       EN-CON of  r@ EN.A @ MK-CON r> drop  endof
       EN-VAR of
          r@ EN.A @ r@ EN.E @ E-I-TV
-         r@ EN.B @ KIND-OF dup E-KIND-KEPT? IF over PAY TVK! ELSE drop THEN   \ restore the saved kind
+         r@ EN.B @ KIND-OF dup E-KIND-KEPT? IF over PAY TVK! ELSE drop THEN   \ no kind rises between occurrences: E-I-QUOT's flows close after the walk, on facts and caps
          r@ EN.B @ MARK>BYTES dup 0 <> IF over PAY MEM-SET ELSE drop THEN
          r@ EN.B @ RAW-CELL and 0 <> IF dup PAY RAW-CELL! THEN
          r@ EN.C @ 0 <> IF dup PAY r@ EN.C @ NSCOPE-RAISE-TO THEN   \ a RECURSE instance shares the live one
