@@ -57,6 +57,8 @@
 \ set and a navigation property of its type. A V4 binding's Target names an
 \ entity set or a singleton; a binding to a singleton or along a containment
 \ path leads to no set, and NAVIGATION-TARGET answers none for it.
+\ TARGET-TYPE takes the navigation alone and answers the entity type of its
+\ rows, the type WIRE-ENTITY writes a deep insert's rows of it by.
 \ EACH-SOURCE calls a quotation with each set and navigation whose target is a
 \ given set, in set then navigation order.
 \ METADATA rejects a set, singleton, property or navigation name that is empty

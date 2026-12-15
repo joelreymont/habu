@@ -3808,6 +3808,13 @@ public
 : NAVIGATION-NAME$ ( ^navigation -- str ) NAVIGATION-NAME @ ;
 : TO-MANY? ( ^navigation -- bool ) NAVIGATION-MANY @ ;
 
+\ The entity type of the navigation's rows: V2 its ToRole End's type, V4 its
+\ Type's, `Collection(...)` taken off; WIRE-ENTITY writes a deep insert's
+\ rows of the navigation by it. Unlike NAVIGATION-TARGET it takes no source
+\ set, so it answers for a row nested in another, and answers a type where
+\ NAVIGATION-TARGET finds no set.
+: TARGET-TYPE ( ^navigation -- ^entity-type ) NAVIGATION-TARGET-TYPE @ ;
+
 \ The set the navigation leads to from SET; none when SET's type lacks it or no
 \ association set or binding names a set.
 : NAVIGATION-TARGET ( ^entity-set ^navigation -- nullable<entity-set> )

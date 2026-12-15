@@ -25,7 +25,8 @@
 \ inserts included, written and read back plain by COPY-ENTITY byte for
 \ byte; each V2 type's wire form over keys-v2.xml, a V2 date alone among
 \ them, and over keys-v4.xml the V4 forms the round trip does not show; a V2
-\ deep insert; a record nested 100000 levels deep; each rejection's reason
+\ deep insert; the type a navigation's rows are written by, found with no
+\ set; a record nested 100000 levels deep; each rejection's reason
 \ text; and operations over v2.xml and wire-v4.xml: V2 function imports and
 \ V4 actions and functions found by name and binding type, overloads on two
 \ types, a base type's binding, a collection's and an import's name among
@@ -1709,6 +1710,23 @@ variable PARTS
    a V2$ MODEL V2-DEEP
    a ARENA:RELEASE ;
 
+\ TARGET-TYPE answers, with no set, the type WIRE-ENTITY writes a
+\ navigation's rows by: Customer's Orders the Orders set's type, Order, and
+\ Order's Buyer Customer, the End's type, not its base Party, which lacks the
+\ Region a Buyer nested in an Orders row is written with.
+: TEST-TARGET-TYPE ( -- )
+   ARENA:NEW {: a:^ :}
+   a V2$ MODEL {: m:^ :}
+   m s" Customers" SET-TYPE {: c:^ :}
+   m s" Orders" SET-TYPE {: o:^ :}
+   c s" Orders" NAV-NAMED ODATA:TARGET-TYPE o = TTRUE
+   o s" Buyer" NAV-NAMED ODATA:TARGET-TYPE c = TTRUE
+   m s" Customers"
+   s\" {\"PartyID\":\"C9\",\"Orders\":[{\"OrderID\":\"1\",\"Year\":2024,\"Buyer\":{\"PartyID\":\"C9\",\"Region\":\"N\"}}]}"
+   s\" {\"PartyID\":\"C9\",\"Orders\":[{\"OrderID\":\"1\",\"Year\":2024,\"Buyer\":{\"PartyID\":\"C9\",\"Region\":\"N\"}}]}"
+   WIRES
+   a ARENA:RELEASE ;
+
 : V2-WIRE-REJECTIONS ( ^ODATA:metadata -- )
    {: m:^ :}
    m s" Orders" s\" {\"Nope\":1}"
@@ -2206,6 +2224,7 @@ variable PARTS
    TEST-LOOKUPS
    TEST-WIRE-ROUND-TRIP
    TEST-WIRE-FORMS
+   TEST-TARGET-TYPE
    TEST-DEEP-WIRE
    TEST-WIRE-REJECTIONS
    TEST-OPERATIONS
