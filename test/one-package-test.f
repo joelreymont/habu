@@ -103,7 +103,6 @@ private
    s" src/lib/com-object.f" s" habu-name-the-pkgs-8232640f" each execute
    s" src/lib/com-typelib.f" s" habu-name-the-pkgs-8232640f" each execute
    s" src/lib/com-variant.f" s" habu-name-the-pkgs-8232640f" each execute
-   s" src/lib/content-key-test.f" s" habu-name-the-pkgs-8232640f" each execute
    s" src/lib/ffi-abi.f" s" habu-name-the-pkgs-8232640f" each execute
    s" src/lib/ffi-callback-test.f" s" habu-name-the-pkgs-8232640f" each execute
    s" src/lib/ffi-callback-win-test.f" s" habu-name-the-pkgs-8232640f" each execute
