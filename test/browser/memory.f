@@ -2,7 +2,8 @@
 \ --memory line reports, for the browser tests that check a module frees its
 \ deliveries. FREED runs a module once and four times with the same steps and
 \ asserts both runs end with the same memory; MEMORY reads the line from a
-\ test's own captured output. bun must be on PATH.
+\ test's own captured output and fails a case when it finds none. bun must be
+\ on PATH.
 
 require src/lib/string.f
 require src/lib/string-option.f
@@ -23,27 +24,41 @@ PATH-CAP BUFFER: EXE
 
 : ARG+ ( str -- ) PROC-ARGV+ ;
 
-public
-
 \ The number on the "memory" line host-cli's --memory prints after the
-\ output's other lines; E-PROC-OUTPUT without one.
-: MEMORY ( str -- n )
+\ output's other lines, or none when the output has no such line or its number
+\ does not parse.
+: LINE-NUMBER ( str -- option<n> )
    {: out:str :}
    out s\" \nmemory " STR:FIND-SUB MATCH option
-      none OF E-PROC-OUTPUT throw ENDOF
-      some OF IDX>N ENDOF
-   ;MATCH 8 + {: at:n :}
-   out STR:DATA at + out STR:LEN at - >str STR:TRIM STR:>NUMBER? MATCH option
-      none OF E-PROC-OUTPUT throw ENDOF
-      some OF ENDOF
+      none OF -1 ENDOF
+      some OF IDX>N 8 + ENDOF
+   ;MATCH {: at:n :}
+   at 0< if OPTION:NONE exit then
+   out STR:DATA at + out STR:LEN at - >str STR:TRIM STR:>NUMBER? ;
+
+public
+
+\ The number on the "memory" line of host-cli's output, and true. It counts
+\ one case: an output with no memory line, or one whose number does not parse,
+\ fails the case under the current label, shows the output whole, and answers
+\ 0 false.
+: MEMORY ( str -- n bool )
+   {: out:str :}
+   T-NEXT
+   out LINE-NUMBER MATCH option
+      none OF
+         s" host-cli's output has no memory line with a number; the output:"
+         T-ASSERT-DETAIL out type cr 0 false
+      ENDOF
+      some OF true ENDOF
    ;MATCH ;
 
 private
 
 \ The memory after host-cli runs the module at the path with the steps staged
-\ count times; the run's exit is checked under the label, its stderr shown when
-\ it failed.
-: MEMORY-AFTER ( str str [ -- ] n -- n )
+\ count times, and whether its output had one; the run's exit and its memory
+\ line are checked under the label, its stderr shown when it failed.
+: MEMORY-AFTER ( str str [ -- ] n -- n bool )
    {: label:str mod:str steps count:n :}
    PROC-ARGV-RESET
    s" src/lib/browser/host-cli.mjs" ARG+ mod ARG+
@@ -61,8 +76,8 @@ public
 
 : FREED ( str str [ -- ] -- )
    {: label:str mod:str steps :}
-   label mod steps 1 MEMORY-AFTER {: one:n :}
-   label mod steps 4 MEMORY-AFTER {: four:n :}
-   label T-LABEL four one T= ;
+   label mod steps 1 MEMORY-AFTER {: one:n one-read:bool :}
+   label mod steps 4 MEMORY-AFTER {: four:n four-read:bool :}
+   one-read four-read and if label T-LABEL four one T= then ;
 
 ;package

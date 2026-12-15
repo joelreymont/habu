@@ -116,7 +116,7 @@ public
    status 0 T=
    OUT want STR:LEN >str want T$=
    want STR:LEN MEMORY-NEXT
-   OUT OUT-U @ >str BROWSER-MEMORY-TEST:MEMORY {: base:n :}
+   OUT OUT-U @ >str BROWSER-MEMORY-TEST:MEMORY {: base:n base-read:bool :}
    DIR DIR-U @ >str s" payload.bin" FILE FS:JOIN-PATH FILE-U !
    s" each freed keystroke's pages serve the next, and the fetched bytes keep their checksum" T-LABEL
    true HOST 0 T=
@@ -130,7 +130,7 @@ public
    OUT all STR:LEN >str all T$=
    all STR:LEN MEMORY-NEXT
    s" 1000 keystrokes leave memory as the first run left it" T-LABEL
-   OUT OUT-U @ >str BROWSER-MEMORY-TEST:MEMORY base T=
+   OUT OUT-U @ >str BROWSER-MEMORY-TEST:MEMORY base-read and if base T= else drop then
    T-REPORT ;
 
 ;package
