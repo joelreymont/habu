@@ -2515,6 +2515,16 @@ private
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { OPTIONAL { ?o0 <urn:b> ?m1 } { SELECT ?m1 ?o1 WHERE { ?m1 <urn:a> ?o1 } } FILTER (EXISTS { OPTIONAL { ?o1 <urn:b> ?m2 } { SELECT ?m2 ?o2 WHERE { ?m2 <urn:a> ?o2 } } } || ?o1 = <urn:n:1>) } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES SCREEN-TEXT STR:COUNT-SUB 4 T=
+   s" screen an OPTIONAL's union its ON's nested test reaches" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?y OPTIONAL { ?y <urn:b> ?m { ?m <urn:a> ?t } UNION { ?m <urn:d> ?t } FILTER (EXISTS { ?t <urn:a> ?w } || ?t = <urn:n:2>) } } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LEFT JOIN ((" PARENS-AFTER
+   SCREEN-TEXT STR:STARTS-WITH? TTRUE
+   s" screen a sub-SELECT's union a projected test reaches" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { { SELECT ?o0 (EXISTS { ?t <urn:a> ?w } AS ?e) WHERE { { ?o0 <urn:a> ?t } UNION { ?o0 <urn:d> ?t } } } FILTER (?e || ?o0 = <urn:n:2>) } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" AS v6 FROM (" PARENS-AFTER
+   SCREEN-TEXT STR:STARTS-WITH? TTRUE
    s" no screen on a walk's plain UNION" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a>? ?o FILTER (EXISTS { ?o <urn:a> ?w } || ?o = <urn:n:2>) } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
