@@ -862,6 +862,11 @@ SUITE affine
    src/lib/affine-test.f
 ;SUITE
 
+\ The squared distance from a point to a triangle, and a line's crossing.
+SUITE triangle
+   src/lib/triangle-test.f
+;SUITE
+
 SUITE log
    src/lib/log-test.f
 ;SUITE
