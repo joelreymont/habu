@@ -4364,8 +4364,8 @@ variable TWALK-D
 \ The context this walk passed x with; -1 when it has not.
 : TWALK-CTX ( n -- n )
    TWALK-CELLS dup @ TWALK-GEN @ <> IF drop -1 EXIT THEN cell+ @ ;
-\ No two walks share a context below -1: a walk that may open a copy goes on in the generation
-\ that open's walks stamp in. ROOT-NEEDS* takes ROOT-NEEDS-CTX and below (ROOT-MEMO-CELLS).
+\ A walk reads only its own stamps: each starts with TWALK-RESET, an open moves it to a fresh
+\ generation (Q-OPEN-FRESH), and a walk nested with no reset stamps in contexts apart from its caller's.
 -2 constant SCOPE-SORT-CTX
 -3 constant PTR-RECORD-CTX
 -4 constant ROOT-NEEDS-CTX
@@ -8935,7 +8935,13 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
       dup q TWINS-PARTNER  over swap TWINS-ON? IF dup TWINS-MAKE THEN
       q TWINS-NEXT
    REPEAT drop ;
-: Q-OPEN-INSTALL ( -- ) [: dup TWINS-OPEN Q-OPEN ;] is Q-OPEN-XT ;
+\ Opens quotation q. The open's walks stamp in generations of their own: when they moved
+\ TWALK-GEN, the walk that read q goes on in a fresh one, never reading their stamps as its own.
+: Q-OPEN-FRESH ( n -- ) {: q:n :}
+   TWALK-GEN @ {: g0:n :}
+   q TWINS-OPEN  q Q-OPEN
+   TWALK-GEN @ g0 <> IF TWALK-GEN @ 1 + TWALK-GEN ! THEN ;
+: Q-OPEN-INSTALL ( -- ) [: Q-OPEN-FRESH ;] is Q-OPEN-XT ;
 Q-OPEN-INSTALL
 
 
