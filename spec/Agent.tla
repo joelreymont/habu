@@ -9,7 +9,7 @@
 \* sense's answer, its action and its move; a line to GOING moves to limited
 \* once the spend after the turn is at the limit, else to asking (GOING,
 \* agent.f:729). In asking, Send is START sending the request (MODEL:CHAT's
-\* START, which clears the call's counts first, model.f:7016-7020); each
+\* START, which clears the call's counts first, model.f:7036-7040); each
 \* asking line is ASKED taking the reply (MODEL:AWAIT), ASK's finally
 \* charging the call's counts (CHARGED, agent.f:494, to the agent's own
 \* tally and its lead's workers, LEAD-CHARGED, agent.f:484), the reply
@@ -21,14 +21,19 @@
 \* before the request leaves is the failed line at no cost.
 \*
 \* Spend is in units; a reply costs 0..MaxCost, what the call's counts
-\* price (METERED, agent.f:460). A live whole reply costs at least one unit.
+\* price (METERED, agent.f:460). A live whole reply costs at least one unit:
+\* one whose usage counts no input token is refused E-RESPONSE after
+\* ACCEPT-USAGE (USAGE-CHECK, model.f:4023, 4771), the failed line
+\* (CUT-SENSED).
 \* A journal replay of a whole reply charges nothing: JOURNAL-RESTORE
-\* (model.f:4911) never calls ACCEPT-USAGE, which only READ-CHAT and
-\* ACCEPT-COMPACT call (model.f:4758, 4849), and START's CLEAR-COUNTS zeroed
-\* the counts; Journal bounds those replays in a run. A cut costs anything;
-\* one that costs nothing is free (CUT-SENSED), the failed line, as only the
-\* limit bounds how often a cut is asked again. A cut whose record failed
-\* (MODEL:RECORD-FAULT) is the failed line as any fault is.
+\* (model.f:4921) reads a chat record by PARSE-CHAT (model.f:4941), which
+\* reads no usage, so the counts stay as START's CLEAR-COUNTS zeroed them;
+\* only a compaction record's replay reads usage (COMPACT-PARSE,
+\* model.f:4955), and AGENT calls no MODEL:COMPACT. Journal bounds those
+\* replays in a run. A cut costs anything; one that costs nothing is free
+\* (CUT-SENSED), the failed line, as only the limit bounds how often a cut is
+\* asked again. A cut whose record failed (MODEL:RECORD-FAULT) is the failed
+\* line as any fault is.
 \*
 \* A worker is opened (MADE, agent.f:919) by the lead's WORKED
 \* (WORKER-CALLED, agent.f:970) with what is left of the lead's limit, set
@@ -50,7 +55,7 @@
 \* ASK's finally, which charges the counts START cleared, and leaves the call
 \* started (a SERVE with nothing to take) or landed E-CANCELLED (a take that
 \* gives the transfer up), model.f:109-117. SETTLING's MARKED is
-\* MODEL:CANCEL (model.f:6993, CANCEL-LOCKED model.f:6858): an idle call is
+\* MODEL:CANCEL (model.f:7013, CANCEL-LOCKED model.f:6878): an idle call is
 \* clear, a started one marked, a landed one either; AWAITED lands a marked
 \* call cancelled, or faulted by a cut record or put run again; CLOSE then
 \* frees it. Once the unwind began, a cleanup that pauses yields instead of
@@ -62,11 +67,6 @@
 \*   TAKE-PREPARED (model.f:1070-1079) throws only on a started or landed
 \*   call, so ASK's finally never charges the previous reply's counts again.
 \*   Send clearing the counts is what keeps ChargedOnce.
-\* - A live whole reply costs at least one unit only as the provider reports
-\*   its usage: ACCEPT-USAGE (model.f:4013) leaves the counts at zero for a
-\*   reply with no usage object, which MODEL takes whole; such a reply that
-\*   calls no tool, an unknown one or a plain one ending more costs nothing,
-\*   and GOING answers asking again, as Agent-free.cfg shows for a free cut.
 \* - Ends holds only if the report and transcript words that UNGIVEN,
 \*   UNKNOWN-ANSWERED, MESSAGE-TAKEN and CUT-REPORTED (agent.f:719, 723, 726,
 \*   647) call return: a throw there leaves TURNING with no FINAL row, as no

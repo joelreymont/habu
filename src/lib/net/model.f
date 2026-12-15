@@ -4009,13 +4009,21 @@ TASK:+USER CHARGES nullable<charge>
    u s" output_tokens_details" s" reasoning_tokens" DETAIL-AT
    c TOKENS TOKENS-REASONING ! ;
 
-\ A chat or compaction reply's usage counts.
-: ACCEPT-USAGE ( JSON:value ^call -- )
+\ A chat or compaction reply's usage counts; answers whether they count an
+\ input token, as every request sends one.
+: ACCEPT-USAGE ( JSON:value ^call -- bool )
    {: v c :}
    v c USAGE? MATCH option
-      none OF ENDOF
-      some OF c USAGE-COUNTS ENDOF
+      none OF false ENDOF
+      some OF c USAGE-COUNTS c TOKENS TOKENS-INPUT @ OR-ZERO 0 > ENDOF
    ;MATCH ;
+
+\ A live reply with no usage would cost nothing, so no spending limit would
+\ bound a run of them; a journal replay keeps what it recorded.
+: USAGE-CHECK ( bool ^call -- )
+   {: seen:bool c :}
+   seen c RECEIPT RECEIPT-REPLAYED @ or if exit then
+   s" no usage" E-RESPONSE REASON:THROW ;
 
 \ An embeddings usage object's prompt_tokens.
 : PROMPT-TOKENS ( JSON:value ^call -- )
@@ -4755,11 +4763,12 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
 : READ-CHAT ( ^call -- )
    {: c :}
    c RESPONSE$ JSON:PARSE {: v :}
-   v c ACCEPT-USAGE
+   v c ACCEPT-USAGE {: seen:bool :}
    v c ACCEPT-SEARCHES
    v c ACCEPT-TIER
    v c ACCEPT-SERVED-BY
-   v c ACCEPT-CHAT ;
+   v c ACCEPT-CHAT
+   seen c USAGE-CHECK ;
 
 : CHAT-PARSE ( ^call -- ^call )
    {: c :}
@@ -4846,11 +4855,12 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
 : ACCEPT-COMPACT ( ^call -- )
    {: c :}
    c RESPONSE$ JSON:PARSE {: v :}
-   v c ACCEPT-USAGE
+   v c ACCEPT-USAGE {: seen:bool :}
    v c ACCEPT-TIER
    v c ACCEPT-SERVED-BY
    v WINDOW-ITEMS {: items :}
    items CHECK-WINDOW
+   seen c USAGE-CHECK
    items c TAKE-WINDOW
    c TOKENS TOKENS-INPUT @ OR-ZERO c MODEL-CALL:INPUT-TOKENS !
    c TOKENS TOKENS-CACHED @ OR-ZERO c MODEL-CALL:CACHED-TOKENS !
@@ -5417,11 +5427,21 @@ private
    then
    r FIRST-BYTE+ ;
 
+\ The text the call's outcome n was thrown with, when n is its outcome and
+\ the throw stated one, as USAGE-CHECK's E-RESPONSE does.
+: STATED+ ( n ^call -- )
+   {: code:n c :}
+   c RECEIPT RECEIPT-OUTCOME @ code <> if exit then
+   c OUTCOME-TEXT-BUF BUFFER$ {: t:str :}
+   t STR:LEN 0= if exit then
+   s"  " LOG:TEXT+ t LOG:TEXT+ ;
+
 : CAUSE+ ( n ^call -- )
    {: code:n c :}
    code E-INCOMPLETE = c INCOMPLETE-REASON$ STR:LEN 0<> and if
       s"  incomplete " LOG:TEXT+ c INCOMPLETE-REASON$ LOG:TEXT+
    then
+   code E-RESPONSE = if code c STATED+ then
    c LEDGER LEDGER-TRANSPORT @ {: rc:n :}
    rc 0<> if rc c RECEIPT CURL+ then
    code E-TRANSPORT = code E-TIMEOUT = or if c CONNECTION+ then ;

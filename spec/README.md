@@ -1892,8 +1892,9 @@ TURNING table runs them, the workers it calls one at a time, and the settling
 of each agent's MODEL call by its SETTLING table, which FREED runs on every
 exit, under one halt of the run's task wherever the run waits. Spend is in
 units and a reply costs from nothing up to a bound: a live whole reply costs at
-least one unit and a journal's replay of one costs nothing, a bounded number
-of times; a cut that costs nothing is the failed line. A halt unwinds the
+least one unit, as MODEL refuses one whose usage counts no input token
+(USAGE-CHECK after ACCEPT-USAGE), and a journal's replay of one costs nothing,
+a bounded number of times; a cut that costs nothing is the failed line. A halt unwinds the
 worker first, then the lead, and leaves a call MODEL:CHAT waits on started or
 landed. It proves that every agent opened is freed and, unhalted, the lead's
 turns reach a FINAL row (Ends); that an agent asks only below the limit, a
@@ -1902,8 +1903,8 @@ charged once to its agent and a worker's once to its lead's workers
 (ChargedOnce); that a live worker runs inside its lead's working turn
 (WorkerInside); and that MODEL:CLOSE never meets a started call (CloseIdle).
 The facts it rests on are in its header, with the code they read: START clears
-a call's counts before it can throw, the provider reports each live reply's
-usage, and the report and transcript words a line's action calls return.
+a call's counts before it can throw, and the report and transcript words a
+line's action calls return.
 The bounds are a limit of two units, replies of up to two units and one free
 replay.
 

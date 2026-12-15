@@ -510,6 +510,12 @@ $20 constant EPIPE
    [: GO TAKE ;] [: TURN TASK:WAIT-SEM ;] finally ;
 
 
+\ A reply's usage member, its fixed counts, after a member before it.
+: FIXED-USAGE$ ( -- str )
+   S\" ,\qusage\q:{\qinput_tokens\q:11,\qinput_tokens_details\q:{\qcached_tokens\q:4,\qcache_write_tokens\q:3,\qcache_write_tokens_details\q:{\qttl_30m_tokens\q:1,\qttl_12h_tokens\q:2}},\qoutput_tokens\q:6,\qoutput_tokens_details\q:{\qreasoning_tokens\q:2},\qtotal_tokens\q:17}" ;
+: FIXED-USAGE ( ^JSON:writer -- ^JSON:writer ) FIXED-USAGE$ JSON:WRITE-RAW ;
+
+
 \ A reply object's members through its first output item, a reasoning item.
 : REPLY-HEAD ( ^JSON:writer str -- ^JSON:writer )
    {: status:str :}
@@ -519,13 +525,14 @@ $20 constant EPIPE
 
 
 \ A completed reply whose message holds the text, the type of the message and
-\ of its part after their other members.
+\ of its part after their other members, and the fixed usage.
 : COMPLETED ( ^JSON:writer str -- ^JSON:writer )
    {: content:str :}
    s" completed" REPLY-HEAD
    S\" ,{\qid\q:\qmsg_1\q,\qrole\q:\qassistant\q,\qcontent\q:[{" JSON:WRITE-RAW
    s" text" content JSON:WRITE-FIELD-S
-   S\" ,\qtype\q:\qoutput_text\q,\qannotations\q:[]}],\qtype\q:\qmessage\q}],\qincomplete_details\q:null,\qerror\q:null}" JSON:WRITE-RAW ;
+   S\" ,\qtype\q:\qoutput_text\q,\qannotations\q:[]}],\qtype\q:\qmessage\q}],\qincomplete_details\q:null,\qerror\q:null" JSON:WRITE-RAW
+   FIXED-USAGE s" }" JSON:WRITE-RAW ;
 
 
 : INCOMPLETE ( ^JSON:writer str -- ^JSON:writer )
@@ -567,13 +574,14 @@ $20 constant EPIPE
    S\" {\qid\q:\qresp_1\q,\qobject\q:\qresponse\q,\qstatus\q:\qcompleted\q,\qoutput\q:[{\qtype\q:\qreasoning\q,\qid\q:\qrs_1\q,\qsummary\q:[]},{\qtype\q:\qmessage\q,\qid\q:\qmsg_1\q,\qrole\q:\qassistant\q,\qcontent\q:[{\qtype\q:\qoutput_text\q,\qtext\q:\q{\\\qanswer\\\q:true}\q,\qannotations\q:[]}]}]" JSON:WRITE-RAW ;
 
 
-\ A reply's usage member, its fixed counts, after a member before it.
-: FIXED-USAGE ( ^JSON:writer -- ^JSON:writer )
-   S\" ,\qusage\q:{\qinput_tokens\q:11,\qinput_tokens_details\q:{\qcached_tokens\q:4,\qcache_write_tokens\q:3,\qcache_write_tokens_details\q:{\qttl_30m_tokens\q:1,\qttl_12h_tokens\q:2}},\qoutput_tokens\q:6,\qoutput_tokens_details\q:{\qreasoning_tokens\q:2},\qtotal_tokens\q:17}" JSON:WRITE-RAW ;
-
-
 : USAGE-RESPONSE ( ^JSON:writer -- ^JSON:writer )
    TRUE-HEAD FIXED-USAGE s" }" JSON:WRITE-RAW ;
+
+
+\ A completed reply that holds {"answer":true} and a usage object with no
+\ counts.
+: EMPTY-USAGE-RESPONSE ( ^JSON:writer -- ^JSON:writer )
+   TRUE-HEAD S\" ,\qusage\q:{}}" JSON:WRITE-RAW ;
 
 
 \ A completed reply whose usage counts cached tokens but no cache writes.
@@ -599,14 +607,14 @@ $20 constant EPIPE
 
 
 \ A response whose service_tier member is the JSON value text, naming the
-\ model that served it and when it was created.
+\ model that served it and when it was created, with the fixed usage.
 : TIERED-RESPONSE ( ^JSON:writer str -- ^JSON:writer )
    {: tier:str :}
    TRUE-HEAD
    S\" ,\qmodel\q:\qtest-generation-1127\q,\qcreated_at\q:1764201600" JSON:WRITE-RAW
    S\" ,\qservice_tier\q:" JSON:WRITE-RAW
    tier JSON:WRITE-RAW
-   s" }" JSON:WRITE-RAW ;
+   FIXED-USAGE s" }" JSON:WRITE-RAW ;
 
 
 \ A reply cut at the output limit, its message holding the text streamed
@@ -620,13 +628,20 @@ $20 constant EPIPE
    S\" {\qid\q:\qresp_1\q,\qobject\q:\qresponse\q,\qstatus\q:\qcompleted\q,\qoutput\q:[{\qtype\q:\qreasoning\q,\qid\q:\qrs_1\q,\qsummary\q:[]},{\qtype\q:\qmessage\q,\qid\q:\qmsg_1\q,\qrole\q:\qassistant\q,\qcontent\q:[{\qtype\q:\qrefusal\q,\qrefusal\q:\qcannot comply\q}]}],\qincomplete_details\q:null,\qerror\q:null}" ;
 
 
+\ A completed reply that holds {"answer":true} and no usage.
+: NO-USAGE$ ( -- str )
+   S\" {\qid\q:\qresp_1\q,\qobject\q:\qresponse\q,\qstatus\q:\qcompleted\q,\qoutput\q:[{\qtype\q:\qreasoning\q,\qid\q:\qrs_1\q,\qsummary\q:[]},{\qtype\q:\qmessage\q,\qid\q:\qmsg_1\q,\qrole\q:\qassistant\q,\qcontent\q:[{\qtype\q:\qoutput_text\q,\qtext\q:\q{\\\qanswer\\\q:true}\q,\qannotations\q:[]}]}],\qincomplete_details\q:null,\qerror\q:null}" ;
+
+
 \ A completed reply whose content is not JSON.
 : BAD-CONTENT$ ( -- str )
    S\" {\qid\q:\qresp_1\q,\qobject\q:\qresponse\q,\qstatus\q:\qcompleted\q,\qoutput\q:[{\qtype\q:\qreasoning\q,\qid\q:\qrs_1\q,\qsummary\q:[]},{\qtype\q:\qmessage\q,\qid\q:\qmsg_1\q,\qrole\q:\qassistant\q,\qcontent\q:[{\qtype\q:\qoutput_text\q,\qtext\q:\qnot JSON\q,\qannotations\q:[]}]}],\qincomplete_details\q:null,\qerror\q:null}" ;
 
 
+\ A completed reply's members after its output, the fixed usage among them.
 : REPLY-TAIL ( ^JSON:writer -- ^JSON:writer )
-   S\" ],\qincomplete_details\q:null,\qerror\q:null}" JSON:WRITE-RAW ;
+   S\" ],\qincomplete_details\q:null,\qerror\q:null" JSON:WRITE-RAW
+   FIXED-USAGE s" }" JSON:WRITE-RAW ;
 
 
 \ Tool reply output items: reasoning with encrypted content, a function call,
@@ -909,6 +924,12 @@ $20 constant EPIPE
    then
    t s" bad-content" STR:= if
       response [: BAD-CONTENT$ JSON:WRITE-RAW ;] COMPLETED$ STREAMED exit
+   then
+   t s" no-usage" STR:= if
+      response [: NO-USAGE$ JSON:WRITE-RAW ;] COMPLETED$ STREAMED exit
+   then
+   t s" empty-usage" STR:= if
+      response [: EMPTY-USAGE-RESPONSE ;] COMPLETED$ STREAMED exit
    then
    t s" note-first" STR:= if
       response [: s" completed" REPLY-HEAD NOTE-MESSAGE ANSWER-MESSAGE REPLY-TAIL ;]
@@ -1203,9 +1224,13 @@ variable KEPT-U
    FIXED-USAGE s" }" JSON:WRITE-RAW ;
 
 
+\ A compaction reply whose window is whole and that carries no usage.
+: UNCOUNTED-WINDOW ( ^JSON:writer -- ^JSON:writer )
+   WINDOW-HEAD COMPACTION-ITEM s" ]}" JSON:WRITE-RAW ;
+
+
 \ Compacts a request's input by its first text: too-large past the model's
-\ context, bad-compact with no compaction item, empty-window, number-window and
-\ late-window into their writers, any other into WINDOW.
+\ context, the named bad windows into their writers, any other into WINDOW.
 : COMPACTS ( HTTP:request HTTP:response -- )
    {: r:HTTP:request response:HTTP:response :}
    1 CALLS atomic-add drop
@@ -1221,6 +1246,7 @@ variable KEPT-U
    t s" empty-window" STR:= if response [: EMPTY-WINDOW ;] HTTP:JSON! exit then
    t s" number-window" STR:= if response [: NUMBER-WINDOW ;] HTTP:JSON! exit then
    t s" late-window" STR:= if response [: LATE-WINDOW ;] HTTP:JSON! exit then
+   t s" no-usage-window" STR:= if response [: UNCOUNTED-WINDOW ;] HTTP:JSON! exit then
    response [: WINDOW ;] HTTP:JSON! ;
 
 
@@ -1423,6 +1449,8 @@ EXPORT LONG-FINISH$
 EXPORT REFUSAL$
 EXPORT CUT$
 EXPORT BAD-CONTENT$
+EXPORT NO-USAGE$
+EXPORT FIXED-USAGE$
 EXPORT REASONING$
 EXPORT FUNCTION-CALL$
 EXPORT COMPACTED$
@@ -2063,6 +2091,25 @@ variable NOTE-U
    s" oversized" MODEL:E-CAPACITY FAILS
    M MODEL:HTTP-STATUS 413 = ASSERT
    M MODEL:ERROR$ STR:LEN 0= ASSERT ;
+
+
+\ A live reply with no usage is E-RESPONSE stated "no usage", and its line
+\ names the model, the provider's URL and the missing usage.
+: UNCOUNTED-REPLY ( -- )
+   s" no-usage" PREP
+   TIME:MONO-NS CHAT-NS !
+   M [: dup MODEL:CHAT drop ;] catch {: code:n :}
+   code REASON:TEXT$ {: said:str :}
+   drop
+   code MODEL:E-RESPONSE = ASSERT
+   said s" no usage" T$=
+   s" error" CHAT-ID-LINE s" MODEL:E-RESPONSE status 200" SB-APPEND
+   MODEL-PEER:NO-USAGE$ BODY+ s"  in # ms no usage" SB-APPEND
+   s" response.completed" STREAMED-LOGGED ;
+
+
+\ A live reply whose usage counts no input token is E-RESPONSE.
+: EMPTY-USAGE ( -- ) s" empty-usage" MODEL:E-RESPONSE FAILS ;
 
 
 \ A stream that ends before the response ends the call; one that drops after
@@ -2880,7 +2927,6 @@ variable LANDED
    {: v want:n :}
    v JSON:TEXT$ want FMT:INT$ STR:= ASSERT ;
 : NULL-IS ( JSON:value -- ) JSON:NULL? ASSERT ;
-: NO-USAGE ( -- ) RECORD$ JSON:PARSE OBJECT s" usage" HAS? 0= ASSERT ;
 
 
 \ A recorder that numbers what it records from 1, keeps the last record
@@ -3239,7 +3285,6 @@ variable PAUSED-RECORDS
    PURPOSE CHAT
    s" prefix_hash" RECORDED HASH 64 >str JSON:STRING= 0= ASSERT
    s" Read source evidence." M MODEL:SYSTEM!
-   NO-USAGE
    M MODEL:REJECTED
    REJECTED-ID @ 5 = ASSERT
    true RECORDER-FAIL !
@@ -4150,6 +4195,50 @@ variable ASKED-U
    [: REPLAY-CODE MODEL:E-CAPACITY = ASSERT ;] QUIET
    MODEL-PEER:CALLS@ rejected = ASSERT
    PURPOSE M MODEL:JOURNAL-INPUT$ ASKED$ STR:= ASSERT ;
+
+
+TYPED-VARIABLE RECORD-W JSON:writer
+
+\ Makes the kept record its origin, configuration and content, with the reply
+\ as its response.
+: RECORD-AS ( str JSON:value ^VEC:vector<u8> -- )
+   {: reply:str rec v:^ :}
+   RECORD-W v JSON:OPEN JSON:WRITE-OBJECT-START
+   s" origin" rec s" origin" FOUND JSON:TEXT$ JSON:WRITE-FIELD-RAW
+   JSON:WRITE-COMMA s" configuration"
+   rec s" configuration" FOUND JSON:TEXT$ JSON:WRITE-FIELD-RAW
+   JSON:WRITE-COMMA s" response" reply JSON:WRITE-FIELD-S
+   JSON:WRITE-COMMA
+   s" content" rec s" content" FOUND JSON:TEXT$ JSON:WRITE-FIELD-RAW
+   JSON:WRITE-OBJECT-END JSON:CLOSE
+   v VEC:BYTES {: b:str :}
+   b JOURNAL-RECORD 65536 SPAN:MAKE SPAN:COPY
+   b STR:LEN JOURNAL-RECORD-U ! ;
+
+
+\ The reply, which ends with FIXED-USAGE$ and its closing brace, without the
+\ usage.
+: UNCOUNTED ( str -- str )
+   {: reply:str :}
+   MODEL-PEER:FIXED-USAGE$ {: u:str :}
+   reply STR:LEN u STR:LEN - 1- {: kept:n :}
+   kept 0 > ASSERT
+   reply STR:DATA kept + u STR:LEN >str u STR:= ASSERT
+   reply STR:DATA kept + u STR:LEN + c@ [char] } = ASSERT
+   reply STR:DATA kept >str ;
+
+
+\ Keeps the kept record with the usage cut from its reply, as a record saved
+\ from a reply that carried none.
+: UNCOUNTED-RECORD ( -- )
+   RECORD$ JSON:PARSE OBJECT {: rec :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: r:^ :}
+   [:
+      rec s" response" FOUND [: UNCOUNTED r VEC:APPEND ;] JSON:WITH-STRING
+      s" }" r VEC:APPEND
+      r VEC:BYTES rec v RECORD-AS
+   ;] [: v VEC:DELETE r VEC:DELETE ;] finally ;
 
 
 create GOT 32768 allot    \ the journal input KEEP-GET last received
@@ -6077,6 +6166,22 @@ variable COUNTED-U
    M MODEL:CLOSE SETUP ;
 
 
+\ A journal hit of a compaction record whose reply carries no usage takes its
+\ window with no request.
+: UNCOUNTED-REPLAY ( -- )
+   CAPTURE
+   PURPOSE s" valid" PREP CALLED$ ITEM
+   M MODEL:COMPACT
+   UNCOUNTED-RECORD
+   MODEL-PEER:CALLS@ {: calls:n :}
+   true JOURNAL-READY !
+   0 [: JOURNAL-GET ;] [: JOURNAL-PUT ;] M MODEL:JOURNAL!
+   PURPOSE s" valid" PREP CALLED$ ITEM
+   M MODEL:COMPACT
+   MODEL-PEER:CALLS@ calls = ASSERT
+   false JOURNAL-READY ! CAPTURE ;
+
+
 \ A request JOURNAL-INPUT$ finished is not compacted: COMPACT is E-STATE and
 \ sends nothing, and the finished request still sends with CHAT.
 : COMPACT-PREPARED ( -- )
@@ -6171,12 +6276,13 @@ variable COUNTED-U
    M MODEL:CLOSE SETUP ;
 
 
-\ A compaction reply whose output is empty, holds a non-object or has an item
-\ after its compaction item is E-RESPONSE and leaves the input as built.
+\ A compaction reply with a bad window, or with no usage, is E-RESPONSE and
+\ leaves the input as built.
 : COMPACT-WINDOWS ( -- )
    s" empty-window" BAD-WINDOW
    s" number-window" BAD-WINDOW
-   s" late-window" BAD-WINDOW ;
+   s" late-window" BAD-WINDOW
+   s" no-usage-window" BAD-WINDOW ;
 
 
 \ Both producer configurations name this base.
@@ -6765,7 +6871,7 @@ $2000000 constant STALL-U
    BASES CHAT-REQUEST IMAGE STORE-KEY NEGATIVE-KEY KEYLESS-CHAT KEYLESS-AWAIT INVALID-IMAGE INVALID-TEXT CACHE-TEXT
    CACHE-SYSTEM
    INVALID-SCHEMA
-   REPLIES EARLY-ENDS UNREADABLE REJECTED [: CANCELLATION ;] QUIET
+   REPLIES UNCOUNTED-REPLY EMPTY-USAGE EARLY-ENDS UNREADABLE REJECTED [: CANCELLATION ;] QUIET
    EMBEDDINGS BAD-VECTORS BASE64-CASES EMBED-TOO-LARGE NO-INPUT-EMBED EMBED-RESENT INPUT-BOUNDS
    INPUT-MAX-EMBED
    DIMS-BOUNDS GENERATION-REJECTED EMBEDDING-NAMED
@@ -6805,7 +6911,7 @@ $2000000 constant STALL-U
    M MODEL:CLOSE
    SETUP COUNT-BODY COUNT-THEN-CHAT COUNT-JOURNAL COUNT-PREPARED COUNT-TOO-LARGE COUNT-RESENT COUNT-RESULT
    M MODEL:CLOSE
-   SETUP COMPACT-BODY COMPACT-MARKED COMPACT-THEN-CHAT COMPACT-JOURNAL COMPACT-PREPARED COMPACT-TOO-LARGE COMPACT-RESENT COMPACT-RESULT COMPACT-REPLY COMPACT-WINDOWS
+   SETUP COMPACT-BODY COMPACT-MARKED COMPACT-THEN-CHAT COMPACT-JOURNAL UNCOUNTED-REPLAY COMPACT-PREPARED COMPACT-TOO-LARGE COMPACT-RESENT COMPACT-RESULT COMPACT-REPLY COMPACT-WINDOWS
    M MODEL:CLOSE
    SETUP PURPOSE-EFFORTS
    M MODEL:CLOSE
