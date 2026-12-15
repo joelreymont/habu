@@ -36,20 +36,33 @@ export function enable(enabled) {
   field.disabled = !enabled;
 }
 
-// Whether the view is busy or at rest (viewport.js onBusy), as #viewport's
-// aria-busy, which a page that drives the view waits on before it reads the
-// view, and at rest the shown mark of what it shows (turn.js record 22), as
-// #viewport's data-shown, and while it shows a fault in that mark's place,
-// #viewport's data-fault, "true", removed at a rest that shows none; both set
-// first and kept while busy. aria-busy is absent until the first call, and
-// data-shown until the first at rest.
+// Whether the view is busy or at rest, as #viewport's aria-busy, which a
+// page that drives the view waits on before it reads the view: busy while
+// viewport.js's rest machine is (onBusy) and while the latest tree's
+// scrolled ask is due and not yet posted (sceneTree), after which the rest
+// machine holds the view busy until a settled of 1 the module states after
+// the ask (viewport.js scrolled). So once the run that drew the tree ends,
+// no settled the module stated before it saw the ask leaves the view at
+// rest. At each rest the machine states, the shown mark of what the view
+// shows (turn.js record 22) is #viewport's data-shown, and while it shows a
+// fault in that mark's place #viewport's data-fault is "true", removed at a
+// rest that shows none; both are set before aria-busy goes false and kept
+// while busy. aria-busy is absent until the machine's first call, and
+// data-shown until its first rest.
+let machine; // the rest machine's last state, true busy, false at rest; undefined before its first call
+let due = false; // whether the latest tree's scrolled ask is due and not yet posted
+const markBusy = () => {
+  if (machine !== undefined) frame.setAttribute("aria-busy", String(machine || due));
+};
+
 export function busy(state, mark, fault) {
   if (!state) {
     frame.setAttribute("data-shown", String(mark));
     if (fault) frame.setAttribute("data-fault", "true");
     else frame.removeAttribute("data-fault");
   }
-  frame.setAttribute("aria-busy", String(state));
+  machine = state;
+  markBusy();
 }
 
 // How far a scroller's start edge moves so that a..b lies within its visible
@@ -71,7 +84,8 @@ const nearest = (a, b, lo, hi) => (a < lo ? a - lo : b > hi ? Math.min(b - hi, a
 // onScrolled(first, count) once for those lines and #side's height of lines
 // before and after them, within the tree, unless that is the range it last
 // asked for; a tree's call comes from a microtask, never inside the tree's
-// callback (turn.js run). When focus was on an entry's toggle or label, the
+// callback (turn.js run), and the view is held busy from the tree until that
+// call is made (busy). When focus was on an entry's toggle or label, the
 // same control of the entry with the same key has it after a tree that has
 // that control. An entry whose dim is true has class dim on its line and is
 // otherwise as any entry. signal, when given, ends the scroll listener and the
@@ -82,6 +96,7 @@ export function sceneTree(onControl, onScrolled, signal) {
   let held = { count: 0, first: 0, entries: [] };
   let line = 0; // the line height in CSS px, 0 until an entry is laid out
   let asked = ""; // the range last asked for, "first,count"
+  let trees = 0; // the trees drawn; only the latest's microtask ends due
   let buttons = new Map(); // an entry key -> its label button
   let toggles = new Map(); // an entry key -> its toggle
 
@@ -89,9 +104,11 @@ export function sceneTree(onControl, onScrolled, signal) {
   const offset = () =>
     tree.getBoundingClientRect().top - side.getBoundingClientRect().top - side.clientTop + side.scrollTop;
 
-  // A tree drawn while #side had no layout, as in a hidden tab, measured 0;
-  // the first scroll or resize after it has a size measures the line here.
-  const ask = () => {
+  // The range to ask for, [first, count], or undefined when the tree holds
+  // every line #side shows or the range is the one last asked for. A tree
+  // drawn while #side had no layout, as in a hidden tab, measured 0; the
+  // first scroll or resize after it has a size measures the line here.
+  const wanted = () => {
     line ||= tree.querySelector("li")?.offsetHeight || 0;
     if (!line) return;
     const { count, first, entries } = held;
@@ -101,9 +118,13 @@ export function sceneTree(onControl, onScrolled, signal) {
     if (lo >= hi || (lo >= first && hi <= first + entries.length)) return;
     const margin = Math.ceil(height / line);
     const from = Math.max(0, lo - margin), to = Math.min(count, hi + margin);
-    if (asked === `${from},${to - from}`) return;
-    asked = `${from},${to - from}`;
-    onScrolled(from, to - from);
+    if (asked !== `${from},${to - from}`) return [from, to - from];
+  };
+  const ask = () => {
+    const range = wanted();
+    if (range === undefined) return;
+    asked = range.join();
+    onScrolled(...range);
   };
   side.addEventListener("scroll", ask, { signal });
   const observer = new ResizeObserver(ask);
@@ -161,7 +182,17 @@ export function sceneTree(onControl, onScrolled, signal) {
       const at = offset() + reveal * line;
       side.scrollTop += nearest(at, at + line, side.scrollTop, side.scrollTop + side.clientHeight);
     }
-    queueMicrotask(ask);
+    due = wanted() !== undefined;
+    markBusy();
+    const drawn = ++trees;
+    queueMicrotask(() => {
+      try {
+        ask();
+      } finally {
+        if (drawn === trees) due = false;
+        markBusy();
+      }
+    });
   };
 }
 

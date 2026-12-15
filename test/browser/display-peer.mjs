@@ -1275,6 +1275,28 @@ async function browser() {
       await command("shown");
       await until(() => evaluate(`${aria} === 'false' && ${shown} === '7'`))
         .catch(() => assert.fail("an svg whose image fails to decode rests once decode() rejects"));
+      // "window" sends, in one run, a tree whose slice leaves lines #side
+      // shows unfilled and a settled naming the draw on screen, which "busy"
+      // made busy; the page asks for those lines once the run ends. That
+      // settled, stated before the module saw the ask, never rests the view,
+      // nor does the ask's answer, which states nothing settled; a later
+      // settled does. The empty tree after it leaves later cases no lines to
+      // ask for.
+      await command("zero");
+      await command("settled");
+      await until(() => evaluate(`${aria} === 'false'`));
+      await command("busy");
+      await evaluate("busyLog.length = 0");
+      await command("window");
+      await until(() => evaluate("document.querySelector('#text').textContent.startsWith('scrolled 0 ')"))
+        .catch(() => assert.fail("a tree's unfilled lines are asked for"));
+      assert.equal(await evaluate(aria), "true", "a scrolled ask holds the view busy past a settled before it");
+      assert.ok(!(await evaluate("busyLog")).includes("false"),
+        `aria-busy stays "true" from the tree to the ask's answer: ${JSON.stringify(await evaluate("busyLog"))}`);
+      await command("settled");
+      await until(() => evaluate(`${aria} === 'false'`))
+        .catch(() => assert.fail("a settled after the scrolled ask rests the view"));
+      await command("tree");
       console.log(`Headless Chrome rest: aria-busy ${JSON.stringify(await evaluate("busyLog"))}`);
     }
 

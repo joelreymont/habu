@@ -52,7 +52,8 @@
 //                          act, "select", "open" or "close" (turn.js's control
 //                          event), the first index and count of the tree
 //                          entries the page shows with its margin (turn.js's
-//                          scrolled event),
+//                          scrolled event), which holds the view busy until a
+//                          later settled of 1 (onBusy),
 //                          a toolbar entry's key, sent by its button, its menu
 //                          item or its shortcut, a key turn with no
 //                          modifiers, or a toolbar range's or text entry's key
@@ -1879,16 +1880,18 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
   // An svg's image can be painted before an earlier draw's done, so screened
   // only grows. States:
   //   none  no settled record yet
-  //   busy  a draw or a settled of 0 came after named's settled, or named is
-  //         not on screen
+  //   busy  a draw, a settled of 0 or a scrolled post came after named's
+  //         settled, or named is not on screen
   //   rest  named is the last draw read, and it is on screen
-  // Inputs: a draw, a settled record and a draw on screen; each runs mark,
-  // which enters busy or rest by those numbers, telling onBusy of a change
-  // and, in rest, of a settled record's new shown mark or fault. none is left only by
-  // settled, and never entered again.
+  // Inputs: a draw, a settled record, a draw on screen and a scrolled post,
+  // the page's ask for tree entries, which counts as a settled of 0: a
+  // settled stated before the module saw the ask never rests the view. Each
+  // runs mark, which enters busy or rest by those numbers, telling onBusy of
+  // a change and, in rest, of a settled record's new shown mark or fault.
+  // none is left only by settled, and never entered again.
   let read = 0; // the draws read
   let named = 0; // the draw the latest settled of 1 names, -1 after a
-                 // settled of 0, 0 in none
+                 // settled of 0 or a scrolled post, 0 in none
   let shows = 0n; // the shown mark of the latest settled of 1
   let faults = false; // and whether it shows a fault in that mark's place
   let screened = 0; // the latest draw on screen
@@ -1912,6 +1915,12 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
     mark();
   });
   const painted = (n) => () => onScreen(n);
+  // A scrolled post, which leaves none as it is.
+  const scrolled = () => {
+    if (named === 0) return;
+    named = -1;
+    mark();
+  };
 
   const dispose = () => {
     if (!step("end")) return;
@@ -2252,6 +2261,7 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
         case "control":
           return send(() => module.control(event.key, event.act));
         case "scrolled":
+          scrolled();
           return send(() => module.scrolled(event.first, event.count));
         case "key": return send(() => module.key(event.key, 0));
         case "set": return send(() => module.set(event.key, event.text));

@@ -70,7 +70,11 @@
 \ "rest" draws the last draw again, as a resize does, and states that draw
 \ settled in the same run; "blue-rest" sends "blue"'s image and states it
 \ settled with the mark 3 in the same run; "busy" states the view not
-\ settled.
+\ settled. Typed "window" sends a tree of 40 entries whose slice is the
+\ first alone, Van, and states the last draw settled, both in one run, so
+\ the page then asks for the entries it shows; a scrolled event answers
+\ the text scrolled, its first and its count in decimal, and states
+\ nothing settled.
 \ A resize, which clears the canvas, draws the last draw again, unless an SVG
 \ has been shown or "still" typed since.
 \ Built by `tools/hb-build.f -- --target wasm`, whose entry is MAIN.
@@ -394,6 +398,13 @@ TYPED-VARIABLE SHOWN held
 : CLOSED ( -- )
    s" 2" ENTRIES s\" ,\"open\":false}]}" TREE ;
 
+: WINDOW ( -- )
+   \ A tree of 40 entries whose slice is the first alone, and the last
+   \ draw settled.
+   SB-RESET
+   s\" {\"count\":40,\"first\":0,\"entries\":[{\"key\":1,\"depth\":0,\"label\":\"Van\"}]}" TREE
+   22 1 0 0 RECORD ;
+
 : OPENED ( -- )
    \ Shelf open over its open child Bracket and Bracket's dim child Bolt.
    s" opened" SAID
@@ -620,6 +631,7 @@ TYPED-VARIABLE SHOWN held
    s" rest" IS? if REPAINT 22 1 0 0 RECORD exit then
    s" blue-rest" IS? if BLUE 22 1 3 0 RECORD exit then
    s" busy" IS? if 22 0 0 0 RECORD exit then
+   s" window" IS? if WINDOW exit then
    s" section" IS? if SECTION! 20 SECTION BYTES>N 20 0 RECORD REPAINT exit then
    s" section-none" IS? if 20 0 0 0 RECORD REPAINT exit then
    FIT? if FIT-READ FIT 0 GROUND exit then
@@ -672,6 +684,10 @@ TYPED-VARIABLE SHOWN held
 : ECHO ( str -- )
    ECHOED ECHO-RECORD ;
 
+: SCROLLED ( -- )
+   s" scrolled" NAMED
+   32 CHAR+ 1 EVENT@ DIGITS  32 CHAR+ 2 EVENT@ DIGITS  ECHO-RECORD ;
+
 : ONES ( -- n )
    0  2 EVENT@ 0 ?do i BYTE@ + loop ;
 
@@ -710,7 +726,8 @@ TYPED-VARIABLE SHOWN held
    0 EVENT@ 13 = if s" highlight " ECHO exit then
    0 EVENT@ 18 = if PICKED exit then
    0 EVENT@ 19 = if OCCLUDED exit then
-   0 EVENT@ 20 = if LIGHT! then ;
+   0 EVENT@ 20 = if LIGHT! exit then
+   0 EVENT@ 23 = if SCROLLED then ;
 
 public
 

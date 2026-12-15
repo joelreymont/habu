@@ -78,7 +78,10 @@
 //     a, b String(error)
 //   scrolled: a is the index of the first tree entry (record 5) the page
 //     shows, with its margin, and b their count; the module answers with a
-//     tree whose entries are those, where the tree has them
+//     tree whose entries are those, where the tree has them. A host with a
+//     screen counts this event as a settled of 0 (record 22), so a module
+//     that has stated a settled stays busy from it until the next settled
+//     of 1 it states, and states one once its answer is shown
 // buttons is the pointer's bitset; mods are Shift 1, Control 2, Alt 4, Meta 8.
 // x and y are 0 for every kind but wheel.
 // The host writes all 72 bytes on every event; a field that does not apply is 0.
@@ -274,14 +277,14 @@
 //     soon as they pass the limit, and answers one inflated event
 //   22 settled: a 0 or 1, c 0 or 1. With a 1 the module states that the
 //     last draw or svg before it in record order is settled: the view it
-//     shows is at rest until its next draw or svg or a settled of 0; one
-//     before any draw or svg is rejected. b is then its shown mark, a
-//     non-negative integer the module defines for what that settled view
-//     shows, 0 when it has none, and c 1 when the view shows a fault the
-//     module met for that mark in its place, else 0. With a 0, b 0 and c 0,
-//     it states the view busy until a later settled of 1. A host with a
-//     screen marks the view at rest, showing that mark and whether it is a
-//     fault, once that draw or svg is on screen
+//     shows is at rest until its next draw or svg, a settled of 0 or a
+//     scrolled event; one before any draw or svg is rejected. b is then
+//     its shown mark, a non-negative integer the module defines for what
+//     that settled view shows, 0 when it has none, and c 1 when the view
+//     shows a fault the module met for that mark in its place, else 0.
+//     With a 0, b 0 and c 0, it states the view busy until a later settled
+//     of 1. A host with a screen marks the view at rest, showing that mark
+//     and whether it is a fault, once that draw or svg is on screen
 // A post or request is answered for every HTTP status. Request, rpc, read,
 // pick, occlude and inflate records are tagged. A host that takes tagged records, or
 // fetches and posts from a run that throws, provides error(error): the first
