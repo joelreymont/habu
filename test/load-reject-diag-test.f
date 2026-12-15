@@ -772,69 +772,19 @@ undefine include
    s" : LRD-GM ( n -- n ) match unv bar of 1 endof foo of 2 endof ;match ;" LRD-AMBIG-RUN
    s" error[E-MATCH-UNKNOWN-FAMILY]: bad match: unknown type family" s" :4:27" BODY-REJECT-AT ;
 
-\ T0, arm64's tier 0, rejects a body no scan certified at its first token the
-\ scan could not bind or no path reaches.
+\ T0, arm64's tier 0, rejects a TRUSTED: body the checker passed at a MATCH whose
+\ scrutinee only the stack decides, or at a multi-cell value whose width it loses.
 : TEST-T0-UNBOUND ( -- )
-   s" T0 rejects a MATCH variant with no OF" T-LABEL
-   BODY$ s" SUMTYPE lrd-choice VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: LRD-NOOF ( n -- n ) construct lrd-choice scalar MATCH lrd-choice scalar 10 + ENDOF ;MATCH ;" FS:WRITE-ALL
-   BODY$ RUN
-   s" error[E-T0-MATCH]: a `MATCH` arm's variant is not followed by `of` at `10`"
-      s" :1:159" BODY-REJECT-AT
    s" T0 rejects a MATCH with no value proved under it" T-LABEL
    BODY$ s" SUMTYPE lrd-choice VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: LRD-UNDER ( -- n ) MATCH lrd-choice empty OF 0 ENDOF scalar OF ENDOF ;MATCH ;" FS:WRITE-ALL
    BODY$ RUN
    s" error[E-T0-MATCH]: the compiler has no family facts for `lrd-choice`"
       s" :1:112" BODY-REJECT-AT
-   s" T0 rejects a MATCH over an unknown family" T-LABEL
-   BODY$ s" TRUSTED: LRD-NOFAM ( n -- n ) 5 swap MATCH lrd-nofam empty OF 1 ENDOF ;MATCH ;" FS:WRITE-ALL
-   BODY$ RUN
-   s" error[E-T0-MATCH]: the compiler has no family facts for `lrd-nofam`"
-      s" :1:44" BODY-REJECT-AT
-   s" T0 rejects a MATCH over an unknown variant at the variant" T-LABEL
-   BODY$ s" SUMTYPE lrd-choice VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: LRD-NOVAR ( lrd-choice -- n ) MATCH lrd-choice bogus OF 1 ENDOF scalar OF ENDOF ;MATCH ;" FS:WRITE-ALL
-   BODY$ RUN
-   s" error[E-T0-MATCH]: the compiler has no family facts for `bogus`"
-      s" :1:134" BODY-REJECT-AT
-   s" T0 rejects dead code after exit" T-LABEL
-   BODY$ s" TRUSTED: LRD-DEAD ( -- n ) 1 exit DUP ; LRD-DEAD . cr" FS:WRITE-ALL
-   BODY$ RUN
-   s" error[E-T0-CONTROL]: no path reaches `DUP`" s" :1:35" BODY-REJECT-AT
-   ERR$ s" E-UNDEFINED" STR:CONTAINS? TFALSE
-   s" T0 rejects a dead string literal at its opener" T-LABEL
-   BODY$ S\" TRUSTED: LRD-DEADS ( -- n ) 1 exit s\" ab\" drop ;" FS:WRITE-ALL
-   BODY$ RUN
-   S\" error[E-T0-CONTROL]: no path reaches `s\"`" s" :1:36" BODY-REJECT-AT
-   ERR$ s" E-UNDEFINED" STR:CONTAINS? TFALSE
-   s" T0 rejects a dead quotation inside a quotation at its opener" T-LABEL
-   BODY$ s" TRUSTED: LRD-DEADQ ( -- [ -- n ] ) [: 1 exit [: 2 ;] ;] ;" FS:WRITE-ALL
-   BODY$ RUN
-   s" error[E-T0-CONTROL]: no path reaches `[:`" s" :1:46" BODY-REJECT-AT
-   ERR$ s" E-UNDEFINED" STR:CONTAINS? TFALSE
-   s" T0 rejects a dead string holding ;] inside a quotation at its opener" T-LABEL
-   BODY$ S\" TRUSTED: LRD-DEADQS ( -- [ -- n ] ) [: 1 exit s\" a ;] b\" drop ;] ;" FS:WRITE-ALL
-   BODY$ RUN
-   S\" error[E-T0-CONTROL]: no path reaches `s\"`" s" :1:47" BODY-REJECT-AT
-   ERR$ s" E-UNDEFINED" STR:CONTAINS? TFALSE
-   s" T0 rejects a construct of an unknown variant" T-LABEL
-   BODY$ s" SUMTYPE lrd-choice VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: LRD-BADVAR ( -- n ) construct lrd-choice bogus 1 ;" FS:WRITE-ALL
-   BODY$ RUN
-   s" error[E-T0-MATCH]: the compiler has no family facts for `bogus`"
-      s" :1:128" BODY-REJECT-AT
-   s" T0 rejects a construct of an unknown family" T-LABEL
-   BODY$ s" TRUSTED: LRD-BADFAM ( -- n ) construct lrd-nofam scalar 1 ;" FS:WRITE-ALL
-   BODY$ RUN
-   s" error[E-T0-MATCH]: the compiler has no family facts for `lrd-nofam`"
-      s" :1:40" BODY-REJECT-AT
-   s" T0 rejects an undefined word before the width it lost" T-LABEL
+   s" the checker refuses an undefined word before T0 meets the width it lost" T-LABEL
    BODY$ s" TRUSTED: LRD-UNDEF ( str -- n ) nosuchword ;" FS:WRITE-ALL
    BODY$ RUN
    s" error[E-UNDEFINED]: cannot find word `nosuchword`"
       s" :1:33" BODY-REJECT-AT
-   s" T0 rejects a width lost at a row the walk has not reached in walk order" T-LABEL
-   BODY$ s" SUMTYPE lrd-choice VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: LRD-NOOFU ( str -- n ) 5 construct lrd-choice scalar MATCH lrd-choice scalar 10 + ENDOF ;MATCH nosuchword ;" FS:WRITE-ALL
-   BODY$ RUN
-   s" error[E-T0-MATCH]: a `MATCH` arm's variant is not followed by `of` at `10`"
-      s" :1:164" BODY-REJECT-AT
    s" T0 rejects a width lost at a quotation's ;]" T-LABEL
    BODY$ s" TRUSTED: MKS ( -- str ) 0 0 ; TRUSTED: E1 ( -- [ -- ] ) [: MKS >r ;] ;" FS:WRITE-ALL
    BODY$ RUN
@@ -845,6 +795,110 @@ undefine include
    BODY$ RUN
    s" error[E-NELAB-BUNDLE]: the body of `W6` loses the width of a multi-cell value"
       s" :1:182" BODY-REJECT-AT ;
+
+\ SRC, a TRUSTED: body whose tokens hold one fault, is refused with HEAD at
+\ PLACE, once, by the load and by tools/check.f --all-errors --verify-only.
+: TRUSTED-REFUSED ( str str str -- ) {: src:str head:str place:str :}
+   BODY$ src FS:WRITE-ALL
+   BODY$ RUN
+   head place BODY-REJECT-AT
+   ERR$ s" error[" STR:COUNT-SUB 1 T=
+   BODY$ CHECK-ALL-VERIFY-RUN
+   head place BODY-REJECT-AT
+   ERR$ s" error[" STR:COUNT-SUB 1 T= ;
+
+\ The checker refuses a TRUSTED: body's tokens as it refuses a `:` body's, in
+\ every mode, under its own codes; it judges no stack effect there.
+: TEST-TRUSTED-TOKENS ( -- )
+   s" a TRUSTED: body's decimal literal out of range is refused" T-LABEL
+   s" TRUSTED: LRD-TR ( -- n ) 99999999999999999999999 ;"
+   s" error[E-LITERAL-RANGE]: the number `99999999999999999999999` is out of range"
+      s" :1:26" TRUSTED-REFUSED
+   s" a TRUSTED: body's hex literal out of range is refused" T-LABEL
+   s" TRUSTED: LRD-TH ( -- n ) $fffffffffffffffffffffff ;"
+   s" error[E-LITERAL-RANGE]: the number `$fffffffffffffffffffffff` is out of range"
+      s" :1:26" TRUSTED-REFUSED
+   s" a TRUSTED: body's float literal out of range is refused" T-LABEL
+   SB-RESET  s" TRUSTED: LRD-TF ( -- ) 1" SB-APPEND
+   309 0 ?do [char] 0 SB-APPEND-C loop  s" .0 drop ;" SB-APPEND
+   SB$ s" error[E-LITERAL-RANGE]: the number `10" s" :1:24" TRUSTED-REFUSED
+   s" a TRUSTED: body's [char] operand of more than one byte is refused" T-LABEL
+   S\" TRUSTED: LRD-TC ( -- n ) [char] \\\" ;"
+   S\" error[E-CHAR-TOO-LONG]: the character `\\\"` is longer than one byte"
+      s" :1:33" TRUSTED-REFUSED
+   s" a TRUSTED: body's undefined word is refused" T-LABEL
+   s" TRUSTED: LRD-TU ( -- ) lrd-no-such-word ;"
+   s" error[E-UNDEFINED]: cannot find word `lrd-no-such-word`" s" :1:24" TRUSTED-REFUSED
+   s" a TRUSTED: body's ' is refused" T-LABEL
+   s" TRUSTED: LRD-TT ( -- xt ) ' dup ;"
+   s" error[E-UNDEFINED]: `'` is a top-level parser, not a word" s" :1:27" TRUSTED-REFUSED
+   s" a TRUSTED: body's ['] of an undefined word is refused" T-LABEL
+   s" TRUSTED: LRD-TB ( -- xt ) ['] lrd-no-such-word ;"
+   s" error[E-UNDEFINED]: cannot find word `lrd-no-such-word`" s" :1:31" TRUSTED-REFUSED
+   s" a TRUSTED: body's postpone of an undefined word is refused" T-LABEL
+   s" TRUSTED: LRD-TP ( -- ) postpone lrd-no-such-word ;"
+   s" error[E-UNDEFINED]: cannot find word `lrd-no-such-word`" s" :1:33" TRUSTED-REFUSED
+   s" a TRUSTED: body's IF left open is refused" T-LABEL
+   s" TRUSTED: LRD-TI ( n -- ) IF ;"
+   s" error[E-CONTROL-OPEN]: a control structure is still open at the end of the definition"
+      s" :1:29" TRUSTED-REFUSED
+   s" a TRUSTED: body's lone THEN is refused" T-LABEL
+   s" TRUSTED: LRD-TN ( -- ) THEN ;"
+   s" error[E-CONTROL-ORPHAN]: this word closes nothing open here" s" :1:24" TRUSTED-REFUSED
+   s" a TRUSTED: body's open [: is refused" T-LABEL
+   s" TRUSTED: LRD-TQ ( -- ) [: 1 ;"
+   s" error[E-CONTROL-OPEN]: a control structure is still open at the end of the definition"
+      s" :1:29" TRUSTED-REFUSED
+   s" a TRUSTED: body's code after exit is refused" T-LABEL
+   s" TRUSTED: LRD-TD ( -- n ) 1 exit dup ;"
+   s" error[E-DEAD-CODE]: `dup` never runs" s" :1:33" TRUSTED-REFUSED
+   s" a TRUSTED: body's dead string literal is refused at its opener" T-LABEL
+   S\" TRUSTED: LRD-TS ( -- n ) 1 exit s\" ab\" drop ;"
+   S\" error[E-DEAD-CODE]: `s\"` never runs" s" :1:33" TRUSTED-REFUSED
+   s" a TRUSTED: body's MATCH variant with no OF is refused" T-LABEL
+   s" SUMTYPE lrd-choice VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: LRD-TO ( n -- n ) construct lrd-choice scalar MATCH lrd-choice scalar 10 + ENDOF ;MATCH ;"
+   s" error[E-MATCH-MISSING-OF]: bad match: variant token must be followed by OF"
+      s" :1:157" TRUSTED-REFUSED
+   s" a TRUSTED: body's MATCH over an unknown family is refused" T-LABEL
+   s" TRUSTED: LRD-TMF ( n -- n ) 5 swap MATCH lrd-nofam empty OF 1 ENDOF ;MATCH ;"
+   s" error[E-MATCH-UNKNOWN-FAMILY]: bad match: unknown type family" s" :1:42" TRUSTED-REFUSED
+   s" a TRUSTED: body's MATCH over an unknown variant is refused" T-LABEL
+   s" SUMTYPE lrd-choice VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: LRD-TMV ( lrd-choice -- n ) MATCH lrd-choice bogus OF 1 ENDOF scalar OF ENDOF ;MATCH ;"
+   s" error[E-MATCH-UNKNOWN-VARIANT]: bad match: unknown variant" s" :1:132" TRUSTED-REFUSED
+   s" a TRUSTED: body's construct of an unknown family is refused" T-LABEL
+   s" TRUSTED: LRD-TCF ( -- n ) construct lrd-nofam scalar 1 ;"
+   s" error[E-CONSTRUCT-UNKNOWN-FAMILY]: bad construct: family not declared in the active package"
+      s" :1:37" TRUSTED-REFUSED
+   s" a TRUSTED: body's construct of an unknown variant is refused" T-LABEL
+   s" SUMTYPE lrd-choice VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: LRD-TCV ( -- n ) construct lrd-choice bogus 1 ;"
+   s" error[E-CONSTRUCT-UNKNOWN-VARIANT]: bad construct: unknown variant" s" :1:125" TRUSTED-REFUSED
+   s" a TRUSTED: body's construct of one token is refused" T-LABEL
+   s" SUMTYPE lrd-choice VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: LRD-TC1 ( -- n ) construct lrd-choice ;"
+   s" error[E-CONSTRUCT-UNTERMINATED]: bad construct: missing family or variant token"
+      s" :1:125" TRUSTED-REFUSED
+   s" a TRUSTED: body's unmodeled immediate is refused" T-LABEL
+   s" : LRD-TIM ( -- ) parse-name drop ; immediate TRUSTED: LRD-TIB ( -- n ) LRD-TIM 73 ;"
+   s" error[E-UNMODELED-IMMEDIATE]: `LRD-TIM` reads the source after it" s" :1:72" TRUSTED-REFUSED
+   s" a TRUSTED: body's i outside a loop is refused" T-LABEL
+   s" TRUSTED: LRD-TL ( -- n ) i ;"
+   s" error[E-NO-LOOP]: no loop is open here" s" :1:26" TRUSTED-REFUSED
+   s" a TRUSTED: body's dead quotation inside a quotation is refused at its opener" T-LABEL
+   BODY$ s" TRUSTED: LRD-DEADQ ( -- [ -- n ] ) [: 1 exit [: 2 ;] ;] ;" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-DEAD-CODE]: `[:` never runs" s" :1:46" BODY-REJECT-AT
+   s" a TRUSTED: body's dead string holding ;] in a quotation is refused at its opener" T-LABEL
+   BODY$ S\" TRUSTED: LRD-DEADQS ( -- [ -- n ] ) [: 1 exit s\" a ;] b\" drop ;] ;" FS:WRITE-ALL
+   BODY$ RUN
+   S\" error[E-DEAD-CODE]: `s\"` never runs" s" :1:47" BODY-REJECT-AT
+   s" a TRUSTED: body's first refusal in walk order is the one the load reports" T-LABEL
+   BODY$ s" SUMTYPE lrd-choice VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: LRD-NOOFU ( str -- n ) 5 construct lrd-choice scalar MATCH lrd-choice scalar 10 + ENDOF ;MATCH nosuchword ;" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-MATCH-MISSING-OF]: bad match: variant token must be followed by OF"
+      s" :1:164" BODY-REJECT-AT
+   s" a TRUSTED: body with a wrong stack effect still passes" T-LABEL
+   BODY$ s" TRUSTED: LRD-TE ( -- n ) ;" FS:WRITE-ALL
+   BODY$ RUN  ASSERT-OK
+   BODY$ CHECK-ALL-VERIFY-RUN  ASSERT-OK ;
 
 \ A rejected step in a TRUSTED: body lowers as the raw effect the scan splices,
 \ so `2dup` over a two-cell view copies two cells.
@@ -971,8 +1025,8 @@ undefine include
    s" the native compiler places a rejection at the closing ; of a slice" T-LABEL
    BODY$ S\" \n\nparse-name x str> drop 29 + 29 evaluate\nTRUSTED: LRD-SF ( -- ) 0 if\n;\n" FS:WRITE-ALL
    BODY$ RUN
-   s" error[E-T0-CONTROL]: a control structure is still open at `;`" s" :5:1"
-      BODY-REJECT-AT ;
+   s" error[E-CONTROL-OPEN]: a control structure is still open at the end of the definition"
+      s" :5:1" BODY-REJECT-AT ;
 
 \ body.f keeps a token of its line 2 and includes mark.f, which writes a
 \ record at it: the record is placed in body.f, not in the text that loaded it.
@@ -1858,17 +1912,20 @@ variable LONG-U
    root s" notes" GJA-REQ s" word" GJA-REQ s" drop" GJA-ASSERT-STR
    root GJA-RECORD-FORM ;
 
-\ T0 rejects a body no scan certified where the checker's scan bound nothing
-\ or `is` names no deferred word.
+\ The checker refuses a TRUSTED: quotation's read of its definition's local, which
+\ tier 0 cannot reach; T0 rejects an `is` that names no deferred word.
 : TEST-UNCERTIFIED-MALFORMED ( -- )
    s" a trusted quotation reading its definition's local is rejected" T-LABEL
    BODY$ s" TRUSTED: LRD-QLOCAL ( n -- n ) {: a:n :} [: a ;] execute ;" FS:WRITE-ALL
    BODY$ RUN
-   s" error[E-UNDEFINED]: cannot find word `a`" s" :1:45" BODY-REJECT-AT
+   s" error[E-BAD-LOCAL-SHAPE]: a TRUSTED: body's quotation cannot read its definition's local"
+      s" :1:45" BODY-REJECT-AT
+   ERR$ s" pass the local's value to the quotation on the stack" STR:CONTAINS? TTRUE
    s" a trusted quotation reading its definition's numeric local is rejected" T-LABEL
    BODY$ s" TRUSTED: LRD-QNUM ( n -- n ) {: 1:n :} [: 1 ;] execute ;" FS:WRITE-ALL
    BODY$ RUN
-   s" error[E-UNDEFINED]: cannot find word `1`" s" :1:43" BODY-REJECT-AT
+   s" error[E-BAD-LOCAL-SHAPE]: a TRUSTED: body's quotation cannot read its definition's local"
+      s" :1:43" BODY-REJECT-AT
    s" a trusted is with no target is rejected" T-LABEL
    BODY$ s" TRUSTED: LRD-NO-TARGET ( -- ) [: ;] is ;" FS:WRITE-ALL
    BODY$ RUN
@@ -1978,6 +2035,7 @@ variable LONG-U
    TEST-BIG-LITERAL
    TEST-BIG-FLOAT
    TEST-CHAR-OPERAND
+   TEST-TRUSTED-TOKENS
    TEST-REJECTED-STORED
    TEST-SECTION-CLASH
    TEST-CONSTRUCT-WIDE-AT

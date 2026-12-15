@@ -118,10 +118,19 @@ private
 : TRUST-SIG$ ( -- str )
    TRUST-SIG-A-FIELD @  data-base TSIG-U-CELL + @ >str ;
 
+EXPORT CHECK:MULTI-ERR?
+\ A multi-error run, whose reader catches E-COMP-RECOVERY and reads on.
+: RECOVERING? ( -- bool )
+   MULTI-ERR? ;
+
+\ A TRUSTED: body whose tokens were refused stops a load as a rejected `:` body
+\ does; a recovering load reads on, and VERDICT-CK abandons the definition.
 : CHECK-PARENT ( str -- n )
    {: s:str :}
    TRUSTED? if -1 CHECKER-OWNER:BIND-REGIME!
-      s CHECK-UNJUDGED! exit then
+      s CHECK-UNJUDGED!
+      dup 0 =  RECOVERING? 0=  and if EXIT-STATUS:REJECTED throw then
+      exit then
    0 CHECKER-OWNER:BIND-REGIME!
    s CHECK:DEFINITION ;
 
@@ -131,11 +140,6 @@ public
    SRC$ CHECK-PARENT ;
 
 private
-
-EXPORT CHECK:MULTI-ERR?
-\ A multi-error run, whose reader catches E-COMP-RECOVERY and reads on.
-: RECOVERING? ( -- bool )
-   MULTI-ERR? ;
 
 \ A rejected clause is reported as CHECK:DEFINITION reports a rejected body: the
 \ checker's reason, then its reject status, which the run names the
@@ -175,7 +179,7 @@ public
 \ recovering load a clause rejected with a record answers 0, so the definer is reported once.
 : CHECK-DOES-CLAUSE ( n str -- n )
    {: head:n ns:str :}
-   TRUSTED? 0= head -1 <> and if head exit then
+   head -1 <>  TRUSTED? 0=  head 0 =  or  and if head exit then
    ADVANCE
    M-DOES @ {: cut:n :}
    M-SRC @ cut +  M-SRC-U @ cut -  >str {: c:str :}
@@ -215,9 +219,9 @@ EXPORT CHECK:CHECKER-RECORDS-END
 public
 
 \ A recovering reader takes E-COMP-RECOVERY for a rejected or uncheckable body,
-\ a recovery-record binding, or a rejected TRUSTED: signature.
+\ a recovery-record binding, or a rejected TRUSTED: signature or body.
 : VERDICT-CK ( -- )
-   TRUSTED? 0= M-DOES @ 0<> or if M-VERDICT @ -1 <> if
+   TRUSTED? 0= M-DOES @ 0<> or  M-VERDICT @ 0 = or if M-VERDICT @ -1 <> if
       M-VERDICT @ 0 = M-VERDICT @ 1 = or if
          RECOVERING? if E-COMP-RECOVERY throw then
       then

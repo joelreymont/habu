@@ -65,7 +65,7 @@ DYNAMIC-BUFFER TOKEN-LEN n
 DYNAMIC-BUFFER TOKEN-KIND n
 DYNAMIC-BUFFER TOKEN-A0 n
 DYNAMIC-BUFFER TOKEN-A1 n
-DYNAMIC-BUFFER TOKEN-U n               \ a string's body or a character's operand length
+DYNAMIC-BUFFER TOKEN-U n               \ a string's body length
 DYNAMIC-BUFFER TOKEN-AT n              \ where an escaped string's body starts in BODIES, else -1
 DYNAMIC-BUFFER TOKEN-LOST n            \ the family of a width its token lost (-1 for none), or NO-LOSS
 DYNAMIC-BUFFER BODIES u8
@@ -158,14 +158,6 @@ EXPORT CHECKER-TAPE:K-CONTROL
    s REJECTION:AT  s" not inside enough loops" SAY
    REJECTION:HELP  s" use " SAY  s TICKS
    s"  inside a `do` ... `loop`; `j` needs two nested loops" SAY
-   REJECT ;
-
-: UNREACHED ( str -- ) {: s:str :}
-   s" E-T0-CONTROL" REJECTION:OPEN
-   s" no path reaches " SAY  s TICKS
-   s REJECTION:AT  s" unreachable" SAY
-   REJECTION:HELP
-   s" delete the code after the word that ends this path, or move it where a path reaches it" SAY
    REJECT ;
 
 \ The token that ended a unit with a structure still open.
@@ -1883,15 +1875,9 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
    xt r EMIT-ADDR-CODE
    r PUSH-REG ;
 
-\ Character token k: its operand's one byte, the token's a0. A longer operand,
-\ the last TOKEN-U bytes of the token's span, is rejected here: a TRUSTED: body
-\ compiles whatever the checker's verdict, so this is its only refusal.
+\ Character token k: its operand's one byte, the token's a0; a longer operand
+\ never reaches tier 0, since the checker refuses it.
 : DO-CHAR ( n -- ) {: k:n :}
-   k TOKEN-U @ {: u:n :}
-   u 1 > if
-      k TOKEN$ {: s:str :}
-      s STR:DATA s STR:LEN + u -  u >str REJECTION:CHAR-TOO-LONG REJECT
-   then
    k TOKEN-A0 @ PUSH-CONST ;
 
 \ Where the running engine's `execute` starts once OPS-MAP ran, else 0.
@@ -2156,11 +2142,8 @@ variable READS-N                    \ the entries READS holds
    key NO-KEY = if ORD @ 1- TOKEN$ NO-LOCAL then
    key KEY-CELL ;
 
-EXPORT CHECKER-TAPE:K-UNREACHED
-
 : SKIP-TOKEN ( n -- n ) {: k:n :}
    k TOKENS @ >= if NDEFINITION:CLOSE$ UNCLOSED then
-   k TOKEN-KIND @ K-UNREACHED = if k TOKEN$ UNREACHED then
    k TOKEN-KIND @ K-CONTROL <> if 0 exit then
    k TOKEN-A0 @ CF-QUOT-OPEN = if 1 NESTED +! 1 exit then
    k QUOT-END? if -1 exit then
@@ -3352,9 +3335,9 @@ EXPORT CHECK:WF-N@
 \ name inlines when its bound record is an operation (THE INLINED OPERATIONS).
 \ A word whose definer fixed a value pushes it, and a generic member call the
 \ checker gave its instance's number adds that number (WORD-CALL). Anything
-\ else is E-T0-UNSUPPORTED. A name compiled code cannot reach is rejected as
-\ undefined, even in an unchecked body whose scan did not reject it.
-\ A token no path reaches (K-UNREACHED) is E-T0-CONTROL.
+\ else is E-T0-UNSUPPORTED; no tape T0 compiles holds a token no path reaches
+\ (K-UNREACHED), which the checker refuses. A name compiled code cannot reach is
+\ rejected as undefined, even in an unchecked body whose scan did not reject it.
 \
 \ T0 passes over an immediate the body admits and rejects any other.
 : IMM-TOKEN ( str -- ) {: s:str :}
@@ -3493,7 +3476,6 @@ EXPORT TFAM:TFAM-NAME$
       K-LOCAL-CLOSE of BIND-STEP CLOSE-GROUP endof
       K-LOCAL-REF of a0 DO-LOCAL  a0 LOCAL-STEP endof
       K-OPERAND of endof
-      K-UNREACHED of tok UNREACHED endof
       K-TICK of a0 DO-TICK endof
       K-IS of a0 loc DO-IS endof
       K-MATCH of a0 k DO-MATCH endof
@@ -3726,7 +3708,6 @@ variable SCAN-LO                     \ the ordinal of its first token
       s STR:LEN k TOKEN-U !
       s STR:DATA at <> if s k KEEP-BODY then
    then
-   kind K-CHAR = if s STR:LEN k TOKEN-U ! then
    k 0= if at NAME-A !  ru NAME-U ! then ;
 
 \ Fact's w places, appended to PLACE-OFF, PLACE-BYTES and PLACE-FLAG: the

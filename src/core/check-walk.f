@@ -665,7 +665,13 @@ EXPORT CHECKER-TAPE:K-UNREACHED
 : MODE-TOK? ( ^u8 -- bool ) {: a:^ :}
    PATH-DEAD?  DEAD-FORM @ DEAD-NONE <> and IF a DEAD-TOK  RES-TRUE EXIT THEN
    TKF TKFU @ >str LIVE-TOKEN? 0= IF
-      PATH-MAY? 0= IF -1 DEADERR !  0 OK !  a DEAD-TOK  RES-TRUE EXIT THEN
+      \ Tier 0 cannot compile code no path reaches, so an unjudged walk pins it
+      \ as a compile rejection (RF-DEAD).
+      PATH-MAY? 0= IF
+         -1 DEADERR !  0 OK !
+         BWIN-UNJUDGED @ 0 <> IF RF-DEAD CREJECT! THEN
+         a DEAD-TOK  RES-TRUE EXIT
+      THEN
       DW-MAYDIE LEFT-CALL!  PATH-LIVE PATH!
    THEN
    LMODE @ IF a TKF TKFU @ >str LOC-TOK  RES-TRUE EXIT THEN
@@ -1848,6 +1854,17 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
 : CHECK-ASSUMING ( str -- n bool bool ) {: s:str :}
    -1 RECUR-ASSUME !  [: s CHECK-JUDGE ;] [: 0 RECUR-ASSUME ! ;] finally ;
 
+\ Whether verdict V of an unjudged walk refuses its tokens: a token the load's
+\ compiler cannot compile took the pin (RCOMPILE) over every failure before it.
+: TOKENS-REFUSED? ( n -- bool )
+   VERDICT-REJECTED =  RCOMPILE @ 0 <>  and ;
+
+\ An unjudged walk's verdict V as its caller acts on it: V when it refuses the
+\ tokens or defers to the run, else certified whatever the effect.
+: UNJUDGED-VERDICT ( n -- n ) {: v:n :}
+   v TOKENS-REFUSED?  v VERDICT-DEFERRED =  or IF v EXIT THEN
+   VERDICT-CHECKED ;
+
 \ States: WALK-NONE, self-calls throw nothing; WALK-ALL once RECUR-AGAIN?, every self-call
 \ throws and none is assumed; WALK-NONE again once both rejected and WALK-NONE's rejection
 \ is not the assumption's, so it renders; DONE publishes the last walk.
@@ -1873,8 +1890,9 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    {: may:bool :}
    dup DVERD !
    dup 0= IF RIGID-DIAG-CLASSIFY THEN
+   BWIN-UNJUDGED @ 0=  over TOKENS-REFUSED?  or {: says:bool :}
    dup VERDICT-REJECTED =  over VERDICT-UNCHECKABLE =  or
-   REJECTION:QUIET@ 0= and BWIN-UNJUDGED @ 0= and IF DIAG-PRINT THEN
+   REJECTION:QUIET@ 0= and  says and IF DIAG-PRINT THEN
    \ The declared effect's record outlives the body until the diagnostic above,
    \ which renders it.
    SIG-EFF-DROP
@@ -1937,7 +1955,8 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    dup 0 =  over 1 = or  MULTI-ERR? and  NMU @ 0 > and
    REJECTION:QUIET@ 0= and BWIN-UNJUDGED @ 0= and IF
       MULTI-REJECTED
-   THEN ;
+   THEN
+   BWIN-UNJUDGED @ 0 <> IF UNJUDGED-VERDICT THEN ;
 
 \ The source pre-pass learns definers in entries keyed by this checker's symbol
 \ ids and appends each new entry at this count.
@@ -2445,10 +2464,8 @@ private
 
 EXPORT CHECKER-EFFECT-AUTHORITY:SCAN
 
-\ A TRUSTED: definition's declared effect is the assertion: the body is scanned
-\ only to fill the source tape the optimizing elaborator reads, and its verdict
-\ is never acted on, so the verdict's record stays silent while BWIN-UNJUDGED
-\ is set; a rejection that stops the definition still prints.
+\ A TRUSTED: body's walk, which fills the elaborator's source tape and refuses its
+\ tokens as a `:` body's; its declared effect is the assertion, so none is judged.
 : CHECK-UNJUDGED! ( str -- n ) {: s:str :}
    WRITE-WINDOW-CK
    -1 BWIN-UNJUDGED !
@@ -2914,18 +2931,20 @@ variable SRC-DOES-MADE
    rc 0= IF EXIT THEN
    rc DEF-RESUMES? 0= IF rc throw THEN  DEF-RESUMED ;
 
-\ Walks a TRUSTED: definition's text `NAME ( in -- out ) body`, without its
-\ does> clause, for its require checks: no verdict, record or use.
-: CHECKER-REQUIRED-BODY ( str -- )
+\ The pre-verifier's CHECK-UNJUDGED! of a TRUSTED: head `NAME ( in -- out ) body`,
+\ in a candidate scope: NAME is declared only after its clause is judged.
+: CHECKER-TRUSTED-HEAD! ( str -- n )
    {: s:str :}
    WRITE-WINDOW-CK
-   [: -1 BWIN-UNJUDGED !  -1 VSIG !
-      0 [: drop s CHECK-RESET  SCAN-HELD  0 ;] SCAN nip
-      0 BWIN-UNJUDGED !
-      DEF-RESUMED  SIG-EFF-DROP  SIG-UNRES-CLEAR  WRAP-CLEAR ;]
-   CELLS-KEPT {: rc:n :}
-   rc 0=  rc DEF-RESUMES? or IF EXIT THEN
-   rc throw ;
+   -1 BWIN-UNJUDGED !
+   0 [: drop s CHECK-CANDIDATE! ;] SCAN {: v rc:n :}
+   0 BWIN-UNJUDGED !
+   SIG-EFF-DROP  SIG-UNRES-CLEAR
+   rc 0 <> IF
+      rc DEF-RESUMES? 0= IF rc throw THEN
+      DEF-RESUMED  0 EXIT
+   THEN
+   v ;
 
 \ The verdict on a TRUSTED: definer's clause, its rejection reported; no use
 \ in it is published.

@@ -169,7 +169,7 @@ EXPORT CHECK:CHECKER-PARSES-DECL
 EXPORT CHECK:CHECKER-NAMES-DECL
 EXPORT CHECK:CHECKER-NAMED-USE
 EXPORT CHECK:CHECKER-VERIFY-REQUIRED
-EXPORT CHECK:CHECKER-REQUIRED-BODY
+EXPORT CHECK:CHECKER-TRUSTED-HEAD!
 EXPORT CHECK:CHECKER-TRUSTED-DOES!
 EXPORT CHECK:TOP-KEYWORD?
 EXPORT CHECK:CHECKER-LINEAR
@@ -2418,9 +2418,11 @@ variable TRUSTED-DOES
 
 variable TRUSTED-CUT              \ where BODY-BUF's clause body starts, 0 for none
 TYPED-VARIABLE TRUSTED-SIG str SCRATCH-ONLY
+TYPED-VARIABLE TRUSTED-OPENER str SCRATCH-ONLY   \ the `does>` that closes the head
 
 \ The clause's signature is read and its body joins with locals of its own.
 : APPEND-CLAUSE ( -- )
+   TOKEN-TEXT @ TRUSTED-OPENER !
    TOKEN-TEXT @ SIGNATURE-AT TRUSTED-SIG !
    LOCALS-RESET  BODY-PREV-CLEAR
    BODY-U @ TRUSTED-CUT ! ;
@@ -2442,12 +2444,14 @@ TYPED-VARIABLE TRUSTED-SIG str SCRATCH-ONLY
       THEN
    AGAIN ;
 
-\ The require checks of the appended text before the clause.
-: TRUSTED-REQUIRES ( -- )
-   REQUIRES:CURRENT@ 0 <= IF EXIT THEN
+\ Walks the appended text before the clause, which the read token or the clause's
+\ `does>` closes; false when a multi-error scan reads on past a refusal.
+: TRUSTED-HEAD-CHECK ( -- bool )
    BODY$ {: s:str :}
    TRUSTED-CUT @ {: cut:n :}
-   s STR:DATA  cut 0= IF s STR:LEN ELSE cut THEN >str  CHECKER-REQUIRED-BODY ;
+   cut 0= IF TOKEN-TEXT @ ELSE TRUSTED-OPENER @ THEN  s STR:DATA REJECTION:CLOSER!
+   s STR:DATA  cut 0= IF s STR:LEN ELSE cut THEN >str
+   CHECKER-TRUSTED-HEAD! BODY-VERDICT 0<> ;
 
 \ The verdict on the appended clause of NAME, whose `;` is the read token; -1
 \ for no clause.
@@ -2459,17 +2463,18 @@ TYPED-VARIABLE TRUSTED-SIG str SCRATCH-ONLY
    s STR:DATA cut +  s STR:LEN cut - >str  TRUSTED-SIG @ ns
    CHECKER-TRUSTED-DOES! BODY-VERDICT ;
 
-\ The verdict on NAME's clause, after the head's require checks, as the load
-\ makes both before it declares NAME: 0 for a second does>, -1 for no
-\ clause or in an index. The scan ends where it stood, since the body is read
-\ again.
+\ The verdict the load reaches on NAME before declaring it: its clause's once the
+\ head passed, 0 for a second does> or a refused head with a clause, else -1.
 : TRUSTED-TEXT-CHECK ( str str -- n )
    {: ns:str sig:str :}
    INDEX-ON @ IF -1 EXIT THEN
    SCAN-I @ {: mark:n :}
    BODY-RESET
    ns BODY-APPEND  sig STR:DATA 1 - sig STR:LEN 2 + >str BODY-APPEND
-   APPEND-TRUSTED IF TRUSTED-REQUIRES  ns TRUSTED-DOES-CHECK ELSE 0 THEN
+   APPEND-TRUSTED IF
+      TRUSTED-HEAD-CHECK IF ns TRUSTED-DOES-CHECK
+      ELSE TRUSTED-CUT @ 0= IF -1 ELSE 0 THEN THEN
+   ELSE 0 THEN
    dup REPORT-DEFERRED
    BODY-RESET
    mark SCAN-I ! ;

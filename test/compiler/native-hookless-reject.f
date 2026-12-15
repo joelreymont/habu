@@ -65,7 +65,7 @@ create TEXT CAP allot                  variable TEXT-U
 \ Its own process: the uncaught throw ends it, and its exit status is tested.
 : BAD-SIGNATURE ( -- )
    s" a rejected stored signature is rejected naming its token" T-LABEL
-   s" TRUSTED: TB8 ( -- nosuch:fam ) 1 NOSUCHWORD ;" SESSION
+   s" TRUSTED: TB8 ( -- nosuch:fam ) 1 ;" SESSION
    RC @ 70 T=
    s" error[E-BAD-STORED-SIGNATURE]: the signature of `TB8` cannot be recorded" SAYS
    s" = evaluated: TRUSTED: TB8 ( -- nosuch:fam )" SAYS

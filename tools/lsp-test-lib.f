@@ -77,6 +77,8 @@
 \ - a definition whose effect names an unknown type and whose body an
 \   undefined word given a packet at the type, or no E-UNDEFINED at the word
 \   .................................................... diagnostics-one-rejection
+\ - a TRUSTED: body's token the checker refuses not published at it
+\   ....................................................... diagnostics-trusted
 \ - a close publishing anything but an empty list without a version, or a
 \   document opened and closed in one turn checked ...................... close
 \ - a file the engine provides checked, or its list kept from the client
@@ -2091,6 +2093,17 @@ variable PUB-COUNT
    TEXT-X A-PATH CHECKS
    A-PATH s" rejected" COMPLETED
    A-PATH 2 EXPECT 0 16 0 20 1 s" E-UNDEFINED" DIAG+ PUBLISHES ;
+
+\ A TRUSTED: body's tokens are refused as a `:` body's are.
+: TEXT-TRUSTED ( -- str )  s" TRUSTED: X ( -- ) NOPE ;" ;
+
+: TRUSTED-TOKEN-TURNS ( -- )
+   F-OPENED
+   A-PATH TEXT-TRUSTED 2 CHANGES
+   SAY
+   TEXT-TRUSTED A-PATH CHECKS
+   A-PATH s" rejected" COMPLETED
+   A-PATH 2 EXPECT 0 18 0 22 1 s" E-UNDEFINED" DIAG+ PUBLISHES ;
 
 : REQUIRES-FMT ( -- str )  s\" require src/lib/fmt.f\n: G ( n -- ) FMT:SB-U ;\n" ;
 : UNDERFLOWS-FMT ( -- str )  s\" require src/lib/fmt.f\n: G ( -- ) FMT:SB-U ;\n" ;
@@ -7155,6 +7168,7 @@ false constant ENGINE-ORIGINS?
    s" diagnostics-require" [: REQUIRE-TURNS ;] TALK
    s" diagnostics-supersede" [: SUPERSEDE-TURNS ;] TALK
    s" diagnostics-one-rejection" [: ONE-REJECTION-TURNS ;] TALK
+   s" diagnostics-trusted" [: TRUSTED-TOKEN-TURNS ;] TALK
    s" close" [: CLOSE-TURNS ;] TALK
    s" engine-provided" [: ENGINE-TURNS ;] TALK
    s" utf16-column" [: UTF16-TURNS ;] TALK

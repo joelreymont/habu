@@ -1908,11 +1908,18 @@ edge) are rejected unless they are structural closers (`else`, `then`, `loop`,
 
 ### Escape hatches
 
-- `TRUSTED: NAME ( eff ) body ;` records `eff` without checking the body, then
-  compiles it. A body that reaches a word the checker
-  cannot model (`evaluate` and other metaprogramming) is `E-UNCHECKABLE`;
-  checked build paths treat that as a rejection unless the call sits behind a
-  named, tested `TRUSTED:` boundary.
+- `TRUSTED: NAME ( eff ) body ;` records `eff` without judging the body's stack
+  effect or types, then compiles it. Its tokens are refused as a `:` body's are,
+  under the same codes, by `--load`, `--verify-only`, `--all-errors` and the
+  language server: an undefined word, an out-of-range literal or character, an
+  open, stray or dead control structure, a loop word outside its loop, a
+  malformed `MATCH` or `construct`, an unmodeled immediate. A `MATCH` whose
+  scrutinee only the stack decides (`E-T0-MATCH`), an `is` whose target names no
+  deferred word (`E-T0-DEFER`) and a tick of a word compiled code cannot call
+  (`E-UNDEFINED`) are rejected by the load alone.
+  A body that reaches a word the checker cannot model (`evaluate` and other
+  metaprogramming) is `E-UNCHECKABLE`; checked build paths treat that as a
+  rejection unless the call sits behind a named, tested `TRUSTED:` boundary.
 - Roles are entered and left through no-op conversions: `>IDX IDX>N`, `>LEN
   LEN>N`, `>COUNT COUNT>N`, `>OFF OFF>N`, `>FD FD>N`, `>RC RC>N`, `>PID PID>N`,
   `>MS MS>N`, `>NS NS>N`, `>TOK TOK>N`, `>REG REG>N`, `>LABEL LABEL>N`, `>VA

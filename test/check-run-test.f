@@ -197,7 +197,8 @@ create SPOT-BUF PATH-CAP allot
    s" dot41.f" S\" TRUSTED: DT ( -- ) create 0 , does> ( [ -- ] -- ) drop execute ;\nDT T\n: U ( n -- ) {: x:n :} [: parse-name drop x drop ;] T ;\n" PROGRAM
    s" " s" " 0 AGREES
    s" dot42.f" S\" TRUSTED: G ( n -- [ -- n ] ) {: v:n :} [: v ;] ;\n" PROGRAM
-   s" E-UNDEFINED" s" dot42.f:1:43" 70 AGREES
+   s" E-BAD-LOCAL-SHAPE" s" dot42.f:1:43" 70 AGREES
+   s" a TRUSTED: body's quotation cannot read its definition's local" PROG$ GE-EXPECT-ERR-HAS
    s" dot43.f" S\" : V ( -- ) 0 EFFECT:LOCAL@ ; immediate\nTRUSTED: P ( -- ) V ;\n" PROGRAM
    s" E-UNMODELED-IMMEDIATE" s" dot43.f:2:19" 70 AGREES ;
 

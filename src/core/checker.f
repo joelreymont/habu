@@ -10378,7 +10378,7 @@ variable UNSEEN           \ a token that leaves the rest of the body to the run
 1 constant RF-IMM            \ an unmodeled compile-time immediate (IMMERR)
 2 constant RF-UNDEF          \ an undefined word or a retired global (UNDEFERR)
 3 constant RF-QUAL           \ a malformed qualified name
-4 constant RF-LOCAL          \ a local the load cannot bind, or a group token that names no local (LOCALBAD)
+4 constant RF-LOCAL          \ a local the load cannot bind or read, or a group token that names no local (LOCALBAD)
 5 constant RF-SIG            \ a signature type that does not parse (SGBAD)
 6 constant RF-DEAD           \ code after a terminating control word (DEADERR)
 7 constant RF-NP             \ a non-parametric declared effect (NPBAD)
@@ -12879,9 +12879,10 @@ PTR-VARIABLE SGBAD-EXP-A \ syntax kind: the word the parser expected there, if o
 variable SGBAD-EXP-U
 variable SGBAD-USED      \ ambiguous kind: bit i set when using slot i offers the family
 variable SGBAD-LOCAL     \ a local's annotation gave the verdict: its token's offset from the colon
-0 constant LOCALBAD-SCOPE    \ a local inside a quotation
+0 constant LOCALBAD-SCOPE    \ a local bound inside a quotation
 1 constant LOCALBAD-DASH     \ `--` in a locals group
 2 constant LOCALBAD-BAR      \ `|` in a locals group
+3 constant LOCALBAD-READ     \ a TRUSTED: body's quotation reading its definition's local
 SCRATCH{
 variable UNSAFE
 variable RETIRED             \ a permanently retired token was named in a checked body
@@ -28593,11 +28594,12 @@ variable #CFC
       1 +
    repeat drop ;
 
-\ A local bound inside a quotation, which the load rejects while compiling the
-\ body, or read inside an unjudged body's quotation: a compile-time rejection.
-: LOC-REJECT ( -- )
+\ A local bound inside a quotation (LOCALBAD-SCOPE), which the load rejects
+\ while compiling the body, or read inside an unjudged body's quotation
+\ (LOCALBAD-READ), which tier 0 cannot reach: a compile-time rejection of KIND.
+: LOC-REJECT ( n -- ) {: kind:n :}
    RCOMPILE @ 0= IF
-      LOCALBAD-SCOPE LOCALBAD-KIND !  RF-LOCAL CREJECT!
+      kind LOCALBAD-KIND !  RF-LOCAL CREJECT!
    THEN
    -1 LOCALBAD !  0 OK !  -1 FAILSET ! ;
 
@@ -29005,7 +29007,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
 : LOC-BEGIN ( -- )
    NZ-MOVED
    EV-OPERAND
-   QDEPTH @ 0 > IF LOC-REJECT ELSE 1 LMODE !  #LOC @ LGRP ! THEN ;
+   QDEPTH @ 0 > IF LOCALBAD-SCOPE LOC-REJECT ELSE 1 LMODE !  #LOC @ LGRP ! THEN ;
 
 \ A local binds once, so its read in the body holds the bound cell's input as
 \ `dup` would; read in a quotation, whose window has other inputs, it names the
@@ -29249,7 +29251,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
 
 \ A read of the local in slot LI.
 : LOC-REF-AT ( n -- ) {: li:n :}
-   QDEPTH @ 0 >  BWIN-UNJUDGED @ 0 <>  and IF LOC-REJECT EXIT THEN
+   QDEPTH @ 0 >  BWIN-UNJUDGED @ 0 <>  and IF LOCALBAD-READ LOC-REJECT EXIT THEN
    QDEPTH @ 0 > IF li LOC-OWNER QRD-MARK THEN
    K-LOCAL-REF  li cells LOCSEQIX + @  0 EVENT!
    li LOC-PUSH-REF  NZ-MOVED ;
@@ -29396,6 +29398,12 @@ TABLE-BASE OUT-PAST-P   variable OUT-PAST-CAP   variable OUT-PAST-N
 \ closer no frame here though the compiler has one.
 : CF-REJECT ( n -- )
    DEADERR @ 0= IF MDIAG-COMPILE! ELSE drop THEN ;
+
+\ A loop word outside the loops it reads, for reason WHY: tier 0 cannot compile
+\ it, so an unjudged walk pins it as a compile rejection.
+: CF-LEVEL-FAIL ( n -- ) {: why:n :}
+   BWIN-UNJUDGED @ 0 <> IF why CF-REJECT THEN
+   why CF-FAIL ;
 
 \ A control-flow word over no frame or another kind's is one the compiler
 \ rejects, for the reason why.
@@ -30957,7 +30965,7 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
 
 : CF-UNLOOP ( -- )
    0 CF-LOOP-FIND
-   dup 0 < IF drop MD-NO-LOOP CF-FAIL EXIT THEN
+   dup 0 < IF drop MD-NO-LOOP CF-LEVEL-FAIL EXIT THEN
    CF-FRAME CF.LA @ CF-LOOPS ! ;
 
 \ Opens the loop frame of kind K. On the second pass a carried cell need not
@@ -31101,10 +31109,10 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
    CF-LOOP ;
 
 : CF-I ( -- )
-   0 CF-LOOP-FIND 0 < IF MD-NO-LOOP CF-FAIL ELSE STEP-N-OUT THEN ;
+   0 CF-LOOP-FIND 0 < IF MD-NO-LOOP CF-LEVEL-FAIL ELSE STEP-N-OUT THEN ;
 
 : CF-J ( -- )
-   1 CF-LOOP-FIND 0 < IF MD-NO-OUTER-LOOP CF-FAIL ELSE STEP-N-OUT THEN ;
+   1 CF-LOOP-FIND 0 < IF MD-NO-OUTER-LOOP CF-LEVEL-FAIL ELSE STEP-N-OUT THEN ;
 
 \ Whether a DO is open anywhere in the definition. The load's compiler rejects
 \ a `leave` while compiling it only when none is:
@@ -31124,7 +31132,7 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
    CF-FINDDO {: doidx:n :}
    doidx 0< IF
       CF-ANY-DO? 0= IF MD-NO-LOOP CF-REJECT THEN
-      MD-NO-LOOP CF-FAIL
+      MD-NO-LOOP CF-LEVEL-FAIL
    ELSE
      doidx 1 + CF-LOOPS=
      doidx ARG-LEFT CF-LOOP-ARGS

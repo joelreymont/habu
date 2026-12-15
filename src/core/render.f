@@ -2132,7 +2132,11 @@ variable MDV-I   variable MDV-F
 
 \ A locals group token that names no local states why in the message.
 : LOCALBAD-GROUP? ( -- bool )
-   LOCALBAD-KIND @ LOCALBAD-SCOPE <> ;
+   LOCALBAD-KIND @ LOCALBAD-DASH =  LOCALBAD-KIND @ LOCALBAD-BAR =  or ;
+
+\ A TRUSTED: body's quotation reading its definition's local.
+: LOCALBAD-READ? ( -- bool )
+   LOCALBAD-KIND @ LOCALBAD-READ = ;
 
 : LOCALBAD-REASON$ ( -- str )
    LOCALBAD-KIND @ LOCALBAD-DASH = IF s" a locals group names only locals; the signature declares the outputs" EXIT THEN
@@ -2393,6 +2397,9 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
 
 : LOCAL-MESSAGE ( -- )
    LOCALBAD-GROUP? IF LOCALBAD-REASON$ EMIT-STR EXIT THEN
+   LOCALBAD-READ? IF
+      s" a TRUSTED: body's quotation cannot read its definition's local" EMIT-STR EXIT
+   THEN
    s" a local cannot be bound inside a quotation" EMIT-STR ;
 
 \ Names the local l whose annotation the verdict rejects.
@@ -2707,6 +2714,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
 
 : LOCAL-LABEL ( -- )
    LOCALBAD-GROUP? IF s" not a local name" EMIT-STR EXIT THEN
+   LOCALBAD-READ? IF s" read here" EMIT-STR EXIT THEN
    s" bound here" EMIT-STR ;
 
 : SIG-LABEL ( -- )
@@ -3187,6 +3195,7 @@ OPTION-CELL HOLDER-FIRST
    LOCALBAD-GROUP? IF
       s" remove " EMIT-STR  TOK-SPAN  s"  from the locals group" EMIT-STR EXIT
    THEN
+   LOCALBAD-READ? IF s" pass the local's value to the quotation on the stack" EMIT-STR EXIT THEN
    s" bind the local outside the quotation, on a path that runs, or move this code into a word of its own"
    EMIT-STR ;
 
