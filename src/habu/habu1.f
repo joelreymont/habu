@@ -5034,9 +5034,13 @@ private
 package ENGINE-EMIT
 using ENGINE-PRIMS
 
-\ Dictionary inline-name padding is always zero, independent of registry data.
-create NAME-PADDING 0 , 0 ,
+\ A name of at most DNAME-INL bytes as one little-endian cell, zero past its end.
+: NAME-CELL ( str -- n ) {: s:str :}
+   0  s STR:LEN 0 ?do  s STR:DATA i + c@  i 8 * lshift or  loop ;
 
+\ The out-of-line names, then the primitive table as one data span: the count
+\ at LNCOUNT, then each primitive's record from LDICT. An inline name is laid
+\ as cells, since a BYTES, span inside the table's would overlap it.
 : EMIT-DICT ( -- )
    ENGINE-PRIMS:DISTINCT
    0 BEGIN dup ENGINE-PRIMS:COUNT < WHILE
@@ -5048,6 +5052,7 @@ create NAME-PADDING 0 , 0 ,
          -1 >LABEL over NAME-LABEL!
       THEN
       1 + REPEAT drop
+   ASM-CP @
    LNCOUNT LABEL@ LBL,  ENGINE-PRIMS:COUNT DCQ,
    LDICT LABEL@ LBL,
    0 BEGIN dup ENGINE-PRIMS:COUNT < WHILE
@@ -5059,11 +5064,12 @@ create NAME-PADDING 0 , 0 ,
          0 DCQ,
       ELSE
          dup ENGINE-PRIMS:DNAME A64ICODE:DCQ,
-         dup ENGINE-PRIMS:NAME$ A64ICODE:BYTES,
-         16 over ENGINE-PRIMS:NAME-LEN 3 + -4 and - dup 0 > IF NAME-PADDING swap >str A64ICODE:BYTES, ELSE drop THEN
+         dup ENGINE-PRIMS:NAME$ NAME-CELL DCQ,
+         0 DCQ,
       THEN
       dup HELPER-WID DCQ,
-      1 + REPEAT drop ;
+      1 + REPEAT drop
+   ASM-CP @ DATA-SPAN+ ;
 
 ;package
 

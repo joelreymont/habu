@@ -3,10 +3,9 @@
 \ [CRASHH, HANDLERS-END), the throw's switch [SWITCH, SWITCHED), which loads
 \ them back from the catch frame, and the entries from C, task-entry and
 \ (CALLBACK-THUNK), which save C's. A kernel build writes the object, read here
-\ by src/habu/kernel-format.f's layout. Its text is the code before NCOUNT,
-\ where the primitive table the kernel lays last begins, its cells in no data
-\ span; each instruction word of it outside the data spans is decoded with the
-\ disassembler's tables, and one no row decodes fails as a write.
+\ by src/habu/kernel-format.f's layout. The walk covers the whole text and steps
+\ over each data span in order; the disassembler's tables must tell what every
+\ other word writes, and outside the code above none may write a home.
 \ STACK-ABI:CATCH-BYTES, written as a number, must be CATCH-HOMES plus the
 \ homes' cells.
 
@@ -101,13 +100,17 @@ NBANDS 2 * TYPED-BUFFER BANDS n          \ each band's first and end byte
 : BANDED? ( n -- bool ) {: at:n :}
    false  NBANDS 0 ?do  at i 2 * BANDS @  i 2 * 1+ BANDS @  IN? or  loop ;
 
-\ Data spans count words.
-: DATA? ( n -- bool ) {: at:n :}
-   false
-   SPANS-N @ 0 ?do
-      i 16 * SPANS-AT @ + {: s:n :}
-      at  s OBJ@ 4 *  s 8 + OBJ@ 4 *  IN? or
-   loop ;
+\ Data spans count words and ascend; SPAN-K is the first the walk has not passed.
+variable SPAN-K
+: SPAN@ ( n n -- n ) {: k:n field:n :}  k 16 * SPANS-AT @ + field + OBJ@ 4 * ;
+
+\ The byte at, or past the data spans that hold it.
+: PAST-DATA ( n -- n )
+   begin
+      SPAN-K @ SPANS-N @ < if SPAN-K @ 0 SPAN@ over <= else false then
+   while
+      SPAN-K @ 8 SPAN@ max  1 SPAN-K +!
+   repeat ;
 
 : HOMES ( -- n )
    0  ENGINE-GPR:A64-HOMES 0 ?do  1 ENGINE-GPR:A64-HOME0 i + lshift or  loop ;
@@ -122,17 +125,23 @@ NBANDS 2 * TYPED-BUFFER BANDS n          \ each band's first and end byte
 
 : CHECK-WORD ( n -- ) {: at:n :}
    0 OBJ  CODE-AT @ at + +  LE:U32@ {: w:n :}
+   w A64DIS:WRITES {: writes:n :}
    T-NEXT
-   w A64DIS:WRITES HOMES and 0<> if
+   writes -1 = if
+      T-FAIL
+      s" kernel-homes: " type at OWNER.
+      s"  is in no data span and the disassembler cannot tell what it writes: " type  w A64DIS:DIS1 cr
+      exit
+   then
+   at BANDED? 0=  writes HOMES and 0<> and if
       T-FAIL
       s" kernel-homes: " type at OWNER.
       s"  writes x21 to x24 outside the code that may: " type  w A64DIS:DIS1 cr
    then ;
 
 : WALK ( -- )
-   s" NCOUNT" SYM-BYTE 0 ?do
-      i BANDED? 0=  i DATA? 0= and if i CHECK-WORD then
-   4 +loop ;
+   0 SPAN-K !
+   0 begin PAST-DATA dup CODE-U @ < while  dup CHECK-WORD  4 +  repeat drop ;
 
 public
 
