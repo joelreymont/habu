@@ -1,9 +1,9 @@
 ---
-title: Print a shared inferred type once in a rejection
+title: Decide a shared effect's recordability once
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-12-15T09:13:02.874887+01:00"
 ---
 
-Problem: a rejection, and REC-SIG when it renders an unsigned word's record (REND-EFFECT > QREND > RPOS-NAMED?: 97% of an accepted program's time at n=16, /tmp/qopen-probe v8: `: QU 0 QQ^n ;`), that prints a full inferred type can print text exponential in the type's size when parts are shared: on the reproducer /tmp/jb-ptrstamp/rep/rq*.f the check's time grows 0.12 s at n=16 to 0.41 s at n=20 with flat memory, likely in printing the message (not measured). Acceptance: measured; if the message grows exponentially, a type part met again prints as a reference to its first appearance (or the message bounds what it prints and says so), with a test; every other message unchanged on the 9351 programs. Depends: none.
+Problem: REC-SIG (src/core/render.f, find by name) renders a sig-less word's inferred effect only to decide RQM, and RQ-AGAIN? keys its once-per-pass memo on the quotation's id, so each occurrence's own copy of a shared quotation is walked again (a tree walk), while RPOS-NAMED? scans the whole RPOS table per row: the accepted program `defer QQ ( a -- [ a a -- ] )` `: QU 0 QQ...QQ ;` (/tmp/qopen-probe v8; measured in /tmp/jb-print/m) takes 2.20G / 21.3G / 319G instructions at n = 12/14/16 and is rejected by the verifier's 120 s deadline (E-PROC-TIMEOUT) at n = 18. Acceptance: RPOS-NAMED? answers without scanning the table; RQ-AGAIN? keys its memo on the copy's original together with every fact of the copy that QREND reads and the original's terms do not give (each named with its reason in the memo's comment), so copies that cannot differ in RQM are walked once; v8's check grows linearly to n = 20, with a WORK-bounded test that fails on master; every verdict and message unchanged on the 9351 programs; the Zen load does not rise; the nine suites pass. Depends: none.
