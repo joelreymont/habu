@@ -212,17 +212,16 @@ STRUCTURE leaf DERIVE addr
    then was plan PLAN-FILTERING ! ;
 
 \ The group with its FILTERs on all its bindings, settling the screen
-\ records its compile opened where its WHERE holds a SubPlan. An empty
-\ group compiles no FILTER: its SQL holds none.
+\ records its compile opened by the reach of its WHERE. An empty group
+\ compiles no FILTER: its SQL holds none.
 : CLOSED ( ^plan n nullable<VEC:vector<item>> -- ^relation )
    {: plan group:n given :}
    plan PLAN-SCREENS @ VEC:COUNT {: first:n :}
    plan group given FILTERED-GROUP {: r:^ filters:^ :}
    r RELATION-EMPTY? if r exit then
    plan r filters false TESTED
-   r RELATION-WHERE @ SUBPLAN-TESTED? if
-      plan first plan PLAN-SCREENS @ VEC:COUNT SETTLE
-   then r ;
+   plan first plan PLAN-SCREENS @ VEC:COUNT r RELATION-WHERE @ SUBPLAN-REACH
+   SETTLE r ;
 
 \ A copy of the columns in the allocator: a sql rel not lasting the compile
 \ in the texts, a spread copied, no VALUES keys, the rest as is.

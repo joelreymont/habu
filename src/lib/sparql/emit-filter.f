@@ -1290,7 +1290,7 @@ private
    plan e false where +CONJUNCTS out plan PLAN-OUT !
    v EMPTY? if exit then
    plan where out +CONDITION
-   plan PLAN-SUBPLANS @ had <> if plan where v row probe +ROW-CONDITION
+   plan PLAN-SUBPLANS @ had <> if plan where v row probe false +ROW-CONDITION
    else plan where v +CONDITION then
    plan NEW-SQL plan PLAN-OUT ! ;
 

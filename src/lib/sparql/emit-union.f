@@ -894,7 +894,7 @@ STRUCTURE from-run DERIVE addr
    cs VEC:COUNT 0 ?do
       cs i VEC:AT @ {: e:^ :}
       plan c plan TEXTS e CONDITION-SQL @ COPY-REL e CONDITION-DIGEST @
-      e CONDITION-TERM @ +LISTED
+      e CONDITION-TERM @ e CONDITION-EXACT @ +LISTED
    loop
    p FUSING-NEEDS @ {: ns:^ :}
    ns VEC:COUNT 0 ?do

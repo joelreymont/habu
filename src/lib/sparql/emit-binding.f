@@ -1942,7 +1942,8 @@ ENUM meet-case
    NULLABLE:NONE s SCREEN-HEAD !  NULLABLE:NONE s SCREEN-TAIL !
    s" " s SCREEN-HEAD-TEXT !  s" " s SCREEN-TAIL-TEXT !
    plan PLAN-OWNER @ s SCREEN-OWNER !  0 s SCREEN-ARMS !
-   FATE-OPEN s SCREEN-FATE !  false s SCREEN-MEETS !  ss VEC:COUNT 1- ;
+   FATE-OPEN s SCREEN-FATE !  false s SCREEN-MEETS !  false s SCREEN-READ !
+   ss VEC:COUNT 1- ;
 
 \ Links an empty lasting rel at r's end, which a fill gives text later.
 : +SCREEN-SLOT ( ^plan ^rel -- nullable<rel> )
@@ -2002,38 +2003,47 @@ ENUM meet-case
       ;MATCH if true unloop exit then
    loop false ;
 
-\ Fills open records first to before last; drops each a screened one holds.
-: FILL-OPEN ( ^plan n n -- )
-   {: plan first:n last:n :}
+\ Of the open records first to before last, drops each a screened one holds
+\ and fills each the reach takes: every one, or those SCREEN-READ marks.
+: FILL-OPEN ( ^plan n n reach -- )
+   {: plan first:n last:n r:reach :}
+   r REACH-NONE REACH-EQ if exit then
+   r REACH-EVERY REACH-EQ {: every:bool :}
    plan PLAN-SCREENS @ {: ss:^ :}
    last ss VEC:COUNT min first ?do
       ss i VEC:AT {: s:^ :}
       s SCREEN-FATE @ FATE-OPEN FATE-EQ if
          plan s first SCREENED-ABOVE? if FATE-DROPPED s SCREEN-FATE !
-         else plan i FILL-SCREEN then
+         else every s SCREEN-READ @ or if plan i FILL-SCREEN then then
       then
    loop ;
 
 \ FILL-OPEN, only in an EXISTS or MINUS body, where copied SubPlans multiply.
-: SETTLE ( ^plan n n -- )
-   {: plan first:n last:n :}
+: SETTLE ( ^plan n n reach -- )
+   {: plan first:n last:n r:reach :}
    plan IN-SUBPLAN? 0= if exit then
-   plan first last FILL-OPEN ;
+   plan first last r FILL-OPEN ;
 
-\ Whether a condition of c holds a SubPlan.
-: SUBPLAN-TESTED? ( ^clause -- bool )
+\ How far c's SubPlan conditions reach: none where no condition holds a
+\ SubPlan, every where one that does is not exact, else read.
+: SUBPLAN-REACH ( ^clause -- reach )
    {: c:^ :}
    c CLAUSE-CONDITIONS @ {: cs:^ :}
+   REACH-NONE
    cs VEC:COUNT 0 ?do
-      cs i VEC:AT CONDITION-SQL @ SUBPLAN? if true unloop exit then
-   loop false ;
+      cs i VEC:AT {: e:^ :}
+      e CONDITION-SQL @ SUBPLAN? if
+         e CONDITION-EXACT @ 0= if drop REACH-EVERY unloop exit then
+         drop REACH-READ
+      then
+   loop ;
 
-\ Settles the records opened since the running relation's FROM began where
-\ r, that relation, holds a SubPlan in its WHERE.
+\ Settles the records opened since the running relation's FROM began by the
+\ reach of r's WHERE, r being that relation.
 : SETTLE-WHERE ( ^plan ^relation -- )
    {: plan r:^ :}
-   r RELATION-WHERE @ SUBPLAN-TESTED? 0= if exit then
-   plan plan PLAN-FROM-SCREEN @ plan PLAN-SCREENS @ VEC:COUNT SETTLE ;
+   plan plan PLAN-FROM-SCREEN @ plan PLAN-SCREENS @ VEC:COUNT
+   r RELATION-WHERE @ SUBPLAN-REACH SETTLE ;
 
 \ Opens a union's subquery with a head slot of record at, -1 opening one,
 \ which takes the WITH that screens the union once the record is filled;

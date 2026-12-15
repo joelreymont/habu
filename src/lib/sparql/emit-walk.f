@@ -2071,7 +2071,7 @@ STRUCTURE term-list DERIVE addr
       none OF ENDOF
       some OF {: fs:^ :} plan s fs early +FLAGGED-FILTERS ENDOF
    ;MATCH
-   where SUBPLAN-TESTED? if plan n plan PLAN-SCREENS @ VEC:COUNT FILL-OPEN then
+   plan n plan PLAN-SCREENS @ VEC:COUNT where SUBPLAN-REACH FILL-OPEN
    plan PLAN-SCREENS @ n VEC:RESIZE-N
    plan NEW-SQL {: v:^ :}
    v s" EXISTS (SELECT 1 FROM " +SQL v from +REL plan v where +WHERE

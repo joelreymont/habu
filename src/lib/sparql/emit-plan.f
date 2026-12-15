@@ -208,6 +208,8 @@ STRUCTURE condition DERIVE addr
    FIELD sql ^rel  FIELD digest n  FIELD term bool
    \ Whether it is a probe, else a subplan test, where row is not 0.
    FIELD probe bool
+   \ Whether the screen records its reads are marked on (SCREEN-READ).
+   FIELD exact bool
    \ K of the one FROM item `tK` a probe or subplan test reads alone, else 0.
    FIELD row u32
 ;STRUCTURE
@@ -493,6 +495,10 @@ STRUCTURE item DERIVE addr
 \ A screen record is open, then filled or dropped, never changed after.
 ENUM fate DERIVE eq open filled dropped ;ENUM
 
+\ How far a clause's SubPlan conditions reach the open screen records:
+\ none, those an exact condition reads, every one.
+ENUM reach DERIVE eq none read every ;ENUM
+
 \ A union's screen place: lasting rels linked in its text, empty until
 \ filled with the text that keeps PostgreSQL from pulling the union up.
 STRUCTURE screen DERIVE addr
@@ -508,6 +514,8 @@ STRUCTURE screen DERIVE addr
    \ Whether its union reads a variable the innermost EXISTS's substitution
    \ binds.
    FIELD meets bool
+   \ Whether an exact condition holding a SubPlan reads its union.
+   FIELD read bool
 ;STRUCTURE
 
 \ An alias's `lookup` joins: the keys joined into from's FROM so far. A
@@ -1760,14 +1768,14 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 \ Past 8 conditions an index costs least, measured at 8 to 96 of them.
 8 constant CONDITION-SCAN-MOST
 
-\ Adds the condition, whose digest is h and CONDITION-TERM term, to the
-\ clause.
-: +LISTED ( ^plan ^clause ^rel n bool -- )
-   {: plan c:^ a:^ h:n term:bool :}
+\ Adds the condition, whose digest is h, CONDITION-TERM term and
+\ CONDITION-EXACT exact, to the clause.
+: +LISTED ( ^plan ^clause ^rel n bool bool -- )
+   {: plan c:^ a:^ h:n term:bool exact:bool :}
    c CLAUSE-CONDITIONS @ {: v:^ :}
    c a CLAUSE-REL {: k:^ :} h a k RECORDED-DIGEST {: hk:n :}
    v VEC:PUSH {: e:^ :} k e CONDITION-SQL ! hk e CONDITION-DIGEST !
-   term e CONDITION-TERM !
+   term e CONDITION-TERM !  exact e CONDITION-EXACT !
    v VEC:COUNT CONDITION-SCAN-MOST <= if exit then
    c CLAUSE-INDEX c CLAUSE-AL @ v VEC:COUNT hk
    [: c swap CONDITION-OF CONDITION-DIGEST @ ;] INDEX-NEWEST ;
@@ -1794,12 +1802,12 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 : +FRESH ( ^plan ^clause ^rel -- )
    {: plan c:^ a:^ :}
    a EMPTY? if exit then
-   plan c a a OWN-DIGEST true +LISTED ;
+   plan c a a OWN-DIGEST true false +LISTED ;
 
 \ Adds the condition, whose text names an alias made for it, to the
 \ clause: it equals no other, aliases being unique within a compile.
 : +NAMED ( ^plan ^clause ^rel -- )
-   {: plan c:^ a:^ :} plan c a a OWN-DIGEST true +LISTED ;
+   {: plan c:^ a:^ :} plan c a a OWN-DIGEST true false +LISTED ;
 
 \ Gives the clause's newest condition CONDITION-ROW row and CONDITION-PROBE
 \ probe, which +LISTED leaves 0 and false, and the plan PLAN-ROWED where row
@@ -1810,27 +1818,27 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    row >U32 e CONDITION-ROW !  probe e CONDITION-PROBE !
    row 0<> if true plan PLAN-ROWED ! then ;
 
-\ Adds a, of row and probe, to the clause, equal to no other: a branch that
-\ hoisted it would lose its row.
-: +ROW-CONDITION ( ^plan ^clause ^rel n bool -- )
-   {: plan c:^ a:^ row:n probe:bool :}
-   plan c a a OWN-DIGEST true +LISTED  plan c row probe NEWEST-ROW! ;
+\ Adds a, of row, probe and CONDITION-EXACT exact, to the clause, equal to
+\ no other: a branch that hoisted it would lose its row.
+: +ROW-CONDITION ( ^plan ^clause ^rel n bool bool -- )
+   {: plan c:^ a:^ row:n probe:bool exact:bool :}
+   plan c a a OWN-DIGEST true exact +LISTED  plan c row probe NEWEST-ROW! ;
 
-\ Adds the condition, of CONDITION-TERM term, to the clause unless it is
-\ empty or a condition of the clause writes its text.
-: +TESTED ( ^plan ^clause ^rel bool -- )
-   {: plan c:^ a:^ term:bool :}
+\ Adds the condition, of CONDITION-TERM term and CONDITION-EXACT exact, to
+\ the clause unless it is empty or a condition of the clause writes its text.
+: +TESTED ( ^plan ^clause ^rel bool bool -- )
+   {: plan c:^ a:^ term:bool exact:bool :}
    a EMPTY? if exit then
    plan a REL-HASH {: h:n :}
    plan c a h WRITES? if exit then
-   plan c a h term +LISTED ;
+   plan c a h term exact +LISTED ;
 
 \ +TESTED of a condition that may hold a term of the query.
-: +CONDITION ( ^plan ^clause ^rel -- ) true +TESTED ;
+: +CONDITION ( ^plan ^clause ^rel -- ) true false +TESTED ;
 
 \ +TESTED of an origin's own test, which holds no term of the query: its
 \ `rows` c or d, or that a variable's column holds a value.
-: +OWN-TEST ( ^plan ^clause ^rel -- ) false +TESTED ;
+: +OWN-TEST ( ^plan ^clause ^rel -- ) false false +TESTED ;
 
 \ Whether nothing narrows r's read of its source: r joins nothing and each
 \ condition of its WHERE that holds a term of the query reads an aggregate.
@@ -1976,8 +1984,9 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
       inner CLAUSE-CONDITIONS @ VEC:COUNT 1+ 1 ?do
          inner i CONDITION-OF {: e:^ :} e CONDITION-SQL @ {: a:^ :}
          e CONDITION-DIGEST @ {: h:n :} e CONDITION-TERM @ {: term:bool :}
+         e CONDITION-EXACT @ {: exact:bool :}
          plan w a h WRITES? 0= if
-            plan c a h term +LISTED
+            plan c a h term exact +LISTED
             plan c e CONDITION-ROW @ e CONDITION-PROBE @ NEWEST-ROW!
          then
       loop
@@ -1985,7 +1994,8 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
       inner CLAUSE-CONDITIONS @ VEC:COUNT 1+ 1 ?do
          inner i CONDITION-OF {: e:^ :} e CONDITION-SQL @ {: a:^ :}
          e CONDITION-DIGEST @ {: h:n :} e CONDITION-TERM @ {: term:bool :}
-         plan w a h WRITES? 0= if plan c a h term +LISTED then
+         e CONDITION-EXACT @ {: exact:bool :}
+         plan w a h WRITES? 0= if plan c a h term exact +LISTED then
       loop
    then
    plan c inner +READS

@@ -138,7 +138,8 @@ STRUCTURE keyed DERIVE addr
       f s"  AS a" +SQL f gb RELATION-FROM !
       plan NEW-SQL {: on:^ :} plan on ky alias +KEY-COL
       on s"  = a." +SQL on ky KEY-ON @ +SQL
-      plan NEW-CLAUSE {: w:^ :} plan w on false +TESTED w gb RELATION-WHERE !
+      plan NEW-CLAUSE {: w:^ :} plan w on false false +TESTED
+      w gb RELATION-WHERE !
       probe s" a." +SQL probe ky KEY-SLOT-COL @ +SQL
    else plan keys ky alias +KEY-COL plan probe ky alias +LOOKUP-SQL then
    plan WORK-AL [type] binding ALLOC:NEW {: p:^ :}

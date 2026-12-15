@@ -1141,8 +1141,8 @@ private
    ;MATCH seen ;
 
 \ Writes the ON of r's LEFT JOIN to from, its clause made in al; where
-\ there is a guard, the ON also tests that its value is bound. An ON
-\ holding a SubPlan settles the screen records its item's group opened.
+\ there is a guard, the ON also tests that its value is bound. The ON
+\ settles the screen records its item's group opened by its reach.
 : +ON ( ^plan ^item ^VEC:vector<binding> ^relation ^rel ^ALLOC:allocator
       nullable<binding> -- )
    {: plan it:^ cols:^ r:^ from:^ al:^ guard:nullable<binding> :}
@@ -1164,9 +1164,7 @@ private
          plan on v +OWN-TEST
       ENDOF
    ;MATCH
-   on SUBPLAN-TESTED? if
-      plan it ITEM-FIRST-SCREEN @ it ITEM-END-SCREEN @ SETTLE
-   then
+   plan it ITEM-FIRST-SCREEN @ it ITEM-END-SCREEN @ on SUBPLAN-REACH SETTLE
    from s"  ON " +TEXT
    on CLAUSE-EMPTY? if from s" true" +TEXT else plan from on +CLAUSE then ;
 
@@ -5649,9 +5647,8 @@ STRUCTURE split DERIVE addr
          screens plan PLAN-FROM-SCREEN !
          2dup plan -rot NAME-SUBSTITUTED a enclosing FILTER-COPY
          from-screen plan PLAN-FROM-SCREEN !
-         over RELATION-WHERE @ SUBPLAN-TESTED? if
-            plan screens plan PLAN-SCREENS @ VEC:COUNT SETTLE
-         then
+         over RELATION-WHERE @ SUBPLAN-REACH {: far:reach :}
+         plan screens plan PLAN-SCREENS @ VEC:COUNT far SETTLE
       then
    else plan group NULLABLE:NONE CLOSED a then
    {: r:^ rg:^ :}
@@ -5733,7 +5730,7 @@ STRUCTURE split DERIVE addr
          \ Planned apart for its first row, a term-keyed semi join is made unique and
          \ probes a FROM's bare union per row; screened, the union is read once.
          joined term-met and plan KEPT-LEVEL? and if
-            plan plan PLAN-FROM-SCREEN @ screens SETTLE
+            plan plan PLAN-FROM-SCREEN @ screens REACH-EVERY SETTLE
          then
       then
       work mark ARENA:CUT
