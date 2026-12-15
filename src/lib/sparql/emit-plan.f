@@ -1124,8 +1124,8 @@ STRUCTURE plan DERIVE addr
    \ The innermost EXISTS's gates on its outer bindings; none outside an
    \ EXISTS or where it records none.
    FIELD outer-gates nullable<VEC:vector<outer-gate>>
-   \ The unions' screen records, by the order opened; an EXISTS or MINUS
-   \ body's are cut when it ends.
+   \ The unions' screen records, by the order opened; cut where no outside test
+   \ reaches them: an EXISTS or MINUS body's end, a walk's steps, a grouped sub-SELECT.
    FIELD screens ^VEC:vector<screen>
    \ The screens count where the FROM of the relation compiled now began.
    FIELD from-screen n

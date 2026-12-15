@@ -5704,9 +5704,8 @@ STRUCTURE split DERIVE addr
                ENDOF
             ;MATCH
          then {: past:bool :}
-         \ OFFSET 0 rules out a pull-up and a kept EXISTS's second, hashed plan;
-         \ kept, the row's value reaches each screen, which helps only where
-         \ every screened union meets the row.
+         \ OFFSET 0 stops a pull-up and the hashed alternative; kept, the row's value
+         \ reaches each screen, which pays only where every screened union meets it.
          apart holds anti or and past or
          screened unmet 0= and conjunct and first NULLABLE:SOME? 0= and or
          {: fence:bool :}

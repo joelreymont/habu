@@ -371,7 +371,6 @@ private
    plan query r +CELL-BINDINGS
    plan query r GROUPS {: s:^ :}
    plan plan TREE query NODE-D@ ORDER-CONDITIONS {: ms:^ :}
-   \ A grouped s's FROM holds r as a subquery, the end of its unions' path.
    plan PLAN-FROM-SCREEN @ {: first:n :}
    plan query GROUPS? if
       plan PLAN-SCREENS @ VEC:COUNT plan PLAN-FROM-SCREEN !
@@ -508,8 +507,7 @@ private
    plan t THROUGH-CTE ;
 
 \ { SELECT ... }: its projection, a derived table, joins the group. It reads
-\ no outer aggregate, and its variables are a frame of their own; a grouped
-\ one drops the screen records it left open.
+\ no outer aggregate, and its variables are a frame of their own.
 : SELECT-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ query:n :}
    plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}

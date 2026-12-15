@@ -2002,11 +2002,8 @@ ENUM meet-case
       ;MATCH if true unloop exit then
    loop false ;
 
-\ Inside an EXISTS or MINUS body, decides each open record of index first
-\ to before last, in index order: dropped under a record SCREENED-ABOVE?
-\ finds, whose screen holds it, else filled; elsewhere leaves them open.
-\ Called where a WHERE or ON PostgreSQL copies into a pulled-up union's
-\ arms holds a SubPlan: copies multiply only through nested SubPlans.
+\ In an EXISTS or MINUS body, where copied SubPlans multiply, fills each open
+\ record of index first to before last that no screened record holds.
 : SETTLE ( ^plan n n -- )
    {: plan first:n last:n :}
    plan IN-SUBPLAN? 0= if exit then

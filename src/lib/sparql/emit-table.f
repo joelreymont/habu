@@ -1579,22 +1579,22 @@ STRUCTURE chain DERIVE addr
    {: plan alias:str :}
    plan NEW-SQL {: ok:^ :} ok alias +SQL ok s" .ok" +SQL ok ;
 
-\ Whether the substitution binds the variable of one of cols.
-: OUTER-BINDS? ( ^plan ^VEC:vector<binding> -- bool )
-   {: plan cols:^ :}
+\ Whether the layer binds the variable of one of cols.
+: LAYER-BINDS? ( ^plan nullable<layer> ^VEC:vector<binding> -- bool )
+   {: plan layer cols:^ :}
    cols VEC:COUNT 0 ?do
-      plan plan PLAN-OUTER @ cols i VEC:AT BINDING-VAR @ BOUND-IN
+      plan layer cols i VEC:AT BINDING-VAR @ BOUND-IN
       NULLABLE:SOME? if true unloop exit then
    loop false ;
+
+\ Whether the substitution binds the variable of one of cols.
+: OUTER-BINDS? ( ^plan ^VEC:vector<binding> -- bool )
+   {: plan cols:^ :} plan plan PLAN-OUTER @ cols LAYER-BINDS? ;
 
 \ Whether the innermost EXISTS's substitution binds the variable of one of
 \ cols; false outside an EXISTS.
 : PUSHED-BINDS? ( ^plan ^VEC:vector<binding> -- bool )
-   {: plan cols:^ :}
-   cols VEC:COUNT 0 ?do
-      plan plan PLAN-PUSHED @ cols i VEC:AT BINDING-VAR @ BOUND-IN
-      NULLABLE:SOME? if true unloop exit then
-   loop false ;
+   {: plan cols:^ :} plan plan PLAN-PUSHED @ cols LAYER-BINDS? ;
 
 \ t between the slots of record at, -1 opening one, which take a subquery
 \ under alias whose WITH keeps PostgreSQL from pulling t up once the record
@@ -1659,11 +1659,8 @@ STRUCTURE chain DERIVE addr
       then
    loop plan t from where nests WHERE-WRAPPED ;
 
-\ Joins t into r as JOIN-TABLE does, gated against held too, and tests t's ok
-\ where ok. many: two arms or more; select: a sub-SELECT; nests: holding one;
-\ probed: its arms read by index already: screened at once, or fenced where
-\ pushes, a FILTER PostgreSQL would push in; screen: t's union's record,
-\ else -1.
+\ JOIN-TABLE's join of t into r, gated against held, testing t's ok where ok;
+\ many: 2+ arms; probed: its arms read by index; screen: t's record, else -1.
 : JOIN-LATERAL ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
       ^VEC:vector<bool> nullable<layer> nullable<VEC:vector<binding>> bool bool
       bool bool bool bool bool n -- str )

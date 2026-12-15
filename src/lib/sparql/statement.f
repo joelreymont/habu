@@ -29,7 +29,10 @@
 \ late join's slot, emptied and refilled after the last of them; and a
 \ scan slot, a lasting child REFILL gives other text, of the same columns,
 \ once the statement is planned: a digest, length or comparison taken before
-\ read the text it held.
+\ read the text it held; and a screen record's head and tail slots, lasting
+\ children filled once the union's screen is decided, or never, wrapping the
+\ same union: a digest, length or comparison taken before reads them empty
+\ and decides the same rows.
 \ Lasting texts last the whole compile; framed and scratch texts' rels
 \ end before the rels of other texts they are appended to, which copy them in.
 \ Records are made one by one and never move.
