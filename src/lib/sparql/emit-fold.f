@@ -1572,6 +1572,27 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    plan AL [type] layer ALLOC:NEW {: l:^ :}
    bs l LAYER-BINDINGS ! plan PLAN-OUTER @ l LAYER-UNDER ! l NULLABLE:SOME ;
 
+\ The plan's screened, unmet, term-met and probed flags, which a body planned
+\ apart sets for itself.
+STRUCTURE body-flags
+   FIELD screened bool FIELD unmet bool FIELD term-met bool FIELD probed bool
+;STRUCTURE
+
+\ Saves the plan's body flags and clears them for a body planned apart.
+: BODY-ENTER ( ^plan -- body-flags )
+   {: plan :}
+   plan PLAN-SCREENED @ plan PLAN-UNMET @ plan PLAN-TERM-MET @
+   plan PLAN-PROBED @ BODY-FLAGS-MAKE
+   false plan PLAN-SCREENED !  false plan PLAN-UNMET !
+   false plan PLAN-TERM-MET !  false plan PLAN-PROBED ! ;
+
+\ Restores the flags BODY-ENTER saved; the body's own are read before.
+: BODY-LEAVE ( ^plan body-flags -- )
+   {: plan f :}
+   f BODY-FLAGS-UNMAKE {: screened:bool unmet:bool met:bool probed:bool :}
+   screened plan PLAN-SCREENED !  unmet plan PLAN-UNMET !
+   met plan PLAN-TERM-MET !  probed plan PLAN-PROBED ! ;
+
 \ Minus: NOT EXISTS a row of P that meets the scope with a shared variable
 \ bound on both sides, apart as a negated EXISTS; nothing when none can be.
 \ The group compiles here, against the items before it as at ITEMS, with
@@ -1604,16 +1625,11 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
    plan PLAN-OWNER @ {: owner:n :}
    \ The body is planned apart: its screens are not the parent's.
-   plan PLAN-SCREENED @ plan PLAN-UNMET @ plan PLAN-TERM-MET @
-   {: was-screened:bool was-unmet:bool was-met:bool :}
-   false plan PLAN-SCREENED !  false plan PLAN-UNMET !
-   false plan PLAN-TERM-MET !
+   plan BODY-ENTER {: flags :}
    plan EDGE-MINUS node NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    plan TREE group TESTS? plan TOP-LEVEL LEVEL-TESTED !
    plan group before NULLABLE:SOME CLOSED {: g:^ :}
-   plan POP-LEVEL
-   was-screened plan PLAN-SCREENED !  was-unmet plan PLAN-UNMET !
-   was-met plan PLAN-TERM-MET !
+   plan POP-LEVEL  plan flags BODY-LEAVE
    plan PLAN-SCREENS @ screens VEC:RESIZE-N  owner plan PLAN-OWNER !
    plan PLAN-UNJOINED @ {: holds:bool :}
    \ ITEM-READS: the group's reads, or 0 where its fold appended a CTE.
@@ -5604,6 +5620,47 @@ STRUCTURE split DERIVE addr
    plan sp items call true parts +PART-CALLS
    parts NULLABLE:SOME free ;
 
+\ What an EXISTS body's screen records ask of its parent: nothing probed, cut;
+\ written apart, fill the probed and cut; pulled up, pass the probed on open.
+ENUM body-duty cut fill pass ;ENUM
+
+\ A body's duty, of whether a join in it probes unions and it is pulled up.
+: BODY-DUTY ( bool bool -- body-duty )
+   {: probed:bool joined:bool :}
+   probed 0= if BODY-DUTY-CUT exit then
+   joined if BODY-DUTY-PASS else BODY-DUTY-FILL then ;
+
+\ Does the duty for the body's records from screens on; a pass drops each
+\ open one no join probes, which nothing fills.
+: RUN-BODY-DUTY ( ^plan n body-duty -- )
+   {: plan screens:n duty :}
+   plan PLAN-SCREENS @ {: ss:^ :}
+   duty MATCH body-duty
+      cut OF ss screens VEC:RESIZE-N ENDOF
+      fill OF
+         plan screens ss VEC:COUNT REACH-PROBED FILL-OPEN
+         ss screens VEC:RESIZE-N
+      ENDOF
+      pass OF
+         true plan PLAN-PROBED !
+         ss VEC:COUNT screens ?do
+            ss i VEC:AT {: s:^ :}
+            s SCREEN-FATE @ FATE-OPEN FATE-EQ s SCREEN-PROBED @ 0= and
+            if FATE-DROPPED s SCREEN-FATE ! then
+         loop
+      ENDOF
+   ;MATCH ;
+
+\ What a term-keyed semi join pulled up asks of the FROM's unions it probes:
+\ kept levels above screen them now; else the parent, once its form is known.
+ENUM probe-duty none settle mark ;ENUM
+
+\ The duty of a body pulled up where joined, met by built terms where term-met.
+: PROBE-DUTY ( ^plan bool bool -- probe-duty )
+   {: plan joined:bool term-met:bool :}
+   joined term-met and 0= if PROBE-DUTY-NONE exit then
+   plan KEPT-LEVEL? if PROBE-DUTY-SETTLE else PROBE-DUTY-MARK then ;
+
 \ Appends [NOT] EXISTS ([WITH] SELECT 1 ...) of the call's group to out, the
 \ scope its substitution; the group's rels but the leaves are the statement's.
 \ Conjunct and anti say whether it is a whole WHERE conjunct, not negated or
@@ -5622,9 +5679,6 @@ STRUCTURE split DERIVE addr
    plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
    plan PLAN-PUSHED @ {: was-pushed :}
    plan PLAN-FIRST-SCREEN @ {: was-first:n :}
-   plan PLAN-SCREENED @ plan PLAN-UNMET @ plan PLAN-TERM-MET @
-   plan PLAN-PROBED @
-   {: was-screened:bool was-unmet:bool was-met:bool was-probed:bool :}
    plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
    plan PLAN-OWNER @ {: owner:n :}
    plan PLAN-FILTERING @ {: level :}  NULLABLE:NONE plan PLAN-FILTERING !
@@ -5636,8 +5690,7 @@ STRUCTURE split DERIVE addr
    READS-ANY? {: correlated:bool :}
    plan plan PLAN-SCOPE @ PUSH-OUTER {: binders:n base:n :}
    plan PLAN-OUTER @ plan PLAN-PUSHED !  screens plan PLAN-FIRST-SCREEN !
-   false plan PLAN-SCREENED !  false plan PLAN-UNMET !
-   false plan PLAN-TERM-MET !  false plan PLAN-PROBED !
+   plan BODY-ENTER {: flags :}
    plan PLAN-HOME @ {: was-home:^ :}
    \ The list outlives a, which FILTER-COPY ends before the WITH is written.
    plan NEW-HOME {: home:^ :}
@@ -5672,8 +5725,7 @@ STRUCTURE split DERIVE addr
    plan PLAN-PROBED @
    {: screened:bool unmet:bool term-met:bool probed:bool :}
    was-pushed plan PLAN-PUSHED !  was-first plan PLAN-FIRST-SCREEN !
-   was-screened plan PLAN-SCREENED !  was-unmet plan PLAN-UNMET !
-   was-met plan PLAN-TERM-MET !  was-probed plan PLAN-PROBED !
+   plan flags BODY-LEAVE
    plan POP-LEVEL  level plan PLAN-FILTERING !  merging plan PLAN-MERGING !
    owner plan PLAN-OWNER !
    plan outer binders base POP-OUTER was-home plan PLAN-HOME !
@@ -5708,7 +5760,6 @@ STRUCTURE split DERIVE addr
          plan body k * COUNT-READS
          \ A piece under CASE is no whole conjunct.
          first NULLABLE:SOME? 0= {: apart:bool :}
-         probed if plan screens plan PLAN-SCREENS @ VEC:COUNT REACH-PROBED FILL-OPEN then
          plan out gs ls [: >r out s" EXISTS (" +SQL
             with NULL-PTR <> if out with +REL then out s" SELECT 1" +SQL
             from EMPTY? 0= if out s"  FROM " +SQL out from +REL then
@@ -5717,7 +5768,7 @@ STRUCTURE split DERIVE addr
          ;] +GATE-CASE
          correlated if out +SUBPLAN then
          apart if true plan PLAN-UNJOINED ! then
-         plan PLAN-SCREENS @ screens VEC:RESIZE-N
+         plan screens probed false BODY-DUTY RUN-BODY-DUTY
       else
          conjunct first NULLABLE:SOME? or 0= {: apart:bool :}
          false conjunct row and first NULLABLE:SOME? 0= and if
@@ -5738,10 +5789,6 @@ STRUCTURE split DERIVE addr
          \ up as a join; an uncorrelated one is an InitPlan, run once.
          with NULL-PTR = conjunct and fence 0= and edge EDGE-SEMI EDGE-EQ and
          {: joined:bool :}
-         probed if
-            joined if true plan PLAN-PROBED !
-            else plan screens plan PLAN-SCREENS @ VEC:COUNT REACH-PROBED FILL-OPEN then
-         then
          out s" EXISTS (" +SQL
          with NULL-PTR <> if out with +REL then
          out s" SELECT 1" +SQL
@@ -5753,15 +5800,15 @@ STRUCTURE split DERIVE addr
          joined 0= correlated and if out +SUBPLAN then
          \ Planned apart for its first row, a term-keyed semi join is made unique and
          \ probes a FROM's bare union per row; screened, the union is read once.
-         joined term-met and if
-            \ Kept levels above screen it now; else the parent, once its form is known.
-            plan KEPT-LEVEL? if plan plan PLAN-FROM-SCREEN @ screens REACH-EVERY SETTLE
-            else
+         plan joined term-met PROBE-DUTY MATCH probe-duty
+            none OF ENDOF
+            settle OF plan plan PLAN-FROM-SCREEN @ screens REACH-EVERY SETTLE ENDOF
+            mark OF
                plan plan PLAN-FROM-SCREEN @ screens MARK-PROBED
                true plan PLAN-PROBED !
-            then
-         then
-         joined probed and 0= if plan PLAN-SCREENS @ screens VEC:RESIZE-N then
+            ENDOF
+         ;MATCH
+         plan screens probed joined BODY-DUTY RUN-BODY-DUTY
       then
       work mark ARENA:CUT
    then
