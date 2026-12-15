@@ -12,4 +12,4 @@ Paused (stage 2, the deferred-mark redesign of identity readers): Joel's intervi
 
 Also: the rejected program /tmp/jb-ptrstamp/rep/rq*.f takes 0.80G / 1.06G / 1.87G / 5.11G instructions at n = 12/16/18/20 (/tmp/jb-print/m), with CHECKER-QUOT-FRESH:RENEW* 35.5%, TFAM-PAIR-SLOT 17% and SCOPED-TYPE?* 9% sampled at n = 18 and rendering under 1%; whether its cause is this dot's must be shown, else it gets its own dot.
 
-v8 (`: QU 0 QQ...QQ ;`) checks in time linear in n up to n = 20 (0.92G/1.40G/3.31G/11.0G/42.0G at n = 12..20 after the rendering fix); its record build's E-COPY* and its body check's RENEW* copy each occurrence.
+Also required: v8 (`: QU 0 QQ...QQ ;`) checks in time linear in n up to n = 20 (today 0.92G/1.40G/3.31G/11.0G/42.0G at n = 12..20 after the rendering fix); its record build's E-COPY* and its body check's RENEW* copy each occurrence.
