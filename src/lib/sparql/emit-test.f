@@ -2465,6 +2465,17 @@ private
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a>* ?o } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" WITH t0 AS (SELECT 1)" STR:COUNT-SUB 0 T=
+   s" no screen on a walk's answer a hashed IN tests; its EXISTS stays kept" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?x . ?x <urn:a>* <urn:n:3> FILTER (EXISTS { ?x <urn:b> ?w } || ?x = <urn:n:2>) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: tested:str :}
+   tested s" ) IN (" SCREENS-IN 0 T=
+   tested s" WHERE EXISTS (" PARENS-AFTER s"  OFFSET 0" STR:ENDS-WITH? TTRUE
+   s" no screen on a walk's answer a semi EXISTS reads" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?x . ?x <urn:a> ?d . ?x <urn:b>* ?e FILTER (?e = ?d) } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   \ The answer alone: the unions the walk's rest reads by index are screened.
+   sql VEC:BYTES s" WHERE EXISTS (SELECT 1 FROM (" SCREENS-IN 0 T=
    s" no screen in a walk's steps or its level union's arms, one on that union" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 (<urn:a>|<urn:d>)* ?m { ?m <urn:a> ?t } UNION { ?m <urn:b> ?t } FILTER (EXISTS { ?m <urn:a> ?w } || ?m = <urn:n:2>) } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE

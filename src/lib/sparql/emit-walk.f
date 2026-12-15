@@ -1891,12 +1891,10 @@ STRUCTURE term-list DERIVE addr
    items at VEC:AT ITEM-GRAPH @ plan PLAN-GRAPH !
    plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
    plan PLAN-OWNER @ {: owner:n :}
-   plan w STEPS
-   plan PLAN-SCREENS @ screens VEC:RESIZE-N  owner plan PLAN-OWNER !
+   plan w STEPS  owner plan PLAN-OWNER !
    plan w PAIRS-CTE  plan w r SEEDS
-   plan PLAN-SCREENS @ VEC:COUNT {: written:n :}
    plan w WRITE-STEPS  plan w WALK-CTE
-   plan PLAN-SCREENS @ written VEC:RESIZE-N  owner plan PLAN-OWNER !
+   plan PLAN-SCREENS @ screens VEC:RESIZE-N  owner plan PLAN-OWNER !
    plan w ANSWER {: t:^ cols:^ :}
    plan t cols SUBSTITUTED {: a:^ :}
    plan outer binders base POP-OUTER
@@ -2057,8 +2055,8 @@ STRUCTURE term-list DERIVE addr
 \ walk's answer, of columns cols, bare so PostgreSQL may pull it up as a semi
 \ join; marked a SubPlan, as nothing shows it surely does.
 : SEMI-ANSWER ( ^plan ^rel ^VEC:vector<binding> ^relation ^VEC:vector<bool>
-      -- )
-   {: plan t:^ cols:^ r:^ early:^ :}
+      n -- )
+   {: plan t:^ cols:^ r:^ early:^ n:n :}
    r RELATION-BINDINGS @ {: bs:^ :}
    plan NEXT-ALIAS {: alias:str :} plan alias cols ALIASED {: gs:^ :}
    plan NEW-SQL {: from:^ :} t from alias +AS-OF
@@ -2073,6 +2071,8 @@ STRUCTURE term-list DERIVE addr
       none OF ENDOF
       some OF {: fs:^ :} plan s fs early +FLAGGED-FILTERS ENDOF
    ;MATCH
+   where SUBPLAN-TESTED? if plan n plan PLAN-SCREENS @ VEC:COUNT SETTLE then
+   plan PLAN-SCREENS @ n VEC:RESIZE-N
    plan NEW-SQL {: v:^ :}
    v s" EXISTS (SELECT 1 FROM " +SQL v from +REL plan v where +WHERE
    v s" )" +SQL v +SUBPLAN plan r RELATION-WHERE @ v +CONDITION
@@ -2115,26 +2115,29 @@ STRUCTURE term-list DERIVE addr
    e NULLABLE:SOME? 0= {: own:bool :}
    \ No outside test reaches the walk's CTEs: their records are cut.
    plan PLAN-OWNER @ {: owner:n :}
+   plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
    own if
       plan NEXT-ALIAS w WALK-NAME !
-      plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
       plan w STEPS
-      plan PLAN-SCREENS @ screens VEC:RESIZE-N  owner plan PLAN-OWNER !
+      owner plan PLAN-OWNER !
       plan w PAIRS-CTE
    then
    w WALK-REST @ if plan w r held body e REST
    else NULL-PTR then {: next:^ :}
    own if
       plan w r SEEDS
-      plan PLAN-SCREENS @ VEC:COUNT {: written:n :}
       plan w WRITE-STEPS  plan w WALK-CTE
-      plan PLAN-SCREENS @ written VEC:RESIZE-N  owner plan PLAN-OWNER !
+      plan PLAN-SCREENS @ screens VEC:RESIZE-N  owner plan PLAN-OWNER !
    then
    was plan PLAN-TEXTS !
    own w WALK-SHARED @ and if plan w KEEP-WALK then
    outer plan PLAN-GRAPH !
+   plan PLAN-SCREENS @ VEC:COUNT {: answer:n :}
    plan w ANSWER {: t:^ cols:^ :}
-   plan items it w cols r TESTED? if plan t cols r TEST-ANSWER next exit then
+   plan items it w cols r TESTED? if
+      plan t cols r TEST-ANSWER  plan PLAN-SCREENS @ answer VEC:RESIZE-N
+      next exit
+   then
    plan t cols SUBSTITUTED {: a:^ :}
    w WALK-SPENT @ if
       \ r's FROM and columns outlive the walk's region.
@@ -2143,7 +2146,7 @@ STRUCTURE term-list DERIVE addr
       plan a kept r next RETABLED  was plan PLAN-TEXTS ! exit
    then
    plan items it w cols r SEMI? {: early:^ semi:bool :}
-   semi if plan a cols r early SEMI-ANSWER next exit then
+   semi if plan a cols r early answer SEMI-ANSWER next exit then
    plan a false cols 1 r 0 NULL-PTR JOIN-TABLE drop next ;
 
 \ Joins the walk at index at in items to r, planned in a region of its own;
