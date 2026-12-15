@@ -12596,6 +12596,8 @@ defer VREC-READ-XT ( str n -- n nominal )
 : VREC-I-STR ( n -- str ) {: node:n :}
    VREC-STR node VN.A@ VREC-BYTE+ node VN.B@ >str ;
 
+\ VREC-PUSH-FIELDS minted each var and row it sets NSCOPE on, and its walk takes no
+\ trail mark, so no undo reaches the write.
 : VREC-INST ( n -- n ) {: node:n :}
    node 0= IF 0 EXIT THEN
    node VN.TAG@ case
@@ -14649,7 +14651,8 @@ variable ROOT-SET-W
 
 
 \ The tags after a facts text's effect, read while NMAP and ROWMAP still hold
-\ PSIG's names.
+\ PSIG's names. PSIG minted each variable a tag sets and closed every trail mark
+\ it took, so no undo reaches a tag's untrailed writes.
 : SIG-TAGS ( -- )
    BEGIN NEXT-SIG-TOK dup STR:LEN 0 <> WHILE
       dup s" creates-effect" STR:= IF
@@ -19031,7 +19034,7 @@ package CHECK
          r@ EN.A @ E-I-RV
          r@ EN.B @ RVK-QUOT = IF dup PAY RVK-QUOT! THEN
          r@ EN.B @ RVK-INFERRED = IF dup PAY RVK-INFERRED! THEN
-         r@ EN.C @ 0 <> IF dup PAY NSCOPE! THEN
+         r@ EN.C @ 0 <> IF dup PAY NSCOPE! THEN   \ E-I-RV minted it after the reset; no trail mark opens since
          r> drop
       endof
       EN-PTR of r@ EN.A @ pool RECURSE MK-PTR r> drop endof
