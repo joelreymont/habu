@@ -2002,11 +2002,9 @@ ENUM meet-case
       ;MATCH if true unloop exit then
    loop false ;
 
-\ In an EXISTS or MINUS body, where copied SubPlans multiply, fills each open
-\ record of index first to before last that no screened record holds.
-: SETTLE ( ^plan n n -- )
+\ Fills open records first to before last; drops each a screened one holds.
+: FILL-OPEN ( ^plan n n -- )
    {: plan first:n last:n :}
-   plan IN-SUBPLAN? 0= if exit then
    plan PLAN-SCREENS @ {: ss:^ :}
    last ss VEC:COUNT min first ?do
       ss i VEC:AT {: s:^ :}
@@ -2015,6 +2013,12 @@ ENUM meet-case
          else plan i FILL-SCREEN then
       then
    loop ;
+
+\ FILL-OPEN, only in an EXISTS or MINUS body, where copied SubPlans multiply.
+: SETTLE ( ^plan n n -- )
+   {: plan first:n last:n :}
+   plan IN-SUBPLAN? 0= if exit then
+   plan first last FILL-OPEN ;
 
 \ Whether a condition of c holds a SubPlan.
 : SUBPLAN-TESTED? ( ^clause -- bool )
