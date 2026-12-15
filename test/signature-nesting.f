@@ -20,7 +20,8 @@
 \ last two copies (64 against 256); such a type joined with one
 \ apart only in an integer width checks. A store of a value whose type holds
 \ one type twice at each of n levels checks 20 levels with under 4 times the
-\ work of 8. A rejection ends the load, so
+\ work of 8, and a quotation literal over n such quotation levels checks 16 with
+\ under 4 times the work of 8. A rejection ends the load, so
 \ each rejected text runs in a child; the deepest are stored rows (`defer`). A
 \ packet is read in this process. An effect split by line breaks and tabs
 \ loads, and an unknown type
@@ -208,6 +209,12 @@ HB-TARGET-LINUX? 0= [if]
 : SPREAD-WORK ( n -- n ) {: k:n :}
    SRC-RESET  s" SN-SPREAD ( -- ) 0" S+  s"  SIGNATURE-NESTING:SN-SP2" k S+N
    s"  SIGNATURE-NESTING:SN-BOX !" S+
+   [: SRC$ CHECK-QUIET-CANDIDATE! -1 T= ;] WORK ;
+
+\ WORK of one quiet check of a quotation literal over k levels of SN-TW, which accepts (-1).
+: HELD-WORK ( n -- n ) {: k:n :}
+   SRC-RESET  s" SN-HELD ( -- ) [: 0" S+  s"  SIGNATURE-NESTING:SN-TW" k S+N
+   s"  ;] drop" S+
    [: SRC$ CHECK-QUIET-CANDIDATE! -1 T= ;] WORK ;
 
 \ WORK of one quiet check of k literals then k drops, which accepts (-1).
@@ -480,6 +487,10 @@ defer SN-BOX ( a -- a ^a )
    s" a store over a type holding one type twice at each level checks 20 levels within 4 times 8" T-LABEL
    \ A walk of the stored type that passes a shared part again doubles its work at each level.
    8 SPREAD-WORK {: few:n :}   20 SPREAD-WORK {: many:n :}
+   many  few 4 *  < TTRUE
+   s" a quotation literal over a quotation type twice at each level checks 16 levels within 4 times 8" T-LABEL
+   \ A walk of the literal's type that opens each copy it passes doubles its work at each level.
+   8 HELD-WORK {: few:n :}   16 HELD-WORK {: many:n :}
    many  few 4 *  < TTRUE
    s" a quotation type twice at each level joined with one apart only in an integer width checks" T-LABEL
    s"  SIGNATURE-NESTING:SN-O8" s"  SIGNATURE-NESTING:SN-OC" WIDTH-TWINS-CHECK
