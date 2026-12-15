@@ -41,7 +41,7 @@ variable RORDINAL
 \ quotations' row tails; 1, on a stale pair's side, only its rows; 0 as QTAILS? decides.
 variable RTAILS   0 RTAILS !
 \ RNAMES is 1 while a first pass (REND-EFFECT, INFERRED-FROM) records each row's
-\ tail (RPOS), 2 while its second pass names the rows that share one, else 0.
+\ tail (RPT), 2 while its second pass names the rows that share one, else 0.
 variable RNAMES   0 RNAMES !
 variable RFACTS   0 RFACTS !   \ set while REND-EFFECT writes facts text
 : RFACTS? ( -- bool ) RFACTS @ 0 <> ;
@@ -600,19 +600,39 @@ variable RROWS-QB   0 RROWS-QB !   variable RROWS-QN   0 RROWS-QN !
 : OWN-LINE? ( -- bool ) RLINE @ 0=  RNAMES @ 0=  and ;
 
 
-\ RPOS holds a (tail, owner) pair per row a first pass (RNAMES 1) visits: owner
-\ 0 is the effect's data rows, 1 its return rows, 2v and 2v+1 a quotation's.
-PERSISTED-TABLE-BASE RPOS-P
-variable RPOS-CAP   0 RPOS-CAP !          \ pairs mapped at RPOS-P, 0 for none
-variable RPOS-N   variable RVISIT
-: RPOS ( -- ^n ) RPOS-P @ ;
+\ RPT holds, per row tail a first pass (RNAMES 1) visits, the visits, the first
+\ visit's owner and 1 when another's differs: owner 0 is the effect's data rows,
+\ 1 its return rows, 2v and 2v+1 a quotation's.
+PERSISTED-TABLE-BASE RPT-P
+variable RPT-CAP   0 RPT-CAP !            \ entries mapped at RPT-P, 0 for none
+variable RPT-N   0 RPT-N !
+variable RVISIT
+6 constant RPT-WIDTH
+: RPT ( -- ^^n ^n ^n n ) RPT-P RPT-CAP RPT-N RPT-WIDTH ;
+: RPT-CELL ( n n -- ^n ) swap RPT-P RPT-WIDTH CHAIN-AT swap cells + ;
+: RPT-HITS ( n -- ^n ) 3 RPT-CELL ;
+: RPT-OWNER ( n -- ^n ) 4 RPT-CELL ;
+: RPT-MIXED ( n -- ^n ) 5 RPT-CELL ;
+
+\ Tail t's entry, -1 for none.
+: RPT-FIND ( n -- n ) {: t:n :}
+   RPT-N @ 0= IF -1 EXIT THEN
+   t RPT CHAIN-FIRST
+   BEGIN dup 0 <> WHILE
+      1 -  dup CHAIN-HASH RPT-CELL @ t = IF EXIT THEN
+      CHAIN-NEXT RPT-CELL @
+   REPEAT drop -1 ;
+
+: RPT-NEW ( n n -- ) {: t:n owner:n :}
+   t RPT CHAIN-ADD {: i:n :}
+   1 i RPT-HITS !  owner i RPT-OWNER !  0 i RPT-MIXED ! ;
 
 : RPOS+ ( n n -- )
    {: t:n owner:n :}
-   RPOS-P RPOS-CAP RPOS-N @ 1 + 2 ARENA-ENTRIES-ENSURE
-   t RPOS-N @ 2 * cells RPOS + !
-   owner RPOS-N @ 2 * 1 + cells RPOS + !
-   RPOS-N @ 1 + RPOS-N ! ;
+   t RPT-FIND {: i:n :}
+   i 0 < IF t owner RPT-NEW EXIT THEN
+   i RPT-HITS @ 1 + i RPT-HITS !
+   i RPT-OWNER @ owner <> IF 1 i RPT-MIXED ! THEN ;
 
 
 \ RQUOT holds, per RVISIT (from 1, as its `[` is written), the quotation
@@ -648,15 +668,9 @@ TABLE-BASE RQUOT-P   variable RQUOT-CAP
       t PAY TVK@  owner 2 >= IF RVK-QUOT ELSE 0 THEN  <> IF RES-TRUE EXIT THEN
    THEN
    t ISROW RFACTS? 0= and IF t PAY LINE-OTHER 0 > IF RES-TRUE EXIT THEN THEN
-   0 0
-   RPOS-N @ 0 ?DO
-      i 2 * cells RPOS + @ t = IF
-         swap 1 + swap
-         i 2 * 1 + cells RPOS + @ owner <> IF 1 + THEN
-      THEN
-   LOOP
-   {: hits:n others:n :}
-   hits 2 <>  others 0 <>  or ;
+   t RPT-FIND {: i:n :}
+   i 0 < IF RES-TRUE EXIT THEN
+   i RPT-HITS @ 2 <>  i RPT-MIXED @ 0 <> or  i RPT-OWNER @ owner <> or ;
 
 
 \ The name index a second pass (RNAMES 2) writes at the bottom of a row, -1 for none.
@@ -693,19 +707,26 @@ TABLE-BASE RQUOT-P   variable RQUOT-CAP
    124 EMIT1 32 EMIT1  l ROW-NAME 32 EMIT1  45 EMIT1 45 EMIT1 32 EMIT1  l ROW-NAME 32 EMIT1 ;
 
 
-\ RQD holds, per quotation id, the pass (RQD-PASS) and the greatest depth QREND
+\ RQD holds, per RQ-KEY id, the pass (RQD-PASS) and the greatest depth QREND
 \ walked it at in that pass, while REC-SIG, which keeps only RQM, renders (RQ-ONCE).
 PERSISTED-TABLE-BASE RQD-P
 variable RQD-CAP   0 RQD-CAP !          \ entries mapped at RQD-P, 0 for none
 variable RQD-PASS   0 RQD-PASS !
 variable RQ-ONCE   0 RQ-ONCE !
 
-\ Whether quotation q was walked in this pass at depth d or deeper, else records d.
+\ The oldest quotation on q's Q-ORIGIN chain past no waiting pair's instance, whose tails are its
+\ own: an own or instance copy's rows resolve to its original's variables, so it sets RQM as they do.
+: RQ-KEY ( n -- n )
+   BEGIN  dup PAY cells QXOA + @ HELD-KIND HELD-PROV <>  over Q-ORIGIN 0 <> and  WHILE
+      Q-ORIGIN
+   REPEAT ;
+
+\ Whether quotation q's RQ-KEY was walked in this pass at depth d or deeper, else records d.
 \ That walk reached every term this one would, or QDEPTH-CAP cut it and set RQM.
 : RQ-AGAIN? ( n n -- bool )
    {: q:n d:n :}
    RQ-ONCE @ 0= IF RES-FALSE EXIT THEN
-   q PAY {: id:n :}
+   q RQ-KEY PAY {: id:n :}
    RQD-P RQD-CAP id 1 + 2 ARENA-ENTRIES-ENSURE
    id 2 * cells RQD-P @ + {: e:^n :}
    e @ RQD-PASS @ =  e cell+ @ d >=  and IF RES-TRUE EXIT THEN
@@ -888,7 +909,7 @@ LOCSHOW-INSTALL
 : REND-EFFECT ( n n n n bool -- str )
    {: din:n dout:n rin:n rout:n hasr:bool :}
    TEXT-LEN @ {: base:n :}
-   1 DEST !  0 RPOS-N !  0 RRESV !  1 RFACTS !
+   1 DEST !  RPT CHAIN-CLEAR  0 RRESV !  1 RFACTS !
    1 RNAMES !  base TEXT-LEN !  din dout rin rout hasr REND-PASS
    2 RNAMES !  base TEXT-LEN !  din dout rin rout hasr REND-PASS
    0 RNAMES !  0 RFACTS !  0 DEST !  TEXT TEXT-LEN @ >str ;
@@ -1282,7 +1303,7 @@ variable DSUGE  variable DSUGA
 : INFERRED-FROM ( n n -- )
    {: din:n dout:n :}
    TEXT-LEN @ {: base:n :}  NAMES-MARK
-   0 RPOS-N !  0 RRESV !  1 RNAMES !  din dout INFERRED-PASS
+   RPT CHAIN-CLEAR  0 RRESV !  1 RNAMES !  din dout INFERRED-PASS
    NAMES-BACK  base TEXT-LEN !  2 RNAMES !  din dout INFERRED-PASS
    0 RNAMES ! ;
 : INFERRED-EFFECT ( n -- )   \ from the declared inputs to data row n

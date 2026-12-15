@@ -17,7 +17,8 @@
 \ linear in their count, and a body over a quotation type that holds another
 \ twice at each of n levels with under 6 times the work at four times the
 \ levels (16 against 64), and under 5 times where a call or run takes its
-\ last two copies (64 against 256); such a type joined with one
+\ last two copies (64 against 256); an unsigned body over 14 such levels
+\ checks with under 8 times the work of 12; such a type joined with one
 \ apart only in an integer width checks. A store of a value whose type holds
 \ one type twice at each of n levels checks 20 levels with under 4 times the
 \ work of 8, and a quotation literal over n such quotation levels checks 16 with
@@ -194,6 +195,12 @@ HB-TARGET-LINUX? 0= [if]
 \ WORK of one quiet check of TWIN-PAIR of k levels, which accepts (-1).
 : TWIN-PAIR-WORK ( n -- n )
    TWIN-PAIR  [: SRC$ CHECK-QUIET-CANDIDATE! -1 T= ;] WORK ;
+
+\ WORK of one quiet check of an unsigned body over k levels of SN-TW, which accepts (-1) and
+\ records its effect.
+: UNSIGNED-TWINS-WORK ( n -- n ) {: k:n :}
+   SRC-RESET  s" SN-UTW 0" S+  s"  SIGNATURE-NESTING:SN-TW" k S+N
+   [: SRC$ CHECK-QUIET-CANDIDATE! -1 T= ;] WORK ;
 
 \ WORK of one quiet check of a body over k levels of SN-TW whose last two copies tail
 \ takes, which accepts (-1).
@@ -479,6 +486,11 @@ defer SN-BOX ( a -- a ^a )
    \ copies of one source without making the pair; 6 fails work that grows with their square.
    16 TWINS-WORK {: few:n :}   64 TWINS-WORK {: many:n :}
    many  few 6 *  < TTRUE
+   s" an unsigned body over a quotation type twice at each level checks 14 levels within 8 times 12" T-LABEL
+   \ A walk that renders each copy of a shared quotation again grows about 14 times; copying each
+   \ occurrence, as the record build and the check do, grows about 4.
+   12 UNSIGNED-TWINS-WORK {: few:n :}   14 UNSIGNED-TWINS-WORK {: many:n :}
+   many  few 8 *  < TTRUE
    s" a call or run of a chain's last two copies checks 256 levels within 5 times 64" T-LABEL
    \ An occurs check that walks the whole type built so far at each bind grows a call's and a run's
    \ work with the levels' square, past 5 times; the rest of the work stays under 4 times.
