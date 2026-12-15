@@ -11997,8 +11997,8 @@ variable OLDR-GEN
       THEN
    loop ;
 
-\ Whether the trail above MARK binds (0, 1) or raises (2, 3, 8) a var or row below FLOOR or
-\ stamped by the latest REACH-OLD; an unlink (12-14) is rebound as tag 0, so moves no type.
+\ Whether the trail above MARK binds (0, 1) or raises (2, 3, 8) a var or row below FLOOR or stamped by the
+\ latest REACH-OLD; compressions (12, 13), turn bits (14) and unlinks (12, 14, rebound as 0) move no type.
 : TRAIL-CHANGES-OLD? ( n n -- bool ) {: floor:n mark:n :}
    TRAIL-N @ mark ?do
       i cells TRAIL + @ {: e:n :}
@@ -12008,12 +12008,14 @@ variable OLDR-GEN
       THEN
    loop RES-FALSE ;
 
+\ Binds alone: T, minted at FLOOR or later, reaches an older var or row only through one bound since MARK;
+\ a compression only shortens a chain, a place opens on its var's bind, an open copies its source's rows.
 : QUOT-TAIL-HELD? ( n n n -- bool ) {: t:n floor:n mark:n :}
    TRAIL-N @ mark ?do
       i cells TRAIL + @ {: e:n :}
       e 15 and {: tag:n :}   e 4 rshift {: id:n :}
-      tag 1 =  tag 13 = or {: row?:bool :}
-      row?  tag 0= or  tag 12 = or  id floor < and IF
+      tag 2 <  id floor < and IF
+         tag 1 = {: row?:bool :}
          row? IF id MK-ROW ELSE id MK-VAR THEN {: x:n :}
          t x row? OCC-WALK IF RES-TRUE unloop EXIT THEN
       THEN
