@@ -20,9 +20,12 @@
 \ the walk holds each end once, not each pair.
 \ In an EXISTS that CTE is read whole for each outer row, with every EXISTS in
 \ it, so a nest's work multiplies by level. Where EACH-SEED? holds, which
-\ needs an index that finds each step's rows from the seed, the distinct
-\ solutions join instead, by LATERAL, a walk that holds its own WITH and starts
-\ from their seed, a given end: a test stops at its first row.
+\ needs an index that finds each step's rows from the seed, each solution
+\ joins instead, by LATERAL, a walk that holds its own WITH and starts from its
+\ seed, a given end: a test stops at its first row. Solutions of the seed alone
+\ are made distinct, so each seed walks once; wider ones walk as they come, a
+\ repeated seed again, as a DISTINCT would read every solution before the
+\ first walk.
 \ A walk from constants or a VALUES in an EXISTS or MINUS, reading no outer
 \ variable, answers alike for each outer row. Joined, each row scans the
 \ closure to its first match; tested by `(keys) IN (SELECT keys FROM t) IS
@@ -1825,7 +1828,7 @@ STRUCTURE term-list DERIVE addr
    plan TOP-LEVEL LEVEL-NODE @ plan PLAN-ONCE @ = {: once:bool :}
    w PLUS? once or plan items var at to NODE? or w WALK-NODED ! ;
 
-\ Whether r binds var, neither the seed nor substituted: EACH-SEED? fails.
+\ Whether r binds var, neither the seed nor substituted.
 : REST-VAR? ( ^plan ^relation n n -- bool )
    {: plan r:^ var:n seed:n :}
    var seed = if false exit then
@@ -1837,15 +1840,15 @@ STRUCTURE term-list DERIVE addr
    {: plan f:n r:^ seed:n :}
    plan plan TREE f NODE-A@ [: plan r rot seed REST-VAR? ;] READS-ANY? ;
 
-\ Whether JOIN-EACH takes walk w at at: r binds its seed natively, else only
-\ substituted variables; HELD-VARIES?; an index finds its start in every source.
+\ Whether JOIN-EACH takes walk w at at: r binds its seed natively;
+\ HELD-VARIES?; an index finds its start in every source.
 : EACH-SEED? ( ^plan ^VEC:vector<item> n ^walk ^relation -- bool )
    {: plan items:^ at:n w:^ r:^ :}
    plan w WALK-SEED @ VAR {: seed:n :}
    r RELATION-BINDINGS @ {: bs:^ :}
    bs VEC:COUNT 0 ?do
-      bs i VEC:AT {: b:^ :} b BINDING-VAR @ {: var:n :}
-      var seed = if b BINDING-SHAPE @ GENERIC = else plan var SUBSTITUTED? 0= then
+      bs i VEC:AT {: b:^ :}
+      b BINDING-VAR @ seed = b BINDING-SHAPE @ GENERIC = and
       if false unloop exit then
    loop
    plan items HELD-VARIES? 0= if false exit then
@@ -1866,11 +1869,16 @@ STRUCTURE term-list DERIVE addr
    {: plan r:^ :}
    plan r RELATION-BINDINGS @ 0 VEC:AT r DISTINCT-OF ;
 
-\ A layer of r's one binding over the substitution.
-: SEED-LAYER ( ^plan ^relation -- ^layer )
+\ r's solutions as a derived table of its bindings' columns.
+: SOLUTION-TABLE ( ^plan ^relation -- ^rel )
+   {: plan r:^ :} plan NEW-SQL {: out:^ :} out s" (" +TEXT plan out r +SELECT out s" )" +TEXT out ;
+
+\ A layer of r's bindings over the substitution.
+: SOLUTION-LAYER ( ^plan ^relation -- ^layer )
    {: plan r:^ :}
-   plan AL 1 BINDINGS-IN {: bs:^ :}
-   r RELATION-BINDINGS @ 0 VEC:AT bs COPY-BINDING
+   r RELATION-BINDINGS @ {: rs:^ :}
+   plan AL rs VEC:COUNT BINDINGS-IN {: bs:^ :}
+   rs VEC:COUNT 0 ?do rs i VEC:AT bs COPY-BINDING loop
    plan AL [type] layer ALLOC:NEW {: l:^ :}
    bs l LAYER-BINDINGS ! plan PLAN-OUTER @ l LAYER-UNDER ! l ;
 
@@ -1885,12 +1893,13 @@ STRUCTURE term-list DERIVE addr
    plan SQL-AL NEW-CTES w WALK-CTES !
    \ r's FROM holds the texts after the regions around the walk end.
    plan TEXTS {: was:^ :} plan PLAN-STATEMENT @ plan PLAN-TEXTS !
-   plan r UNSUBSTITUTE
-   plan plan r SEED-TABLE r RELATION-BINDINGS @ r held true RETABLED
-   {: next:^ :}
-   plan r SEED-LAYER {: l:^ :} plan PLAN-OUTER @ {: outer :}
+   plan r UNSUBSTITUTE  r RELATION-BINDINGS @ VEC:COUNT 1 = {: alone:bool :}
+   plan alone if plan r SEED-TABLE else plan r SOLUTION-TABLE then
+   r RELATION-BINDINGS @ r held alone RETABLED {: next:^ :}
+   plan r SOLUTION-LAYER {: l:^ :}
+   plan PLAN-OUTER @ {: outer :}
    plan l NULLABLE:SOME PUSH-OUTER {: binders:n base:n :}
-   \ A FILTER of the seed alone tests each distinct seed, read as its
+   \ A FILTER of the seed alone tests each solution's seed, read as its
    \ substitution, before its walk.
    plan r plan GROUP-FILTERS +EARLY-FILTERS  plan r SETTLE-WHERE
    items at VEC:AT ITEM-GRAPH @ plan PLAN-GRAPH !

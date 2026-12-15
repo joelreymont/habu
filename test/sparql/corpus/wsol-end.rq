@@ -1,0 +1,1 @@
+SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?x OPTIONAL { ?x <urn:b> ?d } ?x <urn:a>* ?d FILTER (?d != ?x) } }
