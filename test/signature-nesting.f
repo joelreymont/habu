@@ -21,10 +21,10 @@
 \ checks with under 8 times the work of 12; such a type joined with one
 \ apart only in an integer width checks. A store of a value whose type holds
 \ one type twice at each of n levels checks 20 levels with under 4 times the
-\ work of 8, and a quotation literal over n such quotation levels checks 16 with
-\ under 4 times the work of 8. The supplied-root check of a declaration whose type
-\ holds one 64 levels deep at 256 places adds under a tenth of the check. A
-\ rejection ends the load, so
+\ work of 8 and 320 with under 5 times that of 80, and a quotation literal
+\ over n such quotation levels checks 16 with under 4 times the work of 8. The
+\ supplied-root check of a declaration whose type holds one 64 levels deep at
+\ 256 places adds under a tenth of the check. A rejection ends the load, so
 \ each rejected text runs in a child; the deepest are stored rows (`defer`). A
 \ packet is read in this process. An effect split by line breaks and tabs
 \ loads, and an unknown type
@@ -214,11 +214,18 @@ HB-TARGET-LINUX? 0= [if]
    64 tail CHAIN-WORK {: few:n :}   256 tail CHAIN-WORK {: many:n :}
    many  few 5 *  < ;
 
-\ WORK of one quiet check of a store over k levels of SN-SP2, which accepts (-1).
-: SPREAD-WORK ( n -- n ) {: k:n :}
-   SRC-RESET  s" SN-SPREAD ( -- ) 0" S+  s"  SIGNATURE-NESTING:SN-SP2" k S+N
-   s"  SIGNATURE-NESTING:SN-BOX !" S+
-   [: SRC$ CHECK-QUIET-CANDIDATE! -1 T= ;] WORK ;
+\ SPREAD-WORK's levels and its runs so far.
+variable SPREAD-K   variable SPREAD-RUNS
+\ One quiet check of a store over SPREAD-K levels of SN-SP2, which accepts (-1). The first run's
+\ levels hold 0 and later ones SN-U8, so the measured run meets types the first did not.
+: SPREAD-RUN ( -- )
+   SRC-RESET  s" SN-SPREAD ( -- )" S+
+   SPREAD-RUNS @ 0= IF s"  0" ELSE s"  SIGNATURE-NESTING:SN-U8" THEN S+
+   s"  SIGNATURE-NESTING:SN-SP2" SPREAD-K @ S+N  s"  SIGNATURE-NESTING:SN-BOX !" S+
+   1 SPREAD-RUNS +!
+   SRC$ CHECK-QUIET-CANDIDATE! -1 T= ;
+\ WORK of SPREAD-RUN over k levels.
+: SPREAD-WORK ( n -- n ) SPREAD-K !  0 SPREAD-RUNS !  [: SPREAD-RUN ;] WORK ;
 
 \ WORK of one quiet check of a quotation literal over k levels of SN-TW, which accepts (-1).
 : HELD-WORK ( n -- n ) {: k:n :}
@@ -387,10 +394,11 @@ public
 : SN-LC ( -- [ cell -- ] ) [: drop ;] ;
 : SN-N8 ( -- [ [ -- u8 ] -- ] ) [: drop ;] ;
 : SN-NC ( -- [ [ -- cell ] -- ] ) [: drop ;] ;
-\ SPREAD-WORK's levels: a record of two pointers to one type.
+\ SPREAD-WORK's levels, a record of two pointers to one type, and a base type.
 STRUCTURE sn-sp<a,b> FIELD spa ^a FIELD spb ^b ;STRUCTURE
 defer SN-SP2 ( a -- ^sn-sp<a,a> )
 defer SN-BOX ( a -- a ^a )
+defer SN-U8 ( -- u8 )
 \ ROOT-WORK's levels: a pair of one type, and a quotation over a type 64 levels deep.
 NEWTYPE sn-rp<a,b>
 defer SN-RP2 ( a -- sn-rp<a,a> )
@@ -530,6 +538,11 @@ defer SN-RL64 ( -- [
    \ A walk of the stored type that passes a shared part again doubles its work at each level.
    8 SPREAD-WORK {: few:n :}   20 SPREAD-WORK {: many:n :}
    many  few 4 *  < TTRUE
+   s" a store over a type holding one type twice at each level checks 320 levels within 5 times 80" T-LABEL
+   \ A scope, spread or stored walk of the whole term at each level grows with the levels' square;
+   \ answers kept on the type's structure key grow about 4 times.
+   80 SPREAD-WORK {: few:n :}   320 SPREAD-WORK {: many:n :}
+   many  few 5 *  < TTRUE
    s" a quotation literal over a quotation type twice at each level checks 16 levels within 4 times 8" T-LABEL
    \ A walk of the literal's type that opens each copy it passes doubles its work at each level.
    8 HELD-WORK {: few:n :}   16 HELD-WORK {: many:n :}

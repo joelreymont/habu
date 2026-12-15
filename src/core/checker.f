@@ -1404,13 +1404,18 @@ MEM-MARK RAW-CELL or constant KIND-MARKS
 1024 constant MAXPTR-INIT
 SCRATCH{
 variable PTRN   TABLE-BASE PTRA-P   variable PTR-CAP
+\ By a pointer's, stale cell's or param's tag, two cells per term of that tag: the stamp its type
+\ key holds at, then the key.
+TAG-MASK 1 + TABLE-BASES KEY-BASES
 }SCRATCH
 : PTRA ( -- ^n ) PTRA-P @ ;
+: KEY-BASE ( n -- ^^n ) cells KEY-BASES + ;
 
 : PTR-ENSURE ( n -- ) {: need:n :}
    need PTR-CAP @ <= IF exit THEN
    need PTR-CAP @ 2 * max MAXPTR-INIT max {: nc:n :}
    PTRA-P @ PTR-CAP @ cells nc cells ARENA-BYTES-GROW PTRA-P !
+   T-PTR KEY-BASE @ PTR-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW  T-PTR KEY-BASE !
    nc PTR-CAP ! ;
 
 : MK-PTR ( n -- n )
@@ -1443,6 +1448,7 @@ variable STLN   TABLE-BASE STLA-P   TABLE-BASE STLC-P   variable STL-CAP
    need STL-CAP @ 2 * max MAXSTALE-INIT max {: nc:n :}
    STLA-P @ STL-CAP @ cells nc cells ARENA-BYTES-GROW STLA-P !
    STLC-P @ STL-CAP @ cells nc cells ARENA-BYTES-GROW STLC-P !
+   T-STALE KEY-BASE @ STL-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW  T-STALE KEY-BASE !
    nc STL-CAP ! ;
 
 : STALE>INNER ( n -- n ) PAY cells STLA + @ ;
@@ -2429,6 +2435,7 @@ variable PARAM-CAP     variable PARAM-SCR-CAP-V
    T-PARAM TWALK-BASE @ PARAM-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW
    T-PARAM TWALK-BASE !
    PARAMNW-P @ PARAM-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW PARAMNW-P !
+   T-PARAM KEY-BASE @ PARAM-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW  T-PARAM KEY-BASE !
    PARAMOG-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMOG-P !
    PARAMFV-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMFV-P !
    PARAMUG-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMUG-P !
@@ -4679,6 +4686,158 @@ TABLE-BASE INFLOW-MARK-P   variable INFLOW-MARK-CAP   variable INFLOW-MARK   \ t
    loop
    i0 INFLOWS-END ;
 
+\ A chained table's entry: its hash, its link (an entry plus one, 0 ends a chain) and the head
+\ of the bucket of its own index.
+0 constant CHAIN-HASH
+1 constant CHAIN-NEXT
+2 constant CHAIN-HEAD
+\ Entry i of a table w cells wide.
+: CHAIN-AT ( n ^^n n -- ^n ) rot * cells swap @ + ;
+\ A bucket is the mixed hash's top bits: an FNV fold's low bits are mostly its terms' tags.
+: CHAIN-BKT ( n ^^n ^n n -- ^n ) {: h:n pv:^ capv:^ w:n :}
+   h HIDX-MIX *  capv @ leading-zeros 1 + rshift  pv w CHAIN-AT  CHAIN-HEAD cells + ;
+\ The first link of h's chain, read only while the table holds an entry. A probe
+\ compares an entry's hash before its key.
+: CHAIN-FIRST ( n ^^n ^n ^n n -- n ) nip CHAIN-BKT @ ;
+: CHAIN-LINK ( n ^^n ^n n -- ) {: i:n pv:^ capv:^ w:n :}
+   i pv w CHAIN-AT {: e:^ :}
+   e @ pv capv w CHAIN-BKT {: b:^ :}
+   b @  e CHAIN-NEXT cells + !
+   i 1 + b ! ;
+: CHAIN-REHASH ( ^^n ^n ^n n -- ) {: pv:^ capv:^ nv:^ w:n :}
+   capv @ 0 ?do 0  i pv w CHAIN-AT CHAIN-HEAD cells + ! loop
+   nv @ 0 ?do i pv capv w CHAIN-LINK loop ;
+\ Appends an entry with hash h, linked; its other cells are the caller's to fill.
+: CHAIN-ADD ( n ^^n ^n ^n n -- n ) {: h:n pv:^ capv:^ nv:^ w:n :}
+   nv @ {: i:n :}
+   capv @ {: cap:n :}
+   pv capv i 1 + w ARENA-ENTRIES-ENSURE
+   h  i pv w CHAIN-AT !
+   i 1 + nv !
+   capv @ cap = IF i pv capv w CHAIN-LINK ELSE pv capv nv w CHAIN-REHASH THEN
+   i ;
+: CHAIN-CLEAR ( ^^n ^n ^n n -- ) {: pv:^ capv:^ nv:^ w:n :}
+   nv @ 0 ?do 0  i pv w CHAIN-AT @ pv capv w CHAIN-BKT ! loop
+   0 nv ! ;
+\ Drops entries newest first down to n: each is the head of its bucket.
+: CHAIN-CUT ( n ^^n ^n ^n n -- ) {: n:n pv:^ capv:^ nv:^ w:n :}
+   nv @ BEGIN dup n > WHILE
+      1 -  dup pv w CHAIN-AT  dup CHAIN-NEXT cells + @  swap @ pv capv w CHAIN-BKT !
+   REPEAT nv ! ;
+: REGION-ATOM? ( n -- bool ) {: t:n :}
+   t TAG T-ATOM <> IF RES-FALSE EXIT THEN
+   t ATOM>K 0 <= IF RES-FALSE EXIT THEN
+   t ATOM>U 7 < IF RES-FALSE EXIT THEN
+   t ATOM>A 7 >str s" region-" STR:= ;
+\ A key numbers a closed type's structure, interned from its kind cell (a con's own, else its tag), a family's
+\ id and count and its children's keys; it names no term or binding, so an undo leaves it standing.
+SCRATCH{
+TABLE-BASE TYPE-KEYS-P   variable TYPE-KEYS-CAP   variable TYPE-KEYS-N
+variable KEY-EPOCH
+TABLE-BASE KEY-CELLS-P   variable KEY-CELLS-CAP   variable KEY-CELLS-N
+}SCRATCH
+\ An entry's cells past the chain's: its key cells' start and count in KEY-CELLS, STORED-WALK's
+\ code, -1 until its first walk, and its facts.
+7 constant TYPE-KEYS-WIDTH
+: TYPE-KEYS ( -- ^^n ^n ^n n )
+   TYPE-KEYS-P TYPE-KEYS-CAP TYPE-KEYS-N TYPE-KEYS-WIDTH ;
+: TYPE-KEYS-CELL ( n n -- ^n )
+   swap TYPE-KEYS-P TYPE-KEYS-WIDTH CHAIN-AT swap cells + ;
+: TYPE-KEYS-AT ( n -- ^n ) 3 TYPE-KEYS-CELL ;
+: TYPE-KEYS-LEN ( n -- ^n ) 4 TYPE-KEYS-CELL ;
+: TYPE-KEYS-CODE ( n -- ^n ) 5 TYPE-KEYS-CELL ;
+: TYPE-KEYS-FACTS ( n -- ^n ) 6 TYPE-KEYS-CELL ;
+\ Key k is entry k - 1.
+: KEY-CODE ( n -- ^n ) 1 - TYPE-KEYS-CODE ;
+: KEY-FACTS ( n -- ^n ) 1 - TYPE-KEYS-FACTS ;
+\ Fact bit 0, SCOPED: the type holds a view, so NO-SCOPE?* answers false on it unless held.
+: KEY-SCOPED? ( n -- bool ) KEY-FACTS @ 1 and 0<> ;
+: KEY-SCOPED! ( n -- ) KEY-FACTS dup @ 1 or swap ! ;
+\ Bits 1 and 2: a whole CAST-MAY-LINEAR? answered false through the key, unsplit and split. Bit 3: STORED-WALK's
+\ CAST-INTRO* did, at either sign: only a region atom's hit reads CAST-ARG, and a keyed node reaches none.
+: KEY-CLEAR? ( n n -- bool ) {: k:n bit:n :}
+   k KEY-FACTS @  1 bit lshift and 0 <> ;
+: KEY-CLEAR! ( n n -- ) {: k:n bit:n :}
+   k KEY-FACTS {: f:^ :}
+   f @  1 bit lshift or  f ! ;
+: KEY-CELL ( n -- ^n ) cells KEY-CELLS-P @ + ;
+\ Writes cell i of the key being built, which starts at KEY-CELLS-N.
+: KEY-CELL! ( n n -- ) {: c:n i:n :}
+   KEY-CELLS-P KEY-CELLS-CAP KEY-CELLS-N @ i + 1 + 1 ARENA-ENTRIES-ENSURE
+   c KEY-CELLS-N @ i + KEY-CELL ! ;
+\ Whether entry e holds the len cells being built.
+: KEY-SAME? ( n n -- bool ) {: e:n len:n :}
+   e TYPE-KEYS-LEN @ len <> IF RES-FALSE EXIT THEN
+   e TYPE-KEYS-AT @ {: at:n :}
+   len 0 ?do
+      i at + KEY-CELL @  i KEY-CELLS-N @ + KEY-CELL @  <> IF unloop RES-FALSE EXIT THEN
+   loop RES-TRUE ;
+\ The key of the len cells being built, in a new entry when none holds them.
+: KEY-INTERN ( n -- n ) {: len:n :}
+   FNV:BASIS  len 0 ?do KEY-CELLS-N @ i + KEY-CELL @ FNV:STEP loop {: h:n :}
+   TYPE-KEYS-N @ 0 <> IF
+      h TYPE-KEYS CHAIN-FIRST
+      BEGIN dup 0 <> WHILE
+         1 -
+         dup CHAIN-HASH TYPE-KEYS-CELL @ h = IF
+            dup len KEY-SAME? IF 1 + EXIT THEN
+         THEN
+         CHAIN-NEXT TYPE-KEYS-CELL @
+      REPEAT drop
+   THEN
+   h TYPE-KEYS CHAIN-ADD {: e:n :}
+   KEY-CELLS-N @ e TYPE-KEYS-AT !  len e TYPE-KEYS-LEN !
+   -1 e TYPE-KEYS-CODE !  0 e TYPE-KEYS-FACTS !
+   len KEY-CELLS-N +!
+   e 1 + ;
+\ Clears TYPE-KEYS when TFM-EPOCH moved.
+: KEYS-STAND ( -- )
+   KEY-EPOCH @ TFM-EPOCH @ = IF EXIT THEN
+   TYPE-KEYS CHAIN-CLEAR  0 KEY-CELLS-N !  TFM-EPOCH @ KEY-EPOCH ! ;
+\ A term's kept key holds while this stands: only an unbind, an undo or a reused term id changes
+\ what a keyed term reads, and each moves LINK-GEN. TFM-EPOCH starts at 1, so a zeroed cell never holds.
+: KEY-STAMP ( -- n ) LINK-GEN @  TFM-EPOCH @ 32 lshift or ;
+\ The key cells of a pointer, stale cell or param term.
+: KEY-PAIR ( n -- ^n ) dup TAG KEY-BASE @  swap PAY 2 * cells + ;
+\ Whether a resolved term's tag keeps a key: only a pointer, stale cell or param does.
+1 T-PTR lshift  1 T-STALE lshift or  1 T-PARAM lshift or constant KEYED-TAGS
+: KEYED-TAG? ( n -- bool ) 1 swap TAG lshift KEYED-TAGS and 0<> ;
+\ Resolved term t's kept key, t of a KEYED-TAG? tag; 0 for none or once LINK-GEN or TFM-EPOCH
+\ moved since it was kept. It takes no branch, so T0 copies it into each caller.
+: TYPE-KEY@ ( n -- n ) KEY-PAIR  dup @ KEY-STAMP = bool>n  swap cell+ @ and ;
+\ A family's argument keys wait on PARAM-SCR above base while its later ones intern.
+: TYPE-KEY* ( n -- n ) {: t0:n :}
+   t0 E-RES {: t:n :}
+   t TAG T-CON = IF t 0 KEY-CELL!  1 KEY-INTERN EXIT THEN
+   t KEYED-TAG? 0= IF 0 EXIT THEN
+   t TYPE-KEY@ dup 0 <> IF EXIT THEN drop
+   PARAM-SCR-N @ {: base:n :}
+   t TAG T-PARAM = IF
+      0 BEGIN dup t PARAM>ARGC < WHILE               \ data-stack index (RECURSE-safe)
+         t over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         dup 0= IF nip base PARAM-SCR-N ! EXIT THEN
+         PARAM-SCR+  1 +
+      REPEAT drop
+      T-PARAM 0 KEY-CELL!  t PARAM>FAM 1 KEY-CELL!  t PARAM>ARGC 2 KEY-CELL!
+      t READ-VIEW?  t MUT-VIEW? or
+      t PARAM>ARGC 0 ?do
+         base i + cells PARAM-SCR + @  dup i 3 + KEY-CELL!  KEY-SCOPED? or
+      loop
+      base PARAM-SCR-N !
+      t PARAM>ARGC 3 + KEY-INTERN
+   ELSE
+      t TAG T-PTR = IF t PTR>INNER ELSE t STALE>INNER THEN
+      TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      dup 0= IF EXIT THEN
+      dup KEY-SCOPED? swap
+      t TAG 0 KEY-CELL!  1 KEY-CELL!  2 KEY-INTERN
+   THEN
+   swap IF dup KEY-SCOPED! THEN
+   t KEY-PAIR {: c:^ :}
+   KEY-STAMP c !  dup c cell+ ! ;
+\ Term t's key, 0 for an open type; the probe keeps each nonzero key it finds in its term's cells.
+: TYPE-KEY ( n -- n ) KEYS-STAND TYPE-KEY* ;
+
 SCRATCH{
 variable QUOT-HIT        \ true when the last NO-SCOPE? walk failed at a quotation's block part
 variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable to
@@ -4688,16 +4847,17 @@ variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable t
 \ Held (NS-HELD) limits only quotations: each keeps its block, its rows unwalked.
 \ A false answer ends the walk, so a param or quotation term passed answers
 \ true again at once in the same walk.
-: NO-SCOPE?* ( n -- bool ) {: t:n :}
+: NO-SCOPE?* ( n -- bool ) {: x:n :}   \ x resolved (E-RES)
    SCOPE-STATE @ NS-HELD = {: held:bool :}
-   t R-RES dup TAG S-PUSH = IF
-      BEGIN dup TAG S-PUSH = WHILE
-         dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
+   \ A keyed type holds no variable, row or quotation, so its walk raises nothing: SCOPED answers.
+   x KEYED-TAG? IF x TYPE-KEY@ dup 0 <> IF KEY-SCOPED? 0= held or EXIT THEN drop THEN
+   x TAG S-PUSH = IF
+      x BEGIN dup TAG S-PUSH = WHILE
+         dup P>TYPE E-RES TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
          P>REST R-RES
       REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
-   dup ISROW IF PAY NSCOPE-RAISE RES-TRUE EXIT THEN drop
-   t E-RES {: x:n :}
+   x ISROW IF x PAY NSCOPE-RAISE RES-TRUE EXIT THEN
    x ISVAR IF
       x PAY TVK@ TVK-SCOPE = IF held EXIT THEN
       \ A region names where an allocation lives, so memory may hold it.
@@ -4707,29 +4867,31 @@ variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable t
    held 0=  x READ-VIEW? x MUT-VIEW? or  and IF RES-FALSE EXIT THEN
    x TAG T-BVAR = x TAG T-SCOPE = or IF held EXIT THEN
    x TAG T-FORALL = IF held EXIT THEN
-   x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-STALE = IF x STALE>INNER E-RES TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PTR = IF x PTR>INNER E-RES TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
       x SCOPE-STATE @ TWALK-PASSED? IF RES-TRUE EXIT THEN
       x NS-KEPT INFLOW-RAISE 0 <> IF -1 QUOT-HIT ! RES-FALSE EXIT THEN
       held 0= IF
-         x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
-         x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
-         x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
-         x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
+         x Q>DIN E-RES TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
+         x Q>DOUT E-RES TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
+         x Q>RIN E-RES TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
+         x Q>ROUT E-RES TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
       THEN
       x SCOPE-STATE @ TWALK-PASS RES-TRUE EXIT
    THEN
    x TAG T-PARAM = IF
       x SCOPE-STATE @ TWALK-PASSED? IF RES-TRUE EXIT THEN
       0 BEGIN dup x PARAM>ARGC < WHILE
-         x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
+         x over PARAM>ARG E-RES TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
          1 +
       REPEAT drop
       x SCOPE-STATE @ TWALK-PASS
    THEN
    RES-TRUE ;
-: NO-SCOPE? ( n n -- bool ) SCOPE-STATE !  TWALK-RESET 0 QUOT-HIT ! NO-SCOPE?* ;
+\ Reads only keys already kept, never probing: a probe at every unified pointer pair costs more
+\ than it saves.
+: NO-SCOPE? ( n n -- bool ) SCOPE-STATE !  TWALK-RESET  0 QUOT-HIT !  E-RES NO-SCOPE?* ;
 : STORE-HIT ( -- n ) QUOT-HIT @ IF 3 ELSE 1 THEN ;
 : NO-SCOPE-PTR? ( n -- bool )
    dup TAG dup T-VAR =  swap T-PLACE = or IF T-RES THEN
@@ -6002,47 +6164,6 @@ TABLE-BASE OPEN-SCR-P   variable OPEN-SCR-CAP   variable OPEN-SCR-N
 \ its callers.
 : MINT-HIT? ( n -- bool ) {: t:n :}
    t TAG T-PTR =  t TAG T-QUOT =  or ;
-\ A chained hash table, named by its base, cap and count cells and its entry
-\ width. Entry i's cell 0 holds its key's hash, cell 1 its link and cell 2 the
-\ head of bucket i; a link is an entry plus one, 0 ends a chain. CHAIN-ADD adds
-\ one entry at a time, so the cap doubles from 64. A bucket is the mixed hash's
-\ top log2(cap) bits: an FNV fold's low bits come from its terms' low bits
-\ alone, which are mostly tag.
-0 constant CHAIN-HASH
-1 constant CHAIN-NEXT
-2 constant CHAIN-HEAD
-\ Entry i of a table w cells wide.
-: CHAIN-AT ( n ^^n n -- ^n ) rot * cells swap @ + ;
-: CHAIN-BKT ( n ^^n ^n n -- ^n ) {: h:n pv:^ capv:^ w:n :}
-   h HIDX-MIX *  capv @ leading-zeros 1 + rshift  pv w CHAIN-AT  CHAIN-HEAD cells + ;
-\ The first link of h's chain, read only while the table holds an entry. A probe
-\ compares an entry's hash before its key.
-: CHAIN-FIRST ( n ^^n ^n ^n n -- n ) nip CHAIN-BKT @ ;
-: CHAIN-LINK ( n ^^n ^n n -- ) {: i:n pv:^ capv:^ w:n :}
-   i pv w CHAIN-AT {: e:^ :}
-   e @ pv capv w CHAIN-BKT {: b:^ :}
-   b @  e CHAIN-NEXT cells + !
-   i 1 + b ! ;
-: CHAIN-REHASH ( ^^n ^n ^n n -- ) {: pv:^ capv:^ nv:^ w:n :}
-   capv @ 0 ?do 0  i pv w CHAIN-AT CHAIN-HEAD cells + ! loop
-   nv @ 0 ?do i pv capv w CHAIN-LINK loop ;
-\ Appends an entry with hash h, linked; its other cells are the caller's to fill.
-: CHAIN-ADD ( n ^^n ^n ^n n -- n ) {: h:n pv:^ capv:^ nv:^ w:n :}
-   nv @ {: i:n :}
-   capv @ {: cap:n :}
-   pv capv i 1 + w ARENA-ENTRIES-ENSURE
-   h  i pv w CHAIN-AT !
-   i 1 + nv !
-   capv @ cap = IF i pv capv w CHAIN-LINK ELSE pv capv nv w CHAIN-REHASH THEN
-   i ;
-: CHAIN-CLEAR ( ^^n ^n ^n n -- ) {: pv:^ capv:^ nv:^ w:n :}
-   nv @ 0 ?do 0  i pv w CHAIN-AT @ pv capv w CHAIN-BKT ! loop
-   0 nv ! ;
-\ Drops entries newest first down to n: each is the head of its bucket.
-: CHAIN-CUT ( n ^^n ^n ^n n -- ) {: n:n pv:^ capv:^ nv:^ w:n :}
-   nv @ BEGIN dup n > WHILE
-      1 -  dup pv w CHAIN-AT  dup CHAIN-NEXT cells + @  swap @ pv capv w CHAIN-BKT !
-   REPEAT nv ! ;
 \ Both cast-walk sets, each entry marked with its own.
 SCRATCH{
 TABLE-BASE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
@@ -6057,7 +6178,27 @@ TABLE-BASE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
 \ The instance set matches an instance, the family set any of its family.
 0 constant CAST-INSTANCES
 1 constant CAST-FAMILIES
-: CAST-WALK-RESET ( -- ) TWALK-RESET  CAST-SEEN CHAIN-CLEAR ;
+\ The (key, bit) pairs of the keyed nodes a cast walk entered with the bit clear. A node a whole
+\ walk entered reaches no hit when the walk answers false, so CAST-CLEARED! then sets each bit.
+SCRATCH{
+TABLE-BASE CAST-KEYED-P   variable CAST-KEYED-CAP   variable CAST-KEYED-N
+}SCRATCH
+: CAST-KEYED-AT ( n -- ^n ) 2 * cells CAST-KEYED-P @ + ;
+: CAST-KEYED+ ( n n -- ) {: k:n bit:n :}
+   CAST-KEYED-P CAST-KEYED-CAP CAST-KEYED-N @ 1 + 2 ARENA-ENTRIES-ENSURE
+   CAST-KEYED-N @ CAST-KEYED-AT {: e:^ :}
+   k e !  bit e cell+ !  1 CAST-KEYED-N +! ;
+: CAST-CLEARED! ( -- )
+   CAST-KEYED-N @ 0 ?do  i CAST-KEYED-AT dup @ swap cell+ @ KEY-CLEAR!  loop ;
+\ Whether resolved t's key has bit set; logs the key with bit otherwise.
+: CAST-KEY-CLEAR? ( n n -- bool ) {: t:n bit:n :}
+   t KEYED-TAG? 0= IF RES-FALSE EXIT THEN
+   t TYPE-KEY@ {: k:n :}
+   k 0= IF RES-FALSE EXIT THEN
+   k bit KEY-CLEAR? IF RES-TRUE EXIT THEN
+   k bit CAST-KEYED+  RES-FALSE ;
+\ A cast walk opens nothing (it reads quotations' stored rows), so no walk nests inside it.
+: CAST-WALK-RESET ( -- ) TWALK-RESET  CAST-SEEN CHAIN-CLEAR  0 CAST-KEYED-N ! ;
 \ Hashes what CAST-SAME-INSTANCE? and the sign compare.
 : CAST-INST-HASH ( n n -- n ) {: t:n sign:n :}
    FNV:BASIS sign FNV:STEP  t PARAM>FAM FNV:STEP
@@ -6146,36 +6287,37 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
    t i MEMBERS-TERM !  row i MEMBERS-ROW !  stamp i MEMBERS-STAMP ! ;
 \ Most cuts find the table at its mark already.
 : MEMBERS-CUT ( n -- ) dup MEMBERS-N @ < IF MEMBERS CHAIN-CUT EXIT THEN drop ;
-\ A destination position introduces unless negative; consumed rows flip the sign
-\ and a pointee counts at both. Cell-family arguments and row bases yield none.
-\ A layout argument is walked with CAST-ARG set.
-: CAST-INTRO* ( n n [ n n -- bool ] -- bool ) {: t0:n sign:n hit :}
+\ A destination position introduces unless negative; consumed rows flip the sign, a pointee counts at
+\ both and a layout argument sets CAST-ARG. Cell-family arguments and row bases yield none.
+: CAST-INTRO* ( n n [ n n -- bool ] bool -- bool )
+   {: t0:n sign:n hit stored:bool :}   \ stored: STORED-WALK's walk, which reads and logs bit 3
    t0 E-RES {: t:n :}
    t0 ROW-NODE? IF
       t TAG S-PUSH = IF
          t BEGIN dup TAG S-PUSH = WHILE
-            dup P>TYPE sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
+            dup P>TYPE sign hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
             P>REST R-RES
          REPEAT
          dup ISROW IF drop RES-FALSE EXIT THEN
-         sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+         sign hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
       THEN
       t ISROW IF RES-FALSE EXIT THEN
    THEN
+   stored IF  t 3 CAST-KEY-CLEAR? IF RES-FALSE EXIT THEN  THEN
    sign CAST-ARG invert and CAST-NEG <> IF t sign hit execute IF RES-TRUE EXIT THEN THEN
-   t TAG T-PTR = IF t PTR>INNER CAST-BOTH sign CAST-ARG and or hit TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   t TAG T-STALE = IF t STALE>INNER sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   t TAG T-PTR = IF t PTR>INNER CAST-BOTH sign CAST-ARG and or hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   t TAG T-STALE = IF t STALE>INNER sign hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    t TAG T-QUOT = IF
-      t QS>DIN sign CAST-FLIP hit TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      t QS>RIN sign CAST-FLIP hit TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      t QS>DOUT sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      t QS>ROUT sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      t QS>DIN sign CAST-FLIP hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      t QS>RIN sign CAST-FLIP hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      t QS>DOUT sign hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      t QS>ROUT sign hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    t LAYOUT-PARAM? 0= IF RES-FALSE EXIT THEN
    t sign CAST-INSTANCES CAST-SEEN? IF RES-FALSE EXIT THEN
    t sign CAST-INSTANCES CAST-SEEN+
    0 BEGIN dup t PARAM>ARGC < WHILE               \ data-stack index (RECURSE-safe)
-      t over PARAM>ARG sign CAST-ARG or hit TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
+      t over PARAM>ARG sign CAST-ARG or hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
       1 +
    REPEAT drop
    t sign CAST-FAMILIES CAST-SEEN? IF
@@ -6183,7 +6325,7 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
          t PARAM>FAM over TFAM-SLOT-REACH-XT  over t swap PARAM>ARG   \ ( i reach arg )
          CAST-SIGNS 0 ?do
             over 1 i lshift and 0 <> IF
-               dup sign i CAST-COMPOSE hit TWALK-DEEPER RECURSE TWALK-SHALLOWER
+               dup sign i CAST-COMPOSE hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER
                IF drop drop drop unloop RES-TRUE EXIT THEN
             THEN
          loop drop drop
@@ -6191,8 +6333,8 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
       REPEAT drop RES-FALSE EXIT
    THEN
    t sign CAST-FAMILIES CAST-SEEN+
-   t TFAM-MEMBERS-XT sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER ;
-: CAST-INTRO? ( n n [ n n -- bool ] -- bool ) CAST-WALK-RESET CAST-INTRO* ;
+   t TFAM-MEMBERS-XT sign hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER ;
+: CAST-INTRO? ( n n [ n n -- bool ] -- bool ) RES-FALSE  CAST-WALK-RESET CAST-INTRO* ;
 : CAST-INTRODUCES? ( n [ n n -- bool ] -- bool ) {: t:n hit :} t CAST-POS hit CAST-INTRO? ;
 \ Two rows are the same stack only if they share this tail.
 : ROW-TAIL ( n -- n )
@@ -6213,6 +6355,7 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
       t PAY TVK@ dup TVK-SCOPE = swap TVK-REGION = or 0= EXIT
    THEN
    t TAG T-CON = IF t PAY CT-LINEAR? EXIT THEN
+   t  split IF 2 ELSE 1 THEN  CAST-KEY-CLEAR? IF RES-FALSE EXIT THEN
    t TAG T-PTR = IF t PTR>INNER split TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    t TAG T-STALE = IF t STALE>INNER split TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    t TAG T-QUOT = IF
@@ -6240,7 +6383,8 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
       t TFAM-MEMBERS-XT split TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    RES-FALSE ;
-: CAST-MAY-LINEAR? ( n bool -- bool ) CAST-WALK-RESET CAST-MAY-LINEAR* ;
+: CAST-MAY-LINEAR? ( n bool -- bool )
+   CAST-WALK-RESET CAST-MAY-LINEAR*  dup 0= IF CAST-CLEARED! THEN ;
 \ Whether term t holds a row variable the signature names; a quotation's
 \ unnamed tail is closed.
 : CAST-HOLDS-ROW? ( n -- bool ) {: t0:n :}
@@ -6303,11 +6447,6 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
    THEN
    a CAST-HOLDS-ROW? 0= ;
 
-: REGION-ATOM? ( n -- bool ) {: t:n :}
-   t TAG T-ATOM <> IF RES-FALSE EXIT THEN
-   t ATOM>K 0 <= IF RES-FALSE EXIT THEN
-   t ATOM>U 7 < IF RES-FALSE EXIT THEN
-   t ATOM>A 7 >str s" region-" STR:= ;
 \ A CAST-INTRO? hit for an atom handed out; a region atom in a layout family's
 \ argument is none, as memory may hold a region's name.
 : ATOM-OUT? ( n n -- bool ) {: t:n sign:n :}
@@ -6319,90 +6458,17 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
 \ value, 5 when it hands out an atom or a width (SCOPE-HIT's codes).
 : STORED-WALK ( n -- n ) {: t:n :}
    t RES-TRUE CAST-MAY-LINEAR? IF 4 EXIT THEN
+   CAST-WALK-RESET
    t CAST-BOTH [: 2dup ATOM-OUT? IF 2drop RES-TRUE ELSE drop WIDTH-HIT? THEN ;]
-   CAST-INTRO? IF 5 EXIT THEN
-   0 ;
-\ STORED-WALK's code per closed type while TFM-EPOCH is STORED-HITS-EPOCH: it reads
-\ only structure, con classes and family facts, so a key holds no term id or binding.
-SCRATCH{
-TABLE-BASE STORED-HITS-P   variable STORED-HITS-CAP   variable STORED-HITS-N
-variable STORED-HITS-EPOCH
-TABLE-BASE STORED-KEYS-P   variable STORED-KEYS-CAP   variable STORED-KEYS-N
-variable STORED-KEY-END   \ the key being built runs from STORED-KEYS-N to here
-}SCRATCH
-6 constant STORED-HITS-WIDTH
-: STORED-HITS ( -- ^^n ^n ^n n )
-   STORED-HITS-P STORED-HITS-CAP STORED-HITS-N STORED-HITS-WIDTH ;
-: STORED-HITS-CELL ( n n -- ^n )
-   swap STORED-HITS-P STORED-HITS-WIDTH CHAIN-AT swap cells + ;
-: STORED-HITS-KEY ( n -- ^n ) 3 STORED-HITS-CELL ;
-: STORED-HITS-LEN ( n -- ^n ) 4 STORED-HITS-CELL ;
-: STORED-HITS-CODE ( n -- ^n ) 5 STORED-HITS-CELL ;
-: STORED-HITS-CLEAR ( -- )
-   STORED-HITS CHAIN-CLEAR  0 STORED-KEYS-N !  0 STORED-KEY-END ! ;
-: STORED-KEY-CELL ( n -- ^n ) cells STORED-KEYS-P @ + ;
-: STORED-KEY-PUSH ( n -- )
-   STORED-KEYS-P STORED-KEYS-CAP STORED-KEY-END @ 1 + 1 ARENA-ENTRIES-ENSURE
-   STORED-KEY-END @ STORED-KEY-CELL !
-   STORED-KEY-END @ 1 + STORED-KEY-END ! ;
-\ Each node opens with a cell naming its kind (a con's own cell, else its tag), so
-\ equal keys are equal types; a family met again is its first key's offset; false at a node
-\ it leaves out: an atom, a quotation, a row or a variable.
-: STORED-KEY+ ( n -- bool ) {: t0:n :}
-   t0 E-RES {: t:n :}
-   t TAG T-CON = IF t STORED-KEY-PUSH RES-TRUE EXIT THEN
-   t TAG T-PTR = IF
-      T-PTR STORED-KEY-PUSH
-      t PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
-   THEN
-   t TAG T-STALE = IF
-      T-STALE STORED-KEY-PUSH
-      t STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
-   THEN
-   t TAG T-PARAM <> IF RES-FALSE EXIT THEN
-   t TWALK-CTX {: seen:n :}
-   seen 0 >= IF seen TAG-SHIFT lshift T-BVAR or STORED-KEY-PUSH RES-TRUE EXIT THEN
-   STORED-KEY-END @ STORED-KEYS-N @ - {: at:n :}
-   T-PARAM STORED-KEY-PUSH  t PARAM>FAM STORED-KEY-PUSH  t PARAM>ARGC STORED-KEY-PUSH
-   0 BEGIN dup t PARAM>ARGC < WHILE               \ data-stack index (RECURSE-safe)
-      t over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
-      1 +
-   REPEAT drop  t at TWALK-PASS  RES-TRUE ;
-\ Whether entry e holds the key being built.
-: STORED-KEY= ( n -- bool ) {: e:n :}
-   STORED-KEY-END @ STORED-KEYS-N @ - {: len:n :}
-   e STORED-HITS-LEN @ len <> IF RES-FALSE EXIT THEN
-   e STORED-HITS-KEY @ {: at:n :}
-   len 0 ?do
-      i at + STORED-KEY-CELL @  i STORED-KEYS-N @ + STORED-KEY-CELL @  <> IF
-         unloop RES-FALSE EXIT
-      THEN
-   loop RES-TRUE ;
-: STORED-HITS-FIND ( n -- n bool ) {: h:n :}
-   STORED-HITS-N @ 0= IF 0 RES-FALSE EXIT THEN
-   h STORED-HITS CHAIN-FIRST
-   BEGIN dup 0 <> WHILE
-      1 -
-      dup CHAIN-HASH STORED-HITS-CELL @ h = IF
-         dup STORED-KEY= IF STORED-HITS-CODE @ RES-TRUE EXIT THEN
-      THEN
-      CHAIN-NEXT STORED-HITS-CELL @
-   REPEAT drop 0 RES-FALSE ;
-: STORED-HITS-KEEP ( n n -- ) {: code:n h:n :}
-   h STORED-HITS CHAIN-ADD {: i:n :}
-   STORED-KEYS-N @ i STORED-HITS-KEY !
-   STORED-KEY-END @ STORED-KEYS-N @ - i STORED-HITS-LEN !  code i STORED-HITS-CODE !
-   STORED-KEY-END @ STORED-KEYS-N ! ;
-: STORED-TERM-HIT ( n -- n ) {: t:n :}
-   STORED-HITS-EPOCH @ TFM-EPOCH @ <> IF
-      STORED-HITS-CLEAR  TFM-EPOCH @ STORED-HITS-EPOCH !
-   THEN
-   STORED-KEYS-N @ STORED-KEY-END !
-   TWALK-RESET  t STORED-KEY+ 0= IF t STORED-WALK EXIT THEN
-   FNV:BASIS  STORED-KEY-END @ STORED-KEYS-N @ ?do i STORED-KEY-CELL @ FNV:STEP loop
-   {: h:n :}
-   h STORED-HITS-FIND IF EXIT THEN drop
-   t STORED-WALK dup h STORED-HITS-KEEP ;
+   RES-TRUE CAST-INTRO* IF 5 EXIT THEN
+   CAST-CLEARED!  0 ;
+\ STORED-WALK's code for t, kept on its key k: the walk reads only structure, con classes and
+\ family facts.
+: STORED-KEY-HIT ( n n -- n ) {: t:n k:n :}
+   k 0= IF t STORED-WALK EXIT THEN
+   k KEY-CODE @ dup 0 >= IF EXIT THEN drop
+   t STORED-WALK  dup k KEY-CODE ! ;
+: STORED-TERM-HIT ( n -- n ) TWALK-RESET  dup TYPE-KEY STORED-KEY-HIT ;
 
 SCRATCH{
 \ CELL-HIT's MD- codes.
@@ -6567,13 +6633,16 @@ variable FAILSET   \ a failure is pinned
 \ rejection names the term's own member that may be linear, else hold's field.
 : TV-JUDGE ( n n n -- bool )
    {: term:n id:n hold:n :}
+   id NLINEAR-WHY {: why:n :}
+   \ Only the stored check keys term: the scope check reads the key kept on its root.
+   why MD-STORED-LINEAR = IF TWALK-RESET term TYPE-KEY ELSE 0 THEN {: k:n :}
    id NSCOPE-OF NS-LEFT = IF term LEFT-BIND ELSE
       id NSCOPE@ IF term  id NSCOPE-OF  NO-SCOPE? 0= IF
          STORE-HIT SCOPE-HIT UREC! term id MK-VAR U-FAIL RES-FALSE EXIT
       THEN THEN
    THEN
-   id NLINEAR-WHY {: why:n :}
-   why 0 <> IF TWALK-RESET term why NLINEAR-SPREAD* THEN
+   \ A keyed term holds no variable to raise.
+   why 0 <>  k 0= and IF TWALK-RESET term why NLINEAR-SPREAD* THEN
    \ A taint rejects a term holding a linear value now; an atom or a width passes,
    \ and the spread above keeps the term's variables from turning linear later.
    why 0 <>  why MD-STORED-LINEAR <>  and IF
@@ -6582,7 +6651,7 @@ variable FAILSET   \ a failure is pinned
    why MD-STORED-LINEAR = IF
       \ A region atom passes the stored check as a region variable does in
       \ CAST-MAY-LINEAR*.
-      term REGION-ATOM? IF 0 ELSE term STORED-TERM-HIT THEN dup 0 <> IF
+      term REGION-ATOM? IF 0 ELSE term k STORED-KEY-HIT THEN dup 0 <> IF
          dup 4 = IF
             term T-RES T-UNSTALE {: x:n :}
             x LAYOUT-PARAM? IF x [: RES-TRUE CAST-MAY-LINEAR? ;] STORED-LINEAR-HIT! THEN
