@@ -196,14 +196,16 @@ ARCHES TYPED-BUFFER EMIT-IREGS-N n
 \ EMIT-SLOT-STORE, EMIT-SLOT-LOAD and EMIT-ENV-LOAD: the vreg holds the cell, and
 \ the vreg that held it is unknown. Any other EMIT- word that writes a vreg makes
 \ it unknown, and so does a local's last read, in its unit's text or a replay's
-\ steps, for the vreg the read pushes. A call, a tail, a return, a loop's head,
-\ a counted loop's exit and a unit's start: every vreg is unknown; a branch's
-\ fallthrough changes none.
+\ steps, for the vreg the read pushes, unless an open loop's head keeps the
+\ cell. A call, a tail, a return, a counted loop's exit and a unit's start:
+\ every vreg is unknown; a branch's fallthrough changes none.
 \
 \ These are the facts. Any other label's facts are those all its live arrivals
 \ share: a branch's are the facts where it leaves, which an entry keeps, and
-\ no emitter writes a vreg at a label. EMIT-ELSE, EMIT-THEN, EMIT-REPEAT,
-\ EMIT-ENDOF, and EMIT-ENDCASE, leave the facts to their caller.
+\ no emitter writes a vreg at a label. A loop's head keeps the facts its entry
+\ leaves, which the front end cuts to those each back edge makes hold again.
+\ EMIT-ELSE, EMIT-THEN, EMIT-BEGIN, EMIT-REPEAT, EMIT-ENDOF, EMIT-ENDCASE,
+\ and EMIT-LOOP-OPEN leave the facts to their caller.
 variable CACHED                       \ bit v set: vreg v holds the cell v CACHE-KEY
 DYNAMIC-BUFFER CACHE-KEY n            \ reserved to EMIT-VREGS by EMIT-OPEN
 DYNAMIC-BUFFER CACHE-MASK n           \ entry k's CACHED, or NO-ARRIVAL
@@ -534,8 +536,8 @@ ARCHES TYPED-BUFFER EMIT-F>S-XT [ vreg vreg -- ]
 \ on the codes. Between a compare and the word that reads its codes the front
 \ end emits only EMIT-ADD and moves: EMIT-PUSH, EMIT-PUSH-LIT, EMIT-SPILL,
 \ EMIT-SPILL-LIT, EMIT-FILL, EMIT-POP, EMIT-LIT, EMIT-ADDR-DATA, EMIT-ADDR-CODE,
-\ EMIT-ADDR-QUOT, EMIT-DSP+, EMIT-MOV and EMIT-EXCHANGE. Every emitter keeps those
-\ condition-preserving.
+\ EMIT-ADDR-QUOT, EMIT-DSP+, EMIT-MOV, EMIT-EXCHANGE, EMIT-SLOT-LOAD and
+\ EMIT-ENV-LOAD. Every emitter keeps those condition-preserving.
 \
 \ EMIT-FLAG and EMIT-FLAG-LIT make d -1 when a c b (or a c n) holds, else 0: a
 \ Habu flag. d may be a or b; every other vreg keeps its value. Both may
@@ -644,7 +646,7 @@ ARCHES TYPED-BUFFER EMIT-ENDCASE,-XT [ -- ]
 \ `then`: the innermost open forward branch lands here.
 : EMIT-THEN, ( -- ) CUR @ EMIT-THEN,-XT @ execute ;
 
-: EMIT-BEGIN, ( -- ) CACHE-CLEAR  CUR @ EMIT-BEGIN,-XT @ execute ;
+: EMIT-BEGIN, ( -- ) CUR @ EMIT-BEGIN,-XT @ execute ;
 
 \ `while`: out of the loop when the vreg is zero; the exit stays open beneath
 \ the head, as Forth orders orig and dest, so `begin ... while ... while ...
@@ -719,8 +721,7 @@ ARCHES TYPED-BUFFER EMIT-LOOP-CLOSE-XT [ -- ]
 
 \ Open a level whose head is here. With entry true it is `?do`'s: past the
 \ level unless start s < limit l.
-: EMIT-LOOP-OPEN ( vreg vreg bool -- )
-   CACHE-CLEAR  CUR @ EMIT-LOOP-OPEN-XT @ execute ;
+: EMIT-LOOP-OPEN ( vreg vreg bool -- ) CUR @ EMIT-LOOP-OPEN-XT @ execute ;
 
 \ `leave`: past the innermost level.
 : EMIT-LEAVE, ( -- ) CUR @ EMIT-LEAVE,-XT @ execute ;

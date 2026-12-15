@@ -308,6 +308,7 @@ DYNAMIC-BUFFER CS-LOC n              \ the locals' slots in scope where the bloc
 DYNAMIC-BUFFER CS-WID n              \ a MATCH's cells under its tag, all a niche's
 DYNAMIC-BUFFER CS-LAY n              \ layout k's vregs from k*EMIT-VREGS, bottom first
 DYNAMIC-BUFFER CS-LAY-N n            \ layout k's count, -1 unrecorded
+DYNAMIC-BUFFER CS-KEPT n             \ nonzero: a loop head whose entry holds its kept facts
 variable CS-N
 variable DEAD                        \ nonzero: the fallthrough is unreachable
 
@@ -328,8 +329,10 @@ variable DEAD                        \ nonzero: the fallthrough is unreachable
 \ meet at an `else` or `then`, a `begin` loop's head and exits and a counted
 \ loop's head and exit keep their values in registers: the opener records a
 \ layout (SNAPSHOT, every entry in a vreg of its own) and each joining path
-\ reconciles to it (RECONCILE). Every call that returns, and every `case` and
-\ MATCH join, spills the whole virtual stack, so those paths meet with it empty.
+\ reconciles to it (RECONCILE); a loop whose body calls nothing keeps the cells
+\ of the locals it reads in vregs across its head too (THE LOOP HEADS). Every
+\ call that returns, and every `case` and MATCH join, spills the whole virtual
+\ stack, so those paths meet with it empty.
 \ Entries may share a vreg (`dup`, `over`, a wide move's cell), and a vreg is
 \ free only once no entry holds it (RELEASE). An operation that writes in place
 \ takes the entry through OWN, which copies a shared vreg first; a whole overwrite
@@ -1095,6 +1098,31 @@ variable CLAUSE                      \ a does> definer's clause unit, else -1
 : LOCAL-CELLS ( n n -- n ) {: seq:n at:n :}
    at SPLIT-BINDS drop seq + BIND-WIDTHS @ ;
 
+DYNAMIC-BUFFER QR-AT n              \ each quotation's first entry in READS
+DYNAMIC-BUFFER QR-N n               \ each quotation's locals read, 0 for a plain one
+DYNAMIC-BUFFER READS n              \ the quotations' read lists end to end, by sequence
+variable READER                     \ the unit being compiled if it reads locals, else -1
+
+\ The cell of READER's record that holds the first cell of local seq, at a text
+\ offset in its scan; -1 when READER reads no such local.
+: ENV-CELL ( n n -- n ) {: seq:n at:n :}
+   READER @ {: q:n :}
+   1  q QR-AT @ dup q QR-N @ + swap ?do
+      i READS @ seq = if unloop exit then
+      i READS @ at LOCAL-CELLS +
+   loop
+   drop -1 ;
+
+-1 constant NO-KEY                  \ record cell 0, the unit's address: no local's
+
+\ The key of cell i of local seq at text offset at: its frame slot's, or in a
+\ reading quotation its record cell's, NO-KEY when the record lacks it.
+: LOCAL-KEY ( n n n -- n ) {: seq:n i:n at:n :}
+   READER @ 0< if seq L-SLOT @ i + exit then
+   seq at ENV-CELL {: c:n :}
+   c 0< if NO-KEY exit then
+   c i + invert ;
+
 \ ---- comparisons -------------------------------------------------------------
 \ The operands' entries are removed, so ALLOC emits nothing and may answer an
 \ operand's vreg.
@@ -1226,8 +1254,8 @@ variable PENDING
 \ ---- opening and closing structures ------------------------------------------
 : CS-PUSH ( n n -- ) {: kind:n loc:n :}
    CS-N @ {: k:n :}
-   k 1+ CS-KIND-RESERVE  k 1+ CS-LOC-RESERVE  k LAY-ROOM
-   kind k CS-KIND !  loc k CS-LOC !  -1 k CS-LAY-N !  k CACHE-VOID
+   k 1+ CS-KIND-RESERVE  k 1+ CS-LOC-RESERVE  k 1+ CS-KEPT-RESERVE  k LAY-ROOM
+   kind k CS-KIND !  loc k CS-LOC !  -1 k CS-LAY-N !  k CACHE-VOID  0 k CS-KEPT !
    k 1+ CS-N ! ;
 
 : CS-POP2 ( n n -- ) {: a:n b:n :}
@@ -1424,21 +1452,125 @@ variable PENDING
    EMIT-THEN,
    k ARRIVE ;
 
-: DO-BEGIN ( -- )
+\ ---- loop heads ----------------------------------------------------------------
+\ THE LOOP HEADS. A loop's head is reached by its entry and its back edges only.
+\ When no token before its closer becomes a call (LEAF-CLOSER), the head keeps
+\ the facts of the cells of locals the loop reads that are in integer vregs
+\ outside its layout, at a `do` head leaving two such vregs for the closer's
+\ step and scratch; CACHED is cut to them and the head's structure keeps them
+\ (HEAD-FACTS). Each live back edge, after RECONCILE, makes each that no
+\ longer holds hold again, writing only its vreg (HEAD-RESTORE), so both
+\ arrivals bring them; after a call CALLS? missed that is every one, which
+\ costs loads, never a value. A read of a kept cell is no last read
+\ (READ-AGAIN?): the back edge would load it again. Any other loop keeps no
+\ facts at its head.
+: KEPT-MASK ( n -- n ) {: k:n :}
+   k CS-KEPT @ 0= if 0 exit then
+   k CACHE-MASK @ ;
+
+\ The bit of the vreg holding the cell of key, 0 for none.
+: KEY-BIT ( n -- n ) {: key:n :}
+   key NO-KEY = if 0 exit then
+   key KEY-VREG {: v:n :}
+   v 0< if 0 exit then
+   1 v lshift ;
+
+EXPORT CHECKER-TAPE:K-LOCAL-REF
+
+\ The vregs holding a cell token j, a local's read, takes; a local not yet
+\ bound holds none.
+: READ-BITS ( n -- n ) {: j:n :}
+   j TOKEN-KIND @ K-LOCAL-REF <> if 0 exit then
+   j TOKEN-A0 @ {: seq:n :}
+   READER @ 0<  seq BINDS @ >= and if 0 exit then
+   j TOKEN-OFF @ {: at:n :}
+   0  seq at LOCAL-CELLS 0 ?do  seq i at LOCAL-KEY KEY-BIT or  loop ;
+
+\ The vregs holding a cell a local read in tokens from .. to-1 takes, a
+\ quotation's there included, which its `[:` reads into its record.
+: READ-MASK ( n n -- n ) {: from:n to:n :}
+   0  to from ?do i READ-BITS or loop ;
+
+\ The c lowest bits m sets.
+: LOWEST-BITS ( n n -- n ) {: m:n c:n :}
+   0 0  EMIT-VREGS 0 ?do
+      1 i lshift m and 0<>  over c < and if 1+ swap 1 i lshift or swap then
+   loop drop ;
+
+\ At entry k of a loop whose opener is token j and closer token end, -1 when
+\ the loop may call, the facts its head keeps.
+: HEAD-FACTS ( n n n -- ) {: k:n j:n end:n :}
+   end 0< if CACHE-CLEAR exit then
+   k CS-LAY-N @ {: n:n :}
+   j 1+ end READ-MASK  CACHED @ and  INT-MASK and  k n HELD-BACK invert and {: m:n :}
+   k CS-KIND @ CS-DO = if m  EMIT-IREGS n - 2 - 0 max  LOWEST-BITS else m then
+   CACHED !
+   k CACHE-KEEP  1 k CS-KEPT ! ;
+
+\ Vreg v made to hold the cell of key: copied from a vreg holding it, else loaded.
+: RESTORE ( n vreg -- ) {: key:n v:vreg :}
+   key KEY-VREG {: h:n :}
+   h v VREG>N = if exit then
+   h 0 >= if  v h >VREG EMIT-MOV  v key CACHE-FILE  exit then
+   key 0< if v key invert EMIT-ENV-LOAD exit then
+   v key EMIT-SLOT-LOAD ;
+
+: HEAD-RESTORE ( n -- ) {: k:n :}
+   k KEPT-MASK {: m:n :}
+   EMIT-VREGS 0 ?do
+      1 i lshift m and 0<> if  k i KEPT-KEY @  i >VREG RESTORE  then
+   loop ;
+
+\ Whether HEAD-RESTORE of head k writes vreg r.
+: RESTORES? ( n vreg -- bool ) {: k:n r:vreg :}
+   r VREG>N {: v:n :}
+   1 v lshift k KEPT-MASK and 0= if false exit then
+   k v KEPT-KEY @ KEY-VREG v <> ;
+
+\ A back edge: the layout of entry k, then head h's facts; a dead one emits nothing.
+: BACK-EDGE ( n n -- ) {: k:n h:n :}
+   DEAD @ 0= {: live:bool :}
+   k RECONCILE
+   live if h HEAD-RESTORE then ;
+
+\ A free integer vreg outside the facts head k keeps, which HEAD-FACTS leaves.
+: SCRATCH ( n -- vreg ) {: k:n :}
+   FREE @ INT-MASK and  k KEPT-MASK invert and  LOWEST ;
+
+\ Whether head k keeps the cell of key.
+: KEEPS? ( n n -- bool ) {: k:n key:n :}
+   k KEPT-MASK {: m:n :}
+   m 0= if false exit then
+   false  EMIT-VREGS 0 ?do  1 i lshift m and 0<>  k i KEPT-KEY @ key =  and or  loop ;
+
+: KEPT-OPEN? ( -- bool ) false  CS-N @ 0 ?do  i CS-KEPT @ 0<> or  loop ;
+
+\ Whether an open loop's head keeps a cell of local seq, read at text offset at.
+: KEPT-LOCAL? ( n n -- bool ) {: seq:n at:n :}
+   KEPT-OPEN? 0= if false exit then
+   false  seq at LOCAL-CELLS 0 ?do
+      seq i at LOCAL-KEY {: key:n :}
+      CS-N @ 0 ?do  i key KEEPS? or  loop
+   loop ;
+
+: DO-BEGIN ( n -- ) {: end:n :}
    CS-N @ {: k:n :}
    CS-BEGIN L-N @ CS-PUSH  k SNAPSHOT
+   k ORD @ 1- end HEAD-FACTS
    EMIT-BEGIN, ;
 
-\ The exit's layout is recorded under the head's, which moves up a slot; the
-\ body continues in the exit's.
+\ The exit's layout is recorded under the head's, which moves up a slot with
+\ its kept facts; the body continues in the exit's.
 : DO-WHILE ( -- )
    CS-BEGIN CS-POP
    CS-LOC@ {: loc:n :}
    CS-N @ {: k:n :}
    k CS-LAY-N @ {: head:n :}
+   k CACHE-MASK @  k CS-KEPT @ {: facts:n kept:n :}
    k 1+ LAY-ROOM  k k 1+ LAY-COPY
    CS-WHILE loc CS-PUSH
    CS-BEGIN loc CS-PUSH  head k 1+ CS-LAY-N !
+   facts k 1+ CACHE-MASK !  kept k 1+ CS-KEPT !
    CC? if
       CC-TAKE {: c:cc :}
       k SNAPSHOT
@@ -1451,7 +1583,7 @@ variable PENDING
 
 : DO-REPEAT ( -- )
    CS-BEGIN CS-POP
-   CS-N @ RECONCILE
+   CS-N @ dup BACK-EDGE
    CS-WHILE CS-POP
    SCOPE-END
    EMIT-REPEAT,
@@ -1461,32 +1593,33 @@ variable PENDING
    r VREG>N {: v:n :}
    false k CS-LAY-N @ 0 ?do k i LAY@ v = or loop ;
 
-\ RECONCILE keeps the condition codes, so a pending compare's branch follows it.
-\ A flag in a vreg the head holds is compared before RECONCILE can overwrite it,
-\ and the loop goes back while it is zero, the compare's NE failing. A flag in a
-\ vreg outside the head keeps its value across RECONCILE and is tested after.
+\ The back edge keeps the condition codes, so a pending compare's branch follows
+\ it. A flag in a vreg the head holds, or one HEAD-RESTORE writes, is compared
+\ before the back edge can overwrite it, and the loop goes back while it is
+\ zero, the compare's NE failing. A flag in any other vreg keeps its value
+\ across the back edge and is tested after.
 : DO-UNTIL ( -- )
    CS-BEGIN CS-POP
    SCOPE-END
    CS-N @ {: k:n :}
    CC? if
       CC-TAKE {: c:cc :}
-      k RECONCILE
+      k k BACK-EDGE
       c EMIT-UNTIL-CC, exit
    then
    TAKE {: f:vreg :}
-   k f LAY-HOLDS? if
+   k f LAY-HOLDS?  k f RESTORES? or if
       f 0 EMIT-CMP-LIT
-      k RECONCILE
+      k k BACK-EDGE
       CC-NE EMIT-UNTIL-CC, exit
    then
-   k RECONCILE
+   k k BACK-EDGE
    f EMIT-UNTIL, ;
 
 : DO-AGAIN ( -- )
    CS-BEGIN CS-POP
    SCOPE-END
-   CS-N @ RECONCILE
+   CS-N @ dup BACK-EDGE
    EMIT-AGAIN,
    1 DEAD ! ;
 
@@ -1496,26 +1629,28 @@ variable PENDING
 \ through that pop in the level's layout.
 \ A `do` level's layout L is the virtual stack under the start and limit, so it
 \ holds at most VS-MAX - 2 entries: the closer's step and scratch vregs lie
-\ outside it, and the emitter's loop words touch no other vreg.
+\ outside it and the head's kept facts (THE LOOP HEADS), and the emitter's loop
+\ words touch no other vreg.
 variable DO-N                       \ the open levels
 
 : LEVELS ( n -- ) DO-N @ > if ORD @ 1- TOKEN$ NO-LOOP then ;
 
 \ The body, the back edge, the `?do` entry's skip and every `leave` meet in the
 \ level's layout.
-: OPEN-LEVEL ( bool -- ) {: entry:bool :}
+: OPEN-LEVEL ( n bool -- ) {: end:n entry:bool :}
    TAKE {: s:vreg :}
    TAKE {: l:vreg :}
    s l EMIT-LOOP-PUSH
    CS-N @ {: k:n :}
    CS-DO L-N @ CS-PUSH  k SNAPSHOT
+   k ORD @ 1- end HEAD-FACTS
    s l entry EMIT-LOOP-OPEN
    s RELEASE  l RELEASE
    DO-N @ 1+ DO-N ! ;
 
-: DO-DO ( -- ) false OPEN-LEVEL ;
+: DO-DO ( n -- ) false OPEN-LEVEL ;
 
-: DO-?DO ( -- ) true OPEN-LEVEL ;
+: DO-?DO ( n -- ) true OPEN-LEVEL ;
 
 : CLOSING ( -- ) CS-DO CS-POP SCOPE-END ;
 
@@ -1525,14 +1660,19 @@ variable DO-N                       \ the open levels
 
 : DO-LOOP ( -- )
    CLOSING
-   CS-N @ RECONCILE
-   false ALLOC {: t:vreg :}
+   CS-N @ {: k:n :}
+   k k BACK-EDGE
+   k SCRATCH {: t:vreg :}
    t EMIT-LOOP-NEXT
    t RELEASE
    CLOSE-LEVEL ;
 
+\ Whether layout k or the facts its head keeps hold vreg v.
+: HEAD-HOLDS? ( n n -- bool ) {: k:n v:n :}
+   k v >VREG LAY-HOLDS?  1 v lshift k KEPT-MASK and 0<>  or ;
+
 : OUTSIDE ( n -- vreg ) {: k:n :}
-   0 begin k over >VREG LAY-HOLDS? while 1+ repeat
+   0 begin k over HEAD-HOLDS? while 1+ repeat
    >VREG ;
 
 : STEP-LAYOUT ( n -- ) {: k:n :}
@@ -1547,9 +1687,9 @@ variable DO-N                       \ the open levels
    CLOSING
    CS-N @ {: k:n :}
    k STEP-LAYOUT
-   k 1+ RECONCILE
+   k 1+ k BACK-EDGE
    TAKE {: s:vreg :}
-   false ALLOC {: t:vreg :}
+   k SCRATCH {: t:vreg :}
    s t EMIT-LOOP-STEP
    s RELEASE  t RELEASE
    CLOSE-LEVEL ;
@@ -1882,12 +2022,8 @@ CAST: XT>N ( xt -- n )
 variable NQ                         \ units met so far, the definition's included
 DYNAMIC-BUFFER QORD n               \ each quotation's first ordinal
 variable NESTED                     \ the `[:` tokens skipped inside quotations so far
-DYNAMIC-BUFFER QR-AT n              \ each quotation's first entry in READS
-DYNAMIC-BUFFER QR-N n               \ each quotation's locals read, 0 for a plain one
 DYNAMIC-BUFFER QACTS n              \ each quotation's `;]` a1: nonzero when it acts
-DYNAMIC-BUFFER READS n              \ the quotations' read lists end to end, by sequence
 variable READS-N                    \ the entries READS holds
-variable READER                     \ the unit being compiled if it reads locals, else -1
 
 \ 1 at a `[:`, -1 at a `;]`, else 0.
 : TOKEN-NEST ( n -- n ) {: k:n :}
@@ -1901,8 +2037,6 @@ variable READER                     \ the unit being compiled if it reads locals
    1 swap begin over 0 >  over TOKENS @ <  and while
       dup TOKEN-NEST rot + swap 1+
    repeat nip 1- ;
-
-EXPORT CHECKER-TAPE:K-LOCAL-REF
 
 \ Whether token j is the first read of its local in tokens lo .. j.
 : FIRST-READ? ( n n -- bool ) {: lo:n j:n :}
@@ -1953,16 +2087,6 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    loop
    READS-N @ at - ;
 
-\ The cell of READER's record that holds the first cell of local seq, at a text
-\ offset in its scan; -1 when READER reads no such local.
-: ENV-CELL ( n n -- n ) {: seq:n at:n :}
-   READER @ {: q:n :}
-   1  q QR-AT @ dup q QR-N @ + swap ?do
-      i READS @ seq = if unloop exit then
-      i READS @ at LOCAL-CELLS +
-   loop
-   drop -1 ;
-
 \ A vreg holding the cell of key k, loaded in the class SLOT-FL? names.
 : KEY-CELL ( n -- vreg ) {: k:n :}
    k KEY-VREG {: v:n :}
@@ -1974,13 +2098,12 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    1 v lshift FREE @ and 0<> if v CLAIM exit then
    v >VREG ;
 
-\ A vreg holding cell i of local seq: from its frame slot, or in a reading quotation from its
-\ record. A local the record lacks is rejected at the token before the cursor.
+\ A vreg holding cell i of local seq. A local the record lacks is rejected at the
+\ token before the cursor.
 : LOCAL-CELL ( n n n -- vreg ) {: seq:n i:n at:n :}
-   READER @ 0< if seq L-SLOT @ i + KEY-CELL exit then
-   seq at ENV-CELL {: c:n :}
-   c 0< if ORD @ 1- TOKEN$ NO-LOCAL then
-   c i + invert KEY-CELL ;
+   seq i at LOCAL-KEY {: key:n :}
+   key NO-KEY = if ORD @ 1- TOKEN$ NO-LOCAL then
+   key KEY-CELL ;
 
 EXPORT CHECKER-TAPE:K-UNREACHED
 
@@ -2328,8 +2451,10 @@ variable THROW-REC                   \ throw's
    -1 ;
 
 \ Whether a read of local seq follows token j in the text of j's unit, inside a
-\ quotation there too; the unit ends at its `;]`, the split or its last token.
+\ quotation there too, or an open loop's head keeps a cell of it (THE LOOP
+\ HEADS); the unit ends at its `;]`, the split or its last token.
 : READ-AGAIN? ( n n -- bool ) {: seq:n j:n :}
+   seq j TOKEN-OFF @ KEPT-LOCAL? if true exit then
    j 1+ SPAN-END  j SPLIT @ < if SPLIT @ min then {: end:n :}
    end 1+ j 1+ ?do
       i TOKEN-KIND @ K-LOCAL-REF =  i TOKEN-A0 @ seq =  and if
@@ -2451,6 +2576,56 @@ DYNAMIC-BUFFER HOP-SLOT n
       NEXT-OWN
    repeat drop
    L-N @ 0<> if L-N @ EMIT-SLOTS then ;
+
+\ Whether member token at adds its instance's number inline (MEMBER-INLINE?).
+: MEMBER? ( n -- bool ) {: at:n :}
+   at NDICT:MEMBER-OFFSET 0 >=
+   at NDICT:MEMBER-SPAN drop 0 >=  or
+   at NDICT:MEMBER-STRIDE 0 >=  or ;
+
+EXPORT CHECKER-TAPE:K-IS
+
+\ Whether token k becomes a call, as CALL-TOKEN and WORD-CALL lower it: a
+\ wrong answer costs only speed (THE LOOP HEADS).
+: CALLS? ( n -- bool ) {: k:n :}
+   k TOKEN-KIND @ {: kind:n :}
+   kind K-PRINTED-STRING =  kind K-IS = or if true exit then
+   kind K-CONTROL = if k TOKEN-A0 @ CF-RECURSE = exit then
+   kind K-NAME =  kind K-CALL = or 0= if false exit then
+   k TOKEN-A0 @ {: r:n :}
+   r 0< if false exit then
+   r XREF-REC {: rec:^ :}
+   kind K-NAME =  rec XREF-FLAGS DNAME-IMM and 0<>  and if false exit then
+   r CAST-REC? if false exit then
+   r OP-CODE {: code:n :}
+   code 0<> if  code 4 =  code 26 = or  code 71 =  EMIT-FMA? 0= and  or exit  then
+   rec NDICT:COPY? if false exit then
+   rec XREF-FLAGS DKIND:MASK and {: dk:n :}
+   dk DKIND:VAL =  dk DKIND:ADDR = or if false exit then
+   k MEMBER? 0= ;
+
+: LOOP-OPENER? ( n -- bool ) {: c:n :} c CF-BEGIN =  c CF-DO = or  c CF-?DO = or ;
+
+: LOOP-CLOSER? ( n -- bool ) {: c:n :}
+   c CF-UNTIL =  c CF-AGAIN = or  c CF-REPEAT = or  c CF-LOOP = or  c CF-+LOOP = or ;
+
+\ Loop depth d after token t: an opener of a loop adds one, a closer takes one.
+: LOOP-DEPTH ( n n -- n ) {: d:n t:n :}
+   t TOKEN-KIND @ K-CONTROL <> if d exit then
+   t TOKEN-A0 @ {: c:n :}
+   c LOOP-OPENER? if d 1+ exit then
+   c LOOP-CLOSER? if d 1- exit then
+   d ;
+
+\ The closer of the loop token j opens, or -1 when a token before it becomes a
+\ call: the unit's tokens from j, up to the first call (THE LOOP HEADS).
+: LEAF-CLOSER ( n -- n ) {: j:n :}
+   1 j NEXT-OWN begin dup UNIT-TOKEN? while
+      dup CALLS? if 2drop -1 exit then
+      tuck LOOP-DEPTH
+      dup 0= if drop exit then
+      swap NEXT-OWN
+   repeat 2drop -1 ;
 
 \ The address of this thread's throw count pushed.
 : THROWS-AT ( -- ) PUSH-BASE  THROWS-CELL PUSH-CONST [: + ;] OP-ADD true ALU2 ;
@@ -2950,13 +3125,13 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
       CF-OF of DO-OF endof
       CF-ENDOF of ARM-ENDOF endof       \ a case's `endof` or a MATCH's
       CF-ENDCASE of DO-ENDCASE endof
-      CF-BEGIN of DO-BEGIN endof
+      CF-BEGIN of ORD @ 1- LEAF-CLOSER DO-BEGIN endof
       CF-UNTIL of DO-UNTIL endof
       CF-AGAIN of DO-AGAIN endof
       CF-WHILE of DO-WHILE endof
       CF-REPEAT of DO-REPEAT endof
-      CF-DO of DO-DO endof
-      CF-?DO of DO-?DO endof
+      CF-DO of ORD @ 1- LEAF-CLOSER DO-DO endof
+      CF-?DO of ORD @ 1- LEAF-CLOSER DO-?DO endof
       CF-LOOP of DO-LOOP endof
       CF-+LOOP of DO-+LOOP endof
       CF-I of [: EMIT-LOOP-I ;] 1 DO-INDEX endof
@@ -3066,7 +3241,6 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
 EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
 EXPORT CHECKER-TAPE:K-OPERAND
 EXPORT CHECKER-TAPE:K-TICK
-EXPORT CHECKER-TAPE:K-IS
 EXPORT CHECKER-TAPE:K-CONSTRUCT
 
 \ A tick token holds its operand's record; the next token spells the operand.
