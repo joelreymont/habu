@@ -2545,7 +2545,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
          plan g ts LEAVES g BRANCHES-SCREEN @
       ENDOF
    ;MATCH {: bs:^ screen:n :}  owner plan PLAN-OWNER !
-   plan it cols bs r last screen DISTRIBUTE
+   plan it cols bs r last screen ts DISTRIBUTE
    work mark ARENA:CUT rg END-REGION
    NULLABLE:NONE it ITEM-BRANCHES ! ;
 

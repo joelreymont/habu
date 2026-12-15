@@ -645,10 +645,10 @@ ENUM last-union
 \ Joins the union item into r by arms, with the union's columns read off the
 \ branches: r reads the arms' UNION ALL, under the last union's arms alias
 \ where it has one, own columns first, less settled ones; screen: the union's
-\ record, else -1.
+\ record, else -1. The arms are written in scratch texts ts, which r copies.
 : DISTRIBUTE ( ^plan ^item ^VEC:vector<binding> ^VEC:vector<relation>
-      ^relation last-union n -- last-union )
-   {: plan it:^ cols:^ bs:^ r:^ last:last-union screen:n :}
+      ^relation last-union n ^texts -- last-union )
+   {: plan it:^ cols:^ bs:^ r:^ last:last-union screen:n ts:^ :}
    plan GROUP-FILTERS LEN {: had:n :}
    plan r plan GROUP-FILTERS +EARLY-FILTERS  plan r SETTLE-WHERE
    plan LOOP-READS {: x:^ :}
@@ -677,7 +677,9 @@ ENUM last-union
    plan x it added LOOP-UNREAD
    plan scope added SETTLED {: done :}
    plan scope added DROP-MET
-   plan bs lead cte hoisted shared added screen ARMS-TABLE {: t:^ rec:n :}
+   plan WORK-AL 1 [type] n VEC:NEW-N 0 VEC:AT {: cell:^ :}
+   plan ts [: plan bs lead cte hoisted shared added screen ARMS-TABLE cell ! ;]
+   IN-TEXTS-REL {: t:^ :} cell @ {: rec:n :}
    plan NEW-SQL {: from:^ :}
    \ r's width before the arms' columns join.
    last MATCH last-union
