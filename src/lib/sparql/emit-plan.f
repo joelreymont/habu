@@ -125,8 +125,8 @@ STRUCTURE binding DERIVE addr
    \ Bits 1 always, every row binds it; 2 merged, sql a COALESCE a meeting
    \ names; 4 a pair, a native COALESCE of two unmerged values; 8 column.
    FIELD flags u16
-   \ The union record its column reads, as k+2; 0 unknown (1 is kept for a
-   \ table PostgreSQL keeps whole).
+   \ The union record its column reads, as k+2; 0 unknown; 1 a column of a
+   \ table PostgreSQL keeps whole, which reads no union.
    FIELD screen u16
    FIELD shape n  \ a native column's shape, else GENERIC or KNOWN
    FIELD sql ^rel

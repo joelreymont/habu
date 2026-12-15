@@ -535,15 +535,19 @@ private
    plan alias cols RELABEL leaves plan PLAN-LEAVES ! ;
 
 \ r becomes table t, its solutions of columns cols, whose rels held holds;
-\ answers the region holding r's columns.
-: RETABLED ( ^plan ^rel ^VEC:vector<binding> ^relation ^region -- ^region )
-   {: plan t:^ cols:^ r:^ held:^ :}
+\ answers the region holding r's columns. Where kept, PostgreSQL keeps t
+\ whole, so its columns read no union inside it.
+: RETABLED ( ^plan ^rel ^VEC:vector<binding> ^relation ^region bool -- ^region )
+   {: plan t:^ cols:^ r:^ held:^ kept:bool :}
    plan OWN-REGION {: next:^ :}
    \ r's new WHERE and relabelled bindings outlive the walk's region.
    plan AL {: al:^ :} r RELATION-WHERE @ CLAUSE-AL @ plan PLAN-AL !
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
    plan t from +AS {: alias:str :}
    plan alias cols next REGION-ALLOCATOR NEW-TRANSIENT RELABEL-IN
+   kept if
+      cols VEC:COUNT 0 ?do 1 >U16 cols i VEC:AT BINDING-SCREEN ! loop
+   then
    \ The table's text and the relabel read r's column rels out of held.
    held NULL-PTR <> if held END-REGION then
    al plan PLAN-AL !
@@ -584,7 +588,7 @@ private
    \ A column of e's nameR is named by e's variable.
    e NULLABLE:SOME? {: shared:bool :}
    shared if plan RENAMING-OF 1 cols RENAME-VARS then
-   plan plan TEXTS c NAME-REL cols r held RETABLED
+   plan plan TEXTS c NAME-REL cols r held shared RETABLED
    shared if plan RENAMING-OF 0 cols RENAME-VARS then ;
 
 \ The given end's value, the seeds' form its shape where it has one. A known
@@ -1189,6 +1193,9 @@ STRUCTURE term-list DERIVE addr
    w WALK-VAR @ {: var:n :}
    plan r RELATION-BINDINGS @ var SHAPE-OF w WALK-KIND !
    w WALK-R @ {: c:^ :} c CTE-NAME @ {: n:str :}
+   \ Read once more here, nameR is kept whole: r's columns read no union.
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs VEC:COUNT 0 ?do 1 >U16 bs i VEC:AT BINDING-SCREEN ! loop
    w WALK-NODED @ if
       plan out n r RELATION-BINDINGS @ var +VAR-COLUMN
       out s"  AS k FROM " +TEXT out c +CTE-NAME exit
@@ -1886,7 +1893,8 @@ STRUCTURE term-list DERIVE addr
    \ r's FROM holds the texts after the regions around the walk end.
    plan TEXTS {: was:^ :} plan PLAN-STATEMENT @ plan PLAN-TEXTS !
    plan r UNSUBSTITUTE
-   plan plan r SEED-TABLE r RELATION-BINDINGS @ r held RETABLED {: next:^ :}
+   plan plan r SEED-TABLE r RELATION-BINDINGS @ r held true RETABLED
+   {: next:^ :}
    plan r SEED-LAYER {: l:^ :} plan PLAN-OUTER @ {: outer :}
    plan l NULLABLE:SOME PUSH-OUTER {: binders:n base:n :}
    \ A FILTER of the seed alone tests each distinct seed, read as its
@@ -1909,7 +1917,7 @@ STRUCTURE term-list DERIVE addr
    \ match; else PostgreSQL may hash it once as if no seed changed it.
    plan PLAN-STATEMENT @ plan PLAN-TEXTS !
    plan NEW-SQL {: t:^ :} t s" (" +TEXT plan t r +SELECT t s"  OFFSET 0)" +TEXT
-   plan t r RELATION-BINDINGS @ r next RETABLED  was plan PLAN-TEXTS ! ;
+   plan t r RELATION-BINDINGS @ r next true RETABLED  was plan PLAN-TEXTS ! ;
 
 \ The walk's VALUES item where it is not folded yet, else NULL-PTR.
 : SEED-ITEM ( ^VEC:vector<item> ^walk -- ^item )
@@ -2147,7 +2155,7 @@ STRUCTURE term-list DERIVE addr
       \ r's FROM and columns outlive the walk's region.
       r RELATION-WHERE @ CLAUSE-AL @ cols COPY-SCOPE {: kept:^ :}
       plan PLAN-STATEMENT @ plan PLAN-TEXTS !
-      plan a kept r next RETABLED  was plan PLAN-TEXTS ! exit
+      plan a kept r next false RETABLED  was plan PLAN-TEXTS ! exit
    then
    plan items it w cols r SEMI? {: early:^ semi:bool :}
    semi if plan a cols r early answer SEMI-ANSWER next exit then
