@@ -2043,10 +2043,13 @@ PROCESS:STOP, which may park and take any hints pending, then takes the
 signal and returns, ends the process, throws, taking the signal or not, into
 an unwind that may wait again, never with a code a caller retries
 (PROCESS:STOP's doc), or returns without taking it; its finally clears the
-latch, then wakes the loop, and the wait starts its turn again, asking before
-it parks (REST-PARK checks STOP-ASKED? after its ask). Another taker, a
-capture's poll or SIGNAL:TAKE, may take the signal. Park hints are counted and
-any park on the main thread takes one, a park outside the waits included. It
+latch, then wakes the loop. After a hook that returns, which may have parked
+and taken a hint the wait was owed, STOP-ASK posts the main thread's park; a
+hook that throws posts nothing. The wait goes on: NEXT-TAKE and AWAIT look at
+the request after their ask, before they park, and REST-PARK parks after its
+ask, a park the post ends at once. Another taker, a capture's poll or
+SIGNAL:TAKE, may take the signal. Park hints are counted and any park on the
+main thread takes one, a park outside the waits included. It
 proves that the loop never polls STOP-FD while the latch is set
 (NoPollWhileSet), that a stop pending while the main thread is in an asking
 wait runs the hook unless the wait ends first or another taker takes it
@@ -2058,8 +2061,7 @@ wait are weakly fair; a stop's arrival, another taker's take, an answer, a
 transfer's move, the start of a wait and a park outside the waits are not.
 Left out: a rest's park timing out, which comes back to the ask as a park that
 took a hint does, and a worker task's wait, which only a halt ends. The bounds
-are two stops, two waits and one hook run that leaves the signal: 15,343
-distinct states.
+are two stops, two waits and one hook run that leaves the signal.
 
 Check it from the repository root:
 
@@ -2068,23 +2070,26 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/CurlStop.cfg spec/CurlStop
 ```
 
 A pass ends "Model checking completed. No error has been found."
+`CurlStop.cfg` finds 19,125 distinct states of 78,542 generated, depth 36, in
+2 seconds with twelve workers and `-lncheck final`.
 
-Five mutants, each a cfg with one constant made FALSE, must fail:
+Five mutants, each a cfg with one constant made FALSE, must fail, each in
+about two seconds with TLC's exit 13 on its one property:
 `CurlStop-after.cfg` (AskFirst), a wait that asks only after its park, parks
 with the latch set once a park between waits took the loop's hint, and
 violates Heard; `CurlStop-wake.cfg` (ClearFirst), a finally that wakes the
 loop before it clears the latch, lets the loop rebuild its poll without
 STOP-FD, and violates Rearmed; `CurlStop-rearm.cfg` (Rewake), a finally that
 wakes nobody, leaves the loop in a poll without STOP-FD, and violates
-Rearmed; `CurlStop-recheck.cfg` (Recheck), a wait that parks after the hook
-returns without asking again or looking at its request, sleeps with its
+Rearmed; `CurlStop-post.cfg` (Post), a STOP-ASK that does not post the main
+thread's park after a hook that returns, leaves REST-PARK asleep with its
 request answered once the hook's park took the answer's hint, and violates
 AnswerEnds; `CurlStop-set.cfg` (SetFirst), a loop that wakes the main thread
 before it sets the latch, lets the wait's ask find the latch clear and park
 with nobody to wake it, and violates Heard:
 
 ```sh
-for m in after wake rearm recheck set; do
+for m in after wake rearm post set; do
   tlc -workers auto -metadir /tmp/habu-tlc -config spec/CurlStop-$m.cfg spec/CurlStop.tla
 done
 ```

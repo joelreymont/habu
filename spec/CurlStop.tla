@@ -23,11 +23,14 @@
 \* ask before they look at the request, so a turn that finds both the latch
 \* set and the request answered may do either. An ask that finds the latch
 \* set runs PROCESS:STOP there, and in a finally clears the latch, then wakes
-\* the loop under CURL-LOCK so its next poll carries STOP-FD again; the wait
-\* then starts its turn again, asking before it parks (REST-PARK checks
-\* STOP-ASKED? after its ask). Between its waits the main thread works and
-\* may park elsewhere (a gate, another library's wait), which takes a hint
-\* the loop posted for the stop.
+\* the loop under CURL-LOCK so its next poll carries STOP-FD again. A hook
+\* that returns may have parked and taken a hint the wait was owed, so
+\* STOP-ASK then posts the main thread's park (TASK:WAKE of the null TCB);
+\* a hook that throws posts nothing. The wait goes on: NEXT-TAKE and AWAIT
+\* look at the request after their ask, before they park; REST-PARK parks
+\* after its ask, and the post ends that park at once. Between its waits
+\* the main thread works and may park elsewhere (a gate, another library's
+\* wait), which takes a hint the loop posted for the stop.
 \*
 \* The hook (PROCESS:STOP), which may park and take any of the hints
 \* pending, the answer's included, takes the signal that made STOP-FD
@@ -50,9 +53,9 @@ EXTENDS Naturals
 
 \* Stops: the stops that arrive. Waits: the asking waits the main thread
 \* enters, its unwind's included. Skips: the hook runs that do not take the
-\* signal. AskFirst, ClearFirst, Rewake, Recheck and SetFirst are TRUE in
-\* the code; each FALSE is a mutant (see CurlStop-*.cfg).
-CONSTANTS Stops, Waits, Skips, AskFirst, ClearFirst, Rewake, Recheck,
+\* signal. AskFirst, ClearFirst, Rewake, Post and SetFirst are TRUE in the
+\* code; each FALSE is a mutant (see CurlStop-*.cfg).
+CONSTANTS Stops, Waits, Skips, AskFirst, ClearFirst, Rewake, Post,
           SetFirst
 
 \* sig: STOP-FD is readable. arrived: the stops that have arrived. latch:
@@ -266,16 +269,22 @@ Fin1 ==
     /\ UNCHANGED <<sig, arrived, lpc, fdIn, hints, answered, waits, skips,
                    after>>
 
-\* The wait's turn starts again; Recheck FALSE parks without asking or
-\* looking at the request, as a REST-PARK that skips STOP-ASKED? after its
-\* ask would.
+\* The finally ends. After a hook that returned, STOP-ASK posts the main
+\* thread's park, since the hook's parks may have taken the hint the wait
+\* was owed, and the wait goes on: to its turn's start (NEXT-TAKE and AWAIT
+\* look at the request after their ask) or to its park (REST-PARK parks
+\* after its ask). A hook that threw posts nothing and unwinds. Post FALSE
+\* drops the post. The post is the main thread's own next step, and a post
+\* commutes with every other step, so it rides this one.
 Fin2 ==
     /\ mpc = "fin2"
     /\ IF ClearFirst THEN Rearm ELSE Clear
-    /\ mpc' = IF after = "wait" THEN (IF Recheck THEN "ask" ELSE "park")
-              ELSE "unwind"
-    /\ UNCHANGED <<sig, arrived, lpc, fdIn, hints, answered, waits, skips,
-                   after>>
+    /\ IF after = "wait"
+          THEN /\ mpc' \in {"ask", "park"}
+               /\ hints' = IF Post THEN hints + 1 ELSE hints
+          ELSE /\ mpc' = "unwind"
+               /\ UNCHANGED hints
+    /\ UNCHANGED <<sig, arrived, lpc, fdIn, answered, waits, skips, after>>
 
 \* The unwind waits again, within Waits, or goes back to work.
 Unwind ==
