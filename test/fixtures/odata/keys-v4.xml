@@ -125,6 +125,13 @@
         </Key>
         <Property Name="K" Type="keys.Sku" Nullable="false"/>
       </EntityType>
+      <EntityType Name="Short">
+        <Key>
+          <PropertyRef Name="K"/>
+        </Key>
+        <Property Name="K" Type="Edm.String" Nullable="false" MaxLength="6"/>
+        <Property Name="Free" Type="Edm.String" MaxLength="max"/>
+      </EntityType>
       <EntityType Name="ByOutside">
         <Key>
           <PropertyRef Name="K"/>
@@ -151,6 +158,7 @@
         <EntitySet Name="ByColor" EntityType="keys.ByColor"/>
         <EntitySet Name="ByAccess" EntityType="keys.ByAccess"/>
         <EntitySet Name="BySku" EntityType="keys.BySku"/>
+        <EntitySet Name="Short" EntityType="keys.Short"/>
         <EntitySet Name="ByOutside" EntityType="keys.ByOutside"/>
       </EntityContainer>
     </Schema>

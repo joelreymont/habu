@@ -15,6 +15,7 @@ require src/lib/base64.f
 require src/lib/uuid.f
 require src/lib/reason.f
 require src/lib/fmt.f
+require src/lib/utf8-scalar.f
 require src/lib/odata/metadata.f
 
 package ODATA
@@ -287,12 +288,34 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
    p e ENUM-TYPE-NAME @ ESCAPED
    p s" '" RAW p s ESCAPED p s" '" RAW ;
 
+\ The count of S's code points, a byte UTF-8 does not decode counted as one.
+: CHARACTERS ( str -- n )
+   {: s:str :}
+   0 0 begin dup s STR:LEN < while
+      s swap UTF8:NEXT MATCH UTF8:scalar-step
+         scalar OF nip ENDOF
+         raw-byte OF nip ENDOF
+      ;MATCH
+      swap 1+ swap
+   repeat drop ;
+
+\ Whether S is longer than P's MaxLength.
+: LONGER? ( ^property str -- bool )
+   {: p:^ s:str :}
+   p PROPERTY-MAX-LENGTH @ MATCH option
+      none OF false ENDOF
+      some OF
+         {: most:n :}
+         s STR:LEN most > if s CHARACTERS most > else false then
+      ENDOF
+   ;MATCH ;
+
 \ Each arm checks the value, then writes its literal; V2's datetime
 \ literal is the checked UTC text without its `Z`.
 : LITERAL ( ^predicate ^key-ref str -- )
    {: p:^ k:^ s:str :}
    k KEY-REF-KIND @ MATCH key-kind
-      string OF p s QUOTED ENDOF
+      string OF k KEY-REF-PROPERTY @ s LONGER? 0= FITS p s QUOTED ENDOF
       boolean OF s BOOLEAN p s ESCAPED ENDOF
       guid OF s GUID p s" guid" s V2-TAGGED ENDOF
       binary OF p s BINARY ENDOF
@@ -337,6 +360,18 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
    REASON:FOUND pr SAY-TYPE
    REASON:FIX s" give METADATA a document that declares " REASON:APPEND
    pr SAY-TYPE ;
+
+\ ` of at most N characters`, N a MaxLength.
+: AT-MOST ( n -- )
+   {: most:n :}
+   s"  of at most " REASON:APPEND most FMT:INT$ REASON:APPEND
+   most 1 = if s"  character" else s"  characters" then REASON:APPEND ;
+
+: TEXT-FORM ( ^property -- )
+   PROPERTY-MAX-LENGTH @ MATCH option
+      none OF s" any text, such as `A-1`" REASON:APPEND ENDOF
+      some OF s" text" REASON:APPEND AT-MOST ENDOF
+   ;MATCH ;
 
 : RANGE-FORM ( n n -- )
    {: lo:n hi:n :}
@@ -386,7 +421,7 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
    k KEY-REF-PROPERTY @ {: pr:^ :}
    k KEY-REF-KIND @ MATCH key-kind
       string OF pr s VALUE-TEXT
-         s" any text, such as `A-1`" REASON:APPEND ENDOF
+         pr TEXT-FORM ENDOF
       boolean OF pr s VALUE-TEXT
          s" `true` or `false`" REASON:APPEND ENDOF
       guid OF pr s VALUE-TEXT

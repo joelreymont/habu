@@ -27,6 +27,7 @@
 
 require src/lib/error.f
 require src/lib/string.f
+require src/lib/string-option.f
 require src/lib/memory.f
 require src/lib/heap.f
 require src/lib/arena.f
@@ -230,6 +231,7 @@ STRUCTURE property OPAQUE DERIVE addr
    FIELD name str
    FIELD type str
    FIELD nullable bool
+   FIELD max-length option<n>
    FIELD complex-type nullable<entity-type>
    FIELD many bool
    FIELD kind option<key-kind>
@@ -1474,6 +1476,36 @@ CAST: >RECORD ( n -- ^t )
 : NULLABLE ( XML:reader ^doc -- XML:reader bool )
    s" Nullable" true BOOL-ATTR ;
 
+\ S's digits as a number, none for other text or a number past a cell.
+: WHOLE-NUMBER ( str -- option<n> )
+   {: s:str :}
+   s STR:LEN 0= if OPTION:NONE exit then
+   0 begin dup s STR:LEN < while
+      dup s STR:DATA + c@ STR:DIGIT? 0= if drop OPTION:NONE exit then
+      1+
+   repeat drop
+   s STR:>NUMBER? ;
+
+\ The current element's MaxLength, none when absent or `max` in any case:
+\ V4 spells it `max`, V2 `Max`.
+: MAX-LENGTH ( XML:reader ^doc -- XML:reader option<n> )
+   {: d:^ :}
+   d s" MaxLength" ATTR$ 0= if drop OPTION:NONE exit then
+   {: v:str :}
+   v s" max" STR:=CI if OPTION:NONE exit then
+   v WHOLE-NUMBER MATCH option
+      none OF
+         XML:LOCAL$ {: el:str :}
+         d d DOC-OFFSET @ PLACE
+         s" `MaxLength` of `" REASON:APPEND el REASON:APPEND
+         s" ` to be a whole number or `max`" REASON:APPEND
+         REASON:FOUND v QUOTE
+         REASON:FIX s" set `MaxLength` to a whole number or `max`" REASON:APPEND
+         E-METADATA REASON:STOP
+      ENDOF
+      some OF OPTION:SOME ENDOF
+   ;MATCH ;
+
 : ADD-PROPERTY ( ^doc ^property -- )
    {: d:^ p:^ :}
    p NULLABLE:SOME {: it :}
@@ -1496,6 +1528,7 @@ CAST: >RECORD ( n -- ^t )
    d DOC-OFFSET @ p PROPERTY-OFFSET !
    d s" Type" NEED p PROPERTY-TYPE !
    d NULLABLE p PROPERTY-NULLABLE !
+   d MAX-LENGTH p PROPERTY-MAX-LENGTH !
    d p PROPERTY-ANNOTATIONS ATTR-ANNOTATIONS
    d p ADD-PROPERTY
    p d DOC-PROPERTY !
@@ -1774,6 +1807,7 @@ CAST: >RECORD ( n -- ^t )
    name p PROPERTY-NAME !
    type p PROPERTY-TYPE !
    d s" Nullable" d DOC-V2? 0= BOOL-ATTR p PROPERTY-NULLABLE !
+   OPTION:NONE p PROPERTY-MAX-LENGTH !
    o OPERATION-HOLDER @ p PROPERTY-OWNER !
    d DOC-OFFSET @ p PROPERTY-OFFSET !
    d DOC-ARENA @ PARAMETERS-NEW {: r:^ :}

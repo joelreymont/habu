@@ -3,12 +3,15 @@
 \ with the expected text beside it; a V2 and a V4 page and record of the same
 \ records written plain and compared with one expected text, the V4 page
 \ also in 4.01's spelling; a binding to a singleton leading to no set; each
-\ corrupted copy rejected with its reason text, two with document text cut; and
+\ corrupted copy rejected with its reason text, two with document text cut, a
+\ MaxLength that is no whole number among them; and
 \ ODATA:KEY's literal for each type a key may hold, and its rejection naming the
 \ type's form with a value it takes, in both versions, over
 \ keys-v2.xml and keys-v4.xml, which hold one set per type the version writes
-\ in a key, keyed by it, string keys of one to three parts drawn by a
-\ property and read back; a record copied as sets whose types share a member
+\ in a key, keyed by it, a string longer than its MaxLength rejected and one
+\ of its length in characters taken, as a key and in a record WIRE-ENTITY
+\ writes, string keys of one to three parts drawn by a property and read
+\ back; a record copied as sets whose types share a member
 \ name with types they do not derive from; a navigation of another type
 \ leading to no set; properties and navigations looked up by name; a constant
 \ annotation named like a restriction kept; a valueless term in an
@@ -362,6 +365,9 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    s" test/fixtures/odata/filter-bool-text.xml"
    s" 15:26: expected `Bool` of `PropertyValue` to be true or false, found `yes`; set `Bool` to true or false"
    REJECTS
+   s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:DataServices>\n<Schema Namespace=\"N\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n<ComplexType Name=\"T\"><Property Name=\"P\" Type=\"Edm.String\" MaxLength=\"-6\"/></ComplexType>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n"
+   s" 4:23: expected `MaxLength` of `Property` to be a whole number or `max`, found `-6`; set `MaxLength` to a whole number or `max`"
+   ODATA:E-METADATA SOURCE-REJECTS
    s" test/fixtures/odata/mismatched-end.xml"
    s" 7:9: expected `</EntityType>`, found `EntityTypo`; close elements in the reverse of the order they were opened"
    XML:E-MALFORMED REJECTS-CODE ;
@@ -1136,6 +1142,16 @@ variable VALUE-LEN
    REJECTS-KEY
    m V4-FORMS ;
 
+\ Short's K has MaxLength 6, counted in characters: six of two bytes fit.
+: SHORT-KEYS ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" Short" s" 1000000"
+   s" expected a `Edm.String` value for key property `K`, found `1000000`; give `K` text of at most 6 characters"
+   REJECTS-KEY
+   m s" Short" s" 100000" s" ('100000')" WRITES
+   m s" Short" s\" \xC3\xA4\xC3\xB6\xC3\xBC\xC3\x84\xC3\x96\xC3\x9C"
+   s" ('%C3%A4%C3%B6%C3%BC%C3%84%C3%96%C3%9C')" WRITES ;
+
 : ORDER-VALUE ( ^ODATA:property -- str )
    ODATA:PROPERTY-NAME$ s" Year" STR:= if s" 2024" else s" it's a/b" then ;
 
@@ -1318,8 +1334,10 @@ variable PARTS
 : TEST-KEYS ( -- )
    ARENA:NEW {: a:^ :}
    a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW KEY-OUT !
-   a s" test/fixtures/odata/keys-v2.xml" MODEL dup 0 KEY-MODELS ! V2-KEYS
-   a s" test/fixtures/odata/keys-v4.xml" MODEL dup 1 KEY-MODELS ! V4-KEYS
+   a s" test/fixtures/odata/keys-v2.xml" MODEL dup 0 KEY-MODELS ! dup V2-KEYS
+   SHORT-KEYS
+   a s" test/fixtures/odata/keys-v4.xml" MODEL dup 1 KEY-MODELS ! dup V4-KEYS
+   SHORT-KEYS
    a s" test/fixtures/odata/v2.xml" MODEL MULTI-KEY
    a STRING-KEYS
    KEY-OUT @ VEC:DELETE
@@ -1745,10 +1763,23 @@ variable PARTS
    s\" {\"PartyID\":\"C9\",\"Home\":{\"City\":\"Y\",\"Since\":\"/Date(86400000)/\"},\"Branches\":[{\"City\":\"Z\",\"Since\":null}],\"Orders\":[{\"OrderID\":\"1\",\"Year\":2024,\"Placed\":\"/Date(1709596800000)/\",\"Buyer\":{\"PartyID\":\"C9\"}}]}"
    WIRES ;
 
+\ Short's K has MaxLength 6, counted in characters: six of two bytes fit;
+\ Free's MaxLength is V2's `Max` or V4's `max`, no limit.
+: SHORT-WIRES ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" Short" s\" {\"K\":\"1000000\"}"
+   s\" expected a `Edm.String` value for member `K`, found `\"1000000\"`; give `K` a string of at most 6 characters"
+   WIRE-REJECTS
+   m s" Short" s\" {\"K\":\"100000\"}" s\" {\"K\":\"100000\"}" WIRES
+   m s" Short" s\" {\"K\":\"\xC3\xA4\xC3\xB6\xC3\xBC\xC3\x84\xC3\x96\xC3\x9C\"}"
+   s\" {\"K\":\"\xC3\xA4\xC3\xB6\xC3\xBC\xC3\x84\xC3\x96\xC3\x9C\"}" WIRES
+   m s" Short" s\" {\"Free\":\"10000000\"}" s\" {\"Free\":\"10000000\"}" WIRES ;
+
 : TEST-WIRE-FORMS ( -- )
    ARENA:NEW {: a:^ :}
-   a s" test/fixtures/odata/keys-v2.xml" MODEL dup V2-WIRES V2-DATES
-   a s" test/fixtures/odata/keys-v4.xml" MODEL V4-WIRES
+   a s" test/fixtures/odata/keys-v2.xml" MODEL dup V2-WIRES dup V2-DATES
+   SHORT-WIRES
+   a s" test/fixtures/odata/keys-v4.xml" MODEL dup V4-WIRES SHORT-WIRES
    a V2$ MODEL V2-DEEP
    a ARENA:RELEASE ;
 

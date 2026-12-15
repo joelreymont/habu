@@ -1116,7 +1116,12 @@ private
 : KIND-FORM ( ^property key-kind bool -- )
    {: p:^ k:key-kind v2:bool :}
    k MATCH key-kind
-      string OF s\" a string, such as `\"A-1\"`" SAY ENDOF
+      string OF
+         p PROPERTY-MAX-LENGTH @ MATCH option
+            none OF s\" a string, such as `\"A-1\"`" SAY ENDOF
+            some OF s" a string" SAY AT-MOST ENDOF
+         ;MATCH
+      ENDOF
       boolean OF s" `true` or `false`" SAY ENDOF
       byte OF BYTE-RANGE RANGE-FORM ENDOF
       sbyte OF SBYTE-RANGE RANGE-FORM ENDOF
@@ -1617,7 +1622,9 @@ CAST: >WIRE ( ^u8 -- ^wire )
    {: v f:^ c:^ k:key-kind :}
    f V2-FRAME? {: v2:bool :}
    k MATCH key-kind
-      string OF v f [: drop true ;] GIVEN ENDOF
+      string OF
+         v f [: f WIRE-FRAME-PROPERTY @ swap LONGER? 0= ;] GIVEN
+      ENDOF
       boolean OF v f BOOLEAN-VALUE ENDOF
       byte OF v f BYTE-RANGE false INTEGER-VALUE ENDOF
       sbyte OF v f SBYTE-RANGE false INTEGER-VALUE ENDOF
