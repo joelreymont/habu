@@ -1572,6 +1572,15 @@ public
    t RANGE-NOTE
    HELP  s" write a number in that range" EMIT-STR ;
 
+\ The operand t of a `char` or `[char]`, which takes one byte, is longer. It is
+\ written through its help; the caller stops or keeps it.
+: CHAR-TOO-LONG ( str -- ) {: t:str :}
+   s" E-CHAR-TOO-LONG" OPEN
+   s" the character `" EMIT-STR  t EMIT-STR  s" ` is longer than one byte" EMIT-STR
+   t AT  s" not one byte" EMIT-STR
+   HELP  s" `char` and `[char]` take one byte: a quote is " EMIT-STR
+   S\" `char \"` or `[char] \"`, and a backslash `char \\` or `[char] \\`" EMIT-STR ;
+
 \ Writes the record of word w given a path len bytes long, empty, below 0 or
 \ past cap, the longest length the failing test allows, through its message:
 \ the caller may write one AT, then writes the help and ends the record. A w of

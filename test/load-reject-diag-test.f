@@ -635,6 +635,34 @@ undefine include
    ERR$ s" ^ rounds past the largest double" STR:CONTAINS? TTRUE
    ERR$ s" = range: a number with a `.` holds a magnitude up to the largest double, about 1.7976931348623157 * 10^308" STR:CONTAINS? TTRUE ;
 
+\ A `[char]` or `char` operand longer than one byte is rejected at the operand,
+\ never read as its first byte.
+: TEST-CHAR-OPERAND ( -- )
+   s" a [char] operand of more than one byte is rejected" T-LABEL
+   BODY$ S\" : LRD-QUOTE ( -- n ) [char] \\\" ;" FS:WRITE-ALL
+   BODY$ RUN
+   S\" error[E-CHAR-TOO-LONG]: the character `\\\"` is longer than one byte" s" :1:29"
+      BODY-REJECT-AT
+   ERR$ S\" = help: `char` and `[char]` take one byte: a quote is `char \"` or `[char] \"`, and a backslash `char \\` or `[char] \\`"
+      STR:CONTAINS? TTRUE
+   s" a TRUSTED: body's [char] operand of more than one byte is rejected" T-LABEL
+   BODY$ S\" TRUSTED: LRD-TQ ( -- n ) [char] \\\" ;" FS:WRITE-ALL
+   BODY$ RUN
+   S\" error[E-CHAR-TOO-LONG]: the character `\\\"` is longer than one byte" s" :1:33"
+      BODY-REJECT-AT
+   s" a top-level char operand of more than one byte is rejected" T-LABEL
+   BODY$ S\" char \\\" . cr" FS:WRITE-ALL
+   BODY$ RUN
+   S\" error[E-CHAR-TOO-LONG]: the character `\\\"` is longer than one byte" s" :1:6"
+      BODY-REJECT-AT
+   s" tools/check.f --all-errors keeps a long char operand and goes on" T-LABEL
+   BODY$ S\" char \\\" . cr\nzz-lrd-undefined\n" FS:WRITE-ALL
+   BODY$ CHECK-ALL-RUN
+   S\" error[E-CHAR-TOO-LONG]: the character `\\\"` is longer than one byte" s" :1:6"
+      BODY-REJECT-AT
+   s" error[E-UNDEFINED]: cannot find word `zz-lrd-undefined`" s" :2:1"
+      BODY-REJECT-AT ;
+
 \ A rejected generic word keeps `t` under `^` storing any type, so a caller
 \ binding it to a two-cell record is not rejected too. Only
 \ `tools/check.f --all-errors` goes on to check the caller.
@@ -1949,6 +1977,7 @@ variable LONG-U
    TEST-UNSOURCED-RECORD
    TEST-BIG-LITERAL
    TEST-BIG-FLOAT
+   TEST-CHAR-OPERAND
    TEST-REJECTED-STORED
    TEST-SECTION-CLASH
    TEST-CONSTRUCT-WIDE-AT

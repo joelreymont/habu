@@ -10277,6 +10277,7 @@ private
 97 constant MD-LOCAL-STRAY   \ a built definition appended a local outside a `{:` group (LOCAL-STRAY)
 98 constant MD-LOCAL-UNBOUND \ a built definition read a local no group bound before it (ITEM-LOCAL-REF)
 99 constant MD-LITERAL-RANGE \ a number token is out of range (LITERAL-TOK?); REJECTION:LITERAL-RANGE writes its record
+136 constant MD-CHAR-TOO-LONG \ a `[char]` operand is longer than one byte (CHAR-LIT-TOK); REJECTION:CHAR-TOO-LONG writes its record
 100 constant MD-FAM-AMBIG    \ match family token is a bare tail two used packages make public
 101 constant MD-MEMBER-TOP   \ a generic member's word at top level runs with its declared number, which the receiver's instance moves (TFAM-MEMBER-STEP?)
 112 constant MD-CATCH-TOP    \ a top-level `catch` of a body that changes the stack (CATCH-RESHAPE-REJECT)
@@ -33131,11 +33132,23 @@ variable XPORT-TAIL
    h E-HASR@ 0 <> IF EXIT THEN
    h EFF-DATA-ROWS SKIPPED-STEP ;
 
+\ Pins the load's rejection of a `[char]` operand longer than one byte on the
+\ operand, unless an earlier rejection or a token left to the run holds it.
+: CHAR-LIT-FAIL ( -- )
+   RCOMPILE @ 0=  CREJECT @ 0= and  LEFT-OFF? 0= and IF
+      MD-CHAR-TOO-LONG MDIAG !  RF-REASON REJECTION-TAKE  -1 RCOMPILE !
+      CPAY-B @ TADDR CPAY-U @ >str FAIL-PIN!
+      CPAY-B @ FAILB !  FAILB @ FAILTU @ + FAILE !
+   THEN
+   0 OK !  -1 FAILSET ! ;
+
 \ A body's `[char] x` compiles the literal x by its primitive entry, never by a
-\ word of that spelling, swallows its operand and leaves x's first byte.
+\ word of that spelling, swallows its operand and leaves x's one byte; a longer
+\ operand is rejected.
 : CHAR-LIT-TOK ( str -- )
    PE-SYM-OF PRIM-FIRST-SYM E-PTR EFF-APPLY
    LITERAL-PAYLOAD-STEP
+   CPAY-U @ 1 > IF CHAR-LIT-FAIL EXIT THEN
    CPAY-ON @ IF CPAY-B @ TADDR c@ LIT-FACT! THEN ;
 
 : PKG-LIT-COPY-C ( ^u8 n -- ) {: a:^ i:n :}

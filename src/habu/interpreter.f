@@ -944,9 +944,13 @@ private
 : PUSH-PKG ( -- )
    [: OPEN-PKG-NAME TOP-EV-STR HOOK ;] STR-LITERAL RUN-LITERAL ;
 
-\ No definition is open at top level, so no body text captures the operand.
+\ The operand's one byte; a longer operand is rejected. No definition is open at
+\ top level, so no body text captures the operand.
 : FIRST-BYTE ( -- n )
    s" char" OPERAND
+   TOKEN$ STR:LEN 1 > if
+      TOKEN$ REJECTION:CHAR-TOO-LONG  EXIT-STATUS:REJECTED REJECTION:STOP
+   then
    TOKEN$ STR:DATA c@ ;
 
 \ The hook sees the operand as the token.

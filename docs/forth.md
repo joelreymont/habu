@@ -2930,12 +2930,15 @@ sections above.
 - **Parsing operands are data.** Top-level `'` and `char`, and body `[']` and
   `[char]`, consume the next blank-delimited token, even across lines, without
   treating its spelling as a comment, quote, definition or reserved name.
-  Thus `char : constant COLON` and `: F ( -- n ) [char] ( ;` are valid. A
-  lexical local takes precedence byte-for-byte over a keyword of the same
-  spelling; `{: char :} char` reads the local and consumes no operand. A local
-  declared in a block dies at its closer; an enclosing local in a quotation
-  still binds and is read there. A dictionary word
-  that parses, such as `require` or `SEE`, is resolved by scope and is not
+  Thus `char : constant COLON` and `: F ( -- n ) [char] ( ;` are valid.
+  `char` and `[char]` take the operand's one byte: an operand of more bytes,
+  as `[char] \"` or the UTF-8 `[char] é`, is `E-CHAR-TOO-LONG` at the
+  operand, rc 70. A quote is `char "` or `[char] "`, and a backslash
+  `char \` or `[char] \`. A lexical local takes precedence byte-for-byte
+  over a keyword of the same spelling; `{: char :} char` reads the local and
+  consumes no operand. A local declared in a block dies at its closer; an
+  enclosing local in a quotation still binds and is read there. A dictionary
+  word that parses, such as `require` or `SEE`, is resolved by scope and is not
   inferred to be a keyword from its spelling.
 - **Definer names are raw `parse-name` operands.** `package (` names `(` and
   `: \ ( -- n ) 1 ;` names `\`; they do not open a comment or line

@@ -9,10 +9,9 @@ require src/lib/test/assert.f
 package NATIVE-LEXICAL-FIXTURE
 public
 
-\ A local named after a control word does not close its arm. The raw operand
-\ after [char] is also not a closer, although it has that spelling.
+\ A local named after a control word does not close its arm.
 : NLS-CONTROL-WORD ( bool -- n )
-   if 9 {: then:n :} [char] then drop then else 0 then ;
+   if 9 {: then:n :} then else 0 then ;
 
 \ A local with the exact spelling of the string opener is an ordinary value
 \ in its arm. The opener after `then` is the global string word again.

@@ -65,7 +65,7 @@ DYNAMIC-BUFFER TOKEN-LEN n
 DYNAMIC-BUFFER TOKEN-KIND n
 DYNAMIC-BUFFER TOKEN-A0 n
 DYNAMIC-BUFFER TOKEN-A1 n
-DYNAMIC-BUFFER TOKEN-U n               \ a string's body length
+DYNAMIC-BUFFER TOKEN-U n               \ a string's body or a character's operand length
 DYNAMIC-BUFFER TOKEN-AT n              \ where an escaped string's body starts in BODIES, else -1
 DYNAMIC-BUFFER TOKEN-LOST n            \ the family of a width its token lost (-1 for none), or NO-LOSS
 DYNAMIC-BUFFER BODIES u8
@@ -1846,9 +1846,16 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
    xt r EMIT-ADDR-CODE
    r PUSH-REG ;
 
-\ Character token k: its operand's first byte, the token's a0: `[char] é` is the
-\ 195 that begins its UTF-8.
-: DO-CHAR ( n -- ) TOKEN-A0 @ PUSH-CONST ;
+\ Character token k: its operand's one byte, the token's a0. A longer operand,
+\ the last TOKEN-U bytes of the token's span, is rejected here: a TRUSTED: body
+\ compiles whatever the checker's verdict, so this is its only refusal.
+: DO-CHAR ( n -- ) {: k:n :}
+   k TOKEN-U @ {: u:n :}
+   u 1 > if
+      k TOKEN$ {: s:str :}
+      s STR:DATA s STR:LEN + u -  u >str REJECTION:CHAR-TOO-LONG REJECT
+   then
+   k TOKEN-A0 @ PUSH-CONST ;
 
 \ Where the running engine's `execute` starts once OPS-MAP ran, else 0.
 SCRATCH-VARIABLE EXEC-START
@@ -3533,6 +3540,7 @@ variable SCAN-LO                     \ the ordinal of its first token
       s STR:LEN k TOKEN-U !
       s STR:DATA at <> if s k KEEP-BODY then
    then
+   kind K-CHAR = if s STR:LEN k TOKEN-U ! then
    k 0= if at NAME-A !  ru NAME-U ! then ;
 
 \ Fact's w places, appended to PLACE-OFF, PLACE-BYTES and PLACE-FLAG: the

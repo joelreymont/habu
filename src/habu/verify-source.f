@@ -1139,6 +1139,14 @@ CAST: BINDING-ACTION ( n -- [ str -- n n n ] )
 : OPERAND ( -- str )
    NEXT-RAW dup STR:LEN 0= IF NAME-STOP THEN ;
 
+\ A `char` operand o, which takes one byte; a longer one is rejected, and kept
+\ under MULTI-ERR? while the scan goes on past it.
+: CHAR-ONE ( str -- ) {: o:str :}
+   o STR:LEN 1 > IF
+      o REJECTION:CHAR-TOO-LONG
+      MULTI-ERR? IF REJECTION:KEEP ELSE EXIT-STATUS:REJECTED REJECTION:STOP THEN
+   THEN ;
+
 \ A definer takes its name as the next raw token, so `create s"` names a word
 \ `s"`; every definer rejects a `(` or `\` name (REJECTION:NOT-A-NAME). A
 \ comment or string rule there would hand the definer a later token instead.
@@ -3821,7 +3829,7 @@ private
 \ word that renders source is deferred at its token, as at top level.
 : STRUCTURE-USE ( str -- )
    dup TOP-PARSER? IF
-      dup CHAR-KEYWORD? IF drop OPERAND drop EXIT THEN
+      dup CHAR-KEYWORD? IF drop OPERAND CHAR-ONE EXIT THEN
       drop OPERAND
       dup TOP-BINDING drop drop 0= IF drop EXIT THEN
       false TOP-VERDICT drop EXIT
@@ -4484,7 +4492,7 @@ ENUM definer-arm DERIVE eq
 : TOP-OPERAND ( str -- )
    {: s:str :}
    OPERAND {: o:str :}
-   s CHAR-KEYWORD? IF EXIT THEN
+   s CHAR-KEYWORD? IF o CHAR-ONE EXIT THEN
    CSR-TOP
    COMPOSE-ON @ INDEX-ON @ or 0= IF EXIT THEN
    \ A mover's token may be executed, so the tick ends the walk as a call would.
