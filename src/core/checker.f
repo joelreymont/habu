@@ -6009,9 +6009,11 @@ TABLE-BASE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
 \ The instance set matches an instance, the family set any of its family.
 0 constant CAST-INSTANCES
 1 constant CAST-FAMILIES
-\ CAST-SEEN+ adds one entry at a time, so CAST-SEEN-CAP doubles from 64 and the
-\ mask reaches every bucket.
-: CAST-SEEN-BKT ( n -- ^n ) CAST-SEEN-CAP @ 1 - and CAST-SEEN-HEAD ;
+\ CAST-SEEN+ adds one entry at a time, so CAST-SEEN-CAP doubles from 64. A bucket
+\ is the mixed product's top log2(CAST-SEEN-CAP) bits: an FNV fold's low bits
+\ come from its terms' low bits alone, which are mostly tag.
+: CAST-SEEN-BKT ( n -- ^n )
+   HIDX-MIX *  CAST-SEEN-CAP @ leading-zeros 1 + rshift  CAST-SEEN-HEAD ;
 : CAST-SEEN-LINK ( n -- ) {: i:n :}
    i CAST-SEEN-HASH @ CAST-SEEN-BKT {: b:^ :}
    b @ i CAST-SEEN-NEXT !
@@ -6095,7 +6097,8 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
 : MEMBERS-HEAD ( n -- ^n ) 3 MEMBERS-CELL ;
 : MEMBERS-ROW ( n -- ^n ) 4 MEMBERS-CELL ;
 : MEMBERS-STAMP ( n -- ^n ) 5 MEMBERS-CELL ;
-: MEMBERS-BKT ( n -- ^n ) MEMBERS-CAP @ 1 - and MEMBERS-HEAD ;
+: MEMBERS-BKT ( n -- ^n )
+   HIDX-MIX *  MEMBERS-CAP @ leading-zeros 1 + rshift  MEMBERS-HEAD ;
 : MEMBERS-KEY ( n -- n ) CAST-NEG CAST-INST-HASH ;
 : MEMBERS-LINK ( n -- ) {: i:n :}
    i MEMBERS-HASH @ MEMBERS-BKT {: b:^ :}
