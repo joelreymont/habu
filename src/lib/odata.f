@@ -124,11 +124,12 @@
 \ the value, thrown straight after the callback that gave it; a rejection
 \ leaves the vector as it was.
 \ WIRE-ENTITY writes the wire form of one plain record of a type, a request
-\ body in the form the type's version writes each value (response.f cites
-\ the JSON formats): V2 Edm.Byte, Edm.SByte, Edm.Int64, Edm.Decimal,
-\ Edm.Double, Edm.Single, Edm.Guid and Edm.Time as strings, Edm.Int16 and
-\ Edm.Int32 as numbers, `YYYY-MM-DDThh:mm:ss[.fff]Z` or a date alone,
-\ midnight UTC, of an Edm.DateTime or Edm.DateTimeOffset member as
+\ body in the form the type's version writes each value (response.f cites the
+\ JSON formats): V2 Edm.Int64, Edm.Decimal, Edm.Double, Edm.Single, Edm.Guid
+\ and Edm.Time as strings, Edm.Byte, Edm.SByte, Edm.Int16 and Edm.Int32 as
+\ numbers (Byte and SByte against the V2 JSON format, as SAP Gateway reads and
+\ writes them: it rejects the string), `YYYY-MM-DDThh:mm:ss[.fff]Z` or a date
+\ alone, midnight UTC, of an Edm.DateTime or Edm.DateTimeOffset member as
 \ `/Date(ms)/` in the reform calendar, and `hh:mm:ss[.f]` of an Edm.Time one
 \ as `PThhHmmMss[.f]S`; V4 every integer, decimal and floating type as a
 \ number (the body of a request that does not set IEEE754Compatible=true),

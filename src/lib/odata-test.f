@@ -1644,11 +1644,13 @@ variable PARTS
    m s" Items" r r ROUND-TRIP
    a ARENA:RELEASE ;
 
-\ Each V2 type's wire form, over keys-v2.xml's set of its name.
+\ Each V2 type's wire form, over keys-v2.xml's set of its name; Byte and
+\ SByte numbers read back by COPY-ENTITY.
 : V2-WIRES ( ^ODATA:metadata -- )
    {: m:^ :}
-   m s" Byte" s\" {\"K\":5}" s\" {\"K\":\"5\"}" WIRES
-   m s" SByte" s\" {\"K\":\"-5\"}" s\" {\"K\":\"-5\"}" WIRES
+   m s" Byte" s\" {\"K\":5}" s\" {\"K\":5}" ROUND-TRIP
+   m s" SByte" s\" {\"K\":\"-5\"}" s\" {\"K\":-5}" WIRES
+   m s" SByte" s\" {\"K\":-128}" s\" {\"K\":-128}" ROUND-TRIP
    m s" Int16" s\" {\"K\":\"12\"}" s\" {\"K\":12}" WIRES
    m s" Int32" s\" {\"K\":-7}" s\" {\"K\":-7}" WIRES
    m s" Int64" s\" {\"K\":9007199254740993}" s\" {\"K\":\"9007199254740993\"}" WIRES

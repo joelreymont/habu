@@ -20,21 +20,22 @@
 \ Each wire form follows the version's JSON format: V2 the OData V2 JSON
 \ Format (odata.org), section 4 "Primitive Types", which writes Edm.Byte,
 \ Edm.SByte, Edm.Int64, Edm.Decimal, Edm.Double, Edm.Single, Edm.Guid and
-\ Edm.Time as JSON strings of their literal forms, Edm.Int16 and Edm.Int32
-\ as JSON numbers, Edm.Binary as a base64 string and Edm.DateTime as
-\ `/Date(ms)/`; Edm.DateTimeOffset, which the section gives the URI literal
-\ form, is written `/Date(ms)/` too, the UTC instant SAP writes as
-\ `/Date(ms+0000)/`; V4 the OData JSON Format 4.01, section 7.1 "Primitive
-\ Value", which writes every integer, decimal and floating type as a JSON
-\ number but INF, -INF and NaN as strings, and Edm.Binary, Edm.Date,
-\ Edm.DateTimeOffset, Edm.Duration, Edm.Guid, Edm.TimeOfDay and an
-\ enumeration as strings of the OData ABNF's binaryValue (base64url),
-\ dateValue, dateTimeOffsetValue, durationValue, guidValue, timeOfDayValue
-\ and enumValue. A complex value is an object of its members (V2 section 13,
-\ V4 section 7.2), a collection an array (V4 sections 7.3 and 7.4), and a
-\ deep insert writes a navigation as its expanded form (V4 section 8.4): an
-\ object for a to-one one and an array of objects for a to-many one, V2's an
-\ array as its section 9 "Inline Representation of Associated Entries"
+\ Edm.Time as JSON strings of their literal forms, Edm.Int16 and Edm.Int32 as
+\ JSON numbers, Edm.Binary as a base64 string and Edm.DateTime as
+\ `/Date(ms)/`, but Edm.Byte and Edm.SByte go out as numbers, as SAP Gateway
+\ reads and writes them: it rejects the string; Edm.DateTimeOffset, which the
+\ section gives the URI literal form, is written `/Date(ms)/` too, the UTC
+\ instant SAP writes as `/Date(ms+0000)/`; V4 the OData JSON Format 4.01,
+\ section 7.1 "Primitive Value", which writes every integer, decimal and
+\ floating type as a JSON number but INF, -INF and NaN as strings, and
+\ Edm.Binary, Edm.Date, Edm.DateTimeOffset, Edm.Duration, Edm.Guid,
+\ Edm.TimeOfDay and an enumeration as strings of the OData ABNF's binaryValue
+\ (base64url), dateValue, dateTimeOffsetValue, durationValue, guidValue,
+\ timeOfDayValue and enumValue. A complex value is an object of its members
+\ (V2 section 13, V4 section 7.2), a collection an array (V4 sections 7.3 and
+\ 7.4), and a deep insert writes a navigation as its expanded form (V4 section
+\ 8.4): an object for a to-one one and an array of objects for a to-many one,
+\ V2's an array as its section 9 "Inline Representation of Associated Entries"
 \ writes it, in no `results` object.
 
 require src/lib/error.f
@@ -1618,8 +1619,8 @@ CAST: >WIRE ( ^u8 -- ^wire )
    k MATCH key-kind
       string OF v f [: drop true ;] GIVEN ENDOF
       boolean OF v f BOOLEAN-VALUE ENDOF
-      byte OF v f BYTE-RANGE v2 INTEGER-VALUE ENDOF
-      sbyte OF v f SBYTE-RANGE v2 INTEGER-VALUE ENDOF
+      byte OF v f BYTE-RANGE false INTEGER-VALUE ENDOF
+      sbyte OF v f SBYTE-RANGE false INTEGER-VALUE ENDOF
       int16 OF v f INT16-RANGE false INTEGER-VALUE ENDOF
       int32 OF v f INT32-RANGE false INTEGER-VALUE ENDOF
       int64 OF v f INT64-RANGE v2 INTEGER-VALUE ENDOF
