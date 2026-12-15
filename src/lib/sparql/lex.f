@@ -415,11 +415,11 @@ FILL-CLASS
    kind T-WORD = kind T-PUNCT = or if text TEXT-ID else 0 then
    token TOKEN-ID ! ;
 
-\ Steps over count hex digits; the position follows a %.
-: REQUIRE-HEX ( ^syntax n -- )
-   {: state count:n :}
+\ Steps over two hex digits; the position follows a %.
+: REQUIRE-HEX ( ^syntax -- )
+   {: state :}
    state SYNTAX-POSITION @ 1- {: percent:n :}
-   count 0 ?do
+   2 0 ?do
       state PEEK HEX? 0= if
          percent 1+ state SYNTAX-POSITION !
          state percent s" a hex digit after %"
@@ -590,7 +590,7 @@ FILL-CLASS
             s" remove the backslash" REJECT-BYTE
       then state STEP
       escaped 37 <> if exit then
-   then state 2 REQUIRE-HEX ;
+   then state REQUIRE-HEX ;
 
 : NAME-STEP? ( ^syntax -- bool )
    {: state :}
