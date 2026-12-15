@@ -2291,6 +2291,20 @@ private
    text s" FROM f.a AS u WHERE u.s = t1.v1" AT-OF
    text s" UNION ALL SELECT t" AT-OF < TTRUE ;
 
+\ On the corpus store, whose f.e indexes no object column, a kept EXISTS reads
+\ f.e by subject from the constant-narrowed f.b, never first by the outer ?s.
+: TEST-EXISTS-UNSERVED-LINK ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" an outer link no index serves does not lead a run" T-LABEL
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: st:^ :}
+   s" test/sparql/corpus/store.json" st FS:READ-FILE+ TTRUE
+   st VEC:BYTES s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT * WHERE { ?s <urn:a> ?o . FILTER EXISTS { ?v8 <urn:e> ?s . ?v8 <urn:b> <urn:n:1486> } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" FROM f.e AS u WHERE u.oi =" STR:COUNT-SUB 0 T=
+   text s" FROM f.e AS u WHERE u.s =" STR:COUNT-SUB 1 T= ;
+
 \ A nest of EXISTS each of one union meets the enclosing level in its WHERE,
 \ never inside a branch, so PostgreSQL joins each.
 : TEST-EXISTS-NEST ( ^ARENA:arena ^VEC:vector<u8> -- )
@@ -3345,6 +3359,7 @@ private
    arena sql TEST-EXISTS-EARLY
    arena sql TEST-EXISTS-UNION-EARLY
    arena sql TEST-EXISTS-BIND-ORDER
+   arena sql TEST-EXISTS-UNSERVED-LINK
    arena sql TEST-EXISTS-NEST
    arena sql TEST-EXISTS-MERGED-LATE
    arena sql TEST-EXISTS-NEGATED
@@ -8880,6 +8895,52 @@ private
    s\" \"sources\": [{\"from\": \"t.nums\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"n\", \"shape\": \"num\", \"digest\": \"hash_numeric\", \"indexed\": true}}, "
    c PAIR-REPLACE c VEC:BYTES ;
 
+\ The corpus store with f.a's object column met through its md5 digest.
+: DIGEST-CORPUS-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: st:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   s" test/sparql/corpus/store.json" st FS:READ-FILE+ TTRUE
+   st VEC:BYTES
+   s\" \"from\": \"f.a\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}"
+   s\" \"from\": \"f.a\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true, \"digest\": \"md5\"}"
+   out PAIR-REPLACE out VEC:BYTES ;
+
+\ An index on a digest serves a generic substitution's link through it: a NOT
+\ EXISTS reads f.a by the outer ?x first, not f.b whole.
+: TEST-DIGEST-SERVED-LINK ( ^ARENA:arena -- ) {: arena:^ :}
+   s" a digest's index serves an outer link" T-LABEL
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al DIGEST-CORPUS-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s\" SELECT * WHERE { { ?x <urn:b> ?y } UNION { VALUES ?x { \"lit\" } } FILTER NOT EXISTS { ?z <urn:b> ?w . ?z <urn:a> ?x . } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" FROM f.a AS u WHERE u.o = f.id(" STR:COUNT-SUB 1 T=
+   text s" FROM f.b AS u WHERE u.s = " STR:COUNT-SUB 1 T= ;
+
+\ The corpus store with f.e's object columns indexed.
+: COLUMNS-CORPUS-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: st:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   s" test/sparql/corpus/store.json" st FS:READ-FILE+ TTRUE
+   st VEC:BYTES
+   s\" \"o\": {\"cols\": [{\"col\": \"oi\", \"shape\": \"id\"}, {\"col\": \"onum\", \"shape\": \"num\"}]}"
+   s\" \"o\": {\"cols\": [{\"col\": \"oi\", \"shape\": \"id\", \"indexed\": true}, {\"col\": \"onum\", \"shape\": \"num\", \"indexed\": true}]}"
+   out PAIR-REPLACE out VEC:BYTES ;
+
+\ Indexed columns serve no generic substitution's link, which meets them by
+\ COALESCE: a kept EXISTS reads f.e by its subject, not first by the outer ?s.
+: TEST-COLUMNS-UNSERVED-LINK ( ^ARENA:arena -- ) {: arena:^ :}
+   s" indexed columns serve no generic outer link" T-LABEL
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al COLUMNS-CORPUS-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s\" SELECT * WHERE { { ?s <urn:a> ?o } UNION { VALUES ?s { \"lit\" } } FILTER EXISTS { ?v8 <urn:e> ?s . ?v8 <urn:b> <urn:n:1486> } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" FROM f.e AS u WHERE u.s =" STR:COUNT-SUB 1 T=
+   text s" FROM f.e AS u WHERE COALESCE(" STR:COUNT-SUB 0 T= ;
+
 \ head, k repeats of item, then tail.
 : HEAVY-REPEATED ( ^VEC:vector<u8> n str str str -- )
    {: q:^ k:n head:str item:str tail:str :}
@@ -13138,6 +13199,8 @@ private
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-MEET-DIGEST ;] ARENA:WITH
    [: TEST-DIGEST-HEAVY ;] ARENA:WITH
+   [: TEST-DIGEST-SERVED-LINK ;] ARENA:WITH
+   [: TEST-COLUMNS-UNSERVED-LINK ;] ARENA:WITH
    [: TEST-UNION-HEAVY ;] ARENA:WITH
    [: TEST-OPTIONAL-BIND ;] ARENA:WITH
    [: TEST-PRESENT ;] ARENA:WITH [: TEST-UNREAD-BIND ;] ARENA:WITH

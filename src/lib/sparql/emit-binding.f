@@ -1614,13 +1614,18 @@ private
    v s"  AND " +SQL plan v d x +APPLY-BARE v s"  = " +SQL
    v d +OPEN-CALL plan v x BINDING-SHAPE @ y +NATIVE-OF v s" )" +SQL ;
 
+\ Whether x carries a digest and y the same.
+: SAME-DIGEST? ( ^binding ^binding -- bool )
+   {: x:^ y:^ :}
+   x BINDING-DIGEST @ {: d:str :}
+   d STR:LEN 0<> d y BINDING-DIGEST @ STR:= and ;
+
 \ Appends ` AND d(x) = d(y)`, both as +BARE writes them, for the digest d
 \ x and y share; nothing when they carry none or differ.
 : +SAME-DIGEST ( ^plan ^rel ^binding ^binding -- )
    {: plan v:^ x:^ y:^ :}
+   x y SAME-DIGEST? 0= if exit then
    x BINDING-DIGEST @ {: d:str :}
-   d STR:LEN 0= if exit then
-   d y BINDING-DIGEST @ STR:= 0= if exit then
    v s"  AND " +SQL plan v d x +APPLY-BARE v s"  = " +SQL
    plan v d y +APPLY-BARE ;
 
@@ -1799,6 +1804,19 @@ ENUM meet-case
          plan v x y +SAME-DIGEST
          v y +CLOSE-GUARD v x +CLOSE-GUARD v
       ENDOF
+   ;MATCH ;
+
+\ Whether SAME-SQL tests b's column by its digest where b meets o: by b's own
+\ where b is the native side of a native meet, else by one b and o share.
+: DIGEST-MET? ( ^plan ^binding ^binding -- bool )
+   {: plan b:^ o:^ :}
+   plan b o MEET-FORM MATCH meet-case
+      none OF false ENDOF
+      one OF false ENDOF
+      keyed OF 2drop 2drop false ENDOF
+      spreads OF 2drop false ENDOF
+      native OF drop {: x:^ :} x b = x BINDING-DIGEST @ STR:LEN 0<> and ENDOF
+      plain OF SAME-DIGEST? ENDOF
    ;MATCH ;
 
 \ b becomes the constant's value, a binding outside any scope.

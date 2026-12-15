@@ -114,12 +114,13 @@
 \ one value in every row, it links no item to the rows the run starts from.
 \ The substitution gives a variable one value per row, as a probed walk's
 \ start does in its further steps, so an item linked only through such
-\ variables multiplies the rows so far: it, and a union each of whose arms
-\ meets the substitution bare, comes after the items that bind always a
-\ variable the rows so far bind and before the others. A walk with a given
-\ end ranks as a triple of its ends. Another comes after the items that bind
-\ always a variable the bindings so far bind and before the others where
-\ they bind an end of it, else after all.
+\ variables on a part an index serves multiplies the rows so far: it, and a
+\ union each of whose arms meets the substitution bare, comes after the items
+\ that bind always a variable the rows so far bind and before the others. A
+\ substituted end no index serves is not given: it reads the table whole per
+\ row. A walk with a given end ranks as a triple of its ends. Another comes
+\ after the items that bind always a variable the bindings so far bind and
+\ before the others where they bind an end of it, else after all.
 \ Of the others, one that variables the items bind always lead from to a
 \ walk with no given end comes before one they lead to none; then, after the
 \ given end, one on a walk's subject's side before one on its object's, as
@@ -2849,13 +2850,68 @@ ENUM fold-on
    plan PLAN-LINKS @ var VEC:AT @ s = if true exit then
    plan r var BOUND-NOW? ;
 
-\ Whether the item has a given end, as a run's order counts it: any but a
-\ joined triple, which needs an end GIVEN?, FILTER-FIXED? or r BINDS-CONSTANT?.
+\ Whether `=` on slot sl reaches its index where its variable meets u, the
+\ substitution's or none: indexed, no `lookup`, and a `digest` the meet tests.
+: SLOT-SERVED? ( ^plan ^slot nullable<binding> -- bool )
+   {: plan sl:^ u :}
+   sl SLOT-INDEXED? 0= sl SLOT-LOOKUP? or if false exit then
+   sl SLOT-DIGEST @ STR:LEN 0= if true exit then
+   u MATCH nullable
+      none OF false ENDOF
+      some OF {: o:^ :}
+         \ The slot's binding as the meet reads it, sql and alias unwritten.
+         plan WORK-AL [type] binding ALLOC:NEW {: b:^ :}
+         sl SLOT-KIND {: shape:n t:str :}
+         b o BINDING-VAR @ shape plan PLAN-EMPTY @ t SET-BINDING
+         sl NULLABLE:SOME b BINDING-SLOT ! sl SLOT-DIGEST @ b BINDING-DIGEST !
+         plan b o DIGEST-MET?
+      ENDOF
+   ;MATCH ;
+
+\ Whether `=` on the joined triple's part k, its columns unbound yet, reaches an
+\ index in each run of live choices by its one slot; several meet by COALESCE.
+: SERVED-PART? ( ^plan ^item n -- bool )
+   {: plan it:^ k:n :}
+   plan it k ITEM-PART OUTER-ALWAYS {: u :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan it LIVE-RECORDS {: recs:^ :}
+   true 0 begin over over recs VEC:COUNT < and while
+      nip {: j:n :} plan recs j RUN-STOP {: stop:n :}
+      plan plan recs j stop RUN-COPY k DISTINCT-AT {: cols:^ :}
+      cols VEC:COUNT 1 = if
+         plan plan cols 0 VEC:AT @ k RECORD-SLOT u SLOT-SERVED?
+      else false then
+      stop
+   repeat drop
+   work mark ARENA:CUT ;
+
+\ Whether an index serves var's link to the outer row on some part of the item,
+\ or the item is no joined triple.
+: SERVED-LINK? ( ^plan ^item n -- bool )
+   {: plan it:^ var:n :}
+   it JOINED-TRIPLE? 0= if true exit then
+   3 0 do
+      plan it i ITEM-PART FOUND-VAR var = if
+         plan it i SERVED-PART? if true unloop exit then
+      then
+   loop false ;
+
+\ Whether the item's part k is given: a constant, or a variable the
+\ substitution binds always on a part an index serves.
+: GIVEN-PART? ( ^plan ^item n -- bool )
+   {: plan it:^ k:n :}
+   it k ITEM-PART {: node:n :}
+   plan TREE node VARIABLE? 0= if true exit then
+   plan node OUTER-ALWAYS NULLABLE:SOME? 0= if false exit then
+   plan it k SERVED-PART? ;
+
+\ Whether the item has a given end, as a run's order counts it: any but a joined
+\ triple, which needs an end GIVEN-PART?, FILTER-FIXED? or r BINDS-CONSTANT?.
 : GIVEN-END? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
    it JOINED-TRIPLE? 0= if true exit then
-   plan it 0 ITEM-PART GIVEN? if true exit then
-   plan it 2 ITEM-PART GIVEN? if true exit then
+   plan it 0 GIVEN-PART? if true exit then
+   plan it 2 GIVEN-PART? if true exit then
    plan it 0 ITEM-PART FOUND-VAR  plan it 2 ITEM-PART FOUND-VAR {: s:n o:n :}
    plan s FILTER-FIXED? if true exit then
    plan o FILTER-FIXED? if true exit then
@@ -2988,7 +3044,7 @@ STRUCTURE place DERIVE addr FIELD item ^item FIELD source n ;STRUCTURE
    loop if plan run r es +WALKED then es ;
 
 \ Bands over an ENDS rank, which stays below OUTER-LINKED: OUTER-LINKED where
-\ only ROW-GIVEN? variables link the item, LINKED where the rows so far do.
+\ only SERVED-LINK? ROW-GIVEN? variables link the item, LINKED where rows do.
 9 constant OUTER-LINKED
 OUTER-LINKED 2 * constant LINKED
 OUTER-LINKED 3 * constant RANK-COUNT
@@ -3063,20 +3119,22 @@ STRUCTURE ranking DERIVE addr
       it WALK-ITEM? if 2 else it ITEM-COLUMNS @ LEN then +
    loop ;
 
-\ Binds var: each item in the running that binds it always and ranks below
-\ band moves to band, keeping its ENDS rank.
-: RAISE ( ^ranking n n -- )
-   {: rk:^ var:n band:n :}
+\ Binds var: each item k in the running that binds it always, ranks below
+\ band and that ok holds of moves to band, keeping its ENDS rank.
+: RAISE-WHERE ( ^ranking n n [ n -- bool ] -- )
+   {: rk:^ var:n band:n ok :}
    rk RANKING-HEADS @ var VEC:AT {: head:^ :}
    head @ begin dup 0 > while
       rk RANKING-HOLDINGS @ swap 1- VEC:AT {: h:^ :}
       h HOLDING-ITEM @ {: k:n :}
       rk RANKING-RANKS @ k VEC:AT @ {: r:n :}
       r -1 > r band < and if
-         rk k -RANK  rk k r OUTER-LINKED mod band + +RANK
+         k ok execute if rk k -RANK  rk k r OUTER-LINKED mod band + +RANK then
       then
       h HOLDING-NEXT @
    repeat drop 0 head ! ;
+
+: RAISE ( ^ranking n n -- ) [: drop true ;] RAISE-WHERE ;
 
 \ Whether a column of the item is a variable the sub-SELECT whose body
 \ compiles projects.
@@ -3211,8 +3269,8 @@ STRUCTURE ranking DERIVE addr
    loop drop  plan f r CLOSE-FENCE
    was plan PLAN-NODE ! ;
 
-\ The run's ranking in the work arena, non-constant BOUND-NOW? variables and
-\ a MEETS-ROW? union raised; sub-SELECTs held last, as HELD-ELSEWHERE? reads.
+\ The run's work-arena ranking, sub-SELECTs held last; raised: a MEETS-ROW?
+\ union, ROW-GIVEN? variables where SERVED-LINK?, other non-constant BOUND-NOW?.
 : NEW-RANKING ( ^plan ^VEC:vector<place> ^relation -- ^ranking )
    {: plan run:^ r:^ :}
    plan WORK-AL {: al:^ :}
@@ -3240,7 +3298,9 @@ STRUCTURE ranking DERIVE addr
    loop
    held VEC:COUNT 0 ?do
       held i VEC:AT @ {: var:n :}
-      plan var ROW-GIVEN? if rk var OUTER-LINKED RAISE
+      plan var ROW-GIVEN? if
+         rk var OUTER-LINKED
+         [: plan run rot VEC:AT PLACE-ITEM @ var SERVED-LINK? ;] RAISE-WHERE
       else plan r RELATION-BINDINGS @ var BINDS-ALWAYS?
          plan r var BINDS-CONSTANT? 0= and
          if rk var LINKED RAISE then
