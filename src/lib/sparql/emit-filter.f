@@ -668,6 +668,48 @@ private
    plan e [: plan swap COLUMN-ROW row ROW-CLASH? ;] READS-ANY?
    if 0 else row @ then work mark ARENA:CUT ;
 
+\ Whether e reaches each EXISTS call it holds through `&&`, `||` and `!`
+\ alone: under another operator its SubPlan may be derived onto other rels.
+: LOGIC-EXISTS? ( ^syntax n -- bool )
+   {: state e:n :}
+   state e EXISTS-CALL? if true exit then
+   state e OP-AND OP? state e OP-OR OP? or if
+      state state e NODE-A@ RECURSE 0= if false exit then
+      state state e NODE-B@ RECURSE exit
+   then
+   state e OP-NOT OP? if state state e NODE-A@ RECURSE exit then
+   state e EXISTS-CALLED? 0= ;
+
+\ Marks the union record b's column reads and counts a read in cell n; true
+\ where b's screen is unknown.
+: MARK-READ ( ^plan ^binding ^n -- bool )
+   {: plan b:^ n:^ :}
+   b BINDING-SCREEN @ {: k:n :}
+   k 0= if true exit then
+   k 2 >= if true plan PLAN-SCREENS @ k 2 - VEC:AT SCREEN-READ ! then
+   1 n +! false ;
+
+\ Whether every scope variable test e reads marks its record, one at least,
+\ where e calls EXISTS; a stopped walk's marks only add fills.
+: SCREEN-READS ( ^plan ^VEC:vector<binding> n -- bool )
+   {: plan scope:^ e:n :}
+   plan TREE {: state :}
+   state e EXISTS-CALLED? 0= if false exit then
+   state e LOGIC-EXISTS? 0= if false exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL [type] n ALLOC:NEW {: count:^ :} 0 count !
+   plan e [: scope swap FIND-VAR dup 0< if drop false
+      else scope swap VEC:AT plan swap count MARK-READ then ;] READS-ANY?
+   0= count @ 0 > and work mark ARENA:CUT ;
+
+\ MARK-READ of each binding of bs: whether none stopped and bs holds one.
+: MARK-ALL ( ^plan ^VEC:vector<binding> -- bool )
+   {: plan bs:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL [type] n ALLOC:NEW {: count:^ :} 0 count !
+   false bs VEC:COUNT 0 ?do plan bs i VEC:AT count MARK-READ or loop
+   0= bs VEC:COUNT 0<> and work mark ARENA:CUT ;
+
 \ The index of `=` e's computed operand, one value for the statement, and the
 \ other's NATIVE-VAR binding with a digest, where e of form f lowers; else -1.
 : COMPUTED-OPERAND ( ^plan n ^form -- n nullable<binding> )
@@ -1268,7 +1310,10 @@ private
    plan WORK-AL plan scope SEEN NULLABLE:SOME plan PLAN-SCOPE !
    v plan PLAN-OUT !
    plan e volatile where +CONJUNCTS out plan PLAN-OUT !
-   volatile if plan where v +FRESH else plan where v +CONDITION then
+   volatile if plan where v +FRESH else
+      v SUBPLAN? dup if drop plan scope e SCREEN-READS then {: exact:bool :}
+      plan where v true exact +TESTED
+   then
    plan e volatile true where +IMPLIED outer plan PLAN-SCOPE !
    work mark ARENA:CUT ;
 
@@ -1281,31 +1326,31 @@ private
 
 \ Adds conjunct e, of row and probe, to where as a condition of its own after
 \ the test PLAN-OUT holds where +CONJUNCTS writes it, a plain one where it
-\ writes no EXISTS subquery.
-: +ROW-CONJUNCT ( ^plan n ^clause n bool -- )
-   {: plan e:n where:^ row:n probe:bool :}
+\ writes no EXISTS subquery; both of CONDITION-EXACT exact.
+: +ROW-CONJUNCT ( ^plan n ^clause n bool bool -- )
+   {: plan e:n where:^ row:n probe:bool exact:bool :}
    plan PLAN-OUT @ {: out:^ :}
    plan NEW-SQL {: v:^ :} v plan PLAN-OUT !
    plan PLAN-SUBPLANS @ {: had:n :}
    plan e false where +CONJUNCTS out plan PLAN-OUT !
    v EMPTY? if exit then
-   plan where out +CONDITION
-   plan PLAN-SUBPLANS @ had <> if plan where v row probe false +ROW-CONDITION
-   else plan where v +CONDITION then
+   plan where out true exact +TESTED
+   plan PLAN-SUBPLANS @ had <> if plan where v row probe exact +ROW-CONDITION
+   else plan where v true exact +TESTED then
    plan NEW-SQL plan PLAN-OUT ! ;
 
 \ As +CONJUNCTS of e's conjuncts not volatile, but adds one with a
 \ CONJUNCT-ROW to where as a condition of its own, in order.
-: +ROW-CONJUNCTS ( ^plan n ^clause -- )
-   {: plan e:n where:^ :}
+: +ROW-CONJUNCTS ( ^plan n ^clause bool -- )
+   {: plan e:n where:^ exact:bool :}
    plan TREE {: state :}
    state e REPEATED? if exit then
    state e OP-AND OP? if
-      plan state e NODE-A@ where RECURSE
-      plan state e NODE-B@ where RECURSE exit
+      plan state e NODE-A@ where exact RECURSE
+      plan state e NODE-B@ where exact RECURSE exit
    then
    plan e CONJUNCT-ROW {: row:n probe:bool :}
-   row 0<> if plan e where row probe +ROW-CONJUNCT exit then
+   row 0<> if plan e where row probe exact +ROW-CONJUNCT exit then
    plan e false where +CONJUNCTS ;
 
 \ +TEST of e's conjuncts not volatile where an EXISTS call was read, as only
@@ -1318,9 +1363,10 @@ private
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL plan scope SEEN NULLABLE:SOME plan PLAN-SCOPE !
    v plan PLAN-OUT !
-   plan e where +ROW-CONJUNCTS plan PLAN-OUT @ {: t:^ :}
+   plan scope e SCREEN-READS {: exact:bool :}
+   plan e where exact +ROW-CONJUNCTS plan PLAN-OUT @ {: t:^ :}
    out plan PLAN-OUT !
-   plan where t +CONDITION
+   plan where t true exact +TESTED
    plan e false true where +IMPLIED outer plan PLAN-SCOPE !
    work mark ARENA:CUT ;
 

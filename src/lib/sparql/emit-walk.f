@@ -2087,7 +2087,8 @@ STRUCTURE term-list DERIVE addr
    plan PLAN-SCREENS @ n VEC:RESIZE-N
    plan NEW-SQL {: v:^ :}
    v s" EXISTS (SELECT 1 FROM " +SQL v from +REL plan v where +WHERE
-   v s" )" +SQL v +SUBPLAN plan r RELATION-WHERE @ v +CONDITION
+   v s" )" +SQL v +SUBPLAN
+   plan r RELATION-WHERE @ v true plan bs MARK-ALL +TESTED
    plan r SETTLE-WHERE  plan r plan bs cols SETTLED FORGET-ALL ;
 
 \ Joins to r the walk at index at in items, of a run ending before index to;
