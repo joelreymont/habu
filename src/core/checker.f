@@ -1054,6 +1054,7 @@ EXPORT POINTER-STORAGE:PERSISTED-ADDRESS-SLOTS
 EXPORT POINTER-STORAGE:PERSISTED-OPTION-SLOTS
 EXPORT POINTER-STORAGE:PTR-TABLE-BASE
 EXPORT POINTER-STORAGE:TABLE-BASE
+EXPORT POINTER-STORAGE:TABLE-BASES
 EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
 EXPORT POINTER-STORAGE:PERSISTED-OPTION-CELL
 
@@ -1480,8 +1481,9 @@ TABLE-BASE QXTA-P   TABLE-BASE QXMA-P   TABLE-BASE QXPA-P
 TABLE-BASE QXOG-P   \ the OCC-GEN of the walk that found nothing under each quotation
 TABLE-BASE QXCPG-P   \ the TWALK-GEN of the E-COPY that last copied each quotation term
 TABLE-BASE QXCPO-P   \ the node offset that copy answered
-TABLE-BASE QXWG-P   \ the TWALK-GEN of the walk that last passed each quotation term
-TABLE-BASE QXWC-P   \ the context that walk passed it with
+\ By a quotation's or param's tag, two cells per term of that tag: the TWALK-GEN
+\ of the walk that last passed it, then the context that walk passed it with.
+TAG-MASK 1 + TABLE-BASES TWALK-BASES
 TABLE-BASE QXNW-P   \ two cells per quotation term: the newest variable NEWEST* found in it, the NW-GEN it holds at
 TABLE-BASE QXIA-P
 variable QE-CAP
@@ -1520,8 +1522,7 @@ variable QE-CAP
 : QXOG ( -- ^n ) QXOG-P @ ;
 : QXCPG ( -- ^n ) QXCPG-P @ ;
 : QXCPO ( -- ^n ) QXCPO-P @ ;
-: QXWG ( -- ^n ) QXWG-P @ ;
-: QXWC ( -- ^n ) QXWC-P @ ;
+: TWALK-BASE ( n -- ^^n ) cells TWALK-BASES + ;
 : QXNW ( -- ^n ) QXNW-P @ ;
 \ QXIA: the quotation each copy or instance was made from, 0 for none; a rejection of what a copy was charged names it as that quotation.
 : QXIA ( -- ^n ) QXIA-P @ ;
@@ -1546,8 +1547,8 @@ variable QE-CAP
    QXOG-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXOG-P !
    QXCPG-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXCPG-P !
    QXCPO-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXCPO-P !
-   QXWG-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXWG-P !
-   QXWC-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXWC-P !
+   T-QUOT TWALK-BASE @ QE-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW
+   T-QUOT TWALK-BASE !
    QXNW-P @ QE-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW QXNW-P !
    QXIA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXIA-P !
    nc QE-CAP ! ;
@@ -2366,8 +2367,6 @@ TABLE-BASE PARAMHID-P   \ hidden physical-field slot+1 per param term (0 = logic
 TABLE-BASE PARAMCPG-P   \ the TWALK-GEN of the E-COPY that last copied each param term
 TABLE-BASE PARAMCPO-P   \ the node offset that copy answered
 variable TWALK-GEN   \ bumped by TWALK-RESET, so the walk stamps need no clearing
-TABLE-BASE PARAMWG-P   \ the TWALK-GEN of the walk that last passed each param term
-TABLE-BASE PARAMWC-P   \ the context that walk passed it with
 TABLE-BASE PARAMNW-P   \ two cells per param term: the newest variable NEWEST* found in it, the NW-GEN it holds at
 \ Bumped by each entry of the occurs walk, which alone reads and writes its stamps.
 variable OCC-GEN
@@ -2392,8 +2391,6 @@ variable PARAM-CAP     variable PARAM-SCR-CAP-V
 : PARAMHID ( -- ^n ) PARAMHID-P @ ;
 : PARAMCPG ( -- ^n ) PARAMCPG-P @ ;
 : PARAMCPO ( -- ^n ) PARAMCPO-P @ ;
-: PARAMWG ( -- ^n ) PARAMWG-P @ ;
-: PARAMWC ( -- ^n ) PARAMWC-P @ ;
 : PARAMNW ( -- ^n ) PARAMNW-P @ ;
 : PARAMOG ( -- ^n ) PARAMOG-P @ ;
 : PARAMFV ( -- ^n ) PARAMFV-P @ ;
@@ -2424,8 +2421,8 @@ variable PARAM-CAP     variable PARAM-SCR-CAP-V
    PARAMHID-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMHID-P !
    PARAMCPG-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMCPG-P !
    PARAMCPO-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMCPO-P !
-   PARAMWG-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMWG-P !
-   PARAMWC-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMWC-P !
+   T-PARAM TWALK-BASE @ PARAM-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW
+   T-PARAM TWALK-BASE !
    PARAMNW-P @ PARAM-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW PARAMNW-P !
    PARAMOG-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMOG-P !
    PARAMFV-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMFV-P !
@@ -4356,16 +4353,14 @@ variable TWALK-D
 
 \ A walk stamps a param or quotation term only after its visit finished without
 \ an early exit, so a repeat visit in that context answers as that one did.
-: TWALK-CELLS ( n -- ^n ^n )
-   dup PAY cells swap TAG T-QUOT = IF dup QXWG + swap QXWC + EXIT THEN
-   dup PARAMWG + swap PARAMWC + ;
+\ The pair takes no branch, so T0 copies it into each caller.
+: TWALK-CELLS ( n -- ^n ) dup TAG TWALK-BASE @  swap PAY 2 * cells + ;
 : TWALK-PASSED? ( n n -- bool )
-   swap TWALK-CELLS @ rot =  swap @ TWALK-GEN @ =  and ;
-: TWALK-PASS ( n n -- )
-   swap TWALK-CELLS rot swap !  TWALK-GEN @ swap ! ;
+   swap TWALK-CELLS  dup @ TWALK-GEN @ xor  swap cell+ @ rot xor  or 0= ;
+: TWALK-PASS ( n n -- ) swap TWALK-CELLS  TWALK-GEN @ over !  cell+ ! ;
 \ The context this walk passed x with; -1 when it has not.
 : TWALK-CTX ( n -- n )
-   TWALK-CELLS swap @ TWALK-GEN @ <> IF drop -1 EXIT THEN @ ;
+   TWALK-CELLS dup @ TWALK-GEN @ <> IF drop -1 EXIT THEN cell+ @ ;
 \ SCOPE-SORT?* and PTR-RECORD-RESTRICT* call walks that may open a copy, and go on in the generation
 \ that open's walks stamp in, so each stamps with a context no other walk stamps.
 -2 constant SCOPE-SORT-CTX
@@ -5530,9 +5525,9 @@ variable RN-GEN   variable RN-CBASE   variable RN-REL   variable RN-PBASE   vari
 variable RN-PGEN   variable RN-BTO   variable RN-BINDS
 }SCRATCH
 : RENEWS-PASSED? ( n n -- bool ) {: x:n ctx:n :}
-   x TWALK-CELLS @ ctx =  swap @ RN-GEN @ =  and ;
+   x TWALK-CELLS  dup @ RN-GEN @ xor  swap cell+ @ ctx xor  or 0= ;
 : RENEWS-PASS ( n n -- ) {: x:n ctx:n :}
-   x TWALK-CELLS ctx swap !  RN-GEN @ swap ! ;
+   x TWALK-CELLS  RN-GEN @ over !  ctx swap cell+ ! ;
 \ Whether RENEW* renews anything in t read as stored, d binders inside the walk's term: a mapped tail
 \ or variable, a paired identity or the opened binder; not a quotation's copy, as an open makes its own.
 : RENEWS* ( n n -- bool ) {: t:n d:n :}

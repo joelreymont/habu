@@ -89,6 +89,10 @@ private
 : TABLE-BASE ( -- )
    1 ROOM create 1 cells SCRATCH-ALLOT does> ( -- ^^a ) >ADDRESS-CELL ;
 
+\ n TABLE-BASEs in a row, for tables chosen by an index.
+: TABLE-BASES ( n -- )
+   dup ROOM create cells SCRATCH-ALLOT does> ( -- ^^a ) >ADDRESS-CELL ;
+
 \ A cell that is none until stored, read through MATCH.
 : OPTION-CELL ( -- )
    1 ROOM create 1 cells SCRATCH-ALLOT does> ( -- ^nullable<a> ) >OPTION-CELL ;
