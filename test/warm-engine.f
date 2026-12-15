@@ -3,9 +3,9 @@
 \ against its original (--read-back-facts). Its checker.f then gains data at its
 \ end, which moves every later file's data, and the copy is built again, warm
 \ over the first build's out root and cold into a fresh one. Then its linker.f
-\ gains a comment line, which leaves the engine's bytes unchanged, and is built
-\ warm again, to the padded cold build's engine: linker.f exports CHECK's
-\ private words while the checker files are linked from their objects.
+\ gains a comment line, which changes only the engine's record of its sources,
+\ and is built warm again and cold into another fresh root: linker.f exports
+\ CHECK's private words while the checker files are linked from their objects.
 \ The kernel and engine builds load util.f at startup, where their loads agree,
 \ so the first build keeps one object of it; they load icode.f after startup,
 \ where their loads differ, so the padded warm build, which reruns the kernel
@@ -175,6 +175,8 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
    NOTE
    s" the noted copy builds warm" T-LABEL
    s" out-warm" s" warm-hb-2" false BUILD
+   s" the noted copy builds cold" T-LABEL
+   s" out-noted" s" noted-hb" false BUILD
    WIDEN
    s" an entry whose cells differ from hb's is rejected" T-LABEL
    s" out-warm" s" wide-hb" REJECTED ;
@@ -189,8 +191,8 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
    s" warm-hb" s" cold-hb" SAME? TTRUE
    s" the pad changes the engine" T-LABEL
    s" first-hb" s" cold-hb" SAME? 0= TTRUE
-   s" the warm build after a linker.f comment writes the padded copy's cold engine" T-LABEL
-   s" warm-hb-2" s" cold-hb" SAME? TTRUE ;
+   s" the warm build after a linker.f comment writes the cold build's engine" T-LABEL
+   s" warm-hb-2" s" noted-hb" SAME? TTRUE ;
 
 : REMOVE-ROOT ( -- ) ROOT$ FS:REMOVE-TREE ;
 

@@ -20,6 +20,10 @@
 \ no kernel build (ADOPT?). Superseded objects stay until the out root is
 \ cleared. Builds sharing an out root write an end file whole, and only when it
 \ changes (WRITE-CHANGED), and each kernel file whole.
+\ An engine's end file lists the files its kernel and engine builds read below
+\ the tree and outside the end file's directory, each once, by its path under
+\ the tree, in the builds' log order, so a built and an adopted kernel give one
+\ list.
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -34,6 +38,7 @@ require src/lib/vector.f
 require src/lib/process.f
 require src/lib/process-env.f
 require src/lib/process-argv.f
+require src/lib/content-key.f
 require src/core/include.f
 require src/habu/boot-files.f
 require src/compiler/target/model.f
@@ -399,8 +404,174 @@ create GIT-ERR 1024 allot
       file GIT-PATH 128 FS:READ-ALL GIT-PATH swap >str REVISION!
    then ;
 
+\ An inputs file: the object's checksum (its bytes 8-40), its stamp after its
+\ write, the log's length, then the kernel build's log; numbers u64 low byte first.
+32 constant SUM-U
+
+public
+
+\ The length of an inputs file's head, the bytes before its log.
+SUM-U 32 + constant INPUTS-HEAD-LEN
+
+private
+
+\ A real kernel build's inputs file is far below INPUTS-CAP; one over it is
+\ damaged, and ADOPT? allocates no buffer of its size.
+16 1024 * 1024 * constant INPUTS-CAP
+
+create KERNEL-SUM SUM-U allot           \ the checksum of the kernel object this build linked
+
+\ The inputs file whole into RECORD-VEC through one descriptor; false when it
+\ is missing, shorter than its head or over INPUTS-CAP.
+: INPUTS-READ ( -- bool )
+   RECORD-VEC 0 VEC:RESIZE
+   INPUTS-PATH INPUTS-U @ >str FS:OPEN-SIZED {: file:fd n:n found:bool :}
+   found 0= if false exit then
+   n INPUTS-HEAD-LEN <  n INPUTS-CAP > or if file FD>N OS-FILE:CLOSE false exit then
+   file RECORD-VEC n FS:READ-SIZED
+   true ;
+
+: INPUTS-KEEPING ( bool -- bool ) drop INPUTS-READ ;
+
+\ INPUTS-READ, false also when the file cannot be opened or read, or a buffer
+\ of its size allocated; any other throw passes.
+: INPUTS-READ? ( -- bool )
+   false ['] INPUTS-KEEPING catch {: ok code:n :}
+   code 0= if ok exit then
+   code E-FS-OPEN =  code E-FS-STAT = or  code E-FS-IO = or
+   code E-MEM-MAP = or  if false exit then
+   code throw ;
+
+\ The paths SRC+ kept, each its length as a u64 low byte first, then its bytes.
+DYNAMIC-BUFFER SRCS u8
+variable SRCS-U
+variable SRCS-N                         \ how many paths SRC+ kept
+DYNAMIC-BUFFER STAMPS u8                \ each kept path's stamp, its three u64s, in SRCS' order
+create SKIP-DIR PATH-CAP allot  variable SKIP-DIR-U   \ the end file's directory, canonical
+create SRC-FULL PATH-CAP allot  variable SRC-FULL-U
+create SRC-CTX SHA256-FILE-CTX-BYTES allot
+create SRC-DG 32 allot
+create SRC-HEX 64 allot
+create SOURCES-HEX 64 allot
+
+: SKIP-DIR$ ( -- str ) SKIP-DIR SKIP-DIR-U @ >str ;
+
+\ The list empties and the end file's directory is taken for SRC+ to leave out.
+: SRCS-OPEN ( -- )
+   0 SRCS-U !  0 SRCS-N !
+   DIR DIR-U @ >str SOURCE-ROOT:CANONICAL drop {: c:str :}
+   c STR:DATA SKIP-DIR c STR:LEN BYTE-COPY  c STR:LEN SKIP-DIR-U ! ;
+
+\ The entry at the offset and the offset past it.
+: SRC-AT ( n -- str n ) {: at:n :}
+   at SRCS LE:U64@ {: u:n :}
+   at 8 + SRCS u >str  at 8 + u + ;
+
+: SRC-KNOWN? ( str -- bool ) {: s:str :}
+   0 begin dup SRCS-U @ < while
+      SRC-AT {: e:str next:n :}
+      e s STR:= if true exit then
+      next
+   repeat drop false ;
+
+: SRC+ ( str ^u8 -- ) {: c:str st:^ :}
+   SOURCE-ROOT:ENGINE$ {: root:str :}
+   c root SOURCE-ROOT:BELOW? 0= if exit then
+   c SKIP-DIR$ SOURCE-ROOT:BELOW? if exit then
+   c root SOURCE-ROOT:RELATIVE {: rel:str :}
+   rel SRC-KNOWN? if exit then
+   SRCS-U @ 8 + rel STR:LEN + SRCS-RESERVE
+   rel STR:LEN  SRCS-U @ SRCS  LE:U64!
+   rel STR:DATA  SRCS-U @ 8 + SRCS  rel STR:LEN BYTE-COPY
+   rel STR:LEN 8 + SRCS-U +!
+   SRCS-N @ 1+ 24 * STAMPS-RESERVE
+   st  SRCS-N @ 24 * STAMPS  24 BYTE-COPY
+   1 SRCS-N +! ;
+
+: LOG-SRCS ( str -- ) ['] SRC+ LINKER:EACH-SOURCE ;
+
+\ Rejects the file at SRC-FULL, named rel, when its stamp now is not the cells
+\ at the address; a size of -1 there, an UNLINKABLE part's, is not checked.
+: STAMP-CHECK ( str ^u8 -- ) {: rel:str st:^ :}
+   st 16 + LE:U64@ {: size:n :}
+   size -1 = if exit then
+   SRC-FULL SRC-FULL-U @ >str FS:>PATHZ COMPILE-READS:STAMP {: sec:n ns:n z:n :}
+   sec st LE:U64@ =  ns st 8 + LE:U64@ = and  z size = and if exit then
+   s" E-BUILD-SOURCE" REJECTION:OPEN
+   s" `" REJECTION:EMIT-STR  rel REJECTION:EMIT-STR
+   s" ` changed after the build read it" REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" build again once nothing writes to the tree's files" REJECTION:EMIT-STR
+   EXIT-STATUS:DATAERR REJECTION:STOP ;
+
+\ The file's line, its SHA-256 and its path, from one read whose digest SRC-DG
+\ keeps; a path a line cannot hold, or a file changed since, is rejected.
+: SOURCE-LINE ( str ^u8 -- ) {: rel:str st:^ :}
+   rel LOADING
+   rel STR:LEN 0 ?do
+      rel STR:DATA i + c@ 10 = if E-BUILD-PATH throw then
+   loop
+   SOURCE-ROOT:ENGINE$ rel SRC-FULL FS:JOIN-PATH SRC-FULL-U !
+   SRC-CTX SRC-FULL SRC-FULL-U @ >str SRC-DG SHA256-FILE-IN
+   dup 0 <> if throw then drop
+   rel st STAMP-CHECK
+   SRC-DG SRC-HEX SHA256>HEX
+   s\" s\\\" " TEXT+  SRC-HEX 64 >str TEXT+  s"  " TEXT+  rel PATH+
+   s\" \" COMMAND-LINE:SOURCE+\n" TEXT+
+   BETWEEN ;
+
+\ The fingerprint folds each file's path with its bytes' digest.
+: FOLD-SOURCES ( CONTENT-KEY:fold -- CONTENT-KEY:fold )
+   0 0 begin over SRCS-U @ < while
+      {: at:n k:n :}
+      at SRC-AT {: rel:str next:n :}
+      rel  k 24 * STAMPS  SOURCE-LINE
+      rel CONTENT-KEY:TEXT+  SRC-DG CONTENT-KEY:DIGEST+
+      next  k 1+
+   repeat 2drop ;
+
+\ The kernel build's log, from its inputs file once that names the kernel object
+\ this build linked, joins the list.
+: KERNEL-SRCS ( -- )
+   INPUTS-READ? 0= if
+      s" E-BUILD-PATH" REJECTION:OPEN
+      s" cannot read the kernel build's inputs file `" REJECTION:EMIT-STR
+      INPUTS-PATH INPUTS-U @ >str REJECTION:EMIT-STR
+      s" `, which lists the files the kernel build read" REJECTION:EMIT-STR
+      REJECTION:HELP
+      s" build again, so the kernel build writes it" REJECTION:EMIT-STR
+      EXIT-STATUS:IOERR REJECTION:STOP
+   then
+   0 RECORD SUM-U >str  KERNEL-SUM SUM-U >str  STR:= 0= if
+      s" E-BUILD-SOURCE" REJECTION:OPEN
+      s" the kernel inputs file names another object" REJECTION:EMIT-STR
+      REJECTION:HELP
+      s" build again" REJECTION:EMIT-STR
+      EXIT-STATUS:DATAERR REJECTION:STOP
+   then
+   INPUTS-HEAD-LEN RECORD  RECORD-VEC VEC:COUNT INPUTS-HEAD-LEN - >str LOG-SRCS ;
+
+: NO-SRCS ( -- )
+   s" E-BUILD-SOURCE" REJECTION:OPEN
+   s" the engine build read no file below its tree `" REJECTION:EMIT-STR
+   SOURCE-ROOT:ENGINE$ REJECTION:EMIT-STR
+   s" ` outside `" REJECTION:EMIT-STR  SKIP-DIR$ REJECTION:EMIT-STR
+   s" `" REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" build with an out root (HABU_OUT) that does not hold the tree" REJECTION:EMIT-STR
+   EXIT-STATUS:DATAERR REJECTION:STOP ;
+
+\ Each source's line and the fingerprint into the end file.
+: SOURCES-WRITE ( -- )
+   SRCS-OPEN
+   ['] KERNEL-SRCS [: RECORD-CELL CELL-DELETE ;] finally
+   LINKER:INPUTS$ LOG-SRCS
+   SRCS-U @ 0= if NO-SRCS then
+   [: FOLD-SOURCES SOURCES-HEX CONTENT-KEY:FINAL-HEX ;] CONTENT-KEY:WITH-FOLD
+   s\" s\" " TEXT+  SOURCES-HEX 64 >str TEXT+  s\" \" COMMAND-LINE:SOURCES!\n" TEXT+ ;
+
 \ The end file states the build's registry entries and each file's run of records,
-\ then the installs and, under --repl, MAIN as hb's entry.
+\ then the installs, hb's revision and sources and, under --repl, MAIN as hb's entry.
 : END-WRITE ( n bool -- )
    {: app:n entry:bool :}
    0 TEXT-U !
@@ -415,6 +586,7 @@ create GIT-ERR 1024 allot
       REVISION REVISION-U @ >str TEXT+
       s\" \" COMMAND-LINE:BUILD-REVISION!\n" TEXT+
    then
+   entry 0= if SOURCES-WRITE then
    POSIX? if s\" PROFILER:INSTALL\n" TEXT+ then
    entry if s\" ' MAIN APP-ENTRY:XT-CELL!\n" TEXT+ then
    END$ 0 TEXT TEXT-U @ >str WRITE-CHANGED
@@ -589,23 +761,6 @@ TYPED-VARIABLE PRIMS-LOADED? bool       \ PRIMS-BODY's walk has loaded src/habu/
    [: LINKER:PRIM-SPECS ;]
    s" PRIM-SPEC" s" ENTRIES-WRITE" TREE-WORD >ENTRIES-WRITER execute ;
 
-\ An inputs file is the object's checksum (its bytes 8-40), the object's stamp
-\ after its write (change time seconds, nanoseconds, size), the length of the
-\ log that follows, then the kernel build's LINKER:INPUTS$; numbers are u64s
-\ low byte first.
-32 constant SUM-U
-
-public
-
-\ The length of an inputs file's head, the bytes before its log.
-SUM-U 32 + constant INPUTS-HEAD-LEN
-
-private
-
-\ A real kernel build's inputs file is far below INPUTS-CAP; one over it is
-\ damaged, and ADOPT? allocates no buffer of its size.
-16 1024 * 1024 * constant INPUTS-CAP
-
 : KNAME+ ( str -- )
    {: s:str :}
    KNAME-U @ s STR:LEN + PATH-CAP > if E-FS-CAPACITY throw then
@@ -652,6 +807,7 @@ private
 : KERNEL-WRITE ( str -- )
    {: s:str :}
    KERNEL-DIR KERNEL-DIR-U @ >str FS:MAKE-DIRS
+   s STR:DATA 8 +  KERNEL-SUM  SUM-U BYTE-COPY
    s STR:DATA 8 + OBJECT-PATH!
    KERNEL-PATH KERNEL-U @ >str s STAGED-WRITE
    KERNEL-PATH KERNEL-U @ >str FS:TRY-FILE-META
@@ -669,27 +825,6 @@ private
    INPUTS-PATH INPUTS-U @ >str  RECORD-VEC VEC:BYTES STAGED-WRITE
    RECORD-CELL CELL-DELETE ;
 
-\ The inputs file whole into RECORD-VEC through one descriptor; false when it
-\ is missing, shorter than its head or over INPUTS-CAP.
-: INPUTS-READ ( -- bool )
-   RECORD-VEC 0 VEC:RESIZE
-   INPUTS-PATH INPUTS-U @ >str FS:OPEN-SIZED {: file:fd n:n found:bool :}
-   found 0= if false exit then
-   n INPUTS-HEAD-LEN <  n INPUTS-CAP > or if file FD>N OS-FILE:CLOSE false exit then
-   file RECORD-VEC n FS:READ-SIZED
-   true ;
-
-: INPUTS-KEEPING ( bool -- bool ) drop INPUTS-READ ;
-
-\ INPUTS-READ, false also when the file cannot be opened or read, or a buffer
-\ of its size allocated; any other throw passes.
-: INPUTS-READ? ( -- bool )
-   false ['] INPUTS-KEEPING catch {: ok code:n :}
-   code 0= if ok exit then
-   code E-FS-OPEN =  code E-FS-STAT = or  code E-FS-IO = or
-   code E-MEM-MAP = or  if false exit then
-   code throw ;
-
 \ Whether the log runs exactly to the file's end, and the object the checksum
 \ names has the recorded stamp.
 : HEAD-HOLDS? ( -- bool )
@@ -704,11 +839,12 @@ private
 : RECORD-HOLDS? ( -- bool )
    INPUTS-READ? 0= if false exit then
    HEAD-HOLDS? 0= if false exit then
-   INPUTS-HEAD-LEN RECORD  RECORD-VEC VEC:COUNT INPUTS-HEAD-LEN - >str  LINKER:INPUTS-HOLD? ;
+   INPUTS-HEAD-LEN RECORD  RECORD-VEC VEC:COUNT INPUTS-HEAD-LEN - >str  LINKER:INPUTS-HOLD?
+   dup if  0 RECORD KERNEL-SUM SUM-U BYTE-COPY  then ;
 
 \ Whether the inputs file reads whole, its object stands as it records, and the
-\ inputs it logs hold now; KERNEL-PATH then names that object. RECORD-VEC is
-\ deleted on every exit, a throw included.
+\ inputs it logs hold now; KERNEL-PATH then names that object and KERNEL-SUM
+\ holds its checksum. RECORD-VEC is deleted on every exit, a throw included.
 : ADOPT? ( -- bool )
    ['] RECORD-HOLDS? [: RECORD-CELL CELL-DELETE ;] finally ;
 

@@ -3585,17 +3585,21 @@ variable RD-AT
    kind COMPILE-READS:FILE-READ = if a b STR:DATA false FILE-HOLDS? exit then
    a b STR:DATA true FILE-HOLDS? ;
 
-\ Whether every read in the bytes, an INPUT reads field in COMPILE-READS' layout, reads the same now. A link check
-\ runs outside any recording, so these lookups record nothing.
-: READS-HOLD? ( str -- bool )
-   {: p:str :}
+\ Each read in the bytes, an INPUT reads field in COMPILE-READS' layout, to q: its kind and its two byte runs. False
+\ once q answers false, true when q answered true for each.
+: EACH-READ ( str [ n str str -- bool ] -- bool )
+   {: p:str q :}
    0 begin dup p STR:LEN < while
       {: at:n :}
       p STR:DATA at + LE:U64@  p STR:DATA at + 8 + LE:U64@  p STR:DATA at + 16 + LE:U64@ {: kind:n u:n v:n :}
-      kind  p STR:DATA at + 24 + u >str  p STR:DATA at + 24 + u + v >str  READ-HOLDS? 0= if false exit then
+      kind  p STR:DATA at + 24 + u >str  p STR:DATA at + 24 + u + v >str  q execute 0= if false exit then
       at 24 + u + v + 7 + 8 / 8 *
    repeat drop
    true ;
+
+\ Whether every read in an INPUT reads field reads the same now. A link check runs outside any recording, so these
+\ lookups record nothing.
+: READS-HOLD? ( str -- bool ) ['] READ-HOLDS? EACH-READ ;
 
 \ The path resolved as SOURCE-ROOT:RESOLVE resolves it with root current; the answer lasts until the next resolve.
 : RESOLVE-UNDER ( str str -- str bool )
@@ -4355,8 +4359,55 @@ variable PRIOR-STORES-SIZE
    LOG-FIELD {: a:str next:n :}
    a PATH-OK? if a next else a STR:DATA 0 >str -1 then ;
 
-\ Each HOLD- word takes the log's bytes and an offset in a record and answers the offset past what it checked, or -1
-\ when that does not hold now or runs past the bytes.
+\ A request's kind and its two paths (TOP-LOG's and REQ-LOG's layout), then the offset past it; -1 for the offset when
+\ the bytes end first or a path is not PATH-OK?.
+: LOG-REQUEST ( str n -- n str str n )
+   {: p:str at:n :}
+   p at LOG-CELL {: kind:n at1:n :}
+   p at1 LOG-PATH {: a:str at2:n :}
+   p at2 LOG-PATH {: b:str at3:n :}
+   kind a b at3 ;
+
+\ An act's kind, spelled path, root and the canonical path it resolved to (ACTS-LOG), then the offset past it; -1 for
+\ the offset as LOG-REQUEST answers it.
+: LOG-ACT ( str n -- n str str str n )
+   {: p:str at:n :}
+   p at LOG-CELL {: kind:n at1:n :}
+   p at1 LOG-PATH {: s:str at2:n :}
+   p at2 LOG-PATH {: r:str at3:n :}
+   p at3 LOG-PATH {: c:str at4:n :}
+   kind s r c at4 ;
+
+\ An event's root, spelled path and the canonical path it found (EVENTS-LOG), then the offset past them; -1 for the
+\ offset as LOG-REQUEST answers it.
+: LOG-EVENT ( str n -- str str str n )
+   {: p:str at:n :}
+   p at LOG-PATH {: r:str at1:n :}
+   p at1 LOG-PATH {: s:str at2:n :}
+   p at2 LOG-PATH {: c:str at3:n :}
+   r s c at3 ;
+
+\ A part record's tail: its request no part made to top, each act to act, the request it ended with and its offset to
+\ req; the offset past it, -1 once one answers false, the bytes end first or cannot hold 32 bytes per act counted.
+: PART-TAIL ( str n [ n str str -- bool ] [ n str str str -- bool ] [ n str str n -- bool ] -- n )
+   {: p:str at:n top act req :}
+   p at LOG-REQUEST {: tk:n tr:str ts:str acts:n :}
+   acts 0< if -1 exit then
+   tk tr ts top execute 0= if -1 exit then
+   p acts LOG-CELL {: n:n at1:n :}
+   at1 0<  n 0<  or  n  p STR:LEN at1 - 32 /  >  or if -1 exit then
+   at1  n 0 ?do
+      p swap LOG-ACT {: k:n s:str r:str c:str next:n :}
+      next 0< if unloop -1 exit then
+      k s r c act execute 0= if unloop -1 exit then
+      next
+   loop {: rq:n :}
+   p rq LOG-REQUEST {: rk:n rs:str rl:str past:n :}
+   past 0< if -1 exit then
+   rk rs rl rq req execute if past else -1 then ;
+
+\ HOLD-PART, HOLD-EVENT and HOLD-RECORD take the log's bytes and an offset in a record and answer the offset past what
+\ they checked, or -1 when that does not hold now or runs past the bytes.
 
 \ Whether the file at the canonical path has the stamp its load took (STAMP-SAME?); false for
 \ bytes no file stamp covers (size -1).
@@ -4365,14 +4416,16 @@ variable PRIOR-STORES-SIZE
    size -1 = if false exit then
    s sec ns size false STAMP-SAME? ;
 
-: HOLD-SOURCE ( str n -- n )
+\ A part's record from past its kind, in PART-LOG's order after its source path: the offsets of its stamp, its entry
+\ root, its exit root, its reads and the request no part made that loaded it; the last is -1 when the bytes end first.
+: PART-FIELDS ( str n -- n n n n n )
    {: p:str at:n :}
-   p at LOG-PATH {: a:str at1:n :}
-   p at1 LOG-CELL {: sec:n at2:n :}
-   p at2 LOG-CELL {: ns:n at3:n :}
-   p at3 LOG-CELL {: size:n at4:n :}
-   at4 0< if -1 exit then
-   a sec ns size STAMP-HOLDS? if at4 else -1 then ;
+   p at LOG-FIELD nip {: st:n :}
+   st 0< if -1 else st STAMP-BYTES + then {: en:n :}
+   p en LOG-FIELD nip {: ex:n :}
+   p ex LOG-FIELD nip {: rd:n :}
+   p rd LOG-FIELD nip {: tp:n :}
+   st en ex rd tp ;
 
 \ What the next record is: outside any load, the first part of the file the last part requested, or the next part of
 \ the file whose request's load just ended.
@@ -4436,21 +4489,15 @@ TYPED-VARIABLE LOG-ROOTS nullable<VEC:vector<u8>>
 \ Whether the request at LOG-REQ is for the part's path and loads it (LOADS?).
 : REQUESTED? ( str n n n n -- bool )
    {: p:str c:n cu:n e:n eu:n :}
-   p LOG-REQ @ LOG-CELL {: kind:n at1:n :}
-   p at1 LOG-PATH {: s:str at2:n :}
-   p at2 LOG-PATH {: l:str at3:n :}
+   p LOG-REQ @ LOG-REQUEST {: kind:n s:str l:str at3:n :}
    at3 0< if false exit then
    l  p STR:DATA c + cu >str  STR:= 0= if false exit then
    p STR:DATA kind s c cu e eu LOADS? ;
 
-\ The request no part made that loaded the part, and the part's entry by NEXT-REC; the part's path and entry root sit
-\ at the offsets in the log, of the lengths.
-: HOLD-ENTRY ( str n n n n n -- n )
-   {: p:str at:n c:n cu:n e:n eu:n :}
-   p at LOG-CELL {: kind:n at1:n :}
-   p at1 LOG-PATH {: r:str at2:n :}
-   p at2 LOG-PATH {: s:str at3:n :}
-   at3 0< if -1 exit then
+\ Whether the request no part made that loaded the part, of the kind and paths, and the part's entry hold by NEXT-REC;
+\ the part's path and entry root sit at the offsets in the log, of the lengths.
+: HOLD-ENTRY ( n str str str n n n n -- bool )
+   {: kind:n r:str s:str p:str c:n cu:n e:n eu:n :}
    NEXT-REC @ MATCH expect
       outside OF  r p STR:DATA CUR-ROOT$ STR:=  dup if drop p STR:DATA kind s c cu e eu LOADS? then  ENDOF
       requested OF  kind -1 =  dup if drop p c cu e eu REQUESTED? then  ENDOF
@@ -4458,67 +4505,56 @@ TYPED-VARIABLE LOG-ROOTS nullable<VEC:vector<u8>>
          kind -1 =  p STR:DATA e + eu >str p STR:DATA CUR-ROOT$ STR:=  and
          p STR:DATA c + cu >str  p STR:DATA LOG-PART @ + LOG-PART-U @ >str  STR:=  and
       ENDOF
-   ;MATCH
-   if at3 else -1 then ;
+   ;MATCH ;
 
-: HOLD-ACT ( str n -- n )
-   {: p:str at:n :}
-   p at LOG-CELL {: kind:n at1:n :}
-   p at1 LOG-PATH {: s:str at2:n :}
-   p at2 LOG-PATH {: r:str at3:n :}
-   p at3 LOG-PATH {: c:str at4:n :}
-   at4 0<  s STR:LEN 0=  or if -1 exit then
-   kind SOURCE-EVENT:KIND-REQUIRED <  kind SOURCE-EVENT:KIND-TEXT-REQUIRED >  or if -1 exit then
+: HOLD-ACT ( n str str str -- bool )
+   {: kind:n s:str r:str c:str :}
+   s STR:LEN 0= if false exit then
+   kind SOURCE-EVENT:KIND-REQUIRED <  kind SOURCE-EVENT:KIND-TEXT-REQUIRED >  or if false exit then
    s r ACT-RESOLVE {: a:str known:bool stands:bool :}
-   stands  a c STR:=  and 0= if -1 exit then
-   kind SOURCE-EVENT:KIND-PROVIDED = if c REG+ at4 exit then
-   c REQUIRE-KNOWN? if at4 else -1 then ;
+   stands  a c STR:=  and 0= if false exit then
+   kind SOURCE-EVENT:KIND-PROVIDED = if c REG+ true exit then
+   c REQUIRE-KNOWN? ;
 
-\ An act takes at least 32 bytes, so a count the bytes cannot hold is -1 before any act is read.
-: HOLD-ACTS ( str n -- n )
-   {: p:str at:n :}
-   p at LOG-CELL {: n:n at1:n :}
-   n 0<  n  p STR:LEN at1 - 32 /  >  or if -1 exit then
-   at1  n 0 ?do  p swap HOLD-ACT  loop ;
+\ Whether the part's exit root, at the offset in the log, stands; it is then made current and the part's path LOG-PART.
+: EXIT-STANDS? ( str n str n -- bool )
+   {: x:str ex:n c:str at:n :}
+   x ROOT-STANDS? 0= if false exit then
+   ex 8 + LOG-ROOT !  x STR:LEN LOG-ROOT-U !
+   at 8 + LOG-PART !  c STR:LEN LOG-PART-U !
+   true ;
 
-\ The request the part ended with, its exit root current: NEXT-REC by it.
-: HOLD-REQUEST ( str n -- n )
-   {: p:str at:n :}
-   p at LOG-CELL {: kind:n at1:n :}
-   p at1 LOG-PATH {: s:str at2:n :}
-   p at2 LOG-PATH {: l:str at3:n :}
-   at3 0< if -1 exit then
+\ The request the part ended with, at the offset, once its exit root stands: NEXT-REC by it.
+: HOLD-REQUEST ( n str str n bool -- bool )
+   {: kind:n _s:str _l:str at:n stands:bool :}
+   stands 0= if false exit then
    kind -1 = if
-      ROOT-POP 0= if -1 exit then
+      ROOT-POP 0= if false exit then
       LOG-ROOTS BYTES@ BYTES$ STR:LEN 0= if construct expect outside else construct expect resumed then NEXT-REC !
-      at3 exit
+      true exit
    then
-   kind LOAD-KIND? 0= if -1 exit then
+   kind LOAD-KIND? 0= if false exit then
    at LOG-REQ !  construct expect requested NEXT-REC !
-   at3 ;
+   true ;
 
 : HOLD-PART ( str n -- n )
    {: p:str at:n :}
+   p at PART-FIELDS {: st:n en:n ex:n rd:n tp:n :}
    p at LOG-PATH {: c:str at0:n :}
-   p at HOLD-SOURCE {: at1:n :}
-   p at1 LOG-PATH {: e:str at2:n :}
-   p at2 LOG-PATH {: x:str at3:n :}
-   p at3 LOG-FIELD {: r:str at4:n :}
-   at4 0< if -1 exit then
-   p at4  at 8 + c STR:LEN  at1 8 + e STR:LEN  HOLD-ENTRY {: at5:n :}
-   at5 0< if -1 exit then
-   r READS-HOLD? 0= if -1 exit then
-   p at5 HOLD-ACTS {: at6:n :}
-   at6 0<  x ROOT-STANDS? 0=  or if -1 exit then
-   at2 8 + LOG-ROOT !  x STR:LEN LOG-ROOT-U !
-   at 8 + LOG-PART !  c STR:LEN LOG-PART-U !
-   p at6 HOLD-REQUEST ;
+   p en LOG-PATH {: e:str at1:n :}
+   p ex LOG-PATH {: x:str at2:n :}
+   tp 0<  at0 0< or  at1 0< or  at2 0< or if -1 exit then
+   p STR:DATA st + {: sp:^ :}
+   c  sp LE:U64@  sp 8 + LE:U64@  sp 16 + LE:U64@  STAMP-HOLDS? 0= if -1 exit then
+   p tp
+   [: p  at 8 +  c STR:LEN  en 8 +  e STR:LEN  HOLD-ENTRY  dup if drop  p rd LOG-FIELD drop READS-HOLD?  then ;]
+   ['] HOLD-ACT
+   [: x ex c at EXIT-STANDS? HOLD-REQUEST ;]
+   PART-TAIL ;
 
 : HOLD-EVENT ( str n n -- n )
    {: p:str at:n kind:n :}
-   p at LOG-PATH {: r:str at1:n :}
-   p at1 LOG-PATH {: s:str at2:n :}
-   p at2 LOG-PATH {: c:str at3:n :}
+   p at LOG-EVENT {: r:str s:str c:str at3:n :}
    at3 0<  s STR:LEN 0=  or if -1 exit then
    r  p STR:DATA CUR-ROOT$  STR:= 0= if -1 exit then
    s  p STR:DATA CUR-ROOT$  RESOLVE-UNDER {: a:str known:bool :}
@@ -4550,13 +4586,43 @@ TYPED-VARIABLE LOG-ROOTS nullable<VEC:vector<u8>>
 
 : HOLD-CLOSE ( -- ) REQUIRE-REG:RESTORE  LOG-ROOTS BYTES-DELETE ;
 
+\ Each record from the log's start to q, which answers the offset past it, or -1 to end the walk; the offset the walk
+\ ended at.
+: EACH-RECORD ( str [ str n -- n ] -- n )
+   {: p:str q :}
+   0 begin dup 0 >=  over p STR:LEN <  and while
+      p swap q execute
+   repeat ;
+
 \ Whether every record from the log's start holds and the machine ends outside at its end.
 : HOLD-ALL ( str -- bool )
    {: p:str :}
-   0 begin dup 0 >=  over p STR:LEN <  and while
-      p swap HOLD-RECORD
-   repeat
+   p ['] HOLD-RECORD EACH-RECORD
    p STR:LEN =  OUTSIDE?  and ;
+
+\ A FILE-READ read's path with its stamp's cells to q; true for every read.
+: FILE-SOURCE ( n str str [ str ^u8 -- ] -- bool )
+   {: kind:n a:str b:str q :}
+   kind COMPILE-READS:FILE-READ = if a b STR:DATA q execute then
+   true ;
+
+\ A part's record from past its kind: its source path with its stamp, then each file its compile read
+\ (COMPILE-READS:FILE-READ) with that file's stamp, to q; the offset past the record, -1 when the bytes end first.
+: PART-SOURCES ( str n [ str ^u8 -- ] -- n )
+   {: p:str at:n q :}
+   p at PART-FIELDS {: st:n en:n ex:n rd:n tp:n :}
+   tp 0< if -1 exit then
+   p at LOG-FIELD drop  p STR:DATA st +  q execute
+   p rd LOG-FIELD drop  [: q FILE-SOURCE ;] EACH-READ drop
+   p tp  [: drop 2drop true ;]  [: 2drop 2drop true ;]  [: 2drop 2drop true ;]  PART-TAIL ;
+
+: RECORD-SOURCES ( str n [ str ^u8 -- ] -- n )
+   {: p:str at:n q :}
+   p at LOG-CELL {: kind:n at1:n :}
+   at1 0< if -1 exit then
+   kind INPUT-PART = if p at1 q PART-SOURCES exit then
+   p at1 LOG-EVENT {: _r:str _s:str _c:str past:n :}
+   past ;
 
 \ ---- linking an object ---------------------------------------------------------
 \ What a link of an object PART-FRESH? passed applies it with: each reference's value (RESOLVE), the non-code entries.
@@ -6068,6 +6134,13 @@ public
    p STR:LEN 0 <= if false exit then
    HOLD-OPEN
    [: p HOLD-CAUGHT ;] [: HOLD-CLOSE ;] finally ;
+
+\ Each source file an INPUTS log records, in its order, to q with its stamp's cells: each part's source path, once per
+\ part, and each file its compile read (COMPILE-READS:FILE-READ). Bytes that do not parse to their end are E-COMP-STATE.
+: EACH-SOURCE ( str [ str ^u8 -- ] -- )
+   {: p:str q :}
+   p [: q RECORD-SOURCES ;] EACH-RECORD
+   p STR:LEN <> if E-COMP-STATE throw then ;
 
 private
 

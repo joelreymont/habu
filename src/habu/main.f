@@ -47,6 +47,14 @@ $20 constant BLANK
 create NL $0A c,
 create BUILD-REVISION 64 allot
 variable BUILD-REVISION-U
+\ The fingerprint of the sources hb was built from, and a line per file: its
+\ SHA-256 and its path under the engine's tree.
+create SOURCES-DIGEST 64 allot
+variable SOURCES-DIGEST-U
+DYNAMIC-BUFFER SOURCE-LINES u8
+variable SOURCE-LINES-U
+PERSISTED-PTR-VARIABLE SOURCES-AT
+variable SOURCES-U
 
 : VERSION$ ( -- str ) s" 1.3.0" ;
 
@@ -55,6 +63,12 @@ variable BUILD-REVISION-U
    BUILD-REVISION-U @ dup 0= if drop s" unknown"
    else BUILD-REVISION swap >str then type
    s" )" type cr ;
+
+\ The fingerprint, then the lines; `unknown` for an hb built without them.
+: SHOW-SOURCES ( -- )
+   SOURCES-DIGEST-U @ 0= if s" unknown" type cr exit then
+   SOURCES-DIGEST SOURCES-DIGEST-U @ >str type cr
+   SOURCES-AT @ SOURCES-U @ >str type ;
 
 ENUM route load plain ;ENUM
 
@@ -75,7 +89,7 @@ ENUM route load plain ;ENUM
 \ The usage help lists the routes ROUTE knows.
 : USAGE-HELP ( -- )
    REJECTION:HELP
-   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process; hb --root NAME=DIR, repeatable, before any of these names a source root the program reads with SOURCE-ROOT:NAMED; on Linux, hb --memory-profile FILE before any of these records the program's memory by caller into FILE; hb --version reports the engine version and source revision"
+   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process; hb --root NAME=DIR, repeatable, before any of these names a source root the program reads with SOURCE-ROOT:NAMED; on Linux, hb --memory-profile FILE before any of these records the program's memory by caller into FILE; hb --version reports the engine version and source revision; hb --sources prints the digest of the source files the engine was built from, then each one's SHA-256 and path under its tree"
    REJECTION:EMIT-STR ;
 
 : USAGE ( str -- ) {: flag:str :}
@@ -387,6 +401,7 @@ variable PROFILE-N
    else
       ARGC 2 = if
          ARGV-BASE 1 ARG s" --version" STR:= if SHOW-VERSION exit then
+         ARGV-BASE 1 ARG s" --sources" STR:= if SHOW-SOURCES exit then
       then
       TAKE-FLAGS if [: CHECK-ROUTED ;] ERROR:TOP-LEVEL exit then
       ARGC 1 > if [: ARGV-BASE ARGC RUN ;] ERROR:TOP-LEVEL exit then
@@ -405,6 +420,28 @@ public
    s STR:LEN 64 min {: n:n :}
    s STR:DATA BUILD-REVISION n BYTE-COPY
    n BUILD-REVISION-U ! ;
+
+\ The build's end file adds each source file's line, then calls SOURCES! once.
+: SOURCE+ ( str -- ) {: s:str :}
+   SOURCE-LINES-U @ s STR:LEN + 1+ SOURCE-LINES-RESERVE
+   s STR:DATA  SOURCE-LINES-U @ SOURCE-LINES  s STR:LEN BYTE-COPY
+   s STR:LEN SOURCE-LINES-U +!
+   10  SOURCE-LINES-U @ SOURCE-LINES  c!
+   1 SOURCE-LINES-U +! ;
+
+\ The build's end file lays the lines in the image with the fingerprint.
+: SOURCES! ( str -- ) {: s:str :}
+   s STR:LEN 64 min {: n:n :}
+   s STR:DATA SOURCES-DIGEST n BYTE-COPY
+   n SOURCES-DIGEST-U !
+   SOURCE-LINES-U @ {: u:n :}
+   here {: at:^ :}
+   u allot align
+   u 0 > if 0 SOURCE-LINES at u BYTE-COPY then
+   at SOURCES-AT !
+   u SOURCES-U !
+   SOURCE-LINES-RELEASE
+   0 SOURCE-LINES-U ! ;
 
 \ Install MAIN as the entry the engine boot calls.
 : INSTALL ( -- )

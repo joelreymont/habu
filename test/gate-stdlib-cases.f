@@ -1707,6 +1707,12 @@ SUITE gate-signal
    test/gate-signal-test.f
 ;SUITE
 
+\ A bin/hb of other sources stops a run before any suite, and a source changed
+\ mid-build rejects the build; with such a bin/hb, --any-engine fails case one.
+SUITE engine-sources
+   test/engine-sources-test.f
+;SUITE
+
 \ A signalled check.f, and a check run past its deadline, leave no process and
 \ no scratch behind.
 SUITE check-signal

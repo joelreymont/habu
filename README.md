@@ -27,6 +27,10 @@ time with `bin/hb --version`. The commit comes from the source checkout's Git
 HEAD, or the source tree's `REVISION` file when built without Git metadata.
 Unversioned source reports `unknown` for the commit. Local edits do not change
 the checkout's Git commit.
+`bin/hb --sources` prints the SHA-256 digest of the source files the engine
+was built from, then one line per file: its SHA-256 and its path under the
+source tree. Local edits change the digest; a commit or rebase over identical
+files does not.
 
 Start the checked REPL:
 
