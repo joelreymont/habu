@@ -155,16 +155,20 @@ function print(line) {
   if (until !== null && line.includes(until.text)) until.done();
 }
 
-// Answers only once every microtask has run, so every run a step let happen.
+// Answers once every microtask has run: every run a step let happen that
+// waits on no other task.
 function settled() {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
-// Answers once every run has run and no relay is outstanding.
-async function quiet() {
+// Answers once every run has run and no relay or inflate's expansion is
+// outstanding: a runtime's DecompressionStream may take more than one task to
+// expand. The inflated turn then runs within settled(); its own requests are
+// not waited for, as one can wait for a later step, such as --answer-rpc.
+async function quiet(module) {
   await settled();
-  while (relays.size > 0) {
-    await Promise.allSettled([...relays]);
+  while (relays.size > 0 || module.inflating.size > 0) {
+    await Promise.allSettled([...relays, ...module.inflating]);
     await settled();
   }
 }
@@ -496,7 +500,7 @@ try {
   // The start and light turns report their first failure once: a module
   // that ends at hello rejects both.
   Promise.all([module.start(), module.light(LIGHT)]).catch(report);
-  await quiet();
+  await quiet(module);
   for (const step of steps) {
     let wait;
     try {
@@ -505,7 +509,7 @@ try {
       report(e);
     }
     if (step.waits) await wait;
-    await quiet();
+    await quiet(module);
   }
   for (const timer of timers) clearTimeout(timer);
   timers.clear();

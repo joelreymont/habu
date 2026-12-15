@@ -537,6 +537,7 @@ export class Module {
     this.drew = false; // whether a draw record was handled, which occlude needs
     this.shown = false; // whether a draw or svg record was handled, which a settled of 1 needs
     this.files = new Map(); // a delivered file number -> its size, for reads
+    this.inflating = new Set(); // each inflate's expansion until it settles
   }
 
   // The first turn.
@@ -743,11 +744,15 @@ export class Module {
       await this.turn([OCCLUDED, this.place(bytes), bytes.length, 0, id, ...this.host.size()]);
     } else if (kind === INFLATE) {
       let done, pieces;
+      const expanding = expand(body, limit, id);
+      this.inflating.add(expanding);
       try {
-        pieces = await expand(body, limit, id);
+        pieces = await expanding;
         done = 1n;
       } catch (error) {
         [done, pieces] = [0n, [encoder.encode(String(error))]];
+      } finally {
+        this.inflating.delete(expanding);
       }
       const size = pieces.reduce((n, piece) => n + piece.byteLength, 0);
       await this.turn([INFLATED, this.place(...pieces), size, id, 0, done, 0]);
