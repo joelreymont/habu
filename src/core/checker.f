@@ -856,7 +856,9 @@
 \ `^grow<^a>` names a new instance at every level). So a walk keeps two sets,
 \ and a walk ends at its first hit. The instance set holds each (instance,
 \ sign) the walk has met: one met again adds nothing and is not walked, so a
-\ term reached by many routes is walked once per sign. The family set holds
+\ term reached by many routes is walked once per sign. A quotation's walk stamp
+\ holds each sign the walk has passed it at, so it too is walked once per sign
+\ however many routes share it. The family set holds
 \ each (family, sign) whose members the walk has expanded: a new instance has
 \ its arguments walked, and its members expanded only when its (family, sign)
 \ is new. A member is its declared type with each parameter replaced by its
@@ -866,7 +868,8 @@
 \ CAST-INTRO? also walks each argument of an instance it does not expand at
 \ each sign the family's members reach that argument's slot, composed with the
 \ instance's sign; every hit reads only a node's head and its sign, so the walk
-\ hits wherever an expansion would. Each walk starts with both sets empty.
+\ hits wherever an expansion would. Each walk starts with both sets empty and
+\ no quotation stamped.
 \ CAST-MAY-LINEAR? counts a type variable without NLINEAR, as TV-HOLD! checks
 \ each binding of one with it, and walks pointees, quotation rows and layout
 \ members, since a projection hands out what they reach; cell-family arguments
@@ -5412,7 +5415,7 @@ EXPORT CHECK:MK-PLACE
 
 \ Where type or row t holds identity a: 1 where OWN* reaches when own, 2 inside
 \ a quotation it leaves closed, 3 at both, 0 nowhere. The answer is the or of every
-\ visit's, so a quotation passed again in one context adds 0. An open renames no identity,
+\ visit's, so a quotation or param passed again in one context adds 0. An open renames no identity,
 \ so a quotation's stored rows hold those its opened copy does.
 : SITES ( n n bool bool -- n ) {: a:n t:n own:bool deep:bool :}
    t 0= IF 0 EXIT THEN
@@ -5440,10 +5443,13 @@ EXPORT CHECK:MK-PLACE
    x TAG T-PTR = IF a x PTR>INNER own deep TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-STALE = IF a x STALE>INNER own deep TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-PARAM = IF
+      own IF 1 ELSE 0 THEN  deep IF 2 ELSE 0 THEN  or {: pctx:n :}
+      x pctx TWALK-PASSED? IF 0 EXIT THEN
       0 0 BEGIN dup x PARAM>ARGC < WHILE
          x over PARAM>ARG a swap own deep TWALK-DEEPER RECURSE TWALK-SHALLOWER rot or swap
          1 +
-      REPEAT drop EXIT
+      REPEAT drop
+      x pctx TWALK-PASS EXIT
    THEN
    0 ;
 \ The SITES of identity a in rows din dout rin rout, read as START reads them.
@@ -6310,10 +6316,13 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
    t TAG T-PTR = IF t PTR>INNER CAST-BOTH sign CAST-ARG and or hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    t TAG T-STALE = IF t STALE>INNER sign hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    t TAG T-QUOT = IF
+      1 sign lshift {: bit:n :}   \ the stamp's context: the signs t was passed at
+      t TWALK-CTX 0 max bit and 0<> IF RES-FALSE EXIT THEN
       t QS>DIN sign CAST-FLIP hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
       t QS>RIN sign CAST-FLIP hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
       t QS>DOUT sign hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      t QS>ROUT sign hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      t QS>ROUT sign hit stored TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      t  t TWALK-CTX 0 max bit or  TWALK-PASS  RES-FALSE EXIT
    THEN
    t LAYOUT-PARAM? 0= IF RES-FALSE EXIT THEN
    t sign CAST-INSTANCES CAST-SEEN? IF RES-FALSE EXIT THEN
@@ -6361,6 +6370,7 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
    t TAG T-PTR = IF t PTR>INNER split TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    t TAG T-STALE = IF t STALE>INNER split TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    t TAG T-QUOT = IF
+      t 0 TWALK-PASSED? IF RES-FALSE EXIT THEN
       split IF
          t QS>DIN ROW-TAIL t QS>DOUT ROW-TAIL <> IF RES-TRUE EXIT THEN
          t QS>RIN ROW-TAIL t QS>ROUT ROW-TAIL <> IF RES-TRUE EXIT THEN
@@ -6368,7 +6378,8 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
       t QS>DIN split TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
       t QS>DOUT split TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
       t QS>RIN split TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      t QS>ROUT split TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      t QS>ROUT split TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      t 0 TWALK-PASS  RES-FALSE EXIT
    THEN
    t TAG T-PARAM = IF
       t PARAM>FAM dup 0 < IF drop RES-TRUE EXIT THEN
