@@ -1697,6 +1697,8 @@ STRUCTURE body-flags
          v s" NOT EXISTS (" +SQL with NULL-PTR <> if v with +REL then
          v s" SELECT 1 FROM " +SQL v from +REL
       then
+      \ OFFSET 0 keeps it a probe per row: pulled up, PostgreSQL plans the anti
+      \ join from estimates, and corpus M-4 reads 76 million rows, not 41,991.
       plan v cond +WHERE v s"  OFFSET 0)" +SQL
    then
    v +SUBPLAN
