@@ -1945,7 +1945,7 @@ ENUM meet-case
    s" " s SCREEN-HEAD-TEXT !  s" " s SCREEN-TAIL-TEXT !
    plan PLAN-OWNER @ s SCREEN-OWNER !  0 s SCREEN-ARMS !
    FATE-OPEN s SCREEN-FATE !  false s SCREEN-MEETS !  false s SCREEN-READ !
-   false s SCREEN-TRACED !  ss VEC:COUNT 1- ;
+   false s SCREEN-TRACED !  false s SCREEN-PROBED !  ss VEC:COUNT 1- ;
 
 \ b reads a column of union record k; past the field's range, unknown.
 : RECORD-COLUMN ( ^plan ^binding n -- )
@@ -2012,22 +2012,33 @@ ENUM meet-case
    loop false ;
 
 \ Of the open records first to before last, drops each a screened one holds
-\ and fills each the reach takes: every one, or each SCREEN-READ marks or
-\ none of whose columns is traced.
+\ and fills each the reach takes: every one, each SCREEN-PROBED marks, or
+\ each SCREEN-READ marks or none of whose columns is traced.
 : FILL-OPEN ( ^plan n n reach -- )
    {: plan first:n last:n r:reach :}
    r REACH-NONE REACH-EQ if exit then
    r REACH-EVERY REACH-EQ {: every:bool :}
+   r REACH-PROBED REACH-EQ {: probed:bool :}
    plan PLAN-SCREENS @ {: ss:^ :}
    last ss VEC:COUNT min first ?do
       ss i VEC:AT {: s:^ :}
       s SCREEN-FATE @ FATE-OPEN FATE-EQ if
          plan s first SCREENED-ABOVE? if FATE-DROPPED s SCREEN-FATE !
          else
-            every s SCREEN-READ @ or s SCREEN-TRACED @ 0= or
+            probed if s SCREEN-PROBED @
+            else every s SCREEN-READ @ or s SCREEN-TRACED @ 0= or then
             if plan i FILL-SCREEN then
          then
       then
+   loop ;
+
+\ Marks the open records first to before last as probed per row.
+: MARK-PROBED ( ^plan n n -- )
+   {: plan first:n last:n :}
+   plan PLAN-SCREENS @ {: ss:^ :}
+   last ss VEC:COUNT min first ?do
+      ss i VEC:AT {: s:^ :}
+      s SCREEN-FATE @ FATE-OPEN FATE-EQ if true s SCREEN-PROBED ! then
    loop ;
 
 \ FILL-OPEN, only in an EXISTS or MINUS body, where copied SubPlans multiply.

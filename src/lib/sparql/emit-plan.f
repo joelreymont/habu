@@ -499,8 +499,9 @@ STRUCTURE item DERIVE addr
 ENUM fate DERIVE eq open filled dropped ;ENUM
 
 \ How far a clause's SubPlan conditions reach the open screen records:
-\ none, those an exact condition reads, every one.
-ENUM reach DERIVE eq none read every ;ENUM
+\ none, those an exact condition reads, those a pulled-up term-keyed semi
+\ join probes, every one.
+ENUM reach DERIVE eq none read probed every ;ENUM
 
 \ A union's screen place: lasting rels linked in its text, empty until
 \ filled with the text that keeps PostgreSQL from pulling the union up.
@@ -519,6 +520,8 @@ STRUCTURE screen DERIVE addr
    FIELD meets bool
    \ Whether an exact condition holding a SubPlan reads its union.
    FIELD read bool
+   \ Whether a term-keyed semi join pulled up past it probes its union per row.
+   FIELD probed bool
    FIELD traced bool  \ whether its union's columns name it
 ;STRUCTURE
 
@@ -1135,6 +1138,9 @@ STRUCTURE plan DERIVE addr
    FIELD unmet bool
    \ Whether the innermost EXISTS's body met its substitution by built terms.
    FIELD term-met bool
+   \ Whether a term-keyed semi join pulled up into this body probes unions
+   \ whose records it marks.
+   FIELD probed bool
    \ The innermost EXISTS's gates on its outer bindings; none outside an
    \ EXISTS or where it records none.
    FIELD outer-gates nullable<VEC:vector<outer-gate>>

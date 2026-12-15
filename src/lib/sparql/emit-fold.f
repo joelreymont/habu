@@ -5623,7 +5623,8 @@ STRUCTURE split DERIVE addr
    plan PLAN-PUSHED @ {: was-pushed :}
    plan PLAN-FIRST-SCREEN @ {: was-first:n :}
    plan PLAN-SCREENED @ plan PLAN-UNMET @ plan PLAN-TERM-MET @
-   {: was-screened:bool was-unmet:bool was-met:bool :}
+   plan PLAN-PROBED @
+   {: was-screened:bool was-unmet:bool was-met:bool was-probed:bool :}
    plan PLAN-SCREENS @ VEC:COUNT {: screens:n :}
    plan PLAN-OWNER @ {: owner:n :}
    plan PLAN-FILTERING @ {: level :}  NULLABLE:NONE plan PLAN-FILTERING !
@@ -5636,7 +5637,7 @@ STRUCTURE split DERIVE addr
    plan plan PLAN-SCOPE @ PUSH-OUTER {: binders:n base:n :}
    plan PLAN-OUTER @ plan PLAN-PUSHED !  screens plan PLAN-FIRST-SCREEN !
    false plan PLAN-SCREENED !  false plan PLAN-UNMET !
-   false plan PLAN-TERM-MET !
+   false plan PLAN-TERM-MET !  false plan PLAN-PROBED !
    plan PLAN-HOME @ {: was-home:^ :}
    \ The list outlives a, which FILTER-COPY ends before the WITH is written.
    plan NEW-HOME {: home:^ :}
@@ -5668,12 +5669,13 @@ STRUCTURE split DERIVE addr
    else plan group NULLABLE:NONE CLOSED a then
    {: r:^ rg:^ :}
    plan PLAN-SCREENED @ plan PLAN-UNMET @ plan PLAN-TERM-MET @
-   {: screened:bool unmet:bool term-met:bool :}
+   plan PLAN-PROBED @
+   {: screened:bool unmet:bool term-met:bool probed:bool :}
    was-pushed plan PLAN-PUSHED !  was-first plan PLAN-FIRST-SCREEN !
    was-screened plan PLAN-SCREENED !  was-unmet plan PLAN-UNMET !
-   was-met plan PLAN-TERM-MET !
+   was-met plan PLAN-TERM-MET !  was-probed plan PLAN-PROBED !
    plan POP-LEVEL  level plan PLAN-FILTERING !  merging plan PLAN-MERGING !
-   plan PLAN-SCREENS @ screens VEC:RESIZE-N  owner plan PLAN-OWNER !
+   owner plan PLAN-OWNER !
    plan outer binders base POP-OUTER was-home plan PLAN-HOME !
    plan PLAN-OUTER-GATES @ {: recs :} was-gates plan PLAN-OUTER-GATES !
    plan PLAN-READS @ {: compiled:n :} compiled reads - {: body:n :}
@@ -5681,6 +5683,7 @@ STRUCTURE split DERIVE addr
    r RELATION-EMPTY? {: empty:bool :}
    \ PostgreSQL plans nothing of an EXISTS written as true or false.
    empty if
+      plan PLAN-SCREENS @ screens VEC:RESIZE-N
       \ The group compiled its members' subqueries, but none is written.
       held plan PLAN-UNJOINED !  counted plan PLAN-SUBPLANS !
       reads plan PLAN-READS !  nested plan PLAN-NEST-READS !
@@ -5705,6 +5708,7 @@ STRUCTURE split DERIVE addr
          plan body k * COUNT-READS
          \ A piece under CASE is no whole conjunct.
          first NULLABLE:SOME? 0= {: apart:bool :}
+         probed if plan screens plan PLAN-SCREENS @ VEC:COUNT REACH-PROBED FILL-OPEN then
          plan out gs ls [: >r out s" EXISTS (" +SQL
             with NULL-PTR <> if out with +REL then out s" SELECT 1" +SQL
             from EMPTY? 0= if out s"  FROM " +SQL out from +REL then
@@ -5713,12 +5717,8 @@ STRUCTURE split DERIVE addr
          ;] +GATE-CASE
          correlated if out +SUBPLAN then
          apart if true plan PLAN-UNJOINED ! then
+         plan PLAN-SCREENS @ screens VEC:RESIZE-N
       else
-         out s" EXISTS (" +SQL
-         with NULL-PTR <> if out with +REL then
-         out s" SELECT 1" +SQL
-         from EMPTY? 0= if out s"  FROM " +SQL out from +REL then
-         plan out where +WHERE
          conjunct first NULLABLE:SOME? or 0= {: apart:bool :}
          false conjunct row and first NULLABLE:SOME? 0= and if
             level MATCH nullable
@@ -5734,19 +5734,34 @@ STRUCTURE split DERIVE addr
          apart holds anti or and past or
          screened unmet 0= and conjunct and first NULLABLE:SOME? 0= and or
          {: fence:bool :}
-         fence if out s"  OFFSET 0" +SQL then
-         apart anti 0= and if true plan PLAN-UNJOINED ! then
-         out s" )" +SQL
          \ A whole-conjunct semi EXISTS with no WITH or OFFSET 0 is pulled
          \ up as a join; an uncorrelated one is an InitPlan, run once.
          with NULL-PTR = conjunct and fence 0= and edge EDGE-SEMI EDGE-EQ and
          {: joined:bool :}
+         probed if
+            joined if true plan PLAN-PROBED !
+            else plan screens plan PLAN-SCREENS @ VEC:COUNT REACH-PROBED FILL-OPEN then
+         then
+         out s" EXISTS (" +SQL
+         with NULL-PTR <> if out with +REL then
+         out s" SELECT 1" +SQL
+         from EMPTY? 0= if out s"  FROM " +SQL out from +REL then
+         plan out where +WHERE
+         fence if out s"  OFFSET 0" +SQL then
+         apart anti 0= and if true plan PLAN-UNJOINED ! then
+         out s" )" +SQL
          joined 0= correlated and if out +SUBPLAN then
          \ Planned apart for its first row, a term-keyed semi join is made unique and
          \ probes a FROM's bare union per row; screened, the union is read once.
-         joined term-met and plan KEPT-LEVEL? and if
-            plan plan PLAN-FROM-SCREEN @ screens REACH-EVERY SETTLE
+         joined term-met and if
+            \ Kept levels above screen it now; else the parent, once its form is known.
+            plan KEPT-LEVEL? if plan plan PLAN-FROM-SCREEN @ screens REACH-EVERY SETTLE
+            else
+               plan plan PLAN-FROM-SCREEN @ screens MARK-PROBED
+               true plan PLAN-PROBED !
+            then
          then
+         joined probed and 0= if plan PLAN-SCREENS @ screens VEC:RESIZE-N then
       then
       work mark ARENA:CUT
    then
