@@ -311,6 +311,8 @@ public
 
 : ENC-STP ( n n n n -- n ) $A9000000 PAIR-WORD ;
 
+: ENC-LDP ( n n n n -- n ) $A9400000 PAIR-WORD ;
+
 \ Writeback first, then transfer at the new base; 31 is SP as a base, XZR as a source.
 : ENC-STPPRE ( n n n n -- n )
    {: rt:n rt2:n rn:n off:n :}

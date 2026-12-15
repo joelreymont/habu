@@ -21,6 +21,11 @@ public
 25 constant A64-INDEX
 29 constant A64-FRAME
 
+\ x21 to x24, A64-HOMES from A64-HOME0, hold no engine state; a throw gives
+\ the word that catches back the values they held when its catch began.
+21 constant A64-HOME0
+4 constant A64-HOMES
+
 1 A64-DSTACK lshift
 1 A64-INDEX lshift or
 1 A64-FRAME lshift or

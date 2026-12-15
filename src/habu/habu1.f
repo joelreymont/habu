@@ -2990,6 +2990,16 @@ public
    C-CLEAR-LOCALS ;
 private
 
+: BHOMES-SAVE ( -- )
+   ENGINE-GPR:A64-HOMES 0 do
+      ENGINE-GPR:A64-HOME0 i +  dup 1+  SP  STACK-ABI:CATCH-HOMES i cells +  STP,
+   2 +loop ;
+
+: BHOMES-LOAD ( -- )
+   ENGINE-GPR:A64-HOMES 0 do
+      ENGINE-GPR:A64-HOME0 i +  dup 1+  11  STACK-ABI:CATCH-HOMES i cells +  LDP,
+   2 +loop ;
+
 \ catch ( xt -- exc ): a STACK-ABI:CATCH-BYTES handler frame chained through
 \ HND-CELL saves the caller's execution frame: 0 prev-HND | 8 data-sp(x19) |
 \ 16 machine-sp | 24 resume-pc | 32 link | 40 saved-RSP | 48 saved-LOOPSP, then
@@ -3018,6 +3028,7 @@ private
    11 XREG-RBASE GENIO-ABI:ACTIVE-CELL LDR,  11 SP STACK-ABI:CATCH-ACTIVE STR,
    ENGINE-GPR:A64-INDEX SP STACK-ABI:CATCH-IDX STR,
    ENGINE-GPR:A64-FRAME SP STACK-ABI:CATCH-FP STR,
+   BHOMES-SAVE
    14 SP 0 ADDI,  14 XREG-RBASE HND-CELL STR,
    9 EXEC-BLR,
    11 SP 0 LDR,  11 XREG-RBASE HND-CELL STR,
@@ -3079,12 +3090,13 @@ public
    end LBL, ;
 
 \ Every throw that reaches a catch ends here, the only code that moves sp, x29
-\ and x30 to the catcher's; x11 is its catch frame. First, while PLACE-STAMP
-\ names this throw and it has a chain (CHAIN-N >= 0), it appends to the chain
-\ the return address of each frame record from x29 up to the catch frame, the
-\ records the switch unwinds, before anything overwrites them. A `throw` that
-\ begins a throw has its own record first, its return address the place. It
-\ writes x0, x1, x16 and x17, which no catcher reads.
+\ and x30 to the catcher's and loads x21 to x24 back; x11 is its catch frame.
+\ First, while PLACE-STAMP names this throw and it has a chain (CHAIN-N >= 0),
+\ it appends to the chain the return address of each frame record from x29 up
+\ to the catch frame, the records the switch unwinds, before anything
+\ overwrites them. A `throw` that begins a throw has its own record first, its
+\ return address the place. It writes x0, x1, x16 and x17, which no catcher
+\ reads.
 : EMIT-THROW-SWITCH ( -- )
    LBL LBL LBL {: walk:label stop:label done:label :}
    LSWITCH LABEL@ LBL,
@@ -3104,6 +3116,7 @@ public
    stop LBL,
    17 XREG-RBASE CHAIN-N-CELL STR,
    done LBL,
+   BHOMES-LOAD
    SP 13 0 ADDI,  ENGINE-GPR:A64-FRAME SWITCH-FP 0 ADDI,  30 SWITCH-LINK 0 ADDI,
    SWITCH-PC BR,
    LSWITCHED LABEL@ LBL, ;
@@ -3356,6 +3369,7 @@ private
    11 XREG-RBASE GENIO-ABI:ACTIVE-CELL LDR,  11 SP STACK-ABI:CATCH-ACTIVE STR,
    ENGINE-GPR:A64-INDEX SP STACK-ABI:CATCH-IDX STR,
    ENGINE-GPR:A64-FRAME SP STACK-ABI:CATCH-FP STR,
+   BHOMES-SAVE
    14 SP 0 ADDI,  14 XREG-RBASE HND-CELL STR,
    9 EXEC-BLR,
    11 SP 0 LDR,  11 XREG-RBASE HND-CELL STR,

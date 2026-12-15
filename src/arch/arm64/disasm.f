@@ -4,6 +4,7 @@
 \ and 8 hex digits. DIS1 has no address, so a branch, ADR or ADRP target prints
 \ as #byte-offset from the instruction.
 
+require src/lib/string.f
 require src/lib/fmt.f
 
 package A64DIS
@@ -603,21 +604,71 @@ create CHB 4 allot
    63 EMITC SPC  SB-RESET w 8 FMT:SB-HEX-WIDTH SB$ type ;
 
 
-public
-
-: DIS1 ( n -- )
+\ The row that decodes w and true, or false when none does.
+: ROW-OF ( n -- ^u8 bool )
    {: w :}
    DTB 0
    BEGIN dup DTB-N @ < WHILE
       {: row i :}
-      row 16 + c@ {: kind :}
-      row 17 + c@ {: nlen :}
       w row U64@ and row 8 + U64@ = IF
-         w kind DVALID? IF w kind row 18 + nlen >str DOUT EXIT THEN
+         w row 16 + c@ DVALID? IF row DTRUE EXIT THEN
       THEN
-      row 18 + nlen +  i 1 +
+      row 18 + row 17 + c@ +  i 1 +
    REPEAT
-   2drop w DUNKNOWN ;
+   drop DFALSE ;
+
+: ROW-KIND ( ^u8 -- n ) 16 + c@ ;
+: ROW-NAME ( ^u8 -- str ) {: row :} row 18 + row 17 + c@ >str ;
+
+: BIT ( n -- n ) 1 swap lshift ;
+
+\ A memory access's writes: Rt, with Rt2 for a pair, when it loads general
+\ registers, and Rn when it writes its base back.
+: MEM-WRITES ( n n bool -- n )
+   {: w kind load:bool :}
+   kind K-PAIR = kind K-PAIRPRE = or kind K-PAIRPOST = or {: pair:bool :}
+   kind K-PRE = kind K-POST = or kind K-PAIRPRE = or kind K-PAIRPOST = or {: back:bool :}
+   0
+   load w FV? 0= and IF w FRD BIT or  pair IF w FRA BIT or THEN THEN
+   back IF w FRN BIT or THEN ;
+
+public
+
+: DIS1 ( n -- )
+   {: w :}
+   w ROW-OF IF
+      {: row :}  w row ROW-KIND row ROW-NAME DOUT
+   ELSE
+      drop w DUNKNOWN
+   THEN ;
+
+\ The general registers the word writes, bit r for xr and bit 31 for sp or xzr;
+\ -1 for a word no row decodes or whose kind it does not name.
+: WRITES ( n -- n )
+   {: w :}
+   w ROW-OF 0= IF drop -1 EXIT THEN
+   {: row :}
+   row ROW-KIND {: kind :}
+   row ROW-NAME {: name:str :}
+   name s" ld" STR:STARTS-WITH? {: load:bool :}
+   kind K-CMPI = kind K-CMPSR = or IF 0 EXIT THEN
+   kind K-CINC <= kind K-RR = or IF w FRD BIT EXIT THEN
+   kind K-LDU = kind K-LD9 = or kind K-LDRR = or kind K-PRE = or kind K-POST = or
+   kind K-PAIR = or kind K-PAIRPRE = or kind K-PAIRPOST = or IF w kind load MEM-WRITES EXIT THEN
+   kind K-LDAR = IF load IF w FRD BIT ELSE 0 THEN EXIT THEN
+   kind K-CAS = IF load IF w FRD BIT ELSE w FRM BIT THEN EXIT THEN
+   kind K-B26 = kind K-RN = or IF
+      name s" bl" STR:= name s" blr" STR:= or IF 30 BIT ELSE 0 THEN EXIT
+   THEN
+   kind K-ADR = kind K-ADRP = or kind K-MRS = or kind K-XD = or IF w FRD BIT EXIT THEN
+   kind K-IMM16 = IF name s" svc" STR:= IF 3 ELSE 0 THEN EXIT THEN
+   kind K-VLP = IF w FRN BIT EXIT THEN
+   kind K-BCOND = kind K-CB = or kind K-NONE = or kind K-SYS = or
+   kind K-DDD = or kind K-DD = or kind K-DDDD = or kind K-FMOVI = or
+   kind K-FCMP = or kind K-FCMP0 = or kind K-FCSEL = or kind K-DX = or
+   kind K-VL = or kind K-VMOV = or kind K-V3B = or kind K-V3 = or
+   kind K-V2B = or kind K-SHAH = or kind K-V3S = or kind K-V2S = or IF 0 EXIT THEN
+   -1 ;
 
 
 \ The str is the code's bytes: one line per 4-byte instruction.

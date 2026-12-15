@@ -38,9 +38,8 @@ RETURN-BYTES 8 / constant RETURN-CELLS
 PAGE-BYTES constant LOOP-BYTES
 LOOP-BYTES LOOP-FRAME-BYTES / constant LOOP-FRAMES
 
-\ The cells a catch frame saves past its first seven, as the catch began:
-\ PEND-CELL, the allocation descriptor, GENIO-ABI:BUSY-CELL and ACTIVE-CELL,
-\ the loop index register, and the frame record's link.
+\ The cells a catch frame saves past its first seven, as the catch began. On
+\ x86-64 the four CATCH-HOMES cells, arm64's x21 to x24, stay unused.
 $38 constant CATCH-PEND
 $40 constant CATCH-BASE
 $48 constant CATCH-CAP
@@ -48,7 +47,10 @@ $50 constant CATCH-BUSY
 $58 constant CATCH-ACTIVE
 $60 constant CATCH-IDX                \ x25 or r12, the innermost loop index
 $68 constant CATCH-FP                 \ x29 or rbp, the frame record's link
-$70 constant CATCH-BYTES
+$70 constant CATCH-HOMES              \ four cells
+\ CATCH-HOMES plus ENGINE-GPR:A64-HOMES cells, which test/kernel-homes.f holds
+\ together: the start-up loads this file before layout.f (src/habu/boot-files.f).
+$90 constant CATCH-BYTES
 
 \ A frame record is the caller's record then the return address, x29 or rbp
 \ pointing at it.
