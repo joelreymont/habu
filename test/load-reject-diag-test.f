@@ -1742,17 +1742,18 @@ undefine include
    s" a body tick of >r is told it is not a word" T-LABEL
    s" >r" s" : X ( -- ) ['] >r drop ;" 16 KEYWORD-REJECT ;
 
-\ Under a rendering statement's mark CHECK leaves an undefined name to the run
-\ (VERDICT-DEFERRED), which the engine never compiles: the definition rejects it.
-: TEST-DEFERRED ( -- )
-   s" a definition left to the run prints one E-UNDEFINED" T-LABEL
-   BODY$ S\" package LRD-UNSEEN\ns\q \q evaluate\n: LRD-DEFER ( -- ) LRD-MADE ;\n;package\n"
+\ Under --load a top-level `evaluate` leaves the definitions after it no mark:
+\ the checker rejects their undefined name (VERDICT-REJECTED), leaving none to
+\ the run.
+: TEST-EVALUATED-UNDEFINED ( -- )
+   s" a name undefined after a top-level evaluate prints one E-UNDEFINED" T-LABEL
+   BODY$ S\" package LRD-EVALUATED\ns\q \q evaluate\n: LRD-AFTER ( -- ) LRD-MADE ;\n;package\n"
    FS:WRITE-ALL
    BODY$ RUN
    SB-RESET
    S\" error[E-UNDEFINED]: cannot find word `LRD-MADE`\n --> " SB-APPEND
    BODY$ SB-APPEND
-   S\" :3:20\n  |\n3 | : LRD-DEFER ( -- ) LRD-MADE ;\n" SB-APPEND
+   S\" :3:20\n  |\n3 | : LRD-AFTER ( -- ) LRD-MADE ;\n" SB-APPEND
    S\"   |                    ^^^^^^^^ not found\n" SB-APPEND
    s"   = help: define `LRD-MADE` before this point," SB-APPEND
    S\"  or check its spelling\n\n" SB-APPEND
@@ -2021,7 +2022,7 @@ variable LONG-U
    TEST-TYPE-MARK-SCOPE
    TEST-QUALIFIED-MARK
    TEST-KEYWORD-OPERAND
-   TEST-DEFERRED
+   TEST-EVALUATED-UNDEFINED
    TEST-SHADOW
    TEST-EMPTY-PATH
    TEST-PATH-PASS
