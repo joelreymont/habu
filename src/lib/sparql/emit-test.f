@@ -1690,6 +1690,59 @@ private
    none s" WHERE (true OR " STR:COUNT-SUB 1 T=
    none s" false" STR:COUNT-SUB 0 T= ;
 
+\ An EXISTS compared by `=` or `!=` with true or false compiles as the
+\ EXISTS, or the opposite call, it equals.
+: TEST-EXISTS-COMPARED ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: flat:^ :}
+   s" EXISTS = true under || is the bare EXISTS" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:b> ?o FILTER(EXISTS { ?o <urn:a> ?m } = true || ?o = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" sparql.equal" STR:COUNT-SUB 0 T=
+   text s" sparql.boolean" STR:COUNT-SUB 0 T=
+   text s" WHERE (EXISTS (" STR:COUNT-SUB 1 T=
+   s" EXISTS = true is EXISTS" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:b> ?o FILTER(EXISTS { ?o <urn:a> ?m } = true) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES flat VEC:APPEND
+   s" SELECT ?s WHERE { ?s <urn:b> ?o FILTER(EXISTS { ?o <urn:a> ?m }) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES flat VEC:BYTES T$=
+   s" a written-out true is the literal true" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:b> ?o FILTER(EXISTS { ?o <urn:a> ?m } = \"true\"^^<http://www.w3.org/2001/XMLSchema#boolean>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES flat VEC:BYTES T$=
+   s" EXISTS != false is EXISTS" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:b> ?o FILTER(EXISTS { ?o <urn:a> ?m } != false) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES flat VEC:BYTES T$=
+   s" EXISTS != true is NOT EXISTS" T-LABEL
+   flat 0 VEC:RESIZE-N
+   s" SELECT ?s WHERE { ?s <urn:b> ?o FILTER(EXISTS { ?o <urn:a> ?m } != true) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES flat VEC:APPEND
+   s" SELECT ?s WHERE { ?s <urn:b> ?o FILTER(NOT EXISTS { ?o <urn:a> ?m }) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES flat VEC:BYTES T$=
+   s" NOT EXISTS = false is EXISTS" T-LABEL
+   flat 0 VEC:RESIZE-N
+   s" SELECT ?s WHERE { ?s <urn:b> ?o FILTER(NOT EXISTS { ?o <urn:a> ?m } = false) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES flat VEC:APPEND
+   s" SELECT ?s WHERE { ?s <urn:b> ?o FILTER(EXISTS { ?o <urn:a> ?m }) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES flat VEC:BYTES T$=
+   s" EXISTS = true merges as the EXISTS" T-LABEL
+   flat 0 VEC:RESIZE-N
+   s" SELECT ?s WHERE { ?s <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a>+ <urn:n:1> FILTER(EXISTS { ?o1 <urn:b> ?x FILTER(EXISTS { ?x <urn:b> ?y } = true) } = true) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES flat VEC:APPEND
+   s" SELECT ?s WHERE { ?s <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a>+ <urn:n:1> FILTER EXISTS { ?o1 <urn:b> ?x FILTER EXISTS { ?x <urn:b> ?y } } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES flat VEC:BYTES T$= ;
+
 \ An EXISTS answered once, its group a walk to a constant end, merges the
 \ EXISTS its group nests: one `EXISTS (` is left, the innermost's.
 : TEST-EXISTS-MERGED-ONCE ( ^ARENA:arena ^VEC:vector<u8> -- )
@@ -2529,8 +2582,8 @@ private
 : TEST-SCREEN-UNTOLD ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
-   s" an EXISTS that is an = operand screens every union" T-LABEL
-   s" SELECT * WHERE { VALUES ?s { <urn:n:1265> <urn:n:799> <urn:n:1637> <urn:n:754> } ?s <urn:a> ?o . FILTER(EXISTS { { SELECT (?v1 AS ?v5) ?v2 WHERE { ?v2 <urn:b> ?v1 { <urn:n:1898> <urn:a> ?v2 } UNION { ?v4 <urn:a> ?v2 } } } ?v6 <urn:b> ?v2 . FILTER((EXISTS { ?v2 <urn:b> ?v11 } = true) || ?v6 = <urn:n:361>) } && ?o IN (<urn:n:1486>, <urn:n:28>)) MINUS { ?s <urn:b> ?v14 . } }"
+   s" an EXISTS that is a call's argument screens every union" T-LABEL
+   s" SELECT * WHERE { VALUES ?s { <urn:n:1265> <urn:n:799> <urn:n:1637> <urn:n:754> } ?s <urn:a> ?o . FILTER(EXISTS { { SELECT (?v1 AS ?v5) ?v2 WHERE { ?v2 <urn:b> ?v1 { <urn:n:1898> <urn:a> ?v2 } UNION { ?v4 <urn:a> ?v2 } } } ?v6 <urn:b> ?v2 . FILTER(COALESCE(EXISTS { ?v2 <urn:b> ?v11 }, false) || ?v6 = <urn:n:361>) } && ?o IN (<urn:n:1486>, <urn:n:28>)) MINUS { ?s <urn:b> ?v14 . } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES SCREEN-TEXT STR:COUNT-SUB 4 T=
    s" a SubPlan FILTER reading only outer variables screens every union" T-LABEL
@@ -3295,6 +3348,7 @@ private
    arena sql TEST-EXISTS-NEST
    arena sql TEST-EXISTS-MERGED-LATE
    arena sql TEST-EXISTS-NEGATED
+   arena sql TEST-EXISTS-COMPARED
    arena sql TEST-EXISTS-MERGED-ONCE
    arena sql TEST-WALK-NEST-ONCE
    arena sql TEST-WALK-NEST-ROW

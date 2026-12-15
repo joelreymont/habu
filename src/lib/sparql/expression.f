@@ -660,6 +660,17 @@ FILL-TERM-FOLLOWS
 : EXISTS-CALL? ( ^syntax n -- bool )
    NODE-OP@ OP-EXISTS OP-NOT-EXISTS BETWEEN? ;
 
+\ The value of e where it is the literal true or false, and whether it is;
+\ "1"^^xsd:boolean and the other lexical forms are left to the runtime.
+: BOOLEAN-VALUE ( ^syntax n -- bool bool )
+   {: state e:n :}
+   state e NODE-K N-LITERAL <> if false false exit then
+   state e NODE-A@ {: d:n :}
+   d 0= if false false exit then
+   state d IRI$ XSD-BOOLEAN$ STR:= 0= if false false exit then
+   state e TEXT$ s" true" STR:= if true true exit then
+   false state e TEXT$ s" false" STR:= ;
+
 \ The EXISTS call test e is, and whether e holds where that group has
 \ no solution; 0 and false for any other test.
 : WHOLE-EXISTS ( ^syntax n -- n bool )
@@ -843,6 +854,8 @@ FILL-TERM-FOLLOWS
       state text value at UNARY
    else state follows ATOM then ;
 
+\ `=` or `!=` between an EXISTS call and the literal true or false is that
+\ call or its opposite, as an EXISTS is never unbound nor an error.
 : INFIX ( ^syntax n n [ ^syntax -- bool ] -- n )
    {: state left:n precedence:n follows :}
    state SYNTAX-CURSOR @ {: at:n :}
@@ -858,6 +871,16 @@ FILL-TERM-FOLLOWS
    then
    state TOKEN$ {: text:str :} state NEXT-TOKEN
    state precedence 1+ follows EXPRESSION {: right:n :}
+   text s" !=" STR:= {: ne:bool :}
+   ne text s" =" STR:= or if
+      state left EXISTS-CALL? if left right else right left then
+      {: call:n other:n :}
+      state call EXISTS-CALL? if
+         state other BOOLEAN-VALUE if
+            ne xor if call else state call OPPOSITE-EXISTS then exit
+         then drop
+      then
+   then
    state N-BINARY text left right at OPERATOR-NODE ;
 
 : READ-EXPRESSION ( ^syntax n [ ^syntax -- bool ] -- n )
