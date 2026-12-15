@@ -6,7 +6,8 @@
 \ and a shape (`3 4 7 NN-N`); the overload ordinal picks the
 \ entry. A case passes its operands through locals; the
 \ property SPELLINGS holds tier 0's literal and folded
-\ spellings of the binary operators to PRIM-REF.
+\ spellings of the binary operators to PRIM-REF, and
+\ test/t0-frame.f tier 0's frames around many locals.
 
 require src/core/exit-status.f
 require src/lib/test/assert.f
@@ -18,6 +19,7 @@ require src/lib/ieee754.f                  \ the bit shapes' casts
 require src/lib/le.f
 require src/lib/property.f
 require test/t0-spelling.f
+require test/t0-frame.f
 
 package PARITY
 private
@@ -685,6 +687,7 @@ s" test/prim-float-cases.f" included
 REF-RESOLVES
 SPELLINGS
 T0-SPELLING:CHAINS
+T0-FRAME:FRAMES
 REPORT
 T-REPORT
 

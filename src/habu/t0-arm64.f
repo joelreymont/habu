@@ -19,11 +19,13 @@
 \ and index. A head or a landing, where a path that did not run the words joins,
 \ and a new unit forget them.
 \
-\ PLACE (src/habu/t0-place.f) places the units. LINKED adds the standard frame
-\ record to the frame, so a debugger or `perf --call-graph fp` follows the
-\ chain; a `ret` and a tail `b` take an epilogue. A branch never leaves its
-\ unit, so EMIT-PATCH leaves it alone; one its field cannot reach throws
-\ E-A64EMIT-REACH.
+\ PLACE (src/habu/t0-place.f) places the units. A unit that calls (LINKED)
+\ keeps the standard frame record, so a debugger or `perf --call-graph fp`
+\ follows the chain; a `ret` and a tail `b` take an epilogue. The record is the
+\ frame's bottom LINK-BYTES, under PLACE's cells, so one `stp` makes a frame of
+\ at most PAIR-MAX bytes and one `ldp` ends it; a unit that keeps cells but
+\ calls nothing leaves those bytes unused. A branch never leaves its unit, so
+\ EMIT-PATCH leaves it alone; one its field cannot reach throws E-A64EMIT-REACH.
 \
 \ A data address is two words, `movz lsl16`, `movk`, when the emission's ABI is
 \ AAPCS64 Linux and its offset from data-base is in [0, FIXED-LAYOUT:DATA-LOW),
@@ -126,6 +128,8 @@ variable LINKED                       \ nonzero once this unit calls
 2 constant FORM-CBZ
 
 4095 constant ADJ-MAX                 \ the widest add/sub immediate
+504 constant PAIR-MAX                 \ the widest frame both an stp and an ldp move sp by
+16 constant LINK-BYTES                \ the frame record's
 
 : W32+ ( n ^VEC:vector<u8> -- ) {: w:n v:^ :}
    v VEC:COUNT {: at:n :}
@@ -383,16 +387,31 @@ variable PEEP-P
 \ ---- PLACE's hooks -----------------------------------------------------------
 : UNIT-RESET ( -- ) 0 LINKED !  PEEP-OFF ;
 
+: FP ( -- n ) ENGINE-GPR:A64-FRAME ;
+
+\ The frame's bytes for PLACE's bytes: the record's too unless the unit
+\ neither calls nor keeps a cell.
+: FRAME-SIZE ( n -- n ) {: bytes:n :}
+   bytes 0=  LINKED @ 0=  and if 0 exit then
+   bytes LINK-BYTES + ;
+
 : PROLOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
-   LINKED @ if
-      ENGINE-GPR:A64-FRAME LR SP -16 ENC-STPPRE buf W32+
-      ENGINE-GPR:A64-FRAME SP 0 ENC-ADDI buf W32+
+   bytes FRAME-SIZE {: f:n :}
+   LINKED @ 0= if f false buf SP-ADJ exit then
+   f PAIR-MAX <= if
+      FP LR SP f negate ENC-STPPRE buf W32+
+   else
+      f LINK-BYTES - false buf SP-ADJ
+      FP LR SP LINK-BYTES negate ENC-STPPRE buf W32+
    then
-   bytes false buf SP-ADJ ;
+   FP SP 0 ENC-ADDI buf W32+ ;
 
 : EPILOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
-   bytes true buf SP-ADJ
-   LINKED @ if ENGINE-GPR:A64-FRAME LR SP 16 ENC-LDPPOST buf W32+ then ;
+   bytes FRAME-SIZE {: f:n :}
+   LINKED @ 0= if f true buf SP-ADJ exit then
+   f PAIR-MAX <= if FP LR SP f ENC-LDPPOST buf W32+ exit then
+   FP LR SP LINK-BYTES ENC-LDPPOST buf W32+
+   f LINK-BYTES - true buf SP-ADJ ;
 
 : SELF-PUT ( n -- ) {: at:n :}  at negate ENC-BL  at W32! ;
 
@@ -545,34 +564,34 @@ variable PEEP-P
 : SLOT-STORE ( vreg n -- )
    {: s:vreg k:n :}
    HERE-OFF {: at:n :}
-   s SP k SLOT-OFF true VXFER
+   s SP k SLOT-OFF LINK-BYTES + true VXFER
    k at STORE-SITE ;
 
 : SLOT-LOAD ( vreg n -- )
    {: d:vreg k:n :}
    k LOAD-SITE
-   d SP k SLOT-OFF false VXFER ;
+   d SP k SLOT-OFF LINK-BYTES + false VXFER ;
 
 : ENV-OPEN ( -- )
    BODY-EMPTY
    1 ENV !
-   REC-ARG SP 0 ENC-STR W ;
+   REC-ARG SP LINK-BYTES ENC-STR W ;
 
 : REC-STORE ( vreg n -- )
    {: s:vreg n:n :}
-   s SP n REC-OFF true VXFER ;
+   s SP n REC-OFF LINK-BYTES + true VXFER ;
 
 : REC-QUOT ( n vreg -- )
    {: n:n d:vreg :}
    d REG {: r:n :}
-   r SP n REC-OFF ADD-IMM
+   r SP n REC-OFF LINK-BYTES + ADD-IMM
    r r $8000000000000000 >LIMM ENC-ORRI W ;
 
 : ENV-LOAD ( vreg n -- )
    {: d:vreg n:n :}
    ENV @ 0= if E-T0-UNIT throw then
    d REG {: r:n :}
-   r SP 0 false ACCESS
+   r SP LINK-BYTES false ACCESS
    r r n CELL * false XFER ;
 
 \ ---- arithmetic --------------------------------------------------------------

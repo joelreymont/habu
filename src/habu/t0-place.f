@@ -7,11 +7,12 @@
 \ epilogue, the fixed insertion, before the way out emitted next; BR+ files a
 \ branch, whose placeholder is its hole.
 \
-\ A native target's frame, lowest first: env cell, record cells, slots
-\ (REC-OFF, SLOT-OFF); Wasm's slots are locals. An emitter files each slot store
-\ with STORE-SITE and each slot load with LOAD-SITE. CLOSE cuts the stores of a
-\ slot no load in the unit reads, and ends the frame, FRAME-CELLS, after the
-\ highest slot one reads: a slot no load reads costs no store.
+\ A native target's cells, lowest first: env cell, record cells, slots
+\ (REC-OFF, SLOT-OFF), from a base the target places; Wasm's slots are locals.
+\ An emitter files each slot store with STORE-SITE and each slot load with
+\ LOAD-SITE. CLOSE cuts the stores of a slot no load in the unit reads, and ends
+\ the frame, FRAME-CELLS, after the highest slot one reads: a slot no load reads
+\ costs no store.
 \
 \ Who calls what. The seam's cells hold OPEN, QUOT-OPEN, UNIT-OPEN, BYTES,
 \ SLOTS and REC-CELLS!, and its close cells CLOSE or a target word that ends
@@ -157,8 +158,7 @@ variable REC-CELLS                    \ the unit's record cells
 : SLOTS ( n -- ) {: k:n :}
    k FRAME-CELLS @ > if k FRAME-CELLS ! then ;
 
-\ The offset from the stack pointer of record cell n, and of slot k, in the
-\ frame CLOSE sizes.
+\ The offset of record cell n, and of slot k, from the base of the cells CLOSE sizes.
 : REC-OFF ( n -- n ) ENV @ + CELL * ;
 : SLOT-OFF ( n -- n ) REC-CELLS @ + REC-OFF ;
 
