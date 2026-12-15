@@ -37,6 +37,7 @@ variable OUT-U
 variable COUNT-AT                    \ the open section's count, as an offset in OUT
 variable COUNT-N
 SHA256-CTX-BYTES BUFFER: SHA-CTX
+40 constant SEALED-AT                \ past the 8-byte magic and the 32-byte sum
 
 
 : U64+ ( n -- )
@@ -90,6 +91,6 @@ SHA256-CTX-BYTES BUFFER: SHA-CTX
 
 
 : SUM ( -- )
-   SHA-CTX  0 OUT 40 +  OUT-U @ 40 - >str  0 OUT 8 +  SHA256-IN ;
+   SHA-CTX  0 OUT SEALED-AT +  OUT-U @ SEALED-AT - >str  0 OUT 8 +  SHA256-IN ;
 
 ;package

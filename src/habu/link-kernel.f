@@ -34,12 +34,14 @@ private
 : SAY-CR ( -- ) s\" \n" SAY ;
 
 \ An object hb writes, a file or the kernel's, opens with an 8-byte magic and then
-\ the SHA-256 of its bytes from 40 to its end. The span holds at least 40 bytes.
+\ the SHA-256 of its bytes from SEALED-AT to its end. The span holds at least
+\ SEALED-AT bytes.
+40 constant SEALED-AT
 SHA256-CTX-BYTES BUFFER: SHA-CTX
 32 BUFFER: SUM
 
 : SUM-OF ( str -- ) {: s:str :}
-   SHA-CTX  s STR:DATA 40 +  s STR:LEN 40 - >str  SUM SHA256-IN ;
+   SHA-CTX  s STR:DATA SEALED-AT +  s STR:LEN SEALED-AT - >str  SUM SHA256-IN ;
 
 : SEALED? ( str -- bool ) {: s:str :}
    s SUM-OF  SUM 32 >str  s STR:DATA 8 + 32 >str  STR:= ;
@@ -213,7 +215,7 @@ variable PATH-U
    off u ;
 
 : SECTIONS ( -- )
-   40 AT !
+   SEALED-AT AT !
    NEXT {: codeu:n :}
    AT @ CODE-AT !  codeu CODE-U !  codeu SKIP
    X64? 0= codeu 3 and 0<> and if BAD then
@@ -233,7 +235,7 @@ variable PATH-U
    AT @ PARSED-U@ <> if BAD then ;
 
 : CHECK ( -- )
-   KOBJ-VEC VEC:COUNT 40 < if PATH PATH-U @ >str s" checksum" DAMAGED then
+   KOBJ-VEC VEC:COUNT SEALED-AT < if PATH PATH-U @ >str s" checksum" DAMAGED then
    0 KOBJ 8 >str s" HBKERNX6" STR:= X64!
    X64? 0= if
       0 KOBJ 8 >str s" HBKERNEL" STR:= 0= if PATH PATH-U @ >str s" checksum" DAMAGED then

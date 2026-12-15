@@ -494,7 +494,7 @@ TYPED-VARIABLE TURN turn
 \ The magic, the sum (SEAL), key, part number and time, FILE-OFF, then per section INPUT FILES REQUESTS NAMES REACHED PATHS
 \ CALLS WORDS EXTENTS TIMES PIECES an offset and length (0 0 for an empty FILES to REACHED, CALLS, WORDS or EXTENTS), then
 \ the sections.
-40 constant KEY-AT                          \ the header's key, after the magic and the sum
+SEALED-AT constant KEY-AT                   \ the header's key, after the magic and the sum
 KEY-AT KEY-BYTES + 24 + constant PAIRS-AT   \ the header's first pair, INPUT's
 PAIRS-AT 11 2 * 8 * + constant HEADER-BYTES
 \ CALLS: per record of another file's piece or of hb the part's compile called, its reference (ID-REF), then the

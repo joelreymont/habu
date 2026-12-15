@@ -3,9 +3,10 @@
 \ [CRASHH, HANDLERS-END), the throw's switch [SWITCH, SWITCHED), which loads
 \ them back from the catch frame, and the entries from C, task-entry and
 \ (CALLBACK-THUNK), which save C's. A kernel build writes the object, read here
-\ by src/habu/kernel-format.f's layout. The walk covers the whole text and steps
-\ over each data span in order; the disassembler's tables must tell what every
-\ other word writes, and outside the code above none may write a home.
+\ by src/habu/kernel-format.f's layout to its last byte, so a layout change this
+\ reader misses fails the test. The walk covers the whole text and steps over
+\ each data span in order; the disassembler's tables must tell what every other
+\ word writes, and outside the code above none may write a home.
 \ STACK-ABI:CATCH-BYTES, written as a number, must be CATCH-HOMES plus the
 \ homes' cells.
 
@@ -24,15 +25,29 @@ package KERNEL-HOMES
 private
 
 DYNAMIC-BUFFER OBJ u8
+variable SIZE                            \ the object's bytes
 variable AT                              \ the next unread byte
 
+\ Stops the test: the object is not laid out as READ walks it.
+: LAYOUT-BAD ( -- )
+   s" kernel-homes: the kernel object's sections do not end at its size: byte " type
+   AT @ FMT:.INT  s"  of " type  SIZE @ FMT:.INT cr
+   s" kernel-homes: the kernel object's layout is not the one this test reads" EXIT-STATUS:FAILURE die ;
+
 : OBJ@ ( n -- n ) {: off:n :}  0 OBJ off + LE:U64@ ;
-: NEXT ( -- n ) AT @ OBJ@  8 AT +! ;
-: SKIP ( n -- ) 7 + -8 and AT +! ;
-: TABLE-SKIP ( n -- ) NEXT * 8 * AT +! ;
+: NEXT ( -- n ) AT @ 8 + SIZE @ > if LAYOUT-BAD then  AT @ OBJ@  8 AT +! ;
+
+\ A count or a length, which no field of the object exceeds.
+: NEXT-N ( -- n ) NEXT {: n:n :}  n 0<  n SIZE @ > or if LAYOUT-BAD then  n ;
+
+: SKIP ( n -- ) 7 + -8 and AT +!  AT @ SIZE @ > if LAYOUT-BAD then ;
+
+\ A section of entries of n cells each: its first entry's offset and its count.
+: TABLE ( n -- n n ) {: each:n :}  NEXT-N {: count:n :}  AT @  count each * 8 * SKIP  count ;
+: TABLE-SKIP ( n -- ) TABLE 2drop ;
 
 \ The name at AT, past it.
-: NAME ( -- str ) NEXT {: u:n :}  0 OBJ AT @ + u >str  u SKIP ;
+: NAME ( -- str ) NEXT-N {: u:n :}  0 OBJ AT @ + u >str  u SKIP ;
 
 variable CODE-AT   variable CODE-U
 variable LABELS-AT
@@ -40,23 +55,29 @@ variable SPANS-AT  variable SPANS-N
 variable PRIMS-AT  variable PRIMS-N
 variable SYMS-AT   variable SYMS-N
 
-\ The object at the path, its sections' offsets: magic, checksum, then the
-\ code, labels, references, data spans, fixups, primitives, scope sites and
-\ symbols.
+\ The object at the path, its sections' offsets, walked to its end: magic,
+\ checksum, then the code, labels, references, data spans, fixups,
+\ primitives, scope sites, symbols, presets, the Mach-O, ELF and PE imports
+\ and the checker entries.
 : READ ( str -- ) {: path:str :}
-   path FS:FILE-SIZE {: size:n :}
-   size OBJ-RESERVE
-   path 0  0 OBJ size FS:READ-AT
+   path FS:FILE-SIZE SIZE !
+   SIZE @ OBJ-RESERVE
+   path 0  0 OBJ SIZE @ FS:READ-AT
    40 AT !
-   NEXT CODE-U !  AT @ CODE-AT !  CODE-U @ SKIP
-   AT @ 8 + LABELS-AT !  1 TABLE-SKIP
+   NEXT-N CODE-U !  AT @ CODE-AT !  CODE-U @ SKIP
+   1 TABLE drop LABELS-AT !
    3 TABLE-SKIP
-   AT @ OBJ@ SPANS-N !  AT @ 8 + SPANS-AT !  2 TABLE-SKIP
+   2 TABLE SPANS-N ! SPANS-AT !
    3 TABLE-SKIP
-   NEXT PRIMS-N !  AT @ PRIMS-AT !
-   PRIMS-N @ 0 ?do 24 AT +! NAME drop loop
+   NEXT-N PRIMS-N !  AT @ PRIMS-AT !
+   PRIMS-N @ 0 ?do 24 SKIP NAME drop loop
    1 TABLE-SKIP
-   NEXT SYMS-N !  AT @ SYMS-AT ! ;
+   NEXT-N SYMS-N !  AT @ SYMS-AT !
+   SYMS-N @ 0 ?do NAME drop 8 SKIP loop
+   2 TABLE-SKIP
+   3 0 ?do NEXT-N SKIP loop
+   NEXT-N SKIP
+   AT @ SIZE @ <> if LAYOUT-BAD then ;
 
 : LABEL-BYTE ( n -- n ) 8 * LABELS-AT @ + OBJ@ 4 * ;
 
