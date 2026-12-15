@@ -381,10 +381,13 @@ public
 
 \ ---- and where a record's units start ------------------------------------------
 \ A DNAME-UNITS record's code, with its defer or copy trailer if it has one, is
-\ followed at the next code slot U by a u32 k, its units past the first, then k
-\ u32 distances back from U to each one's start, in code order. A `does>`
-\ definer and its clause's companion end at the same U and share the trailer.
-\ UNITS-AT answers U, 0 for a record with one unit.
+\ followed at the next code slot U by a u32 count word, then k u32 distances
+\ back from U to each one's start, in code order. The count word holds k, the
+\ units past the first, in bits 0-23, and the word's register shape: n, the
+\ stack cells it takes in registers, in bits 24-26, and m, the results it
+\ gives back in registers, in bits 27-29. A `does>` definer and its clause's
+\ companion end at the same U and share the trailer. UNITS-AT answers U, 0 for
+\ a record with one unit.
 : UNITS-AT ( ^n -- n ) {: rec:^ :}
    rec XREF-FLAGS DNAME-UNITS and 0= if 0 exit then
    rec XREF-START  rec XREF-LEN +
@@ -397,7 +400,12 @@ private
 public
 
 \ The count of units after the first whose starts trailer U holds.
-: UNITS-MORE ( n -- n ) U32-AT ;
+: UNITS-MORE ( n -- n ) U32-AT $FFFFFF and ;
+
+\ Trailer U's register shape, n then m; 0 0 for U = 0.
+: UNIT-SHAPE ( n -- n n ) {: u:n :}
+   u 0= if 0 0 exit then
+   u U32-AT 24 rshift  dup 7 and  swap 3 rshift 7 and ;
 
 \ Where unit j + 1 starts, j from 0, by trailer U.
 : UNIT-START ( n n -- n ) {: u:n j:n :}  u  u 4 + j 4 * + U32-AT - ;

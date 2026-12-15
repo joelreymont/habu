@@ -509,6 +509,18 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
       REC-NEXT @
    repeat ;
 
+\ The register shape, n and m, of the units trailer of emission e's host
+\ record, 0 0 for none.
+: EM-SHAPE ( n -- n n )
+   {: e:n :}
+   e EM-FIRST @
+   begin dup 0 >= while
+      dup NSHADOW:RECORD@ XREF-REC NDICT:UNITS-AT {: u:n :}
+      u 0<> if drop u NDICT:UNIT-SHAPE exit then
+      REC-NEXT @
+   repeat
+   drop 0 0 ;
+
 \ The first target code slot at or past offset n: the running image's reader
 \ rounds the address, and TEXT-VA is a page.
 : SLOT-UP ( n -- n ) NATIVE:X64? if 15 + -16 and exit then  3 + -4 and ;
@@ -620,18 +632,20 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
    rec NDICT:COPY-TRAILER data MAPPED-STEPS NATIVE:BYTES, ;
 
 \ Emission e's units trailer, at the first code slot past what PLACE-ONE laid:
-\ the count past the first, then each one's distance back from the trailer.
+\ the count past the first with its host record's shape (EM-SHAPE), then each
+\ one's distance back from the trailer.
 : PLACE-UNITS ( n -- )
    {: e:n :}
    e UNITS-K @ {: k:n :}
    k 0= if exit then
+   e EM-SHAPE {: n:n m:n :}
    NATIVE:SIZE {: at:n :}
    at SLOT-UP {: u:n :}
    u at - {: pad:n :}
    pad k 1 + 4 * + {: len:n :}
    len UNITS-OUT-RESERVE
    pad 0 ?do 0 >U8 i UNITS-OUT c! loop
-   k  pad UNITS-OUT LE:U32!
+   m 3 lshift n or 24 lshift k or  pad UNITS-OUT LE:U32!
    k 0 ?do
       u  e OFFSET@ e i 1 + NSHADOW:FUNCTION-OFFSET@ +  -
       pad i 1 + 4 * + UNITS-OUT LE:U32!

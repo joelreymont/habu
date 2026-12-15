@@ -121,6 +121,10 @@ create TRAILER TRAILER-BYTES allot
 DYNAMIC-BUFFER OFFS-BUF u8
 DYNAMIC-BUFFER UNIT-BUF u8
 
+\ The register shape the next units trailer records, n and m (SHAPE!), packed
+\ as the count word's bits 24-29 hold them.
+0 CWORK-VARIABLE SHAPE-BITS n
+
 \ A `does>` clause's companion record k shares its definer's units trailer.
 : COMPANION-UNITS ( str n -- ) {: offs:str k:n :}
    offs STR:LEN 0= if exit then
@@ -142,13 +146,15 @@ private
    offs STR:LEN 4 + CODE-SPACE:SLOTS ;
 
 \ Record idx's units trailer for offs, at CP, the code slot past its code at fn
-\ and any other trailer.
+\ and any other trailer, with the pending shape, which it resets to 0 0.
 : UNITS-TRAILER ( n n str -- ) {: idx:n fn:n offs:str :}
+   SHAPE-BITS @ {: shape:n :}
+   0 SHAPE-BITS !
    offs STR:LEN 0= if exit then
    cp@ {: u:n :}
    offs STR:LEN 4 / {: k:n :}
    k 1 + 4 * UNIT-BUF-RESERVE
-   k 0 UNIT-BUF LE:U32!
+   k shape or 0 UNIT-BUF LE:U32!
    k 0 ?do
       u  fn offs STR:DATA i 4 * + LE:U32@ +  -  i 1 + 4 * UNIT-BUF LE:U32!
    loop
@@ -238,6 +244,11 @@ private
 EXPORT CHECK:REC-WIDE-PUBLISH
 
 public
+
+\ The register shape the next units trailer records: n stack cells taken in
+\ registers and m results given back in them, each 0..7.
+: SHAPE! ( n n -- ) {: n:n m:n :}
+   m 3 lshift n or 24 lshift SHAPE-BITS ! ;
 
 \ Each publishes the emission NEMIT holds sealed, so it runs before
 \ NEMIT:CLEAR clears it.
