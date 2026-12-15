@@ -873,6 +873,8 @@
 \ are phantom, and a scope or region variable binds no value. A quotation whose
 \ in and out rows end in one tail passes that tail through; one whose tails
 \ differ hands out values it never took.
+\ Both read a quotation's stored rows: an open renames nothing, and its copy's
+\ places read the origin's variables, whose NLINEAR and kind they read.
 \
 \ Rollback frames: every checker scope and candidate probe pushes a frame
 \ holding every mutable high-water mark, and its end pops it, so nested
@@ -4368,7 +4370,8 @@ variable TWALK-D
 \ generation (Q-OPEN-FRESH), and a walk nested with no reset stamps in contexts apart from its caller's.
 -2 constant SCOPE-SORT-CTX
 -3 constant PTR-RECORD-CTX
--4 constant ROOT-NEEDS-CTX
+-4 constant NLINEAR-CTX
+-5 constant ROOT-NEEDS-CTX
 
 : E-RES ( n -- n ) {: x:n :}
    x TAG {: t:n :}
@@ -5244,7 +5247,9 @@ EXPORT CHECK:MK-PLACE
 
 
 \ Where type or row t holds identity a: 1 where OWN* reaches when own, 2 inside
-\ a quotation it leaves closed, 3 at both, 0 nowhere.
+\ a quotation it leaves closed, 3 at both, 0 nowhere. The answer is the or of every
+\ visit's, so a quotation passed again in one context adds 0. An open renames no identity,
+\ so a quotation's stored rows hold those its opened copy does.
 : SITES ( n n bool bool -- n ) {: a:n t:n own:bool deep:bool :}
    t 0= IF 0 EXIT THEN
    t R-RES dup TAG S-PUSH = IF
@@ -5260,11 +5265,13 @@ EXPORT CHECK:MK-PLACE
    THEN
    x TAG T-QUOT = IF
       own deep and {: in:bool :}
-      a x Q>DIN in RES-FALSE TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      a x Q>DOUT in RES-FALSE TWALK-DEEPER RECURSE TWALK-SHALLOWER or
-      a x Q>RIN in RES-FALSE TWALK-DEEPER RECURSE TWALK-SHALLOWER or
-      a x Q>ROUT in RES-FALSE TWALK-DEEPER RECURSE TWALK-SHALLOWER or
-      EXIT
+      in IF 1 ELSE 0 THEN {: ctx:n :}
+      x ctx TWALK-PASSED? IF 0 EXIT THEN
+      a x QS>DIN in RES-FALSE TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      a x QS>DOUT in RES-FALSE TWALK-DEEPER RECURSE TWALK-SHALLOWER or
+      a x QS>RIN in RES-FALSE TWALK-DEEPER RECURSE TWALK-SHALLOWER or
+      a x QS>ROUT in RES-FALSE TWALK-DEEPER RECURSE TWALK-SHALLOWER or
+      x ctx TWALK-PASS EXIT
    THEN
    x TAG T-PTR = IF a x PTR>INNER own deep TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-STALE = IF a x STALE>INNER own deep TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
@@ -6159,10 +6166,10 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
    t TAG T-PTR = IF t PTR>INNER CAST-BOTH sign CAST-ARG and or hit TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    t TAG T-STALE = IF t STALE>INNER sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    t TAG T-QUOT = IF
-      t Q>DIN sign CAST-FLIP hit TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      t Q>RIN sign CAST-FLIP hit TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      t Q>DOUT sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      t Q>ROUT sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      t QS>DIN sign CAST-FLIP hit TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      t QS>RIN sign CAST-FLIP hit TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      t QS>DOUT sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      t QS>ROUT sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    t LAYOUT-PARAM? 0= IF RES-FALSE EXIT THEN
    t sign CAST-INSTANCES CAST-SEEN? IF RES-FALSE EXIT THEN
@@ -6210,13 +6217,13 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
    t TAG T-STALE = IF t STALE>INNER split TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    t TAG T-QUOT = IF
       split IF
-         t Q>DIN ROW-TAIL t Q>DOUT ROW-TAIL <> IF RES-TRUE EXIT THEN
-         t Q>RIN ROW-TAIL t Q>ROUT ROW-TAIL <> IF RES-TRUE EXIT THEN
+         t QS>DIN ROW-TAIL t QS>DOUT ROW-TAIL <> IF RES-TRUE EXIT THEN
+         t QS>RIN ROW-TAIL t QS>ROUT ROW-TAIL <> IF RES-TRUE EXIT THEN
       THEN
-      t Q>DIN split TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      t Q>DOUT split TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      t Q>RIN split TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      t Q>ROUT split TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      t QS>DIN split TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      t QS>DOUT split TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      t QS>RIN split TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      t QS>ROUT split TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    t TAG T-PARAM = IF
       t PARAM>FAM dup 0 < IF drop RES-TRUE EXIT THEN
@@ -6492,7 +6499,9 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
 \ Raises NLINEAR with reason why on each type variable in term t, rows passing
 \ through; a taint stops at a pointee, a quotation or an argument no width
 \ slot holds: moving the cell moves none of them. A raise repeated does nothing,
-\ so a param or quotation term this walk passed with why is not walked again.
+\ so a param or quotation term this walk passed is not walked again: a walk spreading
+\ another why starts its own generation (TWALK-RESET), and none opens a copy. A quotation's
+\ stored rows reach the variables its opened copy's places read: an open renames none.
 : NLINEAR-SPREAD* ( n n -- ) {: t:n why:n :}
    why MD-STORED-LINEAR = {: stored:bool :}
    t R-RES dup TAG S-PUSH = IF
@@ -6510,12 +6519,12 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
    stored 0= IF x TAG T-PTR =  x TAG T-QUOT = or IF EXIT THEN THEN
    x TAG T-PTR = IF x PTR>INNER why TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT =  x TAG T-PARAM = or 0= IF EXIT THEN
-   x why TWALK-PASSED? IF EXIT THEN
+   x NLINEAR-CTX TWALK-PASSED? IF EXIT THEN
    x TAG T-QUOT = IF
-      x Q>DIN why TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>DOUT why TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>RIN why TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>ROUT why TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x QS>DIN why TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x QS>DOUT why TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x QS>RIN why TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x QS>ROUT why TWALK-DEEPER RECURSE TWALK-SHALLOWER
    ELSE
       0 BEGIN dup x PARAM>ARGC < WHILE
          stored IF RES-TRUE ELSE x over TAINT-ARG? THEN IF
@@ -6524,7 +6533,7 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
          1 +
       REPEAT drop
    THEN
-   x why TWALK-PASS ;
+   x NLINEAR-CTX TWALK-PASS ;
 
 EXPORT CHECKER-QUOT-FRESH:HELD
 
@@ -33399,6 +33408,7 @@ variable POST-A0
       NP-ORIG-N @ 1 + NP-ORIG-N !
    THEN ;
 
+\ It walks parsed rows, which hold no own copy: a quotation's stored rows are its rows.
 : NP-COLLECT-TERM ( n -- ) {: t:n :}
    t R-RES dup TAG S-PUSH = IF
       BEGIN dup TAG S-PUSH = WHILE
@@ -33410,10 +33420,12 @@ variable POST-A0
    t TAG T-PTR = IF t PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    t TAG T-FORALL = IF t F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    t TAG T-QUOT = IF
-      t Q>DIN  TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      t Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      t Q>RIN  TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      t Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      t 3 TWALK-PASSED? IF EXIT THEN
+      t QS>DIN  TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      t QS>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      t QS>RIN  TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      t QS>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      t 3 TWALK-PASS EXIT
    THEN
    t TAG T-PARAM = IF
       t 3 TWALK-PASSED? IF EXIT THEN
