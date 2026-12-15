@@ -3643,9 +3643,10 @@ variable GIVEN-BELOW   \ every id a write gave an older variable or term is belo
 : TOKEN-MARK ( -- ) FV @ TOKEN-FV !  SPN @ TOKEN-SPN ! ;
 \ Starts the marks afresh, counting every id made so far as given.
 : CUT-MARK ( -- ) FV @ GIVEN-BELOW !  TOKEN-MARK ;
-\ ROW-OCC? of row var r in x, false at once when neither x nor any write holds
-\ an id as new as r's.
+\ ROW-OCC? of row var r in x, resolved: a row var x holds only itself; else false
+\ at once when neither x nor any write holds an id as new as r's.
 : ROW-BIND-OCC? ( n n -- bool )
+   dup ISROW IF = EXIT THEN
    over PAY GIVEN-BELOW @ < IF ROW-OCC? EXIT THEN
    over PAY over STORES-BELOW < IF ROW-OCC? EXIT THEN
    2drop RES-FALSE ;
@@ -9798,12 +9799,13 @@ variable PASS-REBINDS
    x v PAY RV! ;
 
 \ Row var v on side side of pair a b meets the other side: v takes it, a copy apart from it
-\ (BIND-APART?) or, at a call, CALL-CELLS of it, and the pair runs again.
+\ (BIND-APART?) or, at a call, CALL-CELLS of it when it has a cell, and the pair runs again.
 : ROW-TAKE ( n n n n -- ) {: v:n side:n a:n b:n :}
    side a = IF b ELSE a THEN {: t:n :}
    side t APART-COPY {: c:n :}
-   c 0=  UNIFY-KIND @ UK-CALL = and  side a = and IF t CALL-CELLS ELSE c THEN {: u:n :}
-   u 0=  u t R-RES = or IF t WAIT-NODE v RV-TAKE EXIT THEN
+   t R-RES {: r:n :}
+   c 0=  UNIFY-KIND @ UK-CALL = and  side a = and  r TAG S-PUSH = and IF t CALL-CELLS ELSE c THEN {: u:n :}
+   u 0=  u r = or IF t WAIT-NODE v RV-TAKE EXIT THEN
    u v PAY RV!
    UOK @ IF a b PAIR THEN ;
 
