@@ -2474,7 +2474,13 @@ private
    s" an OPTIONAL's SubPlan FILTER screens its arms union" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { { ?o0 <urn:a> ?y } UNION { ?y <urn:b> ?o0 } OPTIONAL { { ?y <urn:c> ?x } UNION { ?x <urn:d> ?y } FILTER (EXISTS { ?y <urn:e> ?w } || ?y = <urn:n:1>) } FILTER (!BOUND(?x)) } }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" (WITH t0 AS (SELECT 1) SELECT t11.*, t8.v3 AS v3 FROM t5 AS t11 CROSS JOIN " STR:COUNT-SUB 1 T= ;
+   sql VEC:BYTES s" (WITH t0 AS (SELECT 1) SELECT t11.*, t8.v3 AS v3 FROM t5 AS t11 CROSS JOIN " STR:COUNT-SUB 1 T=
+   \ A semi-joined EXISTS holds no SubPlan: ?x's t5 stays bare, ?y's t8 not.
+   s" a row test screens only the unions its SubPlan reads" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?m . { ?m <urn:a> ?x } UNION { ?x <urn:b> ?m } { ?m <urn:a> ?y } UNION { ?y <urn:b> ?m } FILTER EXISTS { ?x <urn:a> ?z } FILTER (EXISTS { ?y <urn:a> ?w } || ?y = <urn:n:1>) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" AS t5) AS t5" STR:COUNT-SUB 0 T=
+   sql VEC:BYTES s" AS t8) AS t8" STR:COUNT-SUB 1 T= ;
 
 \ An ON's SubPlan screens the OPTIONAL union t6 it reads; t7 is read by index.
 : TEST-SCREEN-ON ( ^ARENA:arena ^VEC:vector<u8> -- )

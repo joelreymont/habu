@@ -517,7 +517,7 @@ STRUCTURE screen DERIVE addr
    \ Whether its union reads a variable the innermost EXISTS's substitution
    \ binds.
    FIELD meets bool
-   \ Whether an exact condition holding a SubPlan reads its union.
+   \ Whether a condition holding a SubPlan reads its union's columns.
    FIELD read bool
    \ Whether a term-keyed semi join pulled up beside its union probes it per row.
    FIELD probed bool
