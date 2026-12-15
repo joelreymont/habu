@@ -158,6 +158,7 @@ STRUCTURE conn DERIVE addr
    FIELD read-result parse-result
    FIELD body-state n
    FIELD body-bound n         \ the selected route's body cap
+   FIELD drained n            \ body bytes the server's drain read and dropped
    FIELD request-deadline n
 ;STRUCTURE
 

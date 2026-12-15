@@ -1470,7 +1470,8 @@ made and takes the starved pause.
 On the waker it drains the waker, swaps ENDED to empty, and for each record
 taken unlinks it, joins its task, frees the task and frees the record. A
 connection's task serves it for its whole life through idle, reading,
-handling, lingering, taken and after, and its body ends on a peer close, a
+handling, draining (reading the body its handler left unread before the
+answer goes), lingering, taken and after, and its body ends on a peer close, a
 deadline, a handler's throw or closing answer, the end of after, or a halt.
 The body's finally closes the socket when a CAS of `live` from 1 to 0 wins; a
 take-over stores 0 and the taker closes the socket itself. HTTP's cleanup, run
@@ -1483,12 +1484,14 @@ finally. A wake posted to an open queue stays pending until a wait of the task
 takes it, and one posted to a task whose queue is not open is dropped. A wait
 for a request (idle) reads STOPPING? first: once it is true the wait lingers,
 parked until bytes, a peer close or the linger's end, and takes a wake without
-leaving. Else, and in a wait for more of a request (reading), which reads no
-STOPPING?, it parks until bytes, a peer close, its deadline or a wake, and a
-wake sends it back to the read. An answer that reads STOPPING? true before its
-send closes the connection. The spec splits the read from the park,
-so a task may be descheduled between them, and lets a handler's own waits take
-the wake. STOP moves to stopping, wakes the waker and kills the listener,
+leaving. Else, and in a wait for more of a request or of its unread body
+(reading, draining), which reads no STOPPING?, it parks until bytes, a peer
+close, its deadline or a wake, and a wake sends it back to the read. An answer
+that reads STOPPING? true before its send closes the connection, and so does a
+drain that ends short of the whole body. The spec splits the read from the
+park, so a task may be descheduled between them, and lets a handler's own
+waits take the wake.
+STOP moves to stopping, wakes the waker and kills the listener,
 walks LIVE waking each record's task's queue, reads the count of started
 tasks, waits until every task has left or the bound passes, sets the kill
 count, walks LIVE again killing and freeing each task, closing its socket when
@@ -1520,9 +1523,10 @@ pause, since JOIN waits on a semaphore a halt does not end. It leaves out the
 hint a leaving task gives STOP, whose wait re-checks the counts, so a lost
 hint would only make it wait to its bound; and what a taker does with the
 socket beyond closing it. The bounds are two clients, each connecting at most
-twice, and two STARTs, so one START follows a STOP: 1,145,118 distinct states
-in 4 min 30 s with four workers. HttpServePassed.cfg, where systemd passed the
-listening socket, is 1,140,292 distinct states in 4 min 31 s with four workers.
+twice, and two STARTs, so one START follows a STOP; HttpServePassed.cfg has the
+same bounds with the listening socket systemd passed. Neither config has been
+checked by TLC with the draining state, so their distinct states and times are
+not yet known.
 
 Check it from the repository root:
 

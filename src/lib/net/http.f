@@ -4,7 +4,7 @@
 \ answers 500 with the request id), and waits for a kept-alive connection's
 \ next request itself, up to IDLE-MS. A handler runs once the head is read;
 \ the body is read when the handler asks for it (BODY$), and one it leaves
-\ unread closes the connection after the answer. After LOG, every request
+\ unread is read before the answer (DRAIN). After LOG, every request
 \ read writes one LOG INFO access line, and a connection that ends before its
 \ first request writes one line saying why. A handler adds to its request's
 \ access line with NOTE, up to NOTES-MAX bytes: the notes, each `, <text>` in
@@ -475,15 +475,69 @@ ENUM opening opened ended late broken stopped ;ENUM
    construct served answered ;
 
 
-\ A connection its handler took is the taker's. A body read that did not complete
-\ is answered with its rejection; one left unread, or a stop, closes after the answer.
+\ How the body stood once the handler's answer could go: whole, or short of
+\ whole, which closes the connection after the answer.
+ENUM drained whole short ;ENUM
+
+
+: BODY-END ( ^conn -- drained )
+   BODY-UNREAD? if construct drained short exit then
+   construct drained whole ;
+
+
+\ The body the handler left unread, but not one a peer that expects
+\ 100-continue holds until a 100 it is not sent.
+: DRAINABLE? ( ^conn -- bool ) {: rec:^conn :}
+   rec CONN-BODY-STATE @ UNREAD = rec EXPECTS-CONTINUE? 0= and ;
+
+
+\ Reads the rest of the body to the route's cap and the body deadline,
+\ dropping it; whole once its framing completes.
+: DRAIN-READ ( TCP4:connection ^conn -- ) {: conn:TCP4:connection rec:^conn :}
+   0 rec CONN-DRAINED !
+   DRAINING rec CONN-BODY-STATE !
+   conn rec rec BODY-DEADLINE rec CONN-BODY-BOUND @ READ-BODY
+   COMPLETE? if WHOLE rec CONN-BODY-STATE ! then ;
+
+
+\ A drain that threw: its request's answer still goes, on a connection that
+\ closes after it.
+: REPORT-SHORT-DRAIN ( ^conn n -- ) {: rec:^conn code:n :}
+   LOG:WARN s" http" LOG:LINE
+   s" request " LOG:TEXT+  rec SLOT-ID$ LOG:TEXT+
+   s"  drain failed, throw " LOG:TEXT+  code LOG:CODE+
+   LOG:;LINE ;
+
+
+\ A read that throws, a memory fault in its wait among them, leaves the body
+\ short, as a deadline or a peer's close does: no fault of the request's.
+: DRAIN-CAUGHT ( TCP4:connection ^conn -- drained )
+   {: conn:TCP4:connection rec:^conn :}
+   [: conn rec DRAIN-READ ;] catch {: code:n :}
+   code 0<> if rec code REPORT-SHORT-DRAIN  construct drained short exit then
+   rec BODY-END ;
+
+
+\ The answer waits until the body the handler left unread is read: a proxy may
+\ turn an answer sent while its client still sends into a reset it never reads.
+: DRAIN ( TCP4:connection ^conn -- drained ) {: conn:TCP4:connection rec:^conn :}
+   rec DRAINABLE? 0= if rec BODY-END exit then
+   conn rec DRAIN-CAUGHT ;
+
+
+\ A taker owns a taken connection and a failed body read gets its rejection; any
+\ other answer waits for DRAIN, and closes after it when short or stopping.
 : ANSWER ( TCP4:connection ^conn -- served ) {: conn:TCP4:connection rec:^conn :}
    rec MAKE-ID
    rec HANDLE-REQUEST if
       construct served taken exit
    then
    rec BODY-REJECTED? if conn rec rec CONN-READ-RESULT @ REJECTION-STATUS REJECT exit then
-   rec BODY-UNREAD? STOPPING? or if 0 rec KEEP-ALIVE! then
+   conn rec DRAIN
+   MATCH drained
+      whole OF STOPPING? if 0 rec KEEP-ALIVE! then ENDOF
+      short OF 0 rec KEEP-ALIVE! ENDOF
+   ;MATCH
    conn rec SENT 0= if construct served silent exit then
    rec KEEP-ALIVE@ 0 <> if construct served keep-open exit then
    construct served answered ;

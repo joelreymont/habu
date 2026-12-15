@@ -1,12 +1,14 @@
 \ http-request.f - one HTTP/1.1 request read off a connection into its
 \ record. Every span the parser records addresses the record's own input buffer
 \ and lives until the connection's next request starts.
-\ The head is read before the handler runs; the body only when the handler
-\ first asks for it (BODY$). Limits are answered, not thrown: a head past
-\ HEAD-CAP is 431, a body past the route or server cap is 413, a transfer coding
-\ other than chunked is 501, and anything the grammar rejects is 400.
+\ The head is read before the handler runs; the body when the handler first
+\ asks for it (BODY$), else after the handler, before its answer. Limits are
+\ answered, not thrown: a head past HEAD-CAP is 431, a body past the route or
+\ server cap is 413, a transfer coding other than chunked is 501, and anything
+\ the grammar rejects is 400; a body read after the handler that does not
+\ complete has the handler's answer, which closes.
 \ DEADLINES. HTTP's START deadline bounds each head; a configured body timeout
-\ starts at the handler's first BODY$, otherwise that same deadline also bounds
+\ starts as the body's read begins, otherwise that same deadline also bounds
 \ the body. Before its deadline a fill reads what the socket holds, serving a
 \ pending TASK:HALT, and waits in AIO only when it holds nothing. Past it
 \ WAIT-READABLE-WAKE asks once without waiting, and the first fill to find it
@@ -724,19 +726,43 @@ private
    ;MATCH ;
 
 
+\ How far the body is read: not begun, begun and not complete, all of it, or by
+\ the server's own read after the handler, which drops the bytes (DRAINING).
+0 constant UNREAD
+1 constant READING
+2 constant WHOLE
+3 constant DRAINING
+
+
+: DRAINING? ( ^conn -- bool )
+   CONN-BODY-STATE @ DRAINING = ;
+
+
+\ The body bytes read so far: those kept, or those a drain dropped.
+: BODY-GOT ( ^conn -- n ) {: rec:^conn :}
+   rec DRAINING? if rec CONN-DRAINED @ exit then
+   rec BODY-U@ ;
+
+
+\ A drain counts the bytes it takes and drops them; any other read keeps them.
+: BODY-TAKE ( str ^conn -- ) {: bytes:str rec:^conn :}
+   rec DRAINING? if bytes STR:LEN rec CONN-DRAINED +! exit then
+   bytes rec BODY-APPEND ;
+
+
 : TAKE-WINDOW ( ^conn n -- ) {: rec:^conn end:n :}
-   end rec BODY-U@ - rec AVAIL min {: take:n :}
+   end rec BODY-GOT - rec AVAIL min {: take:n :}
    take 0 <= if exit then
-   rec IN-BUF rec IN-AT@ take SPAN:SUB SPAN:$ rec BODY-APPEND
+   rec IN-BUF rec IN-AT@ take SPAN:SUB SPAN:$ rec BODY-TAKE
    rec IN-AT@ take + rec IN-AT! ;
 
 
-\ Both body framings append through the input window. Its surplus stays there
-\ for a pipelined request, while BUF grows only with bytes actually received.
+\ Both framings take the body through the input window (BODY-TAKE); its surplus
+\ stays there for a pipelined request, and BUF grows only by bytes received.
 : PUMP-BODY ( TCP4:connection ^conn n n -- parse-result )
    {: conn:TCP4:connection rec:^conn end:n deadline:n :}
    begin
-      rec BODY-U@ end >= if OK exit then
+      rec BODY-GOT end >= if OK exit then
       rec AVAIL 0 > if
          rec end TAKE-WINDOW
       else
@@ -838,8 +864,8 @@ private
       size 0 < if BAD exit then
       at 2 + rec IN-AT!
       size 0= if conn rec deadline READ-TRAILERS exit then
-      size cap rec BODY-U@ - > if TOO-MUCH-BODY exit then
-      conn rec rec BODY-U@ size + deadline PUMP-BODY {: moved:parse-result :}
+      size cap rec BODY-GOT - > if TOO-MUCH-BODY exit then
+      conn rec rec BODY-GOT size + deadline PUMP-BODY {: moved:parse-result :}
       moved COMPLETE? 0= if moved exit then
       conn rec deadline EXPECT-CRLF {: closed:parse-result :}
       closed COMPLETE? 0= if closed exit then
@@ -924,12 +950,6 @@ private
 0 constant KEPT                   \ the connection task's own, as between handlers
 1 constant OFFERED                \ a handler is running and may take it
 2 constant TAKEN                  \ the handler took it for good
-
-\ How far the request's body has been read: none of it, a read begun that did
-\ not complete, or all of it. A request that declares no body starts whole.
-0 constant UNREAD
-1 constant READING
-2 constant WHOLE
 
 \ The throw that ends a handler whose body read did not complete. The server
 \ answers it from READ-RESULT, never as a fault.

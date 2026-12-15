@@ -24,7 +24,8 @@
 (* stays open for good, so connections queue on it for the next START.     *)
 (*                                                                         *)
 (* A connection's task serves it for its whole life: idle (waiting for a   *)
-(* request, kept alive or first), reading, handling, lingering after an    *)
+(* request, kept alive or first), reading, handling, draining (reading the *)
+(* body the handler left unread before its answer), lingering after an    *)
 (* answer that closes, taken by the handler, and running the record's      *)
 (* after once taken. Its body ends on a peer close, a deadline, a wait or  *)
 (* a handler that throws, an answer that closes, the end of after, or a    *)
@@ -44,10 +45,10 @@
 (* a request (idle) reads STOPPING? first: once it is true the wait        *)
 (* lingers, parked until bytes, a peer close or the linger's end, and      *)
 (* takes a wake without leaving. Else, and in a wait for more of a request *)
-(* (reading), which reads no STOPPING?, it parks until bytes, a peer       *)
-(* close, its deadline or a wake, and a wake sends it back to the read. A  *)
-(* handler's own waits may take the wake. An answer that reads STOPPING?  *)
-(* true before its send closes the connection.                             *)
+(* or of its unread body (reading, draining), which reads no STOPPING?, it *)
+(* parks until bytes, a peer close, its deadline or a wake, and a wake     *)
+(* sends it back to the read. A handler's own waits may take the wake. An  *)
+(* answer that reads STOPPING? true before its send closes the connection. *)
 (*                                                                         *)
 (* STOP moves running to stopping, wakes the waker and kills the listener  *)
 (* (halts it and joins it), walks LIVE waking each record's task's queue   *)
@@ -70,7 +71,7 @@ CONSTANTS Clients, Runs, Visits, None, Passed
 
 ASSUME Passed \in BOOLEAN
 
-Reads == {"idle", "reading"}
+Reads == {"idle", "reading", "draining"}
 Waits == Reads \cup {"lingering"}
 Pauses == Waits \cup {"handling", "taken", "after"}
 InBody == {"accepted", "serving", "leaving"}
@@ -559,11 +560,20 @@ TakeWake(c) ==
                    joins, frees, recs, halt, took, starved, tdone, visits,
                    queue, wstep>>
 
-(* Bytes begin a request, or complete the one being read.                  *)
+(* Where an answer sends a connection: keep-open waits for the next        *)
+(* request; answered lingers, then closes. An answer that reads STOPPING?  *)
+(* true is never keep-open (ANSWER, src/lib/net/http.f:538).               *)
+Answered == IF run = "stopping" THEN {"lingering"} ELSE {"idle", "lingering"}
+
+(* Bytes begin a request, complete the one being read, or complete the     *)
+(* body being drained, whose answer then goes (DRAIN-READ,                 *)
+(* src/lib/net/http.f:496; ANSWER at :536-539).                            *)
 Bytes(c) ==
     /\ Serving(c, Reads)
     /\ wstep[c] \in {"parked", "linger"}
-    /\ Moves(c, IF serve[c] = "idle" THEN "reading" ELSE "handling")
+    /\ IF serve[c] = "draining"
+          THEN \E s \in Answered : Moves(c, s)
+          ELSE Moves(c, IF serve[c] = "idle" THEN "reading" ELSE "handling")
 
 PeerCloses(c) ==
     /\ Serving(c, Waits)
@@ -578,18 +588,26 @@ Deadline(c) ==
     /\ End(c)
 
 (* A wait for a request throws as it arms or polls, for want of memory:    *)
-(* the body ends with no answer.                                           *)
+(* the body ends with no answer. A drain's throw is DrainEnds.             *)
 WaitThrows(c) ==
-    /\ Serving(c, Reads)
+    /\ Serving(c, {"idle", "reading"})
     /\ wstep[c] # "check"
     /\ End(c)
 
-(* keep-open waits for the next request; answered lingers, then closes.    *)
-(* An answer that reads STOPPING? true is never keep-open (ANSWER).       *)
+(* The handler returns: its answer goes, or first the body it left unread  *)
+(* is drained (DRAIN, src/lib/net/http.f:523, called at :536).             *)
 Returns(c) ==
     /\ Serving(c, {"handling"})
-    /\ \E s \in IF run = "stopping" THEN {"lingering"} ELSE {"idle", "lingering"} :
-           Moves(c, s)
+    /\ \E s \in Answered \cup {"draining"} : Moves(c, s)
+
+(* A drain that ends short of the whole body, at its deadline, a peer's    *)
+(* close, a body past the cap or a throw in its read or its wait, sends    *)
+(* the answer, which closes (DRAIN-CAUGHT, src/lib/net/http.f:514; :539).  *)
+(* One whose send fails ends the body as Deadline or PeerCloses does.      *)
+DrainEnds(c) ==
+    /\ Serving(c, {"draining"})
+    /\ wstep[c] # "check"
+    /\ Moves(c, "lingering")
 
 Throws(c) ==
     /\ Serving(c, {"handling"})
@@ -664,7 +682,8 @@ Listener ==
 Task(c) ==
     \/ Begin(c) \/ QueueFails(c) \/ RunThrows(c) \/ Check(c) \/ Park(c)
     \/ Rouse(c) \/ TakeWake(c) \/ Bytes(c) \/ PeerCloses(c)
-    \/ Deadline(c) \/ WaitThrows(c) \/ Returns(c) \/ Throws(c)
+    \/ Deadline(c) \/ WaitThrows(c) \/ Returns(c) \/ DrainEnds(c)
+    \/ Throws(c)
     \/ TakeOver(c) \/ TakenReturns(c) \/ AfterEnds(c) \/ Halted(c)
     \/ Cleanup(c) \/ Exit(c)
 

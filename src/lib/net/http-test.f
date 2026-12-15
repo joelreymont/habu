@@ -110,6 +110,28 @@ package HTTP
    ;MATCH ;
 \ LOG has no public undoing: the cases after ACCESS-LOG-CASE run without it.
 : HTTP-TEST:UNLOG ( -- ) 0 LOGGING ! ;
+\ The record of the last request REFUSE answered, none until it runs; the
+\ caller keeps that connection open while it reads the record.
+TYPED-VARIABLE REFUSER nullable<conn>
+: HTTP-TEST:UNMARK ( -- ) NULLABLE:NONE REFUSER ! ;
+: HTTP-TEST:MARK ( -- ) SELF-CONN NULLABLE:SOME REFUSER ! ;
+: HTTP-TEST:REFUSED? ( -- bool )
+   REFUSER @ MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
+\ Bytes of that request's body the server has read.
+: HTTP-TEST:REFUSED-BODY ( -- n )
+   REFUSER @ MATCH nullable
+      none OF 0 ENDOF
+      some OF BODY-GOT ENDOF
+   ;MATCH ;
+\ Bytes of that request's body the server has stored, which a drain leaves 0.
+: HTTP-TEST:REFUSED-STORED ( -- n )
+   REFUSER @ MATCH nullable
+      none OF 0 ENDOF
+      some OF BODY-U@ ENDOF
+   ;MATCH ;
 ;package
 
 package HTTP-TEST
@@ -507,6 +529,13 @@ TYPED-VARIABLE ID-TEXT-LEN len
 : ADMIT ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
    asked s" authorization" HTTP:HEADER-COUNT-OF 0 > if asked answer ECHO exit then
    answer 401 HTTP:STATUS! ;
+
+
+\ Refuses from the head alone, as an upload refused for a conflict is, never
+\ asking for the body.
+: REFUSE ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
+   HTTP-TEST:MARK
+   answer 409 HTTP:STATUS! ;
 
 
 \ Answers the cookie the query names, or 404 when the request carries none.
@@ -908,6 +937,7 @@ variable CAPPED-TAKEN
    s" POST" s" /api/tiny" 3 [: ECHO ;] HTTP:ROUTE-CAPPED
    s" POST" s" /api/empty" 0 [: ECHO ;] HTTP:ROUTE-CAPPED
    s" POST" s" /api/admit" [: ADMIT ;] HTTP:ROUTE
+   s" POST" s" /api/refuse" [: REFUSE ;] HTTP:ROUTE
    s" GET" s" /api/cookie" [: COOKIE ;] HTTP:ROUTE
    s" POST" s" /api/swallow" 3 [: SWALLOW ;] HTTP:ROUTE-CAPPED
    s" POST" s" /api/body-probe" [: BODY-PROBE ;] HTTP:ROUTE
@@ -2307,16 +2337,6 @@ variable V6-TARGET
    s" body-too-large" TRANSCRIBE ;
 
 
-\ One byte over the body limit is the request reader's own rejection: 413, and
-\ the server takes the next request on a new connection.
-: OVER-BODY-CASE ( -- )
-   s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nContent-Length: 1048577\r\n\r\n" RAW-ONE
-   s" HTTP/1.1 413" BEGINS? TTRUE
-   s" body_too_large: " HAS? TTRUE
-   s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
-   s" HTTP/1.1 200 OK" BEGINS? TTRUE ;
-
-
 \ Route selection must reject an oversized body before a named path segment
 \ is decoded.
 : LONG-SEGMENT-BODY-CASE ( -- )
@@ -2481,25 +2501,91 @@ variable V6-TARGET
    ;MATCH ;
 
 
-\ A handler that rejects from a header is answered at once, with Connection:
-\ close, however large a body the head declares: nothing waits for the bytes
-\ the peer never sends, since a wait would end at the request's deadline with
-\ no answer. A body its handler reads in full keeps the connection.
-: UNREAD-BODY-CASE ( -- )
+\ One byte over the body limit is the request reader's own rejection, from the
+\ head: 413 at once, with Connection: close, before any handler runs and with
+\ no wait for the body, and the server takes the next request on a new
+\ connection.
+: OVER-BODY-CASE ( -- )
+   HTTP-TEST:UNMARK
    RAW-OPEN {: conn:TCP4:connection :}
-   conn s\" POST /api/admit HTTP/1.1\r\nHost: x\r\nContent-Length: 1000000\r\n\r\n" RAW-SEND
-   conn S\" \r\n\r\n" RAW-COLLECT TTRUE
-   s" HTTP/1.1 401" BEGINS? TTRUE
+   conn s\" POST /api/refuse HTTP/1.1\r\nHost: x\r\nContent-Length: 1048577\r\n\r\n" RAW-SEND
+   conn S\" )\n" RAW-COLLECT TTRUE
+   s" HTTP/1.1 413" BEGINS? TTRUE
+   s" body_too_large: " HAS? TTRUE
    s" Connection: close" HAS? TTRUE
    conn CLOSED-WITHIN? TTRUE
    conn TCP4:CLOSE DROP-TCP-STATUS
-   s" GET" s" /api/ping" FETCH 200 T=
+   HTTP-TEST:REFUSED? TFALSE
+   s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE ;
+
+
+\ Whether the server has written to the connection or closed it.
+: ANSWERED? ( TCP4:connection -- bool )
+   TCP4:READABLE?
+   MATCH TCP4:ready-result
+      ready OF true ENDOF
+      idle OF false ENDOF
+      failed OF drop true ENDOF
+   ;MATCH ;
+
+
+\ True once the server has answered, or has read n bytes of the body REFUSE
+\ left unread; the record is read only while no answer has ended it.
+: REFUSED-READ? ( TCP4:connection n -- bool ) {: conn:TCP4:connection n:n :}
+   conn ANSWERED? if true exit then
+   HTTP-TEST:REFUSED-BODY n >= ;
+
+
+\ A handler that answers from the head leaves its body unread: nothing is sent
+\ until the body is read, then the handler's answer, on a connection kept open.
+: UNREAD-BODY-CASE ( -- )
+   HTTP-TEST:UNMARK
+   RAW-OPEN {: conn:TCP4:connection :}
+   conn s\" POST /api/refuse HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nabc" RAW-SEND
+   conn [: dup 3 REFUSED-READ? ;] TEST-WAIT:POLL drop
+   conn ANSWERED? TFALSE
+   conn s" def" RAW-SEND
+   conn S\" \r\n\r\n" RAW-COLLECT TTRUE
+   s" HTTP/1.1 409" BEGINS? TTRUE
+   s" Connection: keep-alive" HAS? TTRUE
+   conn s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-SEND
+   conn RAW-DRAIN
+   s" HTTP/1.1 200" HAS? TTRUE
+   conn TCP4:CLOSE DROP-TCP-STATUS
+   HTTP-TEST:UNMARK
    REQ-RESET
    s\" POST /api/admit HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer t\r\nContent-Length: 2\r\n\r\nok" REQ+
    s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" REQ+
    REQ$ RAW-EXCHANGE
    RESPONSES 2 T=
    s" Connection: keep-alive" HAS? TTRUE ;
+
+
+: DRAIN-CLOSED-EXCHANGE ( -- )
+   HTTP-TEST:UNMARK
+   RAW-OPEN {: conn:TCP4:connection :}
+   conn s\" POST /api/refuse HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nabc" RAW-SEND
+   conn [: dup 3 REFUSED-READ? ;] TEST-WAIT:POLL drop
+   conn ANSWERED? TFALSE
+   conn TCP4:SENDING TCP4:SHUTDOWN DROP-TCP-STATUS
+   conn RAW-DRAIN
+   conn TCP4:CLOSE DROP-TCP-STATUS
+   HTTP-TEST:UNMARK ;
+
+
+\ A peer that closes mid-drain still gets the handler's answer, then the close,
+\ and no fault is reported.
+: DRAIN-CLOSED-CASE ( -- )
+   ERR-PATH-MAKE
+   ERR-PATH$ STDERR:CAPTURE
+   [: DRAIN-CLOSED-EXCHANGE ;] [: STDERR:;CAPTURE ;] finally
+   READ-STDERR
+   s" a peer that closes mid-drain is answered and closed, with no fault" T-LABEL
+   s" HTTP/1.1 409" BEGINS? TTRUE
+   s" Connection: close" HAS? TTRUE
+   ERR$ s"  error " STR:COUNT-SUB 0 T=
+   T-LABEL-CLEAR ;
 
 
 \ An HTTP/1.1 peer that expects 100-continue holds its body until the
@@ -2589,6 +2675,26 @@ variable V6-TARGET
    T-LABEL-CLEAR ;
 
 
+\ A chunked body the handler left unread and its peer never finishes is dropped
+\ as it is read, and the handler's answer goes once the body deadline passes,
+\ with Connection: close.
+: SHORT-DRAIN-CASE ( -- )
+   HTTP-TEST:UNMARK
+   RAW-OPEN {: conn:TCP4:connection :}
+   conn s\" POST /api/refuse HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n" RAW-SEND
+   conn [: dup 5 REFUSED-READ? ;] TEST-WAIT:POLL drop
+   s" a drain stores none of the body it reads" T-LABEL
+   conn ANSWERED? TFALSE
+   conn ANSWERED? 0= if HTTP-TEST:REFUSED-STORED 0 T= then
+   s" a drain cut short by the body deadline sends the handler's answer, then closes" T-LABEL
+   conn RAW-DRAIN
+   s" HTTP/1.1 409" BEGINS? TTRUE
+   s" Connection: close" HAS? TTRUE
+   conn TCP4:CLOSE DROP-TCP-STATUS
+   HTTP-TEST:UNMARK
+   T-LABEL-CLEAR ;
+
+
 \ Timeout and STOP can interrupt an allocated body. A fresh request is served
 \ after timeout; a stop waits to its bound for a body read and a head read its
 \ stalled peer holds, their deadlines far off, and kills each reader; a fresh
@@ -2600,6 +2706,7 @@ variable V6-TARGET
    late LARGE-HALF
    late CLOSED-WITHIN? TTRUE
    late TCP4:CLOSE DROP-TCP-STATUS
+   SHORT-DRAIN-CASE
    s" GET" s" /api/ping" FETCH 200 T=
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
@@ -4889,13 +4996,25 @@ TYPED-VARIABLE HOARD nullable<hoarded>
    s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" swap VEC:APPEND ;
 
 
-: STARVED-POST ( str ^VEC:vector<u8> -- ) {: path:str ask:^ :}
+: STARVED-HEADED ( str str ^VEC:vector<u8> -- ) {: path:str headers:str ask:^ :}
    s" POST " ask VEC:APPEND
    path ask VEC:APPEND
-   s\"  HTTP/1.1\r\nHost: x\r\nContent-Length: " ask VEC:APPEND
+   s\"  HTTP/1.1\r\nHost: x\r\n" ask VEC:APPEND
+   headers ask VEC:APPEND
+   s" Content-Length: " ask VEC:APPEND
    STARVED-BODY-BYTES FMT:INT$ ask VEC:APPEND
    s\" \r\n\r\n" ask VEC:APPEND
    BIG-VALUE STARVED-BODY-BYTES >str ask VEC:APPEND ;
+
+
+: STARVED-POST ( str ^VEC:vector<u8> -- ) {: path:str ask:^ :}
+   path s" " ask STARVED-HEADED ;
+
+
+\ The peer asks for the close, so the fault's 500 closes the connection
+\ however the drain of its body ends.
+: STARVE-FAULT-ASK ( ^VEC:vector<u8> -- ) {: ask:^ :}
+   s" /api/starve-fault" s\" Connection: close\r\n" ask STARVED-HEADED ;
 
 
 : STARVE-BODY-ASK ( ^VEC:vector<u8> -- ) {: ask:^ :}
@@ -4949,7 +5068,7 @@ TYPED-VARIABLE HOARD nullable<hoarded>
    s" a failed wait for a request closes without an answer" T-LABEL
    RESPONSES 1 T=
    RES$ s" starved" STR:ENDS-WITH? TTRUE
-   [: s" /api/starve-fault" swap STARVED-POST ;] [: drop ;] STARVED-EXCHANGE
+   [: STARVE-FAULT-ASK ;] [: drop ;] STARVED-EXCHANGE
    s" a 500 for want of memory reaches a peer whose body is unread" T-LABEL
    RESPONSES 1 T=
    s" HTTP/1.1 500 Internal Server Error" BEGINS? TTRUE
@@ -5022,6 +5141,7 @@ HB-TARGET-LINUX? 0= [if]
    CODING-CASE
    CHUNKED-CASE
    UNREAD-BODY-CASE
+   DRAIN-CLOSED-CASE
    CONTINUE-CASES
    SWALLOW-CASE
    BODY-PROBE-CASE
