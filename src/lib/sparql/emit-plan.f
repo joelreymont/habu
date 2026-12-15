@@ -367,8 +367,8 @@ STRUCTURE branches DERIVE addr
    \ The union's columns while the fold leaves its table unjoined, until a
    \ whole read joins it.
    FIELD columns nullable<VEC:vector<binding>>
-   \ Where the fold left a source union unjoined, the item's columns a join
-   \ meets.
+   \ Where the fold left a source union unjoined, the item's columns its fused
+   \ runs meet; none on a copy of one that does not fuse, as nothing reads them.
    FIELD joined nullable<VEC:vector<binding>>
    \ While columns is set, the constants a whole read meets once it joins
    \ the table, kept out of the WHERE until then.

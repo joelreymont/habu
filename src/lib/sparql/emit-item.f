@@ -422,7 +422,9 @@ STRUCTURE leaf DERIVE addr
    al c BRANCH-SOURCE-ITEM NEW-BRANCHES {: d:^ :}
    b BRANCHES-SCREEN @ d BRANCHES-SCREEN !
    d NULLABLE:SOME c ITEM-BRANCHES ! cols d BRANCHES-COLUMNS !
-   al b d COPY-MET d ;
+   al b BRANCHES-MEETS @ COPY-LIST d BRANCHES-MEETS !
+   plan u FUSES? if al b BRANCHES-JOINED @ COPY-LIST d BRANCHES-JOINED ! then
+   d ;
 
 \ r's WHERE, bindings and triple are replaced by copies in the allocator.
 : COPY-OWN-PARTS ( ^ALLOC:allocator ^relation -- )
