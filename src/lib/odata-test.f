@@ -10,7 +10,7 @@
 \ keys-v2.xml and keys-v4.xml, which hold one set per type the version writes
 \ in a key, keyed by it, a string longer than its MaxLength rejected and one
 \ of its length in characters taken, as a key and in a record WIRE-ENTITY
-\ writes, string keys of one to three parts drawn by a property and read
+\ writes, a type definition's MaxLength among them, string keys of one to three parts drawn by a property and read
 \ back; a record copied as sets whose types share a member
 \ name with types they do not derive from; a navigation of another type
 \ leading to no set; properties and navigations looked up by name; a constant
@@ -42,8 +42,9 @@
 \ function's Core.OptionalParameter, inline, targeted and targeted at one
 \ overload, left out and a nullable parameter written null, and
 \ CALL-BODY's, an action's Core.OptionalParameter left out; and each of
-\ their rejections' reason texts, a V2 parameter with no Nullable among
-\ them, a rejected CALL-ARGS leaving its vector as it was; the entity type
+\ their rejections' reason texts, a V2 parameter with no Nullable and a
+\ string over a parameter's MaxLength, its own or its type definition's,
+\ among them, a rejected CALL-ARGS leaving its vector as it was; the entity type
 \ an SAP function import's sap:action-for names, over action-for.xml, shown
 \ by its key, and none for an import without one and for a V4 action; and a
 \ $batch request's body, a bodyless part and a boundary starting with `c`
@@ -1140,6 +1141,10 @@ variable VALUE-LEN
    m s" Guid" s" {0050568d-393c-1ed4-9d97-e2a6e1c5e8a1}"
    s" expected a `Edm.Guid` value for key property `K`, found `{0050568d-393c-1ed4-9d97-e2a6e1c...`; give `K` a GUID, 8-4-4-4-12 hex digits joined by `-`, such as `0050568d-393c-1ed4-9d97-e2a6e1c5e8a1`"
    REJECTS-KEY
+   m s" ByCode" s" 1000000"
+   s" expected a `keys.Code` value for key property `K`, found `1000000`; give `K` text of at most 6 characters"
+   REJECTS-KEY
+   m s" ByCode" s" 100000" s" ('100000')" WRITES
    m V4-FORMS ;
 
 \ Short's K has MaxLength 6, counted in characters: six of two bytes fit.
@@ -1753,7 +1758,10 @@ variable PARTS
    m s" Duration" s\" {\"K\":\"-P1D\"}" s\" {\"K\":\"-P1D\"}" WIRES
    m s" Binary" s\" {\"K\":\"AQL_\"}" s\" {\"K\":\"AQL_\"}" WIRES
    m s" ByAccess" s\" {\"K\":\"Write\"}" s\" {\"K\":\"Write\"}" WIRES
-   m s" BySku" s\" {\"K\":\"A-1\"}" s\" {\"K\":\"A-1\"}" WIRES ;
+   m s" BySku" s\" {\"K\":\"A-1\"}" s\" {\"K\":\"A-1\"}" WIRES
+   m s" ByCode" s\" {\"K\":\"1000000\"}"
+   s\" expected a `keys.Code` value for member `K`, found `\"1000000\"`; give `K` a string of at most 6 characters"
+   WIRE-REJECTS ;
 
 \ A deep insert in V2: a to-many navigation's array, a to-one's object.
 : V2-DEEP ( ^ODATA:metadata -- )
@@ -2000,6 +2008,7 @@ variable PARTS
    o ARGS$
    s" Note='a%20b%26c'&Due=datetime'2026-12-01T10%3A30%3A00'&Amount=12.5M&Ref=guid'0050568d-393c-1ed4-9d97-e2a6e1c5e8a1'"
    T$=
+   s\" {\"Note\":\"100000\",\"Amount\":1}" o ARGS$ s" Note='100000'&Amount=1M" T$=
    s\" {\"Due\":\"2026-12-01\",\"Amount\":\"-3\",\"Note\":null,\"Count\":\"007\",\"At\":\"2026-12-01\"}"
    o ARGS$
    s" Note=null&Due=datetime'2026-12-01T00%3A00%3A00'&Amount=-3M&Count=7L&At=datetimeoffset'2026-12-01T00%3A00%3A00Z'"
@@ -2052,6 +2061,9 @@ variable PARTS
    s\" expected a `Edm.Decimal` value for member `Amount`, found `\"x\"`; give `Amount` a number with an optional sign and fraction, such as `-1.50`"
    CALL-REJECTS
    OUT @ VEC:BYTES s" /Schedule?" T$=
+   [: s\" {\"Note\":\"1000000\",\"Amount\":1}" o ARGS$ drop ;]
+   s\" expected a `Edm.String` value for member `Note`, found `\"1000000\"`; give `Note` a string of at most 6 characters"
+   CALL-REJECTS
    [: s\" {\"Amount\":null}" o ARGS$ drop ;]
    s" expected a `Edm.Decimal` value for member `Amount`, found `null`; give `Amount` a number with an optional sign and fraction, such as `-1.50`"
    CALL-REJECTS
@@ -2086,6 +2098,18 @@ variable PARTS
    CALL-REJECTS
    [: s\" {\"Sku\":\"a\",\"Where\":{}}" price ARGS$ drop ;]
    s" expected a type CALL-ARGS writes for parameter `Where`, found `wire.Address`; leave `Where` out: CALL-ARGS does not write that type"
+   CALL-REJECTS
+   [: s\" {\"Sku\":\"1000000\"}" price ARGS$ drop ;]
+   s\" expected a `Edm.String` value for member `Sku`, found `\"1000000\"`; give `Sku` a string of at most 6 characters"
+   CALL-REJECTS
+   m s" Label" NULLABLE:NONE OPERATION-NAMED {: label:^ :}
+   s\" {\"Text\":\"100000\",\"Code\":\"100000\"}" label BODY$
+   s\" {\"Text\":\"100000\",\"Code\":\"100000\"}" T$=
+   [: s\" {\"Text\":\"1000000\"}" label BODY$ drop ;]
+   s\" expected a `Edm.String` value for member `Text`, found `\"1000000\"`; give `Text` a string of at most 6 characters"
+   CALL-REJECTS
+   [: s\" {\"Code\":\"1000000\"}" label BODY$ drop ;]
+   s\" expected a `wire.Code` value for member `Code`, found `\"1000000\"`; give `Code` a string of at most 6 characters"
    CALL-REJECTS
    [: s\" {\"When\":\"x\"}" ship BODY$ drop ;]
    s\" expected a `Edm.DateTimeOffset` value for member `When`, found `\"x\"`; give `When` an ISO 8601 timestamp `yyyy-mm-ddThh:mm[:ss[.f]]` ending in `Z` or an offset `+hh:mm` or `-hh:mm`, such as `2026-12-01T00:00:00+01:00`"

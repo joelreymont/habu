@@ -107,6 +107,7 @@
         <Member Name="Write" Value="2"/>
       </EnumType>
       <TypeDefinition Name="Sku" UnderlyingType="Edm.String"/>
+      <TypeDefinition Name="Code" UnderlyingType="Edm.String" MaxLength="6"/>
       <EntityType Name="ByColor">
         <Key>
           <PropertyRef Name="K"/>
@@ -131,6 +132,12 @@
         </Key>
         <Property Name="K" Type="Edm.String" Nullable="false" MaxLength="6"/>
         <Property Name="Free" Type="Edm.String" MaxLength="max"/>
+      </EntityType>
+      <EntityType Name="ByCode">
+        <Key>
+          <PropertyRef Name="K"/>
+        </Key>
+        <Property Name="K" Type="keys.Code" Nullable="false"/>
       </EntityType>
       <EntityType Name="ByOutside">
         <Key>
@@ -159,6 +166,7 @@
         <EntitySet Name="ByAccess" EntityType="keys.ByAccess"/>
         <EntitySet Name="BySku" EntityType="keys.BySku"/>
         <EntitySet Name="Short" EntityType="keys.Short"/>
+        <EntitySet Name="ByCode" EntityType="keys.ByCode"/>
         <EntitySet Name="ByOutside" EntityType="keys.ByOutside"/>
       </EntityContainer>
     </Schema>

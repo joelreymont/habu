@@ -55,7 +55,7 @@
           <Parameter Name="OrderID" Type="Edm.String" Mode="In"/>
         </FunctionImport>
         <FunctionImport Name="Schedule" ReturnType="Edm.Boolean" m:HttpMethod="POST">
-          <Parameter Name="Note" Type="Edm.String" Mode="In" Nullable="true"/>
+          <Parameter Name="Note" Type="Edm.String" Mode="In" Nullable="true" MaxLength="6"/>
           <Parameter Name="Due" Type="Edm.DateTime" Mode="In" Nullable="true"/>
           <Parameter Name="Amount" Type="Edm.Decimal" Mode="In" Nullable="false"/>
           <Parameter Name="Ref" Type="Edm.Guid" Mode="In" Nullable="true"/>

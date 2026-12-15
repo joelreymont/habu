@@ -2122,7 +2122,7 @@ private
 : KIND-ARG ( ^predicate ^VEC:vector<u8> JSON:value ^property key-kind -- )
    {: pr:^ text:^ v p:^ k:key-kind :}
    k MATCH key-kind
-      string OF pr v p [: drop true ;] [: QUOTED ;] GIVEN-ARG ENDOF
+      string OF pr v p [: p swap LONGER? 0= ;] [: QUOTED ;] GIVEN-ARG ENDOF
       boolean OF pr v p BOOLEAN-ARG ENDOF
       byte OF pr v p BYTE-RANGE s" " INTEGER-ARG ENDOF
       sbyte OF pr v p SBYTE-RANGE s" " INTEGER-ARG ENDOF

@@ -142,9 +142,10 @@ STRUCTURE enum-type DERIVE addr
    FIELD members nullable<enum-member>
 ;STRUCTURE
 
-\ A V4 TypeDefinition's UnderlyingType.
+\ A V4 TypeDefinition's UnderlyingType and MaxLength.
 STRUCTURE type-definition DERIVE addr
    FIELD underlying str
+   FIELD max-length option<n>
 ;STRUCTURE
 
 \ A V4 ActionImport or FunctionImport: its Name and its Action or Function,
@@ -1807,7 +1808,7 @@ CAST: >RECORD ( n -- ^t )
    name p PROPERTY-NAME !
    type p PROPERTY-TYPE !
    d s" Nullable" d DOC-V2? 0= BOOL-ATTR p PROPERTY-NULLABLE !
-   OPTION:NONE p PROPERTY-MAX-LENGTH !
+   d MAX-LENGTH p PROPERTY-MAX-LENGTH !
    o OPERATION-HOLDER @ p PROPERTY-OWNER !
    d DOC-OFFSET @ p PROPERTY-OFFSET !
    d DOC-ARENA @ PARAMETERS-NEW {: r:^ :}
@@ -2045,6 +2046,7 @@ CAST: >RECORD ( n -- ^t )
    d name TYPE-TAKEN? if d name REPEATED then
    d DOC-NAMES @ DEFINITIONS-NEW {: t:^ :}
    d s" UnderlyingType" NEED t TYPE-DEFINITION-UNDERLYING !
+   d MAX-LENGTH t TYPE-DEFINITION-MAX-LENGTH !
    d KIND-DEFINITION-NAME name DECLARED-KEY d t REMEMBER-AT
    d SKIP-START ;
 
@@ -2828,6 +2830,14 @@ CAST: >RECORD ( n -- ^t )
       ENDOF
    ;MATCH ;
 
+\ P typed by the type definition DEF takes its MaxLength when P has none.
+: DEFINITION-LIMIT ( ^property ^type-definition -- )
+   {: p:^ def:^ :}
+   p PROPERTY-MAX-LENGTH @ MATCH option
+      none OF def TYPE-DEFINITION-MAX-LENGTH @ p PROPERTY-MAX-LENGTH ! ENDOF
+      some OF drop ENDOF
+   ;MATCH ;
+
 \ The kind of the values of the type NAME, which names no complex type.
 : VALUE-KIND ( ^doc ^property str -- )
    {: d:^ p:^ tn:str :}
@@ -2836,7 +2846,9 @@ CAST: >RECORD ( n -- ^t )
    d tn FIND-DEFINITION MATCH nullable
       none OF d p tn ENUM-VALUE-KIND ENDOF
       some OF
-         TYPE-DEFINITION-UNDERLYING @ v TYPE-KIND p PROPERTY-KIND !
+         {: def:^type-definition :}
+         def TYPE-DEFINITION-UNDERLYING @ v TYPE-KIND p PROPERTY-KIND !
+         p def DEFINITION-LIMIT
       ENDOF
    ;MATCH ;
 

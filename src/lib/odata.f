@@ -158,8 +158,10 @@
 \ Y; fix` naming the member, its type and, for a value read, the value's
 \ JSON text, cut at 32 bytes. A rejection leaves in the writer the
 \ unfinished text written before it.
-\ KEY and WIRE-ENTITY reject a string longer than its property's MaxLength,
-\ counted in Unicode code points, as a value that does not fit its type.
+\ KEY, WIRE-ENTITY, CALL-ARGS and CALL-BODY reject a string longer than the
+\ MaxLength of its property or parameter, or else of the type definition
+\ typing it, counted in Unicode code points, as a value that does not fit
+\ its type.
 \ DATE-TIME>MS answers the UTC milliseconds of a V2 Edm.DateTime or
 \ Edm.DateTimeOffset JSON text, `/Date(ms)/`, `/Date(ms+mmmm)/` or
 \ `/Date(ms-mmmm)/`, the offset's minutes taken off, and none for any other

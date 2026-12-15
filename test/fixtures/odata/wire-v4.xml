@@ -14,6 +14,7 @@
         <Member Name="Write" Value="2"/>
       </EnumType>
       <TypeDefinition Name="Amount" UnderlyingType="Edm.Decimal"/>
+      <TypeDefinition Name="Code" UnderlyingType="Edm.String" MaxLength="6"/>
       <ComplexType Name="Address">
         <Property Name="City" Type="Edm.String"/>
         <Property Name="Since" Type="Edm.Date"/>
@@ -80,8 +81,12 @@
         <Parameter Name="Qty" Type="Edm.Int32"/>
       </Action>
       <Action Name="Reset"/>
+      <Action Name="Label">
+        <Parameter Name="Text" Type="Edm.String" MaxLength="6"/>
+        <Parameter Name="Code" Type="wire.Code"/>
+      </Action>
       <Function Name="Price">
-        <Parameter Name="Sku" Type="Edm.String" Nullable="false"/>
+        <Parameter Name="Sku" Type="Edm.String" Nullable="false" MaxLength="6"/>
         <Parameter Name="Day" Type="Edm.Date" Nullable="false">
           <Annotation Term="Core.OptionalParameter">
             <Record>
