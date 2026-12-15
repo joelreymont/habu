@@ -7325,7 +7325,8 @@ private
 \ A union of groups joins by arms, an arm per FROM item, only where the
 \ bindings so far bind its shared variable always and its FILTERs read its own;
 \ it never folds between triples that share a row, so they read the row once.
-\ In an EXISTS body, a correlated EXISTS its group tests screens their union.
+\ In an EXISTS body, a correlated EXISTS its group tests screens their union,
+\ the last arms' alone where it reads a variable earlier arms bind.
 : TEST-UNION-ARMS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a union of groups over the bindings so far is joined by arms" T-LABEL
@@ -7339,6 +7340,11 @@ private
    s" SELECT ?s WHERE { FILTER (EXISTS { ?p <urn:t> <urn:k> . { ?p ?q ?o } UNION { ?o ?q ?p } FILTER (EXISTS { ?p <urn:t> ?w } || ?p = <urn:n:2>) } || false) }"
    LATE-STORE al PAIR-SQL
    s" (WITH t0 AS (SELECT 1) SELECT t5.* FROM t4 AS t5 CROSS JOIN " STR:COUNT-SUB 1 T=
+   s" a test of the first arms' maybe variable screens the second arms' union alone" T-LABEL
+   s" SELECT ?s WHERE { FILTER (EXISTS { ?p <urn:t> <urn:k> . { ?p ?q ?o } UNION { ?o ?q2 ?p } { ?p ?r ?o3 } UNION { ?o3 ?r ?p } FILTER (EXISTS { ?q <urn:t> ?w } || ?q = <urn:n:2>) } || false) }"
+   LATE-STORE al PAIR-SQL {: second:str :}
+   second s" (WITH t0 AS (SELECT 1) SELECT t13.* FROM t12 AS t13 CROSS JOIN " STR:COUNT-SUB 1 T=
+   second s" WITH t0 AS (SELECT 1)" STR:COUNT-SUB 1 T=
    s" no screen on the arms' union with no nested test" T-LABEL
    s" SELECT ?s WHERE { FILTER (EXISTS { ?p <urn:t> <urn:k> . { ?p ?q ?o } UNION { ?o ?q ?p } } || false) }"
    LATE-STORE al PAIR-SQL s" WITH t0 AS (SELECT 1)" STR:COUNT-SUB 0 T=
