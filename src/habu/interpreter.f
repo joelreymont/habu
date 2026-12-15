@@ -1779,15 +1779,12 @@ private
 : DEF-P2-KEYWORDS ( -- str )
    s" tuck rot -rot 2dup 2drop 2swap 2over 2>r 2r> 2r@ @ !" ;
 
-: DEF-KEYWORD-END ( str n -- n ) {: t:str s:n :}
-   s begin
-      dup t STR:LEN < if t STR:DATA over + c@ BLANK <> else false then
-   while 1+ repeat ;
+EXPORT CHECKER-RESOLVE:KEYWORD-END
 
 : DEF-IN-TABLE? ( str str -- bool ) {: name:str t:str :}
    0 begin dup t STR:LEN < while
       {: s:n :}
-      t s DEF-KEYWORD-END {: e:n :}
+      t s KEYWORD-END {: e:n :}
       name  t STR:DATA s ZPTR+ e s - >str  FOLDED= if true exit then
       e 1+
    repeat
