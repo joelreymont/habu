@@ -5,6 +5,7 @@ priority: 2
 issue-type: task
 blocks:
   - habu-write-a-union-fc3ff234
+  - habu-compile-a-union-e5203c3d
 created-at: "2026-12-15T21:19:32.859818+01:00"
 ---
 
