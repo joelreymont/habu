@@ -109,12 +109,16 @@ private
 
 200 constant BODY-ROOM          \ the bytes kept free under TEXT-CAP for the note on a cut text
 
-\ asking: a turn is due; done, stopped and limited: the ending.
-ENUM stage asking done stopped limited ;ENUM
-\ A turn's outcome: more turns, a finishing or halting tool, the spend at
-\ the limit after a tool, a reply that called no tool, or one the provider
-\ cut short.
-ENUM turn-input more finished halted spent message cut ;ENUM
+\ asking: a turn is due; running: a plain tool's body runs; working: a
+\ worker runs; done, stopped, limited and failed: the ending.
+ENUM stage asking running working done stopped limited failed ;ENUM
+\ A reply by what it calls: a plain tool, a worker tool, a worker tool at
+\ the limit, an unknown tool, or none; cut, charged or free; or a failure.
+ENUM reply plain worker ungiven unknown message cut free failed ;ENUM
+\ What a plain tool's run leads to: its ending, or its failure.
+ENUM ran more finished halted failed ;ENUM
+\ What a worker's run leads to: more turns, or its failure.
+ENUM worked more failed ;ENUM
 
 \ Micro-dollars per million tokens of input, cached input, input written to
 \ the cache for 30 minutes and for 12 hours, and output.
@@ -211,6 +215,8 @@ STRUCTURE agent OPAQUE DERIVE addr
    FIELD said ^VEC:vector<u8>       \ the last tool text the window took
    FIELD line ^VEC:vector<u8>       \ a line for report
    FIELD digest ^VEC:vector<u8>     \ DIGEST$'s: the tools, then the digest
+   FIELD fault n                    \ the code a turn or the settling last caught
+   FIELD why ^VEC:vector<u8>        \ and the text its throw stated
    FIELD jw JSON:writer
 ;STRUCTURE
 ;MUTUAL
@@ -507,25 +513,17 @@ HEAP CALL-MEM MODEL:call
    t STR:LEN 0<> if t c MODEL:TEXT+ then
    a WINDOW-ADDED ;
 
-\ Whether the code is of a reply the provider cut at max_messages and the
-\ turn can be asked again: one that cost nothing, as a journal replays it,
-\ would never bring the spend to the limit.
-: CUT? ( n ^agent -- bool ) {: code:n a :}
-   code MODEL:E-INCOMPLETE <> if false exit then
-   a AGENT-LAST AGENT-TALLY:SPEND @ 0 <= if false exit then
-   a AGENT-CALL @ MODEL:RECORD-FAULT 0<> if false exit then
-   a AGENT-CALL @ MODEL:INCOMPLETE-REASON$ s" max_messages" STR:= ;
+\ Keeps n, a code just caught, and the text its throw stated, which
+\ REASON:TEXT$ answers only until the task's next throw.
+: FAULT! ( n ^agent -- ) {: code:n a :}
+   code REASON:TEXT$ {: t:str :}
+   code a AGENT-FAULT !
+   a AGENT-WHY @ {: v:^ :}
+   v EMPTIED  t v VEC:APPEND ;
 
-\ The request built and sent and the reply awaited; its tokens are charged
-\ however the call ends. Answers whether the reply came whole, false for a
-\ cut one; any other failure throws.
-: SENT ( ^agent -- bool ) {: a :}
-   a BUILT
-   [: [: a AGENT-CALL @ MODEL:CHAT drop ;] [: a CHARGED ;] finally ;] catch
-   {: code:n :}
-   code 0= if true exit then
-   code a CUT? if false exit then
-   code throw ;
+\ The agent's fault thrown again with its text.
+: FAILED ( ^agent -- ) {: a :}
+   a AGENT-WHY @ VEC:BYTES a AGENT-FAULT @ REASON:THROW ;
 
 \ Whether the item's type is the string.
 : TYPED? ( JSON:value str -- bool ) {: v t:str :}
@@ -576,7 +574,7 @@ HEAP CALL-MEM MODEL:call
 
 \ The messages of a reply that called no tool entered in the transcript, and
 \ the user item that asks for a call appended to the window.
-: MESSAGE-TAKEN ( ^agent -- ) {: a :}
+: MESSAGE-ANSWERED ( ^agent -- ) {: a :}
    a AGENT-TEXT @ EMPTIED
    a AGENT-CALL @ MODEL:OUTPUT$ JSON:PARSE [: a MESSAGE-SAID ;] JSON:EACH
    a MESSAGE-ENTERED
@@ -589,23 +587,8 @@ HEAP CALL-MEM MODEL:call
    a TOOL-COUNT 0 ?do s"  " a SAID a i NAME$ a SAID loop
    false a TEXT$ ;
 
-\ Tool k's worker opened, run and closed, and its answer appended as the
-\ call's; answers whether the call succeeded. A worker runs the turns that
-\ call this, so it is defined after them.
-defer WORKED ( ^agent n -- bool )
-
-\ Tool k run and its text appended; answers whether it succeeded.
-: BODY-RUN ( ^agent n -- bool ) {: a k:n :}
-   a k TOOL-OF TOOL-WORKS @ if a k WORKED exit then
-   a AGENT-CTX @ a AGENT-ARGS @ VEC:BYTES
-   a k TOOL-OF TOOL-BODY @ execute  a ANSWERED ;
-
-\ The call's tool run and its text appended: the tool's ending when it
-\ succeeds, else more.
-: TOOL-RUN ( ^agent -- ending ) {: a :}
-   a AGENT-TOOL @ VEC:BYTES a TOOL-INDEX {: k:n :}
-   k 0< if a UNKNOWN a ANSWERED drop construct ending more exit then
-   a k BODY-RUN if a k TOOL-OF TOOL-ENDS @ else construct ending more then ;
+\ The index of the tool the reply called, -1 for none the agent has.
+: CALLED-TOOL ( ^agent -- n ) dup AGENT-TOOL @ VEC:BYTES swap TOOL-INDEX ;
 
 : LINE-NEW ( ^agent -- ^VEC:vector<u8> ) AGENT-LINE @ dup EMPTIED ;
 
@@ -647,13 +630,17 @@ defer WORKED ( ^agent n -- bool )
    a AGENT-LAST v TOKENS+  a AGENT-OWN v SPENT+
    a REPORTED ;
 
+\ Whether the reply of the agent's last own turn compacted the window.
+: COMPACTING? ( ^agent -- bool ) {: a :}
+   a AGENT-COMPACTED @ a AGENT-OWN AGENT-TALLY:TURNS @ = ;
+
 \ The line of a turn whose reply was whole: the tool it called, or that it
 \ called none, and whether it compacted.
-: TURN-REPORTED ( bool ^agent -- ) {: compacted:bool a :}
+: TURN-REPORTED ( ^agent -- ) {: a :}
    a TURN-LINE {: v:^ :}
    a CALLED? if s"  " v VEC:APPEND a AGENT-TOOL @ VEC:BYTES
    else s" , no tool called" then v VEC:APPEND
-   compacted if s" , compacted" v VEC:APPEND then
+   a COMPACTING? if s" , compacted" v VEC:APPEND then
    a LINE-ENDED ;
 
 \ The line of a turn whose reply was cut, and the provider's reason.
@@ -667,32 +654,79 @@ defer WORKED ( ^agent n -- bool )
 : LEFT ( ^agent -- n ) dup AGENT-LIMIT @ swap WHOLE-SPEND - ;
 : LIMITED? ( ^agent -- bool ) LEFT 0 <= ;
 
-\ More turns, spent once the spend reaches the limit.
-: GOING ( ^agent -- turn-input ) {: a :}
-   a LIMITED? if construct turn-input spent exit then
-   construct turn-input more ;
+\ The whole reply taken into the window and its call entered, as the reply
+\ by what it called.
+: WHOLE ( ^agent -- reply ) {: a :}
+   a TAKEN if a AGENT-OWN AGENT-TALLY:TURNS @ a AGENT-COMPACTED ! then
+   a CALLED? 0= if construct reply message exit then
+   a CALL-ENTERED
+   a CALLED-TOOL {: k:n :}
+   k 0< if construct reply unknown exit then
+   a k TOOL-OF TOOL-WORKS @ 0= if construct reply plain exit then
+   a LIMITED? if construct reply ungiven exit then
+   construct reply worker ;
 
-\ A tool's ending, more going on as GOING says.
-: SENSED ( ending ^agent -- turn-input ) {: e a :}
-   e MATCH ending
-      more OF a GOING ENDOF
-      finished OF construct turn-input finished ENDOF
-      halted OF construct turn-input halted ENDOF
+\ The request built and sent and the reply awaited, its tokens charged
+\ however the call ends; a failure throws.
+: ASK ( ^agent -- reply ) {: a :}
+   a BUILT
+   [: a AGENT-CALL @ MODEL:CHAT drop ;] [: a CHARGED ;] finally
+   a WHOLE ;
+
+\ The caught failure as a reply: E-INCOMPLETE at max_messages is cut when
+\ charged and recorded, free when it cost nothing; any other is failed.
+: CUT-SENSED ( n ^agent -- reply ) {: code:n a :}
+   a AGENT-CALL @ {: c :}
+   code MODEL:E-INCOMPLETE <> if construct reply failed exit then
+   c MODEL:INCOMPLETE-REASON$ s" max_messages" STR:= 0= if
+      construct reply failed exit
+   then
+   a AGENT-LAST AGENT-TALLY:SPEND @ 0 <= if construct reply free exit then
+   c MODEL:RECORD-FAULT 0<> if construct reply failed exit then
+   construct reply cut ;
+
+: ASKED ( ^agent -- reply ) {: a :}
+   [: a ASK ;] catch {: r code:n :}
+   code 0= if r exit then
+   code a FAULT!  code a CUT-SENSED ;
+
+\ A tool's ending as what its run leads to.
+: >RAN ( ending -- ran )
+   MATCH ending
+      more OF construct ran more ENDOF
+      finished OF construct ran finished ENDOF
+      halted OF construct ran halted ENDOF
    ;MATCH ;
 
-: TURN ( ^agent -- turn-input ) {: a :}
-   a SENT 0= if construct turn-input cut exit then
-   a TAKEN {: compacted:bool :}
-   compacted if a AGENT-OWN AGENT-TALLY:TURNS @ a AGENT-COMPACTED ! then
-   a CALLED? 0= if
-      a MESSAGE-TAKEN  compacted a TURN-REPORTED
-      construct turn-input message exit
-   then
-   a CALL-ENTERED
-   a TOOL-RUN  compacted a TURN-REPORTED  a SENSED ;
+\ The plain tool the reply called run, its text answered and the turn
+\ reported: its ending when it succeeded, else more.
+: BODY-RUN ( ^agent -- ran ) {: a :}
+   a a CALLED-TOOL TOOL-OF {: t :}
+   a AGENT-CTX @ a AGENT-ARGS @ VEC:BYTES t TOOL-BODY @ execute
+   a ANSWERED  a TURN-REPORTED
+   if t TOOL-ENDS @ >RAN else construct ran more then ;
 
-\ After a turn that ran no tool: another, until the spend is at the limit.
-: NEXT-TURN ( ^agent -- stage )
+: BODY-RAN ( ^agent -- ran ) {: a :}
+   [: a BODY-RUN ;] catch {: r code:n :}
+   code 0= if r exit then
+   code a FAULT!  construct ran failed ;
+
+\ The called worker run as the call's body: more, or failed for a throw;
+\ deferred, as a worker runs the turns that call it.
+defer WORKED ( ^agent -- worked )
+
+\ A worker tool called with the spend at the limit: no worker runs.
+: UNGIVEN ( ^agent -- ) {: a :}
+   false s" the spending limit is reached; no worker ran" a ANSWERED drop
+   a TURN-REPORTED ;
+
+: UNKNOWN-ANSWERED ( ^agent -- ) {: a :}
+   a UNKNOWN a ANSWERED drop  a TURN-REPORTED ;
+
+: MESSAGE-TAKEN ( ^agent -- ) dup MESSAGE-ANSWERED TURN-REPORTED ;
+
+\ After a turn that ends nothing: another, until the spend is at the limit.
+: GOING ( ^agent -- stage )
    LIMITED? if construct stage limited else construct stage asking then ;
 
 \ The ending's line entered in the transcript and reported.
@@ -736,20 +770,30 @@ defer WORKED ( ^agent n -- bool )
    a END-REPORTED ;
 
 
-\ An agent asks turn after turn until a tool finishes or halts the run, or
-\ until the spend after a turn reaches the limit. A message ends nothing; a
-\ cut reply changes nothing it asks with.
-FSM:DEFINE TURNING ( ^agent ) stage turn-input
-   IN asking  TURN
-      more      -   >asking
-      finished  -   >done
-      halted    -   >stopped
-      spent     -   >limited
-      message   -   NEXT-TURN
-      cut       CUT-REPORTED  NEXT-TURN
+\ A failure ends the run failed, which throws it; a halt is no input, as no
+\ catch sees it.
+FSM:DEFINE TURNING ( ^agent ) stage reply
+   IN asking  ASKED
+      plain    -                 >running
+      worker   -                 >working
+      ungiven  UNGIVEN           >limited
+      unknown  UNKNOWN-ANSWERED  GOING
+      message  MESSAGE-TAKEN     GOING
+      cut      CUT-REPORTED      GOING
+      free     -                 >failed
+      failed   -                 >failed
+   IN running  BODY-RAN ( ran )
+      more      -  GOING
+      finished  -  >done
+      halted    -  >stopped
+      failed    -  >failed
+   IN working  WORKED ( worked )
+      more      -  GOING
+      failed    -  >failed
    FINAL done     DONE-ENDED
    FINAL stopped  STOP-ENDED
    FINAL limited  LIMIT-ENDED
+   FINAL failed   FAILED
 ;DEFINE
 
 
@@ -776,7 +820,7 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
    BYTES-NEW a AGENT-CALL-ID !  BYTES-NEW a AGENT-ARGS !
    BYTES-NEW a AGENT-TEXT !  BYTES-NEW a AGENT-CUT !
    BYTES-NEW a AGENT-SAID !  BYTES-NEW a AGENT-LINE !
-   BYTES-NEW a AGENT-DIGEST ! ;
+   BYTES-NEW a AGENT-DIGEST !  BYTES-NEW a AGENT-WHY ! ;
 
 \ The call made, opened and given the model, effort and compaction line;
 \ one MODEL:OPEN refuses is freed here, one made is the agent's.
@@ -802,29 +846,63 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
    a AGENT-CALL-ID @ GONE  a AGENT-ARGS @ GONE
    a AGENT-TEXT @ GONE  a AGENT-CUT @ GONE
    a AGENT-SAID @ GONE  a AGENT-LINE @ GONE
-   a AGENT-DIGEST @ GONE ;
+   a AGENT-DIGEST @ GONE  a AGENT-WHY @ GONE ;
 
-\ AWAITs the call when CANCEL marks it, answering what AWAIT throws but the
-\ E-CANCELLED the mark asked for, such as a cut record's or put's failure.
-: SETTLED ( ^MODEL:call -- n ) {: c :}
-   c MODEL:CANCEL 0= if 0 exit then
-   [: c MODEL:AWAIT ;] catch  dup MODEL:E-CANCELLED = if drop 0 then ;
+\ marking: CANCEL marks a call still started; awaiting: AWAIT lands the
+\ marked call; closed and faulted: CLOSE frees it.
+ENUM settle marking awaiting closed faulted ;ENUM
+\ CANCEL's answer: nothing to mark, or marked.
+ENUM mark clear marked ;ENUM
+\ AWAIT's end: returned or E-CANCELLED, as the mark asked, or another
+\ fault, such as a cut record's or put's.
+ENUM await cancelled faulted ;ENUM
 
-\ The call settled and closed whatever SETTLED answers; then SETTLED's
-\ code, if any, thrown.
-: CLOSED ( ^MODEL:call -- ) {: c :}
-   c SETTLED {: code :}  c MODEL:CLOSE
-   code 0<> if code throw then ;
+: MARKED ( ^agent -- mark )
+   AGENT-CALL @ MODEL:CANCEL if construct mark marked exit then
+   construct mark clear ;
 
-\ The call closed by CLOSED, and its record freed even when CLOSED throws.
-: CALL-FREED ( ^MODEL:call -- ) {: c :}
+: AWAITED ( ^agent -- await ) {: a :}
+   [: a AGENT-CALL @ MODEL:AWAIT ;] catch {: code:n :}
+   code 0= if construct await cancelled exit then
+   code a FAULT!
+   code MODEL:E-CANCELLED = if construct await cancelled exit then
+   construct await faulted ;
+
+: CALL-CLOSED ( ^agent -- ) AGENT-CALL @ MODEL:CLOSE ;
+
+\ The call closed, then AWAIT's fault thrown with its text; a failure of
+\ CLOSE's own is thrown in its place.
+: CALL-FAULTED ( ^agent -- ) dup CALL-CLOSED FAILED ;
+
+\ A call the agent is done with, a halt's included, settled so that
+\ MODEL:CLOSE never meets it started.
+FSM:DEFINE SETTLING ( ^agent ) settle mark
+   IN marking  MARKED
+      clear   -  >closed
+      marked  -  >awaiting
+   IN awaiting  AWAITED ( await )
+      cancelled  -  >closed
+      faulted    -  >faulted
+   FINAL closed   CALL-CLOSED
+   FINAL faulted  CALL-FAULTED
+;DEFINE
+
+\ The call's record freed, none when MADE made no call.
+: CALL-RELEASED ( ^agent -- ) {: a :}
+   a AGENT-CALL @ {: c :}
    c NULL-PTR = if exit then
-   [: c CLOSED ;] [: c CALL-MEM-RELEASE ;] finally ;
+   c CALL-MEM-RELEASE ;
 
-\ Whatever the agent made closed and freed, and the agent with it.
+\ The call settled, none when MADE made no call.
+: CALL-SETTLED ( ^agent -- ) {: a :}
+   a AGENT-CALL @ NULL-PTR = if exit then
+   a construct settle marking SETTLING ;
+
+\ The call settled, then whatever the agent made freed, and the agent with
+\ it, however settling ends.
 : FREED ( ^agent -- ) {: a :}
-   [: a AGENT-CALL @ CALL-FREED ;]
-   [: a VECTORS-FREED  a AGENT-MEM-RELEASE ;] finally ;
+   [: a CALL-SETTLED ;]
+   [: a CALL-RELEASED  a VECTORS-FREED  a AGENT-MEM-RELEASE ;] finally ;
 
 \ The system text and the tools handed to the call.
 : PREPARED ( ^agent -- ) {: a :}
@@ -859,7 +937,7 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
 \ ---- a worker ----
 
 \ The worker's mark: tool k's name, after the lead's own mark if it has one.
-: MARKED ( ^agent n ^agent -- ) {: a k:n w :}
+: WORKER-MARKED ( ^agent n ^agent -- ) {: a k:n w :}
    w AGENT-MARK @ {: v:^ :}
    a MARK$ STR:LEN 0<> if a MARK$ v VEC:APPEND s" : " v VEC:APPEND then
    a k NAME$ v VEC:APPEND ;
@@ -870,7 +948,7 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
    a NULLABLE:SOME w AGENT-LEAD !
    a AGENT-REPORT @ w AGENT-REPORT !
    a AGENT-TRANSCRIPT @ w AGENT-TRANSCRIPT !
-   a k w MARKED ;
+   a k w WORKER-MARKED ;
 
 \ The worker given what the call asks by tool k's setup, which answers
 \ false and a text when it refuses the arguments.
@@ -887,17 +965,20 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
    a AGENT-CTX @ w RAN w
    a k TOOL-OF TOOL-ANSWER @ execute ;
 
-\ WORKED's body. The answer is appended before the worker closes, as its
-\ text may be the worker's. A lead whose own turn reached the limit has
-\ nothing to give a worker.
-: WORKER-CALLED ( ^agent n -- bool ) {: a k:n :}
-   a LIMITED? if
-      false s" the spending limit is reached; no worker ran" a ANSWERED exit
-   then
+\ WORKER-SENSED's body: the called worker run and freed, its answer
+\ appended first, as the answer's text may be the worker's.
+: WORKER-CALLED ( ^agent -- worked ) {: a :}
+   a CALLED-TOOL {: k:n :}
    a k MODEL$ a k EFFORT$ a LEFT a AGENT-CTX @ MADE {: w :}
-   [: a k w WORKER-RUN a ANSWERED ;] [: w FREED ;] finally ;
+   [: a k w WORKER-RUN a ANSWERED drop ;] [: w FREED ;] finally
+   a TURN-REPORTED  construct worked more ;
 
-: WORKED! ( -- ) [: WORKER-CALLED ;] is WORKED ;
+: WORKER-SENSED ( ^agent -- worked ) {: a :}
+   [: a WORKER-CALLED ;] catch {: r code:n :}
+   code 0= if r exit then
+   code a FAULT!  construct worked failed ;
+
+: WORKED! ( -- ) [: WORKER-SENSED ;] is WORKED ;
 WORKED!
 
 

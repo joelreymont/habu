@@ -1884,3 +1884,50 @@ for m in free clear start tried wake pace resume; do
   tlc -workers auto -metadir /tmp/habu-tlc -config spec/ScrapeHalt-$m.cfg spec/ScrapeHalt.tla
 done
 ```
+
+## Agent
+
+`Agent.tla` models AGENT's run (`src/lib/net/agent.f`): a lead's turns as its
+TURNING table runs them, the workers it calls one at a time, and the settling
+of each agent's MODEL call by its SETTLING table, which FREED runs on every
+exit, under one halt of the run's task wherever the run waits. Spend is in
+units and a reply costs from nothing up to a bound: a live whole reply costs at
+least one unit and a journal's replay of one costs nothing, a bounded number
+of times; a cut that costs nothing is the failed line. A halt unwinds the
+worker first, then the lead, and leaves a call MODEL:CHAT waits on started or
+landed. It proves that every agent opened is freed and, unhalted, the lead's
+turns reach a FINAL row (Ends); that an agent asks only below the limit, a
+worker against its lead's (NoRequestAtLimit); that each reply's cost is
+charged once to its agent and a worker's once to its lead's workers
+(ChargedOnce); that a live worker runs inside its lead's working turn
+(WorkerInside); and that MODEL:CLOSE never meets a started call (CloseIdle).
+The facts it rests on are in its header, with the code they read: START clears
+a call's counts before it can throw, the provider reports each live reply's
+usage, and the report and transcript words a line's action calls return.
+The bounds are a limit of two units, replies of up to two units and one free
+replay.
+
+`AgentFollows.tla` ties the model to the code: every step that runs a TURNING
+line is one line of `AgentTable.tla`, every step that runs a SETTLING line one
+line of `AgentCloseTable.tla`, and every line's step moves as the line says; a
+TURNING line's step is the one that sensed the line's input and a SETTLING
+line's the one between its two states, so no two lines tie to one step; every
+line of either file is one the model steps; and no other step moves an agent's
+stage or settle state but one that makes, ends or frees it.
+`src/lib/net/agent-test.f` keeps both files equal to the tables as
+TEST-FSM:TABLE-IS-MODEL renders them. `AgentFollows.cfg` checks Agent's
+properties, Follows and CloseFollows in one run:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/AgentFollows.cfg spec/AgentFollows.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+One mutant must fail: `Agent-free.cfg` (FreeFails), a free cut asked again
+instead of failed, violates Ends, as cuts that cost nothing never move the
+spend toward the limit:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/Agent-free.cfg spec/Agent.tla
+```

@@ -18,7 +18,9 @@
 \ between them; RUN answering each run's outcome; TRANSCRIPT!'s word given
 \ a run's calls, answers and ending in order, the last answer of a run its
 \ limit ends and the call of a tool that throws among them; a halt
-\ of the run's task while its call rests leaving CLOSE nothing to throw;
+\ of the run's task while its call rests leaving CLOSE nothing to throw, and
+\ one while its journal put waits leaving CLOSE to throw the fault of that
+\ put run again;
 \ a lead and its worker on two models at two efforts, their lines, entries,
 \ tokens and spend told apart, the entries of both handed the lead's
 \ context; a worker that stops, its reason the lead's
@@ -34,7 +36,9 @@
 \ before a call and twice in a row, and messages ending a run at its limit;
 \ OPEN's and WORKER+'s rejections; and DIGEST$, the SHA-256 of the system
 \ text then the tools as sent, the same for two agents alike, changed by the
-\ system text, a tool's description or its schema, never by PART+.
+\ system text, a tool's description or its schema, never by PART+; and
+\ TURNING and SETTLING as spec/AgentTable.tla and spec/AgentCloseTable.tla
+\ hold them.
 \ Every key item reads as one key from a store the test binds with
 \ SECRET:STORE!, so none reaches the desktop store.
 \ Run: bin/hb --load src/lib/net/agent-test.f
@@ -57,6 +61,7 @@ require src/lib/net/http.f
 require src/lib/net/model.f
 require src/lib/net/test-model.f
 require src/lib/net/agent.f
+require src/lib/test-fsm.f
 require src/lib/json.f
 require src/lib/json/value.f
 require src/lib/json/write.f
@@ -884,6 +889,38 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
    s" CLOSE settles the call a halt left resting, throwing nothing" T-LABEL
    CLOSE-CODE @ 0 T= ;
 
+TASK:SEMAPHORE PUT-ENTERED          \ signalled once the first put waits
+variable PUTS                       \ the journal puts begun
+
+: MISSES ( n str ^n -- bool ) drop drop drop false ;
+
+\ The first put waits, as on a database lock, until its task is halted; the
+\ put run again fails.
+: PUT-HELD ( n str str -- ) drop drop drop
+   1 PUTS +!
+   PUTS @ 1 > if SECRET:E-UNAVAILABLE throw then
+   PUT-ENTERED TASK:SIGNAL-SEM
+   begin TASK:PAUSE TASK:WAIT again ;
+
+\ The run's task halted while its journal put waits; CLOSE runs the put
+\ again and throws its fault.
+: PUT-FAULTED ( -- )
+   FRESH  -1 CLOSE-CODE !  0 PUTS !
+   0 PUT-ENTERED TASK:SEMAPHORE-INIT
+   s" /looks" LIMIT MADE HELD !
+   0 [: MISSES ;] [: PUT-HELD ;] HELD @ AGENT:CALL MODEL:JOURNAL!
+   [: REST-WORK ;] RUN-TASK TASK:ACTIVATE
+   PUT-ENTERED TASK:WAIT-SEM
+   RUN-TASK TASK:HALT
+   s" a halt while the journal put waits ends the run's task" T-LABEL
+   RUN-TASK TASK:JOIN MATCH result
+      ok OF drop false ENDOF
+      err OF drop true ENDOF
+   ;MATCH TTRUE
+   s" CLOSE throws the fault of the put a halt cut, run again" T-LABEL
+   PUTS @ 2 T=  CLOSE-CODE @ SECRET:E-UNAVAILABLE T=
+   PUT-ENTERED TASK:SEMAPHORE-DESTROY ;
+
 : REFUSED ( -- )
    s" OPEN rejects a model with no price and a limit not above zero" T-LABEL
    [: s" gpt-x" s" low" LIMIT CTX AGENT:OPEN AGENT:CLOSE ;] AGENT:E-PRICE TTHROWSQ
@@ -933,6 +970,14 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
    s" DIGEST$ leaves out the run's own part" T-LABEL
    5 DIGEST# 0 DIGEST# T$= ;
 
+\ The tables are their spec modules whole, so the specs model the code's.
+: TABLES ( -- )
+   s" TURNING is the table spec/AgentTable.tla holds" T-LABEL
+   s" src/lib/net/agent.f" s" TURNING" s" Agent" TEST-FSM:TABLE-IS-MODEL
+   s" SETTLING is the table spec/AgentCloseTable.tla holds" T-LABEL
+   s" src/lib/net/agent.f" s" SETTLING" s" AgentClose"
+   TEST-FSM:TABLE-IS-MODEL ;
+
 : MADE-ALL ( -- )
    BYTES-NEW FIRST-SENT !  BYTES-NEW SECOND-SENT !  BYTES-NEW LINES !
    BYTES-NEW SEEN-ARGS !  BYTES-NEW OUT !  BYTES-NEW ABOUT !
@@ -948,7 +993,7 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
       TWICE ASTRAYED LIMITED STOPPED LENGTHY FAILED SQUEEZED
       SPILLED SPOKE WHOLE CUT-SHORT THROWN
       TIERED REBRIEFED UNFITTED BROKE BREAKS-FREED TOLD CUT-AGAIN FILTERED UNCHARGED
-      STATED HALTED REFUSED DIGESTED
+      STATED HALTED PUT-FAULTED REFUSED DIGESTED TABLES
       HTTP:STOP ;] CURL:WITH-LOOP ;
 
 T-RESET
