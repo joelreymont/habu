@@ -9,12 +9,13 @@
 \ missing client_id, a sign-in without client_id, a bad scope, an expired
 \ assertion, withheld consent and a code without redirect_uri, Entra's members
 \ in Entra's order, consent_required for a resource WITHHOLD-CONSENT names by
-\ App ID URI, a sign-in redirected with a code that redeems for an ID token with
+\ App ID URI and for one WITHHOLD-FOR names to its person only, a sign-in redirected with a code that redeems for an ID token with
 \ the nonce and an access token naming the person, its refresh token refreshed
 \ for another naming the person, invalid_request for a code without
 \ redirect_uri, invalid_grant for a wrong verifier, another redirect URI and the
 \ code as a refresh token, a declined sign-in sent back as access_denied, /mint
-\ against MINT, and tools/test-issuer.f as a child process.
+\ against MINT, and tools/test-issuer.f as a child process, its --withhold
+\ consents for every person and for one.
 \ The plain server: a public client's sign-in at /oauth2/authorize redeemed at
 \ /oauth2/token without an ID token, a refresh there answering a new refresh
 \ token REFRESHES counts, one held by HOLD-REFRESHES answering only after
@@ -266,14 +267,19 @@ TYPED-VARIABLE OVERSIZE ^VEC:vector<u8>
 
 variable POSTED-AT                  \ the epoch second before POST's last request
 
-\ The body posted with the media type; the body is copied by libcurl.
-: POST ( str str str -- n )
-   {: path:str type:str b:str :}
-   path OPEN {: h:CURL:handle :}
+\ The body posted to the URL with the media type; the body is copied by
+\ libcurl.
+: POST-AT ( str str str -- n )
+   {: url:str type:str b:str :}
+   url OPEN-AT {: h:CURL:handle :}
    h type CURL:HEADER+ OK
    h b CURL:BODY! OK
    epoch-seconds POSTED-AT !
    h FINISH ;
+
+: POST ( str str str -- n )
+   {: path:str type:str b:str :}
+   path URL type b POST-AT ;
 
 : FORM-TYPE ( -- str ) s" Content-Type: application/x-www-form-urlencoded" ;
 
@@ -286,12 +292,14 @@ variable POSTED-AT                  \ the epoch second before POST's last reques
 : APP ( -- ) FORM-RESET s" client_id=app&client_secret=s3cr%26t%2B1" FORM+ ;
 : CREDENTIALS ( -- ) APP s" &grant_type=client_credentials&scope=api%3A%2F%2Fup%2F.default" FORM+ ;
 
-\ An On-Behalf-Of request carrying the assertion, without a scope.
-: UNSCOPED ( -- )
-   APP
+\ An On-Behalf-Of grant carrying the assertion, appended to the form.
+: OBO-FORM ( -- )
    s" &grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer" FORM+
    s" &requested_token_use=on_behalf_of&assertion=" FORM+
    ASSERTION$ FORM+ ;
+
+\ An On-Behalf-Of request carrying the assertion, without a scope.
+: UNSCOPED ( -- ) APP OBO-FORM ;
 
 : ON-BEHALF ( -- ) UNSCOPED s" &scope=api%3A%2F%2Fdown%2F.default" FORM+ ;
 
@@ -402,12 +410,15 @@ variable POSTED-AT                  \ the epoch second before POST's last reques
    CLAIMS$ s" nbf" MEMBER-INT iat T=
    CLAIMS$ s" exp" MEMBER-INT iat ISSUED-S + T= ;
 
-\ An assertion for the client, minted into ASSERTION.
-: ASSERT ( str n -- )
-   {: aud:str exp:n :}
+\ An assertion for the client and the person's oid, minted into ASSERTION.
+: ASSERT-FOR ( str str n -- )
+   {: aud:str oid:str exp:n :}
    SB-RESET S\" {\"aud\":\"" SB-APPEND aud SB-APPEND S\" \",\"exp\":" SB-APPEND
-   exp FMT:SB-INT S\" ,\"oid\":\"user-1\",\"tid\":\"tenant-1\"}" SB-APPEND
+   exp FMT:SB-INT S\" ,\"oid\":\"" SB-APPEND oid SB-APPEND
+   S\" \",\"tid\":\"tenant-1\"}" SB-APPEND
    SB$ MINTED @ TEST-ISSUER:MINT ASSERTION @ COPY ;
+
+: ASSERT ( str n -- ) {: aud:str exp:n :} aud s" user-1" exp ASSERT-FOR ;
 
 : LATER ( -- n ) epoch-seconds LIFE-S + ;
 
@@ -525,7 +536,18 @@ variable POSTED-AT                  \ the epoch second before POST's last reques
    s" app" LATER ASSERT UNSCOPED s" &scope=api%3A%2F%2Fheld%2F.default" FORM+
    ASK 400 s" invalid_grant" REJECTED
    CODES$ s" [65001]" T$=
-   SHAPED s" consent_required" ORDERED ;
+   SHAPED s" consent_required" ORDERED
+   s" On-Behalf-Of for a resource withheld from one person is consent_required for that person" T-LABEL
+   s" app" s" user-2" LATER ASSERT-FOR
+   UNSCOPED s" &scope=api%3A%2F%2Fone%2F.default" FORM+
+   ASK 400 s" invalid_grant" REJECTED
+   CODES$ s" [65001]" T$=
+   SHAPED s" consent_required" ORDERED
+   s" and served for another person" T-LABEL
+   s" app" LATER ASSERT
+   UNSCOPED s" &scope=api%3A%2F%2Fone%2F.default" FORM+
+   ASK s" api://one" ANSWERED
+   CLAIMS$ s" oid" MEMBER$ s" user-1" T$= ;
 
 \ The URL's status, its body in BODY and its head in HEADS; -1 for a body
 \ past CAP, -2 for a failed transfer. A redirect is not followed.
@@ -1417,8 +1439,35 @@ variable PARKED                     \ PARKER is inside it
    u 0 > if LINE 7 + u >str exit then
    s" " ;
 
+\ The tool's client app asks the child at the URL On-Behalf-Of for the scope
+\ with the assertion.
+: CHILD-OBO ( str str -- n )
+   {: url:str scope:str :}
+   FORM-RESET s" client_id=app&client_secret=s3cret" FORM+
+   OBO-FORM s" &scope=" FORM+ scope FORM+
+   SB-RESET url SB-APPEND s" /token" SB-APPEND
+   SB$ FORM-TYPE FORM$ POST-AT ;
+
+\ The answer is Entra's consent_required.
+: UNCONSENTED ( n -- )
+   400 s" invalid_grant" REJECTED
+   BODY$ s" suberror" MEMBER$ s" consent_required" T$= ;
+
+\ The child withholds api://all from app for every person and api://held for
+\ user-2 only.
+: CHILD-CONSENTS ( str -- )
+   {: url:str :}
+   s" the tool's --withhold without an oid withholds for every person" T-LABEL
+   s" app" LATER ASSERT
+   url s" api%3A%2F%2Fall%2F.default" CHILD-OBO UNCONSENTED
+   s" the tool's --withhold with an oid withholds for that person only" T-LABEL
+   s" app" s" user-2" LATER ASSERT-FOR
+   url s" api%3A%2F%2Fheld%2F.default" CHILD-OBO UNCONSENTED
+   s" app" LATER ASSERT
+   url s" api%3A%2F%2Fheld%2F.default" CHILD-OBO 200 T= ;
+
 \ A process boundary is under test: the tool's command line, its issuer line,
-\ and its exit when stdin ends.
+\ its withheld consents and its exit when stdin ends.
 : TOOL ( -- )
    s" the tool names its issuer, serves it and exits 0 when stdin ends" T-LABEL
    FD:PIPE-PAIR {: in-r:fd in-w:fd :}
@@ -1430,6 +1479,13 @@ variable PARKED                     \ PARKER is inside it
    s" --client" PROCESS:ARG
    s" app" PROCESS:ARG
    s" s3cret" PROCESS:ARG
+   s" --withhold" PROCESS:ARG
+   s" app" PROCESS:ARG
+   s" api://all" PROCESS:ARG
+   s" --withhold" PROCESS:ARG
+   s" app" PROCESS:ARG
+   s" api://held" PROCESS:ARG
+   s" user-2" PROCESS:ARG
    0 >FD in-r PROCESS:FD
    1 >FD out-w PROCESS:FD
    PROCESS:SPAWN {: pid :}
@@ -1443,6 +1499,7 @@ variable PARKED                     \ PARKER is inside it
    SB-RESET url SB-APPEND s" /.well-known/openid-configuration" SB-APPEND
    SB$ OPEN-AT FINISH 200 T=
    BODY$ s" issuer" MEMBER$ url T$=
+   url CHILD-CONSENTS
    in-w FD>N close
    pid PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T=
    out-r FD>N close ;
@@ -1529,6 +1586,7 @@ variable PLAIN-STATUS               \ the held refresh's status, 0 until it answ
    s" held" s" h" s" api://held" TEST-ISSUER:CLIENT+
    s" cli" s" " s" " TEST-ISSUER:CLIENT+
    s" app" s" api://held" TEST-ISSUER:WITHHOLD-CONSENT
+   s" app" s" api://one" s" user-2" TEST-ISSUER:WITHHOLD-FOR
    HTTP:ROUTES-RESET
    TEST-ISSUER:ROUTES
    s" POST" s" /claim" [: CLAIM-ROUTE ;] HTTP:ROUTE

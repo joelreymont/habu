@@ -31,8 +31,9 @@
 \ error_codes, timestamp, trace_id and correlation_id, and suberror where
 \ Entra gives one; the ids are random UUIDs, the timestamp the current UTC
 \ second. A client's On-Behalf-Of request for a resource
-\ WITHHOLD-CONSENT names is rejected invalid_grant, AADSTS65001, suberror
-\ consent_required, as Entra does when no one has consented.
+\ WITHHOLD-CONSENT names, or WITHHOLD-FOR names for the assertion's oid, is
+\ rejected invalid_grant, AADSTS65001, suberror consent_required, as Entra
+\ does when no one, or not that person, has consented.
 \ /oauth2/authorize and /oauth2/token are a plain RFC 6749 server for the code
 \ grant with PKCE, no OpenID Connect: /oauth2/authorize takes /authorize's
 \ request without openid or a nonce from any stated client, public ones
@@ -43,14 +44,14 @@
 \ HOLD-REFRESHES makes each refresh grant from then on wait before it
 \ answers; RELEASE-REFRESHES lets every waiting one answer and stops holding.
 \ The host states its clients with CLIENT+ and the consents withheld with
-\ WITHHOLD-CONSENT, and calls ROUTES before HTTP:START; MINT signs any
+\ WITHHOLD-CONSENT and WITHHOLD-FOR, and calls ROUTES before HTTP:START; MINT signs any
 \ claims text, a refresh token's included. LIFE! sets the seconds each token minted from then on
 \ lives, 3600 until set, while HTTP serves as well. FORGED! true makes each ID
 \ token minted from then on carry a signature the key did not make, false
 \ until set, while HTTP serves as well.
 \ STORAGE CLASS. PROCESS-WIDE: the clients, set up by the first CLIENT+, and
-\ the withheld consents, by the first WITHHOLD-CONSENT, written before HTTP
-\ serves; the lifetime LIFE! writes; the flag FORGED!
+\ the withheld consents, by the first WITHHOLD-CONSENT or WITHHOLD-FOR,
+\ written before HTTP serves; the lifetime LIFE! writes; the flag FORGED!
 \ writes; the fixture key's n and e, written at load; the refresh count, the
 \ hold and the counts of held refreshes and of released ones not yet past it,
 \ under REFRESH-LOCK, HOLD-REFRESHES and RELEASE-REFRESHES one at a time
@@ -161,12 +162,13 @@ DYNAMIC-BUFFER URI-LEN n
    loop false ;
 
 \ The withheld consents: each client id's offset in HELD, its resource right
-\ after it.
+\ after it and the oid after that, empty for every person.
 TYPED-VARIABLE HELD ^VEC:vector<u8>
 variable HELD-COUNT
 DYNAMIC-BUFFER HELD-AT n
 DYNAMIC-BUFFER HELD-ID-LEN n
 DYNAMIC-BUFFER HELD-RES-LEN n
+DYNAMIC-BUFFER HELD-OID-LEN n
 
 : HELD-ID$ ( n -- str )
    {: k:n :}
@@ -176,6 +178,11 @@ DYNAMIC-BUFFER HELD-RES-LEN n
    {: k:n :}
    HELD @ VEC$ STR:DATA k HELD-AT @ + k HELD-ID-LEN @ +
    k HELD-RES-LEN @ >str ;
+
+: HELD-OID$ ( n -- str )
+   {: k:n :}
+   HELD @ VEC$ STR:DATA k HELD-AT @ + k HELD-ID-LEN @ +
+   k HELD-RES-LEN @ + k HELD-OID-LEN @ >str ;
 
 \ A task's vectors, by index.
 0 constant FORM                     \ the form's wanted values, decoded
@@ -365,15 +372,6 @@ TASK:+USER PLAIN bool               \ the request came to /oauth2/authorize or /
 \ none.
 : AUDIENCE$ ( -- str ) SCOPE FIELD$ drop RESOURCE drop AUD$ ;
 
-\ Consent is withheld for the form's client and the audience its scope names;
-\ AUD$ makes an App ID URI and its client id one resource.
-: WITHHELD? ( -- bool )
-   CLIENT-ID FIELD$ drop {: id:str :}
-   AUDIENCE$ {: aud:str :}
-   HELD-COUNT @ 0 ?do
-      i HELD-ID$ id STR:=  i HELD-RES$ AUD$ aud STR:=  and
-      if true unloop exit then
-   loop false ;
 
 
 \ Input's fault: a JSON reader code JSON:INPUT-FAULT? names, or malformed
@@ -398,6 +396,25 @@ TASK:+USER PLAIN bool               \ the request came to /oauth2/authorize or /
       none OF false ENDOF
       some OF w JSON:STRING= ENDOF
    ;MATCH ;
+
+\ The withheld consent k covers the assertion's person: it names every
+\ person, or the assertion's oid.
+: PERSON? ( n -- bool )
+   HELD-OID$ {: oid:str :}
+   oid STR:LEN 0= if true exit then
+   PRESENTED @ s" oid" oid MEMBER-IS? ;
+
+\ Consent is withheld for the form's client, the audience its scope names
+\ and the assertion's person; AUD$ makes an App ID URI and its client id one
+\ resource.
+: WITHHELD? ( -- bool )
+   CLIENT-ID FIELD$ drop {: id:str :}
+   AUDIENCE$ {: aud:str :}
+   HELD-COUNT @ 0 ?do
+      i HELD-ID$ id STR:=  i HELD-RES$ AUD$ aud STR:=  and
+      i PERSON? and
+      if true unloop exit then
+   loop false ;
 
 : INT-OF ( JSON:value -- n bool )
    {: v :}
@@ -1093,6 +1110,26 @@ TASK:SEMAPHORE PASSED               \ the last released refresh posts it
 : KEYS-BODY ( ^JSON:writer -- ^JSON:writer )
    KID$ JWS-FIXTURE:MODULUS$ JWS-FIXTURE:EXPONENT$ JWS:KEY-SET ;
 
+\ The client, resource and oid copied as a withheld consent, an empty oid
+\ covering every person.
+: HOLD ( str str str -- )
+   {: id:str res:str oid:str :}
+   HTTP:RUNNING? if E-HTTP-STATE throw then
+   HELD-COUNT @ {: k:n :}
+   k 0= if NEW-VEC HELD ! then
+   k 1+ HELD-AT-RESERVE
+   k 1+ HELD-ID-LEN-RESERVE
+   k 1+ HELD-RES-LEN-RESERVE
+   k 1+ HELD-OID-LEN-RESERVE
+   HELD @ VEC:COUNT k HELD-AT !
+   id STR:LEN k HELD-ID-LEN !
+   res STR:LEN k HELD-RES-LEN !
+   oid STR:LEN k HELD-OID-LEN !
+   id HELD @ VEC:APPEND
+   res HELD @ VEC:APPEND
+   oid HELD @ VEC:APPEND
+   k 1+ HELD-COUNT ! ;
+
 public
 
 \ Registers the issuer's routes on the HTTP server being set up.
@@ -1149,21 +1186,15 @@ public
 
 \ A client id and a resource, an App ID URI or client id as a scope names it,
 \ copied: from then on the client's On-Behalf-Of requests for the resource
-\ are rejected as Entra rejects them when no one has consented.
-\ E-HTTP-STATE while HTTP serves.
-: WITHHOLD-CONSENT ( str str -- )
-   {: id:str res:str :}
-   HTTP:RUNNING? if E-HTTP-STATE throw then
-   HELD-COUNT @ {: k:n :}
-   k 0= if NEW-VEC HELD ! then
-   k 1+ HELD-AT-RESERVE
-   k 1+ HELD-ID-LEN-RESERVE
-   k 1+ HELD-RES-LEN-RESERVE
-   HELD @ VEC:COUNT k HELD-AT !
-   id STR:LEN k HELD-ID-LEN !
-   res STR:LEN k HELD-RES-LEN !
-   id HELD @ VEC:APPEND
-   res HELD @ VEC:APPEND
-   k 1+ HELD-COUNT ! ;
+\ are rejected for every person, as Entra rejects them when no one has
+\ consented. E-HTTP-STATE while HTTP serves.
+: WITHHOLD-CONSENT ( str str -- ) s" " HOLD ;
+
+\ A client id, a resource as WITHHOLD-CONSENT takes it and a person's oid,
+\ copied: from then on the client's On-Behalf-Of requests for the resource
+\ are rejected for that person only, whose assertion carries the oid, as
+\ Entra rejects them when that person has not consented. An empty oid is
+\ every person. E-HTTP-STATE while HTTP serves.
+: WITHHOLD-FOR ( str str str -- ) HOLD ;
 
 ;package

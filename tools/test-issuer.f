@@ -1,6 +1,9 @@
 \ test-issuer.f - TEST-ISSUER served on a loopback port for suites that cannot
 \ load it. Prints `issuer http://127.0.0.1:<port>` and serves until stdin ends.
 \ Usage: bin/hb --load tools/test-issuer.f -- [--client <id> <secret>]...
+\ [--withhold <client-id> <resource> [<oid>]]...
+\ --withhold withholds the resource from the client's On-Behalf-Of requests
+\ for the person of that oid, else for every person.
 
 require src/lib/string.f
 require src/lib/fmt.f
@@ -30,16 +33,39 @@ TYPED-VARIABLE CFG HTTP:config
 SINK-CAP BUFFER: SINK
 
 : USAGE ( -- )
-   s" usage: hb --load tools/test-issuer.f -- [--client <id> <secret>]..." EXIT-STATUS:USAGE die ;
+   s" usage: hb --load tools/test-issuer.f -- [--client <id> <secret>]... [--withhold <client-id> <resource> [<oid>]]..." EXIT-STATUS:USAGE die ;
 
-: CLIENTS ( -- )
-   SCRIPT-ARGC {: argc:n :}
-   0 begin dup argc < while
+\ The --client at n stated; the index after it.
+: CLIENT ( n -- n )
+   {: at:n :}
+   at 2 + SCRIPT-ARGC >= if USAGE then
+   at 1+ SCRIPT-ARGV$ at 2 + SCRIPT-ARGV$ s" " TEST-ISSUER:CLIENT+
+   at 3 + ;
+
+\ The argument at n is there and is no flag.
+: OPERAND? ( n -- bool )
+   {: at:n :}
+   at SCRIPT-ARGC >= if false exit then
+   at SCRIPT-ARGV$ s" --" STR:STARTS-WITH? 0= ;
+
+\ The --withhold at n stated, for its oid when one follows; the index after
+\ it.
+: WITHHOLD ( n -- n )
+   {: at:n :}
+   at SCRIPT-ARGV$ s" --withhold" STR:= 0= if USAGE then
+   at 2 + SCRIPT-ARGC >= if USAGE then
+   at 1+ SCRIPT-ARGV$ {: id:str :}
+   at 2 + SCRIPT-ARGV$ {: res:str :}
+   at 3 + OPERAND? 0= if
+      id res TEST-ISSUER:WITHHOLD-CONSENT at 3 + exit
+   then
+   id res at 3 + SCRIPT-ARGV$ TEST-ISSUER:WITHHOLD-FOR at 4 + ;
+
+: OPTIONS ( -- )
+   0 begin dup SCRIPT-ARGC < while
       {: at:n :}
-      at 2 + argc >= if USAGE then
-      at SCRIPT-ARGV$ s" --client" STR:= 0= if USAGE then
-      at 1+ SCRIPT-ARGV$ at 2 + SCRIPT-ARGV$ s" " TEST-ISSUER:CLIENT+
-      at 3 +
+      at SCRIPT-ARGV$ s" --client" STR:=
+      if at CLIENT else at WITHHOLD then
    repeat drop ;
 
 \ Whether stdin still has bytes; false at its end.
@@ -50,7 +76,7 @@ SINK-CAP BUFFER: SINK
    ;MATCH ;
 
 : SERVE ( -- )
-   CLIENTS
+   OPTIONS
    TEST-ISSUER:ROUTES
    SERVER-CONFIG HTTP:START
    SB-RESET s" issuer http://127.0.0.1:" SB-APPEND HTTP:PORT FMT:SB-U 10 SB-APPEND-C SB$ type
