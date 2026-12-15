@@ -2509,7 +2509,7 @@ private
    sql VEC:BYTES SCREEN-TEXT STR:COUNT-SUB 4 T= ;
 
 \ A SubPlan condition reading only a kept table's columns (a CTE read twice,
-\ a walk's seed, a fence) fills no union's screen.
+\ a walk's seed, a fence, a grouped sub-SELECT) fills no union's screen.
 : TEST-SCREEN-KEPT ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
@@ -2536,7 +2536,13 @@ private
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: fence:str :}
    fence SCREEN-TEXT STR:COUNT-SUB 1 T=
-   fence s" AS t6) AS t6" STR:COUNT-SUB 0 T= ;
+   fence s" AS t6) AS t6" STR:COUNT-SUB 0 T=
+   s" a SubPlan reading only a grouped sub-SELECT leaves the UNION t10 bare" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { { SELECT ?y (COUNT(*) AS ?n) WHERE { { ?y <urn:a> ?z } UNION { ?y <urn:b> ?z } } GROUP BY ?y } { ?o0 <urn:c> ?w } UNION { ?o0 <urn:d> ?w } FILTER (EXISTS { ?y <urn:e> ?q } || ?y = <urn:n:1>) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: grouped:str :}
+   grouped SCREEN-TEXT STR:COUNT-SUB 1 T=
+   grouped s" AS t10) AS t10" STR:COUNT-SUB 0 T= ;
 
 \ In an EXISTS or MINUS body, a union read by index, or pulled up into a WHERE
 \ holding a SubPlan, is screened, but in a walk's steps, a node table or a

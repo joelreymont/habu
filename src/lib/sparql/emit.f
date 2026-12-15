@@ -502,9 +502,9 @@ private
    {: plan t:^ cols:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: b:^ :} plan PLAN-EMPTY @ b BINDING-SQL !
-      0 >U16 b BINDING-SCREEN !
       false b BINDING-LITERAL! false b BINDING-WITNESSED!
    loop
+   cols KEPT-WHOLE
    plan t THROUGH-CTE ;
 
 \ { SELECT ... }: its projection, a derived table, joins the group. It reads
@@ -524,8 +524,11 @@ private
    plan EDGE-SELECT query NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    plan PLAN-FROM-SCREEN @ {: first:n :}  screens plan PLAN-FROM-SCREEN !
    plan query plan query SOLUTIONS outer NULLABLE:NONE plan query NAMES false
-      SELECTED drop {: t:^ cols:^ tables:n entire:bool :}
+      SELECTED {: t:^ cols:^ tables:n entire:bool keys:^ :}
    first plan PLAN-FROM-SCREEN !
+   \ Grouped, distinct or sorted, PostgreSQL never pulls the table up.
+   plan query GROUPS? keys VEC:COUNT 0<> or
+   plan TREE query NODE-FLAGS@ F-DISTINCT and 0<> or if cols KEPT-WHOLE then
    plan TREE query SLICED? if plan t cols SLICE-TABLE else t then {: table:^ :}
    \ A grouped query is never pulled up, so nothing outside reaches its
    \ unions' arms.

@@ -545,9 +545,7 @@ private
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
    plan t from +AS {: alias:str :}
    plan alias cols next REGION-ALLOCATOR NEW-TRANSIENT RELABEL-IN
-   kept if
-      cols VEC:COUNT 0 ?do 1 >U16 cols i VEC:AT BINDING-SCREEN ! loop
-   then
+   kept if cols KEPT-WHOLE then
    \ The table's text and the relabel read r's column rels out of held.
    held NULL-PTR <> if held END-REGION then
    al plan PLAN-AL !
@@ -1194,8 +1192,7 @@ STRUCTURE term-list DERIVE addr
    plan r RELATION-BINDINGS @ var SHAPE-OF w WALK-KIND !
    w WALK-R @ {: c:^ :} c CTE-NAME @ {: n:str :}
    \ Read once more here, nameR is kept whole: r's columns read no union.
-   r RELATION-BINDINGS @ {: bs:^ :}
-   bs VEC:COUNT 0 ?do 1 >U16 bs i VEC:AT BINDING-SCREEN ! loop
+   r RELATION-BINDINGS @ KEPT-WHOLE
    w WALK-NODED @ if
       plan out n r RELATION-BINDINGS @ var +VAR-COLUMN
       out s"  AS k FROM " +TEXT out c +CTE-NAME exit

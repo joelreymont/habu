@@ -1947,6 +1947,11 @@ ENUM meet-case
    FATE-OPEN s SCREEN-FATE !  false s SCREEN-MEETS !  false s SCREEN-READ !
    false s SCREEN-TRACED !  false s SCREEN-PROBED !  ss VEC:COUNT 1- ;
 
+\ PostgreSQL keeps the table of bs whole: they read no union.
+: KEPT-WHOLE ( ^VEC:vector<binding> -- )
+   {: bs:^ :}
+   bs VEC:COUNT 0 ?do 1 >U16 bs i VEC:AT BINDING-SCREEN ! loop ;
+
 \ b reads a column of union record k; past the field's range, unknown.
 : RECORD-COLUMN ( ^plan ^binding n -- )
    {: plan b:^ k:n :}

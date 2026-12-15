@@ -1717,10 +1717,10 @@ STRUCTURE chain DERIVE addr
       cols i VEC:AT {: c:^ :}
       plan b alias c SET-COLUMN
       rec -1 > if plan b rec RECORD-COLUMN then
-      \ FENCED's OFFSET 0 keeps the table whole: b reads no union.
-      fenced if 1 >U16 b BINDING-SCREEN ! then
-      fenced select nests and wrapped and or b BINDING-FENCED? or
-      b BINDING-FENCED!
+      \ OFFSET 0 keeps the table whole: b reads no union.
+      fenced select nests and wrapped and or {: kept:bool :}
+      kept if 1 >U16 b BINDING-SCREEN ! then
+      kept b BINDING-FENCED? or b BINDING-FENCED!
       c BINDING-VAR @ {: var:n :}
       plan f scope var FIND-BY {: k:n :}
       i gated VEC:COUNT < if gated i VEC:AT @ else false then
