@@ -360,7 +360,7 @@ ENUM phase DERIVE eq
    document edmx reference data-services schema type-body key property-body
    container set-body association-body set-pairs annotations enum-body
    restriction-body record paths-value paths path-text bool-value bool-text
-   operation-body parameter-body skip
+   operation-body parameter-body annotation-body skip
 ;ENUM
 
 \ An element's namespace: EDMX of V2 or V4, CSDL of V2 (1.0, 1.1, 2.0) or
@@ -368,7 +368,9 @@ ENUM phase DERIVE eq
 ENUM space DERIVE eq edmx2 edmx4 edm2 edm4 other ;ENUM
 
 \ One METADATA call's state: names holds the map, keys, arrays, scratch and
-\ the cursor; `home` is the phase a restriction's end returns to.
+\ the cursor; `home` is the phase a restriction's or valueless Annotation's
+\ end returns to; `held` is that Annotation until its end, kept onto
+\ `held-list` there unless an element inside it dropped it.
 STRUCTURE doc DERIVE addr
    FIELD model ^metadata
    FIELD arena ^ARENA:arena
@@ -392,6 +394,8 @@ STRUCTURE doc DERIVE addr
    FIELD block ^block
    FIELD restriction ^restriction
    FIELD home phase
+   FIELD held nullable<annotation>
+   FIELD held-list ^nullable<annotation>
    FIELD member member
    FIELD enum-type ^enum-type
    FIELD operation ^operation
@@ -780,6 +784,7 @@ CAST: >RECORD ( n -- ^t )
       annotations OF PHASE-SCHEMA ENDOF
       enum-body OF PHASE-SCHEMA ENDOF
       restriction-body OF d DOC-HOME @ ENDOF
+      annotation-body OF d DOC-HOME @ ENDOF
       record OF PHASE-RESTRICTION-BODY ENDOF
       paths-value OF PHASE-RECORD ENDOF
       paths OF PHASE-PATHS-VALUE ENDOF
@@ -1014,15 +1019,24 @@ CAST: >RECORD ( n -- ^t )
    name STR:LEN 0 ?do name STR:DATA i + c@ [char] : = if true unloop exit then loop
    false ;
 
-: ADD-ANNOTATION ( ^doc ^nullable<annotation> str str str -- )
-   {: d:^ list:^ ns:str nm:str tx:str :}
+: NEW-ANNOTATION ( ^doc str str str -- ^annotation )
+   {: d:^ ns:str nm:str tx:str :}
    d DOC-ARENA @ ANNOTATIONS-NEW {: a:^ :}
    ns a ANNOTATION-NAMESPACE !
    nm a ANNOTATION-NAME !
    tx a ANNOTATION-TEXT !
    d DOC-OFFSET @ a ANNOTATION-OFFSET !
+   a ;
+
+\ A onto LIST.
+: ANNOTATION+ ( ^annotation ^nullable<annotation> -- )
+   {: a:^ list:^ :}
    list @ a ANNOTATION-NEXT !
    a NULLABLE:SOME list ! ;
+
+: ADD-ANNOTATION ( ^doc ^nullable<annotation> str str str -- )
+   {: d:^ list:^ ns:str nm:str tx:str :}
+   d ns nm tx NEW-ANNOTATION list ANNOTATION+ ;
 
 \ The annotation of the term NS, NAME from A on.
 : ANNOTATION-OF ( nullable<annotation> str str -- nullable<annotation> )
@@ -1111,8 +1125,8 @@ CAST: >RECORD ( n -- ^t )
    then
    q tail ;
 
-\ A V4 Annotation onto LIST; one with a Qualifier or no value attribute is
-\ not kept.
+\ A V4 Annotation onto LIST; one with a Qualifier is not kept, and one with
+\ no value attribute is held until its end.
 : ANNOTATION-START ( XML:reader ^doc ^nullable<annotation> -- XML:reader )
    {: d:^ list:^ :}
    s" Qualifier" FIND-ATTR if d SKIP-START exit then
@@ -1120,8 +1134,27 @@ CAST: >RECORD ( n -- ^t )
    FIND-VALUE if
       d ATTR-TEXT$ {: v:str :}
       d list q tail d v KEEP ADD-ANNOTATION
+      d SKIP-START exit
    then
+   d q tail s" " NEW-ANNOTATION NULLABLE:SOME d DOC-HELD !
+   list d DOC-HELD-LIST !
+   d DOC-PHASE @ d DOC-HOME !
+   d PHASE-ANNOTATION-BODY ENTER ;
+
+\ An element inside a held Annotation is its value, a Record or Collection
+\ among them, which no text holds: the Annotation is not kept.
+: IN-ANNOTATION ( XML:reader ^doc -- XML:reader )
+   {: d:^ :}
+   NULLABLE:NONE d DOC-HELD !
    d SKIP-START ;
+
+\ A held Annotation that holds no element is kept with empty text.
+: HELD-END ( ^doc -- )
+   {: d:^ :}
+   d DOC-HELD @ MATCH nullable
+      none OF ENDOF
+      some OF d DOC-HELD-LIST @ ANNOTATION+ ENDOF
+   ;MATCH ;
 
 \ Whether the Annotation is of a term named OptionalParameter, with no
 \ Qualifier and no value attribute: Core's term is of a structured type.
@@ -2134,6 +2167,7 @@ CAST: >RECORD ( n -- ^t )
       bool-text OF d s" Bool" NOT-TEXT ENDOF
       operation-body OF d IN-OPERATION ENDOF
       parameter-body OF d IN-PARAMETER ENDOF
+      annotation-body OF d IN-ANNOTATION ENDOF
       skip OF d DEEPER ENDOF
    ;MATCH ;
 
@@ -2187,6 +2221,7 @@ CAST: >RECORD ( n -- ^t )
    d p BODY-END
    p PHASE-PATH-TEXT PHASE-EQ if d PATH-END then
    p PHASE-BOOL-TEXT PHASE-EQ if d BOOL-END then
+   p PHASE-ANNOTATION-BODY PHASE-EQ if d HELD-END then
    d d p PARENT ENTER ;
 
 \ One event; false at the end of the document.

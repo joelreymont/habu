@@ -11,13 +11,14 @@
 \ property and read back; a record copied as sets whose types share a member
 \ name with types they do not derive from; a navigation of another type
 \ leading to no set; properties and navigations looked up by name; a constant
-\ annotation named like a restriction kept; a type and its set each declared
-\ twice read as one; the records of expanded navigations given in order, or
-\ rejected with COPY-ENTITY's texts; records' key objects, read back by
-\ KEY, or rejected; V2 date-time texts written and read back, zoned ones
-\ read as UTC, and ones out of range or malformed read as none; each set's
-\ read rules, V2 and V4, a set's restrictions of one term read as one, and a
-\ member given twice rejected; the property
+\ annotation named like a restriction kept; a valueless term in an
+\ Annotations block kept with empty text, and one holding a Record not; a
+\ type and its set each declared twice read as one; the records of expanded
+\ navigations given in order, or rejected with COPY-ENTITY's texts; records'
+\ key objects, read back by KEY, or rejected; V2 date-time texts written and
+\ read back, zoned ones read as UTC, and ones out of range or malformed read
+\ as none; each set's read rules, V2 and V4, a set's restrictions of one term
+\ read as one, and a member given twice rejected; the property
 \ paths $filter values name, or their rejections; the sets and
 \ navigations leading to a set; and records written by WIRE-ENTITY: the V2
 \ record written plain and a V4 one of wire-v4.xml's Items, a property of
@@ -531,6 +532,20 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
 
 : SET-TYPE ( ^ODATA:metadata str -- ^ODATA:entity-type )
    SET-NAMED ODATA:ENTITY-TYPE ;
+
+\ A valueless term in an Annotations block is kept with empty text, beside
+\ a valued one; one whose value is a Record is not kept.
+: TEST-VALUELESS-TERM ( -- )
+   ARENA:NEW {: a:^ :}
+   a s" test/fixtures/odata/valueless-term.xml" MODEL s" As" SET-TYPE
+   s" ID" ODATA:PROPERTY MATCH nullable
+      none OF s" odata-test: no property ID" 1 die ENDOF
+      some OF ENDOF
+   ;MATCH {: p:^ :}
+   p CORE$ s" Computed" ODATA:PROPERTY-ANNOTATION$ TTRUE s" " T$=
+   p COMMON$ s" Label" ODATA:PROPERTY-ANNOTATION$ TTRUE s" Id" T$=
+   p COMMON$ s" ValueList" ODATA:PROPERTY-ANNOTATION$ TFALSE drop
+   a ARENA:RELEASE ;
 
 : BODY ( str -- str ) SRC READ ;
 
@@ -2198,6 +2213,7 @@ variable PARTS
    TEST-REJECTIONS
    TEST-REPEATED-TYPE
    TEST-CONSTANT-RESTRICTION
+   TEST-VALUELESS-TERM
    TEST-READ-RULES
    TEST-METADATA-SITE-TEXTS
    TEST-RESOLVE-SITE-TEXTS
