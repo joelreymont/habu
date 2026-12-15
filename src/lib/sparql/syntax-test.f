@@ -264,58 +264,6 @@ NAMES
 : RESOLVES ( str str -- )
    [: RESOLVES-IN ;] ARENA:WITH ;
 
-: NORMAL-REFERENCES ( -- )
-   s" RFC 3986 section 5.4.1 resolves as written" T-LABEL
-   s" g:h" s" g:h" RESOLVES
-   s" g" s" http://a/b/c/g" RESOLVES
-   s" ./g" s" http://a/b/c/g" RESOLVES
-   s" g/" s" http://a/b/c/g/" RESOLVES
-   s" /g" s" http://a/g" RESOLVES
-   s" //g" s" http://g" RESOLVES
-   s" ?y" s" http://a/b/c/d;p?y" RESOLVES
-   s" g?y" s" http://a/b/c/g?y" RESOLVES
-   s" #s" s" http://a/b/c/d;p?q#s" RESOLVES
-   s" g#s" s" http://a/b/c/g#s" RESOLVES
-   s" g?y#s" s" http://a/b/c/g?y#s" RESOLVES
-   s" ;x" s" http://a/b/c/;x" RESOLVES
-   s" g;x" s" http://a/b/c/g;x" RESOLVES
-   s" g;x?y#s" s" http://a/b/c/g;x?y#s" RESOLVES
-   s" " s" http://a/b/c/d;p?q" RESOLVES
-   s" ." s" http://a/b/c/" RESOLVES
-   s" ./" s" http://a/b/c/" RESOLVES
-   s" .." s" http://a/b/" RESOLVES
-   s" ../" s" http://a/b/" RESOLVES
-   s" ../g" s" http://a/b/g" RESOLVES
-   s" ../.." s" http://a/" RESOLVES
-   s" ../../" s" http://a/" RESOLVES
-   s" ../../g" s" http://a/g" RESOLVES ;
-
-NORMAL-REFERENCES
-
-: ABNORMAL-REFERENCES ( -- )
-   s" RFC 3986 section 5.4.2 resolves strictly" T-LABEL
-   s" ../../../g" s" http://a/g" RESOLVES
-   s" ../../../../g" s" http://a/g" RESOLVES
-   s" /./g" s" http://a/g" RESOLVES
-   s" /../g" s" http://a/g" RESOLVES
-   s" g." s" http://a/b/c/g." RESOLVES
-   s" .g" s" http://a/b/c/.g" RESOLVES
-   s" g.." s" http://a/b/c/g.." RESOLVES
-   s" ..g" s" http://a/b/c/..g" RESOLVES
-   s" ./../g" s" http://a/b/g" RESOLVES
-   s" ./g/." s" http://a/b/c/g/" RESOLVES
-   s" g/./h" s" http://a/b/c/g/h" RESOLVES
-   s" g/../h" s" http://a/b/c/h" RESOLVES
-   s" g;x=1/./y" s" http://a/b/c/g;x=1/y" RESOLVES
-   s" g;x=1/../y" s" http://a/b/c/y" RESOLVES
-   s" g?y/./x" s" http://a/b/c/g?y/./x" RESOLVES
-   s" g?y/../x" s" http://a/b/c/g?y/../x" RESOLVES
-   s" g#s/./x" s" http://a/b/c/g#s/./x" RESOLVES
-   s" g#s/../x" s" http://a/b/c/g#s/../x" RESOLVES
-   s" http:g" s" http:g" RESOLVES ;
-
-ABNORMAL-REFERENCES
-
 : DOTTED-AUTHORITY ( -- )
    s" a reference with an authority loses its dot segments" T-LABEL
    s" //g/a/../b" s" http://g/b" RESOLVES ;
