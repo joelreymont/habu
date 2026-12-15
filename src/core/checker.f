@@ -4838,6 +4838,7 @@ TABLE-BASE KEY-CELLS-P   variable KEY-CELLS-CAP   variable KEY-CELLS-N
 \ Term t's key, 0 for an open type; the probe keeps each nonzero key it finds in its term's cells.
 : TYPE-KEY ( n -- n ) KEYS-STAND TYPE-KEY* ;
 
+\ A bind inside an open runs a NO-SCOPE? walk of its own: TWINS-MAKE keeps both across it.
 SCRATCH{
 variable QUOT-HIT        \ true when the last NO-SCOPE? walk failed at a quotation's block part
 variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable to
@@ -4985,6 +4986,7 @@ variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable t
 \ (BLOCK-PAIR).
 : KEEP-QUOT ( n -- ) dup NS-KEPT INFLOW-RAISE drop  CEIL-SEED ;
 
+\ No open runs KEEP-QUOTS, LEAVE-QUOTS or KEEP-INNER, so one inside KEEP-QUOTS* leaves these.
 SCRATCH{
 variable QUOT-STATE   \ the NSCOPE state KEEP-QUOTS* gives each block
 variable VARS-KEPT    \ whether KEEP-QUOTS* also marks each plain type variable NS-HELD
@@ -8991,6 +8993,7 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
    USP @ {: sp:n :}
    HOLD-BASE @ {: hb:n :}   HOLD-I-BASE @ {: hib:n :}
    CELLS-LATER @ {: cl:n :}   MOVED-LATER @ {: ml:n :}
+   SCOPE-STATE @ {: ss:n :}   QUOT-HIT @ {: qh:n :}
    i 1 - TWINS-AT {: e:^ :}   e @ {: g:n :}   e cell+ @ {: w:n :}
    e 4 cells + TWINS-CTX@
    HOLD-N @ HOLD-BASE !  HOLD-I-N @ HOLD-I-BASE !  1 USP +!
@@ -9001,6 +9004,7 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
    COPY-WALK-RESTORE
    UOK @ uok and UOK !  sp USP !  md FLOW-MD !  role FLOW-ROLE !
    hb HOLD-BASE !  hib HOLD-I-BASE !  cl CELLS-LATER !  ml MOVED-LATER !
+   ss SCOPE-STATE !  qh QUOT-HIT !
    s 1 - TWINS-AT 4 cells + TWINS-CTX@ ;
 
 \ Opening q makes each pair still waiting on it. Its list comes off first, so a pair, which
