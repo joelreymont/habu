@@ -171,11 +171,12 @@ STRUCTURE operation-import DERIVE addr
 \ An operation is a V2 FunctionImport or a V4 Action or Function; its
 \ `holder` is a complex type no Schema declares and no walk ranks, named
 \ after it, which owns its parameters' properties, so a parameter's value
-\ is typed as a property of its type is. A V4 bound operation's first
-\ Parameter is its binding parameter: its Type is `binding-type`, and
-\ `binding` the entity type it names, alone or in `Collection(...)`, `many`
-\ set for a collection, none for a complex type or a type the document does
-\ not declare; `parameters` holds the others, in order.
+\ is typed as a property of its type is, with `parameter` set. A V4 bound
+\ operation's first Parameter is its binding parameter: its Type is
+\ `binding-type`, and `binding` the entity type it names, alone or in
+\ `Collection(...)`, `many` set for a collection, none for a complex type
+\ or a type the document does not declare; `parameters` holds the others,
+\ in order.
 public
 MUTUAL metadata entity-set entity-type property navigation key-ref operation parameter
 STRUCTURE metadata OPAQUE DERIVE addr
@@ -238,6 +239,7 @@ STRUCTURE property OPAQUE DERIVE addr
    FIELD kind option<key-kind>
    FIELD enum-type nullable<enum-type>
    FIELD owner ^entity-type
+   FIELD parameter bool
    FIELD annotations nullable<annotation>
    FIELD offset n
    FIELD next nullable<property>
@@ -1810,6 +1812,7 @@ CAST: >RECORD ( n -- ^t )
    d s" Nullable" d DOC-V2? 0= BOOL-ATTR p PROPERTY-NULLABLE !
    d MAX-LENGTH p PROPERTY-MAX-LENGTH !
    o OPERATION-HOLDER @ p PROPERTY-OWNER !
+   true p PROPERTY-PARAMETER !
    d DOC-OFFSET @ p PROPERTY-OFFSET !
    d DOC-ARENA @ PARAMETERS-NEW {: r:^ :}
    p r PARAMETER-PROPERTY !

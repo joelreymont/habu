@@ -2058,14 +2058,14 @@ variable PARTS
    CALL-REJECTS
    OUT @ 0 VEC:RESIZE s" /Schedule?" OUT @ VEC:APPEND
    [: s\" {\"Note\":\"a\",\"Amount\":\"x\"}" JSON:PARSE o OUT @ ODATA:CALL-ARGS ;]
-   s\" expected a `Edm.Decimal` value for member `Amount`, found `\"x\"`; give `Amount` a number with an optional sign and fraction, such as `-1.50`"
+   s\" expected a `Edm.Decimal` value for parameter `Amount` of `Schedule`, found `\"x\"`; give `Amount` a number with an optional sign and fraction, such as `-1.50`"
    CALL-REJECTS
    OUT @ VEC:BYTES s" /Schedule?" T$=
    [: s\" {\"Note\":\"1000000\",\"Amount\":1}" o ARGS$ drop ;]
-   s\" expected a `Edm.String` value for member `Note`, found `\"1000000\"`; give `Note` a string of at most 6 characters"
+   s\" expected a `Edm.String` value for parameter `Note` of `Schedule`, found `\"1000000\"`; give `Note` a string of at most 6 characters"
    CALL-REJECTS
    [: s\" {\"Amount\":null}" o ARGS$ drop ;]
-   s" expected a `Edm.Decimal` value for member `Amount`, found `null`; give `Amount` a number with an optional sign and fraction, such as `-1.50`"
+   s" expected a `Edm.Decimal` value for parameter `Amount` of `Schedule`, found `null`; give `Amount` a number with an optional sign and fraction, such as `-1.50`"
    CALL-REJECTS
    [: s" [1]" o ARGS$ drop ;]
    s" expected an object of parameters of `Schedule`, found `[1]`; give CALL-ARGS an object of parameters of `Schedule`"
@@ -2100,19 +2100,26 @@ variable PARTS
    s" expected a type CALL-ARGS writes for parameter `Where`, found `wire.Address`; leave `Where` out: CALL-ARGS does not write that type"
    CALL-REJECTS
    [: s\" {\"Sku\":\"1000000\"}" price ARGS$ drop ;]
-   s\" expected a `Edm.String` value for member `Sku`, found `\"1000000\"`; give `Sku` a string of at most 6 characters"
+   s\" expected a `Edm.String` value for parameter `Sku` of `Price`, found `\"1000000\"`; give `Sku` a string of at most 6 characters"
    CALL-REJECTS
    m s" Label" NULLABLE:NONE OPERATION-NAMED {: label:^ :}
    s\" {\"Text\":\"100000\",\"Code\":\"100000\"}" label BODY$
    s\" {\"Text\":\"100000\",\"Code\":\"100000\"}" T$=
    [: s\" {\"Text\":\"1000000\"}" label BODY$ drop ;]
-   s\" expected a `Edm.String` value for member `Text`, found `\"1000000\"`; give `Text` a string of at most 6 characters"
+   s\" expected a `Edm.String` value for parameter `Text` of `Label`, found `\"1000000\"`; give `Text` a string of at most 6 characters"
    CALL-REJECTS
    [: s\" {\"Code\":\"1000000\"}" label BODY$ drop ;]
-   s\" expected a `wire.Code` value for member `Code`, found `\"1000000\"`; give `Code` a string of at most 6 characters"
+   s\" expected a `wire.Code` value for parameter `Code` of `Label`, found `\"1000000\"`; give `Code` a string of at most 6 characters"
+   CALL-REJECTS
+   m s" Pack" NULLABLE:NONE OPERATION-NAMED {: pack:^ :}
+   [: s\" {\"Boxes\":[1]}" pack BODY$ drop ;]
+   s" expected a record of `Address` in parameter `Boxes` of `Pack`, found `1`; give each element of `Boxes` an object of members of `Address`"
+   CALL-REJECTS
+   [: s\" {\"Seal\":1}" pack BODY$ drop ;]
+   s" expected a type the document declares for parameter `Seal` of `Pack`, found `other.Thing`; give METADATA a document that declares `other.Thing`"
    CALL-REJECTS
    [: s\" {\"When\":\"x\"}" ship BODY$ drop ;]
-   s\" expected a `Edm.DateTimeOffset` value for member `When`, found `\"x\"`; give `When` an ISO 8601 timestamp `yyyy-mm-ddThh:mm[:ss[.f]]` ending in `Z` or an offset `+hh:mm` or `-hh:mm`, such as `2026-12-01T00:00:00+01:00`"
+   s\" expected a `Edm.DateTimeOffset` value for parameter `When` of `Ship`, found `\"x\"`; give `When` an ISO 8601 timestamp `yyyy-mm-ddThh:mm[:ss[.f]]` ending in `Z` or an offset `+hh:mm` or `-hh:mm`, such as `2026-12-01T00:00:00+01:00`"
    CALL-REJECTS
    [: s\" {\"Qty\":1}" ship BODY$ drop ;]
    s" expected a parameter of `Ship`, found member `Qty`; remove `Qty`, or name a parameter `Ship` declares"

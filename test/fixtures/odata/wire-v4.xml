@@ -85,6 +85,10 @@
         <Parameter Name="Text" Type="Edm.String" MaxLength="6"/>
         <Parameter Name="Code" Type="wire.Code"/>
       </Action>
+      <Action Name="Pack">
+        <Parameter Name="Boxes" Type="Collection(wire.Address)"/>
+        <Parameter Name="Seal" Type="other.Thing"/>
+      </Action>
       <Function Name="Price">
         <Parameter Name="Sku" Type="Edm.String" Nullable="false" MaxLength="6"/>
         <Parameter Name="Day" Type="Edm.Date" Nullable="false">

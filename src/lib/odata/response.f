@@ -1168,11 +1168,21 @@ private
       some OF p swap p PROPERTY-OWNER @ TYPE-V2? KIND-FORM ENDOF
    ;MATCH ;
 
-\ `expected a `TYPE` value WHERE `NAME`, found `V`; give `.
-: VALUE-START ( JSON:value str str str -- )
-   {: v type:str where:str name:str :}
+: MEMBER-NAMED ( str -- ) s" member " SAY SAY-QUOTED ;
+
+\ `member `NAME`` for P, or `parameter `NAME` of `OPERATION`` for an
+\ operation's, whose holder is named after it.
+: SUBJECT ( ^property -- )
+   {: p:^ :}
+   p PROPERTY-PARAMETER @ 0= if p PROPERTY-NAME @ MEMBER-NAMED exit then
+   s" parameter " SAY p PROPERTY-NAME @ SAY-QUOTED
+   s"  of " SAY p PROPERTY-OWNER @ ENTITY-TYPE-NAME @ SAY-QUOTED ;
+
+\ `expected a `TYPE` value WHERE SUBJECT, found `V`; give `.
+: VALUE-START ( JSON:value str str ^property -- )
+   {: v type:str where:str p:^ :}
    s" expected a " SAY type SAY-QUOTED
-   where SAY name SAY-QUOTED
+   where SAY p SUBJECT
    v FOUND-VALUE
    REASON:FIX s" give " SAY ;
 
@@ -1182,17 +1192,17 @@ private
    {: v p:^ each:bool :}
    p PROPERTY-NAME @ {: name:str :}
    [: each if
-         v p PROPERTY-TYPE @ COLLECTION drop s"  value in member " name
-         VALUE-START s" each element of " SAY
+         v p PROPERTY-TYPE @ COLLECTION drop s"  value in " p VALUE-START
+         s" each element of " SAY
       else
-         v p PROPERTY-TYPE @ s"  value for member " name VALUE-START
+         v p PROPERTY-TYPE @ s"  value for " p VALUE-START
       then
       name SAY-QUOTED s"  " SAY p FORM ;] BODY-REJECT ;
 
 : COMPLEX-WRONG ( JSON:value ^property -- )
    {: v p:^ :}
    p PROPERTY-NAME @ {: name:str :}
-   [: v p PROPERTY-TYPE @ s"  value for member " name VALUE-START
+   [: v p PROPERTY-TYPE @ s"  value for " p VALUE-START
       name SAY-QUOTED s"  " SAY p COMPLEX-TYPE OBJECT-FIX ;] BODY-REJECT ;
 
 \ A collection's array: of objects of a complex type, or of values of a
@@ -1200,7 +1210,7 @@ private
 : MANY-WRONG ( JSON:value ^property -- )
    {: v p:^ :}
    p PROPERTY-NAME @ {: name:str :}
-   [: v p PROPERTY-TYPE @ s"  value for member " name VALUE-START
+   [: v p PROPERTY-TYPE @ s"  value for " p VALUE-START
       name SAY-QUOTED s"  " SAY
       p COMPLEX? if p COMPLEX-TYPE OBJECTS-FIX
       else s" an array of values, each " SAY p FORM then ;] BODY-REJECT ;
@@ -1217,11 +1227,13 @@ private
       REASON:FIX s" give " SAY name SAY-QUOTED s"  " SAY
       n TO-MANY? if t OBJECTS-FIX else t OBJECT-FIX then ;] BODY-REJECT ;
 
-\ An element of the array of records member NAME holds.
-: RECORD-WRONG ( JSON:value str ^entity-type -- )
-   {: v name:str t:^ :}
+\ An element of the array of records of T member NAME holds: a navigation's,
+\ or, T complex, which no navigation targets, the collection property P's.
+: RECORD-WRONG ( JSON:value str ^entity-type ^property -- )
+   {: v name:str t:^ p:^ :}
    [: s" expected a record of " SAY t ENTITY-TYPE-NAME @ SAY-QUOTED
-      s"  in member " SAY name SAY-QUOTED
+      s"  in " SAY
+      t ENTITY-TYPE-COMPLEX @ if p SUBJECT else name MEMBER-NAMED then
       v FOUND-VALUE
       REASON:FIX s" give each element of " SAY name SAY-QUOTED s"  " SAY
       t OBJECT-FIX ;] BODY-REJECT ;
@@ -1251,8 +1263,7 @@ private
 
 : UNDECLARED ( ^property -- )
    {: p:^ :}
-   [: s" expected a type the document declares for member " SAY
-      p PROPERTY-NAME @ SAY-QUOTED
+   [: s" expected a type the document declares for " SAY p SUBJECT
       REASON:FOUND p PROPERTY-TYPE @ SAY-QUOTED
       REASON:FIX s" give METADATA a document that declares " SAY
       p PROPERTY-TYPE @ SAY-QUOTED ;] BODY-REJECT ;
@@ -1486,7 +1497,7 @@ CAST: >WIRE ( ^u8 -- ^wire )
       many OF v p MANY-WRONG ENDOF
       nav OF v f WIRE-FRAME-NAVIGATION @ NAV-WRONG ENDOF
       record OF
-         v f WIRE-FRAME-NAME @ f WIRE-FRAME-TYPE @ RECORD-WRONG
+         v f WIRE-FRAME-NAME @ f WIRE-FRAME-TYPE @ p RECORD-WRONG
       ENDOF
       skipped OF ENDOF
    ;MATCH ;
