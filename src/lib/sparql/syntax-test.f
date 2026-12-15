@@ -1606,6 +1606,19 @@ DOTTED-AUTHORITY
    s" PREFIX x: <http://a b/> SELECT * WHERE { ?s ?p ?o }"
    s\" 1:20: expected a character an IRI holds or the > that ends it, found ` `; write it as %20\n1 | PREFIX x: <http://a b/> SELECT * WHERE { ?s ?p ?o }\n                       ^"
       REJECTS
+   \ An IRI with a % that starts no %XX, one with no scheme and a colon
+   \ before its first /, ? or #, and a local name's \% without two hex digits.
+   s" BASE <http://a/b/c/d;p?q> ASK { ?s ?p <bad%GG> }"
+   s\" 1:39: expected an IRI reference, found `<bad%GG>`; write % as %25 or follow it with two hex digits\n1 | BASE <http://a/b/c/d;p?q> ASK { ?s ?p <bad%GG> }\n                                          ^"
+   s" BASE <http://a/b/c/d;p?q> ASK { ?s ?p <bad%25GG> }"
+      REJECTS-APPLIED
+   s" BASE <http://a/b/c/d;p?q> ASK { ?s ?p <1a:b> }"
+   s\" 1:39: expected an IRI reference, found `<1a:b>`; start it with ./ or write its scheme\n1 | BASE <http://a/b/c/d;p?q> ASK { ?s ?p <1a:b> }\n                                          ^"
+   s" BASE <http://a/b/c/d;p?q> ASK { ?s ?p <./1a:b> }"
+      REJECTS-APPLIED
+   s" PREFIX ex: <http://ex/> ASK { ?s ?p ex:a\%zz }"
+   s\" 1:42: expected a hex digit after %, found `%`; write % as %25 or follow it with two hex digits\n1 | PREFIX ex: <http://ex/> ASK { ?s ?p ex:a\\%zz }\n                                             ^"
+      REJECTS
    \ Found cut at REASON:QUOTE-MOST bytes.
    s" SELECT * WHERE { ?s ?p ?o } <http://example.org/a-very-long-iri-name/x>"
    s\" 1:29: expected the end of the query, found `<http://example.org/a-very-long-...`; remove it\n1 | SELECT * WHERE { ?s ?p ?o } <http://example.org/a-very-long-iri-name/x>\n                                ^"
@@ -1759,7 +1772,7 @@ DOTTED-AUTHORITY
       REJECTS
    \ A percent escape without two hex digits.
    s\" PREFIX ex: <urn:x> ASK { ?s ?p ex:a%2x }"
-   s\" 1:36: expected a hex digit after %, found `%`; write % as \\% or follow it with two hex digits\n1 | PREFIX ex: <urn:x> ASK { ?s ?p ex:a%2x }\n                                       ^"
+   s\" 1:36: expected a hex digit after %, found `%`; write % as %25 or follow it with two hex digits\n1 | PREFIX ex: <urn:x> ASK { ?s ?p ex:a%2x }\n                                       ^"
       REJECTS
    \ A string escape SPARQL lacks.
    s\" ASK { ?s ?p \"a\\q\" }"

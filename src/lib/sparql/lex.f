@@ -423,7 +423,7 @@ FILL-CLASS
       state PEEK HEX? 0= if
          percent 1+ state SYNTAX-POSITION !
          state percent s" a hex digit after %"
-            s\" write % as \\% or follow it with two hex digits" REJECT-SPAN
+            s" write % as %25 or follow it with two hex digits" REJECT-SPAN
       then state STEP
    loop ;
 
@@ -584,11 +584,13 @@ FILL-CLASS
    {: state byte:n :}
    state STEP
    byte 92 = if
-      state PEEK LOCAL-ESCAPE? 0= if
+      state PEEK {: escaped:n :}
+      escaped LOCAL-ESCAPE? 0= if
          state s" a character a local name escapes: _~.-!$&'()*+,;=/?#@%"
             s" remove the backslash" REJECT-BYTE
       then state STEP
-   else state 2 REQUIRE-HEX then ;
+      escaped 37 <> if exit then
+   then state 2 REQUIRE-HEX ;
 
 : NAME-STEP? ( ^syntax -- bool )
    {: state :}

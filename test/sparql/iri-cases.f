@@ -69,7 +69,9 @@ package IRI-CASES
    s\" a\xc2\x85" s\" http://a/b/c/a\xc2\x85" run RESOLVES
    s" bad space" run NO-IRI  s" bad%GG" run NO-IRI
    s" bad%A" run NO-IRI  s" http://x/a%G1" run NO-IRI
-   s" 1a:b" run NO-IRI  s" :b" run NO-IRI ;
+   s" 1a:b" run NO-IRI  s" :b" run NO-IRI
+   s\" a\x01b" run NO-IRI  s" a|b" run NO-IRI
+   s" a%" run NO-IRI  s" a%4G" run NO-IRI ;
 
 public
 
