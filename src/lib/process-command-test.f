@@ -36,9 +36,17 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
 50 constant SHORT-TIMEOUT-MS
 9 constant EBADF                         \ a closed fd's errno, Darwin and Linux alike
 24 constant SIGXCPU                      \ Darwin and Linux alike
-\ Four `times` fields that each round down, to a 10 ms tick at most, and
-\ the shell's exit after it printed them.
+\ Four `times` fields that each print up to a 10 ms tick less than the
+\ kernel counted (dash prints times(2)'s ticks, which round down), and the
+\ shell's exit after it printed them.
 50 constant TIMES-SLACK-MS
+\ Four `times` fields that each print up to half a ms more than the kernel
+\ counted: bash rounds getrusage's microseconds to the nearest ms, half up
+\ (lib/sh/timeval.c timeval_to_secs). The reap's usage never falls below
+\ the shell's own: Linux's wait4 answers the self and children sums getrusage
+\ does (kernel/exit.c wait_task_zombie, kernel/sys.c getrusage), and
+\ cputime_adjust (kernel/sched/cputime.c) never lets either decrease.
+2 constant TIMES-ROUND-MS
 65536 constant TOUCHED-KIB               \ dd's 64 MiB buffer
 
 : RESULT-CODE ( result<n,n> -- n )   \ 0 on clean exit, else the completion code
@@ -225,8 +233,8 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    s" sh" out err o SIGXCPU T-ENDING-SIGNALED=
    CMD:CPU-NS@ NS>N TIME:NS-PER-MS / {: cpu:n :}
    out TIMES-MS {: counted:n :}
-   s" the reap answers no less CPU than the shell counted" T-LABEL
-   counted cpu <= TTRUE
+   s" the reap answers no less CPU than the shell counted, but its rounding" T-LABEL
+   counted cpu TIMES-ROUND-MS + <= TTRUE
    s" the reap answers the shell's count within its rounding" T-LABEL
    cpu counted - TIMES-SLACK-MS < TTRUE
    s" the reap answers a peak no smaller than dd's buffer" T-LABEL
