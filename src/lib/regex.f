@@ -55,12 +55,16 @@
 require src/lib/error.f
 require src/lib/fmt.f
 require src/lib/memory.f
+require src/lib/span.f
+require src/lib/vector.f
+require src/lib/allocator.f
 require src/lib/arena.f
 require src/lib/utf8-scalar.f
 require src/lib/reason.f
 require src/lib/sort.f
 require src/lib/unicode/table.f
 require src/lib/unicode/simple-fold-data.f
+require src/lib/unicode/case-data.f
 
 package REGEX
 private
@@ -68,7 +72,7 @@ private
 -9940 constant E-FIRST
 -9949 constant E-LAST
 
-ENUM opcode single class any start end split jump accept ;ENUM
+ENUM opcode single class any start end split jump save accept ;ENUM
 
 \ x: single's code point, class's pair count, split's and jump's target; y:
 \ split's other target. ranges: class's lo hi pairs, ascending, not touching,
@@ -86,12 +90,20 @@ public
 -9940 s" the pattern is not one the regular expression dialect takes"
 ERROR:CODE E-PATTERN
 
+ENUM mode text lines capture-text capture-lines ;ENUM
+-9951 s" regex search exceeded its deadline" ERROR:CODE E-TIME
+-9952 s" regex search starts inside a UTF-8 scalar" ERROR:CODE E-START
+
 STRUCTURE regex OPAQUE
    FIELD code ^inst
    FIELD size n
 ;STRUCTURE
 
 private
+
+1 constant LONGEST
+2 constant SHORTEST
+LONGEST SHORTEST or constant MIXED
 
 $10FFFF constant MOST-POINT
 $FFFD constant REPLACEMENT
@@ -128,6 +140,7 @@ STRUCTURE node DERIVE addr
 \ repeatable is whether a quantifier may follow it; fold is whether it
 \ matches ignoring case; outer is the group around it, none for the pattern.
 STRUCTURE frame DERIVE addr
+   FIELD capture n
    FIELD choice ^node
    FIELD seq ^node
    FIELD last nullable<node>
@@ -136,6 +149,15 @@ STRUCTURE frame DERIVE addr
    FIELD outer nullable<frame>
 ;STRUCTURE
 
+STRUCTURE preset DERIVE addr
+   FIELD name str
+   FIELD ranges ^n
+   FIELD count n
+   FIELD inverse bool
+   FIELD next nullable<preset>
+;STRUCTURE
+ARENA PRESETS preset
+
 \ The pattern, the offset read next, the innermost open group, and the
 \ pairs of the class being read.
 STRUCTURE parser DERIVE addr
@@ -143,9 +165,17 @@ STRUCTURE parser DERIVE addr
    FIELD len n
    FIELD pos n
    FIELD scratch ^ARENA:arena
+   FIELD tracked bool
+   FIELD groups n
+   FIELD preference n
    FIELD top ^frame
    FIELD ranges ^n
    FIELD count n
+   FIELD exact ^n
+   FIELD exact-count n
+   FIELD presets nullable<preset>
+   FIELD named bool
+   FIELD classes [ str bool ^ALLOC:allocator -- nullable<VEC:vector<n>> ]
 ;STRUCTURE
 
 ARENA NODES node
@@ -379,6 +409,7 @@ ENUM charset digit word space ;ENUM
 ENUM escaped
    VARIANT one FIELD point n ;VARIANT
    VARIANT many FIELD which charset FIELD inverse bool ;VARIANT
+   VARIANT named FIELD name str ;VARIANT
 ;ENUM
 
 : SET-LETTER? ( n -- bool ) $20 or {: c:n :}
@@ -496,7 +527,12 @@ ENUM escaped
 : OPEN-RANGES ( ^parser n -- ) {: p:^ k:n :}
    p PARSER-SCRATCH @ k PAIRS-PER-BYTE * 2 + 2 * cells ARENA:ALLOC
    drop CELL-VIEW p PARSER-RANGES !
-   0 p PARSER-COUNT ! ;
+   0 p PARSER-COUNT ! NULLABLE:NONE p PARSER-PRESETS !
+   0 p PARSER-EXACT-COUNT !
+   p PARSER-NAMED @ p FOLDING? and if
+      \ Each literal adds at most two mapped points per source byte.
+      p PARSER-SCRATCH @ k 4 * cells ARENA:ALLOC drop CELL-VIEW p PARSER-EXACT !
+   then ;
 
 : ADD-RANGE ( ^parser n n -- ) {: p:^ lo:n hi:n :}
    lo hi p PARSER-RANGES @ p PARSER-COUNT @ PAIR!
@@ -562,7 +598,39 @@ ENUM escaped
    {: from:n :}
    from MOST-POINT <= if p from MOST-POINT ADD-RANGE then ;
 
+: KNOWN-CLASS ( ^parser str bool -- )
+   {: p:^ name:str inv:bool :}
+   p PARSER-PRESETS @ {: prev :}
+   prev begin MATCH nullable
+      none OF NULLABLE:NONE false ENDOF
+      some OF {: item:^ :}
+         item PRESET-NAME @ name STR:=
+         item PRESET-INVERSE @ inv xor 0= and if exit then
+         item PRESET-NEXT @ true ENDOF
+   ;MATCH while repeat drop
+   name p FOLDING? p PARSER-SCRATCH @ ARENA:ALLOCATOR p PARSER-CLASSES @ execute
+   MATCH nullable
+      none OF
+         p p POS 0 s" a known named character class"
+         s" choose a class supported by the caller" REJECT
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: ranges:^ :}
+   ranges VEC:COUNT {: cells:n :}
+   cells 1 and 0<> if
+      p p POS 0 s" inclusive range pairs" s" supply a low and high for each range" REJECT
+   then
+   ranges 0 VEC:AT cells 2 / {: r:^ len:n :}
+   p PARSER-SCRATCH @ PRESETS-NEW {: item:^ :}
+   name item PRESET-NAME ! r item PRESET-RANGES ! len item PRESET-COUNT ! inv item PRESET-INVERSE !
+   prev item PRESET-NEXT ! item NULLABLE:SOME p PARSER-PRESETS ! ;
+
 : ADD-SET ( ^parser charset bool -- ) {: p:^ which inv:bool :}
+   p PARSER-NAMED @ if
+      p which MATCH charset
+         digit OF s" digit" ENDOF word OF s" word" ENDOF space OF s" space" ENDOF
+      ;MATCH inv KNOWN-CLASS exit
+   then
    p PARSER-COUNT @ {: start:n :}
    p which SET-RANGES
    inv if p start COMPLEMENT then ;
@@ -632,6 +700,73 @@ ENUM escaped
 
 \ ---- the tree's nodes ------------------------------------------------------
 
+\ PostgreSQL maps from the source code point(s); it does not take the
+\ transitive simple-case-fold closure. The generated simple maps use
+\ exactly one source and one target scalar per table entry.
+: POSIX-CASE ( n ^n n -- n ) {: cp:n table:^ count:n :}
+   cp table count UNICODE-TABLE:PAIR 0= if drop cp then ;
+
+: KEEP-CASE ( ^parser n -- ) {: p:^ point:n :}
+   point point p PARSER-EXACT @ p PARSER-EXACT-COUNT @ PAIR!
+   1 p PARSER-EXACT-COUNT +! ;
+
+: ADD-POINT ( ^parser n -- ) {: p:^ cp:n :}
+   p PARSER-NAMED @ p FOLDING? and if
+      p cp UNICODE-CASE-DATA:SIMPLE-LOWER-MAPPINGS POSIX-CASE KEEP-CASE
+      p cp UNICODE-CASE-DATA:SIMPLE-UPPER-MAPPINGS POSIX-CASE KEEP-CASE
+   else p cp cp ADD-RANGE then ;
+
+: CASE-IMAGES ( ^n n ^n n ^n n -- n )
+   {: r:^ k:n table:^ count:n into:^ used:n :}
+   used count 0 ?do
+      r k table i 0 ENTRY-IN? if
+         table i 1 ENTRY@ into rot PUT-POINT
+      then
+   loop ;
+
+: CASE-IMAGE-COUNT ( ^n n ^n n -- n )
+   {: r:^ k:n table:^ count:n :}
+   0 count 0 ?do r k table i 0 ENTRY-IN? if 1+ then loop ;
+
+: DIRECTIONAL-CASES ( ^parser ^n n -- ^n n ) {: p:^ r:^ k:n :}
+   k 0= if r k exit then
+   UNICODE-CASE-DATA:SIMPLE-UPPER-MAPPINGS {: up:^ nu:n :}
+   UNICODE-CASE-DATA:SIMPLE-LOWER-MAPPINGS {: lo:^ nl:n :}
+   k r k up nu CASE-IMAGE-COUNT + r k lo nl CASE-IMAGE-COUNT + {: room:n :}
+   p PARSER-SCRATCH @ room 2 * cells ARENA:ALLOC drop CELL-VIEW {: dst:^ :}
+   r dst k COPY-PAIRS
+   r k up nu dst k CASE-IMAGES {: n:n :}
+   r k lo nl dst n CASE-IMAGES {: total:n :}
+   dst total NORMALIZE dst swap ;
+
+: PRESET-CAPACITY ( nullable<preset> n -- n ) {: first room:n :}
+   room first begin MATCH nullable
+      none OF NULLABLE:NONE false ENDOF
+      some OF {: x:^ :}
+         x PRESET-COUNT @ 1+ + x PRESET-NEXT @ true ENDOF
+   ;MATCH while repeat drop ;
+
+: PRESET-ADD ( ^parser ^preset -- ) {: p:^ entry:^ :}
+   p PARSER-COUNT @ {: base:n :}
+   entry PRESET-RANGES @ {: r:^ :}
+   entry PRESET-COUNT @ 0 ?do p r i PAIR@ ADD-RANGE loop
+   entry PRESET-INVERSE @ if p base COMPLEMENT then ;
+
+\ These ranges already have their dialect's case behavior. Keep them
+\ separate until ordinary literal/range folding is complete.
+: MERGE-PRESETS ( ^parser ^n n -- ^n n ) {: p:^ r:^ k:n :}
+   p PARSER-PRESETS @ {: first :} p PARSER-EXACT-COUNT @ {: extra:n :}
+   first MATCH nullable none OF extra 0= if r k exit then ENDOF some OF drop ENDOF ;MATCH
+   p PARSER-SCRATCH @ first k extra + PRESET-CAPACITY 2 * cells ARENA:ALLOC drop CELL-VIEW {: dst:^ :}
+   r dst k COPY-PAIRS
+   extra 0<> if p PARSER-EXACT @ dst k PAIR-AT extra COPY-PAIRS then
+   dst p PARSER-RANGES ! k extra + p PARSER-COUNT !
+   first begin MATCH nullable
+      none OF NULLABLE:NONE false ENDOF
+      some OF dup p swap PRESET-ADD PRESET-NEXT @ true ENDOF
+   ;MATCH while repeat drop
+   dst p PARSER-COUNT @ NORMALIZE dst swap ;
+
 : NEW-NODE ( ^parser kind -- ^node ) {: p:^ form :}
    p PARSER-SCRATCH @ NODES-NEW {: nd:^ :}
    form nd NODE-FORM !  nd ;
@@ -643,14 +778,16 @@ ENUM escaped
 : CLASS-NODE ( ^parser bool -- ^node ) {: p:^ neg:bool :}
    p PARSER-RANGES @ {: r:^ :}
    r p PARSER-COUNT @ NORMALIZE {: k:n :}
-   p FOLDING? if p r k CASE-CLOSURE else r k then {: cr:^ ck:n :}
+   p p FOLDING? if
+      p PARSER-NAMED @ if p r k DIRECTIONAL-CASES else p r k CASE-CLOSURE then
+   else r k then MERGE-PRESETS {: cr:^ ck:n :}
    p OPCODE-CLASS ck ATOM {: nd:^ :}
    cr NULLABLE:SOME nd NODE-RANGES !
    neg nd NODE-NEGATED !  nd ;
 
 : POINT-NODE ( ^parser n -- ^node ) {: p:^ cp:n :}
    p FOLDING? 0= if p OPCODE-SINGLE cp ATOM exit then
-   p 1 OPEN-RANGES  p cp cp ADD-RANGE  p false CLASS-NODE ;
+   p 1 OPEN-RANGES  p cp ADD-POINT  p false CLASS-NODE ;
 
 : SET-NODE ( charset bool ^parser -- ^node ) {: which inv:bool p:^ :}
    p 2 OPEN-RANGES  p which inv ADD-SET  p false CLASS-NODE ;
@@ -659,6 +796,7 @@ ENUM escaped
    e MATCH escaped
       one OF p swap POINT-NODE ENDOF
       many OF p SET-NODE ENDOF
+      named OF drop p s" a class within brackets" s" enclose the class with brackets" REJECT-END ENDOF
    ;MATCH ;
 
 : COPY-NODE ( ^parser ^node -- ^node ) {: p:^ from:^ :}
@@ -695,7 +833,15 @@ ENUM escaped
    nd MEMBERS drop nd NODE-SIZE ! ;
 
 \ Every member but the last takes a split before it and a jump after it.
+\ CLOSE-SEQ prepends alternatives. Restore the written priority before
+\ layout; a tagged thread's first history wins at equal length.
+: ADVANCE-CHOICE ( ^node nullable<node> -- nullable<node> ) {: nd:^ prior :}
+   nd NODE-NEXT @ prior nd NODE-NEXT ! ;
 : SEAL-CHOICE ( ^node -- ) {: nd:^ :}
+   NULLABLE:NONE nd NODE-FIRST @ begin MATCH nullable
+      none OF NULLABLE:NONE false ENDOF
+      some OF {: prev item:^ :} item NULLABLE:SOME item prev ADVANCE-CHOICE true ENDOF
+   ;MATCH while repeat drop nd NODE-FIRST !
    nd MEMBERS 1- 2 SAT* SAT+ nd NODE-SIZE ! ;
 
 \ s instructions repeated least to most times.
@@ -710,7 +856,7 @@ ENUM escaped
 : OPEN-FRAME ( ^parser nullable<frame> bool -- )
    {: p:^ outer fold:bool :}
    p PARSER-SCRATCH @ FRAMES-NEW {: f:^ :}
-   fold f FRAME-FOLD !
+   0 f FRAME-CAPTURE ! fold f FRAME-FOLD !
    p KIND-CHOICE NEW-NODE f FRAME-CHOICE !
    p KIND-SEQUENCE NEW-NODE f FRAME-SEQ !
    outer f FRAME-OUTER !
@@ -737,6 +883,7 @@ ENUM escaped
 
 : BAR ( ^parser -- ) {: p:^ :}
    p 1 SKIP
+   p PARSER-PREFERENCE @ LONGEST or p PARSER-PREFERENCE !
    p PARSER-TOP @ {: f:^ :}
    f CLOSE-SEQ
    p KIND-SEQUENCE NEW-NODE f FRAME-SEQ !
@@ -762,9 +909,11 @@ ENUM escaped
    p at NAMED ;
 
 : OPEN-GROUP ( ^parser -- ) {: p:^ :}
+   p 1 BYTE-AT [char] ? <> p PARSER-TRACKED @ and {: capture:bool :}
    p 1 BYTE-AT [char] ? = if p GROUP-FORM else p 1 SKIP false then
    p FOLDING? or {: fold:bool :}
-   p  p PARSER-TOP @ NULLABLE:SOME  fold OPEN-FRAME ;
+   p  p PARSER-TOP @ NULLABLE:SOME  fold OPEN-FRAME
+   capture if 1 p PARSER-GROUPS +! p PARSER-GROUPS @ p PARSER-TOP @ FRAME-CAPTURE ! then ;
 
 \ At `)`: closes group f, which up holds.
 : CLOSE-FRAME ( ^parser ^frame ^frame -- ) {: p:^ f:^ up:^ :}
@@ -773,7 +922,11 @@ ENUM escaped
    f FRAME-CHOICE @ {: c:^ :}
    c SEAL-CHOICE
    up p PARSER-TOP !
-   p c true APPEND ;
+   f FRAME-CAPTURE @ dup 0= if drop p c true APPEND exit then 2 * {: slot:n :}
+   p OPCODE-SAVE slot ATOM {: open:^ :} p OPCODE-SAVE slot 1+ ATOM {: close:^ :}
+   c NULLABLE:SOME open NODE-NEXT ! close NULLABLE:SOME c NODE-NEXT !
+   p KIND-SEQUENCE NEW-NODE {: group:^ :}
+   open NULLABLE:SOME group NODE-FIRST ! group SEAL-SEQ p group true APPEND ;
 
 \ A `)` with no group open is stray.
 : CLOSE-GROUP ( ^parser -- ) {: p:^ :}
@@ -800,8 +953,8 @@ ENUM escaped
    p PEEK [char] } <> if p UNCLOSED-BRACE then
    p 1 SKIP least most ;
 
-\ A quantifier's least and most counts; a `?` after it is read and changes
-\ nothing.
+\ A fixed count has no match preference. Record greedy choices
+\ (bit one) and reluctant choices (bit two) for captured searches.
 : BOUNDS ( ^parser -- n n ) {: p:^ :}
    p PEEK {: c:n :}
    c [char] { = if p BRACES else
@@ -810,7 +963,8 @@ ENUM escaped
          c [char] + = if 1 UNBOUNDED else 0 1 then
       then
    then
-   p PEEK [char] ? = if p 1 SKIP then ;
+   p PEEK [char] ? = if p 1 SKIP SHORTEST else LONGEST then {: pref:n :}
+   2dup <> if p PARSER-PREFERENCE @ pref or p PARSER-PREFERENCE ! then ;
 
 \ Turns member l into a counted node over a copy of itself, so the member
 \ list keeps its links.
@@ -833,19 +987,40 @@ ENUM escaped
    ;MATCH
    false f FRAME-REPEATABLE ! ;
 
-\ At `[`: the `]` that closes it, which no escaped byte is.
+\ With a class provider enabled, [:name:] is one bracket member.
+: POSIX-START? ( ^parser n -- bool ) {: p:^ at:n :}
+   p PARSER-NAMED @ at 1+ p PARSER-LEN @ < and if
+      p at 1+ TEXT@ [char] : =
+   else false then ;
+
+: POSIX-END ( ^parser n -- n ) {: p:^ at:n :}
+   at 2 + begin
+      dup 1+ p PARSER-LEN @ >= if p UNCLOSED-CLASS then
+      p over TEXT@ [char] : = if p over 1+ TEXT@ [char] ] = if exit then then
+      1+
+   again ;
+
+\ At `[`: the `]` that closes it, not one in an escaped or named atom.
 : CLASS-END ( ^parser -- n ) {: p:^ :}
    p POS 1+
    begin
       dup p PARSER-LEN @ >= if p UNCLOSED-CLASS then
       p over TEXT@ dup [char] ] <>
    while
-      BACKSLASH = if 2 + else 1+ then
-   repeat
-   drop ;
+      dup BACKSLASH = if drop 2 + else
+      [char] [ = if p over POSIX-START? if p swap POSIX-END 2 + else 1+ then else 1+ then then
+   repeat drop ;
 
 : CLASS-ATOM ( ^parser -- escaped ) {: p:^ :}
    p PEEK BACKSLASH = if p true ESCAPE exit then
+   p PEEK [char] [ = if
+      p POS {: start:n :}
+      p start POSIX-START? if
+         p start POSIX-END {: last:n :}
+         p last start - 2 + SKIP
+         p PARSER-SRC @ start 2 + + last start 2 + - >str ESCAPED-NAMED exit
+      then
+   then
    p TAKE-POINT ESCAPED-ONE ;
 
 \ Whether a `-` that makes a range is next.
@@ -857,12 +1032,13 @@ ENUM escaped
    p lo hi ADD-RANGE ;
 
 : ONE-OR-RANGE ( ^parser n -- ) {: p:^ lo:n :}
-   p RANGE-DASH? 0= if p lo lo ADD-RANGE exit then
+   p RANGE-DASH? 0= if p lo ADD-POINT exit then
    p 1 SKIP
    p POS {: at:n :}
    p CLASS-ATOM MATCH escaped
       one OF p at lo RANGE-END ENDOF
       many OF 2drop p at p POS at - SET-END ENDOF
+      named OF drop p at p POS at - SET-END ENDOF
    ;MATCH ;
 
 : SET-ITEM ( charset bool ^parser -- ) {: which inv:bool p:^ :}
@@ -873,6 +1049,7 @@ ENUM escaped
    p CLASS-ATOM MATCH escaped
       one OF p swap ONE-OR-RANGE ENDOF
       many OF p SET-ITEM ENDOF
+      named OF p RANGE-DASH? if p SET-START then p swap false KNOWN-CLASS ENDOF
    ;MATCH ;
 
 : CLASS ( ^parser -- ^node ) {: p:^ :}
@@ -1125,9 +1302,15 @@ ARENA GENS gen
    g tree PEND-NODE  g SPILL
    begin g RUN-TOP 0= until ;
 
-: BUILD ( str ^ARENA:arena ^ARENA:arena -- regex )
-   {: src:str a:^ s:^ :}
-   s PARSERS-NEW {: p:^ :}
+: BUILD ( str ^ARENA:arena mode bool [ str bool ^ALLOC:allocator -- nullable<VEC:vector<n>> ] ^ARENA:arena -- regex )
+   {: src:str a:^ flags:mode named:bool classes s:^ :}
+   flags MATCH mode
+      text OF false false ENDOF lines OF false true ENDOF
+      capture-text OF true false ENDOF capture-lines OF true true ENDOF
+   ;MATCH {: tracked:bool multi:bool :}
+   s PARSERS-NEW {: p:^ :} tracked p PARSER-TRACKED ! 0 p PARSER-GROUPS ! 0 p PARSER-PREFERENCE !
+   named p PARSER-NAMED ! classes p PARSER-CLASSES !
+   named if s 4194304 ARENA:LIMIT! then
    src STR:DATA p PARSER-SRC !  src STR:LEN p PARSER-LEN !  s p PARSER-SCRATCH !
    p READ-PATTERN {: tree:^ :}
    tree NODE-SIZE @ 1+ {: size:n :}
@@ -1135,7 +1318,7 @@ ARENA GENS gen
    s GENS-NEW {: g:^ :}
    a g GEN-ARENA !  code g GEN-CODE !  s g GEN-SCRATCH !
    g tree LAYOUT
-   g OPCODE-ACCEPT 0 0 PUT-OP
+   g OPCODE-ACCEPT tracked if p PARSER-PREFERENCE @ else 0 then multi if 1 else 0 then PUT-OP
    code size REGEX-MAKE ;
 
 
@@ -1147,6 +1330,15 @@ STRUCTURE vm DERIVE addr
    FIELD code ^inst
    FIELD text ^u8
    FIELD len n
+   FIELD width n
+   FIELD active ^n
+   FIELD previous ^n
+   FIELD from ^n
+   FIELD seed ^n
+   FIELD answer ^n
+   FIELD multi bool
+   FIELD reluctant bool
+   FIELD deadline n
    FIELD last-start n
    FIELD first-end n
    FIELD offset n
@@ -1161,10 +1353,26 @@ STRUCTURE vm DERIVE addr
 
 CAST: >VM ( ^u8 -- ^vm )
 
+\ Offsets are carried by the existing prioritized Thompson threads. Keep
+\ only the first (earliest start) history reaching a PC at one offset.
+: PATH-AT ( ^vm n -- ^n ) {: v:^ pc:n :} v VM-ACTIVE @ pc v VM-WIDTH @ * cells + ;
+: COPY-SLOTS ( ^n ^n n -- ) {: a:^ b:^ count:n :} count 0 ?do a i CELL@ b i CELL! loop ;
+: REMEMBER ( ^vm n -- ) {: v:^ at:n :}
+   v VM-FROM @ {: regs:^ :} regs @ {: start:n :}
+   start v VM-LAST-START @ > if exit then
+   \ For shortest matches only an earlier start can improve this answer.
+   start v VM-RELUCTANT @ if 1- then v VM-LAST-START !
+   regs v VM-ANSWER @ v VM-WIDTH @ COPY-SLOTS at v VM-ANSWER @ 1 CELL! ;
+: START-LINE? ( ^vm n -- bool ) {: v:^ at:n :}
+   at 0= if true exit then v VM-MULTI @ if v VM-TEXT @ at 1- + c@ 10 = else false then ;
+: END-LINE? ( ^vm n -- bool ) {: v:^ at:n :}
+   at v VM-LEN @ = if true exit then v VM-MULTI @ if v VM-TEXT @ at + c@ 10 = else false then ;
+
 \ Pushes pc for the closure unless generation gen has reached it.
 : REACH ( ^vm n n -- ) {: v:^ pc:n gen:n :}
    v VM-MARKS @ pc CELL@ gen = if exit then
    gen v VM-MARKS @ pc CELL!
+   v VM-WIDTH @ 0<> if v VM-FROM @ v pc PATH-AT v VM-WIDTH @ COPY-SLOTS then
    pc v VM-STACK @ v VM-DEPTH @ CELL!
    1 v VM-DEPTH +! ;
 
@@ -1180,17 +1388,22 @@ CAST: >VM ( ^u8 -- ^vm )
 : FOLLOW ( ^vm n n -- bool ) {: v:^ pc:n at:n :}
    v VM-CODE @ pc INST-AT {: ins:^ :}
    at 1+ {: gen:n :}
+   v VM-WIDTH @ 0<> if v pc PATH-AT v VM-FROM ! then
    ins INST-OP @ MATCH opcode
       single OF v pc KEEP-THREAD false ENDOF
       class OF v pc KEEP-THREAD false ENDOF
       any OF v pc KEEP-THREAD false ENDOF
-      start OF at 0= if v pc 1+ gen REACH then false ENDOF
-      end OF at v VM-LEN @ = if v pc 1+ gen REACH then false ENDOF
+      start OF v at START-LINE? if v pc 1+ gen REACH then false ENDOF
+      end OF v at END-LINE? if v pc 1+ gen REACH then false ENDOF
       split OF
-         v ins INST-X @ gen REACH  v ins INST-Y @ gen REACH  false
+         v VM-RELUCTANT @ if v ins INST-X @ gen REACH v ins INST-Y @ gen REACH
+         else v ins INST-Y @ gen REACH v ins INST-X @ gen REACH then false
       ENDOF
       jump OF v ins INST-X @ gen REACH false ENDOF
-      accept OF at v VM-FIRST-END @ >= ENDOF
+      save OF
+         ins INST-X @ v VM-WIDTH @ < if at v VM-FROM @ ins INST-X @ CELL! then
+         v pc 1+ gen REACH false ENDOF
+      accept OF v VM-WIDTH @ 0<> if v at REMEMBER false else at v VM-FIRST-END @ >= then ENDOF
    ;MATCH ;
 
 \ Adds pc's closure at offset at to the list for at; true when it reaches
@@ -1206,10 +1419,7 @@ CAST: >VM ( ^u8 -- ^vm )
    c $A = c $D = or c $2028 = or c $2029 = or ;
 
 : IN-PAIRS? ( ^n n n -- bool ) {: r:^ k:n c:n :}
-   k 0 ?do
-      r i PAIR@ c >= swap c <= and if unloop true exit then
-   loop
-   false ;
+   c r k UNICODE-TABLE:IN-RANGES? ;
 
 : IN-RANGES? ( ^inst n -- bool ) {: ins:^ c:n :}
    ins INST-RANGES @ MATCH nullable
@@ -1228,17 +1438,22 @@ CAST: >VM ( ^u8 -- ^vm )
       end OF false ENDOF
       split OF false ENDOF
       jump OF false ENDOF
+      save OF false ENDOF
       accept OF false ENDOF
    ;MATCH ;
 
 : SWAP-LISTS ( ^vm -- ) {: v:^ :}
+   v VM-WIDTH @ 0<> if v VM-ACTIVE @ v VM-PREVIOUS @ v VM-ACTIVE ! v VM-PREVIOUS ! then
    v VM-NOW @ v VM-WAS @ v VM-NOW ! v VM-WAS !
    v VM-NOW-COUNT @ v VM-WAS-COUNT !
    0 v VM-NOW-COUNT ! ;
 
 : MOVE-THREAD ( ^vm n n n -- bool ) {: v:^ pc:n c:n next:n :}
    v VM-CODE @ pc INST-AT c TAKES? 0= if false exit then
-   v pc 1+ next CLOSURE ;
+   v VM-WIDTH @ 0<> if
+      v VM-PREVIOUS @ pc v VM-WIDTH @ * cells + {: path:^ :}
+      path @ v VM-LAST-START @ > if false exit then path v VM-FROM !
+   then v pc 1+ next CLOSURE ;
 
 \ Moves the threads that take c to the list for offset next; true when one
 \ reaches an accept that answers.
@@ -1262,6 +1477,7 @@ CAST: >VM ( ^u8 -- ^vm )
 \ accept that answers.
 : START? ( ^vm n -- bool ) {: v:^ at:n :}
    at v VM-LAST-START @ > if false exit then
+   v VM-WIDTH @ 0<> if at v VM-SEED @ ! v VM-SEED @ v VM-FROM ! then
    v 0 at CLOSURE ;
 
 \ Whether no thread lives at the offset and none starts there or later.
@@ -1273,6 +1489,7 @@ CAST: >VM ( ^u8 -- ^vm )
 \ point. Answers whether the run is done, then the answer.
 : VISIT ( ^vm -- bool bool ) {: v:^ :}
    v VM-OFFSET @ {: at:n :}
+   v VM-WIDTH @ 0<> if v VM-DEADLINE @ dup 0<> if mono-ns <= if E-TIME throw then else drop then then
    v at START? if true true exit then
    at v VM-LEN @ >= if true false exit then
    v at POINT {: c:n next:n :}
@@ -1284,19 +1501,35 @@ CAST: >VM ( ^u8 -- ^vm )
    begin v VISIT swap 0= while drop repeat ;
 
 \ The scratch: the vm record, then four arrays of a cell per instruction.
-: SCAN ( str regex n n ^u8 NUM:alloc-byte-len -- bool )
-   drop {: t:str re last:n first:n base:^ :}
+: INITIALIZE ( str regex n n ^u8 -- ^vm )
+   {: t:str re last:n first:n base:^ :}
    re REGEX-UNMAKE {: code:^ size:n :}
    base >VM {: v:^ :}
    base VM-BYTES + CELL-VIEW {: arrays:^ :}
-   code v VM-CODE !
+   code v VM-CODE ! code size 1- INST-AT {: choice:^ :}
+   choice INST-X @ SHORTEST = v VM-RELUCTANT !
+   choice INST-Y @ 0<> v VM-MULTI !
    t STR:DATA v VM-TEXT !  t STR:LEN v VM-LEN !
    last v VM-LAST-START !  first v VM-FIRST-END !
    arrays v VM-NOW !
    arrays size cells + v VM-WAS !
    arrays size 2 * cells + v VM-MARKS !
    arrays size 3 * cells + v VM-STACK !
-   v RUN ;
+   0 v VM-WIDTH ! v ;
+: SCAN ( str regex n n ^u8 NUM:alloc-byte-len -- bool ) drop INITIALIZE RUN ;
+
+: SEARCH ( str regex n SPAN:span<n> n ^u8 NUM:alloc-byte-len -- bool )
+   drop {: text:str re start:n result deadline:n base:^ :}
+   text re text STR:LEN 0 base INITIALIZE {: v:^ :}
+   re REGEX-UNMAKE nip {: size:n :} result SPAN:CELL-LEN {: width:n :}
+   start v VM-OFFSET !
+   deadline v VM-DEADLINE ! width v VM-WIDTH !
+   v VM-STACK @ size cells + {: seed:^ :} seed v VM-SEED !
+   seed width cells + v VM-ACTIVE !
+   v VM-ACTIVE @ size width * cells + v VM-PREVIOUS !
+   result 0 SPAN:CELL-AT v VM-ANSWER !
+   width 0 ?do -1 seed i CELL! -1 result i SPAN:CELL! loop
+   v RUN drop result 0 SPAN:CELL@ 0 >= ;
 
 \ Runs the program with threads starting at offsets up to last and an
 \ accept answering at offset first or later.
@@ -1305,13 +1538,54 @@ CAST: >VM ( ^u8 -- ^vm )
    s re last first  VM-BYTES size 4 * cells + MEM:BYTES-ALLOC-LEN
    [: SCAN ;] MEM:WITH-BYTES ;
 
+: NO-CLASS ( str bool ^ALLOC:allocator -- nullable<VEC:vector<n>> ) drop 2drop NULLABLE:NONE ;
+
 public
 
 \ The pattern's program, in arena a; a pattern outside the dialect throws
 \ E-PATTERN with its text.
 : COMPILE ( str ^ARENA:arena -- regex )
-   {: src:str a:^ :}
-   src a [: BUILD ;] ARENA:WITH ;
+   construct mode text false ['] NO-CLASS ['] BUILD ARENA:WITH ;
+
+\ The provider allocates a vector of sorted disjoint inclusive pairs,
+\ or none for an unknown name. The allocator lives through compilation;
+\ already account for the supplied case flag. Ordinary characters/ranges
+\ use Unicode simple directional maps in this mode, not fold equivalence.
+: COMPILE-CLASSES ( str ^ARENA:arena mode [ str bool ^ALLOC:allocator -- nullable<VEC:vector<n>> ] -- regex )
+   true swap ['] BUILD ARENA:WITH ;
+
+\ Groups with mixed length preferences are not uniform shortest/longest.
+: MIXED? ( regex -- bool ) REGEX-UNMAKE 1- INST-AT INST-X @ MIXED = ;
+
+private
+: CONTINUATION? ( str n -- bool ) {: text:str at:n :}
+   text STR:DATA at + c@ $C0 and $80 = ;
+: CHECK-START ( str n -- ) {: text:str at:n :}
+   at 0= at text STR:LEN = or if exit then
+   text at CONTINUATION? 0= if exit then
+   4 1 do
+      at i - dup 0< if drop unloop exit then {: prior:n :}
+      text prior CONTINUATION? 0= if
+         text prior UTF8:NEXT MATCH UTF8:scalar-step
+            scalar OF nip at > if E-START throw then ENDOF
+            raw-byte OF 2drop ENDOF
+         ;MATCH unloop exit
+      then
+   loop ;
+public
+
+\ Whole match then captures, half-open byte-offset pairs; unmatched slots
+\ are -1. COMPILE and noncapturing modes only fill the whole match.
+\ Start must not split a valid UTF-8 scalar. Malformed bytes use the usual
+\ replacement scalar. An absolute monotonic deadline of 0 means no limit.
+: FIND-FROM ( str regex n SPAN:span<n> n -- bool )
+   {: text:str re start:n result deadline:n :}
+   result SPAN:CELL-LEN {: width:n :} re REGEX-UNMAKE nip {: size:n :}
+   width 2 < width 1 and 0<> or start 0< or start text STR:LEN > or if E-SPAN-LENGTH throw then
+   text start CHECK-START
+   width MEM-MAX-N 32 / size / > if E-SPAN-CAPACITY throw then
+   text re start result deadline VM-BYTES size width 2 * 4 + * width + cells + MEM:BYTES-ALLOC-LEN
+   [: SEARCH ;] MEM:WITH-BYTES ;
 
 \ Whether the program matches anywhere in the text.
 : MATCH? ( str regex -- bool ) {: s:str re :}

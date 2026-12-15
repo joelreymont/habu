@@ -10,6 +10,8 @@ require src/lib/test/assert.f
 require src/lib/arena.f
 require src/lib/reason.f
 require src/lib/regex.f
+require src/lib/allocator.f
+require src/lib/span.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/property.f
@@ -388,10 +390,48 @@ NESTED-LEN BUFFER: NESTED
    s" a|ab" s" ab" ALL
    s" a*" dup s" aaa" ALL s" " ALL ;
 
+6 SPAN-CELLS: FOUND
+
+: NO-EXTRA-CLASSES ( str bool ^ALLOC:allocator -- nullable<VEC:vector<n>> ) drop 2drop NULLABLE:NONE ;
+
+: CHECK-SPANS ( str ^ARENA:arena -- )
+   REGEX-MODE:CAPTURE-TEXT ['] NO-EXTRA-CLASSES REGEX:COMPILE-CLASSES {: re :}
+   s" éab" re 0 FOUND 0 REGEX:FIND-FROM TTRUE
+   FOUND 0 SPAN:CELL@ 2 T= FOUND 1 SPAN:CELL@ 4 T=
+   FOUND 2 SPAN:CELL@ 2 T= FOUND 3 SPAN:CELL@ 4 T=
+   FOUND 4 SPAN:CELL@ -1 T= FOUND 5 SPAN:CELL@ -1 T=
+   s" éab" re 4 FOUND 0 REGEX:FIND-FROM TFALSE ;
+
+: EXAMPLE-CLASS ( str bool ^ALLOC:allocator -- nullable<VEC:vector<n>> )
+   {: name:str _fold:bool al:^ :}
+   name s" fixture" STR:= 0= if NULLABLE:NONE exit then
+   al 2 [type] n VEC:NEW {: pair:^ :}
+   [char] a pair 0 VEC:AT ! [char] b pair 1 VEC:AT !
+   pair NULLABLE:SOME ;
+
+: SEARCH-BOUNDARIES ( ^ARENA:arena -- )
+   {: ar:^ :}
+   s" (a)" ar REGEX:COMPILE {: plain :}
+   s" éa" plain 0 FOUND 0 REGEX:FIND-FROM TTRUE
+   FOUND 2 SPAN:CELL@ -1 T=
+   false [: drop s" éa" plain 1 FOUND 0 REGEX:FIND-FROM ;] catch
+   REGEX:E-START T= drop
+   false [: drop s" éa" plain 0 FOUND 1 REGEX:FIND-FROM ;] catch
+   REGEX:E-TIME T= drop
+   s" ^[[:fixture:]]$" ar REGEX-MODE:LINES ['] EXAMPLE-CLASS REGEX:COMPILE-CLASSES {: lines :}
+   S\" x\na" lines REGEX:MATCH? TTRUE
+   S\" x\na" lines 0 FOUND 0 REGEX:FIND-FROM TTRUE
+   FOUND 0 SPAN:CELL@ 2 T= FOUND 1 SPAN:CELL@ 3 T= ;
+
+: MATCH-SPANS ( -- )
+   s" search finds the longest first match, gives UTF-8 offsets and leaves an unmatched capture unset" T-LABEL
+   s" (a|ab)(z)?" ['] CHECK-SPANS ARENA:WITH
+   ['] SEARCH-BOUNDARIES ARENA:WITH ;
+
 : RUN ( -- )
    T-RESET
    MAKI MAKI-NAME ZEN DIALECT IGNORING-CASE NESTED-CASE MODEL LINEAR DEEP EMPTY-COUNT REJECTED
-   WHOLE
+   WHOLE MATCH-SPANS
    T-REPORT ;
 
 RUN
