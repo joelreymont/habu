@@ -14,7 +14,8 @@
 \ annotation is a namespace, a name and a text, kept on
 \ entity types and properties, and on entity sets for a V2 attribute: a V2
 \ attribute outside the CSDL namespaces, or a V4 Annotation whose value is one
-\ constant or path attribute, inline or in an `<Annotations Target>` block,
+\ constant or path attribute, or that has no value and no child element (its
+\ text empty), inline or in an `<Annotations Target>` block,
 \ its term's alias resolved through edmx:Include or a Schema's Alias. An
 \ annotation with a Qualifier is not kept, nor one whose value is a Record, a
 \ Collection or an element, but for a V4 Parameter's Core.OptionalParameter
