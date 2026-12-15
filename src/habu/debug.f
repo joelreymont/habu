@@ -1,8 +1,21 @@
-\ debug.f - breakpoints on compiled words: a trap at a word's entry (BRK #0 on
-\ arm64, int3 on x86-64), served by the engine's SIGTRAP handler, which prints
-\ habu-bp:, pc and the stack top, then removes it (one-shot) or resumes past it
-\ (persistent) at its slot's trampoline, which does what the entry instruction
-\ does and goes on where it does.
+\ debug.f - breakpoints on compiled words: a trap at a word's body (BRK #0 on
+\ arm64, int3 on x86-64), served by the engine's SIGTRAP handler. A hit prints
+\ habu-bp:, the trap's pc and the stack top, habu-bp-lr: and the address the
+\ body returns to, then the live data stack and the watched cells; it then
+\ removes the trap (one-shot) or resumes past it (persistent) at its slot's
+\ trampoline, which does what the trapped instruction does and goes on where it
+\ does. A persistent trap on an instruction with no such copy becomes one-shot.
+\ A word's body is unit 1 when unit 0 is an entry unit, else its xt; a body that
+\ takes cells in registers branches to its slot's code, which moves them onto
+\ the data stack for the trap and back, so the handler prints them as the
+\ stack's top. Its trap, and so the pc a hit prints, lies in that code; BP.
+\ pairs it with the word's xt. Such a body whose first instruction has no copy
+\ is rejected.
+\ A call through the xt of a word that gives cells back in registers reaches its
+\ body from its entry unit, so habu-bp-lr: then lies in the word itself.
+\ Reusing a slot rewrites its code while another thread may still run in it:
+\ nothing waits for threads to leave a slot (no quiescence), so setting or
+\ removing a breakpoint while another thread runs the word is unsafe.
 \ With debug-watch.f and stepper.f it makes package DEBUG; the rest is private,
 \ so a program keeps its own FIND, FREE or STEP.
 \ Every engine carries its target's full disassembler.
@@ -10,6 +23,8 @@
 HB-TARGET-ARM64? HB-TARGET-X86-64? or ?TARGET
 require src/core/exit-status.f
 require src/lib/le.f
+require src/lib/string.f
+require src/lib/fmt.f
 HB-TARGET-ARM64? [if] require src/arch/arm64/asm.f [then]
 HB-TARGET-ARM64? [if] require src/arch/arm64/disasm.f [then]
 HB-TARGET-X86-64? [if] require src/arch/x86-64/disasm.f [then]
@@ -90,6 +105,9 @@ HB-TARGET-ARM64? [if]
 : RESTORED ( n ^u8 -- n ) drop ;
 : ALIGNED? ( n -- bool ) 3 and 0= ;
 
+\ The cells a call of a word's body passes in registers, at most.
+: PASS ( -- n ) ENGINE-GPR:A64-PASS ;
+
 : B+ ( n -- ) TRAMP-AT @ TRAMP-U @ + - A64ASM:ENC-B DWORD+ ;
 
 : OP? ( n n n -- bool ) {: w:n mask:n op:n :}
@@ -116,12 +134,28 @@ HB-TARGET-ARM64? [if]
    w $FE000000 $D4000000 OP? or
    w $1C000000 $14000000 OP? 0= or ;
 
+\ A conditional branch w to target whose field of so many bits from bit 5 says
+\ +8, so it skips the `b next` after it to the `b target` after that.
+: SKIP+ ( n n n n -- ) {: next:n target:n w:n bits:n :}
+   1 bits lshift 1 - 5 lshift {: field:n :}
+   w field invert and  2 5 lshift or DWORD+
+   next B+  target B+ ;
+
 \ Append the words that do at the trampoline what w does at `at`; false: w has
-\ none. A literal load's are longer than a slot.
+\ none. A literal load's exceed a slot; a T0 unit stores x30 before any bl.
 : RELOCATED? ( n n -- bool ) {: at:n w:n :}
    at 4 + {: next:n :}
    w $3B000000 $18000000 OP? if false exit then           \ a literal load
    w $FC000000 $14000000 OP? if at w 0 26 DELTA + B+ true exit then
+   w $FF000010 $54000000 OP? if                           \ b.cond
+      next  at w 5 19 DELTA +  w 19 SKIP+ true exit
+   then
+   w $7E000000 $34000000 OP? if                           \ cbz, cbnz
+      next  at w 5 19 DELTA +  w 19 SKIP+ true exit
+   then
+   w $7E000000 $36000000 OP? if                           \ tbz, tbnz
+      next  at w 5 14 DELTA +  w 14 SKIP+ true exit
+   then
    w $9F000000 $10000000 OP? if                           \ adr
       next w  at w ADR-DELTA +  VALUE+ true exit
    then
@@ -145,6 +179,9 @@ $FFFFFF00 constant ABOVE-BYTE0
 : TRAP-WORD ( ^u8 -- n ) LE:U32@ ABOVE-BYTE0 and INT3 or ;
 : RESTORED ( n ^u8 -- n ) LE:U32@ ABOVE-BYTE0 and swap $FF and or ;
 : ALIGNED? ( n -- bool ) drop true ;
+
+\ The cells a call of a word's body passes in registers, at most.
+: PASS ( -- n ) 0 ;
 
 \ Whether X64DIS decodes the instruction at code; a throw from outside the
 \ decoder's block throws on.
@@ -200,31 +237,97 @@ $FFFFFF00 constant ABOVE-BYTE0
 
 [then]
 
+\ Slot idx's trampoline: its code address.
+: TRAMP-OF ( n -- n ) BREAKPOINT:TRAMP * TRAMP@ + ;
+
 \ Slot idx's trampoline for the instruction at `at`; false when it has no
 \ out-of-line form.
 : TRAMP! ( n n -- bool ) {: at:n idx:n :}
-   idx BREAKPOINT:TRAMP * TRAMP@ + TRAMP-OPEN
+   idx TRAMP-OF TRAMP-OPEN
    at ENTRY+ dup if TRAMP-STORE then ;
 
 : FILLED? ( n -- bool )  BP-SLOT-ADDR @ NULLABLE:SOME? ;
 
-\ Whether slot idx holds code address at.
-: HOLDS? ( n n -- bool ) {: at idx :}
-   idx BP-SLOT-ADDR @ MATCH nullable
-      none OF false ENDOF
-      some OF PTR>N at = ENDOF
-   ;MATCH ;
+\ Each slot's site, the code address of the body it breaks on, 0 for none, the
+\ instruction the site held and the xt of the word it breaks on.
+BREAKPOINT:SLOTS TYPED-BUFFER SITE n
+BREAKPOINT:SLOTS TYPED-BUFFER SITE-WORD n
+BREAKPOINT:SLOTS TYPED-BUFFER SITE-XT n
 
-\ The filled slot holding code address at, else -1.
+\ A slot's life, read from its site and its address field, which the handler
+\ empties when a one-shot fires:
+\   free   no site; BPADD plants its trap and makes it armed.
+\   armed  the handler serves its trap; a persistent hit keeps it armed, a
+\          one-shot hit makes it fired, and BP- puts the trap's word back, then
+\          the site's, and makes it free.
+\   fired  the handler put the trap's word back, but a site that branches to
+\          the slot's code still does, so calls take the detour; SETTLE, before
+\          every set and removal, puts the site's word back and makes it free.
+ENUM slot-state free armed fired ;ENUM
+
+: LIFE ( n -- slot-state ) {: idx:n :}
+   idx SITE @ 0= if construct slot-state free exit then
+   idx FILLED? if construct slot-state armed exit then
+   construct slot-state fired ;
+
+\ Puts slot idx's site back from its saved word.
+: UNPLANT ( n -- ) {: idx:n :}
+   idx SITE @ {: at:n :}
+   idx SITE-WORD @  at 4 CODE-BYTES:AT STR:DATA RESTORED  at CODE! ;
+
+: EMPTY ( n -- ) {: idx:n :}
+   NULLABLE:NONE idx BP-SLOT-ADDR !  0 idx SITE ! ;
+
+\ Frees each fired slot.
+: SETTLE ( -- )
+   BREAKPOINT:SLOTS 0 ?do
+      i LIFE MATCH slot-state
+         free OF ENDOF
+         armed OF ENDOF
+         fired OF i UNPLANT  i EMPTY ENDOF
+      ;MATCH
+   loop ;
+
+\ Armed slot idx made free: its trap's word goes back first, so a thread past
+\ the site goes on through the slot's code, then the site's.
+: DISARM ( n -- ) {: idx:n :}
+   idx BP-SLOT-ADDR @ MATCH nullable
+      none OF ENDOF
+      some OF {: trap:^ :}  idx BP-SLOT-INSTR @ trap RESTORED trap BP-PATCH32 ENDOF
+   ;MATCH
+   idx UNPLANT  idx EMPTY ;
+
+\ The slot whose site is at, else -1; -1 for 0, which no site is.
 : FIND ( n -- n )
    {: at :}
+   at 0= if -1 exit then
    0 BEGIN dup BREAKPOINT:SLOTS < WHILE
-      at over HOLDS? IF exit THEN
+      dup SITE @ at = IF exit THEN
       1 + REPEAT  drop -1 ;
 
-\ An empty slot, else -1.
+: FREE? ( n -- bool )
+   LIFE MATCH slot-state
+      free OF true ENDOF
+      armed OF false ENDOF
+      fired OF false ENDOF
+   ;MATCH ;
+
+\ A free slot, else -1.
 : FREE ( -- n )
-   0 BEGIN dup BREAKPOINT:SLOTS < WHILE  dup FILLED? 0= IF exit THEN  1 + REPEAT  drop -1 ;
+   0 BEGIN dup BREAKPOINT:SLOTS < WHILE  dup FREE? IF exit THEN  1 + REPEAT  drop -1 ;
+
+\ Where a breakpoint on the word whose xt is xt traps, and the cells its body
+\ takes in registers: unit 1 when unit 0 is an entry unit, else xt and none.
+: BODY ( n -- n n ) {: xt:n :}
+   ndict@ 0 ?do
+      i XREF-REC {: rec:^ :}
+      rec XREF-START xt = if
+         rec NDICT:UNITS-AT {: u:n :}
+         u NDICT:UNIT-SHAPE {: n:n m:n :}
+         n m or 0= if xt 0 unloop exit then
+         u 0 NDICT:UNIT-START  n PASS min  unloop exit
+      then
+   loop  xt 0 ;
 
 : BP-SET-SLOT ( ^u8 n n -- ) {: xt:^ ctrl idx :}
    xt NULLABLE:SOME idx BP-SLOT-ADDR !
@@ -232,32 +335,78 @@ $FFFFFF00 constant ABOVE-BYTE0
    0 idx BP-SLOT-HITS !
    ctrl idx BP-SLOT-CTRL ! ;
 
-\ ctrl = (skip << 1) | persistent; an entry with no trampoline gets 0, one-shot
-\ with no skip.
-: BPADD ( n n -- ) {: at ctrl :}
-   \ patch32 stores through the region's alias, so a target lies in the live
-   \ compiled region, which CODE-BYTES:AT never rejects.
-   at dbase@ DICT-SIZE + <  at cp@ 4 - > or  at ALIGNED? 0= or if
-      E-BP-TARGET throw
-   then
-   at FIND 0 < 0= IF exit THEN                \ already set
-   ctrl 1 and 0<>  TRAMP@ 0=  and if E-BP-TARGET throw then
-   FREE dup 0 < IF
-      drop S\" bp: table full\n" ERROR-TEXT:TYPE EXIT-STATUS:FULL throw
-   THEN   \ recoverable in the REPL
-   {: idx :}
+\ Plants slot idx's trap at `at` itself, on the instruction there; ctrl as
+\ BPADD's, a persistent trap with no trampoline becoming one-shot.
+: DIRECT ( n n n -- ) {: at ctrl idx :}
    at 4 CODE-BYTES:AT STR:DATA {: xt:^ :}
    ctrl  ctrl 1 and 0<> if  at idx TRAMP! 0= if drop 0 then  then {: kept :}
    xt kept idx BP-SET-SLOT
    xt TRAP-WORD xt BP-PATCH32 ;
 
+HB-TARGET-ARM64? [if]
+
+\ Slot idx's code for a body at `at` that takes n cells in registers; answers
+\ the address of the word the trap takes.
+: DETOUR ( n n n -- n ) {: at:n n:n idx:n :}
+   ENGINE-GPR:A64-DSTACK {: ds:n :}
+   ENGINE-GPR:A64-PASS0 {: r0:n :}
+   idx TRAMP-OF {: back:n :}
+   back TRAMP-OPEN
+   ds ds n 8 * A64ASM:ENC-SUBI DWORD+
+   n 0 ?do  r0 i +  ds  i 8 * A64ASM:ENC-LDR DWORD+  loop
+   at ENTRY+ 0= if E-BP-TARGET throw then
+   TRAMP-AT @ TRAMP-U @ + {: stores:n :}
+   n 0 ?do  r0 i +  ds  i 8 * A64ASM:ENC-STR DWORD+  loop
+   ds ds n 8 * A64ASM:ENC-ADDI DWORD+
+   TRAMP-AT @ TRAMP-U @ + {: trap:n :}
+   back B+
+   TRAMP-STORE
+   stores at - A64ASM:ENC-B  at CODE!
+   trap ;
+
+\ Plants slot idx's trap for a body at `at` that takes n cells in registers.
+: TRAP! ( n n n n -- ) {: at:n n:n ctrl:n idx:n :}
+   n 0= if at ctrl idx DIRECT exit then
+   at n idx DETOUR 4 CODE-BYTES:AT STR:DATA {: trap:^ :}
+   trap ctrl idx BP-SET-SLOT
+   trap TRAP-WORD trap BP-PATCH32 ;
+
+[then]
+
+HB-TARGET-X86-64? [if]
+
+\ No body takes cells in registers here.
+: TRAP! ( n n n n -- ) rot drop DIRECT ;
+
+[then]
+
+\ ctrl = (skip << 1) | persistent; an entry with no trampoline gets 0, one-shot
+\ with no skip.
+: BPADD ( n n -- ) {: xt ctrl :}
+   xt BODY {: at n :}
+   \ patch32 stores through the region's alias, so a target lies in the live
+   \ compiled region, which CODE-BYTES:AT never rejects.
+   at dbase@ DICT-SIZE + <  at cp@ 4 - > or  at ALIGNED? 0= or if
+      E-BP-TARGET throw
+   then
+   SETTLE
+   at FIND 0 < 0= IF exit THEN                \ already set
+   ctrl 1 and 0<>  n 0<> or  TRAMP@ 0=  and if E-BP-TARGET throw then
+   FREE dup 0 < IF
+      drop S\" bp: table full\n" ERROR-TEXT:TYPE EXIT-STATUS:FULL throw
+   THEN   \ recoverable in the REPL
+   {: idx :}
+   at 4 CODE-BYTES:AT STR:DATA LE:U32@ {: word :}
+   at n ctrl idx TRAP!
+   word idx SITE-WORD !  xt idx SITE-XT !  at idx SITE ! ;
+
 \ A copy word's mention compiles its steps into the caller, so a trap at its
-\ entry fires only for a call through its xt; says so after a breakpoint at
-\ code address at is set.
-: COPY-NOTE ( n -- ) {: at:n :}
+\ entry fires only for a call through its xt; says so after a breakpoint on
+\ the word whose xt is xt is set.
+: COPY-NOTE ( n -- ) {: xt:n :}
    ndict@ 0 ?do
       i XREF-REC {: rec:^ :}
-      rec NDICT:COPY?  rec XREF-START at =  and if
+      rec NDICT:COPY?  rec XREF-START xt =  and if
          s" bp: a mention of " ERROR-TEXT:TYPE  rec XREF-NAME$ ERROR-TEXT:TYPE
          S\"  compiles its steps into the caller; this fires only for a call through its xt\n" ERROR-TEXT:TYPE
          unloop exit
@@ -271,25 +420,26 @@ public
 : BPN ( n [ R -- S ] -- )                     \ persistent, silent for the first n hits
    XT>N dup rot 1 lshift 1 or BPADD COPY-NOTE ;
 
-\ Only a slot BPADD filled is patched back, through the pointer it stored, so
-\ an xt with no breakpoint returns before any byte is touched.
+\ Only a slot with a site is patched back, so an xt with no breakpoint
+\ touches no byte but the sites one-shots left when they fired.
 : BP- ( [ R -- S ] -- )                       \ remove a breakpoint
-   XT>N FIND dup 0 < IF drop exit THEN
-   {: idx :}  idx BP-SLOT-ADDR @ MATCH nullable
-      none OF s" debug: the slot FIND answered is empty"
-         EXIT-STATUS:INTERNAL die ENDOF
-      some OF ENDOF
-   ;MATCH {: at:^ :}
-   idx BP-SLOT-INSTR @ at RESTORED at BP-PATCH32       \ restore orig instr, clear slot
-   NULLABLE:NONE idx BP-SLOT-ADDR ! ;
+   SETTLE
+   XT>N BODY drop FIND dup 0 < IF drop exit THEN
+   DISARM ;
 
-: BP. ( -- )                                  \ list active breakpoints (addrs)
-   0 BEGIN dup BREAKPOINT:SLOTS < WHILE
-      dup BP-SLOT-ADDR @ MATCH nullable
+\ n as a hit prints it: 16 lowercase hex digits.
+: HEX. ( n -- )
+   16 FMT:HEX-WIDTH$ {: s:str :}
+   s STR:LEN 0 ?do  s STR:DATA i + c@ STR:ASCII-LOWER emit  loop ;
+
+\ A line per armed breakpoint: its word's xt, then the address its hits print.
+: BP. ( -- )
+   BREAKPOINT:SLOTS 0 ?do
+      i BP-SLOT-ADDR @ MATCH nullable
          none OF ENDOF
-         some OF PTR>N . cr ENDOF
+         some OF PTR>N  i SITE-XT @ HEX.  s"  " type  HEX. cr ENDOF
       ;MATCH
-      1 + REPEAT  drop ;
+   loop ;
 
 \ The last of package DEBUG's three files: no later source reopens it.
 seal-package

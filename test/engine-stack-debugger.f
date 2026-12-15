@@ -17,10 +17,12 @@ package STACK-LIFECYCLE-TEST
       ERR i + 8 >str s" habu-bp:" STR:= if 1+ then
    loop ;
 
-: DEBUGGER-VALUES ( -- n )
+: DEBUGGER-CELLS ( str -- n ) {: cell:str :}
    0 ERRLEN @ 16 - 0 max 0 ?do
-      ERR i + 16 >str s" 0000000000000011" STR:= if 1+ then
+      ERR i + 16 >str cell STR:= if 1+ then
    loop ;
+
+: DEBUGGER-VALUES ( -- n ) s" 0000000000000011" DEBUGGER-CELLS ;
 
 \ GO runs its word on `evaluate-closed`'s own stack, so only the live depth
 \ above that stack's base at the breakpoint decides what the dump shows.
@@ -38,7 +40,20 @@ package STACK-LIFECYCLE-TEST
    OUTLEN @ 0 T=
    ERR ERRLEN @ >str s" 0000000000000011" STR:CONTAINS? TTRUE
    DEBUGGER-VALUES 2 T=
-   DEBUGGER-LINES 7 T= ;
+   DEBUGGER-LINES 7 T=
+   s" a fired one-shot's word runs on and its slot serves the next breakpoint" T-LABEL
+   s" require src/habu/debug.f package SBP : A ( n -- n ) 1+ exit ; : B ( n -- n ) 2 * exit ; ' A DEBUG:BP+ : GO1 ( -- ) 16 A . 16 A . ; GO1 ' B DEBUG:BP+ : GO2 ( -- ) 16 A . 8 B . 8 B . ; GO2 ;package"
+   CHILD-RC 0 T=
+   OUT OUTLEN @ >str S\" 17\n17\n17\n16\n16\n" T$=
+   DEBUGGER-HITS 2 T=
+   s" 0000000000000010" DEBUGGER-CELLS 2 T=
+   s" 0000000000000008" DEBUGGER-CELLS 2 T=
+   s" a one-shot breakpoint on a body that begins with a compare and branch" T-LABEL
+   s" require src/habu/debug.f package SBP : Z5 ( bool -- n ) if 1 exit then 2 exit ; ' Z5 DEBUG:BP+ : GO ( -- ) true Z5 . false Z5 . true Z5 . ; GO ;package"
+   CHILD-RC 0 T=
+   OUT OUTLEN @ >str S\" 1\n2\n1\n" T$=
+   DEBUGGER-HITS 1 T=
+   s" ffffffffffffffff" DEBUGGER-CELLS 2 T= ;
 
 \ T0 enters KEEP with `ret`, TWICE with a load or `lea rbx,[rbx-8]`, CALLS with
 \ `str x30,[sp,#-16]!` or `call rel32`, QUOT with `adr` or `lea rcx,[rip+d]`,
@@ -50,6 +65,20 @@ package STACK-LIFECYCLE-TEST
    OUT OUTLEN @ >str s" 17" STR:CONTAINS? TTRUE
    OUT OUTLEN @ >str s" 25" STR:CONTAINS? TTRUE
    DEBUGGER-HITS 2 T=
+   s" persistent breakpoint prints the cells a word's body takes in registers" T-LABEL
+   s" require src/habu/debug.f package PBP : PAIR ( n n -- n ) + exit ; ' PAIR DEBUG:BP* : GO ( -- ) 5 17 PAIR . 5 17 PAIR . ; GO ;package"
+   CHILD-RC 0 T=
+   OUT OUTLEN @ >str S\" 22\n22\n" T$=
+   DEBUGGER-HITS 2 T=
+   DEBUGGER-VALUES 4 T=
+   s" 0000000000000005" DEBUGGER-CELLS 2 T=
+   s" a persistent breakpoint on a body that begins with a compare and branch" T-LABEL
+   s" require src/habu/debug.f package PBP : Z5 ( bool -- n ) if 1 exit then 2 exit ; ' Z5 DEBUG:BP* : GO ( -- ) true Z5 . false Z5 . ; GO ;package"
+   CHILD-RC 0 T=
+   OUT OUTLEN @ >str S\" 1\n2\n" T$=
+   DEBUGGER-HITS 2 T=
+   s" ffffffffffffffff" DEBUGGER-CELLS 2 T=
+   s" 0000000000000000" DEBUGGER-CELLS 2 T=
    s" persistent breakpoint runs an entry out of line and resumes" T-LABEL
    s" require src/habu/debug.f package PBP : TWICE ( n -- n ) dup + exit ; ' TWICE DEBUG:BP* : GO ( -- ) 21 TWICE . 3 TWICE . ; GO ;package"
    CHILD-RC 0 T=

@@ -26,6 +26,11 @@ public
 21 constant A64-HOME0
 4 constant A64-HOMES
 
+\ x9 to x15, A64-PASS from A64-PASS0, carry the top cells a call of a word's
+\ body passes, deepest first, and the results it gives back.
+9 constant A64-PASS0
+7 constant A64-PASS
+
 1 A64-DSTACK lshift
 1 A64-INDEX lshift or
 1 A64-FRAME lshift or
@@ -207,9 +212,10 @@ $36C0 constant BPTRAMP-CELL
 package BREAKPOINT
 public
 8 constant SLOTS
-\ The longest form: two words and a quad on arm64, a 15-byte instruction and
-\ `jmp rel32` on x86-64.
-: TRAMP ( -- n ) HB-TARGET-X86-64? if 20 exit then 16 ;
+\ The longest form: a 15-byte instruction and `jmp rel32` on x86-64; on arm64
+\ the entry's, two words and a quad, with the 2n + 3 words that move n =
+\ ENGINE-GPR:A64-PASS cells onto the data stack around the trap and back.
+: TRAMP ( -- n ) HB-TARGET-X86-64? if 20 exit then 84 ;
 : BYTES ( -- n ) SLOTS TRAMP * ;
 ;package
 $36D0 constant BPTAB-OFF

@@ -687,7 +687,8 @@ variable GDB-SKEWED
 \ page RW removes execute permission from the patcher's next instruction.
 \ Rejection must precede both the patch and publication of a breakpoint slot, so
 \ BP. lists the one valid breakpoint after the rejected arm and after a BP- of
-\ an xt with none, and nothing once that one is removed.
+\ an xt with none, and nothing once that one is removed. The child prints
+\ VALID's xt first; BP.'s line starts with it.
 \ atomic-cas is a primitive, whose tick is an opaque xt no typed slot admits, so
 \ the child stores it through a TRUSTED setter.
 : GDB-BREAKPOINT-REJECTION ( -- )
@@ -699,19 +700,26 @@ variable GDB-SKEWED
    s" TYPED-VARIABLE TARGET-XT [ n n ^n -- n ] TRUSTED: TARGET-SET ( -- ) ['] atomic-cas TARGET-XT ! ; TARGET-SET" GE-SRC-LINE
    s" TYPED-VARIABLE NONE-XT [ n -- n ]" GE-SRC-LINE
    s" CAST: TARGET>ADDR ( [ n n ^n -- n ] -- n )" GE-SRC-LINE
+   s" CAST: VALID>ADDR ( [ n -- n ] -- n )" GE-SRC-LINE
+   s" : HEXOUT ( n -- ) 16 0 ?do dup 60 i 4 * - rshift 15 and dup 10 < if 48 + else 87 + then emit loop drop cr ;" GE-SRC-LINE
    s" create SAVED-CODE 16 allot" GE-SRC-LINE
    s" : SUBJECT ( -- ^u8 ) TARGET-XT @ TARGET>ADDR 16 CODE-BYTES:AT str> drop ;" GE-SRC-LINE
    s" : ARM ( -- ) TARGET-XT @ DEBUG:BP+ ;" GE-SRC-LINE
-   s" : CHECK ( -- ) VALID-XT @ DEBUG:BP+ SUBJECT SAVED-CODE 16 BYTE-COPY DEBUG:BP." GE-SRC-LINE
+   s" : CHECK ( -- ) VALID-XT @ VALID>ADDR HEXOUT VALID-XT @ DEBUG:BP+ SUBJECT SAVED-CODE 16 BYTE-COPY DEBUG:BP." GE-SRC-LINE
    s" ['] ARM catch . DEBUG:BP." GE-SRC-LINE
    s" SUBJECT 16 >str SAVED-CODE 16 >str STR:= if 1 else 0 then . NONE-XT @ DEBUG:BP- DEBUG:BP." GE-SRC-LINE
    s" VALID-XT @ DEBUG:BP- DEBUG:BP. ; CHECK ;package" GE-SRC-LINE
    s" unsupported breakpoint target" GE-HB-RUN-STDIN
-   GT-OUT$ GDB-LINE$ {: at:str :}
+   GT-OUT$ GDB-LINE$ {: xt:str :}
+   GT-OUT$ {: out:str :}
+   out STR:DATA xt STR:LEN 1 + +  out STR:LEN xt STR:LEN 1 + - 0 max  >str GDB-LINE$
+   {: at:str :}
+   at xt STR:STARTS-WITH? 0= if s" BP. lists the breakpoint's word by its xt" GE-FAIL then
    SB-RESET
-   at SB-APPEND S\" \n\n-9300\n" SB-APPEND
-   at SB-APPEND S\" \n\n1\n" SB-APPEND
-   at SB-APPEND S\" \n\n" SB-APPEND
+   xt SB-APPEND S\" \n" SB-APPEND
+   at SB-APPEND S\" \n-9300\n" SB-APPEND
+   at SB-APPEND S\" \n1\n" SB-APPEND
+   at SB-APPEND S\" \n" SB-APPEND
    SB$ s" named breakpoint rejection preserves the listing and code" GE-EXPECT-OUT
    s" PASS: unsupported breakpoint rejects before changing slots or code" type cr ;
 
