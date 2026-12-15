@@ -79,15 +79,16 @@ ENGINE-GPR:A64-INDEX constant IDX
 \ the stack. x18 is Darwin's. x25 is the innermost loop index. x29 is the link
 \ of the frame record a calling unit keeps. x16 and x17 are this file's
 \ temporaries, a literal and an address, and hold no value between two of its
-\ words; d0 is its float temporary likewise. The float vregs are d16 to d31. A
-\ body is entered by `bl` or `blr` and leaves by `ret` through x30.
+\ words; d0 is its float temporary likewise. x4 carries a reading quotation's
+\ record into its body. T0 uses x21 to x24 for nothing. The float vregs are d16
+\ to d31. A body is entered by `bl` or `blr` and leaves by `ret` through x30.
 \
 \ The machine register of each integer vreg; an index past it, a float vreg,
 \ throws E-LAYOUT-BOUNDS.
 NVREG TYPED-BUFFER REGS n
  9 0 REGS !  10 1 REGS !  11 2 REGS !  12 3 REGS !  13 4 REGS !
-14 5 REGS !  15 6 REGS !  23 7 REGS !  24 8 REGS !  21 9 REGS !
-22 10 REGS !  6 11 REGS !  7 12 REGS !  8 13 REGS !
+14 5 REGS !  15 6 REGS !   0 7 REGS !   1 8 REGS !   2 9 REGS !
+ 3 10 REGS !  6 11 REGS !  7 12 REGS !  8 13 REGS !
 
 : REG ( vreg -- n ) VREG>N REGS @ ;
 
