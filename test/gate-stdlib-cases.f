@@ -867,6 +867,11 @@ SUITE triangle
    src/lib/triangle-test.f
 ;SUITE
 
+\ The stretch of a segment inside an axis-aligned box.
+SUITE box
+   src/lib/box-test.f
+;SUITE
+
 SUITE log
    src/lib/log-test.f
 ;SUITE
