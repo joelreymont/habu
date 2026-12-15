@@ -365,6 +365,17 @@ public
 
 : ENC-LDRB-RR ( n n n -- n ) XR3 $38606800 RRR ;
 
+: ENC-STR-RR ( n n n bool -- n )
+   {: s:bool :} XR3 $F8206800 RRR  s if $1000 or then ;
+
+: ENC-STRW-RR ( n n n bool -- n )
+   {: s:bool :} XR3 $B8206800 RRR  s if $1000 or then ;
+
+: ENC-STRH-RR ( n n n bool -- n )
+   {: s:bool :} XR3 $78206800 RRR  s if $1000 or then ;
+
+: ENC-STRB-RR ( n n n -- n ) XR3 $38206800 RRR ;
+
 \ The D-file forms differ in bit 26 (V), the SIMD&FP file. DDI 0487 C6.2.
 : ENC-LDRD ( n n n -- n ) DRXN 8 SCALE/ ?IMM12 $FD400000 RRI ;
 

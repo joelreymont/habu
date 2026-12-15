@@ -210,8 +210,14 @@ public
 \ CHAINS. Two literal shifts `x a op1 b op2 x +`, a literal shift under an add,
 \ `x k lshift y +` and `y x k lshift +`, for every amount of AMOUNTS, answer as
 \ the same words with their amounts in locals, on each of XS; x is read again,
-\ so its first read is a copy. An access `p i <scale> + <fetch>`, and
-\ `i <scale> p +`, of each width answers as the one with its scale in a local.
+\ so its first read is a copy. An access `p i <scale> + <fetch>`, `v p i <scale>
+\ + <store>`, and either with `i <scale> p +`, of each width answers as the one
+\ with its scale in a local, and so does `p i cells + @`; the store's bytes are
+\ STORE-V's and every other byte keeps its fill. `i cells dup p + @` keeps the
+\ shifted index, and `p i + dup PTR>N swap CELL-VIEW !` stores the address it
+\ stores to, so neither may fold its add away. A mask then a shift, `x m and a
+\ op x +`, answers as the same words with m and a in locals, for each of MASKS
+\ and AMOUNTS.
 
 private
 
@@ -298,6 +304,9 @@ create CHAIN-BUF 72 allot
    w 4 = if p i k lshift + LE:U32@ exit then
    p i k lshift + CELL-VIEW @ ;
 
+: F8C ( ^n n -- n ) {: p:^n i:n :} p i cells + @ ;
+: KEPT-INDEX ( ^n n -- n n ) {: p:^n i:n :} i cells dup p + @ ;
+
 : FETCHES ( -- )
    72 0 ?do i 37 * 5 + >U8 CHAIN-BUF i + c! loop
    8 0 ?do
@@ -309,7 +318,82 @@ create CHAIN-BUF 72 allot
       CHAIN-BUF i F4R  CHAIN-BUF i 2 4 FETCH-REF T=
       CHAIN-BUF i F8  CHAIN-BUF i 3 8 FETCH-REF T=
       CHAIN-BUF i F8R  CHAIN-BUF i 3 8 FETCH-REF T=
+      CHAIN-BUF CELL-VIEW i F8C  CHAIN-BUF i 3 8 FETCH-REF T=
+      CHAIN-BUF CELL-VIEW i KEPT-INDEX  CHAIN-BUF i 3 8 FETCH-REF T=  i 8 * T=
    loop ;
+
+create STORE-A 72 allot
+create STORE-B 72 allot
+$0123456789ABCDEF constant STORE-V
+
+: S1 ( u8 ^u8 n -- ) {: v:u8 p:^u8 i:n :} v p i + c! ;
+: S1R ( u8 ^u8 n -- ) {: v:u8 p:^u8 i:n :} v i p + c! ;
+: S2 ( n ^u8 n -- ) {: v:n p:^u8 i:n :} v p i 2 * + LE:U16! ;
+: S2R ( n ^u8 n -- ) {: v:n p:^u8 i:n :} v i 2 * p + LE:U16! ;
+: S4 ( n ^u8 n -- ) {: v:n p:^u8 i:n :} v p i 4 * + LE:U32! ;
+: S4R ( n ^u8 n -- ) {: v:n p:^u8 i:n :} v i 4 * p + LE:U32! ;
+: S8 ( n ^u8 n -- ) {: v:n p:^u8 i:n :} v p i cells + CELL-VIEW ! ;
+: S8R ( n ^u8 n -- ) {: v:n p:^u8 i:n :} v i cells p + CELL-VIEW ! ;
+
+\ The w-byte store of v at p + i * 2^k.
+: STORE-REF ( n ^u8 n n n -- ) {: v:n p:^u8 i:n k:n w:n :}
+   w 1 = if v >U8 p i k lshift + c! exit then
+   w 2 = if v p i k lshift + LE:U16! exit then
+   w 4 = if v p i k lshift + LE:U32! exit then
+   v p i k lshift + CELL-VIEW ! ;
+
+: S-SELF ( ^u8 n -- ) {: p:^u8 i:n :} p i + dup PTR>N swap CELL-VIEW ! ;
+
+: STORE-FILL ( -- )
+   72 0 ?do i 37 * 5 + >U8 dup STORE-A i + c!  STORE-B i + c! loop ;
+
+\ How many bytes STORE-A and STORE-B differ in.
+: STORE-DIFFS ( -- n )
+   0 72 0 ?do STORE-A i + c@ STORE-B i + c@ <> if 1+ then loop ;
+
+\ Byte j of STORE-B once w bytes of STORE-V are stored at offset o.
+: WANT-BYTE ( n n n -- n ) {: j:n o:n w:n :}
+   j o >=  j o w + < and if STORE-V j o - 8 * rshift $FF and exit then
+   j 37 * 5 + $FF and ;
+
+\ STORE-B after the reference store of scale k and width w at index x holds
+\ STORE-V's w bytes there and its fill elsewhere, and STORE-A, after the
+\ store under test, agrees with it.
+: STORE-AGREES ( n n n -- ) {: x:n k:n w:n :}
+   STORE-V STORE-B x k w STORE-REF
+   x k lshift {: o:n :}
+   0 72 0 ?do STORE-B i + c@  i o w WANT-BYTE <> if 1+ then loop 0 T=
+   STORE-DIFFS 0 T= ;
+
+: STORES ( -- )
+   STORE-V >U8 {: b:u8 :}
+   8 0 ?do
+      STORE-FILL b STORE-A i S1  i 0 1 STORE-AGREES
+      STORE-FILL b STORE-A i S1R  i 0 1 STORE-AGREES
+      STORE-FILL STORE-V STORE-A i S2  i 1 2 STORE-AGREES
+      STORE-FILL STORE-V STORE-A i S2R  i 1 2 STORE-AGREES
+      STORE-FILL STORE-V STORE-A i S4  i 2 4 STORE-AGREES
+      STORE-FILL STORE-V STORE-A i S4R  i 2 4 STORE-AGREES
+      STORE-FILL STORE-V STORE-A i S8  i 3 8 STORE-AGREES
+      STORE-FILL STORE-V STORE-A i S8R  i 3 8 STORE-AGREES
+      STORE-A i S-SELF  STORE-A i + CELL-VIEW @  STORE-A i + PTR>N T=
+   loop ;
+
+7 constant NMASKS
+NMASKS TYPED-BUFFER MASKS n
+$F 0 MASKS !  $F0 1 MASKS !  $FFFF 2 MASKS !  MAX-N 3 MASKS !  -2 4 MASKS !
+MIN-N 5 MASKS !  $FF00FF 6 MASKS !
+
+: MASK-REF ( n n n bool -- n ) {: x:n m:n a:n r:bool :}
+   r if x m and a rshift x + exit then
+   x m and a lshift x + ;
+
+: MASKED ( n n bool -- ) {: m:n a:n r:bool :}
+   NAMES @ 1+ NAMES !  TEXT 0 VEC:RESIZE
+   s" :" T+ NAME+  s"  ( n -- n ) {: x:n :} x" T+
+   m N+ s"  and" T+  a N+  s"  " T+ r SHIFT$ T+  s"  x + ;" T+
+   false CALLS
+   NXS 0 ?do i GOTS @  i XS @ m a r MASK-REF T= loop ;
 
 public
 
@@ -321,6 +405,10 @@ public
    s" tier 0's literal shift under an add answers as its amount in a local" T-LABEL
    NAMOUNTS 0 ?do i AMOUNTS @ false UNDER  i AMOUNTS @ true UNDER loop
    s" tier 0's scaled accesses answer as their scale in a local" T-LABEL
-   FETCHES ;
+   FETCHES  STORES
+   s" tier 0's mask then literal shift answers as its mask and amount in locals" T-LABEL
+   NMASKS 0 ?do NAMOUNTS 0 ?do
+      j MASKS @ i AMOUNTS @ false MASKED  j MASKS @ i AMOUNTS @ true MASKED
+   loop loop ;
 
 ;package

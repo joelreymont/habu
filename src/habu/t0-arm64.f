@@ -6,14 +6,18 @@
 \ FILL-SLOT stores its words into the EMIT- and src/habu/t0-label.f (LABEL)
 \ cells for CTARGET-ARCH:AARCH64.
 \
-\ THE PEEPHOLE. The last words COPY, a run of SHIFT-LITs or ADD-RR emitted are
-\ described from PEEP-AT to the end of RAW while nothing follows them, and the
-\ next word that overwrites their result rewrites them: an operation on a copy
-\ reads the copy's source instead (SRC), the shifts of one register become one
-\ bitfield move (FIELD-OUT), a left shift under an add becomes the add's
-\ shifted operand, and a load into an add's sum takes the add's operands as
-\ base and index. A head or a landing, where a path that did not run the words
-\ joins, and a new unit forget them.
+\ THE PEEPHOLE. The last words COPY, ADD-RR, an `and` of one run of ones, or a
+\ run of SHIFT-LITs, which extends such an `and` just before it, are described
+\ from PEEP-AT to the end of RAW while nothing follows them, and the next word
+\ that overwrites their result rewrites them: an operation on a copy reads the
+\ copy's source instead (SRC), the mask and shifts of one register become the
+\ bitfield move FIELD-OUT writes, a left shift under an add becomes the add's
+\ shifted operand, and a load into an add's sum takes the add's operands as base
+\ and index. OP-LAST and STORE-LAST, after which no word reads their s or a,
+\ rewrite them too: an add takes a left shift of its other operand as its
+\ shifted operand, and a store to an add's sum takes the add's operands as base
+\ and index. A head or a landing, where a path that did not run the words joins,
+\ and a new unit forget them.
 \
 \ PLACE (src/habu/t0-place.f) places the units. LINKED adds the standard frame
 \ record to the frame, so a debugger or `perf --call-graph fp` follows the
@@ -300,6 +304,16 @@ variable PEEP-P
    rd rn lo  lo w + 1- ENC-UBFM W
    rd rd p ENC-LSLI W ;
 
+\ rd described as bits lo .. lo+w-1 of rn at bit p, from here.
+: FIELD-OPEN ( n n n n n -- ) {: rd:n rn:n lo:n w:n p:n :}
+   PK-FIELD HERE-OFF rd rn 0 PEEP!  lo PEEP-LO !  w PEEP-W !  p PEEP-P ! ;
+
+\ The field's words rewritten from PEEP-AT.
+: FIELD-EMIT ( n -- ) {: rd:n :}
+   RAW PEEP-AT @ VEC:RESIZE
+   rd PEEP-RN @ PEEP-LO @ PEEP-W @ PEEP-P @ FIELD-OUT
+   HERE-OFF PEEP-END ! ;
+
 \ The field moved right by a: the bits that pass bit 0 leave it.
 : FIELD>> ( n -- ) {: a:n :}
    PEEP-P @ a - {: p:n :}
@@ -313,16 +327,25 @@ variable PEEP-P
    PEEP-P @ b + {: p:n :}
    p PEEP-P !  PEEP-W @ 64 p - min PEEP-W ! ;
 
+\ Whether the last words are a lone left shift of r.
+: LSL? ( n -- bool ) {: r:n :}
+   PK-FIELD r PEEP?  PEEP-LO @ 0= and
+   PEEP-W @ 0 > and  PEEP-W @ PEEP-P @ + 64 = and ;
+
+\ rd becomes rn + x shifted left by k, the shift of x's register just
+\ emitted cut.
+: ADD-SHIFTED ( n n -- ) {: rd:n rn:n :}
+   PEEP-AT @ PEEP-RN @ PEEP-P @ {: at:n x:n k:n :}
+   UNDO
+   rd rn x k ENC-ADD-LSL W
+   PK-ADD at rd rn x PEEP!  k PEEP-P ! ;
+
 \ rd becomes rn + rm; a lone left shift of rd just emitted, rm another
-\ register, becomes the add's shifted operand.
-: ADD-RR ( n n n -- ) {: rd:n rn:n rm:n :}
-   PK-FIELD rd PEEP?  rm rd <> and  PEEP-LO @ 0= and
-   PEEP-W @ 0 > and  PEEP-W @ PEEP-P @ + 64 = and if
-      PEEP-AT @ PEEP-RN @ PEEP-P @ {: at:n x:n k:n :}
-      UNDO
-      rd rm x k ENC-ADD-LSL W
-      PK-ADD at rd rm x PEEP!  k PEEP-P ! exit
-   then
+\ register, becomes the add's shifted operand, and so does one of rm when
+\ last says no later word reads rm.
+: ADD-RR ( n n n bool -- ) {: rd:n rn:n rm:n last:bool :}
+   rd LSL?  rm rd <> and if rd rm ADD-SHIFTED exit then
+   last  rm LSL? and  if rd rn ADD-SHIFTED exit then
    HERE-OFF {: at:n :}
    rd rn rm ENC-ADD W
    PK-ADD at rd rn rm PEEP! ;
@@ -333,14 +356,25 @@ variable PEEP-P
    PK-ADD rd PEEP? 0= if false exit then
    PEEP-P @ 0=  n 1 > PEEP-P @ n POW2-EXP = and  or ;
 
+\ The add's base, index and whether it shifts the index, the add cut.
+: ADD-PARTS ( -- n n bool )
+   PEEP-RN @ PEEP-RM @ PEEP-P @ 0<>  UNDO ;
+
 \ An n-byte load into rt at the add's base and index, the add cut.
 : LOAD-RR ( n n -- ) {: rt:n n:n :}
-   PEEP-RN @ PEEP-RM @ PEEP-P @ 0<> {: b:n x:n s:bool :}
-   UNDO
+   ADD-PARTS {: b:n x:n s:bool :}
    n 1 = if rt b x ENC-LDRB-RR W exit then
    n 2 = if rt b x s ENC-LDRH-RR W exit then
    n 4 = if rt b x s ENC-LDRW-RR W exit then
    rt b x s ENC-LDR-RR W ;
+
+\ An n-byte store of rt at the add's base and index, the add cut.
+: STORE-RR ( n n -- ) {: rt:n n:n :}
+   ADD-PARTS {: b:n x:n s:bool :}
+   n 1 = if rt b x ENC-STRB-RR W exit then
+   n 2 = if rt b x s ENC-STRH-RR W exit then
+   n 4 = if rt b x s ENC-STRW-RR W exit then
+   rt b x s ENC-STR-RR W ;
 
 \ A head or a landing here.
 : JOIN-MARK ( -- LABEL:head ) PEEP-OFF PLACE:MARK ;
@@ -542,13 +576,26 @@ variable PEEP-P
    r r n CELL * false XFER ;
 
 \ ---- arithmetic --------------------------------------------------------------
-: OP ( vreg vreg alu -- )
-   {: d:vreg s:vreg o:alu :}
+\ OP, and OP-LAST, whose s no later word reads.
+: OP-AS ( vreg vreg alu bool -- )
+   {: d:vreg s:vreg o:alu last:bool :}
    d REG s REG {: rd:n rs:n :}
    rd SRC {: rn:n :}
    rs rd = if rn else rs then {: rm:n :}
-   o ALU>N OP-ADD ALU>N = if rd rn rm ADD-RR exit then
+   o ALU>N OP-ADD ALU>N = if rd rn rm last ADD-RR exit then
    rd rn rm o ALU>N ALU-RR @ execute W ;
+
+: OP ( vreg vreg alu -- ) false OP-AS ;
+: OP-LAST ( vreg vreg alu -- ) true OP-AS ;
+
+\ The lowest bit of v and how many ones run from it, or a width of 0 when v
+\ is 0, all ones or more than one run.
+: ONES ( n -- n n ) {: v:n :}
+   v 0= v -1 = or if 0 0 exit then
+   v trailing-zeros {: lo:n :}
+   v lo rshift {: m:n :}
+   m 1+ m and 0<> if 0 0 exit then
+   lo  64 m leading-zeros - ;
 
 : OP-LIT ( vreg n alu -- )
    {: d:vreg v:n o:alu :}
@@ -556,6 +603,10 @@ variable PEEP-P
    r SRC {: s:n :}
    k OP-ADD ALU>N = if r s v ADD-IMM exit then
    k OP-SUB ALU>N = if r s v negate ADD-IMM exit then
+   k OP-AND ALU>N = if
+      v ONES {: lo:n w:n :}
+      w 0 > if r s lo w lo FIELD-OPEN  r FIELD-EMIT exit then
+   then
    v LIMM? if
       r s v >LIMM  k OP-AND ALU>N - ALU-LOGI @ execute W exit
    then
@@ -579,14 +630,9 @@ variable PEEP-P
 : SHIFT-LIT ( vreg n shifter -- )
    {: d:vreg v:n o:shifter :}
    d REG {: rd:n :}
-   PK-FIELD rd PEEP? 0= if
-      rd SRC {: rn:n :}
-      PK-FIELD HERE-OFF rd rn 0 PEEP!  0 PEEP-LO !  64 PEEP-W !
-   then
+   PK-FIELD rd PEEP? 0= if  rd  rd SRC  0 64 0 FIELD-OPEN  then
    v 63 and  o SHIFTER>N SH-LEFT SHIFTER>N = if FIELD<< else FIELD>> then
-   RAW PEEP-AT @ VEC:RESIZE
-   rd PEEP-RN @ PEEP-LO @ PEEP-W @ PEEP-P @ FIELD-OUT
-   HERE-OFF PEEP-END ! ;
+   rd FIELD-EMIT ;
 
 : MULX ( vreg vreg -- )
    {: d:vreg s:vreg :}
@@ -750,6 +796,17 @@ variable PEEP-P
    n 4 = if s REG a REG off ENC-STRW W exit then
    s FLOAT? if s DREG a REG off ENC-STRD W exit then
    s REG a REG off ENC-STR W ;
+
+\ A store to the sum of the add just emitted, the add's register a not read
+\ after, at its base and index; a float's stores as STORE.
+: STORE-LAST ( vreg vreg n width -- )
+   {: s:vreg a:vreg off:n w:width :}
+   w WIDTH>N {: n:n :}
+   s FLOAT? 0=  off 0= and if
+      s REG a REG {: rt:n ra:n :}
+      rt ra <>  ra n INDEXED? and if rt n STORE-RR exit then
+   then
+   s a off w STORE ;
 
 : ATOMIC-FETCH ( vreg vreg -- ) {: d:vreg a:vreg :}  d REG a REG ENC-LDAR W ;
 : ATOMIC-FETCH32 ( vreg vreg -- ) {: d:vreg a:vreg :}  d REG a REG ENC-LDARW W ;
@@ -961,6 +1018,7 @@ variable PEEP-P
    ['] REC-QUOT k EMIT-REC-QUOT-XT !
    ['] ENV-LOAD k EMIT-ENV-LOAD-XT !
    ['] OP k EMIT-OP-XT !
+   ['] OP-LAST k EMIT-OP-LAST-XT !
    ['] OP-LIT k EMIT-OP-LIT-XT !
    ['] ADD-LIT k EMIT-ADD-XT !
    ['] SHIFT k EMIT-SHIFT-XT !
@@ -993,6 +1051,7 @@ variable PEEP-P
    ['] DISP? k EMIT-DISP?-XT !
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !
+   ['] STORE-LAST k EMIT-STORE-LAST-XT !
    ['] TOR k EMIT-TOR-XT !
    ['] RFROM k EMIT-RFROM-XT !
    ['] RFETCH k EMIT-RFETCH-XT !

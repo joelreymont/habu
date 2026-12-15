@@ -772,6 +772,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    ['] REC-QUOT k EMIT-REC-QUOT-XT !
    ['] ENV-LOAD k EMIT-ENV-LOAD-XT !
    ['] OP k EMIT-OP-XT !
+   ['] OP k EMIT-OP-LAST-XT !
    ['] OP-LIT k EMIT-OP-LIT-XT !
    ['] ADD-LIT k EMIT-ADD-XT !
    ['] SHIFT k EMIT-SHIFT-XT !
@@ -804,6 +805,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    ['] DISP? k EMIT-DISP?-XT !
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !
+   ['] STORE k EMIT-STORE-LAST-XT !
    ['] CALL k EMIT-CALL-XT !
    ['] TAIL k EMIT-TAIL-XT !
    ['] XT-CALL k EMIT-EXECUTE-XT !

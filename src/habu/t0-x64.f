@@ -1099,6 +1099,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    ['] REC-QUOT k EMIT-REC-QUOT-XT !
    ['] ENV-LOAD k EMIT-ENV-LOAD-XT !
    ['] OP k EMIT-OP-XT !
+   ['] OP k EMIT-OP-LAST-XT !
    ['] OP-LIT k EMIT-OP-LIT-XT !
    ['] ADD-LIT k EMIT-ADD-XT !
    ['] SHIFT k EMIT-SHIFT-XT !
@@ -1131,6 +1132,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    ['] DISP? k EMIT-DISP?-XT !
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !
+   ['] STORE k EMIT-STORE-LAST-XT !
    ['] CALL k EMIT-CALL-XT !
    ['] TAIL k EMIT-TAIL-XT !
    ['] CALL-SELF k EMIT-CALL-SELF-XT !

@@ -13,10 +13,10 @@
 \ words that move a whole cell take a vreg of either class and the emitter
 \ picks the instruction: EMIT-LIT, EMIT-PUSH, EMIT-POP, EMIT-SPILL, EMIT-FILL,
 \ EMIT-MOV, EMIT-EXCHANGE, EMIT-SLOT-STORE, EMIT-SLOT-LOAD, EMIT-REC-STORE, and
-\ EMIT-LOAD and EMIT-STORE at CELL-W for the loaded or stored value. EMIT-FOP's
-\ and EMIT-FMA's vregs, EMIT-FFLAG's operands, EMIT-S>F's result and EMIT-F>S's
-\ operand are float vregs on a target that has them; every other vreg operand
-\ is an integer vreg.
+\ EMIT-LOAD, EMIT-STORE and EMIT-STORE-LAST at CELL-W for the loaded or stored
+\ value. EMIT-FOP's and EMIT-FMA's vregs, EMIT-FFLAG's operands, EMIT-S>F's
+\ result and EMIT-F>S's operand are float vregs on a target that has them;
+\ every other vreg operand is an integer vreg.
 \
 \ `loop` steps while index < limit, signed; `+loop` steps until the index crosses
 \ the boundary between limit - 1 and limit in the step's direction; `?do` enters
@@ -421,6 +421,7 @@ ARCHES TYPED-BUFFER EMIT-ENV-LOAD-XT [ vreg n -- ]
 
 \ ---- arithmetic --------------------------------------------------------------
 ARCHES TYPED-BUFFER EMIT-OP-XT [ vreg vreg alu -- ]
+ARCHES TYPED-BUFFER EMIT-OP-LAST-XT [ vreg vreg alu -- ]
 ARCHES TYPED-BUFFER EMIT-OP-LIT-XT [ vreg n alu -- ]
 ARCHES TYPED-BUFFER EMIT-ADD-XT [ vreg vreg n -- ]
 ARCHES TYPED-BUFFER EMIT-SHIFT-XT [ vreg vreg shifter -- ]
@@ -460,6 +461,10 @@ ARCHES TYPED-BUFFER EMIT-F>S-XT [ vreg vreg -- ]
    d CACHE-DROP  d s o CUR @ EMIT-OP-XT @ execute ;
 : EMIT-OP-LIT ( vreg n alu -- ) {: d:vreg v:n o:alu :}
    d CACHE-DROP  d v o CUR @ EMIT-OP-LIT-XT @ execute ;
+
+\ EMIT-OP where no later word reads s, which may then hold any value.
+: EMIT-OP-LAST ( vreg vreg alu -- ) {: d:vreg s:vreg o:alu :}
+   d CACHE-DROP  d s o CUR @ EMIT-OP-LAST-XT @ execute ;
 
 \ d becomes a plus n; d may be a.
 : EMIT-ADD ( vreg vreg n -- ) {: d:vreg a:vreg v:n :}
@@ -570,6 +575,7 @@ ARCHES TYPED-BUFFER EMIT-F>S-XT [ vreg vreg -- ]
 ARCHES TYPED-BUFFER EMIT-DISP?-XT [ n width -- bool ]
 ARCHES TYPED-BUFFER EMIT-LOAD-XT [ vreg vreg n width -- ]
 ARCHES TYPED-BUFFER EMIT-STORE-XT [ vreg vreg n width -- ]
+ARCHES TYPED-BUFFER EMIT-STORE-LAST-XT [ vreg vreg n width -- ]
 
 \ Whether EMIT-LOAD and EMIT-STORE of w bytes encode the offset n, which each of
 \ them requires; every target encodes 0.
@@ -581,6 +587,9 @@ ARCHES TYPED-BUFFER EMIT-STORE-XT [ vreg vreg n width -- ]
 : EMIT-LOAD ( vreg vreg n width -- ) {: d:vreg a:vreg off:n w:width :}
    d CACHE-DROP  d a off w CUR @ EMIT-LOAD-XT @ execute ;
 : EMIT-STORE ( vreg vreg n width -- ) CUR @ EMIT-STORE-XT @ execute ;
+
+\ EMIT-STORE where no later word reads a, which may then hold any value.
+: EMIT-STORE-LAST ( vreg vreg n width -- ) CUR @ EMIT-STORE-LAST-XT @ execute ;
 
 \ ---- calls -------------------------------------------------------------------
 ARCHES TYPED-BUFFER EMIT-CALL-XT [ n n -- ]

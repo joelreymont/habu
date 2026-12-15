@@ -436,6 +436,11 @@ variable FREE                       \ bit k set: no entry holds vreg k
    1 r VREG>N lshift CACHED @ and 0<>
    FREE @ r FLOAT? CLASS-MASK and SPARE 0<>  and ;
 
+\ Whether no later word reads r: no entry holds it and it holds no cell. A vreg TAKE
+\ handed out may be free yet read, so none is held when this is asked.
+: SPENT? ( vreg -- bool ) {: r:vreg :}
+   1 r VREG>N lshift  FREE @ CACHED @ invert and  and 0<> ;
+
 \ How many entries hold vreg v at offset off.
 : AT-OFF ( n n -- n ) {: v:n off:n :}
    0 VS-N @ 0 ?do
@@ -746,8 +751,8 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
       TOP 1- REMOVE exit
    then
    comm if INTO-EITHER else INTO-SECOND then {: d:vreg s:vreg :}
-   d s o EMIT-OP
-   TOP REMOVE ;
+   TOP REMOVE
+   s SPENT? if d s o EMIT-OP-LAST else d s o EMIT-OP then ;
 
 : DIVISOR? ( -- bool )
    VS-N @ 0= if false exit then
@@ -820,8 +825,8 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
    2 ENSURE
    w WIDTH>N CELL = if TOP 1- MAT-ANY else TOP 1- MAT then
    TOP w MAT-ADDR {: s:vreg a:vreg off:n :}
-   s a off w EMIT-STORE
-   REMOVE2 ;
+   REMOVE2
+   a SPENT? if s a off w EMIT-STORE-LAST else s a off w EMIT-STORE then ;
 
 \ An atomic load by q ( d a -- ) from the top's address.
 : ATOMIC-LOAD ( [ vreg vreg -- ] -- )
