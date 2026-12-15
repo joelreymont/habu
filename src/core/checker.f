@@ -12600,8 +12600,8 @@ defer VREC-READ-XT ( str n -- n nominal )
 : VREC-I-STR ( n -- str ) {: node:n :}
    VREC-STR node VN.A@ VREC-BYTE+ node VN.B@ >str ;
 
-\ VREC-PUSH-FIELDS minted each var and row it sets NSCOPE on, and its walk takes no
-\ trail mark, so no undo reaches the write.
+\ VREC-PUSH-FIELDS minted each var and row it sets NSCOPE or NLINEAR on, and its walk
+\ takes no trail mark, so no undo reaches the write.
 : VREC-INST ( n -- n ) {: node:n :}
    node 0= IF 0 EXIT THEN
    node VN.TAG@ case
@@ -12609,7 +12609,7 @@ defer VREC-READ-XT ( str n -- n nominal )
       VR-VAR of
          node VN.A@ VREC-I-TV
          node VN.B@ 0 <> IF dup PAY NSCOPE! THEN
-         node VN.C@ 0 <> IF node VN.C@ over PAY NLINEAR-RAISE THEN
+         node VN.C@ 0 <> IF node VN.C@ over PAY NLINEAR! THEN
       endof
       VR-ROW of
          node VN.A@ VREC-I-RV
@@ -19029,6 +19029,8 @@ package CHECK
 1 TVK-MOVED lshift or  1 TVK-NOMINAL lshift or  constant E-KINDS-KEPT
 : E-KIND-KEPT? ( n -- bool ) 1 swap lshift E-KINDS-KEPT and 0 <> ;
 
+\ EN-VAR's kind, mark, TVO and TVI writes go untrailed: they reach only a var E-I-TV minted, since
+\ a block variable OWNB-SHARE shares saves kind ANY with no marks; scope and linear go through the trail.
 : E-INST-FROM ( n ^u8 -- n ) {: off:n pool:^ :}
    off 0= if 0 exit then
    pool off + >r
