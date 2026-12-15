@@ -324,8 +324,9 @@ variable DEAD                        \ nonzero: the fallthrough is unreachable
 \ layout (SNAPSHOT, every entry in a vreg of its own) and each joining path
 \ reconciles to it (RECONCILE); a loop whose body calls nothing keeps the cells
 \ of the locals it reads in vregs across its head too (THE LOOP HEADS). Every
-\ call that returns, and every `case` and MATCH join, spills the whole virtual
-\ stack, so those paths meet with it empty.
+\ call that returns spills the virtual stack but the cells its callee takes in
+\ registers (THE PASS LAYOUT), and every `case` and MATCH join spills it whole,
+\ so those paths meet with it empty.
 \ Entries may share a vreg (`dup`, `over`, a wide move's cell), and a vreg is
 \ free only once no entry holds it (RELEASE). An operation that writes in place
 \ takes the entry through OWN, which copies a shared vreg first; a whole overwrite
@@ -1434,6 +1435,33 @@ variable PENDING
    d 0 < if k d negate RAISE then
    k ADOPT ;
 
+\ THE PASS LAYOUT. T0 code calls a word past its xt when its unit 0 is an entry
+\ unit, which enters its body, unit 1: a colon definition with no `does>`, not
+\ TRUSTED:, whose effect has fixed cells over one row tail, not ( -- ). The test
+\ is the same on every target, so a cross build's two walks emit the same units.
+\ A call to a word's body passes the top c cells in vregs 0 to c-1, the deepest
+\ in vreg 0, and the body gives its results back the same way: the layout of c
+\ cells, in the slot past the open structures.
+: PASS-LAY ( n -- n ) {: c:n :}
+   CS-N @ {: s:n :}
+   s LAY-ROOM
+   c s CS-LAY-N !
+   c 0 ?do i s i LAY! loop
+   s ;
+
+\ The virtual stack moved into the layout of c cells, the rest sunk; for 0 it
+\ is spilled.
+: TO-PASS ( n -- ) {: c:n :}
+   c 0= if SPILL-ALL exit then
+   DEAD @  c PASS-LAY RECONCILE  DEAD ! ;
+
+\ The virtual stack, emptied by a call or unit entry, holds the c cells passed
+\ in the layout; the fallthrough stays as live as it was.
+: FROM-PASS ( n -- ) {: c:n :}
+   0 VS-N !  ALL-FREE FREE !
+   c 0= if exit then
+   DEAD @  c PASS-LAY ADOPT  DEAD ! ;
+
 \ The facts where entry k's branches land: its facts alone when the code before
 \ is dead, else those it shares with the current ones.
 : ARRIVE ( bool n -- ) swap if CACHE-TAKE else CACHE-MEET then ;
@@ -1813,11 +1841,19 @@ variable REC-NEXT                    \ the open unit's next free record cell
 \ quotation k is unit k + UNIT0.
 variable UNIT0
 variable UNIT-M                      \ the results the open unit gives back in registers
+variable SELF-N                      \ the cells the definition's body takes in registers
+variable SELF-M                      \ and gives back in them
 
 : QUNIT ( n -- n ) UNIT0 @ + ;
 
-: DO-EXIT ( -- ) SPILL-ALL EMIT-RETURN 1 DEAD ! ;
-: DO-RECURSE ( -- ) SPILL-ALL UNIT0 @ EMIT-CALL-UNIT ;
+\ Every return of a unit gives back its UNIT-M results in registers.
+: DO-EXIT ( -- ) UNIT-M @ TO-PASS EMIT-RETURN 1 DEAD ! ;
+
+\ A call of unit u, which takes n cells in registers and gives back m.
+: UNIT-CALL ( n n n -- ) {: u:n n:n m:n :}
+   n TO-PASS  u EMIT-CALL-UNIT  m FROM-PASS ;
+
+: DO-RECURSE ( -- ) UNIT0 @ SELF-N @ SELF-M @ UNIT-CALL ;
 
 DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
                                      \ return-stack move's vregs, the deepest
@@ -1897,20 +1933,24 @@ SCRATCH-VARIABLE EXEC-START
    false ALLOC {: d:vreg :}
    d x EMIT-MOV  d EMIT-EXECUTE  d RELEASE ;
 
-\ A call to `to`, whose callee gives back m results in registers, spills first. A body's last token
-\ outside every structure tail-calls a callee in the code region that gives back as many as the
-\ unit; a unit that built a record calls instead, since a tail call would free the record's frame.
-\ `execute` is no call: DO-EXECUTE runs its xt in place. A kernel callee stays a call: a jump there
-\ saves about 1 KB of 2.4 MB of code and would make a kernel build's code differ from an engine
-\ build's, so the two could not share start-up objects.
-: DO-CALL ( n n n -- ) {: to:n m:n loc:n :}
+\ A call to `to`, whose callee takes n cells and gives back m results in
+\ registers, moves the virtual stack into its pass layout first. A body's last
+\ token outside every structure tail-calls a callee in the code region that
+\ gives back as many as the unit; a unit that built a record calls instead,
+\ since a tail call would free the record's frame.
+\ `execute` is no call: DO-EXECUTE runs its xt in place. A kernel callee
+\ stays a call: a jump there saves about 1 KB of 2.4 MB of code and would make
+\ a kernel build's code differ from an engine build's, so the two could not
+\ share start-up objects.
+: DO-CALL ( n n n n -- ) {: to:n n:n m:n loc:n :}
    to EXEC-START @ = if DO-EXECUTE exit then
-   SPILL-ALL
+   n TO-PASS
    CS-N @ 0= AT-END? and to NPUB:IN-REGION? and REC-NEXT @ 0= and  m UNIT-M @ = and if
       to loc EMIT-TAIL
       1 TAILED ! exit
    then
-   to loc EMIT-CALL ;
+   to loc EMIT-CALL
+   m FROM-PASS ;
 
 : MOVE-OP ( ^u8 n str -- ) {: a:^ k:n outs:str :}
    a k WIDTHS  outs MOVE-WIDE ;
@@ -2036,7 +2076,7 @@ CAST: XT>N ( xt -- n )
    v PUSH-ADDR
    counted if exit then
    u PUSH-CONST
-   kind K-PRINTED-STRING = if ['] type XT>N 0 k TOKEN-OFF @ DO-CALL then ;
+   kind K-PRINTED-STRING = if ['] type XT>N 0 0 k TOKEN-OFF @ DO-CALL then ;
 
 \ ---- is ----------------------------------------------------------------------
 \ `is W` pushes W's cell (NDICT:REC-DEFER-CELL) and calls `xt!`; a W that is missing or no deferred word is E-T0-DEFER.
@@ -2048,7 +2088,7 @@ CAST: XT>N ( xt -- n )
    r XREF-REC NDICT:REC-DEFER-CELL {: cell:n :}
    cell 0= if tok NOT-DEFER then
    cell PUSH-ADDR
-   ['] xt! CALLABLE>N 0 loc DO-CALL ;
+   ['] xt! CALLABLE>N 0 0 loc DO-CALL ;
 
 \ ---- quotations --------------------------------------------------------------
 \ A quotation is a unit of its own in the same emission (src/habu/t0-emit.f
@@ -3370,13 +3410,14 @@ EXPORT CHECK:WF-N@
    then
    false ;
 
-\ Where a call of record rec, which enters at to, lands, and the results it
-\ gives back in registers: its body, unit 1, when unit 0 is an entry unit.
-: ENTERED ( ^n n -- n n ) {: rec:^ to:n :}
+\ Where a call of record rec, which enters at to, lands, and the cells it takes
+\ and the results it gives back in registers: its body, unit 1, when unit 0 is
+\ an entry unit.
+: ENTERED ( ^n n -- n n n ) {: rec:^ to:n :}
    rec NDICT:UNITS-AT {: u:n :}
    u NDICT:UNIT-SHAPE {: n:n m:n :}
-   n m or 0= if to 0 exit then
-   u 0 NDICT:UNIT-START  m EMIT-PASS min ;
+   n m or 0= if to 0 0 exit then
+   u 0 NDICT:UNIT-START  n EMIT-PASS min  m EMIT-PASS min ;
 
 \ A fixed word is its stamped value and a cast compiles nothing; r files a DATA
 \ address so publication relocates it. The literals a call takes on top of its
@@ -3573,7 +3614,7 @@ EXPORT CHECK:MULTI-ERR
 
 : FINISH ( str -- ) {: s:str :}
    CS-N @ 0<> if s UNCLOSED then
-   TAILED @ 0=  DEAD @ 0=  and if SPILL-ALL EMIT-RETURN then
+   TAILED @ 0=  DEAD @ 0=  and if UNIT-M @ TO-PASS EMIT-RETURN then
    EMIT-CLOSE ;
 
 : QUOT ( n -- ) {: k:n :}
@@ -3609,20 +3650,26 @@ EXPORT CHECK:MULTI-ERR
    END$ FINISH
    CUT @ BINDS-CK ;
 
-\ T0 code calls a word past its xt when its unit 0 is an entry unit, which
-\ enters its body, unit 1: a colon definition with no `does>`, not TRUSTED:,
-\ whose effect has fixed cells over one row tail, not ( -- ). The test is the
-\ same on every target, so a cross build's two walks emit the same units.
+\ Unit 0 as an entry unit when the definition is eligible: it fills the cells the
+\ body takes in registers, then jumps to it, or calls it and spills its results.
 : ENTRY-UNIT ( -- )
-   0 UNIT0 !
+   0 UNIT0 !  0 SELF-N !  0 SELF-M !
    NDEFINITION:M-DOES @ 0<>  NDEFINITION:TRUSTED? or if exit then
    NDEFINITION:NAME$ NDICT:SPELL-FIXED-ARITY {: i:n o:n :}
    i 0 <  i o + 0= or if exit then
    i 7 min  o 7 min EMIT-SHAPE!
    1 UNIT0 !
-   1 EMIT-TAIL-UNIT  EMIT-CLOSE
+   i 7 min EMIT-PASS min SELF-N !
+   o 7 min EMIT-PASS min SELF-M !
+   SELF-M @ 0= if
+      SELF-N @ TO-PASS  1 EMIT-TAIL-UNIT
+   else
+      1 SELF-N @ SELF-M @ UNIT-CALL  SPILL-ALL  EMIT-RETURN
+   then
+   EMIT-CLOSE
    EMIT-UNIT-OPEN
-   o 7 min EMIT-PASS min UNIT-M ! ;
+   SELF-N @ FROM-PASS
+   SELF-M @ UNIT-M ! ;
 
 \ The name is token 0, so the body starts at token 1.
 : WALK ( -- )

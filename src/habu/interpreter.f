@@ -3616,15 +3616,23 @@ SCRATCH-VARIABLE CHAIN-FILE-CAP      \ in bytes
    i CHAIN-HALF < if i else i CHAIN-HALF 1 - and CHAIN-HALF or then
    cells CHAIN-CELL + CELL@ ;
 
+\ Whether address a lies in record r's entry unit, unit 0 before its body,
+\ unit 1, when the units trailer gives a register shape.
+: IN-ENTRY-UNIT? ( ^n n -- bool ) {: r:^ a:n :}
+   r NDICT:UNITS-AT {: u:n :}
+   u NDICT:UNIT-SHAPE or 0= if false exit then
+   a  u 0 NDICT:UNIT-START < ;
+
 \ Notes, labelled k, the loaded word whose call returns to address a; a word
 \ hb carries, its code outside the region, and a primitive are not noted. The
 \ call is the bytes before the return address, which can end the word's code.
+\ A return into an entry unit, from its own body, names no caller.
 : CHAIN-WORD ( str n -- )
    {: k:str a:n :}
    a 1 - NPUB:IN-REGION? 0= if exit then
    a 1 - CODE-OWNER MATCH nullable
       none OF ENDOF
-      some OF {: r:^ :} k r CHAIN-NOTE ENDOF
+      some OF {: r:^ :} r a 1 - IN-ENTRY-UNIT? 0= if k r CHAIN-NOTE then ENDOF
    ;MATCH ;
 
 \ Notes, each labelled `called by`, entries from to to-1 of the chain.

@@ -35,8 +35,9 @@
 \ publisher can rewrite it in place. A code address is `adrp`
 \ and `add` relative to where the code runs, `adrp d, 0; add d, d, 0` until
 \ PATCH writes it for a placed emission or the link for any other. A
-\ quotation's address is an `adr` relative to its own site and `recurse` a
-\ `bl` to byte 0: neither files a site.
+\ quotation's address is an `adr` relative to its own site, and a call or tail
+\ branch to a unit of the same emission (CALL-UNIT, TAIL-UNIT: `recurse`, an
+\ entry unit's to its body) a `bl` or `b` to it: neither files a site.
 \
 \ x25 holds the innermost open loop's index wherever its level is open, and
 \ every body preserves x25: LOOP-PUSH saves the x25 it finds in the frame it
@@ -84,7 +85,9 @@ ENGINE-GPR:A64-INDEX constant IDX
 \ words; d0 is its float temporary likewise. x4 carries a reading quotation's
 \ record into its body. x21 to x24 are the homes, vregs 14 to 17 (t0-emit.f THE
 \ HOMES). The float vregs are d16 to d31. A body is entered by `bl` or `blr`
-\ and leaves by `ret` through x30.
+\ and leaves by `ret` through x30; x9 to x15, vregs 0 to 6, carry the top
+\ cells a call of a word's body passes and the results it gives back (t0.f
+\ THE PASS LAYOUT).
 \
 \ The machine register of each integer vreg; an index past it, a float vreg,
 \ throws E-LAYOUT-BOUNDS.
@@ -98,7 +101,8 @@ NVREG TYPED-BUFFER REGS n
 
 \ The d register of a float vreg. d16 to d31 are caller-saved and carry no
 \ argument under AAPCS64, so no entry, thunk or foreign call saves them, and
-\ every call spills the virtual stack first.
+\ every call spills the virtual stack first, but the cells it passes in x9 to
+\ x15.
 : DREG ( vreg -- n ) VREG>N NVREG - FBASE + ;
 
 6 TYPED-BUFFER CONDS n
@@ -1044,7 +1048,7 @@ variable PEEP-P
    NVREG NFREG + k EMIT-VREGS-N !
    NVREG k EMIT-IREGS-N !
    ENGINE-GPR:A64-HOMES k EMIT-HOMES-N !
-   0 k EMIT-PASS-N !
+   7 k EMIT-PASS-N !
    ['] PLACE:OPEN k EMIT-OPEN-XT !
    ['] PLACE:QUOT-OPEN k EMIT-QUOT-OPEN-XT !
    ['] PLACE:UNIT-OPEN k EMIT-UNIT-OPEN-XT !

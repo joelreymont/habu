@@ -86,14 +86,18 @@ $9E3779B97F4A7C15 constant PROF-HASH    \ golden-ratio multiplier; the top 16 bi
 64 constant PROF-WALK-CELLS             \ off the main stack: the walk's reach, in cells
 $FFF constant PROF-PAGE-MASK            \ off the main stack: never past SP's 4 KiB block
 $800000 constant PROF-STACK-BYTES       \ the main stack's limit when getrlimit has none
-\ A deferred sample is six cells. A 92-second self-build at 1 kHz put 13,991
+\ A deferred sample is eight cells. A 92-second self-build at 1 kHz put 13,991
 \ of 92,000 samples here, so $40000 slots hold about eighteen such builds.
-48 constant PROF-DEFER-ENT              \ pc, then:
+\ Four records' return addresses name a caller's caller past two entry units
+\ (REPLAY-CALLER), each of which only calls its own word's body.
+64 constant PROF-DEFER-ENT              \ pc, then:
 8  constant PROF-SLOT-LINK              \ aarch64: x30; x86-64: [rsp]
 16 constant PROF-SLOT-NEXT              \ x86-64: [rsp + 8]; aarch64: 0
 24 constant PROF-SLOT-FRAME             \ the first frame record's return address, 0 for none
 32 constant PROF-SLOT-OUTER             \ the second's, 0 for none
-40 constant PROF-SLOT-WEIGHT
+40 constant PROF-SLOT-THIRD             \ the third's, 0 for none
+48 constant PROF-SLOT-FOURTH            \ the fourth's, 0 for none
+56 constant PROF-SLOT-WEIGHT
 $40000 constant PROF-DEFER-SLOTS
 64 constant PROF-ROWS                   \ rows one report prints: enough that a compiler phase's roots,
                                         \ which carry a large inclusive share on a small exclusive one, reach the report
@@ -325,20 +329,22 @@ $E5894855 constant RECORD-OPENS     \ push rbp; mov rbp, rsp, as a little-endian
 : DEF-CELL ( n n -- ^n )
    swap PROF-DEFER-ENT * + ARN-DEF + ARENA-CELL ;
 
-: DEFER-PUT ( n n n n n n n -- )
-   {: pc:n link:n next:n frame:n outer:n w:n slot:n :}
+: DEFER-PUT ( n n n n n n n n n -- )
+   {: pc:n link:n next:n frame:n outer:n third:n fourth:n w:n slot:n :}
    pc slot 0 DEF-CELL !
    link slot PROF-SLOT-LINK DEF-CELL !
    next slot PROF-SLOT-NEXT DEF-CELL !
    frame slot PROF-SLOT-FRAME DEF-CELL !
    outer slot PROF-SLOT-OUTER DEF-CELL !
+   third slot PROF-SLOT-THIRD DEF-CELL !
+   fourth slot PROF-SLOT-FOURTH DEF-CELL !
    w slot PROF-SLOT-WEIGHT DEF-CELL ! ;
 
-: DEFER-SAMPLE ( n n n n n n -- )
-   {: pc:n link:n next:n frame:n outer:n w:n :}
+: DEFER-SAMPLE ( n n n n n n n n -- )
+   {: pc:n link:n next:n frame:n outer:n third:n fourth:n w:n :}
    ARN-DEFER ARENA@ {: slot:n :}
    slot PROF-DEFER-SLOTS >= if w ARN-SPILL ARENA+! exit then
-   pc link next frame outer w slot DEFER-PUT  1 ARN-DEFER ARENA+! ;
+   pc link next frame outer third fourth w slot DEFER-PUT  1 ARN-DEFER ARENA+! ;
 
 \ The entry's inclusive count moves into its ID's ARN-INCL cell.
 : ENTRY-FOLD ( n -- )
@@ -391,12 +397,13 @@ host
 \ byte back, is its caller. On arm64 that is x30's, but a word that has made
 \ a call can find itself there: its caller is then the word its frame record
 \ returns into, unless that is the word itself; on x86-64 LINK-PICK picks the
-\ cell. The sample's own walk began at the first frame record: a caller it
-\ named in the old index has its counts there; any other, one that starts at
-\ or above ARN-OLDHI, where the old index stopped, or one whose return
-\ address lies below that record, takes its inclusive sample here and its edge
-\ to its own caller, the word the next record returns into, which takes its
-\ own when new.
+\ cell. A return address into an entry unit, which called its word's body,
+\ passes on to the entry unit's own record. The sample's own walk began at the
+\ first frame record: a caller it named in the old index has its counts there;
+\ any other, one that starts at or above ARN-OLDHI, where the old index
+\ stopped, or one whose return address lies below that record, takes its
+\ inclusive sample here and its edge to its own caller, the word the next
+\ record returns into, which takes its own when new.
 private
 
 EXPORT XREF:XREF-NAME-A
@@ -748,19 +755,60 @@ HB-TARGET-ARM64? 0= [if]
    {: cid:n next:n w:n :}
    cid w INCL+  cid next w EDGE ;
 
+\ Whether entry e is an entry unit, unit 0 of a word whose body, unit 1, has a
+\ register shape: one that gives back results calls its body, so a return
+\ address in it is the body's, whose caller is the entry unit's.
+: ENTRY-UNIT? ( n -- bool )
+   {: e:n :}
+   e ENT-ID@ {: id:n :}
+   id RID-OWNER ID-CELL @ 0< if false exit then
+   e ENT-START ENT-FIELD @  id RID-START ID-CELL @ <> if false exit then
+   id ID-REC NDICT:UNITS-AT NDICT:UNIT-SHAPE or 0<> ;
+
+\ The entry a return address lies in, 0 for none or 0.
+: RET-AT ( n -- n ) dup 0= if exit then 1- FIND ;
+
+\ Slot's return address k: 0 the link, 1 to 4 the first four frame records';
+\ 0, unknown, past them.
+: SLOT-RET ( n n n -- n )
+   {: slot:n link:n k:n :}
+   k 0= if link exit then
+   k 1 = if slot PROF-SLOT-FRAME DEF-CELL @ exit then
+   k 2 = if slot PROF-SLOT-OUTER DEF-CELL @ exit then
+   k 3 = if slot PROF-SLOT-THIRD DEF-CELL @ exit then
+   k 4 = if slot PROF-SLOT-FOURTH DEF-CELL @ exit then
+   0 ;
+
+\ Whether slot's return address k lies in an entry unit.
+: ENTRY-RET? ( n n n -- bool )
+   {: slot:n link:n k:n :}
+   k 5 >= if false exit then
+   slot link k SLOT-RET RET-AT {: e:n :}
+   e 0= if false exit then
+   e ENTRY-UNIT? ;
+
+\ The first of slot's return addresses from k on that lies in no entry unit:
+\ one that does is passed on to the next record's, the entry unit's own.
+: PAST-ENTRY ( n n n -- n )
+   {: slot:n link:n k:n :}
+   slot link k ENTRY-RET? 0= if k exit then
+   slot link k 1+ RECURSE ;
+
 \ The caller ID of a deferred sample of ID id in entry e, else
 \ PROF-CALLER-NONE. The sample's own walk began at the first frame record's
-\ return address: the caller's, when the link is that address, so the
-\ caller's caller's is the second record's; else the caller's caller's.
+\ return address: the caller's, when the link is a record's, so the caller's
+\ caller's is the next record's; else the caller's caller's is the first's.
 : REPLAY-CALLER ( n n n n -- n )
    {: slot:n e:n id:n w:n :}
-   slot e id SLOT-LINK {: link:n :}
-   link 1- FIND {: c:n :}
+   slot e id SLOT-LINK {: l0:n :}
+   l0 slot PROF-SLOT-FRAME DEF-CELL @ = if 1 else 0 then {: k0:n :}
+   slot l0 k0 PAST-ENTRY {: k:n :}
+   slot l0 k SLOT-RET RET-AT {: c:n :}
    c 0= if PROF-CALLER-NONE exit then
    c ENT-ID@ {: cid:n :}
    cid id = if PROF-CALLER-NONE exit then
-   link slot PROF-SLOT-FRAME DEF-CELL @ = {: walked:bool :}
-   slot  walked if PROF-SLOT-OUTER else PROF-SLOT-FRAME then  SLOT-ENTRY {: d:n :}
+   k 0<> {: walked:bool :}
+   slot l0  slot l0 k 1+ PAST-ENTRY  SLOT-RET RET-AT {: d:n :}
    d 0<> if d ENT-ID@ else PROF-CALLER-NONE then {: did:n :}
    c NEW-ENTRY? 0=  walked did cid = or  and if cid exit then
    did cid = if PROF-CALLER-NONE else did then {: next:n :}
@@ -1230,13 +1278,17 @@ target
    lo fp end RECORD? 0= if lo fp 0 exit then
    fp 2 cells +  fp N>CELL @  fp CELL + N>CELL @ ;
 
-\ The first two frame records' return addresses, 0 for none.
-: RECORD-RETS ( n n -- n n )
+\ The first four frame records' return addresses, 0 for none.
+: RECORD-RETS ( n n -- n n n n )
    {: fp:n sp:n :}
    sp SCAN-END {: end:n :}
-   sp fp end NEXT-RET {: lo:n next:n first:n :}
-   first 0= if 0 0 exit then
-   first  lo next end NEXT-RET nip nip ;
+   sp fp end NEXT-RET {: lo1:n fp1:n r1:n :}
+   r1 0= if 0 0 0 0 exit then
+   lo1 fp1 end NEXT-RET {: lo2:n fp2:n r2:n :}
+   r2 0= if r1 0 0 0 exit then
+   lo2 fp2 end NEXT-RET {: lo3:n fp3:n r3:n :}
+   r3 0= if r1 r2 0 0 exit then
+   r1 r2 r3  lo3 fp3 end NEXT-RET nip nip ;
 
 HB-TARGET-ARM64? [if]
 : STEP ( n n n n n n -- n n n )
@@ -1303,9 +1355,9 @@ HB-TARGET-ARM64? [if]
    {: pc:n sp:n link:n fp:n e:n :}
    link 0 ;
 
-\ A deferred sample's return-address cells: x30, none, the first two
+\ A deferred sample's return-address cells: x30, none, the first four
 \ records'.
-: DEFER-CELLS ( n n n -- n n n n )
+: DEFER-CELLS ( n n n -- n n n n n n )
    {: link:n fp:n sp:n :}
    link 0  fp sp RECORD-RETS ;
 [then]
@@ -1322,9 +1374,9 @@ HB-TARGET-ARM64? 0= [if]
    {: link:n fp:n sp:n w:n :}
    w PROF-FOREIGN BAND+! ;
 
-\ A deferred sample's return-address cells: [rsp], [rsp + 8], the first two
+\ A deferred sample's return-address cells: [rsp], [rsp + 8], the first four
 \ records'.
-: DEFER-CELLS ( n n n -- n n n n )
+: DEFER-CELLS ( n n n -- n n n n n n )
    {: link:n fp:n sp:n :}
    sp N>CELL @  sp CELL + N>CELL @  fp sp RECORD-RETS ;
 
@@ -1334,7 +1386,7 @@ HB-TARGET-ARM64? 0= [if]
 : LINK ( n n n n n -- n n )
    {: pc:n sp:n link:n fp:n e:n :}
    pc e LINK-CELL {: k:n :}
-   k 2 = if fp sp RECORD-RETS drop 0 exit then
+   k 2 = if fp sp RECORD-RETS 2drop drop 0 exit then
    sp k cells + {: at:n :}
    at N>CELL @ {: ret:n :}
    ret UNRECORDED? 0= if ret 0 exit then
@@ -1608,7 +1660,9 @@ target
    slot PROF-SLOT-LINK cp CELL-IN? or
    slot PROF-SLOT-NEXT cp CELL-IN? or
    slot PROF-SLOT-FRAME cp CELL-IN? or
-   slot PROF-SLOT-OUTER cp CELL-IN? or ;
+   slot PROF-SLOT-OUTER cp CELL-IN? or
+   slot PROF-SLOT-THIRD cp CELL-IN? or
+   slot PROF-SLOT-FOURTH cp CELL-IN? or ;
 
 : DEFER-IN? ( n -- bool )
    {: cp:n :}

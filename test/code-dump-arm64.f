@@ -5,6 +5,7 @@ require src/lib/test/assert.f
 require test/gate-common.f
 require src/habu/boot-cells.f
 require src/habu/code-bytes.f
+require src/compiler/native/dict.f
 require src/lib/fmt.f
 require tools/code-dump-arm.f
 require tools/code-dump-core.f
@@ -18,6 +19,9 @@ DYNAMIC-BUFFER DUMP-DB n
 : DUMP-DB@ ( n -- n ) DUMP-DB @ ;
 : F3 ( r r r -- r ) {: a:r b:r c:r :} a b f* c f+ ;
 : F3-CALL ( r r r -- r ) F3 ;
+: F9 ( r r r r r r r r r -- r )
+   {: a:r b:r c:r d:r e:r f:r g:r h:r i:r :}
+   a b f* c f+ d f+ e f+ f f+ g f+ h f+ i f+ ;
 : FETCH-ADD ( r ^r -- r ) @ f+ ;
 : FETCH-ADD-CALL ( r ^r -- r ) FETCH-ADD ;
 : GET ( ^t -- t ) @ ;
@@ -46,21 +50,40 @@ DYNAMIC-BUFFER DUMP-DB n
    0 1 rot atomic-cas ;
 private
 
-\ The code of the word named s, which the test defines.
-: START-OF ( str -- n )
-   XREF-FIND MATCH nullable
+\ The body of the word named s decoded: unit 1, which its entry unit enters
+\ with the top cells in x9 to x15 and which gives its results back there.
+: DUMP-BODY ( str -- ) {: s:str :}
+   s XREF-FIND MATCH nullable
       none OF s" code-dump-arm64: a word the test defines is missing" EXIT-STATUS:FAILURE die ENDOF
-      some OF XREF-START ENDOF
-   ;MATCH ;
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
+   rec NDICT:UNITS-AT {: u:n :}
+   u NDICT:UNIT-SHAPE or 0= if
+      s" code-dump-arm64: a word the test defines has no entry unit" EXIT-STATUS:FAILURE die
+   then
+   u 0 NDICT:UNIT-START {: at:n :}
+   u NDICT:UNITS-MORE 1 > if u 1 NDICT:UNIT-START else rec XREF-START rec XREF-CODE-BYTES + then
+   {: stop:n :}
+   at  stop at -  CODE-BYTES:AT {: code:str :}
+   0 begin dup code STR:LEN < while
+      {: off:n :}
+      at off + FMT:.INT s" : " type
+      code STR:DATA off +  code STR:LEN off -  >str  at off +  DUMP-DECODE:STEP cr
+      off +
+   repeat drop ;
+
+\ The dump holds want exactly n times.
+: OUT-COUNT ( str n str -- ) {: want:str n:n label:str :}
+   GT-OUT$ want STR:COUNT-SUB n <> if label GE-FAIL then ;
 
 \ A buffer element access lowers in its caller: the stride's shift, no call.
 : CHECK-ELEMENTS ( -- )
-   [: s" CODE-DUMP-ARM64-TEST:DUMP-TB@" START-OF CODE-DUMP:DECODE ;]
+   [: s" CODE-DUMP-ARM64-TEST:DUMP-TB@" DUMP-BODY ;]
       GE-CAPTURE-ACTION
    s" typed element access" GE-EXPECT-OK
    s" lsl" s" typed element stride" GE-EXPECT-OUT-HAS
    s" bl" s" typed element without a call" GE-EXPECT-OUT-LACKS
-   [: s" CODE-DUMP-ARM64-TEST:DUMP-DB@" START-OF CODE-DUMP:DECODE ;]
+   [: s" CODE-DUMP-ARM64-TEST:DUMP-DB@" DUMP-BODY ;]
       GE-CAPTURE-ACTION
    s" movable element access" GE-EXPECT-OK
    s" lsl" s" movable element stride" GE-EXPECT-OUT-HAS
@@ -68,12 +91,12 @@ private
 
 \ The zero counts lower in their caller: clz, and rbit then clz, no call.
 : CHECK-ZERO-COUNTS ( -- )
-   [: s" CODE-DUMP-ARM64-TEST:LZ" START-OF CODE-DUMP:DECODE ;]
+   [: s" CODE-DUMP-ARM64-TEST:LZ" DUMP-BODY ;]
       GE-CAPTURE-ACTION
    s" leading zeros" GE-EXPECT-OK
    s" clz" s" leading zeros in clz" GE-EXPECT-OUT-HAS
    s" bl" s" leading zeros without a call" GE-EXPECT-OUT-LACKS
-   [: s" CODE-DUMP-ARM64-TEST:TZ" START-OF CODE-DUMP:DECODE ;]
+   [: s" CODE-DUMP-ARM64-TEST:TZ" DUMP-BODY ;]
       GE-CAPTURE-ACTION
    s" trailing zeros" GE-EXPECT-OK
    s" rbit" s" trailing zeros reverse the bits" GE-EXPECT-OUT-HAS
@@ -82,7 +105,7 @@ private
 
 \ The atomics lower in their caller, as the kernel's bodies: no call.
 : CHECK-ATOMICS ( -- )
-   [: s" CODE-DUMP-ARM64-TEST:ATOMICS" START-OF CODE-DUMP:DECODE ;]
+   [: s" CODE-DUMP-ARM64-TEST:ATOMICS" DUMP-BODY ;]
       GE-CAPTURE-ACTION
    s" atomics" GE-EXPECT-OK
    s" ldar x" s" atomic@ in ldar" GE-EXPECT-OUT-HAS
@@ -94,30 +117,36 @@ private
    s" dmb ish" s" fence in dmb ish" GE-EXPECT-OUT-HAS
    s" bl" s" atomics without a call" GE-EXPECT-OUT-LACKS ;
 
-\ The code of the word named s moves no cell between register classes.
-: NO-MOVE ( str str -- ) {: s:str what:str :}
-   [: s START-OF CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+\ The body of the word named s moves cells between register classes only
+\ where they cross in x registers: n `fmov`s, one for each float cell it takes
+\ or gives back.
+: PASS-MOVES ( str n str -- ) {: s:str n:n what:str :}
+   [: s DUMP-BODY ;] GE-CAPTURE-ACTION
    what GE-EXPECT-OK
-   s" fmov" what GE-EXPECT-OUT-LACKS ;
+   s" fmov" n what OUT-COUNT ;
 
-\ Float locals filled from memory bind in float registers, replayed and generic
-\ ones at `r` too; a generic local at `n` binds in an integer register.
+\ Float locals bind in float registers, replayed and generic ones at `r` too,
+\ each passed one moved there once, and those filled from memory loaded there;
+\ generic locals at `n` and at `r` that only move stay in x registers.
 : CHECK-FLOAT-BIND ( -- )
-   s" CODE-DUMP-ARM64-TEST:F3" s" float locals" NO-MOVE
-   s" CODE-DUMP-ARM64-TEST:F3-CALL" s" replayed float locals" NO-MOVE
-   s" CODE-DUMP-ARM64-TEST:G3-USE" s" generic float locals" NO-MOVE
-   s" CODE-DUMP-ARM64-TEST:G3B-USE" s" twice generic float locals" NO-MOVE
-   s" CODE-DUMP-ARM64-TEST:W-N" s" generic local at n" NO-MOVE
-   s" ldur x" s" generic local at n in x" GE-EXPECT-OUT-HAS
-   s" CODE-DUMP-ARM64-TEST:W-R" s" generic local at r" NO-MOVE
-   s" ldur x" s" generic local at r in d" GE-EXPECT-OUT-LACKS ;
+   s" CODE-DUMP-ARM64-TEST:F3" 4 s" float locals" PASS-MOVES
+   s" CODE-DUMP-ARM64-TEST:F3-CALL" 4 s" replayed float locals" PASS-MOVES
+   s" CODE-DUMP-ARM64-TEST:F9" 8 s" float locals filled from memory" PASS-MOVES
+   s" ldr d" s" float locals filled from memory in d" GE-EXPECT-OUT-HAS
+   s" ldur x" s" float locals filled from memory not in x" GE-EXPECT-OUT-LACKS
+   s" CODE-DUMP-ARM64-TEST:G3-USE" 4 s" generic float locals" PASS-MOVES
+   s" CODE-DUMP-ARM64-TEST:G3B-USE" 4 s" twice generic float locals" PASS-MOVES
+   s" CODE-DUMP-ARM64-TEST:W-N" 0 s" generic local at n" PASS-MOVES
+   s" CODE-DUMP-ARM64-TEST:W-R" 0 s" generic local at r" PASS-MOVES ;
 
-\ The code of the word named s keeps no frame and copies no register.
+\ The body of the word named s keeps no frame and copies one register, its
+\ result into x9.
 : IN-PLACE ( str str -- ) {: s:str what:str :}
-   [: s START-OF CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   [: s DUMP-BODY ;] GE-CAPTURE-ACTION
    what GE-EXPECT-OK
    s" sp," what GE-EXPECT-OUT-LACKS
-   s" mov x" what GE-EXPECT-OUT-LACKS ;
+   s"  mov x" 1 what OUT-COUNT
+   s" mov x9, " what GE-EXPECT-OUT-HAS ;
 
 \ A local read again after `local other +` keeps its register: the sum goes
 \ over the other operand, replayed too.
@@ -127,12 +156,13 @@ private
    IN-PLACE
    s" add x" s" replayed local read again, copied in" GE-EXPECT-OUT-HAS ;
 
-\ The code of the word named s loads a d register and moves none.
+\ The body of the word named s loads a d register and moves only the float
+\ it takes and the one it gives back in x registers.
 : FLOAT-LOAD ( str str -- ) {: s:str what:str :}
-   [: s START-OF CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   [: s DUMP-BODY ;] GE-CAPTURE-ACTION
    what GE-EXPECT-OK
    s" ldr d" what GE-EXPECT-OUT-HAS
-   s" fmov" what GE-EXPECT-OUT-LACKS ;
+   s" fmov" 2 what OUT-COUNT ;
 
 \ A replayed `@` through `^r` loads into a float register, and so does a
 \ generic word's `@` at `r`, through a second generic word too.

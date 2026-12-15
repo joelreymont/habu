@@ -177,8 +177,10 @@ variable GDB-CUT      \ GDB-AFTER's cut point
 \ BURN-ONE's first call looks memset up and leaves a return address into
 \ FFI:FN-LOOKUP in a stack cell no later call writes, which the frame records
 \ do not name. GDB-LATE's loop runs with its own call's return address in the
-\ link register. A sample in memset names its callers on arm64 only: on
-\ x86-64 C names no caller.
+\ link register; so does GDB-PASS's, a body its entry unit called, whose caller
+\ GDB-PASS-OUT is one too: its own caller's return lies four frame records
+\ out. A sample in memset names its callers on arm64 only: on x86-64 C names no
+\ caller.
 : GDB-PROFILER-FFI-CHAIN ( -- )
    HB-TARGET-ARM64? 0= if exit then
    GE-HB-RESET
@@ -192,12 +194,15 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    s" : MID ( -- n ) BURNER 1 ;" GE-SRC-LINE
    s" : SPIN ( n -- ) begin 1- dup 0= until drop ;" GE-SRC-LINE
    s" : RUN ( [ -- ] -- n ) execute 1 ;" GE-SRC-LINE
+   s" : RUN1 ( n [ n -- n ] -- n ) execute ;" GE-SRC-LINE
    s" ;package" GE-SRC-LINE
    s" 0 prof-on : GDB-NEW ( -- n ) GDBFFI:MID 1+ ; GDB-NEW drop" GE-SRC-LINE
    s" : GDB-LEAF ( -- ) 80000000 begin 1- dup 0= until drop ;" GE-SRC-LINE
    s" : GDB-OVER ( -- n ) GDB-LEAF 1 ; GDB-OVER drop" GE-SRC-LINE
    s" : GDB-LATE ( -- ) 9 GDBFFI:SPIN 80000000 begin 1- dup 0= until drop ;" GE-SRC-LINE
-   s" ' GDB-LATE GDBFFI:RUN drop prof-off prof-json" GE-SRC-LINE
+   s" : GDB-PASS ( n -- n ) 9 GDBFFI:SPIN begin 1- dup 0= until ;" GE-SRC-LINE
+   s" : GDB-PASS-OUT ( n -- n ) 9 GDBFFI:SPIN GDB-PASS 1+ ;" GE-SRC-LINE
+   s" ' GDB-LATE GDBFFI:RUN drop 80000000 ' GDB-PASS-OUT GDBFFI:RUN1 drop prof-off prof-json" GE-SRC-LINE
    GDB-PROF-RUN
    s" profiler FFI caller chain" GE-EXPECT-OK
    GT-OUT$ -1 GDB-ACCOUNT
@@ -213,6 +218,16 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    s" a caller only the report names lost its own caller" GE-EXPECT-OUT-HAS
    S\" {\"word\":\"GDB-LATE\",\"caller\":\"GDBFFI:RUN\""
    s" a word compiled after prof-on lost its caller after a call" GE-EXPECT-OUT-HAS
+   S\" {\"word\":\"GDB-PASS\",\"caller\":\"GDB-PASS-OUT\""
+   s" a body its entry unit called lost its caller" GE-EXPECT-OUT-HAS
+   S\" {\"word\":\"GDB-PASS-OUT\",\"caller\":\"GDBFFI:RUN1\""
+   s" a caller past two entry units lost the word that executed it" GE-EXPECT-OUT-HAS
+   S\" {\"word\":\"GDB-PASS-OUT\",\"caller\":\"(unknown)\""
+   s" a caller past two entry units names no caller" GE-EXPECT-OUT-LACKS
+   S\" {\"word\":\"GDB-PASS\",\"caller\":\"GDB-PASS\""
+   s" a body its entry unit called names itself as its caller" GE-EXPECT-OUT-LACKS
+   S\" {\"word\":\"GDB-PASS\",\"caller\":\"(unknown)\""
+   s" a body its entry unit called names no caller" GE-EXPECT-OUT-LACKS
    s" PASS: profiler charges an FFI call's samples up its caller chain" type cr ;
 
 \ A task that runs prof-on gets its own ticks while the main thread waits in
