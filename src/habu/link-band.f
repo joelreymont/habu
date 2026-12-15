@@ -79,9 +79,9 @@ PROVIDED-N TYPED-BUFFER PROVIDED-REC n
 \ ROUTINES clears it, so a stripped link resolves none.
 PROVIDED-N TYPED-BUFFER PROVIDED-TO n
 
-\ Each note's host entry (NOTE-TABLE); 0 in a build without its package.
+\ Each note's shadow record (NOTE-TABLE); -1 in a build without its package.
 6 constant NOTES
-NOTES TYPED-BUFFER NOTE-ENTRY n
+NOTES TYPED-BUFFER NOTE-REC n
 
 
 : ENTRY-SLOT ( n -- n )
@@ -189,6 +189,34 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
    drop ;
 
 
+\ Emission e's record whose range [ENTRY@, RANGE-END) holds byte off, or -1.
+: RANGE-REC ( n n -- n )
+   {: e:n off:n :}
+   e EM-FIRST @
+   begin dup 0 >= while
+      dup NSHADOW:ENTRY@ off <=  over RANGE-END off > and if exit then
+      REC-NEXT @
+   repeat ;
+
+
+\ The record whose later function, a unit or a quotation, starts at host
+\ address a, or -1. NSHADOW:PUBLISH files each emission under a record at
+\ offset 0, so the records' ranges cover each function.
+: UNIT-REC ( n -- n )
+   {: a:n :}
+   a NSHADOW:SOURCE-FUNCTION {: e:n f:n :}
+   e 0< if -1 exit then
+   e  e f NSHADOW:FUNCTION-OFFSET@  RANGE-REC ;
+
+
+\ The record one of whose functions starts at host address a, or -1.
+: FUNCTION-REC ( n -- n )
+   {: a:n :}
+   a REC-AT {: r:n :}
+   r 0 >= if r exit then
+   a UNIT-REC ;
+
+
 \ The kernel words a stripped program cannot run: it has no dictionary to read
 \ or write, no writable code and no interpreter for the evaluate words,
 \ literal, compile, and ;.
@@ -265,14 +293,38 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
    loop ;
 
 
-\ The kept dictionary record entering at host address a, or -1.
+\ Whether host address a starts dictionary record rec's code or a later unit
+\ inside it.
+: STARTS? ( ^n n -- bool )
+   {: rec:^ a:n :}
+   rec XREF-START {: start:n :}
+   a start = if true exit then
+   rec NDICT:UNITS-AT {: u:n :}
+   u 0= if false exit then
+   start rec XREF-LEN + {: end:n :}
+   u NDICT:UNITS-MORE 0 ?do
+      u i NDICT:UNIT-START {: s:n :}
+      s a =  s start > and  s end < and if true unloop exit then
+   loop
+   false ;
+
+
+\ The kept dictionary record one of whose functions starts at host address a,
+\ or -1.
 : UNSAFE@ ( n -- n )
    {: a:n :}
    UNSAFE-COUNT @ 0 ?do
       i UNSAFE-RECS @ {: d:n :}
-      d XREF-REC XREF-START a = if d unloop exit then
+      d XREF-REC a STARTS? if d unloop exit then
    loop
    -1 ;
+
+
+\ Note k is the record entering at host entry a; 0, a build's entry of a word it
+\ lacks, enters none.
+: NOTE! ( n n -- )
+   {: a:n k:n :}
+   a 0= if -1 else a REC-AT then  k NOTE-REC ! ;
 
 
 \ A note is a word whose inputs, left on the stack, are its answer in a stripped
@@ -281,21 +333,26 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
 \ one its walk left dead; an engine link keeps and calls them all.
 : NOTE-TABLE ( -- )
    s" COMPILE-READS" {: p:str :}
-   p s" FILE+" XREF-PUBLIC-ENTRY  0 NOTE-ENTRY !
-   p s" LFILE+" XREF-PUBLIC-ENTRY  1 NOTE-ENTRY !
-   p s" ENV+" XREF-PUBLIC-ENTRY  2 NOTE-ENTRY !
-   p s" MISS" XREF-PUBLIC-ENTRY  3 NOTE-ENTRY !
-   s" SRCLOC" s" SPELLED" XREF-PUBLIC-ENTRY  4 NOTE-ENTRY !
-   p s" NAMED+" XREF-PUBLIC-ENTRY  5 NOTE-ENTRY ! ;
+   p s" FILE+" XREF-PUBLIC-ENTRY  0 NOTE!
+   p s" LFILE+" XREF-PUBLIC-ENTRY  1 NOTE!
+   p s" ENV+" XREF-PUBLIC-ENTRY  2 NOTE!
+   p s" MISS" XREF-PUBLIC-ENTRY  3 NOTE!
+   s" SRCLOC" s" SPELLED" XREF-PUBLIC-ENTRY  4 NOTE!
+   p s" NAMED+" XREF-PUBLIC-ENTRY  5 NOTE! ;
 
 
-\ Whether host address a enters a note.
-: NOTE? ( n -- bool )
-   {: a:n :}
+\ The note record one of whose functions starts at host address a, or -1.
+: NOTE-AT ( n -- n )
+   FUNCTION-REC {: r:n :}
+   r 0< if -1 exit then
    NOTES 0 ?do
-      i NOTE-ENTRY @ a =  a 0<> and if true unloop exit then
+      i NOTE-REC @ r = if r unloop exit then
    loop
-   false ;
+   -1 ;
+
+
+\ Whether host address a starts a note's function.
+: NOTE? ( n -- bool ) NOTE-AT 0 >= ;
 
 
 \ The tables a link reads, its marks and worklist cleared: once per link,
@@ -401,6 +458,7 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
 
 \ The shadow record host address a names, or -1. A Wasm module has no hb
 \ kernel: a kernel word a kernel-words.f word provides names that word's record.
+\ Only an entry names a record here, as a Wasm call of the record calls its entry.
 : TARGET-REC ( n -- n )
    {: a:n :}
    a REC-AT {: r:n :}
@@ -418,12 +476,15 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
    NATIVE:ROOT-ENTRY ;
 
 
-\ A target with no record that UNSAFE-TABLE does not hold keeps its kernel code;
-\ the write step rejects one the kernel does not hold.
+\ A record's entry or later function makes the record live. A target with no
+\ record that UNSAFE-TABLE does not hold keeps its kernel code; the write step
+\ rejects one the kernel does not hold.
 : LIVE-TARGET ( n -- )
    {: a:n :}
    a TARGET-REC {: r:n :}
    r 0 >= if r MAKE-LIVE exit then
+   a UNIT-REC {: u:n :}
+   u 0 >= if u MAKE-LIVE exit then
    a UNSAFE@ {: d:n :}
    d 0< if a KEEP-KERNEL drop exit then
    WALKING @ d CANNOT-RUN ;
@@ -440,28 +501,17 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
    begin LIVE-I @ LIVE-COUNT @ < while LIVE-STEP repeat ;
 
 
-\ Emission e's record whose range [ENTRY@, RANGE-END) holds byte off, or -1.
-: RANGE-REC ( n n -- n )
-   {: e:n off:n :}
-   e EM-FIRST @
-   begin dup 0 >= while
-      dup NSHADOW:ENTRY@ off <=  over RANGE-END off > and if exit then
-      REC-NEXT @
-   repeat ;
-
-
 \ Whether byte off of placed emission e is a live record's: its records' ranges
 \ tile it, and a live one's targets and data are kept.
 : LIVE-AT? ( n n -- bool ) RANGE-REC LIVE @ 0<> ;
 
 
-\ A quotation's entry a makes the record holding it live, and NSHADOW:PUBLISH
-\ files each emission under a record at offset 0; XT-VALUE rejects any other a.
+\ A quotation's entry a makes the record holding it live; XT-VALUE rejects any
+\ other a.
 : QUOTE-ROOT ( n -- )
-   {: a:n :}
-   a NSHADOW:SOURCE-FUNCTION {: e:n f:n :}
-   e 0< if exit then
-   e  e f NSHADOW:FUNCTION-OFFSET@  RANGE-REC MAKE-LIVE DRAIN ;
+   UNIT-REC {: r:n :}
+   r 0< if exit then
+   r MAKE-LIVE DRAIN ;
 
 
 \ Host address a the program starts from: a record's or quotation's entry makes
@@ -586,12 +636,10 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
    NATIVE:TEXT-VA  qe OFFSET@ +  qe qf NSHADOW:FUNCTION-OFFSET@ + ;
 
 
-\ Whether host address a enters a note whose record the walk left dead; its
-\ emission may still be placed for a live record beside it.
+\ Whether host address a starts a function of a note whose record the walk left
+\ dead; its emission may still be placed for a live record beside it.
 : DROPPED-NOTE? ( n -- bool )
-   {: a:n :}
-   a NOTE? 0= if false exit then
-   a REC-AT {: r:n :}
+   NOTE-AT {: r:n :}
    r 0 >=  if r LIVE @ 0= else false then ;
 
 

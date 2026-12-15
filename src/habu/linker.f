@@ -2048,13 +2048,14 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
    a NATIVE:HOST-KERNEL? if 1 PIECES BYTES@ U64+  a rbase - PIECES BYTES@ U64+ true exit then
    false ;
 
-\ Whether a is the entry of one of hb's own words, which every build's process holds where this
-\ hb's image puts it. A package's entry holds a wordlist id where a word's holds its entry.
+\ Whether a is the entry or a later unit's start of one of hb's own words, which every build's
+\ process holds where this hb's image puts it. A package's entry holds a wordlist id where a
+\ word's holds its entry.
 : HB-ENTRY? ( n -- bool )
    {: a:n :}
    FIRST-REC @ 0 ?do
       i XREF-REC XREF-WORDLIST XREF:PACKAGE-WL? 0= if
-         i XREF-REC XREF-START a = if true unloop exit then
+         i XREF-REC a STARTS? if true unloop exit then
       then
    loop
    false ;
