@@ -388,6 +388,12 @@ Frames of any other build stay hex, and a profile that never maps this hb's
 build id, records none or is printed another way ends in exit status 66 and a
 message saying which.
 
+A sampled word's instruction weight divided by its call count overstates a
+word that waits on memory: the samples land on the instruction after a slow
+load (LINKED?'s table load held 19.1M of its 20.8M weight while it runs 15
+instructions a call). Count a word's instructions per call from its
+disassembly or a hardware counter, not from sampled weights.
+
 ### Limits
 
 - A profiled program may spawn and capture children; the capture loop restarts
