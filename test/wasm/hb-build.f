@@ -474,11 +474,12 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    NO-MODULE ;
 
 : REJECTION-CASES ( -- )
-   s" : MAIN ( -- ) here drop align ;" s" kernel.f" SOURCE!
-   s" kernel words with no routine are each rejected by name with 70 and no module" T-LABEL
+   s" : B ( -- n ) dbase@ 8 + ; : MAIN ( -- ) here drop align B drop ;" s" kernel.f" SOURCE!
+   s" kernel words with no routine, one a copy word reads too, are each rejected by name with 70 and no module" T-LABEL
    s" kernel.wasm" BUILD 70 T=
    s" error[E-WASM-NO-KERNEL-WORD]: the program reaches `here`" ERR-HAS
    s" error[E-WASM-NO-KERNEL-WORD]: the program reaches `align`" ERR-HAS
+   s" error[E-WASM-NO-KERNEL-WORD]: the program reaches `dbase@`" ERR-HAS
    NO-MODULE
    s" : MAIN ( -- ) 1 ;" s" unchecked.f" SOURCE!
    s" an unchecked MAIN is rejected with 70 and no module" T-LABEL

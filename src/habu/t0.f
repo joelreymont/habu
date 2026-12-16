@@ -1970,6 +1970,11 @@ SCRATCH-VARIABLE EXEC-START
 
 : PUSH-BASE ( -- ) ROOM false ALLOC {: r:vreg :}  r EMIT-BASE  r PUSH-REG ;
 
+\ `dbase@`: false when the emitter has none, so the name is a call.
+: PUSH-DBASE ( -- bool )
+   EMIT-DBASE? 0= if false exit then
+   ROOM false ALLOC {: r:vreg :}  r EMIT-DBASE  r PUSH-REG  true ;
+
 \ A bool's fetched byte as the flag step 87 makes of it; the compare may pend.
 : BOOL-FLAG ( -- ) [: 0<> bool>n ;] CC-NE CMP0 ;
 
@@ -2494,7 +2499,7 @@ variable THROW-REC                   \ throw's
    s" atomic!" 78 OP-MAP  s" atomic-u32@" 79 OP-MAP  s" atomic-u32!" 80 OP-MAP
    s" atomic-add" 81 OP-MAP  s" atomic-cas" 82 OP-MAP  s" fence" 83 OP-MAP
    s" s>f" 84 OP-MAP  s" f>s" 85 OP-MAP  s" +!" 86 OP-MAP  s" 0<>" 87 OP-MAP
-   s" max" 88 OP-MAP  s" min" 89 OP-MAP
+   s" max" 88 OP-MAP  s" min" 89 OP-MAP  s" dbase@" 90 OP-MAP
    s" catch" SEEDED CATCH-REC !  s" throw" SEEDED THROW-REC !
    s" execute" SEEDED XREF-REC XREF-START EXEC-START ! ;
 
@@ -2681,7 +2686,10 @@ EXPORT CHECKER-TAPE:K-IS
    kind K-NAME =  rec XREF-FLAGS DNAME-IMM and 0<>  and if false exit then
    r CAST-REC? if false exit then
    r OP-CODE {: code:n :}
-   code 0<> if  code 4 =  code 26 = or  code 71 =  EMIT-FMA? 0= and  or exit  then
+   code 0<> if
+      code 4 =  code 26 = or  code 71 =  EMIT-FMA? 0= and  or
+      code 90 =  EMIT-DBASE? 0= and  or exit
+   then
    rec NDICT:COPY? if false exit then
    rec XREF-FLAGS DKIND:MASK and {: dk:n :}
    dk DKIND:VAL =  dk DKIND:ADDR = or if false exit then
@@ -2933,8 +2941,8 @@ variable X-L
    d STR:DATA m STR:LEN STR-BUF d STR:LEN BYTE-COPY
    0 STR-BUF m STR:LEN d STR:LEN + >str EXIT-STATUS:INTERNAL die ;
 
-\ Operation code at a: false when it is not inlined after all (DIV2, FMA3), so
-\ the name is a call.
+\ Operation code at a: false when it is not inlined after all (DIV2, FMA3,
+\ PUSH-DBASE), so the name is a call.
 : INLINE ( ^u8 n -- bool )
    {: a:^ code:n :}
    code CAST-OP? if true exit then
@@ -3021,6 +3029,7 @@ variable X-L
       87 of a CELL1 [: 0<> bool>n ;] CC-NE CMP0 true endof
       88 of a CELL1 [: max ;] CC-GE MINMAX2 true endof
       89 of a CELL1 [: min ;] CC-LE MINMAX2 true endof
+      90 of PUSH-DBASE endof
       NO-INLINE
    endcase ;
 
@@ -3037,10 +3046,11 @@ variable X-L
 \ element or movable child's fixed body publishes its steps, up to five. A
 \ mention lowers the steps in the caller's registers instead of a call (REPLAY);
 \ one whose last step is a compare stays a call unless the caller's next token
-\ branches on it, since a flag costs more than a call. The publisher places the
-\ steps after the word's code (CODED$); their byte count is one byte, so a word
-\ whose steps take more than 255 bytes (STEPS-FIT?) stays a call. COPY-MAX
-\ bounds the code every mention copies.
+\ branches on it, since a flag costs more than a call, and one with a `dbase@`
+\ step stays a call under an emitter without it (GIVEN-LOWERS?). The publisher
+\ places the steps after the word's code (CODED$); their byte count is one
+\ byte, so a word whose steps take more than 255 bytes (STEPS-FIT?) stays a
+\ call. COPY-MAX bounds the code every mention copies.
 \
 \ The locals a copy word binds are numbered from 0 in bind order across its
 \ steps, a mentioned copy word's after the mentioning word's binds so far. A
@@ -3258,12 +3268,20 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
    loop
    false ;
 
+\ Whether the emitter lowers every given step: the host walk records the steps
+\ a shadow walk replays, and only `dbase@` is a step an emitter may lack.
+: GIVEN-LOWERS? ( -- bool )
+   EMIT-DBASE? if true exit then
+   GIVEN-N @ 0 ?do i GIVEN-OP @ 90 = if false unloop exit then loop
+   true ;
+
 \ Whether a mention of record r lowers its steps, then in GIVEN-OP and
 \ GIVEN-VAL.
 : REPLAYED? ( n -- bool )
    XREF-REC {: rec:^ :}
    rec NDICT:COPY? 0= if false exit then
    rec READ-STEPS
+   GIVEN-LOWERS? 0= if false exit then
    GIVEN-COMPARES? 0= if true exit then
    BRANCH-NEXT? ;
 

@@ -588,6 +588,7 @@ variable PEEP-P
    d REG s REG COPY ;
 
 : BASE ( vreg -- ) REG XREG-RBASE COPY ;
+: REGION-BASE ( vreg -- ) REG DBASE COPY ;
 
 \ a goes through x16, or d0 for a float vreg.
 : EXCHANGE ( vreg vreg -- )
@@ -1071,6 +1072,7 @@ variable PEEP-P
    ['] DSP+ k EMIT-DSP+-XT !
    ['] MOV k EMIT-MOV-XT !
    ['] BASE k EMIT-BASE-XT !
+   ['] REGION-BASE k EMIT-DBASE-XT !
    ['] EXCHANGE k EMIT-EXCHANGE-XT !
    ['] PLACE:SLOTS k EMIT-SLOTS-XT !
    ['] SLOT-STORE k EMIT-SLOT-STORE-XT !

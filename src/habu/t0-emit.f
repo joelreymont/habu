@@ -377,6 +377,7 @@ ARCHES TYPED-BUFFER EMIT-ADDR-DATA-XT [ n vreg -- ]
 ARCHES TYPED-BUFFER EMIT-ADDR-CODE-XT [ n vreg -- ]
 ARCHES TYPED-BUFFER EMIT-ADDR-QUOT-XT [ n vreg -- ]
 ARCHES TYPED-BUFFER EMIT-BASE-XT [ vreg -- ]
+ARCHES TYPED-BUFFER EMIT-DBASE-XT [ vreg -- ]
 ARCHES TYPED-BUFFER EMIT-PUSH-XT [ vreg n -- ]
 ARCHES TYPED-BUFFER EMIT-PUSH-LIT-XT [ n n -- ]
 ARCHES TYPED-BUFFER EMIT-POP-XT [ vreg n -- ]
@@ -408,6 +409,11 @@ ARCHES TYPED-BUFFER EMIT-SLOT-LOAD-XT [ vreg n -- ]
 
 \ The running task's data base, `data-base`'s value.
 : EMIT-BASE ( vreg -- ) dup WRITES  CUR @ EMIT-BASE-XT @ execute ;
+
+\ The code region's base, `dbase@`'s value. EMIT-DBASE?: the emitter has one;
+\ Wasm has no code region.
+: EMIT-DBASE ( vreg -- ) dup WRITES  CUR @ EMIT-DBASE-XT @ FILLED execute ;
+: EMIT-DBASE? ( -- bool ) CUR @ EMIT-DBASE-XT @ CALLABLE>N 0<> ;
 
 \ Up is the data stack's growth, whichever way a target lays it out. EMIT-SPILL, EMIT-SPILL-LIT and EMIT-FILL address the
 \ cell k cells above the stack pointer without moving it; EMIT-DSP+ moves it by

@@ -426,6 +426,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    d R+ s R+ MOVE-R ;
 
 : BASE ( vreg -- ) REG DATA-REG SINK ENC-MOV-RR ;
+: REGION-BASE ( vreg -- ) REG DATA-REG DBASE-CELL MEM-OFF SINK ENC-MOV-RM ;
 
 \ Two integer vregs swap by xchg; otherwise a goes through rax, or xmm0 for a
 \ float vreg.
@@ -1097,6 +1098,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    ['] DSP+ k EMIT-DSP+-XT !
    ['] MOV k EMIT-MOV-XT !
    ['] BASE k EMIT-BASE-XT !
+   ['] REGION-BASE k EMIT-DBASE-XT !
    ['] EXCHANGE k EMIT-EXCHANGE-XT !
    ['] PLACE:SLOTS k EMIT-SLOTS-XT !
    ['] SLOT-STORE k EMIT-SLOT-STORE-XT !
