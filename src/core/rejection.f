@@ -70,6 +70,7 @@ dup constant MAP-U-OFF  1 cells +
 dup constant RUN-A-OFF  1 cells +
 dup constant RUN-N-OFF  1 cells +
 dup constant RUN-BIAS-OFF  1 cells +
+dup constant RUN-HINT-OFF  1 cells +
 dup constant CLOSER-A-OFF  1 cells +
 dup constant CLOSER-U-OFF  1 cells +
 dup constant CLOSER-BASE-OFF  1 cells +
@@ -537,6 +538,9 @@ private
 \ The runs' source offset of the armed source's first byte, subtracted from
 \ each run's: the engine's runs count from the input buffer's start.
 : RUN-BIAS ( -- ^n ) RUN-BIAS-OFF CELL-AT ;
+\ The run RUN-AT last answered, in whichever runs it was given: it walks on
+\ from it only when it starts at or before the offset asked.
+: RUN-HINT ( -- ^n ) RUN-HINT-OFF CELL-AT ;
 : CLOSER-A ( -- ^^u8 ) CLOSER-A-OFF PTR-AT ;
 : CLOSER-U ( -- ^n ) CLOSER-U-OFF CELL-AT ;
 : CLOSER-BASE ( -- ^nullable<u8> ) BLOCK CLOSER-BASE-OFF + >OPTION-CELL ;
@@ -587,11 +591,26 @@ private
 : RUN@ ( n -- n )
    RUN-A @ {: i:n runs:^ :}
    i cells runs + @ ;
+\ The text offset run i starts at.
+: RUN-START ( ^n n -- n ) 2 * cells + @ ;
+\ The runs RUN-AT steps over one at a time before it searches the rest.
+8 constant RUN-STEPS
 \ The first cell of the last of count two-cell runs at or before text offset x,
-\ run 0 when none is. The runs ascend by text offset.
+\ run 0 when none is. The runs ascend by text offset. A body's tokens are
+\ asked about in order, a few runs apart, so the walk starts after the run last
+\ answered when that run starts at or before x, else after run 0.
 : RUN-AT ( ^n n n -- n )
    {: runs:^ count:n x:n :}
-   1 count [: 2 * cells runs + @ x <= ;] KERNEL-SEARCH:PARTITION-POINT 1 - 2 * ;
+   RUN-HINT @ {: h:n :}
+   h count <  IF h 0= IF 0 0= ELSE runs h RUN-START x <= THEN ELSE 0 0= 0= THEN
+   IF h 1 + ELSE 1 THEN {: lo:n :}
+   lo RUN-STEPS + count min {: stop:n :}
+   lo BEGIN dup stop < IF runs over RUN-START x <= ELSE 0 0= 0= THEN WHILE 1 + REPEAT
+   {: p:n :}
+   p stop =  p count < and IF
+      p count [: 2 * cells runs + @ x <= ;] KERNEL-SEARCH:PARTITION-POINT
+   ELSE p THEN
+   1 - dup RUN-HINT ! 2 * ;
 : RUN-IDX ( n -- n )
    {: x:n :}
    RUN-A @ RUN-N @ x RUN-AT ;
