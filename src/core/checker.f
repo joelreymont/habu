@@ -29934,7 +29934,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 : RECURSE-CACHE? ( -- bool )
    VSIG-ON? 0= IF RES-FALSE EXIT THEN
    SGSEEN? 0= IF RES-FALSE EXIT THEN
-   RECEFF-ON? ;
+   RECEFF-ON?  RECEFF @ 0<>  and ;
 
 : ROWS-FIT? ( n n n n -- bool )
    {: in:n out:n rin:n rout:n :}
@@ -29965,32 +29965,32 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    id rec !  term rec CELL + !
    OWNB-N @ 1+ OWNB-N ! ;
 
-\ Records the block part of every quotation in type or row t, at any depth.
-\ Run while E-BUILD-EFFECT's variable map holds.
-: OWN-BLOCKS* ( n -- ) {: t:n :}
+\ Records every quotation in type or row t, at any depth, and its block variable
+\ under the id E-BUILD-EFFECT's variable map gives it when built says that map holds.
+: OWN-BLOCKS* ( n bool -- ) {: t:n built:bool :}
    t 0= IF EXIT THEN
    t R-RES dup TAG S-PUSH = IF
       BEGIN dup TAG S-PUSH = WHILE
-         dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         dup P>TYPE built TWALK-DEEPER RECURSE TWALK-SHALLOWER
          P>REST R-RES
-      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      REPEAT built TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
    t E-RES {: x:n :}
-   x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   x TAG T-FORALL = IF x F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-STALE = IF x STALE>INNER built TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PTR = IF x PTR>INNER built TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-FORALL = IF x F>BODY built TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
       x OWNQ+
-      x Q>BLOCK E-RES dup ISVAR IF dup PAY E-TV-ID swap OWNB+ ELSE drop THEN
-      x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      built IF x Q>BLOCK E-RES dup ISVAR IF dup PAY E-TV-ID swap OWNB+ ELSE drop THEN THEN
+      x Q>DIN built TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x Q>DOUT built TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x Q>RIN built TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x Q>ROUT built TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    x TAG T-PARAM = IF
       x 2 TWALK-PASSED? IF EXIT THEN
       0 BEGIN dup x PARAM>ARGC < WHILE
-         x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         x over PARAM>ARG built TWALK-DEEPER RECURSE TWALK-SHALLOWER
          1 +
       REPEAT drop
       x 2 TWALK-PASS
@@ -29998,9 +29998,9 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 
 \ The block variables of the declared rows' quotations, which the body's walk
 \ constrains and a RECURSE instance shares.
-: OWN-BLOCKS ( -- )
-   TWALK-RESET SGIN @ OWN-BLOCKS*  SGOUT @ OWN-BLOCKS*
-   SGHASR @ IF SGRIN @ OWN-BLOCKS*  SGROUT @ OWN-BLOCKS* THEN ;
+: OWN-BLOCKS ( bool -- ) {: built:bool :}
+   TWALK-RESET SGIN @ built OWN-BLOCKS*  SGOUT @ built OWN-BLOCKS*
+   SGHASR @ IF SGRIN @ built OWN-BLOCKS*  SGROUT @ built OWN-BLOCKS* THEN ;
 
 \ The instance E-INST-RESET opened takes the signature's own block variables in
 \ place of fresh ones.
@@ -30036,19 +30036,33 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
       THEN
    loop RES-FALSE ;
 
-\ The record carries sym 0 so signature lookup never sees it. The declared rows
-\ are measured here, before the body binds their tails.
-: SIG-EFF-CACHE!
+\ Whether the text from TI on spells `recurse` in any ASCII case, as each RECURSE token
+\ does; one in a comment, a string or a longer name builds a record no RECURSE reads.
+: RECURSE-SPELLED? ( -- bool )
+   s" recurse" {: w:str :}
+   TBLEN @ w STR:LEN - {: last:n :}
+   TI @ BEGIN dup last <= WHILE
+      dup TBYTE@ 32 or  w STR:DATA c@ = IF
+         dup TADDR w STR:LEN >str  w STR:=CI IF drop RES-TRUE EXIT THEN
+      THEN
+      1 +
+   REPEAT drop RES-FALSE ;
+
+\ Measures the declared rows before the body binds their tails; with build, they become
+\ the record RECURSE instantiates, under sym 0 so no signature lookup sees it.
+: SIG-EFF-CACHE! ( bool -- ) {: build:bool :}
    0 OWNB-N !  0 OWNQ-N !
    SGBAD @ IF EXIT THEN
    SGIN @ SGOUT @ SGRIN @ SGROUT @ ROWS-FIT? 0= IF EXIT THEN
    UEND @ RECEFF-UEND !
-   CHECKER-REC-SYM @ RECEFF-SYM !
-   0 CHECKER-REC-SYM !
-   SGIN @ SGOUT @ SGRIN @ SGROUT @ SGHASR @ E-BUILD-EFFECT RECEFF !
-   RECUR-MAP-KEEP
-   OWN-BLOCKS
-   RECEFF-SYM @ CHECKER-REC-SYM !
+   build IF
+      CHECKER-REC-SYM @ RECEFF-SYM !
+      0 CHECKER-REC-SYM !
+      SGIN @ SGOUT @ SGRIN @ SGROUT @ SGHASR @ E-BUILD-EFFECT RECEFF !
+      RECUR-MAP-KEEP
+      RECEFF-SYM @ CHECKER-REC-SYM !
+   THEN
+   build OWN-BLOCKS
    -1 RECEFF-ON ! ;
 
 \ Back to the cache's start, or to the end of the last facts read since.
@@ -34485,7 +34499,7 @@ variable CUR-OPEN   variable CUR-PSIG
    SGHASR @ IF SGRIN @ ELSE RBROW @ THEN SGRBASE !
    SG-ROWS-COLLECT
    \ Cached first: RECURSE must not see a stored kind the body may lose.
-   SIG-EFF-CACHE!
+   RECURSE-SPELLED? SIG-EFF-CACHE!
    BODY-KINDS-DERIVE
    NP-COLLECT
    SIG-BODY-FRESH

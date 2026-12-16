@@ -1885,7 +1885,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
          s CHECK-ASSUMING
       ELSE v1 may1 reached1 THEN
    ELSE v0 may0 reached0 THEN
-   \ The declared effect's record SIG-EFF-CACHE! made goes with a walk that stops.
+   \ The declared effect's record, when SIG-EFF-CACHE! made one, goes with a walk that stops.
    0= IF 2drop SIG-EFF-DROP 2 EXIT THEN
    {: may:bool :}
    dup DVERD !
@@ -1893,8 +1893,8 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    BWIN-UNJUDGED @ 0=  over TOKENS-REFUSED?  or {: says:bool :}
    dup VERDICT-REJECTED =  over VERDICT-UNCHECKABLE =  or
    REJECTION:QUIET@ 0= and  says and IF DIAG-PRINT THEN
-   \ The declared effect's record outlives the body until the diagnostic above,
-   \ which renders it.
+   \ The declared rows stay on, with their record where there is one, until the
+   \ diagnostic above renders them.
    SIG-EFF-DROP
    0 BIND-HORIZON !                                   \ the record step asks the store, not the walk
    CK-CLOSE-CLEAR
@@ -2708,9 +2708,9 @@ package CHECK
    NP-COLLECT
    SGIN @ DOES-DIN dup BROW !
    SGOUT @ CHECK-DOES-EFFECT!
-   \ The record is the signature's as its body reads it, whatever the runtime
-   \ row below measures; a rejected or uncheckable clause keeps it for its packet.
-   SIG-EFF-CACHE!
+   \ The rows, measured as the signature's whatever the runtime row below measures, stay
+   \ on for a rejected or uncheckable clause's packet; a clause's RECURSE reads no record.
+   RES-FALSE SIG-EFF-CACHE!
    \ The runtime row holds the signature's and the data-field address, so its
    \ counts replace any the signature set and name the unfit clause.
    SGBAD @ 0= IF BROW @ SGOUT @ SGRIN @ SGROUT @ ROWS-FIT? drop THEN
@@ -4396,7 +4396,7 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
 
 \ A read's records are what an earlier file's compile taught, not the host
 \ check's scratch: the drop of the host's signature cache (SIG-EFF-DROP) stops
-\ above them, and the cache record stays, unnamed.
+\ above them, and a cache record built before them stays, unnamed.
 : READ-LEAVE ( -- )
    GUEST-TRAIL @ TRAIL-DROP  GUEST-MEMBERS @ MEMBERS-CUT  GUEST-TWINS @ TWINS-CUT
    LINKS-MOVED

@@ -330,6 +330,9 @@ public
 : UDG-NEG-RECURSE ( -- )
    s" RECURSE on no cells is an input underflow" T-LABEL
    s" : X ( n -- ) drop RECURSE ;" s" RECURSE" UDG-BODY-UNDER
+   UDG-ERR$ s" (needs 1, has 0)" STR:CONTAINS? TTRUE
+   s" a RECURSE in mixed case instantiates the signature as one in upper case" T-LABEL
+   s" : X ( n -- ) drop Recurse ;" s" Recurse" UDG-BODY-UNDER
    UDG-ERR$ s" (needs 1, has 0)" STR:CONTAINS? TTRUE ;
 
 \ --- positives: the public top-level surface is untouched -------------------
