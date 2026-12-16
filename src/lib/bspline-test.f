@@ -17,8 +17,11 @@
 \ or between, agrees with its pieces within SPLIT-TOL. The nearest point
 \ of a cubic and of the circle to a point on them, off them along a normal
 \ and beyond an end along its tangent, and of a path of lines to points
-\ with three local nearest points and to one nearest its corner. Each
-\ rejection by its code.
+\ with three local nearest points and to one nearest its corner. Whether
+\ curves turn within a radius: a rational quarter circle of radius 10 on
+\ each side, and scaled by 2^200, a line, a cubic with an inflection about
+\ its least radii, a cusp and a stop where the derivative is 0, and a
+\ narrow peak evenly spaced samples miss. Each rejection by its code.
 require src/lib/test/assert.f
 require src/lib/bspline.f
 require src/lib/fmath.f
@@ -724,11 +727,100 @@ TYPED-VARIABLE RN BSPLINE:net
 
 : NEARESTS ( -- ) CUBIC-NEAREST CIRCLE-NEAREST BAD-NEAREST PATH-NEAREST ;
 
+\ ---- turning within a radius
+
+: TURNS ( r bool -- bool )
+   {: r:r left:bool :}
+   KU NT r left BSPLINE:TURNS-WITHIN? ;
+
+\ Clamped knots of one Bezier piece of degree p over [0, 1].
+: BEZIER-KNOTS! ( n -- )
+   {: p:n :}
+   p 1+ 0 ?do 0.0 i SET-KNOT  1.0 p 1+ i + SET-KNOT loop
+   KNOTS-U p 1+ 2 * PREFIX p false KU BSPLINE:KNOTS! ;
+
+\ Pole k at x y in the plane z = 0.
+: XY ( r r n -- )
+   {: x:r y:r k:n :}
+   x POINTS k 3 * PUT  y POINTS k 3 * 1+ PUT  0.0 POINTS k 3 * 2 + PUT ;
+
+: PLAIN-NET ( n -- )
+   {: n:n :}
+   POINTS n 3 * PREFIX EMPTY NT BSPLINE:NET! ;
+
+\ The rational quarter circle of radius 10 from (10, 0) to (0, 10), which
+\ turns left.
+: QUARTER-TURNS ( -- )
+   2 BEZIER-KNOTS!
+   10.0 0.0 0 XY  10.0 10.0 1 XY  0.0 10.0 2 XY
+   1.0 WEIGHTS 0 PUT  HALF-ROOT2 WEIGHTS 1 PUT  1.0 WEIGHTS 2 PUT
+   POINTS 9 PREFIX WEIGHTS 3 PREFIX NT BSPLINE:NET!
+   9.9 true TURNS TFALSE  10.1 true TURNS TTRUE
+   10.1 false TURNS TFALSE  INF false TURNS TFALSE ;
+
+\ The quarter circle with points and weights times 2^200, at radii 9.9
+\ and 10.1 times 2^200: unscaled, G^3 overflows.
+: SCALED-TURNS ( -- )
+   1.0 200 FMATH:LDEXP {: g:r :}
+   2 BEZIER-KNOTS!
+   10.0 g f* 0.0 0 XY  10.0 g f* 10.0 g f* 1 XY  0.0 10.0 g f* 2 XY
+   g WEIGHTS 0 PUT  HALF-ROOT2 g f* WEIGHTS 1 PUT  g WEIGHTS 2 PUT
+   POINTS 9 PREFIX WEIGHTS 3 PREFIX NT BSPLINE:NET!
+   9.9 g f* true TURNS TFALSE  10.1 g f* true TURNS TTRUE ;
+
+: LINE-TURNS ( -- )
+   3 BEZIER-KNOTS!  4 0 ?do i s>f i s>f i XY loop  4 PLAIN-NET
+   1000000.0 true TURNS TFALSE ;
+
+\ A cubic over knots 0 0 0 0 1 2 2 2 2 through (0, 0), (2, 0) and (4, 0),
+\ turning right, then left from its inflection at t = 1. Its least radius
+\ on each side, 0.75860535933, near t = 0.456 and 1.544, is from a search
+\ on its two Bezier pieces, found in exact rationals; r lies a relative
+\ 1e-9 below and above it, where the curvature is at its extreme.
+: INFLECTION-TURNS ( -- )
+   4 0 ?do 0.0 i SET-KNOT  2.0 i 5 + SET-KNOT loop  1.0 4 SET-KNOT
+   KNOTS-U 9 PREFIX 3 false KU BSPLINE:KNOTS!
+   0.0 0.0 0 XY  1.0 1.0 1 XY  2.0 0.0 2 XY  3.0 -1.0 3 XY  4.0 0.0 4 XY
+   5 PLAIN-NET
+   0.758605358571 true TURNS TFALSE  0.758605360088 true TURNS TTRUE
+   0.758605358571 false TURNS TFALSE  0.758605360088 false TURNS TTRUE ;
+
+\ A cusp at t = 1/2, where (1, 1) + 2 (-1, 0) + (1, -1) = 0, and a
+\ quadratic that stops at t = 0.4 and runs back along its line: each has
+\ a zero derivative, so either side answers true at r = 0.
+: STOP-TURNS ( -- )
+   3 BEZIER-KNOTS!
+   0.0 0.0 0 XY  1.0 1.0 1 XY  0.0 1.0 2 XY  1.0 0.0 3 XY  4 PLAIN-NET
+   0.0 true TURNS TTRUE  0.0 false TURNS TTRUE
+   2 BEZIER-KNOTS!
+   0.0 0.0 0 XY  1.0 0.0 1 XY  -0.5 0.0 2 XY  3 PLAIN-NET
+   0.0 true TURNS TTRUE  0.0 false TURNS TTRUE ;
+
+\ The cusp's last pole lowered by 2^-20: it turns right only for t within
+\ about 2.4e-7 below 1/2, on radii down to 4.8e-27, and left on radii down
+\ to 9.3e-7 near 1/2 + 8.7e-8. At t = i/10^5 no right turn shows, and no
+\ left radius below 2.9e-5.
+: PEAK-TURNS ( -- )
+   3 BEZIER-KNOTS!
+   0.0 0.0 0 XY  1.0 1.0 1 XY  0.0 1.0 2 XY
+   1.0  1.0 -20 FMATH:LDEXP fnegate  3 XY  4 PLAIN-NET
+   0.001 false TURNS TTRUE  0.00001 true TURNS TTRUE ;
+
+\ A net of another count.
+: BAD-TURNS ( -- )
+   3 BEZIER-KNOTS!  2 PLAIN-NET
+   [: KU NT 1.0 true BSPLINE:TURNS-WITHIN? drop ;]
+   BSPLINE:E-POLE-COUNT TTHROWSQ ;
+
+: TURNINGS ( -- )
+   QUARTER-TURNS SCALED-TURNS LINE-TURNS INFLECTION-TURNS STOP-TURNS
+   PEAK-TURNS BAD-TURNS ;
+
 public
 : RUN ( -- )
    T-RESET
    BEZIERS END-POLE CIRCLES FLAT SEAM RANDOM THROUGHS REJECTIONS SPLITS
-   NEARESTS T-REPORT ;
+   NEARESTS TURNINGS T-REPORT ;
 
 ;package
 

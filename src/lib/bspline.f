@@ -1,7 +1,8 @@
 \ bspline.f - B-spline curves and surfaces in binary64, package BSPLINE: the
 \ point and its first derivatives at a parameter, non-rational or rational,
 \ a curve split in two at a parameter, a curve's nearest point to a point,
-\ and the natural cubic spline through points.
+\ whether a curve turns within a radius, and the natural cubic spline
+\ through points.
 \ Knots are flat, each repeated by its multiplicity, in a `str` over binary64
 \ cells. KNOTS! checks them once for a degree into a caller's `knots` record,
 \ NET! checks points and weights once into a caller's `net` record, and
@@ -57,15 +58,40 @@
 \ ends are adjacent binary64, the upper then the minimum, the knot itself
 \ at a jump: d2, flat to binary64 there, would place it only to about
 \ 2^-26 of the distance, f's sign to f's rounding.
+\ TURNS-WITHIN? reads the curve as A/W, A = (w x, w y), P = (A, W). With
+\ D = det(P, P', P'') and H = A'W - AW', C' = H/W^2 and C' x C'' = D/W^3,
+\ so the signed curvature is D W^3/|H|^3: the curve turns to side s, 1 to
+\ the left and -1 to the right, on a radius at most r exactly where s D >= 0
+\ and Q = r^2 D^2 W^6 - |H|^6 >= 0, and at a zero derivative H = 0, D = 0
+\ and Q = 0. Each nonempty span is a Bezier piece whose poles, the
+\ blossoms at its ends, de Boor's levels give. s D, of degree 3p - 3, and
+\ Q, of degree 12p - 6, are formed from the hodographs' scaled Bernstein
+\ coefficients, C(n, i) times the usual ones, whose products are
+\ convolutions. Every value is a ball, a binary64 and a bound on its
+\ distance from the exact one, each operation's bound grown past its
+\ rounding and any underflow. A piece where every coefficient of s D, or
+\ every one of Q, lies below 0 with its bound does not turn so: each is a
+\ sum of positive basis functions times its coefficients. One where s D
+\ >= 0 and Q >= 0 hold at an end within three times their bounds and, for
+\ Q, 2^-42 of the sum of its two terms, counts as turning so. Any other is
+\ halved by de Casteljau's steps at 1/2, on the poles of P, P' and P'' each
+\ as a curve of its own, and each half decided, down to 2^-64 of the span,
+\ where it counts as turning so. x, y and w are scaled by powers of two, r
+\ with x and y, so that each is within 1; Q is then formed as
+\ r^2 D^2 W^6 - |H|^6 when the scaled r is at most 1, else as
+\ D^2 W^6 - |H|^6/r^2, which has its sign, so that no factor exceeds 1 and
+\ no product overflows.
 \ STORAGE CLASS. CALLER-OWNED: the knots and net records and the storage
 \ they name, the vector SPLIT appends to and the vectors THROUGH appends to
 \ and works in. TASK-LOCAL: the evaluation's and the split's working poles,
 \ the origin, and the nearest point's target, probes and bracket, TASK:+USER
-\ and TASK:+USERS slots.
+\ and TASK:+USERS slots, and TURNS-WITHIN?'s block and record, MEM:WITH-BYTES
+\ and MEM:WITH-RECORD scopes.
 
 require src/lib/error.f
 require src/lib/fmath.f
 require src/lib/ieee754.f
+require src/lib/memory.f
 require src/lib/span.f
 require src/lib/task.f
 require src/lib/vector.f
@@ -280,12 +306,22 @@ private
    3 0 ?do nt first i COORD i ORIGIN ! loop
    m 0 ?do nt first i nv * + w NARROW loop ;
 
+\ The weight of pole idx, 1 when not rational.
+: WEIGHT@ ( ^net n -- r )
+   {: nt:^ idx:n :}
+   nt NET-RATIONAL @ if nt NET-WEIGHTS @ idx CELL@ else 1.0 then ;
+
+\ Coordinate c of pole idx less ORIGIN's.
+: OFFSET ( ^net n n -- r )
+   {: nt:^ idx:n c:n :}
+   nt idx c COORD c ORIGIN @ f- ;
+
 \ Pole idx of nt into the 4 cells at d, less ORIGIN and weighted: w (x - o),
 \ w (y - o), w (z - o), w, with w = 1 when not rational.
 : LOAD ( ^net n ^r -- )
    {: nt:^ idx:n d:^ :}
-   nt NET-RATIONAL @ if nt NET-WEIGHTS @ idx CELL@ else 1.0 then {: w:r :}
-   3 0 ?do nt idx i COORD i ORIGIN @ f- w f* d i cells + ! loop
+   nt idx WEIGHT@ {: w:r :}
+   3 0 ?do nt idx i OFFSET w f* d i cells + ! loop
    w d 3 cells + ! ;
 
 \ The m poles from idx on into the poles at d.
@@ -610,8 +646,7 @@ private
 : TAKE-POLE ( ^net n ^r -- )
    {: nt:^ idx:n d:^ :}
    nt NET-POINTS @ idx 3 * cells +  d 3 COPY-CELLS
-   nt NET-RATIONAL @ if nt NET-WEIGHTS @ idx CELL@ else 1.0 then
-   d 3 cells + ! ;
+   nt idx WEIGHT@ d 3 cells + ! ;
 
 \ The 4 cells at d as pole idx of the piece whose points are at pts and
 \ weights at wts, the weight only when rat.
@@ -870,5 +905,497 @@ public
    x y z TARGET!  k nt START  k nt SCAN  FINISH
    0 BEST @ {: t:r :}
    t  k nt t CURVE-AT 2drop drop GAP FMATH:HYPOT3 ;
+
+
+private
+
+\ The working storage of TURNS-WITHIN?, one block MEM:WITH-BYTES lends,
+\ cut by CARVE into balls, two cells each: a binary64 value and a bound
+\ on its distance from the exact one. A polynomial is held as the balls
+\ of its scaled Bernstein coefficients, C(n, i) times the usual ones; a
+\ slot as the poles of P, P' and P'', p + 1, p and p - 1 of three balls,
+\ w x, w y and w, in its first, second and third set.
+STRUCTURE turning DERIVE addr
+   FIELD degree n
+   FIELD left bool
+   FIELD gain r          \ r'^2 or 1, on D^2 W^6, and its bound
+   FIELD gain-bound r
+   FIELD damp r          \ 1 or 1/r'^2, on G^3, and its bound
+   FIELD damp-bound r
+   FIELD hodo ^r         \ P, P' and P'' by coordinate, p + 1 each
+   FIELD hx ^r
+   FIELD hy ^r
+   FIELD g ^r
+   FIELD g2 ^r
+   FIELD g3 ^r
+   FIELD minor ^r
+   FIELD d ^r
+   FIELD d2 ^r
+   FIELD w2 ^r
+   FIELD w4 ^r
+   FIELD w6 ^r
+   FIELD p1 ^r
+   FIELD row ^r          \ de Casteljau's and de Boor's working poles
+   FIELD boor ^r         \ the span's de Boor poles
+   FIELD slots ^r        \ two slots for each depth
+;STRUCTURE
+
+64 constant DEEPEST
+DEEPEST 2 * 2 + constant SLOT-COUNT
+
+: BITS ( n -- r ) IEEE754:BITS>F64 ;
+: UNIT2 ( -- r ) $3CB0000000000000 BITS ;   \ 2^-52, twice u
+: SLACK ( -- r ) $3D50000000000000 BITS ;   \ 2^-42
+
+\ A bound r grown by 2^-50 of itself, past the rounding of the few
+\ operations that formed it, and by 2^-1060, past any underflow.
+: WIDEN ( r -- r ) $3FF0000000000004 BITS f*  $4000 BITS f+ ;
+
+\ The ball times the integer n, exact as binary64.
+: TIMES ( r r n -- r r ) s>f 0.0 FMATH:MUL-BOUND ;
+
+: BALL@ ( ^r n -- r r )
+   {: a:^ j:n :}
+   a j 2 * CELL@  a j 2 * 1+ CELL@ ;
+
+: BALL! ( r r ^r n -- )
+   {: v:r rad:r a:^ j:n :}
+   v a j 2 * cells + !  rad a j 2 * 1+ cells + ! ;
+
+\ Ball c of pole j of the pole set at a.
+: POLE@ ( ^r n n -- r r )
+   {: a:^ j:n c:n :}
+   a j 3 * c + BALL@ ;
+
+: POLE! ( r r ^r n n -- )
+   {: v:r rad:r a:^ j:n c:n :}
+   v rad a j 3 * c + BALL! ;
+
+: COPY-POLE ( ^r n ^r n -- )
+   {: a:^ m:n b:^ n:n :}
+   3 0 ?do a m i POLE@ b n i POLE! loop ;
+
+\ The n + 1 balls at a set to 0.
+: ZERO-BALLS ( ^r n -- )
+   {: a:^ n:n :}
+   n 1+ 0 ?do 0.0 0.0 a i BALL! loop ;
+
+: ACCRUE ( r r ^r n bool -- )
+   {: v:r rad:r c:^ k:n sub:bool :}
+   c k BALL@  v rad
+   sub if FMATH:SUB-BOUND else FMATH:ADD-BOUND then  c k BALL! ;
+
+\ c gains a times b, or loses it when sub: degrees m and n into m + n.
+: CONVOLVE ( ^r n ^r n ^r bool -- )
+   {: a:^ m:n b:^ n:n c:^ sub:bool :}
+   m 1+ 0 ?do n 1+ 0 ?do
+      a j BALL@ b i BALL@ FMATH:MUL-BOUND  c i j + sub ACCRUE
+   loop loop ;
+
+\ c as a times b, degrees m and n.
+: PRODUCT ( ^r n ^r n ^r -- )
+   {: a:^ m:n b:^ n:n c:^ :}
+   c m n + ZERO-BALLS  a m b n c false CONVOLVE ;
+
+: CHOOSE ( n n -- n )
+   {: n:n k:n :}
+   1  k 0 ?do n i - * i 1+ / loop ;
+
+\ The scaled coefficients of derivative o of coordinate c of P, degree
+\ p - o, at stride p + 1.
+: COEFFS ( ^turning n n -- ^r )
+   {: t:^ c:n o:n :}
+   t TURNING-DEGREE @ 1+ {: m:n :}
+   t TURNING-HODO @  o 3 * c + m * 2 * cells + ;
+
+\ Set o of the slot at a: the poles of P, P' or P''.
+: ORDER ( ^turning ^r n -- ^r )
+   {: t:^ a:^ o:n :}
+   t TURNING-DEGREE @ 1+ {: m:n :}
+   a  o m *  o o 1- * 2 /  -  6 * cells + ;
+
+\ Coordinate c of P, P' and P'', the poles of order o of the slot at a
+\ times C(p - o, i).
+: HODOGRAPH ( ^turning ^r n -- )
+   {: t:^ a:^ c:n :}
+   t TURNING-DEGREE @ {: p:n :}
+   3 0 ?do
+      t a i ORDER {: q:^ :}  t c i COEFFS {: f:^ :}
+      p i - 1+ 0 ?do q i c POLE@ p j - i CHOOSE TIMES f i BALL! loop
+   loop ;
+
+\ Coordinate c of H = A' W - A W', degree 2p - 1, into h.
+: SPEED-PART ( ^turning n ^r -- )
+   {: t:^ c:n h:^ :}
+   t TURNING-DEGREE @ {: p:n :}
+   h p 2 * 1- ZERO-BALLS
+   t c 1 COEFFS p 1-  t 2 0 COEFFS p  h false CONVOLVE
+   t c 0 COEFFS p  t 2 1 COEFFS p 1-  h true CONVOLVE ;
+
+\ G = |H|^2, degree 4p - 2, and G^3, degree 12p - 6.
+: SPEED ( ^turning -- )
+   {: t:^ :}
+   t TURNING-DEGREE @ {: p:n :}
+   t TURNING-HX @  t TURNING-HY @  t TURNING-G @ {: hx:^ hy:^ g:^ :}
+   p 2 * 1- {: n:n :}
+   t 0 hx SPEED-PART  t 1 hy SPEED-PART
+   hx n hx n g PRODUCT  hy n hy n g false CONVOLVE
+   g n 2 * g n 2 * t TURNING-G2 @ PRODUCT
+   t TURNING-G2 @ n 4 * g n 2 * t TURNING-G3 @ PRODUCT ;
+
+\ The minor X_o Y_q - Y_o X_q into MINOR, degree 2p - o - q.
+: MINOR! ( ^turning n n -- )
+   {: t:^ o:n q:n :}
+   t TURNING-DEGREE @ {: p:n :}
+   t TURNING-MINOR @ {: m:^ :}
+   t 0 o COEFFS p o -  t 1 q COEFFS p q -  m PRODUCT
+   t 1 o COEFFS p o -  t 0 q COEFFS p q -  m true CONVOLVE ;
+
+\ D gains, or loses when sub, W_o times the minor of orders q and s.
+: COFACTOR ( ^turning n n n bool -- )
+   {: t:^ o:n q:n s:n sub:bool :}
+   t TURNING-DEGREE @ {: p:n :}
+   t q s MINOR!
+   t 2 o COEFFS p o -  t TURNING-MINOR @ p 2 * q - s -
+   t TURNING-D @ sub CONVOLVE ;
+
+\ D = det(P, P', P''), degree 3p - 3, by its third column: W times
+\ X'Y'' - Y'X'', less W' times XY'' - YX'', plus W'' times XY' - YX'.
+: BEND ( ^turning -- )
+   {: t:^ :}
+   t TURNING-DEGREE @ {: p:n :}
+   t TURNING-D @ p 3 * 3 - ZERO-BALLS
+   p 2 < if exit then
+   t 0 1 2 false COFACTOR  t 1 0 2 true COFACTOR
+   t 2 0 1 false COFACTOR ;
+
+\ D^2 W^6, degree 12p - 6, into P1.
+: TIGHTNESS ( ^turning -- )
+   {: t:^ :}
+   t TURNING-DEGREE @ {: p:n :}
+   t TURNING-D @  t TURNING-D2 @ {: d:^ d2:^ :}
+   t TURNING-W2 @  t TURNING-W4 @  t TURNING-W6 @ {: w2:^ w4:^ w6:^ :}
+   p 3 * 3 - {: n:n :}
+   d n d n d2 PRODUCT
+   t 2 0 COEFFS p over p w2 PRODUCT
+   w2 p 2 * over p 2 * w4 PRODUCT
+   w4 p 4 * w2 p 2 * w6 PRODUCT
+   d2 n 2 * w6 p 6 * t TURNING-P1 @ PRODUCT ;
+
+\ The n + 1 balls at a times the ball k, unless it is exactly 1.
+: SCALE-BALLS ( ^r n r r -- )
+   {: a:^ n:n k:r kr:r :}
+   k 1.0 f=  kr f0=  and if exit then
+   n 1+ 0 ?do a i BALL@ k kr FMATH:MUL-BOUND a i BALL! loop ;
+
+\ s D in D, s = -1 to the right.
+: SIDED ( ^turning -- )
+   {: t:^ :}
+   t TURNING-LEFT @ if exit then
+   t TURNING-D @ {: d:^ :}
+   t TURNING-DEGREE @ 3 * 2 - 0 ?do
+      d i 2 * CELL@ fnegate  d i 2 * cells + !
+   loop ;
+
+\ s D in D, and Q's two terms in P1 and G3, for the piece in the slot at
+\ d: r'^2 D^2 W^6 and G^3, or D^2 W^6 and G^3/r'^2 when r' > 1.
+: POLYNOMIALS ( ^turning ^r -- )
+   {: t:^ d:^ :}
+   3 0 ?do t d i HODOGRAPH loop
+   t SPEED  t BEND  t TIGHTNESS  t SIDED
+   t TURNING-DEGREE @ 12 * 6 - {: n:n :}
+   t TURNING-P1 @ n t TURNING-GAIN @ t TURNING-GAIN-BOUND @
+   SCALE-BALLS
+   t TURNING-G3 @ n t TURNING-DAMP @ t TURNING-DAMP-BOUND @
+   SCALE-BALLS ;
+
+\ Whether each of the n + 1 balls at a lies below 0 with its bound.
+: BELOW? ( ^r n -- bool )
+   {: a:^ n:n :}
+   n 1+ 0 ?do
+      a i BALL@ f+ 0.0 f< 0= if unloop false exit then
+   loop true ;
+
+\ Whether each coefficient of Q = P1 - G3 lies below 0 with its bound.
+: SHORT? ( ^turning -- bool )
+   {: t:^ :}
+   t TURNING-DEGREE @ 12 * 6 - 1+ 0 ?do
+      t TURNING-P1 @ i BALL@  t TURNING-G3 @ i BALL@  FMATH:SUB-BOUND
+      f+ 0.0 f< 0= if unloop false exit then
+   loop true ;
+
+\ Whether s D >= 0 and Q >= 0 hold at the piece's start, or at its end
+\ when last, within three times their bounds and, for Q, 2^-42 of
+\ |P1| + |G3|.
+: REACHES? ( ^turning bool -- bool )
+   {: t:^ last:bool :}
+   t TURNING-DEGREE @ {: p:n :}
+   last if p 3 * 3 - else 0 then {: e:n :}
+   last if p 12 * 6 - else 0 then {: f:n :}
+   t TURNING-D @ e BALL@ {: s:r sr:r :}
+   s sr 3.0 f* f+ 0.0 f< if false exit then
+   t TURNING-P1 @ f BALL@ {: a:r ar:r :}
+   t TURNING-G3 @ f BALL@ {: b:r br:r :}
+   a ar b br FMATH:SUB-BOUND {: q:r qr:r :}
+   a fabs b fabs f+ SLACK f*  qr 3.0 f* f+  q f+  0.0 f>= ;
+
+\ Slot n, 3p poles.
+: SLOT ( ^turning n -- ^r )
+   {: t:^ n:n :}
+   t TURNING-SLOTS @  t TURNING-DEGREE @ 18 * n * cells + ;
+
+: MIDPOINT ( r r r r -- r r ) FMATH:ADD-BOUND 0.5 0.0 FMATH:MUL-BOUND ;
+
+: MID-POLE ( ^r n -- )
+   {: row:^ j:n :}
+   3 0 ?do row j i POLE@ row j 1+ i POLE@ MIDPOINT row j i POLE! loop ;
+
+\ The q + 1 poles at src halved at 1/2 by de Casteljau's steps into lt
+\ and rt.
+: HALVE-SET ( ^turning ^r ^r ^r n -- )
+   {: t:^ src:^ lt:^ rt:^ q:n :}
+   t TURNING-ROW @ {: row:^ :}
+   src row q 1+ 6 * COPY-CELLS
+   row 0 lt 0 COPY-POLE  row q rt q COPY-POLE
+   q 1+ 1 ?do
+      q i - 1+ 0 ?do row i MID-POLE loop
+      row 0 lt i COPY-POLE  row q i - rt q i - COPY-POLE
+   loop ;
+
+\ The slot at src halved into the slots lt and rt, each of P, P' and P''
+\ as a curve of its own: the hodographs' poles keep their own scale, where
+\ differences of halved points would lose theirs as pieces shrink.
+: HALVE ( ^turning ^r ^r ^r -- )
+   {: t:^ src:^ lt:^ rt:^ :}
+   t TURNING-DEGREE @ {: p:n :}
+   3 0 ?do
+      i p <= if
+         t  t src i ORDER  t lt i ORDER  t rt i ORDER  p i - HALVE-SET
+      then
+   loop ;
+
+\ Whether the piece in slot at, at depth d, turns so: ruled out, found at
+\ an end, or halved into the two slots of depth d + 1 and each decided.
+: PIECE-TURNS? ( ^turning n n -- bool )
+   {: t:^ d:n at:n :}
+   t at SLOT {: poles:^ :}
+   t poles POLYNOMIALS
+   t TURNING-D @ t TURNING-DEGREE @ 3 * 3 - BELOW? if false exit then
+   t SHORT? if false exit then
+   t false REACHES? if true exit then
+   t true REACHES? if true exit then
+   d DEEPEST = if true exit then
+   d 1+ 2 * {: l:n :}
+   t poles  t l SLOT  t l 1+ SLOT  HALVE
+   t d 1+ l RECURSE if true exit then
+   t d 1+ l 1+ RECURSE ;
+
+\ Ball c of pole j of row moved toward pole j + 1's by al and be = 1 - al,
+\ each within 3u of its exact ratio: the step adds under 8u of
+\ |x| + |y| to the larger bound, none where al or be is 0.
+: BLEND ( ^r n n r r -- )
+   {: row:^ j:n c:n al:r be:r :}
+   row j c POLE@ {: x:r rx:r :}  row j 1+ c POLE@ {: y:r ry:r :}
+   x y al be TOWARD {: v:r :}
+   al f0= if rx else be f0= if ry else
+      rx ry FMATH:FMAX  x fabs y fabs f+ UNIT2 4.0 f* f*  f+ WIDEN
+   then then {: rad:r :}
+   v rad row j c POLE! ;
+
+\ One level of de Boor's algorithm at x on the balls in ROW, l from 1.
+: LEVEL ( ^turning ^r n r -- )
+   {: t:^ kn:^ l:n x:r :}
+   t TURNING-DEGREE @  t TURNING-ROW @ {: p:n row:^ :}
+   p l - 1+ 0 ?do
+      kn i l + 1- CELL@ {: a:r :}  kn i p + CELL@ {: b:r :}
+      b a f- {: g:r :}
+      x a f- g f/  b x f- g f/ {: al:r be:r :}
+      3 0 ?do row j i al be BLEND loop
+   loop ;
+
+\ Bezier pole j of the span from lo to hi, the blossom at hi j times and
+\ at lo p - j times: de Boor's levels on BOOR's balls, into slot 0.
+: BEZIER-POLE ( ^turning ^r n r r -- )
+   {: t:^ kn:^ j:n lo:r hi:r :}
+   t TURNING-DEGREE @ {: p:n :}
+   t TURNING-BOOR @ t TURNING-ROW @ p 1+ 6 * COPY-CELLS
+   p 0 ?do t kn i 1+  i j < if hi else lo then  LEVEL loop
+   t TURNING-ROW @ 0  t 0 SLOT j  COPY-POLE ;
+
+: SPAN-BEZIER ( ^turning ^knots n -- )
+   {: t:^ k:^ s:n :}
+   k s SPAN-KNOTS  k KNOTS-FLAT @ REALS {: kn:^ f:^ :}
+   f s CELL@  f s 1+ CELL@ {: lo:r hi:r :}
+   t TURNING-DEGREE @ 1+ 0 ?do t kn i lo hi BEZIER-POLE loop ;
+
+: STEP@ ( ^r n n -- r r )
+   {: d:^ j:n c:n :}
+   d j 1+ c POLE@  d j c POLE@  FMATH:SUB-BOUND ;
+
+: STEP2@ ( ^r n n -- r r )
+   {: d:^ j:n c:n :}
+   d j 1+ c STEP@  d j c STEP@  FMATH:SUB-BOUND ;
+
+\ The poles of P' and P'' in slot 0 from P's, Q_i: p (Q_(i+1) - Q_i) and
+\ p (p - 1) (Q_(i+2) - 2 Q_(i+1) + Q_i).
+: DERIVE-POLES ( ^turning -- )
+   {: t:^ :}
+   t TURNING-DEGREE @  t 0 SLOT {: p:n a:^ :}
+   t a 0 ORDER  t a 1 ORDER  t a 2 ORDER {: q0:^ q1:^ q2:^ :}
+   3 0 ?do
+      p 0 ?do q0 i j STEP@ p TIMES q1 i j POLE! loop
+      p 1- 0 ?do q0 i j STEP2@ p p 1- * TIMES q2 i j POLE! loop
+   loop ;
+
+\ 2^-(e+1) for m's binary exponent e, so that m times it lies in
+\ [1/2, 1); 1 for m 0 or subnormal.
+: SCALE-OF ( r -- r )
+   IEEE754:F64>BITS 52 rshift $7FF and {: field:n :}
+   field 0= if 1.0 exit then
+   1.0 1022 field - FMATH:LDEXP ;
+
+\ Whether x and y are finite at each of the m poles from idx on.
+: FINITE-SPAN? ( ^net n n -- bool )
+   {: nt:^ idx:n m:n :}
+   m 0 ?do 2 0 ?do
+      nt j idx + i OFFSET FMATH:FINITE? 0= if
+         unloop unloop false exit
+      then
+   loop loop true ;
+
+\ The largest |x - o| and |y - o| over the m poles from idx on.
+: EXTENT ( ^net n n -- r )
+   {: nt:^ idx:n m:n :}
+   0.0 m 0 ?do 2 0 ?do
+      nt j idx + i OFFSET fabs FMATH:FMAX
+   loop loop ;
+
+: HEAVIEST ( ^net n n -- r )
+   {: nt:^ idx:n m:n :}
+   0.0 m 0 ?do nt i idx + WEIGHT@ FMATH:FMAX loop ;
+
+\ Pole idx of nt as pole j of BOOR: mu (x - o) c w, mu (y - o) c w and
+\ c w, the scalings exact but for underflow, which the bounds' 2^-1060
+\ covers.
+: LOAD-BALLS ( ^turning ^net n r r n -- )
+   {: t:^ nt:^ idx:n mu:r c:r j:n :}
+   nt idx WEIGHT@ c f* {: w:r :}
+   2 0 ?do
+      nt idx i OFFSET mu f* 0.0 w 0.0 FMATH:MUL-BOUND
+      t TURNING-BOOR @ j i POLE!
+   loop
+   w 0.0 WIDEN t TURNING-BOOR @ j 2 POLE! ;
+
+\ Span s's de Boor poles into BOOR, less ORIGIN, x and y scaled by mu and
+\ the weights by c, powers of two that bring X, Y and W within 1, and mu,
+\ the scale the curve's xy took; false when x or y is not finite.
+: LOAD-SPAN ( ^turning ^knots ^net n -- r bool )
+   {: t:^ k:^ nt:^ s:n :}
+   k s FIRST-POLE  t TURNING-DEGREE @ 1+ {: idx:n m:n :}
+   nt idx 0 1 m ORIGIN!
+   nt idx m FINITE-SPAN? 0= if 1.0 false exit then
+   nt idx m EXTENT SCALE-OF  nt idx m HEAVIEST SCALE-OF {: mu:r c:r :}
+   m 0 ?do t nt idx i + mu c i LOAD-BALLS loop
+   mu true ;
+
+\ The factors for r' = q, exact or infinite: r'^2 on D^2 W^6 and 1 on
+\ G^3 when r' <= 1, else 1 and 1/r'^2, rounded within 4u, so that
+\ neither product overflows.
+: GAINS! ( r ^turning -- )
+   {: q:r t:^ :}
+   q 1.0 f<= if
+      q 0.0 WIDEN q 0.0 WIDEN FMATH:MUL-BOUND
+      t TURNING-GAIN-BOUND !  t TURNING-GAIN !
+      1.0 t TURNING-DAMP !  0.0 t TURNING-DAMP-BOUND !  exit
+   then
+   1.0 t TURNING-GAIN !  0.0 t TURNING-GAIN-BOUND !
+   1.0 q f/ {: s:r :}  s s f* {: v:r :}
+   v t TURNING-DAMP !
+   v UNIT2 2.0 f* f* WIDEN t TURNING-DAMP-BOUND ! ;
+
+: SPAN-TURNS? ( ^turning ^knots ^net r n -- bool )
+   {: t:^ k:^ nt:^ r:r s:n :}
+   t k nt s LOAD-SPAN 0= if drop true exit then
+   r f* t GAINS!
+   t k s SPAN-BEZIER  t DERIVE-POLES
+   t 0 0 PIECE-TURNS? ;
+
+: SPANS ( ^turning ^knots ^net r -- bool )
+   {: t:^ k:^ nt:^ r:r :}
+   k KNOTS-FLAT @ REALS {: f:^ :}
+   k POLES k KNOTS-DEGREE @ ?do
+      f i CELL@ f i 1+ CELL@ f< if
+         t k nt r i SPAN-TURNS? if unloop true exit then
+      then
+   loop false ;
+
+\ The block at a and the address n balls on.
+: TAKE-BALLS ( ^r n -- ^r ^r )
+   {: a:^ n:n :}
+   a  a n 2 * cells + ;
+
+\ The block at a cut into the arrays, fewer than 80 (p + 1) balls,
+\ then the slots.
+: CARVE ( ^turning ^r -- )
+   {: t:^ a:^ :}
+   t TURNING-DEGREE @ {: p:n :}
+   a p 1+ 9 * TAKE-BALLS swap t TURNING-HODO !
+   p 2 * TAKE-BALLS swap t TURNING-HX !
+   p 2 * TAKE-BALLS swap t TURNING-HY !
+   p 4 * 1- TAKE-BALLS swap t TURNING-G !
+   p 8 * 3 - TAKE-BALLS swap t TURNING-G2 !
+   p 12 * 5 - TAKE-BALLS swap t TURNING-G3 !
+   p 2 * TAKE-BALLS swap t TURNING-MINOR !
+   p 3 * 2 - TAKE-BALLS swap t TURNING-D !
+   p 6 * 5 - TAKE-BALLS swap t TURNING-D2 !
+   p 2 * 1+ TAKE-BALLS swap t TURNING-W2 !
+   p 4 * 1+ TAKE-BALLS swap t TURNING-W4 !
+   p 6 * 1+ TAKE-BALLS swap t TURNING-W6 !
+   p 12 * 5 - TAKE-BALLS swap t TURNING-P1 !
+   p 1+ 3 * TAKE-BALLS swap t TURNING-ROW !
+   p 1+ 3 * TAKE-BALLS swap t TURNING-BOOR !
+   t TURNING-SLOTS ! ;
+
+\ CARVE's block for degree p.
+: BLOCK-BYTES ( n -- n )
+   1+ {: m:n :}
+   m 80 *  m 9 * SLOT-COUNT * +  2 * cells ;
+
+: WALK ( ^knots ^net r bool ^u8 NUM:alloc-byte-len ^turning -- bool )
+   {: t:^ :}
+   drop >REALS {: a:^ :}
+   {: k:^ nt:^ r:r left:bool :}
+   k KNOTS-DEGREE @ t TURNING-DEGREE !  left t TURNING-LEFT !
+   t a CARVE
+   t k nt r SPANS ;
+
+public
+
+\ Whether the curve with knots k and points and weights nt, read in its
+\ xy plane, turns somewhere in its range to its left, seen from +z, when
+\ left, else to its right, on a radius of curvature at most r, or has a
+\ zero first derivative there. Each span is read on its own: a knot
+\ repeated p or more times, where the tangent can jump, is not a turn.
+\ An r not above 0 asks only for a zero derivative; an infinite r for any
+\ turn to that side, a straight stretch included. An r not a number, or
+\ a point not finite, answers true.
+\ Never false where the curve turns so: a piece is ruled out only by
+\ Bernstein coefficients all below 0, which bound their polynomial below
+\ 0, as balls that hold the exact ones from the given knots, points and
+\ weights on. True only within rounding of the limit: at an end where
+\ the radius is at most r (1 + 2^-42) to within three times the balls'
+\ bounds there, or in a piece still undecided at 2^-64 of its span, where
+\ s D and Q each have a coefficient at or above 0 within its bound. Each
+\ piece is settled before that elsewhere: an end's allowance exceeds the
+\ margin that rules a piece out by twice its bounds and 2^-42 of Q's
+\ terms, and as a piece halves its coefficients close on its ends' values.
+\ Rejects nt of another count than k's poles (E-POLE-COUNT).
+: TURNS-WITHIN? ( ^knots ^net r bool -- bool )
+   {: k:^ nt:^ r:r left:bool :}
+   nt NET-COUNT @ k POLES <> if E-POLE-COUNT throw then
+   r r f= 0= if true exit then
+   k nt  r 0.0 f> if r else 0.0 then  left
+   k KNOTS-DEGREE @ BLOCK-BYTES MEM:BYTES-ALLOC-LEN
+   [: [type] turning [: WALK ;] MEM:WITH-RECORD ;] MEM:WITH-BYTES ;
 
 ;package
