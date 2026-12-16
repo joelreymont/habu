@@ -642,8 +642,8 @@
 \ registered) bind nowhere, bare or qualified. An owner-private
 \ primitive record binds only as the owner's view of the engine's global record,
 \ which the engine holds once (CK-REC-BIND). The engine finds a bare name in
-\ the open package whatever current is, so the binding asks PKG-LIVE-XT for
-\ the open package.
+\ the open package whatever current is, so the binding asks CHECKER-RESOLVE:LIVE
+\ for the open package.
 \
 \ Record symbols: the symbol a record binds is a function of the record and the
 \ symbol table, since every route names the package owning the record's
@@ -2613,7 +2613,6 @@ defer TFAM-CELL?-XT ( n -- bool )                       \ family id is a scalar 
 defer TFAM-WRAP?-XT ( n -- bool )                       \ family id is a product of one field, none a buffer
 defer TFAM-PKG-XT ( n -- str )                     \ family id -> declaring package
 defer REG-EXT-AOT-FAMILY-NAME-XT ( n -- str )      \ canonical persisted family spelling
-defer PKG-LIVE-XT ( -- str bool )                  \ authenticated engine open package name
 defer TFAM-WIDTH-XT ( n -- n )                           \ declared logical width in stack cells, params-as-cells
 defer TFAM-INST-LAYOUT-XT ( n -- n n )                  \ resolved term -> INSTANTIATED width in stack cells, storage bytes (0 unless a product)
 defer TFAM-INST-PLACES-XT ( n -- n )                    \ resolved term -> places column of its cells in its storage, 0 when each lies at its cell
@@ -2767,11 +2766,9 @@ CELL USE-MAX 2 * cells + constant CK-USE-SNAP-BYTES
 
 \ The mirror above records parser state and is rollback-aware. Every check, the
 \ verifier window's included, reads the engine's protected package record and
-\ WIDs through PKG-LIVE-XT, which names the open package, and the current target
-\ through CHECKER-RESOLVE:AUTHORITY; inside the window the checker overlay
-\ drives the engine's scope (CHECKER-OVERLAY). The boot provider reads
-\ layout.f's fixed DATA offsets; xref.f replaces it with full record validation
-\ before user source.
+\ WIDs through CHECKER-RESOLVE:LIVE, which names the open package, and the
+\ current target through CHECKER-RESOLVE:AUTHORITY; inside the window the
+\ checker overlay drives the engine's scope (CHECKER-OVERLAY).
 : CK-USE-ENGINE-DEPTH ( -- n )  data-base USE-DEPTH-CELL + @ ;
 \ The verifier window's state: none open, open inside the caller's scope (the
 \ overlay was open), or owning a scope of its own (check-walk.f's window).
@@ -2780,36 +2777,6 @@ CELL USE-MAX 2 * cells + constant CK-USE-SNAP-BYTES
 2 constant VERIFY-WINDOW-OWNED
 variable CHECKER-VERIFY-WINDOW
 VERIFY-WINDOW-NONE CHECKER-VERIFY-WINDOW !
-
-: CHECKER-PKG-MIRROR ( -- str bool )
-   CHECKER-PACKAGE-MODE @ {: mode:n :}
-   mode CHECKER-PACKAGE-PRIVATE <>
-   mode CHECKER-PACKAGE-PUBLIC <> and
-   mode CHECKER-PACKAGE-GLOBAL <> and IF
-      s" " 0 0= 0= EXIT
-   THEN
-   CHECKER-PACKAGE-U @ 0= IF
-      s" " 0 0= 0= EXIT
-   THEN
-   SYM-STR CHECKER-PACKAGE-NAME @ + CHECKER-PACKAGE-U @ >str 0 0= ;
-
-\ The boot provider names the open package from the mirror: the engine's
-\ package cells only say whether one is open.
-: CHECKER-PKG-BOOT-LIVE ( -- str bool )
-   data-base PKG-REC-CELL + @ {: rec:n :}
-   data-base PKG-PUB-CELL + @ {: pub:n :}
-   data-base PKG-PRI-CELL + @ {: pri:n :}
-   rec 0= pub 0= and pri 0= and IF
-      s" " 0 0= EXIT
-   THEN
-   rec 0= pub 0= or pri 0= or pub pri = or IF
-      s" " 0 0= 0= EXIT
-   THEN
-   CHECKER-PKG-MIRROR ;
-
-: CHECKER-PKG-LIVE-DEFAULT ( -- )
-   [: CHECKER-PKG-BOOT-LIVE ;] is PKG-LIVE-XT ;
-CHECKER-PKG-LIVE-DEFAULT
 
 \ Given no token, the record stands at the token being read.
 : CHECKER-PKG-CONTEXT-REJECT ( -- )
@@ -2822,17 +2789,131 @@ CHECKER-PKG-LIVE-DEFAULT
    REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
+: DICT-CELL@ ( ^n n -- n )
+   cells + @ ;
+
+: CK-REC-WID ( ^n -- n ) DICT-WORDLIST-SLOT DICT-CELL@ ;
+
+global
+1 constant CK-REC-PRIVATE-SLOT              \ a namespace record's private wid, 0 for none
+2 constant CK-REC-FLAGS-SLOT                \ = xref.f XREF-FLAGS-SLOT
+3 constant CK-REC-NAME-SLOT                 \ = xref.f XREF-NAME-SLOT
+private
 ;package
 package CHECKER-RESOLVE
 EXPORT BOOT:data-base
 EXPORT CHECK:ARENA-ENTRIES-ENSURE
 EXPORT CHECK:CHECKER-PKG-CONTEXT-REJECT
+EXPORT CHECK:CK-REC-WID
 EXPORT CHECK:CK-USE-ENGINE-DEPTH
-EXPORT CHECK:PKG-LIVE-XT
+EXPORT CHECK:DICT-CELL@
+EXPORT POINTER-STORAGE:ADDRESS-SLOTS
+\ The dictionary record at index IX; a record spans DICT-WORDLIST-SLOT and the
+\ slots before it.
+CAST: N>REC ( n -- ^n )
+\ A DNAME-EXT record's name cell holds the byte address of its name.
+CAST: REC-CELLS ( ^n -- ^^u8 )
+: REC-AT ( n -- ^n ) DICT-WORDLIST-SLOT 1+ cells * dbase@ + N>REC ;
+: CK-REC-NAME$ ( ^n -- str )
+   {: rec:^ :}
+   rec CK-REC-FLAGS-SLOT DICT-CELL@ {: flags:n :}
+   flags DNAME-LEN-MASK and {: u:n :}
+   flags DNAME-EXT and 0 <> IF rec REC-CELLS CK-REC-NAME-SLOT ptr-field @ u >str EXIT THEN
+   rec CK-REC-NAME-SLOT cells + BYTE-VIEW u >str ;
+
+: NAME-OUT ( ^n -- str bool ) {: rec:^ :}
+   rec CK-REC-NAME$ dup STR:LEN 0= if
+      drop s" " 0 0= 0= exit
+   then
+   0 0= ;
+
+\ A package record is live only when its address is an exact DREC slot below
+\ ndict@. This rejects stale snapshots, unaligned pointers, and foreign data
+\ before any record field is read.
+: REC-LIVE? ( n -- bool ) {: addr:n :}
+   addr dbase@ < if 0 0= 0= exit then
+   addr dbase@ -
+   dup DREC mod 0 <> if drop 0 0= 0= exit then
+   DREC / ndict@ < ;
+
+\ Return the one authenticated open package: the empty name at top level, the
+\ exact all-zero tuple. A package must name a live namespace record whose two
+\ WIDs equal the protected engine cells. Which of them current is, if either,
+\ is AUTHORITY's question.
+: LIVE-PKG ( n n n -- str bool )
+   {: recn:n pub:n pri:n :}
+   recn 0= if
+      s" " pub 0= pri 0= and exit
+   then
+   pub 0= pri 0= or pub pri = or if
+      s" " 0 0= 0= exit
+   then
+   recn REC-LIVE? 0= if
+      s" " 0 0= 0= exit
+   then
+   recn N>REC
+   dup CK-REC-WID BOOT:NAMESPACE-WL <> if
+      drop s" " 0 0= 0= exit
+   then
+   dup 0 DICT-CELL@ pub <> if
+      drop s" " 0 0= 0= exit
+   then
+   dup CK-REC-PRIVATE-SLOT DICT-CELL@ pri <> if
+      drop s" " 0 0= 0= exit
+   then
+   NAME-OUT ;
+
+\ LIVE's last authenticated package: its record, DICT-CHANGES-CELL then, its name.
+SCRATCH-VARIABLE KEPT-REC
+SCRATCH-VARIABLE KEPT-CHANGES
+1 ADDRESS-SLOTS KEPT-NAME-A
+SCRATCH-VARIABLE KEPT-NAME-U
+
+: KEPT? ( n n n -- bool ) {: rec:n pub:n pri:n :}
+   rec 0= if 0 0= 0= exit then
+   rec KEPT-REC @ <> if 0 0= 0= exit then
+   data-base DICT-CHANGES-CELL + @ KEPT-CHANGES @ <> if 0 0= 0= exit then
+   rec N>REC {: kept:^ :}
+   kept CK-REC-WID BOOT:NAMESPACE-WL =
+   kept 0 DICT-CELL@ pub = and
+   kept CK-REC-PRIVATE-SLOT DICT-CELL@ pri = and ;
+
+\ LIVE-PKG's answer while the record, DICT-CHANGES-CELL, [40], [0] and [8] stand:
+\ a live record's [0], [24] and [16]'s name length and DNAME-EXT never change.
+: LIVE ( -- str bool )
+   data-base PKG-REC-CELL + @
+   data-base PKG-PUB-CELL + @
+   data-base PKG-PRI-CELL + @ {: rec:n pub:n pri:n :}
+   rec pub pri KEPT? if KEPT-NAME-A @ KEPT-NAME-U @ >str 0 0= exit then
+   rec pub pri LIVE-PKG {: name:str ok:bool :}
+   ok rec 0 <> and if
+      rec KEPT-REC !
+      data-base DICT-CHANGES-CELL + @ KEPT-CHANGES !
+      name STR:DATA KEPT-NAME-A !  name STR:LEN KEPT-NAME-U !
+   then
+   name ok ;
+
+\ The package whose public wordlist wid is: the live namespace record that
+\ publishes it.
+: NS-PUB? ( ^n n -- bool ) {: rec:^ wid:n :}
+   rec CK-REC-WID BOOT:NAMESPACE-WL =  rec 0 DICT-CELL@ wid =  and ;
+
+: WID-PKG ( n -- str bool ) {: wid:n :}
+   ndict@ 1-
+   begin dup 0 >= while
+      dup REC-AT wid NS-PUB? if REC-AT CK-REC-NAME$ 0 0= exit then
+      1-
+   repeat drop
+   s" " 0 0= 0= ;
+
+\ The package the engine's using slot n imports (layout.f USE-WIDS-OFF).
+: USE-SLOT ( n -- str bool )
+   cells USE-WIDS-OFF + data-base + @ WID-PKG ;
+
 \ The open package's name and section, and whether the current wordlist is a
 \ definition context: one of its sections, or the global wordlist outside one.
 : AUTHORITY ( -- str n bool )
-   PKG-LIVE-XT {: s:str ok:bool :}
+   LIVE {: s:str ok:bool :}
    ok 0= IF s" " CHECKER-PACKAGE-NONE 0 0= 0= EXIT THEN
    get-current {: cur:n :}
    s STR:LEN 0= IF s" " CHECKER-PACKAGE-NONE cur BOOT:GLOBAL-WL = EXIT THEN
@@ -2850,6 +2931,7 @@ variable TOP-STEP
 variable WALK-ITEMS   \ the items of the text walked, 0 when it has none
 
 EXPORT CHECKER-RESOLVE:AUTHORITY
+EXPORT CHECKER-RESOLVE:LIVE
 
 \ Outside a package context a top step names no package: every name binds as the
 \ engine's top-level find selects it.
@@ -4234,15 +4316,7 @@ public
 ;package
 package CHECK
 
-: DICT-CELL@ ( ^n n -- n )
-   cells + @ ;
-
-: CK-REC-WID ( ^n -- n ) DICT-WORDLIST-SLOT DICT-CELL@ ;
-
 global
-1 constant CK-REC-PRIVATE-SLOT              \ a namespace record's private wid, 0 for none
-2 constant CK-REC-FLAGS-SLOT                \ = xref.f XREF-FLAGS-SLOT
-3 constant CK-REC-NAME-SLOT                 \ = xref.f XREF-NAME-SLOT
 \ The facts text's offset from its DATA, 0 for none; in a linked image an
 \ export's holds -1 minus its source's index instead (READ-BOUND). A plain
 \ load's definition holds UNRENDERED: its text is rendered when read (FACTS-OF).
@@ -4251,16 +4325,8 @@ private
 \ Below CELL, so FACTS@ dies on it. A build renders every text it saves,
 \ so no image holds it.
 1 constant UNRENDERED
-
-\ The dictionary record at index IX; a record spans DICT-WORDLIST-SLOT and the
-\ slots before it.
 ;package
 package CHECKER-RESOLVE
-EXPORT CHECK:DICT-CELL@
-CAST: N>REC ( n -- ^n )
-\ A DNAME-EXT record's name cell holds the byte address of its name.
-CAST: REC-CELLS ( ^n -- ^^u8 )
-: REC-AT ( n -- ^n ) DICT-WORDLIST-SLOT 1+ cells * dbase@ + N>REC ;
 \ Every index from 0 names a record.
 : REC>INDEX ( ^n -- n )
    {: rec:^ :}
@@ -4271,12 +4337,6 @@ CAST: REC-CELLS ( ^n -- ^^u8 )
       none OF -1 ENDOF
       some OF REC>INDEX ENDOF
    ;MATCH ;
-: CK-REC-NAME$ ( ^n -- str )
-   {: rec:^ :}
-   rec CK-REC-FLAGS-SLOT DICT-CELL@ {: flags:n :}
-   flags DNAME-LEN-MASK and {: u:n :}
-   flags DNAME-EXT and 0 <> IF rec REC-CELLS CK-REC-NAME-SLOT ptr-field @ u >str EXIT THEN
-   rec CK-REC-NAME-SLOT cells + BYTE-VIEW u >str ;
 CAST: AS-VALUE ( n -- [ -- n ] )
 \ A cell, not a local: a local bound after the body ran would read what it left.
 variable VALUE-BASE   0 VALUE-BASE !
@@ -21205,12 +21265,6 @@ CTOR-PROT-DEFAULTS
 : CHECKER-UNDEFINE-GUARD ( str -- ) {: s:str :}
    s CTOR-WORD?-XT IF s CTOR-WORD-REJECT THEN ;
 
-\ The package whose public wordlist the engine keeps in using slot n: its name
-\ and whether a live namespace row publishes that wid.
-defer USE-SLOT-XT ( n -- str bool )
-: USE-SLOT-BOOT ( -- ) [: drop s" " 0 0= 0= ;] is USE-SLOT-XT ;
-USE-SLOT-BOOT
-
 \ CHECKER-RESYNC sets the mirror from the engine's scope after a throw's
 \ recovery. Its entry, SCOPE, is reached only through the declaration owner.
 ;package
@@ -21223,12 +21277,12 @@ EXPORT CHECK:CHECKER-PACKAGE-MODE
 EXPORT CHECK:CHECKER-PACKAGE-U
 EXPORT CHECK:CK-USE-NAMES
 EXPORT CHECK:CK-USE-SCAN-N
-EXPORT CHECK:USE-SLOT-XT
 EXPORT CHECKER-REG:DECLARATIONS
+EXPORT CHECKER-RESOLVE:USE-SLOT
 EXPORT CHECKER-USE:NAME!
 \ The engine's wid is each slot's truth, so the slot's name is read back from it.
 : SLOT ( n -- ) {: d:n :}
-   d USE-SLOT-XT {: t:str ok:bool :}
+   d USE-SLOT {: t:str ok:bool :}
    ok IF t d NAME! EXIT THEN
    0 d 2 * 1 + cells CK-USE-NAMES + ! ;
 
@@ -23137,7 +23191,7 @@ EXPORT XREF:OCC@
       wid WL:GLOBAL? IF CHECKER-QTAIL$ CHECKER-GLOBAL-SYM? EXIT THEN
       CHECKER-QPKG$ CHECKER-QTAIL$ CHECKER-PUBLIC-SYM? EXIT
    THEN
-   PKG-LIVE-XT drop {: pkg:str :}
+   LIVE drop {: pkg:str :}
    wid WL:GLOBAL? IF s CHECKER-GLOBAL-SYM? EXIT THEN
    wid data-base PKG-PRI-CELL + @ = IF pkg SYM-PRIVATE s CHECKER-PKG-SYM? EXIT THEN
    wid data-base PKG-PUB-CELL + @ = IF pkg SYM-PUBLIC s CHECKER-PKG-SYM? EXIT THEN
@@ -23300,7 +23354,6 @@ FACTS-READ-DEFAULT
 
 ;package
 package CHECKER-RESOLVE
-EXPORT CHECK:CK-REC-WID
 \ Whether scope-find's record REC is only the used publics' record USED: the
 \ open and the enclosing package's public wordlists, searched first, do not
 \ hold it.
@@ -33623,7 +33676,7 @@ variable XPORT-TAIL
 \ published into another namespace (`: Q:Y`) does not change.
 : PKG-LIT-TOK ( str -- )
    PE-SYM-OF PRIM-FIRST-SYM E-PTR EFF-APPLY
-   PKG-LIVE-XT 0= IF CHECKER-PKG-CONTEXT-REJECT THEN {: t:str :}
+   LIVE 0= IF CHECKER-PKG-CONTEXT-REJECT THEN {: t:str :}
    PKG-LIT-P PKG-LIT-CAP  t STR:LEN CELL / 1 +  1 ARENA-ENTRIES-ENSURE
    0 BEGIN dup t STR:LEN < WHILE
       t STR:DATA over PKG-LIT-COPY-C

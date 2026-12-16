@@ -152,109 +152,6 @@ variable XREF-NV
    XREF-A !
    XREF-NAME$ XREF-A @ STR:=CI ;
 
-package PKG-AUTH
-private
-EXPORT BOOT:data-base
-EXPORT XREF:XREF-ADDR>REC
-EXPORT XREF:XREF-PKG-PRIVATE
-
-: NAME-OUT ( ^n -- str bool ) {: rec:^ :}
-   rec XREF-NAME$ dup STR:LEN 0= if
-      drop s" " XREF-FALSE exit
-   then
-   XREF-TRUE ;
-
-\ A package record is live only when its address is an exact DREC slot below
-\ ndict@. This rejects stale snapshots, unaligned pointers, and foreign data
-\ before any record field is read.
-: REC-LIVE? ( n -- bool ) {: addr:n :}
-   addr dbase@ < if XREF-FALSE exit then
-   addr dbase@ -
-   dup DREC mod 0 <> if drop XREF-FALSE exit then
-   DREC / ndict@ < ;
-
-\ Return the one authenticated open package: the empty name at top level, the
-\ exact all-zero tuple. A package must name a live namespace record whose two
-\ WIDs equal the protected engine cells. Which of them current is, if either,
-\ is the checker's question (src/core/checker.f CHECKER-RESOLVE:AUTHORITY).
-: LIVE-PKG ( n n n -- str bool )
-   {: recn:n pub:n pri:n :}
-   recn 0= if
-      s" " pub 0= pri 0= and exit
-   then
-   pub 0= pri 0= or pub pri = or if
-      s" " XREF-FALSE exit
-   then
-   recn REC-LIVE? 0= if
-      s" " XREF-FALSE exit
-   then
-   recn XREF-ADDR>REC
-   dup XREF-WORDLIST BOOT:NAMESPACE-WL <> if
-      drop s" " XREF-FALSE exit
-   then
-   dup XREF-PKG-PUBLIC pub <> if
-      drop s" " XREF-FALSE exit
-   then
-   dup XREF-PKG-PRIVATE pri <> if
-      drop s" " XREF-FALSE exit
-   then
-   NAME-OUT ;
-
-\ LIVE's last authenticated package: its record, DICT-CHANGES-CELL then, its name.
-TYPED-VARIABLE KEPT-REC ^n SCRATCH-ONLY
-SCRATCH-VARIABLE KEPT-CHANGES
-TYPED-VARIABLE KEPT-NAME str SCRATCH-ONLY
-
-: KEPT? ( n n n -- bool ) {: rec:n pub:n pri:n :}
-   rec 0= if XREF-FALSE exit then
-   rec KEPT-REC @ PTR>N <> if XREF-FALSE exit then
-   data-base DICT-CHANGES-CELL + @ KEPT-CHANGES @ <> if XREF-FALSE exit then
-   KEPT-REC @ {: kept:^ :}
-   kept XREF-WORDLIST BOOT:NAMESPACE-WL =
-   kept XREF-PKG-PUBLIC pub = and
-   kept XREF-PKG-PRIVATE pri = and ;
-
-\ LIVE-PKG's answer while the record, DICT-CHANGES-CELL, [40], [0] and [8] stand:
-\ a live record's [0], [24] and [16]'s name length and DNAME-EXT never change.
-: LIVE ( -- str bool )
-   data-base PKG-REC-CELL + @
-   data-base PKG-PUB-CELL + @
-   data-base PKG-PRI-CELL + @ {: rec:n pub:n pri:n :}
-   rec pub pri KEPT? if KEPT-NAME @ XREF-TRUE exit then
-   rec pub pri LIVE-PKG {: name:str ok:bool :}
-   ok rec 0 <> and if
-      rec XREF-ADDR>REC KEPT-REC !
-      data-base DICT-CHANGES-CELL + @ KEPT-CHANGES !
-      name KEPT-NAME !
-   then
-   name ok ;
-
-\ The package whose public wordlist wid is: the live namespace record that
-\ publishes it.
-: NS-PUB? ( ^n n -- bool ) {: rec:^ wid:n :}
-   rec XREF-WORDLIST BOOT:NAMESPACE-WL =  rec XREF-PKG-PUBLIC wid =  and ;
-
-: WID-PKG ( n -- str bool ) {: wid:n :}
-   ndict@ 1-
-   begin dup 0 >= while
-      dup XREF-REC wid NS-PUB? if XREF-REC XREF-NAME$ XREF-TRUE exit then
-      1-
-   repeat drop
-   s" " XREF-FALSE ;
-
-\ The package the engine's using slot n imports (layout.f USE-WIDS-OFF).
-: USE-SLOT ( n -- str bool )
-   cells USE-WIDS-OFF + data-base + @ WID-PKG ;
-
-EXPORT CHECK:PKG-LIVE-XT
-EXPORT CHECK:USE-SLOT-XT
-: INSTALL ( -- )
-   [: LIVE ;] is PKG-LIVE-XT
-   [: USE-SLOT ;] is USE-SLOT-XT ;
-INSTALL
-
-;package
-
 : XREF-FIND-WL ( str n -- nullable<n> ) {: s:str wid:n :}
    \ A retired record stays indexed under the wordlist it left, so WL:RETIRED takes
    \ the descending scan.
@@ -771,17 +668,6 @@ global
       dup XREF-REC dup XREF-RETIRED? if drop else XREF-NAME. space then
       1+
    repeat drop cr ;
-
-\ The installed provider holds direct code references. Retire every source-level
-\ rebinding seam and mutable provider cell before the engine-prefix seal.
-package PKG-AUTH
-undefine INSTALL
-undefine LIVE
-undefine LIVE-PKG
-undefine REC-LIVE?
-undefine NAME-OUT
-seal-package
-;package
 
 \ The declaration owner holds CHECKER-RESYNC's entry by its xt, which keeps the
 \ name through the seal where SLOT and SLOTS lose theirs: the product still
