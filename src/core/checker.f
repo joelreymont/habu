@@ -7028,13 +7028,6 @@ variable CALL-WANT   variable CALL-RET
       P>REST
    REPEAT drop 0 ;
 
-\ The pushes row s holds above its tail.
-: ROW-PUSHES ( n -- n ) {: s:n :}
-   0 s
-   BEGIN R-RES dup TAG S-PUSH = WHILE
-      swap 1 + swap  P>REST
-   REPEAT drop ;
-
 \ The cells of row s's top k pushes: past a join that binds s's tail, the cells
 \ s held before it.
 : ROW-TOP-CELLS ( n n -- n ) {: s:n k:n :}
@@ -30040,7 +30033,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
       b a kind CFM-EDGE?  rb ra kind CFM-EDGE? and EXIT
    THEN
    kind CFM-ARMS = IF
-      a ROW-PUSHES {: ka:n :}  b ROW-PUSHES {: kb:n :}
+      a ROW-TERMS {: ka:n :}  b ROW-TERMS {: kb:n :}
       [: a b CFM-JOIN? ;]
       [: a ka ROW-TOP-CELLS  b kb ROW-TOP-CELLS  = IF 0 ELSE 1 THEN ;] JOINED
       0 <> IF RES-FALSE EXIT THEN
@@ -30980,7 +30973,7 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
 \ the pushes it held before the join, whose tail binds may add more.
 : CF-ARMS-DEPTH ( n n n -- )
    {: da:n db:n why:n :}
-   da ROW-PUSHES {: ka:n :}  db ROW-PUSHES {: kb:n :}
+   da ROW-TERMS {: ka:n :}  db ROW-TERMS {: kb:n :}
    [: da db CFM-JOIN? ;]
    [: da ka ROW-TOP-CELLS  db kb ROW-TOP-CELLS  = IF 0 ELSE why THEN ;] JOINED
    0 <> IF db da why CF-ROWS-FAIL THEN ;
@@ -30988,8 +30981,8 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
 \ da and ra are the loop's entry rows, db and rb its edge's. Depths come first:
 \ past the pushes each row held, ROW-META= walks the tail the join bound in both.
 : CF-CARRIED= ( n n n n n -- ) {: da:n db:n ra:n rb:n kind:n :}
-   da ROW-PUSHES {: kda:n :}  db ROW-PUSHES {: kdb:n :}
-   ra ROW-PUSHES {: kra:n :}  rb ROW-PUSHES {: krb:n :}
+   da ROW-TERMS {: kda:n :}  db ROW-TERMS {: kdb:n :}
+   ra ROW-TERMS {: kra:n :}  rb ROW-TERMS {: krb:n :}
    [: db da kind CFM-EDGE?  rb ra kind CFM-EDGE? and ;]
    [: da kda ROW-TOP-CELLS  db kdb ROW-TOP-CELLS <> IF MD-LOOP-DEPTH ELSE
          ra kra ROW-TOP-CELLS  rb krb ROW-TOP-CELLS <> IF MD-LOOP-RDEPTH ELSE
