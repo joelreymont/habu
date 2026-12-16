@@ -34,7 +34,10 @@
 \ them, and over keys-v4.xml the V4 forms the round trip does not show; a V2
 \ deep insert; the type a navigation's rows are written by, found with no
 \ set; a record nested 100000 levels deep; each rejection's reason
-\ text; and operations over v2.xml and wire-v4.xml: V2 function imports and
+\ text; each property EACH-WIRED gives with its type and place, at depth
+\ 0 to 3, in complex values and to-many navigations' records, and its
+\ rejections, WIRE-ENTITY's, each after the properties given before it;
+\ and operations over v2.xml and wire-v4.xml: V2 function imports and
 \ V4 actions and functions found by name and binding type, overloads on two
 \ types, a base type's binding, a collection's and an import's name among
 \ them, and an overloaded unbound function found by none, with their
@@ -1909,6 +1912,84 @@ variable PARTS
    a WIRE-V4$ MODEL V4-WIRE-REJECTIONS
    a ARENA:RELEASE ;
 
+\ Each property EACH-WIRED gives.
+
+\ The type's name: Item and Line by the types ITEM and LINE, and Address,
+\ the one type wire-v4.xml declares City in, which no set or navigation
+\ reaches.
+: OWNER$ ( ^ODATA:entity-type ^ODATA:entity-type ^ODATA:entity-type -- str )
+   {: t:^ item:^ line:^ :}
+   t item = if s" Item" exit then
+   t line = if s" Line" exit then
+   t s" City" ODATA:PROPERTY NULLABLE:SOME? if s" Address" exit then
+   s" ?" ;
+
+\ Appends `NAME OWNER PLACE;` to BUF.
+: SHOWN ( ^ODATA:property ^ODATA:entity-type str ^VEC:vector<u8> ^ODATA:entity-type ^ODATA:entity-type -- )
+   {: p:^ t:^ at:str buf:^ item:^ line:^ :}
+   p ODATA:PROPERTY-NAME$ buf VEC:APPEND  s"  " buf VEC:APPEND
+   t item line OWNER$ buf VEC:APPEND  s"  " buf VEC:APPEND
+   at buf VEC:APPEND  s" ;" buf VEC:APPEND ;
+
+\ Properties at depth 0 to 3, a complex value's and a complex
+\ collection's, and a to-many navigation's records, one inside another's.
+: NESTED$ ( -- str )
+   s\" {\"Name\":\"A\",\"Home\":{\"City\":\"X\"},\"Parent\":{\"Note\":\"n\",\"Lines\":[{\"LineID\":1},{\"LineID\":2,\"Subs\":[{\"LineID\":3}],\"Qty\":1.5}]},\"Branches\":[{\"City\":\"Y\"},{\"Since\":\"2024-01-01\"}],\"Flag\":true}" ;
+
+: TEST-EACH-WIRED ( -- )
+   ARENA:NEW {: a:^ :}
+   a WIRE-V4$ MODEL s" Items" SET-TYPE {: item:^ :}
+   item s" Lines" NAV-NAMED ODATA:TARGET-TYPE {: line:^ :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: buf:^ :}
+   NESTED$ JSON:PARSE item [: buf item line SHOWN ;] ODATA:EACH-WIRED
+   buf VEC:BYTES
+   s" Name Item Name;Home Item Home;City Address Home.City;Note Item Parent.Note;LineID Line Parent.Lines[0].LineID;LineID Line Parent.Lines[1].LineID;LineID Line Parent.Lines[1].Subs[0].LineID;Qty Line Parent.Lines[1].Qty;Branches Item Branches;City Address Branches[0].City;Since Address Branches[1].Since;Flag Item Flag;"
+   T$=
+   buf VEC:DELETE
+   a ARENA:RELEASE ;
+
+\ Appends the property's name and `;` to BUF.
+: NAMED ( ^ODATA:property ^ODATA:entity-type str ^VEC:vector<u8> -- )
+   {: buf:^ :}
+   drop drop ODATA:PROPERTY-NAME$ buf VEC:APPEND  s" ;" buf VEC:APPEND ;
+
+\ EACH-WIRED rejects BODY, a record of SET's type, with E-BODY and WANT,
+\ after giving the properties GIVEN names, each followed by `;`.
+: EACH-REJECTS ( ^ODATA:metadata str str str str -- )
+   {: m:^ set:str body:str given:str want:str :}
+   m set SET-TYPE {: t:^ :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: buf:^ :}
+   [: body JSON:PARSE t [: buf NAMED ;] ODATA:EACH-WIRED ;]
+   ODATA:E-BODY TTHROWSQ
+   buf VEC:BYTES given T$=
+   ODATA:E-BODY REASON:TEXT$ want T$=
+   REASON:RELEASE  buf VEC:DELETE ;
+
+\ A member Line lacks, a navigation's wrong container, a value of the wrong
+\ type in a nested record, given before its rejection, a type WIRE-ENTITY
+\ does not write, not given, after a member that is, and a record that is
+\ no object.
+: TEST-EACH-REJECTIONS ( -- )
+   ARENA:NEW {: a:^ :}
+   a WIRE-V4$ MODEL {: m:^ :}
+   m s" Items" s\" {\"Parent\":{\"Lines\":[{\"Nope\":1}]}}" s" "
+   s" expected a property or navigation property of `Line`, found member `Nope`; remove `Nope`, or name a member `Line` declares or inherits"
+   EACH-REJECTS
+   m s" Items" s\" {\"Lines\":{}}" s" "
+   s" expected an array of records of `Line` for navigation `Lines`, found `{}`; give `Lines` an array of objects of members of `Line`"
+   EACH-REJECTS
+   m s" Items" s\" {\"Parent\":{\"Lines\":[{\"Qty\":\"1x\"}]}}"
+   s" Qty;"
+   s\" expected a `Edm.Decimal` value for member `Qty`, found `\"1x\"`; give `Qty` a number with an optional sign and fraction, such as `-1.50`"
+   EACH-REJECTS
+   m s" Items" s\" {\"Name\":\"a\",\"Photo\":\"x\"}" s" Name;"
+   s" expected a type WIRE-ENTITY writes for member `Photo`, found `Edm.Stream`; leave `Photo` out: WIRE-ENTITY does not write that type"
+   EACH-REJECTS
+   m s" Items" s" [1]" s" "
+   s" expected a record of `Item`, found `[1]`; give WIRE-ENTITY an object of members of `Item`"
+   EACH-REJECTS
+   a ARENA:RELEASE ;
+
 \ Operations, over v2.xml's function imports and wire-v4.xml's actions,
 \ functions and imports.
 
@@ -2333,6 +2414,8 @@ variable PARTS
    TEST-TARGET-TYPE
    TEST-DEEP-WIRE
    TEST-WIRE-REJECTIONS
+   TEST-EACH-WIRED
+   TEST-EACH-REJECTIONS
    TEST-OPERATIONS
    TEST-ACTION-FOR
    TEST-BATCH-BODY

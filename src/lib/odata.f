@@ -158,6 +158,18 @@
 \ Y; fix` naming the member, its type and, for a value read, the value's
 \ JSON text, cut at 32 bytes. A rejection leaves in the writer the
 \ unfinished text written before it.
+\ EACH-WIRED runs a quotation on each property a plain record of a type
+\ names, at any depth, in text order, each nested record taken by the
+\ type WIRE-ENTITY writes it by: given the property, the entity or complex
+\ type of the record or complex value naming it, and the property's place,
+\ valid only while the quotation runs: the names of the navigations and
+\ complex properties from the record down to it and the property's name,
+\ joined by `.`, each one holding an array followed by `[i]`, i the
+\ element's index from 0 (`Parent.Lines[1].Qty`). A navigation is not
+\ given; a complex property is given, then each property its value names.
+\ It rejects the record as WIRE-ENTITY does, with the same codes and texts,
+\ after the calls for the members before the rejected one: a member
+\ rejected by its name is not given, one rejected by its value is.
 \ KEY, WIRE-ENTITY, CALL-ARGS and CALL-BODY reject a string longer than the
 \ MaxLength of its property or parameter, or else of the type definition
 \ typing it, counted in Unicode code points, as a value that does not fit
@@ -281,8 +293,12 @@
 \ on every path, and so are WIRE-ENTITY's, its frames and a vector for the
 \ texts it writes, CALL-BODY's, the same as WIRE-ENTITY's, and
 \ CALL-ARGS's, the key predicate's record and a vector for the texts it
-\ reads. EXPAND takes no scratch; its work grows with the square of
-\ the paths' count times their depth and length. FILTER-PATHS's scratch, a
+\ reads. EACH-WIRED's scratch, WIRE-ENTITY's, a writer whose text holds
+\ one event's at a time and the place's text, is freed before it returns
+\ on every path, the quotation's throw included: it keeps a frame and a
+\ part of the place for each open container, and no text for a record.
+\ EXPAND takes no scratch; its work grows with the square of the paths'
+\ count times their depth and length. FILTER-PATHS's scratch, a
 \ byte and a cell for each open parenthesis and one cell more, each open
 \ lambda's variable, `:` and path, and the path being given, which lives
 \ until the quotation returns, is freed before it returns on every path, the

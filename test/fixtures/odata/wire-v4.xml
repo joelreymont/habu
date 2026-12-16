@@ -60,6 +60,7 @@
         </Key>
         <Property Name="LineID" Type="Edm.Int32" Nullable="false"/>
         <Property Name="Qty" Type="Edm.Decimal"/>
+        <NavigationProperty Name="Subs" Type="Collection(wire.Line)"/>
       </EntityType>
       <EntityType Name="Kit" BaseType="wire.Item"/>
       <Action Name="Ship" IsBound="true">

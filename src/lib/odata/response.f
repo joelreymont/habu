@@ -1,5 +1,5 @@
 \ response.f - PAGE, COUNT-OPTION$, V2?, RECORD, COPY-ENTITY, WIRE-ENTITY,
-\ CALL-ARGS, CALL-BODY, EACH-EXPANDED, COPY-KEY, DATE-TIME>MS,
+\ EACH-WIRED, CALL-ARGS, CALL-BODY, EACH-EXPANDED, COPY-KEY, DATE-TIME>MS,
 \ MS>DATE-TIME, part, BATCH-BODY and EACH-BATCH-RESPONSE; part of package
 \ ODATA (src/lib/odata.f), which states the contract.
 \ COPY-ENTITY uses no recursion: JSON:WALK gives the record's events in text
@@ -17,6 +17,12 @@
 \ property or navigation it names; a value is written by the slot it fills.
 \ A container its slot rejects is read past in a frame that rejects it at its
 \ close, the first event that carries the container's value.
+\ EACH-WIRED runs WIRE-ENTITY's event words, so it rejects what WIRE-ENTITY
+\ rejects, with a writer whose text it drops after each event, and runs
+\ its quotation after a name sets a property as a record frame's member.
+\ Its place is running text: a name in a record cuts it back to the record's
+\ place and adds `.` and the name, alone at the root, and a record in an array
+\ cuts it back to the array's place and adds `[i]`.
 \ Each wire form follows the version's JSON format: V2 the OData V2 JSON
 \ Format (odata.org), section 4 "Primitive Types", which writes Edm.Byte,
 \ Edm.SByte, Edm.Int64, Edm.Decimal, Edm.Double, Edm.Single, Edm.Guid and
@@ -1429,7 +1435,7 @@ private
 
 \ An open container: a record, an array of records, a primitive
 \ collection's array, one read past inside a rejected one, or one rejected.
-ENUM wire-nest record list values skip wrong ;ENUM
+ENUM wire-nest DERIVE eq record list values skip wrong ;ENUM
 
 \ What a value is read as: a primitive property's value, a complex one's, a
 \ collection's, a navigation's, an element of an array of records or of a
@@ -1449,6 +1455,8 @@ STRUCTURE wire-frame DERIVE addr
    FIELD name str
    FIELD property ^property
    FIELD navigation ^navigation
+   FIELD count n   \ the records opened in a records frame
+   FIELD place n   \ the length of EACH-WIRED's place once the frame opened
 ;STRUCTURE
 
 STRUCTURE wire DERIVE addr
@@ -1475,7 +1483,8 @@ CAST: >WIRE ( ^u8 -- ^wire )
 : DESCEND ( ^wire wire-nest ^entity-type wire-slot -- )
    {: c:^ kind:wire-nest t:^ s:wire-slot :}
    c PUSH-FRAME {: f:^ :}
-   kind f WIRE-FRAME-NEST !  t f WIRE-FRAME-TYPE !  s f WIRE-FRAME-SLOT ! ;
+   kind f WIRE-FRAME-NEST !  t f WIRE-FRAME-TYPE !  s f WIRE-FRAME-SLOT !
+   0 f WIRE-FRAME-COUNT ! ;
 
 : READ-PAST ( ^wire wire-nest wire-slot -- )
    {: c:^ kind:wire-nest fault:wire-slot :}
@@ -1758,6 +1767,7 @@ CAST: >WIRE ( ^u8 -- ^wire )
 
 : OPEN-RECORD-IN ( ^JSON:writer ^wire ^wire-frame -- ^JSON:writer )
    {: c:^ f:^ :}
+   1 f WIRE-FRAME-COUNT +!
    JSON:WRITE-COMMA JSON:WRITE-OBJECT-START
    c WIRE-NEST-RECORD f WIRE-FRAME-TYPE @ WIRE-SLOT-SKIPPED DESCEND ;
 
@@ -1853,7 +1863,7 @@ CAST: >WIRE ( ^u8 -- ^wire )
    {: v c:^ :}
    v [: c WIRE-EVENT ;] JSON:WALK ;
 
-: WIRE-RUN ( ^JSON:writer ^u8 ^entity-type ^VEC:vector<u8> [ ^JSON:writer ^wire -- ^JSON:writer ] -- ^JSON:writer )
+: WIRE-RUN ( R ^u8 ^entity-type ^VEC:vector<u8> [ R ^wire -- S ] -- S )
    {: room:^ t:^ text:^ body :}
    room t text NEW-WIRE {: c:^ :}
    [: c body execute ;] [: c WIRE-FRAMES @ VEC:DELETE ;] finally ;
@@ -1861,10 +1871,10 @@ CAST: >WIRE ( ^u8 -- ^wire )
 \ Runs BODY with a wire state whose root records are of T, in the call's
 \ scratch, its frames and a vector for the texts it writes freed on every
 \ path.
-: WITH-WIRE ( ^JSON:writer ^entity-type [ ^JSON:writer ^wire -- ^JSON:writer ] -- ^JSON:writer )
-   {: w t:^ body :}
+: WITH-WIRE ( R ^entity-type [ R ^wire -- S ] -- S )
+   {: t:^ body :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: text:^ :}
-   [: w WIRE-CELLS cells MEM:BYTES-ALLOC-LEN
+   [: WIRE-CELLS cells MEM:BYTES-ALLOC-LEN
       [: drop t text body WIRE-RUN ;] MEM:WITH-BYTES ;]
    [: text VEC:DELETE ;] finally ;
 
@@ -1875,6 +1885,102 @@ CAST: >WIRE ( ^u8 -- ^wire )
    c WIRE-NEST-RECORD p PROPERTY-OWNER @ WIRE-SLOT-SKIPPED DESCEND
    p c INNER PROPERTY-SLOT
    v c WIRE-WALK ;
+
+\ EACH-WIRED.
+
+\ Whether the member a name just set in the frame is a property; a frame
+\ read past sets none.
+: NAMES-PROPERTY? ( ^wire-frame -- bool )
+   WIRE-FRAME-SLOT @ {: s:wire-slot :}
+   s WIRE-SLOT-VALUE WIRE-SLOT-EQ
+   s WIRE-SLOT-COMPLEX WIRE-SLOT-EQ or
+   s WIRE-SLOT-MANY WIRE-SLOT-EQ or ;
+
+: RECORD? ( ^wire-frame -- bool )
+   WIRE-FRAME-NEST @ WIRE-NEST-RECORD WIRE-NEST-EQ ;
+
+: LIST? ( ^wire-frame -- bool )
+   WIRE-FRAME-NEST @ WIRE-NEST-LIST WIRE-NEST-EQ ;
+
+\ The frame around the innermost one.
+: UPPER ( ^wire -- ^wire-frame )
+   WIRE-FRAMES @ {: v:^ :} v v VEC:COUNT 2 - VEC:AT ;
+
+\ Whether the innermost frame is a record in an array of records.
+: IN-LIST? ( ^wire -- bool )
+   {: c:^ :}
+   c DEPTH 2 < if false exit then
+   c INNER RECORD? c UPPER LIST? and ;
+
+\ Gives the frame an open event pushed the place's length: a record in an
+\ array first cuts the place back to the array's and adds `[i]`.
+: PLACE-OPEN ( ^VEC:vector<u8> ^wire -- )
+   {: at:^ c:^ :}
+   c IN-LIST? if
+      at c UPPER WIRE-FRAME-PLACE @ VEC:RESIZE-N
+      s" [" at VEC:APPEND
+      c UPPER WIRE-FRAME-COUNT @ 1- FMT:INT$ at VEC:APPEND
+      s" ]" at VEC:APPEND
+   then
+   at VEC:COUNT c INNER WIRE-FRAME-PLACE ! ;
+
+\ Moves the place to the member a name just set in the innermost frame.
+: PLACE-NAME ( ^VEC:vector<u8> ^wire -- )
+   {: at:^ c:^ :}
+   c INNER {: f:^ :}
+   f RECORD? 0= if exit then
+   at f WIRE-FRAME-PLACE @ VEC:RESIZE-N
+   at VEC:COUNT 0<> if s" ." at VEC:APPEND then
+   f WIRE-FRAME-NAME @ at VEC:APPEND ;
+
+\ Runs BODY on the property a name just set as the innermost frame's
+\ member, with the frame's type and the place AT.
+: GIVE-PROPERTY ( R ^wire ^VEC:vector<u8> [ R ^property ^entity-type str -- R ] -- R )
+   {: c:^ at:^ body :}
+   c INNER {: f:^ :}
+   f NAMES-PROPERTY? 0= if exit then
+   f WIRE-FRAME-PROPERTY @ f WIRE-FRAME-TYPE @ at VEC:BYTES
+   body execute ;
+
+\ The place AT after event E, and BODY on the property a name sets.
+: AFTER-EVENT ( R JSON:event ^wire ^VEC:vector<u8> [ R ^property ^entity-type str -- R ] -- R )
+   {: e c:^ at:^ body :}
+   e MATCH JSON:event
+      name OF drop at c PLACE-NAME c at body GIVE-PROPERTY ENDOF
+      open-object OF at c PLACE-OPEN ENDOF
+      open-array OF at c PLACE-OPEN ENDOF
+      scalar OF drop ENDOF
+      close OF drop ENDOF
+   ;MATCH ;
+
+\ WIRE-EVENT on E, the text it wrote dropped from OUT, with the place AT
+\ kept and BODY run on the property a name sets.
+: EACH-EVENT ( R JSON:event ^wire ^JSON:writer ^VEC:vector<u8> ^VEC:vector<u8> [ R ^property ^entity-type str -- R ] -- R bool )
+   {: e c:^ w out:^ at:^ body :}
+   w e c WIRE-EVENT drop drop
+   out 0 VEC:RESIZE
+   e c at body AFTER-EVENT
+   true ;
+
+\ Walks V with the wire state, W, a writer into OUT, and the place AT.
+: WRITER-WALK ( R ^JSON:writer ^wire JSON:value ^VEC:vector<u8> ^VEC:vector<u8> [ R ^property ^entity-type str -- R ] -- R )
+   {: w c:^ v out:^ at:^ body :}
+   w out JSON:OPEN drop
+   v [: c w out at body EACH-EVENT ;] JSON:WALK ;
+
+\ Walks V with the wire state, the place AT and a writer whose text
+\ EACH-EVENT drops, the writer and its vector freed on every path.
+: PLACED-WALK ( R ^wire JSON:value ^VEC:vector<u8> [ R ^property ^entity-type str -- R ] -- R )
+   {: c:^ v at:^ body :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: out:^ :}
+   [: [type] JSON:writer [: c v out at body WRITER-WALK ;] MEM:WITH-RECORD ;]
+   [: out VEC:DELETE ;] finally ;
+
+\ PLACED-WALK with the place's text, freed on every path.
+: EACH-WALK ( R ^wire JSON:value [ R ^property ^entity-type str -- R ] -- R )
+   {: c:^ v body :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: at:^ :}
+   [: c v at body PLACED-WALK ;] [: at VEC:DELETE ;] finally ;
 
 public
 
@@ -1932,6 +2038,13 @@ public
    {: v w t:^ :}
    v JSON:OBJECT? 0= if v t NOT-RECORD then
    w t [: v swap WIRE-WALK ;] WITH-WIRE ;
+
+\ Runs the quotation on each property the record, a plain record of the
+\ type, names, as WIRE-ENTITY walks it, with the property's place.
+: EACH-WIRED ( R JSON:value ^entity-type [ R ^property ^entity-type str -- R ] -- R )
+   {: v t:^ body :}
+   v JSON:OBJECT? 0= if v t NOT-RECORD then
+   t [: v body EACH-WALK ;] WITH-WIRE ;
 
 \ CALL-ARGS and CALL-BODY, an operation's arguments in its call's URL or
 \ body. A parameter's value is checked as WIRE-ENTITY checks a property of
