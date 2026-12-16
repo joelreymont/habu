@@ -3637,7 +3637,9 @@ variable STEP-RUNS
    REPEAT nip ;
 
 \ The cells below what a step takes are the same entries after it. A stack
-\ word's row keeps entries it copies, so it takes every one it moves.
+\ word's row keeps entries it copies, so it takes every one it moves. A call's
+\ counts hold past a copy that changes only facts, after which the rows meet
+\ below its inputs.
 : STEP-TELL ( -- )
    STEP-SYM @ 0= IF TOK-SYM @ STEP-SYM ! THEN
    STEP-SYM @ 0= IF TKF TKFU @ >str CHECKER-TOP-SYM drop STEP-SYM ! THEN
@@ -3646,11 +3648,13 @@ variable STEP-RUNS
    \ INHSET holds the word's own facts too: a top-level call charges them.
    INHSET @  sym CTL-INHERITED-SYM invert and  STEP-RUNS !
    sym RECOVERY-LIVE STEP-LOST !
-   STEP-ROW @ DCUR @ ROW-MEET 2drop drop {: rest:n :}
+   STEP-ROW @ DCUR @ CALL-COUNTS {: popped:n made:n :}
+   STEP-ROW @ popped ROW-SKIP R-RES {: rest:n :}
+   DCUR @ made ROW-SKIP R-RES {: end:n :}
    STEP-ROW @ ROW-CELLS rest ROW-CELLS - {: took:n :}
    TOP-XPORT-K took - 0 max {: kept:n :}
    took kept + STEP-TAKEN !
-   DCUR @ rest CELLS-OVER {: left:n :}
+   end TAG S-PUSH =  end rest =  or IF DCUR @ end CELLS-OVER ELSE -1 THEN {: left:n :}
    left 0 < IF left ELSE left kept + THEN STEP-LEFT ! ;
 
 \ `evaluate` has no row: the text it reads steps itself, one level deeper on

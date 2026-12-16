@@ -416,6 +416,11 @@ create SPOT-BUF PATH-CAP allot
    s" mk6.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MK ( -- ) V @ if create else parse-name drop then ;\nFIX\n' MK execute FOO\nFOO drop\n" LOOSE-PROGRAM
    s" mk6.f:6:6" STOPS
    s" a word before it did not run: `FS:WRITE-ALL`" PROG$ GE-EXPECT-ERR-HAS
+   \ MK-UNDER runs NOP over the cell N left, so its row copies that cell: it
+   \ takes only 1 and NOP's quotation, both known.
+   s" mk-under.f" S\" require src/lib/fs.f\n: NOP ( -- ) ;\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\n: MK-UNDER ( R n [ R -- R ] -- R n ) swap >r execute r> create ;\nN 1 ' NOP MK-UNDER FOO\n" LOOSE-PROGRAM
+   s" mk-under.f:5:11" STOPS
+   s" a word before it did not run: `FS:WRITE-ALL`" PROG$ GE-EXPECT-ERR-HAS
    \ A loader hook that holds the program stops a step in LOOSE, and a run in which a skip leaves EXACT.
    \ MYLOAD runs the loader's quotation from LQ: as its own input, its facts would be the loader's.
    s" hookbad.f" S\" : BAD ( -- n ) 1 2 ;\n" WRITE
