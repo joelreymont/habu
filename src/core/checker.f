@@ -23774,11 +23774,11 @@ SCRATCH-VARIABLE MARK-NAME-CAP  \ MARK-NAME-P's room, in bytes
 
 : CHECKER-RECORDS-END ( -- n ) UEND @ ;
 
-\ Cuts the store back to MARK. A cut that takes the record the live window names
-\ (CK-CLOSED-OFF, offset+1) ends it; a CHECK! at that offset would reopen it.
+\ Cuts back to MARK what is keyed at or past it, even when the store did not grow.
+\ A cut taking the live window's record ends it; a CHECK! there would reopen it.
 : CHECKER-RETRACT-RECORDS ( n -- )
    {: mark:n :}
-   mark UEND @ < IF
+   mark UEND @ <= IF
       CK-CLOSED-OFF @ mark > IF 0 CK-CLOSED-SYM ! THEN
       mark USIGS-RESTORE-END
    THEN ;
