@@ -582,12 +582,6 @@ private
       off wr +
    repeat drop ;
 
-public
-\ A throw sets FS:ERRNO.
-: ATOMIC-CLEAN-TEMP ( str -- ) {: temp:str :}
-   temp PATH-COLLISION? if temp REMOVE-FILE then ;
-
-private
 \ The directory a prefix ending in its separator names, a root kept whole: on
 \ Windows `C:` names the drive's current directory, not its root `C:/`.
 : PREFIX-DIR ( str -- str ) {: pre:str :}
