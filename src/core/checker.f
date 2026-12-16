@@ -20194,21 +20194,22 @@ variable CALL-DEAD
    exact dn NZ-PLAIN? and  pn NZ-PLAIN? and
    k 0 < IF -1 ELSE c k + THEN ;
 
-\ The count of din's DEAD-ARG quotations against the row pd, -1 when a cell,
-\ din's base or a cell pd lacks disqualifies the call.
+\ The count of din's DEAD-ARG quotations against the row pd, -1 when a cell
+\ or a cell pd lacks disqualifies the call.
 : DEAD-ARGS ( n n n -- n ) {: s:n din:n pd:n :}
    din pd RES-TRUE 0
    BEGIN DEAD-MORE? WHILE s DEAD-STEP REPEAT
    {: d:n p:n exact:bool c:n :}
-   c 0 < IF -1 EXIT THEN
-   s d R-RES ROW-OCC? IF -1 EXIT THEN
    c ;
 
 \ Never returns when dout's base s occurs in din only as quotation output bases
 \ and each quotation pd gives there never returns: only running one makes s.
-: DEAD-CALL? ( ^u8 n n n -- bool ) {: h:^ pd:n din:n s:n :}
+\ DEAD-ARGS' walk only reads and, when it reaches its end, ends at din's base,
+\ so s in that base decides the call first.
+: DEAD-CALL? ( ^u8 n n n n -- bool ) {: h:^ pd:n din:n s:n base:n :}
    h E-HASR@ 0 <> IF RES-FALSE EXIT THEN
    s TAG S-ROW <> IF RES-FALSE EXIT THEN
+   s base ROW-OCC? IF RES-FALSE EXIT THEN
    s din pd DEAD-ARGS 0 > ;
 
 \ LIN-EXPLICIT? of h's instance din dout, from LM while its count stands.
@@ -20232,10 +20233,10 @@ variable CALL-DEAD
    h E-ROUT@ E-INST SPLIT-MARKED {: rout:n :}
    mark din dout rin rout E-AK-LIST
    dout ROW-TAIL {: tail:n :}
-   h pd din tail DEAD-CALL? {: noret:bool :}
    din ROW-TAIL {: base:n :}
+   h pd din tail base DEAD-CALL? {: noret:bool :}
    tail TAG S-ROW =  IF tail din 0 RUN-INPUTS ELSE 0 THEN
-   base TAG S-ROW =  IF base din 0 RUN-INPUTS or THEN {: ins:n :}
+   base TAG S-ROW =  base tail <> and  IF base din 0 RUN-INPUTS or THEN {: ins:n :}
    SCOPE-INTRO-OPEN {: scopes:n regions:n :}
    STEP-R @ {: outer-r:n :}
    h E-HASR@ STEP-R !
