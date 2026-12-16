@@ -7112,7 +7112,7 @@ variable CALL-WANT   variable CALL-RET
    JOIN-KIND?  CUR-QUOT @ 0 <> POINTEE? 0= and  UNIFY-KIND @ UK-CALL <> and  or IF term ELSE
       UNIFY-KIND @ UK-CALL = IF
          id CALL-PTR-VAR? IF term ELSE
-            term dir OWN-TERM  dup T-RES TAG T-QUOT = IF dup T-RES term T-RES side OWN-FLOW THEN
+            term dir OWN-TERM  dup T-RES dup TAG T-QUOT = IF term T-RES side OWN-FLOW ELSE drop THEN
             dup TAG T-PLACE =  over term <> and IF -1 over PLACE-APART ! THEN
          THEN
       ELSE term dir QUOTS-OWN-AS THEN
@@ -7614,8 +7614,7 @@ variable XT-DECL
 \ pointer, then a family.
 : RAW-FENCE-HIT ( n -- ) RAW-FENCE UREC@ max RAW-FENCE UREC! ;
 
-: RAW-OK? ( n -- bool )
-   T-RES {: t:n :}
+: RAW-OK? ( n -- bool ) {: t:n :}
    t TVK-RAW FENCE-WHY
    dup FENCE-FAMILY = over FENCE-PTR = or over FENCE-EXEC = or IF dup RAW-FENCE-HIT THEN
    dup FENCE-STALE = IF t STALE-HIT! THEN
@@ -7630,9 +7629,8 @@ variable XT-DECL
    drop
    kind TVK-NULL =  POINTEE? and IF RES-FALSE EXIT THEN   \ the null inside a pointee: the pointer, not the cell
    kind BASE-PTR-HIT UREC! RES-TRUE ;
-: OFF-RIDE ( n -- ) T-RES dup ISVAR IF PAY TVK-OFF TVK-RAISE-TO ELSE drop THEN ;
-: SCOPE-BLOCK? ( n n -- bool ) {: vid:n term:n :}
-   term T-RES {: t:n :}
+: OFF-RIDE ( n -- ) dup ISVAR IF PAY TVK-OFF TVK-RAISE-TO ELSE drop THEN ;
+: SCOPE-BLOCK? ( n n -- bool ) {: vid:n t:n :}
    t TAG T-SCOPE = IF
       vid TVK@ TVK-SCOPE <> vid t TY-OCC? or IF
          2 SCOPE-HIT UREC! RES-TRUE ELSE RES-FALSE THEN EXIT THEN
@@ -7658,16 +7656,15 @@ variable XT-DECL
    RES-FALSE ;
 \ A distance entry's base operand pairs only with a base address's own pointee.
 \ Any other pairing fails the entry, and the overload trial moves on.
-: BASE-ONLY-VAR? ( n -- bool ) T-RES dup ISVAR IF PAY TVK@ TVK-BASE-ONLY = ELSE drop RES-FALSE THEN ;
-: BASE-VAR? ( n -- bool ) T-RES dup ISVAR IF PAY TVK@ BASE-KIND? ELSE drop RES-FALSE THEN ;
-: BASE-ONLY-BLOCK? ( n n -- bool ) {: vid:n term:n :}
-   vid TVK@ TVK-BASE-ONLY = IF term BASE-VAR? 0= EXIT THEN
+: BASE-ONLY-VAR? ( n -- bool ) dup ISVAR IF PAY TVK@ TVK-BASE-ONLY = ELSE drop RES-FALSE THEN ;
+: BASE-VAR? ( n -- bool ) dup ISVAR IF PAY TVK@ BASE-KIND? ELSE drop RES-FALSE THEN ;
+: BASE-ONLY-BLOCK? ( n n -- bool ) {: vid:n t:n :}
+   vid TVK@ TVK-BASE-ONLY = IF t BASE-VAR? 0= EXIT THEN
    vid TVK@ BASE-KIND? 0= IF RES-TRUE EXIT THEN
-   term T-RES PAY vid TVK@ TVK-RAISE-TO RES-FALSE ;
+   t PAY vid TVK@ TVK-RAISE-TO RES-FALSE ;
 
 \ Raises the term's STORED or ADDR var to `kind`, the bound var's, when below it.
-: STORED-LIFT ( n n -- ) {: kind:n term:n :}
-   term T-RES {: t:n :}
+: STORED-LIFT ( n n -- ) {: kind:n t:n :}
    t ISVAR 0= IF EXIT THEN
    t PAY TVK@ TVK-RANK kind TVK-RANK < IF t PAY kind TVK-RAISE-TO THEN ;
 
@@ -7681,8 +7678,7 @@ variable XT-DECL
 \ True for a move: a move var meets its own kind, the other move kind (both
 \ become MOVED), a plain var in a step, or, UNSIZED, what MOVED-TAKES? admits.
 \ An UNSIZED var met by an ANY, STORED or ADDR var takes that kind, not CELL.
-: MOVED-KEEP? ( n n -- bool ) {: vid:n term:n :}
-   term T-RES {: t:n :}
+: MOVED-KEEP? ( n n -- bool ) {: vid:n t:n :}
    t ISVAR IF t PAY TVK@ ELSE -1 THEN {: tk:n :}
    vid TVK@ {: vk:n :}
    vk MOVE-KIND? 0= tk MOVE-KIND? 0= and IF RES-FALSE EXIT THEN
@@ -7705,11 +7701,10 @@ variable XT-DECL
    tk MOVE-KIND? IF t PAY TVK-CELL TVK-RAISE-TO THEN
    RES-FALSE ;
 
-: NOMINAL-VAR? ( n -- bool ) T-RES dup ISVAR IF PAY TVK@ TVK-NOMINAL = ELSE drop RES-FALSE THEN ;
+: NOMINAL-VAR? ( n -- bool ) dup ISVAR IF PAY TVK@ TVK-NOMINAL = ELSE drop RES-FALSE THEN ;
 \ A value var met by a one-cell opaque family's var takes its kind; every other
 \ var, and every term NOMINAL-TAKES? does not admit, is blocked.
-: NOMINAL-BLOCK? ( n n -- bool ) {: vid:n term:n :}
-   term T-RES {: t:n :}
+: NOMINAL-BLOCK? ( n n -- bool ) {: vid:n t:n :}
    t ISVAR 0= IF vid MK-VAR t NOMINAL-TAKES? 0= EXIT THEN
    vid TVK@ TVK-NOMINAL = IF t PAY ELSE vid THEN TVK@ {: k:n :}
    k ANY-KIND?  k TVK-CELL = or  k MOVE-KIND? or  k TVK-NOMINAL = or 0= IF RES-TRUE EXIT THEN
@@ -7735,10 +7730,9 @@ variable XT-DECL
 
 \ Every bind of var vid to term: a var term takes vid's mark and RAW-CELL, so
 \ the verdict is the joined class's, whichever pair binds first.
-: MEM-NARROW? ( n n -- bool ) {: vid:n term:n :}
+: MEM-NARROW? ( n n -- bool ) {: vid:n t:n :}
    vid MEM-BYTES  vid RAW-CELL? {: m:n raw:bool :}
    m 0=  raw 0= and IF RES-FALSE EXIT THEN
-   term T-RES {: t:n :}
    t ISVAR IF
       m t PAY MEM-RAISE  raw IF t PAY RAW-CELL-RAISE THEN  RES-FALSE EXIT
    THEN
@@ -7752,25 +7746,26 @@ variable XT-DECL
    MD-CELL-NARROW t vid CELL-HIT!  m CELL-HIT-MEM UREC!
    RES-TRUE ;
 
+\ The checks take term resolved once: between them only marks and kinds change, never a link.
 : RAW-BLOCK? ( n n -- bool )
-   {: vid:n term:n :}
-   vid term MEM-NARROW? IF RES-TRUE EXIT THEN
-   vid TVK@ TVK-NOMINAL =  term NOMINAL-VAR? or IF vid term NOMINAL-BLOCK? EXIT THEN
-   vid TVK@ TVK-BASE-ONLY =  term BASE-ONLY-VAR? or IF vid term BASE-ONLY-BLOCK? EXIT THEN
-   vid term SCOPE-BLOCK? IF RES-TRUE EXIT THEN
-   vid term MOVED-KEEP? IF RES-FALSE EXIT THEN
+   T-RES {: vid:n t:n :}
+   vid t MEM-NARROW? IF RES-TRUE EXIT THEN
+   vid TVK@ TVK-NOMINAL =  t NOMINAL-VAR? or IF vid t NOMINAL-BLOCK? EXIT THEN
+   vid TVK@ TVK-BASE-ONLY =  t BASE-ONLY-VAR? or IF vid t BASE-ONLY-BLOCK? EXIT THEN
+   vid t SCOPE-BLOCK? IF RES-TRUE EXIT THEN
+   vid t MOVED-KEEP? IF RES-FALSE EXIT THEN
    vid TVK@ TVK-CELL = IF
-      term T-RES dup ISVAR IF PAY TVK-CELL TVK-RAISE-TO RES-FALSE EXIT THEN
+      t dup ISVAR IF PAY TVK-CELL TVK-RAISE-TO RES-FALSE EXIT THEN
       \ A generic ! or atomic! still reads its one-cell value.
       dup TAG T-STALE = IF STALE-HIT! RES-TRUE EXIT THEN
       dup T-WIDTH 1 = IF drop RES-FALSE EXIT THEN
       MD-ONE-CELL swap vid CELL-HIT!  RES-TRUE EXIT
    THEN
-   vid TVK-RAW? IF term RAW-OK? 0= EXIT THEN
-   vid TVK@ TVK-OFF = IF term OFF-RIDE RES-FALSE EXIT THEN   \ offset row's pointee: provenance, never a fence
-   vid TVK@ dup ANY-KIND? IF term STORED-LIFT RES-FALSE EXIT THEN drop
+   vid TVK-RAW? IF t RAW-OK? 0= EXIT THEN
+   vid TVK@ TVK-OFF = IF t OFF-RIDE RES-FALSE EXIT THEN   \ offset row's pointee: provenance, never a fence
+   vid TVK@ dup ANY-KIND? IF t STORED-LIFT RES-FALSE EXIT THEN drop
    vid TVK@ dup BASE-KIND? 0= IF drop RES-FALSE EXIT THEN
-   term T-RES swap BASE-BLOCK? ;
+   t swap BASE-BLOCK? ;
 
 \ A generated constructor's result can ground one of its effect variables before
 \ that same variable meets the payload value.
@@ -9446,13 +9441,13 @@ Q-OPEN-INSTALL
    id TVS@  e TVS@ = IF EXIT THEN
    e TVS@ e 15 TRAIL-LINK  id TVS@ e TVS! ;
 
-\ Whether the variable is a value of unknown type meeting quotation type t outside a
-\ join: the first term, or the second at an input position (ROLE-NEG), as pairs swap there.
+\ Whether the variable is a value of unknown type meeting quotation type t, resolved, outside
+\ a join: the first term, or the second at an input position (ROLE-NEG), as pairs swap there.
 : OWN-BIND? ( n n -- bool ) {: t:n mask:n :}
    CUR-ROLE @ ROLE-NEG and 0 <> IF ROLE-D1 ELSE ROLE-D2 THEN {: side:n :}
    mask side <>  CUR-ROLE @ ROLE-D1 and 0 <>  or IF RES-FALSE EXIT THEN
    JOIN-KIND? IF RES-FALSE EXIT THEN
-   t T-RES TAG T-QUOT = ;
+   t TAG T-QUOT = ;
 
 \ TY-OCC? of var id in t, with no walk where the greatest age t holds (NEWEST) is below id's.
 : BIND-OCC? ( n n -- bool ) {: id:n t:n :}
@@ -9460,10 +9455,11 @@ Q-OPEN-INSTALL
    id t TY-OCC? ;
 
 \ The variable takes chain end e, to follow its later moves; with a place before e, the
-\ variable bound to that place.
+\ variable bound to that place. Term t resolves to r until a bind: TV-TAKE and TV-BIND bind,
+\ and an end's unlink cuts t's chain, so t is resolved again after them.
 : U-BIND ( n n bool -- ) {: a:n b:n first:bool :}
    a T-RES b T-RES {: x:n y:n :}
-   first IF x PAY b ROLE-D2 ELSE y PAY a ROLE-D1 THEN {: id:n t:n mask:n :}
+   first IF x PAY b ROLE-D2 y ELSE y PAY a ROLE-D1 x THEN {: id:n t:n mask:n r:n :}
    first IF a ELSE b THEN {: side:n :}
    side t APART-COPY {: c:n :}
    c 0 <> IF
@@ -9472,24 +9468,25 @@ Q-OPEN-INSTALL
       id c BIND-OCC? IF x y U-FAIL EXIT THEN
       id c RAW-BLOCK? IF x y U-FAIL EXIT THEN
       c id mask TV-TAKE
-      UOK @ IF  t T-RES ISVAR IF id t T-RES PAY TVS-JOIN THEN  a b PAIR THEN EXIT
+      UOK @ IF  t T-RES dup ISVAR IF id swap PAY TVS-JOIN ELSE drop THEN  a b PAIR THEN EXIT
    THEN
-   t mask OWN-BIND? IF
+   r mask OWN-BIND? IF
       CUR-ROLE @ ROLE-NEG and 0 <> IF 1 ELSE -1 THEN {: dir:n :}
-      t T-RES dir OWN-TERM {: own:n :}
+      r dir OWN-TERM {: own:n :}
       dir 1 = IF own BLOCK-OWN THEN
-      own t T-RES dir OWN-FLOW
+      own r dir OWN-FLOW
       id own BIND-OCC? IF x y U-FAIL EXIT THEN
       id own RAW-BLOCK? IF x y U-FAIL EXIT THEN
       own id mask TV-TAKE EXIT
    THEN
    t CALL-VAR? {: moves:bool :}
-   moves IF t T-VAR-END ELSE t WAIT-NODE THEN {: u:n :}
+   \ WAIT-NODE of t, a type term.
+   moves IF t T-VAR-END ELSE t PLACE-OF dup 0= IF drop r THEN THEN {: u:n :}
    moves IF u t T-BIND-END = ELSE RES-FALSE THEN {: end:bool :}
-   t T-RES  end IF u PAY TV-HOW  u PAY TV-UNLINK ELSE 0 THEN {: ty:n how:n :}
+   r  end IF u PAY TV-HOW  u PAY TV-UNLINK ELSE 0 THEN {: ty:n how:n :}
    id u BIND-OCC? IF x y U-FAIL ELSE
    id u RAW-BLOCK? IF x y U-FAIL ELSE
-      u id mask TV-BIND  t T-RES ISVAR IF id t T-RES PAY TVS-JOIN THEN
+      u id mask TV-BIND  t T-RES dup ISVAR IF id swap PAY TVS-JOIN ELSE drop THEN
    THEN THEN
    end 0= IF EXIT THEN
    u PAY {: e:n :}
