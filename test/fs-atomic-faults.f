@@ -16,7 +16,9 @@
 \ still fails, and success once it passes. A fourth ENDs a session nobody holds
 \ while that fsync would fail: success, since END makes none. A fifth signs in
 \ against TEST-ISSUER and counts directory fsyncs: a sign-in that sweeps two idle
-\ sessions makes one more than a sign-in that sweeps none.
+\ sessions makes one more than a sign-in that sweeps none. A sixth writes while
+\ every rename and unlink fails, so each write keeps its sibling, named `.tmp-`
+\ and the SHA-256 of its destination's resolved last name.
 HB-TARGET-LINUX? ?TARGET
 
 require src/lib/string.f
@@ -44,6 +46,7 @@ CODEGEN:BUFFER SHIM
 CODEGEN:BUFFER PROG
 CODEGEN:BUFFER STAGE-PROG
 CODEGEN:BUFFER END-PROG
+CODEGEN:BUFFER KEY-PROG
 create ROOT PATH-CAP allot   variable ROOT-U
 create SHIM-C PATH-CAP allot   variable SHIM-C-U
 create SHIM-SO PATH-CAP allot   variable SHIM-SO-U
@@ -61,6 +64,7 @@ create IN-ROOT PATH-CAP allot
 create STAGE PATH-CAP allot   variable STAGE-U
 variable SIBLINGS
 variable STAGES
+variable KEYED
 
 : ROOT$ ( -- str ) ROOT ROOT-U @ >str ;
 : SHIM-C$ ( -- str ) SHIM-C SHIM-C-U @ >str ;
@@ -95,10 +99,15 @@ variable STAGES
    END-PROG CODEGEN:APPEND-STRING
    10 END-PROG CODEGEN:APPEND-BYTE ;
 
+: K+ ( str -- )
+   KEY-PROG CODEGEN:APPEND-STRING
+   10 KEY-PROG CODEGEN:APPEND-BYTE ;
+
 \ stage_fault turns one fault on: 1 gives the first directory fstat meets
 \ another owner; 2 makes every geteuid another user, 3 only the second; 4
 \ fails the create of a file named f, by path or descriptor, with ENOSPC; 5
-\ lets a directory's fsync pass; 6 fails a directory's open with EMFILE.
+\ lets a directory's fsync pass; 6 fails a directory's open with EMFILE; 7
+\ fails every renameat and unlinkat with EIO.
 \ stage_syncs is how many directory fsyncs were asked since stage_fault.
 : STAGE-SHIM ( -- )
    s" static int calls;" C+
@@ -135,7 +144,19 @@ variable STAGES
    s" int open(const char *path, int flags, ...) {" C+
    s"    va_list ap; va_start(ap, flags);" C+
    s"    mode_t mode = va_arg(ap, mode_t); va_end(ap);" C+
-   s"    return open_mode(AT_FDCWD, path, flags, mode); }" C+ ;
+   s"    return open_mode(AT_FDCWD, path, flags, mode); }" C+
+   s" int renameat(int from, const char *old, int to, const char *new) {" C+
+   s"    int (*real)(int, const char *, int, const char *) =" C+
+   s"       (int (*)(int, const char *, int, const char *))" C+
+   S\"          dlsym(RTLD_NEXT, \"renameat\");" C+
+   s"    if (fault == 7) { errno = EIO; return -1; }" C+
+   s"    return real(from, old, to, new); }" C+
+   s" int unlinkat(int dir, const char *path, int flags) {" C+
+   s"    int (*real)(int, const char *, int) =" C+
+   s"       (int (*)(int, const char *, int))dlsym(RTLD_NEXT," C+
+   S\"          \"unlinkat\");" C+
+   s"    if (fault == 7) { errno = EIO; return -1; }" C+
+   s"    return real(dir, path, flags); }" C+ ;
 
 : SHIM-SOURCE ( -- )
    SHIM CODEGEN:RESET
@@ -627,6 +648,74 @@ variable STAGES
    s" full/out" IN-ROOT$ HOLDS-OLD
    s" other/.habu-stage-0000000a" IN-ROOT$ FS:MODE-PRIVATE-DIR FS:CHMOD-MODE ;
 
+\ The child writes plain/out, then link/alias, a final symlink to target, under
+\ fault 7 and prints each write's code and FS:ERRNO.
+: KEY-SOURCE ( -- )
+   KEY-PROG CODEGEN:RESET
+   s" require src/lib/fs-mutate.f" K+
+   s" require src/lib/fmt.f" K+
+   s" require src/lib/ffi-abi.f" K+
+   s" PROCESS-SYMBOLS" K+
+   s" FUNCTION: FAULT stage_fault ( n -- ) ;FUNCTION" K+
+   s" create PATH PATH-CAP allot" K+
+   s" : KEPT ( str -- ) {: name:str :}" K+
+   S\"    s\" ATOMIC_DIR\" GETENV drop name PATH FS:JOIN-PATH" K+
+   s"    PATH swap >str {: path:str :}" K+
+   s"    7 FAULT" K+
+   S\"    [: path s\" new bytes\" FS:ATOMIC-WRITE-FILE ;] catch" K+
+   s"    FS:ERRNO {: code:n e:n :}" K+
+   s"    0 FAULT" K+
+   s"    code FMT:INT$ type cr" K+
+   s"    e FMT:INT$ type cr ;" K+
+   S\" s\" plain/out\" KEPT" K+
+   S\" s\" link/alias\" KEPT" K+ ;
+
+: KEY-FIXTURE ( -- )
+   s" plain" IN-ROOT$ FS:MAKE-DIR
+   s" link" IN-ROOT$ FS:MAKE-DIR
+   s" link/target" IN-ROOT$ s" old bytes" FS:WRITE-ALL
+   s" target" s" link/alias" IN-ROOT$ FS:MAKE-SYMLINK ;
+
+: KEY-WANT$ ( -- str )
+   SB-RESET
+   2 0 ?do
+      E-FS-IO FMT:SB-INT 10 SB-APPEND-C
+      EIO FMT:SB-INT 10 SB-APPEND-C
+   loop
+   SB$ ;
+
+: SEE-SIBLING ( str str -- ) {: name:str want:str :}
+   name s" .tmp-" STR:STARTS-WITH? 0= if exit then
+   1 SIBLINGS +!
+   name want STR:STARTS-WITH? if 1 KEYED +! then ;
+
+\ How many siblings directory name holds in the root, and how many of them
+\ begin with want.
+: KEYED-IN ( str str -- n n ) {: name:str want:str :}
+   0 SIBLINGS !  0 KEYED !
+   name IN-ROOT$ [: want SEE-SIBLING ;] FS-LIST:EACH
+   SIBLINGS @ KEYED @ ;
+
+\ The keys are the SHA-256 of out and of target in lowercase hex.
+: KEY-CASE ( -- )
+   KEY-SOURCE
+   KEY-FIXTURE
+   KEY-PROG CODEGEN:CONTENTS false RUN {: outu:n erru:n rc:n :}
+   OUT outu >str {: out:str :}
+   out KEY-WANT$ STR:= 0= rc 0 <> or if ERR erru >str type cr then
+   s" writes whose rename and cleanup fail: E-FS-IO, EIO each" T-LABEL
+   out KEY-WANT$ T$=
+   s" the child engine exits cleanly" T-LABEL
+   rc 0 T=
+   s" ... and plain/out's one sibling is keyed by out" T-LABEL
+   s" plain"
+   s" .tmp-762069bc07a6e1b5df123a5ae7bd91c10daa04694fbaa17fba0cd6a8dcce8f22-"
+   KEYED-IN 1 T= 1 T=
+   s" ... and link/alias's one sibling is keyed by target, not alias" T-LABEL
+   s" link"
+   s" .tmp-34a04005bcaf206eec990bd9637d9fdb6725e0a0c0d4aebf003f17f4c956eb5c-"
+   KEYED-IN 1 T= 1 T= ;
+
 \ END-PROG's output is the text.
 : PRINTS ( str str -- )
    {: want:str label:str :}
@@ -672,6 +761,7 @@ public
    END-FAULTS-CASE
    END-UNKNOWN-CASE
    SWEEP-CASE
+   KEY-CASE
    FS:CLEANUP-RUN
    T-REPORT
    s" fs-atomic-faults: ok" type cr ;
