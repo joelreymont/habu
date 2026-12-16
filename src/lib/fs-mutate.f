@@ -3,6 +3,17 @@
 \ Public names avoid the primitives' (the dictionary is case-insensitive):
 \ MAKE-DIR and REMOVE-DIR, not mkdir or rmdir.
 \ STORAGE CLASS. TASK-LOCAL staged paths; PROCESS-WIDE registry.
+\
+\ An atomic write stages its file as `.tmp-<key>-<seed>-<attempt>` in its
+\ destination D's directory, FS:STAGE-CACHED in its dir: key the SHA-256 of D's
+\ last name as FS:ATOMIC-TARGET answers it (FS:RESERVE-SIBLING's and
+\ FS:STAGE-CACHED's path as given) in 64 lowercase hex digits, then 19 seed and
+\ 2 attempt digits, zero-padded: 92 bytes for every seed and name. A writer
+\ killed mid-write leaves its sibling. An owner that keeps every other write
+\ into a directory out may remove every `.tmp-` entry there; one that keeps
+\ every other write of D out, those in D's directory that begin `.tmp-<key>-`,
+\ where no FS:STAGE-CACHED stages; $dir D's directory, $name its last name:
+\ rm -f -- "$dir"/.tmp-"$(printf %s "$name" | sha256sum | cut -d' ' -f1)"-*
 
 require src/lib/error.f
 require src/lib/string.f
@@ -474,10 +485,23 @@ private
 -1 1 rshift U-DIGITS constant SEED-DIGITS
 ATOMIC-RETRIES 1- U-DIGITS constant TRY-DIGITS
 
-\ The length of every `.tmp-<seed>-<attempt>` name FS:RESERVE-SIBLING and
-\ ATOMIC-WRITE-FILE give a sibling, so whether a directory has room for its
-\ sibling never depends on the seed it drew.
-6 SEED-DIGITS + TRY-DIGITS + constant SIBLING-LEN-MAX
+$40 constant KEY-DIGITS
+
+\ NAME-KEY's bytes: the hash's context, its digest, then the key.
+SHA256-CTX-BYTES $20 + KEY-DIGITS + constant KEY-ROOM
+
+\ The SHA-256 of name as KEY-DIGITS lowercase hex digits, in buf's KEY-ROOM
+\ bytes.
+: NAME-KEY ( str ^u8 -- str ) {: name:str buf:^ :}
+   buf SHA256-CTX-BYTES + {: dg:^ :}
+   dg $20 + {: hex:^ :}
+   buf name dg SHA256-IN
+   dg hex SHA256>HEX
+   hex KEY-DIGITS >str ;
+
+\ The length of every sibling name, so whether a directory has room for its
+\ sibling never depends on the seed it drew or the name it keys.
+7 KEY-DIGITS + SEED-DIGITS + TRY-DIGITS + constant SIBLING-LEN-MAX
 
 : SIBLING-Z ( -- ^u8 )
    ATOMIC-PATH SPAN:$ STR:DATA ;
@@ -490,20 +514,19 @@ ATOMIC-RETRIES 1- U-DIGITS constant TRY-DIGITS
       1-
    repeat ;
 
-\ `<prefix>.tmp-<seed>-<attempt>` in this task's ATOMIC-PATH, seed and
-\ attempt zero-padded so the name is SIBLING-LEN-MAX bytes. The prefix is a
-\ destination's path before its last name (`dir/`, `C:`), or empty for a name
-\ relative to that directory's descriptor. A prefix that leaves no room within
-\ PATH-CAP for the sibling name is E-FS-CAPACITY whatever the seed, a semantic
-\ rejection.
-: BUILD-SIBLING ( str n n -- str ) {: pre:str seed attempt :}
+\ pre, then `.tmp-<key>-<seed>-<attempt>`, in this task's ATOMIC-PATH; key lies
+\ outside it. pre is `<dir>/`, a drive (`C:`), or empty for a descriptor's name.
+: BUILD-SIBLING ( str str n n -- str ) {: pre:str key:str seed attempt :}
    CAUSE-CLEAR
    pre STR:LEN 0 < if E-FS-PATH throw then
    pre STR:LEN SIBLING-LEN-MAX + PATH-CAP > if E-FS-CAPACITY throw then
    ATOMIC-PATH {: dst :}
    pre dst SPAN:COPY
    s" .tmp-" dst pre STR:LEN SPAN:SKIP SPAN:COPY
-   seed dst pre STR:LEN 5 + SEED-DIGITS PADDED-U+ {: off:n :}
+   pre STR:LEN 5 + {: at:n :}
+   key dst at SPAN:SKIP SPAN:COPY
+   DASH dst at KEY-DIGITS + SPAN:U8!
+   seed dst at KEY-DIGITS + 1+ SEED-DIGITS PADDED-U+ {: off:n :}
    DASH dst off SPAN:U8!
    attempt dst off 1+ TRY-DIGITS PADDED-U+ {: u:n :}
    dst u SPAN:TAKE SPAN:$ ;
@@ -690,11 +713,11 @@ private
 
 \ Create the sibling in dir, which path names, exclusively, its name staged
 \ for SIBLING-Z: its length and descriptor; with spare?, 0 -1 if none is free.
-: ATOMIC-RESERVE ( n str n n bool -- n n )
-   {: dir path:str seed mode spare?:bool :}
+: ATOMIC-RESERVE ( n str str n n bool -- n n )
+   {: dir path:str key:str seed mode spare?:bool :}
    0 begin dup ATOMIC-RETRIES < while
       dup {: attempt:n :}
-      s" " seed attempt BUILD-SIBLING {: name:str :}
+      s" " key seed attempt BUILD-SIBLING {: name:str :}
       name STR:LEN ATOMIC-PATH OS-FILE:CSTR! drop
       dir name STR:DATA EXCL-WRITE-FLAGS mode OS-FILE:OPEN-AT {: fd:n :}
       fd 0 >= if drop name STR:LEN fd exit then
@@ -805,13 +828,19 @@ private
    dir OS-FILE:DIR-SYNC 0= if exit then
    s" sync the rename onto" dst OS-FILE:ERRNO E-FS-SYNC CANNOT-STOP ;
 
+\ The WITH-BYTES body: name's sibling in dir, which pre names for its errors.
+: WRITE-RESERVE ( n str str n n ^u8 NUM:alloc-byte-len -- n n )
+   drop {: dir pre:str name:str seed mode buf:^ :}
+   dir pre PREFIX-DIR name buf NAME-KEY seed mode false ATOMIC-RESERVE ;
+
 \ Stack-preserving under `catch`; a throw after the publish leaves the new file.
 \ Answers whether it published; a claim on a taken name unlinks the sibling.
 : ATOMIC-IN-DIR ( n str str n n bool -- n str str n n bool )
    {: dir dst:str src:str mode seed claim?:bool :}
    dst STR:DATA dst ATOMIC-BASE-OFF >str {: pre:str :}
    mode 0 >= if MODE-PRIVATE-FILE else MODE-0644 then {: create-mode :}
-   dir pre PREFIX-DIR seed create-mode false ATOMIC-RESERVE
+   dir pre dst BASENAME seed create-mode
+   KEY-ROOM MEM:BYTES-ALLOC-LEN [: WRITE-RESERVE ;] MEM:WITH-BYTES
    {: nameu fd :}
    fd src mode [: ATOMIC-FILL ;] catch {: write-code:n :}
    2drop drop
@@ -856,11 +885,11 @@ private
    2drop 2drop drop
    published ;
 
-: RESERVE-IN ( str n -- str n ) {: pre:str mode :}
+: RESERVE-IN ( str str n -- str n ) {: pre:str key:str mode :}
    ATOMIC-SEED {: seed :}
    0 begin dup ATOMIC-RETRIES < while
       dup {: attempt:n :}
-      pre seed attempt BUILD-SIBLING
+      pre key seed attempt BUILD-SIBLING
       dup EXCL-WRITE-FLAGS mode OPEN-CANDIDATE {: fd:n :}
       fd 0 >= if nip fd exit then
       drop 1+
@@ -868,17 +897,23 @@ private
    E-FS-IO ERRNO-FAIL ;
 
 \ A new `.tmp-*` file in dir, built in ATOMIC-PATH after dir's prefix there.
-: RESERVE-DIR ( str n -- str n ) {: dir:str mode :}
+: RESERVE-DIR ( str str n -- str n ) {: dir:str key:str mode :}
    dir STR:LEN 0 <= if CAUSE-CLEAR E-FS-PATH throw then
    dir s" " ATOMIC-PATH JOIN-PATH-INTO {: u:n :}
-   ATOMIC-PATH u SPAN:TAKE SPAN:$ mode RESERVE-IN ;
+   ATOMIC-PATH u SPAN:TAKE SPAN:$ key mode RESERVE-IN ;
+
+\ The WITH-BYTES body: path's sibling, keyed by its last name.
+: SIBLING-RESERVE ( str ^u8 NUM:alloc-byte-len -- str n )
+   drop {: path:str buf:^ :}
+   path STR:DATA path ATOMIC-BASE-OFF >str
+   path BASENAME buf NAME-KEY MODE-0644 RESERVE-IN ;
 
 public
 \ Opens a new `.tmp-*` sibling of path, the caller's to remove; this task's next
 \ sibling, ATOMIC-WRITE-* or ATOMIC-TARGET ends its path. A throw sets FS:ERRNO.
 : RESERVE-SIBLING ( str -- str n ) {: path:str :}
    path STR:LEN 0 < if CAUSE-CLEAR E-FS-PATH throw then
-   path STR:DATA path ATOMIC-BASE-OFF >str MODE-0644 RESERVE-IN ;
+   path KEY-ROOM MEM:BYTES-ALLOC-LEN [: SIBLING-RESERVE ;] MEM:WITH-BYTES ;
 
 \ Replace path's file with src's bytes; a reader or crash sees old or whole new.
 \ A throw sets FS:ERRNO; E-FS-SYNC, after the rename, leaves the new file.
@@ -925,9 +960,8 @@ private
 SIBLING-LEN-MAX 1+ constant SIB-ROOM
 3 cells SIB-ROOM + NAME-MAX 1+ + CELL 1- + CELL / cells constant SLOT-ROOM
 
-\ The scope's bytes: the report prefix `<dir>/` in PREFIX-ROOM, a cell
-\ counting the names PUBLISH renamed, one summing their bytes, one holding
-\ the group's first file, then slots.
+\ The scope: `<dir>/` in PREFIX-ROOM, cells for PUBLISH's names and bytes and the
+\ group's first file, KEY-ROOM for the key in use, then slots.
 : PREFIX-ROOM ( n -- n ) CELL + CELL / cells ;
 
 : GROUP-SLOT ( ^u8 n -- ^n ) SLOT-ROOM * + CELL-VIEW ;
@@ -936,6 +970,7 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
 : SLOT-SIB ( ^n -- ^u8 ) BYTE-VIEW 3 cells + ;
 : PUB-BYTES ( ^n -- ^n ) CELL + ;
 : PUB-FIRST ( ^n -- ^n ) 2 cells + ;
+: PUB-KEY ( ^n -- ^u8 ) BYTE-VIEW 3 cells + ;
 : SLOT-NAME ( ^n -- ^u8 ) SLOT-SIB SIB-ROOM + ;
 
 : SLOT-EMPTY ( ^n -- ) {: slot:^ :}
@@ -964,15 +999,14 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
    end first ?do slots i GROUP-SLOT SLOT-SYNC loop
    end first ?do dir pub slots i GROUP-SLOT SLOT-PUBLISH loop ;
 
-\ File idx's sibling: its name's length and descriptor; held?, the group
-\ holds a sibling.
-: SLOT-RESERVE ( n str ^n ^u8 n bool -- n n )
-   {: dir path:str pub:^ slots:^ idx held?:bool :}
-   dir path ATOMIC-SEED MODE-0644 held? ATOMIC-RESERVE {: sibu fd :}
+\ File idx's sibling: its name's length and descriptor; held?, the group holds a sibling.
+: SLOT-RESERVE ( n str str ^n ^u8 n bool -- n n )
+   {: dir path:str key:str pub:^ slots:^ idx held?:bool :}
+   dir path key ATOMIC-SEED MODE-0644 held? ATOMIC-RESERVE {: sibu fd :}
    fd 0 >= if sibu fd exit then
    dir pub slots pub PUB-FIRST @ idx GROUP-FLUSH
    idx pub PUB-FIRST !
-   dir path ATOMIC-SEED MODE-0644 false ATOMIC-RESERVE ;
+   dir path key ATOMIC-SEED MODE-0644 false ATOMIC-RESERVE ;
 
 \ FILL for file idx: a taken name is skipped. Answers whether the group
 \ holds a sibling, held? before.
@@ -983,7 +1017,8 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
    name STR:LEN NAME-MAX > if CAUSE-CLEAR E-FS-CAPACITY throw then
    src STR:LEN 0 < if CAUSE-CLEAR E-FS-CAPACITY throw then
    dir name LSTAT-AT? if held? exit then
-   dir path pub slots idx held? SLOT-RESERVE {: sibu fd :}
+   name pub PUB-KEY NAME-KEY {: key:str :}
+   dir path key pub slots idx held? SLOT-RESERVE {: sibu fd :}
    slots idx GROUP-SLOT {: slot:^ :}
    name STR:DATA slot SLOT-NAME name STR:LEN BYTE-COPY
    0 slot SLOT-NAME name STR:LEN + c!
@@ -1027,7 +1062,7 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
    0 pub !
    0 pub PUB-BYTES !
    0 pub PUB-FIRST !
-   at 3 cells + {: slots:^ :}
+   pub PUB-KEY KEY-ROOM + {: slots:^ :}
    count 0 ?do slots i GROUP-SLOT SLOT-EMPTY loop
    dir path pub slots count body [: CREATE-FILL ;] catch
    {: code:n :}
@@ -1042,7 +1077,7 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
 : CREATE-RUN ( R n str n [ R n -- R str str ] -- R n n )
    {: dir path:str count body :}
    dir path count body
-   path STR:LEN PREFIX-ROOM 3 cells +  count SLOT-ROOM * +
+   path STR:LEN PREFIX-ROOM 3 cells + KEY-ROOM +  count SLOT-ROOM * +
    MEM:BYTES-ALLOC-LEN [: CREATE-SCOPE ;] MEM:WITH-BYTES ;
 
 public
@@ -1817,6 +1852,11 @@ private
    tmp STAGE-DROP
    E-FS-IO cause CAUSE-FAIL ;
 
+\ The WITH-BYTES body: a sibling in dir, keyed by path's last name.
+: CACHED-RESERVE ( str str ^u8 NUM:alloc-byte-len -- str n )
+   drop {: path:str dir:str buf:^ :}
+   dir path BASENAME buf NAME-KEY MODE-0644 RESERVE-DIR ;
+
 \ A group, which only FS reads, goes EMPTY, STAGED(n), SYNCING, RENAMING(k), then
 \ EMPTY. FS runs nothing for it at exit.
 public
@@ -1824,7 +1864,8 @@ public
 \ PUBLISH-CACHED to rename over path; a throw adds none and sets FS:ERRNO.
 : STAGE-CACHED ( str str str ^VEC:vector<u8> -- )
    {: path:str src:str dir:str group:^ :}
-   dir MODE-0644 RESERVE-DIR {: tmp:str fd :}
+   path dir KEY-ROOM MEM:BYTES-ALLOC-LEN [: CACHED-RESERVE ;] MEM:WITH-BYTES
+   {: tmp:str fd :}
    tmp fd src [: STAGE-FILL ;] catch {: code:n :}
    drop drop drop
    code 0<> if

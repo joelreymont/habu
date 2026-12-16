@@ -1355,6 +1355,30 @@ public
    T-LABEL-CLEAR
    0 MANY-REMOVE ;
 
+private
+variable MANY-KEYED
+
+\ Counts a name file 0's sibling begins: `.tmp-`, the SHA-256 of `0`, `-`.
+: MANY-KEY-COUNT ( str -- ) {: name:str :}
+   name s" .tmp-5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9-"
+   STR:STARTS-WITH? if 1 MANY-KEYED +! then ;
+
+\ The body: MANY-FILE; file 1's call counts file 0's sibling, still open.
+: MANY-KEYED-FILE ( n -- str str ) {: idx :}
+   idx 1 = if MANY-DIR$ [: MANY-KEY-COUNT ;] FS-LIST:EACH then
+   idx MANY-FILE ;
+
+public
+\ FS:ATOMIC-CREATE-FILES keys each sibling by its file's name.
+: CREATE-MANY-KEYED ( -- )
+   MANY-DIR$ FS:MAKE-DIR
+   0 MANY-KEYED !
+   MANY-DIR$ 2 [: MANY-KEYED-FILE ;] FS:ATOMIC-CREATE-FILES 2drop
+   s" an FS:ATOMIC-CREATE-FILES sibling begins with its name's key" T-LABEL
+   MANY-KEYED @ 1 T=
+   T-LABEL-CLEAR
+   2 MANY-REMOVE ;
+
 HB-TARGET-WINDOWS? 0= [if]
 private
 \ The soft descriptor limit under which spare descriptors are free.
@@ -1526,8 +1550,8 @@ public
    cause FS:ENAMETOOLONG T=
    NAMED-DIR$ FS:REMOVE-DIR ;
 
-\ The sibling's name never carries the destination's, so any last name the host
-\ accepts, up to NAME_MAX, is written, and no sibling stays behind.
+\ The sibling carries the name only as its key, so any last name up to NAME_MAX
+\ is written and no sibling stays behind.
 : ATOMIC-NAMED ( n -- )
    {: n:n :}
    NAMED-DIR$ FS:MAKE-DIR
@@ -1562,16 +1586,25 @@ public
    dir PATH-CAP >str FMT-READ-BUF 64 FS:READ-ALL 6 T=
    FMT-READ-BUF 6 >str s" capped" T$= ;
 
-\ Every sibling name is 27 bytes, whatever the seed: `.tmp-`, the 19 digits
-\ of the largest cell, `-` and the 2 of the last of 64 attempts.
-: ATOMIC-SIBLING-LEN ( -- )
-   s" a reserved sibling's name is 27 bytes whatever the seed" T-LABEL
-   NAMED-DIR$ FS:MAKE-DIR
-   1 NAMED$ FS:RESERVE-SIBLING {: sib:str fd:n :}
+private
+\ NAMED$ n's sibling, in NAMED-DIR$, has a 92-byte name that begins with head.
+: SIBLING-NAMED ( n str -- ) {: n:n head:str :}
+   n NAMED$ FS:RESERVE-SIBLING {: sib:str fd:n :}
    fd FS:CLOSE-FD 0 T=
+   NAMED-DIR$ STR:LEN 1+ {: at:n :}
    sib STR:DATA NAMED-DIR$ STR:LEN >str NAMED-DIR$ T$=
-   sib STR:LEN NAMED-DIR$ STR:LEN 1+ 27 + T=
-   sib FS:REMOVE-FILE
+   sib STR:DATA at + head STR:LEN >str head T$=
+   sib STR:LEN at 92 + T=
+   sib FS:REMOVE-FILE ;
+
+public
+: ATOMIC-SIBLING-NAME ( -- )
+   s" a reserved sibling's name is its last name's key and 92 bytes" T-LABEL
+   NAMED-DIR$ FS:MAKE-DIR
+   1 s" .tmp-1b16b1df538ba12dc3f97edbb85caa7050d46c148134290feba80f8236c83db9-"
+   SIBLING-NAMED
+   255 s" .tmp-3bb555e4ed3e8c6e1818a52c8917ddaa25e9333eeb43a22a9890047c3ded92cc-"
+   SIBLING-NAMED
    NAMED-DIR$ FS:REMOVE-DIR ;
 ;package
 
@@ -2798,6 +2831,7 @@ public
    FS-TEST:ATOMIC-CREATE
    FS-TEST:CREATE-MANY
    FS-TEST:CREATE-MANY-THROW
+   FS-TEST:CREATE-MANY-KEYED
    FS-TEST:CREATE-MANY-SHORT
    FS-TEST:CREATE-MANY-SHORT-THROW
    FS-TEST:CREATE-MANY-NO-DESCRIPTOR
@@ -2812,7 +2846,7 @@ public
    255 FS-TEST:ATOMIC-NAMED
    FS-TEST:ATOMIC-NAME-TOO-LONG
    FS-TEST:ATOMIC-PATH-CAP
-   FS-TEST:ATOMIC-SIBLING-LEN
+   FS-TEST:ATOMIC-SIBLING-NAME
    FMT-TEST-TEMPS
    FMT-TEST-TEMP-SLASH
    FMT-TEST-MKTEMP
