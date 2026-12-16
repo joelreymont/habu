@@ -256,6 +256,13 @@ private
    S\" \"message\":\"unknown cell: this reads a cell beneath the cells the interpret row knows" HAS?
    DISARM UNTOUCHED ;
 
+\ TS-LIE leaves a cell fewer than its effect states, so the row its step keeps
+\ is longer than the stack: the next load drops the top entry, not the pointer.
+: CASE-KEPT-LONGER ( -- )
+   s" a kept row longer than the stack loses its top entries" T-LABEL
+   CLEAR
+   [: s" TRUSTED: TS-LIE ( n -- n ) drop ;  TS-BN 5 TS-LIE @ TS-NN" evaluate-closed ;] 0 TTHROWSQ ;
+
 \ A top-level rejection names the file, line and column, in prose and JSON. A
 \ string `evaluate` runs lies outside the file's bytes, so its rejection is
 \ placed at the `evaluate` in the file, with the string's line in an evaluated
@@ -637,6 +644,7 @@ public
    CASE-POINTER-SUM
    CASE-REAL-TO-N
    CASE-LEFTOVER
+   CASE-KEPT-LONGER
    CASE-SITE
    CASE-EVAL-SITE
    CASE-LABEL

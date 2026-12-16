@@ -328,11 +328,11 @@ prints the body's diagnostic and throws the checker's rc before the word runs,
 so the stack and every cell are untouched and the failure stays catchable by
 the REPL and `evaluate`.
 
-**Live depth is the anchor.** Each event loads the saved row at the live depth.
-Cells the row does not know are unknown, and a typed consumer rejects them; the
-row's bottom is the live floor, so a step that reaches below it is rejected as a
-body reaching under its declared inputs is. A word with no stored effect is
-rejected at top level as in a body.
+**Live depth is the anchor.** Each event loads the row, kept or saved, at the
+live depth. Cells the row does not know are unknown, and a typed consumer
+rejects them; the row's bottom is the live floor, so a step that reaches below
+it is rejected as a body reaching under its declared inputs is. A word with no
+stored effect is rejected at top level as in a body.
 
 **No escape hatch.** Nothing suspends the row: the words that install the
 checker are private to `CHECK`, so every top-level token is checked.

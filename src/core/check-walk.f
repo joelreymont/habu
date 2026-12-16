@@ -3479,7 +3479,8 @@ EXPORT CHECKER-REG:TS-PTR
 : TOP-SEG-RELEASE ( -- )
    TOP-READ-P TOP-READ-CAP 1 ARENA-ENTRIES-RELEASE
    TOP-WRITE-P TOP-WRITE-CAP 1 ARENA-ENTRIES-RELEASE
-   0 TOP-ROW-OFF !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !  0 TOP-ROW-FLOWS !  TOP-LEFT-CLEAR ;
+   0 TOP-ROW-OFF !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !  0 TOP-ROW-FLOWS !  TOP-LEFT-CLEAR
+   ROW-BYTES TOP-ROW-AT ! ;
 
 : TOP-SEG-PARK ( -- )
    TOP-SEG-P TOP-SEG-CAP TOP-SEG-N @ 1 + TS-REC ARENA-ENTRIES-ENSURE
@@ -3789,14 +3790,35 @@ variable TG-MEMBERS   variable TG-TWINS
    TOP-LIVE @ 0= IF base TOP-BASE !  lvl TOP-ENTRY !  lvl TOP-EVAL-LEVEL !  -1 TOP-LIVE !  EXIT THEN
    TOP-BASE @ base =  TOP-ENTRY @ lvl <= and  lvl TOP-EVAL-LEVEL @ <= and IF lvl TOP-EVAL-LEVEL !  EXIT THEN
    base lvl TOP-SEG-FIND dup 0 >= IF TOP-SEG-UNPARK  lvl TOP-EVAL-LEVEL !  EXIT THEN drop
-   TOP-SEG-PARK  base TOP-BASE !  lvl TOP-ENTRY !  lvl TOP-EVAL-LEVEL ! ;
+   TOP-ROW-SPILL  TOP-SEG-PARK  base TOP-BASE !  lvl TOP-ENTRY !  lvl TOP-EVAL-LEVEL ! ;
 
-\ Start a step on a live stack of n cells: DCUR is the saved row with the cells
-\ it knows at the top. A longer row loses entries from its top until it fits; a
+\ The kept row fitted to live cells, entries leaving from its top, and the
+\ cells it then holds: fewer than live when a wide entry left. Nothing written.
+: TOP-KEPT-FIT ( n -- n n ) {: live:n :}
+   KEEP-D @ TOP-ROW-CELLS @
+   BEGIN dup live > WHILE
+      over R-RES P>TYPE ROW-TERM-CELLS -  swap R-RES P>REST swap
+   REPEAT ;
+
+\ A step on the kept row fitted, its base re-minted, and its proofs kept: no
+\ copy and no instantiation. Its return row is NEW-WALK's, as an empty saved one
+\ loads.
+: TOP-ROW-CARRY ( n -- ) {: row:n :}
+   TOP-GUEST  KEEP-PF @ CATCH-PF-N !
+   TOP-BASE-FRESH  KEEP-BASE @ BROW !
+   0 FAILB !  TOK-SPELL-U @ FAILE !
+   row DCUR ! ;
+
+\ Start a step on a live stack of n cells: DCUR is the row with the cells it
+\ knows at the top. A longer row loses entries from its top until it fits; a
 \ shorter one is padded beneath with unknown cells. RCUR is the saved return row
 \ over RBROW, the step's return base, so a step that reads below the cells
 \ earlier steps pushed is rejected as a body that reads below its own is.
 : CHECKER-TOP-LOAD ( n -- ) {: live:n :}
+   TOP-ROW-AT @ ROW-KEPT = IF
+      live TOP-KEPT-FIT live = IF TOP-ROW-CARRY EXIT THEN drop
+      TOP-ROW-SPILL
+   THEN
    TOP-GUEST  PE-N MK-STALE TOP-UNKNOWN !
    TOP-ROW-OFF @ 0=  TOP-RROW-OFF @ 0=  and IF BROW @ live TOP-ROW-PAD DCUR ! EXIT THEN
    \ A replayed flow's span is the step's token, which TOP-BEGIN puts at offset 0.
@@ -3814,14 +3836,53 @@ variable TG-MEMBERS   variable TG-TWINS
    TOP-RROW-OFF @ TOP-READ-P @ BYTE-VIEW E-INST-FROM {: rrow:n :}
    rrow  rrow ROW-SIZE nip  RBROW @ TOP-ROW-REBASE RCUR ! ;
 
-\ Keep DCUR and RCUR after a step and release the step's terms.
+\ A type the bytes give back as it is (E-COPY*, E-INST-FROM): a con, a pointer
+\ to one, a param over them LOGICAL-KNOWN? would not expand, the unknown cell.
+: TOP-PLAIN-TYPE? ( n -- bool ) {: t0:n :}
+   t0 T-RES {: t:n :}
+   t TOP-UNKNOWN @ = IF RES-TRUE EXIT THEN
+   t TAG T-CON = IF RES-TRUE EXIT THEN
+   t TAG T-PTR = IF t PTR>INNER RECURSE EXIT THEN
+   t TAG T-PARAM <> IF RES-FALSE EXIT THEN
+   t LOGICAL-KNOWN? IF RES-FALSE EXIT THEN
+   0 BEGIN dup t PARAM>ARGC < WHILE
+      t over PARAM>ARG RECURSE 0= IF drop RES-FALSE EXIT THEN
+      1 +
+   REPEAT drop RES-TRUE ;
+
+\ The step's row may be kept: push entries down to its own base, each of a
+\ plain type with no proof or a literal's.
+: TOP-ROW-PLAIN? ( -- bool )
+   DCUR @ R-RES BEGIN dup TAG S-PUSH = WHILE
+      dup P>TYPE TOP-PLAIN-TYPE? 0= IF drop RES-FALSE EXIT THEN
+      dup P>PROOF dup 0 <> swap CP-LIT? 0= and IF drop RES-FALSE EXIT THEN
+      P>REST R-RES
+   REPEAT BROW @ = ;
+
+\ The step's row stays in the pools: no counter is lowered; its trail, call
+\ pair, members and twins go as a release clears them.
+: TOP-ROW-KEEP ( -- )
+   DCUR @ KEEP-D !  BROW @ KEEP-BASE !  CATCH-PF-N @ KEEP-PF !
+   DCUR @ ROW-CELLS TOP-ROW-CELLS !
+   KEEP-CAP @ 0= IF TV-CAP @ KEEP-CAP ! THEN
+   TG-MEMBERS @ MEMBERS-CUT  TG-TWINS @ TWINS-CUT  0 CALL-FROM !  0 CALL-TO !
+   TRAIL-RESET  CUT-MARK
+   ROW-KEPT TOP-ROW-AT ! ;
+
+\ End a step: a plain row with an empty return row is kept while TV-CAP holds
+\ at KEEP-CAP; any other non-empty row is written to the bytes. The step's
+\ terms are released unless kept.
 : CHECKER-TOP-SAVE ( -- )
    DCUR @ R-RES TAG S-PUSH =  RCUR @ R-RES TAG S-PUSH = {: dk:bool rk:bool :}
    dk 0=  rk 0=  and IF
-      0 TOP-ROW-OFF !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !  0 TOP-ROW-FLOWS !  TOP-RELEASE EXIT
+      0 TOP-ROW-OFF !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !  0 TOP-ROW-FLOWS !  TOP-RELEASE
+      ROW-BYTES TOP-ROW-AT ! EXIT
+   THEN
+   rk 0=  KEEP-CAP @ 0=  KEEP-CAP @ TV-CAP @ =  or  and IF
+      TOP-ROW-PLAIN? IF TOP-ROW-KEEP EXIT THEN
    THEN
    dk IF DCUR @ ELSE 0 THEN  rk IF RCUR @ ELSE 0 THEN TOP-ROW-WRITE
-   TOP-RELEASE ;
+   TOP-RELEASE  ROW-BYTES TOP-ROW-AT ! ;
 
 \ A record no source places is placed at the step's token.
 : TOP-STEP-LOAD ( [ -- ] n -- )
@@ -4074,6 +4135,7 @@ variable TOP-MOVE-PLACES
       s STR:DATA TOK-SPELL-A !  s STR:LEN TOK-SPELL-U !  ['] TOP-STR-STEP live TOP-STEP-LOAD
       CHECKER-TOP-SAVE EXIT
    THEN
+   TOP-ROW-SPILL
    live TOP-READ-FIT
    TOP-ROW-OFF @ 0 <>  TOP-ROW-CELLS @ live =  and IF s cls TOP-READ-LIT EXIT THEN
    live CHECKER-TOP-LOAD  s cls TOP-LIT-STEP  CHECKER-TOP-SAVE ;

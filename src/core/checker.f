@@ -477,6 +477,25 @@
 \ EN.G, so a message names the var and the word whose effect made it as it does
 \ inside a word.
 \
+\ Between events a plain row stays in the term pools until a copy is needed.
+\ TOP-ROW-AT is where the row is, between events and during one: ROW-BYTES (the
+\ read buffer; none when both offsets are 0) or ROW-KEPT (the pools: KEEP-D over
+\ the row variable KEEP-BASE). The inputs: load (CHECKER-TOP-LOAD), end
+\ (CHECKER-TOP-SAVE), release (TOP-RELEASE: a throw, a keyword's take, a
+\ constant, a residue note), spill (TOP-ROW-SPILL: NEW, a segment parked, a
+\ number, character or counted-string literal, a load the kept row does not
+\ fit) and drop (TOP-SEG-RELEASE, the segment released).
+\ - ROW-BYTES: load instantiates the bytes; release, spill and drop stay.
+\ - ROW-KEPT: load carries KEEP-D, its top entries dropped to the live depth, on
+\   a re-minted KEEP-BASE (TOP-BASE-FRESH); release stays; spill writes KEEP-D
+\   on a re-minted KEEP-BASE to the bytes -> ROW-BYTES; drop -> ROW-BYTES.
+\ - In either, an end on an empty row releases -> ROW-BYTES; on a plain row
+\   (TOP-ROW-PLAIN?) whose return row is empty, while TV-CAP is still KEEP-CAP,
+\   it keeps the row -> ROW-KEPT; otherwise it writes and releases -> ROW-BYTES.
+\ A keep lowers no counter: the row's terms and proofs (KEEP-PF) sit below the
+\ next event's marks until NEW, and no row is kept once TV-CAP has grown past
+\ KEEP-CAP, its value at the first keep since NEW.
+\
 \ Node interning: when E-COPY* finishes a subterm at the top of the arena, an
 \ identical node below wins: UEND rewinds over the fresh copy and the older
 \ offset is answered. The hash only chooses a chain; every hit compares the
@@ -1583,9 +1602,9 @@ variable STLN   TABLE-BASE STLA-P   TABLE-BASE STLC-P   variable STL-CAP
 : STALE-ROW-CATCH ( n -- n ) PAY cells STLC + @ ;
 
 \ The one stale term the interpret row gives every cell beneath the cells it
-\ knows (TOP-ROW-PAD), minted per top-level load (CHECKER-TOP-LOAD) and marked in
-\ the saved row (EN-STALE EN.B), so a read of such a cell is named apart from a
-\ cell `catch` left stale (STALE-WHY).
+\ knows (TOP-ROW-PAD), minted per load of the bytes (CHECKER-TOP-LOAD; a carried
+\ row keeps its own) and marked in the saved row (EN-STALE EN.B), so a read of
+\ such a cell is named apart from a cell `catch` left stale (STALE-WHY).
 variable TOP-UNKNOWN
 
 global
@@ -17028,7 +17047,7 @@ variable CHECKER-REC-SYM
 variable EC-TV-HW   variable EC-TV-LW
 variable EC-RV-HW   variable EC-RV-LW
 
-\ TOP-ROW-CELLS is the saved row's cell count, 0 when TOP-ROW-OFF is. TOP-RROW-OFF is the saved
+\ TOP-ROW-CELLS is the row's cell count, saved or kept; 0 for none. TOP-RROW-OFF is the saved
 \ return row and TOP-ROW-FLOWS the first EN-FLOW node of both; 0 is none.
 SCRATCH{
 TABLE-BASE TOP-READ-P   variable TOP-READ-CAP
@@ -17991,9 +18010,32 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
    TOP-WRITE-END @ TOP-READ-END !
    off 0 <> IF TOP-ROW-COUNT ELSE 0 THEN TOP-ROW-CELLS ! ;
 
-\ The copy pairs and the window's tail name variables resetting FV releases, and
-\ dropping a pair reads its old term's link, so they go first.
+\ Where the interpret row is between and during events (header). The span
+\ starts a restored image at ROW-BYTES.
+0 constant ROW-BYTES   1 constant ROW-KEPT
+SCRATCH{
+variable TOP-ROW-AT
+variable KEEP-D
+variable KEEP-BASE
+variable KEEP-PF     \ the highest proof handle it may hold
+variable KEEP-CAP
+}SCRATCH
+
+\ An event may have bound the kept row's base: re-minted, it is unbound again.
+: TOP-BASE-FRESH ( -- ) KEEP-BASE @ PAY TV-MINT ;
+
+\ Writes a kept row to the bytes, which then hold it.
+: TOP-ROW-SPILL ( -- )
+   TOP-ROW-AT @ ROW-KEPT <> IF EXIT THEN
+   TOP-BASE-FRESH  KEEP-D @ 0 TOP-ROW-WRITE  ROW-BYTES TOP-ROW-AT ! ;
+
+: TOP-ROW-RESET ( -- ) TOP-ROW-SPILL  0 KEEP-CAP ! ;
+
+\ A kept row is written out before the pools it is in reset. The copy pairs and
+\ the window's tail name variables resetting FV releases, and dropping a pair
+\ reads its old term's link, so they go next.
 : NEW ( -- )
+   TOP-ROW-RESET
    0 CALL-FROM !  0 CALL-TO !
    0 COPIES-TO  0 WIN-TAIL !  0 FV ! 0 SPN ! 0 QEN ! 0 XEDGE-N ! 0 PTRN !  0 STLN !  0 FLOW-N !  0 FLOW-BASE !  LINKS-MOVED
    0 PLACES-N !
