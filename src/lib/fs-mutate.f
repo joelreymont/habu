@@ -901,18 +901,24 @@ private
    dir s" " ATOMIC-PATH JOIN-PATH-INTO {: u:n :}
    ATOMIC-PATH u SPAN:TAKE SPAN:$ key mode RESERVE-IN ;
 
-\ The WITH-BYTES body: path's sibling, keyed by its last name.
-: SIBLING-RESERVE ( str ^u8 NUM:alloc-byte-len -- str n )
-   drop {: path:str buf:^ :}
+\ The WITH-BYTES body: path's sibling, keyed by its last name, made with mode.
+: SIBLING-RESERVE ( str n ^u8 NUM:alloc-byte-len -- str n )
+   drop {: path:str mode buf:^ :}
    path STR:DATA path ATOMIC-BASE-OFF >str
-   path BASENAME buf NAME-KEY MODE-0644 RESERVE-IN ;
+   path BASENAME buf NAME-KEY mode RESERVE-IN ;
+
+\ RESERVE-SIBLING's file created with mode, before the umask.
+: RESERVE-MODE ( str n -- str n ) {: path:str mode :}
+   path STR:LEN 0 < if CAUSE-CLEAR E-FS-PATH throw then
+   path mode KEY-ROOM MEM:BYTES-ALLOC-LEN [: SIBLING-RESERVE ;] MEM:WITH-BYTES ;
 
 public
 \ Opens a new `.tmp-*` sibling of path, the caller's to remove; this task's next
 \ sibling, ATOMIC-WRITE-* or ATOMIC-TARGET ends its path. A throw sets FS:ERRNO.
-: RESERVE-SIBLING ( str -- str n ) {: path:str :}
-   path STR:LEN 0 < if CAUSE-CLEAR E-FS-PATH throw then
-   path KEY-ROOM MEM:BYTES-ALLOC-LEN [: SIBLING-RESERVE ;] MEM:WITH-BYTES ;
+: RESERVE-SIBLING ( str -- str n ) MODE-0644 RESERVE-MODE ;
+
+\ RESERVE-SIBLING for a file only its owner may read: 0600 from its creation.
+: RESERVE-SIBLING-PRIVATE ( str -- str n ) MODE-PRIVATE-FILE RESERVE-MODE ;
 
 \ Replace path's file with src's bytes; a reader or crash sees old or whole new.
 \ A throw sets FS:ERRNO; E-FS-SYNC, after the rename, leaves the new file.

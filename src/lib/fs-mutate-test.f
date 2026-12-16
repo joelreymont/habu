@@ -1606,6 +1606,43 @@ public
    255 s" .tmp-3bb555e4ed3e8c6e1818a52c8917ddaa25e9333eeb43a22a9890047c3ded92cc-"
    SIBLING-NAMED
    NAMED-DIR$ FS:REMOVE-DIR ;
+
+HB-TARGET-WINDOWS? 0= [if]
+private
+\ The mode a new sibling of NAMED$ 1 has at its creation under umask 0022, from
+\ FS:RESERVE-SIBLING-PRIVATE if private?, else FS:RESERVE-SIBLING; the umask is
+\ restored first and the sibling removed.
+: RESERVED-MODE ( bool -- n ) {: private?:bool :}
+   $12 UMASK-CALL {: saved:u32 :}
+   [: private? if 1 NAMED$ FS:RESERVE-SIBLING-PRIVATE
+      else 1 NAMED$ FS:RESERVE-SIBLING then ;]
+   catch {: code:n :}
+   saved UMASK-CALL drop
+   code 0<> if code throw then
+   {: sib:str fd:n :}
+   sib FS:STAT-MODE FMT-MODE-PERM and {: mode:n :}
+   fd FS:CLOSE-FD 0 T=
+   sib FS:REMOVE-FILE
+   mode ;
+
+public
+\ FS:RESERVE-SIBLING-PRIVATE creates its file 0600 under a umask that lets
+\ others read, where FS:RESERVE-SIBLING's is 0644.
+: RESERVE-PRIVATE ( -- )
+   NAMED-DIR$ FS:MAKE-DIR
+   s" a private sibling is 0600 from its creation" T-LABEL
+   true RESERVED-MODE FMT-MODE-0600 T=
+   s" a plain sibling is 0644 under umask 0022" T-LABEL
+   false RESERVED-MODE FS:MODE-0644 T=
+   T-LABEL-CLEAR
+   NAMED-DIR$ FS:REMOVE-DIR ;
+[then]
+
+\ Windows has no umask, which the case sets.
+HB-TARGET-WINDOWS? [if]
+public
+: RESERVE-PRIVATE ( -- ) ;
+[then]
 ;package
 
 \ A base of the longest length FS:MKTEMP-DIR-IN builds in still takes a temp.
@@ -2847,6 +2884,7 @@ public
    FS-TEST:ATOMIC-NAME-TOO-LONG
    FS-TEST:ATOMIC-PATH-CAP
    FS-TEST:ATOMIC-SIBLING-NAME
+   FS-TEST:RESERVE-PRIVATE
    FMT-TEST-TEMPS
    FMT-TEST-TEMP-SLASH
    FMT-TEST-MKTEMP
