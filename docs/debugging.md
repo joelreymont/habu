@@ -117,6 +117,12 @@ all.
 Each word takes the target as an xt, which must be an instruction-aligned entry
 in the live compiled code region; engine-text primitives are rejected.
 
+**External breakpoints.** For a word with a register body, its `bin/hb.map`
+address is the stack-ABI entry: a wrapper whose first `bl` calls the body,
+which compiled callers call directly. A gdb or perf breakpoint at the map
+address sees only calls through the xt (`execute`, deferred words); break at
+that `bl`'s target to count every call.
+
 `cp@` is stable only inside a compiled word: the interpreter compiles each
 top-level line into a transient buffer at `cp@`, so a top-level `cp@ patch32`
 clobbers the executing line (SIGILL). Write a runtime stub at `cp@` from inside
