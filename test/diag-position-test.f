@@ -6472,6 +6472,16 @@ HB-TARGET-LINUX? 0= [if]
    s" E-THROW" s" :4:1" EXIT-STATUS:UNCAUGHT LOADED-AT
    GT-ERR$ s" thrown by" STR:CONTAINS? TFALSE
    GT-ERR$ s" called by" STR:CONTAINS? TFALSE
+   s" a callee over a caught cell it does not take notes itself" T-LABEL
+   SB-RESET
+   s" : BODY ( -- ) -100007 throw ;" SB-APPEND LF+
+   s" : RUN-UNDER ( R n [ R -- R ] -- R n ) swap >r execute r> dup 0= if -100007 throw then ;" SB-APPEND LF+
+   s" : MAIN ( -- ) ['] BODY catch {: rc:n :} rc 0 [: ;] RUN-UNDER 2drop ;" SB-APPEND LF+
+   s" MAIN" SB-APPEND LF+
+   s" thrown-under.f" FIXTURE!
+   s" E-THROW" s" :4:1" EXIT-STATUS:UNCAUGHT LOADED-AT
+   s" RUN-UNDER" THROWN-BY
+   GT-ERR$ s" = called by: `MAIN` in " STR:CONTAINS? TTRUE
    s" a caught 0 thrown on notes the word that threw it" T-LABEL
    SB-RESET
    s" : BODY ( -- ) ;" SB-APPEND LF+

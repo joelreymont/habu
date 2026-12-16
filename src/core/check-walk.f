@@ -248,7 +248,7 @@ EXPORT TFAM:TFL-VPADS
    parent descriptor SCOPE-FIELD-REGION {: projected:n :}
    supplied ceiling child projected SCOPE-FIELD-OPEN
    OK @ 0= IF EXIT THEN
-   DCUR @ XE-PD !  RCUR @ XE-PR !  0 XE-XPD !  0 XE-XPOST !
+   DCUR @ RCUR @ CALL-OPEN
    parent child projected init-scope field SCOPE-FIELD-CALLBACK
    OK @ 0= IF EXIT THEN
    child SCOPE-EXTERIOR-XT projected SCOPE-EXTERIOR-XT or IF
@@ -366,7 +366,7 @@ EXPORT TFAM:TFL-VPADS
    THROW-CUR? 0= IF EXIT THEN
    EV-HIT @ 0= IF EXIT THEN
    EV-KIND @ K-NAME <> IF EXIT THEN
-   pre  pre DCUR @ NZ-POPPED 0 ?do
+   pre  pre DCUR @ CALL-COUNTS drop 0 ?do
       R-RES dup TAG S-PUSH <> IF drop UNLOOP EXIT THEN
       dup P>PROOF CAUGHT-ORD dup 0 <> IF EV-A1 ! drop UNLOOP EXIT THEN drop
       P>REST
@@ -523,7 +523,7 @@ EXPORT CHECKER-TAPE:K-MATCH-OF
 : POSTPONE-CALL ( ^n n -- ) {: run:^ sym:n :}
    -1 POST-ON !
    run sym CALL-PRESET
-   DCUR @ XE-PD !  RCUR @ XE-PR !  0 XE-XPD !  0 XE-XPOST !
+   DCUR @ RCUR @ CALL-OPEN
    run CK-REC-NAME$ DO-TOK
    OK @ IF THROW-CUR? IF CALL-THROW-EDGE THEN THEN ;
 
@@ -585,7 +585,7 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
    TKF TKFU @ >str SPELLED-STEP? IF EXIT THEN
    rec CALL-IMM? IF REJECT-IMMEDIATE THEN
    s IMM-SKIP? IF EXIT THEN
-   DCUR @ XE-PD !  RCUR @ XE-PR !  0 XE-XPD !  0 XE-XPOST !
+   DCUR @ RCUR @ CALL-OPEN
    0 CALL-DEAD !
    TKF TKFU @ >str DO-TOK
    CALL-SETTLE
@@ -3666,7 +3666,7 @@ variable STEP-RUNS
       DCUR @ ROW-DROP-1 ROW-DROP-1 DCUR !  EXIT
    THEN
    TKF TKFU @ >str SPELLED-STEP? 0= IF
-      DCUR @ XE-PD !  RCUR @ XE-PR !  0 XE-XPD !  0 XE-XPOST !
+      DCUR @ RCUR @ CALL-OPEN
       TKF TKFU @ >str DO-TOK
    THEN
    ENTRY-RUN-REJECT ;
@@ -3762,7 +3762,7 @@ variable TG-MEMBERS   variable TG-TWINS
    TG-ATOMN @ ATOMN !  TG-TERM-NAME @ TERM-NAME-N !  TG-PARAMN @ PARAMN !  TG-PSCR @ PARAM-SCR-N !  TG-PARG @ PARG-N !
    TG-RIGID @ RIGID-N !  TG-RGN @ RGN-N !  TG-EXT @ EXT-N !  TG-GEN @ GEN-N !
    TG-FLOW-N @ FLOW-N !  TG-FLOW-BASE @ FLOW-BASE !
-   TG-MEMBERS @ MEMBERS-CUT  TG-TWINS @ TWINS-CUT
+   TG-MEMBERS @ MEMBERS-CUT  TG-TWINS @ TWINS-CUT  0 CALL-FROM !  0 CALL-TO !
    TRAIL-RESET  CUT-MARK ;
 
 \ The flag is on while the step resolves and steps its token and its verdict is

@@ -2335,7 +2335,7 @@ TABLE-BASE XEDGES-P   variable XEDGE-CAP   variable XEDGE-N
 64 constant XEDGE-INIT
 64 constant XEDGE-REC        \ bytes: kind, five inputs, base terms, the next edge
 1 constant XEDGE-ROWS        \ a row, base: XMASK-OF
-2 constant XEDGE-CALL        \ pre row, post row, keep, base, callee input: CALL-EDGE-MASK
+2 constant XEDGE-CALL        \ pre row, cells popped, keep, base, callee input: CALL-EDGE-MASK
 3 constant XEDGE-RUN-D       \ row, window terms, base, quotation run, its ROW-QUOT: that one's data mask kept
 4 constant XEDGE-RUN-R       \ the same on the return row
 5 constant XEDGE-FIXED       \ a mask
@@ -10251,9 +10251,17 @@ TABLE-BASE ROWMAP-P   variable ROWMAP-CAP   \ a row name's slot (SIG-ROW-SLOT)
    THEN
    ROWMAP-P @ n cells + ;
 
+\ A call's popped and made counts, taken on rows CALL-FROM and CALL-TO before a
+\ copy that changes only facts (CALL-COUNTS); a reset that gives push ids out
+\ again clears the rows.
+SCRATCH{
+variable CALL-FROM   variable CALL-TO   variable CALL-POPPED   variable CALL-MADE
+}SCRATCH
+
 \ The copy pairs and the window's tail name variables resetting FV releases, and
 \ dropping a pair reads its old term's link, so they go first.
 : NEW ( -- )
+   0 CALL-FROM !  0 CALL-TO !
    0 COPIES-TO  0 WIN-TAIL !  0 FV ! 0 SPN ! 0 QEN ! 0 XEDGE-N ! 0 PTRN !  0 STLN !  0 FLOW-N !  0 FLOW-BASE !  LINKS-MOVED
    0 PLACES-N !
    RIGID-RESET
@@ -11267,10 +11275,12 @@ CTL-TAGS-FILL
 SCRATCH{
 variable XM-I   variable XM-ACC   variable XS-I
 variable XE-PD  variable XE-PR       \ the rows a token step started from
-\ The call's throw edge rows past a cut, where DCUR shares no chain with XE-PD: XE-PD with
-\ facts kept only where the run quotations keep them on every path, and its node at the cut.
-variable XE-XPD  variable XE-XPOST
+\ The call's throw edge data row: XE-PD, but past a cut XE-PD with facts kept
+\ only where the run quotations keep them on every path.
+variable XE-XPD
 }SCRATCH
+
+: CALL-OPEN ( n n -- ) {: d:n r:n :} d XE-PD !  r XE-PR !  d XE-XPD ! ;
 
 : ROW-TERMS ( n -- n )          \ fixed entries in a row (terms, not cells)
    0 swap
@@ -11498,6 +11508,14 @@ variable XR-AT  variable XR-N  variable XR-END  variable XR-K   \ the row compar
    REPEAT
    drop MEET-AT ;
 
+\ The cells a call popped from row PRE and made to leave row POST: the counts
+\ taken on exactly these rows, else their meet's.
+: CALL-COUNTS ( n n -- n n ) {: pre:n post:n :}
+   pre CALL-FROM @ =  post CALL-TO @ =  and IF CALL-POPPED @ CALL-MADE @ EXIT THEN
+   pre post ROW-MEET drop rot drop ;
+
+: CALL-COUNTS! ( n n n n -- ) CALL-MADE !  CALL-POPPED !  CALL-TO !  CALL-FROM ! ;
+
 \ ---- the seeds of a quotation literal's window -----------------------------
 \ An unbound window reaches no cell to seed: each is seeded as the window grows
 \ down to it. A trial's binds may be taken back, so it seeds nothing.
@@ -11556,6 +11574,14 @@ variable XR-AT  variable XR-N  variable XR-END  variable XR-K   \ the row compar
    cut TAG S-PUSH = IF DCUR @ cut ROW-CUT-PROOF DCUR ! THEN
    WIN-SEED ;
 
+\ WIN-STEP after a call, and the cells the call popped and made: its copy
+\ keeps every push, so the counts it read hold for the row it leaves.
+: CALL-WIN-STEP ( -- n n )
+   XE-PD @ DCUR @ CALL-COUNTS {: popped:n made:n :}
+   WIN-STEP
+   XE-PD @ DCUR @ popped made CALL-COUNTS!
+   popped made ;
+
 \ The window of the body whose base row is BROW, each cell of it seeded.
 : WIN-RESUME ( -- )
    BROW @ ROW-TERMS WIN-N !  BROW @ ROW-TAIL WIN-TAIL ! ;
@@ -11613,16 +11639,16 @@ variable UNJ-PD   variable UNJ-PR   \ the token's pre-token data and return rows
 variable UNJ-WF0                    \ the width-fact count before the token
 variable LG-PRE   variable LG-ROW   \ the last STEP-LINEAGE's pre and the data row it gave
 variable LG-CUT   variable LG-LOST  \ its node shared with pre and its window's loss
-variable LG-POPPED                  \ pre's pushes above that node
+variable LG-POPPED   variable LG-MADE   \ pre's and the row's pushes above that node
 variable LG-BINDS                   \ BIND-GEN once its copies were made
 }SCRATCH
 
 \ The step's data row and the node it shares with pre, below which the cells
 \ are pre's own.
 : STEP-LINEAGE ( n n -- n n ) {: pre:n post:n :}
-   pre post ROW-MEET nip {: common:n popped:n lost:n :}
+   pre post ROW-MEET {: common:n popped:n made:n lost:n :}
    post common lost ROW-OUTPUT-LOSS {: row:n :}
-   pre LG-PRE !  row LG-ROW !  common LG-CUT !  popped LG-POPPED !  lost LG-LOST !
+   pre LG-PRE !  row LG-ROW !  common LG-CUT !  popped LG-POPPED !  made LG-MADE !  lost LG-LOST !
    BIND-GEN @ LG-BINDS !
    row common ;
 
@@ -12037,17 +12063,18 @@ EXPORT CHECKER-QUOT-FRESH:REQUOT
    0 SCOPE-INTRO-ON !
    0 FORALL-OPEN-ON ! ;
 
-\ Also the node the new data row shares with pd and pd's pushes above it. STEP-LINEAGE's hold
-\ while od is its row and no bind moved: nothing between may write into a push it did not make.
-: TWO-ROW-LOSS ( n n n n -- n n n n ) {: pd:n pr:n od:n orow:n :}
+\ Also the node the new data row shares with pd, and pd's and the new row's pushes above it.
+\ STEP-LINEAGE's hold while od is its row and no bind moved: nothing between may write into a
+\ push it did not make.
+: TWO-ROW-LOSS ( n n n n -- n n n n n ) {: pd:n pr:n od:n orow:n :}
    pd LG-PRE @ =  od LG-ROW @ =  and  BIND-GEN @ LG-BINDS @ =  and {: kept:bool :}
-   kept IF LG-CUT @ LG-POPPED @ LG-LOST @ ELSE pd od ROW-MEET nip THEN
-   {: cd:n popped:n dlost:n :}
+   kept IF LG-CUT @ LG-POPPED @ LG-MADE @ LG-LOST @ ELSE pd od ROW-MEET THEN
+   {: cd:n popped:n made:n dlost:n :}
    pr orow ROW-MEET nip nip {: cr:n rlost:n :}
    dlost rlost or {: lost:n :}
    kept  lost dlost =  and IF od ELSE od cd lost ROW-OUTPUT-LOSS THEN
    orow cr lost ROW-OUTPUT-LOSS
-   cd popped ;
+   cd popped made ;
 
 : ROW-TOP-LOST ( n n -- n ) {: cnt:n :}
    0 BEGIN dup cnt < WHILE
@@ -12080,10 +12107,9 @@ EXPORT CHECKER-QUOT-FRESH:REQUOT
 SCRATCH{
 variable XM-K   variable XM-CT   variable XM-ET   \ callee term; a pair's caller and callee terms
 }SCRATCH
-: CALL-EDGE-MASK ( n n n n n -- n ) {: pre:n post:n keep:n base:n din:n :}
+: CALL-EDGE-MASK ( n n n n n -- n ) {: pre:n popped:n keep:n base:n din:n :}
    pre base XMASK-OF XM-ACC !
    XM-ACC @ 0= IF 0 EXIT THEN                \ not comparable, or nothing intact
-   pre post ROW-MEET 2drop nip {: popped:n :}
    0 XM-I !  0 XM-K !
    pre din
    BEGIN XM-I @ popped < WHILE               \ ( caller row, callee row or 0 )
@@ -20248,19 +20274,18 @@ variable CALL-DEAD
       rout RCUR !
    then
    E-AK-CLAIM
-   pd pr DCUR @ RCUR @ TWO-ROW-LOSS {: od:n orow:n cd:n popped:n :}
+   pd pr DCUR @ RCUR @ TWO-ROW-LOSS {: od:n orow:n cut:n popped:n made:n :}
    od DCUR !  orow RCUR !
    \ A callee runs its quotation inputs over the row its input or output names: a
    \ cell there keeps its fact only where each such input's own term leaves it in place.
-   cd R-RES {: cut:n :}
-   0 XE-XPD !  0 XE-XPOST !
+   XE-PD @ XE-XPD !
    ins 0 <>  cut TAG S-PUSH =  and IF
       pd din ins cut CUT-KEPT {: kept:n thrown:n :}
       DCUR @ cut kept ROW-CUT-KEEP DCUR !
-      pd cut thrown ROW-CUT-KEEP {: xpd:n :}
-      xpd XE-XPD !
-      xpd popped ROW-SKIP XE-XPOST !
+      pd cut thrown ROW-CUT-KEEP XE-XPD !
    THEN
+   \ The cut copies every push one for one, so the counts are taken before it.
+   pd DCUR @ popped made CALL-COUNTS!
    scopes regions din dout rin rout SCOPE-INTRO-FENCE-XT
    h LIN-EFF-PASS
    noret Q-FLAG>N CALL-DEAD ! ;
@@ -26156,12 +26181,12 @@ variable CURSYM
    CTL-FLAGS-CUR CTL-THROW and 0 <> ;
 
 \ The throw edge of kind KIND of a call of input row DIN keeping the inputs
-\ masks DK and RK name; the return row pairs nothing (`| U -- U` only).
+\ masks DK and RK name; the return row pairs nothing (`| U -- U` only). Once a
+\ cut happened nothing replaces DCUR between EFF-APPLY's counts and these.
 : CALL-THROW-KEPT ( n n n n -- ) {: kind:n din:n dk:n rk:n :}
-   WIN-STEP
-   XE-XPD @ 0 <> IF XE-XPD @ XE-XPOST @ ELSE XE-PD @ DCUR @ THEN {: pre:n post:n :}
-   kind pre post dk XBASE-D din THDEDGES XEDGE-PUSH
-   kind XE-PR @ RCUR @ rk XBASE-R 0 THREDGES XEDGE-PUSH
+   CALL-WIN-STEP drop {: popped:n :}
+   kind XE-XPD @ popped dk XBASE-D din THDEDGES XEDGE-PUSH
+   kind XE-PR @  XE-PR @ RCUR @ ROW-MEET 2drop nip  rk XBASE-R 0 THREDGES XEDGE-PUSH
    THROW-EDGE ;
 
 \ A symbol with no entry answers 0 0: every input overwritten.
@@ -26198,8 +26223,7 @@ variable CURSYM
 : CALL-PASS ( -- )
    CURSYM @ NORET-PASS@ {: pass:n :}
    pass 0= IF EXIT THEN
-   WIN-STEP
-   XE-PD @ DCUR @ ROW-MEET drop nip nip {: made:n :}
+   CALL-WIN-STEP nip {: made:n :}
    PASS-OUTS made min 0 ?do
       pass i PASS-INPUT {: j:n :}
       j 0 <> IF
@@ -26295,10 +26319,6 @@ variable NZ-UNSET
    THEN
    NZ-TAKEN @ bit or NZ-TAKEN ! ;
 
-\ The cells a call popped from row PRE to leave row POST.
-: NZ-POPPED ( n n -- n ) {: pre:n post:n :}
-   pre post ROW-MEET 2drop nip ;
-
 \ The popped cell on top of ROW, and whether its pairing with the callee's
 \ input is still exact.
 : NZ-CELL ( n bool -- n bool ) {: row:n exact:bool :}
@@ -26364,7 +26384,7 @@ variable NZ-UNSET
 \ callee's input i, is checked for a literal 0 and steps the NZ machine.
 : NZ-CALL-CELLS ( n -- ) {: pre:n :}
    CURSYM @ NORET-NONZERO@ {: marks:n :}
-   pre DCUR @ NZ-POPPED {: popped:n :}
+   pre DCUR @ CALL-COUNTS drop {: popped:n :}
    pre RES-TRUE
    popped 0 ?do   \ ( row exact )
       over R-RES TAG S-PUSH <> IF leave THEN
@@ -26821,7 +26841,7 @@ variable TCLOSE  variable TBEST  variable TREACH
    SV-PIN @ 0= IF UNPIN ELSE SV-PIN @ 1 - PIN-AT THEN  SV-PIN-FAIL @ PIN-FAIL-N !
    SV-PIN-FROM @ PIN-FAIL-FROM !
    SV-FV @ FV !
-   SV-SPN @ SPN !  SV-PFN @ CATCH-PF-N !  SV-FACTS @ FACTS !
+   SV-SPN @ SPN !  SV-PFN @ CATCH-PF-N !  SV-FACTS @ FACTS !  0 CALL-FROM !  0 CALL-TO !
    SV-QEN @ QEN !  SV-XEDGE-N @ XEDGE-N !  SV-PTRN @ PTRN !  SV-STLN @ STLN !  SV-LTNT @ LTNT-N !
    LINKS-MOVED
    SV-MEMBERS @ MEMBERS-CUT  SV-TWINS @ TWINS-CUT
@@ -27713,7 +27733,7 @@ defer SCOPE-EXTERIOR-XT ( n -- bool )
 \ The authenticated child entry consumes a parent view and its callback,
 \ executes on a new child scope, then restores the same parent view.
 : SCOPE-CHILD-STEP ( n -- ) {: kind:n :}
-   DCUR @ XE-PD !  RCUR @ XE-PR !  0 XE-XPD !  0 XE-XPOST !
+   DCUR @ RCUR @ CALL-OPEN
    DCUR @ R-RES dup TAG S-PUSH <> IF drop 3 C2-UNDERFLOW EXIT THEN
    dup P>TYPE T-RES {: supplied:n :}
    \ A literal's cell has its measured edge (ROW-QUOT); a quantified callback
@@ -28190,7 +28210,7 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
    dup CP-KIND CP-CODE <> IF drop EXIT THEN
    CP-ID {: id:n :}
    prer R-RES RCUR @ R-RES <> IF EXIT THEN
-   pre DCUR @ ROW-MEET drop rot drop {: popped:n made:n :}
+   pre DCUR @ CALL-COUNTS {: popped:n made:n :}
    popped 1 <> IF EXIT THEN
    made 1 <> IF EXIT THEN
    DCUR @ R-RES {: output:n :}
@@ -29957,11 +29977,12 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    dout DCUR !
    hasr 0 <> IF rin RSUNI-IN  rout RCUR ! THEN
    E-AK-CLAIM
-   pd pr DCUR @ RCUR @ TWO-ROW-LOSS 2drop {: od:n orow:n :}
+   pd pr DCUR @ RCUR @ TWO-ROW-LOSS rot drop {: od:n orow:n popped:n made:n :}
    od DCUR !  orow RCUR !
    \ The call keeps what the definition keeps on each stack, known once it closes.
    OK @ 0 <> IF
-      pd XE-PD !  pr XE-PR !  0 XE-XPD !  0 XE-XPOST !
+      pd pr CALL-OPEN
+      pd od popped made CALL-COUNTS!
       XEDGE-RECUR din 0 1 CALL-THROW-KEPT
    THEN
    scopes regions din dout rin rout SCOPE-INTRO-FENCE-XT
