@@ -2595,7 +2595,7 @@ package CHECKER-IDENTITY
 \ cast through it hands out neither: every binding of it is checked.
 : STORED-RAISE ( -- )
    0 BEGIN dup 26 < WHILE
-      dup NMAP-SLOT @ 1 -
+      dup NMAP@
       dup 0 >= IF
          dup TVK@ TVK-STORED = IF dup NSCOPE-RAISE MD-STORED-LINEAR over NLINEAR-RAISE THEN
       THEN drop

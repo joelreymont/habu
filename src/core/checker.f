@@ -10338,7 +10338,7 @@ SCRATCH{
 TABLE-BASE NMAP-P   variable NMAP-CAP   \ the slots and their count
 variable NMAP-HW   \ one past the highest slot written since the reset
 TABLE-BASE ROWMAP-P   variable ROWMAP-CAP   \ a row name's slot (SIG-ROW-SLOT)
-variable ROWMAP-HW   \ one past the highest slot RVAR-OF wrote since the reset
+variable ROWMAP-HW   \ one past the highest slot written since the reset
 }SCRATCH
 \ NMAP's cells hold a slot's value plus one: zero means UNBOUND, so a grown
 \ tail's fresh pages read unbound unwritten and a reset clears below NMAP-HW.
@@ -10353,6 +10353,12 @@ variable ROWMAP-HW   \ one past the highest slot RVAR-OF wrote since the reset
 : ROWMAP-SLOT ( n -- ^n ) {: n:n :}
    n ROWMAP-CAP @ >= IF ROWMAP-P ROWMAP-CAP n 1 + 1 ARENA-ENTRIES-ENSURE THEN
    ROWMAP-P @ n cells + ;
+\ Slot N's value, UNBOUND past the table's end, which only a store grows.
+: ROWMAP@ ( n -- n )
+   dup ROWMAP-CAP @ < IF ROWMAP-P @ swap cells + @ 1 - EXIT THEN drop UNBOUND ;
+\ Keeps every non-zero cell below ROWMAP-HW, the bound ROWMAP-RESET clears to.
+: ROWMAP! ( n n -- ) {: v:n n:n :}
+   v 1 + n ROWMAP-SLOT !  n 1 + ROWMAP-HW @ max ROWMAP-HW ! ;
 
 \ A call's popped and made counts, taken on rows CALL-FROM and CALL-TO before a
 \ copy that changes only facts (CALL-COUNTS); a reset that gives push ids out
@@ -13153,6 +13159,12 @@ variable SIG-LEVEL         \ the level TERM-DEPTH gives the type SIG-TYPE reads,
 : NMAP-SLOT ( n -- ^n ) {: n:n :}
    n NMAP-CAP @ >= IF NMAP-P NMAP-CAP n 1 + 1 ARENA-ENTRIES-ENSURE THEN
    NMAP-P @ n cells + ;
+\ Slot N's value, UNBOUND past the table's end, which only a store grows.
+: NMAP@ ( n -- n )
+   dup NMAP-CAP @ < IF NMAP-P @ swap cells + @ 1 - EXIT THEN drop UNBOUND ;
+\ Keeps every non-zero cell below NMAP-HW, the bound NMAP-RESET clears to.
+: NMAP! ( n n -- ) {: v:n n:n :}
+   v 1 + n NMAP-SLOT !  n 1 + NMAP-HW @ max NMAP-HW ! ;
 
 
 \ A signature's fresh names, by index: each spelling's address and length.
@@ -13463,12 +13475,10 @@ PTR-VARIABLE SB variable SL variable SI PTR-VARIABLE SS
 \ standalone, collapsing every var to one.
 : SLOT>VAR ( n -- n )
    {: slot:n :}
-   slot NMAP-SLOT
-   dup @ 0= IF
-      FRESH  slot 26 < IF slot 97 + over TVS! THEN  1 + over !
-      slot 1 + NMAP-HW @ max NMAP-HW !
+   slot NMAP@ dup UNBOUND = IF
+      drop FRESH  slot 26 < IF slot 97 + over TVS! THEN  dup slot NMAP!
    THEN
-   @ 1 - dup UNBOUND < IF
+   dup UNBOUND < IF
       negate 2 - dup 1 rshift BIND-DEPTH @ swap - 1- swap 1 and
       MK-BVAR-DOMAIN EXIT THEN
    MK-VAR ;
@@ -13924,9 +13934,8 @@ defer SIG-TYPE-XT ( str -- n nominal )
       domain BIND-SCOPE <> IF SGBAD-SYNTAX! 1 MK-CON EXIT THEN
       drop bound SIG-INSIDE-ROOTS
    ELSE PK! 0 0 THEN {: parent:n second:n :}
-   bound NMAP-SLOT @ {: saved:n :}
-   BIND-DEPTH @ 2 * domain + negate 2 - 1 + bound NMAP-SLOT !
-   bound 1 + NMAP-HW @ max NMAP-HW !
+   bound NMAP@ {: saved:n :}
+   BIND-DEPTH @ 2 * domain + negate 2 - bound NMAP!
    BIND-DEPTH @ 1 + BIND-DEPTH !
    s" ," EXPECT-SIG
    SIG-BINDER-BODY-XT {: body:n :}
@@ -13934,7 +13943,7 @@ defer SIG-TYPE-XT ( str -- n nominal )
    s" >" EXPECT-SIG
    BIND-DEPTH @ 1 - BIND-DEPTH !
    \ The body may have grown NMAP, so the slot is looked up again.
-   saved bound NMAP-SLOT !  bound 1 + NMAP-HW @ max NMAP-HW !
+   saved bound NMAP!
    parent 0= IF 0 0 domain body MK-FORALL-IN ELSE
       parent second BIND-CHILD body MK-FORALL-IN THEN ;
 : SIG-FORALL ( -- n ) BIND-SCOPE SIG-FORALL-DOMAIN ;
@@ -14100,9 +14109,7 @@ SIG-BINDER-BODY-INSTALL
    SGBAD @ sg0 0= and IF s BAD-LOC-ANN nip THEN ;
 
 : RVAR-OF ( n -- n ) {: n:n :}
-   n ROWMAP-SLOT  dup @ 0= IF
-      FRESH 1 + over !  n 1 + ROWMAP-HW @ max ROWMAP-HW !
-   THEN  @ 1 - MK-ROW ;
+   n ROWMAP@ dup UNBOUND = IF drop FRESH dup n ROWMAP! THEN  MK-ROW ;
 
 \ SQUOT holds each quotation a signature text gives, numbered from 1 as its `[`
 \ is read, for the facts tags that name it.
@@ -14124,7 +14131,7 @@ variable SQUOT-N   0 SQUOT-N !
 \ sit above the definition's.
 : SG-ROWS-ADD ( n -- ) {: floor:n :}
    26 0 do
-      i ROWMAP-SLOT @ 1 - dup UNBOUND <>  over floor >=  and IF
+      i ROWMAP@ dup UNBOUND <>  over floor >=  and IF
          MK-ROW SG-ROWS-N @ cells SG-ROWS + !
          i 65 + SG-ROWS-N @ cells SG-ROWS-LET + !
          1 SG-ROWS-N +!  SG-ROWS-N @ SG-ROWS-HI @ max SG-ROWS-HI !
@@ -14867,7 +14874,7 @@ TABLE-BASE ROOT-MEMO-P   variable ROOT-MEMO-CAP   variable ROOT-MEMO-N
 \ Run at the text's end: a later slot may make a var a scope or a region.
 : SIG-RAW-SEAL ( -- )
    NMAP-CAP @ 0 ?do
-      i NMAP-SLOT @ 1 - dup 0 >= IF TVK-RAW TVK-RAISE-TO ELSE drop THEN
+      i NMAP@ dup 0 >= IF TVK-RAW TVK-RAISE-TO ELSE drop THEN
    loop
    PD-IN @ RAW-CELL-ROW  PD-OUT @ RAW-CELL-ROW ;
 
@@ -14892,11 +14899,11 @@ TABLE-BASE ROOT-MEMO-P   variable ROOT-MEMO-CAP   variable ROOT-MEMO-N
 : TAG-VAR ( str bool bool -- n )
    {: s:str vars:bool rows:bool :}
    vars IF
-      s SIG-VAR-SLOT dup 0 >= IF NMAP-SLOT @ 1 - dup 0 < IF drop -1 THEN EXIT THEN
+      s SIG-VAR-SLOT dup 0 >= IF NMAP@ dup 0 < IF drop -1 THEN EXIT THEN
       drop
    THEN
    rows IF
-      s SIG-ROW-SLOT dup 0 >= IF ROWMAP-SLOT @ 1 - dup 0 < IF drop -1 THEN EXIT THEN
+      s SIG-ROW-SLOT dup 0 >= IF ROWMAP@ dup 0 < IF drop -1 THEN EXIT THEN
       drop
    THEN
    -1 ;
@@ -15391,7 +15398,7 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
       r P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    r ISROW IF
-      26 0 ?do i ROWMAP-SLOT @ 1 - r PAY = IF i 65 + unloop EXIT THEN loop
+      26 0 ?do i ROWMAP@ r PAY = IF i 65 + unloop EXIT THEN loop
       0 EXIT
    THEN
    t0 T-RES {: t:n :}
@@ -19898,7 +19905,7 @@ create RECUR-MARK NP-CAP cells allot
 : RECUR-MAP-KEEP ( -- )
    0 RECUR-MAP-N !
    26 0 ?do
-      i NMAP-SLOT @ 1 - dup 0 >= IF
+      i NMAP@ dup 0 >= IF
          dup RECUR-LOCAL dup 0 >= IF RECUR-MAP+ ELSE 2drop THEN
       ELSE drop THEN
    loop ;
@@ -20001,7 +20008,7 @@ variable NP-SEEN-N
 : NP-LETTER ( n -- n )   \ generic effect source letter, else '?'; not a declaration position
    {: id:n :}
    0 BEGIN dup 26 < WHILE
-      dup NMAP-SLOT @ 1 - id = IF 97 + EXIT THEN
+      dup NMAP@ id = IF 97 + EXIT THEN
       1 +
    REPEAT drop 63 ;
 
@@ -31740,8 +31747,8 @@ variable QTMP
 
 \ The literal's own letters, minted at or past FLOOR, end at its `;]`.
 : QUOT-LETTERS-END ( n -- ) {: floor:n :}
-   NMAP-CAP @ 0 ?do i NMAP-SLOT @ 1 - floor >= IF 0 i NMAP-SLOT ! THEN loop
-   ROWMAP-CAP @ 0 ?do i ROWMAP-SLOT @ 1 - floor >= IF 0 i ROWMAP-SLOT ! THEN loop ;
+   NMAP-CAP @ 0 ?do i NMAP@ floor >= IF 0 i NMAP-SLOT ! THEN loop
+   ROWMAP-CAP @ 0 ?do i ROWMAP@ floor >= IF 0 i ROWMAP-SLOT ! THEN loop ;
 
 : CF-SEMIQ
    6 6 MD-CLOSES-NOTHING CF-AT? IF

@@ -388,7 +388,7 @@ variable RROW-N   0 RROW-N !
 
 \ Whether ROWMAP slot i's row is row id, or bound to it alone.
 : RROW-IS? ( n n -- bool ) {: i:n id:n :}
-   i ROWMAP-SLOT @ 1 - {: v:n :}
+   i ROWMAP@ {: v:n :}
    v UNBOUND = IF RES-FALSE EXIT THEN
    v MK-ROW R-RES {: r:n :}
    r ISROW IF r PAY id = EXIT THEN
@@ -401,7 +401,7 @@ variable RROW-N   0 RROW-N !
 
 : RROW-FREE? ( n -- bool )   \ letter index x names no declared or named row
    {: x:n :}
-   RROW-MAP? IF x ROWMAP-SLOT @ 0 <> IF RES-FALSE EXIT THEN THEN
+   RROW-MAP? IF x ROWMAP@ UNBOUND <> IF RES-FALSE EXIT THEN THEN
    RROW-N @ 0 ?do i 2 * 1 + cells RROW-P @ + @ x = IF RES-FALSE unloop EXIT THEN loop
    RES-TRUE ;
 
