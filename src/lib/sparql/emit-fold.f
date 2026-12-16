@@ -1251,18 +1251,6 @@ STRUCTURE body-flags
    loop
    work mark ARENA:CUT out ;
 
-\ Whether +OPTIONAL-TABLE's MET-FROMs make a side, asked on cols as RELABEL
-\ left them: no list is renamed before the first that names a value.
-: SIDE-MEETS? ( ^plan ^item ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
-   {: plan it:^ cols:^ bs:^ :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan cols bs false MERGED-AGAIN VEC:COUNT 0<>
-   dup 0= if drop plan it cols bs cols true SEEN-MERGES VEC:COUNT 0<> then
-   dup 0= if
-      drop plan it cols bs plan WORK-AL FILTER-SCOPE {: seen:^ :}
-      plan it cols bs seen false SEEN-MERGES VEC:COUNT 0<>
-   then work mark ARENA:CUT ;
-
 \ Whether no solution of pattern n, a group's part, binds the variable: a
 \ BIND of another, or a pattern that PATTERN-BINDS? it not.
 : BINDS-NONE? ( ^plan n n -- bool )
@@ -1467,15 +1455,14 @@ STRUCTURE body-flags
       plan cols i VEC:AT scope group LOOKS-UP? if true unloop exit then
    loop false ;
 
-\ The OPTIONAL's group from PINNED-TABLE under alias, with its columns,
-\ FILTER-SCOPE and screen records; else the unpinned ones, on made false.
+\ The OPTIONAL's group from PINNED-TABLE under alias, with its columns and
+\ screen records; else the unpinned ones, on made false.
 : PIN-OPTIONAL ( ^plan ^item nullable<VEC:vector<item>> n ^VEC:vector<binding>
-      ^relation ^rel str ^VEC:vector<binding> ^clause ^ALLOC:allocator
-      -- ^rel ^VEC:vector<binding> ^VEC:vector<binding> n n )
-   {: plan it:^ items at:n cols:^ r:^ t:^ alias:str seen:^ on:^ al:^ :}
+      ^relation ^rel str ^clause -- ^rel ^VEC:vector<binding> n n )
+   {: plan it:^ items at:n cols:^ r:^ t:^ alias:str on:^ :}
    it ITEM-FIRST-SCREEN @ it ITEM-END-SCREEN @ {: own:n own-end:n :}
    items MATCH nullable
-      none OF t cols seen own own-end exit ENDOF
+      none OF t cols own own-end exit ENDOF
       some OF ENDOF
    ;MATCH {: before:^ :}
    plan TREE it ITEM-NODE @ NODE-A@ {: group:n :}
@@ -1490,12 +1477,11 @@ STRUCTURE body-flags
    table MATCH nullable
       none OF
          plan on plan TEXTS s" false" TEXT-REL +CONDITION
-         t cols seen own own-end
+         t cols own own-end
       ENDOF
       some OF {: p:^ :}
          plan own own-end DROP-SCREENS
-         plan alias new RELABEL  p new plan it new bs al FILTER-SCOPE
-         first last
+         plan alias new RELABEL  p new first last
       ENDOF
    ;MATCH ;
 
@@ -1524,28 +1510,26 @@ STRUCTURE body-flags
       none OF
          plan it cols SIDE-TABLE plan NEXT-ALIAS {: side:^ named:str :}
          plan named cols RELABEL
-         \ A side joins t unpinned, so one that meets is gated where it gates;
-         \ asked after RELABEL, as the MET-FROMs see cols, and before t.
-         looks if plan it cols bs SIDE-MEETS? 0= else false then
-         {: looked:bool :}
-         looked 0= gates and if plan it side named cols r GATED-SIDE s" "
-         else side named then looked
+         looks 0= gates and if plan it side named cols r GATED-SIDE s" "
+         else side named then looks
       ENDOF
       some OF drop it ITEM-TABLE @ s" " false ENDOF
    ;MATCH {: t:^ alias:str looked:bool :}
-   plan it cols t alias NULLABLE:NONE plan cols bs false MERGED-AGAIN MET-FROM
-   {: met :}
-   plan it cols t alias met plan it cols bs cols true SEEN-MERGES MET-FROM
-   {: own :}
-   \ After MET-FROM, whose NAME-MERGES renames in place the bindings seen
-   \ copies; before ADOPT-ALL, which consumes a list longer than the scope.
-   plan it cols bs al FILTER-SCOPE {: seen:^ :}
-   plan it cols t alias own plan it cols bs seen false SEEN-MERGES MET-FROM
-   {: u :}
    \ No equality is written for a pinned column: r keeps its binding of each.
-   looked if plan it items at cols r t alias seen on al PIN-OPTIONAL
-   else t cols seen it ITEM-FIRST-SCREEN @ it ITEM-END-SCREEN @ then
-   {: table:^ list:^ scope:^ first:n last:n :}
+   looked if plan it items at cols r t alias on PIN-OPTIONAL
+   else t cols it ITEM-FIRST-SCREEN @ it ITEM-END-SCREEN @ then
+   {: table:^ list:^ first:n last:n :}
+   \ RELABEL left a pinned table's columns nothing to name: only the FILTER
+   \ scope names over it, read by the ON within the lateral.
+   plan it list table alias NULLABLE:NONE plan list bs false MERGED-AGAIN
+   MET-FROM {: met :}
+   plan it list table alias met plan it list bs list true SEEN-MERGES MET-FROM
+   {: own :}
+   \ After MET-FROM, whose NAME-MERGES renames in place the bindings scope
+   \ copies; before ADOPT-ALL, which consumes a list longer than bs.
+   plan it list bs al FILTER-SCOPE {: scope:^ :}
+   plan it list table alias own plan it list bs scope false SEEN-MERGES MET-FROM
+   {: u :}
    looked if
       r s"  LEFT JOIN LATERAL (SELECT " +JOIN
       from alias +SQL from s" .* FROM " +SQL

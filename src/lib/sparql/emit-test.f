@@ -5123,12 +5123,12 @@ private
    inner s" .v3 AND u.p = (E'{1}'::bigint[])[1] " STR:COUNT-SUB 2 T=
    inner s" .v3 AND u.p = ANY(E'{2,3}'::bigint[]) " STR:COUNT-SUB 2 T= ;
 
-\ The last OPTIONAL, which a kept EXISTS would look up, meets a side naming
-\ ?q's COALESCE: it is gated on the maybe ?z instead.
-: TEST-SIDE-OPTIONAL-GATED ( ^ARENA:arena -- ) {: arena:^ :}
+\ The last OPTIONAL, which a kept EXISTS looks up by ?w, gates on the maybe
+\ ?z and meets a side naming ?q's COALESCE: it is still looked up per row.
+: TEST-GATING-SIDE-LOOKUP ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}
-   s" an OPTIONAL a side meets under EXISTS is gated" T-LABEL
+   s" an OPTIONAL that gates and a side meets under EXISTS is looked up" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor> ?o FILTER EXISTS { ?o " q VEC:APPEND
    s" <urn:maybe> ?w OPTIONAL { ?w <urn:a> ?q } OPTIONAL { ?w " q VEC:APPEND
    s" <urn:b> ?q } OPTIONAL { ?w <urn:a> ?z } OPTIONAL { ?w " q VEC:APPEND
@@ -5136,9 +5136,25 @@ private
    s" { ?v <urn:b> ?x } FILTER (?q != <urn:n:1> && ?q != " q VEC:APPEND
    s" <urn:n:2>) } } }" q VEC:APPEND
    q VEC:BYTES IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: sql:str :}
-   sql s" LEFT JOIN (LATERAL (SELECT * FROM (" STR:COUNT-SUB 1 T=
-   sql s" LEFT JOIN (LATERAL (" PARENS-AFTER s" IS NULL AND ("
-   STR:COUNT-SUB 1 T= ;
+   sql s" MATERIALIZED" STR:COUNT-SUB 0 T=
+   sql s" .* FROM ((" PARENS-AFTER
+   s" .v2 AND u.p = (E'{5}'::bigint[])[1] " STR:COUNT-SUB 2 T= ;
+
+\ The last OPTIONAL, which a kept EXISTS looks up by ?w and which does not
+\ gate, meets a side naming ?z: it names over the group pinned on ?w.
+: TEST-SIDE-OPTIONAL-LOOKUP ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   s" an OPTIONAL a side meets under EXISTS is looked up per row" T-LABEL
+   s" SELECT * WHERE { ?s <urn:anchor> ?o FILTER EXISTS { ?o " q VEC:APPEND
+   s" <urn:maybe> ?w OPTIONAL { ?w <urn:a> ?z } OPTIONAL { ?w " q VEC:APPEND
+   s" <urn:b> ?z } OPTIONAL { ?w <urn:maybe> ?v . ?v <urn:a> ?y " q VEC:APPEND
+   s" OPTIONAL { ?y <urn:b> ?z } FILTER (?z != <urn:n:1> && ?z " q VEC:APPEND
+   s" != <urn:n:2>) } } }" q VEC:APPEND
+   q VEC:BYTES IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: sql:str :}
+   sql s" MATERIALIZED" STR:COUNT-SUB 0 T=
+   sql s" .* FROM ((" PARENS-AFTER
+   s" .v2 AND u.p = (E'{5}'::bigint[])[1] " STR:COUNT-SUB 2 T= ;
 
 \ The store text with each subject column slot of shape id indexed, so a
 \ walk's further steps from its start are probed.
@@ -13363,7 +13379,8 @@ private
    [: TEST-PARAMETERIZED-KEYS ;] ARENA:WITH
    [: TEST-OPTIONAL-FRAME ;] ARENA:WITH
    [: TEST-NESTED-OPTIONAL-LOOKUP ;] ARENA:WITH
-   [: TEST-SIDE-OPTIONAL-GATED ;] ARENA:WITH
+   [: TEST-GATING-SIDE-LOOKUP ;] ARENA:WITH
+   [: TEST-SIDE-OPTIONAL-LOOKUP ;] ARENA:WITH
    [: TEST-IN-SETTLED ;] ARENA:WITH [: TEST-SETTLED-NEST ;] ARENA:WITH
    [: TEST-IN-ONCE ;] ARENA:WITH [: TEST-VALUES-KEYS ;] ARENA:WITH
    [: TEST-VALUES-BRANCHES ;] ARENA:WITH [: TEST-VALUES-ONE ;] ARENA:WITH

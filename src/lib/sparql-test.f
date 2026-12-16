@@ -3100,6 +3100,19 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['o0']},'results':{'bindings':[{'o0':{'type':'uri','value':'urn:test:3'}},{'o0':{'type':'uri','value':'urn:test:4'}},{'o0':{'type':'uri','value':'urn:test:5'}}]}}"
    [: EXPECT-EDGES ;] ARENA:WITH ;
 
+\ An OPTIONAL a kept EXISTS looks up by ?w meets a side naming ?z, which the
+\ scope binds maybe, for its FILTER: t:51's and t:52's ?z fail it.
+: SIDE-LOOKUP ( -- )
+   s" SELECT ?s WHERE { ?s t:25 ?o FILTER (EXISTS { ?o t:25 ?w OPTIONAL { ?w t:26 ?z } OPTIONAL { ?w t:21 ?z } OPTIONAL { ?w t:25 ?v . ?v t:25 ?y OPTIONAL { ?y t:25 ?z } FILTER (?z != t:50 && ?z != t:51) } FILTER (bound(?v) && bound(?z)) } || ?s = t:3) }"
+   s" .* FROM ((SELECT "
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:50'}}]}}"
+   [: EDGE-ONLY-STORE ;] HOLDS-ON
+   \ Gating on ?y: 51's is unbound, 50's equal, 52's unequal and kept out.
+   s" SELECT ?s WHERE { ?s t:25 ?o FILTER (EXISTS { ?o t:25 ?w OPTIONAL { ?w t:26 ?z } OPTIONAL { ?w t:21 ?z } OPTIONAL { ?y t:25 ?w FILTER (?y = t:51) } OPTIONAL { ?w t:25 ?y FILTER (?y = t:52) } OPTIONAL { ?w t:25 ?v . ?v t:25 ?y . { ?y t:25 ?z } UNION { ?y t:26 ?x } FILTER (?z != t:3 && ?z != t:4) } FILTER (bound(?v)) } || ?s = t:3) }"
+   s" .* FROM ((SELECT "
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:50'}},{'s':{'type':'uri','value':'urn:test:51'}}]}}"
+   [: EDGE-ONLY-STORE ;] HOLDS-ON ;
+
 \ On the node sources, an EXISTS or NOT EXISTS whose triple meets maybe
 \ bound outer values splits by the first a row binds; rows bind each, both
 \ or none, where it holds and where not. A meet in an ON or a derived table
@@ -7646,7 +7659,8 @@ TYPED-VARIABLE DRAWS PROP:config
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
    DECIDED-CONTAINS DECIDED-LOGIC ID-KINDS TEXT-KINDS NUMBER-KINDS
    GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS GUARDED-CONSTANTS UNMET-ROWS
-   UNIONS SPREAD-MEETS MINUSES FILTER-EXISTS JOINED-READS MAYBE-MEETS
+   UNIONS SPREAD-MEETS MINUSES FILTER-EXISTS JOINED-READS SIDE-LOOKUP
+   MAYBE-MEETS
    MAYBE-MINUSES SUBSTITUTIONS DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING DECIDED-KEYS AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES AGGREGATE-VALUES SPREAD-ORDERS UNBOUND-COLUMNS
