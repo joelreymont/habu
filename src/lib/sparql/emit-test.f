@@ -11311,19 +11311,25 @@ private
    arena ARENA:ALLOCATOR {: al:^ :}
    s" = of IRI columns of disjoint shapes is false"
    s" SELECT ?s ?o WHERE { VALUES ?s { <urn:n:1> <urn:n:2> } ?s <urn:b> ?o FILTER(EXISTS { ?m <urn:v> ?v FILTER(?m != ?o) FILTER EXISTS { ?z <urn:r> ?x FILTER(?z = ?m) } } || ?o = <urn:n:1>) }"
-   s" FROM t.r AS t3 WHERE false)" al DECIDES-DISJOINT
+   s" AND (false OR (t1.o = t.id($1)))" al DECIDES-DISJOINT
    s" sameTerm of columns of disjoint shapes is false"
    s" SELECT ?s ?o WHERE { VALUES ?s { <urn:n:1> <urn:n:2> } ?s <urn:b> ?o FILTER(EXISTS { ?m <urn:v> ?v FILTER(?m != ?o) FILTER EXISTS { ?z <urn:r> ?x FILTER(sameTerm(?z, ?m)) } } || ?o = <urn:n:1>) }"
-   s" FROM t.r AS t3 WHERE false)" al DECIDES-DISJOINT
+   s" AND (false OR (t1.o = t.id($1)))" al DECIDES-DISJOINT
    s" != of disjoint shapes in a condition is the operands' bound test"
    s" SELECT ?m WHERE { ?m <urn:v> ?v OPTIONAL { ?z <urn:r> ?x } FILTER(?z != ?m) }"
    s" WHERE (t1.s IS NOT NULL))" al DECIDES-DISJOINT
    s" = of disjoint shapes elsewhere is NULL where an operand is unbound"
    s" SELECT ?e WHERE { ?m <urn:v> ?v OPTIONAL { ?z <urn:r> ?x } BIND(?z = ?m AS ?e) }"
-   s" (CASE WHEN (t1.s IS NOT NULL) THEN false END)" al DECIDES-DISJOINT ;
+   s" (CASE WHEN (t1.s IS NOT NULL) THEN false END)" al DECIDES-DISJOINT
+   s" a false FILTER beside a volatile one proves its group empty" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:v> ?x FILTER EXISTS { ?s <urn:b> ?o FILTER(isLiteral(?o) && RAND() < 2) } }"
+   DISJOINT-STORE al PAIR-SQL {: vol:str :}
+   vol s"  WHERE false OFFSET 0" STR:COUNT-SUB 0 T=
+   vol s" EXISTS (" STR:COUNT-SUB 0 T=
+   vol s" AS t2 WHERE false)" STR:COUNT-SUB 1 T= ;
 
-\ A NOT EXISTS nest whose second level is statically empty keeps the form
-\ it has without sets: no set CTE, no membership, the proof of that level.
+\ A NOT EXISTS nest whose second level matches no source, or whose first
+\ holds false, keeps the form it has without sets: the proof alone.
 : TEST-DEAD-NEST ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" nest whose second level matches no source keeps its proof" T-LABEL
@@ -11331,7 +11337,13 @@ private
    LATE-STORE al PAIR-SQL {: late:str :}
    late s" MATERIALIZED" STR:COUNT-SUB 0 T=
    late s" EXISTS (SELECT 1 FROM t" STR:COUNT-SUB 0 T=
-   late s" WHERE true AND " STR:COUNT-SUB 1 T= ;
+   late s" WHERE true AND " STR:COUNT-SUB 1 T=
+   s" a nest whose inner group holds false folds to its proof" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { ?o0 <urn:b> ?q . ?z <urn:r> ?o1 FILTER(?z = ?q) FILTER NOT EXISTS { ?o1 <urn:b> ?o2 } } }"
+   DISJOINT-STORE al PAIR-SQL {: nest:str :}
+   nest s"  AS MATERIALIZED" STR:COUNT-SUB 0 T=
+   nest s" NOT EXISTS (SELECT 1 FROM t" STR:COUNT-SUB 0 T=
+   nest s" FROM t.b AS t1 WHERE true)" STR:COUNT-SUB 1 T= ;
 
 \ Subjects: f.b's, f.q's and f.r's, f.r's in shape id2, whose IRIs shape id
 \ holds none of; more follows f.q's and f.r's subject columns' notnull.
@@ -13426,7 +13438,7 @@ private
    s\" \"from\": \"(SELECT * FROM t.facts)\"" kinds PAIR-REPLACE
    q kinds VEC:BYTES plain own [: SENT-COMPILE ;] ARENA:WITH
    own VEC:BYTES
-   s\" {\"head\":{\"vars\":[\"k\",\"s\",\"o\"]},\"results\":{\"bindings\":[|k|s|o|"
+   s\" {\"head\":{\"vars\":[\"k\",\"s\",\"o\"]},\"results\":{\"bindings\":[|s|o|"
    T$=
    sent VEC:BYTES own VEC:BYTES T$=
    al VEC:NEW-BYTES {: want:^ :}

@@ -6519,7 +6519,7 @@ ENUM probe-duty none settle mark ;ENUM
       ;MATCH {: rs:^ :}
       plan where rs MET-GATES {: at:^ gs:^ :} plan gs GATE-LEADERS {: ls:^ :}
       0 gs VEC:COUNT 0 ?do ls i VEC:AT @ i = if 1+ then loop {: k:n :}
-      k 0<> plan where HOLDS-FALSE? 0= and
+      k 0<>
       plan PLAN-READS @ body k * + MOST <= and if
          plan body k * COUNT-READS
          \ A piece under CASE is no whole conjunct.

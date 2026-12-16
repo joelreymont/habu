@@ -193,8 +193,8 @@ STRUCTURE leaf DERIVE addr
       ;MATCH
    loop ;
 
-\ r keeps the solutions that pass the FILTERs, or with grouped its query's
-\ HAVING conditions, the volatile ones tested as the file header says.
+\ r keeps the solutions passing the FILTERs, or with grouped its HAVING, the
+\ volatile ones as the file header says; a WHERE false before them empties r.
 : TESTED ( ^plan ^relation ^VEC:vector<n> bool -- )
    {: plan r:^ filters:^ grouped:bool :}
    \ Under an empty marker level the scan counts only what reads r after the
@@ -205,11 +205,13 @@ STRUCTURE leaf DERIVE addr
    filters NULLABLE:SOME {: fs :}
    plan PLAN-FILTERING @ {: was :}  r NULLABLE:SOME plan PLAN-FILTERING !
    plan r RELATION-BINDINGS @ fs s" " r RELATION-WHERE @ +FILTERS
-   plan TREE fs ANY-VOLATILE? if
+   plan r RELATION-WHERE @ HOLDS-FALSE? if true r RELATION-EMPTY!
+   else plan TREE fs ANY-VOLATILE? if
       plan r filters DROP-OUTSIDE  plan r grouped AS-STAND {: row:str :}
       plan r RELATION-BINDINGS @ fs row r RELATION-WHERE @ +FILTERS
       plan JOINS-MORE? if plan r grouped MATERIALIZED then
-   then was plan PLAN-FILTERING ! ;
+   then then
+   was plan PLAN-FILTERING ! ;
 
 \ The group with its FILTERs on all its bindings, settling by its WHERE's reach
 \ the records it opened; an empty group compiles no FILTER.
