@@ -107,7 +107,8 @@
 \ PostgreSQL plans together only join_collapse_limit FROM items, in written
 \ order. A triple's end, though not a fetch's or a walk's own, is given too
 \ where a FILTER of the group sets it `=` to a constant or IN constants, as a
-\ one-variable VALUES becomes: written after the level, the FILTER cuts the
+\ one-variable VALUES becomes: written after the level, unless the fence
+\ holding the triple alone binds that variable, the FILTER cuts the
 \ triple's rows only in the level's head, so a run started elsewhere may
 \ leave it in a fence and cost by the rows of its start. An end a BIND before
 \ the run sets to a constant is given too, a walk's but not a fetch's own:
@@ -155,7 +156,7 @@
 \ its own, which the items it carries join after it, a fetch among them
 \ too. Inside it PostgreSQL estimates one row per outer row, which the fan
 \ holds within twice; a join of both sides it would estimate from
-\ table-wide counts. A FILTER reading its object is written after the fence.
+\ table-wide counts.
 \
 \ In a run of a kept EXISTS or a MINUS, a grouped sub-SELECT reading no
 \ outer row, each of whose columns is a key the run binds always or its
@@ -267,6 +268,10 @@
 \ joins r as `CROSS JOIN LATERAL (SELECT … OFFSET 0) AS tK` of the columns
 \ read after it, and the rows it keeps are read past it through tK. A fence
 \ closes at each stretch's end; walks, arms unions and BINDs join r.
+\ A group FILTER calling nothing volatile nor EXISTS whose variables a
+\ closing fence alone binds always, none a SubPlan's column, which the level
+\ settles by, is written in that fence's WHERE, not the level's, so it cuts
+\ its readers wherever they land.
 \ PostgreSQL rewrites each lateral of a level once per subquery it pulls up
 \ there, so the first fence that takes r past WIDEST-WINDOW first closes
 \ r's head, its FROM so far, into one plain `(SELECT …) AS tK` it pulls up
@@ -2917,14 +2922,43 @@ STRUCTURE fence DERIVE addr
       then
    loop ;
 
+\ Whether bindings bs hold variable number var as a SubPlan's column.
+: SUBPLAN-VAR? ( ^VEC:vector<binding> n -- bool )
+   {: bs:^ var:n :} bs var FIND-VAR {: k:n :}
+   k 0< if false exit then bs k VEC:AT BINDING-SQL @ SUBPLAN? ;
+
+\ g is the closing fence, r the relation it joins.
+: +FENCE-FILTERS ( ^plan ^relation ^relation -- )
+   {: plan g:^ r:^ :}
+   plan GROUP-FILTERS MATCH nullable none OF exit ENDOF some OF ENDOF
+   ;MATCH {: fs:^ :}
+   fs VEC:COUNT 0= if exit then
+   plan TREE {: state :}
+   g RELATION-BINDINGS @ {: gs:^ :}  r RELATION-BINDINGS @ {: rs:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL fs VEC:COUNT [type] bool VEC:NEW-N {: own:^ :}
+   fs VEC:COUNT 0 ?do
+      state fs i VEC:AT @ NODE-A@ {: e:n :}
+      state e VOLATILE? 0= if false state e [: EXISTS-LEAF ;] WALK 0=
+      else false then
+      if plan gs NULL-PTR e ALL-BOUND? else false then
+      if plan e [: rs swap FIND-VAR -1 > ;] READS-ANY? 0= else false then
+      if plan e [: gs swap SUBPLAN-VAR? ;] READS-ANY? 0= else false then
+      if plan e [: drop true ;] READS-ANY? else false then
+      own i VEC:AT !
+   loop
+   plan g fs own +FLAGGED-FILTERS  work mark ARENA:CUT ;
+
 \ r joins o's fence g, ending its region, as a LATERAL, OFFSET 0, of g's
 \ columns r binds otherwise, or lacks and reads later, then its kept rows';
 \ last is the fold's last item. g and the items folded into it end here, so
 \ the bindings r gains own what they borrowed from them and become their
-\ columns in place.
+\ columns in place. g's own FILTERs are written in it first, so no read
+\ of theirs is counted after it.
 : JOIN-OPEN ( ^plan ^open-fence nullable<item> ^relation -- )
    {: plan o:^ last r:^ :}
    o OPEN-FENCE-REL @ {: g:^ :} o OPEN-FENCE-REGION @ {: rg:^ :}
+   plan g r +FENCE-FILTERS
    r RELATION-BINDINGS @ {: scope:^ :} scope VEC:COUNT {: base:n :}
    g RELATION-BINDINGS @ {: bs:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}

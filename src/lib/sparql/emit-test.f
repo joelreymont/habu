@@ -8569,6 +8569,22 @@ private
    c s" OFFSET 0) AS t19 CROSS JOIN LATERAL (SELECT t20.o AS v17 FROM t.f AS t20 WHERE t20.p = t.id($17) AND t9.v0 = t20.s AND t20.o IS NOT NULL OFFSET 0) AS t21)"
    STR:COUNT-SUB 1 T= ;
 
+\ ?z's reader past the head's eight triples is in a fence: the VALUES of ?v
+\ it reads, an IN, cuts it inside that fence, not after it; a FILTER on a
+\ SubPlan's column stays after the fence, where the level settles it.
+: TEST-FENCE-FILTER ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a FILTER on a fence's own variable is written inside the fence" T-LABEL
+   s" SELECT ?x WHERE { VALUES ?v { <urn:a> } ?x <urn:q> <urn:c> . ?z <urn:r> ?v . ?x <urn:p1> ?o1 . ?x <urn:p2> ?o2 . ?x <urn:p3> ?o3 . ?x <urn:p4> ?o4 . ?x <urn:p5> ?o5 . ?x <urn:p6> ?o6 . ?x <urn:p7> ?o7 . ?x <urn:p8> ?z }"
+   STAR-STORE al PAIR-SQL {: a:str :}
+   a s" LATERAL" STR:COUNT-SUB 1 T=
+   a s" t11.o IN (t.id($12)) OFFSET 0) AS t12" STR:COUNT-SUB 1 T=
+   a s" .v2 IN (" STR:COUNT-SUB 0 T=
+   s" a FILTER on a SubPlan's column stays after the fence" T-LABEL
+   s" SELECT ?x WHERE { ?x <urn:k> ?k . FILTER NOT EXISTS { ?x <urn:q> <urn:c> . ?x <urn:p1> ?o1 . ?x <urn:p2> ?o2 . ?x <urn:p3> ?o3 . ?x <urn:p4> ?o4 . ?x <urn:p5> ?o5 . ?x <urn:p6> ?o6 . ?x <urn:p7> ?o7 . ?x <urn:p8> ?z . { SELECT ?z (COALESCE(EXISTS { ?z <urn:e> ?q }, false) AS ?e) WHERE { ?z <urn:s> ?w } } FILTER(?e) } }"
+   STAR-STORE al PAIR-SQL
+   s" AS t16 WHERE sparql.ebv(t16.v14) OFFSET 0" STR:COUNT-SUB 1 T= ;
+
 \ A star's level holds its head of eight triples and seven fences of four;
 \ the fence of its 37th triple, the level's ninth item, opens in a group,
 \ which closes after eight fences, the 69th triple's opening a second.
@@ -13634,8 +13650,8 @@ private
    [: TEST-LOOKUP-SEMI ;] ARENA:WITH [: TEST-LOOKUP-UNREAD ;] ARENA:WITH
    [: TEST-LOOKUP-FENCE ;] ARENA:WITH [: TEST-ROW-NINTH ;] ARENA:WITH
    [: TEST-TABLELESS-PAST ;] ARENA:WITH [: TEST-EXISTS-PAST ;] ARENA:WITH
-   [: TEST-STAR-FENCES ;] ARENA:WITH [: TEST-EXISTS-PARTS-WINDOW ;] ARENA:WITH
-   [: TEST-CHAIN-LOOKUP ;] ARENA:WITH
+   [: TEST-STAR-FENCES ;] ARENA:WITH [: TEST-FENCE-FILTER ;] ARENA:WITH
+   [: TEST-EXISTS-PARTS-WINDOW ;] ARENA:WITH [: TEST-CHAIN-LOOKUP ;] ARENA:WITH
    [: TEST-STAR-GROUP ;] ARENA:WITH [: TEST-GROUP-ROW ;] ARENA:WITH
    [: TEST-RUNS-GROUP ;] ARENA:WITH [: TEST-VALUES-RUN ;] ARENA:WITH
    [: TEST-FILTER-RUN ;] ARENA:WITH [: TEST-BIND-GIVEN-END ;] ARENA:WITH
