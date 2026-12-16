@@ -7763,7 +7763,13 @@ private
    LATE-STORE al PAIR-SQL ONE-CTE
    s" one in a walk's steps stays a derived table" T-LABEL
    s" SELECT ?s ?o WHERE { ?s ((<urn:c>/<urn:c>)|<urn:c>)+ ?o }"
-   LATE-STORE al PAIR-SQL ONE-TABLE ;
+   LATE-STORE al PAIR-SQL ONE-TABLE
+   s" one whose branch binds the variable met only maybe stays a CTE" T-LABEL
+   s" SELECT ?x ?s WHERE { GRAPH <urn:n:1> { VALUES ?x { <urn:x:1> <urn:x:2> } ?x <urn:a> ?k { ?s <urn:a> ?o FILTER(STRSTARTS(STR(?s), 'urn:z:')) OPTIONAL { ?o <urn:b> ?k } } UNION { ?s <urn:a> ?o OPTIONAL { ?o <urn:b> ?z } } } }"
+   REVIEW-STORE al PAIR-SQL ONE-CTE
+   s" a once-run union over a pushed one's free CTE stays a CTE" T-LABEL
+   s" SELECT ?x ?s WHERE { GRAPH <urn:n:1> { VALUES ?x { <urn:x:1> <urn:x:2> } ?x <urn:a> ?k { <urn:s:1> <urn:a> ?w . { ?w <urn:b> ?k OPTIONAL { ?k <urn:a> ?y } } UNION { ?m <urn:a> ?k OPTIONAL { ?k <urn:b> ?y } } } UNION { ?s <urn:a> ?o . ?o <urn:b> ?k } } }"
+   REVIEW-STORE al PAIR-SQL AFTER-WITH s"  UNION ALL " STR:COUNT-SUB 0 T= ;
 
 \ A union of groups joins by arms, an arm per FROM item, only where the
 \ bindings so far bind its shared variable always and its FILTERs read its own;

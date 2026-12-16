@@ -2923,6 +2923,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?m WHERE { ?m rdfs:label ?l FILTER NOT EXISTS { ?m a ?k . { { ?s a ?k ; rdfs:label 'Mill' } UNION { ?s rdfs:label 'Bolt' } FILTER(?s != ?m) } UNION { ?s rdfs:label 'Spindle' FILTER(?s = ?m) } } }"
    s" (t4.v2 IS NULL OR t4.v2 = t6.kind) UNION ALL " 1
    s" {'head':{'vars':['m']},'results':{'bindings':[{'m':{'type':'uri','value':'urn:test:4'}},{'m':{'type':'uri','value':'urn:test:10'}},{'m':{'type':'uri','value':'urn:test:11'}},{'m':{'type':'uri','value':'urn:test:20'}},{'m':{'type':'uri','value':'urn:test:30'}}]}}"
+   ON-NODES
+   \ A row-free union is pushed too: ?k meets the joined branch's kind by `=`
+   \ in the lateral, the Spindle branch, ?k unbound, a CTE read last in it.
+   s" SELECT ?m ?s WHERE { VALUES ?m { t:1 t:4 } ?m a ?k { ?s a ?k . ?k rdfs:label ?n } UNION { ?s rdfs:label 'Spindle' OPTIONAL { ?s a ?c } } }"
+   s"  UNION ALL SELECT * FROM t5) AS t6 " 1
+   s" {'head':{'vars':['m','s']},'results':{'bindings':[{'m':{'type':'uri','value':'urn:test:1'},'s':{'type':'uri','value':'urn:test:1'}},{'m':{'type':'uri','value':'urn:test:1'},'s':{'type':'uri','value':'urn:test:2'}},{'m':{'type':'uri','value':'urn:test:4'},'s':{'type':'uri','value':'urn:test:3'}},{'m':{'type':'uri','value':'urn:test:4'},'s':{'type':'uri','value':'urn:test:4'}},{'m':{'type':'uri','value':'urn:test:4'},'s':{'type':'uri','value':'urn:test:5'}},{'m':{'type':'uri','value':'urn:test:1'},'s':{'type':'uri','value':'urn:test:3'}},{'m':{'type':'uri','value':'urn:test:4'},'s':{'type':'uri','value':'urn:test:3'}}]}}"
    ON-NODES ;
 
 : SETTING ( str ^ARENA:arena -- )

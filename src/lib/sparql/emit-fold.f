@@ -189,13 +189,13 @@
 \ such a union does, given end or not: its arms read each group, or the
 \ branches of a group whose solutions are a union's. Join distributes over
 \ Union (SPARQL 1.1 section 18.5). It folds where a union of sources does,
-\ by arms or as one derived table. Any other UNION of groups is a
-\ materialized CTE at the WITH, joined by name, where it has two or more
-\ kept branches, reads no enclosing row (no EXISTS or MINUS around it
-\ substitutes a binding or is volatile), is in no walk's steps, has no
-\ given end and meets no maybe binding in its own FROM item or as the group
-\ of an OPTIONAL's lateral, which a CTE, being no index, would read whole
-\ for each row; else it is one derived table.
+\ by arms or as one derived table. Any other UNION of groups is a materialized
+\ CTE at the WITH, joined by name unless joined LATERAL as below, where it has
+\ two or more kept branches, reads no enclosing row (no EXISTS or MINUS around
+\ it substitutes a binding or is volatile), is in no walk's steps, has no given
+\ end and meets no maybe binding in its own FROM item or as the group of an
+\ OPTIONAL's lateral, which a CTE, being no index, would read whole for each
+\ row; else it is one derived table.
 \ PostgreSQL cannot pull such a union up into the query, so where it
 \ estimates one outer row it may put the derived table inside a Nested Loop
 \ with no Material node and evaluate the whole union again for each outer
@@ -216,6 +216,10 @@
 \ that binding in its own WHERE, by `=` where it binds it always, else by
 \ `IS NULL OR`, which PostgreSQL pushes into a union in the branch but tests
 \ above an OPTIONAL's LEFT JOIN; a branch leaving it unbound keeps its rows.
+\ A union that would be a CTE is so joined only where each branch binding a
+\ variable met so binds one of them always, unfenced, at a column an index
+\ serves; the branches binding none are then that CTE, run once and read as
+\ the lateral's last branch, `UNION ALL SELECT * FROM` it.
 \ Met in the group's WHERE, `IS NULL OR` reads the whole union, and so does
 \ `=`, which PostgreSQL pushes into no branch it plans as a subquery, such
 \ as one joining two tables. The lateral runs every branch again for each
@@ -1078,11 +1082,64 @@ STRUCTURE body-flags
       k -1 > if plan bs k VEC:AT x kr RELATION-WHERE @ +MEETS drop then
    loop ;
 
+\ Whether branch kr binds a variable of ps.
+: BINDS-PUSHED? ( ^relation ^VEC:vector<binding> -- bool )
+   {: kr:^ ps:^ :}
+   kr RELATION-BINDINGS @ {: bs:^ :}
+   ps VEC:COUNT 0 ?do
+      bs ps i VEC:AT BINDING-VAR @ FIND-VAR -1 > if true unloop exit then
+   loop false ;
+
+\ Whether each kept branch of b binding a variable of pushed's binds one
+\ always, unfenced, at a column an index serves; false for none.
+: PROBES-MET? ( ^branches nullable<layer> -- bool )
+   {: b:^ pushed :}
+   pushed MATCH nullable
+      none OF false exit ENDOF
+      some OF LAYER-BINDINGS @ ENDOF
+   ;MATCH {: ps:^ :}
+   b BRANCHES-SOURCE @ MATCH branch-source
+      kept OF ENDOF
+      item OF drop false exit ENDOF
+   ;MATCH {: bs:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT {: kr:^ :} kr RELATION-BINDINGS @ {: xs:^ :}
+      kr ps BINDS-PUSHED? if
+         false ps VEC:COUNT 0 ?do
+            ps i VEC:AT BINDING-VAR @ {: var:n :} xs var FIND-VAR {: k:n :}
+            k -1 > if
+               xs k VEC:AT dup BINDING-ALWAYS? over INDEX-SERVES? and
+               swap BINDING-FENCED? 0= and
+               if drop true leave then
+            then
+         loop
+         0= if false unloop exit then
+      then
+   loop true ;
+
+\ +UNION-TEXT of kept branches bs, those binding none of ps's variables in
+\ one statement CTE, which no `=` enters: no index serves cols.
+: +FREE-LAST ( ^plan ^rel ^VEC:vector<relation> ^VEC:vector<binding>
+      ^VEC:vector<binding> -- )
+   {: plan t:^ bs:^ cols:^ ps:^ :}
+   plan WORK-AL 0 [type] relation VEC:NEW {: met:^ :}
+   plan WORK-AL 0 [type] relation VEC:NEW {: free:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT {: kr:^ :}
+      kr @ kr ps BINDS-PUSHED? if met else free then VEC:PUSH !
+   loop
+   free VEC:COUNT 0= if plan t bs cols false +UNION-TEXT exit then
+   cols VEC:COUNT 0 ?do false cols i VEC:AT BINDING-INDEXED! loop
+   plan NEW-SQL {: f:^ :} plan f free cols false +UNION-TEXT
+   t s" (" +TEXT plan t met cols false +UNION-ALL
+   t s"  UNION ALL SELECT * FROM " +SQL t plan f ONCE-TABLE +REL
+   t s" )" +TEXT ;
+
 \ +UNION-TEXT of kept branches bs, each meeting pushed's bindings inside, in
-\ a copy of its WHERE that is its own again after.
+\ a copy of its WHERE that is its own again after; once: by +FREE-LAST.
 : +PUSHED-TEXT ( ^plan ^rel ^VEC:vector<relation> ^VEC:vector<binding>
-      nullable<layer> -- )
-   {: plan t:^ bs:^ cols:^ pushed :}
+      nullable<layer> bool -- )
+   {: plan t:^ bs:^ cols:^ pushed once:bool :}
    pushed MATCH nullable
       none OF plan t bs cols false +UNION-TEXT exit ENDOF
       some OF LAYER-BINDINGS @ ENDOF
@@ -1094,11 +1151,12 @@ STRUCTURE body-flags
       plan AL w COPY-CLAUSE kr RELATION-WHERE !
       plan kr ps +MEET-INSIDE
    loop
-   plan t bs cols false +UNION-TEXT
+   once if plan t bs cols ps +FREE-LAST
+   else plan t bs cols false +UNION-TEXT then
    bs VEC:COUNT 0 ?do was i VEC:AT @ bs i VEC:AT RELATION-WHERE ! loop ;
 
-\ Joins the group union item, of branches b and columns cols, into r: unjoined
-\ where BRANCHES-READ?, LATERAL where PUSHED, else a CTE where ONCE?, ungated.
+\ Joins the group union item into r: unjoined where BRANCHES-READ?, LATERAL
+\ where PUSHED and, if ONCE?, PROBES-MET?, else a CTE where ONCE?, ungated.
 : GROUP-UNION-STEP ( ^plan ^item ^branches ^VEC:vector<binding> ^relation -- )
    {: plan it:^ b:^ cols:^ r:^ :}
    plan plan TOP-LEVEL LEVEL-ITEMS @ NULLABLE:NONE plan GROUP-FILTERS FIXES
@@ -1106,14 +1164,17 @@ STRUCTURE body-flags
    plan fx cols r FOLD-ONCE? b BRANCHES-ONCE !
    plan it BRANCHES-READ? if b cols r UNJOINED exit then
    plan b cols r IN-ARMS? {: in:bool :}
-   in b ONCE? or if NULLABLE:NONE else plan fx it b cols r PUSHED then
-   {: pushed :}
+   b ONCE? {: once:bool :}
+   in if NULLABLE:NONE else plan fx it b cols r PUSHED then {: asked :}
+   once if b asked PROBES-MET? else true then
+   if asked else NULLABLE:NONE then {: pushed :}
    pushed NULLABLE:SOME? {: push:bool :}
    plan ADDED-CTES {: added:n :}
    plan NEW-SQL {: t:^ :}
    plan cols r false in in NULLABLE:NONE [: plan b WRITE-KEPT
       b BRANCHES-SOURCE @ MATCH branch-source
-         kept OF dup VEC:COUNT 1 > swap plan t rot cols pushed +PUSHED-TEXT
+         kept OF dup VEC:COUNT 1 > swap plan t rot cols pushed once
+            +PUSHED-TEXT
          ENDOF
          item OF plan t rot cols false false +UNION-OF ENDOF
       ;MATCH ;] WRITE-ARMS drop {: many:bool met held :}
@@ -1121,7 +1182,7 @@ STRUCTURE body-flags
    \ gate's materialized copy of it runs per row: no gate copies either.
    plan ADDED-CTES added = push 0= and if it ITEM-READS @ else 0 then
    {: reads:n :}
-   plan t b ONCE? cols 1 r reads
+   plan t once push 0= and cols 1 r reads
    plan it cols reads INDEXED push if pushed else met then held
    false many false false false false false b BRANCHES-SCREEN @
    JOIN-LATERAL drop
