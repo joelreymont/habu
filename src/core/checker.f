@@ -23403,15 +23403,15 @@ EXPORT CHECKER-RESOLVE:USED-ONLY?
       some OF drop ENDOF
    ;MATCH ;
 
-\ w is split here: the words given Q and LIVE-BIND's callers read the split
-\ cells it leaves.
-: LIVE-BIND ( str -- n n ) {: w:str :}
+\ w is split here, and the flag is its CHECKER-QUALIFIED?: the words given Q
+\ and LIVE-BIND's callers read the split cells it leaves.
+: LIVE-BIND ( str -- n n bool ) {: w:str :}
    NULLABLE:NONE BIND-REC !  0 BIND-PEND-IX !  0 BIND-PEND-OFF !
    0 BIND-SEEDED !  0 BIND-IMM !
    w CHECKER-QUALIFIED? {: q:bool :}
    q 0= IF
-      CHECKER-QBAD-TOK @ IF 0 0 EXIT THEN
-      AUTHORITY 0= TOP-STEP @ 0= and IF drop drop 0 EXIT-STATUS:REJECTED EXIT THEN
+      CHECKER-QBAD-TOK @ IF 0 0 q EXIT THEN
+      AUTHORITY 0= TOP-STEP @ 0= and IF drop drop 0 EXIT-STATUS:REJECTED q EXIT THEN
       drop drop
    THEN
    w q CK-PENDING-SYM {: pending:n :}
@@ -23428,22 +23428,22 @@ EXPORT CHECKER-RESOLVE:USED-ONLY?
             some OF used BIND-HELD ENDOF
          ;MATCH
       THEN
-      pending 0 EXIT
+      pending 0 q EXIT
    THEN
    w HORIZON-FIND {: rec:nullable<n> used:nullable<n> used2:nullable<n> flags:n :}
    rec used FOUND-IMM? BIND-IMM !
    flags BIND-SCOPE-SEEDED and BIND-SEEDED !
    MULTI-ERR?  BODY-WALK @ WRITE-WINDOW @ or  TOP-STEP @ TOP-ASKED @ and or  0 <> and IF
       w rec q RECOVERY-BIND {: rsym:n :}
-      rsym 0 <> IF rsym 0 EXIT THEN
+      rsym 0 <> IF rsym 0 q EXIT THEN
    THEN
    rec used USED-ONLY? IF -1 WALK-USED ! THEN
    flags SCOPE-FIND-AMBIGUOUS and 0 <> {: two:bool :}
    rec MATCH nullable
       none OF
-         two IF -1 USING-UNBOUND !  w CK-USED-MARK  0 E-USING-AMBIGUOUS EXIT THEN
-         q IF 0 0 EXIT THEN
-         w CK-AXIOM-SYM 0 EXIT
+         two IF -1 USING-UNBOUND !  w CK-USED-MARK  0 E-USING-AMBIGUOUS q EXIT THEN
+         q IF 0 0 q EXIT THEN
+         w CK-AXIOM-SYM 0 q EXIT
       ENDOF
       some OF ENDOF
    ;MATCH {: found:^ :}
@@ -23451,18 +23451,18 @@ EXPORT CHECKER-RESOLVE:USED-ONLY?
    w found q CK-REC-BIND {: sym:n :}
    rec BIND-REC !
    found CK-REC-WID WL:GLOBAL? IF                     \ a used public exporting the bound global's tail
-      two IF w CK-USED-MARK  0 E-USING-AMBIGUOUS EXIT THEN
+      two IF w CK-USED-MARK  0 E-USING-AMBIGUOUS q EXIT THEN
       used MATCH nullable
          none OF ENDOF
          some OF
             w CK-USED-MARK
             CK-REC-WID CK-USED-INDEX {: ix:n :}
-            0  ix CK-SHADOW-CAPTURE  EXIT
+            0  ix CK-SHADOW-CAPTURE  q EXIT
          ENDOF
       ;MATCH
    THEN
    -1 WALK-REC !
-   sym 0 ;
+   sym 0 q ;
 
 \ s is both a global word and a public of used package p. Writes the
 \ record through its help and leaves it open: the caller ends it.
@@ -23511,7 +23511,7 @@ EXPORT CHECK:USING-UNBOUND
 EXPORT CHECK:WALK-REC
 EXPORT CHECK:WALK-USED
 EXPORT CHECK:LIVE-BIND
-: WALK ( str -- n n )
+: WALK ( str -- n n bool )
    0 USING-UNBOUND !  0 WALK-REC !  0 WALK-USED !
    LIVE-BIND ;
 
@@ -23555,7 +23555,7 @@ EXPORT CHECK:OK
 \ The scope question for a caller that defines nothing: would resolving NAME be
 \ rejected? It raises and renders nothing.
 : REJECTS? ( str -- bool )
-   WALK nip 0 <> ;
+   WALK drop nip 0 <> ;
 ;package
 package CHECK
 
@@ -23584,15 +23584,16 @@ EXPORT CHECKER-RESOLVE:RAISE
 
 EXPORT CHECKER-RESOLVE:WALK
 
-\ `t` is the token to resolve, `s` its spelling for a rejection to name.
-: CHECKER-BIND-WHY ( str str -- n n )
+\ `t` is the token to resolve, `s` its spelling for a rejection to name; the
+\ flag is t's CHECKER-QUALIFIED?.
+: CHECKER-BIND-WHY ( str str -- n n bool )
    {: t:str s:str :}
-   t WALK {: sym:n why:n :}
+   t WALK {: sym:n why:n q:bool :}
    why 0 <> IF s why RAISE THEN
-   sym why ;
+   sym why q ;
 
 : CHECKER-BIND ( str str -- n )
-   CHECKER-BIND-WHY drop ;
+   CHECKER-BIND-WHY drop drop ;
 
 : CHECKER-FIND-ACTIVE-SYM ( str -- n )
    {: s:str :}
@@ -23617,7 +23618,7 @@ package CHECK
 \ one of those two rejections: a name the load rejects, not one it lacks.
 : CHECKER-QUIET-WALK ( str -- n bool )
    {: s:str :}
-   s WALK {: sym:n why:n :}
+   s WALK drop {: sym:n why:n :}
    why 0= IF sym RES-FALSE EXIT THEN
    why FQSYM-DEFERRED? 0= IF s why RAISE THEN
    0 RES-TRUE ;
@@ -26076,7 +26077,7 @@ variable NO-ACTS
 \ ambiguous name, so no engine word of that name stands in.
 : CHECKER-TOP-SYM ( str -- n bool )
    {: s:str :}
-   s WALK {: sym:n why:n :}
+   s WALK drop {: sym:n why:n :}
    why 0 <> IF
       why FQSYM-DEFERRED? 0= IF s why RAISE THEN
       0 RES-FALSE EXIT
@@ -28152,10 +28153,10 @@ defer NAMED-OPERAND-XT ( -- )
 
 
 \ A qualified token keeps the identity an alias does: both compilers match an
-\ operator row on the bare spelling alone.
-: TOK-IDENTITY ( n str -- n )
-   {: sym:n s:str :}
-   sym CTL-FLAGS-SYM  s CHECKER-QUALIFIED? IF ALIAS-CTL THEN  CTL-IDENTITY and ;
+\ operator row on the bare spelling alone. Q is the token's CHECKER-QUALIFIED?.
+: TOK-IDENTITY ( n bool -- n )
+   {: sym:n q:bool :}
+   sym CTL-FLAGS-SYM  q IF ALIAS-CTL THEN  CTL-IDENTITY and ;
 
 
 \ ---- the items of a built definition -----------------------------------------
@@ -28285,7 +28286,8 @@ TABLE-BASE NS-ROWS-P     variable NS-CAP   variable NS-SEEN   variable NS-CHANGE
    -1 WALK-REC !
    prec REC-HOME-SYM ;
 
-: BIND-FILL ( n n str -- ) {: sym:n why:n s:str :}
+\ Q is the token's CHECKER-QUALIFIED?.
+: BIND-FILL ( n n bool -- ) {: sym:n why:n q:bool :}
    sym TOK-SYM !
    BIND-REC @ TOK-REC !
    BIND-PEND-IX @ TOK-PEND-IX !
@@ -28299,7 +28301,7 @@ TABLE-BASE NS-ROWS-P     variable NS-CAP   variable NS-SEEN   variable NS-CHANGE
       TOK-SYM @ TOK-SPELL-A @ TOK-SPELL-U @ >str TOK-REC @ USE-CHECK
       TOK-SYM @ CTL-FLAGS-SYM CTL-NAMES and 0 <> IF NAMED-OPERAND-XT THEN
    THEN
-   TOK-SYM @ s TOK-IDENTITY TOK-CTL ! ;
+   TOK-SYM @ q TOK-IDENTITY TOK-CTL ! ;
 
 EXPORT CHECKER-ITEMS:POSTPONED-REC
 
@@ -28314,13 +28316,13 @@ EXPORT CHECKER-ITEMS:POSTPONED-REC
    BIND-START
    TSTART @ s STR:LEN POSTPONED-REC MATCH nullable
       none OF s TOK-SPELL-A @ TOK-SPELL-U @ >str CHECKER-BIND-WHY ENDOF
-      some OF BIND-PREC 0 ENDOF
-   ;MATCH s BIND-FILL ;
+      some OF BIND-PREC 0  s CHECKER-QUALIFIED? ENDOF
+   ;MATCH BIND-FILL ;
 
 \ A CALL item's token, spelled s, binds the record rec.
 : BIND-RECORD ( ^n str -- ) {: rec:^ s:str :}
    BIND-CLEAR  BIND-START
-   rec BIND-PREC 0 s BIND-FILL ;
+   rec BIND-PREC 0  s CHECKER-QUALIFIED?  BIND-FILL ;
 
 
 EXPORT CHECKER-TAPE:K-CONTROL
@@ -32804,7 +32806,7 @@ defer VIS-VISIT ( str n n n -- )
 \ dictionary record it binds, then whether the top-level walk rejected the name.
 : VIS-TOP-PICK ( str -- n n nullable<n> bool bool )
    {: s:str :}
-   s WALK {: sym:n why:n :}
+   s WALK drop {: sym:n why:n :}
    why 0 <> IF 0 0 NULLABLE:NONE RES-FALSE RES-TRUE EXIT THEN
    CHECKER-QBAD-TOK @ 0 <> IF 0 0 NULLABLE:NONE RES-FALSE RES-FALSE EXIT THEN
    s sym TOP-BOUND-SYM nip {: s2:n ok:bool :}
@@ -32821,7 +32823,7 @@ defer VIS-VISIT ( str n n n -- )
 
 : VIS-BODY-PICK ( str -- n n nullable<n> bool bool )
    {: s:str :}
-   s WALK {: sym:n why:n :}
+   s WALK drop {: sym:n why:n :}
    why 0 <>  sym 0=  WALK-REC @ 0=  and  or IF
       0 0 NULLABLE:NONE RES-FALSE RES-FALSE EXIT
    THEN
@@ -33238,7 +33240,7 @@ variable IS-PEND-U                   \ and its length
          prec REC-HOME-SYM EXIT
       ENDOF
    ;MATCH
-   TKF TKFU @ >str IS-TA@ IS-TU @ >str CHECKER-BIND-WHY {: sym:n why:n :}
+   TKF TKFU @ >str IS-TA@ IS-TU @ >str CHECKER-BIND-WHY drop {: sym:n why:n :}
    why 0= IF
       sym IS-TA@ IS-TU @ >str NAV-USE  sym IS-TA@ IS-TU @ >str BIND-REC @ USE-CHECK
    THEN

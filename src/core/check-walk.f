@@ -2850,7 +2850,7 @@ variable SRC-DOES-MADE
    {: sym:n s:str :}
    sym CHECKER-FIND-USIG-SYM IF RES-TRUE EXIT THEN
    sym PRIM-FIRST-IDX 0 <> IF RES-TRUE EXIT THEN
-   sym s TOK-IDENTITY 0 <> ;
+   sym  s CHECKER-QUALIFIED?  TOK-IDENTITY 0 <> ;
 
 \ Ends a top-level token's record, which a caller collecting many keeps.
 : TOP-END ( -- n )
@@ -2890,7 +2890,7 @@ variable SRC-DOES-MADE
 : TOP-ANSWER ( str bool -- n )
    {: s:str runs:bool :}
    runs  s s NUM-CLASS LITERAL-RANGE?  and IF s REJECTION:LITERAL-RANGE  TOP-END EXIT THEN
-   s WALK {: sym:n why:n :}
+   s WALK drop {: sym:n why:n :}
    why 0 <> IF s why WALK-REJECT THEN
    sym HIDDEN-REC? {: hidden:bool :}
    CHECKER-QBAD-TOK @ 0= IF
@@ -2918,7 +2918,7 @@ variable SRC-DOES-MADE
 \ pre-pass reads itself, so TOP-ANSWER never judges it.
 : REQUIRED-TOP ( str -- )
    {: s:str :}
-   s WALK {: sym:n why:n :}
+   s WALK drop {: sym:n why:n :}
    CHECKER-QBAD-TOK @ 0 <> IF EXIT THEN
    why 0 <> IF s why WALK-REJECT THEN
    s sym TOP-BOUND-SYM {: s2:n rec:nullable<n> ok:bool :}
@@ -3269,7 +3269,7 @@ private
 
 : DECL-UNBOUND ( str -- n )
    {: s:str :}
-   s WALK nip {: why:n :}
+   s WALK drop nip {: why:n :}
    why E-USING-SHADOW-GLOBAL = IF PARSES-SHADOW EXIT THEN
    why E-USING-AMBIGUOUS = IF PARSES-AMBIGUOUS EXIT THEN
    why 0 <> IF s why RAISE -1 EXIT THEN

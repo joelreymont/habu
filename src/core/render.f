@@ -3161,7 +3161,7 @@ OPTION-CELL HOLDER-FIRST
 
 : IMM-HELP ( str -- ) {: t:str :}
    \ The token's binding is read afresh: the walk's last bound token may be another.
-   t CHECKER-FIND-ACTIVE-SYM t TOK-IDENTITY CTL>INTRINSIC {: id:n :}
+   t CHECKER-FIND-ACTIVE-SYM  t CHECKER-QUALIFIED?  TOK-IDENTITY CTL>INTRINSIC {: id:n :}
    id INTRINSIC-INCLUDE = IF t s" included" LOADER-HELP EXIT THEN
    id INTRINSIC-REQUIRE = IF t s" required" LOADER-HELP EXIT THEN
    t IMM-WHY {: why:n :}
