@@ -11,8 +11,8 @@ using TEST
 
 \ Measure with `/usr/bin/time bin/hb --load <file>`.
 
-\ Each `false [if]` block holds tests that are off until their target's step:
-\ Wasm, then x86-64.
+\ Each `false [if]` block holds tests that are off until their step: Wasm, then
+\ x86-64; the pg suites until a host test server runs again.
 
 SUITE lsp-boundary
    tools/lsp-test.f
@@ -602,6 +602,9 @@ SUITE ffi-callback-growth
    test/ffi-callback-growth.f
 ;SUITE
 
+\ Off while no host test server runs (Joel 2026-12-16: the zen-test servers
+\ stopped for the native cutover; dot habu-run-the-pg-4239df92).
+false [if]
 \ Package PG and the SPARQL term runtime, in a database the run makes on the
 \ host's PostgreSQL server (test/db/pg-cluster.f).
 SUITE pg
@@ -613,6 +616,7 @@ SUITE pg
 SUITE pg-share
    test/db/pg-share-test.f
 ;SUITE
+[then]
 
 \ Package SQLITE through libsqlite3, on database files in its own temporary
 \ directory.
