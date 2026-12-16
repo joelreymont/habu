@@ -1139,6 +1139,38 @@ HB-TARGET-LINUX? 0= [if]
    PROCESS-STDIO:NULL PT-OUT 32 PT-PIPE PT-ERR 3 PT-PIPE PROCESS:RUN
    PT-EXITED drop 2drop ;
 
+\ 70000 bytes outgrow a pipe's 64 KiB buffer: a child left unread never
+\ exits, and one killed answers a signal, not its own status.
+: PT-HEAD ( ^u8 n -- PROCESS:stdio ) SPAN:MAKE PROCESS-STDIO:HEAD ;
+70006 constant PT-HEAD-WROTE
+122 constant PT-UNTOUCHED                \ z, past the span
+
+: TEST-RUN-STDOUT-HEAD ( -- )
+   PT-UNTOUCHED PT-OUT 3 + c!
+   s" printf abcdef; head -c 70000 /dev/zero; exit 7" PT-SH-REQUEST
+   PROCESS-STDIO:NULL PT-OUT 3 PT-HEAD PT-ERR 32 PT-PIPE PROCESS:RUN
+   PT-EXITED {: o:len e:len code:n :}
+   s" run: head keeps stdout's first bytes and the child's status" T-LABEL
+   o LEN>N 3 T=
+   PT-OUT 3 >str s" abc" T$=
+   PT-OUT 3 + c@ PT-UNTOUCHED T=
+   PROCESS:OUT-LEN @ PT-HEAD-WROTE T=
+   e LEN>N 0 T=
+   code 7 T= ;
+
+: TEST-RUN-STDERR-HEAD ( -- )
+   PT-UNTOUCHED PT-ERR 3 + c!
+   s" printf abcdef >&2; head -c 70000 /dev/zero >&2; exit 7" PT-SH-REQUEST
+   PROCESS-STDIO:NULL PT-OUT 32 PT-PIPE PT-ERR 3 PT-HEAD PROCESS:RUN
+   PT-EXITED {: o:len e:len code:n :}
+   s" run: head keeps stderr's first bytes and the child's status" T-LABEL
+   e LEN>N 3 T=
+   PT-ERR 3 >str s" abc" T$=
+   PT-ERR 3 + c@ PT-UNTOUCHED T=
+   PROCESS:ERR-LEN @ PT-HEAD-WROTE T=
+   o LEN>N 0 T=
+   code 7 T= ;
+
 \ The fds of run-in, holding "kept", and of run-out, made empty.
 : PT-RUN-FILES ( -- n n )
    PT-RUN-IN s" kept" FS:WRITE-ALL
@@ -1199,6 +1231,20 @@ HB-TARGET-LINUX? 0= [if]
    [: in out PT-RUN-CLOSED-FD ;] E-PROC-SPAWN TTHROWSQ
    PROCESS:ERRNO FS:EBADF T=
    out close
+   PT-RUN-OUT$ STR:LEN 0 T= ;
+
+\ FD 1 names out: a child that ran would write ran there.
+: PT-RUN-HEAD-STDIN ( n n -- ) {: in out :}
+   s" printf ran" PT-SH-REQUEST in out PT-FILE-SLOTS
+   PT-OUT 3 PT-HEAD PROCESS-STDIO:INHERIT PROCESS-STDIO:INHERIT PROCESS:RUN
+   PT-EXITED drop 2drop ;
+
+: TEST-RUN-HEAD-STDIN ( -- )
+   PT-RUN-FILES {: in out :}
+   s" run: head as stdin is rejected before the child runs" T-LABEL
+   [: in out PT-RUN-HEAD-STDIN ;] E-PROC-SPAWN TTHROWSQ
+   PROCESS:ERRNO FS:EINVAL T=
+   in close  out close
    PT-RUN-OUT$ STR:LEN 0 T= ;
 
 : TEST-RUN-CLOSED-STDIN ( -- )
@@ -1491,9 +1537,12 @@ variable PT-LOOKS                        \ the looks that ran
    TEST-SPAWN-SIGPIPE-DEFAULT
    [: TEST-RUN-STDOUT-CAPACITY ;] E-PROC-STDOUT-CAPACITY TTHROWSQ
    [: TEST-RUN-STDERR-CAPACITY ;] E-PROC-STDERR-CAPACITY TTHROWSQ
+   TEST-RUN-STDOUT-HEAD
+   TEST-RUN-STDERR-HEAD
    TEST-RUN-INHERIT-SLOT
    TEST-RUN-NULL-SLOT
    TEST-RUN-CLOSED-FD
+   TEST-RUN-HEAD-STDIN
    TEST-RUN-CLOSED-STDIN
    TEST-RUN-NULL-STARVED
    TEST-RUN-MISSING

@@ -32,10 +32,11 @@
 \ and reaps the child. DRAINING: once
 \ the child has exited, all it wrote is in the pipes, so each open pipe's
 \ queued count is taken once and exactly that many bytes are read, a byte past
-\ a span among them throwing its overflow code. A pipe a poll before the counts
-\ finds hung up has no writer left; any other has a holder, and the tree is
-\ killed after the counts. What a holder writes after the counts is lost, and
-\ a holder outside the child's tree lives on. stdin not yet written is dropped.
+\ a span among them throwing its overflow code (a head's dropped). A pipe a
+\ poll before the counts finds hung up has no writer left; any other has a
+\ holder, and the tree is killed after the counts. What a holder writes after
+\ the counts is lost, and a holder outside the child's tree lives on. stdin
+\ not yet written is dropped.
 \ ENDED: the child is reaped and every descriptor, the watch's too, closed.
 \
 \ RUN. Runs a spawn.f request with stdin, stdout and stderr each chosen
@@ -45,10 +46,14 @@
 \ child while the parent's is closed. null is the null device, read-only as
 \ stdin and write-only as an output. pipe as stdin has RUN write the span's
 \ bytes and close the pipe; as an output RUN captures the stream into the
-\ span, whose length bounds it. A rejection before the child exists throws
-\ E-PROC-SPAWN, its errno in ERRNO. Once the child runs, E-PROC-OUTPUT,
-\ E-PROC-WAIT, E-PROC-STDOUT-CAPACITY or E-PROC-STDERR-CAPACITY is thrown after
-\ its tree is ended and it is reaped.
+\ span, whose length bounds it. head is an output only: RUN keeps the stream's
+\ first bytes, as many as the span holds, reads the rest to its end and drops
+\ it, so the child runs on and its own status is answered; the stream's cell,
+\ OUT-LEN or ERR-LEN, counts every byte read. A rejection before the child
+\ exists, head as stdin among them (EINVAL), throws E-PROC-SPAWN, its errno in
+\ ERRNO. Once the child runs, E-PROC-OUTPUT, E-PROC-WAIT, or, for a pipe's
+\ byte past its span, E-PROC-STDOUT-CAPACITY or E-PROC-STDERR-CAPACITY is
+\ thrown after its tree is ended and it is reaped.
 
 require src/lib/os-process.f
 require src/lib/engine-id.f
@@ -112,6 +117,7 @@ ENUM stdio
   VARIANT inherit ;VARIANT
   VARIANT null ;VARIANT
   VARIANT pipe FIELD bytes SPAN:span<u8> ;VARIANT
+  VARIANT head FIELD bytes SPAN:span<u8> ;VARIANT
 ;ENUM
 
 PATH-CAP 1 + constant PATHZ-CAP          \ a path of PATH-CAP bytes and its NUL
@@ -791,53 +797,68 @@ public
    fdp buf cap LEN>N lenp @ - lenp READ-UPTO ;
 
 private
-\ code is the stream's overflow code, E-PROC-STDOUT-CAPACITY or
-\ E-PROC-STDERR-CAPACITY, thrown on a byte past the span.
-: PROBE-FULL-STREAM ( ^n n -- ) {: fdp:^ code:n :}
-   fdp @ PROBE 1 SPAN:MAKE OS-FILE:READ RD !
-   RD @ 0 < if E-PROC-OUTPUT THROW-CAPTURE then
-   RD @ 1 > if E-PROC-OUTPUT THROW-CAPTURE then
-   RD @ 0= if
-      fdp CLOSE-CELL
-   else
-      code THROW-CAPTURE
-   then ;
+\ overflow - what a byte past a stream's span does: throws its capacity
+\ code, or drops into buf, scratch that RUN owns and nothing reads.
+ENUM overflow
+  VARIANT throws FIELD code n ;VARIANT
+  VARIANT drops FIELD buf SPAN:span<u8> ;VARIANT
+;ENUM
 
-\ A read that fills the span may leave an overflow byte already in the pipe.
-\ Probe it without waiting, before an expired deadline ends the capture. This
-\ uses poll slot 0 after its read; stderr's slot remains available to the drain.
-: PROBE-READY-FULL-STREAM ( ^n n -- ) {: fdp:^ code:n :}
+\ Reads past the span: one byte for a throwing stream, up to limit bytes, at
+\ most buf's, for a dropping one. End of file closes fdp.
+: PROBE-FULL-STREAM ( ^n ^n overflow n -- ) {: fdp:^ lenp:^ past limit:n :}
+   past MATCH overflow
+     throws OF drop PROBE 1 SPAN:MAKE ENDOF
+     drops OF dup SPAN:LEN limit min SPAN:TAKE ENDOF
+   ;MATCH {: into :}
+   fdp @ into OS-FILE:READ RD !
+   RD @ 0 < if E-PROC-OUTPUT THROW-CAPTURE then
+   RD @ into SPAN:LEN > if E-PROC-OUTPUT THROW-CAPTURE then
+   RD @ 0= if fdp CLOSE-CELL exit then
+   past MATCH overflow
+     throws OF THROW-CAPTURE ENDOF
+     drops OF drop lenp @ RD @ + lenp ! ENDOF
+   ;MATCH ;
+
+\ A filled span may leave bytes past it: probe without waiting, on poll slot
+\ 0 (stderr's is the drain's), before an expired deadline ends the capture.
+: PROBE-READY-FULL-STREAM ( ^n ^n overflow n -- ) {: fdp:^ lenp:^ past limit:n :}
    fdp @ >FD 0 >MS POLL-IN COUNT>N {: ready:n :}
    ready FD:EINTR# negate = if exit then
    ready 0 < if E-PROC-OUTPUT THROW-CAPTURE then
-   ready 0 > if fdp code PROBE-FULL-STREAM then ;
+   ready 0 > if fdp lenp past limit PROBE-FULL-STREAM then ;
 
 \ Reads at most limit bytes. A span left full with limit not yet read probes
-\ for a byte past it.
-: READ-OR-PROBE-STREAM ( ^n ^u8 len ^n n n -- )
-   {: fdp:^ buf:^ cap lenp:^ code:n limit:n :}
+\ past it; dropped bytes' count leaves lenp past the span.
+: READ-OR-PROBE-STREAM ( ^n ^u8 len ^n overflow n -- )
+   {: fdp:^ buf:^ cap lenp:^ past limit:n :}
    cap LEN>N lenp @ - {: room:n :}
-   room 0 <= if fdp code PROBE-FULL-STREAM exit then
+   room 0 <= if fdp lenp past limit PROBE-FULL-STREAM exit then
    fdp buf room limit min lenp READ-UPTO
    cap LEN>N lenp @ = limit RD @ > and if
-      fdp code PROBE-READY-FULL-STREAM
+      fdp lenp past limit RD @ - PROBE-READY-FULL-STREAM
    then ;
 
 \ A drain reads at most its first limit from stdout and its second from
 \ stderr; a limit of 0 leaves that stream.
-: DRAIN-FIXED ( n n ^u8 len ^u8 len -- )
-   {: olim:n elim:n out:^ outcap err:^ errcap :}
+: DRAIN-SPANS ( n n ^u8 len overflow ^u8 len overflow -- )
+   {: olim:n elim:n out:^ outcap opast err:^ errcap epast :}
    olim 0 > if
-      OUT-R out outcap OUT-LEN E-PROC-STDOUT-CAPACITY olim READ-OR-PROBE-STREAM
+      OUT-R out outcap OUT-LEN opast olim READ-OR-PROBE-STREAM
    then
    elim 0 > if
-      ERR-R err errcap ERR-LEN E-PROC-STDERR-CAPACITY elim READ-OR-PROBE-STREAM
+      ERR-R err errcap ERR-LEN epast elim READ-OR-PROBE-STREAM
    then ;
 
-\ A growing capture keeps an output stream in caller-owned storage: SINK, given
-\ a byte count, makes it hold at least that many bytes, keeping its bytes, and
-\ answers its byte 0, as a DYNAMIC-BUFFER u8's reserve then byte 0 do. A
-\ failed growth fails the capture as a read failure does.
+: DRAIN-FIXED ( n n ^u8 len ^u8 len -- )
+   {: olim:n elim:n out:^ outcap err:^ errcap :}
+   olim elim
+   out outcap E-PROC-STDOUT-CAPACITY construct overflow throws
+   err errcap E-PROC-STDERR-CAPACITY construct overflow throws
+   DRAIN-SPANS ;
+
+\ A growing capture reads at most this many bytes a turn; SINK grows the
+\ caller's storage, keeping its bytes, and answers byte 0, or fails the capture.
 $10000 constant GROW-CHUNK
 
 \ SINK's first byte replaces the none READ-GROWING hands in, since catch
@@ -856,7 +877,8 @@ $10000 constant GROW-CHUNK
    {: olim:n elim:n sink err:^ errcap :}
    olim 0 > if OUT-R OUT-LEN sink olim READ-GROWING then
    elim 0 > if
-      ERR-R err errcap ERR-LEN E-PROC-STDERR-CAPACITY elim READ-OR-PROBE-STREAM
+      ERR-R err errcap ERR-LEN E-PROC-STDERR-CAPACITY construct overflow throws
+      elim READ-OR-PROBE-STREAM
    then ;
 
 : DRAIN-GROWING-BOTH ( n n [ n -- ^u8 ] [ n -- ^u8 ] -- )
@@ -1178,6 +1200,7 @@ private
      inherit OF true ENDOF
      null OF false ENDOF
      pipe OF drop false ENDOF
+     head OF drop false ENDOF
    ;MATCH ;
 
 \ Rejects the slot's parent fd as CHECK-FD does; a slot naming no fd passes.
@@ -1196,13 +1219,34 @@ private
    err KEPT? if h 2 CHECK-SLOT then
    h MAP-LEN 3 ?do h i CHECK-SLOT loop ;
 
-\ The span a capture loop takes for a stream: a pipe's, else an empty one.
+\ The bytes a capture loop writes to stdin or reads an output into.
 : BYTES$ ( stdio -- str )
    MATCH stdio
      inherit OF s" " ENDOF
      null OF s" " ENDOF
      pipe OF SPAN:$ ENDOF
+     head OF SPAN:$ ENDOF
    ;MATCH ;
+
+: HEAD? ( stdio -- bool )
+   MATCH stdio
+     inherit OF false ENDOF
+     null OF false ENDOF
+     pipe OF drop false ENDOF
+     head OF drop true ENDOF
+   ;MATCH ;
+
+: OVERFLOW ( stdio n SPAN:span<u8> -- overflow ) {: code:n buf :}
+   MATCH stdio
+     head OF drop buf construct overflow drops ENDOF
+     inherit OF code construct overflow throws ENDOF
+     null OF code construct overflow throws ENDOF
+     pipe OF drop code construct overflow throws ENDOF
+   ;MATCH ;
+
+\ The bytes an output's span keeps of what its length cell counts.
+: KEPT-LEN ( stdio ^n -- len ) {: lenp:^ :}
+   BYTES$ STR:LEN lenp @ min >LEN ;
 
 : OPEN-INPUT ( stdio ^n -- ) {: h:^ :}
    MATCH stdio
@@ -1212,7 +1256,17 @@ private
         h 0 IN-R SLOT!
      ENDOF
      pipe OF drop SETUP-STDIN-FDS h 0 IN-R SLOT! ENDOF
+     head OF
+        drop s" give a child's stdin a head" OS-FILE:EINVAL CANNOT
+        REASON:FIX  s" head keeps an output's first bytes; give stdin "
+        REASON:APPEND  s" inherit, null or pipe" REASON:APPEND
+        E-PROC-SPAWN REASON:STOP
+     ENDOF
    ;MATCH ;
+
+: OPEN-CAPTURED ( ^n n ^n ^n -- ) {: h:^ slot rp:^ wp:^ :}
+   rp wp [: PIPE-CELLS ;] OPEN-PIPE
+   h slot wp SLOT! ;
 
 \ rp and wp are the stream's capture cells; the child's slot gets the write end.
 : OPEN-OUTPUT ( stdio ^n n ^n ^n -- )
@@ -1223,21 +1277,13 @@ private
         [: wp FS:O-WRONLY OPEN-NULL ;] FD-LOCK:WITH
         h slot wp SLOT!
      ENDOF
-     pipe OF
-        drop rp wp [: PIPE-CELLS ;] OPEN-PIPE
-        h slot wp SLOT!
-     ENDOF
+     pipe OF drop h slot rp wp OPEN-CAPTURED ENDOF
+     head OF drop h slot rp wp OPEN-CAPTURED ENDOF
    ;MATCH ;
 
-public
-
-\ Frees the request whatever the outcome. Answers the bytes captured into
-\ stdout's and stderr's spans, 0 for a stream not piped, and the status.
-: RUN ( PROCESS:request stdio stdio stdio -- len len status )
-   {: in out err :}
-   ERASE {: h:^ :}
-   \ Before any descriptor opens, so none takes a closed slot's number.
-   3 0 do h i INHERIT-SLOT loop
+\ RUN once its buffer is taken; frees the request if the opening fails.
+: RUN-TAKEN ( stdio stdio stdio ^n SPAN:span<u8> -- )
+   {: in out err h:^ excess :}
    [: in out err h CHECK-KEPT
       CAPTURE-RESET
       TIME:FOREVER CAPTURE-DEADLINE!
@@ -1246,12 +1292,35 @@ public
       err h 2 ERR-R ERR-W OPEN-OUTPUT ;] catch {: code:n :}
    code 0<> if h RELEASE code throw then
    [: h MINT SPAWN ;] CAPTURE-ADOPT-SPAWN
+   out BYTES$ {: o:str :}
+   err BYTES$ {: e:str :}
+   out E-PROC-STDOUT-CAPACITY excess OVERFLOW {: opast :}
+   err E-PROC-STDERR-CAPACITY excess OVERFLOW {: epast :}
    in BYTES$
-   out BYTES$ dup STR:DATA swap STR:LEN >LEN
-   err BYTES$ dup STR:DATA swap STR:LEN >LEN
-   RUN-STDIN-CAPTURE-ENDING-LOOP
-   CLOSE-ALL-CAPTURE-FDS
-   OUT-LEN @ >LEN ERR-LEN @ >LEN STATUS @ >STATUS ;
+   [: o STR:DATA o STR:LEN >LEN opast e STR:DATA e STR:LEN >LEN epast DRAIN-SPANS ;]
+   false RUN-MACHINE
+   CLOSE-ALL-CAPTURE-FDS ;
+
+public
+
+\ Frees the request whatever the outcome. Answers the bytes each output's
+\ span holds, 0 for inherit and null, and the status.
+: RUN ( PROCESS:request stdio stdio stdio -- len len status )
+   {: in out err :}
+   ERASE {: h:^ :}
+   \ Before any descriptor opens, so none takes a closed slot's number.
+   3 0 do h i INHERIT-SLOT loop
+   \ The heads' scratch, taken before any descriptor opens; both share it, as
+   \ the drain reads one stream at a time.
+   PROBE 0 SPAN:MAKE
+   [: out HEAD? err HEAD? or if
+         drop GROW-CHUNK MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN
+      then ;] catch {: got rc:n :}
+   rc 0<> if h RELEASE rc throw then
+   \ Bound past the check, since a quotation reads the caught cell as stale.
+   got {: excess :}
+   [: in out err h excess RUN-TAKEN ;] [: excess MEM:FREE-SPAN ;] finally
+   out OUT-LEN KEPT-LEN err ERR-LEN KEPT-LEN STATUS @ >STATUS ;
 ;package
 
 s" src/lib/process-reaper.f" required        \ PROCESS:REAPER-START, a pool's reaper, over WAIT
