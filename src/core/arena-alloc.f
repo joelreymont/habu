@@ -12,12 +12,19 @@ private
 \ only the engine packages that EXPORT them do.
 CAST: >TABLE ( ^u8 -- ^a )
 
-\ Callers reset their counters per definition, so no tail init is needed.
+\ An empty store's base may be stale or another store's, and a store in DATA shares
+\ its pages; mremap resizes any other, moving its pages where the system can.
 : ARENA-BYTES-GROW ( ^a n n -- ^a ) {: base:^ oldbytes:n newbytes:n :}
-   newbytes ARENA-ALLOC-BYTES >TABLE {: nb:^ :}
-   base nb oldbytes CELL + 1- CELL / ARENA-FRESH-COPY
-   base oldbytes ARENA-ABANDON
-   nb ;
+   oldbytes 0= IF newbytes ARENA-ALLOC-BYTES >TABLE EXIT THEN
+   base BYTE-VIEW oldbytes REG-DATA-SPAN? IF
+      newbytes ARENA-ALLOC-BYTES >TABLE {: nb:^ :}
+      base nb oldbytes CELL + 1- CELL / ARENA-FRESH-COPY
+      base oldbytes ARENA-ABANDON
+      nb EXIT
+   THEN
+   base oldbytes newbytes mremap 0 <> IF
+      drop newbytes s" a checker arena" REJECTION:MAP-PASS
+   THEN ;
 
 \ Fits need bytes in the mapping pv holds; capv holds its byte count, 0 before
 \ the first mapping. A grow moves the bytes, so an address into them goes stale.

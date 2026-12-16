@@ -490,8 +490,8 @@ variable BUF-U
       OP-END B,
    OP-END B, ;
 
-\ The run moves to MAP-RUN,'s run of L-WANT bytes with its L-HAD pages copied,
-\ and its old pages are freed; a failed map leaves the block with L-IOR -1.
+\ Wasm cannot map pages elsewhere, so the run's L-HAD pages are copied to MAP-RUN,'s run
+\ of L-WANT bytes and its old pages freed; a failed map leaves the block with L-IOR -1.
 : MOVE-RUN, ( -- )
    L-WANT GET,  L-BYTES SET,  MAP-RUN,
    L-IOR GET,  OP-I32-WRAP-I64 B,  0 BR-IF,

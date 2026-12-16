@@ -192,8 +192,8 @@ $8000 constant MEM-RELEASE
    RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32
    RCX RAX ASM-SINK ENC-CMP-RR ;
 
-\ rdi the block, rsi its bytes, rdx the new length; rax a fresh block with rdi's
-\ first min(rsi, rdx) bytes, zero quadwords unstored, rdi freed; carry keeps rdi.
+\ rdi the block, rsi its bytes, rdx the new length; rax a fresh block with rdi's first
+\ min(rsi, rdx) bytes, zero quadwords unstored, rdi freed; carry keeps rdi: Windows cannot move private pages.
 : REMAP, ( -- )
    LBL LBL LBL LBL LBL {: whole:label skip:label tail:label freed:label done:label :}
    PAGE-READWRITE PUSH-IMM,  MEM-COMMIT MEM-RESERVE or PUSH-IMM,
