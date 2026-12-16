@@ -3115,8 +3115,8 @@ DYNAMIC-BUFFER GIVEN-VAL n
    STEPS-N @ k < if false exit then
    true  STEPS-N @ dup k - ?do i STEP-OP @ NDICT:STEP-LIT = and loop ;
 
-\ `/`, `mod` and `fma`, which may lower to a call, and `2>r` `2r>` `2r@`, which
-\ use the return stack.
+\ `/`, whose divisor a narrower emitter's replay may evict, `mod` and `fma`, which may
+\ lower to a call, and `2>r` `2r>` `2r@`, which use the return stack.
 : UNSTEPPED? ( n -- bool ) {: code:n :}
    code 4 =  code 26 = or  code 71 = or  code 22 >= code 24 <= and or ;
 
