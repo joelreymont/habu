@@ -3528,12 +3528,13 @@ EXPORT CHECKER-REG:TS-PTR
 : TOP-ROW-PAD ( n n -- n ) {: row:n cnt:n :}
    row cnt 0 ?DO TOP-UNKNOWN @ swap MK-PUSH dup -1 swap P-LOST! LOOP ;
 
-\ The top cnt entries of row, in order, over base. CHECKER-TOP-LOAD's row is
-\ fresh from E-INST-FROM, which mints every entry and links it only from the
-\ entry above, so the cnt-th entry is relinked to base in place.
-: TOP-ROW-REBASE ( n n n -- n ) {: row:n cnt:n base:n :}
-   cnt 0= IF base EXIT THEN
-   base  row cnt 1 - ROW-DROP-N R-RES  P-REST!
+\ Row's entries, in order, over base; last is its last push (ROW-SIZE).
+\ CHECKER-TOP-LOAD's row is fresh from E-INST-FROM, which mints every entry and
+\ links it only from the entry above, so last is relinked to base in place. A
+\ row its fit emptied keeps a last it no longer holds: base alone.
+: TOP-ROW-REBASE ( n n n -- n ) {: row:n last:n base:n :}
+   row R-RES TAG S-PUSH <> IF base EXIT THEN
+   base last P-REST!
    row ;
 
 : TOP-PUSH ( n -- ) DCUR @ MK-PUSH DCUR ! ;
@@ -3799,12 +3800,15 @@ variable TG-MEMBERS   variable TG-TWINS
    TOP-ROW-TV @ TOP-ROW-RV @ E-INST-COUNTS  TOP-ROW-FLOWS @ EI-FLOWS !  -1 EI-TOP !
    TOP-ROW-OFF @ 0= IF BROW @ live TOP-ROW-PAD DCUR ! ELSE
       TOP-ROW-OFF @ TOP-READ-P @ BYTE-VIEW E-INST-FROM
-      BEGIN dup ROW-CELLS live > WHILE ROW-DROP-1 REPEAT {: row:n :}
-      row row ROW-TERMS  BROW @ live row ROW-CELLS - TOP-ROW-PAD  TOP-ROW-REBASE DCUR !
+      dup ROW-SIZE {: last:n :}                  \ ( row cells )
+      BEGIN dup live > WHILE
+         over R-RES P>TYPE ROW-TERM-CELLS -  swap ROW-DROP-1 swap
+      REPEAT {: row:n cells:n :}
+      row last  BROW @ live cells - TOP-ROW-PAD  TOP-ROW-REBASE DCUR !
    THEN
    TOP-RROW-OFF @ 0= IF EXIT THEN
    TOP-RROW-OFF @ TOP-READ-P @ BYTE-VIEW E-INST-FROM {: rrow:n :}
-   rrow rrow ROW-TERMS RBROW @ TOP-ROW-REBASE RCUR ! ;
+   rrow  rrow ROW-SIZE nip  RBROW @ TOP-ROW-REBASE RCUR ! ;
 
 : TOP-READ-AT ( n -- ^u8 ) TOP-READ-P @ BYTE-VIEW + ;
 
@@ -3825,14 +3829,15 @@ variable TG-MEMBERS   variable TG-TWINS
 \ of maps, so a type variable both rows hold stays one, and the write buffer
 \ becomes the read buffer the next load instantiates; release the step's terms.
 : CHECKER-TOP-SAVE ( -- )
-   DCUR @ ROW-TERMS 0=  RCUR @ ROW-TERMS 0=  and IF
+   DCUR @ R-RES TAG S-PUSH =  RCUR @ R-RES TAG S-PUSH = {: dk:bool rk:bool :}
+   dk 0=  rk 0=  and IF
       0 TOP-ROW-OFF !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !  0 TOP-ROW-FLOWS !  TOP-RELEASE EXIT
    THEN
    -1 TOP-COPYING !
    CELL E-WEND!
    E-COPY-MAPS-RESET
-   DCUR @ ROW-TERMS 0 <> IF DCUR @ ELSE 0 THEN {: d:n :}
-   RCUR @ ROW-TERMS 0 <> IF RCUR @ ELSE 0 THEN {: r:n :}
+   dk IF DCUR @ ELSE 0 THEN {: d:n :}
+   rk IF RCUR @ ELSE 0 THEN {: r:n :}
    d 0 r 0 E-LET-PLAN
    SAVE-KEPT E-NUMBER
    d 0 <> IF d E-COPY ELSE 0 THEN {: off:n :}

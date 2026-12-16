@@ -7018,6 +7018,14 @@ variable CALL-WANT   variable CALL-RET
       P>REST
    REPEAT drop ;
 
+\ Row s's cells and its last push (0 for none).
+: ROW-SIZE ( n -- n n ) {: s:n :}
+   0 0 s                                 \ ( cells last cur )
+   BEGIN R-RES dup TAG S-PUSH = WHILE
+      nip  dup P>TYPE ROW-TERM-CELLS rot + swap
+      dup P>REST
+   REPEAT drop ;
+
 \ ROW-CELLS counted only until cap: tail is the terminal reached, 0 once cap
 \ cells are counted. Cap -1 counts the whole row.
 : ROW-CELLS-UPTO ( n n -- n n ) {: s:n cap:n :}

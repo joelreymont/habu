@@ -416,6 +416,13 @@ private
    70 EXITS
    S\" \"code\":\"E-STALE-READ\"" ERR-HAS?  S\" \"token\":\"c@\"" ERR-HAS? ;
 
+\ A child: unchecked, `drop` takes a cell the stack does not hold. The load
+\ fits the saved row to the empty stack by dropping its every entry.
+: CASE-TAKEN-ROW ( -- )
+   s" a word over a row constant emptied is rejected for reading below the stack" T-LABEL
+   s" true REJECTION:JSON! 1 constant TS-KD drop" 70 EXITS
+   S\" \"code\":\"E-INPUT-UNDERFLOW\"" ERR-HAS?  S\" \"token\":\"drop\"" ERR-HAS? ;
+
 \ A child, whose `using` outlives its program: a used public retired by
 \ `undefine` resolves past it to the global or the live public, as the engine does.
 : SHADOW ( -- )
@@ -641,6 +648,7 @@ public
    CASE-RETURN-BELOW
    CASE-RETURN-BOUND
    CASE-SHORT-ROW
+   CASE-TAKEN-ROW
    CASE-SCOPES
    CASE-NUMERIC
    CASE-CONSTANT-ADMITTED
