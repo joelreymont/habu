@@ -50,6 +50,13 @@ TRUSTED: SEED ( mut-view<p,l,a,u8> -- mut-view<p,l,a,u8> state<p> ) 0 0 ;
    ( read-view<p,p,u8> forall<q,[ read-view<q,q,u8> -- read-view<q,q,u8> ]> n -- read-view<p,p,u8> )
    0 <= IF TAKE-SCOPE ELSE drop THEN ;
 
+\ The copy's two calls leave p on a chain TAKE-SCOPE's unify compresses: the binder reads p
+\ through the link it held before. No verdict hangs on it: p has its chain's kind and end.
+: ID-VIEW ( read-view<a,a,u8> -- read-view<a,a,u8> ) ;
+: GENERIC-SCOPE-COPIED
+   ( read-view<p,p,u8> forall<q,[ read-view<q,q,u8> -- read-view<q,q,u8> ]> -- read-view<p,p,u8> )
+   swap dup ID-VIEW ID-VIEW drop swap TAKE-SCOPE ;
+
 : TAKE-REGION
    ( mut-view<p,p,a,u8> [ mut-view<p,p,a,u8> -- mut-view<p,p,a,u8> ] -- mut-view<p,p,a,u8> )
    drop ;

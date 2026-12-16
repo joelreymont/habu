@@ -3216,6 +3216,22 @@ PTX-BARRIER-DEFAULT
       ELSE dup ISVAR IF PAY TV@ ELSE PAY RV@ THEN THEN
    REPEAT drop ;
 
+\ Whether trail entry e is a compression, which moves no term: a var's or row's link (an
+\ unlink's tag 12 comes with its TVP entry) or a place's far read (PLACES-COMPRESS).
+: TRAIL-COMPRESS? ( n -- bool ) {: e:n :}
+   e 15 and {: tag:n :}
+   tag 12 =  tag 13 = or IF RES-TRUE EXIT THEN
+   tag 9 <> IF RES-FALSE EXIT THEN
+   e 4 rshift 4 - {: k:n :}
+   k 0< IF RES-FALSE EXIT THEN
+   k 9 mod 2 =  k 9 / PLACE-WIDTH mod 6 = and ;
+\ Whether the trail fell below mark or holds an entry above it that is not a compression. Hot
+\ callers test the height against mark first: the call costs more than the common answer.
+: TRAIL-MOVED? ( n -- bool ) {: mark:n :}
+   TRAIL-N @ mark < IF RES-TRUE EXIT THEN
+   TRAIL-N @ mark ?do  i cells TRAIL + @ TRAIL-COMPRESS? 0= IF RES-TRUE unloop EXIT THEN  loop
+   RES-FALSE ;
+
 \ Links each var of a chain to its last bound one, which alone holds the type and
 \ the provenance, so a move of it moves them all. Each link changed is trailed.
 : T-COMPRESS ( n -- )
@@ -7749,20 +7765,24 @@ variable FORALL-INPUT-ROOT   variable FORALL-INPUT-MARK
       a i PARAM>ARG b i PARAM>ARG RECURSE 0= IF RES-FALSE unloop EXIT THEN
    loop
    RES-TRUE ;
-\ Whether v still holds the link it held when the unify began: a bind or compression
-\ link of v on the trail above FORALL-INPUT-MARK was made since.
-: FORALL-PRIOR? ( n -- bool ) {: v:n :}
+\ The link bound var v held when the unify began, false if the unify bound it: v's first
+\ link entry above FORALL-INPUT-MARK, a compression or an unlink, saved the link it replaced.
+: FORALL-PRIOR ( n -- n bool ) {: v:n :}
    v PAY 16 *  v ISROW IF 1 + THEN {: e:n :}
-   TRAIL-N @ FORALL-INPUT-MARK @ ?do
-      i cells TRAIL + @ dup e =  swap e 12 + = or IF RES-FALSE unloop EXIT THEN
-   loop RES-TRUE ;
-\ Steps t along a link made before the unify; a place stands for the origin it copies,
-\ whose scope identities it reads. False at a term with no such link.
+   -1  TRAIL-N @ FORALL-INPUT-MARK @ ?do
+      i cells TRAIL + @ {: x:n :}
+      x e = IF drop UNBOUND RES-FALSE unloop EXIT THEN
+      x e 12 + =  over 0< and IF drop i THEN
+   loop {: at:n :}
+   at 0< IF v ISVAR IF v PAY TV@ ELSE v PAY RV@ THEN RES-TRUE EXIT THEN
+   at cells TRAIL-OLD + @ 1- RES-TRUE ;
+\ Steps t along the link it held when the unify began; a place stands for the origin it
+\ copies, whose scope identities it reads. False at a term with no such link.
 : FORALL-PRIOR-STEP? ( n -- n bool )
    dup PLACE? IF PLACE-ORIGIN RES-TRUE EXIT THEN
    dup T-BOUND-VAR? over R-BOUND-VAR? or 0= IF RES-FALSE EXIT THEN
-   dup FORALL-PRIOR? 0= IF RES-FALSE EXIT THEN
-   dup ISVAR IF PAY TV@ ELSE PAY RV@ THEN RES-TRUE ;
+   dup FORALL-PRIOR 0= IF drop RES-FALSE EXIT THEN
+   nip RES-TRUE ;
 \ Reads the input only through links made before the call's unify: a callback's own
 \ binder and a variable made while matching its quotation are not authority.
 : FORALL-INPUT-VAR* ( n n -- bool ) {: scope:n t0:n :}
@@ -30055,7 +30075,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    U-TRIAL
    a b MOVE-VAR-MEET  ra rb MOVE-VAR-MEET
    \ the trial's first cell holds the trail height it opened at
-   TRAIL-N @ UTRY-TOP @ <> IF
+   TRAIL-N @ UTRY-TOP @ <> IF UTRY-TOP @ TRAIL-MOVED? ELSE RES-FALSE THEN IF
       U-TRIAL  a b ra rb kind CFM-PASS?  RES-FALSE ;U-TRIAL
    ELSE RES-FALSE THEN
    U-UNFAIL ;U-TRIAL ;
@@ -30205,7 +30225,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
       TRAIL-N @
       OUT-LINK-N @ 0 ?do  i OUT-LINK-RAISE  loop
       RES-FALSE LINK-WALK
-   TRAIL-N @ =  OK @ 0= or UNTIL ;
+   dup TRAIL-N @ <> IF TRAIL-MOVED? ELSE drop RES-FALSE THEN 0=  OK @ 0= or UNTIL ;
 \ Each settled hand a call returns flows to the call's outputs. After the links' own judgements,
 \ so a hand the signature's input rejects is named at the call.
 : LINK-OUTS ( -- ) RES-TRUE LINK-WALK ;
