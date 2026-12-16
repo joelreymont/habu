@@ -23043,14 +23043,19 @@ private
    THEN
    s CHECKER-GLOBAL-SYM ;
 
-: CHECKER-RECORD-SYM? ( str -- n ) {: s:str :}
-   s CHECKER-QUALIFIED? IF CHECKER-QPKG$ CHECKER-QTAIL$ CHECKER-PUBLIC-SYM? EXIT THEN
+\ CHECKER-RECORD-SYM? of s, which the split cells hold split: Q is its
+\ CHECKER-QUALIFIED?.
+: SPLIT-SYM? ( str bool -- n ) {: s:str q:bool :}
+   q IF CHECKER-QPKG$ CHECKER-QTAIL$ CHECKER-PUBLIC-SYM? EXIT THEN
    CHECKER-QBAD-TOK @ IF 0 EXIT THEN
    CHECKER-PKG-CONTEXT {: pkg:str vis:n :}
    vis CHECKER-PACKAGE-NONE <>  vis CHECKER-PACKAGE-GLOBAL <>  and IF
       pkg vis s CHECKER-PKG-SYM? EXIT
    THEN
    s CHECKER-GLOBAL-SYM? ;
+
+: CHECKER-RECORD-SYM? ( str -- n ) {: s:str :}
+   s  s CHECKER-QUALIFIED?  SPLIT-SYM? ;
 
 \ The spans are the symbol pool's, borrowed until the next intern can grow it.
 : CHECKER-SYM-IDENTITY ( n -- str str n )
@@ -23122,10 +23127,10 @@ variable CK-PEND-IX
    off1 CK-PEND-FLOOR @ >  ndict@ CK-PEND-IX @ =  and 0= IF RES-FALSE EXIT THEN
    off1 1 - E-PTR ER.ACTIVE @ EFF-DELETED <> ;
 
-: CK-PENDING-SYM ( str -- n ) {: s:str :}
+: CK-PENDING-SYM ( str bool -- n ) {: s:str q:bool :}
    CK-CLOSED-SYM @ CK-CLOSED-IX @ CK-CLOSED-OFF @ CK-PEND-SYM {: last:n :}
    last 0=  CHK-CAND @ 0=  and IF 0 EXIT THEN
-   s CHECKER-RECORD-SYM? {: sym:n :}
+   s q SPLIT-SYM? {: sym:n :}
    sym 0= IF 0 EXIT THEN
    sym last = IF sym EXIT THEN
    sym CK-SCOPE-PENDING? IF sym EXIT THEN
@@ -23184,9 +23189,10 @@ EXPORT XREF:OCC@
    occ e !  sym e 1 cells + !
    sym RSYM-HI @ max RSYM-HI ! ;
 
-: CK-REC-FIND ( str ^n -- n ) {: s:str rec:^ :}
+\ s is split as SPLIT-SYM? takes it.
+: CK-REC-FIND ( str ^n bool -- n ) {: s:str rec:^ q:bool :}
    rec CK-REC-WID {: wid:n :}
-   s CHECKER-QUALIFIED? IF
+   q IF
       \ NAME:tail with NAME open reaches the global tail
       wid WL:GLOBAL? IF CHECKER-QTAIL$ CHECKER-GLOBAL-SYM? EXIT THEN
       CHECKER-QPKG$ CHECKER-QTAIL$ CHECKER-PUBLIC-SYM? EXIT
@@ -23199,13 +23205,12 @@ EXPORT XREF:OCC@
    wid data-base ENCLOSING:PUB + @ = IF pkg TOP$ SYM-PUBLIC s CHECKER-PKG-SYM? EXIT THEN
    s wid CK-USED-INDEX CK-USED-SYM@ ;
 
-\ A hit still splits s: callers read the split cells after the bind, and a
-\ facts read may have overwritten them.
-: CK-REC-BIND ( str ^n -- n ) {: s:str rec:^ :}
+\ s is split as SPLIT-SYM? takes it.
+: CK-REC-BIND ( str ^n bool -- n ) {: s:str rec:^ q:bool :}
    rec REC>INDEX {: ord:n :}
    ord RSYM@ {: sym:n :}
-   sym 0 <> IF s CHECKER-QUALIFIED? drop  sym EXIT THEN
-   s rec CK-REC-FIND {: found:n :}
+   sym 0 <> IF sym EXIT THEN
+   s rec q CK-REC-FIND {: found:n :}
    ord found RSYM!
    found ;
 
@@ -23224,11 +23229,12 @@ EXPORT CHECKER-OVERLAY:HIDE
 EXPORT CHECKER-RESOLVE:bare-scope-find
 
 \ Whether the record bound to s, if any, lies beyond the horizon; hidden if so.
+\ It splits s: HORIZON-FIND takes no answer, as the EXPORT words call it too.
 : BOUND-BEYOND? ( nullable<n> str -- bool ) {: s:str :}
    MATCH nullable
       none OF RES-FALSE ENDOF
       some OF {: rec:^ :}
-         s rec CK-REC-BIND SYM-BEYOND? dup IF rec HIDE THEN
+         s rec  s CHECKER-QUALIFIED?  CK-REC-BIND SYM-BEYOND? dup IF rec HIDE THEN
       ENDOF
    ;MATCH ;
 
@@ -23336,15 +23342,16 @@ variable BODY-WALK      \ a definition body's walk runs (CHECK-SCAN)
    rank RB-NONE = IF s RECOVERY-USED-BIND EXIT THEN
    0 ;
 
-: RECOVERY-BIND ( str nullable<n> -- n ) {: s:str rec:nullable<n> :}
-   s CHECKER-QUALIFIED? IF rec RECOVERY-QUALIFIED EXIT THEN
+\ s is split as SPLIT-SYM? takes it.
+: RECOVERY-BIND ( str nullable<n> bool -- n ) {: s:str rec:nullable<n> q:bool :}
+   q IF rec RECOVERY-QUALIFIED EXIT THEN
    s rec RECOVERY-RANK RANK-BIND ;
 
 \ The definition of s the load rejected, when a check asks; 0 for none. The
 \ dictionary holds no record of s.
 : TOP-REJECTED ( str -- n ) {: s:str :}
    TOP-ASKED @ 0=  MULTI-ERR? 0=  or IF 0 EXIT THEN
-   s NULLABLE:NONE RECOVERY-BIND ;
+   s NULLABLE:NONE  s CHECKER-QUALIFIED?  RECOVERY-BIND ;
 
 \ Reads a bound record's facts text into the stores the first time a lookup binds
 \ it (CHECK:READ-BOUND, which needs words defined below).
@@ -23396,15 +23403,18 @@ EXPORT CHECKER-RESOLVE:USED-ONLY?
       some OF drop ENDOF
    ;MATCH ;
 
+\ w is split here: the words given Q and LIVE-BIND's callers read the split
+\ cells it leaves.
 : LIVE-BIND ( str -- n n ) {: w:str :}
    NULLABLE:NONE BIND-REC !  0 BIND-PEND-IX !  0 BIND-PEND-OFF !
    0 BIND-SEEDED !  0 BIND-IMM !
-   w CHECKER-QUALIFIED? 0= IF
+   w CHECKER-QUALIFIED? {: q:bool :}
+   q 0= IF
       CHECKER-QBAD-TOK @ IF 0 0 EXIT THEN
       AUTHORITY 0= TOP-STEP @ 0= and IF drop drop 0 EXIT-STATUS:REJECTED EXIT THEN
       drop drop
    THEN
-   w CK-PENDING-SYM {: pending:n :}
+   w q CK-PENDING-SYM {: pending:n :}
    pending 0 <> IF
       ndict@ BIND-PEND-IX !  pending USIG-NEWEST BIND-PEND-OFF !
       \ The checker may still call this declaration pending after the engine
@@ -23424,7 +23434,7 @@ EXPORT CHECKER-RESOLVE:USED-ONLY?
    rec used FOUND-IMM? BIND-IMM !
    flags BIND-SCOPE-SEEDED and BIND-SEEDED !
    MULTI-ERR?  BODY-WALK @ WRITE-WINDOW @ or  TOP-STEP @ TOP-ASKED @ and or  0 <> and IF
-      w rec RECOVERY-BIND {: rsym:n :}
+      w rec q RECOVERY-BIND {: rsym:n :}
       rsym 0 <> IF rsym 0 EXIT THEN
    THEN
    rec used USED-ONLY? IF -1 WALK-USED ! THEN
@@ -23432,13 +23442,13 @@ EXPORT CHECKER-RESOLVE:USED-ONLY?
    rec MATCH nullable
       none OF
          two IF -1 USING-UNBOUND !  w CK-USED-MARK  0 E-USING-AMBIGUOUS EXIT THEN
-         w CHECKER-QUALIFIED? IF 0 0 EXIT THEN
+         q IF 0 0 EXIT THEN
          w CK-AXIOM-SYM 0 EXIT
       ENDOF
       some OF ENDOF
    ;MATCH {: found:^ :}
    found FACTS-READ-XT
-   w found CK-REC-BIND {: sym:n :}
+   w found q CK-REC-BIND {: sym:n :}
    rec BIND-REC !
    found CK-REC-WID WL:GLOBAL? IF                     \ a used public exporting the bound global's tail
       two IF w CK-USED-MARK  0 E-USING-AMBIGUOUS EXIT THEN

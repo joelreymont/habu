@@ -4296,8 +4296,8 @@ package CHECK
 \ there, as a top step is (TOP-GUEST): it parses above the term pools' marks,
 \ and the parser's and recorder's cells, which the caller may hold, are saved
 \ and given back however the read ends. One read is open at a time.
-\ The qualified-name split is one: EXPORT reads its operand's after the word's
-\ facts are read, where every other reader splits its own token again.
+\ The qualified-name split is one: a lookup and EXPORT read their token's
+\ after its facts are read.
 \ GUEST-POOLS saves 16 cells, GUEST-PARSER 43, GUEST-LATCHES 6; GUEST-POINTERS
 \ saves 12 pointers.
 16 43 + 6 +  constant GUEST-CAP
