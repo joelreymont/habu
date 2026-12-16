@@ -69,6 +69,17 @@ private
    [: s\" {\"a\":1,\"b\":{\"c\":1,\"d\":2,\"c\":3}}" PARSED ;] JSON:E-MEMBER TTHROWSQ
    JSON:E-MEMBER
    s\" 1:25: expected a member name not used before in this object, found `\"c\"`; remove the repeated member"
+   SAID
+   s" PARSE checks an object of many keys inside another" T-LABEL
+   [: s\" {\"a\":{\"a\":0,\"k1\":1,\"k2\":2,\"k3\":3,\"k4\":4,\"k5\":5,\"k6\":6,\"k7\":7,\"k8\":8},\"a\":1}" PARSED ;]
+   JSON:E-MEMBER TTHROWSQ
+   JSON:E-MEMBER
+   s\" 1:70: expected a member name not used before in this object, found `\"a\"`; remove the repeated member"
+   SAID
+   [: s\" {\"a\":1,\"b\":{\"k0\":0,\"k1\":1,\"k2\":2,\"k3\":3,\"k4\":4,\"k5\":5,\"k6\":6,\"k7\":7,\"k3\":9}}" PARSED ;]
+   JSON:E-MEMBER TTHROWSQ
+   JSON:E-MEMBER
+   s\" 1:69: expected a member name not used before in this object, found `\"k3\"`; remove the repeated member"
    SAID ;
 
 : GOT ( str str -- str ) {: t:str n:str :}

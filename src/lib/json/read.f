@@ -1,9 +1,10 @@
 \ read.f - the JSON pull/cursor reader. A file of package JSON
 \ (src/lib/json.f).
 \
-\ FIRST-REPEAT groups an object's decoded keys a byte at a time: a group
-\ agreeing on its first d bytes splits by the first byte after d its
-\ keys do not all share, a key's end a class of its own, each part kept
+\ FIRST-REPEAT compares each key of an object of fewer than GROUP-LEAST keys
+\ with those before it. It groups a larger object's decoded keys a byte at a
+\ time: a group agreeing on its first d bytes splits by the first byte after
+\ d its keys do not all share, a key's end a class of its own, each part kept
 \ in document order, until a part is one key, two keys compared whole or
 \ keys that all end, which are equal. The second of equal keys is their
 \ earliest repeat; each byte is read a fixed number of times.
@@ -1673,8 +1674,8 @@ private
 \ The classes a key has at a byte: its end and the 256 byte values.
 257 constant CLASS-COUNT
 
-\ The vectors keep the most keys held at once, the room at most their
-\ raw bytes; classes is a fixed CLASS-COUNT 2 * cells.
+\ The vectors but classes keep the most keys held at once, the room at most
+\ their raw bytes; spare and classes stay zero until an object groups its keys.
 STRUCTURE keys DERIVE addr
    FIELD table ^VEC:vector<n>
    FIELD indices ^VEC:vector<n>
@@ -1704,8 +1705,6 @@ STRUCTURE keys DERIVE addr
    HEAP:ALLOCATOR {: al:^ :}
    al KEYS-FIRST [type] n VEC:NEW keys KEYS-TABLE !
    al KEYS-FIRST [type] n VEC:NEW keys KEYS-INDICES !
-   al KEYS-FIRST [type] n VEC:NEW keys KEYS-SPARE !
-   al CLASS-COUNT 2 * >U32 [type] n VEC:NEW keys KEYS-CLASSES !
    al KEYS-FIRST [type] n VEC:NEW keys KEYS-PLACES !
    al KEYS-FIRST cells >U32 [type] u8 VEC:NEW keys KEYS-ROOM ! ;
 
@@ -1952,15 +1951,44 @@ STRUCTURE keys DERIVE addr
    begin dup k <> while keys NEXT-GROUP repeat drop ;
 
 
+\ Below this many keys, at most 21 comparisons cost less than making the
+\ grouping storage and running a pass.
+8 constant GROUP-LEAST
+
+\ The least of keys lo..k-1 that decodes as one before it in the range, k
+\ when there is none.
+: SCAN-REPEAT ( ^keys n n -- n )
+   {: keys:^ lo:n k:n :}
+   keys TABLE keys ROOM {: table:^ room:^ :}
+   k lo ?do
+      i lo ?do
+         table room j KEY$  table room i KEY$ STR:=
+         if j unloop unloop exit then
+      loop
+   loop k ;
+
+: OPEN-GROUPS ( ^keys -- )
+   {: keys:^ :}
+   keys KEYS-CLASSES @ NULL-PTR <> if exit then
+   HEAP:ALLOCATOR {: al:^ :}
+   al KEYS-FIRST [type] n VEC:NEW keys KEYS-SPARE !
+   al CLASS-COUNT 2 * >U32 [type] n VEC:NEW keys KEYS-CLASSES ! ;
+
+: GROUPED-REPEAT ( ^keys n n -- n )
+   {: keys:^ lo:n k:n :}
+   keys OPEN-GROUPS
+   keys KEYS-INDICES @ k VEC:ENSURE-N
+   keys KEYS-SPARE @ k VEC:ENSURE-N
+   keys ORDER lo k FILL-ORDER
+   keys lo k GROUP-REPEAT ;
+
 \ The earliest of keys lo..k-1 that decodes as one before it in the
 \ range.
 : FIRST-REPEAT ( ^keys n -- option<n> )
    {: keys:^ lo:n :}
    keys TABLE @ {: k:n :}
-   keys KEYS-INDICES @ k VEC:ENSURE-N
-   keys KEYS-SPARE @ k VEC:ENSURE-N
-   keys ORDER lo k FILL-ORDER
-   keys lo k GROUP-REPEAT {: at:n :}
+   k lo - GROUP-LEAST <
+   if keys lo k SCAN-REPEAT else keys lo k GROUPED-REPEAT then {: at:n :}
    at k = if OPTION:NONE exit then
    at OPTION:SOME ;
 
