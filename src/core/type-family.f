@@ -3836,6 +3836,7 @@ EXPORT CHECKER-RESOLVE:REC>INDEX
 EXPORT CHECK:FACTS@
 EXPORT CHECK:LINEAR-TEXT?
 EXPORT CHECK:RECORD-TEXT?
+EXPORT CHECK:NMAP-HW
 EXPORT CHECK:NMAP-SLOT
 EXPORT CHECK:SGBAD-AMBIG!
 EXPORT CHECK:SIG-SCOPE$
@@ -4548,7 +4549,7 @@ TFAM-INST-LIN-INSTALL
       node SCHEMA-C@ 0 ?do
          node SCHEMA-B@ i + SCHEMA-ROOT@
          dup SCHEMA-PARAM? IF
-            dup SCHEMA-A@ TFAM-DECL-PARAM>CHAR drop 97 - NMAP-SLOT @
+            dup SCHEMA-A@ TFAM-DECL-PARAM>CHAR drop 97 - NMAP-SLOT @ 1 -
             node SCHEMA-A@ i TFAM-PK@
             dup PK-SCOPE = IF over TVK-SCOPE! THEN
             PK-REGION = IF TVK-REGION! ELSE drop THEN
@@ -4682,7 +4683,7 @@ TFAM-MEMBERS-INSTALL
 \ Letters the type variable ID in NMAP as a signature spells parameter INDEX.
 : FRESH-LETTER ( n n -- ) {: id:n index:n :}
    index TFAM-DECL-PARAM>CHAR 0= IF drop EXIT THEN
-   97 - NMAP-SLOT id swap ! ;
+   97 - dup NMAP-SLOT id 1 + swap !  1 + NMAP-HW @ max NMAP-HW ! ;
 
 \ A fresh variable for parameter INDEX of FAM, kinded as a signature kinds the
 \ parameter it spells there and lettered as signature parameter LETTER.

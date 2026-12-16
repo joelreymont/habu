@@ -57,12 +57,6 @@ global
 \ written since its map would make the page resident.
 : ARENA-CELL! ( n ^n -- ) 2dup @ = IF 2drop EXIT THEN ! ;
 
-: ARENA-CELLS-UNBOUND ( ^n n n -- ) {: base:^ from:n to:n :}
-   from begin dup to < while {: i:n :}
-      UNBOUND i cells base + !
-      i 1 +
-   repeat drop ;
-
 \ Zeroes cells from..to-1, storing only over a non-zero cell, so a page no
 \ store reached holds no memory.
 : ARENA-CELLS-ZERO ( ^n n n -- ) {: base:^ from:n to:n :}

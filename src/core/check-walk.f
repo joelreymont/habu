@@ -2595,7 +2595,7 @@ package CHECKER-IDENTITY
 \ cast through it hands out neither: every binding of it is checked.
 : STORED-RAISE ( -- )
    0 BEGIN dup 26 < WHILE
-      dup NMAP-SLOT @
+      dup NMAP-SLOT @ 1 -
       dup 0 >= IF
          dup TVK@ TVK-STORED = IF dup NSCOPE-RAISE MD-STORED-LINEAR over NLINEAR-RAISE THEN
       THEN drop
@@ -4311,7 +4311,7 @@ variable GUEST-MEMBERS   \ the member rows' count: READ-LEAVE drops those the re
 variable GUEST-TWINS    \ the twins entries' count: READ-LEAVE drops those the read made
 PTR-TABLE-BASE GUEST-FAM-A-P
 TABLE-BASE GUEST-FAM-U-P   variable GUEST-FAM-CAP
-TABLE-BASE GUEST-NMAP-P   variable GUEST-NMAP-CAP
+TABLE-BASE GUEST-NMAP-P   variable GUEST-NMAP-CAP   variable GUEST-NMAP-HW
 TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP   variable GUEST-ROWMAP-HW
 }SCRATCH
 
@@ -4380,6 +4380,7 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP   variable GUEST-ROWMAP-HW
 : GUEST-MAPS ( -- )
    NMAP-P @  GUEST-NMAP-P @ NMAP-P !  GUEST-NMAP-P !
    NMAP-CAP @  GUEST-NMAP-CAP @ NMAP-CAP !  GUEST-NMAP-CAP !
+   NMAP-HW @  GUEST-NMAP-HW @ NMAP-HW !  GUEST-NMAP-HW !
    ROWMAP-P @  GUEST-ROWMAP-P @ ROWMAP-P !  GUEST-ROWMAP-P !
    ROWMAP-CAP @  GUEST-ROWMAP-CAP @ ROWMAP-CAP !  GUEST-ROWMAP-CAP !
    ROWMAP-HW @  GUEST-ROWMAP-HW @ ROWMAP-HW !  GUEST-ROWMAP-HW ! ;
