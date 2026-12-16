@@ -429,6 +429,8 @@ variable PEEP-P
       r r 1+ b o i 16 * +  ld if ENC-LDP else ENC-STP then buf W32+
    loop ;
 
+: HEAD ( n ^VEC:vector<u8> -- ) 2drop ;
+
 : PROLOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
    bytes FRAME-SIZE {: f:n :}
    RECORDED? 0= if f false buf SP-ADJ exit then
@@ -944,9 +946,9 @@ variable PEEP-P
 
 \ ---- control -----------------------------------------------------------------
 \ The branch primitives LABEL emits through. A forward branch is its number
-\ in the open unit's list, and a head a raw offset.
+\ in the open unit's list, and a head the label PLACE:MARK files.
 
-\ A branch of the form, with its condition or register, to a raw offset or -1.
+\ A branch of the form, with its condition or register, to a head or -1.
 : BRANCH ( n n n -- LABEL:branch )
    INSN BR+ ;
 
@@ -1166,6 +1168,7 @@ variable PEEP-P
    ['] LOOP-NEXT k LABEL:LOOP-NEXT-XT !
    ['] LOOP-STEP k LABEL:LOOP-STEP-XT !
    ['] UNIT-RESET k PLACE:UNIT-RESET-XT !
+   ['] HEAD k PLACE:HEAD-XT !
    ['] PROLOGUE k PLACE:PROLOGUE-XT !
    ['] EPILOGUE k PLACE:EPILOGUE-XT !
    ['] UNIT-PUT k PLACE:UNIT-PUT-XT !

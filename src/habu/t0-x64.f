@@ -20,7 +20,7 @@
 \ Windows x64 leaf's, which has no red zone, by `sub rsp` alone. The cells are
 \ addressed from rsp, and whether a unit calls is known only at its close, so
 \ each access whose offset could be a red-zone one keeps a disp8, even of 0;
-\ PROLOGUE rewrites it, or drops a 0 the unit's form keeps above rsp. The
+\ HEAD rewrites it, or drops a 0 the unit's form keeps above rsp. The
 \ record's cell and the frame, rounded to 16, keep rsp 16-byte aligned at a
 \ call when the body was entered by an aligned call.
 \
@@ -281,12 +281,15 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 
 \ The unit's form: a record when it calls or its frame is past the red zone, a
 \ red-zone frame when a SysV leaf's fits there, else `sub rsp` alone.
-: PROLOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
+: HEAD ( n ^VEC:vector<u8> -- ) drop {: bytes:n :}
    RED-ZONE? {: red:bool :}
    LINKED @ 0<>  bytes RED-ZONE-BYTES > red and  or  if 1 else 0 then RECORDED !
    RECORDED @ 0=  red and  if 1 else 0 then RED !
    RED @ if bytes RED-PATCH exit then
-   ZERO-CUT
+   ZERO-CUT ;
+
+: PROLOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
+   RED @ if exit then
    RECORDED @ if  FRAME-REG buf ENC-PUSH  FRAME-REG RSP buf ENC-MOV-RR  then
    bytes 0= if exit then
    bytes SHORT? if RSP bytes >IMM8 buf ENC-SUB-RI8 exit then
@@ -908,9 +911,9 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 
 \ ---- control -----------------------------------------------------------------
 \ The branch primitives LABEL emits through. A forward branch is its number
-\ in the open unit's list, and a head a raw offset.
+\ in the open unit's list, and a head the label PLACE:MARK files.
 
-\ A branch of the form, with its condition or 0, to a raw offset or -1.
+\ A branch of the form, with its condition or 0, to a head or -1.
 : BRANCH ( n n n -- LABEL:branch ) {: form:n arg:n to:n :}
    to 0 >= if SETTLE then
    form arg to BRANCH-HOLE BR+ {: b:LABEL:branch :}
@@ -1192,6 +1195,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    ['] LOOP-NEXT k LABEL:LOOP-NEXT-XT !
    ['] LOOP-STEP k LABEL:LOOP-STEP-XT !
    ['] UNIT-RESET k PLACE:UNIT-RESET-XT !
+   ['] HEAD k PLACE:HEAD-XT !
    ['] PROLOGUE k PLACE:PROLOGUE-XT !
    ['] EPILOGUE k PLACE:EPILOGUE-XT !
    ['] UNIT-PUT k PLACE:UNIT-PUT-XT !

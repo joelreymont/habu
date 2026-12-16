@@ -310,7 +310,7 @@ private
 : PLACED-CODE ( -- ^VEC:vector<u8> )
    SPARE MADE {: new:^ :}
    new 0 VEC:RESIZE
-   ASM-SINK new s" " RELAX:COPY
+   ASM-SINK new s" " s" " RELAX:COPY
    RELAX:BRANCHES 0 ?do
       i RELAX:BR-AT @ {: at:n :}
       new at RELAX:PLACED VEC:AT  CODE at + c@  i RELAX:BR-LEN @  0 BRANCH-PUT
@@ -356,7 +356,7 @@ public
 : PLACE-BRANCHES ( -- )
    GROWING? 0= if exit then
    FILE-BRANCHES
-   0 ['] GROWTH RELAX:SIZE
+   0 0 ['] GROWTH RELAX:SIZE
    PLACE-SITES PLACE-LABELS PLACE-ENDS
    PLACED-CODE  SINK @ SPARE !  NULLABLE:SOME SINK ! ;
 

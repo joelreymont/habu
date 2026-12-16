@@ -7,7 +7,7 @@
 \ below; its FILL-SLOT stores them in its architecture's slot of each cell, and
 \ this file's structure words in the seam's control and loop cells.
 \ A branch is the number a forward primitive answers, read back only by RESOLVE
-\ and ENTRY-EQ; a head is an offset MARK answered. Comparisons are signed.
+\ and ENTRY-EQ; a head is the label MARK answered. Comparisons are signed.
 
 require src/habu/t0-emit.f
 

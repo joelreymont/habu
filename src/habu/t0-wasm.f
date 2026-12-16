@@ -60,7 +60,7 @@ using PLACE
 \ none in a unit that names no float vreg. A frame slot is an i64 whatever class
 \ stored it. The float locals follow the frame, which is final only once CLOSE
 \ has cut the unread stores, so each float local's index is a padded five-byte
-\ field PROLOGUE writes.
+\ field HEAD writes.
 0 constant L-CTX
 1 constant L-SP
 2 constant L-AT
@@ -146,7 +146,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : GET-REG ( vreg -- ) REG GET, ;
 : SET-REG ( vreg -- ) REG SET, ;
 
-\ Float vreg k's local index field, holding k until PROLOGUE adds the first float
+\ Float vreg k's local index field, holding k until HEAD adds the first float
 \ local's index.
 : FSITE, ( n -- ) {: k:n :}
    NFSITE @ {: j:n :}
@@ -737,13 +737,13 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    NFLOAT @ 0 > if NFLOAT @ buf U32+  F64 buf B+ then ;
 
 \ A Wasm unit has no machine frame: its head declares the locals, loads SP and
-\ takes the records.
-: PROLOGUE ( n ^VEC:vector<u8> -- ) nip {: buf:^ :}
+\ takes the records, and REC-RELEASE gives them back at each return.
+: HEAD ( n ^VEC:vector<u8> -- ) nip {: buf:^ :}
    FLOAT-FIELDS
    buf LOCALS+  buf SP@+
    REC-CELLS @ 0 > if REC-CELLS @ buf TAKE+ then ;
 
-\ REC-RELEASE gives the records back at each return.
+: PROLOGUE ( n ^VEC:vector<u8> -- ) 2drop ;
 : EPILOGUE ( n ^VEC:vector<u8> -- ) 2drop ;
 
 \ The link writes the field: a quotation's address is its function's table slot.
@@ -857,6 +857,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    ['] LOOP-STEP k EMIT-LOOP-STEP-XT !
    ['] LOOP-CLOSE k EMIT-LOOP-CLOSE-XT !
    ['] UNIT-RESET k PLACE:UNIT-RESET-XT !
+   ['] HEAD k PLACE:HEAD-XT !
    ['] PROLOGUE k PLACE:PROLOGUE-XT !
    ['] EPILOGUE k PLACE:EPILOGUE-XT !
    ['] ADR-PUT k PLACE:ADR-PUT-XT !

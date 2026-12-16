@@ -3,9 +3,11 @@
 \
 \ An emitter appends the open unit's body to RAW and files each site it must
 \ find again at its raw offset, HERE-OFF. CLOSE appends the placed unit to OUT:
-\ the prologue, then the body with RELAX's insertions. EPI+ inserts an
-\ epilogue, the fixed insertion, before the way out emitted next; BR+ files a
-\ branch, whose placeholder is its hole.
+\ its head, then the body with RELAX's insertions. PRO+ inserts a prologue,
+\ which makes the frame, before the instruction emitted next, and each unit
+\ files one at its start; EPI+ inserts an epilogue, which ends it, before the
+\ way out emitted next. BR+ files a branch, whose placeholder is its hole, and
+\ MARK and RESOLVE file the labels branches land on.
 \
 \ A native target's cells, lowest first: env cell, record cells, slots
 \ (REC-OFF, SLOT-OFF), from a base the target places; Wasm's slots are locals.
@@ -33,15 +35,18 @@ package PLACE
 public
 
 \ ---- the target's hooks ------------------------------------------------------
-\ UNIT-RESET clears the target's own state. PROLOGUE and EPILOGUE append the
-\ code for a machine frame of n bytes; PROLOGUE runs once the frame is final,
-\ before RAW is copied, and may patch RAW. The rest take placed offsets in OUT:
+\ UNIT-RESET clears the target's own state. HEAD appends the code that starts
+\ a unit whose machine frame is n bytes; it runs once the frame is final,
+\ before the body is sized, and may patch RAW and set its cuts. PROLOGUE and
+\ EPILOGUE append the code that makes and ends that frame, inserted at each
+\ PRO+ and EPI+. The rest take placed offsets in OUT:
 \ UNIT-PUT writes the call, or the tail branch when its flag is true, at the
 \ first n to the unit at the second, ADR-PUT puts the quotation address at the
 \ first n to the second, and BRANCH-PUT writes branch k
 \ ( k at to ). BRANCH-LEN ( k d ) answers the bytes branch k takes beyond its
 \ placeholder, d the distance from the placeholder's start to the target.
 ARCHES TYPED-BUFFER UNIT-RESET-XT [ -- ]
+ARCHES TYPED-BUFFER HEAD-XT [ n ^VEC:vector<u8> -- ]
 ARCHES TYPED-BUFFER PROLOGUE-XT [ n ^VEC:vector<u8> -- ]
 ARCHES TYPED-BUFFER EPILOGUE-XT [ n ^VEC:vector<u8> -- ]
 ARCHES TYPED-BUFFER UNIT-PUT-XT [ n n bool -- ]
@@ -59,6 +64,7 @@ private
 \ Each vector is made on its first read.
 TYPED-VARIABLE RAW-V nullable<VEC:vector<u8>> SCRATCH-ONLY \ the open unit's body
 TYPED-VARIABLE OUT-V nullable<VEC:vector<u8>> SCRATCH-ONLY \ the closed units, BYTES
+TYPED-VARIABLE PRO-V nullable<VEC:vector<u8>> SCRATCH-ONLY \ the open unit's prologue, built at CLOSE
 TYPED-VARIABLE EPI-V nullable<VEC:vector<u8>> SCRATCH-ONLY \ the open unit's epilogue, built at CLOSE
 
 \ The vector c holds, made when it holds none.
@@ -70,6 +76,7 @@ TYPED-VARIABLE EPI-V nullable<VEC:vector<u8>> SCRATCH-ONLY \ the open unit's epi
       some OF ENDOF
    ;MATCH ;
 
+: PRO ( -- ^VEC:vector<u8> ) PRO-V MADE ;
 : EPI ( -- ^VEC:vector<u8> ) EPI-V MADE ;
 
 public
@@ -109,6 +116,7 @@ DYNAMIC-BUFFER QUOT-SITE n            \ the address in OUT that names each unit
 : SLOT ( -- n ) EMIT-SELECTED ;
 
 : UNIT-RESET ( -- ) SLOT UNIT-RESET-XT @ execute ;
+: HEAD ( n ^VEC:vector<u8> -- ) SLOT HEAD-XT @ execute ;
 : PROLOGUE ( n ^VEC:vector<u8> -- ) SLOT PROLOGUE-XT @ execute ;
 : EPILOGUE ( n ^VEC:vector<u8> -- ) SLOT EPILOGUE-XT @ execute ;
 : UNIT-PUT ( n n bool -- ) SLOT UNIT-PUT-XT @ execute ;
@@ -142,21 +150,23 @@ public
    at k USITE-AT !  u k USITE-UNIT !  tail k USITE-TAIL !
    k 1 + NUSITE ! ;
 
-\ The epilogue goes in before the instruction emitted next.
+\ The prologue and the epilogue go in before the instruction emitted next.
+: PRO+ ( -- ) HERE-OFF RELAX:PRO+ ;
 : EPI+ ( -- ) HERE-OFF RELAX:FIXED+ ;
 
-\ A branch of the form and its argument to raw offset to, -1 until RESOLVE,
-\ with a placeholder of hole bytes, above 0, appended for BRANCH-PUT to write.
+\ A branch of the form and its argument to head to, -1 until RESOLVE, with a
+\ placeholder of hole bytes, above 0, appended for BRANCH-PUT to write.
 : BR+ ( n n n n -- LABEL:branch ) {: form:n arg:n to:n hole:n :}
-   HERE-OFF to hole RELAX:BRANCH+ {: k:n :}
+   HERE-OFF -1 hole RELAX:BRANCH+ {: k:n :}
+   to 0 >= if to k RELAX:TO! then
    k 1 + BR-FORM-RESERVE  k 1 + BR-ARG-RESERVE
    form k BR-FORM !  arg k BR-ARG !
    RAW HERE-OFF hole + VEC:ENSURE-N
    k LABEL:>BRANCH ;
 
-: RESOLVE ( LABEL:branch -- ) HERE-OFF swap LABEL:BRANCH>N RELAX:TO! ;
+: RESOLVE ( LABEL:branch -- ) HERE-OFF RELAX:LABEL+ swap LABEL:BRANCH>N RELAX:TO! ;
 
-: MARK ( -- LABEL:head ) HERE-OFF LABEL:>HEAD ;
+: MARK ( -- LABEL:head ) HERE-OFF RELAX:LABEL+ LABEL:>HEAD ;
 
 \ ---- the frame ---------------------------------------------------------------
 variable FRAME-CELLS                  \ the unit's slot cells
@@ -209,11 +219,10 @@ private
 : FRAME-BYTES ( -- n )
    ENV @ REC-CELLS @ + FRAME-CELLS @ + CELL * 15 + 15 invert and ;
 
-\ Where the instruction at raw offset x lands in OUT, and where a branch to x
-\ lands.
+\ Where the instruction at raw offset x lands in OUT, and where branch k lands.
 : PLACED ( n -- n ) RELAX:PLACED BODY-AT @ + ;
 
-: LANDED ( n -- n ) RELAX:LANDED BODY-AT @ + ;
+: TARGET ( n -- n ) RELAX:TARGET BODY-AT @ + ;
 
 \ ---- the closed unit's sites -------------------------------------------------
 : FILE-ADDR ( n n n -- ) {: at:n kind:n to:n :}
@@ -256,7 +265,7 @@ private
 
 : PUT-BRANCHES ( -- )
    RELAX:BRANCHES 0 ?do
-      i  i RELAX:BR-AT @ PLACED  i RELAX:BR-TO @ LANDED  BRANCH-PUT
+      i  i RELAX:BR-AT @ PLACED  i TARGET  BRANCH-PUT
    loop ;
 
 : UNIT-BEGIN ( -- )
@@ -265,7 +274,7 @@ private
    OUT-OFF EMIT-UNIT+
    NUNIT @ 1 + NUNIT !
    0 FRAME-CELLS !  0 REC-CELLS !  0 ENV !
-   0 NPEND !  0 NPCALL !  0 NUSITE !  0 NSTORE !  0 NREAD !  RELAX:RESET
+   0 NPEND !  0 NPCALL !  0 NUSITE !  0 NSTORE !  0 NREAD !  RELAX:RESET  PRO+
    UNIT-RESET ;
 
 public
@@ -290,12 +299,12 @@ public
 : CLOSE ( -- )
    CUT-UNREAD
    FRAME-BYTES {: bytes:n :}
-   bytes OUT PROLOGUE
+   bytes OUT HEAD
    OUT-OFF BODY-AT !
-   EPI 0 VEC:RESIZE
-   bytes EPI EPILOGUE
-   EPI VEC:COUNT ['] BRANCH-LEN RELAX:SIZE
-   RAW OUT EPI VEC:BYTES RELAX:COPY
+   PRO 0 VEC:RESIZE  bytes PRO PROLOGUE
+   EPI 0 VEC:RESIZE  bytes EPI EPILOGUE
+   PRO VEC:COUNT  EPI VEC:COUNT  ['] BRANCH-LEN RELAX:SIZE
+   RAW OUT PRO VEC:BYTES EPI VEC:BYTES RELAX:COPY
    FILE-ADDRS FILE-CALLS PUT-UNITS PUT-BRANCHES ;
 
 : BYTES ( -- str ) OUT VEC:BYTES ;
