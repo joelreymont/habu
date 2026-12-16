@@ -231,6 +231,37 @@ private
    slot occ REF-VALUE 61 T= ;
 
 
+\ A postponed immediate finds its package through the checker's package index
+\ (NS-INDEX, src/core/checker.f), which indexes only records made since its last
+\ lookup until DICT-CHANGES-CELL moves: an NDICT lowering, namespace-private and
+\ replay-private each move it. Each case first postpones a word of the package,
+\ so the index has passed that package's record; without the move, the later
+\ postpone finds no package and is E-UNDEFINED.
+
+: GONE-TEXT ( -- )
+   S\" package NDB-GONE public : NDB-G1 ( -- n ) 1 ; immediate ;package : NDB-GONE-USE ( -- n ) postpone NDB-GONE:NDB-G1 ; 75 throw" EV ;
+
+\ The new package takes the cut package's record, with fresh wids.
+: CUT-REINDEX ( -- )
+   ndict@ {: before:n :}
+   ['] GONE-TEXT 75 TTHROWS
+   ndict@ before T=
+   s" package NDB-BACK public : NDB-B1 ( -- n ) 2 ; immediate 3 constant NDB-B2 4 constant NDB-B3 ;package" EV
+   s" NDB-BACK" BOOT:NAMESPACE-WL RECORD before XREF-REC = TTRUE
+   s" : NDB-BACK-USE ( -- n ) postpone NDB-BACK:NDB-B1 ; NDB-BACK-USE 2 T=" EV ;
+
+\ `package` gives the record a qualified definition made a private wordlist.
+: REOPEN-PRIVATE ( -- )
+   s" : NDB-QUAL:NDB-Q1 ( -- n ) 5 ; immediate : NDB-QUAL-USE ( -- n ) postpone NDB-QUAL:NDB-Q1 ;" EV
+   s" package NDB-QUAL private : NDB-Q2 ( -- n ) 6 ; immediate public : NDB-Q3 ( -- n ) postpone NDB-Q2 ; ;package NDB-QUAL:NDB-Q3 6 T=" EV ;
+
+\ The replayed `package` grants it one for the replay's time.
+: REPLAY-GRANT ( -- )
+   s" : NDB-RQ:NDB-R1 ( -- n ) 7 ; immediate : NDB-RQ-USE ( -- n ) postpone NDB-RQ:NDB-R1 ;" EV
+   s" package NDB-RQ private : NDB-R2 ( -- n ) 8 ; immediate public : NDB-R3 ( -- n ) postpone NDB-R2 ; ;package"
+   VERIFY:SOURCE-BUF ;
+
+
 : RUN ( -- )
    T-RESET
    s" package visibility and scope precedence" T-LABEL OPEN-SCOPE T-NEXT
@@ -241,6 +272,9 @@ private
    s" the retired wordlist returns the latest matching record" T-LABEL RETIRED-LATEST T-NEXT
    s" failed source evaluation gives back its records and occurrences" T-LABEL ROLLBACK-CUT T-NEXT
    s" does> reissues the created word's occurrence" T-LABEL DOES-REISSUE T-NEXT
+   s" a package at a cut package's record binds" T-LABEL CUT-REINDEX T-NEXT
+   s" a reopened package's private words bind" T-LABEL REOPEN-PRIVATE T-NEXT
+   s" a replay's granted private words bind" T-LABEL REPLAY-GRANT T-NEXT
    T-REPORT ;
 
 ' RUN
