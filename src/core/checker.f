@@ -28850,12 +28850,15 @@ SCRATCH{
 TABLE-BASE LOCNB-P     variable LOCNB-CAP   TABLE-BASE LOCEND-P
 TABLE-BASE LOCTV-P     TABLE-BASE LOCSHOW-P
 TABLE-BASE LOCW-P     TABLE-BASE LOCVAL-P     TABLE-BASE LOCSEQIX-P
-TABLE-BASE LOCLINK-P
+TABLE-BASE LOCLINK-P     TABLE-BASE LOCDT-P
 variable LOC-CAP
 }SCRATCH
 : LOCNB ( -- ^u8 ) LOCNB-P @ ;
 : LOCEND ( -- ^n ) LOCEND-P @ ;
 : LOCTV ( -- ^n ) LOCTV-P @ ;
+\ LOCDT: each local's type as its bind found it, which a failed bind's
+\ declared row reads after LOC-BUNDLE-TAKE overwrote LOCTV.
+: LOCDT ( -- ^n ) LOCDT-P @ ;
 : LOCSHOW ( -- ^n ) LOCSHOW-P @ ;
 \ LOCW: logical width of each local's binding. 1 = one cell: LOCTV holds a
 \ scalar's type var or a one-cell bundle's tag term (an enum). >1 = a whole
@@ -28888,6 +28891,7 @@ TABLE-BASE LOC-HW-P     variable LOC-HW-CAP   variable LOCSEQ   TABLE-BASE LOC-C
    LOCVAL-P @ LOC-CAP @ cells nc cells ARENA-BYTES-GROW LOCVAL-P !
    LOCSEQIX-P @ LOC-CAP @ cells nc cells ARENA-BYTES-GROW LOCSEQIX-P !
    LOCLINK-P @ LOC-CAP @ cells nc cells ARENA-BYTES-GROW LOCLINK-P !
+   LOCDT-P @ LOC-CAP @ cells nc cells ARENA-BYTES-GROW LOCDT-P !
    nc LOC-CAP ! ;
 : LOCNB-ENSURE ( n -- ) {: need:n :}
    need LOCNB-CAP @ <= IF EXIT THEN
@@ -29101,10 +29105,8 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
       PAY TOK-SPELL-A @ TOK-SPELL-U @ >str MD-LINEAR-TAINT-LOCAL LIN-TAINT
    ELSE drop THEN ;
 
-\ A scalar group unifies with its local's type var exactly as the step would -
-\ under the same LAYOUT-XPORT transport the step runs in. Group i (0 = stack
-\ top) binds local #LOC-1-i. A mismatch names the logical types, never the
-\ hidden tag terms the bind unifies.
+\ Group i (0 = stack top) binds local #LOC-1-i. A mismatch names the logical
+\ types, never the hidden tag terms the bind unifies.
 : LOC-ANN-BIND-CHECK ( n n -- ) {: gi:n idx:n :}
    gi XG-TERM0@  idx cells LOCTV + @  UNIFY
    dup 0=  FAILSET @ 0=  and  OK @ and  IF
@@ -29116,13 +29118,15 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
 : LOC-WIDTH! ( n n -- ) {: w:n idx:n :}
    w idx cells LOCW + !
    w  idx cells LOCSEQIX + @ cells LOC-HW + ! ;
+: LOC-BUNDLE-TAKE ( n n -- ) {: gi:n idx:n :}
+   gi XG-TERM0@ T-RES idx cells LOCTV + !
+   XG-LEN gi cells + @ idx LOC-WIDTH! ;
 : LOC-BUNDLE-BIND ( n n -- ) {: gi:n idx:n :}
    idx cells LOCTV + @ T-RES ISVAR 0= IF
       gi idx LOC-ANN-BIND-CHECK    \ annotated local: the annotation term must accept
       OK @ 0= IF EXIT THEN         \ this bundle's tag term (scalar annotations reject)
    THEN
-   gi XG-TERM0@ T-RES idx cells LOCTV + !
-   XG-LEN gi cells + @ idx LOC-WIDTH! ;
+   gi idx LOC-BUNDLE-TAKE ;
 
 \ A local's cell as a quotation reads it: the success type where the bind's facts
 \ held its normal proof, since a quotation body starts with none; else the cell.
@@ -29159,6 +29163,8 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    XG-START gi cells + @ XG-NODE @ tail P-COPY
    want T-RES tail MK-PUSH UNIFY-COERCE ;
 
+\ A scalar group binds under the LAYOUT-XPORT transport a step runs in, so a
+\ layout local's cells meet its type as a step's would.
 : LOC-SCALAR-BIND ( n n -- )
    {: gi:n idx:n :}
    1 LAYOUT-XPORT !
@@ -29175,17 +29181,18 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
 : LOC-CLASS! ( n -- ) {: idx:n :}
    idx cells LOCTV + @  idx cells LOCSEQIX + @ cells LOC-CLASS + ! ;
 
-: LOC-GROUP-BIND ( n -- ) {: gi:n :}
+: LOC-GROUP-BIND ( n bool -- ) {: gi:n bound:bool :}
    #LOC @ 1 - gi - {: idx:n :}
    gi XG-TERM0@ T-RES HIDDEN-PARAM? IF
-      gi idx LOC-BUNDLE-BIND
+      bound IF gi idx LOC-BUNDLE-TAKE ELSE gi idx LOC-BUNDLE-BIND THEN
    ELSE
-      gi idx LOC-SCALAR-BIND
+      bound 0= IF gi idx LOC-SCALAR-BIND THEN
    THEN
    idx LOC-CLASS!
    OK @ IF gi idx LOC-CAPTURE-GROUP THEN ;
 
-: LOC-BIND-GROUPS ( -- )
+\ bound: the step already unified each group with its local's type.
+: LOC-BIND-GROUPS ( bool -- ) {: bound:bool :}
    LIN-SNAPSHOT {: bef:n rbef:n :}
    DCUR @  #LOC @ LGRP @ -  XG-PEEK-CELLS IF 1 + STEP-AT-BASE? ELSE drop RES-FALSE THEN
    {: based:bool :}  UF-HAVE @ {: have:n :}
@@ -29193,7 +29200,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    XG-ROW @ {: cut:n :}
    XG-TN @ {: need:n :}
    0 BEGIN dup #LOC @ LGRP @ - < WHILE
-      dup LOC-GROUP-BIND
+      dup bound LOC-GROUP-BIND
       1 +
    REPEAT drop
    XG-ROW @ DCUR !
@@ -29240,7 +29247,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    t T-WIDTH ;
 : LOC-DECL-FROM ( n n -- n ) {: at:n idx:n :}   \ the row locals LGRP..idx bind, idx over `at`
    idx LGRP @ < IF FRESH MK-ROW EXIT THEN
-   idx cells LOCTV + @ T-RES {: t:n :}
+   idx cells LOCDT + @ T-RES {: t:n :}
    at t LOC-DECL-CELLS {: w:n :}
    w 0= IF 0 EXIT THEN
    at w PRE-SKIP  idx 1 -  RECURSE
@@ -29248,6 +29255,8 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    t ISVAR IF at w PRE-PUSH ELSE t LOC-DECL-TERM swap PUSH-LOGICAL THEN ;
 : LOC-DECL-ROW ( n -- n )   \ the pre-token row -> the row the locals bind
    #LOC @ 1 - LOC-DECL-FROM ;
+: LOC-DECL-AT ( n n -- n ) {: pre:n mark:n :}
+   mark AT-MARK  pre LOC-DECL-ROW  mark ;AT-MARK ;
 
 : WF-TOKEN-CUT ( n -- ) {: wf0:n :}   \ drop this token's facts, the table's last rows
    WF-N @ wf0 ?do
@@ -29298,7 +29307,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
 \ captures its group of CAP, and DCUR stays the step's output row.
 : LOC-CAPTURE-BOUND ( n -- ) {: cap:n :}
    DCUR @ {: out:n :}
-   cap DCUR !  LOC-BIND-GROUPS  out DCUR ! ;
+   cap DCUR !  RES-TRUE LOC-BIND-GROUPS  out DCUR ! ;
 
 \ A layout whose width read an open argument is one logical cell; a transport
 \ bind cannot meet the annotation's tag with it, so it binds whole here.
@@ -29365,6 +29374,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    idx 1 -  RECURSE ;
 
 : LOC-BIND
+   LOCTV LGRP @ cells +  LOCDT LGRP @ cells +  #LOC @ LGRP @ -  CELLS-COPY
    \ A failed token leaves the cells the body holds in DCUR, so the locals take theirs from it.
    OK @ 0= IF
       DCUR @ {: pre:n :}
@@ -29382,8 +29392,8 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    REPEAT drop
    UNJ-ARMED? {: unj:bool :}
    DCUR @ {: pre:n :}  RCUR @ {: rpre:n :}  WF-N @ {: wf0:n :}
-   \ Read before the bind, which unifies the locals' declared terms.
-   pre LOC-DECL-ROW {: decl:n :}
+   \ A failed bind reads its declared row as the bindings stood here.
+   TRAIL-N @ {: mark:n :}
    pre 0 LOC-BUNDLE-ROW {: cap:n :}  cap DCUR !
    cap  #LOC @ LGRP @ -  UNSIZED-FIX
    cap  #LOC @ LGRP @ -  TSTART @ RES-TRUE WF-ROW-SCAN
@@ -29395,7 +29405,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
       cap open LOC-OPEN-FAIL
    ELSE cap  #LOC @ LGRP @ -  XP-BUNDLE-IN-K? IF
       drop
-      LOC-BIND-GROUPS
+      RES-FALSE LOC-BIND-GROUPS
    ELSE
       1 LAYOUT-XPORT !                 \ capturing a local moves the value as one bundle
       tail MK-ROW RES-FALSE CHECKER-STEP-UNJ   \ a failure settles below, by declared widths
@@ -29406,9 +29416,9 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    \ type still has to be of known width.
    OK @ IF LOC-OPEN-DECL dup 0 >= IF cap swap LOC-OPEN-FAIL ELSE drop THEN THEN
    unj IF   \ a bind that held leaves whole rows: a later rejection of this token splices nothing
-      OK @ IF -1 UNJ-SPLICED ! ELSE decl pre rpre wf0 LOC-UNJ-BIND THEN
+      OK @ IF -1 UNJ-SPLICED ! ELSE pre mark LOC-DECL-AT pre rpre wf0 LOC-UNJ-BIND THEN
    ELSE OK @ 0= IF   \ the body goes on from the row below the locals
-      decl wf0 LOC-FAIL-GROUPS
+      pre mark LOC-DECL-AT wf0 LOC-FAIL-GROUPS
       cap  #LOC @ LGRP @ -  XG-READ IF XG-ROW @ DCUR ! THEN
    THEN THEN
    LOC-SHOW-GROUP
