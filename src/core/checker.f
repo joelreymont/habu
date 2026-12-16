@@ -16872,8 +16872,8 @@ $30 constant EFF-REC
 : ER.CONTENT ( ^u8 -- ^n ) ER-CONTENT-OFF + CELL-VIEW ;
 : ER.FILE ( ^u8 -- ^n ) ER-FILE-OFF + CELL-VIEW ;
 
-8 constant EFF-CONTENT-CELLS
-$40 constant EFF-CONTENT
+9 constant EFF-CONTENT-CELLS
+$48 constant EFF-CONTENT
 : EC.DIN ( ^u8 -- ^n ) CELL-VIEW ;
 : EC.DOUT ( ^u8 -- ^n ) $8 + CELL-VIEW ;
 : EC.RIN ( ^u8 -- ^n ) $10 + CELL-VIEW ;
@@ -16883,6 +16883,8 @@ $40 constant EFF-CONTENT
 : EC.RVN ( ^u8 -- ^n ) $30 + CELL-VIEW ;
 \ The record's first EN-FLOW node, 0 for none.
 : EC.FLOWS ( ^u8 -- ^n ) $38 + CELL-VIEW ;
+\ The record's fresh-key slots, E-AK-SLOT's count.
+: EC.AKN ( ^u8 -- ^n ) $40 + CELL-VIEW ;
 
 : E-CONTENT ( ^u8 -- ^u8 ) ER.CONTENT @ USIGS + ;
 : E-DIN@ ( ^u8 -- n ) E-CONTENT EC.DIN @ ;
@@ -16892,6 +16894,7 @@ $40 constant EFF-CONTENT
 : E-HASR@ ( ^u8 -- n ) E-CONTENT EC.HASR @ ;
 : E-TVN@ ( ^u8 -- n ) E-CONTENT EC.TVN @ ;
 : E-RVN@ ( ^u8 -- n ) E-CONTENT EC.RVN @ ;
+: E-AKN@ ( ^u8 -- n ) E-CONTENT EC.AKN @ ;
 : E-FLOWS@ ( ^u8 -- n ) E-CONTENT EC.FLOWS @ ;
 
 \ --- linear memo (LM): per content offset, LIN-TOTAL of an instance's din and dout,
@@ -18167,12 +18170,12 @@ CHX-RESET
    THEN
    off b CHX-ADD off ;
 
-: E-CONTENT-NEW ( n n n n n n n n -- n )
-   {: din:n dout:n rin:n rout:n hasr:n tvn:n rvn:n flows:n :}
+: E-CONTENT-NEW ( n n n n n n n n n -- n )
+   {: din:n dout:n rin:n rout:n hasr:n tvn:n rvn:n flows:n akn:n :}
    UEND @ EFF-CONTENT + CELL + USIGS-ENSURE
    UEND @ {: off:n :}
    din U!+ dout U!+ rin U!+ rout U!+
-   hasr U!+ tvn U!+ rvn U!+ flows U!+
+   hasr U!+ tvn U!+ rvn U!+ flows U!+ akn U!+
    off E-CONTENT-INTERN ;
 
 : USIG-NEXT ( ^u8 -- ^u8 )
@@ -18582,7 +18585,7 @@ CUR-DEFAULT
    dout E-COPY {: doff:n :}
    hasr IF rin E-COPY rout E-COPY ELSE 0 0 THEN {: ri:n ro:n :}
    ;E-NUMBER {: fl:n :}
-   di doff ri ro hasr IF -1 ELSE 0 THEN EC-TVN @ EC-RVN @ fl
+   di doff ri ro hasr IF -1 ELSE 0 THEN EC-TVN @ EC-RVN @ fl EC-AKN @
    E-CONTENT-NEW rec E-PTR ER.CONTENT !
    rec E-PTR E-REC-FINISH
    rec ;
@@ -18699,7 +18702,7 @@ EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
    0 RECW !
    E-REC-START E-OFF >r
    EFF-DELETED r@ E-PTR ER.ACTIVE !
-   0 0 0 0 0 0 0 0 E-CONTENT-NEW r@ E-PTR ER.CONTENT !
+   0 0 0 0 0 0 0 0 0 E-CONTENT-NEW r@ E-PTR ER.CONTENT !
    r> E-PTR E-REC-FINISH ;
 
 \ --- stored-signature intake (USIG-ADD-AS).
@@ -20297,7 +20300,7 @@ variable CALL-DEAD
    DCUR @ {: pd:n :}  RCUR @ {: pr:n :}
    h E-INST-RESET
    ATOMN @ {: mark:n :}
-   h E-DIN@ E-AK-BIND
+   h E-AKN@ 0 <> IF h E-DIN@ E-AK-BIND THEN
    h E-DIN@ E-INST SPLIT-MARKED {: din:n :}
    h E-DOUT@ E-INST SPLIT-MARKED {: dout:n :}
    h E-RIN@ E-INST SPLIT-MARKED {: rin:n :}
@@ -30027,7 +30030,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    h E-INST-RESET  OWNB-SHARE
    ATOMN @ {: mark:n :}
    h E-HASR@ {: hasr:n :}
-   h E-DIN@ E-AK-BIND
+   h E-AKN@ 0 <> IF h E-DIN@ E-AK-BIND THEN
    h E-DIN@ E-INST SPLIT-MARKED {: din:n :}
    h E-DOUT@ E-INST SPLIT-MARKED {: dout:n :}
    h E-RIN@ E-INST SPLIT-MARKED {: rin:n :}
