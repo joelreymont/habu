@@ -3,7 +3,8 @@
 \ evaluated in its session, on Linux the browser process in this engine's
 \ cgroup, a 3 MB reply, a SEND past its limit and the SEND after it, the
 \ attach event that SEND queued delivered by EVENT, an unknown method's
-\ E-COMMAND naming the method and Chrome's message, a quiet EVENT's false,
+\ E-COMMAND naming the method and Chrome's message, the error reply to a
+\ WRITE of it dropped by the SEND after it, a quiet EVENT's false,
 \ and neither a live member of Chrome's process group nor its /tmp directory
 \ left after CLOSE, of a killed Chrome too, whose fd turns readable and whose
 \ SENDs and EVENT are E-CLOSED. The clean launch writes no line of Chrome's
@@ -12,7 +13,9 @@
 \ stating Chrome's own line, and a fake that never answers times out stating
 \ its line. An OPEN with no descriptor free states its cause and leaves no
 \ directory. SEND, EVENT and CLOSE end at their limits on a fake Chrome that
-\ always has more to read.
+\ always has more to read. On Linux OPEN-SANDBOXED's Chrome states on
+\ chrome://sandbox that it is adequately sandboxed, and its one GPU process
+\ runs under a seccomp filter.
 \ Chrome is a suite requirement (docs/bootstrap.md "Requirements").
 \ Run: bin/hb --load src/lib/browser/chrome-test.f
 
@@ -53,6 +56,12 @@ private
 512 constant CG-CAP                     \ more than a /proc/<pid>/cgroup holds
 CG-CAP BUFFER: CG-OWN
 CG-CAP BUFFER: CG-BROWSER
+8192 constant STATUS-CAP                \ more than a /proc/<pid>/status holds
+STATUS-CAP BUFFER: STATUS
+variable STATUS-U
+65536 constant CMD-CAP                  \ more than Chrome's command lines hold
+CMD-CAP BUFFER: CMD
+variable GPU-N                          \ GPU processes found in Chrome's group
 
 PATH-CAP BUFFER: EXE
 variable EXE-U
@@ -72,6 +81,8 @@ TYPED-VARIABLE SID ^VEC:vector<u8>
 TYPED-VARIABLE GOT ^VEC:vector<u8>
 TYPED-VARIABLE PREFIX ^VEC:vector<u8>
 TYPED-VARIABLE CG-PATH ^VEC:vector<u8>
+TYPED-VARIABLE PID-PATH ^VEC:vector<u8>
+TYPED-VARIABLE ENTRY ^VEC:vector<u8>    \ a status line's first field
 TYPED-VARIABLE CUR JSON:cursor
 TYPED-VARIABLE CUR2 JSON:cursor
 
@@ -136,11 +147,11 @@ TYPED-VARIABLE CUR2 JSON:cursor
    s" the browser process stays in this engine's cgroup" T-LABEL
    CG-BROWSER n >str CG-OWN m >str T$= ;
 
-\ A page target, attached in flat mode: its session id in SID.
-: ATTACH ( CHROME:chrome -- )
-   {: c:CHROME:chrome :}
-   c s" " s" Target.createTarget" s\" {\"url\":\"about:blank\"}"
-   TIME:FOREVER CHROME:SEND
+\ A page target made with the params, attached in flat mode: its session id
+\ in SID.
+: ATTACH ( CHROME:chrome str -- )
+   {: c:CHROME:chrome made:str :}
+   c s" " s" Target.createTarget" made TIME:FOREVER CHROME:SEND
    s" targetId" CUR JSON:READ-MEMBER$ {: target:str :}
    PARAMS @ {: v:^ :}
    v 0 VEC:RESIZE
@@ -204,6 +215,14 @@ TYPED-VARIABLE CUR2 JSON:cursor
    s" E-COMMAND's reason holds Chrome's message" T-LABEL
    why s" wasn't found" STR:CONTAINS? TTRUE ;
 
+\ The error reply to the written method comes before the SEND's own.
+: WRITTEN ( CHROME:chrome -- )
+   {: c:CHROME:chrome :}
+   c s" " s" Habu.unknown" s" {}" 5000 >MS CHROME:WRITE
+   s" a SEND after a WRITE Chrome rejects answers its own reply" T-LABEL
+   c s" " s" Browser.getVersion" s" {}" 5000 >MS CHROME:SEND
+   s" product" STR:CONTAINS? TTRUE ;
+
 : QUIET ( CHROME:chrome -- )
    QUIET-MS >MS CHROME:EVENT {: sid:str method:str params:str ok:bool :}
    s" EVENT with nothing pending answers false" T-LABEL
@@ -217,12 +236,13 @@ TYPED-VARIABLE CUR2 JSON:cursor
    s" Chrome leads its own process group" T-LABEL
    LIVE? TTRUE
    SAME-CGROUP
-   c ATTACH
+   c s\" {\"url\":\"about:blank\"}" ATTACH
    c EVALUATE
    c BIG
    c LATE
    c ATTACHED
    c UNKNOWN
+   c WRITTEN
    c QUIET ;
 
 : VERSION ( CHROME:chrome -- )
@@ -430,6 +450,8 @@ TYPED-VARIABLE CUR2 JSON:cursor
    err FOREIGN 0 T=
    s" no failure the clean launch meets states Chrome's output" T-LABEL
    err s" its last output" STR:CONTAINS? TFALSE
+   s" a method Chrome rejects logs no line" T-LABEL
+   err s" Habu.unknown" STR:CONTAINS? TFALSE
    code 0<> if code throw then ;
 
 : QUIET-LAUNCH ( -- )
@@ -439,18 +461,131 @@ TYPED-VARIABLE CUR2 JSON:cursor
    ARENA:NEW {: a:^ :}
    [: a CAPTURED ;] [: a ARENA:RELEASE  FS:CLEANUP-RUN ;] finally ;
 
+\ The id of chrome://sandbox's context in the page's session, borrowed until
+\ the next EVENT: the first such context Runtime.enable announces.
+: CONTEXT ( CHROME:chrome -- str )
+   {: c:CHROME:chrome :}
+   c TIME:FOREVER CHROME:EVENT {: sid:str method:str params:str ok:bool :}
+   method s" Runtime.executionContextCreated" STR:=
+   sid SID @ VEC:BYTES STR:= and 0= if c RECURSE exit then
+   params s" context" CUR JSON:READ-MEMBER$ {: ctx:str :}
+   ctx s" origin" CUR JSON:READ-MEMBER$ s\" \"chrome://sandbox\"" STR:=
+   0= if c RECURSE exit then
+   ctx s" id" CUR JSON:READ-MEMBER$ ;
+
+\ Runtime.evaluate's params in PARAMS, in the context with the id:
+\ chrome://sandbox's text once its script has written a verdict, adequate or
+\ not. Its body may not be parsed yet: the target answers before it commits.
+: VERDICT ( str -- str )
+   {: id:str :}
+   PARAMS @ {: v:^ :}
+   v 0 VEC:RESIZE
+   s\" {\"expression\":\"new Promise(r=>{const f=()=>{const t=document.body?document.body.innerText:'';/adequately/.test(t)?r(t):setTimeout(f,50)};f()})\"" v VEC:APPEND
+   s\" ,\"awaitPromise\":true,\"contextId\":" v VEC:APPEND
+   id v VEC:APPEND  s" }" v VEC:APPEND
+   v VEC:BYTES ;
+
+\ The verdict is read in chrome://sandbox's own context, since the target
+\ answers before its document commits and the default context may be another.
+: REPORT ( CHROME:chrome -- )
+   {: c:CHROME:chrome :}
+   c s\" {\"url\":\"chrome://sandbox\"}" ATTACH
+   c SID @ VEC:BYTES s" Runtime.enable" s" {}" TIME:FOREVER CHROME:SEND drop
+   c CONTEXT VERDICT {: params:str :}
+   c SID @ VEC:BYTES s" Runtime.evaluate" params TIME:FOREVER CHROME:SEND
+   s" result" CUR JSON:READ-MEMBER$ s" value" GOT @ TEXT-MEMBER
+   s" OPEN-SANDBOXED's Chrome states it is adequately sandboxed" T-LABEL
+   s" You are adequately sandboxed." STR:CONTAINS? TTRUE ;
+
+\ /proc/<pid>/<file> in PID-PATH.
+: PID-FILE ( str str -- str )
+   {: pid:str file:str :}
+   PID-PATH @ {: v:^ :}
+   v 0 VEC:RESIZE
+   s" /proc/" v VEC:APPEND  pid v VEC:APPEND
+   s" /" v VEC:APPEND  file v VEC:APPEND
+   v VEC:BYTES ;
+
+\ The line's first field after the key, in ENTRY, when the line starts with it.
+: ENTRY-LINE ( str str -- )
+   {: line:str key:str :}
+   line key STR:STARTS-WITH? 0= if exit then
+   line key STR:LEN  line STR:LEN key STR:LEN - STR:SLICE
+   STR:TRIM STR:TAB STR:CUT {: first:str rest:str tab:bool :}
+   first ENTRY @ VEC:APPEND ;
+
+\ The first field of the status line that starts with the key.
+: ENTRY$ ( str str -- str )
+   {: text:str key:str :}
+   ENTRY @ 0 VEC:RESIZE
+   text STR:LF [: key ENTRY-LINE ;] STR:EACH-SPLIT
+   ENTRY @ VEC:BYTES ;
+
+: STATUS$ ( -- str ) STATUS STATUS-U @ >str ;
+
+: STATUS@ ( str -- )
+   s" status" PID-FILE STATUS STATUS-CAP FS:READ-ALL STATUS-U ! ;
+
+\ NSpgid's first field is the group in this /proc's pid namespace, whatever
+\ namespace Chrome's sandbox gave the process.
+: MEMBER? ( -- bool )
+   STATUS$ s" NSpgid:" ENTRY$  BROWSER @ FMT:INT$ STR:= ;
+
+: GPU-CMD? ( str -- bool )
+   s" cmdline" PID-FILE CMD CMD-CAP FS:READ-ALL {: n:n :}
+   CMD n >str s" --type=gpu-process" STR:CONTAINS? ;
+
+\ Whether the process is Chrome's GPU process, its status in STATUS.
+: GPU? ( str -- bool )
+   {: pid:str :}
+   pid STATUS@
+   MEMBER? 0= if false exit then
+   pid GPU-CMD? ;
+
+\ Seccomp 2 is its filter mode, the sandbox's; 0 is no filter.
+: FILTERED ( -- )
+   1 GPU-N +!
+   s" OPEN-SANDBOXED's GPU process shows Seccomp: 2 in its status" T-LABEL
+   STATUS$ s" Seccomp:" ENTRY$ s" 2" T$= ;
+
+\ A process that ended since /proc was listed has no files left to read, and
+\ is passed over.
+: VISIT ( str -- )
+   {: pid:str :}
+   pid STR:DIGITS? 0= if exit then
+   [: pid GPU? if FILTERED then ;] catch drop ;
+
+\ The GPU process is the member of the group BROWSER leads whose command line
+\ holds --type=gpu-process.
+: GPU-SANDBOX ( CHROME:chrome -- )
+   s" " s" SystemInfo.getProcessInfo" s" {}"
+   TIME:FOREVER CHROME:SEND BROWSER!
+   0 GPU-N !
+   s" /proc" [: VISIT ;] FS-LIST:EACH
+   s" OPEN-SANDBOXED's Chrome runs one GPU process" T-LABEL
+   GPU-N @ 1 T= ;
+
+\ Linux only: chrome://sandbox is Linux Chrome's page.
+: SANDBOXED ( -- )
+   HB-TARGET-LINUX? 0= if exit then
+   EXE EXE-U @ >str CHROME:OPEN-SANDBOXED {: c:CHROME:chrome :}
+   [: c REPORT  c GPU-SANDBOX ;] [: c CHROME:CLOSE ;] finally ;
+
 : CASES ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PARAMS !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW SID !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW GOT !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PREFIX !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW CG-PATH !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PID-PATH !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ENTRY !
    PREFIX!
    STARVED
    FAKED
    QUIET-LAUNCH
    KILLED
-   SHUNNED ;
+   SHUNNED
+   SANDBOXED ;
 
 : RUN ( -- )
    EXE TEST-CHROME:FIND EXE-U !

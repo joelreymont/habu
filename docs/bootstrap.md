@@ -76,6 +76,10 @@ Linux the Ubuntu font packages test/font-native.f's header names.
 The Wasm device suite needs wasm-tools and bun on PATH.
 The SQLite test needs libsqlite3 3.37 or newer on the loader path.
 The chrome test needs Google Chrome: google-chrome or google-chrome-stable on PATH, or on macOS Google Chrome in /Applications; or Chrome for Testing as chrome on PATH, on Linux ARM64 Playwright's build.
+The chrome test's OPEN-SANDBOXED case and the clearance test run that Chrome
+sandboxed: where the host restricts user namespaces (Ubuntu's
+`kernel.apparmor_restrict_unprivileged_userns`), an AppArmor profile with
+`userns` for its path must allow them.
 The PNG test needs libpng16 (libpng16.so.16; on macOS Homebrew libpng's
 libpng16.16.dylib) on the loader path.
 The WEBP test needs libwebp 7 (libwebp.so.7; on macOS Homebrew webp's

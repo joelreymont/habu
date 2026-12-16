@@ -1939,3 +1939,61 @@ spend toward the limit, at 3,562 distinct states, depth 20:
 ```sh
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/Agent-free.cfg spec/Agent.tla
 ```
+
+## Clearance
+
+`Clearance.tla` models one CLEAR (`src/lib/browser/clearance.f`) with the
+Chrome it drives over CHROME's pipe: its STAGES table as MOVE steps it on each
+cue, the request records WILL, SENT and ANSWER keep, DECIDE and SETTLED, the
+deadline set just before Page.navigate that STEP reads first, and the events
+Page.navigate's wait queues, which EVENT takes before the pipe. Chrome is
+free: Page.navigate's reply ok, refused (errorText) or an error; main-frame
+navigations whose hops' requestWillBeSent, requestWillBeSentExtraInfo and
+responseReceived come in any order CDP allows, each stating whether the hop's
+sent headers come (redirectHasExtraInfo, hasExtraInfo); the page's crash or
+detach; events CLEAR ignores; and time reaching the deadline. Chrome's steps
+are not fair; CLEAR's, and time's, are. The module's header says what is left
+out and why: another frame's or a subresource's request, the commands written
+unawaited and their replies, pipe faults, and CLOSE. It proves that every run
+ends, returned or thrown, once time reaches the deadline and each command's
+wait its limit (Ends); that held comes only from challenged at the deadline
+(HeldLate); that a run returning cleared or open hands over the deciding
+main-frame Document request's lines from its last hop's ExtraInfo, and held
+none (LinesRight); and that the page's crash or detach, read before done, ends
+the run thrown in the step that read it (GoneEnds). The bounds, and why each
+is the fewest that shows its property, are in the module's header: two
+navigations, one redirect, one crash or detach, and one event queued while
+Page.navigate waits.
+
+`ClearanceFollows.tla` ties the model to the code's table: every step that
+moves the machine, a MOVE or a step that changes the stage, is one line of
+`ClearanceTable.tla`, and every line's step moves as the line says, a line to
+SETTLED to done once the deciding request's last hop's lines are held, else
+to decided. `src/lib/browser/clearance-test.f` keeps `ClearanceTable.tla`
+equal to STAGES as TEST-FSM:TABLE-IS-MODEL renders it. `ClearanceFollows.cfg`
+checks the code's properties and Follows in one run:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/ClearanceFollows.cfg spec/ClearanceFollows.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Six mutants, each a cfg with one constant made FALSE, must fail:
+`Clearance-deadline.cfg` (DeadlineFirst), a STEP that waits on EVENT without
+reading the deadline first, so events that keep coming keep the run going,
+violates Ends; `Clearance-wait.cfg` (ClearWait), WAIT answering 0 in
+challenged as in refused, violates HeldLate; `Clearance-secfetch.cfg`
+(KnownReqs), the old inference that holds a hop's lines only when they carry
+Sec-Fetch-Dest document, which Chrome sends only to a trustworthy origin,
+violates LinesRight; `Clearance-lasthop.cfg` (LastHopCheck), done on any
+hop's lines, violates LinesRight; `Clearance-crash.cfg` (CrashCue), no
+Inspector.targetCrashed input, violates GoneEnds; `Clearance-queue.cfg`
+(QueueFirst), EVENT reading the pipe before the events Page.navigate's wait
+queued, violates LinesRight:
+
+```sh
+for m in deadline wait secfetch lasthop crash queue; do
+  tlc -workers auto -metadir /tmp/habu-tlc -config spec/Clearance-$m.cfg spec/Clearance.tla
+done
+```

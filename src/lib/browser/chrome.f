@@ -93,14 +93,18 @@ $10000 constant CHUNK                   \ the bytes one read asks for
 \ last line, which says why it stopped, and lines before it in one log line.
 2048 constant TAIL-MAX
 
+: STATED ( str str n -- )
+   {: what:str why:str code:n :}
+   REASON:OPEN  s" CHROME: " REASON:APPEND  what REASON:APPEND
+   s" : " REASON:APPEND  why REASON:VISIBLE
+   code REASON:STOP ;
+
 : FAULT ( str str n -- )
    {: what:str why:str code:n :}
    LOG:ERROR s" chrome" LOG:LINE
    what LOG:TEXT+  s" : " LOG:TEXT+  why LOG:TEXT+
    LOG:;LINE
-   REASON:OPEN  s" CHROME: " REASON:APPEND  what REASON:APPEND
-   s" : " REASON:APPEND  why REASON:VISIBLE
-   code REASON:STOP ;
+   what why code STATED ;
 
 : BAD ( str -- ) s" message" swap E-MESSAGE FAULT ;
 
@@ -249,16 +253,23 @@ $10000 constant CHUNK                   \ the bytes one read asks for
 \ keeps out the extensions a machine installs in every new profile, whose tabs
 \ take the foreground and leave the page hidden, where it draws no frames;
 \ --disable-background-networking keeps Chrome's own requests off the network.
-\ --no-sandbox lets Chrome start on a host that forbids the user namespace its
-\ sandbox needs, as Ubuntu does, which otherwise stops it.
-: SWITCHES ( PROCESS:request -- PROCESS:request )
+\ --no-sandbox, unless sandboxed, lets Chrome start on a host that forbids the
+\ user namespace its sandbox needs, as Ubuntu does, which otherwise stops it.
+\ --disable-blink-features=AutomationControlled keeps navigator.webdriver
+\ false: a page reads it, and a challenge page holds a browser that sets it.
+: SWITCHES ( PROCESS:request bool -- PROCESS:request )
+   {: sandboxed:bool :}
    s" --headless=new" PROCESS:ARG
-   s" --no-sandbox" PROCESS:ARG
+   sandboxed 0= if s" --no-sandbox" PROCESS:ARG then
+   s" --disable-blink-features=AutomationControlled" PROCESS:ARG
    s" --no-first-run" PROCESS:ARG
    s" --no-default-browser-check" PROCESS:ARG
    s" --password-store=basic" PROCESS:ARG
    s" --disable-extensions" PROCESS:ARG
    s" --disable-background-networking" PROCESS:ARG
+   \ WebGPU on SwiftShader, for OPEN only: with these switches Chrome's GPU
+   \ process runs with no seccomp filter.
+   sandboxed if exit then
    s" --enable-unsafe-webgpu" PROCESS:ARG
    s" --use-angle=swiftshader" PROCESS:ARG
    s" --disable-gpu-sandbox" PROCESS:ARG ;
@@ -279,15 +290,15 @@ $10000 constant CHUNK                   \ the bytes one read asks for
 
 \ Chrome gets no session bus: on one, its browser moves into a systemd scope of
 \ its own, leaving its caller's cgroup: the caller's caps and stop miss it.
-: SPAWN ( ^state str -- )
-   {: s:^ path:str :}
+: SPAWN ( ^state str bool -- )
+   {: s:^ path:str sandboxed:bool :}
    s DIR-ARGS {: data:str dump:str :}
    path PROCESS:NEW
    \ The directory is Chrome's TMPDIR too, so its temp entries go with it.
    s" TMPDIR" s STATE-DIR @ VEC:BYTES PROCESS:ENV
    s" DBUS_SESSION_BUS_ADDRESS" s" disabled:" PROCESS:ENV
-   SWITCHES
-   HB-TARGET-LINUX? if LINUX-GPU then
+   sandboxed SWITCHES
+   HB-TARGET-LINUX? sandboxed 0= and if LINUX-GPU then
    s" --disable-updater-scheduler" PROCESS:ARG
    dump PROCESS:ARG
    s" --remote-debugging-pipe" PROCESS:ARG
@@ -309,16 +320,16 @@ $10000 constant CHUNK                   \ the bytes one read asks for
 
 \ /dev/null opens before the directory is made: removing the directory takes a
 \ descriptor, which SHUT-ALL's close of /dev/null then frees.
-: LAUNCH ( ^state str -- ^state str )
-   {: s:^ path:str :}
+: LAUNCH ( ^state str bool -- ^state str bool )
+   {: s:^ path:str sandboxed:bool :}
    s VECTORS
    s [: NULL-OPEN ;] FD-LOCK:WITH drop
    s DIR-NEW
    construct phase dir s STATE-PHASE !
    s [: LOG-OPEN ;] FD-LOCK:WITH drop
    s PIPES
-   s path SPAWN
-   s path ;
+   s path sandboxed SPAWN
+   s path sandboxed ;
 
 
 \ The command, its id the next, then its NUL, in the request vector.
@@ -361,7 +372,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    s STATE-CURSOR params JSON:READ-INIT
    JSON:READ-NEXT JSON:T-OBJ <> if
       JSON:READ-CLOSE
-      REASON:OPEN s" CHROME:SEND: params is no JSON object" REASON:APPEND
+      REASON:OPEN s" CHROME: params is no JSON object" REASON:APPEND
       JSON:E-MEMBER REASON:STOP
    then
    JSON:READ-FINISH ;
@@ -547,7 +558,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
       s STATE-REPLY-ID @ 0< if s QUEUE else s DROP-SPENT then
    repeat
    construct phase live s STATE-PHASE !
-   s STATE-ERROR @ STR:LEN 0<> if method s MESSAGE$ E-COMMAND FAULT then
+   s STATE-ERROR @ STR:LEN 0<> if method s MESSAGE$ E-COMMAND STATED then
    s STATE-RESULT @ ;
 
 
@@ -704,21 +715,32 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    REASON:OPEN  s" CHROME: pipe: the pipe broke earlier" REASON:APPEND
    E-CLOSED REASON:STOP ;
 
+\ OPEN, sandboxed or not.
+: OPENING ( str bool -- chrome )
+   {: path:str sandboxed:bool :}
+   STATES-NEW {: s:^ :}
+   s BLANK
+   s path sandboxed [: LAUNCH ;] catch {: code:n :} drop drop drop
+   code 0<> if s code END-FAILED then
+   s >CHROME ;
+
 public
 
 \ Launches headless Chrome at the path, its profile, TMPDIR and fd 1 and 2's
 \ file in a new /tmp directory, fd 0 on /dev/null; a throw leaves nothing.
-: OPEN ( str -- chrome )
-   {: path:str :}
-   STATES-NEW {: s:^ :}
-   s BLANK
-   s path [: LAUNCH ;] catch {: code:n :} drop drop
-   code 0<> if s code END-FAILED then
-   s >CHROME ;
+: OPEN ( str -- chrome ) false OPENING ;
+
+\ OPEN with Chrome's sandbox, for pages from the internet. The host must let
+\ that Chrome make user namespaces: on Ubuntu an AppArmor profile with `userns`
+\ for its path, else Chrome stops at launch.
+: OPEN-SANDBOXED ( str -- chrome ) true OPENING ;
 
 
 \ Sends method and params object to the session, the browser's when empty;
-\ the result within ms, else E-FS-TIMEOUT, borrowed until the next call.
+\ the result within ms, else E-FS-TIMEOUT, borrowed until the next call. A
+\ command Chrome answers with an error throws E-COMMAND, its reason naming the
+\ method and Chrome's message, and logs no line: the caller that ends on it
+\ logs.
 : SEND ( chrome str str str ms -- str )
    {: c:chrome sid:str method:str params:str limit:ms :}
    c CHROME> {: s:^ :}
@@ -733,6 +755,19 @@ public
    s deadline POST
    s deadline method AWAIT ;
 
+\ Writes method and params object to the session, the browser's when empty,
+\ within ms, and answers without awaiting the reply, which is dropped when it
+\ comes, as a late reply to SEND is. Chrome takes a session's commands in the
+\ order written, though it may answer them out of that order.
+: WRITE ( chrome str str str ms -- )
+   {: c:chrome sid:str method:str params:str limit:ms :}
+   c CHROME> {: s:^ :}
+   s INTACT
+   limit TIME:DEADLINE {: deadline:n :}
+   s params CHECK-PARAMS
+   s sid method params REQUEST
+   s SETTLE
+   s deadline POST ;
 
 \ The next event, queued first, then within ms: session, method and params,
 \ borrowed until the next call, and true; else three empty strings and false.
