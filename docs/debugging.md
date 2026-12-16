@@ -388,12 +388,6 @@ Frames of any other build stay hex, and a profile that never maps this hb's
 build id, records none or is printed another way ends in exit status 66 and a
 message saying which.
 
-A sampled word's instruction weight divided by its call count overstates a
-word that waits on memory: the samples land on the instruction after a slow
-load (LINKED?'s table load held 19.1M of its 20.8M weight while it runs 15
-instructions a call). Count a word's instructions per call from its
-disassembly or a hardware counter, not from sampled weights.
-
 ### Limits
 
 - A profiled program may spawn and capture children; the capture loop restarts
@@ -444,6 +438,13 @@ single-stepping it under gdb), never from its sampled share of
 instruction after a load that misses cache, so a word that misses looks
 dearer than it is. SYM-FIND-IN sampled as 285 instructions a call and counts
 71.8 when stepped; its samples sat just after its bucket load.
+
+Peak memory comes from sampling `/proc/<pid>/status` (VmRSS, RssAnon,
+RssFile) during the run, or from a run pinned to one CPU: VmHWM, ru_maxrss
+and `/usr/bin/time -v` miss the peak on spark. In 24 of 24 Zen loads
+ru_maxrss sat below the sampled peak VmRSS, by 64 KB on one CPU and up to
+764 KB across four, so one engine looked 108 KB higher whose sampled peak
+was 16 KB lower.
 
 The two engines run from trees whose paths have the same length: every path
 a load handles grows with its tree's, and the Zen load counts about 0.5M more
