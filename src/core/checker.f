@@ -14873,7 +14873,7 @@ TABLE-BASE ROOT-MEMO-P   variable ROOT-MEMO-CAP   variable ROOT-MEMO-N
 \ Raises each var to TVK-RAW but a scope's or a region's, which TVK-MEET keeps.
 \ Run at the text's end: a later slot may make a var a scope or a region.
 : SIG-RAW-SEAL ( -- )
-   NMAP-CAP @ 0 ?do
+   NMAP-HW @ 0 ?do
       i NMAP@ dup 0 >= IF TVK-RAW TVK-RAISE-TO ELSE drop THEN
    loop
    PD-IN @ RAW-CELL-ROW  PD-OUT @ RAW-CELL-ROW ;
@@ -31747,8 +31747,8 @@ variable QTMP
 
 \ The literal's own letters, minted at or past FLOOR, end at its `;]`.
 : QUOT-LETTERS-END ( n -- ) {: floor:n :}
-   NMAP-CAP @ 0 ?do i NMAP@ floor >= IF 0 i NMAP-SLOT ! THEN loop
-   ROWMAP-CAP @ 0 ?do i ROWMAP@ floor >= IF 0 i ROWMAP-SLOT ! THEN loop ;
+   NMAP-HW @ 0 ?do i NMAP@ floor >= IF 0 i NMAP-SLOT ! THEN loop
+   ROWMAP-HW @ 0 ?do i ROWMAP@ floor >= IF 0 i ROWMAP-SLOT ! THEN loop ;
 
 : CF-SEMIQ
    6 6 MD-CLOSES-NOTHING CF-AT? IF
