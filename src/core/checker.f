@@ -3362,18 +3362,21 @@ PTX-BARRIER-DEFAULT
 
 
 \ Most type var chains have at most one link, so only a longer one pays for
-\ the walk.
+\ the walk; a var is tested first: any other term pays the same two tests.
 : T-RES ( n -- n )
-   dup TAG T-PLACE = IF
-      dup T-RES-WALK  dup ISVAR COMPRESS? and IF 2dup PLACES-COMPRESS THEN nip EXIT
+   dup TAG T-VAR = IF
+      dup PAY TV-LINK dup 0= IF drop EXIT THEN
+      1- dup TAG T-VAR = IF
+         dup PAY TV-LINK 0= IF nip EXIT THEN
+      ELSE
+         dup TAG T-PLACE <> IF nip EXIT THEN
+      THEN
+      drop dup T-RES-WALK COMPRESS? IF
+         over T-COMPRESS  dup ISVAR IF 2dup PLACES-COMPRESS THEN
+      THEN nip EXIT
    THEN
-   dup TAG T-VAR <> IF EXIT THEN
-   dup PAY TV-LINK dup 0= IF drop EXIT THEN
-   1- dup TAG T-VAR =  over TAG T-PLACE = or 0= IF nip EXIT THEN
-   dup TAG T-VAR = IF dup PAY TV-LINK 0= IF nip EXIT THEN THEN
-   drop dup T-RES-WALK COMPRESS? IF
-      over T-COMPRESS  dup ISVAR IF 2dup PLACES-COMPRESS THEN
-   THEN nip ;
+   dup TAG T-PLACE <> IF EXIT THEN
+   dup T-RES-WALK  dup ISVAR COMPRESS? and IF 2dup PLACES-COMPRESS THEN nip ;
 
 
 : R-RES-WALK ( n -- n )
@@ -3400,18 +3403,22 @@ PTX-BARRIER-DEFAULT
 \ var past a place.
 : R-VAR-END ( n -- n ) BEGIN dup R-BOUND-VAR? WHILE PAY RV@ REPEAT ;
 
-\ Most chains have at most one link, so only a longer one pays for the walk.
+\ Most chains have at most one link, so only a longer one pays for the walk; a var
+\ is tested first: any other term pays the same two tests.
 : R-RES ( n -- n )
-   dup TAG R-PLACE = IF
-      dup R-RES-WALK  dup ISROW COMPRESS? and IF 2dup PLACES-COMPRESS THEN nip EXIT
+   dup TAG S-ROW = IF
+      dup PAY RV-LINK dup 0= IF drop EXIT THEN
+      1- dup TAG S-ROW = IF
+         dup PAY RV-LINK 0= IF nip EXIT THEN
+      ELSE
+         dup TAG R-PLACE <> IF nip EXIT THEN
+      THEN
+      drop dup R-RES-WALK COMPRESS? IF
+         over dup R-VAR-END R-COMPRESS  dup ISROW IF 2dup PLACES-COMPRESS THEN
+      THEN nip EXIT
    THEN
-   dup TAG S-ROW <> IF EXIT THEN
-   dup PAY RV-LINK dup 0= IF drop EXIT THEN
-   1- dup TAG S-ROW =  over TAG R-PLACE = or 0= IF nip EXIT THEN
-   dup TAG S-ROW = IF dup PAY RV-LINK 0= IF nip EXIT THEN THEN
-   drop dup R-RES-WALK COMPRESS? IF
-      over dup R-VAR-END R-COMPRESS  dup ISROW IF 2dup PLACES-COMPRESS THEN
-   THEN nip ;
+   dup TAG R-PLACE <> IF EXIT THEN
+   dup R-RES-WALK  dup ISROW COMPRESS? and IF 2dup PLACES-COMPRESS THEN nip ;
 
 \ The first waiting place on t's chain, 0 for none.
 : PLACE-OF ( n -- n )
