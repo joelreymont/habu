@@ -81,41 +81,7 @@ require src/lib/sparql/emit-reads.f
 package SPARQL
 private
 
-\ Whether the scope binds always a variable bs binds always.
-: ANCHORED? ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
-   {: plan scope:^ bs:^ :}
-   bs VEC:COUNT 0= if false exit then
-   plan scope FINDER {: f :}
-   bs VEC:COUNT 0 ?do
-      bs i VEC:AT {: o:^ :}
-      plan f scope o BINDING-VAR @ FIND-BY {: k:n :}
-      o BINDING-ALWAYS? k -1 > and if
-         scope k VEC:AT BINDING-ALWAYS? if true unloop exit then
-      then
-   loop false ;
-
-\ Whether the OPTIONAL joins branch by branch: it TESTS-PAIRS?, or its union
-\ group has two or more branches, each ANCHORED? in the scope: by a source
-\ union's always columns, else by a pass over them.
-: BY-BRANCH? ( ^plan ^item ^VEC:vector<binding> -- bool )
-   {: plan it:^ scope:^ :}
-   plan it TESTS-PAIRS? if true exit then
-   it ITEM-BRANCHES @ MATCH nullable
-      none OF false exit ENDOF
-      some OF ENDOF
-   ;MATCH {: b:^ :}
-   plan b BRANCH-COUNT 2 < if false exit then
-   b BRANCHES-SOURCE @ MATCH branch-source
-      kept OF drop ENDOF
-      item OF ITEM-UNION-COLUMNS @ MATCH nullable
-            none OF ENDOF
-            some OF plan scope rot ANCHORED? if true exit then ENDOF
-         ;MATCH
-      ENDOF
-   ;MATCH
-   plan b [: nip RELATION-BINDINGS @ plan scope rot ANCHORED? 0= ;] ANY-OF 0= ;
-
-\ Whether BY-BRANCH? may hold of the OPTIONAL whatever the scope binds.
+\ Whether the OPTIONAL may join branch by branch whatever the scope binds.
 : MAY-BY-BRANCH? ( ^plan ^item -- bool )
    {: plan it:^ :}
    plan it TESTS-PAIRS? if true exit then

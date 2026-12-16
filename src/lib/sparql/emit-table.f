@@ -515,7 +515,8 @@ private
    list MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: vars:^ :}
    vars VEC:COUNT 0 ?do plan r vars i VEC:AT @ FORGET loop ;
 
-\ Forgets r's bindings of variables SUBSTITUTED?, once their slots have met.
+\ Forgets r's bindings of variables SUBSTITUTED?, once their slots have met;
+\ where it forgets one, r is RELATION-SUBSTITUTED?.
 : UNSUBSTITUTE ( ^plan ^relation -- )
    {: plan r:^ :}
    plan PLAN-SUBSTITUTION @ NULLABLE:SOME? 0= if exit then
@@ -526,6 +527,7 @@ private
       bs i VEC:AT BINDING-VAR @ {: var:n :}
       plan var SUBSTITUTED? if plan swap var +WORK-INDEX then
    loop {: vars :}
+   vars NULLABLE:SOME? if true r RELATION-SUBSTITUTED! then
    plan r vars FORGET-ALL
    work mark ARENA:CUT ;
 

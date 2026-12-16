@@ -451,6 +451,7 @@ STRUCTURE part-test DERIVE addr
    false it ITEM-LOOKUP ! 0 it ITEM-PARTS ! false it ITEM-HOISTED !
    false it ITEM-WHOLE ! false it ITEM-HELD !
    0 it ITEM-READS !  s" " it ITEM-ALIAS !
+   0 >U32 it ITEM-FIRST-SCREEN !  0 >U32 it ITEM-END-SCREEN !
    plan AL 0 [type] choice VEC:NEW it ITEM-CHOICES ! it ;
 
 : NEW-ITEM ( ^plan ^VEC:vector<item> n kind -- ^item )

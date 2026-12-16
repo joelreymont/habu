@@ -345,7 +345,7 @@ private
    {: plan k:n :} plan AL k BINDINGS-IN ;
 
 \ r becomes the FROM and the WHERE, every other field but its bindings
-\ cleared; its emptiness, its met bit and its trail stay.
+\ cleared; its emptiness, its met and substituted bits and its trail stay.
 : RESET-RELATION ( ^rel ^clause ^relation -- )
    {: from:^ where:^ r:^ :}
    from r RELATION-FROM ! s" " r RELATION-TABLE ! where r RELATION-WHERE !

@@ -232,6 +232,12 @@ STRUCTURE texts DERIVE addr
    s\" select jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,0}',jsonb_set(s#>'{sources,2}','{p}','{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:90\"}}'),jsonb_set(s#>'{sources,2}','{p}','{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:91\"}}')))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
+\ The store's description with its edge source alone.
+: EDGE-ONLY-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" select jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,2}'))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
 \ The store's description of its fact source alone, `rows` F.
 : CALL-STORE ( str ^ARENA:arena -- ^texts )
    {: f:str a:^ :}
@@ -3065,6 +3071,34 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s"  CROSS JOIN LATERAL (SELECT COALESCE("
    s" {'head':{'vars':['s','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'},'x':{'type':'uri','value':'urn:test:1'}}]}}"
    HOLDS ;
+
+\ The query answers the expected document on EDGE-ONLY-STORE.
+: EXPECT-EDGES ( str str ^ARENA:arena -- )
+   {: q:str w:str a:^ :}
+   q a EDGE-ONLY-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   doc $ w a UNQUOTE $ a false SAME? TTRUE ;
+
+\ A group a kept EXISTS looks up by ?m answers as one joined, where ?m is
+\ read under a MINUS, in an OPTIONAL, a nested group's FILTER or a BIND.
+: JOINED-READS ( -- )
+   s" SELECT ?o0 WHERE { ?o0 t:20 ?w FILTER (EXISTS { ?o0 t:22 ?m . { ?m t:20 ?x MINUS { ?m t:22 ?y } } } || ?o0 = t:3) }"
+   s" {'head':{'vars':['o0']},'results':{'bindings':[{'o0':{'type':'uri','value':'urn:test:3'}}]}}"
+   [: EXPECT-EDGES ;] ARENA:WITH
+   s" SELECT ?o0 WHERE { ?o0 t:20 ?w FILTER (EXISTS { ?o0 t:20 ?m . { ?k t:25 ?x OPTIONAL { ?x t:25 ?m } ?m t:21 ?z } } || ?o0 = t:4) }"
+   s" {'head':{'vars':['o0']},'results':{'bindings':[{'o0':{'type':'uri','value':'urn:test:4'}}]}}"
+   [: EXPECT-EDGES ;] ARENA:WITH
+   s" SELECT ?o0 WHERE { ?o0 t:20 ?w FILTER (EXISTS { ?o0 t:22 ?m OPTIONAL { ?m t:20 ?x MINUS { ?m t:22 ?y } } FILTER (!bound(?x)) } || ?o0 = t:3) }"
+   s" {'head':{'vars':['o0']},'results':{'bindings':[{'o0':{'type':'uri','value':'urn:test:3'}},{'o0':{'type':'uri','value':'urn:test:4'}}]}}"
+   [: EXPECT-EDGES ;] ARENA:WITH
+   s" SELECT ?o0 WHERE { ?o0 t:25 ?w FILTER (EXISTS { ?o0 t:25 ?m . { ?m t:25 ?x . { ?x t:25 ?y FILTER (?m != t:9) } FILTER (?y != t:9) } } || ?o0 = t:50) }"
+   s" {'head':{'vars':['o0']},'results':{'bindings':[{'o0':{'type':'uri','value':'urn:test:50'}}]}}"
+   [: EXPECT-EDGES ;] ARENA:WITH
+   s" SELECT ?o0 WHERE { ?o0 t:20 ?w FILTER (EXISTS { ?o0 t:20 ?m . { BIND(?m AS ?c) ?m t:21 ?x FILTER (bound(?c)) } } || ?o0 = t:4) }"
+   s" {'head':{'vars':['o0']},'results':{'bindings':[{'o0':{'type':'uri','value':'urn:test:4'}}]}}"
+   [: EXPECT-EDGES ;] ARENA:WITH
+   s" SELECT ?o0 WHERE { ?o0 t:20 ?w FILTER (EXISTS { ?o0 t:20 ?m OPTIONAL { ?k t:25 ?x OPTIONAL { ?x t:25 ?m } ?m t:21 ?z } FILTER (!bound(?z)) } || ?o0 = t:4) }"
+   s" {'head':{'vars':['o0']},'results':{'bindings':[{'o0':{'type':'uri','value':'urn:test:3'}},{'o0':{'type':'uri','value':'urn:test:4'}},{'o0':{'type':'uri','value':'urn:test:5'}}]}}"
+   [: EXPECT-EDGES ;] ARENA:WITH ;
 
 \ On the node sources, an EXISTS or NOT EXISTS whose triple meets maybe
 \ bound outer values splits by the first a row binds; rows bind each, both
@@ -7612,8 +7646,8 @@ TYPED-VARIABLE DRAWS PROP:config
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
    DECIDED-CONTAINS DECIDED-LOGIC ID-KINDS TEXT-KINDS NUMBER-KINDS
    GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS GUARDED-CONSTANTS UNMET-ROWS
-   UNIONS SPREAD-MEETS MINUSES FILTER-EXISTS MAYBE-MEETS MAYBE-MINUSES
-   SUBSTITUTIONS DISTINCT-CONSTANTS WIDE FORMS
+   UNIONS SPREAD-MEETS MINUSES FILTER-EXISTS JOINED-READS MAYBE-MEETS
+   MAYBE-MINUSES SUBSTITUTIONS DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING DECIDED-KEYS AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES AGGREGATE-VALUES SPREAD-ORDERS UNBOUND-COLUMNS
    KEPT-CONSTANTS

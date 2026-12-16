@@ -449,7 +449,9 @@ private
       \ Only OPTIONALs are set aside; path and bind items have no columns.
       it ITEM-COLUMNS @ MATCH nullable
          none OF ENDOF
-         some OF {: cols:^ :} plan it cols p OPTIONAL-JOIN ENDOF
+         some OF {: cols:^ :}
+            plan it NULLABLE:NONE 0 cols p OPTIONAL-JOIN
+         ENDOF
       ;MATCH
    loop  was plan PLAN-NODE !  first plan PLAN-FROM-SCREEN !
    plan NEW-SQL {: row:^ :} plan p names row +OBJECT row s"  AS b" +SQL

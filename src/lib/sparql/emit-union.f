@@ -1335,6 +1335,14 @@ STRUCTURE from-run DERIVE addr
    joined 0= if EDGE-EXISTS EDGE-EQ exit then
    dup EDGE-SEMI EDGE-EQ swap EDGE-MINUS EDGE-EQ or ;
 
+\ Whether a kept EXISTS's level is below the compile at any depth, so that
+\ PostgreSQL runs the text once for each row around that EXISTS.
+: KEPT-AROUND? ( ^plan -- bool )
+   PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 0 ?do
+      ls i VEC:AT LEVEL-KIND @ EDGE-EXISTS EDGE-EQ if true unloop exit then
+   loop false ;
+
 \ Whether the pattern is a VALUES binding a variable, or a triple with a
 \ constant subject or object.
 : CONSTANT-PATTERN? ( ^syntax n -- bool )
@@ -1603,6 +1611,20 @@ STRUCTURE from-run DERIVE addr
    bs VEC:COUNT 0 ?do
       bs i VEC:AT RELATION-MET? 0= if false unloop exit then
    loop true ;
+
+\ Whether an arm of the kept union item is RELATION-SUBSTITUTED?, so the
+\ union's rows read the enclosing row.
+: ARM-SUBSTITUTED? ( ^item -- bool )
+   ITEM-BRANCHES @ MATCH nullable
+      none OF false exit ENDOF
+      some OF BRANCHES-SOURCE @ ENDOF
+   ;MATCH MATCH branch-source
+      kept OF ENDOF
+      item OF drop false exit ENDOF
+   ;MATCH {: bs:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT RELATION-SUBSTITUTED? if true unloop exit then
+   loop false ;
 
 \ Whether arm r binds each variable of met it binds only by its LATE-COLUMNS,
 \ which meet the row in the arm: no link outside the arms tests met.

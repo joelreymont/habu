@@ -384,6 +384,26 @@ private
    loop
    s"  } } } }" q VEC:APPEND ;
 
+\ k EXISTS, each inside the one before, holding a looked-up OPTIONAL of a
+\ UNION whose FILTER ORs the next with a test of the binding before.
+: HEAVY-PINNED-NEST ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0" q VEC:APPEND
+   k 0 ?do
+      s"  FILTER (EXISTS { ?o" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  <urn:a> ?o" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+      s"  OPTIONAL { { ?o" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+      s"  <urn:a> ?m" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+      s"  } UNION { ?m" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+      s"  <urn:b> ?o" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND  s"  }" q VEC:APPEND
+   loop
+   k 0 ?do
+      k 1- i - {: j:n :}
+      j 0= if s"  } } || ?o0" else s"  } } || ?m" then q VEC:APPEND
+      j 0<> if j FMT:INT$ q VEC:APPEND then
+      s"  = <urn:n:1>)" q VEC:APPEND
+   loop
+   s"  }" q VEC:APPEND ;
+
 \ One EXISTS of k triples, each filtering its new variable.
 : HEAVY-FILTERS-IN ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0" q VEC:APPEND
@@ -1641,7 +1661,8 @@ private
    3 store sql EXISTS-COUNT ;
 
 \ An EXISTS merged after an OPTIONAL of the group around it compiles as
-\ its flattened form: the innermost EXISTS meets the merged triple's ?o3.
+\ its flattened form: the innermost EXISTS meets the merged triple's ?o3,
+\ and the OPTIONAL's source union is looked up by ?o2.
 : TEST-EXISTS-MERGED-LATE ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    s" exists merged after an OPTIONAL" T-LABEL
@@ -1652,8 +1673,11 @@ private
    sql VEC:BYTES flat VEC:APPEND
    s" SELECT ?s WHERE { ?s <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a> ?o2 OPTIONAL { ?o2 <urn:b> ?q } FILTER EXISTS { ?o2 <urn:a> ?o3 FILTER EXISTS { ?o3 <urn:a> ?o4 } } } }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" AS t13 WHERE t13.v4 = t12.v4 AND t13.ok)" STR:COUNT-SUB 1 T=
-   sql VEC:BYTES flat VEC:BYTES T$= ;
+   sql VEC:BYTES s" AS t7 WHERE t7.v4 = t6.v4 AND t7.ok)" STR:COUNT-SUB 1 T=
+   sql VEC:BYTES flat VEC:BYTES T$=
+   s" an OPTIONAL before a merged EXISTS is looked up per row" T-LABEL
+   sql VEC:BYTES s" FROM f.b AS u WHERE u.s = t2.v2 AND u.o IS NOT NULL" STR:COUNT-SUB 1 T=
+   sql VEC:BYTES s" ) AS t5) AS t5) AS t4 OFFSET 0) AS t4 ON true" STR:COUNT-SUB 1 T= ;
 
 \ `!` before an EXISTS or NOT EXISTS call compiles as the opposite call does:
 \ PostgreSQL joins an EXISTS under at most one NOT.
@@ -2433,6 +2457,57 @@ private
    text s" AS t8 WHERE t6.v3 IS NULL AND (t6.v3 IS NULL OR t6.v3 = t8.v3)) AS t8 "
    STR:COUNT-SUB 1 T= ;
 
+\ A kept EXISTS's union with an arm no read narrows is looked up in each arm
+\ per row of ?o0's triple; one whose arms are all narrowed joins whole.
+: TEST-EXISTS-KEPT-OPEN ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" a kept EXISTS holds a union with an open arm and reads a narrowed one once"
+   T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { { ?m <urn:b> ?x FILTER(?s = <urn:n:1>) } UNION { ?m <urn:b> ?y } ?o0 <urn:a> ?m } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: open:str :}
+   open s" AS t2 WHERE t1.v0 = f.id($3) AND t2.v2 = t4.v2 UNION ALL " STR:COUNT-SUB 1 T=
+   open s" AS t3 WHERE t3.v2 = t4.v2) AS t5" STR:COUNT-SUB 1 T=
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { { ?m <urn:b> <urn:n:2> FILTER(?s = <urn:n:1>) } UNION { ?m <urn:b> <urn:n:3> } ?o0 <urn:a> ?m } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: shut:str :}
+   shut s" t2.v2 = t4.v2" STR:COUNT-SUB 0 T=
+   shut s" t3.v2 = t4.v2" STR:COUNT-SUB 0 T=
+   shut s" AS t3) AS t4 CROSS JOIN LATERAL " STR:COUNT-SUB 1 T= ;
+
+\ A kept EXISTS joins whole a union whose arm only a FILTER fixing an outer
+\ variable narrows.
+: TEST-EXISTS-KEPT-OUTER ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" a kept EXISTS reads once a union whose arm a FILTER on an outer variable fixes"
+   T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { { ?m <urn:b> ?x FILTER(?s = <urn:n:1>) } UNION { ?m <urn:b> <urn:n:3> } ?o0 <urn:a> ?m } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" t2.v2 = t4.v2" STR:COUNT-SUB 0 T=
+   text s" t3.v2 = t4.v2" STR:COUNT-SUB 0 T=
+   text s" AS t3) AS t4 CROSS JOIN LATERAL " STR:COUNT-SUB 1 T= ;
+
+\ A sub-SELECT's variable is its own, never given though an outer one shares
+\ its name: a kept EXISTS holds a union with such an arm, by FILTER or triple.
+: TEST-EXISTS-KEPT-SELECT ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" a kept EXISTS holds a union whose sub-SELECT arm names an outer variable"
+   T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { { SELECT ?m WHERE { ?m <urn:b> ?x OPTIONAL { ?x <urn:c> ?s } FILTER(?s = <urn:n:1>) } } UNION { ?m <urn:b> <urn:n:3> } ?o0 <urn:a> ?m } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: fixed:str :}
+   fixed s" AS t14 WHERE t14.v5 = t16.v5 UNION ALL " STR:COUNT-SUB 1 T=
+   fixed s" AS t15 WHERE t15.v5 = t16.v5) AS t17" STR:COUNT-SUB 1 T=
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { { SELECT ?m WHERE { ?m <urn:b> ?s } } UNION { ?m <urn:b> <urn:n:3> } ?o0 <urn:a> ?m } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: bare:str :}
+   bare s" AS t4 WHERE t4.v4 = t6.v4 UNION ALL " STR:COUNT-SUB 1 T=
+   bare s" AS t5 WHERE t5.v4 = t6.v4) AS t7" STR:COUNT-SUB 1 T= ;
+
 \ A union under a kept EXISTS of a fused VALUES arm and others joins bare.
 : TEST-EXISTS-KEPT-FUSED ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
@@ -2556,7 +2631,8 @@ private
    s"  OFFSET 0" STR:ENDS-WITH? TTRUE ;
 
 \ A SubPlan FILTER leaves bare t11, a union of its EXISTS body it does not read;
-\ an OPTIONAL's, reading only ?y from before its arms union t13, screens t13.
+\ an OPTIONAL's, reading only ?y from before the union t10 it looks up, sits in
+\ the lookup's WHERE and screens no union.
 : TEST-SCREEN-READS ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    s" a SubPlan FILTER screens only the unions it reads" T-LABEL
@@ -2564,24 +2640,32 @@ private
    s" SELECT * WHERE { VALUES ?s { <urn:n:1265> <urn:n:799> <urn:n:1637> <urn:n:754> } ?s <urn:a> ?o . FILTER(EXISTS { { SELECT (?v1 AS ?v5) ?v2 WHERE { ?v2 <urn:b> ?v1 { <urn:n:1898> <urn:a> ?v2 } UNION { ?v4 <urn:a> ?v2 } } } ?v6 <urn:b> ?v2 . FILTER(!EXISTS { { BIND(<urn:n:1486> AS ?v7) } UNION { ?v9 <urn:a> ?v2 . ?v9 <urn:b> ?v7 } { SELECT DISTINCT ?v7 WHERE { ?v10 <urn:e> ?v7 } } ?v2 <urn:b> ?v11 . } || ?v6 = <urn:n:361>) } && ?o IN (<urn:n:1486>, <urn:n:28>)) MINUS { ?s <urn:b> ?v14 . } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
-   text s" AS t10) AS t10" STR:COUNT-SUB 1 T=
+   text s" AS t8) AS t8" STR:COUNT-SUB 1 T=
    text s" AS t11) AS t11" STR:COUNT-SUB 0 T=
    text s" AS t13) AS t13" STR:COUNT-SUB 1 T=
    text s" AS t14) AS t14" STR:COUNT-SUB 1 T=
    text s" AS t15) AS t15" STR:COUNT-SUB 1 T=
    text s" AS t19) AS t19" STR:COUNT-SUB 1 T=
-   s" an OPTIONAL's SubPlan FILTER screens its arms union" T-LABEL
+   s" an OPTIONAL's SubPlan FILTER is in its lookup's WHERE, its union bare" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { { ?o0 <urn:a> ?y } UNION { ?y <urn:b> ?o0 } OPTIONAL { { ?y <urn:c> ?x } UNION { ?x <urn:d> ?y } FILTER (EXISTS { ?y <urn:e> ?w } || ?y = <urn:n:1>) } FILTER (!BOUND(?x)) } }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" (WITH t0 AS (SELECT 1) SELECT t11.*, t8.v3 AS v3 FROM t5 AS t11 CROSS JOIN " STR:COUNT-SUB 1 T=
+   sql VEC:BYTES {: looked:str :}
+   looked s" LEFT JOIN LATERAL (SELECT t10.* FROM (SELECT t13.v3 AS v3 FROM (SELECT t11.v3 AS v3 FROM (SELECT u.s AS v2, " STR:COUNT-SUB 1 T=
+   looked s" ) AS t13) AS t10 WHERE (EXISTS (" STR:COUNT-SUB 1 T=
    \ A semi-joined EXISTS holds no SubPlan: ?x's t5 stays bare, ?y's t8 not.
    s" a row test screens only the unions its SubPlan reads" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?m . { ?m <urn:a> ?x } UNION { ?x <urn:b> ?m } { ?m <urn:a> ?y } UNION { ?y <urn:b> ?m } FILTER EXISTS { ?x <urn:a> ?z } FILTER (EXISTS { ?y <urn:a> ?w } || ?y = <urn:n:1>) } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" AS t5) AS t5" STR:COUNT-SUB 0 T=
-   sql VEC:BYTES s" AS t8) AS t8" STR:COUNT-SUB 1 T= ;
+   sql VEC:BYTES s" AS t8) AS t8" STR:COUNT-SUB 1 T=
+   \ The group's union t8, compiled again with ?m pinned, keeps its screen.
+   s" a looked-up group's tested union keeps its screen" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m . { { ?m <urn:a> ?x } UNION { ?x <urn:b> ?m } FILTER (?x != <urn:n:2>) } FILTER (EXISTS { ?x <urn:a> ?w } || ?x = <urn:n:3>) } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES SCREEN-TEXT STR:COUNT-SUB 3 T= ;
 
 \ An ON's SubPlan screens the OPTIONAL union t6 it reads; t7 is read by index.
+\ Only the ON applies the OPTIONAL's FILTER: no copy tests ?e as NULL::jsonb.
 : TEST-SCREEN-ON ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    s" an ON's SubPlan screens the OPTIONAL union it reads" T-LABEL
@@ -2590,7 +2674,8 @@ private
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
    text s" AS t6) AS t6" STR:COUNT-SUB 1 T=
-   text s" AS t7) AS t7" STR:COUNT-SUB 1 T= ;
+   text s" AS t7) AS t7" STR:COUNT-SUB 1 T=
+   text s" NULL::jsonb" STR:COUNT-SUB 0 T= ;
 
 \ A SubPlan condition whose reads cannot be told screens every union in reach.
 : TEST-SCREEN-UNTOLD ( ^ARENA:arena ^VEC:vector<u8> -- )
@@ -2669,29 +2754,31 @@ private
    whole SCREEN-TEXT STR:COUNT-SUB 1 T=
    whole s" (WITH t0 AS (SELECT 1) SELECT * FROM (SELECT u.s AS v1, u.o AS v2 FROM f.b AS u WHERE u.s = "
    STR:COUNT-SUB 1 T=
-   s" a screen on a met arms table, none on the unions in its arms" T-LABEL
+   s" no screen on a looked-up union whose ON's nested test reads the row" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?y OPTIONAL { { ?y <urn:a> ?t } UNION { ?y <urn:b> ?u } FILTER (EXISTS { ?y <urn:a> ?w } || ?y = <urn:n:2>) } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
-   text s" .rn AS rn FROM (" PARENS-AFTER {: arms:str :}
-   arms SCREEN-TEXT STR:STARTS-WITH? TTRUE
-   arms SCREEN-TEXT STR:COUNT-SUB 1 T=
-   s" no screen on an arms table with no nested test, but on one read by index" T-LABEL
+   text s" LEFT JOIN LATERAL (SELECT t6.* FROM (SELECT t9.v3 AS v3, t9.v4 AS v4 FROM (SELECT t7.v3 AS v3, NULL::bigint AS v4 FROM (SELECT u.s AS v2, " STR:COUNT-SUB 1 T=
+   text s" ) AS t9) AS t6 WHERE (EXISTS (" STR:COUNT-SUB 1 T=
+   s" no screen on a looked-up union with no nested test, but on the lead read by index" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?y OPTIONAL { { ?y <urn:a> ?t } UNION { ?y <urn:b> ?u } } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: table:str :}
    table SCREEN-TEXT STR:COUNT-SUB 1 T=
    table s" (WITH t0 AS (SELECT 1) SELECT * FROM (SELECT u.s AS v1, u.o AS v2 FROM f.a AS u WHERE u.s = "
    STR:COUNT-SUB 1 T=
-   s" no screen on the passed arms' union, its group's test early in the lead" T-LABEL
+   s" no screen on an OPTIONAL union its group's test settles past" T-LABEL
    s" SELECT ?s WHERE { FILTER (EXISTS { ?q <urn:a> ?w2 OPTIONAL { { ?w2 <urn:a> ?t } UNION { ?w2 <urn:b> ?u } } FILTER (EXISTS { ?w2 <urn:a> ?w } || ?w2 = <urn:n:2>) } || false) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" (WITH t0 AS (SELECT 1) SELECT FROM t" STR:COUNT-SUB 0 T=
-   \ The same query: BY-BRANCH writes the test into the lead's WHERE early.
-   s" screen a lead union its group's early test settles" T-LABEL
-   sql VEC:BYTES s" AS rn FROM (WITH t0 AS (SELECT 1) SELECT * FROM (SELECT u.s "
+   \ The same query: the lead is screened, and its test written once beside
+   \ the outer FILTER's, in none of the OPTIONAL's branches.
+   s" screen a lead union its group's test settles past the OPTIONAL" T-LABEL
+   sql VEC:BYTES {: lead:str :}
+   lead s" (WITH t0 AS (SELECT 1) SELECT * FROM (SELECT u.s AS v0, "
    STR:COUNT-SUB 1 T=
-   s" no screen on the passed arms' union with no nested test" T-LABEL
+   lead s" WHERE (EXISTS (" STR:COUNT-SUB 2 T=
+   s" no screen on a looked-up union with no nested test" T-LABEL
    s" SELECT ?s WHERE { FILTER (EXISTS { ?q <urn:a> ?w2 OPTIONAL { { ?w2 <urn:a> ?t } UNION { ?w2 <urn:b> ?u } } } || false) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" WITH t0 AS (SELECT 1)" STR:COUNT-SUB 0 T=
@@ -2771,11 +2858,13 @@ private
    \ The test reads ?o1 from the outer sub-SELECT's union; no test reads the
    \ inner one's or either OPTIONAL's.
    sql VEC:BYTES SCREEN-TEXT STR:COUNT-SUB 1 T=
-   s" screen an OPTIONAL's union its ON's nested test reaches" T-LABEL
+   s" screen a looked-up OPTIONAL's union its nested test reaches" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?y OPTIONAL { ?y <urn:b> ?m { ?m <urn:a> ?t } UNION { ?m <urn:d> ?t } FILTER (EXISTS { ?t <urn:a> ?w } || ?t = <urn:n:2>) } } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" LEFT JOIN ((" PARENS-AFTER
-   SCREEN-TEXT STR:STARTS-WITH? TTRUE
+   sql VEC:BYTES {: nested:str :}
+   nested s" ) AS t9) AS t9 CROSS JOIN LATERAL ("
+   PARENS-AFTER SCREEN-TEXT STR:STARTS-WITH? TTRUE
+   nested s" ) AS t12) AS t12) AS t8 WHERE (EXISTS (" STR:COUNT-SUB 1 T=
    s" screen a sub-SELECT's union a projected test reaches" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { { SELECT ?o0 (EXISTS { ?t <urn:a> ?w } AS ?e) WHERE { { ?o0 <urn:a> ?t } UNION { ?o0 <urn:d> ?t } } } FILTER (?e || ?o0 = <urn:n:2>) } || ?o0 = <urn:n:1>) }"
    store sql HEAVY-COMPILE drop TTRUE
@@ -3374,6 +3463,9 @@ private
    arena sql TEST-EXISTS-TERM-MET
    arena sql TEST-EXISTS-KEPT-GATED
    arena sql TEST-EXISTS-KEPT-HELD
+   arena sql TEST-EXISTS-KEPT-OPEN
+   arena sql TEST-EXISTS-KEPT-OUTER
+   arena sql TEST-EXISTS-KEPT-SELECT
    arena sql TEST-EXISTS-KEPT-FUSED
    arena sql TEST-EXISTS-KEPT-INSIDE
    arena TEST-TESTS
@@ -3942,6 +4034,13 @@ private
    s" so 169 beside a MINUS of no solution" T-LABEL
    168 two q out [: [: s"  MINUS {" HEAVY-UNSOLVED ;] HEAVY-CHAIN-NEST ;]
    NEST-MOST
+   \ A looked-up OPTIONAL's pinned compile counts its reads once, where the
+   \ OPTIONAL was first compiled.
+   s" looked-up OPTIONALs in EXISTS nest 35 deep" T-LABEL
+   al 0 [type] u8 VEC:NEW {: cf:^ :}
+   s" test/sparql/corpus/store.json" cf FS:READ-FILE+ TTRUE
+   cf VEC:BYTES s" {}" arena SCOPED-READ {: corpus:^ :}
+   35 q [: HEAVY-PINNED-NEST ;] HEAVY-TEXT corpus out HEAVY-COMPILE drop TTRUE
    s" an OPTIONAL after 12 NOT EXISTS of no solution is gated" T-LABEL
    12 q [: [: s"  FILTER NOT EXISTS {" HEAVY-UNSOLVED ;] HEAVY-OPTIONALS-AFTER ;]
    HEAVY-TEXT two out HEAVY-COMPILE drop TTRUE  out OPTIONAL-GATED
@@ -4946,13 +5045,13 @@ private
    b s" {1,2,3}" STR:COUNT-SUB 0 T= ;
 
 \ An OPTIONAL union's kept branches, made in the region of the OPTIONAL
-\ around it, under an EXISTS's, are written while that region is open.
+\ around it, under a MINUS's, are written while that region is open.
 : TEST-OPTIONAL-FRAME ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}
    al 0 [type] u8 VEC:NEW {: e:^ :}
-   s" an OPTIONAL union in an OPTIONAL under EXISTS" T-LABEL
-   s" SELECT * WHERE { ?s <urn:anchor> ?o FILTER EXISTS { ?o " q VEC:APPEND
+   s" an OPTIONAL union in an OPTIONAL under MINUS" T-LABEL
+   s" SELECT * WHERE { ?s <urn:anchor> ?o MINUS { ?o " q VEC:APPEND
    s" <urn:maybe> ?w OPTIONAL { ?w <urn:maybe> ?v OPTIONAL { { " q VEC:APPEND
    s" ?v <urn:a> ?x } UNION { ?v <urn:b> ?x } } } } }" q VEC:APPEND
    s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' " e VEC:APPEND
@@ -4966,48 +5065,80 @@ private
    s" WHERE u.ok AND u.p = (E'{4}'::bigint[])[1] AND u.s " e VEC:APPEND
    s" IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT " e VEC:APPEND
    s" u.s, u.o FROM k.d2 AS u WHERE u.p = " e VEC:APPEND
-   s" (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o " e VEC:APPEND
-   s" IS NOT NULL) AS t1 WHERE EXISTS (SELECT 1 FROM " e VEC:APPEND
-   s" (WITH t0 AS (SELECT 1) SELECT * FROM " e VEC:APPEND
-   s" (SELECT u.s AS v1, u.o AS v2 FROM " e VEC:APPEND
-   s" k.d1_rows AS u WHERE u.ok AND u.s = t1.v1 AND u.p " e VEC:APPEND
-   s" = (E'{5}'::bigint[])[1] AND u.o IS NOT NULL UNION " e VEC:APPEND
-   s" ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.s = " e VEC:APPEND
-   s" t1.v1 AND u.p = (E'{5}'::bigint[])[1] AND u.o IS " e VEC:APPEND
-   s" NOT NULL) AS t14) AS t14 LEFT JOIN (WITH " e VEC:APPEND
-   s" t3 AS MATERIALIZED (SELECT t2.v2 AS v2, t2.v3 AS " e VEC:APPEND
-   s" v3, row_number() OVER () AS rn FROM " e VEC:APPEND
-   s" (SELECT u.s AS v2, u.o AS v3 FROM k.d1_rows AS u " e VEC:APPEND
+   s" (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS " e VEC:APPEND
+   s" NOT NULL) AS t1 WHERE NOT EXISTS (SELECT 1 FROM " e VEC:APPEND
+   s" (SELECT u.s AS v1, u.o AS v2 FROM k.d1_rows AS u " e VEC:APPEND
    s" WHERE u.ok AND u.p = (E'{5}'::bigint[])[1] AND u.s " e VEC:APPEND
    s" IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT " e VEC:APPEND
    s" u.s, u.o FROM k.d2 AS u WHERE u.p = " e VEC:APPEND
-   s" (E'{5}'::bigint[])[1] AND u.s IS NOT NULL AND u.o " e VEC:APPEND
-   s" IS NOT NULL) AS t2),t4 AS " e VEC:APPEND
-   s" MATERIALIZED (SELECT t9.v2 AS v2, t9.rn AS rn " e VEC:APPEND
-   s" FROM (SELECT t7.* FROM t3 AS t7 CROSS JOIN (SELECT " e VEC:APPEND
-   s" u.s AS v3, u.o AS v4 FROM k.d1_rows AS u WHERE " e VEC:APPEND
-   s" u.ok AND u.p = (E'{1}'::bigint[])[1] AND u.s IS " e VEC:APPEND
-   s" NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, " e VEC:APPEND
-   s" u.o FROM k.d2 AS u WHERE u.p = " e VEC:APPEND
-   s" (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o " e VEC:APPEND
-   s" IS NOT NULL) AS t5 WHERE t7.v3 = t5.v3 UNION ALL " e VEC:APPEND
-   s" SELECT t8.* FROM t3 AS t8 CROSS JOIN (SELECT u.s " e VEC:APPEND
-   s" AS v3, u.o AS v4 FROM k.d1_rows AS u WHERE u.ok " e VEC:APPEND
-   s" AND u.p = ANY(E'{2,3}'::bigint[]) AND u.s IS NOT " e VEC:APPEND
-   s" NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o " e VEC:APPEND
-   s" FROM k.d2 AS u WHERE u.p = ANY(E'{2,3}'::bigint[]) " e VEC:APPEND
-   s" AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t6 " e VEC:APPEND
-   s" WHERE t8.v3 = t6.v3) AS t9) SELECT t12.v2 AS v2 " e VEC:APPEND
-   s" FROM t4 AS t12 UNION ALL SELECT t10.v2 FROM " e VEC:APPEND
-   s" (SELECT (w.r).* FROM (SELECT u.r, count(*) OVER " e VEC:APPEND
-   s" (PARTITION BY u.rn) AS k FROM (SELECT n.*::record " e VEC:APPEND
-   s" AS r, n.rn FROM t3 AS n UNION ALL SELECT NULL, " e VEC:APPEND
-   s" t11.rn FROM t4 AS t11) AS u) AS w WHERE w.k = 1) " e VEC:APPEND
-   s" AS t10) AS t13 ON t14.v2 = t13.v2 OFFSET 0)) " e VEC:APPEND
-   s" AS t15 OFFSET " e VEC:APPEND
-   s" 0) AS q) AS r WHERE r.n IS NOT NULL" e VEC:APPEND
+   s" (E'{5}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS " e VEC:APPEND
+   s" NOT NULL) AS t14 LEFT JOIN (WITH t3 AS MATERIALIZED " e VEC:APPEND
+   s" (SELECT t2.v2 AS v2, t2.v3 AS v3, row_number() OVER " e VEC:APPEND
+   s" () AS rn FROM (SELECT u.s AS v2, u.o AS v3 FROM " e VEC:APPEND
+   s" k.d1_rows AS u WHERE u.ok AND u.p = " e VEC:APPEND
+   s" (E'{5}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS " e VEC:APPEND
+   s" NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u " e VEC:APPEND
+   s" WHERE u.p = (E'{5}'::bigint[])[1] AND u.s IS NOT " e VEC:APPEND
+   s" NULL AND u.o IS NOT NULL) AS t2),t4 AS MATERIALIZED " e VEC:APPEND
+   s" (SELECT t9.v2 AS v2, t9.rn AS rn FROM (SELECT t7.* " e VEC:APPEND
+   s" FROM t3 AS t7 CROSS JOIN (SELECT u.s AS v3, u.o AS " e VEC:APPEND
+   s" v4 FROM k.d1_rows AS u WHERE u.ok AND u.p = " e VEC:APPEND
+   s" (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS " e VEC:APPEND
+   s" NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u " e VEC:APPEND
+   s" WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT " e VEC:APPEND
+   s" NULL AND u.o IS NOT NULL) AS t5 WHERE t7.v3 = t5.v3 " e VEC:APPEND
+   s" UNION ALL SELECT t8.* FROM t3 AS t8 CROSS JOIN " e VEC:APPEND
+   s" (SELECT u.s AS v3, u.o AS v4 FROM k.d1_rows AS u " e VEC:APPEND
+   s" WHERE u.ok AND u.p = ANY(E'{2,3}'::bigint[]) AND u.s " e VEC:APPEND
+   s" IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT " e VEC:APPEND
+   s" u.s, u.o FROM k.d2 AS u WHERE u.p = " e VEC:APPEND
+   s" ANY(E'{2,3}'::bigint[]) AND u.s IS NOT NULL AND u.o " e VEC:APPEND
+   s" IS NOT NULL) AS t6 WHERE t8.v3 = t6.v3) AS t9) " e VEC:APPEND
+   s" SELECT t12.v2 AS v2 FROM t4 AS t12 UNION ALL SELECT " e VEC:APPEND
+   s" t10.v2 FROM (SELECT (w.r).* FROM (SELECT u.r, " e VEC:APPEND
+   s" count(*) OVER (PARTITION BY u.rn) AS k FROM (SELECT " e VEC:APPEND
+   s" n.*::record AS r, n.rn FROM t3 AS n UNION ALL SELECT " e VEC:APPEND
+   s" NULL, t11.rn FROM t4 AS t11) AS u) AS w WHERE w.k = " e VEC:APPEND
+   s" 1) AS t10) AS t13 ON t14.v2 = t13.v2 WHERE t14.v1 = " e VEC:APPEND
+   s" t1.v1 OFFSET 0)) AS t15 OFFSET 0) AS q) AS r WHERE " e VEC:APPEND
+   s" r.n IS NOT NULL" e VEC:APPEND
    q VEC:BYTES IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
    e VEC:BYTES T$= ;
+
+\ An OPTIONAL union in an OPTIONAL under an EXISTS is looked up by the outer
+\ OPTIONAL's ?v with no kept branches, and the outer OPTIONAL by ?w.
+: TEST-NESTED-OPTIONAL-LOOKUP ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   s" an OPTIONAL union in an OPTIONAL under EXISTS is looked up per row"
+   T-LABEL
+   s" SELECT * WHERE { ?s <urn:anchor> ?o FILTER EXISTS { ?o " q VEC:APPEND
+   s" <urn:maybe> ?w OPTIONAL { ?w <urn:maybe> ?v OPTIONAL { { " q VEC:APPEND
+   s" ?v <urn:a> ?x } UNION { ?v <urn:b> ?x } } } } }" q VEC:APPEND
+   q VEC:BYTES IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: sql:str :}
+   sql s" MATERIALIZED" STR:COUNT-SUB 0 T=
+   sql s" LEFT JOIN LATERAL (" PARENS-AFTER {: outer:str :}
+   outer s" .v2 AND u.p = (E'{5}'::bigint[])[1] " STR:COUNT-SUB 2 T=
+   outer s" LEFT JOIN LATERAL (" PARENS-AFTER {: inner:str :}
+   inner s" .v3 AND u.p = (E'{1}'::bigint[])[1] " STR:COUNT-SUB 2 T=
+   inner s" .v3 AND u.p = ANY(E'{2,3}'::bigint[]) " STR:COUNT-SUB 2 T= ;
+
+\ The last OPTIONAL, which a kept EXISTS would look up, meets a side naming
+\ ?q's COALESCE: it is gated on the maybe ?z instead.
+: TEST-SIDE-OPTIONAL-GATED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   s" an OPTIONAL a side meets under EXISTS is gated" T-LABEL
+   s" SELECT * WHERE { ?s <urn:anchor> ?o FILTER EXISTS { ?o " q VEC:APPEND
+   s" <urn:maybe> ?w OPTIONAL { ?w <urn:a> ?q } OPTIONAL { ?w " q VEC:APPEND
+   s" <urn:b> ?q } OPTIONAL { ?w <urn:a> ?z } OPTIONAL { ?w " q VEC:APPEND
+   s" <urn:maybe> ?v . ?v <urn:a> ?z . { ?v <urn:a> ?q } UNION " q VEC:APPEND
+   s" { ?v <urn:b> ?x } FILTER (?q != <urn:n:1> && ?q != " q VEC:APPEND
+   s" <urn:n:2>) } } }" q VEC:APPEND
+   q VEC:BYTES IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: sql:str :}
+   sql s" LEFT JOIN (LATERAL (SELECT * FROM (" STR:COUNT-SUB 1 T=
+   sql s" LEFT JOIN (LATERAL (" PARENS-AFTER s" IS NULL AND ("
+   STR:COUNT-SUB 1 T= ;
 
 \ The store text with each subject column slot of shape id indexed, so a
 \ walk's further steps from its start are probed.
@@ -7583,11 +7714,16 @@ private
    T-LABEL
    s" SELECT ?s (EXISTS { ?s <urn:a> ?m1 . { ?m1 <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:b> ?z1 } } UNION { ?o1 <urn:b> ?m1 } } AS ?b) WHERE { ?s <urn:a> ?o0 }"
    REVIEW-STORE al PAIR-SQL s" WHERE t5.v3 = t4.v3) AS t6" STR:COUNT-SUB 1 T=
-   s" a branch's FILTER EXISTS of a variable named outside it keeps the union whole"
+   s" a branch's FILTER EXISTS never reads a variable named outside the branch"
    T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m1 . ?m1 <urn:c> ?z1 . { ?m1 <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:b> ?z1 } } UNION { ?o1 <urn:b> ?m1 } } || ?o0 = <urn:n:1>) }"
    REVIEW-STORE al PAIR-SQL {: named:str :}
-   named s" u.o = t5.v2" STR:COUNT-SUB 2 T=
+   named s" u.s = t2.v4 AND u.o IS NOT NULL" STR:COUNT-SUB 1 T=
+   named s" t7.v3" STR:COUNT-SUB 0 T=
+   s" a triple after a held union's binder is looked up by it" T-LABEL
+   named s" (SELECT u.s AS v2, u.o AS v3 FROM f.q AS u WHERE u.s = "
+   STR:COUNT-SUB 1 T=
+   named s" CROSS JOIN (" STR:COUNT-SUB 0 T=
    s" a union of groups after a bound term meets it in the group's WHERE" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:t> ?k FILTER NOT EXISTS { ?s <urn:c> ?w . BIND(<urn:g> AS ?g) { ?g <urn:c> ?x . ?x <urn:a> ?y } UNION { ?g <urn:c> ?x . ?x <urn:b> ?y FILTER(?y != <urn:z>) } FILTER(?y != ?k) } }"
    LATE-STORE al PAIR-SQL {: c:str :}
@@ -7609,6 +7745,97 @@ private
    s" a union of branches joined to a lookup meets its variable inside" T-LABEL
    s" SELECT ?s WHERE { GRAPH <urn:g0> { ?s <urn:t> ?k } FILTER NOT EXISTS { GRAPH <urn:g0> { ?s <urn:c> ?w } { GRAPH <urn:g0> { ?w <urn:a> ?x } } UNION { { GRAPH <urn:g0> { ?w <urn:a> ?f } } UNION { GRAPH <urn:g0> { ?w <urn:b> ?f } } { GRAPH <urn:g1> { ?f <urn:p> ?y } } UNION { GRAPH <urn:g1> { ?f <urn:q> ?y } } FILTER(?y != ?k) } } }"
    SCAN-LOOKUP al PAIR-SQL s" .c1 = t7.v4 AND " STR:COUNT-SUB 2 T= ;
+
+\ In a kept EXISTS a group or sub-SELECT is looked up per row by the variable
+\ a triple before it binds, an OPTIONAL too with no CTE arms.
+: TEST-KEPT-LOOKUP ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a group in a kept EXISTS is looked up after the triple binding ?m" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m . { { ?m <urn:a> ?x } UNION { ?x <urn:b> ?m } FILTER (?x != <urn:n:2>) } } || ?o0 = <urn:n:1>) }"
+   REVIEW-STORE al PAIR-SQL {: group:str :}
+   group s"  AS t5 CROSS JOIN LATERAL (SELECT t8.v3 AS v3 FROM (SELECT t6.v3 AS v3 FROM (SELECT u.s AS v2, u.o AS v3 FROM f.a AS u WHERE u.s = t5.v2 AND"
+   STR:COUNT-SUB 1 T=
+   group s" WHERE coalesce(t8.v3 <> f.id($3),true)) AS t9)" STR:COUNT-SUB 1 T=
+   s" a looked-up group starts from the triple reading ?m" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m . { { ?k <urn:a> ?x . ?x <urn:b> ?m } UNION { ?m <urn:c> ?x } FILTER (?x != <urn:n:2>) } } || ?o0 = <urn:n:1>) }"
+   REVIEW-STORE al PAIR-SQL
+   s" SELECT t8.v4 AS v4, t9.v3 AS v3 FROM (WITH t0 AS (SELECT 1) SELECT * FROM (SELECT u.s AS v4, u.o AS v2 FROM f.b AS u WHERE u.o = t7.v2 AND"
+   STR:COUNT-SUB 1 T=
+   s" a sub-SELECT in a kept EXISTS is looked up by ?m" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m . { SELECT ?m ?x WHERE { ?m <urn:a> ?x . ?x <urn:b> ?y } } } || ?o0 = <urn:n:1>) }"
+   REVIEW-STORE al PAIR-SQL {: sub:str :}
+   sub s"  AS t5 CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.v3 AS v2, "
+   STR:COUNT-SUB 1 T=
+   sub s" ) AS t7 WHERE t5.v2 = t7.v2 OFFSET 0) AS t6)" STR:COUNT-SUB 1 T=
+   s" an OPTIONAL in a kept EXISTS is looked up by ?m with no CTE arms" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m OPTIONAL { { ?m <urn:a> ?k } UNION { ?k <urn:b> ?m } ?k <urn:b> ?z } FILTER (!bound(?z)) } || ?o0 = <urn:n:1>) }"
+   REVIEW-STORE al PAIR-SQL {: opt:str :}
+   opt s" ) AS t6 LEFT JOIN LATERAL (SELECT t7.* FROM (" STR:COUNT-SUB 1 T=
+   opt s" FROM f.a AS u WHERE u.s = t6.v2 AND" STR:COUNT-SUB 1 T=
+   opt s" ) AS t11) AS t7 OFFSET 0) AS t7 ON true" STR:COUNT-SUB 1 T=
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m OPTIONAL { { ?m <urn:a> ?k } UNION { ?k <urn:b> ?m } } FILTER (!bound(?k)) } || ?o0 = <urn:n:1>) }"
+   REVIEW-STORE al PAIR-SQL {: union:str :}
+   union s" ) AS t9) AS t6 OFFSET 0) AS t6 ON true" STR:COUNT-SUB 1 T=
+   union s" MATERIALIZED" STR:COUNT-SUB 0 T=
+   s" a looked-up OPTIONAL's arm reads first the table its pin keys" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m OPTIONAL { { ?k <urn:a> ?x . ?x <urn:b> ?m } UNION { ?m <urn:a> ?x } } FILTER (bound(?x)) } || ?o0 = <urn:n:1>) }"
+   REVIEW-STORE al PAIR-SQL {: arm:str :}
+   arm s" (SELECT t8.v4 AS v4, t9.v3 AS v3 FROM (WITH t0 AS (SELECT 1) SELECT * FROM (SELECT u.s AS v4, u.o AS v2 FROM f.b AS u WHERE u.o = t4.v2 AND"
+   STR:COUNT-SUB 1 T=
+   arm s" ) AS t11) AS t7 OFFSET 0) AS t7 ON true" STR:COUNT-SUB 1 T= ;
+
+\ Under a MINUS or an EXISTS an OPTIONAL nesting one meets the rows before it
+\ in no gate (` IS NULL AND (`): `=` reaches no MATERIALIZED nested left.
+: TEST-NESTED-UNGATED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an OPTIONAL nesting one under a MINUS or an EXISTS is not gated" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o MINUS { ?s <urn:a> ?w OPTIONAL { ?w <urn:b> ?v } OPTIONAL { ?v <urn:a> ?z OPTIONAL { ?z <urn:b> ?y } } } }"
+   REVIEW-STORE al PAIR-SQL {: minus:str :}
+   minus s" LATERAL" STR:COUNT-SUB 0 T=
+   minus s"  AS MATERIALIZED (" STR:COUNT-SUB 4 T=
+   s" SELECT ?s WHERE { ?s <urn:a> ?o FILTER EXISTS { ?s <urn:a> ?w OPTIONAL { ?w <urn:b> ?v } OPTIONAL { ?v <urn:a> ?z OPTIONAL { ?z <urn:b> ?y } } } }"
+   REVIEW-STORE al PAIR-SQL {: exists:str :}
+   exists s"  IS NULL AND (" STR:COUNT-SUB 0 T=
+   \ The first OPTIONAL's lookup by ?w, its one lateral, replaces two CTEs.
+   exists s" LATERAL" STR:COUNT-SUB 1 T=
+   exists s" ) AS t12 LEFT JOIN LATERAL (SELECT t14.* FROM (SELECT t15.v3 AS v3 FROM (SELECT u.s AS v2, u.o AS v3 FROM f.b AS u WHERE u.s = t12.v2 AND"
+   STR:COUNT-SUB 1 T=
+   exists s"  AS MATERIALIZED (" STR:COUNT-SUB 2 T= ;
+
+\ In a kept EXISTS an OPTIONAL joins once where no index serves its lookup
+\ column (f.e's oi) or the rows before it read no enclosing row.
+: TEST-KEPT-JOIN ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: bare:^ :}
+   REVIEW-STORE s\" {\"col\":\"oi\",\"shape\":\"id\",\"indexed\":true}"
+   s\" {\"col\":\"oi\",\"shape\":\"id\"}" bare PAIR-REPLACE
+   s" an OPTIONAL in a kept EXISTS no index looks up is joined once" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m OPTIONAL { ?k <urn:e> ?m . ?k <urn:b> ?z } FILTER (!bound(?z)) } || ?o0 = <urn:n:1>) }"
+   bare VEC:BYTES al PAIR-SQL {: unindexed:str :}
+   unindexed s" LEFT JOIN LATERAL" STR:COUNT-SUB 0 T=
+   unindexed s" ) AS t3) ON t4.v2 = t2.v2 WHERE (NOT (" STR:COUNT-SUB 1 T=
+   s" an OPTIONAL in a group reading no enclosing row is joined once" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m . { ?k <urn:a> ?x OPTIONAL { ?k <urn:b> ?w } FILTER (bound(?w)) } } || ?o0 = <urn:n:1>) }"
+   REVIEW-STORE al PAIR-SQL {: group:str :}
+   group s" LATERAL" STR:COUNT-SUB 0 T=
+   \ The group's EXISTS reads neither ?s (v0) nor ?o0 (v1), and tests ?w (v4)
+   \ past the OPTIONAL.
+   group s" WHERE ((EXISTS (" PARENS-AFTER {: inner:str :}
+   inner s" .v0" STR:COUNT-SUB inner s" .v1" STR:COUNT-SUB + 0 T=
+   inner s" .v4 IS NOT NULL)" STR:ENDS-WITH? TTRUE ;
+
+\ In a kept EXISTS reading no enclosing row an OPTIONAL over two sources
+\ joins branch by branch: PostgreSQL fills the CTE pair once.
+: TEST-KEPT-PAIR ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: st:^ :}
+   s" test/sparql/corpus/store.json" st FS:READ-FILE+ TTRUE
+   s" an OPTIONAL in a kept EXISTS reading no row joins branch by branch" T-LABEL
+   s" SELECT * WHERE { ?s <urn:b> ?o . FILTER(EXISTS { ?v8 <urn:b> ?v9 OPTIONAL { ?v9 <urn:a> ?v10 } } = true) }"
+   st VEC:BYTES al PAIR-SQL {: pair:str :}
+   pair s"  AS MATERIALIZED (SELECT " STR:COUNT-SUB 2 T=
+   pair s"  CROSS JOIN f.a AS u WHERE " STR:COUNT-SUB 1 T=
+   pair s" LEFT JOIN" STR:COUNT-SUB 0 T= ;
 
 \ In a star of source unions each later CTE reads `alias.*` of the arms table
 \ before it, all under the first's alias, till its columns pass twice r's.
@@ -8161,6 +8388,15 @@ private
       s"  ?x <urn:p" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
       s" > ?o" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s"  ." q VEC:APPEND
    loop  s"  }" q VEC:APPEND  q VEC:BYTES ;
+
+\ An OPTIONAL in a chain is looked up with the chain's pins inside its table.
+: TEST-CHAIN-LOOKUP ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a chain's OPTIONAL is looked up with its pins inside" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER (EXISTS { ?o <urn:p> ?m OPTIONAL { ?m <urn:p> ?x OPTIONAL { ?x <urn:q> ?y . ?y <urn:r> ?m } } FILTER (bound(?y)) } || ?o = <urn:n:1>) }"
+   STAR-STORE al PAIR-SQL
+   s" WHERE t7.s = t4.o AND t7.p = t.id($2) AND t8.p = t.id($3) AND t8.o = t5.o AND t7.o = t8.s) AS t6 OFFSET 0) AS t6 ON true"
+   STR:COUNT-SUB 1 T= ;
 
 \ A level holds a star's first eight triples; the rest join fences of four,
 \ side by side, each selecting only its own columns read after it.
@@ -13126,6 +13362,8 @@ private
    [: TEST-IN-SCOPE ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
    [: TEST-PARAMETERIZED-KEYS ;] ARENA:WITH
    [: TEST-OPTIONAL-FRAME ;] ARENA:WITH
+   [: TEST-NESTED-OPTIONAL-LOOKUP ;] ARENA:WITH
+   [: TEST-SIDE-OPTIONAL-GATED ;] ARENA:WITH
    [: TEST-IN-SETTLED ;] ARENA:WITH [: TEST-SETTLED-NEST ;] ARENA:WITH
    [: TEST-IN-ONCE ;] ARENA:WITH [: TEST-VALUES-KEYS ;] ARENA:WITH
    [: TEST-VALUES-BRANCHES ;] ARENA:WITH [: TEST-VALUES-ONE ;] ARENA:WITH
@@ -13221,6 +13459,9 @@ private
    [: TEST-DISTINCT-CLOSED ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH [: TEST-UNION-LATERAL ;] ARENA:WITH
    [: TEST-UNION-PROBES ;] ARENA:WITH
+   [: TEST-KEPT-LOOKUP ;] ARENA:WITH
+   [: TEST-KEPT-JOIN ;] ARENA:WITH [: TEST-NESTED-UNGATED ;] ARENA:WITH
+   [: TEST-KEPT-PAIR ;] ARENA:WITH
    [: TEST-GRAPH-ARMS ;] ARENA:WITH
    [: TEST-GRAPH-ARMED-EARLY ;] ARENA:WITH
    [: TEST-GRAPH-BRANCH-ARMS ;] ARENA:WITH [: TEST-UNION-ONCE ;] ARENA:WITH
@@ -13235,6 +13476,7 @@ private
    [: TEST-LOOKUP-FENCE ;] ARENA:WITH [: TEST-ROW-NINTH ;] ARENA:WITH
    [: TEST-TABLELESS-PAST ;] ARENA:WITH [: TEST-EXISTS-PAST ;] ARENA:WITH
    [: TEST-STAR-FENCES ;] ARENA:WITH [: TEST-EXISTS-PARTS-WINDOW ;] ARENA:WITH
+   [: TEST-CHAIN-LOOKUP ;] ARENA:WITH
    [: TEST-STAR-GROUP ;] ARENA:WITH [: TEST-GROUP-ROW ;] ARENA:WITH
    [: TEST-RUNS-GROUP ;] ARENA:WITH [: TEST-VALUES-RUN ;] ARENA:WITH
    [: TEST-FILTER-RUN ;] ARENA:WITH [: TEST-BIND-GIVEN-END ;] ARENA:WITH

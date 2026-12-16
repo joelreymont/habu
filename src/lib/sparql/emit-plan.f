@@ -397,8 +397,9 @@ STRUCTURE relation DERIVE addr
    \ (from holds a join no `lookup` made), 3 whole (from holds a FROM item
    \ PostgreSQL scans whole for each row a lateral gives it), 4 closed (no
    \ fence closes its head: from begins with it as one table, was empty or
-   \ keeps it), 5 met (each row was found by index per outer row); flags,
-   \ joins, tables and grouped share a cell.
+   \ keeps it), 5 met (each row was found by index per outer row), 6
+   \ substituted (its rows read the substitution, whose bindings UNSUBSTITUTE
+   \ forgot); flags, joins, tables and grouped share a cell.
    FIELD flags u8
    \ The joins +JOIN appends to from, at most 255: its FROM items but the
    \ first and each `lookup`'s LEFT JOIN.
@@ -468,7 +469,7 @@ STRUCTURE item DERIVE addr
    FIELD s u32
    FIELD p u32
    FIELD o u32
-   \ An OPTIONAL's: the first screen record its group opened.
+   \ An OPTIONAL's or a group's: the first screen record its group opened.
    FIELD first-screen u32
    \ A keyed held triple's: the alias its read takes; else empty.
    FIELD alias str
@@ -478,7 +479,8 @@ STRUCTURE item DERIVE addr
    FIELD fetch u16
    \ A sub-SELECT's: its table reads the materialized CTE a reach reads.
    FIELD hoisted bool
-   \ A sub-SELECT's: joined LATERAL, met inside by the values bound by then.
+   \ A sub-SELECT's, or a derived table's a kept EXISTS looks up: joined
+   \ LATERAL, met inside by the values bound by then.
    FIELD held bool
    \ Its table is one PostgreSQL scans whole for each row a lateral gives
    \ it: a subquery it plans apart, a VALUES list, a CTE the statement holds,
@@ -490,7 +492,8 @@ STRUCTURE item DERIVE addr
    \ A MINUS's: whether its group writes an EXISTS PostgreSQL plans twice.
    FIELD unjoined bool
    FIELD listed bool  \ live holds LIVE-RECS's answer
-   \ An OPTIONAL's: the screen record count once its group was compiled.
+   \ An OPTIONAL's or a group's: the screen record count once its group was
+   \ compiled.
    FIELD end-screen u32
 ;STRUCTURE
 ;MUTUAL
@@ -562,6 +565,8 @@ STRUCTURE own-join DERIVE addr
 : RELATION-CLOSED! ( bool ^relation -- ) RELATION-FLAGS 16 BYTE-FLAG! ;
 : RELATION-MET? ( ^relation -- bool ) RELATION-FLAGS 32 BYTE-FLAG? ;
 : RELATION-MET! ( bool ^relation -- ) RELATION-FLAGS 32 BYTE-FLAG! ;
+: RELATION-SUBSTITUTED? ( ^relation -- bool ) RELATION-FLAGS 64 BYTE-FLAG? ;
+: RELATION-SUBSTITUTED! ( bool ^relation -- ) RELATION-FLAGS 64 BYTE-FLAG! ;
 
 \ The relation's triple item, lone, unfolded or keyed.
 : HELD-ITEM ( ^relation -- nullable<item> )

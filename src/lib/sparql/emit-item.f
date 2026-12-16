@@ -222,6 +222,11 @@ STRUCTURE leaf DERIVE addr
    plan first plan PLAN-SCREENS @ VEC:COUNT r RELATION-WHERE @ SUBPLAN-REACH
    SETTLE r ;
 
+\ The group without its FILTERs, which an OPTIONAL's ON applies, leaving the
+\ ON to settle by its reach the records the group opened.
+: UNTESTED ( ^plan n nullable<VEC:vector<item>> -- ^relation )
+   {: plan group:n given :} plan group given GROUP-SQL drop ;
+
 \ A copy of the columns in the allocator: a sql rel not lasting the compile
 \ in the texts, a spread copied, no VALUES keys, the rest as is.
 : COPY-COLUMNS ( ^VEC:vector<binding> ^ALLOC:allocator ^texts
@@ -317,11 +322,11 @@ STRUCTURE leaf DERIVE addr
 : COPY-OPTIONAL ( ^ALLOC:allocator ^item ^item -- )
    {: al:^ from:^ to:^ :} al from from ITEM-COLUMNS @ to COPY-FIELDS ;
 
-\ A nested group as a derived table, its columns, tables and emptiness, in a
-\ frame ended once the columns are copied out via the work arena.
-: GROUP-FRAME ( ^plan n ^VEC:vector<item>
+\ A nested group as a derived table, its FILTERs only where tested, with
+\ its columns, tables and emptiness; the frame ends once they are copied.
+: GROUP-FRAME ( ^plan n ^VEC:vector<item> bool
       -- ^rel ^VEC:vector<binding> n bool )
-   {: plan group:n given:^ :}
+   {: plan group:n given:^ tested:bool :}
    plan PLAN-REGION @ {: enclosing :}
    plan PLAN-LEAF-REGION @ {: outer :}
    plan NESTED-REGION {: rg:^ :} plan outer REGION-IN {: lr:^ :}
@@ -330,7 +335,8 @@ STRUCTURE leaf DERIVE addr
    rg REGION-ALLOCATOR plan PLAN-AL !
    lr REGION-ALLOCATOR NEW-FRAMED plan PLAN-LEAVES !
    rg NULLABLE:SOME plan PLAN-REGION ! lr NULLABLE:SOME plan PLAN-LEAF-REGION !
-   plan group given NULLABLE:SOME CLOSED {: r:^ :}
+   plan group given NULLABLE:SOME tested if CLOSED else UNTESTED then
+   {: r:^ :}
    r RELATION-EMPTY? {: empty:bool :}
    empty if plan NEW-SQL r RELATION-BINDINGS @
    else plan r WRITE-WHOLE plan r SUBSELECT then {: t:^ cols:^ :}
@@ -357,6 +363,7 @@ STRUCTURE leaf DERIVE addr
    r RELATION-JOINED? c RELATION-JOINED!
    r RELATION-PARENS? c RELATION-PARENS!
    r RELATION-MET? c RELATION-MET!
+   r RELATION-SUBSTITUTED? c RELATION-SUBSTITUTED!
    r c TABLES-TO
    r FOLDED-TRIPLE c RELATION-TRIPLE !
    r RELATION-READ @ c RELATION-READ !
@@ -2981,7 +2988,10 @@ STRUCTURE leaf DERIVE addr
                plan POP-LEVEL
             else
                plan TABLE-MARK {: reads:n added:n :}
-               plan items node plan node items GROUP-FRAME CHILD-ITEM
+               plan PLAN-SCREENS @ VEC:COUNT {: first:n :}
+               plan items node plan node items true GROUP-FRAME
+               plan PLAN-SCREENS @ VEC:COUNT {: last:n :} CHILD-ITEM
+               first last items dup VEC:COUNT 1- VEC:AT SCREENS-OPENED
                plan items reads added plan node PLAIN-PATTERN? +TABLE-READS
             then
          endof
