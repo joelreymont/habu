@@ -26,14 +26,20 @@
 \ action's binding type, none for an unbound action and for a function each
 \ parameter's in order, the binding one first; types no overload has
 \ match none. An entity set's Capabilities.FilterRestrictions,
-\ SortRestrictions and ReadRestrictions with no Qualifier, inline or in an
-\ `<Annotations>` block whose Target is the container and the set, a V2
-\ document's included, are read for FILTERABLE?, SORTABLE?, READABLE?,
-\ FILTER-REQUIRED? and REQUIRED-IN-FILTER?: each one's Filterable, Sortable or
-\ Readable, its NonFilterableProperties or NonSortableProperties paths, and
-\ FilterRestrictions' RequiresFilter and RequiredProperties paths, every other
-\ member read past. A set's restrictions of one term combine member by member;
-\ a member given twice, by one of them or two, is rejected.
+\ SortRestrictions, ReadRestrictions and InsertRestrictions with no Qualifier,
+\ inline or in an `<Annotations>` block whose Target is the container and the
+\ set, a V2 document's included, are read for FILTERABLE?, SORTABLE?,
+\ READABLE?, FILTER-REQUIRED?, REQUIRED-IN-FILTER? and EACH-MISSING: each
+\ one's Filterable, Sortable or Readable, its NonFilterableProperties or
+\ NonSortableProperties paths, FilterRestrictions' RequiresFilter and
+\ RequiredProperties paths and InsertRestrictions' RequiredProperties paths,
+\ every other member read past; so are, for EACH-MISSING, the
+\ InsertRestrictions of each entry of the set's
+\ Capabilities.NavigationRestrictions RestrictedProperties, for the navigation
+\ its NavigationProperty names, as an attribute or an element, an entry naming
+\ none read past. A set's restrictions of one term, and its entries' of one
+\ navigation, combine member by member; a member given twice, by one of them
+\ or two, is rejected.
 \ A rejected document is E-METADATA with REASON text `L:C: expected X, found
 \ Y; fix`: L:C is the line and byte column in the document, from 1, counted
 \ as the XML reader counts its own, and a name, value or namespace URI from the
@@ -170,6 +176,22 @@
 \ It rejects the record as WIRE-ENTITY does, with the same codes and texts,
 \ after the calls for the members before the rejected one: a member
 \ rejected by its name is not given, one rejected by its value is.
+\ EACH-MISSING runs a quotation on each member a plain record of a set, a
+\ create's body, leaves out that its record's list names, walking it as
+\ EACH-WIRED does, with its rejections: the root's list is its set's
+\ InsertRestrictions' RequiredProperties; a record a navigation holds takes
+\ the navigation's own InsertRestrictions' RequiredProperties in the
+\ NavigationRestrictions of the set of the record naming it, where they are
+\ given, an empty Collection among them, else those of the set
+\ NAVIGATION-TARGET answers from that set, by a V4 NavigationPropertyBinding
+\ or a V2 AssociationSet; a complex value, and a record held by a record of
+\ no set, have none.
+\ Each is given at its record's close, after the calls for the records inside
+\ it, in its list's order: the property, and the record's place as EACH-WIRED
+\ forms it (`Lines[0]`), empty at the root, valid only while the quotation
+\ runs. A path naming no property of the record's type, a navigation or a path
+\ of several segments among them, is not given, nor is a member the record
+\ holds as null.
 \ KEY, WIRE-ENTITY, CALL-ARGS and CALL-BODY reject a string longer than the
 \ MaxLength of its property or parameter, or else of the type definition
 \ typing it, counted in Unicode code points, as a value that does not fit
@@ -293,10 +315,11 @@
 \ on every path, and so are WIRE-ENTITY's, its frames and a vector for the
 \ texts it writes, CALL-BODY's, the same as WIRE-ENTITY's, and
 \ CALL-ARGS's, the key predicate's record and a vector for the texts it
-\ reads. EACH-WIRED's scratch, WIRE-ENTITY's, a writer whose text holds
-\ one event's at a time and the place's text, is freed before it returns
-\ on every path, the quotation's throw included: it keeps a frame and a
-\ part of the place for each open container, and no text for a record.
+\ reads. EACH-WIRED's scratch, and EACH-MISSING's, WIRE-ENTITY's, a writer
+\ whose text holds one event's at a time and the place's text, is freed
+\ before it returns on every path, the quotation's throw included: each
+\ keeps a frame and a part of the place for each open container, and no
+\ text for a record.
 \ EXPAND takes no scratch; its work grows with the square of the paths'
 \ count times their depth and length. FILTER-PATHS's scratch, a
 \ byte and a cell for each open parenthesis and one cell more, each open

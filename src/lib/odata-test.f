@@ -37,7 +37,11 @@
 \ text; each property EACH-WIRED gives with its type and place, at depth
 \ 0 to 3, in complex values and to-many navigations' records, and its
 \ rejections, WIRE-ENTITY's, each after the properties given before it;
-\ and operations over v2.xml and wire-v4.xml: V2 function imports and
+\ each member EACH-MISSING gives with its record's place: over
+\ required-v2.xml, shaped as SAP's API_MAINTENANCEPLAN, a target set's list
+\ in its order, and over required-v4.xml a navigation's own in place of its
+\ target set's, to-one and two navigations deep; and operations over v2.xml
+\ and wire-v4.xml: V2 function imports and
 \ V4 actions and functions found by name and binding type, overloads on two
 \ types, a base type's binding, a collection's and an import's name among
 \ them, and an overloaded unbound function found by none, with their
@@ -407,7 +411,7 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    s\" <edmx:Edmx Version=\"1.0\" xmlns:edmx=\"http://schemas.microsoft.com/ado/2007/06/edmx\" xmlns:m=\"http://schemas.microsoft.com/ado/2007/08/dataservices/metadata\" xmlns:sap=\"http://www.sap.com/Protocols/SAPData\">\n<edmx:DataServices m:DataServiceVersion=\"2.0\">\n<Schema Namespace=\"N\" xmlns=\"http://schemas.microsoft.com/ado/2008/09/edm\">\n<EntityType Name=\"Message\"><Key><PropertyRef Name=\"Id\"/></Key><Property Name=\"Id\" Type=\"Edm.String\" Nullable=\"false\"/></EntityType>\n<EntityType Name=\"Item\"><Key><PropertyRef Name=\"Material\"/></Key><Property Name=\"Material\" Type=\"Edm.String\" Nullable=\"false\" sap:required-in-filter=\"true\"/><Property Name=\"Plant\" Type=\"Edm.String\" sap:required-in-filter=\"true\"/><Property Name=\"Note\" Type=\"Edm.String\" sap:required-in-filter=\"false\"/></EntityType>\n<EntityContainer Name=\"C\" m:IsDefaultEntityContainer=\"true\">\n<EntitySet Name=\"FunctionMessageSet\" EntityType=\"N.Message\" sap:pageable=\"false\" sap:addressable=\"false\"/>\n<EntitySet Name=\"SupplyDemandItems\" EntityType=\"N.Item\" sap:requires-filter=\"true\"/>\n<EntitySet Name=\"Messages\" EntityType=\"N.Message\" sap:addressable=\"true\" sap:requires-filter=\"false\"/>\n</EntityContainer>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n" ;
 
 \ Shaped as SAP's productionorder, alias SAP__capabilities: InsertRestrictions'
-\ and ReadByKeyRestrictions' members are not the set's.
+\ RequiredProperties and ReadByKeyRestrictions' Readable restrict no read.
 : RULES-V4$ ( -- str )
    s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:Reference Uri=\"c\"><edmx:Include Namespace=\"Org.OData.Capabilities.V1\" Alias=\"SAP__capabilities\"/></edmx:Reference>\n<edmx:DataServices>\n<Schema Namespace=\"N\" Alias=\"SAP__self\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n<EntityType Name=\"Rule\"><Key><PropertyRef Name=\"Id\"/></Key><Property Name=\"Id\" Type=\"Edm.String\" Nullable=\"false\"/><Property Name=\"Plant\" Type=\"Edm.String\"/><Property Name=\"Note\" Type=\"Edm.String\"/></EntityType>\n<EntityContainer Name=\"Container\">\n<EntitySet Name=\"PostingRule\" EntityType=\"N.Rule\"/>\n<EntitySet Name=\"Demands\" EntityType=\"N.Rule\"><Annotation Term=\"SAP__capabilities.FilterRestrictions\"><Record><PropertyValue Property=\"RequiresFilter\" Bool=\"true\"/><PropertyValue Property=\"RequiredProperties\"><Collection><PropertyPath>Id</PropertyPath><PropertyPath>Plant</PropertyPath></Collection></PropertyValue></Record></Annotation></EntitySet>\n<EntitySet Name=\"Rules\" EntityType=\"N.Rule\"/>\n</EntityContainer>\n<Annotations Target=\"SAP__self.Container/PostingRule\"><Annotation Term=\"SAP__capabilities.ReadRestrictions\"><Record><PropertyValue Property=\"Readable\" Bool=\"false\"/></Record></Annotation><Annotation Term=\"SAP__capabilities.InsertRestrictions\"><Record><PropertyValue Property=\"RequiredProperties\"><Collection><PropertyPath>Plant</PropertyPath></Collection></PropertyValue></Record></Annotation></Annotations>\n<Annotations Target=\"SAP__self.Container/Rules\"><Annotation Term=\"SAP__capabilities.ReadRestrictions\"><Record><PropertyValue Property=\"Readable\"><Bool>true</Bool></PropertyValue><PropertyValue Property=\"ReadByKeyRestrictions\"><Record><PropertyValue Property=\"Readable\" Bool=\"false\"/></Record></PropertyValue></Record></Annotation><Annotation Term=\"SAP__capabilities.FilterRestrictions\"><Record><PropertyValue Property=\"RequiresFilter\"><Bool>false</Bool></PropertyValue><PropertyValue Property=\"NonFilterableProperties\"><Collection><PropertyPath>Note</PropertyPath></Collection></PropertyValue></Record></Annotation></Annotations>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n" ;
 
@@ -444,6 +448,9 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    ODATA:E-METADATA SOURCE-REJECTS
    s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:DataServices>\n<Schema Namespace=\"N\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n<EntityType Name=\"Rule\"><Key><PropertyRef Name=\"Id\"/></Key><Property Name=\"Id\" Type=\"Edm.String\" Nullable=\"false\"/></EntityType>\n<EntityContainer Name=\"C\">\n<EntitySet Name=\"Rules\" EntityType=\"N.Rule\"><Annotation Term=\"Org.OData.Capabilities.V1.ReadRestrictions\"><Record><PropertyValue Property=\"Readable\" Bool=\"true\"/></Record></Annotation></EntitySet>\n</EntityContainer>\n<Annotations Target=\"N.C/Rules\"><Annotation Term=\"Org.OData.Capabilities.V1.ReadRestrictions\"><Record><PropertyValue Property=\"Readable\" Bool=\"false\"/></Record></Annotation></Annotations>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n"
    s" 8:103: expected one `PropertyValue` `Readable` of term `ReadRestrictions` of `Org.OData.Capabilities.V1` per target, found a second; remove one of the two"
+   ODATA:E-METADATA SOURCE-REJECTS
+   s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:DataServices>\n<Schema Namespace=\"N\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n<EntityType Name=\"Rule\"><Key><PropertyRef Name=\"Id\"/></Key><Property Name=\"Id\" Type=\"Edm.String\" Nullable=\"false\"/><NavigationProperty Name=\"Subs\" Type=\"Collection(N.Rule)\"/></EntityType>\n<EntityContainer Name=\"C\">\n<EntitySet Name=\"Rules\" EntityType=\"N.Rule\"><NavigationPropertyBinding Path=\"Subs\" Target=\"Rules\"/><Annotation Term=\"Org.OData.Capabilities.V1.NavigationRestrictions\"><Record><PropertyValue Property=\"RestrictedProperties\"><Collection>\n<Record><PropertyValue Property=\"NavigationProperty\" NavigationPropertyPath=\"Subs\"/><PropertyValue Property=\"InsertRestrictions\"><Record><PropertyValue Property=\"RequiredProperties\"><Collection><PropertyPath>Id</PropertyPath></Collection></PropertyValue></Record></PropertyValue></Record>\n<Record><PropertyValue Property=\"NavigationProperty\" NavigationPropertyPath=\"Subs\"/><PropertyValue Property=\"InsertRestrictions\"><Record><PropertyValue Property=\"RequiredProperties\"><Collection><PropertyPath>Id</PropertyPath></Collection></PropertyValue></Record></PropertyValue></Record>\n</Collection></PropertyValue></Record></Annotation></EntitySet>\n</EntityContainer>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n"
+   s" 8:138: expected one `PropertyValue` `RequiredProperties` of term `InsertRestrictions` of `Org.OData.Capabilities.V1` per target and navigation `Subs`, found a second; remove one of the two"
    ODATA:E-METADATA SOURCE-REJECTS ;
 
 : TEST-METADATA-SITE-TEXTS ( -- )
@@ -1990,6 +1997,47 @@ variable PARTS
    EACH-REJECTS
    a ARENA:RELEASE ;
 
+\ Each member EACH-MISSING gives.
+
+: REQUIRED-V2$ ( -- str ) s" test/fixtures/odata/required-v2.xml" ;
+: REQUIRED-V4$ ( -- str ) s" test/fixtures/odata/required-v4.xml" ;
+
+\ Appends `NAME PLACE;` to BUF.
+: MISSED ( ^ODATA:property str ^VEC:vector<u8> -- )
+   {: p:^ at:str buf:^ :}
+   p ODATA:PROPERTY-NAME$ buf VEC:APPEND  s"  " buf VEC:APPEND
+   at buf VEC:APPEND  s" ;" buf VEC:APPEND ;
+
+\ EACH-MISSING gives WANT for BODY, a record of SET.
+: MISSING-GIVES ( ^ODATA:metadata str str str -- )
+   {: m:^ set:str body:str want:str :}
+   m set SET-NAMED {: s:^ :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: buf:^ :}
+   body JSON:PARSE s [: buf MISSED ;] ODATA:EACH-MISSING
+   buf VEC:BYTES want T$=
+   buf VEC:DELETE ;
+
+\ Shaped as SAP's API_MAINTENANCEPLAN: to_Item gives no RequiredProperties,
+\ so an item lacks its set's two, in their order, and the plan its category.
+: TEST-MISSING-SAP ( -- )
+   ARENA:NEW {: a:^ :}
+   a REQUIRED-V2$ MODEL s" MaintenancePlan"
+   s\" {\"MaintenancePlan\":\"1\",\"to_Item\":[{\"MaintenanceItem\":\"1\"}]}"
+   s" MaintenanceItemDescription to_Item[0];MaintenancePlanCategory to_Item[0];MaintenancePlanCategory ;"
+   MISSING-GIVES
+   a ARENA:RELEASE ;
+
+\ The Orders' navigation Lines requires Qty in place of the Lines set's
+\ Product; a line's Subs, two navigations deep, and the to-one Customer
+\ take their sets' lists.
+: TEST-MISSING-OVERRIDE ( -- )
+   ARENA:NEW {: a:^ :}
+   a REQUIRED-V4$ MODEL s" Orders"
+   s\" {\"OrderID\":1,\"Buyer\":\"b\",\"Lines\":[{\"LineID\":1,\"Subs\":[{\"LineID\":2}]},{\"LineID\":3,\"Qty\":2}],\"Customer\":{\"CustomerID\":7}}"
+   s" Product Lines[0].Subs[0];Qty Lines[0];Name Customer;"
+   MISSING-GIVES
+   a ARENA:RELEASE ;
+
 \ Operations, over v2.xml's function imports and wire-v4.xml's actions,
 \ functions and imports.
 
@@ -2416,6 +2464,8 @@ variable PARTS
    TEST-WIRE-REJECTIONS
    TEST-EACH-WIRED
    TEST-EACH-REJECTIONS
+   TEST-MISSING-SAP
+   TEST-MISSING-OVERRIDE
    TEST-OPERATIONS
    TEST-ACTION-FOR
    TEST-BATCH-BODY

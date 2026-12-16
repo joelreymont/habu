@@ -9,14 +9,15 @@
 \ copy with the least offset seen on one target: a target's annotations are in
 \ no order, so each repeat makes the later of it and the held copy a candidate,
 \ and the least candidate, where some term's count first reaches two, is
-\ rejected. A set's restriction records of one term combine so per member, a
-\ record's own repeat a candidate too. One walk of the base types, depth first
-\ without a stack, numbers the types from 1 and gives each type the last
-\ number of the types under it: U is T or a base type of T exactly when U's
-\ rank <= T's rank <= U's rank-end. A member is redeclared when a type the
-\ walk is in already holds its name. The model's index lists each name's
-\ members in their owners' rank order, so T's member of a name is the last
-\ whose owner's rank is at most T's, when T's rank is within that owner's.
+\ rejected. A set's restriction records of one term and navigation combine so
+\ per member, a record's own repeat a candidate too. One walk of the base
+\ types, depth first without a stack, numbers the types from 1 and gives each
+\ type the last number of the types under it: U is T or a base type of T
+\ exactly when U's rank <= T's rank <= U's rank-end. A member is redeclared
+\ when a type the walk is in already holds its name. The model's index lists
+\ each name's members in their owners' rank order, so T's member of a name is
+\ the last whose owner's rank is at most T's, when T's rank is within that
+\ owner's.
 \ A set's navigation leads where the model's `targets` map says, under the
 \ set and the navigation (V4) or its from end (V2), when the navigation's
 \ owner is the set's type or a base of it.
@@ -79,14 +80,17 @@ STRUCTURE path DERIVE addr
 ;STRUCTURE
 
 \ The capability a V4 Capabilities restriction term restricts: $filter's,
-\ $orderby's or a read's.
-ENUM capability DERIVE eq filter sort read ;ENUM
+\ $orderby's, a read's or a create's.
+ENUM capability DERIVE eq filter sort read insert ;ENUM
 
 \ The member of a restriction a PropertyValue fills.
 ENUM member allowed required excluded required-paths ;ENUM
 
 \ A V4 Capabilities restriction term, its namespace an alias resolved when
 \ read; an `-at` is a PropertyValue's offset, 0 for none: none starts at 0.
+\ `navigation` is the NavigationProperty of the NavigationRestrictions entry
+\ an InsertRestrictions is read in, empty for a set's own term; `kept`
+\ chains a set's `inserts`.
 STRUCTURE restriction DERIVE addr
    FIELD capability capability
    FIELD namespace str
@@ -100,6 +104,8 @@ STRUCTURE restriction DERIVE addr
    FIELD required-paths-at n
    FIELD twice-at n     \ the first PropertyValue giving a member again
    FIELD twice member   \ the member it gives
+   FIELD navigation str
+   FIELD kept nullable<restriction>
    FIELD next nullable<restriction>
 ;STRUCTURE
 
@@ -189,7 +195,8 @@ STRUCTURE metadata OPAQUE DERIVE addr
    FIELD imports nullable<operation-import>
 ;STRUCTURE
 \ A set's `restrictions` are the restriction terms read for it, `filter`,
-\ `sort` and `read` each term's restrictions combined, none without one.
+\ `sort`, `read` and `insert` each term's restrictions combined, none without
+\ one, and `inserts` each navigation's InsertRestrictions combined.
 STRUCTURE entity-set OPAQUE DERIVE addr
    FIELD name str
    FIELD type-name str
@@ -199,6 +206,8 @@ STRUCTURE entity-set OPAQUE DERIVE addr
    FIELD filter nullable<restriction>
    FIELD sort nullable<restriction>
    FIELD read nullable<restriction>
+   FIELD insert nullable<restriction>
+   FIELD inserts nullable<restriction>
    FIELD body-start n
    FIELD body-end n
    FIELD offset n
@@ -365,6 +374,8 @@ ENUM phase DERIVE eq
    document edmx reference data-services schema type-body key property-body
    container set-body association-body set-pairs annotations enum-body
    restriction-body record paths-value paths path-text bool-value bool-text
+   navigation-body navigation-record restricted-value restricted
+   restricted-record navigation-value navigation-text
    operation-body parameter-body annotation-body skip
 ;ENUM
 
@@ -375,7 +386,10 @@ ENUM space DERIVE eq edmx2 edmx4 edm2 edm4 other ;ENUM
 \ One METADATA call's state: names holds the map, keys, arrays, scratch and
 \ the cursor; `home` is the phase a restriction's or valueless Annotation's
 \ end returns to; `held` is that Annotation until its end, kept onto
-\ `held-list` there unless an element inside it dropped it.
+\ `held-list` there unless an element inside it dropped it. `outer` is the
+\ phase a NavigationRestrictions' end returns to, `nested` the list its
+\ entries' InsertRestrictions go onto, `mark` that list's head when the open
+\ entry began, and `nested-path` the entry's NavigationProperty.
 STRUCTURE doc DERIVE addr
    FIELD model ^metadata
    FIELD arena ^ARENA:arena
@@ -401,6 +415,11 @@ STRUCTURE doc DERIVE addr
    FIELD home phase
    FIELD held nullable<annotation>
    FIELD held-list ^nullable<annotation>
+   FIELD outer phase
+   FIELD nested ^nullable<restriction>
+   FIELD nested-namespace str
+   FIELD mark nullable<restriction>
+   FIELD nested-path str
    FIELD member member
    FIELD enum-type ^enum-type
    FIELD operation ^operation
@@ -791,6 +810,13 @@ CAST: >RECORD ( n -- ^t )
       restriction-body OF d DOC-HOME @ ENDOF
       annotation-body OF d DOC-HOME @ ENDOF
       record OF PHASE-RESTRICTION-BODY ENDOF
+      navigation-body OF d DOC-OUTER @ ENDOF
+      navigation-record OF PHASE-NAVIGATION-BODY ENDOF
+      restricted-value OF PHASE-NAVIGATION-RECORD ENDOF
+      restricted OF PHASE-RESTRICTED-VALUE ENDOF
+      restricted-record OF PHASE-RESTRICTED ENDOF
+      navigation-value OF PHASE-RESTRICTED-RECORD ENDOF
+      navigation-text OF PHASE-NAVIGATION-VALUE ENDOF
       paths-value OF PHASE-RECORD ENDOF
       paths OF PHASE-PATHS-VALUE ENDOF
       path-text OF PHASE-PATHS ENDOF
@@ -1925,22 +1951,44 @@ CAST: >RECORD ( n -- ^t )
       filter OF s" FilterRestrictions" ENDOF
       sort OF s" SortRestrictions" ENDOF
       read OF s" ReadRestrictions" ENDOF
+      insert OF s" InsertRestrictions" ENDOF
    ;MATCH ;
 
+\ `-` is no PropertyValue's name: a member named so is not read. Of an
+\ InsertRestrictions only RequiredProperties is read.
 : ALLOWED-NAME$ ( capability -- str )
    MATCH capability
       filter OF s" Filterable" ENDOF
       sort OF s" Sortable" ENDOF
       read OF s" Readable" ENDOF
+      insert OF s" -" ENDOF
    ;MATCH ;
 
-\ A read has no excluded paths: `-` is no PropertyValue's name.
 : PATHS-NAME$ ( capability -- str )
    MATCH capability
       filter OF s" NonFilterableProperties" ENDOF
       sort OF s" NonSortableProperties" ENDOF
       read OF s" -" ENDOF
+      insert OF s" -" ENDOF
    ;MATCH ;
+
+: REQUIRES-NAME$ ( capability -- str )
+   MATCH capability
+      filter OF s" RequiresFilter" ENDOF
+      sort OF s" -" ENDOF
+      read OF s" -" ENDOF
+      insert OF s" -" ENDOF
+   ;MATCH ;
+
+: REQUIRED-NAME$ ( capability -- str )
+   MATCH capability
+      filter OF s" RequiredProperties" ENDOF
+      sort OF s" -" ENDOF
+      read OF s" -" ENDOF
+      insert OF s" RequiredProperties" ENDOF
+   ;MATCH ;
+
+: NAVIGATIONS$ ( -- str ) s" NavigationRestrictions" ;
 
 \ The capability whose restriction term is named TAIL, and whether one is.
 : CAPABILITY-OF ( str -- capability bool )
@@ -1948,21 +1996,19 @@ CAST: >RECORD ( n -- ^t )
    tail CAPABILITY-FILTER TERM-NAME$ STR:= if CAPABILITY-FILTER true exit then
    tail CAPABILITY-SORT TERM-NAME$ STR:= if CAPABILITY-SORT true exit then
    tail CAPABILITY-READ TERM-NAME$ STR:= if CAPABILITY-READ true exit then
+   tail CAPABILITY-INSERT TERM-NAME$ STR:= if CAPABILITY-INSERT true exit then
    CAPABILITY-FILTER false ;
 
 : RESTRICTION-TERM? ( XML:reader ^doc -- XML:reader bool )
    {: d:^ :}
    d s" Term" ATTR$ 0= if drop false exit then
-   QUALIFIER {: q:str tail:str :} tail CAPABILITY-OF nip ;
+   QUALIFIER {: q:str tail:str :}
+   tail CAPABILITY-OF nip tail NAVIGATIONS$ STR:= or ;
 
-\ A restriction term with no Qualifier onto LIST, read in restriction-body;
-\ any other Annotation is read past.
-: RESTRICTION-START ( XML:reader ^doc ^nullable<restriction> -- XML:reader )
-   {: d:^ list:^ :}
-   s" Qualifier" FIND-ATTR if d SKIP-START exit then
-   d TERM-OF {: q:str tail:str :}
-   tail CAPABILITY-OF 0= if drop d SKIP-START exit then
-   {: c:capability :}
+\ A restriction of C, its term's namespace Q, onto LIST, read in
+\ restriction-body, whose end returns to the open phase.
+: NEW-RESTRICTION ( XML:reader ^doc capability str ^nullable<restriction> -- XML:reader )
+   {: d:^ c:capability q:str list:^ :}
    d DOC-ARENA @ RESTRICTIONS-NEW {: r:^ :}
    c r RESTRICTION-CAPABILITY !
    q r RESTRICTION-NAMESPACE !
@@ -1971,6 +2017,27 @@ CAST: >RECORD ( n -- ^t )
    r d DOC-RESTRICTION !
    d DOC-PHASE @ d DOC-HOME !
    d PHASE-RESTRICTION-BODY ENTER ;
+
+\ A NavigationRestrictions, its term's namespace Q, whose entries'
+\ InsertRestrictions go onto LIST, read in navigation-body.
+: NAVIGATIONS-START ( XML:reader ^doc str ^nullable<restriction> -- XML:reader )
+   {: d:^ q:str list:^ :}
+   list d DOC-NESTED !
+   q d DOC-NESTED-NAMESPACE !
+   d DOC-PHASE @ d DOC-OUTER !
+   d PHASE-NAVIGATION-BODY ENTER ;
+
+\ A restriction term with no Qualifier onto LIST, read in restriction-body,
+\ and a NavigationRestrictions in navigation-body; any other Annotation is
+\ read past.
+: RESTRICTION-START ( XML:reader ^doc ^nullable<restriction> -- XML:reader )
+   {: d:^ list:^ :}
+   s" Qualifier" FIND-ATTR if d SKIP-START exit then
+   d TERM-OF {: q:str tail:str :}
+   tail NAVIGATIONS$ STR:= if d q list NAVIGATIONS-START exit then
+   tail CAPABILITY-OF 0= if drop d SKIP-START exit then
+   {: c:capability :}
+   d c q list NEW-RESTRICTION ;
 
 : IN-SET ( XML:reader ^doc -- XML:reader )
    {: d:^ :}
@@ -2096,17 +2163,16 @@ CAST: >RECORD ( n -- ^t )
    m MATCH member
       allowed OF c ALLOWED-NAME$ ENDOF
       excluded OF c PATHS-NAME$ ENDOF
-      required OF s" RequiresFilter" ENDOF
-      required-paths OF s" RequiredProperties" ENDOF
+      required OF c REQUIRES-NAME$ ENDOF
+      required-paths OF c REQUIRED-NAME$ ENDOF
    ;MATCH ;
 
 \ The member of a restriction of C the PropertyValue NAME fills, and whether
-\ one does; only a FilterRestrictions requires.
+\ one does.
 : MEMBER-OF ( str capability -- member bool )
    {: name:str c:capability :}
    name MEMBER-ALLOWED c MEMBER-NAME$ STR:= if MEMBER-ALLOWED true exit then
    name MEMBER-EXCLUDED c MEMBER-NAME$ STR:= if MEMBER-EXCLUDED true exit then
-   c CAPABILITY-FILTER CAPABILITY-EQ 0= if MEMBER-ALLOWED false exit then
    name MEMBER-REQUIRED c MEMBER-NAME$ STR:= if MEMBER-REQUIRED true exit then
    name MEMBER-REQUIRED-PATHS c MEMBER-NAME$ STR:= if
       MEMBER-REQUIRED-PATHS true exit
@@ -2166,6 +2232,83 @@ CAST: >RECORD ( n -- ^t )
    d SPACE-EDM4 s" Bool" IS? if d PHASE-BOOL-TEXT TEXT-START exit then
    d SKIP-START ;
 
+\ A NavigationRestrictions: its Record's RestrictedProperties, a Collection
+\ of entries, each a Record of a NavigationProperty and the InsertRestrictions
+\ read for it; any other element is read past.
+
+\ P at the element NAME, read past at any other.
+: ONLY ( XML:reader ^doc str phase -- XML:reader )
+   {: d:^ name:str p:phase :}
+   d SPACE-EDM4 name IS? if d p ENTER exit then
+   d SKIP-START ;
+
+\ Whether the start tag is a PropertyValue of the Property NAME.
+: VALUE? ( XML:reader ^doc str -- XML:reader bool )
+   {: d:^ name:str :}
+   d SPACE-EDM4 s" PropertyValue" IS? 0= if false exit then
+   d s" Property" ATTR$ drop name STR:= ;
+
+: IN-NAVIGATION-RECORD ( XML:reader ^doc -- XML:reader )
+   {: d:^ :}
+   d s" RestrictedProperties" VALUE? if d PHASE-RESTRICTED-VALUE ENTER exit then
+   d SKIP-START ;
+
+\ An entry's InsertRestrictions go onto the list before `mark`.
+: ENTRY-START ( XML:reader ^doc -- XML:reader )
+   {: d:^ :}
+   d DOC-NESTED @ @ d DOC-MARK !
+   s" " d DOC-NESTED-PATH !
+   d PHASE-RESTRICTED-RECORD ENTER ;
+
+: IN-RESTRICTED ( XML:reader ^doc -- XML:reader )
+   {: d:^ :}
+   d SPACE-EDM4 s" Record" IS? if d ENTRY-START exit then
+   d SKIP-START ;
+
+\ A NavigationProperty's path, given as an attribute or in an element.
+: NAVIGATION-PATH-START ( XML:reader ^doc -- XML:reader )
+   {: d:^ :}
+   s" NavigationPropertyPath" FIND-ATTR 0= if
+      d PHASE-NAVIGATION-VALUE ENTER exit
+   then
+   d ATTR-TEXT$ d swap KEEP d DOC-NESTED-PATH !
+   d SKIP-START ;
+
+: IN-NAVIGATION-VALUE ( XML:reader ^doc -- XML:reader )
+   {: d:^ :}
+   d SPACE-EDM4 s" NavigationPropertyPath" IS? if
+      d PHASE-NAVIGATION-TEXT TEXT-START exit
+   then
+   d SKIP-START ;
+
+: IN-RESTRICTED-RECORD ( XML:reader ^doc -- XML:reader )
+   {: d:^ :}
+   d s" NavigationProperty" VALUE? if d NAVIGATION-PATH-START exit then
+   d s" InsertRestrictions" VALUE? if
+      d CAPABILITY-INSERT d DOC-NESTED-NAMESPACE @ d DOC-NESTED @
+      NEW-RESTRICTION exit
+   then
+   d SKIP-START ;
+
+\ The entry's restrictions take its path; an entry with none is dropped.
+: ENTRY-END ( ^doc -- )
+   {: d:^ :}
+   d DOC-NESTED @ {: list:^ :}
+   d DOC-MARK @ {: mark :}
+   d DOC-NESTED-PATH @ {: path:str :}
+   path STR:LEN 0= if mark list ! exit then
+   list @ begin
+      dup mark = if false else
+         MATCH nullable
+            none OF NULLABLE:NONE false ENDOF
+            some OF
+               {: r:^restriction :}
+               path r RESTRICTION-NAVIGATION !  r RESTRICTION-NEXT @ true
+            ENDOF
+         ;MATCH
+      then
+   while repeat drop ;
+
 \ Rejects an element inside EL, whose value is text.
 : NOT-TEXT ( XML:reader ^doc str -- XML:reader )
    {: d:^ el:str :}
@@ -2204,24 +2347,60 @@ CAST: >RECORD ( n -- ^t )
       path-text OF d s" PropertyPath" NOT-TEXT ENDOF
       bool-value OF d IN-BOOL-VALUE ENDOF
       bool-text OF d s" Bool" NOT-TEXT ENDOF
+      navigation-body OF d s" Record" PHASE-NAVIGATION-RECORD ONLY ENDOF
+      navigation-record OF d IN-NAVIGATION-RECORD ENDOF
+      restricted-value OF d s" Collection" PHASE-RESTRICTED ONLY ENDOF
+      restricted OF d IN-RESTRICTED ENDOF
+      restricted-record OF d IN-RESTRICTED-RECORD ENDOF
+      navigation-value OF d IN-NAVIGATION-VALUE ENDOF
+      navigation-text OF d s" NavigationPropertyPath" NOT-TEXT ENDOF
       operation-body OF d IN-OPERATION ENDOF
       parameter-body OF d IN-PARAMETER ENDOF
       annotation-body OF d IN-ANNOTATION ENDOF
       skip OF d DEEPER ENDOF
    ;MATCH ;
 
-\ A PropertyPath's or Bool's text, which may come in several text and CDATA
-\ events, is collected in the scratch; other text is read past.
+\ A PropertyPath's, Bool's or NavigationPropertyPath's text, which may come
+\ in several text and CDATA events, is collected in the scratch; other text
+\ is read past.
 : ON-TEXT ( XML:reader ^doc -- XML:reader )
    {: d:^ :}
    d DOC-PHASE @ {: p:phase :}
-   p PHASE-PATH-TEXT PHASE-EQ p PHASE-BOOL-TEXT PHASE-EQ or 0= if exit then
+   p PHASE-PATH-TEXT PHASE-EQ p PHASE-BOOL-TEXT PHASE-EQ or
+   p PHASE-NAVIGATION-TEXT PHASE-EQ or 0= if exit then
    d DOC-SCRATCH @ XML:TEXT ;
 
 \ P onto LIST.
 : PATH+ ( ^path ^nullable<path> -- )
    {: p:^ list:^ :}
    list @ p PATH-NEXT !  p NULLABLE:SOME list ! ;
+
+\ LIST, from its first, reversed.
+: REVERSED ( nullable<path> -- nullable<path> )
+   NULLABLE:NONE swap begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF
+            {: p:^path :}
+            p PATH-NEXT @ swap p PATH-NEXT !  p NULLABLE:SOME swap true
+         ENDOF
+      ;MATCH
+   while repeat drop ;
+
+\ The paths member the open PropertyValue fills, read onto its list's front,
+\ in the document's order.
+: PATHS-END ( ^doc -- )
+   {: d:^ :}
+   d DOC-RESTRICTION @ {: r:^restriction :}
+   d DOC-MEMBER @ MATCH member
+      excluded OF r RESTRICTION-PATHS @ REVERSED r RESTRICTION-PATHS ! ENDOF
+      required-paths OF
+         r RESTRICTION-REQUIRED-PATHS @ REVERSED
+         r RESTRICTION-REQUIRED-PATHS !
+      ENDOF
+      allowed OF ENDOF
+      required OF ENDOF
+   ;MATCH ;
 
 \ The path read onto the paths member the open PropertyValue fills; a flag
 \ member is never in paths-value.
@@ -2260,6 +2439,11 @@ CAST: >RECORD ( n -- ^t )
    d p BODY-END
    p PHASE-PATH-TEXT PHASE-EQ if d PATH-END then
    p PHASE-BOOL-TEXT PHASE-EQ if d BOOL-END then
+   p PHASE-NAVIGATION-TEXT PHASE-EQ if
+      d d SCRATCH$ KEEP d DOC-NESTED-PATH !
+   then
+   p PHASE-RESTRICTED-RECORD PHASE-EQ if d ENTRY-END then
+   p PHASE-PATHS-VALUE PHASE-EQ if d PATHS-END then
    p PHASE-ANNOTATION-BODY PHASE-EQ if d HELD-END then
    d d p PARENT ENTER ;
 
@@ -3511,13 +3695,14 @@ CAST: >RECORD ( n -- ^t )
    d r RESTRICTION-NAMESPACE @ ALIAS CAPABILITIES$ STR:= ;
 
 \ The PropertyValue at AT is rejected as a second giving member M of a
-\ restriction of C.
-: SECOND-MEMBER ( ^doc n member capability -- )
-   {: d:^ at:n m:member c:capability :}
+\ restriction of C, of the navigation NAME where NAME is not empty.
+: SECOND-MEMBER ( ^doc n member capability str -- )
+   {: d:^ at:n m:member c:capability name:str :}
    d at PLACE
    s" one `PropertyValue` " REASON:APPEND m c MEMBER-NAME$ QUOTE
    s"  of term " REASON:APPEND c TERM-NAME$ QUOTE
    s"  of " REASON:APPEND CAPABILITIES$ QUOTE s"  per target" REASON:APPEND
+   name STR:LEN 0<> if s"  and navigation " REASON:APPEND name QUOTE then
    s" a second" s" remove one of the two" FOUND ;
 
 \ The earlier of the clashes of K at AT and of M at X, an offset of 0 none.
@@ -3558,13 +3743,18 @@ CAST: >RECORD ( n -- ^t )
    k at r g MEMBER-ALLOWED CLASH r g MEMBER-EXCLUDED CLASH
    r g MEMBER-REQUIRED CLASH r g MEMBER-REQUIRED-PATHS CLASH ;
 
-\ G, when a restriction of C, combined into R, the restrictions combined so
-\ far, with the earliest clash K at AT.
-: COMBINE-STEP ( nullable<restriction> member n ^doc capability ^restriction -- nullable<restriction> member n )
-   {: r k:member at:n d:^ c:capability g:^ :}
-   g RESTRICTION-CAPABILITY @ c CAPABILITY-EQ d g CAPABILITIES? and 0= if
-      r k at exit
-   then
+\ Whether G is a restriction of C read for the navigation NAME, empty for
+\ a set's own.
+: OF-GROUP? ( ^doc capability str ^restriction -- bool )
+   {: d:^ c:capability name:str g:^ :}
+   g RESTRICTION-CAPABILITY @ c CAPABILITY-EQ d g CAPABILITIES? and
+   g RESTRICTION-NAVIGATION @ name STR:= and ;
+
+\ G, when a restriction of C for the navigation NAME, combined into R, the
+\ restrictions combined so far, with the earliest clash K at AT.
+: COMBINE-STEP ( nullable<restriction> member n ^restriction ^doc capability str -- nullable<restriction> member n )
+   {: r k:member at:n g:^ d:^ c:capability name:str :}
+   d c name g OF-GROUP? 0= if r k at exit then
    k at g RESTRICTION-TWICE @ g RESTRICTION-TWICE-AT @ EARLIER-CLASH
    {: k2:member at2:n :}
    r MATCH nullable
@@ -3572,20 +3762,50 @@ CAST: >RECORD ( n -- ^t )
       some OF {: held:^restriction :} r k2 at2 held g COMBINE ENDOF
    ;MATCH ;
 
-\ S's restrictions of C combined into one, in any order.
-: COMBINED ( ^doc ^entity-set capability -- nullable<restriction> )
-   {: d:^ s:^ c:capability :}
+\ S's restrictions of C for the navigation NAME, empty for its own,
+\ combined into one, in any order.
+: COMBINED ( ^doc ^entity-set capability str -- nullable<restriction> )
+   {: d:^ s:^ c:capability name:str :}
    NULLABLE:NONE MEMBER-ALLOWED 0
-   s ENTITY-SET-RESTRICTIONS @ [: d c rot COMBINE-STEP ;] WALK-RESTRICTIONS
+   s ENTITY-SET-RESTRICTIONS @ [: d c name COMBINE-STEP ;]
+   WALK-RESTRICTIONS
    {: r k:member at:n :}
-   at 0<> if d at k c SECOND-MEMBER then
+   at 0<> if d at k c name SECOND-MEMBER then
    r ;
+
+\ S's InsertRestrictions for the navigation NAME, combined; none for none.
+: NAVIGATION-INSERT ( ^entity-set str -- nullable<restriction> )
+   {: s:^ name:str :}
+   s ENTITY-SET-INSERTS @ begin dup MATCH nullable
+      none OF false ENDOF
+      some OF
+         dup RESTRICTION-NAVIGATION @ name STR:= if drop false
+         else nip RESTRICTION-KEPT @ true then
+      ENDOF
+   ;MATCH while repeat ;
+
+\ G's navigation's InsertRestrictions combined onto S's `inserts`, once.
+: KEEP-NAVIGATION ( ^doc ^entity-set ^restriction -- )
+   {: d:^ s:^ g:^ :}
+   g RESTRICTION-NAVIGATION @ {: name:str :}
+   name STR:LEN 0= if exit then
+   s name NAVIGATION-INSERT NULLABLE:SOME? if exit then
+   d s CAPABILITY-INSERT name COMBINED MATCH nullable
+      none OF ENDOF
+      some OF
+         {: r:^restriction :}
+         s ENTITY-SET-INSERTS @ r RESTRICTION-KEPT !
+         r NULLABLE:SOME s ENTITY-SET-INSERTS !
+      ENDOF
+   ;MATCH ;
 
 : SET-RESTRICTIONS ( ^doc ^entity-set -- )
    {: d:^ s:^ :}
-   d s CAPABILITY-FILTER COMBINED s ENTITY-SET-FILTER !
-   d s CAPABILITY-SORT COMBINED s ENTITY-SET-SORT !
-   d s CAPABILITY-READ COMBINED s ENTITY-SET-READ ! ;
+   d s CAPABILITY-FILTER s" " COMBINED s ENTITY-SET-FILTER !
+   d s CAPABILITY-SORT s" " COMBINED s ENTITY-SET-SORT !
+   d s CAPABILITY-READ s" " COMBINED s ENTITY-SET-READ !
+   d s CAPABILITY-INSERT s" " COMBINED s ENTITY-SET-INSERT !
+   s ENTITY-SET-RESTRICTIONS @ [: d s rot KEEP-NAVIGATION ;] WALK-RESTRICTIONS ;
 
 : RESOLVE-RESTRICTIONS ( ^doc -- )
    {: d:^ :}
@@ -3915,6 +4135,36 @@ public
    s n V4-TARGET ;
 
 private
+
+\ The paths R's RequiredProperties lists; none for none.
+: REQUIRED-OF ( nullable<restriction> -- nullable<path> )
+   MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF RESTRICTION-REQUIRED-PATHS @ ENDOF
+   ;MATCH ;
+
+\ Whether R gives RequiredProperties, an empty Collection among them.
+: GIVES-REQUIRED? ( nullable<restriction> -- bool )
+   MATCH nullable
+      none OF false ENDOF
+      some OF RESTRICTION-REQUIRED-PATHS-AT @ 0<> ENDOF
+   ;MATCH ;
+
+\ The paths a create into S must name.
+: INSERT-REQUIRED ( ^entity-set -- nullable<path> )
+   ENTITY-SET-INSERT @ REQUIRED-OF ;
+
+\ The paths a record nested along N in a create into S must name: N's own
+\ InsertRestrictions' RequiredProperties in S's NavigationRestrictions, else
+\ those of the set N leads to from S; none when it leads to none.
+: NAVIGATION-REQUIRED ( ^entity-set ^navigation -- nullable<path> )
+   {: s:^ n:^ :}
+   s n NAVIGATION-NAME @ NAVIGATION-INSERT {: own :}
+   own GIVES-REQUIRED? if own REQUIRED-OF exit then
+   s n NAVIGATION-TARGET MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF INSERT-REQUIRED ENDOF
+   ;MATCH ;
 
 : SOURCE-NAV ( ^navigation ^entity-set ^entity-set [ ^entity-set ^navigation -- ] -- )
    {: n:^ s:^ t:^ q :}

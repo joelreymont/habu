@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<edmx:Edmx Version="1.0" xmlns:edmx="http://schemas.microsoft.com/ado/2007/06/edmx" xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata">
+  <edmx:Reference Uri="/vocabularies/capabilities" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+    <edmx:Include Namespace="Org.OData.Capabilities.V1" Alias="Capabilities"/>
+  </edmx:Reference>
+  <edmx:DataServices m:DataServiceVersion="2.0">
+    <Schema Namespace="plan" xmlns="http://schemas.microsoft.com/ado/2008/09/edm">
+      <EntityType Name="PlanType">
+        <Key>
+          <PropertyRef Name="MaintenancePlan"/>
+        </Key>
+        <Property Name="MaintenancePlan" Type="Edm.String" Nullable="false"/>
+        <Property Name="MaintenancePlanDesc" Type="Edm.String"/>
+        <Property Name="MaintenancePlanCategory" Type="Edm.String"/>
+        <NavigationProperty Name="to_Item" Relationship="plan.PlanItems" FromRole="Plan" ToRole="Item"/>
+      </EntityType>
+      <EntityType Name="ItemType">
+        <Key>
+          <PropertyRef Name="MaintenanceItem"/>
+        </Key>
+        <Property Name="MaintenanceItem" Type="Edm.String" Nullable="false"/>
+        <Property Name="MaintenanceItemDescription" Type="Edm.String"/>
+        <Property Name="MaintenancePlanCategory" Type="Edm.String"/>
+      </EntityType>
+      <Association Name="PlanItems">
+        <End Type="plan.PlanType" Multiplicity="1" Role="Plan"/>
+        <End Type="plan.ItemType" Multiplicity="*" Role="Item"/>
+      </Association>
+      <EntityContainer Name="plan_Entities" m:IsDefaultEntityContainer="true">
+        <EntitySet Name="MaintenancePlan" EntityType="plan.PlanType"/>
+        <EntitySet Name="MaintenanceItem" EntityType="plan.ItemType"/>
+        <AssociationSet Name="PlanItemsSet" Association="plan.PlanItems">
+          <End EntitySet="MaintenancePlan" Role="Plan"/>
+          <End EntitySet="MaintenanceItem" Role="Item"/>
+        </AssociationSet>
+      </EntityContainer>
+      <Annotations Target="plan.plan_Entities/MaintenanceItem" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+        <Annotation Term="Capabilities.InsertRestrictions">
+          <Record>
+            <PropertyValue Property="RequiredProperties">
+              <Collection>
+                <PropertyPath>MaintenanceItemDescription</PropertyPath>
+                <PropertyPath>MaintenancePlanCategory</PropertyPath>
+              </Collection>
+            </PropertyValue>
+            <PropertyValue Property="Insertable" Bool="true"/>
+          </Record>
+        </Annotation>
+      </Annotations>
+      <Annotations Target="plan.plan_Entities/MaintenancePlan" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+        <Annotation Term="Capabilities.InsertRestrictions">
+          <Record>
+            <PropertyValue Property="RequiredProperties">
+              <Collection>
+                <PropertyPath>MaintenancePlanCategory</PropertyPath>
+              </Collection>
+            </PropertyValue>
+            <PropertyValue Property="Insertable" Bool="true"/>
+          </Record>
+        </Annotation>
+        <Annotation Term="Capabilities.NavigationRestrictions">
+          <Record>
+            <PropertyValue Property="RestrictedProperties">
+              <Collection>
+                <Record>
+                  <PropertyValue Property="NavigationProperty" NavigationPropertyPath="to_Item"/>
+                  <PropertyValue Property="InsertRestrictions">
+                    <Record>
+                      <PropertyValue Property="Insertable" Bool="true"/>
+                    </Record>
+                  </PropertyValue>
+                </Record>
+              </Collection>
+            </PropertyValue>
+          </Record>
+        </Annotation>
+      </Annotations>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

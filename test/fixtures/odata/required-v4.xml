@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+  <edmx:Reference Uri="/vocabularies/capabilities">
+    <edmx:Include Namespace="Org.OData.Capabilities.V1" Alias="Capabilities"/>
+  </edmx:Reference>
+  <edmx:DataServices>
+    <Schema Namespace="shop" Alias="s" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+      <EntityType Name="Order">
+        <Key>
+          <PropertyRef Name="OrderID"/>
+        </Key>
+        <Property Name="OrderID" Type="Edm.Int32" Nullable="false"/>
+        <Property Name="Buyer" Type="Edm.String"/>
+        <NavigationProperty Name="Lines" Type="Collection(shop.Line)"/>
+        <NavigationProperty Name="Customer" Type="shop.Customer"/>
+      </EntityType>
+      <EntityType Name="Line">
+        <Key>
+          <PropertyRef Name="LineID"/>
+        </Key>
+        <Property Name="LineID" Type="Edm.Int32" Nullable="false"/>
+        <Property Name="Product" Type="Edm.String"/>
+        <Property Name="Qty" Type="Edm.Decimal"/>
+        <NavigationProperty Name="Subs" Type="Collection(shop.Line)"/>
+      </EntityType>
+      <EntityType Name="Customer">
+        <Key>
+          <PropertyRef Name="CustomerID"/>
+        </Key>
+        <Property Name="CustomerID" Type="Edm.Int32" Nullable="false"/>
+        <Property Name="Name" Type="Edm.String"/>
+      </EntityType>
+      <EntityContainer Name="Shop">
+        <EntitySet Name="Orders" EntityType="shop.Order">
+          <NavigationPropertyBinding Path="Lines" Target="Lines"/>
+          <NavigationPropertyBinding Path="Customer" Target="Customers"/>
+          <Annotation Term="Capabilities.InsertRestrictions">
+            <Record>
+              <PropertyValue Property="RequiredProperties">
+                <Collection>
+                  <PropertyPath>Buyer</PropertyPath>
+                </Collection>
+              </PropertyValue>
+            </Record>
+          </Annotation>
+          <Annotation Term="Capabilities.NavigationRestrictions">
+            <Record>
+              <PropertyValue Property="RestrictedProperties">
+                <Collection>
+                  <Record>
+                    <PropertyValue Property="NavigationProperty">
+                      <NavigationPropertyPath>Lines</NavigationPropertyPath>
+                    </PropertyValue>
+                    <PropertyValue Property="InsertRestrictions">
+                      <Record>
+                        <PropertyValue Property="RequiredProperties">
+                          <Collection>
+                            <PropertyPath>Qty</PropertyPath>
+                          </Collection>
+                        </PropertyValue>
+                      </Record>
+                    </PropertyValue>
+                  </Record>
+                </Collection>
+              </PropertyValue>
+            </Record>
+          </Annotation>
+        </EntitySet>
+        <EntitySet Name="Lines" EntityType="shop.Line">
+          <NavigationPropertyBinding Path="Subs" Target="Lines"/>
+        </EntitySet>
+        <EntitySet Name="Customers" EntityType="shop.Customer"/>
+      </EntityContainer>
+      <Annotations Target="s.Shop/Lines">
+        <Annotation Term="Capabilities.InsertRestrictions">
+          <Record>
+            <PropertyValue Property="RequiredProperties">
+              <Collection>
+                <PropertyPath>Product</PropertyPath>
+              </Collection>
+            </PropertyValue>
+          </Record>
+        </Annotation>
+      </Annotations>
+      <Annotations Target="s.Shop/Customers">
+        <Annotation Term="Capabilities.InsertRestrictions">
+          <Record>
+            <PropertyValue Property="RequiredProperties">
+              <Collection>
+                <PropertyPath>Name</PropertyPath>
+              </Collection>
+            </PropertyValue>
+          </Record>
+        </Annotation>
+      </Annotations>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

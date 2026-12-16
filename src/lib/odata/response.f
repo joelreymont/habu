@@ -1,7 +1,7 @@
 \ response.f - PAGE, COUNT-OPTION$, V2?, RECORD, COPY-ENTITY, WIRE-ENTITY,
-\ EACH-WIRED, CALL-ARGS, CALL-BODY, EACH-EXPANDED, COPY-KEY, DATE-TIME>MS,
-\ MS>DATE-TIME, part, BATCH-BODY and EACH-BATCH-RESPONSE; part of package
-\ ODATA (src/lib/odata.f), which states the contract.
+\ EACH-WIRED, EACH-MISSING, CALL-ARGS, CALL-BODY, EACH-EXPANDED, COPY-KEY,
+\ DATE-TIME>MS, MS>DATE-TIME, part, BATCH-BODY and EACH-BATCH-RESPONSE; part
+\ of package ODATA (src/lib/odata.f), which states the contract.
 \ COPY-ENTITY uses no recursion: JSON:WALK gives the record's events in text
 \ order, and each open container is a frame on a stack that starts in the
 \ call's scratch and doubles into a mapping. A name sets the innermost frame's
@@ -23,6 +23,13 @@
 \ Its place is running text: a name in a record cuts it back to the record's
 \ place and adds `.` and the name, alone at the root, and a record in an array
 \ cuts it back to the array's place and adds `[i]`.
+\ EACH-MISSING walks as EACH-WIRED does, with the same place, and gives each
+\ frame, when it opens, its records' set and the paths they must name: the
+\ root the set's; a navigation's record or array, from the record naming it,
+\ the navigation's; a record in an array the array's; any other none. At a
+\ record frame's close, before WIRE-EVENT pops it, the place is cut back to
+\ the record's and each path naming a property of its type that the record,
+\ the close's value, lacks is given.
 \ Each wire form follows the version's JSON format: V2 the OData V2 JSON
 \ Format (odata.org), section 4 "Primitive Types", which writes Edm.Byte,
 \ Edm.SByte, Edm.Int64, Edm.Decimal, Edm.Double, Edm.Single, Edm.Guid and
@@ -1457,6 +1464,8 @@ STRUCTURE wire-frame DERIVE addr
    FIELD navigation ^navigation
    FIELD count n   \ the records opened in a records frame
    FIELD place n   \ the length of EACH-WIRED's place once the frame opened
+   FIELD set nullable<entity-set>   \ EACH-MISSING's set of the records
+   FIELD required nullable<path>    \ and the paths they must name
 ;STRUCTURE
 
 STRUCTURE wire DERIVE addr
@@ -1953,34 +1962,126 @@ CAST: >WIRE ( ^u8 -- ^wire )
       close OF drop ENDOF
    ;MATCH ;
 
-\ WIRE-EVENT on E, the text it wrote dropped from OUT, with the place AT
-\ kept and BODY run on the property a name sets.
-: EACH-EVENT ( R JSON:event ^wire ^JSON:writer ^VEC:vector<u8> ^VEC:vector<u8> [ R ^property ^entity-type str -- R ] -- R bool )
-   {: e c:^ w out:^ at:^ body :}
+: CLOSE? ( JSON:event -- bool )
+   MATCH JSON:event
+      open-object OF false ENDOF
+      open-array OF false ENDOF
+      name OF drop false ENDOF
+      scalar OF drop false ENDOF
+      close OF drop true ENDOF
+   ;MATCH ;
+
+\ WIRE-EVENT on E, the text it wrote dropped from OUT, and HOOK on E with
+\ the place AT: before WIRE-EVENT for a close, so it sees the frame closing,
+\ after it for any other.
+: EACH-EVENT ( R JSON:event ^wire ^JSON:writer ^VEC:vector<u8> ^VEC:vector<u8> [ R JSON:event ^wire ^VEC:vector<u8> -- R ] -- R bool )
+   {: e c:^ w out:^ at:^ hook :}
+   e CLOSE? if e c at hook execute then
    w e c WIRE-EVENT drop drop
    out 0 VEC:RESIZE
-   e c at body AFTER-EVENT
+   e CLOSE? 0= if e c at hook execute then
    true ;
 
 \ Walks V with the wire state, W, a writer into OUT, and the place AT.
-: WRITER-WALK ( R ^JSON:writer ^wire JSON:value ^VEC:vector<u8> ^VEC:vector<u8> [ R ^property ^entity-type str -- R ] -- R )
-   {: w c:^ v out:^ at:^ body :}
+: WRITER-WALK ( R ^JSON:writer ^wire JSON:value ^VEC:vector<u8> ^VEC:vector<u8> [ R JSON:event ^wire ^VEC:vector<u8> -- R ] -- R )
+   {: w c:^ v out:^ at:^ hook :}
    w out JSON:OPEN drop
-   v [: c w out at body EACH-EVENT ;] JSON:WALK ;
+   v [: c w out at hook EACH-EVENT ;] JSON:WALK ;
 
 \ Walks V with the wire state, the place AT and a writer whose text
 \ EACH-EVENT drops, the writer and its vector freed on every path.
-: PLACED-WALK ( R ^wire JSON:value ^VEC:vector<u8> [ R ^property ^entity-type str -- R ] -- R )
-   {: c:^ v at:^ body :}
+: PLACED-WALK ( R ^wire JSON:value ^VEC:vector<u8> [ R JSON:event ^wire ^VEC:vector<u8> -- R ] -- R )
+   {: c:^ v at:^ hook :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: out:^ :}
-   [: [type] JSON:writer [: c v out at body WRITER-WALK ;] MEM:WITH-RECORD ;]
+   [: [type] JSON:writer [: c v out at hook WRITER-WALK ;] MEM:WITH-RECORD ;]
    [: out VEC:DELETE ;] finally ;
 
 \ PLACED-WALK with the place's text, freed on every path.
-: EACH-WALK ( R ^wire JSON:value [ R ^property ^entity-type str -- R ] -- R )
-   {: c:^ v body :}
+: EACH-WALK ( R ^wire JSON:value [ R JSON:event ^wire ^VEC:vector<u8> -- R ] -- R )
+   {: c:^ v hook :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: at:^ :}
-   [: c v at body PLACED-WALK ;] [: at VEC:DELETE ;] finally ;
+   [: c v at hook PLACED-WALK ;] [: at VEC:DELETE ;] finally ;
+
+\ EACH-MISSING.
+
+: NO-PATHS ( ^wire-frame -- )
+   {: f:^ :}
+   NULLABLE:NONE f WIRE-FRAME-SET !  NULLABLE:NONE f WIRE-FRAME-REQUIRED ! ;
+
+\ F, a frame opened for the navigation U's record names, takes the set it
+\ leads to and the paths its records must name.
+: NAVIGATED ( ^wire-frame ^wire-frame -- )
+   {: u:^ f:^ :}
+   u WIRE-FRAME-SET @ MATCH nullable
+      none OF f NO-PATHS ENDOF
+      some OF
+         {: s:^entity-set :} u WIRE-FRAME-NAVIGATION @ {: n:^ :}
+         s n NAVIGATION-TARGET f WIRE-FRAME-SET !
+         s n NAVIGATION-REQUIRED f WIRE-FRAME-REQUIRED !
+      ENDOF
+   ;MATCH ;
+
+\ The frame an open event pushed takes its set and paths, S's at the root;
+\ a record in an array keeps the array's, which PUSH-FRAME copied.
+: PATHS-OPEN ( ^entity-set ^wire -- )
+   {: s:^ c:^ :}
+   c INNER {: f:^ :}
+   c DEPTH 1 = if
+      s NULLABLE:SOME f WIRE-FRAME-SET !
+      s INSERT-REQUIRED f WIRE-FRAME-REQUIRED ! exit
+   then
+   c UPPER {: u:^ :}
+   u WIRE-FRAME-SLOT @ {: k:wire-slot :}
+   k WIRE-SLOT-NAV WIRE-SLOT-EQ if u f NAVIGATED exit then
+   k WIRE-SLOT-RECORD WIRE-SLOT-EQ if exit then
+   f NO-PATHS ;
+
+\ BODY on the property of T the path P names, when V, a record, lacks it.
+: LEFT-OUT ( R JSON:value ^entity-type str [ R ^property str -- R ] ^path -- R )
+   {: v t:^ at:str body p:^ :}
+   t p PATH-TEXT @ FIND-PROPERTY MATCH nullable
+      none OF ENDOF
+      some OF
+         {: q:^property :}
+         v q PROPERTY-NAME @ JSON:MEMBER? 0= if q at body execute then
+      ENDOF
+   ;MATCH ;
+
+\ BODY on each property the record V of the frame F lacks that F's paths
+\ name, with the place AT cut back to the record's.
+: GIVE-MISSING ( R JSON:value ^wire-frame ^VEC:vector<u8> [ R ^property str -- R ] -- R )
+   {: v f:^ at:^ body :}
+   at f WIRE-FRAME-PLACE @ VEC:RESIZE-N
+   f WIRE-FRAME-REQUIRED @ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF
+            {: p:^path :}
+            v f WIRE-FRAME-TYPE @ at VEC:BYTES body p LEFT-OUT
+            p PATH-NEXT @ true
+         ENDOF
+      ;MATCH
+   while repeat drop ;
+
+\ At a close of the record frame of the wire state C, BODY on each member
+\ its paths name that it lacks.
+: CLOSE-RECORD ( R JSON:value ^wire ^VEC:vector<u8> [ R ^property str -- R ] -- R )
+   {: v c:^ at:^ body :}
+   c INNER {: f:^ :}
+   f RECORD? 0= if exit then
+   v f at body GIVE-MISSING ;
+
+\ The place AT and the frames' paths after event E, and at a record's
+\ close BODY on each member it lacks.
+: MISSING-EVENT ( R JSON:event ^wire ^VEC:vector<u8> ^entity-set [ R ^property str -- R ] -- R )
+   {: e c:^ at:^ s:^ body :}
+   e MATCH JSON:event
+      name OF drop at c PLACE-NAME ENDOF
+      open-object OF at c PLACE-OPEN s c PATHS-OPEN ENDOF
+      open-array OF at c PLACE-OPEN s c PATHS-OPEN ENDOF
+      scalar OF drop ENDOF
+      close OF c at body CLOSE-RECORD ENDOF
+   ;MATCH ;
 
 public
 
@@ -2044,7 +2145,16 @@ public
 : EACH-WIRED ( R JSON:value ^entity-type [ R ^property ^entity-type str -- R ] -- R )
    {: v t:^ body :}
    v JSON:OBJECT? 0= if v t NOT-RECORD then
-   t [: v body EACH-WALK ;] WITH-WIRE ;
+   t [: v [: body AFTER-EVENT ;] EACH-WALK ;] WITH-WIRE ;
+
+\ Runs the quotation on each property the record, a plain record of the
+\ set, leaves out that the set's or a navigation's InsertRestrictions
+\ requires, with the place of the record lacking it.
+: EACH-MISSING ( R JSON:value ^entity-set [ R ^property str -- R ] -- R )
+   {: v s:^ body :}
+   s ENTITY-SET-TYPE @ {: t:^ :}
+   v JSON:OBJECT? 0= if v t NOT-RECORD then
+   t [: v [: s body MISSING-EVENT ;] EACH-WALK ;] WITH-WIRE ;
 
 \ CALL-ARGS and CALL-BODY, an operation's arguments in its call's URL or
 \ body. A parameter's value is checked as WIRE-ENTITY checks a property of
