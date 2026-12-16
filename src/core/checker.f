@@ -26605,7 +26605,8 @@ variable TCLOSE  variable TBEST  variable TREACH
    MDIAG @ SV-MDIAG @ <>  got 0 >  and IF 1 ELSE 0 THEN  got 2 * + ;
 
 \ Runs BODY, which answers whether it fit, as a trial taken back; a fit one
-\ keeps its state when KEEP asks.
+\ keeps its state when KEEP asks. Trials never nest, so one set of SV- saves
+\ holds: TRIAL? runs at a walk step, and a body only unifies and compares rows.
 : TRIAL? ( [ -- bool ] bool -- bool ) {: body keep:bool :}
    TRIAL-DEPTH @ 1 + TRIAL-DEPTH !
    TRIAL-SAVE  U-TRIAL
