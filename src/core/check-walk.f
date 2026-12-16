@@ -4233,10 +4233,12 @@ package CHECK
 \ there, as a top step is (TOP-GUEST): it parses above the term pools' marks,
 \ and the parser's and recorder's cells, which the caller may hold, are saved
 \ and given back however the read ends. One read is open at a time.
-\ GUEST-POOLS saves 16 cells, GUEST-PARSER 40, GUEST-LATCHES 6; GUEST-POINTERS
-\ saves 10 pointers.
-16 40 + 6 +  constant GUEST-CAP
-10 constant GUEST-PTRS-CAP
+\ The qualified-name split is one: EXPORT reads its operand's after the word's
+\ facts are read, where every other reader splits its own token again.
+\ GUEST-POOLS saves 16 cells, GUEST-PARSER 43, GUEST-LATCHES 6; GUEST-POINTERS
+\ saves 12 pointers.
+16 43 + 6 +  constant GUEST-CAP
+12 constant GUEST-PTRS-CAP
 SCRATCH{
 create GUEST-SAVED GUEST-CAP cells allot
 GUEST-PTRS-CAP ADDRESS-SLOTS GUEST-SAVED-PTRS
@@ -4250,16 +4252,12 @@ TABLE-BASE GUEST-NMAP-P   variable GUEST-NMAP-CAP
 TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
 }SCRATCH
 
-: GUEST-CELLS ( n ^n n bool -- n )
-   {: k:n p:^ cnt:n save:bool :}
-   k cnt + GUEST-CAP > IF s" checker: guest cells full" EXIT-STATUS:INTERNAL die THEN
-   cnt 0 ?DO
-      save IF i cells p + @  k i + cells GUEST-SAVED + !
-      ELSE k i + cells GUEST-SAVED + @  i cells p + ! THEN
-   LOOP
-   k cnt + ;
-
-: GUEST-CELL ( n ^n bool -- n ) {: p:^ save:bool :} p 1 save GUEST-CELLS ;
+: GUEST-CELL ( n ^n bool -- n )
+   {: k:n p:^ save:bool :}
+   k GUEST-CAP < 0= IF s" checker: guest cells full" EXIT-STATUS:INTERNAL die THEN
+   save IF p @  k cells GUEST-SAVED + !
+   ELSE k cells GUEST-SAVED + @  p ! THEN
+   k 1 + ;
 
 : GUEST-PTRS ( n ^^u8 n bool -- n )
    {: k:n p:^ cnt:n save:bool :}
@@ -4291,7 +4289,8 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    SIG-NONZERO save GUEST-CELL  SIG-PASS save GUEST-CELL  SIG-TAGS-ONLY save GUEST-CELL
    SIG-PE save GUEST-CELL  SIG-CREATES-U save GUEST-CELL
    SIG-PARSES save GUEST-CELL  SIG-PARSES-U save GUEST-CELL  SIG-READS save GUEST-CELL
-   SIG-OVERLOAD-U save GUEST-CELL  SIGSCOPE-ON save GUEST-CELL  SIGSCOPE-U save GUEST-CELL ;
+   SIG-OVERLOAD-U save GUEST-CELL  SIGSCOPE-ON save GUEST-CELL  SIGSCOPE-U save GUEST-CELL
+   CHECKER-QU save GUEST-CELL  CHECKER-TU save GUEST-CELL  CHECKER-QBAD-TOK save GUEST-CELL ;
 
 \ The latches E-ADD-EFFECT sets for the record the engine publishes next.
 : GUEST-LATCHES ( n bool -- n ) {: save:bool :}
@@ -4304,7 +4303,8 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    SGBAD-A 1 save GUEST-PTRS  SGBAD-EXP-A 1 save GUEST-PTRS  SIG-UNRES-A 1 save GUEST-PTRS
    SIG-CREATES-A 1 save GUEST-PTRS  SIG-OVERLOAD-A 1 save GUEST-PTRS
    SIG-PARSES-A 1 save GUEST-PTRS
-   SIGSCOPE-P 1 save GUEST-PTRS  drop ;
+   SIGSCOPE-P 1 save GUEST-PTRS  CHECKER-QA 1 save GUEST-PTRS  CHECKER-TA 1 save GUEST-PTRS
+   drop ;
 
 \ A read parses its fresh names into a table of its own, which this swaps
 \ with the caller's on entry and back on leaving.

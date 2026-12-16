@@ -26613,10 +26613,8 @@ EXPORT CHECKER-RESOLVE:PACKAGE-SEALED?
       none OF 0 NULLABLE:NONE EXIT ENDOF
       some OF ENDOF
    ;MATCH {: rec:^ :}
-   \ A record linked from its object has no symbol until its facts are read;
-   \ the read scans names of its own, so this one is scanned again.
+   \ A record linked from its object has no symbol until its facts are read.
    rec FACTS-READ-XT
-   s CHECKER-QUALIFIED? drop
    CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ CHECKER-PKG-SYM? rec NULLABLE:SOME ;
 
 \ Whether the operand s names no word the check holds but one the run may define.
