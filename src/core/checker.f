@@ -1947,8 +1947,8 @@ TABLE-BASE FAIL-SEEN-P   variable FAIL-SEEN-CAP   variable FAIL-SEEN-N
 variable ENTRIES-PENDING   -1 ENTRIES-PENDING !
 
 \ Taint entries, reset by NEW: a var copied, dropped, bound to a local or moved
-\ through memory while polymorphic, its token and its reason; only a committed
-\ step appends one.
+\ through memory while polymorphic, its token and its reason; a trial taken
+\ back drops those it appended.
 4096 constant LTNT-INIT
 4 constant LTNT-WIDTH
 SCRATCH{
@@ -26516,7 +26516,7 @@ package CHECK
 \ binds and failure record.
 SCRATCH{
 variable SV-FV    variable SV-SPN   variable SV-PFN   variable SV-FACTS
-variable SV-QEN   variable SV-XEDGE-N   variable SV-PTRN  variable SV-STLN
+variable SV-QEN   variable SV-XEDGE-N   variable SV-PTRN  variable SV-STLN  variable SV-LTNT
 variable SV-OK    variable SV-DCUR  variable SV-RCUR  variable SV-UNCK
 variable SV-FSET  variable SV-DEXP  variable SV-DEND  variable SV-DACT  variable SV-DPRE  variable SV-RSBAD  variable SV-RSR-EXP  variable SV-RSR-ACT  variable SV-DF-ACT  variable SV-DF-EXP
 variable SV-DVAR  variable SV-DPOS  variable SV-MDIAG  variable SV-MCELL  variable SV-MCELL-VAR  variable SV-MMEM  variable SV-MSUBJECT  variable SV-MHANDED
@@ -26541,7 +26541,7 @@ variable TCLOSE  variable TBEST  variable TREACH
    FV @ SV-FV !  TRAIL-PIN @ SV-PIN !  PIN-FAIL-N @ SV-PIN-FAIL !
    PIN-FAIL-FROM @ SV-PIN-FROM !
    SPN @ SV-SPN !  CATCH-PF-N @ SV-PFN !  FACTS @ SV-FACTS !
-   QEN @ SV-QEN !  XEDGE-N @ SV-XEDGE-N !  PTRN @ SV-PTRN !  STLN @ SV-STLN !
+   QEN @ SV-QEN !  XEDGE-N @ SV-XEDGE-N !  PTRN @ SV-PTRN !  STLN @ SV-STLN !  LTNT-N @ SV-LTNT !
    MEMBERS-N @ SV-MEMBERS !  TWINS-N @ SV-TWINS !
    TOKEN-FV @ SV-TOKEN-FV !  TOKEN-SPN @ SV-TOKEN-SPN !  GIVEN-BELOW @ SV-GIVEN-BELOW !
    OK @ SV-OK !  DCUR @ SV-DCUR !  RCUR @ SV-RCUR !  UNCK @ SV-UNCK !
@@ -26577,7 +26577,8 @@ variable TCLOSE  variable TBEST  variable TREACH
    SV-PIN-FROM @ PIN-FAIL-FROM !
    SV-FV @ FV !
    SV-SPN @ SPN !  SV-PFN @ CATCH-PF-N !  SV-FACTS @ FACTS !
-   SV-QEN @ QEN !  SV-XEDGE-N @ XEDGE-N !  SV-PTRN @ PTRN !  SV-STLN @ STLN !  LINKS-MOVED
+   SV-QEN @ QEN !  SV-XEDGE-N @ XEDGE-N !  SV-PTRN @ PTRN !  SV-STLN @ STLN !  SV-LTNT @ LTNT-N !
+   LINKS-MOVED
    SV-MEMBERS @ MEMBERS-CUT  SV-TWINS @ TWINS-CUT
    SV-TOKEN-FV @ TOKEN-FV !  SV-TOKEN-SPN @ TOKEN-SPN !  SV-GIVEN-BELOW @ GIVEN-BELOW !
    SV-OK @ OK !  SV-DCUR @ DCUR !  SV-RCUR @ RCUR !  SV-UNCK @ UNCK !
