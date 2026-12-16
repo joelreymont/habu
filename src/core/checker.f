@@ -10337,19 +10337,18 @@ TABLE-BASE DEAD-STK   variable DEAD-STK-CAP   variable DEAD-STK-N
 SCRATCH{
 TABLE-BASE NMAP-P   variable NMAP-CAP   \ the slots and their count
 TABLE-BASE ROWMAP-P   variable ROWMAP-CAP   \ a row name's slot (SIG-ROW-SLOT)
+variable ROWMAP-HW   \ one past the highest slot RVAR-OF wrote since the reset
 }SCRATCH
 : NMAP-RESET ( -- )
    NMAP-P @ 0 NMAP-CAP @ ARENA-CELLS-UNBOUND ;
+\ ROWMAP's cells hold a variable id plus one: zero means UNBOUND, so a grown
+\ tail's fresh pages read unbound unwritten and a reset clears below ROWMAP-HW.
 : ROWMAP-RESET ( -- )
-   ROWMAP-P @ 0 ROWMAP-CAP @ ARENA-CELLS-UNBOUND ;
+   ROWMAP-P @ 0 ROWMAP-HW @ ARENA-CELLS-ZERO  0 ROWMAP-HW ! ;
 
 \ Row slot N's cell, the table doubled to hold it when N is past its end.
 : ROWMAP-SLOT ( n -- ^n ) {: n:n :}
-   ROWMAP-CAP @ {: oc:n :}
-   n oc >= IF
-      ROWMAP-P ROWMAP-CAP n 1 + 1 ARENA-ENTRIES-ENSURE
-      ROWMAP-P @ oc ROWMAP-CAP @ ARENA-CELLS-UNBOUND
-   THEN
+   n ROWMAP-CAP @ >= IF ROWMAP-P ROWMAP-CAP n 1 + 1 ARENA-ENTRIES-ENSURE THEN
    ROWMAP-P @ n cells + ;
 
 \ A call's popped and made counts, taken on rows CALL-FROM and CALL-TO before a
@@ -12709,6 +12708,8 @@ VREC-ARENA-BOOT
 : VRN-I ( -- ^n ) VRN-I-P @ ;
 : VREC-STR ( -- ^u8 ) VREC-STR-P @ ;
 \ VRC-TV/VRC-RV/VRI-TV/VRI-RV are var-id maps in the growable TV arena (top).
+\ VRI-AK's cells hold an atom key plus one: zero means UNBOUND, so a grown
+\ tail's fresh pages read unbound unwritten.
 64 constant VRI-AK-INIT
 variable VRI-AK-CAP-V   VRI-AK-INIT VRI-AK-CAP-V !
 : VRI-AK-CAP ( -- n ) VRI-AK-CAP-V @ ;
@@ -12749,8 +12750,7 @@ variable VRC-RVN
 0 VREC-STR-U !
 
 \ Record/field/node arrays hold ids or offsets into VREC-STR, so a plain cell
-\ copy suffices; VRI-AK is a sparse UNBOUND-keyed scratch table, so its grown
-\ tail is unbound.
+\ copy suffices.
 : VREC-GROW ( n -- ) {: need:n :}
    need VREC-CAP-V @ 2 * max {: nc:n :}
    VREC-CAP-V @ cells {: ob:n :}   nc cells {: nb:n :}
@@ -12784,9 +12784,7 @@ variable VRC-RVN
 : VRI-AK-GROW ( n -- ) {: need:n :}
    need VRI-AK-CAP-V @ 2 * max {: nc:n :}
    VRI-AK-CAP-V @ {: oc:n :}
-   VRI-AK-P @ oc cells nc cells ARENA-BYTES-GROW {: nb:^ :}
-   nb oc nc ARENA-CELLS-UNBOUND
-   nb VRI-AK-P !
+   VRI-AK-P @ oc cells nc cells ARENA-BYTES-GROW VRI-AK-P !
    nc VRI-AK-CAP-V ! ;
 : VRI-AK-ENSURE ( n -- ) {: need:n :}
    need VRI-AK-CAP-V @ < IF exit THEN
@@ -13035,11 +13033,7 @@ defer VREC-READ-XT ( str n -- n nominal )
       0 swap
    endcase ;
 
-: VRI-AK-RESET ( -- )
-   0 BEGIN dup VRI-AK-CAP < WHILE
-      UNBOUND over cells VRI-AK + !
-      1 +
-   REPEAT drop ;
+: VRI-AK-RESET ( -- ) VRI-AK 0 VRI-AK-CAP ARENA-CELLS-ZERO ;
 
 : VREC-INST-RESET ( n -- ) {: id:n :}
    VRI-AK-RESET
@@ -13066,7 +13060,7 @@ defer VREC-READ-XT ( str n -- n nominal )
    k 0 >= IF s k EXIT THEN
    k VREC-I-AK-IDX {: idx:n :}
    idx VRI-AK-ENSURE
-   idx cells VRI-AK + dup @ UNBOUND = IF s RIGID-AK-MINT over ! THEN @
+   idx cells VRI-AK + dup @ 0= IF s RIGID-AK-MINT 1 + over ! THEN @ 1 -
    {: id:n :}
    s id ;
 
@@ -14102,7 +14096,10 @@ SIG-BINDER-BODY-INSTALL
    0= IF drop s BAD-LOC-ANN THEN
    SGBAD @ sg0 0= and IF s BAD-LOC-ANN nip THEN ;
 
-: RVAR-OF ( n -- n ) ROWMAP-SLOT  dup @ UNBOUND = IF FRESH over ! THEN  @ MK-ROW ;
+: RVAR-OF ( n -- n ) {: n:n :}
+   n ROWMAP-SLOT  dup @ 0= IF
+      FRESH 1 + over !  n 1 + ROWMAP-HW @ max ROWMAP-HW !
+   THEN  @ 1 - MK-ROW ;
 
 \ SQUOT holds each quotation a signature text gives, numbered from 1 as its `[`
 \ is read, for the facts tags that name it.
@@ -14124,7 +14121,7 @@ variable SQUOT-N   0 SQUOT-N !
 \ sit above the definition's.
 : SG-ROWS-ADD ( n -- ) {: floor:n :}
    26 0 do
-      i ROWMAP-SLOT @ dup UNBOUND <>  over floor >=  and IF
+      i ROWMAP-SLOT @ 1 - dup UNBOUND <>  over floor >=  and IF
          MK-ROW SG-ROWS-N @ cells SG-ROWS + !
          i 65 + SG-ROWS-N @ cells SG-ROWS-LET + !
          1 SG-ROWS-N +!  SG-ROWS-N @ SG-ROWS-HI @ max SG-ROWS-HI !
@@ -14896,7 +14893,7 @@ TABLE-BASE ROOT-MEMO-P   variable ROOT-MEMO-CAP   variable ROOT-MEMO-N
       drop
    THEN
    rows IF
-      s SIG-ROW-SLOT dup 0 >= IF ROWMAP-SLOT @ dup 0 < IF drop -1 THEN EXIT THEN
+      s SIG-ROW-SLOT dup 0 >= IF ROWMAP-SLOT @ 1 - dup 0 < IF drop -1 THEN EXIT THEN
       drop
    THEN
    -1 ;
@@ -15391,7 +15388,7 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
       r P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    r ISROW IF
-      26 0 ?do i ROWMAP-SLOT @ r PAY = IF i 65 + unloop EXIT THEN loop
+      26 0 ?do i ROWMAP-SLOT @ 1 - r PAY = IF i 65 + unloop EXIT THEN loop
       0 EXIT
    THEN
    t0 T-RES {: t:n :}
@@ -31741,7 +31738,7 @@ variable QTMP
 \ The literal's own letters, minted at or past FLOOR, end at its `;]`.
 : QUOT-LETTERS-END ( n -- ) {: floor:n :}
    NMAP-CAP @ 0 ?do i NMAP-SLOT @ floor >= IF UNBOUND i NMAP-SLOT ! THEN loop
-   ROWMAP-CAP @ 0 ?do i ROWMAP-SLOT @ floor >= IF UNBOUND i ROWMAP-SLOT ! THEN loop ;
+   ROWMAP-CAP @ 0 ?do i ROWMAP-SLOT @ 1 - floor >= IF 0 i ROWMAP-SLOT ! THEN loop ;
 
 : CF-SEMIQ
    6 6 MD-CLOSES-NOTHING CF-AT? IF

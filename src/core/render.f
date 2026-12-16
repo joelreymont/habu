@@ -75,8 +75,8 @@ variable RJUDGED   0 RJUDGED !
 : EMIT-UNSAID ( -- ) UNSAID-GAP UNSAID  63 EMIT1 ;
 PERSISTED-TABLE-BASE SEEN-P
 variable SEEN-CAP   0 SEEN-CAP !
-\ Only the assigned prefix needs clearing; allocation initializes every cell
-\ above SEEN-HW to UNBOUND, including a grown tail.
+\ SEEN's cells hold a name index plus one: zero means UNBOUND, so a grown
+\ tail's fresh pages read unbound unwritten and a reset clears below SEEN-HW.
 variable SEEN-HW   0 SEEN-HW !
 variable NLET                                      \ one past the highest name index given
 variable RBIND-N                                   \ lexical names while rendering forall
@@ -104,7 +104,6 @@ $7FFFFFFFFFFFFFFF CELL / constant SEEN-MAX-CAP
    SEEN-CAP @ {: oc:n :}
    nc cells ARENA-ALLOC {: next:^ :}
    oc 0 > IF SEEN-P @ next oc ARENA-FRESH-COPY THEN
-   next oc nc ARENA-CELLS-UNBOUND
    SEEN-P @ oc SEEN-UNMAP-RC 0 <> IF
       next nc SEEN-UNMAP-RC 0 <> IF
          s" render: seen cleanup munmap failed" EXIT-STATUS:SYSTEM die
@@ -152,8 +151,8 @@ $7FFFFFFFFFFFFFFF CELL / constant SEEN-MAX-CAP
 : SEEN-IDX ( n -- n )
    {: vp:n :}
    vp SEEN-SLOT {: s:^n :}
-   s @ UNBOUND = IF vp VAR-NAME-NEW s ! THEN
-   s @ ;
+   s @ 0= IF vp VAR-NAME-NEW 1 + s ! THEN
+   s @ 1 - ;
 
 \ Declared variable x takes its letter, which the declared line prints, even
 \ where its root, no variable or named by an earlier claim, is not given it.
@@ -164,7 +163,7 @@ $7FFFFFFFFFFFFFFF CELL / constant SEEN-MAX-CAP
    x MK-VAR T-RES {: r:n :}
    r ISVAR 0= IF EXIT THEN
    r PAY SEEN-SLOT {: s:^n :}
-   s @ UNBOUND = IF own s ! THEN ;
+   s @ 0= IF own 1 + s ! THEN ;
 
 \ The checked definition's declared variables claim their letters in the view
 \ this runs in.
@@ -389,7 +388,7 @@ variable RROW-N   0 RROW-N !
 
 \ Whether ROWMAP slot i's row is row id, or bound to it alone.
 : RROW-IS? ( n n -- bool ) {: i:n id:n :}
-   i ROWMAP-SLOT @ {: v:n :}
+   i ROWMAP-SLOT @ 1 - {: v:n :}
    v UNBOUND = IF RES-FALSE EXIT THEN
    v MK-ROW R-RES {: r:n :}
    r ISROW IF r PAY id = EXIT THEN
@@ -402,7 +401,7 @@ variable RROW-N   0 RROW-N !
 
 : RROW-FREE? ( n -- bool )   \ letter index x names no declared or named row
    {: x:n :}
-   RROW-MAP? IF x ROWMAP-SLOT @ UNBOUND <> IF RES-FALSE EXIT THEN THEN
+   RROW-MAP? IF x ROWMAP-SLOT @ 0 <> IF RES-FALSE EXIT THEN THEN
    RROW-N @ 0 ?do i 2 * 1 + cells RROW-P @ + @ x = IF RES-FALSE unloop EXIT THEN loop
    RES-TRUE ;
 
@@ -466,7 +465,7 @@ variable RSEEN-N   0 RSEEN-N !
 \ Puts back the names SEEN-SAVE saved at at when SEEN-HW was hw.
 : SEEN-BACK ( n n -- ) {: at:n hw:n :}
    at cells RSEEN-P @ +  SEEN hw ARENA-CELLS-COPY
-   SEEN hw SEEN-HW @ ARENA-CELLS-UNBOUND
+   SEEN hw SEEN-HW @ ARENA-CELLS-ZERO
    hw SEEN-HW !  at RSEEN-N ! ;
 
 \ The names given so far, which NAMES-BACK puts back.
@@ -480,11 +479,7 @@ variable RSEEN-N   0 RSEEN-N !
 \ Forgets every name given, so the text an entry starts names everything from
 \ its first letter.
 : NAMES-RESET ( -- )
-   SEEN-ENSURE
-   0 BEGIN dup SEEN-HW @ < WHILE
-      UNBOUND over cells SEEN + !
-      1 +
-   REPEAT drop
+   SEEN 0 SEEN-HW @ ARENA-CELLS-ZERO
    0 SEEN-HW !  0 RBIND-N !  0 RLETS !  0 RNAMED !
    0 RATOM-N !  0 NLET !  0 RROW-N ! ;
 
@@ -926,7 +921,7 @@ LOCSHOW-INSTALL
 \ The type variable REND-EFFECT gave name index idx, -1 for a forall's name.
 : SEEN-VAR ( n -- n ) {: idx:n :}
    0 BEGIN dup SEEN-HW @ < WHILE
-      dup cells SEEN + @ idx = IF EXIT THEN
+      dup cells SEEN + @ 1 - idx = IF EXIT THEN
       1 +
    REPEAT drop -1 ;
 
