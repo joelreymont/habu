@@ -1250,10 +1250,9 @@ STRUCTURE from-run DERIVE addr
    ;MATCH {: whole:^ many:bool cte:bool :}
    plan NEXT-ALIAS {: alias:str :}
    many if
-      plan whole alias b BRANCHES-SCREEN @ plan cols PUSHED-BINDS?
-      false SCREENED
-   else whole -1 then {: rec:n :}
-   from alias +AS-OF
+      plan whole from alias b BRANCHES-SCREEN @ plan cols PUSHED-BINDS?
+      false +SCREENED  from s"  AS " +TEXT from alias +TEXT
+   else whole from alias +AS-OF -1 then {: rec:n :}
    \ scope may have dropped a column's variable, and may bind others.
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}

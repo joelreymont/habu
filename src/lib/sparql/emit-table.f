@@ -1597,20 +1597,25 @@ STRUCTURE chain DERIVE addr
 : PUSHED-BINDS? ( ^plan ^VEC:vector<binding> -- bool )
    {: plan cols:^ :} plan plan PLAN-PUSHED @ cols LAYER-BINDS? ;
 
-\ t under alias between the slots of record at, -1 opening one, its WITH written
-\ at once where now; meets ORs into the record's. Answers it and the record.
-: SCREENED ( ^plan ^rel str n bool bool -- ^rel n )
-   {: plan t:^ alias:str at:n meets:bool now:bool :}
+\ t under alias at into's end between the slots of record at, -1 opening
+\ one, its WITH written at once where now; meets ORed in. Answers the record.
+: +SCREENED ( ^plan ^rel ^rel str n bool bool -- n )
+   {: plan t:^ into:^ alias:str at:n meets:bool now:bool :}
    at 0< if plan OPEN-SCREEN else at then {: k:n :}
    plan PLAN-SCREENS @ k VEC:AT {: s:^ :}
    s SCREEN-MEETS @ meets or s SCREEN-MEETS !
-   plan NEW-SQL {: out:^ :}
-   plan out +SCREEN-SLOT s SCREEN-HEAD !  out t +REL
-   plan out +SCREEN-SLOT s SCREEN-TAIL !
+   plan into +SCREEN-SLOT s SCREEN-HEAD !  into t +REL
+   plan into +SCREEN-SLOT s SCREEN-TAIL !
    plan TREE s"  AS " alias JOIN$ {: as:str :}
    plan k s" (WITH t0 AS (SELECT 1) SELECT * FROM "
    plan TREE as s" )" JOIN$ SCREEN-TEXTS
-   now if plan k FILL-SCREEN then out k ;
+   now if plan k FILL-SCREEN then k ;
+
+\ +SCREENED into a new rel; answers it and the record.
+: SCREENED ( ^plan ^rel str n bool bool -- ^rel n )
+   {: plan t:^ alias:str at:n meets:bool now:bool :}
+   plan NEW-SQL {: out:^ :}
+   plan t out alias at meets now +SCREENED out swap ;
 
 \ t past OFFSET 0, testing its ok inside where ok: PostgreSQL neither pulls it
 \ up nor pushes in a FILTER, which in arms an index reads only cuts estimates;
