@@ -3814,47 +3814,13 @@ variable TG-MEMBERS   variable TG-TWINS
    TOP-RROW-OFF @ TOP-READ-P @ BYTE-VIEW E-INST-FROM {: rrow:n :}
    rrow  rrow ROW-SIZE nip  RBROW @ TOP-ROW-REBASE RCUR ! ;
 
-: TOP-READ-AT ( n -- ^u8 ) TOP-READ-P @ BYTE-VIEW + ;
-
-\ The cells a stored entry fills when a load reads it back: its recorded width,
-\ except a cell lost to a live scope, which comes back as one unknown cell
-\ (E-COPY*'s S-PUSH arm).
-: TOP-PUSH-CELLS ( n -- n ) {: off:n :}
-   off TOP-READ-AT EN.A @ TOP-READ-AT {: ty:^ :}
-   ty EN.TAG @ EN-STALE =  ty EN.A @ 0=  and IF 1 EXIT THEN
-   off TOP-READ-AT EN.C @ 1 - ;
-
-: TOP-ROW-COUNT ( -- n )
-   0 TOP-ROW-OFF @ BEGIN dup TOP-READ-AT EN.TAG @ EN-PUSH = WHILE
-      dup TOP-PUSH-CELLS rot + swap  TOP-READ-AT EN.B @
-   REPEAT drop ;
-
-\ Keep DCUR and RCUR after a step: copy them into the write buffer under one set
-\ of maps, so a type variable both rows hold stays one, and the write buffer
-\ becomes the read buffer the next load instantiates; release the step's terms.
+\ Keep DCUR and RCUR after a step and release the step's terms.
 : CHECKER-TOP-SAVE ( -- )
    DCUR @ R-RES TAG S-PUSH =  RCUR @ R-RES TAG S-PUSH = {: dk:bool rk:bool :}
    dk 0=  rk 0=  and IF
       0 TOP-ROW-OFF !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !  0 TOP-ROW-FLOWS !  TOP-RELEASE EXIT
    THEN
-   -1 TOP-COPYING !
-   CELL E-WEND!
-   E-COPY-MAPS-RESET
-   dk IF DCUR @ ELSE 0 THEN {: d:n :}
-   rk IF RCUR @ ELSE 0 THEN {: r:n :}
-   d 0 r 0 E-LET-PLAN
-   SAVE-KEPT E-NUMBER
-   d 0 <> IF d E-COPY ELSE 0 THEN {: off:n :}
-   r 0 <> IF r E-COPY ELSE 0 THEN TOP-RROW-OFF !
-   ;E-NUMBER TOP-ROW-FLOWS !
-   0 TOP-COPYING !
-   TOP-READ-P @ TOP-WRITE-P @ {: old:^ next:^ :}
-   TOP-READ-CAP @ TOP-WRITE-CAP @ {: oldcap:n nextcap:n :}
-   next TOP-READ-P !  nextcap TOP-READ-CAP !
-   old TOP-WRITE-P !  oldcap TOP-WRITE-CAP !
-   off TOP-ROW-OFF !  EC-TVN @ TOP-ROW-TV !  EC-RVN @ TOP-ROW-RV !
-   TOP-WRITE-END @ TOP-READ-END !
-   off 0 <> IF TOP-ROW-COUNT ELSE 0 THEN TOP-ROW-CELLS !
+   dk IF DCUR @ ELSE 0 THEN  rk IF RCUR @ ELSE 0 THEN TOP-ROW-WRITE
    TOP-RELEASE ;
 
 \ A record no source places is placed at the step's token.

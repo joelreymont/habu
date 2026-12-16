@@ -10268,16 +10268,6 @@ SCRATCH{
 variable CALL-FROM   variable CALL-TO   variable CALL-POPPED   variable CALL-MADE
 }SCRATCH
 
-\ The copy pairs and the window's tail name variables resetting FV releases, and
-\ dropping a pair reads its old term's link, so they go first.
-: NEW ( -- )
-   0 CALL-FROM !  0 CALL-TO !
-   0 COPIES-TO  0 WIN-TAIL !  0 FV ! 0 SPN ! 0 QEN ! 0 XEDGE-N ! 0 PTRN !  0 STLN !  0 FLOW-N !  0 FLOW-BASE !  LINKS-MOVED
-   0 PLACES-N !
-   RIGID-RESET
-   0 ATOMN ! 0 TERM-NAME-N ! 0 PARAMN ! 0 PARAM-SCR-N ! 0 PARG-N !
-   NMAP-RESET ROWMAP-RESET  0 MEMBERS-CUT  0 TWINS-CUT
-   CUT-MARK  NEW-WALK ;
 variable VSIG
 SCRATCH{
 variable DEXP   variable DACT
@@ -15332,23 +15322,6 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
    0 ;
 : ROW-NAMED ( n -- n ) TWALK-RESET ROW-NAMED* ;
 
-\ The state a stored type's read starts from, whether its text is parsed or
-\ its node read.
-: STORAGE-RESET ( -- )
-   0 LBI-SCHEME !  0 LBI-XT !  0 LBI-WIDTH !  0 LBI-EFFECT !
-   0 LBI-LINEAR !  0 LBI-ROW !
-   NEW
-   SGBAD-CLEAR SIG-UNRES-CLEAR
-   PKRESET FAM-RESET ;
-
-: STORAGE-PARSE? ( str -- bool ) {: s:str :}
-   STORAGE-RESET
-   s STR:DATA SB!  s STR:LEN SL !  0 SI !
-   NEXT-SIG-TOK dup STR:LEN 0= IF drop RES-FALSE EXIT THEN
-   SIG-TYPE T-RES LBI-T !
-   NEXT-SIG-TOK dup STR:LEN 0 <> LBI-BAD ! drop
-   SGBAD @ 0 <> LBI-BAD @ 0 <> or 0= ;
-
 \ A scheme is a callback input only, so no storage holds one at any depth. A
 \ cell's type is believed at every read, so none may hold a linear value.
 \ The code is STORED-TERM-HIT's, 0 when an earlier rule rejects.
@@ -15371,10 +15344,6 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
    ROW-FREE? 0= IF 0 RES-FALSE EXIT THEN
    n RES-TRUE ;
 
-: STORAGE-RESOLVE? ( str -- bool )
-   STORAGE-PARSE? 0= IF RES-FALSE EXIT THEN
-   STORAGE-TERM-OK? ;
-
 \ A stored type's size and alignment in bytes: a sub-cell con its bytes, a
 \ product its storage size at CELL, any other type its cells at CELL.
 : T-STORE ( n -- n n ) {: t:n :}
@@ -15390,17 +15359,6 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
 
 \ Exact for every type but a sub-cell con, which stores in fewer than a cell.
 : STORED-CELLS ( n -- n ) T-STORE drop CELL / ;
-
-\ The allocation-certificate gate. Ordinary unification never receives this
-\ authority.
-: CHECKER-LAYOUT-INFO ( str -- n n bool )
-   STORAGE-RESOLVE? 0= IF 0 0 RES-FALSE EXIT THEN
-   LBI-T @ NOM-SCALAR? 0= IF
-      LBI-T @ LAYOUT-PARAM? 0= IF 0 0 RES-FALSE EXIT THEN
-      LBI-T @ LAYOUT-MEM-OK? 0= IF 0 0 RES-FALSE EXIT THEN
-   THEN
-   ROW-FREE? 0= IF 0 0 RES-FALSE EXIT THEN
-   LBI-T @ PARAM>FAM  LBI-T @ STORED-CELLS  RES-TRUE ;
 
 \ A con a fixed definer stores, a cell each and a sub-cell one at byte 0 of
 \ its cell: any but u8, whose fixed storage is BUFFER:.
@@ -15436,10 +15394,6 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
    STORAGE-TERM-OK? 0= IF 0 RES-FALSE EXIT THEN
    STORAGE-CELL-W ROW-FREE ;
 
-: CHECKER-STORAGE-INFO ( str -- n bool )
-   STORAGE-PARSE? 0= IF 0 RES-FALSE EXIT THEN
-   LBI-CELLS ;
-
 \ DYNAMIC's admissibility in bytes, as its accessor scales the index by the
 \ element width: the CHECKER-STORAGE-INFO surface plus the sub-cell cons.
 : DYNAMIC-BYTES ( -- n bool )
@@ -15448,20 +15402,12 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
    STORAGE-CELL-W 0= IF drop 0 RES-FALSE EXIT THEN
    CELL * RES-TRUE ;
 
-: CHECKER-DYNAMIC-INFO ( str -- n bool )
-   STORAGE-RESOLVE? 0= IF 0 RES-FALSE EXIT THEN
-   DYNAMIC-BYTES ROW-FREE ;
-
 \ LBI-T if DYNAMIC may store it, live until the next checker parse: a family
 \ name alone loses an applied product's arguments, such as entry<n>'s.
 : LBI-TERM ( -- n bool )
    STORAGE-TERM-OK? 0= IF 0 RES-FALSE EXIT THEN
    DYNAMIC-BYTES 0= IF drop 0 RES-FALSE EXIT THEN
    drop LBI-T @ RES-TRUE ROW-FREE ;
-
-: CHECKER-STORAGE-TERM ( str -- n bool )
-   STORAGE-PARSE? 0= IF 0 RES-FALSE EXIT THEN
-   LBI-TERM ;
 
 \ CHECKER-DYNAMIC-INFO's answer, false for an atom or a width the type hands
 \ out as a pointee.
@@ -15471,10 +15417,6 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
    DYNAMIC-BYTES 0= IF RES-FALSE EXIT THEN
    hit 0 <> IF drop 0 RES-FALSE EXIT THEN
    RES-TRUE ROW-FREE ;
-
-: CHECKER-ARENA-INFO ( str -- n bool )
-   STORAGE-PARSE? 0= IF 0 RES-FALSE EXIT THEN
-   ARENA-TERM-INFO ;
 
 : VREC-ROOM ( -- )
    VREC-ENSURE ;
@@ -18012,6 +17954,101 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
    endcase
    E-INTERN ;
 : E-COPY ( n -- n ) TWALK-RESET E-COPY* ;
+
+: TOP-READ-AT ( n -- ^u8 ) TOP-READ-P @ BYTE-VIEW + ;
+
+\ The cells a stored entry fills when a load reads it back: its recorded width,
+\ except a cell lost to a live scope, which comes back as one unknown cell
+\ (E-COPY*'s S-PUSH arm).
+: TOP-PUSH-CELLS ( n -- n ) {: off:n :}
+   off TOP-READ-AT EN.A @ TOP-READ-AT {: ty:^ :}
+   ty EN.TAG @ EN-STALE =  ty EN.A @ 0=  and IF 1 EXIT THEN
+   off TOP-READ-AT EN.C @ 1 - ;
+
+: TOP-ROW-COUNT ( -- n )
+   0 TOP-ROW-OFF @ BEGIN dup TOP-READ-AT EN.TAG @ EN-PUSH = WHILE
+      dup TOP-PUSH-CELLS rot + swap  TOP-READ-AT EN.B @
+   REPEAT drop ;
+
+\ Copy data row d and return row r, 0 for none, into the write buffer under one
+\ set of maps, so a type variable both rows hold stays one, and the write buffer
+\ becomes the read buffer the next load instantiates.
+: TOP-ROW-WRITE ( n n -- ) {: d:n r:n :}
+   -1 TOP-COPYING !
+   CELL E-WEND!
+   E-COPY-MAPS-RESET
+   d 0 r 0 E-LET-PLAN
+   SAVE-KEPT E-NUMBER
+   d 0 <> IF d E-COPY ELSE 0 THEN {: off:n :}
+   r 0 <> IF r E-COPY ELSE 0 THEN TOP-RROW-OFF !
+   ;E-NUMBER TOP-ROW-FLOWS !
+   0 TOP-COPYING !
+   TOP-READ-P @ TOP-WRITE-P @ {: old:^ next:^ :}
+   TOP-READ-CAP @ TOP-WRITE-CAP @ {: oldcap:n nextcap:n :}
+   next TOP-READ-P !  nextcap TOP-READ-CAP !
+   old TOP-WRITE-P !  oldcap TOP-WRITE-CAP !
+   off TOP-ROW-OFF !  EC-TVN @ TOP-ROW-TV !  EC-RVN @ TOP-ROW-RV !
+   TOP-WRITE-END @ TOP-READ-END !
+   off 0 <> IF TOP-ROW-COUNT ELSE 0 THEN TOP-ROW-CELLS ! ;
+
+\ The copy pairs and the window's tail name variables resetting FV releases, and
+\ dropping a pair reads its old term's link, so they go first.
+: NEW ( -- )
+   0 CALL-FROM !  0 CALL-TO !
+   0 COPIES-TO  0 WIN-TAIL !  0 FV ! 0 SPN ! 0 QEN ! 0 XEDGE-N ! 0 PTRN !  0 STLN !  0 FLOW-N !  0 FLOW-BASE !  LINKS-MOVED
+   0 PLACES-N !
+   RIGID-RESET
+   0 ATOMN ! 0 TERM-NAME-N ! 0 PARAMN ! 0 PARAM-SCR-N ! 0 PARG-N !
+   NMAP-RESET ROWMAP-RESET  0 MEMBERS-CUT  0 TWINS-CUT
+   CUT-MARK  NEW-WALK ;
+
+\ The state a stored type's read starts from, whether its text is parsed or
+\ its node read.
+: STORAGE-RESET ( -- )
+   0 LBI-SCHEME !  0 LBI-XT !  0 LBI-WIDTH !  0 LBI-EFFECT !
+   0 LBI-LINEAR !  0 LBI-ROW !
+   NEW
+   SGBAD-CLEAR SIG-UNRES-CLEAR
+   PKRESET FAM-RESET ;
+
+: STORAGE-PARSE? ( str -- bool ) {: s:str :}
+   STORAGE-RESET
+   s STR:DATA SB!  s STR:LEN SL !  0 SI !
+   NEXT-SIG-TOK dup STR:LEN 0= IF drop RES-FALSE EXIT THEN
+   SIG-TYPE T-RES LBI-T !
+   NEXT-SIG-TOK dup STR:LEN 0 <> LBI-BAD ! drop
+   SGBAD @ 0 <> LBI-BAD @ 0 <> or 0= ;
+
+: STORAGE-RESOLVE? ( str -- bool )
+   STORAGE-PARSE? 0= IF RES-FALSE EXIT THEN
+   STORAGE-TERM-OK? ;
+
+\ The allocation-certificate gate. Ordinary unification never receives this
+\ authority.
+: CHECKER-LAYOUT-INFO ( str -- n n bool )
+   STORAGE-RESOLVE? 0= IF 0 0 RES-FALSE EXIT THEN
+   LBI-T @ NOM-SCALAR? 0= IF
+      LBI-T @ LAYOUT-PARAM? 0= IF 0 0 RES-FALSE EXIT THEN
+      LBI-T @ LAYOUT-MEM-OK? 0= IF 0 0 RES-FALSE EXIT THEN
+   THEN
+   ROW-FREE? 0= IF 0 0 RES-FALSE EXIT THEN
+   LBI-T @ PARAM>FAM  LBI-T @ STORED-CELLS  RES-TRUE ;
+
+: CHECKER-STORAGE-INFO ( str -- n bool )
+   STORAGE-PARSE? 0= IF 0 RES-FALSE EXIT THEN
+   LBI-CELLS ;
+
+: CHECKER-DYNAMIC-INFO ( str -- n bool )
+   STORAGE-RESOLVE? 0= IF 0 RES-FALSE EXIT THEN
+   DYNAMIC-BYTES ROW-FREE ;
+
+: CHECKER-STORAGE-TERM ( str -- n bool )
+   STORAGE-PARSE? 0= IF 0 RES-FALSE EXIT THEN
+   LBI-TERM ;
+
+: CHECKER-ARENA-INFO ( str -- n bool )
+   STORAGE-PARSE? 0= IF 0 RES-FALSE EXIT THEN
+   ARENA-TERM-INFO ;
 
 \ --- immutable effect content interning ---------------------------------------
 \ Entries identify content, never bindings. The index is transient; rebuilding
