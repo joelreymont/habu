@@ -323,8 +323,6 @@ EXPORT CHECKER-RESOLVE:HEAD-RECORD
    ;MATCH ;
 ;package
 
-\ FLAG-SET rewrites a write-protected record cell through patch32, which this
-\ package's entry in src/habu/prims.f (EPPRIM: XREF patch32) types for it.
 package XREF
 private
 
@@ -373,11 +371,11 @@ public
    rec RETIRE-RAW ;
 
 private
-\ Sets flag f of the flags cell's upper half, rewritten whole with its other
-\ bits kept.
+\ Sets flag f with the cell's other bits kept, in one aligned store a task
+\ sees whole; a record is data below the code band, so no code sync follows.
 : FLAG-SET ( ^n n -- ) {: rec:^ f:n :}
-   rec XREF-FLAGS f or 32 rshift
-   rec XREF-FLAGS-SLOT cells + 4 + patch32 ;
+   data-base REGION-ALIAS:DELTA-CELL + @ {: delta:n :}
+   rec XREF-FLAGS f or  rec XREF-FLAGS-SLOT cells + delta +  ! ;
 public
 
 : SEAL ( ^n -- ) DNAME-SEALED FLAG-SET ;
