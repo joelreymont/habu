@@ -237,6 +237,37 @@ s" 12:00:000" DATE-HMS-BAD
 s" 12-00-00" DATE-HMS-BAD
 s" 12:00:0a" DATE-HMS-BAD
 
+: DATE-HM12= ( str n -- )
+   {: s:str seconds:n :}
+   s DATE:PARSE-HM12 MATCH option
+     none OF 0 0= 0= TTRUE ENDOF                      \ an unexpected NONE fails
+     some OF seconds T= ENDOF
+   ;MATCH ;
+
+: DATE-HM12-BAD ( str -- )
+   DATE:PARSE-HM12 MATCH option
+     none OF 0 0= TTRUE ENDOF
+     some OF drop 0 0= 0= TTRUE ENDOF                 \ an unexpected SOME fails
+   ;MATCH ;
+
+s" 12:00 AM" 0 DATE-HM12=
+s" 12:59 AM" 3540 DATE-HM12=
+s" 01:00 AM" 3600 DATE-HM12=
+s" 11:59 AM" 43140 DATE-HM12=
+s" 12:00 PM" 43200 DATE-HM12=
+s" 01:00 PM" 46800 DATE-HM12=
+s" 11:59 PM" 86340 DATE-HM12=
+s" 00:30 AM" DATE-HM12-BAD
+s" 13:00 PM" DATE-HM12-BAD
+s" 12:60 AM" DATE-HM12-BAD
+s" 1:00 PM" DATE-HM12-BAD
+s" 01:00 am" DATE-HM12-BAD
+s" 01:00PM" DATE-HM12-BAD
+s" 01:00 XM" DATE-HM12-BAD
+s" 01-00 AM" DATE-HM12-BAD
+s" " DATE-HM12-BAD
+s" 01:00 AM " DATE-HM12-BAD
+
 \ FORMAT-HMS writes what PARSE-HMS reads, and the day's end as 24:00:00.
 : DATE-HMS-TEXT= ( n str -- )
    {: seconds:n s:str :}

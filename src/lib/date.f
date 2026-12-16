@@ -1,7 +1,9 @@
 \ date.f - Gregorian UTC dates, in `package DATE`, the one date module for the
 \ stdlib and the tool CLIs. PARSE-YMD accepts exactly YYYY-MM-DD, PARSE-HMS
 \ exactly HH:MM:SS (hours 00-23, minutes and seconds 00-59) and the day's end
-\ 24:00:00, which PARSE-EPOCH-UTC rejects.
+\ 24:00:00, which PARSE-EPOCH-UTC rejects. PARSE-HM12 accepts exactly HH:MM AM
+\ or HH:MM PM (hours 01-12, minutes 00-59, the marker in capitals), 12 AM the
+\ day's first hour.
 \ PARSE-HTTP accepts the three forms RFC 9110 section 5.6.7 makes a recipient
 \ accept: IMF-fixdate, RFC 850 and asctime. Each form is a template whose `_`
 \ bytes hold fields and whose other bytes must match. A day name is checked
@@ -325,7 +327,9 @@ private
 59 constant DATE-MINUTE-MAX
 59 constant DATE-SECOND-MAX
 60 constant DATE-LEAP-SECOND
-3 constant DATE-CLOCK-MINUTE            \ offsets in HH:MM:SS
+32 constant DATE-SPACE
+12 constant DATE-HALF-DAY-HOURS
+3 constant DATE-CLOCK-MINUTE            \ offsets in HH:MM:SS and HH:MM AM
 6 constant DATE-CLOCK-SECOND
 2 constant DATE-STAMP-DAY               \ offsets after the day name
 5 constant DATE-STAMP-MONTH
@@ -416,6 +420,12 @@ private
      some OF DATE-SECOND-MAX > IF OPTION:NONE ELSE s STR:DATA 0 DATE-SECOND-MAX CLOCK THEN ENDOF
    ;MATCH ;
 
+: HM12 ( n n bool -- option<n> )
+   {: h:n mi:n pm:bool :}   \ SOME seconds into the day of h:mi, NONE off the clock
+   h 1 <  h DATE-HALF-DAY-HOURS > or IF OPTION:NONE exit THEN
+   h DATE-HALF-DAY-HOURS mod  pm IF DATE-HALF-DAY-HOURS + THEN
+   mi 0 0 HMS ;
+
 public
 : FORMAT-HMS ( n ^u8 n -- str )
    {: seconds:n dst:^ cap:n :}
@@ -433,6 +443,26 @@ public
                  \ HH:MM:SS, a second 60 or any other hour past 23
    s s" 24:00:00" STR:= IF SECONDS-DAY OPTION:SOME exit THEN
    s CLOCK-TEXT ;
+
+: PARSE-HM12 ( str -- option<n> )
+   {: s:str :}   \ SOME seconds into the day; NONE on any text but HH:MM AM or
+                 \ HH:MM PM of hours 01-12 and minutes 00-59
+   s STR:LEN HMS-LEN <> IF OPTION:NONE exit THEN
+   s STR:DATA DATE-CLOCK-MINUTE 1- + c@ DATE-COLON <> IF OPTION:NONE exit THEN
+   s STR:DATA DATE-CLOCK-SECOND 1- + c@ DATE-SPACE <> IF OPTION:NONE exit THEN
+   s DATE-CLOCK-SECOND DATE-PART-LEN STR:SLICE {: m:str :}
+   m s" PM" STR:= {: pm:bool :}
+   pm 0=  m s" AM" STR:= 0= and IF OPTION:NONE exit THEN
+   s STR:DATA 0 DATE-PART-LEN N MATCH option
+     none OF OPTION:NONE ENDOF
+     some OF
+        {: h:n :}
+        s STR:DATA DATE-CLOCK-MINUTE DATE-PART-LEN N MATCH option
+          none OF OPTION:NONE ENDOF
+          some OF {: mi:n :} h mi pm HM12 ENDOF
+        ;MATCH
+     ENDOF
+   ;MATCH ;
 
 : PARSE-EPOCH-UTC ( str -- option<n> )
    {: s:str :}   \ SOME epoch seconds, NONE on text FORMAT-EPOCH-UTC does not write
