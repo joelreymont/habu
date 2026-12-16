@@ -670,6 +670,10 @@ public
    s" true REJECTION:JSON! DEFLINEAR wlin : CS-L23 ( -- result<n,option<wlin>> result<n,option<wlin>> ) 5 RESULT:OK dup ;" 70
    s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
    SUBJECT:ERR$ s\" \"token\":\"dup\"" STR:CONTAINS? TTRUE
+   s" and of one copied twice, at the first copy" T-LABEL
+   s" true REJECTION:JSON! DEFLINEAR cslt : CS-L44 ( -- option<cslt> option<cslt> option<cslt> ) OPTION:NONE dup >r r@ r> ;" 70
+   s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"dup\"" STR:CONTAINS? TTRUE
    s" a drop of a value that turns linear only at the definition's end is rejected at the drop" T-LABEL
    s" true REJECTION:JSON! DEFLINEAR cslt : CS-L24 ( -- [ cslt -- ] ) [: drop ;] ;" 70
    s\" \"code\":\"E-LINEAR-DROP\"" SUBJECT:REJECTED? TTRUE

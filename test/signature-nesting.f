@@ -17,11 +17,12 @@
 \ linear in their count, and a body over a quotation type that holds another
 \ twice at each of n levels with under 6 times the work at four times the
 \ levels (16 against 64), and under 5 times where a call or run takes its
-\ last two copies (64 against 256); an unsigned body over 14 such levels
-\ checks with under 8 times the work of 12; such a type joined with one
-\ apart only in an integer width checks. A store of a value whose type holds
-\ one type twice at each of n levels checks 20 levels with under 4 times the
-\ work of 8 and 320 with under 5 times that of 80, and a quotation literal
+\ last two copies (64 against 256); an unsigned body over 14 such levels checks
+\ with under 8 times the work of 12; such a type joined with one apart only in
+\ an integer width checks. A body that copies and drops an open value n times
+\ checks 320 with under 6 times the work of 80. A store of a value whose type
+\ holds one type twice at each of n levels checks 20 levels with under 4 times
+\ the work of 8 and 320 with under 5 times that of 80, and a quotation literal
 \ over n such quotation levels checks 16 with under 4 times the work of 8. The
 \ supplied-root check of a declaration whose type holds one 64 levels deep at
 \ 256 places adds under a tenth of the check. A rejection ends the load, so
@@ -250,6 +251,12 @@ variable SPREAD-K   variable SPREAD-RUNS
 \ WORK of one quiet check of k literals then k drops, which accepts (-1).
 : WIDTH-WORK ( n -- n ) {: k:n :}
    SRC-RESET  s" SN-WIDE ( -- )" S+  s"  1" k S+N  s"  drop" k S+N
+   [: SRC$ CHECK-QUIET-CANDIDATE! -1 T= ;] WORK ;
+
+\ WORK of one quiet check of an unsigned body that copies and drops its input k
+\ times, which accepts (-1).
+: TAINTS-WORK ( n -- n ) {: k:n :}
+   SRC-RESET  s" SN-TAINTS" S+  s"  dup drop" k S+N
    [: SRC$ CHECK-QUIET-CANDIDATE! -1 T= ;] WORK ;
 
 \ WORK of one quiet check of n literals under k repeats of a literal, +, SN-DW,
@@ -514,6 +521,11 @@ defer SN-RL64 ( -- [
    \ the cells or tokens before each step grows about 16 times.
    2000 WIDTH-WORK {: narrow:n :}   8000 WIDTH-WORK {: wide:n :}
    wide  narrow 6 *  < TTRUE
+   s" a body that copies and drops an open value 320 times checks within 6 times 80" T-LABEL
+   \ Each copy and drop taints the value; a scan that judges every taint after each
+   \ token grows with the taints' square, past 6 times.
+   80 TAINTS-WORK {: few:n :}   320 TAINTS-WORK {: many:n :}
+   many  few 6 *  < TTRUE
    s" a literal, +, a call, dup drop and >r r> cost under 512 cells within 3 times under 16" T-LABEL
    \ A step's cost bounded by the cells it touches stays near 1 time at 32 times
    \ the depth; a step that walks the whole stack grows toward 32.

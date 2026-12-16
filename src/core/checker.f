@@ -127,6 +127,19 @@
 \ NLINEAR and the taint's reason, so a caller that binds it linear is rejected
 \ at the call.
 \
+\ The taint scan's cache: while LINK-GEN stands no link is removed, so an entry
+\ whose var resolves to the unbound var an earlier kept entry reached answers as
+\ that one does, and one that resolves to a term other than a var, a param or a
+\ stale cell keeps its answer; the scan drops both and keeps the rest live, in
+\ order. States: empty (nothing live or read), standing (LTNT-LINKS is
+\ LINK-GEN: a scan judges the live entries, then those from LTNT-READ on) and
+\ ended (LINK-GEN moved). Events: an append leaves an entry unread; a bind, a
+\ place opening, a compression or a mint leaves the cache standing;
+\ LINKS-MOVED ends it, and the next scan reads every entry again; a trial taken
+\ back shortens the list and then moves LINK-GEN, so no read or live index
+\ outlasts its entry; a scan that hits keeps the hit and every entry it did not
+\ reach; LIN-TAINT-RESET empties it.
+\
 \ Rigid identities: a host allocation is stamped by fresh, rigid, never-reused
 \ identities that ^T and type vars cannot express: its REGION (which
 \ allocation), EXTENT (bounds) and GENERATION (mutation epoch). Each domain
@@ -1071,7 +1084,7 @@ EXPORT POINTER-STORAGE:PERSISTED-OPTION-CELL
 \ A saved program starts with none: the planes and TV-CAP are scratch, so
 \ TV-ENSURE maps the arena on first use.
 1280 constant MAXTV-INIT
-28 constant TV-PLANES
+29 constant TV-PLANES
 $7FFFFFFFFFFFFFFF TV-PLANES CELL * / constant TV-MAX-CAP
 variable TV-CAP   TV-CAP scratch-cell-mark   0 TV-CAP !
 : MAXTV ( -- n ) TV-CAP @ ;
@@ -1106,6 +1119,9 @@ TABLE-BASE OLDR-P
 TABLE-BASE NWR-P
 \ A type or row var's newest place (MK-PLACE) plus one, 0 for none.
 TABLE-BASE TVL-P  TABLE-BASE RVL-P
+\ The LTNT-GEN of the latest taint scan whose kept entry reached the var; an
+\ entry's var is minted, so the scan reads it with no TV-READY.
+TABLE-BASE LTNT-SEEN-P
 
 : TV-BYTES ( n -- n ) TV-PLANES * cells ;
 : TV-PLANE ( ^a n n -- ^a ) {: base:^ cap:n plane:n :}
@@ -1143,6 +1159,7 @@ TABLE-BASE TVL-P  TABLE-BASE RVL-P
    base cap 24 TV-PLANE OLDR-P !
    base cap 25 TV-PLANE TVL-P !      base cap 26 TV-PLANE RVL-P !
    base cap 27 TV-PLANE NWR-P !
+   base cap 28 TV-PLANE LTNT-SEEN-P !
    cap TV-CAP ! ;
 
 
@@ -1953,13 +1970,19 @@ variable ENTRIES-PENDING   -1 ENTRIES-PENDING !
 4 constant LTNT-WIDTH
 SCRATCH{
 TABLE-BASE LTNT-P   variable LTNT-CAP   variable LTNT-N
+\ The scan's cache (file header): the live entries' indices, ascending, with room
+\ for every entry; the entries below LTNT-READ were read; LINK-GEN when they were;
+\ the scan's generation.
+TABLE-BASE LTNT-LIVE-P   variable LTNT-LIVE-N
+variable LTNT-READ   variable LTNT-LINKS   variable LTNT-GEN
 }SCRATCH
 : LTNT ( -- ^n ) LTNT-P @ ;
-: LIN-TAINT-RESET ( -- ) 0 LTNT-N ! ;
+: LIN-TAINT-RESET ( -- ) 0 LTNT-N !  0 LTNT-LIVE-N !  0 LTNT-READ ! ;
 : LTNT-ENSURE ( n -- ) {: need:n :}
    need LTNT-CAP @ <= IF exit THEN
    need LTNT-CAP @ 2 * max LTNT-INIT max {: nc:n :}
    LTNT-P @ LTNT-CAP @ cells nc cells ARENA-BYTES-GROW LTNT-P !
+   LTNT-LIVE-P @ LTNT-CAP @ LTNT-WIDTH / cells nc LTNT-WIDTH / cells ARENA-BYTES-GROW LTNT-LIVE-P !
    nc LTNT-CAP ! ;
 
 \ TRIAL-DEPTH counts open trials; HOLD-BASE and HOLD-I-BASE are the first hold frame and HOLD-I
@@ -10452,19 +10475,51 @@ variable QDEPTH
       THEN
    loop ;
 
+\ Taint entry k in this scan: 1 when its var holds a linear value, 0 when it
+\ stays live, -1 when it is dropped (file header).
+: LTNT-JUDGE ( n -- n )
+   LTNT-ENTRY @ MK-VAR T-RES
+   dup TAG T-VAR = IF
+      PAY cells LTNT-SEEN-P @ +  dup @ LTNT-GEN @ = IF drop -1 EXIT THEN
+      LTNT-GEN @ swap !  0 EXIT
+   THEN
+   dup TAG dup T-STALE =  swap T-PARAM = or IF LIN-TYPE-COUNT 0 > IF 1 ELSE 0 THEN EXIT THEN
+   LIN-CON? IF 1 ELSE -1 THEN ;
+
+\ Latches taint entry k's reason, pinned at its token.
+: LTNT-LATCH ( n -- ) LTNT-ENTRY {: e:^n :}
+   MDIAG @ 0=  FAILSET @ 0=  and  e 1 cells + @ 0 >=  and {: pin:bool :}
+   e 3 cells + @ MDIAG!
+   pin IF e 1 cells + @ TADDR  e 2 cells + @ >str  RF-REASON PIN-REJECTED! THEN ;
+
+\ The live entries from j on, the one that hit first, follow the w kept before it.
+: LTNT-KEEP-REST ( n n -- ) {: w:n j:n :}
+   LTNT-LIVE-N @ j - {: m:n :}
+   m 0 ?do  j i + cells LTNT-LIVE-P @ + @  w i + cells LTNT-LIVE-P @ + !  loop
+   w m + LTNT-LIVE-N ! ;
+
 \ Whether a tainted var now holds a linear value, itself or as a layout's member;
 \ latches the first with its entry's reason, pinned at its token.
 : LIN-TAINT-HIT? ( -- bool )
-   0 BEGIN dup LTNT-N @ < WHILE
-      dup LTNT-ENTRY @ MK-VAR LIN-TYPE-COUNT 0 > IF
-         LTNT-ENTRY {: e:^n :}
-         MDIAG @ 0=  FAILSET @ 0=  and  e 1 cells + @ 0 >=  and {: pin:bool :}
-         e 3 cells + @ MDIAG!
-         pin IF e 1 cells + @ TADDR  e 2 cells + @ >str  RF-REASON PIN-REJECTED! THEN
-         RES-TRUE EXIT
+   LTNT-N @ 0= IF RES-FALSE EXIT THEN
+   LINK-GEN @ LTNT-LINKS @ <> IF 0 LTNT-LIVE-N !  0 LTNT-READ !  LINK-GEN @ LTNT-LINKS ! THEN
+   \ READ is at most N, so this holds when nothing is live and every entry was read
+   LTNT-LIVE-N @ LTNT-N @ +  LTNT-READ @ = IF RES-FALSE EXIT THEN
+   1 LTNT-GEN +!
+   0 LTNT-LIVE-N @ 0 ?do
+      i cells LTNT-LIVE-P @ + @  dup LTNT-JUDGE
+      dup 0 > IF drop swap i LTNT-KEEP-REST  LTNT-LATCH  RES-TRUE unloop EXIT THEN
+      0= IF over cells LTNT-LIVE-P @ + !  1 + ELSE drop THEN
+   loop
+   LTNT-N @ LTNT-READ @ ?do
+      i LTNT-JUDGE
+      dup 0 > IF
+         drop  i over cells LTNT-LIVE-P @ + !  1 + LTNT-LIVE-N !  i 1 + LTNT-READ !
+         i LTNT-LATCH  RES-TRUE unloop EXIT
       THEN
-      1 +
-   REPEAT drop RES-FALSE ;
+      0= IF i over cells LTNT-LIVE-P @ + !  1 + THEN
+   loop
+   LTNT-LIVE-N !  LTNT-N @ LTNT-READ !  RES-FALSE ;
 
 : LIN-TAINT-SCAN ( -- )
    OK @ 0= IF exit THEN
