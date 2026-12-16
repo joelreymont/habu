@@ -759,6 +759,16 @@ public
    s" error[E-MISMATCH]: `CS-OSAME` takes" SUBJECT:REJECTED? TTRUE ;
 
 
+: ROLLBACK-SYMBOLS ( -- )
+   s" a word first read in a candidate scope keeps its effect once a later scope gives its symbol id to another word" T-LABEL
+   \ A fresh hb has read no facts of LE's words. CS-RB1's scope interns LE:U64@'s
+   \ symbol and binds its record to it; the scope pops, so in CS-RB2's scope
+   \ LE:U64!'s read takes that id. A bind that kept the popped id would check
+   \ LE:U64@ as LE:U64! and reject CS-RB2.
+   S\" : CS-RB0 ( -- ) s\" CS-RB1 ( ^u8 -- n ) LE:U64@\" CHECK-QUIET-CANDIDATE! -1 <> IF s\" CS-RB1 was not certified\" 1 die THEN s\" CS-RB2 ( ^u8 n ^u8 -- n ) LE:U64! LE:U64@\" CHECK-QUIET-CANDIDATE! -1 <> IF s\" CS-RB2 was not certified\" 1 die THEN ; CS-RB0" 0
+      SUBJECT:EXITED? TTRUE ;
+
+
 : RUN ( -- )
    T-RESET
    QUOTATION-INPUTS
@@ -777,6 +787,7 @@ public
    WIDE-COUNT
    LINEAR-LATE-COPY
    KEPT-OCCURS
+   ROLLBACK-SYMBOLS
    T-REPORT ;
 
 ;package
