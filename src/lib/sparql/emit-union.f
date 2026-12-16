@@ -1241,12 +1241,13 @@ STRUCTURE from-run DERIVE addr
          loop
          plan NEW-SQL {: t:^ :}
          plan t bs cols false +UNION-TEXT plan t b cols scope WHOLE-FROM
-         {: w:^ :} w w t = bs VEC:COUNT 1 > and
+         {: w:^ :} w w t = bs VEC:COUNT 1 > and w t <>
       ENDOF
       item OF {: u:^ :}
          plan NEW-SQL {: t:^ :} plan t u cols false false +UNION-OF t swap
+         false
       ENDOF
-   ;MATCH {: whole:^ many:bool :}
+   ;MATCH {: whole:^ many:bool cte:bool :}
    plan NEXT-ALIAS {: alias:str :}
    many if
       plan whole alias b BRANCHES-SCREEN @ plan cols PUSHED-BINDS?
@@ -1259,6 +1260,7 @@ STRUCTURE from-run DERIVE addr
       scope c BINDING-VAR @ FIND-VAR {: k:n :}
       k -1 > if
          plan scope k VEC:AT alias c SET-COLUMN
+         cte if false scope k VEC:AT BINDING-INDEXED! then
          rec -1 > if plan scope k VEC:AT rec RECORD-COLUMN then
       then
    loop

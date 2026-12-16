@@ -1714,6 +1714,8 @@ STRUCTURE chain DERIVE addr
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
       plan b alias c SET-COLUMN
+      \ once, and a gate's kept rows, read a materialized CTE no `=` enters.
+      once gates VEC:COUNT 0<> or if false b BINDING-INDEXED! then
       rec -1 > if plan b rec RECORD-COLUMN then
       \ OFFSET 0 keeps the table whole: b reads no union.
       fenced select nests and wrapped and or {: kept:bool :}
@@ -1726,7 +1728,7 @@ STRUCTURE chain DERIVE addr
       {: g:bool in:bool :}
       k 0< outer held var IN-HELD? g 0= and or and if
          plan b where reads 0<> if ix i VEC:AT @ else false then
-         c INDEX-SERVES? and +OUTER
+         b INDEX-SERVES? and +OUTER
       then
       g met MATCH nullable
          none OF false ENDOF

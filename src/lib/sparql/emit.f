@@ -507,6 +507,7 @@ private
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: b:^ :} plan PLAN-EMPTY @ b BINDING-SQL !
       false b BINDING-LITERAL! false b BINDING-WITNESSED!
+      false b BINDING-INDEXED!
    loop
    plan t THROUGH-CTE ;
 

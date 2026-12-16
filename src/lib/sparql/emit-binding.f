@@ -2234,8 +2234,8 @@ ENUM meet-case
    o BINDING-FRAGMENTS @ s BINDING-FRAGMENTS ! ;
 
 \ b reads sql, no column, which its spread and slot do not describe; kept:
-\ sql reads b's column through a derived table, so its digest, fragments
-\ and index still hold.
+\ sql reads b's column through a derived table: its digest and fragments
+\ hold, and its index unless that is a materialized CTE, which no `=` enters.
 : SET-SQL ( ^rel ^binding bool -- )
    {: sql:^ b:^ kept:bool :}
    sql b BINDING-SQL ! false b BINDING-MERGED! false b BINDING-PAIR!
@@ -2277,8 +2277,8 @@ ENUM meet-case
    plan v alias b +COLUMN-READ
    v b b BINDING-SPREAD @ NULLABLE:SOME? 0= SET-SQL ;
 
-\ VALUE-READ, b's spread now its parts' columns `alias.vK_i`: rewritten
-\ in place where own, b owning it, else a copy; b's index still serves them.
+\ VALUE-READ, b's spread now its parts' columns `alias.vK_i`, in place where
+\ b owns it, else a copy; b's index serves them except through a CTE.
 : COLUMN-READ ( ^plan ^binding str bool -- )
    {: plan b:^ alias:str own:bool :}
    b BINDING-SPREAD @ {: s :} b BINDING-INDEXED? {: ix:bool :}
