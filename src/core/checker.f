@@ -482,19 +482,24 @@
 \ read buffer; none when both offsets are 0) or ROW-KEPT (the pools: KEEP-D over
 \ the row variable KEEP-BASE). The inputs: load (CHECKER-TOP-LOAD), end
 \ (CHECKER-TOP-SAVE), release (TOP-RELEASE: a throw, a keyword's take, a
-\ constant, a residue note), spill (TOP-ROW-SPILL: NEW, a segment parked, a
+\ constant, a residue note), spill (TOP-CHAIN-SPILL: a segment parked, a
 \ number, character or counted-string literal, a load the kept row does not
-\ fit) and drop (TOP-SEG-RELEASE, the segment released).
-\ - ROW-BYTES: load instantiates the bytes; release, spill and drop stay.
-\ - ROW-KEPT: load carries KEEP-D, its top entries dropped to the live depth, on
-\   a re-minted KEEP-BASE (TOP-BASE-FRESH); release stays; spill writes KEEP-D
-\   on a re-minted KEEP-BASE to the bytes -> ROW-BYTES; drop -> ROW-BYTES.
-\ - In either, an end on an empty row releases -> ROW-BYTES; on a plain row
-\   (TOP-ROW-PLAIN?) whose return row is empty, while TV-CAP is still KEEP-CAP,
-\   it keeps the row -> ROW-KEPT; otherwise it writes and releases -> ROW-BYTES.
-\ A keep lowers no counter: the row's terms and proofs (KEEP-PF) sit below the
-\ next event's marks until NEW, and no row is kept once TV-CAP has grown past
-\ KEEP-CAP, its value at the first keep since NEW.
+\ fit; NEW's TOP-ROW-SPILL) and drop (TOP-SEG-RELEASE, the segment released).
+\ A release frees the terms above the step's marks (TG-MARKS); a chain's
+\ release, those above KEEP-MARKS (TOP-CHAIN-RELEASE).
+\ - ROW-BYTES: load instantiates the bytes; release, spill and drop stay; an end
+\   that keeps copies the step's marks to KEEP-MARKS -> ROW-KEPT; any other end
+\   writes a non-empty row and releases.
+\ - ROW-KEPT, a chain of kept steps: load carries KEEP-D, its top entries
+\   dropped to the live depth, on a re-minted KEEP-BASE (TOP-BASE-FRESH);
+\   release stays, as the kept row lies below the step's marks; an end that
+\   keeps stays; spill writes KEEP-D on a re-minted KEEP-BASE to the bytes, and
+\   any other end writes a non-empty row, then each, as does drop, releases the
+\   chain -> ROW-BYTES. NEW's spill needs no release: NEW empties the pools.
+\ An end keeps a plain row (TOP-ROW-PLAIN?) whose return row is empty while
+\ each pool a chain fills holds at most half its capacity (CHAIN-ROOM?), so a
+\ chain never grows a pool. A keep lowers no counter: the row's terms and
+\ proofs (KEEP-PF) sit below the next event's marks.
 \
 \ Node interning: when E-COPY* finishes a subterm at the top of the arena, an
 \ identical node below wins: UEND rewinds over the fresh copy and the older
@@ -18018,7 +18023,6 @@ variable TOP-ROW-AT
 variable KEEP-D
 variable KEEP-BASE
 variable KEEP-PF     \ the highest proof handle it may hold
-variable KEEP-CAP
 }SCRATCH
 
 \ An event may have bound the kept row's base: re-minted, it is unbound again.
@@ -18029,13 +18033,11 @@ variable KEEP-CAP
    TOP-ROW-AT @ ROW-KEPT <> IF EXIT THEN
    TOP-BASE-FRESH  KEEP-D @ 0 TOP-ROW-WRITE  ROW-BYTES TOP-ROW-AT ! ;
 
-: TOP-ROW-RESET ( -- ) TOP-ROW-SPILL  0 KEEP-CAP ! ;
-
 \ A kept row is written out before the pools it is in reset. The copy pairs and
 \ the window's tail name variables resetting FV releases, and dropping a pair
 \ reads its old term's link, so they go next.
 : NEW ( -- )
-   TOP-ROW-RESET
+   TOP-ROW-SPILL
    0 CALL-FROM !  0 CALL-TO !
    0 COPIES-TO  0 WIN-TAIL !  0 FV ! 0 SPN ! 0 QEN ! 0 XEDGE-N ! 0 PTRN !  0 STLN !  0 FLOW-N !  0 FLOW-BASE !  LINKS-MOVED
    0 PLACES-N !

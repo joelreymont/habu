@@ -3446,6 +3446,49 @@ NAMED-OPERAND-INSTALL
    s NAMED-SYM s NAV-USE-NOW ;
 
 \ ---- the interpret state: saved between top-level events ---------------------
+\ A step allocates above its marks (TG-MARKS), as NEW would reset the
+\ declaration around it, and releases back to them; its trail began empty and
+\ is emptied.
+0 constant TG.FV       1 constant TG.SPN      2 constant TG.QEN      3 constant TG.PTRN
+4 constant TG.XEDGE-N  5 constant TG.STLN     6 constant TG.ATOMN    7 constant TG.PARAMN
+8 constant TG.PSCR     9 constant TG.PARG     10 constant TG.RIGID   11 constant TG.RGN
+12 constant TG.EXT     13 constant TG.GEN     14 constant TG.TERM-NAME
+15 constant TG.FLOW-N  16 constant TG.FLOW-BASE  17 constant TG.MEMBERS  18 constant TG.TWINS
+19 constant TG-CELLS
+SCRATCH{
+create TG-MARKS TG-CELLS cells allot
+create KEEP-MARKS TG-CELLS cells allot
+}SCRATCH
+: TG@ ( n -- n ) cells TG-MARKS + @ ;
+: TG! ( n n -- ) cells TG-MARKS + ! ;
+
+: TOP-GUEST ( -- )
+   FV @ TG.FV TG!  SPN @ TG.SPN TG!  QEN @ TG.QEN TG!  PTRN @ TG.PTRN TG!  STLN @ TG.STLN TG!
+   XEDGE-N @ TG.XEDGE-N TG!
+   ATOMN @ TG.ATOMN TG!  TERM-NAME-N @ TG.TERM-NAME TG!  PARAMN @ TG.PARAMN TG!  PARAM-SCR-N @ TG.PSCR TG!  PARG-N @ TG.PARG TG!
+   RIGID-N @ TG.RIGID TG!  RGN-N @ TG.RGN TG!  EXT-N @ TG.EXT TG!  GEN-N @ TG.GEN TG!
+   FLOW-N @ TG.FLOW-N TG!  FLOW-BASE @ TG.FLOW-BASE TG!
+   MEMBERS-N @ TG.MEMBERS TG!  TWINS-N @ TG.TWINS TG!
+   NEW-WALK ;
+
+: TOP-RELEASE ( -- )
+   TG.FV TG@ FV !  TG.SPN TG@ SPN !  TG.QEN TG@ QEN !  TG.PTRN TG@ PTRN !  TG.STLN TG@ STLN !  LINKS-MOVED
+   TG.XEDGE-N TG@ XEDGE-N !
+   TG.ATOMN TG@ ATOMN !  TG.TERM-NAME TG@ TERM-NAME-N !  TG.PARAMN TG@ PARAMN !  TG.PSCR TG@ PARAM-SCR-N !  TG.PARG TG@ PARG-N !
+   TG.RIGID TG@ RIGID-N !  TG.RGN TG@ RGN-N !  TG.EXT TG@ EXT-N !  TG.GEN TG@ GEN-N !
+   TG.FLOW-N TG@ FLOW-N !  TG.FLOW-BASE TG@ FLOW-BASE !
+   TG.MEMBERS TG@ MEMBERS-CUT  TG.TWINS TG@ TWINS-CUT  0 CALL-FROM !  0 CALL-TO !
+   TRAIL-RESET  CUT-MARK ;
+
+\ Leaves ROW-KEPT once its row is written or dropped: nothing from KEEP-MARKS
+\ up is live then, so the chain's terms go.
+: TOP-CHAIN-RELEASE ( -- )
+   KEEP-MARKS TG-MARKS TG-CELLS CELLS-COPY  TOP-RELEASE  ROW-BYTES TOP-ROW-AT ! ;
+
+: TOP-CHAIN-SPILL ( -- )
+   TOP-ROW-AT @ ROW-KEPT <> IF EXIT THEN
+   TOP-ROW-SPILL  TOP-CHAIN-RELEASE ;
+
 0 constant TS.BASE   1 constant TS.RP    2 constant TS.RC   3 constant TS.WP
 4 constant TS.WC     5 constant TS.OFF   6 constant TS.TV   7 constant TS.RV
 8 constant TS.ENTRY  9 constant TS.LEVEL  10 constant TS.END  11 constant TS.CELLS
@@ -3477,10 +3520,10 @@ EXPORT CHECKER-REG:TS-PTR
 : TOP-LEFT-CLEAR ( -- )   NULL-PTR TOP-LEFT-A !  0 TOP-LEFT-U ! ;
 
 : TOP-SEG-RELEASE ( -- )
+   TOP-ROW-AT @ ROW-KEPT = IF TOP-CHAIN-RELEASE THEN
    TOP-READ-P TOP-READ-CAP 1 ARENA-ENTRIES-RELEASE
    TOP-WRITE-P TOP-WRITE-CAP 1 ARENA-ENTRIES-RELEASE
-   0 TOP-ROW-OFF !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !  0 TOP-ROW-FLOWS !  TOP-LEFT-CLEAR
-   ROW-BYTES TOP-ROW-AT ! ;
+   0 TOP-ROW-OFF !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !  0 TOP-ROW-FLOWS !  TOP-LEFT-CLEAR ;
 
 : TOP-SEG-PARK ( -- )
    TOP-SEG-P TOP-SEG-CAP TOP-SEG-N @ 1 + TS-REC ARENA-ENTRIES-ENSURE
@@ -3741,35 +3784,6 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
    REJECTION:QUIET@ 0= IF DIAG-PRINT THEN
    EXIT-STATUS:REJECTED throw ;
 
-\ A step allocates above the pools' marks, as NEW would reset the declaration
-\ around it, and releases back to them; its trail began empty and is emptied.
-SCRATCH{
-variable TG-FV     variable TG-SPN     variable TG-QEN     variable TG-PTRN
-variable TG-XEDGE-N
-variable TG-STLN   variable TG-ATOMN   variable TG-PARAMN  variable TG-PSCR
-variable TG-PARG   variable TG-RIGID   variable TG-RGN     variable TG-EXT
-variable TG-GEN    variable TG-TERM-NAME  variable TG-FLOW-N  variable TG-FLOW-BASE
-variable TG-MEMBERS   variable TG-TWINS
-}SCRATCH
-
-: TOP-GUEST ( -- )
-   FV @ TG-FV !  SPN @ TG-SPN !  QEN @ TG-QEN !  PTRN @ TG-PTRN !  STLN @ TG-STLN !
-   XEDGE-N @ TG-XEDGE-N !
-   ATOMN @ TG-ATOMN !  TERM-NAME-N @ TG-TERM-NAME !  PARAMN @ TG-PARAMN !  PARAM-SCR-N @ TG-PSCR !  PARG-N @ TG-PARG !
-   RIGID-N @ TG-RIGID !  RGN-N @ TG-RGN !  EXT-N @ TG-EXT !  GEN-N @ TG-GEN !
-   FLOW-N @ TG-FLOW-N !  FLOW-BASE @ TG-FLOW-BASE !
-   MEMBERS-N @ TG-MEMBERS !  TWINS-N @ TG-TWINS !
-   NEW-WALK ;
-
-: TOP-RELEASE ( -- )
-   TG-FV @ FV !  TG-SPN @ SPN !  TG-QEN @ QEN !  TG-PTRN @ PTRN !  TG-STLN @ STLN !  LINKS-MOVED
-   TG-XEDGE-N @ XEDGE-N !
-   TG-ATOMN @ ATOMN !  TG-TERM-NAME @ TERM-NAME-N !  TG-PARAMN @ PARAMN !  TG-PSCR @ PARAM-SCR-N !  TG-PARG @ PARG-N !
-   TG-RIGID @ RIGID-N !  TG-RGN @ RGN-N !  TG-EXT @ EXT-N !  TG-GEN @ GEN-N !
-   TG-FLOW-N @ FLOW-N !  TG-FLOW-BASE @ FLOW-BASE !
-   TG-MEMBERS @ MEMBERS-CUT  TG-TWINS @ TWINS-CUT  0 CALL-FROM !  0 CALL-TO !
-   TRAIL-RESET  CUT-MARK ;
-
 \ The flag is on while the step resolves and steps its token and its verdict is
 \ taken, so the judge resolves the token as the step did; a throw from either (a
 \ scope rejection raises) turns it off too, and releases the step's terms.
@@ -3790,7 +3804,7 @@ variable TG-MEMBERS   variable TG-TWINS
    TOP-LIVE @ 0= IF base TOP-BASE !  lvl TOP-ENTRY !  lvl TOP-EVAL-LEVEL !  -1 TOP-LIVE !  EXIT THEN
    TOP-BASE @ base =  TOP-ENTRY @ lvl <= and  lvl TOP-EVAL-LEVEL @ <= and IF lvl TOP-EVAL-LEVEL !  EXIT THEN
    base lvl TOP-SEG-FIND dup 0 >= IF TOP-SEG-UNPARK  lvl TOP-EVAL-LEVEL !  EXIT THEN drop
-   TOP-ROW-SPILL  TOP-SEG-PARK  base TOP-BASE !  lvl TOP-ENTRY !  lvl TOP-EVAL-LEVEL ! ;
+   TOP-CHAIN-SPILL  TOP-SEG-PARK  base TOP-BASE !  lvl TOP-ENTRY !  lvl TOP-EVAL-LEVEL ! ;
 
 \ The kept row fitted to live cells, entries leaving from its top, and the
 \ cells it then holds: fewer than live when a wide entry left. Nothing written.
@@ -3817,7 +3831,7 @@ variable TG-MEMBERS   variable TG-TWINS
 : CHECKER-TOP-LOAD ( n -- ) {: live:n :}
    TOP-ROW-AT @ ROW-KEPT = IF
       live TOP-KEPT-FIT live = IF TOP-ROW-CARRY EXIT THEN drop
-      TOP-ROW-SPILL
+      TOP-CHAIN-SPILL
    THEN
    TOP-GUEST  PE-N MK-STALE TOP-UNKNOWN !
    TOP-ROW-OFF @ 0=  TOP-RROW-OFF @ 0=  and IF BROW @ live TOP-ROW-PAD DCUR ! EXIT THEN
@@ -3859,30 +3873,51 @@ variable TG-MEMBERS   variable TG-TWINS
       P>REST R-RES
    REPEAT BROW @ = ;
 
+\ A pool holds n of cap, at most half.
+: HALF-FREE? ( n n -- bool ) {: n:n cap:n :} n 2 * cap <= ;
+
+\ An end keeps only while each pool a chain fills holds at most half its
+\ capacity: type variables, pushes, quotations, pointers, edges, stale terms,
+\ atoms, params, param arguments, term names, flows and proofs. Each grows by
+\ doubling, so a chain stays in the lower half and never grows a pool. A keep
+\ cuts members and twins and a param pops its scratch, so a chain fills none
+\ of them; RIGID-N, RGN-N, EXT-N and GEN-N count names held in no pool, and
+\ FLOW-BASE indexes the flows.
+: CHAIN-ROOM? ( -- bool )
+   FV @ TV-CAP @ HALF-FREE?  SPN @ SPA-CAP @ HALF-FREE? and  QEN @ QE-CAP @ HALF-FREE? and
+   PTRN @ PTR-CAP @ HALF-FREE? and  XEDGE-N @ XEDGE-CAP @ HALF-FREE? and  STLN @ STL-CAP @ HALF-FREE? and
+   ATOMN @ ATOM-CAP @ HALF-FREE? and  PARAMN @ PARAM-CAP @ HALF-FREE? and
+   PARG-N @ PARG-CAP-V @ HALF-FREE? and  TERM-NAME-N @ TERM-NAME-CAP @ HALF-FREE? and
+   FLOW-N @ FLOWS-CAP @ HALF-FREE? and  CATCH-PF-N @ CP-CAP @ HALF-FREE? and ;
+
 \ The step's row stays in the pools: no counter is lowered; its trail, call
 \ pair, members and twins go as a release clears them.
 : TOP-ROW-KEEP ( -- )
    DCUR @ KEEP-D !  BROW @ KEEP-BASE !  CATCH-PF-N @ KEEP-PF !
    DCUR @ ROW-CELLS TOP-ROW-CELLS !
-   KEEP-CAP @ 0= IF TV-CAP @ KEEP-CAP ! THEN
-   TG-MEMBERS @ MEMBERS-CUT  TG-TWINS @ TWINS-CUT  0 CALL-FROM !  0 CALL-TO !
+   TOP-ROW-AT @ ROW-BYTES = IF TG-MARKS KEEP-MARKS TG-CELLS CELLS-COPY THEN
+   TG.MEMBERS TG@ MEMBERS-CUT  TG.TWINS TG@ TWINS-CUT  0 CALL-FROM !  0 CALL-TO !
    TRAIL-RESET  CUT-MARK
    ROW-KEPT TOP-ROW-AT ! ;
 
-\ End a step: a plain row with an empty return row is kept while TV-CAP holds
-\ at KEEP-CAP; any other non-empty row is written to the bytes. The step's
-\ terms are released unless kept.
+\ An end that does not keep releases its step's terms, and in ROW-KEPT, its
+\ row written, the chain's.
+: TOP-END-RELEASE ( -- )
+   TOP-ROW-AT @ ROW-KEPT = IF TOP-CHAIN-RELEASE EXIT THEN
+   TOP-RELEASE ;
+
+\ End a step: a plain row with an empty return row is kept while CHAIN-ROOM?;
+\ any other non-empty row is written to the bytes.
 : CHECKER-TOP-SAVE ( -- )
    DCUR @ R-RES TAG S-PUSH =  RCUR @ R-RES TAG S-PUSH = {: dk:bool rk:bool :}
    dk 0=  rk 0=  and IF
-      0 TOP-ROW-OFF !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !  0 TOP-ROW-FLOWS !  TOP-RELEASE
-      ROW-BYTES TOP-ROW-AT ! EXIT
+      0 TOP-ROW-OFF !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !  0 TOP-ROW-FLOWS !  TOP-END-RELEASE EXIT
    THEN
-   rk 0=  KEEP-CAP @ 0=  KEEP-CAP @ TV-CAP @ =  or  and IF
+   rk 0= IF CHAIN-ROOM? IF
       TOP-ROW-PLAIN? IF TOP-ROW-KEEP EXIT THEN
-   THEN
+   THEN THEN
    dk IF DCUR @ ELSE 0 THEN  rk IF RCUR @ ELSE 0 THEN TOP-ROW-WRITE
-   TOP-RELEASE  ROW-BYTES TOP-ROW-AT ! ;
+   TOP-END-RELEASE ;
 
 \ A record no source places is placed at the step's token.
 : TOP-STEP-LOAD ( [ -- ] n -- )
@@ -4135,7 +4170,7 @@ variable TOP-MOVE-PLACES
       s STR:DATA TOK-SPELL-A !  s STR:LEN TOK-SPELL-U !  ['] TOP-STR-STEP live TOP-STEP-LOAD
       CHECKER-TOP-SAVE EXIT
    THEN
-   TOP-ROW-SPILL
+   TOP-CHAIN-SPILL
    live TOP-READ-FIT
    TOP-ROW-OFF @ 0 <>  TOP-ROW-CELLS @ live =  and IF s cls TOP-READ-LIT EXIT THEN
    live CHECKER-TOP-LOAD  s cls TOP-LIT-STEP  CHECKER-TOP-SAVE ;
