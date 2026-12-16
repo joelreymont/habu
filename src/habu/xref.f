@@ -200,11 +200,34 @@ EXPORT XREF:XREF-PKG-PRIVATE
    then
    NAME-OUT ;
 
+\ LIVE's last authenticated package: its record, DICT-CHANGES-CELL then, its name.
+TYPED-VARIABLE KEPT-REC ^n SCRATCH-ONLY
+SCRATCH-VARIABLE KEPT-CHANGES
+TYPED-VARIABLE KEPT-NAME str SCRATCH-ONLY
+
+: KEPT? ( n n n -- bool ) {: rec:n pub:n pri:n :}
+   rec 0= if XREF-FALSE exit then
+   rec KEPT-REC @ PTR>N <> if XREF-FALSE exit then
+   data-base DICT-CHANGES-CELL + @ KEPT-CHANGES @ <> if XREF-FALSE exit then
+   KEPT-REC @ {: kept:^ :}
+   kept XREF-WORDLIST BOOT:NAMESPACE-WL =
+   kept XREF-PKG-PUBLIC pub = and
+   kept XREF-PKG-PRIVATE pri = and ;
+
+\ LIVE-PKG's answer while the record, DICT-CHANGES-CELL, [40], [0] and [8] stand:
+\ a live record's [0], [24] and [16]'s name length and DNAME-EXT never change.
 : LIVE ( -- str bool )
    data-base PKG-REC-CELL + @
    data-base PKG-PUB-CELL + @
-   data-base PKG-PRI-CELL + @
-   LIVE-PKG ;
+   data-base PKG-PRI-CELL + @ {: rec:n pub:n pri:n :}
+   rec pub pri KEPT? if KEPT-NAME @ XREF-TRUE exit then
+   rec pub pri LIVE-PKG {: name:str ok:bool :}
+   ok rec 0 <> and if
+      rec XREF-ADDR>REC KEPT-REC !
+      data-base DICT-CHANGES-CELL + @ KEPT-CHANGES !
+      name KEPT-NAME !
+   then
+   name ok ;
 
 \ The package whose public wordlist wid is: the live namespace record that
 \ publishes it.

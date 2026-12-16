@@ -1321,9 +1321,8 @@ $4368 constant PEND
 PEND CELL + constant PEND-REC
 ;package
 
-\ Counts the kernel writes that can change which live package record holds a wid:
-\ a lowered NDICT, namespace-private and replay-private add one. record-wid!
-\ never moves a record to or from a live package marker, so it adds none.
+\ Adds one per NDICT lowering, namespace-private and replay-private; cached
+\ package answers key on it. record-wid! adds none: it never moves NAMESPACE-WL.
 $42E8 constant DICT-CHANGES-CELL
 
 \ While a part is open, the package it is a part of: that package's public
