@@ -7791,6 +7791,8 @@ variable FORALL-INPUT-ROOT   variable FORALL-INPUT-MARK
       scope term P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
       scope term P>REST TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
+   \ A var the steps stop at was unbound when the unify began, as only a link the call made is
+   \ unlinked: an input variable, whether the unify bound it to the binder or the binder to it.
    term TAG T-VAR = IF
       term PAY TVK@ scope PAY TVK@ = term T-RES scope = and EXIT
    THEN
