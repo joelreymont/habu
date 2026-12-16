@@ -557,13 +557,8 @@ $7FFFFFFF constant PIECE-MAX
 
 public
 
-\ OPEN is read-only; EDIT opens an existing archive (copy the input first for a
-\ new output). Both copy the input once to a private snapshot in the temporary
-\ directory, so later changes to the input path change nothing. No end record
-\ is ZIP:E-OPEN; a snapshot that cannot be made keeps the host's code; either
-\ releases what it made, and there is no in-memory fallback. Members are read
-\ from the snapshot; an encrypted member is ZIP:E-LOCKED and one neither
-\ stored nor deflated ZIP:E-METHOD when read.
+\ OPEN is read-only, EDIT editable (COMMIT-AS for a new output); each reads a
+\ snapshot made once in the temp directory. A failed open releases what it made.
 : OPEN ( str -- archive ) READONLY-FLAG OPEN-CHECKED ;
 : EDIT ( str -- archive ) 0 OPEN-CHECKED ;
 : OPEN-FILE ( str -- archive ) OPEN ;
@@ -666,6 +661,13 @@ public
 \ ADD's last. Success retires it; ZIP:E-COMMIT, E-FS-SYNC and E-LOCKED do not.
 : COMMIT ( archive -- )
    ARCHIVE-NODE dup COMMIT-RAW DISCARD-NODE ;
+
+\ An EDIT handle's COMMIT, changes or none, into path's existing file, emptied
+\ and synced on return; only that file is written. E-COMMIT leaves it undefined.
+: COMMIT-AS ( archive str -- ) {: archive:archive path:str :}
+   archive ARCHIVE-NODE {: node:^ :}
+   node WRITABLE path STR:LEN PATH-CHECK
+   node path COMMIT-AS-RAW node DISCARD-NODE ;
 
 \ Discards pending changes.
 : CLOSE ( archive -- ) ARCHIVE-NODE DISCARD-NODE ;

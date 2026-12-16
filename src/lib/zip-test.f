@@ -14,6 +14,7 @@ require src/lib/test/assert.f
 require src/lib/zip-types.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/fs-identity.f
 require src/lib/task.f
 require src/lib/adt/result.f
 require src/lib/property.f
@@ -196,6 +197,49 @@ TASK:SEMAPHORE ZIP-START
    archive 0 s" stored value" MEMBER=
    archive COMMIT
    INPUT$ RAW RAW-CAP FS:READ-ALL RAW swap >str ORIGINAL$ T$= ;
+
+\ COMMIT-AS's named file.
+: OUT$ ( -- str ) s" out.zip" PATH$ ;
+: FILE$ ( str -- str ) RAW RAW-CAP FS:READ-ALL RAW swap >str ;
+: AS-EDIT ( str -- ZIP:archive )
+   EDIT dup dup 0 ENTRY s" changed" REPLACE ;
+
+\ The named file, written in place, ends holding what COMMIT writes though it
+\ held more before; the archive's own file keeps its bytes.
+: COMMIT-AS-EDITED ( -- )
+   INPUT$ ORIGINAL$ FS:WRITE-ALL OTHER$ ORIGINAL$ FS:WRITE-ALL
+   OUT$ ORIGINAL$ FS:WRITE-ALL OUT$ ORIGINAL$ FS:APPEND-FILE
+   OUT$ FS:PATH-IDENTITY {: device:n inode:n :}
+   INPUT$ AS-EDIT OUT$ COMMIT-AS
+   OUT$ FS:PATH-IDENTITY inode T= device T=
+   INPUT$ FILE$ ORIGINAL$ T$=
+   OTHER$ AS-EDIT COMMIT
+   OUT$ ZIP:OPEN {: result:ZIP:archive :}
+   OTHER$ FILE$ result SOURCE$ T$=
+   result 0 s" changed" MEMBER= result ZIP:CLOSE ;
+
+\ An edit with no changes writes a copy of the archive.
+: COMMIT-AS-COPY ( -- )
+   INPUT$ ORIGINAL$ FS:WRITE-ALL OUT$ s" " FS:WRITE-ALL
+   INPUT$ EDIT OUT$ COMMIT-AS
+   OUT$ FILE$ ORIGINAL$ T$= ;
+
+: MISSING$ ( -- str ) s" missing.zip" PATH$ ;
+: COMMIT-MISSING ( ZIP:archive -- ZIP:archive ) dup MISSING$ COMMIT-AS ;
+: COMMIT-OUT ( ZIP:archive -- ZIP:archive ) dup OUT$ COMMIT-AS ;
+
+\ A missing file is E-COMMIT, the handle open to a COMMIT-AS that retires it;
+\ an OPEN handle is E-READONLY.
+: COMMIT-AS-FAILURE ( -- )
+   INPUT$ ORIGINAL$ FS:WRITE-ALL OUT$ s" " FS:WRITE-ALL
+   INPUT$ AS-EDIT {: archive:ZIP:archive :}
+   archive [: COMMIT-MISSING ;] catch E-COMMIT T= drop
+   archive 0 s" changed" MEMBER=
+   archive OUT$ COMMIT-AS
+   archive [: STALE-COUNT ;] catch E-HANDLE T= drop
+   INPUT$ ZIP:OPEN {: plain:ZIP:archive :}
+   plain [: COMMIT-OUT ;] catch E-READONLY T= drop
+   plain ZIP:CLOSE ;
 
 : STALE-SOURCE ( ZIP:archive -- ZIP:archive ) dup SOURCE$ drop ;
 
@@ -1227,7 +1271,8 @@ create STAMP-BUF STAMP-CAP allot
    T-RESET FS:CLEANUP-RESET SETUP
    REJECT-INDICES REJECT-HANDLES BAD-PATHS
    EDIT-PROPERTY REMOVED-LEAVES-FILE
-   COMMIT-FAILURE INSTALL-FAILURE READONLY-COMMIT CRC-FAILURE MANY-HANDLES ORIGINAL-SOURCE RAW-FRAMING ZIP64-COUNT TYPE-REJECTIONS
+   COMMIT-FAILURE INSTALL-FAILURE READONLY-COMMIT
+   COMMIT-AS-EDITED COMMIT-AS-COPY COMMIT-AS-FAILURE CRC-FAILURE MANY-HANDLES ORIGINAL-SOURCE RAW-FRAMING ZIP64-COUNT TYPE-REJECTIONS
    FILE-MEMBERS FILE-STREAMS FILE-SNAPSHOT FILE-SOURCE-WIDE FILE-REPLACE-WITH LARGE-FILE-COPY
    FILE-CRC-CLOSE FILE-CRC-READ FILE-SIZE-ERRORS
    FILE-INPUT-RETIRE FILE-INSTALL-FAILURE

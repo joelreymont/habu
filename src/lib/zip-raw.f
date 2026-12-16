@@ -814,20 +814,25 @@ $81A40000 constant FILE-ATTRIBUTES
 : BUILD-OUTPUT ( ^archive-rec -- )
    dup WRITE-MEMBERS WRITE-END ;
 
-: TEMP-WRITE ( ^archive-rec -- )
-   {: node:^ :}
+: TEMP-WRITE ( ^archive-rec bool -- )
+   {: node:^ durable:bool :}
+   durable if
+      node ARCHIVE-REC-TEMP-FD @ OS-FILE:FULL-SYNC 0<>
+      if E-COMMIT throw then
+   then
    node ARCHIVE-REC-TEMP-FD @ -1 node ARCHIVE-REC-TEMP-FD !
    OS-FILE:CLOSE-ERRNO 0 <> if E-COMMIT throw then ;
-: FILL-SIBLING ( ^archive-rec str -- ^archive-rec )
-   {: node:^ tmp:str :}
-   tmp FS:>PATHZ FS:O-RDWR 0 OS-FILE:OPEN
+\ Read-write: OUT-AT reads back the records it patches.
+: FILL-FILE ( ^archive-rec str bool -- ^archive-rec )
+   {: node:^ path:str durable:bool :}
+   path FS:>PATHZ FS:O-RDWR FS:O-TRUNC or 0 OS-FILE:OPEN
    dup 0 < if E-COMMIT throw then node ARCHIVE-REC-TEMP-FD !
-   0 node ARCHIVE-REC-OUT-LEN ! node BUILD-OUTPUT node TEMP-WRITE
-   node ;
+   0 node ARCHIVE-REC-OUT-LEN ! node BUILD-OUTPUT
+   node durable TEMP-WRITE node ;
 : COMMIT-WORK ( ^archive-rec -- ^archive-rec )
    {: node:^ :}
    node node ARCHIVE-REC-PATH-PTR @ node ARCHIVE-REC-PATH-LEN @ >str
-      [: FILL-SIBLING ;]
+      [: false FILL-FILE ;]
    FS:REPLACE-STAGED ;
 
 \ A kept member encrypted (flag bit 0) with a data descriptor (bit 3): its
@@ -844,15 +849,13 @@ $81A40000 constant FILE-ATTRIBUTES
       node node i MEMBER-AT TIME-LOCKED? if E-LOCKED throw then
    loop ;
 
-\ `catch` restores the DEPTH of both stacks and never their contents, so the
-\ node the caught body was handed comes back stale and the cleanup below must
-\ use the handle this word already holds. STAMP-CHECK runs before the catch,
-\ which turns every code but E-FS-SYNC into ZIP:E-COMMIT.
-: COMMIT-RAW ( ^archive-rec -- ) {: node:^ :}
-   node ARCHIVE-REC-DIRTY @ 0= if exit then
+\ catch restores the stacks' depth, not their contents: cleanup uses node. It
+\ turns every code but E-FS-SYNC into E-COMMIT, so STAMP-CHECK runs before it.
+: COMMIT-CAUGHT ( ^archive-rec [ ^archive-rec -- ^archive-rec ] -- )
+   {: node:^ work :}
    node STAMP-CHECK
    -1 node ARCHIVE-REC-TEMP-FD !
-   node [: COMMIT-WORK ;] catch {: code:n :}
+   node work catch {: code:n :}
    drop
    code 0 <> if
       node ARCHIVE-REC-TEMP-FD @ 0 >= if
@@ -861,6 +864,13 @@ $81A40000 constant FILE-ATTRIBUTES
       code E-FS-SYNC = if code throw then
       E-COMMIT throw
    then ;
+
+: COMMIT-RAW ( ^archive-rec -- ) {: node:^ :}
+   node ARCHIVE-REC-DIRTY @ 0= if exit then
+   node [: COMMIT-WORK ;] COMMIT-CAUGHT ;
+
+: COMMIT-AS-RAW ( ^archive-rec str -- ) {: node:^ path:str :}
+   node [: path true FILL-FILE ;] COMMIT-CAUGHT ;
 
 ;using
 ;package

@@ -20,7 +20,7 @@ $7A03 s" an entry index outside the archive, an entry of another archive, a remo
 $7A04 s" a member's bytes disagree with the archive's records or its CRC" ERROR:CODE E-READ
 $7A06 s" a change to an archive opened read-only: open it with ZIP:EDIT" ERROR:CODE E-READONLY
 $7A07 s" a length that is negative or too large for an archive's fields, or no handle numbers left" ERROR:CODE E-SIZE
-$7A08 s" the new archive could not be built or written beside the old: the handle stays open to close or commit again"
+$7A08 s" the new archive could not be built or written: the handle stays open to close or commit again"
    ERROR:CODE E-COMMIT
 $7A09 s" an empty archive path" ERROR:CODE E-PATH
 $7A0A s" a member that is encrypted" ERROR:CODE E-LOCKED
