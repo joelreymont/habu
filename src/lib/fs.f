@@ -656,8 +656,8 @@ private
    why REASON:APPEND
    E-FS-OPEN REASON:STOP ;
 
-\ After a failed FUNCTION: call making a named temporary file in the directory
-\ the path names.
+\ After a failed FUNCTION: call making a temporary file, named or unnamed, in
+\ the directory the path names.
 : SIBLING-AT-FAIL ( str -- ) {: dir:str :}
    OS-FILE:ERRNO CAUSE!  ERRNO ERRNO$ {: why:str :}
    REASON:OPEN

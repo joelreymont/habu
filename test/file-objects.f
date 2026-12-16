@@ -81,10 +81,11 @@ package FILE-OBJECTS-TEST
 59 constant READS-HELD                   \ held.f's,
 60 constant READS-SAME                   \ same.f's,
 61 constant READS-ZIP                    \ zip.f's part after its request of src/lib/zip.f,
-62 constant READS-TASK                   \ task.f's,
-63 constant READS-ANCHORED               \ anchored.f's
-64 constant READS-DEVICE                 \ and device.f's
-65 constant TAILS                        \ TAIL$'s tails
+62 constant READS-TEMP                   \ temp.f's,
+63 constant READS-TASK                   \ task.f's,
+64 constant READS-ANCHORED               \ anchored.f's
+65 constant READS-DEVICE                 \ and device.f's
+66 constant TAILS                        \ TAIL$'s tails
 55 constant FILES-C                     \ build C's objects
 256 constant HEADER-BYTES                \ an object's header, INPUT right after it (linker.f)
 240 constant PIECES-FIELD               \ the header's PIECES offset (linker.f WRITE-OBJECT)
@@ -298,6 +299,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    i READS-HELD = if s" /reads/held.f.hfo" exit then
    i READS-SAME = if s" /reads/same.f.hfo" exit then
    i READS-ZIP = if s" /reads/zip.f+1.hfo" exit then
+   i READS-TEMP = if s" /reads/temp.f.hfo" exit then
    i READS-TASK = if s" /reads/task.f.hfo" exit then
    i READS-ANCHORED = if s" /reads/anchored.f.hfo" exit then
    i READS-DEVICE = if s" /reads/device.f.hfo" exit then
@@ -2027,6 +2029,14 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s\" \" ZIP:OPEN {: z:ZIP:archive :} z ZIP:COUNT z ZIP:CLOSE ;\n" SRC+
    s\" public COUNTED constant K-ZIP ;package\n" SRC+  s" zip.f" NEST-WRITE ;
 
+\ temp.f: K-TEMP is the byte count it reads back from a file FS:TEMP-FILE makes as it loads.
+: WRITE-TEMP ( -- )
+   s\" require src/lib/fs-anchored.f\nrequire src/lib/os-file.f\n" SRC+
+   s\" package FILE-OBJECTS-TEMP\n4 BUFFER: B\n" SRC+
+   s\" : MADE ( -- n ) s\" habu-file-objects\" FS:TEMP-FILE FD>N {: t:n :}\n" SRC+
+   s\"    t s\" temp\" OS-FILE:WRITE drop  t B 4 0 OS-FILE:PREAD  t OS-FILE:CLOSE ;\n" SRC+
+   s\" public MADE constant K-TEMP ;package\n" SRC+  s" temp.f" NEST-WRITE ;
+
 \ spawn.f: K-SPAWN is spawn.txt's first byte, which /bin/cat, run as spawn.f loads, reads and prints.
 : WRITE-SPAWN ( -- )
    s" 1" SRC+  s" spawn.txt" NEST-WRITE
@@ -2079,16 +2089,18 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" l" s" LINK" s" FS:SYMLINK?" s" link.f" WRITE-ASK
    s" missing" s" h" NEST-PATH$ FS:MAKE-SYMLINK
    s" h" s" HELD" s" FS:SYMLINK?" s" held.f" WRITE-ASK
-   WRITE-SAMEFILE  WRITE-ZIP
+   WRITE-SAMEFILE  WRITE-ZIP  WRITE-TEMP
    s" k" s" KIND" s" FS:DIR?" s" kind.f" WRITE-ASK
    s" j" NEST-PATH$ FS:MAKE-DIR
    s" j" s" RETYPED" s" FS:DIR?" s" retyped.f" WRITE-ASK
    WRITE-SPAWN  WRITE-TASK  WRITE-ANCHORED  WRITE-DEVICE
    s" read.f" REQUIRE+  s" list.f" REQUIRE+  s" link.f" REQUIRE+  s" held.f" REQUIRE+
-   s" same.f" REQUIRE+  s" zip.f" REQUIRE+  s" kind.f" REQUIRE+  s" retyped.f" REQUIRE+
-   s" spawn.f" REQUIRE+  s" task.f" REQUIRE+  s" anchored.f" REQUIRE+  s" device.f" REQUIRE+
+   s" same.f" REQUIRE+  s" zip.f" REQUIRE+  s" temp.f" REQUIRE+  s" kind.f" REQUIRE+
+   s" retyped.f" REQUIRE+  s" spawn.f" REQUIRE+  s" task.f" REQUIRE+  s" anchored.f" REQUIRE+
+   s" device.f" REQUIRE+
    s\" : MAIN ( -- ) FILE-OBJECTS-READ:K-READ . FILE-OBJECTS-LIST:K-LIST . FILE-OBJECTS-LINK:K-LINK .\n" SRC+
    s\"    FILE-OBJECTS-HELD:K-HELD . FILE-OBJECTS-SAMEFILE:K-SAME . FILE-OBJECTS-ZIP:K-ZIP .\n" SRC+
+   s\"    FILE-OBJECTS-TEMP:K-TEMP .\n" SRC+
    s\"    FILE-OBJECTS-KIND:K-KIND . FILE-OBJECTS-RETYPED:K-RETYPED . FILE-OBJECTS-SPAWN:K-SPAWN .\n" SRC+
    s\"    FILE-OBJECTS-TASK:K-TASK . FILE-OBJECTS-ANCHORED:K-ANCHORED . FILE-OBJECTS-DEVICE:K-DEVICE . ;\n" SRC+
    s" main.f" NEST-WRITE ;
@@ -2109,19 +2121,20 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 
 \ After the edits RS2 prints a cold build's answers, and links held.f, whose dangling h is unchanged.
 \ With nothing changed, RS3 links each file whose answer a recording holds: read.f, list.f, link.f, whose
-\ l is now missing, held.f, same.f and zip.f, whose ZIP:OPEN snapshots into a temp root no compile reads.
+\ l is now missing, held.f, same.f, zip.f, whose ZIP:OPEN snapshots into a temp root no compile reads, and
+\ temp.f, whose FS:TEMP-FILE makes a file with no name there.
 \ It compiles again each file whose read no recording holds: task.f's task's, anchored.f's through an
 \ anchor and device.f's of a file no stamp covers.
 : READS-CASE ( CMD:command -- CMD:command )
    WRITE-READS
    s" RS" WHICH!  READS-BUILD 0= if exit then
-   s" prog-rs" s\" 49\n1\n-1\n-1\n-1\n0\n0\n-1\n49\n49\n1\n0\n" s" the program prints each file's answer"
+   s" prog-rs" s\" 49\n1\n-1\n-1\n-1\n0\n4\n0\n-1\n49\n49\n1\n0\n" s" the program prints each file's answer"
       NEST-RUN
    READS-HELD KEEP
    EDIT-READS
    s" RS2" WHICH!  READS-BUILD 0= if exit then
    s" the build links held.f" READS-HELD LINKED
-   s" prog-rs" s\" 50\n2\n0\n-1\n0\n0\n-1\n0\n50\n49\n1\n0\n" s" the program prints each file's answer"
+   s" prog-rs" s\" 50\n2\n0\n-1\n0\n0\n4\n-1\n0\n50\n49\n1\n0\n" s" the program prints each file's answer"
       NEST-RUN
    READS-DEVICE 1 + READS-READ ?do i KEEP loop
    s" RS3" WHICH!  READS-BUILD 0= if exit then
@@ -2131,10 +2144,11 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" the build links held.f" READS-HELD LINKED
    s" the build links same.f" READS-SAME LINKED
    s" the build links zip.f" READS-ZIP LINKED
+   s" the build links temp.f" READS-TEMP LINKED
    s" the build compiles task.f" READS-TASK COMPILED
    s" the build compiles anchored.f" READS-ANCHORED COMPILED
    s" the build compiles device.f" READS-DEVICE COMPILED
-   s" prog-rs" s\" 50\n2\n0\n-1\n0\n0\n-1\n0\n50\n49\n1\n0\n" s" the program prints each file's answer"
+   s" prog-rs" s\" 50\n2\n0\n-1\n0\n0\n4\n-1\n0\n50\n49\n1\n0\n" s" the program prints each file's answer"
       NEST-RUN ;
 
 \ The arena sequence: kt.f keeps an arena in A, kb.f a block of one, ht.f a heap record in Q, and

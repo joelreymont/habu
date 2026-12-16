@@ -1215,7 +1215,7 @@ private
    REJECTION:NOTE  s REJECTION:EMIT-STR ;
 
 \ Throws the code carrying the record, which prints only if nothing catches it:
-\ ZIP:OPEN's callers catch FS:MKTEMP's E-FS-DIR and go on.
+\ a caller may catch a temp root's rejection and go on.
 : HELP-THROW ( str n -- ) {: h:str code :}
    REJECTION:HELP  h REJECTION:EMIT-STR
    REJECTION:SAVE  code REJECTION:PASS ;

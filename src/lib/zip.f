@@ -4,14 +4,14 @@
 \ member. ZIP:E-OPEN, E-READ and E-SIZE reject the archive's bytes, and E-SIZE
 \ a caller's length too; E-LOCKED (encrypted) and E-METHOD (neither stored nor
 \ deflated) reject a member, not the archive, and E-LOCKED a stamped COMMIT. A
-\ host fault ZIP sees keeps the host's code (FS:MKTEMP's, E-FS-OPEN, E-FS-IO),
+\ host fault ZIP sees keeps the host's code (FS:TEMP-FILE's, E-FS-OPEN, E-FS-IO),
 \ and a libz fault ZLIB's.
 \ STORAGE CLASS. TASK-LOCAL: the drain bytes, src/lib/zip-state.f's TASK:+USER
 \ slot. A handle owns its buffers, entries and inputs and has one task owner; an
 \ input owns its inflater. PROCESS-WIDE: the identity registry and serial,
 \ src/lib/zip-state.f.
 require src/lib/fs.f
-require src/lib/fs-mutate.f
+require src/lib/fs-anchored.f
 require src/lib/zip-raw.f
 require src/lib/zlib.f
 require src/lib/span.f
@@ -37,25 +37,11 @@ using MEM
    code throw ;
 
 $4000 constant FILE-CHUNK
-PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
-
-\ The path, which the task's next temp reuses, goes into room allocated first,
-\ so the node owns the file once it is made; the exit removes it unless the
-\ node discards it.
-: SNAPSHOT-WORK ( ^archive-rec ^u8 -- ^archive-rec ^u8 )
-   {: node:^ copy:^ :}
-   s" habu-zip-source" FS:MKTEMP FD>N node ARCHIVE-REC-SNAP-FD ! {: path:str :}
-   path copy SNAPSHOT-ROOM SPAN:MAKE CSTR
-   node ARCHIVE-REC-SOURCE-PTR ! path STR:LEN node ARCHIVE-REC-SOURCE-LEN !
-   1 node ARCHIVE-REC-SOURCE-LIVE !
-   path FS:CLEANUP+
-   node copy ;
 
 \ The snapshot file made, and the buffer a source is copied into it through.
 : SNAPSHOT-OPEN ( ^archive-rec -- )
    {: node:^ :}
-   node SNAPSHOT-ROOM BUFFER-ALLOC {: copy:^ :}
-   node copy SNAPSHOT-WORK 2drop
+   s" habu-zip-source" FS:TEMP-FILE FD>N node ARCHIVE-REC-SNAP-FD !
    node FILE-CHUNK BUFFER-ALLOC node ARCHIVE-REC-COPY-BUF ! ;
 
 : SOURCE-STEP ( ^archive-rec ^u8 n -- n ) {: node:^ buf:^ cap:n :}
@@ -358,13 +344,7 @@ create CP852-HIGH
    INPUT-RECS-NEW {: node:^ :}
    ident node INPUT-REC-ID !
    owner node INPUT-REC-OWNER ! owner ARCHIVE-REC-RAW-LEN @ node INPUT-REC-LEN !
-   owner ARCHIVE-REC-SOURCE-PTR @ OS-FILE:OPEN-RD {: fd:n :}
-   fd 0 < if
-      FS:ERRNO node INPUT-FREE FS:CAUSE!
-      owner ARCHIVE-REC-SOURCE-PTR @ owner ARCHIVE-REC-SOURCE-LEN @ >str
-         FS:OPEN-FAIL
-   then
-   fd node INPUT-REC-FD ! 1 node INPUT-REC-KIND !
+   1 node INPUT-REC-KIND !
    node REGISTER-INPUT ;
 
 : INPUT-END ( ^input-rec -- ) {: node:^ :}
@@ -411,16 +391,22 @@ create CP852-HIGH
       used 0= if 0 exit then
    repeat 0 ;
 
+\ The snapshot's bytes, kind 1's from its start, are read at the input's own
+\ offset, so inputs share the archive's descriptor.
+: SNAPSHOT-BYTES ( ^input-rec ^u8 n n -- n ) {: node:^ dst:^ len:n at:n :}
+   len 0= if 0 exit then
+   node INPUT-REC-OWNER @ ARCHIVE-REC-SNAP-FD @ dst len at OS-FILE:PREAD ;
+
 : INPUT-BYTES ( ^input-rec ^u8 n -- n ) {: node:^ dst:^ cap:n :}
    node INPUT-REC-KIND @ 1 = if
-      node INPUT-REC-FD @ dst cap SPAN:MAKE OS-FILE:READ exit
+      node dst node INPUT-REC-LEN @ node INPUT-REC-OFF @ - cap min
+         node INPUT-REC-OFF @ SNAPSHOT-BYTES exit
    then
    node INPUT-REC-KIND @ 2 = if
       node INPUT-REC-LEN @ node INPUT-REC-OFF @ -
       node INPUT-REC-COMPRESSED @ node INPUT-REC-OFF @ - min cap min {: len:n :}
-      len 0= if 0 exit then
-      node INPUT-REC-OWNER @ ARCHIVE-REC-SNAP-FD @ dst len
-         node INPUT-REC-PAYLOAD @ node INPUT-REC-OFF @ + OS-FILE:PREAD exit
+      node dst len node INPUT-REC-PAYLOAD @ node INPUT-REC-OFF @ +
+         SNAPSHOT-BYTES exit
    then
    node INPUT-REC-KIND @ 3 = if node dst cap INFLATE-BYTES exit then
    node INPUT-REC-LEN @ node INPUT-REC-OFF @ - cap min {: got:n :}
@@ -557,8 +543,8 @@ $7FFFFFFF constant PIECE-MAX
 
 public
 
-\ OPEN is read-only, EDIT editable (COMMIT-AS for a new output); each reads a
-\ snapshot made once in the temp directory. A failed open releases what it made.
+\ OPEN is read-only, EDIT editable (COMMIT-AS for a new output); each reads an
+\ unnamed temp-file snapshot made once; a failed open releases what it made.
 : OPEN ( str -- archive ) READONLY-FLAG OPEN-CHECKED ;
 : EDIT ( str -- archive ) 0 OPEN-CHECKED ;
 : OPEN-FILE ( str -- archive ) OPEN ;

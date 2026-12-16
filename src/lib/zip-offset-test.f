@@ -32,8 +32,6 @@ package ZIP
 : OFFSET-SOURCE ( ^archive-rec str -- )
    {: node:^ data:str :}
    node SNAPSHOT-OPEN node ARCHIVE-REC-SNAP-FD @ {: fd:n :}
-   node ARCHIVE-REC-SOURCE-PTR @ node ARCHIVE-REC-PATH-PTR !
-   node ARCHIVE-REC-SOURCE-LEN @ node ARCHIVE-REC-PATH-LEN !
    node FILE-CHUNK BUFFER-ALLOC node ARCHIVE-REC-COPY-BUF !
    fd >FD data FD:WRITE-FULL data STR:LEN node ARCHIVE-REC-RAW-LEN !
    fd data STR:LEN OS-FILE:MAP-READ MATCH nullable

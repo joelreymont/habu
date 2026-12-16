@@ -1,9 +1,9 @@
 \ fs-anchored.f - descriptor-anchored lookup; the stat, removal and new-name
 \ rename of one name under a directory descriptor; on Linux also its other
 \ opens, links, renames, removals and directories, and the path an open
-\ descriptor names. A walk owns its task's work area and two fds. Each
-\ component opens relative to the live parent with O_NOFOLLOW (directories
-\ also O_DIRECTORY), so a replaced symlink cannot redirect a lookup and an
+\ descriptor names; a temp file with no name. A walk owns its task's work area
+\ and two fds. Each component opens relative to the live parent with
+\ O_NOFOLLOW (directories also O_DIRECTORY), so a replaced symlink cannot redirect a lookup and an
 \ open directory stays the anchor across a rename. The walk does not prove
 \ the anchor is the intended root, nor guard a lookup against cross-root
 \ renames, hard links, mounts or content changes.
@@ -451,6 +451,52 @@ public
 : TRY-MAKE-DIR-AT ( fd str n -- bool ) {: dir:fd name:str mode:n :}
    name A-NAME? 0= if A-REJECT false exit then
    dir FD>N name >PATHZ mode A-MKDIR-CALL A-DONE ;
+[then]
+
+private
+\ FS:MKTEMP's `<prefix>-<digits>`, unlinked at once: a process killed between
+\ the two leaves it.
+: TEMP-UNLINKED ( str -- fd ) {: prefix:str :}
+   prefix MKTEMP {: path:str file:fd :}
+   path >PATHZ OS-FILE:UNLINK 0 < if
+      ERRNO {: cause:n :}
+      file FD>N OS-FILE:CLOSE
+      s" remove" path cause E-FS-IO CANNOT-STOP
+   then
+   file ;
+
+HB-TARGET-LINUX? [if]
+95 constant A-EOPNOTSUPP                \ include/uapi/asm-generic/errno.h
+\ The root's unnamed file; none where its filesystem has no O_TMPFILE (NFS,
+\ CIFS). Opened by path, with no directory descriptor a later open could start
+\ at, so a compile records no read: its bytes are only those its caller writes.
+: TEMP-UNNAMED ( str -- option<fd> ) {: root:str :}
+   AT-CWD root >PATHZ A-TEMP-FLAGS MODE-PRIVATE-FILE OS-FILE:OPEN-AT
+   {: file:n :}
+   file 0 < if
+      OS-FILE:ERRNO A-EOPNOTSUPP = if OPTION:NONE exit then
+      root SIBLING-AT-FAIL
+   then
+   0 CAUSE! file >FD OPTION:SOME ;
+[then]
+
+public
+\ A new regular file of mode 0600 in the temp root, with FS:MKTEMP's checks and
+\ codes, read and written through the answer, the caller's, and gone with its
+\ last descriptor. On Linux it never has a name (O_TMPFILE), so it goes however
+\ the process ends; where the root's filesystem has no O_TMPFILE, and off
+\ Linux, FS:MKTEMP makes it and it is unlinked at once, so a process killed
+\ between the two leaves `<prefix>-<digits>`.
+HB-TARGET-LINUX? [if]
+: TEMP-FILE ( str -- fd ) {: prefix:str :}
+   prefix STR:LEN TEMP-ROOT TEMP-UNNAMED
+   MATCH option
+      some OF ENDOF
+      none OF prefix TEMP-UNLINKED ENDOF
+   ;MATCH ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: TEMP-FILE ( str -- fd ) TEMP-UNLINKED ;
 [then]
 
 ;package

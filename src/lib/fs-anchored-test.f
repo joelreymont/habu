@@ -13,6 +13,8 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/adt/result.f
 require src/lib/reason.f
+require src/lib/string.f
+require src/lib/os-file.f
 
 package FS-ANCHORED-TEST
 
@@ -563,11 +565,27 @@ HB-TARGET-LINUX? 0= [if]
    [: MISSING-DIR FS:OPEN-DIR-FOLLOW drop ;] E-FS-OPEN TTHROWSQ
    FS:ERRNO FS:ENOENT T= ;
 
+\ FS:TEMP-FILE's file is read and written through its descriptor and leaves no
+\ entry of its prefix in the temp root.
+variable TEMP-NAMED
+create TEMP-READ 8 allot
+: TEMP-NAME ( str -- )
+   s" habu-temp-file-test" STR:STARTS-WITH? if 1 TEMP-NAMED +! then ;
+: TEMP-FILES ( -- )
+   s" habu-temp-file-test" FS:TEMP-FILE {: t:fd :}
+   s" the unnamed temp file reads back what was written" T-LABEL
+   t s" unnamed" FD:WRITE-FULL
+   t FD>N TEMP-READ 7 0 OS-FILE:PREAD 7 T=
+   TEMP-READ 7 >str s" unnamed" T$=
+   s" the unnamed temp file has no entry in the temp root" T-LABEL
+   0 TEMP-NAMED !  FS:TEMP-DIR [: TEMP-NAME ;] FS-LIST:EACH  TEMP-NAMED @ 0 T=
+   t FS:CLOSE-DIR ;
+
 public
 : MAIN ( -- )
    T-RESET SETUP
    [: BASIC BAD-PATHS REPLACED TYPES FILE-OPENS ERRORS LEAKS PARALLEL
-      SEARCH-ONLY NAMED FOLLOWS ;]
+      SEARCH-ONLY NAMED FOLLOWS TEMP-FILES ;]
    [: BUF @ VEC:DELETE TMP$ FS:REMOVE-TREE ;] finally
    T-REPORT s" fs-anchored-test: ok" type cr ;
 ;package

@@ -9,7 +9,6 @@ require src/lib/ffi-abi.f
 require src/lib/zip-types.f
 require src/lib/zlib.f
 require src/lib/os-file.f
-require src/lib/fs-mutate.f
 require src/lib/memory.f
 require src/lib/allocator.f
 require src/lib/heap.f
@@ -86,11 +85,8 @@ STRUCTURE archive-rec DERIVE addr
    FIELD temp-fd n
    FIELD end64-off n
    FIELD dirty n
-   FIELD source-ptr ^u8
-   FIELD source-len n
    FIELD source-fd n
    FIELD snap-fd n
-   FIELD source-live n
    FIELD copy-buf ^u8
    FIELD directory-ptr ^u8
    FIELD raw-scratch ^u8
@@ -120,7 +116,6 @@ STRUCTURE input-rec DERIVE addr
    FIELD phase n
    FIELD last n
    FIELD kind n
-   FIELD fd n
    FIELD payload n
    FIELD compressed n
    FIELD fed n
@@ -305,12 +300,8 @@ variable SERIAL
    [: INPUT-REC-LINK ;] UNLINK
    STATE-RELEASE ;
 
-\ Ends the input's descriptor, E-FS-IO when its close fails, or its inflater.
+\ Ends a deflated input's inflater; no other input holds anything open.
 : SHUT-INPUT ( ^input-rec -- ) {: node:^ :}
-   node INPUT-REC-KIND @ 1 = if
-      node INPUT-REC-FD @ OS-FILE:CLOSE-ERRNO 0<> if E-FS-IO throw then
-      exit
-   then
    node INPUT-REC-KIND @ 3 = if
       node INPUT-REC-STREAM @ ZLIB:INFLATE-CLOSE
    then ;
@@ -318,12 +309,10 @@ variable SERIAL
 \ 0, or the code SHUT-INPUT threw.
 : CLOSE-INPUT ( ^input-rec -- n ) [: dup SHUT-INPUT ;] catch nip ;
 
-: WORSE-CODE ( n n -- n ) {: a:n b:n :}
-   a E-FS-IO = b E-FS-IO = or if E-FS-IO exit then
-   a 0<> if a else b then ;
+: FIRST-CODE ( n n -- n ) over 0<> if drop else nip then ;
 
 : CLOSE-ONE ( n ^input-rec -- n ) {: input:^ :}
-   input CLOSE-INPUT WORSE-CODE input INPUT-FREE ;
+   input CLOSE-INPUT FIRST-CODE input INPUT-FREE ;
 
 \ True while the archive owned an input, which it closes and frees.
 : CLOSE-NEXT ( n ^archive-rec -- n bool )
@@ -343,6 +332,8 @@ variable SERIAL
       some OF node ARCHIVE-REC-RAW-LEN @ OS-FILE:UNMAP-FILE 0<> ENDOF
    ;MATCH ;
 
+\ Releases all the archive holds and retires its handle once, then throws the
+\ first failure: an input's code, else E-FS-IO from a close or the unmap.
 : DISCARD-NODE ( ^archive-rec -- )
    {: node:^ :}
    node CLOSE-OWNED {: inputs:n :}
@@ -350,14 +341,9 @@ variable SERIAL
    node ARCHIVE-REC-SOURCE-FD @ dup 0 >= if CLOSE-FAILED? or else drop then
    node ARCHIVE-REC-SNAP-FD @ dup 0 >= if CLOSE-FAILED? or else drop then
    node UNMAP-FAILED? or
-   node ARCHIVE-REC-SOURCE-LIVE @ 0<> if
-      node ARCHIVE-REC-SOURCE-PTR @ node ARCHIVE-REC-SOURCE-LEN @ >str
-      FS:CLEANUP-FORGET
-      node ARCHIVE-REC-SOURCE-PTR @ OS-FILE:UNLINK 0<> or
-   then
    node FORGET-ARCHIVE
-   if E-FS-IO throw then
-   inputs 0<> if inputs throw then ;
+   inputs 0<> if inputs throw then
+   if E-FS-IO throw then ;
 
 ;using
 ;using
