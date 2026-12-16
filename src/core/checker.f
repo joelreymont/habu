@@ -2903,8 +2903,8 @@ UK-EXACT UNIFY-KIND !
 $7FFFFFFFFFFFFFFF 32 / constant MAXPUSH
 SCRATCH{
 variable SPN   TABLE-BASE SPA-P   variable SPA-CAP
-TABLE-BASE ROWSEEN-P   \ one cell per push node: the stamp ROW-COMMON's latest walk left on it
-variable ROWSEEN-GEN   \ even; a ROW-COMMON walk stamps its two chains GEN and GEN+1
+TABLE-BASE ROWSEEN-P   \ two cells per push node: ROW-MEET's latest stamp on it, its position
+variable ROWSEEN-GEN   \ even; a ROW-MEET walk stamps its two chains GEN and GEN+1
 }SCRATCH
 : SPA ( -- ^n ) SPA-P @ ;
 
@@ -2915,7 +2915,7 @@ variable ROWSEEN-GEN   \ even; a ROW-COMMON walk stamps its two chains GEN and G
    need MAXPUSH-INIT max
    SPA-CAP @ MAXPUSH 2 / <= IF SPA-CAP @ 2 * max THEN {: nc:n :}
    SPA-P @ SPA-CAP @ 32 * nc 32 * ARENA-BYTES-GROW SPA-P !
-   ROWSEEN-P @ SPA-CAP @ cells nc cells ARENA-BYTES-GROW ROWSEEN-P !
+   ROWSEEN-P @ SPA-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW ROWSEEN-P !
    nc SPA-CAP ! ;
 
 : MK-PUSH ( n n -- n )
@@ -10376,15 +10376,6 @@ PTR-VARIABLE TBASE  variable TBLEN  variable TI  variable TSTART
    TADDR c@ ;
 
 
-\ ROW ROW-TERMS less CUT ROW-TERMS for a CUT that ROW-COMMON gave with ROW: a CUT
-\ off ROW's chain is a terminal, which counts no terms.
-: TERMS-ABOVE ( n n -- n ) {: row:n cut:n :}
-   cut R-RES {: c:n :}
-   0 row
-   BEGIN R-RES dup TAG S-PUSH =  over c <>  and WHILE
-      P>REST swap 1 + swap
-   REPEAT drop ;
-
 \ Whether ROW ROW-TERMS exceeds K, walking at most K+1 nodes.
 : TERMS-OVER? ( n n -- bool ) {: row:n k:n :}
    row 0
@@ -10750,13 +10741,11 @@ variable QDEPTH
       1 +
    REPEAT drop ;
 
-\ Linear values a step made (above 0) or lost (below 0) since rows pre and rpre,
-\ counted above node cut, below which its data row shares pre's cells: the
-\ step's bindings may show linear values pre already held. A return row that
-\ resolves to rpre's node changed nothing.
+\ Linear values a step made (above 0) or lost (below 0) since rows pre and rpre, the
+\ data row's counted above resolved node cut: below it are pre's cells, which binds may show.
 : LIN-DELTA-ABOVE ( n n n -- n ) {: pre:n rpre:n cut:n :}
-   cut R-RES {: c:n :}  RCUR @ R-RES {: r:n :}  rpre R-RES {: rp:n :}
-   DCUR @ c LIN-ROW-ABOVE  pre c LIN-ROW-ABOVE -
+   RCUR @ R-RES {: r:n :}  rpre R-RES {: rp:n :}
+   DCUR @ cut LIN-ROW-ABOVE  pre cut LIN-ROW-ABOVE -
    r rp = IF EXIT THEN
    r LIN-ROW-COUNT +  rp LIN-ROW-COUNT - ;
 
@@ -11472,31 +11461,42 @@ variable XR-AT  variable XR-N  variable XR-END  variable XR-K   \ the row compar
 : XBASE-R ( -- n )
    QDEPTH @ 0=  SGRIN @ 0 <>  and IF SGRIN @ ELSE RBROW @ THEN ;
 
-\ Whether the other walk stamped push node X OTHER first; else X takes MINE.
-: ROW-MET? ( n n n -- bool ) {: x:n other:n mine:n :}
-   x TAG S-PUSH <> IF RES-FALSE EXIT THEN
-   x PAY cells ROWSEEN-P @ + {: s:^ :}
-   s @ other = IF RES-TRUE EXIT THEN
-   mine s !  RES-FALSE ;
+\ The position the other walk left on push node X if it stamped X OTHER;
+\ else X takes stamp MINE and position AT.
+: ROW-MET? ( n n n n -- n bool ) {: x:n other:n mine:n at:n :}
+   x TAG S-PUSH <> IF 0 RES-FALSE EXIT THEN
+   x PAY 2 * cells ROWSEEN-P @ + {: s:^ :}
+   s @ other = IF s 8 + @ RES-TRUE EXIT THEN
+   mine s !  at s 8 + !  0 RES-FALSE ;
 
-\ The row a throwing TOKEN leaves: the pre-op and the post-op row are the same
-\ chain below the token's cells, so the deepest node the two share IS that row.
-: ROW-COMMON ( n n -- n )
-   {: pre:n post:n :}
-   pre R-RES {: a:n :}  post R-RES {: b:n :}
-   a b = IF a EXIT THEN
+\ X's walk at position S one push down from push node A. A position is twice
+\ the pushes passed, plus 1 once one of X's had a loss.
+: MEET-DOWN ( n n -- n n )
+   swap 2 +  over P>LOST 0 <> IF 1 or THEN  swap P>REST R-RES ;
+
+\ Meet M with the pushes and loss the two walks' positions hold.
+: MEET-AT ( n n n -- n n n n ) {: xs:n m:n ys:n :}
+   m  xs 1 rshift  ys 1 rshift  xs 1 and negate ;
+
+: MEET-THERE ( n n n n n -- n n n n ) {: xs:n a:n ys:n b:n at:n :}
+   at b ys MEET-AT ;
+
+\ The deepest node rows X and Y share, resolved, else X's terminal; the pushes
+\ each holds above it; -1 if one of X's above it has a loss, else 0.
+: ROW-MEET ( n n -- n n n n ) {: x:n y:n :}
+   x R-RES {: a:n :}  y R-RES {: b:n :}
+   a b = IF a 0 0 0 EXIT THEN
    ROWSEEN-GEN @ 2 + dup ROWSEEN-GEN ! {: g:n :}
-   a b
+   0 a 0 b                               \ ( xs a ys b )
    BEGIN
-      over g 1 + g ROW-MET? IF drop EXIT THEN
-      dup g g 1 + ROW-MET? IF nip EXIT THEN
-      2dup = IF drop EXIT THEN
-      over TAG S-PUSH =  over TAG S-PUSH =  or
+      2over swap g 1 + g rot ROW-MET? IF nip nip MEET-AT EXIT THEN drop
+      2dup swap g g 1 + rot ROW-MET? IF MEET-THERE EXIT THEN drop
+      2over nip TAG S-PUSH =  over TAG S-PUSH =  or
    WHILE
-      over TAG S-PUSH = IF swap P>REST R-RES swap THEN
-      dup TAG S-PUSH = IF P>REST R-RES THEN
+      2swap dup TAG S-PUSH = IF MEET-DOWN THEN 2swap
+      dup TAG S-PUSH = IF P>REST R-RES  swap 2 + swap THEN
    REPEAT
-   drop ;
+   drop MEET-AT ;
 
 \ ---- the seeds of a quotation literal's window -----------------------------
 \ An unbound window reaches no cell to seed: each is seeded as the window grows
@@ -11552,7 +11552,7 @@ variable XR-AT  variable XR-N  variable XR-END  variable XR-K   \ the row compar
 \ token ran may have changed it: the live row's copy names no input.
 : WIN-STEP ( -- )
    WIN-GROWN? 0= IF EXIT THEN
-   DCUR @ WIN-TAIL @ ROW-COMMON R-RES {: cut:n :}
+   DCUR @ WIN-TAIL @ ROW-MEET 2drop drop {: cut:n :}
    cut TAG S-PUSH = IF DCUR @ cut ROW-CUT-PROOF DCUR ! THEN
    WIN-SEED ;
 
@@ -11596,15 +11596,6 @@ variable XR-AT  variable XR-N  variable XR-END  variable XR-K   \ the row compar
 \ Explicit effect windows lose positive value identity. Lost lineage flows from
 \ every consumed cell to every explicit result, on either stack. base: a
 \ resolved node.
-: ROW-WINDOW-LOST ( n n -- n )
-   {: base:n :}
-   BEGIN R-RES dup base <> WHILE
-      dup TAG S-PUSH <> IF drop 0 EXIT THEN
-      dup P>LOST 0 <> IF drop -1 EXIT THEN
-      P>REST
-   REPEAT drop 0 ;
-
-\ base: a resolved node.
 : ROW-OUTPUT-LOSS ( n n n -- n )
    {: row:n base:n lost:n :}
    row R-RES {: node:n :}
@@ -11622,16 +11613,17 @@ variable UNJ-PD   variable UNJ-PR   \ the token's pre-token data and return rows
 variable UNJ-WF0                    \ the width-fact count before the token
 variable LG-PRE   variable LG-ROW   \ the last STEP-LINEAGE's pre and the data row it gave
 variable LG-CUT   variable LG-LOST  \ its node shared with pre and its window's loss
+variable LG-POPPED                  \ pre's pushes above that node
 variable LG-BINDS                   \ BIND-GEN once its copies were made
 }SCRATCH
 
 \ The step's data row and the node it shares with pre, below which the cells
 \ are pre's own.
 : STEP-LINEAGE ( n n -- n n ) {: pre:n post:n :}
-   pre post ROW-COMMON {: common:n :}
-   pre common ROW-WINDOW-LOST {: lost:n :}
+   pre post ROW-MEET nip {: common:n popped:n lost:n :}
    post common lost ROW-OUTPUT-LOSS {: row:n :}
-   pre LG-PRE !  row LG-ROW !  common LG-CUT !  lost LG-LOST !  BIND-GEN @ LG-BINDS !
+   pre LG-PRE !  row LG-ROW !  common LG-CUT !  popped LG-POPPED !  lost LG-LOST !
+   BIND-GEN @ LG-BINDS !
    row common ;
 
 : SPLICE-OPEN? ( n -- bool ) {: t:n :}   \ a cell whose physical width is not known yet
@@ -12045,20 +12037,17 @@ EXPORT CHECKER-QUOT-FRESH:REQUOT
    0 SCOPE-INTRO-ON !
    0 FORALL-OPEN-ON ! ;
 
-\ Also the node the new data row shares with pd: the copies the loss makes
-\ above it are new nodes, so the new row meets pd there too. While od is the
-\ row STEP-LINEAGE gave from pd and no bind moved, its cut and loss stand, and
-\ od already holds the copies a loss no greater makes; so nothing run between
-\ the two may write a proof or a loss into a push node it did not make.
-: TWO-ROW-LOSS ( n n n n -- n n n ) {: pd:n pr:n od:n orow:n :}
+\ Also the node the new data row shares with pd and pd's pushes above it. STEP-LINEAGE's hold
+\ while od is its row and no bind moved: nothing between may write into a push it did not make.
+: TWO-ROW-LOSS ( n n n n -- n n n n ) {: pd:n pr:n od:n orow:n :}
    pd LG-PRE @ =  od LG-ROW @ =  and  BIND-GEN @ LG-BINDS @ =  and {: kept:bool :}
-   kept IF LG-CUT @ ELSE pd od ROW-COMMON THEN {: cd:n :}
-   pr orow ROW-COMMON {: cr:n :}
-   kept IF LG-LOST @ ELSE pd cd ROW-WINDOW-LOST THEN {: dlost:n :}
-   dlost pr cr ROW-WINDOW-LOST or {: lost:n :}
+   kept IF LG-CUT @ LG-POPPED @ LG-LOST @ ELSE pd od ROW-MEET nip THEN
+   {: cd:n popped:n dlost:n :}
+   pr orow ROW-MEET nip nip {: cr:n rlost:n :}
+   dlost rlost or {: lost:n :}
    kept  lost dlost =  and IF od ELSE od cd lost ROW-OUTPUT-LOSS THEN
    orow cr lost ROW-OUTPUT-LOSS
-   cd ;
+   cd popped ;
 
 : ROW-TOP-LOST ( n n -- n ) {: cnt:n :}
    0 BEGIN dup cnt < WHILE
@@ -12094,7 +12083,7 @@ variable XM-K   variable XM-CT   variable XM-ET   \ callee term; a pair's caller
 : CALL-EDGE-MASK ( n n n n n -- n ) {: pre:n post:n keep:n base:n din:n :}
    pre base XMASK-OF XM-ACC !
    XM-ACC @ 0= IF 0 EXIT THEN                \ not comparable, or nothing intact
-   pre  pre post ROW-COMMON TERMS-ABOVE {: popped:n :}
+   pre post ROW-MEET 2drop nip {: popped:n :}
    0 XM-I !  0 XM-K !
    pre din
    BEGIN XM-I @ popped < WHILE               \ ( caller row, callee row or 0 )
@@ -12465,7 +12454,7 @@ XEDGES-MASK-INSTALL
 \ Row POST after Q's run from PRE of the cell under fact PF, its type's row open:
 \ from the deepest node both share down, only the facts that run keeps.
 : ROW-RUN-CUT ( n n n n -- n ) {: pre:n post:n pf:n q:n :}
-   pre post ROW-COMMON R-RES {: cut:n :}
+   pre post ROW-MEET 2drop drop {: cut:n :}
    cut TAG S-PUSH <> IF post EXIT THEN
    pf CP-QUOT? 0= IF post cut  pf ARG-NOW 0<>  ROW-RUN-AT EXIT THEN
    pf CP-TYPE q cut KEPT-SHIFT {: a:n :}
@@ -20258,7 +20247,7 @@ variable CALL-DEAD
       rout RCUR !
    then
    E-AK-CLAIM
-   pd pr DCUR @ RCUR @ TWO-ROW-LOSS {: od:n orow:n cd:n :}
+   pd pr DCUR @ RCUR @ TWO-ROW-LOSS {: od:n orow:n cd:n popped:n :}
    od DCUR !  orow RCUR !
    \ A callee runs its quotation inputs over the row its input or output names: a
    \ cell there keeps its fact only where each such input's own term leaves it in place.
@@ -20269,7 +20258,7 @@ variable CALL-DEAD
       DCUR @ cut kept ROW-CUT-KEEP DCUR !
       pd cut thrown ROW-CUT-KEEP {: xpd:n :}
       xpd XE-XPD !
-      xpd  pd cut TERMS-ABOVE  ROW-SKIP XE-XPOST !
+      xpd popped ROW-SKIP XE-XPOST !
    THEN
    scopes regions din dout rin rout SCOPE-INTRO-FENCE-XT
    h LIN-EFF-PASS
@@ -26209,7 +26198,7 @@ variable CURSYM
    CURSYM @ NORET-PASS@ {: pass:n :}
    pass 0= IF EXIT THEN
    WIN-STEP
-   DCUR @  XE-PD @ DCUR @ ROW-COMMON TERMS-ABOVE {: made:n :}
+   XE-PD @ DCUR @ ROW-MEET drop nip nip {: made:n :}
    PASS-OUTS made min 0 ?do
       pass i PASS-INPUT {: j:n :}
       j 0 <> IF
@@ -26307,7 +26296,7 @@ variable NZ-UNSET
 
 \ The cells a call popped from row PRE to leave row POST.
 : NZ-POPPED ( n n -- n ) {: pre:n post:n :}
-   pre  pre post ROW-COMMON TERMS-ABOVE ;
+   pre post ROW-MEET 2drop nip ;
 
 \ The popped cell on top of ROW, and whether its pairing with the callee's
 \ input is still exact.
@@ -28200,9 +28189,9 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
    dup CP-KIND CP-CODE <> IF drop EXIT THEN
    CP-ID {: id:n :}
    prer R-RES RCUR @ R-RES <> IF EXIT THEN
-   pre DCUR @ ROW-COMMON {: base:n :}
-   pre base TERMS-ABOVE 1 <> IF EXIT THEN
-   DCUR @ base TERMS-ABOVE 1 <> IF EXIT THEN
+   pre DCUR @ ROW-MEET drop rot drop {: popped:n made:n :}
+   popped 1 <> IF EXIT THEN
+   made 1 <> IF EXIT THEN
    DCUR @ R-RES {: output:n :}
    output TAG S-PUSH <> IF EXIT THEN
    output P>TYPE T-RES CC-BOOL MK-CON <> IF EXIT THEN
@@ -29967,7 +29956,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    dout DCUR !
    hasr 0 <> IF rin RSUNI-IN  rout RCUR ! THEN
    E-AK-CLAIM
-   pd pr DCUR @ RCUR @ TWO-ROW-LOSS drop {: od:n orow:n :}
+   pd pr DCUR @ RCUR @ TWO-ROW-LOSS 2drop {: od:n orow:n :}
    od DCUR !  orow RCUR !
    \ The call keeps what the definition keeps on each stack, known once it closes.
    OK @ 0 <> IF
@@ -30495,7 +30484,8 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
            kept  miss 0= and  dopen 0= and IF
               bef rbef dtail rtail LIN-DELTA-CUT LIN-REJECT
            ELSE
-              bef rbef  bef DCUR @ ROW-COMMON  rbef RCUR @ ROW-COMMON
+              bef rbef  bef DCUR @ ROW-MEET 2drop drop
+              rbef RCUR @ ROW-MEET 2drop drop
               LIN-DELTA-CUT LIN-REJECT
            THEN
         THEN

@@ -585,7 +585,7 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
    TKF TKFU @ >str SPELLED-STEP? IF EXIT THEN
    rec CALL-IMM? IF REJECT-IMMEDIATE THEN
    s IMM-SKIP? IF EXIT THEN
-   DCUR @ XE-PD !  RCUR @ XE-PR !  0 XE-XPD !  0 XE-XPOST !  \ the pre-op rows ROW-COMMON needs below
+   DCUR @ XE-PD !  RCUR @ XE-PR !  0 XE-XPD !  0 XE-XPOST !
    0 CALL-DEAD !
    TKF TKFU @ >str DO-TOK
    CALL-SETTLE
@@ -3646,7 +3646,7 @@ variable STEP-RUNS
    \ INHSET holds the word's own facts too: a top-level call charges them.
    INHSET @  sym CTL-INHERITED-SYM invert and  STEP-RUNS !
    sym RECOVERY-LIVE STEP-LOST !
-   STEP-ROW @ DCUR @ ROW-COMMON {: rest:n :}
+   STEP-ROW @ DCUR @ ROW-MEET 2drop drop {: rest:n :}
    STEP-ROW @ ROW-CELLS rest ROW-CELLS - {: took:n :}
    TOP-XPORT-K took - 0 max {: kept:n :}
    took kept + STEP-TAKEN !
