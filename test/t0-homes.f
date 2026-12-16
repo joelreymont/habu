@@ -1,10 +1,12 @@
 \ t0-homes.f - tier 0's homes, x21 to x24 on arm64, which keep a local's cell
 \ across a call (THE HOMES in src/habu/t0.f), package T0-HOMES. Each case reads
 \ homed locals after something that writes the homes or could take one: a
-\ callee's binds, a throw, `execute`, a frame past an `stp`'s reach and a bind
-\ while a home's value waits on the stack.
+\ callee's binds, a throw, `execute`, a frame past an `stp`'s reach, a bind
+\ while a home's value waits on the stack and a join that ends the frame,
+\ restoring the homes, while one's value waits on the stack.
 
 require src/lib/test/assert.f
+require src/lib/adt/nullable.f
 
 package T0-HOMES
 private
@@ -53,6 +55,29 @@ private
    0= if drop 1000 exit else {: a:n :} a SPIN drop a 5 then
    {: b:n :} b SPIN drop b + ;
 
+\ The first arm leaves by `exit`, so `then` keeps the second's stack, where x's
+\ value waits in its home; no use follows, so the join ends the frame the
+\ second arm made and restores the caller's home.
+: DEAD-FIRST ( n -- n )
+   dup 0= if drop 0 exit else {: x:n :} x SPIN drop x then 1+ ;
+
+: DEAD-FIRST-LAST ( n -- n )
+   dup 0= if drop 0 exit else {: x:n :} x SPIN drop x then ;
+
+\ A niche MATCH is an `if` on its cell: the same join at `;MATCH`.
+: NICHE-DEAD-FIRST ( nullable<n> -- n )
+   MATCH nullable
+      none OF 0 exit ENDOF
+      some OF @ {: x:n :} x SPIN drop x ENDOF
+   ;MATCH 1+ ;
+
+variable FIVE  5 FIVE !
+
+\ Each holds 777 in its own first home across the call.
+: AROUND-DEAD ( n -- n n ) 777 {: y:n :} DEAD-FIRST y ;
+: AROUND-LAST ( n -- n n ) 777 {: y:n :} DEAD-FIRST-LAST y ;
+: AROUND-NICHE ( -- n n ) 777 {: y:n :} FIVE NULLABLE:SOME NICHE-DEAD-FIRST y ;
+
 public
 
 : HOMED ( -- )
@@ -66,6 +91,12 @@ public
    0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29
    30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 WIDE-HOMED 2016 T=
    s" tier 0's bind takes no home a value on the stack holds" T-LABEL
-   7 1 P1 12 T= ;
+   7 1 P1 12 T=
+   s" tier 0's join that ends the frame keeps a home's value on the stack" T-LABEL
+   5 AROUND-DEAD 777 T= 6 T=
+   s" tier 0's join before `;` keeps a home's value on the stack" T-LABEL
+   5 AROUND-LAST 777 T= 5 T=
+   s" tier 0's niche MATCH join keeps a home's value on the stack" T-LABEL
+   AROUND-NICHE 777 T= 6 T= ;
 
 ;package

@@ -375,8 +375,11 @@ compiled for itself, because it is all one anonymous mapping.
 by the hb that was profiled, puts the engine's names back from the `.map` its
 build wrote beside it, so copy an hb with its `.map`. The program's own words
 stay hex: the map names only the engine's. On arm64 every Habu word that calls
-keeps the standard frame record, so `perf record --call-graph fp` and a
-debugger's backtrace follow Habu frames.
+keeps the standard frame record while it calls, so `perf record --call-graph
+fp` and a debugger's backtrace follow Habu frames. A sample or stop where a
+word holds no frame (before it makes it or after a join ends it), as in a word
+that calls nothing, finds the word's return address in x30 only, so the
+frame-pointer walk skips its caller.
 
 ```
 perf record --buildid-mmap -g --user-callchains -e cycles:u bin/hb --load prog.f

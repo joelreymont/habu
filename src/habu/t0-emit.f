@@ -264,15 +264,44 @@ DYNAMIC-BUFFER CACHE-KEYS n           \ entry k's CACHE-KEY from k*EMIT-VREGS
    from CACHE-MASK @ to CACHE-MASK !
    EMIT-VREGS 0 ?do from i KEPT-KEY @ to i KEPT-KEY ! loop ;
 
+\ ---- the frame ---------------------------------------------------------------
+\ THE FRAME. A unit's machine frame holds its slots, record cells, saved homes
+\ and, on a target that keeps one, the frame record. A target that fills
+\ EMIT-FRAME-XT makes the frame only on the paths that use it: each emitted
+\ path is MADE or NOT-MADE (FRAME-MADE), NOT-MADE at a unit's start. A call,
+\ `execute`, a home's bind and a slot, env or record cell's store or load run
+\ `true EMIT-FRAME` first; a tail branch is no use. Its return and tail branch
+\ end the frame only where it is MADE. The front end makes it before some
+\ structures and brings every arrival at a join to the state of the path its
+\ opener left (src/habu/t0.f THE FRAME). On any other target FRAME-MADE stays
+\ true, nothing is emitted, and the frame is made at the unit's start.
+
+\ An xt as the number its cell holds: 0 while unset.
+CAST: CALLABLE>N ( [ R -- S ] -- n )
+
+TYPED-VARIABLE FRAME-MADE bool
+ARCHES TYPED-BUFFER EMIT-FRAME-XT [ bool -- ]
+
+: EMIT-FRAME? ( -- bool ) CUR @ EMIT-FRAME-XT @ CALLABLE>N 0<> ;
+
+\ A unit begins with no frame where the target makes it on its paths.
+: FRAME-RESET ( -- ) EMIT-FRAME? 0= FRAME-MADE ! ;
+
+\ Make or end the frame so FRAME-MADE is the flag.
+: EMIT-FRAME ( bool -- ) {: made:bool :}
+   made bool>n FRAME-MADE @ bool>n = if exit then
+   made CUR @ EMIT-FRAME-XT @ execute
+   made FRAME-MADE ! ;
+
 \ ---- the homes ---------------------------------------------------------------
 \ THE HOMES. The last EMIT-HOMES integer vregs are homes, registers every call
-\ preserves: a unit that binds one saves it on entry and restores it on every
-\ way out, a catch gives it back to the word that caught, and foreign code
-\ preserves it. The front end binds a local's cell into a home (HOME-BIND
-\ before the one write of it) and only reads it after, so the cell lives
-\ across calls. Any other write of a home throws E-T0-OPERAND as it is emitted
-\ (WRITES). HOMES is one past the highest home the open unit binds, which the
-\ emitter's frame saves.
+\ preserves: a unit that binds one saves it when it makes its frame and
+\ restores it wherever it ends the frame, a join's end included, a catch gives
+\ it back to the word that caught, and foreign code preserves it. The front
+\ end binds a local's cell into a home (HOME-BIND before the one write of it)
+\ and only reads it after, so the cell lives across calls. Any other write of
+\ a home throws E-T0-OPERAND as it is emitted (WRITES). HOMES is one past the
+\ highest home the open unit binds, which the emitter's frame saves.
 ARCHES TYPED-BUFFER EMIT-HOMES-N n
 : EMIT-HOMES ( -- n ) CUR @ EMIT-HOMES-N @ ;
 
@@ -290,6 +319,7 @@ variable BOUND                        \ the home HOME-BIND allows the next write
 : HOMES-RESET ( -- ) 0 HOMES !  -1 BOUND ! ;
 
 : HOME-BIND ( vreg -- ) VREG>N {: v:n :}
+   true EMIT-FRAME
    v BOUND !
    v EMIT-IREGS EMIT-HOMES - - 1+  HOMES @ max  HOMES ! ;
 
@@ -330,9 +360,6 @@ ARCHES TYPED-BUFFER EMIT-PATCH-XT [ n -- ]
 ARCHES TYPED-BUFFER EMIT-SLOT-CLOSE-XT [ -- ]
 ARCHES TYPED-BUFFER EMIT-CB-STUB-XT [ -- n ]
 
-\ An xt as the number its cell holds: 0 while unset.
-CAST: CALLABLE>N ( [ R -- S ] -- n )
-
 : FILLED ( [ R -- S ] -- [ R -- S ] )
    dup CALLABLE>N 0= if E-T0-UNFILLED throw then ;
 
@@ -344,7 +371,7 @@ CAST: CALLABLE>N ( [ R -- S ] -- n )
 
 : EMIT-OPEN ( -- )
    SITES-CLEAR  0 PLACED-AT !  construct emission open PHASE !
-   EMIT-VREGS CACHE-KEY-RESERVE  CACHE-CLEAR  HOMES-RESET
+   EMIT-VREGS CACHE-KEY-RESERVE  CACHE-CLEAR  HOMES-RESET  FRAME-RESET
    CUR @ EMIT-OPEN-XT @ execute ;
 
 \ Begin quotation unit n, which EMIT-ADDR-QUOT named, and bind the address
@@ -352,14 +379,14 @@ CAST: CALLABLE>N ( [ R -- S ] -- n )
 \ far.
 : EMIT-QUOT-OPEN ( n -- )
    SLOT? if E-T0-SLOT throw then
-   CACHE-CLEAR  HOMES-RESET
+   CACHE-CLEAR  HOMES-RESET  FRAME-RESET
    CUR @ EMIT-QUOT-OPEN-XT @ execute ;
 
 \ Begin the next unit with no address bound to it: a body after its entry unit,
 \ or a does> definer's empty clause, whose parent pushes no clause address.
 : EMIT-UNIT-OPEN ( -- )
    SLOT? if E-T0-SLOT throw then
-   CACHE-CLEAR  HOMES-RESET
+   CACHE-CLEAR  HOMES-RESET  FRAME-RESET
    CUR @ EMIT-UNIT-OPEN-XT @ FILLED execute ;
 
 \ Leave the word, from the middle of its body or at its end.
@@ -439,9 +466,9 @@ ARCHES TYPED-BUFFER EMIT-SLOT-LOAD-XT [ vreg n -- ]
 \ EMIT-SLOT-LOAD move a cell between a vreg and slot k.
 : EMIT-SLOTS ( n -- ) CUR @ EMIT-SLOTS-XT @ execute ;
 : EMIT-SLOT-STORE ( vreg n -- )
-   2dup CACHE-FILE  CUR @ EMIT-SLOT-STORE-XT @ execute ;
+   true EMIT-FRAME  2dup CACHE-FILE  CUR @ EMIT-SLOT-STORE-XT @ execute ;
 : EMIT-SLOT-LOAD ( vreg n -- )
-   over WRITES  2dup CACHE-FILE
+   true EMIT-FRAME  over WRITES  2dup CACHE-FILE
    CUR @ EMIT-SLOT-LOAD-XT @ execute ;
 
 \ A reading quotation's record lies in the frame of the unit it is written in, on Wasm in
@@ -458,19 +485,20 @@ ARCHES TYPED-BUFFER EMIT-ENV-LOAD-XT [ vreg n -- ]
 
 \ The open unit is a reading quotation and keeps the record's address it was
 \ called with; its first instruction, after EMIT-REC-CELLS when both are called.
-: EMIT-ENV-OPEN ( -- ) CUR @ EMIT-ENV-OPEN-XT @ FILLED execute ;
+: EMIT-ENV-OPEN ( -- ) true EMIT-FRAME  CUR @ EMIT-ENV-OPEN-XT @ FILLED execute ;
 
 \ Store the vreg into record cell n of the open unit.
-: EMIT-REC-STORE ( vreg n -- ) CUR @ EMIT-REC-STORE-XT @ FILLED execute ;
+: EMIT-REC-STORE ( vreg n -- )
+   true EMIT-FRAME  CUR @ EMIT-REC-STORE-XT @ FILLED execute ;
 
 \ The vreg becomes the quotation value of the record starting at record cell n.
 : EMIT-REC-QUOT ( n vreg -- )
-   dup WRITES  CUR @ EMIT-REC-QUOT-XT @ FILLED execute ;
+   true EMIT-FRAME  dup WRITES  CUR @ EMIT-REC-QUOT-XT @ FILLED execute ;
 
 \ The vreg becomes cell n of the record the open unit was called with; cell 0
 \ is its code address.
 : EMIT-ENV-LOAD ( vreg n -- )
-   over WRITES  2dup invert CACHE-FILE
+   true EMIT-FRAME  over WRITES  2dup invert CACHE-FILE
    CUR @ EMIT-ENV-LOAD-XT @ FILLED execute ;
 
 \ ---- arithmetic --------------------------------------------------------------
@@ -653,16 +681,18 @@ ARCHES TYPED-BUFFER EMIT-TAIL-UNIT-XT [ n -- ]
 ARCHES TYPED-BUFFER EMIT-EXECUTE-XT [ vreg -- ]
 
 \ A call or tail branch to address to, for the token at body offset loc.
-: EMIT-CALL ( n n -- ) CACHE-CLEAR  CUR @ EMIT-CALL-XT @ execute ;
+: EMIT-CALL ( n n -- ) true EMIT-FRAME  CACHE-CLEAR  CUR @ EMIT-CALL-XT @ execute ;
 : EMIT-TAIL ( n n -- ) CACHE-CLEAR  CUR @ EMIT-TAIL-XT @ execute ;
 
 \ `execute` of the xt in x, run in this body's frame as the kernel's primitive
 \ runs it; x is written, and every other vreg is as after a call.
 : EMIT-EXECUTE ( vreg -- )
-   dup WRITES  CACHE-CLEAR  CUR @ EMIT-EXECUTE-XT @ FILLED execute ;
+   true EMIT-FRAME  dup WRITES  CACHE-CLEAR
+   CUR @ EMIT-EXECUTE-XT @ FILLED execute ;
 
 \ A call or tail branch to unit n of this emission, which may begin later.
-: EMIT-CALL-UNIT ( n -- ) CACHE-CLEAR  CUR @ EMIT-CALL-UNIT-XT @ execute ;
+: EMIT-CALL-UNIT ( n -- )
+   true EMIT-FRAME  CACHE-CLEAR  CUR @ EMIT-CALL-UNIT-XT @ execute ;
 : EMIT-TAIL-UNIT ( n -- ) CACHE-CLEAR  CUR @ EMIT-TAIL-UNIT-XT @ execute ;
 
 \ ---- control -----------------------------------------------------------------

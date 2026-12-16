@@ -20,8 +20,13 @@
 \ and a new unit forget them.
 \
 \ PLACE (src/habu/t0-place.f) places the units. A unit that calls (LINKED) or
-\ binds a home keeps the standard frame record, so a debugger or `perf
-\ --call-graph fp` follows the chain; a `ret` and a tail `b` take an epilogue.
+\ binds a home keeps the standard frame record while it calls, so a debugger or
+\ `perf --call-graph fp` follows the chain. The frame is made only on the paths
+\ that use it (src/habu/t0-emit.f THE FRAME): FRAME inserts the prologue or an
+\ epilogue, and a `ret` or tail `b` takes an epilogue where the frame is made.
+\ A sample or a stop where a word holds no frame (before it makes it or after a
+\ join ends it) finds its return address in x30 and its caller's record in
+\ x29, as in a leaf.
 \ The record is the frame's bottom LINK-BYTES, under PLACE's cells, so one `stp`
 \ makes a frame of at most PAIR-MAX bytes and one `ldp` ends it; a unit that
 \ keeps cells but has no record leaves those bytes unused. The homes the unit
@@ -474,7 +479,12 @@ variable PEEP-P
    k at to BR-WORD  at W32! ;
 
 \ ---- the body ----------------------------------------------------------------
-: RETURN ( -- ) EPI+  ENC-RET W ;
+: RETURN ( -- ) FRAME-MADE @ if EPI+ then  ENC-RET W ;
+
+\ The frame made or ended here; the insertion splits the peephole's words.
+: FRAME ( bool -- ) PEEP-OFF  if PRO+ else EPI+ then ;
+
+: NOP ( ^VEC:vector<u8> -- ) ENC-NOP swap W32+ ;
 
 : SLOT-CLOSE ( -- )
    RETURN PLACE:CLOSE
@@ -915,7 +925,7 @@ variable PEEP-P
 
 : TAIL ( n n -- )
    {: to:n loc:n :}
-   EPI+
+   FRAME-MADE @ if EPI+ then
    HERE-OFF NEMIT:TAIL to loc PCALL+
    0 ENC-B W ;
 
@@ -926,7 +936,7 @@ variable PEEP-P
    0 ENC-BL W ;
 
 : TAIL-UNIT ( n -- ) {: u:n :}
-   EPI+
+   FRAME-MADE @ if EPI+ then
    HERE-OFF u true UNIT+
    0 ENC-B W ;
 
@@ -1113,6 +1123,7 @@ variable PEEP-P
    ['] FOP k EMIT-FOP-XT !
    ['] FFLAG k EMIT-FFLAG-XT !
    ['] FMUL-ADD k EMIT-FMA-XT !
+   ['] FRAME k EMIT-FRAME-XT !
    ['] INT>FLOAT k EMIT-S>F-XT !
    ['] FLOAT>INT k EMIT-F>S-XT !
    ['] DISP? k EMIT-DISP?-XT !
@@ -1171,6 +1182,7 @@ variable PEEP-P
    ['] HEAD k PLACE:HEAD-XT !
    ['] PROLOGUE k PLACE:PROLOGUE-XT !
    ['] EPILOGUE k PLACE:EPILOGUE-XT !
+   ['] NOP k PLACE:NOP-XT !
    ['] UNIT-PUT k PLACE:UNIT-PUT-XT !
    ['] ADR-PUT k PLACE:ADR-PUT-XT !
    ['] BRANCH-LEN k PLACE:BRANCH-LEN-XT !

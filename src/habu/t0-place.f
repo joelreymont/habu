@@ -4,10 +4,14 @@
 \ An emitter appends the open unit's body to RAW and files each site it must
 \ find again at its raw offset, HERE-OFF. CLOSE appends the placed unit to OUT:
 \ its head, then the body with RELAX's insertions. PRO+ inserts a prologue,
-\ which makes the frame, before the instruction emitted next, and each unit
-\ files one at its start; EPI+ inserts an epilogue, which ends it, before the
-\ way out emitted next. BR+ files a branch, whose placeholder is its hole, and
-\ MARK and RESOLVE file the labels branches land on.
+\ which makes the frame, before the instruction emitted next: a unit files one
+\ at its start unless its target makes the frame on its paths (src/habu/t0-emit.f
+\ THE FRAME), which file one where FRAME-MADE turns true. EPI+ inserts an
+\ epilogue, which ends the frame, before the way out emitted next or where
+\ FRAME-MADE turns false. BR+ files a branch, whose placeholder is its hole,
+\ and MARK and RESOLVE file the labels branches land on. When a branch lands on
+\ a unit's first placed instruction and the unit has a frame, CLOSE puts a NOP
+\ first: a breakpoint on the unit fires once per call, not on each arrival.
 \
 \ A native target's cells, lowest first: env cell, record cells, slots
 \ (REC-OFF, SLOT-OFF), from a base the target places; Wasm's slots are locals.
@@ -39,7 +43,8 @@ public
 \ a unit whose machine frame is n bytes; it runs once the frame is final,
 \ before the body is sized, and may patch RAW and set its cuts. PROLOGUE and
 \ EPILOGUE append the code that makes and ends that frame, inserted at each
-\ PRO+ and EPI+. The rest take placed offsets in OUT:
+\ PRO+ and EPI+. NOP appends one no-op instruction, on a target whose frame
+\ can be made after a unit's start. The rest take placed offsets in OUT:
 \ UNIT-PUT writes the call, or the tail branch when its flag is true, at the
 \ first n to the unit at the second, ADR-PUT puts the quotation address at the
 \ first n to the second, and BRANCH-PUT writes branch k
@@ -49,6 +54,7 @@ ARCHES TYPED-BUFFER UNIT-RESET-XT [ -- ]
 ARCHES TYPED-BUFFER HEAD-XT [ n ^VEC:vector<u8> -- ]
 ARCHES TYPED-BUFFER PROLOGUE-XT [ n ^VEC:vector<u8> -- ]
 ARCHES TYPED-BUFFER EPILOGUE-XT [ n ^VEC:vector<u8> -- ]
+ARCHES TYPED-BUFFER NOP-XT [ ^VEC:vector<u8> -- ]
 ARCHES TYPED-BUFFER UNIT-PUT-XT [ n n bool -- ]
 ARCHES TYPED-BUFFER ADR-PUT-XT [ n n -- ]
 ARCHES TYPED-BUFFER BRANCH-LEN-XT [ n n -- n ]
@@ -119,6 +125,7 @@ DYNAMIC-BUFFER QUOT-SITE n            \ the address in OUT that names each unit
 : HEAD ( n ^VEC:vector<u8> -- ) SLOT HEAD-XT @ execute ;
 : PROLOGUE ( n ^VEC:vector<u8> -- ) SLOT PROLOGUE-XT @ execute ;
 : EPILOGUE ( n ^VEC:vector<u8> -- ) SLOT EPILOGUE-XT @ execute ;
+: NOP ( ^VEC:vector<u8> -- ) SLOT NOP-XT @ FILLED execute ;
 : UNIT-PUT ( n n bool -- ) SLOT UNIT-PUT-XT @ execute ;
 : ADR-PUT ( n n -- ) SLOT ADR-PUT-XT @ execute ;
 : BRANCH-LEN ( n n -- n ) SLOT BRANCH-LEN-XT @ execute ;
@@ -224,6 +231,10 @@ private
 
 : TARGET ( n -- n ) RELAX:TARGET BODY-AT @ + ;
 
+\ Whether a branch lands on the body's first placed instruction.
+: FIRST-LANDED? ( -- bool )
+   false  RELAX:BRANCHES 0 ?do  i RELAX:TARGET 0= or  loop ;
+
 \ ---- the closed unit's sites -------------------------------------------------
 : FILE-ADDR ( n n n -- ) {: at:n kind:n to:n :}
    kind ADDR-QUOT-KIND = if
@@ -274,7 +285,8 @@ private
    OUT-OFF EMIT-UNIT+
    NUNIT @ 1 + NUNIT !
    0 FRAME-CELLS !  0 REC-CELLS !  0 ENV !
-   0 NPEND !  0 NPCALL !  0 NUSITE !  0 NSTORE !  0 NREAD !  RELAX:RESET  PRO+
+   0 NPEND !  0 NPCALL !  0 NUSITE !  0 NSTORE !  0 NREAD !  RELAX:RESET
+   FRAME-MADE @ if PRO+ then
    UNIT-RESET ;
 
 public
@@ -300,10 +312,11 @@ public
    CUT-UNREAD
    FRAME-BYTES {: bytes:n :}
    bytes OUT HEAD
-   OUT-OFF BODY-AT !
    PRO 0 VEC:RESIZE  bytes PRO PROLOGUE
    EPI 0 VEC:RESIZE  bytes EPI EPILOGUE
    PRO VEC:COUNT  EPI VEC:COUNT  ['] BRANCH-LEN RELAX:SIZE
+   PRO VEC:COUNT 0<>  FIRST-LANDED? and if OUT NOP then
+   OUT-OFF BODY-AT !
    RAW OUT PRO VEC:BYTES EPI VEC:BYTES RELAX:COPY
    FILE-ADDRS FILE-CALLS PUT-UNITS PUT-BRANCHES ;
 

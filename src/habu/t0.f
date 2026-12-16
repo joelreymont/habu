@@ -298,6 +298,7 @@ EXPORT CHECKER-TAPE:K-CONTROL
 DYNAMIC-BUFFER CS-KIND n
 DYNAMIC-BUFFER CS-LOC n              \ the locals' slots in scope where the block opened
 DYNAMIC-BUFFER CS-HOME n             \ and the homes they held (HOME-USE)
+DYNAMIC-BUFFER CS-FRAME bool         \ and whether the path held the frame (FRAME-MADE)
 DYNAMIC-BUFFER CS-WID n              \ a MATCH's cells under its tag, all a niche's
 DYNAMIC-BUFFER CS-LAY n              \ layout k's vregs from k*EMIT-VREGS, bottom first
 DYNAMIC-BUFFER CS-LAY-N n            \ layout k's count, -1 unrecorded
@@ -1279,8 +1280,9 @@ variable PENDING
 : CS-PUSH ( n n -- ) {: kind:n loc:n :}
    CS-N @ {: k:n :}
    k 1+ CS-KIND-RESERVE  k 1+ CS-LOC-RESERVE  k 1+ CS-HOME-RESERVE
-   k 1+ CS-KEPT-RESERVE  k LAY-ROOM
+   k 1+ CS-FRAME-RESERVE  k 1+ CS-KEPT-RESERVE  k LAY-ROOM
    kind k CS-KIND !  loc k CS-LOC !  HOME-USE @ k CS-HOME !
+   FRAME-MADE @ k CS-FRAME !
    -1 k CS-LAY-N !  k CACHE-VOID  0 k CS-KEPT !
    k 1+ CS-N ! ;
 
@@ -1340,6 +1342,17 @@ variable PENDING
          then
       then
    loop ;
+
+\ THE FRAME (src/habu/t0-emit.f). Every arrival at a join holds the frame as
+\ the path entry k's opener left does: a live one makes it so, ending the frame
+\ its arm made or making the one the opener's path holds, and a dead one takes
+\ that state. Ending the frame restores the homes, so SETTLE first moves every
+\ value the virtual stack keeps in one.
+: FRAME-JOIN ( bool n -- ) {: live:bool k:n :}
+   k CS-FRAME @ {: made:bool :}
+   live 0= if made FRAME-MADE ! exit then
+   FRAME-MADE @  made 0= and if SETTLE then
+   made EMIT-FRAME ;
 
 : RECORD ( n -- ) {: k:n :}
    VS-N @ k CS-LAY-N !
@@ -1488,6 +1501,7 @@ variable PENDING
    k 1+ LAY-ROOM
    DEAD @ 0= {: live:bool :}
    live if k 1+ SNAPSHOT then
+   live k FRAME-JOIN
    live EMIT-ELSE,
    k ADOPT  k CACHE-TAKE
    CS-ELSE L-N @ CS-PUSH
@@ -1502,7 +1516,9 @@ variable PENDING
    SCOPE-END
    CS-N @ {: k:n :}
    DEAD @ 0<>
+   DEAD @ 0= {: live:bool :}
    k CS-LAY-N @ 0 >= if k RECONCILE then
+   live k FRAME-JOIN
    EMIT-THEN,
    k ARRIVE ;
 
@@ -1585,7 +1601,8 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
 : BACK-EDGE ( n n -- ) {: k:n h:n :}
    DEAD @ 0= {: live:bool :}
    k RECONCILE
-   live if h HEAD-RESTORE then ;
+   live if h HEAD-RESTORE then
+   live h FRAME-JOIN ;
 
 \ A free integer vreg outside the facts head k keeps, which HEAD-FACTS leaves.
 : SCRATCH ( n -- vreg ) {: k:n :}
@@ -1621,12 +1638,13 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    CS-LOC@ {: loc:n :}
    CS-N @ {: k:n :}
    k CS-HOME @ {: homes:n :}
+   k CS-FRAME @ {: frame:bool :}
    k CS-LAY-N @ {: head:n :}
    k CACHE-MASK @  k CS-KEPT @ {: facts:n kept:n :}
    k 1+ LAY-ROOM  k k 1+ LAY-COPY
    CS-WHILE loc CS-PUSH
    CS-BEGIN loc CS-PUSH  head k 1+ CS-LAY-N !
-   homes k CS-HOME !  homes k 1+ CS-HOME !
+   homes k CS-HOME !  homes k 1+ CS-HOME !  frame k 1+ CS-FRAME !
    facts k 1+ CACHE-MASK !  kept k 1+ CS-KEPT !
    CC? if
       CC-TAKE {: c:cc :}
@@ -1644,6 +1662,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    CS-WHILE CS-POP
    SCOPE-END
    EMIT-REPEAT,
+   CS-N @ CS-FRAME @ FRAME-MADE !
    CS-N @ ADOPT  CS-N @ CACHE-TAKE ;
 
 : LAY-HOLDS? ( n vreg -- bool ) {: k:n r:vreg :}
@@ -1651,10 +1670,11 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    false k CS-LAY-N @ 0 ?do k i LAY@ v = or loop ;
 
 \ The back edge keeps the condition codes, so a pending compare's branch follows
-\ it. A flag in a vreg the head holds, or one HEAD-RESTORE writes, is compared
-\ before the back edge can overwrite it, and the loop goes back while it is
-\ zero, the compare's NE failing. A flag in any other vreg keeps its value
-\ across the back edge and is tested after.
+\ it. A flag in a vreg the head holds, one HEAD-RESTORE writes or a home under
+\ a head that holds no frame, which an epilogue the back edge files restores, is
+\ compared before the back edge can overwrite it, and the loop goes back while
+\ it is zero, the compare's NE failing. A flag in any other vreg keeps its value across the back edge and is
+\ tested after.
 : DO-UNTIL ( -- )
    CS-BEGIN CS-POP
    SCOPE-END
@@ -1665,7 +1685,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
       c EMIT-UNTIL-CC, exit
    then
    TAKE {: f:vreg :}
-   k f LAY-HOLDS?  k f RESTORES? or if
+   k f LAY-HOLDS?  k f RESTORES? or  f HOME? k CS-FRAME @ 0= and  or if
       f 0 EMIT-CMP-LIT
       k k BACK-EDGE
       CC-NE EMIT-UNTIL-CC, exit
@@ -1713,7 +1733,8 @@ variable DO-N                       \ the open levels
 
 : CLOSE-LEVEL ( -- )
    DO-N @ 1- DO-N !
-   EMIT-LOOP-CLOSE ;
+   EMIT-LOOP-CLOSE
+   CS-N @ CS-FRAME @ FRAME-MADE ! ;
 
 : DO-LOOP ( -- )
    CLOSING
@@ -1756,7 +1777,9 @@ variable DO-N                       \ the open levels
 
 : DO-LEAVE ( -- )
    1 LEVELS
+   DEAD @ 0= {: live:bool :}
    INNER-DO RECONCILE
+   live INNER-DO FRAME-JOIN
    EMIT-LEAVE,
    1 DEAD ! ;
 
@@ -1819,16 +1842,21 @@ variable DO-N                       \ the open levels
    ARM-END
    DEAD @ 0= {: live:bool :}
    LAND
-   kind CS-OF = if live EMIT-ENDOF,  CS-N @ CACHE-TAKE then
+   live ARMS-AT FRAME-JOIN
+   kind CS-OF = if
+      live EMIT-ENDOF,  CS-N @ CACHE-TAKE  CS-N @ CS-FRAME @ FRAME-MADE !
+   then
    CS-ENDOF L-N @ CS-PUSH ;
 
 \ The default arm drops the selector, and every `endof` lands after the drop.
 : DO-ENDCASE ( -- )
    DEAD @ 0= if DROP1 then
    DEAD @ 0<>
+   DEAD @ 0= {: live:bool :}
    LAND
    begin CS-TOP-KIND CS-ENDOF = while CS-ENDOF CS-POP repeat
    CS-CASE CS-POP
+   live CS-N @ FRAME-JOIN
    EMIT-ENDCASE,
    CS-N @ ARRIVE
    SCOPE-END ;
@@ -1942,10 +1970,15 @@ SCRATCH-VARIABLE EXEC-START
 \ stays a call: a jump there saves about 1 KB of 2.4 MB of code and would make
 \ a kernel build's code differ from an engine build's, so the two could not
 \ share start-up objects.
+\ Whether a call to `to` giving back m results is a tail branch, last when it
+\ is the body's last token outside every structure.
+: TAIL? ( n n bool -- bool ) {: to:n m:n last:bool :}
+   last to NPUB:IN-REGION? and REC-NEXT @ 0= and  m UNIT-M @ = and ;
+
 : DO-CALL ( n n n n -- ) {: to:n n:n m:n loc:n :}
    to EXEC-START @ = if DO-EXECUTE exit then
    n TO-PASS
-   CS-N @ 0= AT-END? and to NPUB:IN-REGION? and REC-NEXT @ 0= and  m UNIT-M @ = and if
+   to m  CS-N @ 0= AT-END? and  TAIL? if
       to loc EMIT-TAIL
       1 TAILED ! exit
    then
@@ -2149,7 +2182,9 @@ variable READS-N                    \ the entries READS holds
    j SPLIT @ <>  j QUOT-END? 0=  and ;
 
 \ The open unit's record cells, its tokens starting at from: for each reading
-\ quotation written directly in it, its address and its locals' cells.
+\ quotation written directly in it, its address and its locals' cells. The
+\ frame is made at the start: these cells live across joins, which end a frame
+\ made in an arm.
 : OPEN-RECORD ( n -- )
    0 swap begin dup UNIT-TOKEN? while
       dup TOKEN-NEST 1 = if
@@ -2158,7 +2193,7 @@ variable READS-N                    \ the entries READS holds
       then
       1+
    repeat drop
-   dup 0 > if EMIT-REC-CELLS else drop then ;
+   dup 0 > if EMIT-REC-CELLS  true EMIT-FRAME else drop then ;
 
 \ Append the reads of the quotation whose body starts at token lo to READS: how
 \ many.
@@ -2645,7 +2680,9 @@ DYNAMIC-BUFFER HOP-SLOT n
    k TOKEN-A1 @ 0<>  k COUNT-SLOT @ 0< 0= and  k HOP-TOKEN? and ;
 
 \ The unit at lo keeps its counts and kept codes in its first frame slots,
-\ which no local reuses: a code may leave its catch's block.
+\ which no local reuses: a code may leave its catch's block. The frame is made
+\ at the start: these cells live across joins, which end a frame made in an
+\ arm.
 : KEEP-COUNTS ( n -- ) {: lo:n :}
    TOKENS @ COUNT-SLOT-RESERVE  TOKENS @ HOP-SLOT-RESERVE
    lo begin dup UNIT-TOKEN? while
@@ -2666,7 +2703,7 @@ DYNAMIC-BUFFER HOP-SLOT n
       then
       NEXT-OWN
    repeat drop
-   L-N @ 0<> if L-N @ EMIT-SLOTS then ;
+   L-N @ 0<> if L-N @ EMIT-SLOTS  true EMIT-FRAME then ;
 
 \ Whether member token at adds its instance's number inline (MEMBER-INLINE?).
 : MEMBER? ( n -- bool ) {: at:n :}
@@ -3052,7 +3089,7 @@ variable X-L
 \ mention lowers the steps in the caller's registers instead of a call (REPLAY);
 \ one whose last step is a compare stays a call unless the caller's next token
 \ branches on it, since a flag costs more than a call, and one with a `dbase@`
-\ step stays a call under an emitter without it (GIVEN-LOWERS?). The publisher
+\ step stays a call under an emitter without it (LOWERS?). The publisher
 \ places the steps after the word's code (CODED$); their byte count is one
 \ byte, so a word whose steps take more than 255 bytes (STEPS-FIT?) stays a
 \ call. COPY-MAX bounds the code every mention copies.
@@ -3255,10 +3292,6 @@ DYNAMIC-BUFFER GIVEN-VAL n
       next
    repeat drop ;
 
-: GIVEN-COMPARES? ( -- bool )
-   GIVEN-N @ 0= if false exit then
-   GIVEN-N @ 1- GIVEN-OP @ COMPARED 0<> ;
-
 variable REPLAY-BASE                 \ the frame slot of the replay's local 0
 : LOWER-LOCAL ( n bool -- ) {: i:n again:bool :}
    ROOM  REPLAY-BASE @ i + KEY-CELL again PUSH-READ ;
@@ -3273,12 +3306,25 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
    loop
    false ;
 
-\ Whether the emitter lowers every given step: the host walk records the steps
-\ a shadow walk replays, and only `dbase@` is a step an emitter may lack.
-: GIVEN-LOWERS? ( -- bool )
-   EMIT-DBASE? if true exit then
-   GIVEN-N @ 0 ?do i GIVEN-OP @ 90 = if false unloop exit then loop
-   true ;
+\ Whether the emitter lowers step op: the host walk records the steps a shadow
+\ walk replays, and only `dbase@` is a step an emitter may lack.
+: LOWERS? ( n -- bool ) 90 <>  EMIT-DBASE? or ;
+
+\ Whether a mention of copy word rec lowers its steps, and whether a step binds,
+\ read in place: the GIVEN- steps stay as they are.
+: REPLAYS? ( ^n -- bool bool )
+   NDICT:COPY-STEPS {: s:str :}
+   true -1 false 0                      \ lowers, the last step's op, binds, at
+   begin dup s STR:LEN < while
+      s swap NDICT:STEP-NEXT nip {: op:n next:n :}
+      op NDICT:STEP-BIND = or  nip op swap
+      rot op LOWERS? and -rot
+      next
+   repeat drop
+   {: lowers:bool last:n binds:bool :}
+   lowers 0= if false false exit then
+   last COMPARED 0= if true binds exit then
+   BRANCH-NEXT? binds ;
 
 \ Whether a mention of record r lowers its steps, then in GIVEN-OP and
 \ GIVEN-VAL.
@@ -3286,8 +3332,9 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
    XREF-REC {: rec:^ :}
    rec NDICT:COPY? 0= if false exit then
    rec READ-STEPS
-   GIVEN-LOWERS? 0= if false exit then
-   GIVEN-COMPARES? 0= if true exit then
+   GIVEN-N @ 0 ?do i GIVEN-OP @ LOWERS? 0= if false unloop exit then loop
+   GIVEN-N @ 0= if true exit then
+   GIVEN-N @ 1- GIVEN-OP @ COMPARED 0= if true exit then
    BRANCH-NEXT? ;
 
 : LOWER-STEP ( n -- ) {: k:n :}
@@ -3357,6 +3404,203 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
    STEP-LOCALS @ {: off:n :}
    GIVEN-N @ 0 ?do i GIVEN-OP @ i GIVEN-VAL @ off RE-STEP loop ;
 
+\ Where a call of record rec, which enters at to, lands, and the cells it takes
+\ and the results it gives back in registers: its body, unit 1, when unit 0 is
+\ an entry unit.
+: ENTERED ( ^n n -- n n n ) {: rec:^ to:n :}
+   rec NDICT:UNITS-AT {: u:n :}
+   u NDICT:UNIT-SHAPE {: n:n m:n :}
+   n m or 0= if to 0 0 exit then
+   u 0 NDICT:UNIT-START  n EMIT-PASS min  m EMIT-PASS min ;
+
+\ ---- the frame ---------------------------------------------------------------
+\ THE FRAME (src/habu/t0-emit.f). A use is a token that touches the frame: a
+\ K-LOCAL-CLOSE, a replay that binds a local, or one that becomes a call
+\ (CALLS?, COPY-USES) other than a tail branch.
+\ Where the path has no frame, FRAME-FIRST makes it before an `if`, `case`,
+\ MATCH or loop that a use inside reaches the end of, its closer or a back
+\ edge, when it is a loop or a use follows it before the arm around it ends:
+\ else every iteration, or the arm and the use after, would make the frame
+\ again after a join ended it. A use whose path leaves by `exit` reaches no
+\ end. The walk models only which paths a use reaches: FW-REACH steps a stack
+\ of the structures opened since the opener, FW-R holding whether a use
+\ reaches the token. A wrong answer costs speed, never a frame: a join ends
+\ the frame an arm made.
+0 constant FW-IF                      \ alt: the skip, join: the arms' ends
+1 constant FW-BEGIN
+2 constant FW-DO                      \ alt: the exits
+3 constant FW-WHILE                   \ alt: the exit
+4 constant FW-CASE                    \ join: the arms' ends
+5 constant FW-OF                      \ alt: the mismatch
+variable FW-N
+DYNAMIC-BUFFER FW-KIND n
+DYNAMIC-BUFFER FW-ALT bool
+DYNAMIC-BUFFER FW-JOIN bool
+TYPED-VARIABLE FW-R bool
+TYPED-VARIABLE FW-BEFORE bool        \ FW-R before the token stepped
+variable FW-D                        \ USE-AFTER?'s depth
+
+EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
+
+\ For token t naming a copy word: whether WORD-CALL calls it, and whether it
+\ replays it binding a local, whose cells the replay stores in the frame
+\ (REPLAY). CALLS? answers false for either.
+: COPY-USES ( n -- bool bool ) {: t:n :}
+   t TOKEN-KIND @ {: kind:n :}
+   kind K-NAME =  kind K-CALL = or 0= if false false exit then
+   t TOKEN-A0 @ {: r:n :}
+   r 0< if false false exit then
+   r XREF-REC {: rec:^ :}
+   rec NDICT:COPY? 0= if false false exit then
+   kind K-NAME =  rec XREF-FLAGS DNAME-IMM and 0<>  and if false false exit then
+   r CAST-REC?  r OP-CODE 0<> or  t MEMBER? or  if false false exit then
+   rec XREF-FLAGS DKIND:MASK and {: dk:n :}
+   dk DKIND:VAL =  dk DKIND:ADDR = or if false false exit then
+   rec REPLAYS? {: replayed:bool binds:bool :}
+   replayed 0= if true false exit then
+   false binds ;
+
+\ Whether name token t, last in its unit, becomes a tail branch (DO-CALL).
+: TAIL-TOKEN? ( n -- bool ) {: t:n :}
+   t 1+ TOKENS @ < if  t 1+ QUOT-END? 0= if false exit then  then
+   t TOKEN-KIND @ {: kind:n :}
+   kind K-NAME =  kind K-CALL = or 0= if false exit then
+   t TOKEN-A0 @ {: r:n :}
+   r OP-CODE 0<>  r CATCH-REC @ = or  t HOP? or if false exit then
+   r XREF-REC {: rec:^ :}
+   rec  rec REC-START  ENTERED {: to:n n:n m:n :}
+   to EXEC-START @ = if false exit then
+   to m true TAIL? ;
+
+\ Whether token t is a use; top: it lies outside every structure.
+: USE? ( n bool -- bool ) {: t:n top:bool :}
+   t TOKEN-KIND @ K-LOCAL-CLOSE = if true exit then
+   t COPY-USES {: call:bool binds:bool :}
+   binds if true exit then
+   t CALLS?  call or  0= if false exit then
+   top 0= if true exit then
+   t TAIL-TOKEN? 0= ;
+
+: FW-PUSH ( n bool -- ) {: kind:n alt:bool :}
+   FW-N @ {: k:n :}
+   k 1+ FW-KIND-RESERVE  k 1+ FW-ALT-RESERVE  k 1+ FW-JOIN-RESERVE
+   kind k FW-KIND !  alt k FW-ALT !  false k FW-JOIN !
+   k 1+ FW-N ! ;
+
+\ The top's alt and join, popped; none when the stack is empty.
+: FW-POP ( -- bool bool )
+   FW-N @ 1- {: k:n :}
+   k 0< if false false exit then
+   k FW-N !  k FW-ALT @  k FW-JOIN @ ;
+
+: FW-KIND@ ( -- n ) FW-N @ 1- {: k:n :}  k 0< if -1 exit then  k FW-KIND @ ;
+
+\ The top's arms reach its end as the path here does.
+: FW-JOIN+ ( -- ) FW-N @ 1- {: k:n :}
+   k 0< if exit then
+   k FW-JOIN @ FW-R @ or k FW-JOIN ! ;
+
+\ An arm ends: the next starts on the top's alt.
+: FW-ARM ( -- ) FW-N @ 1- {: k:n :}
+   k 0< if exit then
+   FW-JOIN+  k FW-ALT @ FW-R !  false k FW-ALT ! ;
+
+\ A live back edge of the loop on top reaches the exits of its `while`s.
+: FW-BACK ( -- )
+   FW-R @ 0= if exit then
+   FW-N @ 2 - begin dup 0 >= if dup FW-KIND @ FW-WHILE = else false then while
+      true over FW-ALT !  1-
+   repeat drop ;
+
+: FW-LEAVE ( -- )
+   FW-N @ 1- begin dup 0 >= if dup FW-KIND @ FW-DO <> else false then while 1- repeat
+   dup 0 >= if  dup FW-ALT @ FW-R @ or swap FW-ALT !  else drop then
+   false FW-R ! ;
+
+\ A MATCH's end: the last arm falls through, and no mismatch is left.
+: FW-MATCH-END ( -- )
+   FW-KIND@ FW-OF = if FW-POP 2drop FW-JOIN+ then
+   FW-POP nip FW-R ! ;
+
+\ An arm ends at the next arm, its mismatch's.
+: FW-ENDOF ( -- )
+   FW-POP drop {: alt:bool :}
+   FW-JOIN+  alt FW-R ! ;
+
+: FW-CONTROL ( n -- ) {: c:n :}
+   c CF-IF = if FW-IF FW-R @ FW-PUSH exit then
+   c CF-ELSE = if FW-ARM exit then
+   c CF-THEN = if FW-POP or FW-R @ or FW-R ! exit then
+   c CF-BEGIN = if FW-BEGIN false FW-PUSH exit then
+   c CF-DO = if FW-DO false FW-PUSH exit then
+   c CF-?DO = if FW-DO FW-R @ FW-PUSH exit then
+   c CF-WHILE = if  FW-POP 2drop  FW-WHILE FW-R @ FW-PUSH  FW-BEGIN false FW-PUSH  exit then
+   c CF-UNTIL = if FW-BACK FW-POP 2drop exit then
+   c CF-AGAIN = if FW-BACK FW-POP 2drop false FW-R ! exit then
+   c CF-REPEAT = if FW-BACK FW-POP 2drop FW-POP drop FW-R ! exit then
+   c CF-LOOP =  c CF-+LOOP = or if FW-POP drop FW-R @ or FW-R ! exit then
+   c CF-LEAVE = if FW-LEAVE exit then
+   c CF-EXIT = if false FW-R ! exit then
+   c CF-CASE = if FW-CASE false FW-PUSH exit then
+   c CF-OF = if FW-OF FW-R @ FW-PUSH exit then
+   c CF-ENDOF = if FW-ENDOF exit then
+   c CF-ENDCASE = if FW-POP nip FW-R @ or FW-R ! then ;
+
+: FW-STEP ( n -- ) {: t:n :}
+   t TOKEN-KIND @ {: kind:n :}
+   kind K-CONTROL = if t TOKEN-A0 @ FW-CONTROL exit then
+   kind K-MATCH = if FW-CASE false FW-PUSH exit then
+   kind K-MATCH-OF = if FW-OF FW-R @ FW-PUSH exit then
+   kind K-MATCH-END = if FW-MATCH-END then ;
+
+\ From opener j, the token past the structure's closer and whether a use
+\ inside reaches the closer, or past it.
+: FW-REACH ( n -- n bool )
+   0 FW-N !  false FW-R !
+   begin dup UNIT-TOKEN? while
+      dup false USE? if true FW-R ! then
+      FW-R @ FW-BEFORE !
+      dup FW-STEP
+      NEXT-OWN
+      FW-N @ 0= if FW-BEFORE @ FW-R @ or exit then
+   repeat FW-R @ ;
+
+\ Token t's change to the depth of the structures open.
+: FW-DEPTH ( n -- n ) {: t:n :}
+   t TOKEN-KIND @ {: kind:n :}
+   kind K-MATCH =  kind K-MATCH-OF = or if 1 exit then
+   kind K-MATCH-END = if -1 exit then
+   kind K-CONTROL <> if 0 exit then
+   t TOKEN-A0 @ {: c:n :}
+   c CF-IF =  c CF-CASE = or  c CF-OF = or  c CF-WHILE = or  c LOOP-OPENER? or if 1 exit then
+   c CF-REPEAT = if -2 exit then
+   c CF-THEN =  c CF-ENDOF = or  c CF-ENDCASE = or  c LOOP-CLOSER? or if -1 exit then
+   0 ;
+
+\ Whether a use lies from token t to the end of the arm t is in; top: that
+\ arm is outside every structure.
+: USE-AFTER? ( n bool -- bool ) {: top:bool :}
+   0 FW-D !
+   begin dup UNIT-TOKEN? while
+      dup TOKEN-KIND @ K-CONTROL =  over TOKEN-A0 @ CF-ELSE = and  FW-D @ 0= and if
+         drop false exit
+      then
+      dup  FW-D @ 0= top and  USE? if drop true exit then
+      dup FW-DEPTH FW-D +!
+      FW-D @ 0< if drop false exit then
+      NEXT-OWN
+   repeat drop false ;
+
+\ Before opener token j, the frame where its structure needs it first.
+: FRAME-FIRST ( n -- ) {: j:n :}
+   FRAME-MADE @ if exit then
+   j FW-REACH {: next:n hit:bool :}
+   hit 0= if exit then
+   j TOKEN-KIND @ K-CONTROL =  j TOKEN-A0 @ LOOP-OPENER? and 0= if
+      next CS-N @ 0= USE-AFTER? 0= if exit then
+   then
+   true EMIT-FRAME ;
+
 \ A K-CONTROL token at a: code is the marker's place in the checker's list
 \ (src/core/checker.f CF-CODE, then RS-KEYWORD's `>r` `r>` `r@`). The `;]`
 \ ends its unit before it is compiled (BODY), and a stray `;MATCH` (9) never
@@ -3364,20 +3608,20 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
 : DO-CONTROL ( ^u8 n -- ) {: a:^ code:n :}
    code case
       CF-QUOT-OPEN of DO-QUOT endof
-      CF-IF of DO-IF endof
+      CF-IF of ORD @ 1- FRAME-FIRST  DO-IF endof
       CF-ELSE of DO-ELSE endof
       CF-THEN of DO-THEN endof
-      CF-CASE of DO-CASE endof
+      CF-CASE of ORD @ 1- FRAME-FIRST  DO-CASE endof
       CF-OF of DO-OF endof
       CF-ENDOF of ARM-ENDOF endof       \ a case's `endof` or a MATCH's
       CF-ENDCASE of DO-ENDCASE endof
-      CF-BEGIN of ORD @ 1- LEAF-CLOSER DO-BEGIN endof
+      CF-BEGIN of ORD @ 1- FRAME-FIRST  ORD @ 1- LEAF-CLOSER DO-BEGIN endof
       CF-UNTIL of DO-UNTIL endof
       CF-AGAIN of DO-AGAIN endof
       CF-WHILE of DO-WHILE endof
       CF-REPEAT of DO-REPEAT endof
-      CF-DO of ORD @ 1- LEAF-CLOSER DO-DO endof
-      CF-?DO of ORD @ 1- LEAF-CLOSER DO-?DO endof
+      CF-DO of ORD @ 1- FRAME-FIRST  ORD @ 1- LEAF-CLOSER DO-DO endof
+      CF-?DO of ORD @ 1- FRAME-FIRST  ORD @ 1- LEAF-CLOSER DO-?DO endof
       CF-LOOP of DO-LOOP endof
       CF-+LOOP of DO-+LOOP endof
       CF-I of [: EMIT-LOOP-I ;] 1 DO-INDEX endof
@@ -3433,15 +3677,6 @@ EXPORT CHECK:WF-N@
    then
    false ;
 
-\ Where a call of record rec, which enters at to, lands, and the cells it takes
-\ and the results it gives back in registers: its body, unit 1, when unit 0 is
-\ an entry unit.
-: ENTERED ( ^n n -- n n n ) {: rec:^ to:n :}
-   rec NDICT:UNITS-AT {: u:n :}
-   u NDICT:UNIT-SHAPE {: n:n m:n :}
-   n m or 0= if to 0 0 exit then
-   u 0 NDICT:UNIT-START  n EMIT-PASS min  m EMIT-PASS min ;
-
 \ A fixed word is its stamped value and a cast compiles nothing; r files a DATA
 \ address so publication relocates it. The literals a call takes on top of its
 \ inputs go under a copy word's steps as they go under a call.
@@ -3493,7 +3728,6 @@ EXPORT CHECKER-TAPE:K-INT
 EXPORT CHECKER-TAPE:K-REAL
 EXPORT CHECKER-TAPE:K-CHAR
 EXPORT CHECKER-TAPE:K-LOCAL-DECL
-EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
 EXPORT CHECKER-TAPE:K-OPERAND
 EXPORT CHECKER-TAPE:K-TICK
 EXPORT CHECKER-TAPE:K-CONSTRUCT
@@ -3557,7 +3791,7 @@ EXPORT TFAM:TFAM-NAME$
       K-OPERAND of endof
       K-TICK of a0 DO-TICK endof
       K-IS of a0 loc DO-IS endof
-      K-MATCH of a0 k DO-MATCH endof
+      K-MATCH of k FRAME-FIRST  a0 k DO-MATCH endof
       K-MATCH-ARM of a0 DO-ARM endof
       K-MATCH-OF of k ARM-OF endof
       K-MATCH-END of CLOSE-MATCH endof
