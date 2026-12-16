@@ -695,10 +695,14 @@ private
    dir 0 < if s OPEN-CALL-FAIL then
    dir ;
 
-\ The absolute target's directory, for every call naming the sibling or the
-\ target.
-: ATOMIC-OPEN-DIR ( str -- n ) {: dst:str :}
-   dst STR:DATA dst ATOMIC-BASE-OFF >str PREFIX-DIR OPEN-DIR-SEARCH ;
+\ Pin the target directory before any write: strict callers use this same
+\ readable descriptor for the replacement and its required barrier.
+: ATOMIC-OPEN-DIR ( str bool -- n ) {: dst:str strict?:bool :}
+   dst STR:DATA dst ATOMIC-BASE-OFF >str PREFIX-DIR {: path:str :}
+   strict? 0= if path OPEN-DIR-SEARCH exit then
+   AT-CWD path >PATHZ OPEN-DIR-FLAGS 0 OS-FILE:OPEN-AT {: dir :}
+   dir 0 < if path OPEN-CALL-FAIL then
+   dir ;
 
 \ An open rejected for want of a free descriptor: EMFILE or ENFILE.
 : NO-DESCRIPTOR? ( -- bool )
@@ -818,8 +822,9 @@ private
    cause ;
 
 \ Runs after the rename, hence E-FS-SYNC: a throw leaves the new file in place.
-: ATOMIC-SYNC-RENAME ( n str -- ) {: dir dst:str :}
-   dir OS-FILE:DIR-SYNC 0= if exit then
+: ATOMIC-SYNC-RENAME ( n str bool -- ) {: dir dst:str strict?:bool :}
+   strict? if dir OS-FILE:FULL-SYNC else dir OS-FILE:DIR-SYNC then
+   0= if exit then
    s" sync the rename onto" dst OS-FILE:ERRNO E-FS-SYNC CANNOT-STOP ;
 
 \ The WITH-BYTES body: name's sibling in dir, which pre names for its errors.
@@ -829,8 +834,8 @@ private
 
 \ Stack-preserving under `catch`; a throw after the publish leaves the new file.
 \ Answers whether it published; a claim on a taken name unlinks the sibling.
-: ATOMIC-IN-DIR ( n str str n n bool -- n str str n n bool )
-   {: dir dst:str src:str mode seed claim?:bool :}
+: ATOMIC-IN-DIR ( n str str n n bool bool -- n str str n n bool )
+   {: dir dst:str src:str mode seed claim?:bool strict?:bool :}
    dst STR:DATA dst ATOMIC-BASE-OFF >str {: pre:str :}
    mode 0 >= if MODE-PRIVATE-FILE else MODE-0644 then {: create-mode :}
    dir pre dst BASENAME seed create-mode
@@ -858,20 +863,20 @@ private
    then
    {: published:bool :}
    2drop
-   published if dir dst ATOMIC-SYNC-RENAME else dir ATOMIC-UNLINK drop then
+   published if dir dst strict? ATOMIC-SYNC-RENAME else dir ATOMIC-UNLINK drop then
    dir dst src mode seed published ;
 
 \ PATH-CAP bounds only dst: the sibling is named in dst's directory. Private is
 \ 0600, else the old regular mode or umasked 0644; false if claimed and taken.
-: ATOMIC-WRITE-SEED ( str str n bool bool -- bool )
-   {: path:str src:str seed private?:bool claim?:bool :}
+: ATOMIC-WRITE-SEED ( str str n bool bool bool -- bool )
+   {: path:str src:str seed private?:bool claim?:bool strict?:bool :}
    src STR:LEN 0 < if CAUSE-CLEAR E-FS-CAPACITY throw then
    path ATOMIC-TARGET {: dst:str :}
    dst STR:LEN PATHZ2-BUF OS-FILE:CSTR! drop
    claim? if dst TRY-LSTAT if false exit then then
    private? if MODE-PRIVATE-FILE else dst ATOMIC-OLD-MODE then {: mode:n :}
-   dst ATOMIC-OPEN-DIR {: dir :}
-   dir dst src mode seed claim? [: ATOMIC-IN-DIR ;] catch {: code:n :}
+   dst strict? ATOMIC-OPEN-DIR {: dir :}
+   dir dst src mode seed claim? strict? [: ATOMIC-IN-DIR ;] catch {: code:n :}
    ERRNO {: cause :}
    dir CLOSE-FD drop
    code 0<> if cause CAUSE!  code throw then
@@ -913,21 +918,28 @@ public
 \ A throw sets FS:ERRNO; E-FS-SYNC, after the rename, leaves the new file.
 : ATOMIC-WRITE-FILE ( str str -- )
    {: path:str src:str :}
-   path src ATOMIC-SEED false false ATOMIC-WRITE-SEED drop ;
+   path src ATOMIC-SEED false false false ATOMIC-WRITE-SEED drop ;
 
 
 \ ATOMIC-WRITE-FILE for a file only its owner may read: sibling and result are
 \ 0600 whatever the destination held. A throw sets FS:ERRNO.
 : ATOMIC-WRITE-PRIVATE ( str str -- )
    {: path:str src:str :}
-   path src ATOMIC-SEED true false ATOMIC-WRITE-SEED drop ;
+   path src ATOMIC-SEED true false false ATOMIC-WRITE-SEED drop ;
 
 
 \ ATOMIC-WRITE-PRIVATE to a free name, else false, the entry untouched. A final
 \ symlink counts as its target, a dangling one E-FS-STAT. A throw sets FS:ERRNO.
 : ATOMIC-CREATE-PRIVATE ( str str -- bool )
    {: path:str src:str :}
-   path src ATOMIC-SEED true true ATOMIC-WRITE-SEED ;
+   path src ATOMIC-SEED true true false ATOMIC-WRITE-SEED ;
+
+\ Mandatory parent barrier on the directory actually used for the rename.
+: ATOMIC-WRITE-PRIVATE-SYNCED ( str str -- ) {: path:str src:str :}
+   path src ATOMIC-SEED true false true ATOMIC-WRITE-SEED drop ;
+
+: ATOMIC-CREATE-PRIVATE-SYNCED ( str str -- bool ) {: path:str src:str :}
+   path src ATOMIC-SEED true true true ATOMIC-WRITE-SEED ;
 
 private
 \ FS:ATOMIC-CREATE-FILES is a machine over groups of files, each as many as
