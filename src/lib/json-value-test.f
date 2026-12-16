@@ -6,7 +6,8 @@
 \ their rejections placed in the document, and pointers that name nothing. The
 \ kind tests, the walks and the scalar readers, and their wrong-kind rejections
 \ with the document's place. JSON:WALK's events, its early stop and a walk 100000
-\ levels deep. JSON:REJECT's rejection of a value at its place.
+\ levels deep. JSON:REJECT's rejection of a value at its place. JSON:CONTAINS?
+\ by each jsonb `@>` rule, its scalar-in-array case and objects in arrays.
 \ Run: bin/hb --load src/lib/json-value-test.f
 
 require src/lib/error.f
@@ -720,6 +721,65 @@ variable CLOSES
    JSON:E-MEMBER
    s" 1:6: expected a number, found `{`; write the limit as a number" SAID ;
 
+: HOLDS ( str str -- )  JSON:CONTAINS? TTRUE ;
+: LACKS ( str str -- )  JSON:CONTAINS? TFALSE ;
+
+: TEST-CONTAINS-SCALAR ( -- )
+   s" CONTAINS? holds between scalars that VALUE= equates" T-LABEL
+   s" 3" s" 3.0" HOLDS
+   s\" \"a\"" s\" \"\\u0061\"" HOLDS
+   s" null" s" null" HOLDS
+   s" 1" s\" \"1\"" LACKS
+   s" true" s" false" LACKS
+   s" 1" s" [1]" LACKS ;
+
+: TEST-CONTAINS-OBJECT ( -- )
+   s" CONTAINS? holds when each member of b is in a's of its name" T-LABEL
+   s\" {\"id\":7,\"unit\":\"mm\",\"n\":3}"
+   s\" {\"n\":3.0,\"unit\":\"mm\"}" HOLDS
+   s\" {\"a\":1}" s" {}" HOLDS
+   s" {}" s" {}" HOLDS
+   s\" {\"a\\u0062\":1}" s\" {\"ab\":1}" HOLDS
+   s\" {\"unit\":\"mm\"}" s\" {\"unit\":\"cm\"}" LACKS
+   s\" {\"a\":1}" s\" {\"b\":1}" LACKS
+   s" {}" s" []" LACKS
+   s\" {\"a\":{\"b\":1,\"c\":2}}" s\" {\"a\":{\"c\":2}}" HOLDS
+   s\" {\"foo\":{\"bar\":1}}" s\" {\"bar\":1}" LACKS
+   s\" {\"ab\":1}" s\" {\"a\\u0062\":1}" HOLDS ;
+
+: TEST-CONTAINS-ARRAY ( -- )
+   s" CONTAINS? holds when each element of b is in some element of a"
+   T-LABEL
+   s" [1,2,3]" s" [3,1]" HOLDS
+   s" [1,2]" s" [1,1]" HOLDS
+   s" [1]" s" []" HOLDS
+   s" [1,2]" s" [4]" LACKS
+   s" []" s" {}" LACKS
+   s" [1,[2,3]]" s" [[3]]" HOLDS
+   s" [1,2,[1,3]]" s" [1,3]" LACKS ;
+
+: TEST-CONTAINS-TOP ( -- )
+   s" CONTAINS? finds a scalar in an array at the top only" T-LABEL
+   s\" [\"foo\",\"bar\"]" s\" \"foo\"" HOLDS
+   s" [1,2]" s" 2.0" HOLDS
+   s\" [\"foo\"]" s\" \"baz\"" LACKS
+   s" [[1,2]]" s" 1" LACKS
+   s" [[1,2]]" s" [1]" LACKS
+   s\" {\"a\":[1,2]}" s\" {\"a\":1}" LACKS
+   s\" {\"a\":1}" s" 1" LACKS ;
+
+: TEST-CONTAINS-NESTED ( -- )
+   s" CONTAINS? matches objects inside arrays element by element" T-LABEL
+   s\" [{\"a\":1,\"b\":2},{\"a\":1,\"b\":3}]" s\" [{\"a\":1,\"b\":3}]"
+   HOLDS
+   s\" [{\"id\":1,\"unit\":\"mm\"},{\"id\":2,\"unit\":\"cm\"}]"
+   s\" [{\"id\":1,\"unit\":\"cm\"}]" LACKS
+   s\" {\"goods\":[{\"id\":1,\"unit\":\"mm\",\"n\":3},{\"id\":2}]}"
+   s\" {\"goods\":[{\"id\":2},{\"unit\":\"mm\",\"n\":3}]}" HOLDS
+   s\" {\"goods\":[{\"id\":1,\"unit\":\"mm\",\"n\":3},{\"id\":2}]}"
+   s\" {\"goods\":[{\"id\":2,\"n\":3}]}" LACKS
+   s\" [{\"k\":1e99999999999999999999}]" s" [1]" LACKS ;
+
 public
 
 : RUN ( -- )
@@ -752,6 +812,11 @@ public
    TEST-INTEGRAL?
    TEST->BOOL
    TEST-REJECT
+   TEST-CONTAINS-SCALAR
+   TEST-CONTAINS-OBJECT
+   TEST-CONTAINS-ARRAY
+   TEST-CONTAINS-TOP
+   TEST-CONTAINS-NESTED
    WALKED @ VEC:DELETE  WANT @ VEC:DELETE  DOC @ VEC:DELETE ;
 
 ;package

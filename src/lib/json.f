@@ -59,6 +59,8 @@
 \ whatever their member order, spacing and escapes; numbers are equal when their
 \ mathematical values are, as JSON Schema defines equality: 1, 1.0, 1e0 and
 \ 10e-1 are equal, -0 equals 0, and 0.1 differs from 0.10000000000000001.
+\ CONTAINS? answers whether one text's value contains another's, as
+\ PostgreSQL's jsonb `@>` decides.
 \ NUMBER-COMPARE orders two number lexemes by value, none when an exponent
 \ leaves a signed cell.
 \ POINTER-SPAN finds the value an RFC 6901 JSON Pointer names in a text.

@@ -626,4 +626,216 @@ public
 : REJECT ( value str str -- ) {: v es:str fs:str :}
    v [: es fs VALUE-REJECT ;] WITH-CURSOR ;
 
+private
+
+\ ---- containment -----------------------------------------------------------
+
+\ CONTAINS? decides one pair of values at a time, a of the container text and
+\ b of the contained one, with no nesting on the return stack. Two objects or
+\ two arrays open a probe; two scalars are contained when VALUE= holds, and
+\ any other pair is not. A probe steps through b's members or elements, each a
+\ pair to decide: an object's against a's member of the same name, an array's
+\ against a's elements in turn until one contains it.
+
+\ A container of b held open against a's of its kind, T-OBJ or T-ARR: next
+\ is the offset in b's text of b's next member or element, tried the offset
+\ in a's text of the element of a an array's is tried against next.
+STRUCTURE probe DERIVE addr
+   FIELD kind n
+   FIELD a value
+   FIELD b value
+   FIELD next n
+   FIELD tried n
+;STRUCTURE
+
+\ The search, a record WITH-RECORD lends zeroed: its probes, outermost first,
+\ and the pair a and b to decide next.
+STRUCTURE search DERIVE addr
+   FIELD probes ^VEC:vector<probe>
+   FIELD a value
+   FIELD b value
+;STRUCTURE
+
+\ The search's states: the pair is due; the innermost probe steps on; the
+\ pair decided last is contained, or not. Yes or no with no probe open is the
+\ answer.
+0 constant C-PAIR
+1 constant C-STEP
+2 constant C-YES
+3 constant C-NO
+
+: INNER ( ^search -- ^probe )
+   {: s:^ :}
+   s SEARCH-PROBES @ {: v:^ :}
+   v  v VEC:COUNT 1-  VEC:AT ;
+
+\ Closes the innermost probe, which answers state.
+: CLOSE-PROBE ( ^search n -- n )
+   {: s:^ state:n :}
+   s SEARCH-PROBES @ {: v:^ :}
+   v  v VEC:COUNT 1-  VEC:RESIZE-N
+   state ;
+
+\ The offset of a container's first member or element, or of its close.
+: FIRST-ITEM ( value -- n )
+   TEXT$ 1 WS-END ;
+
+\ Whether a container's item at offset i is its close.
+: CLOSER-AT? ( value n -- bool )
+   {: v i:n :}
+   v TEXT$ STR:DATA i + c@ {: c:n :}
+   c RBRACE =  c RBRACK =  or ;
+
+\ The element of an array at offset i.
+: ITEM ( value n -- value )
+   {: v i:n :}
+   v i  v TEXT$ i VALUE-END  PART ;
+
+\ The offset of the item after an array's element at offset i.
+: ITEM-AFTER ( value n -- n )
+   {: v i:n :}
+   v TEXT$ {: t:str :}
+   t  t i VALUE-END  NEXT-ITEM ;
+
+\ The offset of the item after an object's member at offset k.
+: MEMBER-AFTER ( value n -- n )
+   {: v k:n :}
+   v TEXT$ {: t:str :}
+   t  t k MEMBER-ENDS nip nip  NEXT-ITEM ;
+
+\ Opens a probe of kind on the due pair.
+: OPEN-PROBE ( ^search n -- n )
+   {: s:^ kind:n :}
+   s SEARCH-A @  s SEARCH-B @ {: a b :}
+   s SEARCH-PROBES @ VEC:PUSH {: p:^ :}
+   kind p PROBE-KIND !
+   a p PROBE-A !  b p PROBE-B !
+   b FIRST-ITEM p PROBE-NEXT !
+   a FIRST-ITEM p PROBE-TRIED !
+   C-STEP ;
+
+: CONTAINER? ( value -- bool )
+   {: v :}
+   v OBJECT? v ARRAY? or ;
+
+\ Whether two scalars are equal; a container equals no other kind's value.
+: SAME? ( value value -- bool )
+   {: a b :}
+   a CONTAINER? b CONTAINER? or if false exit then
+   a TEXT$ b TEXT$ VALUE= ;
+
+: DECIDE ( ^search -- n )
+   {: s:^ :}
+   s SEARCH-A @  s SEARCH-B @ {: a b :}
+   a OBJECT? b OBJECT? and if s T-OBJ OPEN-PROBE exit then
+   a ARRAY? b ARRAY? and if s T-ARR OPEN-PROBE exit then
+   a b SAME? if C-YES else C-NO then ;
+
+\ a's member of the decoded name, a string value as written.
+: NAMED ( value value -- option<value> )
+   {: a name :}
+   name [: a swap FIND ;] WITH-STRING ;
+
+\ b's member at the probe's next is due against a's member of its name; none
+\ in a answers no.
+: OBJECT-STEP ( ^search ^probe -- n )
+   {: s:^ p:^ :}
+   p PROBE-A @  p PROBE-B @ {: a b :}
+   p PROBE-NEXT @ {: k:n :}
+   b k CLOSER-AT? if s C-YES CLOSE-PROBE exit then
+   b TEXT$ k MEMBER-ENDS {: ke:n i:n e:n :}
+   a  b k ke PART  NAMED MATCH option
+     none OF s C-NO CLOSE-PROBE ENDOF
+     some OF s SEARCH-A !  b i e PART s SEARCH-B !  C-PAIR ENDOF
+   ;MATCH ;
+
+\ b's element at the probe's next is due against a's at tried; past a's last
+\ element no element of a contains it.
+: ARRAY-STEP ( ^search ^probe -- n )
+   {: s:^ p:^ :}
+   p PROBE-A @  p PROBE-B @ {: a b :}
+   p PROBE-NEXT @  p PROBE-TRIED @ {: k:n j:n :}
+   b k CLOSER-AT? if s C-YES CLOSE-PROBE exit then
+   a j CLOSER-AT? if s C-NO CLOSE-PROBE exit then
+   a j ITEM s SEARCH-A !
+   b k ITEM s SEARCH-B !
+   C-PAIR ;
+
+: OBJECT-BACK ( ^search ^probe n -- n )
+   {: s:^ p:^ state:n :}
+   state C-NO = if s C-NO CLOSE-PROBE exit then
+   p PROBE-B @  p PROBE-NEXT @  MEMBER-AFTER p PROBE-NEXT !
+   C-STEP ;
+
+\ No tries a's next element; yes takes b's next element from a's first.
+: ARRAY-BACK ( ^search ^probe n -- n )
+   {: s:^ p:^ state:n :}
+   p PROBE-A @  p PROBE-B @ {: a b :}
+   state C-NO = if
+      a  p PROBE-TRIED @  ITEM-AFTER p PROBE-TRIED !  C-STEP exit
+   then
+   b  p PROBE-NEXT @  ITEM-AFTER p PROBE-NEXT !
+   a FIRST-ITEM p PROBE-TRIED !
+   C-STEP ;
+
+: STEP-ON ( ^search -- n )
+   {: s:^ :}
+   s INNER {: p:^ :}
+   p PROBE-KIND @ T-OBJ = if s p OBJECT-STEP exit then
+   s p ARRAY-STEP ;
+
+\ The innermost probe takes the answer to the pair it made due.
+: ANSWER-BACK ( ^search n -- n )
+   {: s:^ state:n :}
+   s INNER {: p:^ :}
+   p PROBE-KIND @ T-OBJ = if s p state OBJECT-BACK exit then
+   s p state ARRAY-BACK ;
+
+: MOVE-ON ( ^search n -- n )
+   {: s:^ state:n :}
+   state C-PAIR = if s DECIDE exit then
+   state C-STEP = if s STEP-ON exit then
+   s state ANSWER-BACK ;
+
+: SETTLED? ( ^search n -- bool )
+   {: s:^ state:n :}
+   state C-YES >=  s SEARCH-PROBES @ VEC:COUNT 0=  and ;
+
+: SEARCH-RUN ( value value ^search -- bool )
+   {: a b s:^ :}
+   a s SEARCH-A !  b s SEARCH-B !
+   C-PAIR begin s over SETTLED? 0= while s swap MOVE-ON repeat
+   C-YES = ;
+
+\ The search in record s; a throw or a halt leaves no probe vector behind.
+: SEARCH-IN ( value value ^search -- bool )
+   {: a b s:^ :}
+   HEAP:ALLOCATOR 0 [type] probe VEC:NEW s SEARCH-PROBES !
+   [: a b s SEARCH-RUN ;] [: s SEARCH-PROBES @ VEC:DELETE ;] finally ;
+
+\ Whether some element of array a equals scalar b.
+: HAS-ELEMENT? ( value value -- bool )
+   {: a b :}
+   false a [: nip b SAME? dup 0= ;] EACH-WHILE ;
+
+public
+
+\ Whether the value of text a contains that of text b, as PostgreSQL's jsonb
+\ `@>` decides: an object contains an object when each member of b is
+\ contained by a's member of the same decoded name; an array contains an array
+\ when each element of b is contained by some element of a, in any order, once
+\ or more; two scalars when VALUE= holds, so numbers by value and strings by
+\ decoded bytes; no other pair. At the top only, as in jsonb, an array also
+\ contains a scalar equal to one of its elements. Each text is read whole by
+\ PARSE, which throws on a malformed text or a repeated member name. A number
+\ whose exponent leaves a cell throws, as in VALUE=, only once the search
+\ compares it with a scalar, so [1e99999999999999999999,1] @> [1] throws where
+\ [1,1e99999999999999999999] @> [1] holds. No nesting reaches the return stack,
+\ and time is at most proportional to the product of the two texts' sizes.
+: CONTAINS? ( str str -- bool )
+   {: ta:str tb:str :}
+   ta PARSE  tb PARSE {: a b :}
+   a ARRAY?  b CONTAINER? 0=  and if a b HAS-ELEMENT? exit then
+   a b [type] search [: SEARCH-IN ;] MEM:WITH-RECORD ;
+
 ;package
