@@ -6823,6 +6823,20 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
    dup TAG T-CON <> IF drop RES-FALSE EXIT THEN
    PAY CT-LINEAR? ;
 
+\ Whether t's concrete count is 0 without walking its families' members: no linear
+\ class and no family whose own schemas hold one, outside a pointer or a quotation.
+: LIN-FREE? ( n -- bool ) {: t:n :}
+   t T-RES {: r:n :}
+   r TAG T-CON = IF r PAY CT-LINEAR? 0= EXIT THEN
+   r TAG T-STALE = IF r STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   r TAG T-PARAM <> IF RES-TRUE EXIT THEN
+   r PARAM>FAM dup 0 < IF drop RES-FALSE EXIT THEN
+   TFAM-CON-LIN-XT IF RES-FALSE EXIT THEN
+   0 BEGIN dup r PARAM>ARGC < WHILE
+      r over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
+      1 +
+   REPEAT drop RES-TRUE ;
+
 \ FIELD-INNER requires a RESOLVED param term: `t` here is usually a bound var
 \ whose payload is a VAR id, so the inner descent must go through `t T-RES`.
 : LIN-TYPE-COUNT* ( n -- n ) {: t:n :}
@@ -6836,7 +6850,8 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
       T-QUOT of 0 endof
       T-ATOM of 0 endof
       T-PARAM of
-         r FIELD-PARAM? IF r FIELD-INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER ELSE
+         r LIN-FREE? IF 0
+         ELSE r FIELD-PARAM? IF r FIELD-INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER ELSE
             r HIDDEN-PARAM? IF
                r HIDDEN-SLOT@  r T-WIDTH 1 -  = IF
                   r LAYOUT-LINEAR-COUNT                     \ one bundle: count at the tag only
@@ -6844,7 +6859,7 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
             ELSE r LAYOUT-PARAM? IF
                r LAYOUT-LINEAR-COUNT                        \ one conservative logical cell
             ELSE 0 THEN THEN
-         THEN
+         THEN THEN
       endof
       0 swap
    endcase ;

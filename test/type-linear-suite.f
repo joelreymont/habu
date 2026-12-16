@@ -141,6 +141,9 @@ ENUM load-result
   VARIANT rejected FIELD code n ;VARIANT
 ;ENUM
 STRUCTURE via-load FIELD result load-result ;STRUCTURE       \ a structure reaching a linear ENUM
+STRUCTURE one<a> FIELD v a ;STRUCTURE                        \ a parametric family
+STRUCTURE holdl FIELD o one<TLIN:tok> ;STRUCTURE             \ applied to the linear type in a schema
+STRUCTURE holdn FIELD o one<n> ;STRUCTURE                    \ its non-linear twin
 private
 \ The token's mint and erase, words only the declaring package may hold.
 LINEAR: N>TOK ( n -- TLIN:tok )
@@ -174,6 +177,11 @@ s" TC15=" type s" TC15 ( plainer -- plainer plainer ) dup" CHECK-QUIET-CANDIDATE
 s" TC16=" type s" TC16 ( plainer -- ) drop" CHECK-QUIET-CANDIDATE! -1 T=
 \ a local capture of the model hides its linear use, so it stays rejected.
 s" TC17=" type s" TC17 ( model -- model ) {: v:model :} v" CHECK-QUIET-CANDIDATE! 0 T=
+\ a schema field applying a parametric family to the linear type is linear too.
+s" TC18=" type s" TC18 ( holdl -- holdl )" CHECK-QUIET-CANDIDATE! -1 T=
+s" TC19=" type s" TC19 ( holdl -- ) drop" CHECK-QUIET-CANDIDATE! 0 T=
+s" TC20=" type s" TC20 ( holdl -- holdl holdl ) dup" CHECK-QUIET-CANDIDATE! 0 T=
+s" TC21=" type s" TC21 ( holdn -- ) drop" CHECK-QUIET-CANDIDATE! -1 T=
 \ typed memory stays closed to the resource, so no address round trip can launder
 \ it. `lone` and `plain` are both one cell and differ only in owning a linear
 \ value, so the load that certifies for one and rejects the other is answering
