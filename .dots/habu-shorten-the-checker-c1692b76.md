@@ -1,9 +1,9 @@
 ---
-title: "Make fewer whole-row passes per checked step"
+title: "Resolve a row term in fewer instructions"
 status: open
 priority: 3
 issue-type: task
 created-at: "2026-12-03T19:43:13.408814+01:00"
 ---
 
-Problem: a checked step still makes tens of R-RES calls over rows of 0 to 2 entries, from whole-row passes (ROW-TERMS, ROW-CELLS, LIN-ROW-COUNT, ROW-TAIL, ROW-OUTPUT-LOSS; src/core/checker.f). Loading src/lib/unicode/decompose-data.f, whose entries UNICODE-TABLE:ENTRIES and BYTES now read without a step each, its 14 top-level steps after its requires make 48 to 158 R-RES calls each on master (1254 in all), 53 to 180 on the engine installed 2026-12-13 (1494): fewer, but still several passes per row, not a fixed few. Acceptance: a step walks each row it touches a fixed few times, not once per pass that reads it; the checker's verdicts and texts unchanged; measured on the Zen load (/tmp/jb-real6/run.sh zen) as R-RES calls per checked step, counted by a temporary counter build, and instructions not above master's. Depends: none. Claim: unassigned.
+Problem: R-RES and T-RES (src/core/checker.f) are the checker's largest self cost (R-RES 29.8M calls, T-RES 18.7M on the Zen load, master d668a98a): R-RES tests R-PLACE before S-ROW, so every row-variable call pays a useless test, and its one-link settle spends 10 instructions on `= over = or 0=` and tests S-ROW twice; T-RES has the same shape. Fewer passes were measured against: a kept answer costs about one call on rows of 0 to 2 entries, and fusing passes saves 0.14-0.3%. Acceptance: row-variable paths test their tag first and the one-link settle branches (path lengths from disassembly: unbound 18 -> about 15, one link 29 -> about 23, one link to an unbound var 40 -> about 28), compression and trail entries unchanged; the 9351 programs identical; the Zen load's instructions lower and cycles no higher. Depends: none.
