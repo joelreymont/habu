@@ -621,6 +621,16 @@
 \ the open package whatever current is, so the binding asks PKG-LIVE-XT for
 \ the open package.
 \
+\ Record symbols: the symbol a record binds is a function of the record and the
+\ symbol table, since every route names the package owning the record's
+\ wordlist, its section and the record's name, as REC-HOME-SYM does. So a bind
+\ remembers it by record index with the record's occurrence (RSYM@): a
+\ truncation, a reused ordinal and a reclaimed slot change the occurrence, a
+\ retired record is not found, SYM-REWIND forgets the symbols it retires and a
+\ store swap drops the table. RECORD-LINK cannot hold it: an image keeps those
+\ links, only publications and facts reads fill them, verifier windows and
+\ candidate scopes skip them, and a boot renumbers the occurrences they name.
+\
 \ The pending window: the store is one definition ahead of the dictionary. A
 \ definition is recorded when its check certifies it or TRUST-DECL registers
 \ it, and published only after compiling, yet both compilers ask about it by
@@ -16748,8 +16758,42 @@ EXPORT POINTER-STORAGE:DATA-CELL
    0 c CELL-ENTRY.SAVED ! ;
 
 
+\ The symbol each record binds (CK-REC-BIND) by record index, an occurrence and
+\ a symbol; mapped on the first fill. RSYM-HI bounds the symbols records match.
+SCRATCH{
+TABLE-BASE RSYM-P
+variable RSYM-CAP    \ DICT-CAP while mapped, else 0
+variable RSYM-HI
+}SCRATCH
+2 constant RSYM-CELLS
+
+: RSYM-CELL ( n -- ^n )
+   RSYM-CELLS * cells RSYM-P @ + CELL-VIEW ;
+
+: RSYM-MAP ( -- )
+   DICT-CAP RSYM-CELLS * cells {: u:n :}
+   u map-anon 0 <> IF drop u s" the checker's record symbols" REJECTION:MAP-PASS THEN
+   CELL-VIEW RSYM-P !  DICT-CAP RSYM-CAP !  0 RSYM-HI ! ;
+
+: RSYM-DROP ( -- )
+   RSYM-P @ RSYM-CAP @ RSYM-CELLS * cells ARENA-UNMAP
+   0 RSYM-CAP !  0 RSYM-HI ! ;
+
+\ Forgets the entries holding symbols symn and above. An entry at or above
+\ ndict keeps its symbol, but its occurrence matches no record again.
+: RSYM-CUT ( n -- ) {: symn:n :}
+   RSYM-HI @ symn < IF EXIT THEN
+   0 RSYM-HI !
+   ndict@ RSYM-CAP @ min 0 ?do
+      i RSYM-CELL {: e:^ :}
+      e 1 cells + @ {: sym:n :}
+      sym symn >= IF e 0 RSYM-CELLS ARENA-CELLS-ZERO
+      ELSE sym RSYM-HI @ max RSYM-HI ! THEN
+   loop ;
+
 : DROP-INDEX ( -- )
    HIDX-MEM-CLEAR  0 HIDX-VALID !
+   RSYM-DROP
    SYM-PKG-IX-DROP ;
 
 
@@ -18721,6 +18765,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-NEW?
 \ retire while HIDX can read the symbol records; zeroed records and bytes leave
 \ no retired symbol in an image.
 : SYM-REWIND ( n n -- ) {: symn:n symu:n :}
+   symn RSYM-CUT
    symn HIDX-SYMS-RETIRE
    symu SYM-PKGS-REWIND
    SYMS CELL-VIEW  symn SYM-REC CELL / *  SYM-N @ SYM-REC CELL / *  ARENA-CELLS-ZERO
@@ -22983,8 +23028,25 @@ package CHECKER-RESOLVE
 package CHECK
 
 EXPORT CHECKER-RESOLVE:TOP$
+EXPORT XREF:OCC@
 
-: CK-REC-BIND ( str ^n -- n ) {: s:str rec:^ :}
+\ Record ord's remembered symbol, 0 for none.
+: RSYM@ ( n -- n ) {: ord:n :}
+   ord RSYM-CAP @ < 0= IF 0 EXIT THEN
+   ord RSYM-CELL {: e:^ :}
+   e @ ord OCC@ = IF e 1 cells + @ EXIT THEN
+   0 ;
+
+: RSYM! ( n n -- ) {: ord:n sym:n :}
+   sym 0= IF EXIT THEN
+   ord OCC@ {: occ:n :}
+   occ 0= IF EXIT THEN
+   RSYM-CAP @ 0= IF RSYM-MAP THEN
+   ord RSYM-CELL {: e:^ :}
+   occ e !  sym e 1 cells + !
+   sym RSYM-HI @ max RSYM-HI ! ;
+
+: CK-REC-FIND ( str ^n -- n ) {: s:str rec:^ :}
    rec CK-REC-WID {: wid:n :}
    s CHECKER-QUALIFIED? IF
       \ NAME:tail with NAME open reaches the global tail
@@ -22998,6 +23060,16 @@ EXPORT CHECKER-RESOLVE:TOP$
    wid data-base ENCLOSING:PRI + @ = IF pkg TOP$ SYM-PRIVATE s CHECKER-PKG-SYM? EXIT THEN
    wid data-base ENCLOSING:PUB + @ = IF pkg TOP$ SYM-PUBLIC s CHECKER-PKG-SYM? EXIT THEN
    s wid CK-USED-INDEX CK-USED-SYM@ ;
+
+\ A hit still splits s: callers read the split cells after the bind, and a
+\ facts read may have overwritten them.
+: CK-REC-BIND ( str ^n -- n ) {: s:str rec:^ :}
+   rec REC>INDEX {: ord:n :}
+   ord RSYM@ {: sym:n :}
+   sym 0 <> IF s CHECKER-QUALIFIED? drop  sym EXIT THEN
+   s rec CK-REC-FIND {: found:n :}
+   ord found RSYM!
+   found ;
 
 \ A keyword's axiom: the global symbol of a bare name the engine holds no record
 \ for. Those live below the user region USIG-NEWEST indexes.
