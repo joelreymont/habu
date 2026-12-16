@@ -1,9 +1,6 @@
 ---
-title: "Instantiate a callee's ground signature once"
+title: "Skip a call's fresh-key walk when its record has none"
 status: open
 priority: 2
 issue-type: task
-created-at: "2026-12-16T14:12:19.568803+01:00"
----
-
-Problem: E-INST-FROM (src/core/checker.f near :19444) instantiates a callee's signature node by node on every call, ground parts included (1.4% self, 2,415,412 calls, 9.9 per EFF-APPLY) (Zen load profile on master d1220161, /tmp/jb-zenprof). Acceptance: ground parts shared instead of copied per call, exact (every verdict and message unchanged on the 9351 programs), the Zen load's instructions lower and cycles no higher. Depends: none.
+created-at: "2026-12-16T14:12:19.568803+01:Problem: EFF-APPLY and CF-RECURSE-EFF (src/core/checker.f near :20300, :30030) run E-AK-BIND over the callee's whole input row on every call, to bind atoms with a key below 0; on the Zen load its 244,271 calls visit 1,045,261 nodes and find no such atom (0.31% of instructions, 0.39% of cycles; master c29adeb6). Sharing a callee's ground parts instead measured at most 0.09%, below the cost of its machinery. Acceptance: a record whose rows hold no such atom skips the walk, known from the record without a walk; exact (every verdict and message unchanged on the 9351 programs); the Zen load's instructions lower and cycles no higher. Depends: none.
