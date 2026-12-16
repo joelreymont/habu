@@ -11949,6 +11949,8 @@ variable CWIN-KEPT                  \ the run cell's Q>KEPT bits, none when a ce
    loop drop ;
 
 
+\ Not scratch: only a definition's check bumps it, and a build checks with the builder's own
+\ checker, never the one it builds, so every image holds it at 0.
 variable OLDR-GEN
 
 \ Stamps every unbound var and row x holds; a param or quotation term is walked once.
