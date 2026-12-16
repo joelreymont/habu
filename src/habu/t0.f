@@ -2536,12 +2536,17 @@ variable THROW-REC                   \ throw's
    code 46 = if 1 exit then
    -1 ;
 
+\ The open unit's span end, -1 until READ-AGAIN? first walks it: every token it
+\ is given is the open unit's, outside its quotations, and all of those end there.
+variable UNIT-END
+
 \ Whether a read of local seq follows token j in the text of j's unit, inside a
 \ quotation there too, or an open loop's head keeps a cell of it (THE LOOP
 \ HEADS); the unit ends at its `;]`, the split or its last token.
 : READ-AGAIN? ( n n -- bool ) {: seq:n j:n :}
    seq j TOKEN-OFF @ KEPT-LOCAL? if true exit then
-   j 1+ SPAN-END  j SPLIT @ < if SPLIT @ min then {: end:n :}
+   UNIT-END @ 0< if j 1+ SPAN-END UNIT-END ! then
+   UNIT-END @  j SPLIT @ < if SPLIT @ min then {: end:n :}
    end 1+ j 1+ ?do
       i TOKEN-KIND @ K-LOCAL-REF =  i TOKEN-A0 @ seq =  and if
          true unloop exit
@@ -3622,7 +3627,7 @@ EXPORT CHECK:MULTI-ERR
    EMIT-VREGS 1+ VS-OFF-RESERVE  EMIT-VREGS RS-V-RESERVE
    0 VS-N !  ALL-FREE FREE !  0 CS-N !  0 DO-N !  0 L-N !  0 TAILED !
    0 DEAD !  0 PENDING !  0 G-CELLS !  0 REC-NEXT !  -1 STEPS-LEFT !
-   0 SLOT-FL-N !  0 HOME-USE !  0 UNIT-M ! ;
+   0 SLOT-FL-N !  0 HOME-USE !  0 UNIT-M !  -1 UNIT-END ! ;
 
 \ The token that ended a body short of a `;]`: the split's `does>`, or `;` past
 \ the last token.
