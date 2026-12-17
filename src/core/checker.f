@@ -20485,8 +20485,8 @@ variable CALL-DEAD
    h E-AKN@ 0 <> IF h E-DIN@ E-AK-BIND THEN
    h E-DIN@ E-INST SPLIT-MARKED {: din:n :}
    h E-DOUT@ E-INST SPLIT-MARKED {: dout:n :}
-   h E-RIN@ E-INST SPLIT-MARKED {: rin:n :}
-   h E-ROUT@ E-INST SPLIT-MARKED {: rout:n :}
+   h E-RIN@ dup 0 <> IF E-INST THEN SPLIT-MARKED {: rin:n :}   \ offset 0 (no return row): E-INST gives 0
+   h E-ROUT@ dup 0 <> IF E-INST THEN SPLIT-MARKED {: rout:n :}
    mark din dout rin rout E-AK-LIST
    dout ROW-TAIL {: tail:n :}
    din ROW-TAIL {: base:n :}
@@ -30244,8 +30244,8 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    h E-AKN@ 0 <> IF h E-DIN@ E-AK-BIND THEN
    h E-DIN@ E-INST SPLIT-MARKED {: din:n :}
    h E-DOUT@ E-INST SPLIT-MARKED {: dout:n :}
-   h E-RIN@ E-INST SPLIT-MARKED {: rin:n :}
-   h E-ROUT@ E-INST SPLIT-MARKED {: rout:n :}
+   h E-RIN@ dup 0 <> IF E-INST THEN SPLIT-MARKED {: rin:n :}   \ offset 0 (no return row): E-INST gives 0
+   h E-ROUT@ dup 0 <> IF E-INST THEN SPLIT-MARKED {: rout:n :}
    SELF-LINK-N @ {: first:n :}
    RECUR-INST-KEEP  din SELF-LINK-ROW
    SELF-LINK-N @ first > IF
@@ -34530,15 +34530,11 @@ EXPORT CHECKER-TAPE:ARMED
 : TAPE-FEED? ( -- bool )
    ARMED @ 0 <> ;
 
-\ These two read byte i only inside TBLEN: `and` evaluates both operands, so a
+\ This reads byte i only inside TBLEN: `and` evaluates both operands, so a
 \ bound test beside the read reads past a text that ends where its mapping does.
 : TBYTE=? ( n n -- bool ) {: i:n c:n :}
    i TBLEN @ >= IF RES-FALSE EXIT THEN
    i TBYTE@ c = ;
-\ A captured token ends at any byte at or below 32, as the engine's does.
-: TBLANK? ( n -- bool ) {: i:n :}
-   i TBLEN @ >= IF RES-TRUE EXIT THEN
-   i TBYTE@ 32 <= ;
 
 \ ---- completion: the cursor in the body walk ------------------------------------
 \ Each gap starts where the last token, or a payload it read, ended: a cursor

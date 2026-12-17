@@ -1120,12 +1120,14 @@ EXPORT CHECKER-TAPE:SCAN-TOKEN
    TEXT-ITEMS WALK-ITEMS !  0 WALK-ITEM !
    BEGIN TI @ TBLEN @ < WHILE
      TI @ CUR-GAP !
-     BEGIN TI @ TBLEN @ <  TI @ TBLANK?  and WHILE TI @ 1 + TI ! REPEAT
+     \ A captured token ends at any byte at or below 32, as the engine's does.
+     BEGIN TI @ TBLEN @ < IF TI @ TBYTE@ 32 <= ELSE RES-FALSE THEN WHILE TI @ 1 + TI ! REPEAT
      TI @ TBLEN @ < IF
        ITEM-AT? IF
          ITEM-TOK IF EXIT THEN
        ELSE
-         TI @ TBYTE@ 40 =  TI @ 1 + TBLANK?  and IF   \ '(' then a blank (not '(CMP)') -> sig or comment
+         TI @ 1 + TBLEN @ < IF TI @ 1 + TBYTE@ 32 <= ELSE RES-TRUE THEN {: gap:bool :}   \ a blank or the end next
+         TI @ TBYTE@ 40 =  gap and IF   \ '(' then a blank (not '(CMP)') -> sig or comment
            CUR-PAREN-AT
            TI @ 1 + TI !  TI @ TSTART !
            BEGIN TI @ TBLEN @ <  TI @ 41 TBYTE=? 0=  and WHILE TI @ 1 + TI ! REPEAT
@@ -1134,13 +1136,13 @@ EXPORT CHECKER-TAPE:SCAN-TOKEN
            QUOT-SIG? IF EXIT THEN
            TI @ TBLEN @ < IF TI @ 1 + TI ! THEN
            CUR-PAREN
-         ELSE TI @ TBYTE@ 92 =  TI @ 1 + TBLANK?  and IF   \ '\' then a blank -> comment to the line's end
+         ELSE TI @ TBYTE@ 92 =  gap and IF   \ '\' then a blank -> comment to the line's end
            CUR-PAREN-AT
            BEGIN TI @ TBLEN @ <  TI @ 10 TBYTE=? 0=  and WHILE TI @ 1 + TI ! REPEAT
            CUR-PAREN
          ELSE
            TI @ TSTART !
-           BEGIN TI @ TBLANK? 0= WHILE TI @ 1 + TI ! REPEAT
+           BEGIN TI @ TBLEN @ < IF TI @ TBYTE@ 32 > ELSE RES-FALSE THEN WHILE TI @ 1 + TI ! REPEAT
            SCAN-TOK-HEAD {: was-name:n :}
            TSTART @ TADDR  TI @ TSTART @ -  >str DO-TOK1
            was-name SCAN-TOK-TAIL IF EXIT THEN
