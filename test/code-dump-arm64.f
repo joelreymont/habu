@@ -85,6 +85,22 @@ TYPED-VARIABLE NUL-OTHER n
 : KEPT-LESS-AT ( ^bool n n -- ) KEPT-LESS swap ! ;
 : KEPT-MAG ( n n -- n ) xor MAG 1+ ; keep-call
 : KEPT-MAG-USE ( n n -- n ) KEPT-MAG 2 * ;
+: SUM-ARG-BEGIN ( r n -- r ) {: b:r n:n :}
+   0.0 n begin dup 0 > while  swap b f+ swap 1-  repeat drop ;
+: SUM-ARG-DO ( r n -- r ) {: b:r n:n :}
+   0.0 n 0 ?do b f+ loop ;
+: SUM-LOW ( r n -- r ) {: b:r n:n :} 0.0 n 0 ?do b 0.0 f+ f+ loop ;
+: SUM-THREE ( r r r n -- r ) {: a:r b:r c:r n:n :}
+   0.0 n 0 ?do a b c f+ f+ f+ loop ;
+CAST: R>BITS ( r -- n )
+: SUM-BITS ( r n -- n ) {: b:r n:n :} 0 n 0 ?do b R>BITS + loop ;
+: SUM-BITS-DO ( r n -- n ) {: b:r n:n :} 0 n 0 do b R>BITS + loop ;
+: SUM-MIXED ( r r n -- n ) {: b:r x:r n:n :}
+   0 n 0 ?do b R>BITS x f>s + + loop ;
+: SUM-SWAPPED ( r r n -- n ) {: b:r x:r n:n :}
+   0 n 0 ?do x b swap f>s swap R>BITS + + loop ;
+: SUM-PAST-STR ( r str n -- n ) {: b:r s:str n:n :}
+   0 n 0 ?do b s swap dup f>s swap f>s + nip + loop ;
 : ATOMICS ( ^n ^u8 -- n )
    dup atomic-u32@ over atomic-u32!  fence
    drop dup atomic@ over atomic!
@@ -382,6 +398,52 @@ private
    s" float local in a do loop" GE-EXPECT-OK
    s" ldr d" 0 s" float local in a do loop stays in d" OUT-COUNT ;
 
+\ A float local passed in an x register that a call-free loop reads moves to d
+\ once, before the loop: a crossing for each such move and one for the result.
+: CHECK-FLOAT-ARG ( -- )
+   1.5 4 SUM-ARG-BEGIN 6.0 f=  1.5 4 SUM-ARG-DO 6.0 f=  and 0= if
+      s" passed float local read in a loop answers as before" GE-FAIL
+   then
+   s" CODE-DUMP-ARM64-TEST:SUM-ARG-BEGIN" 2
+   s" passed float local in a begin loop moves once" PASS-MOVES
+   s" CODE-DUMP-ARM64-TEST:SUM-ARG-DO" 2
+   s" passed float local in a do loop moves once" PASS-MOVES
+   1.5 4 SUM-LOW 6.0 f=  1.5 2.5 3.0 3 SUM-THREE 21.0 f=  and 0= if
+      s" passed float locals read below the top answer as before" GE-FAIL
+   then
+   s" CODE-DUMP-ARM64-TEST:SUM-LOW" 2
+   s" passed float local read as the lower operand moves once" PASS-MOVES
+   s" CODE-DUMP-ARM64-TEST:SUM-THREE" 4
+   s" three passed float locals in a loop move once each" PASS-MOVES ;
+
+\ A float local passed in an x register that a call-free loop reads only through
+\ a cast to an integer stays there, while one a float operation above that read
+\ takes moves to d once.
+: CHECK-FLOAT-BITS ( -- )
+   1.5 R>BITS 3 * {: want:n :}
+   1.5 3 SUM-BITS want =  1.5 3 SUM-BITS-DO want =  and 0= if
+      s" float local read as bits in a loop answers as before" GE-FAIL
+   then
+   s" CODE-DUMP-ARM64-TEST:SUM-BITS" 0
+   s" float local read as bits in a ?do loop stays in x" PASS-MOVES
+   s" CODE-DUMP-ARM64-TEST:SUM-BITS-DO" 0
+   s" float local read as bits in a do loop stays in x" PASS-MOVES
+   1.5 2.0 3 SUM-MIXED  1.5 R>BITS 2 + 3 *  <> if
+      s" float local read as bits below f>s answers as before" GE-FAIL
+   then
+   s" CODE-DUMP-ARM64-TEST:SUM-MIXED" 1
+   s" only the float local f>s takes moves to d" PASS-MOVES
+   1.5 2.0 3 SUM-SWAPPED  1.5 R>BITS 2 + 3 *  <> if
+      s" float local swapped below f>s answers as before" GE-FAIL
+   then
+   s" CODE-DUMP-ARM64-TEST:SUM-SWAPPED" 1
+   s" a float local swapped past f>s stays in x" PASS-MOVES
+   1.5 s" ab" 3 SUM-PAST-STR  1.5 f>s 2 * 3 *  <> if
+      s" float local swapped past a str answers as before" GE-FAIL
+   then
+   s" CODE-DUMP-ARM64-TEST:SUM-PAST-STR" 1
+   s" a float local swapped past a str into f>s moves to d once" PASS-MOVES ;
+
 \ A kernel record lies in the engine's text, below dbase@.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}
    rec XREF-RETIRED? if false exit then
@@ -468,6 +530,8 @@ public
    CHECK-READ-AGAIN
    CHECK-FLOAT-FETCH
    CHECK-FLOAT-HEAD
+   CHECK-FLOAT-ARG
+   CHECK-FLOAT-BITS
    CHECK-RECORDS
    GT-CLEANUP
    T-REPORT ;

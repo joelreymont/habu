@@ -350,11 +350,12 @@ variable DEAD                        \ nonzero: the fallthrough is unreachable
 \ filed as a float (FLOAT-CELL?) loads into one, the words that move a whole
 \ cell (a shuffle, a spill, a local's bind and read, a store's value) take the
 \ class the entry has, `s>f` answers a float vreg and `f>s` takes one, and
-\ every other operation wants integer. A guess costs at most one EMIT-MOV when
-\ wrong, never a wrong value. A fill from memory goes
-\ to the class the consumer wants, and a moving word's to integer, except that a
-\ fill landing in a float vreg of the open structure's layout keeps it (STEER),
-\ and a float bind's fill goes to float (BIND-CELLS).
+\ every other operation wants integer. A wrong guess costs EMIT-MOVs, never a
+\ wrong value: one, or two each turn in a loop whose head keeps the cell
+\ (HEAD-RESTORE). A fill from memory goes to the class the consumer wants, and
+\ a moving word's to integer, except that a fill landing in a float vreg of the
+\ open structure's layout keeps it (STEER), and a float bind's fill goes to
+\ float (BIND-CELLS).
 \ A real literal's constant (K-FCONST) settles at a join in a float vreg. A target
 \ with no float vreg answers integer to every want (CLASS). The stack holds at
 \ most VS-MAX entries, no more than either class has vregs, so each argument
@@ -591,9 +592,9 @@ variable FREE                       \ bit k set: no entry holds vreg k
 
 \ THE SLOT CLASSES. A local's slot is reloaded (KEY-CELL) in the class of the
 \ vreg last stored to it (SLOT-PUT), which for a float bind filled from memory
-\ is float (BIND-CELLS), or that a read of it was last copied into (CROSS); a
-\ slot with neither is integer. Paths that meet keep whichever came
-\ last in the text, which is only a guess.
+\ is float (BIND-CELLS), or that a read or a loop's head last copied it into
+\ (CROSS, HEAD-CROSS); a slot with none is integer. Paths that meet keep
+\ whichever came last in the text, which is only a guess.
 DYNAMIC-BUFFER SLOT-FL n             \ by slot: nonzero for float
 variable SLOT-FL-N                   \ the slots SLOT-FL holds
 
@@ -1566,6 +1567,146 @@ variable PENDING
    EMIT-THEN,
    k ARRIVE ;
 
+\ ---- the inlined operations --------------------------------------------------
+EXPORT CHECKER-TAPE:K-LOCAL-REF
+EXPORT CHECKER-TAPE:K-CALL
+EXPORT CHECKER-TAPE:K-NAME
+EXPORT CHECKER-TAPE:K-INT
+EXPORT CHECKER-TAPE:K-REAL
+EXPORT CHECKER-TAPE:K-CHAR
+
+\ The compiled reference code record rec offers, 0 for a retired record.
+: REC-START ( ^n -- n ) {: rec:^ :}
+   rec XREF-RETIRED? if 0 exit then
+   rec XREF-START ;
+
+\ Where the running engine's `execute` starts once OPS-MAP ran, else 0.
+SCRATCH-VARIABLE EXEC-START
+
+\ Whether record r is a `CAST:` word's, whose call compiles nothing.
+: CAST-REC? ( n -- bool ) XREF-REC XREF-FLAGS DKIND:MASK and DKIND:CAST = ;
+
+: CAST-TOKEN? ( n -- bool ) {: k:n :}
+   k TOKEN-KIND @ {: kind:n :}
+   kind K-NAME =  kind K-CALL =  or 0= if false exit then
+   k TOKEN-A0 @ {: r:n :}
+   r 0< if false exit then
+   r CAST-REC? ;
+
+DYNAMIC-BUFFER STR-BUF u8           \ a decoded or counted body before interning
+
+\ THE INLINED OPERATIONS. Each operation T0 inlines is one of the engine's
+\ seeded primitives, a record below the source prefix's first
+\ (CORE-PREFIX:FIRST-RECORD). OP-OF maps a record's dictionary index to the
+\ operation's code in INLINE, 0 for none: a seeded record by its name, any
+\ other by its code start, which an EXPORT of a primitive shares, so a
+\ package's own word of an operation's name is a call. The indices belong to
+\ the running engine: seeded records order differently on each target, and a
+\ cross-build loads T0 on its host. So OPS-MAP maps the seeded records from
+\ the running dictionary at the first T0 compile in each process, and OP-CODE
+\ decides any other record once per index and code start: a dictionary rewound
+\ by `ndict!` gives an index to another record. OP-MAPPED is a scratch cell,
+\ which a written image or program holds 0, so each process maps again.
+variable OP-N                        \ the seeded records, once mapped
+SCRATCH-VARIABLE OP-MAPPED
+DYNAMIC-BUFFER OP-OF n
+DYNAMIC-BUFFER OP-AT n               \ above the boundary: the start decided
+variable OP-HI                       \ the highest operation code
+DYNAMIC-BUFFER OP-START n            \ by operation code: its primitive's start
+
+\ End the process: a u, a word T0 lowers itself, names no seeded primitive.
+: OP-DIE ( str -- )
+   {: s:str :}
+   s" : T0: a word it lowers itself names no seeded primitive" {: m:str :}
+   s STR:LEN m STR:LEN + STR-BUF-RESERVE
+   s STR:DATA 0 STR-BUF s STR:LEN BYTE-COPY
+   m STR:DATA s STR:LEN STR-BUF m STR:LEN BYTE-COPY
+   0 STR-BUF s STR:LEN m STR:LEN + >str EXIT-STATUS:INTERNAL die ;
+
+\ A wordlist the kernel lays a seed record in: a package-owned primitive's is
+\ OWNER-API-PRI-WID.
+: SEED-WL? ( n -- bool ) {: w:n :}
+   w WL:PRIMITIVES =  w OWNER-API-PRI-WID =  or  w WL:RETIRED =  or ;
+
+\ The index of the kernel's record named a u, retired or not: the boot lays the
+\ kernel's records first, so it is the lowest of that name below OP-N.
+: SEEDED ( str -- n )
+   {: s:str :}
+   OP-N @ 0 ?do
+      i XREF-REC dup XREF-WORDLIST SEED-WL?
+      swap s XREF-MATCH?  and if i unloop exit then
+   loop
+   s OP-DIE ;
+
+: OP-MAP ( str n -- )
+   {: s:str code:n :}
+   s SEEDED {: r:n :}
+   code r OP-OF !
+   code 1+ OP-START-RESERVE  code OP-HI @ max OP-HI !
+   r XREF-REC XREF-START code OP-START ! ;
+
+variable CATCH-REC                   \ catch's
+variable THROW-REC                   \ throw's
+
+: OPS-MAP ( -- )
+   CORE-PREFIX:FIRST-RECORD {: n:n :}
+   n OP-OF-RESERVE  1 OP-MAPPED !  n OP-N !
+   s" +" 1 OP-MAP  s" -" 2 OP-MAP  s" *" 3 OP-MAP  s" /" 4 OP-MAP
+   s" @" 5 OP-MAP  s" !" 6 OP-MAP  s" =" 7 OP-MAP  s" <" 8 OP-MAP
+   s" >" 9 OP-MAP  s" or" 10 OP-MAP  s" 1+" 11 OP-MAP  s" 1-" 12 OP-MAP
+   s" c@" 13 OP-MAP  s" 0=" 14 OP-MAP  s" 0<" 15 OP-MAP  s" <>" 16 OP-MAP
+   s" <=" 17 OP-MAP  s" >=" 18 OP-MAP  s" dup" 19 OP-MAP  s" rot" 20 OP-MAP
+   s" nip" 21 OP-MAP  s" 2>r" 22 OP-MAP  s" 2r>" 23 OP-MAP  s" 2r@" 24 OP-MAP
+   s" and" 25 OP-MAP  s" mod" 26 OP-MAP  s" xor" 27 OP-MAP  s" drop" 28 OP-MAP
+   s" swap" 29 OP-MAP  s" over" 30 OP-MAP  s" tuck" 31 OP-MAP
+   s" -rot" 32 OP-MAP  s" 2dup" 33 OP-MAP  s" 2drop" 34 OP-MAP
+   s" 2swap" 35 OP-MAP  s" 2over" 36 OP-MAP  s" cells" 37 OP-MAP
+   s" cell+" 38 OP-MAP  s" negate" 39 OP-MAP  s" invert" 40 OP-MAP
+   s" lshift" 41 OP-MAP  s" rshift" 42 OP-MAP  s" ptr-field" 43 OP-MAP
+   s" >str" 44 OP-MAP  s" data" 45 OP-MAP  s" len" 46 OP-MAP
+   s" c!" 47 OP-MAP  s" byte-view" 48 OP-MAP  s" cell-view" 49 OP-MAP
+   s" PTR>N" 50 OP-MAP  s" str>" 51 OP-MAP  s" chars" 52 OP-MAP
+   s" NULL-PTR" 53 OP-MAP  s" u16@" 54 OP-MAP  s" u32@" 55 OP-MAP
+   s" u16!" 56 OP-MAP  s" u32!" 57 OP-MAP  s" data-base" 58 OP-MAP
+   s" f+" 59 OP-MAP  s" f-" 60 OP-MAP  s" f*" 61 OP-MAP  s" f/" 62 OP-MAP
+   s" f<" 63 OP-MAP  s" f>" 64 OP-MAP  s" f=" 65 OP-MAP  s" f<=" 66 OP-MAP
+   s" f>=" 67 OP-MAP  s" f0<" 68 OP-MAP  s" f0=" 69 OP-MAP  s" fsqrt" 70 OP-MAP
+   s" fma" 71 OP-MAP  s" leading-zeros" 73 OP-MAP  s" trailing-zeros" 74 OP-MAP
+   s" span>" 75 OP-MAP  s" >span" 76 OP-MAP  s" atomic@" 77 OP-MAP
+   s" atomic!" 78 OP-MAP  s" atomic-u32@" 79 OP-MAP  s" atomic-u32!" 80 OP-MAP
+   s" atomic-add" 81 OP-MAP  s" atomic-cas" 82 OP-MAP  s" fence" 83 OP-MAP
+   s" s>f" 84 OP-MAP  s" f>s" 85 OP-MAP  s" +!" 86 OP-MAP  s" 0<>" 87 OP-MAP
+   s" max" 88 OP-MAP  s" min" 89 OP-MAP  s" dbase@" 90 OP-MAP  s" abs" 91 OP-MAP
+   s" fnegate" 92 OP-MAP  s" fabs" 93 OP-MAP
+   s" catch" SEEDED CATCH-REC !  s" throw" SEEDED THROW-REC !
+   s" execute" SEEDED XREF-REC XREF-START EXEC-START ! ;
+
+: MAP-OPS ( -- ) OP-MAPPED @ 0= if OPS-MAP then ;
+
+\ The operation whose primitive's code starts at to, or 0; a record with no
+\ code is none.
+: START-OP ( n -- n ) {: to:n :}
+   to 0= if 0 exit then
+   OP-HI @ 1+ 1 ?do i OP-START @ to = if i unloop exit then loop
+   0 ;
+
+: DECIDE ( n -- ) {: r:n :}
+   r 1+ OP-OF-RESERVE  r 1+ OP-AT-RESERVE
+   r XREF-REC REC-START {: to:n :}
+   r OP-AT @ to = if exit then
+   to START-OP r OP-OF ARENA-CELL!  to r OP-AT ! ;
+
+: OP-CODE ( n -- n )
+   {: r:n :}
+   MAP-OPS
+   r OP-N @ >= if r DECIDE then
+   r OP-OF @ ;
+
+\ Whether operation code is a cast, which keeps its cells as its empty body
+\ does: `>str`, the views, `PTR>N`, `str>`, `chars`, `span>`, `>span`.
+: CAST-OP? ( n -- bool ) {: code:n :}
+   code 44 =  code 48 >= code 52 <= and or  code 75 = or  code 76 = or ;
+
 \ ---- loop heads ----------------------------------------------------------------
 \ THE LOOP HEADS. A loop's head is reached by its entry and its back edges only.
 \ When no token before its closer becomes a call (LEAF-CLOSER), the head keeps
@@ -1574,9 +1715,11 @@ variable PENDING
 \ `do` head leaving two such vregs for the closer's step and scratch. Where the
 \ target sets HEADS-KEEP-FLOATS, the head also keeps the facts of frame slots'
 \ cells the loop reads in float vregs outside its layout, while two other float
-\ vregs stay free (HEAD-FLOATS). Where the target keeps addresses, the entry
-\ also builds each data address the loop's own tokens mention that no vreg
-\ holds into a free vreg, while two others stay free for the body (HEAD-ADDR).
+\ vregs stay free (HEAD-FLOATS), a float local's cell in an integer vreg that a
+\ read feeds to a float operation first copied into one (HEAD-CROSS). Where the
+\ target keeps addresses, the entry also builds each data address the loop's own
+\ tokens mention that no vreg holds into a free vreg, while two others stay free
+\ for the body (HEAD-ADDR).
 \ A `do` head where the target reads the limit from a vreg (EMIT-LOOP-LIMIT?)
 \ keeps the limit too, before those addresses, in the vreg holding it or one it
 \ is copied or loaded into, on the same terms (HEAD-LIMIT). CACHED is cut to
@@ -1596,15 +1739,6 @@ variable PENDING
    key KEY-VREG {: v:n :}
    v 0< if 0 exit then
    1 v lshift ;
-
-EXPORT CHECKER-TAPE:K-LOCAL-REF
-EXPORT CHECKER-TAPE:K-CALL
-EXPORT CHECKER-TAPE:K-NAME
-
-\ The compiled reference code record rec offers, 0 for a retired record.
-: REC-START ( ^n -- n ) {: rec:^ :}
-   rec XREF-RETIRED? if 0 exit then
-   rec XREF-START ;
 
 \ Whether rec is a copy word holding a call or branch step the emitter does
 \ not lower: its image lays it as a plain word (LINK-BAND LAID-COPY?), and a
@@ -1729,17 +1863,151 @@ EXPORT CHECKER-TAPE:K-NAME
       t NEXT-OWN
    repeat drop  drop ;
 
+\ The float vregs of out HEAD-FLOATS may keep: those holding a frame slot's
+\ cell, of the vregs read.
+: SLOT-FLOATS ( n n -- n ) {: out:n read:n :}
+   0  EMIT-VREGS EMIT-IREGS ?do
+      1 i lshift  out read and CACHED @ and  and 0<>  i CACHE-KEY @ 0 >=  and
+      if 1 i lshift or then
+   loop ;
+
+\ The lowest float vregs of m a head keeps, while two other float vregs of out
+\ stay free.
+: FLOAT-KEEP ( n n -- n ) {: m:n out:n :}
+   0  EMIT-VREGS EMIT-IREGS ?do  1 i lshift out and 0<> if 1+ then  loop
+   {: free:n :}
+   m  free 2 - 0 max  LOWEST-BITS ;
+
 \ The float vregs of read outside held a head keeps: those holding a frame
 \ slot's cell, which RESTORE loads in either class, two others left free.
 : HEAD-FLOATS ( n n -- n ) {: read:n held:n :}
    read EMIT-IREGS rshift 0= if 0 exit then
    true CLASS-MASK  held invert and {: out:n :}
-   read out and {: m:n :}
-   0  EMIT-VREGS EMIT-IREGS ?do  1 i lshift out and 0<> if 1+ then  loop {: free:n :}
-   0  EMIT-VREGS EMIT-IREGS ?do
-      1 i lshift m and 0<>  i CACHE-KEY @ 0 >=  and if 1 i lshift or then
+   out read SLOT-FLOATS  out FLOAT-KEEP ;
+
+\ The frame slot of the float local token t reads, -1 for any other token, a
+\ local not yet bound or a cell in a home.
+: FLOAT-SLOT ( n -- n ) {: t:n :}
+   t TOKEN-KIND @ K-LOCAL-REF <> if -1 exit then
+   t TOKEN-A0 @  t TOKEN-OFF @ {: seq:n at:n :}
+   seq BINDS @ >= if -1 exit then
+   at SPLIT-BINDS drop seq + BIND-CLASS @ WF-FAM-R <> if -1 exit then
+   seq 0 at LOCAL-KEY {: key:n :}
+   key 0<  key HOME-AT 0 >= or if -1 exit then
+   key ;
+
+\ The operation code of name or call token k (OP-CODE), 0 for any other token.
+: TOKEN-OP ( n -- n ) {: k:n :}
+   k TOKEN-KIND @ {: kind:n :}
+   kind K-NAME =  kind K-CALL =  or 0= if 0 exit then
+   k TOKEN-A0 @ {: r:n :}
+   r 0< if 0 exit then
+   r OP-CODE ;
+
+\ The operand count and output layout of shuffle code (INLINE), 0 and empty for
+\ any other code: the outputs deepest first, each its input's depth, 0 on top.
+: SHUFFLE-SPEC ( n -- n str ) {: code:n :}
+   code 19 = if 1 s" 00" exit then
+   code 20 = if 3 s" 102" exit then
+   code 21 = if 2 s" 0" exit then
+   code 28 = if 1 s" " exit then
+   code 29 = if 2 s" 01" exit then
+   code 30 = if 2 s" 101" exit then
+   code 31 = if 2 s" 010" exit then
+   code 32 = if 3 s" 021" exit then
+   code 33 = if 2 s" 1010" exit then
+   code 34 = if 2 s" " exit then
+   code 35 = if 4 s" 1032" exit then
+   code 36 = if 4 s" 321032" exit then
+   0 s" " ;
+
+\ Whether token k compiles nothing or only pushes, moves or drops whole cells:
+\ a cast, a local's read, a literal, or a shuffle.
+: CELL-MOVER? ( n -- bool ) {: k:n :}
+   k TOKENS @ >= if false exit then
+   k TOKEN-KIND @ {: kind:n :}
+   kind K-LOCAL-REF =  kind K-INT = or  kind K-REAL = or  kind K-CHAR = or
+   if true exit then
+   k CAST-TOKEN? if true exit then
+   k TOKEN-OP {: code:n :}
+   code CAST-OP? if true exit then
+   code SHUFFLE-SPEC drop 0<> ;
+
+\ The cells float operation code takes (INLINE), 0 for any other code.
+: FLOAT-ARITY ( n -- n ) {: code:n :}
+   code 71 = if 3 exit then
+   code 59 >= code 67 <= and if 2 exit then
+   code 68 >= code 70 <= and  code 85 = or  code 92 = or  code 93 = or
+   if 1 exit then
+   0 ;
+
+\ The cells of shuffle token k's outputs in layout outs past position m.
+: CELLS-PAST ( n str n -- n ) {: k:n outs:str m:n :}
+   k TOKEN-OFF @ {: at:n :}
+   0  outs STR:LEN m 1+ ?do  at  outs STR:DATA i + c@ $30 -  OPERAND-CELLS +  loop ;
+
+\ The cells above a read after CELL-MOVER? token k, d before it, or -1 when k
+\ drops the read; a shuffle moves its operands whole, and the topmost copy of
+\ the operand holding the read is the one counted.
+: CELLS-AFTER ( n n -- n ) {: k:n d:n :}
+   k TOKEN-KIND @ {: kind:n :}
+   kind K-LOCAL-REF = if  k TOKEN-A0 @ k TOKEN-OFF @ LOCAL-CELLS d +  exit then
+   kind K-INT =  kind K-REAL = or  kind K-CHAR = or if d 1+ exit then
+   k TOKEN-OP {: code:n :}
+   k CAST-TOKEN?  code CAST-OP? or if d exit then
+   code SHUFFLE-SPEC {: n:n outs:str :}
+   d  n 0 ?do  {: rest:n :}
+      i {: op:n :}
+      k TOKEN-OFF @ op OPERAND-CELLS {: w:n :}
+      rest w < if
+         -1  outs STR:LEN 0 ?do  outs STR:DATA i + c@ $30 - op = if drop i then  loop
+         {: m:n :}
+         m 0< if -1 else  k outs m CELLS-PAST rest +  then  unloop exit
+      then
+      rest w -
    loop
-   free 2 - 0 max  LOWEST-BITS ;
+   k outs -1 CELLS-PAST + ;
+
+\ Whether the read at token t feeds a float operation (INLINE): one taking more
+\ cells than lie above the read, past CELL-MOVER? tokens and float operations.
+: FEEDS-FLOAT? ( n -- bool ) {: t:n :}
+   0  TOKENS @ t 1+ ?do  {: d:n :}
+      i TOKEN-OP FLOAT-ARITY {: a:n :}
+      a 0<> if
+         d a < if true unloop exit then
+         d a - 1+
+      else
+         i CELL-MOVER? 0= if false unloop exit then
+         i d CELLS-AFTER
+         dup 0< if drop false unloop exit then
+      then
+   loop
+   drop false ;
+
+\ Each float local a read in the loop feeds a float operation (FEEDS-FLOAT?), in
+\ a free integer vreg outside held, copied as CROSS does into a kept float vreg.
+: HEAD-CROSS ( n n n -- ) {: j:n end:n held:n :}
+   j TOKEN-OFF @ SPLIT-BINDS {: first:n count:n :}
+   false  first count + first ?do  i BIND-CLASS @ WF-FAM-R = or  loop
+   0= if exit then
+   true CLASS-MASK  held invert and {: out:n :}
+   INT-MASK  held invert and {: ints:n :}
+   end j 1+ ?do
+      i FLOAT-SLOT {: key:n :}
+      key 0 >= if  i FEEDS-FLOAT?  else false then {: feeds:bool :}
+      feeds if  key KEY-VREG  else -1 then {: v:n :}
+      v 0 >= if  1 v lshift ints and FREE @ and 0<>  else false then if
+         out  j 1+ end READ-MASK SLOT-FLOATS {: kept:n :}
+         FREE @ out and  kept invert and {: spare:n :}
+         spare  spare negate and  kept or {: more:n :}
+         spare 0<>  more out FLOAT-KEEP more =  and if
+            spare LOWEST {: d:vreg :}
+            d v >VREG EMIT-MOV
+            d key CACHE-FILE  true key SLOT-FL!
+            d RELEASE
+         then
+      then
+   loop ;
 
 \ At entry k of a loop whose opener is token j and closer token end, -1 when
 \ the loop may call, the facts its head keeps; took as HEAD-ADDRS takes it.
@@ -1747,6 +2015,7 @@ EXPORT CHECKER-TAPE:K-NAME
    end 0< if CACHE-CLEAR exit then
    k CS-LAY-N @ {: n:n :}
    k n HELD-BACK {: held:n :}
+   EMIT-HEADS-KEEP-FLOATS? if  j end held HEAD-CROSS  then
    k CS-KIND @ CS-DO = {: counted:bool :}
    j 1+ end READ-MASK  CACHED @ and  held invert and {: read:n :}
    read INT-MASK and
@@ -2127,9 +2396,6 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
 : DO-CHAR ( n -- ) {: k:n :}
    k TOKEN-A0 @ PUSH-CONST ;
 
-\ Where the running engine's `execute` starts once OPS-MAP ran, else 0.
-SCRATCH-VARIABLE EXEC-START
-
 \ The xt's vreg is written, so a home's is copied first.
 : DO-EXECUTE ( -- )
    TAKE {: x:vreg :}
@@ -2149,16 +2415,6 @@ EXPORT CHECKER-TAPE:K-OPERAND
 : UNIT-TOKEN? ( n -- bool ) {: j:n :}
    j TOKENS @ >= if false exit then
    j SPLIT @ <>  j QUOT-END? 0=  and ;
-
-\ Whether record r is a `CAST:` word's, whose call compiles nothing.
-: CAST-REC? ( n -- bool ) XREF-REC XREF-FLAGS DKIND:MASK and DKIND:CAST = ;
-
-: CAST-TOKEN? ( n -- bool ) {: k:n :}
-   k TOKEN-KIND @ {: kind:n :}
-   kind K-NAME =  kind K-CALL =  or 0= if false exit then
-   k TOKEN-A0 @ {: r:n :}
-   r 0< if false exit then
-   r CAST-REC? ;
 
 : LOOP-OPENER? ( n -- bool ) {: c:n :} c CF-BEGIN =  c CF-DO = or  c CF-?DO = or ;
 
@@ -2343,8 +2599,6 @@ EXPORT CHECKER-TAPE:K-OPERAND
 \ decoded for an escaped literal (src/core/checker.f CHECKER-TAPE:STRING), and
 \ the tape copies it. Bytes are interned (INTERN:STRING), so equal bodies
 \ share an address.
-
-DYNAMIC-BUFFER STR-BUF u8           \ a decoded or counted body before interning
 
 EXPORT CHECKER-TAPE:K-COUNTED-STRING
 EXPORT CHECKER-TAPE:K-STRING
@@ -2668,122 +2922,10 @@ EXPORT TFAM:TFL-CON-FAM?
    fam TFAM-NICHE? if exit then
    tag PUSH-CONST ;
 
-\ ---- the inlined operations --------------------------------------------------
-\ THE INLINED OPERATIONS. Each operation T0 inlines is one of the engine's
-\ seeded primitives, a record below the source prefix's first
-\ (CORE-PREFIX:FIRST-RECORD). OP-OF maps a record's dictionary index to the
-\ operation's code in INLINE, 0 for none: a seeded record by its name, any
-\ other by its code start, which an EXPORT of a primitive shares, so a
-\ package's own word of an operation's name is a call. The indices belong to
-\ the running engine: seeded records order differently on each target, and a
-\ cross-build loads T0 on its host. So OPS-MAP maps the seeded records from
-\ the running dictionary at the first T0 compile in each process, and OP-CODE
-\ decides any other record once per index and code start: a dictionary rewound
-\ by `ndict!` gives an index to another record. OP-MAPPED is a scratch cell,
-\ which a written image or program holds 0, so each process maps again.
-variable OP-N                        \ the seeded records, once mapped
-SCRATCH-VARIABLE OP-MAPPED
-DYNAMIC-BUFFER OP-OF n
-DYNAMIC-BUFFER OP-AT n               \ above the boundary: the start decided
-variable OP-HI                       \ the highest operation code
-DYNAMIC-BUFFER OP-START n            \ by operation code: its primitive's start
-
-\ End the process: a u, a word T0 lowers itself, names no seeded primitive.
-: OP-DIE ( str -- )
-   {: s:str :}
-   s" : T0: a word it lowers itself names no seeded primitive" {: m:str :}
-   s STR:LEN m STR:LEN + STR-BUF-RESERVE
-   s STR:DATA 0 STR-BUF s STR:LEN BYTE-COPY
-   m STR:DATA s STR:LEN STR-BUF m STR:LEN BYTE-COPY
-   0 STR-BUF s STR:LEN m STR:LEN + >str EXIT-STATUS:INTERNAL die ;
-
-\ A wordlist the kernel lays a seed record in: a package-owned primitive's is
-\ OWNER-API-PRI-WID.
-: SEED-WL? ( n -- bool ) {: w:n :}
-   w WL:PRIMITIVES =  w OWNER-API-PRI-WID =  or  w WL:RETIRED =  or ;
-
-\ The index of the kernel's record named a u, retired or not: the boot lays the
-\ kernel's records first, so it is the lowest of that name below OP-N.
-: SEEDED ( str -- n )
-   {: s:str :}
-   OP-N @ 0 ?do
-      i XREF-REC dup XREF-WORDLIST SEED-WL?
-      swap s XREF-MATCH?  and if i unloop exit then
-   loop
-   s OP-DIE ;
-
-: OP-MAP ( str n -- )
-   {: s:str code:n :}
-   s SEEDED {: r:n :}
-   code r OP-OF !
-   code 1+ OP-START-RESERVE  code OP-HI @ max OP-HI !
-   r XREF-REC XREF-START code OP-START ! ;
-
-variable CATCH-REC                   \ catch's
-variable THROW-REC                   \ throw's
-
-: OPS-MAP ( -- )
-   CORE-PREFIX:FIRST-RECORD {: n:n :}
-   n OP-OF-RESERVE  1 OP-MAPPED !  n OP-N !
-   s" +" 1 OP-MAP  s" -" 2 OP-MAP  s" *" 3 OP-MAP  s" /" 4 OP-MAP
-   s" @" 5 OP-MAP  s" !" 6 OP-MAP  s" =" 7 OP-MAP  s" <" 8 OP-MAP
-   s" >" 9 OP-MAP  s" or" 10 OP-MAP  s" 1+" 11 OP-MAP  s" 1-" 12 OP-MAP
-   s" c@" 13 OP-MAP  s" 0=" 14 OP-MAP  s" 0<" 15 OP-MAP  s" <>" 16 OP-MAP
-   s" <=" 17 OP-MAP  s" >=" 18 OP-MAP  s" dup" 19 OP-MAP  s" rot" 20 OP-MAP
-   s" nip" 21 OP-MAP  s" 2>r" 22 OP-MAP  s" 2r>" 23 OP-MAP  s" 2r@" 24 OP-MAP
-   s" and" 25 OP-MAP  s" mod" 26 OP-MAP  s" xor" 27 OP-MAP  s" drop" 28 OP-MAP
-   s" swap" 29 OP-MAP  s" over" 30 OP-MAP  s" tuck" 31 OP-MAP
-   s" -rot" 32 OP-MAP  s" 2dup" 33 OP-MAP  s" 2drop" 34 OP-MAP
-   s" 2swap" 35 OP-MAP  s" 2over" 36 OP-MAP  s" cells" 37 OP-MAP
-   s" cell+" 38 OP-MAP  s" negate" 39 OP-MAP  s" invert" 40 OP-MAP
-   s" lshift" 41 OP-MAP  s" rshift" 42 OP-MAP  s" ptr-field" 43 OP-MAP
-   s" >str" 44 OP-MAP  s" data" 45 OP-MAP  s" len" 46 OP-MAP
-   s" c!" 47 OP-MAP  s" byte-view" 48 OP-MAP  s" cell-view" 49 OP-MAP
-   s" PTR>N" 50 OP-MAP  s" str>" 51 OP-MAP  s" chars" 52 OP-MAP
-   s" NULL-PTR" 53 OP-MAP  s" u16@" 54 OP-MAP  s" u32@" 55 OP-MAP
-   s" u16!" 56 OP-MAP  s" u32!" 57 OP-MAP  s" data-base" 58 OP-MAP
-   s" f+" 59 OP-MAP  s" f-" 60 OP-MAP  s" f*" 61 OP-MAP  s" f/" 62 OP-MAP
-   s" f<" 63 OP-MAP  s" f>" 64 OP-MAP  s" f=" 65 OP-MAP  s" f<=" 66 OP-MAP
-   s" f>=" 67 OP-MAP  s" f0<" 68 OP-MAP  s" f0=" 69 OP-MAP  s" fsqrt" 70 OP-MAP
-   s" fma" 71 OP-MAP  s" leading-zeros" 73 OP-MAP  s" trailing-zeros" 74 OP-MAP
-   s" span>" 75 OP-MAP  s" >span" 76 OP-MAP  s" atomic@" 77 OP-MAP
-   s" atomic!" 78 OP-MAP  s" atomic-u32@" 79 OP-MAP  s" atomic-u32!" 80 OP-MAP
-   s" atomic-add" 81 OP-MAP  s" atomic-cas" 82 OP-MAP  s" fence" 83 OP-MAP
-   s" s>f" 84 OP-MAP  s" f>s" 85 OP-MAP  s" +!" 86 OP-MAP  s" 0<>" 87 OP-MAP
-   s" max" 88 OP-MAP  s" min" 89 OP-MAP  s" dbase@" 90 OP-MAP  s" abs" 91 OP-MAP
-   s" fnegate" 92 OP-MAP  s" fabs" 93 OP-MAP
-   s" catch" SEEDED CATCH-REC !  s" throw" SEEDED THROW-REC !
-   s" execute" SEEDED XREF-REC XREF-START EXEC-START ! ;
-
-: MAP-OPS ( -- ) OP-MAPPED @ 0= if OPS-MAP then ;
-
-\ The operation whose primitive's code starts at to, or 0; a record with no
-\ code is none.
-: START-OP ( n -- n ) {: to:n :}
-   to 0= if 0 exit then
-   OP-HI @ 1+ 1 ?do i OP-START @ to = if i unloop exit then loop
-   0 ;
-
-: DECIDE ( n -- ) {: r:n :}
-   r 1+ OP-OF-RESERVE  r 1+ OP-AT-RESERVE
-   r XREF-REC REC-START {: to:n :}
-   r OP-AT @ to = if exit then
-   to START-OP r OP-OF ARENA-CELL!  to r OP-AT ! ;
-
-: OP-CODE ( n -- n )
-   {: r:n :}
-   MAP-OPS
-   r OP-N @ >= if r DECIDE then
-   r OP-OF @ ;
-
+\ ---- local reads -------------------------------------------------------------
 \ The cell of a str that token j's `data` (0) or `len` (1) keeps, else -1.
 : STR-HALF ( n -- n ) {: j:n :}
-   j TOKENS @ >= if -1 exit then
-   j TOKEN-KIND @ {: kind:n :}
-   kind K-NAME =  kind K-CALL =  or 0= if -1 exit then
-   j TOKEN-A0 @ {: r:n :}
-   r 0< if -1 exit then
-   r OP-CODE {: code:n :}
+   j TOKENS @ >= if -1 exit then  j TOKEN-OP {: code:n :}
    code 45 = if 0 exit then
    code 46 = if 1 exit then
    -1 ;
@@ -3227,11 +3369,6 @@ variable X-L
    EMIT-THEN,
    c RELEASE ;
 
-\ Whether operation code is a cast, which keeps its cells as its empty body
-\ does: `>str`, the views, `PTR>N`, `str>`, `chars`, `span>`, `>span`.
-: CAST-OP? ( n -- bool ) {: code:n :}
-   code 44 =  code 48 >= code 52 <= and or  code 75 = or  code 76 = or ;
-
 : CELL1 ( ^u8 -- )
    {: a:^ :}
    a CELLS0 1 <> if E-T0-BUNDLE throw then ;
@@ -3276,24 +3413,24 @@ variable X-L
       16 of a CELL1 [: <> bool>n ;] CC-NE CMP2 true endof
       17 of a CELL1 [: <= bool>n ;] CC-LE CMP2 true endof
       18 of a CELL1 [: >= bool>n ;] CC-GE CMP2 true endof
-      19 of [: DUP1 ;] a 1 s" 00" SHUFFLE true endof
-      20 of [: ROT1 ;] a 3 s" 102" SHUFFLE true endof
-      21 of [: NIP1 ;] a 2 s" 0" SHUFFLE true endof
+      19 of [: DUP1 ;] a code SHUFFLE-SPEC SHUFFLE true endof
+      20 of [: ROT1 ;] a code SHUFFLE-SPEC SHUFFLE true endof
+      21 of [: NIP1 ;] a code SHUFFLE-SPEC SHUFFLE true endof
       22 of a 2 WIDTHS 2TOR true endof
       23 of a 2 WIDTHS 2RFROM true endof
       24 of a 2 WIDTHS 2RFETCH true endof
       25 of a CELL1 [: and ;] OP-AND true ALU2 true endof
       26 of a CELL1 [: mod ;] [: EMIT-MOD-LIT ;] DIV2 endof
       27 of a CELL1 [: xor ;] OP-XOR true ALU2 true endof
-      28 of [: DROP1 ;] a 1 s" " SHUFFLE true endof
-      29 of [: SWAP1 ;] a 2 s" 01" SHUFFLE true endof
-      30 of [: OVER1 ;] a 2 s" 101" SHUFFLE true endof
-      31 of [: TUCK1 ;] a 2 s" 010" SHUFFLE true endof
-      32 of a 3 s" 021" MOVE-OP true endof
-      33 of a 2 s" 1010" MOVE-OP true endof
-      34 of a 2 s" " MOVE-OP true endof
-      35 of a 4 s" 1032" MOVE-OP true endof
-      36 of a 4 s" 321032" MOVE-OP true endof
+      28 of [: DROP1 ;] a code SHUFFLE-SPEC SHUFFLE true endof
+      29 of [: SWAP1 ;] a code SHUFFLE-SPEC SHUFFLE true endof
+      30 of [: OVER1 ;] a code SHUFFLE-SPEC SHUFFLE true endof
+      31 of [: TUCK1 ;] a code SHUFFLE-SPEC SHUFFLE true endof
+      32 of a code SHUFFLE-SPEC MOVE-OP true endof
+      33 of a code SHUFFLE-SPEC MOVE-OP true endof
+      34 of a code SHUFFLE-SPEC MOVE-OP true endof
+      35 of a code SHUFFLE-SPEC MOVE-OP true endof
+      36 of a code SHUFFLE-SPEC MOVE-OP true endof
       37 of a CELL1 CELLS-OP true endof
       38 of a CELL1 CELL PUSH-CONST [: + ;] OP-ADD true ALU2 true endof
       39 of a CELL1 [: negate ;] [: EMIT-NEG ;] UNARY true endof
@@ -4166,9 +4303,6 @@ EXPORT CHECK:WF-N@
    then
    s r loc CALL-TOKEN ;
 
-EXPORT CHECKER-TAPE:K-INT
-EXPORT CHECKER-TAPE:K-REAL
-EXPORT CHECKER-TAPE:K-CHAR
 EXPORT CHECKER-TAPE:K-LOCAL-DECL
 EXPORT CHECKER-TAPE:K-TICK
 EXPORT CHECKER-TAPE:K-CONSTRUCT
