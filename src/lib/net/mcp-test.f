@@ -2414,6 +2414,19 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
    at 0< if s" " else s STR:DATA REQ-HEAD at ID-AT$ FIRST-WORD then
    dup REQ-ID? TTRUE ;
 
+\ The text's `<stamp> info http: req <id> ` access line from its head up to its
+\ LF; empty after a failed check when there is none.
+: ACCESS-LINE$ ( str str -- str )
+   {: s:str id:str :}
+   W-RESET REQ-HEAD W+ id W+ s"  " W+
+   s W$ REST-AT {: at:n :}
+   at 0< if s" " exit then
+   s at FROM {: b:str :}
+   b S\" \n" STR:FIND-SUB MATCH option
+      some OF {: end:idx :} b STR:DATA end IDX>N >str ENDOF
+      none OF b ENDOF
+   ;MATCH ;
+
 \ CAPTURED, kept open until it holds the rest: HTTP writes the request's
 \ access line, its note included, after the answer the client reads.
 : ACCESS-CAPTURED ( [ -- ] str -- )
@@ -2626,12 +2639,14 @@ create CHILD-ERR CHILD-CAP allot
    rc 0 T=
    CHILD-ERR erru LEN>N >str ;
 
-\ Given the debug child's fd 2.
+\ Given the debug child's fd 2. Its two echo calls' access lines come in either
+\ order: each is written after the answer the client reads, which lets the
+\ next call in.
 : LOGGED-DEBUG ( str -- )
    {: e:str :}
    s" at debug, MCP:LOG logs a tools/call's arguments under its id" T-LABEL
-   e s" , mcp tools/call echo -> ok" REQ-ID$ {: id:str :}
-   e DEBUG-HEAD S\"  arguments {\"a\":1}\n" LINE-ID$ id T$=
+   e DEBUG-HEAD S\"  arguments {\"a\":1}\n" LINE-ID$ {: id:str :}
+   e id ACCESS-LINE$ s" , mcp tools/call echo -> ok " STR:CONTAINS? TTRUE
    s" at debug, MCP:LOG cuts arguments past 4096 bytes and gives their length" T-LABEL
    \ The first 4096 bytes: `{"b":` and 4091 of BIG.
    W-RESET S\"  arguments {\"b\":" W+ BIG 4091 >str W+
