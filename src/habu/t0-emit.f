@@ -72,7 +72,7 @@ DEFTYPE WIDTH
 : CC-GT  ( -- cc ) 5 >CC ;
 
 \ The float operations and comparisons, on cells holding a double's bits.
-ENUM fop add sub mul div sqrt ;ENUM
+ENUM fop add sub mul div sqrt neg abs ;ENUM
 ENUM fcc lt gt eq le ge ;ENUM
 
 : CELL-W ( -- width ) 8 >WIDTH ;

@@ -2665,6 +2665,7 @@ variable THROW-REC                   \ throw's
    s" atomic-add" 81 OP-MAP  s" atomic-cas" 82 OP-MAP  s" fence" 83 OP-MAP
    s" s>f" 84 OP-MAP  s" f>s" 85 OP-MAP  s" +!" 86 OP-MAP  s" 0<>" 87 OP-MAP
    s" max" 88 OP-MAP  s" min" 89 OP-MAP  s" dbase@" 90 OP-MAP  s" abs" 91 OP-MAP
+   s" fnegate" 92 OP-MAP  s" fabs" 93 OP-MAP
    s" catch" SEEDED CATCH-REC !  s" throw" SEEDED THROW-REC !
    s" execute" SEEDED XREF-REC XREF-START EXEC-START ! ;
 
@@ -3257,6 +3258,8 @@ variable X-L
       89 of a CELL1 [: min ;] CC-LE MINMAX2 true endof
       90 of PUSH-DBASE endof
       91 of a PUSH-ABS endof
+      92 of a CELL1 construct fop neg FOP1 true endof
+      93 of a CELL1 construct fop abs FOP1 true endof
       NO-INLINE
    endcase ;
 

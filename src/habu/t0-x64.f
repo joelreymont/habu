@@ -770,6 +770,8 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 \ A float vreg is an xmm register (XREG); a NaN is the bare SSE or FMA3
 \ instruction's (docs/xcomp.md).
 
+\ SSE has no sign instruction: neg and abs xor or and x with a sign mask built
+\ in xmm0 through rax, touching only the sign bit, NaNs included.
 : FOP ( vreg vreg fop -- ) {: d:vreg s:vreg o:fop :}
    d XREG {: x:xmm :}  s XREG {: y:xmm :}
    o MATCH fop
@@ -778,6 +780,12 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
       mul OF x y SINK ENC-MULSD-RR ENDOF
       div OF x y SINK ENC-DIVSD-RR ENDOF
       sqrt OF x x SINK ENC-SQRTSD-RR ENDOF
+      neg OF
+         $8000000000000000 RAX LIT-R  XMM0 RAX SINK ENC-MOVQ-XR
+         x XMM0 SINK ENC-XORPD-RR ENDOF
+      abs OF
+         $7FFFFFFFFFFFFFFF RAX LIT-R  XMM0 RAX SINK ENC-MOVQ-XR
+         x XMM0 SINK ENC-ANDPD-RR ENDOF
    ;MATCH ;
 
 \ FMA3 is required: a CPU without it faults on the instruction.

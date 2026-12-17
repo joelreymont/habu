@@ -316,6 +316,8 @@ $3A constant COLON-B
 
 : R-R-PRIM ( n str -- n ) {: a:n ns:str :}
    ns s" fsqrt" STR:= IF a IEEE754:BITS>F64 fsqrt IEEE754:F64>BITS EXIT THEN
+   ns s" fnegate" STR:= IF a IEEE754:BITS>F64 fnegate IEEE754:F64>BITS EXIT THEN
+   ns s" fabs" STR:= IF a IEEE754:BITS>F64 fabs IEEE754:F64>BITS EXIT THEN
    s" unary bits" ns NO-ARM ;
 
 : R-F-PRIM ( n str -- n ) {: a:n ns:str :}
@@ -418,11 +420,11 @@ $3A constant COLON-B
    CASE+
    REF? IF s" bits reference" SUBJ$ NO-ARM THEN ;
 
-\ A double's bits against a case's answer: a NaN answer only as a NaN, unequal
-\ to itself, since its sign and payload are the target's (prim-float-cases.f);
-\ every other answer by its bits.
+\ A double's bits against a case's answer: a NaN answer written
+\ $7FF8000000000000 only as a NaN, unequal to itself, since its sign and
+\ payload are the target's (prim-float-cases.f); every other answer by its bits.
 : REAL= ( n n -- ) {: got:n want:n :}
-   want IEEE754:BITS>F64 dup f= IF got want T= EXIT THEN
+   want $7FF8000000000000 <> IF got want T= EXIT THEN
    got IEEE754:BITS>F64 dup f= TFALSE ;
 
 \ Not held here: I/O, syscall, process, code publication, profiler, engine-state

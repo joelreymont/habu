@@ -9,10 +9,11 @@
 \ R-N ( n n -- ) in scope; NN-N, NN-F, N-N and N-F mean what they mean in
 \ prim-cases.f.
 
-\ RRR-R, RR-R and R-R cases are a double's bits in and out. A NaN answer is
-\ written $7FF8000000000000 and checked only as a NaN, since the NaN an
+\ RRR-R, RR-R and R-R cases are a double's bits in and out. A NaN answer
+\ written $7FF8000000000000 is checked only as a NaN, since the NaN an
 \ operation makes or passes has the target's sign and payload (docs/xcomp.md
-\ "The NaN an operation makes"); every other answer is checked by its bits.
+\ "The NaN an operation makes"); every other answer, a NaN fnegate or fabs
+\ makes by changing only the sign bit included, is checked by its bits.
 \ RR-F cases are two doubles' bits in and a flag out, R-F cases one double's.
 \ R-N cases are a double's bits in and an integer out, checked by its bits.
 
@@ -47,11 +48,27 @@
 0 CASES fnegate
            5                              -5  N-N
           -5                               5  N-N
+                  0                     $8000000000000000  R-R
+  $8000000000000000                                     0  R-R
+  $7FF0000000000000                     $FFF0000000000000  R-R
+  $FFF0000000000000                     $7FF0000000000000  R-R
+  $7FF8000000000001                     $FFF8000000000001  R-R
+  $FFF8000000000001                     $7FF8000000000001  R-R
+                  1                     $8000000000000001  R-R
+  $4014000000000000                     $C014000000000000  R-R
 ;CASES
 
 0 CASES fabs
           -5                               5  N-N
            5                               5  N-N
+                  0                                     0  R-R
+  $8000000000000000                                     0  R-R
+  $7FF0000000000000                     $7FF0000000000000  R-R
+  $FFF0000000000000                     $7FF0000000000000  R-R
+  $7FF8000000000001                     $7FF8000000000001  R-R
+  $FFF8000000000001                     $7FF8000000000001  R-R
+  $8000000000000001                                     1  R-R
+  $C014000000000000                     $4014000000000000  R-R
 ;CASES
 
 0 CASES fsqrt

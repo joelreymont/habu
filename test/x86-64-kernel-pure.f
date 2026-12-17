@@ -200,11 +200,11 @@ parses: CASES 1
    CASE+  a IN, b IN,  ROW  want FLAG WANT  SETTLED ;
 
 \ A double travels as its bits, so a bit case pushes and pops them as they stand.
-\ A NaN answer is checked only as a NaN, unequal to itself through the `dup` and
-\ `f=` rows, since its sign and payload are the target's (prim-float-cases.f);
-\ every other answer by its bits.
+\ A NaN answer written $7FF8000000000000 is checked only as a NaN, unequal to
+\ itself through the `dup` and `f=` rows, since its sign and payload are the
+\ target's (prim-float-cases.f); every other answer by its bits.
 : WANT-REAL ( n -- ) {: v:n :}
-   v IEEE754:BITS>F64 dup f= if v WANT exit then
+   v $7FF8000000000000 <> if v WANT exit then
    s" dup" CALL  s" f=" CALL  0 WANT ;
 
 : RR-R ( n n n -- ) {: a:n b:n want:n :}

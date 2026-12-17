@@ -401,6 +401,8 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
       mul OF s FGET,  OP-F64-MUL B, ENDOF
       div OF s FGET,  OP-F64-DIV B, ENDOF
       sqrt OF OP-F64-SQRT B, ENDOF
+      neg OF OP-F64-NEG B, ENDOF
+      abs OF OP-F64-ABS B, ENDOF
    ;MATCH
    d FSET, ;
 

@@ -815,6 +815,8 @@ variable PEEP-P
       mul OF r r q ENC-FMUL W ENDOF
       div OF r r q ENC-FDIV W ENDOF
       sqrt OF r r ENC-FSQRT W ENDOF
+      neg OF r r ENC-FNEG W ENDOF
+      abs OF r r ENC-FABS W ENDOF
    ;MATCH ;
 
 : FMUL-ADD ( vreg vreg vreg -- ) {: d:vreg a:vreg z:vreg :}
