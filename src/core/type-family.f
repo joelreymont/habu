@@ -352,6 +352,8 @@ EXPORT CHECK:TYPE-MAY-ARRIVE-XT
 EXPORT CHECK:TYPE-REP-CLOSED?
 EXPORT CHECK:TYPE-USE-CHECK
 EXPORT CHECK:UNMAKE-SEED-LAYOUT
+EXPORT CHECK:UNSTALED-STORE
+EXPORT CHECK:UNSTALED-WIDTH
 EXPORT CHECK:VREC-FIND
 EXPORT CHECK:WF-PLACE+
 EXPORT CHECK:WFP-N
@@ -2978,7 +2980,7 @@ defer TFS-FAM ( n n n -- n n )   \ ( fam base top -- size align ) forward ref fo
 \ only where TFW-FAM reads its width.
 : TFS-NODE ( n n n -- n n ) {: node:n base:n top:n :}   \ storage of one schema node under the frame [base, top)
    node SCHEMA-PARAM? IF base node SCHEMA-A@ + TFS@ EXIT THEN
-   node SCHEMA-CON? IF node SCHEMA-A@ MK-CON T-STORE EXIT THEN
+   node SCHEMA-CON? IF node SCHEMA-A@ MK-CON UNSTALED-STORE EXIT THEN
    node SCHEMA-APP? IF
       node SCHEMA-A@ {: g:n :}
       node SCHEMA-B@ {: start:n :}
@@ -3036,7 +3038,7 @@ TFS-FAM-INSTALL
          w  w CELL *  CELL EXIT
       THEN
    THEN
-   r T-WIDTH  r T-STORE ;
+   r UNSTALED-WIDTH  r UNSTALED-STORE ;
 
 \ Every argument is measured before any frame entry is written: an argument's
 \ layout re-enters these walks at entry 0.

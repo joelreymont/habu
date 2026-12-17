@@ -1498,7 +1498,7 @@ variable TAGGED-FAM
 : VIEW-PAIR? ( n -- bool ) {: row:n :}
    row R-RES P>TYPE T-RES {: hi:n :}
    row ROW-UNDER CAST-ROW-TERM T-RES {: lo:n :}
-   hi READ-VIEW? hi MUT-VIEW? or 0= IF RES-FALSE EXIT THEN
+   hi T-UNSTALE dup UNSTALED-READ-VIEW? swap UNSTALED-MUT-VIEW? or 0= IF RES-FALSE EXIT THEN
    hi HIDDEN-PARAM? lo HIDDEN-PARAM? and 0= IF RES-FALSE EXIT THEN
    hi HIDDEN-SLOT@ 1 =  lo HIDDEN-SLOT@ 0 =  and 0= IF RES-FALSE EXIT THEN
    hi lo CAST-SAME-INSTANCE? ;
@@ -3603,18 +3603,13 @@ EXPORT CHECKER-REG:TS-PTR
    TKF TKFU @ >str s" evaluate" STR:= 0= IF RES-FALSE EXIT THEN
    TKF TKFU @ >str TOK-CORE-OP? ;
 
-\ A type whose cell count is not known here; a stale value keeps its type's.
-: TOP-OPEN-TYPE? ( n -- bool )
-   T-UNSTALE T-RES {: t:n :}
-   t LAYOUT-PARAM? 0= IF RES-FALSE EXIT THEN
-   t HIDDEN-PARAM? 0=  t LAYOUT-WIDTH-OPEN? and ;
-
 \ A type the interpret row holds as one item over more than one cell, or over a
 \ count not known here; a stale value keeps the cells of its type.
 : TOP-WIDE-TYPE? ( n -- bool )
    {: ty:n :}
-   ty TOP-OPEN-TYPE? IF RES-TRUE EXIT THEN
-   ty T-UNSTALE T-RES T-WIDTH 1 > ;
+   ty T-UNSTALE {: t:n :}
+   t UNSTALED-OPEN-VALUE? IF RES-TRUE EXIT THEN
+   t UNSTALED-WIDTH 1 > ;
 
 \ The k items atop row hold a multi-cell value.
 : TOP-WIDE-IN-K? ( n n -- bool ) {: row:n k:n :}
@@ -3678,7 +3673,7 @@ variable STEP-RUNS
 : CELLS-OVER ( n n -- n ) {: row:n rest:n :}
    row 0 BEGIN over R-RES rest R-RES <> WHILE
       over R-RES TAG S-PUSH <> IF 2drop -1 EXIT THEN
-      over R-RES P>TYPE TOP-OPEN-TYPE? IF 2drop -1 EXIT THEN
+      over R-RES P>TYPE WIDTH-OPEN-VALUE? IF 2drop -1 EXIT THEN
       over R-RES P>TYPE ROW-TERM-CELLS +  swap R-RES P>REST swap
    REPEAT nip ;
 
@@ -4005,7 +4000,7 @@ variable TOP-MOVE-PLACES
 
 : TOP-OPEN-TOP? ( -- bool )
    DCUR @ R-RES dup TAG S-PUSH <> IF drop RES-FALSE EXIT THEN
-   P>TYPE TOP-OPEN-TYPE? ;
+   P>TYPE WIDTH-OPEN-VALUE? ;
 
 \ Type t as written, but each open argument its width reads is `n`, one cell.
 : REND-CELL-ARGS ( n -- ) {: t:n :}

@@ -3529,6 +3529,7 @@ variable JOIN-FACTS
    t catch STALE-NEW ;
 
 \ Type n seen through each stale wrapper it reaches: the type the wrapper holds.
+\ An UNSTALED- word takes this word's result, so a caller holding one walks once.
 : T-UNSTALE ( n -- n )
    BEGIN
       dup TAG dup T-VAR =  swap T-PLACE = or IF T-RES THEN
@@ -4762,13 +4763,15 @@ variable TD-MAX                         \ the deepest level TERM-DEPTH* reached
 : TYPE-REP-CLOSED? ( n -- bool )
    TWALK-RESET  OCC-GEN @ 1 + OCC-GEN !  0 swap RES-TRUE RES-TRUE TYPE-VAR-WALK 0= ;
 
-: READ-VIEW? ( n -- bool )
-   T-UNSTALE dup TAG T-PARAM <> IF drop RES-FALSE EXIT THEN
+: UNSTALED-READ-VIEW? ( n -- bool )
+   dup TAG T-PARAM <> IF drop RES-FALSE EXIT THEN
    PARAM>FAM C2-READ-FAM @ = ;
+: READ-VIEW? ( n -- bool ) T-UNSTALE UNSTALED-READ-VIEW? ;
 
-: MUT-VIEW? ( n -- bool )
-   T-UNSTALE dup TAG T-PARAM <> IF drop RES-FALSE EXIT THEN
+: UNSTALED-MUT-VIEW? ( n -- bool )
+   dup TAG T-PARAM <> IF drop RES-FALSE EXIT THEN
    PARAM>FAM C2-MUT-FAM @ = ;
+: MUT-VIEW? ( n -- bool ) T-UNSTALE UNSTALED-MUT-VIEW? ;
 
 : RECORDS? ( n -- bool )
    T-UNSTALE dup TAG T-PARAM <> IF drop RES-FALSE EXIT THEN
@@ -4801,7 +4804,7 @@ variable TD-MAX                         \ the deepest level TERM-DEPTH* reached
       x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    x TAG T-PARAM = IF
-      x READ-VIEW? x MUT-VIEW? or x LOAN-FIELD? or x ROOT-REGION? or IF RES-TRUE EXIT THEN
+      x UNSTALED-READ-VIEW? x UNSTALED-MUT-VIEW? or x LOAN-FIELD? or x ROOT-REGION? or IF RES-TRUE EXIT THEN
       0 BEGIN dup x PARAM>ARGC < WHILE
          x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
          1 +
@@ -5091,7 +5094,7 @@ TABLE-BASE KEY-CELLS-P   variable KEY-CELLS-CAP   variable KEY-CELLS-N
       REPEAT drop
       IF base PARAM-SCR-N !  t KEY-PAIR  FOUND-STAMP over !  1 swap cell+ !  -1 EXIT THEN
       T-PARAM 0 KEY-CELL!  t PARAM>FAM 1 KEY-CELL!  t PARAM>ARGC 2 KEY-CELL!
-      t READ-VIEW?  t MUT-VIEW? or
+      t UNSTALED-READ-VIEW?  t UNSTALED-MUT-VIEW? or
       t PARAM>ARGC 0 ?do
          base i + cells PARAM-SCR + @  dup i 3 + KEY-CELL!  KEY-SCOPED? or
       loop
@@ -5174,7 +5177,7 @@ variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable t
       x SCOPE-STATE @ TWALK-PASS RES-TRUE EXIT
    THEN
    x TAG T-PARAM = IF
-      held 0= IF x READ-VIEW? x MUT-VIEW? or IF RES-FALSE EXIT THEN THEN
+      held 0= IF x UNSTALED-READ-VIEW? x UNSTALED-MUT-VIEW? or IF RES-FALSE EXIT THEN THEN
       x SCOPE-STATE @ TWALK-PASSED? IF RES-TRUE EXIT THEN
       0 BEGIN dup x PARAM>ARGC < WHILE
          x over PARAM>ARG E-RES TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
@@ -6444,11 +6447,12 @@ TABLE-BASE OPEN-SCR-P   variable OPEN-SCR-CAP   variable OPEN-SCR-N
 \ A var that would bind or consume a layout cell outside a transport step fails
 \ closed in U-TERMS unless LAYOUT-BLOCK? admits the pairing; only a var, con, ptr
 \ or atom pairing reaches this guard.
-: LAYOUT-PARAM? ( n -- bool ) {: t:n :}
-   t dup TAG T-PARAM <> IF T-UNSTALE THEN {: r:n :}   \ a stale cell is still a cell of its family
+: UNSTALED-LAYOUT? ( n -- bool ) {: r:n :}
    r TAG T-PARAM <> IF RES-FALSE EXIT THEN
    r PARAM>FAM dup 0 < IF drop RES-FALSE EXIT THEN
    TFAM-LAYOUT?* ;
+: LAYOUT-PARAM? ( n -- bool )
+   dup TAG T-PARAM <> IF T-UNSTALE THEN UNSTALED-LAYOUT? ;   \ a stale cell is still a cell of its family
 : LAYOUT-EITHER? ( n n -- bool ) {: t1:n t2:n :}
    t1 LAYOUT-PARAM? IF RES-TRUE EXIT THEN
    t2 LAYOUT-PARAM? ;
@@ -6816,9 +6820,8 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
       1 +
    REPEAT drop RES-FALSE ;
 
-\ Logical width in stack cells of type term r, already seen through its stale
-\ wrappers (T-UNSTALE). The registry-not-loaded default answers the declared
-\ family width.
+\ Logical width in stack cells of type term r. The registry-not-loaded default
+\ answers the declared family width.
 : UNSTALED-WIDTH ( n -- n ) {: r:n :}
    r TAG T-PARAM <> IF 1 EXIT THEN
    r PARAM>FAM {: fam:n :}
@@ -6827,10 +6830,11 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
    r TFAM-INST-LAYOUT-XT drop ;
 : T-WIDTH ( n -- n ) T-UNSTALE UNSTALED-WIDTH ;
 
-: HIDDEN-PARAM? ( n -- bool ) {: t:n :}
-   t dup TAG T-PARAM <> IF T-UNSTALE THEN {: r:n :}
+: UNSTALED-HIDDEN? ( n -- bool ) {: r:n :}
    r TAG T-PARAM <> IF RES-FALSE EXIT THEN
    r PARAM>HID 0 > ;
+: HIDDEN-PARAM? ( n -- bool )
+   dup TAG T-PARAM <> IF T-UNSTALE THEN UNSTALED-HIDDEN? ;
 : HIDDEN-SLOT@ ( n -- n ) {: t:n :}
    t dup TAG T-PARAM <> IF T-UNSTALE THEN PARAM>HID 1 - ;
 
@@ -7153,10 +7157,10 @@ variable CALL-WANT   variable CALL-RET
 
 \ A hidden layout parameter already denotes one physical cell; charging its
 \ family's full logical width again would turn a W-cell bundle into W^2 cells.
-: ROW-TERM-CELLS ( n -- n )
-   T-UNSTALE {: r:n :}
+: UNSTALED-CELLS ( n -- n ) {: r:n :}
    r TAG T-PARAM = IF r PARAM>HID 0 > IF 1 EXIT THEN THEN
    r UNSTALED-WIDTH ;
+: ROW-TERM-CELLS ( n -- n ) T-UNSTALE UNSTALED-CELLS ;
 
 \ The minimum depth any call must provide. It follows a bound tail: a caller
 \ that wants a row's own entries asks before the check binds the tail.
@@ -7337,18 +7341,19 @@ variable NMOFF                           \ its token's offset in the checked tex
    term -1 0 TERM-AT-MARKS keeps? execute ;
 
 
-\ Whether resolved r is a logical cell whose width no open argument reads.
-: LOGICAL-KNOWN? ( n -- bool ) {: r:n :}
-   r HIDDEN-PARAM? IF RES-FALSE EXIT THEN
-   r LAYOUT-PARAM? 0= IF RES-FALSE EXIT THEN
-   r T-UNSTALE LAYOUT-WIDTH-OPEN? 0= ;
+\ Whether resolved n is a logical cell whose width no open argument reads.
+: LOGICAL-KNOWN? ( n -- bool )
+   dup TAG T-PARAM <> IF T-UNSTALE THEN {: r:n :}
+   r UNSTALED-HIDDEN? IF RES-FALSE EXIT THEN
+   r UNSTALED-LAYOUT? 0= IF RES-FALSE EXIT THEN
+   r LAYOUT-WIDTH-OPEN? 0= ;
 
 \ A layout value, never a hidden cell, whose width reads an open argument.
-: WIDTH-OPEN-VALUE? ( n -- bool ) {: t:n :}
-   t T-RES {: r:n :}
-   r HIDDEN-PARAM? IF RES-FALSE EXIT THEN
-   r LAYOUT-PARAM? 0= IF RES-FALSE EXIT THEN
-   r T-UNSTALE LAYOUT-WIDTH-OPEN? ;
+: UNSTALED-OPEN-VALUE? ( n -- bool ) {: r:n :}
+   r UNSTALED-HIDDEN? IF RES-FALSE EXIT THEN
+   r UNSTALED-LAYOUT? 0= IF RES-FALSE EXIT THEN
+   r LAYOUT-WIDTH-OPEN? ;
+: WIDTH-OPEN-VALUE? ( n -- bool ) T-UNSTALE UNSTALED-OPEN-VALUE? ;
 
 
 \ A field's proof from its cell's: a normal proof names the field's own type.
@@ -7412,8 +7417,9 @@ variable NMOFF                           \ its token's offset in the checked tex
 : LAYOUT-MEM-ARG-BLOCK? ( n -- bool ) {: t:n :}
    t T-RES {: r:n :}
    r ISVAR IF r PAY TVK@ TVK-SCOPE <> r PAY NLINEAR@ 0= and EXIT THEN
-   r READ-VIEW? IF RES-FALSE EXIT THEN
-   r MUT-VIEW? IF RES-TRUE EXIT THEN
+   r T-UNSTALE {: v:n :}
+   v UNSTALED-READ-VIEW? IF RES-FALSE EXIT THEN
+   v UNSTALED-MUT-VIEW? IF RES-TRUE EXIT THEN
    r TAG T-PARAM = IF
       0 BEGIN dup r PARAM>ARGC < WHILE
          r over PARAM>ARG RECURSE IF drop RES-TRUE EXIT THEN
@@ -11501,10 +11507,10 @@ variable XR-AT  variable XR-N  variable XR-END  variable XR-K   \ the row compar
 
 \ An unbound value, or a layout whose width reads an unbound argument.
 \ A CELL or MOVED var is one cell in every binding, so its width is known.
-: OPEN-WIDTH? ( n -- bool )
-   dup T-UNSTALE {: v:n :}
-   v ISVAR IF drop  v PAY TVK@ dup TVK-CELL = swap TVK-MOVED = or 0= EXIT THEN
-   WIDTH-OPEN-VALUE? ;
+: UNSTALED-OPEN-WIDTH? ( n -- bool ) {: v:n :}
+   v ISVAR IF v PAY TVK@ dup TVK-CELL = swap TVK-MOVED = or 0= EXIT THEN
+   v UNSTALED-OPEN-VALUE? ;
+: OPEN-WIDTH? ( n -- bool ) T-UNSTALE UNSTALED-OPEN-WIDTH? ;
 
 \ Whether A and B are one term once bindings and stale wrappers resolve.
 : TERM-SAME? ( n n -- bool ) {: a:n b:n :}
@@ -11522,8 +11528,8 @@ variable XR-AT  variable XR-N  variable XR-END  variable XR-K   \ the row compar
 : XO-BUILD ( n -- )
    0 XT-K !
    BEGIN R-RES dup TAG S-PUSH = WHILE
-      dup P>TYPE OPEN-WIDTH? IF  dup 0 XN-ADD  dup P>TYPE XP-ADD
-      ELSE  dup P>TYPE ROW-TERM-CELLS  2dup XN-ADD  XT-K +!  THEN
+      dup P>TYPE T-UNSTALE  dup UNSTALED-OPEN-WIDTH? IF  drop  dup 0 XN-ADD  dup P>TYPE XP-ADD
+      ELSE  UNSTALED-CELLS  2dup XN-ADD  XT-K +!  THEN
       P>REST
    REPEAT 0 XN-ADD ;
 
@@ -11801,15 +11807,10 @@ variable LG-BINDS                   \ BIND-GEN once its copies were made
    BIND-GEN @ LG-BINDS !
    row common ;
 
-: SPLICE-OPEN? ( n -- bool ) {: t:n :}   \ a cell whose physical width is not known yet
-   t T-RES {: r:n :}
-   r HIDDEN-PARAM? IF RES-FALSE EXIT THEN
-   r LAYOUT-PARAM? 0= IF RES-FALSE EXIT THEN
-   r T-UNSTALE LAYOUT-WIDTH-OPEN? ;
 : CELL-WIDE? ( n -- bool ) {: t:n :}
    t T-RES HIDDEN-PARAM? IF RES-TRUE EXIT THEN
    t ROW-TERM-CELLS 1 > IF RES-TRUE EXIT THEN
-   t SPLICE-OPEN? ;
+   t WIDTH-OPEN-VALUE? ;
 : ROW-WIDE-TYPE ( n -- n )   \ the first wide cell's type, -1 for none
    BEGIN R-RES dup TAG S-PUSH = WHILE
       dup P>TYPE CELL-WIDE? IF P>TYPE EXIT THEN
@@ -11817,7 +11818,7 @@ variable LG-BINDS                   \ BIND-GEN once its copies were made
    REPEAT drop -1 ;
 : SPLICE-ROW-OPEN? ( n -- bool )
    BEGIN R-RES dup TAG S-PUSH = WHILE
-      dup P>TYPE SPLICE-OPEN? IF drop RES-TRUE EXIT THEN
+      dup P>TYPE WIDTH-OPEN-VALUE? IF drop RES-TRUE EXIT THEN
       P>REST
    REPEAT drop RES-FALSE ;
 
@@ -11895,7 +11896,7 @@ $10 constant LOST-INIT
    node TAG S-ROW = IF node need SPLICE-FRAME EXIT THEN
    node TAG S-PUSH <> IF row RES-FALSE EXIT THEN
    node P>TYPE {: t:n :}
-   t SPLICE-OPEN? IF row RES-FALSE EXIT THEN
+   t WIDTH-OPEN-VALUE? IF row RES-FALSE EXIT THEN
    t ROW-TERM-CELLS {: w:n :}
    w need > IF row RES-FALSE EXIT THEN
    node P>REST need w - RECURSE ;
@@ -11905,7 +11906,7 @@ $10 constant LOST-INIT
    row R-RES {: node:n :}
    node TAG S-ROW = IF node 1 SPLICE-FRAME EXIT THEN
    node TAG S-PUSH <> IF row RES-FALSE EXIT THEN
-   node P>TYPE SPLICE-OPEN? IF row RES-FALSE EXIT THEN
+   node P>TYPE WIDTH-OPEN-VALUE? IF row RES-FALSE EXIT THEN
    node P>REST BEGIN dup SPLICE-CUT? 0= WHILE R-RES P>REST REPEAT RES-TRUE ;
 \ Row less need cells, then what in's top cnt inputs take: a fixed type its
 \ cells; a variable one value, or the rest of one they split, down to a cut.
@@ -14212,7 +14213,8 @@ variable SQUOT-N   0 SQUOT-N !
 \ parameter only under a pointer) expands. t is a declared or built type, never stale.
 : PUSH-TERM ( n n -- n ) {: t:n row:n :}
    t T-RES {: r:n :}
-   r LAYOUT-PARAM?  r HIDDEN-PARAM? 0= and IF
+   r dup TAG T-PARAM <> IF T-UNSTALE THEN {: u:n :}
+   u UNSTALED-LAYOUT?  u UNSTALED-HIDDEN? 0= and IF
       r LAYOUT-WIDTH-OPEN? 0= IF
          r row LAYOUT-PUSH-FIELDS EXIT
       THEN
@@ -14449,7 +14451,8 @@ defer ROOT-VAR-AT-XT ( n -- n )
 \ Where family term X's slot variances start, computed from its fields; -1 for
 \ a C2 view, whose fields do not name its region, and a family without fields.
 : ROOT-VAR-AT ( n -- n ) {: x:n :}
-   x READ-VIEW? x MUT-VIEW? or x RECORDS? or IF -1 EXIT THEN
+   x T-UNSTALE {: v:n :}
+   v UNSTALED-READ-VIEW? v UNSTALED-MUT-VIEW? or v RECORDS? or IF -1 EXIT THEN
    x PARAM>FAM {: fam:n :}
    fam TFAM-LAYOUT?* 0= IF -1 EXIT THEN
    ROOT-FAM-P ROOT-FAM-CAP fam 1 + ROOT-FAM-WIDTH ARENA-ENTRIES-ENSURE
@@ -15495,8 +15498,7 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
 
 \ A stored type's size and alignment in bytes: a sub-cell con its bytes, a
 \ product its storage size at CELL, any other type its cells at CELL.
-: T-STORE ( n -- n n ) {: t:n :}
-   t T-UNSTALE {: r:n :}
+: UNSTALED-STORE ( n -- n n ) {: r:n :}
    r STORAGE-BYTE-W {: w:n :}
    w 0 <> IF w w EXIT THEN
    r TAG T-PARAM = IF
@@ -15504,7 +15506,8 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
          r TFAM-INST-LAYOUT-XT nip dup 0 > IF CELL EXIT THEN drop
       THEN
    THEN
-   r T-WIDTH CELL * CELL ;
+   r UNSTALED-WIDTH CELL * CELL ;
+: T-STORE ( n -- n n ) T-UNSTALE UNSTALED-STORE ;
 
 \ Exact for every type but a sub-cell con, which stores in fewer than a cell.
 : STORED-CELLS ( n -- n ) T-STORE drop CELL / ;
@@ -20444,8 +20447,8 @@ variable CALL-DEAD
    q Q>DOUT ROW-TAIL s = ;
 
 : NZ-PLAIN? ( n -- bool )
-   P>TYPE T-RES {: t:n :}
-   t LAYOUT-PARAM? t HIDDEN-PARAM? or 0= ;
+   P>TYPE T-UNSTALE {: t:n :}
+   t UNSTALED-LAYOUT? t UNSTALED-HIDDEN? or 0= ;
 
 \ 0: want does not name s. 1: want is s's quotation and node, paired exactly,
 \ never returns. -1: neither.
@@ -24330,10 +24333,10 @@ CALL-FREEZE-INSTALL
    width 0 < width CELL 8 * > or IF -1 EXIT THEN
    0 0 row
    BEGIN dup TAG S-PUSH = WHILE
-      dup P>TYPE {: t:n :}
-      t ROW-TERM-CELLS {: w:n :}
+      dup P>TYPE T-UNSTALE {: t:n :}
+      t UNSTALED-CELLS {: w:n :}
       rot rot {: mask:n top:n :}
-      t HIDDEN-PARAM? IF
+      t UNSTALED-HIDDEN? IF
          t HIDDEN-SLOT@ 0 > IF mask 1 width 1 - top - lshift or ELSE mask THEN
       ELSE
          mask w 1 - 0 ?do 1 width 1 - top i + - lshift or loop
@@ -27459,8 +27462,9 @@ TABLE-BASE WFPS-P     variable WFP-CAP   variable WFP-N   \ the places
    node P>TYPE T-RES {: pt:n :}
    pt TAG T-PTR <> IF 0 RES-FALSE EXIT THEN
    pt PTR>INNER T-RES {: t:n :}
-   t HIDDEN-PARAM? IF 0 RES-FALSE EXIT THEN
-   t LAYOUT-PARAM? t NOM-SCALAR? or 0= IF 0 RES-FALSE EXIT THEN
+   t dup TAG T-PARAM <> IF T-UNSTALE THEN {: u:n :}
+   u UNSTALED-HIDDEN? IF 0 RES-FALSE EXIT THEN
+   u UNSTALED-LAYOUT? t NOM-SCALAR? or 0= IF 0 RES-FALSE EXIT THEN
    t RES-TRUE ;
 
 
@@ -28029,7 +28033,7 @@ defer SCOPE-EXTERIOR-XT ( n -- bool )
    ELSE parent-cell THEN {: parent:n :}
    kind 4 = IF parent MUT-VIEW? 0= IF
          FRESH MK-VAR C2-WANT-MUT parent C2-PARENT-MISMATCH EXIT THEN
-   ELSE parent READ-VIEW? parent MUT-VIEW? or 0= IF
+   ELSE parent T-UNSTALE dup UNSTALED-READ-VIEW? swap UNSTALED-MUT-VIEW? or 0= IF
          C2-WANT-READ parent C2-PARENT-MISMATCH EXIT THEN
    THEN
    parent 1 PARAM>ARG T-RES {: ceiling:n :}
@@ -28508,11 +28512,11 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
    row0
    0 BEGIN dup k < WHILE
       over R-RES TAG S-PUSH <> IF 2drop -1 EXIT THEN
-      over R-RES P>TYPE T-RES
-      dup HIDDEN-PARAM? IF
-         T-WIDTH rot swap ROW-DROP-N swap
+      over R-RES P>TYPE T-UNSTALE
+      dup UNSTALED-HIDDEN? IF
+         UNSTALED-WIDTH rot swap ROW-DROP-N swap
       ELSE
-         dup LAYOUT-PARAM? swap LOGICAL-KNOWN? 0= and IF nip EXIT THEN
+         UNSTALED-OPEN-VALUE? IF nip EXIT THEN
          swap R-RES P>REST swap
       THEN
       1 +
@@ -28522,15 +28526,14 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
 
 \ An expanded hidden group's cell count is its registry width.
 : WF-POS-RECORD ( n n bool -- n ) {: node:n off:n open:bool :}
-   node P>TYPE T-RES {: t:n :}
-   t HIDDEN-PARAM? IF
-      t CELL>FAM {: fam:n :}                    \ a stale window cell is still this family's
-      t T-WIDTH {: w:n :}
-      off  WF-POS-I @  fam  w  WF-ADD
+   node P>TYPE T-UNSTALE {: t:n :}           \ a stale window cell is still its family's
+   t UNSTALED-HIDDEN? IF
+      t UNSTALED-WIDTH {: w:n :}
+      off  WF-POS-I @  t PARAM>FAM  w  WF-ADD
       node  w  ROW-DROP-N EXIT
    THEN
-   t LAYOUT-PARAM?  open t WIDTH-OPEN-VALUE? 0= or  and IF
-      off  WF-POS-I @  t CELL>FAM  t T-WIDTH  WF-ADD
+   t UNSTALED-LAYOUT?  open t UNSTALED-OPEN-VALUE? 0= or  and IF
+      off  WF-POS-I @  t PARAM>FAM  t UNSTALED-WIDTH  WF-ADD
    THEN
    node P>REST ;
 
@@ -28734,7 +28737,7 @@ variable XG-N   variable XG-TN   variable XG-ROW
    0 row                                 \ ( acc cur )
    k 0 ?do
       R-RES dup TAG S-PUSH <> IF drop RES-TRUE unloop EXIT THEN
-      dup P>TYPE T-UNSTALE  dup UNSTALED-WIDTH  swap HIDDEN-PARAM? IF
+      dup P>TYPE T-UNSTALE  dup UNSTALED-WIDTH  swap UNSTALED-HIDDEN? IF
          0 ?do
             R-RES dup TAG S-PUSH <> IF drop RES-TRUE unloop unloop EXIT THEN
             swap 1 + swap  P>REST
@@ -29344,7 +29347,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    at R-RES {: node:n :}
    node TAG S-PUSH <> IF 0 EXIT THEN
    node P>TYPE {: t:n :}
-   t SPLICE-OPEN? IF 0 EXIT THEN
+   t WIDTH-OPEN-VALUE? IF 0 EXIT THEN
    t ROW-TERM-CELLS {: tw:n :}
    tw w > IF 0 EXIT THEN
    node P>REST  w tw -  RECURSE ;
@@ -29371,7 +29374,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    node  row node P>REST  w 1 -  RECURSE  P-COPY ;
 : LOC-DECL-CELLS ( n n -- n ) {: at:n t:n :}   \ cells local type t binds over `at`; 0 unknown
    t ISVAR IF at PRE-GROUP EXIT THEN
-   t SPLICE-OPEN? IF 0 EXIT THEN
+   t WIDTH-OPEN-VALUE? IF 0 EXIT THEN
    t T-WIDTH ;
 : LOC-DECL-FROM ( n n -- n ) {: at:n idx:n :}   \ the row locals LGRP..idx bind, idx over `at`
    idx LGRP @ < IF FRESH MK-ROW EXIT THEN
@@ -29414,7 +29417,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    idx 1 - RECURSE {: row:n :}
    idx cells LOCTV + @ T-RES {: t:n :}
    t ISVAR IF t row MK-PUSH EXIT THEN
-   t SPLICE-OPEN? IF FRESH MK-VAR row MK-PUSH EXIT THEN
+   t WIDTH-OPEN-VALUE? IF FRESH MK-VAR row MK-PUSH EXIT THEN
    t LOC-DECL-TERM row PUSH-LOGICAL ;
 : LOC-FAIL-GROUPS ( n n -- ) {: decl:n wf0:n :}   \ a failed bind: decl is the declared row, 0 unknown
    decl 0= IF #LOC @ 1 - LOC-OWN-FROM ELSE decl THEN  wf0 LOC-DECL-GROUPS ;
@@ -29488,7 +29491,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
 
 : LOC-OPEN-DECL ( -- n )   \ the group of a local declared open-width, -1 for none
    #LOC @ LGRP @ - 0 ?do
-      #LOC @ 1 - i - cells LOCTV + @ SPLICE-OPEN? IF i unloop EXIT THEN
+      #LOC @ 1 - i - cells LOCTV + @ WIDTH-OPEN-VALUE? IF i unloop EXIT THEN
    loop -1 ;
 
 \ Binds the tail below `at` to the cells locals LGRP..idx, idx over `at`, take
