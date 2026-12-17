@@ -2336,6 +2336,13 @@ private
 
 : TRIG-BOUND ( r -- r ) SPACING 4.0 f* ;
 
+\ A lower bound on a - b, a > b >= 0 finite: the difference, exact as s + t,
+\ stepped down when it rounded up; never 0, as a nonzero difference of two
+\ doubles is at least eta.
+: GAP-DOWN ( r r -- r ) {: a:r b:r :}
+   a b fnegate FAST-TWO-SUM {: s:r t:r :}
+   t f0< if s IEEE754:F64>BITS 1- IEEE754:BITS>F64 else s then ;
+
 public
 
 \ The binary64 result and an outward bound on its absolute error: +inf when the
@@ -2356,6 +2363,28 @@ public
    result
    a fabs eb UP-MUL b fabs ea UP-MUL UP-ADD
    ea eb UP-MUL UP-ADD
+   result ROUND-BOUND UP-ADD ;
+
+\ The binary64 quotient a / b and a bound as the words above answer, the
+\ bound also +inf for an infinite operand or error or a divisor ball whose
+\ interval [b - eb, b + eb] holds 0, and NaN for a NaN error or a NaN
+\ quotient (0 / 0, inf / inf). Else A/B, A within ea of a and B within eb
+\ of b, lies within (ea + |a/b| eb)/(|b| - eb) of a/b: the bound is that,
+\ each term rounded up and |a/b| taken as |result| and its rounding, plus
+\ the result's rounding.
+: DIV-BOUND ( r r r r -- r r )
+   {: a:r ea:r b:r eb:r :}
+   a b f/ {: result:r :}
+   result result f=  ea ea f= and  eb eb f= and 0= if
+      result  result ea f+ eb f+ exit
+   then
+   a FINITE? b FINITE? and  ea FINITE? and  eb FINITE? and
+   result FINITE? and  b fabs eb f> and 0= if
+      result  $7FF0000000000000 IEEE754:BITS>F64 exit
+   then
+   result
+   result fabs result ROUND-BOUND UP-ADD eb UP-MUL ea UP-ADD
+   b fabs eb GAP-DOWN UP-DIV
    result ROUND-BOUND UP-ADD ;
 
 \ Preserve the actual multiply-then-divide value, with an outward bound on

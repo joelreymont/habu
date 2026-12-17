@@ -1888,15 +1888,6 @@ private
    {: a:r :}
    a a f= if a else INFINITY then ;
 
-\ The ball a / b, +inf wide unless b > rb: within
-\ (ra + |a/b| rb)/(b - rb) of A/B, and q's rounding.
-: QUOTIENT ( r r r r -- r r )
-   {: a:r ra:r b:r rb:r :}
-   a b f/ {: q:r :}
-   b rb f- {: low:r :}
-   low 0.0 f> 0= if q INFINITY exit then
-   q  q fabs rb f* ra f+ WIDEN low f/ WIDEN  q fabs UNIT2 f* ADD-UP ;
-
 \ The ball (p - o + 1)/(k_(i+p+1) - k_(i+o)) that takes the differences
 \ of order o, 1 or 2, of the poles from i on to a derivative's pole.
 : GAUGE ( ^knots n n -- r r )
@@ -1904,7 +1895,7 @@ private
    k KNOTS-FLAT @ REALS  k KNOTS-DEGREE @ {: f:^ p:n :}
    p o - 1+ s>f 0.0
    f i p + 1+ CELL@ 0.0  f i o + CELL@ 0.0  FMATH:SUB-BOUND
-   QUOTIENT ;
+   FMATH:DIV-BOUND ;
 
 \ The balls at d as x - o, y - o and z - o of pole idx.
 : OFFSET-BALLS ( ^net n ^r -- )

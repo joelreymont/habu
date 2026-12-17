@@ -1,6 +1,7 @@
 \ fmath-test.f - exact integer roots and quotients at their
-\ boundaries, and measured float-math behavior. ADD-, SUB-
-\ and MUL-BOUND are checked against exact integers: an
+\ boundaries, and measured float-math behavior. DIV-BOUND is
+\ checked against balls whose largest error is known exactly.
+\ ADD-, SUB- and MUL-BOUND are checked against exact integers: an
 \ operand is v*2^k and its error e*2^k, |v| and e below
 \ 2^30; in units of 2^u, the operands' common unit for a sum
 \ and their product's for a product, the result and every
@@ -1899,6 +1900,63 @@ TYPED-VARIABLE BOUND-RUN PROP:config
    NEG-INF FMATH:DEG>RAD -INF INF BOUND=
    HUGE IEEE754:BITS>F64 FMATH:DEG>RAD INF INF BOUND= ;
 
+\ DIV-BOUND's value is q and its bound at least sup, the largest
+\ |A/B - a/b| over the balls, (ea |b| + |a| eb)/(|b| (|b| - eb)) when q
+\ is a/b exactly, and within 2^-44 of it.
+: DIV-NEAR ( r r r r r r -- )
+   {: a:r ea:r b:r eb:r q:r sup:r :}
+   a ea b eb FMATH:DIV-BOUND {: v:r e:r :}
+   v q f= TTRUE  e sup f>= TTRUE  e sup f- sup -44 F2-N f* f<= TTRUE ;
+
+\ DIV-BOUND's value has bits q and its bound is at least num / den, the
+\ largest error, and at most most; e den is exact.
+: DIV-COVERS ( r r r r n r r r -- )
+   {: a:r ea:r b:r eb:r q:n num:r den:r most:r :}
+   a ea b eb FMATH:DIV-BOUND {: v:r e:r :}
+   v q TBITS  e den f* num f>= TTRUE  e most f<= TTRUE ;
+
+\ Balls against their exact largest errors: a divisor ball reaching to
+\ within 2^-82 of 0, quotients and bounds in the subnormals, and 1/3,
+\ whose error is 2^-54/3.
+: DIV-BOUNDS ( -- )
+   8.0 4.0 4.0 2.0 2.0 4.0 DIV-NEAR
+   6.0 0.0 -3.0 1.0 -2.0 1.0 DIV-NEAR
+   0.0 1.0 2.0 1.0 0.0 1.0 DIV-NEAR
+   1.0 0.0 -30 F2-N  -30 F2-N -82 F2-N f-
+      30 F2-N  82 F2-N 30 F2-N f- DIV-NEAR
+   -3.0 1.0 -40 F2-N fnegate -41 F2-N
+      3.0 40 F2-N f*  5.0 40 F2-N f* DIV-NEAR
+   1.0 0.0 3.0 0.0 $3FD5555555555555 -54 F2-N 3.0 -54 F2-N DIV-COVERS
+   -1000 F2-N -1070 F2-N 60 F2-N 0.0
+      $4000 -1070 F2-N 60 F2-N 4 IEEE754:BITS>F64 DIV-COVERS
+   -1060 F2-N 0.0 3.0 0.0
+      5461 -1074 F2-N 3.0 2 IEEE754:BITS>F64 DIV-COVERS
+   -1073 F2-N -1074 F2-N 2.0 0.0
+      1 -1074 F2-N 2.0 4 IEEE754:BITS>F64 DIV-COVERS ;
+
+\ A divisor ball holding 0, an infinite operand or error, and an
+\ overflowing value or bound answer the bound +inf; a NaN operand or
+\ error, 0 / 0 and inf / inf a NaN bound.
+: DIV-NONFINITE ( -- )
+   1.0 0.0 -30 F2-N -30 F2-N FMATH:DIV-BOUND $41D0000000000000 INF BOUND=
+   1.0 0.0 -1.0 2.0 FMATH:DIV-BOUND -ONE INF BOUND=
+   1.0 0.0 0.0 0.0 FMATH:DIV-BOUND INF INF BOUND=
+   1.0 0.0 -0.0 0.0 FMATH:DIV-BOUND -INF INF BOUND=
+   0.0 0.0 0.0 0.0 FMATH:DIV-BOUND BOTH-NAN
+   NAN 0.0 1.0 0.0 FMATH:DIV-BOUND BOTH-NAN
+   1.0 0.0 NAN 0.0 FMATH:DIV-BOUND BOTH-NAN
+   POS-INF 0.0 POS-INF 0.0 FMATH:DIV-BOUND BOTH-NAN
+   1.0 NAN 2.0 0.0 FMATH:DIV-BOUND
+      TNAN IEEE754:F64>BITS $3FE0000000000000 T=
+   1.0 0.0 2.0 NAN FMATH:DIV-BOUND
+      TNAN IEEE754:F64>BITS $3FE0000000000000 T=
+   1.0 0.0 POS-INF 0.0 FMATH:DIV-BOUND ZERO INF BOUND=
+   POS-INF 0.0 2.0 0.0 FMATH:DIV-BOUND INF INF BOUND=
+   1.0 POS-INF 2.0 0.0 FMATH:DIV-BOUND $3FE0000000000000 INF BOUND=
+   1.0 0.0 2.0 POS-INF FMATH:DIV-BOUND $3FE0000000000000 INF BOUND=
+   HUGE IEEE754:BITS>F64 0.0 0.5 0.0 FMATH:DIV-BOUND INF INF BOUND=
+   HUGE IEEE754:BITS>F64 0.0 1.0 0.5 FMATH:DIV-BOUND HUGE INF BOUND= ;
+
 : LDEXP-VALUES ( -- )
    1.0 10 FMATH:LDEXP 1024.0 f= TTRUE
    1.0 0 FMATH:LDEXP 1.0 f= TTRUE
@@ -2073,6 +2131,7 @@ TYPED-VARIABLE BOUND-RUN PROP:config
    DEGREE-BOUNDS SINCOS-BOUNDS SINCOS-DEG-BOUNDS
    SINCOS-WIDE SINCOS-NONFINITE
    ARITHMETIC-BOUNDS ARITHMETIC-NONFINITE DEGREE-NONFINITE
+   DIV-BOUNDS DIV-NONFINITE
    LDEXP-VALUES
    LDEXP-SPECIALS
    HYPERBOLIC-VALUES HYPERBOLIC-OVERFLOW HYPERBOLIC-SPECIALS
