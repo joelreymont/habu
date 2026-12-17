@@ -27,7 +27,16 @@
 \ registers a service worker that answers the reload itself: CLEAR throws
 \ CHROME:E-COMMAND before the limit, Chrome having sent no headers for that
 \ answer. /held always answers the 403, with no script: held, within the
-\ limit and CHROME's close time of its request.
+\ limit and CHROME's close time of its request. /box answers the 403 with a
+\ page that puts a frame from 127.0.0.1, another site, which Chrome runs in a
+\ process of its own, in a closed shadow root; the frame shows a checkbox in
+\ a closed shadow root BOX-MS after it loads, past one of CLEAR's looks, and
+\ each click on it asks /box-click, which counts it and whether it was
+\ trusted. Only a trusted click makes the frame post to the page, which sets
+\ cf_clearance and reloads: CLEAR ticks the box once and answers cleared,
+\ cf_clearance in its cookie lines. /box-stands' frame never posts: held,
+\ within the limit and CHROME's close time of its request, the box clicked
+\ once.
 \ /crashing answers the 403 with a script that fetches /crash, whose handler
 \ SIGKILLs the renderers of Chrome's group: the page crashes, and CLEAR throws
 \ CHROME:E-COMMAND naming the crash, before the limit; on Linux only, whose
@@ -80,6 +89,8 @@ $7F000001 constant LOOPBACK
 \ loaded host, and /open answers at once, well within 1 s of the navigation.
 2 constant SLOW-S
 1000 constant LATE-MS
+1500 constant BOX-MS
+5000 constant STANDS-MS                 \ past the frame's load, BOX-MS and a look
 256 constant SEEN-CAP
 4096 constant BODY-CAP
 
@@ -92,6 +103,9 @@ variable SLOW-U
 PATH-CAP BUFFER: PID-FILE
 variable PID-U
 variable HELD-AT                        \ when /held was asked for
+variable STANDS-AT                      \ when /box-stands was asked for
+variable CLICK-N                        \ clicks /box-click counted
+variable TRUSTED-N                      \ those of them trusted
 SEEN-CAP BUFFER: SEEN                   \ the User-Agent the cleared request sent
 variable SEEN-U
 SEEN-CAP BUFFER: GOT                    \ the Cookie header /jar was sent
@@ -261,6 +275,52 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s\" self.oninstall=function(){self.skipWaiting()};self.onactivate=function(e){e.waitUntil(clients.claim())};self.onfetch=function(e){if(e.request.mode==='navigate')e.respondWith(new Response('<html><body>served</body></html>',{headers:{'content-type':'text/html'}}))}"
    SCRIPT ;
 
+\ The box's challenge page, its frame at the path.
+: BOX$ ( str -- str )
+   {: frame:str :}
+   TEXT @ {: v:^ :}
+   v 0 VEC:RESIZE
+   s\" <html><body><div id=h></div><script>var f=document.createElement('iframe');" v VEC:APPEND
+   s" f.style.cssText='position:absolute;left:40px;top:60px;width:300px;height:65px;border:0';" v VEC:APPEND
+   s" f.src='http://127.0.0.1:'+location.port+'" v VEC:APPEND  frame v VEC:APPEND
+   s" ';document.getElementById('h').attachShadow({mode:'closed'}).appendChild(f);" v VEC:APPEND
+   s" addEventListener('message',function(){document.cookie='cf_clearance=ok; path=/';" v VEC:APPEND
+   s" location.reload()})</script></body></html>" v VEC:APPEND
+   v VEC:BYTES ;
+
+: BOXED ( HTTP:request HTTP:response str -- )
+   {: q:HTTP:request r:HTTP:response frame:str :}
+   q s" cf_clearance" HTTP:COOKIE-OF$ {: v:str cleared:bool :}
+   cleared 0= if r frame BOX$ CHALLENGE exit then
+   r s" <html><body>cleared</body></html>" PAGE ;
+
+: BOX-PAGE ( HTTP:request HTTP:response -- ) s" /box-frame" BOXED ;
+
+: STANDS-PAGE ( HTTP:request HTTP:response -- )
+   mono-ns STANDS-AT !  s" /box-frame?stands" BOXED ;
+
+\ The frame posts to the page only once /box-click has answered, so the click
+\ is counted before the page reloads.
+: FRAME-PAGE ( HTTP:request HTTP:response -- )
+   {: q:HTTP:request r:HTTP:response :}
+   q HTTP:QUERY$ s" stands" STR:= {: stands:bool :}
+   TEXT @ {: v:^ :}
+   v 0 VEC:RESIZE
+   s\" <html><body><div id=h></div><script>setTimeout(function(){" v VEC:APPEND
+   s" var r=document.getElementById('h').attachShadow({mode:'closed'});" v VEC:APPEND
+   s" r.innerHTML='<label><input type=checkbox>Verify you are human</label>';" v VEC:APPEND
+   s" r.querySelector('input').addEventListener('click',function(e){var t=e.isTrusted;" v VEC:APPEND
+   s" fetch('/box-click?trusted='+t).then(function(){if(t&&" v VEC:APPEND
+   stands if s" false" else s" true" then v VEC:APPEND
+   s" )parent.postMessage('ok','*')})})}," v VEC:APPEND
+   BOX-MS FMT:INT$ v VEC:APPEND
+   s" )</script></body></html>" v VEC:APPEND
+   r v VEC:BYTES PAGE ;
+
+: CLICK ( HTTP:request HTTP:response -- )
+   drop  1 CLICK-N +!
+   HTTP:QUERY$ s" trusted=true" STR:= if 1 TRUSTED-N +! then ;
+
 : SERVE ( -- )
    HTTP:ROUTES-RESET
    s" GET" s" /open" [: OPEN-PAGE ;] HTTP:ROUTE
@@ -275,6 +335,10 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" GET" s" /jar" [: JAR-PAGE ;] HTTP:ROUTE
    s" GET" s" /crashing" [: CRASHING-PAGE ;] HTTP:ROUTE
    s" GET" s" /crash" [: KILLER ;] HTTP:ROUTE
+   s" GET" s" /box" [: BOX-PAGE ;] HTTP:ROUTE
+   s" GET" s" /box-stands" [: STANDS-PAGE ;] HTTP:ROUTE
+   s" GET" s" /box-frame" [: FRAME-PAGE ;] HTTP:ROUTE
+   s" GET" s" /box-click" [: CLICK ;] HTTP:ROUTE
    LOOPBACK CFG HTTP-CONFIG:ADDRESS !
    0 CFG HTTP-CONFIG:PORT !
    IDLE-MS >MS CFG HTTP-CONFIG:IDLE !
@@ -483,6 +547,30 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    JAR @ VEC:COUNT 0 T=
    HEADS @ VEC:COUNT 0 T= ;
 
+: TICKED ( -- )
+   0 CLICK-N !  0 TRUSTED-N !
+   s" /box" LIMIT-MS >MS CLEARED
+   s" a challenge whose frame shows a checkbox is cleared once CLEAR ticks it"
+   T-LABEL
+   0 T=
+   s" the checkbox was clicked once, and the click was trusted" T-LABEL
+   CLICK-N @ 1 T=
+   TRUSTED-N @ 1 T=
+   s" the cookie lines hold cf_clearance" T-LABEL
+   JAR @ VEC:BYTES s\" \tcf_clearance\t" STR:CONTAINS? TTRUE ;
+
+: STANDS ( -- )
+   0 CLICK-N !
+   s" /box-stands" STANDS-MS >MS CLEARED {: o:n :}
+   mono-ns STANDS-AT @ - 1000000 / {: took:n :}
+   s" a challenge that stands after its checkbox is ticked is held" T-LABEL
+   o 2 T=
+   s" held answers within the limit and CHROME's close time of its request"
+   T-LABEL
+   took STANDS-MS CLOSE-MS + < TTRUE
+   s" the checkbox was clicked once" T-LABEL
+   CLICK-N @ 1 T= ;
+
 : CRASH ( -- )
    mono-ns {: start:n :}
    s" /crashing" URL LIMIT-MS >MS THROWN {: code:n :}
@@ -521,7 +609,8 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
 
 : SERVED ( -- )
    SERVE
-   [: OPENED LATE SOLVED WORKED UNSENT HELD HB-TARGET-LINUX? if CRASH then ;]
+   [: OPENED LATE SOLVED WORKED UNSENT HELD TICKED STANDS
+      HB-TARGET-LINUX? if CRASH then ;]
    [: HTTP:STOP ;] finally ;
 
 : CASES ( -- )

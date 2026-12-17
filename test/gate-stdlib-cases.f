@@ -800,8 +800,10 @@ SUITE chrome
 \ launch slower than the limit, a challenge cleared once navigator.webdriver
 \ reads false and its cookie lines as curl sends them, a service worker's
 \ challenge and its request, a navigation a service worker answers, one held
-\ to the limit, a crash and a refused navigation, and nothing of Chrome left
-\ after each; and the STAGES table equal to spec/ClearanceTable.tla. Chrome
+\ to the limit, a checkbox in a challenge's cross-site frame ticked once,
+\ cleared when its trusted click clears the challenge and held when it
+\ stands, a crash and a refused navigation, and nothing of Chrome left after
+\ each; and the STAGES table equal to spec/ClearanceTable.tla. Chrome
 \ is a suite requirement (docs/bootstrap.md "Requirements").
 SUITE clearance
    src/lib/browser/clearance-test.f
