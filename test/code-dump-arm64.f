@@ -43,6 +43,10 @@ DYNAMIC-BUFFER DUMP-DB n
 : ADVANCE-CALL ( ^n n -- n ) ADVANCE ;
 : LZ ( n -- n ) leading-zeros ;
 : TZ ( n -- n ) trailing-zeros ;
+: LESS ( n n -- bool ) < ;
+: LESS-AT ( ^bool n n -- ) LESS swap ! ;
+: LESS-ONLY ( n n -- bool ) LESS ;
+: LESS-ONLY-AT ( ^bool n n -- ) LESS-ONLY swap ! ;
 : ATOMICS ( ^n ^u8 -- n )
    dup atomic-u32@ over atomic-u32!  fence
    drop dup atomic@ over atomic!
@@ -102,6 +106,19 @@ private
    s" rbit" s" trailing zeros reverse the bits" GE-EXPECT-OUT-HAS
    s" clz" s" trailing zeros in clz" GE-EXPECT-OUT-HAS
    s" bl" s" trailing zeros without a call" GE-EXPECT-OUT-LACKS ;
+
+\ A copy word ending in a compare no branch takes lowers in its caller, the
+\ flag made in place; a word that only mentions it is no copy word, so its
+\ own caller calls it.
+: CHECK-FLAG-LEFT ( -- )
+   [: s" CODE-DUMP-ARM64-TEST:LESS-AT" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" flag left" GE-EXPECT-OK
+   s" bl" s" flag left without a call" GE-EXPECT-OUT-LACKS
+   [: s" CODE-DUMP-ARM64-TEST:LESS-ONLY-AT" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" flag left through a mention" GE-EXPECT-OK
+   s" bl" s" flag left through a mention is a call" GE-EXPECT-OUT-HAS ;
 
 \ The atomics lower in their caller, as the kernel's bodies: no call.
 : CHECK-ATOMICS ( -- )
@@ -245,6 +262,7 @@ public
    CHECK-ELEMENTS
    CHECK-ZERO-COUNTS
    CHECK-ATOMICS
+   CHECK-FLAG-LEFT
    CHECK-FLOAT-BIND
    CHECK-READ-AGAIN
    CHECK-FLOAT-FETCH

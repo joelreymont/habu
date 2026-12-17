@@ -469,6 +469,11 @@ ARCHES TYPED-BUFFER KEEPS-ADDR bool
 : EMIT-DBASE ( vreg -- ) dup WRITES  CUR @ EMIT-DBASE-XT @ FILLED execute ;
 : EMIT-DBASE? ( -- bool ) CUR @ EMIT-DBASE-XT @ CALLABLE>N 0<> ;
 
+\ Whether a mention whose steps end in a compare no branch takes lowers them,
+\ COMPARE making the flag; only targets whose suites ran with it set it.
+ARCHES TYPED-BUFFER REPLAYS-FLAG bool
+: EMIT-REPLAYS-FLAG? ( -- bool ) CUR @ REPLAYS-FLAG @ ;
+
 \ Up is the data stack's growth, whichever way a target lays it out. EMIT-SPILL, EMIT-SPILL-LIT and EMIT-FILL address the
 \ cell k cells above the stack pointer without moving it; EMIT-DSP+ moves it by
 \ k cells. EMIT-PUSH and EMIT-PUSH-LIT store at the pointer then move it up k

@@ -3220,9 +3220,9 @@ variable X-L
 \ names the mentioning word's own output (SETTLE-OPEN). An offset, index,
 \ element or movable child's fixed body publishes its steps, up to five. A
 \ mention lowers the steps in the caller's registers instead of a call (REPLAY);
-\ one whose last step is a compare stays a call unless the caller's next token
-\ branches on it, since a flag costs more than a call, and one with a `dbase@`
-\ step stays a call under an emitter without it (LOWERS?). The publisher
+\ one with a `dbase@` step stays a call under an emitter without it (LOWERS?),
+\ and one whose last step is a compare no branch takes (FLAG-LEFT?) under an
+\ emitter that does not replay a flag (EMIT-REPLAYS-FLAG?). The publisher
 \ places the steps after the word's code (CODED$); their byte count is one
 \ byte, so a word whose steps take more than 255 bytes (STEPS-FIT?) stays a
 \ call. COPY-MAX bounds the code every mention copies.
@@ -3237,11 +3237,11 @@ variable X-L
 \ an operation (OP+), a `{: ... :}` group's bind (BIND-STEP) or a local's read
 \ (LOCAL-STEP) adds a step, a replayed mention (REPLAY) adds its steps, a
 \ one-cell local's name (DECL-STEP), a cast of any width (CAST-OP?), a `CAST:`
-\ word and a keyword's operand add none, and any other token, a wide operand or
-\ local, a group of more than 62 locals, an operation of UNSTEPPED? or a step
-\ past COPY-MAX (LOSE) goes to LOST, which no input leaves. A walk starts
-\ RECORDING, a `does>` definer's and a `define-word` product's LOST. PUBLISH-IT
-\ reads the state once, at `;`.
+\ word and a keyword's operand add none, and any other token, a mention
+\ FLAG-LEFT? answers, a wide operand or local, a group of more than 62 locals,
+\ an operation of UNSTEPPED? or a step past COPY-MAX (LOSE) goes to LOST, which
+\ no input leaves. A walk starts RECORDING, a `does>` definer's and a
+\ `define-word` product's LOST. PUBLISH-IT reads the state once, at `;`.
 32 constant COPY-MAX
 0 constant LOST
 1 constant RECORDING
@@ -3456,8 +3456,14 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
    repeat drop
    {: lowers:bool last:n binds:bool :}
    lowers 0= if false false exit then
-   last COMPARED 0= if true binds exit then
+   last COMPARED 0=  EMIT-REPLAYS-FLAG? or if true binds exit then
    BRANCH-NEXT? binds ;
+
+\ Whether the steps in GIVEN-OP end in a compare no branch takes, so their
+\ replay leaves a flag.
+: FLAG-LEFT? ( -- bool )
+   GIVEN-N @ 0= if false exit then
+   GIVEN-N @ 1- GIVEN-OP @ COMPARED 0<>  BRANCH-NEXT? 0= and ;
 
 \ Whether a mention of record r lowers its steps, then in GIVEN-OP and
 \ GIVEN-VAL.
@@ -3466,9 +3472,8 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
    rec NDICT:COPY? 0= if false exit then
    rec READ-STEPS
    GIVEN-N @ 0 ?do i GIVEN-OP @ LOWERS? 0= if false unloop exit then loop
-   GIVEN-N @ 0= if true exit then
-   GIVEN-N @ 1- GIVEN-OP @ COMPARED 0= if true exit then
-   BRANCH-NEXT? ;
+   EMIT-REPLAYS-FLAG? if true exit then
+   FLAG-LEFT? 0= ;
 
 : LOWER-STEP ( n -- ) {: k:n :}
    GIVEN-N @ 1- k - STEPS-LEFT !
@@ -3580,7 +3585,8 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
 
 \ For token t naming a copy word: whether WORD-CALL calls it, and whether it
 \ replays it binding a local, whose cells the replay stores in the frame
-\ (REPLAY). CALLS? answers false for either.
+\ (REPLAY). CALLS? answers false for either. The call answer is exact for a
+\ step the emitter lacks (`dbase@` on Wasm).
 : COPY-USES ( n -- bool bool ) {: t:n :}
    t TOKEN-KIND @ {: kind:n :}
    kind K-NAME =  kind K-CALL = or 0= if false false exit then
@@ -3830,7 +3836,9 @@ EXPORT CHECK:WF-N@
    at NDICT:CALL-EXTRAS {: extras:n :}
    extras 0 ?do  at i NDICT:CALL-EXTRA PUSH-CONST  loop
    extras 0<> if LOSE then
-   r REPLAYED? if loc REPLAY exit then
+   \ One recording serves every target's walk, and one without REPLAYS-FLAG
+   \ calls a mention FLAG-LEFT? answers, so it records as that call.
+   r REPLAYED? if  FLAG-LEFT? if LOSE then  loc REPLAY exit then
    LOSE
    at HOP? r XREF-REC NDICT:TICK-REJECTED? 0= and if to loc at HOP-CALL exit then
    r XREF-REC to ENTERED loc DO-CALL ;
