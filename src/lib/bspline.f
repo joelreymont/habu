@@ -69,22 +69,48 @@
 \ SURFACE-NEAREST looks for the least d2 = |S(u, v) - P|^2, half of whose
 \ gradient is g = (S_u . r, S_v . r), r = S - P, and half of whose
 \ Hessian is H = [S_u . S_u + S_uu . r, S_u . S_v + S_uv . r; ...,
-\ S_v . S_v + S_vv . r]. It first finds the patch, a nonempty span in u
-\ by one in v, whose poles' box, which holds the patch, lies nearest P,
-\ then every other patch whose box lies no farther than the nearest
-\ point found so far. In each it samples d2 at 4p_u + 1 by 4p_v + 1
-\ evenly spaced parameters, the patch's edges included, and descends
-\ from each sample no farther than its neighbours. A parameter at an end
-\ of a range that is not periodic, where g points out of the range, is
-\ held; a periodic one moves freely. Each step of the descent is
-\ Newton's, -H^-1 g over the free parameters, where H is positive
-\ definite over them, else Gauss-Newton's, with S_u . S_u, S_u . S_v and
-\ S_v . S_v alone, where that is, and is scaled to fit within each
-\ range's width; it is tried whole, then halved, the point held in the
-\ ranges, until d2 does not rise. When the step rounds to nothing first,
-\ the step along the diagonal of Gauss-Newton's matrix is tried the same
-\ way. The descent ends at the first step that leaves d2
-\ unchanged, or when neither step lowers it.
+\ S_v . S_v + S_vv . r]. It measures each patch, a nonempty span in u
+\ by one in v, once, by the d2 from P to its B-spline poles' box, and
+\ sifts the nearest patch first, then each other in turn. A patch is
+\ blossomed into its Bezier poles, A = (w (x - P), w (y - P), w (z - P))
+\ and W = w, and each piece of it is dropped, shown convex and descended
+\ in, or halved by de Casteljau's steps at 1/2, along u at even depths
+\ and v at odd ones, the half whose reach is less sifted first. A
+\ piece's reach, below every d2 over it, is the larger of the distances
+\ from P to its projected poles' box and to their least projection on
+\ m/|m|, m from P to that box's middle; the poles' hull holds the piece.
+\ A piece whose reach exceeds the least d2 found is dropped, and so is
+\ one within 2^-48 below it that lies wholly past the point found, at
+\ higher u or as high u and higher v, which could hold an equally near
+\ point only. Over a piece of widths h_u and h_v the poles' differences
+\ bound A, W and their derivatives coordinate by coordinate: A_u by
+\ p_u/h_u times the differences along u, A_uu by p_u (p_u - 1)/h_u^2
+\ times the second ones, A_uv by p_u p_v/(h_u h_v) times the mixed ones,
+\ v alike; r by the projected box. For a rational surface interval
+\ arithmetic carries them through S_u = (A_u - W_u r)/W, S_uu = (A_uu -
+\ 2 W_u S_u - W_uu r)/W and S_uv = (A_uv - W_u S_v - W_v S_u - W_uv
+\ r)/W, v alike, W over the weights' range. H's entries so bounded, each
+\ widened by 2^-40 of its terms' sizes past the rounding of their sums
+\ and products, show H positive definite over the piece when H_11 and
+\ H_22 lie above 0 and H_11 H_22 above H_12^2 at their least: d2 is then
+\ convex there, its local minimum over the piece is its only one, and the
+\ descent ends at it. A piece of 2^-6 of its patch's sides is descended
+\ in unshown.
+\ The descent starts at the piece's middle and keeps to it: a parameter
+\ at an end where d2 falls out of the piece, -g pointing out, is held.
+\ Each step is Newton's, -H^-1 g over the free parameters, where H is
+\ positive definite over them, else Gauss-Newton's, with S_u . S_u,
+\ S_u . S_v and S_v . S_v alone, where that is, scaled to fit within the
+\ piece's widths; it is tried whole, then halved, the point held in the
+\ piece, until d2 falls; when the step rounds to nothing first, the
+\ step along the diagonal of Gauss-Newton's matrix is tried the same way.
+\ Where Newton's decrement g . H^-1 g, the fall in d2 its step
+\ foresees, is within d2's rounding, 2^-50 |r| (|r| + |P|), d2 no longer
+\ tells nearer from farther, so Newton's whole step is taken while the
+\ decrement falls, and the descent ends when it does not, when a step
+\ moves the point under 2^-53 of the piece's widths, or when neither
+\ step lowers d2. The jet reads the polynomials of the piece's patch, so
+\ a piece's edge on a knot reads its own side.
 \ TURNS-WITHIN? reads the curve as A/W, A = (w x, w y), P = (A, W). With
 \ D = det(P, P', P'') and H = A'W - AW', C' = H/W^2 and C' x C'' = D/W^3,
 \ so the signed curvature is D W^3/|H|^3: the curve turns to side s, 1 to
@@ -154,10 +180,10 @@
 \ and works in, and the vector CURVE-CROSSINGS appends to. TASK-LOCAL:
 \ the evaluation's and the split's working poles, the origin, the
 \ nearest point's target, probes and bracket, the surface's jet,
-\ descent, patches and sampled rows, and the span bounds' working
-\ balls, TASK:+USER and TASK:+USERS slots, and TURNS-WITHIN?'s and
-\ CURVE-CROSSINGS's blocks and records, MEM:WITH-BYTES and
-\ MEM:WITH-RECORD scopes.
+\ descent, piece and boxes, and the span bounds' working balls,
+\ TASK:+USER and TASK:+USERS slots, and SURFACE-NEAREST's,
+\ TURNS-WITHIN?'s and CURVE-CROSSINGS's blocks and records,
+\ MEM:WITH-BYTES and MEM:WITH-RECORD scopes.
 
 require src/lib/error.f
 require src/lib/fmath.f
@@ -1029,15 +1055,28 @@ private
 \ The descent's point and the nearest one found, u v d2 each.
 3 TASK:+USERS SPOT r
 3 TASK:+USERS FOUND r
-\ The patch sampled, u from and to, v from and to.
-4 TASK:+USERS PATCH r
-\ The patch whose poles' box lies nearest P, su sv, -1 -1 before any,
-\ and that box's d2.
-2 TASK:+USERS CLOSEST n
-TASK:+USER CLOSEST-D2 r
-\ d2 at three rows of a patch's samples, each at one v, row i in i mod 3.
-SAMPLES-PER-DEGREE MAX-DEGREE * 1+ constant ROW-CELLS
-ROW-CELLS 3 * TASK:+USERS ROWS r
+\ The piece a descent keeps to, u from and to, v from and to, and the
+\ spans su sv of its patch, which the jet reads.
+4 TASK:+USERS WINDOW r
+2 TASK:+USERS PATCH n
+\ Newton's decrement at the last step taken where it was ROUNDED?.
+TASK:+USER DECREMENT r
+\ Boxes over a piece's poles, 8 cells each, the least and greatest of
+\ each of 4 cells: 0 the poles' w, 1 to 5 the bounds on A_u, A_v, A_uu,
+\ A_uv and A_vv, 6 the poles' x y z divided by their weights.
+56 TASK:+USERS BOXES r
+\ H_11, H_12 and H_22 over a piece as intervals, least then greatest,
+\ and the sum of their terms' sizes.
+6 TASK:+USERS HESS r
+3 TASK:+USERS SIZES r
+
+\ The depth at which a piece, halved along u at even depths and along v
+\ at odd ones, is 2^-6 of its patch's sides: the floor, where a piece is
+\ descended in without being shown convex.
+12 constant PIECE-DEPTH
+\ The slots: the patch's poles, slot 1 its blossoms' working poles, and
+\ two for each depth.
+PIECE-DEPTH 2 * 2 + constant PIECE-SLOTS
 
 \ V-PASS keeping each row's second v derivative in W-POLES.
 : V-PASS2 ( ^net ^knots n n n r -- )
@@ -1084,15 +1123,16 @@ ROW-CELLS 3 * TASK:+USERS ROWS r
    su c 3 + JET !  sv c 6 + JET !  suu c 9 + JET !
    suv c 12 + JET !  svv c 15 + JET ! ;
 
-\ The jet at u v, both in range or periodic.
+\ The jet at u v by the polynomials of PATCH's spans, so that a piece's
+\ edge on a knot reads its own side.
 : JET! ( ^knots ^knots ^net r r -- )
    {: ku:^ kv:^ nt:^ u:r v:r :}
-   ku u SPAN {: su:n uu:r :}  kv v SPAN {: sv:n vv:r :}
+   0 PATCH @ {: su:n :}  1 PATCH @ {: sv:n :}
    ku su FIRST-POLE kv POLES *  kv sv FIRST-POLE + {: first:n :}
-   nt kv sv first ku KNOTS-DEGREE @ 1+ vv V-PASS2
+   nt kv sv first ku KNOTS-DEGREE @ 1+ v V-PASS2
    ku su SPAN-KNOTS  ku KNOTS-DEGREE @ {: kn:^ p:n :}
-   0 R-POLES kn uu p DE-BOOR2  0 V-POLES kn uu p DE-BOOR
-   0 W-POLES kn uu p DE-BOOR
+   0 R-POLES kn u p DE-BOOR2  0 V-POLES kn u p DE-BOOR
+   0 W-POLES kn u p DE-BOOR
    3 0 ?do i nt NET-RATIONAL @ JET-COORD! loop ;
 
 \ The dot product of the jet's vectors from cells a and b.
@@ -1107,12 +1147,10 @@ ROW-CELLS 3 * TASK:+USERS ROWS r
    {: u:r v:r d2:r :}
    u 0 SPOT !  v 1 SPOT !  d2 2 SPOT ! ;
 
-\ Whether parameter t of k may move along the half gradient g: always on
-\ a periodic spline, else unless at an end with g pointing out.
-: FREE? ( ^knots r r -- bool )
-   {: k:^ t:r g:r :}
-   k KNOTS-PERIODIC @ if true exit then
-   k RANGE {: lo:r hi:r :}
+\ Whether a parameter at t in [lo, hi] may move, g its half gradient:
+\ unless at an end where d2 falls out of [lo, hi], -g pointing out.
+: FREE? ( r r r r -- bool )
+   {: lo:r hi:r t:r g:r :}
    t lo f<= g 0.0 f> and if false exit then
    t hi f>= g 0.0 f< and 0= ;
 
@@ -1133,154 +1171,109 @@ ROW-CELLS 3 * TASK:+USERS ROWS r
    fu a 0.0 f> and if gu a f/ fnegate else 0.0 then
    fv c 0.0 f> and if gv c f/ fnegate else 0.0 then ;
 
-\ The factor, at most 1, that brings |d| within k's range's width.
-: WITHIN-RANGE ( ^knots r -- r )
-   {: k:^ d:r :}
-   k RANGE swap f- {: w:r :}
+\ The factor, at most 1, that brings |d| within width w.
+: WITHIN-WIDTH ( r r -- r )
+   {: w:r d:r :}
    d fabs w f> if w d fabs f/ else 1.0 then ;
 
-\ du dv scaled within the ranges' widths, 0 0 when one is not finite.
-: LIMITED ( ^knots ^knots r r -- r r )
-   {: ku:^ kv:^ du:r dv:r :}
+\ du dv scaled within WINDOW's widths, 0 0 when one is not finite.
+: LIMITED ( r r -- r r )
+   {: du:r dv:r :}
    du FMATH:FINITE? dv FMATH:FINITE? and 0= if 0.0 0.0 exit then
-   ku du WITHIN-RANGE  kv dv WITHIN-RANGE  FMATH:FMIN {: s:r :}
+   1 WINDOW @ 0 WINDOW @ f- du WITHIN-WIDTH
+   3 WINDOW @ 2 WINDOW @ f- dv WITHIN-WIDTH FMATH:FMIN {: s:r :}
    du s f*  dv s f* ;
 
 \ From the jet, over the free parameters: Newton's step, Gauss-Newton's
 \ where the Hessian is not positive definite, 0 0 where neither is; then
-\ the step along the diagonal of Gauss-Newton's matrix.
-: STEPS ( ^knots ^knots bool bool -- r r r r )
-   {: ku:^ kv:^ fu:bool fv:bool :}
+\ the step along the diagonal of Gauss-Newton's matrix; then Newton's
+\ decrement g . H^-1 g, the fall in d2 its step foresees, or +inf when
+\ the first step is not Newton's.
+: STEPS ( bool bool -- r r r r r )
+   {: fu:bool fv:bool :}
    0 3 JDOT {: gu:r :}  0 6 JDOT {: gv:r :}
    3 3 JDOT {: a:r :}  3 6 JDOT {: b:r :}  6 6 JDOT {: c:r :}
    a 0 9 JDOT f+  b 0 12 JDOT f+  c 0 15 JDOT f+
    gu gv fu fv SOLVE {: nu:r nv:r hess:bool :}
    a b c gu gv fu fv SOLVE {: mu:r mv:r gauss:bool :}
-   hess if nu nv else gauss if mu mv else 0.0 0.0 then then
-   {: du:r dv:r :}
-   ku kv du dv LIMITED
-   ku kv a c gu gv fu fv DIAGONAL LIMITED ;
+   hess if
+      nu nv  gu nu f* gv nv f* f+ fnegate
+   else
+      gauss if mu mv else 0.0 0.0 then INFINITY
+   then {: du:r dv:r dec:r :}
+   du dv LIMITED
+   a c gu gv fu fv DIAGONAL LIMITED  dec ;
 
-\ t moved by d, held in k's range unless k is periodic.
-: SHIFT ( ^knots r r -- r )
-   {: k:^ t:r d:r :}
+\ t moved by d, held in [lo, hi].
+: SHIFT ( r r r r -- r )
+   {: lo:r hi:r t:r d:r :}
    t d f+ {: x:r :}
-   k KNOTS-PERIODIC @ if x exit then
-   k RANGE {: lo:r hi:r :}
    x lo f< if lo exit then
    x hi f> if hi else x then ;
 
-\ SPOT moved by 1, 1/2, 1/4 ... of du dv until d2 there does not exceed
-\ SPOT's, the jet then at it; false once a step rounds onto SPOT.
+\ SPOT moved by 1, 1/2, 1/4 ... of du dv, held in WINDOW, until d2 there
+\ falls below SPOT's, the jet then at it; false once a step rounds onto
+\ SPOT.
 : DESCENT? ( ^knots ^knots ^net r r -- bool )
    {: ku:^ kv:^ nt:^ du:r dv:r :}
    1.0 begin
       {: al:r :}
-      ku 0 SPOT @ du al f* SHIFT {: u:r :}
-      kv 1 SPOT @ dv al f* SHIFT {: v:r :}
+      0 WINDOW @ 1 WINDOW @ 0 SPOT @ du al f* SHIFT {: u:r :}
+      2 WINDOW @ 3 WINDOW @ 1 SPOT @ dv al f* SHIFT {: v:r :}
       u 0 SPOT @ f=  v 1 SPOT @ f=  and if false exit then
       ku kv nt u v JET!  JET-D2 {: d2:r :}
-      d2 2 SPOT @ f<= if u v d2 SPOT! true exit then
+      d2 2 SPOT @ f< if u v d2 SPOT! true exit then
       al 0.5 f*
    again ;
 
-\ One step of the descent from SPOT, the jet at it: true when d2 fell.
+\ Whether Newton's decrement dec is within the rounding of d2 at SPOT,
+\ 2^-50 |r| (|r| + |P|), where d2 no longer tells nearer from farther.
+: ROUNDED? ( r -- bool )
+   {: dec:r :}
+   JET-D2 fsqrt {: d:r :}
+   0 TARGET @ 1 TARGET @ 2 TARGET @ FMATH:HYPOT3 {: far:r :}
+   dec  d d far f+ f* 1.0 -50 FMATH:LDEXP f*  f<= ;
+
+\ Whether a step from a to b moves less than 2^-53 of width w.
+: STILL? ( r r r -- bool )
+   {: a:r b:r w:r :}
+   b a f- fabs  w 1.0 -53 FMATH:LDEXP f*  f<= ;
+
+\ SPOT moved by du dv, held in WINDOW, the jet then at it; false when
+\ the step moves SPOT less than 2^-53 of WINDOW's widths.
+: MOVE? ( ^knots ^knots ^net r r -- bool )
+   {: ku:^ kv:^ nt:^ du:r dv:r :}
+   0 WINDOW @ 1 WINDOW @ 0 SPOT @ du SHIFT {: u:r :}
+   2 WINDOW @ 3 WINDOW @ 1 SPOT @ dv SHIFT {: v:r :}
+   0 SPOT @ u  1 WINDOW @ 0 WINDOW @ f- STILL?
+   1 SPOT @ v  3 WINDOW @ 2 WINDOW @ f- STILL?  and if false exit then
+   ku kv nt u v JET!  u v JET-D2 SPOT!  true ;
+
+\ One step of the descent from SPOT, the jet at it: true while the
+\ descent goes on. Where Newton's decrement is ROUNDED?, its whole step is
+\ taken while the decrement falls; elsewhere Newton's or Gauss-Newton's
+\ step, else the diagonal one, while it lowers d2.
 : ADVANCE? ( ^knots ^knots ^net -- bool )
    {: ku:^ kv:^ nt:^ :}
-   ku 0 SPOT @ 0 3 JDOT FREE? {: fu:bool :}
-   kv 1 SPOT @ 0 6 JDOT FREE? {: fv:bool :}
+   0 WINDOW @ 1 WINDOW @ 0 SPOT @ 0 3 JDOT FREE? {: fu:bool :}
+   2 WINDOW @ 3 WINDOW @ 1 SPOT @ 0 6 JDOT FREE? {: fv:bool :}
    fu fv or 0= if false exit then
-   2 SPOT @ {: was:r :}
-   ku kv fu fv STEPS {: nu:r nv:r eu:r ev:r :}
-   ku kv nt nu nv DESCENT? if 2 SPOT @ was f< exit then
-   ku kv nt eu ev DESCENT? if 2 SPOT @ was f< exit then
-   false ;
+   fu fv STEPS {: nu:r nv:r eu:r ev:r dec:r :}
+   dec ROUNDED? if
+      dec DECREMENT @ f< 0= if false exit then
+      dec DECREMENT !  ku kv nt nu nv MOVE? exit
+   then
+   ku kv nt nu nv DESCENT? if true exit then
+   ku kv nt eu ev DESCENT? ;
 
-\ SPOT, moved into one period on a periodic spline, as the answer when
-\ it is nearer than FOUND, or as near with u, then v, lower.
-: OFFER-SPOT ( ^knots ^knots -- )
-   {: ku:^ kv:^ :}
-   ku 0 SPOT @ IN-PERIOD {: u:r :}  kv 1 SPOT @ IN-PERIOD {: v:r :}
-   2 SPOT @ {: d2:r :}
+\ SPOT as the answer when it is nearer than FOUND, or as near with u,
+\ then v, lower.
+: OFFER-SPOT ( -- )
+   0 SPOT @ {: u:r :}  1 SPOT @ {: v:r :}  2 SPOT @ {: d2:r :}
    0 FOUND @ {: bu:r :}  1 FOUND @ {: bv:r :}  2 FOUND @ {: bd:r :}
    u bu f<  u bu f=  v bv f< and  or {: lower:bool :}
    d2 bd f<  d2 bd f=  lower and  or 0= if exit then
    u 0 FOUND !  v 1 FOUND !  d2 2 FOUND ! ;
-
-: SAMPLES ( ^knots -- n ) KNOTS-DEGREE @ SAMPLES-PER-DEGREE * ;
-
-\ Sample j of the patch's u and of its v.
-: U-AT ( ^knots n -- r )
-   {: k:^ j:n :}
-   0 PATCH @ 1 PATCH @ j k SAMPLES SAMPLE-AT ;
-: V-AT ( ^knots n -- r )
-   {: k:^ j:n :}
-   2 PATCH @ 3 PATCH @ j k SAMPLES SAMPLE-AT ;
-
-\ The descent from u sample a and v sample b of the patch, its end
-\ offered.
-: SEED ( ^knots ^knots ^net n n -- )
-   {: ku:^ kv:^ nt:^ a:n b:n :}
-   ku a U-AT {: u:r :}  kv b V-AT {: v:r :}
-   ku kv nt u v JET!  u v JET-D2 SPOT!
-   begin ku kv nt ADVANCE? 0= until
-   ku kv OFFER-SPOT ;
-
-: ROW-AT ( n n -- ^r ) swap 3 mod ROW-CELLS * + ROWS ;
-
-\ d2 at each of patch su sv's u samples by its v sample row into ROWS,
-\ as SURFACE-AT finds it but over the patch's spans at their ends too:
-\ the v pass once, then the u pass on a copy of its points for each.
-: FILL-ROW ( ^knots ^knots ^net n n n -- )
-   {: ku:^ kv:^ nt:^ su:n sv:n row:n :}
-   ku su FIRST-POLE kv POLES *  kv sv FIRST-POLE + {: first:n :}
-   ku KNOTS-DEGREE @ {: p:n :}  ku su SPAN-KNOTS {: kn:^ :}
-   nt kv sv first p 1+  kv row V-AT  V-PASS
-   nt NET-RATIONAL @ {: rat:bool :}  0 D-POLES {: d:^ :}
-   ku SAMPLES 1+ 0 ?do
-      0 R-POLES d p 1+ 4 * COPY-CELLS
-      d kn ku i U-AT p DE-BOOR
-      d rat POINT GAP {: gx:r gy:r gz:r :}
-      gx gy gz gx gy gz DOT  row i ROW-AT !
-   loop ;
-
-\ Whether sample col of row row is no farther than its neighbours in
-\ the patch of mu rows and mv samples a row.
-: LOW? ( n n n n -- bool )
-   {: row:n col:n mu:n mv:n :}
-   row col ROW-AT @ {: d:r :}
-   true
-   row 1+ mu min 1+  row 1- 0 max ?do
-      col 1+ mv min 1+  col 1- 0 max ?do
-         j i ROW-AT @ d f< 0= and
-      loop
-   loop ;
-
-\ A descent from each sample of row row no farther than its neighbours.
-: SEEDS ( ^knots ^knots ^net n -- )
-   {: ku:^ kv:^ nt:^ row:n :}
-   kv SAMPLES {: rows:n :}  ku SAMPLES {: m:n :}
-   m 1+ 0 ?do
-      row i rows m LOW? if ku kv nt i row SEED then
-   loop ;
-
-\ PATCH as span su of ku by span sv of kv.
-: PATCH! ( ^knots ^knots n n -- )
-   {: ku:^ kv:^ su:n sv:n :}
-   ku KNOTS-FLAT @ REALS {: fu:^ :}  kv KNOTS-FLAT @ REALS {: fv:^ :}
-   fu su CELL@ 0 PATCH !  fu su 1+ CELL@ 1 PATCH !
-   fv sv CELL@ 2 PATCH !  fv sv 1+ CELL@ 3 PATCH ! ;
-
-\ Patch su sv's samples a row of u samples at each v sample, each row's
-\ seeds once the next is in.
-: SWEEP ( ^knots ^knots ^net n n -- )
-   {: ku:^ kv:^ nt:^ su:n sv:n :}
-   ku kv su sv PATCH!
-   kv SAMPLES 1+ 0 ?do
-      ku kv nt su sv i FILL-ROW
-      i 0<> if ku kv nt i 1- SEEDS then
-   loop
-   ku kv nt kv SAMPLES SEEDS ;
 
 \ The least and greatest coordinate c of the poles of patch su sv.
 : POLE-RANGE ( ^knots ^knots ^net n n n -- r r )
@@ -1296,8 +1289,11 @@ ROW-CELLS 3 * TASK:+USERS ROWS r
       loop
    loop ;
 
-\ d2 from P to the box around the poles of patch su sv, lowered by 2^-49
-\ of itself, past its rounding: no point of the patch is nearer.
+\ d2 lowered by 2^-49 of itself, past the rounding of a box's distance.
+: LOWER ( r -- r ) $3FEFFFFFFFFFFFF0 IEEE754:BITS>F64 f* ;
+
+\ d2 from P to the box around the poles of patch su sv, LOWERed: no
+\ point of the patch is nearer.
 : REACH ( ^knots ^knots ^net n n -- r )
    {: ku:^ kv:^ nt:^ su:n sv:n :}
    0.0
@@ -1307,7 +1303,7 @@ ROW-CELLS 3 * TASK:+USERS ROWS r
       x lo f< if lo x f- else x hi f> if x hi f- else 0.0 then then
       dup f* f+
    loop
-   $3FEFFFFFFFFFFFF0 IEEE754:BITS>F64 f* ;
+   LOWER ;
 
 \ Runs q on each patch su sv of a nonempty span of ku and one of kv.
 : EACH-PATCH ( ^knots ^knots [ n n -- ] -- )
@@ -1321,49 +1317,455 @@ ROW-CELLS 3 * TASK:+USERS ROWS r
       then
    loop ;
 
-\ Patch su sv as CLOSEST when its box lies nearer P than CLOSEST's.
-: CLOSER ( n n ^knots ^knots ^net -- )
-   {: su:n sv:n ku:^ kv:^ nt:^ :}
-   ku kv nt su sv REACH {: d2:r :}
-   d2 CLOSEST-D2 @ f< 0= if exit then
-   su 0 CLOSEST !  sv 1 CLOSEST !  d2 CLOSEST-D2 ! ;
+\ The number of nonempty spans of k.
+: NONEMPTY ( ^knots -- n )
+   {: k:^ :}
+   k KNOTS-FLAT @ REALS {: f:^ :}
+   0  k POLES k KNOTS-DEGREE @ ?do
+      f i CELL@ f i 1+ CELL@ f< if 1+ then
+   loop ;
 
-\ Patch su sv swept unless it is CLOSEST or its box lies farther from P
-\ than FOUND.
-: SWEEP-NEAR ( n n ^knots ^knots ^net -- )
-   {: su:n sv:n ku:^ kv:^ nt:^ :}
-   su 0 CLOSEST @ =  sv 1 CLOSEST @ =  and if exit then
-   ku kv nt su sv REACH 2 FOUND @ f> if exit then
-   ku kv nt su sv SWEEP ;
+\ What a search for the nearest point works in, beside its task-local
+\ state: the surface, the patches' boxes' reach in EACH-PATCH's order,
+\ the nearest box's patch, and the slots, each a piece's (p + 1)
+\ (q + 1) poles, u-major, 4 cells each.
+STRUCTURE sieve DERIVE addr
+   FIELD ku ^knots
+   FIELD kv ^knots
+   FIELD net ^net
+   FIELD width n         \ q + 1, the poles in a row of a piece
+   FIELD size n          \ a slot's cells
+   FIELD reaches ^r
+   FIELD row ^r          \ de Casteljau's working poles
+   FIELD slots ^r
+   FIELD count n         \ the patches EACH-PATCH has passed
+   FIELD near n          \ the nearest box's patch's index, or -1
+   FIELD near-u n
+   FIELD near-v n
+   FIELD nearest r       \ its reach
+;STRUCTURE
+
+\ Slot n of s.
+: PLACE ( ^sieve n -- ^r )
+   {: s:^ n:n :}
+   s SIEVE-SLOTS @  n s SIEVE-SIZE @ * cells + ;
+
+\ The 4 cells of pole (i, j) of the poles at a, w a row.
+: POLE-AT ( ^r n n n -- ^r )
+   {: a:^ w:n i:n j:n :}
+   a  i w * j + 4 * cells + ;
+
+\ The m poles from src on, stride poles apart, packed into dst.
+: PACK ( ^r n n ^r -- )
+   {: src:^ stride:n m:n dst:^ :}
+   m 0 ?do src i stride * 4 * cells +  dst i 4 * cells +  4 COPY-CELLS loop ;
+
+\ The blossom of the p + 1 poles at d over the 2p knots at kn, a of its
+\ arguments lo and the rest hi, into pole 0 of d: de Boor's levels, a
+\ at lo, then the rest at hi.
+: POLE-BLOSSOM ( ^r ^r n n r r -- )
+   {: d:^ kn:^ p:n a:n lo:r hi:r :}
+   d kn lo p 1 a 1+ LEVELS  d kn hi p a 1+ p 1+ LEVELS ;
+
+\ The Bezier poles over [lo, hi] of the span whose 2p knots are at kn,
+\ from its p + 1 poles packed in R-POLES, into dst, stride poles apart:
+\ pole k the blossom at hi k times and at lo p - k times.
+: BEZIER-LINE ( ^r n r r ^r n -- )
+   {: kn:^ p:n lo:r hi:r dst:^ stride:n :}
+   p 1+ 0 ?do
+      0 R-POLES 0 D-POLES p 1+ 4 * COPY-CELLS
+      0 D-POLES kn p  p i -  lo hi POLE-BLOSSOM
+      0 D-POLES  dst i stride * 4 * cells +  4 COPY-CELLS
+   loop ;
+
+\ Patch su sv's Bezier poles over [u0, u1] by [v0, v1], w (x - P),
+\ w (y - P), w (z - P) and w, into slot 0: each row's along v into slot
+\ 1, then each column of those along u.
+: BEZIER! ( ^sieve n n r r r r -- )
+   {: s:^ su:n sv:n u0:r u1:r v0:r v1:r :}
+   s SIEVE-KU @ {: ku:^ :}  s SIEVE-KV @ {: kv:^ :}  s SIEVE-NET @ {: nt:^ :}
+   ku KNOTS-DEGREE @ {: p:n :}  kv KNOTS-DEGREE @ {: q:n :}
+   kv POLES {: nv:n :}  s SIEVE-WIDTH @ {: w:n :}
+   ku su FIRST-POLE nv *  kv sv FIRST-POLE + {: first:n :}
+   s 1 PLACE {: tmp:^ :}  s 0 PLACE {: out:^ :}
+   3 0 ?do i TARGET @ i ORIGIN ! loop
+   p 1+ 0 ?do
+      nt first i nv * + q 1+ 0 R-POLES GATHER
+      kv sv SPAN-KNOTS q v0 v1  tmp w i 0 POLE-AT  1 BEZIER-LINE
+   loop
+   w 0 ?do
+      tmp w 0 i POLE-AT  w  p 1+  0 R-POLES PACK
+      ku su SPAN-KNOTS p u0 u1  out w 0 i POLE-AT  w BEZIER-LINE
+   loop ;
+
+\ Pole m of the poles at row moved to the middle of it and pole m + 1.
+: MID-POLES ( ^r n -- )
+   {: row:^ m:n :}
+   row m 4 * cells + {: a:^ :}
+   4 0 ?do a i CELL@ a 4 i + CELL@ f+ 0.5 f* a i cells + ! loop ;
+
+\ The n + 1 poles from src on, stride poles apart, halved at 1/2 by de
+\ Casteljau's steps into the same places of lt and rt, row the working
+\ poles.
+: HALVE-LINE ( ^r ^r ^r ^r n n -- )
+   {: src:^ lt:^ rt:^ row:^ n:n stride:n :}
+   src stride n 1+ row PACK
+   row lt 4 COPY-CELLS
+   row n 4 * cells +  rt n stride * 4 * cells +  4 COPY-CELLS
+   n 1+ 1 ?do
+      n i - 1+ 0 ?do row i MID-POLES loop
+      row  lt i stride * 4 * cells +  4 COPY-CELLS
+      row n i - 4 * cells +  rt n i - stride * 4 * cells +  4 COPY-CELLS
+   loop ;
+
+\ The piece at src halved into lt and rt, along u when along, else v.
+: HALVE-PIECE ( ^sieve ^r ^r ^r bool -- )
+   {: s:^ src:^ lt:^ rt:^ along:bool :}
+   s SIEVE-KU @ KNOTS-DEGREE @ {: p:n :}  s SIEVE-KV @ KNOTS-DEGREE @ {: q:n :}
+   s SIEVE-WIDTH @ {: w:n :}  s SIEVE-ROW @ {: row:^ :}
+   along if
+      w 0 ?do
+         src w 0 i POLE-AT  lt w 0 i POLE-AT  rt w 0 i POLE-AT  row p w
+         HALVE-LINE
+      loop exit
+   then
+   p 1+ 0 ?do
+      src w i 0 POLE-AT  lt w i 0 POLE-AT  rt w i 0 POLE-AT  row q 1
+      HALVE-LINE
+   loop ;
+
+\ Box t, cell c's least and greatest.
+: BOX@ ( n n -- r r )
+   {: t:n c:n :}
+   t 8 * c 2 * + {: at:n :}
+   at BOXES @  at 1+ BOXES @ ;
+
+: BOX! ( r r n n -- )
+   {: lo:r hi:r t:n c:n :}
+   t 8 * c 2 * + {: at:n :}
+   lo at BOXES !  hi at 1+ BOXES ! ;
+
+\ Cell c of the difference of order ou along u and ov along v, 2 at
+\ most in all, of the poles at a, w a row, from pole (i, j).
+: DIFF ( ^r n n n n n n -- r )
+   {: a:^ w:n i:n j:n ou:n ov:n c:n :}
+   a w i j POLE-AT c cells + {: e:^ :}
+   w 4 * {: row:n :}
+   e @ {: h:r :}
+   ou 2 = if e row 2 * CELL@ e row CELL@ f-  e row CELL@ h f- f- exit then
+   ov 2 = if e 8 CELL@ e 4 CELL@ f-  e 4 CELL@ h f- f- exit then
+   ou 1 = ov 1 = and if
+      e row 4 + CELL@ e 4 CELL@ f-  e row CELL@ h f- f- exit
+   then
+   ou 1 = if e row CELL@ h f- exit then
+   ov 1 = if e 4 CELL@ h f- exit then
+   h ;
+
+\ The least and greatest of DIFF's cell c over the piece's (p + 1)
+\ (q + 1) poles at a, 0 0 when there are none.
+: SPREAD ( ^r n n n n n -- r r )
+   {: a:^ p:n q:n ou:n ov:n c:n :}
+   ou p >  ov q > or if 0.0 0.0 exit then
+   INFINITY INFINITY fnegate
+   p ou - 1+ 0 ?do
+      q ov - 1+ 0 ?do
+         a q 1+ j i ou ov c DIFF {: lo:r hi:r x:r :}
+         lo x FMATH:FMIN  hi x FMATH:FMAX
+      loop
+   loop ;
+
+\ Box t of DIFF over the piece at a, times sc, in x y z, and w when
+\ rational.
+: DIFF-BOX ( ^r n n n n n r bool -- )
+   {: a:^ p:n q:n ou:n ov:n t:n sc:r rat:bool :}
+   rat if 4 else 3 then 0 ?do
+      a p q ou ov i SPREAD {: lo:r hi:r :}
+      lo sc f*  hi sc f*  t i BOX!
+   loop ;
+
+\ The least and greatest of cell c, below 3, of the piece's poles at a
+\ divided by their weights, and the sum of each such x - x: 0 unless
+\ one is not finite.
+: PROJECTED ( ^sieve ^r n -- r r r )
+   {: s:^ a:^ c:n :}
+   INFINITY INFINITY fnegate 0.0
+   s SIEVE-SIZE @ 4 / 0 ?do
+      a i 4 * cells + {: h:^ :}
+      h c CELL@ h 3 CELL@ f/ {: lo:r hi:r bad:r x:r :}
+      lo x FMATH:FMIN  hi x FMATH:FMAX  x x f- bad f+
+   loop ;
+
+\ The least m . p over the piece's poles p at a, projected, less P.
+: LEAST-DOT ( ^sieve ^r r r r -- r )
+   {: s:^ a:^ mx:r my:r mz:r :}
+   INFINITY
+   s SIEVE-SIZE @ 4 / 0 ?do
+      a i 4 * cells + {: h:^ :}
+      h 0 CELL@ mx f*  h 1 CELL@ my f* f+  h 2 CELL@ mz f* f+  h 3 CELL@ f/
+      FMATH:FMIN
+   loop ;
+
+\ d2 from P to the piece's poles at a, projected, whose hull holds the
+\ piece, at least: the larger of the distance to box 6, their box, which
+\ it leaves in BOXES for CONVEX?, and the least m . p/|m| over them, m
+\ from P to the box's middle, less 2^-50 of |m| and the box's half
+\ diagonal, past its rounding; LOWERed, and +inf when a pole is not
+\ finite.
+: PIECE-REACH ( ^sieve ^r -- r )
+   {: s:^ a:^ :}
+   0.0 true
+   3 0 ?do
+      s a i PROJECTED {: d2:r ok:bool lo:r hi:r bad:r :}
+      lo hi 6 i BOX!
+      lo 0.0 f> if lo else hi 0.0 f< if hi else 0.0 then then
+      dup f* d2 f+  ok bad f0= and
+   loop
+   0= if drop INFINITY exit then
+   {: box:r :}
+   6 0 BOX@ f+ 0.5 f*  6 1 BOX@ f+ 0.5 f*  6 2 BOX@ f+ 0.5 f*
+   {: mx:r my:r mz:r :}
+   mx my mz FMATH:HYPOT3 {: m:r :}
+   6 0 BOX@ swap f-  6 1 BOX@ swap f-  6 2 BOX@ swap f-
+   FMATH:HYPOT3 0.5 f* {: half:r :}
+   m 0.0 f> 0= if box LOWER exit then
+   s a mx my mz LEAST-DOT m f/  m half f+ 1.0 -50 FMATH:LDEXP f*  f-
+   {: slab:r :}
+   slab 0.0 f> if slab slab f* box FMATH:FMAX else box then LOWER ;
+
+\ Intervals, lo hi each: a - b, a b, a^2, a/w for w above 0, and a k for
+\ k at least 0.
+: ISUB ( r r r r -- r r )
+   {: a0:r a1:r b0:r b1:r :}
+   a0 b1 f-  a1 b0 f- ;
+: IMUL ( r r r r -- r r )
+   {: a0:r a1:r b0:r b1:r :}
+   a0 b0 f* {: e0:r :}  a0 b1 f* {: e1:r :}
+   a1 b0 f* {: e2:r :}  a1 b1 f* {: e3:r :}
+   e0 e1 FMATH:FMIN e2 FMATH:FMIN e3 FMATH:FMIN
+   e0 e1 FMATH:FMAX e2 FMATH:FMAX e3 FMATH:FMAX ;
+: ISQ ( r r -- r r )
+   {: a0:r a1:r :}
+   a0 0.0 f>= if a0 a0 f*  a1 a1 f* exit then
+   a1 0.0 f<= if a1 a1 f*  a0 a0 f* exit then
+   0.0  a0 a0 f* a1 a1 f* FMATH:FMAX ;
+: IDIV ( r r r r -- r r )
+   {: a0:r a1:r w0:r w1:r :}
+   a0 w0 f/ a0 w1 f/ FMATH:FMIN  a1 w0 f/ a1 w1 f/ FMATH:FMAX ;
+: ISCALE ( r r r -- r r )
+   {: a0:r a1:r k:r :}
+   a0 k f*  a1 k f* ;
+
+\ S_u and S_v's coordinate c over the piece from BOXES, by the quotient
+\ rule when rational, r = S - P the projected box.
+: FIRSTS ( n bool -- r r r r )
+   {: c:n rat:bool :}
+   rat 0= if 1 c BOX@ 2 c BOX@ exit then
+   6 c BOX@ {: r0:r r1:r :}  0 3 BOX@ {: w0:r w1:r :}
+   1 c BOX@  1 3 BOX@ r0 r1 IMUL ISUB  w0 w1 IDIV
+   2 c BOX@  2 3 BOX@ r0 r1 IMUL ISUB  w0 w1 IDIV ;
+
+\ S_uu, S_uv and S_vv's coordinate c over the piece, given S_u's and
+\ S_v's.
+: SECONDS ( n bool r r r r -- r r r r r r )
+   {: c:n rat:bool su0:r su1:r sv0:r sv1:r :}
+   rat 0= if 3 c BOX@ 4 c BOX@ 5 c BOX@ exit then
+   6 c BOX@ {: r0:r r1:r :}  0 3 BOX@ {: w0:r w1:r :}
+   1 3 BOX@ {: a0:r a1:r :}  2 3 BOX@ {: b0:r b1:r :}
+   3 c BOX@  a0 a1 su0 su1 IMUL 2.0 ISCALE ISUB
+   3 3 BOX@ r0 r1 IMUL ISUB  w0 w1 IDIV
+   4 c BOX@  a0 a1 sv0 sv1 IMUL ISUB  b0 b1 su0 su1 IMUL ISUB
+   4 3 BOX@ r0 r1 IMUL ISUB  w0 w1 IDIV
+   5 c BOX@  b0 b1 sv0 sv1 IMUL 2.0 ISCALE ISUB
+   5 3 BOX@ r0 r1 IMUL ISUB  w0 w1 IDIV ;
+
+\ The interval a0 a1 added to HESS's entry e, its size to SIZES'.
+: ADD-TERM ( r r n -- )
+   {: a0:r a1:r e:n :}
+   e 2 * HESS @ a0 f+ e 2 * HESS !
+   e 2 * 1+ HESS @ a1 f+ e 2 * 1+ HESS !
+   e SIZES @  a0 fabs a1 fabs FMATH:FMAX f+  e SIZES ! ;
+
+\ Coordinate c's terms of H_11, H_12 and H_22 over the piece.
+: TERMS ( n bool -- )
+   {: c:n rat:bool :}
+   6 c BOX@ {: r0:r r1:r :}
+   c rat FIRSTS {: su0:r su1:r sv0:r sv1:r :}
+   c rat su0 su1 sv0 sv1 SECONDS
+   {: uu0:r uu1:r uv0:r uv1:r vv0:r vv1:r :}
+   su0 su1 ISQ 0 ADD-TERM  uu0 uu1 r0 r1 IMUL 0 ADD-TERM
+   su0 su1 sv0 sv1 IMUL 1 ADD-TERM  uv0 uv1 r0 r1 IMUL 1 ADD-TERM
+   sv0 sv1 ISQ 2 ADD-TERM  vv0 vv1 r0 r1 IMUL 2 ADD-TERM ;
+
+\ HESS's entry e widened by 2^-40 of its terms' sizes, past the rounding
+\ of the sums and products that form it; the rounding of the poles and
+\ their differences, relative to the poles' distance from P, is not
+\ covered.
+: ENTRY ( n -- r r )
+   {: e:n :}
+   e SIZES @ 1.0 -40 FMATH:LDEXP f* {: m:r :}
+   e 2 * HESS @ m f-  e 2 * 1+ HESS @ m f+ ;
+
+\ Whether d2 is convex over the piece at a, over [u0, u1] by [v0, v1]:
+\ H's entries bounded over it make H positive definite throughout.
+: CONVEX? ( ^sieve ^r r r r r -- bool )
+   {: s:^ a:^ u0:r u1:r v0:r v1:r :}
+   s SIEVE-KU @ KNOTS-DEGREE @ {: p:n :}  s SIEVE-KV @ KNOTS-DEGREE @ {: q:n :}
+   u1 u0 f- {: hu:r :}  v1 v0 f- {: hv:r :}
+   s SIEVE-NET @ NET-RATIONAL @ {: rat:bool :}
+   rat if a p q 0 0 3 SPREAD 0 3 BOX! then
+   a p q 1 0 1  p s>f hu f/  rat DIFF-BOX
+   a p q 0 1 2  q s>f hv f/  rat DIFF-BOX
+   a p q 2 0 3  p p 1- * s>f hu f/ hu f/  rat DIFF-BOX
+   a p q 1 1 4  p q * s>f hu f/ hv f/  rat DIFF-BOX
+   a p q 0 2 5  q q 1- * s>f hv f/ hv f/  rat DIFF-BOX
+   s a PIECE-REACH drop
+   6 0 ?do 0.0 i HESS ! loop  3 0 ?do 0.0 i SIZES ! loop
+   3 0 ?do i rat TERMS loop
+   0 ENTRY drop {: l11:r :}  2 ENTRY drop {: l22:r :}
+   1 ENTRY {: l12:r h12:r :}
+   l11 0.0 f>  l22 0.0 f> and 0= if false exit then
+   l11 l22 f*  l12 l12 f* h12 h12 f* FMATH:FMAX  f> ;
+
+\ Whether a piece from u0 v0 on, reach from P, holds no answer: its reach
+\ is +inf or above FOUND's d2, or within 2^-48 of it below, as near as
+\ d2's rounding tells, and every point of it lies past FOUND's, at higher
+\ u or as high u and higher v.
+: PRUNED? ( r r r -- bool )
+   {: reach:r u0:r v0:r :}
+   2 FOUND @ {: bd:r :}
+   reach INFINITY f>=  reach bd f> or if true exit then
+   reach  bd 1.0 1.0 -48 FMATH:LDEXP f- f*  f< if false exit then
+   u0 0 FOUND @ f>  u0 0 FOUND @ f>=  v0 1 FOUND @ f> and  or ;
+
+\ The descent from the middle of the piece over [u0, u1] by [v0, v1],
+\ kept to it, its end offered.
+: DESCEND ( ^sieve r r r r -- )
+   {: s:^ u0:r u1:r v0:r v1:r :}
+   u0 0 WINDOW !  u1 1 WINDOW !  v0 2 WINDOW !  v1 3 WINDOW !
+   s SIEVE-KU @ {: ku:^ :}  s SIEVE-KV @ {: kv:^ :}  s SIEVE-NET @ {: nt:^ :}
+   u0 u1 f+ 0.5 f* {: u:r :}  v0 v1 f+ 0.5 f* {: v:r :}
+   ku kv nt u v JET!  u v JET-D2 SPOT!  INFINITY DECREMENT !
+   begin ku kv nt ADVANCE? 0= until
+   OFFER-SPOT ;
+
+\ The piece in slot at, at depth d, over [u0, u1] by [v0, v1], reach
+\ from P: dropped when PRUNED?, descended in when convex or at the
+\ floor, else halved into the two slots of depth d + 1, along u at an
+\ even depth and v at an odd one, and the half of less reach sifted
+\ first, the lower one when as near.
+: SIFT ( ^sieve n n r r r r r -- )
+   {: s:^ d:n at:n u0:r u1:r v0:r v1:r reach:r :}
+   reach u0 v0 PRUNED? if exit then
+   s at PLACE {: a:^ :}
+   d PIECE-DEPTH = if s u0 u1 v0 v1 DESCEND exit then
+   s a u0 u1 v0 v1 CONVEX? if s u0 u1 v0 v1 DESCEND exit then
+   d 1+ 2 * {: l:n :}
+   s l PLACE {: lt:^ :}  s l 1+ PLACE {: rt:^ :}
+   d 1 and 0= {: along:bool :}
+   s a lt rt along HALVE-PIECE
+   s lt PIECE-REACH {: r1:r :}  s rt PIECE-REACH {: r2:r :}
+   along if u0 u1 else v0 v1 then f+ 0.5 f* {: mid:r :}
+   along if u0 mid v0 v1  mid u1 v0 v1 else u0 u1 v0 mid  u0 u1 mid v1 then
+   {: lu0:r lu1:r lv0:r lv1:r ru0:r ru1:r rv0:r rv1:r :}
+   r2 r1 f< if
+      s d 1+ l 1+ ru0 ru1 rv0 rv1 r2 RECURSE
+      s d 1+ l lu0 lu1 lv0 lv1 r1 RECURSE exit
+   then
+   s d 1+ l lu0 lu1 lv0 lv1 r1 RECURSE
+   s d 1+ l 1+ ru0 ru1 rv0 rv1 r2 RECURSE ;
+
+\ Patch su sv, whose B-spline poles' box lies reach from P, sifted
+\ unless PRUNED?.
+: TRY-PATCH ( ^sieve n n r -- )
+   {: s:^ su:n sv:n reach:r :}
+   s SIEVE-KU @ KNOTS-FLAT @ REALS {: fu:^ :}
+   s SIEVE-KV @ KNOTS-FLAT @ REALS {: fv:^ :}
+   fu su CELL@ {: u0:r :}  fu su 1+ CELL@ {: u1:r :}
+   fv sv CELL@ {: v0:r :}  fv sv 1+ CELL@ {: v1:r :}
+   reach u0 v0 PRUNED? if exit then
+   su 0 PATCH !  sv 1 PATCH !
+   s su sv u0 u1 v0 v1 BEZIER!
+   s 0 0 u0 u1 v0 v1  s s 0 PLACE PIECE-REACH  SIFT ;
+
+\ Patch su sv's box's reach kept, and the patch as the nearest when
+\ nearer than the nearest so far.
+: MEASURE ( n n ^sieve -- )
+   {: su:n sv:n s:^ :}
+   s SIEVE-KU @ s SIEVE-KV @ s SIEVE-NET @ su sv REACH {: d2:r :}
+   s SIEVE-COUNT @ {: k:n :}
+   d2 s SIEVE-REACHES @ k cells + !
+   k 1+ s SIEVE-COUNT !
+   d2 s SIEVE-NEAREST @ f< 0= if exit then
+   k s SIEVE-NEAR !  su s SIEVE-NEAR-U !  sv s SIEVE-NEAR-V !
+   d2 s SIEVE-NEAREST ! ;
+
+\ Patch su sv tried by its kept reach, unless it is the nearest, tried
+\ first.
+: REVISIT ( n n ^sieve -- )
+   {: su:n sv:n s:^ :}
+   s SIEVE-COUNT @ {: k:n :}  k 1+ s SIEVE-COUNT !
+   k s SIEVE-NEAR @ = if exit then
+   s su sv  s SIEVE-REACHES @ k CELL@  TRY-PATCH ;
+
+\ The cells of HUNT's block for ku and kv: a reach for each patch,
+\ de Casteljau's working poles, then the slots.
+: BLOCK-CELLS ( ^knots ^knots -- n )
+   {: ku:^ kv:^ :}
+   ku KNOTS-DEGREE @ 1+ {: m:n :}  kv KNOTS-DEGREE @ 1+ {: w:n :}
+   ku NONEMPTY kv NONEMPTY *  m w max 4 * +  PIECE-SLOTS m * w * 4 * + ;
+
+\ Each patch's box measured once, then the nearest patch sifted, then
+\ each other.
+: HUNT ( ^knots ^knots ^net ^u8 NUM:alloc-byte-len ^sieve -- )
+   {: s:^ :}
+   drop >REALS {: a:^ :}
+   {: ku:^ kv:^ nt:^ :}
+   ku s SIEVE-KU !  kv s SIEVE-KV !  nt s SIEVE-NET !
+   kv KNOTS-DEGREE @ 1+ {: w:n :}  ku KNOTS-DEGREE @ 1+ {: m:n :}
+   w s SIEVE-WIDTH !  m w * 4 * s SIEVE-SIZE !
+   a s SIEVE-REACHES !
+   a ku NONEMPTY kv NONEMPTY * cells + {: row:^ :}
+   row s SIEVE-ROW !  row m w max 4 * cells + s SIEVE-SLOTS !
+   0 s SIEVE-COUNT !  -1 s SIEVE-NEAR !  INFINITY s SIEVE-NEAREST !
+   ku kv [: s MEASURE ;] EACH-PATCH
+   s SIEVE-NEAR @ 0< 0= if
+      s s SIEVE-NEAR-U @ s SIEVE-NEAR-V @ s SIEVE-NEAREST @ TRY-PATCH
+   then
+   0 s SIEVE-COUNT !
+   ku kv [: s REVISIT ;] EACH-PATCH ;
 
 public
 
 \ The parameters u v of the point of the surface with knots ku and kv and
 \ points and weights nt nearest to P = x y z over the knots' ranges, each
-\ within one period on a periodic spline. Of the surface's local nearest
-\ points it answers the nearest among those its descents end at, the
-\ lowest u, then v, among equals: each patch, a nonempty span of ku by
-\ one of kv, is sampled at 4p_u + 1 by 4p_v + 1 parameters, its ends
-\ included, and each sample no farther from P than its neighbours there
-\ starts one, unless the box around the patch's poles lies farther from
-\ P than the nearest point found. A descent ends where its steps no
-\ longer lower d2 in binary64, on an edge or at a corner where d2 falls
-\ only outward. When the nearest of all shares a sample's cell with another
-\ local nearest point, it can be missed and a farther one answered. d2 is
-\ compared in binary64, as CURVE-NEAREST compares it. Rejects nt of
-\ another count than ku's poles times kv's (E-POLE-COUNT) and a
-\ coordinate of P not finite (E-NEAREST-POINT).
+\ within one period on a periodic spline: the nearest of all within 2^-48
+\ of d2 = |S - P|^2, and of the points the search's descents end at, the
+\ least d2, the lowest u, then v, among equal ones. Each patch, a
+\ nonempty span of ku by one of kv, is halved until each piece lies, by
+\ a bound from its poles, farther from P than the nearest point found,
+\ or within 2^-48 of it and wholly past it, at higher u or as high u and
+\ higher v, or has a d2 that bounds on its derivatives over it show
+\ convex, so that its one local nearest point is the one a descent from
+\ its middle ends at, to where d2's rounding hides any further fall. The
+\ floor: a piece of 2^-6 of its patch's sides not shown convex, as where
+\ S_u and S_v are parallel, at a collapsed edge, or near where P is a
+\ centre of curvature, is descended in all the same; where the nearest
+\ of all lies in one, the answer is no farther from P than it by that
+\ piece's poles' box's diagonal. Where many points are about as near, as
+\ along a circle about P on its axis or along a collapsed edge, each such
+\ piece is descended in, and the one answered is where a descent ends,
+\ not the lowest u of them. The boxes, halvings and bounds are in
+\ binary64, the bounds widened past the rounding of their sums and
+\ products; d2 is compared in binary64, as CURVE-NEAREST compares it.
+\ Rejects nt of another count than ku's poles times kv's (E-POLE-COUNT)
+\ and a coordinate of P not finite (E-NEAREST-POINT).
 : SURFACE-NEAREST ( ^knots ^knots ^net r r r -- r r )
    {: ku:^ kv:^ nt:^ x:r y:r z:r :}
    nt NET-COUNT @ ku POLES kv POLES * <> if E-POLE-COUNT throw then
    x y z TARGET!
-   ku RANGE drop  kv RANGE drop  INFINITY {: u:r v:r d2:r :}
-   u v d2 SPOT!  u 0 FOUND !  v 1 FOUND !  d2 2 FOUND !
-   -1 0 CLOSEST !  -1 1 CLOSEST !  d2 CLOSEST-D2 !
-   ku kv [: ku kv nt CLOSER ;] EACH-PATCH
-   0 CLOSEST @ {: cu:n :}  1 CLOSEST @ {: cv:n :}
-   cu 0< 0= if ku kv nt cu cv SWEEP then
-   ku kv [: ku kv nt SWEEP-NEAR ;] EACH-PATCH
+   ku RANGE drop 0 FOUND !  kv RANGE drop 1 FOUND !  INFINITY 2 FOUND !
+   ku kv nt  ku kv BLOCK-CELLS cells MEM:BYTES-ALLOC-LEN
+   [: [type] sieve [: HUNT ;] MEM:WITH-RECORD ;] MEM:WITH-BYTES
    0 FOUND @ 1 FOUND @ ;
 
 

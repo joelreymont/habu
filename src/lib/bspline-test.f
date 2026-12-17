@@ -22,8 +22,18 @@
 \ patch and a bicubic plane of 3 by 3 spans, to points over them, on them
 \ and beyond an edge or a corner; a saddle to points over and under its
 \ saddle point, nearest elsewhere, and above it, nearest at two edges;
-\ and a rational cylinder, clamped and periodic, from outside and inside,
-\ and on its seam. Whether
+\ a rational cylinder, clamped and periodic, from outside and inside,
+\ and on its seam; two swept cubics whose nearest point a descent from
+\ sampled minima missed, against CURVE-NEAREST; a quarter disc on and
+\ above its collapsed edge, which only the floor's descents reach, over
+\ it and beyond its rim; and a sheared square whose nearest point lies
+\ on an edge past which Newton's step from the middle overshoots. These
+\ catch a wrong scale on the jet's second derivatives (DE-BOOR2's
+\ p (p - 1)), not every wrong one: convexity comes from each piece's own
+\ bounds, so the second derivatives only steer the descent's Newton
+\ steps and set its decrement, and a wrong one moves the descent's end
+\ only within the flat bottom of d2, which these see where the move
+\ passes NEAR-TOL; no public word shows them. Whether
 \ curves turn within a radius: a rational quarter circle of radius 10 on
 \ each side, and scaled by 2^200, a line, a cubic with an inflection about
 \ its least radii, a cusp and a stop where the derivative is 0, and a
@@ -63,6 +73,8 @@ package BSPLINE-TEST
 TYPED-VARIABLE KU BSPLINE:knots
 TYPED-VARIABLE KV BSPLINE:knots
 TYPED-VARIABLE NT BSPLINE:net
+12 SPAN-CELLS: CURVE-POINTS
+TYPED-VARIABLE CN BSPLINE:net
 
 \ The first n cells of a buffer, as a str.
 : PREFIX ( SPAN:span<n> n -- str )
@@ -1000,6 +1012,11 @@ TYPED-VARIABLE CROSSES ^VEC:vector<r>
    1.0 s 4 PUT  2.0 s 5 PUT
    s 10 PREFIX 3 false k BSPLINE:KNOTS! ;
 
+\ x y z each within tol of a b c.
+: WITHIN3 ( r r r r r r r -- )
+   {: x:r y:r z:r a:r b:r c:r tol:r :}
+   x a tol NEAR  y b tol NEAR  z c tol NEAR ;
+
 \ The nearest point of KU, KV and NT's surface to x y z is at u v, within
 \ NEAR-TOL, or exactly.
 : FOOT ( r r r r r -- )
@@ -1069,15 +1086,16 @@ TYPED-VARIABLE CROSSES ^VEC:vector<r>
    x 0.5 f* y 0.5 f* z u v FOOT ;
 
 \ Inside a span, at a knot and near each end, clamped and periodic; on
-\ the seam, where u = 0 and u = 4 are as near, 0 answered.
+\ the seam, where u = 0 and u = 4 are as near, 0 answered, as the
+\ descent toward it ends, within NEAR-TOL.
 : CYLINDER-NEAREST ( -- )
    0.0 KNOTS-U 0 PUT  1 DOUBLES!  4.0 KNOTS-U 11 PUT
    KNOTS-U 12 PREFIX 2 false KU BSPLINE:KNOTS!  CYLINDER!
    1.3 0.3 AROUND  2.0 0.3 AROUND  0.1 0.7 AROUND  3.9 0.7 AROUND
-   1.5 0.0 1.0 0.0 0.5 FOOT=
+   1.5 0.0 1.0 0.0 0.5 FOOT
    KNOTS-U 12 PREFIX 2 true KU BSPLINE:KNOTS!
    1.3 0.3 AROUND  0.01 0.7 AROUND  3.99 0.7 AROUND
-   1.5 0.0 1.0 0.0 0.5 FOOT= ;
+   1.5 0.0 1.0 0.0 0.5 FOOT ;
 
 \ The plane (u, v, 0) as a bicubic of 3 by 3 spans, its poles at the
 \ Greville points: over a middle patch, and past a corner.
@@ -1092,6 +1110,84 @@ TYPED-VARIABLE CROSSES ^VEC:vector<r>
    1.3 2.6 0.5 1.3 2.6 FOOT
    -1.0 4.0 2.0 0.0 3.0 FOOT= ;
 
+\ The cubic Bezier through poles (x_k, y_k) swept along z from 0 to 1,
+\ u along it and v along z, into KU, KV and NT, and the curve at z = 1/2
+\ into CN.
+: SWEPT! ( r r r r r r r r -- )
+   {: x0:r y0:r x1:r y1:r x2:r y2:r x3:r y3:r :}
+   KNOTS-U KU 0.0 1.0 3 PIECE!  KNOTS-V KV 0.0 1.0 1 PIECE!
+   x0 y0 0.0 0 XYZ  x0 y0 1.0 1 XYZ  x1 y1 0.0 2 XYZ  x1 y1 1.0 3 XYZ
+   x2 y2 0.0 4 XYZ  x2 y2 1.0 5 XYZ  x3 y3 0.0 6 XYZ  x3 y3 1.0 7 XYZ
+   8 PLAIN-NET
+   x0 CURVE-POINTS 0 PUT  y0 CURVE-POINTS 1 PUT  0.5 CURVE-POINTS 2 PUT
+   x1 CURVE-POINTS 3 PUT  y1 CURVE-POINTS 4 PUT  0.5 CURVE-POINTS 5 PUT
+   x2 CURVE-POINTS 6 PUT  y2 CURVE-POINTS 7 PUT  0.5 CURVE-POINTS 8 PUT
+   x3 CURVE-POINTS 9 PUT  y3 CURVE-POINTS 10 PUT  0.5 CURVE-POINTS 11 PUT
+   CURVE-POINTS 12 PREFIX EMPTY CN BSPLINE:NET! ;
+
+\ The nearest point of SWEPT!'s surface to (x, y, 1/2) at CN's nearest
+\ t, v 1/2, t within 2^-20 of want.
+: SWEPT-NEAREST ( r r r -- )
+   {: x:r y:r want:r :}
+   KU CN x y 0.5 BSPLINE:CURVE-NEAREST drop {: t:r :}
+   t want 1.0 -20 FMATH:LDEXP NEAR
+   x y 0.5 t 0.5 FOOT ;
+
+\ Two swept cubics where the curve turns back toward P within a sample
+\ or two of its nearest point, so that no sample no farther than its
+\ neighbours lies in that point's basin: P off the surface, nearest at
+\ u 0.5274661, 0.0027316 away, and P on it at u 0.553298.
+: MISSED-NEAREST ( -- )
+   -0.75734 0.22026 0.69388 -0.33442 0.28002 -0.66821 -0.79549 0.72827
+   SWEPT!
+   0.160264 -0.249190 0.5274661 SWEPT-NEAREST
+   -0.55582 0.12513 0.47135 -0.09794 0.45919 -0.39355 -0.62197 0.64889
+   SWEPT!
+   KU CN 0.553298 BSPLINE:CURVE-AT 2drop drop {: x:r y:r z:r :}
+   x y 0.553298 SWEPT-NEAREST ;
+
+\ A quarter disc of radius 1 about 0, degree 2 by 1, its v = 1 edge
+\ collapsed onto the centre: S = (1 - v) C(u), C the rational quarter
+\ circle, so that the range's start, where the search begins, is on its
+\ rim.
+: DISC! ( -- )
+   KNOTS-U KU 0.0 1.0 2 PIECE!  KNOTS-V KV 0.0 1.0 1 PIECE!
+   1.0 0.0 0.0 0 XYZ  0.0 0.0 0.0 1 XYZ
+   1.0 1.0 0.0 2 XYZ  0.0 0.0 0.0 3 XYZ
+   0.0 1.0 0.0 4 XYZ  0.0 0.0 0.0 5 XYZ
+   1.0 WEIGHTS 0 PUT  1.0 WEIGHTS 1 PUT
+   HALF-ROOT2 WEIGHTS 2 PUT  HALF-ROOT2 WEIGHTS 3 PUT
+   1.0 WEIGHTS 4 PUT  1.0 WEIGHTS 5 PUT
+   POINTS 18 PREFIX WEIGHTS 6 PREFIX NT BSPLINE:NET! ;
+
+\ P h above the centre, where every u is as near and d2 is convex
+\ nowhere, so that only the floor's descents reach it: v 1 and the
+\ centre answered.
+: ABOVE-CENTRE ( r -- )
+   {: h:r :}
+   KU KV NT 0.0 0.0 h BSPLINE:SURFACE-NEAREST {: u:r v:r :}
+   v 1.0 NEAR-TOL NEAR
+   KU KV NT u v BSPLINE:SURFACE-AT 2drop 2drop 2drop
+   0.0 0.0 0.0 NEAR-TOL WITHIN3 ;
+
+\ DISC!'s on its centre and above it; over it at 45 degrees, u 1/2 by
+\ symmetry and v 1 less the radius; and beyond its rim there, v 0.
+: DISC-NEAREST ( -- )
+   DISC!  0.0 ABOVE-CENTRE  1.0 ABOVE-CENTRE
+   HALF-ROOT2 0.5 f* {: a:r :}  a a 1.0 0.5 0.5 FOOT
+   HALF-ROOT2 2.0 f* {: b:r :}  b b -0.5 0.5 0.0 FOOT ;
+
+\ The square sheared to (u + 2v, v, 0), degree 1 by 1, d2 convex: from
+\ (3/2, 0, 1) Newton's step from the middle reaches the corner (1, 0),
+\ as near as the middle, where the descent stopped; the nearest point is
+\ (1, 1/5). From (5/4, 1, 1) it is (0, 7/10).
+: SHEARED-NEAREST ( -- )
+   KNOTS-U KU 0.0 1.0 1 PIECE!  KNOTS-V KV 0.0 1.0 1 PIECE!
+   0.0 0.0 0.0 0 XYZ  2.0 1.0 0.0 1 XYZ
+   1.0 0.0 0.0 2 XYZ  3.0 1.0 0.0 3 XYZ  4 PLAIN-NET
+   1.5 0.0 1.0 1.0 0.2 FOOT
+   1.25 1.0 1.0 0.0 0.7 FOOT ;
+
 \ A point not finite and a net of another count.
 : BAD-SURFACE-NEAREST ( -- )
    [: KU KV NT INF 0.0 0.0 BSPLINE:SURFACE-NEAREST 2drop ;]
@@ -1104,7 +1200,8 @@ TYPED-VARIABLE CROSSES ^VEC:vector<r>
 
 : SURFACE-NEARESTS ( -- )
    PLANE-NEAREST BILINEAR-NEAREST SADDLE-NEAREST CYLINDER-NEAREST
-   SPANS-NEAREST BAD-SURFACE-NEAREST ;
+   SPANS-NEAREST MISSED-NEAREST DISC-NEAREST SHEARED-NEAREST
+   BAD-SURFACE-NEAREST ;
 
 \ ---- span bounds
 
