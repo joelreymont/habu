@@ -48,6 +48,7 @@ require src/lib/test/fd-limit.f
 require src/lib/browser/chrome.f
 require test/browser/find-chrome.f
 require src/lib/time.f
+require src/lib/test/wait.f
 
 package CHROME-TEST
 private
@@ -67,6 +68,11 @@ variable STATUS-U
 65536 constant CMD-CAP                  \ more than Chrome's command lines hold
 CMD-CAP BUFFER: CMD
 variable GPU-N                          \ GPU processes found in Chrome's group
+variable FILTERED-N                     \ those of them with Seccomp: 2
+\ How long Chrome's GPU process may take to filter itself once chrome://sandbox
+\ answers: it starts beside the page and filters itself only once it has
+\ started, which took 1.6 s at a load of 155 on spark (2026-12-17).
+30000 constant GPU-MS
 
 PATH-CAP BUFFER: EXE
 variable EXE-U
@@ -650,8 +656,7 @@ TYPED-VARIABLE CUR2 JSON:cursor
 \ Seccomp 2 is its filter mode, the sandbox's; 0 is no filter.
 : FILTERED ( -- )
    1 GPU-N +!
-   s" OPEN-SANDBOXED's GPU process shows Seccomp: 2 in its status" T-LABEL
-   STATUS$ s" Seccomp:" ENTRY$ s" 2" T$= ;
+   STATUS$ s" Seccomp:" ENTRY$ s" 2" STR:= if 1 FILTERED-N +! then ;
 
 \ A process that ended since /proc was listed has no files left to read, and
 \ is passed over.
@@ -660,15 +665,31 @@ TYPED-VARIABLE CUR2 JSON:cursor
    pid STR:DIGITS? 0= if exit then
    [: pid GPU? if FILTERED then ;] catch drop ;
 
+\ GPU-N and FILTERED-N in one listing of /proc.
+: GPU-READ ( -- )
+   0 GPU-N !  0 FILTERED-N !
+   s" /proc" [: VISIT ;] FS-LIST:EACH ;
+
+\ Whether a reading finds one GPU process and it filtered, or the deadline
+\ passed. Until the GPU process filters itself it shows Seccomp: 0, and the
+\ broker it forks first still holds its command line.
+: GPU-SETTLED? ( n -- n bool )
+   {: deadline:n :}
+   deadline
+   GPU-READ
+   GPU-N @ 1 =  FILTERED-N @ 1 = and if true exit then
+   deadline TIME:LEFT MS>N 0= ;
+
 \ The GPU process is the member of the group BROWSER leads whose command line
-\ holds --type=gpu-process.
+\ holds --type=gpu-process; the last reading is checked.
 : GPU-SANDBOX ( CHROME:chrome -- )
    s" " s" SystemInfo.getProcessInfo" s" {}"
    TIME:FOREVER CHROME:SEND BROWSER!
-   0 GPU-N !
-   s" /proc" [: VISIT ;] FS-LIST:EACH
+   GPU-MS >MS TIME:DEADLINE ['] GPU-SETTLED? TEST-WAIT:POLL drop
    s" OPEN-SANDBOXED's Chrome runs one GPU process" T-LABEL
-   GPU-N @ 1 T= ;
+   GPU-N @ 1 T=
+   s" OPEN-SANDBOXED's GPU process shows Seccomp: 2 in its status" T-LABEL
+   FILTERED-N @ GPU-N @ T= ;
 
 \ Linux only: chrome://sandbox is Linux Chrome's page.
 : SANDBOXED ( -- )
