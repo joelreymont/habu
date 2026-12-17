@@ -2832,31 +2832,67 @@ DYNAMIC-BUFFER HOP-SLOT n
    at NDICT:MEMBER-SPAN drop 0 >=  or
    at NDICT:MEMBER-STRIDE 0 >=  or ;
 
+\ How many operands operation code compares: `0=` `0<` one, `=` `<` `>` `<>`
+\ `<=` `>=` two, any other operation none.
+: COMPARED ( n -- n ) {: code:n :}
+   code 14 = code 15 = or if 1 exit then
+   code 7 >= code 9 <= and  code 16 >= code 18 <= and  or if 2 else 0 then ;
+
+\ Whether the emitter lowers step op: the host walk records the steps a shadow
+\ walk replays, and only `dbase@` is a step an emitter may lack.
+: LOWERS? ( n -- bool ) 90 <>  EMIT-DBASE? or ;
+
+\ Whether a mention of copy word rec lowers its steps, and whether a step binds,
+\ read in place: the GIVEN- steps stay as they are.
+: REPLAYS? ( ^n -- bool bool )
+   NDICT:COPY-STEPS {: s:str :}
+   true -1 false 0                      \ lowers, the last step's op, binds, at
+   begin dup s STR:LEN < while
+      s swap NDICT:STEP-NEXT nip {: op:n next:n :}
+      op NDICT:STEP-BIND = or  nip op swap
+      rot op LOWERS? and -rot
+      next
+   repeat drop
+   {: lowers:bool last:n binds:bool :}
+   lowers 0= if false false exit then
+   last COMPARED 0=  EMIT-REPLAYS-FLAG? or if true binds exit then
+   BRANCH-NEXT? binds ;
+
 EXPORT CHECKER-TAPE:K-IS
 
-\ Whether token k becomes a call, as CALL-TOKEN and WORD-CALL lower it: a
-\ wrong answer costs only speed, at a loop head (THE LOOP HEADS) and for a
-\ home (THE HOMES), as a unit that binds a home saves it whether it calls or
-\ not.
-: CALLS? ( n -- bool ) {: k:n :}
+\ For token k: whether it becomes a call, as CALL-TOKEN and WORD-CALL lower it,
+\ a copy word's only when copies is true, and whether it replays a copy word
+\ binding a local, whose cells the replay stores in the frame (REPLAY). Under
+\ an emitter that does not replay a flag, a copy word ending in a compare is
+\ judged by the token after the cursor (BRANCH-NEXT?), not after k.
+: TOKEN-USES ( n bool -- bool bool ) {: k:n copies:bool :}
    k TOKEN-KIND @ {: kind:n :}
-   kind K-PRINTED-STRING =  kind K-IS = or if true exit then
-   kind K-CONTROL = if k TOKEN-A0 @ CF-RECURSE = exit then
-   kind K-NAME =  kind K-CALL = or 0= if false exit then
+   kind K-PRINTED-STRING =  kind K-IS = or if true false exit then
+   kind K-CONTROL = if  k TOKEN-A0 @ CF-RECURSE =  false exit then
+   kind K-NAME =  kind K-CALL = or 0= if false false exit then
    k TOKEN-A0 @ {: r:n :}
-   r 0< if false exit then
+   r 0< if false false exit then
    r XREF-REC {: rec:^ :}
-   kind K-NAME =  rec XREF-FLAGS DNAME-IMM and 0<>  and if false exit then
-   r CAST-REC? if false exit then
+   kind K-NAME =  rec XREF-FLAGS DNAME-IMM and 0<>  and if false false exit then
+   r CAST-REC? if false false exit then
    r OP-CODE {: code:n :}
    code 0<> if
       code 4 =  code 26 = or  code 71 =  EMIT-FMA? 0= and  or
-      code 90 =  EMIT-DBASE? 0= and  or exit
+      code 90 =  EMIT-DBASE? 0= and  or  false exit
    then
-   rec NDICT:COPY? if false exit then
    rec XREF-FLAGS DKIND:MASK and {: dk:n :}
-   dk DKIND:VAL =  dk DKIND:ADDR = or if false exit then
-   k MEMBER? 0= ;
+   dk DKIND:VAL =  dk DKIND:ADDR = or  k MEMBER? or  if false false exit then
+   rec NDICT:COPY? 0= if true false exit then
+   rec REPLAYS? {: replayed:bool binds:bool :}
+   replayed 0= if copies false exit then
+   false binds ;
+
+\ Whether token k becomes a call (TOKEN-USES): a wrong answer costs only speed,
+\ at a loop head (THE LOOP HEADS) and for a home (THE HOMES), as a unit that
+\ binds a home saves it whether it calls or not. Only an emitter that replays a
+\ flag counts a copy word's call; under another, a loop that mentions a called
+\ copy word counts as a leaf loop.
+: CALLS? ( n -- bool ) EMIT-REPLAYS-FLAG? TOKEN-USES drop ;
 
 \ Whether a token of the unit after token j, before the first that becomes a
 \ call, mentions data address v, or an open loop's head keeps v (THE LOOP
@@ -3279,12 +3315,6 @@ DYNAMIC-BUFFER GIVEN-VAL n
 
 : ADDR-STEP+ ( n -- ) NDICT:STEP-ADDR swap STEP+ ;
 
-\ How many operands operation code compares: `0=` `0<` one, `=` `<` `>` `<>`
-\ `<=` `>=` two, any other operation none.
-: COMPARED ( n -- n ) {: code:n :}
-   code 14 = code 15 = or if 1 exit then
-   code 7 >= code 9 <= and  code 16 >= code 18 <= and  or if 2 else 0 then ;
-
 \ Whether the last k steps are literals.
 : LITS? ( n -- bool ) {: k:n :}
    STEPS-N @ k < if false exit then
@@ -3439,26 +3469,6 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
    loop
    false ;
 
-\ Whether the emitter lowers step op: the host walk records the steps a shadow
-\ walk replays, and only `dbase@` is a step an emitter may lack.
-: LOWERS? ( n -- bool ) 90 <>  EMIT-DBASE? or ;
-
-\ Whether a mention of copy word rec lowers its steps, and whether a step binds,
-\ read in place: the GIVEN- steps stay as they are.
-: REPLAYS? ( ^n -- bool bool )
-   NDICT:COPY-STEPS {: s:str :}
-   true -1 false 0                      \ lowers, the last step's op, binds, at
-   begin dup s STR:LEN < while
-      s swap NDICT:STEP-NEXT nip {: op:n next:n :}
-      op NDICT:STEP-BIND = or  nip op swap
-      rot op LOWERS? and -rot
-      next
-   repeat drop
-   {: lowers:bool last:n binds:bool :}
-   lowers 0= if false false exit then
-   last COMPARED 0=  EMIT-REPLAYS-FLAG? or if true binds exit then
-   BRANCH-NEXT? binds ;
-
 \ Whether the steps in GIVEN-OP end in a compare no branch takes, so their
 \ replay leaves a flag.
 : FLAG-LEFT? ( -- bool )
@@ -3557,7 +3567,7 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
 \ ---- the frame ---------------------------------------------------------------
 \ THE FRAME (src/habu/t0-emit.f). A use is a token that touches the frame: a
 \ K-LOCAL-CLOSE, a replay that binds a local, or one that becomes a call
-\ (CALLS?, COPY-USES) other than a tail branch.
+\ (TOKEN-USES) other than a tail branch.
 \ Where the path has no frame, FRAME-FIRST makes it before an `if`, `case`,
 \ MATCH or loop that a use inside reaches the end of, its closer or a back
 \ edge, when it is a loop or a use follows it before the arm around it ends:
@@ -3583,25 +3593,6 @@ variable FW-D                        \ USE-AFTER?'s depth
 
 EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
 
-\ For token t naming a copy word: whether WORD-CALL calls it, and whether it
-\ replays it binding a local, whose cells the replay stores in the frame
-\ (REPLAY). CALLS? answers false for either. The call answer is exact for a
-\ step the emitter lacks (`dbase@` on Wasm).
-: COPY-USES ( n -- bool bool ) {: t:n :}
-   t TOKEN-KIND @ {: kind:n :}
-   kind K-NAME =  kind K-CALL = or 0= if false false exit then
-   t TOKEN-A0 @ {: r:n :}
-   r 0< if false false exit then
-   r XREF-REC {: rec:^ :}
-   rec NDICT:COPY? 0= if false false exit then
-   kind K-NAME =  rec XREF-FLAGS DNAME-IMM and 0<>  and if false false exit then
-   r CAST-REC?  r OP-CODE 0<> or  t MEMBER? or  if false false exit then
-   rec XREF-FLAGS DKIND:MASK and {: dk:n :}
-   dk DKIND:VAL =  dk DKIND:ADDR = or if false false exit then
-   rec REPLAYS? {: replayed:bool binds:bool :}
-   replayed 0= if true false exit then
-   false binds ;
-
 \ Whether name token t, last in its unit, becomes a tail branch (DO-CALL).
 : TAIL-TOKEN? ( n -- bool ) {: t:n :}
    t 1+ TOKENS @ < if  t 1+ QUOT-END? 0= if false exit then  then
@@ -3617,9 +3608,9 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
 \ Whether token t is a use; top: it lies outside every structure.
 : USE? ( n bool -- bool ) {: t:n top:bool :}
    t TOKEN-KIND @ K-LOCAL-CLOSE = if true exit then
-   t COPY-USES {: call:bool binds:bool :}
+   t true TOKEN-USES {: call:bool binds:bool :}
    binds if true exit then
-   t CALLS?  call or  0= if false exit then
+   call 0= if false exit then
    top 0= if true exit then
    t TAIL-TOKEN? 0= ;
 
