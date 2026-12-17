@@ -113,16 +113,23 @@ private
       some OF old cap cb ctl ENLARGE ENDOF
    ;MATCH ;
 
-\ Two operands below 2^31 multiply within MAX-BYTES, so only a larger or
-\ negative one is divided to catch a product that wraps.
-: RESERVE ( n ^nullable<a> ^n n -- ) {: count:n cb:^ ctl:^ width:n :}
-   count width or 31 rshift 0<> if width 0 > if count MAX-BYTES width / > if
+\ Whether count elements of width bytes fit the capacity the cell holds.
+: FITS? ( n n ^n -- bool ) @ -rot * >= ;
+
+: MAKE-ROOM ( n ^nullable<a> ^n n -- ) {: count:n cb:^ ctl:^ width:n :}
+   width 0 > if count MAX-BYTES width / > if
       count width s" a dynamic buffer" REJECTION:MAP-PASS-ELEMENTS
-   then then then
-   count width * {: need:n :}
-   ctl @ {: old:n :}
-   need old <= if exit then
-   need cb ctl old GROW ;
+   then then
+   count width ctl FITS? if exit then
+   count width * cb ctl ctl @ GROW ;
+
+\ Two operands below 2^31 multiply within MAX-BYTES, so only a larger or
+\ negative one needs MAKE-ROOM's division to catch a product that wraps.
+\ FITS? takes no locals, so its steps copy and a reserve that fits makes no
+\ frame and calls nothing.
+: RESERVE ( n ^nullable<a> ^n n -- ) {: count:n cb:^ ctl:^ width:n :}
+   count width or 31 rshift 0= if count width ctl FITS? if exit then then
+   count cb ctl width MAKE-ROOM ;
 
 : RELEASE ( ^nullable<a> ^n -- ) {: cb:^ ctl:^ :}
    ctl @ {: cap:n :}
