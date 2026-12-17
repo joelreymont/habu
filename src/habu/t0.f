@@ -1839,21 +1839,21 @@ variable DO-N                       \ the open levels
    OF-TEST ;
 
 \ The facts every live arm so far shares, in the entry of the case or MATCH.
-: ARM-END ( -- )
-   DEAD @ if exit then
+: ARM-END ( bool -- ) {: live:bool :}
+   live 0= if exit then
    ARMS-AT {: k:n :}
    k CACHE-MEET  k CACHE-KEEP ;
 
-\ The next arm starts with the facts of this arm's mismatch; a MATCH's last arm has
-\ no mismatch. A dead arm's end jumps nowhere.
+\ The next arm starts with this arm's mismatch facts (a MATCH's last arm has none); a dead
+\ arm's end jumps nowhere. An arm's facts are recorded where it leaves, after LAND's writes.
 : DO-ENDOF ( -- )
    CS-TOP-KIND {: kind:n :}
    CS-OF CS-LAST CS-POP2
    SCOPE-END
-   ARM-END
    DEAD @ 0= {: live:bool :}
    LAND
    live ARMS-AT FRAME-JOIN
+   live ARM-END
    kind CS-OF = if
       live EMIT-ENDOF,  CS-N @ CACHE-TAKE  CS-N @ CS-FRAME @ FRAME-MADE !
    then

@@ -8,7 +8,7 @@
 \ property SPELLINGS holds tier 0's literal and folded
 \ spellings of the binary operators to PRIM-REF,
 \ test/t0-frame.f tier 0's frames around many locals, test/t0-loop.f its
-\ locals kept across loop heads, test/t0-homes.f its locals kept across
+\ locals kept across loop heads and joins, test/t0-homes.f its locals kept across
 \ calls and test/t0-pass.f the cells its calls pass in registers.
 
 require src/core/exit-status.f

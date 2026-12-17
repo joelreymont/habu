@@ -1,6 +1,7 @@
 \ t0-loop.f - tier 0's locals kept in vregs across the head of a loop that
-\ calls nothing, package T0-LOOP. Each case gives a wrong sum on arm64 when
-\ the head trusts a vreg its back edge does not make hold again.
+\ calls nothing and across a join, package T0-LOOP. Each case gives a wrong
+\ sum on arm64 when the head trusts a vreg its back edge does not make hold
+\ again, or the join one an arm writes before it leaves.
 
 require src/lib/test/assert.f
 
@@ -63,6 +64,15 @@ private
          swap
       dup 0= until drop ;] execute ;
 
+\ The first arm's end spills its 14 cells with no integer vreg spare, writing
+\ x's in place, and the join takes x from memory.
+: ARM-KEPT ( n n n n n n n n n n n n n n n -- n n n n n n n n n n n n n n n )
+   {: a0:n a1:n a2:n a3:n a4:n a5:n a6:n a7:n a8:n a9:n a10:n a11:n a12:n s:n x:n :}
+   s case
+      1 of a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 x 8 + endof
+      >r a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 x r>
+   endcase x ;
+
 public
 
 : LOOPS ( -- )
@@ -81,6 +91,9 @@ public
    s" tier 0's `loop` keeps its scratch apart from its kept locals" T-LABEL
    0 3 2 3 4 5 6 7 8 9 10 11 12 13 LOOP-KEPT 279 T=
    s" tier 0's loop in a reading quotation keeps its record's cells" T-LABEL
-   1 2 3 4 5 6 7 8 9 10 11 12 QUOT-KEPT -18 T= ;
+   1 2 3 4 5 6 7 8 9 10 11 12 QUOT-KEPT -18 T=
+   s" tier 0's `case` join trusts no vreg an arm's end writes" T-LABEL
+   0 1 2 3 4 5 6 7 8 9 10 11 12 1 1111 ARM-KEPT 1111 T= 1119 T=
+   + + + + + + + + + + + + 78 T= ;
 
 ;package
