@@ -1,7 +1,8 @@
 \ process-cwd.f - checked argv/env/cwd process helpers in `package PROC-CWD`.
 \ STORAGE CLASS. PROCESS-WIDE: the cwd copy buffer is one per image, so one task
 \ at a time prepares a cwd child through RUN-ARGV-ENV-CWD-*.
-\ src/lib/process.f "SPAWN" states how these words spawn.
+\ src/lib/process.f "SPAWN" states how these words spawn, and its "CAPTURE"
+\ that a RUN-* word's ms bounds its child from the child's start.
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/fs.f

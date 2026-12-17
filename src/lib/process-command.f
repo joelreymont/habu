@@ -557,7 +557,8 @@ public
    CTX OUTCOME-OF ;
 
 \ Run the prepared command at path, feed it the stdin and capture both streams
-\ whole; a deadline-killed run answers PROCESS-ENDING:TIMEOUT. A spawn failure, a
+\ whole; ms bounds the child from its start, so the wait to spawn it is not
+\ counted, and a deadline-killed run answers PROCESS-ENDING:TIMEOUT. A spawn failure, a
 \ rejected path or placed fd and cancellation throw their own codes; a path or
 \ closed placed fd rejected before the run leaves the previous outcome in place.
 : RUN-OUTCOME ( CMD:command str ms -- CMD:command PROCESS:ending )

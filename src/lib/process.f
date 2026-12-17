@@ -28,8 +28,10 @@
 \ cancel descriptors and the child's exit watch (OS-PROCESS:WATCH); it drains a
 \ ready pipe, writes stdin and, with both pipes at end of file, waits for the
 \ exit alone. A poll waits no longer than the next WITH-TICK tick, which runs
-\ when due. The deadline runs the WITH-DEADLINE-LOOK look, then ends the tree
-\ and reaps the child. DRAINING: once
+\ when due. The deadline, the ms a capture's begin word takes, starts when
+\ CAPTURE-ADOPT-SPAWN has the child running: the wait for FD-LOCK, the pipes
+\ and the spawn are not the child's time. At it the WITH-DEADLINE-LOOK look
+\ runs, then the tree is ended and the child reaped. DRAINING: once
 \ the child has exited, all it wrote is in the pipes, so each open pipe's
 \ queued count is taken once and exactly that many bytes are read, a byte past
 \ a span among them throwing its overflow code (a head's dropped). A pipe a
@@ -159,6 +161,7 @@ STRUCTURE capture DERIVE addr
   FIELD out-len n
   FIELD err-len n
   FIELD in-off n
+  FIELD run-ms n
   FIELD deadline n
   FIELD rd n
   FIELD status n
@@ -197,6 +200,8 @@ public
 : CPU ( -- ^n ) CAPTURE CAPTURE-CPU ;
 : PEAK ( -- ^n ) CAPTURE CAPTURE-PEAK ;
 private
+\ The ms the deadline allows from the child's start, and that deadline.
+: RUN-MS ( -- ^n ) CAPTURE CAPTURE-RUN-MS ;
 : DEADLINE ( -- ^n ) CAPTURE CAPTURE-DEADLINE ;
 : RD ( -- ^n ) CAPTURE CAPTURE-RD ;
 : STATUS ( -- ^n ) CAPTURE CAPTURE-STATUS ;
@@ -434,7 +439,9 @@ public
    0 STATUS !
    0 TIMED-OUT !
    0 CPU !
-   0 PEAK ! ;
+   0 PEAK !
+   TIME:FOREVER MS>N RUN-MS !
+   TIME:FOREVER TIME:DEADLINE DEADLINE ! ;
 
 : CLOSE-CELL ( ^n -- ) {: p:^ :}
    p @ dup 0 >= if
@@ -628,6 +635,7 @@ public
    IN-W @ true OS-FILE:NOSIGPIPE! CHECK-MARK
    IN-W @ true OS-FILE:NONBLOCK! CHECK-MARK ;
 
+\ The deadline, ms from now.
 : CAPTURE-DEADLINE! ( ms -- ) {: timeout :}
    timeout TIME:DEADLINE DEADLINE ! ;
 
@@ -1108,11 +1116,13 @@ public
 : CAPTURE-CHECK-STDIN ( n -- ) {: inu :}
    inu 0 < if E-PROC-OUTPUT throw then ;
 
+\ A capture of ms from its child's start, with no deadline until then.
 : CAPTURE-BEGIN ( ms -- ) {: timeout :}
    CAPTURE-RESET
-   timeout CAPTURE-DEADLINE!
+   timeout MS>N RUN-MS !
    SETUP-CAPTURE-FDS ;
 
+\ CAPTURE-BEGIN, with a pipe for the child's stdin.
 : STDIN-CAPTURE-BEGIN ( ms -- ) {: timeout :}
    timeout CAPTURE-BEGIN
    SETUP-STDIN-FDS ;
@@ -1148,8 +1158,9 @@ public
    CLOSE-ALL-CAPTURE-FDS
    CAPTURE-ENDING@ ;
 
-\ Runs a capture's spawn. A caught code is thrown in this body, so it keeps
-\ its stated text; a negative pid, a failed fork's, holds no errno.
+\ Runs a capture's spawn and starts the deadline once it answers with the
+\ child running. A caught code is thrown in this body, so it keeps its stated
+\ text; a negative pid, a failed fork's, holds no errno.
 : CAPTURE-ADOPT-SPAWN ( [ -- pid ] -- ) {: spawn :}
    [: spawn execute ;] catch {: pid code:n :}
    code 0<> if END-CAPTURE code throw then
@@ -1157,6 +1168,7 @@ public
       END-CAPTURE
       s" cannot start a child: the fork failed" E-PROC-SPAWN REASON:THROW
    then
+   RUN-MS @ >MS CAPTURE-DEADLINE!
    pid CAPTURE-PID!
    IN-R CLOSE-CELL
    OUT-W CLOSE-CELL
@@ -1168,6 +1180,7 @@ private
    CAPTURE-ADOPT-SPAWN ;
 
 public
+\ ms bounds the child from its start, as CAPTURE-BEGIN's.
 : RUN-CAPTURE ( str ^u8 len ^u8 len ms -- result<pcap:captured,pcap:failed> )
    {: path:str out:^ outcap err:^ errcap timeout :}
    path STR:LEN 0 < if E-PROC-OUTPUT throw then
@@ -1287,7 +1300,6 @@ private
    {: in out err h:^ excess :}
    [: in out err h CHECK-KEPT
       CAPTURE-RESET
-      TIME:FOREVER CAPTURE-DEADLINE!
       in h OPEN-INPUT
       out h 1 OUT-R OUT-W OPEN-OUTPUT
       err h 2 ERR-R ERR-W OPEN-OUTPUT ;] catch {: code:n :}

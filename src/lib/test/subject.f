@@ -3,7 +3,8 @@
 \ one source given on its standard input, closed: a source leaving cells fails.
 \ The child has this process's environment and directory, knows only what the
 \ source requires and leads a process group of its own. RUN captures its whole
-\ stdout and stderr, enforces a deadline and answers the outcome.
+\ stdout and stderr, enforces a deadline from the child's start and answers
+\ the outcome.
 \ STORAGE CLASS. PROCESS-WIDE: growing buffers; one task runs a subject at a time.
 
 require src/lib/error.f

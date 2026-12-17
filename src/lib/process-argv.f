@@ -1,6 +1,8 @@
 \ process-argv.f - checked argv process helpers; how they spawn is src/lib/process.f
 \ "SPAWN". These spawns pass the child no variables: to inherit, prepare an
 \ environment (src/lib/process-env.f) and spawn through its *-ARGV-ENV-* words.
+\ A RUN-* word's ms bounds its child from the child's start (src/lib/process.f
+\ "CAPTURE").
 \ STORAGE CLASS. PROCESS-WIDE: one argv table and argument bytes for the image, held by
 \ the task preparing a spawn until the spawn resets them; a reset keeps the storage.
 \ It is scratch, so a build leaves it out. An owned CMD run (process-command.f)

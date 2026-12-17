@@ -1,6 +1,8 @@
 \ process-env.f - checked argv/env process helpers and PATH lookup. The prepared
 \ environment and the inherited defaults are tables of entry addresses plus entry
 \ bytes in chunks of max(entry size, $1000), grown without a ceiling.
+\ A RUN-* word's ms bounds its child from the child's start (src/lib/process.f
+\ "CAPTURE").
 \ STORAGE CLASS. PROCESS-WIDE: both tables are one set for the image, held by
 \ the task preparing a spawn until the spawn resets them; a reset keeps the
 \ storage. It is scratch, so a build leaves it out. An owned CMD run reads only

@@ -730,6 +730,68 @@ TASK:MIN-STACK TASK:TASK LATE-TASK
    LATE-FIRST @ 1 T=
    LATE-SEEN @ 0 T= ;
 
+\ Two workers wait for the spawn lock, which this thread holds past their 1 s
+\ deadlines. Each deadline starts once its spawn answers, so the 0.2 s child
+\ runs to its exit, and the 5 s one is killed at its deadline, no sooner than
+\ a deadline after the lock is freed.
+1000 constant HELD-DEADLINE-MS
+2000 constant HELD-MS
+variable SHORT-END   variable SHORT-AT
+variable LONG-END    variable LONG-AT
+variable FREED-AT
+TASK:MIN-STACK TASK:TASK SHORT-TASK
+TASK:MIN-STACK TASK:TASK LONG-TASK
+
+\ An ending in one cell: the exit code, -1 for the deadline, -2 for a signal.
+: ENDING>N ( PROCESS:ending -- n )
+   MATCH PROCESS:ending
+     exited OF ENDOF
+     signaled OF drop -2 ENDOF
+     timeout OF -1 ENDOF
+   ;MATCH ;
+
+: HELD-RUN ( CMD:command str -- CMD:command n ) {: secs:str :}
+   secs CMD:ARG+
+   s" /bin/sleep" HELD-DEADLINE-MS >MS CMD:RUN-OUTCOME ENDING>N ;
+
+: SHORT-RUN ( CMD:command -- CMD:command )
+   s" 0.2" HELD-RUN SHORT-END !  mono-ns SHORT-AT ! ;
+
+: LONG-RUN ( CMD:command -- CMD:command )
+   s" 5" HELD-RUN LONG-END !  mono-ns LONG-AT ! ;
+
+: SHORT-BODY ( -- ) [: SHORT-RUN ;] CMD:WITH-COMMAND 0 TASK:RETURN ;
+: LONG-BODY ( -- ) [: LONG-RUN ;] CMD:WITH-COMMAND 0 TASK:RETURN ;
+
+\ Past its capture reset, so waiting for the lock, or ended.
+: BLOCKED? ( ^n -- bool ) {: t:^ :}
+   t PROCESS:RC TASK:HIS @ -1 =  t TASK:DONE? or ;
+
+: HOLD ( -- )
+   ['] SHORT-BODY SHORT-TASK TASK:ACTIVATE
+   ['] LONG-BODY LONG-TASK TASK:ACTIVATE
+   [: SHORT-TASK BLOCKED? LONG-TASK BLOCKED? and ;] TEST-WAIT:POLL
+   HELD-MS >MS TASK:SLEEP
+   mono-ns FREED-AT ! ;
+
+: HELD-DONE? ( -- bool )
+   SHORT-TASK TASK:DONE? LONG-TASK TASK:DONE? and ;
+
+: SINCE-FREED-MS ( n -- n ) FREED-AT @ - TIME:NS-PER-MS / ;
+
+: LOCK-HELD ( -- )
+   [: HOLD ;] FD-LOCK:WITH
+   [: HELD-DONE? ;] TEST-WAIT:POLL
+   SHORT-TASK JOIN-0
+   LONG-TASK JOIN-0
+   s" a child that waited for the spawn lock runs to its exit" T-LABEL
+   SHORT-END @ 0 T=
+   s" a child past its deadline is killed at it" T-LABEL
+   LONG-END @ -1 T=
+   s" the deadline starts once the spawn answers" T-LABEL
+   LONG-AT @ SINCE-FREED-MS HELD-DEADLINE-MS >= TTRUE
+   T-LABEL-CLEAR ;
+
 \ The worker parks inside its scope with 1 MiB captured. The halt unwinds the task
 \ at TASK:PAUSE through the scope's `finally`; the capture's mapping must be gone
 \ once the task has ended, which msync reports as -1 for an unmapped address
@@ -871,6 +933,7 @@ public
    FD-PLACEMENT
    TWO-TASKS
    LATE-DEFAULT
+   LOCK-HELD
    HALTED-TASK
    RUNAWAY-FREED
    T-REPORT
