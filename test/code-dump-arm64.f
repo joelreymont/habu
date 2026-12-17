@@ -56,6 +56,11 @@ DYNAMIC-BUFFER DUMP-DB n
 : SUM-MAG-USE ( n n -- n ) SUM-MAG 2 * ;
 : MAG-ARMS ( n n -- n ) 0< if MAG else 1+ MAG then ;
 : MAG-EXIT ( n n -- n ) 0< if MAG exit then 1+ ;
+: MAG-MATCH ( option<n> -- n ) MATCH option none OF 42 MAG ENDOF some OF MAG ENDOF ;MATCH ;
+: OPT-EXIT ( option<n> -- n ) MATCH option none OF 42 exit ENDOF some OF 1+ exit ENDOF ;MATCH ;
+: NUL-EXIT ( nullable<n> -- n ) MATCH nullable none OF 5 exit ENDOF some OF @ exit ENDOF ;MATCH ;
+: CASE-EXIT ( n -- n ) case 0 of 7 exit endof 1 of 8 exit endof drop 9 exit endcase ;
+TYPED-VARIABLE NUL-CELL n
 : ATOMICS ( ^n ^u8 -- n )
    dup atomic-u32@ over atomic-u32!  fence
    drop dup atomic@ over atomic!
@@ -155,6 +160,33 @@ private
    s" tail call before exit" GE-EXPECT-OK
    s" bl" s" tail call before exit makes no call" GE-EXPECT-OUT-LACKS
    s" ret" 1 s" tail call before exit leaves one return" OUT-COUNT ;
+
+\ A case or MATCH none of whose arms ends live is followed by no return: one
+\ whose arms all tail-call returns nowhere, and one whose arms all `exit` once
+\ per arm.
+: CHECK-DEAD-CLOSE ( -- )
+   OPTION:NONE MAG-MATCH 42 T=  -5 OPTION:SOME MAG-MATCH 5 T=
+   OPTION:NONE OPT-EXIT 42 T=  6 OPTION:SOME OPT-EXIT 7 T=
+   11 NUL-CELL !
+   NULLABLE:NONE NUL-EXIT 5 T=  NUL-CELL NULLABLE:SOME NUL-EXIT 11 T=
+   0 CASE-EXIT 7 T=  1 CASE-EXIT 8 T=  2 CASE-EXIT 9 T=
+   [: s" CODE-DUMP-ARM64-TEST:MAG-MATCH" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" MATCH arms tail-call" GE-EXPECT-OK
+   s" bl" s" MATCH arms tail-call and make no call" GE-EXPECT-OUT-LACKS
+   s" ret" 0 s" MATCH arms tail-call and leave no return" OUT-COUNT
+   [: s" CODE-DUMP-ARM64-TEST:OPT-EXIT" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" MATCH arms exit" GE-EXPECT-OK
+   s" ret" 2 s" MATCH arms exit, one return each" OUT-COUNT
+   [: s" CODE-DUMP-ARM64-TEST:NUL-EXIT" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" niche MATCH arms exit" GE-EXPECT-OK
+   s" ret" 2 s" niche MATCH arms exit, one return each" OUT-COUNT
+   [: s" CODE-DUMP-ARM64-TEST:CASE-EXIT" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" case arms exit" GE-EXPECT-OK
+   s" ret" 3 s" case arms exit, one return each" OUT-COUNT ;
 
 \ A copy word that branches and exits early lowers in its caller: its compare
 \ and branch in place, no call, each arm answering as its call does.
@@ -328,6 +360,7 @@ public
    CHECK-FLAG-LEFT
    CHECK-CALL-STEP
    CHECK-TAIL-BY-PATH
+   CHECK-DEAD-CLOSE
    CHECK-BRANCH-STEPS
    CHECK-FLOAT-BIND
    CHECK-READ-AGAIN

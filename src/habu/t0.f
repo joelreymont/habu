@@ -299,6 +299,7 @@ DYNAMIC-BUFFER CS-KIND n
 DYNAMIC-BUFFER CS-LOC n              \ the locals' slots in scope where the block opened
 DYNAMIC-BUFFER CS-HOME n             \ and the homes they held (HOME-USE)
 DYNAMIC-BUFFER CS-FRAME bool         \ and whether the path held the frame (FRAME-MADE)
+DYNAMIC-BUFFER CS-ARRIVED bool       \ a case or MATCH: whether a live arm's end reached its close
 DYNAMIC-BUFFER CS-WID n              \ a MATCH's cells under its tag, all a niche's
 DYNAMIC-BUFFER CS-LAY n              \ layout k's vregs from k*EMIT-VREGS, bottom first
 DYNAMIC-BUFFER CS-LAY-N n            \ layout k's count, -1 unrecorded
@@ -1323,9 +1324,9 @@ variable PENDING
 : CS-PUSH ( n n -- ) {: kind:n loc:n :}
    CS-N @ {: k:n :}
    k 1+ CS-KIND-RESERVE  k 1+ CS-LOC-RESERVE  k 1+ CS-HOME-RESERVE
-   k 1+ CS-FRAME-RESERVE  k 1+ CS-KEPT-RESERVE  k LAY-ROOM
+   k 1+ CS-FRAME-RESERVE  k 1+ CS-ARRIVED-RESERVE  k 1+ CS-KEPT-RESERVE  k LAY-ROOM
    kind k CS-KIND !  loc k CS-LOC !  HOME-USE @ k CS-HOME !
-   FRAME-MADE @ k CS-FRAME !
+   FRAME-MADE @ k CS-FRAME !  false k CS-ARRIVED !
    -1 k CS-LAY-N !  k CACHE-VOID  0 k CS-KEPT !
    k 1+ CS-N ! ;
 
@@ -1982,11 +1983,19 @@ variable DO-N                       \ the open levels
    ARMS-AT CS-KIND @ CS-CASE <> if CONTROL-FAULT then
    OF-TEST ;
 
-\ The facts every live arm so far shares, in the entry of the case or MATCH.
+\ The facts every live arm so far shares, in the entry of the case or MATCH,
+\ which notes that a live arm reaches its close.
 : ARM-END ( bool -- ) {: live:bool :}
    live 0= if exit then
    ARMS-AT {: k:n :}
-   k CACHE-MEET  k CACHE-KEEP ;
+   k CACHE-MEET  k CACHE-KEEP  true k CS-ARRIVED ! ;
+
+\ Past the close of entry k's case or MATCH the fallthrough is dead when neither
+\ its default arm (live) nor any arm's end arrives live, as past a `then` both
+\ of whose arms are dead; only where the emitter keeps TAILS-BY-PATH.
+: CLOSE-ARMS ( bool n -- ) {: live:bool k:n :}
+   live  k CS-ARRIVED @ or  EMIT-TAILS-BY-PATH? 0= or  if exit then
+   1 DEAD ! ;
 
 \ The next arm starts with this arm's mismatch facts (a MATCH's last arm has none); a dead
 \ arm's end jumps nowhere. An arm's facts are recorded where it leaves, after LAND's writes.
@@ -2014,6 +2023,7 @@ variable DO-N                       \ the open levels
    live CS-N @ FRAME-JOIN
    EMIT-ENDCASE,
    CS-N @ ARRIVE
+   live CS-N @ CLOSE-ARMS
    SCOPE-END ;
 
 \ ---- the rest of the keywords ------------------------------------------------
@@ -2544,7 +2554,8 @@ variable CLAUSE-ORD                 \ the checker's ordinal of the clause's firs
    -1 ;
 
 \ The last arm falls through to `;MATCH` and every other `endof` lands here;
-\ a MATCH not on a niche holds in its entry the facts its arms share.
+\ a MATCH not on a niche holds in its entry the facts its arms share. A niche
+\ MATCH closes as its `then`, dead when both arms end dead.
 : CLOSE-MATCH ( -- )
    NICHE-AT 0 >= if
       CS-TOP-KIND CS-ELSE = MATCH-CK
@@ -2554,6 +2565,7 @@ variable CLAUSE-ORD                 \ the checker's ordinal of the clause's firs
    begin CS-TOP-KIND CS-ENDOF = while CS-ENDOF CS-POP repeat
    CS-MATCH CS-POP
    EMIT-ENDCASE,  CS-N @ CACHE-TAKE
+   false CS-N @ CLOSE-ARMS
    SCOPE-END ;
 
 \ Token j's change to the MATCH nesting depth d.
