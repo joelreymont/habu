@@ -1715,8 +1715,8 @@ variable THROW-REC                   \ throw's
 \ `do` head leaving two such vregs for the closer's step and scratch. Where the
 \ target sets HEADS-KEEP-FLOATS, the head also keeps the facts of frame slots'
 \ cells the loop reads in float vregs outside its layout, while two other float
-\ vregs stay free (HEAD-FLOATS), a float local's cell in an integer vreg that a
-\ read feeds to a float operation first copied into one (HEAD-CROSS). Where the
+\ vregs stay free (HEAD-FLOATS), a float local's cell that a read feeds to a
+\ float operation first copied or loaded into one (HEAD-CROSS). Where the
 \ target keeps addresses, the entry also builds each data address the loop's own
 \ tokens mention that no vreg holds into a free vreg, while two others stay free
 \ for the body (HEAD-ADDR).
@@ -1984,8 +1984,9 @@ variable THROW-REC                   \ throw's
    loop
    drop false ;
 
-\ Each float local a read in the loop feeds a float operation (FEEDS-FLOAT?), in
-\ a free integer vreg outside held, copied as CROSS does into a kept float vreg.
+\ Each float local a read in the loop feeds a float operation (FEEDS-FLOAT?): in
+\ a free integer vreg outside held, copied as CROSS does, or in no vreg, loaded
+\ from its slot, into a float vreg the head keeps (FLOAT-KEEP).
 : HEAD-CROSS ( n n n -- ) {: j:n end:n held:n :}
    j TOKEN-OFF @ SPLIT-BINDS {: first:n count:n :}
    false  first count + first ?do  i BIND-CLASS @ WF-FAM-R = or  loop
@@ -1996,13 +1997,13 @@ variable THROW-REC                   \ throw's
       i FLOAT-SLOT {: key:n :}
       key 0 >= if  i FEEDS-FLOAT?  else false then {: feeds:bool :}
       feeds if  key KEY-VREG  else -1 then {: v:n :}
-      v 0 >= if  1 v lshift ints and FREE @ and 0<>  else false then if
+      v 0 >= if  1 v lshift ints and FREE @ and 0<>  else feeds then if
          out  j 1+ end READ-MASK SLOT-FLOATS {: kept:n :}
          FREE @ out and  kept invert and {: spare:n :}
          spare  spare negate and  kept or {: more:n :}
          spare 0<>  more out FLOAT-KEEP more =  and if
             spare LOWEST {: d:vreg :}
-            d v >VREG EMIT-MOV
+            v 0 >= if  d v >VREG EMIT-MOV  else  d key EMIT-SLOT-LOAD  then
             d key CACHE-FILE  true key SLOT-FL!
             d RELEASE
          then

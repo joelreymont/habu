@@ -101,6 +101,8 @@ CAST: R>BITS ( r -- n )
    0 n 0 ?do x b swap f>s swap R>BITS + + loop ;
 : SUM-PAST-STR ( r str n -- n ) {: b:r s:str n:n :}
    0 n 0 ?do b s swap dup f>s swap f>s + nip + loop ;
+: SUM-INNER ( r n -- r ) {: b:r n:n :}
+   0.0 n 0 ?do  n 0 ?do b f+ loop  i MAG drop  loop ;
 : ATOMICS ( ^n ^u8 -- n )
    dup atomic-u32@ over atomic-u32!  fence
    drop dup atomic@ over atomic!
@@ -444,6 +446,31 @@ private
    s" CODE-DUMP-ARM64-TEST:SUM-PAST-STR" 1
    s" a float local swapped past a str into f>s moves to d once" PASS-MOVES ;
 
+\ The dump's lines that hold op and load from the frame.
+: FRAME-LOADS ( str -- n ) {: op:str :}
+   GT-OUT$ {: out:str :}
+   0 0 begin out 10 rot STR:SPLIT-NEXT while
+      {: n:n line:str at:n :}
+      line op STR:COUNT-SUB 0<>  line s" [sp" STR:COUNT-SUB 0<>  and
+      if n 1+ else n then  at
+   repeat 2drop ;
+
+\ A float local passed in an x register that an inner call-free loop reads, in
+\ an outer loop that calls, is loaded into d once, at the inner loop's entry:
+\ no load of it into x and no crossing but the result's.
+: CHECK-FLOAT-INNER ( -- )
+   1.5 3 SUM-INNER 13.5 f= 0= if
+      s" float local read in an inner loop answers as before" GE-FAIL
+   then
+   s" CODE-DUMP-ARM64-TEST:SUM-INNER" 1
+   s" float local in an inner loop does not cross" PASS-MOVES
+   s" ldr d" FRAME-LOADS 1 <> if
+      s" float local in an inner loop loads into d once" GE-FAIL
+   then
+   s" ldr x" FRAME-LOADS 0<> if
+      s" float local in an inner loop is not loaded into x" GE-FAIL
+   then ;
+
 \ A kernel record lies in the engine's text, below dbase@.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}
    rec XREF-RETIRED? if false exit then
@@ -532,6 +559,7 @@ public
    CHECK-FLOAT-HEAD
    CHECK-FLOAT-ARG
    CHECK-FLOAT-BITS
+   CHECK-FLOAT-INNER
    CHECK-RECORDS
    GT-CLEANUP
    T-REPORT ;
