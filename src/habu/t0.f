@@ -457,8 +457,8 @@ variable FREE                       \ bit k set: no entry holds vreg k
 \ Whether r holds a cell or address, which a local's last read or an address
 \ built for one mention forgets, and a free vreg of r's class holds none.
 : KEEP-CELL? ( vreg -- bool ) {: r:vreg :}
-   1 r VREG>N lshift CACHED @ and 0<>
-   FREE @ r FLOAT? CLASS-MASK and SPARE 0<>  and ;
+   1 r VREG>N lshift CACHED @ and 0= if false exit then
+   FREE @ r FLOAT? CLASS-MASK and SPARE 0<> ;
 
 \ Whether no later word reads r: no entry holds it and it holds no cell or
 \ address. A vreg TAKE handed out may be free yet read, so none is held when
