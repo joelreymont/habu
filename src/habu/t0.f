@@ -1120,9 +1120,8 @@ variable HOME-USE                    \ the homes the locals in scope hold
    FRAME-MADE @ 0= if  k MAT-ANY h EMIT-HOME-PUT  exit then
    k CONST? if  h HOME-BIND  k VS-VAL @ h EMIT-LIT  exit then
    k VREG@  k VS-OFF @ {: r:vreg off:n :}
-   h HOME-BIND
-   off 0= if h r EMIT-MOV exit then
-   h r off EMIT-ADD ;
+   off 0= if  r h EMIT-HOME-PUT  exit then
+   h HOME-BIND  h r off EMIT-ADD ;
 
 \ The key of a replay's cell bound nowhere, a constant its reads rebuild or a
 \ local no step reads (PLACE-REPLAYED): BIND-CELLS drops the cell.
@@ -1538,14 +1537,17 @@ variable PENDING
 
 \ `then` reconciles to the first arm's end; the second starts in the `if`'s
 \ layout and facts. A dead first arm records no layout and jumps nowhere.
+\ The first arm's facts are recorded after FRAME-JOIN drops those of the frame
+\ it ends; SETTLE runs first, so FRAME-JOIN leaves the layout as it is.
 : DO-ELSE ( -- )
    CS-IF CS-POP
    SCOPE-END
    CS-N @ {: k:n :}
    k 1+ LAY-ROOM
    DEAD @ 0= {: live:bool :}
-   live if k 1+ SNAPSHOT then
+   live if SETTLE then
    live k FRAME-JOIN
+   live if k 1+ RECORD then
    live EMIT-ELSE,
    k ADOPT  k CACHE-TAKE
    CS-ELSE L-N @ CS-PUSH

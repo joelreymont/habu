@@ -12,7 +12,9 @@
 \ frame keeps it past its `then`. A homed local bound where the path has no
 \ frame stays in its vreg past an exit guard and a read, until a call moves it
 \ into its home, saved first, which a throw past it leaves for the catch; two
-\ homed locals bound from one vreg with no frame keep both cells.
+\ homed locals bound from one vreg with no frame keep both cells. A local
+\ bound into a home after the frame is made leaves no copy that a later local
+\ in that home reads.
 
 require src/lib/test/assert.f
 require src/lib/adt/nullable.f
@@ -150,6 +152,13 @@ CAST: N>R ( n -- r )
 \ y and z hold 777 and 888 in the first two homes, DUP-HOMES' a and b's, across its call.
 : AROUND-DUP ( -- n n n ) 777 {: y:n :} 888 {: z:n :} 21 1 DUP-HOMES y z ; keep-call
 
+\ x, bound with the frame made, leaves its vreg holding a copy on the `while`
+\ exit; y, bound from a constant into x's home, reads 7, not that copy.
+: WHILE-HOME ( n -- n ) {: c:n :}
+   c SPIN drop
+   c begin  dup 100 xor {: x:n :}  dup 0 >  while  1- x SPIN drop x drop  repeat drop
+   7 {: y:n :}  y 1+ SPIN y + ; keep-call
+
 public
 
 : HOMED ( -- )
@@ -199,6 +208,8 @@ public
    AROUND-HELD 777 T= 11 T=
    s" tier 0's two homed locals bound from one vreg with no frame keep both cells" T-LABEL
    AROUND-DUP 888 T= 777 T= 42 T=
-   21 -1 DUP-HOMES 21 T= ;
+   21 -1 DUP-HOMES 21 T=
+   s" tier 0's bind into a home drops the copy an earlier local there left" T-LABEL
+   3 WHILE-HOME 15 T= ;
 
 ;package

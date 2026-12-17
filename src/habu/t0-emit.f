@@ -219,10 +219,12 @@ ARCHES TYPED-BUFFER EMIT-IREGS-N n
 \ (THE HOMES), on a NOT-MADE path moves it from unbound to HELD, writing
 \ nothing, unless the vreg holds another cell HELD, where it makes the frame
 \ first; on a MADE path it stores the vreg to the slot or moves it into the
-\ home. Making the frame moves every HELD cell to PLACED after the prologue: a
-\ slot's is stored; a home's is moved into its home, which HOMES then counts
-\ so the prologue saves it, and its fact is dropped, so its reads take the
-\ home. WRITES makes the frame before a holder is written; no cell is HELD
+\ home, where a vreg that held no other cell keeps a copy.
+\ Making the frame moves every HELD cell to PLACED after the prologue: a slot's
+\ is stored; a home's is moved into its home, which HOMES then counts so the
+\ prologue saves it, and its fact is dropped, so its reads take the home.
+\ Ending the frame drops every fact of a home's cell, so none passes a join as
+\ HELD. WRITES makes the frame before a holder is written; no cell is HELD
 \ across a call or `execute`, which make it first. A last read drops the fact,
 \ and HELD-DROP drops every one before a return or tail branch moves the
 \ results: the cell is dead on both.
@@ -364,11 +366,13 @@ ARCHES TYPED-BUFFER EMIT-MOV-XT [ vreg vreg -- ]
 \ included, a catch gives it back to the word that caught, and foreign code
 \ preserves it. The front end binds a local's cell into a home (HOME-BIND
 \ before the one write of it) and only reads it after, so the cell lives across
-\ calls; where the path is NOT-MADE, EMIT-HOME-PUT leaves the cell HELD in its
-\ vreg instead, and making the frame binds the home and moves it in (the cells
-\ vregs hold). Any other write of a home throws E-T0-OPERAND as it is emitted
-\ (WRITES). HOMES is one past the highest home the open unit binds, which the
-\ emitter's frame saves.
+\ calls; the bind drops any copy an earlier local in that home left (the cells
+\ vregs hold). A home's copy counts as a cell for allocation, because treating
+\ it as free measured slower on the Zen load. Where the path has no frame,
+\ EMIT-HOME-PUT leaves the cell HELD and PLACE-HELD moves it in when the frame
+\ is made (the cells vregs hold). Any other write of a home throws
+\ E-T0-OPERAND as it is emitted (WRITES). HOMES is one past the highest home
+\ the open unit binds, which the emitter's frame saves.
 ARCHES TYPED-BUFFER EMIT-HOMES-N n
 : EMIT-HOMES ( -- n ) CUR @ EMIT-HOMES-N @ ;
 
@@ -409,10 +413,12 @@ variable BOUND                        \ the home HOME-BIND allows the next write
       loop
       exit
    then
-   HOMES @ 0 ?do  EMIT-IREGS EMIT-HOMES - i + >VREG CACHE-DROP  loop ;
+   HOMES @ 0 ?do  EMIT-IREGS EMIT-HOMES - i + >VREG CACHE-DROP  loop
+   EMIT-VREGS 0 ?do  i CACHE-KEY @ HOME-KEY? if i >VREG CACHE-DROP then  loop ;
 
 : HOME-BIND ( vreg -- ) VREG>N {: v:n :}
    true EMIT-FRAME
+   v HOME-KEY0 + KEY-VREG dup 0< if drop else >VREG CACHE-DROP then
    v BOUND !
    v HOME-COUNT ;
 
@@ -608,7 +614,8 @@ ARCHES TYPED-BUFFER DIV-LIT-NO-CALL bool
       v HELD? if  v VREG>N CACHE-KEY @ k <>  else false  then
       0= if  v k CACHE-FILE  exit  then
    then
-   h HOME-BIND  h v EMIT-MOV ;
+   h HOME-BIND  h v EMIT-MOV
+   1 v VREG>N lshift CACHED @ and 0= if v k CACHE-FILE then ;
 
 \ A reading quotation's record lies in the frame of the unit it is written in, on Wasm in
 \ return-stack cells that unit takes: cell 0 its unit's code, then the locals. Its value

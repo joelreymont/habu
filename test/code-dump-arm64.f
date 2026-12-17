@@ -86,6 +86,14 @@ TYPED-VARIABLE NUL-OTHER n
 : KEPT-MAG ( n n -- n ) xor MAG 1+ ; keep-call
 : KEPT-MAG-USE ( n n -- n ) KEPT-MAG 2 * ;
 : HALVES ( n -- n ) begin dup 1 > while 2 / repeat KEPT 1+ ;
+: PASS-HOME ( n -- n ) KEPT 3 * {: x:n :} x KEPT x + ;
+: JOIN-HOME ( n n -- n )
+   0< if
+      KEPT dup 3 * {: x:n :} x 0< if KEPT drop x exit then
+   else
+      dup 3 * {: z:n :} z 0< if KEPT drop z exit then
+   then dup 7 xor * ;
+: HOME-COPY ( n -- n ) KEPT {: y:n :} y {: x:n :} y 3 * KEPT x + ;
 : SUM-ARG-BEGIN ( r n -- r ) {: b:r n:n :}
    0.0 n begin dup 0 > while  swap b f+ swap 1-  repeat drop ;
 : SUM-ARG-DO ( r n -- r ) {: b:r n:n :}
@@ -311,6 +319,37 @@ private
    s" kept word holding a call" GE-EXPECT-OK
    s" bl " 1 s" kept word holding a call is called" OUT-COUNT
    s" eor" s" kept word's xor not in the caller" GE-EXPECT-OUT-LACKS ;
+
+\ A local bound into a home after a call is read from the register it was moved
+\ from: KEPT's argument takes it there, with no move back out of x21.
+: CHECK-PASS-HOME ( -- )
+   4 PASS-HOME 31 <> if s" homed local passed to a call answers as before" GE-FAIL then
+   [: s" CODE-DUMP-ARM64-TEST:PASS-HOME" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" homed local passed to a call" GE-EXPECT-OK
+   s" mov x21, x9" s" homed local is moved into its home" GE-EXPECT-OUT-HAS
+   s" mov x9, x21" s" homed local is passed from its vreg" GE-EXPECT-OUT-LACKS ;
+
+\ x binds into x21 from x10 with the frame made, z stays HELD in x10 with none;
+\ the `else` ends x's frame and drops its copy, so the xor after `then` takes x10.
+: CHECK-JOIN-HOME ( -- )
+   2 -1 JOIN-HOME 12 <> if s" homed local's first arm answers as before" GE-FAIL then
+   -2 -1 JOIN-HOME -3 <> if s" homed local's first arm exits as before" GE-FAIL then
+   4 0 JOIN-HOME 12 <> if s" homed local's second arm answers as before" GE-FAIL then
+   -5 1 JOIN-HOME -15 <> if s" homed local's second arm exits as before" GE-FAIL then
+   [: s" CODE-DUMP-ARM64-TEST:JOIN-HOME" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" homed local in both arms" GE-EXPECT-OK
+   s" eor x10, x9, #0x7" s" no copy's fact passes the join that ends the frame" GE-EXPECT-OUT-HAS ;
+
+\ x's bind into x21 leaves x9 holding y's cell, so y's read takes x9 and y's
+\ slot is never stored or reloaded.
+: CHECK-HOME-COPY ( -- )
+   5 HOME-COPY 25 <> if s" homed local bound from another local answers as before" GE-FAIL then
+   [: s" CODE-DUMP-ARM64-TEST:HOME-COPY" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" homed local bound from another local" GE-EXPECT-OK
+   s" str x9, [sp" s" the other local is not stored to a slot" GE-EXPECT-OUT-LACKS ;
 
 \ The atomics lower in their caller, as the kernel's bodies: no call.
 : CHECK-ATOMICS ( -- )
@@ -592,6 +631,9 @@ public
    CHECK-STRING-STEPS
    CHECK-KEEP-CALL
    CHECK-LIT-DIVISOR
+   CHECK-PASS-HOME
+   CHECK-JOIN-HOME
+   CHECK-HOME-COPY
    CHECK-FLOAT-BIND
    CHECK-READ-AGAIN
    CHECK-FLOAT-FETCH
