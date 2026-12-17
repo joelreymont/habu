@@ -6412,7 +6412,8 @@ HB-TARGET-LINUX? 0= [if]
 \ throws and catches leaves no word to note, never its own thrower; a literal
 \ `throw` at the top level, which no word ran, notes none; a caught code thrown
 \ on, the word that first threw it, unless a caught inner throw or a callee's
-\ throw on came between; a caught 0 thrown on, the word that threw it.
+\ throw on came between; a caught 0 thrown on, the word that threw it. A copied
+\ word holding a call that throws a caught code on keeps the text it stated.
 : THROWN-BY ( str -- ) {: w:str :}
    SB-RESET  s" = thrown by: `" SB-APPEND  w SB-APPEND  s" ` in " SB-APPEND
    FX-PATH$ SB-APPEND
@@ -6485,6 +6486,18 @@ HB-TARGET-LINUX? 0= [if]
    s" E-THROW" s" :4:1" EXIT-STATUS:UNCAUGHT LOADED-AT
    GT-ERR$ s" thrown by" STR:CONTAINS? TFALSE
    GT-ERR$ s" called by" STR:CONTAINS? TFALSE
+   s" a copied word holding a call throws a caught code on with its text" T-LABEL
+   SB-RESET
+   s" require src/lib/reason.f" SB-APPEND LF+
+   s" : RAISE ( n -- ) dup 0<> if throw then drop ;" SB-APPEND LF+
+   s" : CLEAN ( n n -- n ) nip ;" SB-APPEND LF+
+   s" : SETTLE ( n n -- ) CLEAN RAISE ;" SB-APPEND LF+
+   S\" : WORK ( -- ) s\" the work failed\" -100001 REASON:THROW ;" SB-APPEND LF+
+   s" : RUN ( n -- ) ['] WORK catch SETTLE ;" SB-APPEND LF+
+   s" 1 RUN" SB-APPEND LF+
+   s" thrown-copy-hop.f" FIXTURE!
+   s" E-THROW" s" :7:3" EXIT-STATUS:UNCAUGHT LOADED-AT
+   GT-ERR$ s" = reason: the work failed" STR:CONTAINS? TTRUE
    s" a callee over a caught cell it does not take notes itself" T-LABEL
    SB-RESET
    s" : BODY ( -- ) -100007 throw ;" SB-APPEND LF+
@@ -6516,11 +6529,11 @@ HB-TARGET-LINUX? 0= [if]
    s" called by" w NOTE+ ;
 
 \ The fixture's first lines: DEEP throws a nonzero code, and LOW calls it, not
-\ as a tail call.
+\ as a tail call. Each chain word branches, so none is copied into its caller.
 : CHAIN-FIXTURE ( -- )
    SB-RESET
    s" : DEEP ( n -- ) dup 0<> if throw then drop ;" SB-APPEND LF+
-   s" : LOW ( -- n ) -100011 DEEP 1 ;" SB-APPEND LF+ ;
+   s" : LOW ( -- n ) -100011 dup 0<> if DEEP 1 exit then drop 0 ;" SB-APPEND LF+ ;
 
 \ The first offset of b in a, else -1.
 : OFFSET-OF ( str str -- n )
@@ -6547,7 +6560,7 @@ HB-TARGET-LINUX? 0= [if]
 : TEST-CALLED-BY ( -- )
    s" an uncaught throw notes the words that called its thrower" T-LABEL
    CHAIN-FIXTURE
-   s" : MID ( -- n ) LOW 1 + ;" SB-APPEND LF+
+   s" : MID ( -- n ) LOW dup 0< if exit then 1 + ;" SB-APPEND LF+
    s" : TOP ( -- n ) MID 1 + ;" SB-APPEND LF+
    s" TOP drop" SB-APPEND LF+
    s" thrown-chain.f" FIXTURE!
@@ -6572,7 +6585,7 @@ HB-TARGET-LINUX? 0= [if]
    s" a call chain past 64 calls leaves out its middle" T-LABEL
    CHAIN-FIXTURE
    s" : R ( n -- n ) dup 0= if -100011 DEEP then 1 - recurse 1 + ;" SB-APPEND LF+
-   s" : OUTER ( -- n ) 100 R 1 + ;" SB-APPEND LF+
+   s" : OUTER ( -- n ) 100 R dup 0< if exit then 1 + ;" SB-APPEND LF+
    s" : TOP ( -- n ) OUTER 1 + ;" SB-APPEND LF+
    s" TOP drop" SB-APPEND LF+
    s" thrown-chain-far.f" FIXTURE!

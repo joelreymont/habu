@@ -47,6 +47,9 @@ DYNAMIC-BUFFER DUMP-DB n
 : LESS-AT ( ^bool n n -- ) LESS swap ! ;
 : LESS-ONLY ( n n -- bool ) LESS ;
 : LESS-ONLY-AT ( ^bool n n -- ) LESS-ONLY swap ! ;
+: MAG ( n -- n ) dup 0< if negate then ;
+: SUM-MAG ( n n -- n ) xor MAG 1+ ;
+: SUM-MAG-USE ( n n -- n ) SUM-MAG 2 * ;
 : ATOMICS ( ^n ^u8 -- n )
    dup atomic-u32@ over atomic-u32!  fence
    drop dup atomic@ over atomic!
@@ -119,6 +122,15 @@ private
       GE-CAPTURE-ACTION
    s" flag left through a mention" GE-EXPECT-OK
    s" bl" s" flag left through a mention is a call" GE-EXPECT-OUT-HAS ;
+
+\ A copy word whose steps call a word lowers in its caller: its `xor` in place
+\ and one call, the inner word's, none of the copy word.
+: CHECK-CALL-STEP ( -- )
+   [: s" CODE-DUMP-ARM64-TEST:SUM-MAG-USE" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" call step" GE-EXPECT-OK
+   s" eor" s" call step's xor in the caller" GE-EXPECT-OUT-HAS
+   s" bl " 1 s" call step makes one call" OUT-COUNT ;
 
 \ The atomics lower in their caller, as the kernel's bodies: no call.
 : CHECK-ATOMICS ( -- )
@@ -263,6 +275,7 @@ public
    CHECK-ZERO-COUNTS
    CHECK-ATOMICS
    CHECK-FLAG-LEFT
+   CHECK-CALL-STEP
    CHECK-FLOAT-BIND
    CHECK-READ-AGAIN
    CHECK-FLOAT-FETCH

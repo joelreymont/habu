@@ -548,6 +548,13 @@ NOTES TYPED-BUFFER NOTE-REC n
    repeat
    drop 0 ;
 
+\ Whether the target's image lays record rec as a copy word: one holding a call step the target
+\ does not lower (NEMIT:CALL-STEPS?) is laid as a plain word, without DNAME-COPY or steps.
+: LAID-COPY? ( ^n -- bool ) {: rec:^ :}
+   rec XREF-FLAGS DNAME-COPY and 0= if false exit then
+   NSHADOW:BINDING CBIND:TARGET@ CTARGET:ARCH@ NEMIT:CALL-STEPS? if true exit then
+   rec NDICT:HOLDS-CALL? 0= ;
+
 \ The copy word whose record emission e holds, or -1. A copy word's emission
 \ holds its record alone, so its steps follow the emission.
 : EM-STEPS ( n -- n )
@@ -555,7 +562,7 @@ NOTES TYPED-BUFFER NOTE-REC n
    e EM-FIRST @
    begin dup 0 >= while
       dup NSHADOW:RECORD@ {: r:n :}
-      r XREF-REC XREF-FLAGS DNAME-COPY and 0<> if drop r exit then
+      r XREF-REC LAID-COPY? if drop r exit then
       REC-NEXT @
    repeat ;
 
@@ -655,18 +662,22 @@ NOTES TYPED-BUFFER NOTE-REC n
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 
-\ Steps trailer t in STEPS-OUT, each address step's 8 bytes its value through map.
-: MAPPED-STEPS ( str [ n -- n ] -- str )
+\ Steps trailer t in STEPS-OUT, each address step's 8 bytes its address through map, given
+\ the step's code.
+: MAPPED-STEPS ( str [ n n -- n ] -- str )
    {: t:str map :}
    t STR:LEN STEPS-OUT-RESERVE
    t STR:DATA  0 STEPS-OUT  t STR:LEN  BYTE-COPY
    t [: map execute  swap STEPS-OUT LE:U64! ;] NDICT:EACH-ADDR-STEP
    0 STEPS-OUT  t STR:LEN  >str ;
 
-\ Copy word rec's steps trailer, each address step's 8 bytes its address through data.
+\ Copy word rec's steps trailer, each address step's 8 bytes its address through data, a
+\ call step's its link address.
 : PLACE-STEPS ( ^n [ n -- n ] -- )
    {: rec:^ data :}
-   rec NDICT:COPY-TRAILER data MAPPED-STEPS NATIVE:BYTES, ;
+   rec NDICT:COPY-TRAILER
+   [: swap NDICT:STEP-CALL = if TARGET-ADDRESS else data execute then ;] MAPPED-STEPS
+   NATIVE:BYTES, ;
 
 \ Emission e's units trailer, at the first code slot past what PLACE-ONE laid:
 \ the count past the first with e's shape, then each one's distance back to it.

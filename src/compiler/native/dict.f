@@ -427,15 +427,10 @@ public
 \ Where unit j + 1 starts, j from 0, by trailer U.
 : UNIT-START ( n n -- n ) {: u:n j:n :}  u  u 4 + j 4 * + U32-AT - ;
 
-\ A step is its code, then its value. An operation's code, from 1 and below
-\ STEP-OPEN, has none. STEP-LIT, STEP-BIND (BIND-VALUE), STEP-LOCAL, a local's
-\ number in bind order from 0, and STEP-OPEN (OPEN-VALUE) take a signed
-\ LEB128; STEP-ADDR takes a data address in 8 bytes, low byte first, which a
-\ saved object and an image relocate in place. The format has no version: a
-\ saved object is read only by the hb that wrote it, and an engine reads its
-\ records' steps, which the hb that built it wrote, with its own tree's
-\ STEP-NEXT, so a new meaning for a step's value needs a stage.
+\ A step is its code, then its value: none for an operation (1 up to STEP-CALL); 8 bytes, low first, relocated in place, for STEP-ADDR's
+\ address and STEP-CALL's entry, then its shape byte as UNIT-SHAPE's; else a signed LEB128. No version: a new meaning for a value needs a stage.
 0 constant STEP-LIT
+251 constant STEP-CALL
 252 constant STEP-OPEN
 253 constant STEP-LOCAL
 254 constant STEP-BIND
@@ -458,6 +453,12 @@ public
 \ A STEP-OPEN value's q and k.
 : OPEN-SPLIT ( n -- n n ) {: v:n :} v 6 rshift  v 63 and ;
 
+\ A STEP-CALL value: the entered address to above the shape's six bits.
+: CALL-VALUE ( n n n -- n ) {: to:n n:n m:n :} to 6 lshift  m 3 lshift or  n or ;
+
+\ A STEP-CALL value's entered address and register shape, n then m.
+: CALL-SPLIT ( n -- n n n ) {: v:n :} v 6 rshift  v 7 and  v 3 rshift 7 and ;
+
 \ Whether step code op carries a LEB128 value.
 : STEP-LEB? ( n -- bool ) {: op:n :}
    op STEP-LIT =  op STEP-LOCAL = or  op STEP-BIND = or  op STEP-OPEN = or ;
@@ -472,19 +473,28 @@ public
       op v  at 1+ len + exit
    then
    op STEP-ADDR = if  op  a LE:U64@  at 9 + exit  then
+   op STEP-CALL = if
+      a 8 + c@ {: shape:n :}
+      op  a LE:U64@  shape 7 and  shape 3 rshift 7 and  CALL-VALUE  at 10 + exit
+   then
    op 0  at 1+ ;
 
-\ Q runs on each address step of trailer t, given the offset of its 8 bytes
-\ from t's start and its value.
-: EACH-ADDR-STEP ( R str [ R n n -- R ] -- R )
+\ Q runs on each STEP-ADDR and STEP-CALL step of trailer t in order, given the
+\ offset of its 8 bytes from t's start, its code and its address.
+: EACH-ADDR-STEP ( R str [ R n n n -- R ] -- R )
    {: t:str q :}
    t TRAILER-STEPS {: s:str :}
    0 begin dup s STR:LEN < while
       {: at:n :}
       s at STEP-NEXT {: op:n v:n next:n :}
-      op STEP-ADDR = if  at 2 + v q execute  then
+      op STEP-ADDR = if  at 2 + op v q execute  then
+      op STEP-CALL = if  at 2 + op v CALL-SPLIT 2drop q execute  then
       next
    repeat drop ;
+
+\ Whether copy word rec's steps hold a call step.
+: HOLDS-CALL? ( ^n -- bool )
+   false swap COPY-TRAILER [: drop nip STEP-CALL = or ;] EACH-ADDR-STEP ;
 
 \ ---- and the engine word a does> body leaves through --------------------------
 private

@@ -327,8 +327,8 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    rec XREF-LEN ;
 
 
-\ Build record r's flags, DNAME-UNITS as its target emission has more than one
-\ unit, whose trailer the band lays.
+\ Build record r's flags: DNAME-UNITS as its target emission has more than one unit, DNAME-COPY
+\ as the band lays steps after its code (EM-STEPS), which an alias or a run word hb lays shares.
 : BUILD-FLAGS ( n -- n )
    {: r:n :}
    r XREF-REC {: rec:^ :}
@@ -338,8 +338,10 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    a NATIVE:KERNEL-PRIM 0 >= if f exit then
    a LINK-REC {: s:n :}
    s 0< if f exit then
-   s NSHADOW:EMISSION@ NSHADOW:FUNCTIONS 1 > if f DNAME-UNITS or exit then
-   f ;
+   s NSHADOW:EMISSION@ {: e:n :}
+   f DNAME-COPY invert and
+   e STEPPED @ 0 >= if DNAME-COPY or then
+   e NSHADOW:FUNCTIONS 1 > if DNAME-UNITS or then ;
 
 \ Build record r's entry at the target's link address.
 : ENTRY-ADDRESS ( n -- n )
@@ -373,7 +375,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 
 \ Build record r at target index k: [32], the facts text's offset from the image's DATA,
 \ holds in the target's, as does an export's source index. Only an engine keeps records, and it
-\ places every routine, so each copy word's steps follow its code and DNAME-COPY holds.
+\ places every routine, so each laid copy word's steps follow its code (BUILD-FLAGS).
 : BUILD-REC, ( n n -- )
    {: r:n k:n :}
    r XREF-REC {: rec:^ :}

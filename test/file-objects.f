@@ -85,7 +85,8 @@ package FILE-OBJECTS-TEST
 63 constant READS-TASK                   \ task.f's,
 64 constant READS-ANCHORED               \ anchored.f's
 65 constant READS-DEVICE                 \ and device.f's
-66 constant TAILS                        \ TAIL$'s tails
+66 constant CALL-A                       \ the call sequence's a.f's
+67 constant TAILS                        \ TAIL$'s tails
 55 constant FILES-C                     \ build C's objects
 256 constant HEADER-BYTES                \ an object's header, INPUT right after it (linker.f)
 240 constant PIECES-FIELD               \ the header's PIECES offset (linker.f WRITE-OBJECT)
@@ -289,6 +290,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    i ZERO-EXTENT = if s" /test/fixtures/file-objects/zero-extent.f.hfo" exit then
    i ZERO-EXTENT-MAIN = if s" /test/fixtures/file-objects/zero-extent-main.f.hfo" exit then
    i ADDR-A = if s" /addr/a.f.hfo" exit then
+   i CALL-A = if s" /call/a.f.hfo" exit then
    i VREC-DECL = if s" /vrec/vr.f.hfo" exit then
    i VREC-MID = if s" /vrec/vr-mid.f.hfo" exit then
    i BUFFER-DECL = if s" /test/fixtures/file-objects/buffer-decl.f.hfo" exit then
@@ -1672,6 +1674,47 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" AD3" WHICH!  s" main.f" s" prog-ad-cold" R$ true OUT-RC BUILT? 0= if exit then
    s" the image has a cold build's bytes" LABEL  L$ s" prog-ad" L$ s" prog-ad-cold" SAME-FILE? TTRUE ;
 
+\ The call sequence's p.f: K, after L when the flag is true, which moves K.
+: WRITE-CALL-P ( bool -- ) {: moved:bool :}
+   s" package FILE-OBJECTS-CALL-P public " SRC+
+   moved if s" : L ( n -- n ) dup 0= if 1+ then ; " SRC+ then
+   s\" : K ( n -- n ) dup 0< if negate then ; ;package\n" SRC+
+   s" p.f" NEST-WRITE ;
+
+\ main.f requires p.f, then a.f, whose copy word C calls p.f's K, then b.f's B, which mentions C;
+\ MAIN prints B of -3.
+: WRITE-CALL ( -- )
+   L$ s" call" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
+   false WRITE-CALL-P
+   s" p.f" REQUIRE+
+   s\" package FILE-OBJECTS-CALL public : C ( n -- n ) FILE-OBJECTS-CALL-P:K 1+ ; ;package\n" SRC+
+   s" a.f" NEST-WRITE
+   s" a.f" REQUIRE+
+   s\" package FILE-OBJECTS-CALL-B public : B ( n -- n ) FILE-OBJECTS-CALL:C 2 * ; ;package\n" SRC+
+   s" b.f" NEST-WRITE
+   s" p.f" REQUIRE+  s" a.f" REQUIRE+  s" b.f" REQUIRE+
+   s\" : MAIN ( -- ) -3 FILE-OBJECTS-CALL-B:B . ;\n" SRC+
+   s" main.f" NEST-WRITE ;
+
+\ C's call step as a.f's object holds it: its code 251, its 8 bytes, which an object leaves zero,
+\ and K's register shape, one cell in and one out.
+: C-STEP ( -- str ) s\" \xFB\x00\x00\x00\x00\x00\x00\x00\x00\x09" ;
+
+\ Guards a copy word's call steps: C is a copy word whose steps call K; after p.f moves K, CL2
+\ links a.f, whose object's call step names K, and its image, which links hb's files, has the
+\ bytes of CL3's, a cold build's, and prints 8.
+: CALL-CASE ( CMD:command -- CMD:command )
+   WRITE-CALL
+   s" CL" WHICH!  s" main.f" s" prog-cl" F$ true OUT-RC BUILT? 0= if exit then
+   CALL-A KEEP
+   true WRITE-CALL-P
+   s" CL2" WHICH!  s" main.f" s" prog-cl" F$ true OUT-RC BUILT? 0= if exit then
+   s" the build links a.f" CALL-A LINKED
+   s" a.f's object holds C's call step" LABEL  CALL-A C-STEP OBJECT-HOLDS? TTRUE
+   s" prog-cl" s\" 8\n" s" the image prints B" NEST-RUN
+   s" CL3" WHICH!  s" main.f" s" prog-cl-cold" R$ true OUT-RC BUILT? 0= if exit then
+   s" the image has a cold build's bytes" LABEL  L$ s" prog-cl" L$ s" prog-cl-cold" SAME-FILE? TTRUE ;
+
 \ prog-n's inode and change time, seconds and nanoseconds.
 : PROG-N-STAMP ( -- n n n )
    L$ s" prog-n" IN$ FS:PATH-IDENTITY nip
@@ -2824,7 +2867,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
       SEALED-CASE
       STORED-CASE RETIRED-CASE ORDER-CASE PART-LINK-CASE PIECE-CASE SEAL-CASE SQUAT-CASE SPAWN-REPL-CASE CAUGHT-CASE
       CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE CAUGHT-NONE-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE PARSES-CASE EXPORT-CASE
-      MOVED-CASE COPY-CASE ADDR-CASE NEST-CASE KEPT-CASE SAME-CASE RETIRE-CASE PRIMITIVE-CASE HB-RETIRE-CASE PROBE-CASE SEARCH-WL-CASE SCOPE-FIND-CASE
+      MOVED-CASE COPY-CASE ADDR-CASE CALL-CASE NEST-CASE KEPT-CASE SAME-CASE RETIRE-CASE PRIMITIVE-CASE HB-RETIRE-CASE PROBE-CASE SEARCH-WL-CASE SCOPE-FIND-CASE
       PUBLIC-LOOKUP-CASE CLAUSE-CASE DERIVED-CASE READS-CASE ARENA-CASE PFIELD-CASE
       MUTUAL-CASE VREC-CASE
       DIVISOR-CASE ROUTE-CASE CALLS-CASE SPELLED-CASE FOLDED-CASE FOLDED-TOP-CASE PACKAGED-CASE

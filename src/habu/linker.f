@@ -1844,16 +1844,31 @@ variable SHADOW-AT                   \ SHADOW-ENTRY's cursor in the shadow entri
    entry NSHADOW:ENTRY@ 0<> if -1 exit then
    entry NSHADOW:EMISSION@ ;
 
-\ An address step's value v, whose 8 bytes in PIECES start at offset at: the bytes zero, then
-\ the value's data reference.
-: STEP-REF+ ( n n -- )
-   {: at:n v:n :}
+\ A code address's reference, and true: a record's entry, a quotation's function, or hb's own code, tested last since
+\ a record's host copy may lie inside hb's code range; false, writing nothing, for any other address.
+: CODE-REF+ ( n -- bool )
+   {: a:n :}
+   a REC-AT {: r:n :}
+   r 0 >= if
+      r NSHADOW:RECORD@ REC-EDGE+  0 PIECES BYTES@ U64+  r NSHADOW:RECORD@ ID-REF+ true exit
+   then
+   a NSHADOW:SOURCE-FUNCTION {: qe:n qf:n :}
+   qe 0 >= if
+      qe EM-EDGE+  2 PIECES BYTES@ U64+  qe EM-OWNER ID-REF+  qf PIECES BYTES@ U64+ true exit
+   then
+   a NATIVE:HOST-KERNEL? if 1 PIECES BYTES@ U64+  a rbase - PIECES BYTES@ U64+ true exit then
+   false ;
+
+\ A step of code op holding address v, whose 8 bytes in PIECES start at offset at: the bytes zero, then
+\ v's reference, a call step's (STEP-CALL) a code reference to a record's entry or body unit, else a data one.
+: STEP-REF+ ( n n n -- )
+   {: at:n op:n v:n :}
    0  PIECES BYTES@ at VEC:AT  LE:U64!
-   v DATA-REF+ 0= if E-COMP-STATE throw then ;
+   op NDICT:STEP-CALL = if v CODE-REF+ else v DATA-REF+ then 0= if E-COMP-STATE throw then ;
 
 \ The record's dispatch cell, a defer's trailer cell, as a data reference, 5 for none; then a
 \ copy word's steps trailer as a field, empty for any other word, each address step's 8 bytes zero,
-\ and after it each address step's data reference in order (MAKE-DEF).
+\ and after it each address step's reference in order (MAKE-DEF).
 : DISPATCH+ ( ^n -- )
    {: rec:^ :}
    rec NDICT:TRAILER-CELL {: cell:n :}
@@ -1865,7 +1880,7 @@ variable SHADOW-AT                   \ SHADOW-ENTRY's cursor in the shadow entri
    PIECES BYTES@ VEC:COUNT 8 + {: base:n :}
    rec NDICT:COPY-TRAILER {: t:str :}
    t PIECES BYTES@ FIELD+
-   t [: swap base + swap STEP-REF+ ;] NDICT:EACH-ADDR-STEP ;
+   t [: rot base + -rot STEP-REF+ ;] NDICT:EACH-ADDR-STEP ;
 
 EXPORT CHECKER-RESOLVE:REC>INDEX
 EXPORT CHECKER-RESOLVE:FOUND>INDEX
@@ -2032,21 +2047,6 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
    {: idx:n :}
    idx PKG? if idx XREF-REC XREF-PKG-PUBLIC exit then
    idx MADE-WID 1 + ;
-
-\ A code address's reference, and true: a record's entry, a quotation's function, or hb's own code, tested last since
-\ a record's host copy may lie inside hb's code range; false, writing nothing, for any other address.
-: CODE-REF+ ( n -- bool )
-   {: a:n :}
-   a REC-AT {: r:n :}
-   r 0 >= if
-      r NSHADOW:RECORD@ REC-EDGE+  0 PIECES BYTES@ U64+  r NSHADOW:RECORD@ ID-REF+ true exit
-   then
-   a NSHADOW:SOURCE-FUNCTION {: qe:n qf:n :}
-   qe 0 >= if
-      qe EM-EDGE+  2 PIECES BYTES@ U64+  qe EM-OWNER ID-REF+  qf PIECES BYTES@ U64+ true exit
-   then
-   a NATIVE:HOST-KERNEL? if 1 PIECES BYTES@ U64+  a rbase - PIECES BYTES@ U64+ true exit then
-   false ;
 
 \ Whether a is the entry or a later unit's start of one of hb's own words, which every build's
 \ process holds where this hb's image puts it. A package's entry holds a wordlist id where a
@@ -2951,6 +2951,8 @@ EXPORT CHECK:HELD-AMENDED
    ndict@ FILE-REC @ - WORDS-N !
    WORDS-N @ SPAN-CELLS * WORD-SPANS-RESERVE
    WORDS-N @ 0 ?do  0 i 6 WORD-SPAN !  loop
+   \ A copy word's call step names its callee by REC-AT (CODE-REF+), as CODE+'s call sites do.
+   ENTRIES
    0  ndict@ FILE-REC @ ?do  i RECORD-MARK LATE-BELOW  i WORD-RECORD+  loop
    LATE-REST
    LATE-N 0 ?do i LATE-P CHANGER+ loop
@@ -3678,10 +3680,10 @@ variable RD-AT
    file 0<> if  r PRIVATE? 0= if BAD then  then ;
 
 
-\ The data references DISPATCH+ wrote after steps trailer t: one per address step.
+\ The references DISPATCH+ wrote after steps trailer t: one per address step.
 : ADDR-REFS ( str -- n )
    {: t:str :}
-   0  t [: 2drop 1 + ;] NDICT:EACH-ADDR-STEP ;
+   0  t [: 2drop drop 1 + ;] NDICT:EACH-ADDR-STEP ;
 
 \ Entry i: its offset into ENTRY-OFFS, then its fields (RECORD+, LATE+, SEAL+); a record's index
 \ is RECS-N as it starts.
@@ -4854,12 +4856,12 @@ EXPORT TFAM:TFAM-N@
    1 begin e over OWN-FUN-AT off <> while 1 + repeat ;
 
 
-\ Steps trailer t as DISPATCH+ wrote it, each address step's bytes the address its data
+\ Steps trailer t as DISPATCH+ wrote it, each address step's bytes the address its
 \ reference, read from offset at on, resolves to.
 : RESOLVED-STEPS ( n str -- str )
    {: at:n t:str :}
    at RD-OPEN
-   t [: drop  RD-REF RESOLVE ;] MAPPED-STEPS ;
+   t [: 2drop  RD-REF RESOLVE ;] MAPPED-STEPS ;
 
 
 \ Entry i, a definition (RECORD+), as the next record, placed and published, a KIND-DOES entry after it its companion;

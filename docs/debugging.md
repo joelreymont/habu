@@ -46,13 +46,17 @@ it, innermost first, up to the text's word. Past 64 calls, hb's own counted,
 only the innermost 32 and the outermost 32 are kept, with one `called by` item
 `(N calls left out)` between. A word whose last call compiles as a tail call is
 gone from the stack while its callee runs, so it is absent (as in "Sampling
-profiler"); a word hb carries, the thrower included, is not named; a quotation
-is named by the word it is written in. A program that catches the code and
-throws it again moves the record to its own throw, unless the code carried its
-record and the program throws it on in the body that caught it (docs/forth.md
-"A caught code thrown in its own body throws on"), when the chain goes on
-through the catching word. A stripped application prints the same record with
-no place and exits 85. A throw of a computed 0 (a literal `0 throw` is
+profiler"), as is a copied word holding a call, whose mention compiles its call
+into the caller; a word hb carries, the thrower included, is not named; a quotation
+is named by the word it is written in. For the same reason a stripped build's
+`E-CANNOT-RUN-STRIPPED` can name, as the caller of a run word, a word whose
+source never mentions it: a copied word it mentions flattened the call into it.
+A program that catches the code and throws it again moves the record to its
+own throw, unless the code carried its record and the program throws it on in
+the body that caught it (docs/forth.md "A caught code thrown in its own body
+throws on"), when the chain goes on through the catching word. A stripped
+application prints the same record with no place and exits 85. A throw of a
+computed 0 (a literal `0 throw` is
 rejected) throws
 `E-THROW-ZERO`, which a `catch` answers; uncaught, it stops its text with that
 record, placed at the word that threw it; out of a program's MAIN that record

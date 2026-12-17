@@ -479,6 +479,8 @@ ARCHES TYPED-BUFFER REPLAYS-FLAG bool
 ARCHES TYPED-BUFFER INLINES-ABS bool
 : EMIT-INLINES-ABS? ( -- bool ) CUR @ INLINES-ABS @ ;
 
+: EMIT-CALL-STEPS? ( -- bool ) CUR-ARCH @ NEMIT:CALL-STEPS? ;
+
 \ Up is the data stack's growth, whichever way a target lays it out. EMIT-SPILL, EMIT-SPILL-LIT and EMIT-FILL address the
 \ cell k cells above the stack pointer without moving it; EMIT-DSP+ moves it by
 \ k cells. EMIT-PUSH and EMIT-PUSH-LIT store at the pointer then move it up k
