@@ -406,6 +406,16 @@ PLAIN-ERRORS
    ;MATCH ;
 
 
+\ The record of the request this task serves, if it serves one.
+: SERVING ( -- nullable<conn> )
+   MY-CONN @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: rec:^conn :}
+         rec IN-REQUEST? if rec NULLABLE:SOME else NULLABLE:NONE then
+      ENDOF
+   ;MATCH ;
+
+
 public
 
 \ The id this request is reported under: the head of every answer sent from
@@ -425,11 +435,18 @@ public
 \ On a connection's task serving a request, handed off or not, that request's
 \ REQUEST-ID$ and true; anywhere else an empty string and false.
 : CURRENT-ID$ ( -- str bool )
-   MY-CONN @ MATCH nullable
+   SERVING MATCH nullable
       none OF s" " false ENDOF
-      some OF {: rec:^conn :}
-         rec IN-REQUEST? if rec SLOT-ID$ true else s" " false then
-      ENDOF
+      some OF SLOT-ID$ true ENDOF
+   ;MATCH ;
+
+
+\ On a connection's task serving a request, handed off or not, that request's
+\ REQUEST-START-NS and true; anywhere else 0 and false.
+: CURRENT-START-NS ( -- n bool )
+   SERVING MATCH nullable
+      none OF 0 false ENDOF
+      some OF START-NS@ true ENDOF
    ;MATCH ;
 
 

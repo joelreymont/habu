@@ -1292,15 +1292,9 @@ public
 \ allocation throws E-MEM-MAP and writes nothing.
 : NOTE ( str -- bool ) {: text:str :}
    LOGGING @ 0= if false exit then
-   MY-CONN @ MATCH nullable
+   SERVING MATCH nullable
       none OF false ENDOF
-      some OF {: rec:^conn :}
-         rec IN-REQUEST? if
-            rec CONN-NOTES @ text NOTE-TAKE
-         else
-            false
-         then
-      ENDOF
+      some OF CONN-NOTES @ text NOTE-TAKE ENDOF
    ;MATCH ;
 
 \ Configure the incoming body bound before START. Zero accepts only empty

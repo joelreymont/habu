@@ -513,6 +513,17 @@ TYPED-VARIABLE ID-TEXT-LEN len
    answer answer ID-TEXT$ HTTP:BODY! ;
 
 
+variable START-SEEN
+variable START-FLAG
+variable START-WANT
+
+: CURRENT-START ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   HTTP:CURRENT-START-NS bool>n START-FLAG ! START-SEEN !
+   answer HTTP:REQUEST-START-NS START-WANT !
+   answer 200 HTTP:STATUS! ;
+
+
 : BOOM ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
    1 BOOM-HITS +!
    E-BOOM throw ;
@@ -956,6 +967,7 @@ variable CAPPED-TAKEN
    s" GET" s" /api/serving-keep" [: SERVING-KEEP ;] HTTP:ROUTE
    s" GET" s" /api/serving-check" [: SERVING-CHECK ;] HTTP:ROUTE
    s" GET" s" /api/current-id" [: CURRENT-ID ;] HTTP:ROUTE
+   s" GET" s" /api/current-start" [: CURRENT-START ;] HTTP:ROUTE
    s" GET" s" /api/boom" [: BOOM ;] HTTP:ROUTE
    s" GET" s" /api/boom-json" [: BOOM-JSON ;] HTTP:ROUTE
    s" POST" s" /api/answer" [: ANSWER-TEXT ;] HTTP:ROUTE
@@ -4905,6 +4917,27 @@ variable BODY-SENT
    TAKEN-ID-CASE ;
 
 
+: SERVED-START-CASE ( -- )
+   s" CURRENT-START-NS on the serving task is its request's start" T-LABEL
+   mono-ns {: sent:n :}
+   s" GET" s" /api/current-start" FETCH 200 T=
+   START-FLAG @ 0<> TTRUE
+   START-SEEN @ START-WANT @ T=
+   START-SEEN @ sent >= TTRUE
+   T-LABEL-CLEAR ;
+
+
+: OWN-TASK-START-CASE ( -- )
+   s" CURRENT-START-NS on a task that serves no request is 0 and false" T-LABEL
+   HTTP:CURRENT-START-NS TFALSE 0 T=
+   T-LABEL-CLEAR ;
+
+
+: CURRENT-START-CASES ( -- )
+   SERVED-START-CASE
+   OWN-TASK-START-CASE ;
+
+
 \ The address-space limit: Linux rejects a fresh mapping past it, so only
 \ Linux runs the starved cases.
 HB-TARGET-LINUX? [if]
@@ -5230,6 +5263,7 @@ HB-TARGET-LINUX? 0= [if]
    TAKE-OVER-CASES
    CLIENT-GONE-CASES
    CURRENT-ID-CASES
+   CURRENT-START-CASES
    STATUS-READ-CASE
    PARAM-CASES
    COOKIE-CASE
