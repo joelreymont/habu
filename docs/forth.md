@@ -168,6 +168,11 @@ private
   (**Declaring your own scalar types**).
 - `[package] ( -- str )`: the open package's name, A-Z folded (`a:b` in a
   part), empty outside one; a string literal in a body, kept as `s"` at top level.
+- `VOCABULARY:PACKAGE? ( str -- bool )` (`src/lib/vocabulary.f`): whether a
+  top-level package of that name is defined, in any case, as `using` would find
+  it outside every package; a part's spelling `A:B` answers false. It changes
+  no search order and runs on any task, where it sees only the packages defined
+  before the task started.
 - `public` and `private`, valid only inside a package, switch new definitions to
   the export wordlist and back. Outside code calls a public word as `NAME:WORD`,
   or bare under `using NAME`; plain global lookup never finds it. A private word is visible

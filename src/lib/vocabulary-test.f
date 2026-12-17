@@ -1,5 +1,6 @@
-\ vocabulary-test.f - the design seal through the real load path, at tier 0;
-\ each case is one child: bin/hb --load <harness>.f -- <case>.f, in test/policy.
+\ vocabulary-test.f - the design seal through the real load path, at tier 0,
+\ each case one child: bin/hb --load <harness>.f -- <case>.f, in test/policy;
+\ PACKAGE? runs in this process.
 \ Run: bin/hb --load src/lib/vocabulary-test.f
 
 \ Each child leaves one line in build/vocabulary-run.txt,
@@ -19,6 +20,9 @@ require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/engine-candidate.f
 require src/lib/time.f
+require src/lib/vocabulary.f
+require src/lib/adt/result.f
+require src/lib/task.f
 
 package VOCABULARY-TEST
 private
@@ -345,10 +349,40 @@ PATH-CAP 1 + BUFFER: AT-BUF
    s" fsm-action" s" error[E-POLICY]: `emit` is not in the vocabulary this source may use" s" test/policy/fsm-action.f:3:36" REJECTS
    s" fsm-require" s" error[E-POLICY]: `require` is not in the vocabulary this source may use" s" test/policy/fsm-require.f:3:36" REJECTS ;
 
+\ A package and its part, which the registry holds as `VOCABULARY-TEST-HOST`
+\ and `VOCABULARY-TEST-HOST:LOOKUP-PART`.
+: HOST$ ( -- str )
+   s" package VOCABULARY-TEST-HOST package LOOKUP-PART ;package ;package" ;
+
+TASK:MIN-STACK TASK:TASK ASKER
+
+\ On a task: 1 when PACKAGE? finds VOCABULARY and no unknown name.
+: ASK ( -- )
+   s" VOCABULARY" VOCABULARY:PACKAGE?  s" VOCABULARY-TEST-NONE" VOCABULARY:PACKAGE? 0= and
+   if 1 else 0 then TASK:RETURN ;
+
+\ ASK's answer, -1 when the task ended without one.
+: ASKED ( result<n,n> -- n )
+   MATCH result ok OF ENDOF err OF drop -1 ENDOF ;MATCH ;
+
+\ PACKAGE? on main and on a task: a defined package in any case, no unknown
+\ name or part, and VOCABULARY's tails stay unbound bare after it.
+: LOOKUP ( -- )
+   HOST$ TEST-EVAL:RC 0 T=
+   s" VOCABULARY" VOCABULARY:PACKAGE? TTRUE
+   s" vocabulary" VOCABULARY:PACKAGE? TTRUE
+   s" VOCABULARY-TEST-NONE" VOCABULARY:PACKAGE? TFALSE
+   s" VOCABULARY-TEST-HOST" VOCABULARY:PACKAGE? TTRUE
+   s" VOCABULARY-TEST-HOST:LOOKUP-PART" VOCABULARY:PACKAGE? TFALSE
+   s" LOOKUP-PART" VOCABULARY:PACKAGE? TFALSE
+   ['] ASK ASKER TASK:ACTIVATE  ASKER TASK:JOIN ASKED 1 T=
+   s" ' ALLOW-PACKAGE drop" TEST-EVAL:RC EXIT-STATUS:REJECTED T= ;
+
 public
 
 : RUN ( -- )
    T-RESET
+   LOOKUP
    s" build" FS:MAKE-DIRS
    ARTIFACT$ s" " FS:WRITE-ALL
    ADMITTED

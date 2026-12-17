@@ -117,6 +117,9 @@ public
   package it is rejected `E-PKG-CONTEXT`, rc 70.
 - `[package] ( -- str )`: the open package's name in lower case (`hb`, a
   part's `hb:b`), empty outside one; a literal in a body, pushed at top level.
+- `VOCABULARY:PACKAGE? ( str -- bool )` (`src/lib/vocabulary.f`): whether a
+  top-level package of that name is defined, any case; it changes no search
+  order and runs on any task, seeing the packages defined before it started.
 - `EXPORT NAME` in a public section re-exports an existing word under its own
   tail: same xt, same effect, no body. `EXPORT PKG:NAME` also takes a private
   `NAME` of a package that is not sealed (`E-SEALED-PACKAGE` once sealed),

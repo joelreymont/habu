@@ -1,7 +1,7 @@
-\ vocabulary.f - restrict loaded source to admitted packages' public words. A
-\ harness loads the packages a design may call, admits each, seals and reads the
-\ design inside one compiled word: a token the harness reads after RESTRICT is
-\ gated too.
+\ vocabulary.f - restrict loaded source to admitted packages' public words, and
+\ answer whether a package is defined. A harness loads the packages a design may
+\ call, admits each, seals and reads the design inside one compiled word: a token
+\ the harness reads after RESTRICT is gated too.
 \ STORAGE CLASS. TASK-LOCAL: the seal and require identity live in the sealing
 \ task's DATA header.
 
@@ -16,6 +16,15 @@ public
 \ Admit the public words of the package this span names. A name no package
 \ owns exits with an E-POLICY record whose note `package` holds the name.
 : ALLOW-PACKAGE ( str -- ) policy-admit ;
+
+\ Whether a top-level package of this name is defined, in any case; a part's
+\ `A:B` answers false. A task sees only the packages defined before it started.
+: PACKAGE? ( str -- bool ) {: s:str :}
+   s [char] : STR:COUNT-CHAR 0<> if false exit then
+   s BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
 
 \ Opt in to ordinary static require within this canonical searchable directory.
 \ The resolver and loader then reject a canonical path outside it (`..`,
