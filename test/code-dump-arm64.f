@@ -66,6 +66,13 @@ TYPED-VARIABLE NUL-OTHER n
 : NUL-OR-USE ( nullable<n> -- n ) NUL-OR @ 1+ ;
 : NUL-AT ( nullable<n> -- ^n ) MATCH nullable some OF ENDOF none OF NUL-CELL ENDOF ;MATCH ;
 : NUL-AT-USE ( nullable<n> -- n ) NUL-AT @ 2 * ;
+: NUL-TEXT ( nullable<u8> -- ^u8 )
+   MATCH nullable none OF s" " STR:DATA ENDOF some OF ENDOF ;MATCH ;
+: NUL-TEXT-USE ( nullable<u8> -- ^u8 u8 ) NUL-TEXT dup c@ ;
+: AB$ ( -- str ) s" ab" ;
+: AB-USE ( -- u8 u8 ) AB$ STR:DATA dup c@ swap 1+ c@ ;
+: AB-C ( -- ^u8 ) c" ab" ;
+: AB-C-USE ( -- u8 u8 ) AB-C dup c@ swap 1+ c@ ;
 : SUM-SQ-BEGIN ( r n -- r ) {: a:r n:n :}
    a a f* {: b:r :}
    0.0 n begin dup 0 > while  swap b f+ swap 1-  repeat drop ;
@@ -236,6 +243,32 @@ private
    NULLABLE:NONE NUL-OR-USE 12 <>  NUL-OTHER NULLABLE:SOME NUL-OR-USE 21 <> or
    NULLABLE:NONE NUL-AT-USE 22 <> or  NUL-OTHER NULLABLE:SOME NUL-AT-USE 40 <> or
    if s" niche MATCH steps answer as the call" GE-FAIL then ;
+
+\ A copy word pushing a string literal, alone or in a niche MATCH's arm, lowers
+\ in its caller with no call, and each address reads the literal's bytes.
+: CHECK-STRING-STEPS ( -- )
+   [: s" CODE-DUMP-ARM64-TEST:NUL-TEXT-USE" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" string steps in a niche MATCH" GE-EXPECT-OK
+   s" bl" s" string steps in a niche MATCH without a call" GE-EXPECT-OUT-LACKS
+   [: s" CODE-DUMP-ARM64-TEST:AB-USE" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" string steps" GE-EXPECT-OK
+   s" bl" s" string steps without a call" GE-EXPECT-OUT-LACKS
+   [: s" CODE-DUMP-ARM64-TEST:AB-C-USE" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" counted string steps" GE-EXPECT-OK
+   s" bl" s" counted string steps without a call" GE-EXPECT-OUT-LACKS
+   NULLABLE:NONE NUL-TEXT-USE {: e:^ c:u8 :}
+   s" ab" STR:DATA {: ab:^ :}
+   ab NULLABLE:SOME NUL-TEXT-USE {: a:^ d:u8 :}
+   AB-USE {: b0:u8 b1:u8 :}
+   AB-C-USE {: cn:u8 ca:u8 :}
+   e PTR>N 0=  c s" " STR:DATA c@ <> or
+   a ab <> or  d [char] a <> or
+   b0 [char] a <> or  b1 [char] b <> or
+   cn 2 <> or  ca [char] a <> or
+   if s" string steps answer as the call" GE-FAIL then ;
 
 \ A word marked `keep-call` that would be a copy word, straight-line, ending in
 \ a compare or holding a call, is called at its mention: one call, none of its
@@ -429,6 +462,7 @@ public
    CHECK-DEAD-CLOSE
    CHECK-BRANCH-STEPS
    CHECK-NICHE-STEPS
+   CHECK-STRING-STEPS
    CHECK-KEEP-CALL
    CHECK-FLOAT-BIND
    CHECK-READ-AGAIN

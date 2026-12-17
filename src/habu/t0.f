@@ -2370,16 +2370,6 @@ EXPORT CHECKER-TAPE:K-PRINTED-STRING
 \ package scope.
 CAST: XT>N ( xt -- n )
 
-\ The payload's offset is the call's for `."`.
-: DO-STRING ( n -- ) {: k:n :}
-   k TOKEN-KIND @ {: kind:n :}
-   kind K-COUNTED-STRING = {: counted:bool :}
-   k counted INTERN-BODY {: v:n u:n :}
-   v false PUSH-ADDR
-   counted if exit then
-   u PUSH-CONST
-   kind K-PRINTED-STRING = if ['] type XT>N 0 0 k TOKEN-OFF @ DO-CALL then ;
-
 \ ---- is ----------------------------------------------------------------------
 \ `is W` pushes W's cell (NDICT:REC-DEFER-CELL) and calls `xt!`; a W that is missing or no deferred word is E-T0-DEFER.
 
@@ -3360,12 +3350,13 @@ variable X-L
 \ ---- copy words --------------------------------------------------------------
 \ COPY WORDS. A defined copy word's body is at most COPY-MAX steps, or
 \ CALL-COPY-MAX when one is a plain call (STEP-CALL): an integer, real or
-\ character literal, a `constant`'s value, a data word's address, an operation
-\ INLINE lowers with no call over one-cell operands, a `{: ... :}` group of
-\ one-cell locals (STEP-BIND) and a read of one (STEP-LOCAL), a plain call, an
-\ `if`, `else` or `then` (THE EXITS), a niche family's MATCH over one cell as
-\ the `if` it lowers to (MATCH-STEP), and the steps of a copy word it mentions;
-\ a cast adds none.
+\ character literal, a `constant`'s value, a data word's address, a pushed
+\ string literal's address and, but for `c"`, its length, an operation INLINE
+\ lowers with no call over one-cell operands, a `{: ... :}` group of one-cell
+\ locals (STEP-BIND) and a read of one (STEP-LOCAL), a plain call, an `if`,
+\ `else` or `then` (THE EXITS), a niche family's MATCH over one cell as the
+\ `if` it lowers to (MATCH-STEP), and the steps of a copy word it mentions; a
+\ cast adds none.
 \ A `@` of a cell, or a group binding a local, whose type is one of the word's
 \ outputs is preceded by a STEP-OPEN that each mention settles: its binding of
 \ that output makes the `@` a float or an integer load and the local a float or
@@ -3387,17 +3378,17 @@ variable X-L
 \
 \ The recorder reads the definition's tokens as the walk lowers them and is
 \ RECORDING, CALLING or LOST. Its inputs: a literal (LIT+), a data address
-\ (ADDR-STEP+), an operation (OP+), a `{: ... :}` group's bind (BIND-STEP), a
-\ local's read (LOCAL-STEP), a plain call (CALL-STEP+), an `if`, `else` or
-\ `then` or a niche MATCH's `endof` (CONTROL-STEP), or such a MATCH's `of` or
-\ `;MATCH` (MATCH-STEP) adds steps, a replayed mention (REPLAY) adds its
-\ steps, and a call step moves RECORDING to CALLING; a one-cell local's name
-\ (DECL-STEP), an `exit` THE EXITS admits, a cast of any width (CAST-OP?), a
-\ `CAST:` word, a keyword's operand and a niche MATCH's family and variant
-\ add none, and any other token, a mention FLAG-LEFT? answers, a wide operand
-\ or local, a group of more than 62 locals, an operation of UNSTEPPED? or a
-\ step past COPY-MAX, or past CALL-COPY-MAX when CALLING, (LOSE) goes to LOST,
-\ which no input leaves.
+\ (ADDR-STEP+), a string literal (DO-STRING), an operation (OP+), a
+\ `{: ... :}` group's bind (BIND-STEP), a local's read (LOCAL-STEP), a plain
+\ call (CALL-STEP+), an `if`, `else` or `then` or a niche MATCH's `endof`
+\ (CONTROL-STEP), or such a MATCH's `of` or `;MATCH` (MATCH-STEP) adds steps,
+\ a replayed mention (REPLAY) adds its steps, and a call step moves RECORDING
+\ to CALLING; a one-cell local's name (DECL-STEP), an `exit` THE EXITS admits,
+\ a cast of any width (CAST-OP?), a `CAST:` word, a keyword's operand and a
+\ niche MATCH's family and variant add none, and any other token, a `."`, a
+\ mention FLAG-LEFT? answers, a wide operand or local, a group of more than 62
+\ locals, an operation of UNSTEPPED? or a step past COPY-MAX, or past
+\ CALL-COPY-MAX when CALLING, (LOSE) goes to LOST, which no input leaves.
 \ A walk starts RECORDING, a `does>` definer's and a `define-word` product's
 \ LOST. PUBLISH-IT reads the state once, at `;`.
 \
@@ -4207,6 +4198,17 @@ EXPORT TFAM:TFAM-NAME$
 : LOST-CK ( n -- ) {: k:n :}
    k TOKEN-LOST @ NO-LOSS <> if k LOST-WIDTH then ;
 
+\ The payload's offset is the call's for `."`.
+: DO-STRING ( n -- ) {: k:n :}
+   k TOKEN-KIND @ {: kind:n :}
+   kind K-PRINTED-STRING = if LOSE then
+   kind K-COUNTED-STRING = {: counted:bool :}
+   k counted INTERN-BODY {: v:n u:n :}
+   v ADDR-STEP+  v false PUSH-ADDR
+   counted if exit then
+   u LIT+  u PUSH-CONST
+   kind K-PRINTED-STRING = if ['] type XT>N 0 0 k TOKEN-OFF @ DO-CALL then ;
+
 \ A K-CALL token is a postponed call, which no copy word holds.
 : STEP-TOKEN? ( n -- bool ) {: event:n :}
    event K-NAME =  event K-INT = or  event K-REAL = or  event K-CHAR = or
@@ -4224,8 +4226,8 @@ EXPORT TFAM:TFAM-NAME$
    tok STR:DATA TXT$ - {: loc:n :}
    k BOUND-CK
    k LOST-CK   \ after BOUND-CK: a width an unbound name lost rejects the name
-   event K-CONTROL = if a0 CONTROL-STEP else event STEP-TOKEN? 0= if event k MATCH-STEP then then
    event STRING-KIND? if k DO-STRING exit then
+   event K-CONTROL = if a0 CONTROL-STEP else event STEP-TOKEN? 0= if event k MATCH-STEP then then
    event case
       K-NAME of tok a0 loc NAME-TOKEN endof
       K-CALL of tok a0 loc CALL-TOKEN endof
