@@ -83,6 +83,9 @@ private
    x 0.0 f> if 1 exit then
    x 0.0 f< bool>n ;
 
+\ proof/orient2/Orient2/Filter.lean restates ORIENT-FILTER, DECIDED and
+\ ORIENT-A operation for operation; its filter_sound proves the sign they
+\ answer.
 : ORIENT-FILTER ( r r r r r r -- n bool )
    {: ax:r ay:r bx:r by:r cx:r cy:r :}
    ax cx f- by cy f- f* {: l:r :}

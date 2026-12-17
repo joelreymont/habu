@@ -1,0 +1,14 @@
+name = "orient2"
+defaultTargets = ["Orient2", "orient2check"]
+
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4"
+rev = "v4.37.0"
+
+[[lean_lib]]
+name = "Orient2"
+
+[[lean_exe]]
+name = "orient2check"
+root = "Check"
