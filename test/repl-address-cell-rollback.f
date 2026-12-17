@@ -44,7 +44,7 @@ using PTY-HARNESS
    STOP ;
 
 \ A failed line's definition loses its name, which redefines as a new address cell, and
-\ the slot it claimed stays claimed: the next slot is two cells past PA.
+\ the variable it claimed stays claimed: the next one lies two cells below PA.
 : FAILED-LINE-CASE ( -- )
    ENGINE-CANDIDATE:PATH$ SPAWN-ON-PTY PROMPT
    \ The first line fails inside a definition it opened, so the recovery

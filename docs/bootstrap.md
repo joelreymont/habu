@@ -176,6 +176,18 @@ does not yet need it, with the running hb; then build the tree with that stage:
     (cd "$TMP/stage" && TMPDIR="$TMP" hb --load tools/hb-build.f -- --engine -o "$TMP/stage-hb")
     TMPDIR="$TMP" "$TMP/stage-hb" --load tools/hb-build.f -- --engine -o "$OUT"
 
+A build runs the code it loads on hb's main thread, so that code's task
+variables and REJECTION's, FS's and OS-FILE's blocks are hb's own, at the
+distances the build's claims give them below hb's AREA-CELL (src/lib/task.f
+USER-NEXT); none of it reaches the image. A variable whose distance in the
+build differs from hb's is one of hb's other variables: one a tree inserts,
+removes, resizes or reorders before a claim of a file hb carries, a block whose
+size the tree changes, and, in a program build, which claims the engine
+library's variables in another order than hb's build (tools/hb-build-core.f
+APP-BODY against ENGINE-BODY), any variable. A warm build does not replay a
+value a file's top level stores in a task variable, so build-time code keeps no
+task-variable state past the file that stored it.
+
 A run word a definer calls (`EXPORT PROVIDED-XT:CHILD-RUN`) is hb's in a
 build: the open lays its record from the running hb's own word
 (src/habu/linker.f PROVIDED+). An hb whose linker has no entry for it lays none,

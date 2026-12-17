@@ -504,7 +504,7 @@ FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
    SB$ ;
 
 \ W's region is made before the 64 KiB claim outgrows its area: ACTIVATE must
-\ give W a new region, else BIG lies past the old one.
+\ give W a new region, else BIG lies in the old one's header.
 : TASK-USER-LATE$ ( -- str )
    SB-RESET
    TASK-USER-HEAD

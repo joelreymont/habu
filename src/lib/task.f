@@ -1612,9 +1612,10 @@ EXPORT CHECK:BUILDING?
 \ task is live: a live task's area cannot grow. A task's own region holds 1 in
 \ TASKS-LIVE-CELL, so its claim throws. The dictionary's ceiling drops to the
 \ claim, so neither reaches the other, and Windows commits its pages. A build's
-\ claim lies below hb's own area's end, at the target's distance, and commits
-\ nothing: the target's start-up commits its area, and a cross build cannot
-\ run the target's commit.
+\ claim lies in hb's own area, at the target's distance, and commits nothing:
+\ the image's start-up commits its area, and a cross build cannot run the
+\ target's commit; on a Windows host, build-time code that hands KERNEL32 a
+\ variable deeper than hb's own area gets ERROR_NOACCESS.
 : USER-NEXT ( n -- n ) {: size:n :}
    data-base TASKS-LIVE-CELL + atomic@ 0<> if E-TASK-USER throw then
    size USER-ROOM > if E-TASK-USER throw then

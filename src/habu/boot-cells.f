@@ -5,7 +5,8 @@ public
 \ The running engine's heap floor, a DATA offset in the fixed header.
 $47E0 constant HEAP-START-CELL
 \ The bounds DP-CHECK holds a new DP to, absolute: every image's header holds
-\ DATA + DATA-START and DATA + DATA-SIZE - PROF-CNT-BYTES.
+\ DATA + DATA-START and the start of main's task-variable area, which a claim
+\ lowers (src/lib/task.f USER-NEXT).
 $7E0 constant DP-FLOOR-CELL
 $7E8 constant DP-CEILING-CELL
 \ The global wordlist and a package record's marker the lookups use: every boot

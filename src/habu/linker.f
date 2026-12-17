@@ -5156,7 +5156,7 @@ EXPORT CHECK:PLACE-FACTS
 \ The space, with ROUTED-BYTES below BASE: the band where hb's routed header stores mark their
 \ cells (habu2.f ROUTE-HEADER), the linker's own; no object, image or program holds it. The span
 \ replaces hb's own reservation from there up to hb's DP ceiling, cut to the mapping alignment so
-\ the page holding the profiler band's first cells stays hb's.
+\ the page holding main's lowest task variable stays hb's.
 : MAP ( -- )
    DATA-N BUILD-OFF + {: base:n :}
    base ROUTED-BYTES - {: lo:n :}

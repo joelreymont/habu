@@ -187,10 +187,18 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    NATIVE:DATA-VA {: va:n :}
    s" DATA-START" NATIVE:SYM {: start:n :}
    va s" DP-CEILING-OFF" NATIVE:SYM + {: end:n :}
+   end AREA-BYTES - {: ceiling:n :}
+   va DATA-IMAGE-LEN + ceiling > if
+      s" E-DATA-SPACE" REJECTION:OPEN
+      s" main's task variables take " REJECTION:EMIT-STR  AREA-BYTES REJECTION:EMIT-U
+      s"  bytes, more than the target's DATA leaves above the image's data" REJECTION:EMIT-STR
+      REJECTION:HELP  s" claim fewer task-variable bytes" REJECTION:EMIT-STR
+      EXIT-STATUS:REJECTED REJECTION:STOP
+   then
    va DATA-IMAGE-LEN +  s" DP-CELL" NATIVE:SYM HEADER!
    va start +  s" DP-FLOOR-CELL" NATIVE:SYM HEADER!
    end s" AREA-CELL" NATIVE:SYM HEADER!
-   end AREA-BYTES -  s" DP-CEILING-CELL" NATIVE:SYM HEADER!
+   ceiling s" DP-CEILING-CELL" NATIVE:SYM HEADER!
    start s" HEAP-START-CELL" NATIVE:SYM HEADER!
    NATIVE:PRESET-N 0 ?do i NATIVE:PRESET@ HEADER! loop
    va s" FD-CELL" NATIVE:SYM +

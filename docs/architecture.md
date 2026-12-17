@@ -188,7 +188,8 @@ any definition: its code pushes its data address and, under `does>`, calls the
 clause. `defer` is a created cell that holds a function. Engine state the
 product boots from, such as its checker hook, is product data that its sources
 declare and store into; what build-time code does to the build's own state
-never reaches the image.
+never reaches the image. Main's task variables are the exception: the build's
+code reads and writes them in hb's own area (bootstrap.md "Staged hosts").
 
 **A cell's declared type says whether it holds a reference.** Raw storage
 holds no address ([forth.md](forth.md), "Raw storage never holds an address"),

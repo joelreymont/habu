@@ -64,7 +64,8 @@ variable UNCAUGHT-ENTRY
    X64CODE:LBL dup LABEL>N FLOORREC-ENTRY !
    true FLOORREC-PENDING ! ;
 
-\ The highest DP offset the heap rows admit, as habu1.f DP-CHECK bounds it.
+\ DATA's top less the profiler band: the highest DP offset the heap rows admit
+\ in an image that claims no task variable, as habu1.f DP-CHECK bounds it.
 FIXED-LAYOUT:DATA-SIZE PROF-CNT-BYTES - constant DP-CEILING
 
 \ The DATA claims place that band for the host's DATA-SIZE, which differs from
