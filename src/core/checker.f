@@ -461,8 +461,8 @@
 \ USIGS/NORETS/DFERS/PES stores stay authoritative. Buckets map folded
 \ (pkg,vis,name) to a symbol id and mirror SYMS exactly: SYM-INTERN pushes new
 \ symbols front, scope exit retires symbols newest-first (each retired symbol is
-\ at its bucket head), anything else rebuilds from SYMS. The table is sized and
-\ masked by SYM-CAP and is rehashed at a new cap on the next lookup. A
+\ at its bucket head), anything else rebuilds from SYMS. The table is sized by
+\ SYM-CAP and is rehashed at a new cap on the next lookup. A
 \ per-symbol cell (HT-PRX) holds the first active PES slot+1, 0 for none:
 \ PRIM-ADD and PE-TRUNCATE keep it exact, and a dropped mapping rebuilds it
 \ from PES. Snapshot prepare drops the mapping; a restored image rebuilds lazily.
@@ -4977,9 +4977,13 @@ TABLE-BASE INFLOW-MARK-P   variable INFLOW-MARK-CAP   variable INFLOW-MARK   \ t
 2 constant CHAIN-HEAD
 \ Entry i of a table w cells wide.
 : CHAIN-AT ( n ^^n n -- ^n ) rot * cells swap @ + ;
+\ H's bucket among CAP, a power of two: the top log2(CAP) bits of H times
+\ HIDX-MIX, which every bit of H reaches.
+: MIX-BUCKET ( n n -- n ) {: h:n cap:n :}
+   h HIDX-MIX *  cap leading-zeros 1 + rshift ;
 \ A bucket is the mixed hash's top bits: an FNV fold's low bits are mostly its terms' tags.
 : CHAIN-BKT ( n ^^n ^n n -- ^n ) {: h:n pv:^ capv:^ w:n :}
-   h HIDX-MIX *  capv @ leading-zeros 1 + rshift  pv w CHAIN-AT  CHAIN-HEAD cells + ;
+   h capv @ MIX-BUCKET  pv w CHAIN-AT  CHAIN-HEAD cells + ;
 \ The first link of h's chain, read only while the table holds an entry. A probe
 \ compares an entry's hash before its key.
 : CHAIN-FIRST ( n ^^n ^n ^n n -- n ) nip CHAIN-BKT @ ;
@@ -16691,7 +16695,6 @@ variable HIDX-GEN
 SCRATCH{
 variable HIDX-MEM-U    \ the mapping's bytes: SYM-GROW changes SYM-CAP before it drops it
 variable HIDX-VALID
-variable HIDX-H
 variable HIDX-I
 variable HIDX-CUR
 variable SYM-PKG-IX-CAP    \ 0 while the package index is not built
@@ -16716,40 +16719,60 @@ HIDX-MEM-CLEAR
 : HIDX-CELL ( n n -- ^n ) {: slot:n tbl:n :}
    tbl SYM-CAP * slot + cells HIDX-MEM@ + ;
 
-: HIDX-H+ ( n -- )
-   HIDX-H @ FNV:STEP HIDX-H ! ;
+\ W with A-Z lowered in each of its eight bytes, every other byte kept: a byte's
+\ low seven bits plus $3F set bit 7 from A up, plus $25 past Z, and never carry.
+: CELL-LOWER ( n -- n ) {: w:n :}
+   w $7F7F7F7F7F7F7F7F and {: t:n :}
+   t $3F3F3F3F3F3F3F3F +  t $2525252525252525 + invert and  w invert and
+   $8080808080808080 and  2 rshift  w or ;
 
-\ S is folded, as stored names are: its bytes hash as they are.
-: HIDX-H$ ( str -- )
-   HIDX-H @ swap FNV:BYTES HIDX-H ! ;
+\ The bytes of S past its last complete cell, little-endian and zero above, read
+\ from S alone: a longer S's last cell, shifted, or a shorter one's bytes.
+: TAIL-CELL ( str -- n ) {: s:str :}
+   s STR:LEN 7 and {: r:n :}
+   r 0= IF 0 EXIT THEN
+   s STR:LEN CELL < IF
+      0 r begin dup 0<> while
+         1 -  swap 8 lshift  over s STR:DATA + c@ or  swap
+      repeat drop EXIT
+   THEN
+   s STR:DATA s STR:LEN + CELL - CELL-VIEW @  CELL r - 8 * rshift ;
 
-\ S folded at offset OFF of the fold buffer and into HIDX-H, a byte at a time.
-: HIDX-FOLD$ ( str n -- str ) {: s:str off:n :}
-   SYM-FOLD-BUF off + {: dst:^ :}
-   HIDX-H @
-   s STR:LEN 0 ?do
-      s STR:DATA i + c@ STR:ASCII-LOWER
-      dup dst i + c!  FNV:STEP
-   loop HIDX-H !
-   dst s STR:LEN >str ;
+\ S, folded as stored names are, into H a complete cell at a time, then its
+\ tail cell, 0 for none.
+: HIDX-H$ ( n str -- n ) {: h:n s:str :}
+   s STR:LEN -8 and {: full:n :}
+   h 0 begin dup full < while
+      dup s STR:DATA + CELL-VIEW @  rot FNV:STEP swap  CELL +
+   repeat drop
+   s TAIL-CELL FNV:STEP ;
+
+\ S folded to DST and into H as HIDX-H$ hashes the folded bytes. The tail is
+\ stored as a whole cell, so DST has a cell of room past S's length.
+: HIDX-FOLD$ ( n str ^u8 -- n ) {: h:n s:str dst:^ :}
+   s STR:LEN -8 and {: full:n :}
+   h 0 begin dup full < while
+      dup s STR:DATA + CELL-VIEW @ CELL-LOWER  2dup swap dst + CELL-VIEW !
+      rot FNV:STEP swap  CELL +
+   repeat drop
+   s TAIL-CELL CELL-LOWER  dup dst full + CELL-VIEW !  FNV:STEP ;
+
+\ The bucket is the mixed hash's top bits, the high half folded into the low half first.
+: HIDX-SLOT ( n -- n )
+   dup 32 rshift xor  SYM-CAP MIX-BUCKET ;
 
 : HIDX-HASH ( str n str -- n ) {: pkg:str vis:n name:str :}
-   FNV:BASIS HIDX-H !
-   pkg HIDX-H$
-   vis HIDX-H+
-   name HIDX-H$
-   HIDX-H @ SYM-CAP 1 - and ;
+   FNV:BASIS pkg HIDX-H$  vis FNV:STEP  name HIDX-H$  HIDX-SLOT ;
 
 \ PKG and NAME folded into the fold buffer, each once, and the bucket their
 \ folded forms and VIS hash to.
 : HIDX-FOLD-KEY ( str n str -- str str n )
    {: pkg:str vis:n name:str :}
-   pkg STR:LEN name STR:LEN + SYM-FOLD-ROOM
-   FNV:BASIS HIDX-H !
-   pkg 0 HIDX-FOLD$
-   vis HIDX-H+
-   name pkg STR:LEN HIDX-FOLD$
-   HIDX-H @ SYM-CAP 1 - and ;
+   pkg STR:LEN name STR:LEN + CELL + SYM-FOLD-ROOM
+   SYM-FOLD-BUF {: buf:^ :}
+   FNV:BASIS pkg buf HIDX-FOLD$  vis FNV:STEP
+   name buf pkg STR:LEN + HIDX-FOLD$  HIDX-SLOT {: bkt:n :}
+   buf pkg STR:LEN >str  buf pkg STR:LEN + name STR:LEN >str  bkt ;
 
 : HIDX-BKT ( n -- ^n )
    HT-BKT HIDX-CELL ;
@@ -16766,7 +16789,7 @@ HIDX-MEM-CLEAR
 
 \ The slot that holds folded S's entry, or the empty slot where it goes.
 : SYM-PKG-PROBE ( str -- ^n ) {: s:str :}
-   FNV:BASIS HIDX-H !  s HIDX-H$  HIDX-H @
+   FNV:BASIS s FNV:BYTES
    begin SYM-PKG-IX-CAP @ 1 - and  s over SYM-PKG-OTHER? while 1 + repeat
    SYM-PKG-SLOT ;
 
@@ -33061,7 +33084,7 @@ defer VIS-VISIT ( str n n n -- )
    CHECKER-QBAD-TOK @ {: s-qb:n :}
    CHECKER-QA @ CHECKER-QU @ CHECKER-TA @ CHECKER-TU @ {: s-qa:^ s-qu:n s-ta:^ s-tu:n :}
    USING-UNBOUND @ WALK-REC @ WALK-USED @ {: s-ub:n s-wr:n s-wu:n :}
-   HIDX-H @ HIDX-I @ HIDX-CUR @ USX-BP @ USX-BN @ {: s-hh:n s-hi:n s-hc:n s-xp:n s-xn:n :}
+   HIDX-I @ HIDX-CUR @ USX-BP @ USX-BN @ {: s-hi:n s-hc:n s-xp:n s-xn:n :}
    PE-I @ NRX-POS @ {: s-pe:n s-np:n :}
    kind CHECKER-OWNER-ABI:VISIBLE-TOP = IF s VIS-TOP-PICK ELSE s VIS-BODY-PICK THEN
    {: sym:n rec1:n drec:nullable<n> ok:bool rejected:bool :}
@@ -33087,7 +33110,7 @@ defer VIS-VISIT ( str n n n -- )
    s-qb CHECKER-QBAD-TOK !
    s-qa CHECKER-QA !  s-qu CHECKER-QU !  s-ta CHECKER-TA !  s-tu CHECKER-TU !
    s-ub USING-UNBOUND !  s-wr WALK-REC !  s-wu WALK-USED !
-   s-hh HIDX-H !  s-hi HIDX-I !  s-hc HIDX-CUR !  s-xp USX-BP !  s-xn USX-BN !
+   s-hi HIDX-I !  s-hc HIDX-CUR !  s-xp USX-BP !  s-xn USX-BN !
    s-pe PE-I !  s-np NRX-POS !
    rejected IF
       0 0 NULLABLE:NONE CHECKER-OWNER-ABI:BINDING-REJECTED RES-FALSE EXIT

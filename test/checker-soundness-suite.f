@@ -769,6 +769,28 @@ public
       SUBJECT:EXITED? TTRUE ;
 
 
+\ PRE, then a package whose pairs' names differ only in bit 5 of a byte outside
+\ A-Z, which a symbol key's fold keeps, BRACE among them; its name and the last
+\ word's end in a part cell. Two words call the pairs qualified in other cases.
+: FOLD-SRC$ ( str str -- str ) {: pre:str brace:str :}
+   SB-RESET  pre SB-APPEND
+   s" package CsFoldSymbolKeyPkg public : ABCDEFGHI[ ( -- n ) 1 ; " SB-APPEND  brace SB-APPEND
+   s"  : QRSTUVW@ ( -- n ) 2 ; : QRSTUVW` ( -- bool ) true ; : XY^Z ( -- n ) 4 ; : XY~Z ( -- bool ) true ;" SB-APPEND
+   s"  : É-LONG-NAME-ÀB ( -- n ) 8 ; : é-LONG-NAME-àB ( -- bool ) true ; : MiXeDcAsEnAmEsEvEnTeEnZ ( -- n ) 16 ; ;package" SB-APPEND
+   s"  : CS-FOLD-SUM ( -- n ) csfoldsymbolkeypkg:abcdefghi[ CSFOLDSYMBOLKEYPKG:qrstuvw@ + cSfOlDsYmBoLkEyPkG:xy^z + csfoldsymbolkeypkg:É-long-name-Àb + CsFoldSymbolKeyPkg:mIxEdCaSeNaMeSeVeNtEeNz + ;" SB-APPEND
+   s"  : CS-FOLD-ALL ( -- bool ) csfoldsymbolkeypkg:abcdefghi{ CSFOLDSYMBOLKEYPKG:qrstuvw` and cSfOlDsYmBoLkEyPkG:xy~z and csfoldsymbolkeypkg:é-long-name-àb and ;" SB-APPEND
+   s\"  : CS-FOLD-RUN ( -- ) CS-FOLD-SUM 31 <> CS-FOLD-ALL 0= or IF s\" a folded name reached another word\" 1 die THEN ; CS-FOLD-RUN" SB-APPEND
+   SB$ ;
+
+: FOLDED-NAMES ( -- )
+   s" names that differ only outside A-Z stay apart through qualified calls in any case" T-LABEL
+   s" " s" : ABCDEFGHI{ ( -- bool ) true ;" FOLD-SRC$ 0 SUBJECT:EXITED? TTRUE
+   s" so a word anding them rejects one that leaves a number" T-LABEL
+   s" true REJECTION:JSON! " s" : ABCDEFGHI{ ( -- n ) 1 ;" FOLD-SRC$ 70
+   s\" \"code\":\"E-MISMATCH\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"and\"" STR:CONTAINS? TTRUE ;
+
+
 : RUN ( -- )
    T-RESET
    QUOTATION-INPUTS
@@ -788,6 +810,7 @@ public
    LINEAR-LATE-COPY
    KEPT-OCCURS
    ROLLBACK-SYMBOLS
+   FOLDED-NAMES
    T-REPORT ;
 
 ;package

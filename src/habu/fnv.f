@@ -9,6 +9,7 @@ $100000001B3 constant PRIME
 $811C9DC5 constant BASIS32
 $1000193 constant PRIME32
 
+\ A cell's bits reach only the hash's bits at and above their own.
 : STEP ( n n -- n ) xor PRIME * ;              \ one byte or cell into the hash
 : STEP32 ( n n -- n ) xor PRIME32 * ;
 
