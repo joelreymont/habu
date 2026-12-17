@@ -448,6 +448,11 @@ ARCHES TYPED-BUFFER EMIT-SLOT-LOAD-XT [ vreg n -- ]
 \ only where building one again costs more than one instruction.
 ARCHES TYPED-BUFFER KEEPS-ADDR bool
 : EMIT-KEEPS-ADDR? ( -- bool ) CUR @ KEEPS-ADDR @ ;
+
+\ Whether a loop's head also keeps the cells float vregs hold; only targets
+\ whose suites ran with it set it.
+ARCHES TYPED-BUFFER HEADS-KEEP-FLOATS bool
+: EMIT-HEADS-KEEP-FLOATS? ( -- bool ) CUR @ HEADS-KEEP-FLOATS @ ;
 : EMIT-ADDR-CODE ( n vreg -- )
    dup WRITES  CUR @ EMIT-ADDR-CODE-XT @ execute ;
 

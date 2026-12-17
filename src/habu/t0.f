@@ -1572,17 +1572,20 @@ variable PENDING
 \ the facts of the cells of locals the loop reads and of the data addresses its
 \ tokens mention (MENTIONS?) that are in integer vregs outside its layout, at a
 \ `do` head leaving two such vregs for the closer's step and scratch. Where the
-\ target keeps addresses, the entry also builds each data address the loop's own
-\ tokens mention that no vreg holds into a free vreg, while two others stay free
-\ for the body (HEAD-ADDR). A `do` head where the target reads the limit from a
-\ vreg (EMIT-LOOP-LIMIT?) keeps the limit too, before those addresses, in the
-\ vreg holding it or one it is copied or loaded into, on the same terms
-\ (HEAD-LIMIT). CACHED is cut to them and the head's structure keeps them
-\ (HEAD-FACTS). Each live back edge, after RECONCILE, makes each that no longer
-\ holds hold again, writing only its vreg (HEAD-RESTORE), so both arrivals bring
-\ them; after a call CALLS? missed that is every one, which costs loads and
-\ builds, never a value. A read of a kept cell is no last read (READ-AGAIN?):
-\ the back edge would load it again. Any other loop keeps no facts at its head.
+\ target sets HEADS-KEEP-FLOATS, the head also keeps the facts of frame slots'
+\ cells the loop reads in float vregs outside its layout, while two other float
+\ vregs stay free (HEAD-FLOATS). Where the target keeps addresses, the entry
+\ also builds each data address the loop's own tokens mention that no vreg
+\ holds into a free vreg, while two others stay free for the body (HEAD-ADDR).
+\ A `do` head where the target reads the limit from a vreg (EMIT-LOOP-LIMIT?)
+\ keeps the limit too, before those addresses, in the vreg holding it or one it
+\ is copied or loaded into, on the same terms (HEAD-LIMIT). CACHED is cut to
+\ them and the head's structure keeps them (HEAD-FACTS). Each live back edge,
+\ after RECONCILE, makes each that no longer holds hold again, writing only its
+\ vreg (HEAD-RESTORE), so both arrivals bring them; after a call CALLS? missed
+\ that is every one, which costs loads and builds, never a value. A read of a
+\ kept cell is no last read (READ-AGAIN?): the back edge would load it again.
+\ Any other loop keeps no facts at its head.
 : KEPT-MASK ( n -- n ) {: k:n :}
    k CS-KEPT @ 0= if 0 exit then
    k CACHE-MASK @ ;
@@ -1726,6 +1729,18 @@ EXPORT CHECKER-TAPE:K-NAME
       t NEXT-OWN
    repeat drop  drop ;
 
+\ The float vregs of read outside held a head keeps: those holding a frame
+\ slot's cell, which RESTORE loads in either class, two others left free.
+: HEAD-FLOATS ( n n -- n ) {: read:n held:n :}
+   read EMIT-IREGS rshift 0= if 0 exit then
+   true CLASS-MASK  held invert and {: out:n :}
+   read out and {: m:n :}
+   0  EMIT-VREGS EMIT-IREGS ?do  1 i lshift out and 0<> if 1+ then  loop {: free:n :}
+   0  EMIT-VREGS EMIT-IREGS ?do
+      1 i lshift m and 0<>  i CACHE-KEY @ 0 >=  and if 1 i lshift or then
+   loop
+   free 2 - 0 max  LOWEST-BITS ;
+
 \ At entry k of a loop whose opener is token j and closer token end, -1 when
 \ the loop may call, the facts its head keeps; took as HEAD-ADDRS takes it.
 : HEAD-FACTS ( n n n n -- ) {: k:n j:n end:n took:n :}
@@ -1733,8 +1748,10 @@ EXPORT CHECKER-TAPE:K-NAME
    k CS-LAY-N @ {: n:n :}
    k n HELD-BACK {: held:n :}
    k CS-KIND @ CS-DO = {: counted:bool :}
-   j 1+ end READ-MASK  CACHED @ and  INT-MASK and  held invert and {: m:n :}
-   counted if m  POOL n - 2 - 0 max  LOWEST-BITS else m then
+   j 1+ end READ-MASK  CACHED @ and  held invert and {: read:n :}
+   read INT-MASK and
+   counted if  POOL n - 2 - 0 max  LOWEST-BITS  then
+   EMIT-HEADS-KEEP-FLOATS? if  read held HEAD-FLOATS or  then
    held  k 0 ?do i KEPT-MASK or loop
    counted EMIT-LOOP-LIMIT? and if took HEAD-LIMIT then
    EMIT-KEEPS-ADDR? if j end took HEAD-ADDRS else drop then

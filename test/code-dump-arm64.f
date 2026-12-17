@@ -61,6 +61,12 @@ DYNAMIC-BUFFER DUMP-DB n
 : NUL-EXIT ( nullable<n> -- n ) MATCH nullable none OF 5 exit ENDOF some OF @ exit ENDOF ;MATCH ;
 : CASE-EXIT ( n -- n ) case 0 of 7 exit endof 1 of 8 exit endof drop 9 exit endcase ;
 TYPED-VARIABLE NUL-CELL n
+: SUM-SQ-BEGIN ( r n -- r ) {: a:r n:n :}
+   a a f* {: b:r :}
+   0.0 n begin dup 0 > while  swap b f+ swap 1-  repeat drop ;
+: SUM-SQ-DO ( r n -- r ) {: a:r n:n :}
+   a a f* {: b:r :}
+   0.0 n 0 ?do b f+ loop ;
 : ATOMICS ( ^n ^u8 -- n )
    dup atomic-u32@ over atomic-u32!  fence
    drop dup atomic@ over atomic!
@@ -283,6 +289,19 @@ private
    s" CODE-DUMP-ARM64-TEST:GET-USE" s" generic float fetch" FLOAT-LOAD
    s" CODE-DUMP-ARM64-TEST:GET2-USE" s" twice generic float fetch" FLOAT-LOAD ;
 
+\ A float local a loop that calls nothing reads stays in its d register: no
+\ `ldr d` reloads it each turn, in a `begin` loop and in a `do` loop.
+: CHECK-FLOAT-HEAD ( -- )
+   1.5 4 SUM-SQ-BEGIN 9.0 f=  1.5 4 SUM-SQ-DO 9.0 f=  and 0= if
+      s" float local read in a loop answers as before" GE-FAIL
+   then
+   [: s" CODE-DUMP-ARM64-TEST:SUM-SQ-BEGIN" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" float local in a begin loop" GE-EXPECT-OK
+   s" ldr d" 0 s" float local in a begin loop stays in d" OUT-COUNT
+   [: s" CODE-DUMP-ARM64-TEST:SUM-SQ-DO" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" float local in a do loop" GE-EXPECT-OK
+   s" ldr d" 0 s" float local in a do loop stays in d" OUT-COUNT ;
+
 \ A kernel record lies in the engine's text, below dbase@.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}
    rec XREF-RETIRED? if false exit then
@@ -365,6 +384,7 @@ public
    CHECK-FLOAT-BIND
    CHECK-READ-AGAIN
    CHECK-FLOAT-FETCH
+   CHECK-FLOAT-HEAD
    CHECK-RECORDS
    GT-CLEANUP
    T-REPORT ;
