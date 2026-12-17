@@ -59,6 +59,7 @@ private
 : ROOT$ ( -- str ) ROOT ROOT-U @ >str ;
 : A$ ( -- str ) APP-A APP-A-U @ >str ;
 : B$ ( -- str ) APP-B APP-B-U @ >str ;
+\ The fallback case's child's current directory.
 : FALLBACK$ ( -- str ) FALLBACK FALLBACK-U @ >str ;
 : A-PATH ( str -- str ) A$ swap JOIN ;
 : B-PATH ( str -- str ) B$ swap JOIN ;
@@ -84,23 +85,13 @@ private
    s" src/leaf.f" B-PATH 10 BUMP-TEXT FS:WRITE-ALL
    s" main.f" B-PATH s" require src/leaf.f" FS:WRITE-ALL
    s" boom.f" A-PATH s" 9132 throw" FS:WRITE-ALL
-   s" ." s" habu-root-fallback" FS:MKTEMP-DIR-IN FALLBACK FALLBACK-U COPY!
-   FALLBACK$ FS:CLEANUP-TREE+
-   s" leaf.f" FALLBACK-PATH 100 BUMP-TEXT FS:WRITE-ALL
-   SB-RESET s" require " SB-APPEND
-   s" leaf.f" FALLBACK-PATH SB-APPEND
-   s" shared.f" FALLBACK-PATH SB$ FS:WRITE-ALL
-   FALLBACK$ A-PATH FS:MAKE-DIRS
-   s" leaf.f" FALLBACK-PATH A-PATH 1000 BUMP-TEXT FS:WRITE-ALL
-   SB-RESET S\" require src/nested/dep.f\nrequire src/leaf.f\nrequire " SB-APPEND
-   s" shared.f" FALLBACK-PATH SB-APPEND
-   s" main.f" A-PATH SB$ FS:WRITE-ALL ;
+   s" main.f" A-PATH S\" require src/nested/dep.f\nrequire src/leaf.f" FS:WRITE-ALL ;
 
 : LOAD-ENTRIES ( -- )
    s" main.f" A-PATH script-required
-   SOURCE-ROOT-COUNT:LOADED @ 101 T= RESTORED
+   SOURCE-ROOT-COUNT:LOADED @ 1 T= RESTORED
    s" main.f" B-PATH script-required
-   SOURCE-ROOT-COUNT:LOADED @ 111 T= RESTORED ;
+   SOURCE-ROOT-COUNT:LOADED @ 11 T= RESTORED ;
 
 : ALIASES ( -- )
    s" src/leaf.f" A-PATH TARGET TARGET-U COPY!
@@ -109,10 +100,10 @@ private
    s" src/./nested/../leaf.f" A-PATH required
    LINK LINK-U @ >str required
    TARGET TARGET-U @ >str required
-   SOURCE-ROOT-COUNT:LOADED @ 111 T=
+   SOURCE-ROOT-COUNT:LOADED @ 11 T=
    LINK LINK-U @ >str included
    TARGET TARGET-U @ >str included
-   SOURCE-ROOT-COUNT:LOADED @ 113 T= RESTORED ;
+   SOURCE-ROOT-COUNT:LOADED @ 13 T= RESTORED ;
 
 \ Required again after its link moves, one spelling loads the link's new target.
 : RELINKED ( -- )
@@ -255,14 +246,9 @@ private
 : DISCOVERY ( -- )
    s" main.f" A-PATH ENTRY-RESOLVE drop RESOLVED-ROOT$
    DISCOVER:READ-IN DISCOVER:RUN-READ
-   SOURCE-EVENT:COUNT 3 T=
+   SOURCE-EVENT:COUNT 2 T=
    0 SOURCE-EVENT:PATH@ s" src/nested/dep.f" A-PATH T$=
    0 SOURCE-EVENT:ROOT@ A$ T$=
-   2 SOURCE-EVENT:PATH@ s" shared.f" FALLBACK-PATH CANONICAL TTRUE T$=
-   2 SOURCE-EVENT:ROOT@ CWD$ T$=
-   2 SOURCE-EVENT:PATH@ 2 SOURCE-EVENT:ROOT@ DISCOVER:READ-IN DISCOVER:RUN-READ
-   SOURCE-EVENT:COUNT 1 T=
-   0 SOURCE-EVENT:PATH@ s" leaf.f" FALLBACK-PATH CANONICAL TTRUE T$=
    s" src/nested/dep.f" A-PATH A$ DISCOVER:READ-IN DISCOVER:RUN-READ
    SOURCE-EVENT:COUNT 1 T=
    0 SOURCE-EVENT:PATH@ s" src/leaf.f" A-PATH T$=
@@ -303,6 +289,42 @@ private
    rc 0 <> if CHILD-OUT outu >str type CHILD-ERR erru >str type then
    rc 0 T= erru 0 T=
    CHILD-OUT outu >str s" source root aliases: ok" STR:CONTAINS? TTRUE
+   RESTORED ;
+
+: FALLBACK-LINK ( str -- ) {: name:str :}
+   CWD$ name JOIN TARGET TARGET-U COPY!
+   TARGET TARGET-U @ >str FALLBACK$ name JOIN FS:MAKE-SYMLINK ;
+
+\ The child's current directory: fallback/leaf.f, fallback/shared.f requiring
+\ it, and links to the checkout's src, test and tools; app f: main.f requiring
+\ fallback/shared.f, which f lacks, and f's own fallback/leaf.f.
+: PREP-FALLBACK ( -- )
+   ROOT$ s" here" JOIN FALLBACK FALLBACK-U COPY!
+   s" fallback" FALLBACK-PATH FS:MAKE-DIRS
+   s" src" FALLBACK-LINK s" test" FALLBACK-LINK s" tools" FALLBACK-LINK
+   s" fallback/leaf.f" FALLBACK-PATH 100 BUMP-TEXT FS:WRITE-ALL
+   s" fallback/shared.f" FALLBACK-PATH s" require fallback/leaf.f" FS:WRITE-ALL
+   ROOT$ s" f/fallback" JOIN FS:MAKE-DIRS
+   ROOT$ s" f/fallback/leaf.f" JOIN 1000 BUMP-TEXT FS:WRITE-ALL
+   ROOT$ s" f/main.f" JOIN s" require fallback/shared.f" FS:WRITE-ALL ;
+
+\ A file the entry's root lacks loads from the current directory, which an
+\ engine reads once, so the case runs in a child whose own is a directory of
+\ the test's and the checkout gets no file.
+: FALLBACK-CASE ( -- )
+   s" a file the entry's root lacks loads from the current directory" T-LABEL
+   PREP-FALLBACK
+   PROC-ARGV-RESET PROC-ENV-RESET PROC-ENV-INHERIT-MISSING
+   s" --load" PROC-ARGV+
+   s" test/source-root-fallback-child.f" PROC-ARGV+
+   s" --" PROC-ARGV+ ROOT$ s" f" JOIN PROC-ARGV+
+   ENGINE-CANDIDATE:PATH$ CANONICAL TTRUE FALLBACK$
+   CHILD-OUT CHILD-CAP >LEN CHILD-ERR CHILD-CAP >LEN TIME:FOREVER
+   PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE
+   PCAP-RESULT:>N {: outu:n erru:n rc:n :}
+   rc 0 <> if CHILD-OUT outu >str type CHILD-ERR erru >str type then
+   rc 0 T= erru 0 T=
+   CHILD-OUT outu >str s" source root fallback: ok" STR:CONTAINS? TTRUE
    RESTORED ;
 
 \ Each file resumes after its child. Distinct entry/exit ordinals expose
@@ -477,7 +499,7 @@ public
    LOAD-ENTRIES ALIASES RELINKED PROVIDED-MISSING THROW-RESTORES NUL-REJECTED READ-NUL
    CANON-NUL CANON-RELATIVE READ-LONG WITH-EMPTY WITH-OPENS WITH-LONG DISCOVERY DEEP-LOADS
    LARGE-LOADS ABS-DOTDOT DEEP-EVALS
-   ENGINE-ALIASES JOIN-ROOM DIRNAMES
+   ENGINE-ALIASES FALLBACK-CASE JOIN-ROOM DIRNAMES
    FS:CLEANUP-RUN T-REPORT ;
 
 ;package

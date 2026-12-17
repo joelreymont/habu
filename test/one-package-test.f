@@ -615,14 +615,17 @@ TYPED-VARIABLE MSG ^VEC:vector<u8>    \ a failure's text
 
 : JJ$ ( -- str ) JJ JJ-U @ >str ;
 
-\ The tracked .f files under src/ and tools/, as jj lists them from the root.
+\ The tracked .f files under src/ and tools/, as jj lists them from the root's
+\ last snapshot: taking one would stat the files other tests of the suite write
+\ and delete meanwhile, and record them in the working-copy commit.
 : TRACKED-LIST ( -- )
    s" jj" JJ FIND-EXECUTABLE MATCH option
       none OF s" one-package: jj, which lists the tracked files, is not on PATH" EXIT-STATUS:FAILURE die ENDOF
       some OF JJ-U ! ENDOF
    ;MATCH
    PROC-ARGV-RESET
-   s" file" PROC-ARGV+  s" list" PROC-ARGV+  s" --color" PROC-ARGV+  s" never" PROC-ARGV+
+   s" file" PROC-ARGV+  s" list" PROC-ARGV+  s" --ignore-working-copy" PROC-ARGV+
+   s" --color" PROC-ARGV+  s" never" PROC-ARGV+
    s\" glob:\"src/**/*.f\"" PROC-ARGV+  s\" glob:\"tools/**/*.f\"" PROC-ARGV+
    JJ$ GT-RUN
    GT-OUTCOME@ PROCESS:ENDING>RC RC>N 0<> if
