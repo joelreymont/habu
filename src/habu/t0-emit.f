@@ -287,21 +287,16 @@ ARCHES TYPED-BUFFER EMIT-FRAME-XT [ bool -- ]
 \ A unit begins with no frame where the target makes it on its paths.
 : FRAME-RESET ( -- ) EMIT-FRAME? 0= FRAME-MADE ! ;
 
-\ Make or end the frame so FRAME-MADE is the flag.
-: EMIT-FRAME ( bool -- ) {: made:bool :}
-   made bool>n FRAME-MADE @ bool>n = if exit then
-   made CUR @ EMIT-FRAME-XT @ execute
-   made FRAME-MADE ! ;
-
 \ ---- the homes ---------------------------------------------------------------
 \ THE HOMES. The last EMIT-HOMES integer vregs are homes, registers every call
 \ preserves: a unit that binds one saves it when it makes its frame and
-\ restores it wherever it ends the frame, a join's end included, a catch gives
-\ it back to the word that caught, and foreign code preserves it. The front
-\ end binds a local's cell into a home (HOME-BIND before the one write of it)
-\ and only reads it after, so the cell lives across calls. Any other write of
-\ a home throws E-T0-OPERAND as it is emitted (WRITES). HOMES is one past the
-\ highest home the open unit binds, which the emitter's frame saves.
+\ restores it, dropping its cell facts, wherever it ends the frame, a join's end
+\ included, a catch gives it back to the word that caught, and foreign code
+\ preserves it. The front end binds a local's cell into a home (HOME-BIND
+\ before the one write of it) and only reads it after, so the cell lives across
+\ calls. Any other write of a home throws E-T0-OPERAND as it is emitted
+\ (WRITES). HOMES is one past the highest home the open unit binds, which the
+\ emitter's frame saves.
 ARCHES TYPED-BUFFER EMIT-HOMES-N n
 : EMIT-HOMES ( -- n ) CUR @ EMIT-HOMES-N @ ;
 
@@ -317,6 +312,14 @@ variable HOMES
 variable BOUND                        \ the home HOME-BIND allows the next write of, or -1
 
 : HOMES-RESET ( -- ) 0 HOMES !  -1 BOUND ! ;
+
+\ Make or end the frame so FRAME-MADE is the flag.
+: EMIT-FRAME ( bool -- ) {: made:bool :}
+   made bool>n FRAME-MADE @ bool>n = if exit then
+   made CUR @ EMIT-FRAME-XT @ execute
+   made FRAME-MADE !
+   made if exit then
+   HOMES @ 0 ?do  EMIT-IREGS EMIT-HOMES - i + >VREG CACHE-DROP  loop ;
 
 : HOME-BIND ( vreg -- ) VREG>N {: v:n :}
    true EMIT-FRAME
