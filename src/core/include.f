@@ -87,9 +87,78 @@ private
 \ require registry and source frames remain independent of the retained host.
 package SOURCE-INPUT
 private
+EXPORT ARENA-PAGES:ARENA-ROOM
+EXPORT CHECK:CHAIN-ADD
+EXPORT CHECK:CHAIN-AT
+EXPORT CHECK:CHAIN-CLEAR
+EXPORT CHECK:CHAIN-FIRST
+EXPORT CHECK:CHAIN-HASH
+EXPORT CHECK:CHAIN-NEXT
+EXPORT LOADER:INCLUDE-FALSE
+EXPORT LOADER:INCLUDE-TRUE
+EXPORT POINTER-STORAGE:TABLE-BASE
 
 TYPED-VARIABLE CANON-XT [ str -- str bool ]
 TYPED-VARIABLE READ-XT [ str -- str ]
+
+\ realpath's found answer for a request under a root, until the canon is replaced:
+\ a chained entry each, its root, request and path bytes in turn in KEPT at its offset.
+TABLE-BASE FOUND-P  SCRATCH-VARIABLE FOUND-CAP  SCRATCH-VARIABLE FOUND-N
+TABLE-BASE KEPT-P   SCRATCH-VARIABLE KEPT-CAP   SCRATCH-VARIABLE KEPT-N
+7 constant FOUND-WIDTH
+: FOUND ( -- ^^n ^n ^n n ) FOUND-P FOUND-CAP FOUND-N FOUND-WIDTH ;
+: FOUND-CELL ( n n -- ^n ) swap FOUND-P FOUND-WIDTH CHAIN-AT swap cells + ;
+: FOUND-OFF ( n -- ^n ) 3 FOUND-CELL ;
+: FOUND-ROOT-U ( n -- ^n ) 4 FOUND-CELL ;
+: FOUND-REQ-U ( n -- ^n ) 5 FOUND-CELL ;
+: FOUND-PATH-U ( n -- ^n ) 6 FOUND-CELL ;
+: KEPT ( -- ^u8 ) KEPT-P @ ;
+
+: FOUND-HASH ( str str -- n ) {: root:str req:str :}
+   FNV:BASIS root FNV:BYTES 0 FNV:STEP req FNV:BYTES ;
+
+: FOUND-ROOT$ ( n -- str ) {: e:n :}
+   KEPT e FOUND-OFF @ +  e FOUND-ROOT-U @ >str ;
+
+: FOUND-REQ$ ( n -- str ) {: e:n :}
+   KEPT e FOUND-OFF @ + e FOUND-ROOT-U @ +  e FOUND-REQ-U @ >str ;
+
+: FOUND-PATH$ ( n -- str ) {: e:n :}
+   KEPT e FOUND-OFF @ + e FOUND-ROOT-U @ + e FOUND-REQ-U @ +  e FOUND-PATH-U @ >str ;
+
+: FOUND-SAME? ( n n str str -- bool ) {: e:n h:n root:str req:str :}
+   e CHAIN-HASH FOUND-CELL @ h = 0= if INCLUDE-FALSE exit then
+   e FOUND-ROOT$ root STR:= 0= if INCLUDE-FALSE exit then
+   e FOUND-REQ$ req STR:= ;
+
+\ The path kept for req under root and true, else false; it lasts until the
+\ next FOUND-KEEP or FOUND-CLEAR.
+: FOUND-FIND ( str str -- str bool ) {: root:str req:str :}
+   FOUND-N @ 0= if s" " INCLUDE-FALSE exit then
+   root req FOUND-HASH {: h:n :}
+   h FOUND CHAIN-FIRST
+   begin dup 0 <> while
+      1 -
+      dup h root req FOUND-SAME? if FOUND-PATH$ INCLUDE-TRUE exit then
+      CHAIN-NEXT FOUND-CELL @
+   repeat
+   drop s" " INCLUDE-FALSE ;
+
+: FOUND-KEEP ( str str str -- ) {: root:str req:str path:str :}
+   KEPT-N @ {: at:n :}
+   root STR:LEN req STR:LEN + path STR:LEN + {: u:n :}
+   KEPT-P KEPT-CAP $1000 at u + ARENA-ROOM
+   root STR:DATA  KEPT at +  root STR:LEN BYTE-COPY
+   req STR:DATA  KEPT at + root STR:LEN +  req STR:LEN BYTE-COPY
+   path STR:DATA  KEPT at + root STR:LEN + req STR:LEN +  path STR:LEN BYTE-COPY
+   at u + KEPT-N !
+   root req FOUND-HASH FOUND CHAIN-ADD {: e:n :}
+   at e FOUND-OFF !
+   root STR:LEN e FOUND-ROOT-U !
+   req STR:LEN e FOUND-REQ-U !
+   path STR:LEN e FOUND-PATH-U ! ;
+
+: FOUND-CLEAR ( -- ) FOUND CHAIN-CLEAR  0 KEPT-N ! ;
 
 public
 
@@ -98,6 +167,7 @@ public
 
 : USE ( [ str -- str bool ] [ str -- str ] -- )
    {: canon read :}
+   FOUND-CLEAR
    canon CANON-XT !
    read READ-XT ! ;
 
@@ -243,6 +313,8 @@ EXPORT LOADER:LOADER-PATH-STOP
 EXPORT REQUIRE-REG:REQUIRE-BASE
 private
 EXPORT SOURCE-INPUT:CANON-XT
+EXPORT SOURCE-INPUT:FOUND-FIND
+EXPORT SOURCE-INPUT:FOUND-KEEP
 EXPORT ARENA-PAGES:ARENA-ALLOC-BYTES-FOR
 EXPORT ARENA-PAGES:ARENA-BYTES-GROW-FOR
 
@@ -738,16 +810,16 @@ private
    \ enter: one `.` stays, so the answer is never that file's own path.
    NORMAL-U @ base = if WORK-BUF total >str s" ." PATH-CAP NORMAL-PUT then ;
 
+: NORMAL-SET ( str -- str ) {: p:str :}
+   p STR:LEN NORMAL-FIT  p STR:DATA NORMAL-BUF p STR:LEN BYTE-COPY
+   p STR:LEN NORMAL-U !
+   NORMAL-BUF NORMAL-U @ >str ;
+
 \ CANONICAL of the path in JOIN-BUF; a missing one's walk may start after its
 \ first n bytes (CANON-PREFIX).
 : JOIN-CANONICAL ( n -- str bool )
    {: n:n :}
-   JOIN-BUF JOIN-U @ >str TRY-CANON if
-      CANON-U @ NORMAL-FIT
-      CANON-BUF NORMAL-BUF CANON-U @ BYTE-COPY
-      CANON-U @ NORMAL-U !
-      NORMAL-BUF NORMAL-U @ >str INCLUDE-TRUE exit
-   then
+   JOIN-BUF JOIN-U @ >str TRY-CANON if CANON$ NORMAL-SET INCLUDE-TRUE exit then
    n MISSING-NORMALIZE
    NORMAL-BUF NORMAL-U @ >str INCLUDE-FALSE ;
 
@@ -1560,6 +1632,20 @@ private
    j j STR:LEN 1+ NORMALIZE-LIMIT
    NORMAL-BUF NORMAL-U @ >str ;
 
+\ CANONICAL of req under root; a missing path's walk may start after the root of
+\ a relative req, unless the root is bare, as `/` ends in its own separator.
+: ROOT-CANONICAL ( str str -- str bool ) {: root:str req:str :}
+   root req JOIN ABSOLUTE!
+   req PATH-ROOT-END 0 =  root BARE-ROOT? 0=  and if root STR:LEN else 0 then
+   JOIN-CANONICAL ;
+
+: KEPT-CANONICAL ( str str -- str bool ) {: root:str req:str :}
+   OS-CANON? 0= if root req ROOT-CANONICAL exit then
+   root req FOUND-FIND if NORMAL-SET INCLUDE-TRUE exit then drop
+   root req ROOT-CANONICAL {: path:str exists:bool :}
+   exists if root req path FOUND-KEEP then
+   path exists ;
+
 \ The frozen entry from `first` on whose engine-root copy the candidate is, or -1;
 \ the request spelled under the root counts only if it resolves to the candidate.
 : BOOT-MATCH ( str str str n -- str n )
@@ -1571,36 +1657,28 @@ private
    root req UNDER root BELOW? if
       NORMAL-BUF NORMAL-U @ >str root RELATIVE first BOOT-ENTRY-OF {: under:n :}
       under 0 >= if
-         NORMAL-BUF NORMAL-U @ >str CANONICAL drop
+         NORMAL-BUF NORMAL-U @ >str root RELATIVE req STR:= if
+            root req KEPT-CANONICAL drop
+         else
+            NORMAL-BUF NORMAL-U @ >str CANONICAL drop
+         then
          CANDIDATE$ STR:= if CANDIDATE$ under exit then
          CANDIDATE$ -1 exit
       then
    then
    CANDIDATE$ -1 ;
 
-\ Whether a selected candidate is the engine root's own copy of a frozen entry.
+\ Whether a candidate under any root is the engine root's copy of a frozen entry: one
+\ reached through a parent directory or a symlinked working directory still is.
 : BOOT-CANDIDATE ( str str str n -- str bool )
    BOOT-MATCH 0 >= ;
 
-\ CANONICAL of req under root; a missing path's walk may start after the root of
-\ a relative req, unless the root is bare, as `/` ends in its own separator.
-: ROOT-CANONICAL ( str str -- str bool ) {: root:str req:str :}
-   root req JOIN ABSOLUTE!
-   req PATH-ROOT-END 0 =  root BARE-ROOT? 0=  and if root STR:LEN else 0 then
-   JOIN-CANONICAL ;
-
-\ One root's candidate for REQUEST$: its canonical path, whether it is known,
-\ and whether a search stops there (known, or on disk). Under any root the
-\ candidate can be the engine root's physical copy of a frozen entry, counted
-\ from entry `first`: the root's files reached through its parent directory or a
-\ symlinked working directory are still the engine's, and BOOT-CANDIDATE's
-\ physical test keeps another directory's file with an engine file's name its
-\ own. Each require asks the canon afresh, so it sees files made, removed or
-\ relinked since an earlier one.
+\ REQUEST$ under root: its path, whether it is known, whether a search stops there.
+\ realpath's found path is reused until the canon changes; a miss is asked again.
 : CANDIDATE ( str n -- str bool bool )
    {: first:n :}
    dup OWNER!
-   REQUEST$ ROOT-CANONICAL {: exists:bool :}
+   REQUEST$ KEPT-CANONICAL {: exists:bool :}
    dup LOADED? {: known:bool :}
    known 0= if
       ENGINE$ REQUEST$ first BOOT-CANDIDATE
@@ -2929,6 +3007,7 @@ package SOURCE-INPUT
 public
 
 : RESET ( -- )
+   FOUND-CLEAR
    ['] SOURCE-ROOT:CANON-OS CANON-XT !
    ['] SOURCE-ROOT:READ-OS READ-XT ! ;
 

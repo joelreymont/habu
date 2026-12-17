@@ -27,6 +27,7 @@ create SAVED-TOP CAP allot
 create TARGET CAP allot
 create COUNT-PATH CAP allot
 create LINK CAP allot
+create SAVED-ENGINE CAP allot
 create LONG-PATH CAP allot
 create LONG-ROOT CAP 2 * allot
 variable ROOT-U
@@ -37,6 +38,7 @@ variable SAVED-ROOT-U
 variable TARGET-U
 variable COUNT-PATH-U
 variable LINK-U
+variable SAVED-ENGINE-U
 variable SAVED-TOP-U
 $4000 constant CHILD-CAP
 create CHILD-OUT CHILD-CAP allot
@@ -105,9 +107,8 @@ private
    TARGET TARGET-U @ >str included
    SOURCE-ROOT-COUNT:LOADED @ 13 T= RESTORED ;
 
-\ Required again after its link moves, one spelling loads the link's new target.
 : RELINKED ( -- )
-   s" a spelling required again after its link moves loads the new target" T-LABEL
+   s" a spelling required again after its link moves keeps its first file" T-LABEL
    0 SOURCE-ROOT-COUNT:LOADED !
    s" src/first.f" A-PATH 1000 BUMP-TEXT FS:WRITE-ALL
    s" src/second.f" A-PATH 10000 BUMP-TEXT FS:WRITE-ALL
@@ -118,7 +119,32 @@ private
    LINK LINK-U @ >str FS:REMOVE-FILE
    s" second.f" LINK LINK-U @ >str FS:MAKE-SYMLINK
    A$ [: s" src/turn.f" required ;] SOURCE-ROOT:WITH
-   SOURCE-ROOT-COUNT:LOADED @ 11000 T= RESTORED ;
+   SOURCE-ROOT-COUNT:LOADED @ 1000 T= RESTORED ;
+
+: MADE-LATER ( -- )
+   s" a spelling required once its missing file is made loads it" T-LABEL
+   0 SOURCE-ROOT-COUNT:LOADED !
+   A$ [: s" src/later.f" RESOLVE drop drop ;] SOURCE-ROOT:WITH
+   s" src/later.f" A-PATH 100000 BUMP-TEXT FS:WRITE-ALL
+   A$ [: s" src/later.f" required ;] SOURCE-ROOT:WITH
+   SOURCE-ROOT-COUNT:LOADED @ 100000 T= RESTORED ;
+
+: ENGINE-RELINKED ( -- )
+   s" an engine file's spelling relinked under the engine root stays the engine's" T-LABEL
+   0 SOURCE-ROOT-COUNT:LOADED !
+   ROOT$ s" one.f" JOIN 1 BUMP-TEXT FS:WRITE-ALL
+   ROOT$ s" two.f" JOIN 10 BUMP-TEXT FS:WRITE-ALL
+   ROOT$ s" engine/src/lib" JOIN FS:MAKE-DIRS
+   ROOT$ s" engine/src/lib/string.f" JOIN LINK LINK-U COPY!
+   ROOT$ s" one.f" JOIN LINK LINK-U @ >str FS:MAKE-SYMLINK
+   ENGINE$ SAVED-ENGINE SAVED-ENGINE-U COPY!
+   ROOT$ s" engine" JOIN ENGINE!
+   A$ [: s" src/lib/string.f" required ;] SOURCE-ROOT:WITH
+   LINK LINK-U @ >str FS:REMOVE-FILE
+   ROOT$ s" two.f" JOIN LINK LINK-U @ >str FS:MAKE-SYMLINK
+   A$ [: s" src/lib/string.f" required ;] SOURCE-ROOT:WITH
+   SAVED-ENGINE SAVED-ENGINE-U @ >str ENGINE!
+   SOURCE-ROOT-COUNT:LOADED @ 0 T= RESTORED ;
 
 : PROVIDED-MISSING ( -- )
    s" absent.f" A-PATH provided
@@ -496,7 +522,7 @@ create JOIN-SRC JOIN-WORK allot
 public
 : RUN ( -- )
    T-RESET PREP
-   LOAD-ENTRIES ALIASES RELINKED PROVIDED-MISSING THROW-RESTORES NUL-REJECTED READ-NUL
+   LOAD-ENTRIES ALIASES RELINKED MADE-LATER ENGINE-RELINKED PROVIDED-MISSING THROW-RESTORES NUL-REJECTED READ-NUL
    CANON-NUL CANON-RELATIVE READ-LONG WITH-EMPTY WITH-OPENS WITH-LONG DISCOVERY DEEP-LOADS
    LARGE-LOADS ABS-DOTDOT DEEP-EVALS
    ENGINE-ALIASES FALLBACK-CASE JOIN-ROOM DIRNAMES

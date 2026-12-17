@@ -429,6 +429,7 @@ private
    0 BAD BAD-N @ [: BAD< ;] SORT:SORT! ;
 
 : RESET ( -- )
+   SOURCE-INPUT:RESET
    DISCOVER:RECORDS-RESET
    0 POOL-U !
    0 NODE-N !
