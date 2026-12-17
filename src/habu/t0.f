@@ -3911,7 +3911,9 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
    to EXEC-START @ = if false exit then
    to m true TAIL? ;
 
-\ Whether token t is a use.
+\ Whether token t is a use. A bind is one outside loops too: where an arm's
+\ call made the frame and the join ended it, a later replayed `if` or a bind
+\ into a vreg holding another cell makes it again.
 : USE? ( n -- bool ) {: t:n :}
    t TOKEN-KIND @ K-LOCAL-CLOSE = if true exit then
    t true TOKEN-USES {: call:bool binds:bool :}
