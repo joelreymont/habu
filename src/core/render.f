@@ -91,26 +91,13 @@ variable RATOM-N
 variable RATOM-I
 $7FFFFFFFFFFFFFFF CELL / constant SEEN-MAX-CAP
 
-: SEEN-UNMAP-RC ( ^a n -- n ) {: base:^ cap:n :}
-   cap 0= IF 0 EXIT THEN
-   base cap cells munmap ;
-
 : SEEN-GROW-CAP ( n -- n ) {: need:n :}
    need MAXTV-INIT max
    SEEN-CAP @ SEEN-MAX-CAP 2 / <= IF SEEN-CAP @ 2 * max THEN ;
 
 : SEEN-GROW ( n -- ) {: need:n :}
    need SEEN-GROW-CAP {: nc:n :}
-   SEEN-CAP @ {: oc:n :}
-   nc cells ARENA-ALLOC {: next:^ :}
-   oc 0 > IF SEEN-P @ next oc ARENA-FRESH-COPY THEN
-   SEEN-P @ oc SEEN-UNMAP-RC 0 <> IF
-      next nc SEEN-UNMAP-RC 0 <> IF
-         s" render: seen cleanup munmap failed" EXIT-STATUS:SYSTEM die
-      THEN
-      s" render: seen munmap failed" EXIT-STATUS:SYSTEM die
-   THEN
-   next SEEN-P !   nc SEEN-CAP ! ;
+   SEEN-P @ SEEN-CAP @ cells nc cells ARENA-BYTES-GROW SEEN-P !   nc SEEN-CAP ! ;
 
 : SEEN-ENSURE ( -- )
    MAXTV MAXTV-INIT max {: need:n :}

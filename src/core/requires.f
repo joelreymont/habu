@@ -49,6 +49,7 @@
 package REQUIRES
 private
 
+EXPORT ARENA-PAGES:ARENA-BYTES-GROW
 EXPORT ARENA-PAGES:ARENA-ROOM
 EXPORT BOOT:data-base
 EXPORT POINTER-STORAGE:TABLE-BASE
@@ -106,11 +107,7 @@ SCRATCH-VARIABLE SPANS-CAP           \ in cells
 : GROW-CELLS ( ^^n ^n n -- ) {: pv:^ capv:^ need:n :}
    need capv @ <= if exit then
    need capv @ 2 * max 1024 max {: cap:n :}
-   cap cells ARENA-ALLOC {: fresh:^ :}
-   pv @ {: old:^ :}
-   old fresh capv @ ARENA-FRESH-COPY
-   old capv @ UNMAP-CELLS
-   fresh pv !  cap capv ! ;
+   pv @ capv @ cells cap cells ARENA-BYTES-GROW pv !  cap capv ! ;
 
 : STAMP-SYNC ( -- )
    ndict@ STAMPED @ < if ndict@ STAMPED ! then ;

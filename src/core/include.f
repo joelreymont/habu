@@ -1069,6 +1069,7 @@ private
 
 package REQUIRE-REG
 private
+EXPORT ARENA-PAGES:ARENA-BYTES-GROW
 EXPORT BOOT:data-base
 EXPORT LOADER:INCLUDE-DIE
 
@@ -1110,36 +1111,34 @@ MAX-BYTES CHUNK-HEAD - constant CHUNK-LIMIT
    need $40 max
    ENTRY-CAP @ ENTRY-LIMIT 2 / <= if ENTRY-CAP @ 2 * max then ;
 
-CAST: >COLS ( ^u8 -- ^^u8 )
-
-: COLS-MAP ( n -- ^^u8 )
-   3 * cells {: bytes:n :}
-   bytes map-anon 0 <> if
-      drop bytes s" the loader's entry table" s" " REJECTION:MAP-PASS-FILE
-   then >COLS ;
+\ Moves n cells of t from cell from up to cell to, the last cell first, so a
+\ run that overlaps its old place keeps its cells.
+: RUN-UP ( ^n n n n -- ) {: t:^ from:n to:n n:n :}
+   n begin dup 0 > while
+      1 - dup from + cells t + @  over to + cells t + !
+   repeat drop ;
 
 : COLS-UNMAP ( ^^u8 n -- ) {: t:^ cap:n :}
    t cap 3 * cells munmap 0 < if
       s" require: cannot release the entry table" INCLUDE-DIE
    then ;
 
+\ The mapping grows, then the ids and lens runs move up to their columns, ids
+\ first, as the lens run may land on the ids' old cells; the old cells no run
+\ holds now are cleared.
 : ENTRY-GROW ( n -- ) {: need:n :}
    need ENTRY-NEW-CAP {: cap:n :}
-   ENTRIES @ ENTRY-LENS @ ENTRY-IDS @ ENTRY-CAP @
-   {: old:^ oldlens:^ oldids:^ oldcap:n :}
-   cap COLS-MAP {: base:^ :}
-   base BYTE-VIEW cap cells + CELL-VIEW {: lens:^ :}
-   base BYTE-VIEW cap 2 * cells + CELL-VIEW {: ids:^ :}
-   oldcap 0 ?do
-      old i ptr-field @ base i ptr-field !
-      oldlens i cells + @ lens i cells + !
-      oldids i cells + @ ids i cells + !
-   loop
+   ENTRY-CAP @ {: oc:n :}
+   ENTRIES @ oc 3 * cells cap 3 * cells ARENA-BYTES-GROW {: base:^ :}
+   base BYTE-VIEW CELL-VIEW {: t:^ :}
+   t oc 2 * cap 2 * oc RUN-UP
+   t oc cap oc RUN-UP
+   t oc cap oc 3 * min ARENA-CELLS-ZERO
+   t cap oc + cap 2 * oc 3 * min ARENA-CELLS-ZERO
    base ENTRIES !
-   lens ENTRY-LENS !
-   ids ENTRY-IDS !
-   cap ENTRY-CAP !
-   oldcap 0 > if old oldcap COLS-UNMAP then ;
+   base BYTE-VIEW cap cells + CELL-VIEW ENTRY-LENS !
+   base BYTE-VIEW cap 2 * cells + CELL-VIEW ENTRY-IDS !
+   cap ENTRY-CAP ! ;
 
 : ENTRY-ENSURE ( n -- ) {: need:n :}
    need ENTRY-CAP @ > if need ENTRY-GROW then ;

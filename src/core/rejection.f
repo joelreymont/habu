@@ -209,16 +209,21 @@ private
    TEXT-P @ ;
 
 
-\ Moves the room of c bytes at p, whose first room is f, to nc fresh bytes that
-\ hold its c bytes. The first room is the block's: it is zeroed, not unmapped.
+\ Grows the room of c bytes at p, whose first room is f, to nc bytes that hold
+\ its c bytes. The first room is the block's: it moves to fresh pages and is
+\ zeroed; a later room's mapping grows, moving its pages where the system can.
+\ ARENA-BYTES-GROW is not used: it loads after this file and reports a failed
+\ map as a rejection, which the record writer cannot do for its own room.
 : ROOM-GROW ( ^u8 ^u8 n n -- ^u8 ) {: p:^ f:^ c:n nc:n :}
-   \ The record writer cannot report a rejection of its own room.
+   p f <> IF
+      p c nc mremap 0 <> IF
+         drop s" rejection: a record room's mremap failed" EXIT-STATUS:SYSTEM die
+      THEN EXIT
+   THEN
    nc map-anon 0 <> IF
       drop s" rejection: a record room's mmap failed" EXIT-STATUS:SYSTEM die
    THEN {: q:^ :}
-   p q c >span ARENA-COPY
-   p f = IF p c >span ARENA-ZERO ELSE p c ARENA-UNMAP THEN
-   q ;
+   p q c >span ARENA-COPY  p c >span ARENA-ZERO  q ;
 
 \ Doubles TEXT, keeping its bytes; a span taken from it before is stale.
 : TEXT-GROW ( -- )

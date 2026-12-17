@@ -2460,12 +2460,14 @@ ATOMA-BOOT ATOMA-P !   ATOMU-BOOT ATOMU-P !   ATOMK-BOOT ATOMK-P !   MAXATOM-INI
 : TERM-NAMES ( -- ^u8 ) TERM-NAME-P @ ;
 : TERM-NAME-AT ( str ^u8 -- ) {: s:str base:^ :}
    s STR:DATA  base TERM-NAME-N @ +  s STR:LEN >span  ARENA-COPY ;
-\ s may lie in the old pool: it is copied in before that pool is given back.
+\ s may lie in the old pool, whose bytes the grow moves: it is read at its
+\ offset in the grown pool.
 : TERM-NAME-GROW ( str n -- ) {: s:str nc:n :}
    TERM-NAMES {: old:^ :}  TERM-NAME-CAP @ {: ob:n :}
-   nc ARENA-ALLOC-BYTES {: nb:^ :}
-   old nb ob CELL + 1- CELL / ARENA-FRESH-COPY
-   s nb TERM-NAME-AT  old ob ARENA-ABANDON
+   s STR:DATA old - {: off:n :}
+   off 0 < 0=  off ob <  and {: inside:bool :}
+   old ob nc ARENA-BYTES-GROW {: nb:^ :}
+   inside IF nb off + s STR:LEN >str ELSE s THEN  nb TERM-NAME-AT
    nb TERM-NAME-P !  nc TERM-NAME-CAP ! ;
 : TERM-NAME+ ( str -- n ) {: s:str :}
    TERM-NAME-N @ s STR:LEN + {: end:n :}
