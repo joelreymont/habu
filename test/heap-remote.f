@@ -1,13 +1,17 @@
-\ Three tests of the block heap's claims. Two tasks hand each other every
+\ Five tests of the block heap's claims. Two tasks hand each other every
 \ block they take, each into two banks, so a side's next takes, a list miss
 \ and a drain of its REMOTE, race the other side's pushes onto it; then main
 \ frees half the blocks each finished task kept, pushes that claim the unheld
 \ records, and the rest after. A task parked on a semaphore keeps main's free
 \ on its REMOTE until it ends. A task ends while another frees its blocks, so
 \ pushes race the join's drain and unclaim. After each test the records are
-\ unheld, their REMOTEs empty, their kept regions none, and every free block
-\ of their regions is on exactly one list of its own heap. The offsets below are
-\ src/core/block-heap.f's heap record on a 64-bit target.
+\ unheld, their REMOTEs empty, their kept regions none or listed, and every
+\ free block of their regions is on exactly one list of its own heap. A task
+\ whose only take is a large block, a mapping of its own, claims no record,
+\ and another task frees the block. Parked tasks that held records at once,
+\ freed by main and joined, leave records new tasks claim without making
+\ more. The offsets below are src/core/block-heap.f's heap record and table
+\ header on a 64-bit target.
 require src/lib/test/assert.f
 require src/lib/test/wait.f
 require src/lib/task.f
@@ -29,20 +33,27 @@ CAST: N>P ( n -- ^u8 )
 1024 constant ENDED-N               \ blocks each of them takes
 1000 constant POLLS
 8 constant RECS
-48 constant INDEX-SHIFT
-$FFFF INDEX-SHIFT lshift constant INDEX-MASK
+20 constant INDEX-SHIFT
+-1 INDEX-SHIFT lshift constant INDEX-MASK
 INDEX-MASK 15 or invert constant SIZE-MASK
-41 constant FL-COUNT
+13 constant FL-COUNT
 16 constant SL-COUNT
 FL-COUNT SL-COUNT * constant LISTS
-8 constant KEPT-OFF
-16 constant INDEX-OFF
-24 constant CLAIM-OFF
-32 constant HEADS-OFF
-HEADS-OFF LISTS cells + constant MAPS-OFF
-MAPS-OFF FL-COUNT cells + constant REMOTE-OFF
+0 constant CLAIM-OFF
+8 constant REMOTE-OFF
+128 constant INDEX-OFF
+136 constant FL-MAP-OFF
+144 constant KEPT-OFF
+152 constant MAPS-OFF
+MAPS-OFF FL-COUNT cells + 127 + -128 and constant HEADS-OFF
+1920 constant RECORD-BYTES
+5 constant FIRST-SHIFT              \ chunk 0 holds 32 records
+128 constant UNUSED-OFF
+136 constant DIR-OFF
+100 constant PARKS                  \ parked tasks holding a record each
 0 constant UNHELD
 1 constant HELD
+$200000 constant BIG                \ a large block's bytes
 
 2 TYPED-BUFFER SENT n               \ rounds each side has handed over
 2 TYPED-BUFFER GOT n                \ rounds each side has freed
@@ -65,6 +76,9 @@ variable LO
 variable HI
 variable SEED
 variable ENDED-REC
+variable BIG-P
+PARKS TYPED-BUFFER PARKERS ^n
+PARKS TYPED-BUFFER PARKED-P n       \ each parked task's block
 
 TASK:MIN-STACK TASK:TASK WORKER-A
 TASK:MIN-STACK TASK:TASK WORKER-B
@@ -74,12 +88,23 @@ TASK:SEMAPHORE GO                   \ the task may end
 : AT ( n -- n ) >CELL @ ;
 : FAIL ( str n -- ) {: s:str v:n :} s type space v . cr 1 BAD +! ;
 
-: TABLE ( -- n ) DATA-VA BLOCK-HEAP-ABI:TABLE-CELL + AT ;
+: LOG2 ( n -- n ) leading-zeros 63 swap - ;
+
+: TABLE ( -- n ) DATA-VA BLOCK-HEAP-ABI:RECORDS-CELL + AT ;
+: UNUSED ( -- n ) TABLE UNUSED-OFF + AT ;
+
+\ Record n through the directory: chunk k holds 32 << k records.
+: REC-AT ( n -- n )
+   {: n:n :}
+   n FIRST-SHIFT rshift 1+ LOG2 {: k:n :}
+   1 k lshift 1- FIRST-SHIFT lshift {: base:n :}
+   TABLE DIR-OFF + k cells + AT  n base - RECORD-BYTES *  + ;
+
 \ The record of the heap whose take answered the payload.
-: RECORD ( n -- n ) 8 - AT INDEX-SHIFT rshift cells TABLE + AT ;
+: RECORD ( n -- n ) 8 - AT INDEX-SHIFT rshift REC-AT ;
 
 : RAND ( n -- n ) 6364136223846793005 * 1442695040888963407 + ;
-\ Up to 2000 bytes, and every 997th take a region of its own.
+\ Up to 2000 bytes, and every 997th take a large block, a mapping of its own.
 : SIZE ( n n -- n )
    {: x:n k:n :}
    k 997 mod 0= if $180000 exit then
@@ -120,7 +145,7 @@ TASK:SEMAPHORE GO                   \ the task may end
    loop
    KEEP 0 ?do RAND dup i SIZE BLOCK-HEAP:TAKE P>N  s KEEP * i + KEPT ! loop
    drop
-   s KEEP * KEPT @ RECORD {: rec:n :}
+   s KEEP * 1+ KEPT @ RECORD {: rec:n :}
    rec s REC !
    rec CLAIM-OFF + AT s CLAIMED ! ;
 
@@ -137,7 +162,7 @@ TASK:SEMAPHORE GO                   \ the task may end
 \ Takes ENDED-N blocks and ends once the freer has freed half of them.
 : ENDER ( -- )
    SEED @  ENDED-N 0 ?do RAND dup i SIZE BLOCK-HEAP:TAKE P>N i ENDED ! loop drop
-   0 ENDED @ RECORD ENDED-REC !
+   1 ENDED @ RECORD ENDED-REC !
    TAKEN TASK:SIGNAL-SEM
    GO TASK:WAIT-SEM
    0 TASK:RETURN ;
@@ -161,7 +186,6 @@ TASK:SEMAPHORE GO                   \ the task may end
 : JOIN-CODE ( result<n,n> -- n )
    MATCH result ok OF drop 0 ENDOF err OF ENDOF ;MATCH ;
 
-: LOG2 ( n -- n ) leading-zeros 63 swap - ;
 : CLASS ( n -- n )
    {: len:n :}
    len 256 < if len 16 / exit then
@@ -182,7 +206,8 @@ TASK:SEMAPHORE GO                   \ the task may end
 : CHECK-LISTS ( n -- )
    {: rec:n :}
    rec INDEX-OFF + AT {: idx:n :}
-   TABLE idx cells + AT rec <> if s" table slot does not name the record" idx FAIL then
+   s" the directory names the record at its index" T-LABEL
+   idx REC-AT rec T=
    LISTS 0 ?do
       rec HEADS-OFF + i cells + AT {: head:n :}
       rec MAPS-OFF + i 16 / cells + AT  1 i 16 mod lshift and 0<>  head 0<>  xor if
@@ -195,7 +220,7 @@ TASK:SEMAPHORE GO                   \ the task may end
       repeat
    loop
    FL-COUNT 0 ?do
-      rec MAPS-OFF + i cells + AT 0<>  rec AT 1 i lshift and 0<>  xor if
+      rec MAPS-OFF + i cells + AT 0<>  rec FL-MAP-OFF + AT 1 i lshift and 0<>  xor if
          s" fl-map bit wrong for level" i FAIL
       then
    loop ;
@@ -248,8 +273,16 @@ TASK:SEMAPHORE GO                   \ the task may end
 
 : KEPT-LIVE? ( n -- bool ) {: k:n :} k 1 and 0<> ;
 
-\ The first RECS-N records unheld with REMOTE empty and no kept region, their
-\ lists, and every region a listed block, or a kept block still live, lies in.
+\ Each of the first RECS-N records' kept region none or a listed block.
+: CHECK-KEPT ( -- )
+   s" each finished task's kept region is none or listed" T-LABEL
+   RECS-N @ 0 ?do
+      i REC @ KEPT-OFF + AT {: k:n :}
+      k 0=  k LISTED?  or TTRUE
+   loop ;
+
+\ The first RECS-N records unheld, REMOTE empty, kept region none or listed;
+\ their lists; and each region a listed or still-live kept block lies in.
 : CHECK ( bool -- )
    {: live:bool :}
    0 BAD !  0 ENTRIES-N !  0 REGIONS-N !  0 FREE-N !
@@ -258,11 +291,10 @@ TASK:SEMAPHORE GO                   \ the task may end
       i REC @ CLAIM-OFF + AT UNHELD T=
       s" each finished task's REMOTE is empty" T-LABEL
       i REC @ REMOTE-OFF + AT 0 T=
-      s" each finished task's kept region is NULL" T-LABEL
-      i REC @ KEPT-OFF + AT 0 T=
       i REC @ CHECK-LISTS
    loop
    ['] ENTRIES ENTRIES-N @ SORTED  DUPLICATES
+   CHECK-KEPT
    live if
       KEEP 2 * 0 ?do i KEPT-LIVE? if i KEPT @ 16 - REGION+ then loop
    then
@@ -325,18 +357,84 @@ TASK:SEMAPHORE GO                   \ the task may end
       s" the ended task's record is unheld with REMOTE empty" T-LABEL
       ENDED-REC @ CLAIM-OFF + AT UNHELD T=
       ENDED-REC @ REMOTE-OFF + AT 0 T=
-      s" the ended task's kept region is NULL" T-LABEL
-      ENDED-REC @ KEPT-OFF + AT 0 T=
       TAKEN TASK:SEMAPHORE-DESTROY  GO TASK:SEMAPHORE-DESTROY
       REC+
    loop
    0 0= 0= CHECK ;
+
+\ The records held now, of every index taken.
+: HELD-N ( -- n )
+   0  UNUSED 1 ?do i REC-AT CLAIM-OFF + AT HELD = if 1+ then loop ;
+
+\ Takes a large block, the task's only take, then parks until main has counted.
+: TAKE-BIG ( -- )
+   BIG BLOCK-HEAP:TAKE P>N BIG-P !
+   TAKEN TASK:SIGNAL-SEM
+   GO TASK:WAIT-SEM
+   0 TASK:RETURN ;
+
+: FREE-BIG ( -- ) BIG-P @ N>P BLOCK-HEAP:FREE  0 TASK:RETURN ;
+
+: LARGE ( -- )
+   0 TAKEN TASK:SEMAPHORE-INIT  0 GO TASK:SEMAPHORE-INIT
+   HELD-N {: before:n :}
+   s" a task whose only take is large claims no record" T-LABEL
+   ['] TAKE-BIG WORKER-A TASK:ACTIVATE
+   TAKEN TASK:WAIT-SEM
+   HELD-N before T=
+   GO TASK:SIGNAL-SEM
+   WORKER-A TASK:JOIN JOIN-CODE 0 T=
+   TAKEN TASK:SEMAPHORE-DESTROY  GO TASK:SEMAPHORE-DESTROY
+   s" REFIT within a large block's mapping holds, past it does not" T-LABEL
+   BIG-P @ N>P BIG BIG 4096 + BLOCK-HEAP:REFIT TTRUE
+   BIG-P @ N>P BIG 4096 + BIG $10000 + BLOCK-HEAP:REFIT 0= TTRUE
+   s" a large block taken in one task is freed in another" T-LABEL
+   ['] FREE-BIG WORKER-B TASK:ACTIVATE
+   WORKER-B TASK:JOIN JOIN-CODE 0 T= ;
+
+: FREE-PARKED ( -- )
+   PARKS 0 ?do i PARKED-P @ N>P BLOCK-HEAP:FREE loop ;
+
+\ Takes one block into its cell, then parks until main has freed it.
+: PARKER ( ^n -- )
+   {: cell:^ :}
+   64 BLOCK-HEAP:TAKE P>N cell !
+   TAKEN TASK:SIGNAL-SEM
+   GO TASK:WAIT-SEM
+   0 TASK:RETURN ;
+
+: PARK-ALL ( -- )
+   0 TAKEN TASK:SEMAPHORE-INIT  0 GO TASK:SEMAPHORE-INIT
+   PARKS 0 ?do i PARKED-P ['] PARKER i PARKERS @ TASK:ACTIVATE-WITH loop
+   PARKS 0 ?do TAKEN TASK:WAIT-SEM loop ;
+
+: END-ALL ( -- )
+   PARKS 0 ?do GO TASK:SIGNAL-SEM loop
+   s" each parked task ends" T-LABEL
+   PARKS 0 ?do i PARKERS @ TASK:JOIN JOIN-CODE 0 T= loop
+   TAKEN TASK:SEMAPHORE-DESTROY  GO TASK:SEMAPHORE-DESTROY ;
+
+\ Index 96 is chunk 2's first.
+: REUSE ( -- )
+   PARKS 0 ?do TASK:MIN-STACK TASK:NEW i PARKERS ! loop
+   PARK-ALL
+   s" the parked tasks' records reach chunk 2" T-LABEL
+   UNUSED 96 > TTRUE
+   FREE-PARKED  END-ALL
+   UNUSED {: made:n :}
+   PARK-ALL
+   s" new tasks claim released records and make none" T-LABEL
+   UNUSED made T=
+   FREE-PARKED  END-ALL
+   PARKS 0 ?do i PARKERS @ TASK:FREE loop ;
 
 : RUN ( -- )
    T-RESET
    HAND-OVER
    PARKED
    ENDINGS
+   LARGE
+   REUSE
    T-REPORT ;
 
 RUN

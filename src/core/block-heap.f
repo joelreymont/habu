@@ -6,21 +6,27 @@
 \ payload holds its free-list links. A region is one block when mapped and
 \ ends in a header of size 0, which no block has, so no merge crosses it. A
 \ freed block merges with a free neighbour on each side; a region that is one
-\ free block again is unmapped, but for one of REGION-BYTES the lists keep, so
-\ a take and free on an empty heap do not map and unmap a region each time.
+\ free block again is unmapped, but for one the lists keep, so a take and free
+\ on an empty heap do not map and unmap a region each time.
 \ Free blocks are listed by class, 16 to each power of two. A request, rounded
 \ up to 16 bytes, takes the first block on the lowest list whose every block
 \ holds it, and gives back what it does not use when that is at least
-\ MIN-BLOCK. A region is REGION-BYTES, or as many 64 KiB pages as a larger
-\ request takes.
+\ MIN-BLOCK. A region is REGION-BYTES; a request over LARGE is a mapping of its
+\ own, in no heap.
 \
 \ Each DATA region, main's and each task's, takes from a heap of its own: a
-\ record of lists in a 64 KiB mapping of its own, never unmapped, which the
-\ region's band cell names from its first take. The take claims an unheld
-\ record from a table of SLOTS records, else maps one into the next empty
-\ slot; RELEASE gives it up with its lists, for the next claimer. A block's
-\ size cell carries its heap's index in the table above INDEX-SHIFT, every
-\ block of a region the index of the heap that mapped it.
+\ record of lists, which the region's own cell names from its first take.
+\ Records are numbered from 1, in chunks never unmapped: chunk k holds 32 << k
+\ records, as many as all the chunks before it and 32 more, and directory
+\ cell k holds its address. Index n is in chunk k, the bit length of
+\ (n >> 5) + 1 less one, at n less the (2^k - 1) << 5 records of the chunks
+\ before. Index 0's place holds the table header. A take claims a record from
+\ the free stack of released ones, else takes the first index never taken,
+\ its chunk linked first, so every index below it is mapped. RELEASE pushes
+\ the record with its lists and kept region, for the next claimer: a released
+\ record holds one region, on Windows committed whole. A block's size cell
+\ carries its heap's index above INDEX-SHIFT, every block of a region the
+\ index of the heap that mapped it.
 \
 \ Only a heap's holder touches its lists. A record's CLAIM is UNHELD or HELD,
 \ and its REMOTE is the head of a stack of blocks other regions freed, linked
@@ -30,17 +36,24 @@
 \ head to the block, retried until it wins. Drain, by the holder: atomic-cas
 \ of the head to 0, then the chain it took freed onto the lists. Unclaim:
 \ atomic! of UNHELD. Settle, after a Push or an Unclaim: while an atomic@ of
-\ REMOTE finds blocks and a Claim wins, Drain, unmap the kept region and
-\ Unclaim, so no unheld heap keeps blocks on REMOTE or an empty region. A region
-\ drains its own heap when FIND misses.
+\ REMOTE finds blocks and a Claim wins, Drain and Unclaim, so no unheld heap
+\ keeps blocks on REMOTE. A region drains its own heap when FIND misses.
+\ The free stack's head is a count from bit 32 over the top index; every pop
+\ and push adds one to the count, so a pop's atomic-cas fails when any pop or
+\ push won since it read the head, short of 2^32 of them, the one case in
+\ which its plain load of the top's link may be stale. A claim sets aside
+\ each record it pops that a settler holds, chained through link, and pushes
+\ them back before it answers.
 \ STORAGE CLASS. PROCESS-WIDE: each heap has one holder at a time, its region
 \ or a thread settling it, and no lock; a region takes, frees and refits its
 \ own blocks with plain loads and stores. The table's cell is a header cell of
-\ main's region, 0 in a built image as the band cell is, so a save holds no
-\ heap. A build's in-process copy of this file shares the table and the
-\ records with the engine running it, so their layouts change only through a
-\ staged landing. A fork child has only the forking thread: a heap another
-\ region held stays HELD, and blocks of it the child frees stay on its REMOTE.
+\ main's region, 0 in a built image as the own cell is, so a save holds no
+\ heap. A build runs this file over the running engine's cells: a table or
+\ record of another layout takes another table cell and own cell. A fork
+\ child has only the forking thread: a heap another thread held stays HELD,
+\ one on the free stack set aside by every claim, and blocks of it the child
+\ frees stay on its REMOTE; a record another thread had popped, set aside or
+\ was releasing at the fork is lost in the child only.
 \ CALLER-OWNED: the caller frees each block it takes.
 
 package BLOCK-HEAP
@@ -63,11 +76,13 @@ CAST: BLOCK> ( ^block -- ^u8 )
 16 constant HEAD                    \ the header: prev and size
 16 constant GRAIN                   \ payload alignment and size step
 1 constant FREE-BIT
+2 constant MAPPED-BIT
 HEAD GRAIN + constant MIN-BLOCK     \ the least block a split leaves
-$FFFF constant PAGE-MASK            \ a region is whole 64 KiB pages
+$FFFF constant PAGE-MASK            \ a mapped block is whole 64 KiB pages
 \ 1 MiB: test/wasm/heap-test.f's churn grew Wasm memory least with it,
 \ 99.6 MB against 107.0 MB at 64 KiB and 109.1 MB at 8 MiB; its REGION copies it
-$100000 constant REGION-BYTES
+20 constant REGION-BITS
+1 REGION-BITS lshift constant REGION-BYTES
 \ A larger request than MOST is rejected: past Wasm's memory32, or a 64-bit
 \ host's user address space.
 HB-TARGET-WASM? [if] 32 constant MOST-BITS [then]
@@ -77,19 +92,29 @@ HB-TARGET-WASM? 0= [if] 47 constant MOST-BITS [then]
 4 constant SL-BITS                  \ 16 classes per power of two
 1 SL-BITS lshift constant SL-COUNT
 SL-COUNT GRAIN * constant SMALL     \ below it, classes are GRAIN apart
-MOST-BITS 6 - constant FL-COUNT     \ classes up to MOST rounded up
+REGION-BITS 7 - constant FL-COUNT   \ classes up to a region's one block
+\ The most a heap block takes, the least size of a region's top class: a
+\ larger one's class rounded up is past FL-COUNT's levels.
+REGION-BYTES  REGION-BYTES SL-BITS 1+ rshift  - constant LARGE
 
-\ A size cell's bits from INDEX-SHIFT up hold its heap's index, above every
-\ size MOST admits.
-48 constant INDEX-SHIFT
-1 64 INDEX-SHIFT - lshift constant SLOTS
-SLOTS 1- INDEX-SHIFT lshift constant INDEX-MASK
+\ A heap block's size cell holds its heap's index from INDEX-SHIFT up, above
+\ every size a region holds; a mapped block's holds its size alone.
+REGION-BITS constant INDEX-SHIFT
+-1 INDEX-SHIFT lshift constant INDEX-MASK
 INDEX-MASK GRAIN 1- or invert constant SIZE-MASK
 
 FL-COUNT SL-COUNT * cells constant HEADS-BYTES
 FL-COUNT cells constant MAPS-BYTES
-$10000 constant RECORD-BYTES
-SLOTS cells constant TABLE-BYTES
+128 constant LINE                   \ a cache line on Apple's cores, two on others
+LINE 3 cells - constant LINE-REST
+LINE 1 cells - constant FREE-REST
+LINE 3 cells +  MAPS-BYTES +  HEADS-BYTES +
+   LINE 1- +  LINE negate and  constant RECORD-BYTES   \ whole lines
+5 constant FIRST-SHIFT              \ chunk 0 holds 32 records
+\ The top index of the free stack's head and the most index; the count is above.
+$FFFFFFFF constant TOP-MASK
+\ A cell for each of 28 chunks: TOP-MASK's chunk is 27.
+28 cells constant DIR-BYTES
 
 0 constant UNHELD
 1 constant HELD
@@ -97,22 +122,33 @@ SLOTS cells constant TABLE-BYTES
 \ sl-maps is per first level the lists not empty, fl-map the first levels not
 \ empty, kept the empty region the lists keep or none.
 STRUCTURE heap DERIVE addr
+   FIELD claim n
+   FIELD remote nullable<block>
+   FIELD link n                     \ the record below, on the free stack or aside
+   BUFFER line LINE-REST            \ ends line 0, all that other threads touch
+   FIELD index n
    FIELD fl-map n
    FIELD kept nullable<block>
-   FIELD index n
-   FIELD claim n
-   BUFFER heads HEADS-BYTES
    BUFFER sl-maps MAPS-BYTES
-   FIELD remote nullable<block>
+   BUFFER heads HEADS-BYTES
 ;STRUCTURE
 
-CAST: >HEAP ( ^u8 -- ^heap )
-CAST: >LINKS ( ^u8 -- ^nullable<block> )
-CAST: >SLOTS ( ^u8 -- ^nullable<heap> )
-CAST: >BAND ( ^u8 -- ^nullable<heap> )
-CAST: >TABLE ( ^u8 -- ^nullable<nullable<heap>> )
+\ free: the free stack's head, alone on its line as every claim and release
+\ writes it; unused: the first index never taken; dir: chunk k's address or 0.
+STRUCTURE header DERIVE addr
+   FIELD free n
+   BUFFER free-line FREE-REST
+   FIELD unused n
+   BUFFER dir DIR-BYTES
+;STRUCTURE
 
-: TABLE ( -- ^nullable<nullable<heap>> ) MAIN-REGION BLOCK-HEAP-ABI:TABLE-CELL + >TABLE ;
+CAST: >HEAP ( n -- ^heap )
+CAST: >HEADER ( ^u8 -- ^header )
+CAST: >LINKS ( ^u8 -- ^nullable<block> )
+CAST: >BAND ( ^u8 -- ^nullable<heap> )
+CAST: >TABLE ( ^u8 -- ^nullable<header> )
+
+: TABLE ( -- ^nullable<header> ) MAIN-REGION BLOCK-HEAP-ABI:RECORDS-CELL + >TABLE ;
 
 
 \ The highest set bit of a nonzero n.
@@ -125,6 +161,8 @@ CAST: >TABLE ( ^u8 -- ^nullable<nullable<heap>> )
 : NEXT ( ^block -- ^block ) dup PAYLOAD swap SIZE-OF + >BLOCK ;
 : END? ( ^block -- bool ) BLOCK-SIZE @ 0= ;
 : TAG ( ^block -- n ) BLOCK-SIZE @ INDEX-MASK and ;
+: MAPPED? ( ^block -- bool ) BLOCK-SIZE @ MAPPED-BIT and 0 <> ;
+: MAPPED-SIZE ( ^block -- n ) BLOCK-SIZE @ GRAIN 1- invert and ;
 
 \ Stores a size, FREE-BIT or'ed in or not, keeping the block's index.
 : SIZE! ( n ^block -- )
@@ -132,8 +170,6 @@ CAST: >TABLE ( ^u8 -- ^nullable<nullable<heap>> )
    b TAG v or b BLOCK-SIZE ! ;
 
 : ROUND ( n -- n ) GRAIN 1- + GRAIN negate and GRAIN max ;
-
-: SLOT ( ^nullable<heap> n -- ^nullable<heap> ) record-at ;
 
 : HEADS ( ^heap n -- ^nullable<block> )
    cells swap HEAP-HEADS span> drop + >LINKS ;
@@ -218,9 +254,6 @@ CAST: >TABLE ( ^u8 -- ^nullable<nullable<heap>> )
    h  up SL-COUNT *  h up SL-MAPS @ trailing-zeros +  HEADS @ ;
 
 
-: REGION-OF ( ^block -- n ) SIZE-OF HEAD 2 * + ;
-
-
 : UNMAP ( ^u8 n -- )
    munmap 0< if
       s" block heap: unmapping this process's own mapping failed"
@@ -228,25 +261,33 @@ CAST: >TABLE ( ^u8 -- ^nullable<nullable<heap>> )
    then ;
 
 
-\ A region of a heap holding a size, as one used block before its end header.
-: MAP-REGION ( ^heap n -- ^block )
-   {: h:^ len:n :}
-   len HEAD 2 * + PAGE-MASK + PAGE-MASK invert and  REGION-BYTES max {: bytes:n :}
-   bytes map-anon 0< if
-      drop bytes s" a heap block" REJECTION:MAP-PASS
+\ A region of a heap, as one used block before its end header.
+: MAP-REGION ( ^heap -- ^block )
+   {: h:^ :}
+   REGION-BYTES map-anon 0< if
+      drop REGION-BYTES s" a heap block" REJECTION:MAP-PASS
    then >BLOCK {: b:^ :}
    NULLABLE:NONE b BLOCK-PREV !
-   bytes HEAD 2 * -  h HEAP-INDEX @ INDEX-SHIFT lshift or  b BLOCK-SIZE !
+   REGION-BYTES HEAD 2 * -  h HEAP-INDEX @ INDEX-SHIFT lshift or  b BLOCK-SIZE !
    b NEXT {: end:^ :}
    b NULLABLE:SOME end BLOCK-PREV !
    0 end BLOCK-SIZE !
    b ;
 
+\ A block in a mapping of its own; it reads zero.
+: MAP-BLOCK ( n -- ^u8 )
+   HEAD + PAGE-MASK + PAGE-MASK invert and {: bytes:n :}
+   bytes map-anon 0< if
+      drop bytes s" a heap block" REJECTION:MAP-PASS
+   then >BLOCK {: b:^ :}
+   bytes HEAD -  MAPPED-BIT or  b BLOCK-SIZE !
+   b PAYLOAD ;
+
 
 \ A region that is one free block again.
 : UNMAP-REGION ( ^block -- )
    {: b:^ :}
-   b BLOCK>  b REGION-OF  UNMAP ;
+   b BLOCK> REGION-BYTES UNMAP ;
 
 
 \ Marks a block free and merges it with each free neighbour; answers the
@@ -292,32 +333,92 @@ CAST: >TABLE ( ^u8 -- ^nullable<nullable<heap>> )
 
 
 \ Whether a free block is the whole region its heap's lists keep: the first
-\ region of REGION-BYTES emptied while none is kept.
+\ region emptied while none is kept.
 : KEEP? ( ^heap ^block -- bool )
    {: h:^ b:^ :}
-   b REGION-OF REGION-BYTES <> if false exit then
    h HEAP-KEPT @ MATCH nullable
       none OF b NULLABLE:SOME h HEAP-KEPT ! true ENDOF
       some OF drop false ENDOF
    ;MATCH ;
 
 
-\ The table, mapped by the first take; a racing loser unmaps its own.
-: TABLE@ ( -- ^nullable<heap> )
+\ The chunk of index n.
+: CHUNK-OF ( n -- n ) FIRST-SHIFT rshift 1+ LOG2 ;
+
+\ The index of chunk k's first record.
+: CHUNK-BASE ( n -- n ) 1 swap lshift 1- FIRST-SHIFT lshift ;
+
+: CHUNK-BYTES ( n -- n ) 1 FIRST-SHIFT lshift swap lshift RECORD-BYTES * ;
+
+\ Chunk k, mapped; a fresh mapping reads zero.
+: MAP-CHUNK ( n -- ^u8 )
+   CHUNK-BYTES {: bytes:n :}
+   bytes map-anon 0< if
+      drop bytes s" a heap record" REJECTION:MAP-PASS
+   then ;
+
+: DIR ( ^header n -- ^n ) cells swap HEADER-DIR span> drop + cell-view ;
+
+\ The table, mapped with chunk 0 by the first take; a racing loser unmaps its
+\ own.
+: TABLE@ ( -- ^header )
    TABLE {: cell:^ :}
    cell atomic@ MATCH nullable
       none OF ENDOF
       some OF exit ENDOF
    ;MATCH
-   TABLE-BYTES map-anon 0< if
-      drop TABLE-BYTES s" a heap table" REJECTION:MAP-PASS
-   then >SLOTS {: mine:^ :}
+   0 MAP-CHUNK {: bytes:^ :}
+   bytes >HEADER {: mine:^ :}
+   bytes NULL-PTR -  mine 0 DIR !
+   1 mine HEADER-UNUSED !
    NULLABLE:NONE  mine NULLABLE:SOME  cell atomic-cas MATCH nullable
       none OF mine ENDOF
-      some OF mine byte-view TABLE-BYTES UNMAP ENDOF
+      some OF bytes 0 CHUNK-BYTES UNMAP ENDOF
    ;MATCH ;
 
-: HEAP-OF ( ^block -- nullable<heap> ) TABLE@  swap INDEX-OF  SLOT @ ;
+\ The record of index n, of a linked chunk.
+: RECORD ( n -- ^heap )
+   {: n:n :}
+   n CHUNK-OF {: k:n :}
+   TABLE@ k DIR atomic@  n k CHUNK-BASE - RECORD-BYTES *  +  >HEAP ;
+
+: HEAP-OF ( ^block -- ^heap ) INDEX-OF RECORD ;
+
+\ Links chunk k when its directory cell holds none; a loser of the atomic-cas
+\ unmaps its own.
+: CHUNK-LINK ( n -- )
+   {: k:n :}
+   TABLE@ k DIR {: slot:^ :}
+   slot atomic@ 0<> if exit then
+   k MAP-CHUNK {: bytes:^ :}
+   0  bytes NULL-PTR -  slot atomic-cas 0<> if bytes k CHUNK-BYTES UNMAP then ;
+
+
+\ The head after h with top as its top, its count one more.
+: NEXT-HEAD ( n n -- n ) {: h:n top:n :}
+   h TOP-MASK invert and  TOP-MASK 1+ +  top or ;
+
+\ One pop from head h: the top index, 0 for an empty stack, and false when
+\ another pop or push changed the head first.
+: POP-FROM ( ^n n -- n bool ) {: head:^ h:n :}
+   h TOP-MASK and {: top:n :}
+   top 0= if 0 true exit then
+   top RECORD HEAP-LINK @ {: below:n :}
+   h  h below NEXT-HEAD  head atomic-cas h =
+   top swap ;
+
+: FREE-POP ( -- n )
+   TABLE@ HEADER-FREE {: head:^ :}
+   begin head head atomic@ POP-FROM 0= while drop repeat ;
+
+\ One push of index n onto head h; false when it lost.
+: PUSH-ONTO ( ^n n n -- bool ) {: head:^ n:n h:n :}
+   h TOP-MASK and  n RECORD HEAP-LINK !
+   h  h n NEXT-HEAD  head atomic-cas h = ;
+
+: FREE-PUSH ( n -- ) {: n:n :}
+   TABLE@ HEADER-FREE {: head:^ :}
+   begin head n head atomic@ PUSH-ONTO until ;
 
 
 \ Whether the claim moved a record from UNHELD to HELD. A held record is only
@@ -327,68 +428,52 @@ CAST: >TABLE ( ^u8 -- ^nullable<nullable<heap>> )
    cell atomic@ UNHELD <> if false exit then
    UNHELD HELD cell atomic-cas UNHELD = ;
 
-\ A record the scan claimed, else none and the first empty slot: records are
-\ published in slot order, so the held slots are a prefix.
-: SCAN ( ^nullable<heap> -- nullable<heap> n )
-   {: t:^ :}
-   SLOTS 0 ?do
-      t i SLOT atomic@
-      dup MATCH nullable
-         none OF i unloop exit ENDOF
-         some OF CLAIM? if i unloop exit then ENDOF
-      ;MATCH
-      drop
-   loop
-   NULLABLE:NONE SLOTS ;
+\ Index i, its chunk linked first, taken unless another claim took it.
+: FRESH-AT ( ^n n -- bool ) {: cell:^ i:n :}
+   i TOP-MASK > if RECORD-BYTES s" a heap record" REJECTION:MAP-PASS then
+   i CHUNK-OF CHUNK-LINK
+   i i 1+ cell atomic-cas i = ;
 
-\ Whether a held record went into the first empty slot from one on; its
-\ index is the slot.
-: PUBLISH ( ^nullable<heap> ^heap n -- bool )
-   {: t:^ h:^ from:n :}
-   SLOTS from ?do
-      i h HEAP-INDEX !
-      NULLABLE:NONE h NULLABLE:SOME t i SLOT atomic-cas NULLABLE:NONE = if
-         true unloop exit
-      then
-   loop
-   false ;
-
-\ A held record.
-: NEW-RECORD ( -- ^heap )
-   RECORD-BYTES map-anon 0< if
-      drop RECORD-BYTES s" a heap record" REJECTION:MAP-PASS
-   then >HEAP {: h:^ :}
+\ The first index never taken, held. Its index and HELD are plain stores: no
+\ other thread reaches the record before its holder hands out a block of it.
+: FRESH ( -- ^heap )
+   TABLE@ HEADER-UNUSED {: cell:^ :}
+   begin cell atomic@ dup cell swap FRESH-AT 0= while drop repeat
+   {: n:n :}
+   n RECORD {: h:^ :}
+   n h HEAP-INDEX !
    HELD h HEAP-CLAIM !
    h ;
 
-\ A record for a take of n bytes: an unheld one claimed, else a new one;
-\ with every slot held, rejected as a failed mapping is.
-: CLAIM ( n -- ^heap )
-   {: len:n :}
-   TABLE@ {: t:^ :}
-   t SCAN {: found from:n :}
-   found MATCH nullable
-      none OF ENDOF
-      some OF exit ENDOF
-   ;MATCH
-   from SLOTS < if
-      NEW-RECORD {: h:^ :}
-      t h from PUBLISH if h exit then
-      h byte-view RECORD-BYTES UNMAP
-   then
-   len s" a heap block" REJECTION:MAP-PASS ;
+\ Pushes back each record of an aside list, newest first, reading its link
+\ before the push rewrites it.
+: PUSH-BACK ( n -- )
+   begin dup 0<> while
+      dup RECORD HEAP-LINK @  swap FREE-PUSH
+   repeat drop ;
+
+\ A popped record a settler holds put on the aside list, which it now heads.
+: ASIDE ( n n ^heap -- n ) rot swap HEAP-LINK ! ;
+
+\ A held record: one popped from the free stack and claimed, else a fresh one.
+: CLAIM ( -- ^heap )
+   0
+   begin FREE-POP dup 0<> while
+      dup RECORD dup CLAIM? if nip swap PUSH-BACK exit then
+      ASIDE
+   repeat
+   drop PUSH-BACK FRESH ;
 
 : BAND ( ^u8 -- ^nullable<heap> ) BLOCK-HEAP-ABI:HEAP-OFF + >BAND ;
 
-\ The running region's heap, claimed by its first take of n bytes.
-: OWN ( n -- ^heap )
-   {: len:n :}
+\ The running region's heap, claimed by its first take.
+: OWN ( -- ^heap )
    data-base BYTE-VIEW BAND {: cell:^ :}
    cell @ MATCH nullable
       none OF ENDOF
       some OF exit ENDOF
    ;MATCH
-   len CLAIM dup NULLABLE:SOME cell ! ;
+   CLAIM dup NULLABLE:SOME cell ! ;
 
 \ The running region's heap, none before its first take.
 : OWN@ ( -- nullable<heap> ) data-base BYTE-VIEW BAND @ ;
@@ -440,14 +525,7 @@ CAST: >TABLE ( ^u8 -- ^nullable<nullable<heap>> )
    begin dup b BLOCK-NEXT-FREE !  dup it cell atomic-cas  tuck <> while repeat
    drop ;
 
-: LET-GO ( ^heap -- )
-   {: h:^ :}
-   h DRAIN
-   h HEAP-KEPT @ MATCH nullable
-      none OF ENDOF
-      some OF dup h swap REMOVE  UNMAP-REGION ENDOF
-   ;MATCH
-   h UNCLAIM ;
+: LET-GO ( ^heap -- ) dup DRAIN UNCLAIM ;
 
 : SETTLE ( ^heap -- )
    {: h:^ :}
@@ -486,12 +564,13 @@ CAST: >TABLE ( ^u8 -- ^nullable<nullable<heap>> )
 public
 
 \ A block of n bytes, zeroed: a block from the lists is cleared, one from a
-\ fresh region reads zero already.
+\ fresh mapping reads zero already.
 : TAKE ( n -- ^u8 )
    {: len:n :}
    len CHECK
    len ROUND {: want:n :}
-   len OWN {: h:^ :}
+   want LARGE > if want MAP-BLOCK exit then
+   OWN {: h:^ :}
    h want SEARCH MATCH nullable
       none OF ENDOF
       some OF {: found:^ :}
@@ -503,53 +582,56 @@ public
          p exit
       ENDOF
    ;MATCH
-   h want MAP-REGION {: b:^ :}
+   h MAP-REGION {: b:^ :}
    h b want TRIM
    b PAYLOAD ;
 
 
-\ Whether p's block, holding old bytes, now holds new where it lies, the added
-\ bytes zeroed; false leaves it as it was. Another heap's block is not resized.
+\ Whether p's block, of old bytes, holds new where it lies, the added bytes
+\ zeroed. Only the running heap's block grows; a mapped one has its mapping.
 : REFIT ( ^u8 n n -- bool )
    {: p:^ old:n new:n :}
    new MOST > if false exit then
    p OWNER {: b:^ :}
    new ROUND {: want:n :}
-   OWN@ MATCH nullable
-      none OF ENDOF
-      some OF {: h:^ :}
-         h b MINE? if h b want ABSORB  h b want TRIM then
-      ENDOF
-   ;MATCH
-   want b SIZE-OF > if false exit then
+   b MAPPED? if
+      b MAPPED-SIZE
+   else
+      OWN@ MATCH nullable
+         none OF ENDOF
+         some OF {: h:^ :}
+            h b MINE? if h b want ABSORB  h b want TRIM then
+         ENDOF
+      ;MATCH
+      b SIZE-OF
+   then
+   want < if false exit then
    new old > if p old + new old - >span ARENA-ZERO then
    true ;
 
 
-\ A block of the running region's heap is put; another heap's is pushed on
-\ that heap's REMOTE, which is then settled.
+\ A mapped block is unmapped; a block of the running region's heap is put;
+\ another heap's is pushed on that heap's REMOTE, which is then settled.
 : FREE ( ^u8 -- )
    OWNER {: b:^ :}
+   b MAPPED? if b BLOCK>  b MAPPED-SIZE HEAD +  UNMAP exit then
    OWN@ MATCH nullable
       none OF ENDOF
       some OF dup b MINE? if b PUT exit then drop ENDOF
    ;MATCH
-   b HEAP-OF MATCH nullable
-      none OF
-         s" block heap: FREE of a block TAKE did not give"
-         EXIT-STATUS:INTERNAL die
-      ENDOF
-      some OF dup b PUSH  SETTLE ENDOF
-   ;MATCH ;
+   b HEAP-OF dup b PUSH  SETTLE ;
 
 
-\ Lets go of the heap of the region at the base, if it has one, for the next
-\ claimer, then settles it.
+\ Lets go of the heap of the region at the base, if it has one, settles it
+\ and pushes it on the free stack for the next claimer.
 : RELEASE ( ^u8 -- )
    BAND {: cell:^ :}
    cell @ MATCH nullable
       none OF ENDOF
-      some OF NULLABLE:NONE cell !  dup LET-GO  SETTLE ENDOF
+      some OF
+         NULLABLE:NONE cell !
+         dup LET-GO  dup SETTLE  HEAP-INDEX @ FREE-PUSH
+      ENDOF
    ;MATCH ;
 
 seal-package

@@ -779,45 +779,69 @@ copy.
 
 ## BlockHeap
 
-`BlockHeap.tla` models the claims and remote frees of the block heap's
-per-region heaps (`src/core/block-heap.f`). Each region holds a heap record
-of its own, claimed at its first TAKE and released when the region ends; a
-thread stands for the region it runs. A record's CLAIM is FREE or HELD and
-its REMOTE a stack of blocks other threads freed. A region claims a
-published record by atomic-cas of its CLAIM, or publishes a new one by
-atomic-cas into the next empty slot of the index table; the holder takes
-from its bins, its lists or a region it maps, frees its own blocks to its
-bins, flushes them, drains its REMOTE, and unmaps an empty region. The bins
-(TakeBin, FreeOwn to a bin, Flush) are modelled ahead of the code, which has
-none yet. A free of another heap's block pushes it on that
-heap's REMOTE by atomic-cas, then settles; at its end a region flushes,
-drains, stores FREE by atomic!, then settles. Settle drains and unclaims
-the heap while its REMOTE is not empty and a claim of it wins. It proves
-that no two threads hold a heap at once and a held heap's CLAIM is HELD
-(OnlyHolder: every step that changes a heap's bins or lists is its
-holder's), that every block a mapped region holds is in exactly one of
-live, its own heap's bins, lists or REMOTE (Partition), and that a FREE
-heap with blocks on its REMOTE has them drained or is held (NoStranded).
-The steps that run on once begun, a release's store and each step of
-Settle, are weakly fair; a region's own steps are not. The header says why
-one atomic step per atomic-cas, release store or acquire load is sound on
-arm64 and x86-64. The bounds are two threads, two heaps and three blocks;
-the header says why they suffice.
+`BlockHeap.tla` models the claims, releases and remote frees of the block
+heap's per-region heaps (`src/core/block-heap.f`). Each region holds a heap
+record of its own, claimed at its first TAKE and released when the region
+ends; a thread stands for the region it runs. A record's CLAIM is FREE or
+HELD and its REMOTE a stack of blocks other threads freed. Released records
+sit on a free stack whose head is a count and the top record, the count one
+more at every pop and push. A claim pops the stack: it reads the head, then
+the top's link, then atomic-cas'es the head to that link; it then claims the
+record popped by atomic-cas of its CLAIM, or, when a settler holds it, sets
+it aside on a list of its own and pops again. With the stack empty it pushes
+back the records it set aside and takes the record numbered `unused` by
+atomic-cas, rejected past the last record; having won a record it pushes
+back its aside records too. The holder takes from its lists or a region it
+maps, frees its own blocks to its lists, drains its REMOTE and unmaps an
+empty region. A free of another record's block pushes it on that record's
+REMOTE by atomic-cas, then settles; at its end a region drains, stores FREE
+by atomic!, settles, then pushes the record on the free stack with its
+lists. Settle drains and unclaims the record while its REMOTE is not empty
+and a claim of it wins. It proves that no two threads hold a record at once
+and a held record's CLAIM is HELD (OnlyHolder: every step that changes a
+record's lists is its holder's), that every block a mapped region holds is
+in exactly one of live, its own record's lists or REMOTE (Partition), that
+every record taken is in exactly one of a region's own, the free stack, a
+claim's aside list, popped and not yet claimed, or being released (Kept),
+that a FREE record with blocks on its REMOTE has them drained or is held
+(NoStranded), that a claim's aside list is the chain its links make
+(AsideLinked), and that a claim returns unless other threads' pops, pushes
+and fresh takes keep beating it (ClaimEnds; the claim is lock-free, not
+wait-free). A claim's steps, a
+release's and each step of Settle are weakly fair; a region's own steps are
+not. The header says why one atomic step per atomic-cas, release store,
+acquire load or link load is sound on arm64 and x86-64.
 
-Check it from the repository root:
+`BlockHeap.cfg` checks every property with two threads, two records, three
+blocks and two pops; `BlockHeap-aba.cfg` checks the invariants with three
+threads, two records, one block and three pops: two pops let a pop's head
+come back to it with its top's link stale, and a third lets that link name a
+record another region holds. Each config says why its bounds suffice. Check them from the repository root:
 
 ```sh
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/BlockHeap.cfg spec/BlockHeap.tla
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/BlockHeap-aba.cfg spec/BlockHeap.tla
 ```
 
 A pass ends "Model checking completed. No error has been found."
 
-Two mutants, each a copy of `BlockHeap.cfg` with one constant changed, must
-fail: `PushSettles = FALSE`, a push that does not settle, is expected to
-violate NoStranded, a block pushed on a FREE heap staying there; `ClaimCas
-= FALSE`, every claim a plain read of FREE and then a store of HELD, is
-expected to violate OnlyHolder, two regions both reading FREE and both
-storing HELD.
+Four mutants, each a copy of a config with one constant changed, must fail:
+
+- `PushSettles = FALSE` on `BlockHeap.cfg`, a push that does not settle, is
+  expected to violate NoStranded, a block pushed on a FREE record staying
+  there.
+- `ClaimCas = FALSE` on `BlockHeap.cfg`, every claim a plain read of FREE and
+  then a store of HELD, is expected to violate OnlyHolder, a claim of a
+  popped record and a settler both reading FREE and both storing HELD.
+- `PushBack = FALSE` on `BlockHeap.cfg`, a claim that forgets the records
+  it set aside, is expected to violate Kept,
+  a record a settler held when it was popped then in no place.
+- `BumpCount = FALSE` on `BlockHeap-aba.cfg`, a pop or push that leaves the
+  head's count alone, is expected to violate Kept: a pop whose head came
+  back swings the head to its stale link, which drops the records pushed
+  since or names a record another region holds. On `BlockHeap.cfg` it
+  passes: while one thread's pop waits, the other cannot hold both the top
+  and the record below it.
 
 ## BearerEntries
 

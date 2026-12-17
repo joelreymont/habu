@@ -1122,16 +1122,18 @@ START constant REQ-OFF
 REQ-OFF 2 cells + constant REM-OFF
 ;package
 
-\ BLOCK-HEAP-ABI is src/core/block-heap.f's per-region cell: the region's heap
-\ record, 0 until the region's first take. TABLE-CELL is a header cell only
-\ main's region uses: the heap table's address, 0 until the first take.
+\ BLOCK-HEAP-ABI is src/core/block-heap.f's cells. HEAP-OFF is a header cell
+\ of every region: the region's heap record, 0 until the region's first take.
+\ RECORDS-CELL is a header cell only main's region uses: the address of the
+\ heap records' first chunk, 0 until the first take. Nothing uses the band
+\ slot at START: a building hb whose heap record lies there still writes it.
 package BLOCK-HEAP-ABI
 public
 1 cells constant BYTES
 OS-TASK-ABI:END constant START
 START BYTES + constant END
-START constant HEAP-OFF
-$3CA0 constant TABLE-CELL
+$3CC0 constant HEAP-OFF
+$3CB8 constant RECORDS-CELL
 ;package
 
 \ FS-PATH-ABI is the FS library's per-task path slots: one block, no band, so

@@ -178,7 +178,8 @@ create TAB
    TASK-TCB-CELL                      1 cells                 CLAIM TASK-TCB-CELL
    TASKS-LIVE-CELL                    1 cells                 CLAIM TASKS-LIVE-CELL
    HIDXP-CELL                         1 cells                 CLAIM HIDXP-CELL
-   BLOCK-HEAP-ABI:TABLE-CELL          1 cells                 CLAIM BLOCK-HEAP-TABLE-CELL
+   BLOCK-HEAP-ABI:RECORDS-CELL        1 cells                 CLAIM BLOCK-HEAP-RECORDS-CELL
+   BLOCK-HEAP-ABI:HEAP-OFF            1 cells                 CLAIM BLOCK-HEAP-OWN-CELL
    REMAP-LOCK-CELL                    1 cells                 CLAIM REMAP-LOCK-CELL
    USER-BAND:AREA-CELL                1 cells                 CLAIM USER-AREA-CELL
    UNCGH-CELL                         1 cells                 CLAIM UNCGH-CELL

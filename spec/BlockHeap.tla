@@ -1,11 +1,16 @@
 ----------------------------- MODULE BlockHeap -----------------------------
-(* The block heap's claims and remote frees: one heap record per region    *)
-(* (src/core/block-heap.f's per-region heaps). A thread here stands for    *)
-(* the region it runs, one region per thread at a time. A region's first   *)
-(* take claims a record; a record's CLAIM is FREE or HELD, and its REMOTE  *)
-(* is a stack of the blocks other threads freed. A block belongs to one    *)
-(* heap, its INDEX, and is in one place: live (held by a thread), in its   *)
-(* heap's bin, on its heap's lists, or on its heap's REMOTE.               *)
+(* The block heap's claims, releases and remote frees: one heap record per *)
+(* region (src/core/block-heap.f's per-region heaps). A thread here stands *)
+(* for the region it runs, one region per thread at a time. A region's     *)
+(* first take claims a record: it pops the free stack of released records, *)
+(* or takes the record numbered `unused` when the stack is empty. A        *)
+(* record's CLAIM is FREE or HELD, and its REMOTE is a stack of the blocks *)
+(* other threads freed. A block belongs to one record, its INDEX, and is   *)
+(* in one place: live (held by a thread), on its record's lists, or on its *)
+(* record's REMOTE. A record taken is in one place: a region's own, on the *)
+(* free stack, set aside by a claim, popped and not yet claimed, or being  *)
+(* released; records are never unmapped, and a released record keeps its   *)
+(* lists for the next claimer.                                             *)
 (*                                                                         *)
 (* Each step below is one atomic step of an interleaving. CLAIM moves      *)
 (* FREE to HELD by atomic-cas and HELD to FREE by atomic!. REMOTE is one   *)
@@ -22,171 +27,201 @@
 (* after every earlier locked store. On both, Unclaim's store of CLAIM     *)
 (* then load of REMOTE and a push's atomic-cas of REMOTE then load of      *)
 (* CLAIM are not reordered, and these accesses are sequentially consistent *)
-(* with each other. A heap's bins and lists are plain cells that change    *)
-(* only between a claim's atomic-cas, which acquires, and the release      *)
-(* store of FREE, by the holder alone (OnlyHolder): the next holder's      *)
-(* acquire sees every write the last made, so each of the holder's steps   *)
-(* on them is one atomic step. A push's link store is released by its      *)
-(* atomic-cas and acquired by the drain's.                                 *)
+(* with each other. A record's lists are plain cells that change only      *)
+(* between a claim's atomic-cas, which acquires, and the release store of  *)
+(* FREE, by the holder alone (OnlyHolder): the next holder's acquire sees  *)
+(* every write the last made, so each of the holder's steps on them is one *)
+(* atomic step. A push's link store is released by its atomic-cas and      *)
+(* acquired by the drain's.                                                *)
 (*                                                                         *)
-(* Every step that changes a heap's bin or lists is guarded by its thread  *)
-(* holding that heap, as its region's heap (own) or while it settles it    *)
-(* (aux); OnlyHolder checks that no two threads hold a heap at once.       *)
-EXTENDS Naturals, FiniteSets
+(* The free stack's head is one cell, a count and the top record's index   *)
+(* (0: empty); every pop and push adds one to the count, modulo TagMod     *)
+(* here and 2^32 in the code. A pop reads the head by atomic@, then the    *)
+(* top's link by a plain load, then atomic-cas'es the head to that link; a *)
+(* push reads the head, stores its top in the record's link by a plain     *)
+(* store, then atomic-cas'es the head to the record; a lost atomic-cas     *)
+(* starts again from the head. A link is written by a push before the      *)
+(* atomic-cas that releases it, or by a claim that popped the record and   *)
+(* sets it aside; the pop's atomic@ of the head acquires the link of the   *)
+(* push that put its top there. A link load that races another thread's    *)
+(* store (the top popped and set aside, or pushed again, since the head    *)
+(* was read) answers the old cell or the new, an aligned cell being        *)
+(* single-copy atomic, and the head has moved, so its count differs and    *)
+(* the pop's atomic-cas fails: a link is used only when the head is still  *)
+(* the one the pop read. So the link load is one step. TagMod is above     *)
+(* every pop and push a run makes, so the count never wraps between a      *)
+(* pop's read and its atomic-cas. A fresh take reads `unused`, links the   *)
+(* chunk holding that record when none is, then atomic-cas'es `unused` up  *)
+(* by one, so every record below `unused`, which the stack, an aside list  *)
+(* or a block may name, is in a linked chunk; the chunks are left out. The *)
+(* fresh record's index and HELD are plain stores that join the            *)
+(* atomic-cas: no other thread reaches the record before its holder hands  *)
+(* out a block of it.                                                      *)
+(*                                                                         *)
+(* Every step that changes a record's lists is guarded by its thread       *)
+(* holding that record, as its region's (own) or while it settles it       *)
+(* (aux); OnlyHolder checks that no two threads hold a record at once.     *)
+EXTENDS Naturals, FiniteSets, Sequences
 
-(* The protocol is PushSettles = TRUE, ClaimCas = TRUE. Two mutants must   *)
-(* each break a property: PushSettles = FALSE ends a push without Settle;  *)
-(* ClaimCas = FALSE makes every claim, a region's and Settle's, a plain    *)
-(* read of FREE and then a store of HELD.                                  *)
-CONSTANTS PushSettles, ClaimCas
+(* Threads, Records, Blocks: the threads, the records `unused` may reach   *)
+(* and the blocks. Pops: the pops of all claims; a lost pop or push needs  *)
+(* another thread's pop or push, and a record is pushed only after a pop   *)
+(* or a fresh take, so a claim's retries end within them. TagMod: the      *)
+(* counts the head tells apart, above 3 * Pops + Records so the count      *)
+(* never wraps within a run.                                               *)
+(*                                                                         *)
+(* The protocol has every switch TRUE. Four mutants must each break a      *)
+(* property: PushSettles = FALSE ends a push without Settle; ClaimCas =    *)
+(* FALSE makes every claim, a claim's of a popped record and Settle's, a   *)
+(* plain read of FREE and then a store of HELD; PushBack = FALSE ends a    *)
+(* claim without pushing back the records it set aside, which its aside    *)
+(* list forgets; BumpCount = FALSE leaves the head's count alone at every  *)
+(* pop and push.                                                           *)
+CONSTANTS Threads, Records, Blocks, Pops, TagMod,
+          PushSettles, ClaimCas, PushBack, BumpCount
 
-(* Two threads, two heaps, three blocks. Every race in the machine is      *)
-(* between two parties on one heap: a holder or settler against one pusher *)
-(* or claimant; a third thread adds a second pusher, whose atomic-cas on   *)
-(* REMOTE is one step like the first's, and whose Settle is the same loop. *)
-(* Two heaps let a thread hold its region's heap while it settles another, *)
-(* the one case of a thread holding two, and let a block be foreign to a   *)
-(* thread that holds a heap. Three blocks let a heap's holder keep a block *)
-(* live across its release while two others are pushed onto that heap,    *)
-(* one before its drain and one in the window between its drain and its   *)
-(* release store, the window Settle closes.                                *)
-Threads == {"t1", "t2"}
-Heaps == 1..2
-Blocks == {"b1", "b2", "b3"}
+Recs == 1..Records
 None == 0
+Empty == [top |-> 0, cnt |-> 0]
+Heads == [top : 0..Records, cnt : 0..(TagMod - 1)]
 
-(* made: the records published, slots 1..made of the index table; claim:  *)
-(* each record's CLAIM; remote: its REMOTE; bin and lists: its bins and    *)
-(* its free lists; home: each block's INDEX, None while no mapped region   *)
-(* holds it; live: the blocks each thread holds; own: the heap of the      *)
-(* thread's region (its band cell); aux: the heap it holds while it        *)
-(* settles; tgt: the heap it settles, or claims by read then store; pc:    *)
-(* its place.                                                              *)
-VARIABLES made, claim, remote, bin, lists, home, live, own, aux, tgt, pc
+(* unused: the first record never taken. claim: each record's CLAIM;       *)
+(* remote: its REMOTE; lists: its free lists; link: its link, the record   *)
+(* below it on the free stack or on a claim's aside list. head: the free   *)
+(* stack's head. home: each block's INDEX, None while no mapped region     *)
+(* holds it; live: the blocks each thread holds; own: the record of the    *)
+(* thread's region (its own cell); aux: the record it holds while it       *)
+(* settles; tgt: the record it settles, popped, or takes fresh; rel: the   *)
+(* record it releases, from its unclaim to its push; aside: the records    *)
+(* its claim set aside, newest first; seen, below: the head a pop or push  *)
+(* read and the link a pop read; pc: its place. History the code does not  *)
+(* hold: pops, the pops of all claims.                                     *)
+VARIABLES unused, claim, remote, lists, link, head, home, live, own, aux,
+          tgt, rel, aside, seen, below, pc, pops
 
-vars == <<made, claim, remote, bin, lists, home, live, own, aux, tgt, pc>>
+vars == <<unused, claim, remote, lists, link, head, home, live, own, aux,
+          tgt, rel, aside, seen, below, pc, pops>>
 
-Places == {"run", "store", "rel", "look", "claim", "sstore", "drain", "free"}
+(* A claim's places: pop before it reads the head, below before it reads   *)
+(* the top's link, take before its atomic-cas, grab before CLAIM? of the   *)
+(* record popped and gstore before the mutant's store of HELD; back before *)
+(* a push of an aside record reads the head and bcas before its            *)
+(* atomic-cas, then run; fback and fbcas the same, then fresh; fresh       *)
+(* before a fresh take reads `unused` and fcas before its atomic-cas.      *)
+Claiming == {"pop", "below", "take", "grab", "gstore", "back", "bcas",
+             "fback", "fbcas", "fresh", "fcas"}
+
+Places == {"run", "rel", "look", "claim", "sstore", "drain", "free",
+           "rpush", "rcas"} \cup Claiming
 
 TypeOK ==
-    /\ made \in 0..Cardinality(Heaps)
-    /\ claim \in [Heaps -> {"FREE", "HELD"}]
-    /\ remote \in [Heaps -> SUBSET Blocks]
-    /\ bin \in [Heaps -> SUBSET Blocks]
-    /\ lists \in [Heaps -> SUBSET Blocks]
-    /\ home \in [Blocks -> Heaps \cup {None}]
+    /\ unused \in 1..(Records + 1)
+    /\ claim \in [Recs -> {"FREE", "HELD"}]
+    /\ remote \in [Recs -> SUBSET Blocks]
+    /\ lists \in [Recs -> SUBSET Blocks]
+    /\ link \in [Recs -> 0..Records]
+    /\ head \in Heads
+    /\ home \in [Blocks -> Recs \cup {None}]
     /\ live \in [Threads -> SUBSET Blocks]
-    /\ own \in [Threads -> Heaps \cup {None}]
-    /\ aux \in [Threads -> Heaps \cup {None}]
-    /\ tgt \in [Threads -> Heaps \cup {None}]
+    /\ own \in [Threads -> Recs \cup {None}]
+    /\ aux \in [Threads -> Recs \cup {None}]
+    /\ tgt \in [Threads -> Recs \cup {None}]
+    /\ rel \in [Threads -> Recs \cup {None}]
+    /\ aside \in [Threads -> Seq(Recs)]
+    /\ seen \in [Threads -> Heads]
+    /\ below \in [Threads -> 0..Records]
     /\ pc \in [Threads -> Places]
+    /\ pops \in 0..Pops
 
 Init ==
-    /\ made = 0
-    /\ claim = [h \in Heaps |-> "FREE"]
-    /\ remote = [h \in Heaps |-> {}]
-    /\ bin = [h \in Heaps |-> {}]
-    /\ lists = [h \in Heaps |-> {}]
+    /\ unused = 1
+    /\ claim = [r \in Recs |-> "FREE"]
+    /\ remote = [r \in Recs |-> {}]
+    /\ lists = [r \in Recs |-> {}]
+    /\ link = [r \in Recs |-> 0]
+    /\ head = Empty
     /\ home = [b \in Blocks |-> None]
     /\ live = [t \in Threads |-> {}]
     /\ own = [t \in Threads |-> None]
     /\ aux = [t \in Threads |-> None]
     /\ tgt = [t \in Threads |-> None]
+    /\ rel = [t \in Threads |-> None]
+    /\ aside = [t \in Threads |-> <<>>]
+    /\ seen = [t \in Threads |-> Empty]
+    /\ below = [t \in Threads |-> 0]
     /\ pc = [t \in Threads |-> "run"]
+    /\ pops = 0
 
 Go(t, p) == pc' = [pc EXCEPT ![t] = p]
 
 Holds(t) == pc[t] = "run" /\ own[t] /= None
 
+(* The head with top r, its count one more. *)
+Bump(r) == [top |-> r,
+            cnt |-> IF BumpCount THEN (head.cnt + 1) % TagMod ELSE head.cnt]
+
+(* The claim goes on to p, run or fresh, once it has pushed back the       *)
+(* records it set aside; the mutant's aside list forgets them.             *)
+Leave(t, p) ==
+    IF aside[t] = <<>>
+    THEN Go(t, p) /\ UNCHANGED aside
+    ELSE IF PushBack
+    THEN Go(t, IF p = "run" THEN "back" ELSE "fback") /\ UNCHANGED aside
+    ELSE Go(t, p) /\ aside' = [aside EXCEPT ![t] = <<>>]
+
 -----------------------------------------------------------------------------
 (* A region's steps, at any time and none fair: a region may stop between  *)
 (* any two.                                                                *)
 
-(* A region's first take claims a published record by atomic-cas of its    *)
-(* CLAIM. With ClaimCas = FALSE it reads FREE here and stores HELD later.  *)
-Claim(t, h) ==
+(* A region's first take starts CLAIM. *)
+Start(t) ==
     /\ pc[t] = "run" /\ own[t] = None
-    /\ h <= made /\ claim[h] = "FREE"
-    /\ IF ClaimCas
-       THEN /\ claim' = [claim EXCEPT ![h] = "HELD"]
-            /\ own' = [own EXCEPT ![t] = h]
-            /\ UNCHANGED <<tgt, pc>>
-       ELSE /\ tgt' = [tgt EXCEPT ![t] = h]
-            /\ Go(t, "store")
-            /\ UNCHANGED <<claim, own>>
-    /\ UNCHANGED <<made, remote, bin, lists, home, live, aux>>
+    /\ Go(t, "pop")
+    /\ UNCHANGED <<unused, claim, remote, lists, link, head, home, live, own,
+                   aux, tgt, rel, aside, seen, below, pops>>
 
-(* The mutant's store of HELD after its read. *)
-Store(t) ==
-    /\ pc[t] = "store"
-    /\ claim' = [claim EXCEPT ![tgt[t]] = "HELD"]
-    /\ own' = [own EXCEPT ![t] = tgt[t]]
-    /\ tgt' = [tgt EXCEPT ![t] = None]
-    /\ Go(t, "run")
-    /\ UNCHANGED <<made, remote, bin, lists, home, live, aux>>
-
-(* Or a new record, HELD before it is published by atomic-cas into the     *)
-(* next empty slot of the index table; a lost slot is tried again at the   *)
-(* next.                                                                   *)
-New(t) ==
-    /\ pc[t] = "run" /\ own[t] = None
-    /\ made < Cardinality(Heaps)
-    /\ made' = made + 1
-    /\ claim' = [claim EXCEPT ![made + 1] = "HELD"]
-    /\ own' = [own EXCEPT ![t] = made + 1]
-    /\ UNCHANGED <<remote, bin, lists, home, live, aux, tgt, pc>>
-
-(* TAKE from the holder's bin, from its lists, or from a region it maps,   *)
-(* whose blocks carry its index.                                           *)
-TakeBin(t, b) ==
-    /\ Holds(t) /\ b \in bin[own[t]]
-    /\ bin' = [bin EXCEPT ![own[t]] = @ \ {b}]
-    /\ live' = [live EXCEPT ![t] = @ \cup {b}]
-    /\ UNCHANGED <<made, claim, remote, lists, home, own, aux, tgt, pc>>
-
+(* TAKE from the holder's lists, or from a region it maps, whose blocks    *)
+(* carry its index.                                                        *)
 TakeList(t, b) ==
     /\ Holds(t) /\ b \in lists[own[t]]
     /\ lists' = [lists EXCEPT ![own[t]] = @ \ {b}]
     /\ live' = [live EXCEPT ![t] = @ \cup {b}]
-    /\ UNCHANGED <<made, claim, remote, bin, home, own, aux, tgt, pc>>
+    /\ UNCHANGED <<unused, claim, remote, link, head, home, own, aux, tgt,
+                   rel, aside, seen, below, pc, pops>>
 
 Map(t, b) ==
     /\ Holds(t) /\ home[b] = None
     /\ home' = [home EXCEPT ![b] = own[t]]
     /\ live' = [live EXCEPT ![t] = @ \cup {b}]
-    /\ UNCHANGED <<made, claim, remote, bin, lists, own, aux, tgt, pc>>
+    /\ UNCHANGED <<unused, claim, remote, lists, link, head, own, aux, tgt,
+                   rel, aside, seen, below, pc, pops>>
 
 (* A region that is one free block again is unmapped. *)
 Unmap(t, b) ==
     /\ Holds(t) /\ b \in lists[own[t]]
     /\ lists' = [lists EXCEPT ![own[t]] = @ \ {b}]
     /\ home' = [home EXCEPT ![b] = None]
-    /\ UNCHANGED <<made, claim, remote, bin, live, own, aux, tgt, pc>>
+    /\ UNCHANGED <<unused, claim, remote, link, head, live, own, aux, tgt,
+                   rel, aside, seen, below, pc, pops>>
 
-(* FREE of a block of the heap the thread holds: onto its bin. A large     *)
-(* block goes to the lists, which FreeOwn then Flush stands for.           *)
+(* FREE of a block of the record the thread holds: onto its lists. *)
 FreeOwn(t, b) ==
     /\ Holds(t) /\ b \in live[t] /\ home[b] = own[t]
-    /\ bin' = [bin EXCEPT ![own[t]] = @ \cup {b}]
+    /\ lists' = [lists EXCEPT ![own[t]] = @ \cup {b}]
     /\ live' = [live EXCEPT ![t] = @ \ {b}]
-    /\ UNCHANGED <<made, claim, remote, lists, home, own, aux, tgt, pc>>
-
-(* The bins freed for real, onto the lists. *)
-Flush(t) ==
-    /\ Holds(t) /\ bin[own[t]] /= {}
-    /\ lists' = [lists EXCEPT ![own[t]] = @ \cup bin[own[t]]]
-    /\ bin' = [bin EXCEPT ![own[t]] = {}]
-    /\ UNCHANGED <<made, claim, remote, home, live, own, aux, tgt, pc>>
+    /\ UNCHANGED <<unused, claim, remote, link, head, home, own, aux, tgt,
+                   rel, aside, seen, below, pc, pops>>
 
 (* The holder's drain of its REMOTE onto its lists, when FIND misses. *)
 Drain(t) ==
     /\ Holds(t) /\ remote[own[t]] /= {}
     /\ lists' = [lists EXCEPT ![own[t]] = @ \cup remote[own[t]]]
     /\ remote' = [remote EXCEPT ![own[t]] = {}]
-    /\ UNCHANGED <<made, claim, bin, home, live, own, aux, tgt, pc>>
+    /\ UNCHANGED <<unused, claim, link, head, home, live, own, aux, tgt, rel,
+                   aside, seen, below, pc, pops>>
 
-(* FREE of a block of a heap the thread does not hold, its region holding  *)
-(* another heap or none: onto that heap's REMOTE, then Settle.             *)
+(* FREE of a block of a record the thread does not hold, its region        *)
+(* holding another record or none: onto that record's REMOTE, then Settle. *)
 Push(t, b) ==
     /\ pc[t] = "run" /\ b \in live[t] /\ home[b] /= own[t]
     /\ remote' = [remote EXCEPT ![home[b]] = @ \cup {b}]
@@ -195,50 +230,206 @@ Push(t, b) ==
        THEN /\ tgt' = [tgt EXCEPT ![t] = home[b]]
             /\ Go(t, "look")
        ELSE UNCHANGED <<tgt, pc>>
-    /\ UNCHANGED <<made, claim, bin, lists, home, own, aux>>
+    /\ UNCHANGED <<unused, claim, lists, link, head, home, own, aux, rel,
+                   aside, seen, below, pops>>
 
-(* BLOCK-HEAP:RELEASE at the region's end: the bins flushed and REMOTE     *)
-(* drained onto the lists. Blocks the region took stay live.               *)
+(* BLOCK-HEAP:RELEASE at the region's end: REMOTE drained onto the lists.  *)
+(* Blocks the region took stay live.                                       *)
 Tidy(t) ==
     /\ Holds(t)
-    /\ lists' = [lists EXCEPT ![own[t]] = @ \cup bin[own[t]]
-                                            \cup remote[own[t]]]
-    /\ bin' = [bin EXCEPT ![own[t]] = {}]
+    /\ lists' = [lists EXCEPT ![own[t]] = @ \cup remote[own[t]]]
     /\ remote' = [remote EXCEPT ![own[t]] = {}]
     /\ Go(t, "rel")
-    /\ UNCHANGED <<made, claim, home, live, own, aux, tgt>>
+    /\ UNCHANGED <<unused, claim, link, head, home, live, own, aux, tgt, rel,
+                   aside, seen, below, pops>>
 
 -----------------------------------------------------------------------------
-(* Steps the code runs on to their end once begun: weakly fair. *)
+(* CLAIM, run on to its end once begun: weakly fair. *)
 
-(* Unclaim: atomic! of FREE, then Settle. *)
+(* The pop reads the head; an empty one sends CLAIM, its aside records     *)
+(* pushed back, to a fresh take.                                           *)
+ReadHead(t) ==
+    /\ pc[t] = "pop"
+    /\ IF head.top = 0
+       THEN /\ Leave(t, "fresh")
+            /\ UNCHANGED seen
+       ELSE /\ seen' = [seen EXCEPT ![t] = head]
+            /\ Go(t, "below")
+            /\ UNCHANGED aside
+    /\ UNCHANGED <<unused, claim, remote, lists, link, head, home, live, own,
+                   aux, tgt, rel, below, pops>>
+
+(* The pop's plain load of the top's link. *)
+ReadNext(t) ==
+    /\ pc[t] = "below"
+    /\ below' = [below EXCEPT ![t] = link[seen[t].top]]
+    /\ Go(t, "take")
+    /\ UNCHANGED <<unused, claim, remote, lists, link, head, home, live, own,
+                   aux, tgt, rel, aside, seen, pops>>
+
+(* The pop's atomic-cas of the head it read to the link it read. *)
+Take(t) ==
+    /\ pc[t] = "take" /\ pops < Pops
+    /\ IF head = seen[t]
+       THEN /\ head' = Bump(below[t])
+            /\ pops' = pops + 1
+            /\ tgt' = [tgt EXCEPT ![t] = seen[t].top]
+            /\ Go(t, "grab")
+       ELSE /\ Go(t, "pop")
+            /\ UNCHANGED <<head, pops, tgt>>
+    /\ seen' = [seen EXCEPT ![t] = Empty]
+    /\ below' = [below EXCEPT ![t] = 0]
+    /\ UNCHANGED <<unused, claim, remote, lists, link, home, live, own, aux,
+                   rel, aside>>
+
+(* CLAIM? of the record popped: a load of CLAIM, then its atomic-cas when  *)
+(* FREE, one step as only a winning atomic-cas changes CLAIM. A HELD       *)
+(* record's settler holds it: the claim chains it onto its aside list      *)
+(* through its link and pops again. With ClaimCas = FALSE this reads FREE  *)
+(* and GStore stores HELD.                                                 *)
+Grab(t) ==
+    LET r == tgt[t] IN
+    /\ pc[t] = "grab"
+    /\ IF claim[r] = "HELD"
+       THEN /\ link' = [link EXCEPT ![r] =
+                           IF aside[t] = <<>> THEN 0 ELSE Head(aside[t])]
+            /\ aside' = [aside EXCEPT ![t] = <<r>> \o @]
+            /\ tgt' = [tgt EXCEPT ![t] = None]
+            /\ Go(t, "pop")
+            /\ UNCHANGED <<claim, own>>
+       ELSE IF ClaimCas
+       THEN /\ claim' = [claim EXCEPT ![r] = "HELD"]
+            /\ own' = [own EXCEPT ![t] = r]
+            /\ tgt' = [tgt EXCEPT ![t] = None]
+            /\ Leave(t, "run")
+            /\ UNCHANGED link
+       ELSE /\ Go(t, "gstore")
+            /\ UNCHANGED <<claim, own, tgt, link, aside>>
+    /\ UNCHANGED <<unused, remote, lists, head, home, live, aux, rel, seen,
+                   below, pops>>
+
+(* The mutant's store of HELD after its read. *)
+GStore(t) ==
+    /\ pc[t] = "gstore"
+    /\ claim' = [claim EXCEPT ![tgt[t]] = "HELD"]
+    /\ own' = [own EXCEPT ![t] = tgt[t]]
+    /\ tgt' = [tgt EXCEPT ![t] = None]
+    /\ Leave(t, "run")
+    /\ UNCHANGED <<unused, remote, lists, link, head, home, live, aux, rel,
+                   seen, below, pops>>
+
+(* A push of the newest aside record reads the head and stores its top as  *)
+(* the record's link.                                                      *)
+Back(t) ==
+    LET r == Head(aside[t]) IN
+    /\ pc[t] \in {"back", "fback"}
+    /\ link' = [link EXCEPT ![r] = head.top]
+    /\ seen' = [seen EXCEPT ![t] = head]
+    /\ Go(t, IF pc[t] = "back" THEN "bcas" ELSE "fbcas")
+    /\ UNCHANGED <<unused, claim, remote, lists, head, home, live, own, aux,
+                   tgt, rel, aside, below, pops>>
+
+(* Its atomic-cas of the head it read to the record; a lost one reads the  *)
+(* head again and stores its top as the record's link. The last aside      *)
+(* record pushed, the claim goes on to run or fresh.                       *)
+BackCas(t) ==
+    LET r == Head(aside[t])
+        rest == Tail(aside[t])
+    IN
+    /\ pc[t] \in {"bcas", "fbcas"}
+    /\ IF head = seen[t]
+       THEN /\ head' = Bump(r)
+            /\ aside' = [aside EXCEPT ![t] = rest]
+            /\ seen' = [seen EXCEPT ![t] = Empty]
+            /\ Go(t, IF rest /= <<>>
+                     THEN IF pc[t] = "bcas" THEN "back" ELSE "fback"
+                     ELSE IF pc[t] = "bcas" THEN "run" ELSE "fresh")
+            /\ UNCHANGED link
+       ELSE /\ link' = [link EXCEPT ![r] = head.top]
+            /\ seen' = [seen EXCEPT ![t] = head]
+            /\ UNCHANGED <<head, aside, pc>>
+    /\ UNCHANGED <<unused, claim, remote, lists, home, live, own, aux, tgt,
+                   rel, below, pops>>
+
+(* A fresh take reads `unused`; past the last record CLAIM rejects as a    *)
+(* failed mapping and the region takes nothing.                            *)
+Fresh(t) ==
+    /\ pc[t] = "fresh"
+    /\ IF unused > Records
+       THEN /\ Go(t, "run")
+            /\ UNCHANGED tgt
+       ELSE /\ tgt' = [tgt EXCEPT ![t] = unused]
+            /\ Go(t, "fcas")
+    /\ UNCHANGED <<unused, claim, remote, lists, link, head, home, live, own,
+                   aux, rel, aside, seen, below, pops>>
+
+(* The atomic-cas of `unused` from the record read to one more; the        *)
+(* winner's record is HELD and its own.                                    *)
+FreshCas(t) ==
+    LET r == tgt[t] IN
+    /\ pc[t] = "fcas"
+    /\ IF unused = r
+       THEN /\ unused' = unused + 1
+            /\ claim' = [claim EXCEPT ![r] = "HELD"]
+            /\ own' = [own EXCEPT ![t] = r]
+            /\ Go(t, "run")
+       ELSE /\ Go(t, "fresh")
+            /\ UNCHANGED <<unused, claim, own>>
+    /\ tgt' = [tgt EXCEPT ![t] = None]
+    /\ UNCHANGED <<remote, lists, link, head, home, live, aux, rel, aside,
+                   seen, below, pops>>
+
+(* The bound: no pop is left. Stands for a claim that goes on into pops    *)
+(* the bound leaves out, its aside records pushed back first.              *)
+Bound(t) ==
+    /\ pc[t] \in {"pop", "below", "take"} /\ pops = Pops
+    /\ seen' = [seen EXCEPT ![t] = Empty]
+    /\ below' = [below EXCEPT ![t] = 0]
+    /\ Leave(t, "run")
+    /\ UNCHANGED <<unused, claim, remote, lists, link, head, home, live, own,
+                   aux, tgt, rel, pops>>
+
+ClaimStep(t) ==
+    \/ ReadHead(t) \/ ReadNext(t) \/ Take(t) \/ Grab(t) \/ GStore(t)
+    \/ Back(t) \/ BackCas(t) \/ Fresh(t) \/ FreshCas(t) \/ Bound(t)
+
+-----------------------------------------------------------------------------
+(* Release and Settle, run on to their end once begun: weakly fair. *)
+
+(* Unclaim: atomic! of FREE, then Settle, then the record's push. *)
 Unclaim(t) ==
     /\ pc[t] = "rel"
     /\ claim' = [claim EXCEPT ![own[t]] = "FREE"]
     /\ own' = [own EXCEPT ![t] = None]
     /\ tgt' = [tgt EXCEPT ![t] = own[t]]
+    /\ rel' = [rel EXCEPT ![t] = own[t]]
     /\ Go(t, "look")
-    /\ UNCHANGED <<made, remote, bin, lists, home, live, aux>>
+    /\ UNCHANGED <<unused, remote, lists, link, head, home, live, aux, aside,
+                   seen, below, pops>>
 
-(* Settle: while the heap's REMOTE is not empty and a claim of it wins,    *)
+(* Settle's end: back to the region, or on to a release's push. *)
+Settled(t) ==
+    /\ tgt' = [tgt EXCEPT ![t] = None]
+    /\ Go(t, IF rel[t] = None THEN "run" ELSE "rpush")
+
+(* Settle: while the record's REMOTE is not empty and a claim of it wins,  *)
 (* drain it and unclaim it.                                                *)
 Look(t) ==
     /\ pc[t] = "look"
     /\ IF remote[tgt[t]] = {}
-       THEN /\ tgt' = [tgt EXCEPT ![t] = None]
-            /\ Go(t, "run")
+       THEN Settled(t)
        ELSE /\ Go(t, "claim")
             /\ UNCHANGED tgt
-    /\ UNCHANGED <<made, claim, remote, bin, lists, home, live, own, aux>>
+    /\ UNCHANGED <<unused, claim, remote, lists, link, head, home, live, own,
+                   aux, rel, aside, seen, below, pops>>
 
 (* The claim: a load of CLAIM, then its atomic-cas when FREE, one step as  *)
-(* only a winning atomic-cas changes CLAIM; a HELD heap's holder drains    *)
+(* only a winning atomic-cas changes CLAIM; a HELD record's holder drains  *)
 (* it. With ClaimCas = FALSE this reads FREE and SStore stores HELD.       *)
 SClaim(t) ==
     /\ pc[t] = "claim"
     /\ IF claim[tgt[t]] = "HELD"
-       THEN /\ tgt' = [tgt EXCEPT ![t] = None]
-            /\ Go(t, "run")
+       THEN /\ Settled(t)
             /\ UNCHANGED <<claim, aux>>
        ELSE IF ClaimCas
        THEN /\ claim' = [claim EXCEPT ![tgt[t]] = "HELD"]
@@ -247,45 +438,74 @@ SClaim(t) ==
             /\ UNCHANGED tgt
        ELSE /\ Go(t, "sstore")
             /\ UNCHANGED <<claim, aux, tgt>>
-    /\ UNCHANGED <<made, remote, bin, lists, home, live, own>>
+    /\ UNCHANGED <<unused, remote, lists, link, head, home, live, own, rel,
+                   aside, seen, below, pops>>
 
 SStore(t) ==
     /\ pc[t] = "sstore"
     /\ claim' = [claim EXCEPT ![tgt[t]] = "HELD"]
     /\ aux' = [aux EXCEPT ![t] = tgt[t]]
     /\ Go(t, "drain")
-    /\ UNCHANGED <<made, remote, bin, lists, home, live, own, tgt>>
+    /\ UNCHANGED <<unused, remote, lists, link, head, home, live, own, tgt,
+                   rel, aside, seen, below, pops>>
 
 SDrain(t) ==
     /\ pc[t] = "drain"
     /\ lists' = [lists EXCEPT ![tgt[t]] = @ \cup remote[tgt[t]]]
     /\ remote' = [remote EXCEPT ![tgt[t]] = {}]
     /\ Go(t, "free")
-    /\ UNCHANGED <<made, claim, bin, home, live, own, aux, tgt>>
+    /\ UNCHANGED <<unused, claim, link, head, home, live, own, aux, tgt, rel,
+                   aside, seen, below, pops>>
 
 SFree(t) ==
     /\ pc[t] = "free"
     /\ claim' = [claim EXCEPT ![tgt[t]] = "FREE"]
     /\ aux' = [aux EXCEPT ![t] = None]
     /\ Go(t, "look")
-    /\ UNCHANGED <<made, remote, bin, lists, home, live, own, tgt>>
+    /\ UNCHANGED <<unused, remote, lists, link, head, home, live, own, tgt,
+                   rel, aside, seen, below, pops>>
+
+(* The release's push reads the head and stores its top as the record's    *)
+(* link.                                                                   *)
+RPush(t) ==
+    /\ pc[t] = "rpush"
+    /\ link' = [link EXCEPT ![rel[t]] = head.top]
+    /\ seen' = [seen EXCEPT ![t] = head]
+    /\ Go(t, "rcas")
+    /\ UNCHANGED <<unused, claim, remote, lists, head, home, live, own, aux,
+                   tgt, rel, aside, below, pops>>
+
+(* Its atomic-cas of the head it read to the record; a lost one reads the  *)
+(* head again and stores its top as the record's link.                     *)
+RCas(t) ==
+    /\ pc[t] = "rcas"
+    /\ IF head = seen[t]
+       THEN /\ head' = Bump(rel[t])
+            /\ rel' = [rel EXCEPT ![t] = None]
+            /\ seen' = [seen EXCEPT ![t] = Empty]
+            /\ Go(t, "run")
+            /\ UNCHANGED link
+       ELSE /\ link' = [link EXCEPT ![rel[t]] = head.top]
+            /\ seen' = [seen EXCEPT ![t] = head]
+            /\ UNCHANGED <<head, rel, pc>>
+    /\ UNCHANGED <<unused, claim, remote, lists, home, live, own, aux, tgt,
+                   aside, below, pops>>
 
 Code(t) ==
-    Store(t) \/ Unclaim(t) \/ Look(t) \/ SClaim(t) \/ SStore(t) \/ SDrain(t)
-    \/ SFree(t)
+    \/ ClaimStep(t)
+    \/ Unclaim(t) \/ Look(t) \/ SClaim(t) \/ SStore(t) \/ SDrain(t)
+    \/ SFree(t) \/ RPush(t) \/ RCas(t)
 
 Region(t) ==
-    \/ New(t) \/ Flush(t) \/ Drain(t) \/ Tidy(t)
-    \/ \E h \in Heaps : Claim(t, h)
+    \/ Start(t) \/ Drain(t) \/ Tidy(t)
     \/ \E b \in Blocks :
-          TakeBin(t, b) \/ TakeList(t, b) \/ Map(t, b) \/ Unmap(t, b)
-          \/ FreeOwn(t, b) \/ Push(t, b)
+          TakeList(t, b) \/ Map(t, b) \/ Unmap(t, b) \/ FreeOwn(t, b)
+          \/ Push(t, b)
 
 Next == \E t \in Threads : Region(t) \/ Code(t)
 
-(* Each thread's Code is weakly fair: away from "run" exactly one of its   *)
-(* steps is enabled, and stays so until it is taken. A region's steps are  *)
-(* not fair.                                                               *)
+(* Each thread's Code is weakly fair: away from "run" some step of it is   *)
+(* enabled and stays so until one is taken. A region's steps are not fair. *)
 Fairness == \A t \in Threads : WF_vars(Code(t))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
@@ -296,30 +516,64 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 (* The places a block is in. *)
 Count(b) ==
     Cardinality({t \in Threads : b \in live[t]})
-    + Cardinality({h \in Heaps : b \in bin[h]})
-    + Cardinality({h \in Heaps : b \in lists[h]})
-    + Cardinality({h \in Heaps : b \in remote[h]})
+    + Cardinality({r \in Recs : b \in lists[r]})
+    + Cardinality({r \in Recs : b \in remote[r]})
 
 (* Every block a region holds is in exactly one place: live, or its own    *)
-(* heap's bin, lists or REMOTE; a block no region holds is in none.        *)
+(* record's lists or REMOTE; a block no region holds is in none.           *)
 Partition ==
     \A b \in Blocks :
         IF home[b] = None THEN Count(b) = 0
         ELSE /\ Count(b) = 1
              /\ \/ \E t \in Threads : b \in live[t]
-                \/ b \in bin[home[b]] \cup lists[home[b]]
-                         \cup remote[home[b]]
+                \/ b \in lists[home[b]] \cup remote[home[b]]
 
-(* At most one thread holds a heap, and a held heap's CLAIM is HELD. *)
+(* At most one thread holds a record, and a held record's CLAIM is HELD. *)
 OnlyHolder ==
-    \A h \in Heaps :
-        LET holders == {t \in Threads : own[t] = h \/ aux[t] = h}
+    \A r \in Recs :
+        LET holders == {t \in Threads : own[t] = r \/ aux[t] = r}
         IN  /\ Cardinality(holders) <= 1
-            /\ holders /= {} => claim[h] = "HELD"
+            /\ holders /= {} => claim[r] = "HELD"
 
-(* A FREE heap with blocks on its REMOTE has them drained or is held. *)
+(* The records on the free stack, from the head down through link; k       *)
+(* bounds a cycle's walk.                                                  *)
+RECURSIVE Chain(_, _)
+Chain(r, k) == IF r = 0 \/ k = 0 THEN {} ELSE {r} \cup Chain(link[r], k - 1)
+
+OnStack == Chain(head.top, Records)
+
+(* The places a record is in, each aside entry one. *)
+PlacesOf(r) ==
+    Cardinality({t \in Threads : own[t] = r})
+    + (IF r \in OnStack THEN 1 ELSE 0)
+    + Cardinality(UNION {{<<t, i>> : i \in {j \in 1..Len(aside[t]) :
+                                               aside[t][j] = r}}
+                         : t \in Threads})
+    + Cardinality({t \in Threads : pc[t] \in {"grab", "gstore"}
+                                   /\ tgt[t] = r})
+    + Cardinality({t \in Threads : rel[t] = r})
+
+(* Every record taken is in exactly one place: a region's own, on the free *)
+(* stack, on a claim's aside list, popped and not yet claimed, or being    *)
+(* released. No claim loses a record or takes one another region holds.    *)
+Kept == \A r \in 1..(unused - 1) : PlacesOf(r) = 1
+
+(* The code's PUSH-BACK walks a claim's aside list through link, reading   *)
+(* each link before its push rewrites it; aside is that chain. Back has    *)
+(* rewritten the newest record's link while its push is at bcas or fbcas.  *)
+AsideLinked ==
+    \A t \in Threads : \A i \in 1..Len(aside[t]) :
+        \/ i = 1 /\ pc[t] \in {"bcas", "fbcas"}
+        \/ link[aside[t][i]] = IF i < Len(aside[t]) THEN aside[t][i + 1] ELSE 0
+
+(* A FREE record with blocks on its REMOTE has them drained or is held. *)
 NoStranded ==
-    \A h \in Heaps :
-        (claim[h] = "FREE" /\ remote[h] /= {})
-            ~> (remote[h] = {} \/ claim[h] = "HELD")
+    \A r \in Recs :
+        (claim[r] = "FREE" /\ remote[r] /= {})
+            ~> (remote[r] = {} \/ claim[r] = "HELD")
+
+(* A CLAIM returns once other threads stop beating it: it retries only     *)
+(* after another thread's pop, push or fresh take won, which Pops and      *)
+(* Records make finite here. The code's claim is lock-free, not wait-free. *)
+ClaimEnds == \A t \in Threads : pc[t] \in Claiming ~> pc[t] \notin Claiming
 =============================================================================
