@@ -885,7 +885,8 @@ SUITE affine
    src/lib/affine-test.f
 ;SUITE
 
-\ The squared distance from a point to a triangle, and a line's crossing.
+\ The squared distance from a point to a triangle, a line's crossing, and
+\ the bound on a surface's interpolation error over one.
 SUITE triangle
    src/lib/triangle-test.f
 ;SUITE

@@ -5,9 +5,14 @@
 \ NaN or infinite direction, a needle in each corner order, and lines
 \ through an edge two triangles share, one at the same t in two corner
 \ orders. Every exact case is exact in binary64 and is compared bit for bit.
+\ The interpolation bound with no weight, its rejections of a NaN, an
+\ infinity and a q below 0, and for an acute, a right, an obtuse, a needle
+\ and a collinear triangle, in three corner orders each, against the least
+\ binary64 at or above the exact rational value, its bits written out.
 
 require src/lib/test/assert.f
 require src/lib/triangle.f
+require src/lib/fmath.f
 require src/lib/ieee754.f
 
 package TRIANGLE-TEST
@@ -140,6 +145,72 @@ package TRIANGLE-TEST
    3.3 1.6 -4.2 FROM  -1.7 6.9 6.2 EITHER
    T-LABEL-CLEAR ;
 
+\ got is at least the binary64 of bits hi and at most 64 steps above it,
+\ which 2^-47 of hi never exceeds.
+: STEPS ( r n -- )
+   {: got:r hi:n :}
+   got IEEE754:F64>BITS hi - {: k:n :}
+   k 0 >= TTRUE  k 64 <= TTRUE ;
+
+\ The bound with qu = qv = 0 is 0, whatever the corners.
+: UNWEIGHTED ( -- )
+   s" INTERPOLATION-BOUND with no weight" T-LABEL
+   0.0 0.0 1.0 0.0 0.0 1.0 0.0 0.0 TRIANGLE:INTERPOLATION-BOUND 0.0 SAME
+   -7.5 3.0 1000000000.0 2.0 4.0 -1000000000.0 0.0 0.0
+   TRIANGLE:INTERPOLATION-BOUND 0.0 SAME
+   T-LABEL-CLEAR ;
+
+\ The bound of corners a b c, then b c a, then c a b, under qu qv is
+\ STEPS from hi: across the orders the obtuse corner, the middle point
+\ and the right triangle's hypotenuse take each place.
+: EACH-ORDER ( r r r r r r r r n -- )
+   {: au:r av:r bu:r bv:r cu:r cv:r qu:r qv:r hi:n :}
+   au av bu bv cu cv qu qv TRIANGLE:INTERPOLATION-BOUND
+   hi STEPS
+   bu bv cu cv au av qu qv TRIANGLE:INTERPOLATION-BOUND
+   hi STEPS
+   cu cv au av bu bv qu qv TRIANGLE:INTERPOLATION-BOUND
+   hi STEPS ;
+
+\ Exact values: acute 529/160, its circumcircle; right at a in the metric
+\ 9/8, its dot rounding above 0, so through the circumcircle; obtuse at c
+\ 75/8; a needle, acute in the metric, (2^39 + 3)^2 / 2^42.
+: SHAPES ( -- )
+   s" INTERPOLATION-BOUND of acute, right, obtuse and needle triangles" T-LABEL
+   0.0 0.0 2.0 0.0 1.0 2.0 3.0 5.0
+   $400A733333333334 EACH-ORDER
+   0.0 0.0 1.0 2.0 1.0 -1.0 2.0 1.0
+   $3FF2000000000000 EACH-ORDER
+   0.0 0.0 5.0 0.0 1.0 1.0 3.0 7.0
+   $4022C00000000000 EACH-ORDER
+   0.0 0.0 1048576.0 1.0 1048576.0 -1.0 0.5 3.0
+   $423000000000C001 EACH-ORDER
+   T-LABEL-CLEAR ;
+
+\ Collinear: 63/8, its longest side squared over 8.
+: COLLINEAR ( -- )
+   s" INTERPOLATION-BOUND of a collinear triangle" T-LABEL
+   0.0 0.0 1.0 1.0 3.0 3.0 2.0 5.0
+   $401F800000000000 EACH-ORDER
+   T-LABEL-CLEAR ;
+
+: NAN ( -- r ) 0.0 0.0 f/ ;
+: INF ( -- r ) 1.0 0.0 f/ ;
+
+\ A NaN corner under zero weights, an infinite corner, a q below 0 and
+\ an infinite q are rejected.
+: DOMAIN ( -- )
+   s" INTERPOLATION-BOUND of a NaN, an infinity and a q below 0" T-LABEL
+   [: 0.0 NAN 1.0 0.0 0.0 1.0 0.0 0.0
+      TRIANGLE:INTERPOLATION-BOUND fdrop ;] FMATH:E-DOMAIN TTHROWSQ
+   [: 0.0 0.0 1.0 0.0 INF 1.0 1.0 1.0
+      TRIANGLE:INTERPOLATION-BOUND fdrop ;] FMATH:E-DOMAIN TTHROWSQ
+   [: 0.0 0.0 1.0 0.0 0.0 1.0 1.0 -1.0
+      TRIANGLE:INTERPOLATION-BOUND fdrop ;] FMATH:E-DOMAIN TTHROWSQ
+   [: 0.0 0.0 1.0 0.0 0.0 1.0 INF 1.0
+      TRIANGLE:INTERPOLATION-BOUND fdrop ;] FMATH:E-DOMAIN TTHROWSQ
+   T-LABEL-CLEAR ;
+
 public
 
 : RUN ( -- )
@@ -150,6 +221,10 @@ public
    CROSSINGS
    THIN
    SHARED
+   UNWEIGHTED
+   SHAPES
+   COLLINEAR
+   DOMAIN
    T-REPORT ;
 
 ;package

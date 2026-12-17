@@ -1,7 +1,8 @@
-\ triangle.f - binary64 triangles in 3D: the squared distance from a point
-\ to one, and where a line crosses one.
-\ Both words read twelve binary64 cells, four points x y z each: p, then
-\ the triangle's corners a, b and c. n is (b - a) x (c - a).
+\ triangle.f - binary64 triangles: the squared distance from a point to
+\ one in 3D, where a line crosses one, and the bound on a surface's linear
+\ interpolation error over one in its UV.
+\ DISTANCE2 and CROSSING read twelve binary64 cells, four points x y z
+\ each: p, then the triangle's corners a, b and c. n is (b - a) x (c - a).
 \ DISTANCE2 is Ericson's closest point on a triangle: p's projections on
 \ the edges pick the vertex, edge or face whose Voronoi region holds p.
 \ On the face it answers p's squared height over the plane,
@@ -21,9 +22,27 @@
 \ through a surface at an edge two of its triangles share, or at a corner
 \ its triangles share all round, crosses at least one, and a walk along
 \ a line from face to face never slips between them.
-\ STORAGE CLASS. CALLER-OWNED: the points live in the caller's memory; the
-\ module keeps no state.
+\ INTERPOLATION-BOUND scales the UV triangle by sqrt(qu) and sqrt(qv), so
+\ the metric's distances are plane ones, and takes half the squared radius
+\ of its smallest enclosing circle: the diametral circle of the side across
+\ a corner whose computed dot is <= 0, else the circumcircle, from the
+\ longest side L across the angle C: L^2 / (8 (1 - cos^2 C)), with
+\ cos^2 C = d^2 / (|p|^2 |n|^2) for the sides p, n at C and their dot d.
+\ To first order in u = 2^-53, while each weighted side is 2^-500 to
+\ 2^500 long, each scaled side's parts are within 3u of its length,
+\ squared lengths within 8u, and dots within 8u |p| |n|. A dot <= 0
+\ leaves cos C <= 8u, so the diametral value is within 8u of the exact
+\ one; all dots > 0 leave C >= 60 degrees - O(u), cos^2 C within 13u,
+\ 1 - cos^2 C >= 3/4 - O(u), and the circumcircle's value within 28u.
+\ Widening by 1 + 10u and 1 + 32u puts the answer above the exact value
+\ and within 2^-47 of it. A shorter side's squares and products round to
+\ multiples of eta = 2^-1074, which adding 8 eta covers, and a square
+\ rounded to 0 can leave 1 - cos^2 at its clamp of 1/2, up to twice the
+\ exact value; a longer side's square overflows to +inf.
+\ STORAGE CLASS. CALLER-OWNED: the points live in the caller's memory or
+\ on the stack; the module keeps no state.
 
+require src/lib/ieee754.f
 require src/lib/fmath.f
 
 package TRIANGLE
@@ -217,6 +236,78 @@ private
    m a k DEPTH dz f/  m b k DEPTH dz f/  m c k DEPTH dz f/
    ACROSS ;
 
+\ The header's widenings: 1 + 10u, 1 + 32u and 8 eta.
+: RIGHT-WIDE ( -- r ) $3FF0000000000005 IEEE754:BITS>F64 ;
+: ACUTE-WIDE ( -- r ) $3FF0000000000010 IEEE754:BITS>F64 ;
+: SLACK ( -- r ) 8 IEEE754:BITS>F64 ;
+
+: DOT2 ( r r r r -- r )
+   {: x:r y:r u:r v:r :}
+   x u f*  y v f* f+ ;
+
+\ Whether all eight are finite and qu and qv are at least 0.
+: IN-DOMAIN? ( r r r r r r r r -- bool )
+   {: au:r av:r bu:r bv:r cu:r cv:r qu:r qv:r :}
+   au FMATH:FINITE?  av FMATH:FINITE? and  bu FMATH:FINITE? and
+   bv FMATH:FINITE? and  cu FMATH:FINITE? and  cv FMATH:FINITE? and
+   qu FMATH:FINITE? and  qv FMATH:FINITE? and
+   qu 0.0 f>= and  qv 0.0 f>= and ;
+
+\ Whether no axis of weight above 0 holds two coordinates that differ.
+: POINT? ( r r r r r r r r -- bool )
+   {: au:r av:r bu:r bv:r cu:r cv:r qu:r qv:r :}
+   qu f0=  au bu f= bu cu f= and  or
+   qv f0=  av bv f= bv cv f= and  or  and ;
+
+\ d times weight s: 0 when s is 0, even for an infinite d.
+: TIMES ( r r -- r )
+   {: d:r s:r :}
+   s f0= if 0.0 exit then
+   d s f* ;
+
+\ The side from x0 y0 to x1 y1, its parts times su and sv.
+: SIDE2 ( r r r r r r -- r r )
+   {: x0:r y0:r x1:r y1:r su:r sv:r :}
+   x1 x0 f- su TIMES  y1 y0 f- sv TIMES ;
+
+\ The scaled sides ab, bc and ca of corners a, b, c.
+: SIDES ( r r r r r r r r -- r r r r r r )
+   {: au:r av:r bu:r bv:r cu:r cv:r su:r sv:r :}
+   au av bu bv su sv SIDE2  bu bv cu cv su sv SIDE2
+   cu cv au av su sv SIDE2 ;
+
+\ Half the squared radius of the diametral circle on a side of squared
+\ length l, widened.
+: DIAMETRAL ( r -- r ) 0.125 f* RIGHT-WIDE f* ;
+
+\ Half the squared circumradius from the squared longest side l, the
+\ squared sides x and y at the angle across it and their dot d, > 0 or
+\ NaN, widened. A cos^2 above 1/2, infinite or NaN, which needs a square
+\ or product that underflowed or overflowed, leaves 1 - cos^2 at 1/2:
+\ FMAX answers 1/2 beside a NaN, and l / 4 stays above R^2 / 2 <= L^2 / 6.
+: CIRCUM ( r r r r -- r )
+   {: l:r x:r y:r d:r :}
+   d x f/  d y f/ f* {: k:r :}
+   l 0.125 f*  1.0 k f- 0.5 FMATH:FMAX f/  ACUTE-WIDE f* ;
+
+\ From squared sides l0 l1 l2 (ab bc ca) and the dots da db dc of the
+\ sides at a, b and c.
+: SMALLEST ( r r r r r r -- r )
+   {: l0:r l1:r l2:r da:r db:r dc:r :}
+   da 0.0 f<= if l1 DIAMETRAL exit then
+   db 0.0 f<= if l2 DIAMETRAL exit then
+   dc 0.0 f<= if l0 DIAMETRAL exit then
+   l1 l0 f>= l1 l2 f>= and if l1 l2 l0 da CIRCUM exit then
+   l2 l0 f>= if l2 l0 l1 db CIRCUM exit then
+   l0 l1 l2 dc CIRCUM ;
+
+\ The widened half squared radius from the scaled sides ab, bc, ca.
+: ENCLOSE ( r r r r r r -- r )
+   {: abu:r abv:r bcu:r bcv:r cau:r cav:r :}
+   abu abv abu abv DOT2  bcu bcv bcu bcv DOT2  cau cav cau cav DOT2
+   cau cav abu abv DOT2 fnegate  abu abv bcu bcv DOT2 fnegate
+   bcu bcv cau cav DOT2 fnegate  SMALLEST ;
+
 public
 
 \ The squared distance from p to the triangle abc, the twelve cells at m.
@@ -244,5 +335,21 @@ public
    dx dy dz AXIS {: k:n :}
    dx dy dz k TURN {: x:r y:r z:r :}
    m k  x z f/  y z f/  z TURNED ;
+
+\ An upper bound on |S(x) - L(x)| over the triangle with UV corners a, b
+\ and c, L interpolating S at them, when |S_dd| <= qu du^2 + qv dv^2 over
+\ their UV box: R^2 / 2 for R the radius of the smallest circle round the
+\ corners in that metric, rounded up, within 2^-47 of it while each
+\ weighted side is 2^-500 to 2^500 long; 0 when every weighted coordinate
+\ agrees, and a NaN, an infinity or a q below 0 throws FMATH:E-DOMAIN:
+\ ( au av bu bv cu cv qu qv -- r ).
+\ For a unit e and centre c, e.S(y) + |y - c|_Q^2 / 2 is convex, so it lies
+\ below its interpolant, which is at most e.L(y) + R^2 / 2.
+: INTERPOLATION-BOUND ( r r r r r r r r -- r )
+   {: au:r av:r bu:r bv:r cu:r cv:r qu:r qv:r :}
+   au av bu bv cu cv qu qv IN-DOMAIN?
+   0= if FMATH:E-DOMAIN throw then
+   au av bu bv cu cv qu qv POINT? if 0.0 exit then
+   au av bu bv cu cv qu fsqrt qv fsqrt SIDES ENCLOSE SLACK f+ ;
 
 ;package
