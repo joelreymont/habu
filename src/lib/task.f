@@ -1741,14 +1741,16 @@ private
 : SEM-WAIT-NS ( n sem -- bool )
    SEM-OBJ OS-TASK:SEM-WAIT-NS ;
 
-\ Each wait asks for what is left of the one deadline, so neither a signal nor
-\ an early host timer moves the total; a hint the last wait misses stays counted.
-: TASK-STOP-UNTIL ( n -- bool ) {: deadline:n :}
-   PARK-SELF {: park:sem :}
+\ Each wait asks for what is left of the one deadline, so neither an interrupt
+\ nor an early host timer moves it; a post the last wait misses stays counted.
+: SEM-WAIT-UNTIL ( sem n -- bool ) {: s:sem deadline:n :}
    begin
-      deadline SLEEP-LEFT-NS park SEM-WAIT-NS if true exit then
+      deadline SLEEP-LEFT-NS s SEM-WAIT-NS if true exit then
       deadline SLEEP-LEFT-NS 0=
    until false ;
+
+: TASK-STOP-UNTIL ( n -- bool )
+   PARK-SELF swap SEM-WAIT-UNTIL ;
 
 public
 
@@ -1943,6 +1945,11 @@ TASK-FACILITY-BYTES constant FACILITY-BYTES
 
 : WAIT-SEM ( sem -- )
    SEM-WAIT ;
+
+\ Waits as WAIT-SEM does, observing no TASK:HALT, until the mono-ns deadline n:
+\ true on taking a count, false once n passed with none; past n, TRY-WAIT-SEM.
+: WAIT-SEM-UNTIL ( sem n -- bool )
+   SEM-WAIT-UNTIL ;
 
 : SIGNAL-SEM ( sem -- )
    SEM-SIGNAL ;

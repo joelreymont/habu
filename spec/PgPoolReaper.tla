@@ -10,7 +10,7 @@
 \* its give-back, so the idle list, oldest first, ages from its first. The
 \* reaper's wait is WAIT-UNTIL on NEXT-DUE's deadline, the first's due time,
 \* or none with the list empty. Its wake is TASK:WAKE, a counted hint
-\* (task.f:1849-1850) posted while the reaper runs (TASK-WAKE, task.f:414-418),
+\* (task.f:1850-1851) posted while the reaper runs (TASK-WAKE, task.f:424-428),
 \* which a later wait takes without blocking.
 EXTENDS Naturals, Sequences
 
@@ -101,7 +101,7 @@ Park ==
     /\ reaper' = "waiting"
     /\ UNCHANGED <<idle, asleep, due, hints, haltReq>>
 
-\* WAIT-UNTIL returns (task.f:1875, TASK-STOP-UNTIL task.f:1778), taking a
+\* WAIT-UNTIL returns (task.f:1845, TASK-STOP-UNTIL task.f:1752), taking a
 \* hint when one is pending, else at the deadline. The first idle now is the
 \* one NEXT-DUE timed or was given back after it, so its aging stands for
 \* the deadline passed; a deadline passing earlier only leads to a reap that
@@ -114,7 +114,7 @@ Wake ==
     /\ reaper' = "reaping"
     /\ UNCHANGED <<idle, asleep, due, haltReq>>
 
-\* POOL-CLOSE (pg-pool.f:895) TASK:HALTs the reaper (task.f:1370), which
+\* POOL-CLOSE (pg-pool.f:895) TASK:HALTs the reaper (task.f:1382), which
 \* requests the halt and posts a hint.
 HaltReq ==
     /\ ~haltReq
@@ -122,7 +122,7 @@ HaltReq ==
     /\ hints' = hints + 1
     /\ UNCHANGED <<idle, asleep, due, reaper>>
 
-\* The loop's top, 0 TASK:HALT-UNWIND (pg-pool.f:536, task.f:1326), ends the
+\* The loop's top, 0 TASK:HALT-UNWIND (pg-pool.f:536, task.f:1338), ends the
 \* reaper; LOCK's DEFER-ENTER holds a halt off under the facility and the
 \* loop has no other halt point.
 Halted ==

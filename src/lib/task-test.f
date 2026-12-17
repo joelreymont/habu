@@ -1923,6 +1923,46 @@ variable STOP-FOR-SEEN
    STOP-FOR-SEEN @ 1 T=
    STOP-FOR-HALTED TASK:KILL ;
 
+10000 constant SEM-UNTIL-FAR-MS        \ a deadline the signal comes well before
+
+TASK:MIN-STACK TASK:TASK SEM-UNTIL-SIGNALER
+TASK:SEMAPHORE SEM-UNTIL-SEM
+
+: SEM-UNTIL-SIGNAL-WORK ( -- )
+   SLEEP-MS >MS TASK:SLEEP
+   SEM-UNTIL-SEM TASK:SIGNAL-SEM ;
+
+: SEM-UNTIL-SIGNALLED ( -- )
+   s" WAIT-SEM-UNTIL takes a signal before its deadline" T-LABEL
+   ['] SEM-UNTIL-SIGNAL-WORK SEM-UNTIL-SIGNALER TASK:ACTIVATE
+   SEM-UNTIL-FAR-MS >MS TIME:DEADLINE {: deadline:n :}
+   SEM-UNTIL-SEM deadline TASK:WAIT-SEM-UNTIL TTRUE
+   mono-ns deadline < TTRUE
+   SEM-UNTIL-SIGNALER APP-WAIT-DONE
+   SEM-UNTIL-SIGNALER TASK:THROW@ 0 T=
+   SEM-UNTIL-SIGNALER TASK:KILL ;
+
+: SEM-UNTIL-TIMED-OUT ( -- )
+   s" WAIT-SEM-UNTIL with no signal answers false at its deadline" T-LABEL
+   SLEEP-MS >MS TIME:DEADLINE {: deadline:n :}
+   SEM-UNTIL-SEM deadline TASK:WAIT-SEM-UNTIL TFALSE
+   mono-ns deadline >= TTRUE ;
+
+\ Deadline 0 has passed for every mono-ns.
+: SEM-UNTIL-PASSED ( -- )
+   s" WAIT-SEM-UNTIL past its deadline takes only a count there" T-LABEL
+   SEM-UNTIL-SEM TASK:SIGNAL-SEM
+   SEM-UNTIL-SEM 0 TASK:WAIT-SEM-UNTIL TTRUE
+   [: SEM-UNTIL-SEM 0 TASK:WAIT-SEM-UNTIL TFALSE ;] UNTIL-SHORT ;
+
+: TASK-TEST-SEM-UNTIL ( -- )
+   0 SEM-UNTIL-SEM TASK:SEMAPHORE-INIT
+   SEM-UNTIL-SIGNALLED
+   SEM-UNTIL-TIMED-OUT
+   SEM-UNTIL-PASSED
+   T-LABEL-CLEAR
+   SEM-UNTIL-SEM TASK:SEMAPHORE-DESTROY ;
+
 \ The sanctioned teardown - the owner sets a stop flag, the body writes its own
 \ "I am finished" flag and returns, the owner KILLs - lands inside the interval
 \ in which the task is finishing: that last write precedes TASK-END and the
@@ -3042,6 +3082,7 @@ HB-TARGET-LINUX? 0= [if]
    TASK-TEST-STOP-FOR-MAIN
    TASK-TEST-STOP-FOR-EDGE
    TASK-TEST-STOP-FOR-HALT
+   TASK-TEST-SEM-UNTIL
    TASK-TEST-KILL-ENDED
    TASK-TEST-HALT-ENDED
    TASK-TEST-HALT-IDLE
