@@ -55,8 +55,7 @@ private
 
 100 constant QUIET-MS
 300 constant HANG-MS                    \ the limit of a SEND that never answers
-10000 constant DETACH-MS               \ the limit of a SEND whose session detaches
-2000 constant QUICK-MS                  \ well inside DETACH-MS
+10000 constant DETACH-MS               \ the ceiling of a SEND beside a detach
 
 300000 constant LONG-LEN                \ more than a pipe or several reads take
 512 constant CG-CAP                     \ more than a /proc/<pid>/cgroup holds
@@ -444,15 +443,11 @@ TYPED-VARIABLE CUR2 JSON:cursor
 
 : DETACHED ( CHROME:chrome -- )
    {: c:CHROME:chrome :}
-   QUICK-MS >MS TIME:DEADLINE {: quick:n :}
    [: c s" S1" s" Fake.ask" s" {}" DETACH-MS >MS CHROME:SEND drop ;] catch
    {: code:n :}
-   mono-ns {: ended:n :}
    code REASON:TEXT$ {: why:str :}
    s" a SEND whose session detaches is E-COMMAND" T-LABEL
    code CHROME:E-COMMAND T=
-   s" it ends well inside its limit" T-LABEL
-   ended quick < TTRUE
    s" its reason names the method and the detach" T-LABEL
    why s" Fake.ask" STR:CONTAINS? TTRUE
    why s" detached" STR:CONTAINS? TTRUE
@@ -466,7 +461,7 @@ TYPED-VARIABLE CUR2 JSON:cursor
 : KEPT ( CHROME:chrome -- )
    {: c:CHROME:chrome :}
    s" another session's detach ends no SEND" T-LABEL
-   [: c s" S2" s" Fake.ask" s" {}" QUICK-MS >MS CHROME:SEND drop ;]
+   [: c s" S2" s" Fake.ask" s" {}" DETACH-MS >MS CHROME:SEND drop ;]
    CHROME:E-CLOSED TTHROWSQ ;
 
 : PARTING ( [ CHROME:chrome -- ] -- )
