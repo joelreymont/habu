@@ -109,12 +109,14 @@ require src/lib/adt/result.f
 \ or go again at the standard tier.
 \ SERVE and AWAIT of a started call run on the task that started it; a
 \ halt pending at their take gives the transfer up, a ready answer included,
-\ and lands the call first, and one at a SERVE with nothing to take leaves
-\ it started; one served during a rest leaves it resting, and one
-\ served where a send that ended E-TIER is to be sent again lands the call
-\ with that send's outcome. A task that may be halted CANCELs, then AWAITs,
-\ each call still started in a finally, catching each AWAIT's fault: a call
-\ left started keeps its transfer and its window charge until its task ends.
+\ and lands the call first, cut as a CANCEL cuts it: E-CANCELLED unless its
+\ reply was spoiled or had ended first, which keeps that outcome; one at a
+\ SERVE with nothing to take leaves it started; one served during a rest
+\ leaves it resting, and one served where a send that ended E-TIER is to be
+\ sent again lands the call with that send's outcome. A task that may be
+\ halted CANCELs, then AWAITs, each call still started in a finally, catching
+\ each AWAIT's fault: a call left started keeps its transfer and its window
+\ charge until its task ends.
 
 \ A journal's and a recorder's callbacks each get the caller's ctx unchanged.
 \ get fills the MODEL-owned buffer with one record on a hit, which restores
@@ -181,7 +183,7 @@ public
    ERROR:CODE E-RESPONSE
 -9706 s" the chat response's answer message carries a refusal" ERROR:CODE E-REFUSED
 -9707 s" the response ended incomplete: INCOMPLETE-REASON$ names why" ERROR:CODE E-INCOMPLETE
--9709 s" CANCEL ended the call, REQUEST-STOP came before or during it, REQUEST-LAST came before its request left or a resend, or a halt cut its recorder or journal put"
+-9709 s" CANCEL ended the call, REQUEST-STOP came before or during it, REQUEST-LAST came before its request left or a resend, or a halt cut its transfer, recorder or journal put"
    ERROR:CODE E-CANCELLED
 -9710 s" a MODEL word ran out of turn: a busy or unopened call, a part or item outside building, SERVE or AWAIT unstarted or on another task, VECTOR@ or CONTENT$ without its result"
    ERROR:FAULT E-STATE
@@ -3545,6 +3547,8 @@ TASK:+USER CHARGES nullable<charge>
 
 \ CURLE_OPERATION_TIMEDOUT: a send or connect ran past its bound.
 28 constant CURL-TIMEOUT
+\ CURLE_ABORTED_BY_CALLBACK: CURL's code for a transfer cut or given up.
+42 constant CURL-ABORTED
 
 : SENT-WHOLE? ( ^call -- bool )
    {: c :}
@@ -4493,8 +4497,23 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    {: status:CURL:http-status c :}
    status 0 0 c KEEP-ENDING c TRANSFER-ENDED ;
 
+\ NEXT-TAKE answers a transfer a pending halt gave up as failed CURL-ABORTED:
+\ the halt cuts the call as CANCEL-LOCKED does, so it lands E-CANCELLED as a
+\ CANCELled one does. A failure with any other code keeps it, a halt pending
+\ or not; a CURL-ABORTED one taken just before a halt came lands cut, as if
+\ the halt had come first.
+: HALT-CUT ( CURL:code ^call -- )
+   {: code:CURL:code c :}
+   TASK:HALT-PENDING? 0= if exit then
+   code CURL:CODE>N CURL-ABORTED <> if exit then
+   c MODEL-CALL:GATE @ TASK:WAIT-SEM
+   true c MODEL-CALL:CANCELLED !
+   OPTION:NONE c MODEL-CALL:TRANSPORT !
+   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;
+
 : FAILURE-TAKEN ( CURL:code ^call -- )
    {: code:CURL:code c :}
+   code c HALT-CUT
    0 CURL:>HTTP-STATUS code CURL:CODE>N 0 c KEEP-ENDING c TRANSFER-ENDED ;
 
 : CHUNK-FED ( CURL:http-status n ^call -- answer )

@@ -2614,19 +2614,6 @@ variable KEPT-U
    M MODEL:CLOSE ;
 
 
-\ A halt of the starter while it waits lands the call with the transfer's
-\ aborted fault before the task ends; another task then ends and closes it.
-: HALTED-STARTER ( -- )
-   HOLD
-   WORK-TASK TASK:HALT
-   WORK-TASK TASK:JOIN MATCH result
-      ok OF drop FAIL ENDOF
-      err OF drop ENDOF
-   ;MATCH
-   AWAIT-CODE MODEL:E-TRANSPORT = ASSERT
-   M MODEL:CLOSE ;
-
-
 \ SERVE never waits for a held stream; after CANCEL the call lands and AWAIT
 \ throws E-CANCELLED.
 : HELD-SERVE ( -- )
@@ -3142,6 +3129,26 @@ variable PAUSED-RECORDS
    PAUSED-RECORDS @ 0= ASSERT
    AWAIT-CODE MODEL:E-CANCELLED = ASSERT
    PAUSED-RECORDS @ 1 = ASSERT
+   M MODEL:CLOSE ;
+
+
+\ A halt of the starter while it waits on the transfer cuts the call as a
+\ CANCEL does before the task ends: it lands E-CANCELLED with one cancelled
+\ record, and CASES checks it logs what CANCELLATION does; another task then
+\ ends and closes it.
+: HALTED-STARTER ( -- )
+   TEST-RECORDER false RECORDER-FAIL !
+   PURPOSE
+   RECORDS-MADE @ {: before:n :}
+   HOLD
+   WORK-TASK TASK:HALT
+   WORK-TASK TASK:JOIN MATCH result
+      ok OF drop FAIL ENDOF
+      err OF drop ENDOF
+   ;MATCH
+   AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   RECORDS-MADE @ before 1+ = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS
    M MODEL:CLOSE ;
 
 
@@ -6881,7 +6888,7 @@ $2000000 constant STALL-U
    CHAT EMBEDDINGS PREPARED-CHAT
    [: STARTED-CALLS HELD-START ;] QUIET LANDED-START FAILED-START
    FAILED-RESENT NOTED-FAILURE NEGATIVE-SETTINGS
-   SERVED-CALL STARTER-ONLY SETUP HALTED-STARTER
+   SERVED-CALL STARTER-ONLY SETUP [: HALTED-STARTER ;] QUIET
    SETUP HELD-SERVE MANY-CALLS SPOILED-SERVE
    STOP-ACTIVE
    M MODEL:CLOSE
