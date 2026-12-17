@@ -1,7 +1,8 @@
 \ code-bench.f - run time of compiled code on the benchmark corpus.
 \ Run: bin/hb --load tools/code-bench.f -- <source-file>
 \ Per benchmark: `B <name> <run1> ... <run15> <median>` in microseconds of thread
-\ CPU, or for the heap benchmarks nanoseconds per take and free, then
+\ CPU, or for the heap benchmarks nanoseconds per take and free and for the SB
+\ ones per round, then
 \ `R <name> <value>`, its result over the whole output. Every round must
 \ compute run 0's value. `harness` is a benchmark of its own, a million
 \ iterations of a store, not the clock's cost: subtracting it erases the shorter
@@ -10,6 +11,9 @@
 \ the path a fresh heap takes, and `heap-fit` one landing in an exact-fit hole
 \ between used blocks; the bar heap <= libc is judged on `heap`. The task
 \ benchmarks time `heap`'s path on each task's own heap.
+\ `sb` times a round of SB-RESET, three SB-APPENDs, FMT:SB-INT and SB$; `sb-task`
+\ starting a task that formats one number into its own SB and joining it, the
+\ CPU of the joining thread and of the task's thread summed.
 
 \ THREAD-CPU-NS moves in 15.625 ms ticks on Windows.
 HB-TARGET-WINDOWS? 0= ?TARGET
@@ -23,6 +27,7 @@ require src/lib/heap.f
 require src/lib/task.f
 require src/lib/reason.f
 require src/lib/adt/result.f
+require src/lib/fmt.f
 
 package CODE-BENCH
 private
@@ -39,9 +44,9 @@ $20 constant SP
 64 constant MSG-CAP
 
 \ Repeat counts, one per benchmark: on spark a run takes 35 us to 1.1 ms
-\ for the code benchmarks and 9 to 130 ms for the heap ones, long enough to
-\ swamp the clock read, short enough that fifteen rounds cost about three
-\ seconds of CPU.
+\ for the code benchmarks and 9 to 130 ms for the heap ones, and on neubau 30
+\ to 55 ms for the SB ones, long enough to swamp the clock read, short enough
+\ that fifteen rounds cost a few seconds of CPU.
 8 constant ARITH-REPS
 8 constant BRANCH-REPS
 1 constant SEARCH-REPS
@@ -53,6 +58,8 @@ $20 constant SP
 100000 constant HEAP-1K-REPS
 500000 constant LIBC-REPS
 128 constant BATCHES                \ heap-across's, of BATCH blocks each
+1000000 constant SB-REPS
+1000 constant SB-TASK-REPS
 
 64 constant SMALL-BYTES
 1024 constant PLUG-COUNT            \ small blocks that fill the load's holes
@@ -84,7 +91,9 @@ variable DEC-K
 10 constant HEAP-TASK-BENCH          \ one task alone, beside heap-tasks
 11 constant HEAP-TASKS-BENCH         \ TASKS-N tasks at once, CPU summed
 12 constant HEAP-ACROSS-BENCH
-13 constant LIBC-BENCH
+13 constant SB-BENCH
+14 constant SB-TASK-BENCH
+15 constant LIBC-BENCH
 \ HEAP is libc's calloc and free on Linux and macOS only, elsewhere BLOCK-HEAP
 \ itself, so there the last benchmark, libc, is left out.
 HB-TARGET-LINUX? HB-TARGET-MACOS? or [if] LIBC-BENCH 1 + constant BENCH-N [then]
@@ -99,6 +108,7 @@ variable TEXT-N                     \ bytes of the loaded source actually used
 variable LINES-N                    \ bytes of it holding at most MAX-LINES lines
 variable SINK                       \ keeps a benchmark's result from being dead
 variable NEEDLE-N                   \ bytes of the text's tail B-SEARCH looks for
+variable TASK-NS                    \ the CPU sb-task's tasks answered
 
 TASK:MIN-STACK TASK:TASK WORKER-A
 TASK:MIN-STACK TASK:TASK WORKER-B
@@ -149,6 +159,8 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
    bench HEAP-TASK-BENCH = if s" heap-task" exit then
    bench HEAP-TASKS-BENCH = if s" heap-tasks" exit then
    bench HEAP-ACROSS-BENCH = if s" heap-across" exit then
+   bench SB-BENCH = if s" sb" exit then
+   bench SB-TASK-BENCH = if s" sb-task" exit then
    bench LIBC-BENCH = if s" libc" exit then
    s" code-bench: no such benchmark" EXIT-STATUS:FAILURE die ;
 
@@ -161,6 +173,8 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
    bench HEAP-TASK-BENCH = if HEAP-REPS exit then
    bench HEAP-TASKS-BENCH = if HEAP-REPS TASKS-N * exit then
    bench HEAP-ACROSS-BENCH = if ACROSS-REPS exit then
+   bench SB-BENCH = if SB-REPS exit then
+   bench SB-TASK-BENCH = if SB-TASK-REPS exit then
    bench LIBC-BENCH = if LIBC-REPS exit then
    NS-PER-US ;
 
@@ -376,6 +390,32 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
 : SUM-ALL ( -- n )
    0 TASKS-N 0 ?do i SUMS @ + loop ;
 
+\ ---- the SB benchmarks -------------------------------------------------------
+\ Each round's SB$ length is summed, so a dropped or wrong append shows.
+
+: B-SB ( -- )
+   0 SB-REPS 0 ?do
+      SB-RESET s" name" SB-APPEND s" =" SB-APPEND s" value " SB-APPEND
+      i FMT:SB-INT
+      SB$ STR:LEN +
+   loop SINK ! ;
+
+\ Formats the number in its cell and leaves there its text's length; answers
+\ its thread's CPU time, the thread being new.
+: SB-TASK ( ^n -- ) {: num:^ :}
+   SB-RESET num @ FMT:SB-INT
+   SB$ STR:LEN num !
+   TIME:THREAD-CPU-NS TASK:RETURN ;
+
+: B-SB-TASK ( -- )
+   0 TASK-NS ! 0 SINK !
+   SB-TASK-REPS 0 ?do
+      i 0 SUMS !
+      0 SUMS ['] SB-TASK WORKER-A TASK:ACTIVATE-WITH
+      WORKER-A JOINED TASK-NS @ + TASK-NS !
+      0 SUMS @ SINK @ + SINK !
+   loop ;
+
 \ ---- timing -----------------------------------------------------------------
 
 : SAMPLE ( n n -- ^n ) {: bench run :}
@@ -496,6 +536,13 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
    FILLED TASK:SEMAPHORE-DESTROY  EMPTIED TASK:SEMAPHORE-DESTROY
    0 SUMS @ 1 SUMS @ + SINK !
    HEAP-ACROSS-BENCH run KEEP ;
+: TIME-SB ( n -- ) {: run :}
+   TIME:THREAD-CPU-NS B-SB TIME:THREAD-CPU-NS swap - SB-BENCH run SAMPLE !
+   SB-BENCH run KEEP ;
+: TIME-SB-TASK ( n -- ) {: run :}
+   TIME:THREAD-CPU-NS B-SB-TASK TIME:THREAD-CPU-NS swap - TASK-NS @ +
+   SB-TASK-BENCH run SAMPLE !
+   SB-TASK-BENCH run KEEP ;
 
 \ glibc's malloc locks once the process has made a thread, so this benchmark's
 \ runs come back to back before the first round: they time the process
@@ -522,8 +569,8 @@ HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if]
 \ a slow core or an evicted cache, which only ever read slower. The gate judges
 \ the least run, so the rounds must outlast a slow stretch: on a 12-core machine
 \ at load 90 (32 runs of 101 rounds) a benchmark ran over budget at most five
-\ rounds in a row, never seven. A round costs about 200 ms of CPU, most of
-\ it the heap benchmarks'.
+\ rounds in a row, never seven. On neubau a round costs about 150 ms of CPU,
+\ half of it the SB benchmarks'.
 : ROUND ( n -- ) {: run :}
    run TIME-HARNESS
    run TIME-ARITH
@@ -537,7 +584,9 @@ HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if]
    run TIME-HEAP-1K
    run TIME-HEAP-TASK
    run TIME-HEAP-TASKS
-   run TIME-HEAP-ACROSS ;
+   run TIME-HEAP-ACROSS
+   run TIME-SB
+   run TIME-SB-TASK ;
 
 public
 
