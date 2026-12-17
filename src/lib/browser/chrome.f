@@ -528,13 +528,18 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    s STATE-QUEUE @ VEC:APPEND
    s DROP-SPENT ;
 
+\ Parses the queued event at the offset; the offset past it.
+: PEEK ( ^state n -- n )
+   {: s:^ at:n :}
+   s STATE-QUEUE @ VEC:BYTES STR:DATA at + {: q:^ :}
+   0 begin dup q + c@ 0<> while 1+ repeat {: k:n :}
+   s q k >str PARSE
+   at k + 1+ ;
+
 \ The queue's first event, parsed and taken.
 : DEQUEUE ( ^state -- )
    {: s:^ :}
-   s STATE-QUEUE @ VEC:BYTES STR:DATA {: q:^ :}
-   0 begin dup q + c@ 0<> while 1+ repeat {: k:n :}
-   k 1+ s STATE-TAKEN !
-   s q k >str PARSE ;
+   s 0 PEEK s STATE-TAKEN ! ;
 
 \ Chrome's error.message, decoded into the text vector, else error as written.
 : MESSAGE$ ( ^state -- str )
@@ -571,25 +576,68 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    JSON:READ-TOKEN JSON:T-STR <> if false exit then
    sid JSON:READ-STR-EQ? ;
 
-\ Whether the event read is the detach of the session, a child's: the
-\ browser's never detaches.
-: DETACHED? ( ^state str -- bool )
+\ Whether the event read is the method on the session, false on the browser's.
+: ON? ( ^state str str -- bool )
+   {: s:^ sid:str method:str :}
+   sid STR:LEN 0= if false exit then
+   s STATE-METHOD @ VEC:BYTES method STR:= 0= if false exit then
+   s STATE-SESSION @ VEC:BYTES sid STR:= ;
+
+\ Whether the event read is the crash of the session's target.
+: CRASH? ( ^state str -- bool ) s" Inspector.targetCrashed" ON? ;
+
+\ Whether the event read ends the session's command, which then gets no
+\ reply: its detach or its target's crash, never on the browser's own session.
+: ENDED? ( ^state str -- bool )
    {: s:^ sid:str :}
    sid STR:LEN 0= if false exit then
-   s STATE-METHOD @ VEC:BYTES s" Target.detachedFromTarget" STR:=
-   0= if false exit then
+   s sid CRASH? if true exit then
+   s STATE-METHOD @ VEC:BYTES
+   s" Target.detachedFromTarget" STR:= 0= if false exit then
    s STATE-CURSOR s STATE-PARAMS @ JSON:READ-INIT
    sid NAMES? {: hit:bool :}
    JSON:READ-CLOSE hit ;
 
-\ Queues the event read. The detach of the session, which Chrome sends
-\ instead of the reply, throws E-COMMAND, stated and not logged.
+\ E-COMMAND for the method, stated and not logged, naming its end: the
+\ target's crash when the bool is true, else the session's detach.
+: ENDS ( str bool -- )
+   {: method:str crashed:bool :}
+   crashed if s" its target crashed before the reply"
+   else s" its session detached before the reply" then {: why:str :}
+   method why E-COMMAND STATED ;
+
+\ Queues the event read; throws through ENDS when it ends the session's
+\ command.
 : QUEUED ( ^state str str -- )
    {: s:^ sid:str method:str :}
-   s sid DETACHED? {: gone:bool :}
+   s sid ENDED? {: ended:bool :}
    s QUEUE
-   gone 0= if exit then
-   method s" its session detached before the reply" E-COMMAND STATED ;
+   ended 0= if exit then
+   method s sid CRASH? ENDS ;
+
+\ Whether the session's target stands crashed after the queued event read,
+\ given whether it did before: its crash crashes it and its reload revives
+\ it; its detach throws through ENDS.
+: CRASHED? ( ^state str str bool -- bool )
+   {: s:^ sid:str method:str before:bool :}
+   s sid ENDED? if
+      s sid CRASH? 0= if method false ENDS then
+      true exit
+   then
+   s sid s" Inspector.targetReloadedAfterCrash" ON? if false exit then
+   before ;
+
+\ Throws through ENDS when the queue holds the session's detach, or its
+\ crash with no reload after it: no command there would run.
+: UNENDED ( ^state str str -- )
+   {: s:^ sid:str method:str :}
+   s STATE-QUEUE @ VEC:COUNT {: len:n :}
+   false 0 begin dup len < while
+      s swap PEEK swap
+      >r s sid method r> CRASHED? swap
+   repeat
+   drop
+   if method true ENDS then ;
 
 \ Reads until the reply to the last command, queueing events; any other
 \ reply, as the late one to a SEND that ran out of time, is dropped.
@@ -786,7 +834,10 @@ public
 \ throws E-FS-TIMEOUT, its reason naming the method, and leaves the Chrome
 \ usable; a command Chrome answers with an error throws E-COMMAND, its reason
 \ naming the method and Chrome's message, and so does one whose session
-\ detaches before its reply, its reason naming the method and the detach.
+\ detaches, or whose target crashes, before its reply, its reason naming the
+\ method and the detach or the crash; one whose session's detach, or its
+\ target's crash with no reload after it, was read but not yet answered by
+\ EVENT is not written.
 \ Neither logs a line: the caller that ends on it logs. A command Chrome does
 \ not take within ms breaks the pipe: E-CLOSED, logged, its reason naming the
 \ pipe.
@@ -803,6 +854,7 @@ public
    s STATE-AWAITED @ {: v:^ :}
    v 0 VEC:RESIZE  sid v VEC:APPEND
    s SETTLE
+   s v VEC:BYTES method UNENDED
    s deadline POST
    s deadline v VEC:BYTES method AWAIT ;
 

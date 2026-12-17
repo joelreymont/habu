@@ -5,8 +5,8 @@
 \* code's table), and every line's step moves as the line says: a line's
 \* step is the one that senses its cue in its state, and a line to SETTLED
 \* moves to done once the deciding request's last hop's lines are held, else
-\* to decided (SETTLED), or its action throws and the step
-\* keeps the line's state. No step but a MOVE changes the stage.
+\* to decided (SETTLED); only TICK's line, the box line that moves, may
+\* instead throw and keep its state. No step but a MOVE changes the stage.
 EXTENDS Clearance
 T == INSTANCE ClearanceTable
 
@@ -26,10 +26,12 @@ To(l) ==
       [] OTHER -> None
 \* MOVE stores the cue before the line's action runs, so an action that
 \* throws leaves the stage unstored and ends the run. A line whose action
-\* always throws keeps its state; TICK's is the one line whose action may
-\* either move or throw.
+\* always throws keeps its state; the box line that moves, TICK's, is the
+\* one whose action may either move or throw.
 Line(l) ==
-    stage = l[1] /\ (stage' = To(l) \/ (pc' = "thrown" /\ UNCHANGED stage))
+    /\ stage = l[1]
+    /\ \/ stage' = To(l)
+       \/ l[2] = "box" /\ l[3] # l[1] /\ pc' = "thrown" /\ UNCHANGED stage
 Walks(l) == stage = l[1] /\ cue' = l[2]
 Follows ==
     [][ /\ (stage' # stage \/ cue' # None) =>

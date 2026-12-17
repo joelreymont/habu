@@ -39,10 +39,18 @@
 \ frame never posts: held at the limit, the box clicked once.
 \ /crashing answers the 403 with a script that fetches /crash, whose handler
 \ SIGKILLs the renderers of Chrome's group: the page crashes, and CLEAR throws
-\ CHROME:E-COMMAND naming the crash, before the limit; on Linux only, whose
-\ /proc names each process's group and type. Once the server stops, its port is
-\ bound by nothing: CLEAR of it throws CHROME:E-NAVIGATE. After each CLEAR no
-\ live process of Chrome's group and no /tmp directory of its is left.
+\ CHROME:E-COMMAND naming the crash, before the limit. /frame-crashing
+\ answers the box's 403 with a frame, showing no checkbox, that fills 512 MiB
+\ and fetches /crash-frame, whose handler SIGKILLs the one renderer of
+\ Chrome's group holding more than 256 MiB, the frame's: CLEAR looks no more
+\ in the crashed frame and answers held at the limit. /frame-reviving is
+\ /frame-crashing whose page, once the frame's renderer is killed, resets the
+\ frame's src, which then serves the box: CLEAR looks in the reloaded frame,
+\ ticks the box and answers cleared. All three on Linux only, whose
+\ /proc names each process's group, type and resident size. Once the server
+\ stops, its port is bound by nothing: CLEAR of it throws CHROME:E-NAVIGATE.
+\ After each CLEAR no live process of Chrome's group and no /tmp directory of
+\ its is left.
 \ The cases that time CLEAR run it in a Chrome they open and close themselves
 \ and time it from the page's request to its answer, without Chrome's close,
 \ which a loaded host stretches past any bound. Before the limit is before
@@ -101,6 +109,7 @@ $7F000001 constant LOOPBACK
 11 constant SLOW-S
 10000 constant LATE-MS
 1500 constant BOX-MS
+$40000 constant FAT-KB                  \ 256 MiB: far past a renderer's own
 256 constant SEEN-CAP
 4096 constant BODY-CAP
 
@@ -116,6 +125,9 @@ variable HELD-AT                        \ when /held was asked for
 variable STANDS-AT                      \ when /box-stands was asked for
 variable ANSWERING-AT                   \ when /answering was asked for
 variable CRASHING-AT                    \ when /crashing was asked for
+variable FALLING-AT                     \ when /frame-crashing was asked for
+variable SHOT-N                         \ renderers /crash-frame killed
+variable RSS-KB                         \ the resident size RSS read
 variable CLICK-N                        \ clicks /box-click counted
 variable TRUSTED-N                      \ those of them trusted
 variable QUIET-AT                       \ when /quiet was asked for
@@ -235,22 +247,66 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    code 0<> if drop s" " exit then
    CMD swap >str ;
 
-\ SIGKILLs the process /proc names when it is a renderer of the last Chrome.
-: SHOOT ( str -- )
+\ The pid of the process /proc names when it is a renderer of the last
+\ Chrome, else 0.
+: RENDERER ( str -- n )
    {: name:str :}
    name STR:>NUMBER? MATCH option
       none OF 0 ENDOF
       some OF ENDOF
    ;MATCH {: pid:n :}
-   pid 0 > 0= if exit then
-   pid GETPGID BROWSER = 0= if exit then
-   name COMMAND$ s" --type=renderer" STR:CONTAINS? 0= if exit then
+   pid 0 > 0= if 0 exit then
+   pid GETPGID BROWSER = 0= if 0 exit then
+   name COMMAND$ s" --type=renderer" STR:CONTAINS? 0= if 0 exit then
+   pid ;
+
+\ SIGKILLs the process /proc names when it is a renderer of the last Chrome.
+: SHOOT ( str -- )
+   RENDERER {: pid:n :}
+   pid 0<> if pid SIGKILL kill drop then ;
+
+\ The digits of a VmRSS line, into RSS-KB.
+: RSS-LINE ( str -- )
+   {: line:str :}
+   line s" VmRSS:" STR:STARTS-WITH? 0= if exit then
+   0 line STR:LEN 0 ?do
+      line STR:DATA i + c@ dup STR:DIGIT? if
+         STR:DIGIT-VALUE swap 10 * +
+      else drop then
+   loop RSS-KB ! ;
+
+\ The resident size in kB of the process /proc names; 0 once it is gone.
+: RSS ( str -- n )
+   {: name:str :}
+   0 RSS-KB !
+   PROC @ {: v:^ :}
+   v 0 VEC:RESIZE
+   s" /proc/" v VEC:APPEND  name v VEC:APPEND  s" /status" v VEC:APPEND
+   [: v VEC:BYTES CMD CMD-CAP FS:READ-ALL ;] catch {: code:n :}
+   code 0<> if drop 0 exit then
+   CMD swap >str STR:LF [: RSS-LINE ;] STR:EACH-SPLIT
+   RSS-KB @ ;
+
+\ SIGKILLs the process /proc names when it is a renderer of the last Chrome
+\ holding more than FAT-KB: the frame of /crashing-frame alone does.
+: SHOOT-FAT ( str -- )
+   {: name:str :}
+   name RENDERER {: pid:n :}
+   pid 0= if exit then
+   name RSS FAT-KB > 0= if exit then
+   1 SHOT-N +!
    pid SIGKILL kill drop ;
 
 \ /crash: the page asking for it crashes.
 : KILLER ( HTTP:request HTTP:response -- )
    drop drop
    s" /proc" [: SHOOT ;] FS-LIST:EACH ;
+
+\ /crash-frame: the frame asking for it, which holds FAT-KB and more,
+\ crashes; the page, holding far less, does not.
+: FRAME-KILLER ( HTTP:request HTTP:response -- )
+   drop drop
+   s" /proc" [: SHOOT-FAT ;] FS-LIST:EACH ;
 
 \ A script that registers the service worker at the path and, once it is
 \ ready, sets cf_clearance and reloads.
@@ -295,29 +351,61 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s\" self.oninstall=function(){self.skipWaiting()};self.onactivate=function(e){e.waitUntil(clients.claim())};self.onfetch=function(e){if(e.request.mode==='navigate')e.respondWith(new Response('<html><body>served</body></html>',{headers:{'content-type':'text/html'}}))}"
    SCRIPT ;
 
-\ The box's challenge page, its frame at the path.
-: BOX$ ( str -- str )
-   {: frame:str :}
+\ The box's challenge page, its frame f at the path; the second string is
+\ script the page runs after it.
+: BOX$ ( str str -- str )
+   {: frame:str more:str :}
    TEXT @ {: v:^ :}
    v 0 VEC:RESIZE
    s\" <html><body><div id=h></div><script>var f=document.createElement('iframe');" v VEC:APPEND
    s" f.style.cssText='position:absolute;left:40px;top:60px;width:300px;height:65px;border:0';" v VEC:APPEND
    s" f.src='http://127.0.0.1:'+location.port+'" v VEC:APPEND  frame v VEC:APPEND
    s" ';document.getElementById('h').attachShadow({mode:'closed'}).appendChild(f);" v VEC:APPEND
+   more v VEC:APPEND
    s" addEventListener('message',function(){document.cookie='cf_clearance=ok; path=/';" v VEC:APPEND
    s" location.reload()})</script></body></html>" v VEC:APPEND
    v VEC:BYTES ;
 
-: BOXED ( HTTP:request HTTP:response str -- )
-   {: q:HTTP:request r:HTTP:response frame:str :}
+: BOXED-WITH ( HTTP:request HTTP:response str str -- )
+   {: q:HTTP:request r:HTTP:response frame:str more:str :}
    q s" cf_clearance" HTTP:COOKIE-OF$ {: v:str cleared:bool :}
-   cleared 0= if r frame BOX$ CHALLENGE exit then
+   cleared 0= if r frame more BOX$ CHALLENGE exit then
    r s" <html><body>cleared</body></html>" PAGE ;
+
+: BOXED ( HTTP:request HTTP:response str -- ) s" " BOXED-WITH ;
 
 : BOX-PAGE ( HTTP:request HTTP:response -- ) s" /box-frame" BOXED ;
 
 : STANDS-PAGE ( HTTP:request HTTP:response -- )
    mono-ns STANDS-AT !  s" /box-frame?stands" BOXED ;
+
+\ /frame-crashing: the box's challenge page, its frame /crashing-frame.
+: FALLING-PAGE ( HTTP:request HTTP:response -- )
+   mono-ns FALLING-AT !  s" /crashing-frame" BOXED ;
+
+\ Once /fell answers 1, resets f's src until it loads, 500 ms apart, doubling:
+\ a reset before Chrome sees the crash is lost; one too soon cuts a reload.
+: REVIVE$ ( -- str )
+   s" var shot=0,wait=500,again=0,poll=setInterval(function(){fetch('/fell').then(function(r){return r.text()}).then(function(t){if(t!=='1'||shot)return;shot=1;clearInterval(poll);var next=function(){again=setTimeout(function(){f.src=f.src;wait*=2;next()},wait)};f.onload=function(){clearTimeout(again)};next();f.src=f.src})},100);" ;
+
+\ /frame-reviving: the box's challenge page, its frame /reviving-frame,
+\ whose src it resets once /crash-frame killed the frame's renderer.
+: REVIVING-PAGE ( HTTP:request HTTP:response -- )
+   s" /reviving-frame" REVIVE$ BOXED-WITH ;
+
+\ /fell: 1 once /crash-frame killed a renderer, else 0.
+: FELL-PAGE ( HTTP:request HTTP:response -- )
+   nip SHOT-N @ 0 > if s" 1" else s" 0" then PAGE ;
+
+\ A frame that fills twice FAT-KB, then asks for /crash-frame.
+: CRASHING-FRAME ( HTTP:request HTTP:response -- )
+   {: q:HTTP:request r:HTTP:response :}
+   TEXT @ {: v:^ :}
+   v 0 VEC:RESIZE
+   s" <html><body><script>window.fat=new Uint8Array(" v VEC:APPEND
+   FAT-KB 2 * 1024 * FMT:INT$ v VEC:APPEND
+   s" ).fill(1);fetch('/crash-frame')</script></body></html>" v VEC:APPEND
+   r v VEC:BYTES PAGE ;
 
 \ The frame posts to the page only once /box-click has answered, so the click
 \ is counted before the page reloads.
@@ -336,6 +424,12 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    BOX-MS FMT:INT$ v VEC:APPEND
    s" )</script></body></html>" v VEC:APPEND
    r v VEC:BYTES PAGE ;
+
+\ /reviving-frame: CRASHING-FRAME until /crash-frame killed a renderer, then
+\ the box's frame.
+: REVIVING-FRAME ( HTTP:request HTTP:response -- )
+   SHOT-N @ 0= if CRASHING-FRAME exit then
+   FRAME-PAGE ;
 
 : CLICK ( HTTP:request HTTP:response -- )
    drop  1 CLICK-N +!
@@ -360,6 +454,12 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" GET" s" /box-stands" [: STANDS-PAGE ;] HTTP:ROUTE
    s" GET" s" /box-frame" [: FRAME-PAGE ;] HTTP:ROUTE
    s" GET" s" /box-click" [: CLICK ;] HTTP:ROUTE
+   s" GET" s" /frame-crashing" [: FALLING-PAGE ;] HTTP:ROUTE
+   s" GET" s" /crashing-frame" [: CRASHING-FRAME ;] HTTP:ROUTE
+   s" GET" s" /crash-frame" [: FRAME-KILLER ;] HTTP:ROUTE
+   s" GET" s" /frame-reviving" [: REVIVING-PAGE ;] HTTP:ROUTE
+   s" GET" s" /reviving-frame" [: REVIVING-FRAME ;] HTTP:ROUTE
+   s" GET" s" /fell" [: FELL-PAGE ;] HTTP:ROUTE
    LOOPBACK CFG HTTP-CONFIG:ADDRESS !
    0 CFG HTTP-CONFIG:PORT !
    IDLE-MS >MS CFG HTTP-CONFIG:IDLE !
@@ -629,6 +729,31 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" the crash answers before the limit" T-LABEL
    took LIMIT-MS < TTRUE ;
 
+: FELL ( -- )
+   0 FALLING-AT !  0 SHOT-N !
+   s" /frame-crashing" URL LIMIT-MS >MS TIMED {: code:n :}
+   ANSWERED-AT @ FALLING-AT @ - 1000000 / {: took:n :}
+   s" the frame's renderer, and it alone, was killed" T-LABEL
+   SHOT-N @ 1 T=
+   s" a challenge whose frame crashes throws nothing" T-LABEL
+   code 0 T=
+   s" it is held" T-LABEL
+   OUT-N @ 2 T=
+   s" held answers at the limit of its request" T-LABEL
+   took LIMIT-MS COMMAND-MS + 2 / < TTRUE ;
+
+: REVIVED ( -- )
+   0 SHOT-N !  0 CLICK-N !
+   s" /frame-reviving" URL LIMIT-MS >MS TIMED {: code:n :}
+   s" the frame's renderer, and it alone, was killed" T-LABEL
+   SHOT-N @ 1 T=
+   s" a challenge whose crashed frame reloads with a checkbox is cleared once CLEAR ticks it"
+   T-LABEL
+   code 0 T=
+   OUT-N @ 0 T=
+   s" the reloaded frame's checkbox was clicked once" T-LABEL
+   CLICK-N @ 1 T= ;
+
 : REFUSED ( -- )
    s" /open" URL LIMIT-MS >MS THROWN
    s" a navigation to a port bound by nothing throws E-NAVIGATE" T-LABEL
@@ -658,7 +783,7 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    0 HUSH TASK:SEMAPHORE-INIT
    SERVE
    [: OPENED LATE SOLVED WORKED UNSENT HELD QUIET TICKED STANDS
-      HB-TARGET-LINUX? if CRASH then ;]
+      HB-TARGET-LINUX? if CRASH FELL REVIVED then ;]
    [: HTTP:STOP  HUSH TASK:SEMAPHORE-DESTROY ;] finally ;
 
 : CASES ( -- )

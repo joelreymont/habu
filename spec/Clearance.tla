@@ -28,8 +28,8 @@
 \* decides: every reader takes them in order, and the deadline check reads
 \* none. Page.navigate's SEND AWAITs its reply (chrome.f AWAIT), queueing
 \* the events it reads (queue) and throwing E-COMMAND once it reads the
-\* page's detach (QUEUED); EVENT takes the queue's first, else reads the
-\* pipe, and answers false once none came within the wait.
+\* page's crash or detach (QUEUED); EVENT takes the queue's first, else
+\* reads the pipe, and answers false once none came within the wait.
 \*
 \* Network events (CDP Network domain). A request is a requestId with one hop
 \* per redirect. Chrome writes the hops' requestWillBeSent in hop order, each
@@ -69,9 +69,9 @@
 \* PAGE's SENDs, ok or thrown; and HAND's Storage.getCookies, ok or thrown.
 \* Every wait on a command ends within its own limit (COMMAND-MS;
 \* Page.navigate's is the deadline), so each may throw at any time but
-\* Page.navigate's, which ends at the deadline or the page's detach. Events
-\* on other sessions and events CLEAR ignores are written as noise while
-\* the loop runs, which is what can keep EVENT busy forever.
+\* Page.navigate's, which ends at the deadline or the page's crash or
+\* detach. Events on other sessions and events CLEAR ignores are written as
+\* noise while the loop runs, which is what can keep EVENT busy forever.
 \*
 \* Bounds. Two navigations, the fewest where a challenge gives way (cleared);
 \* one redirect, the fewest where a request has two hops and lines can be the
@@ -90,7 +90,9 @@ CONSTANTS DeadlineFirst, \* STEP reads the deadline before EVENT waits
           LastHopCheck,  \* LAST-HOP? asks for the last hop's lines
           QueueFirst,    \* EVENT takes its queue before the pipe
           OneTick,       \* the box cue in ticked moves nothing
-          NavDetach      \* Page.navigate's wait throws on the page's detach
+          NavDetach,     \* Page.navigate's wait throws on the page's detach
+          NavCrash,      \* Page.navigate's wait throws on the page's crash
+          StandsReturns  \* STANDS, the expired cue in challenged or ticked, never throws
 
 Navs == {"n1", "n2"}
 Hops == 1..2
@@ -121,7 +123,7 @@ Msgs ==
 \* verdict, request: the state's verdict and deciding request (DECIDE).
 \* reqs: the request records, known none before FIND-REQ adds one. handed:
 \* the lines HAND appended. queue: the events CHROME queued. fatal: ON-EVENT
-\* read the page's crash or detach, or Page.navigate's wait read its detach.
+\* or Page.navigate's wait read the page's crash or detach.
 \* late: the deadline passed. ticks: the ticks TICK made.
 VARIABLES pc, stage, cue, verdict, reqs, request, handed, queue, fatal, late,
           ticks
@@ -240,13 +242,16 @@ Decide(o, rs, r) ==
 Move(c, rs, r, next) ==
     /\ cue' = c
     /\ CASE c \in {"crash", "detach"} -> Throw(rs)
+         \* STANDS, which never throws. Mutant StandsReturns: it may throw,
+         \* keeping the stage its line moves from.
          [] c = "expired" ->
               IF stage \in {"challenged", "ticked"}
-              THEN /\ stage' = "done"
-                   /\ verdict' = "held"
-                   /\ pc' = "returned"
-                   /\ reqs' = rs
-                   /\ UNCHANGED <<request, handed, ticks>>
+              THEN \/ /\ stage' = "done"
+                      /\ verdict' = "held"
+                      /\ pc' = "returned"
+                      /\ reqs' = rs
+                      /\ UNCHANGED <<request, handed, ticks>>
+                   \/ ~StandsReturns /\ Throw(rs)
               ELSE Throw(rs)
          [] c = "refusal" ->
               IF stage = "waiting"
@@ -377,21 +382,22 @@ Setup ==
 
 \* Page.navigate's SEND awaits its reply (NAVIGATE): an error reply
 \* throws E-COMMAND, errorText moves refusal before any queued event runs,
-\* and the page's detach, queued, throws E-COMMAND.
+\* and the page's crash or detach, queued, throws E-COMMAND.
 NavRead ==
     /\ pc = "navigating"
     /\ pipe # NoMsg
     /\ pipe' = NoMsg
     /\ IF pipe.t = "event"
        THEN /\ queue' = Append(queue, pipe)
-            /\ IF pipe.m = "detach" /\ NavDetach
+            /\ IF \/ pipe.m = "detach" /\ NavDetach
+                  \/ pipe.m = "crash" /\ NavCrash
                THEN cue' = None /\ Throw(reqs)
                ELSE Read(reqs, "navigating")
        ELSE /\ CASE pipe.k = "ok" -> Read(reqs, "loop")
                  [] pipe.k = "refused" -> Move("refusal", reqs, None, "loop")
                  [] OTHER -> cue' = None /\ Throw(reqs)
             /\ UNCHANGED queue
-    /\ fatal' = (fatal \/ (pipe.t = "event" /\ pipe.m = "detach"))
+    /\ fatal' = (fatal \/ (pipe.t = "event" /\ pipe.m \in {"crash", "detach"}))
     /\ UNCHANGED <<late, wills, xh, answered, sendOwed, gone, shown, planV>>
 
 \* Page.navigate's limit is the deadline: E-SILENT.
@@ -587,8 +593,8 @@ LinesRight ==
              /\ handed = <<request, hopsN[request]>>
         ELSE handed = NoLines
 
-\* The page's crash or detach, read by ON-EVENT, or the detach by
-\* Page.navigate's wait, before done, ends the run in the step that read it,
-\* thrown, never held. Mutants CrashCue and NavDetach fail it.
+\* The page's crash or detach, read by ON-EVENT or by Page.navigate's wait,
+\* before done, ends the run in the step that read it, thrown, never held.
+\* Mutants CrashCue, NavDetach and NavCrash fail it.
 GoneEnds == fatal => pc = "thrown"
 =============================================================================

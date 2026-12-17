@@ -21,8 +21,10 @@
 \ and decided E-FS-TIMEOUT. In any stage before done, the page's crash
 \ (Inspector.targetCrashed) or its session's detach throws E-COMMAND.
 \ Every LOOK-MS, in any stage, the loop looks in each frame the page's session
-\ attached and whose detach it has not read, in attach order, for a checkbox its
-\ accessibility tree does not ignore: the first found, a box, is the cue box.
+\ attached and whose detach it has not read, in attach order, for a checkbox
+\ its accessibility tree does not ignore: the first found, a box, is the cue
+\ box. A frame whose target crashed is not looked in until Chrome states it
+\ reloaded (Inspector.targetReloadedAfterCrash), on the same session.
 \ The headers each hop of a request sent are held by its requestId until the
 \ request is known to be no main-frame document, in whatever order Chrome
 \ writes its requestWillBeSent, requestWillBeSentExtraInfo and
@@ -89,11 +91,16 @@ STRUCTURE req DERIVE addr
    FIELD hops n
 ;STRUCTURE
 
-\ A frame the page's session attached: the frame's session, and its target's
-\ id, which is its frameId.
+\ A kept frame's state, which ON-EVENT alone moves: crashed from its
+\ target's crash until its reload, when Chrome answers no command there.
+ENUM life DERIVE eq live crashed ;ENUM
+
+\ A frame the page's session attached: the frame's session, its target's
+\ id, which is its frameId, and its state.
 STRUCTURE frame DERIVE addr
    FIELD sid ^VEC:vector<u8>
    FIELD target ^VEC:vector<u8>
+   FIELD life life
 ;STRUCTURE
 
 STRUCTURE state DERIVE addr
@@ -404,6 +411,7 @@ HEAP STATES state
    s STATE-FRAMES @ VEC:PUSH {: f:^ :}
    VEC-NEW f FRAME-SID !  VEC-NEW f FRAME-TARGET !
    s STATE-CHILD @ VEC:BYTES f FRAME-SID @ VEC:APPEND
+   construct life live f FRAME-LIFE !
    s STATE-CURSOR info s" targetId" f FRAME-TARGET @ MEMBER+ ;
 
 \ A child attached paused, dressed and released; a frame the page's session
@@ -737,17 +745,11 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    s STATE-CURSOR params s" sessionId" s STATE-TEXT @ MEMBER$
    s STATE-SESSION @ VEC:BYTES STR:= ;
 
-\ The frame's members in the record before it.
-: SHIFT ( ^frame ^frame -- )
-   {: to:^ from:^ :}
-   from FRAME-SID @ to FRAME-SID !
-   from FRAME-TARGET @ to FRAME-TARGET ! ;
-
 \ Forgets the frame at the index; the later ones keep their attach order.
 : DROP-FRAME ( ^VEC:vector<frame> n -- )
    {: v:^ k:n :}
    v k VEC:AT FORGET-FRAME
-   v VEC:COUNT 1- k ?do v i VEC:AT  v i 1+ VEC:AT  SHIFT loop
+   v VEC:COUNT 1- k ?do v i 1+ VEC:AT @  v i VEC:AT ! loop
    v v VEC:COUNT 1- VEC:RESIZE-N ;
 
 \ The index of the frame of the session, -1 for none.
@@ -758,19 +760,25 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    loop
    -1 ;
 
-\ Forgets the frame whose session the params name, if one is kept: later
+\ Forgets the frame of the session, if one is kept, on its detach: later
 \ looks send it nothing.
 : DETACH-FRAME ( ^state str -- )
-   {: s:^ params:str :}
-   s STATE-CURSOR params s" sessionId" s STATE-TEXT @ MEMBER$
-   {: sid:str :}
+   {: s:^ sid:str :}
    s STATE-FRAMES @ {: v:^ :}
    v sid FRAME-OF {: k:n :}
    k 0< if exit then
    v k DROP-FRAME ;
 
-\ The page's session's detach comes on the browser's session. Runs only
-\ before done, so the page's crash or detach throws in any stage.
+\ Moves the frame of the session, if one is kept, to the state.
+: LIFE! ( ^state str life -- )
+   {: s:^ sid:str to:life :}
+   s STATE-FRAMES @ {: v:^ :}
+   v sid FRAME-OF {: k:n :}
+   k 0< if exit then
+   to v k VEC:AT FRAME-LIFE ! ;
+
+\ A crash or reload comes on the target's session, a detach on the browser's.
+\ Runs only before done, so the page's crash or detach throws in any stage.
 : ON-EVENT ( ^state str str str -- )
    {: s:^ sid:str method:str params:str :}
    method s" Target.attachedToTarget" STR:= if
@@ -778,12 +786,18 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    then
    method s" Target.detachedFromTarget" STR:= if
       s params PAGE? if s construct cue detach MOVE exit then
-      s params DETACH-FRAME exit
+      s s STATE-CURSOR params s" sessionId" s STATE-TEXT @ MEMBER$
+      DETACH-FRAME exit
    then
-   sid s STATE-SESSION @ VEC:BYTES STR:= 0= if exit then
+   sid s STATE-SESSION @ VEC:BYTES STR:= {: page:bool :}
    method s" Inspector.targetCrashed" STR:= if
-      s construct cue crash MOVE exit
+      page if s construct cue crash MOVE exit then
+      s sid construct life crashed LIFE! exit
    then
+   method s" Inspector.targetReloadedAfterCrash" STR:= if
+      s sid construct life live LIFE! exit
+   then
+   page 0= if exit then
    method s" Network.requestWillBeSent" STR:= if s params WILL exit then
    method s" Network.responseReceived" STR:= if s params ANSWER exit then
    method s" Network.requestWillBeSentExtraInfo" STR:= if s params SENT then ;
@@ -898,12 +912,11 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    some 0= if false exit then
    s f cx cy PLACE  true ;
 
-\ BOX? with a command Chrome fails, as on a frame or node gone or a checkbox
-\ with no quads, read as no box. The page's own detach met under OWNER or
-\ OFFSET reads so too: CHROME queued it, and ON-EVENT throws on it once EVENT
-\ takes it.
+\ BOX? with an E-COMMAND read as no box, as on a frame or node gone, a checkbox
+\ with no quads, or the page's crash or detach, which ON-EVENT throws on later.
 : SEEN? ( ^state ^frame -- bool )
    {: s:^ f:^ :}
+   f FRAME-LIFE @ construct life crashed LIFE-EQ if false exit then
    [: s f BOX? ;] catch {: code:n :}
    code 0= if exit then
    code CHROME:E-COMMAND <> if code throw then

@@ -13,10 +13,15 @@
 \ logged; a Chrome that rejects --remote-debugging-pipe at once fails
 \ the first SEND with E-CLOSED stating Chrome's own line, and a fake that
 \ never answers times out stating its line. A SEND whose session detaches is
-\ E-COMMAND at once, naming the method and the detach, which EVENT answers;
-\ another session's detach ends no SEND. An OPEN with no descriptor free
-\ states its cause and leaves no directory. SEND, EVENT and CLOSE end at their
-\ limits on a fake Chrome that always has more to read. On Linux
+\ E-COMMAND at once, naming the method and the detach, which EVENT answers,
+\ and so is one whose target crashes, naming the crash; another session's
+\ detach ends no SEND. An OPEN with no descriptor free states its cause and
+\ leaves no directory.
+\ A SEND on a session whose detach, or crash with no reload after it, came
+\ while another's command waited is E-COMMAND at once, naming the detach or
+\ the crash.
+\ SEND, EVENT and CLOSE end at their limits on a fake Chrome that always has
+\ more to read. On Linux
 \ OPEN-SANDBOXED's Chrome states on chrome://sandbox that it is adequately
 \ sandboxed, and its one GPU process runs under a seccomp filter.
 \ Chrome is a suite requirement (docs/bootstrap.md "Requirements").
@@ -427,34 +432,78 @@ TYPED-VARIABLE CUR2 JSON:cursor
 
 : GONE$ ( -- str ) GONE GONE-U @ >str ;
 
-\ Once the first command's first byte comes, it writes the detach of session
-\ S1, answering nothing, and ends; a reader without fd 4 takes Browser.close.
+\ The detach of session S1, which Chrome writes on the browser's session.
+: DETACH$ ( -- str )
+   s\" {\"method\":\"Target.detachedFromTarget\",\"params\":{\"sessionId\":\"S1\"}}" ;
+
+\ The crash of session S1's target, which Chrome writes on S1 itself.
+: CRASH$ ( -- str )
+   s\" {\"method\":\"Inspector.targetCrashed\",\"sessionId\":\"S1\",\"params\":{}}" ;
+
+\ The detach of S1, then the replies to the first and second commands.
+: DETACH-REPLY$ ( -- str )
+   s\" {\"method\":\"Target.detachedFromTarget\",\"params\":{\"sessionId\":\"S1\"}}\\0{\"id\":1,\"result\":{}}\\0{\"id\":2,\"result\":{}}" ;
+
+\ The crash of S1, then the replies to the first and second commands.
+: CRASH-REPLY$ ( -- str )
+   s\" {\"method\":\"Inspector.targetCrashed\",\"sessionId\":\"S1\",\"params\":{}}\\0{\"id\":1,\"result\":{}}\\0{\"id\":2,\"result\":{}}" ;
+
+\ The crash of S1, its reload, then the replies to the first and second
+\ commands.
+: REVIVE-REPLY$ ( -- str )
+   s\" {\"method\":\"Inspector.targetCrashed\",\"sessionId\":\"S1\",\"params\":{}}\\0{\"method\":\"Inspector.targetReloadedAfterCrash\",\"sessionId\":\"S1\",\"params\":{}}\\0{\"id\":1,\"result\":{}}\\0{\"id\":2,\"result\":{}}" ;
+
+\ The fake at GONE$: on the first command's first byte it writes the messages,
+\ NUL-ended, on fd 4 and ends; a reader without fd 4 takes Browser.close.
 : GONE! ( str -- )
-   {: dir:str :}
-   dir s" gone" GONE FS:JOIN-PATH GONE-U !
+   {: messages:str :}
    PARAMS @ {: v:^ :}
    v 0 VEC:RESIZE
    s\" #!/bin/sh\ndd bs=1 count=1 <&3 >/dev/null 2>&1\n" v VEC:APPEND
-   s\" printf '{\"method\":\"Target.detachedFromTarget\"," v VEC:APPEND
-   s\" \"params\":{\"sessionId\":\"S1\"}}\\0' >&4\n" v VEC:APPEND
-   s\" cat <&3 >/dev/null 4>&- &\n" v VEC:APPEND
+   s" printf '" v VEC:APPEND  messages v VEC:APPEND
+   s\" \\0' >&4\ncat <&3 >/dev/null 4>&- &\n" v VEC:APPEND
    GONE$ v VEC:BYTES FS:WRITE-ALL
    GONE$ FS:CHMOD-X ;
 
-: DETACHED ( CHROME:chrome -- )
-   {: c:CHROME:chrome :}
+\ A SEND on S1 is E-COMMAND, its reason naming the method and the end, as
+\ "detached" or "crashed".
+: ENDED ( CHROME:chrome str -- )
+   {: c:CHROME:chrome end:str :}
    [: c s" S1" s" Fake.ask" s" {}" DETACH-MS >MS CHROME:SEND drop ;] catch
    {: code:n :}
    code REASON:TEXT$ {: why:str :}
-   s" a SEND whose session detaches is E-COMMAND" T-LABEL
+   s" a SEND whose session ends is E-COMMAND" T-LABEL
    code CHROME:E-COMMAND T=
-   s" its reason names the method and the detach" T-LABEL
+   s" its reason names the method and the end" T-LABEL
    why s" Fake.ask" STR:CONTAINS? TTRUE
-   why s" detached" STR:CONTAINS? TTRUE
+   why end STR:CONTAINS? TTRUE ;
+
+\ S1's detach ends a SEND on S1, and EVENT then answers the detach.
+: DETACHED ( CHROME:chrome -- )
+   {: c:CHROME:chrome :}
+   c s" detached" ENDED
    c 0 >MS CHROME:EVENT {: sid:str method:str params:str ok:bool :}
    s" EVENT then answers the detach" T-LABEL
    ok TTRUE
    method s" Target.detachedFromTarget" T$= ;
+
+\ S1's end, read while S2's command waits, ends the next SEND on S1 at
+\ once: sent, it would take the fake's reply.
+: EARLIER ( CHROME:chrome str -- )
+   {: c:CHROME:chrome end:str :}
+   c s" S2" s" Fake.ask" s" {}" DETACH-MS >MS CHROME:SEND drop
+   c end ENDED ;
+
+\ S1's crash and then its reload, read while S2's command waits, end no
+\ SEND on S1: it is answered.
+: REVIVED ( CHROME:chrome -- )
+   {: c:CHROME:chrome :}
+   c s" S2" s" Fake.ask" s" {}" DETACH-MS >MS CHROME:SEND drop
+   [: c s" S1" s" Fake.ask" s" {}" DETACH-MS >MS CHROME:SEND drop ;] catch
+   {: code:n :}
+   s" a SEND on a session whose crash and reload are queued is answered"
+   T-LABEL
+   code 0 T= ;
 
 \ Another session's detach, queued, ends no SEND: it reads on to the end the
 \ fake's exit makes.
@@ -472,7 +521,12 @@ TYPED-VARIABLE CUR2 JSON:cursor
 : PARTED ( -- )
    s" gone-chrome" FS:MKTEMP-DIR {: dir:str :}
    dir FS:CLEANUP-TREE+
-   [: dir GONE!  ['] DETACHED PARTING  ['] KEPT PARTING ;]
+   dir s" gone" GONE FS:JOIN-PATH GONE-U !
+   [: DETACH$ GONE!  ['] DETACHED PARTING  ['] KEPT PARTING
+      CRASH$ GONE!  [: s" crashed" ENDED ;] PARTING
+      DETACH-REPLY$ GONE!  [: s" detached" EARLIER ;] PARTING
+      CRASH-REPLY$ GONE!  [: s" crashed" EARLIER ;] PARTING
+      REVIVE-REPLY$ GONE!  ['] REVIVED PARTING ;]
    [: FS:CLEANUP-RUN ;] finally ;
 
 \ A line LOG wrote starts with its stamp, `YYYY-MM-DDTHH:MM:SSZ `.

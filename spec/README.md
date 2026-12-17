@@ -2030,7 +2030,8 @@ Page.navigate waits.
 moves the machine, a MOVE or a step that changes the stage, is one line of
 `ClearanceTable.tla`, and every line's step moves as the line says, a line to
 SETTLED to done once the deciding request's last hop's lines are held, else to
-decided, or throws and keeps the line's state.
+decided; only TICK's line, the box line that moves, may instead throw and keep
+its state.
 `src/lib/browser/clearance-test.f` keeps `ClearanceTable.tla` equal to STAGES
 as TEST-FSM:TABLE-IS-MODEL renders it. `ClearanceFollows.cfg` checks the code's
 properties and Follows in one run:
@@ -2039,10 +2040,10 @@ properties and Follows in one run:
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/ClearanceFollows.cfg spec/ClearanceFollows.tla
 ```
 
-It finds 51,734 distinct states, depth 25, in seconds. A pass ends "Model
+It finds 50,970 distinct states, depth 25, in seconds. A pass ends "Model
 checking completed. No error has been found."
 
-Eight mutants, each a cfg with one constant made FALSE, must fail:
+Ten mutants, each a cfg with one constant made FALSE, must fail:
 `Clearance-deadline.cfg` (DeadlineFirst), a STEP that waits on EVENT without
 reading the deadline first, so events that keep coming keep the run going,
 violates Ends; `Clearance-wait.cfg` (ClearWait), EVENT's false before the
@@ -2056,15 +2057,25 @@ GoneEnds; `Clearance-queue.cfg` (QueueFirst), EVENT reading the pipe before the
 events Page.navigate's wait queued, violates LinesRight; `Clearance-tick.cfg`
 (OneTick), the box cue in ticked ticking again, violates TickOnce;
 `Clearance-navdetach.cfg` (NavDetach), Page.navigate's wait queueing the page's
-detach and waiting on, violates GoneEnds:
+detach and waiting on, violates GoneEnds; `Clearance-navcrash.cfg` (NavCrash),
+Page.navigate's wait queueing the page's crash and waiting on, violates
+GoneEnds:
 
 ```sh
-for m in deadline wait secfetch lasthop crash queue tick navdetach; do
+for m in deadline wait secfetch lasthop crash queue tick navdetach navcrash; do
   tlc -workers auto -metadir /tmp/habu-tlc -config spec/Clearance-$m.cfg spec/Clearance.tla
 done
 ```
 
-The deadline mutant fails Ends after its whole search, 49,272 distinct states,
+and `ClearanceFollows-stands.cfg` (StandsReturns), STANDS throwing and keeping
+challenged or ticked on a line that moves to done, violates Follows, which lets
+only TICK's line throw:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/ClearanceFollows-stands.cfg spec/ClearanceFollows.tla
+```
+
+The deadline mutant fails Ends after its whole search, 48,548 distinct states,
 on a cycle in which Chrome writes noise and EVENT reads it; each other mutant
 fails within seconds.
 
