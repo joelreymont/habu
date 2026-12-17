@@ -4,11 +4,11 @@
 \ a new size, each as likely. Halfway, just before a block is taken, a request
 \ over 4 GiB is made. Each block holds its own mark in its first and last cells
 \ and one cell each 4 KiB; a zero check reads the same cells, or every byte of
-\ a span under a cell. RUN answers the blocks taken or grown with a nonzero
-\ byte, the blocks freed or resized with a kept mark changed, the over-4 GiB
-\ request's throw code and the highest live bytes. test/wasm/heap-test.f runs
-\ it in a Wasm module, where the test framework does not build, so it counts
-\ and its caller judges.
+\ a span under a cell. RUN takes the allocator and the draw's seed, and answers
+\ the blocks taken or grown with a nonzero byte, the blocks freed or resized
+\ with a kept mark changed, the over-4 GiB request's throw code and the highest
+\ live bytes. test/wasm/heap-test.f runs it in a Wasm module, where the test
+\ framework does not build, so it counts and its caller judges.
 \ STORAGE CLASS. PROCESS-WIDE: the slots are static; one task runs it.
 
 require src/lib/allocator.f
@@ -23,7 +23,6 @@ private
 100 constant LEAST
 $100000 constant LARGEST
 14 constant OCTAVES                 \ LEAST doubled 13 times is under LARGEST
-7 constant SEED
 4096 constant STRIDE                \ bytes from one marked cell to the next
 $100000001 constant HUGE            \ a byte past Wasm memory32's 4 GiB
 
@@ -151,10 +150,11 @@ variable HIGHEST
 
 public
 
-: RUN ( ^ALLOC:allocator -- n n n n )
+: RUN ( ^ALLOC:allocator n -- n n n n )
+   {: seed:n :}
    AL !
    RESET
-   SEED PROP:SEED!
+   seed PROP:SEED!
    begin TAKEN @ BLOCKS < while STEP repeat
    SLOTS 0 ?do
       i PTRS @ MATCH nullable none OF ENDOF some OF i GIVE ENDOF ;MATCH

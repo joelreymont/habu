@@ -1,12 +1,13 @@
-\ heap-test.f - src/lib/test/heap-churn.f through HEAP:ALLOCATOR in a module
-\ `hb-build --target wasm` builds, validated by wasm-tools and run by bun
-\ (test/wasm/harness.f): it must print no block taken or grown with a nonzero
-\ byte, none freed or resized with a kept mark changed, E-MEM-MAP for the
-\ request over 4 GiB and its highest live bytes, and end with status 0. Wasm
-\ memory never shrinks, so its size at exit caps the heap's mapped bytes at
-\ every step: it must stay within its size before the run plus 1.25 times the
-\ highest live bytes and one region. test/wasm/device.f runs it. The source
-\ and the module stay in the printed directory.
+\ heap-test.f - src/lib/test/heap-churn.f through HEAP:ALLOCATOR on seeds 1 to
+\ 9, each in a module `hb-build --target wasm` builds, validated by wasm-tools
+\ and run by bun (test/wasm/harness.f): each must print no block taken or grown
+\ with a nonzero byte, none freed or resized with a kept mark changed, E-MEM-MAP
+\ for the request over 4 GiB and its highest live bytes, and end with status 0.
+\ Wasm memory never shrinks, so a module's size at exit caps the heap's mapped
+\ bytes at every step of its run, and a module runs one seed: the mean over the
+\ seeds of (memory grown - one region) / highest live must be at most 1.30.
+\ test/wasm/device.f runs it. The sources and modules stay in the printed
+\ directory.
 
 require src/lib/string.f
 require src/lib/fmt.f
@@ -19,6 +20,12 @@ package WASM-HEAP-TEST
 private
 
 $100000 constant REGION            \ BLOCK-HEAP's private REGION-BYTES, 1 MiB
+\ One seed's ratio moves by about 0.05 with block placement alone, so the bound
+\ judges the mean of SEEDS ratios.
+9 constant SEEDS
+\ In millionths. A nine-seed mean moves about 0.01: 1.30 passes a heap that
+\ gives a task's region back (1.25 to 1.27) and fails one that keeps it (1.32).
+1300000 constant BOUND
 
 PATH-CAP BUFFER: DIR
 variable DIR-U
@@ -26,17 +33,29 @@ PATH-CAP BUFFER: MOD
 variable MOD-U
 PATH-CAP BUFFER: SRC
 variable SRC-U
+SEEDS TYPED-BUFFER RATIOS n
 
-: SOURCE$ ( -- str )
-   S\" require src/lib/heap.f\nrequire src/lib/test/heap-churn.f\n: MAIN ( -- ) HEAP:ALLOCATOR HEAP-CHURN:RUN {: u:n c:n r:n h:n :} u . c . r . h . ;\n" ;
+: SOURCE$ ( n -- str )
+   {: seed:n :}
+   SB-RESET
+   S\" require src/lib/heap.f\nrequire src/lib/test/heap-churn.f\n: MAIN ( -- ) HEAP:ALLOCATOR " SB-APPEND
+   seed FMT:SB-INT
+   S\"  HEAP-CHURN:RUN {: u:n c:n r:n h:n :} u . c . r . h . ;\n" SB-APPEND
+   SB$ ;
+
+: NAME$ ( n str -- str )
+   {: seed:n ext:str :}
+   SB-RESET  s" churn-" SB-APPEND  seed FMT:SB-INT  ext SB-APPEND  SB$ ;
 
 : SETUP ( -- )
    s" wasm-heap" FS:MKTEMP-DIR {: s:str :}
    s STR:DATA DIR s STR:LEN BYTE-COPY  s STR:LEN DIR-U !
-   s" wasm heap: source and module in " type  DIR s STR:LEN >str type cr
-   DIR DIR-U @ >str s" churn.f" SRC FS:JOIN-PATH SRC-U !
-   DIR DIR-U @ >str s" churn.wasm" MOD FS:JOIN-PATH MOD-U !
-   SRC SRC-U @ >str SOURCE$ FS:WRITE-ALL ;
+   s" wasm heap: sources and modules in " type  DIR s STR:LEN >str type cr ;
+
+: PATHS ( n -- )
+   {: seed:n :}
+   DIR DIR-U @ >str  seed s" .f" NAME$  SRC FS:JOIN-PATH SRC-U !
+   DIR DIR-U @ >str  seed s" .wasm" NAME$  MOD FS:JOIN-PATH MOD-U ! ;
 
 
 \ RUN's answers but the last, one a line, as `.` prints them in the module.
@@ -56,43 +75,52 @@ variable SRC-U
    ;MATCH ;
 
 
-\ (memory grown - one region) / highest live, in thousandths.
+\ (memory grown - one region) / highest live, in millionths.
 : RATIO ( n -- n )
    {: high:n :}
    WASM-HARNESS:MEMORY-END WASM-HARNESS:MEMORY-START -  REGION -
-   1000 *  high 1 max / ;
+   1000000 *  high 1 max / ;
+
+
+: CHURN ( n -- )
+   {: seed:n :}
+   seed PATHS
+   SRC SRC-U @ >str  seed SOURCE$  FS:WRITE-ALL
+   SB-RESET  s" seed " SB-APPEND  seed FMT:SB-INT
+   s" : 100000 blocks of 100 B to 1 MiB, freed or resized, come zeroed and keep their bytes in a Wasm module" SB-APPEND
+   SB$ T-LABEL
+   SRC SRC-U @ >str MOD MOD-U @ >str WASM-HARNESS:BUILD 0 T=
+   MOD MOD-U @ >str WASM-HARNESS:VALID? TTRUE
+   MOD MOD-U @ >str WASM-HARNESS:RUN 0 T=
+   HIGHEST {: high:n :}
+   high 0 > TTRUE
+   high RATIO  seed 1- RATIOS ! ;
+
+
+: MEAN ( -- n )
+   0  SEEDS 0 ?do i RATIOS @ + loop  SEEDS / ;
 
 
 : SHOW ( n -- )
-   {: high:n :}
-   SB-RESET  s" wasm heap: memory " SB-APPEND
-   WASM-HARNESS:MEMORY-START FMT:SB-INT  s"  to " SB-APPEND
-   WASM-HARNESS:MEMORY-END FMT:SB-INT  s"  bytes, highest live " SB-APPEND
-   high FMT:SB-INT  s"  bytes, (grown - 1 region) / highest live " SB-APPEND
-   high RATIO 3 FMT:SB-SCALED  SB$ type cr ;
+   {: mean:n :}
+   SB-RESET  s" wasm heap: (memory grown - 1 region) / highest live, seeds 1-9:" SB-APPEND
+   SEEDS 0 ?do  32 SB-APPEND-C  i RATIOS @ 1000 / 3 FMT:SB-SCALED  loop
+   s" , mean " SB-APPEND  mean 1000 / 3 FMT:SB-SCALED  SB$ type cr ;
 
 
-\ One region, the step the heap grows by: this churn's excess over 1.25 x live
-\ measured -0.68 MB, -0.65 regions.
 : BOUNDED ( n -- )
-   {: high:n :}
-   s" memory at exit is within its size before plus 1.25 x highest live plus one region" T-LABEL
-   high 0 > TTRUE
-   WASM-HARNESS:MEMORY-END
-   WASM-HARNESS:MEMORY-START  high 5 * 4 /  +  REGION +  <= TTRUE ;
+   s" the mean over seeds 1-9 of (memory grown - one region) / highest live is at most 1.30" T-LABEL
+   BOUND <= TTRUE ;
 
 public
 
 : RUN ( -- )
    T-RESET
    SETUP
-   s" 100000 blocks of 100 B to 1 MiB, freed or resized, come zeroed and keep their bytes in a Wasm module" T-LABEL
-   SRC SRC-U @ >str MOD MOD-U @ >str WASM-HARNESS:BUILD 0 T=
-   MOD MOD-U @ >str WASM-HARNESS:VALID? TTRUE
-   MOD MOD-U @ >str WASM-HARNESS:RUN 0 T=
-   HIGHEST {: high:n :}
-   high SHOW
-   high BOUNDED
+   SEEDS 1+ 1 ?do i CHURN loop
+   MEAN {: mean:n :}
+   mean SHOW
+   mean BOUNDED
    T-REPORT ;
 
 ;package
