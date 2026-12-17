@@ -34,7 +34,7 @@ package CHROME
 public
 -10120 constant E-FIRST
 -10129 constant E-LAST
--10120 s" Chrome answered a command with an error: the reason names the method and Chrome's message"
+-10120 s" Chrome failed a command or its page: it answered a command with an error, the page crashed or its session detached, or it stated a document's answer without the headers it sent; the reason names which"
    ERROR:CODE E-COMMAND
 -10121 s" Chrome's debugging pipe is closed or broken: Chrome exited or crashed, or a write or read on the pipe failed"
    ERROR:CODE E-CLOSED
