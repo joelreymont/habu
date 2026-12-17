@@ -57,9 +57,8 @@
 \                   its type tells what it does
 \   EXACT           as above, with no definition ENDED           as a step only
 \                   rejected, and its word reads                 whose run tells
-\                   text, or a step or an exit
-\                   action the program added is
-\                   left after its token
+\                   text, or a step is left
+\                   after its token
 \   EXACT, LOOSE    a step that may not run, and ENDED           the stop record;
 \                   only its run tells                           70 if REJECTED,
 \                                                                else 1
@@ -102,12 +101,8 @@
 \                   acts                                         70 if REJECTED,
 \                                                                else 1
 \   ENDED           a run enters a word that     -               the status the
-\                   acts, no exit action the                     process exits
-\                   program added left after it                  with
-\   ENDED           a run enters a word that     -               the stop record
-\                   acts, with an exit action                    and 1
-\                   the program added left after
-\                   it
+\                   acts                                         process exits
+\                                                                with
 \   EXACT           `die`                        ENDED           70 if REJECTED,
 \                                                                else the die's
 \   EXACT           a rejection's end            -               the load's
@@ -118,19 +113,22 @@
 \
 \ Once a definition was rejected, no exit action the program added runs: START
 \ holds them, so the process's exit and RUN-NOW drop them, and the status is 70.
+\ Once a word was skipped, none runs either, as it would read what the skipped
+\ word did not write: a stop drops them, as do the skip of the program's last
+\ step and the skip of an exit action's run that enters acting code.
 \
 \ The check reads on past a step that does not run only after a rejected
 \ definition, where the load has ended and what follows only adds
 \ rejections, or when its word reads no text after it and nothing is left to
-\ run: the rest of every input is blanks, comments and `;package`, and no exit
-\ action the program added waits. Any word that runs after the step may read
-\ what the skipped word did not write, and a word that reads text may take a
-\ comment's first token, so the load reads the rest as code. No run of a word
-\ the program loaded goes on after such a step: a skip inside one stops the
-\ check first, as the text it reads is not the program's own, or its run loads
-\ source, so its type does not tell what it does, or a loader hook holds it. A
-\ program that writes memory it does not own, the reader's included, may change
-\ what the check relies on, so the check claims nothing for it.
+\ run: the rest of every input is blanks, comments and `;package`. Any word
+\ that runs after the step may read what the skipped word did not write, and a
+\ word that reads text may take a comment's first token, so the load reads the
+\ rest as code. No run of a word the program loaded goes on after such a step:
+\ a skip inside one stops the check first, as the text it reads is not the
+\ program's own, or its run loads source, so its type does not tell what it
+\ does, or a loader hook holds it. A program that writes memory it does not
+\ own, the reader's included, may change what the check relies on, so the check
+\ claims nothing for it.
 \
 \ A step may run when its word does not act, was not rejected in this load and
 \ takes no unknown cell, and, in LOOSE, when its run reaches no word the program
@@ -207,7 +205,6 @@ EXPORT SOURCE-ROOT:INTERPRET-XT
 EXPORT SOURCE-INPUT:CANON-XT
 EXPORT SOURCE-INPUT:READ-XT
 EXPORT AT-EXIT:DROP-ALL
-EXPORT AT-EXIT:WAITING
 EXPORT AT-EXIT:HOLD
 EXPORT AT-EXIT:RUN-BY
 EXPORT AT-EXIT:RUN-ACTIONS
@@ -538,41 +535,6 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    then
    rc STOP-END ;
 
-\ Ends the check at t, the program's last step, whose word sym does not run for
-\ why, as an exit action the program added would run after it.
-: STOPPED-EXIT ( str n n -- ) {: t:str sym:n why:n :}
-   WAITING drop LOADED-SYM {: act:n :}
-   act 0<>  act UNNAMED <>  and {: named:bool :}
-   STOP-OPEN {: rc:n :}
-   t TICKS  s" , which a check does not run, with " SAY
-   named if s" the exit action " SAY act SAY-WORD else s" an exit action the program added" SAY then
-   s"  left to run after it" SAY
-   t REJECTION:AT  s" not run; nothing after it is checked" SAY
-   sym why BECAUSE
-   REJECTION:HELP
-   named if act SAY-WORD else s" the exit action" SAY then
-   s"  would run as the process exits, after " SAY  t TICKS
-   s" , on memory it did not write; load the program to run it" SAY
-   rc STOP-END ;
-
-\ Ends the check where an exit action's run enters sym, 0 for a quotation or
-\ `does>` clause, with another left; placed at the step that ended the program.
-: EXIT-ENTERS ( n -- ) {: sym:n :}
-   WAITING drop LOADED-SYM {: act:n :}
-   act 0<>  act UNNAMED <>  and {: named:bool :}
-   STOP-OPEN {: rc:n :}
-   s" an exit action whose run enters acting code, with " SAY
-   named if s" the exit action " SAY act SAY-WORD else s" an exit action the program added" SAY then
-   s"  left to run after it" SAY
-   RUN-TOKEN @ {: t:str :}
-   t STR:LEN 0<> if  t REJECTION:AT  s" the program ends here; its exit actions run" SAY  then
-   sym ENTERS BECAUSE
-   REJECTION:HELP
-   named if act SAY-WORD else s" the exit action left" SAY then
-   s"  would run as the process exits, on memory the exit action before it did not" SAY
-   s"  write; load the program to run it" SAY
-   rc STOP-END ;
-
 \ Stops at t when the skipped word's type does not tell what it would do, or for
 \ HOOKS; the help names where the step ended, past t when its run read source.
 : STOP-UNTOLD ( str n n -- ) {: t:str sym:n why:n :}
@@ -611,10 +573,9 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
       hook STOPPED
    then
    REJECTED 0<> if exit then
-   parses 0=  last and if
-      WAITING nip 0= if exit then
-      t sym why STOPPED-EXIT
-   then
+   \ Nothing runs after the skip, so the check reads on: no exit action the
+   \ program added runs.
+   parses 0=  last and if  DROP-ALL exit  then
    t sym why s" a check does not run" t s" " s" " 0 STOPPED ;
 
 \ ---- a step's run and a source's reading ----------------------------------------
@@ -704,11 +665,9 @@ CAST: >ROUTINE ( n -- [ -- ] )
 \ `does>` clause. The running step is skipped as it runs; it never returns.
 : ENTERED ( n -- ) {: sym:n :}
    STEP-TOKEN$ {: t:str :}
-   \ Only an exit action runs once the program has ended.
-   STATE @ ENDED = if
-      WAITING nip 0= if  s" " AT-EXIT:EXIT-CODE die  then
-      sym EXIT-ENTERS
-   then
+   \ Only an exit action runs once the program has ended; its run is skipped
+   \ here, so none left after it runs either.
+   STATE @ ENDED = if  DROP-ALL  s" " AT-EXIT:EXIT-CODE die  then
    STATE @ EXACT <>  REJECTED 0<> or if
       t sym ENTERS s" a check does not run" t s" " s" " 0 STOPPED
    then

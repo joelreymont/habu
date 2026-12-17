@@ -1194,23 +1194,22 @@ named words, with one word that runs them in order.
   definition stops the check, status 70, with nothing after it checked.
   Standard input and output are the null device; records go
   to standard error. It ends at the program's end, status 0, or 70 when a
-  definition was rejected, after which no exit action the program added runs;
-  at a throw, `die` or fault before any word was
-  skipped, with the load's record and status; with `E-CHECK-STOPPED`, status 1,
-  at the first skipped word when no definition was rejected before it and it
-  reads text or runs as an immediate in a definition, or more than blanks,
-  comments and `;package`, or an exit action
-  the program added is left after it, or its run entered acting code and an
-  input open at it would end with cells on the stack or inside an unclosed `(`
-  comment, or a `;package` after it closes no package open in its input; or
+  definition was rejected; after a rejected definition or a skipped word no
+  exit action the program added runs; at a throw, `die` or fault before any
+  word was skipped, with the load's record and status; with `E-CHECK-STOPPED`,
+  status 1, at the first skipped word when no definition was rejected before
+  it and it reads text or runs as an immediate in a definition, or more than
+  blanks, comments and `;package` is left after it, or its run entered acting
+  code and an input open at it would end with cells on the stack or inside an
+  unclosed `(` comment, or a `;package` after it closes no package open in its
+  input; or
   with `E-CHECK-STOPPED` at a skipped word only whose run tells what follows
   (it may define a name, load source, move the source root, read text or not
   return) or at the end of the process after a skip, status 70 when a
   definition was rejected before it, else 1; nothing after the stop is
   checked. An exit action that enters acting code after the program's end or
-  `die` ends the process with the status already decided, or with
-  `E-CHECK-STOPPED`, status 1, while another exit action the program added is
-  left. A program that writes memory it does not own is outside what the
+  `die` is skipped there, and the process ends with the status already
+  decided. A program that writes memory it does not own is outside what the
   check claims.
 - **`hb --root NAME=DIR` names a source root.** It is repeatable and comes
   with `--check` before any command line hb takes: `hb --root zen=../zen

@@ -252,9 +252,9 @@ create SPOT-BUF PATH-CAP allot
    s" " s" " 0 CHECKS
    \ The load's H dies 3 after FIX.
    s" exit-late.f" S\" require src/lib/fs.f\nrequire src/lib/at-exit.f\nvariable V\n: H ( -- ) V @ if s\" bye\" 3 die then ;\n' H AT-EXIT:ADD\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nFIX\n" PROGRAM
-   s" E-CHECK-STOPPED" s" exit-late.f:7:1" 1 CHECKS
-   s" the check ends at `FIX`, which a check does not run, with the exit action `H` left to run after it" PROG$ GE-EXPECT-ERR-HAS
-   s" help: `H` would run as the process exits, after `FIX`, on memory it did not write; load the program to run it" PROG$ GE-EXPECT-ERR-HAS
+   \ The check runs no exit action after FIX's skip, so H does not die.
+   s" " s" " 0 CHECKS
+   s" bye" PROG$ GE-EXPECT-ERR-LACKS
    \ The check's H would die 0 after the stop.
    s" exit-stop.f" S\" require src/lib/fs.f\nrequire src/lib/at-exit.f\nvariable V\n: H ( -- ) V @ 0= if s\" bye\" 0 die then ;\n' H AT-EXIT:ADD\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nFIX\n: Q ( -- n ) 1 2 ;\n" PROGRAM
    s" E-CHECK-STOPPED" s" exit-stop.f:7:1" 1 CHECKS
@@ -328,16 +328,12 @@ create SPOT-BUF PATH-CAP allot
    s" because: its run enters a quotation or `does>` clause, which acts outside the process" PROG$ GE-EXPECT-ERR-HAS
    s" exit-enters.f" S\" require src/lib/at-exit.f\nrequire src/lib/ffi-abi.f\nLIBRARY libc.so.6\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n: H ( -- ) GP drop ;\n' H AT-EXIT:ADD\ns\" \" 5 die\n" PROGRAM
    s" " s" " 5 CHECKS
-   \ H runs first; H2, added before it, is left.
+   \ H runs first and enters acting code, a skip, so H2, added before it, does
+   \ not run and the die's status stands.
    s" exit-enters-left.f" S\" require src/lib/at-exit.f\nrequire src/lib/ffi-abi.f\nLIBRARY libc.so.6\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n: H ( -- ) GP drop ;\n: H2 ( -- ) ;\n' H2 AT-EXIT:ADD\n' H AT-EXIT:ADD\ns\" \" 5 die\n" PROGRAM
-   s" E-CHECK-STOPPED" s" exit-enters-left.f:9:8" 1 CHECKS
-   s" an exit action whose run enters acting code, with the exit action `H2` left to run after it" PROG$ GE-EXPECT-ERR-HAS
-   s" because: its run enters `H`, which acts outside the process" PROG$ GE-EXPECT-ERR-HAS
-   \ At the program's end no step ended it: the record has no place.
+   s" " s" " 5 CHECKS
    s" exit-enters-end.f" S\" require src/lib/at-exit.f\nrequire src/lib/ffi-abi.f\nLIBRARY libc.so.6\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n: H ( -- ) GP drop ;\n: H2 ( -- ) ;\n' H2 AT-EXIT:ADD\n' H AT-EXIT:ADD\n" PROGRAM
-   s" --check" RUN  UNTOUCHED  1 PROG$ GE-EXPECT-RC
-   s" error[E-CHECK-STOPPED]: the check ends at an exit action whose run enters acting code, with the exit action `H2` left to run after it" PROG$ GE-EXPECT-ERR-HAS
-   s" because: its run enters `H`, which acts outside the process" PROG$ GE-EXPECT-ERR-HAS
+   s" " s" " 0 CHECKS
    \ The last step's skip would leave a cell, or one is below it, in its file or
    \ the file that loaded it, or a comment after it is never closed, or a
    \ `;package` after it closes no package: the load rejects that input's end or

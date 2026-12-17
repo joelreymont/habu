@@ -334,19 +334,20 @@ the check relies on.
   that enters such code ends the check there, as a skip of the running step
   would; after a rejected definition it stops the check, status 70, and nothing
   after it is checked. Once the program has ended, an exit action that enters it
-  ends the process with the status already decided, or stops the check, status
-  1, while another exit action the program added is left. Image code has no
+  is skipped there, and the process ends with the status already decided.
+  Image code has no
   stop: the image keeps a quotation that acts only where no check runs it, the
   program's entry, the profiler and the linker's exit, and no type says whether
   a quotation acts.
 - **A top-level word runs only when it does not act, takes no unknown value and
   was not rejected.** Before any definition was rejected the check stops at a
-  word that does not run, unless it reads no text after it, nothing but
-  blanks, comments and `;package` is left after it and no exit action the
-  program added is left: a word that ran after it could read what it did not
-  write. It stops too where the word's run entered acting code and an input
-  open at it would end with cells on the stack or inside an unclosed `(`
-  comment, or a `;package` after it closes no package open in its input: the
+  word that does not run, unless it reads no text after it and nothing but
+  blanks, comments and `;package` is left after it: a word that ran after it
+  could read what it did not write. An exit action could too, so once a word
+  was skipped no exit action the program added runs. It stops too where the
+  word's run entered acting code and an input open at it would end with cells
+  on the stack or inside an unclosed `(` comment, or a `;package` after it
+  closes no package open in its input: the
   load would reject that end or that `;package`, but the run may end otherwise
   than its type says.
   After a rejected definition the load has ended, no exit action the program
