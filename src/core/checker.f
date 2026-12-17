@@ -3734,6 +3734,13 @@ variable PAIR-OWNER
    entry 8 cells + @ CUR-LIT !  entry 9 cells + @ CUR-HOLD1 !  entry 10 cells + @ CUR-HOLD2 !
    entry @  entry cell+ @ ;
 
+\ The entry UNPAIR took stays at USP until the next push: the pair being unified, whose context a
+\ trial reads back. KEEP-CUR-PAIR keeps it below the trial's pushes, LEAVE-CUR-PAIR gives it back.
+: KEEP-CUR-PAIR ( -- ) 1 USP +! ;
+: LEAVE-CUR-PAIR ( -- ) -1 USP +! ;
+\ Writes pair a b where UNPAIR would have left it, for a pair unified without its push.
+: AS-POPPED ( n n -- ) PAIR LEAVE-CUR-PAIR ;
+
 
 : U-FAIL ( n n -- ) {: act:n exp:n :}
    UF-SET UREC@ 0= IF
@@ -9352,7 +9359,7 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
    SCOPE-STATE @ {: ss:n :}   QUOT-HIT @ {: qh:n :}
    i 1 - TWINS-AT {: e:^ :}   e @ {: g:n :}   e cell+ @ {: w:n :}
    e 4 cells + TWINS-CTX@
-   HOLD-N @ HOLD-BASE !  HOLD-I-N @ HOLD-I-BASE !  1 USP +!
+   HOLD-N @ HOLD-BASE !  HOLD-I-N @ HOLD-I-BASE !  KEEP-CUR-PAIR
    0 CELLS-LATER !  0 MOVED-LATER !
    RES-TRUE UOK !
    COPY-WALK-SAVE
@@ -9562,7 +9569,7 @@ Q-OPEN-INSTALL
 \ Whether a is strictly below b by the moves' order, in the context of the pair
 \ U-RESOLVED holds, which stays as it was.
 : TERM-UNDER? ( n n -- bool ) {: a:n b:n :}
-   1 USP +!  a b MOVE-FITS?  b a MOVE-FITS? 0= and  UNPAIR 2drop  RES-TRUE UOK ! ;
+   KEEP-CUR-PAIR  a b MOVE-FITS?  b a MOVE-FITS? 0= and  UNPAIR 2drop  RES-TRUE UOK ! ;
 
 \ Records var id's binding and TVP bits, with n flows its bind made from REBIND-FLOWS entry
 \ first on, as the unify's next rebind, trailed, so a rebind a trial takes back leaves none.
@@ -9624,15 +9631,15 @@ Q-OPEN-INSTALL
 \ may take the other's type. The pair stays on the worklist for its context.
 : U-MOVE ( n n n n n -- ) {: a:n b:n x:n y:n v:n :}
    CUR-STRICT @ 0 <>  CUR-LIT @ {: fix:bool lit:n :}
-   1 USP +!  USP @ {: base:n :}   U-TRIAL
+   KEEP-CUR-PAIR  USP @ {: base:n :}   U-TRIAL
    FACT-HIT UREC@ {: hit0:n :}  0 FACT-HIT UREC!
    a b x y U-TERMS  base U-DRAIN-XT
    FACT-HIT UREC@ 0 <> {: facts:bool :}  facts 0= IF hit0 FACT-HIT UREC! THEN
-   UOK @ IF RES-TRUE ;U-TRIAL  -1 USP +! EXIT THEN
+   UOK @ IF RES-TRUE ;U-TRIAL  LEAVE-CUR-PAIR EXIT THEN
    \ A strict side's value is v's type, fixed for the call; another move is made only where v strictly
    \ rises. A fact failure moves nothing: v bound wider meets the same limit along the flows.
    U-UNDO  facts IF RES-FALSE ELSE
-      fix IF RES-TRUE ELSE  -1 USP +!  y x TERM-UNDER?  1 USP +!  THEN
+      fix IF RES-TRUE ELSE  LEAVE-CUR-PAIR  y x TERM-UNDER?  KEEP-CUR-PAIR  THEN
    THEN  dup UOK !
    dup IF U-UNFAIL THEN  RES-TRUE ;U-TRIAL  0= IF EXIT THEN
    UNPAIR 2drop
@@ -10042,11 +10049,11 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 : ROW-PAIR? ( n n -- bool ) ROW-NODE? swap ROW-NODE? or ;
 
 \ Cells r1 r2 at cursor e, of resolved types t1 t2, unify at once, as popped; a row pair, or one
-\ after a failure, is pushed. The entry is written above the top: U-MOVE and TERM-UNDER? read it.
+\ after a failure, is pushed.
 : U-CELL-NOW ( n n n n n -- ) {: r1:n r2:n e:n t1:n t2:n :}
    r1 P>TYPE r2 P>TYPE {: a:n b:n :}
    UOK @ 0=  a b ROW-PAIR? or IF r1 r2 e U-CELL-PAIR EXIT THEN
-   r1 e U-CELL-STATE  a b PAIR  -1 USP +!
+   r1 e U-CELL-STATE  a b AS-POPPED
    a b t1 t2 U-RESOLVED ;
 
 \ Cells r1 r2 of resolved types t1 t2. A caller's var on the call's spine pairs after the rest,
