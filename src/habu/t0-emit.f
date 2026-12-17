@@ -475,9 +475,14 @@ ARCHES TYPED-BUFFER REPLAYS-FLAG bool
 : EMIT-REPLAYS-FLAG? ( -- bool ) CUR @ REPLAYS-FLAG @ ;
 
 \ Whether `abs` lowers inline as `dup negate max`; only targets whose suites
-\ ran with it set it. Dot habu-ungate-the-call-789e788d deletes the gate.
+\ ran with it set it.
 ARCHES TYPED-BUFFER INLINES-ABS bool
 : EMIT-INLINES-ABS? ( -- bool ) CUR @ INLINES-ABS @ ;
+
+\ Whether a call nothing follows on its path is a tail branch, not only one
+\ ending its unit (src/habu/t0.f LAST?); only targets whose suites ran with it set it.
+ARCHES TYPED-BUFFER TAILS-BY-PATH bool
+: EMIT-TAILS-BY-PATH? ( -- bool ) CUR @ TAILS-BY-PATH @ ;
 
 : EMIT-CALL-STEPS? ( -- bool ) CUR-ARCH @ NEMIT:CALL-STEPS? ;
 

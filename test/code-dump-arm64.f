@@ -50,6 +50,8 @@ DYNAMIC-BUFFER DUMP-DB n
 : MAG ( n -- n ) dup 0< if negate then ;
 : SUM-MAG ( n n -- n ) xor MAG 1+ ;
 : SUM-MAG-USE ( n n -- n ) SUM-MAG 2 * ;
+: MAG-ARMS ( n n -- n ) 0< if MAG else 1+ MAG then ;
+: MAG-EXIT ( n n -- n ) 0< if MAG exit then 1+ ;
 : ATOMICS ( ^n ^u8 -- n )
    dup atomic-u32@ over atomic-u32!  fence
    drop dup atomic@ over atomic!
@@ -131,6 +133,23 @@ private
    s" call step" GE-EXPECT-OK
    s" eor" s" call step's xor in the caller" GE-EXPECT-OUT-HAS
    s" bl " 1 s" call step makes one call" OUT-COUNT ;
+
+\ A call nothing follows on its path is a tail branch, inside an arm too: an
+\ arm ending at `else`, `then` or `exit` makes no call, and a word whose only
+\ calls are tail branches makes no frame.
+: CHECK-TAIL-BY-PATH ( -- )
+   -5 -1 MAG-ARMS 5 T=  -5 1 MAG-ARMS 4 T=
+   -5 -1 MAG-EXIT 5 T=  -5 1 MAG-EXIT -4 T=
+   [: s" CODE-DUMP-ARM64-TEST:MAG-ARMS" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" tail calls in both arms" GE-EXPECT-OK
+   s" bl" s" tail calls in both arms make no call" GE-EXPECT-OUT-LACKS
+   s" sp," s" tail calls in both arms make no frame" GE-EXPECT-OUT-LACKS
+   [: s" CODE-DUMP-ARM64-TEST:MAG-EXIT" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" tail call before exit" GE-EXPECT-OK
+   s" bl" s" tail call before exit makes no call" GE-EXPECT-OUT-LACKS
+   s" ret" 1 s" tail call before exit leaves one return" OUT-COUNT ;
 
 \ The atomics lower in their caller, as the kernel's bodies: no call.
 : CHECK-ATOMICS ( -- )
@@ -276,6 +295,7 @@ public
    CHECK-ATOMICS
    CHECK-FLAG-LEFT
    CHECK-CALL-STEP
+   CHECK-TAIL-BY-PATH
    CHECK-FLOAT-BIND
    CHECK-READ-AGAIN
    CHECK-FLOAT-FETCH

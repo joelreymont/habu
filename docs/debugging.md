@@ -44,11 +44,12 @@ it left. A `thrown by` note names the loaded word whose `throw` began the throw,
 and its file, and a `called by` note each loaded word on the call chain above
 it, innermost first, up to the text's word. Past 64 calls, hb's own counted,
 only the innermost 32 and the outermost 32 are kept, with one `called by` item
-`(N calls left out)` between. A word whose last call compiles as a tail call is
-gone from the stack while its callee runs, so it is absent (as in "Sampling
-profiler"), as is a copied word holding a call, whose mention compiles its call
-into the caller; a word hb carries, the thrower included, is not named; a quotation
-is named by the word it is written in. For the same reason a stripped build's
+`(N calls left out)` between. A word whose call compiles as a tail call, one
+nothing follows on its path, is gone from the stack while its callee runs, so
+it is absent (as in "Sampling profiler"), as is a copied word holding a call,
+whose mention compiles its call into the caller; a word hb carries, the
+thrower included, is not named; a quotation is named by the word it is written
+in. For the same reason a stripped build's
 `E-CANNOT-RUN-STRIPPED` can name, as the caller of a run word, a word whose
 source never mentions it: a copied word it mentions flattened the call into it.
 A program that catches the code and throws it again moves the record to its
@@ -313,7 +314,7 @@ so the message names the mechanism that caught the fault
 `n prof-on` samples the running program and attributes each tick to the word
 whose code holds the interrupted pc, with its callers (`src/habu/profiler.f`,
 which a program that calls these words requires, states the surface and the
-report format). A word whose last call compiles as a tail
+report format). A word whose call compiles as a tail
 call is gone from the stack while its callee runs, so the
 callee's samples show `(unknown)` or an outer caller instead of it. The usual
 phase measurement:

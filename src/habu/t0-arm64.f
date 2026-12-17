@@ -1114,6 +1114,7 @@ variable PEEP-P
    ['] REGION-BASE k EMIT-DBASE-XT !
    true k REPLAYS-FLAG !
    true k INLINES-ABS !
+   true k TAILS-BY-PATH !
    ['] EXCHANGE k EMIT-EXCHANGE-XT !
    ['] PLACE:SLOTS k EMIT-SLOTS-XT !
    ['] SLOT-STORE k EMIT-SLOT-STORE-XT !

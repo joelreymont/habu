@@ -124,10 +124,10 @@ EXPORT CHECKER-TAPE:K-CONTROL
 : QUOT-END? ( n -- bool ) {: k:n :}
    k TOKEN-KIND @ K-CONTROL =  k TOKEN-A0 @ CF-QUOT-CLOSE =  and ;
 
-\ Whether the unit ends at the next token: the tape does, or a quotation's `;]`.
-: AT-END? ( -- bool )
-   ORD @ TOKENS @ >= if true exit then
-   ORD @ QUOT-END? ;
+\ Whether the unit ends at token k: the tape does, or a quotation's `;]`.
+: END-AT? ( n -- bool ) {: k:n :}
+   k TOKENS @ >= if true exit then
+   k QUOT-END? ;
 
 \ ---- rejections --------------------------------------------------------------
 \ Each word prints one rejection at the token it is given and throws the
@@ -2008,8 +2008,6 @@ variable DO-N                       \ the open levels
    SCOPE-END ;
 
 \ ---- the rest of the keywords ------------------------------------------------
-\ True once the body has left through a tail call: nothing follows it.
-variable TAILED
 variable REC-NEXT                    \ the open unit's next free record cell
 \ 1 while unit 0 is an entry unit (ENTRY-UNIT) and the body is unit 1, else 0;
 \ quotation k is unit k + UNIT0.
@@ -2020,8 +2018,11 @@ variable SELF-M                      \ and gives back in them
 
 : QUNIT ( n -- n ) UNIT0 @ + ;
 
-\ Every return of a unit gives back its UNIT-M results in registers.
-: DO-EXIT ( -- ) UNIT-M @ TO-PASS EMIT-RETURN 1 DEAD ! ;
+\ Every return of a unit gives back its UNIT-M results in registers; an
+\ unreachable `exit`, as one after a tail call, emits nothing.
+: DO-EXIT ( -- )
+   DEAD @ if exit then
+   UNIT-M @ TO-PASS EMIT-RETURN 1 DEAD ! ;
 
 \ A call of unit u, which takes n cells in registers and gives back m.
 : UNIT-CALL ( n n n -- ) {: u:n n:n m:n :}
@@ -2101,27 +2102,102 @@ SCRATCH-VARIABLE EXEC-START
    false ALLOC {: d:vreg :}
    d x EMIT-MOV  d EMIT-EXECUTE  d RELEASE ;
 
+\ ---- tail position -----------------------------------------------------------
+EXPORT CHECKER-TAPE:K-MATCH
+EXPORT CHECKER-TAPE:K-MATCH-END
+EXPORT CHECKER-TAPE:K-MATCH-OF
+EXPORT CHECKER-TAPE:K-OPERAND
+
+\ Whether token j belongs to the unit being opened: short of the tape's end, the
+\ split's `does>` and the unit's `;]`.
+: UNIT-TOKEN? ( n -- bool ) {: j:n :}
+   j TOKENS @ >= if false exit then
+   j SPLIT @ <>  j QUOT-END? 0=  and ;
+
+\ Whether record r is a `CAST:` word's, whose call compiles nothing.
+: CAST-REC? ( n -- bool ) XREF-REC XREF-FLAGS DKIND:MASK and DKIND:CAST = ;
+
+: CAST-TOKEN? ( n -- bool ) {: k:n :}
+   k TOKEN-KIND @ {: kind:n :}
+   kind K-NAME =  kind K-CALL =  or 0= if false exit then
+   k TOKEN-A0 @ {: r:n :}
+   r 0< if false exit then
+   r CAST-REC? ;
+
+: LOOP-OPENER? ( n -- bool ) {: c:n :} c CF-BEGIN =  c CF-DO = or  c CF-?DO = or ;
+
+: LOOP-CLOSER? ( n -- bool ) {: c:n :}
+   c CF-UNTIL =  c CF-AGAIN = or  c CF-REPEAT = or  c CF-LOOP = or  c CF-+LOOP = or ;
+
+\ Token t's change to the depth of the structures open.
+: FW-DEPTH ( n -- n ) {: t:n :}
+   t TOKEN-KIND @ {: kind:n :}
+   kind K-MATCH =  kind K-MATCH-OF = or if 1 exit then
+   kind K-MATCH-END = if -1 exit then
+   kind K-CONTROL <> if 0 exit then
+   t TOKEN-A0 @ {: c:n :}
+   c CF-IF =  c CF-CASE = or  c CF-OF = or  c CF-WHILE = or  c LOOP-OPENER? or if 1 exit then
+   c CF-REPEAT = if -2 exit then
+   c CF-THEN =  c CF-ENDOF = or  c CF-ENDCASE = or  c LOOP-CLOSER? or if -1 exit then
+   0 ;
+
+\ The `then`, `endcase` or `;MATCH` a path leaving an arm by `else` or
+\ `endof` lands past.
+: CLOSER? ( n -- bool ) {: j:n :}
+   j TOKEN-KIND @ K-MATCH-END = if true exit then
+   j TOKEN-KIND @ K-CONTROL <> if false exit then
+   j TOKEN-A0 @ {: c:n :}
+   c CF-THEN =  c CF-ENDCASE = or ;
+
+\ From token j, after an `else` or `endof`, the token past the closer of the
+\ structure the arm belongs to; -1 when the unit ends first.
+: PAST-CLOSER ( n -- n )
+   0 swap begin dup UNIT-TOKEN? while
+      over 0= if  dup CLOSER? if nip 1+ exit then  then
+      dup FW-DEPTH rot + swap NEXT-OWN
+   repeat 2drop -1 ;
+
+\ The token a path reaches after token j when j emits nothing on it, the
+\ tape's end past an `exit`; -1 when j emits. A dead arm's `else` or `endof`
+\ jumps nowhere, and a `then` it reaches joins nothing.
+: QUIET-NEXT ( n -- n ) {: j:n :}
+   j CAST-TOKEN?  j TOKEN-KIND @ K-OPERAND =  or if j 1+ exit then
+   j TOKEN-KIND @ K-CONTROL <> if -1 exit then
+   j TOKEN-A0 @ {: c:n :}
+   c CF-EXIT = if TOKENS @ exit then
+   c CF-THEN = if j 1+ exit then
+   c CF-ELSE =  c CF-ENDOF = or if j 1+ PAST-CLOSER exit then
+   -1 ;
+
+\ Whether every token after token t on its path to the unit's end emits
+\ nothing; where the emitter keeps no TAILS-BY-PATH, whether t is the unit's last.
+: LAST? ( n -- bool )
+   1+  EMIT-TAILS-BY-PATH? 0= if END-AT? exit then
+   begin dup END-AT? 0= while
+      QUIET-NEXT  dup 0< if drop false exit then
+   repeat drop true ;
+
 \ A call to `to`, whose callee takes n cells and gives back m results in
-\ registers, moves the virtual stack into its pass layout first. A body's last
-\ token outside every structure tail-calls a callee in the code region that
-\ gives back as many as the unit, a replay's call step only as its last step;
-\ a unit that built a record calls instead, since a tail call would free the
-\ record's frame.
+\ registers, moves the virtual stack into its pass layout first. A call nothing
+\ follows on its path (LAST?) tail-calls a callee in the code region that
+\ gives back as many as the unit, a replay's call step only as its last step,
+\ and leaves its path dead as `exit` does; a unit that built a record calls
+\ instead, since a tail call would free the record's frame.
 \ `execute` is no call: DO-EXECUTE runs its xt in place. A kernel callee
 \ stays a call: a jump there saves about 1 KB of 2.4 MB of code and would make
 \ a kernel build's code differ from an engine build's, so the two could not
 \ share start-up objects.
-\ Whether a call to `to` giving back m results is a tail branch, last when it
-\ is the body's last token outside every structure.
+\ Whether a call to `to` giving back m results is a tail branch, last when
+\ nothing follows it on its path.
 : TAIL? ( n n bool -- bool ) {: to:n m:n last:bool :}
    last to NPUB:IN-REGION? and REC-NEXT @ 0= and  m UNIT-M @ = and ;
 
 : DO-CALL ( n n n n -- ) {: to:n n:n m:n loc:n :}
    to EXEC-START @ = if DO-EXECUTE exit then
    n TO-PASS
-   to m  CS-N @ 0= AT-END? and  STEPS-LEFT @ 0 > 0= and  TAIL? if
+   to m  ORD @ 1- LAST?  STEPS-LEFT @ 0 > 0= and  TAIL? if
       to loc EMIT-TAIL
-      1 TAILED ! exit
+      1 DEAD ! exit
    then
    to loc EMIT-CALL
    m FROM-PASS ;
@@ -2314,12 +2390,6 @@ variable READS-N                    \ the entries READS holds
       lo i FIRST-READ? if  swap 1+ swap  i TOKEN-A0 @ at LOCAL-CELLS +  then
    loop ;
 
-\ Whether token j belongs to the unit being opened: short of the tape's end, the
-\ split's `does>` and the unit's `;]`.
-: UNIT-TOKEN? ( n -- bool ) {: j:n :}
-   j TOKENS @ >= if false exit then
-   j SPLIT @ <>  j QUOT-END? 0=  and ;
-
 \ The open unit's record cells, its tokens starting at from: for each reading
 \ quotation written directly in it, its address and its locals' cells. The
 \ frame is made at the start: these cells live across joins, which end a frame
@@ -2420,16 +2490,6 @@ variable READS-N                    \ the entries READS holds
 variable EMPTY-CLAUSE               \ whether the clause compiles nothing
 variable CLAUSE-ORD                 \ the checker's ordinal of the clause's first token
 
-\ Whether record r is a `CAST:` word's, whose call compiles nothing.
-: CAST-REC? ( n -- bool ) XREF-REC XREF-FLAGS DKIND:MASK and DKIND:CAST = ;
-
-: CAST-TOKEN? ( n -- bool ) {: k:n :}
-   k TOKEN-KIND @ {: kind:n :}
-   kind K-NAME =  kind K-CALL =  or 0= if false exit then
-   k TOKEN-A0 @ {: r:n :}
-   r 0< if false exit then
-   r CAST-REC? ;
-
 \ A clause of `CAST:` words only counts as empty: it compiles nothing.
 : CLAUSE-EMPTY? ( -- bool )
    TOKENS @ CLAUSE-ORD @ ?do  i CAST-TOKEN? 0= if false unloop exit then  loop
@@ -2486,9 +2546,6 @@ variable CLAUSE-ORD                 \ the checker's ordinal of the clause's firs
    CS-MATCH CS-POP
    EMIT-ENDCASE,  CS-N @ CACHE-TAKE
    SCOPE-END ;
-
-EXPORT CHECKER-TAPE:K-MATCH
-EXPORT CHECKER-TAPE:K-MATCH-END
 
 \ Token j's change to the MATCH nesting depth d.
 : NEST ( n n -- n ) {: d:n j:n :}
@@ -2564,8 +2621,6 @@ EXPORT TFAM:TFL-CON-FAM?
    kind L-N @ CS-PUSH
    k 1+ CS-WID-RESERVE
    wid k CS-WID ! ;
-
-EXPORT CHECKER-TAPE:K-MATCH-OF
 
 \ A variant's tag; the checker files K-MATCH-OF only for an `of`, which a body
 \ ending here lacks.
@@ -2918,11 +2973,6 @@ EXPORT CHECKER-TAPE:K-IS
       dup v MENTIONS? if drop true exit then
       NEXT-OWN
    repeat drop false ;
-
-: LOOP-OPENER? ( n -- bool ) {: c:n :} c CF-BEGIN =  c CF-DO = or  c CF-?DO = or ;
-
-: LOOP-CLOSER? ( n -- bool ) {: c:n :}
-   c CF-UNTIL =  c CF-AGAIN = or  c CF-REPEAT = or  c CF-LOOP = or  c CF-+LOOP = or ;
 
 \ Loop depth d after token t: an opener of a loop adds one, a closer takes one.
 : LOOP-DEPTH ( n n -- n ) {: d:n t:n :}
@@ -3353,7 +3403,7 @@ DYNAMIC-BUFFER GIVEN-VAL n
 \ `/`, whose divisor a narrower emitter's replay may evict, `mod` and `fma`, which may
 \ lower to a call, `2>r` `2r>` `2r@`, which use the return stack, and `abs`,
 \ inlined only under INLINES-ABS: the steps reach every target's image, where
-\ a word holding one would change (dot habu-ungate-the-call-789e788d).
+\ a word holding one would change.
 : UNSTEPPED? ( n -- bool ) {: code:n :}
    code 4 =  code 26 = or  code 71 = or  code 22 >= code 24 <= and or  code 91 = or ;
 
@@ -3696,7 +3746,7 @@ variable FW-D                        \ USE-AFTER?'s depth
 EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
 
 \ Whether copy word rec's last step is its only call step and one DO-CALL
-\ makes a tail branch at a body's last token.
+\ makes a tail branch where nothing follows its mention.
 : LAST-CALL-TAILS? ( ^n -- bool )
    NDICT:COPY-STEPS {: s:str :}
    0 -1 0 0                             \ the call steps, the last step's op and value, at
@@ -3709,13 +3759,13 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
    v NDICT:CALL-SPLIT PASSED {: to:n n:n m:n :}
    to m true TAIL? ;
 
-\ Whether name token t, last in its unit, becomes a tail branch (DO-CALL), a
-\ replayed copy word's by its last step; an `abs` the emitter does not inline
-\ (INLINES-ABS) is a call.
+\ Whether name token t becomes a tail branch (DO-CALL), a replayed copy
+\ word's by its last step; an `abs` the emitter does not inline (INLINES-ABS)
+\ is a call.
 : TAIL-TOKEN? ( n -- bool ) {: t:n :}
-   t 1+ TOKENS @ < if  t 1+ QUOT-END? 0= if false exit then  then
    t TOKEN-KIND @ {: kind:n :}
    kind K-NAME =  kind K-CALL = or 0= if false exit then
+   t LAST? 0= if false exit then
    t TOKEN-A0 @ {: r:n :}
    r OP-CODE {: code:n :}
    code 0<>  code 91 <>  EMIT-INLINES-ABS? or  and
@@ -3729,13 +3779,12 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
    to EXEC-START @ = if false exit then
    to m true TAIL? ;
 
-\ Whether token t is a use; top: it lies outside every structure.
-: USE? ( n bool -- bool ) {: t:n top:bool :}
+\ Whether token t is a use.
+: USE? ( n -- bool ) {: t:n :}
    t TOKEN-KIND @ K-LOCAL-CLOSE = if true exit then
    t true TOKEN-USES {: call:bool binds:bool :}
    binds if true exit then
    call 0= if false exit then
-   top 0= if true exit then
    t TAIL-TOKEN? 0= ;
 
 : FW-PUSH ( n bool -- ) {: kind:n alt:bool :}
@@ -3815,34 +3864,21 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
 : FW-REACH ( n -- n bool )
    0 FW-N !  false FW-R !
    begin dup UNIT-TOKEN? while
-      dup false USE? if true FW-R ! then
+      dup USE? if true FW-R ! then
       FW-R @ FW-BEFORE !
       dup FW-STEP
       NEXT-OWN
       FW-N @ 0= if FW-BEFORE @ FW-R @ or exit then
    repeat FW-R @ ;
 
-\ Token t's change to the depth of the structures open.
-: FW-DEPTH ( n -- n ) {: t:n :}
-   t TOKEN-KIND @ {: kind:n :}
-   kind K-MATCH =  kind K-MATCH-OF = or if 1 exit then
-   kind K-MATCH-END = if -1 exit then
-   kind K-CONTROL <> if 0 exit then
-   t TOKEN-A0 @ {: c:n :}
-   c CF-IF =  c CF-CASE = or  c CF-OF = or  c CF-WHILE = or  c LOOP-OPENER? or if 1 exit then
-   c CF-REPEAT = if -2 exit then
-   c CF-THEN =  c CF-ENDOF = or  c CF-ENDCASE = or  c LOOP-CLOSER? or if -1 exit then
-   0 ;
-
-\ Whether a use lies from token t to the end of the arm t is in; top: that
-\ arm is outside every structure.
-: USE-AFTER? ( n bool -- bool ) {: top:bool :}
+\ Whether a use lies from token t to the end of the arm t is in.
+: USE-AFTER? ( n -- bool )
    0 FW-D !
    begin dup UNIT-TOKEN? while
       dup TOKEN-KIND @ K-CONTROL =  over TOKEN-A0 @ CF-ELSE = and  FW-D @ 0= and if
          drop false exit
       then
-      dup  FW-D @ 0= top and  USE? if drop true exit then
+      dup USE? if drop true exit then
       dup FW-DEPTH FW-D +!
       FW-D @ 0< if drop false exit then
       NEXT-OWN
@@ -3854,7 +3890,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
    j FW-REACH {: next:n hit:bool :}
    hit 0= if exit then
    j TOKEN-KIND @ K-CONTROL =  j TOKEN-A0 @ LOOP-OPENER? and 0= if
-      next CS-N @ 0= USE-AFTER? 0= if exit then
+      next USE-AFTER? 0= if exit then
    then
    true EMIT-FRAME ;
 
@@ -4000,7 +4036,6 @@ EXPORT CHECKER-TAPE:K-INT
 EXPORT CHECKER-TAPE:K-REAL
 EXPORT CHECKER-TAPE:K-CHAR
 EXPORT CHECKER-TAPE:K-LOCAL-DECL
-EXPORT CHECKER-TAPE:K-OPERAND
 EXPORT CHECKER-TAPE:K-TICK
 EXPORT CHECKER-TAPE:K-CONSTRUCT
 
@@ -4131,7 +4166,7 @@ EXPORT CHECK:MULTI-ERR
 : RESET-STATE ( -- )
    EMIT-VREGS 1+ VS-KIND-RESERVE  EMIT-VREGS 1+ VS-VAL-RESERVE
    EMIT-VREGS 1+ VS-OFF-RESERVE  EMIT-VREGS RS-V-RESERVE
-   0 VS-N !  ALL-FREE FREE !  0 CS-N !  0 DO-N !  0 L-N !  0 TAILED !
+   0 VS-N !  ALL-FREE FREE !  0 CS-N !  0 DO-N !  0 L-N !
    0 DEAD !  0 PENDING !  0 G-CELLS !  0 REC-NEXT !  -1 STEPS-LEFT !
    0 SLOT-FL-N !  0 HOME-USE !  0 UNIT-M !  -1 UNIT-END ! ;
 
@@ -4143,7 +4178,7 @@ EXPORT CHECK:MULTI-ERR
 
 : FINISH ( str -- ) {: s:str :}
    CS-N @ 0<> if s UNCLOSED then
-   TAILED @ 0=  DEAD @ 0=  and if UNIT-M @ TO-PASS EMIT-RETURN then
+   DEAD @ 0= if UNIT-M @ TO-PASS EMIT-RETURN then
    EMIT-CLOSE ;
 
 : QUOT ( n -- ) {: k:n :}
