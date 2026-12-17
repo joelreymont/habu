@@ -324,6 +324,7 @@ create RBIND EFFECT-DEPTH-MAX cells allot    \ the name index of each binder in 
 \ above the rows that hold it, so QREND recurses once per level, never per value.
 SCRATCH{
 TABLE-BASE RBUF-P   variable RBUF-CAP
+TABLE-BASE RBUF-AT-P   variable RBUF-AT-CAP   \ by RBUF entry: its top cell's place from its row's top
 }SCRATCH
 variable RBN
 
@@ -332,24 +333,32 @@ variable RBN
 
 
 variable RBUF-TAIL   \ the tail of the row pushed last
+variable RBUF-CELL   \ the cells RBUF-ROW has passed in its row, from the top
 : RBUF+ ( n -- )
    RBUF-P RBUF-CAP RBN @ 1 + 1 ARENA-ENTRIES-ENSURE
+   RBUF-AT-P RBUF-AT-CAP RBN @ 1 + 1 ARENA-ENTRIES-ENSURE
+   RBUF-CELL @ RBN @ cells RBUF-AT-P @ + !
    RBN @ cells RBUF-P @ + !  RBN @ 1 + RBN ! ;
+\ Counts the push cells from node a down to rest b into RBUF-CELL.
+: RBUF-PASS ( n n -- ) {: a:n b:n :}
+   a BEGIN dup R-RES b R-RES <> WHILE  1 RBUF-CELL +!  R-RES P>REST  REPEAT drop ;
 
 
 \ Push all of row s's values on RBUF from RBN, its bottom value last.
 : RBUF-ROW ( n -- )
    {: s:n :}
+   0 RBUF-CELL !
    s
    BEGIN R-RES dup TAG S-PUSH = WHILE
      dup P>TYPE T-RES HIDDEN-PARAM? IF
         dup HID-RUN-REST IF
-           swap P>TYPE T-RES MK-LOGICAL  HRS @ IF MK-STALE THEN  RBUF+
+           swap dup P>TYPE T-RES MK-LOGICAL  HRS @ IF MK-STALE THEN  RBUF+
         ELSE
-           swap P>TYPE RBUF+
+           swap dup P>TYPE RBUF+
         THEN
+        over RBUF-PASS
      ELSE
-        dup P>TYPE RBUF+  P>REST
+        dup P>TYPE RBUF+  P>REST  1 RBUF-CELL +!
      THEN
    REPEAT
    dup RBUF-TAIL !
@@ -715,14 +724,25 @@ variable RQ-ONCE   0 RQ-ONCE !
    RQD-PASS @ e !  d e cell+ !  RES-FALSE ;
 
 
+\ The borrowed marks (Q>LENT) of the quotation whose data inputs QREND renders next.
+variable RLENT   0 RLENT !
+\ Whether RBUF entry i starts at a cell mask marks borrowed: QREND writes `&` before it.
+: RLENT-AT? ( n n -- bool ) {: i:n mask:n :}
+   i cells RBUF-AT-P @ + @ {: at:n :}
+   at XMASK-BITS <  IF mask 1 at lshift and 0 <> ELSE RES-FALSE THEN ;
+
 \ QREND ( x d mode -- ): mode>0 renders row x bottom value first, each value
 \ followed by a space; mode=0 renders a type.
 : QREND ( n n n -- )
    {: x:n d:n mode:n :}
    mode 0 > IF
+      RLENT @ {: lent:n :}  0 RLENT !
       RBN @ {: base:n :}
       x RBUF-ROW
-      RBN @ BEGIN dup base > WHILE 1 - dup cells RBUF-P @ + @ d 0 RECURSE 32 EMIT1 REPEAT drop
+      RBN @ BEGIN dup base > WHILE
+         1 -  dup lent RLENT-AT? IF 38 EMIT1 THEN
+         dup cells RBUF-P @ + @ d 0 RECURSE 32 EMIT1
+      REPEAT drop
       base RBN !
       EXIT
    THEN
@@ -761,7 +781,8 @@ variable RQ-ONCE   0 RQ-ONCE !
               \ A later visit records no tails: RPOS-NAMED? would count them twice.
               RNAMES @ 1 =  owner RVISIT @ 2 * <>  and {: seen:bool :}
               91 EMIT1 32 EMIT1  named IF r Q>DIN QTAIL THEN
-              seen 0= IF r Q>DIN owner RROW-NAME THEN  RPOL @ negate RPOL !  r Q>DIN d 1+ 1 RECURSE  RPOL @ negate RPOL !
+              seen 0= IF r Q>DIN owner RROW-NAME THEN  RPOL @ negate RPOL !
+              r Q>LENT RLENT !  r Q>DIN d 1+ 1 RECURSE  RPOL @ negate RPOL !
               45 EMIT1 45 EMIT1 32 EMIT1  named IF r Q>DOUT QTAIL THEN
               seen 0= IF r Q>DOUT owner RROW-NAME THEN  r Q>DOUT d 1+ 1 RECURSE
               r QRET? IF
@@ -2425,6 +2446,9 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       l STR:LEN 0= IF s"  in signature" EMIT-STR THEN EXIT
    THEN
    SGBAD-SCHEME? IF s" polymorphic type " EMIT-STR  t l SUBJECT-SPAN EXIT THEN
+   SGBAD-BORROW? IF
+      s" `&` marks only an input of a quotation type, among its top 48 cells" EMIT-STR EXIT
+   THEN
    SGBAD-FRESH? IF
       s" fresh name " EMIT-STR  t l SUBJECT-SPAN
       s"  in a quotation literal's declaration" EMIT-STR EXIT
@@ -2704,6 +2728,8 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    SGBAD-UNKNOWN? IF s" unknown type" EMIT-STR EXIT THEN
    SGBAD-SCHEME? IF s" a local holds one type" EMIT-STR EXIT THEN
    SGBAD-FRESH? IF s" a literal mints no fresh name" EMIT-STR EXIT THEN
+   SGBAD-BORROW-DEEP? IF s" this input pushes a mark past the top 48 input cells" EMIT-STR EXIT THEN
+   SGBAD-BORROW? IF s" not an input of a quotation type" EMIT-STR EXIT THEN
    SGBAD-BAREPTR? IF s" no element type" EMIT-STR EXIT THEN
    SGBAD-ARITY? IF s" wrong number of type arguments" EMIT-STR EXIT THEN
    SGBAD-RETURN? IF s" return-stack effect" EMIT-STR EXIT THEN

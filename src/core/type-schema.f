@@ -20,7 +20,8 @@ EXPORT POINTER-STORAGE:TABLE-BASE
 3 constant SCH-APP        \ A = family-id, B = arg-root start, C = arg count
 4 constant SCH-QUOT       \ A = hasr flag, B = side-row-root start, C = SCH-QUOT-ROWS
 5 constant SCH-PTR        \ A = pointee schema node
-6 constant SCH-ROW        \ A = element-root start, B = element count (one quotation effect side)
+6 constant SCH-ROW        \ A = element-root start, B = element count (one quotation effect side),
+                          \ C = the elements `&` marks borrowed (data inputs only)
 7 constant SCH-XT         \ no fields
 
 \ A quotation payload has four effect SIDES stored as four schema roots contiguous
@@ -270,6 +271,12 @@ EXPORT CHECK:WRITE-WINDOW-CK
    node SCHEMA-ROW-START@ i + SCHEMA-ROOT@ ;
 : SCHEMA-ROW-OK? ( n -- bool )                     \ live SCH-ROW node (no die on nil/oob)
    dup SCHEMA-NODE-OK? IF SCHEMA-ROW? ELSE drop RES-FALSE THEN ;
+\ A row whose elements MASK marks borrowed (`&`), counted from its top element: only a
+\ quotation's data inputs carry marks, which a type entry writes as a `B` row.
+: SCHEMA-ROW-LENT ( n n n -- n ) {: start:n count:n mask:n :}
+   start count SCHEMA-ROW {: row:n :}
+   mask row SCH-REC@ SCH.C !  row ;
+: SCHEMA-ROW-LENT@ ( n -- n ) SCHEMA-C@ ;
 
 \ --- SCH-QUOT quotation payload node: the checker's quotation effect sides (din,
 \ dout, rin, rout) as four SCH-ROW roots, so a schema can carry a quotation-typed
@@ -307,14 +314,14 @@ EXPORT CHECK:WRITE-WINDOW-CK
    0 0 SCHEMA-ROW {: row:n :}
    row row row row RES-FALSE 0 SCHEMA-QUOT ;
 
-\ Row with node after its elements.
+\ Row with node after its elements, unmarked, the row's marks one element deeper.
 
 : SIDE+ ( n n -- n ) {: row:n node:n :}
    row SCHEMA-ROW-COUNT@ {: k:n :}
    SCHEMA-ROOT-N@ {: start:n :}
    k 0 ?do row i SCHEMA-ROW-ELEM@ SCHEMA-ROOT+ drop loop
    node SCHEMA-ROOT+ drop
-   start k 1 + SCHEMA-ROW ;
+   start k 1 +  row SCHEMA-ROW-LENT@ 1 lshift  SCHEMA-ROW-LENT ;
 
 \ Effect EFF with NODE as its new top input.
 : EFFECT-IN ( n n -- n ) {: eff:n node:n :}

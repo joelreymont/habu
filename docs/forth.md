@@ -1329,7 +1329,8 @@ stack    = rowvar? type*
 type     = conname | role | linear-name | family | tyvar
          | '^' type
          | '[' quot-sig ']'
-quot-sig = stack '--' stack ( '|' stack '--' stack )?
+quot-sig = qstack '--' stack ( '|' stack '--' stack )?
+qstack   = rowvar? ( '&'? type )*   \ `&` marks an input lent for one run; never a quotation type
 family   = ( package ':' )? tail ( '<' type ( ',' type )* '>' )?
 conname  = n f r i64 u8 u16 u32 cell char bool addr str f32
 role     = idx len count off fd rc pid ms ns tok reg label va symidx asm img snap
@@ -2040,10 +2041,20 @@ defined again binds its earlier text against every later record too.
 ## Checker & type model
 
 - **C2 views carry checked lifetimes and access authority.** **Owners and
-  views** below defines shared `read-view<p,q,T>` and
-  exclusive `mut-view<p,q,a,T>` values, lexical loans, initialized fields and
-  task-local cleanup. A view occupies two cells and travels as one value through
-  stack permutations. Ordinary `^T` and `SPAN` remain lifetime-free.
+  views** below defines shared `read-view<p,q,T>` and exclusive
+  `mut-view<p,q,a,T>` values, lexical loans, initialized fields and task-local
+  cleanup. A view occupies two cells and travels as one value through stack
+  permutations. Ordinary `^T` and `SPAN` remain lifetime-free, but for one
+  exception: an input of a quotation type marked `&`, `[ R &str -- S ]`, is
+  lent for one run, and the quotation may neither return nor store it or a
+  value made from it (`E-BORROW-ESCAPE`, not yet raised: design.md
+  **Ownership**). A field's and a variant's quotation type take the mark too.
+  `&` anywhere else is rejected: `E-BAD-SIGNATURE` in a word's, a literal's or
+  a local's signature, `E-BAD-STORED-SIGNATURE` in a `TRUSTED:`, `defer` or
+  `CAST:` one, `E-BAD-DECLARATION` in a field or a variant, `E-BAD-STORAGE` in
+  the type of a storage definer (`TYPED-VARIABLE`, `DYNAMIC-BUFFER`) or of
+  `[type]`, and `E-FFI-SYNTAX` in a `FUNCTION:` or `CALLBACK:` signature,
+  which takes no quotation type.
 - **Records that share a lifetime go in an arena, one with its own in a
   `HEAP`**: `ARENA NAME Type` and `ARENA:ALLOC` for raw bytes, `HEAP NAME
   Type` (**Habu Native Tooling Gotchas**).

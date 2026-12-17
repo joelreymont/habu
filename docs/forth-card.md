@@ -324,6 +324,7 @@ before the word runs, and `--load` exits 70.
 | `: P ( -- ) does> ( -- n ) @ ;`: a head that calls no `create` or definer before its `does>`, or calls one only after an `if`, loop or quotation | `E-DOES-UNCREATED` at `does>`, rc 70, `` `does>` needs a word this definition creates `` |
 | a `TRUSTED:` or `defer` row past the depth ceiling | `E-BAD-STORED-SIGNATURE`, `fix_signature_size`, the same reason |
 | a local's type nested past the depth ceiling: `{: x:[[[… :}` | `E-BAD-SIGNATURE`, `fix_signature_size`, the depth reason |
+| `&` anywhere but before an input of a quotation type, a field's and a variant's included, or past its top 48 input cells: `( &str -- )`, `[ -- &str ]`, `{: s:&str :}`, `option<&str>` | `E-BAD-SIGNATURE`, `` `&` marks only an input of a quotation type, among its top 48 cells `` — write it as `[ R &str -- S ]`; `E-BAD-STORED-SIGNATURE` for `TRUSTED:`, `defer`, `CAST:`; `E-BAD-DECLARATION` in a field or a variant, whose limit is its top 48 inputs; `E-BAD-STORAGE` for `TYPED-VARIABLE`, `DYNAMIC-BUFFER`, `[type]`; `E-FFI-SYNTAX` for `FUNCTION:`, `CALLBACK:` |
 | a return-stack cell in a signature or quotation type: `( n \| -- \| n )`, `( R n \| S -- R )`, `[ n -- \| U -- U n ]`; only `\| U -- U` (one row variable, both sides) is admitted | `E-BAD-SIGNATURE`, `fix_return_stack`; `E-BAD-STORED-SIGNATURE` for `TRUSTED:`, `defer`, `CAST:` — park a value with `>r … r>` inside one definition |
 | a quotation literal that pushes a cell its caller pops: `[: >r ;] execute r>` | `E-RETURN-STACK` at `;]`, `fix_return_stack` |
 | a body or quotation literal that reads or pops a return cell it did not push: `: X r@ ;`, `: X ( -- ) r> drop ;`, `>r [: r> ;] execute` | `E-RETURN-STACK` at the read, `fix_return_stack` |
@@ -368,7 +369,11 @@ parent on return or throw. A child cannot escape its callback. forth.md
 callback that consumes the new unique view at that owner's close, including
 when an inner owner is active.
 `PUBLISH` consumes a mutable view to make it shared. Ordinary raw pointers
-remain lifetime-free.
+remain lifetime-free, but for one exception: an input of a quotation type
+marked `&` is lent for one run, `[ R &str -- S ]`, and the quotation may
+neither return nor store it or a value made from it (`E-BORROW-ESCAPE`, not
+yet raised: design.md **Ownership**). A field's and a variant's quotation
+type take the mark too.
 
 `C2-MEM:WITH-INIT` initializes a record in a byte view, `WITH-RECORDS` and
 `WITH-RECORD` own a table of records and lend one element, and `WITH-FIELD

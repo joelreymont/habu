@@ -51,6 +51,8 @@ EXPORT SCHEMA-REG:SCHEMA-ROOT+
 EXPORT SCHEMA-REG:SCHEMA-ROOT-N@
 EXPORT SCHEMA-REG:SCHEMA-ROOT@
 EXPORT SCHEMA-REG:SCHEMA-ROW
+EXPORT SCHEMA-REG:SCHEMA-ROW-LENT
+EXPORT SCHEMA-REG:SCHEMA-ROW-LENT@
 EXPORT SCHEMA-REG:SCHEMA-ROW-COUNT@
 EXPORT SCHEMA-REG:SCHEMA-ROW-ELEM@
 EXPORT SCHEMA-REG:SCHEMA-ROW-OK?
@@ -296,6 +298,10 @@ EXPORT CHECK:PTX-UNIFORM-FAM
 EXPORT CHECK:PUSH-LOGICAL
 EXPORT CHECK:PUSH-TERM
 EXPORT CHECK:Q-FACTS!
+EXPORT CHECK:Q-LENT!
+EXPORT CHECK:XMASK-BITS
+EXPORT CHECK:BORROW-PUSH
+EXPORT CHECK:ROW-PUSHES
 EXPORT CHECK:Q>BLOCK
 EXPORT CHECK:Q>FACTS
 EXPORT CHECK:R-RES
@@ -3461,7 +3467,8 @@ REGISTER-NULLABLE
 \   nlay (policy size align tagw)...
 \ A ctor-sym, at-sym or accessor-sym is `-` or `vis pkg tail`; a field's variant is its ordinal, -1
 \ for none. A node is `P index`, `C con`, `* node`, `A family count node...`,
-\ `Q hasr node node node node` or `R count node...`.
+\ `Q hasr node node node node`, `R count node...`, or `B mask count node...` for
+\ a row whose elements `&` marks, mask counted from its top element.
 
 \ The word every type entry's record binds as its code. A type entry lives in
 \ the types wordlist, which no search order holds, so nothing runs one.
@@ -3586,7 +3593,10 @@ create ET-CH 8 allot
       node SCHEMA-C@ 0 ?do node SCHEMA-B@ i + SCHEMA-ROOT@ recurse loop EXIT
    THEN
    tag SCH-ROW = IF
-      s" R" ET-NAME node SCHEMA-B@ ET-NUM
+      \ A row with borrowed marks is a `B` row, its mask before its count.
+      node SCHEMA-ROW-LENT@ {: lent:n :}
+      lent 0= IF s" R" ET-NAME ELSE s" B" ET-NAME lent ET-NUM THEN
+      node SCHEMA-B@ ET-NUM
       node SCHEMA-B@ 0 ?do node SCHEMA-A@ i + SCHEMA-ROOT@ recurse loop EXIT
    THEN
    s" tfam: type entry of a bad schema node" EXIT-STATUS:INTERNAL die ;
@@ -3740,10 +3750,11 @@ PTR-VARIABLE ER-P   variable ER-U          \ the rest of the text being read
       mark ES-N !
       SCHEMA-QUOT EXIT
    THEN
+   c 66 = IF ER-NUM ELSE 0 THEN {: lent:n :}
    ER-NUM {: k:n :}
    ES-N @ {: mark:n :}
    k 0 ?do recurse ES-PUSH loop
-   mark ES-ROOTS k SCHEMA-ROW ;
+   mark ES-ROOTS k lent SCHEMA-ROW-LENT ;
 
 
 : ER-SYM ( -- n )
@@ -4183,6 +4194,12 @@ variable TFC-I   variable TFC-J   variable TFC-ROW
 \ matching the checker's PSTACK/SIG-PARSE-QUOT fold. Deferred: the SCH-QUOT case
 \ of TFC-SCH-TERM calls it before its impl is defined.
 defer TFC-QUOT-ROW ( n n n -- n )   \ ( rownode base mode -- row )
+\ The cells TFC-QUOT-ROW's last row marks borrowed, from its top: each cell of an
+\ element its row marks, or none once the instance pushes a marked cell past the
+\ top XMASK-BITS cells, which Q>LENT cannot hold: an input wider than one cell, or
+\ a parameter wider than the one cell its declaration counted, can.
+variable TFC-LENT   0 TFC-LENT !
+variable TFC-ROW-BITS   0 TFC-ROW-BITS !   \ the marks of the row TFC-QUOT-ROW builds so far
 
 
 : TFC-SCH-TERM ( n n -- n )    \ payload schema node -> checker type term
@@ -4206,6 +4223,7 @@ defer TFC-QUOT-ROW ( n n n -- n )   \ ( rownode base mode -- row )
       FRESH MK-QROW {: dbase:n :}             \ data base, rin/rout a return base: the
       FRESH MK-QROW {: rbase:n :}             \ implicit tails a signature's callable has
       node SCHEMA-QUOT-DIN@  dbase mode TFC-QUOT-ROW {: din:n :}
+      TFC-LENT @ {: lent:n :}
       node SCHEMA-QUOT-DOUT@ dbase mode TFC-QUOT-ROW {: dout:n :}
       node SCHEMA-QUOT-HASR@ IF
          node SCHEMA-QUOT-RIN@  rbase mode TFC-QUOT-ROW {: rin:n :}
@@ -4215,22 +4233,34 @@ defer TFC-QUOT-ROW ( n n n -- n )   \ ( rownode base mode -- row )
          din dout rbase rbase MK-QUOT         \ no return clause: neutral rin = rout
       THEN
       dup Q>FACTS node SCHEMA-QUOT-FACTS@ or over Q-FACTS!
+      lent over Q-LENT!
       \ A kept quotation reads no local.
       mode TFC-STORE = IF dup KEEP-QUOT THEN EXIT
    THEN
    s" tfam: unsupported construct payload schema" EXIT-STATUS:INTERNAL die ;
 
 
+: TFC-ELEM-PUSH ( n n n n -- n ) {: row:n rownode:n i:n mode:n :}
+   TFC-ROW-BITS @ {: bits:n :}
+   rownode i SCHEMA-ROW-ELEM@ mode TFC-INNER TFC-SCH-TERM {: t:n :}
+   row ROW-PUSHES {: below:n :}
+   \ A question's term only answers it, so its row leaves the instance's
+   \ arguments their kinds.
+   t row  mode TFC-ASK = IF PUSH-TERM ELSE PUSH-LOGICAL THEN {: top:n :}
+   \ An element XMASK-BITS or more deep lies past the window whatever its cells.
+   rownode SCHEMA-ROW-COUNT@ 1 - i - {: depth:n :}
+   depth XMASK-BITS < IF rownode SCHEMA-ROW-LENT@ 1 depth lshift and 0 <> ELSE RES-FALSE THEN
+   {: marked:bool :}
+   bits  top ROW-PUSHES below -  marked BORROW-PUSH TFC-ROW-BITS !
+   top ;
+
 : TFC-QUOT-ROW-IMPL ( n n n -- n ) {: rownode:n base:n mode:n :}
+   0 TFC-ROW-BITS !
    base 0
    BEGIN dup rownode SCHEMA-ROW-COUNT@ < WHILE
-      dup rownode swap SCHEMA-ROW-ELEM@ mode TFC-INNER TFC-SCH-TERM
-      swap >r
-      \ A question's term only answers it, so its row leaves the instance's
-      \ arguments their kinds.
-      swap mode TFC-ASK = IF PUSH-TERM ELSE PUSH-LOGICAL THEN
-      r> 1 +
-   REPEAT drop ;
+      dup >r >r  rownode r> mode TFC-ELEM-PUSH  r> 1 +
+   REPEAT drop
+   TFC-ROW-BITS @ dup -1 = IF drop 0 THEN TFC-LENT ! ;
 : TFC-QUOT-ROW-INSTALL ( -- ) [: TFC-QUOT-ROW-IMPL ;] is TFC-QUOT-ROW ;
 TFC-QUOT-ROW-INSTALL
 

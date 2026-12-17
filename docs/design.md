@@ -370,6 +370,29 @@ pointer (a view on either side of `CAST:` is `E-CAST-SCOPE`). Nonlexical
 lifetime inference, borrowed sharing across tasks and mandatory migration of
 raw pointers are outside the design.
 
+**The one exception: a value lent for one call.** A word that lends a value to
+its quotation for one run, as `JSON:WITH-STRING` lends an escaped string's
+decoding, marks that input of the quotation type borrowed with `&`: `[ R &str
+-- S ]`, `[ R &^u8 -- S ]`, in a signature and in a `STRUCTURE` field's or a
+variant's quotation type alike. The mark is lexical, one run's extent, and
+changes no type: `&str` is a `str`. The checker rejects with `E-BORROW-ESCAPE`
+a quotation passed where an input is marked that returns or stores that input,
+or a value made from it, a slice included. `&` anywhere else is rejected:
+`E-BAD-SIGNATURE` in a word's, a literal's or a local's signature,
+`E-BAD-STORED-SIGNATURE` in a `TRUSTED:`, `defer` or `CAST:` one,
+`E-BAD-DECLARATION` in a field or a variant, `E-BAD-STORAGE` in the type of a
+storage definer (`TYPED-VARIABLE`, `DYNAMIC-BUFFER`) or of `[type]`, and
+`E-FFI-SYNTAX` in a `FUNCTION:` or `CALLBACK:` signature, which takes no
+quotation type. Every public Habu word that lends marks the input it lends,
+and so does every word that passes its own quotation parameter straight to a
+marked input, since the rejection names a parameter whose type leaves that
+input unmarked; a word that only runs its parameter, or hands it to an input
+that marks nothing, need not. `E-BORROW-ESCAPE` is not raised yet: the checker
+reads, keeps and renders the mark and rejects nothing for it. A field's or a
+variant's quotation type counts its top 48 inputs, not cells; an instance
+whose wider inputs, a parameter's included, would put a mark past its top 48
+cells keeps no mark.
+
 **A view is two cells with scope parameters.** `read-view` and `mut-view`
 carry an address, a bound and scope identities; `mut-view` adds a rigid
 allocation region. Scopes are generative: each `WITH-READ` or `WITH-MUT`

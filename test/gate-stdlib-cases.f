@@ -1814,6 +1814,14 @@ SUITE c2-diagnostics
    test/c2-diagnostics.f
 ;SUITE
 
+SUITE borrow-mark
+   test/borrow-mark.f
+;SUITE
+
+SUITE borrow-mark-image
+   test/borrow-mark-image-test.f
+;SUITE
+
 SUITE type-linear
    test/type-linear-suite.f
 ;SUITE

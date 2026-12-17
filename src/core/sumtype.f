@@ -161,6 +161,7 @@ EXPORT SCHEMA-REG:SCHEMA-ROOT+
 EXPORT SCHEMA-REG:SCHEMA-ROOT-N@
 EXPORT SCHEMA-REG:SCHEMA-ROOT@
 EXPORT SCHEMA-REG:SCHEMA-ROW
+EXPORT SCHEMA-REG:SCHEMA-ROW-LENT
 EXPORT SCHEMA-REG:SCHEMA-XT
 EXPORT SCHEMA-REG:TRANSIENT-OFF
 EXPORT SCHEMA-REG:TRANSIENT-ON
@@ -292,6 +293,8 @@ EXPORT CHECK:SIG-VAR-SLOT
 EXPORT CHECK:SL
 EXPORT CHECK:SQUOT-N
 EXPORT CHECK:STATED-FLAG
+EXPORT CHECK:Q>LENT
+EXPORT CHECK:BORROW-PUSH
 EXPORT CHECK:T-RES
 EXPORT CHECK:TAG
 EXPORT CHECK:TDECL-TITLE
@@ -515,8 +518,14 @@ variable TDM-SUMV   variable TDM-LAY
 variable TDM-SCH    variable TDM-ROOT
 variable TDV-QUOT-N
 variable TDV-QUOT-MISS
+\ While a quotation type's data inputs are read (TDV-BORROW-ON), the elements an `&`
+\ marks borrowed, a mask from the top element read so far, or -1 once a mark lies past
+\ the top XMASK-BITS elements.
+variable TDV-BORROW-ON   0 TDV-BORROW-ON !
+variable TDV-BORROW-BITS   0 TDV-BORROW-BITS !
 
-: QUOT-ROLLBACK ( -- ) 0 TDV-QUOT-N !  0 TDV-QUOT-MISS ! ;
+: QUOT-ROLLBACK ( -- )
+   0 TDV-QUOT-N !  0 TDV-QUOT-MISS !  0 TDV-BORROW-ON !  0 TDV-BORROW-BITS ! ;
 
 variable TDECL-FAM-REG   \ family id the LAST successful NEWTYPE or DEFTYPE registered (-1 = none)
 
@@ -926,6 +935,11 @@ TABLE-BASE TDV-QUOT-P   SCRATCH-VARIABLE TDV-QUOT-CAP
    node 0= IF -1 TDV-QUOT-MISS ! THEN
    node TDV-QUOT-N @ cells TDV-QUOT-SCR + !
    TDV-QUOT-N @ 1 + TDV-QUOT-N ! ;
+\ The element just read becomes the top data input, marked borrowed when flag is set.
+: TDV-BORROW-PUSHED ( bool -- ) {: flag:bool :}
+   TDV-BORROW-BITS @ 1 flag BORROW-PUSH TDV-BORROW-BITS ! ;
+\ The row's marks: those of its data inputs, none for another side.
+: TDV-ROW-MARKS ( -- n ) TDV-BORROW-ON @ IF TDV-BORROW-BITS @ ELSE 0 THEN ;
 : TDV-QUOT-BUILD-ROW ( n -- n ) {: base:n :}
    TDV-QUOT-MISS @ IF base TDV-QUOT-N ! 0 EXIT THEN
    SCHEMA-ROOT-N@ {: estart:n :}
@@ -935,7 +949,7 @@ TABLE-BASE TDV-QUOT-P   SCRATCH-VARIABLE TDV-QUOT-CAP
       1 +
    REPEAT drop
    base TDV-QUOT-N !
-   estart cnt SCHEMA-ROW ;
+   estart cnt TDV-ROW-MARKS SCHEMA-ROW-LENT ;
 : TDV-QUOT-EMPTY-ROW ( -- n ) SCHEMA-ROOT-N@ 0 SCHEMA-ROW ;
 : TDV-QUOT-FINISH ( n n n n bool n n -- n )
    {: din:n dout:n rin:n rout:n hasr:bool facts:n outer:n :}
@@ -943,6 +957,10 @@ TABLE-BASE TDV-QUOT-P   SCRATCH-VARIABLE TDV-QUOT-CAP
    outer TDV-QUOT-MISS !
    missing 0 <> IF 0 EXIT THEN
    din dout rin rout hasr facts SCHEMA-QUOT ;
+: TDV-BORROW-REASON$ ( -- str )
+   s" `&` marks only an input of a quotation type, among its top 48 inputs" ;
+: TDV-BORROW-FIX$ ( -- str )
+   s" write `&` only before one of a quotation type's top 48 inputs, as in `[ &str -- ]`" ;
 : TDV-FACTS-HELP$ ( -- str )
    s" write the facts after the last outputs, as `[ n -- n renders ]`" ;
 \ Rejects the token a u, a fact word where the side may not end in facts.
@@ -964,7 +982,20 @@ TABLE-BASE TDV-QUOT-P   SCRATCH-VARIABLE TDV-QUOT-CAP
    facts 0 <> IF
       s s" a type follows the facts" TDV-FACTS-HELP$ E-TDECL-SYNTAX fail execute facts EXIT
    THEN
-   s elem execute TDV-QUOT+ facts ;
+   s STR:LEN 0 > IF s STR:DATA c@ 38 = ELSE RES-FALSE THEN {: marked:bool :}
+   marked IF
+      TDV-BORROW-ON @ 0=  s STR:LEN 1 = or IF
+         s TDV-BORROW-REASON$ TDV-BORROW-FIX$ E-TDECL-SYNTAX fail execute facts EXIT
+      THEN
+      s STR:DATA 1 + s STR:LEN 1 - >str elem execute TDV-QUOT+
+   ELSE s elem execute TDV-QUOT+ THEN
+   TDV-BORROW-ON @ IF
+      marked TDV-BORROW-PUSHED
+      TDV-BORROW-BITS @ -1 = IF
+         s TDV-BORROW-REASON$ TDV-BORROW-FIX$ E-TDECL-SYNTAX fail execute
+      THEN
+   THEN
+   facts ;
 \ One side: its row, the facts it states, 0 when none, and the separator that ends it.
 : TDV-QUOT-SIDE ( [ -- str ] [ str -- n ] [ str str str n -- ] bool -- n n str )
    {: next elem fail ok:bool :}
@@ -1008,7 +1039,10 @@ variable TYPE-LEVEL
    TYPE-LEVEL @ 1 + TYPE-LEVEL !
    TDV-QUOT-MISS @ {: outer:n :}
    0 TDV-QUOT-MISS !
+   TDV-BORROW-ON @ TDV-BORROW-BITS @ {: on0:n bits0:n :}
+   -1 TDV-BORROW-ON !  0 TDV-BORROW-BITS !
    next elem fail RES-FALSE TDV-QUOT-SIDE nip {: din:n sep:str :}
+   0 TDV-BORROW-ON !
    sep s" --" fail TDV-QUOT-EXPECT
    next elem fail RES-TRUE TDV-QUOT-SIDE {: dout:n dfacts:n end:str :}
    end s" |" STR:= IF
@@ -1022,6 +1056,7 @@ variable TYPE-LEVEL
       end s" ]" fail TDV-QUOT-EXPECT
       din dout TDV-QUOT-EMPTY-ROW TDV-QUOT-EMPTY-ROW RES-FALSE dfacts outer TDV-QUOT-FINISH
    THEN
+   on0 TDV-BORROW-ON !  bits0 TDV-BORROW-BITS !
    TYPE-LEVEL @ 1 - TYPE-LEVEL ! ;
 
 : TDECL-QUOT-FAIL ( str str str n str -- )
@@ -1143,15 +1178,15 @@ defer TERM-SCHEMA-XT ( n -- n )
    t PARAM>FAM  base RES-FALSE READ-ROOTS  t PARAM>ARGC SCHEMA-APP ;
 
 \ A quotation side, whose top cell the term holds first, as a SCH-ROW node of
-\ its cells deepest first.
-: READ-SIDE ( n -- n ) {: row:n :}
+\ its cells deepest first, the cells MARKS marks borrowed.
+: READ-SIDE ( n n -- n ) {: row:n marks:n :}
    TDV-ARG-N @ {: base:n :}
    row R-RES BEGIN dup TAG S-PUSH = WHILE
       dup P>TYPE READ-STAGE-TERM 0= IF drop base TDV-ARG-N ! 0 EXIT THEN
       P>REST R-RES
    REPEAT drop
    TDV-ARG-N @ base - {: k:n :}
-   base RES-TRUE READ-ROOTS k SCHEMA-ROW ;
+   base RES-TRUE READ-ROOTS k marks SCHEMA-ROW-LENT ;
 
 \ A quotation whose data sides share their tail and whose return sides are
 \ one empty row: `| -- ` is neutral, so it stores as no clause.
@@ -1159,8 +1194,9 @@ defer TERM-SCHEMA-XT ( n -- n )
    q Q>RIN R-RES {: rin:n :}
    rin TAG S-PUSH =  rin q Q>ROUT R-RES <> or IF 0 EXIT THEN
    q Q>DIN ROW-TAIL q Q>DOUT ROW-TAIL <> IF 0 EXIT THEN
-   q Q>DIN READ-SIDE dup 0= IF EXIT THEN {: din:n :}
-   q Q>DOUT READ-SIDE dup 0= IF EXIT THEN {: dout:n :}
+   \ A cell is an element here, so the term's borrowed marks are the row's.
+   q Q>DIN q Q>LENT READ-SIDE dup 0= IF EXIT THEN {: din:n :}
+   q Q>DOUT 0 READ-SIDE dup 0= IF EXIT THEN {: dout:n :}
    din dout TDV-QUOT-EMPTY-ROW TDV-QUOT-EMPTY-ROW
    RES-FALSE q Q>FACTS TYPE-FACTS SCHEMA-QUOT ;
 

@@ -1660,6 +1660,7 @@ TABLE-BASE QXCPO-P   \ the node offset that copy answered
 TAG-MASK 1 + TABLE-BASES TWALK-BASES
 TABLE-BASE QXNW-P   \ two cells per quotation term: the greatest age NEWEST* found in it, the NW-GEN it holds at
 TABLE-BASE QXIA-P
+TABLE-BASE QXLA-P
 variable QE-CAP
 }SCRATCH
 : QEA ( -- ^n ) QEA-P @ ;
@@ -1700,6 +1701,9 @@ variable QE-CAP
 : QXNW ( -- ^n ) QXNW-P @ ;
 \ QXIA: the quotation each copy or instance was made from, 0 for none; a rejection of what a copy was charged names it as that quotation.
 : QXIA ( -- ^n ) QXIA-P @ ;
+\ QXLA: the inputs a quotation type marks borrowed (`&`), lent to the quotation for one
+\ run, as a mask of input cells from the top of its data input row; 0 for none.
+: QXLA ( -- ^n ) QXLA-P @ ;
 
 : QE-ENSURE ( n -- ) {: need:n :}
    need QE-CAP @ <= IF exit THEN
@@ -1725,6 +1729,7 @@ variable QE-CAP
    T-QUOT TWALK-BASE !
    QXNW-P @ QE-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW QXNW-P !
    QXIA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXIA-P !
+   QXLA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXLA-P !
    nc QE-CAP ! ;
 
 \ Unification trail: one entry (id << 4 | tag) per binding, compression link, provenance,
@@ -2238,6 +2243,7 @@ CTL-CHARGED CTL-ACTS invert and constant CTL-CARRIED
    0 QEN @ 3 * cells QXHA + !  0 QEN @ 3 * 1 + cells QXHA + !  0 QEN @ 3 * 2 + cells QXHA + !
    0 QEN @ cells QXOA + !  0 QEN @ cells QXOR + !
    0 QEN @ cells QXTA + !  0 QEN @ cells QXMA + !  0 QEN @ cells QXPA + !  0 QEN @ cells QXIA + !
+   0 QEN @ cells QXLA + !
    FRESH MK-VAR QEN @ cells QXBA + !
    QEN @ TAG-SHIFT lshift T-QUOT or  QEN @ 1 + QEN ! ;
 \ A scheme owns one quotation term. Bound scope variables use lexical depth,
@@ -2367,6 +2373,10 @@ defer XEDGES-MASK-XT ( n -- n )
 : Q>KFIELD ( n -- n ) PAY cells QXKA + @ ;
 : Q>KEPT ( n -- n ) Q>KFIELD XFIELD>MASK ;
 : Q-KEPT! ( n n -- ) PAY cells QXKA + ! ;
+: Q>LENT ( n -- n ) PAY cells QXLA + @ ;
+: Q-LENT! ( n n -- ) PAY cells QXLA + ! ;
+\ A copy or instance of quotation x has the inputs x's type marks borrowed.
+: Q-LENT-COPY ( n n -- ) {: x:n copy:n :} x Q>LENT copy Q-LENT! ;
 : Q-FLAG>N ( bool -- n ) IF -1 ELSE 0 THEN ;
 : XFIELD-ZERO? ( n -- bool ) dup TAG XMASK-MARK =  swap PAY 0=  and ;
 : QX! ( n n n -- ) {: q:n xd:n xr:n :}
@@ -5532,6 +5542,7 @@ EXPORT CHECK:PAY
 EXPORT CHECK:PTR>INNER
 EXPORT CHECK:Q-BLOCK!
 EXPORT CHECK:Q-FACTS!
+EXPORT CHECK:Q-LENT-COPY
 EXPORT CHECK:Q-ORIGIN
 EXPORT CHECK:Q>BLOCK
 EXPORT CHECK:Q>DIN
@@ -5792,7 +5803,7 @@ EXPORT CHECK:MK-PLACE
 : OWN-MODE? ( -- bool ) COPY-MODE @ COPY-OWN =  COPY-MODE @ COPY-PLACE = or ;
 
 : QUOT-INIT ( n n -- n ) {: x:n copy:n :}
-   x Q>BLOCK copy Q-BLOCK!
+   x Q>BLOCK copy Q-BLOCK!  x copy Q-LENT-COPY
    \ Under a copy mode the cap, and an own term's facts, come along COPY-FLOW's flows; a copy
    \ of an own term is one. Its value is any that reaches it, so it may throw.
    OWN-MODE? IF CTL-THROW ELSE x Q>FACTS THEN copy Q-FACTS!
@@ -8247,7 +8258,7 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
    pair? IF UNLIST ELSE q START THEN
    q pair? QAPP-REG ;
 : QUOT-INST-INIT ( n n -- n ) {: q:n fresh:n :}
-   q Q>BLOCK fresh Q-BLOCK!
+   q Q>BLOCK fresh Q-BLOCK!  q fresh Q-LENT-COPY
    q FLOW-FACTS fresh Q-FACTS!
    \ Not what q lacks: that bounds q's own facts, which reach the instance along its flow, never
    \ what the instance is handed.
@@ -10012,6 +10023,7 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    XEDGE-MEET  qa Q>DIN qb Q>DIN  qa Q>KFIELD qb Q>KFIELD  0 XMASK-BITS 0 XEDGE-NEW XEDGES
    q Q-KEPT!
    qa Q>FACTS  qb Q>FACTS CTL-THROW and  or q Q-FACTS!
+   qa Q>LENT qb Q>LENT and q Q-LENT!
    CP-QUOT 0 q 0 CP-NEW ;
 
 \ The number fact for every value integer type code holds: a cell's whole range
@@ -13092,6 +13104,7 @@ defer VREC-READ-XT ( str n -- n nominal )
          x VREC-RES Q>RIN RECURSE node VN.C!
          x VREC-RES Q>ROUT RECURSE node VN.D!
          x VREC-RES Q>FACTS TYPE-FACTS node VN.E!
+         x VREC-RES Q>LENT node VN.H!
          x VREC-RES Q>BLOCK RECURSE node VN.I!
          node
       endof
@@ -13199,6 +13212,7 @@ defer VREC-READ-XT ( str n -- n nominal )
          node VN.D@ RECURSE
          MK-QUOT
          dup Q>FACTS node VN.E@ or over Q-FACTS!
+         node VN.H@ over Q-LENT!
          node VN.I@ RECURSE over Q-BLOCK!
          dup CEIL-SEED
       endof
@@ -13333,6 +13347,10 @@ variable FAM-K
 10 constant SGBAD-SCHEME-KIND
 \ A fresh name in a quotation literal's declaration: FB's names are the definition's.
 11 constant SGBAD-FRESH-KIND
+\ An `&` that marks no input of a quotation type.
+12 constant SGBAD-BORROW-KIND
+\ A quotation type's input that puts an `&` mark past its top XMASK-BITS cells.
+13 constant SGBAD-BORROW-DEEP-KIND
 variable SGBAD
 PTR-VARIABLE SGBAD-A
 variable SGBAD-U
@@ -13666,6 +13684,15 @@ variable QSIG-ON   0 QSIG-ON !   \ a quotation literal's declaration is parsed
    SGBAD @ SGBAD-KIND @ SGBAD-ARITY-KIND = and ;
 : SGBAD-DEPTH? ( -- bool )
    SGBAD @ SGBAD-KIND @ SGBAD-DEPTH-KIND = and ;
+: SGBAD-BORROW! ( str -- )
+   SGBAD-BORROW-KIND SGBAD-SET ;
+: SGBAD-BORROW-DEEP! ( str -- )
+   SGBAD-BORROW-DEEP-KIND SGBAD-SET ;
+: SGBAD-BORROW-DEEP? ( -- bool )
+   SGBAD @ SGBAD-KIND @ SGBAD-BORROW-DEEP-KIND = and ;
+\ Either `&` fault: their message and help are one.
+: SGBAD-BORROW? ( -- bool )
+   SGBAD @  SGBAD-KIND @ SGBAD-BORROW-KIND =  SGBAD-KIND @ SGBAD-BORROW-DEEP-KIND = or  and ;
 
 \ A quiet signature can contain a nominal type whose declaration an earlier
 \ reached producer may have made. Keep that status apart from SGBAD: the parser
@@ -14093,6 +14120,12 @@ defer SIG-TYPE-XT ( str -- n nominal )
 \ is a live family: only `family<...>` takes the family branch.
 : SIG-TYPE-ONE ( str -- n ) {: s:str :}
    s STR:LEN 0= IF s SGBAD-SYNTAX! 1 MK-CON EXIT THEN
+   \ PSTACK-TOK takes the `&` that marks an input of a quotation type; any other is rejected.
+   s STR:DATA c@ 38 = IF
+      s SGBAD-BORROW!
+      s STR:LEN 1 = IF 1 MK-CON EXIT THEN
+      s STR:DATA 1 + s STR:LEN 1 - >str RECURSE EXIT
+   THEN
    s SIG-CARET? IF
       s SIG-CARET-BARE? IF s SGBAD-BAREPTR! 1 MK-CON EXIT THEN
       s SIG-CARET-POINTEE SIG-TYPE-XT MK-PTR EXIT
@@ -14281,6 +14314,51 @@ variable SQUOT-N   0 SQUOT-N !
 : RCLAUSE-CHECK ( n n -- )
    RCLAUSE-NEUTRAL? 0= IF SB@ SL @ >str SGBAD-RETURN! THEN ;
 
+\ While a quotation type's data inputs are read (SIG-BORROW-ON), the input cells an `&`
+\ marks borrowed, as a mask from the top of the inputs read so far, or -1 once a mark
+\ lies past the top XMASK-BITS cells; SIG-PARSE-QUOT keeps it as its term's Q>LENT.
+variable SIG-BORROW-ON   0 SIG-BORROW-ON !
+variable SIG-BORROW-BITS   0 SIG-BORROW-BITS !
+
+\ BITS, the marks of a quotation type's inputs counted from the top, once K more
+\ cells are pushed on them, marked borrowed when FLAG is set: -1 once a mark lies
+\ past the top XMASK-BITS cells, and -1 stays.
+: BORROW-PUSH ( n n bool -- n ) {: bits:n k:n flag:bool :}
+   bits -1 = IF -1 EXIT THEN
+   k XMASK-BITS >= bits 0 <> and  k XMASK-BITS > flag and  or IF -1 EXIT THEN
+   bits k lshift  flag IF 1 k lshift 1 - or THEN
+   dup XMASK-ALL invert and 0 <> IF drop -1 THEN ;
+
+\ The k cells a type token just pushed become the top of the inputs, marked borrowed
+\ when flag is set.
+: SIG-BORROW-PUSHED ( n bool -- ) {: k:n flag:bool :}
+   SIG-BORROW-BITS @ k flag BORROW-PUSH SIG-BORROW-BITS ! ;
+
+\ Whether type token s is written `&T`.
+: BORROW-TOKEN? ( str -- bool ) {: s:str :}
+   s STR:LEN 1 > 0= IF RES-FALSE EXIT THEN
+   s STR:DATA c@ 38 = ;
+
+\ The push cells of row r above its tail.
+: ROW-PUSHES ( n -- n )
+   0 swap BEGIN R-RES dup TAG S-PUSH = WHILE swap 1 + swap P>REST REPEAT drop ;
+
+\ A type token s of a stack side pushed onto ROW.
+: PSTACK-TYPE ( n str -- n ) {: row:n s:str :}
+   s s" [" STR:= IF s SIG-TYPE row MK-PUSH EXIT THEN
+   s VREC-FIND IF
+      {: id:n :}
+      s  id VREC-ENTRY@  id VREC-FILE@  id VREC-SEAL@  TYPE-USE-CHECK
+      row id VREC-PUSH-FIELDS EXIT
+   THEN drop
+   s SIG-TYPE row PUSH-LOGICAL ;
+
+\ An input of a quotation type written `&T`: T pushed onto ROW.
+: PSTACK-BORROWED ( n str -- n ) {: row:n s:str :}
+   s STR:DATA 1 + s STR:LEN 1 - >str {: t:str :}
+   t STR:DATA c@ 38 = IF s SGBAD-BORROW! THEN
+   row t PSTACK-TYPE ;
+
 \ One token s of a stack side: a type joins the row, a fact word joins the facts. A fact word
 \ where OK says the side may not end in facts does not parse; it is stated once and only fact
 \ words follow it.
@@ -14292,13 +14370,14 @@ variable SQUOT-N   0 SQUOT-N !
       row facts flag or EXIT
    THEN
    facts 0 <> IF s SGBAD-SYNTAX! THEN
-   s s" [" STR:= IF s SIG-TYPE row MK-PUSH facts EXIT THEN
-   s VREC-FIND IF
-      {: id:n :}
-      s  id VREC-ENTRY@  id VREC-FILE@  id VREC-SEAL@  TYPE-USE-CHECK
-      row id VREC-PUSH-FIELDS facts EXIT
-   THEN drop
-   s SIG-TYPE row PUSH-LOGICAL facts ;
+   SIG-BORROW-ON @ 0= IF row s PSTACK-TYPE facts EXIT THEN
+   s BORROW-TOKEN? {: marked:bool :}
+   row ROW-PUSHES {: below:n :}
+   marked IF row s PSTACK-BORROWED ELSE row s PSTACK-TYPE THEN {: top:n :}
+   SIG-BORROW-BITS @ -1 = {: past:bool :}
+   top ROW-PUSHES below -  marked SIG-BORROW-PUSHED
+   past 0=  SIG-BORROW-BITS @ -1 = and IF s SGBAD-BORROW-DEEP! THEN
+   top facts ;
 
 \ Answers a stack side's row on TAIL and the facts it states, 0 when none.
 : PSTACK ( n bool -- n n ) {: tail:n ok:bool :}
@@ -14318,7 +14397,11 @@ variable SQUOT-N   0 SQUOT-N !
    SIG-LEVEL @ 1 + SIG-LEVEL !
    FRESH MK-QROW {: qdbase:n :}
    FRESH MK-QROW {: qrbase:n :}
+   SIG-BORROW-ON @ SIG-BORROW-BITS @ {: on0:n bits0:n :}
+   -1 SIG-BORROW-ON !  0 SIG-BORROW-BITS !
    qdbase RES-FALSE PSTACK drop {: qin:n :}
+   SIG-BORROW-BITS @ {: lent:n :}
+   0 SIG-BORROW-ON !
    s" --" EXPECT-SIG
    qdbase RES-TRUE PSTACK {: qout:n dfacts:n :}
    NEXT-SIG-TOK dup s" |" STR:= IF
@@ -14337,6 +14420,8 @@ variable SQUOT-N   0 SQUOT-N !
    THEN
    {: q:n facts:n :}
    q Q>FACTS facts or q Q-FACTS!
+   lent XMASK-ALL and q Q-LENT!
+   on0 SIG-BORROW-ON !  bits0 SIG-BORROW-BITS !
    q num SQUOT!
    SIG-LEVEL @ 1 - SIG-LEVEL !
    q ;
@@ -14977,6 +15062,7 @@ TABLE-BASE ROOT-MEMO-P   variable ROOT-MEMO-CAP   variable ROOT-MEMO-N
 \ A signature's parse in the letters NMAP and ROWMAP already hold.
 : PSIG-IN-SCOPE ( -- n n n n )
    PKRESET  0 SQUOT-N !  0 BIND-DEPTH !  0 SIG-LEVEL !  0 SGHASR !  0 RR-SHARED !
+   0 SIG-BORROW-ON !  0 SIG-BORROW-BITS !
    0 PD-FACTS !
    FRESH MK-ROW dup PD-BASE ! {: dr :}
    ATOMN @ PD-ATOM0 !
@@ -16112,7 +16198,7 @@ variable QCON-IN    variable QCON-OUT
    t T-RES {: x:n :}
    x TAG T-QUOT = IF
       x Q>DIN x Q>DOUT x Q>RIN x Q>ROUT MK-QUOT {: own:n :}
-      x FLOW-FACTS own Q-FACTS!  x Q>CAP QC-OWN and own Q-CAP!
+      x FLOW-FACTS own Q-FACTS!  x Q>CAP QC-OWN and own Q-CAP!  x own Q-LENT-COPY
       x own 0 0 SAVED-FLOW+  own EXIT
    THEN
    x TAG T-PARAM <> IF t EXIT THEN
@@ -17115,7 +17201,8 @@ $50 constant EFF-NODE
 : EN.G ( ^u8 -- ^n ) EN-G-OFF + CELL-VIEW ;
 : EN.H ( ^u8 -- ^n ) EN-H-OFF + CELL-VIEW ;
 \ An EN-QUOT's EN.F is its saved cap with QC-SAVED, 0 for none; EN.G its number in the saved flows, from 1
-\ in E-COPY* order, 0 where no cap is saved; EN.I its block part, a plain EN-VAR.
+\ in E-COPY* order, 0 where no cap is saved; EN.H the inputs its type marks borrowed (Q>LENT);
+\ EN.I its block part, a plain EN-VAR.
 : EN.I ( ^u8 -- ^n ) EN-I-OFF + CELL-VIEW ;
 
 \ EC-TV/EC-RV/EI-TV/EI-RV are var-id maps in the growable TV arena (top).
@@ -18080,6 +18167,7 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
          t Q>ROUT TWALK-DEEPER dup 0 <> IF E-RES RECURSE THEN TWALK-SHALLOWER noff E-WPTR EN.D !
          t Q>FACTS dup TYPE-FACTS swap CTL-OPAQUE CTL-ENTRY or and or noff E-WPTR EN.E !
          t E-QUOT-CAP noff E-WPTR EN.F !
+         t Q>LENT noff E-WPTR EN.H !               \ the inputs its type marks borrowed
          t Q>BLOCK TWALK-DEEPER dup 0 <> IF E-RES RECURSE THEN TWALK-SHALLOWER noff E-WPTR EN.I !
          noff E-INTERN {: off:n :}
          TOP-SCOPE-SEEN @ 0=  EC-QN-N @ qn =  and IF
@@ -19339,6 +19427,8 @@ package CHECK
    SGBAD-BAREPTR? IF s" `^` with no element type" EXIT THEN
    SGBAD-ARITY? IF s" wrong number of type arguments" EXIT THEN
    SGBAD-DEPTH? IF s" nested too deep to record" EXIT THEN
+   SGBAD-BORROW-DEEP? IF s" this input pushes a mark past the top 48 input cells" EXIT THEN
+   SGBAD-BORROW? IF s" not an input of a quotation type" EXIT THEN
    SGBAD-UNSUPPLIED? SGBAD-ROOT @ and IF s" it gives a `C2-MEM:root<a>` view no input supplies" EXIT THEN
    SGBAD-UNSUPPLIED? IF s" its outputs name a variable no input supplies" EXIT THEN
    s ;
@@ -19421,6 +19511,10 @@ package CHECK
    THEN
    SGBAD-ARITY? IF t SGBAD-ARITY-FIX EXIT THEN
    SGBAD-DEPTH? IF DEPTH-SUGGEST$ REJECTION:EMIT-STR EXIT THEN
+   SGBAD-BORROW? IF
+      s" write `&` only before one of a quotation type's top 48 input cells, as in `[ R &str -- S ]`"
+      REJECTION:EMIT-STR EXIT
+   THEN
    SGBAD-FRESH? IF
       s" make the body a word whose signature names `" REJECTION:EMIT-STR  t REJECTION:EMIT-STR
       s" `, and pass it with `[']`" REJECTION:EMIT-STR EXIT
@@ -19793,6 +19887,7 @@ package CHECK
          r@ EN.D @ pool RECURSE
          MK-QUOT
          dup Q>FACTS r@ EN.E @ or over Q-FACTS!
+         r@ EN.H @ over Q-LENT!
          r@ EN.I @ pool RECURSE over Q-BLOCK!
          \ A saved cap is closed and the term fresh, so it is set untrailed. Another is seeded by the
          \ record's scope: a RECURSE instance shares the body's block, whose scope grows in the walk.
@@ -24362,7 +24457,7 @@ variable CWIN-LAST   variable CWIN-LAST-I
    q QS>DIN CALL-SPINE-COPY q QS>DOUT CALL-SPINE-COPY
    q QS>RIN q QS>ROUT MK-QUOT {: copy:n :}
    q Q>BLOCK copy Q-BLOCK!
-   q Q>FACTS copy Q-FACTS!
+   q Q>FACTS copy Q-FACTS!  q copy Q-LENT-COPY
    copy ;
 
 : CALL-ROW-COPY ( n -- n )
