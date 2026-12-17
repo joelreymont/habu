@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+  <edmx:Reference Uri="/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/Vocabularies(TechnicalName='%2FIWBEP%2FVOC_CAPABILITIES',Version='0001',SAP__Origin='LOCAL')/$value">
+    <edmx:Include Namespace="Org.OData.Capabilities.V1" Alias="SAP__capabilities"/>
+  </edmx:Reference>
+  <edmx:DataServices>
+    <Schema Namespace="com.sap.gateway.srvd_a2x.api_maintenancetasklist.v0001" Alias="SAP__self">
+      <EntityType Name="MaintenanceTaskListSubOpType">
+        <Key>
+          <PropertyRef Name="TaskListType"/>
+          <PropertyRef Name="TaskListGroup"/>
+          <PropertyRef Name="TaskListGroupCounter"/>
+          <PropertyRef Name="TaskListSequence"/>
+          <PropertyRef Name="TaskListOperationInternalId"/>
+          <PropertyRef Name="TaskListOpBOMItmIntVersCounter"/>
+        </Key>
+        <Property Name="TaskListType" Type="Edm.String" Nullable="false" MaxLength="1"/>
+        <Property Name="TaskListGroup" Type="Edm.String" Nullable="false" MaxLength="8"/>
+        <Property Name="TaskListGroupCounter" Type="Edm.String" Nullable="false" MaxLength="2"/>
+        <Property Name="TaskListSequence" Type="Edm.String" Nullable="false" MaxLength="6"/>
+        <Property Name="TaskListOperationInternalId" Type="Edm.String" Nullable="false" MaxLength="8"/>
+        <Property Name="TaskListOpBOMItmIntVersCounter" Type="Edm.String" Nullable="false" MaxLength="8"/>
+        <Property Name="SubOperation" Type="Edm.String" Nullable="false" MaxLength="4"/>
+        <Property Name="SuperiorOperationInternalID" Type="Edm.String" Nullable="false" MaxLength="8"/>
+        <Property Name="SubOperationText" Type="Edm.String" Nullable="false" MaxLength="40"/>
+      </EntityType>
+      <EntityContainer Name="Container">
+        <EntitySet Name="MaintenanceTaskListSubOp" EntityType="com.sap.gateway.srvd_a2x.api_maintenancetasklist.v0001.MaintenanceTaskListSubOpType"/>
+        <EntitySet Name="NotUpdatable" EntityType="com.sap.gateway.srvd_a2x.api_maintenancetasklist.v0001.MaintenanceTaskListSubOpType"/>
+        <EntitySet Name="NotInsertable" EntityType="com.sap.gateway.srvd_a2x.api_maintenancetasklist.v0001.MaintenanceTaskListSubOpType"/>
+        <EntitySet Name="NonInsertable" EntityType="com.sap.gateway.srvd_a2x.api_maintenancetasklist.v0001.MaintenanceTaskListSubOpType"/>
+        <EntitySet Name="Unrestricted" EntityType="com.sap.gateway.srvd_a2x.api_maintenancetasklist.v0001.MaintenanceTaskListSubOpType"/>
+      </EntityContainer>
+      <Annotations Target="SAP__self.Container/MaintenanceTaskListSubOp">
+        <Annotation Term="SAP__capabilities.UpdateRestrictions">
+          <Record>
+            <PropertyValue Property="DeltaUpdateSupported" Bool="true"/>
+            <PropertyValue Property="NonUpdatableProperties">
+              <Collection>
+                <PropertyPath>SuperiorOperationInternalID</PropertyPath>
+              </Collection>
+            </PropertyValue>
+            <PropertyValue Property="QueryOptions">
+              <Record>
+                <PropertyValue Property="SelectSupported" Bool="true"/>
+              </Record>
+            </PropertyValue>
+          </Record>
+        </Annotation>
+      </Annotations>
+      <Annotations Target="SAP__self.Container/NotUpdatable">
+        <Annotation Term="SAP__capabilities.UpdateRestrictions">
+          <Record>
+            <PropertyValue Property="Updatable" Bool="false"/>
+          </Record>
+        </Annotation>
+      </Annotations>
+      <Annotations Target="SAP__self.Container/NotInsertable">
+        <Annotation Term="SAP__capabilities.InsertRestrictions">
+          <Record>
+            <PropertyValue Property="Insertable" Bool="false"/>
+          </Record>
+        </Annotation>
+      </Annotations>
+      <Annotations Target="SAP__self.Container/NonInsertable">
+        <Annotation Term="SAP__capabilities.InsertRestrictions">
+          <Record>
+            <PropertyValue Property="NonInsertableProperties">
+              <Collection>
+                <PropertyPath>SubOperationText</PropertyPath>
+              </Collection>
+            </PropertyValue>
+          </Record>
+        </Annotation>
+      </Annotations>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

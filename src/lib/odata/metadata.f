@@ -80,8 +80,8 @@ STRUCTURE path DERIVE addr
 ;STRUCTURE
 
 \ The capability a V4 Capabilities restriction term restricts: $filter's,
-\ $orderby's, a read's or a create's.
-ENUM capability DERIVE eq filter sort read insert ;ENUM
+\ $orderby's, a read's, an update's or a create's.
+ENUM capability DERIVE eq filter sort read update insert ;ENUM
 
 \ The member of a restriction a PropertyValue fills.
 ENUM member allowed required excluded required-paths ;ENUM
@@ -194,9 +194,8 @@ STRUCTURE metadata OPAQUE DERIVE addr
    FIELD operations nullable<operation>
    FIELD imports nullable<operation-import>
 ;STRUCTURE
-\ A set's `restrictions` are the restriction terms read for it, `filter`,
-\ `sort`, `read` and `insert` each term's restrictions combined, none without
-\ one, and `inserts` each navigation's InsertRestrictions combined.
+\ `filter` to `insert` are `restrictions`' terms of each capability combined,
+\ none without one; `inserts` are each navigation's InsertRestrictions combined.
 STRUCTURE entity-set OPAQUE DERIVE addr
    FIELD name str
    FIELD type-name str
@@ -206,6 +205,7 @@ STRUCTURE entity-set OPAQUE DERIVE addr
    FIELD filter nullable<restriction>
    FIELD sort nullable<restriction>
    FIELD read nullable<restriction>
+   FIELD update nullable<restriction>
    FIELD insert nullable<restriction>
    FIELD inserts nullable<restriction>
    FIELD body-start n
@@ -1951,16 +1951,17 @@ CAST: >RECORD ( n -- ^t )
       filter OF s" FilterRestrictions" ENDOF
       sort OF s" SortRestrictions" ENDOF
       read OF s" ReadRestrictions" ENDOF
+      update OF s" UpdateRestrictions" ENDOF
       insert OF s" InsertRestrictions" ENDOF
    ;MATCH ;
 
-\ `-` is no PropertyValue's name: a member named so is not read. Of an
-\ InsertRestrictions only RequiredProperties is read.
+\ `-` is no PropertyValue's name: a member named so is not read.
 : ALLOWED-NAME$ ( capability -- str )
    MATCH capability
       filter OF s" Filterable" ENDOF
       sort OF s" Sortable" ENDOF
       read OF s" Readable" ENDOF
+      update OF s" Updatable" ENDOF
       insert OF s" -" ENDOF
    ;MATCH ;
 
@@ -1969,7 +1970,8 @@ CAST: >RECORD ( n -- ^t )
       filter OF s" NonFilterableProperties" ENDOF
       sort OF s" NonSortableProperties" ENDOF
       read OF s" -" ENDOF
-      insert OF s" -" ENDOF
+      update OF s" NonUpdatableProperties" ENDOF
+      insert OF s" NonInsertableProperties" ENDOF
    ;MATCH ;
 
 : REQUIRES-NAME$ ( capability -- str )
@@ -1977,6 +1979,7 @@ CAST: >RECORD ( n -- ^t )
       filter OF s" RequiresFilter" ENDOF
       sort OF s" -" ENDOF
       read OF s" -" ENDOF
+      update OF s" -" ENDOF
       insert OF s" -" ENDOF
    ;MATCH ;
 
@@ -1985,6 +1988,7 @@ CAST: >RECORD ( n -- ^t )
       filter OF s" RequiredProperties" ENDOF
       sort OF s" -" ENDOF
       read OF s" -" ENDOF
+      update OF s" -" ENDOF
       insert OF s" RequiredProperties" ENDOF
    ;MATCH ;
 
@@ -1996,6 +2000,7 @@ CAST: >RECORD ( n -- ^t )
    tail CAPABILITY-FILTER TERM-NAME$ STR:= if CAPABILITY-FILTER true exit then
    tail CAPABILITY-SORT TERM-NAME$ STR:= if CAPABILITY-SORT true exit then
    tail CAPABILITY-READ TERM-NAME$ STR:= if CAPABILITY-READ true exit then
+   tail CAPABILITY-UPDATE TERM-NAME$ STR:= if CAPABILITY-UPDATE true exit then
    tail CAPABILITY-INSERT TERM-NAME$ STR:= if CAPABILITY-INSERT true exit then
    CAPABILITY-FILTER false ;
 
@@ -3804,6 +3809,7 @@ CAST: >RECORD ( n -- ^t )
    d s CAPABILITY-FILTER s" " COMBINED s ENTITY-SET-FILTER !
    d s CAPABILITY-SORT s" " COMBINED s ENTITY-SET-SORT !
    d s CAPABILITY-READ s" " COMBINED s ENTITY-SET-READ !
+   d s CAPABILITY-UPDATE s" " COMBINED s ENTITY-SET-UPDATE !
    d s CAPABILITY-INSERT s" " COMBINED s ENTITY-SET-INSERT !
    s ENTITY-SET-RESTRICTIONS @ [: d s rot KEEP-NAVIGATION ;] WALK-RESTRICTIONS ;
 
@@ -4237,20 +4243,21 @@ public
       some OF RESTRICTION-REQUIRED-PATHS @ p LISTS? ENDOF
    ;MATCH ;
 
-\ Whether an update may set PROP: false when PROP's sap:updatable is false
-\ or it carries Core.Computed or Core.Immutable, else true.
-: UPDATABLE? ( ^property -- bool )
-   PROPERTY-ANNOTATIONS @ {: list :}
-   list s" updatable" s" false" SAP?
-   list s" Computed" CORE-TAG? or
-   list s" Immutable" CORE-TAG? or 0= ;
+\ Whether an update of SET may set PROP, of SET's type: false when SET's or
+\ PROP's sap:updatable, SET's UpdateRestrictions or PROP's Core terms say not.
+: UPDATABLE? ( ^entity-set ^property -- bool )
+   {: s:^ p:^ :}
+   s ENTITY-SET-ANNOTATIONS @ s" updatable" s" false" SAP? if false exit then
+   p s" updatable" s ENTITY-SET-UPDATE @ ALLOWED? 0= if false exit then
+   p PROPERTY-ANNOTATIONS @ {: list :}
+   list s" Computed" CORE-TAG? list s" Immutable" CORE-TAG? or 0= ;
 
-\ Whether a create may set PROP: false when PROP's sap:creatable is false or
-\ it carries Core.Computed, else true.
-: CREATABLE? ( ^property -- bool )
-   PROPERTY-ANNOTATIONS @ {: list :}
-   list s" creatable" s" false" SAP?
-   list s" Computed" CORE-TAG? or 0= ;
+\ Whether a create may set PROP, of SET's type; SET's own create permission is
+\ not read, as a set marked not creatable takes records through a navigation.
+: CREATABLE? ( ^entity-set ^property -- bool )
+   {: s:^ p:^ :}
+   p s" creatable" s ENTITY-SET-INSERT @ ALLOWED? 0= if false exit then
+   p PROPERTY-ANNOTATIONS @ s" Computed" CORE-TAG? 0= ;
 
 \ The operation NAME bound to TYPE, or unbound for none.
 : OPERATION ( ^metadata str nullable<entity-type> -- nullable<operation> )

@@ -26,12 +26,14 @@
 \ action's binding type, none for an unbound action and for a function each
 \ parameter's in order, the binding one first; types no overload has
 \ match none. An entity set's Capabilities.FilterRestrictions,
-\ SortRestrictions, ReadRestrictions and InsertRestrictions with no Qualifier,
-\ inline or in an `<Annotations>` block whose Target is the container and the
-\ set, a V2 document's included, are read for FILTERABLE?, SORTABLE?,
-\ READABLE?, FILTER-REQUIRED?, REQUIRED-IN-FILTER? and EACH-MISSING: each
-\ one's Filterable, Sortable or Readable, its NonFilterableProperties or
-\ NonSortableProperties paths, FilterRestrictions' RequiresFilter and
+\ SortRestrictions, ReadRestrictions, UpdateRestrictions and
+\ InsertRestrictions with no Qualifier, inline or in an `<Annotations>` block
+\ whose Target is the container and the set, a V2 document's included, are
+\ read for FILTERABLE?, SORTABLE?, READABLE?, UPDATABLE?, CREATABLE?,
+\ FILTER-REQUIRED?, REQUIRED-IN-FILTER? and EACH-MISSING: each one's
+\ Filterable, Sortable, Readable or Updatable, its
+\ NonFilterableProperties, NonSortableProperties, NonUpdatableProperties or
+\ NonInsertableProperties paths, FilterRestrictions' RequiresFilter and
 \ RequiredProperties paths and InsertRestrictions' RequiredProperties paths,
 \ every other member read past; so are, for EACH-MISSING, the
 \ InsertRestrictions of each entry of the set's

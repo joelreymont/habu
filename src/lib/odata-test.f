@@ -17,10 +17,15 @@
 \ annotation named like a restriction kept; a valueless term in an
 \ Annotations block kept with empty text, and one holding a Record not; each
 \ property's CREATABLE? and UPDATABLE? over settable-v2.xml's sap:creatable
-\ and sap:updatable, and settable-v4.xml's Core.Computed and Core.Immutable,
-\ valueless, true and false, inline and in Annotations blocks under an alias,
-\ and one holding a Record; a type and its set each declared twice read as one; the records of expanded
-\ navigations given in order, or rejected with COPY-ENTITY's texts; records'
+\ and sap:updatable, of properties and of sets, and settable-v4.xml's
+\ Core.Computed and Core.Immutable, valueless, true and false, inline and in
+\ Annotations blocks under an alias, and one holding a Record, and over
+\ settable-sets-v4.xml, cut from SAP's, a set's UpdateRestrictions and
+\ InsertRestrictions, a set's Updatable false ruling out every property, its
+\ Insertable false none, and its NonUpdatableProperties or
+\ NonInsertableProperties what they name, a set with neither leaving each
+\ property its own; a type and its set each declared twice read as one; the
+\ records of expanded navigations given in order, or rejected with COPY-ENTITY's texts; records'
 \ key objects, read back by KEY, or rejected; V2 date-time texts written and
 \ read back, zoned ones read as UTC, and ones out of range or malformed read
 \ as none; each set's read rules, V2 and V4, a set's restrictions of one term
@@ -567,27 +572,60 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    p COMMON$ s" ValueList" ODATA:PROPERTY-ANNOTATION$ TFALSE drop
    a ARENA:RELEASE ;
 
-\ `NAME`, then ` creatable` and ` updatable` where a write may set it.
+\ `NAME`, then ` creatable` and ` updatable` where a write to SET may set it.
 : SHOW-SETTABLE ( ^ODATA:property -- )
    {: p:^ :}
    p ODATA:PROPERTY-NAME$ ADD
-   p ODATA:CREATABLE? if s"  creatable" ADD then
-   p ODATA:UPDATABLE? if s"  updatable" ADD then NL ;
+   SET @ p ODATA:CREATABLE? if s"  creatable" ADD then
+   SET @ p ODATA:UPDATABLE? if s"  updatable" ADD then NL ;
 
-\ The properties of the set Rows in the document at XML, printed against TEXT.
-: SETTABLE ( str str -- )
-   {: xml:str text:str :}
+\ The properties of the set NAME in the document at XML, printed against
+\ TEXT.
+: SETTABLE ( str str str -- )
+   {: xml:str name:str text:str :}
    0 DESC-LEN !
    ARENA:NEW {: a:^ :}
-   a xml MODEL s" Rows" SET-TYPE [: SHOW-SETTABLE ;] ODATA:EACH-PROPERTY
+   a xml MODEL name SET-NAMED {: s:^ :}
+   s SET !
+   s ODATA:ENTITY-TYPE [: SHOW-SETTABLE ;] ODATA:EACH-PROPERTY
    DESC$ text T$=
    a ARENA:RELEASE ;
 
+: SETS-V4$ ( -- str ) s" test/fixtures/odata/settable-sets-v4.xml" ;
+
+\ SAP's set, its type less SAP's Core.Immutable on SuperiorOperationInternalID
+\ so the set's list alone rules it out, and the sets over that type added here.
+: TEST-SETTABLE-SETS ( -- )
+   SETS-V4$ s" MaintenanceTaskListSubOp"
+   s\" TaskListType creatable updatable\nTaskListGroup creatable updatable\nTaskListGroupCounter creatable updatable\nTaskListSequence creatable updatable\nTaskListOperationInternalId creatable updatable\nTaskListOpBOMItmIntVersCounter creatable updatable\nSubOperation creatable updatable\nSuperiorOperationInternalID creatable\nSubOperationText creatable updatable\n"
+   SETTABLE
+   SETS-V4$ s" NotUpdatable"
+   s\" TaskListType creatable\nTaskListGroup creatable\nTaskListGroupCounter creatable\nTaskListSequence creatable\nTaskListOperationInternalId creatable\nTaskListOpBOMItmIntVersCounter creatable\nSubOperation creatable\nSuperiorOperationInternalID creatable\nSubOperationText creatable\n"
+   SETTABLE
+   SETS-V4$ s" NotInsertable"
+   s\" TaskListType creatable updatable\nTaskListGroup creatable updatable\nTaskListGroupCounter creatable updatable\nTaskListSequence creatable updatable\nTaskListOperationInternalId creatable updatable\nTaskListOpBOMItmIntVersCounter creatable updatable\nSubOperation creatable updatable\nSuperiorOperationInternalID creatable updatable\nSubOperationText creatable updatable\n"
+   SETTABLE
+   SETS-V4$ s" NonInsertable"
+   s\" TaskListType creatable updatable\nTaskListGroup creatable updatable\nTaskListGroupCounter creatable updatable\nTaskListSequence creatable updatable\nTaskListOperationInternalId creatable updatable\nTaskListOpBOMItmIntVersCounter creatable updatable\nSubOperation creatable updatable\nSuperiorOperationInternalID creatable updatable\nSubOperationText updatable\n"
+   SETTABLE
+   SETS-V4$ s" Unrestricted"
+   s\" TaskListType creatable updatable\nTaskListGroup creatable updatable\nTaskListGroupCounter creatable updatable\nTaskListSequence creatable updatable\nTaskListOperationInternalId creatable updatable\nTaskListOpBOMItmIntVersCounter creatable updatable\nSubOperation creatable updatable\nSuperiorOperationInternalID creatable updatable\nSubOperationText creatable updatable\n"
+   SETTABLE ;
+
 : TEST-SETTABLE ( -- )
-   s" test/fixtures/odata/settable-v2.xml"
+   s" test/fixtures/odata/settable-v2.xml" s" Rows"
    s\" Id creatable updatable\nFixed creatable\nLater updatable\nNeither\nBoth creatable updatable\n"
    SETTABLE
-   s" test/fixtures/odata/settable-v4.xml"
+   s" test/fixtures/odata/settable-v2.xml" s" Items"
+   s\" Id creatable updatable\nNote creatable updatable\n"
+   SETTABLE
+   s" test/fixtures/odata/settable-v2.xml" s" Unchanged"
+   s\" Id creatable\nNote creatable\n"
+   SETTABLE
+   s" test/fixtures/odata/settable-v2.xml" s" Uncreated"
+   s\" Id creatable updatable\nNote creatable updatable\n"
+   SETTABLE
+   s" test/fixtures/odata/settable-v4.xml" s" Rows"
    s\" Id creatable updatable\nComputed\nComputedTrue\nComputedFalse creatable updatable\nImmutable creatable\nImmutableTrue creatable\nImmutableFalse creatable updatable\nBlockComputed\nBlockComputedTrue\nBlockComputedFalse creatable updatable\nBlockImmutable creatable\nBlockImmutableTrue creatable\nBlockImmutableFalse creatable updatable\nRecordComputed creatable updatable\n"
    SETTABLE ;
 
@@ -2433,6 +2471,7 @@ variable PARTS
    TEST-CONSTANT-RESTRICTION
    TEST-VALUELESS-TERM
    TEST-SETTABLE
+   TEST-SETTABLE-SETS
    TEST-READ-RULES
    TEST-METADATA-SITE-TEXTS
    TEST-RESOLVE-SITE-TEXTS

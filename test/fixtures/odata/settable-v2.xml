@@ -11,8 +11,18 @@
         <Property Name="Neither" Type="Edm.String" sap:creatable="false" sap:updatable="false"/>
         <Property Name="Both" Type="Edm.String" sap:creatable="true" sap:updatable="true"/>
       </EntityType>
+      <EntityType Name="Item">
+        <Key>
+          <PropertyRef Name="Id"/>
+        </Key>
+        <Property Name="Id" Type="Edm.String" Nullable="false"/>
+        <Property Name="Note" Type="Edm.String"/>
+      </EntityType>
       <EntityContainer Name="C" m:IsDefaultEntityContainer="true">
         <EntitySet Name="Rows" EntityType="N.Row"/>
+        <EntitySet Name="Items" EntityType="N.Item"/>
+        <EntitySet Name="Unchanged" EntityType="N.Item" sap:updatable="false"/>
+        <EntitySet Name="Uncreated" EntityType="N.Item" sap:creatable="false"/>
       </EntityContainer>
     </Schema>
   </edmx:DataServices>
