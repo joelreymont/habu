@@ -5,6 +5,7 @@ HB-TARGET-WINDOWS? 0= [if]
 
 require src/lib/error.f
 require src/lib/string.f
+require src/lib/string-option.f
 require src/lib/test/assert.f
 require src/lib/memory.f
 require src/lib/fs.f
@@ -1293,6 +1294,77 @@ HB-TARGET-LINUX? 0= [if]
    s" run: the child's exit code" T-LABEL
    3 T= ;
 
+\ RUN-BOUNDED: the deadline ends a child that outlives it, its tree with it;
+\ a child that exits before it answers its own ending.
+200 constant PT-BOUND-MS
+10000 constant PT-BOUND-WITHIN-MS      \ well short of the stand-in's 30 s
+
+\ Whether pid has ended: no process has it, or its exit watch reads ready.
+: PT-ENDED? ( n -- bool ) {: pid:n :}
+   pid OS-PROCESS:WATCH {: w:n :}
+   w PROCESS:ESRCH# negate = if true exit then
+   w 0 < if E-PROC-OUTPUT throw then
+   w >FD 0 >MS PROCESS:POLL-IN COUNT>N {: ready:n :}
+   w close
+   ready 1 = ;
+
+\ The deadline's look waits for the grandchild's pid line, so the tree the
+\ deadline ends holds the grandchild.
+: PT-PID-WRITTEN ( -- )
+   [: PT-RUN-OUT$ s\" \n" STR:ENDS-WITH? ;] TEST-WAIT:POLL ;
+
+: PT-OUT-PID ( -- n )
+   PT-RUN-OUT$ STR:TRIM STR:>NUMBER?
+   MATCH option some OF ENDOF none OF -1 ENDOF ;MATCH ;
+
+: PT-TIMED-OUT? ( PROCESS:ending -- bool )
+   MATCH PROCESS:ending
+     exited OF drop false ENDOF
+     signaled OF drop false ENDOF
+     timeout OF true ENDOF
+   ;MATCH ;
+
+\ The stand-in sleeps 30 s, its stdout the run-out file, where the shell
+\ writes its background sleep's pid; that sleep outlasts the stand-in, so
+\ only the tree's end ends it.
+: PT-BOUNDED-SLEEP ( n n -- PROCESS:ending ) {: in out :}
+   s" sleep 60 & echo $!; exec sleep 30" PT-SH-REQUEST
+   in out PT-FILE-SLOTS
+   PROCESS-STDIO:INHERIT PROCESS-STDIO:INHERIT PROCESS-STDIO:INHERIT
+   PT-BOUND-MS >MS PROCESS:RUN-BOUNDED {: o:len e:len ending :}
+   ending ;
+
+: PT-RUN-BOUNDED-TIMEOUT ( -- )
+   PT-RUN-FILES {: in out :}
+   TIME:MONO-NS {: start:n :}
+   [: PT-PID-WRITTEN ;]
+   [: in out PT-BOUNDED-SLEEP PT-TIMED-OUT?
+      s" run-bounded: a child past the deadline answers timeout" T-LABEL
+      TTRUE ;] PROCESS:WITH-DEADLINE-LOOK
+   TIME:MONO-NS start - TIME:NS-PER-MS / {: spent:n :}
+   in close  out close
+   s" run-bounded: the deadline ends the child at once" T-LABEL
+   spent PT-BOUND-WITHIN-MS < TTRUE
+   PT-OUT-PID {: pid:n :}
+   s" run-bounded: the deadline ends the child's grandchild" T-LABEL
+   pid 0 > TTRUE
+   pid PT-ENDED? TTRUE ;
+
+: PT-RUN-BOUNDED-EXIT ( -- )
+   s" exit 3" PT-SH-REQUEST
+   PROCESS-STDIO:INHERIT PROCESS-STDIO:INHERIT PROCESS-STDIO:INHERIT
+   PT-BOUND-WITHIN-MS >MS PROCESS:RUN-BOUNDED {: o:len e:len ending :}
+   s" run-bounded: an exit before the deadline answers its code" T-LABEL
+   ending MATCH PROCESS:ending
+     exited OF 3 T= ENDOF
+     signaled OF drop 0 1 T= ENDOF
+     timeout OF 0 1 T= ENDOF
+   ;MATCH ;
+
+: TEST-RUN-BOUNDED ( -- )
+   PT-RUN-BOUNDED-TIMEOUT
+   PT-RUN-BOUNDED-EXIT ;
+
 \ WITH-TICK: the tick runs only while a capture's child runs, a period apart
 \ at most often, and a throw from it ends the capture as a stop does.
 50 constant PT-TICK-MS
@@ -1547,6 +1619,7 @@ variable PT-LOOKS                        \ the looks that ran
    TEST-RUN-NULL-STARVED
    TEST-RUN-MISSING
    TEST-RUN-EXIT-CODE
+   TEST-RUN-BOUNDED
    TEST-TICK-CALLED
    TEST-TICK-GONE
    TEST-TICK-THROW

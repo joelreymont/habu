@@ -44,7 +44,9 @@
 \
 \ RUN. Runs a spawn.f request with stdin, stdout and stderr each chosen
 \ (stdio) and waits for it with no deadline, on this file's per-task capture
-\ record; STOP-FD is heard as in every capture. inherit keeps the slot as the
+\ record; STOP-FD is heard as in every capture. RUN-BOUNDED's deadline, its
+\ ms, starts and ends as a capture's: at it the child's tree is ended, the
+\ child reaped and the ending is timeout. inherit keeps the slot as the
 \ request has it: by default the parent's fd of that number, closed in the
 \ child while the parent's is closed. null is the null device, read-only as
 \ stdin and write-only as an output. pipe as stdin has RUN write the span's
@@ -1296,11 +1298,13 @@ private
      head OF drop h slot rp wp OPEN-CAPTURED ENDOF
    ;MATCH ;
 
-\ RUN once its buffer is taken; frees the request if the opening fails.
-: RUN-TAKEN ( stdio stdio stdio ^n SPAN:span<u8> -- )
-   {: in out err h:^ excess :}
+\ RUN-BOUNDED once its buffer is taken; frees the request if the opening
+\ fails. CAPTURE-ADOPT-SPAWN starts the ms once the child runs.
+: RUN-TAKEN ( stdio stdio stdio ^n SPAN:span<u8> ms -- )
+   {: in out err h:^ excess timeout :}
    [: in out err h CHECK-KEPT
       CAPTURE-RESET
+      timeout MS>N RUN-MS !
       in h OPEN-INPUT
       out h 1 OUT-R OUT-W OPEN-OUTPUT
       err h 2 ERR-R ERR-W OPEN-OUTPUT ;] catch {: code:n :}
@@ -1318,9 +1322,10 @@ private
 public
 
 \ Frees the request whatever the outcome. Answers the bytes each output's
-\ span holds, 0 for inherit and null, and the status.
-: RUN ( PROCESS:request stdio stdio stdio -- len len status )
-   {: in out err :}
+\ span holds, 0 for inherit and null, and how the child ended, timeout once
+\ ms from its start passed.
+: RUN-BOUNDED ( PROCESS:request stdio stdio stdio ms -- len len ending )
+   {: in out err timeout :}
    ERASE {: h:^ :}
    \ Before any descriptor opens, so none takes a closed slot's number.
    3 0 do h i INHERIT-SLOT loop
@@ -1333,8 +1338,23 @@ public
    rc 0<> if h RELEASE rc throw then
    \ Bound past the check, since a quotation reads the caught cell as stale.
    got {: excess :}
-   [: in out err h excess RUN-TAKEN ;] [: excess MEM:FREE-SPAN ;] finally
-   out OUT-LEN KEPT-LEN err ERR-LEN KEPT-LEN STATUS @ >STATUS ;
+   [: in out err h excess timeout RUN-TAKEN ;]
+   [: excess MEM:FREE-SPAN ;] finally
+   out OUT-LEN KEPT-LEN err ERR-LEN KEPT-LEN CAPTURE-ENDING ;
+
+private
+\ RUN's deadline never passes, so its child's ending is never a timeout.
+: ENDING>STATUS ( ending -- status )
+   MATCH ending
+     exited OF PROCESS-STATUS:EXITED ENDOF
+     signaled OF PROCESS-STATUS:SIGNALED ENDOF
+     timeout OF E-PROC-TIMEOUT throw ENDOF
+   ;MATCH ;
+
+public
+\ RUN-BOUNDED with no deadline, answering the status.
+: RUN ( PROCESS:request stdio stdio stdio -- len len status )
+   TIME:FOREVER RUN-BOUNDED ENDING>STATUS ;
 ;package
 
 s" src/lib/process-reaper.f" required        \ PROCESS:REAPER-START, a pool's reaper, over WAIT
