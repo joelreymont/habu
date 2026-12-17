@@ -1674,12 +1674,12 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" AD3" WHICH!  s" main.f" s" prog-ad-cold" R$ true OUT-RC BUILT? 0= if exit then
    s" the image has a cold build's bytes" LABEL  L$ s" prog-ad" L$ s" prog-ad-cold" SAME-FILE? TTRUE ;
 
-\ The call sequence's p.f: K, which ends in `exit` so it stays a call, after L when the flag
-\ is true, which moves K.
+\ The call sequence's p.f: K, marked `keep-call` so it stays a call, after L when the flag is
+\ true, which moves K.
 : WRITE-CALL-P ( bool -- ) {: moved:bool :}
    s" package FILE-OBJECTS-CALL-P public " SRC+
    moved if s" : L ( n -- n ) dup 0= if 1+ then ; " SRC+ then
-   s\" : K ( n -- n ) dup 0< if negate then exit ; ;package\n" SRC+
+   s\" : K ( n -- n ) dup 0< if negate then ; keep-call ;package\n" SRC+
    s" p.f" NEST-WRITE ;
 
 \ main.f requires p.f, then a.f, whose copy word C calls p.f's K, then b.f's B, which mentions C;

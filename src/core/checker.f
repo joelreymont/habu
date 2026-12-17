@@ -21713,9 +21713,10 @@ variable SEALS-N
    REPEAT 2drop -1 ;
 
 \ Every keyword, in runs the ids below split; of these only the engine's
-\ `create` and `;` and a program's `host` and `target` can name a word.
+\ `create` and `;` and a program's `host`, `target` and `keep-call` can name a
+\ word.
 : KEYWORDS ( -- str )
-   S\" if begin do ?do case of match [: then until repeat again loop +loop endof endcase ;match ;] else while construct s\q c\q .\q s\\\q c\\\q .\\\q ['] [char] [package] [type] does> is i >r r> r@ exit recurse j leave unloop {: postpone :} char ' package public private global ;package seal-package using ;using export split-str : kernel: trusted: variable constant defer cast: linear: immediate create host target ;" ;
+   S\" if begin do ?do case of match [: then until repeat again loop +loop endof endcase ;match ;] else while construct s\q c\q .\q s\\\q c\\\q .\\\q ['] [char] [package] [type] does> is i >r r> r@ exit recurse j leave unloop {: postpone :} char ' package public private global ;package seal-package using ;using export split-str : kernel: trusted: variable constant defer cast: linear: immediate create host target keep-call ;" ;
 create KEYWORD-TABLE KEYWORDS SPELL-TABLE-CELLS cells allot
 KEYWORDS KEYWORD-TABLE SPELL-TABLE-BUILD
 
@@ -21764,8 +21765,8 @@ private
    KEYWORD-ID {: id:n :}
    id 0 >=  id BODY-KW-N <  and ;
 
-\ A spelling no definition may take. `host` and `target` may name a word,
-\ which their top-level use then rejects (E-SECTION-WORD).
+\ A spelling no definition may take. `host`, `target` and `keep-call` may name
+\ a word, which their top-level use then rejects (E-KEYWORD-WORD).
 : NAME-KEYWORD? ( str -- bool )
    KEYWORD-ID {: id:n :}
    id 0 >=  id HOST-ID <  and  id SEMI-ID =  or ;

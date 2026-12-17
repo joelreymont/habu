@@ -158,6 +158,25 @@ private
 \ The units trailer of the emission NEMIT holds, with its shape.
 : UNITS-TRAILER ( n n str -- ) NEMIT:SHAPE SHAPED-TRAILER ;
 
+public
+\ keep-call, once KEEPABLE? holds: the newest record, if a copy word, becomes
+\ the plain word PUBLISH-CODE lays: its steps trailer goes and its units
+\ trailer moves down into their slot.
+: UNCOPY ( -- )
+   ndict@ 1 - {: idx:n :}
+   idx XREF-REC {: rec:^ :}
+   rec XREF-FLAGS DNAME-COPY and 0= if exit then
+   rec XREF-START {: fn:n :}
+   rec NDICT:UNITS-AT {: u:n :}
+   u 0= if 0 else u NDICT:UNITS-MORE then {: k:n :}
+   u NDICT:UNIT-SHAPE {: n:n m:n :}
+   k 4 * OFFS-BUF-RESERVE
+   k 0 ?do  u i NDICT:UNIT-START fn -  i 4 * OFFS-BUF LE:U32!  loop
+   rec XREF:CLEAR-COPY
+   fn rec XREF-LEN + TRUNCATE
+   idx fn  0 OFFS-BUF k 4 * >str  n m SHAPED-TRAILER ;
+private
+
 : COMMIT-DEFER ( n n n -- ) {: fn:n size:n cell:n :}
    fn size PLACE
    fn cell DEFER-TRAILER ;

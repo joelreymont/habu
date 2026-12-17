@@ -2089,7 +2089,8 @@ private
    s s" export" STR:=CI  s s" trusted:" STR:=CI or
    s s" cast:" STR:=CI or  s s" linear:" STR:=CI or
    s s" defer" STR:=CI or  s s" create" STR:=CI or
-   s s" variable" STR:=CI or  s s" constant" STR:=CI or ;
+   s s" variable" STR:=CI or  s s" constant" STR:=CI or
+   s s" keep-call" STR:=CI or ;
 
 : DEFINITION-NONE ( str str n str n n n n -- )
    2drop 2drop 2drop 2drop ;
@@ -4152,7 +4153,8 @@ ENUM definer-arm DERIVE eq
    byte-buffer user-slot dynamic-buffer arena-def heap-def
    cwork-span cwork-variable
    constant-def address-def defer-def prim-entry pprim-entry trusted-def
-   cast-decl linear-decl undefine-name generates-decl immediate-mark export-def
+   cast-decl linear-decl undefine-name generates-decl immediate-mark
+   keep-call-mark export-def
    function-open callback-open function-clause function-close callback-close
    unread learned created
 ;ENUM
@@ -4238,6 +4240,7 @@ ENUM definer-arm DERIVE eq
    s s" linear:" STR:=CI IF construct definer-arm linear-decl EXIT THEN
    s s" undefine" STR:=CI IF construct definer-arm undefine-name EXIT THEN
    s s" immediate" STR:=CI IF construct definer-arm immediate-mark EXIT THEN
+   s s" keep-call" STR:=CI IF construct definer-arm keep-call-mark EXIT THEN
    s s" export" STR:=CI IF construct definer-arm export-def EXIT THEN
    construct definer-arm other ;
 
@@ -4368,6 +4371,7 @@ ENUM definer-arm DERIVE eq
       immediate-mark OF
          TICK-CONTEXT-UNKNOWN  NEWEST-SYM @ CHECKER-IMMEDIATE
       ENDOF
+      keep-call-mark OF ENDOF
       export-def OF RECORD-EXPORT ENDOF
       function-open OF s RECORD-FFI-FUNCTION ENDOF
       callback-open OF s RECORD-FFI-CALLBACK ENDOF
@@ -4565,11 +4569,12 @@ ENUM definer-arm DERIVE eq
    INDEX-ON @ native 0= and IF false EXIT THEN
    TOKEN-BYTE @ {: at:n :}
    s TOP-BINDING {: sym:n eff1:n ctl:n :}
-   s s" host" STR:=CI  s s" target" STR:=CI or {: section:bool :}
+   \ The keywords a word may also name.
+   s s" host" STR:=CI  s s" target" STR:=CI or  s s" keep-call" STR:=CI or {: named:bool :}
    \ A rejected name goes on as an ordinary word, rejected as one.
    ctl CHECKER-OWNER-ABI:BINDING-REJECTED and 0<>
-   section and IF false EXIT THEN
-   section sym 0<> and IF s INTERPRETER:SECTION-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP THEN
+   named and IF false EXIT THEN
+   named sym 0<> and IF s INTERPRETER:KEYWORD-WORD-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP THEN
    s SELECT-ARM {: arm:definer-arm :}
    arm DEFINER? 0= IF false EXIT THEN
    \ TOP-TOKEN judges no token an arm reads, so it is judged here.

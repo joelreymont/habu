@@ -2258,6 +2258,7 @@ s" defer" TOP-KEYWORD-ID constant KW-DEFER
 s" cast:" TOP-KEYWORD-ID constant KW-CAST
 s" linear:" TOP-KEYWORD-ID constant KW-LINEAR
 s" immediate" TOP-KEYWORD-ID constant KW-IMMEDIATE
+s" keep-call" TOP-KEYWORD-ID constant KW-KEEP-CALL
 
 : STATE-SWITCH? ( str -- bool ) {: t:str :}
    t s" [" STR:=CI  t s" ]" STR:=CI or ;

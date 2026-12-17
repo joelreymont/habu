@@ -132,7 +132,7 @@ public
   A build seals every package its engine files made before program source.
 - At top level `host` and `target` are the section words
   ([xcomp.md](xcomp.md#host-and-target-words)). Where a word named `HOST` or
-  `TARGET` is in scope the bare token is rejected, `E-SECTION-WORD`, rc 70:
+  `TARGET` is in scope the bare token is rejected, `E-KEYWORD-WORD`, rc 70:
   rename the word or call it qualified; a body or `'` names the word.
 - A wordlist is a no-duplicate set, case-insensitively: a second `: R` is
   `E-DUPLICATE-DEFINITION`; `undefine R` first to replace one. A package's
@@ -489,6 +489,12 @@ An immediate V in a checked body runs while the body compiles: its effect is
 `( -- )`, it reads the tokens its `parses: V N` declaration states (none when it reads
 no source), it writes nothing, no word and nothing into the body, and it moves
 no source root. Any other is `E-UNMODELED-IMMEDIATE` at V.
+
+`keep-call`, written after a definition's `;` as `immediate` is, makes every
+mention of the word a call: tier 0 copies none of it into a caller. After a
+record that is no definition, or once any code follows the definition's, it
+is `E-NO-DEFINITION`; where a word named `KEEP-CALL` is in scope the bare token
+is `E-KEYWORD-WORD`, as `target` is.
 
 After a top-level call other than a number or a string opener, `immediate`,
 `undefine`, a non-native definer, a resident immediate in a body or a loader,

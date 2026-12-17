@@ -103,7 +103,7 @@ S\" = help: write the package's name before the word, as `UA:AW` or `UC:AW`\n" U
 \ a top-level `target` where a word of that name is in scope, and where none is
 REJECTION:CAPTURE
 s" package UT-CLASH : TARGET ( -- ) ; target ;package" VS-CATCH 70 T=
-S\" error[E-SECTION-WORD]: `target` is the section word, and a word of that name is in scope\n" UCE-SAID
+S\" error[E-KEYWORD-WORD]: `target` is the section word, and a word of that name is in scope\n" UCE-SAID
 S\"  ^^^^^^ section word or word in scope\n" UCE-SAID
 S\" = help: rename the word, or call it by its qualified name if it is public\n" UCE-SAID  REJECTION:BUFFER-OFF
 s" package UT-SECT : UT-SECT-W ( -- ) ; target ;package" VS-CATCH 0 T=

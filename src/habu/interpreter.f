@@ -1503,16 +1503,20 @@ private
    tail src PKG-INDEX get-current alias-record
    clause 0 >= if clause PKG-CLAUSE-ALIAS then ;
 
-\ `host` or `target` at top level is the section word; with a word of that name in scope the
-\ token could mean either, so it is rejected: the word is renamed, or called qualified if public.
+\ `host`, `target` and `keep-call` at top level are keywords; with a word of that
+\ name in scope the token could mean either, so it is rejected: the word is
+\ renamed, or called qualified if public.
 public
-\ Writes the record of section word t, which a word in scope also names,
-\ through its help; the caller ends it.
-: SECTION-REJECT ( str -- ) {: t:str :}
-   s" E-SECTION-WORD" REJECTION:OPEN
+\ Writes the record of keyword t, which a word in scope also names, through its
+\ help; the caller ends it.
+: KEYWORD-WORD-REJECT ( str -- ) {: t:str :}
+   t s" keep-call" STR:=CI {: mark:bool :}
+   s" E-KEYWORD-WORD" REJECTION:OPEN
    t TICKS
-   s"  is the section word, and a word of that name is in scope" SAY
-   t REJECTION:AT  s" section word or word in scope" SAY
+   mark if s"  is the keyword that marks a definition" else s"  is the section word" then SAY
+   s" , and a word of that name is in scope" SAY
+   t REJECTION:AT
+   mark if s" keyword" else s" section word" then SAY  s"  or word in scope" SAY
    REJECTION:HELP
    s" rename the word, or call it by its qualified name if it is public" SAY ;
 private
@@ -2303,6 +2307,10 @@ TRUSTED: DEF-PREFIX-BIND ( -- )
 : DEF-COMPILE ( str -- )
    DEF-DISPATCH DEF-COMPILER AS-COMPILE execute ;
 
+\ The ndict@ and cp@ the newest `;` that closed a definition left.
+variable CLOSED-N
+variable CLOSED-CP
+
 \ The end abandons the definition the compiler rejected with E-COMP-RECOVERY,
 \ which only a multi-error run throws, and reads on.
 : DEF-END ( -- )
@@ -2313,6 +2321,7 @@ TRUSTED: DEF-PREFIX-BIND ( -- )
    rc E-COMP-RECOVERY = if DEF-ABORT exit then
    rc 0<> if rc throw then
    DEF-CLOSE
+   ndict@ CLOSED-N !  cp@ CLOSED-CP !
    ON? if CLOSED then ;
 
 \ `;`, the one byte, ends the definition and joins no capture.
@@ -3144,6 +3153,33 @@ EXPORT CHECK:KW-DEFER
 EXPORT CHECK:KW-CAST
 EXPORT CHECK:KW-LINEAR
 EXPORT CHECK:KW-IMMEDIATE
+EXPORT CHECK:KW-KEEP-CALL
+
+\ Rejects the top-level keyword a word in scope also names.
+: KEYWORD-CLASH ( -- )
+   SEARCH
+   REC @ MATCH nullable
+      none OF ENDOF
+      some OF drop TOKEN$ KEYWORD-WORD-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ENDOF
+   ;MATCH ;
+
+\ Whether keep-call may mark the newest record: nothing was recorded and no
+\ code laid since a ; closed a definition, and no undefine retired it.
+: KEEPABLE? ( -- bool )
+   ndict@ CLOSED-N @ <>  cp@ CLOSED-CP @ <> or if false exit then
+   ndict@ 1- XREF-REC XREF-RETIRED? 0= ;
+
+\ `keep-call` marks the definition whose `;` it follows, and no other record.
+\ UNCOPY moves CP back, so the kept CP follows it.
+: KEEP-CALL-MARK ( -- )
+   KEEPABLE? if NPUB:UNCOPY  cp@ CLOSED-CP ! exit then
+   s" E-NO-DEFINITION" REJECTION:OPEN
+   s" keep-call" TICKS  s"  must follow the " SAY  s" ;" TICKS
+   s"  of the definition it marks" SAY
+   TOKEN$ REJECTION:AT  s" no definition just closed" SAY
+   REJECTION:HELP  s" write " SAY  s" keep-call" TICKS
+   s"  right after the definition's " SAY  s" ;" TICKS
+   EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 \ Runs the token's code if it is a top-level keyword. `immediate` marks the
 \ newest record, whatever it is, and checks nothing.
@@ -3151,11 +3187,7 @@ EXPORT CHECK:KW-IMMEDIATE
    TOKEN$ TOP-KEYWORD-ID {: id:n :}
    id 0< if false exit then
    id KW-HOST =  id KW-TARGET = or if
-      SEARCH
-      REC @ MATCH nullable
-         none OF ENDOF
-         some OF drop TOKEN$ SECTION-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ENDOF
-      ;MATCH
+      KEYWORD-CLASH
       id KW-TARGET = if 1 else 0 then SECTION-CELL CELL!
       true exit
    then
@@ -3193,6 +3225,7 @@ EXPORT CHECK:KW-IMMEDIATE
       KW-CAST of DEF-CAST endof
       KW-LINEAR of DEF-LINEAR endof
       KW-IMMEDIATE of imm-mark endof
+      KW-KEEP-CALL of KEYWORD-CLASH KEEP-CALL-MARK endof
    endcase
    true ;
 

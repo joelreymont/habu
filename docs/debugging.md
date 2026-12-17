@@ -116,7 +116,9 @@ A copy word's mention compiles its steps into the caller, so a breakpoint on one
 fires only for a call through its xt or from top level; `BP+` says so.
 Neither profiler names a mentioned copy word either: the sampling profiler
 charges its ticks, and the memory profiler its takes, to the word it was
-copied into.
+copied into. A word marked `keep-call` (`: LEAF ( n -- n ) 1+ ; keep-call`) is
+always called, so a breakpoint on it fires at every mention and both profilers
+find it on the call chain.
 `src/habu/debug.f` says what a hit prints. Feed its `habu-bp-lr:` value to
 `tools/code-owner.f` (below) to name the word the body returns into, usually
 its caller: in a seeded engine that pair is the only way to answer "who called

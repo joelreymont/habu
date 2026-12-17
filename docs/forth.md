@@ -206,7 +206,7 @@ private
 - `host` and `target` are the section words
   ([xcomp.md](xcomp.md#host-and-target-words)). At top level a bare `host` or
   `target` where a word of that name is in scope could mean either and is
-  rejected `E-SECTION-WORD`, rc 70. A public word is called qualified
+  rejected `E-KEYWORD-WORD`, rc 70. A public word is called qualified
   (`PKG:TARGET`); a private or global one is renamed; in a body or after `'` the
   token names the word.
 - **Qualify only across package boundaries.** In `NAME`'s own files reopen the
@@ -1137,6 +1137,10 @@ loops, `case` and locals go on lines of their own. A repeated sequence, a
 dense call's `if/else` or comparison, and each pass of multi-pass work become
 named words, with one word that runs them in order.
 
+- `keep-call` after a word's `;`, written as `immediate` is, keeps every
+  mention of it a call, never copied into the caller, as a breakpoint or a
+  profiler naming it needs (debugging.md "The debugger: watched cells,
+  `step`, breakpoints").
 - `and`/`or` take values already computed and do not short-circuit: guard a
   dependent read, index or bounds operation with `if` before it.
 - `rot`/`-rot` chains call for a local or a helper. `PICK`, `ROLL`, `?DUP` and

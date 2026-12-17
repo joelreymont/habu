@@ -679,8 +679,60 @@ undefine include
    s" a section word beside a word of its name is rejected" T-LABEL
    BODY$ S\" package LRD-CLASH\n: TARGET ( -- ) ;\ntarget\n;package\n" FS:WRITE-ALL
    BODY$ RUN
-   s" error[E-SECTION-WORD]: `target` is the section word, and a word of that name is in scope"
+   s" error[E-KEYWORD-WORD]: `target` is the section word, and a word of that name is in scope"
       s" :3:1" BODY-REJECT-AT ;
+
+\ `keep-call` reserves no name: a program's KEEP-CALL is defined, called and
+\ ticked, and only the bare keyword beside it is rejected. The keyword marks
+\ the definition whose `;` it follows, a does> definer's included, so after a
+\ data word, an export, a definer's product, an `undefine` of the definition,
+\ or a caught evaluated definition's code, whether the definition is copied or
+\ not, it is rejected at its token.
+: TEST-KEEP-CALL ( -- )
+   s" a word named KEEP-CALL is defined, called and ticked" T-LABEL
+   BODY$ S\" : KEEP-CALL ( n -- n ) 1+ ;\n: LRD-KC-USE ( -- n ) 1 KEEP-CALL ;\n: LRD-KC-XT ( -- [ n -- n ] ) ['] KEEP-CALL ;\n' KEEP-CALL drop\n" FS:WRITE-ALL
+   BODY$ RUN
+   ASSERT-OK
+   s" keep-call beside a word of its name is rejected" T-LABEL
+   BODY$ S\" package LRD-KC\n: KEEP-CALL ( n -- n ) 1+ ;\n: LRD-K ( n -- n ) 1+ ;\nkeep-call\n;package\n" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-KEYWORD-WORD]: `keep-call` is the keyword that marks a definition, and a word of that name is in scope"
+      s" :4:1" BODY-REJECT-AT
+   s" keep-call after a variable is rejected" T-LABEL
+   BODY$ S\" variable LRD-V keep-call\n" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-NO-DEFINITION]: `keep-call` must follow the `;` of the definition it marks"
+      s" :1:16" BODY-REJECT-AT
+   ERR$ s" no definition just closed" STR:CONTAINS? TTRUE
+   s" keep-call after a caught evaluated definition's code is rejected" T-LABEL
+   BODY$ S\" : LRD-TRY ( -- n ) [: s\" : LRD-GOODW ( -- n ) 1 2 + ; : LRD-BADW ( -- n ) 1 2 + 3 4 + * LRD-NOSUCHWORD ;\" evaluate-closed ;] catch ;\n: LRD-X ( n -- n ) 1+ ;\nLRD-TRY drop\nkeep-call\n" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-NO-DEFINITION]: `keep-call` must follow the `;` of the definition it marks"
+      s" :4:1" BODY-REJECT-AT
+   s" keep-call after code that follows a plain definition is rejected" T-LABEL
+   BODY$ S\" : LRD-TRY ( -- n ) [: s\" : LRD-GOODW ( -- n ) 1 2 + ; : LRD-BADW ( -- n ) 1 2 + 3 4 + * LRD-NOSUCHWORD ;\" evaluate-closed ;] catch ;\n: LRD-P ( n -- n ) dup 0 ?do 1+ loop ;\nLRD-TRY drop\nkeep-call\n" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-NO-DEFINITION]: `keep-call` must follow the `;` of the definition it marks"
+      s" :4:1" BODY-REJECT-AT
+   s" keep-call after an export of a copied word is rejected" T-LABEL
+   BODY$ S\" package LRD-KCE\nprivate\n: LRD-LEAF ( n -- n ) 1+ ;\npublic\nEXPORT LRD-LEAF keep-call\n: LRD-USE ( n -- n ) LRD-LEAF ;\n;package\n" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-NO-DEFINITION]: `keep-call` must follow the `;` of the definition it marks"
+      s" :5:17" BODY-REJECT-AT
+   s" keep-call after a does> definer is accepted and its products run" T-LABEL
+   BODY$ S\" : LRD-DEF ( n -- ) create , does> ( -- n ) @ ;\nkeep-call\n5 LRD-DEF LRD-FIVE\n: LRD-USE5 ( -- n ) LRD-FIVE 1+ ;\nLRD-FIVE LRD-USE5 * . cr\n" FS:WRITE-ALL
+   BODY$ RUN
+   s" 30" ASSERT-OK-OUT
+   s" keep-call after an undefine of the definition is rejected" T-LABEL
+   BODY$ S\" : LRD-LEAF ( n -- n ) 1+ ;\nundefine LRD-LEAF keep-call\n" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-NO-DEFINITION]: `keep-call` must follow the `;` of the definition it marks"
+      s" :2:19" BODY-REJECT-AT
+   s" keep-call after a definer's product is rejected" T-LABEL
+   BODY$ S\" : LRD-DEF ( n -- ) create , does> ( -- n ) @ ;\n5 LRD-DEF LRD-FIVE keep-call\n" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-NO-DEFINITION]: `keep-call` must follow the `;` of the definition it marks"
+      s" :2:20" BODY-REJECT-AT ;
 
 \ A construction wider than its family's widest variant, once the definition's
 \ unify is done, is rejected at its own token, not at the definition's last.
@@ -2039,6 +2091,7 @@ variable LONG-U
    TEST-TRUSTED-TOKENS
    TEST-REJECTED-STORED
    TEST-SECTION-CLASH
+   TEST-KEEP-CALL
    TEST-CONSTRUCT-WIDE-AT
    TEST-DEAD-PARSE
    TEST-DEAD-PARSES

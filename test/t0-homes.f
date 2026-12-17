@@ -51,20 +51,20 @@ private
    a60 + a61 + a62 + a63 + ;
 
 \ After `then` a's value waits in its home on the stack while b binds: b takes
-\ another home. P1, DEAD-FIRST and DEAD-FIRST-LAST end in `exit`, so each is
-\ called and runs its own join, never copied into its caller.
+\ another home. P1, DEAD-FIRST and DEAD-FIRST-LAST are marked `keep-call`, so
+\ each is called and runs its own join, never copied into its caller.
 : P1 ( n n -- n )
    0= if drop 1000 exit else {: a:n :} a SPIN drop a 5 then
-   {: b:n :} b SPIN drop b + exit ;
+   {: b:n :} b SPIN drop b + ; keep-call
 
 \ The first arm leaves by `exit`, so `then` keeps the second's stack, where x's
 \ value waits in its home; no use follows, so the join ends the frame the
 \ second arm made and restores the caller's home.
 : DEAD-FIRST ( n -- n )
-   dup 0= if drop 0 exit else {: x:n :} x SPIN drop x then 1+ exit ;
+   dup 0= if drop 0 exit else {: x:n :} x SPIN drop x then 1+ ; keep-call
 
 : DEAD-FIRST-LAST ( n -- n )
-   dup 0= if drop 0 exit else {: x:n :} x SPIN drop x then exit ;
+   dup 0= if drop 0 exit else {: x:n :} x SPIN drop x then ; keep-call
 
 \ A niche MATCH is an `if` on its cell: the same join at `;MATCH`.
 : NICHE-DEAD-FIRST ( nullable<n> -- n )
@@ -75,10 +75,11 @@ private
 
 variable FIVE  5 FIVE !
 
-\ Each holds 777 in its own first home across the call.
-: AROUND-DEAD ( n -- n n ) 777 {: y:n :} DEAD-FIRST y ;
-: AROUND-LAST ( n -- n n ) 777 {: y:n :} DEAD-FIRST-LAST y ;
-: AROUND-NICHE ( -- n n ) 777 {: y:n :} FIVE NULLABLE:SOME NICHE-DEAD-FIRST y ;
+\ Each holds 777 in its own first home across the call; `keep-call` keeps each
+\ called, never replayed into HOMED.
+: AROUND-DEAD ( n -- n n ) 777 {: y:n :} DEAD-FIRST y ; keep-call
+: AROUND-LAST ( n -- n n ) 777 {: y:n :} DEAD-FIRST-LAST y ; keep-call
+: AROUND-NICHE ( -- n n ) 777 {: y:n :} FIVE NULLABLE:SOME NICHE-DEAD-FIRST y ; keep-call
 
 \ A copy word whose call, CLOBBER's, binds every home: a and b, read after it,
 \ take the homes the replaying caller leaves, else slots.

@@ -180,7 +180,8 @@ variable GDB-CUT      \ GDB-AFTER's cut point
 \ link register; so does GDB-PASS's, a body its entry unit called, whose caller
 \ GDB-PASS-OUT is one too: its own caller's return lies four frame records
 \ out. A sample in memset names its callers on arm64 only: on x86-64 C names no
-\ caller. BURN-ONE and MID end in `exit`, so neither is copied into its caller.
+\ caller. BURN-ONE and MID are marked `keep-call`, so neither is copied into its
+\ caller.
 : GDB-PROFILER-FFI-CHAIN ( -- )
    HB-TARGET-ARM64? 0= if exit then
    GE-HB-RESET
@@ -189,9 +190,9 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    s" package GDBFFI public PROCESS-SYMBOLS" GE-SRC-LINE
    s" FUNCTION: BURN-CALL memset ( ^u8 n n -- ^u8 ) ;FUNCTION" GE-SRC-LINE
    s" create GDBFFI-BUF 1048576 allot" GE-SRC-LINE
-   s" : BURN-ONE ( n -- ) 0< if exit then GDBFFI-BUF 0 1048576 BURN-CALL drop exit ;" GE-SRC-LINE
-   s" : BURNER ( -- ) 20000 0 do i BURN-ONE loop ;" GE-SRC-LINE
-   s" : MID ( -- n ) BURNER 0 dup 0< if exit then 1+ exit ;" GE-SRC-LINE
+   s" : BURN-ONE ( -- ) GDBFFI-BUF 0 1048576 BURN-CALL drop ; keep-call" GE-SRC-LINE
+   s" : BURNER ( -- ) 20000 0 do BURN-ONE loop ;" GE-SRC-LINE
+   s" : MID ( -- n ) BURNER 1 ; keep-call" GE-SRC-LINE
    s" : SPIN ( n -- ) begin 1- dup 0= until drop ;" GE-SRC-LINE
    s" : RUN ( [ -- ] -- n ) execute 1 ;" GE-SRC-LINE
    s" : RUN1 ( n [ n -- n ] -- n ) execute ;" GE-SRC-LINE
@@ -328,7 +329,7 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    s" PASS: profiler sample totals are exact (sum == samples >= limit)" type cr ;
 
 \ GDBLATE compiles after prof-on, so only the report's replay of deferred
-\ samples names its words. An `exit` keeps LEAF from being copied into BUSY.
+\ samples names its words. `keep-call` keeps LEAF from being copied into BUSY.
 \ Each LEAF call and each spin of BUSY's own between them runs 20M loop steps,
 \ several ms at one step a cycle, longer than the 1 ms tick: the one-shot timer
 \ re-arms a tick after each sample, so every run that long holds a sample.
@@ -337,7 +338,7 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    s" 0 prof-on" GE-SRC-LINE
    s" package GDBLATE" GE-SRC-LINE
    s" public" GE-SRC-LINE
-   s" : LEAF ( n -- n ) 20000000 begin 1- dup 0= until drop exit ;" GE-SRC-LINE
+   s" : LEAF ( n -- n ) 20000000 begin 1- dup 0= until drop ; keep-call" GE-SRC-LINE
    s" : BUSY ( -- ) 4 begin LEAF 20000000 begin 1- dup dup * drop dup 0= until drop 1- dup 0= until drop ;" GE-SRC-LINE
    s" : OUTER ( -- n ) BUSY 0 ;" GE-SRC-LINE
    s" ;package" GE-SRC-LINE
@@ -745,13 +746,13 @@ variable GDB-SKEWED
    s" error[E-SEALED-PACKAGE]: `DEBUG` would change a sealed package" s" reopening package DEBUG names it sealed" GE-EXPECT-ERR-HAS
    s" PASS: the baked package DEBUG is sealed" type cr ;
 
-\ SUBJECT ends in `exit`, as LEAF does, so it is no copy word: its mentions
-\ call it and the trap at its entry fires.
+\ SUBJECT is marked `keep-call`, as LEAF is, so it is no copy word: its
+\ mentions call it and the trap at its entry fires.
 : GDB-BREAKPOINT-NATIVE ( -- )
    GE-HB-RESET GE-SRC-RESET
    s" require src/habu/debug.f" GE-SRC-LINE
    s" package GDBNBP" GE-SRC-LINE
-   s" : SUBJECT ( n -- n ) 3 + exit ; ' SUBJECT DEBUG:BP+ 4 SUBJECT . 5 SUBJECT . ;package" GE-SRC-LINE
+   s" : SUBJECT ( n -- n ) 3 + ; keep-call ' SUBJECT DEBUG:BP+ 4 SUBJECT . 5 SUBJECT . ;package" GE-SRC-LINE
    s" native breakpoint resumes" GE-HB-RUN-STDIN
    S\" 7\n8\n" s" native target resumes and runs again" GE-EXPECT-OUT
    s" habu-bp:" s" native breakpoint was hit" GE-EXPECT-ERR-HAS

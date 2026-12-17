@@ -47,7 +47,7 @@ DYNAMIC-BUFFER DUMP-DB n
 : LESS-AT ( ^bool n n -- ) LESS swap ! ;
 : LESS-ONLY ( n n -- bool ) LESS ;
 : LESS-ONLY-AT ( ^bool n n -- ) LESS-ONLY swap ! ;
-: MAG ( n -- n ) dup 0< if negate then exit ;
+: MAG ( n -- n ) dup 0< if negate then ; keep-call
 : CLIP ( n -- n ) dup 0< if drop 0 exit then 1+ ;
 : CLIP-USE ( n -- n ) CLIP 2 * ;
 : SKEW ( n -- n ) dup 0< if negate exit else 2 * then 1+ ;
@@ -67,6 +67,12 @@ TYPED-VARIABLE NUL-CELL n
 : SUM-SQ-DO ( r n -- r ) {: a:r n:n :}
    a a f* {: b:r :}
    0.0 n 0 ?do b f+ loop ;
+: KEPT ( n -- n ) 1+ ; keep-call
+: KEPT-USE ( n -- n ) KEPT 2 * ;
+: KEPT-LESS ( n n -- bool ) < ; keep-call
+: KEPT-LESS-AT ( ^bool n n -- ) KEPT-LESS swap ! ;
+: KEPT-MAG ( n n -- n ) xor MAG 1+ ; keep-call
+: KEPT-MAG-USE ( n n -- n ) KEPT-MAG 2 * ;
 : ATOMICS ( ^n ^u8 -- n )
    dup atomic-u32@ over atomic-u32!  fence
    drop dup atomic@ over atomic!
@@ -141,8 +147,8 @@ private
    s" bl" s" flag left through a mention is a call" GE-EXPECT-OUT-HAS ;
 
 \ A copy word whose steps call a word lowers in its caller: its `xor` in place
-\ and one call, the inner word's (MAG ends `exit ;`, so it stays a call), none
-\ of the copy word.
+\ and one call, the inner word's (MAG is marked `keep-call`), none of the copy
+\ word.
 : CHECK-CALL-STEP ( -- )
    [: s" CODE-DUMP-ARM64-TEST:SUM-MAG-USE" DUMP-BODY ;]
       GE-CAPTURE-ACTION
@@ -209,6 +215,24 @@ private
    -3 CLIP-USE 0 <>  4 CLIP-USE 10 <> or
    -3 SKEW-USE 6 <> or  4 SKEW-USE 12 <> or
    if s" branch steps answer as the call" GE-FAIL then ;
+
+\ A word marked `keep-call` that would be a copy word, straight-line, ending in
+\ a compare or holding a call, is called at its mention: one call, none of its
+\ steps in the caller.
+: CHECK-KEEP-CALL ( -- )
+   [: s" CODE-DUMP-ARM64-TEST:KEPT-USE" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" kept straight-line word" GE-EXPECT-OK
+   s" bl " 1 s" kept straight-line word is called" OUT-COUNT
+   [: s" CODE-DUMP-ARM64-TEST:KEPT-LESS-AT" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" kept compare" GE-EXPECT-OK
+   s" bl " 1 s" kept compare is called" OUT-COUNT
+   [: s" CODE-DUMP-ARM64-TEST:KEPT-MAG-USE" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" kept word holding a call" GE-EXPECT-OK
+   s" bl " 1 s" kept word holding a call is called" OUT-COUNT
+   s" eor" s" kept word's xor not in the caller" GE-EXPECT-OUT-LACKS ;
 
 \ The atomics lower in their caller, as the kernel's bodies: no call.
 : CHECK-ATOMICS ( -- )
@@ -381,6 +405,7 @@ public
    CHECK-TAIL-BY-PATH
    CHECK-DEAD-CLOSE
    CHECK-BRANCH-STEPS
+   CHECK-KEEP-CALL
    CHECK-FLOAT-BIND
    CHECK-READ-AGAIN
    CHECK-FLOAT-FETCH
