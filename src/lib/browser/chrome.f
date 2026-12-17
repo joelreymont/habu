@@ -72,6 +72,7 @@ STRUCTURE state DERIVE addr
    FIELD request ^VEC:vector<u8>
    FIELD method ^VEC:vector<u8>
    FIELD session ^VEC:vector<u8>
+   FIELD awaited ^VEC:vector<u8>  \ the session of the command SEND awaits
    FIELD text ^VEC:vector<u8>
    FIELD tail ^VEC:vector<u8>
    FIELD reply-id n     \ the parsed message's id, -1 for none
@@ -129,6 +130,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    VEC-NEW s STATE-DIR !  VEC-NEW s STATE-INBOX !
    VEC-NEW s STATE-QUEUE !  VEC-NEW s STATE-REQUEST !
    VEC-NEW s STATE-METHOD !  VEC-NEW s STATE-SESSION !
+   VEC-NEW s STATE-AWAITED !
    VEC-NEW s STATE-TEXT !  VEC-NEW s STATE-TAIL ! ;
 
 \ In /tmp: Chrome's singleton socket is its TMPDIR plus 45 bytes
@@ -561,15 +563,43 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    s SPAWNED? if s why TOLD else why then {: told:str :}
    method told E-FS-TIMEOUT STATED ;
 
+\ Whether the params object's sessionId is the string.
+: NAMES? ( JSON:reader str -- JSON:reader bool )
+   {: sid:str :}
+   JSON:READ-NEXT JSON:T-OBJ <> if false exit then
+   s" sessionId" JSON:READ-FIND-KEY 0= if false exit then
+   JSON:READ-TOKEN JSON:T-STR <> if false exit then
+   sid JSON:READ-STR-EQ? ;
+
+\ Whether the event read is the detach of the session, a child's: the
+\ browser's never detaches.
+: DETACHED? ( ^state str -- bool )
+   {: s:^ sid:str :}
+   sid STR:LEN 0= if false exit then
+   s STATE-METHOD @ VEC:BYTES s" Target.detachedFromTarget" STR:=
+   0= if false exit then
+   s STATE-CURSOR s STATE-PARAMS @ JSON:READ-INIT
+   sid NAMES? {: hit:bool :}
+   JSON:READ-CLOSE hit ;
+
+\ Queues the event read. The detach of the session, which Chrome sends
+\ instead of the reply, throws E-COMMAND, stated and not logged.
+: QUEUED ( ^state str str -- )
+   {: s:^ sid:str method:str :}
+   s sid DETACHED? {: gone:bool :}
+   s QUEUE
+   gone 0= if exit then
+   method s" its session detached before the reply" E-COMMAND STATED ;
+
 \ Reads until the reply to the last command, queueing events; any other
 \ reply, as the late one to a SEND that ran out of time, is dropped.
-: AWAIT ( ^state n str -- str )
-   {: s:^ deadline:n method:str :}
+: AWAIT ( ^state n str str -- str )
+   {: s:^ deadline:n sid:str method:str :}
    begin
       s deadline RECEIVE 0= if s method SILENT then
       s STATE-REPLY-ID @ s STATE-ID @ <>
    while
-      s STATE-REPLY-ID @ 0< if s QUEUE else s DROP-SPENT then
+      s STATE-REPLY-ID @ 0< if s sid method QUEUED else s DROP-SPENT then
    repeat
    construct phase live s STATE-PHASE !
    s STATE-ERROR @ STR:LEN 0<> if method s MESSAGE$ E-COMMAND STATED then
@@ -698,6 +728,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    s STATE-DIR @ VEC:DELETE  s STATE-INBOX @ VEC:DELETE
    s STATE-QUEUE @ VEC:DELETE  s STATE-REQUEST @ VEC:DELETE
    s STATE-METHOD @ VEC:DELETE  s STATE-SESSION @ VEC:DELETE
+   s STATE-AWAITED @ VEC:DELETE
    s STATE-TEXT @ VEC:DELETE  s STATE-TAIL @ VEC:DELETE
    s STATES-RELEASE ;
 
@@ -754,9 +785,11 @@ public
 \ the result within ms, borrowed until the next call. No reply within ms
 \ throws E-FS-TIMEOUT, its reason naming the method, and leaves the Chrome
 \ usable; a command Chrome answers with an error throws E-COMMAND, its reason
-\ naming the method and Chrome's message. Neither logs a line: the caller
-\ that ends on it logs. A command Chrome does not take within ms breaks the
-\ pipe: E-CLOSED, logged, its reason naming the pipe.
+\ naming the method and Chrome's message, and so does one whose session
+\ detaches before its reply, its reason naming the method and the detach.
+\ Neither logs a line: the caller that ends on it logs. A command Chrome does
+\ not take within ms breaks the pipe: E-CLOSED, logged, its reason naming the
+\ pipe.
 : SEND ( chrome str str str ms -- str )
    {: c:chrome sid:str method:str params:str limit:ms :}
    c CHROME> {: s:^ :}
@@ -767,9 +800,11 @@ public
    \ The session and params, which may be an earlier answer's, are copied
    \ before SETTLE.
    s sid method params REQUEST
+   s STATE-AWAITED @ {: v:^ :}
+   v 0 VEC:RESIZE  sid v VEC:APPEND
    s SETTLE
    s deadline POST
-   s deadline method AWAIT ;
+   s deadline v VEC:BYTES method AWAIT ;
 
 \ Writes method and params object to the session, the browser's when empty,
 \ within ms, and answers without awaiting the reply, which is dropped when it

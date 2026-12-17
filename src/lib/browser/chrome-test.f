@@ -12,7 +12,9 @@
 \ than the pipe holds to a fake that reads no command is E-CLOSED stating so,
 \ logged; a Chrome that rejects --remote-debugging-pipe at once fails
 \ the first SEND with E-CLOSED stating Chrome's own line, and a fake that
-\ never answers times out stating its line. An OPEN with no descriptor free
+\ never answers times out stating its line. A SEND whose session detaches is
+\ E-COMMAND at once, naming the method and the detach, which EVENT answers;
+\ another session's detach ends no SEND. An OPEN with no descriptor free
 \ states its cause and leaves no directory. SEND, EVENT and CLOSE end at their
 \ limits on a fake Chrome that always has more to read. On Linux
 \ OPEN-SANDBOXED's Chrome states on chrome://sandbox that it is adequately
@@ -52,6 +54,8 @@ private
 
 100 constant QUIET-MS
 300 constant HANG-MS                    \ the limit of a SEND that never answers
+10000 constant DETACH-MS               \ the limit of a SEND whose session detaches
+2000 constant QUICK-MS                  \ well inside DETACH-MS
 
 300000 constant LONG-LEN                \ more than a pipe or several reads take
 512 constant CG-CAP                     \ more than a /proc/<pid>/cgroup holds
@@ -74,6 +78,8 @@ PATH-CAP BUFFER: DEAF                   \ a fake Chrome that reads no command
 variable DEAF-U
 PATH-CAP BUFFER: SHUN                   \ a Chrome given no debugging pipe
 variable SHUN-U
+PATH-CAP BUFFER: GONE                   \ a fake Chrome whose session detaches
+variable GONE-U
 PATH-CAP BUFFER: ERR                    \ where the clean launch's stderr goes
 variable ERR-U
 variable FOREIGN-N
@@ -414,6 +420,60 @@ TYPED-VARIABLE CUR2 JSON:cursor
    dir FS:CLEANUP-TREE+
    [: dir SHUN!  REJECTED ;] [: FS:CLEANUP-RUN ;] finally ;
 
+: GONE$ ( -- str ) GONE GONE-U @ >str ;
+
+\ Once the first command's first byte comes, it writes the detach of session
+\ S1, answering nothing, and ends; a reader without fd 4 takes Browser.close.
+: GONE! ( str -- )
+   {: dir:str :}
+   dir s" gone" GONE FS:JOIN-PATH GONE-U !
+   PARAMS @ {: v:^ :}
+   v 0 VEC:RESIZE
+   s\" #!/bin/sh\ndd bs=1 count=1 <&3 >/dev/null 2>&1\n" v VEC:APPEND
+   s\" printf '{\"method\":\"Target.detachedFromTarget\"," v VEC:APPEND
+   s\" \"params\":{\"sessionId\":\"S1\"}}\\0' >&4\n" v VEC:APPEND
+   s\" cat <&3 >/dev/null 4>&- &\n" v VEC:APPEND
+   GONE$ v VEC:BYTES FS:WRITE-ALL
+   GONE$ FS:CHMOD-X ;
+
+: DETACHED ( CHROME:chrome -- )
+   {: c:CHROME:chrome :}
+   QUICK-MS >MS TIME:DEADLINE {: quick:n :}
+   [: c s" S1" s" Fake.ask" s" {}" DETACH-MS >MS CHROME:SEND drop ;] catch
+   {: code:n :}
+   mono-ns {: ended:n :}
+   code REASON:TEXT$ {: why:str :}
+   s" a SEND whose session detaches is E-COMMAND" T-LABEL
+   code CHROME:E-COMMAND T=
+   s" it ends well inside its limit" T-LABEL
+   ended quick < TTRUE
+   s" its reason names the method and the detach" T-LABEL
+   why s" Fake.ask" STR:CONTAINS? TTRUE
+   why s" detached" STR:CONTAINS? TTRUE
+   c 0 >MS CHROME:EVENT {: sid:str method:str params:str ok:bool :}
+   s" EVENT then answers the detach" T-LABEL
+   ok TTRUE
+   method s" Target.detachedFromTarget" T$= ;
+
+\ Another session's detach, queued, ends no SEND: it reads on to the end the
+\ fake's exit makes.
+: KEPT ( CHROME:chrome -- )
+   {: c:CHROME:chrome :}
+   s" another session's detach ends no SEND" T-LABEL
+   [: c s" S2" s" Fake.ask" s" {}" QUICK-MS >MS CHROME:SEND drop ;]
+   CHROME:E-CLOSED TTHROWSQ ;
+
+: PARTING ( [ CHROME:chrome -- ] -- )
+   {: case :}
+   GONE$ CHROME:OPEN {: c:CHROME:chrome :}
+   [: c case execute ;] [: c CHROME:CLOSE ;] finally ;
+
+: PARTED ( -- )
+   s" gone-chrome" FS:MKTEMP-DIR {: dir:str :}
+   dir FS:CLEANUP-TREE+
+   [: dir GONE!  ['] DETACHED PARTING  ['] KEPT PARTING ;]
+   [: FS:CLEANUP-RUN ;] finally ;
+
 \ A line LOG wrote starts with its stamp, `YYYY-MM-DDTHH:MM:SSZ `.
 : LOGGED? ( str -- bool )
    {: t:str :}
@@ -630,6 +690,7 @@ TYPED-VARIABLE CUR2 JSON:cursor
    QUIET-LAUNCH
    KILLED
    SHUNNED
+   PARTED
    SANDBOXED ;
 
 : RUN ( -- )

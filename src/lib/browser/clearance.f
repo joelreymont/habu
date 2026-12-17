@@ -21,8 +21,8 @@
 \ and decided E-FS-TIMEOUT. In any stage before done, the page's crash
 \ (Inspector.targetCrashed) or its session's detach throws E-COMMAND.
 \ Every LOOK-MS, in any stage, the loop looks in each frame the page's session
-\ attached, in attach order, for a checkbox its accessibility tree does not
-\ ignore: the first found, a box, is the cue box.
+\ attached and Chrome has not detached, in attach order, for a checkbox its
+\ accessibility tree does not ignore: the first found, a box, is the cue box.
 \ The headers each hop of a request sent are held by its requestId until the
 \ request is known to be no main-frame document, in whatever order Chrome
 \ writes its requestWillBeSent, requestWillBeSentExtraInfo and
@@ -736,6 +736,38 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    s STATE-CURSOR params s" sessionId" s STATE-TEXT @ MEMBER$
    s STATE-SESSION @ VEC:BYTES STR:= ;
 
+\ The frame's members in the record before it.
+: SHIFT ( ^frame ^frame -- )
+   {: to:^ from:^ :}
+   from FRAME-SID @ to FRAME-SID !
+   from FRAME-TARGET @ to FRAME-TARGET ! ;
+
+\ Forgets the frame at the index; the later ones keep their attach order.
+: DROP-FRAME ( ^VEC:vector<frame> n -- )
+   {: v:^ k:n :}
+   v k VEC:AT FORGET-FRAME
+   v VEC:COUNT 1- k ?do v i VEC:AT  v i 1+ VEC:AT  SHIFT loop
+   v v VEC:COUNT 1- VEC:RESIZE-N ;
+
+\ The index of the frame of the session, -1 for none.
+: FRAME-OF ( ^VEC:vector<frame> str -- n )
+   {: v:^ sid:str :}
+   v VEC:COUNT 0 ?do
+      v i VEC:AT FRAME-SID @ VEC:BYTES sid STR:= if i unloop exit then
+   loop
+   -1 ;
+
+\ Forgets the frame whose session the params name, if one is kept, so no
+\ look addresses a session Chrome dropped.
+: DETACH-FRAME ( ^state str -- )
+   {: s:^ params:str :}
+   s STATE-CURSOR params s" sessionId" s STATE-TEXT @ MEMBER$
+   {: sid:str :}
+   s STATE-FRAMES @ {: v:^ :}
+   v sid FRAME-OF {: k:n :}
+   k 0< if exit then
+   v k DROP-FRAME ;
+
 \ The page's session's detach comes on the browser's session. Runs only
 \ before done, so the page's crash or detach throws in any stage.
 : ON-EVENT ( ^state str str str -- )
@@ -744,7 +776,8 @@ FSM:DEFINE STAGES ( ^state ) stage cue
       sid STR:LEN 0<> if s sid params CHILD then exit
    then
    method s" Target.detachedFromTarget" STR:= if
-      s params PAGE? if s construct cue detach MOVE then exit
+      s params PAGE? if s construct cue detach MOVE exit then
+      s params DETACH-FRAME exit
    then
    sid s STATE-SESSION @ VEC:BYTES STR:= 0= if exit then
    method s" Inspector.targetCrashed" STR:= if
@@ -874,7 +907,7 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    drop false ;
 
 \ Whether a frame shows a checkbox, in attach order; the first one's point in
-\ x and y. SEEN? sends commands only, so no frame is added meanwhile.
+\ x and y. SEEN? sends commands only, so no frame is added or dropped.
 : FOUND? ( ^state -- bool )
    {: s:^ :}
    s STATE-FRAMES @ {: v:^ :}

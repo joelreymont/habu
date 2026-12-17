@@ -12,9 +12,10 @@
 \* Messages. Chrome writes one message at a time onto the pipe (pipe) and
 \* CLEAR's reader takes it. More waiting in the pipe changes nothing CLEAR
 \* decides: every reader takes them in order, and the deadline check reads
-\* none. Page.navigate's SEND AWAITs its reply (chrome.f:552), queueing the
-\* events it reads (queue); EVENT (chrome.f:774) takes the queue's first,
-\* else reads the pipe, and answers false once none came within the wait.
+\* none. Page.navigate's SEND AWAITs its reply (chrome.f:596), queueing the
+\* events it reads (queue) and throwing E-COMMAND once it reads the page's
+\* detach (QUEUED :587); EVENT (chrome.f:827) takes the queue's first, else
+\* reads the pipe, and answers false once none came within the wait.
 \*
 \* Network events (CDP Network domain). A request is a requestId with one hop
 \* per redirect. Chrome writes the hops' requestWillBeSent in hop order, each
@@ -52,11 +53,11 @@
 \* Folded into one step each, as they read no event the model writes: OPEN
 \* (Chrome's launch, which on a throw leaves nothing to close); VERSION and
 \* PAGE's SENDs, ok or thrown; and HAND's Storage.getCookies, ok or thrown.
-\* Every wait on a command ends within its own limit (COMMAND-MS, :110;
+\* Every wait on a command ends within its own limit (COMMAND-MS, :131;
 \* Page.navigate's is the deadline), so each may throw at any time but
-\* Page.navigate's, which ends at the deadline. Events on other sessions and
-\* events CLEAR ignores are written as noise while the loop runs, which is
-\* what can keep EVENT busy forever.
+\* Page.navigate's, which ends at the deadline or the page's detach. Events
+\* on other sessions and events CLEAR ignores are written as noise while
+\* the loop runs, which is what can keep EVENT busy forever.
 \*
 \* Bounds. Two navigations, the fewest where a challenge gives way (cleared);
 \* one redirect, the fewest where a request has two hops and lines can be the
@@ -332,15 +333,18 @@ Setup ==
     /\ UNCHANGED <<queue, fatal, late, pipe, wills, xh, answered, gone,
                    planV>>
 
-\* Page.navigate's SEND awaits its reply (NAVIGATE :500): an error reply
-\* throws E-COMMAND, errorText moves refusal before any queued event runs.
+\* Page.navigate's SEND awaits its reply (NAVIGATE :621): an error reply
+\* throws E-COMMAND, errorText moves refusal before any queued event runs,
+\* and the page's detach, queued, throws E-COMMAND.
 NavRead ==
     /\ pc = "navigating"
     /\ pipe # NoMsg
     /\ pipe' = NoMsg
     /\ IF pipe.t = "event"
        THEN /\ queue' = Append(queue, pipe)
-            /\ Read(reqs, "navigating")
+            /\ IF pipe.m = "detach"
+               THEN cue' = None /\ Throw(reqs)
+               ELSE Read(reqs, "navigating")
        ELSE /\ CASE pipe.k = "ok" -> Read(reqs, "loop")
                  [] pipe.k = "refused" -> Move("refusal", reqs, None, "loop")
                  [] OTHER -> cue' = None /\ Throw(reqs)
