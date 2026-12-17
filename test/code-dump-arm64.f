@@ -186,13 +186,24 @@ private
    s" dmb ish" s" fence in dmb ish" GE-EXPECT-OUT-HAS
    s" bl" s" atomics without a call" GE-EXPECT-OUT-LACKS ;
 
+\ The dump's `fmov`s between the register files, an x register on one side; a
+\ move between d registers or of an immediate crosses nothing.
+: CROSSINGS ( -- n )
+   GT-OUT$ {: out:str :}
+   0 0 begin out 10 rot STR:SPLIT-NEXT while
+      {: n:n line:str at:n :}
+      line s" fmov" STR:COUNT-SUB 0<>
+      line s" fmov x" STR:COUNT-SUB 0<>  line s" , x" STR:COUNT-SUB 0<>  or  and
+      if n 1+ else n then  at
+   repeat 2drop ;
+
 \ The body of the word named s moves cells between register classes only
-\ where they cross in x registers: n `fmov`s, one for each float cell it takes
-\ or gives back.
+\ where they cross in x registers: n crossing `fmov`s, one for each float cell
+\ it takes or gives back.
 : PASS-MOVES ( str n str -- ) {: s:str n:n what:str :}
    [: s DUMP-BODY ;] GE-CAPTURE-ACTION
    what GE-EXPECT-OK
-   s" fmov" n what OUT-COUNT ;
+   CROSSINGS n <> if what GE-FAIL then ;
 
 \ Float locals bind in float registers, replayed and generic ones at `r` too,
 \ each passed one moved there once, and those filled from memory loaded there;
