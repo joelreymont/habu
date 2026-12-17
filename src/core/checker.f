@@ -5170,8 +5170,8 @@ variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable t
 \ than it saves.
 : NO-SCOPE? ( n n -- bool ) SCOPE-STATE !  TWALK-RESET  0 QUOT-HIT !  E-RES NO-SCOPE?* ;
 : STORE-HIT ( -- n ) QUOT-HIT @ IF 3 ELSE 1 THEN ;
+\ Takes a resolved term.
 : NO-SCOPE-PTR? ( n -- bool )
-   dup TAG dup T-VAR =  swap T-PLACE = or IF T-RES THEN
    dup TAG T-PTR <> IF drop RES-TRUE EXIT THEN
    PTR>INNER NS-KEPT NO-SCOPE? ;
 
@@ -9394,11 +9394,11 @@ Q-OPEN-INSTALL
    ctx pid cells PARAMUC + !  CUR-LIT @ pid cells PARAMUL + ARENA-CELL!
    RES-FALSE ;
 
-\ Whether this call's inputs bound variable v's chain to a type.
-: CALL-VAR? ( n -- bool ) {: v:n :}
+\ Whether this call's inputs bound variable v's chain, which resolves to r, to a type.
+: CALL-VAR? ( n n -- bool ) {: v:n r:n :}
    UNIFY-KIND @ UK-CALL <> IF RES-FALSE EXIT THEN
    v T-BOUND-VAR? 0= IF RES-FALSE EXIT THEN
-   v T-RES ISVAR IF RES-FALSE EXIT THEN
+   r ISVAR IF RES-FALSE EXIT THEN
    v T-BIND-END PAY {: id:n :}
    id cells TVT-AT + @ 1 - {: at:n :}
    at 0<  at TRAIL-N @ >= or IF RES-FALSE EXIT THEN
@@ -9406,18 +9406,18 @@ Q-OPEN-INSTALL
    at CALL-MARK @ >= ;
 
 \ A wanted variable whose chain is provided demands nothing of a literal, unless
-\ this call can move it to the literal's type.
-: LIT-FREE? ( n -- bool ) {: t:n :}
+\ this call can move it to the literal's type; t resolves to r.
+: LIT-FREE? ( n n -- bool ) {: t:n r:n :}
    t T-BOUND-VAR? IF t T-PROV? ELSE RES-FALSE THEN
-   IF t CALL-VAR? 0= ELSE RES-FALSE THEN ;
+   IF t r CALL-VAR? 0= ELSE RES-FALSE THEN ;
 
-\ Marks the pair ROLE-VAR where its second term b is a variable whose chain ends
+\ Marks the pair ROLE-VAR where its second term b, resolved y, is a variable whose chain ends
 \ unbound or this call bound; a demanded binding or a strict pair keeps its demand.
-: ROLE-VAR! ( n -- ) {: b:n :}
+: ROLE-VAR! ( n n -- ) {: b:n y:n :}
    b ISVAR 0=  CUR-STRICT @ 0 <>  or IF EXIT THEN
    b T-BOUND-VAR? IF
       b T-PROV? 0= IF EXIT THEN
-      b T-RES ISVAR 0=  b CALL-VAR? 0=  and IF EXIT THEN
+      y ISVAR 0=  b y CALL-VAR? 0=  and IF EXIT THEN
    THEN
    CUR-ROLE @ ROLE-VAR or  CUR-ROLE ! ;
 
@@ -9455,10 +9455,9 @@ Q-OPEN-INSTALL
    id t TY-OCC? ;
 
 \ The variable takes chain end e, to follow its later moves; with a place before e, the
-\ variable bound to that place. Term t resolves to r until a bind: TV-TAKE and TV-BIND bind,
-\ and an end's unlink cuts t's chain, so t is resolved again after them.
-: U-BIND ( n n bool -- ) {: a:n b:n first:bool :}
-   a T-RES b T-RES {: x:n y:n :}
+\ variable bound to that place. Terms a and b resolve to x and y, and term t to r, until a bind:
+\ TV-TAKE and TV-BIND bind, and an end's unlink cuts t's chain, so t is resolved again after them.
+: U-BIND ( n n n n bool -- ) {: a:n b:n x:n y:n first:bool :}
    first IF x PAY b ROLE-D2 y ELSE y PAY a ROLE-D1 x THEN {: id:n t:n mask:n r:n :}
    first IF a ELSE b THEN {: side:n :}
    side t APART-COPY {: c:n :}
@@ -9479,7 +9478,7 @@ Q-OPEN-INSTALL
       id own RAW-BLOCK? IF x y U-FAIL EXIT THEN
       own id mask TV-TAKE EXIT
    THEN
-   t CALL-VAR? {: moves:bool :}
+   t r CALL-VAR? {: moves:bool :}
    \ WAIT-NODE of t, a type term.
    moves IF t T-VAR-END ELSE t PLACE-OF dup 0= IF drop r THEN THEN {: u:n :}
    moves IF u t T-BIND-END = ELSE RES-FALSE THEN {: end:bool :}
@@ -9501,10 +9500,10 @@ Q-OPEN-INSTALL
    y ISVAR 0=  JOIN-KIND? 0=  or IF RES-TRUE EXIT THEN
    x PAY  y PAY > ;
 
-: U-TERMS ( n n -- )
-   dup ROLE-VAR!  CUR-LIT @ IF dup LIT-FREE? IF 0 CUR-LIT ! THEN THEN
-   2dup {: a:n b:n :}
-   T-RES swap T-RES swap
+\ Pairs a and b, resolved x and y.
+: U-TERMS ( n n n n -- ) {: a:n b:n x:n y:n :}
+   b y ROLE-VAR!  CUR-LIT @ IF b y LIT-FREE? IF 0 CUR-LIT ! THEN THEN
+   x y
    2dup NO-SCOPE-PAIR? 0= IF STORE-HIT SCOPE-HIT UREC! U-FAIL EXIT THEN
    2dup = IF drop ISVAR IF a b WAIT-PAIR THEN EXIT THEN
    2dup SCOPE-INTRO-READY? IF SCOPE-INTRO-PAIR-XT EXIT THEN
@@ -9531,7 +9530,7 @@ Q-OPEN-INSTALL
    \ only a whole-bundle transport op may bind a layout cell; a stale layout
    \ cell reaches here: a typed use of the bundle, named E-STALE-READ
    2dup LAYOUT-BLOCK? IF STALE-NOTE U-FAIL ELSE
-   over ISVAR over ISVAR or IF BIND-FIRST? a b rot U-BIND ELSE
+   over ISVAR over ISVAR or IF BIND-FIRST? >r a b x y r> U-BIND ELSE
    over TAG T-CON =  over TAG T-CON =  and IF
      2dup CON-OK? IF 2drop ELSE U-FAIL THEN
    ELSE STALE-NOTE U-FAIL THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN ;
@@ -9546,7 +9545,7 @@ Q-OPEN-INSTALL
 \ literal and strictness aside. A query: it leaves the failure record as it found it.
 : MOVE-FITS? ( n n -- bool ) {: a:n b:n :}
    USP @ {: base:n :}   U-TRIAL
-   UNPAIR nip ROLE-VAR!  base USP !  -1 MOVE-TRY !
+   UNPAIR nip dup T-RES ROLE-VAR!  base USP !  -1 MOVE-TRY !
    0 CUR-STRICT !  0 CUR-LIT !  1 UNIFY-GEN +!  RES-TRUE UOK !
    a b PAIR  base U-DRAIN-XT  UOK @
    0 MOVE-TRY !  U-UNFAIL  RES-FALSE ;U-TRIAL ;
@@ -9590,7 +9589,8 @@ Q-OPEN-INSTALL
 : U-REBIND ( n n n -- ) PAY {: a:n b:n id:n :}
    id TV-HOW {: how:n :}
    id TV-REOPEN  TRAIL-N @ {: moved:n :}  FLOW-N @ {: k0:n :}  0 CUR-LIT !
-   a b  a T-RES id MK-VAR =  U-BIND
+   a T-RES b T-RES {: x:n y:n :}
+   a b x y  x id MK-VAR =  U-BIND
    UOK @ 0= IF moved STEP-MARK ! EXIT THEN
    how TVP-TURN-UP TVP-TURN-DOWN or and  id TV-HOW or  id cells TVP + ARENA-CELL!
    id  k0 FLOWS-KEEP  REBIND-NOTE ;
@@ -9611,13 +9611,13 @@ Q-OPEN-INSTALL
    id MK-VAR PLACES-OPEN
    id first n REBIND-NOTE ;
 
-\ Pairs a with b; where that fails, v, the variable one of them ends in, may
-\ take the other's type. The pair stays on the worklist for its context.
-: U-MOVE ( n n n -- ) {: a:n b:n v:n :}
-   a T-RES b T-RES  CUR-STRICT @ 0 <>  CUR-LIT @ {: x:n y:n fix:bool lit:n :}
+\ Pairs a with b, resolved x and y; where that fails, v, the variable one of them ends in,
+\ may take the other's type. The pair stays on the worklist for its context.
+: U-MOVE ( n n n n n -- ) {: a:n b:n x:n y:n v:n :}
+   CUR-STRICT @ 0 <>  CUR-LIT @ {: fix:bool lit:n :}
    1 USP +!  USP @ {: base:n :}   U-TRIAL
    FACT-HIT UREC@ {: hit0:n :}  0 FACT-HIT UREC!
-   a b U-TERMS  base U-DRAIN-XT
+   a b x y U-TERMS  base U-DRAIN-XT
    FACT-HIT UREC@ 0 <> {: facts:bool :}  facts 0= IF hit0 FACT-HIT UREC! THEN
    UOK @ IF RES-TRUE ;U-TRIAL  -1 USP +! EXIT THEN
    \ A strict side's value is v's type, fixed for the call; another move is made only where v strictly
@@ -9690,20 +9690,23 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    dup t = IF drop 0 EXIT THEN
    dup 0 <> IF MK-CON THEN ;
 
-: U-VAR-TYPE ( n n bool -- ) {: a:n b:n bound:bool :}
+\ Pairs a and b, resolved x and y; U-TAKES's trials take their binds back, so x and y stand.
+: U-VAR-TYPE ( n n n n bool -- ) {: a:n b:n x:n y:n bound:bool :}
    bound IF b T-BIND-END {: v:n :}
       b a RES-TRUE U-TAKES dup 0 <> IF v v U-REBIND EXIT THEN drop
-      b 0 MOVES? IF a b v U-MOVE EXIT THEN
+      b 0 MOVES? IF a b x y v U-MOVE EXIT THEN
    THEN
-   a CALL-VAR? IF a T-BIND-END {: w:n :}
+   a x CALL-VAR? IF a T-BIND-END {: w:n :}
       a b RES-FALSE U-TAKES dup 0 <> IF w swap w U-REBIND EXIT THEN drop
-      a TVP-DOWN MOVES? IF a b w U-MOVE EXIT THEN
+      a TVP-DOWN MOVES? IF a b x y w U-MOVE EXIT THEN
    THEN
-   a b U-TERMS ;
+   a b x y U-TERMS ;
 
+\ Resolves the pair once for the words that pair it.
 : U-TYPE ( n n -- ) {: a:n b:n :}
-   MOVE-TRY @ IF a b U-TERMS EXIT THEN
-   a b  b CALL-VAR? U-VAR-TYPE ;
+   b T-RES  a b = IF dup ELSE a T-RES THEN {: y:n x:n :}
+   MOVE-TRY @ IF a b x y U-TERMS EXIT THEN
+   a b x y  b y CALL-VAR? U-VAR-TYPE ;
 
 
 : LOGHID-FAMILY? ( n n -- bool ) {: th:n tl:n :}
@@ -10073,7 +10076,7 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 \ LOGHID-EXPAND's fields no longer name the variable.
 : GROUP-PAIR? ( n n bool -- bool ) {: rh:n rl:n rev:bool :}
    rl TAG S-PUSH <> IF RES-FALSE EXIT THEN
-   rl P>TYPE CALL-VAR? 0= IF RES-FALSE EXIT THEN
+   rl P>TYPE dup T-BOUND-VAR? IF dup T-RES CALL-VAR? ELSE drop RES-FALSE THEN 0= IF RES-FALSE EXIT THEN
    rh rl LOGHID-JOIN? 0= IF RES-FALSE EXIT THEN
    rh GROUP-CURSOR  CUR-UPOS @ {: e:n :}
    e UPOS-REST CUR-UPOS !  rh VALUE-REST drop  rl P>REST  rev IF swap THEN PAIR
