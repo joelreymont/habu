@@ -3333,6 +3333,19 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" payload-local.f" FIXTURE!
    0 s" E-LOCAL-ESCAPE" s" execute" s" :3:77" 3 77 189 196 REJECTED-BOTH ;
 
+\ A quotation that reads a local, met by another through a move in a row cell, escapes at
+\ the store, not at the second PICK.
+: TEST-MOVE-HELD-PAIR ( -- )
+   s" a quotation that reads a local, met by another through a move" T-LABEL
+   SB-RESET
+   s" : PICK ( a a -- a ) drop ;" SB-APPEND LF+
+   s" TYPED-VARIABLE X0 [ [ -- ] -- ]" SB-APPEND LF+
+   s" TYPED-VARIABLE XP [ [ -- parses ] -- ]" SB-APPEND LF+
+   s" TYPED-VARIABLE XB [ [ -- renders parses ] -- parses ]" SB-APPEND LF+
+   s" : H {: x:n :} [: x . drop ;] XB @ PICK over XP ! swap PICK X0 ! ;" SB-APPEND LF+
+   s" move-held-pair.f" FIXTURE!
+   0 s" E-LOCAL-ESCAPE" s" !" s" :5:63" 5 63 214 215 REJECTED-BOTH ;
+
 \ A quotation type that fills a field's type parameter sits where the field puts
 \ it: here inside the field's quotation type, so it counts as kept.
 : TEST-FIELD-PARAM-QUOT ( -- )
@@ -7239,6 +7252,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-QUOT-LEFT-RECORD
    TEST-QUOT-LEFT-FACT
    TEST-PAYLOAD-QUOT
+   TEST-MOVE-HELD-PAIR
    TEST-FIELD-PARAM-QUOT
    TEST-RETURNED-QUOT
    TEST-RECURSE-KEPT

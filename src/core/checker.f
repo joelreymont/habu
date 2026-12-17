@@ -276,7 +276,7 @@
 \ edge left (KEEPS-CHECK), since the next pass installs it at those.
 \
 \ Moved variables: a call pairs its topmost argument first, so a callee's
-\ variable starts as that argument's type and moves (U-TYPE): up to a wider
+\ variable starts as that argument's type and moves (U-VAR-TYPE): up to a wider
 \ value's, down to a narrower one a quotation takes, or to a pointee's or a
 \ stored argument's, which fixes it. A literal's variable yields to a type the
 \ literal fits, else climbs to the lowest one above it that the literal fits;
@@ -6435,7 +6435,7 @@ TABLE-BASE OPEN-SCR-P   variable OPEN-SCR-CAP   variable OPEN-SCR-N
 
 
 \ A var that would bind or consume a layout cell outside a transport step fails
-\ closed in U-TYPE unless LAYOUT-BLOCK? admits the pairing; only a var, con, ptr
+\ closed in U-TERMS unless LAYOUT-BLOCK? admits the pairing; only a var, con, ptr
 \ or atom pairing reaches this guard.
 : LAYOUT-PARAM? ( n -- bool ) {: t:n :}
    t dup TAG T-PARAM <> IF T-UNSTALE THEN {: r:n :}   \ a stale cell is still a cell of its family
@@ -9560,7 +9560,7 @@ Q-OPEN-INSTALL
    0 MOVE-TRY !  U-UNFAIL  RES-FALSE ;U-TRIAL ;
 
 \ Whether a is strictly below b by the moves' order, in the context of the pair
-\ U-TYPE holds, which stays as it was.
+\ U-RESOLVED holds, which stays as it was.
 : TERM-UNDER? ( n n -- bool ) {: a:n b:n :}
    1 USP +!  a b MOVE-FITS?  b a MOVE-FITS? 0= and  UNPAIR 2drop  RES-TRUE UOK ! ;
 
@@ -9711,11 +9711,15 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    THEN
    a b x y U-TERMS ;
 
+\ Pairs a and b, resolved to x and y.
+: U-RESOLVED ( n n n n -- ) {: a:n b:n x:n y:n :}
+   MOVE-TRY @ IF a b x y U-TERMS EXIT THEN
+   a b x y  b y CALL-VAR? U-VAR-TYPE ;
+
 \ Resolves the pair once for the words that pair it.
 : U-TYPE ( n n -- ) {: a:n b:n :}
    b T-RES  a b = IF dup ELSE a T-RES THEN {: y:n x:n :}
-   MOVE-TRY @ IF a b x y U-TERMS EXIT THEN
-   a b x y  b y CALL-VAR? U-VAR-TYPE ;
+   a b x y U-RESOLVED ;
 
 
 : LOGHID-FAMILY? ( n n -- bool ) {: th:n tl:n :}
@@ -10027,10 +10031,23 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    t LAYOUT-WIDTH-OPEN? IF RES-TRUE EXIT THEN
    t T-WIDTH 1 = ;
 
-: U-CELL-PAIR ( n n n -- ) {: r1:n r2:n e:n :}
+: U-CELL-STATE ( n n -- ) {: r1:n e:n :}
    0 CUR-CALL !
    r1 P>PROOF dup CP-NUM? 0= IF drop 0 THEN CUR-LIT !
-   e UPOS-TYPE CUR-UPOS !  r1 P>TYPE r2 P>TYPE PAIR ;
+   e UPOS-TYPE CUR-UPOS ! ;
+: U-CELL-PAIR ( n n n -- ) {: r1:n r2:n e:n :}
+   r1 e U-CELL-STATE  r1 P>TYPE r2 P>TYPE PAIR ;
+
+\ Whether U-DRAIN takes pair a b to U-ROW.
+: ROW-PAIR? ( n n -- bool ) ROW-NODE? swap ROW-NODE? or ;
+
+\ Cells r1 r2 at cursor e, of resolved types t1 t2, unify at once, as popped; a row pair, or one
+\ after a failure, is pushed. The entry is written above the top: U-MOVE and TERM-UNDER? read it.
+: U-CELL-NOW ( n n n n n -- ) {: r1:n r2:n e:n t1:n t2:n :}
+   r1 P>TYPE r2 P>TYPE {: a:n b:n :}
+   UOK @ 0=  a b ROW-PAIR? or IF r1 r2 e U-CELL-PAIR EXIT THEN
+   r1 e U-CELL-STATE  a b PAIR  -1 USP +!
+   a b t1 t2 U-RESOLVED ;
 
 \ Cells r1 r2 of resolved types t1 t2. A caller's var on the call's spine pairs after the rest,
 \ unless its pair is bound to fail (MOVE-VAR-WIDE?): then it pairs first, so the rejection names it.
@@ -10046,7 +10063,7 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    THEN
    0 CUR-LIT !
    e UPOS-REST CUR-UPOS !  r1 P>REST r2 P>REST PAIR
-   later 0= IF r1 r2 e U-CELL-PAIR THEN ;
+   later 0= IF r1 r2 e t1 t2 U-CELL-NOW THEN ;
 
 : U-CALL-TAIL ( n n -- ) {: r1:n r2:n :}
    CALL-ARMED @ CUR-CALL @ and 0= IF EXIT THEN
@@ -10215,7 +10232,7 @@ variable PASS-REBINDS
 : U-DRAIN ( n -- )
    {: base:n :}
    BEGIN USP @ base > UOK @ and WHILE
-     UNPAIR STEP-NOTE  over ROW-NODE? over ROW-NODE? or IF U-ROW ELSE U-TYPE THEN
+     UNPAIR STEP-NOTE  2dup ROW-PAIR? IF U-ROW ELSE U-TYPE THEN
    REPEAT
    UOK @ IF FLOW-CLOSE THEN ;
 
@@ -10580,7 +10597,7 @@ private
 30 constant MD-DBASE-PTR      \ the same through data-base, at any pointee depth
 31 constant MD-RAW-EXEC       \ an execution token met an undeclared cell or a base address (FENCE-EXEC)
 107 constant MD-RAW-FAMILY    \ a nominal family value met an undeclared raw storage cell (RAW-OK? FENCE-FAMILY)
-32 constant MD-STALE-READ     \ a token read a cell `catch` left stale (U-TYPE met a T-STALE)
+32 constant MD-STALE-READ     \ a token read a cell `catch` left stale (U-TERMS met a T-STALE)
 34 constant MD-SCOPE-KIND     \ a scope identity was used as a value type
 35 constant MD-C2-COPY       \ a C2 exclusive value was copied by a transport
 36 constant MD-C2-DROP       \ a C2 exclusive value was discarded by a transport
