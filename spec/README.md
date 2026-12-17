@@ -668,8 +668,8 @@ held send again.
 - `ModelCall.cfg` checks one call whole, its new and tier sends free to be held
   and resting once, the send SEND-HELD builds again free to be held again
   once, its owner free to wait for its transfer's end, with every
-  invariant and property: 5,358,057 distinct states, depth 57, not yet
-  checked by TLC.
+  invariant and property: TLC finds 5,358,057 distinct states of 26,240,730
+  generated, depth 57, in 33 minutes with twelve workers.
 - `ModelCall-two.cfg` checks what needs two calls: two calls whose replies have
   no chunk and which neither rest nor are held, the first's send free to end
   E-TIER and be sent again, the second sent once. It shows that one call's
