@@ -8326,10 +8326,11 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
       f id HF-OWN? 0= IF
          e 15 and 1 = {: row?:bool :}
          row? IF id MK-ROW ELSE id MK-VAR THEN {: x:n :}
+         x row? IF R-RES THEN {: xr:n :}
          f HF-NK HF @ 0 ?do
             f HF-NK 1 + i + HF @ MK-ROW {: k:n :}
             k R-RES {: kr:n :}
-            kr  x row? IF R-RES THEN  row? OCC-WALK IF
+            kr xr row? OCC-WALK IF
                k TAIL-SKOLEM UREC!  x TAIL-ROW UREC!  RES-TRUE unloop unloop EXIT
             THEN
          loop
@@ -10169,14 +10170,13 @@ variable PASS-REBINDS
    THEN THEN
    x v PAY RV! ;
 
-\ Row var v on side side of pair a b meets the other side: v takes it, a copy apart from it
-\ (BIND-APART?) or, at a call, CALL-CELLS of it when it has a cell, and the pair runs again.
-: ROW-TAKE ( n n n n -- ) {: v:n side:n a:n b:n :}
+\ Row var v on side side of pair a b meets the other side t, resolved to r: v takes it, a copy
+\ apart (BIND-APART?) or, at a call, CALL-CELLS of it when it has a cell, and the pair runs again.
+: ROW-TAKE ( n n n n n -- ) {: r:n v:n side:n a:n b:n :}
    side a = IF b ELSE a THEN {: t:n :}
    side t APART-COPY {: c:n :}
-   t R-RES {: r:n :}
    c 0=  UNIFY-KIND @ UK-CALL = and  side a = and  r TAG S-PUSH = and IF t CALL-CELLS ELSE c THEN {: u:n :}
-   \ WAIT-NODE of t, as r still resolves t: CALL-CELLS binds nothing.
+   \ WAIT-NODE of t: r resolves t still, as no variable binds from U-ROW's resolve to here.
    u 0=  u r = or IF t PLACE-OF dup 0= IF drop r THEN v RV-TAKE EXIT THEN
    u v PAY RV!
    UOK @ IF a b PAIR THEN ;
@@ -10201,7 +10201,7 @@ variable PASS-REBINDS
       2dup QUOT-ROW-BLOCK? IF U-FAIL ELSE
          2dup ROW-BIND-OCC? IF
             2dup SELF-STALE? IF SELF-STALE-NOTE THEN  2drop RES-FALSE UOK !
-         ELSE drop  swapped IF b ELSE a THEN  a b ROW-TAKE THEN
+         ELSE swap  swapped IF b ELSE a THEN  a b ROW-TAKE THEN
       THEN EXIT
    THEN
    dup ISROW IF
@@ -10210,7 +10210,7 @@ variable PASS-REBINDS
          2dup swap ROW-BIND-OCC? IF
             2dup swap SELF-STALE? IF SELF-STALE-NOTE THEN
             2dup swap CALL-CYCLE? IF U-FAIL  -1 CYCLE-HIT UREC! ELSE 2drop RES-FALSE UOK ! THEN
-         ELSE nip  swapped IF a ELSE b THEN  a b ROW-TAKE THEN
+         ELSE swapped IF a ELSE b THEN  a b ROW-TAKE THEN
       THEN EXIT
    THEN
    \ Taking a cell from a stale tail reads it.
@@ -11004,12 +11004,12 @@ variable SG-ROWS-N
 variable SG-ROWS-HI   \ the most SG-ROWS-N reached since SG-ROWS-RESET: no cell above it is set
 variable SG-ROWS-PUBLISH
 
-\ One pairing of COVER-WALK: one value off each side, whatever its width on the
-\ other.
+\ One pairing of COVER-WALK: one value off each side, resolved, whatever its width
+\ on the other.
 : COVER-STEP ( n n -- n n bool )
    {: e:n a:n :}
-   e R-RES VALUE-REST {: er:n eok:bool :}
-   a R-RES VALUE-REST {: ar:n aok:bool :}
+   e VALUE-REST {: er:n eok:bool :}
+   a VALUE-REST {: ar:n aok:bool :}
    er ar  eok aok and ;
 
 \ exp and act paired value by value until either runs out of values: the rest
@@ -11017,9 +11017,9 @@ variable SG-ROWS-PUBLISH
 : COVER-WALK ( n n -- n n bool )
    {: exp:n act:n :}
    exp act
-   BEGIN  over R-RES TAG S-PUSH =  over R-RES TAG S-PUSH =  and WHILE
-      COVER-STEP 0= IF RES-FALSE EXIT THEN
-   REPEAT RES-TRUE ;
+   BEGIN  over R-RES over R-RES  over TAG S-PUSH =  over TAG S-PUSH =  and WHILE
+      2swap 2drop COVER-STEP 0= IF RES-FALSE EXIT THEN
+   REPEAT 2drop RES-TRUE ;
 
 \ Copies of src's pushes above row stop, in order, over below.
 : COVER-COPY ( n n n -- n )
@@ -11944,8 +11944,9 @@ $10 constant LOST-INIT
    whole 0= IF d P>REST live  d P>TYPE ROW-TERM-CELLS skip +  v nth RECURSE EXIT THEN
    skip 0=  d P>TYPE T-RES v T-RES =  and {: hit:bool :}
    hit nth 0= and IF
-      live R-RES VALUE-REST  swap stop =  and 0= IF v EXIT THEN
-      live R-RES P>TYPE  dup HIDDEN-PARAM? IF MK-LOGICAL THEN  EXIT THEN
+      live R-RES {: lr:n :}
+      lr VALUE-REST  swap stop =  and 0= IF v EXIT THEN
+      lr P>TYPE  dup HIDDEN-PARAM? IF MK-LOGICAL THEN  EXIT THEN
    d P>REST stop 0 v  hit IF nth 1 - ELSE nth THEN  RECURSE ;
 
 \ The live type an output v takes, nth outputs above it being v too. No linear
@@ -12262,7 +12263,7 @@ variable XM-K   variable XM-CT   variable XM-ET   \ callee term; a pair's caller
    0 XM-I !  0 XM-K !
    pre din
    BEGIN XM-I @ popped < WHILE               \ ( caller row, callee row or 0 )
-      swap R-RES swap  dup 0 <> IF R-RES THEN
+      swap R-RES swap R-RES
       over VALUE-CELLS XM-CT !
       dup TAG S-PUSH = IF dup VALUE-CELLS ELSE 0 THEN XM-ET !
       XM-ET @ 0 >
@@ -12634,12 +12635,13 @@ XEDGES-MASK-INSTALL
    pf CP-TYPE q cut KEPT-SHIFT {: a:n :}
    post cut  a 0 < IF 0 ELSE pf CP-TYPE Q>KEPT a rshift THEN  ROW-CUT-KEEP ;
 
-\ The cells of row X from its K-th, bit k from the top, whose types name row S;
-\ -1 when such a cell is not a quotation or lies past bit 62.
-: RUN-INPUTS ( n n n -- n ) {: s:n x:n k:n :}
+\ The cells of row X from its K-th, bit k from the top, whose types name row S; -1 when such a
+\ cell is not a quotation or lies past bit 62. STOP is X's ROW-TAIL, with nothing bound since.
+: RUN-INPUTS ( n n n n -- n ) {: s:n x:n k:n stop:n :}
+   x stop = IF stop STALE-ROW? 0= IF 0 EXIT THEN THEN
    x R-UNSTALE {: node:n :}
    node TAG S-PUSH <> IF 0 EXIT THEN
-   s node P>REST k 1 + RECURSE {: m:n :}
+   s node P>REST k 1 + stop RECURSE {: m:n :}
    m 0 <  s node P>TYPE RES-FALSE OCC-WALK 0= or IF m EXIT THEN
    node P>TYPE T-RES TAG T-QUOT <>  k 62 > or IF -1 EXIT THEN
    m 1 k lshift or ;
@@ -20513,8 +20515,8 @@ variable CALL-DEAD
    dout ROW-TAIL {: tail:n :}
    din ROW-TAIL {: base:n :}
    h pd din tail base DEAD-CALL? {: noret:bool :}
-   tail TAG S-ROW =  IF tail din 0 RUN-INPUTS ELSE 0 THEN
-   base TAG S-ROW =  base tail <> and  IF base din 0 RUN-INPUTS or THEN {: ins:n :}
+   tail TAG S-ROW =  IF tail din 0 base RUN-INPUTS ELSE 0 THEN
+   base TAG S-ROW =  base tail <> and  IF base din 0 base RUN-INPUTS or THEN {: ins:n :}
    SCOPE-INTRO-OPEN {: scopes:n regions:n :}
    STEP-R @ {: outer-r:n :}
    h E-HASR@ STEP-R !
@@ -30774,7 +30776,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
      QTT @ Q>DIN QUOT-TAIL-OWN? {: dmine:bool :}
      \ Below its window a run with its own tail reaches only through the quotation inputs
      \ that tail names; one whose tail is not its own keeps only what its own term keeps.
-     dmine IF QTT @ Q>DIN ROW-TAIL  QTT @ Q>DIN 0 RUN-INPUTS ELSE 0 THEN {: ins:n :}
+     dmine IF QTT @ Q>DIN ROW-TAIL dup  QTT @ Q>DIN 0 rot RUN-INPUTS ELSE 0 THEN {: ins:n :}
      mine 0= IF QTT @ INH-CHARGE THEN
      QUOT-WINDOW
      \ The tails the run's output rows keep, read before the unify ties them to the live rows.
