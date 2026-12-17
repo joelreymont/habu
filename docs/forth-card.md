@@ -869,8 +869,6 @@ forth.md: **Errors**, **Integer arithmetic**.
   runs, and a run that enters it is skipped there, or after a rejected
   definition stops the check, status 70, with nothing after it checked:
   status 0, or 70 for a rejected definition;
-  after a rejected definition or a skipped word no exit action the program
-  added runs;
   the load's ending for a throw or `die` before a word was skipped;
   `E-CHECK-STOPPED`, status 1, at a skipped word with no rejection before it
   that reads text, runs as an immediate in a definition, or has more than
@@ -880,7 +878,8 @@ forth.md: **Errors**, **Integer arithmetic**.
   input;
   or
   `E-CHECK-STOPPED` where only a skipped word's run tells what follows, status
-  70 after a rejected definition, else 1.
+  70 after a rejected definition, else 1. After a rejected definition or a
+  skipped word no exit action the program added runs.
 
 forth.md: **Files**, **Packages**.
 

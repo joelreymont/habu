@@ -113,9 +113,8 @@
 \
 \ Once a definition was rejected, no exit action the program added runs: START
 \ holds them, so the process's exit and RUN-NOW drop them, and the status is 70.
-\ Once a word was skipped, none runs either, as it would read what the skipped
-\ word did not write: a stop drops them, as do the skip of the program's last
-\ step and the skip of an exit action's run that enters acting code.
+\ Once a word was skipped, none runs either: it could read what the skipped
+\ word did not write.
 \
 \ The check reads on past a step that does not run only after a rejected
 \ definition, where the load has ended and what follows only adds

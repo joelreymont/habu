@@ -44,9 +44,8 @@
 \
 \ RUN. Runs a spawn.f request with stdin, stdout and stderr each chosen
 \ (stdio) and waits for it with no deadline, on this file's per-task capture
-\ record; STOP-FD is heard as in every capture. RUN-BOUNDED's deadline, its
-\ ms, starts and ends as a capture's: at it the child's tree is ended, the
-\ child reaped and the ending is timeout. inherit keeps the slot as the
+\ record; STOP-FD is heard as in every capture. RUN-BOUNDED's ms is the
+\ capture's deadline, at which its ending is timeout. inherit keeps the slot as the
 \ request has it: by default the parent's fd of that number, closed in the
 \ child while the parent's is closed. null is the null device, read-only as
 \ stdin and write-only as an output. pipe as stdin has RUN write the span's

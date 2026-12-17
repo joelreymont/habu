@@ -129,12 +129,6 @@ private
 \ From now on no action runs while q answers true.
 : HOLD ( [ -- bool ] -- ) HELD ! ;
 
-\ The newest action not yet taken, as a number, and true; false when none waits.
-: WAITING ( -- n bool )
-   LOCK NEWEST @ UNLOCK
-   dup 0= if false exit then
-   >ENTRY ENTRY-RUN @ XT>N true ;
-
 \ The process's exit runs q in place of RUN-ACTIONS, which q calls after its own
 \ work.
 : RUN-BY ( [ -- ] -- ) {: q :}

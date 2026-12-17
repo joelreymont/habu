@@ -219,7 +219,7 @@ create SPOT-BUF PATH-CAP allot
    2 RECORDS= ;
 
 \ Before any rejection a check ends at a word that does not run, unless it is
-\ the last step, reads no text and leaves no exit action the program added.
+\ the last step and reads no text; then no exit action the program added runs.
 : STOPS-FIRST ( -- )
    \ The comment after W ends at its line, so Q is left after W.
    s" line-comment.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nW \\ c\n: Q ( -- ) ;\n" PROGRAM
@@ -250,8 +250,8 @@ create SPOT-BUF PATH-CAP allot
    s" " s" " 0 CHECKS
    s" pkg-last.f" S\" require src/lib/fs.f\npackage EX\npublic\n: MAIN ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nMAIN ( acts ) ;package\n\\ the end\n" PROGRAM
    s" " s" " 0 CHECKS
-   \ The load's H dies 3 after FIX.
-   s" exit-late.f" S\" require src/lib/fs.f\nrequire src/lib/at-exit.f\nvariable V\n: H ( -- ) V @ if s\" bye\" 3 die then ;\n' H AT-EXIT:ADD\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nFIX\n" PROGRAM
+   \ H dies 3 while V, which only FIX writes, is unwritten.
+   s" exit-late.f" S\" require src/lib/fs.f\nrequire src/lib/at-exit.f\nvariable V\n: H ( -- ) V @ 0= if s\" bye\" 3 die then ;\n' H AT-EXIT:ADD\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nFIX\n" PROGRAM
    \ The check runs no exit action after FIX's skip, so H does not die.
    s" " s" " 0 CHECKS
    s" bye" PROG$ GE-EXPECT-ERR-LACKS
@@ -305,7 +305,7 @@ create SPOT-BUF PATH-CAP allot
    s" function.f:7:1" STOPS ;
 
 \ GP's getpid acts. Naming or storing the program's acting word runs; entering
-\ one stops the check, an exit action after `die` with its status if none is left.
+\ one stops the check, or ends an exit action's run with the status decided.
 : SETUP ( -- )
    s" pg-good.f" S\" require src/lib/pg.f\n: GOOD ( -- n ) 1 ;\n" PROGRAM
    s" " s" " 0 CHECKS
@@ -330,10 +330,9 @@ create SPOT-BUF PATH-CAP allot
    s" " s" " 5 CHECKS
    \ H runs first and enters acting code, a skip, so H2, added before it, does
    \ not run and the die's status stands.
-   s" exit-enters-left.f" S\" require src/lib/at-exit.f\nrequire src/lib/ffi-abi.f\nLIBRARY libc.so.6\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n: H ( -- ) GP drop ;\n: H2 ( -- ) ;\n' H2 AT-EXIT:ADD\n' H AT-EXIT:ADD\ns\" \" 5 die\n" PROGRAM
+   s" exit-enters-left.f" S\" require src/lib/at-exit.f\nrequire src/lib/ffi-abi.f\nLIBRARY libc.so.6\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n: H ( -- ) GP drop ;\n: H2 ( -- ) s\" bye\" 3 die ;\n' H2 AT-EXIT:ADD\n' H AT-EXIT:ADD\ns\" \" 5 die\n" PROGRAM
    s" " s" " 5 CHECKS
-   s" exit-enters-end.f" S\" require src/lib/at-exit.f\nrequire src/lib/ffi-abi.f\nLIBRARY libc.so.6\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n: H ( -- ) GP drop ;\n: H2 ( -- ) ;\n' H2 AT-EXIT:ADD\n' H AT-EXIT:ADD\n" PROGRAM
-   s" " s" " 0 CHECKS
+   s" bye" PROG$ GE-EXPECT-ERR-LACKS
    \ The last step's skip would leave a cell, or one is below it, in its file or
    \ the file that loaded it, or a comment after it is never closed, or a
    \ `;package` after it closes no package: the load rejects that input's end or
