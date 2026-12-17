@@ -645,14 +645,16 @@ finish of a transfer; Halt, the halt handling, the unwind and FinallyStep for
 TASK's HALT, DEFER-ENTER, DEFER-LEAVE, HALT-UNWIND and PAUSE and the caller's
 finally; and the owner's park and its counted hints for TASK's WAIT and WAKE.
 
-Check it from the repository root with its three configurations. The counts
-below are of the spec before ROUTE's answer was left free and SEND-HELD built
-a held send again: none of the three is checked since.
+Check it from the repository root with its three configurations. TLC checks
+`ModelCall.cfg`. `ModelCall-two.cfg` and `ModelCall-rests.cfg` are checked by
+no TLC run since ROUTE's answer was left free and SEND-HELD built a held send
+again: their counts below are an explorer's, not TLC's.
 
 - `ModelCall.cfg` checks one call whole, its new and tier sends free to be held
   and resting once, the send SEND-HELD builds again free to be held again
   once, its owner free to wait for its transfer's end, with every
-  invariant and property: 2,148,951 distinct states.
+  invariant and property: 5,110,702 distinct states, depth 57, 25,174,496
+  generated.
 - `ModelCall-two.cfg` checks what needs two calls: two calls whose replies have
   no chunk and which neither rest nor are held, the first's send free to end
   E-TIER and be sent again, the second sent once. It shows that one call's
@@ -665,15 +667,16 @@ a held send again: none of the three is checked since.
   ChargeDispatched, IdleUncharged and OwnerEndUncharged, which hold at once
   with no call paced,
   and SilentEnds, which holds at once with neither ending silent:
-  11,802,434 distinct states. Its owner never waits for a transfer's end
-  (EndWaits): with that wait the run had found 3,081,714 distinct states in 16
-  minutes, its queue still growing. One rest more, for the first
-  call, makes 26 million distinct states before any property is checked, too
-  many to check them within spark's memory and half an hour. Two calls
-  streaming, resting or held at once are checked by no run.
+  26,597,428 distinct states, not checked by TLC. Its owner never waits for
+  a transfer's end (EndWaits): with that wait the run had found 3,081,714
+  distinct states in 16 minutes, its queue still growing. One rest more, for
+  the first call, makes 26 million distinct states before any property is
+  checked, too many to check them within spark's memory and half an hour. Two
+  calls streaming, resting or held at once are checked by no run.
 - `ModelCall-rests.cfg` runs one call through two rests, which a resend that
   rests again needs (NoSendAfterCancel), its rests' resends free to be held and
-  its owner free to wait for its transfer's end: 4,349,622 distinct states.
+  its owner free to wait for its transfer's end: 4,956,759 distinct states,
+  not checked by TLC.
 
 ```sh
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall.cfg spec/ModelCall.tla
