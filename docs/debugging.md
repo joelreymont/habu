@@ -450,10 +450,10 @@ out time preempted. The two core types count on two PMUs, `armv8_pmuv3_1`
 for the X925 cores and `armv8_pmuv3_0` for the A725 ones: pin to one type
 and name its PMU, or a count covers only part of the run.
 
-An instruction difference under about 50K on the Zen load is layout noise:
+An instruction difference under about 300K on the Zen load is layout noise:
 the xt index (`src/core/checker.f` ENTRY-SLOT) hashes code addresses, and a
 word nothing calls, which moves every later word, moved the load's count by
-40K. Count a smaller change by its own words' exact counts instead.
+40K to 285K. Count a smaller change by its own words' exact counts instead.
 
 Cycles compare across fresh copies of each engine, never one copy against
 one: byte-identical copies of one engine at one path differ in L1I misses by
