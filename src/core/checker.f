@@ -3733,9 +3733,9 @@ variable PAIR-OWNER
    THEN
    RES-FALSE UOK ! ;
 
-: FIELD-PARAM? ( n -- bool ) {: t:n :}
+\ Whether resolved term r is a field.
+: FIELD-PARAM? ( n -- bool ) {: r:n :}
    FIELD-FAM @ 0 < IF RES-FALSE EXIT THEN   \ field family not registered
-   t T-RES {: r:n :}
    r TAG T-PARAM <> IF RES-FALSE EXIT THEN
    r PARAM>FAM FIELD-FAM @ = ;   \ identity by reserved family-id, not spelling
 
@@ -3775,8 +3775,9 @@ variable PAIR-OWNER
 : FIELD-INNER ( n -- n )
    2 PARAM>ARG ;
 
+\ Whether resolved term r is a loan of a field.
 : LOAN-FIELD? ( n -- bool )
-   T-RES dup TAG T-PARAM <> IF drop RES-FALSE EXIT THEN
+   dup TAG T-PARAM <> IF drop RES-FALSE EXIT THEN
    PARAM>FAM LOAN-FIELD-FAM @ = ;
 
 : ROOT-REGION? ( n -- bool )
@@ -3799,12 +3800,12 @@ variable PAIR-OWNER
    got FIELD-INNER want FIELD-INNER PAIR
    RES-TRUE ;
 
+\ A loan field's argument 1 is always the field descriptor SCOPE-FIELD-REGION built.
 : LOAN-FIELD-PAIR? ( n n -- bool ) {: got:n want:n :}
    got LOAN-FIELD? want LOAN-FIELD? and 0= IF RES-FALSE EXIT THEN
    got 0 PARAM>ARG want 0 PARAM>ARG PAIR-STRICT
    got 1 PARAM>ARG {: gf:n :}
    want 1 PARAM>ARG {: wf:n :}
-   gf FIELD-PARAM? wf FIELD-PARAM? and 0= IF got want U-FAIL RES-TRUE EXIT THEN
    gf FIELD-NAME wf FIELD-NAME FIELD-ATOM-SAME? 0= IF
       got want U-FAIL RES-TRUE EXIT THEN
    gf FIELD-REC wf FIELD-REC PAIR-STRICT
@@ -7746,9 +7747,9 @@ variable XT-DECL
    MD-CELL-NARROW t vid CELL-HIT!  m CELL-HIT-MEM UREC!
    RES-TRUE ;
 
-\ The checks take term resolved once: between them only marks and kinds change, never a link.
+\ The checks take term t resolved: between them only marks and kinds change, never a link.
 : RAW-BLOCK? ( n n -- bool )
-   T-RES {: vid:n t:n :}
+   {: vid:n t:n :}
    vid t MEM-NARROW? IF RES-TRUE EXIT THEN
    vid TVK@ TVK-NOMINAL =  t NOMINAL-VAR? or IF vid t NOMINAL-BLOCK? EXIT THEN
    vid TVK@ TVK-BASE-ONLY =  t BASE-ONLY-VAR? or IF vid t BASE-ONLY-BLOCK? EXIT THEN
@@ -9465,7 +9466,7 @@ Q-OPEN-INSTALL
       \ Through a POL-JOIN place the variable is the join's other value: no block the pair ties.
       side JOIN-WAITS? IF c BLOCK-OWN THEN
       id c BIND-OCC? IF x y U-FAIL EXIT THEN
-      id c RAW-BLOCK? IF x y U-FAIL EXIT THEN
+      id c T-RES RAW-BLOCK? IF x y U-FAIL EXIT THEN
       c id mask TV-TAKE
       UOK @ IF  t T-RES dup ISVAR IF id swap PAY TVS-JOIN ELSE drop THEN  a b PAIR THEN EXIT
    THEN
@@ -9475,7 +9476,7 @@ Q-OPEN-INSTALL
       dir 1 = IF own BLOCK-OWN THEN
       own r dir OWN-FLOW
       id own BIND-OCC? IF x y U-FAIL EXIT THEN
-      id own RAW-BLOCK? IF x y U-FAIL EXIT THEN
+      id own T-RES RAW-BLOCK? IF x y U-FAIL EXIT THEN
       own id mask TV-TAKE EXIT
    THEN
    t r CALL-VAR? {: moves:bool :}
@@ -9483,8 +9484,9 @@ Q-OPEN-INSTALL
    moves IF t T-VAR-END ELSE t PLACE-OF dup 0= IF drop r THEN THEN {: u:n :}
    moves IF u t T-BIND-END = ELSE RES-FALSE THEN {: end:bool :}
    r  end IF u PAY TV-HOW  u PAY TV-UNLINK ELSE 0 THEN {: ty:n how:n :}
+   \ u lies on t's chain, so resolves to r, unless unlinked as its end: then to itself.
    id u BIND-OCC? IF x y U-FAIL ELSE
-   id u RAW-BLOCK? IF x y U-FAIL ELSE
+   id  end IF u ELSE r THEN  RAW-BLOCK? IF x y U-FAIL ELSE
       u id mask TV-BIND  t T-RES dup ISVAR IF id swap PAY TVS-JOIN ELSE drop THEN
    THEN THEN
    end 0= IF EXIT THEN
@@ -9603,7 +9605,7 @@ Q-OPEN-INSTALL
    e @ {: id:n :}   e cell+ @ {: link:n :}   e 3 cells + @ {: first:n :}   e 4 cells + @ {: n:n :}
    id TV-REOPEN
    first n FLOWS-AGAIN
-   id link 1 - RAW-BLOCK? IF id MK-VAR link 1 - U-FAIL THEN
+   id link 1 - T-RES RAW-BLOCK? IF id MK-VAR link 1 - U-FAIL THEN
    link 1 - id 0 TV-JUDGE drop
    id 0 TRAIL-PUSH  link id cells TVT + !
    e 2 cells + @ id cells TVP + ARENA-CELL!
@@ -9664,11 +9666,11 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 : TV-TURN! ( n n -- ) {: id:n bit:n :}
    id TV-HOW  id 14 TRAIL-LINK   id TV-HOW bit or  id cells TVP + ARENA-CELL! ;
 
-\ The type var v takes from the pair's other term x, 0 for none; up is set
-\ where v is the second term, the side that moves it up.
-: U-TAKES ( n n bool -- n ) {: v:n x:n up:bool :}
+\ The type var v, resolved tv, takes from the pair's other term, resolved xv, 0 for
+\ none; up is set where v is the second term, the side that moves it up.
+: U-TAKES ( n n n bool -- n ) {: v:n tv:n xv:n up:bool :}
    v T-BIND-END PAY {: id:n :}  id TV-HOW {: how:n :}
-   v T-RES x T-RES {: tv:n xv:n :}  tv INT-OF xv INT-OF {: t:n y:n :}
+   tv INT-OF xv INT-OF {: t:n y:n :}
    CUR-STRICT @ CUR-LIT @ or 0 <>  how TVP-FIX and 0 <> or  tv xv = or IF 0 EXIT THEN
    how TVP-DOWN and 0= {: rising:bool :}
    up 0= rising and  how TVP-LIT and 0= and IF
@@ -9693,11 +9695,11 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 \ Pairs a and b, resolved x and y; U-TAKES's trials take their binds back, so x and y stand.
 : U-VAR-TYPE ( n n n n bool -- ) {: a:n b:n x:n y:n bound:bool :}
    bound IF b T-BIND-END {: v:n :}
-      b a RES-TRUE U-TAKES dup 0 <> IF v v U-REBIND EXIT THEN drop
+      b y x RES-TRUE U-TAKES dup 0 <> IF v v U-REBIND EXIT THEN drop
       b 0 MOVES? IF a b x y v U-MOVE EXIT THEN
    THEN
    a x CALL-VAR? IF a T-BIND-END {: w:n :}
-      a b RES-FALSE U-TAKES dup 0 <> IF w swap w U-REBIND EXIT THEN drop
+      a x y RES-FALSE U-TAKES dup 0 <> IF w swap w U-REBIND EXIT THEN drop
       a TVP-DOWN MOVES? IF a b x y w U-MOVE EXIT THEN
    THEN
    a b x y U-TERMS ;
@@ -9715,10 +9717,10 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    tl HIDDEN-PARAM? IF RES-FALSE EXIT THEN
    tl LAYOUT-PARAM? 0= IF RES-FALSE EXIT THEN
    th CELL>FAM tl PARAM>FAM = ;   \ th may be a stale window cell
-: LOGHID-AT? ( n n -- bool ) {: rh:n rl:n :}
+\ Whether a hidden group's tag, of resolved type th, faces a logical cell, of tl.
+: LOGHID-AT? ( n n -- bool ) {: th:n tl:n :}
    LAYOUT-XPORT @ 0 <> IF RES-FALSE EXIT THEN
-   rh P>TYPE T-RES {: th:n :}
-   th rl P>TYPE T-RES LOGHID-FAMILY? 0= IF RES-FALSE EXIT THEN
+   th tl LOGHID-FAMILY? 0= IF RES-FALSE EXIT THEN
    th HIDDEN-SLOT@ th T-WIDTH 1 - = ;   \ whole group: tag on top
 : LOGHID-ROWS ( n n -- n n ) {: rh:n rl:n :}
    rl P>TYPE T-RES {: tl:n :}
@@ -9753,31 +9755,27 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 : LOGHID-EXPAND ( n n -- ) LOGHID-WIDTH LOGHID-ROWS PAIR ;
 : LOGHID-EXPAND-REV ( n n -- ) LOGHID-WIDTH LOGHID-ROWS swap PAIR ;
 
-\ The var atop rv and the hidden group's tag atop rh it faces, true when both
-\ are there.
-: MOVE-VAR-FACING ( n n -- n n bool ) {: rh:n rv:n :}
-   LAYOUT-XPORT @ 0 <> IF 0 0 RES-FALSE EXIT THEN
-   rv P>TYPE T-RES {: v:n :}
-   v ISVAR 0= IF 0 0 RES-FALSE EXIT THEN
-   rh P>TYPE T-RES {: th:n :}
-   th TAG T-STALE = IF 0 0 RES-FALSE EXIT THEN
-   th HIDDEN-PARAM? 0= IF 0 0 RES-FALSE EXIT THEN
-   v th RES-TRUE ;
-\ An open move var atop rv takes whole the group whose tag is atop rh: UNSIZED
-\ one whose layout is closed, linear too, MOVED a one-cell one. LOGHID-EXPAND
-\ pairs its fields.
+\ Whether resolved type v, atop one row, is a var facing the hidden group's tag,
+\ resolved type th, atop the other; th is no var, so th v and v th never both hold.
+: MOVE-VAR-FACING? ( n n -- bool ) {: th:n v:n :}
+   LAYOUT-XPORT @ 0 <> IF RES-FALSE EXIT THEN
+   v ISVAR 0= IF RES-FALSE EXIT THEN
+   th TAG T-STALE = IF RES-FALSE EXIT THEN
+   th HIDDEN-PARAM? ;
+\ An open move var v takes whole the group whose tag is th: UNSIZED one whose
+\ layout is closed, linear too, MOVED a one-cell one. LOGHID-EXPAND pairs its fields.
 : MOVE-VAR-AT? ( n n -- bool )
-   MOVE-VAR-FACING {: v:n th:n ok:bool :}
-   ok 0= IF RES-FALSE EXIT THEN
+   {: th:n v:n :}
+   th v MOVE-VAR-FACING? 0= IF RES-FALSE EXIT THEN
    v PAY TVK@ TVK-UNSIZED <> IF v th MOVED-TAKES? EXIT THEN
    th T-WIDTH {: w:n :}
    th HIDDEN-SLOT@ w 1 - <> IF RES-FALSE EXIT THEN
    th TYPE-REP-CLOSED? ;
-\ A MOVED var atop rv facing the tag of a group wider than one cell atop rh:
-\ MOVED-TAKES? never admits it, so its pair fails with ONE-CELL-MET's reason.
+\ A MOVED var v facing tag th of a group wider than one cell: MOVED-TAKES?
+\ never admits it, so its pair fails with ONE-CELL-MET's reason.
 : MOVE-VAR-WIDE? ( n n -- bool )
-   MOVE-VAR-FACING {: v:n th:n ok:bool :}
-   ok 0= IF RES-FALSE EXIT THEN
+   {: th:n v:n :}
+   th v MOVE-VAR-FACING? 0= IF RES-FALSE EXIT THEN
    v PAY TVK@ TVK-MOVED <> IF RES-FALSE EXIT THEN
    th T-WIDTH {: w:n :}
    w 1 >  th HIDDEN-SLOT@ w 1 - =  and ;
@@ -9788,16 +9786,17 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 : MOVE-VAR-MEET ( n n -- )
    R-RES swap R-RES swap
    BEGIN over TAG S-PUSH =  over TAG S-PUSH =  and WHILE
-      2dup MOVE-VAR-AT? IF 2dup 0 MOVE-VAR-BIND THEN
-      2dup swap MOVE-VAR-AT? IF 2dup swap 0 MOVE-VAR-BIND THEN
+      over P>TYPE T-RES  over P>TYPE T-RES
+      2dup MOVE-VAR-AT? IF 2drop 2dup 0 MOVE-VAR-BIND ELSE
+         swap MOVE-VAR-AT? IF 2dup swap 0 MOVE-VAR-BIND THEN THEN
       swap VALUE-REST 0= IF 2drop EXIT THEN R-RES
       swap VALUE-REST 0= IF 2drop EXIT THEN R-RES
    REPEAT 2drop ;
 
 : LOGHID-JOIN? ( n n -- bool )
-   {: rh:n rl:n :}
-   rh rl LOGHID-AT? 0= IF RES-FALSE EXIT THEN
-   rl P>TYPE T-RES T-WIDTH  rh P>TYPE T-RES T-WIDTH = ;
+   {: th:n tl:n :}
+   th tl LOGHID-AT? 0= IF RES-FALSE EXIT THEN
+   tl T-WIDTH  th T-WIDTH = ;
 
 
 \ Loop edge proof b carries entry proof a on a cell of type t: equal, or none
@@ -9832,10 +9831,11 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    an TAG S-PUSH = {: ap:bool :}  bn TAG S-PUSH = {: bp:bool :}
    ap bp or 0= IF RES-TRUE EXIT THEN
    ap bp and 0= IF RES-FALSE EXIT THEN
-   bn an LOGHID-JOIN? IF
+   an P>TYPE T-RES {: ta:n :}  bn P>TYPE T-RES {: tb:n :}
+   tb ta LOGHID-JOIN? IF
       an bn RES-TRUE GROUP-META= IF an P>REST swap RECURSE ELSE drop RES-FALSE THEN EXIT
    THEN
-   an bn LOGHID-JOIN? IF
+   ta tb LOGHID-JOIN? IF
       bn an RES-FALSE GROUP-META= IF bn P>REST RECURSE ELSE drop RES-FALSE THEN EXIT
    THEN
    an P>PROOF PF-NO-LIT bn P>PROOF PF-NO-LIT an P>TYPE CP-CARRIES? 0= IF RES-FALSE EXIT THEN
@@ -9970,8 +9970,9 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    an TAG S-PUSH <> bn TAG S-PUSH <> or IF
       an bn JOIN-TAIL swap ROW-NO-PROOF swap ROW-NO-PROOF EXIT
    THEN
-   bn an LOGHID-JOIN? IF an an P>REST CELL-FIELDS bn RECURSE EXIT THEN
-   an bn LOGHID-JOIN? IF an bn bn P>REST CELL-FIELDS RECURSE EXIT THEN
+   an P>TYPE T-RES {: ta:n :}  bn P>TYPE T-RES {: tb:n :}
+   tb ta LOGHID-JOIN? IF an an P>REST CELL-FIELDS bn RECURSE EXIT THEN
+   ta tb LOGHID-JOIN? IF an bn bn P>REST CELL-FIELDS RECURSE EXIT THEN
    an P>REST bn P>REST RECURSE {: ar:n br:n :}
    an P>PROOF bn P>PROOF CP-SAME? IF
       an JOIN-FACTS @ P-VIEW-TYPE  bn JOIN-FACTS @ P-VIEW-TYPE  CELL-MEETS {: at:n bt:n :}
@@ -10024,13 +10025,12 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    r1 P>PROOF dup CP-NUM? 0= IF drop 0 THEN CUR-LIT !
    e UPOS-TYPE CUR-UPOS !  r1 P>TYPE r2 P>TYPE PAIR ;
 
-\ A caller's var on the call's spine pairs after the rest, unless its pair is
-\ bound to fail (MOVE-VAR-WIDE?): then it pairs first, so the rejection names it.
-: U-ROW-DESCEND ( n n -- ) {: r1:n r2:n :}
+\ Cells r1 r2 of resolved types t1 t2. A caller's var on the call's spine pairs after the rest,
+\ unless its pair is bound to fail (MOVE-VAR-WIDE?): then it pairs first, so the rejection names it.
+: U-ROW-DESCEND ( n n n n -- ) {: r1:n r2:n t1:n t2:n :}
    CUR-UPOS @ {: e:n :}   CUR-CALL @ {: call:n :}
-   r1 P>TYPE T-RES {: t:n :}
    CALL-SPINE? IF
-      t ISVAR  r2 r1 MOVE-VAR-WIDE? 0= and  t r2 P>TYPE T-RES MOVED-WAITS?
+      t1 ISVAR  t2 t1 MOVE-VAR-WIDE? 0= and  t1 t2 MOVED-WAITS?
    ELSE RES-FALSE RES-FALSE THEN {: own:bool moved:bool :}
    own moved or {: later:bool :}
    later IF
@@ -10073,11 +10073,10 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 : GROUP-CURSOR ( n -- ) P>TYPE T-RES T-WIDTH 1 > IF -1 CUR-UPOS ! THEN ;
 
 \ A group meeting a variable that holds its logical type pairs as that type:
-\ LOGHID-EXPAND's fields no longer name the variable.
-: GROUP-PAIR? ( n n bool -- bool ) {: rh:n rl:n rev:bool :}
-   rl TAG S-PUSH <> IF RES-FALSE EXIT THEN
-   rl P>TYPE dup T-BOUND-VAR? IF dup T-RES CALL-VAR? ELSE drop RES-FALSE THEN 0= IF RES-FALSE EXIT THEN
-   rh rl LOGHID-JOIN? 0= IF RES-FALSE EXIT THEN
+\ LOGHID-EXPAND's fields would not name the variable. Cells rh and rl resolve to th and tl.
+: GROUP-PAIR? ( n n n n bool -- bool ) {: rh:n rl:n th:n tl:n rev:bool :}
+   rl P>TYPE tl CALL-VAR? 0= IF RES-FALSE EXIT THEN
+   th tl LOGHID-JOIN? 0= IF RES-FALSE EXIT THEN
    rh GROUP-CURSOR  CUR-UPOS @ {: e:n :}
    e UPOS-REST CUR-UPOS !  rh VALUE-REST drop  rl P>REST  rev IF swap THEN PAIR
    0 CUR-CALL !
@@ -10186,15 +10185,19 @@ variable PASS-REBINDS
    over STALE-ROW? over STALE-ROW? or IF STALE-NOTE U-FAIL EXIT THEN
    \ Zero terminates a closed evaluator row; it has no cell to descend into.
    over TAG S-PUSH <> over TAG S-PUSH <> or IF U-FAIL EXIT THEN
-   JOIN-KIND? 0= IF
-      2dup MOVE-VAR-AT? IF 2dup ROLE-D1 MOVE-VAR-BIND THEN
-      2dup swap MOVE-VAR-AT? IF 2dup swap ROLE-D2 MOVE-VAR-BIND THEN
+   {: r1:n r2:n :}
+   r1 P>TYPE T-RES  r2 P>TYPE T-RES {: s1:n s2:n :}
+   \ MOVE-VAR-BIND links one cell's type, so both cells are resolved again.
+   JOIN-KIND? IF RES-FALSE ELSE
+      s1 s2 MOVE-VAR-AT? dup IF r1 r2 ROLE-D1 MOVE-VAR-BIND ELSE drop
+      s2 s1 MOVE-VAR-AT? dup IF r2 r1 ROLE-D2 MOVE-VAR-BIND THEN THEN
    THEN
-   2dup RES-FALSE GROUP-PAIR? IF 2drop EXIT THEN
-   2dup swap RES-TRUE GROUP-PAIR? IF 2drop EXIT THEN
-   2dup LOGHID-AT? IF over GROUP-CURSOR LOGHID-EXPAND EXIT THEN
-   2dup swap LOGHID-AT? IF dup GROUP-CURSOR swap LOGHID-EXPAND-REV EXIT THEN
-   U-ROW-DESCEND ;
+   IF r1 P>TYPE T-RES  r2 P>TYPE T-RES ELSE s1 s2 THEN {: t1:n t2:n :}
+   r1 r2 t1 t2 RES-FALSE GROUP-PAIR? IF EXIT THEN
+   r2 r1 t2 t1 RES-TRUE GROUP-PAIR? IF EXIT THEN
+   t1 t2 LOGHID-AT? IF r1 GROUP-CURSOR  r1 r2 LOGHID-EXPAND EXIT THEN
+   t2 t1 LOGHID-AT? IF r2 GROUP-CURSOR  r2 r1 LOGHID-EXPAND-REV EXIT THEN
+   r1 r2 t1 t2 U-ROW-DESCEND ;
 
 
 : STEP-NOTE ( -- ) CUR-UPOS @ -2 <= IF TRAIL-N @ STEP-MARK ! THEN ;
@@ -20213,7 +20216,7 @@ variable NP-OUT-I
 \ letters the inputs do not show: no mint, so an effect taking one is not sealed.
 : NP-ROW-HAS-FIELD? ( n -- bool )
    R-RES BEGIN dup TAG S-PUSH = WHILE
-      dup P>TYPE FIELD-PARAM? IF drop RES-TRUE EXIT THEN
+      dup P>TYPE T-RES FIELD-PARAM? IF drop RES-TRUE EXIT THEN
       P>REST R-RES
    REPEAT drop RES-FALSE ;
 
@@ -20351,7 +20354,7 @@ TABLE-BASE CALL-MINT-P     variable CALL-MINT-CAP   variable CALL-MINT-N
    held ISVAR 0= IF held EXIT THEN
    held NP-DECLARED? IF held EXIT THEN
    name FB-MINT {: id:n :}
-   held PAY id RAW-BLOCK? IF held id RIGID-HELD-REJECT held EXIT THEN
+   held PAY id T-RES RAW-BLOCK? IF held id RIGID-HELD-REJECT held EXIT THEN
    id held PAY TV!
    id CALL-MINT+
    id ;
@@ -27847,7 +27850,7 @@ SCOPE-INTRO-PAIR-INSTALL
       scope x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
       scope x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
-   scope LOAN-FIELD? x LOAN-FIELD? and IF
+   scope T-RES LOAN-FIELD? x LOAN-FIELD? and IF
       scope x FORALL-BOUND-OK? IF RES-TRUE EXIT THEN THEN
    x TAG T-PARAM = IF
       x PARAM>ARGC 0 ?do
