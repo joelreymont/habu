@@ -408,6 +408,8 @@ require src/os/env-base.f
 \ src/lib/perf.f.
 \ SPARQL literals (package SPARQL-TERM): -10280..-10289, minted in
 \ src/lib/sparql-term.f.
+\ Cloudflare's check cleared with Chrome (package CLEARANCE): -10290..-10299,
+\ minted in src/lib/browser/clearance.f.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST

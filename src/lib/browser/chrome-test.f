@@ -9,8 +9,8 @@
 \ left after CLOSE, of a killed Chrome too, whose fd turns readable and whose
 \ SENDs and EVENT are E-CLOSED. The clean launch writes no line of Chrome's
 \ on this engine's stderr and states its output in no failure; a SEND of more
-\ than the pipe holds to a fake that reads no command times out stating so,
-\ logging no line; a Chrome that rejects --remote-debugging-pipe at once fails
+\ than the pipe holds to a fake that reads no command is E-CLOSED stating so,
+\ logged; a Chrome that rejects --remote-debugging-pipe at once fails
 \ the first SEND with E-CLOSED stating Chrome's own line, and a fake that
 \ never answers times out stating its line. An OPEN with no descriptor free
 \ states its cause and leaves no directory. SEND, EVENT and CLOSE end at their
@@ -491,12 +491,12 @@ TYPED-VARIABLE CUR2 JSON:cursor
 : DEAFENED ( ^ARENA:arena -- )
    {: a:^ :}
    [: STUFF ;] ERR ERR-U @ >str a STDERR:CAPTURING {: code:n err:str :}
-   s" a SEND Chrome takes no command of is E-FS-TIMEOUT" T-LABEL
-   code E-FS-TIMEOUT T=
+   s" a SEND Chrome takes no command of is E-CLOSED" T-LABEL
+   code CHROME:E-CLOSED T=
    s" its reason says Chrome took no command" T-LABEL
    GOT @ VEC:BYTES s" took no command" STR:CONTAINS? TTRUE
-   s" a command Chrome does not take logs no line" T-LABEL
-   err s" took no command" STR:CONTAINS? TFALSE ;
+   s" a command Chrome does not take logs a line saying so" T-LABEL
+   err s" took no command" STR:CONTAINS? TTRUE ;
 
 : QUIET-LAUNCH ( -- )
    s" chrome-stderr" FS:MKTEMP-DIR {: dir:str :}

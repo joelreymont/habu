@@ -347,7 +347,7 @@ NavRead ==
             /\ UNCHANGED queue
     /\ UNCHANGED <<fatal, late, wills, xh, answered, sendOwed, gone, planV>>
 
-\* Page.navigate's limit is the deadline: E-FS-TIMEOUT.
+\* Page.navigate's limit is the deadline: E-SILENT.
 NavLate ==
     /\ pc = "navigating"
     /\ late

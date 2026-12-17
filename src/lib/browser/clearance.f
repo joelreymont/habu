@@ -17,8 +17,8 @@
 \   ticked      as challenged, but no box is ticked again
 \   decided     open or cleared, until the headers Chrome sent on the hop
 \               that answer answered are held: done
-\ At the deadline challenged and ticked answer held; waiting and decided throw
-\ E-FS-TIMEOUT. In any stage before done, the page's crash
+\ At the deadline challenged and ticked answer held, waiting throws E-SILENT
+\ and decided E-FS-TIMEOUT. In any stage before done, the page's crash
 \ (Inspector.targetCrashed) or its session's detach throws E-COMMAND.
 \ Every LOOK-MS, in any stage, the loop looks in each frame the page's session
 \ attached, in attach order, for a checkbox its accessibility tree does not
@@ -49,6 +49,10 @@ require src/lib/browser/chrome.f
 
 package CLEARANCE
 public
+-10290 constant E-FIRST
+-10299 constant E-LAST
+-10290 s" the site gave Chrome no answer by CLEAR's limit: Page.navigate got no reply, or no document answered; the reason names which"
+   ERROR:CODE E-SILENT
 
 ENUM outcome cleared open held ;ENUM
 
@@ -467,7 +471,7 @@ HEAP STATES state
    CHROME:E-COMMAND FAIL ;
 
 : SILENT ( ^state -- )
-   drop s" no document answered within the time limit" LATE ;
+   drop s" no document answered within the time limit" E-SILENT THROWN ;
 
 : UNSENT ( ^state -- )
    drop s" Chrome stated no headers it sent for the document" LATE ;
@@ -603,17 +607,27 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    c s STATE-CUE !
    s s STATE-STAGE @ STAGES-STEP drop  s STATE-STAGE ! ;
 
+: REPLIED ( ^state -- )
+   {: s:^ :}
+   s STATE-CHROME @ s STATE-SESSION @ VEC:BYTES s" Page.navigate"
+   s STATE-PARAMS @ VEC:BYTES  s STATE-DEADLINE @ TIME:LEFT CHROME:SEND
+   {: got:str :}
+   s STATE-CURSOR got s" frameId" s STATE-FRAME @ MEMBER$ drop
+   s STATE-CURSOR got s" errorText" s STATE-ERROR @ MEMBER$ drop ;
+
+\ Chrome answers Page.navigate once the document's answer comes or the
+\ navigation fails, so no reply by the deadline is the site's silence.
 : NAVIGATE ( ^state str -- )
    {: s:^ url:str :}
    s STATE-WRITER s STATE-PARAMS @ JSON:OPEN
    JSON:WRITE-OBJECT-START s" url" url JSON:WRITE-FIELD-S JSON:WRITE-OBJECT-END
    JSON:CLOSE
-   s STATE-CHROME @ s STATE-SESSION @ VEC:BYTES s" Page.navigate"
-   s STATE-PARAMS @ VEC:BYTES  s STATE-DEADLINE @ TIME:LEFT CHROME:SEND
-   {: got:str :}
-   s STATE-CURSOR got s" frameId" s STATE-FRAME @ MEMBER$ drop
-   s STATE-CURSOR got s" errorText" s STATE-ERROR @ MEMBER$ STR:LEN 0<>
-   if s construct cue refusal MOVE then ;
+   [: s REPLIED ;] catch {: code:n :}
+   code E-FS-TIMEOUT = if
+      E-FS-TIMEOUT REASON:TEXT$ E-SILENT REASON:THROW
+   then
+   code 0<> if code throw then
+   s STATE-ERROR @ VEC:COUNT 0<> if s construct cue refusal MOVE then ;
 
 
 : CHALLENGE? ( ^state str -- bool )
@@ -1035,11 +1049,13 @@ public
 \ starting cf_, __cf or _cf), and to the second the `user-agent` and
 \ `sec-ch-ua*` lines Chrome sent on the document's request, as `name: value`,
 \ each line ended by LF.
-\ No document answer within the limit, or none of its sent headers, throws
-\ E-FS-TIMEOUT; a navigation Chrome states failed, CHROME:E-NAVIGATE; an
-\ answer Chrome states it sent no headers for, or the page's crash or detach
-\ before CLEAR answers, CHROME:E-COMMAND; a fault of Chrome's its CHROME code.
-\ A timeout, of whatever CLEAR waited on, and E-NAVIGATE log no line: their
+\ No document answer by the limit, Page.navigate's reply included, throws
+\ E-SILENT; none of its sent headers by the limit, or no reply to another
+\ command within its few seconds, E-FS-TIMEOUT; a navigation
+\ Chrome states failed, CHROME:E-NAVIGATE; an answer Chrome states it sent
+\ no headers for, or the page's crash or detach before CLEAR answers,
+\ CHROME:E-COMMAND; a fault of Chrome's its CHROME code. E-SILENT, a
+\ timeout, of whatever CLEAR waited on, and E-NAVIGATE log no line: their
 \ reasons say why, for the caller to log.
 \ Chrome is closed however CLEAR ends.
 : CLEAR ( str str ms ^VEC:vector<u8> ^VEC:vector<u8> -- outcome )

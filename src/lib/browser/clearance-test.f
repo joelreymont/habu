@@ -27,7 +27,10 @@
 \ registers a service worker that answers the reload itself: CLEAR throws
 \ CHROME:E-COMMAND before the limit, Chrome having sent no headers for that
 \ answer. /held always answers the 403, with no script: held, within the
-\ limit and CHROME's close time of its request. /box answers the 403 with a
+\ limit and CHROME's close time of its request. /quiet reads the request and
+\ writes nothing until the case ends: CLEAR throws CLEARANCE:E-SILENT, its
+\ reason naming Page.navigate, within the limit and CHROME's close time of
+\ its request. /box answers the 403 with a
 \ page that puts a frame from 127.0.0.1, another site, which Chrome runs in a
 \ process of its own, in a closed shadow root; the frame shows a checkbox in
 \ a closed shadow root BOX-MS after it loads, past one of CLEAR's looks, and
@@ -61,6 +64,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/fmt.f
 require src/lib/time.f
+require src/lib/task.f
 require src/lib/process-tree.f
 require src/lib/net/http.f
 require src/lib/net/http-arena.f
@@ -106,6 +110,8 @@ variable HELD-AT                        \ when /held was asked for
 variable STANDS-AT                      \ when /box-stands was asked for
 variable CLICK-N                        \ clicks /box-click counted
 variable TRUSTED-N                      \ those of them trusted
+variable QUIET-AT                       \ when /quiet was asked for
+TASK:SEMAPHORE HUSH                     \ holds /quiet's handler
 SEEN-CAP BUFFER: SEEN                   \ the User-Agent the cleared request sent
 variable SEEN-U
 SEEN-CAP BUFFER: GOT                    \ the Cookie header /jar was sent
@@ -156,6 +162,11 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
 
 : HELD-PAGE ( HTTP:request HTTP:response -- )
    nip  mono-ns HELD-AT !  s" <html><body>held</body></html>" CHALLENGE ;
+
+\ Writes nothing until the case lets it go; its connection's task alone
+\ waits.
+: QUIET-PAGE ( HTTP:request HTTP:response -- )
+   2drop  mono-ns QUIET-AT !  HUSH TASK:WAIT-SEM ;
 
 \ A challenge whose script asks for /crash once the page runs.
 : CRASHING-PAGE ( HTTP:request HTTP:response -- )
@@ -326,6 +337,7 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" GET" s" /open" [: OPEN-PAGE ;] HTTP:ROUTE
    s" GET" s" /challenge" [: CHALLENGE-PAGE ;] HTTP:ROUTE
    s" GET" s" /held" [: HELD-PAGE ;] HTTP:ROUTE
+   s" GET" s" /quiet" [: QUIET-PAGE ;] HTTP:ROUTE
    s" GET" s" /worker" [: WORKER-PAGE ;] HTTP:ROUTE
    s" GET" s" /worker.js" [: WORKER-JS ;] HTTP:ROUTE
    s" GET" s" /worker-saw" [: WORKER-SAW ;] HTTP:ROUTE
@@ -571,6 +583,19 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" the checkbox was clicked once" T-LABEL
    CLICK-N @ 1 T= ;
 
+: QUIET ( -- )
+   0 QUIET-AT !
+   s" /quiet" URL HELD-MS >MS THROWN {: code:n :}
+   mono-ns QUIET-AT @ - 1000000 / {: took:n :}
+   HUSH TASK:SIGNAL-SEM
+   s" a site that answers nothing throws E-SILENT" T-LABEL
+   code CLEARANCE:E-SILENT T=
+   s" its text names Page.navigate" T-LABEL
+   WHY @ VEC:BYTES s" Page.navigate" STR:CONTAINS? TTRUE
+   s" E-SILENT answers within the limit and CHROME's close time of its request"
+   T-LABEL
+   took HELD-MS CLOSE-MS + < TTRUE ;
+
 : CRASH ( -- )
    mono-ns {: start:n :}
    s" /crashing" URL LIMIT-MS >MS THROWN {: code:n :}
@@ -608,10 +633,11 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    took LIMIT-MS < TTRUE ;
 
 : SERVED ( -- )
+   0 HUSH TASK:SEMAPHORE-INIT
    SERVE
-   [: OPENED LATE SOLVED WORKED UNSENT HELD TICKED STANDS
+   [: OPENED LATE SOLVED WORKED UNSENT HELD QUIET TICKED STANDS
       HB-TARGET-LINUX? if CRASH then ;]
-   [: HTTP:STOP ;] finally ;
+   [: HTTP:STOP  HUSH TASK:SEMAPHORE-DESTROY ;] finally ;
 
 : CASES ( -- )
    s" clearance-test" FS:MKTEMP-DIR {: dir:str :}
