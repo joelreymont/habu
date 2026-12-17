@@ -1,8 +1,8 @@
 \ bspline.f - B-spline curves and surfaces in binary64, package BSPLINE: the
 \ point and its first derivatives at a parameter, non-rational or rational,
 \ a curve split in two at a parameter, a curve's and a surface's nearest
-\ point to a point, whether a curve turns within a radius, and the natural
-\ cubic spline through points.
+\ point to a point, whether a curve turns within a radius, bounds on a
+\ span's derivatives, and the natural cubic spline through points.
 \ Knots are flat, each repeated by its multiplicity, in a `str` over binary64
 \ cells. KNOTS! checks them once for a degree into a caller's `knots` record,
 \ NET! checks points and weights once into a caller's `net` record, and
@@ -107,13 +107,28 @@
 \ r^2 D^2 W^6 - |H|^6 when the scaled r is at most 1, else as
 \ D^2 W^6 - |H|^6/r^2, which has its sign, so that no factor exceeds 1 and
 \ no product overflows.
+\ CURVE-SPAN-BOUNDS and SURFACE-SPAN-BOUNDS bound derivatives over one
+\ nonempty span by the control net's hull (Piegl and Tiller). With
+\ H_i = (w_i (P_i - o), w_i) and A = sum N_i H_i = (W (C - o), W), A'
+\ over span s of degree p is a convex combination of the poles
+\ p (H_(i+1) - H_i)/(k_(i+p+1) - k_(i+1)), i from s - p below s, and A''
+\ of (p - 1) times their differences over k_(i+p+1) - k_(i+2), so each
+\ is at most its largest pole; a surface's A_uu, A_uv and A_vv take the
+\ same steps twice along u, along u then v, and twice along v. A net
+\ that is not rational, o 0 and w 1, gives the bounds so. A rational one
+\ takes them through C' = (A' - W' (C - o))/W and C'' = (A'' - 2 W' C'
+\ - W'' (C - o))/W, and S_uv = (A_uv - W_u S_v - W_v S_u - W_uv (S - o))/W
+\ alike, with |C - o| at most the farthest pole from o, the middle of the
+\ poles' box, and W at least the least weight. Each pole is
+\ a ball as TURNS-WITHIN?'s and each bound rounded up, so none lies below
+\ its exact maximum; a point not finite makes each bound it enters +inf.
 \ STORAGE CLASS. CALLER-OWNED: the knots and net records and the storage
 \ they name, the vector SPLIT appends to and the vectors THROUGH appends to
 \ and works in. TASK-LOCAL: the evaluation's and the split's working poles,
-\ the origin, the nearest point's target, probes and bracket, and the
-\ surface's jet, descent, patches and sampled rows, TASK:+USER and
-\ TASK:+USERS slots, and TURNS-WITHIN?'s block and record, MEM:WITH-BYTES
-\ and MEM:WITH-RECORD scopes.
+\ the origin, the nearest point's target, probes and bracket, the
+\ surface's jet, descent, patches and sampled rows, and the span bounds'
+\ working balls, TASK:+USER and TASK:+USERS slots, and TURNS-WITHIN?'s
+\ block and record, MEM:WITH-BYTES and MEM:WITH-RECORD scopes.
 
 require src/lib/error.f
 require src/lib/fmath.f
@@ -932,12 +947,14 @@ TASK:+USER WIDE bool
    0= if E-NEAREST-POINT throw then
    x 0 TARGET !  y 1 TARGET !  z 2 TARGET ! ;
 
+: INFINITY ( -- r ) $7FF0000000000000 IEEE754:BITS>F64 ;
+
 \ The probe at the range's start, the first sample, offered when d2 does
 \ not fall from it into the range.
 : START ( ^knots ^net -- )
    {: k:^ nt:^ :}
    k RANGE drop {: lo:r :}
-   lo 0 BEST !  $7FF0000000000000 IEEE754:BITS>F64 1 BEST !
+   lo 0 BEST !  INFINITY 1 BEST !
    k nt lo PROBE {: f:r d2:r :}
    f 0.0 f>= if lo d2 OFFER then
    lo 0 PREV !  f 1 PREV !  d2 2 PREV ! ;
@@ -986,8 +1003,6 @@ TASK:+USER CLOSEST-D2 r
 \ d2 at three rows of a patch's samples, each at one v, row i in i mod 3.
 SAMPLES-PER-DEGREE MAX-DEGREE * 1+ constant ROW-CELLS
 ROW-CELLS 3 * TASK:+USERS ROWS r
-
-: INFINITY ( -- r ) $7FF0000000000000 IEEE754:BITS>F64 ;
 
 \ V-PASS keeping each row's second v derivative in W-POLES.
 : V-PASS2 ( ^net ^knots n n n r -- )
@@ -1807,5 +1822,267 @@ public
    k nt  r 0.0 f> if r else 0.0 then  left
    k KNOTS-DEGREE @ BLOCK-BYTES MEM:BYTES-ALLOC-LEN
    [: [type] turning [: WALK ;] MEM:WITH-RECORD ;] MEM:WITH-BYTES ;
+
+private
+
+\ The span bounds' working balls, 4 a pole: w (x - o), w (y - o),
+\ w (z - o) and w, o ORIGIN, or a difference of such poles.
+8 TASK:+USERS H-LOW r
+8 TASK:+USERS H-HIGH r
+8 TASK:+USERS D-LOW r
+8 TASK:+USERS D-HIGH r
+8 TASK:+USERS D-OUT r
+
+\ A ball's farthest reach from 0, rounded up.
+: UPPER ( r r -- r )
+   {: v:r rad:r :}
+   v fabs rad f+ WIDEN ;
+
+: ADD-UP ( r r -- r ) f+ WIDEN ;
+: MUL-UP ( r r -- r ) f* WIDEN ;
+: DIV-UP ( r r -- r ) f/ WIDEN ;
+
+\ The larger bound, +inf when either is not a number, which FMAX would
+\ drop.
+: BIGGER ( r r -- r )
+   {: a:r b:r :}
+   a a f= b b f= and 0= if INFINITY exit then
+   a b FMATH:FMAX ;
+
+: SOUND ( r -- r )
+   {: a:r :}
+   a a f= if a else INFINITY then ;
+
+\ The ball a / b, +inf wide unless b > rb: within
+\ (ra + |a/b| rb)/(b - rb) of A/B, and q's rounding.
+: QUOTIENT ( r r r r -- r r )
+   {: a:r ra:r b:r rb:r :}
+   a b f/ {: q:r :}
+   b rb f- {: low:r :}
+   low 0.0 f> 0= if q INFINITY exit then
+   q  q fabs rb f* ra f+ WIDEN low f/ WIDEN  q fabs UNIT2 f* ADD-UP ;
+
+\ The ball (p - o + 1)/(k_(i+p+1) - k_(i+o)) that takes the differences
+\ of order o, 1 or 2, of the poles from i on to a derivative's pole.
+: GAUGE ( ^knots n n -- r r )
+   {: k:^ i:n o:n :}
+   k KNOTS-FLAT @ REALS  k KNOTS-DEGREE @ {: f:^ p:n :}
+   p o - 1+ s>f 0.0
+   f i p + 1+ CELL@ 0.0  f i o + CELL@ 0.0  FMATH:SUB-BOUND
+   QUOTIENT ;
+
+\ The balls at d as x - o, y - o and z - o of pole idx.
+: OFFSET-BALLS ( ^net n ^r -- )
+   {: nt:^ idx:n d:^ :}
+   3 0 ?do
+      nt idx i COORD 0.0  i ORIGIN @ 0.0  FMATH:SUB-BOUND  d i BALL!
+   loop ;
+
+\ Pole idx into the balls at d; exact, x y z and 1, when not rational.
+: HOMOG ( ^net n ^r -- )
+   {: nt:^ idx:n d:^ :}
+   nt NET-RATIONAL @ 0= if
+      3 0 ?do nt idx i COORD 0.0 d i BALL! loop
+      1.0 0.0 d 3 BALL! exit
+   then
+   nt idx d OFFSET-BALLS  nt idx WEIGHT@ {: w:r :}
+   3 0 ?do d i BALL@ w 0.0 FMATH:MUL-BOUND d i BALL! loop
+   w 0.0 d 3 BALL! ;
+
+\ The balls at d as f (b - a), f within fr.
+: STEP-BALLS ( ^r ^r r r ^r -- )
+   {: a:^ b:^ f:r fr:r d:^ :}
+   4 0 ?do
+      b i BALL@ a i BALL@ FMATH:SUB-BOUND  f fr FMATH:MUL-BOUND
+      d i BALL!
+   loop ;
+
+\ The first derivative's pole along k at k's index i, from pole idx and
+\ the pole by on, into d.
+: FIRST-STEP ( ^net ^knots n n n ^r -- )
+   {: nt:^ k:^ i:n idx:n by:n d:^ :}
+   nt idx 0 H-LOW HOMOG  nt idx by + 0 H-HIGH HOMOG
+   0 H-LOW 0 H-HIGH  k i 1 GAUGE  d STEP-BALLS ;
+
+\ The second derivative's pole along k at i, from the first's at i and
+\ i + 1.
+: SECOND-STEP ( ^net ^knots n n n ^r -- )
+   {: nt:^ k:^ i:n idx:n by:n d:^ :}
+   nt k i idx by 0 D-LOW FIRST-STEP
+   nt k i 1+ idx by + by 0 D-HIGH FIRST-STEP
+   0 D-LOW 0 D-HIGH  k i 2 GAUGE  d STEP-BALLS ;
+
+\ The pole (i, j) of the mixed derivative, pole idx, rows nv apart: the
+\ v step of the u steps from idx and idx + 1.
+: MIXED-STEP ( ^net ^knots ^knots n n n n ^r -- )
+   {: nt:^ ku:^ kv:^ i:n j:n idx:n nv:n d:^ :}
+   nt ku i idx nv 0 D-LOW FIRST-STEP
+   nt ku i idx 1+ nv 0 D-HIGH FIRST-STEP
+   0 D-LOW 0 D-HIGH  kv j 1 GAUGE  d STEP-BALLS ;
+
+\ Each makes in D-OUT the pole (i, j) of one derivative of a patch whose
+\ rows hold nv poles; a curve is a patch of one column, nv 1.
+: U-STEP ( n n ^net ^knots n -- )
+   {: i:n j:n nt:^ k:^ nv:n :}
+   nt k i  i nv * j +  nv 0 D-OUT FIRST-STEP ;
+: V-STEP ( n n ^net ^knots n -- )
+   {: i:n j:n nt:^ k:^ nv:n :}
+   nt k j  i nv * j +  1 0 D-OUT FIRST-STEP ;
+: UU-STEP ( n n ^net ^knots n -- )
+   {: i:n j:n nt:^ k:^ nv:n :}
+   nt k i  i nv * j +  nv 0 D-OUT SECOND-STEP ;
+: VV-STEP ( n n ^net ^knots n -- )
+   {: i:n j:n nt:^ k:^ nv:n :}
+   nt k j  i nv * j +  1 0 D-OUT SECOND-STEP ;
+: UV-STEP ( n n ^net ^knots ^knots n -- )
+   {: i:n j:n nt:^ ku:^ kv:^ nv:n :}
+   nt ku kv i j  i nv * j +  nv 0 D-OUT MIXED-STEP ;
+
+\ An upper bound on |(x, y, z)| of the balls at d.
+: BALL-REACH ( ^r -- r )
+   {: d:^ :}
+   d 0 BALL@ UPPER  d 1 BALL@ UPPER  d 2 BALL@ UPPER
+   FMATH:HYPOT3 WIDEN ;
+
+\ a and w raised to the reach of the balls at d and of its weight.
+: FOLD ( r r ^r -- r r )
+   {: a:r w:r d:^ :}
+   a d BALL-REACH BIGGER  w d 3 BALL@ UPPER BIGGER ;
+
+\ The indices along k of a derivative of order o's poles over span s:
+\ from s - p, below s + 1 - o.
+: INDICES ( ^knots n n -- n n )
+   {: k:^ s:n o:n :}
+   k s FIRST-POLE  s 1+ o - ;
+
+\ The largest |A_d| and |W_d| over span (su, sv) of the derivative whose
+\ poles make leaves in D-OUT, of order du along u and dv along v.
+: OVER-SPAN ( ^knots ^knots n n n n [ n n -- ] -- r r )
+   {: ku:^ kv:^ su:n sv:n du:n dv:n make :}
+   ku su du INDICES  kv sv dv INDICES {: i0:n i1:n j0:n j1:n :}
+   0.0 0.0  i1 i0 ?do j1 j0 ?do
+      j i make execute  0 D-OUT FOLD
+   loop loop ;
+
+\ The middle of the least and largest coordinate c over the m rows of w
+\ poles from first on, rows nv apart.
+: MIDDLE ( ^net n n n n n -- r )
+   {: nt:^ first:n nv:n m:n w:n c:n :}
+   INFINITY INFINITY fnegate
+   m 0 ?do w 0 ?do
+      nt first j nv * + i + c COORD {: low:r high:r x:r :}
+      low x FMATH:FMIN  high x FMATH:FMAX
+   loop loop
+   {: a:r b:r :} a 0.5 f* b 0.5 f* f+ ;
+
+\ ORIGIN at the middle of the poles' box when nt is rational, else 0.
+: CENTRE! ( ^net n n n n -- )
+   {: nt:^ first:n nv:n m:n w:n :}
+   3 0 ?do
+      nt NET-RATIONAL @ if nt first nv m w i MIDDLE else 0.0 then
+      i ORIGIN !
+   loop ;
+
+: HULL-STEP ( r r ^net n -- r r )
+   {: far:r light:r nt:^ idx:n :}
+   nt idx 0 H-LOW OFFSET-BALLS
+   far 0 H-LOW BALL-REACH BIGGER  light nt idx WEIGHT@ FMATH:FMIN ;
+
+\ The farthest |P - o| and the least weight over the m rows of w poles
+\ from first on, rows nv apart.
+: HULL ( ^net n n n n -- r r )
+   {: nt:^ first:n nv:n m:n w:n :}
+   0.0 INFINITY  m 0 ?do w 0 ?do
+      nt first j nv * + i + HULL-STEP
+   loop loop ;
+
+\ A first derivative's bound from the net's |A_d| a and |W_d| w, the
+\ farthest |P - o| c and the least weight m: (a + w c)/m.
+: FIRST-RULE ( r r r r -- r )
+   {: a:r w:r c:r m:r :}
+   w c MUL-UP a ADD-UP m DIV-UP SOUND ;
+
+\ A second's: (a + wd se + we sd + w c)/m, w and a of it, wd and we the
+\ first derivatives' |W_d| and |W_e|, sd and se their bounds.
+: SECOND-RULE ( r r r r r r r r -- r )
+   {: a:r w:r wd:r se:r we:r sd:r c:r m:r :}
+   wd se MUL-UP  we sd MUL-UP ADD-UP  w c MUL-UP ADD-UP
+   a ADD-UP  m DIV-UP SOUND ;
+
+\ A span's poles as the m rows of w poles from first on, rows nv apart.
+: SURFACE-PATCH ( ^knots ^knots n n -- n n n n )
+   {: ku:^ kv:^ su:n sv:n :}
+   ku su FIRST-POLE kv POLES *  kv sv FIRST-POLE +
+   kv POLES  ku KNOTS-DEGREE @ 1+  kv KNOTS-DEGREE @ 1+ ;
+
+: CURVE-PATCH ( ^knots n -- n n n n )
+   {: k:^ s:n :}
+   k s FIRST-POLE 1 1 k KNOTS-DEGREE @ 1+ ;
+
+\ The largest |A'| and |W'|, then |A''| and |W''|, over span s.
+: CURVE-REACHES ( ^knots ^net n -- r r r r )
+   {: k:^ nt:^ s:n :}
+   0.0 0.0  k s 1 INDICES swap ?do
+      i 0 nt k 1 U-STEP  0 D-OUT FOLD
+   loop
+   0.0 0.0  k s 2 INDICES swap ?do
+      i 0 nt k 1 UU-STEP  0 D-OUT FOLD
+   loop ;
+
+\ |W_u| and S_u's bound, then |W_v| and S_v's, then the farthest
+\ |P - o| and the least weight, over span (su, sv).
+: SLOPES ( ^knots ^knots ^net n n -- r r r r r r )
+   {: ku:^ kv:^ nt:^ su:n sv:n :}
+   kv POLES {: nv:n :}
+   nt ku kv su sv SURFACE-PATCH HULL {: c:r m:r :}
+   ku kv su sv 1 0 [: nt ku nv U-STEP ;] OVER-SPAN {: au:r wu:r :}
+   ku kv su sv 0 1 [: nt kv nv V-STEP ;] OVER-SPAN {: av:r wv:r :}
+   wu au wu c m FIRST-RULE  wv av wv c m FIRST-RULE  c m ;
+
+\ The bounds on |S_uu|, |S_uv| and |S_vv| over span (su, sv).
+: PATCH-BOUNDS ( ^knots ^knots ^net n n -- r r r )
+   {: ku:^ kv:^ nt:^ su:n sv:n :}
+   kv POLES {: nv:n :}
+   ku kv su sv 2 0 [: nt ku nv UU-STEP ;] OVER-SPAN
+   ku kv su sv 1 1 [: nt ku kv nv UV-STEP ;] OVER-SPAN
+   ku kv su sv 0 2 [: nt kv nv VV-STEP ;] OVER-SPAN
+   {: auu:r wuu:r auv:r wuv:r avv:r wvv:r :}
+   nt NET-RATIONAL @ 0= if auu auv avv exit then
+   ku kv nt su sv SLOPES {: wu:r bu:r wv:r bv:r c:r m:r :}
+   auu wuu wu bu wu bu c m SECOND-RULE
+   auv wuv wu bv wv bu c m SECOND-RULE
+   avv wvv wv bv wv bv c m SECOND-RULE ;
+
+public
+
+\ The ends of the knot span that holds t, the one CURVE-AT reads at t:
+\ the last nonempty one at the range's end, t first moved into one
+\ period when periodic. Rejects t as CURVE-AT does (E-PARAMETER).
+: SPAN-ENDS ( ^knots r -- r r )
+   {: k:^ t:r :}
+   k t SPAN drop  k KNOTS-FLAT @ REALS {: s:n f:^ :}
+   f s CELL@  f s 1+ CELL@ ;
+
+\ Upper bounds on |C'| and on |C''| over the span that holds t, never
+\ below their exact maxima there. Rejects as CURVE-AT does.
+: CURVE-SPAN-BOUNDS ( ^knots ^net r -- r r )
+   {: k:^ nt:^ t:r :}
+   nt NET-COUNT @ k POLES <> if E-POLE-COUNT throw then
+   k t SPAN drop {: s:n :}
+   nt k s CURVE-PATCH CENTRE!
+   k nt s CURVE-REACHES {: a1:r w1:r a2:r w2:r :}
+   nt NET-RATIONAL @ 0= if a1 a2 exit then
+   nt k s CURVE-PATCH HULL {: c:r m:r :}
+   a1 w1 c m FIRST-RULE {: b1:r :}
+   b1  a2 w2 w1 b1 w1 b1 c m SECOND-RULE ;
+
+\ Upper bounds on |S_uu|, |S_uv| and |S_vv| over the span that holds
+\ (u, v), as CURVE-SPAN-BOUNDS's. Rejects as SURFACE-AT does.
+: SURFACE-SPAN-BOUNDS ( ^knots ^knots ^net r r -- r r r )
+   {: ku:^ kv:^ nt:^ u:r v:r :}
+   nt NET-COUNT @ ku POLES kv POLES * <> if E-POLE-COUNT throw then
+   ku u SPAN drop  kv v SPAN drop {: su:n sv:n :}
+   nt ku kv su sv SURFACE-PATCH CENTRE!
+   ku kv nt su sv PATCH-BOUNDS ;
 
 ;package

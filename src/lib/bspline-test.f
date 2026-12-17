@@ -27,7 +27,14 @@
 \ curves turn within a radius: a rational quarter circle of radius 10 on
 \ each side, and scaled by 2^200, a line, a cubic with an inflection about
 \ its least radii, a cusp and a stop where the derivative is 0, and a
-\ narrow peak evenly spaced samples miss. Each rejection by its code.
+\ narrow peak evenly spaced samples miss. Span bounds against the true
+\ maxima: a line, the rational quarter circle and a quarter cylinder and
+\ sphere octant in closed form, a two-span cubic and a bilinear and
+\ two-span bicubic patch by five-point differences of CURVE-AT's and
+\ SURFACE-AT's derivatives. Each bound lies at or above its maximum and
+\ within the slack its test states: under 1.13 times it for a net that
+\ is not rational, the quotient rule's 1.84 to 6.23 for a rational one,
+\ and 10 for the cylinder's S_uv, which is 0. Each rejection by its code.
 require src/lib/test/assert.f
 require src/lib/bspline.f
 require src/lib/fmath.f
@@ -948,11 +955,338 @@ TYPED-VARIABLE RN BSPLINE:net
    PLANE-NEAREST BILINEAR-NEAREST SADDLE-NEAREST CYLINDER-NEAREST
    SPANS-NEAREST BAD-SURFACE-NEAREST ;
 
+\ ---- span bounds
+
+9 SPAN-CELLS: ARC-A
+9 SPAN-CELLS: ARC-B
+
+: GET ( SPAN:span<n> n -- r ) SPAN:CELL@ BITS ;
+
+\ 2^-40: the reference's rounding, relative, and the rounding a bound on
+\ an exact 0 may carry.
+: ROUNDING ( -- r ) 1.0 -40 FMATH:LDEXP ;
+
+\ Whether bound covers want, the true maximum sampled, less its
+\ ROUNDING, and stays within slack times it.
+: COVERS ( r r r -- )
+   {: bound:r want:r slack:r :}
+   bound  want 1.0 ROUNDING f- f*  f>= TTRUE
+   bound want slack f* f<= TTRUE ;
+
+\ A bound on a derivative that is 0: at least 0, at most most.
+: ZERO-COVER ( r r -- )
+   {: bound:r most:r :}
+   bound 0.0 f>= TTRUE  bound most f<= TTRUE ;
+
+\ a as the rational quarter circle of radius r about 0: poles (r, 0),
+\ (r, r) and (0, r), x y w each, weights 1, sqrt(2)/2 and 1.
+: QUARTER! ( SPAN:span<n> r -- )
+   {: a r:r :}
+   r a 0 PUT  0.0 a 1 PUT  1.0 a 2 PUT
+   r a 3 PUT  r a 4 PUT  HALF-ROOT2 a 5 PUT
+   0.0 a 6 PUT  r a 7 PUT  1.0 a 8 PUT ;
+
+\ Bernstein quadratic k's derivative of order o at t.
+: B2 ( r n n -- r )
+   {: t:r k:n o:n :}
+   1.0 t f- {: s:r :}
+   o 0= if
+      k 0= if s s f* exit then
+      k 1 = if 2.0 t f* s f* exit then
+      t t f* exit
+   then
+   o 1 = if
+      k 0= if -2.0 s f* exit then
+      k 1 = if 2.0 4.0 t f* f- exit then
+      2.0 t f* exit
+   then
+   k 1 = if -4.0 else 2.0 then ;
+
+\ The order o derivative at t of the arc's sum of B_k w_k x_k, its
+\ coordinate c, or of B_k w_k for c 2.
+: ARC-SUM ( SPAN:span<n> r n n -- r )
+   {: a t:r c:n o:n :}
+   0.0 3 0 ?do
+      a i 3 * 2 + GET  c 2 < if a i 3 * c + GET f* then
+      t i o B2 f* f+
+   loop ;
+
+\ Coordinate c of the arc's C, C' and C'' at t in closed form:
+\ C = A/W, C' = (A' - W' C)/W, C'' = (A'' - 2 W' C' - W'' C)/W.
+: ARC-AT ( SPAN:span<n> r n -- r r r )
+   {: a t:r c:n :}
+   a t c 0 ARC-SUM  a t c 1 ARC-SUM  a t c 2 ARC-SUM {: p0:r p1:r p2:r :}
+   a t 2 0 ARC-SUM  a t 2 1 ARC-SUM  a t 2 2 ARC-SUM {: w0:r w1:r w2:r :}
+   p0 w0 f/ {: x:r :}
+   p1 w1 x f* f- w0 f/ {: dx:r :}
+   x dx  p2 2.0 w1 f* dx f* f- w2 x f* f- w0 f/ ;
+
+\ The arc's C, C' and C'' at t, x and y each.
+: ARC-XY ( SPAN:span<n> r -- r r r r r r )
+   {: a t:r :}
+   a t 0 ARC-AT  a t 1 ARC-AT {: x:r dx:r ddx:r y:r dy:r ddy:r :}
+   x y dx dy ddx ddy ;
+
+\ The arc of ARC-A into NT over KU, at height 0.
+: ARC-NET ( -- )
+   2 BEZIER-KNOTS!
+   3 0 ?do
+      ARC-A i 3 * GET ARC-A i 3 * 1+ GET 0.0 i XYZ
+      ARC-A i 3 * 2 + GET WEIGHTS i PUT
+   loop
+   POINTS 9 PREFIX WEIGHTS 3 PREFIX NT BSPLINE:NET! ;
+
+\ (a - 8 b + 8 c - d)/12h, the five-point derivative from f at t - 2h,
+\ t - h, t + h and t + 2h: exact for a quartic but for rounding.
+: FIVE ( r r r r r -- r )
+   {: a:r b:r c:r d:r h:r :}
+   a d f-  c b f- 8.0 f* f+  12.0 h f* f/ ;
+
+\ |f'(t)| by FIVE, f the vector q answers.
+: FD5 ( r r [ r -- r r r ] -- r )
+   {: t:r h:r q :}
+   t h 2.0 f* f- q execute {: ax:r ay:r az:r :}
+   t h f- q execute {: bx:r by:r bz:r :}
+   t h f+ q execute {: cx:r cy:r cz:r :}
+   t h 2.0 f* f+ q execute {: dx:r dy:r dz:r :}
+   ax bx cx dx h FIVE  ay by cy dy h FIVE  az bz cz dz h FIVE
+   FMATH:HYPOT3 ;
+
+\ The curve's C' at t.
+: SLOPE-AT ( r -- r r r )
+   {: t:r :}
+   KU NT t BSPLINE:CURVE-AT {: x:r y:r z:r dx:r dy:r dz:r :}
+   dx dy dz ;
+
+\ A cubic along a line, poles (k, k, 0): C' is (3, 3, 0) and C'' 0, each
+\ bound within rounding.
+: LINE-BOUNDS ( -- )
+   3 BEZIER-KNOTS!  4 0 ?do i s>f i s>f 0.0 i XYZ loop  4 PLAIN-NET
+   KU NT 0.5 BSPLINE:CURVE-SPAN-BOUNDS {: c1:r c2:r :}
+   c1 3.0 3.0 0.0 FMATH:HYPOT3 1.000001 COVERS
+   c2 ROUNDING ZERO-COVER ;
+
+\ The quarter circle of radius 10 at t in closed form, which agrees with
+\ CURVE-AT and turns on radius 10: |C'| and |C''|.
+: CIRCLE-SAMPLE ( r -- r r )
+   {: t:r :}
+   ARC-A t ARC-XY {: x:r y:r dx:r dy:r ddx:r ddy:r :}
+   t SLOPE-AT drop {: sx:r sy:r :}
+   sx dx ROUNDING 20.0 f* NEAR  sy dy ROUNDING 20.0 f* NEAR
+   dx dy 0.0 FMATH:HYPOT3  ddx ddy 0.0 FMATH:HYPOT3 {: v:r a:r :}
+   dx ddy f* dy ddx f* f-  v v f* v f* f/  0.1 ROUNDING NEAR
+   v a ;
+
+\ Its largest |C'| and |C''| over 4097 parameters against the bounds.
+: CIRCLE-BOUNDS ( -- )
+   ARC-A 10.0 QUARTER!  ARC-NET
+   0.0 0.0  4097 0 ?do
+      i s>f 4096.0 f/ CIRCLE-SAMPLE {: v0:r a0:r v1:r a1:r :}
+      v0 v1 FMATH:FMAX  a0 a1 FMATH:FMAX
+   loop {: v:r a:r :}
+   KU NT 0.25 BSPLINE:CURVE-SPAN-BOUNDS {: c1:r c2:r :}
+   c1 v 1.84 COVERS  c2 a 3.3 COVERS ;
+
+\ A cubic over knots 0 0 0 0 1 3 3 3 3, two spans.
+: CUBIC! ( -- )
+   4 0 ?do 0.0 i SET-KNOT  3.0 i 5 + SET-KNOT loop  1.0 4 SET-KNOT
+   KNOTS-U 9 PREFIX 3 false KU BSPLINE:KNOTS!
+   0.0 0.0 0.0 0 XYZ  1.0 2.0 0.0 1 XYZ  3.0 3.0 1.0 2 XYZ
+   4.0 1.0 0.0 3 XYZ  6.0 0.0 2.0 4 XYZ  5 PLAIN-NET ;
+
+\ Parameter k of n from lo to hi, 2h inside its ends.
+: INSIDE ( r r r n n -- r )
+   {: lo:r hi:r h:r k:n n:n :}
+   hi lo f- h 4.0 f* f-  k s>f f* n s>f f/  lo f+  h 2.0 f* f+ ;
+
+\ The largest |C'|, from CURVE-AT, and |C''|, by FD5 of it, at 257
+\ parameters of the span from lo to hi, h 2^-10 of its length.
+: SPAN-SAMPLES ( r r -- r r )
+   {: lo:r hi:r :}
+   hi lo f- 1024.0 f/ {: h:r :}
+   0.0 0.0  257 0 ?do
+      lo hi h i 256 INSIDE {: v:r a:r t:r :}
+      t SLOPE-AT FMATH:HYPOT3 v FMATH:FMAX
+      t h [: SLOPE-AT ;] FD5 a FMATH:FMAX
+   loop ;
+
+\ The bounds over the span that holds t against its samples.
+: CUBIC-SPAN ( r r r -- )
+   {: t:r s1:r s2:r :}
+   KU t BSPLINE:SPAN-ENDS SPAN-SAMPLES {: v:r a:r :}
+   KU NT t BSPLINE:CURVE-SPAN-BOUNDS {: c1:r c2:r :}
+   c1 v s1 COVERS  c2 a s2 COVERS ;
+
+\ The span at a knot is the one after it, at the range's end the last.
+: CUBIC-BOUNDS ( -- )
+   CUBIC!
+   KU 1.0 BSPLINE:SPAN-ENDS {: lo:r hi:r :}  lo 1.0 SAME  hi 3.0 SAME
+   KU 3.0 BSPLINE:SPAN-ENDS {: lo2:r hi2:r :}  lo2 1.0 SAME  hi2 3.0 SAME
+   0.5 1.004 1.004 CUBIC-SPAN  2.0 1.004 1.004 CUBIC-SPAN ;
+
+: V-KNOT ( r n -- ) {: x:r k:n :} x KNOTS-V k PUT ;
+
+: SU-AT ( r r -- r r r )
+   {: u:r v:r :}
+   KU KV NT u v BSPLINE:SURFACE-AT
+   {: x:r y:r z:r xu:r yu:r zu:r xv:r yv:r zv:r :}
+   xu yu zu ;
+: SV-AT ( r r -- r r r )
+   {: u:r v:r :}
+   KU KV NT u v BSPLINE:SURFACE-AT
+   {: x:r y:r z:r xu:r yu:r zu:r xv:r yv:r zv:r :}
+   xv yv zv ;
+\ S_u and S_v at (u, v) from v then u.
+: SU-V ( r r -- r r r ) {: v:r u:r :} u v SU-AT ;
+: SV-V ( r r -- r r r ) {: v:r u:r :} u v SV-AT ;
+
+\ |S_uu|, |S_uv| and |S_vv| at (u, v) by FD5 of SURFACE-AT's S_u and S_v.
+: BENDS-AT ( r r r r -- r r r )
+   {: u:r v:r hu:r hv:r :}
+   u hu [: v SU-AT ;] FD5  v hv [: u SU-V ;] FD5  v hv [: u SV-V ;] FD5 ;
+
+\ Their largest over 33 by 33 parameters of the span from (ulo, vlo) to
+\ (uhi, vhi), h 2^-10 of its sides.
+: PATCH-SAMPLES ( r r r r -- r r r )
+   {: ulo:r uhi:r vlo:r vhi:r :}
+   uhi ulo f- 1024.0 f/  vhi vlo f- 1024.0 f/ {: hu:r hv:r :}
+   0.0 0.0 0.0  33 0 ?do 33 0 ?do
+      ulo uhi hu j 32 INSIDE  vlo vhi hv i 32 INSIDE  hu hv BENDS-AT
+      {: m1:r m2:r m3:r b1:r b2:r b3:r :}
+      m1 b1 FMATH:FMAX  m2 b2 FMATH:FMAX  m3 b3 FMATH:FMAX
+   loop loop ;
+
+\ The bounds at (u, v) against the samples of its span.
+: PATCH-COVERS ( r r r r r -- )
+   {: u:r v:r s1:r s2:r s3:r :}
+   KU u BSPLINE:SPAN-ENDS  KV v BSPLINE:SPAN-ENDS  PATCH-SAMPLES
+   {: uu:r uv:r vv:r :}
+   KU KV NT u v BSPLINE:SURFACE-SPAN-BOUNDS {: bu:r bm:r bv:r :}
+   bu uu s1 COVERS  bm uv s2 COVERS  bv vv s3 COVERS ;
+
+\ A bilinear patch over u knots 0 0 2 2 and v knots 0 0 1 1: S_uu and
+\ S_vv are 0 and S_uv (P11 - P10 - P01 + P00)/2 = (0, 0, 1.5).
+: BILINEAR-BOUNDS ( -- )
+   0.0 0 SET-KNOT 0.0 1 SET-KNOT 2.0 2 SET-KNOT 2.0 3 SET-KNOT
+   0.0 0 V-KNOT 0.0 1 V-KNOT 1.0 2 V-KNOT 1.0 3 V-KNOT
+   KNOTS-U 4 PREFIX 1 false KU BSPLINE:KNOTS!
+   KNOTS-V 4 PREFIX 1 false KV BSPLINE:KNOTS!
+   0.0 0.0 0.0 0 XYZ  0.0 1.0 1.0 1 XYZ
+   2.0 0.0 -1.0 2 XYZ  2.0 1.0 3.0 3 XYZ  4 PLAIN-NET
+   KU KV NT 1.0 0.5 BSPLINE:SURFACE-SPAN-BOUNDS {: uu:r uv:r vv:r :}
+   uu ROUNDING ZERO-COVER  uv 1.5 1.000001 COVERS
+   vv ROUNDING ZERO-COVER ;
+
+\ A bicubic over u knots 0 0 0 0 1 2.5 2.5 2.5 2.5 and v knots
+\ 0 0 0 0 0.5 0.5 0.5 0.5: pole (i, j) at (i, j, (3i + 5j mod 7)/2),
+\ each span against FD5, exact for its polynomials but for rounding.
+: BICUBIC-BOUNDS ( -- )
+   4 0 ?do
+      0.0 i SET-KNOT 2.5 i 5 + SET-KNOT  0.0 i V-KNOT 0.5 i 4 + V-KNOT
+   loop  1.0 4 SET-KNOT
+   KNOTS-U 9 PREFIX 3 false KU BSPLINE:KNOTS!
+   KNOTS-V 8 PREFIX 3 false KV BSPLINE:KNOTS!
+   5 0 ?do 4 0 ?do
+      j s>f i s>f  j 3 * i 5 * + 7 mod s>f 2.0 f/  j 4 * i + XYZ
+   loop loop  20 PLAIN-NET
+   0.5 0.25 1.13 1.02 1.02 PATCH-COVERS
+   2.0 0.25 1.08 1.02 1.02 PATCH-COVERS ;
+
+\ The largest |C''| of ARC-A over 4097 parameters.
+: ARC-BEND ( -- r )
+   0.0 4097 0 ?do
+      ARC-A i s>f 4096.0 f/ ARC-XY {: x:r y:r dx:r dy:r ddx:r ddy:r :}
+      ddx ddy 0.0 FMATH:HYPOT3 FMATH:FMAX
+   loop ;
+
+\ A quarter cylinder of radius 3 and height 5: ARC-A along u, degree 1
+\ along v; S_uu is the arc's C'', S_uv and S_vv 0.
+: CYLINDER-BOUNDS ( -- )
+   ARC-A 3.0 QUARTER!
+   3 0 ?do 0.0 i SET-KNOT 1.0 i 3 + SET-KNOT loop
+   0.0 0 V-KNOT 0.0 1 V-KNOT 1.0 2 V-KNOT 1.0 3 V-KNOT
+   KNOTS-U 6 PREFIX 2 false KU BSPLINE:KNOTS!
+   KNOTS-V 4 PREFIX 1 false KV BSPLINE:KNOTS!
+   3 0 ?do 2 0 ?do
+      ARC-A j 3 * GET  ARC-A j 3 * 1+ GET  i s>f 5.0 f*  j 2 * i + XYZ
+      ARC-A j 3 * 2 + GET WEIGHTS j 2 * i + PUT
+   loop loop
+   POINTS 18 PREFIX WEIGHTS 6 PREFIX NT BSPLINE:NET!
+   KU KV NT 0.5 0.5 BSPLINE:SURFACE-SPAN-BOUNDS {: uu:r uv:r vv:r :}
+   uu ARC-BEND 3.9 COVERS  uv 10.001 ZERO-COVER  vv ROUNDING ZERO-COVER ;
+
+\ A sphere octant of radius 2: the meridian ARC-A from (2, 0) to (0, 2)
+\ in x z along u, turned by the unit arc ARC-B along v, pole (i, j) at
+\ (mx_i ex_j, mx_i ey_j, mz_i) and weight a_i b_j.
+: SPHERE! ( -- )
+   ARC-A 2.0 QUARTER!  ARC-B 1.0 QUARTER!
+   3 0 ?do
+      0.0 i SET-KNOT 1.0 i 3 + SET-KNOT  0.0 i V-KNOT 1.0 i 3 + V-KNOT
+   loop
+   KNOTS-U 6 PREFIX 2 false KU BSPLINE:KNOTS!
+   KNOTS-V 6 PREFIX 2 false KV BSPLINE:KNOTS!
+   3 0 ?do 3 0 ?do
+      ARC-A j 3 * GET  ARC-A j 3 * 1+ GET {: mx:r mz:r :}
+      mx ARC-B i 3 * GET f*  mx ARC-B i 3 * 1+ GET f*  mz  j 3 * i + XYZ
+      ARC-A j 3 * 2 + GET ARC-B i 3 * 2 + GET f*  WEIGHTS j 3 * i + PUT
+   loop loop
+   POINTS 27 PREFIX WEIGHTS 9 PREFIX NT BSPLINE:NET! ;
+
+\ S = (M_x E, M_z) at (u, v), which SURFACE-AT's point agrees with, so
+\ |S_uu| = |(M_x'' E, M_z'')|, |S_uv| = |M_x' E'| and |S_vv| = |M_x E''|.
+: SPHERE-AT ( r r -- r r r )
+   {: u:r v:r :}
+   ARC-A u ARC-XY {: mx:r mz:r dmx:r dmz:r ddmx:r ddmz:r :}
+   ARC-B v ARC-XY {: ex:r ey:r dex:r dey:r ddex:r ddey:r :}
+   KU KV NT u v BSPLINE:SURFACE-AT 2drop 2drop 2drop {: x:r y:r z:r :}
+   ROUNDING 4.0 f* {: tol:r :}
+   x mx ex f* tol NEAR  y mx ey f* tol NEAR  z mz tol NEAR
+   ddmx ex f* ddmx ey f* ddmz FMATH:HYPOT3
+   dmx dex f* dmx dey f* 0.0 FMATH:HYPOT3
+   mx ddex f* mx ddey f* 0.0 FMATH:HYPOT3 ;
+
+: SPHERE-BOUNDS ( -- )
+   SPHERE!
+   0.0 0.0 0.0  65 0 ?do 65 0 ?do
+      j s>f 64.0 f/ i s>f 64.0 f/ SPHERE-AT
+      {: m1:r m2:r m3:r b1:r b2:r b3:r :}
+      m1 b1 FMATH:FMAX  m2 b2 FMATH:FMAX  m3 b3 FMATH:FMAX
+   loop loop {: uu:r uv:r vv:r :}
+   KU KV NT 0.5 0.5 BSPLINE:SURFACE-SPAN-BOUNDS {: bu:r bm:r bv:r :}
+   bu uu 6.13 COVERS  bm uv 6.23 COVERS  bv vv 6.13 COVERS ;
+
+\ The periodic circle's knots: 13.75 moved three periods down lies in [1, 2].
+: PERIODIC-ENDS ( -- )
+   0.0 KNOTS-U 0 PUT  1 DOUBLES!  4.0 KNOTS-U 11 PUT
+   KNOTS-U 12 PREFIX 2 true KU BSPLINE:KNOTS!
+   KU 13.75 BSPLINE:SPAN-ENDS {: lo:r hi:r :}  lo 1.0 SAME  hi 2.0 SAME ;
+
+\ After SPHERE-BOUNDS, with KV's 3 poles, a net of another count and a
+\ parameter outside the range; a pole at infinity bounds nothing.
+: BAD-SPAN-BOUNDS ( -- )
+   3 BEZIER-KNOTS!
+   4 0 ?do i s>f 0.0 0.0 i XYZ loop  INF 0.0 0.0 1 XYZ  4 PLAIN-NET
+   KU NT 0.5 BSPLINE:CURVE-SPAN-BOUNDS {: c1:r c2:r :}
+   c1 INF SAME  c2 INF SAME
+   2 PLAIN-NET
+   [: KU NT 0.5 BSPLINE:CURVE-SPAN-BOUNDS 2drop ;]
+   BSPLINE:E-POLE-COUNT TTHROWSQ
+   [: KU KV NT 0.5 0.5 BSPLINE:SURFACE-SPAN-BOUNDS 2drop drop ;]
+   BSPLINE:E-POLE-COUNT TTHROWSQ
+   4 PLAIN-NET
+   [: KU NT 1.5 BSPLINE:CURVE-SPAN-BOUNDS 2drop ;]
+   BSPLINE:E-PARAMETER TTHROWSQ
+   [: KU 1.5 BSPLINE:SPAN-ENDS 2drop ;] BSPLINE:E-PARAMETER TTHROWSQ ;
+
+: SPAN-BOUNDS ( -- )
+   LINE-BOUNDS CIRCLE-BOUNDS CUBIC-BOUNDS PERIODIC-ENDS BILINEAR-BOUNDS
+   BICUBIC-BOUNDS CYLINDER-BOUNDS SPHERE-BOUNDS BAD-SPAN-BOUNDS ;
+
 public
 : RUN ( -- )
    T-RESET
    BEZIERS END-POLE CIRCLES FLAT SEAM RANDOM THROUGHS REJECTIONS SPLITS
-   NEARESTS SURFACE-NEARESTS TURNINGS T-REPORT ;
+   NEARESTS SURFACE-NEARESTS TURNINGS SPAN-BOUNDS T-REPORT ;
 
 ;package
 
