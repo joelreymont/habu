@@ -673,6 +673,13 @@ ARCHES TYPED-BUFFER EMIT-STORE-LAST-XT [ vreg vreg n width -- ]
 \ EMIT-STORE where no later word reads a, which may then hold any value.
 : EMIT-STORE-LAST ( vreg vreg n width -- ) CUR @ EMIT-STORE-LAST-XT @ execute ;
 
+\ EMIT-STORE, or EMIT-STORE-LAST when last, of the literal 0 from the target's
+\ zero register. EMIT-STORE-ZERO?: the target has one.
+ARCHES TYPED-BUFFER EMIT-STORE-ZERO-XT [ vreg n width bool -- ]
+: EMIT-STORE-ZERO ( vreg n width bool -- )
+   CUR @ EMIT-STORE-ZERO-XT @ FILLED execute ;
+: EMIT-STORE-ZERO? ( -- bool ) CUR @ EMIT-STORE-ZERO-XT @ CALLABLE>N 0<> ;
+
 \ ---- calls -------------------------------------------------------------------
 ARCHES TYPED-BUFFER EMIT-CALL-XT [ n n -- ]
 ARCHES TYPED-BUFFER EMIT-TAIL-XT [ n n -- ]

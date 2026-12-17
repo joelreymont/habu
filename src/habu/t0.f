@@ -825,9 +825,20 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
    fl CLASS if TOP true RELABEL  a RELEASE else TOP WRITE-TARGET then {: d:vreg :}
    d a off w EMIT-LOAD ;
 
+\ Whether entry k is a literal whose bits are 0 (0.0 too, never -0.0) and the target stores it from a zero register.
+: ZERO-STORE? ( n -- bool ) {: k:n :}
+   k CONST?  k VS-VAL @ 0=  and  EMIT-STORE-ZERO? and ;
+
+\ STORE of the literal 0 the second entry holds (ZERO-STORE?).
+: STORE-ZERO ( width -- ) {: w:width :}
+   TOP w MAT-ADDR {: a:vreg off:n :}
+   REMOVE2
+   a off w  a SPENT?  EMIT-STORE-ZERO ;
+
 \ A whole cell's value stores from the class it is in.
 : STORE ( width -- ) {: w:width :}
    2 ENSURE
+   TOP 1- ZERO-STORE? if w STORE-ZERO exit then
    w WIDTH>N CELL = if TOP 1- MAT-ANY else TOP 1- MAT then
    TOP w MAT-ADDR {: s:vreg a:vreg off:n :}
    REMOVE2
@@ -2067,9 +2078,14 @@ SCRATCH-VARIABLE EXEC-START
       p w 1- i - CELL-PLACE {: off:n cw:width flag:bool :}
       1 ENSURE
       flag if BOOL-TRUTH then
-      cw WIDTH>N CELL = if TOP MAT-ANY else TOP MAT then {: s:vreg :}
-      r off cw REACH {: disp:n :}
-      s r disp cw EMIT-STORE
+      TOP ZERO-STORE? if
+         r off cw REACH {: disp:n :}
+         r disp cw false EMIT-STORE-ZERO
+      else
+         cw WIDTH>N CELL = if TOP MAT-ANY else TOP MAT then {: s:vreg :}
+         r off cw REACH {: disp:n :}
+         s r disp cw EMIT-STORE
+      then
       TOP REMOVE
    loop drop
    r RELEASE ;

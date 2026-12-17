@@ -78,7 +78,7 @@ ENGINE-GPR:A64-INDEX constant IDX
 9 constant CB-ID                      \ x9, the stub's slot for its thunk
 4 constant INSN                       \ the bytes of one instruction word
 31 constant SP                        \ as a base or an add/sub operand
-31 constant XZR                       \ as a source or a destination
+31 constant XZR                       \ as a store's data register
 4 constant REC-ARG                    \ x4, a reading quotation's record on entry
 0 constant FA                         \ d0, a float exchange's temporary
 
@@ -552,9 +552,12 @@ variable PEEP-P
    s FLOAT? if s DREG DSP k CELL * ENC-STRDPOST W exit then
    s REG k PUSH-R ;
 
-: PUSH-LIT ( n n -- ) {: v:n k:n :}
-   v TMP LIT-R
-   TMP k PUSH-R ;
+\ A literal goes through x16, or from xzr for 0.
+: LIT-SRC ( n -- n ) {: v:n :}
+   v 0= if XZR exit then
+   v TMP LIT-R  TMP ;
+
+: PUSH-LIT ( n n -- ) {: v:n k:n :}  v LIT-SRC k PUSH-R ;
 
 \ The stack pointer moved down k cells, then the cell there loaded: one
 \ pre-index `ldr` while the move fits its offset.
@@ -574,8 +577,7 @@ variable PEEP-P
 \ The address first, since its fallback uses x16 too, then the value.
 : SPILL-LIT ( n n -- ) {: v:n k:n :}
    DSP k CELL * ADDRESS {: b:n o:n :}
-   v TMP LIT-R
-   TMP b o true ACCESS ;
+   v LIT-SRC b o true ACCESS ;
 
 : FILL ( vreg n -- )
    {: d:vreg k:n :}
@@ -857,25 +859,37 @@ variable PEEP-P
    n 4 = if rt rb off ENC-LDRW W exit then
    rt rb off ENC-LDR W ;
 
+\ An n-byte store of register rt at a plus off.
+: STORE-AT ( n vreg n n -- ) {: rt:n a:vreg off:n n:n :}
+   a REG {: ra:n :}
+   n 1 = if rt ra off ENC-STRB W exit then
+   n 2 = if rt ra off ENC-STRH W exit then
+   n 4 = if rt ra off ENC-STRW W exit then
+   rt ra off ENC-STR W ;
+
 : STORE ( vreg vreg n width -- )
    {: s:vreg a:vreg off:n w:width :}
    w WIDTH>N {: n:n :}
-   n 1 = if s REG a REG off ENC-STRB W exit then
-   n 2 = if s REG a REG off ENC-STRH W exit then
-   n 4 = if s REG a REG off ENC-STRW W exit then
-   s FLOAT? if s DREG a REG off ENC-STRD W exit then
-   s REG a REG off ENC-STR W ;
+   n 8 = s FLOAT? and if s DREG a REG off ENC-STRD W exit then
+   s REG a off n STORE-AT ;
 
-\ A store to the sum of the add just emitted, the add's register a not read
-\ after, at its base and index; a float's stores as STORE.
-: STORE-LAST ( vreg vreg n width -- )
-   {: s:vreg a:vreg off:n w:width :}
-   w WIDTH>N {: n:n :}
-   s FLOAT? 0=  off 0= and if
-      s REG a REG {: rt:n ra:n :}
+\ STORE-AT where no later word reads a: at the base and index of the add just
+\ emitted that made a, the add cut.
+: STORE-LAST-AT ( n vreg n n -- ) {: rt:n a:vreg off:n n:n :}
+   a REG {: ra:n :}
+   off 0= if
       rt ra <>  ra n INDEXED? and if rt n STORE-RR exit then
    then
-   s a off w STORE ;
+   rt a off n STORE-AT ;
+
+: STORE-LAST ( vreg vreg n width -- )
+   {: s:vreg a:vreg off:n w:width :}
+   s FLOAT? if s a off w STORE exit then
+   s REG a off w WIDTH>N STORE-LAST-AT ;
+
+: STORE-ZERO ( vreg n width bool -- ) {: a:vreg off:n w:width last:bool :}
+   last if XZR a off w WIDTH>N STORE-LAST-AT exit then
+   XZR a off w WIDTH>N STORE-AT ;
 
 : ATOMIC-FETCH ( vreg vreg -- ) {: d:vreg a:vreg :}  d REG a REG ENC-LDAR W ;
 : ATOMIC-FETCH32 ( vreg vreg -- ) {: d:vreg a:vreg :}  d REG a REG ENC-LDARW W ;
@@ -1130,6 +1144,7 @@ variable PEEP-P
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !
    ['] STORE-LAST k EMIT-STORE-LAST-XT !
+   ['] STORE-ZERO k EMIT-STORE-ZERO-XT !
    ['] TOR k EMIT-TOR-XT !
    ['] RFROM k EMIT-RFROM-XT !
    ['] RFETCH k EMIT-RFETCH-XT !
