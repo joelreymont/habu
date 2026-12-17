@@ -5012,7 +5012,7 @@ private
    {: src:str path:str label:str entry:bool :}
    COMPOSE-ON @ 0<> IF entry COMPOSE-NESTED THEN
    0 FAULT-U !  0 DISCOVERY-STOPPED !
-   [: SOURCE-ROOT:CANON-OS ;] [: QUIET-READ ;] SOURCE-INPUT:USE
+   ['] SOURCE-ROOT:CANON-OS [: QUIET-READ ;] SOURCE-INPUT:USE
    entry ENTRY-TEXT !
    [: src path label SOURCE-COMPOSE-LABELED-IN-SCOPE ;]
    catch {: rc:n :}

@@ -114,6 +114,21 @@ private
    TARGET TARGET-U @ >str included
    SOURCE-ROOT-COUNT:LOADED @ 113 T= RESTORED ;
 
+\ Required again after its link moves, one spelling loads the link's new target.
+: RELINKED ( -- )
+   s" a spelling required again after its link moves loads the new target" T-LABEL
+   0 SOURCE-ROOT-COUNT:LOADED !
+   s" src/first.f" A-PATH 1000 BUMP-TEXT FS:WRITE-ALL
+   s" src/second.f" A-PATH 10000 BUMP-TEXT FS:WRITE-ALL
+   s" src/turn.f" A-PATH LINK LINK-U COPY!
+   s" first.f" LINK LINK-U @ >str FS:MAKE-SYMLINK
+   A$ [: s" src/turn.f" required ;] SOURCE-ROOT:WITH
+   SOURCE-ROOT-COUNT:LOADED @ 1000 T=
+   LINK LINK-U @ >str FS:REMOVE-FILE
+   s" second.f" LINK LINK-U @ >str FS:MAKE-SYMLINK
+   A$ [: s" src/turn.f" required ;] SOURCE-ROOT:WITH
+   SOURCE-ROOT-COUNT:LOADED @ 11000 T= RESTORED ;
+
 : PROVIDED-MISSING ( -- )
    s" absent.f" A-PATH provided
    s" ./absent.f" A-PATH required
@@ -459,7 +474,7 @@ create JOIN-SRC JOIN-WORK allot
 public
 : RUN ( -- )
    T-RESET PREP
-   LOAD-ENTRIES ALIASES PROVIDED-MISSING THROW-RESTORES NUL-REJECTED READ-NUL
+   LOAD-ENTRIES ALIASES RELINKED PROVIDED-MISSING THROW-RESTORES NUL-REJECTED READ-NUL
    CANON-NUL CANON-RELATIVE READ-LONG WITH-EMPTY WITH-OPENS WITH-LONG DISCOVERY DEEP-LOADS
    LARGE-LOADS ABS-DOTDOT DEEP-EVALS
    ENGINE-ALIASES JOIN-ROOM DIRNAMES

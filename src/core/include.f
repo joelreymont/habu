@@ -242,6 +242,7 @@ EXPORT LOADER:LOADER-PATH-RECORD
 EXPORT LOADER:LOADER-PATH-STOP
 EXPORT REQUIRE-REG:REQUIRE-BASE
 private
+EXPORT SOURCE-INPUT:CANON-XT
 EXPORT ARENA-PAGES:ARENA-ALLOC-BYTES-FOR
 EXPORT ARENA-PAGES:ARENA-BYTES-GROW-FOR
 
@@ -364,6 +365,12 @@ public
    CANON-BUF n >str INCLUDE-TRUE ;
 
 private
+
+CAST: XT>N ( [ str -- str bool ] -- n )
+
+\ Whether the canon is realpath, which answers an existing directory's canonical
+\ path with its own bytes; a supplied canon need not.
+: OS-CANON? ( -- bool ) CANON-XT @ XT>N ['] CANON-OS XT>N = ;
 
 \ Opens word w's record of the path it got: w is a word the program called or
 \ SOURCE-INPUT:CANON, for the canon it supplied; why follows "which".
@@ -668,14 +675,29 @@ private
    WORK-BUF tu >str TRY-CANON if g exit then
    WORK-BUF CANON-BUF r BYTE-COPY  r CANON-U !  e ;
 
+\ Whether s's first n bytes end at a separator and realpath answers them as they
+\ are, so every prefix of them resolves to itself; they are then in CANON-BUF.
+: VERIFIED-ROOT? ( str n -- bool ) {: s:str n:n :}
+   n 0 > 0= if INCLUDE-FALSE exit then
+   n s STR:LEN > if INCLUDE-FALSE exit then
+   n s STR:LEN < if s STR:DATA n + c@ PATH-SEP? 0= if INCLUDE-FALSE exit then then
+   OS-CANON? 0= if INCLUDE-FALSE exit then
+   s STR:DATA n >str TRY-CANON 0= if INCLUDE-FALSE exit then
+   CANON$ s STR:DATA n >str STR:= ;
+
 \ The length of the longest prefix of the absolute a u, cut at a segment end,
-\ the canon resolves segment by segment from the path's root, its real path in
-\ CANON-BUF; 0 if none.
-: CANON-PREFIX ( str -- n )
-   {: s:str :}
+\ the canon resolves segment by segment, its real path in CANON-BUF; 0 if none.
+\ The walk starts after the first n bytes when VERIFIED-ROOT?, else at the root.
+: CANON-PREFIX ( str n -- n )
+   {: s:str n:n :}
    s PATH-ROOT-END {: r:n :}
-   s STR:DATA r >str TRY-CANON 0= if 0 exit then
-   r 1- begin dup s STR:LEN < while
+   s n VERIFIED-ROOT? if
+      n
+   else
+      s STR:DATA r >str TRY-CANON 0= if 0 exit then
+      r 1-
+   then
+   begin dup s STR:LEN < while
       dup s rot CANON-STEP
       2dup = if drop r max exit then
       nip
@@ -683,8 +705,9 @@ private
 
 \ A path's root always resolves through realpath; only a supplied canon
 \ (SOURCE-INPUT:USE) can answer that no directory above a path does.
-: EXISTING-PARENT ( -- n )
-   JOIN-BUF  JOIN-BUF JOIN-U @ >str PARENT-U >str  CANON-PREFIX
+: EXISTING-PARENT ( n -- n )
+   {: n:n :}
+   JOIN-BUF  JOIN-BUF JOIN-U @ >str PARENT-U >str  n CANON-PREFIX
    dup 0= if
       s" SOURCE-INPUT:CANON" JOIN-BUF JOIN-U @ >str JOIN-BUF JOIN-U @ >str
       s" has no directory above it that the supplied canon resolves"
@@ -693,7 +716,7 @@ private
    then ;
 
 
-: MISSING-NORMALIZE ( -- )
+: MISSING-NORMALIZE ( n -- )
    EXISTING-PARENT {: cut:n :}
    CANON-U @ JOIN-U @ cut - + {: total:n :}
    total WORK-FIT
@@ -715,20 +738,24 @@ private
    \ enter: one `.` stays, so the answer is never that file's own path.
    NORMAL-U @ base = if WORK-BUF total >str s" ." PATH-CAP NORMAL-PUT then ;
 
-public
-
-\ The canonical path and whether it exists, until the next CANONICAL call; a
-\ missing path's resolves only its longest existing prefix.
-: CANONICAL ( str -- str bool )
-   ABSOLUTE!
+\ CANONICAL of the path in JOIN-BUF; a missing one's walk may start after its
+\ first n bytes (CANON-PREFIX).
+: JOIN-CANONICAL ( n -- str bool )
+   {: n:n :}
    JOIN-BUF JOIN-U @ >str TRY-CANON if
       CANON-U @ NORMAL-FIT
       CANON-BUF NORMAL-BUF CANON-U @ BYTE-COPY
       CANON-U @ NORMAL-U !
       NORMAL-BUF NORMAL-U @ >str INCLUDE-TRUE exit
    then
-   MISSING-NORMALIZE
+   n MISSING-NORMALIZE
    NORMAL-BUF NORMAL-U @ >str INCLUDE-FALSE ;
+
+public
+
+\ The canonical path and whether it exists, until the next CANONICAL call; a
+\ missing path's resolves only its longest existing prefix.
+: CANONICAL ( str -- str bool ) ABSOLUTE! 0 JOIN-CANONICAL ;
 
 
 \ A name with no slash lies in the current directory, so its directory is `.`;
@@ -1555,17 +1582,25 @@ private
 : BOOT-CANDIDATE ( str str str n -- str bool )
    BOOT-MATCH 0 >= ;
 
+\ CANONICAL of req under root; a missing path's walk may start after the root of
+\ a relative req, unless the root is bare, as `/` ends in its own separator.
+: ROOT-CANONICAL ( str str -- str bool ) {: root:str req:str :}
+   root req JOIN ABSOLUTE!
+   req PATH-ROOT-END 0 =  root BARE-ROOT? 0=  and if root STR:LEN else 0 then
+   JOIN-CANONICAL ;
+
 \ One root's candidate for REQUEST$: its canonical path, whether it is known,
 \ and whether a search stops there (known, or on disk). Under any root the
 \ candidate can be the engine root's physical copy of a frozen entry, counted
 \ from entry `first`: the root's files reached through its parent directory or a
 \ symlinked working directory are still the engine's, and BOOT-CANDIDATE's
 \ physical test keeps another directory's file with an engine file's name its
-\ own.
+\ own. Each require asks the canon afresh, so it sees files made, removed or
+\ relinked since an earlier one.
 : CANDIDATE ( str n -- str bool bool )
    {: first:n :}
    dup OWNER!
-   REQUEST$ JOIN CANONICAL {: exists:bool :}
+   REQUEST$ ROOT-CANONICAL {: exists:bool :}
    dup LOADED? {: known:bool :}
    known 0= if
       ENGINE$ REQUEST$ first BOOT-CANDIDATE
@@ -1791,7 +1826,7 @@ public
 
 private
 
-: RESOLVED-U ( n -- n ) DENIED-PATH swap >str CANON-PREFIX ;
+: RESOLVED-U ( n -- n ) DENIED-PATH swap >str 0 CANON-PREFIX ;
 
 HB-TARGET-WINDOWS? 0= [if]
 : SLASHES-END ( n n -- n ) {: w:n i:n :}
