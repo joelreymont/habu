@@ -223,11 +223,14 @@ variable CUR-ROOT                        \ and the root being walked
    s s" .f" STR:ENDS-WITH? 0= if exit then
    s SOURCE-ROOT:CANONICAL drop SUBJECT drop ;
 
-\ Repository and tool state is not workspace source.
+\ Below the root a file or directory whose name starts with `.` is skipped, as
+\ src/habu/source-search.f's walk skips it: .jj, .git, .out, .dots,
+\ .jj-ws.noindex and a built proof's .lake hold repository and tool state, not
+\ workspace source.
 : WALKED? ( str -- bool )
-   FS:BASENAME {: s:str :}
-   s s" .jj" STR:= s s" .jj-ws.noindex" STR:= or s s" .git" STR:= or
-   s s" .out" STR:= or s s" .dots" STR:= or 0= ;
+   {: s:str :}
+   s STR:LEN CUR-ROOT @ R-PATH-U ROOT@ = if true exit then
+   s FS:BASENAME s" ." STR:STARTS-WITH? 0= ;
 
 : WALK ( -- )
    CUR-ROOT @ ROOT-PATH$ [: WALKED? ;] [: FOUND ;] FS:WALK-FILES-IF ;
