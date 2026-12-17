@@ -19,17 +19,19 @@
 \ close, the first event that carries the container's value.
 \ EACH-WIRED runs WIRE-ENTITY's event words, so it rejects what WIRE-ENTITY
 \ rejects, with a writer whose text it drops after each event, and runs
-\ its quotation after a name sets a property as a record frame's member.
+\ its quotation after a name sets a property as a record frame's member,
+\ with the frame's set. Each frame takes, when it opens, its records' set
+\ and the paths they must name: the root the given set and its paths; a
+\ navigation's record or array, from the record naming it, the set
+\ NAVIGATION-TARGET answers and the navigation's paths, none when that
+\ record has no set; a record in an array the array's; any other none.
 \ Its place is running text: a name in a record cuts it back to the record's
 \ place and adds `.` and the name, alone at the root, and a record in an array
 \ cuts it back to the array's place and adds `[i]`.
-\ EACH-MISSING walks as EACH-WIRED does, with the same place, and gives each
-\ frame, when it opens, its records' set and the paths they must name: the
-\ root the set's; a navigation's record or array, from the record naming it,
-\ the navigation's; a record in an array the array's; any other none. At a
-\ record frame's close, before WIRE-EVENT pops it, the place is cut back to
-\ the record's and each path naming a property of its type that the record,
-\ the close's value, lacks is given.
+\ EACH-MISSING walks as EACH-WIRED does, with the same place, sets and
+\ paths. At a record frame's close, before WIRE-EVENT pops it, the place is
+\ cut back to the record's and each path naming a property of its type that
+\ the record, the close's value, lacks is given.
 \ Each wire form follows the version's JSON format: V2 the OData V2 JSON
 \ Format (odata.org), section 4 "Primitive Types", which writes Edm.Byte,
 \ Edm.SByte, Edm.Int64, Edm.Decimal, Edm.Double, Edm.Single, Edm.Guid and
@@ -1464,7 +1466,7 @@ STRUCTURE wire-frame DERIVE addr
    FIELD navigation ^navigation
    FIELD count n   \ the records opened in a records frame
    FIELD place n   \ the length of EACH-WIRED's place once the frame opened
-   FIELD set nullable<entity-set>   \ EACH-MISSING's set of the records
+   FIELD set nullable<entity-set>   \ the records' set
    FIELD required nullable<path>    \ and the paths they must name
 ;STRUCTURE
 
@@ -1942,22 +1944,55 @@ CAST: >WIRE ( ^u8 -- ^wire )
    at VEC:COUNT 0<> if s" ." at VEC:APPEND then
    f WIRE-FRAME-NAME @ at VEC:APPEND ;
 
+: NO-PATHS ( ^wire-frame -- )
+   {: f:^ :}
+   NULLABLE:NONE f WIRE-FRAME-SET !  NULLABLE:NONE f WIRE-FRAME-REQUIRED ! ;
+
+\ F, a frame opened for the navigation U's record names, takes the set it
+\ leads to and the paths its records must name.
+: NAVIGATED ( ^wire-frame ^wire-frame -- )
+   {: u:^ f:^ :}
+   u WIRE-FRAME-SET @ MATCH nullable
+      none OF f NO-PATHS ENDOF
+      some OF
+         {: s:^entity-set :} u WIRE-FRAME-NAVIGATION @ {: n:^ :}
+         s n NAVIGATION-TARGET f WIRE-FRAME-SET !
+         s n NAVIGATION-REQUIRED f WIRE-FRAME-REQUIRED !
+      ENDOF
+   ;MATCH ;
+
+\ The frame an open event pushed takes its set and paths, S's at the root;
+\ a record in an array keeps the array's, which PUSH-FRAME copied.
+: PATHS-OPEN ( ^entity-set ^wire -- )
+   {: s:^ c:^ :}
+   c INNER {: f:^ :}
+   c DEPTH 1 = if
+      s NULLABLE:SOME f WIRE-FRAME-SET !
+      s INSERT-REQUIRED f WIRE-FRAME-REQUIRED ! exit
+   then
+   c UPPER {: u:^ :}
+   u WIRE-FRAME-SLOT @ {: k:wire-slot :}
+   k WIRE-SLOT-NAV WIRE-SLOT-EQ if u f NAVIGATED exit then
+   k WIRE-SLOT-RECORD WIRE-SLOT-EQ if exit then
+   f NO-PATHS ;
+
 \ Runs BODY on the property a name just set as the innermost frame's
-\ member, with the frame's type and the place AT.
-: GIVE-PROPERTY ( R ^wire ^VEC:vector<u8> [ R ^property ^entity-type str -- R ] -- R )
+\ member, with the frame's type and set and the place AT.
+: GIVE-PROPERTY ( R ^wire ^VEC:vector<u8> [ R ^property ^entity-type nullable<entity-set> str -- R ] -- R )
    {: c:^ at:^ body :}
    c INNER {: f:^ :}
    f NAMES-PROPERTY? 0= if exit then
-   f WIRE-FRAME-PROPERTY @ f WIRE-FRAME-TYPE @ at VEC:BYTES
-   body execute ;
+   f WIRE-FRAME-PROPERTY @ f WIRE-FRAME-TYPE @ f WIRE-FRAME-SET @
+   at VEC:BYTES body execute ;
 
-\ The place AT after event E, and BODY on the property a name sets.
-: AFTER-EVENT ( R JSON:event ^wire ^VEC:vector<u8> [ R ^property ^entity-type str -- R ] -- R )
-   {: e c:^ at:^ body :}
+\ The place AT and the frames' sets and paths after event E, and BODY on
+\ the property a name sets.
+: AFTER-EVENT ( R JSON:event ^wire ^VEC:vector<u8> ^entity-set [ R ^property ^entity-type nullable<entity-set> str -- R ] -- R )
+   {: e c:^ at:^ s:^ body :}
    e MATCH JSON:event
       name OF drop at c PLACE-NAME c at body GIVE-PROPERTY ENDOF
-      open-object OF at c PLACE-OPEN ENDOF
-      open-array OF at c PLACE-OPEN ENDOF
+      open-object OF at c PLACE-OPEN s c PATHS-OPEN ENDOF
+      open-array OF at c PLACE-OPEN s c PATHS-OPEN ENDOF
       scalar OF drop ENDOF
       close OF drop ENDOF
    ;MATCH ;
@@ -2003,38 +2038,6 @@ CAST: >WIRE ( ^u8 -- ^wire )
    [: c v at hook PLACED-WALK ;] [: at VEC:DELETE ;] finally ;
 
 \ EACH-MISSING.
-
-: NO-PATHS ( ^wire-frame -- )
-   {: f:^ :}
-   NULLABLE:NONE f WIRE-FRAME-SET !  NULLABLE:NONE f WIRE-FRAME-REQUIRED ! ;
-
-\ F, a frame opened for the navigation U's record names, takes the set it
-\ leads to and the paths its records must name.
-: NAVIGATED ( ^wire-frame ^wire-frame -- )
-   {: u:^ f:^ :}
-   u WIRE-FRAME-SET @ MATCH nullable
-      none OF f NO-PATHS ENDOF
-      some OF
-         {: s:^entity-set :} u WIRE-FRAME-NAVIGATION @ {: n:^ :}
-         s n NAVIGATION-TARGET f WIRE-FRAME-SET !
-         s n NAVIGATION-REQUIRED f WIRE-FRAME-REQUIRED !
-      ENDOF
-   ;MATCH ;
-
-\ The frame an open event pushed takes its set and paths, S's at the root;
-\ a record in an array keeps the array's, which PUSH-FRAME copied.
-: PATHS-OPEN ( ^entity-set ^wire -- )
-   {: s:^ c:^ :}
-   c INNER {: f:^ :}
-   c DEPTH 1 = if
-      s NULLABLE:SOME f WIRE-FRAME-SET !
-      s INSERT-REQUIRED f WIRE-FRAME-REQUIRED ! exit
-   then
-   c UPPER {: u:^ :}
-   u WIRE-FRAME-SLOT @ {: k:wire-slot :}
-   k WIRE-SLOT-NAV WIRE-SLOT-EQ if u f NAVIGATED exit then
-   k WIRE-SLOT-RECORD WIRE-SLOT-EQ if exit then
-   f NO-PATHS ;
 
 \ BODY on the property of T the path P names, when V, a record, lacks it.
 : LEFT-OUT ( R JSON:value ^entity-type str [ R ^property str -- R ] ^path -- R )
@@ -2141,11 +2144,13 @@ public
    w t [: v swap WIRE-WALK ;] WITH-WIRE ;
 
 \ Runs the quotation on each property the record, a plain record of the
-\ type, names, as WIRE-ENTITY walks it, with the property's place.
-: EACH-WIRED ( R JSON:value ^entity-type [ R ^property ^entity-type &str -- R ] -- R )
-   {: v t:^ body :}
+\ set, names, as WIRE-ENTITY walks it, with the set of the record naming
+\ it and the property's place.
+: EACH-WIRED ( R JSON:value ^entity-set [ R ^property ^entity-type nullable<entity-set> &str -- R ] -- R )
+   {: v s:^ body :}
+   s ENTITY-SET-TYPE @ {: t:^ :}
    v JSON:OBJECT? 0= if v t NOT-RECORD then
-   t [: v [: body AFTER-EVENT ;] EACH-WALK ;] WITH-WIRE ;
+   t [: v [: s body AFTER-EVENT ;] EACH-WALK ;] WITH-WIRE ;
 
 \ Runs the quotation on each property the record, a plain record of the
 \ set, leaves out that the set's or a navigation's InsertRestrictions

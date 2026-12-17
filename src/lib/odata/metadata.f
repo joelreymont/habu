@@ -4243,20 +4243,45 @@ public
       some OF RESTRICTION-REQUIRED-PATHS @ p LISTS? ENDOF
    ;MATCH ;
 
+private
+
+\ Whether S's sap:updatable lets an update set its properties; true for none.
+: SET-UPDATABLE? ( nullable<entity-set> -- bool )
+   MATCH nullable
+      none OF true ENDOF
+      some OF
+         ENTITY-SET-ANNOTATIONS @ s" updatable" s" false" SAP? 0=
+      ENDOF
+   ;MATCH ;
+
+\ The restriction S's field FIELD holds, none for none.
+: SET-RESTRICTION ( nullable<entity-set> [ ^entity-set -- ^nullable<restriction> ] -- nullable<restriction> )
+   {: s field :}
+   s MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF field execute @ ENDOF
+   ;MATCH ;
+
+public
+
 \ Whether an update of SET may set PROP, of SET's type: false when SET's or
-\ PROP's sap:updatable, SET's UpdateRestrictions or PROP's Core terms say not.
-: UPDATABLE? ( ^entity-set ^property -- bool )
-   {: s:^ p:^ :}
-   s ENTITY-SET-ANNOTATIONS @ s" updatable" s" false" SAP? if false exit then
-   p s" updatable" s ENTITY-SET-UPDATE @ ALLOWED? 0= if false exit then
+\ PROP's sap:updatable, SET's UpdateRestrictions or PROP's Core terms say
+\ not; with no set, PROP's terms alone decide.
+: UPDATABLE? ( nullable<entity-set> ^property -- bool )
+   {: s p:^ :}
+   s SET-UPDATABLE? 0= if false exit then
+   p s" updatable" s [: ENTITY-SET-UPDATE ;] SET-RESTRICTION ALLOWED?
+   0= if false exit then
    p PROPERTY-ANNOTATIONS @ {: list :}
    list s" Computed" CORE-TAG? list s" Immutable" CORE-TAG? or 0= ;
 
 \ Whether a create may set PROP, of SET's type; SET's own create permission is
 \ not read, as a set marked not creatable takes records through a navigation.
-: CREATABLE? ( ^entity-set ^property -- bool )
-   {: s:^ p:^ :}
-   p s" creatable" s ENTITY-SET-INSERT @ ALLOWED? 0= if false exit then
+\ With no set, PROP's terms alone decide.
+: CREATABLE? ( nullable<entity-set> ^property -- bool )
+   {: s p:^ :}
+   p s" creatable" s [: ENTITY-SET-INSERT ;] SET-RESTRICTION ALLOWED?
+   0= if false exit then
    p PROPERTY-ANNOTATIONS @ s" Computed" CORE-TAG? 0= ;
 
 \ The operation NAME bound to TYPE, or unbound for none.

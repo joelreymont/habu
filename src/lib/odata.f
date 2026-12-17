@@ -41,7 +41,9 @@
 \ its NavigationProperty names, as an attribute or an element, an entry naming
 \ none read past. A set's restrictions of one term, and its entries' of one
 \ navigation, combine member by member; a member given twice, by one of them
-\ or two, is rejected.
+\ or two, is rejected. UPDATABLE? and CREATABLE? given no set, as for a
+\ record a contained navigation holds, read no set's terms: the property's
+\ own sap: attribute and Core terms decide.
 \ A rejected document is E-METADATA with REASON text `L:C: expected X, found
 \ Y; fix`: L:C is the line and byte column in the document, from 1, counted
 \ as the XML reader counts its own, and a name, value or namespace URI from the
@@ -166,11 +168,17 @@
 \ Y; fix` naming the member, its type and, for a value read, the value's
 \ JSON text, cut at 32 bytes. A rejection leaves in the writer the
 \ unfinished text written before it.
-\ EACH-WIRED runs a quotation on each property a plain record of a type
+\ EACH-WIRED runs a quotation on each property a plain record of a set
 \ names, at any depth, in text order, each nested record taken by the
 \ type WIRE-ENTITY writes it by: given the property, the entity or complex
-\ type of the record or complex value naming it, and the property's place,
-\ valid only while the quotation runs: the names of the navigations and
+\ type of the record or complex value naming it, the set of the record it
+\ belongs to, and the property's place. The set is the given one at the
+\ root; for a record a navigation holds, the one NAVIGATION-TARGET answers
+\ from the set of the record naming it, none when it answers none, as for
+\ a V4 containment or a V2 association with no AssociationSet, or that
+\ record has no set; none for a member of a complex value, and the complex
+\ property itself has its record's. The place is valid only while the
+\ quotation runs: the names of the navigations and
 \ complex properties from the record down to it and the property's name,
 \ joined by `.`, each one holding an array followed by `[i]`, i the
 \ element's index from 0 (`Parent.Lines[1].Qty`). A navigation is not

@@ -10,8 +10,8 @@
 \ keys-v2.xml and keys-v4.xml, which hold one set per type the version writes
 \ in a key, keyed by it, a string longer than its MaxLength rejected and one
 \ of its length in characters taken, as a key and in a record WIRE-ENTITY
-\ writes, a type definition's MaxLength among them, string keys of one to three parts drawn by a property and read
-\ back; a record copied as sets whose types share a member
+\ writes, a type definition's MaxLength among them, string keys of one to
+\ three parts drawn by a property and read back; a record copied as sets whose types share a member
 \ name with types they do not derive from; a navigation of another type
 \ leading to no set; properties and navigations looked up by name; a constant
 \ annotation named like a restriction kept; a valueless term in an
@@ -24,9 +24,11 @@
 \ InsertRestrictions, a set's Updatable false ruling out every property, its
 \ Insertable false none, and its NonUpdatableProperties or
 \ NonInsertableProperties what they name, a set with neither leaving each
-\ property its own; a type and its set each declared twice read as one; the
-\ records of expanded navigations given in order, or rejected with COPY-ENTITY's texts; records'
-\ key objects, read back by KEY, or rejected; V2 date-time texts written and
+\ property its own, and with no set a property ruled out by its set's
+\ terms alone settable and one ruled out by its own sap: attribute or
+\ Core terms not; a type and its set each declared twice read as one; the
+\ records of expanded navigations given in order, or rejected with
+\ COPY-ENTITY's texts; records' key objects, read back by KEY, or rejected; V2 date-time texts written and
 \ read back, zoned ones read as UTC, and ones out of range or malformed read
 \ as none; each set's read rules, V2 and V4, a set's restrictions of one term
 \ read as one, and a member given twice rejected; the property
@@ -39,8 +41,9 @@
 \ them, and over keys-v4.xml the V4 forms the round trip does not show; a V2
 \ deep insert; the type a navigation's rows are written by, found with no
 \ set; a record nested 100000 levels deep; each rejection's reason
-\ text; each property EACH-WIRED gives with its type and place, at depth
-\ 0 to 3, in complex values and to-many navigations' records, and its
+\ text; each property EACH-WIRED gives with its type, set and place, at
+\ depth 0 to 3, in complex values and to-many navigations' records, a
+\ navigation leading to no set among them, and its
 \ rejections, WIRE-ENTITY's, each after the properties given before it;
 \ each member EACH-MISSING gives with its record's place: over
 \ required-v2.xml, shaped as SAP's API_MAINTENANCEPLAN, a target set's list
@@ -576,8 +579,9 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
 : SHOW-SETTABLE ( ^ODATA:property -- )
    {: p:^ :}
    p ODATA:PROPERTY-NAME$ ADD
-   SET @ p ODATA:CREATABLE? if s"  creatable" ADD then
-   SET @ p ODATA:UPDATABLE? if s"  updatable" ADD then NL ;
+   SET @ NULLABLE:SOME {: s :}
+   s p ODATA:CREATABLE? if s"  creatable" ADD then
+   s p ODATA:UPDATABLE? if s"  updatable" ADD then NL ;
 
 \ The properties of the set NAME in the document at XML, printed against
 \ TEXT.
@@ -628,6 +632,35 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    s" test/fixtures/odata/settable-v4.xml" s" Rows"
    s\" Id creatable updatable\nComputed\nComputedTrue\nComputedFalse creatable updatable\nImmutable creatable\nImmutableTrue creatable\nImmutableFalse creatable updatable\nBlockComputed\nBlockComputedTrue\nBlockComputedFalse creatable updatable\nBlockImmutable creatable\nBlockImmutableTrue creatable\nBlockImmutableFalse creatable updatable\nRecordComputed creatable updatable\n"
    SETTABLE ;
+
+\ The property NAME of the type of the set SET.
+: TYPE-PROPERTY ( ^ODATA:metadata str str -- ^ODATA:property )
+   {: m:^ set:str name:str :}
+   m set SET-TYPE name ODATA:PROPERTY MATCH nullable
+      none OF s" odata-test: no such property" 1 die ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ Given no set, a property ruled out by its set's terms alone may be set,
+\ and one ruled out by its own sap: attribute or Core terms may not.
+: TEST-SETLESS ( -- )
+   ARENA:NEW {: a:^ :}
+   a SETS-V4$ MODEL {: m:^ :}
+   a s" test/fixtures/odata/settable-v4.xml" MODEL {: v:^ :}
+   NULLABLE:NONE m s" NotUpdatable" s" TaskListType" TYPE-PROPERTY
+   ODATA:UPDATABLE? TTRUE
+   NULLABLE:NONE m s" MaintenanceTaskListSubOp"
+   s" SuperiorOperationInternalID" TYPE-PROPERTY ODATA:UPDATABLE? TTRUE
+   NULLABLE:NONE m s" NonInsertable" s" SubOperationText" TYPE-PROPERTY
+   ODATA:CREATABLE? TTRUE
+   NULLABLE:NONE v s" Rows" s" Immutable" TYPE-PROPERTY
+   ODATA:UPDATABLE? TFALSE
+   NULLABLE:NONE v s" Rows" s" Computed" TYPE-PROPERTY
+   ODATA:CREATABLE? TFALSE
+   a s" test/fixtures/odata/settable-v2.xml" MODEL {: w:^ :}
+   NULLABLE:NONE w s" Rows" s" Fixed" TYPE-PROPERTY ODATA:UPDATABLE? TFALSE
+   NULLABLE:NONE w s" Rows" s" Later" TYPE-PROPERTY ODATA:CREATABLE? TFALSE
+   a ARENA:RELEASE ;
 
 : BODY ( str -- str ) SRC READ ;
 
@@ -1969,42 +2002,52 @@ variable PARTS
    t s" City" ODATA:PROPERTY NULLABLE:SOME? if s" Address" exit then
    s" ?" ;
 
-\ Appends `NAME OWNER PLACE;` to BUF.
-: SHOWN ( ^ODATA:property ^ODATA:entity-type str ^VEC:vector<u8> ^ODATA:entity-type ^ODATA:entity-type -- )
-   {: p:^ t:^ at:str buf:^ item:^ line:^ :}
+\ The set's name, `-` for none.
+: SET$ ( nullable<ODATA:entity-set> -- str )
+   MATCH nullable
+      none OF s" -" ENDOF
+      some OF ODATA:ENTITY-SET-NAME$ ENDOF
+   ;MATCH ;
+
+\ Appends `NAME OWNER SET PLACE;` to BUF.
+: SHOWN ( ^ODATA:property ^ODATA:entity-type nullable<ODATA:entity-set> str ^VEC:vector<u8> ^ODATA:entity-type ^ODATA:entity-type -- )
+   {: p:^ t:^ s at:str buf:^ item:^ line:^ :}
    p ODATA:PROPERTY-NAME$ buf VEC:APPEND  s"  " buf VEC:APPEND
    t item line OWNER$ buf VEC:APPEND  s"  " buf VEC:APPEND
+   s SET$ buf VEC:APPEND  s"  " buf VEC:APPEND
    at buf VEC:APPEND  s" ;" buf VEC:APPEND ;
 
 \ Properties at depth 0 to 3, a complex value's and a complex
-\ collection's, and a to-many navigation's records, one inside another's.
+\ collection's, and a to-many navigation's records, one inside another's,
+\ the inner along Subs, which no binding of Lines leads to a set.
 : NESTED$ ( -- str )
    s\" {\"Name\":\"A\",\"Home\":{\"City\":\"X\"},\"Parent\":{\"Note\":\"n\",\"Lines\":[{\"LineID\":1},{\"LineID\":2,\"Subs\":[{\"LineID\":3}],\"Qty\":1.5}]},\"Branches\":[{\"City\":\"Y\"},{\"Since\":\"2024-01-01\"}],\"Flag\":true}" ;
 
 : TEST-EACH-WIRED ( -- )
    ARENA:NEW {: a:^ :}
-   a WIRE-V4$ MODEL s" Items" SET-TYPE {: item:^ :}
+   a WIRE-V4$ MODEL s" Items" SET-NAMED {: items:^ :}
+   items ODATA:ENTITY-TYPE {: item:^ :}
    item s" Lines" NAV-NAMED ODATA:TARGET-TYPE {: line:^ :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: buf:^ :}
-   NESTED$ JSON:PARSE item [: buf item line SHOWN ;] ODATA:EACH-WIRED
+   NESTED$ JSON:PARSE items [: buf item line SHOWN ;] ODATA:EACH-WIRED
    buf VEC:BYTES
-   s" Name Item Name;Home Item Home;City Address Home.City;Note Item Parent.Note;LineID Line Parent.Lines[0].LineID;LineID Line Parent.Lines[1].LineID;LineID Line Parent.Lines[1].Subs[0].LineID;Qty Line Parent.Lines[1].Qty;Branches Item Branches;City Address Branches[0].City;Since Address Branches[1].Since;Flag Item Flag;"
+   s" Name Item Items Name;Home Item Items Home;City Address - Home.City;Note Item Items Parent.Note;LineID Line Lines Parent.Lines[0].LineID;LineID Line Lines Parent.Lines[1].LineID;LineID Line - Parent.Lines[1].Subs[0].LineID;Qty Line Lines Parent.Lines[1].Qty;Branches Item Items Branches;City Address - Branches[0].City;Since Address - Branches[1].Since;Flag Item Items Flag;"
    T$=
    buf VEC:DELETE
    a ARENA:RELEASE ;
 
 \ Appends the property's name and `;` to BUF.
-: NAMED ( ^ODATA:property ^ODATA:entity-type str ^VEC:vector<u8> -- )
+: NAMED ( ^ODATA:property ^ODATA:entity-type nullable<ODATA:entity-set> str ^VEC:vector<u8> -- )
    {: buf:^ :}
-   drop drop ODATA:PROPERTY-NAME$ buf VEC:APPEND  s" ;" buf VEC:APPEND ;
+   drop drop drop ODATA:PROPERTY-NAME$ buf VEC:APPEND  s" ;" buf VEC:APPEND ;
 
 \ EACH-WIRED rejects BODY, a record of SET's type, with E-BODY and WANT,
 \ after giving the properties GIVEN names, each followed by `;`.
 : EACH-REJECTS ( ^ODATA:metadata str str str str -- )
    {: m:^ set:str body:str given:str want:str :}
-   m set SET-TYPE {: t:^ :}
+   m set SET-NAMED {: s:^ :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: buf:^ :}
-   [: body JSON:PARSE t [: buf NAMED ;] ODATA:EACH-WIRED ;]
+   [: body JSON:PARSE s [: buf NAMED ;] ODATA:EACH-WIRED ;]
    ODATA:E-BODY TTHROWSQ
    buf VEC:BYTES given T$=
    ODATA:E-BODY REASON:TEXT$ want T$=
@@ -2472,6 +2515,7 @@ variable PARTS
    TEST-VALUELESS-TERM
    TEST-SETTABLE
    TEST-SETTABLE-SETS
+   TEST-SETLESS
    TEST-READ-RULES
    TEST-METADATA-SITE-TEXTS
    TEST-RESOLVE-SITE-TEXTS
