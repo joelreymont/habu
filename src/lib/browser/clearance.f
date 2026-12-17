@@ -126,8 +126,9 @@ STRUCTURE state DERIVE addr
 HEAP STATES state
 
 \ Every command but Page.navigate is answered by Chrome alone, never by the
-\ network.
-5000 constant COMMAND-MS
+\ network. Its limit catches a hung Chrome, long enough for a starved host's,
+\ whose launch took over 5 s at load 179 on 20 CPUs.
+30000 constant COMMAND-MS
 1000 constant LOOK-MS                   \ from one look to the next
 9 constant HINT-LEN                     \ the bytes of "sec-ch-ua"
 
@@ -1037,18 +1038,17 @@ FSM:DEFINE STAGES ( ^state ) stage cue
 public
 
 \ Loads the address in the Chrome at the path, sandboxed, within the limit,
-\ which starts as the page is sent to the address: Chrome's launch, which
-\ the first command waits on, and each command that sets the page up are
-\ bounded by their own few seconds. Answers cleared once Cloudflare's
-\ challenge gave way to the page, open when the first answer was no
-\ challenge, held when the challenge still stands at the limit. A checkbox a
+\ which starts as the page is sent to the address: Chrome's launch, which the
+\ first command waits on, and each command that sets the page up are bounded by
+\ COMMAND-MS each, so only a hung Chrome runs out. Answers cleared once
+\ Cloudflare's challenge gave way to the page, open when the first answer was
+\ no challenge, held when the challenge still stands at the limit. A checkbox a
 \ frame of the challenge shows is ticked once with the mouse; held when the
-\ challenge still stands at the limit after it. For cleared
-\ and open, appends to the first vector one Netscape cookie-file line, as
-\ CURL:COOKIE+ takes it, for each of Cloudflare's cookies Chrome holds (a name
-\ starting cf_, __cf or _cf), and to the second the `user-agent` and
-\ `sec-ch-ua*` lines Chrome sent on the document's request, as `name: value`,
-\ each line ended by LF.
+\ challenge still stands at the limit after it. For cleared and open, appends
+\ to the first vector one Netscape cookie-file line, as CURL:COOKIE+ takes it,
+\ for each of Cloudflare's cookies Chrome holds (a name starting cf_, __cf or
+\ _cf), and to the second the `user-agent` and `sec-ch-ua*` lines Chrome sent
+\ on the document's request, as `name: value`, each line ended by LF.
 \ No document answer by the limit, Page.navigate's reply included, throws
 \ E-SILENT; none of its sent headers by the limit, or no reply to another
 \ command within its few seconds, E-FS-TIMEOUT; a navigation

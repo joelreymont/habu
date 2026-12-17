@@ -85,16 +85,15 @@ private
 $7F000001 constant LOOPBACK
 500 constant IDLE-MS
 20000 constant LIMIT-MS                 \ far past a local challenge's reload
-3000 constant HELD-MS
 6000 constant CLOSE-MS                  \ CHROME's Browser.close and exit limits
 \ Chrome sleeps SLOW-S before it starts, past LATE-MS, so a limit started
-\ before the launch ends before the navigation. The sleep leaves 3 s of the
-\ 5 s CLEAR's first command waits on the launch for Chrome to start on a
-\ loaded host, and /open answers at once, well within 1 s of the navigation.
-2 constant SLOW-S
-1000 constant LATE-MS
+\ before the launch ends before the navigation. COMMAND-MS leaves a starved
+\ Chrome ample time to start after the sleep, and LATE-MS ample time for a
+\ starved host's navigation of /open, measured at up to about 2 s at load
+\ 80-180.
+6 constant SLOW-S
+5000 constant LATE-MS
 1500 constant BOX-MS
-5000 constant STANDS-MS                 \ past the frame's load, BOX-MS and a look
 256 constant SEEN-CAP
 4096 constant BODY-CAP
 
@@ -108,6 +107,8 @@ PATH-CAP BUFFER: PID-FILE
 variable PID-U
 variable HELD-AT                        \ when /held was asked for
 variable STANDS-AT                      \ when /box-stands was asked for
+variable ANSWERING-AT                   \ when /answering was asked for
+variable CRASHING-AT                    \ when /crashing was asked for
 variable CLICK-N                        \ clicks /box-click counted
 variable TRUSTED-N                      \ those of them trusted
 variable QUIET-AT                       \ when /quiet was asked for
@@ -170,7 +171,7 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
 
 \ A challenge whose script asks for /crash once the page runs.
 : CRASHING-PAGE ( HTTP:request HTTP:response -- )
-   nip
+   nip  mono-ns CRASHING-AT !
    s" <html><body><script>fetch('/crash')</script></body></html>"
    CHALLENGE ;
 
@@ -279,7 +280,7 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
 \ /answering: a challenge whose page registers /answering.js, which answers the
 \ reload itself, from no network request.
 : ANSWERING-PAGE ( HTTP:request HTTP:response -- )
-   nip s" /answering.js" WORKER$ CHALLENGE ;
+   nip  mono-ns ANSWERING-AT !  s" /answering.js" WORKER$ CHALLENGE ;
 
 : ANSWERING-JS ( HTTP:request HTTP:response -- )
    nip
@@ -548,13 +549,13 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    SEEN SEEN-U @ >str s" HeadlessChrome" STR:CONTAINS? TFALSE ;
 
 : HELD ( -- )
-   s" /held" HELD-MS >MS CLEARED {: o:n :}
+   s" /held" LIMIT-MS >MS CLEARED {: o:n :}
    mono-ns HELD-AT @ - 1000000 / {: took:n :}
    s" a challenge that stands to the limit is held" T-LABEL
    o 2 T=
    s" held answers within the limit and CHROME's close time of its request"
    T-LABEL
-   took HELD-MS CLOSE-MS + < TTRUE
+   took LIMIT-MS CLOSE-MS + < TTRUE
    s" held writes no cookie or header line" T-LABEL
    JAR @ VEC:COUNT 0 T=
    HEADS @ VEC:COUNT 0 T= ;
@@ -573,19 +574,19 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
 
 : STANDS ( -- )
    0 CLICK-N !
-   s" /box-stands" STANDS-MS >MS CLEARED {: o:n :}
+   s" /box-stands" LIMIT-MS >MS CLEARED {: o:n :}
    mono-ns STANDS-AT @ - 1000000 / {: took:n :}
    s" a challenge that stands after its checkbox is ticked is held" T-LABEL
    o 2 T=
    s" held answers within the limit and CHROME's close time of its request"
    T-LABEL
-   took STANDS-MS CLOSE-MS + < TTRUE
+   took LIMIT-MS CLOSE-MS + < TTRUE
    s" the checkbox was clicked once" T-LABEL
    CLICK-N @ 1 T= ;
 
 : QUIET ( -- )
    0 QUIET-AT !
-   s" /quiet" URL HELD-MS >MS THROWN {: code:n :}
+   s" /quiet" URL LIMIT-MS >MS THROWN {: code:n :}
    mono-ns QUIET-AT @ - 1000000 / {: took:n :}
    HUSH TASK:SIGNAL-SEM
    s" a site that answers nothing throws E-SILENT" T-LABEL
@@ -594,12 +595,12 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    WHY @ VEC:BYTES s" Page.navigate" STR:CONTAINS? TTRUE
    s" E-SILENT answers within the limit and CHROME's close time of its request"
    T-LABEL
-   took HELD-MS CLOSE-MS + < TTRUE ;
+   took LIMIT-MS CLOSE-MS + < TTRUE ;
 
 : CRASH ( -- )
-   mono-ns {: start:n :}
+   0 CRASHING-AT !
    s" /crashing" URL LIMIT-MS >MS THROWN {: code:n :}
-   mono-ns start - 1000000 / {: took:n :}
+   mono-ns CRASHING-AT @ - 1000000 / {: took:n :}
    s" a page that crashes throws E-COMMAND" T-LABEL
    code CHROME:E-COMMAND T=
    s" the crash's text names it" T-LABEL
@@ -622,9 +623,9 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    SEEN SEEN-U @ >str s" HeadlessChrome" STR:CONTAINS? TFALSE ;
 
 : UNSENT ( -- )
-   mono-ns {: start:n :}
+   0 ANSWERING-AT !
    s" /answering" URL LIMIT-MS >MS THROWN {: code:n :}
-   mono-ns start - 1000000 / {: took:n :}
+   mono-ns ANSWERING-AT @ - 1000000 / {: took:n :}
    s" an answer no request was sent for throws E-COMMAND" T-LABEL
    code CHROME:E-COMMAND T=
    s" its text says Chrome stated no headers it sent" T-LABEL
