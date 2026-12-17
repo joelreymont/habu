@@ -9,7 +9,10 @@
 \ exit guard (the cells vregs hold, in src/habu/t0-emit.f) until a call or a
 \ write of that vreg makes the frame, and is read after the call, or after a
 \ replayed `if` one arm of which calls. An exit guard whose test makes the
-\ frame keeps it past its `then`.
+\ frame keeps it past its `then`. A homed local bound where the path has no
+\ frame stays in its vreg past an exit guard and a read, until a call moves it
+\ into its home, saved first, which a throw past it leaves for the catch; two
+\ homed locals bound from one vreg with no frame keep both cells.
 
 require src/lib/test/assert.f
 require src/lib/adt/nullable.f
@@ -116,6 +119,7 @@ variable FIVE  5 FIVE !
 \ Reading x as an integer moves its cell to an integer vreg, which the call's
 \ argument then writes: the write makes the frame and stores x first.
 CAST: R>BITS ( r -- n )
+CAST: N>R ( n -- r )
 : CROSS-HELD ( n n -- n n ) {: k:n :} s>f {: x:r :} k 0< if 0 0 exit then  x R>BITS 1+  0 SPIN drop  x f>s ;
 
 \ A copy word whose replayed `if` opens while IF-HELD's x is held: its first
@@ -129,6 +133,22 @@ CAST: R>BITS ( r -- n )
 \ guard's SNAPSHOT builds the 5 under its test into a holder, which makes the
 \ frame: its `then` keeps the frame its skip left in, and the return ends it once.
 : GUARD-FULL ( n n n n n n n n n n n n n n -- n ) {: x1:n x2:n x3:n x4:n x5:n x6:n x7:n x8:n x9:n x10:n x11:n x12:n x13:n x14:n :} 5 x1 0< if drop 0 exit then x1 x2 + x3 + x4 + x5 + x6 + x7 + x8 + x9 + x10 + x11 + x12 + x13 + x14 + + ;
+
+\ k and x take the first two homes and stay HELD past the guard and x's read
+\ until SPIN's call places them; k 0= throws from under them.
+\ x's home cell, HELD, crosses to a float vreg and back before SPIN's call places it.
+: CROSS-HOME ( n n -- n n ) {: k:n x:n :} k 0< if 0 0 exit then  x N>R 1.0 f+ R>BITS  x 1+ SPIN drop  x ; keep-call
+: HELD-HOMES ( n n -- n ) {: k:n x:n :} k 0< if x exit then  x 1+ SPIN  x +  k 0= if throw then ; keep-call
+
+\ y holds 777 in the first home, which HELD-HOMES' k takes, across its throw.
+: AROUND-HELD ( -- n n ) 777 {: y:n :} [: 0 5 HELD-HOMES drop ;] catch y ; keep-call
+
+\ b and a, read after SPIN's call, take homes and bind the one vreg `dup`
+\ leaves: a's bind makes the frame and moves b into its home.
+: DUP-HOMES ( n n -- n ) {: k:n :} dup {: a:n b:n :} k 0< if a exit then  0 SPIN drop  a b + ; keep-call
+
+\ y and z hold 777 and 888 in the first two homes, DUP-HOMES' a and b's, across its call.
+: AROUND-DUP ( -- n n n ) 777 {: y:n :} 888 {: z:n :} 21 1 DUP-HOMES y z ; keep-call
 
 public
 
@@ -171,6 +191,14 @@ public
    -1 5.0 IF-HELD  1 9.0 IF-HELD  f>s 9 T= 2 T=  f>s 5 T= -1 T=
    s" tier 0's exit guard whose test makes the frame keeps it to the return" T-LABEL
    1 2 3 4 5 6 7 8 9 10 11 12 13 14 GUARD-FULL 110 T=
-   -1 2 3 4 5 6 7 8 9 10 11 12 13 14 GUARD-FULL 0 T= ;
+   -1 2 3 4 5 6 7 8 9 10 11 12 13 14 GUARD-FULL 0 T=
+   s" tier 0's homed locals bound with no frame keep their cells past a guard, a call and a throw" T-LABEL
+   -1 5 HELD-HOMES 5 T=
+   1 2.0 R>BITS CROSS-HOME 2.0 R>BITS T= 3.0 R>BITS T=
+   1 5 HELD-HOMES 11 T=
+   AROUND-HELD 777 T= 11 T=
+   s" tier 0's two homed locals bound from one vreg with no frame keep both cells" T-LABEL
+   AROUND-DUP 888 T= 777 T= 42 T=
+   21 -1 DUP-HOMES 21 T= ;
 
 ;package

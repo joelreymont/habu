@@ -613,9 +613,9 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
 
 \ Entry k, whose vreg is of the other class, copied into a vreg of class fl,
 \ and every entry holding the old vreg at offset 0 moved with it. The copy holds
-\ the cell the old vreg held, so a later read of that local takes the copy, and a
-\ frame slot reloads in fl; an address or the limit stays with the old vreg, an
-\ integer one.
+\ the cell the old vreg held, a slot's or a home's, so a later read of that
+\ local takes the copy, and a frame slot reloads in fl; an address or the limit
+\ stays with the old vreg, an integer one.
 \ The entry holds no vreg of class fl, so ALLOC evicts nothing and k stays put.
 : CROSS ( n bool -- vreg ) {: k:n fl:bool :}
    k VS-VAL @ {: rn:n :}
@@ -625,7 +625,7 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
       rn CACHE-KEY @ {: key:n :}
       key LIMIT-KEY < if
          d key CACHE-FILE
-         key 0 >= if fl key SLOT-FL! then
+         key SLOT-KEY? if fl key SLOT-FL! then
       then
    then
    rn 0 d VREG>N REBASE
@@ -1114,16 +1114,10 @@ variable HOME-USE                    \ the homes the locals in scope hold
    v FLOAT? k SLOT-FL!
    v k EMIT-SLOT-STORE ;
 
-\ A cell in home vreg h has key HOME-KEY0 + h, past every slot's.
-1 40 lshift constant HOME-KEY0
-
-\ The home vreg of key k, or -1 for a slot's or a record cell's.
-: HOME-AT ( n -- n ) {: k:n :}
-   k HOME-KEY0 < if -1 exit then
-   k HOME-KEY0 - ;
-
-\ Entry k bound into home h, the one write of it (t0-emit.f THE HOMES).
+\ Entry k bound into home h, the one write of it (t0-emit.f THE HOMES), or
+\ HELD in a vreg where the path is NOT-MADE (EMIT-HOME-PUT).
 : HOME-PUT ( n vreg -- ) {: k:n h:vreg :}
+   FRAME-MADE @ 0= if  k MAT-ANY h EMIT-HOME-PUT  exit then
    k CONST? if  h HOME-BIND  k VS-VAL @ h EMIT-LIT  exit then
    k VREG@  k VS-OFF @ {: r:vreg off:n :}
    h HOME-BIND
@@ -1157,10 +1151,12 @@ variable HOME-USE                    \ the homes the locals in scope hold
          i c 1- = if d negate EMIT-DSP+ then
       else
          k HOME-AT {: h:n :}
-         h 0< if j G-CLASS @ WF-FAM-R = ALLOC else h >VREG dup HOME-BIND then
+         h 0< if  j G-CLASS @ WF-FAM-R = ALLOC
+         else  FRAME-MADE @ if h >VREG dup HOME-BIND else false ALLOC then  then
          {: r:vreg :}
          i c 1- = if r d EMIT-POP else r d negate EMIT-FILL then
          h 0< if  r k SLOT-PUT  r RELEASE  then
+         h 0 >=  r HOME? 0=  and if  r h >VREG EMIT-HOME-PUT  r RELEASE  then
       then
    loop ;
 
@@ -1818,7 +1814,7 @@ variable THROW-REC                   \ throw's
    loop drop ;
 
 \ Vreg v made to hold the cell, data address or limit of key: copied from a
-\ vreg holding it, else loaded or built.
+\ vreg holding it or from a home's cell's home, else loaded or built.
 : RESTORE ( n vreg -- ) {: key:n v:vreg :}
    key KEY-VREG {: h:n :}
    h v VREG>N = if exit then
@@ -1826,6 +1822,7 @@ variable THROW-REC                   \ throw's
    key LIMIT-KEY = if v EMIT-LOOP-LIMIT exit then
    key KEY-ADDR dup 0 >= if v EMIT-ADDR-DATA exit then drop
    key 0< if v key invert EMIT-ENV-LOAD exit then
+   key HOME-AT dup 0 >= if  v swap >VREG EMIT-MOV  exit then drop
    v key EMIT-SLOT-LOAD ;
 
 \ Facts m with the highest free integer vreg outside m and x made to hold what
@@ -2694,13 +2691,13 @@ variable READS-N                    \ the entries READS holds
    loop
    READS-N @ at - ;
 
-\ A vreg holding the cell of key k: its home, or loaded in the class SLOT-FL?
-\ names.
+\ A vreg holding the cell of key k: one the facts name, a HELD cell's holder
+\ included, else its home, else loaded in the class SLOT-FL? names.
 : KEY-CELL ( n -- vreg ) {: k:n :}
-   k HOME-AT {: h:n :}
-   h 0 >= if h >VREG exit then
    k KEY-HELD {: v:n :}
    v 0 >= if v >VREG exit then
+   k HOME-AT {: h:n :}
+   h 0 >= if h >VREG exit then
    k SLOT-FL? ALLOC {: r:vreg :}
    r k  k 0< if invert EMIT-ENV-LOAD else EMIT-SLOT-LOAD then
    r ;
@@ -3169,7 +3166,8 @@ EXPORT CHECKER-TAPE:K-IS
 \ in one walk of the group's scope, and a homed local takes no slot; its key is
 \ HOME-KEY0 plus its home. A home is free while no local in scope holds it
 \ (HOME-USE, which a block's end restores as it does L-N) and no entry holds
-\ it. It holds its cell from the bind, its one write, to its scope's end: an
+\ it. It holds its cell from the bind, its one write, or from the frame's making
+\ where the bind leaves the cell HELD (t0-emit.f), to its scope's end: an
 \ entry that holds it shares it (COPIES?, WRITE-TARGET, ADD-OFF, TAKE-BASE,
 \ DO-EXECUTE), a layout copies it out (SETTLE), RELEASE never frees it, and a
 \ reading quotation's record copies it (MAKE-RECORD). A replay's integer local
