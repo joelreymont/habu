@@ -22095,7 +22095,8 @@ variable ENTRY-ISSUED      \ DEF-OCC's last issued number at the last catch-up
 : OCC@ ( n -- n ) {: k:n :}
    NULL-PTR BYTE-VIEW  data-base DEF-OCC:PTR-CELL + @ +  k 1 + cells +  CELL-VIEW @ ;
 
-\ An entry's first slot: the mixed product's top log2(ENTRY-CAP) bits.
+\ An entry's first slot: the mixed product's top log2(ENTRY-CAP) bits. Runs
+\ follow code addresses, so ENTRY-REC's probes move with code layout.
 : ENTRY-SLOT ( n -- n )
    HIDX-MIX *  ENTRY-CAP @ leading-zeros 1 + rshift ;
 
