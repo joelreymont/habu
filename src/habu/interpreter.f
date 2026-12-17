@@ -2867,14 +2867,12 @@ EXPORT CHECK:REC-WIDE-PUBLISH
    shape CHILD-ABI:GROW = if s" private LBUF GROW" exit then
    shape CHILD-ABI:RESERVE = if s" private DYNAMIC-STORAGE ENSURE" exit then
    shape CHILD-ABI:RELEASE = if s" private DYNAMIC-STORAGE EMPTY" exit then
-   shape CHILD-ABI:SLOT = if s" private TASK SLOT" exit then
    shape CHILD-ABI:HEAP-NEW = if
       s" private DYNAMIC-STORAGE TAKE-RECORD" exit
    then
    shape CHILD-ABI:HEAP-RELEASE = if
       s" private DYNAMIC-STORAGE FREE-RECORD" exit
    then
-   shape CHILD-ABI:SLOTS = if s" private TASK SLOT-AT" exit then
    shape CHILD-ABI:WORK = if s" private CWORK WORK" exit then
    shape CHILD-ABI:WORKS = if s" private CWORK WORK-AT" exit then
    shape CHILD-ABI:ARENA-NEW = if s" private ARENA-DECL NEW" exit then

@@ -201,12 +201,11 @@ BAND-AGREE
 : READ-PROBE ( -- ^u8 )
    data-base FS-ABI:PROBE-OFF + BYTE-VIEW ;
 
-create MAIN-PATHS FS-PATH-ABI:BYTES SCRATCH-ALLOT
-\ The running task's FS-PATH-ABI block, at REJECTION:BLOCK-BYTES into its user
-\ area; the main thread, and a target without tasks, has MAIN-PATHS.
+\ The calling thread's FS-PATH-ABI block, under REJECTION's at the end of its
+\ task-variable area.
 : PATHS ( -- ^u8 )
-   data-base USER-BAND:AREA-OFF + 0 ptr-field @
-   dup NULL-PTR = if drop MAIN-PATHS else REJECTION:BLOCK-BYTES + then ;
+   data-base USER-BAND:AREA-CELL + 0 ptr-field @
+   REJECTION:BLOCK-BYTES - FS-PATH-ABI:BYTES - ;
 
 : PATHZ-BUF ( -- SPAN:span<u8> )
    PATHS FS-PATH-ABI:PATHZ-OFF + FS-PATH-ABI:PATHZ-BYTES SPAN:MAKE ;

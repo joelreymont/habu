@@ -705,7 +705,7 @@ generates: FAULT ( -- n )
 -3600 s" a task's data stack is smaller than TASK:MIN-STACK" ERROR:CODE E-TASK-SIZE
 -3603 s" a thread, semaphore, sleep or queue call failed" ERROR:FAULT E-TASK-THREAD
 -3604 s" a task word called in a state it rejects, for example TASK:RETURN outside a task or a second result, an activation of a running or halting task, a free of a task that is not pooled and empty, a context or callback slot used outside its owner, the task table changed while tasks run, or a task started while the checker's replay parks a definition" ERROR:CODE E-TASK-STATE
--3605 s" a task user-area claim does not fit, is made while a task is live, or names no slot of the area" ERROR:CODE E-TASK-USER
+-3605 s" a task-variable claim counts no element, reaches the dictionary or is made while a task is live" ERROR:CODE E-TASK-USER
 -3606 s" a semaphore initialized twice" ERROR:CODE E-TASK-SEM-STATE
 -3607 s" a semaphore count out of range" ERROR:CODE E-TASK-SEM-COUNT
 -3609 s" a join of a task never activated or already released, or a join, kill or restart of one another thread is joining, killing or restarting" ERROR:CODE E-TASK-JOIN

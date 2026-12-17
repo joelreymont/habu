@@ -302,8 +302,7 @@ CAST: TRUST-XT ( n -- [ str str -- bool ] )
 : STORED-SHAPE? ( n -- bool ) {: shape:n :}
    shape CHILD-ABI:STORED =  shape CHILD-ABI:BUFFER = or
    shape CHILD-ABI:DEFERRED = or
-   shape CHILD-ABI:DYNAMIC = or  shape CHILD-ABI:SLOT = or
-   shape CHILD-ABI:SLOTS = or  shape CHILD-ABI:WORK = or
+   shape CHILD-ABI:DYNAMIC = or  shape CHILD-ABI:WORK = or
    shape CHILD-ABI:WORKS = or  shape CHILD-ABI:HEAP-NEW = or
    shape CHILD-ABI:HEAP-RELEASE = or  shape CHILD-ABI:ARENA-NEW = or
    shape CHILD-ABI:ARENA-DISPOSE = or  shape CHILD-ABI:USER = or

@@ -4829,15 +4829,14 @@ TFAM-MEMBERS-INSTALL
    term MK-PTR q MK-PUSH  q  FRESH MK-QROW dup MK-QUOT  row MK-PUSH ;
 
 : STORED-IN ( n n n -- n ) {: shape:n term:n base:n :}
-   shape CHILD-ABI:STORED =  shape CHILD-ABI:SLOT = or
-   shape CHILD-ABI:USER = or
+   shape CHILD-ABI:STORED =  shape CHILD-ABI:USER = or
    shape CHILD-ABI:WORK = or  shape CHILD-ABI:HEAP-NEW = or IF base EXIT THEN
    shape CHILD-ABI:ARENA-NEW = IF base ARENA-ARG EXIT THEN
    shape CHILD-ABI:ARENA-DISPOSE = IF term  base ARENA-ARG  ACTION-ARG EXIT THEN
    CC-N MK-CON base MK-PUSH ;
 
 \ A typed storage child's input and output rows over the stored type's term T:
-\ STORED, SLOT, USER, WORK and HEAP-NEW answer `( -- ^T )`, the indexed shapes
+\ STORED, USER, WORK and HEAP-NEW answer `( -- ^T )`, the indexed shapes
 \ `( n -- ^T )`, HEAP-RELEASE `( ^T -- )`, ARENA-NEW
 \ `( ^ARENA:arena -- ^T )` and ARENA-DISPOSE
 \ `( ^ARENA:arena [ ^T -- ] -- ^T )`. It takes no NEW, so T, which the

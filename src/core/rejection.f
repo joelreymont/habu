@@ -122,17 +122,12 @@ dup constant LABELS-BASE-OFF  TEXT-FIRST ROUND +
 public
 constant BLOCK-BYTES
 private
-create MAIN-BLOCK BLOCK-BYTES SCRATCH-ALLOT
 \ A DATA cell the engine layout reserves that holds an address or none.
 CAST: >OPTION-CELL ( ^u8 -- ^nullable<u8> )
 : OPTION-AT ( n -- ^nullable<u8> ) data-base swap + >OPTION-CELL ;
-\ The running task's block, at the start of its user area, none on the main
-\ thread.
+\ The calling thread's block, which ends its task-variable area.
 : BLOCK ( -- ^u8 )
-   USER-BAND:AREA-OFF OPTION-AT @ MATCH nullable
-      none OF MAIN-BLOCK ENDOF
-      some OF ENDOF
-   ;MATCH ;
+   data-base USER-BAND:AREA-CELL + 0 ptr-field @ BLOCK-BYTES - ;
 : CELL-AT ( n -- ^n ) BLOCK + cell-view ;
 : PTR-AT ( n -- ^^u8 ) BLOCK + 0 ptr-field ;
 

@@ -64,7 +64,7 @@ using PTY-HARNESS
    s" `NOSUCH-WORD`" PROMPT-AFTER
    s" create JUNK 111 , 222 , 333 , 444 , 555 ," STEP
    s" TASK:+USER PC n" STEP
-   S\" : SLOT-NEXT? ( -- ) W PC TASK:HIS W PA TASK:HIS - 2 cells - 0= if .\" slot-next-pass\" then ;"
+   S\" : SLOT-NEXT? ( -- ) W PA TASK:HIS W PC TASK:HIS - 2 cells - 0= if .\" slot-next-pass\" then ;"
    STEP
    s" SLOT-NEXT?" STEP
    s" slot-next-pass" IN-BUF? TTRUE

@@ -521,7 +521,7 @@ $38F8 constant MEMORY-CELL
 \ DEFERRED are storage children: STORED's parameter is 0, or its type's node
 \ when the declaration spells none, BUFFER's, DEFERRED's and DYNAMIC's their
 \ element's width in bytes, that of the others their routine's entry, and the
-\ effects of STORED, BUFFER, DEFERRED, DYNAMIC, SLOT, SLOTS, WORK,
+\ effects of STORED, BUFFER, DEFERRED, DYNAMIC, WORK,
 \ WORKS, ARENA-NEW and ARENA-DISPOSE answer `^t` for the type t the declaration
 \ spells or STORED's node is; HEAP-NEW answers it and HEAP-RELEASE takes it. A
 \ USER or USERS child's parameter is its distance in bytes below the end of the
@@ -551,8 +551,7 @@ public
 10 constant DYNAMIC
 11 constant RESERVE
 12 constant RELEASE
-13 constant SLOT
-14 constant SLOTS
+\ 13 and 14 name no shape.
 15 constant WORK
 16 constant WORKS
 17 constant HEAP-NEW
@@ -967,7 +966,7 @@ $4CA8 constant CLAUSE-CELL
 STACK-ABI:PAGE-BYTES constant PROT-PAGE-MAX   \ the mapping alignment
 
 \ USER-BAND is the per-task header task.f keeps its cells in: TASK-DEFER-OFF,
-\ then AREA-OFF, the running task's user area's address, 0 on the main thread.
+\ then a cell nothing reads or writes, which keeps the bands after it in place.
 \ AREA-CELL holds the end of the calling thread's task-variable area, each
 \ variable a fixed distance below it. The link writes main's into every image's
 \ header: DATA + DP-CEILING-OFF, on Wasm DATA + RELOC:XTCELL-N-CELL, the top of
@@ -977,7 +976,6 @@ STACK-ABI:PAGE-BYTES constant PROT-PAGE-MAX   \ the mapping alignment
 package USER-BAND
 public
 $5000 constant START
-START 1 cells + constant AREA-OFF
 START 2 cells + constant END
 $3CB0 constant AREA-CELL
 $9CA0 constant NEXT-CELL            \ in the gap past USE-BAND

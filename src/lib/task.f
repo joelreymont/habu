@@ -28,7 +28,7 @@
 \ by one store of its wordlist cell, so a lookup that began before the store
 \ finds only words whose code is kept.
 \ TASK:NEW defines nothing. Task-local storage: a band in src/habu/layout.f for
-\ a module the engine bakes, else TASK:+USER and TASK:+USERS slots.
+\ a module the engine bakes, else TASK:+USER and TASK:+USERS variables.
 \ STORAGE CLASS. TASK-LOCAL: REJECTION's block. PROCESS-WIDE: semaphore pool,
 \ AT-EXIT entries, TCB chain and pool, callback entries; a CAS per move.
 \
@@ -145,20 +145,28 @@ TASK-ABI:HALT-REQ constant TASK-HALT-REQ
 
 TASK-ABI:TCB-BYTES constant TASK-TCB-BYTES
 
-\ The user area starts with REJECTION's block, then FS's path block, then
-\ Windows OS-FILE's block, then the cell keeping the end code's text.
+\ Each thread's user area is counted down from its end, whose address the
+\ thread's AREA-CELL holds: REJECTION's block ends it, FS's path block lies
+\ under that, Windows OS-FILE's block under that, then the cell keeping the
+\ end code's text, TASK-END-TEXT-K bytes below the end, then each variable.
+\ TASK-USER-NEXT is the distance below the end of the lowest one.
 REJECTION:BLOCK-BYTES FS-PATH-ABI:BYTES + OS-FILE-ABI:BYTES +
-CELL 1 - + CELL negate and constant TASK-END-TEXT-OFF
+CELL 1 - + CELL negate and CELL + constant TASK-END-TEXT-K
 variable TASK-USER-NEXT
-TASK-END-TEXT-OFF CELL + TASK-USER-NEXT !
+TASK-END-TEXT-K TASK-USER-NEXT !
+
+\ The link lowers an image's dictionary ceiling under main's area by the cell
+\ NEXT-CELL names, a store declared a DATA pointer so a build records it.
+: USER-NEXT-PUBLISH ( -- )
+   TASK-USER-NEXT BYTE-VIEW CELL-VIEW
+   data-base USER-BAND:NEXT-CELL + 0 ptr-field ptr-cell! ;
+USER-NEXT-PUBLISH
 
 \ The band is this file's run of each region's header, with no engine cell.
 USER-BAND:START constant TASK-USER-BASE
 \ PAUSE precedes +USER's definer, so its one depth cell is the band's first
-\ cell, not a slot.
+\ cell, not a variable.
 TASK-USER-BASE constant TASK-DEFER-OFF
-
-USER-BAND:AREA-OFF constant TASK-AREA-OFF
 
 : TASK-DEFER-DEPTH ( -- ^n )
    data-base TASK-DEFER-OFF + ;
@@ -239,9 +247,11 @@ CAST: TASK-CELL>ARG-SLOT ( ^n -- ^[ ^x -- ] )
 CAST: >END-TEXT-CELL ( ^n -- ^nullable<VEC:vector<u8>> )
 
 \ REASON:KEEP's copy of the text the task's end code's throw stated; the region
-\ holds it, so it lasts until TASK-RELEASE-MEM.
-: END-TEXT-CELL ( ^n -- ^nullable<VEC:vector<u8>> )
-   TCB.REGION @ TASK-REGION-BYTES + TASK-END-TEXT-OFF + >END-TEXT-CELL ;
+\ holds it, so it lasts until TASK-RELEASE-MEM. The task's area ends at its
+\ region's end.
+: END-TEXT-CELL ( ^n -- ^nullable<VEC:vector<u8>> ) {: tcb:^ :}
+   tcb TCB.REGION @ tcb TCB.REGION-U @ + TASK-END-TEXT-K -
+   >END-TEXT-CELL ;
 
 \ Records n, a code just caught, as the task's end code with its text.
 : END-CODE! ( n -- ) {: code:n :}
@@ -1048,8 +1058,8 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
 
 : TASK-REGION-INIT ( ^n -- ) {: tcb:^ :}
    tcb TCB.REGION @ {: reg:^ :}
-   \ A 0 here would select main's copies.
-   reg TASK-REGION-BYTES + FFI:>CELL reg TASK-AREA-OFF + !
+   \ The task's variables end at its region's end.
+   reg tcb TCB.REGION-U @ + FFI:>CELL reg USER-BAND:AREA-CELL + !
    \ DP-CHECK's bounds: zeroed cells would admit a task's `0 allot`.
    data-base reg BOOT:DP-FLOOR-CELL TASK-COPY-CELL
    data-base reg BOOT:DP-CEILING-CELL TASK-COPY-CELL
@@ -1118,7 +1128,7 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    want OS-TASK:ALLOC-GUARDED tcb TCB.STACK-U ! tcb TCB.STACK ! ;
 
 \ Maps only what the record lacks (TCBS); TASK-START's TASK-REGION-FIT
-\ replaces a kept region too small for the slots defined since.
+\ replaces a kept region too small for the variables defined since.
 : TASK-PREPARE-RESOURCES ( ^n -- ) {: tcb:^ :}
    tcb STACK-FIT
    tcb TCB.RSTACK-U @ 0= if
@@ -1582,127 +1592,82 @@ public
 
 private
 
-\ The largest claim end whose TASK-REGION-TOTAL cannot wrap.
-MEM-MAX-N TASK-REGION-BYTES - STACK-ABI:PAGE-BYTES - constant USER-END-MAX
+\ The end of the calling thread's task-variable area.
+: AREA-END ( -- n )
+   data-base USER-BAND:AREA-CELL + @ ;
 
-\ A claim starts at the first cell boundary past the last. Only main claims,
-\ and only while no task is live: a live task's area cannot grow. A task's own
-\ region holds 1 in TASKS-LIVE-CELL, so its claim throws.
+\ The bytes a claim may still take: from here to the lowest variable.
+: USER-ROOM ( -- n )
+   AREA-END TASK-USER-NEXT @ -  here FFI:>CELL - ;
+
+\ Gives the dictionary the cells under its ceiling no farther down than at.
+: CEILING-LOWER ( n -- ) {: at:n :}
+   data-base BOOT:DP-CEILING-CELL + {: c:^ :}
+   c @ at min c ! ;
+
+EXPORT CHECK:BUILDING?
+
+\ A claim of n bytes takes the cells under the lowest variable and answers the
+\ new one's distance below the area's end. Only main claims, and only while no
+\ task is live: a live task's area cannot grow. A task's own region holds 1 in
+\ TASKS-LIVE-CELL, so its claim throws. The dictionary's ceiling drops to the
+\ claim, so neither reaches the other, and Windows commits its pages. A build's
+\ claim lies below hb's own area's end, at the target's distance, and commits
+\ nothing: the target's start-up commits its area, and a cross build cannot
+\ run the target's commit.
 : USER-NEXT ( n -- n ) {: size:n :}
-   TASK-USER-NEXT @ CELL 1 - + CELL negate and {: off:n :}
-   size USER-END-MAX off - > if E-TASK-USER throw then
    data-base TASKS-LIVE-CELL + atomic@ 0<> if E-TASK-USER throw then
-   off size + ;
-
-\ A slot body: area offset, size, previous body (none ends), element bytes,
-\ main's copy. Only main's region holds 0 at TASK-AREA-OFF; a task's holds its
-\ area.
-0 constant SLOT-OFF
-CELL constant SLOT-SIZE
-2 cells constant SLOT-PREV
-3 cells constant SLOT-STRIDE
-4 cells constant SLOT-DATA
-
-TYPED-VARIABLE SLOT-LAST nullable<n>
-
-: SLOT-LAST@ ( -- nullable<n> )
-   SLOT-LAST @ ;
-
-: SLOT-LAST! ( nullable<n> -- )
-   SLOT-LAST ! ;
-
-CAST: >SLOT-LINK ( ^n -- ^nullable<n> )
-
-: SLOT-PREV@ ( ^n -- nullable<n> )
-   SLOT-PREV + >SLOT-LINK @ ;
-
-: SLOT-LAY ( n n n -- ) {: off:n size:n stride:n :}
-   here CELL-VIEW {: body:^ :}
-   off , size ,
-   here 0 , ptr-cell-mark
-   stride ,
-   size SCRATCH-ALLOT
-   SLOT-LAST@ body SLOT-PREV + >SLOT-LINK !
-   body NULLABLE:SOME SLOT-LAST! ;
-
-\ The calling thread's copy of the slot.
-: SLOT ( ^n -- ^n ) {: body:^ :}
-   data-base TASK-AREA-OFF + @ dup 0= if
-      drop body SLOT-DATA +
-   else
-      body SLOT-OFF + @ + TASK-N>PTR
-   then ;
-
-: SLOT-AT ( n ^n -- ^n ) {: i:n body:^ :}
-   body SLOT  i body SLOT-STRIDE + @ * + ;
+   size USER-ROOM > if E-TASK-USER throw then
+   TASK-USER-NEXT @ {: old:n :}
+   old size + CELL 1 - + CELL negate and {: k:n :}
+   AREA-END k - {: at:n :}
+   at here FFI:>CELL < if E-TASK-USER throw then
+   at CEILING-LOWER
+   BUILDING? 0= if
+      at TASK-N>PTR BYTE-VIEW k old - >str OS-TASK:COMMIT
+   then
+   k ;
 
 EXPORT PROVIDED-XT:STORAGE-LINE
 EXPORT PROVIDED-XT:CHILD-RUN
-\ A slot child is made over SLOT's or SLOT-AT's entry.
-CAST: AS-SLOT-ENTRY ( [ ^n -- ^n ] -- n )
-CAST: AS-SLOTS-ENTRY ( [ n ^n -- ^n ] -- n )
 
-\ Every rejection comes before the child word exists. The child's body calls the
-\ routine at entry.
-: USER-SLOT ( n n n str -- )
-   {: count:n shape:n entry:n ds:str :}
+\ Every rejection comes before the child word exists. The child's body reads
+\ the variable k bytes below the calling thread's area's end.
+: USER-CLAIM ( n n str -- )
+   {: count:n shape:n ds:str :}
    ds STORAGE-LINE {: ns:str ts:str bytes:n :}
    bytes 0= if exit then
-   count 1 <  count USER-END-MAX bytes / >  or if
+   count 1 <  count USER-ROOM bytes / >  or if
       E-TASK-USER throw
    then
-   count bytes * {: size:n :}
-   size USER-NEXT {: next:n :}
-   here size SCRATCH-CELLS 1+ cell-mark-room
-   ns shape entry ts CHILD-RUN drop
-   next size - size bytes SLOT-LAY
-   next TASK-USER-NEXT ! ;
+   count bytes * USER-NEXT {: k:n :}
+   ns shape k ts CHILD-RUN drop
+   k TASK-USER-NEXT ! ;
 
 public
 
 \ Accessor ( -- ^t ): the calling thread's copy.
 : +USER ( -- )
-   1 CHILD-ABI:SLOT ['] SLOT AS-SLOT-ENTRY
-   s" TASK:+USER" USER-SLOT ;
+   1 CHILD-ABI:USER s" TASK:+USER" USER-CLAIM ;
 INTRINSIC-TOP-ONLY INTRINSIC
 
 \ Accessor ( n -- ^t ): element n of the calling thread's copy.
 : +USERS ( n -- )
-   CHILD-ABI:SLOTS ['] SLOT-AT AS-SLOTS-ENTRY
-   s" TASK:+USERS" USER-SLOT ;
+   CHILD-ABI:USERS s" TASK:+USERS" USER-CLAIM ;
 INTRINSIC-TOP-ONLY INTRINSIC
 
 private
 
-: SLOT-HOLDS? ( n ^n -- bool ) {: at:n b:^ :}
-   at b SLOT-DATA + FFI:>CELL - {: d:n :}
-   d 0 >= d b SLOT-SIZE + @ < and ;
-
-\ The body of the slot holding the address, searched from the link.
-: SLOT-OF ( n nullable<n> -- ^n ) {: at:n link :}
-   link MATCH nullable
-      none OF E-TASK-USER throw ENDOF
-      some OF {: b:^ :}
-         at b SLOT-HOLDS? if b else at b SLOT-PREV@ RECURSE then
-      ENDOF
-   ;MATCH ;
-
-: MAIN-SLOT-OFF ( ^t -- n )
-   FFI:>CELL {: at:n :}
-   at SLOT-LAST@ SLOT-OF {: b:^ :}
-   b SLOT-OFF + @ at b SLOT-DATA + FFI:>CELL - + ;
-
-CAST: >SLOT-AT ( n -- ^t )
+CAST: >USER-AT ( n -- ^t )
 
 public
 
-\ cur lies in a slot of the calling thread's copy; the answer moves it to the
-\ same place in that task's copy, so it keeps cur's type. No program calls it:
-\ tests time a cancel by watching a running task's slots.
+\ cur lies in a variable of the calling thread's copy; the answer moves it to
+\ the same place in that task's copy, so it keeps cur's type. No program calls
+\ it: tests time a cancel by watching a running task's variables.
 : HIS ( ^n ^t -- ^t ) {: tcb:^ cur:^ :}
-   data-base TASK-AREA-OFF + @ {: area:n :}
-   area 0= if cur MAIN-SLOT-OFF else cur FFI:>CELL area - then
-   tcb TCB.REGION @ TASK-REGION-BYTES + FFI:>CELL + >SLOT-AT ;
+   cur FFI:>CELL AREA-END -
+   tcb TCB.REGION @ tcb TCB.REGION-U @ + FFI:>CELL + >USER-AT ;
 
 \ A facility excludes (owner-tracked mutex: GET is idempotent for its owner,
 \ RELEASE a no-op for anyone else); a semaphore counts. Atomic cells shared

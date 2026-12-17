@@ -128,16 +128,11 @@ FUNCTION: STATUS>WIN RtlNtStatusToDosError ( n -- i32 ) READ-ONLY ;FUNCTION
 FUNCTION: SET-INFORMATION NtSetInformationFile ( n ^u8 ^u8 n n -- i32 )
 ;FUNCTION
 
-create MAIN-BLOCK OS-FILE-ABI:BYTES SCRATCH-ALLOT
-\ The running task's user area, none on the main thread.
-CAST: >AREA-CELL ( ^u8 -- ^nullable<u8> )
-
-\ The running task's OS-FILE-ABI block; the main thread's is MAIN-BLOCK.
+\ The calling thread's OS-FILE-ABI block, under FS's path block in its
+\ task-variable area.
 : BLOCK ( -- ^u8 )
-   data-base USER-BAND:AREA-OFF + >AREA-CELL @ MATCH nullable
-      none OF MAIN-BLOCK ENDOF
-      some OF REJECTION:BLOCK-BYTES + FS-PATH-ABI:BYTES + ENDOF
-   ;MATCH ;
+   data-base USER-BAND:AREA-CELL + 0 ptr-field @
+   REJECTION:BLOCK-BYTES - FS-PATH-ABI:BYTES - OS-FILE-ABI:BYTES - ;
 
 : BLOCK-CELL ( n -- ^n ) BLOCK + cell-view ;
 

@@ -515,18 +515,17 @@ FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
    s" ;package" SB-APPEND TASK-LF
    SB$ ;
 
-\ The largest slot the ceiling admits alone, $20000 under MEM-MAX-N: past the
-\ slots before it, its end is rejected.
+\ A claim that would reach the dictionary is rejected.
 : TASK-USER-WRAP$ ( -- str )
    SB-RESET
    s" require src/lib/task.f" SB-APPEND TASK-LF
    s" $7FFFFFFFFFFDFFFF TASK:+USERS PW u8" SB-APPEND TASK-LF
    SB$ ;
 
-\ A slot under the ceiling that the data space cannot hold, a count below one, a
-\ count whose bytes wrap, a rejected type, then SCRATCH-ALLOT's own huge and
-\ negative sizes: each prints its rejection, and the slots declared around them
-\ lie next to each other in a task's region.
+\ A claim the data space cannot hold, a count below one, a count whose bytes
+\ wrap, a rejected type, then SCRATCH-ALLOT's own huge and negative sizes: each
+\ prints its rejection, and the variables declared around them lie next to each
+\ other in a task's region, the later one below.
 : TASK-USER-HUGE$ ( -- str )
    SB-RESET
    s" require src/lib/task.f" SB-APPEND TASK-LF
@@ -541,7 +540,7 @@ FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
    s\" s\" create PX $7FFFFFFFFFFD0000 SCRATCH-ALLOT\" TEST-EVAL:RC ." SB-APPEND TASK-LF
    s\" s\" create PN -16 SCRATCH-ALLOT\" TEST-EVAL:RC ." SB-APPEND TASK-LF
    s" TASK:+USER AFTER n  5 AFTER !  AFTER @ ." SB-APPEND TASK-LF
-   s" W AFTER TASK:HIS W BEFORE TASK:HIS - CELL - ." SB-APPEND TASK-LF
+   s" W BEFORE TASK:HIS W AFTER TASK:HIS - CELL - ." SB-APPEND TASK-LF
    SB$ ;
 
 \ A live task's area cannot grow, so a claim while one runs is rejected and
@@ -557,8 +556,8 @@ FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
    s\" s\" ' LIVE drop\" TEST-EVAL:RC drop" SB-APPEND TASK-LF
    SB$ ;
 
-\ A slot made in a text that throws stays taken, under later data: PA and PC
-\ keep apart, and PC follows PA's and PB's slots.
+\ A variable made in a text that throws stays taken, under later data: PA and
+\ PC keep apart, and PC lies below PA's and PB's.
 : TASK-ROLLBACK-SLOT$ ( -- str )
    SB-RESET
    s" require src/lib/task.f" SB-APPEND TASK-LF
@@ -570,7 +569,7 @@ FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
    s" TASK:+USER PC n  W TASK:PREPARE" SB-APPEND TASK-LF
    s" 5 W PA TASK:HIS !  7 W PC TASK:HIS !" SB-APPEND TASK-LF
    s" W PA TASK:HIS @ .  W PC TASK:HIS @ ." SB-APPEND TASK-LF
-   s" W PC TASK:HIS W PA TASK:HIS - CELL - ." SB-APPEND TASK-LF
+   s" W PA TASK:HIS W PC TASK:HIS - CELL - ." SB-APPEND TASK-LF
    SB$ ;
 
 : TASK-SPAWN-EXITS ( str n -- len len ) {: src:str want:n :}
@@ -735,7 +734,7 @@ TASK:MIN-STACK TASK:TASK TYPES-WL-WORKER
    TASK-OUT liveu LEN>N >str S\" -1\n" T$=
    TASK-ERR liverr LEN>N >str s" error[E-UNDEFINED]: cannot find word `LIVE`" STR:CONTAINS? TTRUE
    TASK-USER-HUGE$ 0 TASK-RUN-EXITS {: hugeu:len hugerr:len :}
-   TASK-OUT hugeu LEN>N >str S\" -9850\n-1\n-1\n70\n-9850\n-9850\n5\n0\n" T$=
+   TASK-OUT hugeu LEN>N >str S\" -3605\n-1\n-1\n70\n-9850\n-9850\n5\n0\n" T$=
    TASK-ERR hugerr LEN>N >str s" error[E-BAD-STORAGE]: the type of `PT` names no known type" STR:CONTAINS? TTRUE
    TASK-ERR hugerr LEN>N >str s" error[E-UNDEFINED]: cannot find word `PT`" STR:CONTAINS? TTRUE ;
 
@@ -990,7 +989,7 @@ variable JOIN-WITH-B
    [: JOIN-AGAIN-N TASK:RETURN ;] catch JOIN-TWICE-RC ! ;
 
 \ The cleanup runs in the worker's own thread, so the cell it counts in is the
-\ worker's copy of the user slot and the parent reads it with TASK:HIS.
+\ worker's copy of the variable and the parent reads it with TASK:HIS.
 : JOIN-MARK ( -- )
    TASK-EXIT-MARK @ 1 + TASK-EXIT-MARK ! ;
 
@@ -2971,9 +2970,6 @@ HB-TARGET-LINUX? 0= [if]
    WORKER-A TASK-USER-PAIR TASK:HIS TASK-PAIR-SECOND @ 12 T=
    WORKER-B TASK-USER-PAIR TASK:HIS TASK-PAIR-FIRST @ 22 T=
    WORKER-B TASK-USER-PAIR TASK:HIS TASK-PAIR-SECOND @ 23 T=
-   s" HIS of an address in no slot" T-LABEL
-   [: WORKER-A TASK-USER-CELL CELL + TASK:HIS drop ;] E-TASK-USER TTHROWSQ
-   T-LABEL-CLEAR
    TASK-SELF-A @ WORKER-A FFI:>CELL T=
    TASK-SELF-B @ WORKER-B FFI:>CELL T=
    WORKER-A TASK:KILL
