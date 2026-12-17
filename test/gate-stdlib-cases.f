@@ -414,6 +414,11 @@ SUITE tasking-threads
    src/lib/task-test.f
 ;SUITE
 
+\ The end cell of main's task-variable area and the children that read it.
+SUITE task-area
+   test/task-area.f
+;SUITE
+
 SUITE task-signal-altstack
    test/task-signal-altstack.f
 ;SUITE

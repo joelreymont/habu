@@ -1564,6 +1564,7 @@ private
 EXPORT BODY-ITEMS:EFFECT-CELL
 EXPORT CHECK:IMMEDIATE-CHECK
 EXPORT CHECK:CHILD
+EXPORT CHECK:CHECKER-DYNAMIC-INFO
 EXPORT CHECK:EFFECT-RULES?
 EXPORT CHECKER-RESOLVE:REJECT-QUALIFIED
 EXPORT CHECKER-PREFIX:BIND?
@@ -2910,6 +2911,8 @@ EXPORT CHECK:REC-WIDE-PUBLISH
    shape CHILD-ABI:BUFFER = if COMP-BODY:ELEMENT param exit then
    shape CHILD-ABI:DEFERRED =
    shape CHILD-ABI:DYNAMIC = or if COMP-BODY:MOVABLE param exit then
+   shape CHILD-ABI:USER = if COMP-BODY:USER 0 exit then
+   shape CHILD-ABI:USERS = if COMP-BODY:USERS 0 exit then
    COMP-BODY:ROUTINE shape param ROUTINE ;
 
 : CHILD-ANCHORED? ( n -- bool ) {: shape:n :}
@@ -2940,13 +2943,28 @@ EXPORT CHECK:REC-WIDE-PUBLISH
    0 BODYLEN-CELL CELL!  s DEF-CAPTURE
    tail p wid shape CHILD-KIND  shape CHILD-HOSTED?  DEF-OPEN-RECORD ;
 
-\ The anchor is taken after CHILD, whose facts may open an intern segment
-\ at here.
+\ An indexed task-variable child's stride: its stored type's bytes.
+: USERS-STRIDE ( str -- n )
+   CHECKER-DYNAMIC-INFO 0= if
+      s" interpreter.f: a task-variable child's type has no bytes"
+      EXIT-STATUS:INTERNAL die
+   then ;
+
+\ The fixed body's value and entry. The anchor is taken after CHILD, whose
+\ facts may open an intern segment at here. A task-variable child's value is
+\ its distance below the area's end, its parameter.
+: CHILD-FIXED ( n n str n n -- n n )
+   {: shape:n param:n ts:str val:n entry:n :}
+   shape CHILD-ANCHORED? if DEF-ANCHOR entry exit then
+   shape CHILD-ABI:USER = if param 0 exit then
+   shape CHILD-ABI:USERS = if param ts USERS-STRIDE exit then
+   val 0 ;
+
 : CHILD-CLOSE ( n n str -- n )
    {: shape:n param:n ts:str :}
    DEF-CAPTURED-NAME shape param ts CHILD {: val:n h:n :}
    shape param CHILD-BODY {: kind:COMP:body entry:n :}
-   shape CHILD-ANCHORED? if DEF-ANCHOR entry else val 0 then
+   shape param ts val entry CHILD-FIXED
    kind DEF-FIXED
    DEF-CLOSE
    DEF-CAST-FACTS

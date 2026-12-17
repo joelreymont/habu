@@ -523,7 +523,10 @@ $38F8 constant MEMORY-CELL
 \ element's width in bytes, that of the others their routine's entry, and the
 \ effects of STORED, BUFFER, DEFERRED, DYNAMIC, SLOT, SLOTS, WORK,
 \ WORKS, ARENA-NEW and ARENA-DISPOSE answer `^t` for the type t the declaration
-\ spells or STORED's node is; HEAP-NEW answers it and HEAP-RELEASE takes it. An
+\ spells or STORED's node is; HEAP-NEW answers it and HEAP-RELEASE takes it. A
+\ USER or USERS child's parameter is its distance in bytes below the end of the
+\ calling thread's task-variable area: USER answers `( -- ^t )` there, USERS
+\ `( n -- ^t )` element n from there, for the type t the declaration spells. An
 \ INIT-GET or INIT-SET child's parameter is the committed field id it reads or
 \ writes through its receiver. A MAKE or UNMAKE child's parameter is its
 \ product family: MAKE takes the fields and answers the value, UNMAKE the reverse.
@@ -565,6 +568,8 @@ public
 27 constant SPAN
 28 constant DEFERRED
 29 constant VARIANT   \ PARAM a variant id; answers its tag, `( -- fam )`.
+30 constant USER
+31 constant USERS
 
 ;package
 
@@ -963,11 +968,19 @@ STACK-ABI:PAGE-BYTES constant PROT-PAGE-MAX   \ the mapping alignment
 
 \ USER-BAND is the per-task header task.f keeps its cells in: TASK-DEFER-OFF,
 \ then AREA-OFF, the running task's user area's address, 0 on the main thread.
+\ AREA-CELL holds the end of the calling thread's task-variable area, each
+\ variable a fixed distance below it. The link writes main's into every image's
+\ header: DATA + DP-CEILING-OFF, on Wasm DATA + RELOC:XTCELL-N-CELL, the top of
+\ the header's free gap. NEXT-CELL, main's only, holds 0 or the address of the
+\ cell holding the area's bytes, by which the link lowers the image's dictionary
+\ ceiling; nothing reads it at run time.
 package USER-BAND
 public
 $5000 constant START
 START 1 cells + constant AREA-OFF
 START 2 cells + constant END
+$3CB0 constant AREA-CELL
+$9CA0 constant NEXT-CELL            \ in the gap past USE-BAND
 ;package
 
 \ MEM-ABI is src/lib/memory.f's scope head: one cell naming the

@@ -146,6 +146,14 @@ public
    at PTR>N len MEM-COMMIT PAGE-READWRITE VIRTUAL-ALLOC 0= if WIN-ERR exit then
    0 ;
 
+\ Commits the span's pages read-write in their reservation, so a KERNEL32 call
+\ may write into them before code touches them.
+: COMMIT ( str -- )
+   dup STR:DATA swap STR:LEN {: at:^ len:n :}
+   at PTR>N len MEM-COMMIT PAGE-READWRITE VIRTUAL-ALLOC 0= if
+      len s" task variables" REJECTION:MAP-PASS
+   then ;
+
 \ Each call sleeps at most MS-MAX of the ms left.
 : SLEEP-MS-LEFT ( n -- )
    begin dup 0 > while

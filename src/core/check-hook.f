@@ -306,7 +306,8 @@ CAST: TRUST-XT ( n -- [ str str -- bool ] )
    shape CHILD-ABI:SLOTS = or  shape CHILD-ABI:WORK = or
    shape CHILD-ABI:WORKS = or  shape CHILD-ABI:HEAP-NEW = or
    shape CHILD-ABI:HEAP-RELEASE = or  shape CHILD-ABI:ARENA-NEW = or
-   shape CHILD-ABI:ARENA-DISPOSE = or ;
+   shape CHILD-ABI:ARENA-DISPOSE = or  shape CHILD-ABI:USER = or
+   shape CHILD-ABI:USERS = or ;
 
 \ A rejected type is reported, naming the child, before the throw. A NODE other
 \ than 0 is the type, which TYPE does not spell.

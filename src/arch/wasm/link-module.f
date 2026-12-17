@@ -266,11 +266,13 @@ variable KERNEL-N                    \ the kernel routines this link added
 
 
 \ The copy's kept cells; the index mapping address is zeroed, as link-data.f
-\ HEADER-CELLS zeroes it.
+\ HEADER-CELLS zeroes it. Main's task-variable area ends at the address-cell
+\ table: memory holds no page at the top of DATA.
 : DATA+ ( -- )
    KEPT-COPY
    ['] KEPT-CELL+ EACH-KEPT
-   0 ADDRESS-CELLS:INDEX-CELL COPY-AT LE:U64! ;
+   0 ADDRESS-CELLS:INDEX-CELL COPY-AT LE:U64!
+   USER-BAND:AREA-CELL NEMIT:ADDR-DATA RELOC:XTCELL-N-CELL WLINK:DATA-CELL+ ;
 
 \ The copy's bytes [from, to) at the same offsets of WLINK's image.
 : RUN-BYTES ( n n -- )

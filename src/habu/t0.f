@@ -4203,6 +4203,8 @@ EXPORT CHECKER-TAPE:DISARM
       bytes OF NPUB:PUBLISH-RAW ENDOF
       element OF CODED$ NPUB:PUBLISH-RAW-COPY ENDOF
       movable OF CODED$ NPUB:PUBLISH-RAW-COPY ENDOF
+      user OF CODED$ NPUB:PUBLISH-RAW-COPY ENDOF
+      users OF CODED$ NPUB:PUBLISH-RAW-COPY ENDOF
    ;MATCH ;
 
 : HOSTED ( [ -- ] -- )
@@ -4275,7 +4277,9 @@ EXPORT CHECKER-TAPE:DISARM
    kind COMP-BODY:SETTER COMP-BODY:EQ or
    kind COMP-BODY:BYTES COMP-BODY:EQ or
    kind COMP-BODY:ELEMENT COMP-BODY:EQ or
-   kind COMP-BODY:MOVABLE COMP-BODY:EQ or ;
+   kind COMP-BODY:MOVABLE COMP-BODY:EQ or
+   kind COMP-BODY:USER COMP-BODY:EQ or
+   kind COMP-BODY:USERS COMP-BODY:EQ or ;
 
 EXPORT TFAM:PF-BYTE-OFF@
 EXPORT TFAM:PF-BYTES@
@@ -4314,11 +4318,24 @@ EXPORT TFAM:PF-CELLS@
 : ELEMENT-ADD ( -- )
    [: + ;] OP-ADD true ALU2  1 0 ADD-STEP ;
 
+\ The end of the calling thread's task-variable area: `data-base AREA-CELL +
+\ @`, 58 the operation code of `data-base`.
+: AREA-END ( -- )
+   USER-BAND:AREA-CELL {: at:n :}
+   PUSH-BASE  58 0 ADD-STEP
+   at PUSH-CONST  NDICT:STEP-LIT at ADD-STEP  ELEMENT-ADD
+   CELL-W false FETCH  5 0 ADD-STEP ;
+
+\ The top less k bytes; 2 is the operation code of `-`.
+: LESS ( n -- ) {: k:n :}
+   k PUSH-CONST  NDICT:STEP-LIT k ADD-STEP
+   [: - ;] OP-SUB false ALU2  2 0 ADD-STEP ;
+
 \ A bytes child's value is its BUFFER field's id: it adds the field's offset to
 \ the record pointer on top and pushes the field's byte count, base below
-\ length as SPAN:MAKE lays a span. An offset, index, element or movable body
-\ records the steps it lowers; 1, 3 and 5 are the operation codes of `+`, `*`
-\ and `@`.
+\ length as SPAN:MAKE lays a span. An offset, index, element, movable, user or
+\ users body records the steps it lowers; 1, 3 and 5 are the operation codes
+\ of `+`, `*` and `@`.
 : FIXED-BODY ( -- )
    FIXED-VAL @ {: val:n :}
    RESET-STATE
@@ -4361,6 +4378,11 @@ EXPORT TFAM:PF-CELLS@
       movable OF
          FIXED-ENTRY @ STRIDED  val ELEMENT-ADDR  CELL-W false FETCH  5 0 ADD-STEP
          ELEMENT-ADD
+         SPILL-ALL  EMIT-RETURN  EMIT-CLOSE
+      ENDOF
+      user OF AREA-END  val LESS  SPILL-ALL  EMIT-RETURN  EMIT-CLOSE ENDOF
+      users OF
+         FIXED-ENTRY @ STRIDED  AREA-END  ELEMENT-ADD  val LESS
          SPILL-ALL  EMIT-RETURN  EMIT-CLOSE
       ENDOF
    ;MATCH ;

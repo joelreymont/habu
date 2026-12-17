@@ -1,5 +1,5 @@
 \ os-task.f - the host's thread, semaphore, lock, key, sleep, unmap, remap,
-\ task queue and guarded stack calls, package OS-TASK, for the task library:
+\ commit, task queue and guarded stack calls, package OS-TASK, for the task library:
 \ each word has one effect on every target, the POSIX call it is named for or
 \ what its comment says, so the library above it is shared by every target. A numeric answer is 0 on success, else
 \ the failure's errno, or -1 when the host gave none; a bool word and

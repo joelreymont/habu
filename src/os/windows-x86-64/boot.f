@@ -8,8 +8,8 @@
 \ Windows never overcommits, so DATA is reserved whole at DATA-VA. A KERNEL32
 \ call that reaches an uncommitted page in kernel mode (ReadFile, WriteFile)
 \ fails with ERROR_NOACCESS, and no handler runs, so start-up commits the
-\ static data and `allot` the bytes it hands out. The handler commits any other
-\ page when code first touches it.
+\ static data and main's task-variable area, and `allot` the bytes it hands
+\ out. The handler commits any other page when code first touches it.
 \
 \ ARGS, builds what the Linux kernel hands a process from one UTF-16 command
 \ line and one block of NAME=value strings, both converted to WTF-8 by
@@ -75,6 +75,10 @@ variable IMAGE-BAD
 \ DATA-FILL, makes and FAULT-STUBS, binds.
 variable COMMIT-BAD
 
+\ The label of the line a failed commit of main's task-variable area dies with,
+\ which AREA-COMMIT, makes and FAULT-STUBS, binds.
+variable AREA-BAD
+
 : STACK-BAD$ ( -- str )
    s" hb: reserving and committing a guarded VM stack failed; its size in bytes:" ;
 : DATA-BAD$ ( -- str )
@@ -123,8 +127,27 @@ variable COMMIT-BAD
    0 >R32 RAX PE:CARRIER-RVA-OFF MEM-OFF ASM-SINK ENC-MOV32-RM
    RAX FIXED-LAYOUT:IMAGE-VA >IMM32 ASM-SINK ENC-ADD-RI32 ;
 
+\ Commits main's task-variable area, from the dictionary ceiling the link wrote,
+\ rounded down to a page, to DATA + DP-CEILING-OFF, where the area ends: a
+\ KERNEL32 call may write into a variable before code touches it. Commits
+\ nothing while the ceiling is that end; rsi = the bytes at AREA-BAD.
+: AREA-COMMIT, ( -- )
+   LBL {: done:label :}
+   LBL AREA-BAD !
+   RDI FIXED-LAYOUT:DATA-VA IMM64,
+   RDI RDI BOOT:DP-CEILING-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RSI FIXED-LAYOUT:DATA-VA FIXED-LAYOUT:DATA-SIZE + PROF-CNT-BYTES - IMM64,
+   RSI RDI ASM-SINK ENC-CMP-RR  C-BE done JCC,
+   RDI COMMIT-BYTES negate >IMM32 ASM-SINK ENC-AND-RI32
+   RSI RDI ASM-SINK ENC-SUB-RR
+   PAGE-READWRITE PUSH-IMM,  MEM-COMMIT PUSH-IMM,
+   RSI ASM-SINK ENC-PUSH  RDI ASM-SINK ENC-PUSH  ALLOC,
+   C-B AREA-BAD @ >LABEL JCC,
+   done LBL, ;
+
 \ Commits DATA up to the table's last cell, rsi = it at COMMIT-BAD; then stores
-\ the cell runs the record [from][to] before it names, and the page runs.
+\ the cell runs the record [from][to] before it names, and the page runs, and
+\ commits main's task-variable area.
 : DATA-FILL, ( label label -- )
    {: first:label last:label :}
    LBL LBL {: more:label done:label :}
@@ -155,7 +178,8 @@ variable COMMIT-BAD
    ASM-SINK ENC-REP-MOVSB
    R9 16 >IMM8 ASM-SINK ENC-ADD-RI8
    more JMP,
-   done LBL, ;
+   done LBL,
+   AREA-COMMIT, ;
 
 \ Nothing: DATA-REGION, registered the handler, which a page neither start-up
 \ nor `allot` commits needs.
@@ -272,6 +296,9 @@ variable COMMIT-BAD
    COMMIT-BAD @ >LABEL LBL,
    s" hb: committing the static data failed: Windows' commit limit is below its size in bytes:"
    EXIT-STATUS:SYSTEM RSI X64CRASH:DIE-LINE-VALUE,
+   AREA-BAD @ >LABEL LBL,
+   s" hb: committing the task variables failed: Windows' commit limit is below their size in bytes:"
+   EXIT-STATUS:SYSTEM RSI X64CRASH:DIE-LINE-VALUE,
    ARGS-BAD @ >LABEL LBL,
    ARGS-BAD$ EXIT-STATUS:SYSTEM X64CRASH:DIE-LINE,
    IMAGE-BAD @ >LABEL LBL,
@@ -284,7 +311,8 @@ variable COMMIT-BAD
    s" (CRASH-FILTER)" CRASH-FILTER @ FRAME-HANDLER @ ENGINE-PRIMS:HELPER-REGISTER
    s" (FRAME-HANDLER)" FRAME-HANDLER @ rest LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    s" (DATA-FAULT-FAILED)" failed LABEL>N COMMIT-BAD @ ENGINE-PRIMS:HELPER-REGISTER
-   s" (COMMIT-BAD)" COMMIT-BAD @ ARGS-BAD @ ENGINE-PRIMS:HELPER-REGISTER
+   s" (COMMIT-BAD)" COMMIT-BAD @ AREA-BAD @ ENGINE-PRIMS:HELPER-REGISTER
+   s" (AREA-BAD)" AREA-BAD @ ARGS-BAD @ ENGINE-PRIMS:HELPER-REGISTER
    s" (ARGS-BAD)" ARGS-BAD @ IMAGE-BAD @ ENGINE-PRIMS:HELPER-REGISTER
    s" (IMAGE-BAD)" IMAGE-BAD @ stub LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    s" (SIGNAL-STUB)" stub LABEL>N stop LABEL>N ENGINE-PRIMS:HELPER-REGISTER ;

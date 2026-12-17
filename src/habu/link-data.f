@@ -173,14 +173,24 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    v off COPY-AT LE:U64! ;
 
 
+\ The bytes of main's task-variable area: the cell the space's NEXT-CELL
+\ points at, 0 while it holds none.
+: AREA-BYTES ( -- n )
+   USER-BAND:NEXT-CELL SPACE-AT @ {: at:n :}
+   at 0= if 0 exit then
+   at BASE@ - SPACE-AT @ ;
+
 \ Header cells valued as the target's boot leaves them, at the kernel object's
-\ offsets, and the cells it presets.
+\ offsets, and the cells it presets. Main's task-variable area ends at the
+\ DATA ceiling; the dictionary's ceiling is the area's start.
 : HEADER-CELLS ( -- )
    NATIVE:DATA-VA {: va:n :}
    s" DATA-START" NATIVE:SYM {: start:n :}
+   va s" DP-CEILING-OFF" NATIVE:SYM + {: end:n :}
    va DATA-IMAGE-LEN +  s" DP-CELL" NATIVE:SYM HEADER!
    va start +  s" DP-FLOOR-CELL" NATIVE:SYM HEADER!
-   va s" DP-CEILING-OFF" NATIVE:SYM +  s" DP-CEILING-CELL" NATIVE:SYM HEADER!
+   end s" AREA-CELL" NATIVE:SYM HEADER!
+   end AREA-BYTES -  s" DP-CEILING-CELL" NATIVE:SYM HEADER!
    start s" HEAP-START-CELL" NATIVE:SYM HEADER!
    NATIVE:PRESET-N 0 ?do i NATIVE:PRESET@ HEADER! loop
    va s" FD-CELL" NATIVE:SYM +

@@ -193,6 +193,8 @@ public
       bytes OF E-NDICT-KIND throw ENDOF
       element OF E-NDICT-KIND throw ENDOF
       movable OF E-NDICT-KIND throw ENDOF
+      user OF E-NDICT-KIND throw ENDOF
+      users OF E-NDICT-KIND throw ENDOF
    ;MATCH
    entry CK-ENTRY-VALUE ;
 

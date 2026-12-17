@@ -180,7 +180,7 @@ create TAB
    HIDXP-CELL                         1 cells                 CLAIM HIDXP-CELL
    BLOCK-HEAP-ABI:TABLE-CELL          1 cells                 CLAIM BLOCK-HEAP-TABLE-CELL
    REMAP-LOCK-CELL                    1 cells                 CLAIM REMAP-LOCK-CELL
-   BOOT:USER-END                      1 cells                 CLAIM BOOT-USER-END
+   USER-BAND:AREA-CELL                1 cells                 CLAIM USER-AREA-CELL
    UNCGH-CELL                         1 cells                 CLAIM UNCGH-CELL
    CB-XDS                             CB-BAND-BYTES           CLAIM CALLBACK-BAND
    CB-TLS-GET                         2 cells                 CLAIM CALLBACK-TLS
@@ -207,6 +207,7 @@ create TAB
    STRING-ABI:START                   STRING-ABI:BYTES        CLAIM STRING-ABI
    PD-TABLE-OFF                       PD-TABLE-END PD-TABLE-OFF -  CLAIM PD-TABLE
    USE-BAND-OFF                       USE-BAND-END USE-BAND-OFF -  CLAIM USE-BAND
+   USER-BAND:NEXT-CELL                1 cells                 CLAIM USER-NEXT-CELL
    RELOC:XTCELL-N-CELL           RELOC:XTCELL-END RELOC:XTCELL-N-CELL -  CLAIM XTCELL
    REPLAY-SCOPE:LATCH                 REPLAY-SCOPE:END REPLAY-SCOPE:LATCH -  CLAIM REPLAY-SCOPE
    DICT-CHANGES-CELL                  1 cells                 CLAIM DICT-CHANGES-CELL

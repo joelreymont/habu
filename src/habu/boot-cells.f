@@ -24,6 +24,4 @@ public
 \ 0, as every arm64 boot writes it, unless a build is writing an image; then the
 \ host address of the image's DATA, whose header holds its address-cell table.
 $6C8 constant IMAGE-BASE-CELL
-\ A claimed cell nothing reads or writes.
-$3CB0 constant USER-END
 ;package

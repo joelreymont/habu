@@ -167,6 +167,9 @@ $80 constant LOCK-BYTES
    at = if 0 exit then
    -1 ;
 
+\ Nothing: the kernel backs a page when code first touches it.
+: COMMIT ( str -- ) drop ;
+
 \ nanosleep reports EINTR with the time it did not serve: the retry asks for
 \ exactly that remainder, so no signal can shorten the sleep. The remainder is
 \ capped by what is left of an absolute deadline taken before the first call,
