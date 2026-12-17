@@ -1,8 +1,8 @@
 \ bspline.f - B-spline curves and surfaces in binary64, package BSPLINE: the
 \ point and its first derivatives at a parameter, non-rational or rational,
-\ a curve split in two at a parameter, a curve's nearest point to a point,
-\ whether a curve turns within a radius, and the natural cubic spline
-\ through points.
+\ a curve split in two at a parameter, a curve's and a surface's nearest
+\ point to a point, whether a curve turns within a radius, and the natural
+\ cubic spline through points.
 \ Knots are flat, each repeated by its multiplicity, in a `str` over binary64
 \ cells. KNOTS! checks them once for a degree into a caller's `knots` record,
 \ NET! checks points and weights once into a caller's `net` record, and
@@ -33,6 +33,13 @@
 \ runs the v pass on each of its p_u + 1 rows of poles, keeping each row's
 \ point and v derivative, then the u pass on the points, giving S and S_u,
 \ and on the v derivatives, giving S_v.
+\ A second derivative comes from the three values e0, e1, e2 level p - 2
+\ leaves: p (p - 1) ((e2 - e1)/(k_(s+2) - k_s) - (e1 - e0)/(k_(s+1) -
+\ k_(s-1)))/h, 0 for degree 1. A surface keeps each row's second v
+\ derivative too, and the u passes give S_uu from the points, S_uv from
+\ the v derivatives and S_vv from the second ones; a rational one's are
+\ (A_uu - 2 W_u S_u - W_uu S)/W, (A_uv - W_u S_v - W_v S_u - W_uv S)/W
+\ and (A_vv - 2 W_v S_v - W_vv S)/W.
 \ THROUGH solves for M_k, the second derivative at point k's parameter t_k,
 \ in each coordinate x. With h_k = t_(k+1) - t_k and d_k = (x_(k+1) - x_k)/h_k,
 \ the first derivative is continuous at t_k when
@@ -58,6 +65,25 @@
 \ ends are adjacent binary64, the upper then the minimum, the knot itself
 \ at a jump: d2, flat to binary64 there, would place it only to about
 \ 2^-26 of the distance, f's sign to f's rounding.
+\ SURFACE-NEAREST looks for the least d2 = |S(u, v) - P|^2, half of whose
+\ gradient is g = (S_u . r, S_v . r), r = S - P, and half of whose
+\ Hessian is H = [S_u . S_u + S_uu . r, S_u . S_v + S_uv . r; ...,
+\ S_v . S_v + S_vv . r]. It first finds the patch, a nonempty span in u
+\ by one in v, whose poles' box, which holds the patch, lies nearest P,
+\ then every other patch whose box lies no farther than the nearest
+\ point found so far. In each it samples d2 at 4p_u + 1 by 4p_v + 1
+\ evenly spaced parameters, the patch's edges included, and descends
+\ from each sample no farther than its neighbours. A parameter at an end
+\ of a range that is not periodic, where g points out of the range, is
+\ held; a periodic one moves freely. Each step of the descent is
+\ Newton's, -H^-1 g over the free parameters, where H is positive
+\ definite over them, else Gauss-Newton's, with S_u . S_u, S_u . S_v and
+\ S_v . S_v alone, where that is, and is scaled to fit within each
+\ range's width; it is tried whole, then halved, the point held in the
+\ ranges, until d2 does not rise. When the step rounds to nothing first,
+\ the step along the diagonal of Gauss-Newton's matrix is tried the same
+\ way. The descent ends at the first step that leaves d2
+\ unchanged, or when neither step lowers it.
 \ TURNS-WITHIN? reads the curve as A/W, A = (w x, w y), P = (A, W). With
 \ D = det(P, P', P'') and H = A'W - AW', C' = H/W^2 and C' x C'' = D/W^3,
 \ so the signed curvature is D W^3/|H|^3: the curve turns to side s, 1 to
@@ -84,8 +110,9 @@
 \ STORAGE CLASS. CALLER-OWNED: the knots and net records and the storage
 \ they name, the vector SPLIT appends to and the vectors THROUGH appends to
 \ and works in. TASK-LOCAL: the evaluation's and the split's working poles,
-\ the origin, and the nearest point's target, probes and bracket, TASK:+USER
-\ and TASK:+USERS slots, and TURNS-WITHIN?'s block and record, MEM:WITH-BYTES
+\ the origin, the nearest point's target, probes and bracket, and the
+\ surface's jet, descent, patches and sampled rows, TASK:+USER and
+\ TASK:+USERS slots, and TURNS-WITHIN?'s block and record, MEM:WITH-BYTES
 \ and MEM:WITH-RECORD scopes.
 
 require src/lib/error.f
@@ -123,7 +150,7 @@ public
    ERROR:CODE E-SPLIT-PARAMETER
 -10178 s" a periodic B-spline to split; state its knots as not periodic, which covers one period, and split that"
    ERROR:CODE E-SPLIT-PERIODIC
--10179 s" a point that is not finite given for a B-spline curve's nearest point to it; give a point whose x, y and z are finite"
+-10179 s" a point that is not finite given for a B-spline curve's or surface's nearest point to it; give a point whose x, y and z are finite"
    ERROR:CODE E-NEAREST-POINT
 
 25 constant MAX-DEGREE
@@ -161,6 +188,8 @@ MAX-DEGREE 1+ 4 * constant WORK-CELLS
 WORK-CELLS TASK:+USERS D-POLES r
 WORK-CELLS TASK:+USERS R-POLES r
 WORK-CELLS TASK:+USERS V-POLES r
+\ Each row's second v derivative, as V-POLES holds its first.
+WORK-CELLS TASK:+USERS W-POLES r
 \ The span's origin, x y z, subtracted from each pole before weighting.
 3 TASK:+USERS ORIGIN r
 
@@ -355,21 +384,55 @@ private
    {: d:^ al:r be:r scale:r :}
    4 0 ?do d i cells +  d 4 i + cells +  al be scale LERP-SLOPE loop ;
 
-\ de Boor's algorithm over the p + 1 poles at d, 4 cells apart, with the 2p
-\ knots at kn: level r turns value q and q + 1 into value q, so the point
-\ ends in pole 0 and the derivative in pole 1.
-: DE-BOOR ( ^r ^r r n -- )
-   {: d:^ kn:^ t:r p:n :}
-   p 1 ?do
+\ Levels lo to hi - 1 of de Boor's algorithm over the p + 1 poles at d, 4
+\ cells apart, with the 2p knots at kn: level r turns value q and q + 1
+\ into value q.
+: LEVELS ( ^r ^r r n n n -- )
+   {: d:^ kn:^ t:r p:n lo:n hi:n :}
+   hi lo ?do
       p i - 1+ 0 ?do
          kn i j + 1- CELL@ {: a:r :}  kn i p + CELL@ {: b:r :}
          b a f- {: g:r :}
          d i 4 * cells +  d i 1+ 4 * cells +
          t a f- g f/  b t f- g f/  LERP
       loop
-   loop
+   loop ;
+
+\ The last level, from values 0 and 1 at d.
+: LAST-LEVEL ( ^r ^r r n -- )
+   {: d:^ kn:^ t:r p:n :}
    kn p 1- CELL@ {: a:r :}  kn p CELL@ {: b:r :}  b a f- {: h:r :}
    d  t a f- h f/  b t f- h f/  p s>f h f/  FINAL ;
+
+\ de Boor's algorithm: the point ends in pole 0 and the derivative in
+\ pole 1.
+: DE-BOOR ( ^r ^r r n -- )
+   {: d:^ kn:^ t:r p:n :}
+   d kn t p 1 p LEVELS  d kn t p LAST-LEVEL ;
+
+\ The second derivative from values 0, 1 and 2 at d, those level p - 2
+\ leaves, into pole 3.
+: SECOND ( ^r ^r n -- )
+   {: d:^ kn:^ p:n :}
+   kn p 2 - CELL@ {: k0:r :}  kn p 1- CELL@ {: k1:r :}
+   kn p CELL@ {: k2:r :}  kn p 1+ CELL@ {: k3:r :}
+   p p 1- * s>f k2 k1 f- f/ {: c:r :}
+   4 0 ?do
+      d i CELL@ {: e0:r :}  d 4 i + CELL@ {: e1:r :}
+      d 8 i + CELL@ {: e2:r :}
+      e2 e1 f- k3 k1 f- f/  e1 e0 f- k2 k0 f- f/  f-  c f*
+      d 12 i + cells + !
+   loop ;
+
+\ de Boor's algorithm keeping the second derivative too, in pole 2.
+: DE-BOOR2 ( ^r ^r r n -- )
+   {: d:^ kn:^ t:r p:n :}
+   p 1 = if
+      d kn t p DE-BOOR  4 0 ?do 0.0 d 8 i + cells + ! loop exit
+   then
+   d kn t p 1 p 1- LEVELS  d kn p SECOND
+   d kn t p p 1- p LEVELS  d kn t p LAST-LEVEL
+   4 0 ?do d 12 i + CELL@ d 8 i + cells + ! loop ;
 
 \ Coordinate c of the point at d less ORIGIN: divided by its weight when
 \ rational.
@@ -905,6 +968,353 @@ public
    x y z TARGET!  k nt START  k nt SCAN  FINISH
    0 BEST @ {: t:r :}
    t  k nt t CURVE-AT 2drop drop GAP FMATH:HYPOT3 ;
+
+private
+
+\ The jet at a parameter: S - P, S_u, S_v, S_uu, S_uv and S_vv, x y z
+\ each.
+18 TASK:+USERS JET r
+\ The descent's point and the nearest one found, u v d2 each.
+3 TASK:+USERS SPOT r
+3 TASK:+USERS FOUND r
+\ The patch sampled, u from and to, v from and to.
+4 TASK:+USERS PATCH r
+\ The patch whose poles' box lies nearest P, su sv, -1 -1 before any,
+\ and that box's d2.
+2 TASK:+USERS CLOSEST n
+TASK:+USER CLOSEST-D2 r
+\ d2 at three rows of a patch's samples, each at one v, row i in i mod 3.
+SAMPLES-PER-DEGREE MAX-DEGREE * 1+ constant ROW-CELLS
+ROW-CELLS 3 * TASK:+USERS ROWS r
+
+: INFINITY ( -- r ) $7FF0000000000000 IEEE754:BITS>F64 ;
+
+\ V-PASS keeping each row's second v derivative in W-POLES.
+: V-PASS2 ( ^net ^knots n n n r -- )
+   {: nt:^ kv:^ sv:n first:n m:n v:r :}
+   kv POLES  kv KNOTS-DEGREE @  0 D-POLES {: nv:n p:n d:^ :}
+   nt first nv m p 1+ ORIGIN!
+   m 0 ?do
+      nt first i nv * + p 1+ d GATHER
+      d kv sv SPAN-KNOTS v p DE-BOOR2  d i KEEP
+      4 0 ?do d 8 i + CELL@ j 4 * i + W-POLES ! loop
+   loop ;
+
+\ Cell c of pole q of the poles at a.
+: AT ( ^r n n -- r ) swap 4 * + CELL@ ;
+
+\ Coordinate c of S less ORIGIN and its derivatives, from A, A_u and A_uu
+\ in R-POLES' poles 0 to 2, A_v and A_uv in V-POLES' 0 and 1 and A_vv in
+\ W-POLES' 0, by the quotient rule for A/W.
+: QUOTIENTS ( n -- r r r r r r )
+   {: c:n :}
+   0 R-POLES {: a:^ :}  0 V-POLES {: b:^ :}  0 W-POLES {: e:^ :}
+   a 0 3 AT {: w:r :}  a 1 3 AT {: wu:r :}  a 2 3 AT {: wuu:r :}
+   b 0 3 AT {: wv:r :}  b 1 3 AT {: wuv:r :}  e 0 3 AT {: wvv:r :}
+   a 0 c AT w f/ {: s:r :}
+   a 1 c AT wu s f* f- w f/ {: su:r :}
+   b 0 c AT wv s f* f- w f/ {: sv:r :}
+   s su sv
+   a 2 c AT  2.0 wu f* su f* f-  wuu s f* f-  w f/
+   b 1 c AT  wu sv f* f-  wv su f* f-  wuv s f* f-  w f/
+   e 0 c AT  2.0 wv f* sv f* f-  wvv s f* f-  w f/ ;
+
+\ The same for a surface that is not rational.
+: PLAIN ( n -- r r r r r r )
+   {: c:n :}
+   0 R-POLES {: a:^ :}  0 V-POLES {: b:^ :}
+   a 0 c AT  a 1 c AT  b 0 c AT  a 2 c AT  b 1 c AT
+   0 W-POLES 0 c AT ;
+
+: JET-COORD! ( n bool -- )
+   {: c:n rat:bool :}
+   rat if c QUOTIENTS else c PLAIN then
+   {: s:r su:r sv:r suu:r suv:r svv:r :}
+   s c ORIGIN @ f+ c TARGET @ f- c JET !
+   su c 3 + JET !  sv c 6 + JET !  suu c 9 + JET !
+   suv c 12 + JET !  svv c 15 + JET ! ;
+
+\ The jet at u v, both in range or periodic.
+: JET! ( ^knots ^knots ^net r r -- )
+   {: ku:^ kv:^ nt:^ u:r v:r :}
+   ku u SPAN {: su:n uu:r :}  kv v SPAN {: sv:n vv:r :}
+   ku su FIRST-POLE kv POLES *  kv sv FIRST-POLE + {: first:n :}
+   nt kv sv first ku KNOTS-DEGREE @ 1+ vv V-PASS2
+   ku su SPAN-KNOTS  ku KNOTS-DEGREE @ {: kn:^ p:n :}
+   0 R-POLES kn uu p DE-BOOR2  0 V-POLES kn uu p DE-BOOR
+   0 W-POLES kn uu p DE-BOOR
+   3 0 ?do i nt NET-RATIONAL @ JET-COORD! loop ;
+
+\ The dot product of the jet's vectors from cells a and b.
+: JDOT ( n n -- r )
+   {: a:n b:n :}
+   a JET @ b JET @ f*  a 1+ JET @ b 1+ JET @ f* f+
+   a 2 + JET @ b 2 + JET @ f* f+ ;
+
+: JET-D2 ( -- r ) 0 0 JDOT ;
+
+: SPOT! ( r r r -- )
+   {: u:r v:r d2:r :}
+   u 0 SPOT !  v 1 SPOT !  d2 2 SPOT ! ;
+
+\ Whether parameter t of k may move along the half gradient g: always on
+\ a periodic spline, else unless at an end with g pointing out.
+: FREE? ( ^knots r r -- bool )
+   {: k:^ t:r g:r :}
+   k KNOTS-PERIODIC @ if true exit then
+   k RANGE {: lo:r hi:r :}
+   t lo f<= g 0.0 f> and if false exit then
+   t hi f>= g 0.0 f< and 0= ;
+
+\ The step -M^-1 g over the free parameters, M = [a b; b c], g = gu gv,
+\ 0 for a held one, and whether M is positive definite over them.
+: SOLVE ( r r r r r bool bool -- r r bool )
+   {: a:r b:r c:r gu:r gv:r fu:bool fv:bool :}
+   fu 0= if 0.0  gv c f/ fnegate  c 0.0 f> exit then
+   fv 0= if gu a f/ fnegate  0.0  a 0.0 f> exit then
+   a c f* b b f* f- {: det:r :}
+   c gu f* b gv f* f- det f/ fnegate
+   a gv f* b gu f* f- det f/ fnegate
+   a 0.0 f>  det 0.0 f> and ;
+
+\ The step -g_i/M_ii over each free parameter with M_ii above 0, else 0.
+: DIAGONAL ( r r r r bool bool -- r r )
+   {: a:r c:r gu:r gv:r fu:bool fv:bool :}
+   fu a 0.0 f> and if gu a f/ fnegate else 0.0 then
+   fv c 0.0 f> and if gv c f/ fnegate else 0.0 then ;
+
+\ The factor, at most 1, that brings |d| within k's range's width.
+: WITHIN-RANGE ( ^knots r -- r )
+   {: k:^ d:r :}
+   k RANGE swap f- {: w:r :}
+   d fabs w f> if w d fabs f/ else 1.0 then ;
+
+\ du dv scaled within the ranges' widths, 0 0 when one is not finite.
+: LIMITED ( ^knots ^knots r r -- r r )
+   {: ku:^ kv:^ du:r dv:r :}
+   du FMATH:FINITE? dv FMATH:FINITE? and 0= if 0.0 0.0 exit then
+   ku du WITHIN-RANGE  kv dv WITHIN-RANGE  FMATH:FMIN {: s:r :}
+   du s f*  dv s f* ;
+
+\ From the jet, over the free parameters: Newton's step, Gauss-Newton's
+\ where the Hessian is not positive definite, 0 0 where neither is; then
+\ the step along the diagonal of Gauss-Newton's matrix.
+: STEPS ( ^knots ^knots bool bool -- r r r r )
+   {: ku:^ kv:^ fu:bool fv:bool :}
+   0 3 JDOT {: gu:r :}  0 6 JDOT {: gv:r :}
+   3 3 JDOT {: a:r :}  3 6 JDOT {: b:r :}  6 6 JDOT {: c:r :}
+   a 0 9 JDOT f+  b 0 12 JDOT f+  c 0 15 JDOT f+
+   gu gv fu fv SOLVE {: nu:r nv:r hess:bool :}
+   a b c gu gv fu fv SOLVE {: mu:r mv:r gauss:bool :}
+   hess if nu nv else gauss if mu mv else 0.0 0.0 then then
+   {: du:r dv:r :}
+   ku kv du dv LIMITED
+   ku kv a c gu gv fu fv DIAGONAL LIMITED ;
+
+\ t moved by d, held in k's range unless k is periodic.
+: SHIFT ( ^knots r r -- r )
+   {: k:^ t:r d:r :}
+   t d f+ {: x:r :}
+   k KNOTS-PERIODIC @ if x exit then
+   k RANGE {: lo:r hi:r :}
+   x lo f< if lo exit then
+   x hi f> if hi else x then ;
+
+\ SPOT moved by 1, 1/2, 1/4 ... of du dv until d2 there does not exceed
+\ SPOT's, the jet then at it; false once a step rounds onto SPOT.
+: DESCENT? ( ^knots ^knots ^net r r -- bool )
+   {: ku:^ kv:^ nt:^ du:r dv:r :}
+   1.0 begin
+      {: al:r :}
+      ku 0 SPOT @ du al f* SHIFT {: u:r :}
+      kv 1 SPOT @ dv al f* SHIFT {: v:r :}
+      u 0 SPOT @ f=  v 1 SPOT @ f=  and if false exit then
+      ku kv nt u v JET!  JET-D2 {: d2:r :}
+      d2 2 SPOT @ f<= if u v d2 SPOT! true exit then
+      al 0.5 f*
+   again ;
+
+\ One step of the descent from SPOT, the jet at it: true when d2 fell.
+: ADVANCE? ( ^knots ^knots ^net -- bool )
+   {: ku:^ kv:^ nt:^ :}
+   ku 0 SPOT @ 0 3 JDOT FREE? {: fu:bool :}
+   kv 1 SPOT @ 0 6 JDOT FREE? {: fv:bool :}
+   fu fv or 0= if false exit then
+   2 SPOT @ {: was:r :}
+   ku kv fu fv STEPS {: nu:r nv:r eu:r ev:r :}
+   ku kv nt nu nv DESCENT? if 2 SPOT @ was f< exit then
+   ku kv nt eu ev DESCENT? if 2 SPOT @ was f< exit then
+   false ;
+
+\ SPOT, moved into one period on a periodic spline, as the answer when
+\ it is nearer than FOUND, or as near with u, then v, lower.
+: OFFER-SPOT ( ^knots ^knots -- )
+   {: ku:^ kv:^ :}
+   ku 0 SPOT @ IN-PERIOD {: u:r :}  kv 1 SPOT @ IN-PERIOD {: v:r :}
+   2 SPOT @ {: d2:r :}
+   0 FOUND @ {: bu:r :}  1 FOUND @ {: bv:r :}  2 FOUND @ {: bd:r :}
+   u bu f<  u bu f=  v bv f< and  or {: lower:bool :}
+   d2 bd f<  d2 bd f=  lower and  or 0= if exit then
+   u 0 FOUND !  v 1 FOUND !  d2 2 FOUND ! ;
+
+: SAMPLES ( ^knots -- n ) KNOTS-DEGREE @ SAMPLES-PER-DEGREE * ;
+
+\ Sample j of the patch's u and of its v.
+: U-AT ( ^knots n -- r )
+   {: k:^ j:n :}
+   0 PATCH @ 1 PATCH @ j k SAMPLES SAMPLE-AT ;
+: V-AT ( ^knots n -- r )
+   {: k:^ j:n :}
+   2 PATCH @ 3 PATCH @ j k SAMPLES SAMPLE-AT ;
+
+\ The descent from u sample a and v sample b of the patch, its end
+\ offered.
+: SEED ( ^knots ^knots ^net n n -- )
+   {: ku:^ kv:^ nt:^ a:n b:n :}
+   ku a U-AT {: u:r :}  kv b V-AT {: v:r :}
+   ku kv nt u v JET!  u v JET-D2 SPOT!
+   begin ku kv nt ADVANCE? 0= until
+   ku kv OFFER-SPOT ;
+
+: ROW-AT ( n n -- ^r ) swap 3 mod ROW-CELLS * + ROWS ;
+
+\ d2 at each of patch su sv's u samples by its v sample row into ROWS,
+\ as SURFACE-AT finds it but over the patch's spans at their ends too:
+\ the v pass once, then the u pass on a copy of its points for each.
+: FILL-ROW ( ^knots ^knots ^net n n n -- )
+   {: ku:^ kv:^ nt:^ su:n sv:n row:n :}
+   ku su FIRST-POLE kv POLES *  kv sv FIRST-POLE + {: first:n :}
+   ku KNOTS-DEGREE @ {: p:n :}  ku su SPAN-KNOTS {: kn:^ :}
+   nt kv sv first p 1+  kv row V-AT  V-PASS
+   nt NET-RATIONAL @ {: rat:bool :}  0 D-POLES {: d:^ :}
+   ku SAMPLES 1+ 0 ?do
+      0 R-POLES d p 1+ 4 * COPY-CELLS
+      d kn ku i U-AT p DE-BOOR
+      d rat POINT GAP {: gx:r gy:r gz:r :}
+      gx gy gz gx gy gz DOT  row i ROW-AT !
+   loop ;
+
+\ Whether sample col of row row is no farther than its neighbours in
+\ the patch of mu rows and mv samples a row.
+: LOW? ( n n n n -- bool )
+   {: row:n col:n mu:n mv:n :}
+   row col ROW-AT @ {: d:r :}
+   true
+   row 1+ mu min 1+  row 1- 0 max ?do
+      col 1+ mv min 1+  col 1- 0 max ?do
+         j i ROW-AT @ d f< 0= and
+      loop
+   loop ;
+
+\ A descent from each sample of row row no farther than its neighbours.
+: SEEDS ( ^knots ^knots ^net n -- )
+   {: ku:^ kv:^ nt:^ row:n :}
+   kv SAMPLES {: rows:n :}  ku SAMPLES {: m:n :}
+   m 1+ 0 ?do
+      row i rows m LOW? if ku kv nt i row SEED then
+   loop ;
+
+\ PATCH as span su of ku by span sv of kv.
+: PATCH! ( ^knots ^knots n n -- )
+   {: ku:^ kv:^ su:n sv:n :}
+   ku KNOTS-FLAT @ REALS {: fu:^ :}  kv KNOTS-FLAT @ REALS {: fv:^ :}
+   fu su CELL@ 0 PATCH !  fu su 1+ CELL@ 1 PATCH !
+   fv sv CELL@ 2 PATCH !  fv sv 1+ CELL@ 3 PATCH ! ;
+
+\ Patch su sv's samples a row of u samples at each v sample, each row's
+\ seeds once the next is in.
+: SWEEP ( ^knots ^knots ^net n n -- )
+   {: ku:^ kv:^ nt:^ su:n sv:n :}
+   ku kv su sv PATCH!
+   kv SAMPLES 1+ 0 ?do
+      ku kv nt su sv i FILL-ROW
+      i 0<> if ku kv nt i 1- SEEDS then
+   loop
+   ku kv nt kv SAMPLES SEEDS ;
+
+\ The least and greatest coordinate c of the poles of patch su sv.
+: POLE-RANGE ( ^knots ^knots ^net n n n -- r r )
+   {: ku:^ kv:^ nt:^ su:n sv:n c:n :}
+   kv POLES {: nv:n :}
+   ku su FIRST-POLE nv *  kv sv FIRST-POLE + {: first:n :}
+   nt first c COORD dup
+   ku KNOTS-DEGREE @ 1+ 0 ?do
+      kv KNOTS-DEGREE @ 1+ 0 ?do
+         nt first j nv * + i + c COORD
+         {: lo:r hi:r x:r :}
+         lo x FMATH:FMIN  hi x FMATH:FMAX
+      loop
+   loop ;
+
+\ d2 from P to the box around the poles of patch su sv, lowered by 2^-49
+\ of itself, past its rounding: no point of the patch is nearer.
+: REACH ( ^knots ^knots ^net n n -- r )
+   {: ku:^ kv:^ nt:^ su:n sv:n :}
+   0.0
+   3 0 ?do
+      ku kv nt su sv i POLE-RANGE {: lo:r hi:r :}
+      i TARGET @ {: x:r :}
+      x lo f< if lo x f- else x hi f> if x hi f- else 0.0 then then
+      dup f* f+
+   loop
+   $3FEFFFFFFFFFFFF0 IEEE754:BITS>F64 f* ;
+
+\ Runs q on each patch su sv of a nonempty span of ku and one of kv.
+: EACH-PATCH ( ^knots ^knots [ n n -- ] -- )
+   {: ku:^ kv:^ q :}
+   ku KNOTS-FLAT @ REALS {: fu:^ :}  kv KNOTS-FLAT @ REALS {: fv:^ :}
+   ku POLES ku KNOTS-DEGREE @ ?do
+      fu i CELL@ fu i 1+ CELL@ f< if
+         kv POLES kv KNOTS-DEGREE @ ?do
+            fv i CELL@ fv i 1+ CELL@ f< if j i q execute then
+         loop
+      then
+   loop ;
+
+\ Patch su sv as CLOSEST when its box lies nearer P than CLOSEST's.
+: CLOSER ( n n ^knots ^knots ^net -- )
+   {: su:n sv:n ku:^ kv:^ nt:^ :}
+   ku kv nt su sv REACH {: d2:r :}
+   d2 CLOSEST-D2 @ f< 0= if exit then
+   su 0 CLOSEST !  sv 1 CLOSEST !  d2 CLOSEST-D2 ! ;
+
+\ Patch su sv swept unless it is CLOSEST or its box lies farther from P
+\ than FOUND.
+: SWEEP-NEAR ( n n ^knots ^knots ^net -- )
+   {: su:n sv:n ku:^ kv:^ nt:^ :}
+   su 0 CLOSEST @ =  sv 1 CLOSEST @ =  and if exit then
+   ku kv nt su sv REACH 2 FOUND @ f> if exit then
+   ku kv nt su sv SWEEP ;
+
+public
+
+\ The parameters u v of the point of the surface with knots ku and kv and
+\ points and weights nt nearest to P = x y z over the knots' ranges, each
+\ within one period on a periodic spline. Of the surface's local nearest
+\ points it answers the nearest among those its descents end at, the
+\ lowest u, then v, among equals: each patch, a nonempty span of ku by
+\ one of kv, is sampled at 4p_u + 1 by 4p_v + 1 parameters, its ends
+\ included, and each sample no farther from P than its neighbours there
+\ starts one, unless the box around the patch's poles lies farther from
+\ P than the nearest point found. A descent ends where its steps no
+\ longer lower d2 in binary64, on an edge or at a corner where d2 falls
+\ only outward. When the nearest of all shares a sample's cell with another
+\ local nearest point, it can be missed and a farther one answered. d2 is
+\ compared in binary64, as CURVE-NEAREST compares it. Rejects nt of
+\ another count than ku's poles times kv's (E-POLE-COUNT) and a
+\ coordinate of P not finite (E-NEAREST-POINT).
+: SURFACE-NEAREST ( ^knots ^knots ^net r r r -- r r )
+   {: ku:^ kv:^ nt:^ x:r y:r z:r :}
+   nt NET-COUNT @ ku POLES kv POLES * <> if E-POLE-COUNT throw then
+   x y z TARGET!
+   ku RANGE drop  kv RANGE drop  INFINITY {: u:r v:r d2:r :}
+   u v d2 SPOT!  u 0 FOUND !  v 1 FOUND !  d2 2 FOUND !
+   -1 0 CLOSEST !  -1 1 CLOSEST !  d2 CLOSEST-D2 !
+   ku kv [: ku kv nt CLOSER ;] EACH-PATCH
+   0 CLOSEST @ {: cu:n :}  1 CLOSEST @ {: cv:n :}
+   cu 0< 0= if ku kv nt cu cv SWEEP then
+   ku kv [: ku kv nt SWEEP-NEAR ;] EACH-PATCH
+   0 FOUND @ 1 FOUND @ ;
 
 
 private

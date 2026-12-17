@@ -17,7 +17,13 @@
 \ or between, agrees with its pieces within SPLIT-TOL. The nearest point
 \ of a cubic and of the circle to a point on them, off them along a normal
 \ and beyond an end along its tangent, and of a path of lines to points
-\ with three local nearest points and to one nearest its corner. Whether
+\ with three local nearest points and to one nearest its corner. The
+\ nearest point of surfaces against exact values: a plane, a bilinear
+\ patch and a bicubic plane of 3 by 3 spans, to points over them, on them
+\ and beyond an edge or a corner; a saddle to points over and under its
+\ saddle point, nearest elsewhere, and above it, nearest at two edges;
+\ and a rational cylinder, clamped and periodic, from outside and inside,
+\ and on its seam. Whether
 \ curves turn within a radius: a rational quarter circle of radius 10 on
 \ each side, and scaled by 2^200, a line, a cubic with an inflection about
 \ its least radii, a cusp and a stop where the derivative is 0, and a
@@ -816,11 +822,137 @@ TYPED-VARIABLE RN BSPLINE:net
    QUARTER-TURNS SCALED-TURNS LINE-TURNS INFLECTION-TURNS STOP-TURNS
    PEAK-TURNS BAD-TURNS ;
 
+\ ---- nearest points of surfaces
+
+\ Pole k at x y z.
+: XYZ ( r r r n -- )
+   {: x:r y:r z:r k:n :}
+   x POINTS k 3 * PUT  y POINTS k 3 * 1+ PUT  z POINTS k 3 * 2 + PUT ;
+
+\ Clamped knots of one Bezier piece of degree p over [lo, hi] into k.
+: PIECE! ( SPAN:span<n> ^BSPLINE:knots r r n -- )
+   {: s k:^ lo:r hi:r p:n :}
+   p 1+ 0 ?do lo s i PUT  hi s p 1+ i + PUT loop
+   s p 1+ 2 * PREFIX p false k BSPLINE:KNOTS! ;
+
+\ Clamped cubic knots 0 0 0 0 1 2 3 3 3 3 into k.
+: CUBIC-KNOTS! ( SPAN:span<n> ^BSPLINE:knots -- )
+   {: s k:^ :}
+   4 0 ?do 0.0 s i PUT  3.0 s i 6 + PUT loop
+   1.0 s 4 PUT  2.0 s 5 PUT
+   s 10 PREFIX 3 false k BSPLINE:KNOTS! ;
+
+\ The nearest point of KU, KV and NT's surface to x y z is at u v, within
+\ NEAR-TOL, or exactly.
+: FOOT ( r r r r r -- )
+   {: x:r y:r z:r u:r v:r :}
+   KU KV NT x y z BSPLINE:SURFACE-NEAREST {: gu:r gv:r :}
+   gu u NEAR-TOL NEAR  gv v NEAR-TOL NEAR ;
+: FOOT= ( r r r r r -- )
+   {: x:r y:r z:r u:r v:r :}
+   KU KV NT x y z BSPLINE:SURFACE-NEAREST {: gu:r gv:r :}
+   gu u SAME  gv v SAME ;
+
+\ The plane (2u, 3v, 0) over [0, 1]^2: over it, and beyond an edge and a
+\ corner, answered on them exactly.
+: PLANE-NEAREST ( -- )
+   KNOTS-U KU 0.0 1.0 1 PIECE!  KNOTS-V KV 0.0 1.0 1 PIECE!
+   0.0 0.0 0.0 0 XYZ  0.0 3.0 0.0 1 XYZ
+   2.0 0.0 0.0 2 XYZ  2.0 3.0 0.0 3 XYZ  4 PLAIN-NET
+   0.7 1.9 4.0  0.7 2.0 f/  1.9 3.0 f/ FOOT
+   1.0 5.0 0.0 0.5 1.0 FOOT=
+   5.0 -1.0 1.0 1.0 0.0 FOOT= ;
+
+\ The bilinear patch (u, v, uv): a point on it, one 1/16 along its normal
+\ (-v, -u, 1) there, and one past a corner.
+: BILINEAR-NEAREST ( -- )
+   KNOTS-U KU 0.0 1.0 1 PIECE!  KNOTS-V KV 0.0 1.0 1 PIECE!
+   0.0 0.0 0.0 0 XYZ  0.0 1.0 0.0 1 XYZ
+   1.0 0.0 0.0 2 XYZ  1.0 1.0 1.0 3 XYZ  4 PLAIN-NET
+   0.5 0.25 0.125 0.5 0.25 FOOT
+   0.484375 0.21875 0.1875 0.5 0.25 FOOT
+   2.0 2.0 3.0 1.0 1.0 FOOT= ;
+
+\ The saddle (u, v, u^2 - v^2) over [-1, 1]^2, degree 2 by 2. Over and
+\ under its saddle point, a 1/16 off it, the nearest point is the root
+\ of 2t^3 - t - 1/16 near 0.7365 along one axis, the other local one
+\ farther; above it at 3 both edges' middles are 5 away, the lower u
+\ answered.
+: SQUARED ( n -- r ) 1 = if -1.0 else 1.0 then ;
+: ROOT ( -- r ) $3FE79165EEBDF07D BITS ;
+: SADDLE-NEAREST ( -- )
+   KNOTS-U KU -1.0 1.0 2 PIECE!  KNOTS-V KV -1.0 1.0 2 PIECE!
+   9 0 ?do
+      i 3 / {: a:n :}  i 3 mod {: b:n :}
+      a 1- s>f  b 1- s>f  a SQUARED b SQUARED f-  i XYZ
+   loop
+   9 PLAIN-NET
+   0.5 -0.25 0.1875 0.5 -0.25 FOOT
+   0.0625 0.0 1.0 ROOT 0.0 FOOT
+   0.0 0.0625 -1.0 0.0 ROOT FOOT
+   0.0 0.0 3.0 -1.0 0.0 FOOT= ;
+
+\ The rational circle's square at radius 1 and heights 0 and 2: a
+\ cylinder of degree 2 by 1 over KU's circle knots.
+: CYLINDER! ( -- )
+   KNOTS-V KV 0.0 1.0 1 PIECE!
+   18 0 ?do
+      i 1 rshift {: c:n :}  c CORNER  i 1 and 2 * s>f  i XYZ
+      c 2 mod 0= if 1.0 else HALF-ROOT2 then WEIGHTS i PUT
+   loop
+   POINTS 54 PREFIX WEIGHTS 18 PREFIX NT BSPLINE:NET! ;
+
+\ The points 3/2 and 1/2 of the way from the axis to S(u, v).
+: AROUND ( r r -- )
+   {: u:r v:r :}
+   KU KV NT u v BSPLINE:SURFACE-AT 2drop 2drop 2drop
+   {: x:r y:r z:r :}
+   x 1.5 f* y 1.5 f* z u v FOOT
+   x 0.5 f* y 0.5 f* z u v FOOT ;
+
+\ Inside a span, at a knot and near each end, clamped and periodic; on
+\ the seam, where u = 0 and u = 4 are as near, 0 answered.
+: CYLINDER-NEAREST ( -- )
+   0.0 KNOTS-U 0 PUT  1 DOUBLES!  4.0 KNOTS-U 11 PUT
+   KNOTS-U 12 PREFIX 2 false KU BSPLINE:KNOTS!  CYLINDER!
+   1.3 0.3 AROUND  2.0 0.3 AROUND  0.1 0.7 AROUND  3.9 0.7 AROUND
+   1.5 0.0 1.0 0.0 0.5 FOOT=
+   KNOTS-U 12 PREFIX 2 true KU BSPLINE:KNOTS!
+   1.3 0.3 AROUND  0.01 0.7 AROUND  3.99 0.7 AROUND
+   1.5 0.0 1.0 0.0 0.5 FOOT= ;
+
+\ The plane (u, v, 0) as a bicubic of 3 by 3 spans, its poles at the
+\ Greville points: over a middle patch, and past a corner.
+: GREVILLE ( n -- r )
+   {: i:n :}
+   KNOTS-U 10 PREFIX {: s:str :}
+   s i 1+ CELL  s i 2 + CELL f+  s i 3 + CELL f+  3.0 f/ ;
+: SPANS-NEAREST ( -- )
+   KNOTS-U KU CUBIC-KNOTS!  KNOTS-V KV CUBIC-KNOTS!
+   36 0 ?do i 6 / GREVILLE  i 6 mod GREVILLE  0.0 i XYZ loop
+   36 PLAIN-NET
+   1.3 2.6 0.5 1.3 2.6 FOOT
+   -1.0 4.0 2.0 0.0 3.0 FOOT= ;
+
+\ A point not finite and a net of another count.
+: BAD-SURFACE-NEAREST ( -- )
+   [: KU KV NT INF 0.0 0.0 BSPLINE:SURFACE-NEAREST 2drop ;]
+   BSPLINE:E-NEAREST-POINT TTHROWSQ
+   [: KU KV NT 0.0 0.0 0.0 0.0 f/ BSPLINE:SURFACE-NEAREST 2drop ;]
+   BSPLINE:E-NEAREST-POINT TTHROWSQ
+   35 PLAIN-NET
+   [: KU KV NT 0.0 0.0 0.0 BSPLINE:SURFACE-NEAREST 2drop ;]
+   BSPLINE:E-POLE-COUNT TTHROWSQ ;
+
+: SURFACE-NEARESTS ( -- )
+   PLANE-NEAREST BILINEAR-NEAREST SADDLE-NEAREST CYLINDER-NEAREST
+   SPANS-NEAREST BAD-SURFACE-NEAREST ;
+
 public
 : RUN ( -- )
    T-RESET
    BEZIERS END-POLE CIRCLES FLAT SEAM RANDOM THROUGHS REJECTIONS SPLITS
-   NEARESTS TURNINGS T-REPORT ;
+   NEARESTS SURFACE-NEARESTS TURNINGS T-REPORT ;
 
 ;package
 
