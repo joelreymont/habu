@@ -1567,7 +1567,6 @@ variable TFM-CAP   TF-CAP-INIT TFM-CAP !   \ families TFM-P holds
    TFM-EPOCH @ c !
    v c CELL + ! ;
 
-: TFM-FLAG@ ( n n -- bool bool ) TFM@ {: ok:bool :} 0 <> ok ;
 : TFM-FLAG! ( bool n n -- ) {: b:bool fam:n k:n :}
    b IF 1 ELSE 0 THEN fam k TFM! ;
 
@@ -2792,11 +2791,19 @@ defer TFAM-BARE-MASK-FWD ( n -- n )   \ ( fam -- mask ) forward ref
    THEN
    RES-FALSE ;
 
-: TFAM-CONCRETE-LINEAR? ( n -- bool ) {: fam:n :}
+\ A current memo answer is read in place, without growing the memo. It comes
+\ before the reserved families' tests: no answer is stored for one, and each
+\ is a new family when its variable names it.
+: TFAM-CONCRETE-LINEAR? ( n -- bool )
+   dup TFM-CAP @ < IF
+      TFM-EPOCH @  over TFM-REC * TFM-P @ +
+      TFM-LINEAR 2 * cells +  tuck @ =
+      IF nip CELL + @ 0<> EXIT THEN drop
+   THEN
+   {: fam:n :}
    fam C2-MUT-FAM @ = IF RES-TRUE EXIT THEN
    fam C2-RECORDS-FAM @ = IF RES-TRUE EXIT THEN
    fam C2-READ-FAM @ = IF RES-FALSE EXIT THEN
-   fam TFM-LINEAR TFM-FLAG@ IF EXIT THEN drop
    fam TFAM-CONCRETE-LINEAR-WALK? dup fam TFM-LINEAR TFM-FLAG! ;
 
 : TFCL-NODE? ( n -- bool ) {: node:n :}
