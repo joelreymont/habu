@@ -1028,19 +1028,23 @@ FR-OFF 8 + constant SCI-LIMBS-OFF
 SCI-LIMBS-OFF SCI-LIMBS cells + constant NUM-BUF-OFF
 ;package
 
-\ STRING-ABI is src/lib/string-option.f's SB builder, declared here because
-\ string-option.f is baked into the engine below src/lib/ffi-abi.f, which
-\ requires it back.
+\ STRING-ABI is src/lib/string-option.f's SB builder, a band because the
+\ engine bakes that file: its first room, then the text's distance from that
+\ room, the room its block holds past ROOM-BYTES, and the text's length. A
+\ build runs the tree's SB code over the running hb's band: an hb whose text
+\ fills the first 1024 bytes keeps its room and LEN here, and its text past
+\ ROOM-BYTES bytes lies on TEXT and MORE.
 package STRING-ABI
+1008 constant ROOM-BYTES
 public
-$400 constant SB-BUF-BYTES
-8 constant SB-LEN-BYTES
-SB-BUF-BYTES SB-LEN-BYTES + constant BYTES
+ROOM-BYTES 3 cells + constant BYTES
 FMT-ABI:END constant START
 START BYTES + constant END
 private
-START constant SB-BUF-OFF
-SB-BUF-OFF SB-BUF-BYTES + constant SB-LEN-OFF
+START constant ROOM-OFF
+ROOM-OFF ROOM-BYTES + constant TEXT-OFF
+TEXT-OFF 8 + constant MORE-OFF
+MORE-OFF 8 + constant LEN-OFF
 ;package
 
 \ FFI-ABI is src/lib/ffi-abi.f's per-task call staging, declared here because

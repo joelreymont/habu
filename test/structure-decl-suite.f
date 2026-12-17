@@ -989,97 +989,94 @@ private
 
 create SC-PATH PATH-CAP allot   variable SC-PATH-U
 TYPED-VARIABLE SC-ERR ^VEC:vector<u8>
-TYPED-VARIABLE SC-SRC ^VEC:vector<u8>   \ SB holds too few bytes
 TYPED-VARIABLE SC-WANT ^VEC:vector<u8>  \ a record's head and path lines, as long as TMPDIR makes them
 
 : SC-NEW ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 : SC-FILE ( -- str ) SC-PATH SC-PATH-U @ >str ;
 : SC-ERR$ ( -- str ) SC-ERR @ VEC:BYTES ;
 : SB-LINE ( str -- ) SB-APPEND 10 SB-APPEND-C ;
-: SC-LINE ( str -- )
-   SC-SRC @ VEC:APPEND  10 SC-SRC @ VEC:PUSH c! ;
 
 : SC-SRC$ ( -- str )
-   SC-SRC @ 0 VEC:RESIZE
-   s" STRUCTURE rpsdh POLICY packed-tag DERIVE eq FIELD one n ;STRUCTURE" SC-LINE
-   s" STRUCTURE rpsdbuf FIELD a n BUFFER b 13 FIELD c n ;STRUCTURE" SC-LINE
-   s" : SB1 ( n n n n -- rpsdbuf ) RPSDBUF:MAKE ;" SC-LINE
-   s" : SB1BAD ( n n n n n -- rpsdbuf ) RPSDBUF:MAKE ;" SC-LINE
-   s" package pa public" SC-LINE
-   s" 16 constant IDB  IDB constant IDC" SC-LINE
-   s" STRUCTURE held FIELD a n BUFFER id IDB ;STRUCTURE" SC-LINE
-   s" STRUCTURE heldc FIELD a n BUFFER id IDC ;STRUCTURE" SC-LINE
-   s" ;package" SC-LINE
-   s" : SCH ( -- pa:held ) 1 2 3 PA-HELD:MAKE ;" SC-LINE
-   s" : SCHBAD ( -- pa:held ) 1 2 PA-HELD:MAKE ;" SC-LINE
-   s" : SCCBAD ( -- pa:heldc ) 1 2 PA-HELDC:MAKE ;" SC-LINE
-   s" STRUCTURE rpsdbad FIELD one nope ;STRUCTURE" SC-LINE
-   s\" 16 s\" x\" constant K drop drop" SC-LINE
-   s" STRUCTURE rpsdk BUFFER id K ;STRUCTURE" SC-LINE
-   s" package pc public" SC-LINE
-   s" : HB ( -- n ) 16 ;" SC-LINE
-   s" HB constant IDH" SC-LINE
-   s" STRUCTURE hd FIELD a n BUFFER id IDH ;STRUCTURE" SC-LINE
-   s" ;package" SC-LINE
-   s" package pd public" SC-LINE
-   s" : SCPH ( -- n ) 1 2 3 PC-HD:MAKE PC-HD:UNMAKE + + ;" SC-LINE
-   s" STRUCTURE rpsdg FIELD h ^pc:hd ;STRUCTURE" SC-LINE
-   s" : SCPG ( -- ) 0 PD-RPSDG:MAKE drop ;" SC-LINE
-   s" NEWTYPE rpsdw ^pc:hd" SC-LINE
-   s" : SCPW ( rpsdw -- rpsdw ) ;" SC-LINE
-   s" ;package" SC-LINE
-   s" : SCPX ( -- ) SCPNOPE ;" SC-LINE
-   s" : SCPQ ( -- ) NOPKG:SCQ ;  : SCPT ( NOPKG:sct -- ) drop ;" SC-LINE
-   s" package scpe public" SC-LINE
-   s" : HE ( -- n ) 16 ;  HE constant IDE" SC-LINE
-   s" MUTUAL pebuf peop" SC-LINE
-   s" STRUCTURE pebuf FIELD a n BUFFER b IDE ;STRUCTURE" SC-LINE
-   s" STRUCTURE peop OPAQUE FIELD x n ;STRUCTURE ;MUTUAL" SC-LINE
-   s" : SCPO ( n -- ) PEOP-MAKE drop ;" SC-LINE
-   s" ;package" SC-LINE
-   s" package pz private" SC-LINE
-   s" NEWTYPE wrapz ^pc:hd" SC-LINE
-   s" : SCZ5 ( -- ) NOPE ;" SC-LINE
-   s" public" SC-LINE
-   s" : SCZ6 ( -- ) NOPE6 ;" SC-LINE
-   s" : SCZW ( wrapz -- wrapz ) ;" SC-LINE
-   s" ;package" SC-LINE
-   s" : SCKU ( ^rpsdk -- ^rpsdk ) ;" SC-LINE
-   s" : SCNT ( nopetype -- ) drop ;" SC-LINE
-   s" ENUM rpsdcolor red blue ;ENUM" SC-LINE
-   s" STRUCTURE rpsden BUFFER id RPSDCOLOR:BLUE ;STRUCTURE" SC-LINE
-   s" package pf private 16 constant IDP ;package" SC-LINE
-   s" STRUCTURE rpsdpv BUFFER id PF:IDP ;STRUCTURE" SC-LINE
-   s" : SCMK ( -- pc:hd ) 1 2 3 PC-HD:MAKE ;" SC-LINE
-   s" : SCHOLDS ( pc:hd -- ) PC-HD:UNMAKE drop drop drop create ;" SC-LINE
-   s" : SCMKH ( -- ) create does> ( -- pc:hd ) drop 1 2 3 PC-HD:MAKE ;" SC-LINE
-   s" SCMKH scmkhh" SC-LINE
-   s" : SCU7 ( -- ) scmkhh drop ;" SC-LINE
-   s" : SCU4 ( -- ) SCNOPE4 ;" SC-LINE
-   s" package pu public" SC-LINE
-   s" : SCU5 ( -- ) SCNOPE5 ;" SC-LINE
-   s" : SCU6 ( -- ) SCMK drop ;" SC-LINE
-   s" ;package" SC-LINE
-   s" : PU:SCQ ( -- pc:hd ) 1 2 3 PC-HD:MAKE ;" SC-LINE
-   s" : SCU9 ( -- ) PU:SCQ drop ;" SC-LINE
-   s" 1 TYPED-BUFFER scxb pc:hd" SC-LINE
-   s" : SCU10 ( -- ) SCNOPE10 ;" SC-LINE
-   s" package py : SCU11 ( -- ) SCNOPE11 ; ;package" SC-LINE
-   s" : SCU12 ( -- ) 0 scxb drop ;" SC-LINE
-   s" HEAP schp pc:hd" SC-LINE
-   s" : SCU13 ( -- ) schp-NEW drop ;" SC-LINE
-   s" : SCU14 ( -- ) schp drop ;" SC-LINE
-   s" 1 2 3 PC-HD:MAKE SCHOLDS schx" SC-LINE
-   s" : SCU8 ( -- ^u8 ) schx ;" SC-LINE
-   s" STRUCTURE rpsdcm DERIVE addr   \ the header's comment" SC-LINE
-   s"    FIELD a n   \ the first field" SC-LINE
-   s"    \ FIELD x n" SC-LINE
-   s"    ( FIELD y n ) FIELD b n" SC-LINE
-   s" ;STRUCTURE" SC-LINE
-   s" : SCCM ( n n -- rpsdcm ) RPSDCM:MAKE ;" SC-LINE
-   s" : SCCMBAD ( n -- rpsdcm ) RPSDCM:MAKE ;" SC-LINE
-   s" STRUCTURE rpsddangle FIELD" SC-LINE
-   SC-SRC @ VEC:BYTES ;
+   SB-RESET
+   s" STRUCTURE rpsdh POLICY packed-tag DERIVE eq FIELD one n ;STRUCTURE" SB-LINE
+   s" STRUCTURE rpsdbuf FIELD a n BUFFER b 13 FIELD c n ;STRUCTURE" SB-LINE
+   s" : SB1 ( n n n n -- rpsdbuf ) RPSDBUF:MAKE ;" SB-LINE
+   s" : SB1BAD ( n n n n n -- rpsdbuf ) RPSDBUF:MAKE ;" SB-LINE
+   s" package pa public" SB-LINE
+   s" 16 constant IDB  IDB constant IDC" SB-LINE
+   s" STRUCTURE held FIELD a n BUFFER id IDB ;STRUCTURE" SB-LINE
+   s" STRUCTURE heldc FIELD a n BUFFER id IDC ;STRUCTURE" SB-LINE
+   s" ;package" SB-LINE
+   s" : SCH ( -- pa:held ) 1 2 3 PA-HELD:MAKE ;" SB-LINE
+   s" : SCHBAD ( -- pa:held ) 1 2 PA-HELD:MAKE ;" SB-LINE
+   s" : SCCBAD ( -- pa:heldc ) 1 2 PA-HELDC:MAKE ;" SB-LINE
+   s" STRUCTURE rpsdbad FIELD one nope ;STRUCTURE" SB-LINE
+   s\" 16 s\" x\" constant K drop drop" SB-LINE
+   s" STRUCTURE rpsdk BUFFER id K ;STRUCTURE" SB-LINE
+   s" package pc public" SB-LINE
+   s" : HB ( -- n ) 16 ;" SB-LINE
+   s" HB constant IDH" SB-LINE
+   s" STRUCTURE hd FIELD a n BUFFER id IDH ;STRUCTURE" SB-LINE
+   s" ;package" SB-LINE
+   s" package pd public" SB-LINE
+   s" : SCPH ( -- n ) 1 2 3 PC-HD:MAKE PC-HD:UNMAKE + + ;" SB-LINE
+   s" STRUCTURE rpsdg FIELD h ^pc:hd ;STRUCTURE" SB-LINE
+   s" : SCPG ( -- ) 0 PD-RPSDG:MAKE drop ;" SB-LINE
+   s" NEWTYPE rpsdw ^pc:hd" SB-LINE
+   s" : SCPW ( rpsdw -- rpsdw ) ;" SB-LINE
+   s" ;package" SB-LINE
+   s" : SCPX ( -- ) SCPNOPE ;" SB-LINE
+   s" : SCPQ ( -- ) NOPKG:SCQ ;  : SCPT ( NOPKG:sct -- ) drop ;" SB-LINE
+   s" package scpe public" SB-LINE
+   s" : HE ( -- n ) 16 ;  HE constant IDE" SB-LINE
+   s" MUTUAL pebuf peop" SB-LINE
+   s" STRUCTURE pebuf FIELD a n BUFFER b IDE ;STRUCTURE" SB-LINE
+   s" STRUCTURE peop OPAQUE FIELD x n ;STRUCTURE ;MUTUAL" SB-LINE
+   s" : SCPO ( n -- ) PEOP-MAKE drop ;" SB-LINE
+   s" ;package" SB-LINE
+   s" package pz private" SB-LINE
+   s" NEWTYPE wrapz ^pc:hd" SB-LINE
+   s" : SCZ5 ( -- ) NOPE ;" SB-LINE
+   s" public" SB-LINE
+   s" : SCZ6 ( -- ) NOPE6 ;" SB-LINE
+   s" : SCZW ( wrapz -- wrapz ) ;" SB-LINE
+   s" ;package" SB-LINE
+   s" : SCKU ( ^rpsdk -- ^rpsdk ) ;" SB-LINE
+   s" : SCNT ( nopetype -- ) drop ;" SB-LINE
+   s" ENUM rpsdcolor red blue ;ENUM" SB-LINE
+   s" STRUCTURE rpsden BUFFER id RPSDCOLOR:BLUE ;STRUCTURE" SB-LINE
+   s" package pf private 16 constant IDP ;package" SB-LINE
+   s" STRUCTURE rpsdpv BUFFER id PF:IDP ;STRUCTURE" SB-LINE
+   s" : SCMK ( -- pc:hd ) 1 2 3 PC-HD:MAKE ;" SB-LINE
+   s" : SCHOLDS ( pc:hd -- ) PC-HD:UNMAKE drop drop drop create ;" SB-LINE
+   s" : SCMKH ( -- ) create does> ( -- pc:hd ) drop 1 2 3 PC-HD:MAKE ;" SB-LINE
+   s" SCMKH scmkhh" SB-LINE
+   s" : SCU7 ( -- ) scmkhh drop ;" SB-LINE
+   s" : SCU4 ( -- ) SCNOPE4 ;" SB-LINE
+   s" package pu public" SB-LINE
+   s" : SCU5 ( -- ) SCNOPE5 ;" SB-LINE
+   s" : SCU6 ( -- ) SCMK drop ;" SB-LINE
+   s" ;package" SB-LINE
+   s" : PU:SCQ ( -- pc:hd ) 1 2 3 PC-HD:MAKE ;" SB-LINE
+   s" : SCU9 ( -- ) PU:SCQ drop ;" SB-LINE
+   s" 1 TYPED-BUFFER scxb pc:hd" SB-LINE
+   s" : SCU10 ( -- ) SCNOPE10 ;" SB-LINE
+   s" package py : SCU11 ( -- ) SCNOPE11 ; ;package" SB-LINE
+   s" : SCU12 ( -- ) 0 scxb drop ;" SB-LINE
+   s" HEAP schp pc:hd" SB-LINE
+   s" : SCU13 ( -- ) schp-NEW drop ;" SB-LINE
+   s" : SCU14 ( -- ) schp drop ;" SB-LINE
+   s" 1 2 3 PC-HD:MAKE SCHOLDS schx" SB-LINE
+   s" : SCU8 ( -- ^u8 ) schx ;" SB-LINE
+   s" STRUCTURE rpsdcm DERIVE addr   \ the header's comment" SB-LINE
+   s"    FIELD a n   \ the first field" SB-LINE
+   s"    \ FIELD x n" SB-LINE
+   s"    ( FIELD y n ) FIELD b n" SB-LINE
+   s" ;STRUCTURE" SB-LINE
+   s" : SCCM ( n n -- rpsdcm ) RPSDCM:MAKE ;" SB-LINE
+   s" : SCCMBAD ( n -- rpsdcm ) RPSDCM:MAKE ;" SB-LINE
+   s" STRUCTURE rpsddangle FIELD" SB-LINE
+   SB$ ;
 
 : SC-ARGS ( CMD:command -- CMD:command )
    s" --load" CMD:ARG+  s" tools/check.f" CMD:ARG+
@@ -1123,7 +1120,7 @@ TYPED-VARIABLE SC-WANT ^VEC:vector<u8>  \ a record's head and path lines, as lon
    dir FS:CLEANUP-TREE+
    dir s" structure-decl-check.f" SC-PATH FS:JOIN-PATH SC-PATH-U ! ;
 SC-PATH!
-SC-NEW SC-SRC !  SC-NEW SC-ERR !  SC-NEW SC-WANT !
+SC-NEW SC-ERR !  SC-NEW SC-WANT !
 SC-RUN
 SC-ERR$ s" error[" STR:COUNT-SUB 19 T=
 s" error[E-MISMATCH]: SB1BAD ends with n rpsdbuf on the stack; its signature promises rpsdbuf"

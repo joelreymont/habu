@@ -170,23 +170,14 @@ variable RC
    s" HELLO" LINE
    s" ;package" LINE ;
 
-create DEEP CAP allot
-variable DEEP-U
-
 \ The most /<name> levels below <tmp>/deep whose path fits PATH-CAP.
 : DEEP-LEVELS ( -- n ) PATH-CAP TOP-U @ - 5 - LONG-NAME 1+ / ;
 
-\ deep and DEEP-LEVELS nested <name>s below it, built in DEEP: the path can
-\ outgrow the string builder.
+\ deep and DEEP-LEVELS nested <name>s below it.
 : DEEP-DIRS ( -- )
-   s" deep" {: s:str :}
-   s STR:DATA DEEP s STR:LEN BYTE-COPY s STR:LEN DEEP-U !
-   DEEP-LEVELS 0 ?do
-      [char] / DEEP DEEP-U @ + c!
-      LONG DEEP DEEP-U @ + 1+ LONG-NAME BYTE-COPY
-      LONG-NAME 1+ DEEP-U +!
-   loop
-   DEEP DEEP-U @ >str A$ FS:MAKE-DIRS ;
+   SB-RESET  s" deep" SB-APPEND
+   DEEP-LEVELS 0 ?do [char] / SB-APPEND-C  LONG LONG-NAME >str SB-APPEND loop
+   SB$ A$ FS:MAKE-DIRS ;
 
 \ Prints the root, then requires entropy.f, whose load shows which tree answered.
 : CMD-BODY ( -- )

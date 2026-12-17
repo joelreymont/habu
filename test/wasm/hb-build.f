@@ -94,19 +94,9 @@ variable MOD-U
    MOD MOD-U @ >str WASM-HARNESS:RUN ;
 
 
-\ m.f, and a file of requires whose paths hold DIR, may outgrow SB-CAP: their
-\ text is built here.
-CAP BUFFER: TEXT
-variable TEXT-U
-
-: TEXT+ ( str -- )
-   {: s:str :}
-   TEXT-U @ s STR:LEN + CAP > if E-STR-CAPACITY throw then
-   s STR:DATA TEXT TEXT-U @ + s STR:LEN BYTE-COPY  s STR:LEN TEXT-U +! ;
-
 : REQUIRE+ ( str -- )
    {: name:str :}
-   s" require " TEXT+  DIR DIR-U @ >str TEXT+  s" /" TEXT+  name TEXT+  S\" \n" TEXT+ ;
+   s" require " SB-APPEND  DIR DIR-U @ >str SB-APPEND  s" /" SB-APPEND  name SB-APPEND  S\" \n" SB-APPEND ;
 
 
 : EMIT-CASE ( -- )
@@ -180,8 +170,8 @@ variable TEXT-U
 
 : PROGRAM-CASES ( -- )
    121 s" k-bad.f" K!
-   0 TEXT-U !  s" k-bad.f" REQUIRE+  S\" : MAIN ( -- ) K:MAIN ;\n" TEXT+
-   TEXT TEXT-U @ >str s" k-fail.f" SOURCE!
+   SB-RESET  s" k-bad.f" REQUIRE+  S\" : MAIN ( -- ) K:MAIN ;\n" SB-APPEND
+   SB$ s" k-fail.f" SOURCE!
    s" the same program with a failing first test throws 1" T-LABEL
    s" k-fail.wasm" BUILD 0 T=
    RAN 1 T=
@@ -380,39 +370,39 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 
 \ Package M in m.f: map-anon and munmap through words.
 : M! ( -- )
-   0 TEXT-U !
-   S\" package M\nprivate\nCAST: >N ( ^u8 -- n )\n" TEXT+
-   S\" : FAIL ( n -- ) throw ;\n" TEXT+
-   S\" : CHECK ( bool n -- ) swap if drop else FAIL then ;\n: ONE-PAGE ( -- n ) 65536 ;\n" TEXT+
-   S\" : MAP ( n -- ^u8 n ) map-anon ;\n: UNMAP ( ^u8 n -- n ) munmap ;\n" TEXT+
-   S\" : AT ( ^u8 n -- bool ) swap >N swap = ;\n" TEXT+
-   S\" : ALIGNED ( ^u8 -- bool ) >N 65535 and 0= ;\n" TEXT+
-   S\" : FRESH ( n n -- ^u8 ) {: u:n k:n :} u MAP 0= k CHECK ;\n" TEXT+
-   S\" : FREE-RUN ( ^u8 n n -- ) {: k:n :} UNMAP 0= k CHECK ;\n" TEXT+
-   S\" : TWO ( -- ^u8 )\n   ONE-PAGE 1 FRESH {: a:^ :}  ONE-PAGE 2 FRESH {: b:^ :}\n" TEXT+
-   S\"    a >N b >N <> 3 CHECK  a ALIGNED 4 CHECK  b ALIGNED 5 CHECK\n" TEXT+
-   S\"    a c@ 0= 6 CHECK  b 65535 + c@ 0= 7 CHECK  b ONE-PAGE 8 FREE-RUN  a ;\n" TEXT+
-   S\" : REUSE ( ^u8 -- )\n   {: a:^ :}  99 a 100 + c!  a ONE-PAGE 9 FREE-RUN\n" TEXT+
-   S\"    ONE-PAGE 10 FRESH {: c:^ :}  c a >N AT 11 CHECK  c 100 + c@ 0= 12 CHECK\n" TEXT+
-   S\"    c ONE-PAGE 13 FREE-RUN ;\n" TEXT+
-   S\" : JOIN ( -- )\n   ONE-PAGE 14 FRESH {: d:^ :}  ONE-PAGE 15 FRESH {: e:^ :}\n" TEXT+
-   S\"    ONE-PAGE 16 FRESH {: f:^ :}\n" TEXT+
-   S\"    e d >N ONE-PAGE + AT 17 CHECK  f d >N ONE-PAGE 2 * + AT 18 CHECK\n" TEXT+
-   S\"    d ONE-PAGE 19 FREE-RUN  f ONE-PAGE 20 FREE-RUN  e ONE-PAGE 21 FREE-RUN\n" TEXT+
-   S\"    ONE-PAGE 3 * 22 FRESH {: g:^ :}  g d >N AT 23 CHECK  g ONE-PAGE 3 * 24 FREE-RUN\n" TEXT+
-   S\"    ONE-PAGE 2 * 25 FRESH {: h:^ :}  h d >N AT 26 CHECK\n" TEXT+
-   S\"    ONE-PAGE 27 FRESH {: t:^ :}  t d >N ONE-PAGE 2 * + AT 28 CHECK\n" TEXT+
-   S\"    h ONE-PAGE 2 * 29 FREE-RUN  t ONE-PAGE 30 FREE-RUN ;\n" TEXT+
-   S\" : REJECTIONS ( -- )\n   0 MAP -1 = 31 CHECK  0 AT 32 CHECK\n" TEXT+
-   S\"    ONE-PAGE 33 FRESH {: p:^ :}  p 1 + ONE-PAGE UNMAP -1 = 34 CHECK  p ONE-PAGE 35 FREE-RUN\n" TEXT+
-   S\"    NULL-PTR ONE-PAGE UNMAP -1 = 36 CHECK\n" TEXT+
-   S\"    ONE-PAGE 37 FRESH {: q:^ :}  q ONE-PAGE 38 FREE-RUN  NULL-PTR ONE-PAGE UNMAP -1 = 39 CHECK\n" TEXT+
-   S\"    ONE-PAGE 40 FRESH {: w:^ :}  w q >N AT 41 CHECK  w ONE-PAGE 42 FREE-RUN\n" TEXT+
-   S\"    -1 MAP -1 = 43 CHECK  0 AT 44 CHECK  1 32 lshift 1 + MAP -1 = 45 CHECK  0 AT 46 CHECK\n" TEXT+
-   S\"    1 32 lshift MAP -1 = 47 CHECK  0 AT 48 CHECK\n" TEXT+
-   S\"    ONE-PAGE 49 FRESH {: z:^ :}  z 0 UNMAP -1 = 50 CHECK  z ONE-PAGE 51 FREE-RUN ;\n" TEXT+
-   S\" public\n: MAIN ( -- ) TWO REUSE JOIN REJECTIONS ;\n;package\n" TEXT+
-   TEXT TEXT-U @ >str s" m.f" SOURCE! ;
+   SB-RESET
+   S\" package M\nprivate\nCAST: >N ( ^u8 -- n )\n" SB-APPEND
+   S\" : FAIL ( n -- ) throw ;\n" SB-APPEND
+   S\" : CHECK ( bool n -- ) swap if drop else FAIL then ;\n: ONE-PAGE ( -- n ) 65536 ;\n" SB-APPEND
+   S\" : MAP ( n -- ^u8 n ) map-anon ;\n: UNMAP ( ^u8 n -- n ) munmap ;\n" SB-APPEND
+   S\" : AT ( ^u8 n -- bool ) swap >N swap = ;\n" SB-APPEND
+   S\" : ALIGNED ( ^u8 -- bool ) >N 65535 and 0= ;\n" SB-APPEND
+   S\" : FRESH ( n n -- ^u8 ) {: u:n k:n :} u MAP 0= k CHECK ;\n" SB-APPEND
+   S\" : FREE-RUN ( ^u8 n n -- ) {: k:n :} UNMAP 0= k CHECK ;\n" SB-APPEND
+   S\" : TWO ( -- ^u8 )\n   ONE-PAGE 1 FRESH {: a:^ :}  ONE-PAGE 2 FRESH {: b:^ :}\n" SB-APPEND
+   S\"    a >N b >N <> 3 CHECK  a ALIGNED 4 CHECK  b ALIGNED 5 CHECK\n" SB-APPEND
+   S\"    a c@ 0= 6 CHECK  b 65535 + c@ 0= 7 CHECK  b ONE-PAGE 8 FREE-RUN  a ;\n" SB-APPEND
+   S\" : REUSE ( ^u8 -- )\n   {: a:^ :}  99 a 100 + c!  a ONE-PAGE 9 FREE-RUN\n" SB-APPEND
+   S\"    ONE-PAGE 10 FRESH {: c:^ :}  c a >N AT 11 CHECK  c 100 + c@ 0= 12 CHECK\n" SB-APPEND
+   S\"    c ONE-PAGE 13 FREE-RUN ;\n" SB-APPEND
+   S\" : JOIN ( -- )\n   ONE-PAGE 14 FRESH {: d:^ :}  ONE-PAGE 15 FRESH {: e:^ :}\n" SB-APPEND
+   S\"    ONE-PAGE 16 FRESH {: f:^ :}\n" SB-APPEND
+   S\"    e d >N ONE-PAGE + AT 17 CHECK  f d >N ONE-PAGE 2 * + AT 18 CHECK\n" SB-APPEND
+   S\"    d ONE-PAGE 19 FREE-RUN  f ONE-PAGE 20 FREE-RUN  e ONE-PAGE 21 FREE-RUN\n" SB-APPEND
+   S\"    ONE-PAGE 3 * 22 FRESH {: g:^ :}  g d >N AT 23 CHECK  g ONE-PAGE 3 * 24 FREE-RUN\n" SB-APPEND
+   S\"    ONE-PAGE 2 * 25 FRESH {: h:^ :}  h d >N AT 26 CHECK\n" SB-APPEND
+   S\"    ONE-PAGE 27 FRESH {: t:^ :}  t d >N ONE-PAGE 2 * + AT 28 CHECK\n" SB-APPEND
+   S\"    h ONE-PAGE 2 * 29 FREE-RUN  t ONE-PAGE 30 FREE-RUN ;\n" SB-APPEND
+   S\" : REJECTIONS ( -- )\n   0 MAP -1 = 31 CHECK  0 AT 32 CHECK\n" SB-APPEND
+   S\"    ONE-PAGE 33 FRESH {: p:^ :}  p 1 + ONE-PAGE UNMAP -1 = 34 CHECK  p ONE-PAGE 35 FREE-RUN\n" SB-APPEND
+   S\"    NULL-PTR ONE-PAGE UNMAP -1 = 36 CHECK\n" SB-APPEND
+   S\"    ONE-PAGE 37 FRESH {: q:^ :}  q ONE-PAGE 38 FREE-RUN  NULL-PTR ONE-PAGE UNMAP -1 = 39 CHECK\n" SB-APPEND
+   S\"    ONE-PAGE 40 FRESH {: w:^ :}  w q >N AT 41 CHECK  w ONE-PAGE 42 FREE-RUN\n" SB-APPEND
+   S\"    -1 MAP -1 = 43 CHECK  0 AT 44 CHECK  1 32 lshift 1 + MAP -1 = 45 CHECK  0 AT 46 CHECK\n" SB-APPEND
+   S\"    1 32 lshift MAP -1 = 47 CHECK  0 AT 48 CHECK\n" SB-APPEND
+   S\"    ONE-PAGE 49 FRESH {: z:^ :}  z 0 UNMAP -1 = 50 CHECK  z ONE-PAGE 51 FREE-RUN ;\n" SB-APPEND
+   S\" public\n: MAIN ( -- ) TWO REUSE JOIN REJECTIONS ;\n;package\n" SB-APPEND
+   SB$ s" m.f" SOURCE! ;
 
 : TWICE-CASE ( -- )
    S\" : MAIN ( -- ) 65536 map-anon . {: p:^ :} p 65536 munmap . p 65536 munmap . ;"
@@ -699,15 +689,14 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    S\" : LEAK ( -- ) 100000 0 do [: 10 0 do 1 throw loop ;] catch drop loop ;\n" SB-APPEND
    S\" : LEAK-R ( -- ) 100000 0 do [: 5 >r 1 throw ;] catch drop loop ;\n" SB-APPEND
    S\" : NEST ( -- n ) 0 3 0 do 4 0 do 1 + loop loop ;\n: PARK ( n -- n ) >r 1 r> + ;\n" SB-APPEND
-   \ MAIN's lines go unindented to keep the text within SB-CAP.
    S\" public\n: MAIN ( -- )\n" SB-APPEND
-   S\" [: 7 throw ;] catch 7 1 WANT  FIVE\n" SB-APPEND
-   S\" 1 2 [: MID ;] catch 11 5 WANT  2 6 WANT  1 7 WANT\n" SB-APPEND
-   S\" LEAK  LEAK-R  NEST 12 8 WANT  6 PARK 7 9 WANT\n" SB-APPEND
-   S\" [: 42 ;] [: CLEAN ;] finally 42 10 WANT  DONE @ 1 11 WANT\n" SB-APPEND
-   S\" 0 DONE !  [: [: 7 throw ;] [: CLEAN ;] finally ;] catch 7 12 WANT\n" SB-APPEND
-   S\" DONE @ 1 13 WANT  [: [: 7 throw ;] [: 8 throw ;] finally ;] catch 7 14 WANT\n" SB-APPEND
-   S\" [: [: 7 throw ;] [: [: 9 throw ;] catch drop ;] finally ;] catch 7 15 WANT ;\n" SB-APPEND
+   S\"    [: 7 throw ;] catch 7 1 WANT  FIVE\n" SB-APPEND
+   S\"    1 2 [: MID ;] catch 11 5 WANT  2 6 WANT  1 7 WANT\n" SB-APPEND
+   S\"    LEAK  LEAK-R  NEST 12 8 WANT  6 PARK 7 9 WANT\n" SB-APPEND
+   S\"    [: 42 ;] [: CLEAN ;] finally 42 10 WANT  DONE @ 1 11 WANT\n" SB-APPEND
+   S\"    0 DONE !  [: [: 7 throw ;] [: CLEAN ;] finally ;] catch 7 12 WANT\n" SB-APPEND
+   S\"    DONE @ 1 13 WANT  [: [: 7 throw ;] [: 8 throw ;] finally ;] catch 7 14 WANT\n" SB-APPEND
+   S\"    [: [: 7 throw ;] [: [: 9 throw ;] catch drop ;] finally ;] catch 7 15 WANT ;\n" SB-APPEND
    S\" ;package\n" SB-APPEND
    SB$ s" catch.f" SOURCE! ;
 
@@ -791,13 +780,13 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 
 : PASS-CASE ( -- )
    120 s" k.f" K!  D!  M!  X!  CATCH!  GROW!  ATOMICS!
-   0 TEXT-U !
+   SB-RESET
    s" k.f" REQUIRE+  s" d.f" REQUIRE+  s" m.f" REQUIRE+
    s" execute.f" REQUIRE+  s" catch.f" REQUIRE+  s" grow.f" REQUIRE+
    s" atomics.f" REQUIRE+
-   S\" : MAIN ( -- ) 75 emit K:MAIN 68 emit D:MAIN 77 emit M:MAIN " TEXT+
-   S\" 88 emit X:MAIN 67 emit C:MAIN 71 emit G:MAIN 65 emit A:MAIN ;\n" TEXT+
-   TEXT TEXT-U @ >str s" pass.f" SOURCE!
+   S\" : MAIN ( -- ) 75 emit K:MAIN 68 emit D:MAIN 77 emit M:MAIN " SB-APPEND
+   S\" 88 emit X:MAIN 67 emit C:MAIN 71 emit G:MAIN 65 emit A:MAIN ;\n" SB-APPEND
+   SB$ s" pass.f" SOURCE!
    s" seven programs in one module each run to their end: recursion, a loop, variables and a quotation; division, max, min, invert and rshift, atomics and views; map-anon and munmap; execute; catch and finally; a DYNAMIC-BUFFER reserved larger; the other atomics" T-LABEL
    s" pass.wasm" BUILD 0 T=
    RAN 0 T=

@@ -138,7 +138,7 @@ variable CST-ERR-U
    s\" \" and certificate leaf[subject.OU] = \"" SB-APPEND
    CST-TEAM SB-APPEND
    s\" \"" SB-APPEND
-   SB-BUF SB-LEN @ >str ;
+   SB$ ;
 
 \ codesign -v exits 3 for a valid signature of another signer, ad hoc included.
 : CST-EXPECT-TEAM ( str str -- ) {: s:str id:str :}
@@ -223,7 +223,7 @@ variable CST-ERR-U
 \ What a session prints is under test, so a child engine runs CST-IN from stdin;
 \ its exit status is returned.
 : CST-CHILD ( -- n )
-   SB-BUF SB-LEN @ >str CST-IN-BUF CST-IN-U CST-COPY!
+   SB$ CST-IN-BUF CST-IN-U CST-COPY!
    PROC-ARGV-RESET
    PROCESS:OWN-PATH CST-IN CST-CAPTURE ;
 

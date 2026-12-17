@@ -309,7 +309,7 @@ public
 : PENDING? ( ^reader -- bool )  HELD 0 > ;
 
 \ One message, header then body. The header is built in a slot of its own, so a
-\ body built in the task's string builder (src/lib/string.f SB) goes out intact.
+\ body built in SB goes out intact.
 : SEND ( fd str -- )
    {: f:fd s:str :}
    s STR:LEN 0 < if E-SPAN-LENGTH throw then

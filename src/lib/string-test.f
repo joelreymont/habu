@@ -39,6 +39,10 @@ create STR-TEST-ORDER-HIGH
    0 c, 128 c,
 16 BUFFER: STR-TEST-BUF2
 variable STR-TEST-BUF2-LEN
+\ Byte i of a builder test's text is i mod STR-TEST-BIG-LEN mod 251, so a
+\ lost or misplaced byte shows.
+5000 constant STR-TEST-BIG-LEN
+STR-TEST-BIG-LEN BUFFER: STR-TEST-BIG
 
 : STR-ASSERT ( bool -- )
    STR-TEST-N @ 1+ STR-TEST-N !
@@ -76,13 +80,49 @@ variable STR-TEST-BUF2-LEN
      some OF ok STR-ASSERT want STR-ASSERT= ENDOF
    ;MATCH ;
 
-: STR-TEST-SB-OVERFLOW ( -- )
-   SB-RESET
-   SB-CAP 0 ?do STR-TEST-A-CHAR SB-APPEND-C loop
-   STR-TEST-A-CHAR SB-APPEND-C ;
+: STR-TEST-BYTE ( n -- n ) STR-TEST-BIG-LEN mod 251 mod ;
 
-: STR-TEST-SB-APPEND-LEN ( n -- ) {: u:n :}
-   s" x" STR:DATA u >str SB-APPEND ;
+: STR-TEST-BIG-FILL ( -- )
+   STR-TEST-BIG-LEN 0 ?do i STR-TEST-BYTE >U8 STR-TEST-BIG i + c! loop ;
+
+: STR-TEST-BIG$ ( -- str ) STR-TEST-BIG STR-TEST-BIG-LEN >str ;
+
+: STR-TEST-PATTERN? ( str -- bool ) {: t:str :}
+   t STR:LEN 0 ?do
+      t STR:DATA i + c@ i STR-TEST-BYTE = 0= if unloop false exit then
+   loop true ;
+
+: STR-TEST-SB-BYTES ( -- )
+   SB-RESET
+   3000 0 ?do i STR-TEST-BYTE SB-APPEND-C loop
+   SB$ STR:LEN 3000 STR-ASSERT=
+   SB$ STR-TEST-PATTERN? STR-ASSERT ;
+
+: STR-TEST-SB-BIG ( -- )
+   SB-RESET
+   STR-TEST-BIG$ SB-APPEND
+   SB$ STR-TEST-BIG$ STR-ASSERT$ ;
+
+\ SB$ appended to itself until a growth moves the text, so the last append
+\ reads its source from the block the growth left.
+: STR-TEST-SB-SELF ( -- )
+   SB-RESET
+   STR-TEST-BIG$ SB-APPEND
+   begin SB$ STR:DATA  SB$ SB-APPEND  SB$ STR:DATA = 0= until
+   SB$ STR:LEN STR-TEST-BIG-LEN mod 0 STR-ASSERT=
+   SB$ STR-TEST-PATTERN? STR-ASSERT ;
+
+\ A text taken before the growth that moves the text reads its bytes after it.
+: STR-TEST-SB-KEPT ( -- )
+   SB-RESET
+   STR-TEST-BIG$ SB-APPEND
+   SB$ {: was:str :}
+   begin STR-TEST-BIG$ SB-APPEND  SB$ STR:DATA was STR:DATA = 0= until
+   was STR-TEST-BIG$ STR-ASSERT$ ;
+
+\ More than BLOCK-HEAP's largest request on every target.
+: STR-TEST-SB-HUGE ( -- )
+   s" x" STR:DATA 1 48 lshift >str SB-APPEND ;
 
 : STR-TEST-BUILDER ( -- )
    SB-RESET
@@ -94,10 +134,14 @@ variable STR-TEST-BUF2-LEN
    STR-TEST-DASH SB-APPEND-C
    s" beta" SB-APPEND
    SB$ s" alpha-beta" STR-ASSERT$
-   [: STR-TEST-SB-OVERFLOW ;] catch E-STR-CAPACITY STR-ASSERT=
+   STR-TEST-BIG-FILL
+   STR-TEST-SB-BYTES
+   STR-TEST-SB-BIG
+   STR-TEST-SB-SELF
+   STR-TEST-SB-KEPT
    SB-RESET
    s" ab" SB-APPEND
-   [: SB-CAP 1- STR-TEST-SB-APPEND-LEN ;] catch E-STR-CAPACITY STR-ASSERT=
+   [: STR-TEST-SB-HUGE ;] catch E-MEM-MAP STR-ASSERT=
    SB$ s" ab" STR-ASSERT$
    STR-TEST-BYTE-VIEW-CELL BYTE-VIEW
       STR-TEST-BYTE-VIEW-CELL 0 STRUCT-BYTE+ = STR-ASSERT
@@ -576,6 +620,9 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 
 : STR-TEST-COUNT-NEG ( -- )
    -1 STR-COUNT drop ;
+
+: STR-TEST-SB-APPEND-LEN ( n -- ) {: u:n :}
+   s" x" STR:DATA u >str SB-APPEND ;
 
 : STR-TEST-BUILDER-NEGATIVE ( -- )
    [: STR-TEST-LEN-NEG ;] catch E-STR-BOUNDS STR-ASSERT=

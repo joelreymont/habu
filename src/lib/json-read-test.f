@@ -230,8 +230,9 @@ create JRT-LONG-KEY JRT-LONG-KEY-CAP allot
    JRT-RBRACE SB-APPEND-C JRT-SP SB-APPEND-C JRT-SP SB-APPEND-C
    SB$ ;
 
-\ Deep documents outgrow SB, so they are built in their own buffer, sized for
-\ the copy case's text: JRT-COPY-DEPTH levels around one digit.
+\ Deep documents are built in their own buffer, which holds two at once at
+\ different offsets, sized for the copy case's text: JRT-COPY-DEPTH levels
+\ around one digit.
 1000000 constant JRT-COPY-DEPTH
 JRT-COPY-DEPTH 2 * 1+ constant JRT-DEEP-CAP
 create JRT-DEEP-BUF JRT-DEEP-CAP allot

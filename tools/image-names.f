@@ -142,11 +142,10 @@ variable ATTR-GENERATED variable ATTR-UNKNOWN variable ATTR-OK
    kind s" alias" STR:= if true exit then
    kind TAIL? ;
 
-\ At most 64 bytes of the kind: a corrupt map's field can pass the string builder.
 : UNKNOWN-KIND ( str -- )
    {: kind:str :}
    SB-RESET s" image-names: a map row of unknown kind " SB-APPEND
-   kind STR:DATA kind STR:LEN 64 min >str SB-APPEND
+   kind SB-APPEND
    SB$ EXIT-STATUS:DATAERR die ;
 
 public

@@ -1,4 +1,4 @@
-\ Five tests of the block heap's claims. Two tasks hand each other every
+\ Seven tests of the block heap's claims. Two tasks hand each other every
 \ block they take, each into two banks, so a side's next takes, a list miss
 \ and a drain of its REMOTE, race the other side's pushes onto it; then main
 \ frees half the blocks each finished task kept, pushes that claim the unheld
@@ -10,8 +10,10 @@
 \ whose only take is a large block, a mapping of its own, claims no record,
 \ and another task frees the block. Parked tasks that held records at once,
 \ freed by main and joined, leave records new tasks claim without making
-\ more. The offsets below are src/core/block-heap.f's heap record and table
-\ header on a 64-bit target.
+\ more. A task whose SB text stays in its band claims no record. A task grows
+\ SB to 2 MiB, its text keeping its bytes, and its join frees the blocks the
+\ text left. The offsets below are src/core/block-heap.f's heap record and
+\ table header on a 64-bit target.
 require src/lib/test/assert.f
 require src/lib/test/wait.f
 require src/lib/task.f
@@ -32,6 +34,7 @@ CAST: N>P ( n -- ^u8 )
 100 constant ENDS                   \ tasks ended while their blocks are freed
 1024 constant ENDED-N               \ blocks each of them takes
 1000 constant POLLS
+$200000 constant SB-BYTES           \ the text the grown task builds
 8 constant RECS
 20 constant INDEX-SHIFT
 -1 INDEX-SHIFT lshift constant INDEX-MASK
@@ -182,6 +185,37 @@ TASK:SEMAPHORE GO                   \ the task may end
       i ENDED-N 2 / >= if POLL then
    loop
    0 TASK:RETURN ;
+
+: PATTERN ( -- str ) s" 0123456789abcdef" ;
+
+: PATTERNED? ( str -- bool ) {: t:str :}
+   t STR:LEN 0 ?do
+      t STR:DATA i + c@  PATTERN STR:DATA i 16 mod + c@ <> if
+         unloop false exit
+      then
+   loop true ;
+
+variable MOVED-A                    \ the text the first move left, as n
+variable MOVED-U
+
+\ Doubles SB's text until a growth moves it out of where a fresh task's text
+\ starts, then to SB-BYTES, and names its heap's record. Answers the sum of 1
+\ when the empty SB$ had a null address, 2 when the text the move left lost
+\ bytes, 4 when the grown text did.
+: GROWER ( -- )
+   SB$ STR:DATA P>N 0<> if 0 else 1 then
+   SB-RESET  PATTERN SB-APPEND
+   begin
+      SB$ STR:DATA P>N MOVED-A !  SB$ STR:LEN MOVED-U !
+      SB$ SB-APPEND
+   SB$ STR:DATA P>N MOVED-A @ <> until
+   MOVED-A @ N>P MOVED-U @ >str PATTERNED? 0= if 2 + then
+   begin SB$ STR:LEN SB-BYTES < while SB$ SB-APPEND repeat
+   SB$ PATTERNED? 0= if 4 + then
+   64 BLOCK-HEAP:TAKE {: p:^ :}
+   p P>N RECORD ENDED-REC !
+   p BLOCK-HEAP:FREE
+   TASK:RETURN ;
 
 : JOIN-CODE ( result<n,n> -- n )
    MATCH result ok OF drop 0 ENDOF err OF ENDOF ;MATCH ;
@@ -393,6 +427,24 @@ TASK:SEMAPHORE GO                   \ the task may end
    ['] FREE-BIG WORKER-B TASK:ACTIVATE
    WORKER-B TASK:JOIN JOIN-CODE 0 T= ;
 
+\ 1000 bytes stay in the task's band (src/habu/layout.f STRING-ABI), so no take.
+: SB-SMALL ( -- )
+   SB-RESET  1000 0 ?do 120 SB-APPEND-C loop
+   TAKEN TASK:SIGNAL-SEM
+   GO TASK:WAIT-SEM
+   0 TASK:RETURN ;
+
+: SB-BAND ( -- )
+   0 TAKEN TASK:SEMAPHORE-INIT  0 GO TASK:SEMAPHORE-INIT
+   HELD-N {: before:n :}
+   s" a task whose SB text fills its first room claims no record" T-LABEL
+   ['] SB-SMALL WORKER-A TASK:ACTIVATE
+   TAKEN TASK:WAIT-SEM
+   HELD-N before T=
+   GO TASK:SIGNAL-SEM
+   WORKER-A TASK:JOIN JOIN-CODE 0 T=
+   TAKEN TASK:SEMAPHORE-DESTROY  GO TASK:SEMAPHORE-DESTROY ;
+
 : FREE-PARKED ( -- )
    PARKS 0 ?do i PARKED-P @ N>P BLOCK-HEAP:FREE loop ;
 
@@ -429,13 +481,25 @@ TASK:SEMAPHORE GO                   \ the task may end
    FREE-PARKED  END-ALL
    PARKS 0 ?do i PARKERS @ TASK:FREE loop ;
 
+\ The grown task's join leaves no block listed.
+: SB-GROWN ( -- )
+   s" a fresh task's SB$ has an address and keeps its bytes as SB grows" T-LABEL
+   ['] GROWER WORKER-A TASK:ACTIVATE
+   WORKER-A TASK:JOIN MATCH result ok OF ENDOF err OF ENDOF ;MATCH 0 T=
+   ENDED-REC @ 0 REC !  1 RECS-N !
+   0 0= 0= CHECK
+   s" its join leaves no block listed" T-LABEL
+   ENTRIES-N @ 0 T= ;
+
 : RUN ( -- )
    T-RESET
    HAND-OVER
    PARKED
    ENDINGS
    LARGE
+   SB-BAND
    REUSE
+   SB-GROWN
    T-REPORT ;
 
 RUN

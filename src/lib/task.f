@@ -116,6 +116,7 @@ EXPORT BOOT:cell-mark-room
 EXPORT CHECK:INTRINSIC
 EXPORT POINTER-STORAGE:SCRATCH-CELLS
 EXPORT CHECK:INTRINSIC-TOP-ONLY
+EXPORT STR:SB-RELEASE
 
 using TASK-ABI
 
@@ -898,8 +899,8 @@ variable ENTRY-N
    then
    tcb REGION-UNMAP ;
 
-\ Frees what the run's region names: its end code's text, its scopes and its
-\ block heap. The cells keep naming them until REGION-CLEAR or TASK-UNMAP.
+\ Frees what the run's region names: its end code's text, its scopes, SB's
+\ blocks and last its block heap, whose release frees no block still taken.
 : REGION-RELEASE ( ^n -- ) {: tcb:^ :}
    tcb TCB.REGION-U @ 0= if exit then
    tcb END-TEXT-CELL @ MATCH nullable
@@ -907,6 +908,7 @@ variable ENTRY-N
       some OF VEC:DELETE ENDOF
    ;MATCH
    tcb TCB.REGION @ BYTE-VIEW MEM:RELEASE-SCOPES
+   tcb TCB.REGION @ BYTE-VIEW SB-RELEASE
    tcb TCB.REGION @ BYTE-VIEW BLOCK-HEAP:RELEASE ;
 
 \ Gives a kept region's pages back at its address and length (whole pages,

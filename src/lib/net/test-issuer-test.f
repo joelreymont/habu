@@ -597,8 +597,7 @@ variable POSTED-AT                  \ the epoch second before POST's last reques
 : BACK ( -- str ) s" http%3A%2F%2F127.0.0.1%3A9%2Fback" ;
 : VERIFIER ( -- str ) s" dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk" ;
 
-\ A sign-in for app as the person, with RFC 7636 Appendix B's challenge; the
-\ URL is built in FORM, as a long hint runs past the SB.
+\ A sign-in for app as the person, with RFC 7636 Appendix B's challenge.
 : SIGN-IN ( str -- n )
    {: hint:str :}
    FORM-RESET s" " URL FORM+

@@ -28,10 +28,6 @@ create SDT-ROOT SDT-PC allot
 create SDT-ENTRY SDT-PC allot
 create SDT-OUT $2000 allot
 create SDT-SRC SDT-SRC-CAP allot
-\ The emitted text names two canonical fixture paths: more than SB holds.
-SDT-PC 2 * $40 + constant SDT-WANT-CAP
-create SDT-WANT SDT-WANT-CAP allot
-variable SDT-WANT-U
 variable SDT-ROOT-U
 variable SDT-ENTRY-U
 
@@ -58,8 +54,6 @@ variable SDT-ENTRY-U
 : SDT-READ ( -- )  SDT-ENTRY$ ENTRY-RESOLVE drop RESOLVED-ROOT$ DISCOVER:READ-IN ;
 
 : SDT-DISCOVER ( -- )  SDT-READ DISCOVER:RUN-READ ;
-
-: SDT-WANT+ ( str -- )  SDT-WANT SDT-WANT-CAP SDT-WANT-U BUF-APPEND ;
 
 : SDT-MIXED$ ( -- str )
    S\" require sd-a.f\ninclude sd-b.f\ninclude sd-b.f\ns\" sd-c.f\" required\ns\" sd-c.f\" required\ns\" sd-d.f\" provided\n: HELPER ( n -- n ) dup + ;\nrequire sd-e.f\n" ;
@@ -139,24 +133,24 @@ create SDT-WIDE SDT-WIDE-N SDT-WIDE-LINE * allot
    s" emit.f" S\" require sd-x.f\ns\" sd-y.f\" provided\n" SDT-WRITE-ENTRY
    SDT-DISCOVER
    SDT-OUT $2000 DISCOVER:EMIT {: elen:n :}
-   SDT-WANT-U BUF-RESET
-   S\" required 0 s\" " SDT-WANT+
-   s" sd-x.f" SDT-PATH SDT-WANT+
-   S\" \"\nprovided 0 s\" " SDT-WANT+
-   s" sd-y.f" SDT-PATH SDT-WANT+
-   S\" \"\n" SDT-WANT+
-   SDT-OUT elen >str SDT-WANT SDT-WANT-U @ >str T$= ;
+   SB-RESET
+   S\" required 0 s\" " SB-APPEND
+   s" sd-x.f" SDT-PATH SB-APPEND
+   S\" \"\nprovided 0 s\" " SB-APPEND
+   s" sd-y.f" SDT-PATH SB-APPEND
+   S\" \"\n" SB-APPEND
+   SDT-OUT elen >str SB$ T$= ;
 
 \ A discovery a text runs reports the file's require as a file's.
 : SDT-TEST-TEXT ( -- )
    s" text.f" S\" require sd-x.f\n" SDT-WRITE-ENTRY
    SDT-READ  s" DISCOVER:RUN-READ" evaluate-closed
    SDT-OUT $2000 DISCOVER:EMIT {: elen:n :}
-   SDT-WANT-U BUF-RESET
-   S\" required 0 s\" " SDT-WANT+
-   s" sd-x.f" SDT-PATH SDT-WANT+
-   S\" \"\n" SDT-WANT+
-   SDT-OUT elen >str SDT-WANT SDT-WANT-U @ >str T$= ;
+   SB-RESET
+   S\" required 0 s\" " SB-APPEND
+   s" sd-x.f" SDT-PATH SB-APPEND
+   S\" \"\n" SB-APPEND
+   SDT-OUT elen >str SB$ T$= ;
 
 : SDT-RUN-ENTRY ( -- )   SDT-DISCOVER ;
 

@@ -129,7 +129,7 @@ TYPED-VARIABLE CFG HTTP:config
    IDLE-MS >MS CFG HTTP-CONFIG:IDLE !
    CFG HTTP:START ;
 
-\ Expected texts too long for SB.
+\ Expected texts, kept out of SB: OPEN-PATH builds each request's URL there.
 CAP BUFFER: WANT
 variable WANT-U
 : W-RESET ( -- ) 0 WANT-U ! ;

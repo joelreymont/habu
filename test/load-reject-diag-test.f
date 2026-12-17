@@ -293,17 +293,15 @@ undefine include
 : LRD-IMM-X ( -- ) include ;
 " FS:WRITE-ALL ;
 
-\ One definition per append: SB holds one path and its text, not three.
 : RUNTIME-DEF+ ( str str -- ) {: pre:str post:str :}
-   SB-RESET
-   pre SB-APPEND FRAG$ SB-APPEND post SB-APPEND
-   RUNTIME$ SB$ FS:APPEND-FILE ;
+   pre SB-APPEND FRAG$ SB-APPEND post SB-APPEND ;
 
 : RUNTIME-FIXTURE! ( -- )
-   RUNTIME$ s" " FS:WRITE-ALL
+   SB-RESET
    S\" : RUN-I ( -- ) s\" " S\" \" included ; " RUNTIME-DEF+
    S\" : RUN-R ( -- ) s\" " S\" \" required ; " RUNTIME-DEF+
-   S\" : RUN-P ( -- ) s\" " S\" \" provided ; RUN-I RUN-R RUN-P" RUNTIME-DEF+ ;
+   S\" : RUN-P ( -- ) s\" " S\" \" provided ; RUN-I RUN-R RUN-P" RUNTIME-DEF+
+   RUNTIME$ SB$ FS:WRITE-ALL ;
 
 : RESIDUE-FIXTURES! ( -- )
    RES$ s" 1 2" FS:WRITE-ALL

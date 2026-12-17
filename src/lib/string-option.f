@@ -1,20 +1,31 @@
 \ string-option.f - the STR words that answer option<a> and the string builders.
 \ They load after the kernel: option<a> is an ENUM, and kernel files build ENUM
-\ with STR's folded comparison; the builders throw error.f's E-STR-CAPACITY
-\ instead of truncating, and the SB builder keeps its text in task data.
-\ STORAGE CLASS: the SB builder is TASK-LOCAL (SB-BUF); the BUF-* family is
-\ CALLER-OWNED, the builder for one shared by two tasks; the rest is pure.
+\ with STR's folded comparison. The BUF-* builders throw error.f's
+\ E-STR-CAPACITY instead of truncating.
+\
+\ The SB builder's text starts in the first room of its band in the task's
+\ DATA. A growth past it at least doubles the room into a block of the task's
+\ own block heap, after one cell naming the block it grew from, none for the
+\ first; a later growth refits the block in place when it can, else takes a
+\ new one. The room or block a text leaves is kept, so an SB$ text stays
+\ readable until the task ends, and its bytes stay as built until an SB-RESET
+\ is followed by a write.
+\ STORAGE CLASS: the SB builder is TASK-LOCAL (its band in the task's DATA,
+\ its blocks in the task's heap, freed when the task's region is released);
+\ the BUF-* family is CALLER-OWNED, the builder for one shared by two tasks;
+\ the rest is pure.
 
 s" src/lib/error.f" required
 s" src/lib/adt/option.f" required
 s" src/lib/string.f" required
 
-STRING-ABI:SB-BUF-BYTES constant SB-CAP
-
 package STR
 private EXPORT BOOT:data-base
-EXPORT STRING-ABI:SB-BUF-OFF
-EXPORT STRING-ABI:SB-LEN-OFF
+EXPORT STRING-ABI:ROOM-BYTES
+EXPORT STRING-ABI:TEXT-OFF
+EXPORT STRING-ABI:MORE-OFF
+EXPORT STRING-ABI:LEN-OFF
+EXPORT STRING-ABI:ROOM-OFF
 public
 \ Here a bare = or < is STR's string word, so integer tests avoid both.
 
@@ -94,16 +105,88 @@ public
    t STR:LEN 0= if TRUE exit then
    s t 0 TRUE TWO-WAY 0< 0= ;
 
+private
+CAST: >LINK-CELL ( ^u8 -- ^nullable<u8> )
+CAST: >N-CELL ( ^u8 -- ^n )
+
+\ The builder's cells in the DATA region at a base.
+: TEXT-AT ( ^u8 -- ^n ) TEXT-OFF + >N-CELL ;
+: MORE-AT ( ^u8 -- ^n ) MORE-OFF + >N-CELL ;
+: LEN-AT ( ^u8 -- ^n ) LEN-OFF + >N-CELL ;
+
+: SB-BASE ( -- ^u8 ) data-base BYTE-VIEW ;
+: SB-DIST ( -- ^n ) SB-BASE TEXT-AT ;
+: SB-MORE ( -- ^n ) SB-BASE MORE-AT ;
+: SB-LEN ( -- ^n ) SB-BASE LEN-AT ;
+: FIRST-ROOM ( -- ^u8 ) SB-BASE ROOM-OFF + ;
+
+\ A zeroed band's text is empty and lies in the first room, so no task start
+\ sets a cell.
+: SB-TEXT ( -- ^u8 ) FIRST-ROOM SB-DIST @ + ;
+: SB-ROOM ( -- n ) SB-MORE @ ROOM-BYTES + ;
+
+: IN-BLOCK? ( -- bool ) SB-DIST @ 0<> ;
+
+: BLOCK-OF ( ^u8 -- ^u8 ) 1 cells - ;
+: TEXT-OF ( ^u8 -- ^u8 ) 1 cells + ;
+
+: REFIT? ( n -- bool )
+   {: room:n :}
+   IN-BLOCK? 0= if false exit then
+   SB-TEXT BLOCK-OF SB-ROOM 1 cells + room 1 cells + BLOCK-HEAP:REFIT ;
+
+\ A failed TAKE throws before any cell changes. A taken block is zeroed, so
+\ the first block's link is none and the chain never names the first room.
+: MOVE-TO ( n -- )
+   1 cells + BLOCK-HEAP:TAKE {: b:^ :}
+   IN-BLOCK? if SB-TEXT BLOCK-OF NULLABLE:SOME b >LINK-CELL ! then
+   SB-TEXT b TEXT-OF SB-LEN @ BYTE-COPY
+   b TEXT-OF FIRST-ROOM - SB-DIST ! ;
+
+: GROW ( n -- )
+   SB-ROOM 2 * max {: room:n :}
+   room REFIT? 0= if room MOVE-TO then
+   room ROOM-BYTES - SB-MORE ! ;
+
+\ The text's length after n more bytes, with room for them.
+: MAKE-ROOM ( n -- n )
+   SB-LEN @ + dup SB-ROOM > if dup GROW then ;
+
+\ Frees a block, answering the one it grew from and whether there was one.
+\ Its link is read first: a FREE reuses the cell or unmaps its region.
+: FREE-NEXT ( nullable<u8> -- nullable<u8> bool )
+   MATCH nullable
+      none OF NULLABLE:NONE false ENDOF
+      some OF {: b:^ :}  b >LINK-CELL @  b BLOCK-HEAP:FREE  true ENDOF
+   ;MATCH ;
+
+\ Clears the builder of the DATA region at a base, then frees every block
+\ its text has held.
+: SB-RELEASE ( ^u8 -- )
+   {: base:^ :}
+   base TEXT-AT @ {: dist:n :}
+   0 base TEXT-AT !  0 base MORE-AT !  0 base LEN-AT !
+   dist 0= if exit then
+   base ROOM-OFF + dist + BLOCK-OF NULLABLE:SOME
+   begin FREE-NEXT 0= until drop ;
+
 global
 
-\ TASK-LOCAL: `data-base` is the running task's DATA region, at STRING-ABI's
-\ offsets (src/habu/layout.f). A fresh region is zeroed, so a new task's cursor
-\ starts at zero.
-: SB-BUF ( -- ^u8 )
-   data-base SB-BUF-OFF + BYTE-VIEW ;
+: SB-RESET ( -- )
+   0 SB-LEN ! ;
 
-: SB-LEN ( -- ^n )
-   data-base SB-LEN-OFF + ;
+: SB-APPEND ( str -- ) {: s:str :}
+   s STR:LEN MAKE-ROOM {: new:n :}
+   s STR:DATA SB-TEXT SB-LEN @ + s STR:LEN BYTE-COPY
+   new SB-LEN ! ;
+
+: SB-APPEND-C ( n -- ) {: c :}
+   1 MAKE-ROOM {: new:n :}
+   c >U8 SB-TEXT SB-LEN @ + c!
+   new SB-LEN ! ;
+
+: SB$ ( -- str )
+   SB-TEXT SB-LEN @ >str ;
 ;package
 
 : STR-LEN ( n -- len )
@@ -114,28 +197,6 @@ global
 
 : STR-COUNT ( n -- count )
    >COUNT ;
-
-: SB-CHECK-LEN-ROOM ( len -- ) {: add :}
-   add LEN>N SB-CAP SB-LEN @ - > if E-STR-CAPACITY throw then ;
-
-: SB-CHECK-ROOM ( n -- )
-   STR-LEN SB-CHECK-LEN-ROOM ;
-
-: SB-RESET ( -- )
-   0 SB-LEN ! ;
-
-: SB-APPEND ( str -- ) {: s:str :}
-   s STR:LEN SB-CHECK-ROOM
-   s STR:DATA SB-BUF SB-LEN @ + s STR:LEN BYTE-COPY
-   SB-LEN @ s STR:LEN + SB-LEN ! ;
-
-: SB-APPEND-C ( n -- ) {: c :}
-   1 SB-CHECK-ROOM
-   c >U8 SB-BUF SB-LEN @ + c!
-   SB-LEN @ 1+ SB-LEN ! ;
-
-: SB$ ( -- str )
-   SB-BUF SB-LEN @ >str ;
 
 : BUF-CHECK-LEN ( len len ^len -- )
    {: add cap lenp:^ :}

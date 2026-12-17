@@ -1781,8 +1781,8 @@ variable WANT-U
    s STR:DATA WANT-BUF WANT-U @ + s STR:LEN BYTE-COPY
    WANT-U @ s STR:LEN + WANT-U ! ;
 
-\ The prose record of TMPDIR s, made in pieces: a value near PATH-CAP bytes
-\ with its texts overflows SB-CAP.
+\ The prose record of TMPDIR s, kept out of SB: RECORD-ONCE reads it after the
+\ library calls that run the child, which may reset SB.
 : WANT! ( str str str str -- )
    {: name:str why:str s:str h:str :}
    0 WANT-U !

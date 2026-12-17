@@ -4547,14 +4547,12 @@ variable LATER-TAKEN
 variable LATER-ID-FLAG
 variable LATER-GO
 variable LATER-RESULT             \ 1 when REPLY answered true, 2 when false
-variable LATER-LONG               \ the content type is past the builder's room
 variable LATER-CODE               \ what the task's answer threw
 TYPED-VARIABLE LATER-WAY [ -- ]   \ how the task answers
 1 TYPED-BUFFER LATER-CONN TCP4:connection
 TASK:MIN-STACK TASK:TASK LATER-TASK
 $40 constant LATER-CAP
 LATER-CAP SPAN-BUFFER: LATER-BUF
-SB-CAP SPAN-BUFFER: LONG-TYPE
 variable LATER-ID-U
 ID-CAP SPAN-BUFFER: LATER-ID-BUF
 $100 constant LATER-WANT-CAP      \ room for one whole expected answer
@@ -4579,14 +4577,9 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
    ;MATCH ;
 
 
-: LATER-TYPE$ ( -- str )
-   LATER-LONG @ 0<> if LONG-TYPE SPAN:$ exit then
-   s" application/json" ;
-
-
 : REPLY-WITH ( str -- ) {: body:str :}
    0 LATER-CONN @ LATER-ID$
-   LATER-STATUS @ LATER-TYPE$ body HTTP:REPLY
+   LATER-STATUS @ s" application/json" body HTTP:REPLY
    if 1 else 2 then LATER-RESULT ! ;
 
 
@@ -4642,7 +4635,6 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
    0 LATER-GO !
    0 LATER-GONE !
    0 LATER-RESULT !
-   0 LATER-LONG !
    0 LATER-CODE !
    RAW-OPEN {: conn:TCP4:connection :}
    conn S\" POST /api/later HTTP/1.1\r\nHost: x\r\nContent-Length: 14\r\n\r\n{\qlater\q:true}"
@@ -4720,20 +4712,6 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
    T-LABEL-CLEAR ;
 
 
-\ LONG-TYPE holds letters: a NUL would be E-HEADER before the head is built.
-: LONG-TYPE-CASE ( -- )
-   s" REPLY past the string builder throws and closes" T-LABEL
-   $61 LONG-TYPE SPAN:FILL
-   200 REPLY-ASK {: conn:TCP4:connection :}
-   1 LATER-LONG !
-   1 LATER-GO !
-   LATER-TASK TASK-AWAIT
-   LATER-CODE @ E-STR-CAPACITY T=
-   conn CLOSED-WITHIN? TTRUE
-   conn TCP4:CLOSE DROP-TCP-STATUS
-   T-LABEL-CLEAR ;
-
-
 : CR-TYPE-CASE ( -- )
    s" REPLY of a content type with a CR throws and closes" T-LABEL
    200 LATER-STATUS !
@@ -4769,7 +4747,6 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
    TAKE-OVER-CASE
    NO-CONTENT-CASE
    GONE-PEER-CASE
-   LONG-TYPE-CASE
    CR-TYPE-CASE
    HALTED-REPLY-CASE
    LATER-TASK TASK:KILL ;

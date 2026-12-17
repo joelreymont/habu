@@ -3179,19 +3179,10 @@ PW-RIGHT!
    PW-CONNINFO+ s"  password=" SB-APPEND PW-WRONG$ SB-APPEND SB$ ;
 
 
-\ The statement holds the whole password, past the string builder's room.
-: ROLE-SQL ( ^VEC:vector<u8> -- ) {: v :}
-   s" create role " v VEC:APPEND
-   PW-ROLE @ VEC:BYTES v VEC:APPEND
-   s"  login password '" v VEC:APPEND
-   PW-RIGHT$ v VEC:APPEND
-   s" '" v VEC:APPEND ;
-
-
 : CREATE-ROLE ( PG:connection -- ) {: c :}
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v :}
-   v ROLE-SQL
-   [: c v VEC:BYTES EXEC-OK ;] [: v VEC:DELETE ;] finally ;
+   SB-RESET s" create role " SB-APPEND PW-ROLE @ VEC:BYTES SB-APPEND
+   s"  login password '" SB-APPEND PW-RIGHT$ SB-APPEND s" '" SB-APPEND
+   c SB$ EXEC-OK ;
 
 
 : PASSWORD-CASES ( PG:connection -- PG:connection ) {: c :}

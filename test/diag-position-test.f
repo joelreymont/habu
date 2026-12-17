@@ -86,20 +86,10 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    BASE$ name FX-P FS:JOIN-PATH FX-PU !
    SB$
    {: text:str :}
+   text STR:LEN FX-CAP > IF E-STR-CAPACITY throw THEN
    text STR:DATA FX text STR:LEN BYTE-COPY
    text STR:LEN FX-U !
    FX-PATH$ FX$ FS:WRITE-ALL ;
-
-\ The bytes of s end the fixture text, built in place for a fixture longer
-\ than the string builder holds.
-: FX+ ( str -- ) {: s:str :}
-   FX-U @ s STR:LEN + FX-CAP > IF E-STR-CAPACITY throw THEN
-   s STR:DATA FX FX-U @ + s STR:LEN BYTE-COPY
-   FX-U @ s STR:LEN + FX-U ! ;
-
-: FX+C ( n -- ) {: c:n :}
-   FX-U @ 1 + FX-CAP > IF E-STR-CAPACITY throw THEN
-   c >U8 FX FX-U @ + c!  FX-U @ 1 + FX-U ! ;
 
 \ PATH with every link resolved: the checker names a required file so, and
 \ --verify-only its subject too.
@@ -1274,18 +1264,17 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 
 \ Field i is ` abc n`, its name i in base 26 as three letters.
 : VREC-FIELD+ ( n -- ) {: i:n :}
-   32 FX+C
-   i 676 / 26 mod 97 + FX+C  i 26 / 26 mod 97 + FX+C  i 26 mod 97 + FX+C
-   s"  n" FX+ ;
+   32 SB-APPEND-C
+   i 676 / 26 mod 97 + SB-APPEND-C  i 26 / 26 mod 97 + SB-APPEND-C
+   i 26 mod 97 + SB-APPEND-C  s"  n" SB-APPEND ;
 
 \ The effect taking k fields of `n` is k + 1 levels deep, each field a
 \ field<vr,name,n>, so field EFFECT-DEPTH-MAX is the first past the limit.
 : TEST-PREPASS-VALUE-RECORD-DEEP ( -- )
    s" a VALUE-RECORD too deep to record under --verify-only" T-LABEL
-   BASE$ s" vrec-deep.f" FX-P FS:JOIN-PATH FX-PU !
-   0 FX-U !  s" VALUE-RECORD vr" FX+
+   SB-RESET  s" VALUE-RECORD vr" SB-APPEND
    EFFECT-DEPTH-MAX 1 + 0 ?do i VREC-FIELD+ loop
-   S\"  END-VALUE-RECORD\n" FX+  FX-PATH$ FX$ FS:WRITE-ALL
+   S\"  END-VALUE-RECORD\n" SB-APPEND  s" vrec-deep.f" FIXTURE!
    EFFECT-DEPTH-MAX 1 - 6 * 16 + {: bs:n :}
    s" --verify-only" CHECK
    s" E-BAD-DECLARATION" REJECTED-AS
@@ -4443,17 +4432,10 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    name STR:DATA FX-P FX-PU @ + name STR:LEN BYTE-COPY
    FX-PU @ name STR:LEN + FX-PU ! ;
 
-\ Fixture NAME's one line includes the fixture path, which may be past the
-\ string builder's capacity.
+\ Fixture NAME's one line includes the fixture path.
 : INCLUDER! ( str -- ) {: name:str :}
-   s" include " {: k:str :}
-   k STR:DATA FX k STR:LEN BYTE-COPY
-   FX-P FX k STR:LEN + FX-PU @ BYTE-COPY
-   k STR:LEN FX-PU @ + {: u:n :}
-   10 FX u + c!
-   u 1+ FX-U !
-   BASE$ name FX-P FS:JOIN-PATH FX-PU !
-   FX-PATH$ FX$ FS:WRITE-ALL ;
+   SB-RESET  s" include " SB-APPEND  FX-PATH$ SB-APPEND LF+
+   name FIXTURE! ;
 
 \ A named input written past the cap that resolves within it runs, is loaded
 \ and is checked, and so is a file that includes it so written.
@@ -4499,17 +4481,12 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 FX bs + be bs - >str  1 bs 1+ bs be FX-PATH$ CANON$ FX$ PLACED-IN ;
 
 \ Fixture NAME's one line passes `included` an escaped literal, LONG-NAME-BYTES
-\ `x` then `\x41.f`, past the cap; written in FX, as the string builder holds
-\ less.
+\ `x` then `\x41.f`, past the cap.
 : LONG-ESCAPED! ( str -- ) {: name:str :}
-   BASE$ name FX-P FS:JOIN-PATH FX-PU !
-   s\" s\\\" " {: k:str :}
-   k STR:DATA FX k STR:LEN BYTE-COPY
-   LONG-NAME-BYTES 0 ?do 120 FX k STR:LEN + i + c! loop
-   s\" \\x41.f\" included\n" {: t:str :}
-   t STR:DATA FX k STR:LEN + LONG-NAME-BYTES + t STR:LEN BYTE-COPY
-   k STR:LEN LONG-NAME-BYTES + t STR:LEN + FX-U !
-   FX-PATH$ FX$ FS:WRITE-ALL ;
+   SB-RESET  s\" s\\\" " SB-APPEND
+   LONG-NAME-BYTES 0 ?do 120 SB-APPEND-C loop
+   s\" \\x41.f\" included\n" SB-APPEND
+   name FIXTURE! ;
 
 \ A top-level literal's path the loader rejects is placed at the literal, an
 \ escaped one's copy included; an empty one, with no bytes, at the loader word.
@@ -4791,10 +4768,9 @@ HB-TARGET-LINUX? 0= [if]
 \ A request of 4096 bytes or more, `./` repeated before `lnk/x.f`, gets the help
 \ and searched note of the request `lnk/x.f`, from the check and the load.
 : LONG-REJECTED ( -- )
-   s" require-long.f" NAMED!
-   0 FX-U !  s" require " FX+
-   4096 2 / 0 ?do s" ./" FX+ loop
-   S\" lnk/x.f\n" FX+  FX-PATH$ FX$ FS:WRITE-ALL
+   SB-RESET  s" require " SB-APPEND
+   4096 2 / 0 ?do s" ./" SB-APPEND loop
+   S\" lnk/x.f\n" SB-APPEND  s" require-long.f" FIXTURE!
    UNSEARCHABLE-HELP
    s" " 74 CHECK-EXIT
    GJA-LINE# @ 1 T=
@@ -5049,12 +5025,10 @@ HB-TARGET-LINUX? 0= [if]
 \ A step is 5 bytes written and 2 decoded: PATH-CAP 4 / steps pass PATH-CAP
 \ written only, PATH-CAP 3 * 5 / decoded too, and the resolver takes both.
 : STEPS-FIXTURE ( n str -- ) {: steps:n name:str :}
-   BASE$ name FX-P FS:JOIN-PATH FX-PU !
-   0 FX-U !
-   s\" s\\\" " FX+
-   steps 0 ?do s\" .\\x2F" FX+ loop
-   s\" inc-target.f\" included\nINCLUDED-WORD drop\n" FX+
-   FX-PATH$ FX$ FS:WRITE-ALL ;
+   SB-RESET  s\" s\\\" " SB-APPEND
+   steps 0 ?do s\" .\\x2F" SB-APPEND loop
+   s\" inc-target.f\" included\nINCLUDED-WORD drop\n" SB-APPEND
+   name FIXTURE! ;
 
 : VERIFY-ONLY-AT ( str n n str n n n n -- )
    {: call:str cline:n cbs:n tok:str line:n col:n bs:n be:n :}
@@ -6919,26 +6893,20 @@ HB-TARGET-LINUX? 0= [if]
 : PI-NAME+ ( n -- ) {: k:n :}
    s" PI" SB-APPEND  k 10 / 48 + SB-APPEND-C  k 10 mod 48 + SB-APPEND-C ;
 
-\ Ends the line in the string builder and moves it onto the fixture text.
-: PI-LINE+ ( -- )
-   LF+ SB$ FX+ SB-RESET ;
-
 : TEST-GROWN-PARSES ( -- )
    s" forty parsing immediates" T-LABEL
-   BASE$ s" grown-parses.f" FX-P FS:JOIN-PATH FX-PU !
-   0 FX-U !
    SB-RESET
-   s" variable HITS" SB-APPEND PI-LINE+
-   s" : HIT ( -- ) parse-name drop 1 HITS +! ;" SB-APPEND PI-LINE+
+   s" variable HITS" SB-APPEND LF+
+   s" : HIT ( -- ) parse-name drop 1 HITS +! ;" SB-APPEND LF+
    40 0 ?do
       s" : " SB-APPEND  i PI-NAME+  s"  ( -- ) HIT ; immediate parses: " SB-APPEND
-      i PI-NAME+  s"  1" SB-APPEND PI-LINE+
+      i PI-NAME+  s"  1" SB-APPEND LF+
    loop
    s" : USE ( -- n )" SB-APPEND
    40 0 ?do s"  " SB-APPEND  i PI-NAME+  s"  x" SB-APPEND loop
-   s"  73 ;" SB-APPEND PI-LINE+
-   s" HITS @ . USE . cr" SB-APPEND PI-LINE+
-   FX-PATH$ FX$ FS:WRITE-ALL
+   s"  73 ;" SB-APPEND LF+
+   s" HITS @ . USE . cr" SB-APPEND LF+
+   s" grown-parses.f" FIXTURE!
    CERTIFIED
    s" " 0 LOADED
    GT-OUT$ s\" 40\n73\n" STR:CONTAINS? TTRUE ;

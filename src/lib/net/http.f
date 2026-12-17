@@ -1381,10 +1381,9 @@ public
 \ given, a copy of the REQUEST-ID$ its handler read; a BODYLESS? status
 \ sends no length and no body. Then the lingering close an answered
 \ connection gets. True when the OS took every byte, false when a write failed
-\ (the peer has reset the connection). The head is built in the calling task's
-\ string builder, so a head past its room is E-STR-CAPACITY; a type or id holding
-\ CR, LF or NUL is E-HEADER before any write. REPLY closes the connection on
-\ every way out, a throw or a TASK:HALT included.
+\ (the peer has reset the connection). A type or id holding CR, LF or NUL is
+\ E-HEADER before any write. REPLY closes the connection on every way out, a
+\ throw or a TASK:HALT included.
 : REPLY ( TCP4:connection str n str str -- bool )
    {: conn:TCP4:connection id:str status:n type:str body:str :}
    conn TCP4:CONNECTION>N REPLYING !

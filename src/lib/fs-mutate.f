@@ -664,8 +664,8 @@ private
 : ATOMIC-SEED ( -- n )
    mono-ns getpid xor ;
 
-\ A line `<CLASS> habu: <place>: <text>` on fd 2 is written in pieces: a place
-\ of PATH-CAP bytes with its text overflows the 1 KiB string builder.
+\ A line `<CLASS> habu: <place>: <text>` on fd 2 is written in pieces, leaving
+\ SB alone: a caller's path may be SB's text, and a report takes no memory.
 : SAY ( str -- ) {: s:str :}
    2 s write drop ;
 
@@ -1386,19 +1386,18 @@ private
 \
 \ A removal that fails is reported, never swallowed: the code and its
 \ rejection's text go to fd 2 as one line and the exit code the process carries
-\ is kept (the engine preserves it across the call). The string builder and fmt
-\ live in engine bands below a stripped image's DATA window, which a stripped
-\ image maps fresh and zeroed. Nothing that ran before this line reads the
-\ builder again, so resetting it is safe. The text is written by itself: a path
-\ of PATH-CAP bytes would overflow SB-CAP.
+\ is kept (the engine preserves it across the call). SB's cells and first room
+\ and fmt's buffer lie in engine bands below a stripped image's DATA window,
+\ which a stripped image maps fresh and zeroed. Nothing that ran before this
+\ line reads the builder again, so resetting it is safe.
 : EXIT-REPORT ( str n -- ) {: why:str code :}
    SB-RESET
    s" hb: cleanup at exit threw " SB-APPEND
    code FMT:SB-INT
    why STR:LEN 0<> if s" : " SB-APPEND then
-   2 SB$ write drop
-   2 why write drop
-   2 S\" \n" write drop ;
+   why SB-APPEND
+   S\" \n" SB-APPEND
+   2 SB$ write drop ;
 
 : CLEANUP-AT-EXIT ( -- )
    [: CLEANUP-RUN ;] catch {: code :}
