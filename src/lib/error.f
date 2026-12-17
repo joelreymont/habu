@@ -412,6 +412,8 @@ require src/os/env-base.f
 \ minted in src/lib/browser/clearance.f.
 \ Constrained Delaunay triangulation (package DELAUNAY): -10300..-10309,
 \ minted in src/lib/delaunay.f.
+\ B-splines' growth region (package BSPLINE): -10310..-10319, minted in
+\ src/lib/bspline.f.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST

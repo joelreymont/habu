@@ -34,7 +34,16 @@
 \ SURFACE-AT's derivatives. Each bound lies at or above its maximum and
 \ within the slack its test states: under 1.13 times it for a net that
 \ is not rational, the quotient rule's 1.84 to 6.23 for a rational one,
-\ and 10 for the cylinder's S_uv, which is 0. Each rejection by its code.
+\ and 10 for the cylinder's S_uv, which is 0. Where lines cross curves,
+\ against exact values: cubics crossed once and three times, touched at a
+\ turn a binary64 holds and at one none does, missed 2^-20 under a turn
+\ and crossed twice 2^-20 over it; a cubic crossed at its inner knot and
+\ met at both ends, and one touched at its inner knot; a polyline broken
+\ at a knot repeated twice, missed; a quadratic with poles near 2^1023
+\ touched; a polyline with a span on a line within rounding, and one
+\ crossing it at a vertex on it within rounding; the rational circle
+\ crossed twice, met at knots, clamped and periodic, and touched beside
+\ its seam, periodic. Each rejection by its code.
 require src/lib/test/assert.f
 require src/lib/bspline.f
 require src/lib/fmath.f
@@ -829,6 +838,148 @@ TYPED-VARIABLE RN BSPLINE:net
    QUARTER-TURNS SCALED-TURNS LINE-TURNS INFLECTION-TURNS STOP-TURNS
    PEAK-TURNS BAD-TURNS ;
 
+\ ---- crossings of a line
+
+TYPED-VARIABLE CROSSES ^VEC:vector<r>
+
+\ Not a derived bound: a crossing bisected to adjacent binary64, or a turn
+\ that is, lands within a few of the exact value on these curves.
+: CROSS-TOL ( -- r ) 1.0 -50 FMATH:LDEXP ;
+
+\ KU and NT's crossings of the line through x y along u v into CROSSES.
+: CROSS-LINE ( r r r r -- )
+   {: x:r y:r u:r v:r :}
+   CROSSES @ 0 VEC:RESIZE
+   KU NT x y u v CROSSES @ BSPLINE:CURVE-CROSSINGS ;
+: CROSS-COUNT ( n -- ) CROSSES @ VEC:COUNT swap T= ;
+: CROSS-AT ( n -- r ) CROSSES @ swap VEC:AT @ ;
+: CROSS-SAME ( n r -- ) {: k:n t:r :} k CROSS-AT t SAME ;
+: CROSS-NEAR ( n r -- ) {: k:n t:r :} k CROSS-AT t CROSS-TOL NEAR ;
+
+\ The cubic Bezier with poles (i, y_i), i from 0 to 3.
+: CUBIC4! ( r r r r -- )
+   {: a:r b:r c:r d:r :}
+   3 BEZIER-KNOTS!
+   0.0 a 0 XY  1.0 b 1 XY  2.0 c 2 XY  3.0 d 3 XY  4 PLAIN-NET ;
+
+\ y = 2 (3t^2 - 2t^3) - 1 crosses y = 0 once, at 1/2; y = 3 (4t - 1)
+\ (2t - 1) (4t - 3) three times, at 1/4, 1/2 and 3/4.
+: ONCE-CROSSES ( -- )
+   -1.0 -1.0 1.0 1.0 CUBIC4!
+   0.0 0.0 1.0 0.0 CROSS-LINE  1 CROSS-COUNT  0 0.5 CROSS-SAME
+   -9.0 13.0 -13.0 9.0 CUBIC4!
+   0.0 0.0 1.0 0.0 CROSS-LINE  3 CROSS-COUNT
+   0 0.25 CROSS-NEAR  1 0.5 CROSS-NEAR  2 0.75 CROSS-NEAR ;
+
+\ y = 3 (2t - 1)^2 touches y = 0 at 1/2, and y = 3 (3t - 1)^2 at 1/3, a
+\ turn no binary64 holds: each answered once. A line 2^-20 under the
+\ first misses it; one 2^-20 over it crosses twice, about 2^-11 apart.
+: TANGENT-CROSSES ( -- )
+   3.0 -1.0 -1.0 3.0 CUBIC4!
+   0.0 0.0 1.0 0.0 CROSS-LINE  1 CROSS-COUNT  0 0.5 CROSS-SAME
+   1.0 -20 FMATH:LDEXP {: e:r :}
+   0.0 e fnegate 1.0 0.0 CROSS-LINE  0 CROSS-COUNT
+   0.0 e 1.0 0.0 CROSS-LINE  2 CROSS-COUNT
+   0 CROSS-AT 0.5 f<  0.5 1 CROSS-AT f< and TTRUE
+   3.0 -3.0 0.0 12.0 CUBIC4!
+   0.0 0.0 1.0 0.0 CROSS-LINE  1 CROSS-COUNT
+   0 $3FD5555555555555 BITS CROSS-NEAR ;
+
+\ The cubic of INFLECTION-TURNS meets y = 0 at both ends and crosses it
+\ at its inner knot, t = 1: each once, exactly. y = 2 misses it.
+: KNOT-CROSSES ( -- )
+   4 0 ?do 0.0 i SET-KNOT  2.0 i 5 + SET-KNOT loop  1.0 4 SET-KNOT
+   KNOTS-U 9 PREFIX 3 false KU BSPLINE:KNOTS!
+   0.0 0.0 0 XY  1.0 1.0 1 XY  2.0 0.0 2 XY  3.0 -1.0 3 XY  4.0 0.0 4 XY
+   5 PLAIN-NET
+   0.0 0.0 1.0 0.0 CROSS-LINE  3 CROSS-COUNT
+   0 0.0 CROSS-SAME  1 1.0 CROSS-SAME  2 2.0 CROSS-SAME
+   0.0 2.0 1.0 0.0 CROSS-LINE  0 CROSS-COUNT ;
+
+\ The cubic over knots 0 0 0 0 1 2 2 2 2 that touches the line through 0
+\ along (1, 0.9) at its inner knot, t = 1, exactly: answered once there.
+: KNOT-TOUCHES ( -- )
+   4 0 ?do 0.0 i SET-KNOT  2.0 i 5 + SET-KNOT loop  1.0 4 SET-KNOT
+   KNOTS-U 9 PREFIX 3 false KU BSPLINE:KNOTS!
+   0.0 3.0 0 XY  1.0 1.9 1 XY  2.0 0.8 2 XY  3.0 3.7 3 XY  4.0 6.6 4 XY
+   5 PLAIN-NET
+   0.0 0.0 1.0 0.9 CROSS-LINE  1 CROSS-COUNT  0 1.0 CROSS-SAME ;
+
+\ Lines (0, -1) (1, -1) (1, 1) (2, 1), knots 0 0 1 1 2 2, which break at
+\ t = 1 and never meet y = 0.
+: BREAK-CROSSES ( -- )
+   0.0 0 SET-KNOT  0.0 1 SET-KNOT  1.0 2 SET-KNOT  1.0 3 SET-KNOT
+   2.0 4 SET-KNOT  2.0 5 SET-KNOT
+   KNOTS-U 6 PREFIX 1 false KU BSPLINE:KNOTS!
+   0.0 -1.0 0 XY  1.0 -1.0 1 XY  1.0 1.0 2 XY  2.0 1.0 3 XY  4 PLAIN-NET
+   0.0 0.0 1.0 0.0 CROSS-LINE  0 CROSS-COUNT ;
+
+\ The quadratic Bezier with poles H (1, -1), H (-1, 1) and H (1, -1),
+\ H = 1.5 2^1023, whose side of the line through 0 along (1, 1) is
+\ H (2t - 1)^2 times its scale: it touches the line at t = 1/2, though h
+\ unscaled overflows in the blossoms.
+: HUGE-TOUCHES ( -- )
+   1.5 1023 FMATH:LDEXP {: m:r :}
+   2 BEZIER-KNOTS!
+   m m fnegate 0 XY  m fnegate m 1 XY  m m fnegate 2 XY  3 PLAIN-NET
+   0.0 0.0 1.0 1.0 CROSS-LINE  1 CROSS-COUNT  0 0.5 CROSS-SAME ;
+
+\ Lines (0, 1) (1, 3) (2, 6) (3, 7), knots 0 0 1 2 3 3, and the line
+\ through 0 along (0.1, 0.3), on which (1, 3) and (2, 6) lie within
+\ rounding: the span between them lies on it, answered by its ends. Then
+\ (0, 1) (1, 3) (3, 8), knots 0 0 1 2 2, which crosses it at (1, 3),
+\ answered once.
+: ONLINE-CROSSES ( -- )
+   0.0 0 SET-KNOT  0.0 1 SET-KNOT  1.0 2 SET-KNOT  2.0 3 SET-KNOT
+   3.0 4 SET-KNOT  3.0 5 SET-KNOT
+   KNOTS-U 6 PREFIX 1 false KU BSPLINE:KNOTS!
+   0.0 1.0 0 XY  1.0 3.0 1 XY  2.0 6.0 2 XY  3.0 7.0 3 XY  4 PLAIN-NET
+   0.0 0.0 0.1 0.3 CROSS-LINE  2 CROSS-COUNT
+   0 1.0 CROSS-SAME  1 2.0 CROSS-SAME
+   2.0 3 SET-KNOT  2.0 4 SET-KNOT
+   KNOTS-U 5 PREFIX 1 false KU BSPLINE:KNOTS!
+   0.0 1.0 0 XY  1.0 3.0 1 XY  3.0 8.0 2 XY  3 PLAIN-NET
+   0.0 0.0 0.1 0.3 CROSS-LINE  1 CROSS-COUNT  0 1.0 CROSS-SAME ;
+
+\ The rational circle crosses y = 1/2 at 30 degrees, t = (1 + sqrt 2 -
+\ sqrt 3)/2, and at 150, 2 - t. It meets y = 0 at t = 0, 2 and 4,
+\ clamped; periodic, 4 is 0, answered once, and its tangents at angles
+\ 2^-30 and -2^-30, where h at the seam is within B, are each answered
+\ once, at 0.
+: CIRCLE-CROSSES ( -- )
+   0.0 KNOTS-U 0 PUT  1 DOUBLES!  4.0 KNOTS-U 11 PUT
+   KNOTS-U 12 PREFIX 2 false KU BSPLINE:KNOTS!  SQUARE!
+   0.0 0.5 1.0 0.0 CROSS-LINE  2 CROSS-COUNT
+   0 $3FD5D446FC4DDE44 BITS CROSS-NEAR
+   1 $3FFA8AEE40EC886F BITS CROSS-NEAR
+   0.0 0.0 1.0 0.0 CROSS-LINE  3 CROSS-COUNT
+   0 0.0 CROSS-SAME  1 2.0 CROSS-SAME  2 4.0 CROSS-SAME
+   KNOTS-U 12 PREFIX 2 true KU BSPLINE:KNOTS!
+   0.0 0.0 1.0 0.0 CROSS-LINE  2 CROSS-COUNT
+   0 0.0 CROSS-SAME  1 2.0 CROSS-SAME
+   1.0 -30 FMATH:LDEXP {: e:r :}
+   e FMATH:COS e FMATH:SIN {: c:r sn:r :}
+   c sn sn fnegate c CROSS-LINE  1 CROSS-COUNT  0 0.0 CROSS-SAME
+   c sn fnegate sn c CROSS-LINE  1 CROSS-COUNT  0 0.0 CROSS-SAME ;
+
+\ A direction of length 0, a line and a pole not finite, and a net of
+\ another count.
+: BAD-CROSSES ( -- )
+   -1.0 -1.0 1.0 1.0 CUBIC4!
+   [: 0.0 0.0 0.0 0.0 CROSS-LINE ;] BSPLINE:E-LINE TTHROWSQ
+   [: INF 0.0 1.0 0.0 CROSS-LINE ;] BSPLINE:E-LINE TTHROWSQ
+   [: 0.0 0.0 0.0 0.0 f/ 1.0 CROSS-LINE ;] BSPLINE:E-LINE TTHROWSQ
+   INF 1.0 3 XY  4 PLAIN-NET
+   [: 0.0 0.0 1.0 0.0 CROSS-LINE ;] BSPLINE:E-LINE TTHROWSQ
+   3 PLAIN-NET
+   [: 0.0 0.0 1.0 0.0 CROSS-LINE ;] BSPLINE:E-POLE-COUNT TTHROWSQ ;
+
+: CROSSINGS ( -- )
+   HEAP:ALLOCATOR 0 [type] r VEC:NEW CROSSES !
+   ONCE-CROSSES TANGENT-CROSSES KNOT-CROSSES KNOT-TOUCHES BREAK-CROSSES
+   HUGE-TOUCHES ONLINE-CROSSES CIRCLE-CROSSES BAD-CROSSES
+   CROSSES @ VEC:DELETE ;
+
 \ ---- nearest points of surfaces
 
 \ Pole k at x y z.
@@ -1286,7 +1437,7 @@ public
 : RUN ( -- )
    T-RESET
    BEZIERS END-POLE CIRCLES FLAT SEAM RANDOM THROUGHS REJECTIONS SPLITS
-   NEARESTS SURFACE-NEARESTS TURNINGS SPAN-BOUNDS T-REPORT ;
+   NEARESTS SURFACE-NEARESTS TURNINGS SPAN-BOUNDS CROSSINGS T-REPORT ;
 
 ;package
 

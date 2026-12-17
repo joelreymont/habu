@@ -2,7 +2,8 @@
 \ point and its first derivatives at a parameter, non-rational or rational,
 \ a curve split in two at a parameter, a curve's and a surface's nearest
 \ point to a point, whether a curve turns within a radius, bounds on a
-\ span's derivatives, and the natural cubic spline through points.
+\ span's derivatives, where a line crosses a curve, and the natural
+\ cubic spline through points.
 \ Knots are flat, each repeated by its multiplicity, in a `str` over binary64
 \ cells. KNOTS! checks them once for a degree into a caller's `knots` record,
 \ NET! checks points and weights once into a caller's `net` record, and
@@ -122,16 +123,45 @@
 \ poles' box, and W at least the least weight. Each pole is
 \ a ball as TURNS-WITHIN?'s and each bound rounded up, so none lies below
 \ its exact maximum; a point not finite makes each bound it enters +inf.
+\ CURVE-CROSSINGS reads the curve's side of the line through (px, py)
+\ along (dx, dy) as h = W ((x - px) dy - (y - py) dx), W the weight, which
+\ is 0 exactly where the curve meets the line and, W being positive, of
+\ its side's sign elsewhere. h is linear in the homogeneous poles, so it is
+\ the non-rational spline over the same knots whose de Boor values are
+\ each pole's w ((x - px) dy - (y - py) dx). Each nonempty span's
+\ Bernstein coefficients c_0 .. c_p are the blossoms at its ends, de
+\ Boor's levels on those values, c_p taken from the next span's c_0
+\ where the knot between them is repeated at most p times, and from the
+\ first span's c_0 after the last on a periodic curve, which is read as
+\ closing at its seam, so neighbouring spans read one value at the knot
+\ they share; at an inner knot repeated more often the curve breaks, and
+\ each side's end is read as a range end. Its derivatives' coefficients
+\ are the differences, level k of degree p - k; from level p - 1 up, each
+\ level's roots in u in (0, 1) are found between the next level's, where
+\ it is monotone: where its de Casteljau values at two neighbours are of
+\ opposite signs, by bisection to adjacent binary64, the lower answered,
+\ or where one is 0. Level 1's roots, h's turns, split the span into
+\ stretches over which h is monotone, each crossing between two of them
+\ bisected in t to adjacent binary64. A knot or a turn where |h| <= B, a
+\ bound on h's rounding, counts as on the line. Breakpoints on it in a
+\ row, between which h is monotone and so within B, are one place,
+\ answered once, at a knot when the run holds one; a span on the line
+\ answers its ends. Every value of h is scaled by a power of two, exact
+\ but for a value that turns subnormal, a loss far below B, so that the
+\ largest pole term lies within 1 and no blossom or difference overflows.
 \ STORAGE CLASS. CALLER-OWNED: the knots and net records and the storage
-\ they name, the vector SPLIT appends to and the vectors THROUGH appends to
-\ and works in. TASK-LOCAL: the evaluation's and the split's working poles,
-\ the origin, the nearest point's target, probes and bracket, the
-\ surface's jet, descent, patches and sampled rows, and the span bounds'
-\ working balls, TASK:+USER and TASK:+USERS slots, and TURNS-WITHIN?'s
-\ block and record, MEM:WITH-BYTES and MEM:WITH-RECORD scopes.
+\ they name, the vector SPLIT appends to, the vectors THROUGH appends to
+\ and works in, and the vector CURVE-CROSSINGS appends to. TASK-LOCAL:
+\ the evaluation's and the split's working poles, the origin, the
+\ nearest point's target, probes and bracket, the surface's jet,
+\ descent, patches and sampled rows, and the span bounds' working
+\ balls, TASK:+USER and TASK:+USERS slots, and TURNS-WITHIN?'s and
+\ CURVE-CROSSINGS's blocks and records, MEM:WITH-BYTES and
+\ MEM:WITH-RECORD scopes.
 
 require src/lib/error.f
 require src/lib/fmath.f
+require src/lib/fsm.f
 require src/lib/ieee754.f
 require src/lib/memory.f
 require src/lib/span.f
@@ -142,6 +172,9 @@ require src/lib/vector.f
 \ belong to (docs/forth-card.md § 6).
 -10170 constant E-BSPLINE-FIRST
 -10179 constant E-BSPLINE-LAST
+\ The block is full; its growth region is -10310..-10319.
+-10310 constant E-BSPLINE-GROWTH-FIRST
+-10319 constant E-BSPLINE-GROWTH-LAST
 
 package BSPLINE
 
@@ -167,6 +200,8 @@ public
    ERROR:CODE E-SPLIT-PERIODIC
 -10179 s" a point that is not finite given for a B-spline curve's or surface's nearest point to it; give a point whose x, y and z are finite"
    ERROR:CODE E-NEAREST-POINT
+-10310 s" a line given for a B-spline curve's crossings that is not finite or whose direction has length 0, or a pole not finite or so far from the line's point that its distance, times its weight, overflows; give a finite point near the curve, a direction of nonzero length and finite poles"
+   ERROR:CODE E-LINE
 
 25 constant MAX-DEGREE
 
@@ -2084,5 +2119,408 @@ public
    ku u SPAN drop  kv v SPAN drop {: su:n sv:n :}
    nt ku kv su sv SURFACE-PATCH CENTRE!
    ku kv nt su sv PATCH-BOUNDS ;
+
+private
+
+\ The walk's state, PLACES's: apart, the last breakpoint off the line;
+\ held, on it in a run that holds no knot yet, its first turn held;
+\ answered, on it in a run already answered.
+ENUM run-state apart held answered ;ENUM
+
+\ A breakpoint as PLACES gets it: away, off the line; on it, a turn, a
+\ knot, a flat span's far end or the periodic seam at last.
+ENUM breakpoint away turn knot flat seam ;ENUM
+
+\ The working storage of CURVE-CROSSINGS, one block MEM:WITH-BYTES lends,
+\ cut by CUT-BLOCK into arrays of p + 1 cells.
+STRUCTURE crossing DERIVE addr
+   FIELD degree n
+   FIELD periodic bool
+   FIELD px r
+   FIELD py r
+   FIELD dx r            \ the direction, scaled by a power of two
+   FIELD dy r
+   FIELD scale r         \ h's scale, a power of two
+   FIELD bound r         \ B
+   FIELD out ^VEC:vector<r>
+   FIELD state run-state
+   FIELD input breakpoint
+   FIELD place r         \ the breakpoint PLACES gets
+   FIELD held r          \ the held turn
+   FIELD lo r            \ the span's parameters
+   FIELD hi r
+   FIELD seam r          \ h at the first span's start
+   FIELD from r          \ the last breakpoint and h, or a level, there
+   FIELD from-value r
+   FIELD a r             \ the bisection's bracket
+   FIELD b r
+   FIELD boor ^r         \ the span's de Boor values of h
+   FIELD row ^r          \ de Boor's and de Casteljau's working values
+   FIELD coefs ^r        \ level k's coefficients at k (p + 1)
+   FIELD turns ^r        \ the roots of the level below, ascending
+   FIELD roots ^r        \ the roots of the level being found
+   FIELD turn-count n
+   FIELD root-count n
+;STRUCTURE
+
+\ The value of h at pole idx, w ((x - px) dy - (y - py) dx), and its
+\ bound term, w (|x - px| |dy| + |y - py| |dx|).
+: SIDE ( ^crossing ^net n -- r r )
+   {: c:^ nt:^ idx:n :}
+   nt idx 0 COORD c CROSSING-PX @ f- {: ex:r :}
+   nt idx 1 COORD c CROSSING-PY @ f- {: ey:r :}
+   c CROSSING-DX @  c CROSSING-DY @  nt idx WEIGHT@ {: ux:r uy:r w:r :}
+   ex uy f*  ey ux f*  f-  w f*
+   ex fabs uy fabs f*  ey fabs ux fabs f*  f+  w f* ;
+
+\ E, the largest bound term over the poles; a term not finite is E-LINE.
+: FARTHEST ( ^crossing ^net -- r )
+   {: c:^ nt:^ :}
+   0.0 nt NET-COUNT @ 0 ?do
+      c nt i SIDE nip
+      dup FMATH:FINITE? 0= if E-LINE throw then FMATH:FMAX
+   loop ;
+
+\ The line's point and direction, the direction scaled by a power of two
+\ so that its larger coordinate lies in [1/2, 1): exact but for a smaller
+\ coordinate that turns subnormal, a loss far below B.
+: AIM! ( r r r r ^crossing -- )
+   {: x:r y:r u:r v:r c:^ :}
+   x FMATH:FINITE? y FMATH:FINITE? and
+   u FMATH:FINITE? and v FMATH:FINITE? and 0= if E-LINE throw then
+   u f0= v f0= and if E-LINE throw then
+   u fabs v fabs FMATH:FMAX {: m:r :}
+   m 1.0 -1022 FMATH:LDEXP f< if 1.0 600 FMATH:LDEXP else 1.0 then
+   {: up:r :}
+   m up f* SCALE-OF {: g:r :}
+   x c CROSSING-PX !  y c CROSSING-PY !
+   u up f* g f* c CROSSING-DX !  v up f* g f* c CROSSING-DY ! ;
+
+\ h's values at span s's p + 1 poles, scaled by SCALE, into BOOR.
+: SIDES ( ^crossing ^knots ^net n -- )
+   {: c:^ k:^ nt:^ s:n :}
+   k s FIRST-POLE {: idx:n :}
+   c CROSSING-DEGREE @ 1+ 0 ?do
+      c nt idx i + SIDE drop  c CROSSING-SCALE @ f*
+      c CROSSING-BOOR @ i cells + !
+   loop ;
+
+\ Level l of de Boor's algorithm at x on the p + 1 values at row, over
+\ the 2p knots at kn: value q and q + 1 into value q.
+: SIDE-LEVEL ( ^r ^r n n r -- )
+   {: row:^ kn:^ p:n l:n x:r :}
+   p l - 1+ 0 ?do
+      kn i l + 1- CELL@ {: a:r :}  kn i p + CELL@ {: b:r :}
+      b a f- {: g:r :}
+      row i CELL@  row i 1+ CELL@  x a f- g f/  b x f- g f/  TOWARD
+      row i cells + !
+   loop ;
+
+\ Bernstein coefficient j of the span from lo to hi over the 2p knots at
+\ kn: the blossom of BOOR's values at hi j times and lo p - j times.
+: BLOSSOM ( ^crossing ^r n r r -- r )
+   {: c:^ kn:^ j:n lo:r hi:r :}
+   c CROSSING-DEGREE @  c CROSSING-ROW @ {: p:n row:^ :}
+   c CROSSING-BOOR @ row p 1+ COPY-CELLS
+   p 0 ?do row kn p i 1+  i j < if hi else lo then  SIDE-LEVEL loop
+   row 0 CELL@ ;
+
+\ h at the start of span s, its coefficient c_0.
+: HEAD ( ^crossing ^knots ^net n -- r )
+   {: c:^ k:^ nt:^ s:n :}
+   c k nt s SIDES
+   k KNOTS-FLAT @ REALS s CELL@ {: lo:r :}
+   c  k s SPAN-KNOTS  0 lo lo BLOSSOM ;
+
+\ Level k's coefficients, degree p - k.
+: LEVEL-AT ( ^crossing n -- ^r )
+   {: c:^ k:n :}
+   c CROSSING-COEFS @  k c CROSSING-DEGREE @ 1+ * cells + ;
+
+\ The polynomial of degree n whose Bernstein coefficients are at a, at u.
+: CASTELJAU ( ^crossing ^r n r -- r )
+   {: c:^ a:^ n:n u:r :}
+   c CROSSING-ROW @ {: row:^ :}
+   a row n 1+ COPY-CELLS  1.0 u f- {: v:r :}
+   n 0 ?do
+      n i - 0 ?do
+         row i CELL@ row i 1+ CELL@ u v TOWARD  row i cells + !
+      loop
+   loop
+   row 0 CELL@ ;
+
+\ Level k at x, read in t for h, level 0, and in u for the others.
+: AT-LEVEL ( ^crossing n r -- r )
+   {: c:^ k:n x:r :}
+   c CROSSING-LO @  c CROSSING-HI @ {: lo:r hi:r :}
+   k 0= if x lo f- hi lo f- f/ else x then {: u:r :}
+   c  c k LEVEL-AT  c CROSSING-DEGREE @ k -  u CASTELJAU ;
+
+: OPPOSED? ( r r -- bool )
+   {: x:r y:r :}
+   x 0.0 f< y 0.0 f> and  x 0.0 f> y 0.0 f< and  or ;
+
+\ One step of the bisection of level k, fa of A's sign: false once it
+\ ends, its root in A.
+: BISECTS? ( ^crossing n r -- bool )
+   {: c:^ k:n fa:r :}
+   c CROSSING-A @  c CROSSING-B @ {: a:r b:r :}
+   a 0.5 f*  b 0.5 f*  f+ {: mid:r :}
+   mid a f<=  mid b f>=  or if false exit then
+   c k mid AT-LEVEL {: v:r :}
+   v f0= if mid c CROSSING-A !  false exit then
+   v fa OPPOSED? if mid c CROSSING-B ! else mid c CROSSING-A ! then
+   true ;
+
+\ The root of level k between a and b, where it is fa and of the other
+\ sign: the lower of two adjacent binary64 it changes sign between, or
+\ where it is 0.
+: BISECT ( ^crossing n r r r -- r )
+   {: c:^ k:n a:r b:r fa:r :}
+   a c CROSSING-A !  b c CROSSING-B !
+   begin c k fa BISECTS? 0= until
+   c CROSSING-A @ ;
+
+: PUSH-ROOT ( r ^crossing -- )
+   {: x:r c:^ :}
+   c CROSSING-ROOT-COUNT @ {: m:n :}
+   x c CROSSING-ROOTS @ m cells + !  m 1+ c CROSSING-ROOT-COUNT ! ;
+
+\ The level's breakpoint x after FROM: the root between them, and x
+\ itself when the level is 0 there, inside (0, 1).
+: LEVEL-STEP ( ^crossing n r -- )
+   {: c:^ k:n x:r :}
+   c k x AT-LEVEL {: v:r :}
+   c CROSSING-FROM @  c CROSSING-FROM-VALUE @ {: a:r fa:r :}
+   fa v OPPOSED? if c k a x fa BISECT c PUSH-ROOT then
+   v f0= x 1.0 f< and if x c PUSH-ROOT then
+   x c CROSSING-FROM !  v c CROSSING-FROM-VALUE ! ;
+
+\ Level k's roots in ROOTS, from TURNS, the next level's; then the two
+\ swapped.
+: LEVEL-ROOTS ( ^crossing n -- )
+   {: c:^ k:n :}
+   0 c CROSSING-ROOT-COUNT !
+   0.0 c CROSSING-FROM !  c k 0.0 AT-LEVEL c CROSSING-FROM-VALUE !
+   c CROSSING-TURN-COUNT @ 0 ?do
+      c k  c CROSSING-TURNS @ i CELL@  LEVEL-STEP
+   loop
+   c k 1.0 LEVEL-STEP
+   c CROSSING-TURNS @  c CROSSING-ROOTS @ {: t:^ r:^ :}
+   r c CROSSING-TURNS !  t c CROSSING-ROOTS !
+   c CROSSING-ROOT-COUNT @ c CROSSING-TURN-COUNT ! ;
+
+\ h's coefficients over span s, from lo to hi, from BOOR.
+: COEFFICIENTS ( ^crossing ^knots n -- )
+   {: c:^ k:^ s:n :}
+   c 0 LEVEL-AT  k s SPAN-KNOTS {: h:^ kn:^ :}
+   c CROSSING-DEGREE @ 1+ 0 ?do
+      c kn i c CROSSING-LO @ c CROSSING-HI @ BLOSSOM  h i cells + !
+   loop ;
+
+\ h's derivatives' coefficients, then h's turns in TURNS.
+: DERIVATIVES ( ^crossing -- )
+   {: c:^ :}
+   c CROSSING-DEGREE @ {: p:n :}
+   p 1 ?do
+      c i 1- LEVEL-AT  c i LEVEL-AT {: a:^ d:^ :}
+      p i - 1+ 0 ?do a i 1+ CELL@ a i CELL@ f- d i cells + ! loop
+   loop
+   0 c CROSSING-TURN-COUNT !
+   p 1 ?do c p i - LEVEL-ROOTS loop ;
+
+: ON? ( ^crossing r -- bool ) fabs swap CROSSING-BOUND @ f<= ;
+
+\ Whether each of h's coefficients is ON?.
+: FLAT? ( ^crossing -- bool )
+   {: c:^ :}
+   c 0 LEVEL-AT {: h:^ :}
+   c CROSSING-DEGREE @ 1+ 0 ?do
+      c h i CELL@ ON? 0= if unloop false exit then
+   loop true ;
+
+: ANSWER ( r ^crossing -- ) CROSSING-OUT @ VEC:PUSH ! ;
+
+\ PLACES's sense and actions: the breakpoint fed, answering it, holding
+\ it, and answering the held turn.
+: SENSED ( ^crossing -- breakpoint ) CROSSING-INPUT @ ;
+: TELL ( ^crossing -- ) {: c:^ :} c CROSSING-PLACE @ c ANSWER ;
+: HOLD ( ^crossing -- ) {: c:^ :} c CROSSING-PLACE @ c CROSSING-HELD ! ;
+: TELL-HELD ( ^crossing -- ) {: c:^ :} c CROSSING-HELD @ c ANSWER ;
+
+\ The walk over the breakpoints in order, across spans: each span's
+\ start, its turns and its far end. From apart, a turn is held and a
+\ knot answered; from held, a knot is answered in the turn's place and
+\ the held turn at the next breakpoint off the line; from answered,
+\ nothing more. A flat span's far end is answered from every state, and
+\ the periodic seam at last joins the run answered at first. Every span
+\ ends at its far end, so no turn is held when the walk ends.
+FSM:DEFINE PLACES ( ^crossing ) run-state breakpoint
+   IN apart  SENSED
+      away  -          >apart
+      turn  HOLD       >held
+      knot  TELL       >answered
+      flat  TELL       >answered
+      seam  -          >answered
+   IN held  SENSED
+      away  TELL-HELD  >apart
+      turn  -          >held
+      knot  TELL       >answered
+      flat  TELL       >answered
+      seam  -          >answered
+   IN answered  SENSED
+      away  -          >apart
+      turn  -          >answered
+      knot  -          >answered
+      flat  TELL       >answered
+      seam  -          >answered
+;DEFINE
+
+: PLACE-STEP ( ^crossing -- )
+   {: c:^ :}
+   c  c CROSSING-STATE @  PLACES-STEP drop  c CROSSING-STATE ! ;
+
+\ Feeds PLACES the breakpoint x, where h is v: of kind mark when v is
+\ ON?, else away.
+: FEED ( ^crossing r r breakpoint -- )
+   {: c:^ x:r v:r mark:breakpoint :}
+   x c CROSSING-PLACE !
+   c v ON? if mark else construct breakpoint away then c CROSSING-INPUT !
+   c PLACE-STEP ;
+
+\ The stretch from FROM to the breakpoint x, where h is v: its crossing
+\ when h is off the line and of opposite signs at its ends.
+: CROSS-STEP ( ^crossing r r -- )
+   {: c:^ x:r v:r :}
+   c CROSSING-FROM @  c CROSSING-FROM-VALUE @ {: a:r fa:r :}
+   c fa ON? 0=  c v ON? 0= and  fa v OPPOSED? and if
+      c 0 a x fa BISECT c ANSWER
+   then
+   x c CROSSING-FROM !  v c CROSSING-FROM-VALUE ! ;
+
+\ h's turn at u: the stretch to it, then the turn fed. A turn that rounds
+\ onto a breakpoint is passed over.
+: TURN-STEP ( ^crossing r -- )
+   {: c:^ u:r :}
+   c CROSSING-LO @  c CROSSING-HI @ {: lo:r hi:r :}
+   hi lo f- u f* lo f+ {: x:r :}
+   x c CROSSING-FROM @ f<=  x hi f>=  or if exit then
+   c 0 x AT-LEVEL {: v:r :}
+   c x v CROSS-STEP
+   c x v construct breakpoint turn FEED ;
+
+\ The kind of a span's far end: the seam when it is the periodic seam at
+\ last, else mark.
+: FAR-END ( bool breakpoint -- breakpoint )
+   {: seam:bool mark:breakpoint :}
+   seam if construct breakpoint seam else mark then ;
+
+\ The span from lo to hi fed to PLACES, with the crossings between its
+\ breakpoints; seam when its end is the periodic seam at last.
+: SPAN-CROSSINGS ( ^crossing bool -- )
+   {: c:^ seam:bool :}
+   c CROSSING-LO @  c CROSSING-HI @ {: lo:r hi:r :}
+   c 0 LEVEL-AT {: h:^ :}
+   h 0 CELL@  h c CROSSING-DEGREE @ CELL@ {: h0:r h1:r :}
+   c lo h0 construct breakpoint knot FEED
+   c FLAT? if
+      c hi h1  seam construct breakpoint flat FAR-END  FEED  exit
+   then
+   lo c CROSSING-FROM !  h0 c CROSSING-FROM-VALUE !
+   c CROSSING-TURN-COUNT @ 0 ?do
+      c  c CROSSING-TURNS @ i CELL@  TURN-STEP
+   loop
+   c hi h1 CROSS-STEP
+   c hi h1  seam construct breakpoint knot FAR-END  FEED ;
+
+\ Whether span s of the knots at f is nonempty.
+: OPEN-SPAN? ( ^r n -- bool )
+   {: f:^ s:n :}
+   f s CELL@ f s 1+ CELL@ f< ;
+
+\ The next nonempty span after s, or n when none.
+: NEXT-SPAN ( ^knots n -- n )
+   {: k:^ s:n :}
+   k KNOTS-FLAT @ REALS  k POLES {: f:^ n:n :}
+   s 1+ begin dup n < while
+      f over OPEN-SPAN? if exit then 1+
+   repeat ;
+
+\ Span s's answers, s nonempty.
+: CROSS-SPAN ( ^crossing ^knots ^net n -- )
+   {: c:^ k:^ nt:^ s:n :}
+   k KNOTS-FLAT @ REALS {: f:^ :}
+   f s CELL@ c CROSSING-LO !  f s 1+ CELL@ c CROSSING-HI !
+   c k nt s SIDES  c k s COEFFICIENTS
+   c 0 LEVEL-AT c CROSSING-DEGREE @ cells + {: end:^ :}
+   k s NEXT-SPAN {: nx:n :}
+   nx k POLES < {: inner:bool :}
+   inner  nx s - c CROSSING-DEGREE @ <=  and {: joined:bool :}
+   joined if c k nt nx HEAD end ! then
+   inner 0= c CROSSING-PERIODIC @ and {: seam:bool :}
+   seam if c CROSSING-SEAM @ end ! then
+   c DERIVATIVES
+   c seam SPAN-CROSSINGS ;
+
+\ The block at a cut into BOOR, ROW, TURNS, ROOTS and p levels.
+: CUT-BLOCK ( ^crossing ^r -- )
+   {: c:^ a:^ :}
+   c CROSSING-DEGREE @ 1+ cells {: w:n :}
+   a c CROSSING-BOOR !  a w + c CROSSING-ROW !
+   a w 2 * + c CROSSING-TURNS !  a w 3 * + c CROSSING-ROOTS !
+   a w 4 * + c CROSSING-COEFS ! ;
+
+\ CUT-BLOCK's block for degree p.
+: SIDE-BYTES ( n -- n ) dup 4 + swap 1+ * cells ;
+
+: CROSS-SPANS ( ^knots ^net r r r r ^VEC:vector<r> ^u8 NUM:alloc-byte-len ^crossing -- )
+   {: c:^ :}
+   drop >REALS {: a:^ :}
+   {: k:^ nt:^ x:r y:r u:r v:r out:^ :}
+   k KNOTS-DEGREE @ c CROSSING-DEGREE !
+   k KNOTS-PERIODIC @ c CROSSING-PERIODIC !
+   c a CUT-BLOCK
+   out c CROSSING-OUT !  construct run-state apart c CROSSING-STATE !
+   x y u v c AIM!
+   c nt FARTHEST {: e:r :}
+   e SCALE-OF {: g:r :}  g c CROSSING-SCALE !
+   e g f*  c CROSSING-DEGREE @ 1+ s>f f*  1.0 -49 FMATH:LDEXP f*
+   c CROSSING-BOUND !
+   k k KNOTS-DEGREE @ 1- NEXT-SPAN {: first:n :}
+   c k nt first HEAD c CROSSING-SEAM !
+   k KNOTS-FLAT @ REALS {: f:^ :}
+   k POLES first ?do
+      f i OPEN-SPAN? if c k nt i CROSS-SPAN then
+   loop ;
+
+public
+
+\ Appends to v, ascending, the parameters where the curve with knots k
+\ and points and weights nt, read in its xy plane, meets the line through
+\ (px, py) along (dx, dy), h being the curve's side of it (the header):
+\ where h changes sign, the lower of two adjacent binary64 it changes
+\ sign between, or is 0; and each knot, and each turn of h inside a span,
+\ where |h| is at most B = (p + 1) 2^-49 E, E the largest w (|x - px|
+\ |dy| + |y - py| |dx|) over the poles, which bounds h's rounding: there
+\ the curve touches the line, or lies on it, within rounding, and a
+\ crossing beside such a place is that place alone. A span whose
+\ coefficients all lie within B of 0 lies on the line: its ends are
+\ answered and nothing between. A periodic curve is read as closing at
+\ its seam, its last span's end as its first span's start; its answers
+\ lie in [first, last), a place on its seam at first. Another curve's
+\ range ends are answered like knots. At an inner knot repeated more
+\ than p times, where the curve breaks, t is answered once when either
+\ side's end there is on the line. Each place is answered once. A line
+\ is a point and a direction, as callers hold one: h subtracts the point
+\ from each pole before it multiplies, keeping low bits a x + b y = c
+\ would round away in c. Rejects nt of another count than k's poles
+\ (E-POLE-COUNT), and a line not finite or of a direction of length 0, or
+\ a pole whose term of E is not finite (E-LINE).
+: CURVE-CROSSINGS ( ^knots ^net r r r r ^VEC:vector<r> -- )
+   {: k:^ nt:^ px:r py:r dx:r dy:r v:^ :}
+   nt NET-COUNT @ k POLES <> if E-POLE-COUNT throw then
+   k nt px py dx dy v
+   k KNOTS-DEGREE @ SIDE-BYTES MEM:BYTES-ALLOC-LEN
+   [: [type] crossing [: CROSS-SPANS ;] MEM:WITH-RECORD ;] MEM:WITH-BYTES ;
 
 ;package
