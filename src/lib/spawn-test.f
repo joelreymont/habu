@@ -21,6 +21,7 @@ require src/lib/os-process.f
 require src/lib/reason.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/os-memory.f
 require src/lib/test/mapped.f
 require src/lib/test/fd-limit.f
 require src/core/exit-status.f
@@ -742,9 +743,7 @@ HB-TARGET-LINUX? [if]
 PROCESS-SYMBOLS
 FUNCTION: MADVISE madvise ( ^u8 n n -- i32 ) ;FUNCTION
 15 constant MADV-NOHUGEPAGE
-4096 constant COW-PAGE
-8192 constant COW-PAGES                  \ 32 MiB
-COW-PAGES COW-PAGE * constant COW-BYTES
+32 1024 * 1024 * constant COW-BYTES
 
 \ This process's minor faults so far, field 10 of /proc/<pid>/stat, which a
 \ child reads.
@@ -761,20 +760,21 @@ COW-PAGES COW-PAGE * constant COW-BYTES
 
 : WRITE-PAGES ( ^u8 -- )
    {: at:^ :}
-   COW-PAGES 0 ?do 1 at i COW-PAGE * + c! loop ;
+   OS-MEMORY:PAGE-SIZE {: page :}
+   COW-BYTES 0 ?do 1 at i + c! page +loop ;
 
-\ A spawn that shared this process's memory copy-on-write, as fork does, would
-\ leave each page written before it to fault once when written again, so the
-\ second count would be past the first by COW-PAGES. 4 KiB pages: a huge page
-\ faults once per 2 MiB.
+\ Were a spawn to share memory copy-on-write, as fork does, each page written
+\ before it would fault again; a huge page would fault once for all it holds.
 : TEST-UNSHARED ( -- )
    s" a spawn leaves this process's memory unshared" T-LABEL
    COW-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES {: at:^ len :}
-   at COW-BYTES MADV-NOHUGEPAGE MADVISE 0 T=
+   s" /sys/kernel/mm/transparent_hugepage" FS:EXISTS? if
+      at COW-BYTES MADV-NOHUGEPAGE MADVISE 0 T=
+   then
    at WRITE-PAGES
    MINOR-FAULTS {: before :}
    at WRITE-PAGES
-   MINOR-FAULTS before -  COW-PAGES 4 /  < TTRUE
+   MINOR-FAULTS before -  COW-BYTES OS-MEMORY:PAGE-SIZE / 4 /  < TTRUE
    at len MEM:RELEASE-BYTES ;
 [then]
 HB-TARGET-LINUX? 0= [if]
