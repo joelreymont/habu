@@ -435,6 +435,14 @@ out time preempted. The two core types count on two PMUs, `armv8_pmuv3_1`
 for the X925 cores and `armv8_pmuv3_0` for the A725 ones: pin to one type
 and name its PMU, or a count covers only part of the run.
 
+Cycles compare across fresh copies of each engine, never one copy against
+one: byte-identical copies of one engine at one path differ in L1I misses by
+which page-cache pages hold the file, 7.12M to 8.62M on neubau's Zen load,
+and so in cycles by up to 0.7%, more than many changes; one engine's
+instruction count does not move. Time each engine as at least four fresh
+copies (`cp` to new names), interleaved, and count a cycle difference only
+where it exceeds the spread between one engine's copies.
+
 A word's cost per call comes from exact counts (a counter build, or
 single-stepping it under gdb), never from its sampled share of
 `instructions:u` times the total divided by its calls: a sample lands on the
