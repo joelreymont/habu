@@ -21,7 +21,7 @@
 \ and decided E-FS-TIMEOUT. In any stage before done, the page's crash
 \ (Inspector.targetCrashed) or its session's detach throws E-COMMAND.
 \ Every LOOK-MS, in any stage, the loop looks in each frame the page's session
-\ attached and Chrome has not detached, in attach order, for a checkbox its
+\ attached and whose detach it has not read, in attach order, for a checkbox its
 \ accessibility tree does not ignore: the first found, a box, is the cue box.
 \ The headers each hop of a request sent are held by its requestId until the
 \ request is known to be no main-frame document, in whatever order Chrome
@@ -66,8 +66,9 @@ ENUM stage DERIVE eq waiting refused challenged ticked decided done ;ENUM
 \ not; marked-bare and plain-bare, those when Chrome states that the hop
 \ answered sent no headers or the request is known to be other. held: the
 \ deciding request's last hop's lines are held. expired: the deadline passed,
-\ or no event came within the wait. crash and detach: the page's crash and
-\ its session's detach. box: a look found a checkbox in a frame of the page.
+\ or, once the navigation was refused, no event was waiting. crash and detach:
+\ the page's crash and its session's detach. box: a look found a checkbox in a
+\ frame of the page.
 ENUM cue refusal challenge marked marked-bare plain plain-bare held expired
    crash detach box ;ENUM
 
@@ -757,8 +758,8 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    loop
    -1 ;
 
-\ Forgets the frame whose session the params name, if one is kept, so no
-\ look addresses a session Chrome dropped.
+\ Forgets the frame whose session the params name, if one is kept: later
+\ looks send it nothing.
 : DETACH-FRAME ( ^state str -- )
    {: s:^ params:str :}
    s STATE-CURSOR params s" sessionId" s STATE-TEXT @ MEMBER$
@@ -898,7 +899,9 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    s f cx cy PLACE  true ;
 
 \ BOX? with a command Chrome fails, as on a frame or node gone or a checkbox
-\ with no quads, read as no box.
+\ with no quads, read as no box. The page's own detach met under OWNER or
+\ OFFSET reads so too: CHROME queued it, and ON-EVENT throws on it once EVENT
+\ takes it.
 : SEEN? ( ^state ^frame -- bool )
    {: s:^ f:^ :}
    [: s f BOX? ;] catch {: code:n :}
@@ -1072,8 +1075,9 @@ public
 
 \ Loads the address in the Chrome at the path, sandboxed, within the limit,
 \ which starts as the page is sent to the address: Chrome's launch, which the
-\ first command waits on, and each command that sets the page up are bounded by
-\ COMMAND-MS each, so only a hung Chrome runs out. Answers cleared once
+\ first command waits on, and each command that sets the page up, looks for a
+\ checkbox or ticks one are bounded by COMMAND-MS each, so only a hung Chrome
+\ or frame runs out. Answers cleared once
 \ Cloudflare's challenge gave way to the page, open when the first answer was
 \ no challenge, held when the challenge still stands at the limit. A checkbox a
 \ frame of the challenge shows is ticked once with the mouse; held when the
@@ -1084,7 +1088,7 @@ public
 \ on the document's request, as `name: value`, each line ended by LF.
 \ No document answer by the limit, Page.navigate's reply included, throws
 \ E-SILENT; none of its sent headers by the limit, or no reply to another
-\ command within its few seconds, E-FS-TIMEOUT; a navigation
+\ command within COMMAND-MS, E-FS-TIMEOUT; a navigation
 \ Chrome states failed, CHROME:E-NAVIGATE; an answer Chrome states it sent
 \ no headers for, or the page's crash or detach before CLEAR answers,
 \ CHROME:E-COMMAND; a fault of Chrome's its CHROME code. E-SILENT, a
