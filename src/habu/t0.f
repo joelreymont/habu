@@ -401,13 +401,16 @@ variable FREE                       \ bit k set: no entry holds vreg k
 : HOLDERS ( n n -- n ) {: v:n x:n :}
    0 VS-N @ 0 ?do i x <> i REG? and i VS-VAL @ v = and if 1+ then loop ;
 
+\ The bit of vreg v its RELEASE frees, 0 for a home or a vreg an entry holds.
+: FREED ( vreg -- n ) {: v:vreg :}
+   v HOME? if 0 exit then
+   v VREG>N {: n:n :}
+   n NO-ENTRY HOLDERS 0<> if 0 exit then
+   1 n lshift ;
+
 \ Free a vreg once no entry holds it; one an entry still holds stays allocated.
 \ A home is never allocated.
-: RELEASE ( vreg -- )
-   dup HOME? if drop exit then
-   VREG>N {: n:n :}
-   n NO-ENTRY HOLDERS 0<> if exit then
-   1 n lshift FREE @ or FREE ! ;
+: RELEASE ( vreg -- ) FREED FREE @ or FREE ! ;
 
 : ENTRY! ( n n n -- ) {: kind:n val:n k:n :}
    kind k VS-KIND !  val k VS-VAL !  0 k VS-OFF ! ;
@@ -1561,12 +1564,15 @@ variable PENDING
 \ When no token before its closer becomes a call (LEAF-CLOSER), the head keeps
 \ the facts of the cells of locals the loop reads and of the data addresses its
 \ tokens mention (MENTIONS?) that are in integer vregs outside its layout, at a
-\ `do` head leaving two such vregs for the closer's step and scratch; CACHED is
-\ cut to them and the head's structure keeps them (HEAD-FACTS). Each live back
-\ edge, after RECONCILE, makes each that no longer holds hold again, writing
-\ only its vreg (HEAD-RESTORE), so both arrivals bring them; after a call
-\ CALLS? missed that is every one, which costs loads and builds, never a value. A read of
-\ a kept cell is no last read (READ-AGAIN?): the back edge would load it again.
+\ `do` head leaving two such vregs for the closer's step and scratch. Where the
+\ target keeps addresses, the entry also builds each data address the loop's own
+\ tokens mention that no vreg holds into a free vreg, while two others stay free
+\ for the body (HEAD-ADDR). CACHED is cut to them and the head's structure keeps
+\ them (HEAD-FACTS). Each live back edge, after RECONCILE, makes each that no
+\ longer holds hold again, writing only its vreg (HEAD-RESTORE), so both
+\ arrivals bring them; after a call CALLS? missed that is every one, which costs
+\ loads and builds, never a value. A read of a kept cell is no last read
+\ (READ-AGAIN?): the back edge would load it again.
 \ Any other loop keeps no facts at its head.
 : KEPT-MASK ( n -- n ) {: k:n :}
    k CS-KEPT @ 0= if 0 exit then
@@ -1588,19 +1594,23 @@ EXPORT CHECKER-TAPE:K-NAME
    rec XREF-RETIRED? if 0 exit then
    rec XREF-START ;
 
-\ Whether token t pushes data address v: a variable's name, or a copy word's
-\ whose steps build it.
-: MENTIONS? ( n n -- bool ) {: t:n v:n :}
+\ Q runs on each data address token t pushes: a variable's name's, or each one
+\ a copy word's steps build.
+: EACH-MENTION ( R n [ R n -- R ] -- R ) {: t:n q :}
    t TOKEN-KIND @ {: kind:n :}
-   kind K-NAME =  kind K-CALL = or 0= if false exit then
+   kind K-NAME =  kind K-CALL = or 0= if exit then
    t TOKEN-A0 @ {: r:n :}
-   r 0< if false exit then
+   r 0< if exit then
    r XREF-REC {: rec:^ :}
    rec XREF-FLAGS DKIND:MASK and DKIND:ADDR = if
-      rec REC-START COMP-BODY:ADDRESS NDICT:BOUND-VALUE v = exit
+      rec REC-START COMP-BODY:ADDRESS NDICT:BOUND-VALUE q execute exit
    then
-   rec NDICT:COPY? 0= if false exit then
-   false  rec NDICT:COPY-TRAILER [: nip v = or ;] NDICT:EACH-ADDR-STEP ;
+   rec NDICT:COPY? 0= if exit then
+   rec NDICT:COPY-TRAILER [: nip q execute ;] NDICT:EACH-ADDR-STEP ;
+
+\ Whether token t pushes data address v.
+: MENTIONS? ( n n -- bool ) {: t:n v:n :}
+   false  t [: v = or ;] EACH-MENTION ;
 
 \ The vregs holding a data address token j mentions.
 : ADDR-BITS ( n -- n ) {: j:n :}
@@ -1624,19 +1634,63 @@ EXPORT CHECKER-TAPE:K-NAME
 : READ-MASK ( n n -- n ) {: from:n to:n :}
    0  to from ?do i READ-BITS or loop ;
 
+\ 1 at a `[:`, -1 at a `;]`, else 0.
+: TOKEN-NEST ( n -- n ) {: k:n :}
+   k TOKEN-KIND @ K-CONTROL <> if 0 exit then
+   k TOKEN-A0 @ CF-QUOT-OPEN = if 1 exit then
+   k QUOT-END? if -1 exit then
+   0 ;
+
+\ The ordinal of the `;]` closing the quotation whose body starts at token lo.
+: SPAN-END ( n -- n )
+   1 swap begin over 0 >  over TOKENS @ <  and while
+      dup TOKEN-NEST rot + swap 1+
+   repeat nip 1- ;
+
+\ The unit's token after its token j, past a quotation that opens there.
+: NEXT-OWN ( n -- n ) {: j:n :}
+   j TOKEN-NEST 1 = if j 1+ SPAN-END 1+ exit then
+   j 1+ ;
+
 \ The c lowest bits m sets.
 : LOWEST-BITS ( n n -- n ) {: m:n c:n :}
    0 0  EMIT-VREGS 0 ?do
       1 i lshift m and 0<>  over c < and if 1+ swap 1 i lshift or swap then
    loop drop ;
 
+\ Facts m with data address v built, where no vreg holds it, into the highest
+\ free integer vreg outside m and x while two others stay free.
+: HEAD-ADDR ( n n n n -- n n ) {: m:n x:n v:n took:n :}
+   v ADDR-KEY KEY-VREG 0 >= if m x exit then
+   INT-MASK  m x or invert and {: out:n :}
+   FREE @ out and {: a:n :}
+   -1  EMIT-VREGS 0 ?do  1 i lshift a and 0<> if drop i then  loop {: r:n :}
+   r 0< if m x exit then
+   a took or out and  1 r lshift invert and {: b:n :}
+   b  b 1- and 0= if m x exit then
+   v r >VREG EMIT-ADDR-DATA
+   m 1 r lshift or  x ;
+
+\ HEAD-ADDR of each data address the unit's tokens after token j and before
+\ token end mention, took the vregs the loop's opener frees once it opens.
+: HEAD-ADDRS ( n n n n n -- n ) {: m:n x:n j:n end:n took:n :}
+   m x  j NEXT-OWN begin dup end < while
+      {: t:n :}
+      t [: took HEAD-ADDR ;] EACH-MENTION
+      t NEXT-OWN
+   repeat drop  drop ;
+
 \ At entry k of a loop whose opener is token j and closer token end, -1 when
-\ the loop may call, the facts its head keeps.
-: HEAD-FACTS ( n n n -- ) {: k:n j:n end:n :}
+\ the loop may call, the facts its head keeps; took as HEAD-ADDRS takes it.
+: HEAD-FACTS ( n n n n -- ) {: k:n j:n end:n took:n :}
    end 0< if CACHE-CLEAR exit then
    k CS-LAY-N @ {: n:n :}
-   j 1+ end READ-MASK  CACHED @ and  INT-MASK and  k n HELD-BACK invert and {: m:n :}
+   k n HELD-BACK {: held:n :}
+   j 1+ end READ-MASK  CACHED @ and  INT-MASK and  held invert and {: m:n :}
    k CS-KIND @ CS-DO = if m  POOL n - 2 - 0 max  LOWEST-BITS else m then
+   EMIT-KEEPS-ADDR? if
+      held  k 0 ?do i KEPT-MASK or loop  j end took HEAD-ADDRS
+   then
    CACHED !
    k CACHE-KEEP  1 k CS-KEPT ! ;
 
@@ -1692,7 +1746,7 @@ EXPORT CHECKER-TAPE:K-NAME
 : DO-BEGIN ( n -- ) {: end:n :}
    CS-N @ {: k:n :}
    CS-BEGIN L-N @ CS-PUSH  k SNAPSHOT
-   k ORD @ 1- end HEAD-FACTS
+   k ORD @ 1- end 0 HEAD-FACTS
    EMIT-BEGIN, ;
 
 \ The exit's layout is recorded under the head's, which moves up a slot with
@@ -1785,7 +1839,7 @@ variable DO-N                       \ the open levels
    s l EMIT-LOOP-PUSH
    CS-N @ {: k:n :}
    CS-DO L-N @ CS-PUSH  k SNAPSHOT
-   k ORD @ 1- end HEAD-FACTS
+   k ORD @ 1- end  s FREED l FREED or  HEAD-FACTS
    s l entry EMIT-LOOP-OPEN
    s RELEASE  l RELEASE
    DO-N @ 1+ DO-N ! ;
@@ -2213,19 +2267,6 @@ DYNAMIC-BUFFER QORD n               \ each quotation's first ordinal
 variable NESTED                     \ the `[:` tokens skipped inside quotations so far
 DYNAMIC-BUFFER QACTS n              \ each quotation's `;]` a1: nonzero when it acts
 variable READS-N                    \ the entries READS holds
-
-\ 1 at a `[:`, -1 at a `;]`, else 0.
-: TOKEN-NEST ( n -- n ) {: k:n :}
-   k TOKEN-KIND @ K-CONTROL <> if 0 exit then
-   k TOKEN-A0 @ CF-QUOT-OPEN = if 1 exit then
-   k QUOT-END? if -1 exit then
-   0 ;
-
-\ The ordinal of the `;]` closing the quotation whose body starts at token lo.
-: SPAN-END ( n -- n )
-   1 swap begin over 0 >  over TOKENS @ <  and while
-      dup TOKEN-NEST rot + swap 1+
-   repeat nip 1- ;
 
 \ Whether token j is the first read of its local in tokens lo .. j.
 : FIRST-READ? ( n n -- bool ) {: lo:n j:n :}
@@ -2725,11 +2766,6 @@ DYNAMIC-BUFFER COUNT-SLOT n
 \ By token: on a counted catch a hop call names, the slot of the code it kept,
 \ else -1.
 DYNAMIC-BUFFER HOP-SLOT n
-
-\ The unit's token after its token j, past a quotation that opens there.
-: NEXT-OWN ( n -- n ) {: j:n :}
-   j TOKEN-NEST 1 = if j 1+ SPAN-END 1+ exit then
-   j 1+ ;
 
 \ Whether token c is a token of the unit whose tokens start at lo.
 : OWN-TOKEN? ( n n -- bool ) {: lo:n c:n :}

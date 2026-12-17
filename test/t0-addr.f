@@ -1,8 +1,10 @@
 \ t0-addr.f - tier 0's data addresses kept in vregs within a word, package
 \ T0-ADDR. Each case gives a wrong value on arm64 when a mention takes a vreg
-\ that no longer holds its address.
+\ that no longer holds its address; the last also fails there when a leaf
+\ loop builds its address inside the loop.
 
 require src/lib/test/assert.f
+HB-TARGET-ARM64? [if] require src/habu/code-bytes.f [then]
 
 package T0-ADDR
 private
@@ -14,6 +16,7 @@ variable TA-P
 variable TA-D
 variable TA-Q
 variable TA-R
+variable TA-B
 
 \ Thirteen values leave one free vreg, so TA-X's fetch writes over its address and the second
 \ mention builds it again; `execute` keeps WRITTEN from being replayed.
@@ -53,6 +56,54 @@ variable TA-R
 : TA-DOWN ( -- ) TA-D @ 1 - TA-D ! ;
 : DOWNED ( -- n ) TA-DOWN TA-DOWN TA-D @ ;
 
+\ A leaf loop whose body alone mentions TA-B: its entry builds the address once.
+: LOOPED ( n -- n ) 0 swap 0 ?do TA-B @ + loop ;
+
+HB-TARGET-ARM64? [if]
+CAST: XT>N ( [ R -- S ] -- n )
+variable BUILT-AT                       \ the offset of the address's last `movk`
+variable HEAD-AT                        \ the lowest target of a backward branch
+
+\ The code of the word that starts at xt.
+: CODE-OF ( n -- str ) {: xt:n :}
+   ndict@ 0 ?do
+      i XREF-REC {: rec:^ :}
+      rec XREF-RETIRED? 0=  rec XREF-START xt = and  rec XREF-CODE-BYTES 0 > and if
+         xt rec XREF-CODE-BYTES CODE-BYTES:AT unloop exit
+      then
+   loop
+   s" " ;
+
+\ The low bits of v, sign-extended.
+: SEXT ( n n -- n ) {: v:n bits:n :}
+   1 bits 1- lshift {: h:n :}
+   v  h 2 * 1- and  dup h and 0<> if h 2 * - then ;
+
+\ The target of the `b` or `b.cond` w at offset o when it branches back, else -1.
+: BACK-TARGET ( n n -- n ) {: w:n o:n :}
+   w $FC000000 and $14000000 = if w $3FFFFFF and 26 SEXT 4 * else
+   w $FF000010 and $54000000 = if w 5 rshift $7FFFF and 19 SEXT 4 * else 0 then then
+   {: d:n :}
+   d 0< if o d + else -1 then ;
+
+\ Whether the code of xt puts address a's low half by a `movk` only before the
+\ target of each backward branch, of which it has one at least.
+: BUILT-BEFORE? ( n n -- bool ) {: xt:n a:n :}
+   xt CODE-OF {: s:str :}
+   $F2800000  a $FFFF and 5 lshift or {: mk:n :}
+   -1 BUILT-AT !  s STR:LEN HEAD-AT !
+   s STR:LEN 4 / 0 ?do
+      s STR:DATA i 4 * + LE:u32@ {: w:n :}
+      w $FFFFFFE0 and mk = if i 4 * BUILT-AT ! then
+      w i 4 * BACK-TARGET {: t:n :}
+      t 0 >=  t HEAD-AT @ < and if t HEAD-AT ! then
+   loop
+   BUILT-AT @ 0 >=  BUILT-AT @ HEAD-AT @ < and  HEAD-AT @ s STR:LEN < and ;
+
+: LOOPED-SHAPE ( -- ) ['] LOOPED XT>N  TA-B NULL-PTR -  BUILT-BEFORE? TTRUE ;
+[then]
+HB-TARGET-ARM64? 0= [if] : LOOPED-SHAPE ( -- ) ; [then]
+
 public
 
 : ADDRS ( -- )
@@ -72,6 +123,10 @@ public
    522956312 4 *  4000 +  TA-R NULL-PTR - 2 * +  T=
    10 TA-D !
    s" tier 0 keeps an address a replay builds twice" T-LABEL
-   DOWNED 8 T= ;
+   DOWNED 8 T=
+   7 TA-B !
+   s" tier 0 builds a leaf loop's address at its entry" T-LABEL
+   5 LOOPED 35 T=
+   LOOPED-SHAPE ;
 
 ;package
