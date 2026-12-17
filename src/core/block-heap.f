@@ -6,8 +6,8 @@
 \ payload holds its free-list links. A region is one block when mapped and
 \ ends in a header of size 0, which no block has, so no merge crosses it. A
 \ freed block merges with a free neighbour on each side; a region that is one
-\ free block again is unmapped, but for one the lists keep, so a take and free
-\ on an empty heap do not map and unmap a region each time.
+\ free block again is unmapped, but for one a held heap's lists keep, so a take
+\ and free on an empty heap do not map and unmap a region each time.
 \ Free blocks are listed by class, 16 to each power of two. A request, rounded
 \ up to 16 bytes, takes the first block on the lowest list whose every block
 \ holds it, and gives back what it does not use when that is at least
@@ -23,8 +23,7 @@
 \ before. Index 0's place holds the table header. A take claims a record from
 \ the free stack of released ones, else takes the first index never taken,
 \ its chunk linked first, so every index below it is mapped. RELEASE pushes
-\ the record with its lists and kept region, for the next claimer: a released
-\ record holds one region, on Windows committed whole. A block's size cell
+\ the record with its lists, for the next claimer. A block's size cell
 \ carries its heap's index above INDEX-SHIFT, every block of a region the
 \ index of the heap that mapped it.
 \
@@ -35,9 +34,10 @@
 \ a free of a block of a heap the region does not own: atomic-cas of REMOTE's
 \ head to the block, retried until it wins. Drain, by the holder: atomic-cas
 \ of the head to 0, then the chain it took freed onto the lists. Unclaim:
-\ atomic! of UNHELD. Settle, after a Push or an Unclaim: while an atomic@ of
-\ REMOTE finds blocks and a Claim wins, Drain and Unclaim, so no unheld heap
-\ keeps blocks on REMOTE. A region drains its own heap when FIND misses.
+\ atomic! of UNHELD. Let go, by the holder: Drain, unmap the kept region and
+\ Unclaim. Settle, after a Push or a Let go: while an atomic@ of REMOTE finds
+\ blocks and a Claim wins, Let go, so no unheld heap keeps blocks on REMOTE or
+\ an empty region. A region drains its own heap when FIND misses.
 \ The free stack's head is a count from bit 32 over the top index; every pop
 \ and push adds one to the count, so a pop's atomic-cas fails when any pop or
 \ push won since it read the head, short of 2^32 of them, the one case in
@@ -525,7 +525,14 @@ CAST: >TABLE ( ^u8 -- ^nullable<header> )
    begin dup b BLOCK-NEXT-FREE !  dup it cell atomic-cas  tuck <> while repeat
    drop ;
 
-: LET-GO ( ^heap -- ) dup DRAIN UNCLAIM ;
+: LET-GO ( ^heap -- )
+   {: h:^ :}
+   h DRAIN
+   h HEAP-KEPT @ MATCH nullable
+      none OF ENDOF
+      some OF dup h swap REMOVE  UNMAP-REGION ENDOF
+   ;MATCH
+   h UNCLAIM ;
 
 : SETTLE ( ^heap -- )
    {: h:^ :}

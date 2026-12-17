@@ -5,7 +5,7 @@
 \ records, and the rest after. A task parked on a semaphore keeps main's free
 \ on its REMOTE until it ends. A task ends while another frees its blocks, so
 \ pushes race the join's drain and unclaim. After each test the records are
-\ unheld, their REMOTEs empty, their kept regions none or listed, and every
+\ unheld, their REMOTEs empty, their kept regions none, and every
 \ free block of their regions is on exactly one list of its own heap. A task
 \ whose only take is a large block, a mapping of its own, claims no record,
 \ and another task frees the block. Parked tasks that held records at once,
@@ -273,15 +273,15 @@ TASK:SEMAPHORE GO                   \ the task may end
 
 : KEPT-LIVE? ( n -- bool ) {: k:n :} k 1 and 0<> ;
 
-\ Each of the first RECS-N records' kept region none or a listed block.
+\ Each of the first RECS-N records' kept region none.
 : CHECK-KEPT ( -- )
-   s" each finished task's kept region is none or listed" T-LABEL
+   s" each finished task's kept region is none" T-LABEL
    RECS-N @ 0 ?do
       i REC @ KEPT-OFF + AT {: k:n :}
-      k 0=  k LISTED?  or TTRUE
+      k 0= TTRUE
    loop ;
 
-\ The first RECS-N records unheld, REMOTE empty, kept region none or listed;
+\ The first RECS-N records unheld, REMOTE empty, kept region none;
 \ their lists; and each region a listed or still-live kept block lies in.
 : CHECK ( bool -- )
    {: live:bool :}

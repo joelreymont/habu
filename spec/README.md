@@ -792,19 +792,22 @@ it aside on a list of its own and pops again. With the stack empty it pushes
 back the records it set aside and takes the record numbered `unused` by
 atomic-cas, rejected past the last record; having won a record it pushes
 back its aside records too. The holder takes from its lists or a region it
-maps, frees its own blocks to its lists, drains its REMOTE and unmaps an
-empty region. A free of another record's block pushes it on that record's
-REMOTE by atomic-cas, then settles; at its end a region drains, stores FREE
-by atomic!, settles, then pushes the record on the free stack with its
-lists. Settle drains and unclaims the record while its REMOTE is not empty
-and a claim of it wins. It proves that no two threads hold a record at once
+maps, frees its own blocks to its lists, drains its REMOTE, keeps one empty
+region and unmaps another. A free of another record's block pushes it on
+that record's REMOTE by atomic-cas, then settles; at its end a region lets
+go of its record (drains it, unmapping each region of one free block again,
+and unmaps the kept region), stores FREE by atomic!, settles, then pushes
+the record on the free stack with its lists.
+Settle lets go of and unclaims the record while its REMOTE is not empty and
+a claim of it wins. It proves that no two threads hold a record at once
 and a held record's CLAIM is HELD (OnlyHolder: every step that changes a
 record's lists is its holder's), that every block a mapped region holds is
 in exactly one of live, its own record's lists or REMOTE (Partition), that
 every record taken is in exactly one of a region's own, the free stack, a
 claim's aside list, popped and not yet claimed, or being released (Kept),
 that a FREE record with blocks on its REMOTE has them drained or is held
-(NoStranded), that a claim's aside list is the chain its links make
+(NoStranded), that a record's kept region is on its lists and a FREE record
+keeps none (FreeKeepsNone), that a claim's aside list is the chain its links make
 (AsideLinked), and that a claim returns unless other threads' pops, pushes
 and fresh takes keep beating it (ClaimEnds; the claim is lock-free, not
 wait-free). A claim's steps, a
@@ -825,7 +828,7 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/BlockHeap-aba.cfg spec/Blo
 
 A pass ends "Model checking completed. No error has been found."
 
-Four mutants, each a copy of a config with one constant changed, must fail:
+Five mutants, each a copy of a config with one constant changed, must fail:
 
 - `PushSettles = FALSE` on `BlockHeap.cfg`, a push that does not settle, is
   expected to violate NoStranded, a block pushed on a FREE record staying
@@ -842,6 +845,9 @@ Four mutants, each a copy of a config with one constant changed, must fail:
   since or names a record another region holds. On `BlockHeap.cfg` it
   passes: while one thread's pop waits, the other cannot hold both the top
   and the record below it.
+- `UnmapKept = FALSE` on `BlockHeap.cfg`, a let-go that leaves the kept
+  region on its lists, is expected to violate FreeKeepsNone, a FREE record
+  keeping a region.
 
 ## BearerEntries
 
