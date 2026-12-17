@@ -8,14 +8,15 @@
 \ and neither a live member of Chrome's process group nor its /tmp directory
 \ left after CLOSE, of a killed Chrome too, whose fd turns readable and whose
 \ SENDs and EVENT are E-CLOSED. The clean launch writes no line of Chrome's
-\ on this engine's stderr and states its output in no failure; a Chrome that
-\ rejects --remote-debugging-pipe at once fails the first SEND with E-CLOSED
-\ stating Chrome's own line, and a fake that never answers times out stating
-\ its line. An OPEN with no descriptor free states its cause and leaves no
-\ directory. SEND, EVENT and CLOSE end at their limits on a fake Chrome that
-\ always has more to read. On Linux OPEN-SANDBOXED's Chrome states on
-\ chrome://sandbox that it is adequately sandboxed, and its one GPU process
-\ runs under a seccomp filter.
+\ on this engine's stderr and states its output in no failure; a SEND of more
+\ than the pipe holds to a fake that reads no command times out stating so,
+\ logging no line; a Chrome that rejects --remote-debugging-pipe at once fails
+\ the first SEND with E-CLOSED stating Chrome's own line, and a fake that
+\ never answers times out stating its line. An OPEN with no descriptor free
+\ states its cause and leaves no directory. SEND, EVENT and CLOSE end at their
+\ limits on a fake Chrome that always has more to read. On Linux
+\ OPEN-SANDBOXED's Chrome states on chrome://sandbox that it is adequately
+\ sandboxed, and its one GPU process runs under a seccomp filter.
 \ Chrome is a suite requirement (docs/bootstrap.md "Requirements").
 \ Run: bin/hb --load src/lib/browser/chrome-test.f
 
@@ -52,7 +53,7 @@ private
 100 constant QUIET-MS
 300 constant HANG-MS                    \ the limit of a SEND that never answers
 
-300000 constant LONG-LEN                \ more than several of CHROME's reads take
+300000 constant LONG-LEN                \ more than a pipe or several reads take
 512 constant CG-CAP                     \ more than a /proc/<pid>/cgroup holds
 CG-CAP BUFFER: CG-OWN
 CG-CAP BUFFER: CG-BROWSER
@@ -69,6 +70,8 @@ PATH-CAP BUFFER: FAKE                   \ a fake Chrome's program
 variable FAKE-U
 PATH-CAP BUFFER: WROTE                  \ what the fake Chrome wrote
 variable WROTE-U
+PATH-CAP BUFFER: DEAF                   \ a fake Chrome that reads no command
+variable DEAF-U
 PATH-CAP BUFFER: SHUN                   \ a Chrome given no debugging pipe
 variable SHUN-U
 PATH-CAP BUFFER: ERR                    \ where the clean launch's stderr goes
@@ -452,14 +455,56 @@ TYPED-VARIABLE CUR2 JSON:cursor
    err s" its last output" STR:CONTAINS? TFALSE
    s" a method Chrome rejects logs no line" T-LABEL
    err s" Habu.unknown" STR:CONTAINS? TFALSE
+   s" a SEND past its limit logs no line" T-LABEL
+   err s" no reply within the time limit" STR:CONTAINS? TFALSE
    code 0<> if code throw then ;
+
+: DEAF$ ( -- str ) DEAF DEAF-U @ >str ;
+
+\ It holds the debugging pipe and reads none of it.
+: DEAF! ( str -- )
+   {: dir:str :}
+   dir s" deaf" DEAF FS:JOIN-PATH DEAF-U !
+   DEAF$ s\" #!/bin/sh\nexec sleep 600\n" FS:WRITE-ALL
+   DEAF$ FS:CHMOD-X ;
+
+\ A SEND of more than the pipe holds; its failure's text in GOT, read before
+\ CLOSE can state another, and its code thrown on.
+: STUFFED ( CHROME:chrome -- )
+   {: c:CHROME:chrome :}
+   PARAMS @ {: v:^ :}
+   v 0 VEC:RESIZE
+   s\" {\"text\":\"" v VEC:APPEND
+   [char] x v LONG-LEN VEC:EXTEND SPAN:FILL
+   s\" \"}" v VEC:APPEND
+   [: c s" " s" Fake.ask" v VEC:BYTES QUIET-MS >MS CHROME:SEND drop ;] catch
+   {: code:n :}
+   GOT @ {: g:^ :}
+   g 0 VEC:RESIZE  code REASON:TEXT$ g VEC:APPEND
+   code throw ;
+
+: STUFF ( -- )
+   DEAF$ CHROME:OPEN {: c:CHROME:chrome :}
+   [: c STUFFED ;] [: c CHROME:CLOSE ;] finally ;
+
+\ STUFF with this engine's stderr in the file ERR names.
+: DEAFENED ( ^ARENA:arena -- )
+   {: a:^ :}
+   [: STUFF ;] ERR ERR-U @ >str a STDERR:CAPTURING {: code:n err:str :}
+   s" a SEND Chrome takes no command of is E-FS-TIMEOUT" T-LABEL
+   code E-FS-TIMEOUT T=
+   s" its reason says Chrome took no command" T-LABEL
+   GOT @ VEC:BYTES s" took no command" STR:CONTAINS? TTRUE
+   s" a command Chrome does not take logs no line" T-LABEL
+   err s" took no command" STR:CONTAINS? TFALSE ;
 
 : QUIET-LAUNCH ( -- )
    s" chrome-stderr" FS:MKTEMP-DIR {: dir:str :}
    dir FS:CLEANUP-TREE+
    dir s" err" ERR FS:JOIN-PATH ERR-U !
+   dir DEAF!
    ARENA:NEW {: a:^ :}
-   [: a CAPTURED ;] [: a ARENA:RELEASE  FS:CLEANUP-RUN ;] finally ;
+   [: a CAPTURED  a DEAFENED ;] [: a ARENA:RELEASE  FS:CLEANUP-RUN ;] finally ;
 
 \ The id of chrome://sandbox's context in the page's session, borrowed until
 \ the next EVENT: the first such context Runtime.enable announces.

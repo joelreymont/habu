@@ -346,12 +346,10 @@ HEAP STATES state
    s sid s" Network.enable" s" {}" COMMAND!
    s sid true ['] COMMAND! DRESS ;
 
-\ What Chrome states when a navigation fails, logged and thrown.
+\ What Chrome states when a navigation fails, thrown.
 : REFUSED ( ^state -- )
    {: s:^ :}
    s STATE-ERROR @ VEC:BYTES {: why:str :}
-   LOG:ERROR s" clearance" LOG:LINE
-   s" Page.navigate: " LOG:TEXT+  why LOG:TEXT+  LOG:;LINE
    REASON:OPEN  s" CLEARANCE: Page.navigate: " REASON:APPEND
    why REASON:VISIBLE  CHROME:E-NAVIGATE REASON:STOP ;
 
@@ -377,14 +375,20 @@ HEAP STATES state
    s framed RELEASE ;
 
 
+\ A failure an event states, thrown with the code.
+: THROWN ( str n -- )
+   {: why:str code:n :}
+   REASON:OPEN  s" CLEARANCE: " REASON:APPEND  why REASON:APPEND
+   code REASON:STOP ;
+
 \ A failure an event states, logged and thrown with the code.
 : FAIL ( str n -- )
    {: why:str code:n :}
    LOG:ERROR s" clearance" LOG:LINE  why LOG:TEXT+  LOG:;LINE
-   REASON:OPEN  s" CLEARANCE: " REASON:APPEND  why REASON:APPEND
-   code REASON:STOP ;
+   why code THROWN ;
 
-: LATE ( str -- ) E-FS-TIMEOUT FAIL ;
+\ Time run out, thrown unlogged: callers go on from it.
+: LATE ( str -- ) E-FS-TIMEOUT THROWN ;
 
 \ Whether the lines of the request's last hop are held: Chrome writes a
 \ request's sent headers in the order of its hops.
@@ -787,6 +791,8 @@ public
 \ E-FS-TIMEOUT; a navigation Chrome states failed, CHROME:E-NAVIGATE; an
 \ answer Chrome states it sent no headers for, or the page's crash or detach
 \ before CLEAR answers, CHROME:E-COMMAND; a fault of Chrome's its CHROME code.
+\ A timeout, of whatever CLEAR waited on, and E-NAVIGATE log no line: their
+\ reasons say why, for the caller to log.
 \ Chrome is closed however CLEAR ends.
 : CLEAR ( str str ms ^VEC:vector<u8> ^VEC:vector<u8> -- outcome )
    {: path:str url:str limit:ms jar:^ heads:^ :}

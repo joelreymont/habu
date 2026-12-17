@@ -355,7 +355,9 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    f [: f req deadline FD:WRITE-FULL-UNTIL ;] FD:WITH-NOSIGPIPE
    s deadline ;
 
-\ A write Chrome's closed fd 3 rejects is E-CLOSED.
+\ A write Chrome's closed fd 3 rejects is E-CLOSED; one Chrome has not taken
+\ whole by the deadline, E-FS-TIMEOUT, stated on the throw and not logged:
+\ callers go on from it.
 : POST ( ^state n -- )
    {: s:^ deadline:n :}
    s deadline [: PUT ;] catch {: code:n :} drop drop
@@ -363,7 +365,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    s MARK-BROKEN
    code E-FS-IO = FS:ERRNO EPIPE = and if s CLOSED then
    code E-FS-TIMEOUT = if
-      s" pipe" s" Chrome took no command within the time limit" code FAULT
+      s" pipe" s" Chrome took no command within the time limit" code STATED
    then
    s" pipe" s" the write failed" code FAULT ;
 
@@ -541,13 +543,14 @@ $10000 constant CHUNK                   \ the bytes one read asks for
 : SPAWNED? ( ^state -- bool )
    STATE-PHASE @ construct phase spawned PHASE-EQ ;
 
-\ No reply within the limit; before any SEND got its reply, the launch failed
-\ and the text holds Chrome's last output.
+\ No reply within the limit, stated on the throw and not logged: callers go
+\ on from it. Before any SEND got its reply, the launch failed and the text
+\ holds Chrome's last output.
 : SILENT ( ^state str -- )
    {: s:^ method:str :}
    s" no reply within the time limit" {: why:str :}
    s SPAWNED? if s why TOLD else why then {: told:str :}
-   method told E-FS-TIMEOUT FAULT ;
+   method told E-FS-TIMEOUT STATED ;
 
 \ Reads until the reply to the last command, queueing events; any other
 \ reply, as the late one to a SEND that ran out of time, is dropped.
@@ -739,10 +742,11 @@ public
 
 
 \ Sends method and params object to the session, the browser's when empty;
-\ the result within ms, else E-FS-TIMEOUT, borrowed until the next call. A
-\ command Chrome answers with an error throws E-COMMAND, its reason naming the
-\ method and Chrome's message, and logs no line: the caller that ends on it
-\ logs.
+\ the result within ms, borrowed until the next call. A command Chrome does
+\ not take, or no reply, within ms throws E-FS-TIMEOUT, its reason naming the
+\ pipe or the method; a command Chrome answers with an error throws
+\ E-COMMAND, its reason naming the method and Chrome's message. Neither logs
+\ a line: the caller that ends on it logs.
 : SEND ( chrome str str str ms -- str )
    {: c:chrome sid:str method:str params:str limit:ms :}
    c CHROME> {: s:^ :}
@@ -760,7 +764,9 @@ public
 \ Writes method and params object to the session, the browser's when empty,
 \ within ms, and answers without awaiting the reply, which is dropped when it
 \ comes, as a late reply to SEND is. Chrome takes a session's commands in the
-\ order written, though it may answer them out of that order.
+\ order written, though it may answer them out of that order. A command Chrome
+\ does not take within ms throws E-FS-TIMEOUT, its reason naming the pipe,
+\ and logs no line.
 : WRITE ( chrome str str str ms -- )
    {: c:chrome sid:str method:str params:str limit:ms :}
    c CHROME> {: s:^ :}
