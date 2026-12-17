@@ -34612,12 +34612,6 @@ EXPORT CHECKER-TAPE:ARMED
 : TAPE-FEED? ( -- bool )
    ARMED @ 0 <> ;
 
-\ This reads byte i only inside TBLEN: `and` evaluates both operands, so a
-\ bound test beside the read reads past a text that ends where its mapping does.
-: TBYTE=? ( n n -- bool ) {: i:n c:n :}
-   i TBLEN @ >= IF RES-FALSE EXIT THEN
-   i TBYTE@ c = ;
-
 \ ---- completion: the cursor in the body walk ------------------------------------
 \ Each gap starts where the last token, or a payload it read, ended: a cursor
 \ before it lay in bytes a token consumed and offers nothing. The definition's

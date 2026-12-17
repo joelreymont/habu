@@ -1108,6 +1108,12 @@ variable WALK-ITEM    \ the first item the walk has not passed
 EXPORT CHECKER-TAPE:SCAN-TOKEN
 EXPORT REJECTION:TOKEN-LEN
 
+\ Moves TI to the first byte c at or after it, or to TBLEN.
+: SCAN-TO ( n -- ) {: c:n :}
+   TBLEN @ TADDR {: e:^ :}
+   TI @ TADDR BEGIN dup e < IF dup c@ c <> ELSE RES-FALSE THEN WHILE 1 + REPEAT
+   TBASE@ - TI ! ;
+
 \ ---- the body walk ----------------------------------------------------------
 \ A body is walked token by token: an item `define-word` appended is stepped
 \ where it starts, and bytes elsewhere are read as source. An item's span in
@@ -1136,9 +1142,7 @@ EXPORT REJECTION:TOKEN-LEN
            c 40 = IF   \ a sig or comment
              CUR-PAREN-AT
              TI @ 1 + TI !  TI @ TSTART !
-             TBLEN @ TADDR {: e:^ :}
-             TI @ TADDR BEGIN dup e < IF dup c@ 41 <> ELSE RES-FALSE THEN WHILE 1 + REPEAT
-             TBASE@ - TI !
+             41 SCAN-TO
              TI @ TBLEN @ >= IF 0 PARSE-COMPLETE ! THEN
              PAREN-SIG? IF EXIT THEN
              QUOT-SIG? IF EXIT THEN
@@ -1146,7 +1150,7 @@ EXPORT REJECTION:TOKEN-LEN
              CUR-PAREN
            ELSE   \ a comment to the line's end
              CUR-PAREN-AT
-             BEGIN TI @ TBLEN @ <  TI @ 10 TBYTE=? 0=  and WHILE TI @ 1 + TI ! REPEAT
+             10 SCAN-TO
              CUR-PAREN
            THEN
          ELSE
