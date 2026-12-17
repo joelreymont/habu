@@ -2660,7 +2660,7 @@ variable THROW-REC                   \ throw's
    s" atomic!" 78 OP-MAP  s" atomic-u32@" 79 OP-MAP  s" atomic-u32!" 80 OP-MAP
    s" atomic-add" 81 OP-MAP  s" atomic-cas" 82 OP-MAP  s" fence" 83 OP-MAP
    s" s>f" 84 OP-MAP  s" f>s" 85 OP-MAP  s" +!" 86 OP-MAP  s" 0<>" 87 OP-MAP
-   s" max" 88 OP-MAP  s" min" 89 OP-MAP  s" dbase@" 90 OP-MAP
+   s" max" 88 OP-MAP  s" min" 89 OP-MAP  s" dbase@" 90 OP-MAP  s" abs" 91 OP-MAP
    s" catch" SEEDED CATCH-REC !  s" throw" SEEDED THROW-REC !
    s" execute" SEEDED XREF-REC XREF-START EXEC-START ! ;
 
@@ -2878,7 +2878,8 @@ EXPORT CHECKER-TAPE:K-IS
    r OP-CODE {: code:n :}
    code 0<> if
       code 4 =  code 26 = or  code 71 =  EMIT-FMA? 0= and  or
-      code 90 =  EMIT-DBASE? 0= and  or  false exit
+      code 90 =  EMIT-DBASE? 0= and  or  code 91 =  EMIT-INLINES-ABS? 0= and  or
+      false exit
    then
    rec XREF-FLAGS DKIND:MASK and {: dk:n :}
    dk DKIND:VAL =  dk DKIND:ADDR = or  k MEMBER? or  if false false exit then
@@ -3152,8 +3153,14 @@ variable X-L
    d STR:DATA m STR:LEN STR-BUF d STR:LEN BYTE-COPY
    0 STR-BUF m STR:LEN d STR:LEN + >str EXIT-STATUS:INTERNAL die ;
 
+\ `abs` as `dup negate max`: false when the emitter does not inline it, so the
+\ name is a call.
+: PUSH-ABS ( ^u8 -- bool ) {: a:^ :}
+   EMIT-INLINES-ABS? 0= if false exit then
+   a CELL1  DUP1  [: negate ;] [: EMIT-NEG ;] UNARY  [: max ;] CC-GE MINMAX2  true ;
+
 \ Operation code at a: false when it is not inlined after all (DIV2, FMA3,
-\ PUSH-DBASE), so the name is a call.
+\ PUSH-DBASE, PUSH-ABS), so the name is a call.
 : INLINE ( ^u8 n -- bool )
    {: a:^ code:n :}
    code CAST-OP? if true exit then
@@ -3241,6 +3248,7 @@ variable X-L
       88 of a CELL1 [: max ;] CC-GE MINMAX2 true endof
       89 of a CELL1 [: min ;] CC-LE MINMAX2 true endof
       90 of PUSH-DBASE endof
+      91 of a PUSH-ABS endof
       NO-INLINE
    endcase ;
 
@@ -3321,9 +3329,11 @@ DYNAMIC-BUFFER GIVEN-VAL n
    true  STEPS-N @ dup k - ?do i STEP-OP @ NDICT:STEP-LIT = and loop ;
 
 \ `/`, whose divisor a narrower emitter's replay may evict, `mod` and `fma`, which may
-\ lower to a call, and `2>r` `2r>` `2r@`, which use the return stack.
+\ lower to a call, `2>r` `2r>` `2r@`, which use the return stack, and `abs`,
+\ inlined only under INLINES-ABS: the steps reach every target's image, where
+\ a word holding one would change (dot habu-ungate-the-call-789e788d).
 : UNSTEPPED? ( n -- bool ) {: code:n :}
-   code 4 =  code 26 = or  code 71 = or  code 22 >= code 24 <= and or ;
+   code 4 =  code 26 = or  code 71 = or  code 22 >= code 24 <= and or  code 91 = or ;
 
 \ Whether the checker measured another operand than one cell at the token.
 : WIDE-TOKEN? ( n -- bool ) {: at:n :}
@@ -3593,13 +3603,16 @@ variable FW-D                        \ USE-AFTER?'s depth
 
 EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
 
-\ Whether name token t, last in its unit, becomes a tail branch (DO-CALL).
+\ Whether name token t, last in its unit, becomes a tail branch (DO-CALL); an
+\ `abs` the emitter does not inline (INLINES-ABS) is a call.
 : TAIL-TOKEN? ( n -- bool ) {: t:n :}
    t 1+ TOKENS @ < if  t 1+ QUOT-END? 0= if false exit then  then
    t TOKEN-KIND @ {: kind:n :}
    kind K-NAME =  kind K-CALL = or 0= if false exit then
    t TOKEN-A0 @ {: r:n :}
-   r OP-CODE 0<>  r CATCH-REC @ = or  t HOP? or if false exit then
+   r OP-CODE {: code:n :}
+   code 0<>  code 91 <>  EMIT-INLINES-ABS? or  and
+   r CATCH-REC @ = or  t HOP? or if false exit then
    r XREF-REC {: rec:^ :}
    rec  rec REC-START  ENTERED {: to:n n:n m:n :}
    to EXEC-START @ = if false exit then

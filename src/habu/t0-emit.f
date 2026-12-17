@@ -474,6 +474,11 @@ ARCHES TYPED-BUFFER KEEPS-ADDR bool
 ARCHES TYPED-BUFFER REPLAYS-FLAG bool
 : EMIT-REPLAYS-FLAG? ( -- bool ) CUR @ REPLAYS-FLAG @ ;
 
+\ Whether `abs` lowers inline as `dup negate max`; only targets whose suites
+\ ran with it set it. Dot habu-ungate-the-call-789e788d deletes the gate.
+ARCHES TYPED-BUFFER INLINES-ABS bool
+: EMIT-INLINES-ABS? ( -- bool ) CUR @ INLINES-ABS @ ;
+
 \ Up is the data stack's growth, whichever way a target lays it out. EMIT-SPILL, EMIT-SPILL-LIT and EMIT-FILL address the
 \ cell k cells above the stack pointer without moving it; EMIT-DSP+ moves it by
 \ k cells. EMIT-PUSH and EMIT-PUSH-LIT store at the pointer then move it up k

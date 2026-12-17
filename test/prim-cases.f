@@ -444,6 +444,9 @@ $4000000000000000                         62  N-N
           -5                               5  N-N
            5                               5  N-N
            0                               0  N-N
+          -1                               1  N-N
+           1                               1  N-N
+       MAX-N                           MAX-N  N-N
        MIN-N                           MIN-N  N-N     \ negate's fixed point again
 ;CASES
 
