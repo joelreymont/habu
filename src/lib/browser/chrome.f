@@ -259,6 +259,10 @@ $10000 constant CHUNK                   \ the bytes one read asks for
 \ user namespace its sandbox needs, as Ubuntu does, which otherwise stops it.
 \ --disable-blink-features=AutomationControlled keeps navigator.webdriver
 \ false: a page reads it, and a challenge page holds a browser that sets it.
+\ Sandboxed, --use-gl=disabled keeps graphics threads out of the GPU process,
+\ whose seccomp filter Chrome skips with only a warning when the process holds
+\ more than one thread as its sandbox starts; --gpu-sandbox-failures-fatal=yes
+\ ends a GPU process whose filter still fails rather than run it unfiltered.
 : SWITCHES ( PROCESS:request bool -- PROCESS:request )
    {: sandboxed:bool :}
    s" --headless=new" PROCESS:ARG
@@ -269,9 +273,13 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    s" --password-store=basic" PROCESS:ARG
    s" --disable-extensions" PROCESS:ARG
    s" --disable-background-networking" PROCESS:ARG
+   sandboxed if
+      s" --use-gl=disabled" PROCESS:ARG
+      s" --gpu-sandbox-failures-fatal=yes" PROCESS:ARG
+      exit
+   then
    \ WebGPU on SwiftShader, for OPEN only: with these switches Chrome's GPU
    \ process runs with no seccomp filter.
-   sandboxed if exit then
    s" --enable-unsafe-webgpu" PROCESS:ARG
    s" --use-angle=swiftshader" PROCESS:ARG
    s" --disable-gpu-sandbox" PROCESS:ARG ;
