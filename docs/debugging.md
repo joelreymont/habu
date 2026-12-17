@@ -455,8 +455,10 @@ one: byte-identical copies of one engine at one path differ in L1I misses by
 which page-cache pages hold the file, 7.12M to 8.62M on neubau's Zen load,
 and so in cycles by up to 0.7%, more than many changes; one engine's
 instruction count does not move. Time each engine as at least four fresh
-copies (`cp` to new names in its own tree's `bin/`: a copy outside a Habu tree
-finds no library sources, and the load is rejected `E-MISSING-SOURCE`),
+copies (`cp` to new names, every engine's in one Habu tree's `bin/`: a copy
+outside a Habu tree finds no library sources, and the load is rejected
+`E-MISSING-SOURCE`; the tree's path enters the realpath cache's hash, about
+2.5K instructions of the Zen load, so engines compared share it),
 interleaved, check each run's exit status, and count a cycle difference only
 where it exceeds the spread between one engine's copies.
 
