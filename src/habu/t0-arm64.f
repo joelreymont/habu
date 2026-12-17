@@ -639,12 +639,13 @@ variable PEEP-P
    r SP n REC-OFF LINK-BYTES + ADD-IMM
    r r $8000000000000000 >LIMM ENC-ORRI W ;
 
+\ A d register is no base: a float vreg's record address goes through x17.
 : ENV-LOAD ( vreg n -- )
    {: d:vreg n:n :}
    ENV @ 0= if E-T0-UNIT throw then
-   d REG {: r:n :}
+   d FLOAT? if ADR else d REG then {: r:n :}
    r SP LINK-BYTES false ACCESS
-   r r n CELL * false XFER ;
+   d r n CELL * false VXFER ;
 
 \ ---- arithmetic --------------------------------------------------------------
 \ OP, and OP-LAST, whose s no later word reads.

@@ -1713,8 +1713,8 @@ variable THROW-REC                   \ throw's
 \ the facts of the cells of locals the loop reads and of the data addresses its
 \ tokens mention (MENTIONS?) that are in integer vregs outside its layout, at a
 \ `do` head leaving two such vregs for the closer's step and scratch. Where the
-\ target sets HEADS-KEEP-FLOATS, the head also keeps the facts of frame slots'
-\ cells the loop reads in float vregs outside its layout, while two other float
+\ target sets HEADS-KEEP-FLOATS, the head also keeps the facts of the cells
+\ the loop reads in float vregs outside its layout, while two other float
 \ vregs stay free (HEAD-FLOATS), a float local's cell that a read feeds to a
 \ float operation first copied or loaded into one (HEAD-CROSS). Where the
 \ target keeps addresses, the entry also builds each data address the loop's own
@@ -1863,14 +1863,6 @@ variable THROW-REC                   \ throw's
       t NEXT-OWN
    repeat drop  drop ;
 
-\ The float vregs of out HEAD-FLOATS may keep: those holding a frame slot's
-\ cell, of the vregs read.
-: SLOT-FLOATS ( n n -- n ) {: out:n read:n :}
-   0  EMIT-VREGS EMIT-IREGS ?do
-      1 i lshift  out read and CACHED @ and  and 0<>  i CACHE-KEY @ 0 >=  and
-      if 1 i lshift or then
-   loop ;
-
 \ The lowest float vregs of m a head keeps, while two other float vregs of out
 \ stay free.
 : FLOAT-KEEP ( n n -- n ) {: m:n out:n :}
@@ -1878,22 +1870,24 @@ variable THROW-REC                   \ throw's
    {: free:n :}
    m  free 2 - 0 max  LOWEST-BITS ;
 
-\ The float vregs of read outside held a head keeps: those holding a frame
-\ slot's cell, which RESTORE loads in either class, two others left free.
+\ The float vregs of read outside held a head keeps: those holding a cell, a
+\ frame slot's or a record's, which RESTORE loads in either class, two others
+\ left free.
 : HEAD-FLOATS ( n n -- n ) {: read:n held:n :}
    read EMIT-IREGS rshift 0= if 0 exit then
    true CLASS-MASK  held invert and {: out:n :}
-   out read SLOT-FLOATS  out FLOAT-KEEP ;
+   out read and CACHED @ and  out FLOAT-KEEP ;
 
-\ The frame slot of the float local token t reads, -1 for any other token, a
-\ local not yet bound or a cell in a home.
-: FLOAT-SLOT ( n -- n ) {: t:n :}
-   t TOKEN-KIND @ K-LOCAL-REF <> if -1 exit then
+\ The key of the cell the float local token t reads, a frame slot's or a
+\ record's (LOCAL-KEY), NO-KEY for any other token, a local not yet bound, one
+\ the record lacks or a cell in a home.
+: FLOAT-KEY ( n -- n ) {: t:n :}
+   t TOKEN-KIND @ K-LOCAL-REF <> if NO-KEY exit then
    t TOKEN-A0 @  t TOKEN-OFF @ {: seq:n at:n :}
-   seq BINDS @ >= if -1 exit then
-   at SPLIT-BINDS drop seq + BIND-CLASS @ WF-FAM-R <> if -1 exit then
+   seq BINDS @ >= if NO-KEY exit then
+   at SPLIT-BINDS drop seq + BIND-CLASS @ WF-FAM-R <> if NO-KEY exit then
    seq 0 at LOCAL-KEY {: key:n :}
-   key 0<  key HOME-AT 0 >= or if -1 exit then
+   key HOME-AT 0 >= if NO-KEY exit then
    key ;
 
 \ The operation code of name or call token k (OP-CODE), 0 for any other token.
@@ -1986,7 +1980,7 @@ variable THROW-REC                   \ throw's
 
 \ Each float local a read in the loop feeds a float operation (FEEDS-FLOAT?): in
 \ a free integer vreg outside held, copied as CROSS does, or in no vreg, loaded
-\ from its slot, into a float vreg the head keeps (FLOAT-KEEP).
+\ from its slot or record cell, into a float vreg the head keeps (FLOAT-KEEP).
 : HEAD-CROSS ( n n n -- ) {: j:n end:n held:n :}
    j TOKEN-OFF @ SPLIT-BINDS {: first:n count:n :}
    false  first count + first ?do  i BIND-CLASS @ WF-FAM-R = or  loop
@@ -1994,17 +1988,17 @@ variable THROW-REC                   \ throw's
    true CLASS-MASK  held invert and {: out:n :}
    INT-MASK  held invert and {: ints:n :}
    end j 1+ ?do
-      i FLOAT-SLOT {: key:n :}
-      key 0 >= if  i FEEDS-FLOAT?  else false then {: feeds:bool :}
+      i FLOAT-KEY {: key:n :}
+      key NO-KEY <> if  i FEEDS-FLOAT?  else false then {: feeds:bool :}
       feeds if  key KEY-VREG  else -1 then {: v:n :}
       v 0 >= if  1 v lshift ints and FREE @ and 0<>  else feeds then if
-         out  j 1+ end READ-MASK SLOT-FLOATS {: kept:n :}
+         out  j 1+ end READ-MASK and  CACHED @ and {: kept:n :}
          FREE @ out and  kept invert and {: spare:n :}
          spare  spare negate and  kept or {: more:n :}
          spare 0<>  more out FLOAT-KEEP more =  and if
             spare LOWEST {: d:vreg :}
-            v 0 >= if  d v >VREG EMIT-MOV  else  d key EMIT-SLOT-LOAD  then
-            d key CACHE-FILE  true key SLOT-FL!
+            key d RESTORE
+            key 0 >= if  true key SLOT-FL!  then
             d RELEASE
          then
       then

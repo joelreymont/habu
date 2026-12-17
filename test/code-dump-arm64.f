@@ -103,6 +103,8 @@ CAST: R>BITS ( r -- n )
    0 n 0 ?do b s swap dup f>s swap f>s + nip + loop ;
 : SUM-INNER ( r n -- r ) {: b:r n:n :}
    0.0 n 0 ?do  n 0 ?do b f+ loop  i MAG drop  loop ;
+: SUM-CAPTURED ( r n -- r ) {: b:r n:n :}
+   [: 0.0 n 0 ?do b f+ loop ;] execute ;
 : ATOMICS ( ^n ^u8 -- n )
    dup atomic-u32@ over atomic-u32!  fence
    drop dup atomic@ over atomic!
@@ -110,9 +112,10 @@ CAST: R>BITS ( r -- n )
    0 1 rot atomic-cas ;
 private
 
-\ The body of the word named s decoded: unit 1, which its entry unit enters
-\ with the top cells in x9 to x15 and which gives its results back there.
-: DUMP-BODY ( str -- ) {: s:str :}
+\ Unit j of the word named s decoded, j from 1: its body, which its entry unit
+\ enters with the top cells in x9 to x15 and which gives its results back
+\ there, then its quotations' units.
+: DUMP-UNIT ( str n -- ) {: s:str j:n :}
    s XREF-FIND MATCH nullable
       none OF s" code-dump-arm64: a word the test defines is missing" EXIT-STATUS:FAILURE die ENDOF
       some OF ENDOF
@@ -121,8 +124,8 @@ private
    u NDICT:UNIT-SHAPE or 0= if
       s" code-dump-arm64: a word the test defines has no entry unit" EXIT-STATUS:FAILURE die
    then
-   u 0 NDICT:UNIT-START {: at:n :}
-   u NDICT:UNITS-MORE 1 > if u 1 NDICT:UNIT-START else rec XREF-START rec XREF-CODE-BYTES + then
+   u j 1- NDICT:UNIT-START {: at:n :}
+   u NDICT:UNITS-MORE j > if u j NDICT:UNIT-START else rec XREF-START rec XREF-CODE-BYTES + then
    {: stop:n :}
    at  stop at -  CODE-BYTES:AT {: code:str :}
    0 begin dup code STR:LEN < while
@@ -131,6 +134,8 @@ private
       code STR:DATA off +  code STR:LEN off -  >str  at off +  DUMP-DECODE:STEP cr
       off +
    repeat drop ;
+
+: DUMP-BODY ( str -- ) 1 DUMP-UNIT ;
 
 \ The dump holds want exactly n times.
 : OUT-COUNT ( str n str -- ) {: want:str n:n label:str :}
@@ -471,6 +476,18 @@ private
       s" float local in an inner loop is not loaded into x" GE-FAIL
    then ;
 
+\ A reading quotation's captured float local that its call-free loop adds is
+\ loaded into d once, at the loop's entry, through the record: no load of it
+\ in the loop and no crossing.
+: CHECK-FLOAT-CAPTURED ( -- )
+   1.5 4 SUM-CAPTURED 6.0 f= 0= if
+      s" captured float local read in a loop answers as before" GE-FAIL
+   then
+   [: s" CODE-DUMP-ARM64-TEST:SUM-CAPTURED" 2 DUMP-UNIT ;] GE-CAPTURE-ACTION
+   s" captured float local in a loop" GE-EXPECT-OK
+   s" ldr d" 1 s" captured float local in a loop loads into d once" OUT-COUNT
+   CROSSINGS 0<> if s" captured float local in a loop does not cross" GE-FAIL then ;
+
 \ A kernel record lies in the engine's text, below dbase@.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}
    rec XREF-RETIRED? if false exit then
@@ -560,6 +577,7 @@ public
    CHECK-FLOAT-ARG
    CHECK-FLOAT-BITS
    CHECK-FLOAT-INNER
+   CHECK-FLOAT-CAPTURED
    CHECK-RECORDS
    GT-CLEANUP
    T-REPORT ;
