@@ -917,6 +917,8 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
 \ While a copy word's steps are lowered, how many follow the one being lowered,
 \ else -1 (COPY WORDS).
 variable STEPS-LEFT
+\ While a copy word's step is lowered, whether the next is its `if` step.
+TYPED-VARIABLE IF-NEXT bool
 
 : REPLAYING? ( -- bool ) STEPS-LEFT @ 0 >= ;
 
@@ -1204,11 +1206,11 @@ variable READER                     \ the unit being compiled if it reads locals
 
 \ One more than the condition (CC>N) of a compare still in the condition codes,
 \ 0 none. Its setter's next call is DO-IF, DO-WHILE or DO-UNTIL, which takes it;
-\ of a replay's steps only the last may set it.
+\ of a replay's steps only the last or one before an `if` step may set it.
 variable PENDING
 
 : BRANCH-NEXT? ( -- bool )
-   STEPS-LEFT @ 0 > if false exit then
+   STEPS-LEFT @ 0 > if IF-NEXT @ exit then
    ORD @ {: k:n :}
    k TOKENS @ >= if false exit then
    k TOKEN-KIND @ K-CONTROL <> if false exit then
@@ -1600,9 +1602,16 @@ EXPORT CHECKER-TAPE:K-NAME
    rec XREF-RETIRED? if 0 exit then
    rec XREF-START ;
 
+\ Whether rec is a copy word holding a call or branch step the emitter does
+\ not lower: its image lays it as a plain word (LINK-BAND LAID-COPY?), and a
+\ mention calls it.
+: UNLOWERED? ( ^n -- bool ) {: rec:^ :}
+   EMIT-CALL-STEPS?  rec NDICT:COPY? 0= or  if false exit then
+   rec NDICT:HOLDS-CALL?  rec NDICT:HOLDS-BRANCH? or ;
+
 \ Q runs on each data address token t pushes: a variable's name's, or each one
-\ a copy word's steps build; a copy word whose call step the emitter does not
-\ lower is called, so it pushes none.
+\ a copy word's steps build; a copy word UNLOWERED? answers is called, so it
+\ pushes none.
 : EACH-MENTION ( R n [ R n -- R ] -- R ) {: t:n q :}
    t TOKEN-KIND @ {: kind:n :}
    kind K-NAME =  kind K-CALL = or 0= if exit then
@@ -1613,7 +1622,7 @@ EXPORT CHECKER-TAPE:K-NAME
       rec REC-START COMP-BODY:ADDRESS NDICT:BOUND-VALUE q execute exit
    then
    rec NDICT:COPY? 0= if exit then
-   EMIT-CALL-STEPS? 0=  rec NDICT:HOLDS-CALL? and if exit then
+   rec UNLOWERED? if exit then
    rec NDICT:COPY-TRAILER
    [: rot drop swap NDICT:STEP-ADDR = if q execute else drop then ;] NDICT:EACH-ADDR-STEP ;
 
@@ -2902,10 +2911,12 @@ DYNAMIC-BUFFER HOP-SLOT n
    code 7 >= code 9 <= and  code 16 >= code 18 <= and  or if 2 else 0 then ;
 
 \ Whether the emitter lowers step op: the host walk records the steps a shadow
-\ walk replays, and only `dbase@` and a call step are steps an emitter may lack.
+\ walk replays, and only `dbase@`, a call step and a branch step are steps an
+\ emitter may lack.
 : LOWERS? ( n -- bool ) {: op:n :}
    op 90 = if EMIT-DBASE? exit then
-   op NDICT:STEP-CALL = if EMIT-CALL-STEPS? exit then
+   op NDICT:STEP-CALL =  op NDICT:STEP-IF = or  op NDICT:STEP-ELSE = or
+   op NDICT:STEP-THEN = or if EMIT-CALL-STEPS? exit then
    true ;
 
 \ Whether a mention of copy word rec lowers its steps, whether a step binds and
@@ -2950,7 +2961,7 @@ EXPORT CHECKER-TAPE:K-IS
    then
    rec XREF-FLAGS DKIND:MASK and {: dk:n :}
    dk DKIND:VAL =  dk DKIND:ADDR = or  k MEMBER? or  if false false exit then
-   rec NDICT:COPY? 0= if true false exit then
+   rec NDICT:COPY? 0=  rec UNLOWERED? or  if true false exit then
    rec REPLAYS? {: replayed:bool binds:bool calls:bool :}
    replayed 0= if copies calls or false exit then
    calls binds ;
@@ -3322,17 +3333,18 @@ variable X-L
 \ CALL-COPY-MAX when one is a plain call (STEP-CALL): an integer, real or
 \ character literal, a `constant`'s value, a data word's address, an operation
 \ INLINE lowers with no call over one-cell operands, a `{: ... :}` group of
-\ one-cell locals (STEP-BIND) and a read of one (STEP-LOCAL), a plain call, and
-\ the steps of a copy word it mentions; a cast adds none.
+\ one-cell locals (STEP-BIND) and a read of one (STEP-LOCAL), a plain call, an
+\ `if`, `else` or `then` (THE EXITS), and the steps of a copy word it mentions;
+\ a cast adds none.
 \ A `@` of a cell, or a group binding a local, whose type is one of the word's
 \ outputs is preceded by a STEP-OPEN that each mention settles: its binding of
 \ that output makes the `@` a float or an integer load and the local a float or
 \ an integer bind, or names the mentioning word's own output (SETTLE-OPEN). An
 \ offset, index, element or movable child's fixed body publishes its steps, up
 \ to five. A mention lowers the steps in the caller's registers instead of a
-\ call (REPLAY); one with a `dbase@` or call step stays a call under an emitter
-\ without it (LOWERS?), and one whose last step is a compare no branch takes
-\ (FLAG-LEFT?) under an emitter that does not replay a flag
+\ call (REPLAY); one with a `dbase@`, call or branch step stays a call under an
+\ emitter without it (LOWERS?, UNLOWERED?), and one whose last step is a compare
+\ no branch takes (FLAG-LEFT?) under an emitter that does not replay a flag
 \ (EMIT-REPLAYS-FLAG?). The publisher places the steps after the word's code
 \ (CODED$); their byte count is one byte, so a word whose steps take more than
 \ 255 bytes (STEPS-FIT?) stays a call. COPY-MAX and CALL-COPY-MAX bound the
@@ -3346,21 +3358,48 @@ variable X-L
 \ The recorder reads the definition's tokens as the walk lowers them and is
 \ RECORDING, CALLING or LOST. Its inputs: a literal (LIT+), a data address
 \ (ADDR-STEP+), an operation (OP+), a `{: ... :}` group's bind (BIND-STEP), a
-\ local's read (LOCAL-STEP) or a plain call (CALL-STEP+) adds a step, a
-\ replayed mention (REPLAY) adds its steps, and a call step moves RECORDING to
-\ CALLING; a one-cell local's name (DECL-STEP), a cast of any width
-\ (CAST-OP?), a `CAST:` word and a keyword's operand add none, and any other
-\ token, a mention FLAG-LEFT? answers, a wide operand or local, a group of
-\ more than 62 locals, an operation of UNSTEPPED? or a step past COPY-MAX, or
-\ past CALL-COPY-MAX when CALLING, (LOSE) goes to LOST, which no input leaves.
+\ local's read (LOCAL-STEP), a plain call (CALL-STEP+) or an `if`, `else` or
+\ `then` (CONTROL-STEP) adds a step, a replayed mention (REPLAY) adds its
+\ steps, and a call step moves RECORDING to CALLING; a one-cell local's name
+\ (DECL-STEP), an `exit` THE EXITS admits, a cast of any width (CAST-OP?), a
+\ `CAST:` word and a keyword's operand add none, and any other token, a
+\ mention FLAG-LEFT? answers, a wide operand or local, a group of more than 62
+\ locals, an operation of UNSTEPPED? or a step past COPY-MAX, or past
+\ CALL-COPY-MAX when CALLING, (LOSE) goes to LOST, which no input leaves.
 \ A walk starts RECORDING, a `does>` definer's and a `define-word` product's
 \ LOST. PUBLISH-IT reads the state once, at `;`.
+\
+\ THE EXITS. A step holds no branch target: a branch step lowers in the caller
+\ as its keyword does (DO-IF, DO-ELSE, DO-THEN), to the caller's own labels.
+\ An `exit` last in the first arm of an outermost `if` is a branch to the
+\ copy's end: it makes the rest of the body that `if`'s second arm, so
+\ `if A exit then B` records as `if A else B then` and `if A exit else B
+\ then C` as `if A else B C then`, the moved `then` added at the body's end
+\ (RECORD-END). Any other `exit` goes to LOST, so a body that ends `exit ;`
+\ stays a call: a breakpoint traps only a call, and a stripped link drops
+\ only a call of a note. GUARD is the outermost `if`'s state:
+\   ARM-FIRST   no `if` open, or in the outermost one's first arm
+\   ARM-SECOND  in its second arm
+\   ARM-EXITED  its first arm ended in `exit`; its `else` or `then` is next
+\   ARM-REST    in its second arm after ARM-EXITED; its `then` moved to the end
+\ An `exit` in the outermost `if`'s first arm, outside any inner `if`, goes
+\ ARM-FIRST to ARM-EXITED. The outermost `if`'s `else` goes ARM-FIRST to
+\ ARM-SECOND and ARM-EXITED to ARM-REST; its `then` goes back to ARM-FIRST, an
+\ `else` step from ARM-EXITED and none from ARM-REST, each moving a `then`. A
+\ step in ARM-EXITED, code after the `exit`, goes to LOST.
 32 constant COPY-MAX
 20 constant CALL-COPY-MAX
 0 constant LOST
 1 constant RECORDING
 2 constant CALLING
+0 constant ARM-FIRST
+1 constant ARM-SECOND
+2 constant ARM-EXITED
+3 constant ARM-REST
 variable RECORDER
+variable GUARD
+variable IF-DEPTH                    \ the `if`s open in the body recorded
+variable MOVED                       \ the `then`s moved to the body's end
 variable STEPS-N                     \ the steps recorded
 DYNAMIC-BUFFER STEP-OP n
 DYNAMIC-BUFFER STEP-VAL n            \ a literal's or address's value
@@ -3374,6 +3413,7 @@ DYNAMIC-BUFFER GIVEN-VAL n
 
 : RECORD-START ( -- )
    0 STEPS-N !  0 STEP-LOCALS !
+   ARM-FIRST GUARD !  0 IF-DEPTH !  0 MOVED !
    NDEFINITION:M-DOES @ 0<>  data-base EFFECT-CELL + @ 0<>  or
    if LOST else RECORDING then RECORDER ! ;
 
@@ -3387,9 +3427,47 @@ DYNAMIC-BUFFER GIVEN-VAL n
 
 : STEP+ ( n n -- ) {: op:n v:n :}
    RECORDER @ LOST = if exit then
+   GUARD @ ARM-EXITED = if LOSE exit then
    op NDICT:STEP-CALL = if CALLING RECORDER ! then
    STEPS-N @  RECORDER @ CALLING = if CALL-COPY-MAX else COPY-MAX then  >= if LOSE exit then
    op v ADD-STEP ;
+
+\ An `exit` (THE EXITS).
+: EXIT-STEP ( -- )
+   IF-DEPTH @ 1 =  GUARD @ ARM-FIRST = and if ARM-EXITED GUARD ! exit then
+   LOSE ;
+
+\ The outermost `if`'s `else`.
+: OUTER-ELSE ( -- )
+   GUARD @ ARM-EXITED = {: cut:bool :}
+   ARM-FIRST GUARD !  NDICT:STEP-ELSE 0 STEP+
+   cut if ARM-REST else ARM-SECOND then GUARD ! ;
+
+\ The outermost `if`'s `then`.
+: OUTER-THEN ( -- )
+   GUARD @ {: g:n :}
+   ARM-FIRST GUARD !
+   g ARM-EXITED = if  NDICT:STEP-ELSE 0 STEP+  1 MOVED +!  exit then
+   g ARM-REST = if  1 MOVED +!  exit then
+   NDICT:STEP-THEN 0 STEP+ ;
+
+\ A K-CONTROL token of code c: an `if`, `else`, `then` or `exit` as THE EXITS
+\ records it; any other keyword goes to LOST.
+: CONTROL-STEP ( n -- ) {: c:n :}
+   RECORDER @ LOST = if exit then
+   c CF-IF = if  NDICT:STEP-IF 0 STEP+  1 IF-DEPTH +!  exit then
+   c CF-ELSE = if
+      IF-DEPTH @ 1 = if OUTER-ELSE else NDICT:STEP-ELSE 0 STEP+ then exit
+   then
+   c CF-THEN = if
+      -1 IF-DEPTH +!
+      IF-DEPTH @ 0= if OUTER-THEN else NDICT:STEP-THEN 0 STEP+ then exit
+   then
+   c CF-EXIT = if EXIT-STEP exit then
+   LOSE ;
+
+\ The body's end: the moved `then`s.
+: RECORD-END ( -- ) MOVED @ 0 ?do NDICT:STEP-THEN 0 STEP+ loop ;
 
 : LIT+ ( n -- ) NDICT:STEP-LIT swap STEP+ ;
 
@@ -3564,7 +3642,7 @@ variable RL-N                        \ the replay's locals bound so far
    ROOM  i RL-VAL @ KEY-CELL again PUSH-READ ;
 
 \ Whether a step after step k reads the local or builds the address step k
-\ does: a replay is straight-line, and its locals die at its end.
+\ does: a replay's branches only go forward, and its locals die at its end.
 : GIVEN-AGAIN? ( n -- bool ) {: k:n :}
    GIVEN-N @ k 1+ ?do
       i GIVEN-OP @ k GIVEN-OP @ =  i GIVEN-VAL @ k GIVEN-VAL @ =  and if
@@ -3639,7 +3717,11 @@ variable RL-N                        \ the replay's locals bound so far
 \ Given step k of a mention at text offset loc.
 : LOWER-STEP ( n n -- ) {: k:n loc:n :}
    GIVEN-N @ 1- k - STEPS-LEFT !
+   k 1+ GIVEN-N @ < if k 1+ GIVEN-OP @ NDICT:STEP-IF = else false then IF-NEXT !
    k GIVEN-OP @ {: op:n :}
+   op NDICT:STEP-IF = if DO-IF exit then
+   op NDICT:STEP-ELSE = if DO-ELSE exit then
+   op NDICT:STEP-THEN = if DO-THEN exit then
    op NDICT:STEP-LIT = if k GIVEN-VAL @ PUSH-CONST exit then
    op NDICT:STEP-CALL = if
       k GIVEN-VAL @ NDICT:CALL-SPLIT PASSED loc DO-CALL exit
@@ -4083,7 +4165,7 @@ EXPORT TFAM:TFAM-NAME$
    tok STR:DATA TXT$ - {: loc:n :}
    k BOUND-CK
    k LOST-CK   \ after BOUND-CK: a width an unbound name lost rejects the name
-   event STEP-TOKEN? 0= if LOSE then
+   event K-CONTROL = if a0 CONTROL-STEP else event STEP-TOKEN? 0= if LOSE then then
    event STRING-KIND? if k DO-STRING exit then
    event case
       K-NAME of tok a0 loc NAME-TOKEN endof
@@ -4252,6 +4334,7 @@ EXPORT CHECK:MULTI-ERR
    0 OWN-TEST
    PENDING-STOP
    BODY if CONTROL-FAULT then
+   RECORD-END
    cut 0<> if
       ORD @ SPLIT @ <> if SPLIT @ TOKEN$ SPLIT-AWAY then
       DOES-TAIL

@@ -38,11 +38,11 @@ variable HELD
 \ Two levels of generic words, TAKE-FOR the take's and TAKE-VIA, under its
 \ owners: the report names OWN-A for 8192 bytes and OWN-B for 4096, never
 \ TAKE-VIA. Its call is not its last, a tail call's jump, so it keeps a frame.
-\ TAKE-VIA, OWN-A and OWN-B branch, so none is copied into its caller.
+\ TAKE-VIA, OWN-A and OWN-B end in `exit`, so none is copied into its caller.
 : TAKE-FOR ( n -- ^u8 ) map-anon drop ;
-: TAKE-VIA ( n -- ^u8 ) dup 0< if negate then 0 swap TAKE-FOR nip ;
-: OWN-A ( -- ) 8192 dup 0< if negate then TAKE-VIA drop ;
-: OWN-B ( -- ) 4096 dup 0< if negate then TAKE-VIA drop ;
+: TAKE-VIA ( n -- ^u8 ) 0 swap TAKE-FOR nip exit ;
+: OWN-A ( -- ) 8192 TAKE-VIA drop exit ;
+: OWN-B ( -- ) 4096 TAKE-VIA drop exit ;
 \ Unmapped oldest first, each mapping's span is dropped from before the last.
 : UNMAP-OLDEST ( -- )
    MAP-A MAP-B MAP-C {: a:^ b:^ c:^ :}

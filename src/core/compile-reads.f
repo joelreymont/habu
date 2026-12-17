@@ -15,7 +15,8 @@
 \ recording, so a repeated read is found without a scan.
 \ FILE+, LFILE+, ENV+, NAMED+ and MISS, which a library calls at a read, leave
 \ the stack as they found it, so a program that records nothing may skip the
-\ call.
+\ call; each stays a call, never copied into its caller, so there is a call
+\ to skip.
 package COMPILE-READS
 public
 
@@ -182,9 +183,11 @@ public
 
 \ Marks a recording incomplete: a read on a thread whose DATA holds a TCB (a
 \ task's or a callback's), one whose path it cannot name, or a process start.
+\ It ends in `exit`, so though it branches it stays a call.
 : MISS ( -- )
    STATUS @ ST-RECORDING = if
-      ST-RECORDING ST-MISSED STATUS atomic-cas drop then ;
+      ST-RECORDING ST-MISSED STATUS atomic-cas drop then
+   exit ;
 
 : MISSED? ( -- bool ) STATUS @ ST-MISSED = ;
 

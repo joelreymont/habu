@@ -47,7 +47,11 @@ DYNAMIC-BUFFER DUMP-DB n
 : LESS-AT ( ^bool n n -- ) LESS swap ! ;
 : LESS-ONLY ( n n -- bool ) LESS ;
 : LESS-ONLY-AT ( ^bool n n -- ) LESS-ONLY swap ! ;
-: MAG ( n -- n ) dup 0< if negate then ;
+: MAG ( n -- n ) dup 0< if negate then exit ;
+: CLIP ( n -- n ) dup 0< if drop 0 exit then 1+ ;
+: CLIP-USE ( n -- n ) CLIP 2 * ;
+: SKEW ( n -- n ) dup 0< if negate exit else 2 * then 1+ ;
+: SKEW-USE ( n -- n ) SKEW 3 + ;
 : SUM-MAG ( n n -- n ) xor MAG 1+ ;
 : SUM-MAG-USE ( n n -- n ) SUM-MAG 2 * ;
 : MAG-ARMS ( n n -- n ) 0< if MAG else 1+ MAG then ;
@@ -126,7 +130,8 @@ private
    s" bl" s" flag left through a mention is a call" GE-EXPECT-OUT-HAS ;
 
 \ A copy word whose steps call a word lowers in its caller: its `xor` in place
-\ and one call, the inner word's, none of the copy word.
+\ and one call, the inner word's (MAG ends `exit ;`, so it stays a call), none
+\ of the copy word.
 : CHECK-CALL-STEP ( -- )
    [: s" CODE-DUMP-ARM64-TEST:SUM-MAG-USE" DUMP-BODY ;]
       GE-CAPTURE-ACTION
@@ -150,6 +155,22 @@ private
    s" tail call before exit" GE-EXPECT-OK
    s" bl" s" tail call before exit makes no call" GE-EXPECT-OUT-LACKS
    s" ret" 1 s" tail call before exit leaves one return" OUT-COUNT ;
+
+\ A copy word that branches and exits early lowers in its caller: its compare
+\ and branch in place, no call, each arm answering as its call does.
+: CHECK-BRANCH-STEPS ( -- )
+   [: s" CODE-DUMP-ARM64-TEST:CLIP-USE" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" branch steps" GE-EXPECT-OK
+   s" b.ge" s" branch steps' branch in the caller" GE-EXPECT-OUT-HAS
+   s" bl" s" branch steps without a call" GE-EXPECT-OUT-LACKS
+   [: s" CODE-DUMP-ARM64-TEST:SKEW-USE" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" branch steps with else" GE-EXPECT-OK
+   s" bl" s" branch steps with else without a call" GE-EXPECT-OUT-LACKS
+   -3 CLIP-USE 0 <>  4 CLIP-USE 10 <> or
+   -3 SKEW-USE 6 <> or  4 SKEW-USE 12 <> or
+   if s" branch steps answer as the call" GE-FAIL then ;
 
 \ The atomics lower in their caller, as the kernel's bodies: no call.
 : CHECK-ATOMICS ( -- )
@@ -296,6 +317,7 @@ public
    CHECK-FLAG-LEFT
    CHECK-CALL-STEP
    CHECK-TAIL-BY-PATH
+   CHECK-BRANCH-STEPS
    CHECK-FLOAT-BIND
    CHECK-READ-AGAIN
    CHECK-FLOAT-FETCH

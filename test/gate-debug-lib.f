@@ -180,7 +180,7 @@ variable GDB-CUT      \ GDB-AFTER's cut point
 \ link register; so does GDB-PASS's, a body its entry unit called, whose caller
 \ GDB-PASS-OUT is one too: its own caller's return lies four frame records
 \ out. A sample in memset names its callers on arm64 only: on x86-64 C names no
-\ caller. BURN-ONE and MID branch, so neither is copied into its caller.
+\ caller. BURN-ONE and MID end in `exit`, so neither is copied into its caller.
 : GDB-PROFILER-FFI-CHAIN ( -- )
    HB-TARGET-ARM64? 0= if exit then
    GE-HB-RESET
@@ -189,9 +189,9 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    s" package GDBFFI public PROCESS-SYMBOLS" GE-SRC-LINE
    s" FUNCTION: BURN-CALL memset ( ^u8 n n -- ^u8 ) ;FUNCTION" GE-SRC-LINE
    s" create GDBFFI-BUF 1048576 allot" GE-SRC-LINE
-   s" : BURN-ONE ( n -- ) 0< if exit then GDBFFI-BUF 0 1048576 BURN-CALL drop ;" GE-SRC-LINE
+   s" : BURN-ONE ( n -- ) 0< if exit then GDBFFI-BUF 0 1048576 BURN-CALL drop exit ;" GE-SRC-LINE
    s" : BURNER ( -- ) 20000 0 do i BURN-ONE loop ;" GE-SRC-LINE
-   s" : MID ( -- n ) BURNER 0 dup 0< if exit then 1+ ;" GE-SRC-LINE
+   s" : MID ( -- n ) BURNER 0 dup 0< if exit then 1+ exit ;" GE-SRC-LINE
    s" : SPIN ( n -- ) begin 1- dup 0= until drop ;" GE-SRC-LINE
    s" : RUN ( [ -- ] -- n ) execute 1 ;" GE-SRC-LINE
    s" : RUN1 ( n [ n -- n ] -- n ) execute ;" GE-SRC-LINE

@@ -6529,11 +6529,12 @@ HB-TARGET-LINUX? 0= [if]
    s" called by" w NOTE+ ;
 
 \ The fixture's first lines: DEEP throws a nonzero code, and LOW calls it, not
-\ as a tail call. Each chain word branches, so none is copied into its caller.
+\ as a tail call. DEEP throws and LOW ends in `exit`, so neither is copied
+\ into its caller.
 : CHAIN-FIXTURE ( -- )
    SB-RESET
    s" : DEEP ( n -- ) dup 0<> if throw then drop ;" SB-APPEND LF+
-   s" : LOW ( -- n ) -100011 dup 0<> if DEEP 1 exit then drop 0 ;" SB-APPEND LF+ ;
+   s" : LOW ( -- n ) -100011 dup 0<> if DEEP 1 exit then drop 0 exit ;" SB-APPEND LF+ ;
 
 \ The first offset of b in a, else -1.
 : OFFSET-OF ( str str -- n )
@@ -6560,7 +6561,7 @@ HB-TARGET-LINUX? 0= [if]
 : TEST-CALLED-BY ( -- )
    s" an uncaught throw notes the words that called its thrower" T-LABEL
    CHAIN-FIXTURE
-   s" : MID ( -- n ) LOW dup 0< if exit then 1 + ;" SB-APPEND LF+
+   s" : MID ( -- n ) LOW dup 0< if exit then 1 + exit ;" SB-APPEND LF+
    s" : TOP ( -- n ) MID 1 + ;" SB-APPEND LF+
    s" TOP drop" SB-APPEND LF+
    s" thrown-chain.f" FIXTURE!
@@ -6585,7 +6586,7 @@ HB-TARGET-LINUX? 0= [if]
    s" a call chain past 64 calls leaves out its middle" T-LABEL
    CHAIN-FIXTURE
    s" : R ( n -- n ) dup 0= if -100011 DEEP then 1 - recurse 1 + ;" SB-APPEND LF+
-   s" : OUTER ( -- n ) 100 R dup 0< if exit then 1 + ;" SB-APPEND LF+
+   s" : OUTER ( -- n ) 100 R dup 0< if exit then 1 + exit ;" SB-APPEND LF+
    s" : TOP ( -- n ) OUTER 1 + ;" SB-APPEND LF+
    s" TOP drop" SB-APPEND LF+
    s" thrown-chain-far.f" FIXTURE!

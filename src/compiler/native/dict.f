@@ -427,9 +427,12 @@ public
 \ Where unit j + 1 starts, j from 0, by trailer U.
 : UNIT-START ( n n -- n ) {: u:n j:n :}  u  u 4 + j 4 * + U32-AT - ;
 
-\ A step is its code, then its value: none for an operation (1 up to STEP-CALL); 8 bytes, low first, relocated in place, for STEP-ADDR's
+\ A step is its code, then its value: none for an operation (1 up to STEP-IF) or a branch step (STEP-IF, STEP-ELSE, STEP-THEN); 8 bytes, low first, relocated in place, for STEP-ADDR's
 \ address and STEP-CALL's entry, then its shape byte as UNIT-SHAPE's; else a signed LEB128. No version: a new meaning for a value needs a stage.
 0 constant STEP-LIT
+248 constant STEP-IF
+249 constant STEP-ELSE
+250 constant STEP-THEN
 251 constant STEP-CALL
 252 constant STEP-OPEN
 253 constant STEP-LOCAL
@@ -495,6 +498,15 @@ public
 \ Whether copy word rec's steps hold a call step.
 : HOLDS-CALL? ( ^n -- bool )
    false swap COPY-TRAILER [: drop nip STEP-CALL = or ;] EACH-ADDR-STEP ;
+
+\ Whether copy word rec's steps hold a branch step: every branch opens with STEP-IF.
+: HOLDS-BRANCH? ( ^n -- bool )
+   COPY-STEPS {: s:str :}
+   0 begin dup s STR:LEN < while
+      s swap STEP-NEXT {: op:n v:n next:n :}
+      op STEP-IF = if true exit then
+      next
+   repeat drop false ;
 
 \ ---- and the engine word a does> body leaves through --------------------------
 private

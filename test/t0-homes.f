@@ -51,19 +51,20 @@ private
    a60 + a61 + a62 + a63 + ;
 
 \ After `then` a's value waits in its home on the stack while b binds: b takes
-\ another home.
+\ another home. P1, DEAD-FIRST and DEAD-FIRST-LAST end in `exit`, so each is
+\ called and runs its own join, never copied into its caller.
 : P1 ( n n -- n )
    0= if drop 1000 exit else {: a:n :} a SPIN drop a 5 then
-   {: b:n :} b SPIN drop b + ;
+   {: b:n :} b SPIN drop b + exit ;
 
 \ The first arm leaves by `exit`, so `then` keeps the second's stack, where x's
 \ value waits in its home; no use follows, so the join ends the frame the
 \ second arm made and restores the caller's home.
 : DEAD-FIRST ( n -- n )
-   dup 0= if drop 0 exit else {: x:n :} x SPIN drop x then 1+ ;
+   dup 0= if drop 0 exit else {: x:n :} x SPIN drop x then 1+ exit ;
 
 : DEAD-FIRST-LAST ( n -- n )
-   dup 0= if drop 0 exit else {: x:n :} x SPIN drop x then ;
+   dup 0= if drop 0 exit else {: x:n :} x SPIN drop x then exit ;
 
 \ A niche MATCH is an `if` on its cell: the same join at `;MATCH`.
 : NICHE-DEAD-FIRST ( nullable<n> -- n )
@@ -119,7 +120,7 @@ public
    7 1 P1 12 T=
    s" tier 0's join that ends the frame keeps a home's value on the stack" T-LABEL
    5 AROUND-DEAD 777 T= 6 T=
-   s" tier 0's join before `;` keeps a home's value on the stack" T-LABEL
+   s" tier 0's join just before the return keeps a home's value on the stack" T-LABEL
    5 AROUND-LAST 777 T= 5 T=
    s" tier 0's niche MATCH join keeps a home's value on the stack" T-LABEL
    AROUND-NICHE 777 T= 6 T=

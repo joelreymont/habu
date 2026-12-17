@@ -59,9 +59,9 @@ create FS-REG $64 c, $48 c, $8B c, $C1 c,
 public
 : DUMP-IMM ( -- n ) $C3 ;
 : DUMP-EARLY ( n -- n ) dup 0= if drop 7 exit then drop 9 ;
-\ A branch keeps DUMP-TAIL from being a copy word, so the wrapper's call to it
+\ DUMP-TAIL ends in `exit`, so it is no copy word and the wrapper's call to it
 \ is a tail jump rather than its steps copied in.
-: DUMP-TAIL ( n -- n ) dup 0< if negate then ;
+: DUMP-TAIL ( n -- n ) dup 0< if negate then exit ;
 : DUMP-TAIL-WRAP ( n -- n ) DUMP-TAIL ;
 4 TYPED-BUFFER DUMP-TB n
 DYNAMIC-BUFFER DUMP-DB n
