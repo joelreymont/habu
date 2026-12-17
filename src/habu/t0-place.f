@@ -10,8 +10,8 @@
 \ epilogue, which ends the frame, before the way out emitted next or where
 \ FRAME-MADE turns false. BR+ files a branch, whose placeholder is its hole,
 \ and MARK and RESOLVE file the labels branches land on. When a branch lands on
-\ a unit's first placed instruction and the unit has a frame, CLOSE puts a NOP
-\ first: a breakpoint on the unit fires once per call, not on each arrival.
+\ a unit's first placed instruction and the target fills NOP-XT, CLOSE puts a
+\ NOP first: a breakpoint on the unit fires once per call, not on each arrival.
 \
 \ A native target's cells, lowest first: env cell, record cells, slots
 \ (REC-OFF, SLOT-OFF), from a base the target places; Wasm's slots are locals.
@@ -43,8 +43,8 @@ public
 \ a unit whose machine frame is n bytes; it runs once the frame is final,
 \ before the body is sized, and may patch RAW and set its cuts. PROLOGUE and
 \ EPILOGUE append the code that makes and ends that frame, inserted at each
-\ PRO+ and EPI+. NOP appends one no-op instruction, on a target whose frame
-\ can be made after a unit's start. The rest take placed offsets in OUT:
+\ PRO+ and EPI+. NOP, where filled, appends one no-op instruction. The rest
+\ take placed offsets in OUT:
 \ UNIT-PUT writes the call, or the tail branch when its flag is true, at the
 \ first n to the unit at the second, ADR-PUT puts the quotation address at the
 \ first n to the second, and BRANCH-PUT writes branch k
@@ -126,6 +126,7 @@ DYNAMIC-BUFFER QUOT-SITE n            \ the address in OUT that names each unit
 : PROLOGUE ( n ^VEC:vector<u8> -- ) SLOT PROLOGUE-XT @ execute ;
 : EPILOGUE ( n ^VEC:vector<u8> -- ) SLOT EPILOGUE-XT @ execute ;
 : NOP ( ^VEC:vector<u8> -- ) SLOT NOP-XT @ FILLED execute ;
+: NOP? ( -- bool ) SLOT NOP-XT @ CALLABLE>N 0<> ;
 : UNIT-PUT ( n n bool -- ) SLOT UNIT-PUT-XT @ execute ;
 : ADR-PUT ( n n -- ) SLOT ADR-PUT-XT @ execute ;
 : BRANCH-LEN ( n n -- n ) SLOT BRANCH-LEN-XT @ execute ;
@@ -315,7 +316,7 @@ public
    PRO 0 VEC:RESIZE  bytes PRO PROLOGUE
    EPI 0 VEC:RESIZE  bytes EPI EPILOGUE
    PRO VEC:COUNT  EPI VEC:COUNT  ['] BRANCH-LEN RELAX:SIZE
-   PRO VEC:COUNT 0<>  FIRST-LANDED? and if OUT NOP then
+   NOP?  FIRST-LANDED? and if OUT NOP then
    OUT-OFF BODY-AT !
    RAW OUT PRO VEC:BYTES EPI VEC:BYTES RELAX:COPY
    FILE-ADDRS FILE-CALLS PUT-UNITS PUT-BRANCHES ;

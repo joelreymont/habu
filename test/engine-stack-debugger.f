@@ -91,6 +91,11 @@ package STACK-LIFECYCLE-TEST
    OUT OUTLEN @ >str s" 42" STR:CONTAINS? TTRUE
    OUT OUTLEN @ >str s" 10" STR:CONTAINS? TTRUE
    DEBUGGER-HITS 2 T=
+   s" persistent breakpoint on a leaf that opens with a loop fires once per call" T-LABEL
+   s" require src/habu/debug.f package PBP : DOWN ( n -- n ) BEGIN dup 0 > WHILE 1- REPEAT exit ; ' DOWN DEBUG:BP* : GO ( -- ) 3 DOWN . 2 DOWN . ; GO ;package"
+   CHILD-RC 0 T=
+   OUT OUTLEN @ >str S\" 0\n0\n" T$=
+   DEBUGGER-HITS 2 T=
    s" eight persistent breakpoints, each resuming at its own slot" T-LABEL
    S\" require src/habu/debug.f package PBP : INC ( n -- n ) 1+ exit ; : KEEP ( n -- n ) exit ; : TWICE ( n -- n ) dup + exit ; : CALLS ( n -- n ) INC 2 * ; : QUOT ( -- [ -- ] ) [: s\" q\" type ;] ; : HOP ( n -- n ) INC ; : HOP2 ( n -- n ) TWICE ; : LESS ( n -- n ) 1- exit ; : DROPS ( n n -- n ) drop exit ; ' QUOT DEBUG:BP* ' HOP DEBUG:BP* ' HOP2 DEBUG:BP* ' TWICE DEBUG:BP* ' CALLS DEBUG:BP* ' KEEP DEBUG:BP* ' LESS DEBUG:BP* 1 ' DROPS DEBUG:BPN : ONCE ( n -- ) KEEP TWICE HOP HOP2 CALLS LESS 0 DROPS . QUOT execute ; : GO ( -- ) 1 ONCE 2 ONCE 3 ONCE ; GO ;package"
    CHILD-RC 0 T=
