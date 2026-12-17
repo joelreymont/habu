@@ -12,6 +12,8 @@ variable TA-Y
 variable TA-Z
 variable TA-P
 variable TA-D
+variable TA-Q
+variable TA-R
 
 \ Thirteen values leave one free vreg, so TA-X's fetch writes over its address and the second
 \ mention builds it again; `execute` keeps WRITTEN from being replayed.
@@ -35,6 +37,18 @@ variable TA-D
    endcase
    TA-P @ >r 2drop 2drop 2drop 2drop 2drop 2drop 2drop r> ;
 
+\ The loop's head keeps TA-Q's address; an odd round's thirteen values leave only its vreg
+\ free, so TA-R's address goes there and the back edge builds TA-Q's again.
+: OVERRUN ( n -- n )
+   TA-Q @ swap begin
+      swap TA-Q @ + swap
+      dup 1 and 0<> if
+         dup 2 * dup 3 * dup 4 * dup 5 * dup 6 * dup 7 * dup 8 * dup 9 * dup 10 *
+         dup 11 * dup 12 *  TA-R NULL-PTR -  + + + + + + + + + + +
+         rot + swap
+      then
+   1- dup 0= until drop ;
+
 \ A copy word whose replay builds TA-D's address twice.
 : TA-DOWN ( -- ) TA-D @ 1 - TA-D ! ;
 : DOWNED ( -- n ) TA-DOWN TA-DOWN TA-D @ ;
@@ -52,6 +66,10 @@ public
    s" tier 0's `case` join keeps no address an arm's end writes over" T-LABEL
    1 2 3 4 5 6 7 8 9 10 11 12 13 1 ['] CASED execute 1111 T=
    1 2 3 4 5 6 7 8 9 10 11 12 13 2 ['] CASED execute 1111 T=
+   1000 TA-Q !
+   s" tier 0's loop head keeps no address an arm wrote over" T-LABEL
+   3 ['] OVERRUN execute
+   522956312 4 *  4000 +  TA-R NULL-PTR - 2 * +  T=
    10 TA-D !
    s" tier 0 keeps an address a replay builds twice" T-LABEL
    DOWNED 8 T= ;

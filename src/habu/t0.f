@@ -324,10 +324,10 @@ variable DEAD                        \ nonzero: the fallthrough is unreachable
 \ loop's head and exit keep their values in registers: the opener records a
 \ layout (SNAPSHOT, every entry in a vreg of its own) and each joining path
 \ reconciles to it (RECONCILE); a loop whose body calls nothing keeps the cells
-\ of the locals it reads in vregs across its head too (THE LOOP HEADS). Every
-\ call that returns spills the virtual stack but the cells its callee takes in
-\ registers (THE PASS LAYOUT), and every `case` and MATCH join spills it whole,
-\ so those paths meet with it empty.
+\ of the locals it reads and the data addresses it mentions in vregs across its
+\ head too (THE LOOP HEADS). Every call that returns spills the virtual stack
+\ but the cells its callee takes in registers (THE PASS LAYOUT), and every `case`
+\ and MATCH join spills it whole, so those paths meet with it empty.
 \ Entries may share a vreg (`dup`, `over`, a wide move's cell), and a vreg is
 \ free only once no entry holds it (RELEASE). An operation that writes in place
 \ takes the entry through OWN, which copies a shared vreg first; a whole overwrite
@@ -1559,15 +1559,15 @@ variable PENDING
 \ ---- loop heads ----------------------------------------------------------------
 \ THE LOOP HEADS. A loop's head is reached by its entry and its back edges only.
 \ When no token before its closer becomes a call (LEAF-CLOSER), the head keeps
-\ the facts of the cells of locals the loop reads that are in integer vregs
-\ outside its layout, at a `do` head leaving two such vregs for the closer's
-\ step and scratch; CACHED is cut to them and the head's structure keeps them
-\ (HEAD-FACTS). Each live back edge, after RECONCILE, makes each that no
-\ longer holds hold again, writing only its vreg (HEAD-RESTORE), so both
-\ arrivals bring them; after a call CALLS? missed that is every one, which
-\ costs loads, never a value. A read of a kept cell is no last read
-\ (READ-AGAIN?): the back edge would load it again. Any other loop keeps no
-\ facts at its head.
+\ the facts of the cells of locals the loop reads and of the data addresses its
+\ tokens mention (MENTIONS?) that are in integer vregs outside its layout, at a
+\ `do` head leaving two such vregs for the closer's step and scratch; CACHED is
+\ cut to them and the head's structure keeps them (HEAD-FACTS). Each live back
+\ edge, after RECONCILE, makes each that no longer holds hold again, writing
+\ only its vreg (HEAD-RESTORE), so both arrivals bring them; after a call
+\ CALLS? missed that is every one, which costs loads and builds, never a value. A read of
+\ a kept cell is no last read (READ-AGAIN?): the back edge would load it again.
+\ Any other loop keeps no facts at its head.
 : KEPT-MASK ( n -- n ) {: k:n :}
    k CS-KEPT @ 0= if 0 exit then
    k CACHE-MASK @ ;
@@ -1580,18 +1580,47 @@ variable PENDING
    1 v lshift ;
 
 EXPORT CHECKER-TAPE:K-LOCAL-REF
+EXPORT CHECKER-TAPE:K-CALL
+EXPORT CHECKER-TAPE:K-NAME
 
-\ The vregs holding a cell token j, a local's read, takes; a local not yet
-\ bound holds none.
+\ The compiled reference code record rec offers, 0 for a retired record.
+: REC-START ( ^n -- n ) {: rec:^ :}
+   rec XREF-RETIRED? if 0 exit then
+   rec XREF-START ;
+
+\ Whether token t pushes data address v: a variable's name, or a copy word's
+\ whose steps build it.
+: MENTIONS? ( n n -- bool ) {: t:n v:n :}
+   t TOKEN-KIND @ {: kind:n :}
+   kind K-NAME =  kind K-CALL = or 0= if false exit then
+   t TOKEN-A0 @ {: r:n :}
+   r 0< if false exit then
+   r XREF-REC {: rec:^ :}
+   rec XREF-FLAGS DKIND:MASK and DKIND:ADDR = if
+      rec REC-START COMP-BODY:ADDRESS NDICT:BOUND-VALUE v = exit
+   then
+   rec NDICT:COPY? 0= if false exit then
+   false  rec NDICT:COPY-TRAILER [: nip v = or ;] NDICT:EACH-ADDR-STEP ;
+
+\ The vregs holding a data address token j mentions.
+: ADDR-BITS ( n -- n ) {: j:n :}
+   0  EMIT-VREGS 0 ?do
+      1 i lshift CACHED @ and 0<>  i CACHE-KEY @ KEY-ADDR 0 >=  and if
+         j  i CACHE-KEY @ KEY-ADDR  MENTIONS? if 1 i lshift or then
+      then
+   loop ;
+
+\ The vregs holding a cell token j, a local's read, takes, or a data address it
+\ mentions; a local not yet bound holds none.
 : READ-BITS ( n -- n ) {: j:n :}
-   j TOKEN-KIND @ K-LOCAL-REF <> if 0 exit then
+   j TOKEN-KIND @ K-LOCAL-REF <> if j ADDR-BITS exit then
    j TOKEN-A0 @ {: seq:n :}
    READER @ 0<  seq BINDS @ >= and if 0 exit then
    j TOKEN-OFF @ {: at:n :}
    0  seq at LOCAL-CELLS 0 ?do  seq i at LOCAL-KEY KEY-BIT or  loop ;
 
-\ The vregs holding a cell a local read in tokens from .. to-1 takes, a
-\ quotation's there included, which its `[:` reads into its record.
+\ READ-BITS of tokens from .. to-1, a quotation's included: its `[:` reads its
+\ locals' cells into its record.
 : READ-MASK ( n n -- n ) {: from:n to:n :}
    0  to from ?do i READ-BITS or loop ;
 
@@ -1611,11 +1640,13 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    CACHED !
    k CACHE-KEEP  1 k CS-KEPT ! ;
 
-\ Vreg v made to hold the cell of key: copied from a vreg holding it, else loaded.
+\ Vreg v made to hold the cell or data address of key: copied from a vreg
+\ holding it, else loaded or built.
 : RESTORE ( n vreg -- ) {: key:n v:vreg :}
    key KEY-VREG {: h:n :}
    h v VREG>N = if exit then
    h 0 >= if  v h >VREG EMIT-MOV  v key CACHE-FILE  exit then
+   key KEY-ADDR dup 0 >= if v EMIT-ADDR-DATA exit then drop
    key 0< if v key invert EMIT-ENV-LOAD exit then
    v key EMIT-SLOT-LOAD ;
 
@@ -1962,12 +1993,6 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
 : 2TOR ( -- ) SWAP-OP PAIR-CELLS TOR-CELLS ;
 : 2RFROM ( -- ) PAIR-CELLS RFROM-CELLS  WS-SWAP SWAP-OP WS-SWAP ;
 : 2RFETCH ( -- ) PAIR-CELLS RFETCH-CELLS  WS-SWAP SWAP-OP WS-SWAP ;
-
-\ The code record rec offers a compiled reference, or 0: a retired record's
-\ code nothing reaches (src/compiler/native/dict.f REC-CODE).
-: REC-START ( ^n -- n ) {: rec:^ :}
-   rec XREF-RETIRED? if 0 exit then
-   rec XREF-START ;
 
 : DO-TICK ( n -- ) {: r:n :}
    ORD @ TOKEN$ {: tok:str :}
@@ -2328,9 +2353,6 @@ variable CLAUSE-ORD                 \ the checker's ordinal of the clause's firs
 
 \ Whether record r is a `CAST:` word's, whose call compiles nothing.
 : CAST-REC? ( n -- bool ) XREF-REC XREF-FLAGS DKIND:MASK and DKIND:CAST = ;
-
-EXPORT CHECKER-TAPE:K-CALL
-EXPORT CHECKER-TAPE:K-NAME
 
 : CAST-TOKEN? ( n -- bool ) {: k:n :}
    k TOKEN-KIND @ {: kind:n :}
@@ -2779,24 +2801,12 @@ EXPORT CHECKER-TAPE:K-IS
    dk DKIND:VAL =  dk DKIND:ADDR = or if false exit then
    k MEMBER? 0= ;
 
-\ Whether token t pushes data address v: a variable's name, or a copy word's
-\ whose steps build it.
-: MENTIONS? ( n n -- bool ) {: t:n v:n :}
-   t TOKEN-KIND @ {: kind:n :}
-   kind K-NAME =  kind K-CALL = or 0= if false exit then
-   t TOKEN-A0 @ {: r:n :}
-   r 0< if false exit then
-   r XREF-REC {: rec:^ :}
-   rec XREF-FLAGS DKIND:MASK and DKIND:ADDR = if
-      rec REC-START COMP-BODY:ADDRESS NDICT:BOUND-VALUE v = exit
-   then
-   rec NDICT:COPY? 0= if false exit then
-   false  rec NDICT:COPY-TRAILER [: nip v = or ;] NDICT:EACH-ADDR-STEP ;
-
 \ Whether a token of the unit after token j, before the first that becomes a
-\ call, mentions data address v, where the target keeps addresses.
+\ call, mentions data address v, or an open loop's head keeps v (THE LOOP
+\ HEADS), where the target keeps addresses.
 : ADDR-AGAIN? ( n n -- bool ) {: v:n j:n :}
    EMIT-KEEPS-ADDR? 0= if false exit then
+   CS-N @ 0 ?do  i v ADDR-KEY KEEPS? if true unloop exit then  loop
    j NEXT-OWN begin dup UNIT-TOKEN? while
       dup CALLS? if drop false exit then
       dup v MENTIONS? if drop true exit then
