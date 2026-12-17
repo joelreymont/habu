@@ -3509,6 +3509,11 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
    loop
    false ;
 
+\ Whether a given step is a call step.
+: GIVEN-CALLS? ( -- bool )
+   GIVEN-N @ 0 ?do i GIVEN-OP @ NDICT:STEP-CALL = if true unloop exit then loop
+   false ;
+
 \ Whether the steps in GIVEN-OP end in a compare no branch takes, so their
 \ replay leaves a flag.
 : FLAG-LEFT? ( -- bool )
@@ -3902,7 +3907,7 @@ EXPORT CHECK:WF-N@
    \ calls a mention FLAG-LEFT? answers, so it records as that call.
    r REPLAYED? if
       \ A hop call of a copy word holding a call stays one: the call may throw the code on.
-      hop r XREF-REC NDICT:HOLDS-CALL? and 0= if  FLAG-LEFT? if LOSE then  loc REPLAY exit then
+      hop GIVEN-CALLS? and 0= if  FLAG-LEFT? if LOSE then  loc REPLAY exit then
    then
    hop if LOSE to loc at HOP-CALL exit then
    r XREF-REC to CALL-ENTRY {: in:n n:n m:n :}
