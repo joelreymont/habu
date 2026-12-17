@@ -46,7 +46,7 @@ HB-TARGET-WASM? HB-TARGET-WINDOWS? or [if]
    {: st:^ p:^ old:n new:n :}
    p old new BLOCK-HEAP:REFIT if p exit then
    new BLOCK-HEAP:TAKE {: moved:^ :}
-   p moved old BYTE-COPY
+   p moved old new min BYTE-COPY
    p BLOCK-HEAP:FREE
    moved ;
 

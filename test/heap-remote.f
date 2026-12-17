@@ -385,9 +385,10 @@ TASK:SEMAPHORE GO                   \ the task may end
    GO TASK:SIGNAL-SEM
    WORKER-A TASK:JOIN JOIN-CODE 0 T=
    TAKEN TASK:SEMAPHORE-DESTROY  GO TASK:SEMAPHORE-DESTROY
-   s" REFIT within a large block's mapping holds, past it does not" T-LABEL
+   s" REFIT holds within a large block's mapping, not past it or to fewer pages" T-LABEL
    BIG-P @ N>P BIG BIG 4096 + BLOCK-HEAP:REFIT TTRUE
    BIG-P @ N>P BIG 4096 + BIG $10000 + BLOCK-HEAP:REFIT 0= TTRUE
+   BIG-P @ N>P BIG 4096 + 64 BLOCK-HEAP:REFIT 0= TTRUE
    s" a large block taken in one task is freed in another" T-LABEL
    ['] FREE-BIG WORKER-B TASK:ACTIVATE
    WORKER-B TASK:JOIN JOIN-CODE 0 T= ;

@@ -274,9 +274,12 @@ CAST: >TABLE ( ^u8 -- ^nullable<header> )
    0 end BLOCK-SIZE !
    b ;
 
+\ The bytes of the mapping that holds a block of a size.
+: MAPPING ( n -- n ) HEAD + PAGE-MASK + PAGE-MASK invert and ;
+
 \ A block in a mapping of its own; it reads zero.
 : MAP-BLOCK ( n -- ^u8 )
-   HEAD + PAGE-MASK + PAGE-MASK invert and {: bytes:n :}
+   MAPPING {: bytes:n :}
    bytes map-anon 0< if
       drop bytes s" a heap block" REJECTION:MAP-PASS
    then >BLOCK {: b:^ :}
@@ -595,14 +598,14 @@ public
 
 
 \ Whether p's block, of old bytes, holds new where it lies, the added bytes
-\ zeroed. Only the running heap's block grows; a mapped one has its mapping.
+\ zeroed; a mapped block holds only a size that maps as many pages.
 : REFIT ( ^u8 n n -- bool )
    {: p:^ old:n new:n :}
    new MOST > if false exit then
    p OWNER {: b:^ :}
    new ROUND {: want:n :}
    b MAPPED? if
-      b MAPPED-SIZE
+      want MAPPING  b MAPPED-SIZE HEAD +  <> if false exit then
    else
       OWN@ MATCH nullable
          none OF ENDOF
@@ -610,9 +613,8 @@ public
             h b MINE? if h b want ABSORB  h b want TRIM then
          ENDOF
       ;MATCH
-      b SIZE-OF
+      want b SIZE-OF > if false exit then
    then
-   want < if false exit then
    new old > if p old + new old - >span ARENA-ZERO then
    true ;
 
