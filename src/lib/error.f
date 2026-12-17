@@ -410,6 +410,8 @@ require src/os/env-base.f
 \ src/lib/sparql-term.f.
 \ Cloudflare's check cleared with Chrome (package CLEARANCE): -10290..-10299,
 \ minted in src/lib/browser/clearance.f.
+\ Constrained Delaunay triangulation (package DELAUNAY): -10300..-10309,
+\ minted in src/lib/delaunay.f.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST

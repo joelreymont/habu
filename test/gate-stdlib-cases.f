@@ -890,6 +890,12 @@ SUITE triangle
    src/lib/triangle-test.f
 ;SUITE
 
+\ Constrained Delaunay triangulations against the properties that define
+\ them.
+SUITE delaunay
+   src/lib/delaunay-test.f
+;SUITE
+
 \ The stretch of a segment inside an axis-aligned box.
 SUITE box
    src/lib/box-test.f
