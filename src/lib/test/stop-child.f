@@ -42,7 +42,8 @@ SHOW-CAP BUFFER: SHOW-BUF
 
 public
 
-\ How long a child that answers SIGTERM may take to end of it.
+\ How long SEND watches a child that must not end of SIGTERM: a window for an
+\ ending that does not come, which load cannot make come sooner.
 1000 constant BOUND-MS
 
 \ A hang deadline, not a speed: a case that asserts how its child ended, not
@@ -62,7 +63,7 @@ public
    s" the stop child is ready" T-LABEL
    READY-U T= ;
 
-\ SIGTERM to the parked child, and how it ended within the bound.
+\ SIGTERM to the parked child, and how it ended within BOUND-MS.
 : SEND ( -- PROCESS:ending )
    TERM-SENT
    PROCESS:PID @ >PID BOUND-MS >MS PROCESS:WAIT-BOUNDED ;

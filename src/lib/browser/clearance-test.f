@@ -90,13 +90,16 @@ EXPORT CLEARANCE:COMMAND-MS
 $7F000001 constant LOOPBACK
 500 constant IDLE-MS
 20000 constant LIMIT-MS                 \ far past a local challenge's reload, well short of COMMAND-MS
-\ Chrome sleeps SLOW-S before it starts, past LATE-MS, so a limit started
-\ before the launch ends before the navigation. COMMAND-MS leaves a starved
-\ Chrome ample time to start after the sleep, and LATE-MS ample time for a
-\ starved host's navigation of /open, measured at up to about 2 s at load
-\ 80-180.
-6 constant SLOW-S
-5000 constant LATE-MS
+\ LATE's window. Chrome sleeps SLOW-S before it starts, past LATE-MS, so a
+\ limit started before the launch ends before the navigation; the navigation
+\ of /open must end within LATE-MS; and the sleep and Chrome's start after it
+\ both fall in the first command's wait, so SLOW-S plus that start must stay
+\ under COMMAND-MS, 30 s, which the product sets and a test does not. At load
+\ 108-139 Chrome took up to 10.3 s to start after the sleep, and the
+\ navigation with Chrome's close up to 6.8 s: 10 s and 11 s leave about 19 s
+\ for the start, past both by 1.5 to 2 times, the most COMMAND-MS allows.
+11 constant SLOW-S
+10000 constant LATE-MS
 1500 constant BOX-MS
 256 constant SEEN-CAP
 4096 constant BODY-CAP

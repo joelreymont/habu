@@ -498,8 +498,25 @@ PROCESS:NO-FD FEED-WR !
    s\" `\n\n" SB-APPEND
    SB$ ;
 
+\ The bytes of the kill's lines (TREE-LINE?) that lead the text: the kill of
+\ the verifier's tree comes before check.f relays a byte, so its lines can only
+\ lead the log.
+: TREE-LEAD ( str -- n ) {: head:str :}
+   head STR:LEN {: whole:n :}
+   head begin dup TREE-LINE? while 10 STR:CUT drop nip repeat
+   STR:LEN whole swap - ;
+
+\ The bytes of the kill's lines that lead stderr, read from its head.
+: LOG-LEAD ( -- n )
+   LOG$ FS:FILE-SIZE LOG-CAP min {: head:n :}
+   LOG$ 0 LOG-TEXT head FS:READ-AT
+   LOG-TEXT head >str TREE-LEAD ;
+
 \ The pre-pass's verifier child writes past its capture: check.f relays the
 \ stderr it captured, ends its line, and closes with one record, exit 69.
+\ stderr is asserted less the kill's lines that lead it (LOG-LEAD): a host that
+\ holds the killed verifier in the kernel adds one, and how fast the kill ends
+\ is no claim of this case.
 : TRUNCATED-BODY ( -- )
    STANDIN-WRITE
    CHECK-BEGIN
@@ -513,7 +530,7 @@ PROCESS:NO-FD FEED-WR !
    TRUNCATED-RECORD$ {: r:str :}
    LOG$ FS:FILE-SIZE {: size:n :}
    s" truncated: stderr is the captured stderr, a newline and one record" T-LABEL
-   size  VERIFY-ERR-CAP 1+ r STR:LEN +  T=
+   size  LOG-LEAD VERIFY-ERR-CAP + 1+ r STR:LEN +  T=
    s" truncated: the record ends stderr" T-LABEL
    LOG$ size r STR:LEN - LOG-TEXT r STR:LEN FS:READ-AT
    LOG-TEXT r STR:LEN >str r T$=
@@ -533,7 +550,10 @@ PROCESS:NO-FD FEED-WR !
    SB$ ;
 
 \ A program that prints past the run's stdout capture: check.f ends with one
-\ record naming that code, the overflow and the stdout bound.
+\ record naming that code, the overflow and the stdout bound. The record is
+\ asserted less the kill's own lines (LOG-RECORDS$), as LATE's is: a host that
+\ holds the killed run in the kernel adds one, and how fast the kill ends is no
+\ claim of this case.
 : LOUD-BODY ( -- )
    LOUD$ s\" : LOUD ( -- ) 40000 0 do [char] x emit loop ;\nLOUD\n"
    FS:WRITE-ALL
@@ -545,8 +565,7 @@ PROCESS:NO-FD FEED-WR !
    s" loud: check.f exits its rejection status" T-LABEL
    CHECK-REAP PROCESS:STATUS>RC RC>N 70 T=
    s" loud: stderr is the stdout record alone" T-LABEL
-   LOG-TEXT LOG$ LOG-TEXT LOG-CAP FS:READ-ALL >str
-   LOUD-RECORD$ T$= ;
+   LOG-RECORDS$ LOUD-RECORD$ T$= ;
 
 : QUOTED-RECORD$ ( -- str )
    QUOTED$ SOURCE-ROOT:CANON-OS drop {: p:str :}

@@ -1934,22 +1934,28 @@ TASK:MIN-STACK TASK:TASK READY-TASK
    s" --" PROC-ARGV+  mode PROC-ARGV+  SILENT-PORT @ FMT:INT$ PROC-ARGV+
    TEST-STOP-CHILD:START ;
 
+\ The child parks in AWAIT on a listener that never answers, so dying of the
+\ signal within HANG-MS shows the signal ended it; how fast is no claim, the
+\ host's load sets it.
 : STOP-ENDS ( -- )
    s" stop" STOP-START
-   TEST-STOP-CHILD:SEND {: e:PROCESS:ending :}
-   s" a SIGTERM ends a child parked in AWAIT of that signal, within a second"
-   T-LABEL
+   TEST-STOP-CHILD:SEND-ENDS {: e:PROCESS:ending :}
+   s" a SIGTERM ends a child parked in AWAIT of that signal" T-LABEL
    e TEST-STOP-CHILD:SIGNAL-OF SIGNAL:SIGTERM =
    dup TTRUE TEST-STOP-CHILD:SHOW
    e TEST-STOP-CHILD:END ;
 
+\ The child's exit 0 after its own checks is the claim; the shutdown after
+\ them is timed by HANG-MS alone.
 : STOP-THROWS ( -- )
    s" throw" STOP-START
-   TEST-STOP-CHILD:SEND {: e:PROCESS:ending :}
+   TEST-STOP-CHILD:SEND-ENDS {: e:PROCESS:ending :}
    s" a hook that throws leaves AWAIT and the child's own checks pass" T-LABEL
    e TEST-STOP-CHILD:EXIT-OF 0 = dup TTRUE TEST-STOP-CHILD:SHOW
    e TEST-STOP-CHILD:END ;
 
+\ BOUND-MS is the window watched for an ending that must not come: load only
+\ makes the child slower to end, never quicker.
 : STOP-DEAF ( -- )
    s" deaf" STOP-START
    TEST-STOP-CHILD:SEND {: e:PROCESS:ending :}
