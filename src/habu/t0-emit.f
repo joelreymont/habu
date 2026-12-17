@@ -199,14 +199,18 @@ ARCHES TYPED-BUFFER EMIT-IREGS-N n
 \ ---- the cells vregs hold ------------------------------------------------------
 \ A vreg is unknown or holds a cell, allocated or free: frame slot k, whose key is
 \ k, or cell n of the record the unit was called with, whose key is n invert; or
-\ it holds data address v, whose key is v ADDR-KEY.
-\ EMIT-SLOT-STORE, EMIT-SLOT-LOAD and EMIT-ENV-LOAD: the vreg holds the cell, and
-\ EMIT-ADDR-DATA the address, and the vreg that held it is unknown. Any other
+\ it holds data address v, whose key is v ADDR-KEY; or an integer vreg holds the
+\ innermost open counted level's limit, whose key is LIMIT-KEY.
+\ EMIT-SLOT-STORE, EMIT-SLOT-LOAD and EMIT-ENV-LOAD: the vreg holds the cell,
+\ EMIT-ADDR-DATA the address and EMIT-LOOP-LIMIT the limit, and the vreg that
+\ held it is unknown; EMIT-LOOP-PUSH files the limit on its limit's vreg where
+\ that holds nothing and the target reads the limit from a vreg. Any other
 \ EMIT- word that writes a vreg makes it unknown (WRITES); so does a local's
 \ last read, in its unit's text or a replay's steps, for the vreg the read
 \ pushes unless an open loop's head keeps the cell, and the push of an address
 \ built for one mention. A call, a tail, a return, a counted loop's exit and a unit's
-\ start: every vreg is unknown; a branch's fallthrough changes none.
+\ start: every vreg is unknown; EMIT-LOOP-PUSH and EMIT-LOOP-POP: the vreg that
+\ held the limit is; a branch's fallthrough changes none.
 \
 \ These are the facts. Any other label's facts are those all its live arrivals
 \ share: a branch's are the facts where it leaves, which an entry keeps, and
@@ -220,12 +224,13 @@ DYNAMIC-BUFFER CACHE-MASK n           \ entry k's CACHED, or NO-ARRIVAL
 DYNAMIC-BUFFER CACHE-KEYS n           \ entry k's CACHE-KEY from k*EMIT-VREGS
 -1 constant NO-ARRIVAL                \ an entry no arrival has reached
 
-\ A data address's key lies past every slot's and home's.
+\ A data address's key lies past every slot's and home's, and past the limit's.
 1 62 lshift constant ADDR-KEY0
+1 60 lshift constant LIMIT-KEY
 
 : ADDR-KEY ( n -- n ) ADDR-KEY0 + ;
 
-\ The data address of key k, or -1 for a cell's.
+\ The data address of key k, or -1 for a cell's or the limit's.
 : KEY-ADDR ( n -- n ) {: k:n :}
    k ADDR-KEY0 < if -1 exit then
    k ADDR-KEY0 - ;
@@ -235,8 +240,8 @@ DYNAMIC-BUFFER CACHE-KEYS n           \ entry k's CACHE-KEY from k*EMIT-VREGS
 : CACHE-DROP ( vreg -- )
    1 swap VREG>N lshift invert CACHED @ and CACHED ! ;
 
-\ The vreg that holds the cell or address of key k, or -1; no two hold the same
-\ one.
+\ The vreg that holds the cell, address or limit of key k, or -1; no two hold
+\ the same one.
 : KEY-VREG ( n -- n ) {: k:n :}
    0 CACHED @ begin dup 0<> while
       dup 1 and 0<> if over CACHE-KEY @ k = if drop exit then then
@@ -819,13 +824,29 @@ ARCHES TYPED-BUFFER EMIT-LEAVE,-XT [ -- ]
 ARCHES TYPED-BUFFER EMIT-LOOP-NEXT-XT [ vreg -- ]
 ARCHES TYPED-BUFFER EMIT-LOOP-STEP-XT [ vreg vreg -- ]
 ARCHES TYPED-BUFFER EMIT-LOOP-CLOSE-XT [ -- ]
+ARCHES TYPED-BUFFER EMIT-LOOP-LIMIT-XT [ vreg -- ]
 
 \ The DO/LOOP frames live on the DATA loop stack, where `j`, catch and tier 0 find
 \ them through LOOPSP-CELL; each target's T0 states a frame's layout.
 
+\ Whether the target fills EMIT-LOOP-LIMIT: only where its closers read the
+\ limit from its vreg and that saves more than one instruction a turn.
+: EMIT-LOOP-LIMIT? ( -- bool ) CUR @ EMIT-LOOP-LIMIT-XT @ CALLABLE>N 0<> ;
+
+\ The innermost frame's limit into the vreg.
+: EMIT-LOOP-LIMIT ( vreg -- ) {: v:vreg :}
+   v WRITES  v CUR @ EMIT-LOOP-LIMIT-XT @ FILLED execute
+   v LIMIT-KEY CACHE-FILE ;
+
 \ Push a loop's frame, starting at s with limit l; pop the innermost frame.
-: EMIT-LOOP-PUSH ( vreg vreg -- ) CUR @ EMIT-LOOP-PUSH-XT @ execute ;
-: EMIT-LOOP-POP ( -- ) CUR @ EMIT-LOOP-POP-XT @ execute ;
+: EMIT-LOOP-PUSH ( vreg vreg -- ) {: s:vreg l:vreg :}
+   LIMIT-KEY KEY-VREG dup 0< if drop else >VREG CACHE-DROP then
+   s l CUR @ EMIT-LOOP-PUSH-XT @ execute
+   EMIT-LOOP-LIMIT? 0= if exit then
+   1 l VREG>N lshift CACHED @ and 0= if l LIMIT-KEY CACHE-FILE then ;
+: EMIT-LOOP-POP ( -- )
+   LIMIT-KEY KEY-VREG dup 0< if drop else >VREG CACHE-DROP then
+   CUR @ EMIT-LOOP-POP-XT @ execute ;
 
 \ The index of the innermost frame and of the one outside it into the vreg.
 : EMIT-LOOP-I ( vreg -- )

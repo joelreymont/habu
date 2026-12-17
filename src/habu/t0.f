@@ -612,7 +612,8 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
 \ Entry k, whose vreg is of the other class, copied into a vreg of class fl,
 \ and every entry holding the old vreg at offset 0 moved with it. The copy holds
 \ the cell the old vreg held, so a later read of that local takes the copy, and a
-\ frame slot reloads in fl; an address stays with the old vreg, an integer one.
+\ frame slot reloads in fl; an address or the limit stays with the old vreg, an
+\ integer one.
 \ The entry holds no vreg of class fl, so ALLOC evicts nothing and k stays put.
 : CROSS ( n bool -- vreg ) {: k:n fl:bool :}
    k VS-VAL @ {: rn:n :}
@@ -620,7 +621,7 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
    d rn >VREG EMIT-MOV
    1 rn lshift CACHED @ and 0<> if
       rn CACHE-KEY @ {: key:n :}
-      key KEY-ADDR 0< if
+      key LIMIT-KEY < if
          d key CACHE-FILE
          key 0 >= if fl key SLOT-FL! then
       then
@@ -1567,13 +1568,15 @@ variable PENDING
 \ `do` head leaving two such vregs for the closer's step and scratch. Where the
 \ target keeps addresses, the entry also builds each data address the loop's own
 \ tokens mention that no vreg holds into a free vreg, while two others stay free
-\ for the body (HEAD-ADDR). CACHED is cut to them and the head's structure keeps
-\ them (HEAD-FACTS). Each live back edge, after RECONCILE, makes each that no
-\ longer holds hold again, writing only its vreg (HEAD-RESTORE), so both
-\ arrivals bring them; after a call CALLS? missed that is every one, which costs
-\ loads and builds, never a value. A read of a kept cell is no last read
-\ (READ-AGAIN?): the back edge would load it again.
-\ Any other loop keeps no facts at its head.
+\ for the body (HEAD-ADDR). A `do` head where the target reads the limit from a
+\ vreg (EMIT-LOOP-LIMIT?) keeps the limit too, before those addresses, in the
+\ vreg holding it or one it is copied or loaded into, on the same terms
+\ (HEAD-LIMIT). CACHED is cut to them and the head's structure keeps them
+\ (HEAD-FACTS). Each live back edge, after RECONCILE, makes each that no longer
+\ holds hold again, writing only its vreg (HEAD-RESTORE), so both arrivals bring
+\ them; after a call CALLS? missed that is every one, which costs loads and
+\ builds, never a value. A read of a kept cell is no last read (READ-AGAIN?):
+\ the back edge would load it again. Any other loop keeps no facts at its head.
 : KEPT-MASK ( n -- n ) {: k:n :}
    k CS-KEPT @ 0= if 0 exit then
    k CACHE-MASK @ ;
@@ -1658,18 +1661,45 @@ EXPORT CHECKER-TAPE:K-NAME
       1 i lshift m and 0<>  over c < and if 1+ swap 1 i lshift or swap then
    loop drop ;
 
-\ Facts m with data address v built, where no vreg holds it, into the highest
-\ free integer vreg outside m and x while two others stay free.
-: HEAD-ADDR ( n n n n -- n n ) {: m:n x:n v:n took:n :}
-   v ADDR-KEY KEY-VREG 0 >= if m x exit then
+\ Vreg v made to hold the cell, data address or limit of key: copied from a
+\ vreg holding it, else loaded or built.
+: RESTORE ( n vreg -- ) {: key:n v:vreg :}
+   key KEY-VREG {: h:n :}
+   h v VREG>N = if exit then
+   h 0 >= if  v h >VREG EMIT-MOV  v key CACHE-FILE  exit then
+   key LIMIT-KEY = if v EMIT-LOOP-LIMIT exit then
+   key KEY-ADDR dup 0 >= if v EMIT-ADDR-DATA exit then drop
+   key 0< if v key invert EMIT-ENV-LOAD exit then
+   v key EMIT-SLOT-LOAD ;
+
+\ Facts m with the highest free integer vreg outside m and x made to hold what
+\ key keys (RESTORE), while two others stay free.
+: HEAD-BUILD ( n n n n -- n n ) {: m:n x:n key:n took:n :}
    INT-MASK  m x or invert and {: out:n :}
    FREE @ out and {: a:n :}
    -1  EMIT-VREGS 0 ?do  1 i lshift a and 0<> if drop i then  loop {: r:n :}
    r 0< if m x exit then
    a took or out and  1 r lshift invert and {: b:n :}
    b  b 1- and 0= if m x exit then
-   v r >VREG EMIT-ADDR-DATA
+   key r >VREG RESTORE
    m 1 r lshift or  x ;
+
+\ HEAD-BUILD of data address v where no vreg holds it.
+: HEAD-ADDR ( n n n n -- n n ) {: m:n x:n v:n took:n :}
+   v ADDR-KEY KEY-VREG 0 >= if m x exit then
+   m x  v ADDR-KEY  took HEAD-BUILD ;
+
+\ Facts m with the innermost level's limit kept: the vreg holding it where that
+\ is an integer vreg outside m and x and two others stay free, else HEAD-BUILD.
+: HEAD-LIMIT ( n n n -- n n ) {: m:n x:n took:n :}
+   LIMIT-KEY KEY-VREG {: v:n :}
+   INT-MASK  m x or invert and {: out:n :}
+   v 0 >= if
+      1 v lshift out and {: bit:n :}
+      FREE @ took or out and  bit invert and {: b:n :}
+      bit 0<>  b b 1- and 0<>  and if  m bit or  x exit then
+   then
+   m x LIMIT-KEY took HEAD-BUILD ;
 
 \ HEAD-ADDR of each data address the unit's tokens after token j and before
 \ token end mention, took the vregs the loop's opener frees once it opens.
@@ -1686,23 +1716,14 @@ EXPORT CHECKER-TAPE:K-NAME
    end 0< if CACHE-CLEAR exit then
    k CS-LAY-N @ {: n:n :}
    k n HELD-BACK {: held:n :}
+   k CS-KIND @ CS-DO = {: counted:bool :}
    j 1+ end READ-MASK  CACHED @ and  INT-MASK and  held invert and {: m:n :}
-   k CS-KIND @ CS-DO = if m  POOL n - 2 - 0 max  LOWEST-BITS else m then
-   EMIT-KEEPS-ADDR? if
-      held  k 0 ?do i KEPT-MASK or loop  j end took HEAD-ADDRS
-   then
+   counted if m  POOL n - 2 - 0 max  LOWEST-BITS else m then
+   held  k 0 ?do i KEPT-MASK or loop
+   counted EMIT-LOOP-LIMIT? and if took HEAD-LIMIT then
+   EMIT-KEEPS-ADDR? if j end took HEAD-ADDRS else drop then
    CACHED !
    k CACHE-KEEP  1 k CS-KEPT ! ;
-
-\ Vreg v made to hold the cell or data address of key: copied from a vreg
-\ holding it, else loaded or built.
-: RESTORE ( n vreg -- ) {: key:n v:vreg :}
-   key KEY-VREG {: h:n :}
-   h v VREG>N = if exit then
-   h 0 >= if  v h >VREG EMIT-MOV  v key CACHE-FILE  exit then
-   key KEY-ADDR dup 0 >= if v EMIT-ADDR-DATA exit then drop
-   key 0< if v key invert EMIT-ENV-LOAD exit then
-   v key EMIT-SLOT-LOAD ;
 
 : HEAD-RESTORE ( n -- ) {: k:n :}
    k KEPT-MASK {: m:n :}

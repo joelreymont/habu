@@ -1044,13 +1044,24 @@ variable PEEP-P
 
 : LOOP-I ( vreg -- ) REG IDX COPY ;
 
+: LOOP-LIMIT ( vreg -- ) {: d:vreg :}
+   LTOP
+   d REG ADR LLIM-OFF false XFER ;
+
+\ The register holding the innermost frame's limit: the vreg that holds it,
+\ else TMP loaded from the frame.
+: LIMIT-REG ( -- n )
+   LIMIT-KEY KEY-VREG {: v:n :}
+   v 0 >= if v >VREG REG exit then
+   LTOP
+   TMP ADR LLIM-OFF false XFER
+   TMP ;
+
 \ The step is x25's, so this target leaves the free vreg alone.
 : LOOP-NEXT ( vreg LABEL:head -- )
    nip {: m:LABEL:head :}
    IDX IDX 1 ENC-ADDI W
-   LTOP
-   TMP ADR LLIM-OFF false XFER
-   IDX TMP ENC-CMP W
+   IDX LIMIT-REG ENC-CMP W
    C-LT m BACK-BCOND ;
 
 \ With old = index - limit before the step, the index crossed the boundary
@@ -1058,9 +1069,8 @@ variable PEEP-P
 : LOOP-STEP ( vreg vreg LABEL:head -- )
    {: s:vreg t:vreg m:LABEL:head :}
    s REG {: sr:n :}  t REG {: r:n :}
-   LTOP
-   TMP ADR LLIM-OFF false XFER
-   r IDX TMP ENC-SUB W
+   LIMIT-REG {: l:n :}
+   r IDX l ENC-SUB W
    IDX IDX sr ENC-ADD W
    TMP r sr ENC-ADD W
    TMP TMP r ENC-EOR W
@@ -1179,6 +1189,7 @@ variable PEEP-P
    ['] LABEL:LOOP-NEXT k EMIT-LOOP-NEXT-XT !
    ['] LABEL:LOOP-STEP k EMIT-LOOP-STEP-XT !
    ['] LABEL:LOOP-CLOSE k EMIT-LOOP-CLOSE-XT !
+   ['] LOOP-LIMIT k EMIT-LOOP-LIMIT-XT !  \ the frame's limit costs two words a turn here
    ['] IMM? k EMIT-IMM?-XT !
    ['] JOIN-MARK k LABEL:MARK-XT !
    ['] FWD-JUMP k LABEL:FWD-JUMP-XT !

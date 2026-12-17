@@ -1,7 +1,7 @@
-\ t0-loop.f - tier 0's locals kept in vregs across the head of a loop that
-\ calls nothing and across a join, package T0-LOOP. Each case gives a wrong
-\ sum on arm64 when the head trusts a vreg its back edge does not make hold
-\ again, or the join one an arm writes before it leaves.
+\ t0-loop.f - tier 0's locals and counted limits kept in vregs across the head
+\ of a loop that calls nothing and across a join, package T0-LOOP. Each case
+\ gives a wrong sum on arm64 when the head trusts a vreg its back edge does not
+\ make hold again, or the join one an arm writes before it leaves.
 
 require src/lib/test/assert.f
 
@@ -73,6 +73,24 @@ private
       >r a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 x r>
    endcase x ;
 
+\ Thirteen indexes and the sum fill every integer vreg, the kept limit's too,
+\ which the back edge loads again.
+: LIMIT-PRESSED ( n -- n )
+   0 swap 0 ?do
+      i i i i i i i i i i i i i  + + + + + + + + + + + + +
+   loop ;
+
+\ The inner level's push drops the outer limit's fact; the outer back edge
+\ loads it again.
+: LIMIT-NESTED ( n n -- n ) {: a:n b:n :}
+   0  a 0 ?do  b 0 ?do 1+ loop  loop ;
+
+: LIMIT-DOWN ( n -- n ) 0 0 rot ?do i + -1 +loop ;
+
+\ The limit's vreg is the layout's, which the body writes: the head keeps a
+\ copy.
+: LIMIT-SHARED ( n -- n ) dup 0 ?do 1+ loop ;
+
 public
 
 : LOOPS ( -- )
@@ -92,6 +110,14 @@ public
    0 3 2 3 4 5 6 7 8 9 10 11 12 13 LOOP-KEPT 279 T=
    s" tier 0's loop in a reading quotation keeps its record's cells" T-LABEL
    1 2 3 4 5 6 7 8 9 10 11 12 QUOT-KEPT -18 T=
+   s" tier 0's `?do` loads its limit again where its body writes the vreg" T-LABEL
+   10 LIMIT-PRESSED 585 T=
+   s" tier 0's outer counted loop runs its turns around an inner one" T-LABEL
+   3 4 LIMIT-NESTED 12 T=
+   s" tier 0's `+loop` counts down to its limit" T-LABEL
+   10 LIMIT-DOWN 55 T=
+   s" tier 0's `dup 0 ?do` keeps its limit apart from the value it counts" T-LABEL
+   5 LIMIT-SHARED 10 T=
    s" tier 0's `case` join trusts no vreg an arm's end writes" T-LABEL
    0 1 2 3 4 5 6 7 8 9 10 11 12 1 1111 ARM-KEPT 1111 T= 1119 T=
    + + + + + + + + + + + + 78 T= ;
