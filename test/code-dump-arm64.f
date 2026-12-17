@@ -61,6 +61,11 @@ DYNAMIC-BUFFER DUMP-DB n
 : NUL-EXIT ( nullable<n> -- n ) MATCH nullable none OF 5 exit ENDOF some OF @ exit ENDOF ;MATCH ;
 : CASE-EXIT ( n -- n ) case 0 of 7 exit endof 1 of 8 exit endof drop 9 exit endcase ;
 TYPED-VARIABLE NUL-CELL n
+TYPED-VARIABLE NUL-OTHER n
+: NUL-OR ( nullable<n> -- ^n ) MATCH nullable none OF NUL-CELL ENDOF some OF ENDOF ;MATCH ;
+: NUL-OR-USE ( nullable<n> -- n ) NUL-OR @ 1+ ;
+: NUL-AT ( nullable<n> -- ^n ) MATCH nullable some OF ENDOF none OF NUL-CELL ENDOF ;MATCH ;
+: NUL-AT-USE ( nullable<n> -- n ) NUL-AT @ 2 * ;
 : SUM-SQ-BEGIN ( r n -- r ) {: a:r n:n :}
    a a f* {: b:r :}
    0.0 n begin dup 0 > while  swap b f+ swap 1-  repeat drop ;
@@ -215,6 +220,22 @@ private
    -3 CLIP-USE 0 <>  4 CLIP-USE 10 <> or
    -3 SKEW-USE 6 <> or  4 SKEW-USE 12 <> or
    if s" branch steps answer as the call" GE-FAIL then ;
+
+\ A copy word whose body is a niche MATCH, either variant's arm first, lowers
+\ in its caller with no call, each arm answering as its call does.
+: CHECK-NICHE-STEPS ( -- )
+   [: s" CODE-DUMP-ARM64-TEST:NUL-OR-USE" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" niche MATCH steps, empty arm first" GE-EXPECT-OK
+   s" bl" s" niche MATCH steps, empty arm first, without a call" GE-EXPECT-OUT-LACKS
+   [: s" CODE-DUMP-ARM64-TEST:NUL-AT-USE" DUMP-BODY ;]
+      GE-CAPTURE-ACTION
+   s" niche MATCH steps, value arm first" GE-EXPECT-OK
+   s" bl" s" niche MATCH steps, value arm first, without a call" GE-EXPECT-OUT-LACKS
+   11 NUL-CELL !  20 NUL-OTHER !
+   NULLABLE:NONE NUL-OR-USE 12 <>  NUL-OTHER NULLABLE:SOME NUL-OR-USE 21 <> or
+   NULLABLE:NONE NUL-AT-USE 22 <> or  NUL-OTHER NULLABLE:SOME NUL-AT-USE 40 <> or
+   if s" niche MATCH steps answer as the call" GE-FAIL then ;
 
 \ A word marked `keep-call` that would be a copy word, straight-line, ending in
 \ a compare or holding a call, is called at its mention: one call, none of its
@@ -407,6 +428,7 @@ public
    CHECK-TAIL-BY-PATH
    CHECK-DEAD-CLOSE
    CHECK-BRANCH-STEPS
+   CHECK-NICHE-STEPS
    CHECK-KEEP-CALL
    CHECK-FLOAT-BIND
    CHECK-READ-AGAIN

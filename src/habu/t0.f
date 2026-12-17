@@ -3363,7 +3363,8 @@ variable X-L
 \ character literal, a `constant`'s value, a data word's address, an operation
 \ INLINE lowers with no call over one-cell operands, a `{: ... :}` group of
 \ one-cell locals (STEP-BIND) and a read of one (STEP-LOCAL), a plain call, an
-\ `if`, `else` or `then` (THE EXITS), and the steps of a copy word it mentions;
+\ `if`, `else` or `then` (THE EXITS), a niche family's MATCH over one cell as
+\ the `if` it lowers to (MATCH-STEP), and the steps of a copy word it mentions;
 \ a cast adds none.
 \ A `@` of a cell, or a group binding a local, whose type is one of the word's
 \ outputs is preceded by a STEP-OPEN that each mention settles: its binding of
@@ -3387,14 +3388,16 @@ variable X-L
 \ The recorder reads the definition's tokens as the walk lowers them and is
 \ RECORDING, CALLING or LOST. Its inputs: a literal (LIT+), a data address
 \ (ADDR-STEP+), an operation (OP+), a `{: ... :}` group's bind (BIND-STEP), a
-\ local's read (LOCAL-STEP), a plain call (CALL-STEP+) or an `if`, `else` or
-\ `then` (CONTROL-STEP) adds a step, a replayed mention (REPLAY) adds its
+\ local's read (LOCAL-STEP), a plain call (CALL-STEP+), an `if`, `else` or
+\ `then` or a niche MATCH's `endof` (CONTROL-STEP), or such a MATCH's `of` or
+\ `;MATCH` (MATCH-STEP) adds steps, a replayed mention (REPLAY) adds its
 \ steps, and a call step moves RECORDING to CALLING; a one-cell local's name
 \ (DECL-STEP), an `exit` THE EXITS admits, a cast of any width (CAST-OP?), a
-\ `CAST:` word and a keyword's operand add none, and any other token, a
-\ mention FLAG-LEFT? answers, a wide operand or local, a group of more than 62
-\ locals, an operation of UNSTEPPED? or a step past COPY-MAX, or past
-\ CALL-COPY-MAX when CALLING, (LOSE) goes to LOST, which no input leaves.
+\ `CAST:` word, a keyword's operand and a niche MATCH's family and variant
+\ add none, and any other token, a mention FLAG-LEFT? answers, a wide operand
+\ or local, a group of more than 62 locals, an operation of UNSTEPPED? or a
+\ step past COPY-MAX, or past CALL-COPY-MAX when CALLING, (LOSE) goes to LOST,
+\ which no input leaves.
 \ A walk starts RECORDING, a `does>` definer's and a `define-word` product's
 \ LOST. PUBLISH-IT reads the state once, at `;`.
 \
@@ -3480,20 +3483,47 @@ DYNAMIC-BUFFER GIVEN-VAL n
    g ARM-REST = if  1 MOVED +!  exit then
    NDICT:STEP-THEN 0 STEP+ ;
 
+: IF-STEP ( -- ) NDICT:STEP-IF 0 STEP+  1 IF-DEPTH +! ;
+
+: ELSE-STEP ( -- )
+   IF-DEPTH @ 1 = if OUTER-ELSE else NDICT:STEP-ELSE 0 STEP+ then ;
+
+: THEN-STEP ( -- )
+   -1 IF-DEPTH +!
+   IF-DEPTH @ 0= if OUTER-THEN else NDICT:STEP-THEN 0 STEP+ then ;
+
 \ A K-CONTROL token of code c: an `if`, `else`, `then` or `exit` as THE EXITS
-\ records it; any other keyword goes to LOST.
+\ records it, and an `endof`, which only a niche MATCH leaves RECORDING, as
+\ its arm's end (ARM-ENDOF); any other keyword goes to LOST.
 : CONTROL-STEP ( n -- ) {: c:n :}
    RECORDER @ LOST = if exit then
-   c CF-IF = if  NDICT:STEP-IF 0 STEP+  1 IF-DEPTH +!  exit then
-   c CF-ELSE = if
-      IF-DEPTH @ 1 = if OUTER-ELSE else NDICT:STEP-ELSE 0 STEP+ then exit
-   then
-   c CF-THEN = if
-      -1 IF-DEPTH +!
-      IF-DEPTH @ 0= if OUTER-THEN else NDICT:STEP-THEN 0 STEP+ then exit
-   then
+   c CF-IF = if IF-STEP exit then
+   c CF-ELSE = if ELSE-STEP exit then
+   c CF-THEN = if THEN-STEP exit then
    c CF-EXIT = if EXIT-STEP exit then
+   c CF-ENDOF = if  CS-TOP-KIND CS-IF = if ELSE-STEP then  exit  then
    LOSE ;
+
+\ Token k of event e before the walk lowers it: a niche MATCH on one cell
+\ records NICHE-OF's test as `dup` `0=` (tag 0) or `dup` `0<>`, then `if`,
+\ a cell ARM-OF drops as `drop`, and `;MATCH` as `then`.
+: MATCH-STEP ( n n -- ) {: e:n k:n :}
+   RECORDER @ LOST = if exit then
+   e K-MATCH = if
+      k TOKEN-A0 @ {: fam:n :}
+      fam 0< if LOSE exit then
+      fam TFAM-NICHE?  k NDICT:MATCH-CELLS 1 =  and 0= if LOSE then exit
+   then
+   e K-MATCH-OF = if
+      k LAST-ARM? 0= if
+         19 0 STEP+
+         k 1- TOKEN-A0 @ 0= if 14 else 87 then 0 STEP+
+         IF-STEP
+      then
+      k NDICT:MATCH-CELLS 1 = if 28 0 STEP+ then exit
+   then
+   e K-MATCH-END = if THEN-STEP exit then
+   e K-MATCH-ARM <> if LOSE then ;
 
 \ The body's end: the moved `then`s.
 : RECORD-END ( -- ) MOVED @ 0 ?do NDICT:STEP-THEN 0 STEP+ loop ;
@@ -4194,7 +4224,7 @@ EXPORT TFAM:TFAM-NAME$
    tok STR:DATA TXT$ - {: loc:n :}
    k BOUND-CK
    k LOST-CK   \ after BOUND-CK: a width an unbound name lost rejects the name
-   event K-CONTROL = if a0 CONTROL-STEP else event STEP-TOKEN? 0= if LOSE then then
+   event K-CONTROL = if a0 CONTROL-STEP else event STEP-TOKEN? 0= if event k MATCH-STEP then then
    event STRING-KIND? if k DO-STRING exit then
    event case
       K-NAME of tok a0 loc NAME-TOKEN endof
