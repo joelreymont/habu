@@ -469,8 +469,10 @@ NEXT-ARM, NEXT-READY?, NEXT-TAKE and CANCEL), CURL's E-OPERAND (NEXT-ARM), or a
 buffer's, span's or memory's fault while it copies a chunk. None is in
 RESENDS?'s class, so REST-OUT? keeps the call landed. A failed transfer is no
 throw: NEXT-TAKE answers it as an end, which Take lands; so is the transfer a
-halted owner's take gives up, which lands failed E-TRANSPORT unless cut or a
-chat whose stream had ended, and may rest. SERVE and AWAIT
+halted owner's take gives up, answered failed CURLE_ABORTED: FAILURE-TAKEN's
+HALT-CUT cuts the call as CANCEL does, so it lands E-CANCELLED (tcut), unless
+its reply was being dropped, spoiled or a chat's whose stream had ended, when
+DISCARD-WAIT keeps the outcome its take kept, which may rest. SERVE and AWAIT
 run a started call's receive deferred: a halt while AWAIT waits gives up the
 record and lands the call before the owner unwinds, even when its read was
 answered meanwhile, since NEXT-TAKE checks the halt first; a halted owner's
@@ -530,7 +532,8 @@ lands the call E-CANCELLED unless the owner ends first; CancelLands shows the
 same of a CANCEL that answered true. As AWAIT makes a call idle, or CLOSE frees
 a landed one, CancelEnds checks what it shows: a CANCEL that answered true ends
 the call E-CANCELLED; an E-CANCELLED call's last CANCEL answered true, or it
-was stopped with no CANCEL answered, or a halt cut its recorder or journal put;
+was stopped with no CANCEL answered, or a halt cut its transfer, recorder or
+journal put;
 and an E-CANCELLED call whose last send is recorded (RECORDS?: its request was
 dispatched, or the recorder ran for an earlier send of the start, thrown or
 not) has exactly one record run to its end, a cut call's counted when its AWAIT
