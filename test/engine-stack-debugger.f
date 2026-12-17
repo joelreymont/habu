@@ -1,8 +1,9 @@
 \ A breakpoint may interrupt a valid guarded allocation.
-\ A word of at most COPY-MAX (src/habu/t0.f) steps is a copy word, compiled
-\ into its callers, so a trap at its entry fires only for a call through its
-\ xt. Each word these cases break on stays a call: it ends in `exit`, which no
-\ copy word holds, calls a word that does, or holds a quotation.
+\ A word of at most COPY-MAX (src/habu/t0.f) steps, CALL-COPY-MAX when one is a
+\ call, is a copy word, compiled into its callers, so a trap at its entry fires
+\ only for a call through its xt. Each word these cases break on stays a call:
+\ it ends in `exit`, which no copy word holds, or holds a quotation; HOP and
+\ HOP2, whose one step is a call, run through their xts.
 require test/engine-stack-lifecycle-lib.f
 require src/lib/string.f
 require src/lib/test/assert.f
@@ -56,7 +57,7 @@ package STACK-LIFECYCLE-TEST
    s" ffffffffffffffff" DEBUGGER-CELLS 2 T= ;
 
 \ T0 enters KEEP with `ret`, TWICE with a load or `lea rbx,[rbx-8]`, CALLS with
-\ `str x30,[sp,#-16]!` or `call rel32`, QUOT with `adr` or `lea rcx,[rip+d]`,
+\ `stp x29,x30,[sp,#-16]!` or `call rel32`, QUOT with `adr` or `lea rcx,[rip+d]`,
 \ HOP with `b` or `jmp rel32`.
 : PERSISTENT-BOUNDARIES ( -- )
    s" persistent breakpoint on a leaf word resumes it" T-LABEL
@@ -86,7 +87,7 @@ package STACK-LIFECYCLE-TEST
    OUT OUTLEN @ >str s" 6" STR:CONTAINS? TTRUE
    DEBUGGER-HITS 2 T=
    s" persistent breakpoint on a calling word returns" T-LABEL
-   s" require src/habu/debug.f package PBP : INC ( n -- n ) 1+ exit ; : CALLS ( n -- n ) INC 2 * ; ' CALLS DEBUG:BP* : GO ( -- ) 20 CALLS . 4 CALLS . ; GO ;package"
+   s" require src/habu/debug.f package PBP : INC ( n -- n ) 1+ exit ; : CALLS ( n -- n ) INC 2 * exit ; ' CALLS DEBUG:BP* : GO ( -- ) 20 CALLS . 4 CALLS . ; GO ;package"
    CHILD-RC 0 T=
    OUT OUTLEN @ >str s" 42" STR:CONTAINS? TTRUE
    OUT OUTLEN @ >str s" 10" STR:CONTAINS? TTRUE
@@ -97,7 +98,7 @@ package STACK-LIFECYCLE-TEST
    OUT OUTLEN @ >str S\" 0\n0\n" T$=
    DEBUGGER-HITS 2 T=
    s" eight persistent breakpoints, each resuming at its own slot" T-LABEL
-   S\" require src/habu/debug.f package PBP : INC ( n -- n ) 1+ exit ; : KEEP ( n -- n ) exit ; : TWICE ( n -- n ) dup + exit ; : CALLS ( n -- n ) INC 2 * ; : QUOT ( -- [ -- ] ) [: s\" q\" type ;] ; : HOP ( n -- n ) INC ; : HOP2 ( n -- n ) TWICE ; : LESS ( n -- n ) 1- exit ; : DROPS ( n n -- n ) drop exit ; ' QUOT DEBUG:BP* ' HOP DEBUG:BP* ' HOP2 DEBUG:BP* ' TWICE DEBUG:BP* ' CALLS DEBUG:BP* ' KEEP DEBUG:BP* ' LESS DEBUG:BP* 1 ' DROPS DEBUG:BPN : ONCE ( n -- ) KEEP TWICE HOP HOP2 CALLS LESS 0 DROPS . QUOT execute ; : GO ( -- ) 1 ONCE 2 ONCE 3 ONCE ; GO ;package"
+   S\" require src/habu/debug.f package PBP : INC ( n -- n ) 1+ exit ; : KEEP ( n -- n ) exit ; : TWICE ( n -- n ) dup + exit ; : CALLS ( n -- n ) INC 2 * exit ; : QUOT ( -- [ -- ] ) [: s\" q\" type ;] ; : HOP ( n -- n ) INC ; : HOP2 ( n -- n ) TWICE ; : LESS ( n -- n ) 1- exit ; : DROPS ( n n -- n ) drop exit ; ' QUOT DEBUG:BP* ' HOP DEBUG:BP* ' HOP2 DEBUG:BP* ' TWICE DEBUG:BP* ' CALLS DEBUG:BP* ' KEEP DEBUG:BP* ' LESS DEBUG:BP* 1 ' DROPS DEBUG:BPN : ONCE ( n -- ) KEEP TWICE ['] HOP execute ['] HOP2 execute CALLS LESS 0 DROPS . QUOT execute ; : GO ( -- ) 1 ONCE 2 ONCE 3 ONCE ; GO ;package"
    CHILD-RC 0 T=
    OUT OUTLEN @ >str S\" 13\nq21\nq29\nq" T$=
    DEBUGGER-HITS 26 T=

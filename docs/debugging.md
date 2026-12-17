@@ -113,6 +113,9 @@ fires on every call, and `N ' WORD BPN` fires on every call after the first N
 (the supported conditional breakpoint). `BP-` removes, `BP.` lists.
 A copy word's mention compiles its steps into the caller, so a breakpoint on one
 fires only for a call through its xt or from top level; `BP+` says so.
+Neither profiler names a mentioned copy word either: the sampling profiler
+charges its ticks, and the memory profiler its takes, to the word it was
+copied into.
 `src/habu/debug.f` says what a hit prints. Feed its `habu-bp-lr:` value to
 `tools/code-owner.f` (below) to name the word the body returns into, usually
 its caller: in a seeded engine that pair is the only way to answer "who called
