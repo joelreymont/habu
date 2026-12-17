@@ -29,16 +29,21 @@
 \ longest side L across the angle C: L^2 / (8 (1 - cos^2 C)), with
 \ cos^2 C = d^2 / (|p|^2 |n|^2) for the sides p, n at C and their dot d.
 \ To first order in u = 2^-53, while each weighted side is 2^-500 to
-\ 2^500 long, each scaled side's parts are within 3u of its length,
-\ squared lengths within 8u, and dots within 8u |p| |n|. A dot <= 0
-\ leaves cos C <= 8u, so the diametral value is within 8u of the exact
-\ one; all dots > 0 leave C >= 60 degrees - O(u), cos^2 C within 13u,
-\ 1 - cos^2 C >= 3/4 - O(u), and the circumcircle's value within 28u.
-\ Widening by 1 + 10u and 1 + 32u puts the answer above the exact value
-\ and within 2^-47 of it. A shorter side's squares and products round to
-\ multiples of eta = 2^-1074, which adding 8 eta covers, and a square
-\ rounded to 0 can leave 1 - cos^2 at its clamp of 1/2, up to twice the
-\ exact value; a longer side's square overflows to +inf.
+\ 2^500 long and no two coordinates along an axis of weight above 0
+\ differ by (2 - 2^-53) 2^1023 or more, each scaled side's parts are
+\ within 3u of its length, squared lengths within 8u, and dots within
+\ 8u |p| |n|. A dot <= 0 leaves cos C <= 8u, so the diametral value is
+\ within 8u of the exact one; all dots > 0 leave C >= 60 degrees - O(u),
+\ cos^2 C within 13u, 1 - cos^2 C >= 3/4 - O(u), and the circumcircle's
+\ value within 28u. Widening by 1 + 10u and 1 + 32u puts the answer above
+\ the exact value and within 2^-47 of it. A weight of 0 or at least
+\ 2^-1022 keeps every difference below that bound while the sides are in
+\ range; under a smaller weight a difference can overflow to +inf with
+\ the sides in range, and the answer can be +inf. A shorter side's
+\ squares and products round to multiples of eta = 2^-1074, which adding
+\ 8 eta covers, and a square rounded to 0 can leave 1 - cos^2 at its
+\ clamp of 1/2, up to twice the exact value; a longer side's square
+\ overflows to +inf.
 \ STORAGE CLASS. CALLER-OWNED: the points live in the caller's memory or
 \ on the stack; the module keeps no state.
 
@@ -237,6 +242,9 @@ private
    ACROSS ;
 
 \ The header's widenings: 1 + 10u, 1 + 32u and 8 eta.
+\ proof/triangle/Triangle/Word.lean restates these, the words below them
+\ to ENCLOSE, and INTERPOLATION-BOUND operation for operation; its
+\ bound_spec proves the header's bound in its range.
 : RIGHT-WIDE ( -- r ) $3FF0000000000005 IEEE754:BITS>F64 ;
 : ACUTE-WIDE ( -- r ) $3FF0000000000010 IEEE754:BITS>F64 ;
 : SLACK ( -- r ) 8 IEEE754:BITS>F64 ;
@@ -340,9 +348,11 @@ public
 \ and c, L interpolating S at them, when |S_dd| <= qu du^2 + qv dv^2 over
 \ their UV box: R^2 / 2 for R the radius of the smallest circle round the
 \ corners in that metric, rounded up, within 2^-47 of it while each
-\ weighted side is 2^-500 to 2^500 long; 0 when every weighted coordinate
-\ agrees, and a NaN, an infinity or a q below 0 throws FMATH:E-DOMAIN:
-\ ( au av bu bv cu cv qu qv -- r ).
+\ weighted side is 2^-500 to 2^500 long and no two coordinates along an
+\ axis of weight above 0 differ by (2 - 2^-53) 2^1023 or more, as a
+\ weight of 0 or at least 2^-1022 ensures; 0 when every weighted
+\ coordinate agrees, and a NaN, an infinity or a q below 0 throws
+\ FMATH:E-DOMAIN: ( au av bu bv cu cv qu qv -- r ).
 \ For a unit e and centre c, e.S(y) + |y - c|_Q^2 / 2 is convex, so it lies
 \ below its interpolant, which is at most e.L(y) + R^2 / 2.
 : INTERPOLATION-BOUND ( r r r r r r r r -- r )
