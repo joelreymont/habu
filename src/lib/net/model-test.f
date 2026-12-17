@@ -7136,20 +7136,22 @@ variable TERM-PARKING                 \ atomic: TERM-PARK took the signal
    s" --" PROC-ARGV+  mode PROC-ARGV+
    TEST-STOP-CHILD:START ;
 
-\ A child in mode, which dies of SIGTERM, ends of it within the bound.
+\ A child in mode, which dies of SIGTERM, ends of it. Its wait rests 900 s or
+\ has no reply to end it, so dying of the signal within HANG-MS shows the
+\ signal ended it; how fast is no claim, the host's load sets it.
 : TERM-ENDS ( str str -- ) {: mode:str label:str :}
    mode TERM-START
-   TEST-STOP-CHILD:SEND {: e:PROCESS:ending :}
+   TEST-STOP-CHILD:SEND-ENDS {: e:PROCESS:ending :}
    label T-LABEL
    e TEST-STOP-CHILD:SIGNAL-OF SIGNAL:SIGTERM =
    dup TTRUE TEST-STOP-CHILD:SHOW
    e TEST-STOP-CHILD:END ;
 
-\ A child in mode, whose hook throws or returns, passes its own checks within
-\ the bound.
+\ A child in mode, whose hook throws or returns, passes its own checks: its
+\ exit 0 is the claim, and the shutdown after them is timed by HANG-MS alone.
 : TERM-THROWS ( str str -- ) {: mode:str label:str :}
    mode TERM-START
-   TEST-STOP-CHILD:SEND {: e:PROCESS:ending :}
+   TEST-STOP-CHILD:SEND-ENDS {: e:PROCESS:ending :}
    label T-LABEL
    e TEST-STOP-CHILD:EXIT-OF 0 = dup TTRUE TEST-STOP-CHILD:SHOW
    e TEST-STOP-CHILD:END ;
@@ -7157,8 +7159,8 @@ variable TERM-PARKING                 \ atomic: TERM-PARK took the signal
 \ Off on Windows, where CURL's loop takes no STOP-FD and no SIGTERM is sent.
 : TEST-TERM ( -- )
    HB-TARGET-WINDOWS? if exit then
-   s" silent" s" a SIGTERM ends a child waiting on a reply of that signal, within a second" TERM-ENDS
-   s" rest" s" a SIGTERM ends a child whose call rests of that signal, within a second" TERM-ENDS
+   s" silent" s" a SIGTERM ends a child waiting on a reply of that signal" TERM-ENDS
+   s" rest" s" a SIGTERM ends a child whose call rests of that signal" TERM-ENDS
    s" chat" s" a hook that throws in a rest leaves MODEL:CHAT, the child's checks passing" TERM-THROWS
    s" agent" s" a hook that throws in a rest leaves AGENT:RUN, the child's checks passing" TERM-THROWS
    s" cancel" s" a hook that takes a CANCEL's wake ends the rest, the child's checks passing" TERM-THROWS ;

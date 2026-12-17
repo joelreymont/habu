@@ -38,6 +38,7 @@ $8000 constant RUN-OUT-CAP           \ the bytes of stdout check.f's run capture
 
 create REPORT REPORT-BYTES allot
 create LOG-TEXT LOG-CAP allot
+create KEPT-TEXT LOG-CAP allot       \ LOG-TEXT less the kill's lines (LOG-RECORDS$)
 create TMP PATH-CAP allot
 create LOG PATH-CAP allot
 create OUT PATH-CAP allot
@@ -50,6 +51,7 @@ create HOLD PATH-CAP allot
 create FEED FEED-CHUNK allot         \ newlines: blank lines to check.f
 
 variable REPORT-U                    \ bytes of REPORT read so far
+variable KEPT-U                      \ bytes of KEPT-TEXT kept so far
 variable FIFO-U
 variable FIFO-RD
 variable HOLD-U
@@ -70,6 +72,7 @@ variable ENTRY-N
 TYPED-VARIABLE CHECK-LIVE bool       \ started and not yet reaped
 TYPED-VARIABLE FIFO-DONE bool        \ the read end has reported end of file
 TYPED-VARIABLE CASE-CLOSED bool      \ the subject closes its output before it reports
+TYPED-VARIABLE KEPT-ANY bool         \ KEPT-TEXT holds a line, so the next follows a newline
 false CHECK-LIVE !
 true FIFO-DONE !
 false CASE-CLOSED !
@@ -337,6 +340,28 @@ PROCESS:NO-FD FEED-WR !
    LOG-TEXT LOG$ LOG-TEXT LOG-CAP FS:READ-ALL >str {: s:str :}
    s s" threw" STR:CONTAINS? s s" not ended" STR:CONTAINS? or ;
 
+\ A line the process library writes on fd 2 when its kill of a tree takes long:
+\ the walk or the wait for the killed members passed PROC-TREE's SETTLE-MS,
+\ 2 s, of counted time, as a member held in the kernel (percpu_rwsem_wait on a
+\ host at load 100) makes it do. It says how long the kill took, never what
+\ check.f answered, so no case asserts it absent.
+: TREE-LINE? ( str -- bool )
+   s" proc-tree: " STR:STARTS-WITH? ;
+
+\ The line kept unless it is the kill's, after a newline unless it is the first.
+: KEEP-LINE ( str -- ) {: line:str :}
+   line TREE-LINE? if exit then
+   KEPT-ANY @ if 10 KEPT-TEXT KEPT-U @ + c!  KEPT-U @ 1+ KEPT-U ! then
+   line STR:DATA KEPT-TEXT KEPT-U @ + line STR:LEN BYTE-COPY
+   KEPT-U @ line STR:LEN + KEPT-U !
+   true KEPT-ANY ! ;
+
+\ check.f's stderr less the kill's lines: what it answered.
+: LOG-RECORDS$ ( -- str )
+   0 KEPT-U !  false KEPT-ANY !
+   LOG-TEXT LOG$ LOG-TEXT LOG-CAP FS:READ-ALL >str 10 [: KEEP-LINE ;] STR:EACH-SPLIT
+   KEPT-TEXT KEPT-U @ >str ;
+
 \ The ways a stopped check.f can leak, each asserted here:
 \ - an orphaned child: check.f's child leads its own process group, so a
 \   check.f that dies of the signal, or a `timeout` that kills its group, leaves
@@ -423,6 +448,9 @@ PROCESS:NO-FD FEED-WR !
 \ can let the deadline, counted from the run's start, pass before the report:
 \ the case still passes, the read then finding no writer, though there may have
 \ been no sleeper to kill and, with the output closed, no reap's wait to cut.
+\ The record is asserted less the kill's own lines (LOG-RECORDS$): a host that
+\ holds a killed member in the kernel adds one, and how fast the kill ends is
+\ no claim of this case.
 : LATE-BODY ( bool -- )
    {: json:bool :}
    json LATE-START
@@ -430,7 +458,7 @@ PROCESS:NO-FD FEED-WR !
    s" deadline: check.f exits its rejection status" T-LABEL
    CHECK-REAP PROCESS:STATUS>RC RC>N 70 T=
    s" deadline: one record on stderr names the subject and the deadline" T-LABEL
-   LOG-TEXT LOG$ LOG-TEXT LOG-CAP FS:READ-ALL >str json LATE-RECORD$ T$=
+   LOG-RECORDS$ json LATE-RECORD$ T$=
    s" deadline: stdout holds no record" T-LABEL
    OUT$ FS:FILE-SIZE 0 T=
    s" deadline: the scratch is gone when check.f has ended" T-LABEL
@@ -447,7 +475,7 @@ PROCESS:NO-FD FEED-WR !
    s" short: the deadline bounds the run, not the pre-pass verifier" T-LABEL
    CHECK-REAP PROCESS:STATUS>RC RC>N 70 T=
    s" short: one record on stderr names the run's deadline" T-LABEL
-   LOG-TEXT LOG$ LOG-TEXT LOG-CAP FS:READ-ALL >str false LATE-RECORD$ T$= ;
+   LOG-RECORDS$ false LATE-RECORD$ T$= ;
 
 \ A stand-in engine that, given the verifier child's file, writes more stderr
 \ than the verifier's capture holds, with no newline, then runs as hb.

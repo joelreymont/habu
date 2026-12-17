@@ -213,17 +213,18 @@ $100000 TASK:TASK TASK-B
 \ Each case's request runs in a run of its own on ASK-TASK, so HALT reaches it
 \ through the open runs. The main task watches a loopback listener that answers
 \ nothing, asks the stop and times the join; the run's deadline bounds a
-\ request no stop reaches.
+\ request no stop reaches. A stop's speed is no claim, as the host's load sets
+\ it: a case shows the stop ended the request by a join before the run's
+\ deadline, counted from the run's opening, the instant the request would
+\ otherwise have ended at.
 $100000 TASK:TASK ASK-TASK
 TYPED-VARIABLE ASK-RUN ^run
 TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
-10000 constant DEADLINE-MS          \ the run's deadline
+10000 constant DEADLINE-MS          \ the run's deadline: far past a loaded connection
 10000 constant ARRIVE-MS            \ the longest wait for a connection
 300 constant QUIET-MS               \ no attempt in it: under the first pause
-5000 constant PACE-MS               \ the run's spacing in the pace case
-2000 constant STOP-MS               \ the most a stop may take to end a request
 1000 constant PAUSE-MS              \ the request's first pause
-1000 constant LATE-MS               \ the run's deadline in the late cases
+1000 constant LATE-MS               \ the run's deadline in the pace's late case
 600000 constant LONG-PAUSE-MS       \ a first pause or spacing far past it
 
 : STATUS-OK ( TCP4:status -- )
@@ -284,71 +285,74 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
 : ASKING ( -- )
    [: ASK-RUN @ [: HANG-READ ;] IN-RUN ;] catch TASK:RETURN ;
 
-\ The stop asked and the task joined: the code its request ended with and the
-\ milliseconds from the stop to the join. The stop is lifted after.
-: HALT-JOINED ( -- n n )
-   TIME:MONO-NS {: at:n :}
+\ The stop asked and the task joined: the code its request ended with. The
+\ stop is lifted after.
+: HALT-JOINED ( -- n )
    HALT
    ASK-TASK JOINED
-   TIME:MONO-NS at - NS-PER-MS /
    RESUME ;
+
+\ The milliseconds since the monotonic instant.
+: MS-SINCE ( n -- n )
+   TIME:MONO-NS swap - NS-PER-MS / ;
 
 \ A host that took the connection and answers nothing: the stop gives the
 \ transfer up, with no second attempt.
 : STOP-ATTEMPT-CASE ( -- )
    LISTENER {: lis:TCP4:listener :}
+   TIME:MONO-NS {: opened:n :}
    0 ASK-OPEN
    [: ASKING ;] ASK-TASK TASK:ACTIVATE
    lis TAKEN {: conn:TCP4:connection :}
-   HALT-JOINED {: code:n ms:n :}
+   HALT-JOINED {: code:n :}
+   opened MS-SINCE {: ms:n :}
    lis 0 ARRIVED? {: again:bool :}
    conn TCP4:CLOSE STATUS-OK  lis ASK-CLOSE
    s" a stop ends a request in its attempt stopped" T-LABEL
    code E-STOPPED T=
-   s" a stop ends a request in its attempt within 2 s" T-LABEL
-   ms STOP-MS < TTRUE
+   s" a stop ends a request in its attempt before the run's deadline would have" T-LABEL
+   ms DEADLINE-MS < TTRUE
    s" a request stopped in its attempt makes no other" T-LABEL
    again TFALSE ;
 
 \ A host that closes the connection at once and a stop in the request's pause: the code it ended
-\ with, ms from the stop and from the close to the join, and whether an attempt came early, again.
-: STOP-PAUSE ( -- n n n bool bool )
+\ with, ms from the run's opening to the join, and whether an attempt came early, again.
+: STOP-PAUSE ( -- n n bool bool )
    LISTENER {: lis:TCP4:listener :}
+   TIME:MONO-NS {: opened:n :}
    0 ASK-OPEN
    [: ASKING ;] ASK-TASK TASK:ACTIVATE
    lis TAKEN TCP4:CLOSE STATUS-OK
-   TIME:MONO-NS {: closed:n :}
    lis QUIET-MS ARRIVED? {: early:bool :}
-   HALT-JOINED {: code:n ms:n :}
-   TIME:MONO-NS closed - NS-PER-MS / {: paused:n :}
+   HALT-JOINED {: code:n :}
+   opened MS-SINCE {: ms:n :}
    lis 0 ARRIVED? {: again:bool :}
    lis ASK-CLOSE
-   code ms paused early again ;
+   code ms early again ;
 
-\ Under a first pause far past the run's deadline, a join well before the deadline shows the
-\ stop ended the pause, and no margin rests on the machine's load.
+\ Under a first pause far past the run's deadline, a join before the deadline shows the stop
+\ ended the pause, and no margin rests on the machine's load.
 : STOP-PAUSE-CASE ( -- )
    LONG-PAUSE-MS FIRST-PAUSE-MS !
    [: STOP-PAUSE ;] [: PAUSE-MS FIRST-PAUSE-MS ! ;] finally
-   {: code:n ms:n paused:n early:bool again:bool :}
+   {: code:n ms:n early:bool again:bool :}
    s" a stop ends a request in its pause stopped" T-LABEL
    code E-STOPPED T=
-   s" a stop ends a request in its pause within 2 s" T-LABEL
-   ms STOP-MS < TTRUE
    s" a stop ends a pause before the run's deadline would have" T-LABEL
-   paused DEADLINE-MS < TTRUE
+   ms DEADLINE-MS < TTRUE
    s" a closed connection is not tried again within the first pause" T-LABEL
    early TFALSE
    s" a request stopped in its pause makes no second attempt" T-LABEL
    again TFALSE ;
 
-\ ASK-RUN, with LATE-MS for its deadline, asking a host that closes the
+\ ASK-RUN, with DEADLINE-MS for its deadline, asking a host that closes the
 \ connection at once: the code its request ended with and whether a second
-\ attempt arrived.
+\ attempt arrived. The deadline counts from before the attempt, which a loaded
+\ host may take over a second to connect, so it is DEADLINE-MS, not LATE-MS.
 : LATE-PAUSE ( -- n bool )
    LISTENER {: lis:TCP4:listener :}
    RUN-OPEN ASK-RUN !
-   ASK-RUN @ [: 0 PACING!  LATE-MS DEADLINE! ;] IN-RUN
+   ASK-RUN @ [: 0 PACING!  DEADLINE-MS DEADLINE! ;] IN-RUN
    [: ASKING ;] ASK-TASK TASK:ACTIVATE
    lis TAKEN TCP4:CLOSE STATUS-OK
    ASK-TASK JOINED {: code:n :}
@@ -367,12 +371,16 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
    again TFALSE ;
 
 \ A run that has just made a request, under a spacing far past the run's
-\ deadline: the deadline ends the next request's wait, and it ends late.
+\ deadline: the deadline ends the next request's wait, and it ends late. The
+\ first request is setup, not the subject: it is made with no deadline, under
+\ a page's own 30 s ceiling, and LATE-MS counts from its end, so a loaded host
+\ that is slow to serve it cannot spend the deadline the wait is to meet.
 : LATE-PACE-CASE ( -- )
    LISTENER {: lis:TCP4:listener :}
    RUN-OPEN ASK-RUN !
-   ASK-RUN @ [: LONG-PAUSE-MS PACING!  LATE-MS DEADLINE! ;] IN-RUN
+   ASK-RUN @ [: LONG-PAUSE-MS PACING! ;] IN-RUN
    ASK-RUN @ [: PAGE-READ ;] IN-RUN
+   ASK-RUN @ [: LATE-MS DEADLINE! ;] IN-RUN
    [: ASKING ;] ASK-TASK TASK:ACTIVATE
    ASK-TASK JOINED {: code:n :}
    lis 0 ARRIVED? {: made:bool :}
@@ -383,20 +391,22 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
    made TFALSE ;
 
 \ A run that has just made a request: the next waits out the run's spacing,
-\ and the stop ends the wait with no attempt.
+\ far past its deadline, and the stop ends the wait with no attempt.
 : STOP-PACE-CASE ( -- )
    LISTENER {: lis:TCP4:listener :}
-   PACE-MS ASK-OPEN
+   TIME:MONO-NS {: opened:n :}
+   LONG-PAUSE-MS ASK-OPEN
    ASK-RUN @ [: PAGE-READ ;] IN-RUN
    [: ASKING ;] ASK-TASK TASK:ACTIVATE
    lis QUIET-MS ARRIVED? {: early:bool :}
-   HALT-JOINED {: code:n ms:n :}
+   HALT-JOINED {: code:n :}
+   opened MS-SINCE {: ms:n :}
    lis 0 ARRIVED? {: again:bool :}
    lis ASK-CLOSE
    s" a stop ends a request in its pace stopped" T-LABEL
    code E-STOPPED T=
-   s" a stop ends a request in its pace within 2 s" T-LABEL
-   ms STOP-MS < TTRUE
+   s" a stop ends a request in its pace before the run's deadline would have" T-LABEL
+   ms DEADLINE-MS < TTRUE
    s" a request waiting out its pace makes no attempt" T-LABEL
    early TFALSE  again TFALSE ;
 
@@ -458,7 +468,7 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
    TASK-B JOINED {: holder:n :}
    TASK-A JOINED {: halted:n :}
    QUIET-MS >MS TASK:WAIT-MS drop
-   HALT-JOINED drop {: code:n :}
+   HALT-JOINED {: code:n :}
    lis ASK-CLOSE
    s" a stop waits for the lock with its latch set" T-LABEL
    held TTRUE  latched TTRUE  holder 0 T=  halted 0 T=

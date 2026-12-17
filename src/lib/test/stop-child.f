@@ -1,8 +1,8 @@
 \ stop-child.f - a test's child that answers SIGTERM through PROCESS:STOP:
 \ START runs the argv the caller built with PROC-ARGV+ on the candidate
 \ engine, captured, and reads its `ready`; SEND sends SIGTERM and waits
-\ BOUND-MS for its ending; END reaps it whatever the ending; SHOW prints its
-\ capture for a failed case.
+\ BOUND-MS for its ending, SEND-ENDS waits up to HANG-MS; END reaps it whatever
+\ the ending; SHOW prints its capture for a failed case.
 \ STORAGE CLASS. PROCESS-WIDE: static buffers and the argv and environment
 \ tables a spawn stages; TASK-LOCAL: PROCESS's capture. One child at a time,
 \ started, sent, shown and ended on one task.
@@ -35,10 +35,21 @@ SHOW-CAP BUFFER: SHOW-BUF
    s" LD_LIBRARY_PATH" GETENV {: path:str set:bool :}
    set if s" LD_LIBRARY_PATH" path PROC-ENV-SET then ;
 
+\ SIGTERM to the parked child, asserted sent.
+: TERM-SENT ( -- )
+   PROCESS:PID @ >PID SIGNAL:SIGTERM PROCESS:KILL-RAW RC>N
+   s" SIGTERM reaches the child" T-LABEL  0 T= ;
+
 public
 
 \ How long a child that answers SIGTERM may take to end of it.
 1000 constant BOUND-MS
+
+\ A hang deadline, not a speed: a case that asserts how its child ended, not
+\ when, waits this long. Its child's shutdown after the checks (an HTTP
+\ server's 200 ms linger, the exit) took up to 2.3 s at load 100 to 170; 30 s is
+\ far past that and still ends a child that never answers.
+30000 constant HANG-MS
 
 : START ( -- )
    LOADER-PATH
@@ -53,9 +64,13 @@ public
 
 \ SIGTERM to the parked child, and how it ended within the bound.
 : SEND ( -- PROCESS:ending )
-   PROCESS:PID @ >PID SIGNAL:SIGTERM PROCESS:KILL-RAW RC>N
-   s" SIGTERM reaches the child" T-LABEL  0 T=
+   TERM-SENT
    PROCESS:PID @ >PID BOUND-MS >MS PROCESS:WAIT-BOUNDED ;
+
+\ SIGTERM to the parked child, and how it ended, timeout only past HANG-MS.
+: SEND-ENDS ( -- PROCESS:ending )
+   TERM-SENT
+   PROCESS:PID @ >PID HANG-MS >MS PROCESS:WAIT-BOUNDED ;
 
 \ The child, still running past the bound, killed by its pid and reaped.
 : END ( PROCESS:ending -- )
