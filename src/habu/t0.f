@@ -3998,30 +3998,39 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
 \ THE FRAME (src/habu/t0-emit.f). A use is a token that touches the frame: a
 \ K-LOCAL-CLOSE, a replay that binds a local, or one that becomes a call
 \ (TOKEN-USES) other than a tail branch.
-\ Where the path has no frame, FRAME-FIRST makes it before an `if`, `case`,
-\ MATCH or loop that a use inside reaches the end of, its closer or a back
-\ edge, when it is a loop or a use follows it before the arm around it ends:
-\ else every iteration, or the arm and the use after, would make the frame
-\ again after a join ended it. A use whose path leaves by `exit` reaches no
-\ end. The walk models only which paths a use reaches: FW-REACH steps a stack
-\ of the structures opened since the opener, FW-R holding whether a use
-\ reaches the token. A wrong answer costs speed, never a frame: a join ends
-\ the frame an arm made. Where a cell is HELD (src/habu/t0-emit.f), it makes
-\ the frame before every structure but an exit guard, whose `then` only its
-\ skip reaches live, in the facts and state its branch leaves with: no cell in
-\ scope at a join is HELD.
+\ Where the path has no frame, FRAME-FIRST makes it before a loop when a live
+\ path reaches a back edge and a use lies on every such path: no turn then
+\ makes it again after a back edge ended it, and no entry whose turns skip the
+\ use pays for it. It makes it before an `if`, `case` or MATCH that a use
+\ inside reaches the closer of when a use follows it before the arm around it
+\ ends: else the arm and the use after would each make it, a join having ended
+\ the arm's. A path past `exit`, `leave` or `again` is dead. Inside a loop
+\ whose opener left the path without it, that structure also needs a use on
+\ every live path through it to the arm's end, one after it counting only at
+\ the arm's own depth: else a turn that skips the uses makes it. The walk
+\ models only which paths reach a token: FW-REACH steps a stack of the
+\ structures opened since the opener, FW-R holding FW-USED when a live path
+\ reaches the token through a use and FW-BARE when one reaches it through
+\ none; a join ors them, and a dead path, 0, takes no part. A wrong answer
+\ costs speed, never a frame: a join ends the frame an arm made. Where a cell
+\ is HELD (src/habu/t0-emit.f), it makes the frame before every structure but
+\ an exit guard, whose `then` only its skip reaches live, in the facts and
+\ state its branch leaves with: no cell in scope at a join is HELD.
 0 constant FW-IF                      \ alt: the skip, join: the arms' ends
 1 constant FW-BEGIN
 2 constant FW-DO                      \ alt: the exits
 3 constant FW-WHILE                   \ alt: the exit
 4 constant FW-CASE                    \ join: the arms' ends
 5 constant FW-OF                      \ alt: the mismatch
+1 constant FW-USED
+2 constant FW-BARE
 variable FW-N
 DYNAMIC-BUFFER FW-KIND n
-DYNAMIC-BUFFER FW-ALT bool
-DYNAMIC-BUFFER FW-JOIN bool
-TYPED-VARIABLE FW-R bool
-TYPED-VARIABLE FW-BEFORE bool        \ FW-R before the token stepped
+DYNAMIC-BUFFER FW-ALT n
+DYNAMIC-BUFFER FW-JOIN n
+variable FW-R
+variable FW-BEFORE                   \ FW-R before the token stepped
+variable FW-BACKS                    \ FW-R at the opener's own back edges, ored
 variable FW-D                        \ USE-AFTER?'s depth
 
 EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
@@ -4070,16 +4079,16 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
    call 0= if false exit then
    t TAIL-TOKEN? 0= ;
 
-: FW-PUSH ( n bool -- ) {: kind:n alt:bool :}
+: FW-PUSH ( n n -- ) {: kind:n alt:n :}
    FW-N @ {: k:n :}
    k 1+ FW-KIND-RESERVE  k 1+ FW-ALT-RESERVE  k 1+ FW-JOIN-RESERVE
-   kind k FW-KIND !  alt k FW-ALT !  false k FW-JOIN !
+   kind k FW-KIND !  alt k FW-ALT !  0 k FW-JOIN !
    k 1+ FW-N ! ;
 
 \ The top's alt and join, popped; none when the stack is empty.
-: FW-POP ( -- bool bool )
+: FW-POP ( -- n n )
    FW-N @ 1- {: k:n :}
-   k 0< if false false exit then
+   k 0< if 0 0 exit then
    k FW-N !  k FW-ALT @  k FW-JOIN @ ;
 
 : FW-KIND@ ( -- n ) FW-N @ 1- {: k:n :}  k 0< if -1 exit then  k FW-KIND @ ;
@@ -4092,19 +4101,19 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
 \ An arm ends: the next starts on the top's alt.
 : FW-ARM ( -- ) FW-N @ 1- {: k:n :}
    k 0< if exit then
-   FW-JOIN+  k FW-ALT @ FW-R !  false k FW-ALT ! ;
+   FW-JOIN+  k FW-ALT @ FW-R !  0 k FW-ALT ! ;
 
 \ A live back edge of the loop on top reaches the exits of its `while`s.
 : FW-BACK ( -- )
    FW-R @ 0= if exit then
    FW-N @ 2 - begin dup 0 >= if dup FW-KIND @ FW-WHILE = else false then while
-      true over FW-ALT !  1-
+      dup FW-ALT @ FW-R @ or over FW-ALT !  1-
    repeat drop ;
 
 : FW-LEAVE ( -- )
    FW-N @ 1- begin dup 0 >= if dup FW-KIND @ FW-DO <> else false then while 1- repeat
    dup 0 >= if  dup FW-ALT @ FW-R @ or swap FW-ALT !  else drop then
-   false FW-R ! ;
+   0 FW-R ! ;
 
 \ A MATCH's end: the last arm falls through, and no mismatch is left.
 : FW-MATCH-END ( -- )
@@ -4113,24 +4122,30 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
 
 \ An arm ends at the next arm, its mismatch's.
 : FW-ENDOF ( -- )
-   FW-POP drop {: alt:bool :}
+   FW-POP drop {: alt:n :}
    FW-JOIN+  alt FW-R ! ;
+
+\ A back edge of the opener's own loop, under which the stack holds only its
+\ `while`s.
+: FW-EDGE ( -- )
+   FW-N @ 1- 0 ?do  i FW-KIND @ FW-WHILE <> if unloop exit then  loop
+   FW-BACKS @ FW-R @ or FW-BACKS ! ;
 
 : FW-CONTROL ( n -- ) {: c:n :}
    c CF-IF = if FW-IF FW-R @ FW-PUSH exit then
    c CF-ELSE = if FW-ARM exit then
    c CF-THEN = if FW-POP or FW-R @ or FW-R ! exit then
-   c CF-BEGIN = if FW-BEGIN false FW-PUSH exit then
-   c CF-DO = if FW-DO false FW-PUSH exit then
+   c CF-BEGIN = if FW-BEGIN 0 FW-PUSH exit then
+   c CF-DO = if FW-DO 0 FW-PUSH exit then
    c CF-?DO = if FW-DO FW-R @ FW-PUSH exit then
-   c CF-WHILE = if  FW-POP 2drop  FW-WHILE FW-R @ FW-PUSH  FW-BEGIN false FW-PUSH  exit then
-   c CF-UNTIL = if FW-BACK FW-POP 2drop exit then
-   c CF-AGAIN = if FW-BACK FW-POP 2drop false FW-R ! exit then
-   c CF-REPEAT = if FW-BACK FW-POP 2drop FW-POP drop FW-R ! exit then
-   c CF-LOOP =  c CF-+LOOP = or if FW-POP drop FW-R @ or FW-R ! exit then
+   c CF-WHILE = if  FW-POP 2drop  FW-WHILE FW-R @ FW-PUSH  FW-BEGIN 0 FW-PUSH  exit then
+   c CF-UNTIL = if FW-EDGE FW-BACK FW-POP 2drop exit then
+   c CF-AGAIN = if FW-EDGE FW-BACK FW-POP 2drop 0 FW-R ! exit then
+   c CF-REPEAT = if FW-EDGE FW-BACK FW-POP 2drop FW-POP drop FW-R ! exit then
+   c CF-LOOP =  c CF-+LOOP = or if FW-EDGE FW-POP drop FW-R @ or FW-R ! exit then
    c CF-LEAVE = if FW-LEAVE exit then
-   c CF-EXIT = if false FW-R ! exit then
-   c CF-CASE = if FW-CASE false FW-PUSH exit then
+   c CF-EXIT = if 0 FW-R ! exit then
+   c CF-CASE = if FW-CASE 0 FW-PUSH exit then
    c CF-OF = if FW-OF FW-R @ FW-PUSH exit then
    c CF-ENDOF = if FW-ENDOF exit then
    c CF-ENDCASE = if FW-POP nip FW-R @ or FW-R ! then ;
@@ -4138,30 +4153,31 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
 : FW-STEP ( n -- ) {: t:n :}
    t TOKEN-KIND @ {: kind:n :}
    kind K-CONTROL = if t TOKEN-A0 @ FW-CONTROL exit then
-   kind K-MATCH = if FW-CASE false FW-PUSH exit then
+   kind K-MATCH = if FW-CASE 0 FW-PUSH exit then
    kind K-MATCH-OF = if FW-OF FW-R @ FW-PUSH exit then
    kind K-MATCH-END = if FW-MATCH-END then ;
 
 \ From opener j, the token past the structure's closer and whether a use
-\ inside reaches the closer, or past it.
+\ inside reaches the closer, or past it; FW-BACKS filled.
 : FW-REACH ( n -- n bool )
-   0 FW-N !  false FW-R !
+   0 FW-N !  FW-BARE FW-R !  0 FW-BACKS !
    begin dup UNIT-TOKEN? while
-      dup USE? if true FW-R ! then
+      dup USE?  FW-R @ 0<>  and if FW-USED FW-R ! then
       FW-R @ FW-BEFORE !
       dup FW-STEP
       NEXT-OWN
-      FW-N @ 0= if FW-BEFORE @ FW-R @ or exit then
-   repeat FW-R @ ;
+      FW-N @ 0= if FW-BEFORE @ FW-R @ or FW-USED and 0<> exit then
+   repeat FW-R @ FW-USED and 0<> ;
 
-\ Whether a use lies from token t to the end of the arm t is in.
-: USE-AFTER? ( n -- bool )
+\ Whether a use lies from token t to the end of the arm t is in; with own,
+\ one at the arm's own depth.
+: USE-AFTER? ( n bool -- bool ) {: own:bool :}
    0 FW-D !
    begin dup UNIT-TOKEN? while
       dup TOKEN-KIND @ K-CONTROL =  over TOKEN-A0 @ CF-ELSE = and  FW-D @ 0= and if
          drop false exit
       then
-      dup USE? if drop true exit then
+      dup USE?  own 0=  FW-D @ 0= or  and if drop true exit then
       dup FW-DEPTH FW-D +!
       FW-D @ 0< if drop false exit then
       NEXT-OWN
@@ -4184,14 +4200,24 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
       t  d t FW-DEPTH +  t NEXT-OWN
    repeat drop 2drop false ;
 
+\ Whether an open loop's opener left the path without the frame.
+: FRAMELESS-LOOP? ( -- bool )
+   CS-N @ 0 ?do
+      i CS-KIND @ dup CS-BEGIN =  swap CS-DO = or  i CS-FRAME @ 0= and if
+         true unloop exit
+      then
+   loop false ;
+
 \ Before opener token j, the frame where its structure needs it first.
 : FRAME-FIRST ( n -- ) {: j:n :}
    FRAME-MADE @ if exit then
    HELD 0<>  if  j GUARD? 0= if true EMIT-FRAME exit then  then
    j FW-REACH {: next:n hit:bool :}
-   hit 0= if exit then
-   j TOKEN-KIND @ K-CONTROL =  j TOKEN-A0 @ LOOP-OPENER? and 0= if
-      next USE-AFTER? 0= if exit then
+   j TOKEN-KIND @ K-CONTROL =  j TOKEN-A0 @ LOOP-OPENER? and if
+      FW-BACKS @ FW-USED <> if exit then
+   else
+      hit 0= if exit then
+      next  FW-R @ FW-BARE and 0<>  FRAMELESS-LOOP? and  USE-AFTER? 0= if exit then
    then
    true EMIT-FRAME ;
 

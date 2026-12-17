@@ -94,6 +94,15 @@ TYPED-VARIABLE NUL-OTHER n
       dup 3 * {: z:n :} z 0< if KEPT drop z exit then
    then dup 7 xor * ;
 : HOME-COPY ( n -- n ) KEPT {: y:n :} y {: x:n :} y 3 * KEPT x + ;
+: CALL-IN-ARM ( n -- n )
+   begin  dup 0< if KEPT then  dup 10 >  while  3 -  repeat ;
+: CALL-EACH-TURN ( n -- n )
+   0 swap begin dup 0 > while  swap KEPT swap 1-  repeat drop ;
+: CALLS-IN-ARMS ( n -- n )
+   begin dup 0 > while  dup 50 > if KEPT then  dup 60 > if KEPT then  3 -  repeat ;
+: CALLS-IN-ARM-CASE ( n -- n )
+   begin dup 0 > while  dup 50 > if KEPT then  dup case 70 of KEPT endof endcase  3 -  repeat ;
+: CALLS-IN-IFS ( n -- n ) dup 0< if KEPT then  dup 5 > if KEPT then  1+ ;
 : SUM-ARG-BEGIN ( r n -- r ) {: b:r n:n :}
    0.0 n begin dup 0 > while  swap b f+ swap 1-  repeat drop ;
 : SUM-ARG-DO ( r n -- r ) {: b:r n:n :}
@@ -149,6 +158,15 @@ private
 \ The dump holds want exactly n times.
 : OUT-COUNT ( str n str -- ) {: want:str n:n label:str :}
    GT-OUT$ want STR:COUNT-SUB n <> if label GE-FAIL then ;
+
+\ Where the dump first holds s, -1 when it does not.
+: OUT-AT ( str -- n )
+   GT-OUT$ swap STR:FIND-SUB MATCH option none OF -1 ENDOF some OF IDX>N ENDOF ;MATCH ;
+
+\ The dump holds early, and holds late after it.
+: OUT-BEFORE ( str str str -- ) {: early:str late:str label:str :}
+   early OUT-AT {: a:n :}  late OUT-AT {: b:n :}
+   a 0<  a b > or if label GE-FAIL then ;
 
 \ A buffer element access lowers in its caller: the stride's shift, no call.
 : CHECK-ELEMENTS ( -- )
@@ -243,6 +261,38 @@ private
       GE-CAPTURE-ACTION
    s" case arms exit" GE-EXPECT-OK
    s" ret" 3 s" case arms exit, one return each" OUT-COUNT ;
+
+\ A loop whose only call sits in an `if` arm makes its frame in the arm, past
+\ the branch around the call, so a turn that skips the call makes none; one
+\ that calls on every turn makes its frame once, before the loop.
+: CHECK-LOOP-FRAME ( -- )
+   -5 CALL-IN-ARM -4 T=  20 CALL-IN-ARM 8 T=  4 CALL-EACH-TURN 4 T=
+   [: s" CODE-DUMP-ARM64-TEST:CALL-IN-ARM" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" loop calling in an arm" GE-EXPECT-OK
+   s" b." s" stp x29"
+   s" loop calling in an arm makes its frame past the branch around the call" OUT-BEFORE
+   [: s" CODE-DUMP-ARM64-TEST:CALL-EACH-TURN" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" loop calling each turn" GE-EXPECT-OK
+   s" stp x29" s" b."
+   s" loop calling each turn makes its frame before the loop" OUT-BEFORE ;
+
+\ In a loop that makes no frame before it, each `if` or `case` arm that calls
+\ makes its own, so a turn that calls nothing makes none; outside a loop the
+\ frame comes before the first `if` a later call follows.
+: CHECK-ARMS-FRAME ( -- )
+   9 CALLS-IN-ARMS 0 T=  52 CALLS-IN-ARMS -1 T=  62 CALLS-IN-ARMS -2 T=
+   9 CALLS-IN-ARM-CASE 0 T=  69 CALLS-IN-ARM-CASE -1 T=
+   -3 CALLS-IN-IFS -1 T=  7 CALLS-IN-IFS 9 T=
+   [: s" CODE-DUMP-ARM64-TEST:CALLS-IN-ARMS" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" loop calling in two arms" GE-EXPECT-OK
+   s" stp x29" 2 s" loop calling in two arms makes a frame in each" OUT-COUNT
+   [: s" CODE-DUMP-ARM64-TEST:CALLS-IN-ARM-CASE" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" loop calling in an arm and a case" GE-EXPECT-OK
+   s" stp x29" 2 s" loop calling in an arm and a case makes a frame in each" OUT-COUNT
+   [: s" CODE-DUMP-ARM64-TEST:CALLS-IN-IFS" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" calls in two ifs" GE-EXPECT-OK
+   s" stp x29" s" b."
+   s" calls in two ifs make the frame before the first" OUT-BEFORE ;
 
 \ A copy word that branches and exits early lowers in its caller: its compare
 \ and branch in place, no call, each arm answering as its call does.
@@ -626,6 +676,8 @@ public
    CHECK-CALL-STEP
    CHECK-TAIL-BY-PATH
    CHECK-DEAD-CLOSE
+   CHECK-LOOP-FRAME
+   CHECK-ARMS-FRAME
    CHECK-BRANCH-STEPS
    CHECK-NICHE-STEPS
    CHECK-STRING-STEPS
