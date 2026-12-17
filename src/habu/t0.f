@@ -1524,16 +1524,19 @@ variable PENDING
 \ is dead, else those it shares with the current ones.
 : ARRIVE ( bool n -- ) swap if CACHE-TAKE else CACHE-MEET then ;
 
+\ The skip leaves in the state its branch does: TAKE and SNAPSHOT may make the frame (WRITES).
 : DO-IF ( -- )
    CS-N @ {: k:n :}
    CS-IF L-N @ CS-PUSH
    CC? if
       CC-TAKE {: c:cc :}
       k SNAPSHOT
+      FRAME-MADE @ k CS-FRAME !
       c EMIT-IF-CC, exit
    then
    TAKE {: f:vreg :}
    k SNAPSHOT
+   FRAME-MADE @ k CS-FRAME !
    f EMIT-IF,
    f RELEASE ;
 
@@ -2322,7 +2325,7 @@ variable SELF-M                      \ and gives back in them
 \ unreachable `exit`, as one after a tail call, emits nothing.
 : DO-EXIT ( -- )
    DEAD @ if exit then
-   UNIT-M @ TO-PASS EMIT-RETURN 1 DEAD ! ;
+   HELD-DROP  UNIT-M @ TO-PASS EMIT-RETURN 1 DEAD ! ;
 
 \ A call of unit u, which takes n cells in registers and gives back m.
 : UNIT-CALL ( n n n -- ) {: u:n n:n m:n :}
@@ -2481,11 +2484,10 @@ EXPORT CHECKER-TAPE:K-OPERAND
 
 : DO-CALL ( n n n n -- ) {: to:n n:n m:n loc:n :}
    to EXEC-START @ = if DO-EXECUTE exit then
+   to m  ORD @ 1- LAST?  STEPS-LEFT @ 0 > 0= and  TAIL? {: tail:bool :}
+   tail if HELD-DROP then
    n TO-PASS
-   to m  ORD @ 1- LAST?  STEPS-LEFT @ 0 > 0= and  TAIL? if
-      to loc EMIT-TAIL
-      1 DEAD ! exit
-   then
+   tail if  to loc EMIT-TAIL  1 DEAD ! exit  then
    to loc EMIT-CALL
    m FROM-PASS ;
 
@@ -3896,12 +3898,14 @@ variable RL-N                        \ the replay's locals bound so far
    FREE-HOMES L-N @  n 0 ?do  i n k PLACE-REPLAYED  loop {: s:n :} drop
    s EMIT-SLOTS  n BIND-CELLS  s L-N !  n RL-N +! ;
 
-\ Given step k of a mention at text offset loc.
+\ Given step k of a mention at text offset loc. A replayed `if` makes the frame
+\ first while a cell is HELD: its join may end a frame one arm made, and the
+\ cell with it.
 : LOWER-STEP ( n n -- ) {: k:n loc:n :}
    GIVEN-N @ 1- k - STEPS-LEFT !
    k 1+ GIVEN-N @ < if k 1+ GIVEN-OP @ NDICT:STEP-IF = else false then IF-NEXT !
    k GIVEN-OP @ {: op:n :}
-   op NDICT:STEP-IF = if DO-IF exit then
+   op NDICT:STEP-IF = if  HELD 0<> if true EMIT-FRAME then  DO-IF exit  then
    op NDICT:STEP-ELSE = if DO-ELSE exit then
    op NDICT:STEP-THEN = if DO-THEN exit then
    op NDICT:STEP-LIT = if k GIVEN-VAL @ PUSH-CONST exit then
@@ -3992,7 +3996,10 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
 \ end. The walk models only which paths a use reaches: FW-REACH steps a stack
 \ of the structures opened since the opener, FW-R holding whether a use
 \ reaches the token. A wrong answer costs speed, never a frame: a join ends
-\ the frame an arm made.
+\ the frame an arm made. Where a cell is HELD (src/habu/t0-emit.f), it makes
+\ the frame before every structure but an exit guard, whose `then` only its
+\ skip reaches live, in the facts and state its branch leaves with: no cell in
+\ scope at a join is HELD.
 0 constant FW-IF                      \ alt: the skip, join: the arms' ends
 1 constant FW-BEGIN
 2 constant FW-DO                      \ alt: the exits
@@ -4150,9 +4157,27 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
       NEXT-OWN
    repeat drop false ;
 
+\ Whether opener token j is an exit guard: an `if` with no `else` whose arm's
+\ last token is `exit`.
+: GUARD? ( n -- bool ) {: j:n :}
+   j TOKEN-KIND @ K-CONTROL <>  j TOKEN-A0 @ CF-IF <> or if false exit then
+   -1 0 j NEXT-OWN                      \ the arm's last token, the depth, the token
+   begin dup UNIT-TOKEN? while
+      {: last:n d:n t:n :}
+      t TOKEN-KIND @ K-CONTROL =  d 0= and if
+         t TOKEN-A0 @ CF-ELSE = if false exit then
+         t TOKEN-A0 @ CF-THEN = if
+            last 0< if false exit then
+            last TOKEN-KIND @ K-CONTROL =  last TOKEN-A0 @ CF-EXIT = and exit
+         then
+      then
+      t  d t FW-DEPTH +  t NEXT-OWN
+   repeat drop 2drop false ;
+
 \ Before opener token j, the frame where its structure needs it first.
 : FRAME-FIRST ( n -- ) {: j:n :}
    FRAME-MADE @ if exit then
+   HELD 0<>  if  j GUARD? 0= if true EMIT-FRAME exit then  then
    j FW-REACH {: next:n hit:bool :}
    hit 0= if exit then
    j TOKEN-KIND @ K-CONTROL =  j TOKEN-A0 @ LOOP-OPENER? and 0= if
@@ -4452,7 +4477,7 @@ EXPORT CHECK:MULTI-ERR
 
 : FINISH ( str -- ) {: s:str :}
    CS-N @ 0<> if s UNCLOSED then
-   DEAD @ 0= if UNIT-M @ TO-PASS EMIT-RETURN then
+   DEAD @ 0= if HELD-DROP  UNIT-M @ TO-PASS EMIT-RETURN then
    EMIT-CLOSE ;
 
 : QUOT ( n -- ) {: k:n :}

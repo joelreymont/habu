@@ -5,6 +5,11 @@
 \ while a home's value waits on the stack and a join that ends the frame,
 \ restoring the homes, while one's value waits on the stack. A copy word's
 \ locals that its replay reads after its call take the homes its caller leaves.
+\ A float local bound where the path has no frame stays in its vreg past an
+\ exit guard (the cells vregs hold, in src/habu/t0-emit.f) until a call or a
+\ write of that vreg makes the frame, and is read after the call, or after a
+\ replayed `if` one arm of which calls. An exit guard whose test makes the
+\ frame keeps it past its `then`.
 
 require src/lib/test/assert.f
 require src/lib/adt/nullable.f
@@ -105,6 +110,26 @@ variable FIVE  5 FIVE !
 : U9 ( n n n n n n n n n -- n ) RU9  1 0 do loop ;
 : V9 ( n n n n n n n n n -- n ) RV9  1 0 do loop ;
 
+\ b and a bind the one vreg `dup` leaves: a's bind makes the frame and stores b.
+: DUP-HELD ( r n -- r ) {: k:n :} dup {: a:r b:r :} k 0< if a exit then  0 SPIN drop  a b f+ ;
+
+\ Reading x as an integer moves its cell to an integer vreg, which the call's
+\ argument then writes: the write makes the frame and stores x first.
+CAST: R>BITS ( r -- n )
+: CROSS-HELD ( n n -- n n ) {: k:n :} s>f {: x:r :} k 0< if 0 0 exit then  x R>BITS 1+  0 SPIN drop  x f>s ;
+
+\ A copy word whose replayed `if` opens while IF-HELD's x is held: its first
+\ arm's call makes the frame, which the join ends, so the `if` makes it first.
+\ Two calls in a row: a slot the second's arm never stored holds the first's x.
+\ IF-HELD is marked `keep-call`, so it is called, never copied with x a constant.
+: SPIN-IF ( n -- n ) dup 0< if SPIN else 1+ then ;
+: IF-HELD ( n r -- n r ) {: x:r :} SPIN-IF x ; keep-call
+
+\ Fourteen locals, held with no frame, fill every free integer vreg, so the
+\ guard's SNAPSHOT builds the 5 under its test into a holder, which makes the
+\ frame: its `then` keeps the frame its skip left in, and the return ends it once.
+: GUARD-FULL ( n n n n n n n n n n n n n n -- n ) {: x1:n x2:n x3:n x4:n x5:n x6:n x7:n x8:n x9:n x10:n x11:n x12:n x13:n x14:n :} 5 x1 0< if drop 0 exit then x1 x2 + x3 + x4 + x5 + x6 + x7 + x8 + x9 + x10 + x11 + x12 + x13 + x14 + + ;
+
 public
 
 : HOMED ( -- )
@@ -135,6 +160,17 @@ public
    8 RA-CONST 92 T=
    s" tier 0's replay binds a local no step reads nowhere, from memory too" T-LABEL
    1 2 3 4 5 6 7 8 9 U9 28 T=
-   1 2 3 4 5 6 7 8 9 V9 18 T= ;
+   1 2 3 4 5 6 7 8 9 V9 18 T=
+   s" tier 0's two locals bound from one vreg with no frame keep both cells" T-LABEL
+   21.0 1 DUP-HELD f>s 42 T=
+   21.0 -1 DUP-HELD f>s 21 T=
+   s" tier 0's held float local read as an integer survives a write of its vreg" T-LABEL
+   7 1 CROSS-HELD 7 T=  7.0 R>BITS 1+ T=
+   7 -1 CROSS-HELD 0 T= 0 T=
+   s" tier 0's held float local survives a replayed `if` whose arm calls" T-LABEL
+   -1 5.0 IF-HELD  1 9.0 IF-HELD  f>s 9 T= 2 T=  f>s 5 T= -1 T=
+   s" tier 0's exit guard whose test makes the frame keeps it to the return" T-LABEL
+   1 2 3 4 5 6 7 8 9 10 11 12 13 14 GUARD-FULL 110 T=
+   -1 2 3 4 5 6 7 8 9 10 11 12 13 14 GUARD-FULL 0 T= ;
 
 ;package

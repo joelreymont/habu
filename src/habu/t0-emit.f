@@ -212,6 +212,16 @@ ARCHES TYPED-BUFFER EMIT-IREGS-N n
 \ start: every vreg is unknown; EMIT-LOOP-PUSH and EMIT-LOOP-POP: the vreg that
 \ held the limit is; a branch's fallthrough changes none.
 \
+\ A slot's cell is HELD where the path is NOT-MADE (THE FRAME) and a vreg holds
+\ it: that fact is the only place the cell lives, and HELD masks its holders.
+\ A slot cell is unbound, HELD or PLACED. EMIT-SLOT-STORE on a NOT-MADE path
+\ moves it from unbound to HELD, storing nothing, unless the vreg holds
+\ another slot's cell, where it makes the frame first and stores; on a MADE
+\ path it stores. Making the frame moves every HELD cell to PLACED, storing
+\ it after the prologue; WRITES makes the frame before a holder is written.
+\ A last read drops the fact, and HELD-DROP drops every one before a return or
+\ tail branch moves the results: the cell is dead on both.
+\
 \ These are the facts. Any other label's facts are those all its live arrivals
 \ share: a branch's are the facts where it leaves, which an entry keeps, and
 \ no emitter writes a vreg at a label. A loop's head keeps the facts its entry
@@ -287,23 +297,44 @@ DYNAMIC-BUFFER CACHE-KEYS n           \ entry k's CACHE-KEY from k*EMIT-VREGS
 \ and, on a target that keeps one, the frame record. A target that fills
 \ EMIT-FRAME-XT makes the frame only on the paths that use it: each emitted
 \ path is MADE or NOT-MADE (FRAME-MADE), NOT-MADE at a unit's start. A call,
-\ `execute`, a home's bind and a slot, env or record cell's store or load run
-\ `true EMIT-FRAME` first; a tail branch is no use. Its return and tail branch
-\ end the frame only where it is MADE. The front end makes it before some
-\ structures and brings every arrival at a join to the state of the path its
-\ opener left (src/habu/t0.f THE FRAME). On any other target FRAME-MADE stays
-\ true, nothing is emitted, and the frame is made at the unit's start.
+\ `execute`, a home's bind, a slot's load and an env or record cell's store or
+\ load run `true EMIT-FRAME` first, as a slot's store and a write of a held
+\ cell do (the cells vregs hold); a tail branch is no use.
+\ Its return and tail branch end the frame only where it is MADE. The front
+\ end makes it before some structures and brings every arrival at a join to
+\ the state of the path its opener left (src/habu/t0.f THE FRAME). On any
+\ other target FRAME-MADE stays true, nothing is emitted, and the frame is made
+\ at the unit's start.
 
 \ An xt as the number its cell holds: 0 while unset.
 CAST: CALLABLE>N ( [ R -- S ] -- n )
 
 TYPED-VARIABLE FRAME-MADE bool
 ARCHES TYPED-BUFFER EMIT-FRAME-XT [ bool -- ]
+ARCHES TYPED-BUFFER EMIT-SLOT-STORE-XT [ vreg n -- ]
 
 : EMIT-FRAME? ( -- bool ) CUR @ EMIT-FRAME-XT @ CALLABLE>N 0<> ;
 
 \ A unit begins with no frame where the target makes it on its paths.
 : FRAME-RESET ( -- ) EMIT-FRAME? 0= FRAME-MADE ! ;
+
+\ Whether key k is a frame slot's: a record cell's is negative, the limit's and an address's lie past it.
+: SLOT-KEY? ( n -- bool ) {: k:n :} k 0 >=  k LIMIT-KEY < and ;
+
+\ The vregs whose slot cells are HELD, as a mask; HELD? asks one.
+: HELD ( -- n )
+   FRAME-MADE @ if 0 exit then
+   CACHED @ {: m:n :}
+   0  EMIT-VREGS 0 ?do
+      1 i lshift m and 0<> if  i CACHE-KEY @ SLOT-KEY? if 1 i lshift or then  then
+   loop ;
+
+: HELD? ( vreg -- bool ) VREG>N {: v:n :}
+   FRAME-MADE @ if false exit then
+   1 v lshift CACHED @ and 0= if false exit then
+   v CACHE-KEY @ SLOT-KEY? ;
+
+: HELD-DROP ( -- ) HELD invert CACHED @ and CACHED ! ;
 
 \ ---- the homes ---------------------------------------------------------------
 \ THE HOMES. The last EMIT-HOMES integer vregs are homes, registers every call
@@ -334,9 +365,17 @@ variable BOUND                        \ the home HOME-BIND allows the next write
 \ Make or end the frame so FRAME-MADE is the flag.
 : EMIT-FRAME ( bool -- ) {: made:bool :}
    made bool>n FRAME-MADE @ bool>n = if exit then
+   HELD {: held:n :}
    made CUR @ EMIT-FRAME-XT @ execute
    made FRAME-MADE !
-   made if exit then
+   made if
+      EMIT-VREGS 0 ?do
+         1 i lshift held and 0<> if
+            i >VREG  i CACHE-KEY @  CUR @ EMIT-SLOT-STORE-XT @ execute
+         then
+      loop
+      exit
+   then
    HOMES @ 0 ?do  EMIT-IREGS EMIT-HOMES - i + >VREG CACHE-DROP  loop ;
 
 : HOME-BIND ( vreg -- ) VREG>N {: v:n :}
@@ -346,6 +385,7 @@ variable BOUND                        \ the home HOME-BIND allows the next write
 
 \ The vreg is written: it holds no cell after.
 : WRITES ( vreg -- ) {: v:vreg :}
+   v HELD? if true EMIT-FRAME then
    v HOME? if
       v VREG>N BOUND @ <> if E-T0-OPERAND throw then
       -1 BOUND !
@@ -436,7 +476,6 @@ ARCHES TYPED-BUFFER EMIT-DSP+-XT [ n -- ]
 ARCHES TYPED-BUFFER EMIT-MOV-XT [ vreg vreg -- ]
 ARCHES TYPED-BUFFER EMIT-EXCHANGE-XT [ vreg vreg -- ]
 ARCHES TYPED-BUFFER EMIT-SLOTS-XT [ n -- ]
-ARCHES TYPED-BUFFER EMIT-SLOT-STORE-XT [ vreg n -- ]
 ARCHES TYPED-BUFFER EMIT-SLOT-LOAD-XT [ vreg n -- ]
 
 : EMIT-LIT ( n vreg -- ) dup WRITES  CUR @ EMIT-LIT-XT @ execute ;
@@ -514,8 +553,12 @@ ARCHES TYPED-BUFFER TAILS-BY-PATH bool
 \ The frame: EMIT-SLOTS makes it hold at least n cells, EMIT-SLOT-STORE and
 \ EMIT-SLOT-LOAD move a cell between a vreg and slot k.
 : EMIT-SLOTS ( n -- ) CUR @ EMIT-SLOTS-XT @ execute ;
-: EMIT-SLOT-STORE ( vreg n -- )
-   true EMIT-FRAME  2dup CACHE-FILE  CUR @ EMIT-SLOT-STORE-XT @ execute ;
+: EMIT-SLOT-STORE ( vreg n -- ) {: v:vreg k:n :}
+   FRAME-MADE @ 0= if
+      v HELD? if  v VREG>N CACHE-KEY @ k <>  else false  then
+      0= if  v k CACHE-FILE  exit  then
+   then
+   true EMIT-FRAME  v k CACHE-FILE  v k CUR @ EMIT-SLOT-STORE-XT @ execute ;
 : EMIT-SLOT-LOAD ( vreg n -- )
    true EMIT-FRAME  over WRITES  2dup CACHE-FILE
    CUR @ EMIT-SLOT-LOAD-XT @ execute ;
