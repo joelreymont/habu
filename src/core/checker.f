@@ -516,6 +516,20 @@
 \ byte above a truncation point. A forgotten intern (rewind, snapshot) costs
 \ hits, never correctness.
 \
+\ Closed family terms: a stored param node whose args are each a con or a
+\ closed param names no variable, atom or pointer, so E-INST-FROM answers every
+\ instantiation of it on USIGS with the one term it built (CLOSED-PARAMS, keyed
+\ by the node's offset). Such a term's id, name and args are released only when
+\ PARAMN is lowered, and a node is immutable until USIGS is truncated or
+\ swapped. The inputs:
+\ - a miss on a closed node: added;
+\ - PARAMN lowered (NEW, TOP-RELEASE, READ-LEAVE): the entries at or above it go;
+\ - truncation (USIGS-RESTORE-END) and a store swap (DROP-INDEX): cleared;
+\ - a copy's rewind over its own fresh nodes (E-INTERN, E-CONTENT-INTERN): a
+\   copy instantiates nothing, so no entry is keyed there: no change;
+\ - a trial's rollback (TRIAL-REST) and a kept row (TOP-ROW-KEEP) lower no
+\   param pool: no change.
+\
 \ The intern index is made exact before each lookup (UIX-EXACT). With no table,
 \ in a fresh process or after a snapshot boot, it is allocated and built from
 \ the store, which may already be full. After a rewind this file did not
@@ -6598,6 +6612,34 @@ TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
    t i MEMBERS-TERM !  row i MEMBERS-ROW !  stamp i MEMBERS-STAMP ! ;
 \ Most cuts find the table at its mark already.
 : MEMBERS-CUT ( n -- ) dup MEMBERS-N @ < IF MEMBERS CHAIN-CUT EXIT THEN drop ;
+\ Entries are in term id order, so a cut drops the newest.
+SCRATCH{
+TABLE-BASE CLOSED-PARAMS-P   variable CLOSED-PARAMS-CAP   variable CLOSED-PARAMS-N
+}SCRATCH
+4 constant CLOSED-PARAMS-WIDTH
+: CLOSED-PARAMS ( -- ^^n ^n ^n n )
+   CLOSED-PARAMS-P CLOSED-PARAMS-CAP CLOSED-PARAMS-N CLOSED-PARAMS-WIDTH ;
+: CLOSED-PARAMS-CELL ( n n -- ^n )
+   swap CLOSED-PARAMS-P CLOSED-PARAMS-WIDTH CHAIN-AT swap cells + ;
+: CLOSED-PARAMS-TERM ( n -- ^n ) 3 CLOSED-PARAMS-CELL ;
+\ The term built for the node at off, 0 for none.
+: CLOSED-PARAM@ ( n -- n ) {: off:n :}
+   CLOSED-PARAMS-N @ 0= IF 0 EXIT THEN
+   off CLOSED-PARAMS CHAIN-FIRST
+   BEGIN dup 0 <> WHILE
+      1 -
+      dup CHAIN-HASH CLOSED-PARAMS-CELL @ off = IF CLOSED-PARAMS-TERM @ EXIT THEN
+      CHAIN-NEXT CLOSED-PARAMS-CELL @
+   REPEAT ;
+: CLOSED-PARAM! ( n n -- ) {: off:n t:n :}
+   off CLOSED-PARAMS CHAIN-ADD {: i:n :}
+   t i CLOSED-PARAMS-TERM ! ;
+\ Drops the entries whose term's id is n or above.
+: CLOSED-PARAMS-CUT ( n -- ) {: id:n :}
+   CLOSED-PARAMS-N @
+   BEGIN dup 0 > IF dup 1 - CLOSED-PARAMS-TERM @ PAY id >= ELSE RES-FALSE THEN WHILE 1 - REPEAT
+   dup CLOSED-PARAMS-N @ < IF CLOSED-PARAMS CHAIN-CUT EXIT THEN drop ;
+: CLOSED-PARAMS-CLEAR ( -- ) CLOSED-PARAMS CHAIN-CLEAR ;
 \ A destination position introduces unless negative; consumed rows flip the sign, a pointee counts at
 \ both and a layout argument sets CAST-ARG. Cell-family arguments and row bases yield none.
 : CAST-INTRO* ( n n [ n n -- bool ] bool -- bool )
@@ -16888,7 +16930,8 @@ variable RSYM-HI
 : DROP-INDEX ( -- )
    HIDX-MEM-CLEAR  0 HIDX-VALID !
    RSYM-DROP
-   SYM-PKG-IX-DROP ;
+   SYM-PKG-IX-DROP
+   CLOSED-PARAMS-CLEAR ;
 
 
 \ Two passes, since stores may share cells. A swap moves TFM-EPOCH: the memos
@@ -18171,7 +18214,7 @@ variable KEEP-PF     \ the highest proof handle it may hold
    0 PLACES-N !
    RIGID-RESET
    0 ATOMN ! 0 TERM-NAME-N ! 0 PARAMN ! 0 PARAM-SCR-N ! 0 PARG-N !
-   NMAP-RESET ROWMAP-RESET  0 MEMBERS-CUT  0 TWINS-CUT
+   NMAP-RESET ROWMAP-RESET  0 MEMBERS-CUT  0 TWINS-CUT  0 CLOSED-PARAMS-CUT
    CUT-MARK  NEW-WALK ;
 
 \ The state a stored type's read starts from, whether its text is parsed or
@@ -19777,7 +19820,10 @@ package CHECK
          np EN.C @ {: argc:n :}
          np EN.D @ {: run:n :}                      \ arg-run offset in USIGS
          np PTR>N {: key:n :}
-         key EI-MEMO@ dup 0= IF
+         pool USIGS = {: home:bool :}
+         home IF off CLOSED-PARAM@ ELSE 0 THEN
+         dup 0= IF drop  home argc 0= and IF 0 ELSE key EI-MEMO@ THEN THEN
+         dup 0= IF
             drop
             PARAM-SCR-N @                           \ reentrant scratch mark (base) on the data stack
             0 BEGIN dup argc < WHILE                \ data-stack index (RECURSE-safe)
@@ -19786,7 +19832,17 @@ package CHECK
             REPEAT drop
             np pool E-I-STR np EN.H @ MK-PARAM           \ ( base a u fam -- t )
             dup np EN.E @ swap PAY cells PARAMHID + !
-            key over EI-MEMO!
+            \ The args were instantiated above, so a closed param arg is in CLOSED-PARAMS.
+            home IF
+               RES-TRUE  0 BEGIN dup argc < WHILE   \ ( closed i )
+                  dup cells run + pool + CELL-VIEW @
+                  dup pool + EN.TAG @ EN-CON = IF drop ELSE
+                     CLOSED-PARAM@ 0= IF nip RES-FALSE swap THEN
+                  THEN
+                  1 +
+               REPEAT drop
+            ELSE RES-FALSE THEN
+            IF off over CLOSED-PARAM! ELSE key over EI-MEMO! THEN
          THEN
          r> drop
       endof
@@ -20693,7 +20749,8 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-REWIND
    dup PU-TRUNCATE
    dup RMADE-CUT
    UEND !
-   UTERM! ;
+   UTERM!
+   CLOSED-PARAMS-CLEAR ;
 
 \ Marks the just-registered prim a trust boundary: a checked caller is rejected,
 \ a TRUSTED: body (never checked) may use it.
