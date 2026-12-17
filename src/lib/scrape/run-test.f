@@ -310,9 +310,9 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
    s" a request stopped in its attempt makes no other" T-LABEL
    again TFALSE ;
 
-\ A host that closes the connection at once: the request pauses a second
-\ before its next attempt, and the stop ends the pause.
-: STOP-PAUSE-CASE ( -- )
+\ A host that closes the connection at once and a stop in the request's pause: the code it ended
+\ with, ms from the stop and from the close to the join, and whether an attempt came early, again.
+: STOP-PAUSE ( -- n n n bool bool )
    LISTENER {: lis:TCP4:listener :}
    0 ASK-OPEN
    [: ASKING ;] ASK-TASK TASK:ACTIVATE
@@ -323,12 +323,20 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
    TIME:MONO-NS closed - NS-PER-MS / {: paused:n :}
    lis 0 ARRIVED? {: again:bool :}
    lis ASK-CLOSE
+   code ms paused early again ;
+
+\ Under a first pause far past the run's deadline, a join well before the deadline shows the
+\ stop ended the pause, and no margin rests on the machine's load.
+: STOP-PAUSE-CASE ( -- )
+   LONG-PAUSE-MS FIRST-PAUSE-MS !
+   [: STOP-PAUSE ;] [: PAUSE-MS FIRST-PAUSE-MS ! ;] finally
+   {: code:n ms:n paused:n early:bool again:bool :}
    s" a stop ends a request in its pause stopped" T-LABEL
    code E-STOPPED T=
    s" a stop ends a request in its pause within 2 s" T-LABEL
    ms STOP-MS < TTRUE
-   s" a stop ends a pause before the pause would have ended" T-LABEL
-   paused PAUSE-MS < TTRUE
+   s" a stop ends a pause before the run's deadline would have" T-LABEL
+   paused DEADLINE-MS < TTRUE
    s" a closed connection is not tried again within the first pause" T-LABEL
    early TFALSE
    s" a request stopped in its pause makes no second attempt" T-LABEL
