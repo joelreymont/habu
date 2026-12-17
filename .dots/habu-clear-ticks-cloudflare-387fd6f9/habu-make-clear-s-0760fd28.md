@@ -1,0 +1,9 @@
+---
+title: "Make CLEAR's look timing a named machine"
+status: open
+priority: 2
+issue-type: task
+created-at: "2026-12-17T17:04:48.142207+01:00"
+---
+
+Problem: src/lib/browser/clearance.f STEP decides between waiting, looking and expiring through a flag and a timer read back: STATE-LOOK is set in LOOK and in CLEAR's setup, tested in WAIT and DUE?, and after EVENT answers false STEP reads the look timer again to choose between doing nothing and expired (norbert's TLC review, 2026-12-17). These are the state-machine signs, so no one place shows every outcome. Acceptance: EVENT's false is a quiet cue in STAGES (refused moves on it to refused, every other stage stays), expiry comes only from STEP's deadline check, the read-back is gone, and spec/Clearance.tla drops Wait0 and models Event's third branch and the ClearWait mutant to match, checked by TLC on norbert's yes. Depends: habu-model-clear-s-7a1b3a20. Claim: unassigned.
