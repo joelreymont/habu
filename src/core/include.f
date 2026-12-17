@@ -226,7 +226,6 @@ public
 \ Canonical source paths and a dynamically scoped owner root. This bootstrap
 \ layer uses only core bytes, mappings and the bounded realpath OS primitive.
 package SOURCE-ROOT
-EXPORT ARENA-PAGES:ARENA-BYTES-GROW
 EXPORT ARENA-PAGES:ARENA-ROOM
 EXPORT BOOT:data-base
 EXPORT BOOT:ptr-cell!
@@ -243,6 +242,8 @@ EXPORT LOADER:LOADER-PATH-RECORD
 EXPORT LOADER:LOADER-PATH-STOP
 EXPORT REQUIRE-REG:REQUIRE-BASE
 private
+EXPORT ARENA-PAGES:ARENA-ALLOC-BYTES-FOR
+EXPORT ARENA-PAGES:ARENA-BYTES-GROW-FOR
 
 \ Word w's path a u, judged as spelled: one no file name holds, or one longer
 \ than PATH-CAP, stops with w's record.
@@ -932,15 +933,17 @@ private
 
 CAST: >SLOTS ( ^u8 -- ^^u8 )
 
+: SLOTS-NAME ( -- str ) s" the directory stack of `SOURCE-ROOT:PUSHPATH`" ;
+
 : SLOT-GROW ( -- )
    SLOT-CAP @ {: oc:n :}
    oc 0= if
-      SLOT-FIRST cells ARENA-ALLOC-BYTES >SLOTS SLOT-A !
-      SLOT-FIRST cells ARENA-ALLOC SLOT-U !
+      SLOT-FIRST cells SLOTS-NAME ARENA-ALLOC-BYTES-FOR >SLOTS SLOT-A !
+      SLOT-FIRST cells SLOTS-NAME ARENA-ALLOC-BYTES-FOR CELL-VIEW SLOT-U !
       SLOT-FIRST SLOT-CAP ! exit
    then
-   SLOT-A @ oc cells oc 2 * cells ARENA-BYTES-GROW SLOT-A !
-   SLOT-U @ oc cells oc 2 * cells ARENA-BYTES-GROW SLOT-U !
+   SLOT-A @ oc cells oc 2 * cells SLOTS-NAME ARENA-BYTES-GROW-FOR SLOT-A !
+   SLOT-U @ oc cells oc 2 * cells SLOTS-NAME ARENA-BYTES-GROW-FOR SLOT-U !
    oc 2 * SLOT-CAP ! ;
 
 EXPORT SRCLOC:CURSOR
@@ -1069,7 +1072,7 @@ private
 
 package REQUIRE-REG
 private
-EXPORT ARENA-PAGES:ARENA-BYTES-GROW
+EXPORT ARENA-PAGES:ARENA-BYTES-GROW-FOR
 EXPORT BOOT:data-base
 EXPORT LOADER:INCLUDE-DIE
 
@@ -1129,7 +1132,8 @@ MAX-BYTES CHUNK-HEAD - constant CHUNK-LIMIT
 : ENTRY-GROW ( n -- ) {: need:n :}
    need ENTRY-NEW-CAP {: cap:n :}
    ENTRY-CAP @ {: oc:n :}
-   ENTRIES @ oc 3 * cells cap 3 * cells ARENA-BYTES-GROW {: base:^ :}
+   ENTRIES @ oc 3 * cells cap 3 * cells s" the loader's entry table"
+   ARENA-BYTES-GROW-FOR {: base:^ :}
    base BYTE-VIEW CELL-VIEW {: t:^ :}
    t oc 2 * cap 2 * oc RUN-UP
    t oc cap oc RUN-UP
