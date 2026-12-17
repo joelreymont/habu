@@ -9,7 +9,8 @@
 \ spellings of the binary operators to PRIM-REF,
 \ test/t0-frame.f tier 0's frames around many locals, test/t0-loop.f its
 \ locals kept across loop heads and joins, test/t0-homes.f its locals kept across
-\ calls and test/t0-pass.f the cells its calls pass in registers.
+\ calls, test/t0-pass.f the cells its calls pass in registers and
+\ test/t0-addr.f the data addresses it keeps in vregs.
 
 require src/core/exit-status.f
 require src/lib/test/assert.f
@@ -25,6 +26,7 @@ require test/t0-frame.f
 require test/t0-loop.f
 require test/t0-homes.f
 require test/t0-pass.f
+require test/t0-addr.f
 
 package PARITY
 private
@@ -696,6 +698,7 @@ T0-FRAME:FRAMES
 T0-LOOP:LOOPS
 T0-HOMES:HOMED
 T0-PASS:PASSED
+T0-ADDR:ADDRS
 REPORT
 T-REPORT
 

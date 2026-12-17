@@ -427,22 +427,37 @@ variable FREE                       \ bit k set: no entry holds vreg k
    1 n lshift invert FREE @ and FREE !
    n >VREG ;
 
-\ The vregs of mask n that hold no cell.
+\ The vregs of mask n that hold no cell or address.
 : SPARE ( n -- n ) CACHED @ invert and ;
 
-\ The lowest vreg of mask m, which is not 0, one that holds no cell first.
+\ The lowest vreg of mask m, which is not 0, one that holds no cell or address
+\ first.
 : LOWEST ( n -- vreg ) {: m:n :}
    m SPARE dup 0= if drop m then {: pick:n :}
    0 begin 1 over lshift pick and 0= while 1+ repeat CLAIM ;
 
-\ Whether r holds a cell, which a local's last read forgets, and a free vreg
-\ of r's class holds none.
+\ The highest vreg of mask m, which is not 0, one that holds no cell or address
+\ first.
+: HIGHEST ( n -- vreg ) {: m:n :}
+   m SPARE dup 0= if drop m then {: pick:n :}
+   EMIT-VREGS 1- begin 1 over lshift pick and 0= while 1- repeat CLAIM ;
+
+\ The vreg holding the cell or address of key k, claimed when free, or -1.
+: KEY-HELD ( n -- n ) {: k:n :}
+   k KEY-VREG {: v:n :}
+   v 0< if -1 exit then
+   1 v lshift FREE @ and 0<> if v CLAIM drop then
+   v ;
+
+\ Whether r holds a cell or address, which a local's last read or an address
+\ built for one mention forgets, and a free vreg of r's class holds none.
 : KEEP-CELL? ( vreg -- bool ) {: r:vreg :}
    1 r VREG>N lshift CACHED @ and 0<>
    FREE @ r FLOAT? CLASS-MASK and SPARE 0<>  and ;
 
-\ Whether no later word reads r: no entry holds it and it holds no cell. A vreg TAKE
-\ handed out may be free yet read, so none is held when this is asked.
+\ Whether no later word reads r: no entry holds it and it holds no cell or
+\ address. A vreg TAKE handed out may be free yet read, so none is held when
+\ this is asked.
 : SPENT? ( vreg -- bool ) {: r:vreg :}
    1 r VREG>N lshift  FREE @ CACHED @ invert and  and 0<> ;
 
@@ -501,6 +516,12 @@ variable FREE                       \ bit k set: no entry holds vreg k
    CLASS CLASS-MASK {: m:n :}
    begin FREE @ m and 0= while EVICT repeat
    FREE @ m and LOWEST ;
+
+\ ALLOC of an integer vreg, the highest: an address kept there leaves the lower
+\ ones to the values fetched through it.
+: ALLOC-HIGH ( -- vreg )
+   begin FREE @ INT-MASK and 0= while EVICT repeat
+   FREE @ INT-MASK and HIGHEST ;
 
 : PUSH-REG ( vreg -- ) {: r:vreg :}
    K-REG r VREG>N VS-N @ ENTRY!
@@ -588,16 +609,18 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
 \ Entry k, whose vreg is of the other class, copied into a vreg of class fl,
 \ and every entry holding the old vreg at offset 0 moved with it. The copy holds
 \ the cell the old vreg held, so a later read of that local takes the copy, and a
-\ frame slot reloads in fl. The entry holds no vreg of class fl, so ALLOC evicts
-\ nothing and k stays put.
+\ frame slot reloads in fl; an address stays with the old vreg, an integer one.
+\ The entry holds no vreg of class fl, so ALLOC evicts nothing and k stays put.
 : CROSS ( n bool -- vreg ) {: k:n fl:bool :}
    k VS-VAL @ {: rn:n :}
    fl ALLOC {: d:vreg :}
    d rn >VREG EMIT-MOV
    1 rn lshift CACHED @ and 0<> if
       rn CACHE-KEY @ {: key:n :}
-      d key CACHE-FILE
-      key 0 >= if fl key SLOT-FL! then
+      key KEY-ADDR 0< if
+         d key CACHE-FILE
+         key 0 >= if fl key SLOT-FL! then
+      then
    then
    rn 0 d VREG>N REBASE
    rn >VREG RELEASE
@@ -2007,10 +2030,16 @@ SCRATCH-VARIABLE EXEC-START
    k 0= if exit then
    k PUSH-CONST [: + ;] OP-ADD true ALU2 ;
 
-: PUSH-ADDR ( n -- ) {: v:n :}
-   ROOM false ALLOC {: r:vreg :}
+\ Data address v pushed: the vreg holding it, else one it is built in; when a
+\ later mention may take it (again), the highest free one, which keeps it.
+: PUSH-ADDR ( n bool -- ) {: v:n again:bool :}
+   ROOM
+   v ADDR-KEY KEY-HELD {: h:n :}
+   h 0 >= if h >VREG PUSH-REG exit then
+   again if ALLOC-HIGH else false ALLOC then {: r:vreg :}
    v r EMIT-ADDR-DATA
-   r PUSH-REG ;
+   r PUSH-REG
+   again 0= if r CACHE-DROP then ;
 
 : PUSH-BASE ( -- ) ROOM false ALLOC {: r:vreg :}  r EMIT-BASE  r PUSH-REG ;
 
@@ -2127,7 +2156,7 @@ CAST: XT>N ( xt -- n )
    k TOKEN-KIND @ {: kind:n :}
    kind K-COUNTED-STRING = {: counted:bool :}
    k counted INTERN-BODY {: v:n u:n :}
-   v PUSH-ADDR
+   v false PUSH-ADDR
    counted if exit then
    u PUSH-CONST
    kind K-PRINTED-STRING = if ['] type XT>N 0 0 k TOKEN-OFF @ DO-CALL then ;
@@ -2141,7 +2170,7 @@ CAST: XT>N ( xt -- n )
    r 0< if tok NO-DEFER then
    r XREF-REC NDICT:REC-DEFER-CELL {: cell:n :}
    cell 0= if tok NOT-DEFER then
-   cell PUSH-ADDR
+   cell false PUSH-ADDR
    ['] xt! CALLABLE>N 0 0 loc DO-CALL ;
 
 \ ---- quotations --------------------------------------------------------------
@@ -2229,14 +2258,11 @@ variable READS-N                    \ the entries READS holds
 : KEY-CELL ( n -- vreg ) {: k:n :}
    k HOME-AT {: h:n :}
    h 0 >= if h >VREG exit then
-   k KEY-VREG {: v:n :}
-   v 0< if
-      k SLOT-FL? ALLOC {: r:vreg :}
-      r k  k 0< if invert EMIT-ENV-LOAD else EMIT-SLOT-LOAD then
-      r exit
-   then
-   1 v lshift FREE @ and 0<> if v CLAIM exit then
-   v >VREG ;
+   k KEY-HELD {: v:n :}
+   v 0 >= if v >VREG exit then
+   k SLOT-FL? ALLOC {: r:vreg :}
+   r k  k 0< if invert EMIT-ENV-LOAD else EMIT-SLOT-LOAD then
+   r ;
 
 \ A vreg holding cell i of local seq. A local the record lacks is rejected at the
 \ token before the cursor.
@@ -2323,7 +2349,7 @@ EXPORT CHECKER-TAPE:K-NAME
    NQ @ NESTED @ + CLAUSE !
    EMPTY-CLAUSE @ if 0 PUSH-CONST else CLAUSE @ QUNIT PUSH-UNIT then
    NDEFINITION:DOES-TEXT {: s:str :}
-   s INTERN:STRING PUSH-ADDR
+   s INTERN:STRING false PUSH-ADDR
    s STR:LEN PUSH-CONST
    SPILL-ALL
    NDICT:DOES-PATCH-ENTRY CUT @ NDEFINITION:DOES-SPAN - EMIT-CALL ;
@@ -2752,6 +2778,30 @@ EXPORT CHECKER-TAPE:K-IS
    rec XREF-FLAGS DKIND:MASK and {: dk:n :}
    dk DKIND:VAL =  dk DKIND:ADDR = or if false exit then
    k MEMBER? 0= ;
+
+\ Whether token t pushes data address v: a variable's name, or a copy word's
+\ whose steps build it.
+: MENTIONS? ( n n -- bool ) {: t:n v:n :}
+   t TOKEN-KIND @ {: kind:n :}
+   kind K-NAME =  kind K-CALL = or 0= if false exit then
+   t TOKEN-A0 @ {: r:n :}
+   r 0< if false exit then
+   r XREF-REC {: rec:^ :}
+   rec XREF-FLAGS DKIND:MASK and DKIND:ADDR = if
+      rec REC-START COMP-BODY:ADDRESS NDICT:BOUND-VALUE v = exit
+   then
+   rec NDICT:COPY? 0= if false exit then
+   false  rec NDICT:COPY-TRAILER [: nip v = or ;] NDICT:EACH-ADDR-STEP ;
+
+\ Whether a token of the unit after token j, before the first that becomes a
+\ call, mentions data address v, where the target keeps addresses.
+: ADDR-AGAIN? ( n n -- bool ) {: v:n j:n :}
+   EMIT-KEEPS-ADDR? 0= if false exit then
+   j NEXT-OWN begin dup UNIT-TOKEN? while
+      dup CALLS? if drop false exit then
+      dup v MENTIONS? if drop true exit then
+      NEXT-OWN
+   repeat drop false ;
 
 : LOOP-OPENER? ( n -- bool ) {: c:n :} c CF-BEGIN =  c CF-DO = or  c CF-?DO = or ;
 
@@ -3312,11 +3362,11 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
 : LOWER-LOCAL ( n bool -- ) {: i:n again:bool :}
    ROOM  REPLAY-BASE @ i + KEY-CELL again PUSH-READ ;
 
-\ Whether a step after step k reads the local step k reads: a replay is
-\ straight-line, and its locals die at its end.
+\ Whether a step after step k reads the local or builds the address step k
+\ does: a replay is straight-line, and its locals die at its end.
 : GIVEN-AGAIN? ( n -- bool ) {: k:n :}
    GIVEN-N @ k 1+ ?do
-      i GIVEN-OP @ NDICT:STEP-LOCAL =  i GIVEN-VAL @ k GIVEN-VAL @ =  and if
+      i GIVEN-OP @ k GIVEN-OP @ =  i GIVEN-VAL @ k GIVEN-VAL @ =  and if
          true unloop exit
       then
    loop
@@ -3357,7 +3407,10 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
    GIVEN-N @ 1- k - STEPS-LEFT !
    k GIVEN-OP @ {: op:n :}
    op NDICT:STEP-LIT = if k GIVEN-VAL @ PUSH-CONST exit then
-   op NDICT:STEP-ADDR = if k GIVEN-VAL @ PUSH-ADDR exit then
+   op NDICT:STEP-ADDR = if
+      k GIVEN-VAL @ {: v:n :}
+      v  v ORD @ 1- ADDR-AGAIN?  EMIT-KEEPS-ADDR? k GIVEN-AGAIN? and  or  PUSH-ADDR exit
+   then
    op NDICT:STEP-BIND = if
       \ No caller group is open: CLOSE-GROUP emptied it, so G-CLASS is free.
       k GIVEN-VAL @ NDICT:BIND-SPLIT {: n:n mask:n :}
@@ -3703,7 +3756,7 @@ EXPORT CHECK:WF-N@
       to COMP-BODY:VALUE NDICT:BOUND-VALUE dup LIT+ PUSH-CONST exit
    then
    kind DKIND:ADDR = if
-      to COMP-BODY:ADDRESS NDICT:BOUND-VALUE  dup ADDR-STEP+  PUSH-ADDR exit
+      to COMP-BODY:ADDRESS NDICT:BOUND-VALUE  dup ADDR-STEP+  dup ORD @ 1- ADDR-AGAIN?  PUSH-ADDR exit
    then
    ORD @ 1- {: at:n :}
    at MEMBER-INLINE? if exit then
@@ -3857,7 +3910,7 @@ EXPORT CHECK:MULTI-ERR
 \ The address is unit u's: unit 0's for a definition's body.
 : OWN-TEST ( n -- ) {: u:n :}
    OWN-XT @ 0= if exit then
-   MULTI-ERR PTR>N PUSH-ADDR  CELL-W false FETCH  DO-IF
+   MULTI-ERR PTR>N false PUSH-ADDR  CELL-W false FETCH  DO-IF
    u PUSH-UNIT  SPILL-ALL  OWN-XT @ 0 EMIT-CALL  DO-EXIT
    DO-THEN ;
 
@@ -4329,7 +4382,7 @@ EXPORT TFAM:PF-CELLS@
    NDICT:STEP-LIT stride ADD-STEP  3 0 ADD-STEP ;
 
 : ELEMENT-ADDR ( n -- ) {: val:n :}
-   val PUSH-ADDR  NDICT:STEP-ADDR val ADD-STEP ;
+   val false PUSH-ADDR  NDICT:STEP-ADDR val ADD-STEP ;
 
 : ELEMENT-ADD ( -- )
    [: + ;] OP-ADD true ALU2  1 0 ADD-STEP ;
@@ -4361,9 +4414,9 @@ EXPORT TFAM:PF-CELLS@
    BODY-KIND @ MATCH body
       compiled OF E-COMP-STATE throw ENDOF
       value OF val PUSH-CONST  SPILL-ALL  EMIT-RETURN  EMIT-CLOSE ENDOF
-      address OF val PUSH-ADDR  SPILL-ALL  EMIT-SLOT-CLOSE ENDOF
+      address OF val false PUSH-ADDR  SPILL-ALL  EMIT-SLOT-CLOSE ENDOF
       deferred OF
-         val PUSH-ADDR  CELL-W false FETCH  DO-EXECUTE
+         val false PUSH-ADDR  CELL-W false FETCH  DO-EXECUTE
          EMIT-RETURN  EMIT-CLOSE
       ENDOF
       cast OF EMIT-RETURN  EMIT-CLOSE ENDOF
@@ -4377,7 +4430,7 @@ EXPORT TFAM:PF-CELLS@
          SPILL-ALL  EMIT-RETURN  EMIT-CLOSE
       ENDOF
       routine OF
-         val PUSH-ADDR  SPILL-ALL  FIXED-ENTRY @ 0 EMIT-CALL
+         val false PUSH-ADDR  SPILL-ALL  FIXED-ENTRY @ 0 EMIT-CALL
          EMIT-RETURN  EMIT-CLOSE
       ENDOF
       getter OF val GET-CELLS  SPILL-ALL  EMIT-RETURN  EMIT-CLOSE ENDOF

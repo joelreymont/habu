@@ -1087,6 +1087,7 @@ variable PEEP-P
    ['] PATCH k EMIT-PATCH-XT !
    ['] LIT k EMIT-LIT-XT !
    ['] ADDR-DATA k EMIT-ADDR-DATA-XT !
+   true k KEEPS-ADDR !                \ an address costs two or three words here
    ['] ADDR-CODE k EMIT-ADDR-CODE-XT !
    ['] ADDR-QUOT k EMIT-ADDR-QUOT-XT !
    ['] PUSH k EMIT-PUSH-XT !

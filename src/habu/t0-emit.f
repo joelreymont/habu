@@ -198,13 +198,15 @@ ARCHES TYPED-BUFFER EMIT-IREGS-N n
 
 \ ---- the cells vregs hold ------------------------------------------------------
 \ A vreg is unknown or holds a cell, allocated or free: frame slot k, whose key is
-\ k, or cell n of the record the unit was called with, whose key is n invert.
+\ k, or cell n of the record the unit was called with, whose key is n invert; or
+\ it holds data address v, whose key is v ADDR-KEY.
 \ EMIT-SLOT-STORE, EMIT-SLOT-LOAD and EMIT-ENV-LOAD: the vreg holds the cell, and
-\ the vreg that held it is unknown. Any other EMIT- word that writes a vreg makes
-\ it unknown (WRITES), and so does a local's last read, in its unit's text or a
-\ replay's steps, for the vreg the read pushes, unless an open loop's head keeps
-\ the cell. A call, a tail, a return, a counted loop's exit and a unit's start:
-\ every vreg is unknown; a branch's fallthrough changes none.
+\ EMIT-ADDR-DATA the address, and the vreg that held it is unknown. Any other
+\ EMIT- word that writes a vreg makes it unknown (WRITES); so does a local's
+\ last read, in its unit's text or a replay's steps, for the vreg the read
+\ pushes unless an open loop's head keeps the cell, and the push of an address
+\ built for one mention. A call, a tail, a return, a counted loop's exit and a unit's
+\ start: every vreg is unknown; a branch's fallthrough changes none.
 \
 \ These are the facts. Any other label's facts are those all its live arrivals
 \ share: a branch's are the facts where it leaves, which an entry keeps, and
@@ -212,18 +214,29 @@ ARCHES TYPED-BUFFER EMIT-IREGS-N n
 \ leaves, which the front end cuts to those each back edge makes hold again.
 \ EMIT-ELSE, EMIT-THEN, EMIT-BEGIN, EMIT-REPEAT, EMIT-ENDOF, EMIT-ENDCASE,
 \ and EMIT-LOOP-OPEN leave the facts to their caller.
-variable CACHED                       \ bit v set: vreg v holds the cell v CACHE-KEY
+variable CACHED                       \ bit v set: vreg v holds what v CACHE-KEY keys
 DYNAMIC-BUFFER CACHE-KEY n            \ reserved to EMIT-VREGS by EMIT-OPEN
 DYNAMIC-BUFFER CACHE-MASK n           \ entry k's CACHED, or NO-ARRIVAL
 DYNAMIC-BUFFER CACHE-KEYS n           \ entry k's CACHE-KEY from k*EMIT-VREGS
 -1 constant NO-ARRIVAL                \ an entry no arrival has reached
+
+\ A data address's key lies past every slot's and home's.
+1 62 lshift constant ADDR-KEY0
+
+: ADDR-KEY ( n -- n ) ADDR-KEY0 + ;
+
+\ The data address of key k, or -1 for a cell's.
+: KEY-ADDR ( n -- n ) {: k:n :}
+   k ADDR-KEY0 < if -1 exit then
+   k ADDR-KEY0 - ;
 
 : CACHE-CLEAR ( -- ) 0 CACHED ! ;
 
 : CACHE-DROP ( vreg -- )
    1 swap VREG>N lshift invert CACHED @ and CACHED ! ;
 
-\ The vreg that holds the cell of key k, or -1; no two hold the same one.
+\ The vreg that holds the cell or address of key k, or -1; no two hold the same
+\ one.
 : KEY-VREG ( n -- n ) {: k:n :}
    0 CACHED @ begin dup 0<> while
       dup 1 and 0<> if over CACHE-KEY @ k = if drop exit then then
@@ -422,8 +435,14 @@ ARCHES TYPED-BUFFER EMIT-SLOT-STORE-XT [ vreg n -- ]
 ARCHES TYPED-BUFFER EMIT-SLOT-LOAD-XT [ vreg n -- ]
 
 : EMIT-LIT ( n vreg -- ) dup WRITES  CUR @ EMIT-LIT-XT @ execute ;
-: EMIT-ADDR-DATA ( n vreg -- )
-   dup WRITES  CUR @ EMIT-ADDR-DATA-XT @ execute ;
+: EMIT-ADDR-DATA ( n vreg -- ) {: v:n d:vreg :}
+   d WRITES  v d CUR @ EMIT-ADDR-DATA-XT @ execute
+   d v ADDR-KEY CACHE-FILE ;
+
+\ Whether the front end keeps a data address in its vreg for a later mention:
+\ only where building one again costs more than one instruction.
+ARCHES TYPED-BUFFER KEEPS-ADDR bool
+: EMIT-KEEPS-ADDR? ( -- bool ) CUR @ KEEPS-ADDR @ ;
 : EMIT-ADDR-CODE ( n vreg -- )
    dup WRITES  CUR @ EMIT-ADDR-CODE-XT @ execute ;
 
