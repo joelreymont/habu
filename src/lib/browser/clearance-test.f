@@ -26,26 +26,29 @@
 \ the worker's request naming Chrome, not HeadlessChrome. /answering
 \ registers a service worker that answers the reload itself: CLEAR throws
 \ CHROME:E-COMMAND before the limit, Chrome having sent no headers for that
-\ answer. /held always answers the 403, with no script: held, within the
-\ limit and CHROME's close time of its request. /quiet reads the request and
-\ writes nothing until the case ends: CLEAR throws CLEARANCE:E-SILENT, its
-\ reason naming Page.navigate, within the limit and CHROME's close time of
-\ its request. /box answers the 403 with a
-\ page that puts a frame from 127.0.0.1, another site, which Chrome runs in a
-\ process of its own, in a closed shadow root; the frame shows a checkbox in
-\ a closed shadow root BOX-MS after it loads, past one of CLEAR's looks, and
-\ each click on it asks /box-click, which counts it and whether it was
-\ trusted. Only a trusted click makes the frame post to the page, which sets
-\ cf_clearance and reloads: CLEAR ticks the box once and answers cleared,
-\ cf_clearance in its cookie lines. /box-stands' frame never posts: held,
-\ within the limit and CHROME's close time of its request, the box clicked
-\ once.
+\ answer. /held always answers the 403, with no script: held at the limit.
+\ /quiet reads the request and writes nothing until the case ends: CLEAR
+\ throws CLEARANCE:E-SILENT at the limit, its reason naming Page.navigate.
+\ /box answers the 403 with a page that puts a frame from 127.0.0.1, another
+\ site, which Chrome runs in a process of its own, in a closed shadow root;
+\ the frame shows a checkbox in a closed shadow root BOX-MS after it loads,
+\ past one of CLEAR's looks, and each click on it asks /box-click, which
+\ counts it and whether it was trusted. Only a trusted click makes the frame
+\ post to the page, which sets cf_clearance and reloads: CLEAR ticks the box
+\ once and answers cleared, cf_clearance in its cookie lines. /box-stands'
+\ frame never posts: held at the limit, the box clicked once.
 \ /crashing answers the 403 with a script that fetches /crash, whose handler
 \ SIGKILLs the renderers of Chrome's group: the page crashes, and CLEAR throws
 \ CHROME:E-COMMAND naming the crash, before the limit; on Linux only, whose
 \ /proc names each process's group and type. Once the server stops, its port is
 \ bound by nothing: CLEAR of it throws CHROME:E-NAVIGATE. After each CLEAR no
 \ live process of Chrome's group and no /tmp directory of its is left.
+\ The cases that time CLEAR run it in a Chrome they open and close themselves
+\ and time it from the page's request to its answer, without Chrome's close,
+\ which a loaded host stretches past any bound. Before the limit is before
+\ LIMIT-MS. At the limit is nearer LIMIT-MS than COMMAND-MS, when a wait the
+\ limit did not end would answer: the half between is the time left for hb's
+\ own steps after the limit on a starved host.
 \ Chrome is a suite requirement (docs/bootstrap.md "Requirements"); it runs
 \ sandboxed, which a host restricting user namespaces must allow it.
 \ Run: bin/hb --load src/lib/browser/clearance-test.f
@@ -81,11 +84,12 @@ require test/browser/find-chrome.f
 
 package CLEARANCE-TEST
 private
+EXPORT CLEARANCE:CLEARING
+EXPORT CLEARANCE:COMMAND-MS
 
 $7F000001 constant LOOPBACK
 500 constant IDLE-MS
-20000 constant LIMIT-MS                 \ far past a local challenge's reload
-6000 constant CLOSE-MS                  \ CHROME's Browser.close and exit limits
+20000 constant LIMIT-MS                 \ far past a local challenge's reload, well short of COMMAND-MS
 \ Chrome sleeps SLOW-S before it starts, past LATE-MS, so a limit started
 \ before the launch ends before the navigation. COMMAND-MS leaves a starved
 \ Chrome ample time to start after the sleep, and LATE-MS ample time for a
@@ -112,6 +116,7 @@ variable CRASHING-AT                    \ when /crashing was asked for
 variable CLICK-N                        \ clicks /box-click counted
 variable TRUSTED-N                      \ those of them trusted
 variable QUIET-AT                       \ when /quiet was asked for
+variable ANSWERED-AT                    \ when the last TIMED's CLEAR answered, before Chrome's close
 TASK:SEMAPHORE HUSH                     \ holds /quiet's handler
 SEEN-CAP BUFFER: SEEN                   \ the User-Agent the cleared request sent
 variable SEEN-U
@@ -453,6 +458,22 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    {: url:str limit:ms :}
    WRAP WRAP-U @ >str url limit RUN-AT ;
 
+\ THROWN's CLEAR of the address within the limit, run in a Chrome opened and
+\ closed here, with the time CLEAR answered, before that close, in ANSWERED-AT.
+: TIMED ( str ms -- n )
+   {: url:str limit:ms :}
+   JAR @ 0 VEC:RESIZE  HEADS @ 0 VEC:RESIZE  WHY @ 0 VEC:RESIZE
+   -1 OUT-N !
+   DIRS {: before:n :}
+   WRAP WRAP-U @ >str CHROME:OPEN-SANDBOXED {: c:CHROME:chrome :}
+   [: c limit url JAR @ HEADS @ CLEARING OUTCOME>N OUT-N ! ;]
+   catch {: code:n :}
+   mono-ns ANSWERED-AT !
+   code REASON:TEXT$ WHY @ VEC:APPEND
+   c CHROME:CLOSE
+   before LEFT
+   code ;
+
 : OPENED ( -- )
    0 LANG-U !
    s" /open" LIMIT-MS >MS CLEARED
@@ -549,13 +570,12 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    SEEN SEEN-U @ >str s" HeadlessChrome" STR:CONTAINS? TFALSE ;
 
 : HELD ( -- )
-   s" /held" LIMIT-MS >MS CLEARED {: o:n :}
-   mono-ns HELD-AT @ - 1000000 / {: took:n :}
+   s" /held" URL LIMIT-MS >MS TIMED drop  OUT-N @ {: o:n :}
+   ANSWERED-AT @ HELD-AT @ - 1000000 / {: took:n :}
    s" a challenge that stands to the limit is held" T-LABEL
    o 2 T=
-   s" held answers within the limit and CHROME's close time of its request"
-   T-LABEL
-   took LIMIT-MS CLOSE-MS + < TTRUE
+   s" held answers at the limit of its request" T-LABEL
+   took LIMIT-MS COMMAND-MS + 2 / < TTRUE
    s" held writes no cookie or header line" T-LABEL
    JAR @ VEC:COUNT 0 T=
    HEADS @ VEC:COUNT 0 T= ;
@@ -574,33 +594,31 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
 
 : STANDS ( -- )
    0 CLICK-N !
-   s" /box-stands" LIMIT-MS >MS CLEARED {: o:n :}
-   mono-ns STANDS-AT @ - 1000000 / {: took:n :}
+   s" /box-stands" URL LIMIT-MS >MS TIMED drop  OUT-N @ {: o:n :}
+   ANSWERED-AT @ STANDS-AT @ - 1000000 / {: took:n :}
    s" a challenge that stands after its checkbox is ticked is held" T-LABEL
    o 2 T=
-   s" held answers within the limit and CHROME's close time of its request"
-   T-LABEL
-   took LIMIT-MS CLOSE-MS + < TTRUE
+   s" held answers at the limit of its request" T-LABEL
+   took LIMIT-MS COMMAND-MS + 2 / < TTRUE
    s" the checkbox was clicked once" T-LABEL
    CLICK-N @ 1 T= ;
 
 : QUIET ( -- )
    0 QUIET-AT !
-   s" /quiet" URL LIMIT-MS >MS THROWN {: code:n :}
-   mono-ns QUIET-AT @ - 1000000 / {: took:n :}
+   s" /quiet" URL LIMIT-MS >MS TIMED {: code:n :}
+   ANSWERED-AT @ QUIET-AT @ - 1000000 / {: took:n :}
    HUSH TASK:SIGNAL-SEM
    s" a site that answers nothing throws E-SILENT" T-LABEL
    code CLEARANCE:E-SILENT T=
    s" its text names Page.navigate" T-LABEL
    WHY @ VEC:BYTES s" Page.navigate" STR:CONTAINS? TTRUE
-   s" E-SILENT answers within the limit and CHROME's close time of its request"
-   T-LABEL
-   took LIMIT-MS CLOSE-MS + < TTRUE ;
+   s" E-SILENT answers at the limit of its request" T-LABEL
+   took LIMIT-MS COMMAND-MS + 2 / < TTRUE ;
 
 : CRASH ( -- )
    0 CRASHING-AT !
-   s" /crashing" URL LIMIT-MS >MS THROWN {: code:n :}
-   mono-ns CRASHING-AT @ - 1000000 / {: took:n :}
+   s" /crashing" URL LIMIT-MS >MS TIMED {: code:n :}
+   ANSWERED-AT @ CRASHING-AT @ - 1000000 / {: took:n :}
    s" a page that crashes throws E-COMMAND" T-LABEL
    code CHROME:E-COMMAND T=
    s" the crash's text names it" T-LABEL
@@ -624,8 +642,8 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
 
 : UNSENT ( -- )
    0 ANSWERING-AT !
-   s" /answering" URL LIMIT-MS >MS THROWN {: code:n :}
-   mono-ns ANSWERING-AT @ - 1000000 / {: took:n :}
+   s" /answering" URL LIMIT-MS >MS TIMED {: code:n :}
+   ANSWERED-AT @ ANSWERING-AT @ - 1000000 / {: took:n :}
    s" an answer no request was sent for throws E-COMMAND" T-LABEL
    code CHROME:E-COMMAND T=
    s" its text says Chrome stated no headers it sent" T-LABEL
