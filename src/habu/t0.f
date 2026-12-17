@@ -3092,6 +3092,15 @@ DYNAMIC-BUFFER HOP-SLOT n
 
 EXPORT CHECKER-TAPE:K-IS
 
+\ Whether `/` or `mod` token k divides by the literal token just before it,
+\ other than 0 and -1, which DIV2 lowers inline, where the emitter counts that
+\ as no call (DIV-LIT-NO-CALL).
+: LIT-DIVISOR? ( n -- bool ) {: k:n :}
+   EMIT-DIV-LIT-NO-CALL? 0=  k 0= or  if false exit then
+   k 1- TOKEN-KIND @ K-INT <> if false exit then
+   k 1- TOKEN-A0 @ {: v:n :}
+   v 0 <>  v -1 <> and ;
+
 \ For token k: whether it becomes a call, as CALL-TOKEN and WORD-CALL lower it,
 \ a copy word's when it holds a call step or, called, when copies is true, and
 \ whether it replays a copy word binding a local, which the replay may bind in a
@@ -3110,7 +3119,8 @@ EXPORT CHECKER-TAPE:K-IS
    r CAST-REC? if false false exit then
    r OP-CODE {: code:n :}
    code 0<> if
-      code 4 =  code 26 = or  code 71 =  EMIT-FMA? 0= and  or
+      code 4 =  code 26 = or  k LIT-DIVISOR? 0= and
+      code 71 =  EMIT-FMA? 0= and  or
       code 90 =  EMIT-DBASE? 0= and  or  code 91 =  EMIT-INLINES-ABS? 0= and  or
       false exit
    then

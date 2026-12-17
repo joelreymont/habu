@@ -560,6 +560,11 @@ ARCHES TYPED-BUFFER INLINES-ABS bool
 ARCHES TYPED-BUFFER TAILS-BY-PATH bool
 : EMIT-TAILS-BY-PATH? ( -- bool ) CUR @ TAILS-BY-PATH @ ;
 
+\ Whether a division by a literal, inline on every target (src/habu/t0.f DIV2),
+\ counts as no call (TOKEN-USES); only targets whose suites ran with it set it.
+ARCHES TYPED-BUFFER DIV-LIT-NO-CALL bool
+: EMIT-DIV-LIT-NO-CALL? ( -- bool ) CUR @ DIV-LIT-NO-CALL @ ;
+
 : EMIT-CALL-STEPS? ( -- bool ) CUR-ARCH @ NEMIT:CALL-STEPS? ;
 
 \ Up is the data stack's growth, whichever way a target lays it out. EMIT-SPILL, EMIT-SPILL-LIT and EMIT-FILL address the

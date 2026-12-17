@@ -85,6 +85,7 @@ TYPED-VARIABLE NUL-OTHER n
 : KEPT-LESS-AT ( ^bool n n -- ) KEPT-LESS swap ! ;
 : KEPT-MAG ( n n -- n ) xor MAG 1+ ; keep-call
 : KEPT-MAG-USE ( n n -- n ) KEPT-MAG 2 * ;
+: HALVES ( n -- n ) begin dup 1 > while 2 / repeat KEPT 1+ ;
 : SUM-ARG-BEGIN ( r n -- r ) {: b:r n:n :}
    0.0 n begin dup 0 > while  swap b f+ swap 1-  repeat drop ;
 : SUM-ARG-DO ( r n -- r ) {: b:r n:n :}
@@ -451,6 +452,26 @@ private
    s" CODE-DUMP-ARM64-TEST:SUM-PAST-STR" 1
    s" a float local swapped past a str into f>s moves to d once" PASS-MOVES ;
 
+\ The number of the dump's first line that holds s, from 0, else -1.
+: LINE-OF ( str -- n ) {: s:str :}
+   GT-OUT$ {: out:str :}
+   0 0 begin out 10 rot STR:SPLIT-NEXT while
+      {: n:n line:str at:n :}
+      line s STR:COUNT-SUB 0<> if n exit then
+      n 1+ at
+   repeat 2drop drop -1 ;
+
+\ A division by a literal lowers inline, so a loop holding only it calls
+\ nothing: the frame is made once, after the loop, for the call there.
+: CHECK-LIT-DIVISOR ( -- )
+   7 HALVES 3 T=  -4 HALVES -2 T=
+   [: s" CODE-DUMP-ARM64-TEST:HALVES" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" literal divisor in a loop" GE-EXPECT-OK
+   s" stp x29" 1 s" literal divisor in a loop makes the frame once" OUT-COUNT
+   s" asr" LINE-OF  s" stp x29" LINE-OF  >= if
+      s" literal divisor in a loop makes the frame after the loop" GE-FAIL
+   then ;
+
 \ The dump's lines that hold op and load from the frame.
 : FRAME-LOADS ( str -- n ) {: op:str :}
    GT-OUT$ {: out:str :}
@@ -570,6 +591,7 @@ public
    CHECK-NICHE-STEPS
    CHECK-STRING-STEPS
    CHECK-KEEP-CALL
+   CHECK-LIT-DIVISOR
    CHECK-FLOAT-BIND
    CHECK-READ-AGAIN
    CHECK-FLOAT-FETCH
