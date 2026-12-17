@@ -2138,14 +2138,21 @@ variable FV   0 FV !   \ the next var id FRESH hands out
 
 
 \ An id at or above FV keeps the cells its last var left until FRESH mints it
-\ again: nothing may read one.
-: TV-MINT ( n -- ) cells {: off:n :}
-   0 off TVT-P @ + !      0 off RVT-P @ + !
-   0 off TVK-P @ + !      0 off NSCOPE-P @ + !
-   0 off NLINEAR-P @ + !  0 off TVP-P @ + !
-   0 off TVO-P @ + !      0 off TVI-P @ + !
-   0 off TVS-P @ + !      0 off TVT-AT-P @ + !
-   0 off TVL-P @ + !      0 off RVL-P @ + ! ;
+\ again: nothing may read one. The planes share TV-PUBLISH's one mapping, plane
+\ p at p TV-CAP cells past TVT, so one address steps from plane to plane.
+: TV-MINT ( n -- ) cells TVT-P @ + TV-CAP @ cells {: a:^ s:n :}
+   0 a !                    \ 0 TVT
+   a s +      0 over !      \ 1 RVT
+   s 8 * + s +  0 over !    \ 10 TVK
+   s +        0 over !      \ 11 NSCOPE
+   s 4 * +    0 over !      \ 15 TVP
+   s +        0 over !      \ 16 NLINEAR
+   s 2 * +    0 over !      \ 18 TVO
+   s +        0 over !      \ 19 TVI
+   s +        0 over !      \ 20 TVS
+   s 2 * + s +  0 over !    \ 23 TVT-AT
+   s 2 * +    0 over !      \ 25 TVL
+   s +        0 swap ! ;    \ 26 RVL
 
 : FRESH ( -- n )
    FV @ 1 + TV-ENSURE
