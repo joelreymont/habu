@@ -249,13 +249,15 @@ private
    s" bl" s" atomics without a call" GE-EXPECT-OUT-LACKS ;
 
 \ The dump's `fmov`s between the register files, an x register on one side; a
-\ move between d registers or of an immediate crosses nothing.
+\ move between d registers, of an immediate or of xzr (how 0.0 is built)
+\ crosses nothing.
 : CROSSINGS ( -- n )
    GT-OUT$ {: out:str :}
    0 0 begin out 10 rot STR:SPLIT-NEXT while
       {: n:n line:str at:n :}
       line s" fmov" STR:COUNT-SUB 0<>
       line s" fmov x" STR:COUNT-SUB 0<>  line s" , x" STR:COUNT-SUB 0<>  or  and
+      line s" xzr" STR:COUNT-SUB 0=  and
       if n 1+ else n then  at
    repeat 2drop ;
 
