@@ -682,15 +682,18 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    s" cookie not handed over: " LOG:TEXT+  name LOG:TEXT+
    s" : " LOG:TEXT+  why LOG:TEXT+  LOG:;LINE ;
 
+\ Whether the cookie is Cloudflare's, its name starting cf_, __cf or _cf: only
+\ those carry a clearance, and a site's own belong to Chrome's visit.
+: CLOUDFLARE? ( str -- bool )
+   {: name:str :}
+   name s" cf_" STR:STARTS-WITH?
+   name s" __cf" STR:STARTS-WITH? or
+   name s" _cf" STR:STARTS-WITH? or ;
+
 \ Whether curl would take the cookie's line as Chrome holds the cookie; when
 \ not, says why in a log line.
 : WHOLE? ( str str -- bool )
    {: name:str value:str :}
-   name STR:LEN 0= if
-      s" a cookie with no name"
-      s" curl reads a line with no name as a cookie its value names" SKIPPED
-      false exit
-   then
    name SPLITS? value SPLITS? or if
       name s" a tab, CR or LF in its name or value would split its line"
       SKIPPED false exit
@@ -701,7 +704,8 @@ FSM:DEFINE STAGES ( ^state ) stage cue
 \ CURL:COOKIE+ takes it: the domain, after #HttpOnly_ for an httpOnly cookie;
 \ TRUE for a domain cookie, whose domain Chrome starts with a dot, FALSE for a
 \ host-only one; the path; Secure; the expiry; the name and the value,
-\ tab-separated and ended by LF. A cookie curl would misread writes nothing.
+\ tab-separated and ended by LF. A cookie not Cloudflare's, or one curl would
+\ misread, writes nothing.
 : COOKIE+ ( ^state str ^VEC:vector<u8> -- )
    {: s:^ one:str v:^ :}
    s STATE-INNER {: c:^ :}
@@ -715,6 +719,7 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    c one EXPIRY FMT:INT$ v FIELD+
    c one s" name" s STATE-NAME @ MEMBER$ {: name:str :}
    c one s" value" s STATE-TEXT @ MEMBER$ {: value:str :}
+   name CLOUDFLARE? 0= if v start VEC:RESIZE-N exit then
    name value WHOLE? 0= if v start VEC:RESIZE-N exit then
    name v FIELD+  value v VEC:APPEND
    STR:LF v VEC:PUSH c! ;
@@ -724,10 +729,10 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    JSON:READ-VALUE-SPAN$ {: one:str :}
    s one jar COOKIE+ ;
 
-\ Every cookie Chrome holds, from Storage.getCookies, not Network.getCookies,
-\ which leaves out a partitioned (CHIPS) cookie set for a domain, as
-\ cf_clearance is. One with no name, or a tab, CR or LF in its name or value,
-\ which curl would drop or misread, is logged as not handed over instead.
+\ Each of Cloudflare's cookies Chrome holds, from Storage.getCookies, not
+\ Network.getCookies, which leaves out a partitioned (CHIPS) cookie set for a
+\ domain, as cf_clearance is. One with a tab, CR or LF in its name or value,
+\ which curl would misread, is logged as not handed over instead.
 : COOKIES+ ( ^state ^VEC:vector<u8> -- )
    {: s:^ jar:^ :}
    s s" " s" Storage.getCookies" s" {}" COMMAND {: got:str :}
@@ -774,9 +779,10 @@ public
 \ challenge gave way to the page, open when the first answer was no
 \ challenge, held when the challenge still stands at the limit. For cleared
 \ and open, appends to the first vector one Netscape cookie-file line, as
-\ CURL:COOKIE+ takes it, for each cookie Chrome holds, and to the second the
-\ `user-agent` and `sec-ch-ua*` lines Chrome sent on the document's request,
-\ as `name: value`, each line ended by LF.
+\ CURL:COOKIE+ takes it, for each of Cloudflare's cookies Chrome holds (a name
+\ starting cf_, __cf or _cf), and to the second the `user-agent` and
+\ `sec-ch-ua*` lines Chrome sent on the document's request, as `name: value`,
+\ each line ended by LF.
 \ No document answer within the limit, or none of its sent headers, throws
 \ E-FS-TIMEOUT; a navigation Chrome states failed, CHROME:E-NAVIGATE; an
 \ answer Chrome states it sent no headers for, or the page's crash or detach

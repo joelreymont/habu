@@ -5,17 +5,19 @@
 \ challenge, an HttpOnly cookie and a script that, only while
 \ navigator.webdriver is false, loads /other twice in a frame from localhost,
 \ whose answer sets a host-only cookie for localhost, then sets a host-only
-\ cookie, one with Domain=a.localhost and cf_clearance as Cloudflare does, a
-\ domain cookie, Secure, SameSite=None and Partitioned, and reloads; the
-\ reload carrying the cookie is answered 200: cleared, and neither its header
-\ lines nor the User-Agent the server saw naming HeadlessChrome. Its cookie
-\ lines hold cf_clearance as a domain cookie and Secure, localhost's cookie,
-\ which the frame's second request carried, host-only, and the HttpOnly one
-\ marked #HttpOnly_; given to a curl handle, they send a.localhost its
-\ host-only, Domain and HttpOnly cookies and b.a.localhost only the Domain
-\ one. curl sends a Secure cookie over http only to localhost itself, so the
-\ Secure ones are read from their lines. Chrome takes Secure cookies over
-\ http from localhost and its subdomains, which it holds secure contexts.
+\ cookie, one with Domain=a.localhost, the site's own cookie and cf_clearance
+\ as Cloudflare does, a domain cookie, Secure, SameSite=None and Partitioned,
+\ and reloads; the reload carrying the cookie is answered 200: cleared, and
+\ neither its header lines nor the User-Agent the server saw naming
+\ HeadlessChrome. Every cookie but the site's is named as Cloudflare names its
+\ own. Its cookie lines hold cf_clearance as a domain cookie and Secure,
+\ localhost's cookie, which the frame's second request carried, host-only,
+\ and the HttpOnly one marked #HttpOnly_, and none holds the site's; given
+\ to a curl handle, they send a.localhost its host-only, Domain and HttpOnly
+\ cookies and b.a.localhost only the Domain one. curl sends a Secure cookie
+\ over http only to localhost itself, so the Secure ones are read from their
+\ lines. Chrome takes Secure cookies over http from localhost and its
+\ subdomains, which it holds secure contexts.
 \ /open is sent the Accept-Language Chrome makes of the override's,
 \ en-US,en;q=0.9. Chrome started by a script that first sleeps past the limit
 \ still answers /open open: the limit starts at the navigation. /worker
@@ -129,7 +131,7 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    r body PAGE ;
 
 : SOLVER ( -- str )
-   s\" <html><body><script>if(navigator.webdriver===false){var n=0,f=document.createElement('iframe');f.onload=function(){if(++n<2){f.src=f.src;return}document.cookie='host=1; path=/';document.cookie='dom=1; domain=a.localhost; path=/';document.cookie='cf_clearance=ok; domain=a.localhost; path=/; Secure; SameSite=None; Partitioned';location.reload()};f.src='http://localhost:'+location.port+'/other';document.body.appendChild(f)}</script></body></html>" ;
+   s\" <html><body><script>if(navigator.webdriver===false){var n=0,f=document.createElement('iframe');f.onload=function(){if(++n<2){f.src=f.src;return}document.cookie='_cfuvid=1; path=/';document.cookie='__cflb=1; domain=a.localhost; path=/';document.cookie='site=1; domain=a.localhost; path=/';document.cookie='cf_clearance=ok; domain=a.localhost; path=/; Secure; SameSite=None; Partitioned';location.reload()};f.src='http://localhost:'+location.port+'/other';document.body.appendChild(f)}</script></body></html>" ;
 
 : OPEN-PAGE ( HTTP:request HTTP:response -- )
    {: q:HTTP:request r:HTTP:response :}
@@ -150,9 +152,9 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
 \ localhost's frame: sets a cookie for that host, noting when it came back.
 : OTHER-PAGE ( HTTP:request HTTP:response -- )
    {: q:HTTP:request r:HTTP:response :}
-   q s" other" HTTP:COOKIE-OF$ {: v:str held:bool :}
+   q s" __cfruid" HTTP:COOKIE-OF$ {: v:str held:bool :}
    held if true OTHER-SEEN ! then
-   r s" Set-Cookie" s" other=1; Path=/; Secure; SameSite=None; Partitioned"
+   r s" Set-Cookie" s" __cfruid=1; Path=/; Secure; SameSite=None; Partitioned"
    HTTP:HEADER!
    r s" <html><body>other</body></html>" PAGE ;
 
@@ -174,7 +176,7 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    {: q:HTTP:request r:HTTP:response :}
    q s" cf_clearance" HTTP:COOKIE-OF$ {: v:str cleared:bool :}
    cleared 0= if
-      r s" Set-Cookie" s" kept=1; Path=/; HttpOnly" HTTP:HEADER!
+      r s" Set-Cookie" s" __cf_bm=1; Path=/; HttpOnly" HTTP:HEADER!
       r SOLVER CHALLENGE exit
    then
    q SAW
@@ -443,21 +445,23 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" cf_clearance's line is a.localhost's domain cookie, Secure" T-LABEL
    s\" .a.localhost\tTRUE\t/\tTRUE\t0\tcf_clearance\t" LINE? TTRUE
    s" localhost's cookie's line is host-only" T-LABEL
-   s\" localhost\tFALSE\t/\tTRUE\t0\tother\t" LINE? TTRUE
+   s\" localhost\tFALSE\t/\tTRUE\t0\t__cfruid\t" LINE? TTRUE
    s" an HttpOnly cookie's line starts #HttpOnly_" T-LABEL
-   s\" #HttpOnly_a.localhost\tFALSE\t/\tFALSE\t0\tkept\t" LINE? TTRUE
+   s\" #HttpOnly_a.localhost\tFALSE\t/\tFALSE\t0\t__cf_bm\t" LINE? TTRUE
+   s" the site's own cookie writes no line" T-LABEL
+   JAR @ VEC:BYTES s\" \tsite\t" STR:CONTAINS? TFALSE
    s" a.localhost" SENT {: here:str :}
    s" the page's host is sent its host-only cookie" T-LABEL
-   here s" host=1" STR:CONTAINS? TTRUE
+   here s" _cfuvid=1" STR:CONTAINS? TTRUE
    s" the page's host is sent the cookie set with Domain=a.localhost" T-LABEL
-   here s" dom=1" STR:CONTAINS? TTRUE
+   here s" __cflb=1" STR:CONTAINS? TTRUE
    s" the page's host is sent the HttpOnly cookie" T-LABEL
-   here s" kept=1" STR:CONTAINS? TTRUE
+   here s" __cf_bm=1" STR:CONTAINS? TTRUE
    s" b.a.localhost" SENT {: below:str :}
    s" a subdomain is not sent the page's host-only cookie" T-LABEL
-   below s" host=1" STR:CONTAINS? TFALSE
+   below s" _cfuvid=1" STR:CONTAINS? TFALSE
    s" a subdomain is sent the cookie set with Domain=a.localhost" T-LABEL
-   below s" dom=1" STR:CONTAINS? TTRUE
+   below s" __cflb=1" STR:CONTAINS? TTRUE
    s" the header lines hold the user-agent and sec-ch-ua lines" T-LABEL
    HEADS @ VEC:BYTES s" user-agent: Mozilla/" STR:CONTAINS? TTRUE
    HEADS @ VEC:BYTES s\" \nsec-ch-ua: " STR:CONTAINS? TTRUE
