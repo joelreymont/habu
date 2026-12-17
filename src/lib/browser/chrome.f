@@ -40,6 +40,8 @@ public
    ERROR:CODE E-CLOSED
 -10122 s" Chrome sent a message that is no CDP message: no JSON object, an id that is no integer, a method or sessionId that is no string, or neither a reply nor an event"
    ERROR:CODE E-MESSAGE
+-10123 s" Chrome could not load the address: Page.navigate stated an error, which the reason gives"
+   ERROR:CODE E-NAVIGATE
 
 \ One headless Chrome, from OPEN until CLOSE.
 NEWTYPE chrome

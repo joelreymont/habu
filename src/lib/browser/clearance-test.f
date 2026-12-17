@@ -30,7 +30,7 @@
 \ SIGKILLs the renderers of Chrome's group: the page crashes, and CLEAR throws
 \ CHROME:E-COMMAND naming the crash, before the limit; on Linux only, whose
 \ /proc names each process's group and type. Once the server stops, its port is
-\ bound by nothing: CLEAR of it throws CHROME:E-COMMAND. After each CLEAR no
+\ bound by nothing: CLEAR of it throws CHROME:E-NAVIGATE. After each CLEAR no
 \ live process of Chrome's group and no /tmp directory of its is left.
 \ Chrome is a suite requirement (docs/bootstrap.md "Requirements"); it runs
 \ sandboxed, which a host restricting user namespaces must allow it.
@@ -492,8 +492,8 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
 
 : REFUSED ( -- )
    s" /open" URL LIMIT-MS >MS THROWN
-   s" a navigation to a port bound by nothing throws E-COMMAND" T-LABEL
-   CHROME:E-COMMAND T= ;
+   s" a navigation to a port bound by nothing throws E-NAVIGATE" T-LABEL
+   CHROME:E-NAVIGATE T= ;
 
 : WORKED ( -- )
    0 SEEN-U !

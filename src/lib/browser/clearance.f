@@ -11,7 +11,7 @@
 \   waiting     no answer yet: a 403 with cf-mitigated: challenge is
 \               challenged, any other answer decides open
 \   refused     as waiting, once Page.navigate stated an error: with no
-\               answer in the events Chrome already wrote, E-COMMAND
+\               answer in the events Chrome already wrote, E-NAVIGATE
 \   challenged  an answer without cf-mitigated decides cleared
 \   decided     open or cleared, until the headers Chrome sent on the hop
 \               that answer answered are held: done
@@ -353,7 +353,7 @@ HEAP STATES state
    LOG:ERROR s" clearance" LOG:LINE
    s" Page.navigate: " LOG:TEXT+  why LOG:TEXT+  LOG:;LINE
    REASON:OPEN  s" CLEARANCE: Page.navigate: " REASON:APPEND
-   why REASON:VISIBLE  CHROME:E-COMMAND REASON:STOP ;
+   why REASON:VISIBLE  CHROME:E-NAVIGATE REASON:STOP ;
 
 
 \ The child's dressing and its release, written unawaited: Chrome takes them
@@ -778,10 +778,10 @@ public
 \ `user-agent` and `sec-ch-ua*` lines Chrome sent on the document's request,
 \ as `name: value`, each line ended by LF.
 \ No document answer within the limit, or none of its sent headers, throws
-\ E-FS-TIMEOUT; a failed navigation, an answer Chrome states it sent no
-\ headers for, or the page's crash or detach before CLEAR answers,
-\ CHROME:E-COMMAND; a fault of Chrome's its CHROME code. Chrome is closed
-\ however CLEAR ends.
+\ E-FS-TIMEOUT; a navigation Chrome states failed, CHROME:E-NAVIGATE; an
+\ answer Chrome states it sent no headers for, or the page's crash or detach
+\ before CLEAR answers, CHROME:E-COMMAND; a fault of Chrome's its CHROME code.
+\ Chrome is closed however CLEAR ends.
 : CLEAR ( str str ms ^VEC:vector<u8> ^VEC:vector<u8> -- outcome )
    {: path:str url:str limit:ms jar:^ heads:^ :}
    path CHROME:OPEN-SANDBOXED {: c:CHROME:chrome :}
