@@ -179,6 +179,7 @@ external tools:
 
 ```
 bin/hb --load tools/code-dump.f -- ': S ( n -- n ) dup * ;' S
+bin/hb --load tools/code-dump.f -- 'require src/lib/affine.f' AFFINE:IDENTITY
 bin/hb --load tools/imagedisasm.f -- bin/hb $1000 16
 bin/hb --load tools/imgdump.f -- bin/hb
 bin/hb --load tools/imgdump.f -- old-hb new-hb

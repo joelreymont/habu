@@ -51,9 +51,14 @@ public
    xt a bytes >str WALK ;
 
 
-\ An owned primitive is in no wordlist a source lookup searches.
+\ A name of the current wordlist, else as the source names it (`PKG:WORD` a
+\ package's public word), else an owned primitive, which is in no wordlist a
+\ source lookup searches.
 : FIND-XT ( str -- n ) {: name:str :}
    name get-current XREF-FIND-WL dup MATCH nullable
+      none OF drop name XREF-FIND ENDOF
+      some OF drop ENDOF
+   ;MATCH dup MATCH nullable
       none OF drop name OWNER-API-PRI-WID XREF-FIND-WL ENDOF
       some OF drop ENDOF
    ;MATCH MATCH nullable
