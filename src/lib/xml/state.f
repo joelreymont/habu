@@ -634,7 +634,7 @@ public
 
 \ Reads UTF-8 or declared US-ASCII; the fill writes the span it is lent and answers a
 \ count: 0 ends input, below 0 or past the span is E-RANGE. ctx and fill live until CLOSE.
-: INIT-INPUT ( ^cursor ^ALLOC:allocator ^n [ ^n SPAN:span<u8> -- n ]
+: INIT-INPUT ( ^cursor ^ALLOC:allocator ^n [ ^n &SPAN:span<u8> -- n ]
                -- XML:reader )
    {: record al:^ ctx fill :}
    record INIT-STATE

@@ -1535,7 +1535,7 @@ CAST: >WIRE ( ^u8 -- ^wire )
 \ Values.
 
 \ Runs BODY on the value's text: a string's decoded, another's as written.
-: WITH-TEXT ( R JSON:value [ R str -- S ] -- S )
+: WITH-TEXT ( R JSON:value [ R &str -- S ] -- S )
    {: v body :}
    v JSON:STRING? if v body JSON:WITH-STRING exit then
    v JSON:TEXT$ body execute ;
@@ -2142,7 +2142,7 @@ public
 
 \ Runs the quotation on each property the record, a plain record of the
 \ type, names, as WIRE-ENTITY walks it, with the property's place.
-: EACH-WIRED ( R JSON:value ^entity-type [ R ^property ^entity-type str -- R ] -- R )
+: EACH-WIRED ( R JSON:value ^entity-type [ R ^property ^entity-type &str -- R ] -- R )
    {: v t:^ body :}
    v JSON:OBJECT? 0= if v t NOT-RECORD then
    t [: v [: body AFTER-EVENT ;] EACH-WALK ;] WITH-WIRE ;
@@ -2150,7 +2150,7 @@ public
 \ Runs the quotation on each property the record, a plain record of the
 \ set, leaves out that the set's or a navigation's InsertRestrictions
 \ requires, with the place of the record lacking it.
-: EACH-MISSING ( R JSON:value ^entity-set [ R ^property str -- R ] -- R )
+: EACH-MISSING ( R JSON:value ^entity-set [ R ^property &str -- R ] -- R )
    {: v s:^ body :}
    s ENTITY-SET-TYPE @ {: t:^ :}
    v JSON:OBJECT? 0= if v t NOT-RECORD then

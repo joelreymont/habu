@@ -472,7 +472,7 @@ private
 
 public
 
-: PARSE ( str ^VEC:vector<u8> [ str -- ] [ ^query -- ] -- bool )
+: PARSE ( str ^VEC:vector<u8> [ &str -- ] [ &^query -- ] -- bool )
    [: PARSE-WITH ;] ARENA:WITH ;
 
 : COMPILE ( ^query ^store str ^VEC:vector<u8> ^VEC:vector<PG:parameter>

@@ -341,7 +341,7 @@ STRUCTURE scopes
 public
 
 \ Runs the quotation on each property path the $filter value names.
-: FILTER-PATHS ( str [ str -- ] -- ) {: t:str q :}
+: FILTER-PATHS ( str [ &str -- ] -- ) {: t:str q :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
    [: t v q WALK-IN ;] [: v VEC:DELETE ;] finally ;
 

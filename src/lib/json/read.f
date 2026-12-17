@@ -1717,7 +1717,7 @@ STRUCTURE keys DERIVE addr
    [: RUN-KEYS ;] [: keys KEYS-CLOSE ;] finally ;
 
 \ Runs body on empty key storage, released on return or throw.
-: WITH-KEYS ( R [ R ^keys -- S ] -- S )
+: WITH-KEYS ( R [ R &^keys -- S ] -- S )
    {: body :}
    [type] keys [: body KEYS-SCOPE ;] MEM:WITH-RECORD ;
 

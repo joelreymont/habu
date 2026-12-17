@@ -3339,7 +3339,7 @@ public
 \ payload's, borrowed for the call. Each is freed as act returns or throws;
 \ after a throw the rest are freed unread and the throw goes on. It answers
 \ true when any arrived.
-: NOTIFIED ( connection ms [ str str -- ] -- bool )
+: NOTIFIED ( connection ms [ &str &str -- ] -- bool )
    WAIT-NOTIFIES ;
 
 

@@ -330,13 +330,13 @@ public
 
 \ Runs hit on the open entry a handle names, counted as a user until hit
 \ ends, else miss, writing nothing; last as the header's CLOSED says.
-: USE ( R ^pool<t> n [ R ^t -- S ] [ R -- S ] [ ^t -- ] -- S )
+: USE ( R ^pool<t> n [ R &^t -- S ] [ R -- S ] [ &^t -- ] -- S )
    {: pl:^ h:n hit miss last :}
    pl h 1 hit miss last ENTER-RUN ;
 
 \ Closes the handle's generation and runs hit as a use of its entry, else
 \ miss, writing nothing, for a handle of no open entry; last as for USE.
-: RETIRE ( R ^pool<t> n [ R ^t -- S ] [ R -- S ] [ ^t -- ] -- S )
+: RETIRE ( R ^pool<t> n [ R &^t -- S ] [ R -- S ] [ &^t -- ] -- S )
    {: pl:^ h:n hit miss last :}
    pl h GEN-ONE 1+ hit miss last ENTER-RUN ;
 

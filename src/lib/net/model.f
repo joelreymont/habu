@@ -7296,7 +7296,7 @@ public
 \ replayed consulted: a search's sources and the page an open_page or find
 \ action read, once each, in reply order, read as CONTENT$ is. A source the
 \ reply names by no URL is skipped.
-: SOURCES ( ^call [ str -- ] -- )
+: SOURCES ( ^call [ &str -- ] -- )
    {: c q :}
    c REPLY-OUTPUT {: out :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: seen:^ :}

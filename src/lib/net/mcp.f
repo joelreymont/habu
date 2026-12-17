@@ -219,8 +219,8 @@ TYPED-VARIABLE INSTRUCTIONS str
 
 \ A tool's body: ADD-TOOL's is plain, ADD-TOOL-NAMED's named.
 ENUM tool-body
-   VARIANT plain FIELD run [ str -- ] ;VARIANT
-   VARIANT named FIELD run-named [ str str -- ] ;VARIANT
+   VARIANT plain FIELD run [ &str -- ] ;VARIANT
+   VARIANT named FIELD run-named [ &str &str -- ] ;VARIANT
 ;ENUM
 
 \ The registry: an entry to each tool, in ADD-TOOL and ADD-TOOL-NAMED order.
@@ -1875,12 +1875,12 @@ public
 \ A borrowed MCP Tool descriptor, which must outlive the server, and its body. It needs a
 \ non-empty string name and object schemas; an outputSchema typed "object" needs object results.
 \ A built program keeps none: it adds them at run time.
-: ADD-TOOL ( str [ str -- ] -- )
+: ADD-TOOL ( str [ &str -- ] -- )
    construct tool-body plain REGISTER ;
 
 
 \ ADD-TOOL for a body that is also given the tool's name.
-: ADD-TOOL-NAMED ( str [ str str -- ] -- )
+: ADD-TOOL-NAMED ( str [ &str &str -- ] -- )
    construct tool-body named REGISTER ;
 
 

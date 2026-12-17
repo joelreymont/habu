@@ -495,7 +495,7 @@ public
 
 \ WITH-COPY-OUT hands the body each row, valid until it returns; after a throw out of
 \ it the rows left are read and dropped, leaving the connection idle, or closed at the bound.
-: WITH-COPY-OUT ( connection str [ str -- ] -- )
+: WITH-COPY-OUT ( connection str [ &str -- ] -- )
    {: handle:connection s:str body :}
    [type] copy [: handle s body RUN-COPY-OUT ;] MEM:WITH-RECORD ;
 

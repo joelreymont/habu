@@ -234,7 +234,7 @@ $5C constant BACKSLASH
 public
 \ Takes the text, the name of its source, the header, its names separated
 \ by tabs, and the vector escaped fields are decoded into.
-: EACH-LINE ( str str str ^VEC:vector<u8> [ ^VEC:vector<str> n -- ] -- )
+: EACH-LINE ( str str str ^VEC:vector<u8> [ &^VEC:vector<str> n -- ] -- )
    {: text:str name:str head:str buf:^ q :}
    text STR:LF 0 STR:SPLIT-NEXT drop {: line:str off:n :}
    text STR:LEN 0= if name head REJECT-EMPTY then
@@ -248,7 +248,7 @@ public
 
 \ Takes the path, the header, the code, the file's vector, the decode vector
 \ and the check, whose refusal text must not lie in FMT's buffer.
-: READ-FILE ( str str n ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<str> n -- option<str> ] -- )
+: READ-FILE ( str str n ^VEC:vector<u8> ^VEC:vector<u8> [ &^VEC:vector<str> n -- option<str> ] -- )
    {: path:str head:str code:n file:^ buf:^ q :}
    file VEC:COUNT {: start:n :}
    path code file LOAD

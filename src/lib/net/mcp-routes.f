@@ -25,7 +25,7 @@ private
 EXPORT BEARER:WORD-FROM?
 EXPORT BEARER:WORD+
 
-TYPED-VARIABLE ROUTE-BODY [ HTTP:request HTTP:response -- ] SCRATCH-ONLY
+TYPED-VARIABLE ROUTE-BODY [ &HTTP:request &HTTP:response -- ] SCRATCH-ONLY
 
 : ORIGINS$ ( -- str )
    ORIGINS @ MATCH nullable
@@ -83,7 +83,7 @@ public
 \ which answers it through HANDLE; any other Origin is 403 origin_rejected. A
 \ built program keeps no route: it adds them at run time. E-STATE while HTTP
 \ serves; E-HTTP-STATE, nothing added, with no METADATA! URL stated.
-: ROUTES ( [ HTTP:request HTTP:response -- ] -- )
+: ROUTES ( [ &HTTP:request &HTTP:response -- ] -- )
    {: body :}
    HTTP:RUNNING? if E-STATE throw then
    BEARER:METADATA-ROUTES

@@ -1066,7 +1066,7 @@ public
 \ The word that gets the run's transcript, set before RUN: each call hands it
 \ the agent's context, a worker's its lead's, then one JSON object with no
 \ line end, valid until the word returns.
-: TRANSCRIPT! ( [ n str -- ] ^agent -- ) AGENT-TRANSCRIPT ! ;
+: TRANSCRIPT! ( [ n &str -- ] ^agent -- ) AGENT-TRANSCRIPT ! ;
 
 \ The agent's turns run to their outcome, which RUN answers: done, stopped or
 \ limited; each turn's line, then the ending's, is handed to the word. A
@@ -1075,7 +1075,7 @@ public
 \ An agent runs once: after RUN returns or throws, CLOSE it. A task that may
 \ be halted CLOSEs it in a finally around RUN: only RUN's task can settle the
 \ call a halt left started.
-: RUN ( ^agent [ str -- ] -- outcome ) {: a report :}
+: RUN ( ^agent [ &str -- ] -- outcome ) {: a report :}
    report a AGENT-REPORT !  a RAN ;
 
 \ The text the last tool answered, cut as the window took it, without the

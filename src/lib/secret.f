@@ -136,9 +136,9 @@ INSTALL-DEFAULT
    req REQUEST-FOUND @
    req code REQ-CLOSE ;
 
-TYPED-VARIABLE STORE-READ [ str str ^VEC:vector<u8> -- bool ]
-TYPED-VARIABLE STORE-WRITE [ str str str -- ]
-TYPED-VARIABLE STORE-ERASE [ str str -- bool ]
+TYPED-VARIABLE STORE-READ [ &str &str &^VEC:vector<u8> -- bool ]
+TYPED-VARIABLE STORE-WRITE [ &str &str &str -- ]
+TYPED-VARIABLE STORE-ERASE [ &str &str -- bool ]
 : INSTALL-OS ( -- )
    ['] OS-READ STORE-READ ! ['] OS-WRITE STORE-WRITE ! ['] OS-ERASE STORE-ERASE ! ;
 INSTALL-OS
@@ -147,14 +147,14 @@ public
 
 \ Binds a host store, once, before any task uses SECRET: one global cell. Each
 \ xt owes its word's contract, copies bytes it keeps and logs no key material.
-: STORE! ( [ str str ^VEC:vector<u8> -- bool ] [ str str str -- ] [ str str -- bool ] -- )
+: STORE! ( [ &str &str &^VEC:vector<u8> -- bool ] [ &str &str &str -- ] [ &str &str -- bool ] -- )
    STORE-ERASE ! STORE-WRITE ! STORE-READ ! ;
 
 
 \ The store bound now, as STORE! takes it: a host that binds another keeps it
 \ to use beside that one. Run directly, its xts skip the checks READ, WRITE
 \ and ERASE make first.
-: STORE@ ( -- [ str str ^VEC:vector<u8> -- bool ] [ str str str -- ] [ str str -- bool ] )
+: STORE@ ( -- [ &str &str &^VEC:vector<u8> -- bool ] [ &str &str &str -- ] [ &str &str -- bool ] )
    STORE-READ @ STORE-WRITE @ STORE-ERASE @ ;
 
 

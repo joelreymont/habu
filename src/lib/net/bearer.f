@@ -1122,11 +1122,11 @@ public
 
 private
 
-: EACH-STRING ( JSON:value [ str -- ] -- )
+: EACH-STRING ( JSON:value [ &str -- ] -- )
    {: v body :}
    v JSON:STRING? if v body JSON:WITH-STRING then ;
 
-: EACH-ELEMENT ( JSON:value [ str -- ] -- )
+: EACH-ELEMENT ( JSON:value [ &str -- ] -- )
    {: v body :}
    v JSON:ARRAY? 0= if exit then
    v [: body EACH-STRING ;] JSON:EACH ;
@@ -1138,7 +1138,7 @@ public
 \ Entra's roles; skips an element that is no string, and runs it on none
 \ outside one, or for a claim that is absent or not an array. Each element
 \ is borrowed for its call only.
-: CLAIM-EACH ( str [ str -- ] -- )
+: CLAIM-EACH ( str [ &str -- ] -- )
    {: name:str body :}
    ANSWERING? 0= if exit then
    CLAIMS@ name JSON:FIND MATCH option
@@ -2266,7 +2266,7 @@ public
 \ for a person with another assertion or scope. A kept token is answered
 \ without checking the assertion, which the caller admits first. The scope
 \ and assertion are borrowed for the call. E-HTTP-STATE before CLIENT!.
-: CURRENT ( str grant [ str -- ] -- )
+: CURRENT ( str grant [ &str -- ] -- )
    {: scope:str g q :}
    PROCESS-CLIENT STATED
    scope g GRANT-ENTRY g q HELD ;

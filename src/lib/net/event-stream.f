@@ -236,7 +236,7 @@ public
    LIVE state ST!
    state DECODER-MAKE ;
 
-: FEED ( decoder str a [ a str str -- ] -- )
+: FEED ( decoder str a [ a &str &str -- ] -- )
    {: d:decoder src:str ctx:a cb :}
    d DECODER-UNMAKE {: state:^ :}
    state CHECK-LIVE

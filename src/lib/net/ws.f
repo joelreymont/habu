@@ -1800,7 +1800,7 @@ public
 \ carries that status: no socket exists for it, and n is not kept.
 \ Origin is the route handler's to check before it accepts. Outside a run or
 \ while START still starts it, it is E-WS-STATE.
-: ACCEPT ( HTTP:request HTTP:response [ socket n message -- ] n -- accepted )
+: ACCEPT ( HTTP:request HTTP:response [ socket n &message -- ] n -- accepted )
    {: asked:HTTP:request answer:HTTP:response q arg:n :}
    RUNNING? 0= if E-WS-STATE throw then
    asked VERDICT {: status:n :}

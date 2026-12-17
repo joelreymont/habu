@@ -10,8 +10,9 @@
 \ record's field; runs an action twice when a release halted in it resumes;
 \ moves a top block it could grow in place, gives back an older block's bytes
 \ when it shrinks, or loses a block's bytes or leaves stale ones in it when
-\ its allocator resizes it; copies a span's bytes wrongly or outside it, or
-\ allocates for an empty one; or whose CUT leaves bytes or the position above
+\ its allocator resizes it; copies a span's bytes wrongly or outside it,
+\ answers an empty string's own address as its copy, or allocates for an
+\ empty one; or whose CUT leaves bytes or the position above
 \ its mark, runs an action twice or one from before the mark, moves the
 \ position off a mark a block shrunk in place under, skips an action
 \ registered after that shrink, keeps an action, a moved block's old bytes or
@@ -377,7 +378,8 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
 
 
 \ 9. COPY answers the bytes at a new address bumped from the arena; an empty
-\ string answers an empty string and leaves the next allocation in place.
+\ string answers an empty string, never its input, which may be lent for one
+\ call, and leaves the next allocation in place.
 : COPIES ( -- )
    s" copy" T-LABEL
    ARENA:NEW {: a:^ :}
@@ -388,6 +390,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    c STR:DATA src STR:DATA <> TTRUE
    c STR:DATA first - 8 T=
    s" " a ARENA:COPY STR:LEN 0 T=
+   src STR:DATA 0 >str a ARENA:COPY STR:DATA src STR:DATA <> TTRUE
    a 1 ARENA:ALLOC drop c STR:DATA - 8 T=
    a ARENA:RELEASE ;
 

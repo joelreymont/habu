@@ -419,7 +419,7 @@ public
 
 \ Runs the body in a single-threaded apartment with an arena its interfaces
 \ live in, released before the apartment is left, however the body ends.
-: WITH-STA ( R [ R ^ARENA:arena -- S ] -- S )
+: WITH-STA ( R [ R &^ARENA:arena -- S ] -- S )
    {: body :}
    FRESH
    0 COINIT-APARTMENT CO-INIT CHECKED

@@ -956,13 +956,13 @@ public
 : PARTY-CLOSE ( party -- ) PARTY-OF HEAP:ALLOCATOR swap ALLOC:DELETE ;
 
 \ Lends a connection for the body's run as a borrow of the party.
-: WITH-CONNECTION-OF ( R party [ R connection -- S ] -- S )
+: WITH-CONNECTION-OF ( R party [ R &connection -- S ] -- S )
    {: y:party body :}
    y PARTY-OF BORROW-NEW {: b:^ :}
    [: b LEND b HELD body execute ;] [: b BORROW-END ;] finally ;
 
 \ Lends a connection for the body's run as a party of one.
-: WITH-CONNECTION ( R pool [ R connection -- S ] -- S )
+: WITH-CONNECTION ( R pool [ R &connection -- S ] -- S )
    {: pl:pool body :}
    pl PARTY-OPEN {: y:party :}
    [: y body WITH-CONNECTION-OF ;] [: y PARTY-CLOSE ;] finally ;

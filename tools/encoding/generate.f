@@ -294,7 +294,7 @@ CODEGEN:BUFFER PATH
 : EACH-ENCODING ( JSON:value [ JSON:value -- ] -- ) {: doc q :}
    doc [: s" encodings" JSON:GET q JSON:EACH ;] JSON:EACH ;
 
-: NAME-OF ( JSON:value [ str -- ] -- ) {: enc q :}
+: NAME-OF ( JSON:value [ &str -- ] -- ) {: enc q :}
    enc s" name" JSON:GET q JSON:WITH-STRING ;
 
 : OUT-ENUM-VARIANT ( JSON:value -- )

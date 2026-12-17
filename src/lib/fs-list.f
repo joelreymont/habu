@@ -215,18 +215,18 @@ STRUCTURE listing DERIVE addr
 public
 
 \ Hands each name except . and .. to the quotation, in directory order.
-: EACH ( str [ str -- ] -- )
+: EACH ( str [ &str -- ] -- )
    [type] listing [: EACH-WITH ;] MEM:WITH-RECORD ;
 
 \ d_type passes unchanged: a filesystem may omit it, so a caller handles
 \ DT-UNKNOWN. The name is borrowed from the listing's block only for the
 \ callback.
-: EACH-TYPED ( str [ str u8 -- ] -- )
+: EACH-TYPED ( str [ &str u8 -- ] -- )
    [type] listing [: EACH-TYPED-WITH ;] MEM:WITH-RECORD ;
 
 \ EACH-TYPED over a directory the caller opened and may read and search; the
 \ caller's descriptor and offset are untouched. A rejected "." is E-FS-LIST-OPEN.
-: EACH-TYPED-AT ( fd [ str u8 -- ] -- )
+: EACH-TYPED-AT ( fd [ &str u8 -- ] -- )
    [type] listing [: EACH-TYPED-AT-WITH ;] MEM:WITH-RECORD ;
 
 

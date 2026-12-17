@@ -319,7 +319,7 @@ public
 \ Runs the body with the elements' address while the array is locked, and
 \ unlocks it however the body ends; a null array's body gets the address of
 \ no bytes, and nothing is locked.
-: WITH-DATA ( R array [ R ^u8 -- S ] -- S )
+: WITH-DATA ( R array [ R &^u8 -- S ] -- S )
    {: arr:array body :}
    arr ARRAY>BYTES MATCH nullable
       none OF s" " STR:DATA body DATA-BODY exit ENDOF

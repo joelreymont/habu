@@ -348,12 +348,12 @@ CAST: >RECORD ( ^u8 -- ^t )
 
 public
 
-: WITH-BYTES ( R NUM:alloc-byte-len [ R ^u8 NUM:alloc-byte-len -- S ] -- S )
+: WITH-BYTES ( R NUM:alloc-byte-len [ R &^u8 NUM:alloc-byte-len -- S ] -- S )
    {: body :}
    WB-ENTER body [: WB-LEAVE ;] finally ;
 
 \ Lends a zeroed t, released on exit and on a throw.
-: WITH-RECORD ( R width<t> [ R ^t -- S ] -- S )
+: WITH-RECORD ( R width<t> [ R &^t -- S ] -- S )
    {: body :}
    width>n BYTES-ALLOC-LEN WB-ENTER drop >RECORD
    body [: WB-LEAVE ;] finally ;

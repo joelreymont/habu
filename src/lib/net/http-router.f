@@ -248,14 +248,14 @@ public
 \ that matches, so E-ROUTE rejects one an earlier route of its method covers:
 \ as many segments, each earlier one a {name} matching a nonempty one or
 \ equal to the later's, as /items/new after /items/{id}.
-: ROUTE ( str str [ request response -- ] -- )
+: ROUTE ( str str [ &request &response -- ] -- )
    {: method:str pattern:str handler :}
    method pattern -1 handler ADD-ROUTE ;
 
 
 \ An explicit byte limit for this route, including zero for an empty body. A
 \ built program keeps no route: it adds them at run time.
-: ROUTE-CAPPED ( str str n [ request response -- ] -- )
+: ROUTE-CAPPED ( str str n [ &request &response -- ] -- )
    {: method:str pattern:str cap:n handler :}
    cap 0 < if E-CAPACITY throw then
    method pattern cap handler ADD-ROUTE ;

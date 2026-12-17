@@ -1030,10 +1030,11 @@ public
    a len 1 max EXTENT BUMP len ;
 
 
-\ The bytes copied into the arena; an empty string allocates nothing.
+\ The bytes copied into the arena. An empty string allocates nothing and answers a
+\ static empty string, never s, which may be lent for one call (`&str`) and die with it.
 : COPY ( str ^arena -- str )
    {: s:str a:^ :}
-   s STR:LEN 0= if s exit then
+   s STR:LEN 0= if s" " exit then
    a s STR:LEN ALLOC SPAN:MAKE {: d :}
    s d SPAN:COPY
    d SPAN:$ ;
@@ -1076,7 +1077,7 @@ public
    dup NULL-PTR = if drop exit then EMPTY true false SETTLE ;
 
 
-: WITH ( R [ R ^arena -- S ] -- S )
+: WITH ( R [ R &^arena -- S ] -- S )
    {: body :}
    NEW {: a:^ :}
    a body [: WITH-BODY ;] [: a RELEASE ;] finally ;

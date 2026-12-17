@@ -83,7 +83,7 @@ $64 constant FLAGS
 
 \ A Linux guest can have no event-source directory, or a directory with only
 \ non-core events. Both lack a CPU PMU. Other listing errors stay hard.
-: EACH-DEVICE ( [ str -- ] -- ) {: q :}
+: EACH-DEVICE ( [ &str -- ] -- ) {: q :}
    [: DEVICES$ q FS-LIST:EACH ;] catch {: code:n :}
    code FS-LIST:E-OPEN = FS:ERRNO FS:ENOENT = and if NO-PMU then
    code 0<> if code throw then ;

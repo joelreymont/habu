@@ -322,7 +322,7 @@ public
 \ answer at all, the body an earlier BYTES! or JSON! wrote dropped too. Once
 \ an answer has grown the vector past JSON-START (1 MiB), the record gives it
 \ back after the send and makes it again empty for the next request.
-: BYTES! ( response [ ^VEC:vector<u8> -- ] -- )
+: BYTES! ( response [ &^VEC:vector<u8> -- ] -- )
    {: subject:response body :}
    subject CONN-OF-RESPONSE {: rec:^conn :}
    rec DROP-BODY

@@ -66,7 +66,7 @@ private
 
 \ Runs body on a cursor at the value's first byte, released on return or
 \ throw.
-: WITH-CURSOR ( R value [ R ^cursor -- S ] -- S )
+: WITH-CURSOR ( R value [ R &^cursor -- S ] -- S )
    {: v body :}
    [type] cursor [: v body CURSOR-SCOPE ;] MEM:WITH-RECORD ;
 
@@ -582,7 +582,7 @@ public
 
 \ The text is lent for the call only: the bytes inside the quotes when the
 \ string holds no escape, else its decoding in a vector of its own.
-: WITH-STRING ( R value [ R str -- S ] -- S ) {: v body :}
+: WITH-STRING ( R value [ R &str -- S ] -- S ) {: v body :}
    v STRING? if
       v INSIDE$ dup ESCAPED? 0= if body execute exit then
       drop

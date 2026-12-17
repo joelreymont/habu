@@ -94,7 +94,7 @@ public
 \ The body finalizes the fold; the storage is released when the body returns or
 \ throws. The checker rejects a body that drops its fold unfinalized or copies
 \ it; a body that hands its own fold back out unfinalized is E-CK-HANDLE here.
-: WITH-FOLD ( R [ R CONTENT-KEY:fold -- S ] -- S )
+: WITH-FOLD ( R [ R &CONTENT-KEY:fold -- S ] -- S )
    SCOPE-LEN MEM:BYTES-ALLOC-LEN [: FOLD-RUN ;] MEM:WITH-BYTES ;
 
 : TEXT+ ( CONTENT-KEY:fold str -- CONTENT-KEY:fold ) {: s:str :}

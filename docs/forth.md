@@ -2620,8 +2620,8 @@ runtime or analysis layer.
   first and empties the arena, whose handle stays valid; `ARENA:RELEASE` does
   the same and frees it, and a null handle is a no-op. An action that throws
   does not stop the others: the first code is rethrown after all have run.
-  `ARENA:WITH ( R [ R ^ARENA:arena -- S ] -- S )` runs the body over a new
-  arena and releases it under `finally`. The handle is an ordinary pointer: a
+  `ARENA:WITH ( R [ R &^ARENA:arena -- S ] -- S )` runs the body over a new
+  arena, lent to it for the run, and releases it under `finally`. The handle is an ordinary pointer: a
   record field, a variable or a stack cell holds it, and copies share the arena.
   Not checked: a record or handle used after its arena is reset or released,
   and an arena shared between tasks, which take no lock and must serialise

@@ -296,7 +296,7 @@ public
 
 \ Runs the body on a raw inflater and ends it when the body returns or
 \ throws; a failed open runs no body.
-: WITH-INFLATE-RAW ( R [ R ^zstream -- S ] -- S )
+: WITH-INFLATE-RAW ( R [ R &^zstream -- S ] -- S )
    {: body :}
    INFLATE-RAW-OPEN {: z:^ :}
    z body [: RUN-BODY ;] [: z INFLATE-CLOSE ;] finally ;

@@ -475,7 +475,7 @@ public
 : DEBUG ( -- level )  DEBUG-N >LEVEL ;
 
 
-: MASK! ( option<[ str ^VEC:vector<u8> -- ]> -- )  MASK ! ;
+: MASK! ( option<[ str &^VEC:vector<u8> -- ]> -- )  MASK ! ;
 
 
 : TEXT+ ( str -- )  [: PLAIN+ ;] MASKED+ ;

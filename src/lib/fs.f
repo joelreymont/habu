@@ -1061,10 +1061,10 @@ private
    code 0<> if code throw then ;
 
 public
-: WALK-FILES-IF ( str [ str -- bool ] [ str -- ] -- )
+: WALK-FILES-IF ( str [ &str -- bool ] [ &str -- ] -- )
    WALK-HANDLE-BYTES MEM:BYTES-ALLOC-LEN [: WALK-SCOPE ;] MEM:WITH-BYTES ;
 
-: WALK-FILES ( str [ str -- ] -- ) {: s:str q :}
+: WALK-FILES ( str [ &str -- ] -- ) {: s:str q :}
    s [: drop true ;] q WALK-FILES-IF ;
 
 ;package
