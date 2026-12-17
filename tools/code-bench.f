@@ -1,8 +1,8 @@
 \ code-bench.f - run time of compiled code on the benchmark corpus.
 \ Run: bin/hb --load tools/code-bench.f -- <source-file>
 \ Per benchmark: `B <name> <run1> ... <run15> <median>` in microseconds of thread
-\ CPU, or for the heap benchmarks nanoseconds per take and free and for the SB
-\ ones per round, then
+\ CPU, or for the heap benchmarks nanoseconds per take and free, heap-claim's
+\ per take, and for the SB ones per round, then
 \ `R <name> <value>`, its result over the whole output. Every round must
 \ compute run 0's value. `harness` is a benchmark of its own, a million
 \ iterations of a store, not the clock's cost: subtracting it erases the shorter
@@ -10,7 +10,9 @@
 \ `heap` times a 64-byte BLOCK-HEAP pair split off a region's free remainder,
 \ the path a fresh heap takes, and `heap-fit` one landing in an exact-fit hole
 \ between used blocks; the bar heap <= libc is judged on `heap`. The task
-\ benchmarks time `heap`'s path on each task's own heap.
+\ benchmarks time `heap`'s path on each task's own heap. `heap-claim` times a
+\ new task's first take, which claims a heap record, while HELD-TASKS parked
+\ tasks each hold one; the two clock reads around it add one read's cost.
 \ `sb` times a round of SB-RESET, three SB-APPENDs, FMT:SB-INT and SB$; `sb-task`
 \ starting a task that formats one number into its own SB and joining it, the
 \ CPU of the joining thread and of the task's thread summed.
@@ -60,6 +62,8 @@ $20 constant SP
 128 constant BATCHES                \ heap-across's, of BATCH blocks each
 1000000 constant SB-REPS
 1000 constant SB-TASK-REPS
+1000 constant HEAP-CLAIM-REPS
+1000 constant HELD-TASKS            \ records held while heap-claim claims one
 
 64 constant SMALL-BYTES
 1024 constant PLUG-COUNT            \ small blocks that fill the load's holes
@@ -91,9 +95,10 @@ variable DEC-K
 10 constant HEAP-TASK-BENCH          \ one task alone, beside heap-tasks
 11 constant HEAP-TASKS-BENCH         \ TASKS-N tasks at once, CPU summed
 12 constant HEAP-ACROSS-BENCH
-13 constant SB-BENCH
-14 constant SB-TASK-BENCH
-15 constant LIBC-BENCH
+13 constant HEAP-CLAIM-BENCH
+14 constant SB-BENCH
+15 constant SB-TASK-BENCH
+16 constant LIBC-BENCH
 \ HEAP is libc's calloc and free on Linux and macOS only, elsewhere BLOCK-HEAP
 \ itself, so there the last benchmark, libc, is left out.
 HB-TARGET-LINUX? HB-TARGET-MACOS? or [if] LIBC-BENCH 1 + constant BENCH-N [then]
@@ -121,6 +126,9 @@ BATCH BANKS * TYPED-BUFFER HANDED ^u8 SCRATCH-ONLY
 PLUG-COUNT TYPED-BUFFER PLUGS ^u8 SCRATCH-ONLY
 TASK:SEMAPHORE FILLED               \ batches of HANDED the taker has filled
 TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
+DYNAMIC-BUFFER HOLDERS ^n            \ the parked tasks, while heap-claim runs
+TASK:SEMAPHORE TAKEN                \ holders that hold their block
+TASK:SEMAPHORE LET-GO               \ holders told to free it and end
 
 \ ---- output -----------------------------------------------------------------
 
@@ -159,6 +167,7 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
    bench HEAP-TASK-BENCH = if s" heap-task" exit then
    bench HEAP-TASKS-BENCH = if s" heap-tasks" exit then
    bench HEAP-ACROSS-BENCH = if s" heap-across" exit then
+   bench HEAP-CLAIM-BENCH = if s" heap-claim" exit then
    bench SB-BENCH = if s" sb" exit then
    bench SB-TASK-BENCH = if s" sb-task" exit then
    bench LIBC-BENCH = if s" libc" exit then
@@ -173,6 +182,7 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
    bench HEAP-TASK-BENCH = if HEAP-REPS exit then
    bench HEAP-TASKS-BENCH = if HEAP-REPS TASKS-N * exit then
    bench HEAP-ACROSS-BENCH = if ACROSS-REPS exit then
+   bench HEAP-CLAIM-BENCH = if HEAP-CLAIM-REPS exit then
    bench SB-BENCH = if SB-REPS exit then
    bench SB-TASK-BENCH = if SB-TASK-REPS exit then
    bench LIBC-BENCH = if LIBC-REPS exit then
@@ -390,6 +400,48 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
 : SUM-ALL ( -- n )
    0 TASKS-N 0 ?do i SUMS @ + loop ;
 
+\ A holder's take claims its region's heap record, which it holds until LET-GO.
+: HOLD ( ^n -- )
+   drop
+   SMALL-BYTES BLOCK-HEAP:TAKE {: held:^ :}
+   TAKEN TASK:SIGNAL-SEM
+   LET-GO TASK:WAIT-SEM
+   held BLOCK-HEAP:FREE
+   0 TASK:RETURN ;
+
+: HOLD-ALL ( -- )
+   HELD-TASKS HOLDERS-RESERVE
+   0 TAKEN TASK:SEMAPHORE-INIT  0 LET-GO TASK:SEMAPHORE-INIT
+   HELD-TASKS 0 ?do
+      TASK:MIN-STACK TASK:NEW i HOLDERS !
+      0 SUMS ['] HOLD i HOLDERS @ TASK:ACTIVATE-WITH
+   loop
+   HELD-TASKS 0 ?do TAKEN TASK:WAIT-SEM loop ;
+
+: LET-GO-ALL ( -- )
+   HELD-TASKS 0 ?do LET-GO TASK:SIGNAL-SEM loop
+   HELD-TASKS 0 ?do i HOLDERS @ dup JOINED drop TASK:FREE loop
+   TAKEN TASK:SEMAPHORE-DESTROY  LET-GO TASK:SEMAPHORE-DESTROY
+   HOLDERS-RELEASE ;
+
+\ The new region's first take claims its record; the pair's sum into its cell,
+\ that take's thread CPU time answered.
+: CLAIM-TASK ( ^n -- ) {: sum:^ :}
+   TIME:THREAD-CPU-NS {: t0 :}
+   SMALL-BYTES BLOCK-HEAP:TAKE
+   TIME:THREAD-CPU-NS t0 - {: took :}
+   0 swap TOUCH BLOCK-HEAP:FREE sum !
+   took TASK:RETURN ;
+
+\ The CPU of every round's claiming take.
+: B-HEAP-CLAIM ( -- n )
+   0 0 SINK !
+   HEAP-CLAIM-REPS 0 ?do
+      0 SUMS ['] CLAIM-TASK WORKER-A TASK:ACTIVATE-WITH
+      WORKER-A JOINED +
+      0 SUMS @ SINK @ + SINK !
+   loop ;
+
 \ ---- the SB benchmarks -------------------------------------------------------
 \ Each round's SB$ length is summed, so a dropped or wrong append shows.
 
@@ -536,6 +588,11 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
    FILLED TASK:SEMAPHORE-DESTROY  EMPTIED TASK:SEMAPHORE-DESTROY
    0 SUMS @ 1 SUMS @ + SINK !
    HEAP-ACROSS-BENCH run KEEP ;
+: TIME-HEAP-CLAIM ( n -- ) {: run :}
+   HOLD-ALL
+   B-HEAP-CLAIM HEAP-CLAIM-BENCH run SAMPLE !
+   LET-GO-ALL
+   HEAP-CLAIM-BENCH run KEEP ;
 : TIME-SB ( n -- ) {: run :}
    TIME:THREAD-CPU-NS B-SB TIME:THREAD-CPU-NS swap - SB-BENCH run SAMPLE !
    SB-BENCH run KEEP ;
@@ -569,8 +626,8 @@ HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if]
 \ a slow core or an evicted cache, which only ever read slower. The gate judges
 \ the least run, so the rounds must outlast a slow stretch: on a 12-core machine
 \ at load 90 (32 runs of 101 rounds) a benchmark ran over budget at most five
-\ rounds in a row, never seven. On neubau a round costs about 150 ms of CPU,
-\ half of it the SB benchmarks'.
+\ rounds in a row, never seven. On neubau a round costs about 250 ms of CPU,
+\ a third of it the SB benchmarks' and a third heap-claim's task starts.
 : ROUND ( n -- ) {: run :}
    run TIME-HARNESS
    run TIME-ARITH
@@ -585,6 +642,7 @@ HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if]
    run TIME-HEAP-TASK
    run TIME-HEAP-TASKS
    run TIME-HEAP-ACROSS
+   run TIME-HEAP-CLAIM
    run TIME-SB
    run TIME-SB-TASK ;
 
