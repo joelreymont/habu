@@ -1275,10 +1275,10 @@ EXPORT CHECKER-TAPE:SCAN-TOKEN
 \ retype legal. The rejections are properties of the two declared terms only.
 
 : CAST-ROW-1? ( n -- bool )
-   VALUE-REST 0= IF drop RES-FALSE EXIT THEN
+   R-RES VALUE-REST 0= IF drop RES-FALSE EXIT THEN
    R-RES TAG S-ROW = ;
 \ The row under the value on top: a hidden group whole, or one other cell.
-: CAST-ROW-UNDER ( n -- n ) VALUE-REST drop R-RES ;
+: CAST-ROW-UNDER ( n -- n ) R-RES VALUE-REST drop R-RES ;
 \ The width of the value on top, in cells.
 : CAST-ROW-WIDTH ( n -- n ) R-RES VALUE-CELLS ;
 \ The term of the value on top: a hidden group's logical term.
