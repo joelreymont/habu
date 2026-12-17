@@ -6,7 +6,9 @@ The class generator reads only `UnicodeData.txt`, `PropList.txt` and
 `PropertyValueAliases.txt`; the case generator reads only `UnicodeData.txt`,
 `SpecialCasing.txt`, `CaseFolding.txt` and `DerivedCoreProperties.txt`; the
 composition generator reads only `UnicodeData.txt` and
-`CompositionExclusions.txt`; the NFC test reads `NormalizationTest.txt`. The
+`CompositionExclusions.txt`; the collation generator reads only
+`UnicodeData.txt` and `PropList.txt`, beside `../../cldr/46.0`; the NFC test
+reads `NormalizationTest.txt`. The
 `ReadMe.txt` file identifies them as final Version 16.0.0 data, and
 `LICENSE.txt` records the Unicode Data Files and Software License.
 

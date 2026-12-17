@@ -1,6 +1,6 @@
 \ unicode.f - Unicode whitespace, locale-independent full casefold equality
 \ and full lowercasing, from the pinned Unicode 16.0.0 case data generated
-\ into src/lib/unicode/case-data.f, and NFC from its composition and
+\ into src/lib/unicode/case-data.f, and NFC and NFD from its composition and
 \ decomposition data. CASEFOLD= compares whole UTF-8 spans by
 \ full case folding (Straße equals STRASSE), with no normalization, keeping
 \ embedded NULs. FOLD appends a span's full case folding to a vector and
@@ -18,8 +18,8 @@
 \ which lowers by Final_Sigma as Rust's str::to_lowercase decides it, to ς
 \ when, past Case_Ignorable scalars, a Cased scalar precedes it and none
 \ follows. The case words walk a span's mapped scalars with NEXT; only FOLD,
-\ LOWER, SIMPLE-UPPER, SIMPLE-LOWER and NFC allocate, growing the vector they
-\ append to.
+\ LOWER, SIMPLE-UPPER, SIMPLE-LOWER, NFC and NFD allocate, growing the vector
+\ they append to.
 \ NFC appends a span's Normalization Form C (UAX #15) to a vector, the span
 \ lying outside it, in place in the bytes it appends: the full canonical
 \ decomposition, Hangul syllables by arithmetic, is written as UTF-8; each
@@ -29,6 +29,8 @@
 \ 0 or one at least its own, else copies it down. A composite's UTF-8 is
 \ never longer than its pair's, so the composed bytes never overtake the
 \ bytes still to read.
+\ NFD appends a span's Normalization Form D: the same decomposition and
+\ reordering, with no composition.
 \ STORAGE CLASS. PROCESS-WIDE read-only tables; any task may call.
 
 require src/lib/unicode/class.f
@@ -234,9 +236,14 @@ $11A7 constant TRAIL-BASE
       la2 lr2 ra2 rr2
    again ;
 
-: CLASS ( n -- n )
+public
+
+\ A scalar's Canonical_Combining_Class, 0 for a starter.
+: COMBINING-CLASS ( n -- n )
    UNICODE-COMPOSE-DATA:CLASSES 3 UNICODE-TABLE:RANGE-ENTRY
    if 2 cells + @ else drop 0 then ;
+
+private
 
 : SYLLABLE? ( n -- bool )
    {: cp:n :}
@@ -305,7 +312,7 @@ $11A7 constant TRAIL-BASE
       {: r:n :}
       r text STR:LEN >= if r exit then
       text r SCALAR@ {: cp:n next:n :}
-      cp CLASS 0= if r exit then
+      cp COMBINING-CLASS 0= if r exit then
       next
    again ;
 
@@ -316,7 +323,7 @@ $11A7 constant TRAIL-BASE
    to BLOCKED 0 begin dup run STR:LEN < while
       {: out:^ least:n at:n :}
       run at SCALAR@ {: cp:n next:n :}
-      cp CLASS {: c:n :}
+      cp COMBINING-CLASS {: c:n :}
       c class = if cp out UTF8:SCALAR! else out then
       c class > c least < and if c else least then
       next
@@ -371,7 +378,7 @@ $11A7 constant TRAIL-BASE
 : COMPOSE-STEP ( str n n n n n n -- n n n n n n )
    {: text:str sa:n ws:n scp:n last:n r:n w:n :}
    text r SCALAR@ {: cp:n next:n :}
-   cp CLASS {: class:n :}
+   cp COMBINING-CLASS {: class:n :}
    last class < last 0= or if
       scp cp COMPOSITE if
          {: made:n :}
@@ -394,6 +401,19 @@ $11A7 constant TRAIL-BASE
       r text STR:LEN >= if w exit then
       text sa ws scp last r w COMPOSE-STEP
    again ;
+
+\ Appends a span's canonical decomposition in canonical order, with room
+\ for REORDER's scratch past it; answers the count before it and the bytes.
+: ORDERED ( str ^VEC:vector<u8> -- n str )
+   {: text:str v:^ :}
+   text VALID-UTF8
+   v VEC:COUNT
+   text DECOMPOSED-BYTES {: size:n :}
+   v size size + VEC:EXTEND-N SPAN:$ STR:DATA {: at:^ :}
+   text at DECOMPOSE-ALL
+   at size >str {: out:str :}
+   out at size + REORDER
+   out ;
 
 public
 
@@ -446,14 +466,14 @@ public
 \ Malformed UTF-8 throws E-UTF8 before the vector changes.
 : NFC ( str ^VEC:vector<u8> -- )
    {: text:str v:^ :}
-   text VALID-UTF8
-   v VEC:COUNT {: old:n :}
-   text DECOMPOSED-BYTES {: size:n :}
-   v size size + VEC:EXTEND-N SPAN:$ STR:DATA {: at:^ :}
-   text at DECOMPOSE-ALL
-   at size >str {: out:str :}
-   out at size + REORDER
+   text v ORDERED {: old:n out:str :}
    v old out COMPOSE + VEC:RESIZE-N ;
+
+\ Malformed UTF-8 throws E-UTF8 before the vector changes.
+: NFD ( str ^VEC:vector<u8> -- )
+   {: text:str v:^ :}
+   text v ORDERED {: old:n out:str :}
+   v old out STR:LEN + VEC:RESIZE-N ;
 
 seal-package
 ;package

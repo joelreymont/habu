@@ -950,6 +950,14 @@ SUITE unicode-nfc
    src/lib/unicode-nfc-test.f
 ;SUITE
 
+SUITE collate
+   src/lib/collate-test.f
+;SUITE
+
+SUITE collate-conformance
+   src/lib/collate-conformance-test.f
+;SUITE
+
 SUITE unicode-class-exhaustive
    tools/unicode/class-verify-main.f
 ;SUITE
@@ -968,6 +976,10 @@ SUITE unicode-case-exhaustive
 
 SUITE unicode-script-exhaustive
    tools/unicode/script-verify-main.f
+;SUITE
+
+SUITE unicode-collate-exhaustive
+   tools/unicode/collate-verify-main.f
 ;SUITE
 
 TEST:SUITE encoding-exhaustive

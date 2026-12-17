@@ -1,6 +1,6 @@
 \ unicode-nfc-test.f - UNICODE:NFC against the pinned NormalizationTest.txt,
 \ every part: NFC of columns 1 to 3 is column 2 and of columns 4 and 5 is
-\ column 4, as the file's header states.
+\ column 4, and their NFD columns 3 and 5, as the file's header states.
 
 require src/lib/test/assert.f
 require src/lib/heap.f
@@ -63,9 +63,16 @@ variable NFC-ROW-N
    source NFC-OUT @ UNICODE:NFC
    NFC-OUT @ VEC:BYTES expected T$= ;
 
+: NFD= ( str str -- )
+   {: source:str expected:str :}
+   NFC-OUT @ 0 VEC:RESIZE
+   source NFC-OUT @ UNICODE:NFD
+   NFC-OUT @ VEC:BYTES expected T$= ;
+
 : NFC-CHECK-ROW ( -- )
    NFC-COLUMNS 0 ?do
       i NFC-COLUMN i 3 < if 1 else 3 then NFC-COLUMN NFC=
+      i NFC-COLUMN i 3 < if 2 else 4 then NFC-COLUMN NFD=
    loop ;
 
 \ A data row: five columns, each ended by a semicolon.
