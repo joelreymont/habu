@@ -1106,6 +1106,7 @@ variable WALK-ITEM    \ the first item the walk has not passed
    was-name SCAN-TOK-TAIL ;
 
 EXPORT CHECKER-TAPE:SCAN-TOKEN
+EXPORT REJECTION:TOKEN-LEN
 
 \ ---- the body walk ----------------------------------------------------------
 \ A body is walked token by token: an item `define-word` appended is stepped
@@ -1123,30 +1124,38 @@ EXPORT CHECKER-TAPE:SCAN-TOKEN
      \ A captured token ends at any byte at or below 32, as the engine's does.
      BEGIN TI @ TBLEN @ < IF TI @ TBYTE@ 32 <= ELSE RES-FALSE THEN WHILE TI @ 1 + TI ! REPEAT
      TI @ TBLEN @ < IF
-       ITEM-AT? IF
+       WALK-ITEM @ WALK-ITEMS @ < IF ITEM-AT? ELSE RES-FALSE THEN IF
          ITEM-TOK IF EXIT THEN
        ELSE
-         TI @ 1 + TBLEN @ < IF TI @ 1 + TBYTE@ 32 <= ELSE RES-TRUE THEN {: gap:bool :}   \ a blank or the end next
-         TI @ TBYTE@ 40 =  gap and IF   \ '(' then a blank (not '(CMP)') -> sig or comment
-           CUR-PAREN-AT
-           TI @ 1 + TI !  TI @ TSTART !
-           BEGIN TI @ TBLEN @ <  TI @ 41 TBYTE=? 0=  and WHILE TI @ 1 + TI ! REPEAT
-           TI @ TBLEN @ >= IF 0 PARSE-COMPLETE ! THEN
-           PAREN-SIG? IF EXIT THEN
-           QUOT-SIG? IF EXIT THEN
-           TI @ TBLEN @ < IF TI @ 1 + TI ! THEN
-           CUR-PAREN
-         ELSE TI @ TBYTE@ 92 =  gap and IF   \ '\' then a blank -> comment to the line's end
-           CUR-PAREN-AT
-           BEGIN TI @ TBLEN @ <  TI @ 10 TBYTE=? 0=  and WHILE TI @ 1 + TI ! REPEAT
-           CUR-PAREN
+         TI @ TBYTE@ {: c:n :}
+         \ '(' or '\' then a blank or the end opens a span; '(CMP)' is a token.
+         c 40 =  c 92 = or IF
+           TI @ 1 + TBLEN @ < IF TI @ 1 + TBYTE@ 32 <= ELSE RES-TRUE THEN
+         ELSE RES-FALSE THEN {: gap:bool :}
+         gap IF
+           c 40 = IF   \ a sig or comment
+             CUR-PAREN-AT
+             TI @ 1 + TI !  TI @ TSTART !
+             TBLEN @ TADDR {: e:^ :}
+             TI @ TADDR BEGIN dup e < IF dup c@ 41 <> ELSE RES-FALSE THEN WHILE 1 + REPEAT
+             TBASE@ - TI !
+             TI @ TBLEN @ >= IF 0 PARSE-COMPLETE ! THEN
+             PAREN-SIG? IF EXIT THEN
+             QUOT-SIG? IF EXIT THEN
+             TI @ TBLEN @ < IF TI @ 1 + TI ! THEN
+             CUR-PAREN
+           ELSE   \ a comment to the line's end
+             CUR-PAREN-AT
+             BEGIN TI @ TBLEN @ <  TI @ 10 TBYTE=? 0=  and WHILE TI @ 1 + TI ! REPEAT
+             CUR-PAREN
+           THEN
          ELSE
            TI @ TSTART !
-           BEGIN TI @ TBLEN @ < IF TI @ TBYTE@ 32 > ELSE RES-FALSE THEN WHILE TI @ 1 + TI ! REPEAT
+           TI @ TADDR  TBLEN @ TADDR  TOKEN-LEN  TI @ + TI !
            SCAN-TOK-HEAD {: was-name:n :}
            TSTART @ TADDR  TI @ TSTART @ -  >str DO-TOK1
            was-name SCAN-TOK-TAIL IF EXIT THEN
-         THEN THEN
+         THEN
        THEN
      THEN
    REPEAT

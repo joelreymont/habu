@@ -616,7 +616,7 @@ private
    RUN-A @ RUN-N @ x RUN-AT ;
 \ The length of the token at s: its bytes up to a blank or e.
 : TOKEN-LEN ( ^u8 ^u8 -- n ) {: s:^ e:^ :}
-   0 BEGIN dup s + e - 0 < IF dup s + c@ 32 > ELSE 0 0= 0= THEN WHILE 1 + REPEAT ;
+   s BEGIN dup e < IF dup c@ 32 > ELSE 0 0= 0= THEN WHILE 1 + REPEAT  s - ;
 \ The source of the run text offset x lies in (layout.f BODY-SOURCE).
 : MAP-RUN ( n -- n )
    RUN-IDX 1 + RUN@ ;
