@@ -6833,17 +6833,16 @@ variable DOES-CELL   \ the type variable of the clause's data-field address's po
    dup TAG T-CON <> IF drop RES-FALSE EXIT THEN
    PAY CT-LINEAR? ;
 
-\ Whether t's concrete count is 0 without walking its families' members: no linear
-\ class and no family whose own schemas hold one, outside a pointer or a quotation.
-: LIN-FREE? ( n -- bool ) {: t:n :}
-   t T-RES {: r:n :}
+\ Whether resolved r's concrete count is 0 without walking its families' members: no
+\ linear class and no family whose own schemas hold one, outside a pointer or a quotation.
+: LIN-FREE? ( n -- bool ) {: r:n :}
    r TAG T-CON = IF r PAY CT-LINEAR? 0= EXIT THEN
-   r TAG T-STALE = IF r STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   r TAG T-STALE = IF r STALE>INNER TWALK-DEEPER T-RES RECURSE TWALK-SHALLOWER EXIT THEN
    r TAG T-PARAM <> IF RES-TRUE EXIT THEN
    r PARAM>FAM dup 0 < IF drop RES-FALSE EXIT THEN
    TFAM-CON-LIN-XT IF RES-FALSE EXIT THEN
    0 BEGIN dup r PARAM>ARGC < WHILE
-      r over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
+      r over PARAM>ARG TWALK-DEEPER T-RES RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
       1 +
    REPEAT drop RES-TRUE ;
 
@@ -7331,9 +7330,8 @@ variable NMOFF                           \ its token's offset in the checked tex
    term -1 0 TERM-AT-MARKS keeps? execute ;
 
 
-: LOGICAL-KNOWN? ( n -- bool )
-   {: t:n :}
-   t T-RES {: r:n :}
+\ Whether resolved r is a logical cell whose width no open argument reads.
+: LOGICAL-KNOWN? ( n -- bool ) {: r:n :}
    r HIDDEN-PARAM? IF RES-FALSE EXIT THEN
    r LAYOUT-PARAM? 0= IF RES-FALSE EXIT THEN
    r T-UNSTALE LAYOUT-WIDTH-OPEN? 0= ;
@@ -7379,14 +7377,14 @@ variable NMOFF                           \ its token's offset in the checked tex
 
 : OUTPUT-COPY ( n n n -- n )
    {: node:n rest:n lost:n :}
-   node P>TYPE LOGICAL-KNOWN? IF node rest CELL-FIELDS ELSE node rest P-COPY THEN
+   node P>TYPE T-RES LOGICAL-KNOWN? IF node rest CELL-FIELDS ELSE node rest P-COPY THEN
    {: top:n :}
    lost node P>LOST or {: l:n :}
    top BEGIN dup rest <> WHILE  0 over P-PROOF!  l over P-LOST!  P>REST  REPEAT drop
    top ;
 
 
-: CELL-TERMS ( n -- n ) dup LOGICAL-KNOWN? IF T-WIDTH ELSE drop 1 THEN ;
+: CELL-TERMS ( n -- n ) T-RES dup LOGICAL-KNOWN? IF T-WIDTH ELSE drop 1 THEN ;
 
 
 \ The row with its top cells expanded, down to `want` terms of the expanded row;
@@ -7397,7 +7395,7 @@ variable NMOFF                           \ its token's offset in the checked tex
    row R-RES {: node:n :}
    node TAG S-PUSH <> IF row EXIT THEN
    node P>REST  want node P>TYPE CELL-TERMS -  RECURSE {: rest:n :}
-   node P>TYPE LOGICAL-KNOWN? IF node rest CELL-FIELDS EXIT THEN
+   node P>TYPE T-RES LOGICAL-KNOWN? IF node rest CELL-FIELDS EXIT THEN
    rest node P>REST = IF row EXIT THEN
    node rest P-COPY ;
 
@@ -29426,15 +29424,15 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    gi #LOC @ LGRP @ - >= IF row EXIT THEN
    row R-RES {: node:n :}
    node TAG S-PUSH <> IF row EXIT THEN
-   node P>TYPE {: t:n :}
-   t LOGICAL-KNOWN? IF row t CELL-TERMS ROW-EXPAND-TERMS gi RECURSE EXIT THEN
-   t T-RES HIDDEN-PARAM? IF row PRE-GROUP ELSE 1 THEN {: w:n :}
+   node P>TYPE {: t:n :}   t T-RES {: r:n :}
+   r LOGICAL-KNOWN? IF row t CELL-TERMS ROW-EXPAND-TERMS gi RECURSE EXIT THEN
+   r HIDDEN-PARAM? IF row PRE-GROUP ELSE 1 THEN {: w:n :}
    w 0= IF row EXIT THEN
    row w ROW-DROP-N {: below:n :}
    t #LOC @ 1 - gi - LOC-AS-BUNDLE? {: whole:bool :}   \ before the walk below: it can fix a sibling's width
    below gi 1 + RECURSE {: rest:n :}
    whole IF t rest LAYOUT-PUSH-FIELDS  node over rest FIELDS-LINEAGE! EXIT THEN
-   t LOGICAL-KNOWN? IF node rest CELL-FIELDS EXIT THEN   \ a deeper local's annotation fixed its width
+   t T-RES LOGICAL-KNOWN? IF node rest CELL-FIELDS EXIT THEN   \ a deeper local's annotation fixed its width
    rest below = IF row EXIT THEN
    rest row w PRE-PUSH ;
 
