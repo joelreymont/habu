@@ -683,7 +683,7 @@ TASK:MIN-STACK TASK:TASK TASK-B
    B-RC @ 0 T=   B-LEN @ TASK-BYTES T=   B-BAD @ 0 T= ;
 
 \ An inheriting run keeps the default entries' addresses from its prepare to its
-\ spawn. This thread holds the spawn lock, so the worker stops between the two:
+\ spawn. This thread holds FD-LOCK, so the worker stops between the two:
 \ its capture reset, right after the prepare, sets its RC cell to -1 before the
 \ capture's descriptors wait for the lock. A default added then, larger than an
 \ entry chunk, must leave the prepared entries where they were, and the child sees
@@ -730,10 +730,10 @@ TASK:MIN-STACK TASK:TASK LATE-TASK
    LATE-FIRST @ 1 T=
    LATE-SEEN @ 0 T= ;
 
-\ Two workers wait for the spawn lock, which this thread holds past their 1 s
-\ deadlines. Each deadline starts once its spawn answers, so the 0.2 s child
-\ runs to its exit, and the 5 s one is killed at its deadline, no sooner than
-\ a deadline after the lock is freed.
+\ Two workers' capture pipes wait for FD-LOCK, which this thread holds past
+\ their 1 s deadlines. Each deadline starts once its spawn answers, so the
+\ 0.2 s child runs to its exit, and the 5 s one is killed at its deadline, no
+\ sooner than a deadline after the lock is freed.
 1000 constant HELD-DEADLINE-MS
 2000 constant HELD-MS
 variable SHORT-END   variable SHORT-AT
@@ -784,7 +784,7 @@ TASK:MIN-STACK TASK:TASK LONG-TASK
    [: HELD-DONE? ;] TEST-WAIT:POLL
    SHORT-TASK JOIN-0
    LONG-TASK JOIN-0
-   s" a child that waited for the spawn lock runs to its exit" T-LABEL
+   s" a child that waited for FD-LOCK runs to its exit" T-LABEL
    SHORT-END @ 0 T=
    s" a child past its deadline is killed at it" T-LABEL
    LONG-END @ -1 T=

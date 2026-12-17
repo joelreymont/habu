@@ -21,20 +21,20 @@
 \ unsigned. A direct BL needs no fence: its target was published before the
 \ caller was compiled.
 \
-\ spawn-fds's Linux child blocks BLOCKED's signals and puts SIGPIPE back to its
-\ default, then setpgid(0, PGROUP)
-\ puts it in the request's group, or setsid() in a session of its own where
-\ PGROUP is 0 and PLACE is DETACHED. Every descriptor is then marked close-on-exec,
-\ so a -1 slot and every fd at or above NFDS close at exec. Each source is then
-\ lifted to a fresh fd at or above the floor in the cell past the request,
-\ kept in a scratch array, before any slot is placed, so a source that is
-\ another slot's target (map [0 2 1]) survives until it is read, and no lifted
-\ copy takes the number of a later source the parent has closed; dup3 with no
-\ flags places each one and clears its mark. Then a DATA-LIMIT other than 0
-\ becomes its RLIMIT_DATA, soft and hard, through the frame's limit pair: the
-\ child holds this process's mappings until execve, so an mmap after the limit
-\ fails ENOMEM. Then an OPEN-FILES other than 0, at most the hard RLIMIT_NOFILE
-\ read and kept, unsigned, becomes its soft one.
+\ spawn-fds's Linux child, which shares this process's memory until it execs
+\ (the note "spawn-fds on Linux" below says how), puts every caught signal and
+\ SIGPIPE back to its default and takes the parent's mask with BLOCKED's
+\ signals added, then setpgid(0, PGROUP) puts it in the request's group, or
+\ setsid() in a session of its own where PGROUP is 0 and PLACE is DETACHED.
+\ Every descriptor is then marked close-on-exec, so a -1 slot and every fd at
+\ or above NFDS close at exec. Each source is then lifted to a fresh fd at or
+\ above the floor in the cell past the request, kept in a scratch array, before
+\ any slot is placed, so a source that is another slot's target (map [0 2 1])
+\ survives until it is read, and no lifted copy takes the number of a later
+\ source the parent has closed; dup3 with no flags places each one and clears
+\ its mark. Then a DATA-LIMIT other than 0 becomes its RLIMIT_DATA, soft and
+\ hard, through the frame's limit pair. Then an OPEN-FILES other than 0, at
+\ most the hard RLIMIT_NOFILE read and kept, unsigned, becomes its soft one.
 \
 \ On macOS, spawn-fds's POSIX_SPAWN_CLOEXEC_DEFAULT closes every fd no record
 \ targets: a -1 slot and every fd at or above NFDS. Each source is first
@@ -214,14 +214,19 @@ package ENGINE-EMIT
    A G-POP  G-PRINTU9 ;
 
 \ LINUX-SPAWN's seven arguments or spawn-fds's request and its lift floor at
-\ SPAWN-ABI:BYTES, then the error pipe's u32 fds, errno, pid, status, rlimit.
+\ SPAWN-ABI:BYTES, then the error pipe's u32 fds, errno, pid, status, rlimit,
+\ then spawn-fds's child stack, the parent's signal mask and the child's
+\ struct sigaction.
 SPAWN-ABI:BYTES 8 + constant LINUX-SPAWN-PIPE-R-OFF
 LINUX-SPAWN-PIPE-R-OFF 4 + constant LINUX-SPAWN-PIPE-W-OFF
 LINUX-SPAWN-PIPE-R-OFF 8 + constant LINUX-SPAWN-ERR-OFF
 LINUX-SPAWN-ERR-OFF 8 + constant LINUX-SPAWN-PID-OFF
 LINUX-SPAWN-PID-OFF 8 + constant LINUX-SPAWN-STATUS-OFF
 LINUX-SPAWN-STATUS-OFF 8 + constant LINUX-SPAWN-LIMIT-OFF
-LINUX-SPAWN-LIMIT-OFF 16 + 15 + -16 and constant LINUX-SPAWN-FRAME
+LINUX-SPAWN-LIMIT-OFF 16 + constant LINUX-SPAWN-STACK-OFF
+LINUX-SPAWN-STACK-OFF 8 + constant LINUX-SPAWN-MASK-OFF
+LINUX-SPAWN-MASK-OFF 8 + constant LINUX-SPAWN-ACTION-OFF
+LINUX-SPAWN-ACTION-OFF 32 + 15 + -16 and constant LINUX-SPAWN-FRAME
 3 constant LINUX-SPAWN-MIN-ERRFD
 1024 constant LINUX-F-LINUX-SPECIFIC-BASE
 6 constant LINUX-F-DUPFD-CLOEXEC-OFF
@@ -537,13 +542,110 @@ private
 
 \ spawn-fds on Linux, over LINUX-SPAWN's frame, the request's cells copied to
 \ SPAWN-ABI's offsets.
+\
+\ The child shares this process's memory, as glibc's posix_spawn makes it
+\ (sysdeps/unix/sysv/linux/spawni.c, __spawnix and __spawni_child): clone with
+\ CLONE_VM | CLONE_VFORK copies no page table: with 4 GiB of private memory
+\ written, a spawn of /bin/true took a median 134 ms by fork and 0.21 ms so.
+\ The parent maps the child a stack of its own, blocks every signal on its
+\ thread, copies the frame to the stack's top and clones the child onto it;
+\ CLONE_VFORK resumes the parent only once the child has exec'd or exited, and
+\ the parent then puts its mask back, reads the errno a failed child stored at
+\ ERR-OFF on that stack, as glibc's args.err, and unmaps the stack. The child
+\ touches no memory but that stack and the request's strings and descriptor
+\ array: it sets every caught signal to its default, so no handler of the
+\ parent's runs in it, and puts the parent's mask back with BLOCKED's signals
+\ added before it applies the request. Its lifted descriptors sit on the
+\ stack's mapping, above the frame.
 4 constant LINUX-CLOSE-RANGE-CLOEXEC
 3 constant SPAWN-PROT-RW                \ PROT_READ | PROT_WRITE
 22 constant SPAWN-EINVAL
-0 constant LINUX-SIG-BLOCK
+2 constant LINUX-SIG-SETMASK
+1 constant LINUX-SIG-IGN
+64 constant LINUX-SIG-LAST
+$20000 constant LINUX-MAP-STACK
+$4111 constant LINUX-CLONE-VFORK        \ CLONE_VM | CLONE_VFORK | SIGCHLD
+\ The child's stack: the frame at its top, at most 64 bytes below it, and no
+\ handler ever runs on it.
+4096 constant SPAWN-STACK-BYTES
 
-\ The child, frame at SP, through the header's steps. A failing step writes its
-\ errno to the pipe and exits 127.
+\ x1 the child's stack mapping's length: SPAWN-STACK-BYTES, then NFDS cells for
+\ its lifted descriptors. Clobbers x11.
+: LINUX-SPAWN-STACK-LEN ( -- )
+   1 SP SPAWN-ABI:NFDS LDR,  1 1 3 LSLI,
+   11 SPAWN-STACK-BYTES LIT64,  1 1 11 ADD, ;
+
+\ Maps the child's stack, kept at STACK-OFF; x9 0, or mmap's -errno.
+: LINUX-SPAWN-MAP-STACK ( -- )
+   LBL {: done:label :}
+   0 0 MOVZ,  LINUX-SPAWN-STACK-LEN
+   2 SPAWN-PROT-RW MOVZ,  3 MAP-ANON-PRIVATE LINUX-MAP-STACK or LIT64,
+   4 0 MOVN,  5 0 MOVZ,
+   NR-MMAP SYS,
+   9 0 0 ADDI,  C-CS done BCOND,
+   0 SP LINUX-SPAWN-STACK-OFF STR,  9 0 MOVZ,
+   done LBL, ;
+
+: LINUX-SPAWN-UNMAP-STACK ( -- )
+   0 SP LINUX-SPAWN-STACK-OFF LDR,  LINUX-SPAWN-STACK-LEN
+   NR-MUNMAP SYS, ;
+
+\ Blocks every signal on this thread, its mask kept at MASK-OFF, the full set
+\ staged in ACTION-OFF's first cell; x9 0, or -errno.
+: LINUX-SPAWN-BLOCK-ALL ( -- )
+   LBL {: done:label :}
+   9 0 MOVN,  9 SP LINUX-SPAWN-ACTION-OFF STR,
+   0 LINUX-SIG-SETMASK MOVZ,  1 SP LINUX-SPAWN-ACTION-OFF ADDI,
+   2 SP LINUX-SPAWN-MASK-OFF ADDI,  3 LINUX-SIGSET-SIZE MOVZ,
+   NR-RT-SIGPROCMASK SYS,
+   9 0 0 ADDI,  C-CS done BCOND,
+   9 0 MOVZ,
+   done LBL, ;
+
+\ The thread's mask becomes the one at MASK-OFF. x0 and C-CS answer as SYS,.
+: LINUX-SPAWN-SET-MASK ( -- )
+   0 LINUX-SIG-SETMASK MOVZ,  1 SP LINUX-SPAWN-MASK-OFF ADDI,  2 0 MOVZ,
+   3 LINUX-SIGSET-SIZE MOVZ,  NR-RT-SIGPROCMASK SYS, ;
+
+\ Copies the frame to the top of the child's stack and clones the child onto
+\ it: clone(CLONE_VM | CLONE_VFORK | SIGCHLD, its sp, 0, 0, 0). Clobbers x11.
+: LINUX-SPAWN-CLONE ( -- )
+   1 SP LINUX-SPAWN-STACK-OFF LDR,
+   1 1 SPAWN-STACK-BYTES LINUX-SPAWN-FRAME - ADDI,
+   LINUX-SPAWN-FRAME 0 ?do
+      11 SP i LDR,  11 1 i STR,
+   8 +loop
+   0 LINUX-CLONE-VFORK MOVZ,  2 0 MOVZ,  3 0 MOVZ,  4 0 MOVZ,
+   NR-SPAWN SYS, ;
+
+\ Every caught signal's disposition becomes its default, read and written
+\ through ACTION-OFF; an ignored or default one stays. A failure branches to
+\ the label with x0 and C-CS as SYS, leaves them.
+: LINUX-SPAWN-DEFAULTS ( label -- )
+   {: fail:label :}
+   LBL {: top:label :}
+   LBL {: next:label :}
+   13 1 MOVZ,
+   top LBL,
+      0 13 0 ADDI,  1 0 MOVZ,  2 SP LINUX-SPAWN-ACTION-OFF ADDI,
+      3 LINUX-SIGSET-SIZE MOVZ,  NR-SIGACTION SYS,  C-CS fail BCOND,
+      9 SP LINUX-SPAWN-ACTION-OFF LDR,
+      9 LINUX-SIG-IGN CMPI,  C-LS next BCOND,
+      9 LINUX-SIG-DFL MOVZ,  9 SP LINUX-SPAWN-ACTION-OFF STR,
+      0 13 0 ADDI,  1 SP LINUX-SPAWN-ACTION-OFF ADDI,  2 0 MOVZ,
+      3 LINUX-SIGSET-SIZE MOVZ,  NR-SIGACTION SYS,  C-CS fail BCOND,
+   next LBL,
+      13 13 1 ADDI,  13 LINUX-SIG-LAST CMPI,  C-LS top BCOND, ;
+
+\ The parent's mask, BLOCKED's signals added, becomes the child's.
+: LINUX-SPAWN-CHILD-MASK ( label -- )
+   {: fail:label :}
+   0 SP LINUX-SPAWN-MASK-OFF LDR,  1 SP SPAWN-ABI:BLOCKED LDR,  0 0 1 ORR,
+   0 SP LINUX-SPAWN-MASK-OFF STR,
+   LINUX-SPAWN-SET-MASK  C-CS fail BCOND, ;
+
+\ The child, frame at SP, through the header's steps. A failing step stores its
+\ errno at ERR-OFF, on the stack's mapping the parent reads, and exits 127.
 : LINUX-SPAWN-FDS-CHILD ( -- )
    LBL {: fail:label :}
    LBL {: nocwd:label :}
@@ -553,17 +655,13 @@ private
    LBL {: place:label :}
    LBL {: skip:label :}
    LBL {: placed:label :}
-   LBL {: unmasked:label :}
    LBL {: unlimited:label :}
    LBL {: nofiles:label :}
    LBL {: group:label :}
    LBL {: joined:label :}
-   LINUX-SPAWN-CLOSE-R
-   0 SP SPAWN-ABI:BLOCKED LDR,  0 unmasked CBZ,
-      0 LINUX-SIG-BLOCK MOVZ,  1 SP SPAWN-ABI:BLOCKED ADDI,  2 0 MOVZ,
-      3 LINUX-SIGSET-SIZE MOVZ,  NR-RT-SIGPROCMASK SYS,  C-CS fail BCOND,
-   unmasked LBL,
+   fail LINUX-SPAWN-DEFAULTS
    LINUX-SIGPIPE-DEFAULT  C-CS fail BCOND,
+   fail LINUX-SPAWN-CHILD-MASK
    1 SP SPAWN-ABI:PGROUP LDR,  1 group CBNZ,
    0 SP SPAWN-ABI:PLACE LDR,  0 SPAWN-ABI:DETACHED CMPI,  C-NE group BCOND,
       NR-SETSID SYS,  C-CS fail BCOND,  joined B,
@@ -575,10 +673,7 @@ private
    nocwd LBL,
    0 0 MOVZ,  1 0 MOVN,  2 LINUX-CLOSE-RANGE-CLOEXEC MOVZ,
    NR-CLOSE-RANGE SYS,  C-CS fail BCOND,
-   0 0 MOVZ,  1 SP SPAWN-ABI:NFDS LDR,  1 1 3 LSLI,  1 1 8 ADDI,
-   2 SPAWN-PROT-RW MOVZ,  3 MAP-ANON-PRIVATE MOVZ,  4 0 MOVN,  5 0 MOVZ,
-   NR-MMAP SYS,  C-CS fail BCOND,
-   13 0 0 ADDI,
+   13 SP LINUX-SPAWN-FRAME ADDI,
    10 SP SPAWN-ABI:NFDS LDR,  11 SP SPAWN-ABI:FDS LDR,  15 13 0 ADDI,
    lift LBL,
       10 lifted CBZ,
@@ -617,21 +712,27 @@ private
    NR-EXECVE SYS,
    fail LBL,
    9 31 0 SUB,  9 SP LINUX-SPAWN-ERR-OFF STRW,
-   0 SP LINUX-SPAWN-PIPE-W-OFF LDRW,  1 SP LINUX-SPAWN-ERR-OFF ADDI,
-   2 SPAWN-ABI:ERRNO-BYTES MOVZ,  NR-WRITE SYS,
    0 EXIT-STATUS:EXEC MOVZ,  OS-EXIT, ;
 
-\ The parent: x9 the child's pid and x10 the request, which close keeps; the
-\ read end goes in REPORT.
-: LINUX-SPAWN-FDS-PARENT ( -- )
-   LINUX-SPAWN-CLOSE-W
-   0 SP LINUX-SPAWN-PIPE-R-OFF LDRW,  0 10 SPAWN-ABI:REPORT STR, ;
+\ The parent, once the child has exec'd or exited, x9 its pid: a child that
+\ stored an errno on its stack's mapping is reaped and x9 becomes -errno, as
+\ glibc's __spawnix reads args.err. Clobbers x0-x3, x8, x14 and x16.
+: LINUX-SPAWN-FDS-REPORTED ( -- )
+   LBL {: done:label :}
+   0 SP LINUX-SPAWN-STACK-OFF LDR,
+   0 0 SPAWN-STACK-BYTES LINUX-SPAWN-FRAME - ADDI,
+   14 0 LINUX-SPAWN-ERR-OFF LDRW,  14 done CBZ,
+   0 9 0 ADDI,  1 SP LINUX-SPAWN-STATUS-OFF ADDI,  2 0 MOVZ,  3 0 MOVZ,
+   NR-WAIT4 SYS,
+   9 31 14 SUB,
+   done LBL, ;
 
-\ x10 the request; x9 becomes the pid or the pipe's, lift's or clone's -errno.
-\ The write end is lifted past every slot and source: a closed source is EBADF.
+\ x10 the request; x9 becomes the pid or the mapping's, mask's, clone's or
+\ child's -errno. No descriptor is made here, so the spawn takes no FD-LOCK.
 : LINUX-SPAWN-FDS ( -- )
    LBL {: child:label :}
-   LBL {: closefail:label :}
+   LBL {: resume:label :}
+   LBL {: unmap:label :}
    LBL {: leave:label :}
    LBL {: top:label :}
    LBL {: below:label :}
@@ -640,8 +741,6 @@ private
    SPAWN-ABI:BYTES 0 ?do
       11 10 i LDR,  11 SP i STR,
    8 +loop
-   0 SP LINUX-SPAWN-PIPE-R-OFF ADDI,  1 LINUX-O-CLOEXEC LIT64,  NR-PIPE SYS,
-   9 0 0 ADDI,  C-CS leave BCOND,
    12 SP SPAWN-ABI:NFDS LDR,  13 12 0 ADDI,  11 SP SPAWN-ABI:FDS LDR,
    top LBL,
       13 topped CBZ,
@@ -651,18 +750,24 @@ private
       11 11 8 ADDI,  13 13 1 SUBI,
       top B,
    topped LBL,
-   12 SP SPAWN-ABI:BYTES STR,  LINUX-SPAWN-LIFT-W
-   9 closefail CBNZ,
-   0 17 MOVZ,  1 0 MOVZ,  2 0 MOVZ,  3 0 MOVZ,  4 0 MOVZ,
-   NR-SPAWN SYS,
-   9 0 0 ADDI,  C-CS closefail BCOND,
+   12 SP SPAWN-ABI:BYTES STR,
+   LINUX-SPAWN-MAP-STACK
+   9 leave CBNZ,
+   LINUX-SPAWN-BLOCK-ALL
+   9 unmap CBNZ,
+   14 0 MOVZ,  14 SP LINUX-SPAWN-ERR-OFF STR,
+   LINUX-SPAWN-CLONE
+   9 0 0 ADDI,  C-CS resume BCOND,
    0 child CBZ,
-      LINUX-SPAWN-FDS-PARENT
-      leave B,
+   resume LBL,
+      LINUX-SPAWN-SET-MASK
+      9 0 CMPI,  C-LT unmap BCOND,
+      LINUX-SPAWN-FDS-REPORTED
+      unmap B,
    child LBL,
       LINUX-SPAWN-FDS-CHILD
-   closefail LBL,
-      LINUX-SPAWN-CLOSE-PIPE
+   unmap LBL,
+      LINUX-SPAWN-UNMAP-STACK
    leave LBL,
    SP SP LINUX-SPAWN-FRAME ADDI, ;
 

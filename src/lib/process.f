@@ -7,8 +7,9 @@
 \
 \ SPAWN. A spawned child is in its request's group, by default one of its own,
 \ or in its DETACHED session before it execs: a setpgid by the parent would race
-\ the exec. On Linux the parent answers a pid only once a close-on-exec pipe
-\ reports the exec or its failure. The child's fds 0, 1 and 2 are the fds a
+\ the exec. On Linux the parent answers only once the child has exec'd, with
+\ its pid, or has failed before its exec, with -errno: CLONE_VFORK holds it
+\ until then (src/habu/habu1.f's note "spawn-fds on Linux"). The child's fds 0, 1 and 2 are the fds a
 \ PROC-RAW word names; a negative one inherits the parent's fd of that number
 \ while it is open, close-on-exec or not, and the child gets no other descriptor.
 \ A forked child (src/lib/process-fork.f) copies every
@@ -68,7 +69,7 @@ s" src/lib/memory.f" required
 s" src/lib/adt/result.f" required            \ result<n,n> for RUN-IO-RC
 s" src/lib/adt/option.f" required            \ option<[ -- ]>, the capture's tick
 s" src/lib/task.f" required                  \ TASK:+USERS carries the per-task buffers
-s" src/lib/fd-lock.f" required               \ FD-LOCK:WITH orders descriptor creation against spawns
+s" src/lib/fd-lock.f" required               \ FD-LOCK:WITH orders descriptor creation against forks
 s" src/lib/fd.f" required                    \ FD:PIPE, the capture pipes
 s" src/lib/os-file.f" required               \ OS-FILE:POLL and the descriptor marks
 s" src/lib/fs.f" required                    \ FS:O-RDONLY and O-WRONLY

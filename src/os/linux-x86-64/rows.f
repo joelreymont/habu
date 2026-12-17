@@ -2,14 +2,15 @@
 \ package X64KERNEL: SYSCALLS,, FFI,, TASK, and PROFILER, the emitters only
 \ they call, and PRIMS-COMPLETE. The Windows seam gives these rows its own forms.
 \
-\ spawn-fds's child blocks BLOCKED's signals, then setpgid(0, PGROUP) puts it in
-\ the request's group, or setsid() in a session of its own where PGROUP is 0 and
+\ spawn-fds's child, which shares this process's memory until it execs, puts
+\ every caught signal and SIGPIPE back to its default and takes the parent's
+\ mask with BLOCKED's signals added, then setpgid(0, PGROUP) puts it in the
+\ request's group, or setsid() in a session of its own where PGROUP is 0 and
 \ PLACE is DETACHED. Every descriptor is marked close-on-exec, each source is
 \ lifted to a fresh fd at or above the floor in the cell past the request, in a
-\ mapped scratch array, before any slot is placed, and dup3 with no flags
-\ places each one. Then a DATA-LIMIT other than 0 becomes its RLIMIT_DATA, soft
-\ and hard, through the frame's SPN-LIMIT pair: the child holds this process's
-\ mappings until execve, so an mmap after the limit fails ENOMEM. Then an
+\ scratch array on its stack's mapping, before any slot is placed, and dup3
+\ with no flags places each one. Then a DATA-LIMIT other than 0 becomes its
+\ RLIMIT_DATA, soft and hard, through the frame's SPN-LIMIT pair. Then an
 \ OPEN-FILES other than 0, at most the hard RLIMIT_NOFILE read and kept,
 \ unsigned, becomes its soft one.
 require src/core/exit-status.f
@@ -216,7 +217,10 @@ SPN-PID CELL + constant SPN-STATUS          \ wait4's u32 status
 SPN-STATUS CELL + constant SPN-ARGV0        \ the default argv: the path, then 0
 SPN-ARGV0 2 CELL * + constant SPN-ENVP0     \ the default envp: 0
 SPN-ENVP0 CELL + constant SPN-LIMIT         \ spawn-fds's child's struct rlimit
-SPN-LIMIT 2 CELL * + constant SPN-FRAME
+SPN-LIMIT 2 CELL * + constant SPN-STACK     \ spawn-fds's child's stack mapping
+SPN-STACK CELL + constant SPN-MASK          \ the parent's signal mask
+SPN-MASK CELL + constant SPN-ACTION         \ the child's struct sigaction
+SPN-ACTION 4 CELL * + 15 + -16 and constant SPN-FRAME
 
 : FRAME@, ( r64 n -- ) RP ASM-SINK ENC-MOV-RM ;
 : FRAME32@, ( r64 n -- ) {: r:r64 off:n :} r R64>N >R32 off RP ASM-SINK ENC-MOV32-RM ;
@@ -434,27 +438,99 @@ SPN-LIMIT 2 CELL * + constant SPN-FRAME
    RDI RCX ASM-SINK ENC-CMP-RR  C-A RDI RCX ASM-SINK ENC-CMOVCC
    RDX ZERO-REG,  NR-CLOSE-RANGE FS-SYS-PUSH, ;
 
-\ spawn-fds over the same frame: SPN-BYTE's cell holds the child's errno,
-\ SPN-ARGV0 the address of its mapped array of lifted descriptors.
+\ spawn-fds over the same frame: the child stores its errno in its copy of
+\ SPN-BYTE's cell. The child shares this process's memory, as habu1.f's note
+\ "spawn-fds on Linux" says, after glibc's posix_spawn
+\ (sysdeps/unix/sysv/linux/spawni.c): the frame is copied to the top of a
+\ stack of its own, its lifted descriptors' array sits on the same mapping
+\ above the frame, and the parent's thread has every signal blocked from
+\ before the clone until the child has exec'd or exited.
 4 constant CLOSE-RANGE-CLOEXEC
 22 constant SPAWN-EINVAL
-SPN-ARGV0 constant SPN-LIFTED
+2 constant SIG-SETMASK
+1 constant SIG-IGN
+64 constant SIG-LAST
+$20000 constant MAP-STACK
+$4111 constant CLONE-VFORK              \ CLONE_VM | CLONE_VFORK | SIGCHLD
+\ The child's stack: the frame at its top, at most 32 bytes below it, and no
+\ handler ever runs on it.
+4096 constant SPAWN-STACK-BYTES
 
 : NFDS@, ( r64 -- ) SPAWN-ABI:NFDS FRAME@, ;
 
-\ spawn-fds's child, through the header's steps. A failing step writes its
-\ errno to the pipe and exits EXIT-STATUS:EXEC.
+\ rsi the child's stack mapping's length: SPAWN-STACK-BYTES, then NFDS cells.
+: SPAWN-STACK-LEN, ( -- )
+   RSI NFDS@,  RSI 3 >IMM8 ASM-SINK ENC-SHL-RI8
+   RSI SPAWN-STACK-BYTES >IMM32 ASM-SINK ENC-ADD-RI32 ;
+
+\ Maps the child's stack, kept at SPN-STACK; rax and CF answer as SYS,.
+: SPAWN-MAP-STACK, ( -- )
+   SPAWN-STACK-LEN,
+   RDI ZERO-REG,  RDX PROT-RW IMM32,  R10 MAP-ANON-PRIVATE MAP-STACK or IMM32,
+   R8 MINUS-1,  R9 ZERO-REG,  NR-MMAP SYS,
+   RAX SPN-STACK FRAME!, ;
+
+: SPAWN-UNMAP-STACK, ( -- )
+   RDI SPN-STACK FRAME@,  SPAWN-STACK-LEN,  NR-MUNMAP SYS, ;
+
+\ Blocks every signal on this thread, its mask kept at SPN-MASK, the full set
+\ staged in SPN-ACTION's first cell; rax and CF answer as SYS,.
+: SPAWN-BLOCK-ALL, ( -- )
+   RAX MINUS-1,  RAX SPN-ACTION FRAME!,
+   RDI SIG-SETMASK IMM32,  RSI SPN-ACTION FRAME-AT,  RDX SPN-MASK FRAME-AT,
+   R10 SIGSET-BYTES IMM32,  NR-RT-SIGPROCMASK SYS, ;
+
+\ The thread's mask becomes the one at SPN-MASK; rax and CF answer as SYS,.
+: SPAWN-SET-MASK, ( -- )
+   RDI SIG-SETMASK IMM32,  RSI SPN-MASK FRAME-AT,  RDX ZERO-REG,
+   R10 SIGSET-BYTES IMM32,  NR-RT-SIGPROCMASK SYS, ;
+
+\ Copies the frame to the top of the child's stack and clones the child onto
+\ it: clone(CLONE_VM | CLONE_VFORK | SIGCHLD, its sp, 0, 0, 0).
+: SPAWN-CLONE, ( -- )
+   RDI SPN-STACK FRAME@,
+   RDI SPAWN-STACK-BYTES SPN-FRAME - >IMM32 ASM-SINK ENC-ADD-RI32
+   R8 RDI ASM-SINK ENC-MOV-RR
+   RSI RSP ASM-SINK ENC-MOV-RR  RCX SPN-FRAME IMM32,
+   ASM-SINK ENC-REP-MOVSB
+   RDI CLONE-VFORK IMM32,  RSI R8 ASM-SINK ENC-MOV-RR
+   RDX ZERO-REG,  R10 ZERO-REG,  R8 ZERO-REG,
+   NR-SPAWN SYS, ;
+
+\ Every caught signal's disposition becomes its default, read and written
+\ through SPN-ACTION; an ignored or default one stays. syscall keeps r8.
+: SPAWN-DEFAULTS, ( label -- ) {: fail:label :}
+   X64CODE:LBL X64CODE:LBL {: top:label next:label :}
+   R8 1 IMM32,
+   top X64CODE:LBL,
+   RDI R8 ASM-SINK ENC-MOV-RR  RSI ZERO-REG,  RDX SPN-ACTION FRAME-AT,
+   R10 SIGSET-BYTES IMM32,  NR-SIGACTION SYS,  C-B fail JCC,
+   RAX SPN-ACTION FRAME@,
+   RAX SIG-IGN >IMM8 ASM-SINK ENC-CMP-RI8  C-BE next JCC,
+   RAX SIG-DFL IMM32,  RAX SPN-ACTION FRAME!,
+   RDI R8 ASM-SINK ENC-MOV-RR  RSI SPN-ACTION FRAME-AT,  RDX ZERO-REG,
+   R10 SIGSET-BYTES IMM32,  NR-SIGACTION SYS,  C-B fail JCC,
+   next X64CODE:LBL,
+   R8 ASM-SINK ENC-INC
+   R8 SIG-LAST >IMM8 ASM-SINK ENC-CMP-RI8  C-BE top JCC, ;
+
+\ The parent's mask, BLOCKED's signals added, becomes the child's.
+: SPAWN-CHILD-MASK, ( label -- ) {: fail:label :}
+   RAX SPN-MASK FRAME@,  RAX SPAWN-ABI:BLOCKED RP ASM-SINK ENC-OR-RM
+   RAX SPN-MASK FRAME!,
+   SPAWN-SET-MASK,  C-B fail JCC, ;
+
+\ spawn-fds's child, through the header's steps. A failing step stores its
+\ errno at SPN-BYTE, on the stack's mapping the parent reads, and exits
+\ EXIT-STATUS:EXEC.
 : SPAWN-FDS-CHILD, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: fail:label nocwd:label lift:label keep:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: lifted:label place:label skip:label placed:label :}
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: unmasked:label unlimited:label nofiles:label :}
+   X64CODE:LBL X64CODE:LBL {: unlimited:label nofiles:label :}
    X64CODE:LBL X64CODE:LBL {: group:label joined:label :}
-   SPN-PIPE-R CLOSE-SLOT,
-   RAX SPAWN-ABI:BLOCKED FRAME@,  RAX RAX ASM-SINK ENC-TEST-RR  C-E unmasked JCC,
-   RDI ZERO-REG,  RSI SPAWN-ABI:BLOCKED FRAME-AT,  RDX ZERO-REG,
-   R10 SIGSET-BYTES IMM32,  NR-RT-SIGPROCMASK SYS,  C-B fail JCC,
-   unmasked X64CODE:LBL,
+   fail SPAWN-DEFAULTS,
    fail CHILD-SIGPIPE,
+   fail SPAWN-CHILD-MASK,
    RSI SPAWN-ABI:PGROUP FRAME@,  RSI RSI ASM-SINK ENC-TEST-RR  C-NE group JCC,
    RAX SPAWN-ABI:PLACE FRAME@,
    RAX SPAWN-ABI:DETACHED >IMM8 ASM-SINK ENC-CMP-RI8  C-NE group JCC,
@@ -467,11 +543,7 @@ SPN-ARGV0 constant SPN-LIFTED
    nocwd X64CODE:LBL,
    RDI ZERO-REG,  RSI MINUS-1,  RDX CLOSE-RANGE-CLOEXEC IMM32,
    NR-CLOSE-RANGE SYS,  C-B fail JCC,
-   RSI NFDS@,  RSI 3 >IMM8 ASM-SINK ENC-SHL-RI8
-   RSI CELL >IMM8 ASM-SINK ENC-ADD-RI8
-   MAP-ANON,  C-B fail JCC,
-   RAX SPN-LIFTED FRAME!,
-   R9 RAX ASM-SINK ENC-MOV-RR  R8 SPAWN-ABI:FDS FRAME@,  R10 NFDS@,
+   R9 SPN-FRAME FRAME-AT,  R8 SPAWN-ABI:FDS FRAME@,  R10 NFDS@,
    lift X64CODE:LBL,
    R10 R10 ASM-SINK ENC-TEST-RR  C-E lifted JCC,
    RDI R8 MEM-AT ASM-SINK ENC-MOV-RM
@@ -483,7 +555,7 @@ SPN-ARGV0 constant SPN-LIFTED
    R8 CELL >IMM8 ASM-SINK ENC-ADD-RI8  R9 CELL >IMM8 ASM-SINK ENC-ADD-RI8
    R10 ASM-SINK ENC-DEC  lift JMP,
    lifted X64CODE:LBL,
-   R9 SPN-LIFTED FRAME@,  R10 ZERO-REG,
+   R9 SPN-FRAME FRAME-AT,  R10 ZERO-REG,
    place X64CODE:LBL,
    R10 SPAWN-ABI:NFDS RP ASM-SINK ENC-CMP-RM  C-GE placed JCC,
    RDI R9 MEM-AT ASM-SINK ENC-MOV-RM
@@ -510,24 +582,27 @@ SPN-ARGV0 constant SPN-LIFTED
    NR-EXECVE SYS,
    fail X64CODE:LBL,
    RAX ASM-SINK ENC-NEG  RAX SPN-BYTE FRAME32!,
-   RDI SPN-PIPE-W FRAME32@,  RSI SPN-BYTE FRAME-AT,  RDX SPAWN-ABI:ERRNO-BYTES IMM32,
-   NR-WRITE SYS,
    EXIT-STATUS:EXEC EXIT-GROUP, ;
 
-\ The twin of habu1.f LINUX-SPAWN-FDS-PARENT: rax the pid, r9 the request,
-\ which syscall keeps; the read end goes in REPORT.
-: SPAWN-FDS-PARENT, ( -- )
-   R8 RAX ASM-SINK ENC-MOV-RR
-   SPN-PIPE-W CLOSE-SLOT,
-   RCX SPN-PIPE-R FRAME32@,  RCX R9 SPAWN-ABI:REPORT MEM-OFF ASM-SINK ENC-MOV-MR
-   RAX R8 ASM-SINK ENC-MOV-RR ;
+\ The twin of habu1.f LINUX-SPAWN-FDS-REPORTED: rax the pid; a child that
+\ stored an errno on its stack's mapping is reaped and rax becomes -errno.
+: SPAWN-FDS-REPORTED, ( -- )
+   X64CODE:LBL {: done:label :}
+   RCX SPN-STACK FRAME@,
+   R8 R64>N >R32  RCX SPAWN-STACK-BYTES SPN-FRAME - SPN-BYTE + MEM-OFF
+   ASM-SINK ENC-MOV32-RM
+   R8 R8 ASM-SINK ENC-TEST-RR  C-E done JCC,
+   RDI RAX ASM-SINK ENC-MOV-RR  RSI SPN-STATUS FRAME-AT,
+   RDX ZERO-REG,  R10 ZERO-REG,  NR-WAIT4 SYS,
+   RAX R8 ASM-SINK ENC-MOV-RR  RAX ASM-SINK ENC-NEG
+   done X64CODE:LBL, ;
 
-\ The twin of habu1.f LINUX-SPAWN-FDS over the frame at rsp, the request in
-\ r9: rax becomes the pid or the pipe's, lift's or clone's -errno.
+\ The twin of habu1.f LINUX-SPAWN-FDS over the frame at rsp: rax becomes the pid
+\ or the mapping's, mask's, clone's or child's -errno.
 : SPAWN-FDS, ( -- )
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: child:label closefail:label done:label :}
+   X64CODE:LBL X64CODE:LBL {: child:label done:label :}
+   X64CODE:LBL X64CODE:LBL {: resume:label unmap:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: top:label below:label topped:label :}
-   RDI SPN-PIPE-R FRAME-AT,  RSI PIPE-CLOEXEC IMM32,  NR-PIPE SYS,  C-B done JCC,
    RDX NFDS@,  R10 NFDS@,  R8 SPAWN-ABI:FDS FRAME@,
    top X64CODE:LBL,
    R10 R10 ASM-SINK ENC-TEST-RR  C-E topped JCC,
@@ -537,16 +612,21 @@ SPN-ARGV0 constant SPN-LIFTED
    below X64CODE:LBL,
    R8 CELL >IMM8 ASM-SINK ENC-ADD-RI8  R10 ASM-SINK ENC-DEC  top JMP,
    topped X64CODE:LBL,
-   RDX SPAWN-ABI:BYTES FRAME!,  closefail SPAWN-LIFT-W,
-   CLONE-ARGS,  NR-SPAWN SYS,  C-B closefail JCC,
+   RDX SPAWN-ABI:BYTES FRAME!,
+   SPAWN-MAP-STACK,  C-B done JCC,
+   SPAWN-BLOCK-ALL,  C-B unmap JCC,
+   RAX ZERO-REG,  RAX SPN-BYTE FRAME!,
+   SPAWN-CLONE,  RAX SPN-PID FRAME!,  C-B resume JCC,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E child JCC,
-   SPAWN-FDS-PARENT,  done JMP,
+   resume X64CODE:LBL,
+   SPAWN-SET-MASK,
+   RAX SPN-PID FRAME@,  RAX RAX ASM-SINK ENC-TEST-RR  C-S unmap JCC,
+   SPAWN-FDS-REPORTED,
+   unmap X64CODE:LBL,
+   RAX SPN-PID FRAME!,  SPAWN-UNMAP-STACK,  RAX SPN-PID FRAME@,
+   done JMP,
    child X64CODE:LBL,
    SPAWN-FDS-CHILD,
-   closefail X64CODE:LBL,
-   R8 RAX ASM-SINK ENC-MOV-RR
-   SPN-PIPE-R CLOSE-SLOT,  SPN-PIPE-W CLOSE-SLOT,
-   RAX R8 ASM-SINK ENC-MOV-RR
    done X64CODE:LBL, ;
 
 : SPAWN-OPEN, ( -- ) RSP SPN-FRAME >IMM32 ASM-SINK ENC-SUB-RI32 ;
@@ -599,7 +679,6 @@ SPN-ARGV0 constant SPN-LIFTED
    SPAWN-ABI:BYTES 0 ?do
       RCX RAX i MEM-OFF ASM-SINK ENC-MOV-RM  RCX i FRAME!,
    CELL +loop
-   R9 RAX ASM-SINK ENC-MOV-RR
    SPAWN-FDS,
    RSP SPN-FRAME >IMM32 ASM-SINK ENC-ADD-RI32
    done X64CODE:LBL,

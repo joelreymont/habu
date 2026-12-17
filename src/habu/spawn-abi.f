@@ -13,8 +13,8 @@ public
 \ one of the three values below. DATA-LIMIT: the child's RLIMIT_DATA in bytes,
 \ soft and hard, on Linux; 0 sets none. OPEN-FILES: the child's soft
 \ RLIMIT_NOFILE, at most its hard one, which it keeps, on Linux; 0 sets none.
-\ REPORT: on Linux, once spawn-fds has forked, the read end of the child's
-\ error pipe, which the caller reads and closes; -1 otherwise.
+\ REPORT: -1 once spawn-fds returns: spawn-fds itself answers the -errno of a
+\ child that failed before its exec.
 0 constant PATH
 8 constant ARGV
 16 constant ENVP
@@ -29,8 +29,9 @@ public
 88 constant REPORT
 96 constant BYTES
 
-\ The bytes of the child's errno, a u32, that it writes to the error pipe before
-\ it exits.
+\ The bytes of the child's errno, a u32, that an engine before the CLONE_VFORK
+\ spawn wrote to the error pipe it handed back in REPORT (os-process/posix.f
+\ STARTED).
 4 constant ERRNO-BYTES
 
 \ A process group of its own, whose id is its pid.

@@ -86,7 +86,9 @@ TASK:+USER ERRNO-BUF n
 
 public
 \ SPAWN's answer once the child reached its exec: the answer where negative or
-\ REPORT is -1, else the pid or -errno REPORT's pipe tells, and REPORT closed.
+\ REPORT is -1, as this tree's engines leave it; else, from an older engine that
+\ handed back its error pipe (a seed running tools/seed.f), the pid or -errno
+\ REPORT's pipe tells, and REPORT closed.
 : STARTED ( ^n n -- n ) {: req:^ pid :}
    pid 0< if pid exit then
    req REPORT-CELL @ {: fd :}

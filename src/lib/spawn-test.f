@@ -9,6 +9,7 @@
 
 require src/lib/error.f
 require src/lib/fd.f
+require src/lib/memory.f
 require src/lib/os-file.f
 require src/lib/ffi-abi.f
 require src/lib/fmt.f
@@ -16,6 +17,7 @@ require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/process.f
 require src/lib/spawn.f
+require src/lib/os-process.f
 require src/lib/reason.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -461,11 +463,22 @@ variable CAUGHT-CODE
    t errno FS:ERRNO$ STR:CONTAINS? TTRUE ;
 
 
+HB-TARGET-WINDOWS? 0= [if]
+create REAP-STATUS-BUF 8 allot
+create REAP-USE OS-PROCESS:USAGE-CAP allot
+\ wait4(-1, WNOHANG): above 0 only for a child left unreaped.
+: UNREAPED? ( -- bool ) -1 REAP-STATUS-BUF REAP-USE OS-PROCESS:TRY-STATUS 0 > ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: UNREAPED? ( -- bool ) false ;
+[then]
+
 \ 10
 : TEST-MISSING ( -- )
    s" a missing program throws ENOENT in ERRNO and the next spawn clears it" T-LABEL
    [: s" /nonexistent" PROCESS:NEW PROCESS:SPAWN drop ;] CAUGHT$
    s" cannot start `/nonexistent`: " ENOENT STATES?
+   UNREAPED? TFALSE
    s" exit 0" SHELL
    PROCESS:SPAWN {: pid :}
    PROCESS:ERRNO 0 T=
@@ -513,15 +526,9 @@ HB-TARGET-WINDOWS? [if]
 variable DEAD-FD
 
 \ 11: an explicit slot keeps its closed parent fd, unlike a default one (case 12).
-\ The second closed fd is the one pipe2 gives the Linux error pipe's write end,
-\ so a source equal to it must still be EBADF, not the pipe placed on the slot.
 HB-TARGET-WINDOWS? 0= [if]
 : CLOSED-PARENT ( -- )
    3 CLOSED-FD DEAD-FD !
-   [: s" /bin/sh" PROCESS:NEW 0 >FD DEAD-FD @ >FD PROCESS:FD PROCESS:SPAWN drop ;]
-   E-PROC-SPAWN TTHROWSQ
-   PROCESS:ERRNO EBADF T=
-   DEAD-FD @ 1+ CLOSED-FD DEAD-FD !
    [: s" /bin/sh" PROCESS:NEW 0 >FD DEAD-FD @ >FD PROCESS:FD PROCESS:SPAWN drop ;]
    E-PROC-SPAWN TTHROWSQ
    PROCESS:ERRNO EBADF T= ;
@@ -731,6 +738,49 @@ HB-TARGET-LINUX? 0= [if]
 : TEST-OPEN-FILES-START ( -- ) ;
 [then]
 
+HB-TARGET-LINUX? [if]
+PROCESS-SYMBOLS
+FUNCTION: MADVISE madvise ( ^u8 n n -- i32 ) ;FUNCTION
+15 constant MADV-NOHUGEPAGE
+4096 constant COW-PAGE
+8192 constant COW-PAGES                  \ 32 MiB
+COW-PAGES COW-PAGE * constant COW-BYTES
+
+\ This process's minor faults so far, field 10 of /proc/<pid>/stat, which a
+\ child reads.
+: MINOR-FAULTS ( -- n )
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   s" exec cut -d' ' -f10 /proc/$PPID/stat" SHELL
+   1 >FD w PROCESS:FD
+   PROCESS:SPAWN {: pid :}
+   w FD>N close
+   r DRAIN
+   pid WAIT 0 T=
+   OUT$ STR:RTRIM STR:>NUMBER?
+   MATCH option some OF ENDOF none OF -1 ENDOF ;MATCH ;
+
+: WRITE-PAGES ( ^u8 -- )
+   {: at:^ :}
+   COW-PAGES 0 ?do 1 at i COW-PAGE * + c! loop ;
+
+\ A spawn that shared this process's memory copy-on-write, as fork does, would
+\ leave each page written before it to fault once when written again, so the
+\ second count would be past the first by COW-PAGES. 4 KiB pages: a huge page
+\ faults once per 2 MiB.
+: TEST-UNSHARED ( -- )
+   s" a spawn leaves this process's memory unshared" T-LABEL
+   COW-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES {: at:^ len :}
+   at COW-BYTES MADV-NOHUGEPAGE MADVISE 0 T=
+   at WRITE-PAGES
+   MINOR-FAULTS {: before :}
+   at WRITE-PAGES
+   MINOR-FAULTS before -  COW-PAGES 4 /  < TTRUE
+   at len MEM:RELEASE-BYTES ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: TEST-UNSHARED ( -- ) ;
+[then]
+
 10000 constant KILLED-MS                \ ms; SLEEPER runs 30 s, so only a kill ends it within the wait
 HB-TARGET-WINDOWS? 0= [if]
 : SLEEPER ( -- PROCESS:request ) s" /bin/sleep" PROCESS:NEW s" 30" PROCESS:ARG ;
@@ -813,6 +863,7 @@ public
    TEST-DATA-LIMIT
    TEST-OPEN-FILES-LIMIT
    TEST-OPEN-FILES-START
+   TEST-UNSHARED
    TARGET-TESTS
    T-REPORT
    s" spawn-test: ok" type cr ;
