@@ -3,8 +3,9 @@
 \ state. A START short of one fails and leaves no server, logging a failed bind;
 \ once started, the listener keeps listening through an accept that fails for
 \ want of descriptors (ACCEPT-FAILED). The client takes the last free
-\ descriptor, so accept is EMFILE; the listener's stderr line is the failure
-\ event, and once the fillers close the same listener answers a fresh connection.
+\ descriptor, so accept is EMFILE; the listener's first stderr line is the
+\ failure event, repeated at each retry, and once the fillers close the same
+\ listener answers a fresh connection.
 require src/lib/net/http-request.f
 require src/lib/net/http-response.f
 require src/lib/net/http-router.f
@@ -116,14 +117,18 @@ variable BASELINE
    PIPE-R @ close ;
 
 
-: LINE$ ( -- str )
-   LINE-BUF LINE-U @ >str ;
+\ The first line read, its LF included: LINE-U long while none has ended.
+: FIRST-LEN ( -- n )
+   0 begin
+      dup LINE-U @ < if LINE-BUF over + c@ LF <> else false then
+   while 1+ repeat
+   1+ LINE-U @ min ;
 
-
-\ The line after its LOG stamp, or all of it when it is shorter than one.
+\ The first line after its LOG stamp, or all of it when it is shorter than one.
 : UNSTAMPED$ ( -- str )
-   LINE-U @ DATE:TIME-LEN < if LINE$ exit then
-   LINE-BUF DATE:TIME-LEN + LINE-U @ DATE:TIME-LEN - >str ;
+   FIRST-LEN {: u:n :}
+   u DATE:TIME-LEN < if LINE-BUF u >str exit then
+   LINE-BUF DATE:TIME-LEN + u DATE:TIME-LEN - >str ;
 
 
 \ What the pipe holds so far, read without waiting.
@@ -133,11 +138,12 @@ variable BASELINE
 
 
 : LINE-ENDED? ( -- bool )
-   LINE-U @ 0= if false exit then
-   LINE-BUF LINE-U @ + 1- c@ LF = ;
+   FIRST-LEN 0= if false exit then
+   LINE-BUF FIRST-LEN + 1- c@ LF = ;
 
 
-\ The listener has reported its failed accept.
+\ The listener has reported its failed accept: its first line has ended. A
+\ starved listener says so again at each retry, so more lines may follow.
 : SETTLED? ( -- bool )
    TAKE-LINE
    LINE-ENDED? ;
@@ -226,7 +232,7 @@ variable BASELINE
    GET {: starved:TCP4:connection :}
    [: SETTLED? ;] TEST-WAIT:POLL
    STDERR-BACK
-   s" the starved accept is one stderr line" T-LABEL
+   s" a starved accept is a warn line on stderr" T-LABEL
    UNSTAMPED$ s\"  warn http: accept failed, errno 24\n" T$=
    CLOSE-FILLERS
    SAVED-SOFT @ FD-LIMIT:SOFT!
