@@ -14208,8 +14208,8 @@ variable SQUOT-N   0 SQUOT-N !
    THEN
    id TVK@ ;
 
-\ Only a layout whose width is not yet known stays one cell; one the width
-\ cannot read (a parameter only under a pointer) expands.
+\ Only a layout whose width is not yet known stays one cell; one the width cannot read (a
+\ parameter only under a pointer) expands. t is a declared or built type, never stale.
 : PUSH-TERM ( n n -- n ) {: t:n row:n :}
    t T-RES {: r:n :}
    r LAYOUT-PARAM?  r HIDDEN-PARAM? 0= and IF
