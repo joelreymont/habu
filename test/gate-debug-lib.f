@@ -329,13 +329,16 @@ variable GDB-CUT      \ GDB-AFTER's cut point
 
 \ GDBLATE compiles after prof-on, so only the report's replay of deferred
 \ samples names its words. An `exit` keeps LEAF from being copied into BUSY.
+\ Each LEAF call and each spin of BUSY's own between them runs 20M loop steps,
+\ several ms at one step a cycle, longer than the 1 ms tick: the one-shot timer
+\ re-arms a tick after each sample, so every run that long holds a sample.
 : GDB-PROF-LATE-SRC ( -- )
    GDB-SRC-PROF
    s" 0 prof-on" GE-SRC-LINE
    s" package GDBLATE" GE-SRC-LINE
    s" public" GE-SRC-LINE
-   s" : LEAF ( n -- n ) 1+ exit ;" GE-SRC-LINE
-   s" : BUSY ( -- ) 80000000 begin 1- LEAF 1- dup dup * drop dup 0= until drop ;" GE-SRC-LINE
+   s" : LEAF ( n -- n ) 20000000 begin 1- dup 0= until drop exit ;" GE-SRC-LINE
+   s" : BUSY ( -- ) 4 begin LEAF 20000000 begin 1- dup dup * drop dup 0= until drop 1- dup 0= until drop ;" GE-SRC-LINE
    s" : OUTER ( -- n ) BUSY 0 ;" GE-SRC-LINE
    s" ;package" GE-SRC-LINE
    s" GDBLATE:OUTER drop prof-off prof-report" GE-SRC-LINE ;
