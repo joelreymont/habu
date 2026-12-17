@@ -121,7 +121,11 @@ in the live compiled code region; engine-text primitives are rejected.
 address is the stack-ABI entry: a wrapper whose first `bl` calls the body,
 which compiled callers call directly. A gdb or perf breakpoint at the map
 address sees only calls through the xt (`execute`, deferred words); break at
-that `bl`'s target to count every call.
+that `bl`'s target to count every call. Count with `perf stat`, never by
+counting `perf record -c 1` samples: record writes some hits twice (one
+sample repeated with the same timestamp, instruction count and counter
+value) and drops others, so R-RES read 26,276,985 from records where all 31
+`perf stat` runs counted 26,273,753.
 
 `cp@` is stable only inside a compiled word: the interpreter compiles each
 top-level line into a transient buffer at `cp@`, so a top-level `cp@ patch32`
