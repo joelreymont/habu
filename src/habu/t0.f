@@ -1126,36 +1126,39 @@ variable HOME-USE                    \ the homes the locals in scope hold
    off 0= if h r EMIT-MOV exit then
    h r off EMIT-ADD ;
 
+\ The key of a replay's cell bound nowhere, a constant its reads rebuild or a
+\ local no step reads (PLACE-REPLAYED): BIND-CELLS drops the cell.
+-1 1 rshift invert constant DROPPED
+
 \ Pop c cells to the keys G-KEY names, the top cell to the last: a slot or a
-\ home. A cell in a vreg stays in its class. A cell filled from memory whose
-\ place in the group, counted from the deepest, has a float class in G-CLASS
-\ goes to a float vreg, so its slot reloads in float (THE SLOT CLASSES); every
-\ other fill goes to integer.
+\ home, or none for DROPPED. A cell in a vreg stays in its class. A cell filled
+\ from memory whose place in the group, counted from the deepest, has a float
+\ class in G-CLASS goes to a float vreg, so its slot reloads in float (THE SLOT
+\ CLASSES); every other fill goes to integer.
 : BIND-CELLS ( n -- ) {: c:n :}
    VS-N @ c min {: v:n :}
    v 0 ?do
       c 1- i - G-KEY @ {: k:n :}
       k HOME-AT {: h:n :}
-      h 0< if TOP MAT-ANY k SLOT-PUT else TOP h >VREG HOME-PUT then
+      k DROPPED <> if
+         h 0< if TOP MAT-ANY k SLOT-PUT else TOP h >VREG HOME-PUT then
+      then
       TOP REMOVE
    loop
    c v ?do
       c 1- i - {: j:n :}
       j G-KEY @ {: k:n :}
-      k HOME-AT {: h:n :}
-      h 0< if j G-CLASS @ WF-FAM-R = ALLOC else h >VREG dup HOME-BIND then
-      {: r:vreg :}
       i v - 1+ {: d:n :}
-      i c 1- = if r d EMIT-POP else r d negate EMIT-FILL then
-      h 0< if  r k SLOT-PUT  r RELEASE  then
+      k DROPPED = if
+         i c 1- = if d negate EMIT-DSP+ then
+      else
+         k HOME-AT {: h:n :}
+         h 0< if j G-CLASS @ WF-FAM-R = ALLOC else h >VREG dup HOME-BIND then
+         {: r:vreg :}
+         i c 1- = if r d EMIT-POP else r d negate EMIT-FILL then
+         h 0< if  r k SLOT-PUT  r RELEASE  then
+      then
    loop ;
-
-\ A replay's bind: n cells from the stack into the slots from L-N, which then
-\ holds them.
-: BIND-GROUP ( n -- ) {: n:n :}
-   L-N @ {: base:n :}
-   n G-KEY-RESERVE  n 0 ?do base i + i G-KEY ! loop
-   base n + EMIT-SLOTS  n BIND-CELLS  base n + L-N ! ;
 
 \ The cells of bind sequence seq in the scan that holds text offset at.
 : LOCAL-CELLS ( n n -- n ) {: seq:n at:n :}
@@ -2870,10 +2873,10 @@ EXPORT CHECKER-TAPE:K-IS
 
 \ For token k: whether it becomes a call, as CALL-TOKEN and WORD-CALL lower it,
 \ a copy word's when it holds a call step or, called, when copies is true, and
-\ whether it replays a copy word binding a local, whose cells the replay stores
-\ in the frame (REPLAY). Under an emitter that does not replay a flag, a copy
-\ word ending in a compare is judged by the token after the cursor
-\ (BRANCH-NEXT?), not after k.
+\ whether it replays a copy word binding a local, which the replay may bind in a
+\ frame slot or home (PLACE-REPLAYED). Under an emitter that does not replay
+\ a flag, a copy word ending in a compare is judged by the token after the
+\ cursor (BRANCH-NEXT?), not after k.
 : TOKEN-USES ( n bool -- bool bool ) {: k:n copies:bool :}
    k TOKEN-KIND @ {: kind:n :}
    kind K-PRINTED-STRING =  kind K-IS = or if true false exit then
@@ -2950,8 +2953,9 @@ EXPORT CHECKER-TAPE:K-IS
 \ it. It holds its cell from the bind, its one write, to its scope's end: an
 \ entry that holds it shares it (COPIES?, WRITE-TARGET, ADD-OFF, TAKE-BASE,
 \ DO-EXECUTE), a layout copies it out (SETTLE), RELEASE never frees it, and a
-\ reading quotation's record copies it (MAKE-RECORD). A replay's binds take no
-\ home.
+\ reading quotation's record copies it (MAKE-RECORD). A replay's integer local
+\ read after one of its call steps takes a free home likewise, until the
+\ replay's end (PLACE-REPLAYED).
 
 \ Local seq's bit among the open group's locals, counted from G-FIRST; 0 outside
 \ the group or past its 64th.
@@ -3287,7 +3291,7 @@ variable X-L
 \ The locals a copy word binds are numbered from 0 in bind order across its
 \ steps, a mentioned copy word's after the mentioning word's binds so far. A
 \ replay binds them into fresh frame slots of the caller above its locals in
-\ scope, and frees the slots at its end.
+\ scope, into free homes or nowhere (PLACE-REPLAYED), and frees them at its end.
 \
 \ The recorder reads the definition's tokens as the walk lowers them and is
 \ RECORDING, CALLING or LOST. Its inputs: a literal (LIT+), a data address
@@ -3498,9 +3502,16 @@ DYNAMIC-BUFFER GIVEN-VAL n
 \ Register shape n m as this emitter passes it.
 : PASSED ( n n -- n n ) {: n:n m:n :} n EMIT-PASS min  m EMIT-PASS min ;
 
-variable REPLAY-BASE                 \ the frame slot of the replay's local 0
+\ By the replay's local: K-REG with its cell's key in RL-VAL, a slot or a home,
+\ or the kind of the constant RL-VAL holds, which each read rebuilds.
+DYNAMIC-BUFFER RL-KIND n
+DYNAMIC-BUFFER RL-VAL n
+variable RL-N                        \ the replay's locals bound so far
+
 : LOWER-LOCAL ( n bool -- ) {: i:n again:bool :}
-   ROOM  REPLAY-BASE @ i + KEY-CELL again PUSH-READ ;
+   i RL-KIND @ {: kind:n :}
+   kind K-REG <> if  kind i RL-VAL @ PUSH-KIND  exit then
+   ROOM  i RL-VAL @ KEY-CELL again PUSH-READ ;
 
 \ Whether a step after step k reads the local or builds the address step k
 \ does: a replay is straight-line, and its locals die at its end.
@@ -3533,6 +3544,48 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
    EMIT-REPLAYS-FLAG? if true exit then
    FLAG-LEFT? 0= ;
 
+\ Whether a given step after step k reads replay local x, and whether one
+\ after a call step does.
+: READ-AFTER ( n n -- bool bool ) {: x:n k:n :}
+   false false false                    \ read, read across a call, a call passed
+   GIVEN-N @ k 1+ ?do
+      {: read:bool cross:bool called:bool :}
+      i GIVEN-OP @ {: op:n :}
+      op NDICT:STEP-LOCAL =  i GIVEN-VAL @ x =  and {: hit:bool :}
+      read hit or  cross hit called and or  called op NDICT:STEP-CALL = or
+   loop drop ;
+
+\ Cell j of the n-cell bind of given step k, with free homes m and slot s
+\ next: its local's RL-KIND and RL-VAL and its G-KEY, then the homes and the
+\ slot left. A constant, which each read rebuilds, and a local no later step
+\ reads are DROPPED, only where EMIT-CALL-STEPS? holds. An integer local read after a call step takes
+\ a free home, as CLOSE-GROUP gives one (THE HOMES); any other takes slot s.
+: PLACE-REPLAYED ( n n n n n -- n n ) {: m:n s:n j:n n:n k:n :}
+   RL-N @ j + {: x:n :}
+   x 1+ RL-KIND-RESERVE  x 1+ RL-VAL-RESERVE
+   VS-N @ n - j + {: e:n :}             \ the entry holding the cell, below 0 for none
+   EMIT-CALL-STEPS? {: drops:bool :}
+   e 0 >=  drops and if e CONST? else false then if
+      e VS-KIND @ x RL-KIND !  e VS-VAL @ x RL-VAL !  DROPPED j G-KEY !  m s exit
+   then
+   K-REG x RL-KIND !
+   x k READ-AFTER {: read:bool cross:bool :}
+   read 0=  drops and if  DROPPED j G-KEY !  m s exit  then
+   cross  j G-CLASS @ WF-FAM-R <> and  if m 1 HOME-RUN else -1 then {: h:n :}
+   h 0< if  s x RL-VAL !  s j G-KEY !  m s 1+ exit  then
+   h HOME-KEY0 + {: key:n :}
+   key x RL-VAL !  key j G-KEY !
+   1 h lshift {: bit:n :}
+   bit HOME-USE @ or HOME-USE !
+   m bit invert and  s ;
+
+\ The bind of given step k: n cells from the stack to the replay's next
+\ locals, their slots taken from L-N, which then holds them.
+: BIND-GROUP ( n n -- ) {: n:n k:n :}
+   n G-KEY-RESERVE
+   FREE-HOMES L-N @  n 0 ?do  i n k PLACE-REPLAYED  loop {: s:n :} drop
+   s EMIT-SLOTS  n BIND-CELLS  s L-N !  n RL-N +! ;
+
 \ Given step k of a mention at text offset loc.
 : LOWER-STEP ( n n -- ) {: k:n loc:n :}
    GIVEN-N @ 1- k - STEPS-LEFT !
@@ -3552,7 +3605,7 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
       n 0 ?do
          mask i rshift 1 and 0<> if WF-FAM-R else 0 then  i G-CLASS !
       loop
-      n BIND-GROUP exit
+      n k BIND-GROUP exit
    then
    op NDICT:STEP-LOCAL = if
       k GIVEN-VAL @  k GIVEN-AGAIN?  LOWER-LOCAL exit
@@ -3601,10 +3654,11 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
 \ The given steps lowered for the mention at text offset at.
 : REPLAY ( n -- ) {: at:n :}
    at SETTLE-OPEN
-   L-N @ REPLAY-BASE !
+   L-N @  HOME-USE @ {: base:n homes:n :}
+   0 RL-N !
    GIVEN-N @ 0 ?do i at LOWER-STEP loop
    -1 STEPS-LEFT !
-   REPLAY-BASE @ L-N !
+   base L-N !  homes HOME-USE !
    STEP-LOCALS @ {: off:n :}
    GIVEN-N @ 0 ?do i GIVEN-OP @ i GIVEN-VAL @ off RE-STEP loop ;
 

@@ -3,7 +3,8 @@
 \ homed locals after something that writes the homes or could take one: a
 \ callee's binds, a throw, `execute`, a frame past an `stp`'s reach, a bind
 \ while a home's value waits on the stack and a join that ends the frame,
-\ restoring the homes, while one's value waits on the stack.
+\ restoring the homes, while one's value waits on the stack. A copy word's
+\ locals that its replay reads after its call take the homes its caller leaves.
 
 require src/lib/test/assert.f
 require src/lib/adt/nullable.f
@@ -78,6 +79,30 @@ variable FIVE  5 FIVE !
 : AROUND-LAST ( n -- n n ) 777 {: y:n :} DEAD-FIRST-LAST y ;
 : AROUND-NICHE ( -- n n ) 777 {: y:n :} FIVE NULLABLE:SOME NICHE-DEAD-FIRST y ;
 
+\ A copy word whose call, CLOBBER's, binds every home: a and b, read after it,
+\ take the homes the replaying caller leaves, else slots.
+: RA ( n n -- n ) {: a:n b:n :} a CLOBBER drop  a b - ;
+
+\ `do` keeps each replaying caller a call.
+: RA-HOMED ( n n -- n ) RA  1 0 do loop ;
+
+\ p, q and r hold three homes: RA's a takes the fourth and b a slot.
+: RA-ONE-HOME ( n n n n n -- n ) {: p:n q:n r:n :} RA  p + q + r +  1 0 do loop ;
+
+\ RB's b, bound after its first call, takes no home a holds.
+: RB ( n -- n ) {: a:n :} a CLOBBER {: b:n :} b CLOBBER drop  a b - ;
+: RB-HOMED ( n -- n ) RB  1 0 do loop ;
+
+\ RA's a is a constant, which its read after the call rebuilds.
+: RA-CONST ( n -- n ) 100 swap RA  1 0 do loop ;
+
+\ Nine cells, seven passed in registers, so a and b bind from memory: a local
+\ no step reads binds nowhere, U9's a as the last cell popped, V9's b before.
+: RU9 ( n n n n n n n n n -- n ) {: a:n b:n c:n d:n e:n f:n g:n h:n k:n :} b 10 * h + ;
+: RV9 ( n n n n n n n n n -- n ) {: a:n b:n c:n d:n e:n f:n g:n h:n k:n :} a 10 * h + ;
+: U9 ( n n n n n n n n n -- n ) RU9  1 0 do loop ;
+: V9 ( n n n n n n n n n -- n ) RV9  1 0 do loop ;
+
 public
 
 : HOMED ( -- )
@@ -97,6 +122,17 @@ public
    s" tier 0's join before `;` keeps a home's value on the stack" T-LABEL
    5 AROUND-LAST 777 T= 5 T=
    s" tier 0's niche MATCH join keeps a home's value on the stack" T-LABEL
-   AROUND-NICHE 777 T= 6 T= ;
+   AROUND-NICHE 777 T= 6 T=
+   s" tier 0's replayed locals read after the replay's call keep their homes" T-LABEL
+   50 8 RA-HOMED 42 T=
+   s" tier 0's replayed local takes the home its caller's locals leave" T-LABEL
+   50 8 1 2 3 RA-ONE-HOME 48 T=
+   s" tier 0's replay's later bind takes no home its earlier locals hold" T-LABEL
+   5 RB-HOMED -21 T=
+   s" tier 0's replayed constant local is rebuilt after the call" T-LABEL
+   8 RA-CONST 92 T=
+   s" tier 0's replay binds a local no step reads nowhere, from memory too" T-LABEL
+   1 2 3 4 5 6 7 8 9 U9 28 T=
+   1 2 3 4 5 6 7 8 9 V9 18 T= ;
 
 ;package
