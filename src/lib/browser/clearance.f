@@ -12,12 +12,17 @@
 \               challenged, any other answer decides open
 \   refused     as waiting, once Page.navigate stated an error: with no
 \               answer in the events Chrome already wrote, E-NAVIGATE
-\   challenged  an answer without cf-mitigated decides cleared
+\   challenged  an answer without cf-mitigated decides cleared; a box a look
+\               finds is ticked with the mouse: ticked
+\   ticked      as challenged, but no box is ticked again
 \   decided     open or cleared, until the headers Chrome sent on the hop
 \               that answer answered are held: done
-\ At the deadline challenged answers held; waiting and decided throw
+\ At the deadline challenged and ticked answer held; waiting and decided throw
 \ E-FS-TIMEOUT. In any stage before done, the page's crash
 \ (Inspector.targetCrashed) or its session's detach throws E-COMMAND.
+\ Every LOOK-MS, in any stage, the loop looks in each frame the page's session
+\ attached, in attach order, for a checkbox its accessibility tree does not
+\ ignore: the first found, a box, is the cue box.
 \ The headers each hop of a request sent are held by its requestId until the
 \ request is known to be no main-frame document, in whatever order Chrome
 \ writes its requestWillBeSent, requestWillBeSentExtraInfo and
@@ -49,7 +54,7 @@ ENUM outcome cleared open held ;ENUM
 
 private
 
-ENUM stage DERIVE eq waiting refused challenged decided done ;ENUM
+ENUM stage DERIVE eq waiting refused challenged ticked decided done ;ENUM
 
 \ What moves STAGES. refusal: the navigation's reply states its failure. A
 \ main-frame document's answer: challenge, a 403 cf-mitigated marks a
@@ -58,9 +63,9 @@ ENUM stage DERIVE eq waiting refused challenged decided done ;ENUM
 \ answered sent no headers or the request is known to be other. held: the
 \ deciding request's last hop's lines are held. expired: the deadline passed,
 \ or no event came within the wait. crash and detach: the page's crash and
-\ its session's detach.
+\ its session's detach. box: a look found a checkbox in a frame of the page.
 ENUM cue refusal challenge marked marked-bare plain plain-bare held expired
-   crash detach ;ENUM
+   crash detach box ;ENUM
 
 \ What CLEAR knows of a request: unseen while only the headers it sent came;
 \ document or other once Network.requestWillBeSent states its type and frame;
@@ -79,6 +84,13 @@ STRUCTURE req DERIVE addr
    FIELD hops n
 ;STRUCTURE
 
+\ A frame the page's session attached: the frame's session, and its target's
+\ id, which is its frameId.
+STRUCTURE frame DERIVE addr
+   FIELD sid ^VEC:vector<u8>
+   FIELD target ^VEC:vector<u8>
+;STRUCTURE
+
 STRUCTURE state DERIVE addr
    FIELD chrome CHROME:chrome
    FIELD stage stage
@@ -86,6 +98,7 @@ STRUCTURE state DERIVE addr
    FIELD verdict outcome
    FIELD limit ms       \ CLEAR's, from the navigation on
    FIELD deadline n
+   FIELD look n           \ when the next look is due, in mono-ns
    FIELD session ^VEC:vector<u8>  \ the page's
    FIELD frame ^VEC:vector<u8>    \ the page's main frame
    FIELD override ^VEC:vector<u8> \ the user-agent override's params
@@ -94,6 +107,9 @@ STRUCTURE state DERIVE addr
    FIELD id ^VEC:vector<u8>       \ the request an event names
    FIELD reqs ^VEC:vector<req>    \ each request an event named
    FIELD child ^VEC:vector<u8>    \ an attached child's session
+   FIELD frames ^VEC:vector<frame> \ in attach order
+   FIELD x n                      \ the box's centre on the page, in CSS px
+   FIELD y n
    FIELD agent ^VEC:vector<u8>
    FIELD text ^VEC:vector<u8>
    FIELD name ^VEC:vector<u8>
@@ -108,6 +124,7 @@ HEAP STATES state
 \ Every command but Page.navigate is answered by Chrome alone, never by the
 \ network.
 5000 constant COMMAND-MS
+1000 constant LOOK-MS                   \ from one look to the next
 9 constant HINT-LEN                     \ the bytes of "sec-ch-ua"
 
 : VEC-NEW ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
@@ -119,6 +136,7 @@ HEAP STATES state
    VEC-NEW s STATE-REQUEST !  VEC-NEW s STATE-ID !
    HEAP:ALLOCATOR 0 [type] req VEC:NEW s STATE-REQS !
    VEC-NEW s STATE-CHILD !
+   HEAP:ALLOCATOR 0 [type] frame VEC:NEW s STATE-FRAMES !
    VEC-NEW s STATE-AGENT !  VEC-NEW s STATE-TEXT !
    VEC-NEW s STATE-NAME !  VEC-NEW s STATE-ERROR ! ;
 
@@ -132,6 +150,16 @@ HEAP STATES state
    v VEC:COUNT 0 ?do v i VEC:AT FORGET loop
    v VEC:DELETE ;
 
+: FORGET-FRAME ( ^frame -- )
+   {: f:^ :}
+   f FRAME-SID @ VEC:DELETE  f FRAME-TARGET @ VEC:DELETE ;
+
+: FORGET-FRAMES ( ^VEC:vector<frame> -- )
+   {: v:^ :}
+   v NULL-PTR = if exit then
+   v VEC:COUNT 0 ?do v i VEC:AT FORGET-FRAME loop
+   v VEC:DELETE ;
+
 : FREE ( ^state -- )
    {: s:^ :}
    s STATE-CURSOR JSON:READ-DISPOSE  s STATE-INNER JSON:READ-DISPOSE
@@ -139,6 +167,7 @@ HEAP STATES state
    s STATE-OVERRIDE @ VEC:DELETE  s STATE-PARAMS @ VEC:DELETE
    s STATE-REQUEST @ VEC:DELETE  s STATE-ID @ VEC:DELETE
    s STATE-REQS @ FORGET-ALL  s STATE-CHILD @ VEC:DELETE
+   s STATE-FRAMES @ FORGET-FRAMES
    s STATE-AGENT @ VEC:DELETE  s STATE-TEXT @ VEC:DELETE
    s STATE-NAME @ VEC:DELETE  s STATE-ERROR @ VEC:DELETE
    s STATES-RELEASE ;
@@ -363,15 +392,26 @@ HEAP STATES state
    s sid framed ['] WRITE DRESS
    s sid s" Runtime.runIfWaitingForDebugger" s" {}" WRITE ;
 
-\ A child attached paused, dressed and released. One that rejects a method,
-\ or is gone before its commands are taken, as a frame its page removes, is
-\ no failure: their replies are dropped.
-: CHILD ( ^state str -- )
-   {: s:^ params:str :}
+\ The child, a frame, kept with its target's id; info is its targetInfo.
+: KEEP ( ^state str -- )
+   {: s:^ info:str :}
+   s STATE-FRAMES @ VEC:PUSH {: f:^ :}
+   VEC-NEW f FRAME-SID !  VEC-NEW f FRAME-TARGET !
+   s STATE-CHILD @ VEC:BYTES f FRAME-SID @ VEC:APPEND
+   s STATE-CURSOR info s" targetId" f FRAME-TARGET @ MEMBER+ ;
+
+\ A child attached paused, dressed and released; a frame the page's session
+\ attached is kept. One that rejects a method, or is gone before its
+\ commands are taken, as a frame its page removes, is no failure: their
+\ replies are dropped.
+: CHILD ( ^state str str -- )
+   {: s:^ sid:str params:str :}
    s STATE-CURSOR params s" sessionId" s STATE-CHILD @ MEMBER$ drop
    params s" targetInfo" s STATE-CURSOR JSON:READ-MEMBER$ {: info:str :}
    s STATE-CURSOR info s" type" s STATE-TEXT @ MEMBER$ {: kind:str :}
-   kind s" page" STR:= kind s" iframe" STR:= or {: framed:bool :}
+   kind s" iframe" STR:= {: inner:bool :}
+   kind s" page" STR:= inner or {: framed:bool :}
+   sid s STATE-SESSION @ VEC:BYTES STR:= inner and if s info KEEP then
    s framed RELEASE ;
 
 
@@ -442,11 +482,57 @@ HEAP STATES state
    drop s" the page's session detached: its target crashed or closed"
    CHROME:E-COMMAND FAIL ;
 
+\ A mouse event's params opened in the params vector: its type and the box's
+\ point.
+: POINTER ( ^state str -- ^JSON:writer )
+   {: s:^ kind:str :}
+   s STATE-WRITER s STATE-PARAMS @ JSON:OPEN JSON:WRITE-OBJECT-START
+   s" type" kind JSON:WRITE-FIELD-S JSON:WRITE-COMMA
+   s" x" s STATE-X @ JSON:WRITE-FIELD-INT JSON:WRITE-COMMA
+   s" y" s STATE-Y @ JSON:WRITE-FIELD-INT ;
+
+\ The left button's press or release, with the buttons held after it.
+: BUTTON ( ^JSON:writer n -- ^JSON:writer )
+   {: held:n :}
+   JSON:WRITE-COMMA  s" button" s" left" JSON:WRITE-FIELD-S JSON:WRITE-COMMA
+   s" buttons" held JSON:WRITE-FIELD-INT JSON:WRITE-COMMA
+   s" clickCount" 1 JSON:WRITE-FIELD-INT ;
+
+\ The mouse event the params vector holds, closed and sent to the page.
+: DISPATCH ( ^state ^JSON:writer -- )
+   JSON:WRITE-OBJECT-END JSON:CLOSE
+   {: s:^ :}
+   s STATE-SESSION @ VEC:BYTES {: sid:str :}
+   s sid s" Input.dispatchMouseEvent" s STATE-PARAMS @ VEC:BYTES COMMAND! ;
+
+\ The ms from the navigation to now.
+: SINCE ( ^state -- n )
+   {: s:^ :}
+   s STATE-LIMIT @ MS>N  s STATE-DEADLINE @ TIME:LEFT MS>N - ;
+
+: CLICKED ( ^state -- )
+   {: s:^ :}
+   LOG:INFO s" clearance" LOG:LINE
+   s" ticked the checkbox a frame of the challenge showed, at " LOG:TEXT+
+   s STATE-X @ LOG:INT+  s" ," LOG:TEXT+  s STATE-Y @ LOG:INT+
+   s"  px, " LOG:TEXT+  s SINCE LOG:INT+
+   s"  ms after the navigation" LOG:TEXT+  LOG:;LINE ;
+
+\ The box clicked with the mouse at its point, as a person moves to it,
+\ presses and releases the left button.
+: TICK ( ^state -- )
+   {: s:^ :}
+   s  s s" mouseMoved" POINTER  DISPATCH
+   s  s s" mousePressed" POINTER 1 BUTTON  DISPATCH
+   s  s s" mouseReleased" POINTER 0 BUTTON  DISPATCH
+   s CLICKED ;
+
 : CUE ( ^state -- cue ) STATE-CUE @ ;
 
 \ A refused navigation still decides on an answer the events Chrome already
 \ wrote hold. An answer once decided moves nothing, nor does a cue a stage
-\ never gets, as refusal after waiting or held before decided.
+\ never gets, as refusal after waiting or held before decided. Only
+\ challenged ticks a box, so it is ticked once at most.
 FSM:DEFINE STAGES ( ^state ) stage cue
    IN waiting  CUE
       refusal      -         >refused
@@ -459,6 +545,7 @@ FSM:DEFINE STAGES ( ^state ) stage cue
       expired      SILENT    >waiting
       crash        CRASHED   >waiting
       detach       DETACHED  >waiting
+      box          -         >waiting
    IN refused  CUE
       refusal      -         >refused
       challenge    -         >challenged
@@ -470,6 +557,7 @@ FSM:DEFINE STAGES ( ^state ) stage cue
       expired      REFUSED   >refused
       crash        CRASHED   >refused
       detach       DETACHED  >refused
+      box          -         >refused
    IN challenged  CUE
       refusal      -         >challenged
       challenge    -         >challenged
@@ -481,6 +569,19 @@ FSM:DEFINE STAGES ( ^state ) stage cue
       expired      STANDS    >done
       crash        CRASHED   >challenged
       detach       DETACHED  >challenged
+      box          TICK      >ticked
+   IN ticked  CUE
+      refusal      -         >ticked
+      challenge    -         >ticked
+      marked       -         >ticked
+      marked-bare  -         >ticked
+      plain        CLEARED   SETTLED
+      plain-bare   UNSTATED  >ticked
+      held         -         >ticked
+      expired      STANDS    >done
+      crash        CRASHED   >ticked
+      detach       DETACHED  >ticked
+      box          -         >ticked
    IN decided  CUE
       refusal      -         >decided
       challenge    -         >decided
@@ -492,6 +593,7 @@ FSM:DEFINE STAGES ( ^state ) stage cue
       expired      UNSENT    >decided
       crash        CRASHED   >decided
       detach       DETACHED  >decided
+      box          -         >decided
    FINAL done  -
 ;DEFINE
 
@@ -624,7 +726,7 @@ FSM:DEFINE STAGES ( ^state ) stage cue
 : ON-EVENT ( ^state str str str -- )
    {: s:^ sid:str method:str params:str :}
    method s" Target.attachedToTarget" STR:= if
-      sid STR:LEN 0<> if s params CHILD then exit
+      sid STR:LEN 0<> if s sid params CHILD then exit
    then
    method s" Target.detachedFromTarget" STR:= if
       s params PAGE? if s construct cue detach MOVE then exit
@@ -638,18 +740,161 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    method s" Network.requestWillBeSentExtraInfo" STR:= if s params SENT then ;
 
 
+\ {"key":n} in the params vector.
+: PARAM$ ( ^state str n -- str )
+   {: s:^ key:str k:n :}
+   s STATE-WRITER s STATE-PARAMS @ JSON:OPEN JSON:WRITE-OBJECT-START
+   key k JSON:WRITE-FIELD-INT JSON:WRITE-OBJECT-END JSON:CLOSE
+   s STATE-PARAMS @ VEC:BYTES ;
+
+\ The object text's integer member and true; false when it has none.
+: INT? ( ^JSON:cursor str str -- n bool )
+   {: c:^ text:str key:str :}
+   c text JSON:READ-INIT JSON:READ-NEXT drop
+   key JSON:READ-FIND-KEY 0= if JSON:READ-CLOSE 0 false exit then
+   JSON:READ-INT {: k:n :} JSON:READ-CLOSE k true ;
+
+\ The next number of the array at the reader.
+: NUM ( JSON:reader -- JSON:reader r ) JSON:READ-NEXT drop JSON:READ-FLOAT ;
+
+\ The sums of x and y with the next point of the array at the reader.
+: CORNER ( JSON:reader r r -- JSON:reader r r )
+   {: sx:r sy:r :}
+   NUM sx f+ {: x:r :}
+   NUM sy f+ {: y:r :}
+   x y ;
+
+\ The root node of the frame's document.
+: ROOT ( ^state str -- n )
+   {: s:^ sid:str :}
+   s sid s" DOM.getDocument" s\" {\"depth\":0}" COMMAND {: got:str :}
+   got s" root" s STATE-CURSOR JSON:READ-MEMBER$ {: root:str :}
+   s STATE-CURSOR root s" nodeId" INT-MEMBER ;
+
+\ The node at the reader's backend id and true when it is not ignored and
+\ has one.
+: NODE ( JSON:reader ^state -- JSON:reader n bool )
+   {: s:^ :}
+   JSON:READ-VALUE-SPAN$ {: one:str :}
+   s STATE-INNER one s" ignored" FLAG? if 0 false exit then
+   s STATE-INNER one s" backendDOMNodeId" INT? ;
+
+\ The backend id of the first node of the array at the reader that NODE
+\ takes, and true; false when none.
+: SHOWN ( JSON:reader ^state -- JSON:reader n bool )
+   {: s:^ :}
+   begin JSON:READ-NEXT JSON:T-OBJ = while
+      s NODE if true exit then drop
+   repeat
+   0 false ;
+
+\ The first checkbox under the frame's node that its accessibility tree does
+\ not ignore: its backend id and true; false when none.
+: CHECKBOX ( ^state str n -- n bool )
+   {: s:^ sid:str root:n :}
+   s STATE-WRITER s STATE-PARAMS @ JSON:OPEN JSON:WRITE-OBJECT-START
+   s" nodeId" root JSON:WRITE-FIELD-INT JSON:WRITE-COMMA
+   s" role" s" checkbox" JSON:WRITE-FIELD-S JSON:WRITE-OBJECT-END JSON:CLOSE
+   s sid s" Accessibility.queryAXTree" s STATE-PARAMS @ VEC:BYTES COMMAND
+   s" nodes" s STATE-CURSOR JSON:READ-MEMBER$ {: list:str :}
+   s STATE-CURSOR list JSON:READ-INIT JSON:READ-NEXT drop
+   s SHOWN {: id:n found:bool :} JSON:READ-CLOSE id found ;
+
+\ The centre of the node's first content quad in the frame, x and y, and
+\ true; false when it has none.
+: CENTRE ( ^state str n -- r r bool )
+   {: s:^ sid:str node:n :}
+   s sid s" DOM.getContentQuads" s s" backendNodeId" node PARAM$ COMMAND
+   s" quads" s STATE-CURSOR JSON:READ-MEMBER$ {: list:str :}
+   s STATE-CURSOR list JSON:READ-INIT JSON:READ-NEXT drop
+   JSON:READ-NEXT JSON:T-ARR <> if JSON:READ-CLOSE 0.0 0.0 false exit then
+   0.0 0.0 CORNER CORNER CORNER CORNER {: sx:r sy:r :}
+   JSON:READ-CLOSE  sx 4.0 f/  sy 4.0 f/  true ;
+
+\ The backend id of the element on the page that holds the frame.
+: OWNER ( ^state ^frame -- n )
+   {: s:^ f:^ :}
+   s STATE-WRITER s STATE-PARAMS @ JSON:OPEN JSON:WRITE-OBJECT-START
+   s" frameId" f FRAME-TARGET @ VEC:BYTES JSON:WRITE-FIELD-S
+   JSON:WRITE-OBJECT-END JSON:CLOSE
+   s s STATE-SESSION @ VEC:BYTES s" DOM.getFrameOwner"
+   s STATE-PARAMS @ VEC:BYTES COMMAND {: got:str :}
+   s STATE-CURSOR got s" backendNodeId" INT-MEMBER ;
+
+\ The top-left of the element's content box on the page, x and y.
+: OFFSET ( ^state n -- r r )
+   {: s:^ owner:n :}
+   s s STATE-SESSION @ VEC:BYTES s" DOM.getBoxModel"
+   s s" backendNodeId" owner PARAM$ COMMAND {: got:str :}
+   got s" model" s STATE-CURSOR JSON:READ-MEMBER$ {: model:str :}
+   model s" content" s STATE-CURSOR JSON:READ-MEMBER$ {: quad:str :}
+   s STATE-CURSOR quad JSON:READ-INIT JSON:READ-NEXT drop
+   NUM {: x:r :} NUM {: y:r :} JSON:READ-CLOSE x y ;
+
+\ The point in the frame, moved by the frame's offset on the page, in whole
+\ CSS px in x and y.
+: PLACE ( ^state ^frame r r -- )
+   {: s:^ f:^ cx:r cy:r :}
+   s s f OWNER OFFSET {: ox:r oy:r :}
+   ox cx f+ f>s s STATE-X !  oy cy f+ f>s s STATE-Y ! ;
+
+\ Whether the frame shows a checkbox; the point of its centre on the page in
+\ x and y when it does.
+: BOX? ( ^state ^frame -- bool )
+   {: s:^ f:^ :}
+   f FRAME-SID @ VEC:BYTES {: sid:str :}
+   s sid  s sid ROOT  CHECKBOX {: node:n found:bool :}
+   found 0= if false exit then
+   s sid node CENTRE {: cx:r cy:r some:bool :}
+   some 0= if false exit then
+   s f cx cy PLACE  true ;
+
+\ BOX? with a command Chrome fails, as on a frame or node gone or a checkbox
+\ with no quads, read as no box.
+: SEEN? ( ^state ^frame -- bool )
+   {: s:^ f:^ :}
+   [: s f BOX? ;] catch {: code:n :}
+   code 0= if exit then
+   code CHROME:E-COMMAND <> if code throw then
+   drop false ;
+
+\ Whether a frame shows a checkbox, in attach order; the first one's point in
+\ x and y. SEEN? sends commands only, so no frame is added meanwhile.
+: FOUND? ( ^state -- bool )
+   {: s:^ :}
+   s STATE-FRAMES @ {: v:^ :}
+   v VEC:COUNT 0 ?do
+      s v i VEC:AT SEEN? if true unloop exit then
+   loop
+   false ;
+
+\ A look at the frames, box the cue once one shows a checkbox. The next is
+\ due LOOK-MS after this one ends.
+: LOOK ( ^state -- )
+   {: s:^ :}
+   s FOUND? {: seen:bool :}
+   LOOK-MS >MS TIME:DEADLINE s STATE-LOOK !
+   seen if s construct cue box MOVE then ;
+
+: DUE? ( ^state -- bool ) STATE-LOOK @ mono-ns <= ;
+
 \ None once the navigation was refused, so the refusal is thrown once no event
-\ is waiting; else the time left.
+\ is waiting; else the time to the deadline or the next look, the earlier.
 : WAIT ( ^state -- ms )
    {: s:^ :}
-   s construct stage refused STAGE? if 0 >MS exit then  s STATE-DEADLINE @ TIME:LEFT ;
+   s construct stage refused STAGE? if 0 >MS exit then
+   s STATE-DEADLINE @ s STATE-LOOK @ min TIME:LEFT ;
 
+\ A wait that ends with no event at a look's time moves nothing: the next
+\ STEP looks.
 : STEP ( ^state -- )
    {: s:^ :}
    s STATE-DEADLINE @ mono-ns <= if s construct cue expired MOVE exit then
+   s DUE? if s LOOK exit then
    s STATE-CHROME @ s WAIT CHROME:EVENT
    {: sid:str method:str params:str ok:bool :}
    ok if s sid method params ON-EVENT exit then
+   s DUE? if exit then
    s construct cue expired MOVE ;
 
 
@@ -758,6 +1003,7 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    s VERSION
    s PAGE
    s STATE-LIMIT @ TIME:DEADLINE s STATE-DEADLINE !
+   LOOK-MS >MS TIME:DEADLINE s STATE-LOOK !
    s url NAVIGATE
    begin s construct stage done STAGE? 0= while s STEP repeat
    s STATE-VERDICT @ MATCH outcome
@@ -781,7 +1027,9 @@ public
 \ the first command waits on, and each command that sets the page up are
 \ bounded by their own few seconds. Answers cleared once Cloudflare's
 \ challenge gave way to the page, open when the first answer was no
-\ challenge, held when the challenge still stands at the limit. For cleared
+\ challenge, held when the challenge still stands at the limit. A checkbox a
+\ frame of the challenge shows is ticked once with the mouse; held when the
+\ challenge still stands at the limit after it. For cleared
 \ and open, appends to the first vector one Netscape cookie-file line, as
 \ CURL:COOKIE+ takes it, for each of Cloudflare's cookies Chrome holds (a name
 \ starting cf_, __cf or _cf), and to the second the `user-agent` and

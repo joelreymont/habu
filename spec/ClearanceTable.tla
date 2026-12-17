@@ -12,6 +12,7 @@ Lines == {
     <<"waiting", "expired", "waiting">>,
     <<"waiting", "crash", "waiting">>,
     <<"waiting", "detach", "waiting">>,
+    <<"waiting", "box", "waiting">>,
     <<"refused", "refusal", "refused">>,
     <<"refused", "challenge", "challenged">>,
     <<"refused", "marked", "SETTLED">>,
@@ -22,6 +23,7 @@ Lines == {
     <<"refused", "expired", "refused">>,
     <<"refused", "crash", "refused">>,
     <<"refused", "detach", "refused">>,
+    <<"refused", "box", "refused">>,
     <<"challenged", "refusal", "challenged">>,
     <<"challenged", "challenge", "challenged">>,
     <<"challenged", "marked", "challenged">>,
@@ -32,6 +34,18 @@ Lines == {
     <<"challenged", "expired", "done">>,
     <<"challenged", "crash", "challenged">>,
     <<"challenged", "detach", "challenged">>,
+    <<"challenged", "box", "ticked">>,
+    <<"ticked", "refusal", "ticked">>,
+    <<"ticked", "challenge", "ticked">>,
+    <<"ticked", "marked", "ticked">>,
+    <<"ticked", "marked-bare", "ticked">>,
+    <<"ticked", "plain", "SETTLED">>,
+    <<"ticked", "plain-bare", "ticked">>,
+    <<"ticked", "held", "ticked">>,
+    <<"ticked", "expired", "done">>,
+    <<"ticked", "crash", "ticked">>,
+    <<"ticked", "detach", "ticked">>,
+    <<"ticked", "box", "ticked">>,
     <<"decided", "refusal", "decided">>,
     <<"decided", "challenge", "decided">>,
     <<"decided", "marked", "decided">>,
@@ -41,6 +55,7 @@ Lines == {
     <<"decided", "held", "done">>,
     <<"decided", "expired", "decided">>,
     <<"decided", "crash", "decided">>,
-    <<"decided", "detach", "decided">>
+    <<"decided", "detach", "decided">>,
+    <<"decided", "box", "decided">>
 }
 ====
