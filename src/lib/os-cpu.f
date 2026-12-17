@@ -1,11 +1,9 @@
 \ os-cpu.f - processor facts the running host reports. ONLINE reads
-\ sysconf(_SC_NPROCESSORS_ONLN); below one is E-ONLINE. ALLOWED counts the CPUs
-\ the calling process may run on, as nproc(1) does: on Linux the set bits of
-\ sched_getaffinity(2)'s mask for the calling thread, read first as a 1024-CPU
-\ cpu_set_t (glibc's and musl's CPU_SETSIZE) and, while the call answers EINVAL
-\ because the kernel's mask is larger, into a buffer twice the last, as
-\ gnulib's nproc does; any other failure, or a count below one, is E-ALLOWED.
-\ macOS has no affinity mask, so there ALLOWED is ONLINE. On Windows ONLINE is
+\ sysconf(_SC_NPROCESSORS_ONLN); below one is E-ONLINE. ALLOWED-MASK, on Linux
+\ only, answers the CPUs the calling process may run on. ALLOWED counts them,
+\ as nproc(1) does: on Linux the set bits of ALLOWED-MASK, a count below one
+\ being E-ALLOWED. macOS has no affinity mask, so there ALLOWED is ONLINE, and
+\ macOS and Windows have no ALLOWED-MASK. On Windows ONLINE is
 \ GetActiveProcessorCount over every processor group, and ALLOWED counts the set
 \ bits of GetProcessAffinityMask's process mask, which covers the calling
 \ thread's group of at most 64; before Windows 11 and Server 2022 it is zero
@@ -13,12 +11,15 @@
 \ call is E-ALLOWED. Windows has no load average, so LOAD1 is absent there.
 \ LOAD1 is getloadavg(3)'s first sample as binary64; a return below one is
 \ E-LOAD. Each is logged with what the call answered before it throws.
-\ STORAGE CLASS. CALLER-OWNED: constants only; LOAD1's sample and ALLOWED's
+\ STORAGE CLASS. CALLER-OWNED: ALLOWED-MASK's vector is the caller's arena's;
+\ ALLOWED reads it in an arena of its own; LOAD1's sample and Windows ALLOWED's
 \ masks are MEM:WITH-BYTES scopes.
 
 require src/lib/ffi-abi.f
 require src/lib/ieee754.f
 require src/lib/memory.f
+require src/lib/arena.f
+require src/lib/vector.f
 require src/lib/log.f
 
 package OS-CPU
@@ -78,18 +79,19 @@ HB-TARGET-WINDOWS? 0= [if]
    0 swap begin dup 0<> while dup 1- and swap 1+ swap repeat drop ;
 
 HB-TARGET-LINUX? [if]
-\ The set bits of the calling thread's affinity mask, read into buf of bytes
-\ bytes (pid 0 is the caller), and true; 0 and false when the kernel's mask is
-\ larger than bytes (EINVAL).
-: MASK ( n ^u8 NUM:alloc-byte-len -- n bool )
-   drop {: bytes:n buf :}
-   0 bytes buf AFFINITY-CALL FFI:ERRNO {: got err:n :}
-   got 0<> if
-      err EINVAL <> if s" sched_getaffinity's errno" err REJECTED E-ALLOWED throw then
-      0 false
-   else
-      0 bytes 0 ?do buf i + CELL-VIEW @ BITS + 1 cells +loop true
-   then ;
+\ The calling thread's affinity mask (pid 0 is the caller) read into mask's
+\ bytes, and true; false when the kernel's mask is larger (EINVAL).
+: READ ( ^VEC:vector<u8> -- bool )
+   {: mask:^ :}
+   0 mask VEC:COUNT mask 0 VEC:AT AFFINITY-CALL FFI:ERRNO {: got err:n :}
+   got 0= if true exit then
+   err EINVAL <> if s" sched_getaffinity's errno" err REJECTED E-ALLOWED throw then
+   false ;
+
+\ The set bits of mask, whose bytes are whole cells.
+: MASK-BITS ( ^VEC:vector<u8> -- n )
+   {: mask:^ :}
+   0 mask VEC:COUNT 0 ?do mask i VEC:AT CELL-VIEW @ BITS + 1 cells +loop ;
 [then]
 
 HB-TARGET-WINDOWS? [if]
@@ -122,11 +124,17 @@ HB-TARGET-WINDOWS? [if]
 [then]
 
 HB-TARGET-LINUX? [if]
+\ sched_getaffinity(2)'s mask for the calling thread as a cpu_set_t in a, CPU
+\ c being bit c mod 8 of byte c / 8: MASK-BYTES long, doubled while the call
+\ answers EINVAL because the kernel's mask is longer, as gnulib's nproc does;
+\ any other failure is E-ALLOWED.
+: ALLOWED-MASK ( ^ARENA:arena -- ^VEC:vector<u8> )
+   ARENA:ALLOCATOR MASK-BYTES [type] u8 VEC:NEW {: mask:^ :}
+   begin mask READ 0= while mask mask VEC:COUNT 2 * VEC:RESIZE-N repeat
+   mask ;
+
 : ALLOWED ( -- n )
-   MASK-BYTES begin
-      dup dup MEM:BYTES-ALLOC-LEN [: MASK ;] MEM:WITH-BYTES 0=
-   while drop 2 * repeat
-   nip {: count:n :}
+   [: ALLOWED-MASK MASK-BITS ;] ARENA:WITH {: count:n :}
    count 1 < if s" sched_getaffinity's mask" count REJECTED E-ALLOWED throw then
    count ;
 [then]
