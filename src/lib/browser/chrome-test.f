@@ -12,10 +12,11 @@
 \ than the pipe holds to a fake that reads no command is E-CLOSED stating so,
 \ logged; a Chrome that rejects --remote-debugging-pipe at once fails
 \ the first SEND with E-CLOSED stating Chrome's own line, and a fake that
-\ never answers times out stating its line. A SEND whose session detaches is
-\ E-COMMAND at once, naming the method and the detach, which EVENT answers,
-\ and so is one whose target crashes, naming the crash; another session's
-\ detach ends no SEND. An OPEN with no descriptor free states its cause and
+\ never answers times out stating its line. EVENT answers an event queued
+\ while a SEND waited before one read after the SEND's reply. A SEND whose
+\ session detaches is E-COMMAND at once, naming the method and the detach,
+\ which EVENT answers, and so is one whose target crashes, naming the crash;
+\ another session's detach ends no SEND. An OPEN with no descriptor free states its cause and
 \ leaves no directory.
 \ A SEND on a session whose detach, or crash with no reload after it, came
 \ while another's command waited is E-COMMAND at once, naming the detach or
@@ -60,7 +61,7 @@ private
 
 100 constant QUIET-MS
 300 constant HANG-MS                    \ the limit of a SEND that never answers
-10000 constant DETACH-MS               \ the ceiling of a SEND beside a detach
+10000 constant DETACH-MS               \ the ceiling of a call on a GONE$ fake
 
 300000 constant LONG-LEN                \ more than a pipe or several reads take
 512 constant CG-CAP                     \ more than a /proc/<pid>/cgroup holds
@@ -453,6 +454,10 @@ TYPED-VARIABLE CUR2 JSON:cursor
 : REVIVE-REPLY$ ( -- str )
    s\" {\"method\":\"Inspector.targetCrashed\",\"sessionId\":\"S1\",\"params\":{}}\\0{\"method\":\"Inspector.targetReloadedAfterCrash\",\"sessionId\":\"S1\",\"params\":{}}\\0{\"id\":1,\"result\":{}}\\0{\"id\":2,\"result\":{}}" ;
 
+\ An event, the reply to the first command, then another event.
+: AFTER-REPLY$ ( -- str )
+   s\" {\"method\":\"Fake.first\",\"params\":{}}\\0{\"id\":1,\"result\":{}}\\0{\"method\":\"Fake.second\",\"params\":{}}" ;
+
 \ The fake at GONE$: on the first command's first byte it writes the messages,
 \ NUL-ended, on fd 4 and ends; a reader without fd 4 takes Browser.close.
 : GONE! ( str -- )
@@ -513,6 +518,23 @@ TYPED-VARIABLE CUR2 JSON:cursor
    [: c s" S2" s" Fake.ask" s" {}" DETACH-MS >MS CHROME:SEND drop ;]
    CHROME:E-CLOSED TTHROWSQ ;
 
+\ The next EVENT within DETACH-MS answers an event with the method.
+: ANSWERS ( CHROME:chrome str -- )
+   {: c:CHROME:chrome want:str :}
+   c DETACH-MS >MS CHROME:EVENT {: sid:str method:str params:str ok:bool :}
+   method want T$=
+   ok TTRUE ;
+
+\ The event read while a SEND waited is queued, and EVENT answers it before
+\ the event read from the pipe after the SEND's reply.
+: ORDERED ( CHROME:chrome -- )
+   {: c:CHROME:chrome :}
+   c s" " s" Fake.ask" s" {}" DETACH-MS >MS CHROME:SEND drop
+   s" EVENT first answers the event queued while a SEND waited" T-LABEL
+   c s" Fake.first" ANSWERS
+   s" EVENT then answers the event read after the SEND's reply" T-LABEL
+   c s" Fake.second" ANSWERS ;
+
 : PARTING ( [ CHROME:chrome -- ] -- )
    {: case :}
    GONE$ CHROME:OPEN {: c:CHROME:chrome :}
@@ -522,7 +544,8 @@ TYPED-VARIABLE CUR2 JSON:cursor
    s" gone-chrome" FS:MKTEMP-DIR {: dir:str :}
    dir FS:CLEANUP-TREE+
    dir s" gone" GONE FS:JOIN-PATH GONE-U !
-   [: DETACH$ GONE!  ['] DETACHED PARTING  ['] KEPT PARTING
+   [: AFTER-REPLY$ GONE!  ['] ORDERED PARTING
+      DETACH$ GONE!  ['] DETACHED PARTING  ['] KEPT PARTING
       CRASH$ GONE!  [: s" crashed" ENDED ;] PARTING
       DETACH-REPLY$ GONE!  [: s" detached" EARLIER ;] PARTING
       CRASH-REPLY$ GONE!  [: s" crashed" EARLIER ;] PARTING
