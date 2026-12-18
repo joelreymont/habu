@@ -47,8 +47,8 @@
 \ unit that keeps no frame record is one the crash handler pushed when that
 \ unit faulted; the unit's own return address is in the cell above it.
 \
-\ A snapshot, taken by the hook when the live asked bytes pass 9/8 of their
-\ value at the last one and by the exit action, reads /proc/self/smaps and
+\ A snapshot, taken by the hook when the resident pages pass 9/8 of their
+\ count at the last one and by the exit action, reads /proc/self/smaps and
 \ tiles each mapping's Rss into containers, the kinds K-IMAGE to K-SHARED
 \ below. A mapping in the code region, the DATA window or anonymous memory is
 \ split by pagemap, read over the ranges PAGEMAP_SCAN finds present: a page
@@ -563,7 +563,8 @@ SCRATCH-VARIABLE PM-FD
 SCRATCH-VARIABLE REMAIN     \ the Rss of the mapping in hand not yet given
 SCRATCH-VARIABLE IMG-OFF    \ the image's path in the text, its length
 SCRATCH-VARIABLE IMG-LEN
-SCRATCH-VARIABLE SNAP-LIVE  \ the live asked bytes at the last snapshot
+SCRATCH-VARIABLE SNAP-RESIDENT  \ the last snapshot's Rss, in pages
+SCRATCH-VARIABLE STATM-FD   \ /proc/self/statm, open while recording
 SCRATCH-VARIABLE NAME-CAP   \ the names' area's bytes touched
 SCRATCH-VARIABLE NAME-END   \ the names' area's bytes written
 SCRATCH-VARIABLE RGN-CAP    \ the scan area's bytes touched
@@ -963,11 +964,17 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
 : SMAPS-Z ( -- ^u8 ) s\" /proc/self/smaps\z" STR:DATA ;
 : STATUS-Z ( -- ^u8 ) s\" /proc/self/status\z" STR:DATA ;
 : PAGEMAP-Z ( -- ^u8 ) s\" /proc/self/pagemap\z" STR:DATA ;
+: STATM-Z ( -- ^u8 ) s\" /proc/self/statm\z" STR:DATA ;
+
+\ The process's resident pages, statm's second field. Its pread overwrites
+\ the text, which holds nothing between snapshots.
+: RESIDENT ( -- n )
+   STATM-FD @  0 TXT >BYTES  256  0 OS-FILE:PREAD  1 < if NO-PROC then
+   0 SKIP-FIELD READ-DEC ;
 
 \ Reads the process's mappings and their pages, and writes the containers
 \ that tile its Rss and each node's owned resident bytes.
 : SNAPSHOT ( -- )
-   H-LIVE F-CELL @ SNAP-LIVE !
    TABLES  RES EMPTY
    VMAS VMA-CAP @  NVMA @ 2 * VMA-BYTES * ROOM VMA-CAP !
    CONS CON-CAP @  NCON @ 2 * CON-BYTES * ROOM CON-CAP !
@@ -979,10 +986,12 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    IMAGE
    0  NVMA @ 0 ?do i TILE  i 2 cells V@ + loop {: rss:n :}
    PM-FD @ OS-FILE:CLOSE
+   rss PAGE @ / SNAP-RESIDENT !
    rss hwm WRITE-SNAP ;
 
-\ A snapshot is due once the live asked bytes pass 9/8 of the last one's.
-: DUE? ( -- bool ) H-LIVE F-CELL @  SNAP-LIVE @ 9 * 8 /  > ;
+\ 9/8 keeps the peak record at least 8/9 of the most resident pages any
+\ event saw.
+: DUE? ( -- bool ) RESIDENT  SNAP-RESIDENT @ 9 * 8 /  > ;
 
 : RECORD ( n n n n n n n n n n -- )
    {: kind:n a0:n a1:n a2:n a3:n a4:n a5:n ans:n ret:n fp:n :}
@@ -1059,6 +1068,9 @@ public
    WORK-RESERVE RESERVE {: wk:n :}
    ix -1 =  sp -1 = or  wk -1 = or if FULL then
    f FBASE !  fd FD-N !  FILE-STEP FSIZE !  ix IBASE !  sp SBASE !  wk WBASE !
+   STATM-Z OS-FILE:OPEN-RD {: sm:n :}
+   sm 0< if NO-PROC then
+   sm >FD FD:FD-CLOEXEC!  sm STATM-FD !
    PMBUF PM-BYTES TOUCH
    RGNS 0 PAGE @ ROOM RGN-CAP !
    SCAN-CHECK

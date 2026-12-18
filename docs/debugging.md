@@ -445,10 +445,9 @@ message saying which.
 
 `hb --memory-profile FILE` before `--load` or the program records, on Linux,
 each map-anon, mmap, munmap, mremap, calloc, realloc and free with the words
-that called it into FILE, and snapshots the resident pages when the live asked
-bytes pass 9/8 of the last snapshot's and at exit. A program killed for memory
-leaves FILE as it was at its last event. Print it with the hb that ran the
-program:
+that called it into FILE, and snapshots of the resident pages. A program killed
+for memory leaves FILE as it was at its last event. Print it with the hb that
+ran the program:
 
 ```
 bin/hb --memory-profile /tmp/prog.prof --load prog.f

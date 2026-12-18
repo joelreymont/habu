@@ -6,12 +6,14 @@
 \ named again for the word laid over it (test/fixtures/memory-profile/rewind.f).
 \ A snapshot gives a word the pages it wrote, even those of a mapping whose
 \ start a cell holds, and a forked child's shared pages their own container
-\ (test/fixtures/memory-profile/shared.f). The address-cell index and entries
-\ that marking cells maps are the marking word's until a later word's marks
-\ replace them (test/fixtures/memory-profile/index.f). A mapping written page by
-\ page keeps its pages at the last snapshot when the kernel merges it with one
-\ written every other page before it, whose runs fill PAGEMAP_SCAN's kernel
-\ buffer (test/fixtures/memory-profile/sparse.f). tools/memory-report.f prints the
+\ (test/fixtures/memory-profile/shared.f), and the peak snapshot the pages a
+\ word wrote between two events (test/fixtures/memory-profile/peak.f). The
+\ address-cell index and entries that marking cells maps are the marking
+\ word's until a later word's marks replace them
+\ (test/fixtures/memory-profile/index.f). A mapping written page by page keeps
+\ its pages at the last snapshot when the kernel merges it with one written
+\ every other page before it, whose runs fill PAGEMAP_SCAN's kernel buffer
+\ (test/fixtures/memory-profile/sparse.f). tools/memory-report.f prints the
 \ ended and the killed run's files, a take's owners past two generic words as
 \ its callers, a buffer's grower past the words that run DYNAMIC-STORAGE's
 \ quotation as its caller, and rejects one whose container no longer sums to
@@ -240,6 +242,13 @@ variable BUF
    s" the pages a forked child shares are named so" T-LABEL
    112 AT 13 s" " HELD-BY 8192 >= TTRUE ;
 
+\ Pages written with no event until the next call are in the peak snapshot.
+: PEAKED ( str -- ) {: dir:str :}
+   dir s" peak.prof" s" test/fixtures/memory-profile/peak.f" PROFILED
+   s" peak's status" T-LABEL  0 T=
+   s" the peak snapshot gives the written 64 MB to their word" T-LABEL
+   120 AT 10 s" MEMORY-PROFILE-PEAK:WRITE-PAGES" HELD-BY $4000000 T= ;
+
 $40000 constant OUT-CAP
 $4000 constant ERR-CAP
 create OUT OUT-CAP allot
@@ -352,8 +361,8 @@ variable ERR-U
    T-RESET
    CAP MEM-ALLOC-PTR >N BUF !
    s" memory-profile" FS:MKTEMP-DIR {: dir:str :}
-   dir ENDS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir REPORTED
-   dir INDEXED  dir SPARSE
+   dir ENDS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir PEAKED
+   dir REPORTED  dir INDEXED  dir SPARSE
    dir FS:REMOVE-TREE
    T-REPORT ;
 
