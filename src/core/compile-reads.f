@@ -183,11 +183,9 @@ public
 
 \ Marks a recording incomplete: a read on a thread whose DATA holds a TCB (a
 \ task's or a callback's), one whose path it cannot name, or a process start.
-\ It ends in `exit`, so though it branches it stays a call.
 : MISS ( -- )
    STATUS @ ST-RECORDING = if
-      ST-RECORDING ST-MISSED STATUS atomic-cas drop then
-   exit ;
+      ST-RECORDING ST-MISSED STATUS atomic-cas drop then ; keep-call
 
 : MISSED? ( -- bool ) STATUS @ ST-MISSED = ;
 
