@@ -282,7 +282,7 @@ variable KERNEL-N                    \ the kernel routines this link added
 \ Sizes WLINK's image and hands it the copy's touched pages; the copy is a
 \ fresh anonymous mapping, as the image is.
 : IMAGE+ ( -- )
-   DATA-IMAGE-LEN {: u:n :}
+   DATA-LEN {: u:n :}
    u WLINK:DATA-SIZE!
    HEAP:ALLOCATOR 0 [type] n VEC:NEW {: v:^ :}
    [: 0 COPY-AT u v OS-MEMORY:TOUCHED+

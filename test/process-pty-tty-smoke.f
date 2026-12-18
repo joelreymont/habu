@@ -105,7 +105,7 @@ TYPED-VARIABLE STEP-BYTES ^VEC:vector<u8>   \ RUN's, emptied for every read
 \ byte older than the next line can answer a wait on it -- the boot banner ends
 \ in " ok" and a prompt, and the echo of a line carries prompts of its own. A
 \ fresh child has echoed nothing, so its first prompt is its own and the head
-\ is ANYWHERE$ (test/repl-address-cell-rollback.f PROMPT waits the same way).
+\ is ANYWHERE$ (test/repl-line-rollback.f PROMPT waits the same way).
 : SETTLE ( process-pty-handle str -- process-pty-handle )
    PROMPT-AFTER! BUF-CLEAR ;
 

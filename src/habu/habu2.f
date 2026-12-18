@@ -1540,8 +1540,7 @@ MARK-NOTES 16 cells + constant MARK-FRAME-BYTES
 : MARK-SAVE ( -- )
    SP SP MARK-FRAME-BYTES SUBI,
    18 0 ?do i SP i cells STR, loop
-   31 SP 200 STR,  31 SP MARK-NOTED STR,
-   16 DATA-VA LIT64,  16 SP 184 STR, ;
+   31 SP 200 STR,  31 SP MARK-NOTED STR, ;
 
 : MARK-RESTORE ( -- )
    18 0 ?do i SP i cells LDR, loop
@@ -1588,8 +1587,8 @@ MARK-NOTES 16 cells + constant MARK-FRAME-BYTES
    30 SP MARK-LR LDR,
    none LBL, ;
 
-\ x16 = the table's base from SP+184: DATA-VA, never a task's x20, or the open
-\ image's base for a cell inside it. SYS, clobbers x16: reload after each.
+\ x16 = the table's base from SP+184, the open image's base. SYS, clobbers
+\ x16: reload after each.
 : MARK-HEADER ( -- )
    16 SP 184 LDR,
    4 RELOC:XTCELL-N-CELL LIT64, 4 16 4 ADD, ;
@@ -1722,13 +1721,12 @@ MARK-NOTES 16 cells + constant MARK-FRAME-BYTES
 
 \ (MARK) spans [LMARK, end) as one sealed record: xt!'s direct BL lands on its entry.
 : EMIT-MARK ( -- )
-   LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL
-   {: common:label lookup:label full:label band:label kind:label
+   LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL
+   {: common:label lookup:label full:label kind:label
       ret:label shape:label mapped:label ready:label grow:label copy:label
       copied:label publish:label rebuild:label hit:label missing:label :}
-   LBL LBL LBL LBL LBL LBL LBL
-   LBL LBL
-   {: end:label one:label inband:label store:label room:label resume:label
+   LBL LBL LBL LBL LBL LBL LBL LBL
+   {: end:label one:label store:label room:label resume:label
       double:label held:label done:label :}
    s" (MARK)" LMARK LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LMARK LABEL@ LBL, MARK-SAVE
@@ -1743,25 +1741,17 @@ MARK-NOTES 16 cells + constant MARK-FRAME-BYTES
    15 RELOC:XTCELL-DATA-TAG LIT64,
    \ x9 = the cell, unchanged on return; x15 = its kind.
    common LBL,
-   LBL {: host:label :}
-   6 XREG-RBASE BOOT:IMAGE-BASE-CELL LDR,  6 host CBZ,      \ x6 = the image's base
-   9 6 CMP,  C-CC host BCOND,
-   7 DATA-SIZE LIT64,  7 6 7 ADD,  9 7 CMP,  C-CS host BCOND,
+   \ Only a cell whole in the open image is declared, since only an image is
+   \ saved: any other declaration, or a request for its room, does nothing.
+   6 XREG-RBASE BOOT:IMAGE-BASE-CELL LDR,  6 done CBZ,      \ x6 = the image's base
+   12 9 6 SUB,  7 RELOC:XTCELL-OFF-MAX LIT64,  12 7 CMP,  C-HI done BCOND,
    6 SP 184 STR,
-   host LBL,
    MARK-HEADER
-   \ A cell outside DATA and the open image stops the process: a dropped entry
-   \ would leave a stale address in a saved image.
    \ A request makes no room for a count, read unsigned, of more cells than the data space holds from its cell on: no allot of that many cells succeeds, so no mark could use the room.
-   12 9 16 SUB,
    6 SP 200 LDR, 6 held CBZ,
-      6 DATA-SIZE LIT64, 12 6 CMP, C-HI done BCOND,
-      6 6 12 SUB, 6 6 3 LSRI,
+      6 DATA-SIZE LIT64, 6 6 12 SUB, 6 6 3 LSRI,
       7 SP 80 LDR, 7 6 CMP, C-HI done BCOND,
-      inband B,
    held LBL,
-   6 RELOC:XTCELL-OFF-MAX LIT64, 12 6 CMP, C-HI band BCOND,
-   inband LBL,
    MARK-LOCK
    6 4 ADDRESS-CELLS:MAGIC-FIELD LDR,
    7 ADDRESS-CELLS:MAGIC LIT64, 6 7 CMP, C-NE shape BCOND,
@@ -1879,8 +1869,6 @@ MARK-NOTES 16 cells + constant MARK-FRAME-BYTES
       9 -9855 A64ICODE:LIT64,  CRASH:LFAULTREC A64ICODE:LABEL@ A64ICODE:B,
    shape A64ICODE:LBL,
       s" E-XTCELL habu: invalid address-cell storage header" EXIT-STATUS:ADDRESS-CELL CRASH:DIE-LINE,
-   band A64ICODE:LBL,
-      s" E-XTBAND habu: address cell out of range" EXIT-STATUS:ADDRESS-CELL CRASH:DIE-LINE,
    kind A64ICODE:LBL,
       s" E-XTKIND habu: address cell kind mismatch" EXIT-STATUS:ADDRESS-CELL CRASH:DIE-LINE,
    ret A64ICODE:LBL, MARK-UNLOCK  MARK-REPORT
@@ -1895,9 +1883,9 @@ MARK-NOTES 16 cells + constant MARK-FRAME-BYTES
    A G-POP
    LSCRATCHMARK LABEL@ BL, ;
 
-\ cell-mark-room ( ^a n -- ): the table that holds the cell ^a takes n more
-\ declarations without growing, or throws E-XTCELL-GROW with its entries as
-\ they were. Nothing holds the room: a declaration made since uses it. A
+\ cell-mark-room ( ^a n -- ): the open image's table, when ^a lies in it, takes
+\ n more declarations without growing, or throws E-XTCELL-GROW with its entries
+\ as they were. Nothing holds the room: a declaration made since uses it. A
 \ count the data space cannot hold from ^a on, a negative one too, asks for
 \ none.
 : BCELLMARKROOM ( -- )

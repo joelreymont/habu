@@ -5138,8 +5138,7 @@ EXPORT CHECK:PLACE-FACTS
    FILE-HELD @ PLACE-FACTS ;
 
 \ ---- the open ------------------------------------------------------------------
-\ Installed while IMAGE-BASE-CELL is 0, so its xt! stores reach hb's own cells.
-\ Installing again adds no address-cell entry: EMIT-MARK keeps one entry per cell.
+\ Installed while IMAGE-BASE-CELL is 0, so its xt! stores reach hb's own cells and declare none.
 : INSTALL-LOOP ( -- )
    INTERPRETER:INSTALL-EVALUATE
    INTERPRETER:INSTALL-CREATE ;

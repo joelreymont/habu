@@ -14,7 +14,6 @@ require src/lib/fs.f
 require src/lib/span.f
 require src/habu/verify-source.f
 require src/habu/layout.f
-require src/habu/address-cells.f
 
 E-LAYOUT-BOUNDS constant E-STORAGE-BOUNDS
 
@@ -246,29 +245,14 @@ PTR-VARIABLE TS-DP
    s" R5 ( tsk -- ) TSV !" CHECK-QUIET-CANDIDATE! -1 T=
    s" R6 ( -- tsk ) TSV @" CHECK-QUIET-CANDIDATE! -1 T= ;
 
-\ Declaration, including a null cell, owns the relocation entry. Ordinary cells
-\ must not gain the code kind, and a later store must reuse the declared entry.
-: TS-ADDRESS-N ( -- n ) ADDRESS-CELLS:LIVE-SPAN nip ;
-
-TS-ADDRESS-N constant TS-BEFORE-QUOT
 TYPED-VARIABLE TS-CALLBACK [ n -- n ]
-TS-ADDRESS-N TS-BEFORE-QUOT - constant TS-QUOT-N
-TS-ADDRESS-N constant TS-BEFORE-QUOTS
-3 TYPED-BUFFER TS-CALLBACKS [ n -- n ]
-TS-ADDRESS-N TS-BEFORE-QUOTS - constant TS-QUOTS-N
-TS-ADDRESS-N constant TS-BEFORE-NUMBER
-TYPED-VARIABLE TS-NUMBER n
-TS-ADDRESS-N TS-BEFORE-NUMBER - constant TS-NUMBER-N
 
 : TS-STORE-CALLBACK ( -- ) [: 1 + ;] TS-CALLBACK ! ;
 
 : TS-SECTION-QUOT-DECLARATION ( -- )
-   s" typed quotation storage declares every zero code cell" T-LABEL
-   TS-QUOT-N 1 T= TS-QUOTS-N 3 T= TS-NUMBER-N 0 T=
+   s" typed quotation storage starts zero and runs the quotation stored" T-LABEL
    TS-CALLBACK BYTE-VIEW CELL-VIEW @ 0 T=
-   TS-ADDRESS-N {: before:n :}
    TS-STORE-CALLBACK
-   TS-ADDRESS-N before T=
    41 TS-CALLBACK @ execute 42 T= ;
 
 : RUN ( -- )

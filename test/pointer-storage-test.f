@@ -4,7 +4,6 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/habu/verify-source.f
-require src/habu/address-cells.f
 
 package POINTER-STORAGE-TEST
 
@@ -46,8 +45,6 @@ SCRATCH-VARIABLE SCR-CELL
 
 variable FILL-STEP
 
-: ENTRIES ( -- n ) ADDRESS-CELLS:LIVE-SPAN nip ;
-
 \ Allots until a one-byte step no longer fits, then gives back room bytes.
 : FILL-DATA ( n -- ) {: room:n :}
    $100000 FILL-STEP !
@@ -56,14 +53,13 @@ variable FILL-STEP
    repeat
    room negate allot ;
 
-\ A table larger than the data left declares none of its cells.
+\ A table larger than the data left is rejected.
 : OVERSIZED-TABLE ( -- )
-   here NULL-PTR - {: start:n :}  ENTRIES {: before:n :}
+   here NULL-PTR - {: start:n :}
    4096 FILL-DATA
    [: s" 1024 PERSISTED-PTR-U8-TABLE OVERSIZED" evaluate-closed ;] catch {: rc:n :}
    start here NULL-PTR - - allot
-   rc E-DATA-SPACE T=
-   ENTRIES before T= ;
+   rc E-DATA-SPACE T= ;
 
 : VERIFY-EFFECT ( -- )
    [: s" PTR-VARIABLE VS-PTR : VS-ADDR ( -- ^^n ) VS-PTR ;" VERIFY:SOURCE-BUF ;]

@@ -30,8 +30,10 @@
 \ first token buffers is named by that whole text. A program that requires
 \ src/lib/c2-memory.f builds cold and warm to the same image and copies a byte
 \ into owned bytes, and one whose definition ticks a C2-MEM scoped entry is
-\ rejected. A program keeping more address-cell entries than the band holds
-\ builds cold and warm to the same image and runs a quotation the build stored.
+\ rejected. A program whose build declares more address cells than the band
+\ holds builds cold and warm to the same image and runs a quotation the build
+\ stored and a defer it stored twice; while it builds, each typed and layout
+\ definer's cells hold the kind it declares.
 \ A build whose out root lies under a file stops with status 74 and the root's
 \ record.
 
@@ -676,20 +678,21 @@ PATH-CAP BUFFER: PATH
    CMD:OUT$ S\" bitem-c2-bytes: a\n" STR:= TTRUE
    rc 0 T= ;
 
-: CAP-BUILD ( CMD:command str -- CMD:command bool ) {: prog:str :}
-   s" test/fixtures/build-items/cap-grown.f" s" cap-grown" prog BUILD
+: CELLS-BUILD ( CMD:command str -- CMD:command bool ) {: prog:str :}
+   s" test/fixtures/build-items/cells.f" s" cells" prog BUILD
    0 SHOW {: rc:n :}
    rc 0 T=  rc 0= ;
 
-\ A program keeping more address-cell entries than the band holds runs with
-\ them relocated.
-: CAP-GROWN ( CMD:command -- CMD:command )
-   s" cap-grown-cold" CAP-BUILD 0= if exit then
-   s" cap-grown-warm" CAP-BUILD 0= if exit then
-   s" cap-grown-cold" s" cap-grown-warm" SAME-PROGS
-   CMD:RESET  s" cap-grown-cold" IN$ TIME:FOREVER CMD:RUN-OUTCOME
+\ The program runs with its cells relocated; 111100202 is the kinds cells.f
+\ reads: three quotation cells and the variable's as xt, the number's none, each
+\ pair's u32 cell none and its pointer cell data.
+: BUILT-CELLS ( CMD:command -- CMD:command )
+   s" cells-cold" CELLS-BUILD 0= if exit then
+   s" cells-warm" CELLS-BUILD 0= if exit then
+   s" cells-cold" s" cells-warm" SAME-PROGS
+   CMD:RESET  s" cells-cold" IN$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N 0 SHOW {: rc:n :}
-   CMD:OUT$ S\" 42\n-1\n" STR:= TTRUE
+   CMD:OUT$ S\" 42\n7\n111100202\n" STR:= TTRUE
    rc 0 T= ;
 
 \ The build's own C2-MEM entries are scoped entries too.
@@ -712,7 +715,7 @@ PATH-CAP BUFFER: PATH
    rc 74 T= ;
 
 : CHECKS ( -- )
-   [: STORED C2-BYTES CAP-GROWN TICK OUT-UNDER-FILE ;] CMD:WITH-COMMAND ;
+   [: STORED C2-BYTES BUILT-CELLS TICK OUT-UNDER-FILE ;] CMD:WITH-COMMAND ;
 : REMOVE ( -- ) DIR$ FS:REMOVE-TREE ;
 
 public

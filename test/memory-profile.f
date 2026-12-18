@@ -7,12 +7,10 @@
 \ A snapshot gives a word the pages it wrote, even those of a mapping whose
 \ start a cell holds, and a forked child's shared pages their own container
 \ (test/fixtures/memory-profile/shared.f), and the peak snapshot the pages a
-\ word wrote between two events (test/fixtures/memory-profile/peak.f). The
-\ address-cell index and entries that marking cells maps are the marking
-\ word's until a later word's marks replace them
-\ (test/fixtures/memory-profile/index.f). A mapping written page by page keeps
-\ its pages at the last snapshot when the kernel merges it with one written
-\ every other page before it, whose runs fill PAGEMAP_SCAN's kernel buffer
+\ word wrote between two events (test/fixtures/memory-profile/peak.f). A
+\ mapping written page by page keeps its pages at the last snapshot when the
+\ kernel merges it with one written every other page before it, whose runs fill
+\ PAGEMAP_SCAN's kernel buffer
 \ (test/fixtures/memory-profile/sparse.f). A live heap block's bytes on
 \ written pages are its word's, not anonymous memory no call holds, and so are
 \ those of blocks that share pages in the brk heap
@@ -407,16 +405,6 @@ HB-TARGET-X86-64? [if]
       else drop nip 0 swap then
    loop nip ;
 
-\ (MARK)'s mappings of the address-cell index and its entries are recorded
-\ under the word whose marks made them, and leave it when a later word's
-\ marks replace them.
-: INDEXED ( str -- ) {: dir:str :}
-   dir s" index-release.prof" s" test/fixtures/memory-profile/index-release.f" PRINTED
-   {: held:n :}
-   s" RELEASE's mappings" T-LABEL  held 0 T<>
-   s" MEMORY-PROFILE-INDEX:BUILD" 0 SEES
-   s" MEMORY-PROFILE-INDEX:RELEASE" held SEES ;
-
 : REQUIRED ( str -- ) {: dir:str :}
    dir s" require.prof" s" test/fixtures/memory-profile/require.f" PROFILED
    s" require's status" T-LABEL  0 T= ;
@@ -545,7 +533,7 @@ $10000 constant GRAIN                 \ USIGS-GRAIN
    CAP MEM-ALLOC-PTR >N BUF !
    s" memory-profile" FS:MKTEMP-DIR {: dir:str :}
    dir ENDS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir PEAKED
-   dir REPORTED  dir INDEXED  dir SPARSE  dir BLOCKED  dir POOLED  dir REQUIRED  dir SMALL
+   dir REPORTED  dir SPARSE  dir BLOCKED  dir POOLED  dir REQUIRED  dir SMALL
    dir UNMAPPED  dir FILED
    dir FS:REMOVE-TREE
    T-REPORT ;

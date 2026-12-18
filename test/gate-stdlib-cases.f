@@ -1317,20 +1317,12 @@ SUITE definition-name
    test/definition-name.f
 ;SUITE
 
-SUITE address-cell-rollback
-   test/address-cell-rollback.f
+SUITE allot-text-cut
+   test/allot-text-cut.f
 ;SUITE
 
 SUITE load-rollback-types
    test/load-rollback-types.f
-;SUITE
-
-SUITE address-cell-cap-grown
-   test/address-cell-cap-grown.f
-;SUITE
-
-SUITE address-cell-storage-oom
-   test/address-cell-storage-oom.f
 ;SUITE
 
 SUITE catch-frame
@@ -1859,8 +1851,8 @@ SUITE type-match
    test/type-match-suite.f
 ;SUITE
 
-SUITE repl-address-cell-rollback
-   test/repl-address-cell-rollback.f
+SUITE repl-line-rollback
+   test/repl-line-rollback.f
 ;SUITE
 
 \ The open-definition PTY fixture starts and reaps one engine child per case.

@@ -70,7 +70,6 @@ variable LBUF-BYTES
    cellsn LBUF-N-MAX CELL / > if 0 LBUF-FALSE exit then
    cellsn cells LBUF-TRUE ;
 
-EXPORT BOOT:data-base
 EXPORT BOOT:ptr-cell-mark
 EXPORT BOOT:cell-mark-room
 EXPORT BOOT:xt!
@@ -455,12 +454,10 @@ private
 \ The accessor reads the region cell on every access, so an index survives
 \ NAME-BIND and NAME-GROW; a pointer an accessor answered dangles across them.
 
-\ Retiring a moved column clears its old cells' declarations and bytes after
-\ the new region is published.
+\ Retiring a moved column zeroes its old cells after the new region is published.
 : LDEFER-RETIRE ( ^n n n ^n -- ) {: oldbase:^ oldcap:n wc:n cb:^ :}
    oldcap 0= if exit then
    oldbase cb REGION@ = if exit then
-   oldbase BYTE-VIEW data-base BYTE-VIEW - oldcap wc * cells ADDRESS-CELLS:REMOVE-SPAN
    oldbase oldcap wc * cells LBUF-ZERO ;
 
 public

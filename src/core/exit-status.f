@@ -24,7 +24,7 @@ public
 88 constant IMAGE-BOUNDS        \ a write past the image buffer
 89 constant INTERNAL            \ a defect in Habu: an invariant failed, or a table no program fills is full
 90 constant FULL                \ the program filled a fixed space
-96 constant ADDRESS-CELL        \ an address-cell table is malformed: header, offset or kind
+96 constant ADDRESS-CELL        \ an address-cell table is malformed: header or kind
 99 constant PROF-LIMIT          \ the profiler reached its sample limit and printed its report
 102 constant STACK-BOUNDS       \ a physical VM stack access exceeds its active allocation
 \ A callback thunk has no catch frame above it: a rejected callback, or an FFI call

@@ -1,10 +1,11 @@
-\ Exercise the tty line boundary, not evaluate-closed's separate recovery.
+\ A failed REPL line rolls back at the tty line boundary, not through
+\ evaluate-closed's separate recovery.
 require src/lib/test/assert.f
 require src/lib/pty-harness.f
 require src/lib/engine-candidate.f
 require src/lib/test/ending.f
 
-package REPL-CELL-TEST
+package REPL-LINE-ROLLBACK
 using PTY-HARNESS
 
 \ The first prompt of a fresh child is the only one a plain wait may take: after
@@ -24,26 +25,7 @@ using PTY-HARNESS
    ENGINE-CANDIDATE:PATH$ BUF$ s" " oc 0 T-ENDING-EXITED=
    CLOSE-MASTER ;
 
-: KEPT-CASE ( str str -- ) {: bad:str next:str :}
-   ENGINE-CANDIDATE:PATH$ SPAWN-ON-PTY PROMPT
-   s" require test/repl-address-cell-probe.f" STEP
-   s" REPL-CELLS:SAVE" STEP
-   BUF-CLEAR bad SEND-LINE
-   s" error[E-UNDEFINED]" s" `NOSUCH-WORD`" WAIT-AFTER TTRUE
-   s" `NOSUCH-WORD`" PROMPT-AFTER
-   s" REPL-CELLS:KEPT" STEP
-   s" cells-kept-pass" IN-BUF? {: kept:bool :}
-   kept TTRUE
-   \ A failed precondition is already red: a later cell count would only
-   \ obscure it.
-   kept if
-      next STEP
-      s" REPL-CELLS:ADDED" STEP
-      s" cells-added-pass" IN-BUF? TTRUE
-   then
-   STOP ;
-
-\ A failed line's definition loses its name, which redefines as a new address cell, and
+\ A failed line's definition loses its name, which can be defined again, and
 \ the variable it claimed stays claimed: the next one lies two cells below PA.
 : FAILED-LINE-CASE ( -- )
    ENGINE-CANDIDATE:PATH$ SPAWN-ON-PTY PROMPT
@@ -73,12 +55,6 @@ using PTY-HARNESS
 : RUN ( -- )
    T-RESET
    FAILED-LINE-CASE
-   s" defer FAILED ( -- n ) NOSUCH-WORD"
-   s" PERSISTED-PTR-VARIABLE AFTER" KEPT-CASE
-   s" TYPED-VARIABLE FAILED [ n -- n ] NOSUCH-WORD"
-   s" PERSISTED-PTR-VARIABLE AFTER" KEPT-CASE
-   s" PERSISTED-PTR-VARIABLE FAILED NOSUCH-WORD"
-   s" defer AFTER ( -- n )" KEPT-CASE
    T-REPORT ;
 RUN
 ;using

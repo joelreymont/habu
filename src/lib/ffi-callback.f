@@ -37,7 +37,6 @@ require src/lib/string.f
 require src/lib/codegen.f
 require src/lib/ffi-abi.f
 require src/lib/task.f
-require src/habu/address-cells.f
 require src/habu/data-floor.f
 
 package FFI-CB
@@ -121,13 +120,10 @@ CAST: >ENTRY-XT ( n -- [ -- ] )
    size allot
    start ;
 
-\ Declarations precede task execution. Once the new table is published, old
-\ slots are unreachable; clear their address cells and stored values so
-\ the image scanner does not read former numeric fallback fields bytewise.
+\ Once the new table is published, old slots are unreachable; zero them, so a
+\ build relocates a still-declared old slot to 0.
 : RETIRE-TABLE ( ^u8 n -- ) {: old:^ cap:n :}
    cap 0= if exit then
-   old BYTE-VIEW data-base BYTE-VIEW - cap SLOT-BYTES *
-      ADDRESS-CELLS:REMOVE-SPAN
    cap SLOT-BYTES * CELL / 0 ?do 0 old i cells + CELL-VIEW ! loop ;
 
 : GROW ( -- )

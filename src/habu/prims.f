@@ -460,13 +460,12 @@ EPRIM: char+  PE-N PE-IN  PE-N PE-OUT REF PRIM-REF:CHAR-STEP EPRIM;
 
 EPRIM: @          PE-PTR-A PE-IN  PE-A PE-OUT EPRIM;
 EPRIM: !          PE-A PE-IN PE-PTR-A PE-IN EPRIM;
-\ `xt!` is `!` plus the declaration that the cell holds a code address. No type-variable kind admits
+\ `xt!` is `!` plus, while a build has an image open and the cell lies in it, the declaration that the cell holds a code address. No type-variable kind admits
 \ only quotations, so into an integer cell it type-checks and the loader would shift the integer.
 EPPRIM: BOOT xt!        PE-A PE-IN PE-PTR-A PE-IN EFIXED-ABI ECLOSE-PRIVATE
 EPPRIM: BOOT ptr-cell-mark PE-PTR-A PE-IN ECLOSE-PRIVATE
 EPPRIM: BOOT scratch-cell-mark PE-PTR-A PE-IN ECLOSE-PRIVATE
-\ cell-mark-room makes room in the table that holds the cell for n more
-\ declarations, or throws E-XTCELL-GROW.
+\ cell-mark-room makes room in the open image's table, when the cell lies in it, for n more declarations, or throws E-XTCELL-GROW.
 EPPRIM: BOOT cell-mark-room PE-PTR-A PE-IN PE-N PE-IN ECLOSE-PRIVATE
 \ ptr-cell! is xt!'s store for a cell that holds a DATA pointer: it writes the
 \ value and declares the cell as ptr-cell-mark declares it.

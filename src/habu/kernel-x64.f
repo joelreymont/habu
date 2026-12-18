@@ -3069,16 +3069,15 @@ MARK-NOTES 4 4 * CELL * + constant MARK-FRAME
 : MARK-BODY, ( -- )
    X64CODE:LBL {: start:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
-   X64CODE:LBL X64CODE:LBL
-   X64CODE:LBL X64CODE:LBL
-   {: request:label enter:label inband:label one:label store:label
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: request:label enter:label one:label store:label
       room:label rebuilt:label grown:label held:label none:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
-   X64CODE:LBL X64CODE:LBL
+   X64CODE:LBL
    {: finish:label shape:label mapped:label ready:label lookup:label
       hit:label missing:label rebuild:label grow:label release:label
-      discard:label full:label band:label kind:label :}
+      discard:label full:label kind:label :}
    start LABEL>N MARK-CELL !
    s" (MARK)" start LABEL>N request LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    s" (MARK-ROOM)" request LABEL>N finish LABEL>N ENGINE-PRIMS:HELPER-REGISTER
@@ -3094,30 +3093,22 @@ MARK-NOTES 4 4 * CELL * + constant MARK-FRAME
    enter X64CODE:LBL,
    RDX RSP MARK-CALLER MOV-STORE,
    RAX ZERO-REG,  RAX RSP MARK-NOTED MOV-STORE,
-   X64CODE:LBL {: selected:label :}
-   RAX SHARED-DATA,
-   RCX BOOT:IMAGE-BASE-CELL CELL@,
-   RCX RCX ASM-SINK ENC-TEST-RR  C-E selected JCC,
-   RDX RDI ASM-SINK ENC-MOV-RR  RDX RCX ASM-SINK ENC-SUB-RR
-   R8 FIXED-LAYOUT:DATA-SIZE IMM64,
-   RDX R8 ASM-SINK ENC-CMP-RR  C-AE selected JCC,
-   RAX RCX ASM-SINK ENC-MOV-RR
-   selected X64CODE:LBL,
+   \ Only a cell whole in the open image is declared, since only an image is
+   \ saved: any other declaration, or a request for its room, does nothing.
+   RAX BOOT:IMAGE-BASE-CELL CELL@,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E none JCC,
    RAX RSP MARK-BASE MOV-STORE,
    RDI RAX ASM-SINK ENC-SUB-RR
+   RCX FIXED-LAYOUT:DATA-SIZE CELL - IMM64,
+   RDI RCX ASM-SINK ENC-CMP-RR  C-A none JCC,
    \ A request makes no room for a count, read unsigned, of more cells than the data space holds from its cell on: no allot of that many cells succeeds, so no mark could use the room.
    RCX RSP MARK-ROOM MOV-LOAD,
    RCX RCX ASM-SINK ENC-TEST-RR  C-E held JCC,
    RAX FIXED-LAYOUT:DATA-SIZE IMM64,
-   RDI RAX ASM-SINK ENC-CMP-RR  C-A none JCC,
    RAX RDI ASM-SINK ENC-SUB-RR
    RAX 3 >IMM8 ASM-SINK ENC-SHR-RI8
    RAX RSP MARK-NEED MEM-OFF ASM-SINK ENC-CMP-RM  C-B none JCC,
-   inband JMP,
    held X64CODE:LBL,
-   RAX FIXED-LAYOUT:DATA-SIZE CELL - IMM64,
-   RDI RAX ASM-SINK ENC-CMP-RR  C-A band JCC,
-   inband X64CODE:LBL,
    RDI RSP MARK-KEY MOV-STORE,
    RSI RSP MARK-KIND MOV-STORE,
    MARK-LOCK,
@@ -3242,9 +3233,6 @@ MARK-NOTES 4 4 * CELL * + constant MARK-FRAME
    \ The die line's lr is the return into the row that called (MARK).
    shape X64CODE:LBL,
    s" E-XTCELL habu: invalid address-cell storage header" EXIT-STATUS:ADDRESS-CELL
-   X64CRASH:DIE-LINE-LEAVE,
-   band X64CODE:LBL,
-   s" E-XTBAND habu: address cell out of range" EXIT-STATUS:ADDRESS-CELL
    X64CRASH:DIE-LINE-LEAVE,
    kind X64CODE:LBL,
    s" E-XTKIND habu: address cell kind mismatch" EXIT-STATUS:ADDRESS-CELL

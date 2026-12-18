@@ -144,7 +144,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 
 
 \ A cell holding 0 holds no code address and is not listed. LIST, sorts the list
-\ and SORT-ENTRIES the copied entries by cell: neither follows the build's mark order.
+\ by cell: it does not follow the build's mark order.
 : LIST-ENTRY ( n -- )
    {: entry:n :}
    entry XT-ENTRY? 0= if exit then
@@ -188,14 +188,14 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    s" DATA-START" NATIVE:SYM {: start:n :}
    va s" DP-CEILING-OFF" NATIVE:SYM + {: end:n :}
    end AREA-BYTES - {: ceiling:n :}
-   va DATA-IMAGE-LEN + ceiling > if
+   va DATA-LEN + ceiling > if
       s" E-DATA-SPACE" REJECTION:OPEN
       s" main's task variables take " REJECTION:EMIT-STR  AREA-BYTES REJECTION:EMIT-U
       s"  bytes, more than the target's DATA leaves above the image's data" REJECTION:EMIT-STR
       REJECTION:HELP  s" claim fewer task-variable bytes" REJECTION:EMIT-STR
       EXIT-STATUS:REJECTED REJECTION:STOP
    then
-   va DATA-IMAGE-LEN +  s" DP-CELL" NATIVE:SYM HEADER!
+   va DATA-LEN +  s" DP-CELL" NATIVE:SYM HEADER!
    va start +  s" DP-FLOOR-CELL" NATIVE:SYM HEADER!
    end s" AREA-CELL" NATIVE:SYM HEADER!
    ceiling s" DP-CEILING-CELL" NATIVE:SYM HEADER!
@@ -207,8 +207,8 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    NATIVE:TEXT-VA LUNCAUGHT LABEL-OFFSET +  s" UNCGH-CELL" NATIVE:SYM HEADER!
    NATIVE:TEXT-VA LSIGH LABEL-OFFSET +  s" STUB-CELL" NATIVE:SYM HEADER!
    NATIVE:TEXT-VA KERNEL-END @ +  s" CODE-END-CELL" NATIVE:SYM HEADER!
-   \ The build's MARK left its own index mapping's address here; the target's
-   \ first MARK builds one from 0.
+   \ The build's MARK left its index mapping's address here, a host address no
+   \ image holds.
    0 ADDRESS-CELLS:INDEX-CELL COPY-AT LE:U64! ;
 
 
@@ -622,7 +622,7 @@ variable COPY-RUN-AT
    image MATCH RTARGET:image
       macho OF 0 COPY-N ['] NATIVE:U64, RUNS, ENDOF
       elf OF CARRIER-RUNS, ENDOF
-      pe OF CARRIER-RUNS,  DATA-IMAGE-LEN NATIVE:U64, ENDOF
+      pe OF CARRIER-RUNS,  DATA-LEN NATIVE:U64, ENDOF
       wasm OF s" Wasm" NO-WRITER ENDOF
    ;MATCH
    LIMAGE-END NATIVE:LABEL@ NATIVE:BIND

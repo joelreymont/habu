@@ -1282,9 +1282,10 @@ public
 \ A scratch pointer cell is a DATA-pointer entry that also carries bit 62: the
 \ link writes it as null and never reads it, so a reader that knows only bit 63
 \ treats it as a DATA pointer, never as an xt.
-\ The engine appends an identical declaration only once and rejects one cell
-\ declared with two kinds. ADDRESS-CELLS' header and inline boot entries use this
-\ band, then grow into mmap.
+\ Only the cells of the image a build has open are declared, in that image's
+\ table; an image saves none. The engine appends an identical declaration only
+\ once and rejects one cell declared with two kinds. ADDRESS-CELLS' header and
+\ first BOOT-CAP entries use this band, then grow into mmap.
 65536 constant XTCELL-CAP
 $8000000000000000 constant XTCELL-DATA-TAG
 $4000000000000000 constant XTCELL-SCRATCH-TAG
@@ -1297,8 +1298,8 @@ USE-BAND-END REGION 16 / + constant XTCELL-N-CELL        \ live count of used en
 XTCELL-N-CELL 8 + constant XTCELL-TABLE-OFF
 XTCELL-TABLE-OFF XTCELL-CAP cells + constant XTCELL-END
 
-\ The largest offset from DATA's base, or the open image's, at which a declared
-\ cell lies whole; a cell after byte-sized data from `allot` may be unaligned.
+\ The largest offset from the open image's base at which a declared cell lies
+\ whole; a cell after byte-sized data from `allot` may be unaligned.
 DATA-SIZE 8 - constant XTCELL-OFF-MAX
 
 ;package

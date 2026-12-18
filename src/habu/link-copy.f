@@ -1,7 +1,7 @@
 \ link-copy.f - the data a program reaches and the link's copy of the open
 \ space: REACH-DATA marks the units and address entries a stripped program reads
-\ and lays its data out; the copy is that data, its kept entries listed in cell
-\ order. A machine's writer gives each kept cell its image value.
+\ and lays its data out; the copy is that data, with no address-cell table. A
+\ machine's writer gives each kept cell its image value.
 \
 \ THE DATA A STRIPPED PROGRAM REACHES.
 \ A stripped program keeps the extents of the build's data it reaches: unit b,
@@ -38,11 +38,8 @@
 \ an interior address keeps its meaning. An address where data ends lies in its
 \ extent (above), so segments that touch may lie in different regions. The
 \ alignment bytes no unit holds are not laid. An address cell not read and a
-\ scratch cell hold zeros where they are laid, and the list names neither: a
-\ scratch entry only tells a link to write its cell zero, which this copy has
-\ done. The list lies in the band when it fits, else from the first cell past
-\ the data, where the image's data then ends. An engine's is the space as is,
-\ its list and header written as a stripped program's.
+\ scratch cell hold zeros where they are laid. An engine's is the space as is,
+\ its table band zeroed as a stripped program's.
 
 require src/core/exit-status.f
 require src/lib/le.f
@@ -50,7 +47,6 @@ require src/lib/sort.f
 require src/lib/vector.f
 require src/lib/os-memory.f
 require src/habu/layout.f
-require src/habu/address-cells.f
 require src/habu/intern.f
 require src/compiler/native/emission.f
 require src/compiler/native/shadow.f
@@ -87,8 +83,6 @@ DYNAMIC-BUFFER HELD-BY n             \ BY-START's files holding data, in order
 variable HELD-N
 DYNAMIC-BUFFER BY-EXT n              \ the BUILT-EXTS extents in data order
 variable CELLS-N                     \ the address entries UNITS saw
-variable KEPT-N                      \ the address entries the program keeps
-variable LIST-OFF                    \ the list's byte offset in the image's data
 DYNAMIC-BUFFER STR-AT n              \ the build's string bodies, ascending
 DYNAMIC-BUFFER STR-KEPT n            \ 1 once body k is kept
 variable STR-N
@@ -596,12 +590,6 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    ENGINE? @ if SPACE-DATA STR:LEN exit then
    LAID-END @ ;
 
-: IN-BAND? ( -- bool ) KEPT-N @ ADDRESS-CELLS:BOOT-CAP <= ;
-
-: DATA-IMAGE-LEN ( -- n )
-   IN-BAND? if DATA-LEN exit then
-   LIST-OFF @  KEPT-N @ cells + ;
-
 \ The segment holding the byte at v or ending at it, -1 for none.
 : SEG-OF ( n -- n )
    {: v:n :}
@@ -645,10 +633,8 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    ENGINE? @ if off exit then
    v LAID-OFFSET ;
 
-\ Address entry n's cell's offset in the image, and the entry with that offset.
+\ Address entry n's cell's offset in the image.
 : IMAGE-OFF ( n -- n ) ENTRY-OFF BASE@ + DATA-OFFSET ;
-: IMAGE-ENTRY ( n -- n )
-   dup RELOC:XTCELL-OFF-MASK invert and  swap IMAGE-OFF or ;
 
 
 : ENTRY-KEPT? ( n -- bool )
@@ -656,13 +642,6 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    ENGINE? @ if true exit then
    i CELL-READ @ 0= if false exit then
    CELL-ENTRIES drop i cells + @ SCRATCH-ENTRY? 0= ;
-
-\ The address entries the program keeps, and where their list lies.
-: PLACE-LIST ( -- )
-   0  CELL-ENTRIES nip 0 ?do i ENTRY-KEPT? if 1 + then loop  KEPT-N !
-   DATA-LEN CELL 1- +  CELL negate and
-   IN-BAND? if drop ADDRESS-CELLS:BOOT-OFF then
-   LIST-OFF ! ;
 
 : CELL-FITS ( n -- )
    {: off:n :}
@@ -684,7 +663,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    count 0 ?do i ENTRY-KEPT? if entries i cells + @ visit execute then loop ;
 
 
-: COPY-N ( -- n ) DATA-IMAGE-LEN CELL 1- + CELL / ;
+: COPY-N ( -- n ) DATA-LEN CELL 1- + CELL / ;
 : COPY-AT ( n -- ^u8 ) 0 COPY-CELLS BYTE-VIEW swap + ;
 
 \ The space's bytes [lo, hi) at the image offset at plus their distance
@@ -737,28 +716,11 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    loop ;
 
 
-\ The entry list's cell index in the copy.
-: LIST-AT ( -- n ) LIST-OFF @ CELL / ;
-
 \ Whether address entry i's cell lies in a live unit, whose bytes the image lays.
 : CELL-LAID? ( n -- bool )
    CELL-UNIT @ {: u:n :}
    u 0< if false exit then
    u UNIT-LIVE? ;
-
-\ The copy's header field at byte offset off from the count holds v.
-: HEADER-FIELD! ( n n -- )
-   RELOC:XTCELL-N-CELL + COPY-AT LE:U64! ;
-
-\ The copy's header names the list, mode 0. Past the band its cap is its count, so
-\ the target's next mark grows the table into a mapping rather than into the DP
-\ after the list.
-: COPY-HEADER ( -- )
-   KEPT-N @ 0 HEADER-FIELD!
-   LIST-OFF @ ADDRESS-CELLS:BASE-FIELD HEADER-FIELD!
-   IN-BAND? if ADDRESS-CELLS:BOOT-CAP else KEPT-N @ then
-   ADDRESS-CELLS:CAP-FIELD HEADER-FIELD!
-   0 ADDRESS-CELLS:MODE-FIELD HEADER-FIELD! ;
 
 \ The cell of the entry holds 0 in the copy.
 : ZERO-CELL ( n -- )
@@ -766,34 +728,20 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    off CELL-FITS
    0 off COPY-AT LE:U64! ;
 
-\ The copy lists only the kept entries, at their image offsets; a dropped entry's laid
-\ cell holds 0.
-: KEEP-LIST ( -- )
-   ADDRESS-CELLS:BOOT-OFF RELOC:XTCELL-END ZERO-COPY
-   LIST-AT
+\ The copy holds no address-cell table, and a dropped entry's laid cell holds 0.
+: CUT-CELLS ( -- )
+   RELOC:XTCELL-N-CELL RELOC:XTCELL-END ZERO-COPY
    CELL-ENTRIES {: entries:^ count:n :}
    count 0 ?do
-      entries i cells + @ {: entry:n :}
-      i ENTRY-KEPT? if
-         entry IMAGE-ENTRY over COPY-CELLS !  1 +
-      else
-         i CELL-LAID? if entry ZERO-CELL then
+      i ENTRY-KEPT? 0= if
+         i CELL-LAID? if entries i cells + @ ZERO-CELL then
       then
-   loop
-   drop  COPY-HEADER ;
-
-
-\ The copy's entries in cell order, not the build's mark order: the target's first
-\ MARK rebuilds the index HEADER-CELLS zeroes.
-: SORT-ENTRIES ( -- )
-   LIST-AT {: at:n :}
-   RELOC:XTCELL-N-CELL COPY-AT LE:U64@ {: n:n :}
-   n 0 > if at COPY-CELLS n [: ENTRY-OFF swap ENTRY-OFF swap < ;] SORT:SORT! then ;
+   loop ;
 
 
 : KEPT-COPY ( -- )
-   PLACE-LIST FILL-COPY
+   FILL-COPY
    ENGINE? @ 0= if CUT-HEADER-STRINGS then
-   KEEP-LIST SORT-ENTRIES ;
+   CUT-CELLS ;
 
 ;package

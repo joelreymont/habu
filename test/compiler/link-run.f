@@ -2,8 +2,8 @@
 \ tree's kernel object. One build stores each of four entries and writes a
 \ program for it: LR-HI prints `Hi` and exits 0; LR-THROW prints nothing and
 \ exits 3, its uncaught throw code; LR-XT installs a quotation in a `defer` at
-\ run time and prints `Hi` only if the product's MARK accepts its address-cell
-\ header and index; LR-DEEP overflows the machine stack and exits 102 through
+\ run time, which the program's MARK declares nowhere, and prints `Hi`; LR-DEEP
+\ overflows the machine stack and exits 102 through
 \ the crash path the start-up installs. Each file's text load is under 128 KiB,
 \ which the whole kernel alone exceeds: only the kernel code the program reaches is
 \ written, and no message it never prints: control never passes from a message's

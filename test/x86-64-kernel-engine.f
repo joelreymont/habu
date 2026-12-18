@@ -401,10 +401,13 @@ REGION SLOT-BYTES - constant TOP-SLOT
    cap RELOC:XTCELL-N-CELL ADDRESS-CELLS:CAP-FIELD + X64HARNESS:CELL!,
    0 RELOC:XTCELL-N-CELL ADDRESS-CELLS:MODE-FIELD + X64HARNESS:CELL!, ;
 
+\ The image a build has open is the harness's DATA, whose header the marks fill.
+: OPEN-DATA, ( -- ) 0 BOOT:IMAGE-BASE-CELL X64HARNESS:DATA-ADDR!, ;
+
 \ xt! stores into a scratch cell and ptr-cell-mark admits one.
 : BUILD-XT-STORE ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
-   ADDRESS-CELLS:BOOT-CAP ADDRESS-HEADER,
+   ADDRESS-CELLS:BOOT-CAP ADDRESS-HEADER,  OPEN-DATA,
    CELL-VALUE X64HARNESS:PUSH,  0 X64HARNESS:PUSH-SCRATCH,  s" xt!" ROW
    CELL-VALUE 0 X64HARNESS:EXPECT-SCRATCH,
    1 RELOC:XTCELL-N-CELL X64HARNESS:EXPECT-CELL,
@@ -420,7 +423,7 @@ REGION SLOT-BYTES - constant TOP-SLOT
 
 : BUILD-ADDR-GROW ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
-   2 ADDRESS-HEADER,
+   2 ADDRESS-HEADER,  OPEN-DATA,
    0 X64HARNESS:PUSH-SCRATCH, s" ptr-cell-mark" ROW
    CELL X64HARNESS:PUSH-SCRATCH, s" ptr-cell-mark" ROW
    2 cells X64HARNESS:PUSH-SCRATCH, s" ptr-cell-mark" ROW
@@ -433,49 +436,37 @@ REGION SLOT-BYTES - constant TOP-SLOT
    0 X64HARNESS:EXPECT-DEPTH,
    path X64HARNESS:BOOT-CLOSE, ;
 
-\ A task installs its private context in r13 while declaring a cell in the
-\ shared image DATA. The marker must find the one shared header and lock.
-: BUILD-ADDR-TASK ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
-   ADDRESS-CELLS:BOOT-CAP ADDRESS-HEADER,
-   0 X64HARNESS:PUSH-SCRATCH,
-   X64ASM:R13 X64CODE:ASM-SINK X64ASM:ENC-PUSH
-   X64ASM:RAX X64ASM:R13 X64HARNESS:SCRATCH-OFF X64ASM:MEM-OFF
-      X64CODE:ASM-SINK X64ASM:ENC-LEA
-   X64ASM:R13 X64ASM:RAX X64CODE:ASM-SINK X64ASM:ENC-MOV-RR
-   s" ptr-cell-mark" ROW
-   X64ASM:R13 X64CODE:ASM-SINK X64ASM:ENC-POP
-   1 RELOC:XTCELL-N-CELL X64HARNESS:EXPECT-CELL,
-   X64HARNESS:SCRATCH-OFF RELOC:XTCELL-DATA-TAG or
-      ADDRESS-CELLS:BOOT-OFF X64HARNESS:EXPECT-CELL,
-   0 X64HARNESS:EXPECT-DEPTH,
-   path X64HARNESS:BOOT-CLOSE, ;
-
 \ An xt! over a cell ptr-cell-mark marked.
 : BUILD-ADDR-KIND ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:ADDRESS-CELL X64HARNESS:EXPECT-EXIT
    s\" E-XTKIND habu: address cell kind mismatch lr 0xADDR\n" X64HARNESS:EXPECT-ERR
-   ADDRESS-CELLS:BOOT-CAP ADDRESS-HEADER,
+   ADDRESS-CELLS:BOOT-CAP ADDRESS-HEADER,  OPEN-DATA,
    0 X64HARNESS:PUSH-SCRATCH, s" ptr-cell-mark" ROW
    CELL-VALUE X64HARNESS:PUSH, 0 X64HARNESS:PUSH-SCRATCH, s" xt!" ROW
    path X64HARNESS:BOOT-CLOSE, ;
 
-\ A ptr-cell-mark whose cell runs past the data band.
-: BUILD-ADDR-BAND ( str -- ) {: path:str :}
+\ With no image open xt! only stores; with DATA open, a ptr-cell-mark of a cell
+\ that runs past its end declares nothing.
+: BUILD-ADDR-OUTSIDE ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
-   EXIT-STATUS:ADDRESS-CELL X64HARNESS:EXPECT-EXIT
-   s\" E-XTBAND habu: address cell out of range lr 0xADDR\n" X64HARNESS:EXPECT-ERR
    ADDRESS-CELLS:BOOT-CAP ADDRESS-HEADER,
+   CELL-VALUE X64HARNESS:PUSH,  0 X64HARNESS:PUSH-SCRATCH,  s" xt!" ROW
+   CELL-VALUE 0 X64HARNESS:EXPECT-SCRATCH,
+   0 RELOC:XTCELL-N-CELL X64HARNESS:EXPECT-CELL,
+   OPEN-DATA,
    FIXED-LAYOUT:DATA-SIZE CELL - 1+ X64HARNESS:PUSH-DATA, s" ptr-cell-mark" ROW
+   0 RELOC:XTCELL-N-CELL X64HARNESS:EXPECT-CELL,
+   0 X64HARNESS:EXPECT-DEPTH,
    path X64HARNESS:BOOT-CLOSE, ;
 
-\ A ptr-cell-mark with no address-cell header.
+\ A ptr-cell-mark in an open image with no address-cell header.
 : BUILD-ADDR-HEADER ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:ADDRESS-CELL X64HARNESS:EXPECT-EXIT
    s\" E-XTCELL habu: invalid address-cell storage header lr 0xADDR\n"
       X64HARNESS:EXPECT-ERR
+   OPEN-DATA,
    0 X64HARNESS:PUSH-SCRATCH, s" ptr-cell-mark" ROW
    path X64HARNESS:BOOT-CLOSE, ;
 
@@ -508,9 +499,8 @@ public
    s" hb-x64-kernel-wide-mark" TMP-PATH BUILD-WIDE-MARK
    s" hb-x64-kernel-xt-store" TMP-PATH BUILD-XT-STORE
    s" hb-x64-kernel-addr-grow" TMP-PATH BUILD-ADDR-GROW
-   s" hb-x64-kernel-addr-task" TMP-PATH BUILD-ADDR-TASK
    s" hb-x64-kernel-addr-kind" TMP-PATH BUILD-ADDR-KIND
-   s" hb-x64-kernel-addr-band" TMP-PATH BUILD-ADDR-BAND
+   s" hb-x64-kernel-addr-outside" TMP-PATH BUILD-ADDR-OUTSIDE
    s" hb-x64-kernel-addr-header" TMP-PATH BUILD-ADDR-HEADER
    X64HARNESS:DISPOSE
    T-REPORT ;
