@@ -184,7 +184,7 @@ SCRATCH-VARIABLE SPANS-CAP           \ in cells
    t RUN-N @ top 1 - RUNS-TO RUN-N atomic!
    top STAMPED atomic! ;
 
-\ The runs, made by the first read: DICT-CAP cells, seeded from the image's spans.
+\ The runs' table, mapped and seeded on first use.
 : RUNS ( -- ^n )
    FILE-RUNS @ MATCH nullable
       none OF
@@ -216,9 +216,7 @@ private
    k 0= if 0 exit then
    t k 1 - cells + @ RUN-ID ;
 
-\ The id of the file record idx came from. A task's reads acquire READING, then
-\ STAMPED, then RUN-N, which main stores by release; 0 while RUNS has mapped no
-\ table.
+\ The id of the file record idx came from; 0 while RUNS has mapped no table.
 : FILE-OF ( n -- n ) {: idx:n :}
    FILE@ {: cur:n :}
    idx STAMPED atomic@ >= if cur exit then

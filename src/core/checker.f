@@ -16848,8 +16848,7 @@ HIDX-MEM-CLEAR
    b @ id <> IF s" checker: symbol index corrupt" EXIT-STATUS:INTERNAL die THEN
    id HT-NEXT HIDX-CELL @ b ! ;
 
-\ Pops symbols [n, SYM-N) before a scope restores SYM-N, and forgets their
-\ generated words.
+\ Pops symbols [n, SYM-N) before SYM-REWIND lowers SYM-N, and forgets their generated words.
 : HIDX-SYMS-RETIRE {: keep:n :}
    HIDX-VALID @ 0= IF EXIT THEN
    SYM-N @ 1 -
