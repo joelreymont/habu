@@ -2036,8 +2036,8 @@ variable NOTE-U
    s" warn" CHAT-ID-LINE
    s" MODEL:E-UNAVAILABLE status 200 code server_error: The server had an error. in # ms" SB-APPEND
    s" response.failed" STREAMED-LOGGED
-   s" http-quota" MODEL:E-UNAVAILABLE FAILS
-   s" error" s" MODEL:E-UNAVAILABLE status 429 code insufficient_quota: quota spent" CHAT-LOGGED
+   s" http-quota" MODEL:E-QUOTA FAILS
+   s" error" s" MODEL:E-QUOTA status 429 code insufficient_quota: quota spent" CHAT-LOGGED
    s" failed-size" MODEL:E-CAPACITY FAILS
    s" failed-other" MODEL:E-HTTP FAILS
    M MODEL:ERROR$ s" bad prompt" STR:= ASSERT
@@ -4925,11 +4925,11 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    same before ONE-REST ;
 
 
-\ Starts M's chat of the text with a 60 s RESEND-WAIT!. Its one send lands
-\ with the code and does not rest; its one line passes the counter's test
-\ against SB.
-: SETTLES-ON ( str n [ -- n ] -- )
-   {: s:str code:n counted :}
+\ Starts M's chat of the text with a 60 s RESEND-WAIT!. It lands with the
+\ code after `sends` requests since RESEND-MARK and does not rest; its one
+\ line passes the counter's test against SB.
+: SETTLES-ON ( str n [ -- n ] n -- )
+   {: s:str code:n counted sends:n :}
    TIME:MONO-NS CHAT-NS !
    counted execute LINES {: same:n before:n :}
    RESEND-MARK
@@ -4937,7 +4937,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    SERVE-SETTLED ASSERT
    M MODEL:RESEND-DUE 0= ASSERT
    AWAIT-CODE code = ASSERT
-   SENDS-SINCE 1 = ASSERT
+   SENDS-SINCE sends = ASSERT
    counted execute same before 1 NEW-LINES ;
 
 
@@ -4947,10 +4947,14 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    NOTED KEY-SERVICE$ SB-APPEND s" , account " SB-APPEND ;
 
 
-\ With RESEND-WAIT! on, a send that fails for want of the transport, the key
-\ (missing, or rejected by the provider) or the key's store rests. A model
-\ the provider does not serve (404), a rejection, a bad request, or an
-\ incomplete answer settles with its one failure line.
+\ With RESEND-WAIT! on, a send that fails for want of the transport or the
+\ key's store rests, its one line a rest line. A fault a person must fix
+\ settles at once with its one error line, as a resend would only repeat it:
+\ a spent quota (429 insufficient_quota) after one send, a key the provider
+\ rejects after one send, and a missing key or a key store that refuses the
+\ read or is not set up after none. So do a model the provider does not
+\ serve (404), a rejection, a bad request, or an incomplete answer, each with
+\ its one failure line.
 : WHAT-RESTS ( -- )
    60000 M MODEL:RESEND-WAIT!
    NOTE$ M MODEL:LOG-NOTE!
@@ -4961,30 +4965,41 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    CUT+ s" reused" CONNECTION-HEAD+ s" #" SB-APPEND CONNECTION-TAIL+
    s" ; events keepalive=1; no output, transport" SB-APPEND
    1 RESTS-ON
-   s" forbidden" MODEL-PEER:FAIL-NEXT
-   s" error" s" MODEL:E-KEY key service " KEY-NOTED
-   KEY-ACCOUNT$ SB-APPEND s" : rejected by the provider status 403 in # ms, key" SB-APPEND
-   1 RESTS-ON
-   KEY-SERVICE$ s" missing" M MODEL:API-KEY!
-   s" error" s" MODEL:E-KEY key service " KEY-NOTED
-   s" missing: not found, key" SB-APPEND
-   0 RESTS-ON
-   FIXTURE-KEY
    SECRET:E-UNAVAILABLE READ-FAULT!
    s" warn" s" SECRET:E-UNAVAILABLE key service " KEY-NOTED
    KEY-ACCOUNT$ SB-APPEND s" : store unavailable, secret" SB-APPEND
    0 RESTS-ON
+   SECRET:E-ACCESS READ-FAULT!
+   s" error" s" SECRET:E-ACCESS key service " KEY-NOTED
+   KEY-ACCOUNT$ SB-APPEND s" : access denied" SB-APPEND PLACE+
+   s" valid" SECRET:E-ACCESS [: SB-COUNT ;] 0 SETTLES-ON
+   SECRET:E-CONFIG READ-FAULT!
+   s" error" s" SECRET:E-CONFIG key service " KEY-NOTED
+   KEY-ACCOUNT$ SB-APPEND
+   s" : store not set up, or service or account invalid" SB-APPEND PLACE+
+   s" valid" SECRET:E-CONFIG [: SB-COUNT ;] 0 SETTLES-ON
    0 READ-FAULT!
+   s" error" s" MODEL:E-QUOTA status 429 code insufficient_quota: quota spent in # ms" NOTED PLACE+
+   s" http-quota" MODEL:E-QUOTA [: SB-COUNT ;] 1 SETTLES-ON
+   s" forbidden" MODEL-PEER:FAIL-NEXT
+   s" error" s" MODEL:E-KEY key service " KEY-NOTED
+   KEY-ACCOUNT$ SB-APPEND s" : rejected by the provider status 403 in # ms" SB-APPEND PLACE+
+   s" valid" MODEL:E-KEY [: SB-COUNT ;] 1 SETTLES-ON
+   KEY-SERVICE$ s" missing" M MODEL:API-KEY!
+   s" error" s" MODEL:E-KEY key service " KEY-NOTED
+   s" missing: not found" SB-APPEND PLACE+
+   s" valid" MODEL:E-KEY [: SB-COUNT ;] 0 SETTLES-ON
+   FIXTURE-KEY
    s" error" s" MODEL:E-REFUSED status 200" ID-NOTED
    MODEL-PEER:REFUSAL$ BODY+ s"  in # ms" SB-APPEND s" response.completed" STREAM-TAIL PLACE+
-   s" refusal" MODEL:E-REFUSED [: SB-COUNT ;] SETTLES-ON
+   s" refusal" MODEL:E-REFUSED [: SB-COUNT ;] 1 SETTLES-ON
    s" error" s" MODEL:E-CONFIG status 404: unknown configured model in # ms" NOTED PLACE+
-   s" http-text" MODEL:E-CONFIG [: SB-COUNT ;] SETTLES-ON
+   s" http-text" MODEL:E-CONFIG [: SB-COUNT ;] 1 SETTLES-ON
    s" error" s" MODEL:E-HTTP status 400: bad request in # ms" NOTED PLACE+
-   s" http-bad" MODEL:E-HTTP [: SB-COUNT ;] SETTLES-ON
+   s" http-bad" MODEL:E-HTTP [: SB-COUNT ;] 1 SETTLES-ON
    s" warn" s" MODEL:E-INCOMPLETE in # ms incomplete max_output_tokens" ID-NOTED
    CUT-TAIL PLACE+
-   s" length" MODEL:E-INCOMPLETE [: SB-COUNT ;] SETTLES-ON
+   s" length" MODEL:E-INCOMPLETE [: SB-COUNT ;] 1 SETTLES-ON
    0 M MODEL:RESEND-WAIT!
    s" " M MODEL:LOG-NOTE! ;
 

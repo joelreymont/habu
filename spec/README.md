@@ -507,11 +507,11 @@ the resend: a CANCEL or stop between the two finds the outcome still E-TIER
 and marks the call, which the hold then lands E-CANCELLED. With
 RESEND-WAIT!, a landed send in REST-OUT?'s class rests: one that failed in
 RESENDS?'s class once its request left, after its record and the tier
-machine's step, or whose key read failed at dispatch. A send whose request
-went out and whose reply did not end within its bound (Claim's silent end)
-lands failed E-TIMEOUT, outside the class and never E-TIER, and SilentEnds
-shows that no send of its start begins after it. The spec chooses each
-landed send's ending and takes the class from it; that a failed journal
+machine's step, or whose key read failed at dispatch in that class. A send
+whose request went out and whose reply did not end within its bound (Claim's
+silent end) lands failed E-TIMEOUT, outside the class and never E-TIER, and
+SilentEnds shows that no send of its start begins after it. The spec chooses
+each landed send's ending and takes the class from it; that a failed journal
 lookup or a journal put's fault never rests, and that a journal put's E-TIER
 is never sent again, are facts about REST-OUT? and TIER-OUT?, which the spec
 does not check.

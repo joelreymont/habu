@@ -88,7 +88,7 @@ require src/lib/adt/result.f
 \ model's tier share one flex state (FLEX-MACHINE): once one of them fails
 \ E-TIER, the next goes as the probe and every other names no tier until one
 \ is served at the tier or the probe ends. With
-\ RESEND-WAIT!, a send that fails in RESENDS?'s class once its request left,
+\ RESEND-WAIT!, a send that fails in RESENDS?'s class, once its request left
 \ or in its key read at dispatch, has its line written, is recorded when it
 \ was dispatched or an earlier send of the call was recorded, and the call
 \ rests, started, as long as the provider's
@@ -198,6 +198,8 @@ public
    ERROR:CODE E-TIER
 -9713 s" the request was sent whole and its reply did not end within the send's time limit: the provider may still finish and bill the response, and the call is not sent again"
    ERROR:CODE E-TIMEOUT
+-9714 s" the provider's quota for the key is spent (status 429, error code insufficient_quota): a person must settle it before the call is sent again"
+   ERROR:CODE E-QUOTA
 \ OpenAI's limits: https://platform.openai.com/docs/api-reference/embeddings
 \ MODEL counts no embed input's tokens; INPUT-MAX bounds an Ollama call too.
 \ The most inputs one EMBED call takes.
@@ -1568,9 +1570,12 @@ public
 \ request is sent again when its reply names no Retry-After: a random time
 \ within the ms and within a second doubled with each resend. After a
 \ Retry-After, at most 15 minutes of it, the rest adds that random time to
-\ it. The resends have no cap: each send is recorded and its line names the
-\ rest. A stop or CANCEL during it ends the call E-CANCELLED. 0, OPEN's, is
-\ off; below 0 is E-CONFIG.
+\ it. The resends have no cap, as only a fault that clears without a person
+\ rests: each send is recorded and its line names the rest. A fault a person
+\ must fix, such as a spent quota (E-QUOTA) or a rejected key, ends the call
+\ at once.
+\ A stop or CANCEL during it ends the call E-CANCELLED. 0, OPEN's, is off;
+\ below 0 is E-CONFIG.
 : RESEND-WAIT! ( n ^call -- )
    {: ms:n c :}
    c REQUIRE-REST
@@ -3531,12 +3536,18 @@ TASK:+USER CHARGES nullable<charge>
    s" pass GENERATION-MODEL! or PURPOSE-MODEL! a model the provider serves: it answered status 404"
    CONFIG-REJECT ;
 
-\ Throws the fault of a rejected reply's status; a key the provider rejected
+\ Whether the failed reply's error code says the key's quota is spent.
+: QUOTA-SPENT? ( ^call -- bool )
+   ERROR-CODE-BYTES VEC:BYTES s" insufficient_quota" STR:= ;
+
+\ Throws the fault of a rejected reply's status, E-QUOTA for an unavailable
+\ one whose error code says the quota is spent; a key the provider rejected
 \ keeps that it did, and a send answered 429 that it was throttled.
 : STATUS-THROW ( CURL:http-status ^call -- )
    {: status:CURL:http-status c :}
    status CURL:HTTP-STATUS>N 429 = if c THROTTLED! then
    status STATUS-FAULT {: fault:n :}
+   fault E-UNAVAILABLE = c QUOTA-SPENT? and if E-QUOTA throw then
    fault E-KEY = c KEYED? and if
       construct key-fault rejected c KEY-FAULT!
    then
@@ -5576,14 +5587,13 @@ private
    code c FAILURE+
    c PLACE+ ;
 
-\ Whether the call's fault n clears without a person: the provider away but its
-\ quota not spent, a cut stream or lost transfer, a key store that did not answer.
+\ Whether the call's fault n clears without a person: the provider away (a
+\ spent quota is E-QUOTA), a cut stream or lost transfer, a key store that did
+\ not answer. RESEND-WAIT! rests only such a fault (RESENDS?).
 : CLEARS? ( n ^call -- bool )
    {: code:n c :}
    code SECRET:E-UNAVAILABLE = if true exit then
-   code E-UNAVAILABLE = if
-      c ERROR-CODE-BYTES VEC:BYTES s" insufficient_quota" STR:= 0= exit
-   then
+   code E-UNAVAILABLE = if true exit then
    code E-TRANSPORT <> if false exit then
    c LEDGER LEDGER-TRANSPORT @ {: rc:n :}
    rc 0= rc CURL:>CODE CURL:LOST? or ;
@@ -5608,23 +5618,22 @@ private
    s" , window " tk-left tk-limit rq-left rq-limit METERS+
    s" , " LOG:TEXT+ out LOG:INT+ s"  tokens out" LOG:TEXT+ ;
 
-\ The class of a fault RESENDS? rests: throttled, unavailable, transport,
-\ key, or secret for the key's store.
+\ The class of a fault RESENDS? rests: throttled, unavailable, transport, or
+\ secret for the key's store.
 : REST-CLASS$ ( n ^call -- str )
    {: code:n c :}
    c LEDGER LEDGER-THROTTLED @ if s" throttled" exit then
    code E-UNAVAILABLE = if s" unavailable" exit then
    code E-TRANSPORT = if s" transport" exit then
-   code E-KEY = if s" key" exit then
    s" secret" ;
 
 \ The line of a send that rests ms: its class, the rest, which resend follows
 \ it, 1 the first, the ms of the call's rests so far, this one included, and
-\ a throttled WINDOWED? call's window, joined by commas: a warning for a
-\ fault that CLEARS?, an error for one a person must fix.
+\ a throttled WINDOWED? call's window, joined by commas: a warning, as a
+\ fault that rests clears without a person (RESENDS?).
 : REST-REPORT ( n n ^call -- )
    {: ms:n code:n c :}
-   code c CLEARS? if LOG:WARN else LOG:ERROR then s" model" LOG:LINE
+   LOG:WARN s" model" LOG:LINE
    code c FAILURE+
    s" , " LOG:TEXT+ code c REST-CLASS$ LOG:TEXT+
    s" , rests " LOG:TEXT+ ms LOG:INT+ s"  ms before resend " LOG:TEXT+
@@ -6557,18 +6566,18 @@ FSM:DEFINE TIER-MACHINE ( ^call ) tier-step tier-event
 
 public
 
-\ Whether fault n of the call is one RESEND-WAIT! rests: the provider away
-\ (E-UNAVAILABLE), a failed transfer or one that timed out before its request
-\ was sent whole (E-TRANSPORT), a rejected key (E-KEY),
-\ or the key store's SECRET:E-CONFIG,
-\ E-ACCESS or E-UNAVAILABLE from the key read at dispatch. A send whose reply
-\ did not end within its bound once its request was sent whole (E-TIMEOUT) is
-\ not sent again.
-: RESENDS? ( n -- bool )
-   {: code:n :}
-   code E-UNAVAILABLE = code E-TRANSPORT = or code E-KEY = or
-   code SECRET:E-CONFIG = or code SECRET:E-ACCESS = or
-   code SECRET:E-UNAVAILABLE = or ;
+\ Whether fault n of the call is one RESEND-WAIT! rests, one that clears
+\ without a person (CLEARS?): the provider away (E-UNAVAILABLE), a lost
+\ transfer, one that timed out before its request was sent whole or a cut
+\ stream (E-TRANSPORT), or the key store not answering for now
+\ (SECRET:E-UNAVAILABLE) at the key read at dispatch. A fault a person must
+\ fix ends the call at once with its error line, as resending it would only
+\ repeat it until they do: a spent quota (E-QUOTA), a rejected, missing,
+\ empty or non-printable key (E-KEY), the key store's SECRET:E-CONFIG or
+\ E-ACCESS, and a transfer that failed other than by being lost (E-TRANSPORT
+\ whose curl code is not CURL:LOST?). A send whose reply did not end within
+\ its bound once its request was sent whole (E-TIMEOUT) is not sent again.
+: RESENDS? ( n ^call -- bool ) CLEARS? ;
 
 \ The TIME:MONO-NS at which a resting call is sent again or a held one
 \ senses its window again, 0 when the call is neither.
@@ -6619,7 +6628,7 @@ private
    {: c :}
    c MODEL-CALL:RESEND-WAIT @ 0<>
    c RESTING-ENDING? and
-   c RECEIPT RECEIPT-OUTCOME @ RESENDS? and
+   c RECEIPT RECEIPT-OUTCOME @ c RESENDS? and
    c LEDGER LEDGER-FAULT @ 0= and ;
 
 \ Whether a stop or CANCEL marked the landed send to keep it from being sent
@@ -6774,8 +6783,9 @@ private
    construct flex-event ended c FLEX-LANDED
    construct send-step building c SEND-RUN ;
 
-\ Rests a send that failed for want of the provider, the transport, the key
-\ or its store, and sends it again when due, until it is settled or stopped.
+\ Rests a send that failed in a way that clears without a person (RESENDS?),
+\ for want of the provider, the transport or the key's store, and sends it
+\ again when due, until it is settled or stopped.
 \ A stop or CANCEL that keeps a send from being sent again, before the rest
 \ or during it, lands the call E-CANCELLED, with a cancelled record when the
 \ call has a record (RECORDS?). A rest just begun is sensed once more, so one
