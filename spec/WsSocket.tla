@@ -60,11 +60,12 @@ Halts == {1}
 Opened == 0
 Closed == Msgs + 1
 
-(* The run (ws.f ENUM run) and the stopper: claimed, awaiting the task's   *)
-(* leaving, killing it, awaiting handshakes and calls. stopping: STOPPING. *)
-(* left: LEFT. sawStop: the I/O task has sent its 1001 frames. passed:     *)
-(* this STOP's deadline passed. epoch: the run's number. cut: the runs     *)
-(* whose STOP passed its deadline.                                         *)
+(* The run (ws.f ENUM run; stopped is idle here, since only ACCEPT's      *)
+(* throw before RESERVE tells them apart) and the stopper: claimed,       *)
+(* awaiting the task's leaving, killing it, awaiting handshakes and       *)
+(* calls. stopping: STOPPING. left: LEFT. sawStop: the I/O task has sent  *)
+(* its 1001 frames. passed: this STOP's deadline passed. epoch: the run's *)
+(* number. cut: the runs whose STOP passed its deadline.                  *)
 VARIABLES run, epoch, starts, stopPc, stopping, left, sawStop, passed, cut
 (* io: the I/O task off, serving, or about to WAKE ioTo's task.            *)
 VARIABLES io, ioTo

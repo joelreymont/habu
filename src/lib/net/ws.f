@@ -329,9 +329,11 @@ SCRATCH-VARIABLE STOPPING                   \ set by STOP; under LOCK
 SCRATCH-VARIABLE STOP-AT                    \ when the task gives up on the 1001 frames; 0 until it saw the stop
 SCRATCH-VARIABLE LEFT                       \ set under LOCK once the task has given everything back
 
-\ WS's run, under LOCK: idle, its zero; starting, claimed by a START that has not yet
-\ activated the task; or running, from then until the end of STOP.
-ENUM run idle starting running ;ENUM
+\ WS's run, under LOCK: idle, its zero, before the first START or after one
+\ that threw; starting, claimed by a START that has not yet activated the
+\ task; running, from then until the end of STOP; stopped, from then until a
+\ START claims it.
+ENUM run idle starting running stopped ;ENUM
 TYPED-VARIABLE RUN run SCRATCH-ONLY
 
 \ How a read toward a frame went: the bytes are all held, the input ran out
@@ -1073,6 +1075,18 @@ LOCK TASK:FACILITY-INIT
       idle OF false ENDOF
       starting OF false ENDOF
       running OF true ENDOF
+      stopped OF false ENDOF
+   ;MATCH ;
+
+
+\ Under LOCK.
+: UNSTARTED? ( -- bool )
+   RUN @
+   MATCH run
+      idle OF true ENDOF
+      starting OF true ENDOF
+      running OF false ENDOF
+      stopped OF false ENDOF
    ;MATCH ;
 
 
@@ -1673,7 +1687,7 @@ ENUM turn
 : STOPPED ( -- )
    DROP-QUEUED
    0 STOPPING !
-   RUN-IDLE RUN ! ;
+   construct run stopped RUN ! ;
 
 
 \ Under LOCK: this task takes the stop, or false on WS's own task, which STOP
@@ -1698,9 +1712,9 @@ ENUM turn
    0 LEFT ! ;
 
 
-\ Under LOCK: this START claims the run, or false when WS is not idle, or
-\ when a handler call from an earlier run is still out, so a run holds only
-\ its own sockets; no slot then has a call queued or running.
+\ Under LOCK: this START claims the run, or false while one starts or WS
+\ runs, or when a handler call from an earlier run is still out, so a run
+\ holds only its own sockets; no slot then has a call queued or running.
 : CLAIM-START ( -- bool )
    CALLING? if false exit then
    RUN @
@@ -1708,6 +1722,7 @@ ENUM turn
       idle OF construct run starting RUN ! true ENDOF
       starting OF false ENDOF
       running OF false ENDOF
+      stopped OF construct run starting RUN ! true ENDOF
    ;MATCH ;
 
 
@@ -1795,14 +1810,18 @@ public
 \ whatever the handler does for `opened`, such as recording the socket under
 \ n, precedes every message. A peer gone without a close is found by ping
 \ (config). A handshake that does not pass is answered 400, or 426 naming
-\ version 13, and one while WS is stopping or after its task has ended, 503,
-\ through the response once the route handler returns, and `rejected`
-\ carries that status: no socket exists for it, and n is not kept.
-\ Origin is the route handler's to check before it accepts. Outside a run or
-\ while START still starts it, it is E-WS-STATE.
+\ version 13, and one while WS is stopping, after its task has ended or once
+\ a STOP has ended its run, 503, through the response once the route handler
+\ returns, and `rejected` carries that status: no socket exists for it, and n
+\ is not kept. Origin is the route handler's to check before it accepts.
+\ Before the first START, while a START still starts WS or after one that
+\ threw starting it, it is E-WS-STATE.
 : ACCEPT ( HTTP:request HTTP:response [ socket n &message -- ] n -- accepted )
    {: asked:HTTP:request answer:HTTP:response q arg:n :}
-   RUNNING? 0= if E-WS-STATE throw then
+   LOCK TASK:GET
+   UNSTARTED?
+   LOCK TASK:RELEASE
+   if E-WS-STATE throw then
    asked VERDICT {: status:n :}
    status 0 <> if answer status REJECT exit then
    RESERVE {: idx:n :}

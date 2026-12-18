@@ -42,7 +42,10 @@ require src/lib/time.f
 package WS
 : WS-TEST:ACCEPT-STALLED ( HTTP:request HTTP:response [ socket n message -- ] n [ -- ] -- accepted )
    {: asked:HTTP:request answer:HTTP:response q arg:n stall :}
-   RUNNING? 0= if E-WS-STATE throw then
+   LOCK TASK:GET
+   UNSTARTED?
+   LOCK TASK:RELEASE
+   if E-WS-STATE throw then
    asked VERDICT {: status:n :}
    status 0 <> if answer status REJECT exit then
    RESERVE {: idx:n :}
@@ -1838,6 +1841,15 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    began PAST-DEADLINE? TTRUE
    s" a start while that call is out" T-LABEL
    [: DEFAULT-CFG WS:START ;] E-WS-STATE TTHROWSQ
+   s" a handshake after that start answered 503" T-LABEL
+   0 REJECTED-WITH !
+   s" GET" s" /ws" REQ-START GOOD-LINES S\" \r\n" REQ+
+   REQ-SEND {: asked:TCP4:connection :}
+   AWAIT-ROUTE
+   REJECTED-WITH @ 503 T=
+   HEAD$ s" HTTP/1.1 503 " STR:STARTS-WITH? TTRUE
+   asked TCP4:CLOSE DROP-STATUS
+   0 STREAM-AT ! 0 STREAM-U !
    UNHELD TASK:SIGNAL-SEM
    conn ENDS-PAST-AWAY
    s" a start once that call has retired its slot" T-LABEL
@@ -1932,6 +1944,28 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    TASKS-ENDED atomic@ 1 T=
    CLOSED-N atomic@ told T=
    SERVER-CONFIG HTTP:START ;
+
+\ A handshake before WS's first start is E-WS-STATE in its route.
+: UNSTARTED-CASE ( -- )
+   s" a handshake before WS starts" T-LABEL
+   s" GET" s" /ws" REQ-START GOOD-LINES S\" \r\n" REQ+
+   REQ-SEND {: conn:TCP4:connection :}
+   [: AWAIT-ROUTE ;] E-WS-STATE TTHROWSQ
+   conn TCP4:CLOSE DROP-STATUS
+   0 STREAM-AT ! 0 STREAM-U ! ;
+
+\ A handshake once WS:STOP has returned, while the server still serves, is
+\ answered 503 and its route told `rejected`.
+: STOPPED-CASE ( -- )
+   s" a handshake once WS has stopped" T-LABEL
+   0 REJECTED-WITH !
+   s" GET" s" /ws" REQ-START GOOD-LINES S\" \r\n" REQ+
+   REQ-SEND {: conn:TCP4:connection :}
+   AWAIT-ROUTE
+   REJECTED-WITH @ 503 T=
+   HEAD$ s" HTTP/1.1 503 " STR:STARTS-WITH? TTRUE
+   conn TCP4:CLOSE DROP-STATUS
+   0 STREAM-AT ! 0 STREAM-U ! ;
 
 \ The server's kill of a route paused after its accept gives the slot up, so
 \ WS:STOP has no socket to wait for.
@@ -2319,6 +2353,7 @@ public
    0 LATE-GO TASK:SEMAPHORE-INIT
    INSTALL-ROUTES
    SERVER-CONFIG HTTP:START
+   UNSTARTED-CASE
    PING-LONG WS:START
    CASES
    PING-LONG RESTART
@@ -2326,6 +2361,7 @@ public
    STRAGGLER-CASE STOP-TWICE-CASE START-RACE-CASE HANDLER-STOP-CASE
    BLOCKED-STOP-CASE BRIEF-STOP-CASE
    TASK-END-CASE DROPPED-CALL-CASE HTTP-STOP-CASE KILLED-ROUTE-CASE
+   STOPPED-CASE
    HTTP:STOP
    s" every handler returned" T-LABEL
    HTTP:KILLED-TASKS 0 T=
