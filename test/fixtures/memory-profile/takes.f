@@ -44,6 +44,10 @@ variable HELD
 : TAKE-VIA ( n -- ^u8 ) 0 swap TAKE-FOR nip ; keep-call
 : OWN-A ( -- ) 8192 TAKE-VIA drop ; keep-call
 : OWN-B ( -- ) 4096 TAKE-VIA drop ; keep-call
+\ A buffer mapped past 64 KiB, then grown by an mremap that ENLARGE's quotation
+\ runs through ACROSS-FORK's `finally`: the report names BIG-RESERVE.
+DYNAMIC-BUFFER BIG u8
+: GROW-BIG ( -- ) $100000 BIG-RESERVE  $400000 BIG-RESERVE ;
 \ Unmapped oldest first, each mapping's span is dropped from before the last.
 : UNMAP-OLDEST ( -- )
    MAP-A MAP-B MAP-C {: a:^ b:^ c:^ :}
@@ -52,7 +56,8 @@ variable HELD
 public
 
 \ Leaves GROW-PAGES 8192 bytes, TOUCH-PAGES three pages, HELD-PAGES two,
-\ TAKE-FOR 12288 bytes and KEEP-HEAP 500 live, every other word 0.
+\ TAKE-FOR 12288 bytes, KEEP-HEAP 500 and BIG's growth live, every other
+\ word 0.
 : RUN ( -- )
    TAKE-PAGES CUT-PAGES
    TAKE-HEAP RESIZE-HEAP FREE-HEAP
@@ -60,6 +65,7 @@ public
    UNMAP-OLDEST
    TOUCH-PAGES HELD-PAGES
    OWN-A OWN-B
+   GROW-BIG
    KEEP-HEAP drop ;
 
 \ Dies by SIGKILL with KEEP-PAGES 4096 bytes and KEEP-HEAP 500 live.

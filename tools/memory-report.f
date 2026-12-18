@@ -8,12 +8,14 @@
 \ at the last event by allocating word. A word's row is the root's child of a
 \ node's chain. A frame's bytes are those of the chains through it: its own,
 \ where a chain ends, and each caller's; it divides them when two of these hold
-\ some, as a generic grower does. A row's caller is the first frame out from
-\ the word that does not divide them, passing over those that do; a chain
-\ whose every frame divides names its node's. It rejects, before printing, a
-\ file another engine wrote, one whose snapshot's containers do not sum to its
-\ Rss, and one whose records do not hold together: every read is checked
-\ against the used bytes, and a node's parent comes before it.
+\ some, as a generic grower does. The frames out to a word's outermost frame
+\ of the same word, such as a quotation's definer, are the word's own: a row's
+\ caller is the first frame out from that one that does not divide them,
+\ passing over those that do; a chain whose every frame divides names its
+\ node's. It rejects, before printing, a file another engine wrote, one whose
+\ snapshot's containers do not sum to its Rss, and one whose records do not
+\ hold together: every read is checked against the used bytes, and a node's
+\ parent comes before it.
 require src/core/exit-status.f
 require src/lib/fs.f
 require src/lib/fmt.f
@@ -209,12 +211,21 @@ variable S-END    \ the end of the snapshot's payload
 : PASS ( n n -- n n ) {: cand:n x:n :}
    PARTS @ x SLOT @ 1 = if x else cand then  x PARENT ;
 
+\ The root's child of node's chain.
+: LEAF ( n -- n ) begin dup PARENT dup 0<> while nip repeat drop ;
+
+\ The frame of node's chain farthest out whose word is w.
+: OUTERMOST ( n n -- n ) {: node:n w:n :}
+   node begin dup NODE  dup N-WORD + AT w <> while PARENT repeat ;
+
 \ The word in node's chain that called the primitive, and the caller the
 \ header names, 0 for none. The tallies of the chains with bytes come first.
 : CHAIN-ENDS ( n -- n n ) {: node:n :}
    node PARENT 0= if node N-WORD + AT 0 exit then
-   node node begin PASS dup PARENT 0= until
-   N-WORD + AT  swap N-WORD + AT ;
+   node LEAF N-WORD + AT {: w:n :}
+   node w OUTERMOST {: top:n :}
+   top node = if w 0 exit then
+   node node begin PASS dup top = until drop  w swap N-WORD + AT ;
 
 \ ---- rows by word ---------------------------------------------------------------
 

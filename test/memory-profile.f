@@ -10,8 +10,9 @@
 \ that marking cells maps are the marking word's until a later word's marks
 \ replace them (test/fixtures/memory-profile/index.f). tools/memory-report.f prints the
 \ ended and the killed run's files, a take's owners past two generic words as
-\ its callers, and rejects one whose container no longer sums to Rss, corrupted
-\ on disk.
+\ its callers, a buffer's grower past the words that run DYNAMIC-STORAGE's
+\ quotation as its caller, and rejects one whose container no longer sums to
+\ Rss, corrupted on disk.
 \ Each case starts a fresh hb: the flag is read at its start.
 require src/lib/test/assert.f
 require src/lib/memory.f
@@ -288,6 +289,9 @@ variable ERR-U
    s" 8192  MEMORY-PROFILE-TAKES:OWN-A" SAYS
    s" 4096  MEMORY-PROFILE-TAKES:OWN-B" SAYS
    s" MEMORY-PROFILE-TAKES:TAKE-VIA" SAYS-NOT
+   s\"   DYNAMIC-STORAGE:ENLARGE\n          4194304  MEMORY-PROFILE-TAKES:BIG-RESERVE\n" SAYS
+   s\"   finally\n" SAYS-NOT
+   s\"   DYNAMIC-STORAGE:ACROSS-FORK\n" SAYS-NOT
    dir s" shared.prof" REPORTS
    s" the shared run's report" T-LABEL  0 T=
    s" shared with a forked child" SAYS
