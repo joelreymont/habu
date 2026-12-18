@@ -3095,10 +3095,9 @@ DYNAMIC-BUFFER HOP-SLOT n
 EXPORT CHECKER-TAPE:K-IS
 
 \ Whether `/` or `mod` token k divides by the literal token just before it,
-\ other than 0 and -1, which DIV2 lowers inline, where the emitter counts that
-\ as no call (DIV-LIT-NO-CALL).
+\ other than 0 and -1, which DIV2 lowers inline on every target.
 : LIT-DIVISOR? ( n -- bool ) {: k:n :}
-   EMIT-DIV-LIT-NO-CALL? 0=  k 0= or  if false exit then
+   k 0= if false exit then
    k 1- TOKEN-KIND @ K-INT <> if false exit then
    k 1- TOKEN-A0 @ {: v:n :}
    v 0 <>  v -1 <> and ;

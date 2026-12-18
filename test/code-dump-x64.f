@@ -63,6 +63,9 @@ public
 \ rather than its steps copied in.
 : DUMP-TAIL ( n -- n ) dup 0< if negate then ; keep-call
 : DUMP-TAIL-WRAP ( n -- n ) DUMP-TAIL ;
+: HALVES-CALL ( n -- n ) 1+ ; keep-call
+: HALVES ( n n -- n ) {: s:n :}
+   begin dup s > while 2 / repeat HALVES-CALL 1+ ;
 4 TYPED-BUFFER DUMP-TB n
 DYNAMIC-BUFFER DUMP-DB n
 : DUMP-TB@ ( n -- n ) DUMP-TB @ ;
@@ -265,6 +268,17 @@ variable REG-MOVES
    s" ADVANCE-CALL" s" replayed local read again" IN-PLACE
    s" add r" s" replayed local read again, copied in" GE-EXPECT-OUT-HAS ;
 
+\ A division by a literal lowers inline, so a loop holding only it calls
+\ nothing: its head keeps the local the loop reads in a register, and no turn
+\ loads it from the frame.
+: CHECK-LIT-DIVISOR ( -- )
+   7 1 HALVES 3 T=  -4 1 HALVES -2 T=
+   [: s" HALVES" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   s" literal divisor in a loop" GE-EXPECT-OK
+   s" sar" s" literal divisor in a loop shifts" GE-EXPECT-OUT-HAS
+   s" [rsp" s" literal divisor in a loop keeps its local in a register"
+   GE-EXPECT-OUT-LACKS ;
+
 \ A kernel record lies in the engine's text, below dbase@.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}
    rec XREF-RETIRED? if false exit then
@@ -318,7 +332,8 @@ public
    s" code-dump-x64" GT-START
    GE-HB-RESET
    CHECK-MEM CHECK-MEM-WIDTH CHECK-FP CHECK-PREFIX CHECK-IMM CHECK-CONTROL
-   CHECK-REJECTIONS CHECK-LIVE CHECK-ELEMENTS CHECK-ATOMICS CHECK-RECORDS
+   CHECK-REJECTIONS CHECK-LIVE CHECK-ELEMENTS CHECK-ATOMICS CHECK-LIT-DIVISOR
+   CHECK-RECORDS
    GT-CLEANUP
    T-REPORT ;
 ;package

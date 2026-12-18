@@ -1117,7 +1117,6 @@ variable PEEP-P
    true k REPLAYS-FLAG !
    true k INLINES-ABS !
    true k TAILS-BY-PATH !
-   true k DIV-LIT-NO-CALL !
    ['] EXCHANGE k EMIT-EXCHANGE-XT !
    ['] PLACE:SLOTS k EMIT-SLOTS-XT !
    ['] SLOT-STORE k EMIT-SLOT-STORE-XT !
