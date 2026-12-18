@@ -24689,14 +24689,8 @@ variable CWIN-LAST   variable CWIN-LAST-I
 \ Copy only the fixed row spine. Its fresh tail never participates in
 \ unification; the shared type terms can still acquire their final widths.
 : CALL-SPINE-COPY ( n -- n )
-   FRESH MK-ROW swap
-   BEGIN R-RES dup TAG S-PUSH = WHILE
-      dup P>TYPE rot MK-PUSH swap P>REST
-   REPEAT drop
-   FRESH MK-ROW swap
-   BEGIN dup TAG S-PUSH = WHILE
-      dup P>TYPE rot MK-PUSH swap P>REST
-   REPEAT drop ;
+   R-RES dup TAG S-PUSH <> IF drop FRESH MK-ROW EXIT THEN
+   dup P>REST RECURSE swap P>TYPE swap MK-PUSH ;
 
 : CALL-QUOT-COPY ( n -- n ) {: t:n :}
    t T-RES dup TAG T-QUOT <> IF drop t EXIT THEN {: q:n :}
