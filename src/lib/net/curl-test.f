@@ -43,6 +43,7 @@ require src/lib/net/tcp4.f
 require src/lib/net/udp4.f
 require src/lib/net/datagram.f            \ a receive, which UDP4 lacks
 require src/lib/os-socket.f
+require src/lib/fd.f
 require src/lib/net/curl.f
 HB-TARGET-WINDOWS? 0= [if] require src/lib/net/test-tls-peer.f [then]
 require src/lib/arena.f
@@ -170,6 +171,25 @@ TYPED-VARIABLE PAUSE-HOOK [ -- ]
 
 : CURL-TEST:WAKE ( -- )
    MULTI-CELL atomic@ LIBCURL:MULTI-WAKEUP drop ;
+
+
+TYPED-VARIABLE HEAD-HOOK [ -- ]
+
+: HOOKED-DEBUG ( n n str n -- n ) {: raw:n kind:n piece:str easy:n :}
+   raw kind piece easy DEBUG-SEEN drop
+   kind HEADER-OUT = if
+      ['] DEBUG-SEEN DEBUG-PIECE-BODY !
+      HEAD-HOOK @ execute
+   then 0 ;
+
+\ The hook runs once, on the loop task inside curl_multi_perform, after the
+\ first piece of a request's head goes out, until HEAD-OUT-OFF.
+: CURL-TEST:ON-HEAD-OUT ( [ -- ] -- )
+   HEAD-HOOK !
+   ['] HOOKED-DEBUG DEBUG-PIECE-BODY ! ;
+
+: CURL-TEST:HEAD-OUT-OFF ( -- )
+   ['] DEBUG-SEEN DEBUG-PIECE-BODY ! ;
 
 
 OPT-LONG 98 + constant OPT-BUFFER-SIZE    \ CURLOPT_BUFFERSIZE
@@ -1250,9 +1270,8 @@ HB-TARGET-WINDOWS? [if]
    3 REQ-U ! ;
 
 
-\ Whether a head of any length came whole.
+\ Whether the rest of a head REQ-READ could not hold came whole.
 : LONG-HEAD-READ ( TCP4:connection -- bool ) {: conn:TCP4:connection :}
-   0 REQ-U !
    begin
       HEAD-SCAN 0 > if true exit then
       REQ-U @ REQ-CAP >= if REQ-KEEP-TAIL then
@@ -1260,8 +1279,13 @@ HB-TARGET-WINDOWS? [if]
    again ;
 
 
-: SERVE-RETRIED ( TCP4:connection TCP4:address TCP4:port -- )
-   {: conn:TCP4:connection peer:TCP4:address peer-port:TCP4:port :}
+\ Whether the head REQ-READ could not hold opens with the cut request's line.
+: CUT-RETRY? ( -- bool )
+   REQ-U @ HEAD-U !
+   s" GET" METHOD-IS? PATH-SCOPED-CUT$ PATH-IS? and ;
+
+
+: SERVE-RETRIED ( TCP4:connection -- ) {: conn:TCP4:connection :}
    conn LONG-HEAD-READ 0= if conn TCP4:CLOSE PEER-STATUS exit then
    s" 200 OK" s" ok" RESPOND
    conn SEND-RESPONSE ;
@@ -1278,20 +1302,14 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
 
 
 \ The prime's connection stays pooled until the cut request reaches it: one
-\ piece of it is read and the rest reset, and libcurl's retry is served here.
+\ piece of it is read and the rest reset. SERVE-ONE answers libcurl's retry.
 : SERVE-CUT-PRIME ( TCP4:connection -- ) {: conn:TCP4:connection :}
    conn SHRINK-RECEIVE
    conn SEND-KEPT
    conn RETRY-NEXT {: next:n :}
    next 1 = if 0 REQ-U ! conn REQ-CHUNK drop then
    conn TCP4:CLOSE PEER-STATUS
-   next 0< if 1 SERVER-STOP atomic-add drop exit then
-   next 0= if exit then
-   LISTENER@ TCP4:ACCEPT
-   MATCH TCP4:accept-result
-      accepted OF SERVE-RETRIED ENDOF
-      failed OF SERVER-FAILED ENDOF
-   ;MATCH ;
+   next 0< if 1 SERVER-STOP atomic-add drop then ;
 
 
 : GZIP-ASKED? ( -- bool ) s" Accept-Encoding:" REQ-HAS-CI? ;
@@ -1372,11 +1390,15 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
 
 \ The count moves atomically because a case reads it WHILE the server task is
 \ serving: the cancel and halt cases wait for their own requests to arrive
-\ before ending them.
+\ before ending them. A cut request's retry, whose head REQ-BUF cannot hold,
+\ is answered and not counted.
 : SERVE-ONE ( TCP4:connection -- ) {: conn:TCP4:connection :}
-   conn REQ-READ 0= if conn TCP4:CLOSE PEER-STATUS exit then
-   1 SERVER-HITS atomic-add drop
-   conn ROUTE ;
+   conn REQ-READ if
+      1 SERVER-HITS atomic-add drop
+      conn ROUTE exit
+   then
+   CUT-RETRY? if conn SERVE-RETRIED exit then
+   conn TCP4:CLOSE PEER-STATUS ;
 
 
 \ The wakeup connection that ends the accept loop carries no request, so the
@@ -2526,8 +2548,23 @@ HB-TARGET-WINDOWS? [if]
    subject BODY-CAP >LEN FETCH ;
 
 
+variable CUT-FD                         \ the pooled socket the cut request takes
+
+\ Blocks until a receive on CUT-FD will not wait, or the wait fails.
+: CUT-WAIT ( -- )
+   begin
+      CUT-FD @ FD:POLLIN TIME:FOREVER MS>N OS-SOCKET:POLL nip {: rc:n :}
+      rc 0 > if exit then
+      rc negate FD:EINTR# <> if exit then
+   again ;
+
+
 \ /scoped/prime pools a connection whose peer reads one piece of the next
 \ request, which carries two cookies and the cut line, and resets the rest.
+\ libcurl 8.5.0 retries a request on a pooled connection whose reset a receive
+\ reports, but not one whose reset a send reports in the perform state, and a
+\ perform round receives before it sends: the hook waits after the head's first
+\ piece until the reset is there to receive, so the retry always comes.
 : CUT-CASE ( ^u8 -- ) {: line:^ :}
    PATH-SCOPED$ GET-READY {: subject:CURL:handle :}
    subject s" " CURL:COOKIE-FILE! EXPECT-OK
@@ -2535,7 +2572,9 @@ HB-TARGET-WINDOWS? [if]
    subject PATH-SCOPED-PRIME$ URL-FOR CURL:URL! EXPECT-OK
    subject BODY-CAP >LEN FETCH
    subject SHRINK-SEND
-   subject line CUT-FETCH
+   subject ACTIVE-SOCKET CUT-FD !
+   [: CUT-WAIT ;] CURL-TEST:ON-HEAD-OUT
+   [: subject line CUT-FETCH ;] [: CURL-TEST:HEAD-OUT-OFF ;] finally
    s" a request cut on a pooled connection is retried and answered" T-LABEL
    LAST-STATUS @ 200 T=
    s" SENT-COOKIES answers a retried request's pairs alone" T-LABEL
