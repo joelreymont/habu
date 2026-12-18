@@ -3006,12 +3006,21 @@ UK-EXACT UNIFY-KIND !
 
 : PARAMA-FIELD ( n -- ^n )
    cells PARAMA + ;
-: PARAM>NAME-A ( n -- ^u8 ) TERM-NAMES swap PAY PARAMA-FIELD @ + ;
-: PARAM>NAME-U ( n -- n ) PAY cells PARAMU + @ ;
 : PARAM>ARGC ( n -- n ) PAY cells PARAMC + @ ;
 : PARAM>FAM ( n -- n ) PAY cells PARAMFAM + @ ;
 : PARAM>OFF ( n -- n ) PAY cells PARAMOFF + @ ;
 : PARAM>HID ( n -- n ) PAY cells PARAMHID + @ ;   \ hidden physical-field slot+1 (0 = logical)
+\ A hidden term stores no name in TERM-NAMES: its family's names it.
+: PARAM>NAME-A ( n -- ^u8 ) {: t:n :}
+   t PARAM>HID 0 <> IF t PARAM>FAM REG-EXT-AOT-FAMILY-NAME-XT STR:DATA EXIT THEN
+   TERM-NAMES t PAY PARAMA-FIELD @ + ;
+: PARAM>NAME-U ( n -- n ) {: t:n :}
+   t PARAM>HID 0 <> IF t PARAM>FAM REG-EXT-AOT-FAMILY-NAME-XT STR:LEN EXIT THEN
+   t PAY cells PARAMU + @ ;
+\ The name a copy of term t stores: none when the copy keeps t's hidden slot.
+: PARAM-COPY-NAME ( n -- str ) {: t:n :}
+   t PARAM>HID 0 <> IF s" " EXIT THEN
+   t PARAM>NAME-A t PARAM>NAME-U >str ;
 : PARAM-ARG-IDX ( n n -- ^n ) {: p idx :}
    p PARAM>OFF idx + cells PARGP + ;
 : PARAM>ARG ( n n -- n ) PARAM-ARG-IDX @ ;
@@ -5525,6 +5534,7 @@ EXPORT CHECK:P>REST
 EXPORT CHECK:P>TYPE
 EXPORT CHECK:PARAM-SCR
 EXPORT CHECK:PARAM-SCR+
+EXPORT CHECK:PARAM-COPY-NAME
 EXPORT CHECK:PARAM-SCR-N
 EXPORT CHECK:PARAM>ARG
 EXPORT CHECK:PARAM>ARGC
@@ -6208,7 +6218,7 @@ variable WK-OLD     \ the least age (AGE@) of a variable or row among those keys
    REPEAT drop
    pol COPY-POL !
    x base ARGS-SAME? IF base PARAM-SCR-N !  t EXIT THEN
-   base x PARAM>NAME-A x PARAM>NAME-U >str x PARAM>FAM MK-PARAM {: copy:n :}
+   base x PARAM-COPY-NAME x PARAM>FAM MK-PARAM {: copy:n :}
    x PARAM>HID copy PAY cells PARAMHID + !
    copy ;
 
@@ -7282,7 +7292,7 @@ variable CALL-WANT   variable CALL-RET
       src over PARAM>ARG PARAM-SCR+
       1 +
    REPEAT drop
-   base src PARAM>NAME-A src PARAM>NAME-U >str src PARAM>FAM MK-PARAM {: t:n :}
+   base s" " src PARAM>FAM MK-PARAM {: t:n :}
    slot 1 + t PAY cells PARAMHID + !
    t ;
 \ Slots 0..W-2 are payload, W-1 the tag.
@@ -12236,7 +12246,7 @@ EXPORT CHECKER-QUOT-FRESH:REQUOT
       t PARAM-SCR-N @ base - PARAM>ARG RECURSE PARAM-SCR+
    REPEAT
    t base ARGS-SAME? IF base PARAM-SCR-N !  x0 EXIT THEN
-   base t PARAM>NAME-A t PARAM>NAME-U >str t PARAM>FAM MK-PARAM {: copy:n :}
+   base t PARAM-COPY-NAME t PARAM>FAM MK-PARAM {: copy:n :}
    t PARAM>HID copy PAY cells PARAMHID + !
    copy ;
 
@@ -20086,7 +20096,7 @@ package CHECK
                dup cells run + pool + CELL-VIEW @ pool RECURSE PARAM-SCR+
                1 +
             REPEAT drop
-            np pool E-I-STR np EN.H @ MK-PARAM           \ ( base a u fam -- t )
+            np EN.E @ 0 <> IF s" " ELSE np pool E-I-STR THEN np EN.H @ MK-PARAM
             dup np EN.E @ swap PAY cells PARAMHID + !
             \ The args were instantiated above, so a closed param arg is in CLOSED-PARAMS.
             home IF
