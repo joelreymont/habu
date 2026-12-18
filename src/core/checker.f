@@ -17684,6 +17684,9 @@ UIX-RESET
 
 \ FNV's multiply carries only upward, so the masked low bits see only the
 \ cells' low bits: fold, multiply and fold spread every bit into them.
+: HASH-MIX ( n -- n )
+   dup 32 rshift xor  $9E3779B97F4A7C15 *  dup 32 rshift xor ;
+
 : E-NODE-HASH ( n -- n ) {: p:n :}
    EH0
    p E-NODE-TAG EH+
@@ -17697,8 +17700,7 @@ UIX-RESET
       p E-KEY-STR {: t:str :}
       UIX-H @ t FNV:BYTES UIX-H !
    THEN
-   UIX-H @ dup 32 rshift xor
-   $9E3779B97F4A7C15 * dup 32 rshift xor ;
+   UIX-H @ HASH-MIX ;
 
 : E-NODE-KEYS= ( n n -- bool ) {: a:n b:n :}
    a E-KEY-N {: kn:n :}
@@ -18433,7 +18435,7 @@ CHX-RESET
    FNV:BASIS
    EFF-CONTENT-CELLS 0 ?do
       off E-PTR i cells + CELL-VIEW @ FNV:STEP
-   loop ;
+   loop HASH-MIX ;
 
 : E-CONTENT-SAME? ( n n -- bool ) {: a:n b:n :}
    EFF-CONTENT-CELLS 0 ?do
