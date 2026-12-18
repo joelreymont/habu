@@ -41,6 +41,31 @@ s" z" s" duplicate field name" DECL-DIAG:CAUSE? TTRUE
 s\"   = help: give each field of the structure its own name\n" DECL-DIAG:HAS? TTRUE
 TYPE-FIELD:COUNT PFB @ T=                             \ committed field entries retired
 
+\ 6a. Fields of equal schema content leave one schema node: a structure whose
+\     field repeats an earlier structure's lays no node for it.
+package SDSHARE
+private
+CAST: >CELL-XT ( n -- [ -- ^n ] )
+public
+\ The schema nodes laid so far: SCHEMA-REG's SCH-N, read through its record.
+: NODES ( -- n )
+   s" SCHEMA-REG" BOOT:NAMESPACE-WL XREF-FIND-WL MATCH nullable
+      none OF -1 ENDOF
+      some OF XREF-LEN-SLOT XREF-CELL@ {: wid:n :}
+         s" SCH-N" wid XREF-FIND-WL MATCH nullable
+            none OF -1 ENDOF
+            some OF XREF-START >CELL-XT execute @ ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+;package
+STRUCTURE sdshk FIELD a n ;STRUCTURE
+STRUCTURE sdsh1 FIELD p ^^^sdshk ;STRUCTURE
+SDSHARE:NODES PFB !
+s" the schema nodes are found" T-LABEL  PFB @ 0 > TTRUE
+STRUCTURE sdsh2 FIELD p ^^^sdshk ;STRUCTURE
+s" a field of equal schema content lays no node" T-LABEL  SDSHARE:NODES PFB @ T=
+
 \ 7. Grammar / name / arity / type / policy / derive / terminator rejects, each
 \    at the offending token with its reason.
 DECL-DIAG:PROSE

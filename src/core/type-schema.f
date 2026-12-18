@@ -174,11 +174,112 @@ EXPORT CHECK:WRITE-WINDOW-CK
    id T-NODE? IF id TRANSIENT-BASE - SCH-REC * SCH-T-P @ + EXIT THEN
    id SCH-REC * SCH-BASE + ;
 
-: SCHEMA-NEW ( n n n n -- n ) {: tag:n a:n b:n c:n :}
-   WRITE-WINDOW-CK                        \ src/core/checker.f WRITE-WINDOW
+: LAY ( n n n n -- n ) {: tag:n a:n b:n c:n :}
    SCH-NEW-ID {: id:n :}
    id SCH-REC@ {: r:^ :}
    tag r SCH.TAG !   a r SCH.A !   b r SCH.B !   c r SCH.C !
+   id ;
+
+\ --- one persistent node per content: its tag, its fields but its roots'
+\ start, and the nodes its roots hold. No node is written after it is laid.
+
+: P-ROOT@ ( n -- n ) cells SCH-ROOT-BASE + @ ;
+
+\ The roots content holds, [start, start+count): an application's arguments, a
+\ quotation's sides, a row's elements.
+: SPAN ( n n n n -- n n ) {: tag:n a:n b:n c:n :}
+   tag SCH-APP =  tag SCH-QUOT = or IF b c EXIT THEN
+   tag SCH-ROW = IF a b EXIT THEN
+   0 0 ;
+
+\ Content's fields with the start of its roots as 0.
+: BARE ( n n n n -- n n n ) {: tag:n a:n b:n c:n :}
+   tag SCH-APP =  tag SCH-QUOT = or IF a 0 c EXIT THEN
+   tag SCH-ROW = IF 0 b c EXIT THEN
+   a b c ;
+
+: CONTENT-HASH ( n n n n -- n ) {: tag:n a:n b:n c:n :}
+   tag a b c BARE {: x:n y:n z:n :}
+   FNV:BASIS tag FNV:STEP x FNV:STEP y FNV:STEP z FNV:STEP
+   tag a b c SPAN {: s:n k:n :}
+   k 0 ?do s i + P-ROOT@ FNV:STEP loop
+   dup 32 rshift xor ;                    \ the bucket takes the low bits
+
+: NODE-CONTENT ( n -- n n n n ) SCH-REC@ {: r:^ :}
+   r SCH.TAG @  r SCH.A @  r SCH.B @  r SCH.C @ ;
+
+: SAME? ( n n n n n -- bool ) {: id:n tag:n a:n b:n c:n :}
+   id NODE-CONTENT {: t:n x:n y:n z:n :}
+   t tag <> IF RES-FALSE EXIT THEN
+   t x y z BARE {: x0:n y0:n z0:n :}
+   tag a b c BARE {: x1:n y1:n z1:n :}
+   x0 x1 <>  y0 y1 <> or  z0 z1 <> or IF RES-FALSE EXIT THEN
+   t x y z SPAN drop {: s0:n :}
+   tag a b c SPAN {: s1:n k:n :}
+   k 0 ?do s0 i + P-ROOT@ s1 i + P-ROOT@ <> IF RES-FALSE unloop EXIT THEN loop
+   RES-TRUE ;
+
+\ The content index: a bucket holds its hash's newest node, a node's link the
+\ next older one, 0 ending either. Scratch: no image holds it.
+TABLE-BASE SCX-B-P   SCRATCH-VARIABLE SCX-SLOTS   \ buckets, a power of two
+TABLE-BASE SCX-L-P   SCRATCH-VARIABLE SCX-LCAP    \ links, by node id
+SCRATCH-VARIABLE SCX-HI   \ the SCH-N the chains hold, 0 for none
+SCRATCH-VARIABLE SCX-AT   \ the node store's address then
+
+: SCX-BKT ( n n n n -- ^n )
+   CONTENT-HASH SCX-SLOTS @ 1 - and cells SCX-B-P @ + ;
+: SCX-LINK ( n -- ^n ) cells SCX-L-P @ + ;
+
+: SCX-PUSH ( n -- ) {: id:n :}
+   id NODE-CONTENT SCX-BKT {: b:^ :}
+   b @ id SCX-LINK !  id b ! ;
+
+: SCX-FITS? ( -- bool ) SCX-LCAP @ SCH-CAP >=  SCX-SLOTS @ SCH-CAP 2 * >= and ;
+
+: SCX-BUILD ( -- )
+   1 BEGIN dup SCH-CAP 2 * < WHILE 2 * REPEAT {: need:n :}
+   SCX-B-P SCX-SLOTS need 1 ARENA-ENTRIES-ENSURE
+   SCX-L-P SCX-LCAP SCH-CAP 1 ARENA-ENTRIES-ENSURE
+   SCX-B-P @ 0 SCX-SLOTS @ ARENA-CELLS-ZERO
+   SCH-N @ 1 ?do i SCX-PUSH loop
+   SCH-N @ SCX-HI !  SCH-BASE PTR>N SCX-AT ! ;
+
+: SCX-CURRENT? ( -- bool )
+   SCX-HI @ SCH-N @ =  SCX-AT @ SCH-BASE PTR>N = and  SCX-FITS? and ;
+
+: SCX-FIND ( n n n n -- n ) {: tag:n a:n b:n c:n :}   \ 0 for none
+   tag a b c SCX-BKT @
+   BEGIN dup 0 <> WHILE
+      dup tag a b c SAME? IF EXIT THEN
+      SCX-LINK @
+   REPEAT ;
+
+\ Unchains the nodes from n up, newest first, so each is its bucket's head.
+: SCX-RETIRE ( n -- ) {: n:n :}
+   SCX-CURRENT? 0=  n SCH-N @ > or IF 0 SCX-HI ! EXIT THEN
+   SCH-N @ 1 - BEGIN dup n 1 max >= WHILE
+      dup SCX-LINK @  over NODE-CONTENT SCX-BKT !
+      1 -
+   REPEAT drop
+   n SCX-HI ! ;
+
+\ The roots a shared node was given go back when they top the store: a caller
+\ lays the roots it gives a node for that node alone, just before it.
+: GIVE-BACK ( n n n n -- ) SPAN {: s:n k:n :}
+   k 0= IF EXIT THEN
+   s k + SCH-ROOT-N @ <> IF EXIT THEN
+   s SCH-ROOT-N @ SCH-ROOT-SCRUB
+   s SCH-ROOT-N ! ;
+
+: SCHEMA-NEW ( n n n n -- n ) {: tag:n a:n b:n c:n :}
+   WRITE-WINDOW-CK
+   TRANSIENT-MODE? IF tag a b c LAY EXIT THEN
+   SCX-CURRENT? 0= IF SCX-BUILD THEN
+   tag a b c SCX-FIND {: old:n :}
+   old 0 <> IF tag a b c GIVE-BACK old EXIT THEN
+   tag a b c LAY {: id:n :}
+   SCX-FITS? 0= IF SCX-BUILD id EXIT THEN
+   id SCX-PUSH  SCH-N @ SCX-HI !  SCH-BASE PTR>N SCX-AT !
    id ;
 
 : SCHEMA-PARAM ( n -- n )
@@ -211,18 +312,57 @@ EXPORT CHECK:WRITE-WINDOW-CK
 
 \ --- schema-root pool: a flat, growable list of node ids that SUMV variants and
 \ product fields reference as contiguous [start,start+count) ranges.
+
+\ The oldest root holding each persistent node, so the fields of one content
+\ share a root. Scratch: no image holds it.
+TABLE-BASE SRX-P   SCRATCH-VARIABLE SRX-CAP   \ by node id: its root + 1, 0 for none
+SCRATCH-VARIABLE SRX-AT   \ the root store's address when it was current
+
+: SRX-SLOT ( n -- ^n ) cells SRX-P @ + ;
+
+\ The root SRX holds for node, -1 when no live root holds the node there.
+: SRX@ ( n -- n ) {: node:n :}
+   node SRX-SLOT @ 1 - {: r:n :}
+   r 0 < IF -1 EXIT THEN
+   r SCH-ROOT-N @ >= IF -1 EXIT THEN
+   r P-ROOT@ node <> IF -1 EXIT THEN
+   r ;
+
+: SRX-NOTE ( n n -- ) {: node:n idx:n :}
+   node SRX@ 0 >= IF EXIT THEN
+   idx 1 + node SRX-SLOT ! ;
+
+: SRX-BUILD ( -- )
+   SRX-P SRX-CAP SCH-CAP 1 ARENA-ENTRIES-ENSURE
+   SRX-P @ 0 SRX-CAP @ ARENA-CELLS-ZERO
+   SCH-ROOT-N @ 0 ?do i P-ROOT@ i SRX-NOTE loop
+   SCH-ROOT-BASE PTR>N SRX-AT ! ;
+
+: SRX-CURRENT? ( -- bool )
+   SRX-AT @ SCH-ROOT-BASE PTR>N =  SRX-CAP @ SCH-CAP >= and ;
+
 : SCHEMA-ROOT+ ( n -- n ) {: node:n :}
    WRITE-WINDOW-CK
    node s" SCHEMA-ROOT+" KEEP-CK
    TRANSIENT-MODE? IF node T-ROOT+ EXIT THEN
+   SRX-CURRENT? {: kept:bool :}
    SCH-ROOT-ENSURE
    SCH-ROOT-N @ {: idx:n :}
    node idx cells SCH-ROOT-BASE + !
    idx 1 + SCH-ROOT-N !
+   kept IF node idx SRX-NOTE  SCH-ROOT-BASE PTR>N SRX-AT ! THEN
    idx ;
+
+\ A root holding node for a field: the oldest that holds it, else a new one.
+: SCHEMA-FIELD-ROOT ( n -- n ) {: node:n :}
+   TRANSIENT-MODE? IF node SCHEMA-ROOT+ EXIT THEN
+   node s" SCHEMA-FIELD-ROOT" KEEP-CK
+   SRX-CURRENT? 0= IF SRX-BUILD THEN
+   node SRX@ dup 0 >= IF EXIT THEN drop
+   node SCHEMA-ROOT+ ;
 : SCHEMA-ROOT@ ( n -- n ) {: idx:n :}
    idx TRANSIENT-BASE >= IF idx T-ROOT@ EXIT THEN
-   idx cells SCH-ROOT-BASE + @ ;
+   idx P-ROOT@ ;
 \ The index the next SCHEMA-ROOT+ answers, in the mode's region.
 : SCHEMA-ROOT-N@ ( -- n )
    TRANSIENT-MODE? IF SCH-T-ROOT-N @ TRANSIENT-BASE + EXIT THEN
@@ -255,15 +395,18 @@ EXPORT CHECK:WRITE-WINDOW-CK
 \ count 0. SCH-ROW nodes never stand alone as a payload element — only SCH-QUOT
 \ reaches them (as its four side roots), and PF-NODE-KIND? walks into them there.
 : SCHEMA-NODE-OK? ( n -- bool ) NODE-LIVE? ;
-\ An empty row (count 0) is start 0, never the root store's high-water: it
-\ names no root, so its start is the same whatever an earlier file left.
-: SCHEMA-ROW ( n n -- n ) {: start:n count:n :}   \ row over [start,start+count) element roots
+\ A row over [start,start+count) element roots, MASK marking the borrowed (`&`)
+\ ones counted from its top element.
+: SCHEMA-ROW-LENT ( n n n -- n ) {: start:n count:n mask:n :}
    count 0 < IF
       count s" SCHEMA-ROW" s" a negative element count"
       s" pass an element count of 0 or more" SCHEMA-BAD
    THEN
    start s" SCHEMA-ROW" KEEP-CK
-   SCH-ROW count 0= IF 0 ELSE start THEN count 0 SCHEMA-NEW ;
+   \ An empty row names no root: start 0 is the same whatever an earlier file
+   \ left.
+   SCH-ROW count 0= IF 0 ELSE start THEN count mask SCHEMA-NEW ;
+: SCHEMA-ROW ( n n -- n ) 0 SCHEMA-ROW-LENT ;
 : SCHEMA-ROW? ( n -- bool ) SCHEMA-TAG@ SCH-ROW = ;
 : SCHEMA-ROW-START@ ( n -- n ) SCHEMA-A@ ;
 : SCHEMA-ROW-COUNT@ ( n -- n ) SCHEMA-B@ ;
@@ -271,11 +414,6 @@ EXPORT CHECK:WRITE-WINDOW-CK
    node SCHEMA-ROW-START@ i + SCHEMA-ROOT@ ;
 : SCHEMA-ROW-OK? ( n -- bool )                     \ live SCH-ROW node (no die on nil/oob)
    dup SCHEMA-NODE-OK? IF SCHEMA-ROW? ELSE drop RES-FALSE THEN ;
-\ A row whose elements MASK marks borrowed (`&`), counted from its top element: only a
-\ quotation's data inputs carry marks, which a type entry writes as a `B` row.
-: SCHEMA-ROW-LENT ( n n n -- n ) {: start:n count:n mask:n :}
-   start count SCHEMA-ROW {: row:n :}
-   mask row SCH-REC@ SCH.C !  row ;
 : SCHEMA-ROW-LENT@ ( n -- n ) SCHEMA-C@ ;
 
 \ --- SCH-QUOT quotation payload node: the checker's quotation effect sides (din,
@@ -362,6 +500,7 @@ EXPORT CHECK:WRITE-WINDOW-CK
 \ exists, and scrubs itself.
 
 : REWIND ( n n -- ) {: n:n rootn:n :}
+   n SCX-RETIRE
    n SCH-N @ SCH-SCRUB
    rootn SCH-ROOT-N @ SCH-ROOT-SCRUB
    n SCH-N !

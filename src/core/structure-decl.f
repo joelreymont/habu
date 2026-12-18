@@ -884,7 +884,7 @@ private
    UNGET ;
 
 : EMIT-FIELD ( str n -- )
-   SCHEMA-ROOT+ {: sch:n :}
+   SCHEMA-FIELD-ROOT {: sch:n :}
    FAM @ sch SCHEMA-ROOT@ TFAM-SCH-WIDTH {: fw:n :}
    FAM @ sch SCHEMA-ROOT@ TFAM-SCH-STORE {: size:n align:n :}
    SD-BYTES @ size align LAY-FIELD {: off:n end:n :}
@@ -1003,7 +1003,7 @@ EXPORT CHECK:UNSEEN-COVERS?
 : EMIT-BUFFER ( str n -- ) {: ns:str bytes:n :}
    bytes 1 - CELL / 1 + {: fw:n :}
    SD-BYTES @ fw CELL * CELL LAY-FIELD {: off:n end:n :}
-   CC-U8 SCHEMA-CON SCHEMA-ROOT+ {: sch:n :}
+   CC-U8 SCHEMA-CON SCHEMA-FIELD-ROOT {: sch:n :}
    ns DECL-REJECT:TOKEN!
    s" duplicate field name"
    SD-FIELD-FIX$ TFAM:E-TFAM-DUP DECL-REJECT:EXPECT

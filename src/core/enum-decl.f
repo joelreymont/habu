@@ -143,7 +143,7 @@ ED-RESET
 \ selector the FIELD events carry; END-VARIANT clears it. Each variant's payload
 \ restarts at slot 0 (VCELLS); the family width is the widest variant (MAXSLOTS).
 : EMIT-FIELD ( str n -- )
-   SCHEMA-ROOT+ {: sch:n :}
+   SCHEMA-FIELD-ROOT {: sch:n :}
    sch SCHEMA-ROOT@ SCH-WIDTH {: fw:n :}
    dup DECL-REJECT:TOKEN!
    s" duplicate field name"
