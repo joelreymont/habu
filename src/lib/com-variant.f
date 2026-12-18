@@ -230,12 +230,8 @@ private
 
 public
 
-\ y, a by-reference argument to the referent x for a parameter pointing at
-\ VARTYPE n: at x itself for VARIANT; else at x's value, n an integer type,
-\ BOOL, ERROR, R4, R8, DATE, BSTR, UNKNOWN or DISPATCH or an ARRAY of one,
-\ and x EMPTY, first set to n's zero (a null BSTR, interface or array), or
-\ of type n. y is valid while x is; clearing y leaves x, which owns what the
-\ member stores there.
+\ y is valid while its referent x is; clearing y leaves x, which owns what
+\ the member stores. An [out] member frees nothing x held: pass x EMPTY.
 : REF>VARIANT ( ^value n ^value -- )
    {: x:^ vt:n y:^ :}
    vt VT-VARIANT = if
@@ -387,11 +383,11 @@ private
 \ DISP_E_BADINDEX, SafeArrayGetElement's answer for an index out of bounds.
 $8002000B constant BAD-INDEX
 
-\ Sets POSITION to the index of position n, counted from 0 whatever the
-\ array's lower bound. A null array has no position, nor has an index
-\ outside a LONG.
-: SET-POSITION ( array n -- )
+\ The index of position n, counted from 0 whatever the array's lower bound.
+\ A null array has no position, nor has an index outside a LONG.
+: ELEMENT-INDEX ( array n -- n )
    {: arr:array n:n :}
+   FRESH
    arr ARRAY>BYTES MATCH nullable
       none OF BAD-INDEX FAIL ENDOF
       some OF ENDOF
@@ -399,7 +395,7 @@ $8002000B constant BAD-INDEX
    p ONE-DIMENSION
    p BOUND-AT + LE:S32@ n + {: i:n :}
    i -2147483648 < i 2147483647 > or if BAD-INDEX FAIL then
-   i POSITION ! ;
+   i ;
 
 \ The array's element type, one a VARIANT holds by value.
 : ELEMENT-TYPE ( array -- n )
@@ -425,30 +421,30 @@ $8002000B constant BAD-INDEX
 
 public
 
-\ Sets the VARIANT to a copy of element n, counted from 0 whatever the
-\ array's lower bound: of the element VARIANT in an array of VARIANT, else of
-\ its value. The BSTR, interface or array copied is the variant's own.
+\ A copy of the element at position n, the element VARIANT itself in an array
+\ of VARIANT; the BSTR, interface or array copied is the variant's own.
 : ELEMENT>VARIANT ( array n ^value -- )
    {: arr:array n:n x:^ :}
-   arr n SET-POSITION
+   arr n ELEMENT-INDEX {: i:n :}
    arr ELEMENT-TYPE {: vt:n :}
    x CLEAR
    0 VT-EMPTY x STORE
    vt VT-VARIANT = if x BYTE-VIEW else x VALUE-DATA BYTE-VIEW then
    {: dest:^ :}
    FRESH
+   i POSITION !
    arr ARRAY>N POSITION BYTE-VIEW dest GET-ELEMENT CHECKED
    vt VT-VARIANT <> if vt x VALUE-VT ! then ;
 
-\ Stores a copy at position n, counted from 0 whatever the array's lower
-\ bound: of the VARIANT in an array of VARIANT, else of its value, which must
-\ be of the element type. The array owns the copy; the variant keeps its own.
+\ Stores a copy at position n: the VARIANT itself in an array of VARIANT, else
+\ its value, of the element type. The variant keeps its own.
 : VARIANT>ELEMENT ( ^value array n -- )
    {: x:^ arr:array n:n :}
-   arr n SET-POSITION
+   arr n ELEMENT-INDEX {: i:n :}
    arr ELEMENT-TYPE {: vt:n :}
    vt VT-VARIANT = if x BYTE-VIEW else x vt PUT-VALUE then {: src:^ :}
    FRESH
+   i POSITION !
    arr ARRAY>N POSITION BYTE-VIEW src PUT-ELEMENT CHECKED ;
 
 ;package

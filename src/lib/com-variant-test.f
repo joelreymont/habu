@@ -3,11 +3,15 @@
 \ the registered mscorlib type library (.NET Framework 4). A windows-x86-64
 \ program: build it and run its MAIN by hand; it needs COM, so it runs in no
 \ suite. Fails on: a value of any type set or read wrong through a COM call; a
-\ getter reading another type than the variant holds, or not throwing
-\ E-VARIANT; "missing" not taken as an omitted optional argument; an array's
-\ type, count or elements wrong, or its copy not the variant's own; an element
-\ read or stored through a VARIANT of another type, value or position, or
-\ read from a records array; records not laid at their type's field offsets;
+\ getter reading a by-reference variant or another type than the variant holds,
+\ or not throwing E-VARIANT; "missing" not taken as an omitted optional
+\ argument; an array's type, count or elements wrong, or its copy not the
+\ variant's own; an element read or stored through a VARIANT of another type,
+\ value or position, or read from a records array; a position outside a LONG
+\ or a null array not rejected; an array of more than one dimension not
+\ rejected by ELEMENT>VARIANT, VARIANT>ELEMENT or ARRAY-COUNT; REF>VARIANT
+\ taking a referent of another type or an unsupported VARTYPE, or clearing its
+\ argument before rejecting; records not laid at their type's field offsets;
 \ an interface a VARIANT or array holds released twice or never.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
@@ -28,6 +32,7 @@ LIBRARY oleaut32.dll
 FUNCTION: LOAD-REG-TLB LoadRegTypeLib ( ^u8 n n n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: COPY-ARRAY SafeArrayCopy ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: CREATE-VECTOR SafeArrayCreateVector ( n n n -- n ) ;FUNCTION
+FUNCTION: CREATE-ARRAY SafeArrayCreate ( n n ^u8 -- n ) ;FUNCTION
 
 GUID: DICTIONARY {ee09b103-97e0-11cf-978f-00a02463e06f}
 GUID: IDICTIONARY {42c642c1-97e1-11cf-978f-00a02463e06f}
@@ -293,7 +298,11 @@ CAST: >ARRAY ( n -- COM:array )
    s" a DISPATCH element reads back as VT_DISPATCH" T-LABEL
    back COM:VARIANT-TYPE COM:VT-DISPATCH T=
    s" a DISPATCH element reads back the same interface" T-LABEL
-   a back COM:VARIANT>UNKNOWN UNKNOWN>N other UNKNOWN>N T= ;
+   a back COM:VARIANT>UNKNOWN UNKNOWN>N other UNKNOWN>N T=
+   a other REFS {: held:n :}
+   arr 1 back COM:ELEMENT>VARIANT
+   s" ELEMENT>VARIANT releases what its VARIANT held" T-LABEL
+   a other REFS held T= ;
 
 \ An I4 array from 1 holding 7, 8 and -9, destroyed with the arena.
 : FROM-ONE ( ^ARENA:arena -- COM:array )
@@ -320,7 +329,9 @@ CAST: >ARRAY ( n -- COM:array )
    COM:FAILURE {: hr:n text:str :} hr BAD-INDEX T=
    a 5 COM:VT-I4 NUMBER {: five:^ :}
    s" VARIANT>ELEMENT before position 0 throws E-COM" T-LABEL
-   [: five arr -1 COM:VARIANT>ELEMENT ;] COM:E-COM TTHROWSQ ;
+   [: five arr -1 COM:VARIANT>ELEMENT ;] COM:E-COM TTHROWSQ
+   s" a position outside a LONG throws E-COM" T-LABEL
+   [: arr $100000000 x COM:ELEMENT>VARIANT ;] COM:E-COM TTHROWSQ ;
 
 \ The second dictionary's reference count while one VARIANT in an inner arena holds it.
 : HELD ( ^ARENA:arena COM:unknown ^ARENA:arena -- n )
@@ -525,7 +536,33 @@ CAST: >ARRAY ( n -- COM:array )
    s" ARRAY-COUNT of a null array is 0" T-LABEL
    none COM:ARRAY-COUNT 0 T=
    s" WITH-DATA runs its body with a null array" T-LABEL
-   none [: drop true ;] COM:WITH-DATA TTRUE ;
+   none [: drop true ;] COM:WITH-DATA TTRUE
+   a COM:VARIANT {: x:^ :}
+   s" ELEMENT>VARIANT of a null array throws E-COM" T-LABEL
+   [: none 0 x COM:ELEMENT>VARIANT ;] COM:E-COM TTHROWSQ ;
+
+\ An I4 array of two dimensions of two elements from 0, destroyed with the
+\ arena. A SAFEARRAYBOUND is cElements (u32), then lLbound (i32).
+: SQUARE ( ^ARENA:arena -- COM:array )
+   {: a:^ :}
+   a 2 CELLS-IN BYTE-VIEW {: bounds:^ :}
+   2 bounds LE:U32!  0 bounds 4 + LE:U32!
+   2 bounds 8 + LE:U32!  0 bounds 12 + LE:U32!
+   a COM:ARRAY-SLOT {: slot:^ :}
+   COM:VT-I4 2 bounds CREATE-ARRAY >ARRAY slot !
+   slot @ ;
+
+: TEST-DIMENSIONS ( ^ARENA:arena -- )
+   {: a:^ :}
+   a SQUARE {: arr:COM:array :}
+   a COM:VARIANT {: x:^ :}
+   s" ELEMENT>VARIANT of a 2-D array throws E-VARIANT" T-LABEL
+   [: arr 0 x COM:ELEMENT>VARIANT ;] COM:E-VARIANT TTHROWSQ
+   a 5 COM:VT-I4 NUMBER {: five:^ :}
+   s" VARIANT>ELEMENT into a 2-D array throws E-VARIANT" T-LABEL
+   [: five arr 0 COM:VARIANT>ELEMENT ;] COM:E-VARIANT TTHROWSQ
+   s" ARRAY-COUNT of a 2-D array throws E-VARIANT" T-LABEL
+   [: arr COM:ARRAY-COUNT drop ;] COM:E-VARIANT TTHROWSQ ;
 
 \ The text E-VARIANT states for a BSTR read as an integer.
 : STATED ( ^COM:value -- n str )
@@ -561,6 +598,16 @@ CAST: >ARRAY ( n -- COM:array )
    s" VARIANT>ELEMENT of a BSTR into an I4 array throws E-VARIANT" T-LABEL
    [: t a COM:VT-I4 1 COM:NEW-ARRAY 0 COM:VARIANT>ELEMENT ;]
    COM:E-VARIANT TTHROWSQ
+   a 9 COM:VT-I4 NUMBER {: y:^ :}
+   s" REF>VARIANT to a referent of another type throws E-VARIANT" T-LABEL
+   [: t COM:VT-I4 y COM:REF>VARIANT ;] COM:E-VARIANT TTHROWSQ
+   s" REF>VARIANT of VT_CY throws E-VARIANT" T-LABEL
+   [: n COM:VT-CY y COM:REF>VARIANT ;] COM:E-VARIANT TTHROWSQ
+   s" a rejected REF>VARIANT leaves its argument" T-LABEL
+   y COM:VARIANT>N 9 T=
+   n COM:VT-I4 y COM:REF>VARIANT
+   s" VARIANT>N of a by-reference VARIANT throws E-VARIANT" T-LABEL
+   [: y COM:VARIANT>N drop ;] COM:E-VARIANT TTHROWSQ
    t STATED {: code:n text:str :}
    s" VARIANT>N of a BSTR throws E-VARIANT" T-LABEL
    code COM:E-VARIANT T=
@@ -581,6 +628,7 @@ CAST: >ARRAY ( n -- COM:array )
    a TEST-MISSING
    a TEST-RECORDS
    a TEST-NULL
+   a TEST-DIMENSIONS
    a TEST-MISMATCH ;
 
 global
