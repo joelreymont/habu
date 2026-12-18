@@ -1,6 +1,6 @@
 \ crypto/evp.f - HMAC-SHA-256 and HMAC-SHA-1, RS256 signatures and keys,
 \ AES-256-GCM, random bytes (RANDOM+) and a constant-time compare (SAME?) over
-\ OpenSSL 3's libcrypto. It makes an RS256 key but manages none: rotation,
+\ OpenSSL's libcrypto. It makes an RS256 key but manages none: rotation,
 \ storage format, JWS serialization and key selection belong above it. A word
 \ that makes bytes appends them to the caller's vector; on failure COUNT is what
 \ it was and earlier bytes stay.
@@ -51,7 +51,9 @@ $14 constant SHA1-MAC-BYTES               \ HMAC-SHA-1
 \ Nothing here dereferences a libcrypto handle, so each is n: every target's
 \ C ABI passes a pointer and an integer alike. A span C reads or writes is ^u8.
 HB-TARGET-WINDOWS? [if] LIBRARY libcrypto-3-x64.dll [then]
-HB-TARGET-WINDOWS? 0= [if] VERSIONED-LIBRARY crypto 3 [then]
+\ Newest major first: a host's libcurl links its newest libcrypto, so a process
+\ using both maps one.
+HB-TARGET-WINDOWS? 0= [if] VERSIONED-LIBRARY crypto 4,3 [then]
 
 FUNCTION: SHA-256 EVP_sha256 ( -- n ) ;FUNCTION
 FUNCTION: SHA-1 EVP_sha1 ( -- n ) ;FUNCTION
