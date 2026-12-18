@@ -80,6 +80,10 @@ TYPED-VARIABLE NUL-OTHER n
    a a f* {: b:r :}
    0.0 n 0 ?do b f+ loop ;
 : KEPT ( n -- n ) 1+ ; keep-call
+: HELD-ARM ( n n -- n ) {: x:n :} 5 < if x MAG drop then x 1+ ; keep-call
+: HELD-DEAD ( n n -- n ) {: x:n k:n :} k 0< if k MAG drop x MAG drop then k 1+ ; keep-call
+: SPIN ( n -- n ) 1 0 do loop ;
+: RES ( n n -- n ) {: q:n k:n :} k 0< if k SPIN drop q q q {: z1:n z2:n z3:n :} q z3 + z1 + z2 + SPIN drop then k 1+ ; keep-call
 : KEPT-USE ( n -- n ) KEPT 2 * ;
 : KEPT-LESS ( n n -- bool ) < ; keep-call
 : KEPT-LESS-AT ( ^bool n n -- ) KEPT-LESS swap ! ;
@@ -299,9 +303,8 @@ private
    s" stp x29" s" b."
    s" loop calling each turn makes its frame before the loop" OUT-BEFORE ;
 
-\ In a loop that makes no frame before it, each `if` or `case` arm that calls
-\ makes its own, so a turn that calls nothing makes none; outside a loop the
-\ frame comes before the first `if` a later call follows.
+\ Frames: an arm that calls makes its own in a frameless loop and outside one comes
+\ before an `if` a later call follows; a held local's skip path makes none.
 : CHECK-ARMS-FRAME ( -- )
    9 CALLS-IN-ARMS 0 T=  52 CALLS-IN-ARMS -1 T=  62 CALLS-IN-ARMS -2 T=
    9 CALLS-IN-ARM-CASE 0 T=  69 CALLS-IN-ARM-CASE -1 T=
@@ -315,7 +318,20 @@ private
    [: s" CODE-DUMP-ARM64-TEST:CALLS-IN-IFS" DUMP-BODY ;] GE-CAPTURE-ACTION
    s" calls in two ifs" GE-EXPECT-OK
    s" stp x29" s" b."
-   s" calls in two ifs make the frame before the first" OUT-BEFORE ;
+   s" calls in two ifs make the frame before the first" OUT-BEFORE
+   3 7 HELD-ARM 8 T=  9 7 HELD-ARM 8 T=
+   [: s" CODE-DUMP-ARM64-TEST:HELD-ARM" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" held local past an arm's call" GE-EXPECT-OK
+   s" b." s" stp x29"
+   s" held local past an arm's call makes the frame past the branch around it" OUT-BEFORE
+   7 -3 HELD-DEAD -2 T=  7 3 HELD-DEAD 4 T=
+   [: s" CODE-DUMP-ARM64-TEST:HELD-DEAD" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" held local read last in an arm" GE-EXPECT-OK
+   s" mov x9, x21" 1 s" held local read last in an arm is not put back at the `then`" OUT-COUNT
+   7 -3 RES -2 T=  7 3 RES 4 T=
+   [: s" CODE-DUMP-ARM64-TEST:RES" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" held local read last past slots stored from it" GE-EXPECT-OK
+   s" mov x9, x21" 0 s" held local read last past slots stored from it is not put back at the `then`" OUT-COUNT ;
 
 \ A copy word that branches and exits early lowers in its caller: its compare
 \ and branch in place, no call, each arm answering as its call does.

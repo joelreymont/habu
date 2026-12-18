@@ -534,10 +534,29 @@ variable FREE                       \ bit k set: no entry holds vreg k
    K-REG r VREG>N VS-N @ ENTRY!
    VS-N @ 1+ VS-N ! ;
 
-\ Vreg r pushed for a local's read: unknown unless the local is read again.
-: PUSH-READ ( vreg bool -- ) {: r:vreg again:bool :}
+\ Key gone from the facts the open structures opened without the frame keep, the
+\ outermost ones: past a local's last read no join of theirs puts its cell back.
+: KEPT-FORGET ( n -- ) {: key:n :}
+   CS-N @ 0 ?do
+      i {: k:n :}
+      k CS-FRAME @ if leave then
+      k CACHE-MASK @ NO-ARRIVAL <> if
+         k CACHE-MASK @  dup begin dup 0<> while
+            dup trailing-zeros {: v:n :}
+            k v KEPT-KEY @ key = if  swap 1 v lshift invert and swap  then
+            dup 1- and
+         repeat drop
+         k CACHE-MASK !
+      then
+   loop ;
+
+\ Vreg r pushed for a read of key's cell, key being the local's, not r's fact's
+\ (SLOT-PUT); unknown and forgotten (KEPT-FORGET) unless the local is read again.
+: PUSH-READ ( vreg n bool -- ) {: r:vreg key:n again:bool :}
    r PUSH-REG
-   again 0= if r CACHE-DROP then ;
+   again if exit then
+   key KEPT-FORGET
+   r CACHE-DROP ;
 
 : PUSH-KIND ( n n -- ) {: kind:n v:n :}
    ROOM
@@ -613,17 +632,14 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
    k 0<  k SLOT-FL-N @ >=  or if false exit then
    k SLOT-FL @ 0<> ;
 
-\ Entry k, whose vreg is of the other class, copied into a vreg of class fl,
-\ and every entry holding the old vreg at offset 0 moved with it. The copy holds
-\ the cell the old vreg held, a slot's or a home's, so a later read of that
-\ local takes the copy, and a frame slot reloads in fl; an address or the limit
-\ stays with the old vreg, an integer one.
-\ The entry holds no vreg of class fl, so ALLOC evicts nothing and k stays put.
+\ Entry k and those holding its vreg at offset 0 moved to a copy in a vreg of class
+\ fl, which ALLOC finds free; the copy takes a cell not HELD, a slot's reloading in fl.
 : CROSS ( n bool -- vreg ) {: k:n fl:bool :}
    k VS-VAL @ {: rn:n :}
    fl ALLOC {: d:vreg :}
+   rn >VREG HELD? {: held:bool :}
    d rn >VREG EMIT-MOV
-   1 rn lshift CACHED @ and 0<> if
+   1 rn lshift CACHED @ and 0<>  held 0= and  if
       rn CACHE-KEY @ {: key:n :}
       key LIMIT-KEY < if
          d key CACHE-FILE
@@ -1346,7 +1362,19 @@ variable PENDING
 \ Valid only after a pop: the popped structure's slot sits at CS-N.
 : CS-LOC@ ( -- n ) CS-N @ CS-LOC @ ;
 
-: SCOPE-END ( -- ) CS-LOC@ L-N !  CS-N @ CS-HOME @ HOME-USE ! ;
+\ The facts of HELD cells out of scope dropped: a slot's at or past L-N, a
+\ home's outside HOME-USE.
+: HELD-SCOPE ( -- )
+   FRAME-MADE @ if exit then
+   CACHED @ begin dup 0<> while
+      dup trailing-zeros {: v:n :}
+      v CACHE-KEY @ {: key:n :}
+      key SLOT-KEY? if  key L-N @ >= if v >VREG CACHE-DROP then  then
+      key HOME-KEY? if  1 key HOME-AT lshift HOME-USE @ and 0= if v >VREG CACHE-DROP then  then
+      dup 1- and
+   repeat drop ;
+
+: SCOPE-END ( -- ) CS-LOC@ L-N !  CS-N @ CS-HOME @ HOME-USE !  HELD-SCOPE ;
 
 : CC? ( -- bool ) PENDING @ 0<> ;
 
@@ -1371,31 +1399,85 @@ variable PENDING
    k VS-VAL @ {: v:n :}
    false k 0 ?do i REG? i VS-VAL @ v = and or loop ;
 
-\ A layout's vregs are distinct and no home. FREE is exactly the vregs no entry
-\ holds (ADOPT), less those the caller took (TAKE), so the entries and the
-\ taken vregs, at most VS-MAX, leave ALLOC a free vreg each time and it evicts
-\ nothing. EMIT-LIT, EMIT-ADD and EMIT-MOV keep the condition codes for a fused
-\ branch.
-: SETTLE ( -- )
+\ Whether SETTLE gives entry i a new vreg: a constant, or an entry in a vreg an
+\ entry below holds, a home or a vreg of mask avoid.
+: MOVES? ( n n -- bool ) {: i:n avoid:n :}
+   i CONST? if true exit then
+   i HELD-BELOW?  i VREG@ HOME? or  1 i VS-VAL @ lshift avoid and 0<> or ;
+
+\ Whether the free vregs of class fl outside mask avoid are fewer than the
+\ entries SETTLE gives a new vreg of that class.
+: SHORT? ( n bool -- bool ) {: avoid:n fl:bool :}
+   fl CLASS {: c:bool :}
+   0  VS-N @ 0 ?do
+      i avoid MOVES? if
+         i CONST? if i VS-KIND @ K-FCONST = CLASS else i VREG@ FLOAT? then
+         c xor 0= if 1+ then
+      then
+   loop {: want:n :}
+   0  FREE @ avoid invert and  c CLASS-MASK and
+   begin dup 0<> while  dup 1- and  swap 1+ swap  repeat drop
+   want < ;
+
+\ The entries made a layout: distinct vregs, no home and none in mask avoid, spilled
+\ from the bottom until ALLOC evicts nothing; no move or spill touches the flags.
+: SETTLE ( n -- ) {: avoid:n :}
    ADD-OFFS
+   avoid 0<> if
+      begin  VS-N @ 0 >  avoid false SHORT?  avoid true SHORT? or  and while  EVICT  repeat
+   then
+   FREE @ avoid and {: kept:n :}
+   FREE @ avoid invert and FREE !
    VS-N @ 0 ?do
-      i CONST? if i  i VS-KIND @ K-FCONST =  MAT-AS drop else
-         i HELD-BELOW?  i VREG@ HOME? or  if
+      i avoid MOVES? if
+         i CONST? if i  i VS-KIND @ K-FCONST =  MAT-AS drop else
             i VREG@ {: s:vreg :}
             i s FLOAT? RELABEL s EMIT-MOV
          then
       then
+   loop
+   FREE @ kept or FREE ! ;
+
+\ Vreg v made to hold the cell, data address or limit of key: copied from a
+\ vreg holding it or from a home's cell's home, else loaded or built.
+: RESTORE ( n vreg -- ) {: key:n v:vreg :}
+   key KEY-VREG {: h:n :}
+   h v VREG>N = if exit then
+   h 0 >= if  v h >VREG EMIT-MOV  v key CACHE-FILE  exit then
+   key LIMIT-KEY = if v EMIT-LOOP-LIMIT exit then
+   key KEY-ADDR dup 0 >= if v EMIT-ADDR-DATA exit then drop
+   key 0< if v key invert EMIT-ENV-LOAD exit then
+   key HOME-AT dup 0 >= if  v swap >VREG EMIT-MOV  exit then drop
+   v key EMIT-SLOT-LOAD ;
+
+\ The vregs of the facts entry k keeps whose cells are a slot's or a home's.
+: KEPT-HELD ( n -- n ) {: k:n :}
+   k CACHE-MASK @ {: m:n :}
+   m NO-ARRIVAL = if 0 exit then
+   0  EMIT-VREGS 0 ?do
+      1 i lshift m and 0<> if  k i KEPT-KEY @ HELD-KEY? if 1 i lshift or then  then
    loop ;
 
-\ THE FRAME (src/habu/t0-emit.f). Every arrival at a join holds the frame as
-\ the path entry k's opener left does: a live one makes it so, ending the frame
-\ its arm made or making the one the opener's path holds, and a dead one takes
-\ that state. Ending the frame restores the homes, so SETTLE first moves every
-\ value the virtual stack keeps in one.
+\ Each vreg of mask m made to hold the cell, data address or limit entry k keeps
+\ in it (RESTORE).
+: KEPT-RESTORE ( n n -- ) {: m:n k:n :}
+   EMIT-VREGS 0 ?do
+      1 i lshift m and 0<> if  k i KEPT-KEY @  i >VREG RESTORE  then
+   loop ;
+
+\ Each arrival at entry k's join brought to the frame state its opener left; one
+\ that ends the frame first puts each cell k keeps HELD back in its holder.
 : FRAME-JOIN ( bool n -- ) {: live:bool k:n :}
    k CS-FRAME @ {: made:bool :}
    live 0= if made FRAME-MADE ! exit then
-   FRAME-MADE @  made 0= and if SETTLE then
+   FRAME-MADE @  made 0= and if
+      k KEPT-HELD {: m:n :}
+      m SETTLE  m k KEPT-RESTORE  false EMIT-FRAME
+      EMIT-VREGS 0 ?do
+         1 i lshift m and 0<> if  i >VREG  k i KEPT-KEY @  CACHE-FILE  then
+      loop
+      exit
+   then
    made EMIT-FRAME ;
 
 : RECORD ( n -- ) {: k:n :}
@@ -1403,7 +1485,7 @@ variable PENDING
    VS-N @ 0 ?do i VS-VAL @ k i LAY! loop
    k CACHE-KEEP ;
 
-: SNAPSHOT ( n -- ) SETTLE RECORD ;
+: SNAPSHOT ( n -- ) HELD SETTLE RECORD ;
 
 : LAY-COPY ( n n -- ) {: from:n to:n :}
    from CS-LAY-N @ to CS-LAY-N !
@@ -1547,23 +1629,21 @@ variable PENDING
    f EMIT-IF,
    f RELEASE ;
 
-\ `then` reconciles to the first arm's end; the second starts in the `if`'s
-\ layout and facts. A dead first arm records no layout and jumps nowhere.
-\ The first arm's facts are recorded after FRAME-JOIN drops those of the frame
-\ it ends; SETTLE runs first, so FRAME-JOIN leaves the layout as it is.
+\ `then` reconciles to the first arm's end, brought to the `if`'s frame state. After a
+\ dead first arm the `else` keeps the `if`'s facts while a cell is HELD, for `then`.
 : DO-ELSE ( -- )
    CS-IF CS-POP
    SCOPE-END
    CS-N @ {: k:n :}
    k 1+ LAY-ROOM
    DEAD @ 0= {: live:bool :}
-   live if SETTLE then
+   live if HELD SETTLE then
    live k FRAME-JOIN
    live if k 1+ RECORD then
    live EMIT-ELSE,
    k ADOPT  k CACHE-TAKE
    CS-ELSE L-N @ CS-PUSH
-   live if k 1+ k LAY-COPY then ;
+   live if k 1+ k LAY-COPY else  HELD 0<> if k CACHE-KEEP then  then ;
 
 \ `then` reconciles to the layout its opener recorded: a `while`'s exit, or
 \ an `if` or `else` path, and with none recorded every other arrival was
@@ -1875,18 +1955,6 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
       1 i lshift m and 0<>  over c < and if 1+ swap 1 i lshift or swap then
    loop drop ;
 
-\ Vreg v made to hold the cell, data address or limit of key: copied from a
-\ vreg holding it or from a home's cell's home, else loaded or built.
-: RESTORE ( n vreg -- ) {: key:n v:vreg :}
-   key KEY-VREG {: h:n :}
-   h v VREG>N = if exit then
-   h 0 >= if  v h >VREG EMIT-MOV  v key CACHE-FILE  exit then
-   key LIMIT-KEY = if v EMIT-LOOP-LIMIT exit then
-   key KEY-ADDR dup 0 >= if v EMIT-ADDR-DATA exit then drop
-   key 0< if v key invert EMIT-ENV-LOAD exit then
-   key HOME-AT dup 0 >= if  v swap >VREG EMIT-MOV  exit then drop
-   v key EMIT-SLOT-LOAD ;
-
 \ Facts m with the highest free integer vreg outside m and x made to hold what
 \ key keys (RESTORE), while two others stay free.
 : HEAD-BUILD ( n n n n -- n n ) {: m:n x:n key:n took:n :}
@@ -2156,11 +2224,7 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
    CACHED !
    k CACHE-KEEP  1 k CS-KEPT ! ;
 
-: HEAD-RESTORE ( n -- ) {: k:n :}
-   k KEPT-MASK {: m:n :}
-   EMIT-VREGS 0 ?do
-      1 i lshift m and 0<> if  k i KEPT-KEY @  i >VREG RESTORE  then
-   loop ;
+: HEAD-RESTORE ( n -- ) {: k:n :} k KEPT-MASK k KEPT-RESTORE ;
 
 \ Whether HEAD-RESTORE of head k writes vreg r.
 : RESTORES? ( n vreg -- bool ) {: k:n r:vreg :}
@@ -2236,7 +2300,7 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
    SCOPE-END
    EMIT-REPEAT,
    CS-N @ CS-FRAME @ FRAME-MADE !
-   CS-N @ ADOPT  CS-N @ CACHE-TAKE ;
+   CS-N @ ADOPT  CS-N @ CACHE-TAKE  HELD-SCOPE ;
 
 : LAY-HOLDS? ( n vreg -- bool ) {: k:n r:vreg :}
    r VREG>N {: v:n :}
@@ -3091,11 +3155,11 @@ variable UNIT-END
    k j READ-AGAIN? {: again:bool :}
    c 2 = if ORD @ STR-HALF else -1 then {: h:n :}
    h 0< if
-      c 0 ?do ROOM k i at LOCAL-CELL again PUSH-READ loop exit
+      c 0 ?do ROOM k i at LOCAL-CELL  k i at LOCAL-KEY  again PUSH-READ loop exit
    then
    ROOM
    2 0 ?do
-      i h = if k i at LOCAL-CELL again PUSH-READ
+      i h = if k i at LOCAL-CELL  k i at LOCAL-KEY  again PUSH-READ
       else K-CONST 0 VS-N @ ENTRY!  1 VS-N +! then
    loop ;
 
@@ -3948,18 +4012,18 @@ variable RL-BASE                     \ L-N when the replay began
 variable RL-HOMES                    \ HOME-USE when the replay began
 -1 constant BORROWED
 
-\ A borrowed key's last read keeps its fact while the vreg holds the cell HELD
-\ or an open loop's head keeps the cell: the replay's last read is not its
-\ owner's.
+\ A borrowed key's last read is not its owner's: its fact stays while the vreg holds
+\ the cell HELD or an open loop's head keeps it, and the structures keep the key.
 : LOWER-LOCAL ( n bool -- ) {: i:n again:bool :}
    i RL-KIND @ {: kind:n :}
    kind BORROWED = if
       i RL-VAL @ {: key:n :}
       ROOM  key KEY-CELL {: r:vreg :}
-      r  again r HELD? or  key KEPT-CELL? or  PUSH-READ  exit
+      again r HELD? or  key KEPT-CELL? or {: keep:bool :}
+      r PUSH-REG  keep 0= if r CACHE-DROP then  exit
    then
    kind K-REG <> if  kind i RL-VAL @ PUSH-KIND  exit then
-   ROOM  i RL-VAL @ KEY-CELL again PUSH-READ ;
+   ROOM  i RL-VAL @ KEY-CELL  i RL-VAL @  again PUSH-READ ;
 
 \ Whether a step after step k reads the local or builds the address step k
 \ does: a replay's branches only go forward, and its locals die at its end.
@@ -4066,56 +4130,6 @@ variable RL-HOMES                    \ HOME-USE when the replay began
    FREE-HOMES L-N @  n 0 ?do  i n k PLACE-REPLAYED  loop {: s:n :} drop
    s EMIT-SLOTS  n BIND-CELLS  s L-N !  n RL-N +! ;
 
-\ Given step k of a mention at text offset loc. A replayed `if` makes the frame
-\ first while a cell is HELD: its join may end a frame one arm made, and the
-\ cell with it.
-: LOWER-STEP ( n n -- ) {: k:n loc:n :}
-   GIVEN-N @ 1- k - STEPS-LEFT !
-   k 1+ GIVEN-N @ < if k 1+ GIVEN-OP @ NDICT:STEP-IF = else false then IF-NEXT !
-   k GIVEN-OP @ {: op:n :}
-   op NDICT:STEP-IF = if  HELD 0<> if true EMIT-FRAME then  DO-IF exit  then
-   op NDICT:STEP-ELSE = if DO-ELSE exit then
-   op NDICT:STEP-THEN = if DO-THEN exit then
-   op NDICT:STEP-LIT = if k GIVEN-VAL @ PUSH-CONST exit then
-   op NDICT:STEP-CALL = if
-      k GIVEN-VAL @ NDICT:CALL-SPLIT PASSED loc DO-CALL exit
-   then
-   op NDICT:STEP-ADDR = if
-      k GIVEN-VAL @ {: v:n :}
-      v  v ORD @ 1- ADDR-AGAIN?  EMIT-KEEPS-ADDR? k GIVEN-AGAIN? and  or  PUSH-ADDR exit
-   then
-   op NDICT:STEP-BIND = if
-      \ No caller group is open: CLOSE-GROUP emptied it, so G-CLASS is free.
-      k GIVEN-VAL @ NDICT:BIND-SPLIT {: n:n mask:n :}
-      n G-CLASS-RESERVE
-      n 0 ?do
-         mask i rshift 1 and 0<> if WF-FAM-R else 0 then  i G-CLASS !
-      loop
-      n k BIND-GROUP exit
-   then
-   op NDICT:STEP-LOCAL = if
-      k GIVEN-VAL @  k GIVEN-AGAIN?  LOWER-LOCAL exit
-   then
-   op NDICT:STEP-OPEN = if exit then
-   TXT$ op INLINE drop ;
-
-\ A replayed step added to the recording, its locals numbered from off.
-: RE-STEP ( n n n -- ) {: op:n v:n off:n :}
-   op NDICT:STEP-LOCAL = if op v off + STEP+ exit then
-   op NDICT:STEP-BIND = if v NDICT:BIND-SPLIT drop STEP-LOCALS +! then
-   op COMPARED 2 = if FUSE then  op v STEP+ ;
-
-\ The given steps lowered for the mention at text offset at.
-: REPLAY ( n -- ) {: at:n :}
-   at SETTLE-OPEN
-   L-N @  HOME-USE @ {: base:n homes:n :}
-   0 RL-N !  base RL-BASE !  homes RL-HOMES !
-   GIVEN-N @ 0 ?do i at LOWER-STEP loop
-   -1 STEPS-LEFT !
-   base L-N !  homes HOME-USE !
-   STEP-LOCALS @ {: off:n :}
-   GIVEN-N @ 0 ?do i GIVEN-OP @ i GIVEN-VAL @ off RE-STEP loop ;
-
 \ Where a call of record rec, which enters at to, lands, and the cells it takes
 \ and the results it gives back in registers under this emitter.
 : ENTERED ( ^n n -- n n n ) CALL-ENTRY PASSED ;
@@ -4139,9 +4153,9 @@ variable RL-HOMES                    \ HOME-USE when the replay began
 \ reaches the token through a use and FW-BARE when one reaches it through
 \ none; a join ors them, and a dead path, 0, takes no part. A wrong answer
 \ costs speed, never a frame: a join ends the frame an arm made. Where a cell
-\ is HELD (src/habu/t0-emit.f), it makes the frame before every structure but
-\ an exit guard, whose `then` only its skip reaches live, in the facts and
-\ state its branch leaves with: no cell in scope at a join is HELD.
+\ is HELD (src/habu/t0-emit.f), it makes the frame before a loop, `case` or
+\ MATCH, in the facts and state its branch leaves with, so no cell in scope at
+\ their joins is HELD; an `if` leaves it HELD.
 0 constant FW-IF                      \ alt: the skip, join: the arms' ends
 1 constant FW-BEGIN
 2 constant FW-DO                      \ alt: the exits
@@ -4192,9 +4206,8 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
    to EXEC-START @ = if false exit then
    to out true TAIL? ;
 
-\ Whether token t is a use. A bind is one outside loops too: where an arm's
-\ call made the frame and the join ended it, a later replayed `if` or a bind
-\ into a vreg holding another cell makes it again.
+\ Whether token t is a use; a bind is one outside loops too: after a join ended an
+\ arm's frame, a bind into a vreg holding another cell makes it again.
 : USE? ( n -- bool ) {: t:n :}
    t TOKEN-KIND @ K-LOCAL-CLOSE = if true exit then
    t TOKEN-USES {: call:bool binds:bool :}
@@ -4306,23 +4319,6 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
       NEXT-OWN
    repeat drop false ;
 
-\ Whether opener token j is an exit guard: an `if` with no `else` whose arm's
-\ last token is `exit`.
-: GUARD? ( n -- bool ) {: j:n :}
-   j TOKEN-KIND @ K-CONTROL <>  j TOKEN-A0 @ CF-IF <> or if false exit then
-   -1 0 j NEXT-OWN                      \ the arm's last token, the depth, the token
-   begin dup UNIT-TOKEN? while
-      {: last:n d:n t:n :}
-      t TOKEN-KIND @ K-CONTROL =  d 0= and if
-         t TOKEN-A0 @ CF-ELSE = if false exit then
-         t TOKEN-A0 @ CF-THEN = if
-            last 0< if false exit then
-            last TOKEN-KIND @ K-CONTROL =  last TOKEN-A0 @ CF-EXIT = and exit
-         then
-      then
-      t  d t FW-DEPTH +  t NEXT-OWN
-   repeat drop 2drop false ;
-
 \ Whether an open loop's opener left the path without the frame.
 : FRAMELESS-LOOP? ( -- bool )
    CS-N @ 0 ?do
@@ -4334,7 +4330,9 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
 \ Before opener token j, the frame where its structure needs it first.
 : FRAME-FIRST ( n -- ) {: j:n :}
    FRAME-MADE @ if exit then
-   HELD 0<>  if  j GUARD? 0= if true EMIT-FRAME exit then  then
+   HELD 0<>  j TOKEN-KIND @ K-CONTROL =  j TOKEN-A0 @ CF-IF = and 0= and  if
+      true EMIT-FRAME exit
+   then
    j FW-REACH {: next:n hit:bool :}
    j TOKEN-KIND @ K-CONTROL =  j TOKEN-A0 @ LOOP-OPENER? and if
       FW-BACKS @ FW-USED <> if exit then
@@ -4343,6 +4341,106 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
       next  FW-R @ FW-BARE and 0<>  FRAMELESS-LOOP? and  USE-AFTER? 0= if exit then
    then
    true EMIT-FRAME ;
+
+\ Whether given step k is a use (USE?): a bind, or a call other than a last
+\ one the mention's tail branch makes.
+: STEP-USE? ( n -- bool ) {: k:n :}
+   k GIVEN-OP @ {: op:n :}
+   op NDICT:STEP-BIND = if true exit then
+   op NDICT:STEP-CALL <> if false exit then
+   k 1+ GIVEN-N @ < if true exit then
+   ORD @ 1- TAIL-TOKEN? 0= ;
+
+\ Given step k's change to the depth of the replayed `if`s open.
+: STEP-DEPTH ( n -- n ) GIVEN-OP @ {: op:n :}
+   op NDICT:STEP-IF = if 1 exit then
+   op NDICT:STEP-THEN = if -1 exit then
+   0 ;
+
+\ From replayed `if` step k, the step past its `then` and whether a use step
+\ inside reaches it, FW-R left as FW-REACH leaves it.
+: STEP-REACH ( n -- n bool )
+   0 FW-N !  FW-BARE FW-R !
+   begin dup GIVEN-N @ < while
+      dup STEP-USE?  FW-R @ 0<>  and if FW-USED FW-R ! then
+      FW-R @ FW-BEFORE !
+      dup GIVEN-OP @ {: op:n :}
+      op NDICT:STEP-IF = if CF-IF FW-CONTROL then
+      op NDICT:STEP-ELSE = if CF-ELSE FW-CONTROL then
+      op NDICT:STEP-THEN = if CF-THEN FW-CONTROL then
+      1+
+      FW-N @ 0= if FW-BEFORE @ FW-R @ or FW-USED and 0<> exit then
+   repeat FW-R @ FW-USED and 0<> ;
+
+\ Whether a use lies from given step k to its arm's end, past the steps in the
+\ mention's own (USE-AFTER?); with own, one at the arm's own depth.
+: STEP-AFTER? ( n bool -- bool ) {: own:bool :}
+   0 FW-D !
+   begin dup GIVEN-N @ < while
+      dup GIVEN-OP @ NDICT:STEP-ELSE =  FW-D @ 0= and if drop false exit then
+      dup STEP-USE?  own 0=  FW-D @ 0= or  and if drop true exit then
+      dup STEP-DEPTH FW-D +!
+      FW-D @ 0< if drop false exit then
+      1+
+   repeat drop
+   ORD @ 1- NEXT-OWN own USE-AFTER? ;
+
+\ Before replayed `if` step k, the frame where FRAME-FIRST makes it before an
+\ `if` token, the steps standing for the tokens up to the mention's end.
+: STEP-FIRST ( n -- ) {: k:n :}
+   FRAME-MADE @ if exit then
+   k STEP-REACH {: next:n hit:bool :}
+   hit 0= if exit then
+   next  FW-R @ FW-BARE and 0<>  FRAMELESS-LOOP? and  STEP-AFTER? 0= if exit then
+   true EMIT-FRAME ;
+
+\ Given step k of a mention at text offset loc.
+: LOWER-STEP ( n n -- ) {: k:n loc:n :}
+   GIVEN-N @ 1- k - STEPS-LEFT !
+   k 1+ GIVEN-N @ < if k 1+ GIVEN-OP @ NDICT:STEP-IF = else false then IF-NEXT !
+   k GIVEN-OP @ {: op:n :}
+   op NDICT:STEP-IF = if  k STEP-FIRST  DO-IF exit  then
+   op NDICT:STEP-ELSE = if DO-ELSE exit then
+   op NDICT:STEP-THEN = if DO-THEN exit then
+   op NDICT:STEP-LIT = if k GIVEN-VAL @ PUSH-CONST exit then
+   op NDICT:STEP-CALL = if
+      k GIVEN-VAL @ NDICT:CALL-SPLIT PASSED loc DO-CALL exit
+   then
+   op NDICT:STEP-ADDR = if
+      k GIVEN-VAL @ {: v:n :}
+      v  v ORD @ 1- ADDR-AGAIN?  EMIT-KEEPS-ADDR? k GIVEN-AGAIN? and  or  PUSH-ADDR exit
+   then
+   op NDICT:STEP-BIND = if
+      \ No caller group is open: CLOSE-GROUP emptied it, so G-CLASS is free.
+      k GIVEN-VAL @ NDICT:BIND-SPLIT {: n:n mask:n :}
+      n G-CLASS-RESERVE
+      n 0 ?do
+         mask i rshift 1 and 0<> if WF-FAM-R else 0 then  i G-CLASS !
+      loop
+      n k BIND-GROUP exit
+   then
+   op NDICT:STEP-LOCAL = if
+      k GIVEN-VAL @  k GIVEN-AGAIN?  LOWER-LOCAL exit
+   then
+   op NDICT:STEP-OPEN = if exit then
+   TXT$ op INLINE drop ;
+
+\ A replayed step added to the recording, its locals numbered from off.
+: RE-STEP ( n n n -- ) {: op:n v:n off:n :}
+   op NDICT:STEP-LOCAL = if op v off + STEP+ exit then
+   op NDICT:STEP-BIND = if v NDICT:BIND-SPLIT drop STEP-LOCALS +! then
+   op COMPARED 2 = if FUSE then  op v STEP+ ;
+
+\ The given steps lowered for the mention at text offset at.
+: REPLAY ( n -- ) {: at:n :}
+   at SETTLE-OPEN
+   L-N @  HOME-USE @ {: base:n homes:n :}
+   0 RL-N !  base RL-BASE !  homes RL-HOMES !
+   GIVEN-N @ 0 ?do i at LOWER-STEP loop
+   -1 STEPS-LEFT !
+   base L-N !  homes HOME-USE !  HELD-SCOPE
+   STEP-LOCALS @ {: off:n :}
+   GIVEN-N @ 0 ?do i GIVEN-OP @ i GIVEN-VAL @ off RE-STEP loop ;
 
 \ A K-CONTROL token at a: code is the marker's place in the checker's list
 \ (src/core/checker.f CF-CODE, then RS-KEYWORD's `>r` `r>` `r@`). The `;]`

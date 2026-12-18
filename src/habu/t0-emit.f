@@ -215,22 +215,37 @@ ARCHES TYPED-BUFFER EMIT-IREGS-N n
 \ held the limit is; a branch's fallthrough changes none.
 \
 \ A slot's or a home's cell is HELD where the path is NOT-MADE (THE FRAME) and
-\ a vreg holds it: that fact is the only place the cell lives, and HELD masks
-\ its holders. Such a cell is
-\ unbound, HELD or PLACED. EMIT-SLOT-STORE, or EMIT-HOME-PUT for a home's
-\ (THE HOMES), on a NOT-MADE path moves it from unbound to HELD, writing
-\ nothing, unless the vreg holds another cell HELD, where it makes the frame
-\ first; on a MADE path it stores the vreg to the slot or moves it into the
-\ home, where a vreg that held no other cell keeps a copy.
-\ Making the frame moves every HELD cell to PLACED after the prologue: a slot's
-\ is stored; a home's is moved into its home, which HOMES then counts so the
-\ prologue saves it, and its fact is dropped, so its reads take the home.
-\ Ending the frame drops every fact of a home's cell, so none passes a join as
-\ HELD. WRITES makes the frame before a holder is written; no cell is HELD
-\ across a call or `execute`, which make it first. A last read drops the fact,
-\ except a borrowing replay local's of a HELD cell, whose owner reads it after;
-\ HELD-DROP drops every one before a return or tail branch moves the results:
-\ the cell is dead there.
+\ a vreg, its holder, holds it: that fact is the only place the cell lives, and
+\ HELD masks the holders. On each path such a cell is unbound, HELD, PLACED or
+\ dead:
+\   unbound -> HELD    EMIT-SLOT-STORE, or EMIT-HOME-PUT for a home's (THE
+\                      HOMES), on a NOT-MADE path whose vreg holds no other
+\                      cell HELD, writing nothing
+\   unbound -> PLACED  the same where the vreg holds another cell HELD, which
+\                      makes the frame first, or on a MADE path: the vreg is
+\                      stored to the slot, keeping a copy, or moved into the
+\                      home, keeping one if it then holds nothing
+\   HELD -> PLACED     the frame made, after the prologue: a slot's is stored;
+\                      a home's is moved into its home, which HOMES then
+\                      counts so the prologue saves it, and its fact is
+\                      dropped, so its reads take the home. WRITES makes it
+\                      before a holder is written, a call or `execute` before
+\                      they run
+\   HELD -> dead       its last read, not a borrowing replay local's, whose
+\                      owner reads it after: the read drops the fact here and
+\                      in the facts a join of a structure opened NOT-MADE
+\                      keeps; a return or tail branch, before which HELD-DROP
+\                      drops every one; its scope's end
+\   PLACED -> dead     its last read, which drops its fact, or its scope's end;
+\                      a join that ends the frame drops every fact it does not
+\                      put back
+\   PLACED -> HELD     a join that ends the frame where its entry keeps the
+\                      cell's fact: it is put back in that holder before the
+\                      epilogue and filed again after
+\ So a HELD cell never changes holder, no layout recorded where a cell is HELD
+\ names its holder, and every arrival at a join holds the frame as its opener's
+\ path did and each cell the join keeps HELD in the holder it keeps. Ending the
+\ frame drops every fact of a slot's or a home's cell.
 \
 \ These are the facts. Any other label's facts are those all its live arrivals
 \ share: a branch's are the facts where it leaves, which an entry keeps, and
@@ -417,7 +432,7 @@ variable BOUND                        \ the home HOME-BIND allows the next write
       exit
    then
    HOMES @ 0 ?do  EMIT-IREGS EMIT-HOMES - i + >VREG CACHE-DROP  loop
-   EMIT-VREGS 0 ?do  i CACHE-KEY @ HOME-KEY? if i >VREG CACHE-DROP then  loop ;
+   EMIT-VREGS 0 ?do  i CACHE-KEY @ HELD-KEY? if i >VREG CACHE-DROP then  loop ;
 
 : HOME-BIND ( vreg -- ) VREG>N {: v:n :}
    true EMIT-FRAME
