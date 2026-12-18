@@ -663,12 +663,10 @@
 \ Record symbols: the symbol a record binds is a function of the record and the
 \ symbol table, since every route names the package owning the record's
 \ wordlist, its section and the record's name, as REC-HOME-SYM does. So a bind
-\ remembers it by record index with the record's occurrence (RSYM@): a
+\ remembers it in the record table with the record's occurrence (RSYM@): a
 \ truncation, a reused ordinal and a reclaimed slot change the occurrence, a
-\ retired record is not found, SYM-REWIND forgets the symbols it retires and a
-\ store swap drops the table. RECORD-LINK cannot hold it: an image keeps those
-\ links, only publications and facts reads fill them, verifier windows and
-\ candidate scopes skip them, and a boot renumbers the occurrences they name.
+\ retired record is not found, a publication clears its ordinal's entry,
+\ SYM-REWIND forgets the symbols it retires and a store swap swaps the table.
 \
 \ The pending window: the store is one definition ahead of the dictionary. A
 \ definition is recorded when its check certifies it or TRUST-DECL registers
@@ -16992,42 +16990,123 @@ EXPORT POINTER-STORAGE:DATA-CELL
    0 c CELL-ENTRY.SAVED ! ;
 
 
-\ The symbol each record binds (CK-REC-BIND) by record index, an occurrence and
-\ a symbol; mapped on the first fill. RSYM-HI bounds the symbols records match.
+\ The record table: by record ordinal, the record's occurrence, the symbol a
+\ bind found (CK-REC-BIND) and its link (RECORD-LINK-WRITE), probed linearly
+\ from the ordinal's MIX-BUCKET. A key is the ordinal plus one, 0 for an empty
+\ slot; an entry with neither symbol nor link holds its slot until a repack.
+\ A link is an effect store offset plus one, or, for a facts read that links
+\ no effect, minus where the read's entries start, plus one: a rewind below
+\ that takes the read's entries, so it clears the link and the next bind reads
+\ the text again.
+4 constant RT-CELLS
+RT-CELLS cells constant RT-STRIDE
+PERSISTED-TABLE-BASE RTAB-P
+variable RTAB-CAP   0 RTAB-CAP !   \ slots, a power of two, or 0
+variable RTAB-N   0 RTAB-N !       \ keyed slots, at most 3/4 of RTAB-CAP
+\ Upper bounds on the symbols and on the effect store offsets the entries
+\ reach, so a cut above them walks nothing. Clears outside a cut may leave them
+\ high; a cut below one rebuilds it.
+variable RTAB-SYM-HI   0 RTAB-SYM-HI !
+variable RTAB-REACH-HI   0 RTAB-REACH-HI !
 SCRATCH{
-TABLE-BASE RSYM-P
-variable RSYM-CAP    \ DICT-CAP while mapped, else 0
-variable RSYM-HI
+variable RT-DROPS   \ entries the walking cut left with neither symbol nor link
 }SCRATCH
-2 constant RSYM-CELLS
 
-: RSYM-CELL ( n -- ^n )
-   RSYM-CELLS * cells RSYM-P @ + CELL-VIEW ;
+: RT-SLOT ( n -- ^n )
+   RT-STRIDE * RTAB-P @ + CELL-VIEW ;
 
-: RSYM-MAP ( -- )
-   DICT-CAP RSYM-CELLS * cells {: u:n :}
-   u s" the checker's record symbols" ARENA-ALLOC-BYTES-FOR
-   CELL-VIEW RSYM-P !  DICT-CAP RSYM-CAP !  0 RSYM-HI ! ;
+: RT-OCC ( ^n -- ^n ) 1 cells + ;
+: RT-SYM ( ^n -- ^n ) 2 cells + ;
+: RT-LINK ( ^n -- ^n ) 3 cells + ;
 
-: RSYM-DROP ( -- )
-   RSYM-P @ RSYM-CAP @ RSYM-CELLS * cells ARENA-UNMAP
-   0 RSYM-CAP !  0 RSYM-HI ! ;
+: RT-OTHER? ( n n -- bool ) {: at:n ord:n :}
+   at RT-SLOT @ {: k:n :}
+   k 0 <>  k ord 1 + <>  and ;
 
-\ Forgets the entries holding symbols symn and above. An entry at or above
-\ ndict keeps its symbol, but its occurrence matches no record again.
-: RSYM-CUT ( n -- ) {: symn:n :}
-   RSYM-HI @ symn < IF EXIT THEN
-   0 RSYM-HI !
-   ndict@ RSYM-CAP @ min 0 ?do
-      i RSYM-CELL {: e:^ :}
-      e 1 cells + @ {: sym:n :}
-      sym symn >= IF e 0 RSYM-CELLS ARENA-CELLS-ZERO
-      ELSE sym RSYM-HI @ max RSYM-HI ! THEN
+\ The slot holding ord's key, else the empty slot that ends its probe.
+: RT-PROBE ( n -- n ) {: ord:n :}
+   RTAB-CAP @ 1 - {: mask:n :}
+   ord RTAB-CAP @ MIX-BUCKET
+   BEGIN dup ord RT-OTHER? WHILE 1 + mask and REPEAT ;
+
+\ The slot of ord's entry, -1 for none.
+: RT-AT ( n -- n ) {: ord:n :}
+   RTAB-CAP @ 0= IF -1 EXIT THEN
+   ord RT-PROBE {: at:n :}
+   at RT-SLOT @ 0= IF -1 EXIT THEN
+   at ;
+
+: RT-LIVE? ( ^n -- bool ) {: e:^ :}
+   e RT-SYM @ 0 <>  e RT-LINK @ 0 <>  or ;
+
+: RT-BUF ( n ^u8 -- ^n ) swap RT-STRIDE * swap + CELL-VIEW ;
+
+\ Copies the live entries to buf; answers how many.
+: RT-GATHER ( ^u8 -- n ) {: buf:^u8 :}
+   0  RTAB-CAP @ 0 ?do
+      i RT-SLOT {: e:^ :}
+      e RT-LIVE? IF  e  over buf RT-BUF  RT-CELLS ARENA-CELLS-COPY  1 +  THEN
    loop ;
+
+: RT-PUT ( ^n -- ) {: e:^ :}
+   e  e @ 1 - RT-PROBE RT-SLOT  RT-CELLS ARENA-CELLS-COPY ;
+
+\ Rewrites the table from its live entries, in place: a build's table stays in
+\ the build's space.
+: RT-REPACK ( -- )
+   RTAB-N @ RT-STRIDE * {: u:n :}
+   u 0= IF EXIT THEN
+   u s" the record table's repack" ARENA-ALLOC-BYTES-FOR {: buf:^u8 :}
+   buf RT-GATHER {: n:n :}
+   0 RT-SLOT 0 RTAB-CAP @ RT-CELLS * ARENA-CELLS-ZERO
+   n 0 ?do i buf RT-BUF RT-PUT loop
+   n RTAB-N !
+   buf u ARENA-UNMAP ;
+
+\ Room for one more key: past 3/4 of its slots the table repacks, and doubles
+\ unless that freed a sixteenth of them, so each repack's walk is paid for by
+\ the keys that fill the slots it freed.
+: RT-ROOM ( -- )
+   RTAB-N @ 1 + 4 *  RTAB-CAP @ 3 *  <= IF EXIT THEN
+   RT-REPACK
+   RTAB-N @ 1 + 16 *  RTAB-CAP @ 11 *  <= IF EXIT THEN
+   RTAB-CAP @ 0= IF 64 ELSE RTAB-CAP @ 2 * THEN {: cap:n :}
+   RTAB-P RTAB-CAP @ RT-STRIDE * cap RT-STRIDE * GROW
+   cap RTAB-CAP !
+   RT-REPACK ;
+
+\ ord's entry, keyed now if it was not.
+: RT-CLAIM ( n -- ^n ) {: ord:n :}
+   RT-ROOM
+   ord RT-PROBE RT-SLOT {: e:^ :}
+   e @ 0= IF  ord 1 + e !  1 RTAB-N +!  THEN
+   e ;
+
+\ A cut that left a quarter of the keyed slots empty repacks; fewer wait for
+\ the next growth, so a repack's cost is spread over the entries it drops.
+: RT-SETTLE ( -- )
+   RT-DROPS @ 4 *  RTAB-N @  >= IF RT-REPACK THEN ;
+
+\ Entry e, whose field f a cut cleared, is dropped once it holds nothing.
+: RT-CLEARED ( ^n ^n -- ) {: e:^ f:^ :}
+   0 f !
+   e RT-LIVE? 0= IF 1 RT-DROPS +! THEN ;
+
+: RT-SYM-CUT ( ^n n -- ) {: e:^ symn:n :}
+   e @ 0= IF EXIT THEN
+   e RT-SYM @ {: sym:n :}
+   sym symn >= IF e e RT-SYM RT-CLEARED EXIT THEN
+   sym RTAB-SYM-HI @ max RTAB-SYM-HI ! ;
+
+\ Forgets the symbols symn and above.
+: RSYM-CUT ( n -- ) {: symn:n :}
+   RTAB-SYM-HI @ symn < IF EXIT THEN
+   0 RTAB-SYM-HI !  0 RT-DROPS !
+   RTAB-CAP @ 0 ?do i RT-SLOT symn RT-SYM-CUT loop
+   RT-SETTLE ;
 
 : DROP-INDEX ( -- )
    HIDX-MEM-CLEAR  0 HIDX-VALID !
-   RSYM-DROP
    SYM-PKG-IX-DROP
    CLOSED-PARAMS-CLEAR ;
 
@@ -23548,19 +23627,24 @@ EXPORT XREF:OCC@
 
 \ Record ord's remembered symbol, 0 for none.
 : RSYM@ ( n -- n ) {: ord:n :}
-   ord RSYM-CAP @ < 0= IF 0 EXIT THEN
-   ord RSYM-CELL {: e:^ :}
-   e @ ord OCC@ = IF e 1 cells + @ EXIT THEN
+   ord RT-AT {: at:n :}
+   at 0 < IF 0 EXIT THEN
+   at RT-SLOT {: e:^ :}
+   e RT-OCC @ ord OCC@ = IF e RT-SYM @ EXIT THEN
    0 ;
 
+\ A link an older occurrence made keeps its entry: LINKED? still answers it.
 : RSYM! ( n n -- ) {: ord:n sym:n :}
    sym 0= IF EXIT THEN
    ord OCC@ {: occ:n :}
    occ 0= IF EXIT THEN
-   RSYM-CAP @ 0= IF RSYM-MAP THEN
-   ord RSYM-CELL {: e:^ :}
-   occ e !  sym e 1 cells + !
-   sym RSYM-HI @ max RSYM-HI ! ;
+   ord RT-CLAIM {: e:^ :}
+   e RT-OCC @ occ <> IF
+      e RT-LINK @ 0 <> IF EXIT THEN
+      occ e RT-OCC !
+   THEN
+   sym e RT-SYM !
+   sym RTAB-SYM-HI @ max RTAB-SYM-HI ! ;
 
 \ s is split as SPLIT-SYM? takes it.
 : CK-REC-FIND ( str ^n bool -- n ) {: s:str rec:^ q:bool :}
@@ -25759,56 +25843,34 @@ variable NORET-HAS    \ the facts NORET-PUT wrote, bit NF-x for fact x
    sym flag dmask rmask sym NORET-CREATES@ sym NORET-NONZERO@
    NORET-ADD-CREATES ;
 
-\ One link per actual dictionary occurrence. The occurrence cell makes a
-\ reused dictionary ordinal a different word. The effect cell is an effect
-\ store offset plus one, or, for a facts read that links no effect, minus
-\ where the read's entries start, plus one: a rewind below that takes the
-\ read's entries, so it clears the link and the next bind reads the text again.
-2 constant RLINK-CELLS
-RLINK-CELLS cells constant RECORD-LINK-STRIDE
-0 constant RLINK.OCC
-1 constant RLINK.EFFECT
-PERSISTED-TABLE-BASE RECORD-LINK-P
-variable RECORD-LINK-CAP   0 RECORD-LINK-CAP !
-\ An upper bound on the effect store offsets links reach. Clears outside a
-\ rewind may leave it high; a cut below it rebuilds it.
-variable RECORD-LINK-EFFECT-HI   0 RECORD-LINK-EFFECT-HI !
+\ One link per actual dictionary occurrence: an entry's occurrence makes a
+\ reused dictionary ordinal a different word.
 variable RECORD-PEND-IX    -1 RECORD-PEND-IX !
 variable RECORD-PEND-SYM   0 RECORD-PEND-SYM !
 variable RECORD-PEND-EFF   0 RECORD-PEND-EFF !
 : RECORD-PEND-EFF@ ( -- n ) RECORD-PEND-EFF @ ;
-\ Links are keyed by dictionary ordinal but point into the build's effect
-\ store.
-RECORD-LINK-P RECORD-LINK-CAP RECORD-LINK-STRIDE TABLE+
-RECORD-LINK-EFFECT-HI 0 CELL-ENTRY+
+\ The record table is keyed by dictionary ordinal, and its links point into
+\ the build's effect store.
+RTAB-P RTAB-CAP RT-STRIDE TABLE+
+RTAB-N 0 CELL-ENTRY+
+RTAB-SYM-HI 0 CELL-ENTRY+
+RTAB-REACH-HI 0 CELL-ENTRY+
 RECORD-PEND-IX -1 CELL-ENTRY+
 RECORD-PEND-SYM 0 CELL-ENTRY+
 RECORD-PEND-EFF 0 CELL-ENTRY+
 private
 
-: RECORD-LINK-CELL ( n -- ^n )
-   RECORD-LINK-STRIDE * RECORD-LINK-P @ + CELL-VIEW ;
-
-: RECORD-LINK-ROOM ( n -- ) {: ord:n :}
-   ord RECORD-LINK-CAP @ < IF EXIT THEN
-   RECORD-LINK-CAP @ 0= IF 64 ELSE RECORD-LINK-CAP @ THEN
-   BEGIN dup ord <= WHILE 2 * REPEAT
-   DICT-CAP min {: cap:n :}
-   RECORD-LINK-P RECORD-LINK-CAP @ RECORD-LINK-STRIDE * cap RECORD-LINK-STRIDE * GROW
-   cap RECORD-LINK-CAP ! ;
-
+\ Forgets record ord's symbol and link.
 : RECORD-LINK-CLEAR ( n -- ) {: ord:n :}
-   ord RECORD-LINK-CAP @ >= IF EXIT THEN
-   ord RECORD-LINK-CELL 0 RLINK-CELLS ARENA-CELLS-ZERO ;
+   ord RT-AT {: at:n :}
+   at 0 < IF EXIT THEN
+   at RT-SLOT 1 RT-CELLS ARENA-CELLS-ZERO ;
 
 \ The effect store offset a link reaches: its effect's, or its read's start.
-: RECORD-LINK-REACH ( ^n -- n )
-   {: link:^ :}
-   link RLINK.EFFECT cells + @ abs ;
+: RECORD-LINK-REACH ( ^n -- n ) RT-LINK @ abs ;
 
-: RECORD-LINK-BOUND ( ^n -- ) {: link:^ :}
-   link RECORD-LINK-REACH
-      RECORD-LINK-EFFECT-HI @ max RECORD-LINK-EFFECT-HI ! ;
+: RECORD-LINK-BOUND ( ^n -- )
+   RECORD-LINK-REACH RTAB-REACH-HI @ max RTAB-REACH-HI ! ;
 
 \ The engine primitive selects the live occurrence, so a saved link compares
 \ the identity it selected.
@@ -25832,13 +25894,12 @@ private
 
 : RECORD-LINK-CURRENT? ( n -- bool ) {: ord:n :}
    ord 0 < ord ndict@ >= or IF RES-FALSE EXIT THEN
-   ord RECORD-LINK-CAP @ >= IF RES-FALSE EXIT THEN
-   ord RECORD-LINK-CELL {: link:^ :}
-   link RLINK.OCC cells + @ 0= IF
-      RES-FALSE EXIT THEN
-   link RLINK.EFFECT cells + @ 0 <= IF
-      RES-FALSE EXIT THEN
-   ord link RLINK.OCC cells + @ RECORD-LINK-MATCH? ;
+   ord RT-AT {: at:n :}
+   at 0 < IF RES-FALSE EXIT THEN
+   at RT-SLOT {: e:^ :}
+   e RT-OCC @ 0= IF RES-FALSE EXIT THEN
+   e RT-LINK @ 0 <= IF RES-FALSE EXIT THEN
+   ord e RT-OCC @ RECORD-LINK-MATCH? ;
 
 : RECORD-LINK-VALID? ( n n n -- bool )
    {: ord:n effect:n control:n :}
@@ -25852,11 +25913,10 @@ private
 
 : RECORD-LINK-WRITE ( n n n -- )
    {: ord:n effect:n occurrence:n :}
-   ord RECORD-LINK-ROOM
-   ord RECORD-LINK-CELL {: link:^ :}
-   occurrence link RLINK.OCC cells + !
-   effect link RLINK.EFFECT cells + !
-   link RECORD-LINK-BOUND ;
+   ord RT-CLAIM {: e:^ :}
+   e RT-OCC @ occurrence <> IF  0 e RT-SYM !  occurrence e RT-OCC !  THEN
+   effect e RT-LINK !
+   e RECORD-LINK-BOUND ;
 
 : RECORD-LINK-SET ( n n n -- )
    {: ord:n effect:n control:n :}
@@ -25865,23 +25925,20 @@ private
    slot ord <> IF EXIT THEN
    ord effect occurrence RECORD-LINK-WRITE ;
 
-\ Clears link ord when the cut at end takes what it reaches, or when it
-\ reaches nothing; bounds a link that survives.
-: RECORD-LINK-CUT ( n n -- )
-   {: ord:n end:n :}
-   ord RECORD-LINK-CELL {: link:^ :}
-   link RECORD-LINK-REACH {: reach:n :}
-   reach end > IF ord RECORD-LINK-CLEAR EXIT THEN
-   reach 0 <> IF link RECORD-LINK-BOUND EXIT THEN
-   link RLINK.OCC cells + @ 0 <> IF ord RECORD-LINK-CLEAR THEN ;
+\ Clears entry e's link when the cut at end takes what it reaches; bounds a
+\ link that survives.
+: RECORD-LINK-CUT ( ^n n -- ) {: e:^ end:n :}
+   e RECORD-LINK-REACH end > IF e e RT-LINK RT-CLEARED EXIT THEN
+   e RECORD-LINK-BOUND ;
 
 : RECORD-LINK-REWIND-EFFECT ( n -- ) {: end:n :}
    RECORD-PEND-EFF @ end > IF
       -1 RECORD-PEND-IX ! 0 RECORD-PEND-SYM ! 0 RECORD-PEND-EFF !
    THEN
-   end RECORD-LINK-EFFECT-HI @ >= IF EXIT THEN
-   0 RECORD-LINK-EFFECT-HI !
-   RECORD-LINK-CAP @ 0 ?do i end RECORD-LINK-CUT loop ;
+   end RTAB-REACH-HI @ >= IF EXIT THEN
+   0 RTAB-REACH-HI !  0 RT-DROPS !
+   RTAB-CAP @ 0 ?do i RT-SLOT end RECORD-LINK-CUT loop
+   RT-SETTLE ;
 
 \ The record a `generates:` declaration states, every quotation kept: no body
 \ shows what one keeps. 0 when no record holds it, SGBAD saying why.
@@ -32798,8 +32855,10 @@ private
    data-base LASTC-CELL + 0 ptr-field @ {: rec:^ :}
    rec NULL-PTR = IF 0 EXIT THEN
    rec REC>INDEX {: ord:n :}
-   ord 0 < ord RECORD-LINK-CAP @ >= or IF 0 EXIT THEN
-   ord RECORD-LINK-CELL RLINK.EFFECT cells + @ {: effect:n :}
+   ord 0 < IF 0 EXIT THEN
+   ord RT-AT {: at:n :}
+   at 0 < IF 0 EXIT THEN
+   at RT-SLOT RT-LINK @ {: effect:n :}
    effect 0 <= IF 0 EXIT THEN
    effect 1- E-PTR ER.SYM @ ;
 

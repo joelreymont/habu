@@ -4575,8 +4575,9 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP   variable GUEST-ROWMAP-HW
 
 \ Whether record ix has a link entry: its compile, or a read, taught the checker.
 : LINKED? ( n -- bool ) {: ix:n :}
-   ix RECORD-LINK-CAP @ < 0= IF RES-FALSE EXIT THEN
-   ix RECORD-LINK-CELL RLINK.OCC cells + @ 0 <> ;
+   ix RT-AT {: at:n :}
+   at 0 < IF RES-FALSE EXIT THEN
+   at RT-SLOT RT-LINK @ 0 <> ;
 
 \ Runs q, a read of record ix's facts, with ix's file current: the effect
 \ records the read makes are that file's (ER.FILE).

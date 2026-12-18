@@ -22,7 +22,7 @@
 \ containers sum to Rss (test/fixtures/memory-profile/pool.f).
 \ A program of one empty word ends with the checker's tables holding no more than a
 \ file id cell for each record, the pool chunk's pages its tables' first blocks fill
-\ and a page of the record symbols or links for each record it binds there
+\ and a page of the record table it binds records in
 \ (test/fixtures/memory-profile/empty.f). Sixteen loads of one file, each
 \ making words and rows of its own, end with the effect store, its node and
 \ content entries, the control entries and the symbol tables holding one load's
@@ -484,7 +484,7 @@ HB-TARGET-X86-64? [if]
 \ 16 kB pages the counts below were taken in: a finer page holds no more.
 $4000 constant COARSE
 6 constant POOL-PAGES     \ the pool chunk's, which the tables' first blocks fill to 87 kB
-3 constant RECORD-PAGES   \ one for each record it binds: a record symbol and two links
+1 constant RECORD-PAGES   \ the record table's
 
 \ REQUIRES:STAMP maps the file runs and nothing else; this test's records bound them.
 : SMALL ( str -- ) {: dir:str :}
@@ -495,7 +495,7 @@ $4000 constant COARSE
    s" an empty program's file runs hold at most a cell for each record" T-LABEL
    ids room max room T=
    POOL-PAGES RECORD-PAGES + COARSE * {: most:n :}
-   s" its other checker tables hold their first blocks and its bound records" T-LABEL
+   s" its other checker tables hold their first blocks and the record table" T-LABEL
    112 AT s" ARENA-PAGES:" HELD-UNDER ids - most max most T= ;
 
 \ A load of file.f makes 128 effect records of 48 B, their contents of 72 B and its rows'
@@ -508,10 +508,10 @@ $10000 constant GRAIN                 \ USIGS-GRAIN
 \ in SYMS, 48 B in HIDX and a name under 16 B in SYM-STR: 13 kB, and sixteen kept 170 kB. Its
 \ file's end cuts them, so the three tables keep one load's and the image's, a page each.
 3 constant SYMBOL-PAGES
-\ The record symbols and links are indexed by record, and the cut zeroes a load's entries in
-\ place: the 2,064 records' 16 B in each table span at most 4 pages, and the links also take a
-\ page for each of the two engine words the loads call.
-10 constant RECORD-TABLE-PAGES
+\ A load's 129 records and the two engine words it calls take an entry each in the record
+\ table; its end cuts the load's, and a cut that empties a quarter of the entries repacks, so
+\ the table keeps one load's, under 3/4 of 256 slots of 32 B: 8 kB, a page.
+1 constant RECORD-TABLE-PAGES
 
 : FILED ( str -- ) {: dir:str :}
    dir s" files.prof" s" test/fixtures/memory-profile/files.f" PROFILED
@@ -527,9 +527,9 @@ $10000 constant GRAIN                 \ USIGS-GRAIN
    SYMBOL-PAGES COARSE * {: room:n :}
    s" and the symbol tables one load's symbols" T-LABEL
    syms room max room T=
-   112 AT s" CHECK:RSYM!" HELD-IN  112 AT s" CHECK:RECORD-LINK-ROOM" HELD-IN +  {: recs:n :}
+   112 AT s" CHECK:RT-ROOM" HELD-IN {: recs:n :}
    RECORD-TABLE-PAGES COARSE * {: pages:n :}
-   s" and the record tables no more than the sixteen loads' records" T-LABEL
+   s" and the record table one load's records" T-LABEL
    recs pages max pages T= ;
 
 : RUN ( -- )
