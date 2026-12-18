@@ -197,6 +197,14 @@ create FILE-CTX SHA256-FILE-CTX-BYTES allot
 
 public
 
+\ The deliberate crash suite is opt-in locally; CI retains full coverage.
+: RUN-MEMORY-FAULT? ( -- bool )
+   s" CI" GETENV drop {: ci:str :}
+   ci s" true" STR:=CI ci s" 1" STR:= or if true exit then
+   SCRIPT-ARGC 0 ?do
+      i SCRIPT-ARGV$ s" memory-fault" STR:= if true unloop exit then
+   loop false ;
+
 : MAIN ( -- )
    SUITE-INSTALL-HOOKS
    TEST:RESET ;

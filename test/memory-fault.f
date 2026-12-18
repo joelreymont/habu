@@ -31,6 +31,19 @@ private
    GE-HB-RESET
    GE-HB$ GE-SRC-BUF GE-SRC-U @ >str GE-RUN-STDIN ;
 
+
+\ Only the three children expected to die by signal opt out of kernel core
+\ reports on Linux. Habu's stderr diagnostic and wait status are unchanged.
+: CRASH-SRC-RESET ( -- )
+   GE-SRC-RESET
+   HB-TARGET-LINUX? if
+      s" require src/lib/ffi-abi.f" GE-SRC-LINE
+      s" PROCESS-SYMBOLS" GE-SRC-LINE
+      s" FUNCTION: CORE-REPORT prctl ( n n n n n -- i32 ) 1 VARIADIC ;FUNCTION" GE-SRC-LINE
+      s" : NO-CORE ( -- ) 4 0 0 0 0 CORE-REPORT 0 <> if -1 throw then ;" GE-SRC-LINE
+      s" NO-CORE" GE-SRC-LINE
+   then ;
+
 \ The child ended by the signal, not by an exit: crash.f EMIT-CRASH-HANDLER
 \ re-raises it after the dump. An exit of 128 + n is no signal death.
 : KILLED-BY ( n str -- ) {: sig:n label:str :}
@@ -86,7 +99,7 @@ private
 \ strlen reads address 0, in the unmapped first page: the fault's pc is in the
 \ C library, ucrtbase.dll on Windows and the process's libc elsewhere.
 : FOREIGN ( -- )
-   GE-SRC-RESET
+   CRASH-SRC-RESET
    HB-TARGET-WINDOWS? if s" LIBRARY ucrtbase.dll" else s" PROCESS-SYMBOLS" then
    GE-SRC-LINE
    s" FUNCTION: STRLEN$ strlen ( ^u8 -- n ) ;FUNCTION" GE-SRC-LINE
@@ -100,7 +113,7 @@ private
 \ Calls a data symbol (ntdll's NlsMbCodePageTag, libc's optind): the jump faults
 \ inside the foreign call, which dumps as a C fault does, under a catch too.
 : FOREIGN-JUMP ( -- )
-   GE-SRC-RESET
+   CRASH-SRC-RESET
    s" require src/lib/ffi-abi.f" GE-SRC-LINE
    HB-TARGET-WINDOWS? if
      s" LIBRARY ntdll.dll" GE-SRC-LINE
@@ -194,7 +207,7 @@ private
 \ A watchpoint at address 16 makes the trap handler itself load from the
 \ unmapped first page when SUBJECT's breakpoint fires.
 : TRAP-FAULT ( -- )
-   GE-SRC-RESET
+   CRASH-SRC-RESET
    s" require src/habu/debug.f" GE-SRC-LINE
    s" : SUBJECT ( n -- n ) 1 + ;" GE-SRC-LINE
    s" NULL-PTR BYTE-VIEW 16 + CELL-VIEW DEBUG:BPW+" GE-SRC-LINE

@@ -99,9 +99,11 @@ SUITE memory-guarded-failure
    test/memory-guarded-failure.f
 ;SUITE
 
+STDLIB-GATE:RUN-MEMORY-FAULT? [if]
 SUITE memory-fault
    test/memory-fault.f
 ;SUITE
+[then]
 
 SUITE byte-copy
    test/byte-copy-test.f
