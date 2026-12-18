@@ -8,11 +8,15 @@
 \ unknown name or a member's exception not E-COM, or the exception's scode or
 \ description lost, a deferred fill-in's included; RUNNING not finding a
 \ registered object, answering another, heeding the name's case, or finding
-\ one Revoke removed; RUNNING-NAMES missing a registered name.
+\ one Revoke removed; RUNNING-NAMES missing a registered name; a member
+\ behind CreateStdDispatch not writing a by-reference long, BSTR or VARIANT
+\ to its referent, or a VARIANT by reference for a long* not answering
+\ DISP_E_TYPEMISMATCH.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-dispatch.f
 require src/lib/com-object.f
+require src/lib/com-typelib.f
 require src/lib/com-variant.f
 require src/lib/arena.f
 require src/lib/ffi-abi.f
@@ -32,6 +36,8 @@ FUNCTION: GET-ROT GetRunningObjectTable ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: ITEM-MONIKER CreateItemMoniker ( n n ^u8 -- i32 ) ;FUNCTION
 LIBRARY oleaut32.dll
 FUNCTION: SYS-ALLOC-STRING SysAllocString ( n -- n ) ;FUNCTION
+FUNCTION: NEW-TYPELIB CreateTypeLib2 ( n n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: STD-DISPATCH CreateStdDispatch ( n n n ^u8 -- i32 ) ;FUNCTION
 LIBRARY kernel32.dll
 FUNCTION: PROCESS-ID GetCurrentProcessId ( -- u32 ) ;FUNCTION
 
@@ -48,11 +54,29 @@ $8000FFFF constant E-UNEXPECTED
 56 constant SCODE-AT
 \ The scode the fill-in sets.
 $80040201 constant FILLED
+$80020005 constant DISP-E-TYPEMISMATCH
+3 constant SYS-WIN64
+\ FUNCDESC and ELEMDESC numbers COM does not publish.
+1 constant FUNC-PURE-VIRTUAL
+1 constant INVOKE-FUNC
+4 constant CC-STDCALL
+1 constant FLAG-IN
+2 constant FLAG-OUT
+\ ICreateTypeLib's and ICreateTypeInfo's vtable byte offsets.
+24 constant NEW-INFO-SLOT
+24 constant GUID-SLOT
+64 constant ADD-REF-SLOT
+72 constant ADD-FUNC-SLOT
+80 constant ADD-IMPL-SLOT
+120 constant FUNC-NAMES-SLOT
+200 constant LAY-OUT-SLOT
 
 GUID: FSO {0d43fe01-f093-11cf-8940-00a0c9054228}
 GUID: DICTIONARY {ee09b103-97e0-11cf-978f-00a02463e06f}
 GUID: WSH-SHELL {72c24dd5-d70a-438b-8a42-98424b88afb8}
 GUID: IDISPATCH {00020400-0000-0000-c000-000000000046}
+GUID: ITYPEINFO {00020401-0000-0000-c000-000000000046}
+GUID: IBYREF {7d3c9a52-1e4b-4f08-9c6d-2a5b8e0f1c37}
 
 create VTBL 3 cells allot
 create DISPATCH-VTBL 7 cells allot
@@ -60,6 +84,9 @@ create DISPATCH-VTBL 7 cells allot
 \ with.
 create FILL-ENTRY 1 cells allot
 create FILL-TEXT 1 cells allot
+create BYREF-VTBL 4 cells allot
+\ The BSTR whose copies Update writes.
+create BYREF-TEXT 1 cells allot
 
 CAST: UNKNOWN>N ( COM:unknown -- n )
 
@@ -258,6 +285,163 @@ CALLBACK: ON-INVOKE ( n n n n n n n ^u8 n -- u32 ) E-UNEXPECTED FALLBACK ;CALLBA
    s" FAILURE answers the fill-in's description" T-LABEL
    text s" habu fill-in" T$= ;
 
+\ Fails the case and stops it on a failed HRESULT.
+: MADE ( n -- )
+   {: hr:n :}
+   hr 0 T=
+   hr 0<> if COM:E-COM throw then ;
+
+\ n zeroed bytes, n a whole number of cells.
+: ZEROS ( ^ARENA:arena n -- ^u8 )
+   {: a:^ n:n :}
+   a n ARENA:ALLOC drop {: p:^ :}
+   n 0 ?do 0 p i + CELL-VIEW ! 1 cells +loop
+   p ;
+
+\ The ELEMDESC at p: a pointer to the VARTYPE, with the PARAMFLAGs.
+: PARAM! ( ^ARENA:arena n n ^u8 -- )
+   {: a:^ vt:n flags:n p:^ :}
+   a 16 ZEROS {: to:^ :}
+   vt to 8 + LE:U16!
+   to FFI:>CELL p CELL-VIEW !
+   COM:VT-PTR p 8 + LE:U16!
+   flags p 24 + LE:U16! ;
+
+: NAME! ( ^ARENA:arena str ^u8 n -- )
+   {: a:^ s:str p:^ i:n :}
+   a s COM:>BSTR p i cells + CELL-VIEW ! ;
+
+: UPDATE-NAMES ( ^ARENA:arena -- ^u8 )
+   {: a:^ :}
+   a 32 ZEROS {: p:^ :}
+   a s" Update" p 0 NAME!
+   a s" count" p 1 NAME!
+   a s" text" p 2 NAME!
+   a s" value" p 3 NAME!
+   p ;
+
+\ HRESULT Update([in, out] long* count, [out] BSTR* text,
+\ [in, out] VARIANT* value), pure virtual, DISPID 1.
+: UPDATE-DESC ( ^ARENA:arena -- ^u8 )
+   {: a:^ :}
+   a 96 ZEROS {: ps:^ :}
+   a COM:VT-I4 FLAG-IN FLAG-OUT or ps PARAM!
+   a COM:VT-BSTR FLAG-OUT ps 32 + PARAM!
+   a COM:VT-VARIANT FLAG-IN FLAG-OUT or ps 64 + PARAM!
+   a 88 ZEROS {: f:^ :}
+   1 f LE:U32!
+   ps FFI:>CELL f 16 + CELL-VIEW !
+   FUNC-PURE-VIRTUAL f 24 + LE:U32!
+   INVOKE-FUNC f 28 + LE:U32!
+   CC-STDCALL f 32 + LE:U32!
+   3 f 36 + LE:U16!
+   COM:VT-HRESULT f 56 + LE:U16!
+   f ;
+
+: ADD-UPDATE ( ^ARENA:arena COM:unknown -- )
+   {: a:^ info:COM:unknown :}
+   a info ADD-FUNC-SLOT 2 COM:METHOD 0 COM:PASS
+   a UPDATE-DESC FFI:>CELL COM:PASS COM:DONE
+   a info FUNC-NAMES-SLOT 3 COM:METHOD 0 COM:PASS
+   a UPDATE-NAMES FFI:>CELL COM:PASS 4 COM:PASS COM:DONE ;
+
+: UNKNOWN-INFO ( ^ARENA:arena -- COM:unknown )
+   {: a:^ :}
+   a a s" C:\Windows\System32\stdole2.tlb" COM:LOAD-TYPELIB
+   s" IUnknown" COM:FIND-TYPE drop ;
+
+\ The type derives from IUnknown, so LayOut places Update in the fourth slot.
+: DERIVE ( ^ARENA:arena COM:unknown -- )
+   {: a:^ info:COM:unknown :}
+   a 8 ZEROS {: href:^ :}
+   a info ADD-REF-SLOT 2 COM:METHOD a UNKNOWN-INFO UNKNOWN>N COM:PASS
+   href FFI:>CELL COM:PASS COM:DONE
+   a info ADD-IMPL-SLOT 2 COM:METHOD 0 COM:PASS href LE:U32@ COM:PASS
+   COM:DONE ;
+
+\ The ITypeInfo of interface IByRef : IUnknown, of a type library never
+\ saved.
+: BYREF-INFO ( ^ARENA:arena -- COM:unknown )
+   {: a:^ :}
+   a COM:OUT-SLOT {: lib:^ :}
+   s" CreateTypeLib2 makes a type library" T-LABEL
+   SYS-WIN64 a s" habu-byref.tlb" COM:>BSTR lib BYTE-VIEW NEW-TYPELIB MADE
+   a COM:OUT-SLOT {: info:^ :}
+   a lib @ NEW-INFO-SLOT 3 COM:METHOD a s" IByRef" COM:>BSTR COM:PASS
+   COM:TKIND-INTERFACE COM:PASS info FFI:>CELL COM:PASS COM:DONE
+   a info @ GUID-SLOT 1 COM:METHOD IBYREF FFI:>CELL COM:PASS COM:DONE
+   a info @ DERIVE
+   a info @ ADD-UPDATE
+   a info @ LAY-OUT-SLOT 0 COM:METHOD COM:DONE
+   a info @ ITYPEINFO COM:QUERY ;
+
+\ Update: count += the I4 value holds, then text and value hold copies of
+\ BYREF-TEXT.
+: UPDATE-IMPL ( n ^u8 ^u8 ^u8 -- n )
+   {: this:n count:^ text:^ v:^ :}
+   v LE:U16@ COM:VT-I4 <> if E-UNEXPECTED exit then
+   count LE:S32@  v 8 + LE:S32@ +  count LE:U32!
+   BYREF-TEXT @ SYS-ALLOC-STRING text CELL-VIEW !
+   BYREF-TEXT @ SYS-ALLOC-STRING v 8 + CELL-VIEW !
+   COM:VT-BSTR v LE:U16!
+   0 ;
+
+CALLBACK: ON-UPDATE ( n ^u8 ^u8 ^u8 -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
+
+' UPDATE-IMPL ON-UPDATE-BODY !
+
+\ The IDispatch CreateStdDispatch makes for a Habu IByRef object, which is
+\ its controlling unknown.
+: BYREF-DISPATCH ( ^ARENA:arena -- COM:unknown )
+   {: a:^ :}
+   a s" by reference" COM:>BSTR BYREF-TEXT !
+   BYREF-VTBL BYTE-VIEW COM:UNKNOWN-ENTRIES
+   ON-UPDATE TASK:CALLER-CONTEXT FFI-CB:ENTRY BYREF-VTBL 3 cells + !
+   a BYREF-VTBL BYTE-VIEW IBYREF 1 COM:OBJECT UNKNOWN>N {: obj:n :}
+   a BYREF-INFO UNKNOWN>N {: info:n :}
+   a COM:OUT-SLOT {: inner:^ :}
+   s" CreateStdDispatch makes the object's IDispatch" T-LABEL
+   obj obj info inner BYTE-VIEW STD-DISPATCH MADE
+   a inner @ IDISPATCH COM:QUERY ;
+
+: REF-ARG ( ^ARENA:arena ^VEC:vector<^COM:value> ^COM:value n -- )
+   {: a:^ args:^ x:^ vt:n :}
+   a COM:VARIANT {: y:^ :}
+   x vt y COM:REF>VARIANT
+   y args VEC:PUSH ! ;
+
+\ Calls Update with count 41 by reference as VARTYPE n, an EMPTY text and
+\ the value I4 1; answers the three referents.
+: UPDATE ( ^ARENA:arena COM:unknown n -- ^COM:value ^COM:value ^COM:value )
+   {: a:^ d:COM:unknown vt:n :}
+   a COM:VARIANT {: count:^ :}
+   41 COM:VT-I4 count COM:N>VARIANT
+   a COM:VARIANT {: text:^ :}
+   a COM:VARIANT {: value:^ :}
+   1 COM:VT-I4 value COM:N>VARIANT
+   a ARGS {: args:^ :}
+   a args count vt REF-ARG
+   a args text COM:VT-BSTR REF-ARG
+   a args value COM:VT-VARIANT REF-ARG
+   a d  d s" Update" COM:DISPATCH-ID  COM:DISPATCH-METHOD args
+   COM:DISPATCH-CALL drop
+   count text value ;
+
+: TEST-BYREF ( ^ARENA:arena -- )
+   {: a:^ :}
+   a BYREF-DISPATCH {: d:COM:unknown :}
+   a d COM:VT-I4 UPDATE {: count:^ text:^ value:^ :}
+   s" a member writes an [in, out] long to its referent" T-LABEL
+   count COM:VARIANT>N 42 T=
+   s" an EMPTY referent reads the BSTR a member writes" T-LABEL
+   a text COM:VARIANT>STR s" by reference" T$=
+   s" a VARIANT by reference holds the type a member writes" T-LABEL
+   a value COM:VARIANT>STR s" by reference" T$=
+   s" a VARIANT by reference for an [in, out] long throws E-COM" T-LABEL
+   [: a d COM:VT-VARIANT UPDATE drop drop drop ;] COM:E-COM TTHROWSQ
+   s" Invoke answers DISP_E_TYPEMISMATCH for it" T-LABEL
+   COM:FAILURE drop DISP-E-TYPEMISMATCH T= ;
+
 : RUN ( ^ARENA:arena -- )
    {: a:^ :}
    a TEST-CLSID
@@ -265,7 +449,8 @@ CALLBACK: ON-INVOKE ( n n n n n n n ^u8 n -- u32 ) E-UNEXPECTED FALLBACK ;CALLBA
    a TEST-DICTIONARY
    a TEST-DESCRIPTION
    a TEST-RUNNING
-   a TEST-FILL ;
+   a TEST-FILL
+   a TEST-BYREF ;
 
 global
 : MAIN ( -- )

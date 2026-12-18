@@ -3,8 +3,11 @@
 \ release and by each setter before it stores; the BSTR, interface or array
 \ copy a setter stores is the variant's own. A getter reads only the types it
 \ names, VT_BYREF never, and throws E-VARIANT with the found and expected
-\ types otherwise. The words read arrays of one dimension; NEW-ARRAY and
-\ NEW-RECORDS make them from 0, destroyed at their arena's release.
+\ types otherwise. REF>VARIANT makes a by-reference argument pointing into
+\ another variant, its referent: the member a call passes it to writes the
+\ referent, which the getter of its type reads. The words read arrays of one
+\ dimension; NEW-ARRAY and NEW-RECORDS make them from 0, destroyed at their
+\ arena's release.
 \ STORAGE CLASS. TASK-LOCAL: the cell SafeArrayGetVartype, SafeArrayCopy and
 \ SafeArrayAccessData answer into.
 HB-TARGET-WINDOWS? ?TARGET
@@ -195,6 +198,45 @@ public
    x [: CLEAR ;] catch {: code:n :}
    code 0<> if copy DESTROY-ARRAY drop code throw then
    copy VT-ARRAY vt or x STORE ;
+
+private
+
+: REFERENT? ( n -- bool )
+   VT-ARRAY invert and {: vt:n :}
+   vt WIDTH 0<>  vt REAL? or  vt INTERFACE? or  vt VT-BSTR = or ;
+
+: REF-MISMATCH ( n -- )
+   s" VARIANT; an integer type, BOOL, ERROR, R4, R8, DATE, BSTR, UNKNOWN or DISPATCH; or an ARRAY of one of those"
+   s" pass the VARTYPE the parameter points at" MISMATCH ;
+
+: HELD-REF-MISMATCH ( n -- )
+   s" EMPTY or the VARTYPE the parameter points at"
+   s" set the referent with the setter of that type, or leave it EMPTY"
+   MISMATCH ;
+
+: REF-VALUE ( ^value n ^value -- )
+   {: x:^ vt:n y:^ :}
+   x VARIANT-TYPE {: held:n :}
+   held VT-EMPTY = if 0 vt x STORE then
+   held VT-EMPTY <> held vt <> and if held HELD-REF-MISMATCH then
+   y CLEAR
+   x VALUE-DATA FFI:>CELL  VT-BYREF vt or  y STORE ;
+
+public
+
+\ y, a by-reference argument to the referent x for a parameter pointing at
+\ VARTYPE n: at x itself for VARIANT; else at x's value, n an integer type,
+\ BOOL, ERROR, R4, R8, DATE, BSTR, UNKNOWN or DISPATCH or an ARRAY of one,
+\ and x EMPTY, first set to n's zero (a null BSTR, interface or array), or
+\ of type n. y is valid while x is; clearing y leaves x, which owns what the
+\ member stores there.
+: REF>VARIANT ( ^value n ^value -- )
+   {: x:^ vt:n y:^ :}
+   vt VT-VARIANT = if
+      y CLEAR  x FFI:>CELL VT-BYREF VT-VARIANT or y STORE exit
+   then
+   vt REFERENT? 0= if vt REF-MISMATCH then
+   x vt y REF-VALUE ;
 
 : VARIANT>N ( ^value -- n )
    {: x:^ :}
