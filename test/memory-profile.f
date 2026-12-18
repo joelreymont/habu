@@ -125,15 +125,20 @@ variable BUF
    s" the engine's stamp" T-LABEL
    BUF @ 40 + >BYTES  32 AT >str  ENGINE-CANDIDATE:PATH$ ENGINE-ID:PATH-KEY$ T$= ;
 
-\ Runs fixture under --memory-profile into dir's file name, then reads that
-\ file into BUF: the status rc hb ended with.
+\ Reads dir's file name into BUF.
+: READ-PROFILE ( str str -- ) {: dir:str name:str :}
+   dir name PATH-BUF FS:JOIN-PATH PATH-BUF swap >str
+   BUF @ >BYTES CAP FS:READ-ALL drop ;
+
+\ Runs fixture under --memory-profile into dir's file name, left in BUF: the
+\ status hb ended with.
 : PROFILED ( str str str -- n ) {: dir:str name:str fixture:str :}
    dir name PATH-BUF FS:JOIN-PATH PATH-BUF swap >str {: prof:str :}
    ENGINE-CANDIDATE:PATH$ PROCESS:NEW
    s" --memory-profile" PROCESS:ARG  prof PROCESS:ARG
    s" --load" PROCESS:ARG  fixture PROCESS:ARG
    PROCESS:SPAWN PROCESS:WAIT PROCESS:STATUS>RC RC>N
-   prof BUF @ >BYTES CAP FS:READ-ALL drop ;
+   dir name READ-PROFILE ;
 
 \ A normal end: the frees leave their words 0, what stays live is exact.
 : ENDS ( str -- ) {: dir:str :}
@@ -218,11 +223,12 @@ variable BUF
       CON-NEXT
    loop drop ;
 
-\ The last and the peak snapshots tile Rss; the last gives TOUCH-PAGES' three
-\ written pages, HELD-PAGES' two and LAY-PAGES' four to their words, never to
-\ HELD or CURSOR, cells holding their mappings' starts.
+\ In the run.prof ENDS wrote, the last and the peak snapshots tile Rss; the
+\ last gives TOUCH-PAGES' three written pages, HELD-PAGES' two and LAY-PAGES'
+\ four to their words, never to HELD or CURSOR, cells holding their mappings'
+\ starts.
 : TILED ( str -- ) {: dir:str :}
-   dir s" run.prof" s" test/fixtures/memory-profile/run.f" PROFILED drop
+   dir s" run.prof" READ-PROFILE
    s" a last snapshot" T-LABEL  112 AT 0<> TTRUE
    s" a peak snapshot" T-LABEL  120 AT 0<> TTRUE
    112 AT s" the last snapshot's containers sum to its Rss" SUMS
