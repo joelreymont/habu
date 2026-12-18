@@ -1,0 +1,167 @@
+\ E2E of package REGISTRY against keys every Windows install holds; it writes
+\ no key. A windows-x86-64 program: build it and run its MAIN by hand; it
+\ reads the host's registry, so it runs in no suite. Fails on: a view not
+\ passed to RegOpenKeyExW, HKCU not opening, a REG_SZ or REG_EXPAND_SZ value
+\ or the default value misread, one past the first read's 256 bytes
+\ included, a REG_EXPAND_SZ left unexpanded or cut past 256 units, a value
+\ of another type, a missing value or a key under a missing key not answering
+\ false, a denied key not throwing E-REGISTRY, or a subkey not listed.
+HB-TARGET-WINDOWS? ?TARGET
+require src/lib/registry.f
+require src/lib/arena.f
+require src/lib/ffi-abi.f
+require src/lib/le.f
+require src/lib/span.f
+require src/lib/string.f
+require src/lib/utf16.f
+require src/lib/vector.f
+require src/lib/test/assert.f
+
+package REGISTRY-TEST
+private
+
+: NT$ ( -- str ) s" SOFTWARE\Microsoft\Windows NT\CurrentVersion" ;
+: WINDOWS$ ( -- str ) s" SOFTWARE\Microsoft\Windows\CurrentVersion" ;
+: SCRIPTING$ ( -- str )
+   s" CLSID\{0D43FE01-F093-11CF-8940-00A0C9054228}\InprocServer32" ;
+
+\ The value of the key at the path under HKLM in the view, which exists.
+: VALUE ( ^ARENA:arena n str str -- str bool )
+   {: a:^ view:n path:str name:str :}
+   REGISTRY:HKLM view path REGISTRY:OPEN
+   s" the key exists" T-LABEL TTRUE {: k:REGISTRY:key :}
+   [: a k name REGISTRY:TEXT ;] [: k REGISTRY:CLOSE ;] finally ;
+
+: TEST-VIEWS ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" ProductName reads in the 64-bit view" T-LABEL
+   a REGISTRY:VIEW-64 NT$ s" ProductName" VALUE TTRUE
+   s" ProductName is Windows'" T-LABEL
+   s" Windows" STR:STARTS-WITH? TTRUE
+   s" ProgramFilesDir reads in the 64-bit view" T-LABEL
+   a REGISTRY:VIEW-64 WINDOWS$ s" ProgramFilesDir" VALUE TTRUE
+   s" the 64-bit view's ProgramFilesDir" T-LABEL
+   s" C:\Program Files" T$=
+   s" ProgramFilesDir reads in the 32-bit view" T-LABEL
+   a REGISTRY:VIEW-32 WINDOWS$ s" ProgramFilesDir" VALUE TTRUE
+   s" the 32-bit view's ProgramFilesDir" T-LABEL
+   s" C:\Program Files (x86)" T$= ;
+
+: TEST-TYPES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" ProgramFilesPath, a REG_EXPAND_SZ, reads" T-LABEL
+   a REGISTRY:VIEW-64 WINDOWS$ s" ProgramFilesPath" VALUE TTRUE
+   s" ProgramFilesPath reads expanded" T-LABEL
+   s" C:\Program Files" T$=
+   s" CurrentMajorVersionNumber, a REG_DWORD, answers false" T-LABEL
+   a REGISTRY:VIEW-64 NT$ s" CurrentMajorVersionNumber" VALUE
+   TFALSE drop
+   s" a missing value answers false" T-LABEL
+   a REGISTRY:VIEW-64 NT$ s" NoSuchValue-registry-test" VALUE
+   TFALSE drop ;
+
+: SUBSYSTEMS$ ( -- str )
+   s" SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems" ;
+
+\ csrss's command line, a REG_EXPAND_SZ longer than the first read.
+: TEST-LONG ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" a value past the first read's 256 bytes reads" T-LABEL
+   a REGISTRY:VIEW-64 SUBSYSTEMS$ s" Windows" VALUE TTRUE
+   s" it reads whole" T-LABEL
+   s" MaxRequestThreads=16" STR:ENDS-WITH? TTRUE ;
+
+: TEST-MISSING-KEY ( -- )
+   s" a key under a missing key answers false" T-LABEL
+   REGISTRY:HKLM REGISTRY:VIEW-64 s" SOFTWARE\NoSuchKey-registry-test\Deeper"
+   REGISTRY:OPEN TFALSE drop ;
+
+TYPED-VARIABLE WINLOGON bool
+
+: WINLOGON? ( str -- ) s" Winlogon" STR:= if true WINLOGON ! then ;
+
+: TEST-SUBKEYS ( -- )
+   false WINLOGON !
+   REGISTRY:HKLM REGISTRY:VIEW-64 NT$ REGISTRY:OPEN
+   s" the key exists" T-LABEL TTRUE {: k:REGISTRY:key :}
+   [: k [: WINLOGON? ;] REGISTRY:EACH-SUBKEY ;]
+   [: k REGISTRY:CLOSE ;] finally
+   s" EACH-SUBKEY lists Winlogon" T-LABEL
+   WINLOGON @ TTRUE ;
+
+: TEST-DEFAULT ( ^ARENA:arena -- )
+   {: a:^ :}
+   REGISTRY:HKCR REGISTRY:VIEW-64 SCRIPTING$ REGISTRY:OPEN
+   s" Scripting.FileSystemObject's InprocServer32 exists" T-LABEL
+   TTRUE {: k:REGISTRY:key :}
+   [: a k s" " REGISTRY:TEXT ;] [: k REGISTRY:CLOSE ;] finally
+   s" the default value reads" T-LABEL TTRUE
+   s" the default value names scrrun.dll" T-LABEL
+   s" scrrun.dll" STR:ENDS-WITH? TTRUE ;
+
+: TEST-USER ( -- )
+   s" HKCU's Environment opens" T-LABEL
+   REGISTRY:HKCU REGISTRY:VIEW-64 s" Environment" REGISTRY:OPEN
+   if REGISTRY:CLOSE true else drop false then TTRUE ;
+
+\ HKLM\SECURITY grants KEY_READ to SYSTEM alone.
+: OPEN-SECURITY ( -- )
+   REGISTRY:HKLM REGISTRY:VIEW-64 s" SECURITY" REGISTRY:OPEN
+   if REGISTRY:CLOSE else drop then ;
+
+: TEST-DENIED ( -- )
+   s" a denied key throws E-REGISTRY" T-LABEL
+   [: OPEN-SECURITY ;] REGISTRY:E-REGISTRY TTHROWSQ ;
+
+LIBRARY kernel32.dll
+FUNCTION: SET-ENV SetEnvironmentVariableW ( ^u8 ^u8 -- i32 ) ;FUNCTION
+
+\ The long text's x's, taking it past the expansion's first 256 units.
+300 constant LONG-UNITS
+
+\ The text as NUL-terminated UTF-16LE in the arena.
+: WIDE ( ^ARENA:arena str -- ^u8 )
+   {: a:^ s:str :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   s v s STR:LEN 2 * 2 + VEC:EXTEND-N UTF16:WTF8>LE {: len:n :}
+   v VEC:BYTES STR:DATA {: p:^ :}
+   0 p len + LE:U16!
+   p ;
+
+: LONG-TEXT ( ^ARENA:arena -- str )
+   {: a:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   s" C:\" v VEC:APPEND
+   [char] x v LONG-UNITS VEC:EXTEND-N SPAN:FILL
+   v VEC:BYTES ;
+
+\ Sets this process's ProgramFiles and keeps it: RUN runs it last.
+: TEST-LONG-EXPAND ( ^ARENA:arena -- )
+   {: a:^ :}
+   a LONG-TEXT {: long:str :}
+   a s" ProgramFiles" WIDE a long WIDE SET-ENV
+   s" SetEnvironmentVariableW succeeds" T-LABEL 0<> TTRUE
+   s" an expansion past 256 units reads" T-LABEL
+   a REGISTRY:VIEW-64 WINDOWS$ s" ProgramFilesPath" VALUE TTRUE
+   s" it expands whole" T-LABEL
+   long T$= ;
+
+: RUN ( ^ARENA:arena -- )
+   {: a:^ :}
+   a TEST-VIEWS
+   a TEST-TYPES
+   a TEST-LONG
+   TEST-MISSING-KEY
+   TEST-SUBKEYS
+   a TEST-DEFAULT
+   TEST-USER
+   TEST-DENIED
+   a TEST-LONG-EXPAND ;
+
+global
+: MAIN ( -- )
+   T-RESET
+   [: RUN ;] ARENA:WITH
+   T-REPORT ;
+private
+;package

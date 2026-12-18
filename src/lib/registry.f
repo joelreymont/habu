@@ -1,0 +1,252 @@
+\ registry.f - reads the Windows registry, package REGISTRY, writing nothing.
+\ A string value reads as .NET's RegistryKey.GetValue reads one by default,
+\ REG_EXPAND_SZ expanded by ExpandEnvironmentStringsW, which stops at the
+\ first NUL. Names and texts are WTF-8, so any UTF-16 name converts
+\ unchanged. A Win32 failure other than a missing key or value throws
+\ E-REGISTRY, its REASON text naming the call and the error's number.
+\ STORAGE CLASS. CALLER-OWNED: the module keeps no state; a key OPEN answers
+\ is the caller's to CLOSE.
+HB-TARGET-WINDOWS? ?TARGET
+require src/lib/arena.f
+require src/lib/error.f
+require src/lib/ffi-abi.f
+require src/lib/fmt.f
+require src/lib/heap.f
+require src/lib/le.f
+require src/lib/memory.f
+require src/lib/reason.f
+require src/lib/span.f
+require src/lib/string.f
+require src/lib/utf16.f
+require src/lib/vector.f
+
+package REGISTRY
+private
+
+\ Codes -10330..-10339, the block after DB's.
+-10330 constant E-FIRST
+-10339 constant E-LAST
+
+public
+
+-10330 s" a registry read failed with a Win32 error other than a missing key or value"
+   ERROR:FAULT E-REGISTRY
+
+\ An open key or a predefined root.
+NEWTYPE key
+
+private
+
+CAST: >KEY ( n -- key )
+CAST: KEY>N ( key -- n )
+
+public
+
+\ The predefined roots: HKEY_CLASSES_ROOT, HKEY_CURRENT_USER and
+\ HKEY_LOCAL_MACHINE, 32-bit LONGs sign-extended to the 64-bit HKEY.
+: HKCR ( -- key ) -2147483648 >KEY ;
+: HKCU ( -- key ) -2147483647 >KEY ;
+: HKLM ( -- key ) -2147483646 >KEY ;
+
+$100 constant VIEW-64                  \ KEY_WOW64_64KEY
+$200 constant VIEW-32                  \ KEY_WOW64_32KEY
+
+private
+
+LIBRARY advapi32.dll
+FUNCTION: REG-OPEN RegOpenKeyExW ( n ^u8 n n ^u8 -- i32 ) READ-ONLY ;FUNCTION
+FUNCTION: REG-ENUM RegEnumKeyExW ( n n ^u8 ^u8 nullable<u8> nullable<u8> nullable<u8> nullable<u8> -- i32 )
+   READ-ONLY
+;FUNCTION
+FUNCTION: REG-QUERY RegQueryValueExW ( n ^u8 nullable<u8> ^u8 ^u8 ^u8 -- i32 )
+   READ-ONLY
+;FUNCTION
+FUNCTION: REG-CLOSE RegCloseKey ( n -- i32 ) READ-ONLY ;FUNCTION
+LIBRARY kernel32.dll
+FUNCTION: EXPAND ExpandEnvironmentStringsW ( ^u8 ^u8 n -- u32 ) READ-ONLY ;FUNCTION
+
+2 constant ERROR-FILE-NOT-FOUND
+234 constant ERROR-MORE-DATA
+259 constant ERROR-NO-MORE-ITEMS
+$20019 constant KEY-READ
+1 constant REG-SZ
+2 constant REG-EXPAND-SZ
+256 constant NAME-UNITS        \ a key name's most UTF-16 units, 255, and its NUL
+256 constant VALUE-BYTES       \ the first read's room for a value
+256 constant EXPAND-UNITS      \ the first expansion's room
+
+\ A block's byte offsets: a u32 count or the value's type, the value's size
+\ in bytes, then a NUL-terminated UTF-16LE name.
+0 constant TYPE-AT
+4 constant SIZE-AT
+8 constant NAME-AT
+\ EACH-SUBKEY's block holds the name read and then its WTF-8, 3 bytes a unit.
+NAME-AT NAME-UNITS 2 * + constant UTF8-AT
+UTF8-AT NAME-UNITS 3 * + constant LIST-BYTES
+
+: FAIL ( n str -- )
+   {: err:n call:str :}
+   REASON:OPEN
+   REASON:EXPECTED call REASON:APPEND s"  to succeed" REASON:APPEND
+   REASON:FOUND s" Win32 error " REASON:APPEND err FMT:INT$ REASON:APPEND
+   E-REGISTRY REASON:STOP ;
+
+: CHECKED ( n str -- )
+   {: err:n call:str :}
+   err 0<> if err call FAIL then ;
+
+\ Bytes for the text as NUL-terminated UTF-16LE: 2 a byte at most.
+: WIDE-BYTES ( str -- n ) STR:LEN 2 * 2 + ;
+
+: WIDE! ( str ^u8 -- )
+   {: s:str dst:^ :}
+   s dst s WIDE-BYTES SPAN:MAKE UTF16:WTF8>LE {: len:n :}
+   0 dst len + LE:U16! ;
+
+\ The UTF-16LE as WTF-8 in the arena.
+: >TEXT ( ^ARENA:arena str -- str )
+   {: a:^ s:str :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   s v s STR:LEN 2 / 3 * VEC:EXTEND-N UTF16:LE>WTF8
+   v swap VEC:RESIZE-N
+   v VEC:BYTES ;
+
+\ The block holds the opened key's cell at 0 and the path at NAME-AT.
+: OPEN-AT ( ^u8 key n str -- key bool )
+   {: buf:^ root:key view:n path:str :}
+   path buf NAME-AT + WIDE!
+   root KEY>N buf NAME-AT + 0 KEY-READ view or buf REG-OPEN {: err:n :}
+   err ERROR-FILE-NOT-FOUND = if 0 >KEY false exit then
+   err s" RegOpenKeyExW" CHECKED
+   buf CELL-VIEW @ >KEY true ;
+
+public
+
+\ The key at the path under root or under a key OPEN answered, opened to read
+\ in the view, and true; false when no such key exists, the key then 0.
+: OPEN ( key n str -- key bool )
+   {: root:key view:n path:str :}
+   path WIDE-BYTES NAME-AT + MEM:BYTES-ALLOC-LEN
+   [: drop root view path OPEN-AT ;] MEM:WITH-BYTES ;
+
+: CLOSE ( key -- ) KEY>N REG-CLOSE s" RegCloseKey" CHECKED ;
+
+private
+
+\ Subkey i's name lent from the block, and true; false past the last.
+: NAME-AT-INDEX ( ^u8 key n -- str bool )
+   {: buf:^ k:key i:n :}
+   NAME-UNITS buf LE:U32!
+   k KEY>N i buf NAME-AT + buf
+   NULLABLE:NONE NULLABLE:NONE NULLABLE:NONE NULLABLE:NONE REG-ENUM {: err:n :}
+   err ERROR-NO-MORE-ITEMS = if s" " false exit then
+   err s" RegEnumKeyExW" CHECKED
+   buf NAME-AT + buf LE:U32@ 2 * >str
+   buf UTF8-AT + NAME-UNITS 3 * SPAN:MAKE UTF16:LE>WTF8 {: len:n :}
+   buf UTF8-AT + len >str true ;
+
+: EACH-IN ( ^u8 key [ &str -- ] -- )
+   {: buf:^ k:key q :}
+   0 begin dup buf k rot NAME-AT-INDEX while q execute 1+ repeat
+   drop drop ;
+
+public
+
+\ Lends each subkey's name to the quotation for its run, in RegEnumKeyExW's
+\ order.
+: EACH-SUBKEY ( key [ &str -- ] -- )
+   {: k:key q :}
+   LIST-BYTES MEM:BYTES-ALLOC-LEN [: drop k q EACH-IN ;] MEM:WITH-BYTES ;
+
+private
+
+: STRING-TYPE? ( n -- bool ) dup REG-SZ = swap REG-EXPAND-SZ = or ;
+
+\ RegQueryValueExW of the value named at NAME-AT into data's bytes.
+: ASK ( ^u8 key ^VEC:vector<u8> -- n )
+   {: buf:^ k:key data:^ :}
+   data VEC:COUNT buf SIZE-AT + LE:U32!
+   k KEY>N buf NAME-AT + NULLABLE:NONE buf TYPE-AT +
+   data VEC:BYTES STR:DATA buf SIZE-AT + REG-QUERY ;
+
+\ The status of reading the value whole into data, sized to its bytes; a
+\ value of another type is read no further than the first answer.
+: FETCH ( ^u8 key ^VEC:vector<u8> -- n )
+   {: buf:^ k:key data:^ :}
+   begin
+      buf k data ASK
+      dup ERROR-MORE-DATA = buf TYPE-AT + LE:U32@ STRING-TYPE? and
+   while
+      drop data buf SIZE-AT + LE:U32@ VEC:RESIZE-N
+   repeat
+   dup 0= if data buf SIZE-AT + LE:U32@ VEC:RESIZE-N then ;
+
+\ Whether FETCH's status left a string value in data.
+: STRING? ( ^u8 n -- bool )
+   {: buf:^ err:n :}
+   err ERROR-FILE-NOT-FOUND = if false exit then
+   err ERROR-MORE-DATA = if false exit then
+   err s" RegQueryValueExW" CHECKED
+   buf TYPE-AT + LE:U32@ STRING-TYPE? ;
+
+: LAST-NUL? ( ^VEC:vector<u8> n -- bool )
+   {: data:^ n:n :}
+   n 0= if false exit then
+   data VEC:BYTES STR:DATA n 1- 2 * + LE:U16@ 0= ;
+
+\ The value's units less one terminating NUL, an odd last byte padded with
+\ a zero byte; data then holds them and a NUL unit.
+: STRING-UNITS ( ^VEC:vector<u8> -- n )
+   {: data:^ :}
+   data VEC:COUNT 1+ 2 / {: all:n :}
+   data all 2 * VEC:RESIZE-N
+   data all LAST-NUL? if all 1- else all then {: n:n :}
+   data n 1+ 2 * VEC:RESIZE-N
+   n ;
+
+\ The NUL-terminated units at src expanded into out, without their NUL.
+: EXPAND-INTO ( ^u8 ^VEC:vector<u8> -- str )
+   {: src:^ out:^ :}
+   begin
+      src out VEC:BYTES STR:DATA out VEC:COUNT 2 / EXPAND
+      dup out VEC:COUNT 2 / >
+   while
+      out over 2 * VEC:RESIZE-N drop
+   repeat
+   dup 0= if FFI:ERRNO s" ExpandEnvironmentStringsW" FAIL then
+   out VEC:BYTES STR:DATA swap 1- 2 * >str ;
+
+: EXPANDED ( ^ARENA:arena ^VEC:vector<u8> -- str )
+   {: a:^ data:^ :}
+   HEAP:ALLOCATOR EXPAND-UNITS 2 * [type] u8 VEC:NEW-N {: out:^ :}
+   [: a data VEC:BYTES STR:DATA out EXPAND-INTO >TEXT ;]
+   [: out VEC:DELETE ;] finally ;
+
+: READ-STRING ( ^ARENA:arena ^u8 ^VEC:vector<u8> -- str )
+   {: a:^ buf:^ data:^ :}
+   data STRING-UNITS {: n:n :}
+   buf TYPE-AT + LE:U32@ REG-EXPAND-SZ = if a data EXPANDED exit then
+   a data VEC:BYTES STR:DATA n 2 * >str >TEXT ;
+
+: READ ( ^u8 ^ARENA:arena key str ^VEC:vector<u8> -- str bool )
+   {: buf:^ a:^ k:key name:str data:^ :}
+   name buf NAME-AT + WIDE!
+   buf buf k data FETCH STRING? 0= if s" " false exit then
+   a buf data READ-STRING true ;
+
+: READ-WITH ( ^ARENA:arena key str ^VEC:vector<u8> -- str bool )
+   {: a:^ k:key name:str data:^ :}
+   name WIDE-BYTES NAME-AT + MEM:BYTES-ALLOC-LEN
+   [: drop a k name data READ ;] MEM:WITH-BYTES ;
+
+public
+
+\ The value the text names, an empty text naming the key's default value, in
+\ the arena, and true when it is REG_SZ or REG_EXPAND_SZ; false when it is
+\ missing or of another type.
+: TEXT ( ^ARENA:arena key str -- str bool )
+   {: a:^ k:key name:str :}
+   HEAP:ALLOCATOR VALUE-BYTES [type] u8 VEC:NEW-N {: data:^ :}
+   [: a k name data READ-WITH ;] [: data VEC:DELETE ;] finally ;
+
+;package

@@ -415,6 +415,7 @@ require src/os/env-base.f
 \ B-splines' growth region (package BSPLINE): -10310..-10319, minted in
 \ src/lib/bspline.f.
 \ The copy-on-write store (package DB): -10320..-10329, minted in src/lib/db.f.
+\ Registry reads (package REGISTRY): -10330..-10339, minted in src/lib/registry.f.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST
