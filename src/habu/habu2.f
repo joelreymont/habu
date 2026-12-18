@@ -148,8 +148,8 @@ package ENGINE-EMIT
    9 SP 24 LDR,  C-MCTX-X19>R12
    12 SP 56 STR,  17 14 0 ADDI, ;
 
+HB-TARGET-LINUX? [if]
 : C-BP-CONT-CONTEXT ( -- )
-   HB-TARGET-LINUX? 0= if exit then
    LBL {: skip:label :}
    8 SP 40 LDR,  15 8 24 LDR,  15 2 CMPI, C-NE skip BCOND,
    1 LBPCONT LABEL@ ADR,  0 2 MOVZ,  2 BPCONT-LEN MOVZ, NR-WRITE SYS,
@@ -160,6 +160,10 @@ package ENGINE-EMIT
       LHEX LABEL@ BL,
    loop
    skip LBL, ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: C-BP-CONT-CONTEXT ( -- ) ;
+[then]
 
 : C-BP-PRINT-HIT ( -- )
    LBL {: empty:label :}
