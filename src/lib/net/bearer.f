@@ -19,6 +19,8 @@
 \ ID token passes OpenID Connect Core 3.1.3.7's checks; CURRENT keeps TOKEN's
 \ token per grant and scope. REDEEM-AT and REFRESH-AT redeem a code and renew
 \ a token for a client the caller states, whose server issues no ID token.
+\ Each 2xx token answer's string scope member, the scope granted (RFC 6749
+\ 5.1), is logged at info after the answer's status; no token is.
 \ IDENTITY-TOKEN appends a managed identity's token for a resource from
 \ Azure's metadata service at an origin (IMDS$), and USER-IDENTITY-TOKEN the
 \ token of the user-assigned managed identity a client id names, each kept
@@ -1645,16 +1647,30 @@ POOL-LOCK TASK:FACILITY-INIT
    identify got 0 >= and kept 0 >= and 0= if 0 exit then
    answer room got kept + SPAN:SKIP ID-TOKEN ;
 
+: GRANTED ( n JSON:value -- )
+   {: status:n answer :}
+   answer s" scope" JSON:FIND MATCH option
+      none OF ENDOF
+      some OF {: v :}
+         v JSON:STRING? if
+            LOG:INFO s" bearer" LOG:LINE  s" token answer " LOG:TEXT+
+            status LOG:INT+  s"  grants scope: " LOG:TEXT+
+            v [: LOG:TEXT+ ;] JSON:WITH-STRING  LOG:;LINE
+         then
+      ENDOF
+   ;MATCH ;
+
 \ ACCESS-TOKEN's, LIFETIME's, RENEWAL's and IDENTIFIED's answers in place of
-\ the last four cells, the texts and flags kept for catch. RENEWAL decodes
-\ into the room past the access token, and only when renewing after an access
-\ token: else 0.
-: KEPT ( SPAN:span<u8> SPAN:span<u8> bool bool n n n n
-   -- SPAN:span<u8> SPAN:span<u8> bool bool n n n n )
-   2drop 2drop {: text room renew:bool identify:bool :}
-   text room renew identify
+\ the last four cells, the status, texts and flags kept for catch. RENEWAL
+\ decodes into the room past the access token, and only when renewing after an
+\ access token: else 0.
+: KEPT ( n SPAN:span<u8> SPAN:span<u8> bool bool n n n n
+   -- n SPAN:span<u8> SPAN:span<u8> bool bool n n n n )
+   2drop 2drop {: status:n text room renew:bool identify:bool :}
+   status text room renew identify
    text SPAN:$ JSON:PARSE {: answer :}
    answer JSON:OBJECT? 0= if -1 -1 -1 -1 exit then
+   status answer GRANTED
    answer room ACCESS-TOKEN {: got:n :}
    got answer LIFETIME
    renew got 0 >= and if answer room got SPAN:SKIP RENEWAL else 0 then
@@ -1673,14 +1689,14 @@ POOL-LOCK TASK:FACILITY-INIT
 
 : PARSED ( n SPAN:span<u8> SPAN:span<u8> bool bool -- n n n n )
    {: status:n text room renew:bool identify:bool :}
-   text room renew identify -1 -1 -1 -1
+   status text room renew identify -1 -1 -1 -1
    [: [: KEPT ;] REASON:HIDDEN ;] catch {: code:n :}
    code REASON:TEXT$ {: why:str :}
    code 0= if
-      {: text room renew:bool identify:bool got:n secs:n kept:n id:n :}
+      {: was:n text room renew:bool identify:bool got:n secs:n kept:n id:n :}
       got secs kept id exit
    then
-   2drop 2drop 2drop 2drop
+   2drop 2drop 2drop 2drop drop
    code MALFORMED? if
       status s" is not JSON naming each member once" why UNUSABLE
    then

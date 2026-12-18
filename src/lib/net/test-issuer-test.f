@@ -35,7 +35,8 @@
 \ and on /token-fault the form's exact bytes, the answer's lifetime as a
 \ number and as a digit string, and the answers TOKEN rejects: a 503, a 429
 \ and a 302, a 2xx that is not JSON, one without access_token, one whose
-\ access_token is not a string, one without expires_in, one whose expires_in
+\ access_token is not a string, one without expires_in, one naming a scope
+\ logged at info and one naming none not logged, one whose expires_in
 \ is a string not all digits, one whose expires_in is 0, and a 200 and a 503
 \ past TOKEN-CAP, each leaving only zero bytes in the vector's storage;
 \ REFRESH's form from a confidential and a public client, an answer without
@@ -191,6 +192,7 @@ GOT-NEW
 13 constant RENEWAL-NUMBER          \ a refresh_token that is a number
 14 constant REPEATED                \ access_token named twice
 15 constant LIFETIME-NOT-DIGITS
+16 constant SCOPED                  \ a token answer naming the scope granted
 91 constant PERSON-REFLECTED
 variable FAULT-MODE
 TYPED-VARIABLE POSTED ^VEC:vector<u8>  BUF POSTED !
@@ -724,6 +726,7 @@ OVERSIZE-FILL
    mode LIFETIME-ZERO = if answer S\" {\"access_token\":\"t\",\"expires_in\":0}" HTTP:BODY! exit then
    mode RENEWED = if answer S\" {\"access_token\":\"fault\\/token\",\"expires_in\":60,\"refresh_token\":\"r\\/2\\u0041\"}" HTTP:BODY! exit then
    mode RENEWAL-NUMBER = if answer S\" {\"access_token\":\"t\",\"expires_in\":60,\"refresh_token\":1}" HTTP:BODY! exit then
+   mode SCOPED = if answer S\" {\"access_token\":\"t\",\"expires_in\":60,\"scope\":\"a b\"}" HTTP:BODY! exit then
    asked HTTP:BODY$ POSTED @ COPY
    answer S\" {\"expires_in\":60,\"access_token\":\"fault\\/token\"}" HTTP:BODY! ;
 
@@ -1116,9 +1119,16 @@ HINT-LEN BUFFER: HINT
    FORM-RESET s"  error bearer: token answer 200 lacks " FORM+
    S\" a positive integer expires_in\n" FORM+
    LINE$ FORM$ T$=
-   s" TOKEN reads an expires_in sent as a digit string" T-LABEL
+   s" a 200 naming a scope logs one info line naming it, never the token" T-LABEL
+   SCOPED FAULT-MODE !
+   [: FAULT-TOKEN 60 T= s" t" T$= ;] CAPTURED
+   LINES 1 T=
+   FORM-RESET S\"  info bearer: token answer 200 grants scope: a b\n" FORM+
+   LINE$ FORM$ T$=
+   s" TOKEN reads an expires_in sent as a digit string, logging no line for an answer naming no scope" T-LABEL
    LIFETIME-STRING FAULT-MODE !
-   FAULT-TOKEN 3600 T= s" t" T$=
+   [: FAULT-TOKEN 3600 T= s" t" T$= ;] CAPTURED
+   LINES 0 T=
    s" a 200 whose expires_in is a string not all digits is E-RESPONSE" T-LABEL
    LIFETIME-NOT-DIGITS BEARER:E-RESPONSE FAULT-THROWS
    s" a 200 whose expires_in is 0 is E-RESPONSE" T-LABEL
