@@ -7,9 +7,12 @@
 \ signatures name get constants. A name is the library's in kebab case, a
 \ digit kept with the word before it, PREFIX stripped from interface names.
 \ An in-parameter is taken in order and the [retval] answered first, then the
-\ other out-parameters in order. A member whose signature holds a type no
-\ binding maps is rejected, and no file is written. The output depends only
-\ on the library, the manifest and the options.
+\ other out-parameters in order. An [in, out] pointer to a number is taken as
+\ an in-parameter and answered as an out-parameter, through a cell holding the
+\ number taken; one to a VARIANT is taken as the caller's VARIANT. A member
+\ whose signature holds a type no binding maps is rejected, and no file is
+\ written. The output depends only on the library, the manifest and the
+\ options.
 \ STORAGE CLASS. PROCESS-WIDE: the job being written and its output.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
@@ -298,12 +301,13 @@ TYPED-VARIABLE JOB ^job
    ;MATCH ;
 
 : MAPPED-HELP ( -- )
-   s" the bindings map BSTR, the integer types, ERROR, BOOL, R8, R4, enums, interfaces, VARIANT and SAFEARRAY, and VARIANT alone [in, out]; drop the member from the manifest"
+   s" the bindings map BSTR, the integer types, ERROR, BOOL, R8, R4, enums, interfaces, VARIANT and SAFEARRAY, and [in, out] only those but BSTR, interfaces and SAFEARRAY; drop the member from the manifest"
    STOP-DATA ;
 
 : DIRECTION ( ^COM:param -- n ) COM-PARAM:FLAGS @ FLAG-IN FLAG-OUT or and ;
 
-\ Out and not in: an [in, out] parameter is taken as an in-parameter.
+\ Out and not in: an [in, out] parameter is taken as an in-parameter, and
+\ answered too when CELLED?.
 : OUT? ( ^COM:param -- bool ) DIRECTION FLAG-OUT = ;
 
 : IN-OUT? ( ^COM:param -- bool ) DIRECTION FLAG-IN FLAG-OUT or = ;
@@ -652,10 +656,26 @@ TYPED-VARIABLE JOB ^job
       C-NONE swap
    endcase ;
 
-\ An [in, out] pointer crosses only as the caller's VARIANT, updated in place.
+\ The classes of the numbers a cell holds.
+: CELL-CLASS? ( n -- bool )
+   {: c:n :}
+   c C-INT = c C-ENUM = or c C-BOOL = or c C-R8 = or c C-R4 = or ;
+
+\ An [in, out] pointer to a number, which crosses in a cell the member
+\ reads and writes.
+: CELLED? ( ^COM:param -- bool )
+   {: p:^ :}
+   p IN-OUT? 0= if false exit then
+   p COM-PARAM:DESC @ UNALIASED {: d:^ :}
+   d POINTER? 0= if false exit then
+   d INNER-TYPE CLASS CELL-CLASS? ;
+
+\ An [in, out] pointer crosses only as the caller's VARIANT, updated in
+\ place, or CELLED?.
 : IN-CLASS ( ^COM:param -- n )
    {: p:^ :}
    p COM-PARAM:DESC @ UNALIASED {: d:^ :}
+   p CELLED? if d INNER-TYPE CLASS exit then
    d POINTER? if
       d INNER-TYPE COM-DESC:VT @ COM:VT-VARIANT = if C-VARIANT-REF exit then
       p IN-OUT? if C-NONE exit then
@@ -674,12 +694,15 @@ TYPED-VARIABLE JOB ^job
    p OUT? if p COM-PARAM:DESC @ OUT-CLASS exit then
    p IN-CLASS ;
 
-\ The type a value crosses as: the parameter's own, or an out-parameter's
-\ pointee.
+\ An out-parameter, or an [in, out] number, which is also taken.
+: ANSWERED? ( ^COM:param -- bool ) dup OUT? swap CELLED? or ;
+
+\ The type a value crosses as: the parameter's own, or an answered
+\ parameter's pointee.
 : VALUE-DESC ( ^COM:param -- ^COM:desc )
    {: p:^ :}
    p COM-PARAM:DESC @ UNALIASED {: d:^ :}
-   p OUT? if d INNER-TYPE exit then
+   p ANSWERED? if d INNER-TYPE exit then
    d ;
 
 : SINK ( ^VEC:vector<noted> n -- )
@@ -772,9 +795,8 @@ TYPED-VARIABLE JOB ^job
 
 : NOTE-USES ( ^COM:param n -- )
    {: p:^ c:n :}
-   p OUT? if
-      c C-STR = c C-INT = or c C-BOOL = or c C-R8 = or c C-R4 = or
-      c C-ENUM = or if USE-OUT-CELL USE then
+   p ANSWERED? if
+      c C-STR = c CELL-CLASS? or if USE-OUT-CELL USE then
       p c READER USE
       exit
    then
@@ -955,7 +977,8 @@ TYPED-VARIABLE JOB ^job
 : +OUT-CELL ( -- )
    USE-OUT-CELL USES? 0= if exit then
    s" " +LINE
-   s" \ A zeroed cell an out-parameter's value is written into." +LINE
+   s" \ A zeroed cell an out-parameter's value is written into; an [in, out]" +LINE
+   s" \ number is stored in it first and read back from it after the call." +LINE
    s" : OUT-CELL ( ^ARENA:arena -- ^n )" +LINE
    s"    1 cells ARENA:ALLOC drop CELL-VIEW 0 over ! ;" +LINE ;
 
@@ -1057,13 +1080,13 @@ TYPED-VARIABLE JOB ^job
       p OUT? 0= if s"  " +$ p PARAM-TOKEN then
    loop ;
 
-\ The [retval]'s type when `ret` is true, else the other out-parameters' in
-\ order.
+\ The [retval]'s type when `ret` is true, else the other answered
+\ parameters' in order.
 : +OUTS ( ^bind bool -- )
    {: b:^ ret:bool :}
    b PARAM-COUNT 0 ?do
       b i PARAM {: p:^ :}
-      p OUT?  p RETVAL? bool>n ret bool>n = and if
+      p ANSWERED?  p RETVAL? bool>n ret bool>n = and if
          s"  " +$ p PARAM-TOKEN
       then
    loop ;
@@ -1098,6 +1121,21 @@ TYPED-VARIABLE JOB ^job
    loop
    s"  :}" +$ ;
 
+\ The local of an [in, out] number's cell.
+: +CELL-LOCAL ( n -- ) s" c" +$ 1+ +N ;
+
+\ The number parameter i takes, stored in its cell.
+: +CELL ( ^COM:param n -- )
+   {: p:^ i:n :}
+   +IN s" a OUT-CELL {: " +$ i +CELL-LOCAL s" :^ :} " +$ i +LOCAL
+   p PARAM-CLASS case
+      C-BOOL of s"  bool>n" endof
+      C-R8 of s"  IEEE754:F64>BITS" endof
+      C-R4 of s"  F32:NARROW" endof
+      s" " swap
+   endcase +$
+   s"  " +$ i +CELL-LOCAL s"  !" +$ ;
+
 \ The out-parameter's cell, slot or VARIANT, bound to its local.
 : +OUT-SLOT ( ^COM:param n -- )
    {: p:^ i:n :}
@@ -1116,6 +1154,7 @@ TYPED-VARIABLE JOB ^job
    b PARAM-COUNT 0 ?do
       b i PARAM {: p:^ :}
       p OUT? if p i +OUT-SLOT then
+      p CELLED? if p i +CELL then
    loop ;
 
 : +METHOD ( ^bind -- )
@@ -1149,7 +1188,9 @@ TYPED-VARIABLE JOB ^job
    {: b:^ :}
    b PARAM-COUNT 0 ?do
       b i PARAM {: p:^ :}
-      p OUT? if +IN i +LOCAL s"  FFI:>CELL COM:PASS" +$ else p i +PASS-IN then
+      p OUT? if +IN i +LOCAL s"  FFI:>CELL COM:PASS" +$ then
+      p CELLED? if +IN i +CELL-LOCAL s"  FFI:>CELL COM:PASS" +$ then
+      p ANSWERED? 0= if p i +PASS-IN then
    loop ;
 
 : +ANSWER ( ^COM:param n -- )
@@ -1157,20 +1198,20 @@ TYPED-VARIABLE JOB ^job
    +IN
    p PARAM-CLASS {: c:n :}
    c C-STR = if s" a " +$ then
-   i +LOCAL
+   p CELLED? if i +CELL-LOCAL else i +LOCAL then
    p c READER {: r:n :}
    r 0<> if s"  " +$ r HELPER-NAME +$ then
    c C-TYPED = if
       s"  UNKNOWN>" +$ p VALUE-DESC INNER-TYPE COM-DESC:NAME @ +STEM
    then ;
 
-\ The [retval]'s value when `ret` is true, else the other out-parameters' in
-\ order.
+\ The [retval]'s value when `ret` is true, else the other answered
+\ parameters' in order.
 : +ANSWERS ( ^bind bool -- )
    {: b:^ ret:bool :}
    b PARAM-COUNT 0 ?do
       b i PARAM {: p:^ :}
-      p OUT?  p RETVAL? bool>n ret bool>n = and if p i +ANSWER then
+      p ANSWERED?  p RETVAL? bool>n ret bool>n = and if p i +ANSWER then
    loop ;
 
 : +COMMENT ( ^bind -- )

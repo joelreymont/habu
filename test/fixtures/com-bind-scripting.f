@@ -18,7 +18,8 @@ private
 : BOOL@ ( ^n -- bool ) @ $FFFF and 0<> ;
 : UNKNOWN@ ( ^COM:unknown -- COM:unknown ) @ ;
 
-\ A zeroed cell an out-parameter's value is written into.
+\ A zeroed cell an out-parameter's value is written into; an [in, out]
+\ number is stored in it first and read back from it after the call.
 : OUT-CELL ( ^ARENA:arena -- ^n )
    1 cells ARENA:ALLOC drop CELL-VIEW 0 over ! ;
 

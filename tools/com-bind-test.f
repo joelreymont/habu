@@ -2,18 +2,21 @@
 \ written from scrrun.dll and com-bind-scripting.members beside it, called on
 \ a Scripting.FileSystemObject, then the tool spawned on manifests under
 \ TMPDIR naming members of scrrun.dll, ieframe.dll and a type library made
-\ there. Windows only: run it with the Windows hb's --load from the tree's
-\ root with TMPDIR set; it needs COM, so it runs in no suite. Fails on: a
-\ vtable slot read from the wrong interface of the chain; a BSTR, bool or
-\ integer argument or answer staged or read wrong; an interface answered as
-\ another; a property put not reaching its slot; a cast through QUERY with a
-\ wrong IID; the fixture not what the tool writes; a written file that does
-\ not load, as when a type and a constant share a name or an enum member
-\ named And shadows the `and` a body calls; a manifest line with no dot, a
-\ library COM cannot open, a member with an unmapped type, an [in, out]
-\ parameter other than a VARIANT, an enum of another library, two words
-\ Habu reads as one, a name --strip leaves that Habu cannot declare or an
-\ enum member's constant no definition can take not rejected before the
+\ there, IWebBrowser2.ClientToWindow's word called on a WebBrowser control
+\ and IProbeStep.Next's on a com-object.f object. Windows only: run it with
+\ the Windows hb's --load from the tree's root with TMPDIR set; it needs COM,
+\ so it runs in no suite. Fails on: a vtable slot read from the wrong
+\ interface of the chain; a BSTR, bool or integer argument or answer staged
+\ or read wrong; an [in, out] integer not taken and answered through its
+\ cell; an [in, out] long or double answered as taken, not as the member
+\ wrote it; an interface answered as another; a property put not reaching
+\ its slot; a cast through QUERY with a wrong IID; the fixture not what the
+\ tool writes; a written file that does not load, as when a type and a
+\ constant share a name or an enum member named And shadows the `and` a body
+\ calls; a manifest line with no dot, a library COM cannot open, a member
+\ with an unmapped type, an [in, out] BSTR, an enum of another library, two
+\ words Habu reads as one, a name --strip leaves that Habu cannot declare or
+\ an enum member's constant no definition can take not rejected before the
 \ file is written; a missing library file not named as missing.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
@@ -148,6 +151,7 @@ CAST: UNKNOWN>N ( COM:unknown -- n )
 
 GUID: PROBE-LIBID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F40}
 GUID: PROBE-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F41}
+GUID: STEP-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F42}
 GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
 
 3 constant SYS-WIN64
@@ -274,26 +278,63 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    ref COM:VT-USERDEFINED FLAG-IN ps ELEM!
    a info i ps 1 a name s" value" s" " NAMES ADD-FUNC ;
 
+\ HRESULT Text([in, out] BSTR* value) as the i-th function.
+: PROBE-TEXT ( ^ARENA:arena COM:unknown n -- )
+   {: a:^ info:COM:unknown i:n :}
+   a 16 ZEROS {: bstr:^ :}
+   COM:VT-BSTR bstr 8 + LE:U16!
+   a 32 ZEROS {: ps:^ :}
+   bstr FFI:>CELL COM:VT-PTR FLAG-IN FLAG-OUT or ps ELEM!
+   a info i ps 1 a s" Text" s" value" s" " NAMES ADD-FUNC ;
+
 \ The HREFTYPE by which `info` refers to a new enum of the library, of
 \ the one member.
 : ENUM-REF ( ^ARENA:arena COM:unknown COM:unknown str str -- n )
    {: a:^ info:COM:unknown lib:COM:unknown name:str member:str :}
    a info  a lib name member PROBE-ENUM  REF ;
 
-\ interface IProbeCell : IUnknown. Get takes ProbeMode, whose And is
-\ written before the helpers' `and`; Compare scrrun's CompareMethod; Loop
-\ and Digit enums whose members Do and _1 no constant name can take.
-: PROBE-IFACE ( ^ARENA:arena COM:unknown -- )
-   {: a:^ lib:COM:unknown :}
-   a lib s" IProbeCell" COM:TKIND-INTERFACE NEW-INFO {: info:COM:unknown :}
-   a info GUID-SLOT 1 COM:METHOD PROBE-IID FFI:>CELL COM:PASS COM:DONE
+\ A new interface of the library of the name and IID, deriving from
+\ IUnknown.
+: NEW-IFACE ( ^ARENA:arena COM:unknown str ^u8 -- COM:unknown )
+   {: a:^ lib:COM:unknown name:str iid:^ :}
+   a lib name COM:TKIND-INTERFACE NEW-INFO {: info:COM:unknown :}
+   a info GUID-SLOT 1 COM:METHOD iid FFI:>CELL COM:PASS COM:DONE
    a info a s" C:\Windows\System32\stdole2.tlb" s" IUnknown" LIB-TYPE REF {: base:n :}
    a info ADD-IMPL-SLOT 2 COM:METHOD 0 COM:PASS base COM:PASS COM:DONE
+   info ;
+
+\ interface IProbeCell : IUnknown. Get takes ProbeMode, whose And is
+\ written before the helpers' `and`; Compare scrrun's CompareMethod; Loop
+\ and Digit enums whose members Do and _1 no constant name can take; Text
+\ an [in, out] BSTR.
+: PROBE-IFACE ( ^ARENA:arena COM:unknown -- )
+   {: a:^ lib:COM:unknown :}
+   a lib s" IProbeCell" PROBE-IID NEW-IFACE {: info:COM:unknown :}
    a info  a info lib s" ProbeMode" s" And" ENUM-REF  PROBE-GET
    a info 1 s" Compare"  a info a SCRRUN s" CompareMethod" LIB-TYPE REF
    PROBE-TAKES
    a info 2 s" Loop"  a info lib s" ProbeLoop" s" Do" ENUM-REF  PROBE-TAKES
    a info 3 s" Digit"  a info lib s" ProbeDigit" s" _1" ENUM-REF  PROBE-TAKES
+   a info 4 PROBE-TEXT
+   a info LAY-OUT ;
+
+\ A TYPEDESC of the VARTYPE, which a VT_PTR's points to.
+: POINTEE ( ^ARENA:arena n -- ^u8 )
+   {: a:^ vt:n :}
+   a 16 ZEROS {: d:^ :}
+   vt d 8 + LE:U16!
+   d ;
+
+\ interface IProbeStep : IUnknown {
+\ HRESULT Next([in, out] long* count, [in, out] double* size) }.
+: STEP-IFACE ( ^ARENA:arena COM:unknown -- )
+   {: a:^ lib:COM:unknown :}
+   a lib s" IProbeStep" STEP-IID NEW-IFACE {: info:COM:unknown :}
+   FLAG-IN FLAG-OUT or {: io:n :}
+   a 64 ZEROS {: ps:^ :}
+   a COM:VT-I4 POINTEE FFI:>CELL COM:VT-PTR io ps ELEM!
+   a COM:VT-R8 POINTEE FFI:>CELL COM:VT-PTR io ps 32 + ELEM!
+   a info 0 ps 2 a s" Next" s" count" s" size" NAMES ADD-FUNC
    a info LAY-OUT ;
 
 \ Names the library ComBindProbe, makes its types and saves it.
@@ -303,6 +344,7 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    COM:DONE
    a lib LIB-GUID-SLOT 1 COM:METHOD PROBE-LIBID FFI:>CELL COM:PASS COM:DONE
    a lib PROBE-IFACE
+   a lib STEP-IFACE
    a lib SAVE-SLOT 0 COM:METHOD COM:DONE ;
 
 \ Writes the probe type library under TMPDIR; a failing HRESULT fails the
@@ -365,6 +407,125 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    got 0 T=
    manifest FS:REMOVE-FILE ;
 
+: LINE+ ( ^VEC:vector<u8> str -- )
+   {: v:^ s:str :}
+   s v VEC:APPEND  s\" \n" v VEC:APPEND ;
+
+\ A program's start: it includes the file at `out`.
+: PROGRAM ( ^ARENA:arena str -- ^VEC:vector<u8> )
+   {: a:^ out:str :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   s\" s\" " v VEC:APPEND  out v VEC:APPEND  v s\" \" included" LINE+
+   v s" require src/lib/com.f" LINE+
+   v s" require src/lib/arena.f" LINE+
+   v s" require src/lib/fmt.f" LINE+
+   v ;
+
+\ The program's end: it runs its CALL-MEMBER ( ^ARENA:arena -- ) in a
+\ single-threaded apartment.
+: PROGRAM-END ( ^VEC:vector<u8> -- str )
+   {: v:^ :}
+   v s" : CALL-MAIN ( -- ) [: CALL-MEMBER ;] COM:WITH-STA ;" LINE+
+   v s" CALL-MAIN" LINE+
+   v VEC:BYTES ;
+
+\ A program that prints what the ClientToWindow word of the file at `out`
+\ answers for 10 and -20 on a WebBrowser control.
+: CALLER$ ( ^ARENA:arena str -- str )
+   PROGRAM {: v:^ :}
+   v s" GUID: CALL-CLSID {8856F961-340A-11D0-A96B-00C04FD705A2}" LINE+
+   v s" GUID: CALL-IID {00000000-0000-0000-C000-000000000046}" LINE+
+   v s" : CALL-MEMBER ( ^ARENA:arena -- )" LINE+
+   v s"    {: a:^ :}" LINE+
+   v s"    a a CALL-CLSID CALL-IID COM:CREATE-INSTANCE" LINE+
+   v s"    SCRIPTING:>WEB-BROWSER2 {: w:SCRIPTING:web-browser2 :}" LINE+
+   v s"    a w 10 -20 SCRIPTING:WEB-BROWSER2-CLIENT-TO-WINDOW {: x:n y:n :}" LINE+
+   v s\"    s\" answers \" type x FMT:INT$ type" LINE+
+   v s\"    s\"  \" type y FMT:INT$ type cr ;" LINE+
+   v PROGRAM-END ;
+
+\ The IProbeStep object's lines: its Next writes count + 1 and size * 2.
+: STEP-OBJECT ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   v s" require src/lib/com-object.f" LINE+
+   v s" require src/lib/ffi-callback.f" LINE+
+   v s" require src/lib/ieee754.f" LINE+
+   v s" require src/lib/le.f" LINE+
+   v s" require src/lib/task.f" LINE+
+   v s" create STEP-VTBL 4 cells allot" LINE+
+   v s" : NEXT-IMPL ( n ^u8 ^u8 -- n )" LINE+
+   v s"    {: this:n count:^ size:^ :}" LINE+
+   v s"    count LE:S32@ 1+ count LE:U32!" LINE+
+   v s"    size CELL-VIEW @ IEEE754:BITS>F64 2.0 f*" LINE+
+   v s"    IEEE754:F64>BITS size CELL-VIEW !" LINE+
+   v s"    0 ;" LINE+
+   v s" CALLBACK: ON-NEXT ( n ^u8 ^u8 -- u32 ) $8000FFFF FALLBACK ;CALLBACK" LINE+
+   v s" ' NEXT-IMPL ON-NEXT-BODY !" LINE+
+   v s" : STEP ( ^ARENA:arena -- SCRIPTING:probe-step )" LINE+
+   v s"    {: a:^ :}" LINE+
+   v s"    STEP-VTBL BYTE-VIEW COM:UNKNOWN-ENTRIES" LINE+
+   v s"    ON-NEXT TASK:CALLER-CONTEXT FFI-CB:ENTRY STEP-VTBL 3 cells + !" LINE+
+   v s"    a a STEP-VTBL BYTE-VIEW SCRIPTING:PROBE-STEP-IID 1 COM:OBJECT" LINE+
+   v s"    SCRIPTING:>PROBE-STEP ;" LINE+ ;
+
+\ A program that prints what the Next word of the file at `out` answers for
+\ 41 and 1.5 on the IProbeStep object.
+: STEP-CALLER$ ( ^ARENA:arena str -- str )
+   PROGRAM {: v:^ :}
+   v STEP-OBJECT
+   v s" : CALL-MEMBER ( ^ARENA:arena -- )" LINE+
+   v s"    {: a:^ :}" LINE+
+   v s"    a a STEP 41 1.5 SCRIPTING:PROBE-STEP-NEXT {: count:n size:r :}" LINE+
+   v s\"    s\" answers \" type count FMT:INT$ type" LINE+
+   v s\"    s\"  \" type size 2 FMT:F.N cr ;" LINE+
+   v PROGRAM-END ;
+
+\ Binds the manifest's text from the library to `out`, stripping I, and
+\ checks the file holds `sig`.
+: BOUND ( CMD:command ^ARENA:arena str str str str -- CMD:command )
+   {: a:^ lib:str text:str out:str sig:str :}
+   a s" com-bind-case.members" TMP-PATH {: manifest:str :}
+   manifest text FS:WRITE-ALL
+   lib manifest s" I" out BIND-RUN 0 T=
+   a out FILE$ sig STR:CONTAINS? TTRUE
+   manifest FS:REMOVE-FILE ;
+
+\ Loads the program text from the tree's root and checks it prints `want`;
+\ then removes it and the file at `out` it includes.
+: PRINTS ( CMD:command ^ARENA:arena str str str -- CMD:command )
+   {: a:^ out:str text:str want:str :}
+   a s" com-bind-call.f" TMP-PATH {: prog:str :}
+   prog text FS:WRITE-ALL
+   prog LOAD-RUN {: rc:n :}
+   CMD:OUT$ want STR:CONTAINS? TTRUE
+   rc 0 T=
+   rc 0<> if CMD:ERR$ type cr then
+   out FS:EXISTS? if out FS:REMOVE-FILE then
+   prog FS:REMOVE-FILE ;
+
+\ ClientToWindow's [in, out] int* x and y: a WebBrowser control no window
+\ holds answers the point it takes.
+: TEST-CALL ( CMD:command ^ARENA:arena -- CMD:command )
+   {: a:^ :}
+   a s" com-bind-case.f" TMP-PATH {: out:str :}
+   s" an [in, out] int is taken and answered" T-LABEL
+   a IEFRAME s\" IWebBrowser2.ClientToWindow\n" out
+   s" WEB-BROWSER2-CLIENT-TO-WINDOW ( ^ARENA:arena web-browser2 n n -- n n )"
+   BOUND
+   s" the word called answers the numbers it took" T-LABEL
+   a out  a out CALLER$  s" answers 10 -20" PRINTS ;
+
+\ IProbeStep.Next's [in, out] long* and double*, on an object whose Next
+\ writes values other than those it takes.
+: TEST-WRITTEN ( CMD:command ^ARENA:arena -- CMD:command )
+   {: a:^ :}
+   a s" com-bind-case.f" TMP-PATH {: out:str :}
+   s" an [in, out] long and double are taken and answered" T-LABEL
+   a a PROBE-PATH s\" IProbeStep.Next\n" out
+   s" PROBE-STEP-NEXT ( ^ARENA:arena probe-step n r -- n r )" BOUND
+   s" the word called answers the numbers the member wrote" T-LABEL
+   a out  a out STEP-CALLER$  s" answers 42 3.00" PRINTS ;
+
 \ IWebBrowser2.ExecWB's last parameter is an [in, out, optional] VARIANT*.
 : TEST-IN-OUT ( CMD:command ^ARENA:arena -- CMD:command )
    {: a:^ :}
@@ -372,9 +533,11 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    a IEFRAME s\" IWebBrowser2.ExecWB\n" s" I"
    s" WEB-BROWSER2-EXEC-WB ( ^ARENA:arena web-browser2 n n ^COM:value ^COM:value -- )"
    WRITES
-   s" an [in, out] parameter other than a VARIANT is rejected" T-LABEL
-   a IEFRAME s\" IWebBrowser2.ClientToWindow\n" s" I" 65
-   s" :1: `IWebBrowser2.ClientToWindow` has a parameter of a type no binding maps" REJECTS
+   a TEST-CALL
+   a TEST-WRITTEN
+   s" an [in, out] BSTR is rejected" T-LABEL
+   a a PROBE-PATH s\" IProbeCell.Text\n" s" I" 65
+   s" :1: `IProbeCell.Text` has a parameter of a type no binding maps" REJECTS
    s" the rejection notes the parameter as in, out" T-LABEL
    CMD:ERR$ s" , in, out" STR:CONTAINS? TTRUE ;
 
