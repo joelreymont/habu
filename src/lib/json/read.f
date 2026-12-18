@@ -37,9 +37,6 @@ ERROR:CODE E-JSON-READ-MALFORMED
 ERROR:CODE E-JSON-READ-STRING
 -3902 s" an invalid backslash or \uXXXX escape sequence"
 ERROR:CODE E-JSON-READ-ESCAPE
-\ No reader throws E-JSON-READ-SURROGATE; it is kept for callers that name it.
--3903 s" a lone or mismatched UTF-16 surrogate in a \u escape"
-ERROR:CODE E-JSON-READ-SURROGATE
 -3905 s" a byte other than white space after the top-level value"
 ERROR:CODE E-JSON-READ-TRAILING
 -3906 s" a malformed number token, or a number outside the reading word's range"
