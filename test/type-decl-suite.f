@@ -728,6 +728,40 @@ STRUCTURE tdw34nest
 ;STRUCTURE
 s" TDW34-NEST ( tdw34nest -- tdw34nest )" CHECK-QUIET-CANDIDATE! -1 T=
 
+\ One cell per structure value: MAKE's 33 terms take at most a push (80 B) each, UNMAKE's
+\ shared, plus two records of 48 + 72 B, the tdfold param node (80 B) and its name (8 B).
+package TDSTORE
+private
+CAST: >XT ( n -- [ -- n ] )
+public
+\ The effect store's end: CHECK's private CHECKER-RECORDS-END, through its record.
+: END ( -- n )
+   s" CHECK" BOOT:NAMESPACE-WL XREF-FIND-WL MATCH nullable
+      none OF -1 ENDOF
+      some OF XREF-LEN-SLOT XREF-CELL@ {: wid:n :}
+         s" CHECKER-RECORDS-END" wid XREF-FIND-WL MATCH nullable
+            none OF -1 ENDOF
+            some OF XREF-START >XT execute ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+;package
+variable TDF-AT   TDSTORE:END TDF-AT !
+TDF-AT @ 0 > TTRUE
+STRUCTURE tdfold
+  FIELD f0 n FIELD f1 n FIELD f2 n FIELD f3 n FIELD f4 n FIELD f5 n FIELD f6 n FIELD f7 n
+  FIELD f8 n FIELD f9 n FIELD f10 n FIELD f11 n FIELD f12 n FIELD f13 n FIELD f14 n FIELD f15 n
+  FIELD f16 n FIELD f17 n FIELD f18 n FIELD f19 n FIELD f20 n FIELD f21 n FIELD f22 n FIELD f23 n
+  FIELD f24 n FIELD f25 n FIELD f26 n FIELD f27 n FIELD f28 n FIELD f29 n FIELD f30 n FIELD f31 n
+;STRUCTURE
+TDSTORE:END TDF-AT @ -  33 80 *  2 48 72 + * +  80 +  8 +  <= TTRUE
+\ A word holding two of them stores one more cell, and its callers check.
+TDSTORE:END TDF-AT !
+: TDFOLD-KEEP ( tdfold -- tdfold tdfold ) dup ;
+TDSTORE:END TDF-AT @ -  48 72 + 80 +  <= TTRUE
+s" TDFOLD-TRIP ( tdfold -- tdfold ) TDFOLD-KEEP TDFOLD:UNMAKE TDFOLD:MAKE nip" CHECK-QUIET-CANDIDATE! -1 T=
+s" TDFOLD-SHORT ( tdfold -- tdfold ) TDFOLD:UNMAKE drop TDFOLD:MAKE" CHECK-QUIET-CANDIDATE! 0 T=
+
 \ A STRUCTURE of 256 one-cell fields: MAKE takes 256 cells and UNMAKE leaves the
 \ last field on top.
 STRUCTURE tdw256

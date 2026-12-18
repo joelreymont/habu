@@ -288,14 +288,15 @@
 \ and turn each way once, so the passes end.
 \
 \ Logical and hidden layout cells: a stored effect keeps a layout value as one
-\ logical cell only when its width reads an open argument. At a boundary, a
-\ call site, a join or a loop's back edge that cell can meet the hidden
-\ expansion of the same family, W cells wide with a known width. The logical
-\ cell expands into hidden fields at its own width (an open argument measures
-\ one cell) and the rows pair cell for cell, so a width that disagrees fails
-\ the slot pairing; at a join the edge binds the width and both sides join as
-\ the W-cell group. A linear payload is counted once, at the group's tag.
-\ Transport mode keeps its own group surgery and takes no part.
+\ cell, which an instance expands to its hidden cells unless its width reads an
+\ open argument. At a boundary, a call site, a join or a loop's back edge such
+\ an open cell can meet the hidden expansion of the same family, W cells wide
+\ with a known width. The logical cell expands into hidden fields at its own
+\ width (an open argument measures one cell) and the rows pair cell for cell, so
+\ a width that disagrees fails the slot pairing; at a join the edge binds the
+\ width and both sides join as the W-cell group. A linear payload is counted
+\ once, at the group's tag. Transport mode keeps its own group surgery and takes
+\ no part.
 \
 \ Input underflow: the cells below a definition's declared inputs are the
 \ caller's. The declared base is an open row, so a step that reaches under it
@@ -18103,6 +18104,33 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
 : E-NUMBER ( n -- ) EC-SAVE !  0 EC-QN-N !  1 EC-QT-STAMP +!  0 EC-DEPTH !  RES-TRUE EC-NUMBER ! ;
 : ;E-NUMBER ( -- n ) 0 EC-NUMBER !  E-FLOWS-SAVE  SAVE-MARKED EC-SAVE ! ;
 
+\ The row below the full hidden run node heads, tag down to slot 0 of one
+\ family, none stale, its width closed; false for any other cell.
+: RUN-REST ( n -- n bool ) {: node:n :}
+   node P>TYPE T-RES {: t:n :}
+   t UNSTALED-HIDDEN? 0= IF 0 RES-FALSE EXIT THEN
+   t T-WIDTH {: w:n :}
+   t PARAM>HID w <> IF 0 RES-FALSE EXIT THEN
+   t UNSTALED-LAYOUT? 0= IF 0 RES-FALSE EXIT THEN
+   t LAYOUT-WIDTH-OPEN? IF 0 RES-FALSE EXIT THEN
+   node P>REST  w 1 -                        \ ( row hid ) the next cell and its slot + 1
+   BEGIN dup 0 > WHILE
+      over R-RES {: r:n :}
+      r TAG S-PUSH <> IF 2drop 0 RES-FALSE EXIT THEN
+      r P>TYPE T-RES {: c:n :}
+      c UNSTALED-HIDDEN? 0= IF 2drop 0 RES-FALSE EXIT THEN
+      c PARAM>FAM t PARAM>FAM <>  over c PARAM>HID <>  or IF 2drop 0 RES-FALSE EXIT THEN
+      nip r P>REST swap 1 -
+   REPEAT drop RES-TRUE ;
+
+\ The type and rest of stored row cell node: a full hidden run becomes one cell of
+\ its logical type, except in the interpret row, whose cells hold their own lost flags and proofs.
+: STORED-CELL ( n -- n n ) {: node:n :}
+   TOP-COPYING @ 0= IF
+      node RUN-REST IF node P>TYPE T-RES MK-LOGICAL swap EXIT THEN drop
+   THEN
+   node P>TYPE node P>REST ;
+
 \ Copy t, resolved (E-RES). Callers answer 0 for a 0 term, so a t of 0 resolved to the closed row
 \ and copies as a con, since offset 0 means no term (EN-STALE's EN.A, TOP-ROW-OFF).
 : E-COPY* ( n -- n ) {: t:n :}
@@ -18142,25 +18170,26 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
          \ Until the tail is copied, a node's EN.B links back to the node above
          \ it; the walk back interns the nodes deepest first, the order nested
          \ copies would.
-         0 t dup ROW-CELLS ROW-EXPAND-TERMS    \ ( back cur )
+         0 t  TOP-COPYING @ IF dup ROW-CELLS ROW-EXPAND-TERMS THEN    \ ( back cur )
          BEGIN
-            EN-PUSH E-NODE-NEW E-WOFF >r
+            dup STORED-CELL {: ty:n rest:n :}
+            EN-PUSH E-NODE-NEW E-WOFF {: noff:n :}
             TOP-SCOPE-SEEN @  0 TOP-SCOPE-SEEN !     \ ( back cur outer ) a scope seen in this cell's type
-            over P>TYPE TWALK-DEEPER dup 0 <> IF E-RES RECURSE THEN TWALK-SHALLOWER r@ E-WPTR EN.A !
+            ty TWALK-DEEPER dup 0 <> IF E-RES RECURSE THEN TWALK-SHALLOWER noff E-WPTR EN.A !
             TOP-SCOPE-SEEN @ IF                      \ only while TOP-COPYING: the cell is lost
-               EN-STALE E-NODE-OFF r@ E-WPTR EN.A !  -1 r@ E-WPTR EN.D !
+               EN-STALE E-NODE-OFF noff E-WPTR EN.A !  -1 noff E-WPTR EN.D !
             ELSE TOP-COPYING @ IF
-               over P>LOST r@ E-WPTR EN.D !
+               over P>LOST noff E-WPTR EN.D !
                over P>PROOF dup CP-LIT? IF
-                  -1 r@ E-WPTR EN.E !  CP-ID r@ E-WPTR EN.F !
+                  -1 noff E-WPTR EN.E !  CP-ID noff E-WPTR EN.F !
                ELSE drop THEN
             THEN THEN
             TOP-SCOPE-SEEN @ or TOP-SCOPE-SEEN !     \ ( back cur )
             \ The cell's physical width. Held as width+1; readers fail
             \ closed on 0.
-            dup P>TYPE ROW-TERM-CELLS 1 + r@ E-WPTR EN.C !
-            swap r@ E-WPTR EN.B !                    \ ( cur )
-            P>REST R-RES r> swap                     \ ( off rest )
+            ty ROW-TERM-CELLS 1 + noff E-WPTR EN.C !
+            drop noff E-WPTR EN.B !                  \ ( )
+            noff rest R-RES                          \ ( off rest )
             dup TAG S-PUSH =
          WHILE REPEAT
          TWALK-DEEPER dup 0 <> IF RECURSE THEN TWALK-SHALLOWER swap   \ ( below off )
@@ -19832,6 +19861,34 @@ package CHECK
       EN-ATOM of  node E-AK-BIND-SLOT  endof
    endcase ;
 
+\ Whether stored node off is a param of a layout family.
+: EN-LAYOUT? ( n -- bool ) E-PTR {: p:^ :}
+   p EN.TAG @ EN-PARAM <> IF RES-FALSE EXIT THEN
+   p EN.H @ dup 0 < IF drop RES-FALSE EXIT THEN
+   TFAM-LAYOUT?* ;
+
+\ LAYOUT-WIDTH-OPEN? of stored param node off's term.
+: EN-WIDTH-OPEN? ( n -- bool ) E-PTR {: p:^ :}
+   0 BEGIN dup p EN.C @ < WHILE
+      p EN.H @ over TFAM-WIDTH-SLOT-XT IF
+         dup cells p EN.D @ + E-PTR CELL-VIEW @ {: arg:n :}
+         arg 0 <> IF
+            arg E-NODE-TAG EN-VAR = IF drop RES-TRUE EXIT THEN
+            arg EN-LAYOUT? IF arg RECURSE IF drop RES-TRUE EXIT THEN THEN
+         THEN
+      THEN
+      1 +
+   REPEAT drop RES-FALSE ;
+
+\ Whether the effect store's row cell p holds a whole layout value of closed
+\ width (LOGICAL-KNOWN? of its term): a use takes it as its EN.C - 1 hidden cells.
+: EN-FOLDED? ( ^u8 -- bool ) {: p:^ :}
+   p EN.A @ {: ty:n :}
+   ty 0= IF RES-FALSE EXIT THEN
+   ty EN-LAYOUT? 0= IF RES-FALSE EXIT THEN
+   ty E-PTR EN.E @ 0 <> IF RES-FALSE EXIT THEN
+   ty EN-WIDTH-OPEN? 0= ;
+
 : E-INST-PUSH? ( n ^u8 -- bool ) {: off:n pool:^ :}
    off 0= IF RES-FALSE EXIT THEN
    pool off + EN.TAG @ EN-PUSH = ;
@@ -19844,6 +19901,15 @@ package CHECK
       CP-LIT node EN.F @ 0 0 CP-NEW cell P-PROOF!
    THEN
    cell ;
+
+\ The pushes of row cell node in pool, whose type instantiated to t, top and
+\ lowest: a folded value's hidden cells, tag on top, else its one cell.
+: E-INST-CELL ( n ^u8 ^u8 -- n n ) {: t:n node:^ pool:^ :}
+   pool USIGS = IF node EN-FOLDED? ELSE RES-FALSE THEN 0= IF
+      t 0 MK-PUSH  node pool TOP-CELL-LOAD  dup EXIT
+   THEN
+   t 0 MK-HIDDEN 0 MK-PUSH {: low:n :}
+   low  node EN.C @ 1 - 1 ?do  t i MK-HIDDEN swap MK-PUSH  loop  low ;
 
 \ The scope the record node at off in pool states for a block variable, 0 for another block.
 : E-BLOCK-SCOPE ( n ^u8 -- n ) {: off:n pool:^ :}
@@ -19885,15 +19951,13 @@ package CHECK
       EN-PTR of r@ EN.A @ pool RECURSE MK-PTR r> drop endof
       EN-PUSH of
          \ A row's spine is a loop, so its length costs no depth.
-         r@ EN.A @ pool RECURSE 0 MK-PUSH                  \ ( head )
-         r@ pool TOP-CELL-LOAD
-         dup r> EN.B @                                     \ ( head last next )
+         r@ EN.A @ pool RECURSE r@ pool E-INST-CELL        \ ( head last )
+         r> EN.B @                                         \ ( head last next )
          BEGIN dup pool E-INST-PUSH? WHILE
             pool swap + >r
-            r@ EN.A @ pool RECURSE 0 MK-PUSH               \ ( head last p )
-            r@ pool TOP-CELL-LOAD
-            tuck swap P-REST!                              \ ( head p )
-            r> EN.B @                                      \ ( head p next )
+            r@ EN.A @ pool RECURSE r@ pool E-INST-CELL     \ ( head last top low )
+            rot rot swap P-REST!                           \ ( head low )
+            r> EN.B @                                      \ ( head low next )
          REPEAT
          pool RECURSE swap P-REST!                         \ ( head )
       endof
@@ -20013,9 +20077,11 @@ TABLE-BASE LVM-IN-P     TABLE-BASE LVM-OUT-P     variable LVM-CAP
    off E-PTR >r
    r@ EN.TAG @ case
       EN-VAR of tvn r@ EN.A @ pol LVM-BUMP r> drop endof
-      EN-PUSH of
-         tvn r@ EN.A @ pol RECURSE
-         tvn r@ EN.B @ pol RECURSE
+      EN-PUSH of                                  \ a folded value counts once per hidden cell
+         r@ {: np:^ :}
+         np EN-FOLDED? IF np EN.C @ 1 - ELSE 1 THEN
+         BEGIN dup 0 > WHILE  tvn np EN.A @ pol RECURSE  1 -  REPEAT drop
+         tvn np EN.B @ pol RECURSE
          r> drop
       endof
       EN-PTR of
@@ -24081,19 +24147,29 @@ variable EFFQ-DOUT          \ dout row offset
    dup 0= if drop 0 0= 0= exit then
    EFF-TAG@ EN-PUSH = ;
 
+\ The terms a use takes row cell off as: a folded value's hidden cells, else one.
+: EFF-TERMS ( n -- n ) dup E-PTR EN-FOLDED? if EFF-C@ 1 - else drop 1 then ;
+
 : EFF-ROW-N ( n -- n )          \ head = top
    0 swap
    begin dup EFF-IS-PUSH? while
-      EFF-B@ swap 1 + swap
+      dup EFF-TERMS rot + swap  EFF-B@
    repeat drop ;
 
-: EFF-ROW-TERM ( n n -- n ) {: i:n off:n :}   \ the i-th term from the top (0-based), 0 = none
+\ The row cell holding the i-th term from the top (0-based) and the term's
+\ place in it from its top; 0 0 for none.
+: EFF-ROW-AT ( n n -- n n ) {: i:n off:n :}
    off i
-   begin dup 0 > while                        \ ( cur i )
-      over EFF-IS-PUSH? 0= if 2drop 0 exit then
-      swap EFF-B@ swap 1 -
-   repeat drop                                \ ( cur )
-   dup EFF-IS-PUSH? if EFF-A@ else drop 0 then ;
+   begin                                      \ ( cur i )
+      over EFF-IS-PUSH? 0= if 2drop 0 0 exit then
+      over EFF-TERMS 2dup >=                  \ ( cur i terms past? )
+   while
+      -  swap EFF-B@ swap
+   repeat drop ;
+
+\ The type of the i-th term from the top (0-based), a folded value's for each of its cells; 0 = none.
+: EFF-ROW-TERM ( n n -- n )
+   EFF-ROW-AT drop  dup 0 <> if EFF-A@ then ;
 
 \ Two rows with the same fixed terms describe different stacks when their tail
 \ row variables differ.
@@ -24101,7 +24177,10 @@ variable EFFQ-DOUT          \ dout row offset
    begin dup EFF-IS-PUSH? while EFF-B@ repeat ;
 
 : EFF-ROW-SLOT ( n n -- n )                   \ bundle slot+1 of the i-th term from the top (0-based)
-   EFF-ROW-TERM EFF-TERM-SLOT ;
+   EFF-ROW-AT {: cur:n k:n :}
+   cur 0= if 0 exit then
+   cur E-PTR EN-FOLDED? if cur EFF-C@ 1 - k - exit then
+   cur EFF-A@ EFF-TERM-SLOT ;
 
 : EFFECT-QUERY-SYM ( n -- bool )
    FIND-SIG-SYM dup EFFQ-OK !
@@ -24122,8 +24201,8 @@ variable EFFQ-DOUT          \ dout row offset
    THEN
    s EFFECT-QUERY ;
 
-\ A row's width in stack cells: a three-cell term counts three here and one
-\ term above.
+\ A row's width in stack cells: a three-cell value whose width reads an open
+\ argument counts three here and one term above.
 : EFF-ROW-CELLS ( n -- n ) {: off:n :}
    0 off                                     \ ( acc cur )
    begin dup EFF-IS-PUSH? while
@@ -24403,8 +24482,10 @@ variable CWIN-LAST   variable CWIN-LAST-I
 
 : EFF-FIXED-ROW? ( n -- bool )
    BEGIN dup EFF-IS-PUSH? WHILE
-      dup EFF-C@ 2 <> IF drop RES-FALSE EXIT THEN
-      dup EFF-A@ EFF-FIXED-CELL? 0= IF drop RES-FALSE EXIT THEN
+      dup E-PTR EN-FOLDED? 0= IF
+         dup EFF-C@ 2 <> IF drop RES-FALSE EXIT THEN
+         dup EFF-A@ EFF-FIXED-CELL? 0= IF drop RES-FALSE EXIT THEN
+      THEN
       EFF-B@
    REPEAT drop RES-TRUE ;
 
@@ -26816,14 +26897,10 @@ variable NZ-UNSET
 \ True when input I, from the top, of the encoded row at OFF is declared an
 \ integer: only such an input starts untaken (NZ-INPUT?), so only it can be marked.
 : EN-INT-AT? ( n n -- bool ) {: off:n i:n :}
-   off 0= IF RES-FALSE EXIT THEN
-   off E-PTR {: e:^ :}
-   e EN.TAG @ EN-PUSH <> IF RES-FALSE EXIT THEN
-   i 0 > IF e EN.B @ i 1 - RECURSE EXIT THEN
-   e EN.A @ dup 0= IF drop RES-FALSE EXIT THEN
-   E-PTR {: c:^ :}
-   c EN.TAG @ EN-CON <> IF RES-FALSE EXIT THEN
-   c EN.A @ INT-FAM? ;
+   i off EFF-ROW-TERM {: c:n :}
+   c 0= IF RES-FALSE EXIT THEN
+   c EFF-TAG@ EN-CON <> IF RES-FALSE EXIT THEN
+   c EFF-A@ INT-FAM? ;
 
 \ True, rejecting the call, when NODE, the callee's input I under MARKS, is a
 \ literal 0 at a marked input; a 0 at an unsettled one is left to the run.
