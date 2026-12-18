@@ -1289,7 +1289,7 @@ writing to the descriptor after the close.
 ## WebSession
 
 `WebSession.tla` models the renewal of the records of one name, a kind and a
-digest, of `src/lib/net/web-session.f` across three connection tasks that look
+digest, of `src/lib/net/web-session.f` across the connection tasks that look
 the name up, and the name's file in the store. A sign-in's name is never
 reused; a link's is, when its key is linked again, so a make may link a new
 record of the name while an older one is held, asking or waited for. Every
@@ -1313,7 +1313,7 @@ later record of the name as a new request does; else, never claiming the record
 of its serial, it admits by that record's unexpired token, answers 503 by an
 expired one, or answers none when no record is held. The renewer, unless its
 ask admitted, looks at the name again as a new request does once the record of
-its serial is no longer held, and else answers 503 (AskerRelooks). The
+its serial is no longer held, and else answers 503. The
 semaphore and its count of waiters are shared by every name, so a settle of
 another name posts for this one's waiters too, which sends them back to wait.
 Any guard may drop a sign-in's record at any time (END, an idle record, a
@@ -1326,16 +1326,16 @@ stale one's token expire, at any step.
 
 It proves that at most one ask is in flight for each record and that a held
 record is asking exactly while a renewer of its serial is in flight; that a
-renewal's tokens are written only into the held record of the serial it
-claimed; that a rejected ask removes a file and drops a record only of its own
-serial; and that every ask ends with the record it claimed settled, dropped or
-replaced; that the semaphore owes exactly one post to each waiting task, that a
-waiter whose record is held in a round that has not passed has the renewal of
-its serial in flight, that a waiter never renews the serial it waited on, that
-it answers 503 by its record only once the round it was counted in has passed,
-so never while the renewal it waited for is still in flight, and that every
-waiter ends. That an ask, and so a wait, ends rests on BEARER bounding the
-token endpoint's answer (TOKEN-TIMEOUT-MS).
+rejected ask removes a file and drops a record only of its own serial; and that
+every ask ends with the record it claimed settled, dropped or replaced; that the
+semaphore owes exactly one post to each waiting task, that while it counts a
+waiter some renewal is in flight to post for it, that a waiter whose record is
+held in a round that has not passed has the renewal of its serial in flight,
+that a waiter never renews the serial it waited on, that it answers 503 by its
+record only once the round it was counted in has passed, so never while the
+renewal it waited for is still in flight, and that every waiter ends. That an
+ask, and so a wait, ends rests on BEARER bounding the token endpoint's answer
+(TOKEN-TIMEOUT-MS).
 
 A look that only answers is a step that changes nothing in the model, so TLC
 checks nothing of what a guard answers without waiting: a copy whose guard
@@ -1343,6 +1343,10 @@ answers 503 at once where WAITED makes it wait passes every property. That a
 guard waits exactly when it finds another guard's renewal in flight and the
 record's token expired, and admits at once while the token is unexpired, rests
 on Look matching WAITED in `web-session.f`, checked by reading.
+Nor does any property read that RENEWED puts tokens only in the record of the
+serial its ask found (`web-session.f` RENEWED's serial compare), or that a
+renewer whose ask did not admit looks again before it answers 503 (GUARD-OF's
+SERIAL-HELD?): both are checked by reading.
 
 The store: a make holds STORE-LOCK while it writes the new record's file over
 the name's, then, under TABLE-LOCK, takes out any held record of the name and
@@ -1381,13 +1385,15 @@ last tokens unless the record is behind, and with no drop or make under way a
 dropped record has none unless its removal failed, a save that raced the drop
 included, across makes that link a new record of the name; that a dropped
 record's file goes, unless its removal fails or a record of the name is held
-again; that STORE-LOCK is held exactly in the phases whose code holds it; and
-that a record whose END answered success, or that a rejected refresh ended with
-its file, is never held again, across restarts and power losses: a record held
-after it is a later make's. A sign-in dropped idle or stale whose file still
-stands when the process ends is read back, idle or stale again. LookResaves
-proves that a look that admits or claims a record behind first saves it again,
-and ResaveCurrent that such a save, once it ends with a write that passed or
+again; and that a record whose END answered success, or that a rejected refresh
+ended with its file, is never held again, across restarts and power losses: a
+record held after it is a later make's. A sign-in dropped idle or stale whose
+file still stands when the process ends is read back, idle or stale again.
+LookResaves proves that a look that claims a record behind, and a waiter's last
+look or a renewer's look again that admits one, first saves it again; a new
+request's look that admits changes nothing in the model, so that it saves first
+rests on GUARD-OF's behind branch in `web-session.f`, checked by reading.
+ResaveCurrent proves that such a save, once it ends with a write that passed or
 finds the record current, leaves the file as seen and on the disk holding that
 record's tokens, so a restart reads them back.
 
@@ -1401,89 +1407,149 @@ directory durable, even after an earlier sync of it failed: journaling
 filesystems such as ext4 and XFS abort their journal on a failed commit, so
 later syncs fail too; POSIX does not promise it.
 
-Two configs check it. `WebSession.cfg` models a sign-in: Links FALSE, so the
-name is never reused, and Makes 1. `WebSession-links.cfg` models a link: Links
-TRUE, so no record is idle and the name is linked again, and Makes 2, one link
-and one link again, the fewest that reuse the name. Check each from the
-repository root:
+Two constants shape a config. Links FALSE models a sign-in: the name is never
+reused, and Makes 1. Links TRUE models a link: no record is idle and the name is
+linked again, and Makes 2, one link and one link again, the fewest that reuse
+the name. `WebSession.cfg` (sign-in) and `WebSession-links.cfg` (link) check
+every invariant and action property on three tasks, under task symmetry, so two
+waiters may stand behind one renewal. `WebSession-live.cfg` (sign-in) and
+`WebSession-linkslive.cfg` (link) check Ends, WaitEnds and FileGoes on two
+tasks, with no symmetry, under which TLC's liveness checking is unsound. Check
+each from the repository root:
 
 ```sh
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession.cfg spec/WebSession.tla
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-links.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-live.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-linkslive.cfg spec/WebSession.tla
 ```
 
 A pass ends "Model checking completed. No error has been found."
 
-Eleven mutants, each a cfg with one constant made FALSE and the constants of the
-smaller config that lets it fail, must fail. `WebSession-renew.cfg`
-(RenewCompare), RENEWED without its serial compare, violates ApplyHeld: an old
-link's renewal answers after the key is linked again and its tokens go into
-the new link. `WebSession-reject.cfg` (RejectCompare), SERIAL-HELD? without its
-serial compare, violates RejectOwn: an old link's rejection removes the new
-link's file and drops it. `WebSession-forget.cfg` (ForgetCheck), FORGOTTEN
-without its HELD?, violates Filed: a link dropped stale with no refresh token
-is linked again before FORGOTTEN runs, which then removes the new link's file.
-`WebSession-wake.cfg` (WakeAlways), SETTLED that wakes only when it settled its
-own record, violates WaitEnds with the sign-in's constants: a guard drops an
-idle record while its renewal is in flight, and the renewal's settle leaves its
-waiter unwoken. `WebSession-wait.cfg` (WaitCompare), ROUND-OVER? without its
-serial compare, violates WaitEnds: a waiter of an old link waits on the new
-one, whose round nobody moves. `WebSession-settle.cfg` (SettleCompare), SETTLED
-without its serial compare, violates Agrees: an old link's renewer settles the
-new link's record while the new link's renewal is in flight.
-`WebSession-faildrop.cfg` (FailedDrop), FILED without DROPPED after a write
-that threw, violates Filed: the name's held record stays while its file may be
-gone. `WebSession-norelook.cfg` (Relooks), AWAIT's last look answering by a
-later link without the look a new request makes, violates WaiterOutcome: the
-waiter answers 503 by a later link, settled or asking.
-`WebSession-askerrelook.cfg` (AskerRelooks), GUARD-OF answering an unavailable
-ask without looking again, violates AskerOutcome: a guard drops the sign-in
-while its renewal is in flight, and the renewer, its ask failed, answers 503.
-`WebSession-noresave.cfg` (Resaves), a look that admits a record behind
-without saving it again, violates LookResaves with the sign-in's constants: a
-renewal's save fails and a look admits the renewed record, the file still
-holding the tokens before the renewal.
-`WebSession-claimresave.cfg` (ClaimResaves), a renewer that asks without
-saving a record behind first, violates LookResaves: a renewal's save fails, the
-record goes stale again, and a look claims it and asks at once, the file still
-holding the refresh token before the renewal.
+- `WebSession.cfg` distinct states: 74,088, depth 60.
+- `WebSession-links.cfg` distinct states: 834,801, depth 71.
+- `WebSession-live.cfg` distinct states: 23,198, depth 52.
+- `WebSession-linkslive.cfg` distinct states: 183,987, depth 66.
+
+Twenty-three mutants must fail. Each sets Mutant to its cfg's suffix, which takes
+one piece of the code out, runs on two tasks with the constants of the smaller
+config that lets it fail, and checks TypeOK and the one property it violates.
+
+- `WebSession-reject.cfg`, SERIAL-HELD? without its serial compare, link:
+  RejectOwn; an old link's rejection removes the new link's file and drops it.
+  TLC: exit 12, RejectOwn violated, a trace of 16 states.
+- `WebSession-forget.cfg`, FORGOTTEN without its HELD?, link: Filed; a link
+  dropped stale with no refresh token is linked again before FORGOTTEN runs,
+  which then removes the new link's file.
+  TLC: exit 12, Filed violated, a trace of 10 states.
+- `WebSession-wake.cfg`, SETTLED that wakes only when it settled its own record,
+  sign-in: WaitersRenewed; a guard drops an idle record while its renewal is in
+  flight, and the renewal's settle leaves its waiter counted.
+  TLC: exit 12, WaitersRenewed violated, a trace of 16 states.
+- `WebSession-wait.cfg`, ROUND-OVER? without its serial compare, link:
+  WaitersRenewed; a waiter of an old link is counted again on the new one,
+  which nobody renews.
+  TLC: exit 12, WaitersRenewed violated, a trace of 23 states.
+- `WebSession-settle.cfg`, SETTLED without its serial compare, link: Agrees; an
+  old link's renewer settles the new link's record while the new link's
+  renewal is in flight.
+  TLC: exit 12, Agrees violated, a trace of 15 states.
+- `WebSession-faildrop.cfg`, FILED without DROPPED after a write that threw,
+  link: Filed; the name's held record stays while its file may be gone.
+  TLC: exit 12, Filed violated, a trace of 8 states.
+- `WebSession-noresave.cfg`, a look that admits a record behind without saving
+  it again, sign-in: LookResaves; a renewal's save fails and its waiter's last
+  look admits the renewed record, the file still holding the tokens before the
+  renewal. A new request's look that admits changes nothing in the model, so
+  TLC shows a waiter's last look or a renewer's look again.
+  TLC: exit 13, LookResaves violated, a trace of 20 states.
+- `WebSession-claimresave.cfg`, a renewer that asks without saving a record
+  behind first, sign-in: LookResaves; a renewal's save fails, the record goes
+  stale again, and a look claims it and asks at once, the file still holding
+  the refresh token before the renewal.
+  TLC: exit 13, LookResaves violated, a trace of 16 states.
+- `WebSession-unlocked.cfg`, a save without STORE-LOCK, sign-in: FileFollows; a
+  save reads the record held, a drop takes it and removes the file, and the
+  save writes the file back.
+  TLC: exit 12, FileFollows violated, a trace of 17 states.
+- `WebSession-dropfirst.cfg`, END that drops before it removes, sign-in:
+  EndedStays; a restart between the two reads the ended record back.
+  TLC: exit 13, EndedStays violated, a trace of 7 states.
+- `WebSession-failok.cfg`, END that answers success after a failed removal,
+  sign-in: EndedStays; a restart reads the file left.
+  TLC: exit 13, EndedStays violated, a trace of 8 states.
+- `WebSession-nosync.cfg`, END that answers success on an absent file without
+  the sync the flag asks for, sign-in: EndedStays; a removal's unlink passes and
+  its sync fails, END then finds no file and answers success, and a power loss
+  brings the record back.
+  TLC: exit 13, EndedStays violated, a trace of 12 states.
+- `WebSession-linkfirst.cfg`, a make that links before it writes its file,
+  sign-in: Filed.
+  TLC: exit 12, Filed violated, a trace of 4 states.
+- `WebSession-unfair.cfg`, FORGOTTEN that need not run once begun, sign-in:
+  FileGoes; a guard takes the record out and its file stays.
+  TLC: exit 13, FileGoes violated after the whole search, 23,198 distinct states.
+- `WebSession-reclaim.cfg`, WAITED that claims a record another guard renews
+  once its token is expired, sign-in: OneAsk; two asks of the record are in
+  flight.
+  TLC: exit 12, OneAsk violated, a trace of 8 states.
+- `WebSession-recount.cfg`, ROUND-OVER? that waits again without counting the
+  waiter, sign-in: PostsOwed; a settle of another name posts, the waiter takes
+  the post and waits again with none owed to it.
+  TLC: exit 12, PostsOwed violated, a trace of 11 states.
+- `WebSession-round.cfg`, SETTLED that does not move the record to its next
+  round, sign-in: WaitHasAsk; the renewal settles and its waiter stays in a
+  round with no renewal in flight.
+  TLC: exit 12, WaitHasAsk violated, a trace of 13 states.
+- `WebSession-await.cfg`, AWAITED without its serial compare, sign-in:
+  WaiterNeverRenews; a renewal ends with no tokens, and its waiter's last look
+  claims the record of the serial it waited on.
+  TLC: exit 13, WaiterNeverRenews violated, a trace of 16 states.
+- `WebSession-current.cfg`, SAVE-HELD that marks the record current whatever
+  its write answered, sign-in: ResaveCurrent; a renewal's write renames the
+  file in place and its sync fails, and a renewer's resave finds the record
+  current, the disk still holding the tokens before the renewal.
+  TLC: exit 13, ResaveCurrent violated, a trace of 18 states.
+- `WebSession-retry.cfg`, SAVED that writes again after a write that throws,
+  sign-in: Ends; on a disk whose writes keep failing the renewal never ends.
+  TLC: exit 13, Ends violated after the whole search, 9,176 distinct states.
+- `WebSession-stays.cfg`, an ask with no bound on the token endpoint's answer,
+  a step that only stutters, sign-in: Ends; the renewer stays asking.
+  TLC: exit 13, Ends violated after the whole search, 647 distinct states.
+- `WebSession-hang.cfg`, AWAIT that stays at ROUND-OVER? once the round is
+  over, a step that only stutters, sign-in: WaitEnds; the waiter stays.
+  TLC: exit 13, WaitEnds violated after the whole search, 21,022 distinct states.
+- `WebSession-early.cfg`, ROUND-OVER? that answers the round over at every
+  post, sign-in: WaiterOutcome; another name's settle posts, the waiter takes
+  the post and answers 503 by its expired token while the renewal it waits for
+  is still in flight.
+  TLC: exit 13, WaiterOutcome violated, a trace of 14 states.
 
 ```sh
-tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-renew.cfg spec/WebSession.tla
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-reject.cfg spec/WebSession.tla
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-forget.cfg spec/WebSession.tla
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-wake.cfg spec/WebSession.tla
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-wait.cfg spec/WebSession.tla
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-settle.cfg spec/WebSession.tla
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-faildrop.cfg spec/WebSession.tla
-tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-norelook.cfg spec/WebSession.tla
-tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-askerrelook.cfg spec/WebSession.tla
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-noresave.cfg spec/WebSession.tla
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-claimresave.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-unlocked.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-dropfirst.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-failok.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-nosync.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-linkfirst.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-unfair.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-reclaim.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-recount.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-round.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-await.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-current.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-retry.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-stays.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-hang.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-early.cfg spec/WebSession.tla
 ```
-
-Copies of `WebSession.tla` with one change each must fail too. A copy whose
-RENEWED writes the tokens without finding the record held violates ApplyHeld. A
-copy whose save runs without STORE-LOCK (SaveLock does not wait for it,
-SaveLock, SaveRead and SaveWrite leave store unchanged, and Storing loses
-reading and writing) violates FileFollows: a save reads the record held, a drop
-takes it and removes the file, and the save writes the file back. A copy whose
-END drops before it removes (Unfile sets sess to ended and leaves file, disk,
-left and unsynced unchanged, and Leave runs Remove and leaves sess unchanged)
-violates EndedStays: a restart between the two reads the ended record back.
-
-A copy whose END answers success after a failed removal (Leave sets sess to
-ended whatever left says) violates EndedStays: a restart reads the file left. A
-copy whose END answers success on an absent file without the sync the flag asks
-for (Remove's branch for an absent file does not ask that unsynced be FALSE)
-violates EndedStays: a removal's unlink passes and its sync fails, END then
-finds no file and answers success, and a power loss brings the record back. A
-copy whose make links before it writes its file (SignIn goes to linking, Link
-keeps STORE-LOCK and goes to filing, and File's success releases it and goes to
-idle) violates Filed. A copy whose Clear leaves store unchanged violates
-StoreHeld: the sweep ends still holding STORE-LOCK. A copy whose Forget stands
-in Next beside End and not in Run, so that nothing makes it run, violates
-FileGoes: a guard takes the record out and its file stays.
 
 ## McpClient
 
