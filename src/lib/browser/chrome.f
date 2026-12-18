@@ -29,6 +29,7 @@ require src/lib/json/write.f
 require src/lib/reason.f
 require src/lib/log.f
 require src/lib/time.f
+require src/lib/fsm.f
 
 package CHROME
 public
@@ -52,6 +53,11 @@ private
 \ broken once a pipe write or read failed, which can leave part of a frame.
 ENUM phase DERIVE eq fresh null dir spawned live broken ;ENUM
 
+\ WAITS's states and the inputs its rows sense.
+ENUM wait DERIVE eq first polled out ;ENUM
+ENUM look ready quiet late ;ENUM
+ENUM glance ready quiet ;ENUM
+
 STRUCTURE state DERIVE addr
    FIELD phase phase
    FIELD pid n          \ Chrome's and its group's; 0 before the spawn
@@ -65,7 +71,8 @@ STRUCTURE state DERIVE addr
    FIELD spent n        \ inbox bytes the last answer borrows
    FIELD taken n        \ queue bytes the last answer borrows
    FIELD scanned n      \ inbox bytes known to hold no NUL
-   FIELD waited bool    \ the SEND or EVENT under way has polled
+   FIELD wait wait      \ WAITS's state in the SEND or EVENT under way
+   FIELD deadline n     \ that call's deadline, mono-ns
    FIELD dir ^VEC:vector<u8>
    FIELD inbox ^VEC:vector<u8>
    FIELD queue ^VEC:vector<u8>
@@ -414,24 +421,46 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    k 0= if s MARK-BROKEN s CLOSED then
    k 0 < if s MARK-BROKEN s" pipe" s" the read failed" E-FS-IO FAULT then ;
 
-\ Whether Chrome's fd 4 turns readable before the deadline; only a call's first
-\ poll looks at a passed one. A failed poll moved no bytes: no MARK-BROKEN.
-: READY? ( ^state n -- bool )
-   {: s:^ deadline:n :}
-   s STATE-WAITED @ deadline mono-ns <= and if false exit then
-   true s STATE-WAITED !
-   [: s STATE-FROM @ deadline TIME:LEFT MS>N FD:READABLE-WITHIN ;] catch
+\ Whether Chrome's fd 4 turns readable before the call's deadline. A failed
+\ poll moved no bytes: no MARK-BROKEN.
+: READY? ( ^state -- bool )
+   {: s:^ :}
+   [: s STATE-FROM @  s STATE-DEADLINE @ TIME:LEFT MS>N
+      FD:READABLE-WITHIN ;] catch
    {: code:n :}
    code 0<> if s" pipe" s" the wait failed" E-FS-IO FAULT then ;
 
-\ The length of the next message at the inbox's front, -1 once the deadline
-\ passes with none whole.
-: NEXT ( ^state n -- n )
-   {: s:^ deadline:n :}
+: GLANCE ( ^state -- glance )
+   READY? if construct glance ready exit then  construct glance quiet ;
+
+: LOOK ( ^state -- look )
+   {: s:^ :}
+   s STATE-DEADLINE @ mono-ns <= if construct look late exit then
+   s READY? if construct look ready exit then  construct look quiet ;
+
+\ One SEND's or EVENT's wait for Chrome's next whole message. Its first poll
+\ looks even at a passed deadline, so EVENT 0 ms reads what Chrome wrote; a
+\ later one stops at the deadline, so a Chrome that keeps writing cannot hold
+\ the wait past it.
+FSM:DEFINE WAITS ( ^state ) wait look
+   IN first  GLANCE ( glance )
+      ready  FILL  >polled
+      quiet  -     >out
+   IN polled  LOOK
+      ready  FILL  >polled
+      quiet  -     >out
+      late   -     >out
+   FINAL out  -
+;DEFINE
+
+\ The length of the next message at the inbox's front, -1 once the wait is
+\ out with none whole.
+: NEXT ( ^state -- n )
+   {: s:^ :}
    begin s NUL-AT dup 0< while
       drop
-      s deadline READY? 0= if -1 exit then
-      s FILL
+      s s STATE-WAIT @ WAITS-STEP drop  dup s STATE-WAIT !
+      construct wait out WAIT-EQ if -1 exit then
    repeat ;
 
 : DROP-FRONT ( ^VEC:vector<u8> n -- )
@@ -514,9 +543,9 @@ $10000 constant CHUNK                   \ the bytes one read asks for
 
 \ The next message from the pipe, parsed and spent; false once the deadline
 \ passes with none whole. A message that fails to parse stays spent.
-: RECEIVE ( ^state n -- bool )
-   {: s:^ deadline:n :}
-   s deadline NEXT {: k:n :}
+: RECEIVE ( ^state -- bool )
+   {: s:^ :}
+   s NEXT {: k:n :}
    k 0< if false exit then
    k 1+ s STATE-SPENT !
    s  s STATE-INBOX @ VEC:BYTES STR:DATA k >str  PARSE
@@ -641,10 +670,10 @@ $10000 constant CHUNK                   \ the bytes one read asks for
 
 \ Reads until the reply to the last command, queueing events; any other
 \ reply, as the late one to a SEND that ran out of time, is dropped.
-: AWAIT ( ^state n str str -- str )
-   {: s:^ deadline:n sid:str method:str :}
+: AWAIT ( ^state str str -- str )
+   {: s:^ sid:str method:str :}
    begin
-      s deadline RECEIVE 0= if s method SILENT then
+      s RECEIVE 0= if s method SILENT then
       s STATE-REPLY-ID @ s STATE-ID @ <>
    while
       s STATE-REPLY-ID @ 0< if s sid method QUEUED else s DROP-SPENT then
@@ -846,7 +875,7 @@ public
    c CHROME> {: s:^ :}
    s INTACT
    limit TIME:DEADLINE {: deadline:n :}
-   false s STATE-WAITED !
+   deadline s STATE-DEADLINE !  construct wait first s STATE-WAIT !
    s params CHECK-PARAMS
    \ The session and params, which may be an earlier answer's, are copied
    \ before SETTLE.
@@ -856,7 +885,7 @@ public
    s SETTLE
    s v VEC:BYTES method UNENDED
    s deadline POST
-   s deadline v VEC:BYTES method AWAIT ;
+   s v VEC:BYTES method AWAIT ;
 
 \ Writes method and params object to the session, the browser's when empty,
 \ within ms, and answers without awaiting the reply, which is dropped when it
@@ -883,9 +912,9 @@ public
    s SETTLE
    s STATE-QUEUE @ VEC:COUNT 0= if
       limit TIME:DEADLINE {: deadline:n :}
-      false s STATE-WAITED !
+      deadline s STATE-DEADLINE !  construct wait first s STATE-WAIT !
       begin
-         s deadline RECEIVE 0= if s" " s" " s" " false exit then
+         s RECEIVE 0= if s" " s" " s" " false exit then
          s STATE-REPLY-ID @ 0< 0=
       while s DROP-SPENT repeat
    else

@@ -2095,6 +2095,62 @@ The deadline mutant fails Ends after its whole search, 45,324 distinct states,
 and the stays mutant after its whole search, 35,554 distinct states; each
 other mutant fails within seconds.
 
+## Chrome
+
+`Chrome.tla` models one SEND's or EVENT's wait for Chrome's next whole message
+(`src/lib/browser/chrome.f`): its WAITS table as NEXT steps it, with the
+Chrome that writes onto the pipe and the time that passes meanwhile. SEND and
+EVENT set the call's deadline and the state first; NEXT answers a whole
+message at once, else runs one WAITS-STEP: in first GLANCE polls even at a
+passed deadline, in polled LOOK answers late once it passed, before polling; a
+ready line reads once (FILL), a quiet or late line moves to out, where the
+call answers no message. A call starts with whatever an earlier one left:
+whole messages, unread bytes, a deadline already passed. RECEIVE may take a
+message the call goes on past. A poll answers quiet only once the deadline
+passed. Chrome's writes are unbounded and not fair, and a read may leave bytes
+for ever; NEXT's steps and time's are fair. The module's header says what is
+left out and why: a throw, which only ends a call sooner, and TIME:FOREVER,
+which sets no deadline. It proves that every wait ends once time passes,
+whatever Chrome writes (Ends).
+
+`ChromeFollows.tla` ties the model to the code's table: every step that senses
+an input is one line of `ChromeTable.tla` and moves as the line says, and
+every line of the file is one the model steps, so a line WAITS gains or
+changes fails the module's ASSUME and one it loses fails Follows.
+`src/lib/browser/chrome-test.f` keeps `ChromeTable.tla` equal to WAITS as
+TEST-FSM:TABLE-IS-MODEL renders it. `ChromeFollows.cfg` checks Ends and
+Follows in one run:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/ChromeFollows.cfg spec/ChromeFollows.tla
+```
+
+It finds 26 distinct states, depth 3, in seconds. A pass ends "Model checking
+completed. No error has been found."
+
+Two mutants, each a cfg with one constant made FALSE, must fail Ends:
+`Chrome-late.cfg` (LateStops), LOOK never answering late, so polled past the
+deadline reads on while Chrome keeps writing; `Chrome-stays.cfg` (LateEnds),
+the late line keeping polled, a stutter:
+
+```sh
+for m in late stays; do
+  tlc -workers auto -metadir /tmp/habu-tlc -config spec/Chrome-$m.cfg spec/Chrome.tla
+done
+```
+
+and `ChromeFollows-stays.cfg` (LateEnds), the same late line, violates Follows,
+as the table's line moves to out:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/ChromeFollows-stays.cfg spec/ChromeFollows.tla
+```
+
+The late mutant fails Ends after its whole search, 24 distinct states, on a
+cycle in which Chrome keeps writing and NEXT reads on past the deadline; the
+stays mutant after its whole search, 26 distinct states, stuttering on the
+late line; the Follows mutant at the late line's step, within seconds.
+
 ## CurlStop
 
 `CurlStop.tla` models a stop heard while the main thread waits behind CURL's

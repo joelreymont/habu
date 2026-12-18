@@ -790,8 +790,8 @@ SUITE studio
 
 \ CHROME over Chrome's debugging pipe: a page attached in flat mode and
 \ evaluated, a 3 MB reply, the event SEND queued, a CDP error, and nothing of
-\ Chrome left after CLOSE. Chrome is a suite requirement (docs/bootstrap.md
-\ "Requirements").
+\ Chrome left after CLOSE; and the WAITS table equal to spec/ChromeTable.tla.
+\ Chrome is a suite requirement (docs/bootstrap.md "Requirements").
 SUITE chrome
    src/lib/browser/chrome-test.f
 ;SUITE

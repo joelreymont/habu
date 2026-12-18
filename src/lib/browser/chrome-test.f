@@ -25,6 +25,7 @@
 \ more to read. On Linux
 \ OPEN-SANDBOXED's Chrome states on chrome://sandbox that it is adequately
 \ sandboxed, and its one GPU process runs under a seccomp filter.
+\ CHROME's WAITS table is spec/ChromeTable.tla whole.
 \ Chrome is a suite requirement (docs/bootstrap.md "Requirements").
 \ Run: bin/hb --load src/lib/browser/chrome-test.f
 
@@ -49,6 +50,7 @@ require src/lib/json.f
 require src/lib/json/read.f
 require src/lib/arena.f
 require src/lib/test/assert.f
+require src/lib/test-fsm.f
 require src/lib/test/stderr.f
 require src/lib/test/fd-limit.f
 require src/lib/browser/chrome.f
@@ -788,7 +790,15 @@ TYPED-VARIABLE CUR2 JSON:cursor
    PARTED
    SANDBOXED ;
 
+\ A model that reads spec/ChromeTable.tla reads the code's machine; this case
+\ needs no Chrome.
+: TABLE ( -- )
+   s" WAITS is the table spec/ChromeTable.tla holds" T-LABEL
+   s" src/lib/browser/chrome.f" s" WAITS" s" Chrome"
+   TEST-FSM:TABLE-IS-MODEL ;
+
 : RUN ( -- )
+   TABLE
    EXE TEST-CHROME:FIND EXE-U !
    EXE-U @ 0= if
       s\" Chrome is installed: docs/bootstrap.md \"Requirements\"" T-LABEL
