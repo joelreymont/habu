@@ -76,6 +76,7 @@ require src/core/exit-status.f
 require src/lib/fs.f
 require src/lib/fd.f
 require src/lib/os-file.f
+require src/lib/fmt.f
 require src/lib/os-memory.f
 require src/lib/at-exit.f
 require src/lib/engine-id.f
@@ -1016,14 +1017,19 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    len H-STAMP-LEN F-CELL !
    key STR:DATA  H-STAMP FBASE @ + >BYTES  len BYTE-COPY ;
 
-\ Ends hb when a PAGEMAP_SCAN of the scan area's first page fails, as on kernels
-\ before Linux 6.7.
+\ A kernel before Linux 6.7 has no PAGEMAP_SCAN and answers ENOTTY.
+\ Any other failure is a defect in Habu.
 : SCAN-CHECK ( -- )
    PAGEMAP-Z OS-FILE:OPEN-RD PM-FD !
    PM-FD @ 0< if NO-PROC then
    RGNS  RGNS PAGE @ +  SCAN-ARG!
    ASK-SCAN 0< if
-      s" hb: the memory profile needs Linux 6.7's PAGEMAP_SCAN" EXIT-STATUS:UNAVAILABLE die
+      FS:ERRNO {: e:n :}
+      e OS-FILE:ENOTTY = if
+         s" hb: the memory profile needs Linux 6.7's PAGEMAP_SCAN" EXIT-STATUS:UNAVAILABLE die
+      then
+      2 s" hb: the memory profile's PAGEMAP_SCAN failed with errno " write drop
+      e FMT:INT$ EXIT-STATUS:INTERNAL die
    then
    PM-FD @ OS-FILE:CLOSE ;
 

@@ -2038,7 +2038,7 @@ private
    2 G-POP  1 G-POP  0 G-POP  NR-READ SYS,  FS-SYS-PUSH ;
 
 : BIOCTL ( -- )
-   2 G-POP  1 G-POP  0 G-POP  NR-IOCTL SYS,  SYS-PUSH ;
+   2 G-POP  1 G-POP  0 G-POP  NR-IOCTL SYS,  FS-SYS-PUSH ;
 
 \ Darwin maps a length of 0 and then fails to unmap it; a length not above zero
 \ answers -1 before the call, as Linux's EINVAL does.

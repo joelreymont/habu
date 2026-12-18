@@ -8,6 +8,8 @@ require src/lib/test/ending.f
 require src/lib/process.f
 require src/lib/pty-harness.f
 require src/lib/engine-candidate.f
+require src/lib/fs.f
+require src/lib/os-file.f
 
 package REPL-OPEN-DEF-TEST
 using PTY-HARNESS
@@ -243,6 +245,15 @@ create TERMIOS 80 SCRATCH-ALLOT
    MASTER-FD FD>N TCGETS TERMIOS ioctl 0 T=
    TERMIOS LFLAG + c@ COOKED and COOKED = ;
 
+\ The ioctl primitive asked of a regular file answers -1 and leaves ENOTTY in
+\ FS:ERRNO.
+: FILE-IOCTL-CASE ( -- )
+   s\" /proc/self/exe\z" STR:DATA OS-FILE:OPEN-RD {: fd:n :}
+   fd 0< TFALSE
+   fd TCGETS TERMIOS ioctl -1 T=
+   FS:ERRNO OS-FILE:ENOTTY T=
+   fd OS-FILE:CLOSE ;
+
 \ Points the child's standard output at /dev/full, whose every write is ENOSPC;
 \ its diagnostics stay on the terminal. The rest of the line follows.
 : FULL-OUTPUT ( str -- )
@@ -304,6 +315,7 @@ public
    HOOK-CASE
    DIE-HOOK-CASE
    HB-TARGET-LINUX? if LOST-OK-CASE LOST-ECHO-CASE then   \ only Linux has /dev/full
+   HB-TARGET-LINUX? if FILE-IOCTL-CASE then             \ TCGETS is Linux's
    T-REPORT ;
 
 ;using

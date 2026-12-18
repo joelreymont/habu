@@ -97,9 +97,9 @@ EXPORT OS-FILE:ENODATA
 
 \ Read at once after an E-FS-* or E-FS-LIST-* throw from fs.f, fs-list.f,
 \ fs-anchored.f, fs-identity.f or an fs-mutate.f word that says so, an E-FS-IO
-\ from a printing word or a profiler report, an E-TASK-THREAD from task.f, or an
-\ E-GET or E-SET from os-limit.f: the throw's host errno, or 0 for a semantic
-\ rejection.
+\ from a printing word or a profiler report, an E-TASK-THREAD from task.f, an
+\ E-GET or E-SET from os-limit.f, or the engine's open, read, write or ioctl
+\ primitive answering -1: the host errno, or 0 for a semantic rejection.
 : ERRNO ( -- n )
    data-base FS-ABI:ERRNO-OFF + @ ;
 

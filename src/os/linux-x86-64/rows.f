@@ -811,7 +811,7 @@ public
    s" write" [: RDX POP, RSI POP, RDI POP,  NR-WRITE FS-SYS-PUSH, ;] PRIM
    s" close" [: RDI POP,  NR-CLOSE SYS, ;] PRIM
    s" close-rc" [: RDI POP,  NR-CLOSE SYS-PUSH, ;] PRIM
-   s" ioctl" [: RDX POP, RSI POP, RDI POP,  NR-IOCTL SYS-PUSH, ;] PRIM
+   s" ioctl" [: RDX POP, RSI POP, RDI POP,  NR-IOCTL FS-SYS-PUSH, ;] PRIM
    s" map-anon" [: ['] MAP-ANON-ROW 1 PROVIDED-XT:MEM-MAP-ANON HOOKED ;] PRIM
    s" map-align" [: RAX 4096 IMM32,  RAX PUSH, ;] PRIM
    s" mmap" [: ['] MMAP-ROW 6 PROVIDED-XT:MEM-MMAP HOOKED ;] PRIM

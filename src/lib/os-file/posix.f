@@ -32,6 +32,7 @@ EXPORT FFI:ERRNO
 22 constant EINVAL
 23 constant ENFILE
 24 constant EMFILE
+25 constant ENOTTY
 28 constant ENOSPC
 34 constant ERANGE
 : ENAMETOOLONG ( -- n )
@@ -488,9 +489,7 @@ private
 \ Darwin's fcntl that orders writes without a drive flush: xnu bsd/sys/fcntl.h.
 85 constant F-BARRIERFSYNC
 
-\ Host errnos: ENOTTY is 25 on macOS and Linux; ENOTSUP is Darwin's sys/errno.h
-\ value, which only the macOS arm reads.
-25 constant ENOTTY
+\ Darwin's sys/errno.h ENOTSUP, which only the macOS arm reads.
 45 constant ENOTSUP
 
 PROCESS-SYMBOLS
