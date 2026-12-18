@@ -1899,24 +1899,28 @@ of `DoesFrameTable.tla` moved to another state violates Follows.
 ## ScrapeHalt
 
 `ScrapeHalt.tla` models SCRAPE-RUN's HALT across the open runs
-(`src/lib/scrape/run.f`): tasks that open a run, make one request in it and
-close it, and one HALT and one RESUME asked from outside them. A request
+(`src/lib/scrape/run.f`): a task that opens a run, makes one request in it and
+closes it, and one HALT and one RESUME asked from outside it. A request
 publishes its asker, waits out its pace or pause (HALTED-BEFORE?), stores a
 handle without the lock and starts a transfer, reads the latch after the start
 (HELD-BODY, STREAMED) and once more when the site did not answer (ATTEMPTED);
-CLOSE-HANDLE and DETACH clear a run's handle under HANDLE-LOCK, and RUN-CLOSE
-frees a run only once UNLINKED took it off the list. HALT sets the latch, then
-takes the lock and, while the latch is still set, walks the open runs, waking
-each asker and cancelling each handle; RESUME clears the latch under the lock. A pace's end and a transfer's own end are not fair: a silent site
-holds a transfer past any bound. It proves that HALT reads only linked runs
-and cancels only live handles (ReadsLive); that a request under way at HALT,
-or begun after, with no RESUME after, ends (Stops), stopped unless its
-transfer ended with an answer before its cancel took (StopsRight), with no
-further attempt (NoAttempt); and that HALT cancels no transfer of a request
-asked after RESUME (ResumeSpares). Left out are the deadline, read only after
-the latch; the escaper's refusal, made before the asker is published; and a
-transfer's own start fault or truncated answer, which end a request whatever
-the latch. The bounds are two tasks with one run each and two tries.
+CLOSE-HANDLE clears a run's handle under HANDLE-LOCK, and RUN-CLOSE frees a run
+only once UNLINKED took it off the list. HALT sets the latch, then takes the
+lock and, while the latch is still set, walks the open runs, waking each asker
+and cancelling each handle; RESUME clears the latch under the lock. A pace's
+end and a transfer's own end are not fair: a silent site holds a transfer past
+any bound. It proves that HALT reads only linked runs and cancels only live
+handles (ReadsLive); that a request under way at HALT, or begun after, with no
+RESUME after, ends (Stops), stopped unless its transfer ended with an answer
+before its cancel took (StopsRight); and that HALT cancels no transfer of a
+request asked after RESUME (ResumeSpares). A request past its pace when HALT
+sets the latch still starts its transfer, which HELD-BODY or STREAMED cancels
+unless it has ended. Left out are the deadline, read only after the latch; the
+escaper's refusal, made before the asker is published; a transfer's own start
+fault or truncated answer, which end a request whatever the latch; and a run's
+session, whose handle CLOSE-HANDLE closes as it closes an attempt's. The bounds
+are one task with one run and two tries: a task's run, handles, asker and hint
+are its own, and tasks meet only at the lock and the list.
 
 Check it from the repository root:
 
@@ -1925,6 +1929,8 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/ScrapeHalt.cfg spec/Scrape
 ```
 
 A pass ends "Model checking completed. No error has been found."
+`ScrapeHalt.cfg` finds 985 distinct states, depth 31, in about a second with
+twelve workers and `-lncheck final`.
 
 Seven mutants, each a cfg with one constant made FALSE, must fail:
 `ScrapeHalt-free.cfg` (UnlinkFirst), a run freed before it is unlinked,
@@ -1932,9 +1938,9 @@ violates ReadsLive; `ScrapeHalt-clear.cfg` (ClearLocked), a handle cleared
 without the lock and cleaned up while HALT holds it, violates ReadsLive;
 `ScrapeHalt-start.cfg` (StartCheck), no latch read after the start, violates
 Stops; `ScrapeHalt-tried.cfg` (TriedCheck), a cancelled transfer counted as
-the site's failure, violates StopsRight; `ScrapeHalt-wake.cfg` (Wake), no
+this side's failure, violates StopsRight; `ScrapeHalt-wake.cfg` (Wake), no
 wake, violates Stops; `ScrapeHalt-pace.cfg` (PaceCheck), a wait that never
-reads the latch, violates NoAttempt; `ScrapeHalt-resume.cfg` (ResumeLocked),
+reads the latch, violates Stops; `ScrapeHalt-resume.cfg` (ResumeLocked),
 a latch cleared without the lock while HALT walks, violates ResumeSpares:
 
 ```sh
@@ -1942,6 +1948,11 @@ for m in free clear start tried wake pace resume; do
   tlc -workers auto -metadir /tmp/habu-tlc -config spec/ScrapeHalt-$m.cfg spec/ScrapeHalt.tla
 done
 ```
+
+The start, wake and pace mutants fail Stops with TLC's exit 13 after the
+whole search, at 935, 829 and 1,078 distinct states; free and clear fail
+ReadsLive with exit 12, and tried and resume fail StopsRight and ResumeSpares
+with exit 13, each at its first violation; each takes about a second.
 
 ## Agent
 
