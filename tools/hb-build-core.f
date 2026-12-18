@@ -601,9 +601,9 @@ create SOURCES-HEX 64 allot
    n 0= if exit then
    s" E-COMP-STATE" REJECTION:OPEN
    n REJECTION:EMIT-U
-   s"  facts texts read back as another effect, each listed above" REJECTION:EMIT-STR
+   s"  facts texts missing or read back as another effect, each listed above" REJECTION:EMIT-STR
    REJECTION:HELP
-   s" fix the renderer or the facts parser so each listed text reads back as its effect" REJECTION:EMIT-STR
+   s" fix the renderer or the facts parser so each listed word has a text that reads back as its effect" REJECTION:EMIT-STR
    EXIT-STATUS:INTERNAL REJECTION:STOP ;
 
 \ The link writes the primitives' facts texts last, so READ-BACK follows it.

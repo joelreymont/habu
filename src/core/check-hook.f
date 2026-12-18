@@ -809,15 +809,6 @@ private
    {: ps:str ns:str :}
    ps SYM-PRIVATE ns CHECKER-PKG-SYM? EFFECTS-FACTS ;
 
-\ Whether sym's newest active effect has a facts text that reads back as another effect.
-: READ-BACK-MISS? ( n -- bool )
-   {: sym:n :}
-   sym USIG-NEWEST {: rec1:n :}
-   rec1 0= if RES-FALSE exit then
-   rec1 1 - E-PTR ER.ACTIVE @ EFF-ACTIVE <> if RES-FALSE exit then
-   sym FACTS-SAID? 0= if RES-FALSE exit then
-   sym FACTS-SAME? 0= ;
-
 \ Whether primitive entry k, sym's, has a facts text that does not read back
 \ as its effect.
 : PE-READ-BACK-MISS? ( n n -- bool )
@@ -831,6 +822,23 @@ private
    s" checker: facts text of " ERROR-TEXT:TYPE  sym .SYM
    s"  reads back as another effect: " ERROR-TEXT:TYPE
    TEXT TEXT-LEN @ >str ERROR-TEXT:TYPE  S\" \n" ERROR-TEXT:TYPE ;
+
+: .UNSAID ( n -- )
+   {: sym:n :}
+   s" checker: " ERROR-TEXT:TYPE  sym .SYM
+   S\"  has no facts text: the renderer cannot write its effect\n" ERROR-TEXT:TYPE ;
+
+\ 1 when sym's newest active effect has no facts text, which its record keeps
+\ as 0 so a later file sees no effect, or one that reads back as another
+\ effect, each listed; else 0.
+: READ-BACK-MISSES ( n -- n )
+   {: sym:n :}
+   sym USIG-NEWEST {: rec1:n :}
+   rec1 0= if 0 exit then
+   rec1 1 - E-PTR ER.ACTIVE @ EFF-ACTIVE <> if 0 exit then
+   sym FACTS-TEXT? 0= if sym .UNSAID 1 exit then
+   sym FACTS-SAME? if 0 exit then
+   sym .MISREAD 1 ;
 
 \ Whether a build asks sym's effects for a facts text: an owned primitive or a
 \ word of WL:PRIMITIVES, never a keyword's (`s"`).
@@ -855,11 +863,12 @@ private
    loop ;
 
 public
-\ How many symbols' newest effects and linked primitives' effects have a facts
-\ text that reads back as another effect: a renderer or parser defect.
+\ How many symbols' newest effects have no facts text or one that reads back as
+\ another effect, and linked primitives' effects one that does: a renderer or
+\ parser defect.
 : FACTS-MISREADS ( -- n )
    0  SYM-N @ 1 ?do
-      i READ-BACK-MISS? if i .MISREAD 1 + then
+      i READ-BACK-MISSES +
       i PRIM-READ-BACK-MISSES +
    loop ;
 
