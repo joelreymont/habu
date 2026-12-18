@@ -50,13 +50,15 @@
 \ A snapshot, taken by the hook when the resident pages pass 9/8 of their
 \ count at the last one and by the exit action, reads /proc/self/smaps and
 \ tiles each mapping's Rss into containers, the kinds K-IMAGE to K-SHARED
-\ below. A mapping in the code region, the DATA window or anonymous memory is
-\ split by pagemap, read over the ranges PAGEMAP_SCAN finds present: a page
+\ below. A mapping in the code region, the DATA window, the brk heap or
+\ anonymous memory is split by pagemap, read over the ranges PAGEMAP_SCAN finds present: a page
 \ counts where it is present and either owned, shared with no other process
 \ (bit 56), or a file's (bit 61), which a page smaps counts as Rss always is;
 \ the shared zero page is neither, and the scan skips it. Owned pages are
-\ given in order (the dictionary band, DATA below `here`, recorded spans, the
-\ profile's own) while the mapping's Rss lasts; then the pages a forked child
+\ given in order (the dictionary band, DATA below `here`, recorded spans, live
+\ heap blocks, the profile's own) while the mapping's Rss lasts, a span every
+\ page it touches and a heap block only its own bytes of each, so blocks that
+\ share a page are given it once; then the pages a forked child
 \ shares, which none of these counts: an anonymous mapping's smaps Shared_Clean
 \ and Shared_Dirty bytes, and in the code region and the DATA window, where
 \ smaps also counts the file pages another process maps, the present pages
@@ -64,8 +66,8 @@
 \ last container, so the containers sum to Rss exactly. A DYNAMIC-BUFFER's
 \ record names the span its base starts: the record is stamped DNAME-BUFFER and
 \ its code, given 0, pushes the base its head cell holds, its own. Any other
-\ span's pages are its node's and its leaf word's: a cell that holds a span's
-\ start may be a cursor or an old copy, never its owner.
+\ span's pages, and a heap block's, are its node's and its leaf word's: a cell
+\ that holds a span's start may be a cursor or an old copy, never its owner.
 \
 \ The hook runs under one ticket lock; the thread holding it records none of
 \ its own calls. A rewind of code empties the return address and record
@@ -547,7 +549,7 @@ $C0606610 constant PM-SCAN    \ PAGEMAP_SCAN, linux/fs.h's _IOWR of struct pm_sc
 6  constant K-TABLE       \ a DYNAMIC-BUFFER's owned pages, by its word
 7  constant K-STACK
 8  constant K-FILE        \ any other named mapping, by its name
-9  constant K-HEAP
+9  constant K-HEAP        \ the brk heap's pages no live heap block holds
 10 constant K-WORD        \ recorded anonymous memory's owned pages, by its leaf word
 11 constant K-ANON        \ anonymous memory no recorded call holds
 12 constant K-PROFILE     \ the profile's own file and index
@@ -797,6 +799,28 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    node bytes RES+
    bytes K-WORD  node LEAF  0 0 CON+ ;
 
+\ The owned bytes of [s, e): of a page that counts, only the bytes inside it.
+: BYTES-IN ( n n -- n ) {: s:n e:n :}
+   e s <= if 0 exit then
+   s e PAGES {: all:n :}
+   e PAGE-UP  s PAGE @ negate and -  all = if e s - exit then
+   all
+   s s 1+ PAGES 0<> if s PAGE @ 1- and - then
+   e 1- e PAGES 0<> if e negate PAGE @ 1- and - then ;
+
+\ Heap entry a's owned bytes within [lo, hi), to its node.
+: BLOCK-IN ( n n n -- ) {: lo:n hi:n a:n :}
+   HEAP a USED? 0= if exit then
+   a >CELL @ {: p:n :}
+   p lo max  p a CELL + >CELL @ + hi min  BYTES-IN GIVE {: bytes:n :}
+   bytes 0= if exit then
+   a 2 cells + >CELL @ {: node:n :}
+   node bytes RES+
+   bytes K-WORD  node LEAF  0 0 CON+ ;
+
+: BLOCKS-IN ( n n -- ) {: lo:n hi:n :}
+   HEAP SLOTS 0 ?do lo hi HEAP i ENTRY BLOCK-IN loop ;
+
 \ The profile's own anonymous pages within [lo, hi).
 : OWN-IN ( n n n n -- n ) {: lo:n hi:n a:n len:n :}
    a lo max  a len + hi min  PAGES ;
@@ -816,10 +840,10 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    lo hi RGNS RGN-CAP @ OWN-IN +
    lo hi NAMES NAME-CAP @ OWN-IN + ;
 
-\ An anonymous mapping with shared bytes: recorded spans, then the profile's
-\ pages, then the shared, the rest held by no recorded call.
+\ An anonymous mapping, with the bytes smaps counts shared in it.
 : ANON ( n n n -- ) {: lo:n hi:n shared:n :}
    SPANS @ 0 ?do lo hi i SPAN-IN loop
+   lo hi BLOCKS-IN
    lo hi PROFILE-IN GIVE K-PROFILE 0 0 0 CON+
    shared GIVE K-SHARED 0 0 0 CON+
    REMAIN @ K-ANON 0 0 0 CON+ ;
@@ -850,7 +874,7 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
       REMAIN @ K-DATA-FREE 0 0 0 CON+ exit
    then
    nlen 0= if s e  i 5 cells V@  ANON exit then
-   noff s" [heap]" TXT= if REMAIN @ K-HEAP 0 0 0 CON+ exit then
+   noff s" [heap]" TXT= if s e BLOCKS-IN  REMAIN @ K-HEAP 0 0 0 CON+ exit then
    noff s" [stack]" TXT= if REMAIN @ K-STACK 0 0 0 CON+ exit then
    nlen IMG-LEN @ =  noff TXT >BYTES nlen >str  IMG-OFF @ TXT >BYTES nlen >str  STR:=  and if
       REMAIN @ K-IMAGE 0 noff nlen CON+ exit

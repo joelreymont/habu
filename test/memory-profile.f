@@ -13,7 +13,10 @@
 \ (test/fixtures/memory-profile/index.f). A mapping written page by page keeps
 \ its pages at the last snapshot when the kernel merges it with one written
 \ every other page before it, whose runs fill PAGEMAP_SCAN's kernel buffer
-\ (test/fixtures/memory-profile/sparse.f). tools/memory-report.f prints the
+\ (test/fixtures/memory-profile/sparse.f). A live heap block's bytes on
+\ written pages are its word's, not anonymous memory no call holds, and so are
+\ those of blocks that share pages in the brk heap
+\ (test/fixtures/memory-profile/block.f). tools/memory-report.f prints the
 \ ended and the killed run's files, a take's owners past two generic words as
 \ its callers, a buffer's grower past the words that run DYNAMIC-STORAGE's
 \ quotation as its caller, and rejects one whose container no longer sums to
@@ -198,6 +201,14 @@ variable BUF
 : FIRST ( n -- n ) 16 + 7 cells + ;
 : CONS ( n -- n ) 16 + 5 cells + AT ;
 
+\ The resident bytes snapshot rec gives the nodes whose chain holds the word
+\ named name. Its nodes follow its containers, each node and bytes.
+: OWNED ( n str -- n ) {: rec:n name:str :}
+   rec FIRST  rec CONS 0 ?do CON-NEXT loop {: at:n :}
+   0  rec 16 + 6 cells + AT 0 ?do
+      at i 2 * cells +  dup AT name HOLDS? if CELL + AT + else drop then
+   loop ;
+
 \ A snapshot's containers sum to its Rss exactly.
 : SUMS ( n str -- ) {: rec:n label:str :}
    label T-LABEL
@@ -363,12 +374,25 @@ variable ERR-U
    s" the dense mapping's pages are its word's" T-LABEL
    112 AT 10 s" MEMORY-PROFILE-SPARSE:DENSE-PAGES" HELD-BY dense T= ;
 
+\ The exit snapshot gives a live heap block's bytes, every page of it written,
+\ to the word that took it, and none of them to anonymous memory no call
+\ holds; and 256 written blocks of 1000 bytes their 256000 bytes.
+: BLOCKED ( str -- ) {: dir:str :}
+   dir s" block.prof" s" test/fixtures/memory-profile/block.f" PRINTED
+   {: bytes:n :}
+   s" the heap block's bytes are its word's" T-LABEL
+   112 AT s" MEMORY-PROFILE-BLOCK:KEEP-BLOCK" OWNED bytes T=
+   s" anonymous memory no call holds is less than the block" T-LABEL
+   112 AT 11 s" " HELD-BY bytes < TTRUE
+   s" the small heap blocks' bytes are their word's" T-LABEL
+   112 AT s" MEMORY-PROFILE-BLOCK:KEEP-SMALL" OWNED 256000 T= ;
+
 : RUN ( -- )
    T-RESET
    CAP MEM-ALLOC-PTR >N BUF !
    s" memory-profile" FS:MKTEMP-DIR {: dir:str :}
    dir ENDS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir PEAKED
-   dir REPORTED  dir INDEXED  dir SPARSE
+   dir REPORTED  dir INDEXED  dir SPARSE  dir BLOCKED
    dir FS:REMOVE-TREE
    T-REPORT ;
 
