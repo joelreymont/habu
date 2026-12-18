@@ -8,7 +8,10 @@
 \ holds, and a forked child's shared pages their own container
 \ (test/fixtures/memory-profile/shared.f). The address-cell index and entries
 \ that marking cells maps are the marking word's until a later word's marks
-\ replace them (test/fixtures/memory-profile/index.f). tools/memory-report.f prints the
+\ replace them (test/fixtures/memory-profile/index.f). A mapping written page by
+\ page keeps its pages at the last snapshot when the kernel merges it with one
+\ written every other page before it, whose runs fill PAGEMAP_SCAN's kernel
+\ buffer (test/fixtures/memory-profile/sparse.f). tools/memory-report.f prints the
 \ ended and the killed run's files, a take's owners past two generic words as
 \ its callers, a buffer's grower past the words that run DYNAMIC-STORAGE's
 \ quotation as its caller, and rejects one whose container no longer sums to
@@ -333,12 +336,21 @@ variable ERR-U
    s" MEMORY-PROFILE-INDEX:BUILD" 0 SEES
    s" MEMORY-PROFILE-INDEX:RELEASE" held SEES ;
 
+\ The dense mapping's pages are all its word's at the last snapshot, though
+\ the sparse mapping it merges with is scanned in more runs than the kernel's
+\ buffer holds.
+: SPARSE ( str -- ) {: dir:str :}
+   dir s" sparse.prof" s" test/fixtures/memory-profile/sparse.f" PRINTED
+   {: dense:n :}
+   s" the dense mapping's pages are its word's" T-LABEL
+   112 AT 10 s" MEMORY-PROFILE-SPARSE:DENSE-PAGES" HELD-BY dense T= ;
+
 : RUN ( -- )
    T-RESET
    CAP MEM-ALLOC-PTR >N BUF !
    s" memory-profile" FS:MKTEMP-DIR {: dir:str :}
    dir ENDS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir REPORTED
-   dir INDEXED
+   dir INDEXED  dir SPARSE
    dir FS:REMOVE-TREE
    T-REPORT ;
 

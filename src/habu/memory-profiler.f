@@ -51,9 +51,10 @@
 \ value at the last one and by the exit action, reads /proc/self/smaps and
 \ tiles each mapping's Rss into containers, the kinds K-IMAGE to K-SHARED
 \ below. A mapping in the code region, the DATA window or anonymous memory is
-\ split by pagemap: a page counts where it is present and either owned, shared
-\ with no other process (bit 56), or a file's (bit 61), which a page smaps
-\ counts as Rss always is; the shared zero page is neither. Owned pages are
+\ split by pagemap, read over the ranges PAGEMAP_SCAN finds present: a page
+\ counts where it is present and either owned, shared with no other process
+\ (bit 56), or a file's (bit 61), which a page smaps counts as Rss always is;
+\ the shared zero page is neither, and the scan skips it. Owned pages are
 \ given in order (the dictionary band, DATA below `here`, recorded spans, the
 \ profile's own) while the mapping's Rss lasts; then the pages a forked child
 \ shares, which none of these counts: an anonymous mapping's smaps Shared_Clean
@@ -527,9 +528,14 @@ HB-TARGET-ARM64? [if]
 \ A snapshot's work areas, each AREA bytes of one NORESERVE reservation; an
 \ area's pages are touched before smaps is read, so the reads find them resident.
 $40000000 constant AREA
-AREA 5 * constant WORK-RESERVE
+AREA 6 * constant WORK-RESERVE
 AREA 4 * constant NAMES-OFF   \ the names' area, as a text offset
 $10000 constant PM-BYTES
+$C0606610 constant PM-SCAN    \ PAGEMAP_SCAN, linux/fs.h's _IOWR of struct pm_scan_arg
+96 constant SCAN-BYTES        \ pm_scan_arg, twelve u64 fields
+24 constant RGN-BYTES         \ page_region: start, end, categories
+8 constant IS-PRESENT         \ PAGE_IS_PRESENT
+32 constant IS-ZERO           \ PAGE_IS_PFNZERO
 \ A mapping: start, end, Rss bytes, its name's offset in the text, its length,
 \ its shared bytes.
 48 constant VMA-BYTES
@@ -564,6 +570,7 @@ SCRATCH-VARIABLE IMG-LEN
 SCRATCH-VARIABLE SNAP-LIVE  \ the live asked bytes at the last snapshot
 SCRATCH-VARIABLE NAME-CAP   \ the names' area's bytes touched
 SCRATCH-VARIABLE NAME-END   \ the names' area's bytes written
+SCRATCH-VARIABLE RGN-CAP    \ the scan area's bytes touched
 
 CAST: AS-VALUE ( n -- [ -- n ] )
 CAST: AS-ELEMENT ( n -- [ n -- n ] )
@@ -573,6 +580,8 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
 : CONS ( -- n ) AREA 2 * WBASE @ + ;
 : PMBUF ( -- n ) AREA 3 * WBASE @ + ;
 : NAMES ( -- n ) NAMES-OFF WBASE @ + ;
+\ PAGEMAP_SCAN's argument, then the page regions it answers.
+: RGNS ( -- n ) AREA 5 * WBASE @ + ;
 : CH ( n -- n ) TXT >BYTES c@ ;
 
 \ The pages of [a, a + len) made resident.
@@ -698,14 +707,44 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    PM-FD @  PMBUF >BYTES  k 8 *  p 8 *  OS-FILE:PREAD  k 8 * <> if NO-PROC then
    0 k 0 ?do PMBUF i cells + >CELL @ shared COUNTS? if 1+ then loop ;
 
+\ The owned, or shared, pages among count from page p on.
+: RUN ( n n bool -- n ) {: p:n count:n shared:bool :}
+   PM-BYTES 8 / {: step:n :}
+   0 count 0 ?do  p i +  count i - step min  shared CHUNK +  step +loop ;
+
+\ Writes the pm_scan_arg asking for the present pages from lo to hi that are
+\ not the zero page, its regions filling the rest of the scan area's touched bytes.
+: SCAN-ARG! ( n n -- ) {: lo:n hi:n :}
+   RGNS {: a:n :}
+   SCAN-BYTES a >CELL !  0 a 8 + >CELL !  lo a 16 + >CELL !  hi a 24 + >CELL !
+   0 a 32 + >CELL !  a SCAN-BYTES + a 40 + >CELL !
+   RGN-CAP @ SCAN-BYTES - RGN-BYTES / a 48 + >CELL !  0 a 56 + >CELL !
+   IS-ZERO a 64 + >CELL !  IS-PRESENT IS-ZERO or a 72 + >CELL !
+   0 a 80 + >CELL !  IS-PRESENT a 88 + >CELL ! ;
+
+: ASK-SCAN ( -- n ) PM-FD @ PM-SCAN RGNS >BYTES ioctl ;
+
+\ One PAGEMAP_SCAN from lo to hi: its regions' owned, or shared, pages, and hi,
+\ or, when they fill their room, the last one's end: walk_end can lag them.
+: SCAN-STEP ( n n bool -- n n ) {: lo:n hi:n shared:bool :}
+   lo hi SCAN-ARG!
+   ASK-SCAN {: got:n :}
+   got 0< if NO-PROC then
+   0 got 0 ?do
+      RGNS SCAN-BYTES + i RGN-BYTES * + {: r:n :}
+      r >CELL @ PAGE @ /  r CELL + >CELL @ r >CELL @ - PAGE @ /  shared RUN +
+   loop
+   got  RGNS 48 + >CELL @  <> if hi exit then
+   RGNS SCAN-BYTES + got 1- RGN-BYTES * + CELL + >CELL @
+   RGNS RGN-CAP @  RGN-CAP @ 2 * AREA min  ROOM RGN-CAP ! ;
+
 \ The owned, or shared, bytes in the pages [lo, hi) touches.
 : SCAN ( n n bool -- n ) {: lo:n hi:n shared:bool :}
    hi lo <= if 0 exit then
-   lo PAGE @ /  {: p:n :}
-   hi PAGE-UP PAGE @ / p - {: count:n :}
-   PM-BYTES 8 / {: step:n :}
-   0 count 0 ?do  p i +  count i - step min  shared CHUNK +  step +loop
-   PAGE @ * ;
+   hi PAGE-UP {: end:n :}
+   0  lo PAGE @ negate and
+   begin dup end < while end shared SCAN-STEP >r + r> repeat
+   drop PAGE @ * ;
 
 : PAGES ( n n -- n ) false SCAN ;
 : SHARED-IN ( n n -- n ) true SCAN ;
@@ -778,6 +817,7 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    lo hi VMAS VMA-CAP @ OWN-IN +
    lo hi CONS CON-CAP @ OWN-IN +
    lo hi PMBUF PM-BYTES OWN-IN +
+   lo hi RGNS RGN-CAP @ OWN-IN +
    lo hi NAMES NAME-CAP @ OWN-IN + ;
 
 \ An anonymous mapping with shared bytes: recorded spans, then the profile's
@@ -996,6 +1036,17 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    len H-STAMP-LEN F-CELL !
    key STR:DATA  H-STAMP FBASE @ + >BYTES  len BYTE-COPY ;
 
+\ Ends hb when a PAGEMAP_SCAN of the scan area's first page fails, as on kernels
+\ before Linux 6.7.
+: SCAN-CHECK ( -- )
+   PAGEMAP-Z OS-FILE:OPEN-RD PM-FD !
+   PM-FD @ 0< if NO-PROC then
+   RGNS  RGNS PAGE @ +  SCAN-ARG!
+   ASK-SCAN 0< if
+      s" hb: the memory profile needs Linux 6.7's PAGEMAP_SCAN" EXIT-STATUS:UNAVAILABLE die
+   then
+   PM-FD @ OS-FILE:CLOSE ;
+
 public
 
 \ Runs before code is rewound to cp or ndict falls to nd, the one not moving
@@ -1023,6 +1074,8 @@ public
    ix -1 =  sp -1 = or  wk -1 = or if FULL then
    f FBASE !  fd FD-N !  FILE-STEP FSIZE !  ix IBASE !  sp SBASE !  wk WBASE !
    PMBUF PM-BYTES TOUCH
+   RGNS 0 PAGE @ ROOM RGN-CAP !
+   SCAN-CHECK
    WBASE @ 0 $10000 ROOM TXT-CAP !
    RETS 16 1 TABLE  ORDS 16 1 TABLE  KIDS 8 0 TABLE  HEAP 24 1 TABLE
    RES 16 1 TABLE  TBL 32 1 TABLE
