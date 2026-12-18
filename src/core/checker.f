@@ -4884,7 +4884,8 @@ TABLE-BASE BODY-UP-P   variable BODY-UP-CAP   TABLE-BASE BODY-TERM-P   variable 
 : HELD-POL ( n -- n ) abs 4 mod 2 - ;
 : HELD-KIND ( n -- n ) abs 4 / ;
 \ What an open needs of own term copy, kept as its copy flow was made: a render's view (AT-MARK)
-\ takes flows back, and the flows the view adds reuse their entries. Entries are only appended.
+\ takes flows back, and the flows the view adds reuse their entries. Entries are only appended, and
+\ die with the quotation terms naming them (NEW).
 SCRATCH{
 TABLE-BASE OPEN-RECS-P   variable OPEN-RECS-CAP   variable OPEN-RECS-N
 }SCRATCH
@@ -18420,7 +18421,7 @@ variable KEEP-PF     \ the highest proof handle it may hold
    TOP-ROW-SPILL
    0 CALL-FROM !  0 CALL-TO !
    0 COPIES-TO  0 WIN-TAIL !  0 FV ! 0 SPN ! 0 QEN ! 0 XEDGE-N ! 0 PTRN !  0 STLN !  0 FLOW-N !  0 FLOW-BASE !  LINKS-MOVED
-   0 PLACES-N !
+   0 PLACES-N !  0 OPEN-RECS-N !
    RIGID-RESET
    0 ATOMN ! 0 TERM-NAME-N ! 0 PARAMN ! 0 PARAM-SCR-N ! 0 PARG-N !
    NMAP-RESET ROWMAP-RESET  0 MEMBERS-CUT  0 TWINS-CUT  0 CLOSED-PARAMS-CUT
