@@ -3088,10 +3088,10 @@ EXPORT CHECKER-TAPE:K-IS
    v 0 <>  v -1 <> and ;
 
 \ For token k: whether it becomes a call, as CALL-TOKEN and WORD-CALL lower it,
-\ a copy word's when it holds a call step or, called, when copies is true, and
-\ whether it replays a copy word binding a local, which the replay may bind in a
-\ frame slot or home (PLACE-REPLAYED).
-: TOKEN-USES ( n bool -- bool bool ) {: k:n copies:bool :}
+\ a copy word's when it is called or holds a call step, and whether it replays
+\ a copy word binding a local, which the replay may bind in a frame slot or home
+\ (PLACE-REPLAYED).
+: TOKEN-USES ( n -- bool bool ) {: k:n :}
    k TOKEN-KIND @ {: kind:n :}
    kind K-PRINTED-STRING =  kind K-IS = or if true false exit then
    kind K-CONTROL = if  k TOKEN-A0 @ CF-RECURSE =  false exit then
@@ -3112,13 +3112,13 @@ EXPORT CHECKER-TAPE:K-IS
    dk DKIND:VAL =  dk DKIND:ADDR = or  k MEMBER? or  if false false exit then
    rec NDICT:COPY? 0= if true false exit then
    rec REPLAYS? {: replayed:bool binds:bool calls:bool :}
-   replayed 0= if copies calls or false exit then
+   replayed 0= if true false exit then
    calls binds ;
 
 \ Whether token k becomes a call (TOKEN-USES): a wrong answer costs only speed,
 \ at a loop head (THE LOOP HEADS) and for a home (THE HOMES), as a unit that
 \ binds a home saves it whether it calls or not.
-: CALLS? ( n -- bool ) true TOKEN-USES drop ;
+: CALLS? ( n -- bool ) TOKEN-USES drop ;
 
 \ Whether a token of the unit after token j, before the first that becomes a
 \ call, mentions data address v, or an open loop's head keeps v (THE LOOP
@@ -4035,7 +4035,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
 \ into a vreg holding another cell makes it again.
 : USE? ( n -- bool ) {: t:n :}
    t TOKEN-KIND @ K-LOCAL-CLOSE = if true exit then
-   t true TOKEN-USES {: call:bool binds:bool :}
+   t TOKEN-USES {: call:bool binds:bool :}
    binds if true exit then
    call 0= if false exit then
    t TAIL-TOKEN? 0= ;
