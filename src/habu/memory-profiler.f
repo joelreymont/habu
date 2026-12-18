@@ -58,9 +58,10 @@
 \ count at the last one and by the exit action, reads /proc/self/smaps and
 \ tiles each mapping's Rss into containers, the kinds K-IMAGE to K-SHARED
 \ below. A mapping in the code region, the DATA window, the brk heap or
-\ anonymous memory is split by pagemap, read over the ranges PAGEMAP_SCAN finds present: a page
+\ anonymous memory is split by pagemap, read over the ranges PAGEMAP_SCAN finds pages in: a page
 \ counts where it is present and either owned, shared with no other process
-\ (bit 56), or a file's (bit 61), which a page smaps counts as Rss always is;
+\ (bit 56), or a file's (bit 61), which a page smaps counts as Rss always is,
+\ or, in a mapping whose smaps Swap is 0, swapped (bit 62);
 \ the shared zero page is neither, and the scan skips it. Owned pages are
 \ given in order (the dictionary band, DATA below `here`, recorded spans, live
 \ heap blocks, the profile's own) while the mapping's Rss lasts, a span every
@@ -570,10 +571,11 @@ $C0606610 constant PM-SCAN    \ PAGEMAP_SCAN, linux/fs.h's _IOWR of struct pm_sc
 96 constant SCAN-BYTES        \ pm_scan_arg, twelve u64 fields
 24 constant RGN-BYTES         \ page_region: start, end, categories
 8 constant IS-PRESENT         \ PAGE_IS_PRESENT
+16 constant IS-SWAPPED        \ PAGE_IS_SWAPPED
 32 constant IS-ZERO           \ PAGE_IS_PFNZERO
 \ A mapping: start, end, Rss bytes, its name's offset in the text, its length,
-\ its shared bytes.
-48 constant VMA-BYTES
+\ its shared bytes, its swap bytes.
+56 constant VMA-BYTES
 \ A container: kind, bytes, word, its name's offset in the text, its length.
 40 constant CON-BYTES
 
@@ -600,6 +602,7 @@ SCRATCH-VARIABLE NVMA
 SCRATCH-VARIABLE NCON
 SCRATCH-VARIABLE PM-FD
 SCRATCH-VARIABLE REMAIN     \ the Rss of the mapping in hand not yet given
+SCRATCH-VARIABLE SWAP-HELD  \ IS-SWAPPED when the mapping in hand's swapped pages count, else 0
 SCRATCH-VARIABLE IMG-OFF    \ the image's path in the text, its length
 SCRATCH-VARIABLE IMG-LEN
 SCRATCH-VARIABLE SNAP-RESIDENT  \ the last snapshot's Rss, in pages
@@ -693,6 +696,7 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    at SKIP-SPACES SKIP-FIELD SKIP-FIELD SKIP-FIELD SKIP-FIELD {: name:n :}
    s a >CELL !  e a CELL + >CELL !  0 a 16 + >CELL !
    name a 24 + >CELL !  next 1- name - 0 max a 32 + >CELL !  0 a 40 + >CELL !
+   0 a 48 + >CELL !
    NVMA @ 1+ NVMA ! ;
 
 \ The kB figure after s on the line at off added to the last mapping's field at.
@@ -701,14 +705,15 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    NVMA @ 1- VMA at + >CELL {: f:^ :}
    off s STR:LEN + READ-DEC 1024 *  f @ +  f ! ;
 
-\ The line at off, a mapping's, its Rss or its shared pages: the next line's
-\ offset.
+\ The line at off, a mapping's, its Rss, its shared pages or its swap: the
+\ next line's offset.
 : PARSE-LINE ( n n -- n ) {: off:n len:n :}
    off len EOL {: next:n :}
    off CH HEX? if off next VMA-LINE then
    off s" Rss:" 16 VMA-KB
    off s" Shared_Clean:" 40 VMA-KB
    off s" Shared_Dirty:" 40 VMA-KB
+   off s" Swap:" 48 VMA-KB
    next ;
 
 \ The mappings smaps lists, each with its Rss.
@@ -725,11 +730,13 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
 : STATUS-KB ( n str -- n ) {: len:n s:str :}
    0 0 begin dup len < while len s KB-LINE repeat drop ;
 
-\ ---- pagemap: present (bit 63) and owned (56) or a file's page (61), as Rss
-\ counts; present and neither, shared with a forked child
+\ ---- pagemap: present (bit 63) and owned (56) or a file's page (61), or
+\ swapped (62) where SWAP-HELD says, as Rss counts; present and neither, shared
+\ with a forked child
 
 : OWNED? ( n -- bool ) {: e:n :}
-   e 63 rshift 0<>  e 56 rshift 1 and  e 61 rshift 1 and  or 0<>  and ;
+   e 63 rshift 0<>  e 56 rshift 1 and  e 61 rshift 1 and  or 0<>  and
+   e 62 rshift 1 and 0<>  SWAP-HELD @ 0<>  and  or ;
 
 : SHARED? ( n -- bool ) {: e:n :}
    e 63 rshift 0<>  e 56 rshift 1 and  e 61 rshift 1 and  or 0=  and ;
@@ -747,15 +754,17 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    PM-BYTES 8 / {: step:n :}
    0 count 0 ?do  p i +  count i - step min  shared CHUNK +  step +loop ;
 
-\ Writes the pm_scan_arg asking for the present pages from lo to hi that are
-\ not the zero page, its regions filling the rest of the scan area's touched bytes.
+\ Writes the pm_scan_arg asking for the present, or SWAP-HELD's swapped, pages
+\ from lo to hi that are not the zero page, its regions filling the rest of the
+\ scan area's touched bytes.
 : SCAN-ARG! ( n n -- ) {: lo:n hi:n :}
    RGNS {: a:n :}
    SCAN-BYTES a >CELL !  0 a 8 + >CELL !  lo a 16 + >CELL !  hi a 24 + >CELL !
    0 a 32 + >CELL !  a SCAN-BYTES + a 40 + >CELL !
    RGN-CAP @ SCAN-BYTES - RGN-BYTES / a 48 + >CELL !  0 a 56 + >CELL !
-   IS-ZERO a 64 + >CELL !  IS-PRESENT IS-ZERO or a 72 + >CELL !
-   0 a 80 + >CELL !  IS-PRESENT a 88 + >CELL ! ;
+   IS-ZERO a 64 + >CELL !  IS-ZERO a 72 + >CELL !
+   IS-PRESENT SWAP-HELD @ or {: held:n :}
+   held a 80 + >CELL !  held a 88 + >CELL ! ;
 
 : ASK-SCAN ( -- n ) PM-FD @ PM-SCAN RGNS >BYTES ioctl ;
 
@@ -915,6 +924,8 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    i 0 V@ {: s:n :}  i 1 cells V@ {: e:n :}
    i 3 cells V@ {: noff:n :}  i 4 cells V@ {: nlen:n :}
    i 2 cells V@ REMAIN !
+   \ pagemap shows a page being moved as swapped, smaps counts it in Rss: with no Swap, each is one.
+   i 6 cells V@ 0= if IS-SWAPPED else 0 then SWAP-HELD !
    s FBASE @ FILE-RESERVE WITHIN? if REMAIN @ K-PROFILE 0 0 0 CON+ exit then
    s dbase@ REGION WITHIN? if s e dbase@ BANDS exit then
    s ALIAS REGION WITHIN? if s e ALIAS BANDS exit then
