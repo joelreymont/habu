@@ -2074,7 +2074,7 @@ variable NOTE-U
    CONFIG-SAYS
    M MODEL:HTTP-STATUS 404 = ASSERT
    M MODEL:ERROR$ s" model not found" STR:= ASSERT
-   s" error" s" MODEL:E-CONFIG status 404: model not found" CHAT-LOGGED
+   s" error" s" MODEL:E-CONFIG status 404: unknown configured model" CHAT-LOGGED
    s" http-detail" MODEL:E-HTTP FAILS
    s" error" CHAT-LINE s" MODEL:E-HTTP status 422" SB-APPEND
    S\" {\qdetail\q:\qbad field\q}" BODY+ s"  in # ms" SB-APPEND PLACE+ SB-LOGGED
@@ -4978,7 +4978,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    s" error" s" MODEL:E-REFUSED status 200" ID-NOTED
    MODEL-PEER:REFUSAL$ BODY+ s"  in # ms" SB-APPEND s" response.completed" STREAM-TAIL PLACE+
    s" refusal" MODEL:E-REFUSED [: SB-COUNT ;] SETTLES-ON
-   s" error" s" MODEL:E-CONFIG status 404: model not found in # ms" NOTED PLACE+
+   s" error" s" MODEL:E-CONFIG status 404: unknown configured model in # ms" NOTED PLACE+
    s" http-text" MODEL:E-CONFIG [: SB-COUNT ;] SETTLES-ON
    s" error" s" MODEL:E-HTTP status 400: bad request in # ms" NOTED PLACE+
    s" http-bad" MODEL:E-HTTP [: SB-COUNT ;] SETTLES-ON

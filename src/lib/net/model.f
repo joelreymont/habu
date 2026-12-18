@@ -5377,11 +5377,15 @@ private
    told event 0= and if false exit then
    c RESPONSE$ STR:LEN 0<> ;
 
+: UNKNOWN-MODEL-REPLY? ( n ^call -- bool )
+   MODEL-CALL:HTTP-STATUS @ 404 = swap E-CONFIG = and ;
+
 \ The reply's status, the error code and provider message it names, and its
 \ body's size when BODY? names it: the body is customer text, written only on
 \ BODY-LINE's debug line.
 : REPLY+ ( n ^call -- )
    {: code:n c :}
+   code c UNKNOWN-MODEL-REPLY? if s"  status 404: unknown configured model" LOG:TEXT+ exit then
    c MODEL-CALL:HTTP-STATUS @ {: status:n :}
    c ERROR-CODE-BYTES VEC:BYTES {: named:str :}
    code E-RESPONSE = code E-REFUSED = or
@@ -5513,7 +5517,7 @@ private
 \ The debug line of the reply's body a failed send's line names by size only.
 : BODY-LINE ( n ^call -- )
    {: code:n c :}
-   code c BODY? 0= if exit then
+   code c UNKNOWN-MODEL-REPLY? code c BODY? 0= or if exit then
    LOG:DEBUG s" model" LOG:LINE
    c KIND+ c PLACE+ s"  body: " LOG:TEXT+ c RESPONSE$ LOG:TEXT+
    LOG:;LINE ;
