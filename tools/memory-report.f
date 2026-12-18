@@ -4,16 +4,16 @@
 \ It prints whether the program ended or was killed, then, for the peak
 \ snapshot and the last, Rss, VmHWM, the live asked bytes and events, the
 \ containers that tile Rss, and the resident bytes of recorded memory by the
-\ word that allocated it, each with its top callers; then the asked bytes live
-\ at the last event by allocating word. A word's row is the root's child of a
-\ node's chain. A frame's bytes are those of the chains through it: its own,
-\ where a chain ends, and each caller's; it divides them when two of these hold
-\ some, as a generic grower does. A frame is the library's when its word's
-\ source is below src/lib/ or none, as a kernel primitive's such as `finally`,
-\ which only runs what its caller gave it: the .map beside the running engine,
-\ read only when its image hash is the engine's, gives the source of a word of
-\ the image, the profile a loaded word's; with no such .map, which the report
-\ says, none is.
+\ word that allocated it, each with its callers, largest first; then the
+\ asked bytes live at the last event by allocating word. A word's row is the
+\ root's child of a node's chain. A frame's bytes are those of the chains
+\ through it: its own, where a chain ends, and each caller's; it divides them
+\ when two of these hold some, as a generic grower does. A frame is the
+\ library's when its word's source is below src/lib/ or none, as a kernel
+\ primitive's such as `finally`, which only runs what its caller gave it: the
+\ .map beside the running engine, read only when its image hash is the
+\ engine's, gives the source of a word of the image, the profile a loaded
+\ word's; with no such .map, which the report says, none is.
 \ The frames out to a word's outermost frame of the same word, such as a
 \ quotation's definer, are the word's own: a row's caller is the first frame
 \ out from that one that neither divides them nor is the library's, passing
@@ -67,7 +67,6 @@ $3146504D454D4248 constant MAGIC   \ "HBMEMPF1"
 6  constant S-NODES
 10 constant K-WORD
 13 constant K-SHARED
-3  constant TOP         \ the callers printed under a word
 
 variable BUF      \ the file's used bytes
 variable USED
@@ -347,8 +346,9 @@ variable BASE     \ where the .map's code offsets count from
    v FMT:INT$ {: s:str :}
    w s STR:LEN - 0 max 0 ?do space loop  s type ;
 
+\ kB rounded up: a row holding any bytes never reads 0.
 : AMOUNT ( n -- ) {: bytes:n :}
-   KB @ 0<> if bytes 1024 / 10 PAD s"  kB" type exit then
+   KB @ 0<> if bytes 1023 + 1024 / 10 PAD s"  kB" type exit then
    bytes 13 PAD ;
 
 : INDENT ( n -- ) 0 ?do space loop ;
@@ -368,14 +368,14 @@ variable BASE     \ where the .map's code offsets count from
    dup 0= if drop s" (no caller recorded)" type else NAME type then
    i 2 ROW@  i 0 ROW@ VIA cr ;
 
-\ The rows of word leaf, largest first: its TOP callers.
+\ The rows of word leaf, its callers, largest first.
 : CALLERS-OF ( n -- ) {: leaf:n :}
    0 NCALLER !
    NROW @ 0 ?do
       i 0 ROW@ leaf = if i  NCALLER @ cells CALLERS @ + >CELL !  1 NCALLER +! then
    loop
    CALLERS @ >CELL NCALLER @ [: ROW-FIRST? ;] SORT:STABLE-SORT!
-   NCALLER @ TOP min 0 ?do i CALLER@ CALLER-LINE loop ;
+   NCALLER @ 0 ?do i CALLER@ CALLER-LINE loop ;
 
 : WORD-LINE ( n -- ) {: i:n :}
    2 INDENT  i 1 WROW@ AMOUNT  s"   " type  i 0 WROW@ NAME type cr
@@ -493,7 +493,7 @@ variable BASE     \ where the .map's code offsets count from
    s"   containers, summing to the resident total:" type cr
    NORDER @ 0 ?do i ORDER@ CON-LINE loop
    rows  rec S-NODES S@  NODE-ROWS
-   s"   resident by allocating word, with its top callers:" type cr
+   s"   resident by allocating word, with its callers:" type cr
    BY-WORD ;
 
 : LIVE-TALLY ( n -- ) {: off:n :}
@@ -507,7 +507,7 @@ variable BASE     \ where the .map's code offsets count from
    0 NROW !  0 KB !  CLEAR
    H-BYTES begin dup USED @ < while dup LIVE-TALLY NEXT repeat drop
    H-BYTES begin dup USED @ < while dup LIVE-NODE NEXT repeat drop
-   s" live asked bytes by allocating word at the last event, with its top callers:"
+   s" live asked bytes by allocating word at the last event, with its callers:"
    type cr
    BY-WORD ;
 

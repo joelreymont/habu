@@ -15,6 +15,7 @@ private
    at 0 <> IF
       at >BLOCK CELL-VIEW @  ix POOL-LIST !
       0  at >BLOCK CELL-VIEW !
+      at >BLOCK size block-note
       at >BLOCK EXIT
    THEN
    CHUNK @ 0=  CHUNK-AT @ size + CHUNK-BYTES > or IF
@@ -22,8 +23,10 @@ private
       CHUNK @  c CELL-VIEW !
       c PTR>N CHUNK !   POOL-MIN CHUNK-AT !
    THEN
-   CHUNK @ CHUNK-AT @ + >BLOCK
-   CHUNK-AT @ size + CHUNK-AT ! ;
+   CHUNK @ CHUNK-AT @ + >BLOCK {: b:^ :}
+   CHUNK-AT @ size + CHUNK-AT !
+   b size block-note
+   b ;
 
 : ARENA-ALLOC-BYTES-FOR ( n str -- ^u8 ) {: n:n s:str :}
    n 0 >  n POOL-MAX <= and IF n s POOL-TAKE EXIT THEN

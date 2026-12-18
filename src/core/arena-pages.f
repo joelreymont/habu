@@ -81,6 +81,7 @@ global
    dup IF drop cap here base - <= THEN ;
 private
 EXPORT BOOT:scratch-cell-mark
+EXPORT BOOT:block-note
 $40 constant POOL-MIN
 $2000 constant POOL-MAX
 $20000 constant CHUNK-BYTES      \ a multiple of every target's page
@@ -108,6 +109,7 @@ create POOL-LISTS POOL-SIZES cells SCRATCH-ALLOT
 
 : POOL-GIVE ( ^a n -- ) {: base:^ bytes:n :}
    bytes POOL-SIZE {: ix:n size:n :}
+   base 0 block-note
    base BYTE-VIEW CELL-VIEW 0 size CELL / ARENA-CELLS-ZERO
    ix POOL-LIST @  base BYTE-VIEW CELL-VIEW !
    base PTR>N  ix POOL-LIST ! ;

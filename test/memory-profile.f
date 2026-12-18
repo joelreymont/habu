@@ -16,7 +16,10 @@
 \ (test/fixtures/memory-profile/sparse.f). A live heap block's bytes on
 \ written pages are its word's, not anonymous memory no call holds, and so are
 \ those of blocks that share pages in the brk heap
-\ (test/fixtures/memory-profile/block.f).
+\ (test/fixtures/memory-profile/block.f). The pool blocks a word takes through
+\ ARENA-ALLOC-BYTES and keeps are its own, in asked and resident bytes
+\ exactly, a take from an existing chunk moves no live asked bytes, and the
+\ containers sum to Rss (test/fixtures/memory-profile/pool.f).
 \ A program of one empty word ends with the checker's tables holding no more than a
 \ file id cell for each record, the pool chunk's pages its tables' first blocks fill
 \ and a page of the record symbols or links for each record it binds there
@@ -356,7 +359,7 @@ HB-TARGET-X86-64? [if]
    s" containers, summing to the resident total:" SAYS
    s"  kB  table  " SAYS
    s" 8192  MEMORY-PROFILE-TAKES:GROW-PAGES" SAYS
-   s" resident by allocating word, with its top callers:" SAYS
+   s" resident by allocating word, with its callers:" SAYS
    3 s" MEMORY-PROFILE-TAKES:TOUCH-PAGES" SAYS-PAGES
    2 s" MEMORY-PROFILE-TAKES:HELD-PAGES" SAYS-PAGES
    s" 12288  MEMORY-PROFILE-TAKES:TAKE-FOR" SAYS
@@ -382,13 +385,13 @@ HB-TARGET-X86-64? [if]
    s" the rejection says why" T-LABEL
    ERR ERR-U @ >str s" containers do not sum to its Rss" STR:CONTAINS? TTRUE ;
 
-\ Runs fixture under --memory-profile into dir's file name, then reads that
-\ file into BUF: the number the fixture prints last.
+\ Runs fixture under --memory-profile into dir's file name, also its argument,
+\ then reads that file into BUF: the number the fixture prints last.
 : PRINTED ( str str str -- n ) {: dir:str name:str fixture:str :}
    dir name PATH-BUF FS:JOIN-PATH PATH-BUF swap >str {: prof:str :}
    PROC-ARGV-RESET
    s" --memory-profile" PROC-ARGV+  prof PROC-ARGV+
-   s" --load" PROC-ARGV+  fixture PROC-ARGV+
+   s" --load" PROC-ARGV+  fixture PROC-ARGV+  s" --" PROC-ARGV+  prof PROC-ARGV+
    ENGINE-CANDIDATE:PATH$ OUT OUT-CAP >LEN ERR ERR-CAP >LEN TIME:FOREVER
    RUN-ARGV-CAPTURE PCAP-RESULT:>N {: outu:n erru:n rc:n :}
    outu OUT-U !  erru ERR-U !
@@ -436,6 +439,25 @@ HB-TARGET-X86-64? [if]
    s" the small heap blocks' bytes are their word's" T-LABEL
    112 AT s" MEMORY-PROFILE-BLOCK:KEEP-SMALL" OWNED 256000 T= ;
 
+\ The bytes snapshot rec gives the nodes whose leaf is the word named leaf
+\ and whose chain holds the word named name.
+: TAKEN-IN ( n str str -- n ) {: rec:n leaf:str name:str :}
+   rec FIRST  rec CONS 0 ?do CON-NEXT loop {: at:n :}
+   0  rec 16 + 6 cells + AT 0 ?do
+      at i 2 * cells + AT  dup leaf LEAF?  swap name HOLDS?  and if
+         at i 2 * 1+ cells + AT +
+      then
+   loop ;
+
+\ pool.f's KEEP keeps seven blocks of 1 kB, each written at both ends.
+: POOLED ( str -- ) {: dir:str :}
+   dir s" pool.prof" s" test/fixtures/memory-profile/pool.f" PRINTED {: moved:n :}
+   s" a take from an existing chunk moves no live asked bytes" T-LABEL  moved 0 T=
+   s" ARENA-PAGES:POOL-TAKE" s" MEMORY-PROFILE-POOL:KEEP" 7168 LEAF-HOLDS
+   s" the kept blocks' resident bytes are their taker's" T-LABEL
+   112 AT s" ARENA-PAGES:POOL-TAKE" s" MEMORY-PROFILE-POOL:KEEP" TAKEN-IN 7168 T=
+   112 AT s" the pool run's last snapshot sums to its Rss" SUMS ;
+
 \ The bytes of snapshot rec's recorded memory whose allocating word's name
 \ starts with prefix.
 : HELD-UNDER ( n str -- n ) {: rec:n prefix:str :}
@@ -478,7 +500,7 @@ $4000 constant COARSE
    CAP MEM-ALLOC-PTR >N BUF !
    s" memory-profile" FS:MKTEMP-DIR {: dir:str :}
    dir ENDS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir PEAKED
-   dir REPORTED  dir INDEXED  dir SPARSE  dir BLOCKED  dir REQUIRED  dir SMALL
+   dir REPORTED  dir INDEXED  dir SPARSE  dir BLOCKED  dir POOLED  dir REQUIRED  dir SMALL
    dir FS:REMOVE-TREE
    T-REPORT ;
 

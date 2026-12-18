@@ -1,9 +1,10 @@
 \ PROVIDED-XT:MEMORY-CELL: each mapping and heap primitive, called with the
 \ cell set, calls the cell's word once when it succeeds, with its kind,
 \ arguments and answer, a return address inside the word that called it and
-\ that word's frame, and never when it fails. Only engine code sets the
-\ cell, so the test stores its counting word there through a private cast, and
-\ clears it in the word that set it, before any other call can be counted.
+\ that word's frame, and never when it fails; so does block-note, which a pool
+\ block's take calls with its bytes and its give with 0. Only engine code sets
+\ the cell, so the test stores its counting word there through a private cast,
+\ and clears it in the word that set it, before any other call can be counted.
 require src/lib/test/assert.f
 require src/lib/memory.f
 require src/lib/allocator.f
@@ -47,6 +48,8 @@ variable ANSWER  variable RET  variable AT-FP
 : REALLOC-CALLER ( ^u8 -- ^u8 n )
    ARM  HEAP:ALLOCATOR swap 40 4000 ALLOC:RESIZE  DISARM ;
 : FREE-CALLER ( ^u8 -- ) ARM  HEAP:ALLOCATOR swap ALLOC:FREE  DISARM ;
+: TAKE-CALLER ( -- ^u8 ) ARM  100 ARENA-ALLOC-BYTES  DISARM ;
+: GIVE-CALLER ( ^u8 -- ) ARM  100 ARENA-UNMAP  DISARM ;
 
 \ Each fails, so calls nothing. A heap that gets 0 from calloc or realloc
 \ throws E-MEM-MAP.
@@ -91,6 +94,15 @@ $4000000000000000 constant HUGE
    g FREE-CALLER
    PROVIDED-XT:MEM-FREE g >N 0 0 0 s" FREE-BYTES" SEEN ;
 
+\ A block of 100 bytes, in the pool's of 128, given back first, so the armed
+\ take reuses it and maps no chunk.
+: POOL-CASES ( -- )
+   100 ARENA-ALLOC-BYTES 100 ARENA-UNMAP
+   TAKE-CALLER {: b:^ :}
+   PROVIDED-XT:MEM-BLOCK b >N 128 0 0 s" POOL-TAKE" SEEN
+   b GIVE-CALLER
+   PROVIDED-XT:MEM-BLOCK b >N 0 0 0 s" POOL-GIVE" SEEN ;
+
 : FAILED ( -- )
    MAP-ANON-0-CALLER 0 T<> drop  s" map-anon of 0 bytes" NONE
    MUNMAP-1-CALLER -1 T=  s" munmap answering -1" NONE
@@ -114,6 +126,7 @@ $4000000000000000 constant HUGE
    r MUNMAP-CALLER 0 T=
    PROVIDED-XT:MEM-MUNMAP r >N 8192 0 0 s" MUNMAP-CALLER" SEEN
    HEAP-CASES
+   POOL-CASES
    FAILED
    T-REPORT ;
 

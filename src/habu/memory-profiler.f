@@ -1,7 +1,7 @@
 \ memory-profiler.f - the memory profiler, package MEMORY-PROFILER: under
 \ `hb --memory-profile FILE` each successful map-anon, mmap, munmap, mremap,
-\ calloc, realloc and free is recorded with its caller chain into FILE, which a
-\ SIGKILL leaves as it was at the last event.
+\ calloc, realloc, free and block-note is recorded with its caller chain into
+\ FILE, which a SIGKILL leaves as it was at the last event.
 \
 \ FILE is a shared mapping of one sparse reservation, grown by ftruncate and
 \ never copied. A header comes first, records after it, each written whole
@@ -34,8 +34,8 @@
 \ The private index holds what the file does not, in tables of open addressing
 \ with linear probing, each in its own NORESERVE reservation and at most half
 \ full: return address to word, record ordinal to word, (parent, word) to
-\ node, and heap block to (bytes, node). An entry is its key cells, then its
-\ value cells, the last never 0 in a used entry; a node's entry is the node
+\ node, and heap block to (bytes, home, node). An entry is its key cells, then
+\ its value cells, the last never 0 in a used entry; a node's entry is the node
 \ alone, its key read from its record. A full table doubles into the
 \ reservation's next part, and its old part is mapped fresh, which frees its
 \ pages; a table emptied starts again at the reservation's start. A removed
@@ -43,6 +43,9 @@
 \ The spans: each live mapping's [start, start + asked bytes) and node, cut as
 \ the kernel cuts mappings, by munmap, mremap's source, and any new mapping laid
 \ over them. A realloc or mremap is a release and a new take by its caller.
+\ A block a word notes (block-note) is a heap block whose home is the node of
+\ the span holding it, 0 for a calloc block: while it lives its asked bytes
+\ move from the home to its node; a note of 0 bytes releases it.
 \
 \ Callers: the frame records' chain, on both machines. Every hooked primitive,
 \ the heap's included, passes the return address into the allocating word,
@@ -62,16 +65,18 @@
 \ given in order (the dictionary band, DATA below `here`, recorded spans, live
 \ heap blocks, the profile's own) while the mapping's Rss lasts, a span every
 \ page it touches and a heap block only its own bytes of each, so blocks that
-\ share a page are given it once; then the pages a forked child
-\ shares, which none of these counts: an anonymous mapping's smaps Shared_Clean
-\ and Shared_Dirty bytes, and in the code region and the DATA window, where
-\ smaps also counts the file pages another process maps, the present pages
-\ pagemap finds neither owned nor a file's; and the rest goes to the mapping's
-\ last container, so the containers sum to Rss exactly. A DYNAMIC-BUFFER's
-\ record names the span its base starts: the record is stamped DNAME-BUFFER and
-\ its code, given 0, pushes the base its head cell holds, its own. Any other
-\ span's pages, and a heap block's, are its node's and its leaf word's: a cell
-\ that holds a span's start may be a cursor or an old copy, never its owner.
+\ share a page are given it once, a homed block's taken from its home, whose
+\ span was given them, at most what the home holds; then the pages a forked
+\ child shares, which none of these counts: an anonymous mapping's smaps
+\ Shared_Clean and Shared_Dirty bytes, and in the code region and the DATA
+\ window, where smaps also counts the file pages another process maps, the
+\ present pages pagemap finds neither owned nor a file's; and the rest goes to
+\ the mapping's last container, so the containers sum to Rss exactly. A
+\ DYNAMIC-BUFFER's record names the span its base starts: the record is stamped
+\ DNAME-BUFFER and its code, given 0, pushes the base its head cell holds, its
+\ own. Any other span's pages, and a heap block's, are its node's and its leaf
+\ word's: a cell that holds a span's start may be a cursor or an old copy, never
+\ its owner.
 \
 \ The hook runs under one ticket lock; the thread holding it records none of
 \ its own calls. A rewind of code empties the return address and record
@@ -528,17 +533,29 @@ HB-TARGET-ARM64? [if]
    s  s len +  node SPAN-ADD
    node len LIVE+! ;
 
-\ A heap entry: the block, its asked bytes, its node.
+\ The node of the span holding address p, 0 for none.
+: SPAN-NODE ( n -- n ) {: p:n :}
+   SPANS @ 0 ?do
+      i SPAN >CELL @ p <=  p i SPAN CELL + >CELL @ <  and if
+         i SPAN 2 cells + >CELL @ unloop exit
+      then
+   loop 0 ;
+
+\ A heap entry: the block, its asked bytes, its home, its node.
 : HEAP-DROP ( n -- ) {: p:n :}
    p 0 HEAP FIND {: a:n :}
    a 0= if exit then
-   a 2 cells + >CELL @  a CELL + >CELL @ negate  LIVE+!
+   a CELL + >CELL @ {: bytes:n :}
+   a 2 cells + >CELL @ {: home:n :}
+   a 3 cells + >CELL @  bytes negate  LIVE+!
+   home 0<> if home bytes LIVE+! then
    HEAP a REMOVE ;
 
-: HEAP-ADD ( n n n -- ) {: p:n bytes:n node:n :}
+: HEAP-ADD ( n n n n -- ) {: p:n bytes:n home:n node:n :}
    p HEAP-DROP
    p 0 HEAP PUT {: a:n :}
-   bytes a CELL + >CELL !  node a 2 cells + >CELL !
+   bytes a CELL + >CELL !  home a 2 cells + >CELL !  node a 3 cells + >CELL !
+   home 0<> if home bytes negate LIVE+! then
    node bytes LIVE+! ;
 
 \ ---- snapshots ---------------------------------------------------------------
@@ -800,10 +817,13 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    begin dup N-PARENT + F-CELL @ dup 0<> while nip repeat drop
    N-WORD + F-CELL @ ;
 
+\ An entry brought to 0 is removed: its 0 last cell would read as empty.
 : RES+ ( n n -- ) {: node:n bytes:n :}
    bytes 0= if exit then
-   node 0 RES PUT RES VAL {: v:^ :}
-   v @ bytes + v ! ;
+   node 0 RES PUT {: a:n :}
+   a RES VAL {: v:^ :}
+   v @ bytes + v !
+   v @ 0= if RES a REMOVE then ;
 
 \ Span i's owned pages within [lo, hi): to its named table, else to its node.
 : SPAN-IN ( n n n -- ) {: lo:n hi:n i:n :}
@@ -828,13 +848,23 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    s s 1+ PAGES 0<> if s PAGE @ 1- and - then
    e 1- e PAGES 0<> if e negate PAGE @ 1- and - then ;
 
-\ Heap entry a's owned bytes within [lo, hi), to its node.
+\ Heap entry a's owned bytes within [lo, hi), to its node: from its home's
+\ resident bytes and container, at most what the home holds, else by GIVE.
 : BLOCK-IN ( n n n -- ) {: lo:n hi:n a:n :}
    HEAP a USED? 0= if exit then
    a >CELL @ {: p:n :}
-   p lo max  p a CELL + >CELL @ + hi min  BYTES-IN GIVE {: bytes:n :}
+   p lo max  p a CELL + >CELL @ + hi min  BYTES-IN {: in:n :}
+   in 0= if exit then
+   a 2 cells + >CELL @ {: home:n :}
+   home 0= if in GIVE else
+      home 0 RES FIND  dup 0<> if RES VAL @ then  in min
+   then {: bytes:n :}
    bytes 0= if exit then
-   a 2 cells + >CELL @ {: node:n :}
+   home 0<> if
+      home bytes negate RES+
+      bytes negate K-WORD  home LEAF  0 0 CON+
+   then
+   a 3 cells + >CELL @ {: node:n :}
    node bytes RES+
    bytes K-WORD  node LEAF  0 0 CON+ ;
 
@@ -1042,6 +1072,7 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    1 H-EVENTS F-CELL +!
    kind PROVIDED-XT:MEM-MUNMAP = if a0  a0 a1 PAGE-UP +  CUT exit then
    kind PROVIDED-XT:MEM-FREE = if a0 HEAP-DROP exit then
+   kind PROVIDED-XT:MEM-BLOCK =  a1 0=  and if a0 HEAP-DROP exit then
    kind PROVIDED-XT:MEM-REALLOC = if
       a0 HEAP-DROP  ans 0= if exit then
    then
@@ -1050,8 +1081,9 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    kind PROVIDED-XT:MEM-MAP-ANON = if ans a0 node MAPPED exit then
    kind PROVIDED-XT:MEM-MMAP = if ans a1 node MAPPED exit then
    kind PROVIDED-XT:MEM-MREMAP = if ans a2 node MAPPED exit then
-   kind PROVIDED-XT:MEM-CALLOC = if ans a0 a1 * node HEAP-ADD exit then
-   ans a1 node HEAP-ADD ;
+   kind PROVIDED-XT:MEM-CALLOC = if ans a0 a1 * 0 node HEAP-ADD exit then
+   kind PROVIDED-XT:MEM-BLOCK = if a0 a1 a0 SPAN-NODE node HEAP-ADD exit then
+   ans a1 0 node HEAP-ADD ;
 
 \ PROVIDED-XT:MEMORY-CELL's word.
 : HOOK ( n n n n n n n n n n -- )
@@ -1119,7 +1151,7 @@ public
    RGNS 0 PAGE @ ROOM RGN-CAP !
    SCAN-CHECK
    WBASE @ 0 $10000 ROOM TXT-CAP !
-   RETS 16 1 TABLE  ORDS 16 1 TABLE  KIDS 8 0 TABLE  HEAP 24 1 TABLE
+   RETS 16 1 TABLE  ORDS 16 1 TABLE  KIDS 8 0 TABLE  HEAP 32 1 TABLE
    RES 16 1 TABLE  TBL 24 1 TABLE
    H-BYTES H-USED F-CELL !
    MAGIC H-MAGIC F-CELL !
