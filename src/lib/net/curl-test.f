@@ -352,7 +352,9 @@ variable SAVED-LIMIT                    \ the soft limit the run started with
    here FFI:>CELL 7 and 8 swap - 7 and allot ;
 
 TEST-ALIGN8
-create SOCKET-CELL 8 allot              \ CURLINFO_ACTIVESOCKET's curl_socket_t
+\ CURLINFO_ACTIVESOCKET's curl_socket_t: a 64-bit SOCKET on Windows, a C
+\ int elsewhere.
+create SOCKET-CELL 8 allot
 create OPTION-VAL 8 allot               \ getsockopt's int
 create OPTION-LEN 8 allot               \ and its socklen_t
 variable ROOT-U
@@ -2267,8 +2269,9 @@ TASK:MIN-STACK TASK:TASK READY-TASK
 
 \ The socket of the handle's last connection while libcurl pools it, else -1.
 : ACTIVE-SOCKET ( CURL:handle -- n ) {: subject:CURL:handle :}
-   -1 SOCKET-CELL LE:U32!
+   -1 SOCKET-CELL LE:U64!
    subject CURL-TEST:EASY INFO-SOCKET SOCKET-CELL SOCKET-INFO 0 T=
+   HB-TARGET-WINDOWS? if SOCKET-CELL LE:U64@ exit then
    SOCKET-CELL LE:S32@ ;
 
 
