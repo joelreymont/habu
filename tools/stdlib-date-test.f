@@ -392,10 +392,29 @@ s" Sun Nov- 6 08:49:37 1994" DATE-HTTP-BAD
      some OF utc DATE-TIMESTAMP= ENDOF
    ;MATCH ;
 
+: DATE-INSTANT-MS= ( str str n -- )
+   {: s:str utc:str ms:n :}   \ s is ms past the second utc writes, PARSE-INSTANT's
+   s DATE:PARSE-INSTANT MATCH option
+     none OF false TTRUE ENDOF                        \ an unexpected NONE fails
+     some OF
+        {: second:n :}
+        second utc DATE-TIMESTAMP=
+        s DATE:PARSE-INSTANT-MS MATCH option
+          none OF false TTRUE ENDOF
+          some OF second 1000 * ms + T= ENDOF
+        ;MATCH
+     ENDOF
+   ;MATCH ;
+
 : DATE-INSTANT-BAD ( str -- )
-   DATE:PARSE-INSTANT MATCH option
+   {: s:str :}   \ both PARSE-INSTANT and PARSE-INSTANT-MS answer NONE
+   s DATE:PARSE-INSTANT MATCH option
      none OF true TTRUE ENDOF
      some OF drop false TTRUE ENDOF                   \ an unexpected SOME fails
+   ;MATCH
+   s DATE:PARSE-INSTANT-MS MATCH option
+     none OF true TTRUE ENDOF
+     some OF drop false TTRUE ENDOF
    ;MATCH ;
 
 s" 2026-10-02T14:31:00Z" s" 2026-10-02T14:31:00Z" DATE-INSTANT=
@@ -407,6 +426,12 @@ s" 2026-12-31T23:30:00-01" s" 2027-01-01T00:30:00Z" DATE-INSTANT=
 s" 2026-10-02T14:31:00+23:59" s" 2026-10-01T14:32:00Z" DATE-INSTANT=
 s" 2016-12-31T23:59:60Z" s" 2017-01-01T00:00:00Z" DATE-INSTANT=
 s" 1969-12-31T23:59:59Z" s" 1969-12-31T23:59:59Z" DATE-INSTANT=
+s" 2026-12-18T14:52:03.417Z" s" 2026-12-18T14:52:03Z" 417 DATE-INSTANT-MS=
+s" 2026-12-18T14:52:03.4Z" s" 2026-12-18T14:52:03Z" 400 DATE-INSTANT-MS=
+s" 2026-12-18T14:52:03.41799Z" s" 2026-12-18T14:52:03Z" 417 DATE-INSTANT-MS=
+s" 2026-12-18T14:52:03Z" s" 2026-12-18T14:52:03Z" 0 DATE-INSTANT-MS=
+s" 2026-12-18T14:52:03.05+02:00" s" 2026-12-18T12:52:03Z" 50 DATE-INSTANT-MS=
+s" 1969-12-31T23:59:59.5Z" s" 1969-12-31T23:59:59Z" 500 DATE-INSTANT-MS=
 s" " DATE-INSTANT-BAD
 s" 2026-10-02" DATE-INSTANT-BAD
 s" 2026-10-02T14:31:00" DATE-INSTANT-BAD

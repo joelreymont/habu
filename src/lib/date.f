@@ -10,9 +10,12 @@
 \ against the form, never the date; a leap second 60 reads as 59.
 \ RFC 850's two-digit year is the latest year whose timestamp exists and is
 \ no more than 50 calendar years after now.
-\ PARSE-INSTANT accepts YYYY-MM-DDTHH:MM:SS, an optional point and digits,
-\ which it drops, then Z or an offset +HH:MM, -HH:MM, +HH or -HH of hours 00-23
-\ and minutes 00-59; a second 60 is the next minute's first.
+\ PARSE-INSTANT-MS accepts YYYY-MM-DDTHH:MM:SS, an optional point and digits,
+\ then Z or an offset +HH:MM, -HH:MM, +HH or -HH of hours 00-23 and minutes
+\ 00-59; a second 60 is the next minute's first. Its milliseconds are the
+\ fraction's first three digits, fewer padded with zeros and later ones dropped,
+\ so the answer never passes the stated time. PARSE-INSTANT answers that
+\ instant floored to seconds.
 \ PARSE-FORMAT reads a whole text by a pattern, such as DD.MM.YYYY or
 \ MONTH D, YYYY. A pattern's parts, in capitals, are
 \   DD     a day of two digits       D      a day of one digit or two
@@ -125,6 +128,8 @@ private
 22 constant DATE-EASTER-MARCH-DAY       \ the earliest Easter Sunday, March 22
 60 constant DATE-SECONDS-MINUTE
 3600 constant DATE-SECONDS-HOUR
+1000 constant DATE-MS-SECOND
+3 constant DATE-MS-DIGITS
 public
 86400 constant SECONDS-DAY
 private
@@ -608,13 +613,18 @@ private
      some OF ENDOF
    ;MATCH ;
 
-: AFTER-FRACTION ( str -- str )
-   {: s:str :}   \ the text past a point and its digits; a point without digits stays
-   s s" ." STR:STARTS-WITH? 0= IF s exit THEN
+: FRACTION ( str -- n str )
+   {: s:str :}   \ the milliseconds of a point and digits, and the text past them;
+                 \ a point without digits stays
+   s s" ." STR:STARTS-WITH? 0= IF 0 s exit THEN
    1 begin
       dup s STR:LEN < IF s STR:DATA over + c@ DIGIT? ELSE false THEN
    while 1+ repeat {: end:n :}
-   end 1 = IF s ELSE s end AFTER THEN ;
+   end 1 = IF 0 s exit THEN
+   0 DATE-MS-DIGITS 0 ?do
+      DATE-BASE *  i 1+ end < IF s STR:DATA i 1+ + c@ DATE-ZERO - + THEN
+   loop
+   s end AFTER ;
 
 : OFFSET-SIZE ( str -- option<n> )
    {: s:str :}   \ SOME seconds of HH or HH:MM
@@ -636,8 +646,8 @@ private
    ;MATCH ;
 
 public
-: PARSE-INSTANT ( str -- option<n> )
-   {: s:str :}   \ SOME epoch seconds, NONE on text not in the header's form
+: PARSE-INSTANT-MS ( str -- option<n> )
+   {: s:str :}   \ SOME epoch milliseconds, NONE on text not in the header's form
    s STR:LEN DATE-Z-POS <= IF OPTION:NONE exit THEN
    s 0 DATE-Z-POS STR:SLICE 0 INSTANT-TEMPLATE TEMPLATE? 0= IF OPTION:NONE exit THEN
    s 0 LEN STR:SLICE PARSE-YMD MATCH option
@@ -648,15 +658,25 @@ public
           none OF OPTION:NONE ENDOF
           some OF
              {: second:n :}
-             s DATE-Z-POS AFTER AFTER-FRACTION OFFSET MATCH option
+             s DATE-Z-POS AFTER FRACTION {: ms:n rest:str :}
+             rest OFFSET MATCH option
                none OF OPTION:NONE ENDOF
                some OF
                   {: east:n :}
-                  days SECONDS-DAY * second + east - OPTION:SOME
+                  days SECONDS-DAY * second + east - DATE-MS-SECOND * ms + OPTION:SOME
                ENDOF
              ;MATCH
           ENDOF
         ;MATCH
+     ENDOF
+   ;MATCH ;
+
+: PARSE-INSTANT ( str -- option<n> )
+   PARSE-INSTANT-MS MATCH option   \ SOME epoch seconds
+     none OF OPTION:NONE ENDOF
+     some OF
+        {: ms:n :}
+        ms 0 < IF ms DATE-MS-SECOND 1- - ELSE ms THEN DATE-MS-SECOND / OPTION:SOME   \ floor
      ENDOF
    ;MATCH ;
 private
