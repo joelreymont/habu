@@ -1287,10 +1287,8 @@ ENUM course
 \ LEFT is set first, so an ACCEPT has either published its socket for this
 \ scan to close or finds LEFT and takes nothing, and a socket's handler call
 \ that ends after it closes and retires its slot (LEFT-OFF).
-\ SERVE registers this before the task's first AIO submission registers AIO's
-\ own cleanup, which therefore runs first: it has given back every record the
-\ task submitted, the timer's among them, and emptied WAITERS, so no ticket is
-\ left to take out of it and no timer is outstanding.
+\ AIO's cleanup, registered after this one at the task's first submission,
+\ runs first: no ticket is left in WAITERS and no timer outstanding.
 : CLEANUP ( -- )
    0 TIMER-DUE !
    LOCK TASK:GET
@@ -1328,7 +1326,6 @@ ENUM course
 \ socket: each handshake is then 503 until STOP and START. A halt passes the
 \ catch unreported.
 : SERVE ( -- )
-   [: CLEANUP ;] TASK:SELF TASK:AT-EXIT
    [: SERVING ;] catch {: code:n :}
    code 0= if exit then
    code REPORT-END
@@ -1732,7 +1729,10 @@ ENUM turn
    code 0= if construct run running RUN ! else RUN-IDLE RUN ! then ;
 
 
+\ CLEANUP is owed from activation, so a task that throws before SERVE still
+\ closes what ACCEPT opened, and a registration that fails fails START.
 : ACTIVATE-TASK ( -- )
+   [: CLEANUP ;] WS-TASK TASK:AT-EXIT
    [: SERVE ;] WS-TASK TASK:ACTIVATE ;
 
 

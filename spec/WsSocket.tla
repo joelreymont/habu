@@ -412,7 +412,7 @@ Start ==
     /\ UNCHANGED <<epoch, starts, stopPc, stopping, left, sawStop, passed,
                    cut, io, ioTo, slotVars, sockVars>>
 
-(* SET-UP and the task activated.                                          *)
+(* SET-UP, CLEANUP registered on the task and the task activated.         *)
 Launch ==
     /\ run = "starting"
     /\ run' = "running"
