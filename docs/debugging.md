@@ -465,7 +465,11 @@ outside a Habu tree finds no library sources, and the load is rejected
 `E-MISSING-SOURCE`; the tree's path enters the realpath cache's hash, about
 2.5K instructions of the Zen load, so engines compared share it),
 interleaved, check each run's exit status, and count a cycle difference only
-where it exceeds the spread between one engine's copies.
+where it exceeds the spread between one engine's copies. On spark each run of
+a copy falls in one of two L1I TLB states, about 45K or 40M `l1i_tlb_refill`
+on the Zen load, the second costing 75-85M cycles and sticking to the copy
+for later rounds: count `l1i_tlb_refill` with the cycles and compare engines
+within one state.
 
 A word's cost per call comes from exact counts (a counter build, or
 single-stepping it under gdb), never from its sampled share of
