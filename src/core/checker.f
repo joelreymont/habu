@@ -12200,10 +12200,11 @@ $10 constant LOST-INIT
    t TAG T-PARAM <> IF RES-FALSE EXIT THEN
    t HIDDEN-PARAM? 0= IF RES-FALSE EXIT THEN
    t PARAM>FAM STR-FAM = ;
-\ A str cell as its field: slot 0, the base, as ^u8; slot 1, the length, as n.
-: STR-CELL-SPLIT ( n -- n ) {: t:n :}
-   t HIDDEN-SLOT@ 0= IF CC-U8 MK-CON MK-PTR EXIT THEN
+\ A str's cell slot as its field: slot 0, the base, as ^u8; slot 1, the length, as n.
+: STR-SLOT ( n -- n )
+   0= IF CC-U8 MK-CON MK-PTR EXIT THEN
    CC-N MK-CON ;
+: STR-CELL-SPLIT ( n -- n ) HIDDEN-SLOT@ STR-SLOT ;
 
 \ A scheme over the split quotation; the scheme itself when it did not change.
 : SPLIT-FORALL ( n n n -- n ) {: t0:n f:n body:n :}
@@ -19990,15 +19991,21 @@ package CHECK
    THEN
    cell ;
 
+\ Hidden cell slot of folded value t; under split a str's cell as SPLIT-ROW splits it.
+: E-I-HIDDEN ( n n bool -- n ) {: t:n slot:n split:bool :}
+   split IF t T-RES PARAM>FAM STR-FAM = IF slot STR-SLOT EXIT THEN THEN
+   t slot MK-HIDDEN ;
 \ The pushes of row cell node in pool, whose type instantiated to t, top and
 \ lowest: a folded value's hidden cells, tag on top, else its one cell; a
-\ render's instance keeps a folded value as its one cell.
-: E-INST-CELL ( n ^u8 ^u8 -- n n ) {: t:n node:^ pool:^ :}
+\ render's instance keeps a folded value as its one cell. Under split each str
+\ cell is made as SPLIT-ROW splits it.
+: E-INST-CELL ( n ^u8 ^u8 bool -- n n ) {: t:n node:^ pool:^ split:bool :}
    pool USIGS =  EI-RENDERING @ 0=  and IF node EN-FOLDED? ELSE RES-FALSE THEN 0= IF
-      t 0 MK-PUSH  node pool TOP-CELL-LOAD  dup EXIT
+      t  split IF t T-RES STR-CELL? IF drop t T-RES STR-CELL-SPLIT THEN THEN
+      0 MK-PUSH  node pool TOP-CELL-LOAD  dup EXIT
    THEN
-   t 0 MK-HIDDEN 0 MK-PUSH {: low:n :}
-   low  node EN.C @ 1 - 1 ?do  t i MK-HIDDEN swap MK-PUSH  loop  low ;
+   t 0 split E-I-HIDDEN 0 MK-PUSH {: low:n :}
+   low  node EN.C @ 1 - 1 ?do  t i split E-I-HIDDEN swap MK-PUSH  loop  low ;
 
 \ The scope the record node at off in pool states for a block variable, 0 for another block.
 : E-BLOCK-SCOPE ( n ^u8 -- n ) {: off:n pool:^ :}
@@ -20015,7 +20022,9 @@ package CHECK
 
 \ EN-VAR's kind, mark, TVO and TVI writes go untrailed: they reach only a var E-I-TV minted, since
 \ a block variable OWNB-SHARE shares saves kind ANY with no marks; scope and linear go through the trail.
-: E-INST-FROM ( n ^u8 -- n ) {: off:n pool:^ :}
+\ split makes the row's own str cells as SPLIT-ROW splits them. A quotation's rows stay whole: its saved
+\ flows join the term made here, and SPLIT-ROW's split copy of that term joins none.
+: E-INST-FROM ( n ^u8 bool -- n ) {: off:n pool:^ split:bool :}
    off 0= if 0 exit then
    pool off + >r
    r@ EN.TAG @ case
@@ -20037,36 +20046,36 @@ package CHECK
          r@ EN.C @ 0 <> IF dup PAY NSCOPE! THEN   \ E-I-RV minted it after the reset; no trail mark opens since
          r> drop
       endof
-      EN-PTR of r@ EN.A @ pool RECURSE MK-PTR r> drop endof
+      EN-PTR of r@ EN.A @ pool RES-FALSE RECURSE MK-PTR r> drop endof
       EN-PUSH of
          \ A row's spine is a loop, so its length costs no depth.
-         r@ EN.A @ pool RECURSE r@ pool E-INST-CELL        \ ( head last )
-         r> EN.B @                                         \ ( head last next )
+         r@ EN.A @ pool RES-FALSE RECURSE r@ pool split E-INST-CELL     \ ( head last )
+         r> EN.B @                                                      \ ( head last next )
          BEGIN dup pool E-INST-PUSH? WHILE
             pool swap + >r
-            r@ EN.A @ pool RECURSE r@ pool E-INST-CELL     \ ( head last top low )
-            rot rot swap P-REST!                           \ ( head low )
-            r> EN.B @                                      \ ( head low next )
+            r@ EN.A @ pool RES-FALSE RECURSE r@ pool split E-INST-CELL  \ ( head last top low )
+            rot rot swap P-REST!                                        \ ( head low )
+            r> EN.B @                                                   \ ( head low next )
          REPEAT
-         pool RECURSE swap P-REST!                         \ ( head )
+         pool RES-FALSE RECURSE swap P-REST!                            \ ( head )
       endof
       EN-STALE of                                 \ EN.A 0: a cell lost to a live scope; EN.B: TOP-UNKNOWN
          pool TOP-READ-POOL? 0= IF
             s" checker: stale type outside interpret row" EXIT-STATUS:INTERNAL die
          THEN
          r@ EN.B @ 0 <> IF TOP-UNKNOWN @ ELSE
-            r@ EN.A @ dup 0= IF drop CC-N MK-CON ELSE pool RECURSE THEN MK-STALE
+            r@ EN.A @ dup 0= IF drop CC-N MK-CON ELSE pool RES-FALSE RECURSE THEN MK-STALE
          THEN r> drop
       endof
       EN-QUOT of
-         r@ EN.A @ pool RECURSE
-         r@ EN.B @ pool RECURSE
-         r@ EN.C @ pool RECURSE
-         r@ EN.D @ pool RECURSE
+         r@ EN.A @ pool RES-FALSE RECURSE
+         r@ EN.B @ pool RES-FALSE RECURSE
+         r@ EN.C @ pool RES-FALSE RECURSE
+         r@ EN.D @ pool RES-FALSE RECURSE
          MK-QUOT
          dup Q>FACTS r@ EN.E @ or over Q-FACTS!
          r@ EN.H @ over Q-LENT!
-         r@ EN.I @ pool RECURSE over Q-BLOCK!
+         r@ EN.I @ pool RES-FALSE RECURSE over Q-BLOCK!
          \ A saved cap is closed and the term fresh, so it is set untrailed. Another is seeded by the
          \ record's scope: a RECURSE instance shares the body's block, whose scope grows in the walk.
          r@ EN.F @ dup 0 <> IF over Q-CAP! ELSE
@@ -20076,9 +20085,9 @@ package CHECK
          r> drop
       endof
       EN-FORALL of
-         r@ EN.B @ pool RECURSE
-         r@ EN.C @ pool RECURSE
-         r@ EN.D @ r@ EN.A @ pool RECURSE MK-FORALL-IN r> drop
+         r@ EN.B @ pool RES-FALSE RECURSE
+         r@ EN.C @ pool RES-FALSE RECURSE
+         r@ EN.D @ r@ EN.A @ pool RES-FALSE RECURSE MK-FORALL-IN r> drop
       endof
       EN-BVAR of r@ EN.A @ MK-BVAR r> drop endof
       EN-ATOM of
@@ -20100,7 +20109,7 @@ package CHECK
             drop
             PARAM-SCR-N @                           \ reentrant scratch mark (base) on the data stack
             0 BEGIN dup argc < WHILE                \ data-stack index (RECURSE-safe)
-               dup cells run + pool + CELL-VIEW @ pool RECURSE PARAM-SCR+
+               dup cells run + pool + CELL-VIEW @ pool RES-FALSE RECURSE PARAM-SCR+
                1 +
             REPEAT drop
             np EN.E @ 0 <> IF s" " ELSE np pool E-I-STR THEN np EN.H @ MK-PARAM
@@ -20122,7 +20131,10 @@ package CHECK
       r> drop 0 swap
    endcase ;
 
-: E-INST ( n -- n ) USIGS E-INST-FROM ;
+: E-INST ( n -- n ) USIGS RES-FALSE E-INST-FROM ;
+\ E-INST of a row as SPLIT-MARKED gives it: its own str cells are made split, so only a str
+\ inside a term is left for SPLIT-ROW to rebuild.
+: E-INST-MARKED ( n -- n ) USIGS CHECKER-SPLIT-STR @ 0 <> E-INST-FROM SPLIT-MARKED ;
 
 \ --- linear kind: polarity-aware multiplicity of an applied effect ------------
 \ LVM-IN and LVM-OUT count each var id below the effect's E-TVN@ on their side.
@@ -20841,10 +20853,10 @@ variable CALL-DEAD
    h E-INST-RESET
    ATOMN @ {: mark:n :}
    h E-AKN@ 0 <> IF h E-DIN@ E-AK-BIND THEN
-   h E-DIN@ E-INST SPLIT-MARKED {: din:n :}
-   h E-DOUT@ E-INST SPLIT-MARKED {: dout:n :}
-   h E-RIN@ dup 0 <> IF E-INST THEN SPLIT-MARKED {: rin:n :}   \ offset 0 (no return row): E-INST gives 0
-   h E-ROUT@ dup 0 <> IF E-INST THEN SPLIT-MARKED {: rout:n :}
+   h E-DIN@ E-INST-MARKED {: din:n :}
+   h E-DOUT@ E-INST-MARKED {: dout:n :}
+   h E-RIN@ E-INST-MARKED {: rin:n :}   \ offset 0 (no return row): E-INST-FROM gives 0
+   h E-ROUT@ E-INST-MARKED {: rout:n :}
    mark din dout rin rout E-AK-LIST
    dout ROW-TAIL {: tail:n :}
    din ROW-TAIL {: base:n :}
@@ -20881,13 +20893,13 @@ variable CALL-DEAD
 : EFF-QUOT ( ^u8 -- n ) {: h:^ :}
    h E-INST-RESET
    h E-HASR@ 0 <> if
-      h E-DIN@ E-INST SPLIT-MARKED
-      h E-DOUT@ E-INST SPLIT-MARKED
-      h E-RIN@ E-INST SPLIT-MARKED
-      h E-ROUT@ E-INST SPLIT-MARKED
+      h E-DIN@ E-INST-MARKED
+      h E-DOUT@ E-INST-MARKED
+      h E-RIN@ E-INST-MARKED
+      h E-ROUT@ E-INST-MARKED
    else
-      h E-DIN@ E-INST SPLIT-MARKED
-      h E-DOUT@ E-INST SPLIT-MARKED
+      h E-DIN@ E-INST-MARKED
+      h E-DOUT@ E-INST-MARKED
       FRESH MK-ROW dup
    then
    MK-QUOT ;
@@ -30650,10 +30662,10 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    ATOMN @ {: mark:n :}
    h E-HASR@ {: hasr:n :}
    h E-AKN@ 0 <> IF h E-DIN@ E-AK-BIND THEN
-   h E-DIN@ E-INST SPLIT-MARKED {: din:n :}
-   h E-DOUT@ E-INST SPLIT-MARKED {: dout:n :}
-   h E-RIN@ dup 0 <> IF E-INST THEN SPLIT-MARKED {: rin:n :}   \ offset 0 (no return row): E-INST gives 0
-   h E-ROUT@ dup 0 <> IF E-INST THEN SPLIT-MARKED {: rout:n :}
+   h E-DIN@ E-INST-MARKED {: din:n :}
+   h E-DOUT@ E-INST-MARKED {: dout:n :}
+   h E-RIN@ E-INST-MARKED {: rin:n :}   \ offset 0 (no return row): E-INST-FROM gives 0
+   h E-ROUT@ E-INST-MARKED {: rout:n :}
    SELF-LINK-N @ {: first:n :}
    RECUR-INST-KEEP  din SELF-LINK-ROW
    SELF-LINK-N @ first > IF

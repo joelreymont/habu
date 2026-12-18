@@ -3874,7 +3874,7 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
    0 FAILB !  TOK-SPELL-U @ FAILE !
    TOP-ROW-TV @ TOP-ROW-RV @ E-INST-COUNTS  TOP-ROW-FLOWS @ EI-FLOWS !  -1 EI-TOP !
    TOP-ROW-OFF @ 0= IF BROW @ live TOP-ROW-PAD DCUR ! ELSE
-      TOP-ROW-OFF @ TOP-READ-P @ BYTE-VIEW E-INST-FROM
+      TOP-ROW-OFF @ TOP-READ-P @ BYTE-VIEW RES-FALSE E-INST-FROM
       dup ROW-SIZE {: last:n :}                  \ ( row cells )
       BEGIN dup live > WHILE
          over R-RES P>TYPE ROW-TERM-CELLS -  swap ROW-DROP-1 swap
@@ -3882,7 +3882,7 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
       row last  BROW @ live cells - TOP-ROW-PAD  TOP-ROW-REBASE DCUR !
    THEN
    TOP-RROW-OFF @ 0= IF EXIT THEN
-   TOP-RROW-OFF @ TOP-READ-P @ BYTE-VIEW E-INST-FROM {: rrow:n :}
+   TOP-RROW-OFF @ TOP-READ-P @ BYTE-VIEW RES-FALSE E-INST-FROM {: rrow:n :}
    rrow  rrow ROW-SIZE nip  RBROW @ TOP-ROW-REBASE RCUR ! ;
 
 \ A type the bytes give back as it is (E-COPY*, E-INST-FROM): a con, a pointer
