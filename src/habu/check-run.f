@@ -11,8 +11,8 @@
 \
 \   READ      the interpreter reads source
 \   RUN       a step's word runs
-\   OWN       a word the program loaded runs, or `catch` runs as a step, or a
-\             step inside either
+\   OWN       a word the program loaded runs, or `catch` or a word whose type
+\             states it defines nothing runs as a step, or a step inside one
 \   OWN-READ  the interpreter reads a source inside OWN
 \
 \ Every move between states is GO's. In LOOSE at RUN or OWN, and only there,
@@ -22,19 +22,22 @@
 \ is off, so a rejection throws and a word that catches it owns it, as in the
 \ load. The flag is on only at READ and RUN, and no routine the program loaded
 \ and no checker probe a program calls runs there: in a check each begins by
-\ reading the flag and, finding it on, runs itself through OWN-RUN. The
-\ definitions rejected, REJECTED, are the count; at OWN and OWN-READ the count
-\ as the outermost OWN began, OWN-AT.
+\ reading the flag and, finding it on, runs itself through OWN-RUN. The count,
+\ REJECTED, is the rejections recorded at READ and RUN that no mute dropped: a
+\ definition's, a top-level token's or a source's. At OWN and OWN-READ it is the
+\ count as the outermost OWN began, OWN-AT.
 \
 \   state           input                        next            count, status
 \   OFF             START                        EXACT READ
 \   EXACT, LOOSE    a step that may run:
 \     READ            a word the program loaded, OWN             OWN-AT := count
-\                     or `catch`
+\                     `catch`, or a word whose
+\                     type states no `renders`,
+\                     `creates` or `nominal`
 \     READ            another word               RUN
 \     OWN-READ        any word                   OWN
-\   EXACT, LOOSE    the step's run returns       the place it    the count as the
-\                                                left            run began, for OWN
+\   EXACT, LOOSE    the step's run returns or    the place it    the count as the
+\                   throws                       left            run began, for OWN
 \   EXACT, LOOSE    the step's run returns in    as above; each cell it left is
 \                   LOOSE                        unknown
 \   not OFF         a routine the program        OWN             OWN-AT := count
@@ -105,12 +108,14 @@
 \                   acts                                         process exits
 \                                                                with
 \   EXACT           `die`                        ENDED           70 if REJECTED,
+\                                                                with its count,
 \                                                                else the die's
 \   EXACT           a rejection's end            -               the load's
 \   LOOSE           `die`; a rejection's end at  ENDED           as a step only
 \                   RUN or OWN                                   whose run tells
 \   LOOSE           a rejection's end elsewhere  -               the load's
-\   EXACT, LOOSE    the program's end            ENDED READ      70 if REJECTED
+\   EXACT, LOOSE    the program's end            ENDED READ      70 if REJECTED,
+\                                                                with its count
 \
 \ Once a definition was rejected, no exit action the program added runs: START
 \ holds them, so the process's exit and RUN-NOW drop them, and the status is 70.
@@ -316,6 +321,9 @@ variable MARKS-CAP
    kept if false exit then
    facts CTL-PARSES CTL-READS-MORE or and 0= ;
 
+\ The facts of a word that may define words, a name or a nominal type.
+CTL-RENDERS CTL-CREATES or CTL-NOMINAL or constant DEFINES
+
 \ Whether word sym with facts may read text after its token: a `parses:` or
 \ `parses-through:` declaration, or a read its facts carry.
 : PARSES? ( n n -- bool ) {: sym:n facts:n :}
@@ -449,7 +457,6 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
       dup MULTI-ERR-BASE @ +  MULTI-ERR-BASE !  DROPPED @ +  DROPPED !
    then ;
 
-\ The definitions the load rejected.
 : REJECTED ( -- n )
    WHERE @ ALONE? if OWN-AT @ else COUNTED then ;
 
@@ -579,9 +586,8 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    t sym why s" a check does not run" t s" " s" " 0 STOPPED ;
 
 \ ---- a step's run and a source's reading ----------------------------------------
-\ Runs q, the step's word: its throw and MAY-RUN, ITSELF, or REJECTS for a run at
-\ RUN that kept a rejection. own: the program loaded it; last: no step follows;
-\ rest: what the reader rejects after it, as RUN-REST.
+\ Runs q, the step's word; own: the program loaded it; last: no step follows; rest:
+\ what the reader rejects after it, as RUN-REST. Answers its throw and verdict.
 : RUN-STEP ( [ -- ] bool bool n -- n n ) {: q own:bool last:bool rest:n :}
    WHERE @ COUNTED DROPPED @ {: back:n start:n outer:n :}
    RUN-TOKEN @ RUN-UNTOLD @ UNTOLD-TOKEN @ {: token:str untold:str at-untold:str :}
@@ -604,8 +610,9 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    counts  own STEP-RUNS @ 0<> or  and  UNTOLD$ STR:LEN 0<> and if
       UNTOLD$ RUN-UNTOLD !  step UNTOLD-TOKEN !
    then
-   back ALONE? own or if OWN else RUN then {: at:n :}
-   back ALONE? 0=  own and if start OWN-AT ! then
+   own  STEP-FACTS @ DEFINES and 0=  or {: mine:bool :}
+   back ALONE? mine or if OWN else RUN then {: at:n :}
+   back ALONE? 0=  mine and if start OWN-AT ! then
    0 DROPPED !
    STATE @ at GO
    q catch {: rc:n :}
@@ -613,7 +620,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    parses RUN-PARSES !  was-last RUN-LAST !  was-rest RUN-REST !  held RUN-HELD !
    was-outer RUN-OUTER !  was-base RUN-BASE !
    STATE @ back GO
-   own rc 0= and if REJECTION:TALLY start - MULTI-ERR-BASE ! then
+   mine if REJECTION:TALLY start - MULTI-ERR-BASE ! then
    DROPPED @ {: kept:n :}
    outer DROPPED !
    rc 0=  at RUN =  and  kept 0<> and if EXIT-STATUS:REJECTED REJECTS exit then
@@ -691,6 +698,14 @@ CAST: >ROUTINE ( n -- [ -- ] )
    ENDED WHERE @ GO  s" " EXIT-STATUS:SUCCESS die ;
 
 \ ---- the check's start and ends ------------------------------------------------
+\ Ends the process, status 70, with a record of how many rejections it counted.
+: REJECTED-END ( -- )
+   REJECTED {: n:n :}
+   s" E-CHECK-REJECTED" REJECTION:OPEN
+   s" the check ends after " SAY  n REJECTION:EMIT-U
+   n 1 = if s"  rejection" else s"  rejections" then SAY
+   EXIT-STATUS:REJECTED REJECTION:END ;
+
 \ Decides the status as the process exits; before FINISH only a `die` (the
 \ program's or an exit action's) or a rejection that ends the process calls it.
 : EXITING ( -- )
@@ -702,7 +717,7 @@ CAST: >ROUTINE ( n -- [ -- ] )
       endof
       EXACT of
          ENDED WHERE @ GO
-         REJECTED 0<> if  s" " EXIT-STATUS:REJECTED die  then
+         REJECTED 0<> if REJECTED-END then
       endof
    endcase ;
 

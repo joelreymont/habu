@@ -37,6 +37,7 @@ EXPORT SOURCE-ROOT:NAMED!
 EXPORT SOURCE-ROOT:NAMED-SPLIT
 EXPORT CHECK-RUN:START
 EXPORT CHECK-RUN:FINISH
+EXPORT CHECK-RUN:REJECTED-END
 
 $2D constant DASH
 $23 constant HASH
@@ -373,7 +374,7 @@ variable PROFILE-N
    q catch {: rc:n :}
    FINISH 0= if rc 0<> if rc throw then exit then
    rc 0 <  rc 255 >  or if rc ERROR:UNCAUGHT then
-   s" " EXIT-STATUS:REJECTED die ;
+   REJECTED-END ;
 
 : NO-PROGRAM ( -- )
    s" E-HB-USAGE" REJECTION:OPEN

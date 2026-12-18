@@ -64,7 +64,9 @@ create SPOT-BUF PATH-CAP allot
    s" x" SPOT$ FS:EXISTS?  s" y" SPOT$ FS:EXISTS? or  s" z" SPOT$ FS:EXISTS? or
    if s" a check acted outside the process" GE-FAIL then ;
 
-: RECORDS ( -- n ) GT-ERR$ s" error[" STR:COUNT-SUB ;
+\ The run's rejection records; the record counting them at the end is not one.
+: RECORDS ( -- n )
+   GT-ERR$ s" error[" STR:COUNT-SUB  GT-ERR$ s" error[E-CHECK-REJECTED]" STR:COUNT-SUB - ;
 
 \ The run's status and its first record's code and place, which follows lead;
 \ an empty code is no record at all.
@@ -268,6 +270,7 @@ create SPOT-BUF PATH-CAP allot
    \ H runs before `1 V !`.
    s" end-before.f" S\" require src/lib/at-exit.f\nvariable V\n: H ( -- ) V @ if s\" bye\" 0 die then ;\n' H AT-EXIT:ADD\n: BAD ( -- n ) 1 2 ;\n1 V !\n" PROGRAM
    s" E-MISMATCH" s" end-before.f:5:18" 70 CHECKS
+   S\" error[E-CHECK-REJECTED]: the check ends after 1 rejection\n" PROG$ GE-EXPECT-ERR-HAS
    \ Q's immediate ADDH adds H after BAD.
    s" end-imm.f" S\" require src/lib/at-exit.f\n: H ( -- ) s\" bye\" 0 die ;\n: ADDH ( -- ) ['] H AT-EXIT:ADD ; immediate\n: BAD ( -- n ) 1 2 ;\n: Q ( -- ) ADDH ;\n" PROGRAM
    s" E-MISMATCH" s" end-imm.f:4:18" 70 CHECKS
@@ -290,6 +293,7 @@ create SPOT-BUF PATH-CAP allot
    s" E-MISMATCH" s" now-in.f:4:18" 70 CHECKS
    s" now-before.f" S\" require src/lib/at-exit.f\nAT-EXIT:RUN-NOW\n: BAD ( -- n ) 1 2 ;\ns\" \" 5 die\n" PROGRAM
    s" E-MISMATCH" s" now-before.f:3:18" 70 CHECKS
+   S\" error[E-CHECK-REJECTED]: the check ends after 1 rejection\n" PROG$ GE-EXPECT-ERR-HAS
    \ H would die 0: BAD and W move `here`.
    s" end-moved.f" S\" require src/lib/at-exit.f\nvariable V0\n: H ( -- ) here NULL-PTR - V0 @ <> if s\" moved\" 0 die then ;\n' H AT-EXIT:ADD\nhere NULL-PTR - V0 !\n: BAD ( -- n ) 1 2 ;\nvariable W\n" PROGRAM
    s" E-MISMATCH" s" end-moved.f:6:18" 70 CHECKS ;
@@ -649,6 +653,22 @@ create SPOT-BUF PATH-CAP allot
    s" --load" RUN  s" E-MISMATCH" s" --> " s" <input>:1:18" 0 GIVES-AT
    3 RECORDS= ;
 
+\ A record a step that defines nothing writes is the program's, as in the load,
+\ whether the step returns or throws.
+: COUNTS ( -- )
+   s" keep.f" S\" require src/core/rejection.f\ns\" E-PROG\" REJECTION:OPEN  s\" the program says so\" REJECTION:EMIT-STR  REJECTION:KEEP\n" PROGRAM
+   s" --check" RUN  UNTOUCHED  0 PROG$ GE-EXPECT-RC
+   S\" error[E-PROG]: the program says so\n" PROG$ GE-EXPECT-ERR-HAS
+   1 RECORDS=
+   s" --load" RUN  0 PROG$ GE-EXPECT-RC
+   S\" error[E-PROG]: the program says so\n" PROG$ GE-EXPECT-ERR-HAS
+   1 RECORDS=
+   s" stop.f" S\" require src/core/rejection.f\ns\" E-PROG\" REJECTION:OPEN  s\" the program says so\" REJECTION:EMIT-STR  3 REJECTION:STOP\n" PROGRAM
+   s" --check" RUN  UNTOUCHED  3 PROG$ GE-EXPECT-RC
+   1 RECORDS=
+   s" --load" RUN  3 PROG$ GE-EXPECT-RC
+   1 RECORDS= ;
+
 public
 
 : MAIN ( -- )
@@ -656,7 +676,7 @@ public
    s" habu-check-run" GT-START
    s" sub" SPOT$ FS:MAKE-DIR
    STACKS EVALUATES EXPORTS DEFINERS WITHHELD STOPS-FIRST EXITS-HELD ACTING SETUP RUNNING UNKNOWN ENDINGS
-   RUN-RECORDS OWNED PROBED INHERITED
+   RUN-RECORDS OWNED PROBED COUNTS INHERITED
    GT-CLEANUP
    T-REPORT ;
 

@@ -871,7 +871,8 @@ forth.md: **Errors**, **Integer arithmetic**.
   what acts outside the process; naming or storing the program's acting code
   runs, and a run that enters it is skipped there, or after a rejected
   definition stops the check, status 70, with nothing after it checked:
-  status 0, or 70 for a rejected definition;
+  status 0, or 70 for rejected code, with `E-CHECK-REJECTED` counting its
+  rejections;
   the load's ending for a throw or `die` before a word was skipped;
   `E-CHECK-STOPPED`, status 1, at a skipped word with no rejection before it
   that reads text, runs as an immediate in a definition, or has more than
