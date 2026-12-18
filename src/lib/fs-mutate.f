@@ -488,10 +488,6 @@ private
    value 10 mod 48 + >U8 dst next SPAN:U8!
    next 1+ ;
 
-: PATH-COLLISION? ( str -- bool ) {: s:str :}
-   s EXISTS? if 0 0= exit then
-   s SYMLINK? ;
-
 \ A sibling's seed takes the digits of the largest nonnegative cell, its
 \ attempt those of the last attempt.
 -1 1 rshift U-DIGITS constant SEED-DIGITS
@@ -1166,18 +1162,13 @@ private
    seed attempt TEMP-DRAW dst off 1+ TEMP-DIGITS+ {: u:n :}
    dst u SPAN:TAKE SPAN:$ ;
 
-: TMP-COLLISION? ( str -- bool ) {: s:str :}
-   s PATH-COLLISION? ;
-
-\ Whether mkdir made the candidate: false when the name is taken, a dangling
-\ link included, so the next name is tried. Only EEXIST can mean a taken name,
-\ so only it is probed; any other failure throws E-FS-IO at once with mkdir's
-\ cause, and an EEXIST the probe finds no entry for throws with EEXIST.
+\ Whether mkdir made the candidate: false when the name is taken, by an
+\ entry or a dangling link, even one gone since, so the next name is tried;
+\ any other failure throws E-FS-IO with mkdir's cause.
 : MKDIR-CANDIDATE? ( str -- bool ) {: s:str :}
    s >PATHZ MODE-PRIVATE-DIR OS-FILE:MKDIR 0= if 0 0= exit then
-   ERRNO EEXIST <> if s" make the directory" s ERRNO E-FS-IO CANNOT-STOP then
-   s TMP-COLLISION? if 0 0= 0= exit then
-   s" make the directory" s EEXIST E-FS-IO CANNOT-STOP ;
+   ERRNO EEXIST = if 0 0= 0= exit then
+   s" make the directory" s ERRNO E-FS-IO CANNOT-STOP ;
 
 : MKTEMP-DIR-SEED ( str str n -- str ) {: base:str prefix:str seed :}
    0 begin dup TMP-RETRIES < while
