@@ -2275,9 +2275,9 @@ variable DO-N                       \ the open levels
 
 \ Past the close of entry k's case or MATCH the fallthrough is dead when neither
 \ its default arm (live) nor any arm's end arrives live, as past a `then` both
-\ of whose arms are dead; only where the emitter keeps TAILS-BY-PATH.
+\ of whose arms are dead.
 : CLOSE-ARMS ( bool n -- ) {: live:bool k:n :}
-   live  k CS-ARRIVED @ or  EMIT-TAILS-BY-PATH? 0= or  if exit then
+   live  k CS-ARRIVED @ or  if exit then
    1 DEAD ! ;
 
 \ The next arm starts with this arm's mismatch facts (a MATCH's last arm has none); a dead
@@ -2459,10 +2459,9 @@ EXPORT CHECKER-TAPE:K-OPERAND
    -1 ;
 
 \ Whether every token after token t on its path to the unit's end emits
-\ nothing; where the emitter keeps no TAILS-BY-PATH, whether t is the unit's last.
+\ nothing.
 : LAST? ( n -- bool )
-   1+  EMIT-TAILS-BY-PATH? 0= if END-AT? exit then
-   begin dup END-AT? 0= while
+   1+ begin dup END-AT? 0= while
       QUIET-NEXT  dup 0< if drop false exit then
    repeat drop true ;
 

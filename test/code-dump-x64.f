@@ -6,7 +6,9 @@ require test/gate-common.f
 require src/arch/x86-64/disasm.f
 require src/habu/boot-cells.f
 require src/habu/code-bytes.f
+require src/compiler/native/dict.f
 require src/lib/fmt.f
+require tools/code-dump-x64.f
 require tools/code-dump-core.f
 require src/lib/test/runner.f
 
@@ -93,6 +95,14 @@ DYNAMIC-BUFFER DUMP-DB n
    drop dup atomic@ over atomic!
    1 over atomic-add drop
    0 1 rot atomic-cas ;
+: MAG ( n -- n ) dup 0< if negate then ; keep-call
+: MAG-ARMS ( n n -- n ) 0< if MAG else 1+ MAG then ;
+: MAG-EXIT ( n n -- n ) 0< if MAG exit then 1+ ;
+: MAG-MATCH ( option<n> -- n ) MATCH option none OF 42 MAG ENDOF some OF MAG ENDOF ;MATCH ;
+: OPT-EXIT ( option<n> -- n ) MATCH option none OF 42 exit ENDOF some OF 1+ exit ENDOF ;MATCH ;
+: NUL-EXIT ( nullable<n> -- n ) MATCH nullable none OF 5 exit ENDOF some OF @ exit ENDOF ;MATCH ;
+: CASE-EXIT ( n -- n ) case 0 of 7 exit endof 1 of 8 exit endof drop 9 exit endcase ;
+TYPED-VARIABLE NUL-CELL n
 private
 
 : CHECK-MEM ( -- )
@@ -242,6 +252,50 @@ variable REG-MOVES
    GT-OUT$ 10 [: COUNT-MOVE ;] STR:EACH-SPLIT
    REG-MOVES @ 0 <> if what GE-FAIL then ;
 
+\ The record of the word named s, which the test defines, and its units.
+: UNITS-OF ( str -- ^n n ) {: s:str :}
+   s XREF-FIND MATCH nullable
+      none OF s" code-dump-x64: a word the test defines is missing" EXIT-STATUS:FAILURE die ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
+   rec NDICT:UNITS-AT {: u:n :}
+   u NDICT:UNIT-SHAPE or 0= if
+      s" code-dump-x64: a word the test defines has no entry unit" EXIT-STATUS:FAILURE die
+   then
+   rec u ;
+
+\ The body unit of the word named s decoded: the unit its entry unit enters
+\ with the top cells in registers.
+: DUMP-BODY ( str -- )
+   UNITS-OF {: rec:^ u:n :}
+   u 0 NDICT:UNIT-START {: at:n :}
+   u NDICT:UNITS-MORE 1 > if u 1 NDICT:UNIT-START else rec XREF-START rec XREF-CODE-BYTES + then
+   {: stop:n :}
+   at  stop at -  CODE-BYTES:AT {: code:str :}
+   0 begin dup code STR:LEN < while
+      {: off:n :}
+      at off + FMT:.INT s" : " type
+      code STR:DATA off +  code STR:LEN off -  >str  at off +  DUMP-DECODE:STEP cr
+      off +
+   repeat drop ;
+
+32 constant JMP-CAP
+create JMP-TEXT JMP-CAP allot
+
+\ The decoder's line for a jump to the body unit of the word named s, where a
+\ tail branch lands: every word's code starts with a jump to its own body, so
+\ only the callee's address tells a tail branch.
+: JMP-TO ( str -- str )
+   UNITS-OF nip 0 NDICT:UNIT-START {: at:n :}
+   SB-RESET  s" jmp 0x" SB-APPEND  at FMT:SB-HEX  s\" \n" SB-APPEND  SB$ {: t:str :}
+   t STR:LEN JMP-CAP min {: len:n :}
+   len 0 ?do  t STR:DATA i + c@ STR:ASCII-LOWER  JMP-TEXT i + c!  loop
+   JMP-TEXT len >str ;
+
+\ The dump holds want exactly n times.
+: OUT-COUNT ( str n str -- ) {: want:str n:n label:str :}
+   GT-OUT$ want STR:COUNT-SUB n <> if label GE-FAIL then ;
+
 \ The code of the word named s, which the test defines.
 : START-OF ( str -- n )
    XREF-FIND MATCH nullable
@@ -257,7 +311,7 @@ variable REG-MOVES
    [: s" DUMP-EARLY" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
    s" 0x9" s" instructions after early return" GE-EXPECT-OUT-HAS
    [: s" DUMP-TAIL-WRAP" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
-   s" jmp" s" complete tail branch" GE-EXPECT-OUT-HAS
+   s" CODE-DUMP-X64-TEST:DUMP-TAIL" JMP-TO s" complete tail branch" GE-EXPECT-OUT-HAS
    [: s" CODE-DUMP-X64-ALIAS:DUMP-IMM" START-OF CODE-DUMP:DECODE ;]
       GE-CAPTURE-ACTION
    s" mov" s" exported alias shares the original code" GE-EXPECT-OUT-HAS
@@ -288,6 +342,47 @@ variable REG-MOVES
    s" sar" s" literal divisor in a loop shifts" GE-EXPECT-OUT-HAS
    s" [rsp" s" literal divisor in a loop keeps its local in a register"
    GE-EXPECT-OUT-LACKS ;
+
+\ A call nothing follows on its path is a tail branch, inside an arm too: an
+\ arm ending at `else`, `then` or `exit` makes no call, and a word whose only
+\ calls are tail branches makes no frame.
+: CHECK-TAIL-BY-PATH ( -- )
+   -5 -1 MAG-ARMS 5 T=  -5 1 MAG-ARMS 4 T=
+   -5 -1 MAG-EXIT 5 T=  -5 1 MAG-EXIT -4 T=
+   [: s" CODE-DUMP-X64-TEST:MAG-ARMS" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" tail calls in both arms" GE-EXPECT-OK
+   s" CODE-DUMP-X64-TEST:MAG" JMP-TO 2 s" tail calls in both arms branch to the callee" OUT-COUNT
+   s" call" s" tail calls in both arms make no call" GE-EXPECT-OUT-LACKS
+   s" rbp" s" tail calls in both arms make no frame" GE-EXPECT-OUT-LACKS
+   [: s" CODE-DUMP-X64-TEST:MAG-EXIT" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" tail call before exit" GE-EXPECT-OK
+   s" CODE-DUMP-X64-TEST:MAG" JMP-TO 1 s" tail call before exit branches to the callee" OUT-COUNT
+   s" call" s" tail call before exit makes no call" GE-EXPECT-OUT-LACKS
+   s" ret" 1 s" tail call before exit leaves one return" OUT-COUNT ;
+
+\ A case or MATCH none of whose arms ends live is followed by no return: one
+\ whose arms all tail-call returns nowhere, and one whose arms all `exit` once
+\ per arm.
+: CHECK-DEAD-CLOSE ( -- )
+   OPTION:NONE MAG-MATCH 42 T=  -5 OPTION:SOME MAG-MATCH 5 T=
+   OPTION:NONE OPT-EXIT 42 T=  6 OPTION:SOME OPT-EXIT 7 T=
+   11 NUL-CELL !
+   NULLABLE:NONE NUL-EXIT 5 T=  NUL-CELL NULLABLE:SOME NUL-EXIT 11 T=
+   0 CASE-EXIT 7 T=  1 CASE-EXIT 8 T=  2 CASE-EXIT 9 T=
+   [: s" CODE-DUMP-X64-TEST:MAG-MATCH" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" MATCH arms tail-call" GE-EXPECT-OK
+   s" CODE-DUMP-X64-TEST:MAG" JMP-TO 2 s" MATCH arms tail-call the callee" OUT-COUNT
+   s" call" s" MATCH arms tail-call and make no call" GE-EXPECT-OUT-LACKS
+   s" ret" 0 s" MATCH arms tail-call and leave no return" OUT-COUNT
+   [: s" CODE-DUMP-X64-TEST:OPT-EXIT" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" MATCH arms exit" GE-EXPECT-OK
+   s" ret" 2 s" MATCH arms exit, one return each" OUT-COUNT
+   [: s" CODE-DUMP-X64-TEST:NUL-EXIT" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" niche MATCH arms exit" GE-EXPECT-OK
+   s" ret" 2 s" niche MATCH arms exit, one return each" OUT-COUNT
+   [: s" CODE-DUMP-X64-TEST:CASE-EXIT" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" case arms exit" GE-EXPECT-OK
+   s" ret" 3 s" case arms exit, one return each" OUT-COUNT ;
 
 \ A kernel record lies in the engine's text, below dbase@.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}
@@ -343,7 +438,7 @@ public
    GE-HB-RESET
    CHECK-MEM CHECK-MEM-WIDTH CHECK-FP CHECK-PREFIX CHECK-IMM CHECK-CONTROL
    CHECK-REJECTIONS CHECK-LIVE CHECK-ELEMENTS CHECK-ABS CHECK-ATOMICS
-   CHECK-LIT-DIVISOR CHECK-RECORDS
+   CHECK-LIT-DIVISOR CHECK-TAIL-BY-PATH CHECK-DEAD-CLOSE CHECK-RECORDS
    GT-CLEANUP
    T-REPORT ;
 ;package

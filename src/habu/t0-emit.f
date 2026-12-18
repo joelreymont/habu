@@ -556,11 +556,6 @@ ARCHES TYPED-BUFFER HEADS-KEEP-FLOATS bool
 ARCHES TYPED-BUFFER REPLAYS-FLAG bool
 : EMIT-REPLAYS-FLAG? ( -- bool ) CUR @ REPLAYS-FLAG @ ;
 
-\ Whether a call nothing follows on its path is a tail branch, not only one
-\ ending its unit (src/habu/t0.f LAST?); only targets whose suites ran with it set it.
-ARCHES TYPED-BUFFER TAILS-BY-PATH bool
-: EMIT-TAILS-BY-PATH? ( -- bool ) CUR @ TAILS-BY-PATH @ ;
-
 : EMIT-CALL-STEPS? ( -- bool ) CUR-ARCH @ NEMIT:CALL-STEPS? ;
 
 \ Up is the data stack's growth, whichever way a target lays it out. EMIT-SPILL, EMIT-SPILL-LIT and EMIT-FILL address the

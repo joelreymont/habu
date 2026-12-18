@@ -327,18 +327,18 @@ variable ERR-U
    SB$ SAYS ;
 
 \ BIG-RESERVE is named past GROW, whose call to ENLARGE in a MATCH arm is a
-\ jump; GROW-HEAP's via ends at HEAP:FILL, whose quotation calls RESIZE-BYTES
-\ to pass its cells in registers. On x86-64 GROW's call keeps a frame until
-\ dot habu-ungate-the-call-789e788d, and FILL's quotation is a jump until dot
-\ habu-pass-stack-cells-d2f481eb.
-HB-TARGET-X86-64? 0= [if]
+\ jump.
 : SAYS-GROWER ( -- )
    s\"   DYNAMIC-STORAGE:ENLARGE\n          4194304  MEMORY-PROFILE-TAKES:BIG-RESERVE\n" SAYS ;
+
+\ GROW-HEAP's via ends at HEAP:FILL, whose quotation calls RESIZE-BYTES to pass
+\ its cells in registers. On x86-64 FILL's quotation is a jump until dot
+\ habu-pass-stack-cells-d2f481eb.
+HB-TARGET-X86-64? 0= [if]
 : SAYS-FILL ( -- )
    s" 700  MEMORY-PROFILE-TAKES:GROW-HEAP via ALLOC:RESIZE HEAP:FILL" SAYS ;
 [then]
 HB-TARGET-X86-64? [if]
-: SAYS-GROWER ( -- ) ;
 : SAYS-FILL ( -- ) ;
 [then]
 
