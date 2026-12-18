@@ -2,7 +2,7 @@
 \ each definition, and the effect store and records the compiler reads.
 \
 \ Arenas: owners decide the lifetime. Scratch resets to its boot buffer or
-\ grows into a fresh mapping and gives the old one back. No process-local mmap
+\ grows into fresh memory and gives the old back. No process-local mmap
 \ address may enter an image. Growth is geometric, so a store is copied
 \ O(log n) times per load.
 \
@@ -465,8 +465,8 @@
 \ at its bucket head), anything else rebuilds from SYMS. The table is sized by
 \ SYM-CAP and is rehashed at a new cap on the next lookup. A
 \ per-symbol cell (HT-PRX) holds the first active PES slot+1, 0 for none:
-\ PRIM-ADD and PE-TRUNCATE keep it exact, and a dropped mapping rebuilds it
-\ from PES. Snapshot prepare drops the mapping; a restored image rebuilds lazily.
+\ PRIM-ADD and PE-TRUNCATE keep it exact, and a dropped table rebuilds it
+\ from PES. Snapshot prepare drops the table; a restored image rebuilds lazily.
 \
 \ The interpret row: CHECKER-TOP-SAVE and CHECKER-TOP-LOAD copy it with the
 \ same node copier as stored effects, but into two process-owned buffers instead
@@ -1101,6 +1101,7 @@ global
 4 constant TAG-SHIFT
 private
 $F constant TAG-MASK
+EXPORT ARENA-PAGES:ARENA-ALLOC-BYTES-FOR
 EXPORT ARENA-PAGES:ARENA-BYTES-GROW
 \ Trusted checker internals below are confined to typed views and nulls over
 \ checker arenas and one raw effect query.
@@ -1116,7 +1117,7 @@ EXPORT CHECK:REG-GROW1
 \ Grows a store whose boot buffer lies in DATA, so it holds numbers and no
 \ address. One in an open build's space is the program's: it grows there at
 \ `here`, so the linker writes it with the file that grew it. Any other grows
-\ into fresh pages (REG-GROW1), which a written program cannot name.
+\ into fresh memory (REG-GROW1), which a written program cannot name.
 : GROW ( ^^u8 n n -- ) {: pv:^ ob:n nb:n :}
    data-base BOOT:IMAGE-BASE-CELL + @ {: image:n :}
    pv @ PTR>N {: at:n :}
@@ -1132,7 +1133,7 @@ package CHECK
 : ARENA-ENTRIES-ENSURE ( ^^a ^n n n -- )
    {: pv:^ capv:^ need:n width:n :}
    need capv @ <= IF EXIT THEN
-   need capv @ 2 * max 64 max {: nc:n :}
+   need capv @ 2 * max 8 max {: nc:n :}
    pv capv @ width * cells nc width * cells REG-GROW1
    nc capv ! ;
 
@@ -1204,12 +1205,13 @@ EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
 EXPORT POINTER-STORAGE:PERSISTED-OPTION-CELL
 
 \ TVT, RVT and the VRC, VRI, EC and EI planes store logical values plus one:
-\ zero means UNBOUND, so a fresh mapping reads unbound and a grow fills nothing.
+\ zero means UNBOUND, so fresh memory reads unbound and a grow fills nothing.
 \ A saved program starts with none: the planes and TV-CAP are scratch, so
-\ TV-ENSURE maps the arena on first use.
-1280 constant MAXTV-INIT
+\ TV-ENSURE takes the arena on first use.
+8 constant MAXTV-INIT
 31 constant TV-PLANES
-$7FFFFFFFFFFFFFFF TV-PLANES CELL * / constant TV-MAX-CAP
+8 constant LINE-CELLS            \ cells in a 64-byte cache line
+$7FFFFFFFFFFFFFFF TV-PLANES CELL * / 2 LINE-CELLS * - constant TV-MAX-CAP
 variable TV-CAP   TV-CAP scratch-cell-mark   0 TV-CAP !
 : MAXTV ( -- n ) TV-CAP @ ;
 
@@ -1251,13 +1253,13 @@ TABLE-BASE TVL-P  TABLE-BASE RVL-P
 \ entry's var is minted, so the scan reads it with no TV-READY.
 TABLE-BASE LTNT-SEEN-P
 
-: TV-BYTES ( n -- n ) TV-PLANES * cells ;
+\ A plane spans an odd number of cache lines, so a var's cells, one per plane,
+\ fall in distinct cache sets at every capacity.
+: TV-STRIDE ( n -- n )
+   LINE-CELLS 1 - + LINE-CELLS /  dup 1 and 0= IF 1 + THEN  LINE-CELLS * ;
+: TV-BYTES ( n -- n ) TV-STRIDE TV-PLANES * cells ;
 : TV-PLANE ( ^a n n -- ^a ) {: base:^ cap:n plane:n :}
-   base plane cap * cells + ;
-
-: TV-UNMAP-RC ( ^a n -- n ) {: base:^ cap:n :}
-   cap 0= IF 0 EXIT THEN
-   base cap TV-BYTES munmap ;
+   base plane cap TV-STRIDE * cells + ;
 
 : TV-COPY-AT ( n ^a ^a n n -- )
    {: plane:n old:^ next:^ oc:n nc:n :}
@@ -1307,12 +1309,7 @@ TABLE-BASE LTNT-SEEN-P
          1 +
       REPEAT drop
    THEN
-   TVT-P @ oc TV-UNMAP-RC 0 <> IF
-      next nc TV-UNMAP-RC 0 <> IF
-         s" checker: typevar cleanup munmap failed" EXIT-STATUS:SYSTEM die
-      THEN
-      s" checker: typevar munmap failed" EXIT-STATUS:SYSTEM die
-   THEN
+   TVT-P @ oc TV-BYTES ARENA-UNMAP
    next nc TV-PUBLISH ;
 
 : TV-ENSURE ( n -- ) {: need:n :}
@@ -1565,7 +1562,7 @@ MEM-MARK RAW-CELL or constant KIND-MARKS
    loop
    TVK-ANY ;
 
-1024 constant MAXPTR-INIT
+64 constant MAXPTR-INIT
 SCRATCH{
 variable PTRN   TABLE-BASE PTRA-P   variable PTR-CAP
 \ By a pointer's, stale cell's or param's tag, two cells per term of that tag: the stamp its type
@@ -1600,7 +1597,7 @@ TAG-MASK 1 + TABLE-BASES KEY-BASES
 \ A stale row (MK-STALE-ROW) wraps a caught window's open tail, or the whole
 \ output row, cells included, of a body whose rows end in two tails (RSCATCH);
 \ STLC holds the catch whose success arm gives it back, 0 for a stale cell.
-1024 constant MAXSTALE-INIT
+64 constant MAXSTALE-INIT
 SCRATCH{
 variable STLN   TABLE-BASE STLA-P   TABLE-BASE STLC-P   variable STL-CAP
 }SCRATCH
@@ -1646,7 +1643,7 @@ global
 private
 14 constant DW-MAYJOIN       \ a join or end of a path on which only the run can tell a call returns
 
-256 constant MAXQE-INIT
+64 constant MAXQE-INIT
 SCRATCH{
 variable QEN
 TABLE-BASE QEA-P   TABLE-BASE QXDA-P   TABLE-BASE QXRA-P
@@ -1735,7 +1732,7 @@ variable QE-CAP
 
 \ Unification trail: one entry (id << 4 | tag) per binding, compression link, provenance,
 \ kind or scope raise, run record, left call, due pair, or quotation's facts.
-4096 constant TRAIL-INIT
+64 constant TRAIL-INIT
 SCRATCH{
 TABLE-BASE TRAIL-P   variable TRAIL-CAP   variable TRAIL-N
 TABLE-BASE TRAIL-OLD-P   \ by trail index: the value a kind, scope, link or provenance entry replaced; for a TVT entry, the TVT-AT stamp it replaced
@@ -2115,7 +2112,7 @@ variable ENTRIES-PENDING   -1 ENTRIES-PENDING !
 \ Taint entries, reset by NEW: a var copied, dropped, bound to a local or moved
 \ through memory while polymorphic, its token and its reason; a trial taken
 \ back drops those it appended.
-4096 constant LTNT-INIT
+64 constant LTNT-INIT
 4 constant LTNT-WIDTH
 SCRATCH{
 TABLE-BASE LTNT-P   variable LTNT-CAP   variable LTNT-N
@@ -2145,7 +2142,7 @@ variable HOLD-BASE   variable HOLD-I-BASE
 : COMPRESS? ( -- bool ) TRIAL-DEPTH @ HOLD-N @ or 0= ;
 variable TCMP                            \ path-compression walk cursor
 
-\ FRESH maps the tables before it hands out a var id, so reading a link
+\ FRESH takes the tables before it hands out a var id, so reading a link
 \ needs no TV-READY.
 : TV-LINK ( n -- n ) cells TVT-P @ + @ ;
 : RV-LINK ( n -- n ) cells RVT-P @ + @ ;
@@ -2158,9 +2155,8 @@ variable FV   0 FV !   \ the next var id FRESH hands out
 
 
 \ An id at or above FV keeps the cells its last var left until FRESH mints it
-\ again: nothing may read one. The planes share TV-PUBLISH's one mapping, plane
-\ p at p TV-CAP cells past TVT, so one address steps from plane to plane.
-: TV-MINT ( n -- ) cells TVT-P @ + TV-CAP @ cells {: a:^ s:n :}
+\ again: nothing may read one. s steps a plane, RVT's distance from TVT.
+: TV-MINT ( n -- ) cells TVT-P @ + RVT-P @ TVT-P @ - {: a:^ s:n :}
    0 a !                    \ 0 TVT
    a s +      0 over !      \ 1 RVT
    s 8 * + s +  0 over !    \ 10 TVK
@@ -2548,11 +2544,11 @@ ATOMA-BOOT ATOMA-P !   ATOMU-BOOT ATOMU-P !   ATOMK-BOOT ATOMK-P !   MAXATOM-INI
 : ATOM>U ( n -- n ) PAY cells ATOMU + @ ;
 : ATOM>K ( n -- n ) PAY cells ATOMK + @ ;
 
-512 constant MAXPARAM-INIT
+64 constant MAXPARAM-INIT
 \ PARGP is the flat per-param arg pool: each param term stores its args as the
 \ run [PARAMOFF[p], PARAMOFF[p]+argc), so any arity fits. Cells hold term codes
 \ (pointer-free), so a grow is a byte copy; it resets in NEW with PARAMN.
-2048 constant PARG-INIT
+64 constant PARG-INIT
 \ PARAM-SCR is the reentrant parse and replay scratch: it holds the args pushed
 \ across all open nesting levels, so its depth is a nesting peak, not an arity.
 32 constant PARAM-SCR-INIT
@@ -3049,7 +3045,7 @@ UK-EXACT UNIFY-KIND !
    PARAMN @ TAG-SHIFT lshift T-PARAM or
    PARAMN @ 1 + PARAMN ! ;
 
-4096 constant MAXPUSH-INIT     \ push records
+64 constant MAXPUSH-INIT       \ push records
 $7FFFFFFFFFFFFFFF 32 / constant MAXPUSH
 SCRATCH{
 variable SPN   TABLE-BASE SPA-P   variable SPA-CAP
@@ -3058,7 +3054,7 @@ variable ROWSEEN-GEN   \ even; a ROW-MEET walk stamps its two chains GEN and GEN
 }SCRATCH
 : SPA ( -- ^n ) SPA-P @ ;
 
-\ Every nonnull SPA base is a fresh mapping. Terms carry indices;
+\ Every nonnull SPA base is an arena block outside DATA. Terms carry indices;
 \ growth preserves the full capacity, including entries saved by a trial.
 : SPA-ENSURE ( n -- ) {: need:n :}
    need SPA-CAP @ <= IF exit THEN
@@ -3097,7 +3093,7 @@ variable ROWSEEN-GEN   \ even; a ROW-MEET walk stamps its two chains GEN and GEN
 
 \ Value facts are private to one CHECK. A push holds an immutable proof handle
 \ and independent lost lineage; neither is a type term or an effect field.
-256 constant CP-INIT
+64 constant CP-INIT
 SCRATCH{
 TABLE-BASE CP-P   variable CP-CAP   variable CATCH-PF-N
 variable CATCH-N  variable FACTS
@@ -10456,11 +10452,11 @@ TABLE-BASE ROWMAP-P   variable ROWMAP-CAP   \ a row name's slot (SIG-ROW-SLOT)
 variable ROWMAP-HW   \ one past the highest slot written since the reset
 }SCRATCH
 \ NMAP's cells hold a slot's value plus one: zero means UNBOUND, so a grown
-\ tail's fresh pages read unbound unwritten and a reset clears below NMAP-HW.
+\ tail's fresh bytes read unbound unwritten and a reset clears below NMAP-HW.
 : NMAP-RESET ( -- )
    NMAP-P @ 0 NMAP-HW @ ARENA-CELLS-ZERO  0 NMAP-HW ! ;
 \ ROWMAP's cells hold a variable id plus one: zero means UNBOUND, so a grown
-\ tail's fresh pages read unbound unwritten and a reset clears below ROWMAP-HW.
+\ tail's fresh bytes read unbound unwritten and a reset clears below ROWMAP-HW.
 : ROWMAP-RESET ( -- )
    ROWMAP-P @ 0 ROWMAP-HW @ ARENA-CELLS-ZERO  0 ROWMAP-HW ! ;
 
@@ -12829,7 +12825,7 @@ VREC-ARENA-BOOT
 : VREC-STR ( -- ^u8 ) VREC-STR-P @ ;
 \ VRC-TV/VRC-RV/VRI-TV/VRI-RV are var-id maps in the growable TV arena (top).
 \ VRI-AK's cells hold an atom key plus one: zero means UNBOUND, so a grown
-\ tail's fresh pages read unbound unwritten.
+\ tail's fresh bytes read unbound unwritten.
 64 constant VRI-AK-INIT
 variable VRI-AK-CAP-V   VRI-AK-INIT VRI-AK-CAP-V !
 : VRI-AK-CAP ( -- n ) VRI-AK-CAP-V @ ;
@@ -16803,7 +16799,7 @@ HIDX-MEM-CLEAR
 : SYM-PKG-IX-BUILD ( -- )
    SYM-PKG-IX-DROP
    16 begin dup SYM-PKG-N @ 2 * < while 2 * repeat {: cap:n :}
-   cap cells map-anon 0 <> IF drop cap cells s" the checker's package index" REJECTION:MAP-PASS THEN
+   cap cells s" the checker's package index" ARENA-ALLOC-BYTES-FOR
    CELL-VIEW SYM-PKG-IX !  cap SYM-PKG-IX-CAP !
    SYM-PKG-N @ 1 ?do i SYM-PKG-IX-ADD loop ;
 
@@ -16873,10 +16869,10 @@ HIDX-MEM-CLEAR
 
 : HIDX-ALLOC ( -- )
    SYM-CAP HIDX-TABLES * cells {: u:n :}
-   u map-anon 0 <> IF drop u s" the checker's symbol index" REJECTION:MAP-PASS THEN
+   u s" the checker's symbol index" ARENA-ALLOC-BYTES-FOR
    CELL-VIEW HIDX-MEM!  u HIDX-MEM-U ! ;
 
-\ Every invalidation drops the mapping, so a build maps fresh zeroed entries.
+\ Every invalidation gives the entries back, so a build takes fresh zeroed ones.
 : HIDX-BUILD ( -- )
    HIDX-ALLOC
    1 HIDX-I !
@@ -17018,7 +17014,7 @@ variable RSYM-HI
 
 : RSYM-MAP ( -- )
    DICT-CAP RSYM-CELLS * cells {: u:n :}
-   u map-anon 0 <> IF drop u s" the checker's record symbols" REJECTION:MAP-PASS THEN
+   u s" the checker's record symbols" ARENA-ALLOC-BYTES-FOR
    CELL-VIEW RSYM-P !  DICT-CAP RSYM-CAP !  0 RSYM-HI ! ;
 
 : RSYM-DROP ( -- )
@@ -17168,7 +17164,7 @@ variable LM-HI
    s @ 0= IF EXIT THEN
    s  s @ 1 - LM-FIND  LM-CELLS ARENA-CELLS-COPY ;
 
-\ A fresh mapping reads zero, and a zero stamp is never TFM-EPOCH.
+\ Fresh memory reads zero, and a zero stamp is never TFM-EPOCH.
 : LM-GROW ( -- )
    LM-P @ {: old:^ :}
    LM-CAP @ {: oc:n :}
@@ -17292,7 +17288,7 @@ variable EI-MEMO-N   variable EI-MEMO-GEN
    s EI-MEMO-LIVE? 0= IF EXIT THEN
    s CELL + @  s 2 cells + @  EI-MEMO-PUT ;
 
-\ A fresh mapping reads zero: every new slot is empty.
+\ Fresh memory reads zero: every new slot is empty.
 : EI-MEMO-GROW ( -- )
    EI-MEMO-P @ {: old:^ :}
    EI-MEMO-CAP @ {: oc:n :}
@@ -17579,8 +17575,8 @@ TABLE-BASE ELET-WAIT-P     variable ELET-WAIT-CAP   variable ELET-WAIT-N
    rec E-ROUT@ id E-SLOT-LETTER ;
 
 \ --- node interning ------------------------------------------------------------
-$1000 constant UIX-BKT-INIT       \ buckets; a power of two
-$400 constant UIX-ENT-INIT        \ entries; grows geometrically
+$40 constant UIX-BKT-INIT         \ buckets; a power of two
+$40 constant UIX-ENT-INIT         \ entries; grows geometrically
 3 constant UIX-ENT-CELLS
 0 constant UIX-E-OFF              \ the interned node's store offset
 1 constant UIX-E-BKT              \ the bucket it is chained in
@@ -18410,8 +18406,8 @@ variable KEEP-PF     \ the highest proof handle it may hold
 \ --- immutable effect content interning ---------------------------------------
 \ Entries identify content, never bindings. The index is transient; rebuilding
 \ follows every binding, preserving all history roots.
-$1000 constant CHX-BKT-INIT       \ buckets; a power of two
-$400 constant CHX-ENT-INIT        \ entries; grows geometrically
+$40 constant CHX-BKT-INIT         \ buckets; a power of two
+$40 constant CHX-ENT-INIT         \ entries; grows geometrically
 3 constant CHX-ENT-CELLS
 0 constant CHX-E-OFF              \ the interned content's store offset
 1 constant CHX-E-BKT              \ the bucket it is chained in
@@ -20037,7 +20033,7 @@ package CHECK
 
 \ --- linear kind: polarity-aware multiplicity of an applied effect ------------
 \ LVM-IN and LVM-OUT count each var id below the effect's E-TVN@ on their side.
-256 constant LVM-INIT
+64 constant LVM-INIT
 SCRATCH{
 TABLE-BASE LVM-IN-P     TABLE-BASE LVM-OUT-P     variable LVM-CAP
 }SCRATCH
@@ -27581,7 +27577,7 @@ $18 constant WFP-REC
 $10 constant WFP-INIT
 
 
-$80 constant WF-INIT
+$40 constant WF-INIT
 SCRATCH{
 TABLE-BASE WFS-P     variable WF-CAP   variable WF-N
 variable WF-CURROW   variable WF-POS-I
@@ -29261,7 +29257,7 @@ variable #LOC  variable LMODE  variable LGRP
 \ popped. LOC-CLASS, under the same key and lifetime, holds the local's type
 \ term until the check ends, then its class (LOC-CLASS-SCAN): only then is the
 \ type final and DCUR the definition's outputs.
-256 constant LOC-HW-INIT
+64 constant LOC-HW-INIT
 $0FFFFFFFFFFFFFFF constant LOC-HW-MAX-CELLS
 SCRATCH{
 TABLE-BASE LOC-HW-P     variable LOC-HW-CAP   variable LOCSEQ   TABLE-BASE LOC-CLASS-P

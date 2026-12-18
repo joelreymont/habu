@@ -76,7 +76,7 @@ variable RJUDGED   0 RJUDGED !
 PERSISTED-TABLE-BASE SEEN-P
 variable SEEN-CAP   0 SEEN-CAP !
 \ SEEN's cells hold a name index plus one: zero means UNBOUND, so a grown
-\ tail's fresh pages read unbound unwritten and a reset clears below SEEN-HW.
+\ tail's fresh bytes read unbound unwritten and a reset clears below SEEN-HW.
 variable SEEN-HW   0 SEEN-HW !
 variable NLET                                      \ one past the highest name index given
 variable RBIND-N                                   \ lexical names while rendering forall
@@ -1316,9 +1316,9 @@ variable DSUGE  variable DSUGA
 
 \ The escape rejection's callable pair, held row and inferred effect, in the order
 \ the record reads them, captured into TCAP before later tokens bind their rows.
-\ TCAP is mapped by the first capture. Its lengths are 0 until a capture, so a
+\ TCAP is taken by the first capture. Its lengths are 0 until a capture, so a
 \ reader reads nothing.
-4096 constant TCAP-FIRST                  \ bytes of the first mapping
+4096 constant TCAP-FIRST                  \ bytes of the first store
 PERSISTED-TABLE-BASE TCAP-P
 variable TCAP-CAP   0 TCAP-CAP !          \ bytes mapped at TCAP-P, 0 for none
 variable TCAP-INF   variable TCAP-EXP   variable TCAP-ACT   variable TCAP-HELD

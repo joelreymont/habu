@@ -432,7 +432,7 @@ variable TDECL-U
 \ TDECL-THROW's own copy of its word, mapped on first use and grown to fit: the
 \ rollback a throw in a transaction participant runs first scrubs the stores
 \ the word may point into before the record reads it.
-$1000 constant TDA-FIRST                 \ bytes of the first mapping
+$1000 constant TDA-FIRST                 \ bytes of the first store
 PERSISTED-TABLE-BASE TDA-P
 variable TDA-CAP   0 TDA-CAP !          \ bytes mapped at TDA-P, 0 for none
 
@@ -480,7 +480,7 @@ variable TDA-CAP   0 TDA-CAP !          \ bytes mapped at TDA-P, 0 for none
 
 \ A rejection's label is composed here, grown to fit, and read when the record
 \ prints, so the next rejection may reuse the buffer.
-$80 constant LABEL-FIRST                \ bytes of the first mapping
+$80 constant LABEL-FIRST                \ bytes of the first store
 PERSISTED-TABLE-BASE LABEL-P
 variable LABEL-CAP   0 LABEL-CAP !      \ bytes mapped at LABEL-P, 0 for none
 variable LABEL-U

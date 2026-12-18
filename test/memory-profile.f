@@ -16,7 +16,11 @@
 \ (test/fixtures/memory-profile/sparse.f). A live heap block's bytes on
 \ written pages are its word's, not anonymous memory no call holds, and so are
 \ those of blocks that share pages in the brk heap
-\ (test/fixtures/memory-profile/block.f). tools/memory-report.f prints the
+\ (test/fixtures/memory-profile/block.f).
+\ A program of one empty word ends with the checker's tables holding no more than a
+\ file id cell for each record, the pool chunk's pages its tables' first blocks fill
+\ and a page of the record symbols or links for each record it binds there
+\ (test/fixtures/memory-profile/empty.f). tools/memory-report.f prints the
 \ ended and the killed run's files, a take's owners past two generic words as
 \ its callers, a buffer's grower past the words that run DYNAMIC-STORAGE's
 \ quotation as its caller, a heap block's asker past the library's words that
@@ -415,12 +419,49 @@ variable ERR-U
    s" the small heap blocks' bytes are their word's" T-LABEL
    112 AT s" MEMORY-PROFILE-BLOCK:KEEP-SMALL" OWNED 256000 T= ;
 
+\ The bytes of snapshot rec's recorded memory whose allocating word's name
+\ starts with prefix.
+: HELD-UNDER ( n str -- n ) {: rec:n prefix:str :}
+   0  rec FIRST
+   rec CONS 0 ?do
+      dup 10 s" " MATCH? if
+         dup CON-NAME prefix STR:STARTS-WITH? if dup CELL + AT rot + swap then
+      then
+      CON-NEXT
+   loop drop ;
+
+\ The bytes snapshot rec gives the nodes whose chain holds the word named name:
+\ its pairs of a node and its bytes follow its containers.
+: HELD-IN ( n str -- n ) {: rec:n name:str :}
+   rec FIRST  rec CONS 0 ?do CON-NEXT loop {: at:n :}
+   0  rec 16 + 6 cells + AT 0 ?do
+      at i 2 * cells + AT name HOLDS? if at i 2 * 1+ cells + AT + then
+   loop ;
+
+\ The checker's tables are the memory ARENA-PAGES' words map, bounded in the
+\ 16 kB pages the counts below were taken in: a finer page holds no more.
+$4000 constant COARSE
+6 constant POOL-PAGES     \ the pool chunk's, which the tables' first blocks fill to 87 kB
+3 constant RECORD-PAGES   \ one for each record it binds: a record symbol and two links
+
+\ REQUIRES:STAMP maps the file ids and nothing else; this test's records bound them.
+: SMALL ( str -- ) {: dir:str :}
+   dir s" empty.prof" s" test/fixtures/memory-profile/empty.f" PROFILED
+   s" empty's status" T-LABEL  0 T=
+   112 AT s" REQUIRES:STAMP" HELD-IN {: ids:n :}
+   ndict@ cells COARSE + 1- COARSE / COARSE * {: room:n :}
+   s" an empty program's file ids hold at most a cell for each record" T-LABEL
+   ids room max room T=
+   POOL-PAGES RECORD-PAGES + COARSE * {: most:n :}
+   s" its other checker tables hold their first blocks and its bound records" T-LABEL
+   112 AT s" ARENA-PAGES:" HELD-UNDER ids - most max most T= ;
+
 : RUN ( -- )
    T-RESET
    CAP MEM-ALLOC-PTR >N BUF !
    s" memory-profile" FS:MKTEMP-DIR {: dir:str :}
    dir ENDS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir PEAKED
-   dir REPORTED  dir INDEXED  dir SPARSE  dir BLOCKED  dir REQUIRED
+   dir REPORTED  dir INDEXED  dir SPARSE  dir BLOCKED  dir REQUIRED  dir SMALL
    dir FS:REMOVE-TREE
    T-REPORT ;
 

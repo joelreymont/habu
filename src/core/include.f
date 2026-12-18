@@ -1220,11 +1220,6 @@ MAX-BYTES CHUNK-HEAD - constant CHUNK-LIMIT
       1 - dup from + cells t + @  over to + cells t + !
    repeat drop ;
 
-: COLS-UNMAP ( ^^u8 n -- ) {: t:^ cap:n :}
-   t cap 3 * cells munmap 0 < if
-      s" require: cannot release the entry table" INCLUDE-DIE
-   then ;
-
 \ The mapping grows, then the ids and lens runs move up to their columns, ids
 \ first, as the lens run may land on the ids' old cells; the old cells no run
 \ holds now are cleared.
@@ -1248,7 +1243,7 @@ MAX-BYTES CHUNK-HEAD - constant CHUNK-LIMIT
 
 : ENTRIES-RELEASE ( -- )
    ENTRY-CAP @ 0= if exit then
-   ENTRIES @ ENTRY-CAP @ COLS-UNMAP
+   ENTRIES @ ENTRY-CAP @ 3 * cells ARENA-UNMAP
    0 ENTRY-CAP ! ;
 
 CAST: CHUNK-LINK ( ^n -- ^nullable<n> )

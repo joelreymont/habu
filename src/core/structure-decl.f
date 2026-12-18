@@ -168,8 +168,8 @@ TYPED-VARIABLE NOUN str SCRATCH-ONLY
    ENUM? IF
       s" use `n`, `f` or `r`, or a type parameter the header declares, as in `ENUM box<a>`" EXIT THEN
    s" list the parameter in the header, as in `STRUCTURE box<a>`, before a field names it" ;
-\ NEWTYPE-HELP's text, mapped on first use and grown to fit: it names the case.
-$100 constant HELP-FIRST                \ bytes of the first mapping
+\ NEWTYPE-HELP's text, taken on first use and grown to fit: it names the case.
+$100 constant HELP-FIRST                \ bytes of the first store
 PERSISTED-TABLE-BASE HELP-P
 variable HELP-CAP   0 HELP-CAP !        \ bytes mapped at HELP-P, 0 for none
 variable HELP-U

@@ -110,14 +110,14 @@ SCRATCH-VARIABLE SPANS-CAP           \ in cells
 \ Grows the table at pv, capv cells, to hold need cells; it keeps its cells.
 : GROW-CELLS ( ^^n ^n n -- ) {: pv:^ capv:^ need:n :}
    need capv @ <= if exit then
-   need capv @ 2 * max 1024 max {: cap:n :}
+   need capv @ 2 * max 64 max {: cap:n :}
    pv @ capv @ cells cap cells ARENA-BYTES-GROW pv !  cap capv ! ;
 
 \ Grows the table at pv, capv cells, to hold need cells in a fresh mapping, the
 \ old one kept: a task, or the hook in this grow, reads entries written once.
 : GROW-KEPT ( ^^n ^n n -- ) {: pv:^ capv:^ need:n :}
    need capv @ <= if exit then
-   need capv @ 2 * max 1024 max {: cap:n :}
+   need capv @ 2 * max 64 max {: cap:n :}
    cap cells ARENA-ALLOC {: t:^ :}
    pv @ t capv @ ARENA-CELLS-COPY
    t pv atomic!  cap capv ! ;
