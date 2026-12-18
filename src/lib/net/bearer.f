@@ -1746,17 +1746,29 @@ POOL-LOCK TASK:FACILITY-INIT
    PROCESS-CLIENT STATED
    ISSUER$ STR:LEN 0= if E-HTTP-STATE throw then ;
 
-: ASKED ( ^client ^VEC:vector<u8> [ CURL:handle -- bool ]
-   [ CURL:http-status -- n ] -- n )
-   {: c:^client buf:^ set map :}
+: ASKED-WITH ( ^client ^VEC:vector<u8> [ CURL:handle -- bool ]
+   [ CURL:http-status -- n ] [ ^client n ^VEC:vector<u8> -- ] -- n )
+   {: c:^client buf:^ set map rejected :}
    buf set map EXCHANGE MATCH option
       none OF E-TRANSFER throw ENDOF
       some OF ENDOF
    ;MATCH {: status:CURL:http-status :}
    status CURL:HTTP-STATUS>N {: code:n :}
    code 200 >= code 300 < and if code exit then
-   c code buf ANSWERED
+   c code buf rejected execute
    status map execute throw ;
+
+: ASKED ( ^client ^VEC:vector<u8> [ CURL:handle -- bool ]
+   [ CURL:http-status -- n ] -- n )
+   ['] ANSWERED ASKED-WITH ;
+
+\ A person's assertion and this client's secret may be echoed by an issuer.
+\ OBO must never log any part of that answer, including its error member.
+: PERSON-REJECTED ( ^client n ^VEC:vector<u8> -- )
+   {: c:^client code:n buf:^ :}
+   buf 0 VEC:RESIZE
+   OPEN-LINE s" delegated token request to " LOG:TEXT+
+   c CLIENT-URL @ SPAN:$ LOG:TEXT+ s"  answered " LOG:TEXT+ code LOG:INT+ LOG:;LINE ;
 
 \ The IMDS request set on the handle, the vector left empty with EMPTIED's
 \ room for RECEIVED; whether every setting took. IMDS must bypass proxies.
@@ -1842,6 +1854,31 @@ public
    buf false false ISSUED {: a:str r:str id:str secs:n :}
    a secs ;
 
+
+\ As TOKEN for the currently admitted person, with this call's confidential
+\ client and same-origin issuer endpoint, not CLIENT!'s. The caller states
+\ its downstream scope. No OAuth response body is logged on rejection.
+\ The returned token is borrowed from buf. No client or token is kept.
+\ E-HTTP-STATE without an authenticated person on this request.
+: PERSON-TOKEN-AT ( str str str str ^VEC:vector<u8> -- str n )
+   {: url:str id:str secret:str scope:str buf:^ :}
+   PERSON? 0= if E-HTTP-STATE throw then
+   TOKEN$ 0= if drop E-HTTP-STATE throw then {: assertion:str :}
+   url s" PERSON-TOKEN-AT's token endpoint" SECURE
+   url ISSUER$ URI:SAME-ORIGIN? 0= if
+      url s" PERSON-TOKEN-AT's token endpoint" SETTING
+      s" it needs the admitted issuer's origin" REASON:APPEND E-OPERAND REASON:STOP
+   then
+   id s" PERSON-TOKEN-AT's client id" VSCHARS
+   secret s" PERSON-TOKEN-AT's client secret" [: VSCHARS ;] REASON:HIDDEN
+   id STR:LEN secret STR:LEN min 0= if E-OPERAND throw then
+   HEAP:ALLOCATOR [type] client ALLOC:NEW {: c:^client :}
+   [: url id secret c CLIENT-SET
+      c scope assertion BEARER-GRANT:FOR-PERSON buf FORM
+      c buf [: c buf REQUESTED? ;] ['] STATUS-ERROR ['] PERSON-REJECTED ASKED-WITH
+      buf false false ISSUED ;]
+   [: HEAP:ALLOCATOR c ALLOC:DELETE ;] finally
+   {: access:str refreshed:str identity:str secs:n :} access secs ;
 
 \ A new access token for the scope from the endpoint CLIENT! names, by the
 \ refresh grant with the refresh token (RFC 6749 6), then the answer's refresh

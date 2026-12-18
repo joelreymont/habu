@@ -191,6 +191,7 @@ GOT-NEW
 13 constant RENEWAL-NUMBER          \ a refresh_token that is a number
 14 constant REPEATED                \ access_token named twice
 15 constant LIFETIME-NOT-DIGITS
+91 constant PERSON-REFLECTED
 variable FAULT-MODE
 TYPED-VARIABLE POSTED ^VEC:vector<u8>  BUF POSTED !
 $10001 constant PAST-CAP            \ one byte past BEARER's TOKEN-CAP
@@ -705,6 +706,8 @@ OVERSIZE-FILL
    FAULT-MODE @ {: mode:n :}
    mode BUSY = if answer 503 HTTP:STATUS! exit then
    mode LIMITED = if answer 429 HTTP:STATUS! exit then
+   mode PERSON-REFLECTED = if answer 400 HTTP:STATUS!
+      answer S\" {\qerror\q:\qechoed-test-assertion\q,\qmessage\q:\qechoed-test-secret\q}" HTTP:BODY! exit then
    mode MOVED = if answer 302 HTTP:STATUS! exit then
    mode NO-TOKEN = if answer S\" {\"expires_in\":60}" HTTP:BODY! exit then
    mode NOT-JSON = if answer s" not json" HTTP:BODY! exit then
@@ -970,6 +973,53 @@ HINT-LEN BUFFER: HINT
    h FINISH 200 T=
    REDEEM-RC @ 0 T=
    CLAIMED @ 0 T= ;
+
+\ The admitted endpoint can exchange only its current person's token.
+: PERSON-TOKEN-OF ( str ^VEC:vector<u8> -- str )
+   {: which:str v:^ :}
+   which s" foreign" STR:= if s" http://127.0.0.1:1/token"
+   else which s" echo" STR:= if FAULT-URL$ else ENDPOINT$ then then
+   s" app" s" s3cr&t+1" UP v BEARER:PERSON-TOKEN-AT drop ;
+
+: PERSON-TOKEN-ROUTE ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   asked answer BEARER:ADMIT? 0= if exit then
+   HEAP:WIPING 0 [type] u8 VEC:NEW {: v:^ :}
+   [: answer [: asked HTTP:BODY$ v PERSON-TOKEN-OF swap VEC:APPEND ;] HTTP:BYTES! ;] catch REDEEM-RC !
+   v VEC:DELETE
+   answer 200 HTTP:STATUS! ;
+
+: PERSON-TOKEN-ASK ( str str -- n ) {: token:str which:str :}
+   AUTH @ 0 VEC:RESIZE s" Authorization: Bearer " AUTH+ token AUTH+
+   s" /person-token" OPEN {: h:CURL:handle :}
+   h AUTH @ VEC:BYTES CURL:HEADER+ OK
+   h which CURL:BODY! OK
+   h FINISH ;
+
+: PERSON-TOKENS ( -- )
+   s" a confidential person's exchange does not replace CLIENT!'s endpoint" T-LABEL
+   ENDPOINT$ s" app" s" s3cr&t+1" BEARER:CLIENT!
+   s" user-1" SIGN-IN 302 T=
+   s" ?code=" SENT$ CODE-BUF @ COPY
+   0 WRONG ! REDEEM-ASKED REDEEM-RC @ 0 T=
+   TOKEN$ ASSERTION @ COPY
+   ENDPOINT$ s" app" s" wrong" BEARER:CLIENT!
+   ASSERTION$ s" same" PERSON-TOKEN-ASK 200 T=
+   REDEEM-RC @ 0 T=
+   BODY$ s" oid" CLAIM 200 T= BODY$ s" user-1" T$=
+   [: OWN-TOKEN drop drop ;] BEARER:E-REJECTED TTHROWSQ
+   s" the request must have a person, and its issuer's origin is the only target" T-LABEL
+   ASSERTION$ s" foreign" PERSON-TOKEN-ASK 200 T=
+   REDEEM-RC @ BEARER:E-OPERAND T=
+   ENDPOINT$ s" app" s" s3cr&t+1" BEARER:CLIENT!
+   OWN-TOKEN drop s" same" PERSON-TOKEN-ASK 200 T=
+   REDEEM-RC @ E-HTTP-STATE T=
+   s" a rejected exchange neither prints the reflected error nor reads its token" T-LABEL
+   PERSON-REFLECTED FAULT-MODE ! [: ASSERTION$ s" echo" PERSON-TOKEN-ASK 200 T= ;] CAPTURED
+   REDEEM-RC @ BEARER:E-REJECTED T=
+   LINES 1 T=
+   FORM-RESET s"  error bearer: delegated token request to " FORM+ FAULT-URL$ FORM+
+   S\"  answered 400\n" FORM+ LINE$ FORM$ T$= ;
 
 : ONE-CONNECTION ( -- )
    s" TOKEN's second ask on one task opens no connection" T-LABEL
@@ -1595,13 +1645,14 @@ variable PLAIN-STATUS               \ the held refresh's status, 0 until it answ
    s" GET" s" /metadata/identity/oauth2/token" [: IMDS-ROUTE ;] HTTP:ROUTE
    s" GET" s" /redeem" [: REDEEM-ROUTE ;] HTTP:ROUTE
    s" GET" s" /admit-redeem" [: ADMIT-REDEEM-ROUTE ;] HTTP:ROUTE
+   s" POST" s" /person-token" [: PERSON-TOKEN-ROUTE ;] HTTP:ROUTE
    0 SERVE-ON
    ADDRESSES
    HTTP:STOP
    ISSUER$ s" app" KEYS-URL$ BEARER:ISSUER!
    PORT-KEPT @ SERVE-ON
    DISCOVERY KEYS CLIENT-CREDENTIALS CLIENTS REQUESTS OBO CONSENT CODES MINTS PLAIN-CODES
-   BEARER-GRANTS REDEEMS FORGED-REDEEM LONG-REDEEM ADMITTED-REDEEM BEARER-CURRENT BEARER-PERSON BEARER-IDENTITY BEARER-USER-IDENTITY BEARER-FAULTS
+   BEARER-GRANTS PERSON-TOKENS REDEEMS FORGED-REDEEM LONG-REDEEM ADMITTED-REDEEM BEARER-CURRENT BEARER-PERSON BEARER-IDENTITY BEARER-USER-IDENTITY BEARER-FAULTS
    HTTP:STOP
    BEARER-UNREACHED BEARER-LONG
    TOOL ;
