@@ -20,6 +20,7 @@ require src/lib/process-env.f
 require src/lib/engine-candidate.f
 require src/lib/json.f
 require tools/gate-json-assert-core.f
+require src/lib/json/value.f
 require tools/check-core.f
 require src/lib/json/read.f
 require src/lib/ffi-abi.f
@@ -147,25 +148,24 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" assert: JSON field " type key type s"  is not " type kind type cr ;
 
 
-: STR-FIELD= ( SPAN:span<u8> str str -- )
-   {: root:SPAN:span<u8> key:str want:str :}
+: STR-FIELD= ( JSON:value str str -- )
+   {: root:JSON:value key:str want:str :}
    root key GJA-FIELD? 0= IF drop key FIELD-MISSING EXIT THEN
-   {: v:SPAN:span<u8> :}
-   v GJA-KIND JSON:T-STR <> IF key s" a string" FIELD-NOT EXIT THEN
+   {: v:JSON:value :}
+   v JSON:STRING? 0= IF key s" a string" FIELD-NOT EXIT THEN
    v GJA-STRING$ want T$= ;
 
 
-: INT-FIELD= ( SPAN:span<u8> str n -- )
-   {: root:SPAN:span<u8> key:str want:n :}
+: INT-FIELD= ( JSON:value str n -- )
+   {: root:JSON:value key:str want:n :}
    root key GJA-FIELD? 0= IF drop key FIELD-MISSING EXIT THEN
-   {: v:SPAN:span<u8> :}
-   v GJA-KIND JSON:T-INT <> IF key s" an integer" FIELD-NOT EXIT THEN
-   v GJA-OPEN JSON:READ-INT {: got:n :} JSON:READ-CLOSE
-   got want T= ;
+   {: v:JSON:value :}
+   v JSON:INTEGER? 0= IF key s" an integer" FIELD-NOT EXIT THEN
+   v JSON:>N want T= ;
 
 
-: FIELD-ABSENT ( SPAN:span<u8> str -- )
-   {: root:SPAN:span<u8> key:str :}
+: FIELD-ABSENT ( JSON:value str -- )
+   {: root:JSON:value key:str :}
    root key GJA-FIELD? 0= IF drop T-NEXT EXIT THEN
    drop
    T-NEXT
@@ -182,8 +182,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    {: k:n key:str want:str :}
    GJA-LINE# @ k > dup TTRUE 0= IF EXIT THEN
    k GJA-LINE$ GJA-PARSE key GJA-FIELD? 0= IF drop key FIELD-MISSING EXIT THEN
-   {: v:SPAN:span<u8> :}
-   v GJA-KIND JSON:T-STR <> IF key s" a string" FIELD-NOT EXIT THEN
+   {: v:JSON:value :}
+   v JSON:STRING? 0= IF key s" a string" FIELD-NOT EXIT THEN
    v GJA-STRING$ want STR:CONTAINS? TTRUE ;
 
 : NOTE= ( n str str -- )
@@ -202,7 +202,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    {: k:n sp:str line:n col:n bs:n be:n path:str :}
    GJA-LINE# @ k > dup TTRUE 0= IF EXIT THEN
    k GJA-LINE$ GJA-PARSE
-   {: root:SPAN:span<u8> :}
+   {: root:JSON:value :}
    root s" file" path STR-FIELD=
    root s" line" line INT-FIELD=
    root s" column" col INT-FIELD=
@@ -707,7 +707,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 s" RUN" 3 37 86 89 AT
    GJA-LINE# @ 0 > dup TTRUE 0= IF EXIT THEN
    0 GJA-LINE$ GJA-PARSE s" notes" GJA-FIELD? 0= IF drop EXIT THEN
-   {: notes:SPAN:span<u8> :}
+   {: notes:JSON:value :}
    notes s" expected" FIELD-ABSENT
    notes s" found" FIELD-ABSENT
    notes s" declared" FIELD-ABSENT
@@ -4229,7 +4229,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 : UNPLACED ( -- )
    GJA-LINE# @ 1 T=
    GJA-LINE# @ 0 > 0= IF EXIT THEN
-   0 GJA-LINE$ GJA-PARSE {: root:SPAN:span<u8> :}
+   0 GJA-LINE$ GJA-PARSE {: root:JSON:value :}
    root s" file" FIELD-ABSENT
    root s" notes" GJA-FIELD? IF s" word" FIELD-ABSENT ELSE drop THEN ;
 

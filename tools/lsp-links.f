@@ -12,7 +12,7 @@ require tools/lsp-docs.f
 require tools/lsp-defs.f
 require tools/lsp-text.f
 require tools/lsp-line.f
-require src/lib/json/read.f
+require src/lib/json/value.f
 require src/lib/json/write.f
 
 package LSP-LINKS
@@ -20,7 +20,6 @@ using JSON
 
 private
 
-TYPED-VARIABLE JSON-ST JSON:cursor       \ JSON reader storage for decoding a line
 TYPED-VARIABLE PATH-B ^VEC:vector<u8> SCRATCH-ONLY \ the line's file, decoded,
 TYPED-VARIABLE HELD bool                 \ and whether its loader held it
 TYPED-VARIABLE TIP-B ^VEC:vector<u8> SCRATCH-ONLY \ a held link's tooltip
@@ -31,21 +30,17 @@ variable SHOWN-N                         \ and the links written so far
 : T+ ( str -- )  TIP-B @ VEC:APPEND ;
 : TIP$ ( -- str )  TIP-B @ VEC:BYTES ;
 
-\ The member whose key the reader is at, decoded; one a link needs nothing
-\ of, passed over.
-: MEMBER ( JSON:reader -- JSON:reader )
-   s" path" READ-STR-EQ? if READ-NEXT drop PATH-B @ READ-STR drop exit then
-   s" outcome" READ-STR-EQ? if READ-NEXT drop s" held" READ-STR-EQ? HELD ! exit then
-   READ-NEXT drop READ-SKIP-VALUE ;
+\ The member of this name, decoded; one a link needs nothing of, passed over.
+: MEMBER ( JSON:value JSON:value -- )
+   {: name v :}
+   name s" path" STRING= if v PATH-B @ APPEND-STRING exit then
+   name s" outcome" STRING= if v s" held" STRING= HELD ! then ;
 
-: DECODE ( str -- )
-   {: s:str :}
+: DECODE ( JSON:value -- )
+   {: v :}
    PATH-B @ 0 VEC:RESIZE
    false HELD !
-   JSON-ST s READ-INIT
-   READ-NEXT drop
-   begin READ-NEXT T-KEY = while MEMBER repeat
-   READ-CLOSE ;
+   v [: MEMBER ;] EACH-MEMBER ;
 
 \ A loader that held its file (the engine provided it, or a load before recorded
 \ it) says so, naming the file as hover does: relative to the server's working
@@ -58,7 +53,7 @@ variable SHOWN-N                         \ and the links written so far
    TIP$ ;
 
 : LINK ( str -- )
-   {: s:str :}
+   JSON:PARSE {: s :}
    s DECODE
    OUT @
    SHOWN-N @ 0 > if WRITE-COMMA then

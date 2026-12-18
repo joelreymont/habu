@@ -19,6 +19,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require tools/gate-json-assert-core.f
+require src/lib/json/value.f
 require src/lib/argv.f
 require src/lib/test/ending.f
 require src/lib/engine-candidate.f
@@ -409,7 +410,7 @@ undefine include
 
 : ASSERT-IMM-DIAG ( n n str str -- )
    {: line:n col:n token:str help:str :}
-   ERR$ GJA-PARSE dup GJA-OBJ {: root:SPAN:span<u8> :}
+   ERR$ GJA-PARSE dup GJA-OBJ {: root:JSON:value :}
    root s" code" GJA-REQ s" E-UNMODELED-IMMEDIATE" GJA-ASSERT-STR
    root s" line" line GJA-ASSERT-INT-FIELD
    root s" column" col GJA-ASSERT-INT-FIELD
@@ -1969,7 +1970,7 @@ variable LONG-U
    3 34 s" RAW-IMM"
    s" state the count with `parses: RAW-IMM n` after `RAW-IMM`"
    ASSERT-IMM-DIAG
-   ERR$ GJA-PARSE dup GJA-OBJ {: root:SPAN:span<u8> :}
+   ERR$ GJA-PARSE dup GJA-OBJ {: root:JSON:value :}
    \ Bytes count from the file's start, not the definition's: RAW-IMM is on line 3.
    root s" byte_start" 99 GJA-ASSERT-INT-FIELD
    root s" byte_end" 106 GJA-ASSERT-INT-FIELD ;
@@ -1989,7 +1990,7 @@ variable LONG-U
    BODY$ S\" true REJECTION:JSON!\n: OPEN2 ( str -- ) EFFECT:EMPTY define-word s\" drop\" evaluate-closed ;\ns\" Q\" OPEN2 ( a comment ) ;\n" FS:WRITE-ALL
    BODY$ RUN
    s" E-INPUT-UNDERFLOW" ASSERT-NAMED
-   ERR$ GJA-PARSE dup GJA-OBJ {: root:SPAN:span<u8> :}
+   ERR$ GJA-PARSE dup GJA-OBJ {: root:JSON:value :}
    root s" token" GJA-REQ s" ;" GJA-ASSERT-STR
    root s" line" 3 GJA-ASSERT-INT-FIELD
    root s" column" 27 GJA-ASSERT-INT-FIELD

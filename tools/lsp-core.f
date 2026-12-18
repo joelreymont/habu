@@ -102,7 +102,6 @@ private
 ENUM state starting running shut-down ;ENUM
 1 LAYOUT-BUFFER STATE-BUF state
 
-TYPED-VARIABLE JSON-ST JSON:cursor
 LINE-CAP 2 + constant HEAD-BYTES          \ a header line and its CR LF
 create HEAD-BLOCK HEAD-BYTES SCRATCH-ALLOT
 \ The reader's buffer.
@@ -215,42 +214,56 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
 
 \ ---- params ------------------------------------------------------------------
 
-\ A reader on the value of the params' member KEY, and that value's kind.
-\ Params absent or null are empty.
-: PARAM ( str str -- JSON:reader n )
-   {: p k :}
-   p str> nip 0= if E-LSP-PARAMS throw then
-   JSON-ST p READ-INIT
-   READ-NEXT T-OBJ <> if E-LSP-PARAMS throw then
-   k READ-FIND-KEY 0= if E-LSP-PARAMS throw then
-   READ-TOKEN ;
+\ Absent params throw E-LSP-PARAMS.
+: PARAMS ( option<JSON:value> -- JSON:value )
+   MATCH option
+      none OF E-LSP-PARAMS throw ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
-\ A reader on the value of params.textDocument's member KEY, and its kind.
-: DOC-PARAM ( str str -- JSON:reader n )
-   {: p k :}
-   p s" textDocument" PARAM T-OBJ <> if E-LSP-PARAMS throw then
-   k READ-FIND-KEY 0= if E-LSP-PARAMS throw then
-   READ-TOKEN ;
-
-: STRING-AT ( JSON:reader n ^VEC:vector<u8> -- str )
-   {: v:^ :}
-   T-STR <> if E-LSP-PARAMS throw then
-   v READ-STR {: s:str :}
-   READ-CLOSE
-   s ;
-
-: DOC-STRING ( str str ^VEC:vector<u8> -- str )
-   {: p k v :}
-   p k DOC-PARAM v STRING-AT ;
-
-: DOC-URI ( str -- str )  s" uri" URI-B @ DOC-STRING ;
-
-: DOC-VERSION ( str -- n )
-   {: p :}
-   p s" version" DOC-PARAM T-INT <> if E-LSP-PARAMS throw then
-   READ-INT {: v:n :}
-   READ-CLOSE
+\ A value other than an object, null included, throws E-LSP-PARAMS.
+: OBJECT ( JSON:value -- JSON:value )
+   {: v :}
+   v JSON:OBJECT? 0= if E-LSP-PARAMS throw then
    v ;
+
+: MEMBER-OF ( JSON:value str -- JSON:value )
+   JSON:FIND MATCH option
+      none OF E-LSP-PARAMS throw ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ The value of the params' member KEY.
+: PARAM ( option<JSON:value> str -- JSON:value )
+   {: p k:str :}
+   p PARAMS OBJECT k MEMBER-OF ;
+
+\ The value of params.textDocument's member KEY.
+: DOC-PARAM ( option<JSON:value> str -- JSON:value )
+   {: p k:str :}
+   p s" textDocument" PARAM OBJECT k MEMBER-OF ;
+
+\ A string's text, decoded into the vector.
+: STRING-OF ( JSON:value ^VEC:vector<u8> -- str )
+   {: v out:^ :}
+   v JSON:STRING? 0= if E-LSP-PARAMS throw then
+   out 0 VEC:RESIZE
+   v out JSON:APPEND-STRING
+   out VEC:BYTES ;
+
+\ A whole number; one no cell holds throws E-MEMBER with its rejection.
+: INT-OF ( JSON:value -- n )
+   {: v :}
+   v JSON:INTEGRAL? 0= if E-LSP-PARAMS throw then
+   v JSON:>N ;
+
+: DOC-STRING ( option<JSON:value> str ^VEC:vector<u8> -- str )
+   {: p k v :}
+   p k DOC-PARAM v STRING-OF ;
+
+: DOC-URI ( option<JSON:value> -- str )  s" uri" URI-B @ DOC-STRING ;
+
+: DOC-VERSION ( option<JSON:value> -- n )  s" version" DOC-PARAM INT-OF ;
 
 \ The file path a URI names, which is never longer than the URI.
 : PATH ( str -- str )
@@ -260,26 +273,16 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
    PATH-SPAN @ SPAN:$ str> drop n >str ;
 
 \ A range is incremental sync, not offered.
-: CHANGE-MEMBER ( JSON:reader -- JSON:reader )
-   s" range" READ-STR-EQ? if E-LSP-PARAMS throw then
-   s" text" READ-STR-EQ? if
-      READ-NEXT T-STR <> if E-LSP-PARAMS throw then
-      TEXT-B @ READ-STR str> nip TEXT-LEN !
-   else
-      READ-NEXT drop READ-SKIP-VALUE
-   then ;
+: CHANGE ( JSON:value -- )
+   OBJECT {: c :}
+   c s" range" JSON:MEMBER? if E-LSP-PARAMS throw then
+   c s" text" MEMBER-OF TEXT-B @ STRING-OF STR:LEN TEXT-LEN ! ;
 
-: CHANGE ( JSON:reader -- JSON:reader )
-   READ-TOKEN T-OBJ <> if E-LSP-PARAMS throw then
+: CHANGES ( option<JSON:value> -- )
+   s" contentChanges" PARAM {: a :}
+   a JSON:ARRAY? 0= if E-LSP-PARAMS throw then
    -1 TEXT-LEN !
-   begin READ-NEXT T-KEY = while CHANGE-MEMBER repeat
-   TEXT-LEN @ 0 < if E-LSP-PARAMS throw then ;
-
-: CHANGES ( str -- )
-   s" contentChanges" PARAM T-ARR <> if E-LSP-PARAMS throw then
-   -1 TEXT-LEN !
-   begin READ-NEXT T-ARR-END <> while CHANGE repeat
-   READ-CLOSE
+   a [: CHANGE ;] JSON:EACH
    TEXT-LEN @ 0 < if E-LSP-PARAMS throw then ;
 
 : OPEN-SLOT ( str -- n )
@@ -287,10 +290,6 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
       none OF E-LSP-NOT-OPEN throw ENDOF
       some OF ENDOF
    ;MATCH ;
-
-: INTO? ( JSON:reader str -- JSON:reader bool )
-   READ-FIND-KEY 0= if false exit then
-   READ-TOKEN T-OBJ = ;
 
 \ ---- notifications -----------------------------------------------------------
 
@@ -317,7 +316,7 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
 
 \ Each handler reads all of its params before it changes a document, so one
 \ that throws has changed nothing.
-: DID-OPEN ( str -- str )
+: DID-OPEN ( option<JSON:value> -- option<JSON:value> )
    {: p :}
    p DOC-URI {: u :}
    u PATH {: a :}
@@ -327,7 +326,7 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
    u OPEN-SLOT READERS-DIRTY
    p ;
 
-: DID-CHANGE ( str -- str )
+: DID-CHANGE ( option<JSON:value> -- option<JSON:value> )
    {: p :}
    p DOC-URI OPEN-SLOT {: slot:n :}
    p DOC-VERSION {: v:n :}
@@ -336,7 +335,7 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
    slot READERS-DIRTY
    p ;
 
-: DID-CLOSE ( str -- str )
+: DID-CLOSE ( option<JSON:value> -- option<JSON:value> )
    {: p :}
    p DOC-URI OPEN-SLOT {: slot:n :}
    slot LSP-DIAG:RETRACT
@@ -345,35 +344,35 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
    slot DOC-CLOSE
    p ;
 
-: WATCH-CHANGE ( JSON:reader -- JSON:reader )
-   READ-TOKEN T-OBJ <> if E-LSP-PARAMS throw then
-   begin READ-NEXT T-KEY = while
-      s" uri" READ-STR-EQ? if
-         READ-NEXT T-STR <> if E-LSP-PARAMS throw then
-         URI-B @ READ-STR PATH
-         SOURCE-ROOT:CANONICAL drop
-         true DIRTY-DEPENDENTS
-      else READ-NEXT drop READ-SKIP-VALUE then
-   repeat ;
+: WATCHED-URI ( JSON:value -- )
+   URI-B @ STRING-OF PATH
+   SOURCE-ROOT:CANONICAL drop
+   true DIRTY-DEPENDENTS ;
 
-: DID-WATCH ( str -- str )
+: WATCH-CHANGE ( JSON:value -- )
+   OBJECT s" uri" JSON:FIND MATCH option
+      none OF ENDOF
+      some OF WATCHED-URI ENDOF
+   ;MATCH ;
+
+: DID-WATCH ( option<JSON:value> -- option<JSON:value> )
    {: p :}
-   p s" changes" PARAM T-ARR <> if E-LSP-PARAMS throw then
-   begin READ-NEXT T-ARR-END <> while WATCH-CHANGE repeat
-   READ-CLOSE
+   p s" changes" PARAM {: a :}
+   a JSON:ARRAY? 0= if E-LSP-PARAMS throw then
+   a [: WATCH-CHANGE ;] JSON:EACH
    p ;
 
 \ The throws that come of params the server cannot apply: a notification is
 \ left unapplied, the server's stderr line naming the method, the code and the
-\ reader's text when it has one, and a request is answered -32602. Any other
+\ rejection's text when it has one, and a request is answered -32602. Any other
 \ stops the server.
 : IGNORABLE? ( n -- bool )
    {: code:n :}
-   code E-LSP-PARAMS =  code E-LSP-NOT-OPEN = or  code E-JSON-READ-NUMBER = or
+   code E-LSP-PARAMS =  code E-LSP-NOT-OPEN = or  code E-MEMBER = or
    code E-PATH-RANGE = or  code E-PATH-NUL = or
    code E-URI-LAST >= code E-URI-FIRST <= and or ;
 
-: GUARDED ( str str [ str -- str ] -- )
+: GUARDED ( str option<JSON:value> [ option<JSON:value> -- option<JSON:value> ] -- )
    {: m p q :}
    p q catch {: code:n :} drop
    code REASON:TEXT$ {: why :}
@@ -390,7 +389,7 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
 \ cannot read, a URI that names no file here, a document not open) changes
 \ nothing, and one stderr line says why, since a notification has no reply. A
 \ response from the client is dropped: the server asks nothing.
-: NOTIFIED ( JSON:value str -- )
+: NOTIFIED ( JSON:value option<JSON:value> -- )
    {: ms p :}
    ms s" exit" JSON:STRING= if s" " EXIT-CODE die then
    RUNNING? 0= if exit then
@@ -424,53 +423,48 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
    HELD-B @ VEC:COUNT HELD-COUNT @ HELD-ENDS !
    1 HELD-COUNT +! ;
 
-\ The text of params a message carries, empty for none.
-: GIVEN$ ( option<JSON:value> -- str )
-   MATCH option
-      none OF s" " ENDOF
-      some OF JSON:TEXT$ ENDOF
-   ;MATCH ;
-
-: NOTICE? ( n str -- str bool )
+\ The params of the held notification k when its method is NAME.
+: NOTICE? ( n str -- option<JSON:value> bool )
    {: k:n name :}
    k HELD$ >MESSAGE MATCH JSON-RPC:message
-      request OF drop drop drop s" " false ENDOF
+      request OF drop drop drop OPTION:NONE false ENDOF
       notification OF
-         {: m p :} p GIVEN$ m name JSON:STRING=
+         {: m p :} p m name JSON:STRING=
       ENDOF
-      success OF drop drop s" " false ENDOF
-      failure OF drop drop s" " false ENDOF
-      invalid OF drop 2drop drop s" " false ENDOF
+      success OF drop drop OPTION:NONE false ENDOF
+      failure OF drop drop OPTION:NONE false ENDOF
+      invalid OF drop 2drop drop OPTION:NONE false ENDOF
    ;MATCH ;
 
 \ What a cancel's id is matched against for the request with this id: a
 \ string's decoded text, in ID-B, and true; else its JSON text and false.
 : ID-KEY ( JSON:value -- str bool )
-   JSON:TEXT$ {: r :}
-   JSON-ST r READ-INIT
-   READ-NEXT T-STR = if ID-B @ READ-STR str> 2drop true else false then
-   {: str:bool :}
-   READ-CLOSE
-   str if ID-B @ VEC:BYTES true exit then
-   r false ;
+   {: id :}
+   id JSON:STRING? 0= if id JSON:TEXT$ false exit then
+   id ID-B @ STRING-OF true ;
+
+: ID-IS? ( JSON:value str bool -- bool )
+   {: id k:str str:bool :}
+   id JSON:STRING? if str if id k JSON:STRING= exit then false exit then
+   str if false exit then
+   id JSON:TEXT$ k STR:= ;
+
+: ID-SAME? ( JSON:value str bool -- bool )
+   {: p k:str str:bool :}
+   p JSON:OBJECT? 0= if false exit then
+   p s" id" JSON:FIND MATCH option
+      none OF false ENDOF
+      some OF k str ID-IS? ENDOF
+   ;MATCH ;
 
 \ Whether params.id is the id this key gives: a string with this decoded text
 \ when STR is true, else a value with this JSON text.
-: ID-PARAM? ( str str bool -- bool )
-   {: p k str:bool :}
-   p str> nip 0= if false exit then
-   JSON-ST p READ-INIT
-   READ-NEXT T-OBJ = if s" id" READ-FIND-KEY else false then
-   if
-      READ-TOKEN T-STR = if
-         str if k READ-STR-EQ? else false then
-      else
-         str 0= if READ-SPAN$ k STR:= else false then
-      then
-   else false then
-   {: same:bool :}
-   READ-CLOSE
-   same ;
+: ID-PARAM? ( option<JSON:value> str bool -- bool )
+   {: p k:str str:bool :}
+   p MATCH option
+      none OF false ENDOF
+      some OF k str ID-SAME? ENDOF
+   ;MATCH ;
 
 : CANCELLED? ( JSON:value -- bool )
    ID-KEY {: k str:bool :}
@@ -481,18 +475,26 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
    loop
    false ;
 
-: URI-SLOT ( str -- n )
-   {: p :}
-   p str> nip 0= if -1 exit then
-   JSON-ST p READ-INIT
-   READ-NEXT T-OBJ =
-   if s" textDocument" INTO? else false then
-   if s" uri" READ-FIND-KEY else false then
-   if READ-TOKEN T-STR = else false then
-   {: named:bool :}
-   named if URI-B @ READ-STR str> 2drop then
-   READ-CLOSE
-   named 0= if -1 exit then
+\ Whether the URI is a string, then decoded into URI-B.
+: URI-NAMED? ( JSON:value -- bool )
+   {: u :}
+   u JSON:STRING? 0= if false exit then
+   u URI-B @ STRING-OF str> 2drop
+   true ;
+
+\ Whether the params' textDocument.uri is a string, then decoded into URI-B.
+: NAMED? ( JSON:value -- bool )
+   s" /textDocument/uri" JSON:AT MATCH option
+      none OF false ENDOF
+      some OF URI-NAMED? ENDOF
+   ;MATCH ;
+
+: URI-SLOT ( option<JSON:value> -- n )
+   MATCH option
+      none OF false ENDOF
+      some OF NAMED? ENDOF
+   ;MATCH
+   0= if -1 exit then
    URI-B @ VEC:BYTES DOC-FIND MATCH option
       none OF -1 ENDOF
       some OF ENDOF
@@ -507,18 +509,23 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
    loop
    false ;
 
+\ The canonical path of the document the params name, in the slot under
+\ them, so the quotation under catch leaves the types it was given.
+: EDIT-PATH ( str option<JSON:value> -- str option<JSON:value> )
+   {: path p :}
+   p DOC-URI PATH SOURCE-ROOT:CANONICAL drop  p ;
+
 : EDIT-NOTICE? ( n str [ str -- bool ] -- bool )
    {: k:n name affected :}
-   k name NOTICE? if
-      [: DOC-URI PATH SOURCE-ROOT:CANONICAL drop ;]
-      catch {: code:n :}
-      code 0<> if
-         drop
-         code IGNORABLE? if false exit then
-         code throw
-      then
-      affected execute
-   else drop false then ;
+   k name NOTICE? 0= if drop false exit then
+   {: p :}
+   s" " p [: EDIT-PATH ;] catch {: code:n :}
+   code 0<> if
+      drop drop
+      code IGNORABLE? if false exit then
+      code throw
+   then
+   drop affected execute ;
 
 \ A queued editor notification whose path the request actually uses.
 : HELD-EDITED? ( [ str -- bool ] -- bool )
@@ -590,7 +597,7 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
 
 \ ---- requests ----------------------------------------------------------------
 
-: READ? ( JSON:value str [ str -- str ] -- bool )
+: READ? ( JSON:value option<JSON:value> [ option<JSON:value> -- option<JSON:value> ] -- bool )
    {: i p q :}
    p q catch {: code:n :} drop
    code REASON:TEXT$ {: why :}
@@ -600,34 +607,30 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
    i INVALID-PARAMS msg REPLY-ERROR
    false ;
 
-: QUERY! ( str -- str )
+: QUERY! ( option<JSON:value> -- option<JSON:value> )
    {: p :}
-   p s" query" PARAM QUERY-B @ STRING-AT str> 2drop
+   p s" query" PARAM QUERY-B @ STRING-OF str> 2drop
    p ;
 
 : QUERY$ ( -- str )  QUERY-B @ VEC:BYTES ;
 
-: SYMBOLS ( JSON:value str -- )
+: SYMBOLS ( JSON:value option<JSON:value> -- )
    {: i p :}
    i p [: QUERY! ;] READ? 0= if exit then
    WRITER i RESULT QUERY$ LSP-SYMBOLS:ANSWER END SENT ;
 
-: POSITION-INT ( str str -- n )
-   {: p k :}
-   p s" position" PARAM T-OBJ <> if E-LSP-PARAMS throw then
-   k READ-FIND-KEY 0= if E-LSP-PARAMS throw then
-   READ-TOKEN T-INT <> if E-LSP-PARAMS throw then
-   READ-INT {: v:n :}
-   READ-CLOSE
+: POSITION-INT ( option<JSON:value> str -- n )
+   {: p k:str :}
+   p s" position" PARAM OBJECT k MEMBER-OF INT-OF {: v:n :}
    v 0 < if E-LSP-PARAMS throw then
    v ;
 
-: SLOT! ( str -- str )
+: SLOT! ( option<JSON:value> -- option<JSON:value> )
    {: p :}
    p DOC-URI OPEN-SLOT AT-SLOT !
    p ;
 
-: POSITION! ( str -- str )
+: POSITION! ( option<JSON:value> -- option<JSON:value> )
    {: p :}
    p SLOT! s" line" POSITION-INT AT-LINE !
    p s" character" POSITION-INT AT-CHAR !
@@ -674,70 +677,67 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
    i CONTENT-MODIFIED s" content modified" REPLY-ERROR
    false ;
 
-: DOCUMENT? ( JSON:value str -- bool )
+: DOCUMENT? ( JSON:value option<JSON:value> -- bool )
    {: i p :}
    i p [: SLOT! ;] READ? 0= if false exit then
    i UNCHANGED? ;
 
-: POSITION? ( JSON:value str -- bool )
+: POSITION? ( JSON:value option<JSON:value> -- bool )
    {: i p :}
    i p [: POSITION! ;] READ? 0= if false exit then
    i UNCHANGED? ;
 
-: AT-READ? ( JSON:value str -- bool )
+: AT-READ? ( JSON:value option<JSON:value> -- bool )
    {: i p :}
    i p POSITION? 0= if false exit then
    i CHECK-CURRENT? 0= if false exit then
    AT-BYTE!
    true ;
 
-: DEFINITION ( JSON:value str -- )
+: DEFINITION ( JSON:value option<JSON:value> -- )
    {: i p :}
    i p AT-READ? 0= if exit then
    WRITER i RESULT AT-SLOT @ AT-BYTE @ LSP-DEFINITION:ANSWER END SENT ;
 
-: DOCUMENT-SYMBOLS ( JSON:value str -- )
+: DOCUMENT-SYMBOLS ( JSON:value option<JSON:value> -- )
    {: i p :}
    i p DOCUMENT? 0= if exit then
    i CHECK-CURRENT? 0= if exit then
    WRITER i RESULT AT-SLOT @ LSP-OUTLINE:ANSWER END SENT ;
 
-: HOVER ( JSON:value str -- )
+: HOVER ( JSON:value option<JSON:value> -- )
    {: i p :}
    i p AT-READ? 0= if exit then
    WRITER i RESULT AT-SLOT @ AT-BYTE @ HOVER-MD @ LSP-HOVER:ANSWER END SENT ;
 
-: HIGHLIGHT ( JSON:value str -- )
+: HIGHLIGHT ( JSON:value option<JSON:value> -- )
    {: i p :}
    i p AT-READ? 0= if exit then
    WRITER i RESULT AT-SLOT @ AT-BYTE @ LSP-HIGHLIGHT:ANSWER END SENT ;
 
-: SEMANTIC-TOKENS ( JSON:value str -- )
+: SEMANTIC-TOKENS ( JSON:value option<JSON:value> -- )
    {: i p :}
    i p DOCUMENT? 0= if exit then
    i CHECK-CURRENT? 0= if exit then
    WRITER i RESULT AT-SLOT @ LSP-TOKENS:ANSWER END SENT ;
 
-: WITH-DECL! ( str -- str )
+: WITH-DECL! ( option<JSON:value> -- option<JSON:value> )
    {: p :}
-   p s" context" PARAM T-OBJ <> if E-LSP-PARAMS throw then
-   s" includeDeclaration" READ-FIND-KEY 0= if E-LSP-PARAMS throw then
-   READ-TOKEN {: t:n :}
-   t T-TRUE <> t T-FALSE <> and if E-LSP-PARAMS throw then
-   t T-TRUE = WITH-DECL !
-   READ-CLOSE
+   p s" context" PARAM OBJECT s" includeDeclaration" MEMBER-OF {: d :}
+   d JSON:BOOL? 0= if E-LSP-PARAMS throw then
+   d JSON:>BOOL WITH-DECL !
    p ;
 
-: REFS! ( str -- str )  POSITION! WITH-DECL! ;
+: REFS! ( option<JSON:value> -- option<JSON:value> )  POSITION! WITH-DECL! ;
 
-: NEW-NAME! ( str -- str )
+: NEW-NAME! ( option<JSON:value> -- option<JSON:value> )
    {: p :}
-   p s" newName" PARAM NAME-B @ STRING-AT str> 2drop
+   p s" newName" PARAM NAME-B @ STRING-OF str> 2drop
    p ;
 
 : NEW-NAME$ ( -- str )  NAME-B @ VEC:BYTES ;
 
-: RENAME! ( str -- str )  POSITION! NEW-NAME! ;
+: RENAME! ( option<JSON:value> -- option<JSON:value> )  POSITION! NEW-NAME! ;
 
 \ The request's id copied out of the held bodies, which reading input during
 \ a check can grow and move.
@@ -790,7 +790,7 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
    LSP-REFERENCES:SETTLE
    true ;
 
-: REFERENCES ( JSON:value str -- )
+: REFERENCES ( JSON:value option<JSON:value> -- )
    {: i p :}
    i p [: REFS! ;] READ? 0= if exit then
    i UNCHANGED? 0= if exit then
@@ -856,14 +856,14 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
    w str> nip 0<> if i REQUEST-FAILED w REPLY-ERROR false exit then
    true ;
 
-: PREPARE-RENAME ( JSON:value str -- )
+: PREPARE-RENAME ( JSON:value option<JSON:value> -- )
    {: i p :}
    i p AT-READ? 0= if exit then
    AT-SLOT @ AT-BYTE @ LSP-REFERENCES:PLACE
    i RENAMEABLE? 0= if exit then
    WRITER i RESULT AT-SLOT @ AT-BYTE @ LSP-RENAME:PREPARED END SENT ;
 
-: RENAME ( JSON:value str -- )
+: RENAME ( JSON:value option<JSON:value> -- )
    {: i p :}
    i p [: RENAME! ;] READ? 0= if exit then
    i UNCHANGED? 0= if exit then
@@ -877,7 +877,7 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
    i APPLIES? 0= if exit then
    WRITER i RESULT NEW-NAME$ LSP-RENAME:ANSWER END SENT ;
 
-: COMPLETION ( JSON:value str -- )
+: COMPLETION ( JSON:value option<JSON:value> -- )
    {: i p :}
    i p POSITION? 0= if exit then
    AT-BYTE!
@@ -890,85 +890,92 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
    then
    WRITER i RESULT AT-SLOT @ LSP-COMPLETION:ANSWER END SENT ;
 
-: DOCUMENT-LINKS ( JSON:value str -- )
+: DOCUMENT-LINKS ( JSON:value option<JSON:value> -- )
    {: i p :}
    i p DOCUMENT? 0= if exit then
    i CHECK-CURRENT? 0= if exit then
    WRITER i RESULT AT-SLOT @ LSP-LINKS:ANSWER END SENT ;
 
-: LISTS-MARKDOWN? ( JSON:reader -- JSON:reader bool )
-   begin READ-NEXT dup T-ARR-END <> while
-      T-STR = if
-         s" markdown" READ-STR-EQ? if true exit then
-      else
-         READ-SKIP-VALUE
-      then
-   repeat
-   drop false ;
+\ Whether the format is markdown; the walk goes on until one is.
+: MARKDOWN-STEP ( bool JSON:value -- bool bool )
+   {: v :} drop
+   v s" markdown" JSON:STRING= dup 0= ;
 
-: MARKDOWN? ( str -- bool )
-   {: p :}
-   p str> nip 0= if false exit then
-   JSON-ST p READ-INIT
-   READ-NEXT T-OBJ =
-   if s" capabilities" INTO? else false then
-   if s" textDocument" INTO? else false then
-   if s" hover" INTO? else false then
-   if s" contentFormat" READ-FIND-KEY else false then
-   if READ-TOKEN T-ARR = else false then
-   if LISTS-MARKDOWN? else false then
-   {: md:bool :}
-   READ-CLOSE
-   md ;
+: LISTS-MARKDOWN? ( JSON:value -- bool )
+   {: formats :}
+   formats JSON:ARRAY? 0= if false exit then
+   false formats [: MARKDOWN-STEP ;] JSON:EACH-WHILE ;
 
-\ A workspace folder by the URI string the reader is at; one that names no
-\ file here is passed over.
-: ROOT-AT ( JSON:reader -- JSON:reader )
-   URI-B @ READ-STR {: u :}
+: FORMATS-MARKDOWN? ( JSON:value -- bool )
+   s" /capabilities/textDocument/hover/contentFormat" JSON:AT
+   MATCH option
+      none OF false ENDOF
+      some OF LISTS-MARKDOWN? ENDOF
+   ;MATCH ;
+
+: MARKDOWN? ( option<JSON:value> -- bool )
+   MATCH option
+      none OF false ENDOF
+      some OF FORMATS-MARKDOWN? ENDOF
+   ;MATCH ;
+
+\ A workspace root by its URI string; one that names no file here is passed
+\ over.
+: ROOT-AT ( JSON:value -- )
+   URI-B @ STRING-OF {: u :}
    [: u PATH LSP-WORKSPACE:ROOT+ ;] catch {: code:n :}
    code 0= if exit then
    code E-PATH-RANGE =  code E-PATH-NUL = or
    code E-URI-LAST >= code E-URI-FIRST <= and  or 0= if code throw then ;
 
-: FOLDER-MEMBER ( JSON:reader -- JSON:reader )
-   s" uri" READ-STR-EQ? if
-      READ-NEXT T-STR = if ROOT-AT else READ-SKIP-VALUE then
-   else
-      READ-NEXT drop READ-SKIP-VALUE
-   then ;
+\ A string URI as a workspace root; any other value is passed over.
+: URI-ROOT ( JSON:value -- )
+   {: u :}
+   u JSON:STRING? if u ROOT-AT then ;
 
-: FOLDER ( JSON:reader -- JSON:reader )
-   READ-TOKEN T-OBJ = if
-      begin READ-NEXT T-KEY = while FOLDER-MEMBER repeat
-   else
-      READ-SKIP-VALUE
-   then ;
+: FOLDER ( JSON:value -- )
+   {: f :}
+   f JSON:OBJECT? 0= if exit then
+   f s" uri" JSON:FIND MATCH option
+      none OF ENDOF
+      some OF URI-ROOT ENDOF
+   ;MATCH ;
 
-: WORKSPACE! ( str -- )
+: FOLDER-LIST ( JSON:value -- bool )
+   {: a :}
+   a JSON:ARRAY? 0= if false exit then
+   a [: FOLDER ;] JSON:EACH
+   true ;
+
+\ Whether the params list workspace folders, each taken as a root.
+: FOLDERS? ( JSON:value -- bool )
+   s" /workspaceFolders" JSON:AT MATCH option
+      none OF false ENDOF
+      some OF FOLDER-LIST ENDOF
+   ;MATCH ;
+
+\ The workspace folders when the params list them, else the root URI.
+: ROOTS! ( JSON:value -- )
    {: p :}
-   p str> nip 0= if exit then
-   JSON-ST p READ-INIT
-   READ-NEXT T-OBJ =
-   if s" workspaceFolders" READ-FIND-KEY else false then
-   if READ-TOKEN T-ARR = else false then
-   {: folders:bool :}
-   folders if begin READ-NEXT T-ARR-END <> while FOLDER repeat then
-   READ-CLOSE
-   folders if exit then
-   JSON-ST p READ-INIT
-   READ-NEXT T-OBJ =
-   if s" rootUri" READ-FIND-KEY else false then
-   if READ-TOKEN T-STR = else false then
-   if ROOT-AT then
-   READ-CLOSE ;
+   p FOLDERS? if exit then
+   p s" /rootUri" JSON:AT MATCH option
+      none OF ENDOF
+      some OF URI-ROOT ENDOF
+   ;MATCH ;
 
-: INITIALIZE! ( str -- str )
+: WORKSPACE! ( option<JSON:value> -- )
+   MATCH option
+      none OF ENDOF
+      some OF ROOTS! ENDOF
+   ;MATCH ;
+
+: INITIALIZE! ( option<JSON:value> -- option<JSON:value> )
    {: p :}
    p MARKDOWN? HOVER-MD !
    p WORKSPACE!
    p ;
 
-: STARTING-REQUEST ( JSON:value JSON:value str -- )
+: STARTING-REQUEST ( JSON:value JSON:value option<JSON:value> -- )
    {: i m p :}
    m s" initialize" JSON:STRING= if
       i p [: INITIALIZE! ;] READ? 0= if exit then
@@ -978,7 +985,7 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
       i NOT-INITIALIZED s" server not initialized" REPLY-ERROR
    then ;
 
-: RUNNING-REQUEST ( JSON:value JSON:value str -- )
+: RUNNING-REQUEST ( JSON:value JSON:value option<JSON:value> -- )
    {: i m p :}
    i CANCELLED? if
       i REQUEST-CANCELLED s" request cancelled" REPLY-ERROR
@@ -1007,7 +1014,7 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
    m s" textDocument/documentLink" JSON:STRING= if i p DOCUMENT-LINKS exit then
    i METHOD-NOT-FOUND s" method not found" REPLY-ERROR ;
 
-: REQUESTED ( JSON:value JSON:value str -- )
+: REQUESTED ( JSON:value JSON:value option<JSON:value> -- )
    {: held m p :}
    held KEEP-ID {: i :}
    STATE@ MATCH state
@@ -1020,8 +1027,8 @@ TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text tha
 
 : DISPATCH ( JSON-RPC:message -- )
    MATCH JSON-RPC:message
-      request OF {: i m p :} i m p GIVEN$ REQUESTED ENDOF
-      notification OF {: m p :} m p GIVEN$ NOTIFIED ENDOF
+      request OF REQUESTED ENDOF
+      notification OF NOTIFIED ENDOF
       success OF drop drop ENDOF
       failure OF drop drop ENDOF
       invalid OF {: c:n w:^ wu:n i :} i c w wu >str REPLY-ERROR ENDOF

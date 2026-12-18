@@ -13,6 +13,7 @@ require src/lib/fs.f
 require src/lib/source.f
 require src/lib/utf16.f
 require src/lib/json.f
+require src/lib/json/value.f
 require tools/lsp-line.f
 require src/lib/json/write.f
 
@@ -174,12 +175,12 @@ public
    {: l1:n c1:n l2:n c2:n :}
    s" range" WRITE-KEY l1 c1 l2 c2 RANGE-VALUE ;
 
-\ The range member for a line that holds one JSON object with byte_start and
-\ byte_end, as the checker's packets do: a missing start is 0, a missing end
-\ the start; both are held to the text and the end to no less than the start,
-\ so the range is valid whatever the line says.
-: RANGE ( ^JSON:writer str -- ^JSON:writer )
-   {: s:str :}
+\ The range member for a JSON object with byte_start and byte_end, as the
+\ checker's packets hold: a missing start is 0, a missing end the start; both
+\ are held to the text and the end to no less than the start, so the range is
+\ valid whatever the object says.
+: RANGE ( ^JSON:writer JSON:value -- ^JSON:writer )
+   {: s :}
    s s" byte_start" INT-MEMBER 0= if drop 0 then {: from:n :}
    s s" byte_end" INT-MEMBER 0= if drop from then from max {: to:n :}
    from LINE-CHARACTER to LINE-CHARACTER RANGE-AT ;

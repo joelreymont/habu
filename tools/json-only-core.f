@@ -7,11 +7,11 @@ require src/lib/string.f
 require src/lib/fd.f
 require src/core/exit-status.f
 require src/lib/json/read.f
+require src/lib/json/value.f
 
 10 constant JSON-ONLY-LF-C
 
 create JSON-ONLY-LF 1 allot
-TYPED-VARIABLE JSON-ONLY-READER JSON:cursor
 
 variable JSON-ONLY-JSON-FD
 variable JSON-ONLY-PROSE-FD
@@ -50,21 +50,20 @@ variable JSON-ONLY-LINE-OBJECT
    JSON-ONLY-JSON-FD @ JSON-ONLY-LF$ JSON-ONLY-WRITE ;
 
 : JSON-ONLY-OBJECT ( -- )
-   JSON-ONLY-READER JSON-ONLY-LINE @ JSON-ONLY-LINE-U @ >str
-   JSON:READ-INIT
-   JSON:READ-NEXT {: kind:n :}
-   begin JSON:READ-NEXT dup JSON:T-END <> while drop repeat drop
-   JSON:READ-CLOSE
-   kind JSON:T-OBJ = JSON-ONLY-LINE-OBJECT ! ;
+   JSON-ONLY-LINE @ JSON-ONLY-LINE-U @ >str JSON:PARSE
+   JSON:OBJECT? JSON-ONLY-LINE-OBJECT ! ;
+
+\ The codes PARSE throws for a line that is not one JSON value, a repeated
+\ member name among them; any other throw is not the line's.
+: JSON-ONLY-NOT-JSON? ( n -- bool )
+   {: code:n :}
+   code E-JSON-READ-COMMA >= code E-JSON-READ-MALFORMED <= and
+   code JSON:E-MEMBER = or ;
 
 : JSON-ONLY-OBJECT? ( -- bool )
    [: JSON-ONLY-OBJECT ;] catch
    dup 0= if drop JSON-ONLY-LINE-OBJECT @ 0<> exit then
-   dup E-JSON-READ-MALFORMED = over E-JSON-READ-STRING = or
-   over E-JSON-READ-ESCAPE = or
-   over E-JSON-READ-TRAILING = or over E-JSON-READ-NUMBER = or
-   over E-JSON-READ-EOF = or over E-JSON-READ-COLON = or
-   over E-JSON-READ-COMMA = or if drop false exit then
+   dup JSON-ONLY-NOT-JSON? if drop false exit then
    throw ;
 
 : JSON-ONLY-NEXT? ( -- bool )

@@ -738,6 +738,7 @@ require tools/lsp-highlight.f
 require tools/lsp-workspace.f
 require tools/lsp-core.f
 require src/lib/json/read.f
+require src/lib/json/value.f
 require src/lib/json/write.f
 require src/lib/time.f
 
@@ -777,7 +778,6 @@ TYPED-VARIABLE OUT-OPEN bool             \ whether its stdout end is still open,
 variable SENT                            \ and the bytes of its input written
 
 PATH-CAP 3 * 7 + SPAN-BUFFER: URI-SPAN  \ a file URI: file:// and each byte escaped
-TYPED-VARIABLE JSON-ST JSON:cursor
 TYPED-VARIABLE HL-W JSON:writer    \ a highlight written in this process
 TYPED-VARIABLE SHARED? bool                \ a case uses the initialized session
 TYPED-VARIABLE WORKSPACE? bool             \ shared cases use one fixed root
@@ -1713,57 +1713,64 @@ variable PACKET-NEXT                     \ where the check's next packet starts
       some OF IDX>N p STR:DATA swap >str ENDOF
    ;MATCH ;
 
-\ The raw text of a top-level member of the packet, a string's between its
-\ quotes, and whether it is a string.
-: MEMBER$ ( str str -- str bool )
-   {: s:str k:str :}
-   JSON-ST s JSON:READ-INIT
-   JSON:READ-NEXT drop
-   k JSON:READ-FIND-KEY 0= if JSON:READ-CLOSE s" " false exit then
-   JSON:READ-TOKEN >r JSON:READ-SPAN$ swap JSON:READ-CLOSE r> JSON:T-STR = ;
+\ A string value's text between its quotes, escapes and all.
+: RAW$ ( JSON:value -- str )
+   JSON:TEXT$ {: t:str :}
+   t STR:DATA 1+ t STR:LEN 2 - >str ;
+
+: STRING-TEXT ( JSON:value -- str bool )
+   {: v :}
+   v JSON:STRING? if v RAW$ true exit then
+   s" " false ;
+
+\ The raw text of the object's member k when it is a string.
+: MEMBER$ ( JSON:value str -- str bool )
+   JSON:FIND MATCH option
+      none OF s" " false ENDOF
+      some OF STRING-TEXT ENDOF
+   ;MATCH ;
 
 \ The line of note k with the value v.
 : KEY-LINE+ ( str str -- ) {: k:str v:str :}
    s" \n" EXP+ k EXP+ s" : " EXP+ v EXP+ ;
 
-\ An array note k's string items as the server writes their lines; other
-\ items are passed over.
-: ITEM-LINES+ ( JSON:reader str -- JSON:reader ) {: k:str :}
-   begin JSON:READ-NEXT dup JSON:T-ARR-END <> while
-      JSON:T-STR = if JSON:READ-SPAN$ k swap KEY-LINE+ else JSON:READ-SKIP-VALUE then
-   repeat drop ;
+\ An array note k's item, when a string, as the server writes its line.
+: ITEM-LINE+ ( JSON:value str -- ) {: item k:str :}
+   item JSON:STRING? if k item RAW$ KEY-LINE+ then ;
 
 \ A note with a string value, or an array of strings, as the server writes its
 \ lines; any other value is passed over.
-: NOTE+ ( JSON:reader -- JSON:reader )
-   JSON:READ-SPAN$ {: k:str :}
-   JSON:READ-NEXT dup JSON:T-ARR = if drop k ITEM-LINES+ exit then
-   JSON:T-STR <> if JSON:READ-SKIP-VALUE exit then
-   JSON:READ-SPAN$ {: v:str :}  k v KEY-LINE+ ;
+: NOTE+ ( JSON:value JSON:value -- )
+   {: name v :}
+   name RAW$ {: k:str :}
+   v JSON:ARRAY? if v [: k ITEM-LINE+ ;] JSON:EACH exit then
+   v JSON:STRING? if k v RAW$ KEY-LINE+ then ;
 
-: NOTES+ ( str -- )
-   {: s:str :}
-   JSON-ST s JSON:READ-INIT
-   JSON:READ-NEXT drop
-   s" notes" JSON:READ-FIND-KEY 0= if JSON:READ-CLOSE exit then
-   JSON:READ-TOKEN JSON:T-OBJ <> if JSON:READ-CLOSE exit then
-   begin JSON:READ-NEXT JSON:T-KEY = while NOTE+ repeat
-   JSON:READ-CLOSE ;
+: NOTE-LINES+ ( JSON:value -- )
+   {: notes :}
+   notes JSON:OBJECT? if notes [: NOTE+ ;] JSON:EACH-MEMBER then ;
 
-\ The evaluated place's source line as the server writes its line.
-: EVALUATED+ ( str -- )
-   {: s:str :}
-   JSON-ST s JSON:READ-INIT
-   JSON:READ-NEXT drop
-   s" evaluated" JSON:READ-FIND-KEY 0= if JSON:READ-CLOSE exit then
-   JSON:READ-TOKEN JSON:T-OBJ <> if JSON:READ-CLOSE exit then
-   s" source_line" JSON:READ-FIND-KEY 0= if JSON:READ-CLOSE exit then
-   JSON:READ-TOKEN JSON:T-STR <> if JSON:READ-CLOSE exit then
-   JSON:READ-SPAN$ swap JSON:READ-CLOSE
+: NOTES+ ( JSON:value -- )
+   s" notes" JSON:FIND MATCH option
+      none OF ENDOF
+      some OF NOTE-LINES+ ENDOF
+   ;MATCH ;
+
+: SOURCE-LINE+ ( JSON:value -- )
+   {: e :}
+   e JSON:OBJECT? 0= if exit then
+   e s" source_line" MEMBER$ 0= if drop exit then
    s" \nevaluated: " EXP+ EXP+ ;
 
+\ The evaluated place's source line as the server writes its line.
+: EVALUATED+ ( JSON:value -- )
+   s" evaluated" JSON:FIND MATCH option
+      none OF ENDOF
+      some OF SOURCE-LINE+ ENDOF
+   ;MATCH ;
+
 : MESSAGE+ ( str -- )
-   {: s:str :}
+   JSON:PARSE {: s :}
    s\" \"" EXP+
    s s" message" MEMBER$ if EXP+ else drop then
    s EVALUATED+
@@ -1989,8 +1996,9 @@ variable PUB-COUNT
    URI-A s" 1.5" s\" \"\"" OPEN-PARAMS
    s" textDocument/didOpen" PAR$ LSP:E-LSP-PARAMS UNAPPLIED
    URI-A LONG-ID s\" \"\"" OPEN-PARAMS
-   s" textDocument/didOpen" PAR$ E-JSON-READ-NUMBER
-   s" 1:82: expected an integer from -9223372036854775808 to 9223372036854775807, found `123456789012345678901234567890`; write an integer in that range, or read it with READ-U64 or READ-FLOAT"
+   \ The column counts in the message's body, where the version's digits start.
+   s" textDocument/didOpen" PAR$ JSON:E-MEMBER
+   s" 1:140: expected a whole number from -9223372036854775808 to 9223372036854775807, found `123456789012345678901234567890`; write a whole number in that range"
    UNAPPLIED-WHY
    URI-A s" 1" s" null" OPEN-PARAMS
    s" textDocument/didOpen" PAR$ LSP:E-LSP-PARAMS UNAPPLIED

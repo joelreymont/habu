@@ -1,23 +1,20 @@
 \ lsp-line.f - the language server's line readers: the LF-ended lines of a
-\ text, and the top-level members of a line that holds one JSON object, as each
-\ of the checker's packets does.
+\ text, and the top-level members of a line's JSON object, as each of the
+\ checker's packets holds one.
 \
-\ STORAGE CLASS. PROCESS-GLOBAL: the JSON reader storage belongs to the server's one
-\ task.
+\ STORAGE CLASS. CALLER-OWNED: a text read is the caller's; no module state.
 
 require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/adt/option.f
 require src/lib/json.f
-require src/lib/json/read.f
+require src/lib/json/value.f
 
 package LSP-LINE
 
 private
 
 10 constant LF
-
-TYPED-VARIABLE JSON-ST JSON:cursor
 
 \ The line of the text at offset O, without its LF, and the offset after it.
 : LINE ( str n -- str n )
@@ -41,25 +38,38 @@ public
       s swap LINE >r k STR:= if r> drop true exit then r>
    repeat drop false ;
 
-\ The raw text of a top-level member of the line and its JSON token kind, or -1
-\ when the line has no such member: a string's text between its quotes,
-\ escapes and all, or a number's digits. The line is one JSON object.
-: MEMBER ( str str -- str n )
-   {: s:str k:str :}
-   JSON-ST s JSON:READ-INIT
-   JSON:READ-NEXT drop
-   k JSON:READ-FIND-KEY 0= if JSON:READ-CLOSE s" " -1 exit then
-   JSON:READ-TOKEN >r JSON:READ-SPAN$ swap JSON:READ-CLOSE r> ;
+\ A string value's text between its quotes, escapes and all.
+: RAW$ ( JSON:value -- str )
+   JSON:TEXT$ {: t:str :}
+   t STR:DATA 1+ t STR:LEN 2 - >str ;
 
-: STRING-MEMBER ( str str -- str bool )
-   MEMBER JSON:T-STR = ;
+private
 
-\ A member that is an integer a cell holds; any other is as good as absent.
-: INT-MEMBER ( str str -- n bool )
-   MEMBER JSON:T-INT <> if drop 0 false exit then
-   STR:>NUMBER? MATCH option
+: STRING-RAW ( JSON:value -- str bool )
+   {: v :}
+   v JSON:STRING? if v RAW$ true exit then
+   s" " false ;
+
+: CELL-INT ( JSON:value -- n bool )
+   {: v :}
+   v JSON:INTEGER? if v JSON:>N true exit then
+   0 false ;
+
+public
+
+\ The raw text of the object's member K when it is a string.
+: STRING-MEMBER ( JSON:value str -- str bool )
+   JSON:FIND MATCH option
+      none OF s" " false ENDOF
+      some OF STRING-RAW ENDOF
+   ;MATCH ;
+
+\ The object's member K when it is an integer a cell holds; any other is as
+\ good as absent.
+: INT-MEMBER ( JSON:value str -- n bool )
+   JSON:FIND MATCH option
       none OF 0 false ENDOF
-      some OF true ENDOF
+      some OF CELL-INT ENDOF
    ;MATCH ;
 
 ;package

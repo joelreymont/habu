@@ -12,6 +12,7 @@ require src/lib/fs-mutate.f
 require src/lib/source.f
 require tools/source-discovery.f
 require tools/gate-json-assert-core.f
+require src/lib/json/value.f
 require src/habu/verify-source.f
 
 package SD-TEST
@@ -169,7 +170,7 @@ create SDT-WIDE SDT-WIDE-N SDT-WIDE-LINE * allot
    REJECTION:CAPTURE  true REJECTION:JSON!
    [: SDT-ARMED-RUN ;] kind SDT-STOPS
    json REJECTION:JSON!  REJECTION:SOURCE-OFF
-   REJECTION:BUFFER$ GJA-PARSE {: root:SPAN:span<u8> :}
+   REJECTION:BUFFER$ GJA-PARSE {: root:JSON:value :}
    root s" byte_start" off GJA-ASSERT-INT-FIELD
    root s" byte_end" off len + GJA-ASSERT-INT-FIELD
    REJECTION:BUFFER-OFF ;

@@ -13,7 +13,7 @@ require src/lib/json.f
 require tools/check-verify-core.f
 require tools/lsp-defs.f
 require tools/lsp-line.f
-require src/lib/json/read.f
+require src/lib/json/value.f
 require src/lib/json/write.f
 
 package LSP-COMPLETION
@@ -22,7 +22,6 @@ using LSP-DEFS
 
 private
 
-TYPED-VARIABLE JSON-ST JSON:cursor       \ JSON reader storage for decoding a line
 TYPED-VARIABLE WORD-B ^VEC:vector<u8> SCRATCH-ONLY \ the line's spelling, decoded,
 TYPED-VARIABLE FILE-B ^VEC:vector<u8> SCRATCH-ONLY \ its declaration's file, or none,
 variable TARGET-V                        \ and the bytes its declaring token
@@ -37,27 +36,24 @@ variable SHOWN-N                         \ and the items written so far
 : D+ ( str -- )  DETAIL-B @ VEC:APPEND ;
 : DETAIL$ ( -- str )  DETAIL-B @ VEC:BYTES ;
 
-\ The member whose key the reader is at, decoded; one an item needs nothing
-\ of, passed over.
-: MEMBER ( JSON:reader -- JSON:reader )
-   s" word" READ-STR-EQ? if READ-NEXT drop WORD-B @ READ-STR drop exit then
-   s" file" READ-STR-EQ? if READ-NEXT drop FILE-B @ READ-STR drop exit then
-   s" target_start" READ-STR-EQ? if READ-NEXT drop READ-INT TARGET-V ! exit then
-   s" target_end" READ-STR-EQ? if READ-NEXT drop READ-INT TARGET-END-V ! exit then
-   READ-NEXT drop READ-SKIP-VALUE ;
+\ The member of this name, decoded; one an item needs nothing of, passed
+\ over.
+: MEMBER ( JSON:value JSON:value -- )
+   {: name v :}
+   name s" word" STRING= if v WORD-B @ APPEND-STRING exit then
+   name s" file" STRING= if v FILE-B @ APPEND-STRING exit then
+   name s" target_start" STRING= if v >N TARGET-V ! exit then
+   name s" target_end" STRING= if v >N TARGET-END-V ! then ;
 
 \ The candidate line's members decoded, each once; a member it lacks is empty
 \ or 0.
 : DECODE ( str -- )
-   {: s:str :}
+   JSON:PARSE {: v :}
    WORD-B @ 0 VEC:RESIZE
    FILE-B @ 0 VEC:RESIZE
    0 TARGET-V !
    0 TARGET-END-V !
-   JSON-ST s READ-INIT
-   READ-NEXT drop
-   begin READ-NEXT T-KEY = while MEMBER repeat
-   READ-CLOSE ;
+   v [: MEMBER ;] EACH-MEMBER ;
 
 : TARGET-REC ( -- option<n> )
    FILE-B @ VEC:COUNT 0= if OPTION:NONE exit then

@@ -25,7 +25,7 @@ require src/lib/json.f
 require src/lib/fs.f
 require tools/lsp-docs.f
 require tools/lsp-text.f
-require src/lib/json/read.f
+require src/lib/json/value.f
 require src/lib/json/write.f
 
 package LSP-DEFS
@@ -173,7 +173,6 @@ DYNAMIC-BUFFER DECLS n                   \ their decls,
 variable DECL-N
 TYPED-VARIABLE BYTES ^VEC:vector<u8> SCRATCH-ONLY \ and the bytes these name
 
-TYPED-VARIABLE JSON-ST JSON:cursor
 TYPED-VARIABLE FILE-B ^VEC:vector<u8> SCRATCH-ONLY \ the line's file, decoded,
 TYPED-VARIABLE IN-B ^VEC:vector<u8> SCRATCH-ONLY \ the file a use line's use is in,
 variable CLASS-V                         \ its class,
@@ -246,80 +245,89 @@ TYPED-VARIABLE ESC-W JSON:writer
    BYTES-N {: at:n :}
    BYTES @ VEC:APPEND  at ;
 
-\ The string the reader is at, decoded onto the end of BYTES: its offset and
-\ length there.
-: STRING>BYTES ( JSON:reader -- JSON:reader n n )
+\ The string decoded onto the end of BYTES: its offset and length there.
+: STRING>BYTES ( JSON:value -- n n )
+   {: v :}
    BYTES-N {: at:n :}
-   BYTES @ JSON:READ-STR-APPEND
+   v BYTES @ JSON:APPEND-STRING
    at  BYTES-N at - ;
 
-: CLASS-OF ( JSON:reader -- JSON:reader n )
-   s" constant" JSON:READ-STR-EQ? if CLASS-CONSTANT exit then
-   s" storage" JSON:READ-STR-EQ? if CLASS-STORAGE exit then
-   s" export" JSON:READ-STR-EQ? if CLASS-EXPORT exit then
-   s" constructor" JSON:READ-STR-EQ? if CLASS-CONSTRUCTOR exit then
+: CLASS-OF ( JSON:value -- n )
+   {: v :}
+   v s" constant" JSON:STRING= if CLASS-CONSTANT exit then
+   v s" storage" JSON:STRING= if CLASS-STORAGE exit then
+   v s" export" JSON:STRING= if CLASS-EXPORT exit then
+   v s" constructor" JSON:STRING= if CLASS-CONSTRUCTOR exit then
    CLASS-WORD ;
 
-: VIS-OF ( JSON:reader -- JSON:reader n )
-   s" global" JSON:READ-STR-EQ? if VIS-GLOBAL exit then
-   s" private" JSON:READ-STR-EQ? if VIS-PRIVATE exit then
-   s" public" JSON:READ-STR-EQ? if VIS-PUBLIC exit then
+: VIS-OF ( JSON:value -- n )
+   {: v :}
+   v s" global" JSON:STRING= if VIS-GLOBAL exit then
+   v s" private" JSON:STRING= if VIS-PRIVATE exit then
+   v s" public" JSON:STRING= if VIS-PUBLIC exit then
    -1 ;
 
-\ The member whose key the reader is at, decoded into the line's cells; one
-\ the store keeps nothing of, or an identity member of another type than the
-\ one its line states, passed over.
-: MEMBER ( JSON:reader -- JSON:reader )
-   s" class" JSON:READ-STR-EQ? if JSON:READ-NEXT drop CLASS-OF CLASS-V ! exit then
-   s" word" JSON:READ-STR-EQ? if JSON:READ-NEXT drop STRING>BYTES WORD-U ! WORD-AT ! exit then
-   s" package" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT JSON:T-STR = if STRING>BYTES PKG-U ! PKG-AT ! 1 PKG-OK ! else JSON:READ-SKIP-VALUE then
-      exit
+: SOURCE-OF ( JSON:value -- n )
+   {: v :}
+   v s" subject" JSON:STRING= if ST-SUBJECT exit then
+   v s" document" JSON:STRING= if ST-DOCUMENT exit then
+   v s" disk" JSON:STRING= if ST-DISK exit then
+   ST-UNUSABLE ;
+
+\ An integer's value into the cell and its bit into META-MASK; any other
+\ value is passed over.
+: META! ( JSON:value ^n n -- )
+   {: v cell:^ bit:n :}
+   v JSON:INTEGER? 0= if exit then
+   v JSON:>N cell !
+   META-MASK @ bit or META-MASK ! ;
+
+\ Whether the member of this name is of the line's identity, decoded into its
+\ cells; an identity member of another type than its line states is passed
+\ over.
+: IDENTITY? ( JSON:value JSON:value -- bool )
+   {: name v :}
+   name s" class" JSON:STRING= if v CLASS-OF CLASS-V ! true exit then
+   name s" word" JSON:STRING= if v STRING>BYTES WORD-U ! WORD-AT ! true exit then
+   name s" package" JSON:STRING= if
+      v JSON:STRING? if v STRING>BYTES PKG-U ! PKG-AT ! 1 PKG-OK ! then
+      true exit
    then
-   s" kind" JSON:READ-STR-EQ? if JSON:READ-NEXT drop STRING>BYTES KIND-U ! KIND-AT ! exit then
-   s" effect" JSON:READ-STR-EQ? if JSON:READ-NEXT drop STRING>BYTES EFF-U ! EFF-AT ! exit then
-   s" decl_name" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT JSON:T-STR = if STRING>BYTES NAME-U ! NAME-AT ! else JSON:READ-SKIP-VALUE then exit
+   name s" kind" JSON:STRING= if v STRING>BYTES KIND-U ! KIND-AT ! true exit then
+   name s" effect" JSON:STRING= if v STRING>BYTES EFF-U ! EFF-AT ! true exit then
+   name s" decl_name" JSON:STRING= if
+      v JSON:STRING? if v STRING>BYTES NAME-U ! NAME-AT ! then true exit
    then
-   s" source" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT JSON:T-STR = if
-         s" subject" JSON:READ-STR-EQ? if ST-SUBJECT else
-         s" document" JSON:READ-STR-EQ? if ST-DOCUMENT else
-         s" disk" JSON:READ-STR-EQ? if ST-DISK else ST-UNUSABLE then then then
-         STAMP-V !
-      else JSON:READ-SKIP-VALUE then exit
+   name s" decl_visit" JSON:STRING= if
+      v JSON:INTEGER? if v JSON:>N VISIT-V ! then true exit
    then
-   s" size" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT JSON:T-INT = if JSON:READ-INT SIZE-V ! META-MASK @ 1 or META-MASK !
-      else JSON:READ-SKIP-VALUE then exit
-   then
-   s" mtime_sec" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT JSON:T-INT = if JSON:READ-INT MSEC-V ! META-MASK @ 2 or META-MASK !
-      else JSON:READ-SKIP-VALUE then exit
-   then
-   s" mtime_ns" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT JSON:T-INT = if JSON:READ-INT MNS-V ! META-MASK @ 4 or META-MASK !
-      else JSON:READ-SKIP-VALUE then exit
-   then
-   s" ctime_sec" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT JSON:T-INT = if JSON:READ-INT CSEC-V ! META-MASK @ 8 or META-MASK !
-      else JSON:READ-SKIP-VALUE then exit
-   then
-   s" ctime_ns" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT JSON:T-INT = if JSON:READ-INT CNS-V ! META-MASK @ 16 or META-MASK !
-      else JSON:READ-SKIP-VALUE then exit
-   then
-   s" decl_visit" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT JSON:T-INT = if JSON:READ-INT VISIT-V ! else JSON:READ-SKIP-VALUE then exit
-   then
-   s" visibility" JSON:READ-STR-EQ? if JSON:READ-NEXT drop VIS-OF VIS-V ! exit then
-   s" file" JSON:READ-STR-EQ? if JSON:READ-NEXT drop FILE-B @ JSON:READ-STR drop exit then
-   s" in" JSON:READ-STR-EQ? if JSON:READ-NEXT drop IN-B @ JSON:READ-STR drop exit then
-   s" byte_start" JSON:READ-STR-EQ? if JSON:READ-NEXT drop JSON:READ-INT START-V ! exit then
-   s" byte_end" JSON:READ-STR-EQ? if JSON:READ-NEXT drop JSON:READ-INT END-V ! exit then
-   s" target_start" JSON:READ-STR-EQ? if JSON:READ-NEXT drop JSON:READ-INT TARGET-V ! exit then
-   s" target_end" JSON:READ-STR-EQ? if JSON:READ-NEXT drop JSON:READ-INT TARGET-END-V ! exit then
-   JSON:READ-NEXT drop JSON:READ-SKIP-VALUE ;
+   name s" visibility" JSON:STRING= if v VIS-OF VIS-V ! true exit then
+   false ;
+
+\ Whether the member of this name is of a file line's stamp, decoded into its
+\ cells.
+: STAMP? ( JSON:value JSON:value -- bool )
+   {: name v :}
+   name s" source" JSON:STRING= if v SOURCE-OF STAMP-V ! true exit then
+   name s" size" JSON:STRING= if v SIZE-V 1 META! true exit then
+   name s" mtime_sec" JSON:STRING= if v MSEC-V 2 META! true exit then
+   name s" mtime_ns" JSON:STRING= if v MNS-V 4 META! true exit then
+   name s" ctime_sec" JSON:STRING= if v CSEC-V 8 META! true exit then
+   name s" ctime_ns" JSON:STRING= if v CNS-V 16 META! true exit then
+   false ;
+
+\ The member of this name decoded into the line's cells; one the store keeps
+\ nothing of passed over.
+: MEMBER ( JSON:value JSON:value -- )
+   {: name v :}
+   name v IDENTITY? if exit then
+   name v STAMP? if exit then
+   name s" file" JSON:STRING= if v FILE-B @ JSON:APPEND-STRING exit then
+   name s" in" JSON:STRING= if v IN-B @ JSON:APPEND-STRING exit then
+   name s" byte_start" JSON:STRING= if v JSON:>N START-V ! exit then
+   name s" byte_end" JSON:STRING= if v JSON:>N END-V ! exit then
+   name s" target_start" JSON:STRING= if v JSON:>N TARGET-V ! exit then
+   name s" target_end" JSON:STRING= if v JSON:>N TARGET-END-V ! then ;
 
 : DECODE ( str -- )
    {: s:str :}
@@ -350,10 +358,7 @@ TYPED-VARIABLE ESC-W JSON:writer
    0 END-V !
    0 TARGET-V !
    0 TARGET-END-V !
-   JSON-ST s JSON:READ-INIT
-   JSON:READ-NEXT drop
-   begin JSON:READ-NEXT JSON:T-KEY = while MEMBER repeat
-   JSON:READ-CLOSE ;
+   s JSON:PARSE [: MEMBER ;] JSON:EACH-MEMBER ;
 
 : FOUND ( str -- option<n> )
    {: p:str :}

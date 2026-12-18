@@ -12,14 +12,13 @@ require src/lib/json.f
 require src/habu/engine-origin.f
 require src/habu/verify-source.f
 require tools/check-verify-core.f
-require src/lib/json/read.f
+require src/lib/json/value.f
 
 package SOURCE-INDEX
 private
 
 60000 constant INDEX-MS
 
-TYPED-VARIABLE JSON-ST JSON:cursor
 TYPED-VARIABLE ID-PKG nullable<VEC:vector<u8>> SCRATCH-ONLY
 TYPED-VARIABLE ID-TAIL nullable<VEC:vector<u8>> SCRATCH-ONLY
 variable ID-VIS
@@ -57,37 +56,35 @@ variable RESULT-SYM
    pkg ID-PKG MADE VEC:BYTES STR:= and
    tail ID-TAIL MADE VEC:BYTES STR:= and ;
 
-: VISIBILITY ( JSON:reader -- JSON:reader )
-   s" global" JSON:READ-STR-EQ? if SYM-GLOBAL DECL-VIS ! exit then
-   s" private" JSON:READ-STR-EQ? if SYM-PRIVATE DECL-VIS ! exit then
-   s" public" JSON:READ-STR-EQ? if SYM-PUBLIC DECL-VIS ! then ;
+: VISIBILITY ( JSON:value -- )
+   {: v :}
+   v s" global" JSON:STRING= if SYM-GLOBAL DECL-VIS ! exit then
+   v s" private" JSON:STRING= if SYM-PRIVATE DECL-VIS ! exit then
+   v s" public" JSON:STRING= if SYM-PUBLIC DECL-VIS ! then ;
 
-: MEMBER ( JSON:reader -- JSON:reader )
-   s" package" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT drop DECL-PKG MADE JSON:READ-STR drop 1 DECL-FIELDS +! exit
+: MEMBER ( JSON:value JSON:value -- )
+   {: name v :}
+   name s" package" JSON:STRING= if
+      v DECL-PKG MADE JSON:APPEND-STRING 1 DECL-FIELDS +! exit
    then
-   s" decl_name" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT drop DECL-TAIL MADE JSON:READ-STR drop 2 DECL-FIELDS +! exit
+   name s" decl_name" JSON:STRING= if
+      v DECL-TAIL MADE JSON:APPEND-STRING 2 DECL-FIELDS +! exit
    then
-   s" visibility" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT drop VISIBILITY 4 DECL-FIELDS +! exit
+   name s" visibility" JSON:STRING= if
+      v VISIBILITY 4 DECL-FIELDS +! exit
    then
-   s" byte_start" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT drop JSON:READ-INT DECL-START ! 8 DECL-FIELDS +! exit
+   name s" byte_start" JSON:STRING= if
+      v JSON:>N DECL-START ! 8 DECL-FIELDS +! exit
    then
-   s" byte_end" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT drop JSON:READ-INT DECL-END ! 16 DECL-FIELDS +! exit
-   then
-   JSON:READ-NEXT drop JSON:READ-SKIP-VALUE ;
+   name s" byte_end" JSON:STRING= if
+      v JSON:>N DECL-END ! 16 DECL-FIELDS +!
+   then ;
 
 : DECODE ( str -- bool )
-   {: s:str :}
+   JSON:PARSE {: v :}
    DECL-PKG MADE 0 VEC:RESIZE  DECL-TAIL MADE 0 VEC:RESIZE
    -1 DECL-VIS !  0 DECL-START !  0 DECL-END !  0 DECL-FIELDS !
-   JSON-ST s JSON:READ-INIT
-   JSON:READ-NEXT drop
-   begin JSON:READ-NEXT JSON:T-KEY = while MEMBER repeat
-   JSON:READ-CLOSE
+   v [: MEMBER ;] JSON:EACH-MEMBER
    DECL-FIELDS @ 31 = DECL-VIS @ 0 >= and
    DECL-TAIL MADE VEC:COUNT 0 > and DECL-START @ 0 >= and
    DECL-END @ DECL-START @ > and ;

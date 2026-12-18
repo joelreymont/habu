@@ -24,6 +24,7 @@ require tools/lsp-docs.f
 require tools/lsp-line.f
 require tools/lsp-text.f
 require src/lib/json/read.f
+require src/lib/json/value.f
 require src/lib/json/write.f
 
 package LSP-DIAG
@@ -39,7 +40,6 @@ private
 1 constant ERROR-SEVERITY                \ LSP DiagnosticSeverity.Error
 2 constant WARNING-SEVERITY              \ LSP DiagnosticSeverity.Warning
 
-TYPED-VARIABLE JSON-ST JSON:cursor       \ JSON reader storage for reading a packet line
 TYPED-VARIABLE PUB-OUT ^VEC:vector<u8>   \ a notification's bytes, grown as written
 TYPED-VARIABLE NEW-B ^VEC:vector<u8> SCRATCH-ONLY \ the files this check published lists for
 TYPED-VARIABLE W JSON:writer
@@ -48,8 +48,9 @@ PATH-CAP 3 * 7 + constant URI-BYTES    \ file:// and each byte of a path escaped
 create URI-BLOCK URI-BYTES SCRATCH-ALLOT
 : URI-SPAN ( -- SPAN:span<u8> ) URI-BLOCK URI-BYTES SPAN:MAKE ;
 
-TYPED-VARIABLE LINE-A ^u8             \ the packet line being screened
+TYPED-VARIABLE LINE-A ^u8             \ the packet line being screened,
 variable LINE-U
+TYPED-VARIABLE LINE-V JSON:value         \ and its value once it is read
 TYPED-VARIABLE PKTS-A ^u8             \ the packets being published
 variable PKTS-U
 variable SELF                            \ the slot whose lists are published
@@ -66,19 +67,25 @@ variable ITEMS                           \ and the diagnostics in it so far
 
 \ ---- packets -------------------------------------------------------------------
 
-\ FILE-B the line's file, decoded, or empty for a line not an object with a
-\ string file; any line that is not one JSON value throws.
+\ FILE-B the string's text, decoded; any other value leaves it empty.
+: FILE-OF ( JSON:value -- )
+   {: f :}
+   f JSON:STRING? if f FILE-B @ JSON:APPEND-STRING then ;
+
+\ LINE-V the line's value, and FILE-B its file, decoded, or empty for a line
+\ not an object with a string file; any line that is not one JSON value throws.
 : SCAN ( -- )
    FILE-B @ 0 VEC:RESIZE
-   JSON-ST LINE-A @ LINE-U @ >str READ-INIT
-   READ-NEXT T-OBJ <> if READ-CLOSE exit then
-   s" file" READ-FIND-KEY 0= if READ-CLOSE exit then
-   READ-TOKEN T-STR <> if READ-CLOSE exit then
-   FILE-B @ READ-STR drop
-   READ-FINISH ;
+   LINE-A @ LINE-U @ >str JSON:PARSE {: v :}
+   v LINE-V !
+   v JSON:OBJECT? 0= if exit then
+   v s" file" JSON:FIND MATCH option
+      none OF ENDOF
+      some OF FILE-OF ENDOF
+   ;MATCH ;
 
 \ Whether the line is a diagnostic: an object whose file names an absolute
-\ path, which FILE$ then holds.
+\ path, which FILE$ then holds, and LINE-V the object.
 : SCREENED ( str -- bool )
    {: s:str :}
    s STR:DATA LINE-A !
@@ -109,18 +116,18 @@ variable ITEMS                           \ and the diagnostics in it so far
    {: s:str :}
    QUOTE s WRITE-RAW QUOTE ;
 
-: SEVERITY ( ^JSON:writer str -- ^JSON:writer )
+: SEVERITY ( ^JSON:writer JSON:value -- ^JSON:writer )
    s" severity" STRING-MEMBER 0= if drop exit then
    {: v:str :}
    v s" error" STR:= if WRITE-COMMA s" severity" ERROR-SEVERITY WRITE-FIELD-U exit then
    v s" warning" STR:= if WRITE-COMMA s" severity" WARNING-SEVERITY WRITE-FIELD-U then ;
 
-: CODE-FIELD ( ^JSON:writer str -- ^JSON:writer )
+: CODE-FIELD ( ^JSON:writer JSON:value -- ^JSON:writer )
    s" code" STRING-MEMBER 0= if drop exit then
    {: c:str :}
    WRITE-COMMA s" code" WRITE-KEY c QUOTED ;
 
-: HELP-LINE ( ^JSON:writer str -- ^JSON:writer )
+: HELP-LINE ( ^JSON:writer JSON:value -- ^JSON:writer )
    s" help" STRING-MEMBER over STR:LEN 0 > and 0= if drop exit then
    {: s:str :}
    s" \nhelp: " WRITE-RAW s WRITE-RAW ;
@@ -129,45 +136,51 @@ variable ITEMS                           \ and the diagnostics in it so far
 : KEY-LINE ( ^JSON:writer str str -- ^JSON:writer ) {: k:str v:str :}
    s" \n" WRITE-RAW k WRITE-RAW s" : " WRITE-RAW v WRITE-RAW ;
 
-\ An array note k's string items, each as its line; other items are passed over.
-: ITEM-LINES ( JSON:reader ^JSON:writer str -- JSON:reader ) {: w k:str :}
-   begin READ-NEXT dup T-ARR-END <> while
-      T-STR = if READ-SPAN$ w k rot KEY-LINE drop else READ-SKIP-VALUE then
-   repeat drop ;
+\ An array item that is a string as note k's line; any other is passed over.
+: ITEM-LINE ( ^JSON:writer JSON:value str -- ^JSON:writer )
+   {: item k:str :}
+   item JSON:STRING? if k item RAW$ KEY-LINE then ;
+
+\ An array note k's string items, each as its line.
+: ITEM-LINES ( ^JSON:writer str JSON:value -- ^JSON:writer )
+   {: k:str items :}
+   items [: k ITEM-LINE ;] JSON:EACH ;
 
 \ A note with a string value as its line, an array of strings as a line each;
 \ any other value is passed over.
-: NOTE-LINE ( JSON:reader ^JSON:writer -- JSON:reader )
-   {: w :}
-   READ-SPAN$ {: k:str :}
-   READ-NEXT dup T-ARR = if drop w k ITEM-LINES exit then
-   T-STR <> if READ-SKIP-VALUE exit then
-   READ-SPAN$ {: v:str :}
-   w k v KEY-LINE drop ;
+: NOTE-LINE ( ^JSON:writer JSON:value JSON:value -- ^JSON:writer )
+   {: name v :}
+   name RAW$ {: k:str :}
+   v JSON:ARRAY? if k v ITEM-LINES exit then
+   v JSON:STRING? 0= if exit then
+   k v RAW$ KEY-LINE ;
 
-: NOTES ( ^JSON:writer str -- ^JSON:writer )
-   {: w s:str :}
-   JSON-ST s READ-INIT
-   READ-NEXT drop
-   s" notes" READ-FIND-KEY 0= if READ-CLOSE w exit then
-   READ-TOKEN T-OBJ <> if READ-CLOSE w exit then
-   begin READ-NEXT T-KEY = while w NOTE-LINE repeat
-   READ-CLOSE w ;
+: NOTE-LINES ( ^JSON:writer JSON:value -- ^JSON:writer )
+   {: notes :}
+   notes JSON:OBJECT? 0= if exit then
+   notes [: NOTE-LINE ;] JSON:EACH-MEMBER ;
 
-: EVALUATED-LINE ( ^JSON:writer str -- ^JSON:writer )
-   {: w s:str :}
-   JSON-ST s READ-INIT
-   READ-NEXT drop
-   s" evaluated" READ-FIND-KEY 0= if READ-CLOSE w exit then
-   READ-TOKEN T-OBJ <> if READ-CLOSE w exit then
-   s" source_line" READ-FIND-KEY 0= if READ-CLOSE w exit then
-   READ-TOKEN T-STR <> if READ-CLOSE w exit then
-   READ-SPAN$ {: v:str :}
-   READ-CLOSE
-   w s" \nevaluated: " WRITE-RAW v WRITE-RAW ;
+: NOTES ( ^JSON:writer JSON:value -- ^JSON:writer )
+   s" notes" JSON:FIND MATCH option
+      none OF ENDOF
+      some OF NOTE-LINES ENDOF
+   ;MATCH ;
 
-: MESSAGE ( ^JSON:writer str -- ^JSON:writer )
-   {: s:str :}
+: EVALUATED-SOURCE ( ^JSON:writer JSON:value -- ^JSON:writer )
+   {: e :}
+   e JSON:OBJECT? 0= if exit then
+   e s" source_line" STRING-MEMBER 0= if drop exit then
+   {: v:str :}
+   s" \nevaluated: " WRITE-RAW v WRITE-RAW ;
+
+: EVALUATED-LINE ( ^JSON:writer JSON:value -- ^JSON:writer )
+   s" evaluated" JSON:FIND MATCH option
+      none OF ENDOF
+      some OF EVALUATED-SOURCE ENDOF
+   ;MATCH ;
+
+: MESSAGE ( ^JSON:writer JSON:value -- ^JSON:writer )
+   {: s :}
    QUOTE
    s s" message" STRING-MEMBER if WRITE-RAW else drop then
    s EVALUATED-LINE
@@ -175,15 +188,15 @@ variable ITEMS                           \ and the diagnostics in it so far
    s HELP-LINE
    QUOTE ;
 
-: DIAGNOSTIC ( ^JSON:writer str -- ^JSON:writer )
-   {: s:str :}
+: DIAGNOSTIC ( ^JSON:writer JSON:value -- ^JSON:writer )
+   {: s :}
    WRITE-OBJECT-START
    s RANGE
    s SEVERITY
    s CODE-FIELD
    WRITE-COMMA s" source" s" habu" WRITE-FIELD-S
    WRITE-COMMA s" message" WRITE-KEY s MESSAGE
-   WRITE-COMMA s" data" s WRITE-FIELD-RAW
+   WRITE-COMMA s" data" s JSON:TEXT$ WRITE-FIELD-RAW
    WRITE-OBJECT-END ;
 
 \ ---- lists ---------------------------------------------------------------------
@@ -214,7 +227,7 @@ variable ITEMS                           \ and the diagnostics in it so far
    s SCREENED 0= if exit then
    FILE$ LIST-A @ LIST-U @ >str STR:= 0= if exit then
    ITEMS @ 0 > if W WRITE-COMMA drop then
-   W s DIAGNOSTIC drop
+   W LINE-V @ DIAGNOSTIC drop
    1 ITEMS +! ;
 
 \ The list for the file in LIST-A, its positions counted in the text TEXT!
