@@ -66,6 +66,7 @@ public
 : HALVES-CALL ( n -- n ) 1+ ; keep-call
 : HALVES ( n n -- n ) {: s:n :}
    begin dup s > while 2 / repeat HALVES-CALL 1+ ;
+: DUMP-ABS ( n -- n ) abs ;
 4 TYPED-BUFFER DUMP-TB n
 DYNAMIC-BUFFER DUMP-DB n
 : DUMP-TB@ ( n -- n ) DUMP-TB @ ;
@@ -190,6 +191,15 @@ private
    s" movable element access" GE-EXPECT-OK
    s" shl rcx, 0x3" s" movable element stride" GE-EXPECT-OUT-HAS
    s" call" s" movable element without a call" GE-EXPECT-OUT-LACKS ;
+
+\ `abs` lowers inline as `dup negate max`, not as a call or a tail branch to
+\ `abs`, which would hold no `neg`.
+: CHECK-ABS ( -- )
+   [: s" DUMP-ABS" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   s" abs" GE-EXPECT-OK
+   s" neg r" s" abs negates" GE-EXPECT-OUT-HAS
+   s" cmovl r" s" abs takes the larger" GE-EXPECT-OUT-HAS
+   s" call" s" abs without a call" GE-EXPECT-OUT-LACKS ;
 
 \ The atomics lower in their caller, as the kernel's bodies: no call. A plain
 \ mov loads, so only the stores, the locked updates and the fence show.
@@ -332,8 +342,8 @@ public
    s" code-dump-x64" GT-START
    GE-HB-RESET
    CHECK-MEM CHECK-MEM-WIDTH CHECK-FP CHECK-PREFIX CHECK-IMM CHECK-CONTROL
-   CHECK-REJECTIONS CHECK-LIVE CHECK-ELEMENTS CHECK-ATOMICS CHECK-LIT-DIVISOR
-   CHECK-RECORDS
+   CHECK-REJECTIONS CHECK-LIVE CHECK-ELEMENTS CHECK-ABS CHECK-ATOMICS
+   CHECK-LIT-DIVISOR CHECK-RECORDS
    GT-CLEANUP
    T-REPORT ;
 ;package

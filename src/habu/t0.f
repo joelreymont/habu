@@ -3122,7 +3122,7 @@ EXPORT CHECKER-TAPE:K-IS
    code 0<> if
       code 4 =  code 26 = or  k LIT-DIVISOR? 0= and
       code 71 =  EMIT-FMA? 0= and  or
-      code 90 =  EMIT-DBASE? 0= and  or  code 91 =  EMIT-INLINES-ABS? 0= and  or
+      code 90 =  EMIT-DBASE? 0= and  or
       false exit
    then
    rec XREF-FLAGS DKIND:MASK and {: dk:n :}
@@ -3389,14 +3389,8 @@ variable X-L
    d STR:DATA m STR:LEN STR-BUF d STR:LEN BYTE-COPY
    0 STR-BUF m STR:LEN d STR:LEN + >str EXIT-STATUS:INTERNAL die ;
 
-\ `abs` as `dup negate max`: false when the emitter does not inline it, so the
-\ name is a call.
-: PUSH-ABS ( ^u8 -- bool ) {: a:^ :}
-   EMIT-INLINES-ABS? 0= if false exit then
-   a CELL1  DUP1  [: negate ;] [: EMIT-NEG ;] UNARY  [: max ;] CC-GE MINMAX2  true ;
-
 \ Operation code at a: false when it is not inlined after all (DIV2, FMA3,
-\ PUSH-DBASE, PUSH-ABS), so the name is a call.
+\ PUSH-DBASE), so the name is a call.
 : INLINE ( ^u8 n -- bool )
    {: a:^ code:n :}
    code CAST-OP? if true exit then
@@ -3484,7 +3478,8 @@ variable X-L
       88 of a CELL1 [: max ;] CC-GE MINMAX2 true endof
       89 of a CELL1 [: min ;] CC-LE MINMAX2 true endof
       90 of PUSH-DBASE endof
-      91 of a PUSH-ABS endof
+      91 of a CELL1 DUP1 [: negate ;] [: EMIT-NEG ;] UNARY [: max ;] CC-GE MINMAX2
+         true endof
       92 of a CELL1 construct fop neg FOP1 true endof
       93 of a CELL1 construct fop abs FOP1 true endof
       NO-INLINE
@@ -3672,11 +3667,10 @@ DYNAMIC-BUFFER GIVEN-VAL n
    true  STEPS-N @ dup k - ?do i STEP-OP @ NDICT:STEP-LIT = and loop ;
 
 \ `/`, whose divisor a narrower emitter's replay may evict, `mod` and `fma`, which may
-\ lower to a call, `2>r` `2r>` `2r@`, which use the return stack, and `abs`,
-\ inlined only under INLINES-ABS: the steps reach every target's image, where
-\ a word holding one would change.
+\ lower to a call, and `2>r` `2r>` `2r@`, which use the return stack: the steps
+\ reach every target's image, where a word holding one would change.
 : UNSTEPPED? ( n -- bool ) {: code:n :}
-   code 4 =  code 26 = or  code 71 = or  code 22 >= code 24 <= and or  code 91 = or ;
+   code 4 =  code 26 = or  code 71 = or  code 22 >= code 24 <= and or ;
 
 \ Whether the checker measured another operand than one cell at the token.
 : WIDE-TOKEN? ( n -- bool ) {: at:n :}
@@ -4049,16 +4043,13 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
    to m true TAIL? ;
 
 \ Whether name token t becomes a tail branch (DO-CALL), a replayed copy
-\ word's by its last step; an `abs` the emitter does not inline (INLINES-ABS)
-\ is a call.
+\ word's by its last step.
 : TAIL-TOKEN? ( n -- bool ) {: t:n :}
    t TOKEN-KIND @ {: kind:n :}
    kind K-NAME =  kind K-CALL = or 0= if false exit then
    t LAST? 0= if false exit then
    t TOKEN-A0 @ {: r:n :}
-   r OP-CODE {: code:n :}
-   code 0<>  code 91 <>  EMIT-INLINES-ABS? or  and
-   r CATCH-REC @ = or  t HOP? or if false exit then
+   r OP-CODE 0<>  r CATCH-REC @ = or  t HOP? or if false exit then
    r XREF-REC {: rec:^ :}
    rec NDICT:COPY? if
       rec REPLAYS? {: replayed:bool binds:bool calls:bool :}
