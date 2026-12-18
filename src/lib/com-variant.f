@@ -9,7 +9,8 @@
 \ dimension; NEW-ARRAY and NEW-RECORDS make them from 0, destroyed at their
 \ arena's release.
 \ STORAGE CLASS. TASK-LOCAL: the cell SafeArrayGetVartype, SafeArrayCopy and
-\ SafeArrayAccessData answer into.
+\ SafeArrayAccessData answer into, and the index SafeArrayGetElement and
+\ SafeArrayPutElement read.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/arena.f
@@ -50,11 +51,15 @@ FUNCTION: ARRAY-VARTYPE SafeArrayGetVartype ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: ACCESS-DATA SafeArrayAccessData ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: UNACCESS-DATA SafeArrayUnaccessData ( n -- i32 ) ;FUNCTION
 FUNCTION: RECORD-INFO-OF GetRecordInfoFromTypeInfo ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: GET-ELEMENT SafeArrayGetElement ( n ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: PUT-ELEMENT SafeArrayPutElement ( n ^u8 ^u8 -- i32 ) ;FUNCTION
 
 $4000 constant VT-BYREF
-\ A SAFEARRAY's cDims (u16) and its first bound's cElements (u32).
+\ A SAFEARRAY's cDims (u16) and its first bound's cElements (u32) and
+\ lLbound (i32).
 0 constant DIMS-AT
 24 constant COUNT-AT
+28 constant BOUND-AT
 
 CAST: >VALUE ( ^u8 -- ^value )
 CAST: >ARRAY ( n -- array )
@@ -66,6 +71,7 @@ CAST: >UNKNOWN ( n -- unknown )
 CAST: >BYTES ( n -- ^u8 )
 
 TASK:+USER ANSWER n
+TASK:+USER POSITION n
 
 : CLEAR-HELD ( ^u8 -- ) CLEAR-VARIANT drop ;
 
@@ -306,6 +312,17 @@ private
    vt WIDTH 0<>  vt REAL? or  vt INTERFACE? or
    vt VT-BSTR = or  vt VT-VARIANT = or ;
 
+\ Throws E-VARIANT unless the SAFEARRAY has one dimension.
+: ONE-DIMENSION ( ^u8 -- )
+   DIMS-AT + LE:U16@ {: dims:n :}
+   dims 1 <> if
+      REASON:OPEN
+      REASON:EXPECTED s" an array of one dimension" REASON:APPEND
+      REASON:FOUND dims FMT:INT$ REASON:APPEND s"  dimensions" REASON:APPEND
+      REASON:FIX s" COM:array words read one-dimensional arrays" REASON:APPEND
+      E-VARIANT REASON:STOP
+   then ;
+
 public
 
 : NEW-ARRAY ( ^ARENA:arena n n -- array )
@@ -337,14 +354,7 @@ public
       none OF 0 exit ENDOF
       some OF ENDOF
    ;MATCH {: p:^ :}
-   p DIMS-AT + LE:U16@ {: dims:n :}
-   dims 1 <> if
-      REASON:OPEN
-      REASON:EXPECTED s" an array of one dimension" REASON:APPEND
-      REASON:FOUND dims FMT:INT$ REASON:APPEND s"  dimensions" REASON:APPEND
-      REASON:FIX s" COM:array words read one-dimensional arrays" REASON:APPEND
-      E-VARIANT REASON:STOP
-   then
+   p ONE-DIMENSION
    p COUNT-AT + LE:U32@ ;
 
 : ARRAY-TYPE ( array -- n )
@@ -371,5 +381,74 @@ public
    arr ARRAY>N ANSWER BYTE-VIEW ACCESS-DATA CHECKED
    ANSWER @ >BYTES {: p:^ :}
    p body [: DATA-BODY ;] [: arr ARRAY>N UNACCESS-DATA drop ;] finally ;
+
+private
+
+\ DISP_E_BADINDEX, SafeArrayGetElement's answer for an index out of bounds.
+$8002000B constant BAD-INDEX
+
+\ Sets POSITION to the index of position n, counted from 0 whatever the
+\ array's lower bound. A null array has no position, nor has an index
+\ outside a LONG.
+: SET-POSITION ( array n -- )
+   {: arr:array n:n :}
+   arr ARRAY>BYTES MATCH nullable
+      none OF BAD-INDEX FAIL ENDOF
+      some OF ENDOF
+   ;MATCH {: p:^ :}
+   p ONE-DIMENSION
+   p BOUND-AT + LE:S32@ n + {: i:n :}
+   i -2147483648 < i 2147483647 > or if BAD-INDEX FAIL then
+   i POSITION ! ;
+
+\ The array's element type, one a VARIANT holds by value.
+: ELEMENT-TYPE ( array -- n )
+   ARRAY-TYPE {: vt:n :}
+   vt ELEMENT? 0= if
+      vt VT-ARRAY or
+      s" an array of an integer type, BOOL, ERROR, R4, R8, DATE, BSTR, VARIANT, UNKNOWN or DISPATCH"
+      s" WITH-DATA reads and writes records" MISMATCH
+   then
+   vt ;
+
+\ What SafeArrayPutElement copies from: a BSTR or an interface itself, the
+\ address of any other value.
+: PUT-VALUE ( ^value n -- ^u8 )
+   {: x:^ vt:n :}
+   x VARIANT-TYPE {: held:n :}
+   held vt <> if
+      held vt VT-NAME s" set the VARIANT to the array's element type"
+      MISMATCH
+   then
+   vt VT-BSTR = vt INTERFACE? or if x VALUE-DATA @ >BYTES exit then
+   x VALUE-DATA BYTE-VIEW ;
+
+public
+
+\ Sets the VARIANT to a copy of element n, counted from 0 whatever the
+\ array's lower bound: of the element VARIANT in an array of VARIANT, else of
+\ its value. The BSTR, interface or array copied is the variant's own.
+: ELEMENT>VARIANT ( array n ^value -- )
+   {: arr:array n:n x:^ :}
+   arr n SET-POSITION
+   arr ELEMENT-TYPE {: vt:n :}
+   x CLEAR
+   0 VT-EMPTY x STORE
+   vt VT-VARIANT = if x BYTE-VIEW else x VALUE-DATA BYTE-VIEW then
+   {: dest:^ :}
+   FRESH
+   arr ARRAY>N POSITION BYTE-VIEW dest GET-ELEMENT CHECKED
+   vt VT-VARIANT <> if vt x VALUE-VT ! then ;
+
+\ Stores a copy at position n, counted from 0 whatever the array's lower
+\ bound: of the VARIANT in an array of VARIANT, else of its value, which must
+\ be of the element type. The array owns the copy; the variant keeps its own.
+: VARIANT>ELEMENT ( ^value array n -- )
+   {: x:^ arr:array n:n :}
+   arr n SET-POSITION
+   arr ELEMENT-TYPE {: vt:n :}
+   vt VT-VARIANT = if x BYTE-VIEW else x vt PUT-VALUE then {: src:^ :}
+   FRESH
+   arr ARRAY>N POSITION BYTE-VIEW src PUT-ELEMENT CHECKED ;
 
 ;package
