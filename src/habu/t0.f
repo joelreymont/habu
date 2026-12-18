@@ -1740,16 +1740,8 @@ variable THROW-REC                   \ throw's
    v 0< if 0 exit then
    1 v lshift ;
 
-\ Whether rec is a copy word holding a call or branch step the emitter does
-\ not lower: its image lays it as a plain word (LINK-BAND LAID-COPY?), and a
-\ mention calls it.
-: UNLOWERED? ( ^n -- bool ) {: rec:^ :}
-   EMIT-CALL-STEPS?  rec NDICT:COPY? 0= or  if false exit then
-   rec NDICT:HOLDS-CALL?  rec NDICT:HOLDS-BRANCH? or ;
-
 \ Q runs on each data address token t pushes: a variable's name's, or each one
-\ a copy word's steps build; a copy word UNLOWERED? answers is called, so it
-\ pushes none.
+\ a copy word's steps build.
 : EACH-MENTION ( R n [ R n -- R ] -- R ) {: t:n q :}
    t TOKEN-KIND @ {: kind:n :}
    kind K-NAME =  kind K-CALL = or 0= if exit then
@@ -1760,7 +1752,6 @@ variable THROW-REC                   \ throw's
       rec REC-START COMP-BODY:ADDRESS NDICT:BOUND-VALUE q execute exit
    then
    rec NDICT:COPY? 0= if exit then
-   rec UNLOWERED? if exit then
    rec NDICT:COPY-TRAILER
    [: rot drop swap NDICT:STEP-ADDR = if q execute else drop then ;] NDICT:EACH-ADDR-STEP ;
 
@@ -3066,12 +3057,9 @@ DYNAMIC-BUFFER HOP-SLOT n
    code 7 >= code 9 <= and  code 16 >= code 18 <= and  or if 2 else 0 then ;
 
 \ Whether the emitter lowers step op: the host walk records the steps a shadow
-\ walk replays, and only `dbase@`, a call step and a branch step are steps an
-\ emitter may lack.
+\ walk replays, and only `dbase@` is a step an emitter may lack.
 : LOWERS? ( n -- bool ) {: op:n :}
    op 90 = if EMIT-DBASE? exit then
-   op NDICT:STEP-CALL =  op NDICT:STEP-IF = or  op NDICT:STEP-ELSE = or
-   op NDICT:STEP-THEN = or if EMIT-CALL-STEPS? exit then
    true ;
 
 \ Whether a mention of copy word rec lowers its steps, whether a step binds and
@@ -3122,7 +3110,7 @@ EXPORT CHECKER-TAPE:K-IS
    then
    rec XREF-FLAGS DKIND:MASK and {: dk:n :}
    dk DKIND:VAL =  dk DKIND:ADDR = or  k MEMBER? or  if false false exit then
-   rec NDICT:COPY? 0=  rec UNLOWERED? or  if true false exit then
+   rec NDICT:COPY? 0= if true false exit then
    rec REPLAYS? {: replayed:bool binds:bool calls:bool :}
    replayed 0= if copies calls or false exit then
    calls binds ;
@@ -3494,11 +3482,11 @@ variable X-L
 \ an integer bind, or names the mentioning word's own output (SETTLE-OPEN). An
 \ offset, index, element or movable child's fixed body publishes its steps, up
 \ to five. A mention lowers the steps in the caller's registers instead of a
-\ call (REPLAY); one with a `dbase@`, call or branch step stays a call under an
-\ emitter without it (LOWERS?, UNLOWERED?). The publisher places the steps
-\ after the word's code (CODED$); their byte count is one byte, so a word whose
-\ steps take more than 255 bytes (STEPS-FIT?) stays a call. COPY-MAX and
-\ CALL-COPY-MAX bound the code every mention copies.
+\ call (REPLAY); one with a `dbase@` step stays a call under an emitter without
+\ it (LOWERS?). The publisher places the steps after the word's code (CODED$);
+\ their byte count is one byte, so a word whose steps take more than 255 bytes
+\ (STEPS-FIT?) stays a call. COPY-MAX and CALL-COPY-MAX bound the code every
+\ mention copies.
 \
 \ The locals a copy word binds are numbered from 0 in bind order across its
 \ steps, a mentioned copy word's after the mentioning word's binds so far. A
@@ -3857,19 +3845,18 @@ variable RL-N                        \ the replay's locals bound so far
 \ Cell j of the n-cell bind of given step k, with free homes m and slot s
 \ next: its local's RL-KIND and RL-VAL and its G-KEY, then the homes and the
 \ slot left. A constant, which each read rebuilds, and a local no later step
-\ reads are DROPPED, only where EMIT-CALL-STEPS? holds. An integer local read after a call step takes
-\ a free home, as CLOSE-GROUP gives one (THE HOMES); any other takes slot s.
+\ reads are DROPPED. An integer local read after a call step takes a free
+\ home, as CLOSE-GROUP gives one (THE HOMES); any other takes slot s.
 : PLACE-REPLAYED ( n n n n n -- n n ) {: m:n s:n j:n n:n k:n :}
    RL-N @ j + {: x:n :}
    x 1+ RL-KIND-RESERVE  x 1+ RL-VAL-RESERVE
    VS-N @ n - j + {: e:n :}             \ the entry holding the cell, below 0 for none
-   EMIT-CALL-STEPS? {: drops:bool :}
-   e 0 >=  drops and if e CONST? else false then if
+   e 0 >= if e CONST? else false then if
       e VS-KIND @ x RL-KIND !  e VS-VAL @ x RL-VAL !  DROPPED j G-KEY !  m s exit
    then
    K-REG x RL-KIND !
    x k READ-AFTER {: read:bool cross:bool :}
-   read 0=  drops and if  DROPPED j G-KEY !  m s exit  then
+   read 0= if  DROPPED j G-KEY !  m s exit  then
    cross  j G-CLASS @ WF-FAM-R <> and  if m 1 HOME-RUN else -1 then {: h:n :}
    h 0< if  s x RL-VAL !  s j G-KEY !  m s 1+ exit  then
    h HOME-KEY0 + {: key:n :}

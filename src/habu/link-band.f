@@ -548,13 +548,6 @@ NOTES TYPED-BUFFER NOTE-REC n
    repeat
    drop 0 ;
 
-\ Whether the target's image lays record rec as a copy word: one holding a call or branch step
-\ the target does not lower (NEMIT:CALL-STEPS?) is laid as a plain word, without DNAME-COPY or steps.
-: LAID-COPY? ( ^n -- bool ) {: rec:^ :}
-   rec XREF-FLAGS DNAME-COPY and 0= if false exit then
-   NSHADOW:BINDING CBIND:TARGET@ CTARGET:ARCH@ NEMIT:CALL-STEPS? if true exit then
-   rec NDICT:HOLDS-CALL? 0=  rec NDICT:HOLDS-BRANCH? 0= and ;
-
 \ The copy word whose record emission e holds, or -1. A copy word's emission
 \ holds its record alone, so its steps follow the emission.
 : EM-STEPS ( n -- n )
@@ -562,7 +555,7 @@ NOTES TYPED-BUFFER NOTE-REC n
    e EM-FIRST @
    begin dup 0 >= while
       dup NSHADOW:RECORD@ {: r:n :}
-      r XREF-REC LAID-COPY? if drop r exit then
+      r XREF-REC XREF-FLAGS DNAME-COPY and 0<> if drop r exit then
       REC-NEXT @
    repeat ;
 

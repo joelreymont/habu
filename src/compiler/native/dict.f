@@ -495,19 +495,6 @@ public
       next
    repeat drop ;
 
-\ Whether copy word rec's steps hold a call step.
-: HOLDS-CALL? ( ^n -- bool )
-   false swap COPY-TRAILER [: drop nip STEP-CALL = or ;] EACH-ADDR-STEP ;
-
-\ Whether copy word rec's steps hold a branch step: every branch opens with STEP-IF.
-: HOLDS-BRANCH? ( ^n -- bool )
-   COPY-STEPS {: s:str :}
-   0 begin dup s STR:LEN < while
-      s swap STEP-NEXT {: op:n v:n next:n :}
-      op STEP-IF = if true exit then
-      next
-   repeat drop false ;
-
 \ ---- and the engine word a does> body leaves through --------------------------
 private
 CAST: PATCH>N ( [ n str -- ] -- n )

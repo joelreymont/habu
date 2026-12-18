@@ -213,9 +213,6 @@ ADDR-CODE constant ADDR-KIND-MAX
 : SEAL ( -- )
    OPEN-CK construct state sealed ST ! ;
 
-\ Whether machine a lowers a copy word's call and branch steps in its caller, so its images hold such steps.
-: CALL-STEPS? ( CTARGET:arch -- bool ) CTARGET-ARCH:AARCH64 CTARGET-ARCH:EQ ;
-
 seal-package
 
 ;package

@@ -11,6 +11,7 @@ require src/lib/fmt.f
 require tools/code-dump-x64.f
 require tools/code-dump-core.f
 require src/lib/test/runner.f
+require src/compiler/native/dict.f
 
 package CODE-DUMP-X64-TEST
 private
@@ -73,6 +74,13 @@ public
 : LESS-AT ( ^bool n n -- ) LESS swap ! ;
 : LESS-ONLY ( n n -- bool ) LESS ;
 : LESS-ONLY-AT ( ^bool n n -- ) LESS-ONLY swap ! ;
+\ RE-CALL holds a call step to RE-CALLEE, which stays a call, and RE-IF a
+\ branch step: a mention of either replays its steps.
+: RE-CALLEE ( n -- n ) 3 * ; keep-call
+: RE-CALL ( n -- n ) RE-CALLEE 1+ ;
+: RE-CALL-USE ( n -- n ) RE-CALL 2 * ;
+: RE-IF ( n -- n ) dup 0< if negate then ;
+: RE-IF-USE ( n -- n ) RE-IF 3 + ;
 4 TYPED-BUFFER DUMP-TB n
 DYNAMIC-BUFFER DUMP-DB n
 : DUMP-TB@ ( n -- n ) DUMP-TB @ ;
@@ -234,6 +242,35 @@ private
    s" flag left through a mention" GE-EXPECT-OK
    s" cmp r" s" flag left through a mention in place" GE-EXPECT-OUT-HAS
    s" call" s" flag left through a mention without a call" GE-EXPECT-OUT-LACKS ;
+
+\ n's lowercase hex digits, as the decoder prints an address.
+: HEX+ ( n -- ) {: v:n :}
+   v 16 >= if v 4 rshift RECURSE then
+   v $F and {: d:n :}
+   d 10 < if [char] 0 d + else [char] a 10 - d + then SB-APPEND-C ;
+
+\ The text of a call to the word named s, which the test defines, as the
+\ decoder prints it: a call enters its body, unit 1 (src/habu/t0.f CALL-ENTRY).
+: CALL-TO$ ( str -- str )
+   XREF-FIND MATCH nullable
+      none OF s" code-dump-x64: a word the test defines is missing" EXIT-STATUS:FAILURE die ENDOF
+      some OF NDICT:UNITS-AT 0 NDICT:UNIT-START ENDOF
+   ;MATCH {: at:n :}
+   SB-RESET s" call 0x" SB-APPEND  at HEX+  SB$ ;
+
+\ A mention of a copy word holding a call step replays it: its one call goes
+\ straight to its callee. One holding an `if` replays its branch and `negate`
+\ in place, with no call.
+: CHECK-REPLAYS ( -- )
+   5 RE-CALL-USE 32 T=  -3 RE-IF-USE 6 T=  4 RE-IF-USE 7 T=
+   [: s" RE-CALL-USE" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   s" call step" GE-EXPECT-OK
+   s" CODE-DUMP-X64-TEST:RE-CALLEE" CALL-TO$ s" call step calls its callee" GE-EXPECT-OUT-HAS
+   GT-OUT$ s" call " STR:COUNT-SUB 1 <> if s" call step makes one call" GE-FAIL then
+   [: s" RE-IF-USE" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   s" branch step" GE-EXPECT-OK
+   s" neg r" s" branch step's arm in place" GE-EXPECT-OUT-HAS
+   s" call" s" branch step without a call" GE-EXPECT-OUT-LACKS ;
 
 \ The atomics lower in their caller, as the kernel's bodies: no call. A plain
 \ mov loads, so only the stores, the locked updates and the fence show.
@@ -487,6 +524,33 @@ variable SPAN-AT
 : CHECK-RECORDS ( -- )
    FIRST-UNDECODED s" " T$= ;
 
+\ Whether copy word rec's steps hold a step of code op.
+: HOLDS? ( ^n n -- bool ) {: rec:^ op:n :}
+   rec NDICT:COPY-STEPS {: s:str :}
+   0 begin dup s STR:LEN < while
+      s swap NDICT:STEP-NEXT {: code:n v:n next:n :}
+      code op = if true exit then
+      next
+   repeat drop false ;
+
+\ Whether the engine's image lays a kernel word as a copy word whose steps
+\ hold a step of code op.
+: LAID? ( n -- bool ) {: op:n :}
+   ndict@ 0 ?do
+      i XREF-REC {: rec:^ :}
+      rec KERNEL-REC? if
+         rec NDICT:COPY? if  rec op HOLDS? if true unloop exit then  then
+      then
+   loop false ;
+
+\ The engine's image lays a word holding a call or branch step as a copy
+\ word, with its steps.
+: CHECK-LAID ( -- )
+   s" the image lays a copy word holding a call step" T-LABEL
+   NDICT:STEP-CALL LAID? TTRUE
+   s" the image lays a copy word holding a branch step" T-LABEL
+   NDICT:STEP-IF LAID? TTRUE ;
+
 public
 : RUN ( -- )
    T-RESET
@@ -494,8 +558,8 @@ public
    GE-HB-RESET
    CHECK-MEM CHECK-MEM-WIDTH CHECK-FP CHECK-PREFIX CHECK-IMM CHECK-CONTROL
    CHECK-REJECTIONS CHECK-LIVE CHECK-ELEMENTS CHECK-ABS CHECK-FLAG-LEFT
-   CHECK-ATOMICS CHECK-LIT-DIVISOR CHECK-TAIL-BY-PATH CHECK-DEAD-CLOSE
-   CHECK-FLOAT-HEAD CHECK-RECORDS
+   CHECK-REPLAYS CHECK-ATOMICS CHECK-LIT-DIVISOR CHECK-TAIL-BY-PATH
+   CHECK-DEAD-CLOSE CHECK-FLOAT-HEAD CHECK-RECORDS CHECK-LAID
    GT-CLEANUP
    T-REPORT ;
 ;package
