@@ -580,6 +580,15 @@ public
    v STRING? 0= if false exit then
    v want QUOTED= ;
 
+\ Whether the object's member of that decoded name is the string want; false
+\ for a value that is not an object or a member absent or not a string.
+: MEMBER= ( value str str -- bool ) {: v name:str want:str :}
+   v OBJECT? 0= if false exit then
+   v name FIND MATCH option
+     none OF false ENDOF
+     some OF want STRING= ENDOF
+   ;MATCH ;
+
 \ The text is lent for the call only: the bytes inside the quotes when the
 \ string holds no escape, else its decoding in a vector of its own.
 : WITH-STRING ( R value [ R &str -- S ] -- S ) {: v body :}

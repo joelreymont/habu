@@ -8,6 +8,7 @@
 \ with the document's place. JSON:WALK's events, its early stop and a walk 100000
 \ levels deep. JSON:REJECT's rejection of a value at its place. JSON:CONTAINS?
 \ by each jsonb `@>` rule, its scalar-in-array case and objects in arrays.
+\ JSON:STRING= and JSON:MEMBER= against a string, false for another kind.
 \ Run: bin/hb --load src/lib/json-value-test.f
 
 require src/lib/error.f
@@ -592,6 +593,14 @@ variable CLOSES
    s\" \"aé\"" JSON:PARSE s" a" JSON:STRING= TFALSE
    s" 1" JSON:PARSE s" 1" JSON:STRING= TFALSE ;
 
+: TEST-MEMBER= ( -- )
+   s" MEMBER= tests an object's member against a string" T-LABEL
+   s\" {\"a\":\"x\"}" JSON:PARSE s" a" s" x" JSON:MEMBER= TTRUE
+   s\" {\"a\":\"x\"}" JSON:PARSE s" a" s" y" JSON:MEMBER= TFALSE
+   s\" {\"a\":\"x\"}" JSON:PARSE s" b" s" x" JSON:MEMBER= TFALSE
+   s\" {\"a\":1}" JSON:PARSE s" a" s" 1" JSON:MEMBER= TFALSE
+   s\" [\"x\"]" JSON:PARSE s" a" s" x" JSON:MEMBER= TFALSE ;
+
 : DISCARD ( str -- )  drop ;
 
 : WITH-NUMBER ( -- )
@@ -806,6 +815,7 @@ public
    TEST-WALK
    TEST-WALK-FAR
    TEST-STRING=
+   TEST-MEMBER=
    TEST-WITH-STRING
    TEST-APPEND-STRING
    TEST->N
