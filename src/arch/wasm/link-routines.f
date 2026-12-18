@@ -443,6 +443,11 @@ variable BUF-U
    L-SP GET,  L-IOR GET,  OP-I64-STORE ALIGN-64 1 SCELL MEM,
    1 POP-CELLS,  DONE, ;
 
+\ block-note ( ^a n -- ): a Wasm module runs no memory hook, so the note is dropped.
+: NOTE-BODY ( -- )
+   1 U32,  1 U32,  I32 B,
+   2 SP-AT,  SP!,  DONE, ;
+
 : REMAP-LOCALS, ( -- )  3 U32,  8 U32,  I32 B,  6 U32,  I64 B,  1 U32,  I32 B, ;
 
 \ The run of L-HAD pages at L-BASE keeps its first L-PAGES and frees the rest;
@@ -918,6 +923,7 @@ public
    \ ---- map-anon, munmap and mremap
    name s" map-anon" STR:=CI if MAP-BODY BODY$ true exit then
    name s" munmap" STR:=CI if UNMAP-BODY BODY$ true exit then
+   name s" block-note" STR:=CI if NOTE-BODY BODY$ true exit then
    name s" mremap" STR:=CI if REMAP-BODY BODY$ true exit then
    \ ---- env-match
    name s" env-match" STR:=CI if ENV-MATCH-BODY BODY$ true exit then

@@ -2090,7 +2090,9 @@ private
 \ in the frame HOOKED keeps at sp; a failed call branches to skip.
 : MEM-ANSWER ( n label -- ) {: kind:n skip:label :}
    LBL {: hooked:label :}
-   kind PROVIDED-XT:MEM-FREE = if 12 0 MOVZ, exit then
+   kind PROVIDED-XT:MEM-FREE =  kind PROVIDED-XT:MEM-BLOCK = or if
+      12 0 MOVZ,  exit
+   then
    kind PROVIDED-XT:MEM-MAP-ANON =  kind PROVIDED-XT:MEM-MREMAP = or if
       10 XDS 16 SUBI,  11 10 8 LDR,  11 skip CBNZ,  12 10 0 LDR,  exit
    then
@@ -4270,6 +4272,7 @@ package ENGINE-EMIT
    s" calloc" [: ['] LIBC-OS:CALLOC 2 PROVIDED-XT:MEM-CALLOC HOOKED ;] FPRIM
    s" realloc" [: ['] LIBC-OS:REALLOC 2 PROVIDED-XT:MEM-REALLOC HOOKED ;] FPRIM
    s" free" [: ['] LIBC-OS:FREE 1 PROVIDED-XT:MEM-FREE HOOKED ;] FPRIM
+   s" block-note" [: ['] B2DROP 2 PROVIDED-XT:MEM-BLOCK HOOKED ;] FPRIM
    s" mkdir" ['] BMKDIR FPRIM-L     s" rmdir" ['] BRMDIR FPRIM-L
    s" stat64" ['] BSTAT64 FPRIM   s" lstat64" ['] BLSTAT64 FPRIM
    s" getdirentries64" ['] BGETDIRENTRIES64 FPRIM

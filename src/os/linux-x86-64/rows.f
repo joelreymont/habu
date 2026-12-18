@@ -756,7 +756,9 @@ $4111 constant CLONE-VFORK              \ CLONE_VM | CLONE_VFORK | SIGCHLD
 \ frame HOOKED keeps at rsp; a failed call jumps to skip.
 : MEM-ANSWER ( n label -- ) {: kind:n skip:label :}
    X64CODE:LBL {: hooked:label :}
-   kind PROVIDED-XT:MEM-FREE = if RDX ZERO-REG, exit then
+   kind PROVIDED-XT:MEM-FREE =  kind PROVIDED-XT:MEM-BLOCK = or if
+      RDX ZERO-REG,  exit
+   then
    kind PROVIDED-XT:MEM-MAP-ANON =  kind PROVIDED-XT:MEM-MREMAP = or if
       RCX 0 PEEK,  RCX RCX ASM-SINK ENC-TEST-RR  C-NE skip JCC,  RDX 1 PEEK,  exit
    then
@@ -829,6 +831,7 @@ public
    s" calloc" [: ['] CALLOC-ROW 2 PROVIDED-XT:MEM-CALLOC HOOKED ;] PRIM
    s" realloc" [: ['] REALLOC-ROW 2 PROVIDED-XT:MEM-REALLOC HOOKED ;] PRIM
    s" free" [: ['] FREE-ROW 1 PROVIDED-XT:MEM-FREE HOOKED ;] PRIM
+   s" block-note" [: [: DSP 2 CELL * >IMM8 ASM-SINK ENC-SUB-RI8 ;] 2 PROVIDED-XT:MEM-BLOCK HOOKED ;] PRIM
    s" mkdir" [: RDX POP, RSI POP, RDI AT-FDCWD,  NR-MKDIR FS-SYS-PUSH, ;] PRIM
    s" rmdir" [: RSI POP, RDI AT-FDCWD, RDX AT-REMOVEDIR IMM32,  NR-RMDIR FS-SYS-PUSH, ;] PRIM
    s" stat64" [: NR-STAT64 0 STAT-ROW ;] PRIM

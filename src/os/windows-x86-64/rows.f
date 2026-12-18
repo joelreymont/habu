@@ -865,6 +865,8 @@ public
    \ VirtualAlloc places a reservation at its 64 KiB allocation granularity.
    s" map-align" [: RAX 65536 IMM32,  RAX PUSH, ;] PRIM
    s" munmap" [: MUNMAP-ROW ;] FPRIM
+   \ Windows runs no memory hook: the note is dropped.
+   s" block-note" [: DSP 2 CELL * >IMM8 ASM-SINK ENC-SUB-RI8 ;] PRIM
    s" mremap" [: MREMAP-ROW ;] FPRIM
    s" env-match" [: ENV-MATCH-ROW ;] FPRIM
    s" epoch-seconds" [: EPOCH-ROW ;] FPRIM
