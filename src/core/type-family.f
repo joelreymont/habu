@@ -1474,12 +1474,15 @@ variable FVX-CAP     0 FVX-CAP !     \ PF-CAP the buckets were sized for
 \ them: the cell holds 1 + the TF-STR offset of the visibility byte, folded
 \ package, a blank, folded tail and a blank, 0 for none; a name holds no blank.
 \ A generated word is its record's id * 4 + its kind.
-\ GNX answers a name's generated word. Its entries, a name cell and a generated
-\ word each, run in the order their names were interned, which is TF-STR's, so
-\ a pool rewind retires the newest entries. Its slots, an entry + 1 or 0, probe
-\ linearly at a power of two of at least twice the entries' room; removing the
-\ newest entry is exact, as no entry probed past its slot. A build swaps the
-\ entries as a store; the slots are rebuilt from them.
+\ GNX answers a name's generated word. Its entries, a generated word each, run
+\ in the order their names were interned, which is TF-STR's, so a pool rewind
+\ retires the newest entries. An entry's name is its record's cell, which only
+\ GEN-NAME! sets, always with a new entry: so the newest entry of a live record
+\ with a name is that name's, and an entry whose record has none answers
+\ nothing. Its slots, 32 bits holding an entry + 1 or 0, probe linearly at a
+\ power of two of at least twice the entries' room; removing the newest entry
+\ is exact, as no entry probed past its slot. A build swaps the entries as a
+\ store; the slots are rebuilt from them.
 
 1 constant GEN-AT
 2 constant GEN-FIELD
@@ -1487,17 +1490,18 @@ variable FVX-CAP     0 FVX-CAP !     \ PF-CAP the buckets were sized for
 
 16 constant GNX-CAP-INIT                \ entries
 variable GNX-CAP-V   GNX-CAP-INIT GNX-CAP-V !
-create GNX-E-BOOT   GNX-CAP-INIT 2 * cells allot
+create GNX-E-BOOT   GNX-CAP-INIT cells allot
 PERSISTED-TABLE-BASE GNX-E-P   GNX-E-BOOT GNX-E-P !
 variable GNX-N   0 GNX-N !
 variable GNX-SLOTS-V   GNX-CAP-INIT 2 * GNX-SLOTS-V !
-create GNX-B-BOOT   GNX-CAP-INIT 2 * cells allot
+4 constant GNX-SLOT-BYTES
+create GNX-B-BOOT   GNX-CAP-INIT 2 * GNX-SLOT-BYTES * allot
 PERSISTED-TABLE-BASE GNX-B-P   GNX-B-BOOT GNX-B-P !
 variable GNX-READY   0 GNX-READY !
 
-: GNX-ENTRY ( n -- ^n ) 2 * cells GNX-E-P @ + ;   \ the name cell, then the generated word
-: GNX-GEN@ ( n -- n ) GNX-ENTRY CELL + @ ;
-: GNX-SLOT ( n -- ^n ) cells GNX-B-P @ + ;
+: GNX-ENTRY ( n -- ^n ) cells GNX-E-P @ + ;
+: GNX-GEN@ ( n -- n ) GNX-ENTRY @ ;
+: GNX-SLOT ( n -- ^u32 ) GNX-SLOT-BYTES * GNX-B-P @ + ;
 
 : GEN-ID ( n -- n ) 2 rshift ;
 : GEN-KIND ( n -- n ) 3 and ;
@@ -1513,6 +1517,12 @@ variable GNX-READY   0 GNX-READY !
    gw GEN-KIND GEN-AT = IF id TFAM-N @ < EXIT THEN
    gw GEN-KIND GEN-FIELD = IF id PF-N @ < EXIT THEN
    id SUMV-N @ < ;
+
+\ Entry e's name cell: its record's, 0 when the record is gone.
+: GNX-NAME@ ( n -- n ) {: e:n :}
+   e GNX-GEN@ {: gw:n :}
+   gw GEN-LIVE? 0= IF 0 EXIT THEN
+   gw GEN-CELL @ ;
 
 : GEN-SPAN ( ^u8 -- n ) {: a:^ :}   \ the bytes before the next blank
    0 BEGIN a over + c@ 32 <> WHILE 1 + REPEAT ;
@@ -1555,42 +1565,42 @@ variable GNX-READY   0 GNX-READY !
 : GNX-OTHER? ( n n -- bool ) {: s:n e:n :}   \ slot content s is a slot entry e may probe past
    s 0<>  s e 1 + <>  and ;
 
-\ The slot that holds entry e, or the empty slot where it goes.
-: GNX-PROBE ( n -- ^n ) {: e:n :}
-   e GNX-ENTRY @ GEN-NAME$ GNX-HASH
+\ The slot that holds entry e, or the empty slot where it goes; e has a name.
+: GNX-PROBE ( n -- ^u32 ) {: e:n :}
+   e GNX-NAME@ GEN-NAME$ GNX-HASH
    BEGIN dup GNX-SLOT @ e GNX-OTHER? WHILE 1 + GNX-SLOTS-V @ 1 - and REPEAT
    GNX-SLOT ;
 
-: GNX-SLOT+ ( n -- ) {: e:n :} e 1 + e GNX-PROBE ! ;
+: GNX-SLOT+ ( n -- ) {: e:n :} e 1 + >U32 e GNX-PROBE ! ;
 
 : GNX-BUILD ( -- )
-   GNX-B-P @ 0 GNX-SLOTS-V @ ARENA-CELLS-ZERO
-   GNX-N @ 0 ?do i GNX-SLOT+ loop
+   GNX-B-P @ 0 GNX-SLOTS-V @ GNX-SLOT-BYTES * CELL / ARENA-CELLS-ZERO
+   GNX-N @ 0 ?do i GNX-NAME@ 0<> IF i GNX-SLOT+ THEN loop
    -1 GNX-READY ! ;
 
 : GNX-ENSURE ( -- ) GNX-READY @ 0= IF GNX-BUILD THEN ;
 
 : GNX-GROW ( -- )
    GNX-CAP-V @ 2 * {: nc:n :}
-   GNX-E-P  GNX-CAP-V @ 2 * cells  nc 2 * cells  GROW
-   GNX-B-P  GNX-SLOTS-V @ cells  nc 2 * cells  GROW
+   GNX-E-P  GNX-CAP-V @ cells  nc cells  GROW
+   GNX-B-P  GNX-SLOTS-V @ GNX-SLOT-BYTES *  nc 2 * GNX-SLOT-BYTES *  GROW
    nc GNX-CAP-V !   nc 2 * GNX-SLOTS-V !
    0 GNX-READY ! ;
 
-: GNX-ADD ( n n -- ) {: v:n gw:n :}
+: GNX-ADD ( n -- ) {: gw:n :}   \ gw's record cell already holds its name
    GNX-N @ GNX-CAP-V @ >= IF GNX-GROW THEN
    GNX-ENSURE
    GNX-N @ {: e:n :}
-   v e GNX-ENTRY !   gw e GNX-ENTRY CELL + !
+   gw e GNX-ENTRY !
    e 1 + GNX-N !
    e GNX-SLOT+ ;
 
-\ Whether entry e is still its record's name and that name is p vis t.
+\ Whether entry e's record is named p vis t. An older entry of a renamed record
+\ may answer too: it is older than the entry of that name, so GEN-FIND's newest
+\ is unchanged.
 : GNX-NAMES? ( n str n str -- bool ) {: e:n p:str vis:n t:str :}
-   e GNX-ENTRY @ {: v:n :}
-   e GNX-GEN@ {: gw:n :}
-   gw GEN-LIVE? 0= IF RES-FALSE EXIT THEN
-   gw GEN-CELL @ v <> IF RES-FALSE EXIT THEN
+   e GNX-NAME@ {: v:n :}
+   v 0= IF RES-FALSE EXIT THEN
    v p vis t GEN-MATCH? ;
 
 \ The newest generated word named p vis t, 0 for none.
@@ -1619,7 +1629,7 @@ variable GNX-READY   0 GNX-READY !
    THEN
    p vis t GEN-STORE {: v:n :}
    v c !
-   v gw GNX-ADD
+   gw GNX-ADD
    p vis t CHECKER-PKG-SYM? {: sym:n :}
    sym 0<> IF gw 2 + sym HT-GEN IDX-HEAD! THEN ;
 
@@ -1637,22 +1647,26 @@ variable GNX-READY   0 GNX-READY !
    sym CHECKER-SYM-IDENTITY {: p:str t:str vis:n :}
    p vis t gw GEN-NAME! ;
 
-: GNX-RETIRES? ( n -- bool ) {: stru:n :}   \ the newest entry's name lies at or above stru
+\ Whether the newest entry goes: its name lies at or above pool offset stru, or
+\ its record has no name, so it answers nothing.
+: GNX-RETIRES? ( n -- bool ) {: stru:n :}
    GNX-N @ 0= IF RES-FALSE EXIT THEN
-   GNX-N @ 1 - GNX-ENTRY @ 1 - stru >= ;
+   GNX-N @ 1 - GNX-NAME@ {: v:n :}
+   v 0= IF RES-TRUE EXIT THEN
+   v 1 - stru >= ;
 
 \ Retires the entries whose names lie at or above pool offset stru, newest
-\ first, before the pool rewinds; a record one names loses its name.
+\ first, before the pool rewinds; the record one names loses its name. A
+\ nameless entry's slot cannot be hashed, so its retirement rebuilds the slots.
 : GNX-RETIRE ( n -- ) {: stru:n :}
    GNX-N @ {: n0:n :}
    BEGIN stru GNX-RETIRES? WHILE
       GNX-N @ 1 - {: e:n :}
-      e GNX-GEN@ {: gw:n :}
-      gw GEN-LIVE? IF
-         gw GEN-CELL @ e GNX-ENTRY @ = IF 0 gw GEN-CELL ! THEN
-      THEN
-      GNX-READY @ IF 0 e GNX-PROBE ! THEN
-      0 e GNX-ENTRY !   0 e GNX-ENTRY CELL + !
+      e GNX-NAME@ 0<> IF
+         GNX-READY @ IF 0 >U32 e GNX-PROBE ! THEN
+         0 e GNX-GEN@ GEN-CELL !
+      ELSE 0 GNX-READY ! THEN
+      0 e GNX-ENTRY !
       e GNX-N !
    REPEAT
    GNX-N @ n0 <> IF GEN-CLEAR THEN ;
@@ -5620,8 +5634,8 @@ FVX-L-P FVX-LCAP CELL TABLE+
 FVX-READY 0 CELL-ENTRY+
 FVX-HI 0 CELL-ENTRY+
 FVX-CAP 0 CELL-ENTRY+
-GNX-E-P GNX-CAP-V 2 cells GNX-N STORE+
-GNX-B-P GNX-SLOTS-V CELL TABLE+
+GNX-E-P GNX-CAP-V CELL GNX-N STORE+
+GNX-B-P GNX-SLOTS-V GNX-SLOT-BYTES TABLE+
 GNX-READY 0 CELL-ENTRY+
 LAY-A-P LAY-CAP-V LAY-REC LAY-N STORE+
 ;package
