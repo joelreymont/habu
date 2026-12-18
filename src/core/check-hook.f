@@ -661,13 +661,13 @@ private
    f EVAL-FRAME:NDICT + CELL-VIEW @  scope max ;
 
 \ The ends of the stores a loaded file's working set grows (the effect store, NORET, the
-\ parses declarations, the defer entries) as the file begins, and NORET-MARK there, so
+\ parses declarations, the defer entries, the symbols) as the file begins, and NORET-MARK there, so
 \ no entry the file appends is written over one its cut keeps; -1 first in a build or a
 \ checker scope.
-: FILE-MARK ( -- n n n n )
-   BUILDING?  RBF-DEPTH @ 0 <>  or if -1 0 0 0 exit then
+: FILE-MARK ( -- n n n n n n )
+   BUILDING?  RBF-DEPTH @ 0 <>  or if -1 0 0 0 0 0 exit then
    NORET-END @ NORET-MARK !
-   UEND @  NORET-END @  PDECL-END @  DFER-END @ ;
+   UEND @  NORET-END @  PDECL-END @  DFER-END @  SYM-N @  SYM-STR-U @ ;
 
 \ Whether record p's symbol has an effect record below uend or a NORET entry below nend.
 : OLDER? ( ^u8 n n -- bool )
@@ -702,27 +702,39 @@ private
    uend nend RETIRES? 0= ;
 
 \ Each record the entries from FROM on amended that the cut left known reads its text
-\ again, over the facts it had before the amendment.
+\ again, over the facts it had before the amendment. A symbol the cut took names no
+\ record until a bind interns it again, which reads the text.
 : AMENDED-READ ( n -- )
    {: from:n :}
+   SYM-N @ {: live:n :}
    HELD-FACTS dup from min ?do
       i HELD-FACT@ drop HELD-AMENDED = if
-         i HELD-AMENDED@ nip VIS-SYM-REC FOUND>INDEX {: now:n :}
-         now 0 >= if now LINKED? if now FACTS@ now READ-FACTS then then
+         i HELD-AMENDED@ nip {: sym:n :}
+         sym live < if
+            sym VIS-SYM-REC FOUND>INDEX {: now:n :}
+            now 0 >= if now LINKED? if now FACTS@ now READ-FACTS then then
+         then
       then
    loop ;
+
+\ The end of the newest package name's bytes in SYM-STR. A package a file first names can stay
+\ open past the file's end, so the file-end cut keeps the package table and its names.
+: PKGS-END ( -- n )
+   SYM-PKG-N @ 1 - SYM-PKG-ENTRY {: e:^ :}
+   e SYM-PKG.A @  e SYM-PKG.U @ + ;
 
 \ A plain load's stream ended: the entries from FROM on take their texts and leave, but an amendment
 \ the enclosing text's or checker scope's rollback undoes stays; a build's piece end does this itself.
 \ A file's stream then cuts its working set back to FILE-MARK's marks, for a later bind to read the
 \ texts; the root stream's -1 cuts nothing.
-: FILE-END ( n n n n n -- )
-   {: from:n uend:n nend:n pend:n dend:n :}
+: FILE-END ( n n n n n n n -- )
+   {: from:n uend:n nend:n pend:n dend:n symn:n symu:n :}
    BUILDING? if exit then
    from AMENDED  from LAY-HELD
    uend nend pend dend CUTS? if
       uend CHECKER-RETRACT-RECORDS  nend NORET-RESTORE-END
       pend PDECL-REWIND  dend DFER-REWIND
+      symn  symu PKGS-END max  SYM-REWIND
       from AMENDED-READ
    then
    TEXT-FLOOR from HELD-END ;

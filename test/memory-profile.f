@@ -25,7 +25,7 @@
 \ and a page of the record symbols or links for each record it binds there
 \ (test/fixtures/memory-profile/empty.f). Sixteen loads of one file, each
 \ making words and rows of its own, end with the effect store, its node and
-\ content entries and the control entries holding one load's
+\ content entries, the control entries and the symbol tables holding one load's
 \ (test/fixtures/memory-profile/files.f). tools/memory-report.f prints the
 \ ended and the killed run's files, a take's owners past two generic words as
 \ its callers, a buffer's grower past the words that run DYNAMIC-STORAGE's
@@ -504,6 +504,14 @@ $4000 constant COARSE
 \ each in tables that double from 64, reach 512 and 256: 18,432 B, a second grain.
 \ Sixteen loads kept are 570 kB.
 $10000 constant GRAIN                 \ USIGS-GRAIN
+\ A load interns about 135 symbols, its words, its type and the engine words it calls, at 32 B
+\ in SYMS, 48 B in HIDX and a name under 16 B in SYM-STR: 13 kB, and sixteen kept 170 kB. Its
+\ file's end cuts them, so the three tables keep one load's and the image's, a page each.
+3 constant SYMBOL-PAGES
+\ The record symbols and links are indexed by record, and the cut zeroes a load's entries in
+\ place: the 2,064 records' 16 B in each table span at most 4 pages, and the links also take a
+\ page for each of the two engine words the loads call.
+10 constant RECORD-TABLE-PAGES
 
 : FILED ( str -- ) {: dir:str :}
    dir s" files.prof" s" test/fixtures/memory-profile/files.f" PROFILED
@@ -513,7 +521,16 @@ $10000 constant GRAIN                 \ USIGS-GRAIN
    {: held:n :}
    2 GRAIN * {: most:n :}
    s" sixteen loads leave the effect stores one load's working set" T-LABEL
-   held most max most T= ;
+   held most max most T=
+   112 AT s" CHECK:SYM-GROW" HELD-IN  112 AT s" CHECK:SYM-STR-ENSURE" HELD-IN +
+   112 AT s" CHECK:HIDX-BUILD" HELD-IN +  {: syms:n :}
+   SYMBOL-PAGES COARSE * {: room:n :}
+   s" and the symbol tables one load's symbols" T-LABEL
+   syms room max room T=
+   112 AT s" CHECK:RSYM!" HELD-IN  112 AT s" CHECK:RECORD-LINK-ROOM" HELD-IN +  {: recs:n :}
+   RECORD-TABLE-PAGES COARSE * {: pages:n :}
+   s" and the record tables no more than the sixteen loads' records" T-LABEL
+   recs pages max pages T= ;
 
 : RUN ( -- )
    T-RESET

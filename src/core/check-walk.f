@@ -2156,8 +2156,8 @@ EXPORT CHECKER-OVERLAY:ROLLBACK
    r RBF.PKGU @ CHECKER-PACKAGE-U !
    r RBF.FLOOR @ PASS-FLOOR ! ;
 
-\ A load's mark leaves out the symbol table: an entry holds only a package,
-\ visibility and name, which a later load interns to the same id.
+\ A load's mark leaves out the symbol table: an entry holds only a package, visibility and
+\ name, and a file's end cuts the symbols, not the packages, where it cuts the stores.
 RM-REC constant LM.SCH
 LM.SCH SCH-RBF-REC + constant LM.TF
 LM.TF TF-RBF-REC + CHECKER-OWNER-ABI:OWNER-MARK-SIZE <> [if]

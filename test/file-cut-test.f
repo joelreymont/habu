@@ -3,10 +3,12 @@
 \ word's facts text: test/fixtures/file-cut/words.f's words check and reject
 \ here as in their own file. A word this file defined keeps what a file it
 \ then loads declared of it, and a word defined under a name such a file
-\ undefined takes none of the old word's facts.
+\ undefined takes none of the old word's facts. test/fixtures/file-cut/calls.f
+\ calls words.f's families' generated words, typed as in words.f.
 require src/lib/test/assert.f
 require src/lib/test/eval.f
 require test/fixtures/file-cut/words.f
+require test/fixtures/file-cut/calls.f
 
 package FILE-CUT-TEST
 
@@ -44,6 +46,15 @@ s" a number given as its quotation" T-LABEL
 s" : FCT-BAD ( -- n ) 5 FILECUT:NINE FILECUT:APPLY ;" TEST-EVAL:RC 70 T=
 s" the number a word its definer made leaves where a string is declared" T-LABEL
 s" : FCT-BAD ( -- str ) FILECUT:NINE ;" TEST-EVAL:RC 70 T=
+
+s" a later file's qualified calls of a public family's constructor, maker, unmaker, accessor and AT" T-LABEL
+FILECUT:QUALIFIED 33 T=
+s" its bare calls under a using" T-LABEL
+FILECUT:BARE 50 T=
+s" a private family's, called bare in its package" T-LABEL
+FILECUT:HIDDEN 30 T=
+s" the value a constructor of an ended file's family makes where a number is declared" T-LABEL
+s" : FCT-BAD ( -- n ) 2 3 FILECUT-SHAPE:BOX ;" TEST-EVAL:RC 70 T=
 
 \ The text XREF reads at the record of the word named s.
 : TEXT-OF ( str -- str )
