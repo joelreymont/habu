@@ -112,18 +112,10 @@ create JRT-SUR-WANT $F0 c, $9F c, $98 c, $80 c,
 create JRT-HI-SRC 34 c, 104 c, 105 c, 34 c,          \ "hi"
 : JRT-HI-SRC$ ( -- str ) JRT-HI-SRC 4 >str ;
 
-create JRT-LONE-SRC 34 c, 92 c, 117 c, 68 c, 56 c, 48 c, 48 c, 34 c,   \ "\uD800"
-: JRT-LONE-SRC$ ( -- str ) JRT-LONE-SRC 8 >str ;
 create JRT-BADESC-SRC 34 c, 92 c, 120 c, 34 c,       \ "\x"
 : JRT-BADESC-SRC$ ( -- str ) JRT-BADESC-SRC 4 >str ;
 create JRT-BADHEX-SRC 34 c, 92 c, 117 c, 48 c, 48 c, 71 c, 48 c, 34 c, \ "\u00G0"
 : JRT-BADHEX-SRC$ ( -- str ) JRT-BADHEX-SRC 8 >str ;
-create JRT-LOW-SRC 34 c, 92 c, 117 c, 68 c, 67 c, 48 c, 48 c, 34 c,   \ "\uDC00"
-: JRT-LOW-SRC$ ( -- str ) JRT-LOW-SRC 8 >str ;
-create JRT-BADPAIR-SRC
-   34 c, 92 c, 117 c, 68 c, 56 c, 48 c, 48 c,
-   92 c, 117 c, 48 c, 48 c, 52 c, 49 c, 34 c,                       \ "\uD800\u0041"
-: JRT-BADPAIR-SRC$ ( -- str ) JRT-BADPAIR-SRC 14 >str ;
 create JRT-UNTERM-SRC 34 c, 97 c, 98 c, 99 c,        \ "abc
 : JRT-UNTERM-SRC$ ( -- str ) JRT-UNTERM-SRC 4 >str ;
 \ "ab\n with a stated length of 4: the source ends at the backslash, and the
@@ -495,6 +487,22 @@ create JRT-DEEP-BUF JRT-DEEP-CAP allot
    JSON:READ-NEXT JSON:T-STR T=
    JRT-SUR-WANT$ JRT-STR=
    JSON:READ-CLOSE ;
+
+\ A string with surrogate escapes, and the bytes it reads as.
+: JRT-SUR-READS ( str str -- ) {: src:str want:str :}
+   src JRT-OPEN-A
+   JSON:READ-NEXT JSON:T-STR T=
+   want JRT-STR=
+   JSON:READ-CLOSE ;
+
+: JRT-TEST-LONE-SURROGATE ( -- )
+   s" a lone or mismatched surrogate escape reads as U+FFFD, and an escape after a high one reads on its own" T-LABEL
+   s\" \"\\ud83d\"" s\" \xEF\xBF\xBD" JRT-SUR-READS
+   s\" \"\\ud800x\"" s\" \xEF\xBF\xBDx" JRT-SUR-READS
+   s\" \"\\ud800\\n\"" s\" \xEF\xBF\xBD\n" JRT-SUR-READS
+   s\" \"\\ud800\\u0041\"" s\" \xEF\xBF\xBDA" JRT-SUR-READS
+   s\" \"\\ud800\\ud83d\\ude00\"" s\" \xEF\xBF\xBD\xF0\x9F\x98\x80" JRT-SUR-READS
+   s\" \"\\udc00\"" s\" \xEF\xBF\xBD" JRT-SUR-READS ;
 
 : JRT-TEST-UTF8 ( -- )
    s" UTF-8 of two, three and four bytes reads back unchanged" T-LABEL
@@ -1653,17 +1661,8 @@ HB-TARGET-WINDOWS? [if]
 : JRT-BAD-RUN-CTRL ( -- )
    JRT-RUN-CTRL-SRC$ JRT-OPEN-A JSON:READ-NEXT drop JSON:READ-CLOSE ;
 
-: JRT-BAD-SURROGATE ( -- )
-   JRT-LONE-SRC$ JRT-OPEN-A JSON:READ-NEXT drop JSON:READ-CLOSE ;
-
 : JRT-BAD-HEX ( -- )
    JRT-BADHEX-SRC$ JRT-OPEN-A JSON:READ-NEXT drop JSON:READ-CLOSE ;
-
-: JRT-BAD-LOW-SURROGATE ( -- )
-   JRT-LOW-SRC$ JRT-OPEN-A JSON:READ-NEXT drop JSON:READ-CLOSE ;
-
-: JRT-BAD-SURROGATE-PAIR ( -- )
-   JRT-BADPAIR-SRC$ JRT-OPEN-A JSON:READ-NEXT drop JSON:READ-CLOSE ;
 
 : JRT-BAD-UTF8-OVERLONG ( -- )
    JRT-UTF8-OVERLONG$ JRT-OPEN-A JSON:READ-NEXT drop JSON:READ-CLOSE ;
@@ -1709,10 +1708,6 @@ HB-TARGET-WINDOWS? [if]
    [: JRT-BAD-RUN-BS ;] E-JSON-READ-ESCAPE TTHROWSQ
    [: JRT-BAD-RUN-CTRL ;] E-JSON-READ-STRING TTHROWSQ
    [: JRT-BAD-HEX ;] E-JSON-READ-ESCAPE TTHROWSQ
-   s" a lone or unpaired surrogate escape throws E-JSON-READ-SURROGATE" T-LABEL
-   [: JRT-BAD-SURROGATE ;] E-JSON-READ-SURROGATE TTHROWSQ
-   [: JRT-BAD-LOW-SURROGATE ;] E-JSON-READ-SURROGATE TTHROWSQ
-   [: JRT-BAD-SURROGATE-PAIR ;] E-JSON-READ-SURROGATE TTHROWSQ
    s" malformed UTF-8 throws E-JSON-READ-STRING" T-LABEL
    [: JRT-BAD-UTF8-OVERLONG ;] E-JSON-READ-STRING TTHROWSQ
    [: JRT-BAD-UTF8-STRAY ;] E-JSON-READ-STRING TTHROWSQ
@@ -1827,7 +1822,7 @@ HB-TARGET-WINDOWS? [if]
    JSON:READ-CLOSE 0 ;
 
 \ The code a rejection letter names: E EOF, S STRING, C COLON, N NUMBER,
-\ M MALFORMED, X ESCAPE, U SURROGATE, and . for T-END.
+\ M MALFORMED, X ESCAPE, and . for T-END.
 : JRT-REJECTION ( n -- n ) {: c:n :}
    c [char] . = if 0 exit then
    c [char] E = if E-JSON-READ-EOF exit then
@@ -1836,7 +1831,6 @@ HB-TARGET-WINDOWS? [if]
    c [char] N = if E-JSON-READ-NUMBER exit then
    c [char] M = if E-JSON-READ-MALFORMED exit then
    c [char] X = if E-JSON-READ-ESCAPE exit then
-   c [char] U = if E-JSON-READ-SURROGATE exit then
    s" json-read-test: unknown rejection letter" EXIT-STATUS:FAILURE die ;
 
 \ Every prefix of a document, lengths 0 through u, against one rejection letter
@@ -1852,7 +1846,7 @@ HB-TARGET-WINDOWS? [if]
    s\" [\"a\\\"b\\\\c\\/d\\be\\ff\\ng\\rh\\ti\"]"
    s" EESSXSSXSSXSSXSSXSSXSSXSSXSSE." JRT-PREFIXES
    s\" \"\\u0041\\u00e9\\u20AC\\uD83D\\uDE00x\""
-   s" ESXXXXXSXXXXXSXXXXXSXXXXXUUXXXXSS." JRT-PREFIXES
+   s" ESXXXXXSXXXXXSXXXXXSXXXXXSXXXXXSS." JRT-PREFIXES
    s\" [\"\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80z\"]"
    s" EESSSSSSSSSSSE." JRT-PREFIXES ;
 
@@ -1889,17 +1883,8 @@ HB-TARGET-WINDOWS? [if]
    s\" {\n \"a\":\"\\q\"}" E-JSON-READ-ESCAPE
    s\" 2:8: expected an escape letter from `\"\\/bfnrt`, or `u` and four hex digits, found `q`; write a valid escape, or `\\\\` for a backslash itself"
    JRT-WHY
-   s\" [\n \"\\uDC00x\"]" E-JSON-READ-SURROGATE
-   s" 2:3: expected a `\uD800`-`\uDBFF` escape and then a `\uDC00`-`\uDFFF` escape, found `\uDC00x`; write both halves of the surrogate pair, or the character itself in UTF-8"
-   JRT-WHY
-   s\" \"\\ud800\"" E-JSON-READ-SURROGATE
-   s\" 1:8: expected a `\\uD800`-`\\uDBFF` escape and then a `\\uDC00`-`\\uDFFF` escape, found `\"`; write both halves of the surrogate pair, or the character itself in UTF-8"
-   JRT-WHY
-   s\" [\"\\ud800\\u0041\"]" E-JSON-READ-SURROGATE
-   s" 1:9: expected a `\uD800`-`\uDBFF` escape and then a `\uDC00`-`\uDFFF` escape, found `\u0041`; write both halves of the surrogate pair, or the character itself in UTF-8"
-   JRT-WHY
-   s\" [\"\\ud800\\n\"]" E-JSON-READ-SURROGATE
-   s" 1:9: expected a `\uD800`-`\uDBFF` escape and then a `\uDC00`-`\uDFFF` escape, found `\n`; write both halves of the surrogate pair, or the character itself in UTF-8"
+   s\" \"\\ud800\\x\"" E-JSON-READ-ESCAPE
+   s\" 1:9: expected an escape letter from `\"\\/bfnrt`, or `u` and four hex digits, found `x`; write a valid escape, or `\\\\` for a backslash itself"
    JRT-WHY
    s\" {\"a\":1}\n x" E-JSON-READ-TRAILING
    s" 2:2: expected the end of the input after the top-level value, found `x`; remove the text after the value, or put all the values in one array"
@@ -2411,6 +2396,31 @@ create JRT-NAMES 400 allot
    s" 1:2: expected a string or a member name, found `1`; write that kind of value here, or read this token with the word for its kind"
    JRT-SAID ;
 
+\ READ-REPLACED? on the text's first string.
+: JRT-REPLACED? ( str -- bool )
+   JRT-FIRST JSON:READ-REPLACED? {: r:bool :} JSON:READ-FINISH r ;
+
+: JRT-TEST-REPLACED ( -- )
+   s" READ-REPLACED? is true for a string with a lone or mismatched surrogate escape" T-LABEL
+   s\" \"\\ud83d\"" JRT-REPLACED? TTRUE
+   s\" \"\\ud800x\"" JRT-REPLACED? TTRUE
+   s\" \"\\ud800\\n\"" JRT-REPLACED? TTRUE
+   s\" \"\\ud800\\u0041\"" JRT-REPLACED? TTRUE
+   s\" \"\\ud800\\ud83d\\ude00\"" JRT-REPLACED? TTRUE
+   s\" \"\\udc00\"" JRT-REPLACED? TTRUE
+   s\" {\"\\udc00\":1}" JRT-FIRST JSON:READ-NEXT drop
+   JSON:READ-REPLACED? TTRUE JSON:READ-FINISH
+   s" READ-REPLACED? is false for a valid pair, a real U+FFFD and no escape" T-LABEL
+   s\" \"\\ud83d\\ude00\"" JRT-REPLACED? TFALSE
+   s\" \"\\ufffd\"" JRT-REPLACED? TFALSE
+   s\" \"\xEF\xBF\xBD\"" JRT-REPLACED? TFALSE
+   s\" \"a\\nb\"" JRT-REPLACED? TFALSE
+   s" READ-REPLACED? answers for each string alone" T-LABEL
+   s\" [\"\\ud800\",\"\\n\"]" JRT-FIRST JSON:READ-NEXT drop
+   JSON:READ-REPLACED? TTRUE
+   JSON:READ-NEXT drop JSON:READ-REPLACED? TFALSE
+   JSON:READ-FINISH ;
+
 \ A task halted before PARSE starts: PARSE unwinds before it ends, through the
 \ finally around it, and the halt, no body error, reaches the root.
 : JRT-HALT-ALIGN8 ( -- )
@@ -2472,6 +2482,7 @@ TASK:MIN-STACK TASK:TASK JRT-HALT-TASK
    JRT-TEST-STR-APPEND-MISUSE
    JRT-TEST-UESCAPE
    JRT-TEST-SURROGATE
+   JRT-TEST-LONE-SURROGATE
    JRT-TEST-UTF8
    JRT-TEST-EMPTY
    JRT-TEST-NESTED
@@ -2529,7 +2540,8 @@ TASK:MIN-STACK TASK:TASK JRT-HALT-TASK
    JRT-TEST-REASON-WHOLE
    JRT-TEST-HALT-PARSE
    JRT-TEST-PLACE
-   JRT-TEST-ESCAPED ;
+   JRT-TEST-ESCAPED
+   JRT-TEST-REPLACED ;
 
 public
 

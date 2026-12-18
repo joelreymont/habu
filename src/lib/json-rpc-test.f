@@ -67,8 +67,19 @@ TYPED-VARIABLE W JSON:writer
    s\" {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"shutdown\",\"params\":null}"
    s\" request 2 \"shutdown\" " SORTS ;
 
+\ Whether the body is a request or notification whose method decodes to want.
+: METHOD= ( str str -- bool ) {: body:str want:str :}
+   body >MESSAGE MATCH JSON-RPC:message
+      request OF {: i m p :} m want JSON:STRING= ENDOF
+      notification OF {: m p :} m want JSON:STRING= ENDOF
+      success OF {: i v :} false ENDOF
+      failure OF {: i v :} false ENDOF
+      invalid OF {: c:n w:^ wu:n i :} false ENDOF
+   ;MATCH ;
+
 \ Params present, absent or null; member names and the jsonrpc value escaped; an
-\ unknown member, even one holding a `method`, passed over.
+\ unknown member, even one holding a `method`, passed over; a lone surrogate
+\ escape in the method read as U+FFFD.
 : TEST-NOTIFICATION ( -- )
    s\" {\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}"
    s\" notification \"initialized\" {}" SORTS
@@ -79,7 +90,8 @@ TYPED-VARIABLE W JSON:writer
    s\" {\"j\\u0073onrpc\":\"2\\u002e0\",\"m\\u0065thod\":\"x\\u0079\"}"
    s\" notification \"x\\u0079\" " SORTS
    s\" {\"extra\":{\"method\":\"y\",\"id\":3},\"jsonrpc\":\"2.0\",\"method\":\"x\"}"
-   s\" notification \"x\" " SORTS ;
+   s\" notification \"x\" " SORTS
+   s\" {\"jsonrpc\":\"2.0\",\"method\":\"\\ud800\"}" s\" \xEF\xBF\xBD" METHOD= TTRUE ;
 
 \ Results null, a quoted string and an object; errors with members in any order,
 \ data holding a `code`, and a whole code written `1.0`.
@@ -118,7 +130,6 @@ create BAD-UTF8 123 c, 34 c, 109 c, 34 c, 58 c, 34 c, $FF c, 34 c, 125 c,
    s" nul" NOT-JSON
    s\" {\"jsonrpc\":\"2.0\",\"method\":\"x\"} {}" NOT-JSON
    s\" {\"jsonrpc\":\"2.0\",\"method\":\"\\x\"}" NOT-JSON
-   s\" {\"jsonrpc\":\"2.0\",\"method\":\"\\ud800\"}" NOT-JSON
    s\" {\"jsonrpc\":\"2.0\",\"method\":\"x\",}" NOT-JSON
    BAD-UTF8 9 >str NOT-JSON ;
 

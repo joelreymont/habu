@@ -19,19 +19,20 @@
 \ answer's bytes in the JSON code's text; a 200 whose value is a number, an
 \ object, absent or a lone surrogate escape not E-ACCESS; an answer past the
 \ cap read or held; a transfer cut mid-answer not E-UNAVAILABLE, or an answer
-\ that is not HTTP not E-ACCESS; an empty value, one holding NUL or one of
-\ 20000 bytes read back other than whole; a write not a PUT of the value
-\ escaped as JSON; a written value, held or not, read back other than whole
-\ or with a request; a 403 write not E-ACCESS or changing the held value; a
-\ 503 write not E-UNAVAILABLE; a write cut mid-answer not E-UNAVAILABLE or
-\ changing the held value; a write to another service, an account with `/`
-\ or of a value not UTF-8 not E-CONFIG, or sending a request; an erase
-\ admitted; an http URL to another host bound, or a rejected bind changing
-\ the bound store; tasks reading at once given another's value; a service
-\ bound later served from another's vault or held items, or unbinding
-\ another; a service bound again not E-CONFIG, or moved to the other vault; a
-\ store kept with SECRET:STORE@ not reading and writing its vaults once
-\ another store is bound, or that store replaced by a later bind.
+\ that is not HTTP not E-ACCESS; an empty value, one holding NUL, one holding
+\ U+FFFD raw or escaped, or one of 20000 bytes read back other than whole; a
+\ write not a PUT of the value escaped as JSON; a written value, held or not,
+\ read back other than whole or with a request; a 403 write not E-ACCESS or
+\ changing the held value; a 503 write not E-UNAVAILABLE; a write cut
+\ mid-answer not E-UNAVAILABLE or changing the held value; a write to another
+\ service, an account with `/` or of a value not UTF-8 not E-CONFIG, or
+\ sending a request; an erase admitted; an http URL to another host bound, or
+\ a rejected bind changing the bound store; tasks reading at once given
+\ another's value; a service bound later served from another's vault or held
+\ items, or unbinding another; a service bound again not E-CONFIG, or moved
+\ to the other vault; a store kept with SECRET:STORE@ not reading and writing
+\ its vaults once another store is bound, or that store replaced by a later
+\ bind.
 require src/lib/secret/azure.f
 require src/lib/secret.f
 require src/lib/net/http-request.f
@@ -119,6 +120,8 @@ TASK:MIN-STACK TASK:TASK READER-7
 : SURROGATE-VALUE$ ( -- str ) S\" {\"value\": \"a\\ud800b\"}" ;
 : EMPTY-VALUE$ ( -- str ) S\" {\"value\": \"\"}" ;
 : NUL-VALUE$ ( -- str ) S\" {\"value\": \"a\\u0000b\"}" ;
+: FFFD-VALUE$ ( -- str ) S\" {\"value\": \"a\xEF\xBF\xBDb\"}" ;
+: FFFD-ESCAPED-VALUE$ ( -- str ) S\" {\"value\": \"a\\ufffdb\"}" ;
 : CUT$ ( -- str )
    S\" HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n{\"value\"" ;
 : GARBLED$ ( -- str ) S\" garbled\r\n\r\n" ;
@@ -220,6 +223,8 @@ TASK:MIN-STACK TASK:TASK READER-7
    name s" surrogate" STR:= if SURROGATE-VALUE$ true exit then
    name s" empty" STR:= if EMPTY-VALUE$ true exit then
    name s" nul" STR:= if NUL-VALUE$ true exit then
+   name s" fffd" STR:= if FFFD-VALUE$ true exit then
+   name s" fffd-escaped" STR:= if FFFD-ESCAPED-VALUE$ true exit then
    s" " false ;
 
 : LONG-VALUE+ ( ^VEC:vector<u8> -- )
@@ -497,7 +502,6 @@ TASK:MIN-STACK TASK:TASK READER-7
    v VEC:DELETE ;
 
 : TEST-VALUES ( -- )
-   \ The JSON reader rejects half a surrogate pair: no value string.
    s" a value with a lone surrogate escape is E-ACCESS" T-LABEL
    s" surrogate" REJECTED
    \ An empty string is a value: found, appending nothing, held.
@@ -509,6 +513,9 @@ TASK:MIN-STACK TASK:TASK READER-7
    \ The reader decodes \u0000 to a NUL byte, which a vector keeps.
    s" a value holding \u0000 reads back with its NUL byte" T-LABEL
    HOLD s" nul" s\" helda\x00b" FOUND
+   s" a value holding U+FFFD, raw or escaped, reads back with it" T-LABEL
+   HOLD s" fffd" s\" helda\xEF\xBF\xBDb" FOUND
+   HOLD s" fffd-escaped" s\" helda\xEF\xBF\xBDb" FOUND
    \ Curl hands the answer over in more than one write.
    s" a value of 20000 bytes reads back whole" T-LABEL
    LONG-FOUND ;

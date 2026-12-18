@@ -61,7 +61,7 @@ variable JSON-ONLY-LINE-OBJECT
    [: JSON-ONLY-OBJECT ;] catch
    dup 0= if drop JSON-ONLY-LINE-OBJECT @ 0<> exit then
    dup E-JSON-READ-MALFORMED = over E-JSON-READ-STRING = or
-   over E-JSON-READ-ESCAPE = or over E-JSON-READ-SURROGATE = or
+   over E-JSON-READ-ESCAPE = or
    over E-JSON-READ-TRAILING = or over E-JSON-READ-NUMBER = or
    over E-JSON-READ-EOF = or over E-JSON-READ-COLON = or
    over E-JSON-READ-COMMA = or if drop false exit then

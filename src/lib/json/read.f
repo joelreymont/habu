@@ -37,6 +37,7 @@ ERROR:CODE E-JSON-READ-MALFORMED
 ERROR:CODE E-JSON-READ-STRING
 -3902 s" an invalid backslash or \uXXXX escape sequence"
 ERROR:CODE E-JSON-READ-ESCAPE
+\ No reader throws E-JSON-READ-SURROGATE; it is kept for callers that name it.
 -3903 s" a lone or mismatched UTF-16 surrogate in a \u escape"
 ERROR:CODE E-JSON-READ-SURROGATE
 -3905 s" a byte other than white space after the top-level value"
@@ -88,6 +89,7 @@ STRUCTURE cursor OPAQUE DERIVE addr
    FIELD more nullable<u8>
    FIELD more-cells n
    FIELD escaped bool  \ the current string or key token holds a backslash
+   FIELD replaced bool \ the token holds a lone surrogate escape
    FIELD steps n       \ advances taken, wrapping (NEXT-INNER's halt)
 ;STRUCTURE
 
@@ -139,6 +141,7 @@ $F0 constant UTF4-LEAD
 $D800 constant SUR-HI
 $DC00 constant SUR-LO
 $E000 constant SUR-END
+$FFFD constant REPLACEMENT
 
 public
 
@@ -397,8 +400,7 @@ $7F constant DEL
 
 \ The codes whose place is inside a string.
 : IN-STRING? ( n -- bool )
-   dup E-JSON-READ-STRING = over E-JSON-READ-ESCAPE = or
-   swap E-JSON-READ-SURROGATE = or ;
+   dup E-JSON-READ-STRING = swap E-JSON-READ-ESCAPE = or ;
 
 \ Opens the text of the place at off, up to its expected part.
 : REJECT-HEAD ( ^cursor n -- ) {: state:^ off:n :}
@@ -523,18 +525,6 @@ private
    then
    s" a UTF-8 character" s" write the text in UTF-8" ;
 
-: ESCAPE-ADVICE ( n -- str str ) {: code:n :}
-   code E-JSON-READ-ESCAPE = if
-      s\" an escape letter from `\"\\/bfnrt`, or `u` and four hex digits"
-      s\" write a valid escape, or `\\\\` for a backslash itself" exit
-   then
-   code E-JSON-READ-SURROGATE = if
-      s" a `\uD800`-`\uDBFF` escape and then a `\uDC00`-`\uDFFF` escape"
-      s" write both halves of the surrogate pair, or the character itself in UTF-8"
-      exit
-   then
-   s" JSON text" s" correct the text here" ;
-
 : SYNTAX-ADVICE ( n -- str str ) {: code:n :}
    code E-JSON-READ-COLON = if
       s" `:` after the member name" s" write `:` between the name and its value"
@@ -550,7 +540,11 @@ private
       s" write a JSON number such as `-12`, `0.5` or `2e-3`: digits after `-`, `.` and `e`, and no leading `0` before more digits"
       exit
    then
-   code ESCAPE-ADVICE ;
+   code E-JSON-READ-ESCAPE = if
+      s\" an escape letter from `\"\\/bfnrt`, or `u` and four hex digits"
+      s\" write a valid escape, or `\\\\` for a backslash itself" exit
+   then
+   s" JSON text" s" correct the text here" ;
 
 \ The expected text and fix of a reader code, from its phase and the source at
 \ the place; the container stack is released by then, so a close names either.
@@ -592,7 +586,7 @@ private
    source STR:LEN 0 > source STR:DATA 0= and if E-READ-SOURCE throw then ;
 
 : CLEAR-CURSOR ( ^cursor -- ) {: state:^ :}
-   s" " str> 0 0 0 0 0 0  NULLABLE:NONE 0 0 0 0 0 0 0  NULLABLE:NONE 0 false 0
+   s" " str> 0 0 0 0 0 0  NULLABLE:NONE 0 0 0 0 0 0 0  NULLABLE:NONE 0 false false 0
    CURSOR-MAKE state ! ;
 
 public
@@ -697,30 +691,32 @@ create UNESC-MAP
 : SIMPLE-ESC? ( n -- bool )
    UNESC-MAP BYTE-VIEW + c@ 0 <> ;
 
-: SCAN-SURROGATE ( ^cursor -- ) {: state:^ :}
-   state EOF? if E-JSON-READ-SURROGATE throw then
-   state PEEK BACKSLASH <> if E-JSON-READ-SURROGATE throw then
+\ Whether a high surrogate takes the escape after it as its pair, which only a
+\ low surrogate is; any other byte or escape after it is scanned on its own.
+: SCAN-SURROGATE ( ^cursor -- bool ) {: state:^ :}
    state CURSOR-POS @ {: at:n :}
+   state EOF? if false exit then
+   state PEEK BACKSLASH <> if false exit then
    state ADVANCE
-   state EOF? if E-JSON-READ-SURROGATE throw then
-   state PEEK CH-U <> if at state CURSOR-POS ! E-JSON-READ-SURROGATE throw then
+   state EOF? if at state CURSOR-POS ! false exit then
+   state PEEK CH-U <> if at state CURSOR-POS ! false exit then
    state ADVANCE
+   \ A bad digit throws here, where the escape scanned on its own would.
    state SCAN-HEX4 {: lo:n :}
-   lo SUR-LO < lo SUR-END >= or if at state CURSOR-POS ! E-JSON-READ-SURROGATE throw then ;
+   lo SUR-LO >= lo SUR-END < and if true exit then
+   at state CURSOR-POS !  false ;
 
 \ PLAIN-END admits every one-letter escape, so the backslash here starts a
-\ \u escape or an invalid or unfinished one.
-: SCAN-ESC ( ^cursor -- ) {: state:^ :}
-   state CURSOR-POS @ {: at:n :}
+\ \u escape or an invalid or unfinished one; whether it is a lone surrogate.
+: SCAN-ESC ( ^cursor -- bool ) {: state:^ :}
    state ADVANCE
    state EOF? if E-JSON-READ-ESCAPE throw then
    state PEEK CH-U <> if E-JSON-READ-ESCAPE throw then
    state ADVANCE
    state SCAN-HEX4 {: cp:n :}
-   cp SUR-HI < if exit then
-   cp SUR-END >= if exit then
-   cp SUR-LO >= if at state CURSOR-POS ! E-JSON-READ-SURROGATE throw then
-   state SCAN-SURROGATE ;
+   cp SUR-HI < cp SUR-END >= or if false exit then
+   cp SUR-LO >= if true exit then
+   state SCAN-SURROGATE 0= ;
 
 : REQUIRE-UTF-BYTES ( ^cursor n -- ) {: state:^ count:n :}
    state CURSOR-POS @ count + state CURSOR-SRC-LEN @ > if E-JSON-READ-STRING throw then ;
@@ -783,22 +779,23 @@ create UNESC-MAP
    state CURSOR-SRC @ state CURSOR-SRC-LEN @ >str state CURSOR-POS @ PLAIN-END
    swap state CURSOR-POS ! ;
 
-\ The string's span and whether it holds a backslash.
-: SCAN-STRING ( ^cursor -- n n bool ) {: state:^ :}
+\ The string's span, whether it holds a backslash and whether it holds a lone
+\ surrogate escape.
+: SCAN-STRING ( ^cursor -- n n bool bool ) {: state:^ :}
    state ADVANCE
    state CURSOR-POS @ {: at:n :}
-   false
+   false false
    begin
-      state SKIP-PLAIN or
+      swap state SKIP-PLAIN or swap
       state EOF? if E-JSON-READ-STRING throw then
       state PEEK
       dup DQ = if
          drop
-         at state CURSOR-POS @ at - rot
+         at state CURSOR-POS @ at - 2swap
          state ADVANCE exit
       then
       dup BACKSLASH = if
-         drop state SCAN-ESC  drop true
+         drop state SCAN-ESC or  nip true swap
       else
          \ A control byte is no UTF-8 lead, so SCAN-UTF8 rejects it.
          state swap SCAN-UTF8
@@ -875,9 +872,11 @@ create UNESC-MAP
    len state CURSOR-TOK-LEN !
    kind state CURSOR-KIND ! ;
 
-: PUBLISH-STRING ( ^cursor n n bool n -- ) {: state:^ at:n len:n esc:bool kind:n :}
+: PUBLISH-STRING ( ^cursor n n bool bool n -- )
+   {: state:^ at:n len:n esc:bool rep:bool kind:n :}
    state at len kind PUBLISH
-   esc state CURSOR-ESCAPED ! ;
+   esc state CURSOR-ESCAPED !
+   rep state CURSOR-REPLACED ! ;
 
 : READ-LIT ( ^cursor str n -- n ) {: state:^ lit:str kind:n :}
    state lit MATCH-LIT? 0= if E-JSON-READ-MALFORMED throw then
@@ -931,14 +930,14 @@ create UNESC-MAP
    T-STR ;
 
 : READ-KEY ( ^cursor -- n ) {: state:^ :}
-   state SCAN-STRING {: at:n len:n esc:bool :}
+   state SCAN-STRING {: at:n len:n esc:bool rep:bool :}
    state SKIP-WS
    state CURSOR-POS @ state CURSOR-SRC-LEN @ >= if E-JSON-READ-COLON throw then
    state CURSOR-SRC @ state CURSOR-POS @ + c@ COLON <> if
       E-JSON-READ-COLON throw
    then
    state CURSOR-POS dup @ 1+ swap !
-   state at len esc T-KEY PUBLISH-STRING
+   state at len esc rep T-KEY PUBLISH-STRING
    ST-VALUE state CURSOR-STATE !
    T-KEY ;
 
@@ -1178,12 +1177,26 @@ private
    state cp 6 rshift UTF-MASK and UTF-CONT or EMIT-BYTE
    state cp UTF-MASK and UTF-CONT or EMIT-BYTE ;
 
-\ SCAN-STRING passed this \u escape and any surrogate pair, so UNI only decodes.
+\ The low surrogate of the \u escape at in, with in past it, else 0 with in
+\ kept. A backslash in a passed token is followed by its escape letter.
+: PAIR-LOW ( ^cursor ^u8 -- n ) {: state:^ a:^ :}
+   state CURSOR-IN @ {: at:n :}
+   at state CURSOR-TOK-LEN @ >= if 0 exit then
+   a at + c@ BACKSLASH <> if 0 exit then
+   a at 1+ + c@ CH-U <> if 0 exit then
+   at 2 + state CURSOR-IN !
+   state a READ-HEX4 {: lo:n :}
+   lo SUR-LO >= lo SUR-END < and if lo exit then
+   at state CURSOR-IN !  0 ;
+
+\ SCAN-STRING passed every escape, so UNI only decodes, and paired surrogates
+\ as UNI does, so it marked exactly the strings UNI writes REPLACEMENT in.
 : UNI ( ^cursor ^u8 -- ) {: state:^ a:^ :}
    state a READ-HEX4 {: hi:n :}
    hi SUR-HI < hi SUR-END >= or if state hi EMIT-UTF8 exit then
-   state CURSOR-IN dup @ 2 + swap !
-   state a READ-HEX4 {: lo:n :}
+   hi SUR-LO >= if state REPLACEMENT EMIT-UTF8 exit then
+   state a PAIR-LOW {: lo:n :}
+   lo 0= if state REPLACEMENT EMIT-UTF8 exit then
    state hi lo UTF16:PAIR>SCALAR EMIT-UTF8 ;
 
 \ Decode from in until the token ends or a \u escape starts. Each byte and
@@ -1306,6 +1319,13 @@ public
    READER>STATE {: state:^ :}
    state REQUIRE-STRING
    state CURSOR-ESCAPED @ ;
+
+\ Whether the current string or key held a lone surrogate escape, so decoding
+\ it gives U+FFFD in its place.
+: READ-REPLACED? ( JSON:reader -- JSON:reader bool )
+   READER>STATE {: state:^ :}
+   state REQUIRE-STRING
+   state CURSOR-REPLACED @ ;
 
 private
 

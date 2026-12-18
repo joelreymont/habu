@@ -1333,7 +1333,7 @@ private
 \ Whether the code is one JSON's reading throws.
 : JSON-CODE? ( n -- bool ) {: c:n :}
    c E-JSON-READ-MALFORMED =  c E-JSON-READ-STRING = or
-   c E-JSON-READ-ESCAPE = or  c E-JSON-READ-SURROGATE = or
+   c E-JSON-READ-ESCAPE = or
    c E-JSON-READ-TRAILING = or  c E-JSON-READ-NUMBER = or
    c E-JSON-READ-EOF = or  c E-JSON-READ-COLON = or
    c E-JSON-READ-COMMA = or  c E-JSON-READ-STATE = or

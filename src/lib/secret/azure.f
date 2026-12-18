@@ -12,14 +12,15 @@
 \ BEARER:IDENTITY-TOKEN's token for the vault from the metadata service at
 \ the bound origin and sends it as Bearer on a handle of its own. A read
 \ GETs <vault>/secrets/<account>?api-version=7.4: a 200's "value" string is
-\ appended, a 404 is a miss. A write PUTs there {"value":"<value>"} as
-\ application/json: a 200 holds the value written, replacing a held one; any
-\ other answer leaves the held value, though the vault may have stored a
-\ write whose answer was lost. Two writes of one item at once leave either's
-\ value held. For either, a lost transfer or a status a
-\ retry may change is E-UNAVAILABLE, and anything else E-ACCESS, each logged
-\ once tagged secret. The token's E-TRANSFER and E-UNAVAILABLE are
-\ E-UNAVAILABLE, its E-REJECTED and E-RESPONSE E-ACCESS, which BEARER logged.
+\ appended unless it holds a lone surrogate escape, a 404 is a miss. A write
+\ PUTs there {"value":"<value>"} as application/json: a 200 holds the value
+\ written, replacing a held one; any other answer leaves the held value,
+\ though the vault may have stored a write whose answer was lost. Two writes
+\ of one item at once leave either's value held. For either, a lost transfer
+\ or a status a retry may change is E-UNAVAILABLE, and anything else
+\ E-ACCESS, each logged once tagged secret. The token's E-TRANSFER and
+\ E-UNAVAILABLE are E-UNAVAILABLE, its E-REJECTED and E-RESPONSE E-ACCESS,
+\ which BEARER logged.
 \ Contract: src/lib/secret.f. The vault URL is an origin alone, https or http
 \ to a loopback IP literal, one trailing `/` allowed; the metadata origin is
 \ an origin alone.
@@ -156,6 +157,8 @@ AZURE-LOCK TASK:FACILITY-INIT
    JSON:READ-NEXT JSON:T-OBJ <> if JSON:READ-CLOSE false exit then
    s" value" JSON:READ-FIND-KEY 0= if JSON:READ-CLOSE false exit then
    JSON:READ-TOKEN JSON:T-STR <> if JSON:READ-CLOSE false exit then
+   \ A lone surrogate escape cannot be a secret's exact bytes.
+   JSON:READ-REPLACED? if JSON:READ-CLOSE false exit then
    dest JSON:READ-STR-APPEND
    JSON:READ-CLOSE true ;
 

@@ -2,7 +2,8 @@
 \ of a JSON:value into the writer and a comparison of two values.
 \ Reading is strict RFC 8259: no comments, trailing commas or single quotes.
 \ Structure, escapes and Unicode scalar encoding are validated as the cursor
-\ advances; values decode on demand. Every E-JSON-READ code and E-MEMBER is
+\ advances; values decode on demand, a lone or mismatched surrogate escape to
+\ U+FFFD, so decoded text is UTF-8. Every E-JSON-READ code and E-MEMBER is
 \ thrown through REASON:THROW with the text
 \ `L:C: expected <e>, found <f>; <fix>`, line and byte column counted from the
 \ source's start.
