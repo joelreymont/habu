@@ -8,11 +8,18 @@
 \ at the last event by allocating word. A word's row is the root's child of a
 \ node's chain. A frame's bytes are those of the chains through it: its own,
 \ where a chain ends, and each caller's; it divides them when two of these hold
-\ some, as a generic grower does. The frames out to a word's outermost frame
-\ of the same word, such as a quotation's definer, are the word's own: a row's
-\ caller is the first frame out from that one that does not divide them,
-\ passing over those that do; a chain whose every frame divides names its
-\ node's. It rejects, before printing, a file another engine wrote, one whose
+\ some, as a generic grower does. A frame is the library's when its word's
+\ source is below src/lib/ or none, as a kernel primitive's such as `finally`,
+\ which only runs what its caller gave it: the .map beside the running engine,
+\ read only when its image hash is the engine's, gives the source of a word of
+\ the image, the profile a loaded word's; with no such .map, which the report
+\ says, none is.
+\ The frames out to a word's outermost frame of the same word, such as a
+\ quotation's definer, are the word's own: a row's caller is the first frame
+\ out from that one that neither divides them nor is the library's, passing
+\ over those that do or are, and the library's frames it passes follow it,
+\ outermost first, after `via`; a chain whose every frame is passed over names
+\ its node's. It rejects, before printing, a file another engine wrote, one whose
 \ snapshot's containers do not sum to its Rss, and one whose records do not
 \ hold together: every read is checked against the used bytes, and a node's
 \ parent comes before it.
@@ -23,6 +30,7 @@ require src/lib/memory.f
 require src/lib/sort.f
 require src/lib/string.f
 require src/lib/engine-id.f
+require tools/image-names.f
 
 package MEMORY-REPORT
 private
@@ -51,7 +59,9 @@ $3146504D454D4248 constant MAGIC   \ "HBMEMPF1"
 16 constant N-WORD
 24 constant N-LIVE
 8  constant W-LEN
-16 constant W-NAME
+16 constant W-START
+24 constant W-FILE-LEN
+32 constant W-NAME
 7  constant S-HEAD      \ a snapshot's head cells; S-CONS and S-NODES count
 5  constant S-CONS
 6  constant S-NODES
@@ -61,7 +71,7 @@ $3146504D454D4248 constant MAGIC   \ "HBMEMPF1"
 
 variable BUF      \ the file's used bytes
 variable USED
-variable ROWS     \ (leaf, caller, bytes) rows, NROW of them
+variable ROWS     \ (leaf, caller, via, bytes) rows, NROW of them
 variable NROW
 variable WROWS    \ (leaf, bytes) rows, NWROW of them
 variable NWROW
@@ -76,6 +86,9 @@ variable KB       \ nonzero: amounts print in kB
 variable SUM      \ a snapshot's containers' bytes
 variable WORD-SUM \ its K-WORD containers' bytes
 variable S-END    \ the end of the snapshot's payload
+variable LIBS     \ by word record: 1 the library's, 2 not, 0 not yet known
+variable MAP-OK   \ nonzero: the engine's .map is read
+variable BASE     \ where the .map's code offsets count from
 
 : PATH$ ( -- str ) 0 SCRIPT-ARGV$ ;
 
@@ -156,8 +169,11 @@ variable S-END    \ the end of the snapshot's payload
 
 : WORD-REC ( n -- n ) {: w:n :}
    w W-LEN + AT {: len:n :}
-   len 0<  w W-NAME + len + USED @ > or if w s" a word's name within the used bytes" DAMAGED then
-   w W-NAME + len + 7 + -8 and ;
+   w W-FILE-LEN + AT {: flen:n :}
+   len 0<  flen 0< or  len USED @ > or  flen USED @ > or
+   w W-NAME + len + flen + USED @ > or
+   if w s" a word's name and file within the used bytes" DAMAGED then
+   w W-NAME + len + flen + 7 + -8 and ;
 
 \ The record after the one at off.
 : NEXT ( n -- n ) {: off:n :}
@@ -172,12 +188,40 @@ variable S-END    \ the end of the snapshot's payload
 : RECORDS ( -- )
    H-BYTES begin dup USED @ < while NEXT repeat drop ;
 
+: CHECKED-WORD ( n -- n ) {: w:n :}
+   w AT T-WORD <> if w s" a word record" DAMAGED then
+   w WORD-REC drop  w ;
+
 \ The name of word record w, a placeholder for 0, no Habu word.
 : NAME ( n -- str ) {: w:n :}
    w 0= if s" (no Habu word)" exit then
-   w AT T-WORD <> if w s" a word record" DAMAGED then
-   w WORD-REC drop
-   w W-NAME +  w W-LEN + AT  BYTES ;
+   w CHECKED-WORD W-NAME +  w W-LEN + AT  BYTES ;
+
+\ Word record w's source: its file's path for a loaded word, else the .map's.
+: SOURCE$ ( n -- str ) {: w:n :}
+   w CHECKED-WORD W-FILE-LEN + AT {: flen:n :}
+   flen 0<> if w W-NAME + w W-LEN + AT + flen BYTES exit then
+   w W-START + AT BASE @ - IMAGE-NAMES:SOURCE-AT drop ;
+
+\ Whether source s is the library's: below src/lib/, or none (`-`).
+: LIB-SOURCE? ( str -- bool ) {: s:str :}
+   s s" src/lib/" STR:STARTS-WITH?  s s" -" STR:= or ;
+
+\ Whether word record w, 0 for no Habu word, is the library's.
+: LIB? ( n -- bool ) {: w:n :}
+   w 0=  MAP-OK @ 0= or if false exit then
+   LIBS @ w CHECKED-WORD 8 / cells + >CELL {: slot:^ :}
+   slot @ 0= if
+      w SOURCE$ LIB-SOURCE? if 1 else 2 then slot !
+   then
+   slot @ 1 = ;
+
+\ The running engine's .map, read when its image hash is the engine's: MAP-OK
+\ set and BASE, where its code offsets count from.
+: MAP ( -- )
+   IMAGE-NAMES:OWN-BASE {: base:n ok:bool :}
+   ok 0= if exit then
+   base BASE !  1 MAP-OK ! ;
 
 : NODE ( n -- ) {: node:n :}
    node H-BYTES <  node AT T-NODE <> or if node s" a node record" DAMAGED then ;
@@ -186,6 +230,8 @@ variable S-END    \ the end of the snapshot's payload
    node NODE  node N-PARENT + AT {: p:n :}
    p node >= if node s" a parent recorded before its child" DAMAGED then
    p ;
+
+: FRAME-WORD ( n -- n ) N-WORD + AT ;
 
 : SLOT ( n n -- ^n ) {: base:n node:n :} node NODE-BYTES / cells base + >CELL ;
 
@@ -207,9 +253,10 @@ variable S-END    \ the end of the snapshot's payload
    node NODE  1  PARTS @ node SLOT  +!
    node begin bytes UP dup 0= until drop ;
 
-\ x when its bytes are one part's, else cand: and x's parent.
+\ x when its bytes are one part's and it is not the library's, else cand: and
+\ x's parent.
 : PASS ( n n -- n n ) {: cand:n x:n :}
-   PARTS @ x SLOT @ 1 = if x else cand then  x PARENT ;
+   PARTS @ x SLOT @ 1 =  x FRAME-WORD LIB? 0= and if x else cand then  x PARENT ;
 
 \ The root's child of node's chain.
 : LEAF ( n -- n ) begin dup PARENT dup 0<> while nip repeat drop ;
@@ -218,33 +265,54 @@ variable S-END    \ the end of the snapshot's payload
 : OUTERMOST ( n n -- n ) {: node:n w:n :}
    node begin dup NODE  dup N-WORD + AT w <> while PARENT repeat ;
 
-\ The word in node's chain that called the primitive, and the caller the
-\ header names, 0 for none. The tallies of the chains with bytes come first.
-: CHAIN-ENDS ( n -- n n ) {: node:n :}
-   node PARENT 0= if node N-WORD + AT 0 exit then
-   node LEAF N-WORD + AT {: w:n :}
+\ The word in node's chain that called the primitive, the caller the header
+\ names, 0 for none, and the frame inside the caller, where the library's
+\ frames it passed start. The tallies of the chains with bytes come first.
+: CHAIN-ENDS ( n -- n n n ) {: node:n :}
+   node PARENT 0= if node FRAME-WORD 0 0 exit then
+   node LEAF FRAME-WORD {: w:n :}
    node w OUTERMOST {: top:n :}
-   top node = if w 0 exit then
-   node node begin PASS dup top = until drop  w swap N-WORD + AT ;
+   top node = if w 0 0 exit then
+   node node begin PASS dup top = until drop {: c:n :}
+   w  c FRAME-WORD  c PARENT ;
+
+\ The first of the library's frames from x in, stopping at a frame of word w:
+\ 0 for none.
+: NEXT-LIB ( n n -- n ) {: x:n w:n :}
+   x 0= if 0 exit then
+   x FRAME-WORD w = if 0 exit then
+   x FRAME-WORD LIB? if x exit then
+   x PARENT w recurse ;
+
+\ Whether the library's frames from a in and from b in, to a frame of word w,
+\ are of the same words.
+: SAME-VIA? ( n n n -- bool ) {: a0:n b0:n w:n :}
+   a0 w NEXT-LIB {: a:n :}
+   b0 w NEXT-LIB {: b:n :}
+   a 0=  b 0= or if a b = exit then
+   a FRAME-WORD  b FRAME-WORD <> if false exit then
+   a PARENT  b PARENT  w recurse ;
 
 \ ---- rows by word ---------------------------------------------------------------
 
-: ROW ( n -- n ) 3 cells * ROWS @ + ;
+: ROW ( n -- n ) 4 cells * ROWS @ + ;
 : ROW@ ( n n -- n ) cells swap ROW + >CELL @ ;
 : WROW ( n -- n ) 2 cells * WROWS @ + ;
 : WROW@ ( n n -- n ) cells swap WROW + >CELL @ ;
 
-: SAME-ROW? ( n n n -- bool ) {: i:n leaf:n caller:n :}
-   i 0 ROW@ leaf =  i 1 ROW@ caller = and ;
+: SAME-ROW? ( n n n n -- bool ) {: i:n leaf:n caller:n via:n :}
+   i 0 ROW@ leaf =  i 1 ROW@ caller = and 0= if false exit then
+   i 2 ROW@ via leaf SAME-VIA? ;
 
-: ROW+ ( n n n -- ) {: leaf:n caller:n bytes:n :}
+: ROW+ ( n n n n -- ) {: leaf:n caller:n via:n bytes:n :}
    NROW @ 0 ?do
-      i leaf caller SAME-ROW? if
-         i ROW 2 cells + >CELL  dup @ bytes + swap !  unloop exit
+      i leaf caller via SAME-ROW? if
+         i ROW 3 cells + >CELL  dup @ bytes + swap !  unloop exit
       then
    loop
    NROW @ ROW {: r:n :}
-   leaf r >CELL !  caller r CELL + >CELL !  bytes r 2 cells + >CELL !
+   leaf r >CELL !  caller r CELL + >CELL !  via r 2 cells + >CELL !
+   bytes r 3 cells + >CELL !
    1 NROW +! ;
 
 \ bytes held under node added to its word's and caller's row.
@@ -263,14 +331,14 @@ variable S-END    \ the end of the snapshot's payload
    1 NWROW +! ;
 
 : WORDS ( -- )
-   0 NWROW !  NROW @ 0 ?do i 0 ROW@  i 2 ROW@ WROW+ loop ;
+   0 NWROW !  NROW @ 0 ?do i 0 ROW@  i 3 ROW@ WROW+ loop ;
 
 : ORDER! ( n n -- ) cells ORDER @ + >CELL ! ;
 : ORDER@ ( n -- n ) cells ORDER @ + >CELL @ ;
 : CALLER@ ( n -- n ) cells CALLERS @ + >CELL @ ;
 
 : WROW-FIRST? ( n n -- bool ) {: a:n b:n :} a 1 WROW@  b 1 WROW@ > ;
-: ROW-FIRST? ( n n -- bool ) {: a:n b:n :} a 2 ROW@  b 2 ROW@ > ;
+: ROW-FIRST? ( n n -- bool ) {: a:n b:n :} a 3 ROW@  b 3 ROW@ > ;
 
 \ ---- printing ----------------------------------------------------------------
 
@@ -285,10 +353,20 @@ variable S-END    \ the end of the snapshot's payload
 
 : INDENT ( n -- ) 0 ?do space loop ;
 
+\ The library's frames from x in to a frame of word w, after `via`.
+: VIA ( n n -- ) {: x:n w:n :}
+   x w NEXT-LIB {: f:n :}
+   f 0= if exit then
+   s"  via" type
+   f begin dup 0<> while
+      space  dup FRAME-WORD NAME type  PARENT w NEXT-LIB
+   repeat drop ;
+
 \ Row i's caller, under its word.
 : CALLER-LINE ( n -- ) {: i:n :}
-   4 INDENT  i 2 ROW@ AMOUNT  s"   " type  i 1 ROW@
-   dup 0= if drop s" (no caller recorded)" type else NAME type then cr ;
+   4 INDENT  i 3 ROW@ AMOUNT  s"   " type  i 1 ROW@
+   dup 0= if drop s" (no caller recorded)" type else NAME type then
+   i 2 ROW@  i 0 ROW@ VIA cr ;
 
 \ The rows of word leaf, largest first: its TOP callers.
 : CALLERS-OF ( n -- ) {: leaf:n :}
@@ -441,20 +519,26 @@ variable S-END    \ the end of the snapshot's payload
       s"   the program was killed: its exit actions did not run, so the last snapshot can be older than the last event"
    then type cr
    2 INDENT  H-EVENTS AT FMT:INT$ type  s"  events, " type
-   H-LIVE AT FMT:INT$ type  s"  live asked bytes at the last event" type cr ;
+   H-LIVE AT FMT:INT$ type  s"  live asked bytes at the last event" type cr
+   MAP-OK @ 0= if
+      s"   no .map of this engine beside " type  ENGINE-ID:OWN-PATH type
+      s" : no frame is passed over as the library's" type cr
+   then ;
 
 \ Room for the rows: a node row is 16 bytes of the file, a container or node
 \ record 32, so none outnumbers the used bytes over 16; a node's tallies are at
-\ its offset over NODE-BYTES.
+\ its offset over NODE-BYTES, a word's library mark at its offset over 8.
 : SETUP ( -- )
    USED @ 16 / 2 + {: n:n :}
-   n 3 cells * MEM-ALLOC-PTR >N ROWS !
+   n 4 cells * MEM-ALLOC-PTR >N ROWS !
    n 2 cells * MEM-ALLOC-PTR >N WROWS !
    n cells MEM-ALLOC-PTR >N ORDER !
    n cells MEM-ALLOC-PTR >N CALLERS !
    USED @ NODE-BYTES / 1+ NSLOT !
    NSLOT @ cells MEM-ALLOC-PTR >N TOTALS !
-   NSLOT @ cells MEM-ALLOC-PTR >N PARTS ! ;
+   NSLOT @ cells MEM-ALLOC-PTR >N PARTS !
+   USED @ 8 / 1+ {: nw:n :}
+   nw cells MEM-ALLOC-PTR >N LIBS ! ;
 
 : SNAPSHOTS ( n n -- ) {: last:n peak:n :}
    last 0= if s" no snapshot: the program ended before its first" type cr exit then
@@ -466,7 +550,7 @@ variable S-END    \ the end of the snapshot's payload
    SCRIPT-ARGC 1 <> if
       s" usage: hb --load tools/memory-report.f -- FILE" EXIT-STATUS:USAGE die
    then
-   LOAD ENGINE RECORDS SETUP
+   LOAD ENGINE RECORDS SETUP MAP
    H-LAST AT {: last:n :}
    H-PEAK AT {: peak:n :}
    last 0<> if last s" last" CHECK then

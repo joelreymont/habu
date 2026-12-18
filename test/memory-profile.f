@@ -19,8 +19,11 @@
 \ (test/fixtures/memory-profile/block.f). tools/memory-report.f prints the
 \ ended and the killed run's files, a take's owners past two generic words as
 \ its callers, a buffer's grower past the words that run DYNAMIC-STORAGE's
-\ quotation as its caller, and rejects one whose container no longer sums to
-\ Rss, corrupted on disk.
+\ quotation as its caller, a heap block's asker past the library's words that
+\ grew it, which follow it after `via`, HEAP:FILL among them, and rejects one
+\ whose container no longer sums to Rss, corrupted on disk. A task's first
+\ sight of a word between main's requires leaves the require check as it is
+\ (test/fixtures/memory-profile/require.f).
 \ Each case starts a fresh hb: the flag is read at its start.
 require src/lib/test/assert.f
 require src/lib/memory.f
@@ -58,7 +61,7 @@ variable BUF
 \ Word record w's name, empty for 0, no Habu word.
 : NAME ( n -- str ) {: w:n :}
    w 0= if s" " exit then
-   BUF @ w + 16 + >BYTES  w 8 + AT >str ;
+   BUF @ w + 32 + >BYTES  w 8 + AT >str ;
 
 \ Whether node's chain, out to the root, holds the word named name.
 : HOLDS? ( n str -- bool ) {: node:n name:str :}
@@ -74,8 +77,12 @@ variable BUF
    16 + AT NAME name STR:= ;
 
 \ The record after the one at off. A node is 1, parent, word, bytes; a word
-\ 2, length, name.
-: NEXT ( n -- n ) dup AT 1 = if 32 + else dup 8 + AT 16 + 7 + -8 and + then ;
+\ 2, name's length, start, file's length, name, file; a snapshot 3, its
+\ payload's room, the payload.
+: NEXT ( n -- n )
+   dup AT 1 = if 32 + exit then
+   dup AT 3 = if dup 8 + AT 16 + + exit then
+   dup 8 + AT  over 24 + AT +  32 + 7 + -8 and + ;
 
 \ The asked bytes live under the word named name: the sum over the nodes whose
 \ chain holds it.
@@ -89,12 +96,18 @@ variable BUF
       NEXT
    repeat drop ;
 
-\ Whether a word record names name.
-: NAMED? ( str -- bool ) {: name:str :}
+\ The word record named name, 0 for none.
+: WORD-NAMED ( str -- n ) {: name:str :}
    RECORDS begin dup 8 AT < while
-      dup AT 2 = if dup NAME name STR:= if drop true exit then then
+      dup AT 2 = if dup NAME name STR:= if exit then then
       NEXT
-   repeat drop false ;
+   repeat drop 0 ;
+
+: NAMED? ( str -- bool ) WORD-NAMED 0<> ;
+
+\ Word record w's file, empty for none.
+: FILE ( n -- str ) {: w:n :}
+   BUF @ w + 32 + w 8 + AT + >BYTES  w 24 + AT >str ;
 
 : SEES ( str n -- ) {: name:str want:n :}
    name T-LABEL  name LIVE want T= ;
@@ -156,6 +169,14 @@ variable BUF
    s" MEMORY-PROFILE-TAKES:GROW-PAGES" 8192 SEES
    s" MEMORY-PROFILE-TAKES:KEEP-HEAP" 500 SEES
    s" HEAP:ALLOC-BYTES" s" MEMORY-PROFILE-TAKES:KEEP-HEAP" 500 LEAF-HOLDS
+   s" a loaded word's record holds its file" T-LABEL
+   s" MEMORY-PROFILE-TAKES:GROW-HEAP" WORD-NAMED {: grow:n :}
+   grow 0<> if
+      grow FILE s" test/fixtures/memory-profile/takes.f" STR:ENDS-WITH?
+   else false then TTRUE
+   s" a word of the image's record holds none" T-LABEL
+   s" ALLOC:RESIZE" WORD-NAMED {: resize:n :}
+   resize 0<> if resize FILE STR:LEN else -1 then 0 T=
    s" MEMORY-PROFILE-TAKES:MAP-A" 0 SEES
    s" MEMORY-PROFILE-TAKES:MAP-B" 0 SEES
    s" MEMORY-PROFILE-TAKES:MAP-C" 0 SEES ;
@@ -323,6 +344,9 @@ variable ERR-U
    s" MEMORY-PROFILE-TAKES:TAKE-VIA" SAYS-NOT
    s\"   DYNAMIC-STORAGE:ENLARGE\n          4194304  MEMORY-PROFILE-TAKES:BIG-RESERVE\n" SAYS
    s\"   finally\n" SAYS-NOT
+   s"   finally via" SAYS-NOT
+   s" 700  MEMORY-PROFILE-TAKES:GROW-HEAP via ALLOC:RESIZE HEAP:FILL" SAYS
+   s"   HEAP:FILL" SAYS-NOT
    s\"   DYNAMIC-STORAGE:ACROSS-FORK\n" SAYS-NOT
    dir s" shared.prof" REPORTS
    s" the shared run's report" T-LABEL  0 T=
@@ -365,6 +389,10 @@ variable ERR-U
    s" MEMORY-PROFILE-INDEX:BUILD" 0 SEES
    s" MEMORY-PROFILE-INDEX:RELEASE" held SEES ;
 
+: REQUIRED ( str -- ) {: dir:str :}
+   dir s" require.prof" s" test/fixtures/memory-profile/require.f" PROFILED
+   s" require's status" T-LABEL  0 T= ;
+
 \ The dense mapping's pages are all its word's at the last snapshot, though
 \ the sparse mapping it merges with is scanned in more runs than the kernel's
 \ buffer holds.
@@ -392,7 +420,7 @@ variable ERR-U
    CAP MEM-ALLOC-PTR >N BUF !
    s" memory-profile" FS:MKTEMP-DIR {: dir:str :}
    dir ENDS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir PEAKED
-   dir REPORTED  dir INDEXED  dir SPARSE  dir BLOCKED
+   dir REPORTED  dir INDEXED  dir SPARSE  dir BLOCKED  dir REQUIRED
    dir FS:REMOVE-TREE
    T-REPORT ;
 

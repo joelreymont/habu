@@ -10,7 +10,11 @@
 \   header  magic, used, ended (1 once the exit actions ran), events, the
 \           engine's stamp (ENGINE-ID:KEY$) as its length and 64 bytes, which
 \           a reader compares with the engine it ran
-\   word    T-WORD, its name's length, its package-qualified name, padded to a cell
+\   word    T-WORD, its name's length, its code's start, its file's length,
+\           its package-qualified name, then its file, padded to a cell: none
+\           for a word of the image, whose file the engine's .map gives, or of
+\           no file; for a loaded word the path REQUIRES holds, one below the
+\           engine root as it is, one below another root joined to it
 \   node    T-NODE, its parent node (0, the root), its word (0, no Habu word),
 \           the asked bytes live under it
 \   snap    T-SNAP, its payload's room, then: the payload's bytes, Rss, VmHWM,
@@ -90,6 +94,7 @@ EXPORT BOOT:data-base
 EXPORT BOOT:xt!
 EXPORT XREF:XREF-NAME-A
 EXPORT XREF:XREF-PKG-PRIVATE
+EXPORT REQUIRES:FILE$
 
 CAST: >CELL ( n -- ^n )
 CAST: >BYTES ( n -- ^u8 )
@@ -126,7 +131,9 @@ $3146504D454D4248 constant MAGIC   \ "HBMEMPF1"
 16 constant N-WORD
 24 constant N-LIVE
 8  constant W-LEN
-16 constant W-NAME
+16 constant W-START
+24 constant W-FILE-LEN
+32 constant W-NAME
 
 \ The index's header: the lock, then the tables.
 0  constant I-NEXT      \ the lock's next ticket
@@ -360,23 +367,36 @@ $9E3779B97F4A7C15 constant MIX     \ 2^64 over the golden ratio, odd
    rec XREF-NAME-A  dst >BYTES  rec XREF-NAME-LEN BYTE-COPY
    dst rec XREF-NAME-LEN + ;
 
+\ s copied to dst: the byte after it.
+: STR-COPY ( str n -- n ) {: s:str dst:n :}
+   s STR:DATA  dst >BYTES  s STR:LEN BYTE-COPY
+   dst s STR:LEN + ;
+
 \ A word record for record ord, named PACKAGE:NAME: its offset.
 : WORD-NEW ( n -- n ) {: ord:n :}
    ord XREF-REC {: rec:^ :}
    rec PKG-OF {: q:n :}
    q 0< if 0 else q XREF-REC XREF-NAME-LEN 1+ then {: qlen:n :}
    rec XREF-NAME-LEN qlen + {: len:n :}
-   W-NAME len + 7 + -8 and {: size:n :}
+   ord FILE$ {: root:str path:str :}
+   root STR:LEN 0= if 0 else root STR:LEN 1+ then  path STR:LEN + {: flen:n :}
+   W-NAME len + flen + 7 + -8 and {: size:n :}
    size F-TAKE {: at:n :}
    FBASE @ at + {: a:n :}
    T-WORD a >CELL !  len a W-LEN + >CELL !
+   rec XREF-START a W-START + >CELL !  flen a W-FILE-LEN + >CELL !
    a W-NAME + {: dst:n :}
    q 0< 0= if
       q XREF-REC dst NAME-COPY {: colon:n :}
       $3A colon >BYTES c!
       colon 1+
    else dst then
-   rec swap NAME-COPY drop
+   rec swap NAME-COPY {: end:n :}
+   root STR:LEN 0<> if
+      root end STR-COPY {: slash:n :}
+      $2F slash >BYTES c!
+      path slash 1+ STR-COPY drop
+   else path end STR-COPY drop then
    at size F-COMMIT  at ;
 
 \ Record ord's word, its name copied at its first sight.

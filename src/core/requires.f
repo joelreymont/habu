@@ -22,6 +22,10 @@
 \ ids are one table of DICT-CAP cells, mapped by the first STAMP, which fills
 \ the image's records from its spans: a frame's close, which an uncaught throw
 \ under an address-space limit runs, maps nothing.
+\ A task reads a record's file and its path (FILE$, for the memory profiler's
+\ hook) with no lock: FILE-OF acquires READING, then STAMPED, which CURRENT!
+\ and STAMP store by release; an id's path entries and bytes are written once;
+\ and a path table grows into a fresh mapping and never unmaps the old.
 \
 \ A diagnostic spells the missing require for its reader: an engine root's file
 \ by its name there where the reader has no root or its require of that name
@@ -109,7 +113,19 @@ SCRATCH-VARIABLE SPANS-CAP           \ in cells
    need capv @ 2 * max 1024 max {: cap:n :}
    pv @ capv @ cells cap cells ARENA-BYTES-GROW pv !  cap capv ! ;
 
+\ Grows the table at pv, capv cells, to hold need cells in a fresh mapping, the
+\ old one kept: a task, or the hook in this grow, reads entries written once.
+: GROW-KEPT ( ^^n ^n n -- ) {: pv:^ capv:^ need:n :}
+   need capv @ <= if exit then
+   need capv @ 2 * max 1024 max {: cap:n :}
+   cap cells ARENA-ALLOC {: t:^ :}
+   pv @ t capv @ ARENA-CELLS-COPY
+   t pv atomic!  cap capv ! ;
+
+\ A task's count is the one it started with, and no rollback lowers the
+\ count while a task is live: only the main thread follows a lowered count.
 : STAMP-SYNC ( -- )
+   data-base TASK-TCB-CELL + @ 0<> if exit then
    ndict@ STAMPED @ < if ndict@ STAMPED ! then ;
 
 : SPAN-AT ( n -- ^n ) {: k:n :}
@@ -144,7 +160,7 @@ SCRATCH-VARIABLE SPANS-CAP           \ in cells
 public
 
 \ The id of the file that records made now are; 0 for none.
-: FILE@ ( -- n ) READING @ {: n:n :} n n negate max ;
+: FILE@ ( -- n ) READING atomic@ {: n:n :} n n negate max ;
 
 private
 
@@ -154,12 +170,17 @@ private
    ndict@ {: n:n :}
    FILE@ {: id:n :}
    n STAMPED @ ?do id t i cells + ! loop
-   n STAMPED ! ;
+   n STAMPED atomic! ;
 
-\ The id of the file record idx came from.
+\ The id of the file record idx came from. A task's reads acquire READING, then
+\ STAMPED, which main stores by release; 0 while IDS has mapped no table.
 : FILE-OF ( n -- n ) {: idx:n :}
-   idx STAMPED @ >= if FILE@ exit then
-   IDS idx cells + @ ;
+   FILE@ {: cur:n :}
+   idx STAMPED atomic@ >= if cur exit then
+   FILE-IDS @ MATCH nullable
+      none OF 0 ENDOF
+      some OF idx cells + @ ENDOF
+   ;MATCH ;
 
 : EDGE-KEY ( n n -- n ) {: from:n to:n :}
    from 32 lshift to or ;
@@ -196,8 +217,8 @@ private
    t  t EDGE-CAP @ key EDGE-PROBE cells +  @ key = ;
 
 : TEXT! ( str n ^^n ^n -- ) {: s:str id:n t:^ cap:^ :}
-   t cap id 1 + 2 * GROW-CELLS
-   PATH-TEXT PATH-TEXT-CAP PATH-TEXT-U @ s STR:LEN + CELL / 1 + GROW-CELLS
+   t cap id 1 + 2 * GROW-KEPT
+   PATH-TEXT PATH-TEXT-CAP PATH-TEXT-U @ s STR:LEN + CELL / 1 + GROW-KEPT
    PATH-TEXT-U @ {: off:n :}
    s STR:DATA  PATH-TEXT @ BYTE-VIEW off +  s STR:LEN >span ARENA-COPY
    off t @ id 2 * cells + !
@@ -564,7 +585,7 @@ public
 : CURRENT@ ( -- n ) READING @ ;
 
 \ The reader is now n: the records made so far are the last one's file's.
-: CURRENT! ( n -- ) STAMP READING ! ;
+: CURRENT! ( n -- ) STAMP READING atomic! ;
 
 \ Runs q, which reads text a word evaluates, then the reader it found, on a
 \ throw too.
@@ -607,6 +628,21 @@ public
 \ The id of the file dictionary record idx came from.
 : RECORD-FILE ( n -- n )
    STAMP-SYNC FILE-OF ;
+
+private
+
+\ Record ord's file: the root to join it to, if any, and the path; both empty
+\ for a record of the image or of no file.
+: FILE$ ( n -- str str ) {: ord:n :}
+   ord RECORD-FILE {: id:n :}
+   id IMAGE-N @ <= if s" " s" " exit then
+   id PATH$ {: p:str :}
+   p PORTABLE? 0= if s" " p exit then
+   id HOME$ {: h:str :}
+   h ENGINE$ STR:= if s" " p exit then
+   h p ;
+
+public
 
 \ The design seal: 0 while unsealed, else the record count when it sealed.
 : SEAL@ ( -- n ) data-base POLICY-NDICT-CELL + @ ;

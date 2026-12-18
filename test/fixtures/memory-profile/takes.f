@@ -20,6 +20,10 @@ private
 : RESIZE-HEAP ( ^u8 -- ^u8 ) HEAP:ALLOCATOR swap 1000 3000 ALLOC:RESIZE drop ;
 : FREE-HEAP ( ^u8 -- ) HEAP:ALLOCATOR swap ALLOC:FREE ;
 : KEEP-HEAP ( -- ^u8 ) HEAP:ALLOCATOR 500 ALLOC:BYTES drop ;
+\ A heap block grown through ALLOC:RESIZE and kept: the report names
+\ GROW-HEAP, past the library's words, as its caller.
+: GROW-HEAP ( -- )
+   HEAP:ALLOCATOR  HEAP:ALLOCATOR 100 ALLOC:BYTES drop  100 700 ALLOC:RESIZE 2drop ; keep-call
 : MAP-A ( -- ^u8 ) 4096 map-anon drop ;
 : MAP-B ( -- ^u8 ) 4096 map-anon drop ;
 : MAP-C ( -- ^u8 ) 4096 map-anon drop ;
@@ -69,8 +73,8 @@ DYNAMIC-BUFFER BIG u8
 public
 
 \ Leaves GROW-PAGES 8192 bytes, TOUCH-PAGES three pages, HELD-PAGES two,
-\ MAKE-SIX two, LAY-PAGES four, TAKE-FOR 12288 bytes, KEEP-HEAP 500 and BIG's
-\ growth live, every other word 0.
+\ MAKE-SIX two, LAY-PAGES four, TAKE-FOR 12288 bytes, KEEP-HEAP 500, GROW-HEAP
+\ 700 and BIG's growth live, every other word 0.
 : RUN ( -- )
    TAKE-PAGES CUT-PAGES
    TAKE-HEAP RESIZE-HEAP FREE-HEAP
@@ -80,6 +84,7 @@ public
    MAKE-SIX LAY-PAGES
    OWN-A OWN-B
    GROW-BIG
+   GROW-HEAP
    KEEP-HEAP drop ;
 
 \ Dies by SIGKILL with KEEP-PAGES 4096 bytes and KEEP-HEAP 500 live.

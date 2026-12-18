@@ -1,7 +1,7 @@
 \ Read a program's <program>.map by column name: its code rows, the regions
 \ the link appended after the code and its packages. An unknown version
 \ supplies no rows. The word rows, those of kind word whose wid is not -1, are
-\ indexed by start the first time WORD-AT or WORD-START asks: the code rows
+\ indexed by start the first time one is asked for: the code rows
 \ other than aliases tile the code in start order, so the last word row
 \ starting at or below an offset is the only one that can span it.
 require src/lib/string.f
@@ -11,6 +11,7 @@ require src/lib/fmt.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/crypto/sha256.f
+require src/lib/engine-id.f
 require src/core/exit-status.f
 
 package IMAGE-NAMES
@@ -375,18 +376,37 @@ public
    0 s" by package" REPORT-GROUP
    1 s" by source" REPORT-GROUP ;
 
+private
+
+\ The word row spanning code offset off, -1 for none.
+: SPANNING ( n -- n ) {: off:n :}
+   off WORD-BELOW {: i:n :}
+   i 0 < if -1 exit then
+   off i WORD-STARTS @ -  i WORD-LENS @ >= if -1 exit then
+   i ;
+
+public
+
 \ The word row spanning code offset off: its package, empty for a global word
 \ or a wid no package holds, its name and off's distance from its start;
 \ false when no word row spans off. The strings hold until the next LOAD.
 : WORD-AT ( n -- str str n bool ) {: off:n :}
-   off WORD-BELOW {: i:n :}
+   off SPANNING {: i:n :}
    i 0 < if s" " s" " 0 false exit then
    off i WORD-STARTS @ - {: d:n :}
-   d i WORD-LENS @ >= if s" " s" " 0 false exit then
    i WORD-LINE$ {: row:str :}
    row COL-WID @ NUM-COL {: wid:n :}
    wid 0= if s" " else wid NS-NAME drop then
    row COL-NAME @ FIELD$  d true ;
+
+\ The source column of the word row spanning code offset off, `-` for a word
+\ of no file; false when no word row spans off or the map has no source
+\ column. The string holds until the next LOAD.
+: SOURCE-AT ( n -- str bool ) {: off:n :}
+   COL-SOURCE @ 0 < if s" " false exit then
+   off SPANNING {: i:n :}
+   i 0 < if s" " false exit then
+   i WORD-LINE$ COL-SOURCE @ FIELD$ true ;
 
 \ The start of the global word row named name, -1 for none.
 : WORD-START ( str -- n ) {: name:str :}
@@ -412,5 +432,25 @@ public
    img hash SHA256:HEX+
    hash VEC:BYTES IMAGE-HASH$ STR:=
    hash VEC:DELETE ;
+
+private
+CAST: XT>N ( xt -- n )
+public
+
+\ Where the running engine's .map, left loaded, counts code from, in every run
+\ on Linux, as the engine is position-dependent there; false for no such .map.
+: OWN-BASE ( -- n bool )
+   ENGINE-ID:OWN-PATH {: hb:str :}
+   hb MAP$ nip 0= if 0 false exit then
+   hb LOAD
+   LOADED? 0= if 0 false exit then
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: file:^ :}
+   hb file FS:READ-FILE+ drop
+   file VEC:BYTES MAP-OF? {: same:bool :}
+   file VEC:DELETE
+   same 0= if 0 false exit then
+   s" +" WORD-START {: at:n :}
+   at 0 < if 0 false exit then
+   ['] + XT>N at - true ;
 
 ;package

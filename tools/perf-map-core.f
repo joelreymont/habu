@@ -279,19 +279,9 @@ private
    then
    IN-BUF IN-I @ + c@  IN-I @ 1+ IN-I ! ;
 
-CAST: XT>N ( xt -- n )
-
 : MAP-STOP ( str -- ) {: map:str :}
    2 s" perf-map: cannot read " write drop
    map EXIT-STATUS:NOINPUT die ;
-
-\ On Linux the engine is position-dependent, so an address from another run
-\ of it is where this run put the word: `+`'s entry less its map row's start
-\ is where the map's offsets count from.
-: BASE! ( str -- ) {: map:str :}
-   s" +" IMAGE-NAMES:WORD-START {: at:n :}
-   at 0 < if map MAP-STOP then
-   ['] + XT>N at - BASE ! ;
 
 : OWN-ID! ( str -- )
    ELF:OPEN  ELF:BUILD-ID$ {: id:str :}
@@ -339,13 +329,13 @@ public
    STATE-NEW
    ENGINE-ID:OWN-PATH {: hb:str :}
    hb IMAGE-NAMES:MAP$ drop {: map:str :}
-   hb [: IMAGE-NAMES:LOAD ;] catch 0<> if map MAP-STOP then
+   IMAGE-NAMES:OWN-BASE {: base:n ok:bool :}
+   ok 0= if map MAP-STOP then
+   base BASE !
    HEAP:ALLOCATOR VEC:NEW-BYTES {: file:^ :}
    hb file FS:READ-FILE+ drop
    file VEC:BYTES OWN-ID!
-   file VEC:BYTES IMAGE-NAMES:MAP-OF? 0= if map MAP-STOP then
-   file VEC:DELETE
-   map BASE! ;
+   file VEC:DELETE ;
 
 : RUN ( -- )
    ARM
