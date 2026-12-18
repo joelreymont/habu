@@ -640,6 +640,15 @@ create SPOT-BUF PATH-CAP allot
    s" E-MISMATCH" s" ownbad2.f:1:18" 70 CHECKS
    2 RECORDS= ;
 
+\ A checker probe's record is its answer to the program, as in the load,
+\ however a step reaches the probe: none of BAD's records is a rejection.
+: PROBED ( -- )
+   s" probe.f" S\" s\" BAD ( n -- str ) \" CHECK! 0<> [if] : WRONG ( -- n ) ; [then]\ns\" BAD ( n -- str ) \" ' CHECK! execute 0<> [if] : WRONG ( -- n ) ; [then]\ns\" BAD ( n -- str ) \" CHECK-CANDIDATE! 0<> [if] : WRONG ( -- n ) ; [then]\ns\" BAD ( n -- str ) \" CHECK-QUIET-CANDIDATE! 0<> [if] : WRONG ( -- n ) ; [then]\n" PROGRAM
+   s" --check" RUN  UNTOUCHED  s" E-MISMATCH" s" --> " s" <input>:1:18" 0 GIVES-AT
+   3 RECORDS=
+   s" --load" RUN  s" E-MISMATCH" s" --> " s" <input>:1:18" 0 GIVES-AT
+   3 RECORDS= ;
+
 public
 
 : MAIN ( -- )
@@ -647,7 +656,7 @@ public
    s" habu-check-run" GT-START
    s" sub" SPOT$ FS:MAKE-DIR
    STACKS EVALUATES EXPORTS DEFINERS WITHHELD STOPS-FIRST EXITS-HELD ACTING SETUP RUNNING UNKNOWN ENDINGS
-   RUN-RECORDS OWNED INHERITED
+   RUN-RECORDS OWNED PROBED INHERITED
    GT-CLEANUP
    T-REPORT ;
 

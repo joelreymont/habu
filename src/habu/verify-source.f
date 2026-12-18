@@ -1,7 +1,7 @@
 \ verify-source.f - the pre-compile verifier of checked source: it scans a file,
-\ checks each colon definition with CHECK! and records the top-level defining
-\ words the checker needs before the native compiler compiles them. Loads after
-\ the checker, render and hook support.
+\ checks each colon definition and records the top-level defining words the
+\ checker needs before the native compiler compiles them. Loads after the
+\ checker, render and hook support.
 \
 \ A completion names a byte of the subject. The subject's scan finds the token
 \ the byte is in, or the blanks before it, as the scanner reads tokens, and the
@@ -625,6 +625,8 @@ EXPORT CHECK:BIND-IMM
 EXPORT CHECK:IMM-READS
 EXPORT CHECK:LEFT-AT-CALL?
 EXPORT CHECK:MULTI-ERR?
+EXPORT CHECK:CHECK-TEXT!
+EXPORT CHECK:CHECK-QUIET-TEXT!
 EXPORT CHECK:OPEN-USING
 EXPORT CHECK:PDECL-ADD-TEXT
 EXPORT CHECK:PDECL-FIND
@@ -1695,7 +1697,7 @@ TYPED-VARIABLE TICK-BODY str SCRATCH-ONLY
 variable TICK-BODY-VERDICT
 
 : TICK-BODY-CHECK ( -- )
-   TICK-BODY @ CHECK! TICK-BODY-VERDICT ! ;
+   TICK-BODY @ CHECK-TEXT! TICK-BODY-VERDICT ! ;
 
 : TICK-BODY-RUN ( -- )
    TICK-BODY @ STR:LEN ['] TICK-BODY-CHECK CSR-CHECK ;
@@ -5064,7 +5066,7 @@ public
 \ binds where the scan recorded it.
 : CANDIDATE-IN-SCOPE ( str -- n )
    {: s:str :}
-   [: s CHECK-QUIET-CANDIDATE! CAND-VERDICT ! ;] RUN-IN-SCOPE
+   [: s CHECK-QUIET-TEXT! CAND-VERDICT ! ;] RUN-IN-SCOPE
    CAND-VERDICT @ ;
 
 \ Verify a source in a candidate scope of its own: what it defines, and the

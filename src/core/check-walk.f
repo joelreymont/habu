@@ -2389,13 +2389,23 @@ package CHECK
       -1 CHK-PROBE !  -1 CUR-DONE !
       q [: 0 CHECK-CANDIDATE-DONE drop ;] finally ;] CELLS-KEPT ;
 
-global
-: CHECK-CANDIDATE! ( str -- n ) {: s:str :}
+\ A probe a program calls runs as in the load: in a check, with the multi-error
+\ flag on, through OWN-XT's word, so no record it writes is the check's.
+CAST: PROBE>N ( [ str -- n nominal ] -- n )
+CAST: >OWN-RUN ( n -- [ str n -- n nominal ] )
+: PROBE ( str [ str -- n nominal ] -- n ) {: s:str q :}
+   MULTI-ERR?  OWN-XT @ 0<>  and if  s q PROBE>N OWN-XT @ >OWN-RUN execute exit  then
+   s q execute ;
+
+: CHECK-CANDIDATE-TEXT! ( str -- n ) {: s:str :}
    WRITE-WINDOW-CK
    s ARM-TEXT {: arm:bool :}
    s CANDIDATE-NAME-REJECT? IF arm DISARM-TEXT 0 EXIT THEN
    [: [: s CHECK-WINDOWED ;] [: arm DISARM-TEXT ;] finally ;]
    CANDIDATE-WALK ;
+
+global
+: CHECK-CANDIDATE! ( str -- n ) ['] CHECK-CANDIDATE-TEXT! PROBE ;
 
 ;package
 package CHECKER-PREFIX
@@ -2430,16 +2440,18 @@ EXPORT CHECK:WRITE-WINDOW-CK
 ;package
 package CHECK
 
-global
 \ The quiet probe: a caller that wants a verdict without a rejection diagnostic
 \ asks here, so the render counter stays inside this file.
-: CHECK-QUIET-CANDIDATE! ( str -- n ) {: s:str :}
+: CHECK-QUIET-TEXT! ( str -- n ) {: s:str :}
    WRITE-WINDOW-CK
    REJECTION:QUIET@ 1 + REJECTION:QUIET!
-   [: s CHECK-CANDIDATE! ;] catch {: v rc:n :}
+   [: s CHECK-CANDIDATE-TEXT! ;] catch {: v rc:n :}
    REJECTION:QUIET@ 1 - REJECTION:QUIET!
    rc 0= IF v EXIT THEN
    rc throw ;
+
+global
+: CHECK-QUIET-CANDIDATE! ( str -- n ) ['] CHECK-QUIET-TEXT! PROBE ;
 private
 
 : DEF-RESUMES? ( n -- bool )
@@ -2455,10 +2467,9 @@ private
 
 EXPORT CHECKER-TAPE:DONE
 
-global
 \ Like CHECK, for the text `NAME ( in -- out ) body` with no `:` or `;`: verifies
 \ the body against the declared effect and rejects a mismatch.
-: CHECK! ( str -- n ) {: s:str :}
+: CHECK-TEXT! ( str -- n ) {: s:str :}
    WRITE-WINDOW-CK
    0 UWIN-VALID !
    -1 VSIG !
@@ -2486,6 +2497,9 @@ global
    ARMED @ 0 <> {: recording:bool :}
    unknown 0= recording and IF s verdict DONE THEN
    verdict ;
+
+global
+: CHECK! ( str -- n ) ['] CHECK-TEXT! PROBE ;
 private
 
 EXPORT CHECKER-EFFECT-AUTHORITY:SCAN
@@ -2495,7 +2509,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:SCAN
 : CHECK-UNJUDGED! ( str -- n ) {: s:str :}
    WRITE-WINDOW-CK
    -1 BWIN-UNJUDGED !
-   0 [: drop s CHECK! ;] SCAN {: v rc:n :}
+   0 [: drop s CHECK-TEXT! ;] SCAN {: v rc:n :}
    0 BWIN-UNJUDGED !
    rc 0 <> IF rc throw THEN
    ARMED @ 0= 0=  LMODE @ 0= and  #CFC @ 0= and
@@ -2963,7 +2977,7 @@ variable SRC-DOES-MADE
    {: s:str :}
    WRITE-WINDOW-CK
    -1 BWIN-UNJUDGED !
-   0 [: drop s CHECK-CANDIDATE! ;] SCAN {: v rc:n :}
+   0 [: drop s CHECK-CANDIDATE-TEXT! ;] SCAN {: v rc:n :}
    0 BWIN-UNJUDGED !
    SIG-EFF-DROP  SIG-UNRES-CLEAR
    rc 0 <> IF

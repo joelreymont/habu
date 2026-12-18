@@ -4475,9 +4475,8 @@ EXPORT CHECK:REC-MADE-CTL@
 
 \ ---- the entry test ----------------------------------------------------------
 \ In a check a routine of the program's text begins `<multi-error flag> @ if <its
-\ address> <OWN-XT's word> exit then`, recording no step; else OWN-XT holds 0.
-variable OWN-XT
-
+\ address> <OWN-XT's word> exit then`, recording no step.
+EXPORT CHECK:OWN-XT
 EXPORT CHECK:MULTI-ERR
 
 \ The address is unit u's: unit 0's for a definition's body.

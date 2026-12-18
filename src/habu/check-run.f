@@ -21,9 +21,10 @@
 \ the count what was recorded since. At OWN and OWN-READ the multi-error flag
 \ is off, so a rejection throws and a word that catches it owns it, as in the
 \ load. The flag is on only at READ and RUN, and no routine the program loaded
-\ runs there: in a check each begins by reading the flag and, finding it on,
-\ runs itself through OWN-RUN. The definitions rejected, REJECTED, are the
-\ count; at OWN and OWN-READ the count as the outermost OWN began, OWN-AT.
+\ and no checker probe a program calls runs there: in a check each begins by
+\ reading the flag and, finding it on, runs itself through OWN-RUN. The
+\ definitions rejected, REJECTED, are the count; at OWN and OWN-READ the count
+\ as the outermost OWN began, OWN-AT.
 \
 \   state           input                        next            count, status
 \   OFF             START                        EXACT READ
@@ -37,8 +38,8 @@
 \   EXACT, LOOSE    the step's run returns in    as above; each cell it left is
 \                   LOOSE                        unknown
 \   not OFF         a routine the program        OWN             OWN-AT := count
-\                   loaded is entered at READ
-\                   or RUN
+\                   loaded, or a checker probe,
+\                   is entered at READ or RUN
 \   not OFF         that routine returns or      the place it    the count as it
 \                   throws                       left            was entered; what
 \                                                                it recorded is no
@@ -208,7 +209,7 @@ EXPORT AT-EXIT:HOLD
 EXPORT AT-EXIT:RUN-BY
 EXPORT AT-EXIT:RUN-ACTIONS
 EXPORT COMP:STOP-XT
-EXPORT COMP:OWN-XT
+EXPORT CHECK:OWN-XT
 
 0 constant OFF
 1 constant EXACT
@@ -645,7 +646,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
 \ ---- an entry into the program's code ---------------------------------------
 CAST: >ROUTINE ( n -- [ -- ] )
 
-\ Runs the program's routine at address n at OWN. Leaving, by return or throw, it
+\ Runs the program's routine or the probe at address n at OWN; leaving, it
 \ restores the place and the count and keeps its records out of the open mute.
 : OWN-RUN ( n -- ) {: n:n :}
    WHERE @ COUNTED DROPPED @ {: back:n start:n outer:n :}

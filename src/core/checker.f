@@ -13379,7 +13379,7 @@ variable CAPREQ              \ checked code calls or ticks a word it lacks the a
 3 constant TORDER-PARENT-GATE
 4 constant TORDER-PARENT-UNKNOWN
 \ The verifier supplies a prospective ordering answer only for its selected
-\ body. The scan depth keeps an independent nested CHECK! out of that scope.
+\ body. The scan depth keeps an independent nested check out of that scope.
 PTR-VARIABLE TORDER-A
 variable TORDER-U
 variable TORDER-KIND             \ checking, trusted gate, unknown or does-parent ordering
@@ -18777,7 +18777,7 @@ ON-USE-DEFAULT
    s s t STR:LEN + rec1 sym v ds de RES-TRUE ;
 
 \ A body's uses wait in the pending table until the entry that walked it
-\ publishes them (NAV-PUBLISH): CHECK! its body's, CHECKER-SOURCE-DOES!
+\ publishes them (NAV-PUBLISH): CHECK-TEXT! its body's, CHECKER-SOURCE-DOES!
 \ a clause's. An entry keeps its record's offset so a rewind drops it. Outside a
 \ uses scope nothing reads a use, so none is looked up.
 : NAV-USE ( n str -- )
@@ -19096,6 +19096,10 @@ variable MULTI-ERR
 0 MULTI-ERR !
 variable MULTI-ERR-BASE   \ REJECTION:TALLY at MULTI-ERR-BEGIN
 0 MULTI-ERR-BASE !
+\ In a check, the xt of the word that runs the routine at an address as the
+\ program's own, so that no record it writes is the check's; else 0.
+variable OWN-XT
+0 OWN-XT !
 ;package
 \ A declaration's outcome: stored, left unstored with its type unresolved and
 \ no record, or rejected with its record written.
@@ -24152,7 +24156,7 @@ SCRATCH-VARIABLE MARK-NAME-CAP  \ MARK-NAME-P's room, in bytes
 : CHECKER-RECORDS-END ( -- n ) UEND @ ;
 
 \ Cuts back to MARK what is keyed at or past it, even when the store did not grow.
-\ A cut taking the live window's record ends it; a CHECK! there would reopen it.
+\ A cut taking the live window's record ends it; a check there would reopen it.
 : CHECKER-RETRACT-RECORDS ( n -- )
    {: mark:n :}
    mark UEND @ <= IF

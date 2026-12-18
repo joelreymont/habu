@@ -118,7 +118,7 @@ TCSIG-A-CELL RESERVED-PTR-U8-CELL CREATED-SIG
 : PREFIX-CHECK ( str -- n )
    {: s:str :}
    data-base DOESB-CELL + @ {: cut:n :}
-   cut 0= if s CHECK! exit then
+   cut 0= if s CHECK-TEXT! exit then
    s STR:DATA cut +  s STR:LEN cut - >str
    CREATED-SIG @  data-base TCSIG-U-CELL + @ >str
    s FIRST-TOKEN CHECKER-SOURCE-DOES! drop ;
@@ -628,7 +628,7 @@ public
    s FIRST-TOKEN {: ns:str :}
    ns  ns SOURCE-NAME$  ns CHECKER-CERT-HOLDER  REJECT-DUPLICATE
    UEND @ {: mark:n :}
-   s [: CHECK! REPORT-DEFERRED ;]
+   s [: CHECK-TEXT! REPORT-DEFERRED ;]
    s BODY-ARM DISARMER  finally
    dup -1 = if ns mark CHECK-FACTS then
    MULTI-ERR? if drop -1 exit then
