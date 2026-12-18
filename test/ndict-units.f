@@ -47,6 +47,13 @@ ndict@ 1- constant PAIR-IDX
 : NDU-WIDE ( n n n n n n n n -- n n n n n n n n ) ;
 ndict@ 1- constant WIDE-IDX
 
+\ CALL-COPY-MAX (src/habu/t0.f) call steps: their bytes fit STEPS-FIT?'s 255.
+: NDU-K ( n -- n ) 1+ ; keep-call
+: NDU-W20 ( n -- n )
+   NDU-K NDU-K NDU-K NDU-K NDU-K NDU-K NDU-K NDU-K NDU-K NDU-K
+   NDU-K NDU-K NDU-K NDU-K NDU-K NDU-K NDU-K NDU-K NDU-K NDU-K ;
+ndict@ 1- constant W20-IDX
+
 TRUSTED: NDU-TRUSTED ( -- [ n -- n ] ) [: 1+ ;] ;
 ndict@ 1- constant TRUSTED-IDX
 
@@ -95,9 +102,10 @@ variable UNITS-SEEN
    CLAUSE-IDX 1 - DECODES? TTRUE
    CLAUSE-IDX DECODES? TTRUE ;
 
+\ Record idx's trailer passes n cells in and m out, none a float.
 : SHAPE= ( n n n -- ) {: idx:n n:n m:n :}
-   idx XREF-REC UNITS-AT UNIT-SHAPE {: n1:n m1:n :}
-   n1 n T=  m1 m T= ;
+   idx XREF-REC UNITS-AT UNIT-SHAPE {: in:n out:n :}
+   in  n 0 PASS-VALUE T=  out  m 0 PASS-VALUE T= ;
 
 : SHAPE ( -- )
    PAIR-IDX XREF-REC UNITS-AT UNITS-MORE 1 T=
@@ -108,6 +116,12 @@ variable UNITS-SEEN
    TRUSTED-IDX XREF-REC UNITS-AT UNITS-MORE 1 T=
    TRUSTED-IDX 0 0 SHAPE=
    CLAUSE-IDX 1 - 0 0 SHAPE= ;
+
+\ Call steps are short enough that a word holding as many as a copy word may
+\ stays one.
+: CALL-STEPS ( -- )
+   W20-IDX XREF-REC COPY? TTRUE
+   0 NDU-W20 20 T= ;
 
 \ A word with an entry unit gives the same results however it is entered.
 : ENTRIES ( -- )
@@ -127,6 +141,7 @@ variable UNITS-SEEN
    s" a does> definer and its companion share one trailer" T-LABEL COMPANION T-NEXT
    s" a trailer records a word's register shape" T-LABEL SHAPE T-NEXT
    s" a word runs alike called, executed and deferred" T-LABEL ENTRIES T-NEXT
+   s" a word of CALL-COPY-MAX call steps is a copy word" T-LABEL CALL-STEPS T-NEXT
    T-REPORT ;
 
 ' RUN

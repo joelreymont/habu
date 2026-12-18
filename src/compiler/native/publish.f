@@ -139,20 +139,21 @@ private
 \ The code bytes a units trailer for offsets offs takes.
 : UNITS-BYTES ( str -- n ) {: offs:str :}
    offs STR:LEN 0= if 0 exit then
-   offs STR:LEN 4 + CODE-SPACE:SLOTS ;
+   offs STR:LEN 4 / NDICT:UNITS-SIZE CODE-SPACE:SLOTS ;
 
 \ Record idx's units trailer for offs, at CP, the code slot past its code at fn
-\ and any other trailer, with the register shape n m.
-: SHAPED-TRAILER ( n n str n n -- ) {: idx:n fn:n offs:str n:n m:n :}
+\ and any other trailer, with the register shape's pass values in and out.
+: SHAPED-TRAILER ( n n str n n -- ) {: idx:n fn:n offs:str in:n out:n :}
    offs STR:LEN 0= if exit then
    cp@ {: u:n :}
    offs STR:LEN 4 / {: k:n :}
-   k 1 + 4 * UNIT-BUF-RESERVE
-   k n m NDICT:UNITS-WORD 0 UNIT-BUF LE:U32!
+   k NDICT:UNITS-SIZE UNIT-BUF-RESERVE
+   k 0 UNIT-BUF LE:U32!
    k 0 ?do
       u  fn offs STR:DATA i 4 * + LE:U32@ +  -  i 1 + 4 * UNIT-BUF LE:U32!
    loop
-   0 UNIT-BUF k 1 + 4 * >str u CODE-WINDOW
+   in out NDICT:SHAPE-WORD  k 1 + 4 * UNIT-BUF LE:U32!
+   0 UNIT-BUF k NDICT:UNITS-SIZE >str u CODE-WINDOW
    idx XREF-REC XREF:MARK-UNITS ;
 
 \ The units trailer of the emission NEMIT holds, with its shape.
@@ -169,12 +170,12 @@ public
    rec XREF-START {: fn:n :}
    rec NDICT:UNITS-AT {: u:n :}
    u 0= if 0 else u NDICT:UNITS-MORE then {: k:n :}
-   u NDICT:UNIT-SHAPE {: n:n m:n :}
+   u NDICT:UNIT-SHAPE {: in:n out:n :}
    k 4 * OFFS-BUF-RESERVE
    k 0 ?do  u i NDICT:UNIT-START fn -  i 4 * OFFS-BUF LE:U32!  loop
    rec XREF:CLEAR-COPY
    fn rec XREF-LEN + TRUNCATE
-   idx fn  0 OFFS-BUF k 4 * >str  n m SHAPED-TRAILER ;
+   idx fn  0 OFFS-BUF k 4 * >str  in out SHAPED-TRAILER ;
 private
 
 : COMMIT-DEFER ( n n n -- ) {: fn:n size:n cell:n :}
@@ -337,12 +338,12 @@ public
 \ A prepared definition reuses the interpreter's pending record, whose name and
 \ wordlist the source definition wrote. All references are prepared before
 \ this call. Each import takes the body's units past its first as offs, as
-\ NEMIT-UNITS states them, and its register shape n m, as NEMIT:SHAPE states it,
+\ NEMIT-UNITS states them, and its register shape in out, as NEMIT:SHAPE states it,
 \ and lays their trailer as a fresh publication does.
 : IMPORT-PENDING ( str bool str n n -- n )
-   {: code:str wide:bool offs:str n:n m:n :}
+   {: code:str wide:bool offs:str in:n out:n :}
    code offs UNITS-BYTES IMPORT-CODE {: idx:n fn:n :}
-   idx fn offs n m SHAPED-TRAILER
+   idx fn offs in out SHAPED-TRAILER
    idx APPEND-PENDING
    wide IMPORT-MARKS
    idx ;
@@ -352,12 +353,12 @@ public
 \ The checker slice installed beside it carries the clause's checker facts.
 \ PART-FRESH? links a part only when its records fit, so the clause has its record.
 : IMPORT-PENDING-DOES ( str bool n str n n -- n )
-   {: code:str wide:bool off:n offs:str n:n m:n :}
+   {: code:str wide:bool off:n offs:str in:n out:n :}
    off 0 <= off code STR:LEN >= or off IMPORT-ALIGNED? 0= or
    if E-NPUB-RELOC throw then
    PENDING-IDX {: idx:n :}
    code idx DOES-NAME-PAD offs UNITS-BYTES + IMPORT-CODE {: at:n fn:n :}
-   at fn offs n m SHAPED-TRAILER
+   at fn offs in out SHAPED-TRAILER
    fn off + code STR:LEN off - does-record
    offs at 1+ COMPANION-UNITS
    at APPEND-PENDING
@@ -367,20 +368,20 @@ public
 
 \ The trailer follows the host's aligned code slot, as for a fresh defer.
 : IMPORT-PENDING-DEFER ( str bool n str n n -- n )
-   {: code:str wide:bool cell:n offs:str n:n m:n :}
+   {: code:str wide:bool cell:n offs:str in:n out:n :}
    code TRAILER-BYTES offs UNITS-BYTES + IMPORT-CODE {: idx:n fn:n :}
    fn cell DEFER-TRAILER
-   idx fn offs n m SHAPED-TRAILER
+   idx fn offs in out SHAPED-TRAILER
    idx APPEND-PENDING
    wide IMPORT-MARKS
    idx ;
 
 \ The steps' trailer follows the host's code slot, as for a fresh copy word.
 : IMPORT-PENDING-COPY ( str bool str str n n -- n )
-   {: code:str wide:bool s:str offs:str n:n m:n :}
+   {: code:str wide:bool s:str offs:str in:n out:n :}
    code s STR:LEN CODE-SPACE:SLOTS offs UNITS-BYTES + IMPORT-CODE {: idx:n fn:n :}
    idx fn s STEPS-TRAILER
-   idx fn offs n m SHAPED-TRAILER
+   idx fn offs in out SHAPED-TRAILER
    idx APPEND-PENDING
    wide IMPORT-MARKS
    idx ;

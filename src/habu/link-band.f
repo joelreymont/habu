@@ -586,7 +586,7 @@ NOTES TYPED-BUFFER NOTE-REC n
          r 0 >= if r XREF-REC NDICT:COPY-TRAILER STR:LEN + then
          dict if i NSHADOW:FUNCTIONS 1 - 0 max else 0 then {: k:n :}
          k i UNITS-K !
-         k 0<> if SLOT-UP  k 1 + 4 * + then
+         k 0<> if SLOT-UP  k NDICT:UNITS-SIZE + then
       then
    loop
    BAND-END ! ;
@@ -673,23 +673,24 @@ NOTES TYPED-BUFFER NOTE-REC n
    NATIVE:BYTES, ;
 
 \ Emission e's units trailer, at the first code slot past what PLACE-ONE laid:
-\ the count past the first with e's shape, then each one's distance back to it.
+\ the count past the first, each one's distance back to it, then e's shape.
 : PLACE-UNITS ( n -- )
    {: e:n :}
    e UNITS-K @ {: k:n :}
    k 0= if exit then
-   e NSHADOW:SHAPE@ {: n:n m:n :}
+   e NSHADOW:SHAPE@ {: in:n out:n :}
    NATIVE:SIZE {: at:n :}
    at SLOT-UP {: u:n :}
    u at - {: pad:n :}
-   pad k 1 + 4 * + {: len:n :}
+   pad k NDICT:UNITS-SIZE + {: len:n :}
    len UNITS-OUT-RESERVE
    pad 0 ?do 0 >U8 i UNITS-OUT c! loop
-   k n m NDICT:UNITS-WORD  pad UNITS-OUT LE:U32!
+   k  pad UNITS-OUT LE:U32!
    k 0 ?do
       u  e OFFSET@ e i 1 + NSHADOW:FUNCTION-OFFSET@ +  -
       pad i 1 + 4 * + UNITS-OUT LE:U32!
    loop
+   in out NDICT:SHAPE-WORD  pad k 1 + 4 * + UNITS-OUT LE:U32!
    0 UNITS-OUT len >str NATIVE:BYTES, ;
 
 \ Emission e's code, then a defer's trailer, DEFER-MAGIC and its dispatch cell

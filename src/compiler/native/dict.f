@@ -395,12 +395,12 @@ public
 \ ---- and where a record's units start ------------------------------------------
 \ A DNAME-UNITS record's code, with its defer or copy trailer if it has one, is
 \ followed at the next code slot U by a u32 count word, then k u32 distances
-\ back from U to each one's start, in code order. The count word holds k, the
-\ units past the first, in bits 0-23, and the word's register shape: n, the
-\ stack cells it takes in registers, in bits 24-26, and m, the results it
-\ gives back in registers, in bits 27-29. A `does>` definer and its clause's
-\ companion end at the same U and share the trailer. UNITS-AT answers U, 0 for
-\ a record with one unit.
+\ back from U to each one's start, in code order, then a u32 shape word. The
+\ count word holds k, the units past the first; the shape word holds the word's
+\ register shape as two pass values (PASS-VALUE): the stack cells it takes in
+\ registers in bits 0-15, the results it gives back in them in bits 16-31. A
+\ `does>` definer and its clause's companion end at the same U and share the
+\ trailer. UNITS-AT answers U, 0 for a record with one unit.
 : UNITS-AT ( ^n -- n ) {: rec:^ :}
    rec XREF-FLAGS DNAME-UNITS and 0= if 0 exit then
    rec XREF-START  rec XREF-LEN +
@@ -413,22 +413,25 @@ private
 public
 
 \ The count of units after the first whose starts trailer U holds.
-: UNITS-MORE ( n -- n ) U32-AT $FFFFFF and ;
+: UNITS-MORE ( n -- n ) U32-AT ;
 
-\ A count word for k units past the first and the register shape n m.
-: UNITS-WORD ( n n n -- n ) {: k:n n:n m:n :}
-   m 3 lshift n or 24 lshift k or ;
+\ The bytes a units trailer for k units past the first takes.
+: UNITS-SIZE ( n -- n ) 2 + 4 * ;
 
-\ Trailer U's register shape, n then m; 0 0 for U = 0.
+\ A shape word for the in and out pass values.
+: SHAPE-WORD ( n n -- n ) {: in:n out:n :} out 16 lshift in or ;
+
+\ Trailer U's register shape, the in and out pass values; 0 0 for U = 0.
 : UNIT-SHAPE ( n -- n n ) {: u:n :}
    u 0= if 0 0 exit then
-   u U32-AT 24 rshift  dup 7 and  swap 3 rshift 7 and ;
+   u  u UNITS-MORE 1+ 4 * +  U32-AT {: w:n :}
+   w $FFFF and  w 16 rshift $FFFF and ;
 
 \ Where unit j + 1 starts, j from 0, by trailer U.
 : UNIT-START ( n n -- n ) {: u:n j:n :}  u  u 4 + j 4 * + U32-AT - ;
 
 \ A step is its code, then its value: none for an operation (1 up to STEP-IF) or a branch step (STEP-IF, STEP-ELSE, STEP-THEN); 8 bytes, low first, relocated in place, for STEP-ADDR's
-\ address and STEP-CALL's entry, then its shape byte as UNIT-SHAPE's; else a signed LEB128. No version: a new meaning for a value needs a stage.
+\ address and STEP-CALL's entry, then its in and out pass values as UNIT-SHAPE's, a u16 each, low first (CALL-BYTES!); else a signed LEB128. No version: a new meaning for a value needs a stage.
 0 constant STEP-LIT
 248 constant STEP-IF
 249 constant STEP-ELSE
@@ -449,6 +452,24 @@ public
    0 begin v over 1+ rshift 0<> while 1+ repeat {: n:n :}
    n  v  1 n lshift 1- and ;
 
+\ A pass value, the cells one direction of a call carries in registers: their
+\ count n, at most 7, in bits 0-2, and their float mask above, bit 3 + i set when
+\ cell i, counted from the deepest, is a float; 0 for none. Every call a word
+\ compiles reads two counts, so a count is one `and`.
+: PASS-VALUE ( n n -- n ) {: n:n mask:n :} mask 3 lshift n or ;
+
+\ The cells pass value v carries.
+: PASS-CELLS ( n -- n ) 7 and ;
+
+\ A pass value's count n and float mask.
+: PASS-SPLIT ( n -- n n ) {: v:n :} v 7 and  v 3 rshift ;
+
+\ Pass value v cut to its top k cells, the mask shifted with it.
+: PASS-TOP ( n n -- n ) {: v:n k:n :}
+   v PASS-SPLIT {: n:n mask:n :}
+   n k <= if v exit then
+   k  mask n k - rshift  PASS-VALUE ;
+
 \ A STEP-OPEN value: output operand q, counted from the top, above the six
 \ bits of k, the next step's name in its group of at most 62, 0 for a `@`.
 : OPEN-VALUE ( n n -- n ) {: q:n k:n :} q 6 lshift k or ;
@@ -456,11 +477,22 @@ public
 \ A STEP-OPEN value's q and k.
 : OPEN-SPLIT ( n -- n n ) {: v:n :} v 6 rshift  v 63 and ;
 
-\ A STEP-CALL value: the entered address to above the shape's six bits.
-: CALL-VALUE ( n n n -- n ) {: to:n n:n m:n :} to 6 lshift  m 3 lshift or  n or ;
+\ A STEP-CALL value: the entered address to above the out and in pass values,
+\ ten bits each, so to must stay below 2^44, as every target's code region does.
+: CALL-VALUE ( n n n -- n ) {: to:n in:n out:n :} to 20 lshift  out 10 lshift or  in or ;
 
-\ A STEP-CALL value's entered address and register shape, n then m.
-: CALL-SPLIT ( n -- n n n ) {: v:n :} v 6 rshift  v 7 and  v 3 rshift 7 and ;
+\ A STEP-CALL value's entered address and register shape, the in and out pass values.
+: CALL-SPLIT ( n -- n n n ) {: v:n :} v 20 rshift  v $3FF and  v 10 rshift $3FF and ;
+
+\ The bytes of a STEP-CALL step: its code, the address, then the in and out
+\ pass values as CALL-VALUE packs them, 3 bytes, low first.
+12 constant CALL-STEP-BYTES
+
+\ STEP-CALL value v's bytes at a, after the code: the address, then the in and
+\ out pass values.
+: CALL-BYTES! ( n ^u8 -- ) {: v:n a:^ :}
+   v 20 rshift a LE:U64!
+   v $FFFF and  a 8 + LE:U16!  v 16 rshift $F and >U8  a 10 + c! ;
 
 \ Whether step code op carries a LEB128 value.
 : STEP-LEB? ( n -- bool ) {: op:n :}
@@ -477,8 +509,7 @@ public
    then
    op STEP-ADDR = if  op  a LE:U64@  at 9 + exit  then
    op STEP-CALL = if
-      a 8 + c@ {: shape:n :}
-      op  a LE:U64@  shape 7 and  shape 3 rshift 7 and  CALL-VALUE  at 10 + exit
+      op  a LE:U64@ 20 lshift  a 8 + LE:U16@ or  a 10 + c@ 16 lshift or  at CALL-STEP-BYTES + exit
    then
    op 0  at 1+ ;
 

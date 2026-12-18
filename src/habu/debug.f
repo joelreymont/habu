@@ -316,16 +316,17 @@ ENUM slot-state free armed fired ;ENUM
 : FREE ( -- n )
    0 BEGIN dup BREAKPOINT:SLOTS < WHILE  dup FREE? IF exit THEN  1 + REPEAT  drop -1 ;
 
-\ Where a breakpoint on the word whose xt is xt traps, and the cells its body
-\ takes in registers: unit 1 when unit 0 is an entry unit, else xt and none.
+\ Where a breakpoint on the word whose xt is xt traps, and the pass value of the
+\ cells its body takes in registers: unit 1 when unit 0 is an entry unit, else
+\ xt and none.
 : BODY ( n -- n n ) {: xt:n :}
    ndict@ 0 ?do
       i XREF-REC {: rec:^ :}
       rec XREF-START xt = if
          rec NDICT:UNITS-AT {: u:n :}
-         u NDICT:UNIT-SHAPE {: n:n m:n :}
-         n m or 0= if xt 0 unloop exit then
-         u 0 NDICT:UNIT-START  n PASS min  unloop exit
+         u NDICT:UNIT-SHAPE {: in:n out:n :}
+         in out or 0= if xt 0 unloop exit then
+         u 0 NDICT:UNIT-START  in PASS NDICT:PASS-TOP  unloop exit
       then
    loop  xt 0 ;
 
@@ -345,9 +346,10 @@ ENUM slot-state free armed fired ;ENUM
 
 HB-TARGET-ARM64? [if]
 
-\ Slot idx's code for a body at `at` that takes n cells in registers; answers
-\ the address of the word the trap takes.
-: DETOUR ( n n n -- n ) {: at:n n:n idx:n :}
+\ Slot idx's code for a body at `at` that takes the cells of pass value v in
+\ registers; answers the address of the word the trap takes.
+: DETOUR ( n n n -- n ) {: at:n v:n idx:n :}
+   v NDICT:PASS-CELLS {: n:n :}
    ENGINE-GPR:A64-DSTACK {: ds:n :}
    ENGINE-GPR:A64-PASS0 {: r0:n :}
    idx TRAMP-OF {: back:n :}
@@ -364,10 +366,11 @@ HB-TARGET-ARM64? [if]
    stores at - A64ASM:ENC-B  at CODE!
    trap ;
 
-\ Plants slot idx's trap for a body at `at` that takes n cells in registers.
-: TRAP! ( n n n n -- ) {: at:n n:n ctrl:n idx:n :}
-   n 0= if at ctrl idx DIRECT exit then
-   at n idx DETOUR 4 CODE-BYTES:AT STR:DATA {: trap:^ :}
+\ Plants slot idx's trap for a body at `at` that takes the cells of pass value v
+\ in registers.
+: TRAP! ( n n n n -- ) {: at:n v:n ctrl:n idx:n :}
+   v 0= if at ctrl idx DIRECT exit then
+   at v idx DETOUR 4 CODE-BYTES:AT STR:DATA {: trap:^ :}
    trap ctrl idx BP-SET-SLOT
    trap TRAP-WORD trap BP-PATCH32 ;
 
@@ -383,7 +386,7 @@ HB-TARGET-X86-64? [if]
 \ ctrl = (skip << 1) | persistent; an entry with no trampoline gets 0, one-shot
 \ with no skip.
 : BPADD ( n n -- ) {: xt ctrl :}
-   xt BODY {: at n :}
+   xt BODY {: at v :}
    \ patch32 stores through the region's alias, so a target lies in the live
    \ compiled region, which CODE-BYTES:AT never rejects.
    at dbase@ DICT-SIZE + <  at cp@ 4 - > or  at ALIGNED? 0= or if
@@ -391,13 +394,13 @@ HB-TARGET-X86-64? [if]
    then
    SETTLE
    at FIND 0 < 0= IF exit THEN                \ already set
-   ctrl 1 and 0<>  n 0<> or  TRAMP@ 0=  and if E-BP-TARGET throw then
+   ctrl 1 and 0<>  v 0<> or  TRAMP@ 0=  and if E-BP-TARGET throw then
    FREE dup 0 < IF
       drop S\" bp: table full\n" ERROR-TEXT:TYPE EXIT-STATUS:FULL throw
    THEN   \ recoverable in the REPL
    {: idx :}
    at 4 CODE-BYTES:AT STR:DATA LE:U32@ {: word :}
-   at n ctrl idx TRAP!
+   at v ctrl idx TRAP!
    word idx SITE-WORD !  xt idx SITE-XT !  at idx SITE ! ;
 
 \ A copy word's mention compiles its steps into the caller, so a trap at its

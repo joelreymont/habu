@@ -1698,8 +1698,9 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" main.f" NEST-WRITE ;
 
 \ C's call step as a.f's object holds it: its code 251, its 8 bytes, which an object leaves zero,
-\ and K's register shape, one cell in and one out.
-: C-STEP ( -- str ) s\" \xFB\x00\x00\x00\x00\x00\x00\x00\x00\x09" ;
+\ and K's register shape, the pass values of one integer cell in and one out, 3 bytes as
+\ NDICT:CALL-VALUE packs them.
+: C-STEP ( -- str ) s\" \xFB\x00\x00\x00\x00\x00\x00\x00\x00\x01\x04\x00" ;
 
 \ Guards a copy word's call steps: C is a copy word whose steps call K; after p.f moves K, CL2
 \ links a.f, whose object's call step names K, and its image, which links hb's files, has the

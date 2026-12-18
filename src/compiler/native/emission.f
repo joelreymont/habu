@@ -33,8 +33,8 @@ variable N-ADDRS
 DYNAMIC-BUFFER ADDR-OFF-BUF n        \ where an address chain starts
 DYNAMIC-BUFFER ADDR-KIND-BUF n       \ which kind of address it carries
 DYNAMIC-BUFFER ADDR-VALUE-BUF n      \ the address, or its own function's offset
-variable SHAPE-IN                    \ the record's register shape: cells it takes
-variable SHAPE-OUT                   \ and gives back in registers
+variable SHAPE-IN                    \ the record's register shape: the pass value of the cells it takes
+variable SHAPE-OUT                   \ and of those it gives back in registers
 
 : SEAL-CK ( -- )
    ST @
@@ -129,8 +129,8 @@ ADDR-CODE constant ADDR-KIND-MAX
 : ADDR-SITE-VALUE@ ( n -- n )
    SEAL-CK N-ADDRS @ IDX-CK ADDR-VALUE-BUF @ ;
 
-\ The register shape its record's units trailer records, n then m; 0 0 for an
-\ emission whose unit 0 is no entry unit.
+\ The register shape its record's units trailer records, the in and out pass
+\ values (NDICT:PASS-VALUE); 0 0 for an emission whose unit 0 is no entry unit.
 : SHAPE ( -- n n )
    SEAL-CK SHAPE-IN @ SHAPE-OUT @ ;
 
@@ -207,8 +207,8 @@ ADDR-CODE constant ADDR-KIND-MAX
    value k ADDR-VALUE-BUF !
    k 1+ N-ADDRS ! ;
 
-: SHAPE! ( n n -- ) {: n:n m:n :}
-   OPEN-CK n SHAPE-IN !  m SHAPE-OUT ! ;
+: SHAPE! ( n n -- ) {: in:n out:n :}
+   OPEN-CK in SHAPE-IN !  out SHAPE-OUT ! ;
 
 : SEAL ( -- )
    OPEN-CK construct state sealed ST ! ;

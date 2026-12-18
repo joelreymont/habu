@@ -586,7 +586,7 @@ EXPORT TRIM
 : FUNCTIONS ( n -- n )
    EM-FUNS @ ;
 
-\ Its register shape, n then m, as NEMIT sealed it.
+\ Its register shape, the in and out pass values, as NEMIT sealed it.
 : SHAPE@ ( n -- n n ) {: e:n :}
    e EM-SHAPE-IN @  e EM-SHAPE-OUT @ ;
 

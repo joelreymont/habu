@@ -177,7 +177,8 @@ variable PLACED-AT
 
 : EMIT-PATCH-SLOT! ( n -- ) SLOT-AT ! ;
 
-\ Unit 0 is an entry unit, and its record's units trailer records the shape n m.
+\ Unit 0 is an entry unit, and its record's units trailer records the shape:
+\ the in and out pass values (NDICT:PASS-VALUE).
 : EMIT-SHAPE! ( n n -- ) SHAPE-M !  SHAPE-N ! ;
 
 : EMIT-UNIT ( n -- n ) UNIT-AT @ ;

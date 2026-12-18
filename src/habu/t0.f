@@ -1493,27 +1493,29 @@ variable PENDING
 \ TRUSTED:, whose effect has fixed cells over one row tail, not ( -- ). The test
 \ is the same on every target, so a cross build's two walks emit the same units.
 \ A call to a word's body passes the top c cells in vregs 0 to c-1, the deepest
-\ in vreg 0, and the body gives its results back the same way: the layout of c
-\ cells, in the slot past the open structures.
-: PASS-LAY ( n -- n ) {: c:n :}
+\ in vreg 0, and the body gives its results back the same way: the layout of
+\ pass value v's c cells (NDICT:PASS-VALUE), in the slot past the open
+\ structures.
+: PASS-LAY ( n -- n ) {: v:n :}
+   v NDICT:PASS-CELLS {: c:n :}
    CS-N @ {: s:n :}
    s LAY-ROOM
    c s CS-LAY-N !
    c 0 ?do i s i LAY! loop
    s ;
 
-\ The virtual stack moved into the layout of c cells, the rest sunk; for 0 it
-\ is spilled.
-: TO-PASS ( n -- ) {: c:n :}
-   c 0= if SPILL-ALL exit then
-   DEAD @  c PASS-LAY RECONCILE  DEAD ! ;
+\ The virtual stack moved into the layout of pass value v, the rest sunk; for
+\ no cells it is spilled.
+: TO-PASS ( n -- ) {: v:n :}
+   v 0= if SPILL-ALL exit then
+   DEAD @  v PASS-LAY RECONCILE  DEAD ! ;
 
-\ The virtual stack, emptied by a call or unit entry, holds the c cells passed
-\ in the layout; the fallthrough stays as live as it was.
-: FROM-PASS ( n -- ) {: c:n :}
+\ The virtual stack, emptied by a call or unit entry, holds the cells pass value
+\ v passes in the layout; the fallthrough stays as live as it was.
+: FROM-PASS ( n -- ) {: v:n :}
    0 VS-N !  ALL-FREE FREE !
-   c 0= if exit then
-   DEAD @  c PASS-LAY ADOPT  DEAD ! ;
+   v 0= if exit then
+   DEAD @  v PASS-LAY ADOPT  DEAD ! ;
 
 \ The facts where entry k's branches land: its facts alone when the code before
 \ is dead, else those it shares with the current ones.
@@ -2304,9 +2306,9 @@ variable REC-NEXT                    \ the open unit's next free record cell
 \ 1 while unit 0 is an entry unit (ENTRY-UNIT) and the body is unit 1, else 0;
 \ quotation k is unit k + UNIT0.
 variable UNIT0
-variable UNIT-M                      \ the results the open unit gives back in registers
-variable SELF-N                      \ the cells the definition's body takes in registers
-variable SELF-M                      \ and gives back in them
+variable UNIT-M                      \ the pass value of the results the open unit gives back in registers
+variable SELF-N                      \ the pass value of the cells the definition's body takes in registers
+variable SELF-M                      \ and of those it gives back in them
 
 : QUNIT ( n -- n ) UNIT0 @ + ;
 
@@ -2316,9 +2318,10 @@ variable SELF-M                      \ and gives back in them
    DEAD @ if exit then
    HELD-DROP  UNIT-M @ TO-PASS EMIT-RETURN 1 DEAD ! ;
 
-\ A call of unit u, which takes n cells in registers and gives back m.
-: UNIT-CALL ( n n n -- ) {: u:n n:n m:n :}
-   n TO-PASS  u EMIT-CALL-UNIT  m FROM-PASS ;
+\ A call of unit u, which takes the cells of pass value in in registers and
+\ gives back those of out.
+: UNIT-CALL ( n n n -- ) {: u:n in:n out:n :}
+   in TO-PASS  u EMIT-CALL-UNIT  out FROM-PASS ;
 
 : DO-RECURSE ( -- ) UNIT0 @ SELF-N @ SELF-M @ UNIT-CALL ;
 
@@ -2455,29 +2458,30 @@ EXPORT CHECKER-TAPE:K-OPERAND
       QUIET-NEXT  dup 0< if drop false exit then
    repeat drop true ;
 
-\ A call to `to`, whose callee takes n cells and gives back m results in
-\ registers, moves the virtual stack into its pass layout first. A call nothing
-\ follows on its path (LAST?) tail-calls a callee in the code region that
-\ gives back as many as the unit, a replay's call step only as its last step,
-\ and leaves its path dead as `exit` does; a unit that built a record calls
-\ instead, since a tail call would free the record's frame.
+\ A call to `to`, whose callee takes the cells of pass value in and gives back
+\ those of out in registers, moves the virtual stack into its pass layout
+\ first. A call nothing follows on its path (LAST?) tail-calls a callee in the
+\ code region that gives back the unit's pass value, a replay's call step only
+\ as its last step, and leaves its path dead as `exit` does; a unit that built
+\ a record calls instead, since a tail call would free the record's frame.
 \ `execute` is no call: DO-EXECUTE runs its xt in place. A kernel callee
 \ stays a call: a jump there saves about 1 KB of 2.4 MB of code and would make
 \ a kernel build's code differ from an engine build's, so the two could not
 \ share start-up objects.
-\ Whether a call to `to` giving back m results is a tail branch, last when
-\ nothing follows it on its path.
-: TAIL? ( n n bool -- bool ) {: to:n m:n last:bool :}
-   last to NPUB:IN-REGION? and REC-NEXT @ 0= and  m UNIT-M @ = and ;
+\ Whether a call to `to` giving back the results of pass value out is a tail
+\ branch, last when nothing follows it on its path: the unit gives back the
+\ same pass value.
+: TAIL? ( n n bool -- bool ) {: to:n out:n last:bool :}
+   last to NPUB:IN-REGION? and REC-NEXT @ 0= and  out UNIT-M @ = and ;
 
-: DO-CALL ( n n n n -- ) {: to:n n:n m:n loc:n :}
+: DO-CALL ( n n n n -- ) {: to:n in:n out:n loc:n :}
    to EXEC-START @ = if DO-EXECUTE exit then
-   to m  ORD @ 1- LAST?  STEPS-LEFT @ 0 > 0= and  TAIL? {: tail:bool :}
+   to out  ORD @ 1- LAST?  STEPS-LEFT @ 0 > 0= and  TAIL? {: tail:bool :}
    tail if HELD-DROP then
-   n TO-PASS
+   in TO-PASS
    tail if  to loc EMIT-TAIL  1 DEAD ! exit  then
    to loc EMIT-CALL
-   m FROM-PASS ;
+   out FROM-PASS ;
 
 : MOVE-OP ( ^u8 n str -- ) {: a:^ k:n outs:str :}
    a k WIDTHS  outs MOVE-WIDE ;
@@ -3746,16 +3750,13 @@ DYNAMIC-BUFFER GIVEN-VAL n
    k STEP-OP @ {: op:n :}
    op >U8 at CODED c!
    op NDICT:STEP-ADDR = if  k STEP-VAL @  at 1+ CODED LE:U64!  at 9 + exit  then
-   op NDICT:STEP-CALL = if
-      k STEP-VAL @ NDICT:CALL-SPLIT {: to:n n:n m:n :}
-      to  at 1+ CODED LE:U64!  m 3 lshift n or >U8  at 9 + CODED c!  at 10 + exit
-   then
+   op NDICT:STEP-CALL = if  k STEP-VAL @  at 1+ CODED NDICT:CALL-BYTES!  at NDICT:CALL-STEP-BYTES + exit  then
    op NDICT:STEP-LEB? 0= if at 1+ exit then
    k STEP-VAL @  at 1+ CODED LEB-MOST SPAN:MAKE  WLEB:S64!  at 1+ + ;
 
 \ The recorded steps coded into CODED from offset 1: their byte count.
 : CODE-STEPS ( -- n )
-   STEPS-N @ LEB-MOST 1+ * 4 + CODED-RESERVE
+   STEPS-N @  LEB-MOST 1+ NDICT:CALL-STEP-BYTES max  * 4 + CODED-RESERVE
    1  STEPS-N @ 0 ?do i CODE-STEP loop  1- ;
 
 \ Whether the recorded steps' byte count fits the trailer's count byte.
@@ -3786,15 +3787,24 @@ DYNAMIC-BUFFER GIVEN-VAL n
    repeat drop ;
 
 \ Where a call of record rec, which enters at to, lands, and its register
-\ shape on any target: its body, unit 1, when unit 0 is an entry unit.
+\ shape, the in and out pass values, on any target: its body, unit 1, when
+\ unit 0 is an entry unit.
 : CALL-ENTRY ( ^n n -- n n n ) {: rec:^ to:n :}
    rec NDICT:UNITS-AT {: u:n :}
-   u NDICT:UNIT-SHAPE {: n:n m:n :}
-   n m or 0= if to 0 0 exit then
-   u 0 NDICT:UNIT-START n m ;
+   u NDICT:UNIT-SHAPE {: in:n out:n :}
+   in out or 0= if to 0 0 exit then
+   u 0 NDICT:UNIT-START in out ;
 
-\ Register shape n m as this emitter passes it.
-: PASSED ( n n -- n n ) {: n:n m:n :} n EMIT-PASS min  m EMIT-PASS min ;
+\ Register shape in out cut to its top EMIT-PASS cells on each side.
+: CUT-PASSED ( n n -- n n ) {: in:n out:n :}
+   EMIT-PASS {: k:n :}
+   in k NDICT:PASS-TOP  out k NDICT:PASS-TOP ;
+
+\ Register shape in out as this emitter passes it; a copy word, as every call
+\ asks. The count of in or out bounds both, so at most EMIT-PASS keeps both.
+: PASSED ( n n -- n n )
+   over over or NDICT:PASS-CELLS  EMIT-PASS <= if exit then
+   CUT-PASSED ;
 
 \ By the replay's local: K-REG with its cell's key in RL-VAL, a slot or a home,
 \ BORROWED with the key of the caller's local that held the cell when the
@@ -4045,8 +4055,8 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
    repeat drop
    {: calls:n op:n v:n :}
    op NDICT:STEP-CALL <>  calls 1 <> or if false exit then
-   v NDICT:CALL-SPLIT PASSED {: to:n n:n m:n :}
-   to m true TAIL? ;
+   v NDICT:CALL-SPLIT PASSED {: to:n in:n out:n :}
+   to out true TAIL? ;
 
 \ Whether name token t becomes a tail branch (DO-CALL), a replayed copy
 \ word's by its last step.
@@ -4061,9 +4071,9 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
       rec REPLAYS? {: replayed:bool binds:bool calls:bool :}
       replayed calls and if  rec LAST-CALL-TAILS? exit  then
    then
-   rec  rec REC-START  ENTERED {: to:n n:n m:n :}
+   rec  rec REC-START  ENTERED {: to:n in:n out:n :}
    to EXEC-START @ = if false exit then
-   to m true TAIL? ;
+   to out true TAIL? ;
 
 \ Whether token t is a use. A bind is one outside loops too: where an arm's
 \ call made the frame and the join ended it, a later replayed `if` or a bind
@@ -4293,11 +4303,11 @@ EXPORT CHECK:WF-N@
    then
    false ;
 
-\ The call of token at, entering at to with register shape n m, adds its step when plain: no count slot,
+\ The call of token at, entering at to with register shape in out (pass values), adds its step when plain: no count slot,
 \ not `execute`, a callee in the code region (as TAIL? tests: never `throw` or a kernel primitive); else LOST.
-: CALL-STEP+ ( n n n n -- ) {: to:n n:n m:n at:n :}
+: CALL-STEP+ ( n n n n -- ) {: to:n in:n out:n at:n :}
    at COUNT-SLOT @ 0<  to EXEC-START @ <> and  to NPUB:IN-REGION? and if
-      NDICT:STEP-CALL  to n m NDICT:CALL-VALUE  STEP+ exit
+      NDICT:STEP-CALL  to in out NDICT:CALL-VALUE  STEP+ exit
    then
    LOSE ;
 
@@ -4324,9 +4334,9 @@ EXPORT CHECK:WF-N@
       hop GIVEN-CALLS? and 0= if  loc REPLAY exit then
    then
    hop if LOSE to loc at HOP-CALL exit then
-   r XREF-REC to CALL-ENTRY {: in:n n:n m:n :}
-   in n m at CALL-STEP+
-   in n m PASSED loc DO-CALL ;
+   r XREF-REC to CALL-ENTRY {: entry:n in:n out:n :}
+   entry in out at CALL-STEP+
+   entry in out PASSED loc DO-CALL ;
 
 : CALL-TOKEN ( str n n -- )
    {: tok:str r:n loc:n :}
@@ -4544,15 +4554,16 @@ EXPORT CHECK:MULTI-ERR
 
 \ Unit 0 as an entry unit when the definition is eligible: it fills the cells the
 \ body takes in registers, then jumps to it, or calls it and spills its results.
+\ The shape's pass values mark no cell a float.
 : ENTRY-UNIT ( -- )
    0 UNIT0 !  0 SELF-N !  0 SELF-M !
    NDEFINITION:M-DOES @ 0<>  NDEFINITION:TRUSTED? or if exit then
    NDEFINITION:NAME$ NDICT:SPELL-FIXED-ARITY {: i:n o:n :}
    i 0 <  i o + 0= or if exit then
-   i 7 min  o 7 min EMIT-SHAPE!
+   i 7 min 0 NDICT:PASS-VALUE  o 7 min 0 NDICT:PASS-VALUE  {: in:n out:n :}
+   in out EMIT-SHAPE!
    1 UNIT0 !
-   i 7 min EMIT-PASS min SELF-N !
-   o 7 min EMIT-PASS min SELF-M !
+   in out PASSED  SELF-M !  SELF-N !
    SELF-M @ 0= if
       SELF-N @ TO-PASS  1 EMIT-TAIL-UNIT
    else

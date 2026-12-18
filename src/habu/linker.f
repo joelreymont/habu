@@ -2092,8 +2092,8 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
    e NSHADOW:FUNCTIONS {: f:n :}
    f PIECES BYTES@ U64+
    f 0 ?do e i NSHADOW:FUNCTION-OFFSET@ PIECES BYTES@ U64+ loop
-   e NSHADOW:SHAPE@ {: n:n m:n :}
-   n PIECES BYTES@ U64+  m PIECES BYTES@ U64+
+   e NSHADOW:SHAPE@ {: in:n out:n :}
+   in PIECES BYTES@ U64+  out PIECES BYTES@ U64+
    0  calls 0 ?do e i NSHADOW:PATCH-CALL? 0= if 1 + then loop  PIECES BYTES@ U64+
    calls 0 ?do
       e i NSHADOW:PATCH-CALL? 0= if
@@ -2155,7 +2155,8 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
 \     S raw bytes          unpadded, as the compile sealed them, except that each address
 \                          value is written as 0 in its machine's encoding
 \     F, then F offsets    function starts
-\     N, M                 the register shape its record's units trailer records (NEMIT:SHAPE)
+\     N, M                 the register shape its record's units trailer records, the in and out
+\                          pass values (NEMIT:SHAPE)
 \     C, then C call entries  site, kind (0 call, 1 tail), reference; sites strictly ascending, and
 \                          no does> slot entry
 \     A, then A addr entries  site, kind (0 code, 1 data), reference; sites strictly ascending
@@ -4904,7 +4905,7 @@ EXPORT TFAM:TFAM-N@
    EDGES-N @ {: em-start:n :}
    h NEMIT-FILL {: patch:n :}
    NPUB:NEMIT-UNITS {: offs:str :}
-   NEMIT:SHAPE {: n:n m:n :}
+   NEMIT:SHAPE {: in:n out:n :}
    FILE-EM @ h +  em-start EM-EDGES!
    EDGES-N @ {: start:n :}
    does if j NSHADOW:TAKE-HOST-DOES else NSHADOW:TAKE-HOST then
@@ -4920,14 +4921,14 @@ EXPORT TFAM:TFAM-N@
    h EM-OFFS @ {: at:n :}
    at OBJ@ {: s:n :}
    does if
-      copy s >str false hoff offs n m NPUB:IMPORT-PENDING-DOES
+      copy s >str false hoff offs in out NPUB:IMPORT-PENDING-DOES
    else
       tag 5 <> if
-         copy s >str false  tag x y z w RESOLVE  offs n m NPUB:IMPORT-PENDING-DEFER
+         copy s >str false  tag x y z w RESOLVE  offs in out NPUB:IMPORT-PENDING-DEFER
       else steps STR:LEN 0<> if
-         copy s >str false  refs steps RESOLVED-STEPS  offs n m NPUB:IMPORT-PENDING-COPY
+         copy s >str false  refs steps RESOLVED-STEPS  offs in out NPUB:IMPORT-PENDING-COPY
       else
-         copy s >str false offs n m NPUB:IMPORT-PENDING
+         copy s >str false offs in out NPUB:IMPORT-PENDING
       then then
    then drop
    INTERPRETER:DEF-RESET
