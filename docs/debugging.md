@@ -469,7 +469,10 @@ where it exceeds the spread between one engine's copies. On spark each run of
 a copy falls in one of two L1I TLB states, about 45K or 40M `l1i_tlb_refill`
 on the Zen load, the second costing 75-85M cycles and sticking to the copy
 for later rounds: count `l1i_tlb_refill` with the cycles and compare engines
-within one state.
+within one state. Where code lies moves `l1i_cache_refill` on the Zen load by
+up to 4.6% with no code changed (a dead word that shifts every later word): a
+cycle difference between two engines counts only when it holds across several
+layouts of each, made by inserting a dead word at different places.
 
 A word's cost per call comes from exact counts (a counter build, or
 single-stepping it under gdb), never from its sampled share of
