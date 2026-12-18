@@ -16666,14 +16666,10 @@ package CHECK
 \ of the newest NORETS entry for the symbol, 0 when it has none.
 4 constant HT-NRX
 global
-\ HT-SVX belongs to the variant store: the FIRST variant id (+1) whose
-\ generated constructor is that symbol.
-5 constant HT-SVX
-\ HT-MBX belongs to the family and field stores: the generic member whose
-\ generated word is that symbol.
-6 constant HT-MBX
+\ HT-GEN belongs to the type stores: the generated word that symbol names.
+5 constant HT-GEN
 private
-7 constant HIDX-TABLES
+6 constant HIDX-TABLES
 TABLE-BASE HIDX-MEM
 \ The package index: open addressing over the package table, a slot holding an
 \ entry or 0, at a power-of-2 capacity of at least twice the entries. Removing
@@ -16699,8 +16695,8 @@ variable SYM-PKG-IX-CAP    \ 0 while the package index is not built
 : HIDX-GEN+ ( -- )
    HIDX-GEN @ 1 + HIDX-GEN ! ;
 
-\ Unmapping drops the HT-PRX, HT-USX, HT-NRX, HT-SVX and HT-MBX indexes that live in
-\ it, so this is the one place HIDX-GEN moves.
+\ Unmapping drops the HT-PRX, HT-USX, HT-NRX and HT-GEN heads that live in it, so
+\ this is the one place HIDX-GEN moves.
 : HIDX-MEM-CLEAR ( -- )
    HIDX-GEN+
    HIDX-MEM@ HIDX-MEM-U @ ARENA-UNMAP  0 HIDX-MEM-U ! ;
@@ -16852,12 +16848,14 @@ HIDX-MEM-CLEAR
    b @ id <> IF s" checker: symbol index corrupt" EXIT-STATUS:INTERNAL die THEN
    id HT-NEXT HIDX-CELL @ b ! ;
 
-\ Pops symbols [n, SYM-N) before a scope restores SYM-N.
+\ Pops symbols [n, SYM-N) before a scope restores SYM-N, and forgets their
+\ generated words.
 : HIDX-SYMS-RETIRE {: keep:n :}
    HIDX-VALID @ 0= IF EXIT THEN
    SYM-N @ 1 -
    begin dup keep >= while
       dup HIDX-SYM-POP
+      0 over HT-GEN HIDX-CELL !
       1 -
    repeat drop ;
 

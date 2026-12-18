@@ -216,6 +216,7 @@ EXPORT CHECK:CHECKER-AUTH-PACKAGE-ACTIVE?
 EXPORT CHECK:CHECKER-AUTH-PACKAGE-MODE@
 EXPORT CHECK:CHECKER-COLON-SCAN
 EXPORT CHECK:CHECKER-PKG-SYM
+EXPORT CHECK:CHECKER-PKG-SYM?
 EXPORT CHECK:CHECKER-SYM-IDENTITY
 EXPORT CHECK:CHECKER-TYPE-MARK-COVERS?
 EXPORT CHECK:CHECKER-USING$
@@ -247,7 +248,7 @@ EXPORT CHECK:FRESH
 EXPORT CHECK:HIDDEN-PARAM?
 EXPORT CHECK:HIDDEN-SLOT@
 EXPORT CHECK:HIDX-ENSURE
-EXPORT CHECK:HIDX-GEN
+EXPORT CHECK:HIDX-VALID
 EXPORT CHECK:HOLD-WIDTHS
 EXPORT CHECK:IDX-HEAD!
 EXPORT CHECK:IDX-HEAD@
@@ -443,8 +444,8 @@ variable TF-PK-N   0 TF-PK-N !
 17 cells constant TF.OPAQUE-OFF
 \ TF.ENTRY: the family's type entry, its record index + 1; 0 when it has none.
 18 cells constant TF.ENTRY-OFF
-\ TF.AT-SYM: the checker symbol of the family's generated AT, 0 when it has none.
-19 cells constant TF.AT-SYM-OFF
+\ TF.AT-NAME: the name of the family's generated AT (GEN-NAME!), 0 when it has none.
+19 cells constant TF.AT-NAME-OFF
 \ TF.FILE: the require check's id of the file that declared the family, 0 for
 \ no file's; TF.SEAL: the seal in force when its source declared it, 0 for none.
 20 cells constant TF.FILE-OFF
@@ -475,7 +476,7 @@ variable TF-PK-N   0 TF-PK-N !
 : TF.TAILNEXT ( ^a -- ^a ) TF.TAILNEXT-OFF + ;
 : TF.OPAQUE ( ^a -- ^a ) TF.OPAQUE-OFF + ;
 : TF.ENTRY ( ^a -- ^a ) TF.ENTRY-OFF + ;
-: TF.AT-SYM ( ^a -- ^a ) TF.AT-SYM-OFF + ;
+: TF.AT-NAME ( ^a -- ^a ) TF.AT-NAME-OFF + ;
 : TF.FILE ( ^a -- ^a ) TF.FILE-OFF + ;
 : TF.SEAL ( ^a -- ^a ) TF.SEAL-OFF + ;
 : TF.BYTES ( ^a -- ^a ) TF.BYTES-OFF + ;
@@ -806,7 +807,7 @@ variable TFX-CUR              \ private bucket-walk cursor
    0 r TF.TAILNEXT !
    0 r TF.OPAQUE !
    0 r TF.ENTRY !
-   0 r TF.AT-SYM !
+   0 r TF.AT-NAME !
    REQUIRES:FILE@ r TF.FILE !
    REQUIRES:SEAL@ r TF.SEAL !
    id TFX-ADD                             \ the record's tail is written: it can be found now
@@ -823,7 +824,7 @@ NOMINAL-PROVIDER
 4 cells constant SV.SCH-START-OFF
 5 cells constant SV.SCH-COUNT-OFF
 6 cells constant SV.PAYCELLS-OFF
-7 cells constant SV.CTOR-SYM-OFF
+7 cells constant SV.CTOR-NAME-OFF
 8 cells constant SV.CTOR-PKG-OFF-AT
 9 cells constant SV.CTOR-PKG-U-OFF
 
@@ -836,7 +837,7 @@ NOMINAL-PROVIDER
 : SV.SCH-START ( ^a -- ^a ) SV.SCH-START-OFF + ;
 : SV.SCH-COUNT ( ^a -- ^a ) SV.SCH-COUNT-OFF + ;
 : SV.PAYCELLS ( ^a -- ^a ) SV.PAYCELLS-OFF + ;
-: SV.CTOR-SYM ( ^a -- ^a ) SV.CTOR-SYM-OFF + ;
+: SV.CTOR-NAME ( ^a -- ^a ) SV.CTOR-NAME-OFF + ;
 : SV.CTOR-PKG-OFF ( ^a -- ^a ) SV.CTOR-PKG-OFF-AT + ;
 : SV.CTOR-PKG-U ( ^a -- ^a ) SV.CTOR-PKG-U-OFF + ;
 
@@ -875,75 +876,11 @@ variable SUMV-N   0 SUMV-N !
 
 \ generated-constructor metadata. A PUBLIC family stores its derived
 \ constructor package name (interned offset+len) in every variant; a private
-\ family's stays zero. The checker symbol for each variant's generated word,
-\ public or private, lands in SV.CTOR-SYM. All three cells are integers /
-\ interned offsets, so the existing SUMV snapshot bake persists them verbatim.
+\ family's stays zero. The name of each variant's generated word, public or
+\ private, lands in SV.CTOR-NAME. All three cells are integers / interned
+\ offsets, so the existing SUMV snapshot bake persists them verbatim.
 : SUMV-CTOR-PKG$ ( n -- str ) {: id:n :}
    id SUMV-REC@ {: r:^ :}  r SV.CTOR-PKG-OFF @ r SV.CTOR-PKG-U @ TF-OFF$ ;
-: SUMV-CTOR-SYM@ ( n -- n ) SUMV-REC@ SV.CTOR-SYM @ ;
-
-\ --- constructor-symbol index (SVX). SUMV-FROM-CTOR-SYM runs on every resolved
-\ call token and answers no for almost all, so it must not walk the variant
-\ store. It answers the lowest variant id carrying the symbol; a symbol is
-\ written once per variant, so a per-symbol head that keeps its first writer
-\ reproduces it. Variant records leave only by SUMV-N rewinding, lowest id first,
-\ so a head at a retired record means the symbol has no record left and SVX-TRUNCATE
-\ needs no back-link. SVX-HI is the SUMV-N the index covers; every seam that
-\ moves SUMV-N moves it (SUMV-ADD, SVX-TRUNCATE, TFAM-RESET), so a difference
-\ catches a rewind outside those seams. SVX-GEN catches the shared mapping being
-\ dropped or re-laid out.
-
-variable SVX-GEN
-variable SVX-HI
-0 SVX-GEN !   0 SVX-HI !
-
-: SVX@ ( n -- n ) HT-SVX IDX-HEAD@ ;
-
-: SVX! ( n n -- ) HT-SVX IDX-HEAD! ;
-
-: SVX-STAMP ( -- ) SUMV-N @ SVX-HI ! ;
-
-: SVX-SYNC ( -- )
-   SUMV-N @ SVX-HI @ < IF 0 SVX-GEN ! THEN ;
-
-\ First writer wins, so the head stays the lowest id the SVX header promises
-\ even if two records ever carried one symbol.
-: SVX-LINK ( n n -- ) {: vid:n sym:n :}
-   sym 0= IF EXIT THEN
-   sym SVX@ 0 <> IF EXIT THEN
-   vid 1 + sym SVX! ;
-
-: SVX-BUILD ( -- )
-   HT-SVX IDX-HEADS-CLEAR
-   SUMV-N @ 0 ?do i dup SUMV-CTOR-SYM@ SVX-LINK loop
-   SVX-STAMP
-   HIDX-GEN @ SVX-GEN ! ;
-
-: SVX-ENSURE ( -- )
-   HIDX-ENSURE
-   SVX-SYNC
-   SVX-GEN @ HIDX-GEN @ <> IF SVX-BUILD THEN ;
-
-\ SVX-TRUNCATE ( n -- ) : called before SUMV-N rewinds to `newn`.
-\ An index at a stale generation has nothing to retire and no rewind left for
-\ SVX-SYNC to catch (SVX-GEN already forces SVX-BUILD), so its mark follows the
-\ store: a cache hit leaves the index stale where a cold load leaves it current,
-\ and both must end at the same SVX-HI.
-
-: SVX-TRUNCATE ( n -- ) {: newn:n :}
-   SVX-GEN @ HIDX-GEN @ <> IF newn SVX-HI ! EXIT THEN
-   SUMV-N @ newn ?do
-      i SUMV-CTOR-SYM@ {: sym:n :}
-      sym 0 <> IF
-         sym SVX@ i 1 + = IF 0 sym SVX! THEN
-      THEN
-   loop
-   newn SVX-HI ! ;
-
-: SUMV-CTOR-SYM! ( n n -- ) {: vid:n sym:n :}
-   SVX-ENSURE
-   sym vid SUMV-REC@ SV.CTOR-SYM !
-   vid sym SVX-LINK ;
 
 \ --- variant indexes (VNX, CPX). SUMV-FIND wants one tail in one family and the
 \ qualified constructor recognizer one tail under one constructor package;
@@ -1204,7 +1141,6 @@ private
    fam ns SUMV-FIND IF drop E-TFAM-DUP throw THEN drop   \ drop the id from FIND's (id-or-0 flag)
    SUMV-ENSURE
    VNX-ENSURE                             \ size the index before the slot is committed
-   SVX-SYNC                               \ catch an outside rewind before the stamp moves
    SUMV-N @ {: id:n :}
    ns TF-INTERN {: noff:n :}
    id 1 + SUMV-N !
@@ -1213,9 +1149,8 @@ private
    \ An empty schema range is start 0 count 0, as for TFAM-VAR-RANGE!.
    tag r SV.TAG !   sc 0= IF 0 ELSE ss THEN r SV.SCH-START !
    sc r SV.SCH-COUNT !   pc r SV.PAYCELLS !
-   0 r SV.CTOR-SYM !   0 r SV.CTOR-PKG-OFF !   0 r SV.CTOR-PKG-U !
+   0 r SV.CTOR-NAME !   0 r SV.CTOR-PKG-OFF !   0 r SV.CTOR-PKG-U !
    id VNX-PUSH   SUMV-N @ VNX-HI !
-   SVX-STAMP                              \ a new record has no constructor symbol, so no head
    TFM-EPOCH+
    id ;
 
@@ -1354,9 +1289,9 @@ private
 8 cells constant PF.BYTES-OFF
 9 cells constant PF.ALIGN-OFF
 10 cells constant PF.FLAGS-OFF
-\ PF.ACCESSOR-SYM: the checker symbol of the field's generated accessor, 0 when
-\ it has none.
-11 cells constant PF.ACCESSOR-SYM-OFF
+\ PF.ACCESSOR-NAME: the name of the field's generated accessor (GEN-NAME!), 0
+\ when it has none.
+11 cells constant PF.ACCESSOR-NAME-OFF
 
 12 cells constant PF-REC
 : PF.FAM ( ^a -- ^a ) PF.FAM-OFF + ;
@@ -1371,7 +1306,7 @@ private
 : PF.ALIGN ( ^a -- ^a ) PF.ALIGN-OFF + ;
 : PF.FLAGS ( ^a -- ^a ) PF.FLAGS-OFF + ;
 
-: PF.ACCESSOR-SYM ( ^a -- ^a ) PF.ACCESSOR-SYM-OFF + ;
+: PF.ACCESSOR-NAME ( ^a -- ^a ) PF.ACCESSOR-NAME-OFF + ;
 
 16 constant PF-CAP-INIT            \ holds the built-ins' fields (TF-CAP-INIT)
 variable PF-CAP-V   PF-CAP-INIT PF-CAP-V !
@@ -1533,6 +1468,204 @@ variable FVX-CAP     0 FVX-CAP !     \ PF-CAP the buckets were sized for
    pfn PF-N @ PF-SCRUB                    \ scrub the records this rewind retires
    pfn PF-N !
    commitn PF-COMMIT-N ! ;
+
+\ --- generated-word names (GNX). A family's AT, a field's accessor and a
+\ variant's constructor are named in their record as the type entry spells
+\ them: the cell holds 1 + the TF-STR offset of the visibility byte, folded
+\ package, a blank, folded tail and a blank, 0 for none; a name holds no blank.
+\ A generated word is its record's id * 4 + its kind.
+\ GNX answers a name's generated word. Its entries, a name cell and a generated
+\ word each, run in the order their names were interned, which is TF-STR's, so
+\ a pool rewind retires the newest entries. Its slots, an entry + 1 or 0, probe
+\ linearly at a power of two of at least twice the entries' room; removing the
+\ newest entry is exact, as no entry probed past its slot. A build swaps the
+\ entries as a store; the slots are rebuilt from them.
+
+1 constant GEN-AT
+2 constant GEN-FIELD
+3 constant GEN-VARIANT
+
+16 constant GNX-CAP-INIT                \ entries
+variable GNX-CAP-V   GNX-CAP-INIT GNX-CAP-V !
+create GNX-E-BOOT   GNX-CAP-INIT 2 * cells allot
+PERSISTED-TABLE-BASE GNX-E-P   GNX-E-BOOT GNX-E-P !
+variable GNX-N   0 GNX-N !
+variable GNX-SLOTS-V   GNX-CAP-INIT 2 * GNX-SLOTS-V !
+create GNX-B-BOOT   GNX-CAP-INIT 2 * cells allot
+PERSISTED-TABLE-BASE GNX-B-P   GNX-B-BOOT GNX-B-P !
+variable GNX-READY   0 GNX-READY !
+
+: GNX-ENTRY ( n -- ^n ) 2 * cells GNX-E-P @ + ;   \ the name cell, then the generated word
+: GNX-GEN@ ( n -- n ) GNX-ENTRY CELL + @ ;
+: GNX-SLOT ( n -- ^n ) cells GNX-B-P @ + ;
+
+: GEN-ID ( n -- n ) 2 rshift ;
+: GEN-KIND ( n -- n ) 3 and ;
+
+: GEN-CELL ( n -- ^n ) {: gw:n :}   \ the record cell that names generated word gw
+   gw GEN-ID {: id:n :}
+   gw GEN-KIND GEN-AT = IF id TF-REC@ TF.AT-NAME EXIT THEN
+   gw GEN-KIND GEN-FIELD = IF id PF-REC@ PF.ACCESSOR-NAME EXIT THEN
+   id SUMV-REC@ SV.CTOR-NAME ;
+
+: GEN-LIVE? ( n -- bool ) {: gw:n :}
+   gw GEN-ID {: id:n :}
+   gw GEN-KIND GEN-AT = IF id TFAM-N @ < EXIT THEN
+   gw GEN-KIND GEN-FIELD = IF id PF-N @ < EXIT THEN
+   id SUMV-N @ < ;
+
+: GEN-SPAN ( ^u8 -- n ) {: a:^ :}   \ the bytes before the next blank
+   0 BEGIN a over + c@ 32 <> WHILE 1 + REPEAT ;
+
+\ Name cell v's package, visibility and tail.
+: GEN-NAME$ ( n -- str n str ) {: v:n :}
+   TF-STR v + 1 - {: a:^ :}
+   a 1 + {: p:^ :}
+   p GEN-SPAN {: pu:n :}
+   p pu + 1 + {: t:^ :}
+   p pu >str  a c@  t t GEN-SPAN >str ;
+
+: GEN-COPY ( str ^u8 -- ) {: s:str d:^ :}   \ s folded at d
+   s STR:LEN 0 ?do s STR:DATA i + c@ STR:ASCII-LOWER >U8 d i + c! loop ;
+
+\ Interns a name and answers its name cell.
+: GEN-STORE ( str n str -- n ) {: p:str vis:n t:str :}
+   p STR:LEN t STR:LEN + 3 + {: u:n :}
+   u TF-STR-ENSURE                        \ grow first, then cache a stable base
+   TF-STR-U @ {: off:n :}
+   TF-STR off + {: d:^ :}
+   vis >U8 d c!
+   p d 1 + GEN-COPY
+   32 >U8 d p STR:LEN + 1 + c!
+   t d p STR:LEN + 2 + GEN-COPY
+   32 >U8 d u + 1 - c!
+   off u + TF-STR-U !
+   off 1 + ;
+
+: GEN-MATCH? ( n str n str -- bool ) {: v:n p:str vis:n t:str :}
+   v GEN-NAME$ {: sp:str svis:n st:str :}
+   svis vis = 0= IF RES-FALSE EXIT THEN
+   sp p STR:=CI 0= IF RES-FALSE EXIT THEN
+   st t STR:=CI ;
+
+: GNX-HASH ( str n str -- n ) {: p:str vis:n t:str :}
+   FNV:BASIS p VNX-FOLD  vis FNV:STEP  t VNX-FOLD
+   GNX-SLOTS-V @ 1 - and ;
+
+: GNX-OTHER? ( n n -- bool ) {: s:n e:n :}   \ slot content s is a slot entry e may probe past
+   s 0<>  s e 1 + <>  and ;
+
+\ The slot that holds entry e, or the empty slot where it goes.
+: GNX-PROBE ( n -- ^n ) {: e:n :}
+   e GNX-ENTRY @ GEN-NAME$ GNX-HASH
+   BEGIN dup GNX-SLOT @ e GNX-OTHER? WHILE 1 + GNX-SLOTS-V @ 1 - and REPEAT
+   GNX-SLOT ;
+
+: GNX-SLOT+ ( n -- ) {: e:n :} e 1 + e GNX-PROBE ! ;
+
+: GNX-BUILD ( -- )
+   GNX-B-P @ 0 GNX-SLOTS-V @ ARENA-CELLS-ZERO
+   GNX-N @ 0 ?do i GNX-SLOT+ loop
+   -1 GNX-READY ! ;
+
+: GNX-ENSURE ( -- ) GNX-READY @ 0= IF GNX-BUILD THEN ;
+
+: GNX-GROW ( -- )
+   GNX-CAP-V @ 2 * {: nc:n :}
+   GNX-E-P  GNX-CAP-V @ 2 * cells  nc 2 * cells  GROW
+   GNX-B-P  GNX-SLOTS-V @ cells  nc 2 * cells  GROW
+   nc GNX-CAP-V !   nc 2 * GNX-SLOTS-V !
+   0 GNX-READY ! ;
+
+: GNX-ADD ( n n -- ) {: v:n gw:n :}
+   GNX-N @ GNX-CAP-V @ >= IF GNX-GROW THEN
+   GNX-ENSURE
+   GNX-N @ {: e:n :}
+   v e GNX-ENTRY !   gw e GNX-ENTRY CELL + !
+   e 1 + GNX-N !
+   e GNX-SLOT+ ;
+
+\ Whether entry e is still its record's name and that name is p vis t.
+: GNX-NAMES? ( n str n str -- bool ) {: e:n p:str vis:n t:str :}
+   e GNX-ENTRY @ {: v:n :}
+   e GNX-GEN@ {: gw:n :}
+   gw GEN-LIVE? 0= IF RES-FALSE EXIT THEN
+   gw GEN-CELL @ v <> IF RES-FALSE EXIT THEN
+   v p vis t GEN-MATCH? ;
+
+\ The newest generated word named p vis t, 0 for none.
+: GEN-FIND ( str n str -- n ) {: p:str vis:n t:str :}
+   GNX-ENSURE
+   -1  p vis t GNX-HASH
+   BEGIN dup GNX-SLOT @ 0<> WHILE
+      dup GNX-SLOT @ 1 - {: e:n :}
+      e p vis t GNX-NAMES? IF swap e max swap THEN
+      1 + GNX-SLOTS-V @ 1 - and
+   REPEAT drop
+   dup 0 < IF drop 0 EXIT THEN
+   GNX-GEN@ ;
+
+\ The HT-GEN plane memoises a symbol's generated word: 0 not asked, 1 none,
+\ else the generated word + 2. An unbuilt symbol index holds no heads.
+: GEN-CLEAR ( -- ) HIDX-VALID @ IF HT-GEN IDX-HEADS-CLEAR THEN ;
+
+\ Names generated word gw p vis t: its record keeps the name, GNX finds it and
+\ a live symbol of that name answers it. A record renamed clears every memo.
+: GEN-NAME! ( str n str n -- ) {: p:str vis:n t:str gw:n :}
+   gw GEN-CELL {: c:^ :}
+   c @ 0<> IF
+      c @ p vis t GEN-MATCH? IF EXIT THEN
+      GEN-CLEAR
+   THEN
+   p vis t GEN-STORE {: v:n :}
+   v c !
+   v gw GNX-ADD
+   p vis t CHECKER-PKG-SYM? {: sym:n :}
+   sym 0<> IF gw 2 + sym HT-GEN IDX-HEAD! THEN ;
+
+: SYM-GEN ( n -- n ) {: sym:n :}   \ symbol -> generated word, 0 for none
+   HIDX-ENSURE
+   sym HT-GEN IDX-HEAD@ {: h:n :}
+   h 1 > IF h 2 - EXIT THEN
+   h 1 = IF 0 EXIT THEN
+   sym CHECKER-SYM-IDENTITY {: p:str t:str vis:n :}
+   p vis t GEN-FIND {: gw:n :}
+   gw 0= IF 1 ELSE gw 2 + THEN sym HT-GEN IDX-HEAD!
+   gw ;
+
+: GEN-SYM! ( n n -- ) {: sym:n gw:n :}   \ names gw by symbol sym's identity
+   sym CHECKER-SYM-IDENTITY {: p:str t:str vis:n :}
+   p vis t gw GEN-NAME! ;
+
+: GNX-RETIRES? ( n -- bool ) {: stru:n :}   \ the newest entry's name lies at or above stru
+   GNX-N @ 0= IF RES-FALSE EXIT THEN
+   GNX-N @ 1 - GNX-ENTRY @ 1 - stru >= ;
+
+\ Retires the entries whose names lie at or above pool offset stru, newest
+\ first, before the pool rewinds; a record one names loses its name.
+: GNX-RETIRE ( n -- ) {: stru:n :}
+   GNX-N @ {: n0:n :}
+   BEGIN stru GNX-RETIRES? WHILE
+      GNX-N @ 1 - {: e:n :}
+      e GNX-GEN@ {: gw:n :}
+      gw GEN-LIVE? IF
+         gw GEN-CELL @ e GNX-ENTRY @ = IF 0 gw GEN-CELL ! THEN
+      THEN
+      GNX-READY @ IF 0 e GNX-PROBE ! THEN
+      0 e GNX-ENTRY !   0 e GNX-ENTRY CELL + !
+      e GNX-N !
+   REPEAT
+   GNX-N @ n0 <> IF GEN-CLEAR THEN ;
+
+: SUMV-CTOR-SYM! ( n n -- ) {: vid:n sym:n :}
+   sym 0= IF EXIT THEN
+   sym  vid 4 * GEN-VARIANT +  GEN-SYM! ;
+
+\ Variant vid's constructor symbol, interned from its name; 0 for none.
+: SUMV-CTOR-SYM@ ( n -- n ) {: vid:n :}
+   vid SUMV-REC@ SV.CTOR-NAME @ {: v:n :}
+   v 0= IF 0 EXIT THEN
+   v GEN-NAME$ CHECKER-PKG-SYM ;
 
 \ --- family facts memo (TFM). A checked use of a family's type asks
 \ TFAM-CONCRETE-LINEAR?, which walks every variant, and certifying one
@@ -2526,79 +2659,31 @@ TFAM-SCH-ROW-ARITY-INSTALL
    noff r PF.NAME-OFF !   ns STR:LEN r PF.NAME-U !   sch r PF.SCH !
    slot r PF.SLOT !   cellsn r PF.CELLS !
    boff r PF.BYTE-OFF !   bytesn r PF.BYTES !
-   al r PF.ALIGN !   flags r PF.FLAGS !   0 r PF.ACCESSOR-SYM !
+   al r PF.ALIGN !   flags r PF.FLAGS !   0 r PF.ACCESSOR-NAME !
    id PF-LINK                       \ chain the record under its owner before publishing it
    id 1 + PF-N !
    TFM-EPOCH+ ;
 
 : PF-COMMIT ( -- ) WRITE-WINDOW-CK  PF-N @ PF-COMMIT-N !  TFM-EPOCH+ ;
 
-\ --- generic member symbols (MBX). A field record holds its generated accessor's
-\ symbol and a family record its AT's. A symbol's head is the record it was last
-\ written to, field id * 2 + 2 or family id * 2 + 1, and is believed only
-\ while that record is live and still holds the symbol: a retired record is out of
-\ range and a record added again starts with none, so a rewind unlinks nothing.
-
-variable MBX-GEN   0 MBX-GEN !
-
-: MBX-LINK ( n n -- ) {: head:n sym:n :}
-   head sym HT-MBX IDX-HEAD! ;
-
-: MBX-BUILD ( -- )
-   HT-MBX IDX-HEADS-CLEAR
-   PF-N @ 0 ?do
-      i PF-REC@ PF.ACCESSOR-SYM @ {: sym:n :}
-      sym 0 <> IF i 2 * 2 + sym MBX-LINK THEN
-   loop
-   TFAM-N @ 0 ?do
-      i TF-REC@ TF.AT-SYM @ {: sym:n :}
-      sym 0 <> IF i 2 * 1 + sym MBX-LINK THEN
-   loop
-   HIDX-GEN @ MBX-GEN ! ;
-
-: MBX-ENSURE ( -- )
-   HIDX-ENSURE
-   MBX-GEN @ HIDX-GEN @ <> IF MBX-BUILD THEN ;
-
-: FIELD-SYM! ( n n -- ) {: fid:n sym:n :}
-   sym 0= IF EXIT THEN
-   sym fid PF-REC@ PF.ACCESSOR-SYM !
-   MBX-ENSURE
-   fid 2 * 2 + sym MBX-LINK ;
-
-: AT-SYM! ( n n -- ) {: fam:n sym:n :}
-   sym 0= IF EXIT THEN
-   sym fam TF-REC@ TF.AT-SYM !
-   MBX-ENSURE
-   fam 2 * 1 + sym MBX-LINK ;
-
 \ Records SYM as the generated word of member SHAPE PARAM: a field's accessor
 \ (FIELD, SPAN, PARAM its field id) or a family's AT (INDEX, PARAM its id). Any
 \ other shape is no member.
 : MEMBER-SYM! ( n n n -- ) {: shape:n param:n sym:n :}
-   shape CHILD-ABI:FIELD =  shape CHILD-ABI:SPAN = or IF param sym FIELD-SYM! EXIT THEN
-   shape CHILD-ABI:INDEX = IF param sym AT-SYM! THEN ;
+   sym 0= IF EXIT THEN
+   shape CHILD-ABI:FIELD =  shape CHILD-ABI:SPAN = or IF sym param 4 * GEN-FIELD + GEN-SYM! EXIT THEN
+   shape CHILD-ABI:INDEX = IF sym param 4 * GEN-AT + GEN-SYM! THEN ;
 
 \ The shape and param of the member whose generated word is SYM; false for
 \ any other symbol.
 : SYM-MEMBER ( n -- n n bool ) {: sym:n :}
    sym 0 <= IF 0 0 RES-FALSE EXIT THEN
-   MBX-ENSURE
-   sym HT-MBX IDX-HEAD@ {: head:n :}
-   head 0= IF 0 0 RES-FALSE EXIT THEN
-   head 1 and 0 <> IF
-      head 2 / {: fam:n :}
-      fam TFAM-N @ < IF
-         fam TF-REC@ TF.AT-SYM @ sym = IF CHILD-ABI:INDEX fam RES-TRUE EXIT THEN
-      THEN
-      0 0 RES-FALSE EXIT
-   THEN
-   head 2 / 1 - {: fid:n :}
-   fid PF-N @ < IF
-      fid PF-REC@ PF.ACCESSOR-SYM @ sym = IF
-         fid PF-REC@ PF.FLAGS @ PF-FLAG-BUFFER = IF CHILD-ABI:SPAN ELSE CHILD-ABI:FIELD THEN
-         fid RES-TRUE EXIT
-      THEN
+   sym SYM-GEN {: gw:n :}
+   gw GEN-ID {: id:n :}
+   gw GEN-KIND GEN-AT = IF CHILD-ABI:INDEX id RES-TRUE EXIT THEN
+   gw GEN-KIND GEN-FIELD = IF
+      id PF-FLAGS@ PF-FLAG-BUFFER = IF CHILD-ABI:SPAN ELSE CHILD-ABI:FIELD THEN
+      id RES-TRUE EXIT
    THEN
    0 0 RES-FALSE ;
 
@@ -3101,7 +3186,7 @@ TFS-FAM-INSTALL
    loop ;
 
 : TFAM-RESET ( -- )
-   0 SVX-GEN !                           \ every variant record the index points at is going
+   0 GNX-RETIRE                          \ every generated name the pool holds is going
    0 TFX-READY !                         \ ... and every family record the tail index chains
    0 VNX-READY !                         \ ... and every record the variant tail index chains
    0 FVX-READY !                         \ ... and every record the field owner index chains
@@ -3110,25 +3195,25 @@ TFS-FAM-INSTALL
    0 TFAM-N @ TF-SCRUB   0 TF-STR-U @ TF-STR-SCRUB   0 TF-PK-N @ TF-PK-SCRUB
    0 SUMV-N @ SUMV-SCRUB   0 PF-N @ PF-SCRUB   0 LAY-N @ LAY-SCRUB   \ scrub the records it retires
    0 TFAM-N !   0 TF-STR-U !   0 TF-PK-N !
-   0 SUMV-N !   0 SVX-HI !   0 PF-N !   0 PF-COMMIT-N !   0 LAY-N !
+   0 SUMV-N !   0 PF-N !   0 PF-COMMIT-N !   0 LAY-N !
    -1 FIELD-FAM !  -1 LOAN-FIELD-FAM ! ;
 TFAM-RESET
 
 \ The registry rewind: every caller that puts the family and variant stores or
-\ the name pool back to an earlier mark goes through here. Four indexes chain
-\ records by id (TFAM-FIND-IN's tail index, SUMV-FROM-CTOR-SYM's symbol index,
-\ SUMV-FIND's and TF-CTOR-QUAL-FIND's variant indexes); a chained record whose id
-\ is out of range is found by the next lookup, which reads past the store.
+\ the name pool back to an earlier mark goes through here. Three indexes chain
+\ records by id (TFAM-FIND-IN's tail index, SUMV-FIND's and TF-CTOR-QUAL-FIND's
+\ variant indexes) and GNX the generated names in the pool; a chained record whose
+\ id is out of range is found by the next lookup, which reads past the store.
 \ So records are unchained before the counters move.
 \ The retired family, variant, param-kind and layout records and pool bytes are
 \ scrubbed to zero, as PF-SCRUB does for field records, after the indexes pop: the
-\ pops read the tail links and constructor symbols the scrub clears.
+\ pops read the tail links and generated names the scrub clears.
 \ Product-field records and schema nodes have marks of their own, which a caller
 \ that owns them rewinds (field records after this, through PF-REWIND).
 : TFAM-REWIND ( n n n n n -- ) {: tfamn:n stru:n pkn:n sumvn:n layn:n :}
    tfamn TFAM-N @ ENTRIES-RETIRED
    tfamn TFX-RETIRE                      \ unchain the records before their ids go out of range
-   sumvn SVX-TRUNCATE                    \ and the constructor heads those records own
+   stru GNX-RETIRE                       \ and the generated names past the pool's mark
    sumvn VNX-RETIRE                      \ and the tail chains
    tfamn TFAM-N @ TF-SCRUB               \ then scrub the records this rewind retires
    sumvn SUMV-N @ SUMV-SCRUB
@@ -3603,15 +3688,16 @@ create ET-CH 8 allot
    s" tfam: type entry of a bad schema node" EXIT-STATUS:INTERNAL die ;
 
 
-: ET-SYM ( n -- ) {: sym:n :}
-   sym 0= IF s" " ET-NAME EXIT THEN
-   sym CHECKER-SYM-IDENTITY {: p:str t:str vis:n :}
+\ Name cell v as `vis pkg tail`, `-` for none.
+: ET-GEN ( n -- ) {: v:n :}
+   v 0= IF s" " ET-NAME EXIT THEN
+   v GEN-NAME$ {: p:str vis:n t:str :}
    vis ET-NUM  p ET-NAME  t ET-NAME ;
 
 
 : ET-VARIANT ( n -- ) {: v:n :}
    v SUMV-NAME$ ET-NAME  v SUMV-TAG@ ET-NUM  v SUMV-RAW-PAYCELLS@ ET-NUM
-   v SUMV-CTOR-PKG$ ET-NAME  v SUMV-CTOR-SYM@ ET-SYM
+   v SUMV-CTOR-PKG$ ET-NAME  v SUMV-REC@ SV.CTOR-NAME @ ET-GEN
    v SUMV-SCH-COUNT@ ET-NUM
    v SUMV-SCH-COUNT@ 0 ?do v SUMV-SCH-START@ i + SCHEMA-ROOT@ ET-NODE loop ;
 
@@ -3621,7 +3707,7 @@ create ET-CH 8 allot
    f PF-VAR@ dup PF-NO-VARIANT = IF ELSE vstart - THEN ET-NUM
    f PF-SLOT@ ET-NUM  f PF-CELLS@ ET-NUM  f PF-BYTE-OFF@ ET-NUM
    f PF-BYTES@ ET-NUM  f PF-ALIGN@ ET-NUM  f PF-FLAGS@ ET-NUM
-   f PF-REC@ PF.ACCESSOR-SYM @ ET-SYM
+   f PF-REC@ PF.ACCESSOR-NAME @ ET-GEN
    f PF-SCH@ SCHEMA-ROOT@ ET-NODE ;
 
 
@@ -3640,7 +3726,7 @@ create ET-CH 8 allot
    id TFAM-ARITY@ 0 ?do id i TFAM-PK@ ET-NUM loop
    id TFAM-LAYOUT-POLICY@ ET-NUM
    id TFAM-DERIVE@ ET-NUM  id TF-REC@ TF.OPAQUE @ ET-NUM
-   id TF-REC@ TF.AT-SYM @ ET-SYM
+   id TF-REC@ TF.AT-NAME @ ET-GEN
    ED-N @ ET-NUM
    ED-N @ 0 ?do ED-BUF @ i cells + @ ET-FAM loop
    id TFAM-VAR-COUNT@ ET-NUM
@@ -3758,13 +3844,14 @@ PTR-VARIABLE ER-P   variable ER-U          \ the rest of the text being read
    mark ES-ROOTS k lent SCHEMA-ROW-LENT ;
 
 
-: ER-SYM ( -- n )
+\ A generated word's name: package, visibility, tail, and false for `-`.
+: ER-GEN ( -- str n str bool )
    ER-TOKEN {: s:str :}
-   s STR:LEN 1 = IF s STR:DATA c@ 45 = IF 0 EXIT THEN THEN
+   s STR:LEN 1 = IF s STR:DATA c@ 45 = IF s 0 s RES-FALSE EXIT THEN THEN
    s ER-INT {: vis:n :}
    ER-NAME$ {: p:str :}
    ER-TOKEN {: t:str :}
-   p vis t CHECKER-PKG-SYM ;
+   p vis t RES-TRUE ;
 
 
 \ Reads one variant of family id.
@@ -3773,14 +3860,14 @@ PTR-VARIABLE ER-P   variable ER-U          \ the rest of the text being read
    ER-NUM {: tag:n :}
    ER-NUM {: pc:n :}
    ER-NAME$ {: cs:str :}
-   ER-SYM {: sym:n :}
+   ER-GEN {: gp:str gvis:n gt:str named:bool :}
    ER-NUM {: k:n :}
    ES-N @ {: mark:n :}
    k 0 ?do ER-NODE ES-PUSH loop
    mark ES-ROOTS {: ss:n :}
    id ns tag ss k pc SUMV-ADD {: v:n :}
    cs STR:LEN 0 <> IF v cs TF-INTERN cs STR:LEN SUMV-CTOR-PKG! THEN
-   sym 0 <> IF v sym SUMV-CTOR-SYM! THEN ;
+   named IF gp gvis gt  v 4 * GEN-VARIANT +  GEN-NAME! THEN ;
 
 
 : ER-FIELD ( n n -- ) {: id:n vstart:n :}
@@ -3793,11 +3880,11 @@ PTR-VARIABLE ER-P   variable ER-U          \ the rest of the text being read
    ER-NUM {: nb:n :}
    ER-NUM {: al:n :}
    ER-NUM {: flags:n :}
-   ER-SYM {: sym:n :}
+   ER-GEN {: gp:str gvis:n gt:str named:bool :}
    ER-NODE SCHEMA-FIELD-ROOT {: root:n :}
    PF-N @ {: fid:n :}
    id var ns root slot nc boff nb al flags PF-ADD
-   fid sym FIELD-SYM! ;
+   named IF gp gvis gt  fid 4 * GEN-FIELD +  GEN-NAME! THEN ;
 
 
 \ The family's declaration and its scalar records, before the families it names.
@@ -3815,7 +3902,8 @@ PTR-VARIABLE ER-P   variable ER-U          \ the rest of the text being read
    ER-NUM {: opq:n :}
    drv id TF-REC@ TF.DERIVE !
    opq id TF-REC@ TF.OPAQUE !
-   id ER-SYM AT-SYM!
+   ER-GEN {: gp:str gvis:n gt:str named:bool :}
+   named IF gp gvis gt  id 4 * GEN-AT +  GEN-NAME! THEN
    id ;
 
 
@@ -5228,9 +5316,9 @@ TFAM-BARE-MASK-INSTALL
 
 : SUMV-FROM-CTOR-SYM ( n -- n bool ) {: sym:n :}   \ constructor word symbol -> variant id
    sym 0 <= IF 0 RES-FALSE EXIT THEN
-   SVX-ENSURE
-   sym SVX@ dup 0= IF RES-FALSE EXIT THEN          \ 0 head = no variant with this symbol
-   1 - RES-TRUE ;
+   sym SYM-GEN {: gw:n :}
+   gw GEN-KIND GEN-VARIANT = 0= IF 0 RES-FALSE EXIT THEN
+   gw GEN-ID RES-TRUE ;
 
 \ A product's two generated variants are make then unmake, the order sumtype.f
 \ TDECL-PROD-PLAN generates their words in.
@@ -5532,6 +5620,9 @@ FVX-L-P FVX-LCAP CELL TABLE+
 FVX-READY 0 CELL-ENTRY+
 FVX-HI 0 CELL-ENTRY+
 FVX-CAP 0 CELL-ENTRY+
+GNX-E-P GNX-CAP-V 2 cells GNX-N STORE+
+GNX-B-P GNX-SLOTS-V CELL TABLE+
+GNX-READY 0 CELL-ENTRY+
 LAY-A-P LAY-CAP-V LAY-REC LAY-N STORE+
 ;package
 
