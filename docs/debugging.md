@@ -127,14 +127,16 @@ all.
 Each word takes the target as an xt, which must be an instruction-aligned entry
 in the live compiled code region; engine-text primitives are rejected.
 
-**Direct-call continuation breakpoints (Linux AArch64).** In a single-threaded
+**Direct-call continuation breakpoints (Linux AArch64 and x86-64).** In a single-threaded
 debug session, `offset ' CALLER ' CALLEE BP-CONT+` arms one hit at the
 instruction after the direct call and returns its PC. The offset is the
 call instruction's byte offset from the caller's execution token; obtain it
 from `code-dump`. The actual instruction must call the named callee (its
 execution token or direct body). Inlined calls, tail calls, indirect calls through execution tokens, and
 conflicting breakpoints are rejected. The breakpoint is set from the named
-caller’s instruction, never inferred from a callee entry’s LR. The first execution of that
+caller’s instruction, never inferred from a callee entry’s LR. On x86-64,
+the decoder walks the caller to the instruction boundary before interpreting
+a signed rel32; an opcode byte inside an operand is not a call. The first execution of that
 continuation consumes the observation; a recursive call through the same site
 can consume it before the outer frame. A branch that joins at the same PC
 also triggers the breakpoint, even if the call was not taken. The debugger
@@ -143,9 +145,11 @@ does not claim dynamic return ancestry. Cancel an unhit observation with
 
 Match the returned PC against the first value in a `habu-bp:` record.
 Continuation hits add `habu-bp-cont:` before the usual data-stack dump: Linux
-thread ID, interrupted native SP, then x9 through x15, as fixed-width hex
-lines. These are raw registers, not seven typed results; interpret only the
-registers defined by the callee's calling convention. This observes a live
+thread ID and interrupted native SP as fixed-width hex lines. On AArch64 the
+record continues with x9 through x15. These are raw registers, not seven
+typed results; interpret only those defined by the callee’s calling
+convention. On x86-64 the result is in the following Habu data-stack dump,
+and no link-register line is emitted for the continuation. This observes a live
 Habu test image, not the correctness of a separately built stripped binary.
 
 **External breakpoints.** For a word with a register body, its `bin/hb.map`

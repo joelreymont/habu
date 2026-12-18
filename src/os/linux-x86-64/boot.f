@@ -331,6 +331,7 @@ private
 24 constant BP-CTRL                     \ skip << 1 | persistent
 
 : BP-HEAD$ ( -- str ) S\" habu-bp:\n" ;
+: BP-CONT$ ( -- str ) S\" habu-bp-cont:\n" ;
 : BP-LR$ ( -- str ) S\" habu-bp-lr:\n" ;
 : BP-STACK$ ( -- str ) S\" habu-bp-stack:\n" ;
 : BP-WATCH$ ( -- str ) S\" habu-bp-watch:\n" ;
@@ -370,6 +371,11 @@ private
    lr BP-LR$ STR:LEN BP-LINE,
    X64ASM:RCX X64ASM:RBX X64ASM:RSP UC-GREG X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-MOV-RM
    X64ASM:RAX X64ASM:RCX X64ASM:MEM-AT X64CODE:ASM-SINK X64ASM:ENC-MOV-RM  BP-HEX, ;
+
+: BP-PRINT-CONT, ( label -- ) {: cont:label :}
+   cont BP-CONT$ STR:LEN BP-LINE,
+   NR-GETTID SYS, BP-HEX,
+   RAX RBX RSP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM BP-HEX, ;
 
 \ The data stack from its base, r15, up to the saved stack pointer.
 : BP-PRINT-STACK, ( label -- ) {: head:label :}
@@ -425,6 +431,7 @@ private
 : BP-HANDLER, ( label label -- ) {: at:label crash:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: resume:label head:label lr:label stack:label watch:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: cont:label normal:label stack-dump:label :}
    X64CODE:LBL {: end:label :}
    s" (BP-HANDLER)" at LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    at X64CODE:LBL,
@@ -435,9 +442,18 @@ private
    crash BP-SCAN,
    RAX R12 BP-HITS MEM-OFF ASM-SINK ENC-MOV-RM  RAX ASM-SINK ENC-INC
    RAX R12 BP-HITS MEM-OFF ASM-SINK ENC-MOV-MR
-   RCX R12 BP-CTRL MEM-OFF ASM-SINK ENC-MOV-RM  RCX 1 >IMM8 ASM-SINK ENC-SHR-RI8
+   RCX R12 BP-CTRL MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX 2 >IMM32 ASM-SINK ENC-CMP-RI32 C-NE normal JCC,
+   head BP-HEAD$ STR:LEN BP-LINE,
+   RAX R14 ASM-SINK ENC-MOV-RR BP-HEX,
+   cont BP-PRINT-CONT,
+   R15 R13 STACK-ABI:BASE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   stack-dump JMP,
+   normal X64CODE:LBL,
+   RCX 1 >IMM8 ASM-SINK ENC-SHR-RI8
    RAX RCX ASM-SINK ENC-CMP-RR  C-BE resume JCC,      \ hits <= skip: silent
    head lr BP-PRINT-HIT,
+   stack-dump X64CODE:LBL,
    stack BP-PRINT-STACK,
    watch BP-PRINT-WATCH,
    resume X64CODE:LBL,
@@ -445,6 +461,7 @@ private
    X64CODE:RET,
    end X64CODE:LBL,
    head BP-HEAD$ X64CODE:DATA-AFTER  lr BP-LR$ X64CODE:DATA-AFTER
+   cont BP-CONT$ X64CODE:DATA-AFTER
    stack BP-STACK$ X64CODE:DATA-AFTER  watch BP-WATCH$ X64CODE:DATA-AFTER
    X64CODE:DATA-AFTER, ;
 

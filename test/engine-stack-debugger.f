@@ -91,8 +91,8 @@ package STACK-LIFECYCLE-TEST
    OUT OUTLEN @ >str s" 42" STR:CONTAINS? TTRUE
    OUT OUTLEN @ >str s" 10" STR:CONTAINS? TTRUE
    DEBUGGER-HITS 2 T=
-   s" persistent breakpoint on a leaf that opens with a loop fires once per call" T-LABEL
-   s" require src/habu/debug.f package PBP : DOWN ( n -- n ) BEGIN dup 0 > WHILE 1- REPEAT ; keep-call ' DOWN DEBUG:BP* : GO ( -- ) 3 DOWN . 2 DOWN . ; GO ;package"
+   s" persistent entry breakpoint fires once per call when loop backedges stay inside" T-LABEL
+   s" require src/habu/debug.f package PBP : BEFORE ( n -- n ) ; keep-call : DOWN ( n -- n ) BEFORE BEGIN dup 0 > WHILE 1- REPEAT ; keep-call ' DOWN DEBUG:BP* : GO ( -- ) 3 DOWN . 2 DOWN . ; GO ;package"
    CHILD-RC 0 T=
    OUT OUTLEN @ >str S\" 0\n0\n" T$=
    DEBUGGER-HITS 2 T=
@@ -136,6 +136,45 @@ package STACK-LIFECYCLE-TEST
    ERR off 32 + + c@ 48 T=
    ERR off 34 + + 16 >str x9 T$= ;
 
+: EXPECT-X86-CONT ( str -- ) {: result:str :}
+   CONT-PAYLOAD {: off:n :}
+   off 0 >= TTRUE
+   off 0< if exit then
+   S\" habu-bp-stack:\n" {: marker:str :}
+   off 34 + marker STR:LEN + 17 + ERRLEN @ <= TTRUE
+   off 34 + marker STR:LEN + 17 + ERRLEN @ > if exit then
+   2 0 ?do
+      ERR off i 17 * + + {: line:^ :}
+      line 16 + c@ 10 T=
+      line 16 >str s" 0000000000000000" STR:= 0= TTRUE
+      16 0 ?do
+         line i + c@ {: c:n :}
+         c 48 >= c 57 <= and c 97 >= c 102 <= and or TTRUE
+      loop
+   loop
+   ERR off 34 + + marker STR:LEN >str marker T$=
+   ERR off 34 + marker STR:LEN + + 16 >str result T$= ;
+
+: X86-CONT-BOUNDARIES ( -- )
+   HB-TARGET-X86-64? HB-TARGET-LINUX? and if
+      s" x86 direct continuation sees the actual return value on the data stack" T-LABEL
+      s" : TARGET ( n -- n ) 17 + ; keep-call : CALLER ( n -- n ) TARGET 2 * ; keep-call 9 ' CALLER ' TARGET DEBUG:BP-CONT+ drop 2 CALLER . 3 CALLER ."
+      CHILD-RC 0 T=
+      OUT OUTLEN @ >str S\" 38\n40\n" T$=
+      DEBUGGER-HITS 1 T=
+      s" 0000000000000013" EXPECT-X86-CONT
+      s" x86 caught throw bypasses the continuation and lets the caller cancel it" T-LABEL
+      s" : TARGET ( n -- n ) dup 0< if drop 17 throw then 17 + ; keep-call : CALLER ( n -- n ) TARGET 2 * ; keep-call : BAD ( -- ) -1 CALLER drop ; 9 ' CALLER ' TARGET DEBUG:BP-CONT+ ' BAD catch . DEBUG:BP-CONT- 2 CALLER ."
+      CHILD-RC 0 T=
+      OUT OUTLEN @ >str S\" 17\n38\n" T$=
+      DEBUGGER-HITS 0 T=
+      s" x86 operand byte is rejected without leaving an armed breakpoint" T-LABEL
+      s" : TARGET ( n -- n ) 17 + ; keep-call : CALLER ( n -- n ) TARGET 2 * ; keep-call : BAD ( -- ) 10 ['] CALLER ['] TARGET DEBUG:BP-CONT+ drop ; ' BAD catch . 2 CALLER ."
+      CHILD-RC 0 T=
+      OUT OUTLEN @ >str S\" -9300\n38\n" T$=
+      DEBUGGER-HITS 0 T=
+   then ;
+
 : CONT-BOUNDARIES ( -- )
    HB-TARGET-ARM64? HB-TARGET-LINUX? and if
       s" direct native continuation observes the result before the next instruction" T-LABEL
@@ -173,7 +212,7 @@ package STACK-LIFECYCLE-TEST
 
 public
 : DEBUGGER-RUN ( -- )
-   T-RESET DEBUGGER-BOUNDARIES PERSISTENT-BOUNDARIES CONT-BOUNDARIES T-REPORT ;
+   T-RESET DEBUGGER-BOUNDARIES PERSISTENT-BOUNDARIES CONT-BOUNDARIES X86-CONT-BOUNDARIES T-REPORT ;
 
 ;package
 

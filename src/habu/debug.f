@@ -413,22 +413,49 @@ HB-TARGET-X86-64? [if]
       then
    loop ;
 
-HB-TARGET-ARM64? HB-TARGET-LINUX? and [if]
-\ A caller-relative direct BL followed by a complete instruction in the
-\ caller's code, not a dictionary trailer, padding outside it or a tail call.
+HB-TARGET-LINUX? [if]
+HB-TARGET-ARM64? [if]
+4 constant CALL-BYTES
+: CALL-TARGET ( n -- n ) {: at:n :}
+   at CALL-BYTES CODE-BYTES:AT STR:DATA LE:U32@ {: ins:n :}
+   ins $FC000000 and $94000000 <> if E-BP-TARGET throw then
+   at ins 0 26 DELTA + ;
+[then]
+HB-TARGET-X86-64? [if]
+5 constant CALL-BYTES
+: CALL-TARGET ( n -- n ) {: at:n :}
+   at CALL-BYTES CODE-BYTES:AT STR:DATA {: bytes:^ :}
+   bytes c@ $E8 <> if E-BP-TARGET throw then
+   at CALL-BYTES + bytes 1+ LE:S32@ + ;
+[then]
+
+HB-TARGET-X86-64? [if]
+\ An E8 byte inside an immediate is not a call. Walk the caller's decoded
+\ instruction boundaries to the requested site; unknown bytes fail closed.
+: CALL-BOUNDARY? ( n n n -- bool ) {: start:n stop:n end:n :}
+   start begin dup stop < while
+      {: here:n :}
+      here end here - CODE-BYTES:AT X64DIS:SPAN drop here +
+   repeat stop = ;
+[then]
+HB-TARGET-ARM64? [if]
+: CALL-BOUNDARY? ( n n n -- bool ) 2drop drop true ;
+[then]
+
+\ A caller-relative direct call and its continuation, inside the same live
+\ compiled word. A continuation is not proof of a dynamic return.
 : CONT-SITE ( n n n -- n ) {: off:n caller:n callee:n :}
    off 0< off ALIGNED? 0= or if E-BP-TARGET throw then
    ndict@ 0 ?do
       i XREF-REC {: rec:^ :}
       rec XREF-START caller = if
-         rec XREF-CODE-BYTES 8 - off < if E-BP-TARGET throw then
+         rec XREF-CODE-BYTES CALL-BYTES 4 + - off < if E-BP-TARGET throw then
          caller off + {: at:n :}
-         at 4 CODE-BYTES:AT STR:DATA LE:U32@ {: ins:n :}
-         ins $FC000000 and $94000000 <> if E-BP-TARGET throw then
-         at ins 0 26 DELTA + {: target:n :}
-         target callee <> target callee BODY drop <> and if E-BP-TARGET throw then
-         at 4 + {: next:n :}
+         at CALL-BYTES + {: next:n :}
          at dbase@ DICT-SIZE + < next cp@ 4 - > or if E-BP-TARGET throw then
+         caller at caller rec XREF-CODE-BYTES + CALL-BOUNDARY? 0= if E-BP-TARGET throw then
+         at CALL-TARGET {: target:n :}
+         target callee <> target callee BODY drop <> and if E-BP-TARGET throw then
          next unloop exit
       then
    loop E-BP-TARGET throw ;
@@ -445,7 +472,7 @@ HB-TARGET-ARM64? HB-TARGET-LINUX? and [if]
 
 public
 
-HB-TARGET-ARM64? HB-TARGET-LINUX? and [if]
+HB-TARGET-LINUX? [if]
 \ Arms one hit on the specified direct call's next instruction. Returns
 \ the exact stop PC for matching against habu-bp:. Single-thread debugging
 \ only (as for BP+). A recursive call at the same site stops at the first
