@@ -166,6 +166,18 @@ public
       s" change the mode of" s ERRNO E-FS-IO CANNOT-STOP
    then ;
 
+private
+: DIR-MODE? ( str n -- bool ) {: s:str mode:n :}
+   s SYMLINK? if false exit then
+   s DIR? if s mode CHMOD-MODE then
+   true ;
+
+public
+\ Each directory of the tree at the path, the path included, takes mode n; a
+\ symlink is not followed. A throw sets FS:ERRNO.
+: CHMOD-DIRS ( str n -- ) {: s:str mode:n :}
+   s [: mode DIR-MODE? ;] [: drop ;] WALK-FILES-IF ;
+
 \ A throw sets FS:ERRNO.
 : CHMOD-X ( str -- ) {: s:str :}
    s STAT-MODE MODE-PERM and MODE-EXEC or {: mode :}

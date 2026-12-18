@@ -9,7 +9,8 @@
 \ install can leave, and BOTH runs two installs at once. A is no jj workspace
 \ and holds a REVISION, which its installed tree keeps; that tree also holds
 \ this checkout's language card and forth.md byte for byte, and not the test/
-\ that A holds.
+\ that A holds. An installed tree takes no write, and a later install still
+\ sweeps it.
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/fd.f
@@ -199,6 +200,7 @@ variable TREES-N
    KEPT$ FS:DIR? TTRUE ;
 
 : SWEPT ( -- )
+   s" a later install sweeps a read-only tree" T-LABEL
    TREE-B$ INSTALL
    KEPT$ FS:TRY-LSTAT TFALSE ;
 
@@ -336,17 +338,42 @@ variable TREES-N
    LINK$ s" test" PATH FS:JOIN-PATH {: u:n :}
    PATH u >str FS:TRY-LSTAT TFALSE ;
 
-public
+: DENIED ( [ -- ] -- )
+   catch FS:ERRNO {: code:n cause:n :}
+   code E-FS-OPEN T=  cause FS:EACCES T= ;
 
-: RUN ( -- )
-   T-RESET SETUP
+\ The appends write nothing, so a file that took one is unchanged.
+: READ-ONLY ( -- )
+   s" an installed tree takes no new file" T-LABEL
+   LINK$ s" bin/new" TO FS:JOIN-PATH TO-U !
+   [: TO$ s" x" FS:WRITE-ALL ;] DENIED
+   s" an installed engine does not open for writing" T-LABEL
+   LINK$ s" bin/hb" TO FS:JOIN-PATH TO-U !
+   [: TO$ s" " FS:APPEND-FILE ;] DENIED
+   s" an installed source does not open for writing" T-LABEL
+   LINK$ s" src/install-race-x.f" TO FS:JOIN-PATH TO-U !
+   [: TO$ s" " FS:APPEND-FILE ;] DENIED ;
+
+\ Gives the installed trees' directories the owner's write back, so the exit
+\ cleanup removes the scratch root.
+: THAW ( -- )
+   TREES$ FS:DIR? if TREES$ 493 FS:CHMOD-DIRS then ;
+
+: CASES ( -- )
    s" a release installs into an empty HOME" T-LABEL
    TREE-A$ INSTALL
    LAID-OUT
    REVISION-KEPT
    DOCS-KEPT
    NO-TEST
-   IN-FLIGHT FRESH DEAD BOTH
+   READ-ONLY
+   IN-FLIGHT FRESH DEAD BOTH ;
+
+public
+
+: RUN ( -- )
+   T-RESET SETUP
+   [: CASES ;] [: THAW ;] finally
    T-REPORT ;
 
 ;package

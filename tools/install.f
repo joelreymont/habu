@@ -8,6 +8,9 @@
 \ repositories import, such as src/lib/browser/chrome.mjs, lives in src/),
 \ into a new tree in $HOME/.local/lib/habu-trees, then renames a
 \ fresh link, habu.next, over $HOME/.local/lib/habu to name it.
+\ The new tree is left read-only, its directories and bin/hb 0555 and its other
+\ files 0444, because nothing changes it after its install and a stray write by
+\ its own user would break every hb that runs from it.
 \ The new tree is synced to disk before the link moves and the link's directory
 \ after, so a crash leaves the link naming the old tree or the new one, whole.
 \ An hb whose working directory is no Habu tree reads the tree its executable's
@@ -58,6 +61,9 @@ create TO PATH-CAP allot            variable TO-U
 create FROM PATH-CAP allot          variable FROM-U
 create JJ PATH-CAP allot            variable JJ-U
 create MSG 64 allot
+
+365 constant MODE-0555
+292 constant MODE-0444
 
 : LIB$ ( -- str ) LIB LIB-U @ >str ;
 : LIB-TREES$ ( -- str ) LIB-TREES LIB-TREES-U @ >str ;
@@ -136,6 +142,9 @@ create MSG 64 allot
    LIB-TREES$ s ENTRY FS:JOIN-PATH ENTRY-U !
    ENTRY$ LINK$ FS:SAMEFILE if exit then
    ENTRY$ RUN? if exit then
+   \ A read-only directory's entries cannot be removed: each directory of a swept
+   \ tree takes the owner's write first, never through a symlink.
+   ENTRY$ PLAIN-DIR? if ENTRY$ 493 FS:CHMOD-DIRS then
    ENTRY$ FS:REMOVE-TREE ;
 
 : SWEEP ( -- )
@@ -236,20 +245,32 @@ create MSG 64 allot
    [: id RECORD-WHY ;] [: id VEC:DELETE ;] finally ;
 
 
+\ 0555 keeps read and search, so the walk still lists a directory it has made
+\ read-only.
+: FREEZE? ( str -- bool ) {: s:str :}
+   s FS:DIR? if s MODE-0555 FS:CHMOD-MODE then
+   true ;
+
+: FREEZE-FILE ( str -- ) MODE-0444 FS:CHMOD-MODE ;
+
+: FREEZE ( -- )
+   TREE$ [: FREEZE? ;] [: FREEZE-FILE ;] FS:WALK-FILES-IF
+   s" bin/hb" TO! TO$ MODE-0555 FS:CHMOD-MODE ;
+
 \ The answer FS:MKTEMP-DIR-IN gives is transient, so TREE copies it.
 : BUILD ( -- )
    LIB-TREES$ s" tree" FS:MKTEMP-DIR-IN {: dir:str :}
    dir STR:DATA TREE dir STR:LEN BYTE-COPY dir STR:LEN TREE-U !
 
-   TREE$ 493 FS:CHMOD-MODE              \ 0755
    s" src" CARRY-TREE  s" tools" CARRY-TREE
    s" docs" TO! TO$ FS:MAKE-DIRS
    s" docs/forth-card.md" FROM! FROM$ CARRY
    s" docs/forth.md" FROM! FROM$ CARRY
    s" bin" TO! TO$ FS:MAKE-DIRS
    s" bin/hb.map" FROM! FROM$ CARRY
-   s" bin/hb" FROM! FROM$ CARRY  TO$ FS:CHMOD-X
-   RECORD ;
+   s" bin/hb" FROM! FROM$ CARRY
+   RECORD
+   FREEZE ;
 
 : PUBLISH ( -- )
    TREE$ LIB-U @ BELOW NEXT$ FS:MAKE-SYMLINK
