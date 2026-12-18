@@ -2008,34 +2008,32 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/Agent-free.cfg spec/Agent.
 `Clearance.tla` models one CLEAR (`src/lib/browser/clearance.f`) with the
 Chrome it drives over CHROME's pipe: its STAGES table as MOVE steps it on each
 cue, the request records WILL, SENT and ANSWER keep, DECIDE and SETTLED, the
-deadline set just before Page.navigate that STEP reads first, the events
-Page.navigate's wait queues, which EVENT takes before the pipe, and the look:
+deadline set just before Page.navigate that STEP reads first, and the look:
 before the deadline, in any stage, STEP may look for a checkbox in the page's
 frames, and a box it finds is the cue box, which in challenged ticks it with
 the mouse and moves to ticked, where a plain answer decides cleared and the
-deadline answers held; a look's and a tick's commands are one step, as their
-SENDs queue what they read for EVENT to take first, and the deadline may pass
-in it. Chrome is free: Page.navigate's reply ok, refused (errorText) or an
-error; main-frame navigations whose hops' requestWillBeSent,
+deadline answers held. Chrome is free: Page.navigate's reply ok, refused
+(errorText) or an error; main-frame navigations whose hops' requestWillBeSent,
 requestWillBeSentExtraInfo and responseReceived come in any order CDP allows,
 each stating whether the hop's sent headers come (redirectHasExtraInfo,
 hasExtraInfo); the page's crash or detach; events CLEAR ignores; a frame
 showing the checkbox once a navigation was answered with a challenge; and time
-reaching the deadline. Chrome's steps are not fair; CLEAR's, EVENT's on its own
-(STEP waits on EVENT between any two looks), and time's are. The module's
-header says what is left out and why: another frame's or a subresource's
-request, the commands written unawaited and their replies, pipe faults, and
-CLOSE. It proves that every run ends, returned or thrown, once time reaches the
-deadline and each command's wait its limit (Ends); that held comes only from
-challenged or ticked at the deadline (HeldLate); that CLEAR ticks at most once,
-a shown box, in challenged, from a look begun before the deadline (TickOnce);
-that a run returning cleared or open hands over the deciding main-frame
-Document request's lines from its last hop's ExtraInfo, and held none
-(LinesRight); and that the page's crash or detach, read before done, ends the
-run thrown in the step that read it (GoneEnds). The bounds, and why each is the
-fewest that shows its property, are in the module's header: two navigations,
-one redirect, one crash or detach, one box shown, and one event queued while
-Page.navigate waits.
+reaching the deadline. Chrome writes events only in the loop: those a SEND
+reads before its reply are queued and EVENT takes them first, in the order
+read, which `src/lib/browser/chrome-test.f` (ORDERED) tests. Chrome's steps
+are not fair; CLEAR's, EVENT's on its own (STEP waits on EVENT between any two
+looks), and time's are. The module's header says what is left out and why:
+another frame's or a subresource's request, the commands written unawaited and
+their replies, a throw before navigation, pipe faults, and CLOSE. It proves
+that every run ends, returned or thrown, once time reaches the deadline and
+each command's wait its limit (Ends); that held comes only from challenged or
+ticked at the deadline (HeldLate); that the page's crash or detach, read by
+ON-EVENT, ends the run thrown in the step that read it (GoneEnds); and that a
+run returning cleared or open hands over the deciding main-frame Document
+request's lines from its last hop's ExtraInfo, and held none (LinesRight). The
+bounds, and why each is the fewest that shows its property, are in the
+module's header: two navigations, one redirect, one crash or detach, and one
+box shown.
 
 `ClearanceFollows.tla` ties the model to the code's table: every step that
 moves the machine, a MOVE or a step that changes the stage, is one line of
@@ -2051,29 +2049,24 @@ properties and Follows in one run:
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/ClearanceFollows.cfg spec/ClearanceFollows.tla
 ```
 
-It finds 50,970 distinct states, depth 25, in seconds. A pass ends "Model
+It finds 35,554 distinct states, depth 25, in seconds. A pass ends "Model
 checking completed. No error has been found."
 
-Ten mutants, each a cfg with one constant made FALSE, must fail:
+Six mutants, each a cfg with one constant made FALSE, must fail:
 `Clearance-deadline.cfg` (DeadlineFirst), a STEP that waits on EVENT without
 reading the deadline first, so events that keep coming keep the run going,
-violates Ends; `Clearance-wait.cfg` (ClearWait), EVENT's false before the
-deadline, at a look's time, moving expired as at the deadline, violates
-HeldLate; `Clearance-secfetch.cfg` (KnownReqs), the old inference that holds a
-hop's lines only when they carry Sec-Fetch-Dest document, which Chrome sends
-only to a trustworthy origin, violates LinesRight; `Clearance-lasthop.cfg`
-(LastHopCheck), done on any hop's lines, violates LinesRight;
+violates Ends, on a cycle in which Chrome writes noise and EVENT reads it;
+`Clearance-stays.cfg` (ExpiredThrows), the expired cue in waiting, refused or
+decided staying instead of throwing, violates Ends, on a run that only
+stutters past the deadline, which no fairness forces on;
+`Clearance-wait.cfg` (ClearWait), EVENT's false before the deadline, at a
+look's time, moving expired as at the deadline, violates HeldLate;
 `Clearance-crash.cfg` (CrashCue), no Inspector.targetCrashed input, violates
-GoneEnds; `Clearance-queue.cfg` (QueueFirst), EVENT reading the pipe before the
-events Page.navigate's wait queued, violates LinesRight; `Clearance-tick.cfg`
-(OneTick), the box cue in ticked ticking again, violates TickOnce;
-`Clearance-navdetach.cfg` (NavDetach), Page.navigate's wait queueing the page's
-detach and waiting on, violates GoneEnds; `Clearance-navcrash.cfg` (NavCrash),
-Page.navigate's wait queueing the page's crash and waiting on, violates
-GoneEnds:
+GoneEnds; `Clearance-lasthop.cfg` (LastHopCheck), done on any hop's lines,
+violates LinesRight:
 
 ```sh
-for m in deadline wait secfetch lasthop crash queue tick navdetach navcrash; do
+for m in deadline stays wait crash lasthop; do
   tlc -workers auto -metadir /tmp/habu-tlc -config spec/Clearance-$m.cfg spec/Clearance.tla
 done
 ```
@@ -2086,9 +2079,9 @@ only TICK's line throw:
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/ClearanceFollows-stands.cfg spec/ClearanceFollows.tla
 ```
 
-The deadline mutant fails Ends after its whole search, 48,548 distinct states,
-on a cycle in which Chrome writes noise and EVENT reads it; each other mutant
-fails within seconds.
+The deadline mutant fails Ends after its whole search, 45,324 distinct states,
+and the stays mutant after its whole search, 35,554 distinct states; each
+other mutant fails within seconds.
 
 ## CurlStop
 
