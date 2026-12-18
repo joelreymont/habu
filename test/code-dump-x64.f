@@ -110,6 +110,11 @@ DYNAMIC-BUFFER DUMP-DB n
    0.0 n 0 ?do b f+ loop ;
 : SUM-CAPTURED ( r n -- r ) {: b:r n:n :}
    [: 0.0 n 0 ?do b f+ loop ;] execute ;
+: TOWARD ( r r r r -- r ) {: x:r y:r al:r be:r :}
+   al 0.5 f<= if x al y x f- f* f+ else y be x y f- f* f+ then ;
+: LERP ( ^r ^r r r -- ) {: a:^ b:^ al:r be:r :}
+   4 0 ?do a i cells + @ b i cells + @ al be TOWARD a i cells + ! loop ;
+8 TYPED-BUFFER LERP-CELLS r
 : ATOMICS ( ^n ^u8 -- n )
    dup atomic-u32@ over atomic-u32!  fence
    drop dup atomic@ over atomic!
@@ -477,6 +482,24 @@ variable FLOAT-LOADS
    FLOAT-LOADS-AT
    s" movq" s" captured float local does not cross" GE-EXPECT-OUT-LACKS ;
 
+\ LERP-CELLS holds 1.0 to 8.0.
+: LERP-FILL ( -- ) 8 0 ?do  i 1+ s>f  i LERP-CELLS !  loop ;
+
+\ LERP's float locals, which the call-free loop's replayed TOWARD binds to its
+\ own float locals, stay in xmm registers across the loop, which loads no frame
+\ slot.
+: CHECK-FLOAT-REPLAYED ( -- )
+   LERP-FILL  0 LERP-CELLS  4 LERP-CELLS  0.25 0.75 LERP
+   0 LERP-CELLS @ 2.0 f= TTRUE  3 LERP-CELLS @ 5.0 f= TTRUE
+   LERP-FILL  0 LERP-CELLS  4 LERP-CELLS  0.75 0.25 LERP
+   0 LERP-CELLS @ 4.0 f= TTRUE  3 LERP-CELLS @ 7.0 f= TTRUE
+   [: s" LERP" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   s" float locals a replay binds in a loop" GE-EXPECT-OK
+   s" , [rsp" s" float locals a replay binds in a loop load no slot into xmm"
+   GE-EXPECT-OUT-LACKS
+   s" , qword ptr [rsp" s" float locals a replay binds in a loop load no slot"
+   GE-EXPECT-OUT-LACKS ;
+
 \ A kernel record lies in the engine's text, below dbase@.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}
    rec XREF-RETIRED? if false exit then
@@ -559,7 +582,8 @@ public
    CHECK-MEM CHECK-MEM-WIDTH CHECK-FP CHECK-PREFIX CHECK-IMM CHECK-CONTROL
    CHECK-REJECTIONS CHECK-LIVE CHECK-ELEMENTS CHECK-ABS CHECK-FLAG-LEFT
    CHECK-REPLAYS CHECK-ATOMICS CHECK-LIT-DIVISOR CHECK-TAIL-BY-PATH
-   CHECK-DEAD-CLOSE CHECK-FLOAT-HEAD CHECK-RECORDS CHECK-LAID
+   CHECK-DEAD-CLOSE CHECK-FLOAT-HEAD CHECK-FLOAT-REPLAYED CHECK-RECORDS
+   CHECK-LAID
    GT-CLEANUP
    T-REPORT ;
 ;package

@@ -132,6 +132,11 @@ CAST: R>BITS ( r -- n )
    ax ay bx by cx cy DIFFS {: acx:r bcx:r acy:r bcy:r :}
    acx FKEPT bcx f+ acy f+ bcy f+
    ax f+ ay f+ bx f+ by f+ cx f+ cy f+ ;
+: TOWARD ( r r r r -- r ) {: x:r y:r al:r be:r :}
+   al 0.5 f<= if x al y x f- f* f+ else y be x y f- f* f+ then ;
+: LERP ( ^r ^r r r -- ) {: a:^ b:^ al:r be:r :}
+   4 0 ?do a i cells + @ b i cells + @ al be TOWARD a i cells + ! loop ;
+8 TYPED-BUFFER LERP-CELLS r
 : ATOMICS ( ^n ^u8 -- n )
    dup atomic-u32@ over atomic-u32!  fence
    drop dup atomic@ over atomic!
@@ -423,18 +428,24 @@ private
    s" dmb ish" s" fence in dmb ish" GE-EXPECT-OUT-HAS
    s" bl" s" atomics without a call" GE-EXPECT-OUT-LACKS ;
 
-\ The dump's `fmov`s between the register files, an x register on one side; a
-\ move between d registers, of an immediate or of xzr (how 0.0 is built)
-\ crosses nothing.
-: CROSSINGS ( -- n )
+\ Whether line is an `fmov` between the register files, an x register on one
+\ side; a move between d registers, of an immediate or of xzr (how 0.0 is
+\ built) crosses nothing.
+: CROSSING? ( str -- bool ) {: line:str :}
+   line s" fmov" STR:COUNT-SUB 0<>
+   line s" fmov x" STR:COUNT-SUB 0<>  line s" , x" STR:COUNT-SUB 0<>  or  and
+   line s" xzr" STR:COUNT-SUB 0=  and ;
+
+\ The dump's crossing `fmov`s (CROSSING?) on its lines after line first, from 0.
+: CROSSINGS-AFTER ( n -- n ) {: first:n :}
    GT-OUT$ {: out:str :}
-   0 0 begin out 10 rot STR:SPLIT-NEXT while
-      {: n:n line:str at:n :}
-      line s" fmov" STR:COUNT-SUB 0<>
-      line s" fmov x" STR:COUNT-SUB 0<>  line s" , x" STR:COUNT-SUB 0<>  or  and
-      line s" xzr" STR:COUNT-SUB 0=  and
-      if n 1+ else n then  at
-   repeat 2drop ;
+   0 0 0 begin out 10 rot STR:SPLIT-NEXT while
+      {: c:n n:n line:str at:n :}
+      n first >  line CROSSING? and if c 1+ else c then  n 1+  at
+   repeat 2drop drop ;
+
+\ The dump's crossing `fmov`s.
+: CROSSINGS ( -- n ) -1 CROSSINGS-AFTER ;
 
 \ The body of the word named s moves cells between register classes only
 \ where they cross in x registers: n crossing `fmov`s, one for each float cell
@@ -617,6 +628,30 @@ private
    s" replay of locals read again" GE-EXPECT-OK
    s" str " 9 s" each argument and local stored once" OUT-COUNT ;
 
+\ LERP-CELLS holds 1.0 to 8.0.
+: LERP-FILL ( -- ) 8 0 ?do  i 1+ s>f  i LERP-CELLS !  loop ;
+
+\ LERP's float locals, which the call-free loop's replayed TOWARD binds to its
+\ own float locals, move to d once, before the loop: its body loads no slot
+\ and crosses only to build the literal 0.5.
+: CHECK-FLOAT-REPLAYED ( -- )
+   LERP-FILL  0 LERP-CELLS  4 LERP-CELLS  0.25 0.75 LERP
+   0 LERP-CELLS @ 2.0 f=  3 LERP-CELLS @ 5.0 f=  and 0= if
+      s" float locals a replay binds in a loop answer as before" GE-FAIL
+   then
+   LERP-FILL  0 LERP-CELLS  4 LERP-CELLS  0.75 0.25 LERP
+   0 LERP-CELLS @ 4.0 f=  3 LERP-CELLS @ 7.0 f=  and 0= if
+      s" float locals a replay binds in a loop answer as before past 1/2" GE-FAIL
+   then
+   [: s" CODE-DUMP-ARM64-TEST:LERP" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" float locals a replay binds in a loop" GE-EXPECT-OK
+   s" ldr" FRAME-LOADS 0<> if
+      s" float locals a replay binds in a loop load no slot" GE-FAIL
+   then
+   s" b.ge" LINE-OF CROSSINGS-AFTER 1 > if
+      s" float locals a replay binds in a loop do not cross in the loop" GE-FAIL
+   then ;
+
 \ A kernel record lies in the engine's text, below dbase@.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}
    rec XREF-RETIRED? if false exit then
@@ -714,6 +749,7 @@ public
    CHECK-FLOAT-INNER
    CHECK-FLOAT-CAPTURED
    CHECK-REPLAY-BORROWS
+   CHECK-FLOAT-REPLAYED
    CHECK-RECORDS
    GT-CLEANUP
    T-REPORT ;

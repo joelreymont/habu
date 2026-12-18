@@ -1710,6 +1710,61 @@ variable THROW-REC                   \ throw's
 : CAST-OP? ( n -- bool ) {: code:n :}
    code 44 =  code 48 >= code 52 <= and or  code 75 = or  code 76 = or ;
 
+\ ---- the given steps -----------------------------------------------------------
+\ A mentioned copy word's steps (READ-STEPS). BINDS-FLOAT? overwrites them at a
+\ loop head, where no replay is open: a copy word records no loop.
+variable GIVEN-N                     \ the steps of the word mentioned
+DYNAMIC-BUFFER GIVEN-OP n
+DYNAMIC-BUFFER GIVEN-VAL n
+
+\ The steps of copy word rec, into GIVEN-OP and GIVEN-VAL. Each step takes at
+\ least a byte, so the trailer's byte count u bounds them, whatever COPY-MAX
+\ wrote the record.
+: READ-STEPS ( ^n -- )
+   NDICT:COPY-STEPS {: s:str :}
+   s STR:LEN GIVEN-OP-RESERVE  s STR:LEN GIVEN-VAL-RESERVE
+   0 GIVEN-N !
+   0 begin dup s STR:LEN < while
+      {: at:n :}
+      s at NDICT:STEP-NEXT {: op:n v:n next:n :}
+      GIVEN-N @ {: k:n :}
+      op k GIVEN-OP !  v k GIVEN-VAL !
+      k 1+ GIVEN-N !
+      next
+   repeat drop ;
+
+variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next step
+
+\ Non-prefix step op with value v as FLOAT-NEXT settles it: a `@` whose cell
+\ is a float loads one, a bind's float names join its mask.
+: SETTLED ( n n -- n n ) {: op:n v:n :}
+   FLOAT-NEXT @ {: fl:n :}
+   op 5 =  fl 1 and 0<>  and if 72 v exit then
+   op NDICT:STEP-BIND <> if op v exit then
+   v NDICT:BIND-SPLIT {: n:n mask:n :}
+   op  n mask fl or NDICT:BIND-VALUE ;
+
+\ Given step i as the mention at text offset at settles it, kept at j: the
+\ count kept after it. A STEP-OPEN stays only where the mention's class is open.
+: SETTLE-OPEN-STEP ( n n n -- n ) {: at:n i:n j:n :}
+   i GIVEN-OP @ {: op:n :}  i GIVEN-VAL @ {: v:n :}
+   op NDICT:STEP-OPEN <> if
+      op v SETTLED  j GIVEN-VAL !  j GIVEN-OP !
+      0 FLOAT-NEXT !  j 1+ exit
+   then
+   v NDICT:OPEN-SPLIT {: q:n k:n :}
+   at q OPERAND-FAM {: fam:n :}
+   fam WF-FAM-R = if 1 k lshift FLOAT-NEXT @ or FLOAT-NEXT ! j exit then
+   fam WF-FAM-OPEN > if j exit then
+   op j GIVEN-OP !  WF-FAM-OPEN fam - k NDICT:OPEN-VALUE j GIVEN-VAL !
+   j 1+ ;
+
+\ The given steps as the mention at text offset at lowers them.
+: SETTLE-OPEN ( n -- ) {: at:n :}
+   0 FLOAT-NEXT !
+   0  GIVEN-N @ 0 ?do  at i rot SETTLE-OPEN-STEP  loop
+   GIVEN-N ! ;
+
 \ ---- loop heads ----------------------------------------------------------------
 \ THE LOOP HEADS. A loop's head is reached by its entry and its back edges only.
 \ When no token before its closer becomes a call (LEAF-CLOSER), the head keeps
@@ -1729,7 +1784,8 @@ variable THROW-REC                   \ throw's
 \ after RECONCILE, makes each that no longer holds hold again, writing only its
 \ vreg (HEAD-RESTORE), so both arrivals bring them; after a call CALLS? missed
 \ that is every one, which costs loads and builds, never a value. A read of a
-\ kept cell is no last read (READ-AGAIN?): the back edge would load it again.
+\ kept cell is no last read (READ-AGAIN?, LOWER-LOCAL): the back edge would load
+\ it again.
 \ Any other loop keeps no facts at its head.
 : KEPT-MASK ( n -- n ) {: k:n :}
    k CS-KEPT @ 0= if 0 exit then
@@ -1956,8 +2012,25 @@ variable THROW-REC                   \ throw's
    loop
    k outs -1 CELLS-PAST + ;
 
+\ Whether copy word token k's replay, as SETTLE-OPEN settles it at k, binds
+\ the cell d deep to a float local in its first step.
+: BINDS-FLOAT? ( n n -- bool ) {: k:n d:n :}
+   k TOKEN-KIND @ {: kind:n :}
+   kind K-NAME =  kind K-CALL = or 0= if false exit then
+   k TOKEN-A0 @ {: r:n :}
+   r 0< if false exit then
+   r XREF-REC {: rec:^ :}
+   rec NDICT:COPY? 0= if false exit then
+   rec READ-STEPS  k TOKEN-OFF @ SETTLE-OPEN
+   GIVEN-N @ 0= if false exit then
+   0 GIVEN-OP @ NDICT:STEP-BIND <> if false exit then
+   0 GIVEN-VAL @ NDICT:BIND-SPLIT {: n:n mask:n :}
+   d n >= if false exit then
+   mask  n 1- d -  rshift  1 and 0<> ;
+
 \ Whether the read at token t feeds a float operation (INLINE): one taking more
-\ cells than lie above the read, past CELL-MOVER? tokens and float operations.
+\ cells than lie above the read, past CELL-MOVER? tokens and float operations,
+\ or a replayed copy word binding it to a float local (BINDS-FLOAT?).
 : FEEDS-FLOAT? ( n -- bool ) {: t:n :}
    0  TOKENS @ t 1+ ?do  {: d:n :}
       i TOKEN-OP FLOAT-ARITY {: a:n :}
@@ -1965,7 +2038,7 @@ variable THROW-REC                   \ throw's
          d a < if true unloop exit then
          d a - 1+
       else
-         i CELL-MOVER? 0= if false unloop exit then
+         i CELL-MOVER? 0= if  i d BINDS-FLOAT?  unloop exit  then
          i d CELLS-AFTER
          dup 0< if drop false unloop exit then
       then
@@ -2047,13 +2120,15 @@ variable THROW-REC                   \ throw's
 
 : KEPT-OPEN? ( -- bool ) false  CS-N @ 0 ?do  i CS-KEPT @ 0<> or  loop ;
 
+\ Whether an open loop's head keeps the cell of key.
+: KEPT-CELL? ( n -- bool ) {: key:n :}
+   KEPT-OPEN? 0= if false exit then
+   false  CS-N @ 0 ?do  i key KEEPS? or  loop ;
+
 \ Whether an open loop's head keeps a cell of local seq, read at text offset at.
 : KEPT-LOCAL? ( n n -- bool ) {: seq:n at:n :}
    KEPT-OPEN? 0= if false exit then
-   false  seq at LOCAL-CELLS 0 ?do
-      seq i at LOCAL-KEY {: key:n :}
-      CS-N @ 0 ?do  i key KEEPS? or  loop
-   loop ;
+   false  seq at LOCAL-CELLS 0 ?do  seq i at LOCAL-KEY KEPT-CELL? or  loop ;
 
 : DO-BEGIN ( n -- ) {: end:n :}
    CS-N @ {: k:n :}
@@ -3551,9 +3626,6 @@ variable STEP-LOCALS                 \ the locals the steps bind so far
 DYNAMIC-BUFFER LOCAL-NUM n           \ by the walk's bind sequence: the steps' number
 10 constant LEB-MOST                 \ the bytes of the longest signed LEB128
 DYNAMIC-BUFFER CODED u8              \ the steps as the publisher takes them
-variable GIVEN-N                     \ the steps of the word mentioned
-DYNAMIC-BUFFER GIVEN-OP n
-DYNAMIC-BUFFER GIVEN-VAL n
 
 : RECORD-START ( -- )
    0 STEPS-N !  0 STEP-LOCALS !
@@ -3770,22 +3842,6 @@ DYNAMIC-BUFFER GIVEN-VAL n
    size u 1+ ?do 0 i CODED c! loop
    0 CODED size >str ;
 
-\ The steps of copy word rec, into GIVEN-OP and GIVEN-VAL. Each step takes at
-\ least a byte, so the trailer's byte count u bounds them, whatever COPY-MAX
-\ wrote the record.
-: READ-STEPS ( ^n -- )
-   NDICT:COPY-STEPS {: s:str :}
-   s STR:LEN GIVEN-OP-RESERVE  s STR:LEN GIVEN-VAL-RESERVE
-   0 GIVEN-N !
-   0 begin dup s STR:LEN < while
-      {: at:n :}
-      s at NDICT:STEP-NEXT {: op:n v:n next:n :}
-      GIVEN-N @ {: k:n :}
-      op k GIVEN-OP !  v k GIVEN-VAL !
-      k 1+ GIVEN-N !
-      next
-   repeat drop ;
-
 \ Where a call of record rec, which enters at to, lands, and its register
 \ shape, the in and out pass values, on any target: its body, unit 1, when
 \ unit 0 is an entry unit.
@@ -3807,9 +3863,9 @@ DYNAMIC-BUFFER GIVEN-VAL n
    CUT-PASSED ;
 
 \ By the replay's local: K-REG with its cell's key in RL-VAL, a slot or a home,
-\ BORROWED with the key of the caller's local that held the cell when the
-\ replay began, or the kind of the constant RL-VAL holds, which each read
-\ rebuilds.
+\ BORROWED with the key of a cell an open loop's head keeps (KEPT-ENTRY) or of
+\ the caller's local that held the cell when the replay began (SCOPE-KEY), or
+\ the kind of the constant RL-VAL holds, which each read rebuilds.
 DYNAMIC-BUFFER RL-KIND n
 DYNAMIC-BUFFER RL-VAL n
 variable RL-N                        \ the replay's locals bound so far
@@ -3817,13 +3873,15 @@ variable RL-BASE                     \ L-N when the replay began
 variable RL-HOMES                    \ HOME-USE when the replay began
 -1 constant BORROWED
 
-\ A borrowed key's last read keeps its fact while the vreg holds the cell HELD:
-\ the replay's last read is not its owner's.
+\ A borrowed key's last read keeps its fact while the vreg holds the cell HELD
+\ or an open loop's head keeps the cell: the replay's last read is not its
+\ owner's.
 : LOWER-LOCAL ( n bool -- ) {: i:n again:bool :}
    i RL-KIND @ {: kind:n :}
    kind BORROWED = if
-      ROOM  i RL-VAL @ KEY-CELL {: r:vreg :}
-      r  again r HELD? or  PUSH-READ  exit
+      i RL-VAL @ {: key:n :}
+      ROOM  key KEY-CELL {: r:vreg :}
+      r  again r HELD? or  key KEPT-CELL? or  PUSH-READ  exit
    then
    kind K-REG <> if  kind i RL-VAL @ PUSH-KIND  exit then
    ROOM  i RL-VAL @ KEY-CELL again PUSH-READ ;
@@ -3880,13 +3938,27 @@ variable RL-HOMES                    \ HOME-USE when the replay began
    then
    -1 ;
 
+\ The key of the local's cell entry e's vreg holds whole where an open loop's
+\ head keeps it (KEPT-CELL?), else NO-KEY, as for an entry below 0.
+: KEPT-ENTRY ( n -- n ) {: e:n :}
+   e 0< if NO-KEY exit then
+   e REG? 0=  e VS-OFF @ 0<> or  if NO-KEY exit then
+   e VS-VAL @ {: v:n :}
+   1 v lshift CACHED @ and 0= if NO-KEY exit then
+   v CACHE-KEY @ {: key:n :}
+   key KEY-ADDR 0 >=  key LIMIT-KEY = or  if NO-KEY exit then
+   key KEPT-CELL? if key else NO-KEY then ;
+
 \ Cell j of the n-cell bind of given step k, with free homes m and slot s
 \ next: its local's RL-KIND and RL-VAL and its G-KEY, then the homes and the
 \ slot left. A constant, which each read rebuilds, and a local no later step
-\ reads are DROPPED. A cell a caller's local holds (SCOPE-KEY) is DROPPED and
-\ BORROWED, unless it is in a slot and the local would take a home. An integer
-\ local read after a call step takes a free home, as CLOSE-GROUP gives one
-\ (THE HOMES); any other takes slot s.
+\ reads are DROPPED. A cell an open loop's head keeps (KEPT-ENTRY) is DROPPED
+\ and BORROWED first, whatever the local's class and calls: its reads are no
+\ last reads (LOWER-LOCAL), so the head's fact holds, which a slot the local
+\ took would end. Any other cell a caller's local holds (SCOPE-KEY) is
+\ DROPPED and BORROWED, unless it is in a slot and the local would take a home.
+\ An integer local read after a call step takes a free home, as CLOSE-GROUP
+\ gives one (THE HOMES); any other takes slot s.
 : PLACE-REPLAYED ( n n n n n -- n n ) {: m:n s:n j:n n:n k:n :}
    RL-N @ j + {: x:n :}
    x 1+ RL-KIND-RESERVE  x 1+ RL-VAL-RESERVE
@@ -3897,6 +3969,8 @@ variable RL-HOMES                    \ HOME-USE when the replay began
    K-REG x RL-KIND !
    x k READ-AFTER {: read:bool cross:bool :}
    read 0= if  DROPPED j G-KEY !  m s exit  then
+   e KEPT-ENTRY {: kept:n :}
+   kept NO-KEY <> if  BORROWED x RL-KIND !  kept x RL-VAL !  DROPPED j G-KEY !  m s exit  then
    e SCOPE-KEY {: held:n :}
    held HOME-KEY? if  BORROWED x RL-KIND !  held x RL-VAL !  DROPPED j G-KEY !  m s exit  then
    cross  j G-CLASS @ WF-FAM-R <> and  if m 1 HOME-RUN else -1 then {: h:n :}
@@ -3955,38 +4029,6 @@ variable RL-HOMES                    \ HOME-USE when the replay began
    op NDICT:STEP-LOCAL = if op v off + STEP+ exit then
    op NDICT:STEP-BIND = if v NDICT:BIND-SPLIT drop STEP-LOCALS +! then
    op v STEP+ ;
-
-variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next step
-
-\ Non-prefix step op with value v as FLOAT-NEXT settles it: a `@` whose cell
-\ is a float loads one, a bind's float names join its mask.
-: SETTLED ( n n -- n n ) {: op:n v:n :}
-   FLOAT-NEXT @ {: fl:n :}
-   op 5 =  fl 1 and 0<>  and if 72 v exit then
-   op NDICT:STEP-BIND <> if op v exit then
-   v NDICT:BIND-SPLIT {: n:n mask:n :}
-   op  n mask fl or NDICT:BIND-VALUE ;
-
-\ Given step i as the mention at text offset at settles it, kept at j: the
-\ count kept after it. A STEP-OPEN stays only where the mention's class is open.
-: SETTLE-OPEN-STEP ( n n n -- n ) {: at:n i:n j:n :}
-   i GIVEN-OP @ {: op:n :}  i GIVEN-VAL @ {: v:n :}
-   op NDICT:STEP-OPEN <> if
-      op v SETTLED  j GIVEN-VAL !  j GIVEN-OP !
-      0 FLOAT-NEXT !  j 1+ exit
-   then
-   v NDICT:OPEN-SPLIT {: q:n k:n :}
-   at q OPERAND-FAM {: fam:n :}
-   fam WF-FAM-R = if 1 k lshift FLOAT-NEXT @ or FLOAT-NEXT ! j exit then
-   fam WF-FAM-OPEN > if j exit then
-   op j GIVEN-OP !  WF-FAM-OPEN fam - k NDICT:OPEN-VALUE j GIVEN-VAL !
-   j 1+ ;
-
-\ The given steps as the mention at text offset at lowers them.
-: SETTLE-OPEN ( n -- ) {: at:n :}
-   0 FLOAT-NEXT !
-   0  GIVEN-N @ 0 ?do  at i rot SETTLE-OPEN-STEP  loop
-   GIVEN-N ! ;
 
 \ The given steps lowered for the mention at text offset at.
 : REPLAY ( n -- ) {: at:n :}
