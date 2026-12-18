@@ -2495,12 +2495,13 @@ ATOMA-BOOT ATOMA-P !   ATOMU-BOOT ATOMU-P !   ATOMK-BOOT ATOMK-P !   MAXATOM-INI
    ELSE s TERM-NAMES TERM-NAME-AT THEN
    TERM-NAME-N @  end TERM-NAME-N ! ;
 : RIGID-RESET ( -- )
-   1 RIGID-N !   1 RGN-N !   1 EXT-N !   1 GEN-N !   1 RGN-MARK !   0 FB-N ! ;
+   1 RIGID-N !   1 RGN-N !   1 EXT-N !   1 GEN-N !   1 RGN-MARK !   0 FB-N !   1 SCOPE-N ! ;
 \ Shared catch-all domain: fresh-mask-* and every non-domain fresh atom mint
 \ here.
 : RIGID-FRESH ( -- n )
    RIGID-N @ dup 1+ RIGID-N ! ;
-\ Never rewind this counter for speculative unification or a failed definition.
+\ Restarts at each NEW (RIGID-RESET): no scope id outlives it, as no stored effect holds
+\ one and NEW writes the kept top row out first. Never rewound otherwise.
 : SCOPE-FRESH ( -- n )
    SCOPE-N @ 1+ SCOPE-PARENT-ENSURE
    0 SCOPE-N @ cells SCOPE-PARENTS + !
