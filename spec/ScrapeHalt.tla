@@ -9,14 +9,16 @@
 \* unlinks the run under the lock (UNLINKED) and only then frees it
 \* (RUNS-RELEASE).
 \*
-\* The request (ASK, and its machine REQUEST) publishes its task as the run's
-\* asker with atomic!, waits out its pace (PACED, by HALTED-BEFORE?), makes an
-\* attempt (ATTEMPTED, by ATTEMPT), and after a "not now" or a lost transfer
-\* pauses (ONWARD, by HALTED-BEFORE? again) and paces again before its next
-\* attempt. The pause and
-\* the pace that follows it are one wait here: both start by reading the latch
-\* and nothing shared happens between them. Its machine's FINAL rows end it,
-\* and ASK's finally clears the asker.
+\* The request (ASK) publishes its task as the run's asker with atomic! and
+\* runs its machine REQUEST from pacing. The machine's moves are REQUEST's
+\* lines, read from ScrapeHaltTable, which src/lib/scrape/run-test.f's TABLE
+\* keeps equal to the code's table; its senses are written here: PACED (the
+\* pace) and ONWARD (the pause after a "not now" or a lost transfer) wait by
+\* HALTED-BEFORE? and answer stop or go, and ATTEMPTED makes an attempt
+\* (ATTEMPT) and answers what it came to. The table holds no line's action:
+\* SPEND-TRY, the action of each line whose next is NEXT-TRY, is written here,
+\* and NEXT-TRY picks pausing while a try is left, else unavailable. A FINAL
+\* state ends the machine, and ASK's finally clears the asker.
 \*
 \* HALTED-BEFORE? reads the latch, set ends the wait at once as a stop; clear,
 \* the pace is either over (go) or the task parks (TASK:WAIT-MS) until a hint
@@ -47,7 +49,8 @@
 \* src/lib/net/curl.f).
 \*
 \* Left out: the deadline (E-DEADLINE), read only after the latch, so it ends
-\* a request only when that read found the latch clear; the address escaper's
+\* a request only when that read found the latch clear, and no sense here
+\* answers late; the address escaper's
 \* refusal (E-FEED), made before the asker is published; a fault thrown by a
 \* transfer's own start or a truncated answer (E-TRANSFER, E-CAPACITY), which
 \* ends it with that fault whatever the latch; the stream's file writes; and a
@@ -57,18 +60,45 @@ EXTENDS Naturals, Sequences
 
 \* Tasks: the tasks, each with one run of its own, named by its task. Tries:
 \* the attempts at one request (RETRY-MAX). None: no task, run or handle.
-\* UnlinkFirst, ClearLocked, StartCheck, TriedCheck, Wake, PaceCheck and
-\* ResumeLocked are TRUE in the code; each FALSE is a mutant (see
+\* UnlinkFirst, ClearLocked, StartCheck, TriedCheck, Wake, PaceCheck,
+\* ResumeLocked and StopMoves are TRUE in the code; each FALSE is a mutant (see
 \* ScrapeHalt-*.cfg).
 CONSTANTS Tasks, Tries, None,
           UnlinkFirst, ClearLocked, StartCheck, TriedCheck, Wake, PaceCheck,
-          ResumeLocked
+          ResumeLocked, StopMoves
+
+T == INSTANCE ScrapeHaltTable
+
+\* REQUEST's states, the pick word its lines name, and its FINAL states: each
+\* state a line ends in or NEXT-TRY picks that no line starts from.
+MStates == {l[1] : l \in T!Lines}
+Picks == {"NEXT-TRY"}
+Finals == (({l[3] : l \in T!Lines} \ Picks) \cup {"pausing", "unavailable"})
+              \ MStates
+\* What each state's sense answers here.
+Senses(s) ==
+    IF s = "attempting"
+    THEN {"answered", "not-now", "lost", "rejected", "local", "stop"}
+    ELSE {"go", "stop"}
+
+\* The senses written here are the table's states', each answer has its line,
+\* and every line's input is one a sense answers or the left-out late.
+ASSUME MStates = {"pacing", "attempting", "pausing"}
+ASSUME \A s \in MStates : \A i \in Senses(s) :
+           \E l \in T!Lines : l[1] = s /\ l[2] = i
+ASSUME \A l \in T!Lines : l[2] \in Senses(l[1]) \cup {"late"}
+\* Every line ends in a state, NEXT-TRY or one of REQUEST's FINAL states, so a
+\* pick word not written here fails rather than ending the request; and every
+\* stop line ends it stopped, as HALT says: a pace or a pause ends at once and
+\* no attempt follows.
+ASSUME Finals \subseteq {"answered", "unavailable", "rejected", "broken",
+                         "deadline", "stopped"}
+ASSUME \A l \in T!Lines : l[2] = "stop" => l[3] = "stopped"
 
 \* A handle is its run's: i its i-th attempt's.
 Handles == Tasks \X (1..Tries)
 Outcomes == {"answered", "notnow", "failed"}
 XStates == {"idle", "running", "cancelled"} \cup Outcomes
-Ends == {"none", "stopped", "answered", "failed", "unavailable"}
 PCs == {"open", "ask", "pace", "park", "store", "start", "check",
         "await", "clear", "free", "tried", "unask", "unlink", "release",
         "done"}
@@ -84,17 +114,17 @@ Walking == {"wake", "read", "cancel"}
 \* each run's fields. hstate: each handle's life; xfer: its transfer.
 \* pc: each task's step; cur: the handle its attempt works on; got: what its
 \* last transfer came to; tries: the attempts its request has left; hint: a
-\* wake posted to it and not yet taken; res: how its request ended.
+\* wake posted to it and not yet taken; st: its request's REQUEST state.
 \* History: caught, the task's request was under way when HALT set the latch,
 \* or began after, with no RESUME since; fresh, the task's request was asked
 \* after RESUME and has not ended.
 VARIABLES halted, hpc, cursor, hreg, resumed,
           list, rstate, handle, asker,
           hstate, xfer,
-          pc, cur, got, tries, hint, res,
+          pc, cur, got, tries, hint, st,
           caught, fresh
 vars == <<halted, hpc, cursor, hreg, resumed, list, rstate, handle,
-          asker, hstate, xfer, pc, cur, got, tries, hint, res,
+          asker, hstate, xfer, pc, cur, got, tries, hint, st,
           caught, fresh>>
 
 Init ==
@@ -114,7 +144,7 @@ Init ==
     /\ got = [t \in Tasks |-> "none"]
     /\ tries = [t \in Tasks |-> 0]
     /\ hint = [t \in Tasks |-> FALSE]
-    /\ res = [t \in Tasks |-> "none"]
+    /\ st = [t \in Tasks |-> "none"]
     /\ caught = [t \in Tasks |-> FALSE]
     /\ fresh = [t \in Tasks |-> FALSE]
 
@@ -139,7 +169,7 @@ Open(t) ==
     /\ list' = <<t>> \o list
     /\ pc' = [pc EXCEPT ![t] = "ask"]
     /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, handle, asker,
-                   hstate, xfer, cur, got, tries, hint, res, caught, fresh>>
+                   hstate, xfer, cur, got, tries, hint, st, caught, fresh>>
 
 \* ASK: the task published as the run's asker, then the machine at pacing.
 Ask(t) ==
@@ -148,35 +178,43 @@ Ask(t) ==
     /\ tries' = [tries EXCEPT ![t] = Tries]
     /\ caught' = [caught EXCEPT ![t] = @ \/ halted]
     /\ fresh' = [fresh EXCEPT ![t] = resumed]
+    /\ st' = [st EXCEPT ![t] = "pacing"]
     /\ pc' = [pc EXCEPT ![t] = "pace"]
     /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, list, rstate, handle,
-                   hstate, xfer, cur, got, hint, res>>
+                   hstate, xfer, cur, got, hint>>
 
-\* The request's machine reaches a FINAL row: v is how it ended.
-End(t, v) ==
-    /\ res' = [res EXCEPT ![t] = v]
-    /\ caught' = [caught EXCEPT ![t] = FALSE]
-    /\ fresh' = [fresh EXCEPT ![t] = FALSE]
-    /\ pc' = [pc EXCEPT ![t] = "unask"]
+\* The next state of the line for input i in state s. StopMoves FALSE keeps
+\* pacing's stop line in its state.
+To(s, i) ==
+    IF ~StopMoves /\ s = "pacing" /\ i = "stop" THEN "pacing"
+    ELSE (CHOOSE l \in T!Lines : l[1] = s /\ l[2] = i)[3]
 
-\* HALTED-BEFORE? finds the latch set: PACED or ONWARD answers stop.
-PaceStop(t) ==
+\* The machine moves by its line for input i: SPEND-TRY and NEXT-TRY on a
+\* pick line; a FINAL state ends the request, attempting starts an attempt on
+\* the run's next handle, and pacing or pausing starts a wait.
+Move(t, i) ==
+    LET n == To(st[t], i)
+        left == IF n \in Picks THEN tries[t] - 1 ELSE tries[t]
+        to == IF n \notin Picks THEN n
+              ELSE IF left > 0 THEN "pausing" ELSE "unavailable"
+    IN /\ tries' = [tries EXCEPT ![t] = left]
+       /\ st' = [st EXCEPT ![t] = to]
+       /\ pc' = [pc EXCEPT ![t] = CASE to \in Finals -> "unask"
+                                    [] to = "attempting" -> "store"
+                                    [] OTHER -> "pace"]
+       /\ cur' = [cur EXCEPT ![t] = IF to = "attempting"
+                                    THEN <<t, Tries - left + 1>> ELSE None]
+       /\ caught' = [caught EXCEPT ![t] = @ /\ to \notin Finals]
+       /\ fresh' = [fresh EXCEPT ![t] = @ /\ to \notin Finals]
+
+\* PACED or ONWARD: HALTED-BEFORE? finds the latch set and answers stop, or
+\* finds it clear (or unread, mutant) with the wait over and answers go.
+Waited(t) ==
     /\ pc[t] = "pace"
-    /\ PaceCheck
-    /\ halted
-    /\ End(t, "stopped")
+    /\ \/ PaceCheck /\ halted /\ Move(t, "stop")
+       \/ (~PaceCheck \/ ~halted) /\ Move(t, "go")
     /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, list, rstate, handle,
-                   asker, hstate, xfer, cur, got, tries, hint>>
-
-\* The latch clear (or unread, mutant): the pace over, the machine attempting.
-PaceGo(t) ==
-    /\ pc[t] = "pace"
-    /\ ~PaceCheck \/ ~halted
-    /\ cur' = [cur EXCEPT ![t] = <<t, Tries - tries[t] + 1>>]
-    /\ pc' = [pc EXCEPT ![t] = "store"]
-    /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, list, rstate, handle,
-                   asker, hstate, xfer, got, tries, hint, res,
-                   caught, fresh>>
+                   asker, hstate, xfer, got, hint>>
 
 \* The latch clear (or unread): the pace not over, TASK:WAIT-MS parks.
 PacePark(t) ==
@@ -184,7 +222,7 @@ PacePark(t) ==
     /\ ~PaceCheck \/ ~halted
     /\ pc' = [pc EXCEPT ![t] = "park"]
     /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, list, rstate, handle,
-                   asker, hstate, xfer, cur, got, tries, hint, res,
+                   asker, hstate, xfer, cur, got, tries, hint, st,
                    caught, fresh>>
 
 \* A hint ends the park and is taken; the latch is read again.
@@ -194,7 +232,7 @@ Unpark(t) ==
     /\ hint' = [hint EXCEPT ![t] = FALSE]
     /\ pc' = [pc EXCEPT ![t] = "pace"]
     /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, list, rstate, handle,
-                   asker, hstate, xfer, cur, got, tries, res,
+                   asker, hstate, xfer, cur, got, tries, st,
                    caught, fresh>>
 
 \* The pace's end ends the park. Not fair: a pace or pause may outlast any
@@ -203,7 +241,7 @@ Timeout(t) ==
     /\ pc[t] = "park"
     /\ pc' = [pc EXCEPT ![t] = "pace"]
     /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, list, rstate, handle,
-                   asker, hstate, xfer, cur, got, tries, hint, res,
+                   asker, hstate, xfer, cur, got, tries, hint, st,
                    caught, fresh>>
 
 \* ATTEMPT: OPEN-HANDLE, stored by GET-HANDLE ! without the lock.
@@ -213,7 +251,7 @@ Store(t) ==
     /\ handle' = [handle EXCEPT ![t] = cur[t]]
     /\ pc' = [pc EXCEPT ![t] = "start"]
     /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, list, rstate,
-                   asker, xfer, cur, got, tries, hint, res, caught, fresh>>
+                   asker, xfer, cur, got, tries, hint, st, caught, fresh>>
 
 \* START-TRANSFER or CURL:STREAM-START: the transfer in flight, a connection.
 Start(t) ==
@@ -221,7 +259,7 @@ Start(t) ==
     /\ xfer' = [xfer EXCEPT ![cur[t]] = "running"]
     /\ pc' = [pc EXCEPT ![t] = "check"]
     /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, list, rstate, handle,
-                   asker, hstate, cur, got, tries, hint, res,
+                   asker, hstate, cur, got, tries, hint, st,
                    caught, fresh>>
 
 \* HELD-BODY's and STREAMED's `HALTED? if h CURL:CANCEL then`.
@@ -232,7 +270,7 @@ Check(t) ==
                ELSE xfer
     /\ pc' = [pc EXCEPT ![t] = "await"]
     /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, list, rstate, handle,
-                   asker, hstate, cur, got, tries, hint, res,
+                   asker, hstate, cur, got, tries, hint, st,
                    caught, fresh>>
 
 \* CURL:AWAIT, or RECEIVE's last chunk, collects the transfer's end.
@@ -243,7 +281,7 @@ Await(t) ==
     /\ xfer' = [xfer EXCEPT ![cur[t]] = "idle"]
     /\ pc' = [pc EXCEPT ![t] = "clear"]
     /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, list, rstate, handle,
-                   asker, hstate, cur, tries, hint, res,
+                   asker, hstate, cur, tries, hint, st,
                    caught, fresh>>
 
 \* CLOSE-HANDLE: the run's handle cleared under the lock.
@@ -253,7 +291,7 @@ Clear(t) ==
     /\ handle' = [handle EXCEPT ![t] = None]
     /\ pc' = [pc EXCEPT ![t] = "free"]
     /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, list, rstate,
-                   asker, hstate, xfer, cur, got, tries, hint, res,
+                   asker, hstate, xfer, cur, got, tries, hint, st,
                    caught, fresh>>
 
 \* CLOSE-HANDLE: CURL:CLEANUP, after the lock is released.
@@ -262,40 +300,24 @@ FreeHandle(t) ==
     /\ hstate' = [hstate EXCEPT ![cur[t]] = "freed"]
     /\ pc' = [pc EXCEPT ![t] = "tried"]
     /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, list, rstate, handle,
-                   asker, xfer, cur, got, tries, hint, res,
+                   asker, xfer, cur, got, tries, hint, st,
                    caught, fresh>>
 
-\* SPEND-TRY and NEXT-TRY: another attempt after the pause, or unavailable.
-Spend(t) ==
-    IF tries[t] > 1
-    THEN /\ tries' = [tries EXCEPT ![t] = @ - 1]
-         /\ pc' = [pc EXCEPT ![t] = "pace"]
-         /\ UNCHANGED <<res, caught, fresh>>
-    ELSE /\ tries' = [tries EXCEPT ![t] = 0]
-         /\ End(t, "unavailable")
-
 \* ATTEMPTED: no answer with the latch set is the stop; else a cancelled
-\* transfer is this side's (an end), and the site's failure is lost (another
-\* try) or rejected or this side's (an end); an answer ends the request or,
-\* "not now", spends a try.
+\* transfer is this side's (CURLE_ABORTED_BY_CALLBACK, which LOCAL? counts),
+\* and a failed one this side's, lost or rejected; an answer is answered or
+\* "not now".
+TryEnds(t) ==
+    IF got[t] = "answered" THEN {"answered"}
+    ELSE IF got[t] = "notnow" THEN {"not-now"}
+    ELSE IF TriedCheck /\ halted THEN {"stop"}
+    ELSE IF got[t] = "cancelled" THEN {"local"}
+    ELSE {"lost", "rejected", "local"}
+
 Tried(t) ==
-    LET stop == TriedCheck /\ halted IN
     /\ pc[t] = "tried"
-    /\ \/ /\ got[t] = "answered"
-          /\ End(t, "answered")
-          /\ UNCHANGED tries
-       \/ /\ got[t] \in {"failed", "cancelled"}
-          /\ stop
-          /\ End(t, "stopped")
-          /\ UNCHANGED tries
-       \/ /\ got[t] \in {"failed", "cancelled"}
-          /\ ~stop
-          /\ End(t, "failed")
-          /\ UNCHANGED tries
-       \/ /\ got[t] = "notnow" \/ (got[t] = "failed" /\ ~stop)
-          /\ Spend(t)
+    /\ \E i \in TryEnds(t) : Move(t, i)
     /\ got' = [got EXCEPT ![t] = "none"]
-    /\ cur' = [cur EXCEPT ![t] = None]
     /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, list, rstate, handle,
                    asker, hstate, xfer, hint>>
 
@@ -305,7 +327,7 @@ Unask(t) ==
     /\ asker' = [asker EXCEPT ![t] = None]
     /\ pc' = [pc EXCEPT ![t] = AfterClose]
     /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, list, rstate, handle,
-                   hstate, xfer, cur, got, tries, hint, res,
+                   hstate, xfer, cur, got, tries, hint, st,
                    caught, fresh>>
 
 \* UNLINKED: the run off OPEN-RUNS under the lock.
@@ -317,7 +339,7 @@ Unlink(t) ==
                  ELSE rstate
     /\ pc' = [pc EXCEPT ![t] = IF UnlinkFirst THEN "release" ELSE "done"]
     /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, handle, asker,
-                   hstate, xfer, cur, got, tries, hint, res,
+                   hstate, xfer, cur, got, tries, hint, st,
                    caught, fresh>>
 
 \* RUNS-RELEASE: the record freed, without the lock.
@@ -326,13 +348,13 @@ Release(t) ==
     /\ rstate' = [rstate EXCEPT ![t] = "freed"]
     /\ pc' = [pc EXCEPT ![t] = IF UnlinkFirst THEN "done" ELSE "unlink"]
     /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, list, handle,
-                   asker, hstate, xfer, cur, got, tries, hint, res,
+                   asker, hstate, xfer, cur, got, tries, hint, st,
                    caught, fresh>>
 
 \* Every step of the task but Timeout.
 Step(t) ==
     \/ Open(t) \/ Ask(t)
-    \/ PaceStop(t) \/ PaceGo(t) \/ PacePark(t) \/ Unpark(t)
+    \/ Waited(t) \/ PacePark(t) \/ Unpark(t)
     \/ Store(t) \/ Start(t) \/ Check(t) \/ Await(t)
     \/ Clear(t) \/ FreeHandle(t) \/ Tried(t) \/ Unask(t)
     \/ Unlink(t) \/ Release(t)
@@ -344,7 +366,7 @@ Finish(h) ==
     /\ xfer[h] = "running"
     /\ \E o \in Outcomes : xfer' = [xfer EXCEPT ![h] = o]
     /\ UNCHANGED <<halted, hpc, cursor, hreg, resumed, list, rstate, handle,
-                   asker, hstate, pc, cur, got, tries, hint, res,
+                   asker, hstate, pc, cur, got, tries, hint, st,
                    caught, fresh>>
 
 \* ---- HALT and RESUME, from any task
@@ -356,7 +378,7 @@ HaltSet ==
     /\ hpc' = "lock"
     /\ caught' = [t \in Tasks |-> caught[t] \/ pc[t] \in ReqPhases]
     /\ UNCHANGED <<cursor, hreg, resumed, list, rstate, handle, asker,
-                   hstate, xfer, pc, cur, got, tries, hint, res, fresh>>
+                   hstate, xfer, pc, cur, got, tries, hint, st, fresh>>
 
 \* HALT: HANDLE-LOCK TASK:GET, then, while the latch is still set, EACH-HALTED
 \* from the head of OPEN-RUNS.
@@ -365,7 +387,7 @@ HaltLock ==
     /\ hpc' = IF halted THEN "wake" ELSE "done"
     /\ cursor' = IF halted THEN 1 ELSE 0
     /\ UNCHANGED <<halted, hreg, resumed, list, rstate, handle, asker,
-                   hstate, xfer, pc, cur, got, tries, hint, res,
+                   hstate, xfer, pc, cur, got, tries, hint, st,
                    caught, fresh>>
 
 \* RUN-HALTED: the asker read with atomic@ and woken, null included.
@@ -376,7 +398,7 @@ HaltWake ==
     /\ hint' = IF Wake THEN [x \in Tasks |-> hint[x] \/ x = a] ELSE hint
     /\ hpc' = "read"
     /\ UNCHANGED <<halted, cursor, hreg, resumed, list, rstate, handle,
-                   asker, hstate, xfer, pc, cur, got, tries, res,
+                   asker, hstate, xfer, pc, cur, got, tries, st,
                    caught, fresh>>
 
 \* RUN-HALTED: `r RUN-HANDLE @`.
@@ -385,7 +407,7 @@ HaltRead ==
     /\ hreg' = handle[list[cursor]]
     /\ hpc' = "cancel"
     /\ UNCHANGED <<halted, cursor, resumed, list, rstate, handle,
-                   asker, hstate, xfer, pc, cur, got, tries, hint, res,
+                   asker, hstate, xfer, pc, cur, got, tries, hint, st,
                    caught, fresh>>
 
 \* RUN-HALTED: CURL:CANCEL, E-STATE spared; EACH-HALTED reads `next`.
@@ -397,7 +419,7 @@ HaltCancel ==
     /\ cursor' = cursor + 1
     /\ hpc' = "wake"
     /\ UNCHANGED <<halted, resumed, list, rstate, handle, asker,
-                   hstate, pc, cur, got, tries, hint, res, caught, fresh>>
+                   hstate, pc, cur, got, tries, hint, st, caught, fresh>>
 
 \* HALT's finally: HANDLE-LOCK TASK:RELEASE at the list's end.
 HaltRelease ==
@@ -406,7 +428,7 @@ HaltRelease ==
     /\ hpc' = "done"
     /\ cursor' = 0
     /\ UNCHANGED <<halted, hreg, resumed, list, rstate, handle, asker,
-                   hstate, xfer, pc, cur, got, tries, hint, res,
+                   hstate, xfer, pc, cur, got, tries, hint, st,
                    caught, fresh>>
 
 Walk == HaltLock \/ HaltWake \/ HaltRead \/ HaltCancel \/ HaltRelease
@@ -421,7 +443,7 @@ Resume ==
     /\ resumed' = TRUE
     /\ caught' = [t \in Tasks |-> FALSE]
     /\ UNCHANGED <<hpc, cursor, hreg, list, rstate, handle, asker,
-                   hstate, xfer, pc, cur, got, tries, hint, res, fresh>>
+                   hstate, xfer, pc, cur, got, tries, hint, st, fresh>>
 
 \* Every task is done; this step keeps TLC from calling it a deadlock.
 Done ==
@@ -462,7 +484,7 @@ TypeOK ==
     /\ got \in [Tasks -> Outcomes \cup {"cancelled", "none"}]
     /\ tries \in [Tasks -> 0..Tries]
     /\ hint \in [Tasks -> BOOLEAN]
-    /\ res \in [Tasks -> Ends]
+    /\ st \in [Tasks -> {"none"} \cup MStates \cup Finals]
     /\ caught \in [Tasks -> BOOLEAN]
     /\ fresh \in [Tasks -> BOOLEAN]
 
@@ -483,7 +505,9 @@ Stops == \A t \in Tasks : caught[t] ~> ~caught[t]
 StopsRight ==
     [][\A t \in Tasks :
           (caught[t] /\ pc[t] # "unask" /\ pc'[t] = "unask")
-              => res'[t] \in {"stopped", "answered", "unavailable"}]_vars
+              => \/ st'[t] = "stopped"
+                 \/ st'[t] = "answered" /\ got[t] = "answered"
+                 \/ st'[t] = "unavailable" /\ got[t] = "notnow"]_vars
 
 \* HALT cancels no transfer of a request asked after RESUME.
 ResumeSpares == [][(hpc = "cancel" /\ hpc' = "wake" /\ hreg # None /\ fresh[hreg[1]])

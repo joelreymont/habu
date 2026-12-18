@@ -12,6 +12,7 @@ require src/lib/time.f
 require src/lib/vector.f
 require src/lib/heap.f
 require src/lib/test/assert.f
+require src/lib/test-fsm.f
 require src/lib/net/curl.f
 require src/lib/net/http-arena.f
 require src/lib/net/http-request.f
@@ -477,11 +478,18 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
    s" a transfer asked after RESUME outlives the stop RESUME lifted" T-LABEL
    code E-STOPPED T= ;
 
+\ REQUEST's lines are spec/ScrapeHaltTable.tla whole, so the model that reads
+\ that file steps the code's lines.
+: TABLE ( -- )
+   s" REQUEST is the table spec/ScrapeHaltTable.tla holds" T-LABEL
+   s" src/lib/scrape/run.f" s" REQUEST" s" ScrapeHalt"
+   TEST-FSM:TABLE-IS-MODEL ;
 
 public
 
 : RUN ( -- )
    T-RESET
+   TABLE
    CURL:LOOP-START
    SERVE
    s" /dir/a" URL A-URL !

@@ -1900,7 +1900,15 @@ of `DoesFrameTable.tla` moved to another state violates Follows.
 
 `ScrapeHalt.tla` models SCRAPE-RUN's HALT across the open runs
 (`src/lib/scrape/run.f`): a task that opens a run, makes one request in it and
-closes it, and one HALT and one RESUME asked from outside it. A request
+closes it, and one HALT and one RESUME asked from outside it. The request's
+moves are its REQUEST table's lines, read from `ScrapeHaltTable.tla`, which
+`src/lib/scrape/run-test.f` keeps equal to the table as TEST-FSM:TABLE-IS-MODEL
+renders it; the model writes the senses (PACED, ONWARD, ATTEMPTED), SPEND-TRY,
+which the rendered table does not carry, and NEXT-TRY's pick. Its ASSUMEs fail
+when the table's states change, when a sense's answer has no line or a line's
+input is neither a sense's answer nor late, when a line ends in a word other
+than a state, NEXT-TRY or a FINAL state, and when a stop line does not end the
+request stopped. A request
 publishes its asker, waits out its pace or pause (HALTED-BEFORE?), stores a
 handle without the lock and starts a transfer, reads the latch after the start
 (HELD-BODY, STREAMED) and once more when the site did not answer (ATTEMPTED);
@@ -1915,12 +1923,13 @@ RESUME after, ends (Stops), stopped unless its transfer ended with an answer
 before its cancel took (StopsRight); and that HALT cancels no transfer of a
 request asked after RESUME (ResumeSpares). A request past its pace when HALT
 sets the latch still starts its transfer, which HELD-BODY or STREAMED cancels
-unless it has ended. Left out are the deadline, read only after the latch; the
-escaper's refusal, made before the asker is published; a transfer's own start
-fault or truncated answer, which end a request whatever the latch; and a run's
-session, whose handle CLOSE-HANDLE closes as it closes an attempt's. The bounds
-are one task with one run and two tries: a task's run, handles, asker and hint
-are its own, and tasks meet only at the lock and the list.
+unless it has ended. Left out are the deadline, read only after the latch, so
+no line on late is stepped; the escaper's refusal, made before the asker is
+published; a transfer's own start fault or truncated answer, which end a
+request whatever the latch; and a run's session, whose handle CLOSE-HANDLE
+closes as it closes an attempt's. The bounds are one task with one run and two
+tries: a task's run, handles, asker and hint are its own, and tasks meet only
+at the lock and the list.
 
 Check it from the repository root:
 
@@ -1929,10 +1938,10 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/ScrapeHalt.cfg spec/Scrape
 ```
 
 A pass ends "Model checking completed. No error has been found."
-`ScrapeHalt.cfg` finds 985 distinct states, depth 31, in about a second with
+`ScrapeHalt.cfg` finds 1,093 distinct states, depth 32, in about a second with
 twelve workers and `-lncheck final`.
 
-Seven mutants, each a cfg with one constant made FALSE, must fail:
+Eight mutants, each a cfg with one constant made FALSE, must fail:
 `ScrapeHalt-free.cfg` (UnlinkFirst), a run freed before it is unlinked,
 violates ReadsLive; `ScrapeHalt-clear.cfg` (ClearLocked), a handle cleared
 without the lock and cleaned up while HALT holds it, violates ReadsLive;
@@ -1941,18 +1950,21 @@ Stops; `ScrapeHalt-tried.cfg` (TriedCheck), a cancelled transfer counted as
 this side's failure, violates StopsRight; `ScrapeHalt-wake.cfg` (Wake), no
 wake, violates Stops; `ScrapeHalt-pace.cfg` (PaceCheck), a wait that never
 reads the latch, violates Stops; `ScrapeHalt-resume.cfg` (ResumeLocked),
-a latch cleared without the lock while HALT walks, violates ResumeSpares:
+a latch cleared without the lock while HALT walks, violates ResumeSpares;
+`ScrapeHalt-stays.cfg` (StopMoves), REQUEST's pacing stop line keeping its
+state, violates Stops:
 
 ```sh
-for m in free clear start tried wake pace resume; do
+for m in free clear start tried wake pace resume stays; do
   tlc -workers auto -metadir /tmp/habu-tlc -config spec/ScrapeHalt-$m.cfg spec/ScrapeHalt.tla
 done
 ```
 
-The start, wake and pace mutants fail Stops with TLC's exit 13 after the
-whole search, at 935, 829 and 1,078 distinct states; free and clear fail
-ReadsLive with exit 12, and tried and resume fail StopsRight and ResumeSpares
-with exit 13, each at its first violation; each takes about a second.
+The start, wake, pace and stays mutants fail Stops with TLC's exit 13 after the
+whole search, at 1,043, 911, 1,190 and 1,053 distinct states; free and clear
+fail ReadsLive with exit 12, and tried and resume fail StopsRight and
+ResumeSpares with exit 13, each at its first violation; each takes about a
+second.
 
 ## Agent
 
