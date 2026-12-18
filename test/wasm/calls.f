@@ -97,6 +97,11 @@ s" data cell text" STR:DATA DATA-CELL !
 : READ-LOOP ( -- )
    0 RUNS !
    4 0 ?do i 1 + {: k:n :} [: k RUNS +! ;] execute loop RUNS @ throw ;
+\ The quotation's call-free loop loads the captured float local into a float
+\ vreg once, at its entry.
+: SUM-CAPTURED ( r n -- r ) {: b:r n:n :}
+   [: 0.0 n 0 ?do b f+ loop ;] execute ;
+: READ-FLOAT-LOOP ( -- ) 1.5 4 SUM-CAPTURED 6.0 f= if 61 throw then 60 throw ;
 : READ-BESIDE ( -- )
    8 {: a:n :}
    [: ;] >BITS 0< if 99 throw then
@@ -168,7 +173,8 @@ public
    [: READ-BESIDE ;] 32 34 WANT  [: READ-RELEASE ;] 77 35 WANT
    [: THROWN-ZERO ;] -9854 36 WANT
    [: GROW-KEPT ;] 40100 37 WANT  [: GROW-THROWN ;] 40105 38 WANT
-   [: SHRINK-KEPT ;] 20100 39 WANT  [: SHRINK-THROWN ;] 20106 40 WANT ;
+   [: SHRINK-KEPT ;] 20100 39 WANT  [: SHRINK-THROWN ;] 20106 40 WANT
+   [: READ-FLOAT-LOOP ;] 61 41 WANT ;
 
 : ZERO ( -- ) 0 >VOID execute ;
 : ZERO-CAUGHT ( -- ) 0 >VOID catch throw ;

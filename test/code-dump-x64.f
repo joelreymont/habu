@@ -90,6 +90,14 @@ DYNAMIC-BUFFER DUMP-DB n
    {: a:^ bytes:n :}
    a @ {: at:n :} at bytes + a ! at ;
 : ADVANCE-CALL ( ^n n -- n ) ADVANCE ;
+: SUM-SQ-BEGIN ( r n -- r ) {: a:r n:n :}
+   a a f* {: b:r :}
+   0.0 n begin dup 0 > while  swap b f+ swap 1-  repeat drop ;
+: SUM-SQ-DO ( r n -- r ) {: a:r n:n :}
+   a a f* {: b:r :}
+   0.0 n 0 ?do b f+ loop ;
+: SUM-CAPTURED ( r n -- r ) {: b:r n:n :}
+   [: 0.0 n 0 ?do b f+ loop ;] execute ;
 : ATOMICS ( ^n ^u8 -- n )
    dup atomic-u32@ over atomic-u32!  fence
    drop dup atomic@ over atomic!
@@ -384,6 +392,38 @@ create JMP-TEXT JMP-CAP allot
    s" case arms exit" GE-EXPECT-OK
    s" ret" 3 s" case arms exit, one return each" OUT-COUNT ;
 
+variable FLOAT-LOADS
+
+\ A line that loads an xmm register from memory based at reg, `movsd xmm..,
+\ [reg..]`.
+: COUNT-FLOAT-LOAD ( str str -- ) {: reg:str l:str :}
+   l s" movsd xmm" STR:CONTAINS?  l reg STR:CONTAINS?  and
+   if 1 FLOAT-LOADS +! then ;
+
+\ The code of the word named s loads an xmm register n times from memory
+\ based at reg.
+: FLOAT-LOADS-AT ( str str n str -- ) {: s:str reg:str n:n what:str :}
+   [: s CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   what GE-EXPECT-OK
+   0 FLOAT-LOADS !
+   GT-OUT$ 10 [: reg swap COUNT-FLOAT-LOAD ;] STR:EACH-SPLIT
+   FLOAT-LOADS @ n <> if what GE-FAIL then ;
+
+\ A float local a loop that calls nothing reads stays in its xmm register: no
+\ turn loads it from its frame slot, in a `begin` loop and in a `do` loop. A
+\ reading quotation's captured float local such a loop adds is loaded into an
+\ xmm register once, through the record, and crosses from no general register.
+: CHECK-FLOAT-HEAD ( -- )
+   1.5 4 SUM-SQ-BEGIN 9.0 f= TTRUE  1.5 4 SUM-SQ-DO 9.0 f= TTRUE
+   1.5 4 SUM-CAPTURED 6.0 f= TTRUE
+   s" SUM-SQ-BEGIN" s" [rsp" 0 s" float local in a begin loop stays in xmm"
+   FLOAT-LOADS-AT
+   s" SUM-SQ-DO" s" [rsp" 0 s" float local in a do loop stays in xmm"
+   FLOAT-LOADS-AT
+   s" SUM-CAPTURED" s" [rax" 1 s" captured float local loads into xmm once"
+   FLOAT-LOADS-AT
+   s" movq" s" captured float local does not cross" GE-EXPECT-OUT-LACKS ;
+
 \ A kernel record lies in the engine's text, below dbase@.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}
    rec XREF-RETIRED? if false exit then
@@ -438,7 +478,8 @@ public
    GE-HB-RESET
    CHECK-MEM CHECK-MEM-WIDTH CHECK-FP CHECK-PREFIX CHECK-IMM CHECK-CONTROL
    CHECK-REJECTIONS CHECK-LIVE CHECK-ELEMENTS CHECK-ABS CHECK-ATOMICS
-   CHECK-LIT-DIVISOR CHECK-TAIL-BY-PATH CHECK-DEAD-CLOSE CHECK-RECORDS
+   CHECK-LIT-DIVISOR CHECK-TAIL-BY-PATH CHECK-DEAD-CLOSE CHECK-FLOAT-HEAD
+   CHECK-RECORDS
    GT-CLEANUP
    T-REPORT ;
 ;package

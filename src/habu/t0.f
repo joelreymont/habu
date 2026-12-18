@@ -1713,14 +1713,13 @@ variable THROW-REC                   \ throw's
 \ When no token before its closer becomes a call (LEAF-CLOSER), the head keeps
 \ the facts of the cells of locals the loop reads and of the data addresses its
 \ tokens mention (MENTIONS?) that are in integer vregs outside its layout, at a
-\ `do` head leaving two such vregs for the closer's step and scratch. Where the
-\ target sets HEADS-KEEP-FLOATS, the head also keeps the facts of the cells
-\ the loop reads in float vregs outside its layout, while two other float
-\ vregs stay free (HEAD-FLOATS), a float local's cell that a read feeds to a
-\ float operation first copied or loaded into one (HEAD-CROSS). Where the
-\ target keeps addresses, the entry also builds each data address the loop's own
-\ tokens mention that no vreg holds into a free vreg, while two others stay free
-\ for the body (HEAD-ADDR).
+\ `do` head leaving two such vregs for the closer's step and scratch. The head
+\ also keeps the facts of the cells the loop reads in float vregs outside its
+\ layout, while two other float vregs stay free (HEAD-FLOATS), a float local's
+\ cell that a read feeds to a float operation first copied or loaded into one
+\ (HEAD-CROSS). Where the target keeps addresses, the entry also builds each data
+\ address the loop's own tokens mention that no vreg holds into a free vreg,
+\ while two others stay free for the body (HEAD-ADDR).
 \ A `do` head where the target reads the limit from a vreg (EMIT-LOOP-LIMIT?)
 \ keeps the limit too, before those addresses, in the vreg holding it or one it
 \ is copied or loaded into, on the same terms (HEAD-LIMIT). CACHED is cut to
@@ -2012,12 +2011,12 @@ variable THROW-REC                   \ throw's
    end 0< if CACHE-CLEAR exit then
    k CS-LAY-N @ {: n:n :}
    k n HELD-BACK {: held:n :}
-   EMIT-HEADS-KEEP-FLOATS? if  j end held HEAD-CROSS  then
+   j end held HEAD-CROSS
    k CS-KIND @ CS-DO = {: counted:bool :}
    j 1+ end READ-MASK  CACHED @ and  held invert and {: read:n :}
    read INT-MASK and
    counted if  POOL n - 2 - 0 max  LOWEST-BITS  then
-   EMIT-HEADS-KEEP-FLOATS? if  read held HEAD-FLOATS or  then
+   read held HEAD-FLOATS or
    held  k 0 ?do i KEPT-MASK or loop
    counted EMIT-LOOP-LIMIT? and if took HEAD-LIMIT then
    EMIT-KEEPS-ADDR? if j end took HEAD-ADDRS else drop then

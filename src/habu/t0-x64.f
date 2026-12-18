@@ -471,12 +471,13 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    $8000000000000000 RAX LIT-R
    d REG RAX SINK ENC-OR-RR ;
 
+\ An xmm register is no base: a float vreg's record address goes through rax.
 : ENV-LOAD ( vreg n -- )
    {: d:vreg n:n :}
    ENV @ 0= if E-T0-UNIT throw then
-   d REG {: r:r64 :}
+   d FLOAT? if RAX else d REG then {: r:r64 :}
    r 0 FRAME-MEM SINK ENC-MOV-RM  0 -1 FRAMED
-   r r n CELL * MEM-OFF SINK ENC-MOV-RM ;
+   d r n CELL * MEM-OFF false VXFER ;
 
 \ ---- arithmetic --------------------------------------------------------------
 : OP ( vreg vreg alu -- )

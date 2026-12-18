@@ -656,7 +656,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 
 : ENV-LOAD ( vreg n -- ) {: d:vreg n:n :}
    ENV @ 0= if E-T0-UNIT throw then
-   L-ENV GET,  OP-I64-LOAD ALIGN-64 n CELL-BYTES * MEM,  d SET-REG ;
+   L-ENV GET,  d FLOAT? n CELL-BYTES * LD-AS  d SET-V ;
 
 \ ---- loops ---------------------------------------------------------------------
 0 constant INDEX-OFF
