@@ -24,9 +24,10 @@
 \ ended and the killed run's files, a take's owners past two generic words as
 \ its callers, a buffer's grower past the words that run DYNAMIC-STORAGE's
 \ quotation as its caller, a heap block's asker past the library's words that
-\ grew it, which follow it after `via`, HEAP:FILL among them, and rejects one
-\ whose container no longer sums to Rss, corrupted on disk. A task's first
-\ sight of a word between main's requires leaves the require check as it is
+\ grew it, which follow it after `via`, HEAP:FILL among them where its
+\ quotation keeps a frame, and rejects one whose container no longer sums to
+\ Rss, corrupted on disk. A task's first sight of a word between main's
+\ requires leaves the require check as it is
 \ (test/fixtures/memory-profile/require.f).
 \ Each case starts a fresh hb: the flag is read at its start.
 require src/lib/test/assert.f
@@ -319,6 +320,22 @@ variable ERR-U
    SB-RESET  s"  " SB-APPEND  pages PAGE * 1024 / FMT:SB-INT  s"  kB  " SB-APPEND  what SB-APPEND
    SB$ SAYS ;
 
+\ BIG-RESERVE is named past GROW, whose call to ENLARGE in a MATCH arm is a
+\ jump; GROW-HEAP's via ends at HEAP:FILL, whose quotation calls RESIZE-BYTES
+\ to pass its cells in registers. On x86-64 GROW's call keeps a frame until
+\ dot habu-ungate-the-call-789e788d, and FILL's quotation is a jump until dot
+\ habu-pass-stack-cells-d2f481eb.
+HB-TARGET-X86-64? 0= [if]
+: SAYS-GROWER ( -- )
+   s\"   DYNAMIC-STORAGE:ENLARGE\n          4194304  MEMORY-PROFILE-TAKES:BIG-RESERVE\n" SAYS ;
+: SAYS-FILL ( -- )
+   s" 700  MEMORY-PROFILE-TAKES:GROW-HEAP via ALLOC:RESIZE HEAP:FILL" SAYS ;
+[then]
+HB-TARGET-X86-64? [if]
+: SAYS-GROWER ( -- ) ;
+: SAYS-FILL ( -- ) ;
+[then]
+
 \ dir's run.prof copied to bad.prof with its last snapshot's first container
 \ a page larger.
 : CORRUPT ( str -- ) {: dir:str :}
@@ -346,10 +363,10 @@ variable ERR-U
    s" 8192  MEMORY-PROFILE-TAKES:OWN-A" SAYS
    s" 4096  MEMORY-PROFILE-TAKES:OWN-B" SAYS
    s" MEMORY-PROFILE-TAKES:TAKE-VIA" SAYS-NOT
-   s\"   DYNAMIC-STORAGE:ENLARGE\n          4194304  MEMORY-PROFILE-TAKES:BIG-RESERVE\n" SAYS
+   SAYS-GROWER
    s\"   finally\n" SAYS-NOT
    s"   finally via" SAYS-NOT
-   s" 700  MEMORY-PROFILE-TAKES:GROW-HEAP via ALLOC:RESIZE HEAP:FILL" SAYS
+   SAYS-FILL
    s"   HEAP:FILL" SAYS-NOT
    s\"   DYNAMIC-STORAGE:ACROSS-FORK\n" SAYS-NOT
    dir s" shared.prof" REPORTS
