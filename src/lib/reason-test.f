@@ -1,6 +1,6 @@
 \ reason-test.f - a failure's stated text through REASON:THROW, REASON:TEXT$
 \ and REASON:CAUGHT$, on the main task and on two tasks stating the same code
-\ at once.
+\ at once, and the stamp REASON:STAMP names a stated throw by.
 \ Run: bin/hb --load src/lib/reason-test.f
 
 require src/lib/error.f
@@ -24,6 +24,7 @@ create LONG-TEXT LONG-U allot
 variable BARRIER
 variable BAD-A
 variable BAD-B
+variable NOTED
 TASK:MIN-STACK TASK:TASK WORKER-A
 TASK:MIN-STACK TASK:TASK WORKER-B
 
@@ -209,12 +210,55 @@ TASK:MIN-STACK TASK:TASK WORKER-B
    [: p CODE-B REASON:THROW-KEPT ;] CODE-B TTHROWSQ
    CODE-B REASON:TEXT$ STR:LEN 0 T= ;
 
+\ Each stated throw takes a stamp of its own, even of one code; a later plain
+\ throw of that code answers none.
+: CHECK-STAMP ( -- )
+   s" first" CODE-A STATE  CODE-A REASON:STAMP {: a:n :}
+   s" second" CODE-A STATE  CODE-A REASON:STAMP {: b:n :}
+   a 0<> TTRUE  b 0<> TTRUE  a b <> TTRUE
+   CODE-B REASON:STAMP 0 T=
+   [: CODE-A throw ;] CODE-A TTHROWSQ
+   CODE-A REASON:STAMP 0 T= ;
+
+: NOTED-THROW ( -- )
+   s" noted" CODE-A [: ( n -- ) NOTED ! ;] REASON:THROW-STAMPED ;
+
+: NOTED-ON ( -- )
+   [: NOTED-THROW ;] catch {: rc:n :}
+   rc 0<> if rc throw then ;
+
+\ The stamp a word learns before its throw is the one the catch reads, and a
+\ catch's throw on of the code keeps it.
+: CHECK-STAMPED ( -- )
+   [: NOTED-THROW ;] CODE-A TTHROWSQ
+   NOTED @ {: first:n :}
+   first 0<> TTRUE
+   CODE-A REASON:STAMP first T=
+   [: NOTED-ON ;] CODE-A TTHROWSQ
+   NOTED @ first <> TTRUE
+   CODE-A REASON:STAMP NOTED @ T=
+   CODE-A REASON:TEXT$ s" noted" T$=
+   [: s" " CODE-B [: ( n -- ) NOTED ! ;] REASON:THROW-STAMPED ;] CODE-B TTHROWSQ
+   CODE-B REASON:STAMP NOTED @ T=
+   NOTED @ 0<> TTRUE ;
+
+\ A text the quotation states and throws out of it answers a stamp of its own.
+: NOTE-ESCAPES ( n -- )  NOTED !  s" inner" CODE-B REASON:THROW ;
+
+: CHECK-STAMP-ESCAPE ( -- )
+   [: s" outer" CODE-A [: ( n -- ) NOTE-ESCAPES ;] REASON:THROW-STAMPED ;]
+   CODE-B TTHROWSQ
+   CODE-B REASON:STAMP {: st:n :}
+   st 0<> TTRUE  st NOTED @ <> TTRUE
+   CODE-B REASON:TEXT$ s" inner" T$= ;
+
 public
 : MAIN ( -- )
    CHECK-MAIN CHECK-LONG CHECK-TASKS CHECK-QUOTE
    CHECK-STALE CHECK-HIDDEN CHECK-THROW-ON CHECK-HOP CHECK-HOP-RESTATED
    CHECK-EMPTY CHECK-CLEANUP CHECK-KEPT CHECK-HOP-SWAPPED CHECK-PASSED
-   CHECK-EVALUATED CHECK-CAUGHT CHECK-KEEP
+   CHECK-EVALUATED CHECK-CAUGHT CHECK-KEEP CHECK-STAMP CHECK-STAMPED
+   CHECK-STAMP-ESCAPE
    T-REPORT s" reason-test: ok" type cr ;
 ;package
 

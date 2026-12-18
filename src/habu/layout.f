@@ -795,6 +795,10 @@ $2848 constant STAMP-CELL
 \ TEXT-STAMP-CELL: the number of the throw that carries the stated text
 \ (src/lib/reason.f), 0 for none.
 $27F0 constant TEXT-STAMP-CELL
+\ TEXT-ORIGIN-CELL: the number of the throw that stated the text, which a throw
+\ carrying the text on keeps (REASON:STAMP); read only while TEXT-STAMP-CELL
+\ names the newest throw.
+$2860 constant TEXT-ORIGIN-CELL
 \ EXIT-HOOK-CELL: the process-exit vector, an xt ( -- ) or 0. A deliberate exit clears it and the
 \ handler chain (HND-CELL) before the call, so the hook's own die or throw ends the process.
 $2818 constant EXIT-HOOK-CELL

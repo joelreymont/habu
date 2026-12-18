@@ -113,6 +113,7 @@ create TAB
    CHAIN-CELL                         CHAIN-SLOTS cells       CLAIM CHAIN-CELL
    STAMP-CELL                         1 cells                 CLAIM STAMP-CELL
    TEXT-STAMP-CELL                    1 cells                 CLAIM TEXT-STAMP-CELL
+   TEXT-ORIGIN-CELL                   1 cells                 CLAIM TEXT-ORIGIN-CELL
    EXIT-HOOK-CELL                     1 cells                 CLAIM EXIT-HOOK-CELL
    EXIT-OWNER-CELL                    1 cells                 CLAIM EXIT-OWNER-CELL
    EXIT-CODE-CELL                     1 cells                 CLAIM EXIT-CODE-CELL

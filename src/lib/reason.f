@@ -12,6 +12,11 @@
 \ throws it writes `e REASON:TEXT$ e REASON:THROW`. A text is written between
 \ REASON:OPEN and REASON:STOP; only REASON's part words and pure reads run
 \ between them, since an OPEN there would clear the text being written.
+\ A stated text's STAMP names the throw that stated it, unlike any other throw
+\ the task began, and answers while TEXT$ does; a throw carrying the text on
+\ keeps it, and a throw stating it again (THROW of TEXT$, THROW-KEPT,
+\ TASK:JOIN's err) takes its own. A word learns its throw's stamp before
+\ throwing through THROW-STAMPED.
 \ STORAGE CLASS. TASK-LOCAL: per task two vector cells, the last text and the
 \ next, and a hide count in the REASON-ABI band (src/habu/layout.f), beside
 \ the text cells REJECTION keeps; a vector is made on its first use and TASK
@@ -79,6 +84,17 @@ CAST: >TEXT-CELL ( ^n -- ^nullable<VEC:vector<u8>> )
    ;MATCH
    NULLABLE:NONE c ! ;
 
+\ A copy of the span in the task's last text; the span may be the old text: it
+\ is appended first.
+: COPIED ( str -- str ) {: s:str :}
+   LAST-TEXT {: t:^ :}
+   t VEC:COUNT {: k:n :}
+   s t VEC:APPEND
+   t VEC:BYTES STR:DATA {: p:^ :}
+   p k + p s STR:LEN BYTE-COPY
+   t s STR:LEN VEC:RESIZE-N
+   t VEC:BYTES ;
+
 public
 
 \ Whether input is hidden: inside HIDDEN.
@@ -91,8 +107,14 @@ public
    1 HIDE-COUNT +!  body [: -1 HIDE-COUNT +! ;] finally ;
 
 \ The text the task's newest throw stated, or carries on by the CONTRACT, when
-\ that threw code n, else empty; the bytes stay until the next THROW or STOP.
+\ that threw code n, else empty; the bytes stay until the next THROW,
+\ THROW-STAMPED or STOP.
 : TEXT$ ( n -- str )  REJECTION:CARRIED-TEXT$ ;
+
+\ The stamp of the throw that stated the text TEXT$ n answers, read when TEXT$
+\ is: no other throw the task began has it, and each throw carrying the text
+\ on keeps it; 0 when TEXT$ answers no stated text.
+: STAMP ( n -- n )  REJECTION:CARRIED-STAMP ;
 
 \ Code n's text, read when TEXT$ is: the text its throw stated, else the text
 \ its declaration gave it; empty when it has neither.
@@ -105,13 +127,18 @@ public
 \ plain and the text stays. The span may be the old text: it is appended first.
 : THROW ( str n -- ) {: s:str code:n :}
    s STR:LEN 0= if code throw then
-   LAST-TEXT {: t:^ :}
-   t VEC:COUNT {: k:n :}
-   s t VEC:APPEND
-   t VEC:BYTES STR:DATA {: p:^ :}
-   p k + p s STR:LEN BYTE-COPY
-   t s STR:LEN VEC:RESIZE-N
-   t VEC:BYTES code REJECTION:PASS-TEXT ;
+   s COPIED code REJECTION:PASS-TEXT ;
+
+\ Throws n with a copy of the span as THROW does, an empty span stated too,
+\ after running the quotation with that throw's stamp, so a word records the
+\ stamp STAMP n answers in the catch. A throw leaving the quotation goes on
+\ stated again, under a stamp of its own. The quotation begins no throw it
+\ catches itself: that throw would take the stamp, and this one another.
+: THROW-STAMPED ( str n [ n -- ] -- ) {: s:str code:n note :}
+   REJECTION:NEXT-THROW {: k:n :}
+   [: k note execute ;] catch {: rc:n :}
+   rc 0<> if rc TEXT$ rc THROW then
+   s COPIED code REJECTION:PASS-TEXT ;
 
 \ A heap copy of the text code n's throw stated, none when it stated none
 \ or no memory holds one; called first after the catch that took n.

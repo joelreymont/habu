@@ -1384,6 +1384,7 @@ private
 : CARRY-U ( -- ^n ) data-base REJECTION-CARRY-U-CELL + cell-view ;
 : STAMP ( -- ^n ) data-base STAMP-CELL + cell-view ;
 : TEXT-STAMP ( -- ^n ) data-base TEXT-STAMP-CELL + cell-view ;
+: TEXT-ORIGIN ( -- ^n ) data-base TEXT-ORIGIN-CELL + cell-view ;
 : PLACE-STAMP ( -- ^n ) data-base PLACE-STAMP-CELL + cell-view ;
 : CHAIN-N ( -- ^n ) data-base CHAIN-N-CELL + cell-view ;
 : THROWS ( -- n ) data-base THROWS-CELL + @ ;
@@ -1425,6 +1426,11 @@ private
 : REASON-CODE ( -- ^n ) data-base REASON-ABI:CODE-OFF + cell-view ;
 : REASON-A ( -- ^^u8 ) REASON-ABI:TEXT-A-OFF DATA-CELL ;
 : REASON-U ( -- ^n ) data-base REASON-ABI:TEXT-U-OFF + cell-view ;
+
+\ Whether the newest throw this thread began states or carries no text of
+\ code n.
+: NO-TEXT? ( n -- bool ) {: n:n :}
+   n 0=  n REASON-CODE @ <>  or  TEXT-STAMP NEWEST? 0=  or ;
 
 \ Keeps the u bytes at a as the record, in place of the one kept before; no throw carries it yet.
 : KEEP-SAVED ( str -- ) {: s:str :}
@@ -1475,9 +1481,20 @@ public
 
 \ The text stated with code n, while the throw that stated it, or one carrying
 \ it on, is the newest this thread began; else empty.
-: CARRIED-TEXT$ ( n -- str ) {: n:n :}
-   n 0=  n REASON-CODE @ <>  or  TEXT-STAMP NEWEST? 0=  or IF s" " EXIT THEN
+: CARRIED-TEXT$ ( n -- str )
+   NO-TEXT? IF s" " EXIT THEN
    REASON-A @ REASON-U @ >str ;
+
+\ The number of the throw that stated the text CARRIED-TEXT$ n answers, which
+\ each throw carrying it on keeps; 0 when the newest throw this thread began
+\ states or carries no text of code n.
+: CARRIED-STAMP ( n -- n )
+   NO-TEXT? IF 0 EXIT THEN
+   TEXT-ORIGIN @ ;
+
+\ The number the next throw this thread begins takes, whichever throw that is;
+\ REASON:THROW-STAMPED is its one reader.
+: NEXT-THROW ( -- n )  THROWS 1 + ;
 
 : DROP-TEXT ( -- )  0 REASON-CODE ! ;
 
@@ -1506,10 +1523,11 @@ public
    TEXT-STAMP NEWEST? IF THROWS 1 +  TEXT-STAMP ! THEN
    PASS ;
 
-\ Throws n with the span as its stated text and no record; the bytes stay the caller's.
+\ Throws n with the span as its stated text and no record, the throw's number
+\ as the text's stamp; the bytes stay the caller's.
 : PASS-TEXT ( str n -- ) {: s:str n:n :}
    s STR:DATA REASON-A !  s STR:LEN REASON-U !  n REASON-CODE !
-   THROWS 1 +  TEXT-STAMP !
+   THROWS 1 + {: t:n :}  t TEXT-STAMP !  t TEXT-ORIGIN !
    n throw ;
 
 \ With a record pending, keeps it as SAVE keeps one and throws n carrying it; the record stays

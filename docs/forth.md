@@ -2375,7 +2375,17 @@ answers alike.
   began, else empty, so a catch reads it before it runs anything that could
   throw; a throw of it nothing catches shows the text as its record's
   `reason` note; `src/lib/reason.f` states the contract a thrower and a
-  catch keep. A library writes such a text in parts between `REASON:OPEN`
+  catch keep. `REASON:STAMP ( n -- n )` answers, under the same condition,
+  the stamp of the throw that stated the text, which no other throw of the
+  task has and a throw carrying the text on keeps, else 0; a throw stating
+  the text again (`REASON:THROW` of `REASON:TEXT$`, `REASON:THROW-KEPT`,
+  `TASK:JOIN`'s err) takes its own.
+  `REASON:THROW-STAMPED ( ^u8 n n [ n -- ] -- )` throws as `REASON:THROW`
+  does, an empty span stated too, after running the quotation with that
+  throw's stamp, so a thrower records facts its catch finds by
+  `REASON:STAMP`; a throw leaving the quotation goes on stated again under a
+  stamp of its own, and the quotation begins no throw it catches itself,
+  since that throw would take the stamp. A library writes such a text in parts between `REASON:OPEN`
   and `REASON:STOP ( n -- )`, which throws it: `AT`, `EXPECTED`, `FOUND` and
   `FIX` write the place and the separators of `L:C: expected X, found Y;
   fix`, and `APPEND`, `VISIBLE`, `QUOTE` and `BYTE` write the parts.
