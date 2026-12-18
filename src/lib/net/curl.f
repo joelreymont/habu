@@ -998,7 +998,13 @@ CALLBACK: HEADER-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 \ int sockopt(void *easy, curl_socket_t fd, curlsocktype) on each socket
 \ OPEN-SOCKET made, before libcurl connects it; CURL_SOCKOPT_ERROR fails it.
+\ Its fd is a 64-bit SOCKET on Windows, a C int elsewhere.
+HB-TARGET-WINDOWS? [if]
+CALLBACK: SOCKET-SETUP ( n n i32 -- i32 ) SOCKOPT-ERROR FALLBACK ;CALLBACK
+[then]
+HB-TARGET-WINDOWS? 0= [if]
 CALLBACK: SOCKET-SETUP ( n i32 i32 -- i32 ) SOCKOPT-ERROR FALLBACK ;CALLBACK
+[then]
 
 \ Keeps the connection's id, a failed one's too.
 : SOCKET-CONNECTION ( n n n -- n ) 2drop CONNECTION-READ SOCKOPT-OK ;
