@@ -61,16 +61,11 @@
 \ and Shared_Dirty bytes, and in the code region and the DATA window, where
 \ smaps also counts the file pages another process maps, the present pages
 \ pagemap finds neither owned nor a file's; and the rest goes to the mapping's
-\ last container, so the containers sum to Rss exactly. A span whose
-\ start a table's cell holds is that table's: a DYNAMIC-BUFFER's names it, else
-\ every record whose cell holds the start does, in definition order, joined by
-\ " = ". A DYNAMIC-BUFFER's record is stamped DNAME-BUFFER and its code, given
-\ 0, pushes the base its head cell holds; the base is its own, so its word
-\ alone names the table. A word `create`d with its record stamped DKIND:ADDR
-\ pushes its cell's address and nothing else, and that cell may hold the base:
-\ the engine's growable tables are TABLE-BASE words of this kind, and a cell
-\ caching a table's base is one too, so each such record joins the name. Any
-\ other span's pages are its node's and its leaf word's.
+\ last container, so the containers sum to Rss exactly. A DYNAMIC-BUFFER's
+\ record names the span its base starts: the record is stamped DNAME-BUFFER and
+\ its code, given 0, pushes the base its head cell holds, its own. Any other
+\ span's pages are its node's and its leaf word's: a cell that holds a span's
+\ start may be a cursor or an old copy, never its owner.
 \
 \ The hook runs under one ticket lock; the thread holding it records none of
 \ its own calls. A rewind of code empties the return address and record
@@ -139,7 +134,7 @@ $3146504D454D4248 constant MAGIC   \ "HBMEMPF1"
 160 constant I-KIDS
 208 constant I-HEAP
 256 constant I-RES      \ node to its resident bytes, for one snapshot
-304 constant I-TBL      \ a table's base to: a buffer's?, its name's offset, length
+304 constant I-TBL      \ a span's start to its buffer's name's offset and length
 352 constant I-BYTES
 
 \ A table's fields.
@@ -548,7 +543,7 @@ $C0606610 constant PM-SCAN    \ PAGEMAP_SCAN, linux/fs.h's _IOWR of struct pm_sc
 3  constant K-CODE        \ the code region's code band
 4  constant K-DATA        \ the DATA window below `here`
 5  constant K-DATA-FREE   \ the DATA window from `here` up
-6  constant K-TABLE       \ a table's owned pages, by the records holding its base
+6  constant K-TABLE       \ a DYNAMIC-BUFFER's owned pages, by its word
 7  constant K-STACK
 8  constant K-FILE        \ any other named mapping, by its name
 9  constant K-HEAP
@@ -572,7 +567,6 @@ SCRATCH-VARIABLE NAME-CAP   \ the names' area's bytes touched
 SCRATCH-VARIABLE NAME-END   \ the names' area's bytes written
 SCRATCH-VARIABLE RGN-CAP    \ the scan area's bytes touched
 
-CAST: AS-VALUE ( n -- [ -- n ] )
 CAST: AS-ELEMENT ( n -- [ n -- n ] )
 
 : TXT ( n -- n ) WBASE @ + ;
@@ -794,8 +788,8 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    s lo max  a CELL + >CELL @ PAGE-UP hi min  PAGES GIVE {: bytes:n :}
    bytes 0= if exit then
    s 0 TBL FIND {: t:n :}
-   t 0<> if t 3 cells + >CELL @ 0 > if
-      bytes K-TABLE 0  t 2 cells + >CELL @  t 3 cells + >CELL @  CON+ exit
+   t 0<> if t 2 cells + >CELL @ 0 > if
+      bytes K-TABLE 0  t CELL + >CELL @  t 2 cells + >CELL @  CON+ exit
    then then
    a 2 cells + >CELL @ {: node:n :}
    node bytes RES+
@@ -877,43 +871,29 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
    a  NAMES NAME-END @ + >BYTES  len BYTE-COPY
    NAME-END @ NAMES-OFF +  len NAME-END +! ;
 
-\ Record ord names table entry e (base, whether a buffer's, the name's offset
-\ and length, -1 before a record names it): alone, or after the name e has.
-: NAMED ( n n bool -- ) {: e:n ord:n join:bool :}
+\ Record ord names table entry e (base, the name's offset and length, -1
+\ before a record names it).
+: NAMED ( n n -- ) {: e:n ord:n :}
    ord ORD-WORD FBASE @ + {: w:n :}
-   e 2 cells + >CELL {: off:^ :}  e 3 cells + >CELL {: len:^ :}
-   NAME-END @ NAMES-OFF + {: at:n :}
-   join if
-      off @ TXT >BYTES  len @ NAME+ drop
-      s"  = " {: sep:str :}  sep STR:DATA sep STR:LEN NAME+ drop
-   then
-   w W-NAME + >BYTES  w W-LEN + >CELL @  NAME+ drop
-   at off !  NAME-END @ NAMES-OFF + at - len ! ;
+   w W-LEN + >CELL @ {: len:n :}
+   w W-NAME + >BYTES len NAME+  e CELL + >CELL !
+   len  e 2 cells + >CELL ! ;
 
-\ Record i's table, when its cell holds a span's start: a DYNAMIC-BUFFER's
-\ head, or the cell of a word stamped DKIND:ADDR.
+\ Record i's table, when it is a DYNAMIC-BUFFER's head whose base starts a span.
 : TABLE-REC ( n -- ) {: i:n :}
    i XREF-REC {: rec:^ :}
    rec XREF-RETIRED? if exit then
+   rec XREF-FLAGS DNAME-BUFFER and 0= if exit then
    rec XREF-START {: entry:n :}
    entry 0= if exit then
-   rec XREF-FLAGS {: flags:n :}
-   flags DNAME-BUFFER and 0<> {: buf:bool :}
-   buf if 0 entry AS-ELEMENT execute else
-      flags DKIND:MASK and DKIND:ADDR <> if exit then
-      entry AS-VALUE execute >CELL @
-   then {: v:n :}
-   v 0 TBL FIND {: e:n :}
+   0 entry AS-ELEMENT execute 0 TBL FIND {: e:n :}
    e 0= if exit then
-   e CELL + >CELL {: owner:^ :}
-   owner @ 0<> if exit then
-   buf if 1 owner ! then
-   e i  buf 0=  e 3 cells + >CELL @ 0 > and  NAMED ;
+   e i NAMED ;
 
-\ Span i's start, a table's base no record names yet.
+\ Span i's start, which no buffer's record names yet.
 : SPAN-BASE ( n -- ) {: i:n :}
    i SPAN >CELL @ 0 TBL PUT {: e:n :}
-   -1 e 3 cells + >CELL ! ;
+   -1 e 2 cells + >CELL ! ;
 
 : TABLES ( -- )
    TBL EMPTY  0 NAME-END !
@@ -1078,7 +1058,7 @@ public
    SCAN-CHECK
    WBASE @ 0 $10000 ROOM TXT-CAP !
    RETS 16 1 TABLE  ORDS 16 1 TABLE  KIDS 8 0 TABLE  HEAP 24 1 TABLE
-   RES 16 1 TABLE  TBL 32 1 TABLE
+   RES 16 1 TABLE  TBL 24 1 TABLE
    H-BYTES H-USED F-CELL !
    MAGIC H-MAGIC F-CELL !
    getpid PID !

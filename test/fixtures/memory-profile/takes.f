@@ -30,11 +30,24 @@ private
    3 PAGE * map-anon drop {: p:^ :}
    3 0 ?do 1  p i PAGE * +  c! loop ;
 variable HELD
-\ Two pages written, their mapping held in HELD: HELD's table.
+\ Two pages written, their mapping held in HELD: the word's own.
 : HELD-PAGES ( -- )
    2 PAGE * map-anon drop {: p:^ :}
    p NULL-PTR - HELD !
    2 0 ?do 1  p i PAGE * +  c! loop ;
+variable CURSOR
+\ Six pages mapped and the first two written; CURSOR holds where those two end.
+: MAKE-SIX ( -- n )
+   6 PAGE * map-anon drop {: p:^ :}
+   2 0 ?do 1  p i PAGE * +  c! loop
+   p NULL-PTR - {: a:n :}
+   a 2 PAGE * + CURSOR !  a ;
+\ Four pages laid over the last four of MAKE-SIX's mapping and written: their
+\ span starts where CURSOR points, yet is LAY-PAGES' own.
+: LAY-PAGES ( n -- )
+   2 PAGE * +  4 PAGE *  MEM-PROT-RW MEM-MAP-PRIVATE-ANON-FIXED MEM-ANON-FD
+      MEM-OFF-ZERO mmap NULL-PTR + {: b:^ :}
+   4 0 ?do 1  b i PAGE * +  c! loop ;
 \ Two levels of generic words, TAKE-FOR the take's and TAKE-VIA, under its
 \ owners: the report names OWN-A for 8192 bytes and OWN-B for 4096, never
 \ TAKE-VIA. Its call is not its last, a tail call's jump, so it keeps a frame.
@@ -56,14 +69,15 @@ DYNAMIC-BUFFER BIG u8
 public
 
 \ Leaves GROW-PAGES 8192 bytes, TOUCH-PAGES three pages, HELD-PAGES two,
-\ TAKE-FOR 12288 bytes, KEEP-HEAP 500 and BIG's growth live, every other
-\ word 0.
+\ MAKE-SIX two, LAY-PAGES four, TAKE-FOR 12288 bytes, KEEP-HEAP 500 and BIG's
+\ growth live, every other word 0.
 : RUN ( -- )
    TAKE-PAGES CUT-PAGES
    TAKE-HEAP RESIZE-HEAP FREE-HEAP
    KEEP-PAGES GROW-PAGES drop
    UNMAP-OLDEST
    TOUCH-PAGES HELD-PAGES
+   MAKE-SIX LAY-PAGES
    OWN-A OWN-B
    GROW-BIG
    KEEP-HEAP drop ;

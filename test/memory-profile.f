@@ -4,8 +4,8 @@
 \ after a SIGKILL, its forked children record nothing there
 \ (test/fixtures/memory-profile/fork.f), and code rewound under a word is
 \ named again for the word laid over it (test/fixtures/memory-profile/rewind.f).
-\ A snapshot gives a word the pages it wrote, a table those its cell's mapping
-\ holds, and a forked child's shared pages their own container
+\ A snapshot gives a word the pages it wrote, even those of a mapping whose
+\ start a cell holds, and a forked child's shared pages their own container
 \ (test/fixtures/memory-profile/shared.f). The address-cell index and entries
 \ that marking cells maps are the marking word's until a later word's marks
 \ replace them (test/fixtures/memory-profile/index.f). A mapping written page by
@@ -217,7 +217,8 @@ variable BUF
    loop drop ;
 
 \ The last and the peak snapshots tile Rss; the last gives TOUCH-PAGES' three
-\ written pages to its word and HELD-PAGES' two to HELD's table.
+\ written pages, HELD-PAGES' two and LAY-PAGES' four to their words, never to
+\ HELD or CURSOR, cells holding their mappings' starts.
 : TILED ( str -- ) {: dir:str :}
    dir s" run.prof" s" test/fixtures/memory-profile/run.f" PROFILED drop
    s" a last snapshot" T-LABEL  112 AT 0<> TTRUE
@@ -226,8 +227,10 @@ variable BUF
    120 AT s" the peak snapshot's containers sum to its Rss" SUMS
    s" the written pages are their word's" T-LABEL
    112 AT 10 s" MEMORY-PROFILE-TAKES:TOUCH-PAGES" HELD-BY 3 PAGE * T=
-   s" the written pages are HELD's table's" T-LABEL
-   112 AT 6 s" MEMORY-PROFILE-TAKES:HELD" HELD-BY 2 PAGE * T= ;
+   s" the pages HELD's mapping holds are their word's" T-LABEL
+   112 AT 10 s" MEMORY-PROFILE-TAKES:HELD-PAGES" HELD-BY 2 PAGE * T=
+   s" a cell holding a span's start another word mapped does not name it" T-LABEL
+   112 AT 10 s" MEMORY-PROFILE-TAKES:LAY-PAGES" HELD-BY 4 PAGE * T= ;
 
 \ Pages a forked child shares at the exit snapshot are the shared container's.
 : SHARED ( str -- ) {: dir:str :}
@@ -287,7 +290,7 @@ variable ERR-U
    s" 8192  MEMORY-PROFILE-TAKES:GROW-PAGES" SAYS
    s" resident by allocating word, with its top callers:" SAYS
    3 s" MEMORY-PROFILE-TAKES:TOUCH-PAGES" SAYS-PAGES
-   2 s" table  MEMORY-PROFILE-TAKES:HELD" SAYS-PAGES
+   2 s" MEMORY-PROFILE-TAKES:HELD-PAGES" SAYS-PAGES
    s" 12288  MEMORY-PROFILE-TAKES:TAKE-FOR" SAYS
    s" 8192  MEMORY-PROFILE-TAKES:OWN-A" SAYS
    s" 4096  MEMORY-PROFILE-TAKES:OWN-B" SAYS
