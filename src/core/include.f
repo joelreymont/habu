@@ -2611,7 +2611,8 @@ TYPED-VARIABLE INTERPRET-XT [ str n n -- nominal ]
 : EXEC-SOURCE ( -- ^u8 )
    TOP@ FRAME-EXEC-SOURCE ;
 
-EXPORT CHECK:AMENDED-END
+EXPORT CHECK:FILE-END
+EXPORT CHECK:FILE-MARK
 EXPORT CHECK:HELD-FACTS
 EXPORT CHECK:CHECKER-SPLIT-STR
 EXPORT CHECK:RESIDUE-AT
@@ -2656,7 +2657,7 @@ private
 : ROOT-INTERPRET ( str n n -- )
    HELD-FACTS {: held:n :}
    INCLUDE-INTERPRET
-   held AMENDED-END ;
+   held -1 0 0 0 FILE-END ;
 
 \ Runs the root stream (stdin, or the `--load` stream), no file's, open as the
 \ engine's loop does; own: the program wrote it, as on stdin.
@@ -2692,10 +2693,11 @@ private
    end frame FR-EVAL-END + CELL-VIEW !
    REQUIRE-REG:MARK {: mark:n :}
    HELD-FACTS {: held:n :}
+   FILE-MARK {: uend:n nend:n pend:n dend:n :}
    [: INTERPRET-SAVED-RANGE ;] catch {: rc:n :}
    rc 0 <> if mark REQUIRE-REG:TRUNCATE rc throw then
    -1 frame FR-EVAL-OK + CELL-VIEW !
-   held AMENDED-END ;
+   held uend nend pend dend FILE-END ;
 
 : RESIDUE-COUNT ( n -- ) {: n:n :}
    n REJECTION:EMIT-U

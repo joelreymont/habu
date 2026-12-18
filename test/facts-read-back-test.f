@@ -1,8 +1,8 @@
-\ facts-read-back-test.f - after a broad library load, no facts text reads back
-\ as another effect (CHECK:FACTS-MISREADS); every code word the load made and
-\ every created word of a library has its facts text at its record; an amended
-\ word's text is written at the amending file's end, and a failed text leaves
-\ the text, and the load's end, as they were.
+\ facts-read-back-test.f - a build of a broad library load reads every facts text
+\ back as its effect (--read-back-facts, CHECK:FACTS-MISREADS); every code word
+\ the load made and every created word of a library has its facts text at its
+\ record; an amended word's text is written at the amending file's end, and a
+\ failed text leaves the text, and the load's end, as they were.
 package FACTS-READ-BACK-TEST
 ndict@ constant LOAD-FIRST            \ the first record this file's load makes
 ;package
@@ -26,12 +26,50 @@ require src/lib/string.f
 require src/lib/task.f
 require src/lib/time.f
 require src/lib/vector.f
+require src/lib/fs-mutate.f
+require src/lib/engine-candidate.f
 
 package FACTS-READ-BACK-TEST
 ndict@ constant LIBS-END              \ one past the last record the libraries' load made
 
-s" every facts text reads back as its effect" T-LABEL
-CHECK:FACTS-MISREADS 0 T=
+PATH-CAP BUFFER: DIR     variable DIR-U
+PATH-CAP BUFFER: SOURCE  variable SOURCE-U
+PATH-CAP BUFFER: IMAGE   variable IMAGE-U
+: DIR$ ( -- str ) DIR DIR-U @ >str ;
+: SOURCE$ ( -- str ) SOURCE SOURCE-U @ >str ;
+: IMAGE$ ( -- str ) IMAGE IMAGE-U @ >str ;
+
+: PREPARE ( -- )
+   s" habu-facts-read-back" FS:MKTEMP-DIR {: d:str :}
+   d STR:DATA DIR d STR:LEN BYTE-COPY  d STR:LEN DIR-U !
+   DIR$ s" main.f" SOURCE FS:JOIN-PATH SOURCE-U !
+   DIR$ s" image" IMAGE FS:JOIN-PATH IMAGE-U ! ;
+
+: REMOVE ( -- ) DIR$ FS:REMOVE-TREE ;
+
+\ A build, since a plain load keeps a library word's effect only as its facts
+\ text reads back, so its sweep passes whatever the renderer writes.
+: BUILD ( CMD:command -- CMD:command n )
+   SOURCE$
+   S\" require src/core/exit-status.f\nrequire src/lib/test/assert.f\nrequire src/lib/test/ending.f\nrequire src/lib/test/eval.f\nrequire src/lib/test/subject.f\nrequire src/lib/adt/result.f\nrequire src/lib/arena.f\nrequire src/lib/fmt.f\nrequire src/lib/engine-id.f\nrequire src/lib/fs.f\nrequire src/lib/heap.f\nrequire src/lib/pg.f\nrequire src/lib/pg-parameter.f\nrequire src/lib/process.f\nrequire src/lib/process-command.f\nrequire src/lib/sparql.f\nrequire src/lib/string.f\nrequire src/lib/task.f\nrequire src/lib/time.f\nrequire src/lib/vector.f\n: MAIN ( -- ) ;\n"
+   FS:WRITE-ALL
+   CMD:RESET
+   s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+  s" --" CMD:ARG+
+   s" --read-back-facts" CMD:ARG+
+   SOURCE$ CMD:ARG+  s" -o" CMD:ARG+  IMAGE$ CMD:ARG+
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
+   PROCESS:ENDING>RC RC>N ;
+
+: BUILT ( CMD:command -- CMD:command )
+   s" a build of the libraries reads every facts text back as its effect" T-LABEL
+   BUILD {: rc:n :}
+   rc 0<> if CMD:ERR$ type cr then
+   rc 0 T= ;
+
+: READ-BACK ( -- )
+   PREPARE
+   [: [: BUILT ;] CMD:WITH-COMMAND ;] ['] REMOVE finally ;
+READ-BACK
 
 public
 : FRB-PLAIN ( n -- n ) 1 + ;

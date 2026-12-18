@@ -67,6 +67,10 @@ SUITE facts-read-back
    test/facts-read-back-test.f
 ;SUITE
 
+SUITE file-cut
+   test/file-cut-test.f
+;SUITE
+
 SUITE source-root-exe
    test/source-root-exe-test.f
 ;SUITE

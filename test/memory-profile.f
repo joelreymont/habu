@@ -23,7 +23,10 @@
 \ A program of one empty word ends with the checker's tables holding no more than a
 \ file id cell for each record, the pool chunk's pages its tables' first blocks fill
 \ and a page of the record symbols or links for each record it binds there
-\ (test/fixtures/memory-profile/empty.f). tools/memory-report.f prints the
+\ (test/fixtures/memory-profile/empty.f). Sixteen loads of one file, each
+\ making words and rows of its own, end with the effect store, its node and
+\ content entries and the control entries holding one load's
+\ (test/fixtures/memory-profile/files.f). tools/memory-report.f prints the
 \ ended and the killed run's files, a take's owners past two generic words as
 \ its callers, a buffer's grower past the words that run DYNAMIC-STORAGE's
 \ quotation as its caller, a heap block's asker past the library's words that
@@ -495,12 +498,30 @@ $4000 constant COARSE
    s" its other checker tables hold their first blocks and its bound records" T-LABEL
    112 AT s" ARENA-PAGES:" HELD-UNDER ids - most max most T= ;
 
+\ A load of file.f makes 128 effect records of 48 B, their contents of 72 B and its rows'
+\ 254 nodes of 80 B: 35,680 B, within one 64 kB grain of the effect store with the
+\ engine words it calls read back. The index entries of its nodes and contents, 24 B
+\ each in tables that double from 64, reach 512 and 256: 18,432 B, a second grain.
+\ Sixteen loads kept are 570 kB.
+$10000 constant GRAIN                 \ USIGS-GRAIN
+
+: FILED ( str -- ) {: dir:str :}
+   dir s" files.prof" s" test/fixtures/memory-profile/files.f" PROFILED
+   s" files' status" T-LABEL  0 T=
+   112 AT s" CHECK:USIGS-GROW" HELD-IN  112 AT s" CHECK:UIX-ENT-GROW" HELD-IN +
+   112 AT s" CHECK:CHX-ENT-GROW" HELD-IN +  112 AT s" CHECK:NORET-ENSURE" HELD-IN +
+   {: held:n :}
+   2 GRAIN * {: most:n :}
+   s" sixteen loads leave the effect stores one load's working set" T-LABEL
+   held most max most T= ;
+
 : RUN ( -- )
    T-RESET
    CAP MEM-ALLOC-PTR >N BUF !
    s" memory-profile" FS:MKTEMP-DIR {: dir:str :}
    dir ENDS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir PEAKED
    dir REPORTED  dir INDEXED  dir SPARSE  dir BLOCKED  dir POOLED  dir REQUIRED  dir SMALL
+   dir FILED
    dir FS:REMOVE-TREE
    T-REPORT ;
 

@@ -4633,7 +4633,7 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP   variable GUEST-ROWMAP-HW
    ix [: ix src  READ-ENTER  [: ALIAS-BODY ;] [: READ-LEAVE ;] finally ;]
    READ-AS ;
 
-\ Reads rec's facts text, or an image's export's source's, when there is one and no link,
+\ Reads rec's facts text, or an export's source's, when there is one and no link,
 \ except hb's own record of a primitive or of a prefix symbol in a build: the
 \ build's kernel object states the primitives the target has, and the prefix
 \ holds its entries.

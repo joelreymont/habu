@@ -1,7 +1,8 @@
 \ check-hook.f - the checks the compiler calls: CHECK:DEFINITION on each
 \ definition's source, IMMEDIATE-CHECK before an immediate word inside one, the
-\ facts text each record takes, and FACTS-MISREADS, the read-back of those texts
-\ on demand.
+\ facts text each record takes, FACTS-MISREADS, the read-back of those texts
+\ on demand, and FILE-END, the cut of a loaded file's working set once its
+\ words' texts are written.
 
 package CHECK
 EXPORT TFAM:MEMBER-SYM!
@@ -659,12 +660,71 @@ private
    f NULL-PTR = if scope exit then
    f EVAL-FRAME:NDICT + CELL-VIEW @  scope max ;
 
+\ The ends of the stores a loaded file's working set grows (the effect store, NORET, the
+\ parses declarations, the defer entries) as the file begins, and NORET-MARK there, so
+\ no entry the file appends is written over one its cut keeps; -1 first in a build or a
+\ checker scope.
+: FILE-MARK ( -- n n n n )
+   BUILDING?  RBF-DEPTH @ 0 <>  or if -1 0 0 0 exit then
+   NORET-END @ NORET-MARK !
+   UEND @  NORET-END @  PDECL-END @  DFER-END @ ;
+
+\ Whether record p's symbol has an effect record below uend or a NORET entry below nend.
+: OLDER? ( ^u8 n n -- bool )
+   {: p:^ uend:n nend:n :}
+   p ER.SYMPREV @
+   begin dup uend > while 1 - E-PTR ER.SYMPREV @ repeat
+   0 <> if RES-TRUE exit then
+   p ER.SYM @ NORET-NEWEST
+   begin dup nend > while 1 - NORET-CELL NORET.SYMPREV @ repeat
+   0 <> ;
+
+\ Whether a cut to uend and nend takes an `undefine` and leaves older entries
+\ of its symbol, which would answer for the retired word.
+: RETIRES? ( n n -- bool )
+   {: uend:n nend:n :}
+   uend E-PTR
+   begin dup USIG-END? 0= while
+      dup ER.ACTIVE @ EFF-DELETED = if
+         dup uend nend OLDER? if drop RES-TRUE exit then
+      then
+      USIG-NEXT
+   repeat drop RES-FALSE ;
+
+\ A scope's pop cuts its own records, a verifier window's, a candidate's and a
+\ rejected definition's have no text, and a cut below a mark is another's.
+: CUTS? ( n n n n -- bool )
+   {: uend:n nend:n pend:n dend:n :}
+   uend 0 <  RBF-DEPTH @ 0 <>  or  MULTI-ERR? or
+   CHECKER-VERIFY-WINDOW @ VERIFY-WINDOW-NONE <> or  CHK-CAND @ 0 <> or if RES-FALSE exit then
+   uend UEND @ >  nend NORET-END @ > or  pend PDECL-END @ > or  dend DFER-END @ > or
+   if RES-FALSE exit then
+   uend nend RETIRES? 0= ;
+
+\ Each record the entries from FROM on amended that the cut left known reads its text
+\ again, over the facts it had before the amendment.
+: AMENDED-READ ( n -- )
+   {: from:n :}
+   HELD-FACTS dup from min ?do
+      i HELD-FACT@ drop HELD-AMENDED = if
+         i HELD-AMENDED@ nip VIS-SYM-REC FOUND>INDEX {: now:n :}
+         now 0 >= if now LINKED? if now FACTS@ now READ-FACTS then then
+      then
+   loop ;
+
 \ A plain load's stream ended: the entries from FROM on take their texts and leave, but an amendment
 \ the enclosing text's or checker scope's rollback undoes stays; a build's piece end does this itself.
-: AMENDED-END ( n -- )
-   {: from:n :}
+\ A file's stream then cuts its working set back to FILE-MARK's marks, for a later bind to read the
+\ texts; the root stream's -1 cuts nothing.
+: FILE-END ( n n n n n -- )
+   {: from:n uend:n nend:n pend:n dend:n :}
    BUILDING? if exit then
    from AMENDED  from LAY-HELD
+   uend nend pend dend CUTS? if
+      uend CHECKER-RETRACT-RECORDS  nend NORET-RESTORE-END
+      pend PDECL-REWIND  dend DFER-REWIND
+      from AMENDED-READ
+   then
    TEXT-FLOOR from HELD-END ;
 
 \ Before a plain load reads a record's text: the held amendments take theirs

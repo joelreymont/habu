@@ -4363,8 +4363,8 @@ public
 package CHECK
 
 global
-\ The facts text's offset from its DATA, 0 for none; in a linked image an
-\ export's holds -1 minus its source's index instead (READ-BOUND).
+\ The facts text's offset from its DATA, 0 for none; an export's holds -1 minus
+\ its source's index instead (READ-BOUND).
 4 constant CK-REC-FACTS-SLOT
 ;package
 package CHECKER-RESOLVE
@@ -21405,6 +21405,11 @@ HELD-TEXT-P HELD-TEXT-CAP 1 HELD-TEXT-N STORE+
    {: s:str ix:n :}
    BUILDING? IF s ix HOLD-FACTS EXIT THEN
    s INTERN:TEXT  data-base PTR>N -  ix record-facts! ;
+\ Export record ix reads src's facts (CK-REC-FACTS-SLOT); in a build the link writes the slot.
+: EXPORT-SOURCE! ( n n -- )
+   {: src:n ix:n :}
+   BUILDING? IF EXIT THEN
+   -1 src - ix record-facts! ;
 \ Interns a text no record holds: a definer's created effect its words look up.
 : LAY-FACTS ( str -- )
    BUILDING? IF -1 HOLD-FACTS EXIT THEN

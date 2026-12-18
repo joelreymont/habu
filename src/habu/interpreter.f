@@ -156,6 +156,7 @@ EXPORT XREF:XREF-REC-ADDR
 EXPORT XREF:XREF-PKG-PRIVATE
 EXPORT XREF:SEAL-NDICT@
 EXPORT CHECK:BUILDING?
+EXPORT CHECK:EXPORT-SOURCE!
 EXPORT CHECK:DROP-FACTS
 EXPORT CHECK:HELD-RESTORE
 EXPORT SRCLOC:CURSOR
@@ -1502,7 +1503,9 @@ private
       clause XREF-REC XREF-NAME$ dup tail STR:LEN CODE-SPACE:SPAN CODE-ROOM
    then
    PKG-CHECK-EXPORT
+   ndict@ {: ix:n :}
    tail src PKG-INDEX get-current alias-record
+   src PKG-INDEX ix EXPORT-SOURCE!
    clause 0 >= if clause PKG-CLAUSE-ALIAS then ;
 
 \ `host`, `target` and `keep-call` at top level are keywords; with a word of that
