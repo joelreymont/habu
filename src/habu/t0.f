@@ -3078,17 +3078,16 @@ DYNAMIC-BUFFER HOP-SLOT n
 \ whether one calls, read in place: the GIVEN- steps stay as they are.
 : REPLAYS? ( ^n -- bool bool bool )
    NDICT:COPY-STEPS {: s:str :}
-   true -1 false false 0                \ lowers, the last step's op, binds, calls, at
+   true false false 0                   \ lowers, binds, calls, at
    begin dup s STR:LEN < while
       s swap NDICT:STEP-NEXT nip
-      {: lowers:bool last:n binds:bool calls:bool op:n next:n :}
-      lowers op LOWERS? and  op
+      {: lowers:bool binds:bool calls:bool op:n next:n :}
+      lowers op LOWERS? and
       binds op NDICT:STEP-BIND = or  calls op NDICT:STEP-CALL = or  next
    repeat drop
-   {: lowers:bool last:n binds:bool calls:bool :}
+   {: lowers:bool binds:bool calls:bool :}
    lowers 0= if false false calls exit then
-   last COMPARED 0=  EMIT-REPLAYS-FLAG? or if true binds calls exit then
-   BRANCH-NEXT? binds calls ;
+   true binds calls ;
 
 EXPORT CHECKER-TAPE:K-IS
 
@@ -3103,9 +3102,7 @@ EXPORT CHECKER-TAPE:K-IS
 \ For token k: whether it becomes a call, as CALL-TOKEN and WORD-CALL lower it,
 \ a copy word's when it holds a call step or, called, when copies is true, and
 \ whether it replays a copy word binding a local, which the replay may bind in a
-\ frame slot or home (PLACE-REPLAYED). Under an emitter that does not replay
-\ a flag, a copy word ending in a compare is judged by the token after the
-\ cursor (BRANCH-NEXT?), not after k.
+\ frame slot or home (PLACE-REPLAYED).
 : TOKEN-USES ( n bool -- bool bool ) {: k:n copies:bool :}
    k TOKEN-KIND @ {: kind:n :}
    kind K-PRINTED-STRING =  kind K-IS = or if true false exit then
@@ -3132,10 +3129,8 @@ EXPORT CHECKER-TAPE:K-IS
 
 \ Whether token k becomes a call (TOKEN-USES): a wrong answer costs only speed,
 \ at a loop head (THE LOOP HEADS) and for a home (THE HOMES), as a unit that
-\ binds a home saves it whether it calls or not. Only an emitter that replays a
-\ flag counts a called copy word without a call step; under another, a loop
-\ that mentions one counts as a leaf loop.
-: CALLS? ( n -- bool ) EMIT-REPLAYS-FLAG? TOKEN-USES drop ;
+\ binds a home saves it whether it calls or not.
+: CALLS? ( n -- bool ) true TOKEN-USES drop ;
 
 \ Whether a token of the unit after token j, before the first that becomes a
 \ call, mentions data address v, or an open loop's head keeps v (THE LOOP
@@ -3500,12 +3495,10 @@ variable X-L
 \ offset, index, element or movable child's fixed body publishes its steps, up
 \ to five. A mention lowers the steps in the caller's registers instead of a
 \ call (REPLAY); one with a `dbase@`, call or branch step stays a call under an
-\ emitter without it (LOWERS?, UNLOWERED?), and one whose last step is a compare
-\ no branch takes (FLAG-LEFT?) under an emitter that does not replay a flag
-\ (EMIT-REPLAYS-FLAG?). The publisher places the steps after the word's code
-\ (CODED$); their byte count is one byte, so a word whose steps take more than
-\ 255 bytes (STEPS-FIT?) stays a call. COPY-MAX and CALL-COPY-MAX bound the
-\ code every mention copies.
+\ emitter without it (LOWERS?, UNLOWERED?). The publisher places the steps
+\ after the word's code (CODED$); their byte count is one byte, so a word whose
+\ steps take more than 255 bytes (STEPS-FIT?) stays a call. COPY-MAX and
+\ CALL-COPY-MAX bound the code every mention copies.
 \
 \ The locals a copy word binds are numbered from 0 in bind order across its
 \ steps, a mentioned copy word's after the mentioning word's binds so far. A
@@ -3522,9 +3515,9 @@ variable X-L
 \ to CALLING; a one-cell local's name (DECL-STEP), an `exit` THE EXITS admits,
 \ a cast of any width (CAST-OP?), a `CAST:` word, a keyword's operand and a
 \ niche MATCH's family and variant add none, and any other token, a `."`, a
-\ mention FLAG-LEFT? answers, a wide operand or local, a group of more than 62
-\ locals, an operation of UNSTEPPED? or a step past COPY-MAX, or past
-\ CALL-COPY-MAX when CALLING, (LOSE) goes to LOST, which no input leaves.
+\ wide operand or local, a group of more than 62 locals, an operation of
+\ UNSTEPPED? or a step past COPY-MAX, or past CALL-COPY-MAX when CALLING,
+\ (LOSE) goes to LOST, which no input leaves.
 \ A walk starts RECORDING, a `does>` definer's and a `define-word` product's
 \ LOST. PUBLISH-IT reads the state once, at `;`.
 \
@@ -3841,12 +3834,6 @@ variable RL-N                        \ the replay's locals bound so far
    GIVEN-N @ 0 ?do i GIVEN-OP @ NDICT:STEP-CALL = if true unloop exit then loop
    false ;
 
-\ Whether the steps in GIVEN-OP end in a compare no branch takes, so their
-\ replay leaves a flag.
-: FLAG-LEFT? ( -- bool )
-   GIVEN-N @ 0= if false exit then
-   GIVEN-N @ 1- GIVEN-OP @ COMPARED 0<>  BRANCH-NEXT? 0= and ;
-
 \ Whether a mention of record r lowers its steps, then in GIVEN-OP and
 \ GIVEN-VAL.
 : REPLAYED? ( n -- bool )
@@ -3854,8 +3841,7 @@ variable RL-N                        \ the replay's locals bound so far
    rec NDICT:COPY? 0= if false exit then
    rec READ-STEPS
    GIVEN-N @ 0 ?do i GIVEN-OP @ LOWERS? 0= if false unloop exit then loop
-   EMIT-REPLAYS-FLAG? if true exit then
-   FLAG-LEFT? 0= ;
+   true ;
 
 \ Whether a given step after step k reads replay local x, and whether one
 \ after a call step does.
@@ -4311,11 +4297,9 @@ EXPORT CHECK:WF-N@
    extras 0 ?do  at i NDICT:CALL-EXTRA PUSH-CONST  loop
    extras 0<> if LOSE then
    at HOP? r XREF-REC NDICT:TICK-REJECTED? 0= and {: hop:bool :}
-   \ One recording serves every target's walk, and one without REPLAYS-FLAG
-   \ calls a mention FLAG-LEFT? answers, so it records as that call.
    r REPLAYED? if
       \ A hop call of a copy word holding a call stays one: the call may throw the code on.
-      hop GIVEN-CALLS? and 0= if  FLAG-LEFT? if LOSE then  loc REPLAY exit then
+      hop GIVEN-CALLS? and 0= if  loc REPLAY exit then
    then
    hop if LOSE to loc at HOP-CALL exit then
    r XREF-REC to CALL-ENTRY {: in:n n:n m:n :}

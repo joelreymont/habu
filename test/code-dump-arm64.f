@@ -196,8 +196,7 @@ private
    s" bl" s" trailing zeros without a call" GE-EXPECT-OUT-LACKS ;
 
 \ A copy word ending in a compare no branch takes lowers in its caller, the
-\ flag made in place; a word that only mentions it is no copy word, so its
-\ own caller calls it.
+\ flag made in place, and so does a word that only mentions it.
 : CHECK-FLAG-LEFT ( -- )
    [: s" CODE-DUMP-ARM64-TEST:LESS-AT" DUMP-BODY ;]
       GE-CAPTURE-ACTION
@@ -206,7 +205,7 @@ private
    [: s" CODE-DUMP-ARM64-TEST:LESS-ONLY-AT" DUMP-BODY ;]
       GE-CAPTURE-ACTION
    s" flag left through a mention" GE-EXPECT-OK
-   s" bl" s" flag left through a mention is a call" GE-EXPECT-OUT-HAS ;
+   s" bl" s" flag left through a mention without a call" GE-EXPECT-OUT-LACKS ;
 
 \ A copy word whose steps call a word lowers in its caller: its `xor` in place
 \ and one call, the inner word's (MAG is marked `keep-call`), none of the copy

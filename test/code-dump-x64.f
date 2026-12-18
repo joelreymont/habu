@@ -69,6 +69,10 @@ public
 : HALVES ( n n -- n ) {: s:n :}
    begin dup s > while 2 / repeat HALVES-CALL 1+ ;
 : DUMP-ABS ( n -- n ) abs ;
+: LESS ( n n -- bool ) < ;
+: LESS-AT ( ^bool n n -- ) LESS swap ! ;
+: LESS-ONLY ( n n -- bool ) LESS ;
+: LESS-ONLY-AT ( ^bool n n -- ) LESS-ONLY swap ! ;
 4 TYPED-BUFFER DUMP-TB n
 DYNAMIC-BUFFER DUMP-DB n
 : DUMP-TB@ ( n -- n ) DUMP-TB @ ;
@@ -218,6 +222,18 @@ private
    s" neg r" s" abs negates" GE-EXPECT-OUT-HAS
    s" cmovl r" s" abs takes the larger" GE-EXPECT-OUT-HAS
    s" call" s" abs without a call" GE-EXPECT-OUT-LACKS ;
+
+\ A copy word ending in a compare no branch takes lowers in its caller, the
+\ flag made in place, and so does a word that only mentions it.
+: CHECK-FLAG-LEFT ( -- )
+   [: s" LESS-AT" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   s" flag left" GE-EXPECT-OK
+   s" cmp r" s" flag left in place" GE-EXPECT-OUT-HAS
+   s" call" s" flag left without a call" GE-EXPECT-OUT-LACKS
+   [: s" LESS-ONLY-AT" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   s" flag left through a mention" GE-EXPECT-OK
+   s" cmp r" s" flag left through a mention in place" GE-EXPECT-OUT-HAS
+   s" call" s" flag left through a mention without a call" GE-EXPECT-OUT-LACKS ;
 
 \ The atomics lower in their caller, as the kernel's bodies: no call. A plain
 \ mov loads, so only the stores, the locked updates and the fence show.
@@ -477,9 +493,9 @@ public
    s" code-dump-x64" GT-START
    GE-HB-RESET
    CHECK-MEM CHECK-MEM-WIDTH CHECK-FP CHECK-PREFIX CHECK-IMM CHECK-CONTROL
-   CHECK-REJECTIONS CHECK-LIVE CHECK-ELEMENTS CHECK-ABS CHECK-ATOMICS
-   CHECK-LIT-DIVISOR CHECK-TAIL-BY-PATH CHECK-DEAD-CLOSE CHECK-FLOAT-HEAD
-   CHECK-RECORDS
+   CHECK-REJECTIONS CHECK-LIVE CHECK-ELEMENTS CHECK-ABS CHECK-FLAG-LEFT
+   CHECK-ATOMICS CHECK-LIT-DIVISOR CHECK-TAIL-BY-PATH CHECK-DEAD-CLOSE
+   CHECK-FLOAT-HEAD CHECK-RECORDS
    GT-CLEANUP
    T-REPORT ;
 ;package
