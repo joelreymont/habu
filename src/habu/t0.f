@@ -1123,8 +1123,8 @@ variable HOME-USE                    \ the homes the locals in scope hold
    off 0= if  r h EMIT-HOME-PUT  exit then
    h HOME-BIND  h r off EMIT-ADD ;
 
-\ The key of a replay's cell bound nowhere, a constant its reads rebuild or a
-\ local no step reads (PLACE-REPLAYED): BIND-CELLS drops the cell.
+\ The key of a replay cell bound nowhere: a constant its reads rebuild, a local
+\ no step reads or one borrowing a key (PLACE-REPLAYED); BIND-CELLS drops it.
 -1 1 rshift invert constant DROPPED
 
 \ Pop c cells to the keys G-KEY names, the top cell to the last: a slot or a
@@ -3164,7 +3164,7 @@ EXPORT CHECKER-TAPE:K-IS
 \ DO-EXECUTE), a layout copies it out (SETTLE), RELEASE never frees it, and a
 \ reading quotation's record copies it (MAKE-RECORD). A replay's integer local
 \ read after one of its call steps takes a free home likewise, until the
-\ replay's end (PLACE-REPLAYED).
+\ replay's end, unless it borrows a caller's local's home (PLACE-REPLAYED).
 
 \ Local seq's bit among the open group's locals, counted from G-FIRST; 0 outside
 \ the group or past its 64th.
@@ -3797,13 +3797,24 @@ DYNAMIC-BUFFER GIVEN-VAL n
 : PASSED ( n n -- n n ) {: n:n m:n :} n EMIT-PASS min  m EMIT-PASS min ;
 
 \ By the replay's local: K-REG with its cell's key in RL-VAL, a slot or a home,
-\ or the kind of the constant RL-VAL holds, which each read rebuilds.
+\ BORROWED with the key of the caller's local that held the cell when the
+\ replay began, or the kind of the constant RL-VAL holds, which each read
+\ rebuilds.
 DYNAMIC-BUFFER RL-KIND n
 DYNAMIC-BUFFER RL-VAL n
 variable RL-N                        \ the replay's locals bound so far
+variable RL-BASE                     \ L-N when the replay began
+variable RL-HOMES                    \ HOME-USE when the replay began
+-1 constant BORROWED
 
+\ A borrowed key's last read keeps its fact while the vreg holds the cell HELD:
+\ the replay's last read is not its owner's.
 : LOWER-LOCAL ( n bool -- ) {: i:n again:bool :}
    i RL-KIND @ {: kind:n :}
+   kind BORROWED = if
+      ROOM  i RL-VAL @ KEY-CELL {: r:vreg :}
+      r  again r HELD? or  PUSH-READ  exit
+   then
    kind K-REG <> if  kind i RL-VAL @ PUSH-KIND  exit then
    ROOM  i RL-VAL @ KEY-CELL again PUSH-READ ;
 
@@ -3842,11 +3853,30 @@ variable RL-N                        \ the replay's locals bound so far
       read hit or  cross hit called and or  called op NDICT:STEP-CALL = or
    loop drop ;
 
+\ The key of entry e's cell where a local of the caller holds it: a slot below
+\ the L-N the replay began with or a home in its HOME-USE then, the entry's
+\ vreg being that home or holding its cell; else -1, as for an entry below 0.
+\ The owner is read only after the replay.
+: SCOPE-KEY ( n -- n ) {: e:n :}
+   e 0< if -1 exit then
+   e REG? 0=  e VS-OFF @ 0<>  or if -1 exit then
+   e VS-VAL @ {: v:n :}
+   1 v lshift RL-HOMES @ and 0<> if  v HOME-KEY0 +  exit then
+   1 v lshift CACHED @ and 0= if -1 exit then
+   v CACHE-KEY @ {: key:n :}
+   key SLOT-KEY? if  key RL-BASE @ < if key else -1 then  exit then
+   key HOME-KEY? if
+      1 key HOME-AT lshift RL-HOMES @ and 0<> if key exit then
+   then
+   -1 ;
+
 \ Cell j of the n-cell bind of given step k, with free homes m and slot s
 \ next: its local's RL-KIND and RL-VAL and its G-KEY, then the homes and the
 \ slot left. A constant, which each read rebuilds, and a local no later step
-\ reads are DROPPED. An integer local read after a call step takes a free
-\ home, as CLOSE-GROUP gives one (THE HOMES); any other takes slot s.
+\ reads are DROPPED. A cell a caller's local holds (SCOPE-KEY) is DROPPED and
+\ BORROWED, unless it is in a slot and the local would take a home. An integer
+\ local read after a call step takes a free home, as CLOSE-GROUP gives one
+\ (THE HOMES); any other takes slot s.
 : PLACE-REPLAYED ( n n n n n -- n n ) {: m:n s:n j:n n:n k:n :}
    RL-N @ j + {: x:n :}
    x 1+ RL-KIND-RESERVE  x 1+ RL-VAL-RESERVE
@@ -3857,7 +3887,12 @@ variable RL-N                        \ the replay's locals bound so far
    K-REG x RL-KIND !
    x k READ-AFTER {: read:bool cross:bool :}
    read 0= if  DROPPED j G-KEY !  m s exit  then
+   e SCOPE-KEY {: held:n :}
+   held HOME-KEY? if  BORROWED x RL-KIND !  held x RL-VAL !  DROPPED j G-KEY !  m s exit  then
    cross  j G-CLASS @ WF-FAM-R <> and  if m 1 HOME-RUN else -1 then {: h:n :}
+   h 0<  held 0 >=  and if
+      BORROWED x RL-KIND !  held x RL-VAL !  DROPPED j G-KEY !  m s exit
+   then
    h 0< if  s x RL-VAL !  s j G-KEY !  m s 1+ exit  then
    h HOME-KEY0 + {: key:n :}
    key x RL-VAL !  key j G-KEY !
@@ -3947,7 +3982,7 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
 : REPLAY ( n -- ) {: at:n :}
    at SETTLE-OPEN
    L-N @  HOME-USE @ {: base:n homes:n :}
-   0 RL-N !
+   0 RL-N !  base RL-BASE !  homes RL-HOMES !
    GIVEN-N @ 0 ?do i at LOWER-STEP loop
    -1 STEPS-LEFT !
    base L-N !  homes HOME-USE !

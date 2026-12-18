@@ -14,7 +14,8 @@
 \ into its home, saved first, which a throw past it leaves for the catch; two
 \ homed locals bound from one vreg with no frame keep both cells. A local
 \ bound into a home after the frame is made leaves no copy that a later local
-\ in that home reads.
+\ in that home reads. A replay's local borrows only the slot or home of a
+\ caller's local, never one the replay's own binds take.
 
 require src/lib/test/assert.f
 require src/lib/adt/nullable.f
@@ -159,6 +160,24 @@ CAST: N>R ( n -- r )
    c begin  dup 100 xor {: x:n :}  dup 0 >  while  1- x SPIN drop x drop  repeat drop
    7 {: y:n :}  y 1+ SPIN y + ; keep-call
 
+\ V's replay binds b from a's read, a cell of the replay's own earlier group
+\ HELD with no frame: b borrows no key but the caller's, so a's last read
+\ there, which drops the fact, leaves b its own cell.
+: V ( n -- n ) {: a:n :} a {: b:n :} a b + ;
+: TV ( n -- n ) 1+ V ; keep-call
+: VF ( r -- r ) {: a:r :} a {: b:r :} a b f+ ;
+: TVF ( r -- r ) 1.0 f+ VF ; keep-call
+
+\ W's replay gives p a home, then judges q, whose vreg holds a stale copy of
+\ x's home: q borrows only a home the caller's locals held when the replay
+\ began, never the one p takes.
+: CALLY ( n -- n ) 1+ ; keep-call
+: CALLX ( n -- n ) 2 + ; keep-call
+: W ( n n -- n ) {: p:n q:n :} q CALLY p + ;
+: T ( n -- n )
+   begin dup {: x:n :} dup 5 < while 0 CALLX drop x drop 1+ repeat
+   dup 1+ swap W ; keep-call
+
 public
 
 : HOMED ( -- )
@@ -210,6 +229,11 @@ public
    AROUND-DUP 888 T= 777 T= 42 T=
    21 -1 DUP-HOMES 21 T=
    s" tier 0's bind into a home drops the copy an earlier local there left" T-LABEL
-   3 WHILE-HOME 15 T= ;
+   3 WHILE-HOME 15 T=
+   s" tier 0's replay borrows no slot its own earlier group took" T-LABEL
+   7 TV 16 T=
+   7.0 TVF f>s 16 T=
+   s" tier 0's replay borrows no home its group's earlier cell takes" T-LABEL
+   7 T 16 T= ;
 
 ;package

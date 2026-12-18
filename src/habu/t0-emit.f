@@ -207,7 +207,8 @@ ARCHES TYPED-BUFFER EMIT-IREGS-N n
 \ that holds nothing and the target reads the limit from a vreg. Any other
 \ EMIT- word that writes a vreg makes it unknown (WRITES); so does a local's
 \ last read, in its unit's text or a replay's steps, for the vreg the read
-\ pushes unless an open loop's head keeps the cell, and the push of an address
+\ pushes unless an open loop's head keeps the cell or the replay's local
+\ borrows a HELD cell (src/habu/t0.f LOWER-LOCAL), and the push of an address
 \ built for one mention. A call, a tail, a return, a counted loop's exit and a unit's
 \ start: every vreg is unknown; EMIT-LOOP-PUSH and EMIT-LOOP-POP: the vreg that
 \ held the limit is; a branch's fallthrough changes none.
@@ -226,8 +227,9 @@ ARCHES TYPED-BUFFER EMIT-IREGS-N n
 \ Ending the frame drops every fact of a home's cell, so none passes a join as
 \ HELD. WRITES makes the frame before a holder is written; no cell is HELD
 \ across a call or `execute`, which make it first. A last read drops the fact,
-\ and HELD-DROP drops every one before a return or tail branch moves the
-\ results: the cell is dead on both.
+\ except a borrowing replay local's of a HELD cell, whose owner reads it after;
+\ HELD-DROP drops every one before a return or tail branch moves the results:
+\ the cell is dead there.
 \
 \ These are the facts. Any other label's facts are those all its live arrivals
 \ share: a branch's are the facts where it leaves, which an entry keeps, and

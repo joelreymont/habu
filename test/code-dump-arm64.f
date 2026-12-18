@@ -123,6 +123,15 @@ CAST: R>BITS ( r -- n )
    0.0 n 0 ?do  n 0 ?do b f+ loop  i MAG drop  loop ;
 : SUM-CAPTURED ( r n -- r ) {: b:r n:n :}
    [: 0.0 n 0 ?do b f+ loop ;] execute ;
+: DIFFS ( r r r r r r -- r r r r )
+   {: ax:r ay:r bx:r by:r cx:r cy:r :}
+   ax cx f-  bx cx f-  ay cy f-  by cy f- ;
+: FKEPT ( r -- r ) 1.0 f+ ; keep-call
+: ADAPT ( r r r r r r -- r )
+   {: ax:r ay:r bx:r by:r cx:r cy:r :}
+   ax ay bx by cx cy DIFFS {: acx:r bcx:r acy:r bcy:r :}
+   acx FKEPT bcx f+ acy f+ bcy f+
+   ax f+ ay f+ bx f+ by f+ cx f+ cy f+ ;
 : ATOMICS ( ^n ^u8 -- n )
    dup atomic-u32@ over atomic-u32!  fence
    drop dup atomic@ over atomic!
@@ -597,6 +606,17 @@ private
    s" ldr d" 1 s" captured float local in a loop loads into d once" OUT-COUNT
    CROSSINGS 0<> if s" captured float local in a loop does not cross" GE-FAIL then ;
 
+\ ADAPT's six arguments and the three locals read after its call are each
+\ stored once: DIFFS's replay reads its locals from the arguments' slots
+\ instead of storing them again, as in ORIENT-ADAPT (src/lib/predicates.f).
+: CHECK-REPLAY-BORROWS ( -- )
+   1.0 2.0 3.0 4.0 5.0 6.0 ADAPT 10.0 f= 0= if
+      s" replay of locals read again answers as before" GE-FAIL
+   then
+   [: s" CODE-DUMP-ARM64-TEST:ADAPT" DUMP-BODY ;] GE-CAPTURE-ACTION
+   s" replay of locals read again" GE-EXPECT-OK
+   s" str " 9 s" each argument and local stored once" OUT-COUNT ;
+
 \ A kernel record lies in the engine's text, below dbase@.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}
    rec XREF-RETIRED? if false exit then
@@ -693,6 +713,7 @@ public
    CHECK-FLOAT-BITS
    CHECK-FLOAT-INNER
    CHECK-FLOAT-CAPTURED
+   CHECK-REPLAY-BORROWS
    CHECK-RECORDS
    GT-CLEANUP
    T-REPORT ;
