@@ -108,9 +108,72 @@ package STACK-LIFECYCLE-TEST
    ERR ERRLEN @ >str s" bp: a mention of TINY compiles its steps into the caller" STR:CONTAINS? TTRUE
    DEBUGGER-HITS 1 T= ;
 
+: CONT-PAYLOAD ( -- n )
+   S\" habu-bp-cont:\n" {: marker:str :}
+   ERRLEN @ marker STR:LEN - 1+ 0 max 0 ?do
+      ERR i + marker STR:LEN >str marker STR:= if
+         i marker STR:LEN + unloop exit
+      then
+   loop -1 ;
+
+: EXPECT-CONT ( str -- ) {: x9:str :}
+   CONT-PAYLOAD {: off:n :}
+   off 0 >= TTRUE
+   off 0< if exit then
+   off 9 17 * + {: end:n :}
+   end ERRLEN @ <= TTRUE
+   end ERRLEN @ > if exit then
+   9 0 ?do
+      ERR off i 17 * + + {: line:^ :}
+      line 16 + c@ 10 T=
+      16 0 ?do
+         line i + c@ {: c:n :}
+         c 48 >= c 57 <= and c 97 >= c 102 <= and or TTRUE
+      loop
+   loop
+   ERR off + 16 >str s" 0000000000000000" STR:= 0= TTRUE
+   ERR off 17 + + 16 >str s" 0000000000000000" STR:= 0= TTRUE
+   ERR off 32 + + c@ 48 T=
+   ERR off 34 + + 16 >str x9 T$= ;
+
+: CONT-BOUNDARIES ( -- )
+   HB-TARGET-ARM64? HB-TARGET-LINUX? and if
+      s" direct native continuation observes the result before the next instruction" T-LABEL
+      s" : TARGET ( n -- n ) 17 + ; keep-call : CALLER ( n -- n ) TARGET 2 * ; keep-call 36 ' CALLER ' TARGET DEBUG:BP-CONT+ drop 2 CALLER . 3 CALLER ."
+      CHILD-RC 0 T=
+      OUT OUTLEN @ >str S\" 38\n40\n" T$=
+      DEBUGGER-HITS 1 T=
+      s" 0000000000000013" EXPECT-CONT
+      s" cancelling a native continuation preserves execution without a hit" T-LABEL
+      s" : TARGET ( n -- n ) 17 + ; keep-call : CALLER ( n -- n ) TARGET 2 * ; keep-call 36 ' CALLER ' TARGET DEBUG:BP-CONT+ DEBUG:BP-CONT- 2 CALLER ."
+      CHILD-RC 0 T=
+      OUT OUTLEN @ >str S\" 38\n" T$=
+      DEBUGGER-HITS 0 T=
+      s" a throw bypasses the continuation and cancellation disarms it before reuse" T-LABEL
+      s" : TARGET ( n -- n ) dup 0< if drop 17 throw then 17 + ; keep-call : CALLER ( n -- n ) TARGET 2 * ; keep-call : BAD ( -- ) -1 CALLER drop ; 36 ' CALLER ' TARGET DEBUG:BP-CONT+ ' BAD catch . DEBUG:BP-CONT- 2 CALLER ."
+      CHILD-RC 0 T=
+      OUT OUTLEN @ >str S\" 17\n38\n" T$=
+      DEBUGGER-HITS 0 T=
+      s" a different caller and nested callee do not consume the selected site" T-LABEL
+      s" : ADD17 ( n -- n ) 17 + ; keep-call : TARGET ( n -- n ) ADD17 1+ ; keep-call : CALLER ( n -- n ) TARGET 2 * ; keep-call : OTHER ( n -- n ) TARGET 3 * ; keep-call 36 ' CALLER ' TARGET DEBUG:BP-CONT+ drop 1 OTHER . 2 CALLER ."
+      CHILD-RC 0 T=
+      OUT OUTLEN @ >str S\" 57\n40\n" T$=
+      DEBUGGER-HITS 1 T=
+      s" 0000000000000014" EXPECT-CONT
+      s" a rejected offset can be caught without leaving a trap" T-LABEL
+      s" : TARGET ( n -- n ) 17 + ; keep-call : CALLER ( n -- n ) TARGET 2 * ; keep-call : BAD ( -- ) 35 ['] CALLER ['] TARGET DEBUG:BP-CONT+ drop ; ' BAD catch . 2 CALLER ."
+      CHILD-RC 0 T=
+      OUT OUTLEN @ >str S\" -9300\n38\n" T$=
+      DEBUGGER-HITS 0 T=
+      s" direct native continuation rejects a mismatched callee" T-LABEL
+      s" : TARGET ( n -- n ) 17 + ; keep-call : OTHER ( n -- n ) 18 + ; keep-call : CALLER ( n -- n ) TARGET 2 * ; keep-call 36 ' CALLER ' OTHER DEBUG:BP-CONT+ drop"
+      CHILD-RC 85 T=
+      DEBUGGER-HITS 0 T=
+   then ;
+
 public
 : DEBUGGER-RUN ( -- )
-   T-RESET DEBUGGER-BOUNDARIES PERSISTENT-BOUNDARIES T-REPORT ;
+   T-RESET DEBUGGER-BOUNDARIES PERSISTENT-BOUNDARIES CONT-BOUNDARIES T-REPORT ;
 
 ;package
 

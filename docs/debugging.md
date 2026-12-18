@@ -127,6 +127,27 @@ all.
 Each word takes the target as an xt, which must be an instruction-aligned entry
 in the live compiled code region; engine-text primitives are rejected.
 
+**Direct-call continuation breakpoints (Linux AArch64).** In a single-threaded
+debug session, `offset ' CALLER ' CALLEE BP-CONT+` arms one hit at the
+instruction after the direct call and returns its PC. The offset is the
+call instruction's byte offset from the caller's execution token; obtain it
+from `code-dump`. The actual instruction must call the named callee (its
+execution token or direct body). Inlined calls, tail calls, indirect calls through execution tokens, and
+conflicting breakpoints are rejected. The breakpoint is set from the named
+caller’s instruction, never inferred from a callee entry’s LR. The first execution of that
+continuation consumes the observation; a recursive call through the same site
+can consume it before the outer frame. A branch that joins at the same PC
+also triggers the breakpoint, even if the call was not taken. The debugger
+does not claim dynamic return ancestry. Cancel an unhit observation with
+`PC BP-CONT-`, for example after a throw bypasses the continuation.
+
+Match the returned PC against the first value in a `habu-bp:` record.
+Continuation hits add `habu-bp-cont:` before the usual data-stack dump: Linux
+thread ID, interrupted native SP, then x9 through x15, as fixed-width hex
+lines. These are raw registers, not seven typed results; interpret only the
+registers defined by the callee's calling convention. This observes a live
+Habu test image, not the correctness of a separately built stripped binary.
+
 **External breakpoints.** For a word with a register body, its `bin/hb.map`
 address is the stack-ABI entry: a wrapper whose first `bl` calls the body,
 which compiled callers call directly. A gdb or perf breakpoint at the map

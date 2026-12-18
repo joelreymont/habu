@@ -413,7 +413,52 @@ HB-TARGET-X86-64? [if]
       then
    loop ;
 
+HB-TARGET-ARM64? HB-TARGET-LINUX? and [if]
+\ A caller-relative direct BL followed by a complete instruction in the
+\ caller's code, not a dictionary trailer, padding outside it or a tail call.
+: CONT-SITE ( n n n -- n ) {: off:n caller:n callee:n :}
+   off 0< off ALIGNED? 0= or if E-BP-TARGET throw then
+   ndict@ 0 ?do
+      i XREF-REC {: rec:^ :}
+      rec XREF-START caller = if
+         rec XREF-CODE-BYTES 8 - off < if E-BP-TARGET throw then
+         caller off + {: at:n :}
+         at 4 CODE-BYTES:AT STR:DATA LE:U32@ {: ins:n :}
+         ins $FC000000 and $94000000 <> if E-BP-TARGET throw then
+         at ins 0 26 DELTA + {: target:n :}
+         target callee <> target callee BODY drop <> and if E-BP-TARGET throw then
+         at 4 + {: next:n :}
+         at dbase@ DICT-SIZE + < next cp@ 4 - > or if E-BP-TARGET throw then
+         next unloop exit
+      then
+   loop E-BP-TARGET throw ;
+
+: CONT-ARM ( n -- n ) {: at:n :}
+   SETTLE
+   at FIND 0 >= if E-BP-TARGET throw then
+   FREE dup 0 < if drop E-BP-TARGET throw then {: idx:n :}
+   at 4 CODE-BYTES:AT STR:DATA LE:U32@ {: word:n :}
+   at 2 idx DIRECT
+   word idx SITE-WORD ! at idx SITE-XT ! at idx SITE !
+   at ;
+[then]
+
 public
+
+HB-TARGET-ARM64? HB-TARGET-LINUX? and [if]
+\ Arms one hit on the specified direct call's next instruction. Returns
+\ the exact stop PC for matching against habu-bp:. Single-thread debugging
+\ only (as for BP+). A recursive call at the same site stops at the first
+\ return, not necessarily the outer call. An alternate branch to that PC
+\ can also consume the hit: it is not a dynamic return witness.
+: BP-CONT+ ( n [ R -- S ] [ T -- U ] -- n )
+   XT>N swap XT>N swap CONT-SITE CONT-ARM ;
+
+\ Cancel an unhit continuation observation using the PC returned by BP-CONT+.
+: BP-CONT- ( n -- )
+   SETTLE FIND dup 0< if drop exit then
+   dup BP-SLOT-CTRL @ 2 = if DISARM else drop then ;
+[then]
 
 : BP+ ( [ R -- S ] -- )    XT>N dup 0 BPADD COPY-NOTE ;     \ one-shot
 : BP* ( [ R -- S ] -- )    XT>N dup 1 BPADD COPY-NOTE ;     \ persistent (re-fires every call)
