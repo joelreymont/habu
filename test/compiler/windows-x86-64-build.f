@@ -3,20 +3,20 @@
 \ file words, FFI calls of 8, 10 and 23 arguments and of floats, a CALLBACK: of 5
 \ arguments, an AIO wait, a zone conversion, a ZIP edit, a stop catch, the
 \ registry reader, the COM bindings tools/com-bind.f wrote for its test and
-\ that tool's code builds
-\ cold, then warm into the same output directory with a size report, writing
-\ byte-identical files whose header is a console x64 PE at its fixed base. A program under
-\ VERSIONED-LIBRARY curl 4 holds the name libcurl-4.dll. A program that calls
-\ fork, a primitive the Windows kernel lacks, is rejected at the link by name;
-\ one that calls thread-self, another, finds no such word, as on Linux; a
-\ FUNCTION: under PROCESS-SYMBOLS is no Windows call and FFI:PROCESS-HANDLE is
-\ not defined there: each is rejected. Each rejection is its own build, because
-\ a build stops at its first. The program cut at its headers' page is rejected
-\ by the size report as an extent past the file's end.
-\ src/lib/ffi-callback-win-test.f builds. The Windows engine cross-builds and
-\ links, and each kernel row the program keeps is as long in its map as in the
-\ engine's. The program's top level, run on the build host, takes 32 chunks
-\ from MEM:ALLOC-ALIGNED and fails the build unless each is at a 64 KiB multiple.
+\ that tool's code builds cold, then warm into the same output directory with a
+\ size report, writing byte-identical files whose header is a console x64 PE at
+\ its fixed base. A program under VERSIONED-LIBRARY curl 4 holds the name
+\ libcurl-4.dll. A program that calls fork, a primitive the Windows kernel
+\ lacks, is rejected at the link by name; one that calls thread-self, another,
+\ finds no such word, as on Linux; a FUNCTION: under PROCESS-SYMBOLS is no
+\ Windows call and FFI:PROCESS-HANDLE is not defined there: each is rejected.
+\ Each rejection is its own build, because a build stops at its first. The
+\ program cut at its headers' page is rejected by the size report as an extent
+\ past the file's end. src/lib/ffi-callback-win-test.f builds. The Windows
+\ engine cross-builds and links, and each kernel row the program keeps is as
+\ long in its map as in the engine's. The program's top level, run on the build
+\ host, takes 32 chunks from MEM:ALLOC-ALIGNED and fails the build unless each
+\ is at a 64 KiB multiple.
 require src/core/exit-status.f
 require src/lib/test/assert.f
 require src/lib/string.f

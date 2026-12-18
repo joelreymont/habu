@@ -25,39 +25,48 @@ private
 : SCRIPTING$ ( -- str )
    s" CLSID\{0D43FE01-F093-11CF-8940-00A0C9054228}\InprocServer32" ;
 
+\ "HKLM\<path> exists", in the arena.
+: EXISTS$ ( ^ARENA:arena str -- str )
+   {: a:^ path:str :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   s" HKLM\" v VEC:APPEND
+   path v VEC:APPEND
+   s"  exists" v VEC:APPEND
+   v VEC:BYTES ;
+
 \ The value of the key at the path under HKLM in the view, which exists.
 : VALUE ( ^ARENA:arena n str str -- str bool )
    {: a:^ view:n path:str name:str :}
    REGISTRY:HKLM view path REGISTRY:OPEN
-   s" the key exists" T-LABEL TTRUE {: k:REGISTRY:key :}
+   a path EXISTS$ T-LABEL TTRUE {: k:REGISTRY:key :}
    [: a k name REGISTRY:TEXT ;] [: k REGISTRY:CLOSE ;] finally ;
 
 : TEST-VIEWS ( ^ARENA:arena -- )
    {: a:^ :}
-   s" ProductName reads in the 64-bit view" T-LABEL
-   a REGISTRY:VIEW-64 NT$ s" ProductName" VALUE TTRUE
+   a REGISTRY:VIEW-64 NT$ s" ProductName" VALUE
+   s" ProductName reads in the 64-bit view" T-LABEL TTRUE
    s" ProductName is Windows'" T-LABEL
    s" Windows" STR:STARTS-WITH? TTRUE
-   s" ProgramFilesDir reads in the 64-bit view" T-LABEL
-   a REGISTRY:VIEW-64 WINDOWS$ s" ProgramFilesDir" VALUE TTRUE
+   a REGISTRY:VIEW-64 WINDOWS$ s" ProgramFilesDir" VALUE
+   s" ProgramFilesDir reads in the 64-bit view" T-LABEL TTRUE
    s" the 64-bit view's ProgramFilesDir" T-LABEL
    s" C:\Program Files" T$=
-   s" ProgramFilesDir reads in the 32-bit view" T-LABEL
-   a REGISTRY:VIEW-32 WINDOWS$ s" ProgramFilesDir" VALUE TTRUE
+   a REGISTRY:VIEW-32 WINDOWS$ s" ProgramFilesDir" VALUE
+   s" ProgramFilesDir reads in the 32-bit view" T-LABEL TTRUE
    s" the 32-bit view's ProgramFilesDir" T-LABEL
    s" C:\Program Files (x86)" T$= ;
 
 : TEST-TYPES ( ^ARENA:arena -- )
    {: a:^ :}
-   s" ProgramFilesPath, a REG_EXPAND_SZ, reads" T-LABEL
-   a REGISTRY:VIEW-64 WINDOWS$ s" ProgramFilesPath" VALUE TTRUE
+   a REGISTRY:VIEW-64 WINDOWS$ s" ProgramFilesPath" VALUE
+   s" ProgramFilesPath, a REG_EXPAND_SZ, reads" T-LABEL TTRUE
    s" ProgramFilesPath reads expanded" T-LABEL
    s" C:\Program Files" T$=
-   s" CurrentMajorVersionNumber, a REG_DWORD, answers false" T-LABEL
    a REGISTRY:VIEW-64 NT$ s" CurrentMajorVersionNumber" VALUE
+   s" CurrentMajorVersionNumber, a REG_DWORD, answers false" T-LABEL
    TFALSE drop
-   s" a missing value answers false" T-LABEL
    a REGISTRY:VIEW-64 NT$ s" NoSuchValue-registry-test" VALUE
+   s" a missing value answers false" T-LABEL
    TFALSE drop ;
 
 : SUBSYSTEMS$ ( -- str )
@@ -66,8 +75,8 @@ private
 \ csrss's command line, a REG_EXPAND_SZ longer than the first read.
 : TEST-LONG ( ^ARENA:arena -- )
    {: a:^ :}
-   s" a value past the first read's 256 bytes reads" T-LABEL
-   a REGISTRY:VIEW-64 SUBSYSTEMS$ s" Windows" VALUE TTRUE
+   a REGISTRY:VIEW-64 SUBSYSTEMS$ s" Windows" VALUE
+   s" a value past the first read's 256 bytes reads" T-LABEL TTRUE
    s" it reads whole" T-LABEL
    s" MaxRequestThreads=16" STR:ENDS-WITH? TTRUE ;
 
@@ -141,8 +150,8 @@ FUNCTION: SET-ENV SetEnvironmentVariableW ( ^u8 ^u8 -- i32 ) ;FUNCTION
    a LONG-TEXT {: long:str :}
    a s" ProgramFiles" WIDE a long WIDE SET-ENV
    s" SetEnvironmentVariableW succeeds" T-LABEL 0<> TTRUE
-   s" an expansion past 256 units reads" T-LABEL
-   a REGISTRY:VIEW-64 WINDOWS$ s" ProgramFilesPath" VALUE TTRUE
+   a REGISTRY:VIEW-64 WINDOWS$ s" ProgramFilesPath" VALUE
+   s" an expansion past 256 units reads" T-LABEL TTRUE
    s" it expands whole" T-LABEL
    long T$= ;
 
