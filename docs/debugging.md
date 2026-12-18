@@ -505,11 +505,13 @@ dearer than it is. SYM-FIND-IN sampled as 285 instructions a call and counts
 71.8 when stepped; its samples sat just after its bucket load.
 
 Peak memory comes from sampling `/proc/<pid>/status` (VmRSS, RssAnon,
-RssFile) during the run, or from a run pinned to one CPU: VmHWM, ru_maxrss
-and `/usr/bin/time -v` miss the peak on spark. In 24 of 24 Zen loads
-ru_maxrss sat below the sampled peak VmRSS, by 64 KB on one CPU and up to
-764 KB across four, so one engine looked 108 KB higher whose sampled peak
-was 16 KB lower.
+RssFile) during the run: VmHWM, ru_maxrss and `/usr/bin/time -v` miss the
+peak, on one CPU or many. Linux raises its high-water mark at an unmap from
+per-CPU page counts that lag (mm.h `update_hiwater_rss`, `get_mm_rss`), so
+VmHWM falls below an RSS read just before: by up to 44 pages of 16 kB on
+neubau pinned to one CPU, in 631 of 1600 unmaps. In 24 of 24 Zen loads
+ru_maxrss sat below the sampled peak VmRSS, by up to 764 KB, so one engine
+looked 108 KB higher whose sampled peak was 16 KB lower.
 
 The two engines run from trees whose paths have the same length: every path
 a load handles grows with its tree's, and the Zen load counts about 0.5M more
