@@ -22318,76 +22318,70 @@ EXPORT CHECKER-RESOLVE:REC-AT
 EXPORT CHECKER-REG:SCRATCH{
 EXPORT CHECKER-REG:}SCRATCH
 EXPORT POINTER-STORAGE:TABLE-BASE
-EXPORT ARENA-PAGES:ARENA-BYTES-GROW
+EXPORT CHECK:MIX-BUCKET
 
-\ The xt index is the main thread's (a task or a stripped program scans) and
-\ catches up from DEF-OCC occurrences, so a cut and re-append is seen.
+\ The memo of asked xts is the main thread's (a task or a stripped program
+\ scans). A cut lowers ndict and cp, so a record made later at a cut ordinal
+\ can enter the same code as an older one: an answer stands only while its
+\ record keeps the occurrence it had when stored.
 SCRATCH{
-TABLE-BASE ENTRY-SLOTS-P   \ by slot: 0, or a record index plus 1
-variable ENTRY-CAP         \ slots, a power of two; 0 before the first build
-variable ENTRY-CLAIMS      \ slots filled since the build
-variable ENTRY-ISSUED      \ DEF-OCC's last issued number at the last catch-up
+TABLE-BASE MEMO-P    \ by slot: xt (0 for none), record index, occurrence
+variable MEMO-CAP    \ slots, a power of two; 0 before the first store
+variable MEMO-N      \ slots filled
 }SCRATCH
 
-: ISSUED@ ( -- n )
-   NULL-PTR BYTE-VIEW  data-base DEF-OCC:PTR-CELL + @ +  CELL-VIEW @ ;
+3 constant MEMO-W
 
 \ Record k's occurrence, 0 for none.
 : OCC@ ( n -- n ) {: k:n :}
    NULL-PTR BYTE-VIEW  data-base DEF-OCC:PTR-CELL + @ +  k 1 + cells +  CELL-VIEW @ ;
 
-\ An entry's first slot: the mixed product's top log2(ENTRY-CAP) bits. Runs
-\ follow code addresses, so ENTRY-REC's probes move with code layout.
-: ENTRY-SLOT ( n -- n )
-   HIDX-MIX *  ENTRY-CAP @ leading-zeros 1 + rshift ;
+: MEMO-AT ( n -- ^n ) MEMO-W * cells  MEMO-P @ swap + ;
 
-\ A slot naming a record at or above ndict is reused; only a build empties a
-\ slot, so every record stays in its key's run before the first empty slot.
-: ENTRY-PUT ( n -- ) {: r:n :}
-   ENTRY-CAP @ 1 - {: mask:n :}
-   r REC-AT @ ENTRY-SLOT
-   ENTRY-CAP @ 0 ?do
-      ENTRY-SLOTS-P @ over cells + {: at:^ :}
-      at @ {: v:n :}
-      v 0= if drop  1 ENTRY-CLAIMS +!  r 1 + at !  unloop exit then
-      v 1 - r = if drop unloop exit then
-      v 1 - ndict@ >= if drop  r 1 + at !  unloop exit then
-      1 + mask and
+\ xt's slot, or the empty one ending its run: the table is at most half full.
+: MEMO-SLOT ( n -- ^n ) {: xt:n :}
+   MEMO-CAP @ 1 - {: mask:n :}
+   xt MEMO-CAP @ MIX-BUCKET
+   begin dup MEMO-AT @ dup 0<> swap xt <> and while 1 + mask and repeat
+   MEMO-AT ;
+
+: MEMO-GROW ( -- )
+   MEMO-P @ {: old:^ :}  MEMO-CAP @ {: oc:n :}
+   oc 2 * 64 max {: nc:n :}
+   nc MEMO-W * cells ARENA-ALLOC MEMO-P !  nc MEMO-CAP !
+   oc 0 ?do
+      old i MEMO-W * cells + {: e:^ :}
+      e @ 0<> if
+         e @ MEMO-SLOT {: s:^ :}
+         e @ s !  e 1 cells + @ s 1 cells + !  e 2 cells + @ s 2 cells + !
+      then
    loop
-   drop ;
+   oc 0 > if old oc MEMO-W * cells ARENA-UNMAP then ;
 
-: ENTRY-BUILD ( -- )
-   ndict@ 2 * {: need:n :}
-   64 begin dup need < while 2 * repeat  ENTRY-CAP @ max {: cap:n :}
-   cap ENTRY-CAP @ > if
-      ENTRY-SLOTS-P @ ENTRY-CAP @ cells cap cells ARENA-BYTES-GROW ENTRY-SLOTS-P !
-      cap ENTRY-CAP !
-   then
-   ENTRY-SLOTS-P @ 0 ENTRY-CAP @ ARENA-CELLS-ZERO
-   0 ENTRY-CLAIMS !
-   ndict@ 0 ?do i ENTRY-PUT loop ;
-
-\ A build at 3/4 claims keeps an empty slot ending every run.
-: ENTRY-ADD ( n -- ) {: r:n :}
-   ENTRY-CLAIMS @ 4 *  ENTRY-CAP @ 3 *  >= if ENTRY-BUILD exit then
-   r ENTRY-PUT ;
-
-\ An append numbers its slot above every earlier number, so what was appended
-\ since is the top run numbered 0 or above ENTRY-ISSUED (a reclaim leaves 0).
-: ENTRY-CATCH-UP ( -- )
-   ISSUED@ {: now:n :}
-   ENTRY-CAP @ 0= if ENTRY-BUILD  now ENTRY-ISSUED !  exit then
-   now ENTRY-ISSUED @ = if exit then
-   ndict@ begin
-      dup 0 > if dup 1 - OCC@  dup 0=  swap ENTRY-ISSUED @ >  or else false then
-   while 1 - repeat
-   ndict@ swap ?do i ENTRY-ADD loop
-   now ENTRY-ISSUED ! ;
+\ None is not stored, nor a record with no occurrence to tell its reuse by.
+: MEMO-PUT ( n n -- ) {: xt:n r:n :}
+   r 0 < if exit then
+   r OCC@ {: occ:n :}
+   occ 0= if exit then
+   MEMO-N @ 1 + 2 *  MEMO-CAP @ > if MEMO-GROW then
+   xt MEMO-SLOT {: s:^ :}
+   s @ 0= if 1 MEMO-N +! then
+   xt s !  r s 1 cells + !  occ s 2 cells + ! ;
 
 : ENTRY-SCAN ( n -- n ) {: xt:n :}
    ndict@ 0 ?do
       i REC-AT xt NAMED-AT? if i unloop exit then
    loop
+   -1 ;
+
+\ A stored record whose occurrence held was not cut, nor was any older one.
+: MEMO-HIT ( n -- n ) {: xt:n :}
+   MEMO-CAP @ 0= if -1 exit then
+   xt MEMO-SLOT {: s:^ :}
+   s @ xt <> if -1 exit then
+   s 1 cells + @ {: r:n :}
+   r ndict@ < 0= if -1 exit then
+   r OCC@ s 2 cells + @ =  r REC-AT xt NAMED-AT?  and if r exit then
    -1 ;
 
 public
@@ -22398,18 +22392,8 @@ public
    data-base TASK-TCB-CELL + @ 0<>  data-base DEF-OCC:PTR-CELL + @ 0=  or if
       xt ENTRY-SCAN exit
    then
-   ENTRY-CATCH-UP
-   ndict@ {: top:n :}
-   ENTRY-CAP @ 1 - {: mask:n :}
-   top  xt ENTRY-SLOT
-   ENTRY-CAP @ 0 ?do
-      ENTRY-SLOTS-P @ over cells + @ {: v:n :}
-      v 0= if leave then
-      v 1 - {: r:n :}
-      over r > if r REC-AT xt NAMED-AT? if nip r swap then then
-      1 + mask and
-   loop
-   drop  dup top = if drop -1 then ;
+   xt MEMO-HIT dup 0 >= if exit then drop
+   xt ENTRY-SCAN  dup xt swap MEMO-PUT ;
 
 
 \ Retires every record from index n up, keeping the count, code and data (a word
