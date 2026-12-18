@@ -22,9 +22,10 @@
 \           each container (kind, bytes, word, name's length, name padded to
 \           a cell), each node with owned resident bytes (node, bytes)
 \ The header also holds the live asked bytes, the last snapshot's record, the
-\ peak's (the largest Rss) and the three snapshot records'; a snapshot is
-\ written to the one holding neither the last nor the peak, then named, so a
-\ kill mid-write loses neither.
+\ peak's (the largest Rss), the three snapshot records' and the stray unmaps,
+\ munmaps whose range held no recorded span; a snapshot is written to the one
+\ holding neither the last nor the peak, then named, so a kill mid-write
+\ loses neither.
 \ A node is a caller chain read inner to outer: the root's children are the
 \ words that called a primitive, a node's children the words that called its
 \ word. An event adds its asked bytes to, or takes them from, the node of its
@@ -116,7 +117,7 @@ $1042 constant MAP-RESERVE      \ private, anonymous, no reserve
 $1052 constant MAP-FRESH        \ MAP-RESERVE and fixed
 
 \ The file's header and records.
-$3146504D454D4248 constant MAGIC   \ "HBMEMPF1"
+$3246504D454D4248 constant MAGIC   \ "HBMEMPF2"
 0  constant H-MAGIC
 8  constant H-USED
 16 constant H-ENDED
@@ -128,7 +129,8 @@ $3146504D454D4248 constant MAGIC   \ "HBMEMPF1"
 112 constant H-LAST     \ the last snapshot's record, 0 before the first
 120 constant H-PEAK     \ the snapshot's record with the largest Rss
 128 constant H-SLOTS    \ the three snapshot records' offsets, 0 for none yet
-152 constant H-BYTES
+152 constant H-STRAY    \ the munmaps whose range held no recorded span
+160 constant H-BYTES
 1  constant T-NODE
 2  constant T-WORD
 3  constant T-SNAP
@@ -1078,10 +1080,21 @@ CAST: AS-ELEMENT ( n -- [ n -- n ] )
 \ event saw.
 : DUE? ( -- bool ) RESIDENT  SNAP-RESIDENT @ 9 * 8 /  > ;
 
+\ Whether [lo, hi) holds no recorded span: a munmap of it releases memory
+\ mapped before START, or none.
+: STRAY? ( n n -- bool ) {: lo:n hi:n :}
+   SPANS @ 0 ?do
+      i SPAN >CELL @ hi <  lo i SPAN CELL + >CELL @ <  and
+      if false unloop exit then
+   loop true ;
+
 : RECORD ( n n n n n n n n n n -- )
    {: kind:n a0:n a1:n a2:n a3:n a4:n a5:n ans:n ret:n fp:n :}
    1 H-EVENTS F-CELL +!
-   kind PROVIDED-XT:MEM-MUNMAP = if a0  a0 a1 PAGE-UP +  CUT exit then
+   kind PROVIDED-XT:MEM-MUNMAP = if
+      a0  a0 a1 PAGE-UP +  STRAY? if 1 H-STRAY F-CELL +! then
+      a0  a0 a1 PAGE-UP +  CUT exit
+   then
    kind PROVIDED-XT:MEM-FREE = if a0 HEAP-DROP exit then
    kind PROVIDED-XT:MEM-BLOCK =  a1 0=  and if a0 HEAP-DROP exit then
    kind PROVIDED-XT:MEM-REALLOC = if

@@ -1251,10 +1251,10 @@ TABLE-BASE TVL-P  TABLE-BASE RVL-P
 \ entry's var is minted, so the scan reads it with no TV-READY.
 TABLE-BASE LTNT-SEEN-P
 
-\ A plane spans an odd number of cache lines, so a var's cells, one per plane,
-\ fall in distinct cache sets at every capacity.
+\ A non-empty plane spans an odd number of cache lines, so a var's cells, one
+\ per plane, fall in distinct cache sets at every capacity; an empty one spans none.
 : TV-STRIDE ( n -- n )
-   LINE-CELLS 1 - + LINE-CELLS /  dup 1 and 0= IF 1 + THEN  LINE-CELLS * ;
+   LINE-CELLS 1 - + LINE-CELLS /  dup 0<> IF 1 or THEN  LINE-CELLS * ;
 : TV-BYTES ( n -- n ) TV-STRIDE TV-PLANES * cells ;
 : TV-PLANE ( ^a n n -- ^a ) {: base:^ cap:n plane:n :}
    base plane cap TV-STRIDE * cells + ;

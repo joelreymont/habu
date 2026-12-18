@@ -40,7 +40,7 @@ CAST: >BYTES ( n -- ^u8 )
 : >N ( ^u8 -- n ) NULL-PTR - ;
 
 \ The file's header and records, as the profiler writes them.
-$3146504D454D4248 constant MAGIC   \ "HBMEMPF1"
+$3246504D454D4248 constant MAGIC   \ "HBMEMPF2"
 8  constant H-USED
 16 constant H-ENDED
 24 constant H-EVENTS
@@ -50,7 +50,7 @@ $3146504D454D4248 constant MAGIC   \ "HBMEMPF1"
 104 constant H-LIVE
 112 constant H-LAST
 120 constant H-PEAK
-152 constant H-BYTES
+160 constant H-BYTES
 1  constant T-NODE
 2  constant T-WORD
 3  constant T-SNAP

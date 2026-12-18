@@ -22,9 +22,9 @@
 \ containers sum to Rss (test/fixtures/memory-profile/pool.f).
 \ A program of one empty word ends with the checker's tables holding no more than a
 \ file id cell for each record, the pool chunk's pages its tables' first blocks fill
-\ and a page of the record table it binds records in
-\ (test/fixtures/memory-profile/empty.f). Sixteen loads of one file, each
-\ making words and rows of its own, end with the effect store, its node and
+\ and a page of the record table it binds records in, and unmaps no memory it
+\ never mapped (test/fixtures/memory-profile/empty.f). Sixteen loads of one
+\ file, each making words and rows of its own, end with the effect store, its node and
 \ content entries, the control entries and the symbol tables holding one load's
 \ (test/fixtures/memory-profile/files.f). tools/memory-report.f prints the
 \ ended and the killed run's files, a take's owners past two generic words as
@@ -59,7 +59,8 @@ CAST: >BYTES ( n -- ^u8 )
 : >N ( ^u8 -- n ) NULL-PTR - ;
 
 $1000000 constant CAP
-152 constant RECORDS     \ the header's bytes
+152 constant STRAYS      \ the header's munmaps of no recorded span
+160 constant RECORDS     \ the header's bytes
 1024 constant PATH-CAP
 create PATH-BUF PATH-CAP allot
 variable BUF
@@ -498,6 +499,13 @@ $4000 constant COARSE
    s" its other checker tables hold their first blocks and the record table" T-LABEL
    112 AT s" ARENA-PAGES:" HELD-UNDER ids - most max most T= ;
 
+\ The empty program's run in the empty.prof SMALL wrote. Fails on an unmap of
+\ memory never mapped, such as a table of no bytes unmapped at address 0.
+: UNMAPPED ( str -- ) {: dir:str :}
+   dir s" empty.prof" READ-PROFILE
+   s" an empty program unmaps no memory it never mapped" T-LABEL
+   STRAYS AT 0 T= ;
+
 \ A load of file.f makes 128 effect records of 48 B, their contents of 72 B and its rows'
 \ 254 nodes of 80 B: 35,680 B, within one 64 kB grain of the effect store with the
 \ engine words it calls read back. The index entries of its nodes and contents, 24 B
@@ -538,7 +546,7 @@ $10000 constant GRAIN                 \ USIGS-GRAIN
    s" memory-profile" FS:MKTEMP-DIR {: dir:str :}
    dir ENDS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir PEAKED
    dir REPORTED  dir INDEXED  dir SPARSE  dir BLOCKED  dir POOLED  dir REQUIRED  dir SMALL
-   dir FILED
+   dir UNMAPPED  dir FILED
    dir FS:REMOVE-TREE
    T-REPORT ;
 
