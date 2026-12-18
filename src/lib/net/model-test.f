@@ -4948,9 +4948,9 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
 
 
 \ With RESEND-WAIT! on, a send that fails for want of the transport, the key
-\ (missing, or rejected by the provider), the model (404) or the key's store
-\ rests, its one line a rest line; one that fails in its work (a rejection, a
-\ bad request, an incomplete answer) lands with its one failure line.
+\ (missing, or rejected by the provider) or the key's store rests. A model
+\ the provider does not serve (404), a rejection, a bad request, or an
+\ incomplete answer settles with its one failure line.
 : WHAT-RESTS ( -- )
    60000 M MODEL:RESEND-WAIT!
    NOTE$ M MODEL:LOG-NOTE!
@@ -4960,9 +4960,6 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    \ the connection the call before it left open.
    CUT+ s" reused" CONNECTION-HEAD+ s" #" SB-APPEND CONNECTION-TAIL+
    s" ; events keepalive=1; no output, transport" SB-APPEND
-   1 RESTS-ON
-   s" http-text" MODEL-PEER:FAIL-NEXT
-   s" error" s" MODEL:E-CONFIG status 404: model not found in # ms, model" NOTED
    1 RESTS-ON
    s" forbidden" MODEL-PEER:FAIL-NEXT
    s" error" s" MODEL:E-KEY key service " KEY-NOTED
@@ -4981,6 +4978,8 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    s" error" s" MODEL:E-REFUSED status 200" ID-NOTED
    MODEL-PEER:REFUSAL$ BODY+ s"  in # ms" SB-APPEND s" response.completed" STREAM-TAIL PLACE+
    s" refusal" MODEL:E-REFUSED [: SB-COUNT ;] SETTLES-ON
+   s" error" s" MODEL:E-CONFIG status 404: model not found in # ms" NOTED PLACE+
+   s" http-text" MODEL:E-CONFIG [: SB-COUNT ;] SETTLES-ON
    s" error" s" MODEL:E-HTTP status 400: bad request in # ms" NOTED PLACE+
    s" http-bad" MODEL:E-HTTP [: SB-COUNT ;] SETTLES-ON
    s" warn" s" MODEL:E-INCOMPLETE in # ms incomplete max_output_tokens" ID-NOTED

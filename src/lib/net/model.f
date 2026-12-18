@@ -5605,14 +5605,13 @@ private
    s" , " LOG:TEXT+ out LOG:INT+ s"  tokens out" LOG:TEXT+ ;
 
 \ The class of a fault RESENDS? rests: throttled, unavailable, transport,
-\ key, model for an unknown model's 404, or secret for the key's store.
+\ key, or secret for the key's store.
 : REST-CLASS$ ( n ^call -- str )
    {: code:n c :}
    c LEDGER LEDGER-THROTTLED @ if s" throttled" exit then
    code E-UNAVAILABLE = if s" unavailable" exit then
    code E-TRANSPORT = if s" transport" exit then
    code E-KEY = if s" key" exit then
-   code E-CONFIG = if s" model" exit then
    s" secret" ;
 
 \ The line of a send that rests ms: its class, the rest, which resend follows
@@ -6556,15 +6555,14 @@ public
 
 \ Whether fault n of the call is one RESEND-WAIT! rests: the provider away
 \ (E-UNAVAILABLE), a failed transfer or one that timed out before its request
-\ was sent whole (E-TRANSPORT), a rejected key (E-KEY), an unknown model
-\ (E-CONFIG with HTTP status 404), or the key store's SECRET:E-CONFIG,
+\ was sent whole (E-TRANSPORT), a rejected key (E-KEY),
+\ or the key store's SECRET:E-CONFIG,
 \ E-ACCESS or E-UNAVAILABLE from the key read at dispatch. A send whose reply
 \ did not end within its bound once its request was sent whole (E-TIMEOUT) is
 \ not sent again.
-: RESENDS? ( n ^call -- bool )
-   {: code:n c :}
+: RESENDS? ( n -- bool )
+   {: code:n :}
    code E-UNAVAILABLE = code E-TRANSPORT = or code E-KEY = or
-   code E-CONFIG = c MODEL-CALL:HTTP-STATUS @ 404 = and or
    code SECRET:E-CONFIG = or code SECRET:E-ACCESS = or
    code SECRET:E-UNAVAILABLE = or ;
 
@@ -6617,7 +6615,7 @@ private
    {: c :}
    c MODEL-CALL:RESEND-WAIT @ 0<>
    c RESTING-ENDING? and
-   c RECEIPT RECEIPT-OUTCOME @ c RESENDS? and
+   c RECEIPT RECEIPT-OUTCOME @ RESENDS? and
    c LEDGER LEDGER-FAULT @ 0= and ;
 
 \ Whether a stop or CANCEL marked the landed send to keep it from being sent
