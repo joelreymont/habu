@@ -4600,7 +4600,8 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP   variable GUEST-ROWMAP-HW
    src CTL-MASKS-SYM {: dm:n rm:n :}
    src NORET-CREATES@ {: creates:n :}
    sym ctl dm rm creates src CHECKER-SYM-SOURCE src NORET-NONZERO@ src NORET-PASS@
-   src NORET-READS@ NORET-APPEND ;
+   src NORET-READS@ NORET-APPEND
+   src sym PDECL-COPY ;
 
 \ The effect an export of sym takes: its newest signature, else its first
 \ primitive effect, which lies below the user records USIG-NEWEST indexes.
