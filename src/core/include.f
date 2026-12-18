@@ -2611,6 +2611,8 @@ TYPED-VARIABLE INTERPRET-XT [ str n n -- nominal ]
 : EXEC-SOURCE ( -- ^u8 )
    TOP@ FRAME-EXEC-SOURCE ;
 
+EXPORT CHECK:AMENDED-END
+EXPORT CHECK:HELD-FACTS
 EXPORT CHECK:CHECKER-SPLIT-STR
 EXPORT CHECK:RESIDUE-AT
 EXPORT CHECK:RESIDUE-NOTE
@@ -2651,13 +2653,18 @@ private
    frame FR-ROOT-RUNS + CELL-VIEW @ k + frame FR-ROOT-RUNS + CELL-VIEW !
    PUBLISH-LOCATION ;
 
+: ROOT-INTERPRET ( str n n -- )
+   HELD-FACTS {: held:n :}
+   INCLUDE-INTERPRET
+   held AMENDED-END ;
+
 \ Runs the root stream (stdin, or the `--load` stream), no file's, open as the
 \ engine's loop does; own: the program wrote it, as on stdin.
 : RUN-ROOT ( str bool -- ) {: s:str own:bool :}
    REJECTION:ROOT-TEXT$ REJECTION:ROOT-OWN? {: was:str was-own:bool :}
    s own REJECTION:ROOT-TEXT!
    1 ROOT-RUNS+
-   s 0 s STR:LEN [: INCLUDE-INTERPRET ;]
+   s 0 s STR:LEN [: ROOT-INTERPRET ;]
    [: -1 ROOT-RUNS+  was was-own REJECTION:ROOT-TEXT! ;] finally ;
 
 \ A leading `#!` line reads as a comment: its two bytes become `\ `, so every
@@ -2684,9 +2691,11 @@ private
    first frame FR-EVAL-FIRST + CELL-VIEW !
    end frame FR-EVAL-END + CELL-VIEW !
    REQUIRE-REG:MARK {: mark:n :}
+   HELD-FACTS {: held:n :}
    [: INTERPRET-SAVED-RANGE ;] catch {: rc:n :}
    rc 0 <> if mark REQUIRE-REG:TRUNCATE rc throw then
-   -1 frame FR-EVAL-OK + CELL-VIEW ! ;
+   -1 frame FR-EVAL-OK + CELL-VIEW !
+   held AMENDED-END ;
 
 : RESIDUE-COUNT ( n -- ) {: n:n :}
    n REJECTION:EMIT-U

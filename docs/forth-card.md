@@ -569,8 +569,8 @@ reaches replaces it with the clause effect; a branch that `exit`s before
 `does>` leaves `-- ^a`.
 
 Lay a created body's data right after its `create`, before the next definition
-or datum: a definition's `;` may lay its facts text at `here`, so data laid after
-it no longer follows the body.
+or datum: a definition's `;`, a file's end or `XREF:EFFECT$` may lay a facts
+text at `here`, so data laid after it no longer follows the body.
 
 Start a nameless datum laid at top level with `datum`, which aligns `here`: the
 data up to the next definition or `datum` is kept only through an address a

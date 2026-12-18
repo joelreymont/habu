@@ -2691,9 +2691,9 @@ runtime or analysis layer.
   orders more (each atomic write is a full barrier), which arm64 does not
   give. A Wasm module has one unshared memory, so no other thread reads it.
 - **A created body's data follows its `create` before the next definition or
-  datum.** A colon definition's `;` may lay its facts text at `here`, a length
-  cell then its bytes, then `align`; data written after that `;` lands past
-  the text instead of after the body.
+  datum.** A colon definition's `;`, a loaded file's end and `XREF:EFFECT$`
+  may lay a facts text at `here`, a length cell then its bytes, then `align`;
+  data written after one lands past the text instead of after the body.
 - **Missing convenience words are not bugs in the standard.** Core lacks `pick`,
   `within`, `s>number?`, `move`, `fill`, `erase`, `bl`, `*/`, `0>`, `0>=`,
   `2*`, `hex`, `.r`, `value`, `to`, `cmove` and `bye`; each is

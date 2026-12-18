@@ -179,9 +179,7 @@ TCSIG-A-CELL RESERVED-PTR-U8-CELL CREATED-SIG
    0 TEXT-DIE ;
 
 \ Only a record this check published, at or above MARK and still active, is
-\ asked: a duplicate or an unrecorded effect publishes none. A build renders
-\ its text now, as it saves every text; a plain load marks it UNRENDERED, and
-\ FACTS-OF renders it when read.
+\ asked: a duplicate or an unrecorded effect publishes none.
 : CHECK-FACTS ( str n -- )
    {: ns:str mark:n :}
    ns CHECKER-RECORD-SYM? {: sym:n :}
@@ -190,11 +188,6 @@ TCSIG-A-CELL RESERVED-PTR-U8-CELL CREATED-SIG
    rec1 0= if exit then
    rec1 1 - mark < if exit then
    rec1 1 - E-PTR ER.ACTIVE @ EFF-ACTIVE <> if exit then
-   BUILDING? 0= if
-      CK-LIVE-PEND? 0= if exit then
-      DOES-HELD @ 0 <> if exit then
-      UNRENDERED ndict@ record-facts! exit
-   then
    sym FACTS-SAID? if
       CK-LIVE-PEND? 0= if exit then
       DOES-HELD @ 0 <> if exit then
@@ -214,22 +207,6 @@ TCSIG-A-CELL RESERVED-PTR-U8-CELL CREATED-SIG
    sym FACTS-SAID? 0= if RES-FALSE exit then
    sym FACTS-TAGS
    RQM @ 0= ;
-
-\ Record ix's facts text. An UNRENDERED one's is rendered now from its home
-\ symbol's newest effect into TEXT, which the next render reuses: empty for a
-\ retired record or a symbol with no active newest effect.
-: FACTS-OF ( n -- str )
-   {: ix:n :}
-   ix REC-AT {: rec:^ :}
-   rec CK-REC-FACTS-SLOT cells + @ UNRENDERED <> if ix FACTS@ exit then
-   rec CK-REC-WID XREF:RETIRED-WL? if s" " exit then
-   rec REC-HOME-SYM {: sym:n :}
-   sym 0= if s" " exit then
-   sym USIG-NEWEST {: rec1:n :}
-   rec1 0= if s" " exit then
-   rec1 1 - E-PTR ER.ACTIVE @ EFF-ACTIVE <> if s" " exit then
-   sym FACTS-TEXT? if TEXT TEXT-LEN @ >str exit then
-   rec CK-REC-NAME$  s" cannot say its effect" FACTS-DIE ;
 
 \ The facts text of a does> definer whose record ix is appended: it rejects
 \ nothing and marks only ix's own symbol, never a name's.
@@ -658,23 +635,43 @@ public
    dup -1 <> if EXIT-STATUS:REJECTED throw then ;
 
 private
-\ At a piece's end, each record an amender (`INTRINSIC`, `generates:`, `names:`,
-\ NOMINAL-PROVIDER, a does> publication) changed, held from entry FROM on, takes
-\ its facts text again from its symbol's newest effect, as a definition's does:
-\ the record the symbol names takes the text, and a held record it no longer
-\ names an empty one. A text that cannot say the effect, or a symbol no record
-\ holds, fails the build: a link would read the record's older facts.
+\ Entry k's symbol's newest record takes its text again, an older one none, one undefined since its last;
+\ a symbol with no record, or an effect no text says, dies: a read would take older facts.
+: AMENDED-AT ( n -- )
+   HELD-AMENDED@ {: ix:n sym:n :}
+   sym VIS-SYM-REC FOUND>INDEX {: now:n :}
+   now 0 <  ix REC-AT CK-REC-WID XREF:RETIRED-WL?  and if exit then
+   now ix <> if s" " ix FIND-FACTS! then
+   now 0 >=  sym FACTS-TEXT?  and 0= if sym SYM-NAME$ AMENDED-DIE then
+   TEXT TEXT-LEN @ >str now FACTS! ;
+
 : AMENDED ( n -- )
    {: from:n :}
-   HELD-FACTS from ?do
-      i HELD-FACT@ drop HELD-AMENDED = if
-         i HELD-AMENDED@ {: ix:n sym:n :}
-         sym VIS-SYM-REC FOUND>INDEX {: now:n :}
-         now ix <> if s" " ix FACTS! then
-         now 0 >=  sym FACTS-TEXT?  and 0= if sym SYM-NAME$ AMENDED-DIE then
-         TEXT TEXT-LEN @ >str now FACTS!
-      then
+   HELD-FACTS dup from min ?do
+      i HELD-FACT@ drop HELD-AMENDED = if i AMENDED-AT then
    loop ;
+
+\ The record count as the innermost open text or checker scope began, which its
+\ rollback cuts or forgets back to; 0 with none open.
+: TEXT-FLOOR ( -- n )
+   RBF-DEPTH @ 0= if 0 else RBF-TOP RBF.NDICT @ then {: scope:n :}
+   data-base EVAL-TOP-CELL + 0 ptr-field @ {: f:^ :}
+   f NULL-PTR = if scope exit then
+   f EVAL-FRAME:NDICT + CELL-VIEW @  scope max ;
+
+\ A plain load's stream ended: the entries from FROM on take their texts and leave, but an amendment
+\ the enclosing text's or checker scope's rollback undoes stays; a build's piece end does this itself.
+: AMENDED-END ( n -- )
+   {: from:n :}
+   BUILDING? if exit then
+   from AMENDED  from LAY-HELD
+   TEXT-FLOOR from HELD-END ;
+
+\ Before a plain load reads a record's text: the held amendments take theirs
+\ and stay held, since the open streams and texts mark the list by count.
+: AMENDED-NOW ( -- )
+   BUILDING? if exit then
+   0 AMENDED ;
 
 : EFFECT-OF? ( n n -- bool ) {: sym:n k:n :} k PE-ACTIVE?  k PE-SYM@ sym =  and ;
 

@@ -2049,7 +2049,8 @@ $50 constant RBF.OVWIDN-OFF
 $58 constant RBF.FLOOR-OFF
 $60 constant RBF.NDICT-OFF                 \ the dictionary's record count
 $68 constant RBF.PKGA-OFF                  \ the open package's name offset
-$70 constant RBF.STORES-OFF                \ the stores' mark (STORE-MARK)
+$70 constant RBF.HELD-OFF                  \ the held facts count
+$78 constant RBF.STORES-OFF                \ the stores' mark (STORE-MARK)
 RBF.STORES-OFF RM-REC + constant RBF.SCH-OFF
 RBF.SCH-OFF SCH-RBF-REC + constant RBF.TF-OFF
 RBF.TF-OFF TF-RBF-REC + constant RBF.USE-OFF   \ the import entries (CK-USE-SAVE)
@@ -2076,6 +2077,7 @@ RBF.USE-OFF CK-USE-SNAP-BYTES + constant RBF-REC
 : RBF.OVWIDN ( ^a -- ^a ) RBF.OVWIDN-OFF + ;
 : RBF.FLOOR ( ^a -- ^a ) RBF.FLOOR-OFF + ;
 : RBF.NDICT ( ^a -- ^a ) RBF.NDICT-OFF + ;
+: RBF.HELD ( ^a -- ^a ) RBF.HELD-OFF + ;
 
 16 constant RBF-CAP-INIT
 variable RBF-CAP-V   RBF-CAP-INIT RBF-CAP-V !
@@ -2123,6 +2125,7 @@ EXPORT CHECKER-OVERLAY:MARKS
    r RBF.OVWIDN !  r RBF.OVCP !  r RBF.OVLOG !  r RBF.OVNDICT !
    PASS-FLOOR @ r RBF.FLOOR !
    ndict@ r RBF.NDICT !
+   HELD-FACTS r RBF.HELD !
    RBF-NO-COORDINATOR r RBF.COORD ! ;
 
 \ A record made inside a scope keeps no facts text past it: the checker binds a
@@ -2130,6 +2133,13 @@ EXPORT CHECKER-OVERLAY:MARKS
 \ text would bring back a name the scope retired.
 : RBF-FACTS-FORGET ( n -- )
    ndict@ swap ?do 0 i record-facts! loop ;
+
+\ A plain load's scope takes back the facts entries held in it, and its amended older
+\ records their slots: the stores it cuts held what the amendments declared.
+: RBF-HELD-CUT ( ^n -- ) {: r:^ :}
+   BUILDING? IF EXIT THEN
+   r RBF.NDICT @  r RBF.HELD @  HELD-RESTORE
+   r RBF.HELD @ DROP-FACTS ;
 
 EXPORT CHECKER-OVERLAY:ROLLBACK
 
@@ -2179,6 +2189,7 @@ EXPORT CHECKER-OVERLAY:CLOSE-SCOPE
    RBF-DEPTH @ CLOSE-SCOPE
    RBF-DEPTH @ 1 - RBF-DEPTH !
    RBF-CUR RBF-RESTORE-FROM
+   RBF-CUR RBF-HELD-CUT
    RBF-CUR RBF.NDICT @ RBF-FACTS-FORGET ;
 
 : RBF-FINALIZE ( -- )     \ keep every published entry and release the live savepoint

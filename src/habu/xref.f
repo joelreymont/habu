@@ -249,7 +249,8 @@ private
 EXPORT CHECK:HOLD-RETIRED
 EXPORT CHECK:BUILDING?
 EXPORT CHECKER-RESOLVE:REC>INDEX
-EXPORT CHECK:FACTS-OF
+EXPORT CHECK:FACTS@
+EXPORT CHECK:AMENDED-NOW
 
 \ The retirements made while a build's space is open: index, then the
 \ wordlist cell the record had.
@@ -280,8 +281,7 @@ variable BUILD-RETIRED-N
 public
 
 \ The checker's facts text for this exact live record, empty if none is stored.
-\ A plain load's definition has its text rendered now, as it is read.
-: EFFECT$ ( ^n -- str ) REC>INDEX FACTS-OF ;
+: EFFECT$ ( ^n -- str ) AMENDED-NOW  REC>INDEX FACTS@ ;
 
 \ In a build it is held with the record count, which orders it in a link's replay,
 \ and kept for REVIVE-BELOW, which gives hb's records their cells back.

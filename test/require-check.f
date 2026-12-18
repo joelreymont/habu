@@ -945,6 +945,8 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" and passes a names: declaration's target, which is no call" VERIFIES
    s" test/fixtures/require-check/names-lit.f"
    s" and a name in a literal, which is no call" VERIFIES
+   s" test/fixtures/require-check/names-engine.f"
+   s" and a names: declaration of an engine word" VERIFIES
    s" test/fixtures/require-check/definer-parses-use.f"
    s" check.f --verify-only reads a definer's parses: declaration, in its file and another" VERIFIES ;
 

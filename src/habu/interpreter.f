@@ -156,6 +156,8 @@ EXPORT XREF:XREF-REC-ADDR
 EXPORT XREF:XREF-PKG-PRIVATE
 EXPORT XREF:SEAL-NDICT@
 EXPORT CHECK:BUILDING?
+EXPORT CHECK:DROP-FACTS
+EXPORT CHECK:HELD-RESTORE
 EXPORT SRCLOC:CURSOR
 EXPORT SRCLOC:INPUT-END
 
@@ -3528,13 +3530,21 @@ CAST: AS-AT-MARK ( n -- [ ^u8 -- ] )
    STAMP-SYNC
    POLICY-NDICT-CELL CELL@ mark > if mark POLICY-NDICT-CELL CELL! then ;
 
+\ A plain load's failed text takes back the amendments it held and the texts they
+\ wrote for older records; the owner's cut took what they declared.
+: HELD-CUT ( ^u8 -- ) {: f:^ :}
+   f EVAL-FRAME:HELD FR@ {: mark:n :}
+   mark 0= if exit then
+   f EVAL-FRAME:NDICT FR@  mark 1-  HELD-RESTORE
+   mark 1- DROP-FACTS ;
+
 \ A failed text keeps its code and data, which older data may point into; the
 \ source owner takes back what it declared and its files leave the registry.
 : FRAME-ROLLBACK-CODE ( n ^u8 -- )
    {: c:n f:^ :}
    DEF-ABORT
    f OWNER-CUT
-   BUILDING? if c f FAILED-PEND then
+   BUILDING? if c f FAILED-PEND else f HELD-CUT then
    f EVAL-FRAME:NDICT FR@ RECORDS-CUT
    0 COMMA-RUN-CELL CELL!
    f EVAL-FRAME:REQUIRES FR@ REQUIRE-REG:TRUNCATE ;

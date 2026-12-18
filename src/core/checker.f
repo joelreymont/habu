@@ -4364,13 +4364,8 @@ package CHECK
 
 global
 \ The facts text's offset from its DATA, 0 for none; in a linked image an
-\ export's holds -1 minus its source's index instead (READ-BOUND). A plain
-\ load's definition holds UNRENDERED: its text is rendered when read (FACTS-OF).
+\ export's holds -1 minus its source's index instead (READ-BOUND).
 4 constant CK-REC-FACTS-SLOT
-private
-\ Below CELL, so FACTS@ dies on it. A build renders every text it saves,
-\ so no image holds it.
-1 constant UNRENDERED
 ;package
 package CHECKER-RESOLVE
 \ Every index from 0 names a record.
@@ -4442,7 +4437,6 @@ EXPORT CHECKER-RESOLVE:REC-AT
 
 \ Record ix's own facts text, empty for none: bytes 32-39 hold its offset in the
 \ DATA owning it, and a text outside that DATA dies: the kernel bounds only writes.
-\ An UNRENDERED record has no text yet and dies here: CHECK:FACTS-OF renders it.
 : FACTS@ ( n -- str )
    {: ix:n :}
    ix REC-AT CK-REC-FACTS-SLOT cells + @ {: off:n :}
@@ -21331,14 +21325,16 @@ package CHECK
 -2 constant HELD-UNDEFINE            \ an `undefine`: the symbol's identity (HOLD-UNDEFINE)
 -3 constant HELD-RETIRED             \ a retired record: index, wordlist, record count (HOLD-RETIRED)
 -4 constant HELD-AMENDED             \ an amended record: its index and symbol (HOLD-AMENDED)
-\ A build's facts writes and retirements, in order: per entry its kind or record
-\ index, the text's offset in HELD-TEXT and its length. Only a build appends.
+-5 constant HELD-WRITTEN             \ a plain load's amendment whose text a stream's end wrote
+-6 constant HELD-CREATED             \ a plain load's created record: its index, then its text (HOLD-CREATED)
+\ A build's facts writes and retirements, any load's amendments and a plain load's created
+\ texts, in order: per entry its kind or record index, its text's offset in HELD-TEXT and length.
 3 cells constant HELD-STRIDE
 PERSISTED-TABLE-BASE HELD-P   variable HELD-CAP   variable HELD-N
-$1000 HELD-CAP !   0 HELD-N !
+0 HELD-CAP !   0 HELD-N !
 PERSISTED-TABLE-BASE HELD-TEXT-P
 variable HELD-TEXT-CAP   variable HELD-TEXT-N
-$10000 HELD-TEXT-CAP !   0 HELD-TEXT-N !
+0 HELD-TEXT-CAP !   0 HELD-TEXT-N !
 HELD-P HELD-CAP HELD-STRIDE HELD-N STORE+
 HELD-TEXT-P HELD-TEXT-CAP 1 HELD-TEXT-N STORE+
 
@@ -21384,9 +21380,9 @@ HELD-TEXT-P HELD-TEXT-CAP 1 HELD-TEXT-N STORE+
    k 0 HELD-CELL @   HELD-TEXT k 1 HELD-CELL @ +   k 2 HELD-CELL @ >str ;
 
 
-\ Keeps the first N entries; texts lie in entry order, so theirs end with entry N-1's.
+\ Keeps at most the first N entries; texts lie in entry order, so theirs end with entry N-1's.
 : HELD-KEEP ( n -- )
-   {: n:n :}
+   HELD-N @ min {: n:n :}
    n 0= IF 0 ELSE n 1- 1 HELD-CELL @  n 1- 2 HELD-CELL @ + THEN HELD-TEXT-N !
    n HELD-N ! ;
 
@@ -21409,15 +21405,49 @@ HELD-TEXT-P HELD-TEXT-CAP 1 HELD-TEXT-N STORE+
 : LAY-FACTS ( str -- )
    BUILDING? IF -1 HOLD-FACTS EXIT THEN
    INTERN:TEXT drop ;
-\ Stores the text's offset if it is interned, else 0, so no stale one stays; an
-\ empty text stores 0. It never lays a text: a created body is open at `here`.
+\ Entry k's kind becomes n.
+: HELD-KIND! ( n n -- ) 0 HELD-CELL ! ;
+\ A plain load holds record ix's text for its stream's end.
+: HOLD-CREATED ( str n -- )
+   {: s:str ix:n :}
+   s STR:LEN CELL + HELD-CREATED HOLD {: at:^ :}
+   ix at CELL-VIEW !
+   s STR:DATA  at CELL +  s STR:LEN >span ARENA-COPY ;
+\ Entry k's created record, -1 once the entry is spent, and its text.
+: HELD-CREATED@ ( n -- n str )
+   HELD-ENTRY nip {: p:str :}
+   p STR:DATA CELL-VIEW @   p STR:DATA CELL +  p STR:LEN CELL - >str ;
+: HELD-SPENT! ( n -- ) HELD-ENTRY nip STR:DATA CELL-VIEW -1 swap ! ;
+\ Record ix's held texts are spent: an empty one was written for it since.
+: HELD-FORGET ( n -- )
+   {: ix:n :}
+   HELD-N @ 0 ?do
+      i 0 HELD-CELL @ HELD-CREATED = IF
+         i HELD-CREATED@ drop ix = IF i HELD-SPENT! THEN
+      THEN
+   loop ;
+\ Stores the text's offset if it is interned, 0 for an empty one. It never lays a text, as a
+\ created body is open at `here`: a plain load stores 0 and holds one not interned.
 : FIND-FACTS! ( str n -- )
    {: s:str ix:n :}
    BUILDING? IF s ix HOLD-FACTS EXIT THEN
-   s STR:LEN 0= IF 0 ix record-facts! EXIT THEN
+   s STR:LEN 0= IF 0 ix record-facts!  ix HELD-FORGET EXIT THEN
    s INTERN:FIND {: body:n :}
-   body 0= IF 0 ELSE body data-base PTR>N - THEN
-   ix record-facts! ;
+   body 0= IF 0 ix record-facts!  s ix HOLD-CREATED EXIT THEN
+   body data-base PTR>N -  ix record-facts! ;
+\ A plain load's stream ended: each text HOLD-CREATED held from entry FROM on is laid
+\ for its record unless one was written since, and its entry spent.
+: LAY-HELD ( n -- )
+   {: from:n :}
+   HELD-N @ dup from min ?do
+      i 0 HELD-CELL @ HELD-CREATED = IF
+         i HELD-CREATED@ {: ix:n t:str :}
+         ix 0 >= IF
+            ix REC-AT CK-REC-FACTS-SLOT cells + @ 0= IF t ix FACTS! THEN
+            i HELD-SPENT!
+         THEN
+      THEN
+   loop ;
 
 \ The linker's view of the held writes. HELD-FACT@ answers entry k's kind or
 \ index and its text, until a facts write unmaps or overwrites it.
@@ -21432,20 +21462,47 @@ HELD-TEXT-P HELD-TEXT-CAP 1 HELD-TEXT-N STORE+
 : HELD-RETIRED@ ( n -- n n n )
    HELD-FACT@ nip STR:DATA {: a:^ :}
    a CELL-VIEW @   a CELL + CELL-VIEW @   a 2 cells + CELL-VIEW @ ;
-\ Holds that an amender changed record ix's facts after its
-\ text was written, and sym, the symbol they are read from. Neither can write
-\ the text then, before the renderer.
+\ Holds that an amender, loaded before the renderer, changed record ix's facts after its text was
+\ written: sym, the symbol they are read from, and the facts slot a rollback puts back.
 : HOLD-AMENDED ( n n -- )
    {: ix:n sym:n :}
-   BUILDING? 0=  ix 0 <  or  sym 0=  or IF EXIT THEN
-   2 cells HELD-AMENDED HOLD {: at:^ :}
-   ix at CELL-VIEW !   sym at CELL + CELL-VIEW ! ;
+   ix 0 <  sym 0=  or IF EXIT THEN
+   3 cells HELD-AMENDED HOLD {: at:^ :}
+   ix at CELL-VIEW !   sym at CELL + CELL-VIEW !
+   ix REC-AT CK-REC-FACTS-SLOT cells + @  at 2 cells + CELL-VIEW ! ;
 \ Entry k's amended record and its symbol.
 : HELD-AMENDED@ ( n -- n n )
    HELD-FACT@ nip STR:DATA {: a:^ :}
    a CELL-VIEW @   a CELL + CELL-VIEW @ ;
+\ The facts slot entry k's amended record had when it was held.
+: HELD-PRIOR@ ( n -- n )
+   HELD-FACT@ nip STR:DATA 2 cells + CELL-VIEW @ ;
 \ Keeps the first n entries.
 : DROP-FACTS ( n -- ) HELD-KEEP ;
+\ Whether entry k amends a record below nd, which a rollback to nd does not cut.
+: HELD-OLDER? ( n n -- bool )
+   {: nd:n k:n :}
+   k 0 HELD-CELL @ {: kind:n :}
+   kind HELD-AMENDED =  kind HELD-WRITTEN = or 0= IF RES-FALSE EXIT THEN
+   k HELD-AMENDED@ drop nd < ;
+\ From entry FROM on, newest first, each amended record below ND takes back the facts slot it had
+\ when held: a rollback to ND takes back what was declared, and the records from ND up or their texts.
+: HELD-RESTORE ( n n -- )
+   {: nd:n from:n :}
+   HELD-N @ {: n:n :}
+   from n min {: first:n :}
+   n first ?do
+      n 1- i first - - {: k:n :}
+      nd k HELD-OLDER? IF k HELD-PRIOR@  k HELD-AMENDED@ drop  record-facts! THEN
+   loop ;
+\ A plain load's stream ended, its texts written: the amendments from entry FROM on are
+\ marked so, and the list ends after the last whose record a rollback to ND does not cut.
+: HELD-END ( n n -- )
+   {: nd:n from:n :}
+   from  HELD-N @ dup from min ?do
+      i 0 HELD-CELL @ HELD-AMENDED = IF HELD-WRITTEN i HELD-KIND! THEN
+      nd i HELD-OLDER? IF drop i 1+ THEN
+   loop HELD-KEEP ;
 \ A created word's text is laid too: the linker places where no created body is
 \ open.
 : PLACE-FACTS ( n -- )
@@ -25914,9 +25971,8 @@ EXPORT CHECK:RECORD-PUBLISHED-LOCAL
 ;package
 package CHECK
 
-\ A later annotation of the record the registrar selected, when its link is
-\ current. Its facts text, written before, lacks the new tag: a build holds
-\ the amendment for its file's end.
+\ A later annotation of the record the registrar selected, when its link is current:
+\ its text, written before, lacks the new tag, so the amendment is held for its file's end.
 : RECORD-CONTROL-AT! ( nullable<n> n -- ) {: sym:n :}
    MATCH nullable
       none OF EXIT ENDOF
