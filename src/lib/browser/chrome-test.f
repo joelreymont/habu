@@ -402,14 +402,16 @@ TYPED-VARIABLE CUR2 JSON:cursor
    [: dir FAKE!  dir WROTE!  BUSY ;] [: FS:CLEANUP-RUN ;] finally ;
 
 \ A shell running Chrome with fds 3 and 4 closed, so it rejects its debugging
-\ pipe at once; the shell holds both until Chrome ends, so its line comes first.
+\ pipe at once. Its cat holds both until every writer of Chrome's output has
+\ ended, Google's launcher relaying it through cats that outlive Chrome, so the
+\ line is in Chrome's output file before the pipe closes.
 : SHUN! ( str -- )
    {: dir:str :}
    dir s" shun" SHUN FS:JOIN-PATH SHUN-U !
    PARAMS @ {: v:^ :}
    v 0 VEC:RESIZE
    s\" #!/bin/sh\n'" v VEC:APPEND  EXE EXE-U @ >str v VEC:APPEND
-   s\" ' \"$@\" 3<&- 4>&-\n" v VEC:APPEND
+   s\" ' \"$@\" 2>&1 3<&- 4>&- | cat\n" v VEC:APPEND
    SHUN SHUN-U @ >str v VEC:BYTES FS:WRITE-ALL
    SHUN SHUN-U @ >str FS:CHMOD-X ;
 
