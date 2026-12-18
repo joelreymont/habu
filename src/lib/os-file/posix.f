@@ -573,6 +573,9 @@ FUNCTION: GETCWD getcwd ( ^u8 n -- nullable<u8> ) READ-ONLY ;FUNCTION
 FUNCTION: GETEUID geteuid ( -- u32 ) READ-ONLY ;FUNCTION
 
 public
+\ Whether a status returned by FSTAT or STAT-AT belongs to this effective user.
+: OWNED-STAT? ( ^u8 -- bool ) LIBC-UID@ GETEUID = ;
+
 \ getcwd(3)'s directory into dst, no NUL: its length, -2 when it and its NUL
 \ do not fit, or -1 with the cause in ERRNO.
 : CURRENT-DIR ( SPAN:span<u8> -- n ) SPAN:$ {: dst:str :}

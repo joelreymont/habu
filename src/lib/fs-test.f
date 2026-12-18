@@ -1155,8 +1155,26 @@ HB-TARGET-LINUX? 0= [if]
 
 \ FS:OWN-DIR? rejects symlinks, ordinary files and missing paths; the
 \ result for an ordinary directory follows its owner.
+HB-TARGET-WINDOWS? 0= [if]
+create OWNER-STAT 256 allot
+: OWNED-DESCRIPTOR ( str bool -- ) {: path:str owned:bool :}
+   path FS:>PATHZ OS-FILE:OPEN-RD {: file:n :}
+   file 0 >= FS-TEST-TRUE
+   file 0 < if exit then
+   [: file OWNER-STAT OS-FILE:FSTAT 0= FS-TEST-TRUE
+      OWNER-STAT OS-FILE:OWNED-STAT? owned if FS-TEST-TRUE else FS-TEST-FALSE then ;]
+   [: file OS-FILE:CLOSE ;] finally ;
+: OWNED-DESCRIPTORS ( -- )
+   DIR$ true OWNED-DESCRIPTOR
+   s" /" dup FS:OWN-DIR? OWNED-DESCRIPTOR ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: OWNED-DESCRIPTORS ( -- ) ;
+[then]
+
 : OWN-DIR ( -- )
    DIR$ FS:OWN-DIR? FS-TEST-TRUE
+   OWNED-DESCRIPTORS
    FS-TEST-BASE s" own-dir-link" FS-TEST-JOIN$ {: link:str :}
    DIR$ link FS:MAKE-SYMLINK
    link FS:OWN-DIR? FS-TEST-FALSE
