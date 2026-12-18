@@ -1479,6 +1479,16 @@ SUITE fs-lock
    src/lib/fs-lock-test.f
 ;SUITE
 
+\ Library DB, the copy-on-write store: its commit table against spec/Db.tla's,
+\ Zen's tests of it and DB:BODY-RANGE's, each on its own private directory.
+SUITE db
+   src/lib/db-test.f
+   src/lib/db-session-allocation-test.f
+   src/lib/db-spill-test.f
+   src/lib/db-property-test.f
+   src/lib/db-body-range-test.f
+;SUITE
+
 SUITE os-cpu
    src/lib/os-cpu-test.f
 ;SUITE
