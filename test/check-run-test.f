@@ -176,6 +176,11 @@ create SPOT-BUF PATH-CAP allot
    s" " s" " 0 AGREES
    s" dot29.f" S\" require src/lib/ffi-abi.f\npackage PQ  public  EXPORT LIBRARY  ;package\nPQ:LIBRARY libc.so.6\n" PROGRAM
    s" " s" " 0 AGREES
+   \ An export of an immediate parsing word keeps its `parses:` in a body.
+   s" dot45-lib.f" S\" package PI public : SKIPW ( -- ) parse-name drop ; immediate  parses: SKIPW 1 ;package\npackage QI public EXPORT PI:SKIPW ;package\n" WRITE
+   s" dot45.f" S\" require %/dot45-lib.f\n: T ( -- n ) QI:SKIPW foo 5 ;\nT .\n" PROGRAM
+   s" " s" " 0 AGREES
+   S\" 5\n" PROG$ GE-EXPECT-OUT
    \ An export ends the file at the taken clause name, as an error outside a
    \ definition does.
    s" dot44.f" S\" package PQ public : MK ( n -- ) create , does> ( -- n ) @ ; ;package\npackage PX : MK;does ( -- n ) 1 ; EXPORT PQ:MK : Z ( -- n ) BOGUS ; ;package\n" PROGRAM

@@ -26253,6 +26253,15 @@ PDECL-P PDECL-CAP-V 1 PDECL-END STORE+
    at PDECL.COUNT PDECL@  PDECL at + PDECL-HEAD +  at PDECL.LEN PDECL@ >str
    RES-TRUE ;
 
+\ Keeps src's newest declaration for dst too. The terminators are borrowed from
+\ the table, so it grows first and they are found again where it put them.
+: PDECL-COPY ( n n -- )
+   {: src:n dst:n :}
+   src PDECL-FIND {: cnt:n t:str kept:bool :}
+   kept 0= IF EXIT THEN
+   PDECL-END @ PDECL-HEAD + t STR:LEN + CELL + PDECL-ENSURE
+   dst  src PDECL-FIND drop  PDECL-ADD-TEXT ;
+
 \ Undefining retires every fact the name carried, through NORET-APPEND: the
 \ carry-forward of NORET-ADD-SYM would keep a definer's created effect or an
 \ export's link alive under a retired name. It also retires every link naming
@@ -27291,7 +27300,8 @@ EXPORT CHECKER-OVERLAY:CARRIES?
    src CTL-MASKS-SYM {: dm:n rm:n :}
    src NORET-CREATES@ {: creates:n :}
    s EXPORT-TAIL$ CHECKER-RECORD-SYM ctl dm rm creates
-   src CHECKER-SYM-SOURCE src NORET-NONZERO@ src NORET-PASS@ src NORET-READS@ NORET-APPEND ;
+   src CHECKER-SYM-SOURCE src NORET-NONZERO@ src NORET-PASS@ src NORET-READS@ NORET-APPEND
+   src  s EXPORT-TAIL$ CHECKER-RECORD-SYM  PDECL-COPY ;
 
 \ An export of a does> definer publishes the definer's clause too, under the
 \ clause's name in the export's wordlist. PRIV is EXPORT-SYM's record.
