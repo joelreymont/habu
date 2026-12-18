@@ -2050,7 +2050,8 @@ $58 constant RBF.FLOOR-OFF
 $60 constant RBF.NDICT-OFF                 \ the dictionary's record count
 $68 constant RBF.PKGA-OFF                  \ the open package's name offset
 $70 constant RBF.HELD-OFF                  \ the held facts count
-$78 constant RBF.STORES-OFF                \ the stores' mark (STORE-MARK)
+$78 constant RBF.PKGN-OFF                  \ the package table's count
+$80 constant RBF.STORES-OFF                \ the stores' mark (STORE-MARK)
 RBF.STORES-OFF RM-REC + constant RBF.SCH-OFF
 RBF.SCH-OFF SCH-RBF-REC + constant RBF.TF-OFF
 RBF.TF-OFF TF-RBF-REC + constant RBF.USE-OFF   \ the import entries (CK-USE-SAVE)
@@ -2061,6 +2062,7 @@ RBF.USE-OFF CK-USE-SNAP-BYTES + constant RBF-REC
 
 : RBF.SYMN ( ^a -- ^a ) RBF.SYMN-OFF + ;
 : RBF.SYMU ( ^a -- ^a ) RBF.SYMU-OFF + ;
+: RBF.PKGN ( ^a -- ^a ) RBF.PKGN-OFF + ;
 : RBF.CAND ( ^a -- ^a ) RBF.CAND-OFF + ;
 : RBF.VSIG ( ^a -- ^a ) RBF.VSIG-OFF + ;
 : RBF.PKGMODE ( ^a -- ^a ) RBF.PKGMODE-OFF + ;
@@ -2098,8 +2100,8 @@ variable RBF-DEPTH   0 RBF-DEPTH !
 
 \ An import savepoint: the entry count, then the reachable entries. Nested
 \ neutral scopes may overwrite any prefix, not just append imports. The names
-\ the entries point at lie below the scope's SYM-STR mark, which the rollback
-\ keeps.
+\ the entries point at are packages' from before the scope's mark, which the
+\ rollback keeps.
 : CK-USE-SAVE ( ^n n -- ) {: dst:^ u:n :}
    u dst !
    CK-USE-NAMES dst CELL + u 2 * ARENA-CELLS-COPY ;
@@ -2115,6 +2117,7 @@ EXPORT CHECKER-OVERLAY:MARKS
    r RBF.TF TF-MARK
    SYM-N @ r RBF.SYMN !
    SYM-STR-U @ r RBF.SYMU !
+   SYM-PKG-N @ r RBF.PKGN !
    CHK-CAND @ r RBF.CAND !
    VSIG @ r RBF.VSIG !
    CHECKER-PACKAGE-MODE @ r RBF.PKGMODE !
@@ -2149,7 +2152,7 @@ EXPORT CHECKER-OVERLAY:ROLLBACK
    r RBF.OVNDICT @  r RBF.OVLOG @  r RBF.OVCP @  r RBF.OVWIDN @
    ROLLBACK
    r RBF.STORES STORE-CUT
-   r RBF.SYMN @ r RBF.SYMU @ SYM-REWIND
+   r RBF.SYMN @ r RBF.SYMU @ r RBF.PKGN @ SYM-REWIND
    r RBF.CAND @ CHK-CAND !
    r RBF.VSIG @ VSIG !
    r RBF.PKGMODE @ CHECKER-PACKAGE-MODE !

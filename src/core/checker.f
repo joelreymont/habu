@@ -2755,9 +2755,9 @@ global
 3 constant CHECKER-PACKAGE-GLOBAL
 private
 
-\ The symbol string store: every name the checker keeps, folded, by offset.
-\ Keep the boot pool above the self-build's live span.
-$60000 constant SYM-STR-INIT
+\ The symbol string store: every symbol's name, folded, by offset. The boot pool
+\ holds a plain load's names, which each file's end cuts; a build cuts none and grows it.
+$4000 constant SYM-STR-INIT
 variable SYM-STR-CAP-V   SYM-STR-INIT SYM-STR-CAP-V !
 : SYM-STR-CAP ( -- n ) SYM-STR-CAP-V @ ;
 create SYM-STR-BOOT SYM-STR-INIT allot
@@ -2766,7 +2766,7 @@ variable SYM-STR-U
 : SYM-STR ( -- ^u8 ) SYM-STR-P @ ;
 0 SYM-STR-U !
 
-\ The open package's folded name: its offset in SYM-STR and its length. Growth
+\ The open package's folded name: its offset in SYM-PKG-STR and its length. Growth
 \ moves the store, so a reader makes the address when it reads.
 variable CHECKER-PACKAGE-NAME
 variable CHECKER-PACKAGE-U
@@ -2788,7 +2788,7 @@ EXPORT ARENA-PAGES:DATA-OFF
 EXPORT CHECKER-REG:DECLARATIONS
 
 \ Import storage is shared by the live compiler and the verifier window.
-\ Entry n holds slot n's folded package name: its offset in SYM-STR, then its
+\ Entry n holds slot n's folded package name: its offset in SYM-PKG-STR, then its
 \ length. A savepoint keeps the entries with their count (CK-USE-SAVE).
 create CK-USE-NAMES USE-MAX 2 * cells allot
 CELL USE-MAX 2 * cells + constant CK-USE-SNAP-BYTES
@@ -16553,8 +16553,8 @@ USIGS-CLEAR
 : USIGS-USER ( -- ^u8 )
    USIGS USIGS-USER-OFF @ + ;
 
-\ SYM-CAP is a live power-of-2 cap. NAME-A and the package table's A hold
-\ offsets into SYM-STR, so moving the pool changes only its base.
+\ SYM-CAP is a live power-of-2 cap. NAME-A holds an offset into SYM-STR and the
+\ package table's A one into SYM-PKG-STR, so moving a pool changes only its base.
 $40 constant SYM-CAP-INIT
 variable SYM-CAP-V   SYM-CAP-INIT SYM-CAP-V !
 : SYM-CAP ( -- n ) SYM-CAP-V @ ;
@@ -16597,8 +16597,9 @@ variable SYM-ID
 : SYM-NAME-A-FIELD ( n -- ^n )
    SYM-ENTRY SYM.NAME-A ;
 
-\ The package table: entry p is a package's folded name, its offset in SYM-STR
-\ and its length. Entry 0 is the empty package.
+\ The package table: entry p is a package's folded name, its offset in SYM-PKG-STR
+\ and its length. Entry 0 is the empty package. The names have a store of their
+\ own: a package outlives the file that first names it, and its symbols' names.
 $10 constant SYM-PKG-REC
 $40 constant SYM-PKG-CAP-INIT
 variable SYM-PKG-CAP-V   SYM-PKG-CAP-INIT SYM-PKG-CAP-V !
@@ -16617,9 +16618,16 @@ variable SYM-PKG-N   1 SYM-PKG-N !
 
 0 0 SYM-PKG-ENTRY SYM-PKG.A !   0 0 SYM-PKG-ENTRY SYM-PKG.U !
 
+$1000 constant SYM-PKG-STR-INIT
+variable SYM-PKG-STR-CAP-V   SYM-PKG-STR-INIT SYM-PKG-STR-CAP-V !
+create SYM-PKG-STR-BOOT SYM-PKG-STR-INIT allot
+PERSISTED-TABLE-BASE SYM-PKG-STR-P   SYM-PKG-STR-BOOT SYM-PKG-STR-P !
+variable SYM-PKG-STR-U   0 SYM-PKG-STR-U !
+: SYM-PKG-STR ( -- ^u8 ) SYM-PKG-STR-P @ ;
+
 : SYM-PKG-NAME$ ( n -- str )
    SYM-PKG-ENTRY {: e:^ :}
-   SYM-STR e SYM-PKG.A @ +  e SYM-PKG.U @ >str ;
+   SYM-PKG-STR e SYM-PKG.A @ +  e SYM-PKG.U @ >str ;
 
 : SYM-PKG$ ( n -- str )
    SYM-ENTRY SYM.PKG @ SYM-PKG-NAME$ ;
@@ -16644,6 +16652,21 @@ variable SYM-PKG-N   1 SYM-PKG-N !
    SYM-STR off + {: dst:^ :}
    s STR:LEN 0 ?do s STR:DATA i + c@ dst i + c! loop
    off s STR:LEN + SYM-STR-U !
+   off s STR:LEN ;
+
+: SYM-PKG-STR-ENSURE ( n -- ) {: add:n :}
+   add SYM-PKG-STR-CAP-V @ SYM-PKG-STR-U @ - <= IF exit THEN
+   SYM-PKG-STR-U @ add +  SYM-PKG-STR-CAP-V @ 2 * max {: nc:n :}
+   SYM-PKG-STR-P SYM-PKG-STR-CAP-V @ nc GROW
+   nc SYM-PKG-STR-CAP-V ! ;
+
+\ Appends S, folded and outside the store, and answers its offset and length.
+: SYM-PKG-STR-APPEND ( str -- n n ) {: s:str :}
+   s STR:LEN SYM-PKG-STR-ENSURE
+   SYM-PKG-STR-U @ {: off:n :}
+   SYM-PKG-STR off + {: dst:^ :}
+   s STR:LEN 0 ?do s STR:DATA i + c@ dst i + c! loop
+   off s STR:LEN + SYM-PKG-STR-U !
    off s STR:LEN ;
 
 \ The fold buffer holds a lookup's names folded, each once, until the next fold.
@@ -16825,10 +16848,10 @@ HIDX-MEM-CLEAR
    SYM-PKGS-P SYM-PKG-CAP-V @ SYM-PKG-REC * nc SYM-PKG-REC * GROW
    nc SYM-PKG-CAP-V ! ;
 
-\ A new entry appends its bytes, so the entries ascend by offset (SYM-REWIND).
+\ A new entry appends its bytes, so an entry's bytes end where the next one's start.
 : SYM-PKG-NEW ( str -- n ) {: s:str :}
    SYM-PKG-N @ SYM-PKG-CAP-V @ >= IF SYM-PKG-GROW THEN
-   s SYM-STR-APPEND {: off:n len:n :}
+   s SYM-PKG-STR-APPEND {: off:n len:n :}
    SYM-PKG-N @ {: p:n :}
    off p SYM-PKG-ENTRY SYM-PKG.A !
    len p SYM-PKG-ENTRY SYM-PKG.U !
@@ -16843,14 +16866,15 @@ HIDX-MEM-CLEAR
    s SYM-PKG-PROBE @ dup 0<> IF EXIT THEN drop
    s SYM-PKG-NEW ;
 
-\ Pops the newest entry when its bytes lie at or above OFF. It reads them, so it
-\ runs before the rollback zeroes them.
-: SYM-PKG-POP? ( n -- bool ) {: off:n :}
-   SYM-PKG-N @ 1 > 0= IF false EXIT THEN
+\ Pops the newest entry while the table holds more than N, and zeroes its name.
+: SYM-PKG-POP? ( n -- bool ) {: pkgn:n :}
+   SYM-PKG-N @ pkgn > 0= IF false EXIT THEN
    SYM-PKG-N @ 1 - {: p:n :}
-   p SYM-PKG-ENTRY SYM-PKG.A @ off < IF false EXIT THEN
+   p SYM-PKG-ENTRY {: e:^ :}
    SYM-PKG-IX-CAP @ 0<> IF 0 p SYM-PKG-NAME$ SYM-PKG-PROBE ! THEN
-   0 p SYM-PKG-ENTRY SYM-PKG.A !  0 p SYM-PKG-ENTRY SYM-PKG.U !
+   SYM-PKG-STR e SYM-PKG.A @ +  e SYM-PKG.U @ >span ARENA-ZERO
+   e SYM-PKG.A @ SYM-PKG-STR-U !
+   0 e SYM-PKG.A !  0 e SYM-PKG.U !
    p SYM-PKG-N !
    true ;
 
@@ -19253,13 +19277,13 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-NEW?
 
 : RECOVERY-RECORD ( str -- ) CHECKER-REC-SYM @ RECOVERY-RECORD-OF ;
 
-\ A rollback lowers SYM-N, SYM-PKG-N and SYM-STR-U only here. The indexes
-\ retire while HIDX can read the symbol records; zeroed records and bytes leave
-\ no retired symbol in an image.
-: SYM-REWIND ( n n -- ) {: symn:n symu:n :}
+\ A rollback lowers SYM-N, SYM-STR-U, SYM-PKG-N and SYM-PKG-STR-U only here. The
+\ indexes retire while HIDX can read the symbol records and their packages;
+\ zeroed records and bytes leave no retired symbol in an image.
+: SYM-REWIND ( n n n -- ) {: symn:n symu:n pkgn:n :}
    symn RSYM-CUT
    symn HIDX-SYMS-RETIRE
-   symu SYM-PKGS-REWIND
+   pkgn SYM-PKGS-REWIND
    SYMS CELL-VIEW  symn SYM-REC CELL / *  SYM-N @ SYM-REC CELL / *  ARENA-CELLS-ZERO
    SYM-STR symu +  SYM-STR-U @ symu - >span ARENA-ZERO
    symn SYM-N !
@@ -19294,7 +19318,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-NEW?
    CK-USE-ENGINE-DEPTH ;
 : CK-USE-OFF@ ( n -- n )  2 * cells CK-USE-NAMES + @ ;
 : CK-USE-LEN@ ( n -- n )  2 * 1 + cells CK-USE-NAMES + @ ;
-: CK-USE-SLOT ( n -- ^u8 )  {: ix:n :}  SYM-STR ix CK-USE-OFF@ + ;
+: CK-USE-SLOT ( n -- ^u8 )  {: ix:n :}  SYM-PKG-STR ix CK-USE-OFF@ + ;
 
 \ The scan is capped at USE-MAX so the loop stays inside the mirror whatever
 \ the engine's depth cell holds.
@@ -21372,6 +21396,7 @@ SYM-N @ BUILD-SYM-END !
 SYMS-P SYM-CAP-V SYM-REC SYM-N STORE+
 SYM-STR-P SYM-STR-CAP-V 1 SYM-STR-U STORE+
 SYM-PKGS-P SYM-PKG-CAP-V SYM-PKG-REC SYM-PKG-N STORE+
+SYM-PKG-STR-P SYM-PKG-STR-CAP-V 1 SYM-PKG-STR-U STORE+
 USIGS-P USIGS-CAP-U 1 UEND STORE+
 RMADE-P RMADE-CAP-V 1 RMADE-END STORE+
 PES-P PE-CAP-V PE-REC #PE STORE+
@@ -21429,7 +21454,7 @@ private
 package CHECKER-USE
 EXPORT CHECK:CK-USE-NAMES
 EXPORT CHECK:SYM-PKG-INTERN
-\ Slot d names package s, interned folded in SYM-STR.
+\ Slot d names package s, interned folded in SYM-PKG-STR.
 : NAME! ( str n -- ) {: s:str d:n :}
    s SYM-PKG-INTERN {: off:n len:n :}
    off d 2 * cells CK-USE-NAMES + !
@@ -21665,7 +21690,7 @@ variable WALK-REC        \ the walk bound the name to the record the engine's ow
 variable WALK-USED       \ the record the walk bound is only a used public's (LIVE-BIND)
 SCRATCH{
 TABLE-BASE USH-TOK-A     variable USH-TOK-U     \ the diagnostic's token as written
-variable USH-PKG-A   variable USH-PKG-U     \ the used package's folded name, its SYM-STR offset (renders PKG:WORD)
+variable USH-PKG-A   variable USH-PKG-U     \ the used package's folded name, its SYM-PKG-STR offset (renders PKG:WORD)
 variable USING-HOLD      \ a body token's walk holds its using rejection for the selector (DO-TOK1)
 variable CK-USED-MASK    \ bit i set when used-scan slot i matched, for the using diagnostics
 }SCRATCH
@@ -23174,7 +23199,7 @@ EXPORT CHECKER-OVERLAY:CLOSE-PACKAGE
 
 : CHECKER-END-PACKAGE ( -- )
    CHECKER-VERIFY-WINDOW @ VERIFY-WINDOW-NONE <> IF CLOSE-PACKAGE THEN
-   SYM-STR CHECKER-PACKAGE-NAME @ + CHECKER-PACKAGE-U @ >str CHECKER-COLON-SCAN {: ci:n :} drop
+   SYM-PKG-STR CHECKER-PACKAGE-NAME @ + CHECKER-PACKAGE-U @ >str CHECKER-COLON-SCAN {: ci:n :} drop
    ci 0 >= IF
       CHECKER-PACKAGE-PRIVATE CHECKER-PACKAGE-MODE !  ci CHECKER-PACKAGE-U ! EXIT
    THEN
@@ -24000,7 +24025,7 @@ EXPORT CHECK:CREJECT!
 EXPORT CHECK:CRTGT
 EXPORT CHECK:FAILSET
 EXPORT CHECK:CK-USED-MASK
-EXPORT CHECK:SYM-STR
+EXPORT CHECK:SYM-PKG-STR
 EXPORT CHECK:USH-PKG-A
 EXPORT CHECK:USH-PKG-U
 EXPORT CHECK:USING-SHADOW-REJECT
@@ -24020,7 +24045,7 @@ EXPORT CHECK:OK
       EXIT
    THEN
    why E-USING-SHADOW-GLOBAL = IF
-      s SYM-STR USH-PKG-A @ + USH-PKG-U @ >str USING-SHADOW-REJECT
+      s SYM-PKG-STR USH-PKG-A @ + USH-PKG-U @ >str USING-SHADOW-REJECT
       EXIT-STATUS:REJECTED REJECTION:STOP
    THEN
    why E-USING-AMBIGUOUS = IF

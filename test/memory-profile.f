@@ -24,7 +24,9 @@
 \ never mapped (test/fixtures/memory-profile/empty.f). Sixteen loads of one
 \ file, each making words and rows of its own, end with the effect store, its node and
 \ content entries, the control entries and the symbol tables holding one load's
-\ (test/fixtures/memory-profile/files.f). tools/memory-report.f prints the
+\ (test/fixtures/memory-profile/files.f), and sixteen of a file that names a
+\ package after its words leave the symbol names in their boot pool
+\ (test/fixtures/memory-profile/derived-files.f). tools/memory-report.f prints the
 \ ended and the killed run's files, a take's owners past two generic words as
 \ its callers, a buffer's grower past the words that run DYNAMIC-STORAGE's
 \ quotation as its caller, a heap block's asker past the library's words that
@@ -502,8 +504,11 @@ $4000 constant COARSE
 $10000 constant GRAIN                 \ USIGS-GRAIN
 \ A load interns about 135 symbols, its words, its type and the engine words it calls, at 32 B
 \ in SYMS, 48 B in HIDX and a name under 16 B in SYM-STR: 13 kB, and sixteen kept 170 kB. Its
-\ file's end cuts them, so the three tables keep one load's and the image's, a page each.
-3 constant SYMBOL-PAGES
+\ file's end cuts them, so SYMS and HIDX keep one load's and the image's, a page each, and the
+\ names stay in SYM-STR's 16 kB boot pool, which the profile sees only once it grows.
+2 constant SYMBOL-PAGES
+\ A load of derived.f names 48 words of 32 B, then the package of a public STRUCTURE and ENUM:
+\ sixteen loads' names, 25 kB, outgrow the boot pool unless each file's end cuts its own.
 \ A load's 129 records and the two engine words it calls take an entry each in the record
 \ table; its end cuts the load's, and a cut that empties a quarter of the entries repacks, so
 \ the table keeps one load's, under 3/4 of 256 slots of 32 B: 8 kB, a page.
@@ -518,15 +523,20 @@ $10000 constant GRAIN                 \ USIGS-GRAIN
    2 GRAIN * {: most:n :}
    s" sixteen loads leave the effect stores one load's working set" T-LABEL
    held most max most T=
-   112 AT s" CHECK:SYM-GROW" HELD-IN  112 AT s" CHECK:SYM-STR-ENSURE" HELD-IN +
-   112 AT s" CHECK:HIDX-BUILD" HELD-IN +  {: syms:n :}
+   112 AT s" CHECK:SYM-GROW" HELD-IN  112 AT s" CHECK:HIDX-BUILD" HELD-IN +  {: syms:n :}
    SYMBOL-PAGES COARSE * {: room:n :}
    s" and the symbol tables one load's symbols" T-LABEL
    syms room max room T=
+   s" and the symbol names their boot pool" T-LABEL
+   112 AT s" CHECK:SYM-STR-ENSURE" HELD-IN 0 T=
    112 AT s" CHECK:RT-ROOM" HELD-IN {: recs:n :}
    RECORD-TABLE-PAGES COARSE * {: pages:n :}
    s" and the record table one load's records" T-LABEL
-   recs pages max pages T= ;
+   recs pages max pages T=
+   dir s" derived.prof" s" test/fixtures/memory-profile/derived-files.f" PROFILED
+   s" derived files' status" T-LABEL  0 T=
+   s" sixteen loads naming a package after their words leave the names their boot pool" T-LABEL
+   112 AT s" CHECK:SYM-STR-ENSURE" HELD-IN 0 T= ;
 
 : RUN ( -- )
    T-RESET

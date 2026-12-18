@@ -717,16 +717,11 @@ private
       then
    loop ;
 
-\ The end of the newest package name's bytes in SYM-STR. A package a file first names can stay
-\ open past the file's end, so the file-end cut keeps the package table and its names.
-: PKGS-END ( -- n )
-   SYM-PKG-N @ 1 - SYM-PKG-ENTRY {: e:^ :}
-   e SYM-PKG.A @  e SYM-PKG.U @ + ;
-
 \ A plain load's stream ended: the entries from FROM on take their texts and leave, but an amendment
 \ the enclosing text's or checker scope's rollback undoes stays; a build's piece end does this itself.
 \ A file's stream then cuts its working set back to FILE-MARK's marks, for a later bind to read the
-\ texts; the root stream's -1 cuts nothing.
+\ texts; the root stream's -1 cuts nothing. A package a file first names can stay open past the
+\ file's end, so the cut keeps the package table.
 : FILE-END ( n n n n n n n -- )
    {: from:n uend:n nend:n pend:n dend:n symn:n symu:n :}
    BUILDING? if exit then
@@ -734,7 +729,7 @@ private
    uend nend pend dend CUTS? if
       uend CHECKER-RETRACT-RECORDS  nend NORET-RESTORE-END
       pend PDECL-REWIND  dend DFER-REWIND
-      symn  symu PKGS-END max  SYM-REWIND
+      symn symu SYM-PKG-N @ SYM-REWIND
       from AMENDED-READ
    then
    TEXT-FLOOR from HELD-END ;
