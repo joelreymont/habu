@@ -14,18 +14,22 @@
 \ The image's records carry their files' ids, 1 to IMAGE-N, which the
 \ build's end file states (SPAN, PERSIST); MINT goes on above them.
 \
-\ Each dictionary slot holds its record's file id. The loader names the file
-\ being read (CURRENT!) as a frame opens and closes; STAMP gives the slots
-\ made since the last change the id that was current, and a slot at or above
-\ the stamped count is the current file's. Where the engine lowered its count
-\ (a build's end, a replay) the stamped count follows it down. The
-\ ids are one table of DICT-CAP cells, mapped by the first STAMP, which fills
-\ the image's records from its spans: a frame's close, which an uncaught throw
-\ under an address-space limit runs, maps nothing.
+\ A record's file is the run it lies in: a run is a first record and a file id,
+\ and holds the records up to the next run's first. The loader names the file
+\ being read (CURRENT!) as a frame opens and closes; STAMP appends a run for the
+\ records made since the last change where the file differs from the last run's,
+\ and a record at or above the stamped count is the current file's. FILE-OF
+\ finds a record's run by bisection; a record below every run is id 0's. Where
+\ the engine lowered its count (a build's end, a replay) the stamped count and
+\ the runs follow it down.
+\ The runs are one table of DICT-CAP cells, mapped by the first STAMP, which
+\ seeds it from the image's spans: an out-of-memory unwind closes frames, so a
+\ close must not map. Each run holds a record, so DICT-CAP of them fit.
 \ A task reads a record's file and its path (FILE$, for the memory profiler's
-\ hook) with no lock: FILE-OF acquires READING, then STAMPED, which CURRENT!
-\ and STAMP store by release; an id's path entries and bytes are written once;
-\ and a path table grows into a fresh mapping and never unmaps the old.
+\ hook) with no lock: FILE-OF acquires READING, then STAMPED, then the run
+\ count, which CURRENT! and STAMP store by release; a run, an id's path entries
+\ and bytes are written once; and a path table grows into a fresh mapping and
+\ never unmaps the old.
 \
 \ A diagnostic spells the missing require for its reader: an engine root's file
 \ by its name there where the reader has no root or its require of that name
@@ -60,8 +64,11 @@ EXPORT POINTER-STORAGE:TABLE-BASE
 EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
 EXPORT POINTER-STORAGE:OPTION-CELL
 EXPORT POINTER-STORAGE:PERSISTED-OPTION-CELL
-OPTION-CELL FILE-IDS                 \ one id per dictionary slot (IDS)
-SCRATCH-VARIABLE STAMPED             \ slots FILE-IDS holds stamped
+\ Per run, its first record above bit 32 and its file id below: records stay
+\ below DICT-CAP, 2^17, and ids below 2^32, as an edge's key needs (EDGE-KEY).
+OPTION-CELL FILE-RUNS                \ (RUNS)
+SCRATCH-VARIABLE RUN-N               \ runs FILE-RUNS holds
+SCRATCH-VARIABLE STAMPED             \ records the runs hold
 SCRATCH-VARIABLE READING             \ the reader: CURRENT@
 SCRATCH-VARIABLE MINTED              \ the newest id
 TABLE-BASE EDGE-SET                  \ 0 for an empty cell
@@ -122,36 +129,68 @@ SCRATCH-VARIABLE SPANS-CAP           \ in cells
    pv @ t capv @ ARENA-CELLS-COPY
    t pv atomic!  cap capv ! ;
 
+: RUN-FIRST ( n -- n ) 32 rshift ;
+: RUN-ID ( n -- n ) $FFFFFFFF and ;
+
+\ How many of the first k runs in t start at or below record idx.
+: RUNS-TO ( ^n n n -- n ) {: t:^ k:n idx:n :}
+   0 k
+   begin 2dup < while
+      2dup + 1 + 1 rshift
+      dup 1 - cells t + @ RUN-FIRST idx <= if rot drop swap else nip 1 - then
+   repeat drop ;
+
+\ Records from first on are file id's, unless they are already: id is the last
+\ run's file, or 0 before any run.
+: RUN+ ( ^n n n -- ) {: t:^ first:n id:n :}
+   RUN-N @ {: k:n :}
+   k 0 > if t k 1 - cells + @ RUN-ID id = if exit then then
+   k 0= id 0= and if exit then
+   first 32 lshift id or  t k cells + !
+   k 1 + RUN-N atomic! ;
+
 \ A task's count is the one it started with, and no rollback lowers the
 \ count while a task is live: only the main thread follows a lowered count.
 : STAMP-SYNC ( -- )
    data-base TASK-TCB-CELL + @ 0<> if exit then
-   ndict@ STAMPED @ < if ndict@ STAMPED ! then ;
+   ndict@ {: n:n :}
+   n STAMPED @ >= if exit then
+   n STAMPED !
+   FILE-RUNS @ MATCH nullable
+      none OF ENDOF
+      some OF RUN-N @ n 1 - RUNS-TO RUN-N ! ENDOF
+   ;MATCH ;
 
 : SPAN-AT ( n -- ^n ) {: k:n :}
    IMAGE-SPANS @ k 3 * cells + ;
 
-\ Gives span k's records their id in table t; answers its end.
-: SPAN-FILL ( ^n n -- n ) {: t:^ k:n :}
+\ Gives span k's records, after records to end0, their runs in table t; answers
+\ the end of the records they hold. A gap before the span is id 0's.
+: SPAN-RUN ( ^n n n -- n ) {: t:^ k:n end0:n :}
    k SPAN-AT {: s:^ :}
    s @ {: first:n :}
    s CELL + @ {: end:n :}
    s 2 cells + @ {: id:n :}
-   end first ?do id t i cells + ! loop
+   first end >= if end0 exit then
+   first end0 > if t end0 0 RUN+ then
+   t first id RUN+
    end ;
 
-\ Fresh table t holds the image's spans; the stamped count starts past them.
-: IMAGE-STAMP ( ^n -- ) {: t:^ :}
-   0 SPAN-N @ 0 ?do t i SPAN-FILL max loop
-   ndict@ min STAMPED ! ;
+\ Fresh table t holds the image's spans, which ascend; the stamped count starts
+\ past them.
+: IMAGE-RUNS ( ^n -- ) {: t:^ :}
+   0 SPAN-N @ 0 ?do t i rot SPAN-RUN loop
+   ndict@ min {: top:n :}
+   t RUN-N @ top 1 - RUNS-TO RUN-N atomic!
+   top STAMPED atomic! ;
 
-\ The ids, made by the first read: DICT-CAP cells, filled from the image's spans.
-: IDS ( -- ^n )
-   FILE-IDS @ MATCH nullable
+\ The runs, made by the first read: DICT-CAP cells, seeded from the image's spans.
+: RUNS ( -- ^n )
+   FILE-RUNS @ MATCH nullable
       none OF
          DICT-CAP cells ARENA-ALLOC {: t:^ :}
-         t NULLABLE:SOME FILE-IDS !
-         t IMAGE-STAMP
+         t NULLABLE:SOME FILE-RUNS !
+         t IMAGE-RUNS
          t
       ENDOF
       some OF ENDOF
@@ -166,20 +205,26 @@ private
 
 : STAMP ( -- )
    STAMP-SYNC
-   IDS {: t:^ :}
+   RUNS {: t:^ :}
    ndict@ {: n:n :}
-   FILE@ {: id:n :}
-   n STAMPED @ ?do id t i cells + ! loop
+   n STAMPED @ > if t STAMPED @ FILE@ RUN+ then
    n STAMPED atomic! ;
 
+\ The file of record idx in runs t.
+: RUN-FILE ( ^n n -- n ) {: t:^ idx:n :}
+   t RUN-N atomic@ idx RUNS-TO {: k:n :}
+   k 0= if 0 exit then
+   t k 1 - cells + @ RUN-ID ;
+
 \ The id of the file record idx came from. A task's reads acquire READING, then
-\ STAMPED, which main stores by release; 0 while IDS has mapped no table.
+\ STAMPED, then RUN-N, which main stores by release; 0 while RUNS has mapped no
+\ table.
 : FILE-OF ( n -- n ) {: idx:n :}
    FILE@ {: cur:n :}
    idx STAMPED atomic@ >= if cur exit then
-   FILE-IDS @ MATCH nullable
+   FILE-RUNS @ MATCH nullable
       none OF 0 ENDOF
-      some OF idx cells + @ ENDOF
+      some OF idx RUN-FILE ENDOF
    ;MATCH ;
 
 : EDGE-KEY ( n n -- n ) {: from:n to:n :}

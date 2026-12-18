@@ -486,13 +486,13 @@ $4000 constant COARSE
 6 constant POOL-PAGES     \ the pool chunk's, which the tables' first blocks fill to 87 kB
 3 constant RECORD-PAGES   \ one for each record it binds: a record symbol and two links
 
-\ REQUIRES:STAMP maps the file ids and nothing else; this test's records bound them.
+\ REQUIRES:STAMP maps the file runs and nothing else; this test's records bound them.
 : SMALL ( str -- ) {: dir:str :}
    dir s" empty.prof" s" test/fixtures/memory-profile/empty.f" PROFILED
    s" empty's status" T-LABEL  0 T=
    112 AT s" REQUIRES:STAMP" HELD-IN {: ids:n :}
    ndict@ cells COARSE + 1- COARSE / COARSE * {: room:n :}
-   s" an empty program's file ids hold at most a cell for each record" T-LABEL
+   s" an empty program's file runs hold at most a cell for each record" T-LABEL
    ids room max room T=
    POOL-PAGES RECORD-PAGES + COARSE * {: most:n :}
    s" its other checker tables hold their first blocks and its bound records" T-LABEL
