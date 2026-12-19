@@ -1,8 +1,8 @@
 \ utf8-scalar-test.f - UTF8:NEXT at every cursor and UTF8:VALID? against a
 \ model of Unicode Table 3-7 over bytes drawn by class, and direct tests of
 \ calls in turn, cursor bounds, the boundary cut UTF8:FIT, the cut-character
-\ check UTF8:CUT?, the predicate UTF8:SCALAR? and the writer
-\ UTF8:APPEND-SCALAR.
+\ check UTF8:CUT?, the predicate UTF8:SCALAR?, the writer UTF8:APPEND-SCALAR
+\ and the WTF-8 step UTF8:NEXT-WTF8.
 
 require src/lib/heap.f
 require src/lib/test/assert.f
@@ -323,12 +323,38 @@ create CLASSES
    $10000 s\" \xF0\x90\x80\x80" SCALAR=
    $10FFFF s\" \xF4\x8F\xBF\xBF" SCALAR= ;
 
+\ A step as its variant (0 scalar, 1 raw byte), number and next cursor.
+: STEP-FIELDS ( UTF8:scalar-step -- n n n )
+   MATCH UTF8:scalar-step
+      scalar OF 0 -rot ENDOF
+      raw-byte OF 1 -rot ENDOF
+   ;MATCH ;
+
+: WTF8= ( str n n n n -- )
+   {: source:str cursor:n want-kind:n want:n want-next:n :}
+   source cursor UTF8:NEXT-WTF8 STEP-FIELDS
+   want-next T= want T= want-kind T= ;
+
+\ Surrogates in three bytes, lone or after another character, are scalars; a
+\ high one's bytes before a low one's are not WTF-8; a four-byte scalar steps as
+\ NEXT steps.
+: WTF8-STEPS ( -- )
+   S\" \xED\xA0\x80" 0 0 $D800 3 WTF8=
+   S\" \xED\xBF\xBF" 0 0 $DFFF 3 WTF8=
+   S\" \xED\xA0\x80\xED\xB0\x80" 0 1 $ED 1 WTF8=
+   S\" \xED\xB0\x80A" 0 0 $DC00 3 WTF8=
+   S\" \xED\xB0\x80A" 3 0 $41 4 WTF8=
+   S\" \xF0\x9F\x98\x80" 0 UTF8:NEXT STEP-FIELDS
+   S\" \xF0\x9F\x98\x80" 0 UTF8:NEXT-WTF8 STEP-FIELDS
+   {: kind:n n:n next:n :}
+   next T= n T= kind T= ;
+
 public
 
 : RUN ( -- )
    T-RESET
    NESTED-CALL INTERLEAVED-STATES CURSOR-BOUNDS DECODE-PROPERTY
-   FIT-CUTS CUT-CHECKS SCALAR-CHECKS APPEND-SCALARS ;
+   FIT-CUTS CUT-CHECKS SCALAR-CHECKS APPEND-SCALARS WTF8-STEPS ;
 
 ;package
 

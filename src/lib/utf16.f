@@ -207,11 +207,7 @@ public
 private
 
 $ED constant SURROGATE-LEAD
-$E0 constant SURROGATE-MASK
-$A0 constant SURROGATE-SECOND
 3 constant SURROGATE-BYTES
-$0F constant THREE-LEAD-BITS
-$C0 constant CONT-MASK
 $80 constant CONT-TAG
 $3F constant CONT-BITS
 6 constant CONT-SHIFT
@@ -219,19 +215,6 @@ $3F constant CONT-BITS
 : SURROGATE? ( n -- bool )
    {: unit:n :}
    unit HIGH-FIRST >= unit LOW-END < and ;
-
-\ The surrogate WTF-8 spells in the three bytes at the byte, else 0.
-: SURROGATE@ ( str n -- n )
-   {: s:str at:n :}
-   at SURROGATE-BYTES + s STR:LEN > if 0 exit then
-   s STR:DATA at + {: p:^ :}
-   p c@ {: lead:n :}  p 1+ c@ {: second:n :}  p 2 + c@ {: third:n :}
-   lead SURROGATE-LEAD =
-   second SURROGATE-MASK and SURROGATE-SECOND = and
-   third CONT-MASK and CONT-TAG = and 0= if 0 exit then
-   lead THREE-LEAD-BITS and CONT-SHIFT 2 * lshift
-   second CONT-BITS and CONT-SHIFT lshift or
-   third CONT-BITS and or ;
 
 : SURROGATE! ( n ^u8 -- )
    {: unit:n p:^ :}
@@ -251,22 +234,13 @@ $3F constant CONT-BITS
    low dst out UNIT-BYTES + SPAN:AT LE:U16!
    next ;
 
-: SURROGATE-STEP ( n n str SPAN:span<u8> -- n n )
-   {: at:n out:n s:str dst :}
-   s at SURROGATE@ {: unit:n :}
-   unit 0= if E-UTF8 throw then
-   unit HIGH? if
-      s at SURROGATE-BYTES + SURROGATE@ LOW? if E-UTF8 throw then
-   then
-   at SURROGATE-BYTES +  unit dst out UNITS>SPAN ;
-
 \ The character at byte at as units at byte out of the span: the next byte
 \ and out, out -1 when they do not fit.
 : WTF8-STEP ( n n str SPAN:span<u8> -- n n )
    {: at:n out:n s:str dst :}
-   s at UTF8:NEXT MATCH UTF8:scalar-step
+   s at UTF8:NEXT-WTF8 MATCH UTF8:scalar-step
       scalar OF swap dst out UNITS>SPAN ENDOF
-      raw-byte OF 2drop at out s dst SURROGATE-STEP ENDOF
+      raw-byte OF 2drop E-UTF8 throw ENDOF
    ;MATCH ;
 
 \ The unit at byte at, or the scalar of a high-then-low pair there, and the

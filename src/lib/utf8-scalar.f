@@ -1,15 +1,20 @@
 \ utf8-scalar.f - strict reentrant UTF-8 scalar decoding with byte fallback. NEXT
 \ answers SCALAR and the next cursor for a canonical sequence, else RAW-BYTE with
 \ the lead byte and cursor+1: malformed, truncated, non-shortest, surrogate and
-\ out-of-range input is data and never throws. VALID? is true when every step is a
-\ SCALAR (empty included). FIT cuts a span at a cap without splitting a character.
-\ SUBPART-END answers the end of the longest prefix of a well-formed sequence at
-\ a cursor (Unicode 3.9, Table 3-7), at least the cursor's byte. CUT? is true
-\ when the bytes from a cursor to the end, at least one, are a proper prefix of
-\ a well-formed sequence. SCALAR? is true when a number is a Unicode scalar
-\ value, 0 to U+10FFFF and no surrogate. SCALAR-WIDTH answers a scalar's UTF-8
-\ byte count, SCALAR! writes that UTF-8 at an address and APPEND-SCALAR appends
-\ it to a vector.
+\ out-of-range input is data and never throws. NEXT-WTF8 steps through WTF-8,
+\ UTF-8 that also spells a surrogate, U+D800 to U+DFFF, in its three bytes ED A0
+\ 80 to ED BF BF, as .NET and Windows text with lone surrogates becomes: it
+\ answers such a surrogate as SCALAR, except a high one whose bytes a low one's
+\ follow, which WTF-8 forbids since a pair is its four-byte scalar, and is NEXT
+\ elsewhere. VALID? is true when every step is a SCALAR (empty included). FIT
+\ cuts a span at a cap without splitting a character. SUBPART-END answers the
+\ end of the longest prefix of a well-formed sequence at a cursor (Unicode 3.9,
+\ Table 3-7), at least the cursor's byte. CUT? is true when the bytes from a
+\ cursor to the end, at least one, are a proper prefix of a well-formed
+\ sequence. SCALAR? is true when a number is a Unicode scalar value, 0 to
+\ U+10FFFF and no surrogate. SCALAR-WIDTH answers a scalar's UTF-8 byte count,
+\ SCALAR! writes that UTF-8 at an address and APPEND-SCALAR appends it to a
+\ vector.
 \ Negative lengths, caps and cursors are E-STR-BOUNDS. STORAGE CLASS. CALLER-OWNED.
 
 require src/lib/error.f
@@ -49,6 +54,7 @@ $80 constant TWO-MINIMUM
 $800 constant THREE-MINIMUM
 $10000 constant FOUR-MINIMUM
 $D800 constant SURROGATE-FIRST
+$DC00 constant LOW-SURROGATE-FIRST
 $DFFF constant SURROGATE-LAST
 $10FFFF constant SCALAR-LAST
 
@@ -213,6 +219,20 @@ $8F constant F4-SECOND-MOST
    lead index at STR:DATA index + c@ TRAIL-OK? 0= if index exit then
    at lead index 1+ recurse ;
 
+\ The surrogate WTF-8 spells in the three bytes ED A0..BF 80..BF at the cursor
+\ and true, else 0 and false.
+: SPELLED-SURROGATE ( str n -- n bool ) {: source:str cursor:n :}
+   source STR:LEN cursor - THREE-WIDTH < if 0 NO exit then
+   source STR:DATA cursor + {: at:^ :}
+   at c@ SURROGATE-LEAD <> if 0 NO exit then
+   at THREE-WIDTH >str THREE-WIDTH RAW-WIDTH
+   SURROGATE-LEAD THREE-WIDTH LEAD-SEED FOLD-CONTINUATIONS
+   over SURROGATE? and ;
+
+\ Whether a low surrogate's three bytes start at the cursor.
+: SPELLED-LOW? ( str n -- bool )
+   SPELLED-SURROGATE swap LOW-SURROGATE-FIRST >= and ;
+
 \ The lead byte's tag for a sequence of 2 to 4 bytes.
 : WIDTH-LEAD ( n -- n ) {: width:n :}
    width TWO-WIDTH = if TWO-LEAD-FIRST exit then
@@ -254,6 +274,19 @@ public
    source cursor LEAD@ {: lead:n :}
    source STR:DATA cursor + source STR:LEN cursor - >str
    cursor lead DECODE-LEAD ;
+
+\ NEXT for WTF-8: a surrogate's three bytes answer it as SCALAR and the cursor
+\ three bytes on. A high surrogate's bytes followed by a low one's are not
+\ WTF-8, which spells a pair as its four-byte scalar: the high one's lead
+\ answers RAW-BYTE, as NEXT answers for any byte that is not UTF-8.
+: NEXT-WTF8 ( str n -- scalar-step ) {: source:str cursor:n :}
+   source STR:LEN cursor CURSOR-CHECK
+   source cursor SPELLED-SURROGATE 0= if drop source cursor NEXT exit then
+   {: unit:n :}
+   unit LOW-SURROGATE-FIRST <  source cursor THREE-WIDTH + SPELLED-LOW?  and if
+      SURROGATE-LEAD cursor >RAW-BYTE exit
+   then
+   unit cursor THREE-WIDTH >SCALAR ;
 
 : VALID? ( str -- bool )
    {: source:str :}
