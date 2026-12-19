@@ -4,14 +4,17 @@
 \
 \ A value is its document's address, its offset there and its length, so a
 \ cursor opened on it counts places from the document's start.
-\ PARSE reads the text once and keeps the decoded keys of the objects open at
-\ the cursor in key storage that grows with them. At an object's `{` it pushes
-\ k, the keys held, as the object's first index lo; at its `}` it pops lo, finds
-\ the first of keys lo..k-1 that repeats one before it, and drops those keys.
-\ The lo stack lies in the order's low cells: every enclosing object holds a key
-\ below an inner object's lo, so the stack stays below the range a check groups.
-\ The repeat earliest in the text is rejected once the whole text has read well
-\ formed.
+\ PARSE reads the text once and keeps the keys of the objects open at the
+\ cursor. At an object's `{` it pushes k, the keys held, as the object's first
+\ index lo, and at its `}` pops lo and drops keys lo..k-1. Keys without an
+\ escape stay in the key record as raw spans while it has room, each compared
+\ on arrival with its object's earlier keys. A key past its room or one with an
+\ escape moves them to key storage that grows, which holds every key from then
+\ on decoded: at a `}` it finds the first of keys lo..k-1 that repeats one
+\ before it. Its lo stack lies in the order's low cells: every enclosing
+\ object holds a key below an inner object's lo, so the stack stays below the
+\ range a check groups. The repeat earliest in the text is rejected once the
+\ whole text has read well formed.
 \ Every value a word answers lies in text PARSE checked, so GET, FIND, EACH,
 \ EACH-MEMBER and the -WHILE forms step over a value by its brackets and
 \ strings alone, where a backslash escapes the byte after it and a quote
@@ -21,10 +24,11 @@
 \ each open container's start on a stack that grows with its depth, so a
 \ walk of any depth takes constant machine stack.
 \ STORAGE CLASS. CALLER-OWNED: the caller owns the text a value borrows and
-\ the vector APPEND-STRING grows. The cursor record lives in a MEM scope,
-\ the cursor's depth mapping in a mapping of its own, and the key storage,
-\ WALK's stack of starts, WITH-STRING's decoded text and AT's decoded token on
-\ the heap, all released on return or throw. No module state.
+\ the vector APPEND-STRING grows. The cursor and key records live in MEM
+\ scopes, the cursor's depth mapping in a mapping of its own, and the key
+\ storage that grows, WALK's stack of starts, WITH-STRING's decoded text and
+\ AT's decoded token on the heap, all released on return or throw. No module
+\ state.
 
 require src/lib/memory.f
 require src/lib/vector.f
@@ -72,7 +76,6 @@ private
 
 \ Pushes k as the lo of an object opened inside m others.
 : OPEN-OBJECT ( ^keys n -- n ) {: keys:^ m:n :}
-   keys KEYS-OPEN
    keys KEYS-INDICES @ m 1+ VEC:ENSURE-N
    keys TABLE @  keys ORDER m cells + !
    m 1+ ;
@@ -91,15 +94,89 @@ private
    lo keys TABLE !
    m 1- swap ;
 
+\ Takes token tok with the keys in the vectors.
+: GROWN-STEP ( n n ^cursor ^keys n -- n n )
+   {: m:n first:n state:^ keys:^ tok:n :}
+   tok T-OBJ = if keys m OPEN-OBJECT first exit then
+   tok T-KEY = if state keys RECORD-KEY m first exit then
+   tok T-OBJ-END = if keys m first CLOSE-OBJECT exit then
+   m first ;
+
+: SPANS ( ^keys -- SPAN:span<n> )
+   KEYS-SPANS SPAN:>CELLS ;
+
+: LOWS ( ^keys -- SPAN:span<n> )
+   KEYS-LOWS SPAN:>CELLS ;
+
+\ The earlier of first and the current key's place when it repeats, raw,
+\ a key of the innermost of m open objects.
+: FEW-REPEAT ( ^cursor ^keys n n -- n )
+   {: state:^ keys:^ m:n first:n :}
+   state RAW-SPAN$ {: key:str :}
+   keys SPANS {: spans :}
+   state CURSOR-SRC @ {: src:^ :}
+   keys KEYS-FEW @  keys LOWS m 1- SPAN:CELL@ ?do
+      src spans i 2 * SPAN:CELL@ +  spans i 2 * 1+ SPAN:CELL@ >str
+      key STR:= if state TOKEN-START first min unloop exit then
+   loop first ;
+
+\ Holds the current key's raw span as the next key.
+: HOLD-KEY ( ^cursor ^keys -- )
+   {: state:^ keys:^ :}
+   keys KEYS-FEW @ {: k:n :}
+   keys SPANS {: spans :}
+   state CURSOR-TOK-AT @  spans k 2 * SPAN:CELL!
+   state CURSOR-TOK-LEN @  spans k 2 * 1+ SPAN:CELL!
+   k 1+ keys KEYS-FEW ! ;
+
+\ Makes the vectors and moves into them the held keys, which hold no escape,
+\ and the m open objects' firsts.
+: SPILL ( ^cursor ^keys n -- )
+   {: state:^ keys:^ m:n :}
+   keys KEYS-OPEN
+   keys SPANS {: spans :}
+   state CURSOR-SRC @ {: src:^ :}
+   keys KEYS-FEW @ 0 ?do
+      src keys  spans i 2 * SPAN:CELL@  spans i 2 * 1+ SPAN:CELL@  SEED-KEY
+   loop
+   keys KEYS-INDICES @ m VEC:ENSURE-N
+   m 0 ?do keys LOWS i SPAN:CELL@  keys ORDER i cells + ! loop ;
+
+\ On a key inside m objects: holds it, or spills before recording it when it
+\ has an escape or the record is full.
+: FEW-KEY ( n ^cursor ^keys n -- n )
+   {: first:n state:^ keys:^ m:n :}
+   state CURSOR-ESCAPED @  keys KEYS-FEW @ FEW-MOST =  or if
+      state keys m SPILL
+      state keys RECORD-KEY
+      first exit
+   then
+   state keys m first FEW-REPEAT
+   state keys HOLD-KEY ;
+
+\ Takes token tok with the keys in the record.
+: FEW-STEP ( n n ^cursor ^keys n -- n n )
+   {: m:n first:n state:^ keys:^ tok:n :}
+   tok T-OBJ = if
+      keys KEYS-FEW @  keys LOWS m SPAN:CELL!
+      m 1+ first exit
+   then
+   tok T-KEY = if m  first state keys m FEW-KEY exit then
+   tok T-OBJ-END = if
+      keys LOWS m 1- SPAN:CELL@  keys KEYS-FEW !
+      m 1- first exit
+   then
+   m first ;
+
 \ Takes one token, given m open objects and the earliest repeat's place,
-\ the text's length for none; true at the text's end.
+\ the text's length for none; true at the text's end. Two phases: the record
+\ until SPILL makes the vectors, then the vectors; never back.
 : WALK-STEP ( n n ^cursor ^keys -- n n bool )
    {: m:n first:n state:^ keys:^ :}
    state NEXT-INNER {: tok:n :}
-   tok T-OBJ = if keys m OPEN-OBJECT first false exit then
-   tok T-KEY = if state keys RECORD-KEY m first false exit then
-   tok T-OBJ-END = if keys m first CLOSE-OBJECT false exit then
-   m first tok T-END = ;
+   m first state keys tok
+   keys KEYS-TABLE @ NULL-PTR = if FEW-STEP else GROWN-STEP then
+   tok T-END = ;
 
 : CHECK-KEYS ( ^cursor ^keys -- ) {: state:^ keys:^ :}
    state CURSOR-SRC-LEN @ {: none:n :}

@@ -1691,8 +1691,16 @@ private
 \ The classes a key has at a byte: its end and the 256 byte values.
 257 constant CLASS-COUNT
 
+\ The most raw key spans the record holds; an object's keys take at most 28
+\ comparisons.
+8 constant FEW-MOST
+FEW-MOST 2 * cells constant SPANS-BYTES
+FEW-MOST 1+ cells constant LOWS-BYTES
+
 \ The vectors but classes keep the most keys held at once, the room at most
 \ their raw bytes; spare and classes stay zero until an object groups its keys.
+\ few counts the raw spans held; every open object but the innermost holds one,
+\ so lows fits.
 STRUCTURE keys DERIVE addr
    FIELD table ^VEC:vector<n>
    FIELD indices ^VEC:vector<n>
@@ -1700,6 +1708,9 @@ STRUCTURE keys DERIVE addr
    FIELD classes ^VEC:vector<n>
    FIELD places ^VEC:vector<n>
    FIELD room ^VEC:vector<u8>
+   FIELD few n
+   BUFFER spans SPANS-BYTES \ key i's offset after its quote, then its length
+   BUFFER lows LOWS-BYTES   \ open object j's first key
 ;STRUCTURE
 
 \ A vector not yet made is zero, which DELETE ignores.
@@ -1716,12 +1727,9 @@ STRUCTURE keys DERIVE addr
 \ its parse grows no vector.
 32 constant KEYS-FIRST
 
-\ Makes the vectors at the text's first object, so a text without one
-\ allocates none. AT 0 is each vector's base; the table's is its count, 0
-\ keys held.
+\ AT 0 is each vector's base; the table's is its count, 0 keys held.
 : KEYS-OPEN ( ^keys -- )
    {: keys:^ :}
-   keys KEYS-TABLE @ NULL-PTR <> if exit then
    HEAP:ALLOCATOR {: al:^ :}
    al KEYS-FIRST [type] n VEC:NEW keys KEYS-TABLE !
    al KEYS-FIRST [type] n VEC:NEW keys KEYS-INDICES !
@@ -1736,8 +1744,8 @@ STRUCTURE keys DERIVE addr
    keys body
    [: RUN-KEYS ;] [: keys KEYS-CLOSE ;] finally ;
 
-\ Runs body on key storage that KEYS-OPEN makes, released on return or
-\ throw.
+\ Runs body on zeroed key storage, the vectors KEYS-OPEN makes released on
+\ return or throw.
 : WITH-KEYS ( R [ R &^keys -- S ] -- S )
    {: body :}
    [type] keys [: body KEYS-SCOPE ;] MEM:WITH-RECORD ;
@@ -1787,16 +1795,35 @@ STRUCTURE keys DERIVE addr
    keys KEYS-TABLE @ k 3 + VEC:ENSURE-N
    keys KEYS-PLACES @ k 1+ VEC:ENSURE-N ;
 
-\ On a key: records it as key k, after the k before it.
-: RECORD-KEY ( ^cursor ^keys -- )
-   {: state:^ keys:^ :}
+\ Starts key k, after the k before it, at place in the text; answers k and
+\ its room offset.
+: START-KEY ( ^keys n -- n n )
+   {: keys:^ place:n :}
    keys TABLE @ {: k:n :}
    keys k GROW-KEYS
-   state TOKEN-START  keys PLACES k cells + !
-   keys TABLE k OFFSET {: from:n :}
-   state keys KEYS-ROOM @ from DECODE-INTO {: ku:n :}
-   from ku + keys TABLE k 1+ OFFSET-AT !
+   place  keys PLACES k cells + !
+   k  keys TABLE k OFFSET ;
+
+\ Ends key k as its u bytes from room offset from.
+: END-KEY ( ^keys n n n -- )
+   {: keys:^ k:n from:n u:n :}
+   from u + keys TABLE k 1+ OFFSET-AT !
    k 1+ keys TABLE ! ;
+
+\ On a key: records it, decoded, as the next key.
+: RECORD-KEY ( ^cursor ^keys -- )
+   {: state:^ keys:^ :}
+   keys state TOKEN-START START-KEY {: k:n from:n :}
+   keys k from  state keys KEYS-ROOM @ from DECODE-INTO  END-KEY ;
+
+\ Records the text's u bytes from at, a key without an escape, as the next
+\ key.
+: SEED-KEY ( ^u8 ^keys n n -- )
+   {: src:^ keys:^ at:n u:n :}
+   keys at 1- START-KEY {: k:n from:n :}
+   keys KEYS-ROOM @ from u + VEC:ENSURE-N
+   src at +  keys ROOM from +  u BYTE-COPY
+   keys k from u END-KEY ;
 
 
 : RECORD-KEYS ( ^cursor ^keys -- )

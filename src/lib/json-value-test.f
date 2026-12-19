@@ -82,6 +82,15 @@ private
    JSON:E-MEMBER TTHROWSQ
    JSON:E-MEMBER
    s\" 1:69: expected a member name not used before in this object, found `\"k3\"`; remove the repeated member"
+   SAID
+   s" PARSE rejects a repeat that one spelling escapes" T-LABEL
+   [: s\" {\"a\":1,\"\\u0061\":2}" PARSED ;] JSON:E-MEMBER TTHROWSQ
+   JSON:E-MEMBER
+   s\" 1:8: expected a member name not used before in this object, found `\"\\u0061\"`; remove the repeated member"
+   SAID
+   [: s\" {\"\\u0061\":1,\"a\":2}" PARSED ;] JSON:E-MEMBER TTHROWSQ
+   JSON:E-MEMBER
+   s\" 1:13: expected a member name not used before in this object, found `\"a\"`; remove the repeated member"
    SAID ;
 
 : GOT ( str str -- str ) {: t:str n:str :}
