@@ -5,16 +5,19 @@
 \ read as VT_UI4, the method's 32-bit result. An interface CREATE-INSTANCE,
 \ QUERY, QUERY? or OWN answers, or a method writes into an OUT-SLOT cell, is
 \ released when its arena is, newest first, as are >BSTR's strings; a call
-\ record lives in the arena METHOD takes. COM text is WTF-8, so any BSTR, an
-\ unpaired surrogate included, converts to it and back unchanged.
+\ record lives in the arena METHOD takes. RELEASE-IF ends an arena asking a
+\ gate before each interface, VARIANT or array release. COM text is WTF-8,
+\ so any BSTR, an unpaired surrogate included, converts to it and back
+\ unchanged.
 \ A failed HRESULT (bit 31 set) is logged with the IErrorInfo description and
 \ thrown as E-COM; each call first clears the thread's error object, so a
 \ description is the failing call's. HRESULTs are answered as their 32 bits.
 \ STORAGE CLASS. TASK-LOCAL: the latest E-COM's HRESULT and description, a
-\ vector the task's ending releases (the main task's lasts the process), and
-\ the VARIANT AddRef and Release answer into.
+\ vector the task's ending releases (the main task's lasts the process), the
+\ VARIANT AddRef and Release answer into, and RELEASE-IF's gate.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/arena.f
+require src/lib/adt/option.f
 require src/lib/error.f
 require src/lib/ffi-abi.f
 require src/lib/float32.f
@@ -178,6 +181,10 @@ CAST: BSTR>BYTES ( n -- ^u8 )
 TASK:+USER LAST-HR n
 TASK:+USER LAST-TEXT nullable<VEC:vector<u8>>
 TASK:+USER RELEASED arg
+\ RELEASE-IF's gate and the ^x it is asked with, the gate none outside a
+\ RELEASE-IF and while it runs; GATE-ARG means nothing while the gate is none.
+TASK:+USER GATE option<[ ^u8 -- bool ]>
+TASK:+USER GATE-ARG ^u8
 
 : FAILED? ( n -- bool ) $80000000 and 0<> ;
 
@@ -191,9 +198,25 @@ TASK:+USER RELEASED arg
    RELEASED BYTE-VIEW
    DISP-CALL drop ;
 
+\ Whether a release goes ahead: always outside a RELEASE-IF, else the gate's
+\ answer. The gate runs with none set, so an arena it ends releases
+\ everything; one that throws leaves the release undone.
+: RELEASE? ( -- bool )
+   GATE @ {: kept :}
+   kept MATCH option
+      none OF true ENDOF
+      some OF {: gate :}
+         OPTION:NONE GATE !
+         [: GATE-ARG @ gate execute ;] [: kept GATE ! ;] finally
+      ENDOF
+   ;MATCH ;
+
+\ An OUT-SLOT's action: a held interface is released unless RELEASE-IF's gate
+\ refuses, and then never.
 : RELEASE-HELD ( ^u8 -- )
    CELL-VIEW @ {: u:n :}
-   u 0<> if u RELEASE then ;
+   u 0= if exit then
+   RELEASE? if u RELEASE then ;
 
 public
 
@@ -456,6 +479,29 @@ public
    u a [: OWN-IN ;] catch {: code:n :}
    code 0<> if u UNKNOWN>N RELEASE code throw then
    u ;
+
+private
+
+CAST: GATE>STORED ( [ ^x -- bool ] -- [ ^u8 -- bool ] )
+CAST: ARG>STORED ( ^x -- ^u8 )
+
+public
+
+\ Ends the arena as ARENA:RELEASE does, its children's included, asking gate
+\ with x before each interface, VARIANT or array release its COM actions do,
+\ newest first; false leaves that one unreleased for good. The gate holds for
+\ this call on this task only, and not while it runs; the previous one is
+\ back when it returns or throws, and an arena ended any other way releases
+\ everything. A gate that throws leaves that release undone; the remaining
+\ actions still run, each release still asked, and the first code is
+\ rethrown. The gate reads no local: RELEASE-IF keeps it while it runs.
+: RELEASE-IF ( ^ARENA:arena ^x [ ^x -- bool ] -- )
+   {: a:^ x:^ gate :}
+   GATE @ {: old :}
+   GATE-ARG @ {: old-x:^ :}
+   x ARG>STORED GATE-ARG !
+   gate GATE>STORED OPTION:SOME GATE !
+   [: a ARENA:RELEASE ;] [: old GATE !  old-x GATE-ARG ! ;] finally ;
 
 \ A BSTR of the text, freed with the arena.
 : >BSTR ( ^ARENA:arena str -- n )

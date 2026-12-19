@@ -1,13 +1,14 @@
 \ com-variant.f - COM values in VARIANTs and SAFEARRAYs, package COM. VARIANT
 \ answers a zeroed VARIANT (VT_EMPTY), cleared by VariantClear at its arena's
-\ release and by each setter before it stores; the BSTR, interface or array
-\ copy a setter stores is the variant's own. A getter reads only the types it
-\ names, VT_BYREF never, and throws E-VARIANT with the found and expected
-\ types otherwise. REF>VARIANT makes a by-reference argument pointing into
-\ another variant, its referent: the member a call passes it to writes the
-\ referent, which the getter of its type reads. The words read arrays of one
-\ dimension; NEW-ARRAY and NEW-RECORDS make them from 0, destroyed at their
-\ arena's release.
+\ release, unless RELEASE-IF's gate refuses, and by each setter before it
+\ stores; the BSTR, interface or array copy a setter stores is the variant's
+\ own. A getter reads only the types it names, VT_BYREF never, and throws
+\ E-VARIANT with the found and expected types otherwise. REF>VARIANT makes a
+\ by-reference argument pointing into another variant, its referent: the
+\ member a call passes it to writes the referent, which the getter of its
+\ type reads. The words read arrays of one dimension; NEW-ARRAY and
+\ NEW-RECORDS make them from 0, destroyed at their arena's release unless
+\ RELEASE-IF's gate refuses.
 \ STORAGE CLASS. TASK-LOCAL: the cell SafeArrayGetVartype, SafeArrayCopy and
 \ SafeArrayAccessData answer into, and the index SafeArrayGetElement and
 \ SafeArrayPutElement read.
@@ -73,11 +74,19 @@ CAST: >BYTES ( n -- ^u8 )
 TASK:+USER ANSWER n
 TASK:+USER POSITION n
 
-: CLEAR-HELD ( ^u8 -- ) CLEAR-VARIANT drop ;
+\ A VARIANT's action: one not VT_EMPTY is cleared unless RELEASE-IF's gate
+\ refuses, and then never.
+: CLEAR-HELD ( ^u8 -- )
+   {: p:^ :}
+   p >VALUE VALUE-VT @ $FFFF and VT-EMPTY = if exit then
+   RELEASE? if p CLEAR-VARIANT drop then ;
 
+\ An ARRAY-SLOT's action: a held array is destroyed unless RELEASE-IF's gate
+\ refuses, and then never.
 : DESTROY-HELD ( ^u8 -- )
    CELL-VIEW @ {: p:n :}
-   p 0<> if p DESTROY-ARRAY drop then ;
+   p 0= if exit then
+   RELEASE? if p DESTROY-ARRAY drop then ;
 
 : CLEAR ( ^value -- ) FRESH BYTE-VIEW CLEAR-VARIANT CHECKED ;
 

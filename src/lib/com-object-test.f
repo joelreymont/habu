@@ -5,10 +5,15 @@
 \ object reading another's data cell; QueryInterface answering another object,
 \ an IID it was not given, a non-null interface with E_NOINTERFACE or no
 \ E_POINTER for a null out; a count off COM's rules after QUERY, OWN or an
-\ arena's release; an object freed while a reference is held.
+\ arena's release; an object freed while a reference is held; RELEASE-IF
+\ releasing an interface, VARIANT or array its gate refuses, keeping one it
+\ allows, asking out of newest-first order, for an empty VARIANT, for an
+\ arena the gate ends itself, or not again after a gate's throw, or its gate
+\ outliving it, a throw included.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-object.f
+require src/lib/com-variant.f
 require src/lib/arena.f
 require src/lib/ffi-abi.f
 require src/lib/ffi-callback.f
@@ -156,13 +161,220 @@ CALLBACK: ON-DATA ( n ^u8 -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
    a u REFS 1 T=
    second ARENA:RELEASE ;
 
+\ A gate's record: how often it was asked, and its answers, bit i the i-th.
+STRUCTURE asks DERIVE addr
+   FIELD count n
+   FIELD script n
+;STRUCTURE
+
+CAST: >ASKS ( ^u8 -- ^asks )
+
+: NEW-ASKS ( ^ARENA:arena n -- ^asks )
+   {: a:^ script:n :}
+   a ASKS-BYTES ARENA:ALLOC drop >ASKS {: k:^ :}
+   0 k ASKS-COUNT !
+   script k ASKS-SCRIPT !
+   k ;
+
+: ANSWER ( ^asks -- bool )
+   {: k:^ :}
+   k ASKS-COUNT @ {: i:n :}
+   i 1+ k ASKS-COUNT !
+   k ASKS-SCRIPT @ i rshift 1 and 0<> ;
+
+: ANSWER-THROW ( ^asks -- bool )
+   ANSWER drop COM:E-VARIANT throw ;
+
+\ Ends a fresh arena holding one QUERY reference to u through RELEASE-IF, the
+\ gate answering by the script; answers how often it was asked.
+: GATED ( ^ARENA:arena COM:unknown n -- n )
+   {: a:^ u:COM:unknown script:n :}
+   a script NEW-ASKS {: k:^ :}
+   ARENA:NEW {: g:^ :}
+   g u IID-A COM:QUERY drop
+   g k ['] ANSWER COM:RELEASE-IF
+   k ASKS-COUNT @ ;
+
+\ Gives up the reference a refusing gate kept, none when the gate's refusal
+\ was ignored, so that failure leaves the object alive for the later cases.
+: LET-GO ( ^ARENA:arena COM:unknown -- )
+   {: a:^ u:COM:unknown :}
+   a u REFS 1 > if a u RELEASE-SLOT 0 COM:METHOD COM:DONE-N drop then ;
+
+: TEST-GATE ( ^ARENA:arena -- )
+   {: a:^ :}
+   a MAKE {: u:COM:unknown :}
+   s" a gate answering true is asked once" T-LABEL
+   a u -1 GATED 1 T=
+   s" and the reference is released" T-LABEL
+   a u REFS 1 T=
+   s" a gate answering false is asked once" T-LABEL
+   a u 0 GATED 1 T=
+   s" and the reference is kept" T-LABEL
+   a u REFS 2 T=
+   a u LET-GO ;
+
+: TEST-GATE-ORDER ( ^ARENA:arena -- )
+   {: a:^ :}
+   a MAKE {: one:COM:unknown :}
+   a MAKE {: two:COM:unknown :}
+   a MAKE {: three:COM:unknown :}
+   a 3 NEW-ASKS {: k:^ :}
+   ARENA:NEW {: g:^ :}
+   g one IID-A COM:QUERY drop
+   g two IID-A COM:QUERY drop
+   g three IID-A COM:QUERY drop
+   g k ['] ANSWER COM:RELEASE-IF
+   s" the gate is asked once per reference" T-LABEL
+   k ASKS-COUNT @ 3 T=
+   s" the newest reference is asked first: its true releases it" T-LABEL
+   a three REFS 1 T=
+   s" the second's true releases the middle one" T-LABEL
+   a two REFS 1 T=
+   s" the oldest is asked last: its false keeps it" T-LABEL
+   a one REFS 2 T=
+   a one LET-GO ;
+
+\ An empty VARIANT and one holding u, ended through RELEASE-IF; answers how
+\ often the gate was asked.
+: GATED-VARIANT ( ^ARENA:arena COM:unknown n -- n )
+   {: a:^ u:COM:unknown script:n :}
+   a script NEW-ASKS {: k:^ :}
+   ARENA:NEW {: g:^ :}
+   g COM:VARIANT drop
+   u COM:VT-UNKNOWN g COM:VARIANT COM:UNKNOWN>VARIANT
+   g COM:VARIANT drop
+   g k ['] ANSWER COM:RELEASE-IF
+   k ASKS-COUNT @ ;
+
+: TEST-GATE-VARIANT ( ^ARENA:arena -- )
+   {: a:^ :}
+   a MAKE {: u:COM:unknown :}
+   s" a VARIANT holding an interface is asked, an empty one not" T-LABEL
+   a u 0 GATED-VARIANT 1 T=
+   s" a VARIANT the gate refuses keeps its interface" T-LABEL
+   a u REFS 2 T=
+   a u LET-GO
+   s" a VARIANT the gate allows is asked once" T-LABEL
+   a u -1 GATED-VARIANT 1 T=
+   s" and clears its interface" T-LABEL
+   a u REFS 1 T= ;
+
+\ An array holding one reference to u, ended through RELEASE-IF; answers how
+\ often the gate was asked.
+: GATED-ARRAY ( ^ARENA:arena COM:unknown n -- n )
+   {: a:^ u:COM:unknown script:n :}
+   a script NEW-ASKS {: k:^ :}
+   ARENA:NEW {: g:^ :}
+   g COM:VT-UNKNOWN 1 COM:NEW-ARRAY {: arr:COM:array :}
+   ARENA:NEW {: t:^ :}
+   t COM:VARIANT {: x:^ :}
+   u COM:VT-UNKNOWN x COM:UNKNOWN>VARIANT
+   x arr 0 COM:VARIANT>ELEMENT
+   t ARENA:RELEASE
+   g k ['] ANSWER COM:RELEASE-IF
+   k ASKS-COUNT @ ;
+
+: TEST-GATE-ARRAY ( ^ARENA:arena -- )
+   {: a:^ :}
+   a MAKE {: u:COM:unknown :}
+   s" an array the gate refuses is asked once" T-LABEL
+   a u 0 GATED-ARRAY 1 T=
+   s" and keeps its interface" T-LABEL
+   a u REFS 2 T=
+   a u LET-GO
+   s" an array the gate allows is asked once" T-LABEL
+   a u -1 GATED-ARRAY 1 T=
+   s" and is destroyed, releasing its interface" T-LABEL
+   a u REFS 1 T= ;
+
+: THROW-GATED ( ^ARENA:arena ^asks COM:unknown COM:unknown -- )
+   {: g:^ k:^ one:COM:unknown two:COM:unknown :}
+   g one IID-A COM:QUERY drop
+   g two IID-A COM:QUERY drop
+   g k ['] ANSWER-THROW COM:RELEASE-IF ;
+
+: TEST-GATE-AFTER ( ^ARENA:arena -- )
+   {: a:^ :}
+   a MAKE {: u:COM:unknown :}
+   s" a gate answering false keeps the reference" T-LABEL
+   a u 0 GATED 1 T=
+   a u REFS 2 T=
+   a u LET-GO
+   ARENA:NEW {: g:^ :}
+   g u IID-A COM:QUERY drop
+   g ARENA:RELEASE
+   s" an arena ended after RELEASE-IF returned releases ungated" T-LABEL
+   a u REFS 1 T=
+   a MAKE {: v:COM:unknown :}
+   a 0 NEW-ASKS {: k:^ :}
+   ARENA:NEW {: t:^ :}
+   s" RELEASE-IF rethrows its gate's code" T-LABEL
+   [: t k u v THROW-GATED ;] COM:E-VARIANT TTHROWSQ
+   s" a gate that throws is still asked for each remaining release" T-LABEL
+   k ASKS-COUNT @ 2 T=
+   s" and each release it threw for is left undone" T-LABEL
+   a u REFS 2 T=
+   a v REFS 2 T=
+   a u LET-GO
+   a v LET-GO
+   ARENA:NEW {: h:^ :}
+   h u IID-A COM:QUERY drop
+   h ARENA:RELEASE
+   s" an arena ended after RELEASE-IF threw releases ungated" T-LABEL
+   a u REFS 1 T= ;
+
+\ A gate's record: how often it was asked, and the object it takes a
+\ reference to.
+STRUCTURE ender DERIVE addr
+   FIELD calls n
+   FIELD object n
+;STRUCTURE
+
+CAST: >ENDER ( ^u8 -- ^ender )
+CAST: N>UNKNOWN ( n -- COM:unknown )
+
+\ Refuses, having ended, on its first ask only, an arena of its own holding
+\ one more reference to the object.
+: ENDING ( ^ender -- bool )
+   {: e:^ :}
+   e ENDER-CALLS @ 1+ {: i:n :}
+   i e ENDER-CALLS !
+   i 1 = if
+      ARENA:NEW {: own:^ :}
+      own e ENDER-OBJECT @ N>UNKNOWN IID-A COM:QUERY drop
+      own ARENA:RELEASE
+   then
+   false ;
+
+: TEST-GATE-OWN ( ^ARENA:arena -- )
+   {: a:^ :}
+   a MAKE {: u:COM:unknown :}
+   a ENDER-BYTES ARENA:ALLOC drop >ENDER {: e:^ :}
+   0 e ENDER-CALLS !
+   u UNKNOWN>N e ENDER-OBJECT !
+   ARENA:NEW {: g:^ :}
+   g u IID-A COM:QUERY drop
+   g e ['] ENDING COM:RELEASE-IF
+   s" a gate is not asked for an arena it ends itself" T-LABEL
+   e ENDER-CALLS @ 1 T=
+   s" and that arena's references are released" T-LABEL
+   a u REFS 2 T=
+   a u LET-GO ;
+
 : RUN ( ^ARENA:arena -- )
    {: a:^ :}
    SETUP
    a TEST-CALLS
    a TEST-QUERY
    a TEST-OWN
-   a TEST-LIFETIME ;
+   a TEST-LIFETIME
+   a TEST-GATE
+   a TEST-GATE-ORDER
+   a TEST-GATE-VARIANT
+   a TEST-GATE-ARRAY
+   a TEST-GATE-AFTER
+   a TEST-GATE-OWN ;
 
 global
 : MAIN ( -- )
