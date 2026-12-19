@@ -368,6 +368,7 @@ variable SERVER-BAD
 variable SERVER-ERRNO
 variable SERVER-HITS
 variable RETRY-POST-HITS
+variable PROXY-CHALLENGES               \ 407s the credential cases' proxy sent
 variable SILENT-LISTENER
 variable SILENT-PORT
 \ A UDP peer that hears, and answers only through TFTP-ANSWER.
@@ -425,6 +426,10 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : TUNNEL-AUTH$ ( -- str )   s" auth.invalid:443" ;
 : TUNNEL-GATEWAY$ ( -- str ) s" gateway.invalid:443" ;
 : TUNNEL-CLOSED$ ( -- str ) s" closed.invalid:443" ;
+\ The credential cases' URLs: the proxy answers the first 200, the second 407
+\ until a request carries credentials.
+: PROXY-OPEN-URL$ ( -- str )      s" http://origin.invalid/open" ;
+: PROXY-CHALLENGE-URL$ ( -- str ) s" http://origin.invalid/challenge" ;
 : DECODED$ ( -- str )    S\" hello, decoded\n" ;
 : UNCODED$ ( -- str )    S\" hello, plain\n" ;
 \ DECODED$ as python3's gzip.compress(..., mtime=0) makes it.
@@ -1350,6 +1355,35 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
    conn SEND-RESPONSE ;
 
 
+: SEND-CHALLENGE ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   RES-RESET
+   s" 407 Proxy Authentication Required" STATUS-LINE
+   s\" Proxy-Authenticate: Basic realm=\"x\"" RES+ CRLF+
+   s" Content-Length: 0" RES+ CRLF+
+   s" Connection: close" RES+ CRLF+ CRLF+
+   conn SEND-RESPONSE ;
+
+
+\ The proxy credentials the request carried: none, user:secret in Basic, or
+\ other.
+: PROXY-SEEN$ ( -- str )
+   s" Proxy-Authorization:" REQ-HAS-CI? 0= if s" none" exit then
+   s" Proxy-Authorization: Basic dXNlcjpzZWNyZXQ=" REQ-HAS? if s" basic" exit then
+   s" other" ;
+
+
+\ The body is PROXY-SEEN$. Under `challenge` a request without credentials is
+\ answered 407 and counted.
+: SERVE-PROXY-AUTH ( TCP4:connection bool -- )
+   {: conn:TCP4:connection challenge:bool :}
+   PROXY-SEEN$ {: seen:str :}
+   challenge seen s" none" STR:= and if
+      1 PROXY-CHALLENGES atomic-add drop
+      conn SEND-CHALLENGE exit
+   then
+   s" 200 OK" seen RESPOND conn SEND-RESPONSE ;
+
+
 : ROUTE ( TCP4:connection -- )
    {: conn:TCP4:connection :}
    s" PRI" METHOD-IS? if conn SERVE-H2 exit then
@@ -1362,6 +1396,8 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
       then
       TUNNEL-CLOSED$ PATH-IS? if conn TCP4:CLOSE PEER-STATUS exit then
    then
+   PROXY-OPEN-URL$ PATH-IS? if conn false SERVE-PROXY-AUTH exit then
+   PROXY-CHALLENGE-URL$ PATH-IS? if conn true SERVE-PROXY-AUTH exit then
    PATH$ s" http://" STR:STARTS-WITH? if
       s" 200 OK" PROXY-BODY$ RESPOND conn SEND-RESPONSE exit
    then
@@ -3101,6 +3137,37 @@ variable CUT-FD                         \ the pooled socket the cut request take
    LAST-CODE @ 5 T=
    subject CURL:CAUSE$ s" " T$=
    subject CURL:CLEANUP ;
+
+
+\ A proxy whose URL carries user:secret.
+: CREDENTIAL-PROXY$ ( -- str )
+   SB-RESET
+   s" http://user:secret@127.0.0.1:" SB-APPEND
+   SERVER-PORT @ FMT:SB-U
+   SB$ ;
+
+
+: PROXY-AUTH-FETCH ( str -- ) {: url:str :}
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject CREDENTIAL-PROXY$ CURL:PROXY! EXPECT-OK
+   subject CURL:PROXY-AUTH-ANY! EXPECT-OK
+   subject url CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject CURL:CLEANUP ;
+
+
+\ The 407 count shows that the challenged request carried no credentials.
+: TEST-PROXY-AUTH ( -- )
+   PROXY-OPEN-URL$ PROXY-AUTH-FETCH
+   s" PROXY-AUTH-ANY! sends a proxy that never asks no credentials" T-LABEL
+   LAST-STATUS @ 200 T=
+   BODY$ s" none" T$=
+   PROXY-CHALLENGES atomic@ {: before:n :}
+   PROXY-CHALLENGE-URL$ PROXY-AUTH-FETCH
+   s" PROXY-AUTH-ANY! sends Basic credentials once a proxy's 407 asks" T-LABEL
+   LAST-STATUS @ 200 T=
+   BODY$ s" basic" T$=
+   PROXY-CHALLENGES atomic@ before - 1 T= ;
 
 
 : RETHROW ( n -- ) dup 0= if drop exit then throw ;
@@ -5707,7 +5774,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   194 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   197 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
    HB-TARGET-LINUX? if 1+ then
    HB-TARGET-WINDOWS? if 1- then T= ;
 
@@ -6057,6 +6124,7 @@ public
    TEST-OS-ERRNO
    TEST-MALFORMED
    TEST-PROXY-CAUSE
+   TEST-PROXY-AUTH
    TEST-CONNECT-STATUS
    TEST-TLS-PLAIN
    TEST-PUBLIC-ADDRESS

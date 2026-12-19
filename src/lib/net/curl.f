@@ -232,6 +232,7 @@ OPT-LONG 60 + constant OPT-BODY-SIZE      \ CURLOPT_POSTFIELDSIZE
 OPT-LONG 74 + constant OPT-FRESH-CONNECT  \ CURLOPT_FRESH_CONNECT
 OPT-LONG 80 + constant OPT-HTTPGET        \ CURLOPT_HTTPGET
 OPT-LONG 99 + constant OPT-NO-SIGNAL      \ CURLOPT_NOSIGNAL
+OPT-LONG 111 + constant OPT-PROXY-AUTH    \ CURLOPT_PROXYAUTH
 OPT-LONG 155 + constant OPT-TIMEOUT-MS    \ CURLOPT_TIMEOUT_MS
 OPT-LONG 156 + constant OPT-CONNECT-MS    \ CURLOPT_CONNECTTIMEOUT_MS
 OPT-LONG 227 + constant OPT-EXPECT-100-MS \ CURLOPT_EXPECT_100_TIMEOUT_MS
@@ -245,6 +246,7 @@ OPT-LONG 261 + constant OPT-PROXY-SSL-OPTIONS \ CURLOPT_PROXY_SSL_OPTIONS
 \ A proxy's answer to CONNECT is never a reply's header block.
 OPT-LONG 265 + constant OPT-NO-CONNECT-HEADERS \ CURLOPT_SUPPRESS_CONNECT_HEADERS
 2 constant SSL-NO-REVOKE                  \ CURLSSLOPT_NO_REVOKE
+16 invert constant AUTH-ANY               \ CURLAUTH_ANY, all but CURLAUTH_DIGEST_IE
 OPT-FUNCTION 148 + constant OPT-SOCKOPT   \ CURLOPT_SOCKOPTFUNCTION
 OPT-OBJECT 149 + constant OPT-SOCKOPT-DATA \ CURLOPT_SOCKOPTDATA
 OPT-FUNCTION 163 + constant OPT-OPEN-SOCKET    \ CURLOPT_OPENSOCKETFUNCTION
@@ -1288,6 +1290,14 @@ public
 : PROXY! ( handle str -- status )
    {: subject:handle text:str :}
    subject OPT-PROXY text SET-TEXT ;
+
+
+\ The proxy's credentials, from its URL's user information, go out only once a
+\ 407 asks for them, in the strongest scheme it offers that libcurl supports;
+\ without this, and after RESET, libcurl sends them as Basic with the first
+\ request or CONNECT.
+: PROXY-AUTH-ANY! ( handle -- status ) {: subject:handle :}
+   subject OPT-PROXY-AUTH AUTH-ANY SET-NUM-RAW CODE>STATUS ;
 
 
 \ The hosts no proxy carries the handle's requests to, in CURLOPT_NOPROXY's
