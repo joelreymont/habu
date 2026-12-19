@@ -166,7 +166,7 @@ CAST: >CWD-CELL ( ^n -- ^nullable<u8> )
    h s ;
 
 
-\ process-env.f mirrors this check and SAME-NAME?.
+\ process-env.f mirrors this check.
 : CHECK-NAME ( str -- )
    {: s:str :}
    s STR:LEN 0= if E-PROC-ENV throw then
@@ -317,20 +317,50 @@ HB-TARGET-WINDOWS? [if]
    z c@ 0= if 0 exit then
    1 begin dup z + c@ dup 0<> swap EQUAL-BYTE <> and while 1+ repeat ;
 
-: SAME-NAME? ( ^u8 ^u8 -- bool )
-   {: a:^ b:^ :}
-   a NAME-LEN {: alen :}
-   b NAME-LEN {: blen :}
-   alen blen <> if false exit then
-   a alen >str b blen >str STR:= ;
+\ s's bytes before its first `=` after byte 0, or all of them.
+: NAME$ ( str -- str ) {: s:str :}
+   1 s STR:LEN min begin dup s STR:LEN < while
+      dup s STR:DATA + c@ EQUAL-BYTE = if s STR:DATA swap >str exit then
+      1+
+   repeat s STR:DATA swap >str ;
+
+public
+
+HB-TARGET-WINDOWS? [if]
+\ Whether s, a name or an entry, names the variable of the NUL-terminated
+\ entry z, NAME=value, as GetEnvironmentVariableW finds one: ordinal, ignoring
+\ case by Windows' uppercase table, never a locale's. The table changes no
+\ ASCII unit but a to z, so two ASCII names compare by STR:=CI; any other pair
+\ goes to env-match, which decodes both from WTF-8 and calls
+\ CompareStringOrdinal ignoring case (src/os/windows-x86-64/rows.f) and maps a
+\ scratch area per call. A name that is not WTF-8 matches none; no child
+\ receives it, as OS-PROCESS rejects its block.
+: SAME-NAME? ( str ^u8 -- bool ) {: s:str z:^ :}
+   s NAME$ {: name:str :}
+   z z NAME-LEN >str {: other:str :}
+   name STR:ASCII? other STR:ASCII? and if name other STR:=CI exit then
+   z name env-match 0 >= ;
+[then]
+HB-TARGET-WINDOWS? 0= [if]
+\ Whether s, a name or an entry, names the variable of the NUL-terminated
+\ entry z, NAME=value: the same bytes.
+: SAME-NAME? ( str ^u8 -- bool ) {: s:str z:^ :}
+   s NAME$ {: name:str :}
+   z NAME-LEN {: len :}
+   name STR:LEN len <> if false exit then
+   name z len >str STR:= ;
+[then]
+
+private
 
 \ A request entry names the variable of z. The vector is re-read each turn, as
 \ PUSH may move it. It holds the entries already inherited too, so an inherited
 \ name that the parent holds twice reaches the child once, as its first entry.
 : HAS-NAME? ( ^n ^u8 -- bool )
    {: h:^ z:^ :}
+   z z ZLEN >str {: s:str :}
    h ENVS @ VEC:COUNT 0 ?do
-      h ENVS @ i VEC:AT @ z SAME-NAME? if true unloop exit then
+      s h ENVS @ i VEC:AT @ SAME-NAME? if true unloop exit then
    loop false ;
 
 

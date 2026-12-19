@@ -1574,6 +1574,7 @@ SUITE process-cwd
 
 SUITE process-env
    src/lib/process-env-test.f
+   src/lib/process-command-case-test.f
 ;SUITE
 
 \ A spawn request: arguments, environment, directory and descriptor map, spawned once.

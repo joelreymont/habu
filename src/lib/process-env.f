@@ -185,11 +185,9 @@ public
       1+
    repeat ;
 
-: PROC-ENV-SAME-NAME? ( str str -- bool ) {: s:str t:str :}
-   s PROC-ENV-NAME-LEN {: au :}
-   t PROC-ENV-NAME-LEN {: bv :}
-   au bv <> if PROC-ENV-FALSE exit then
-   s STR:DATA au >str t STR:DATA bv >str STR:= ;
+\ PROCESS:SAME-NAME? (src/lib/spawn.f) on t's bytes: t is an entry,
+\ NAME=value, ending at a NUL.
+: PROC-ENV-SAME-NAME? ( str str -- bool ) STR:DATA PROCESS:SAME-NAME? ;
 
 : PROC-ENV-VEC-NAME? ( n str ^^u8 -- bool ) {: i:n s:str tab:^ :}
    i cells tab + @ {: z:^ :}

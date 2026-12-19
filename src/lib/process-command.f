@@ -116,7 +116,7 @@ CAST: >VECTORS ( ^n -- ^vectors )
 \ each unset name's offset in UNSET-BYTES
 : UNSET-OFF ( ^n -- ^^VEC:vector<n> )
    16 cells + >VECTORS VECTORS-UNSET-OFF ;
-\ a MAP indexing envp entries by name during PREPARE
+\ a MAP indexing envp entries by name during PREPARE, unused on Windows
 : ENV-NAMES ( ^n -- ^^VEC:vector<n> )
    16 cells + >VECTORS VECTORS-ENV-NAMES ;
 16 VECTORS-CELLS + constant HEAD-CELLS
@@ -282,15 +282,18 @@ public
    ENTRY ;
 
 \ A run inherits this process's environment and the PROC-ENV defaults unless
-\ ENV-HERMETIC turns that off.
+\ ENV-HERMETIC turns that off; on Windows KEEP-ROOT (src/lib/spawn.f) still
+\ gives the child this process's SystemRoot unless a caller entry names it.
 : ENV-HERMETIC ( CMD:command -- CMD:command )
    CTX 0 swap INHERIT ! ;
 
 
 \ The next runs' child inherits no variable of this name, neither from this
-\ process's environment nor from the PROC-ENV defaults, until RESET. A caller entry
-\ with the same name (ENV+, ENV-ENTRY+) still reaches the child: explicit beats
-\ unset. Under ENV-HERMETIC nothing is inherited, so UNSETENV changes nothing.
+\ process's environment nor from the PROC-ENV defaults, until RESET; on Windows
+\ KEEP-ROOT (src/lib/spawn.f) still gives the child this process's SystemRoot
+\ unless a caller entry names it. A caller entry with the same name (ENV+,
+\ ENV-ENTRY+) still reaches the child: explicit beats unset. Under
+\ ENV-HERMETIC nothing is inherited, so UNSETENV changes nothing.
 \ An empty name, a name holding `=` or NUL, or a negative length: E-PROC-ENV.
 : UNSETENV ( CMD:command str -- CMD:command )
    {: s:str :}
@@ -349,15 +352,6 @@ public
 
 private
 
-: NAMES ( ^n -- ^n ) ENV-NAMES @ 0 VEC:AT ;
-
-: ENTRY-NAME ( ^u8 -- str ) {: z:^ :}
-   z  z z ZLEN >str PROC-ENV-NAME-LEN >str ;
-
-: NAMED-PUSH ( ^n ^u8 -- ) {: h:^ z:^ :}
-   h ENVP-VEC @ VEC:COUNT h NAMES z ENTRY-NAME MAP:SET
-   z h ENVP-VEC @ VEC:PUSH ! ;
-
 : UNSET-NAME ( ^n n -- str )
    {: h:^ i:n :}
    h UNSET-BYTES @ VEC-BASE h UNSET-OFF @ i VEC:AT @ + dup ZLEN >str ;
@@ -371,11 +365,67 @@ private
    repeat drop PROC-ENV-FALSE ;
 
 
+HB-TARGET-WINDOWS? [if]
+\ The envp index of an entry pushed under z's name. Windows matches names
+\ ignoring case (PROC-ENV-SAME-NAME?), which a map keyed by the names' bytes
+\ cannot index, so each entry is compared with every one pushed before it:
+\ n(n-1)/2 comparisons for n names, which OS-PROCESS's insertion sort of the
+\ block makes only for a block in reverse order.
+: PUSHED ( ^n ^u8 -- option<n> ) {: h:^ z:^ :}
+   z z ZLEN >str {: s:str :}
+   h ENVP-VEC @ VEC:COUNT 0 ?do
+      s h ENVP-VEC @ i VEC:AT @ dup ZLEN >str PROC-ENV-SAME-NAME? if
+         i OPTION:SOME unloop exit
+      then
+   loop OPTION:NONE ;
+
+: PUSHED? ( ^n ^u8 -- bool )
+   PUSHED MATCH option
+      none OF PROC-ENV-FALSE ENDOF
+      some OF drop PROC-ENV-TRUE ENDOF
+   ;MATCH ;
+
+: NAMED-PUSH ( ^n ^u8 -- ) {: h:^ z:^ :}
+   z h ENVP-VEC @ VEC:PUSH ! ;
+
+: NAMES-INIT ( ^n -- ) drop ;
+[then]
+HB-TARGET-WINDOWS? 0= [if]
+: NAMES ( ^n -- ^n ) ENV-NAMES @ 0 VEC:AT ;
+
+: ENTRY-NAME ( ^u8 -- str ) {: z:^ :}
+   z  z z ZLEN >str PROC-ENV-NAME-LEN >str ;
+
+\ The envp index of an entry pushed under z's name.
+: PUSHED ( ^n ^u8 -- option<n> ) {: h:^ z:^ :}
+   h NAMES z ENTRY-NAME MAP:GET ;
+
+: PUSHED? ( ^n ^u8 -- bool ) {: h:^ z:^ :}
+   h NAMES z ENTRY-NAME MAP:HAS? ;
+
+: NAMED-PUSH ( ^n ^u8 -- ) {: h:^ z:^ :}
+   h ENVP-VEC @ VEC:COUNT h NAMES z ENTRY-NAME MAP:SET
+   z h ENVP-VEC @ VEC:PUSH ! ;
+
+: ENV-COUNT ( ^n -- n ) {: h:^ :}
+   h ENV-OFF @ VEC:COUNT
+   h INHERIT @ 0= if exit then
+   PROC-ENV-DEF-N @ COUNT>N +
+   0 begin dup ENVP 0= 0= while 1 + repeat + ;
+
+\ Twice the entries keeps the table at most half full. Keys point at the entries
+\ themselves; ENV-BYTES does not grow in PREPARE and inherited entries never move.
+: NAMES-INIT ( ^n -- ) {: h:^ :}
+   h ENV-COUNT 2 * >COUNT {: cap :}
+   h ENV-NAMES @ cap MAP:CELL-COUNT COUNT>N VEC:ENSURE-N
+   h ENV-NAMES @ 0 VEC:AT cap MAP:INIT ;
+[then]
+
 \ Pushes the entry's address, never a copy: a default is read where
 \ PROC-ENV-DEFAULT+ wrote it and a parent entry in this process's environment.
 : INHERIT-Z ( ^n ^u8 -- )
    {: h:^ z:^ :}
-   h NAMES z ENTRY-NAME MAP:HAS? if exit then
+   h z PUSHED? if exit then
    h z UNSET? if exit then
    h z NAMED-PUSH ;
 
@@ -392,18 +442,6 @@ private
       1 +
    repeat drop ;
 
-: ENV-COUNT ( ^n -- n ) {: h:^ :}
-   h ENV-OFF @ VEC:COUNT
-   h INHERIT @ 0= if exit then
-   PROC-ENV-DEF-N @ COUNT>N +
-   0 begin dup ENVP 0= 0= while 1 + repeat + ;
-
-\ Twice the entries keeps the table at most half full. Keys point at the entries
-\ themselves; ENV-BYTES does not grow in PREPARE and inherited entries never move.
-: NAMES-INIT ( ^n -- ) {: h:^ :}
-   h ENV-COUNT 2 * >COUNT {: cap :}
-   h ENV-NAMES @ cap MAP:CELL-COUNT COUNT>N VEC:ENSURE-N
-   h ENV-NAMES @ 0 VEC:AT cap MAP:INIT ;
 
 \ argv: the path, each argument, the NULL. envp: the caller's entries, one per name
 \ with its last value, then the inherited ones, the NULL; both rebuilt every run.
@@ -420,7 +458,7 @@ private
    h ENVP-VEC @ 0 VEC:RESIZE
    h ENV-OFF @ VEC:COUNT 0 ?do
       h ENV-BYTES @ VEC-BASE  h ENV-OFF @ i VEC:AT @ +  {: z:^ :}
-      h NAMES z ENTRY-NAME MAP:GET MATCH option
+      h z PUSHED MATCH option
          none OF h z NAMED-PUSH ENDOF
          some OF z swap h ENVP-VEC @ swap VEC:AT ! ENDOF
       ;MATCH
