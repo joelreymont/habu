@@ -3713,7 +3713,6 @@ variable CALL-ARMED   variable CALL-HIT
 }SCRATCH
 variable REC-ON
 variable REC-IX                      \ the ordinal the next reported token takes
-defer CALL-FREEZE-XT ( -- )
 defer CWIN-STATE ( -- ^^n ^n ^n )
 
 \ The bootstrap call-window store: the scan records an entry per call site
@@ -10140,11 +10139,24 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    e UPOS-REST CUR-UPOS !  r1 P>REST r2 P>REST PAIR
    later 0= IF r1 r2 e t1 t2 U-CELL-NOW THEN ;
 
+: ROW-TERMS ( n -- n )          \ fixed entries in a row (terms, not cells)
+   0 swap
+   BEGIN R-RES dup TAG S-PUSH = WHILE
+      P>REST swap 1 + swap
+   REPEAT drop ;
+
+\ A frozen row is the live row bounded by its terms now: binding its tail later
+\ adds terms only below them.
+: CALL-FREEZE ( -- )
+   CALL-DIN @ ROW-TERMS CALL-DIN-N !
+   CALL-DOUT @ ROW-TERMS CALL-DOUT-N !
+   -1 CALL-HIT ! ;
+
 : U-CALL-TAIL ( n n -- ) {: r1:n r2:n :}
    CALL-ARMED @ CUR-CALL @ and 0= IF EXIT THEN
    r1 r2 = r1 ISROW or r2 ISROW or IF
       0 CALL-ARMED !
-      CALL-FREEZE-XT
+      CALL-FREEZE
    THEN ;
 
 
@@ -11498,12 +11510,6 @@ variable XE-XPD
 
 : CALL-OPEN ( n n -- ) {: d:n r:n :} d XE-PD !  r XE-PR !  d XE-XPD ! ;
 
-: ROW-TERMS ( n -- n )          \ fixed entries in a row (terms, not cells)
-   0 swap
-   BEGIN R-RES dup TAG S-PUSH = WHILE
-      P>REST swap 1 + swap
-   REPEAT drop ;
-
 \ Whether edge H's kind, inputs and base terms are these: its mask is theirs.
 : XEDGE-SAME? ( n n n n n n n n n -- bool ) {: kind:n a:n b:n c:n d:n e:n f:n k:n h:n :}
    h 0 XEDGE@ kind =  h 1 XEDGE@ a = and  h 2 XEDGE@ b = and  h 3 XEDGE@ c = and
@@ -11995,7 +12001,7 @@ $10 constant LOST-INIT
    whole 0= IF UNJ-LOST EXIT THEN
    row DCUR !
    rpre RCUR !
-   CALL-ARMED @ IF 0 CALL-ARMED !  CALL-FREEZE-XT THEN ;
+   CALL-ARMED @ IF 0 CALL-ARMED !  CALL-FREEZE THEN ;
 
 \ The live type at the nth input from the top that is variable v alone, a
 \ bundle's logical type, v for none. Inputs sharing a value: skip is their cells.
@@ -12389,7 +12395,7 @@ variable CWIN-KEPT                  \ the run cell's Q>KEPT bits, none when a ce
    \ unification extends the rows. Final metadata resolves their widths.
    REC-ON @ IF
       QTT @ Q>DIN CALL-DIN !  QTT @ Q>DOUT CALL-DOUT !  -1 CALL-DIN-N !  -1 CALL-DOUT-N !
-      CALL-FREEZE-XT
+      CALL-FREEZE
    THEN ;
 
 \ After the unify a logical input term of known width covers its W live cells:
@@ -24563,7 +24569,7 @@ $7FFFFFFFFFFFFFFF CW-SITE-CELLS cells / constant CWIN-SITE-MAX
 -9 constant CW-MEMBER-SPAN           \ a BUFFER field's offset there and its byte extent
 -10 constant CW-MEMBER-STRIDE        \ a generic AT's stride in the receiver's instance
 -11 constant CW-PAD-PEND            \ a construction's pads: its PADQ entry
-2 constant CW-CALL-RAW               \ frozen row spines with live type terms
+2 constant CW-CALL-RAW               \ live rows bounded by CW-IN-TERMS and CW-OUT-TERMS
 3 constant CW-CALL
 
 : CWIN-P ( -- ^^n ) CWIN-STATE drop drop ;
@@ -24706,35 +24712,6 @@ variable CWIN-LAST   variable CWIN-LAST-I
 : EFFECT-MEMBER-OFFSET ( n -- n ) CW-MEMBER-OFFSET CWIN-FIND drop ;
 : EFFECT-MEMBER-SPAN ( n -- n n ) CW-MEMBER-SPAN CWIN-FIND ;
 : EFFECT-MEMBER-STRIDE ( n -- n ) CW-MEMBER-STRIDE CWIN-FIND drop ;
-
-\ Copy only the fixed row spine. Its fresh tail never participates in
-\ unification; the shared type terms can still acquire their final widths.
-: CALL-SPINE-COPY ( n -- n )
-   R-RES dup TAG S-PUSH <> IF drop FRESH MK-ROW EXIT THEN
-   dup P>REST RECURSE swap P>TYPE swap MK-PUSH ;
-
-: CALL-QUOT-COPY ( n -- n ) {: t:n :}
-   t T-RES dup TAG T-QUOT <> IF drop t EXIT THEN {: q:n :}
-   \ The spines give widths only, which an own term's held rows give as its own would.
-   q QS>DIN CALL-SPINE-COPY q QS>DOUT CALL-SPINE-COPY
-   q QS>RIN q QS>ROUT MK-QUOT {: copy:n :}
-   q Q>BLOCK copy Q-BLOCK!
-   q Q>FACTS copy Q-FACTS!  q copy Q-LENT-COPY
-   copy ;
-
-: CALL-ROW-COPY ( n -- n )
-   CALL-SPINE-COPY dup
-   BEGIN dup TAG S-PUSH = WHILE
-      dup P>TYPE CALL-QUOT-COPY over PAY 4 * cells SPA + !
-      P>REST
-   REPEAT drop ;
-
-: CALL-FREEZE ( -- )
-   CALL-DIN @ CALL-ROW-COPY CALL-DIN !
-   CALL-DOUT @ CALL-ROW-COPY CALL-DOUT !
-   -1 CALL-HIT ! ;
-: CALL-FREEZE-INSTALL ( -- ) [: CALL-FREEZE ;] is CALL-FREEZE-XT ;
-CALL-FREEZE-INSTALL
 
 : CWIN-COMMIT ( -- )
    CALL-HIT @ IF
@@ -31383,7 +31360,7 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
      \ One that reshapes it counts both rows above their one tail, after the step.
      reshape  REC-ON @ and IF
         QTT @ Q>DIN CALL-DIN !  QTT @ Q>DOUT CALL-DOUT !  -1 CALL-DIN-N !  -1 CALL-DOUT-N !
-        CALL-FREEZE-XT
+        CALL-FREEZE
      THEN
      noret IF
         returns 0= IF TOKEN-DEAD! THEN
