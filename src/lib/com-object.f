@@ -24,8 +24,6 @@ $80004003 constant E-POINTER
 $8000FFFF constant E-UNEXPECTED
 16 constant IID-BYTES
 
-GUID: IUNKNOWN {00000000-0000-0000-c000-000000000046}
-
 \ `vtable` stays first: COM reads it at offset 0.
 STRUCTURE instance DERIVE addr
    FIELD vtable n
@@ -43,7 +41,7 @@ CAST: N>UNKNOWN ( n -- unknown )
 : ANSWERS? ( ^instance ^u8 -- bool )
    {: o:^ riid:^ :}
    riid IID-BYTES >str {: want:str :}
-   want IUNKNOWN IID-BYTES >str STR:=
+   want IID-UNKNOWN IID-BYTES >str STR:=
    o INSTANCE-COUNT @ 0 ?do want o i IID-AT STR:= or loop ;
 
 : ANSWER-QUERY ( n ^u8 ^u8 -- n )

@@ -4,11 +4,12 @@
 \ VT_R8 or VT_R4 VARIANTARG, and DONE or DONE-N make the call, whose result is
 \ read as VT_UI4, the method's 32-bit result. An interface CREATE-INSTANCE,
 \ QUERY, QUERY? or OWN answers, or a method writes into an OUT-SLOT cell, is
-\ released when its arena is, newest first, as are >BSTR's strings; a call
-\ record lives in the arena METHOD takes. RELEASE-IF ends an arena asking a
-\ gate before each interface, VARIANT or array release. COM text is WTF-8,
-\ so any BSTR, an unpaired surrogate included, converts to it and back
-\ unchanged.
+\ released when its arena is, newest first, as are >BSTR's strings and
+\ RETAIN's references; a call record lives in the arena METHOD takes.
+\ RELEASE-NOW releases a held reference before its arena ends. RELEASE-IF
+\ ends an arena asking a gate before each interface, VARIANT or array
+\ release. COM text is WTF-8, so any BSTR, an unpaired surrogate included,
+\ converts to it and back unchanged.
 \ A failed HRESULT (bit 31 set) is logged with the IErrorInfo description and
 \ thrown as E-COM; each call first clears the thread's error object, so a
 \ description is the failing call's. HRESULTs are answered as their 32 bits.
@@ -479,6 +480,45 @@ public
    u a [: OWN-IN ;] catch {: code:n :}
    code 0<> if u UNKNOWN>N RELEASE code throw then
    u ;
+
+\ An OUT-SLOT holding one more reference to the interface; the cell is taken
+\ before the AddRef, so an arena that cannot take it adds no reference.
+: RETAIN ( ^ARENA:arena unknown -- ^unknown )
+   {: a:^ u:unknown :}
+   a OUT-SLOT {: held:^ :}
+   u UNKNOWN>N ADDREF
+   u held !
+   held ;
+
+\ Releases the interface now, zeroing the cell first so its arena releases
+\ nothing for it. Not gated: a caller that needs permission asks first.
+: RELEASE-NOW ( ^unknown -- )
+   {: held:^ :}
+   held @ UNKNOWN>N {: u:n :}
+   u 0= if exit then
+   0 held BYTE-VIEW CELL-VIEW !
+   u RELEASE ;
+
+private
+
+GUID: IID-UNKNOWN {00000000-0000-0000-c000-000000000046}
+
+\ The object's IUnknown pointer, its reference released before it answers.
+: IDENTITY-IN ( ^ARENA:arena unknown -- n )
+   {: a:^ u:unknown :}
+   a 1 cells ARENA:ALLOC drop CELL-VIEW {: out:^ :}
+   a u QUERY-SLOT 2 METHOD IID-UNKNOWN FFI:>CELL PASS out FFI:>CELL PASS DONE
+   out @ {: id:n :}
+   id RELEASE
+   id ;
+
+public
+
+\ The object's IUnknown pointer, alike from each of its interfaces; it names
+\ the object only while a reference is held, as a freed object's can be reused.
+: IDENTITY ( unknown -- n )
+   {: u:unknown :}
+   [: u IDENTITY-IN ;] ARENA:WITH ;
 
 private
 

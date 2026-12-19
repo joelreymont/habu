@@ -10,7 +10,12 @@
 \ the object does not answer; an owned interface released out of newest-first
 \ order, twice or never; WITH-STA's apartment not left when its body throws;
 \ VT-NAME misnaming a VARTYPE; GUID>TEXT not reading back TEXT>GUID's bytes
-\ in upper case, or TEXT>GUID taking or writing non-registry text.
+\ in upper case, or TEXT>GUID taking or writing non-registry text; RETAIN
+\ adding no reference, or its arena not releasing it or releasing it past
+\ RELEASE-IF's refusal; RELEASE-NOW not releasing at once, releasing twice,
+\ or leaving its arena a reference to release; IDENTITY not a COM:OBJECT's
+\ own pointer, differing between two pointers to one object, or changing the
+\ count.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-object.f
@@ -169,6 +174,90 @@ CALLBACK: ON-SINGLE ( n r -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
    s" QUERY? answers true for an IID the object answers" T-LABEL
    a bitmap IUNKNOWN COM:QUERY? TTRUE drop ;
 
+create PLAIN-VTBL 3 cells allot
+
+\ A COM:OBJECT answering IUnknown alone; the arena holds its one reference.
+: PLAIN ( ^ARENA:arena -- COM:unknown )
+   {: a:^ :}
+   PLAIN-VTBL BYTE-VIEW COM:UNKNOWN-ENTRIES
+   a PLAIN-VTBL BYTE-VIEW s" " STR:DATA 0 COM:OBJECT ;
+
+\ Gives up one reference to u.
+: LET-GO ( ^ARENA:arena COM:unknown -- )
+   RELEASE-SLOT 0 COM:METHOD COM:DONE-N drop ;
+
+\ A plain object with two more references held in `a`, so a test failing
+\ by an extra release leaves it alive for the later cases.
+: SHARED ( ^ARENA:arena -- COM:unknown )
+   {: a:^ :}
+   a PLAIN {: u:COM:unknown :}
+   a u COM:RETAIN drop
+   a u COM:RETAIN drop
+   u ;
+
+: TEST-RETAIN ( ^ARENA:arena -- )
+   {: a:^ :}
+   a SHARED {: u:COM:unknown :}
+   a u REFS {: base:n :}
+   ARENA:NEW {: in:^ :}
+   in u COM:RETAIN {: held:^ :}
+   s" RETAIN adds a reference" T-LABEL
+   a u REFS base 1+ T=
+   s" RETAIN's cell holds the interface" T-LABEL
+   held @ UNKNOWN>N u UNKNOWN>N T=
+   in ARENA:RELEASE
+   s" ending RETAIN's arena releases its reference" T-LABEL
+   a u REFS base T= ;
+
+: TEST-RELEASE-NOW ( ^ARENA:arena -- )
+   {: a:^ :}
+   a SHARED {: u:COM:unknown :}
+   a u REFS {: base:n :}
+   ARENA:NEW {: in:^ :}
+   in u COM:RETAIN COM:RELEASE-NOW
+   s" RELEASE-NOW releases the reference at once" T-LABEL
+   a u REFS base T=
+   in ARENA:RELEASE
+   s" an arena ended after RELEASE-NOW releases nothing for it" T-LABEL
+   a u REFS base T=
+   ARENA:NEW {: twice:^ :}
+   twice u COM:RETAIN {: held:^ :}
+   held COM:RELEASE-NOW
+   held COM:RELEASE-NOW
+   s" RELEASE-NOW twice releases once" T-LABEL
+   a u REFS base T=
+   twice ARENA:RELEASE ;
+
+: REFUSE ( ^n -- bool ) drop false ;
+
+: TEST-RETAIN-GATE ( ^ARENA:arena -- )
+   {: a:^ :}
+   a SHARED {: u:COM:unknown :}
+   a u REFS {: base:n :}
+   ARENA:NEW {: g:^ :}
+   g u COM:RETAIN drop
+   g  a 1 CELLS-IN  ['] REFUSE COM:RELEASE-IF
+   s" an arena ended through RELEASE-IF keeps a RETAIN its gate refuses" T-LABEL
+   a u REFS base 1+ T=
+   a u LET-GO ;
+
+: TEST-IDENTITY ( ^ARENA:arena -- )
+   {: a:^ :}
+   a PLAIN {: u:COM:unknown :}
+   a u REFS {: base:n :}
+   s" IDENTITY of a COM:OBJECT is its own pointer, its IUnknown" T-LABEL
+   u COM:IDENTITY u UNKNOWN>N T=
+   s" IDENTITY leaves the count as it was" T-LABEL
+   a u REFS base T=
+   a COM:OUT-SLOT {: made:^ :}
+   made BYTE-VIEW CREATE-ERROR-INFO
+   s" CreateErrorInfo makes an error object" T-LABEL 0 T=
+   a made @ IERRORINFO COM:QUERY {: info:COM:unknown :}
+   s" the error object's IErrorInfo is another pointer than its ICreateErrorInfo" T-LABEL
+   made @ UNKNOWN>N info UNKNOWN>N <> TTRUE
+   s" IDENTITY of the error object's two interfaces agree" T-LABEL
+   made @ COM:IDENTITY info COM:IDENTITY T= ;
+
 \ The text through >BSTR, then BSTR> of a copy: the arena frees >BSTR's own.
 : ROUND-TRIP ( ^ARENA:arena str -- str )
    {: a:^ s:str :}
@@ -273,7 +362,11 @@ CALLBACK: ON-SINGLE ( n r -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
    a TEST-SINGLE
    a bitmap TEST-FAILED
    a factory TEST-ORDER
-   a TEST-STALE ;
+   a TEST-STALE
+   a TEST-RETAIN
+   a TEST-RELEASE-NOW
+   a TEST-RETAIN-GATE
+   a TEST-IDENTITY ;
 
 \ Run outside any apartment: CoInitializeEx answers S_OK (0) on a thread
 \ outside one, S_FALSE (1) on one already in it.
