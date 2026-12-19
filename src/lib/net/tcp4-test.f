@@ -66,8 +66,6 @@ variable PROBE-CONNECTION
 variable PROBE-PORT
 variable CLIENT-FD
 variable PEER-FD
-variable BASE-THREADS
-variable PARKED-THREADS
 variable PARK-ARMED
 variable PARK-DONE
 variable PARK-READY
@@ -267,8 +265,6 @@ TASK:MIN-STACK TASK:TASK WRITER-TASK
 : ELAPSED-MS ( n -- n ) {: start:n :}
    mono-ns start - TIME:NS-PER-MS / ;
 
-
-: THREADS ( -- n ) TEST-HOST:THREADS ;
 
 : AWAIT-END ( ^n -- )
    [: dup TASK:DONE? ;] TEST-WAIT:POLL drop ;
@@ -544,19 +540,20 @@ HB-TARGET-WINDOWS? [if]
 
 
 \ The waits do not park threads: one task waiting on a silent connection costs
-\ its own thread, and nothing per wait. This case runs before any other task of
-\ the suite exists, so the count it pins is the base plus that one.
+\ its own thread, and nothing per wait. The snapshot follows OPEN-PAIR because
+\ on Windows loading Winsock starts 2-3 OS loader threads; counting only thread
+\ ids new since the snapshot also ignores pool threads that exit.
 : T-PARKED-THREADS ( -- )
    s" a task parked in a wait costs no thread but its own" T-LABEL
    0 PARK-ARMED ! 0 PARK-DONE ! 0 PARK-READY !
    OPEN-PAIR
+   TEST-HOST:SNAPSHOT
    PROBE-CONNECTION @ PARK-FD !
    PARK-BASE {: base:n :}
    ['] PARK-WORK PARK-TASK TASK:ACTIVATE
    PARK-ARMED 1 PARK-TASK TEST-WAIT:FOR-CELL
    base AWAIT-PARKED
-   THREADS PARKED-THREADS !
-   PARKED-THREADS @ BASE-THREADS @ 1 + T=
+   TEST-HOST:NEW-THREADS 1 T=
    s" and the peer's write answers that parked wait" T-LABEL
    CLIENT-FD @ TCP4:>CONNECTION CHAT$ TCP4:WRITE STATUS-ERRNO 0 T=
    PARK-DONE 1 PARK-TASK TEST-WAIT:FOR-CELL
@@ -1023,7 +1020,6 @@ HB-TARGET-WINDOWS? [if]
 
 : RUN ( -- )
    T-RESET
-   THREADS BASE-THREADS !
    T-OPERANDS
    T-PARKED-THREADS
    T-ECHO
