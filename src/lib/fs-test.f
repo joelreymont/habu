@@ -3,7 +3,9 @@
 \   src/lib/fs.f src/lib/fs-mutate.f src/lib/fs-test.f
 \ bin/hb is this tree's engine (docs/bootstrap.md): an engine carries fs.f and
 \ fs-mutate.f, so --load under another engine keeps that engine's FS.
-\ The FIFO tests require mkfifo and cat on PATH.
+\ The FIFO tests, package FS-TEST-FIFO with its check of `/`'s owner against
+\ geteuid, run on POSIX only: they require mkfifo and cat on PATH, fcntl and
+\ a uid, which Windows has not.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -1042,6 +1044,7 @@ HB-TARGET-LINUX? 0= [if]
    FS-TEST-RACE-LIVE FS:REMOVE-FILE ;
 
 package FS-TEST-FIFO
+HB-TARGET-WINDOWS? 0= [if]
 private
 
 $20 constant OUT-CAP
@@ -1155,7 +1158,6 @@ HB-TARGET-LINUX? 0= [if]
 
 \ FS:OWN-DIR? rejects symlinks, ordinary files and missing paths; the
 \ result for an ordinary directory follows its owner.
-HB-TARGET-WINDOWS? 0= [if]
 create OWNER-STAT 256 allot
 : OWNED-DESCRIPTOR ( str bool -- ) {: path:str owned:bool :}
    path FS:>PATHZ OS-FILE:OPEN-RD {: file:n :}
@@ -1167,10 +1169,6 @@ create OWNER-STAT 256 allot
 : OWNED-DESCRIPTORS ( -- )
    DIR$ true OWNED-DESCRIPTOR
    s" /" dup FS:OWN-DIR? OWNED-DESCRIPTOR ;
-[then]
-HB-TARGET-WINDOWS? [if]
-: OWNED-DESCRIPTORS ( -- ) ;
-[then]
 
 : OWN-DIR ( -- )
    DIR$ FS:OWN-DIR? FS-TEST-TRUE
@@ -1253,6 +1251,11 @@ public
    NO-READER
    REJECTIONS
    READER ;
+[then]
+HB-TARGET-WINDOWS? [if]
+public
+: RUN ( -- ) ;
+[then]
 
 ;package
 

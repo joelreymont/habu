@@ -2,6 +2,8 @@
 \ descriptor, a regular file, timers, cancellation, grouped waits, a wait a
 \ queue's wake ends, the per-task cleanup, halts and every rejection. Pipes, loopback streams this
 \ process is both ends of and a temporary file; no clock but the monotonic one.
+\ CASE-MONO-CLOCK, which reads mono-ns against clock_gettime's CLOCK_MONOTONIC,
+\ the clock epoll_wait's timeout runs on, runs on Linux only.
 
 require src/lib/error.f
 require src/lib/test/assert.f
@@ -48,7 +50,6 @@ package AIO
 
 package AIO-TEST
 
-1 constant CLOCK-MONO                 \ Linux's CLOCK_MONOTONIC
 0 constant F-DUPFD
 20 constant TIMER-MS
 30 constant SILENT-MS
@@ -102,11 +103,14 @@ variable WAKE-STEP
 variable WAKE-FIRST
 variable WAKE-SECOND
 variable WAKE-HELD
-create MONO-SPEC 16 allot             \ a timespec: seconds, then nanoseconds
 2 TYPED-BUFFER HALVES n
 
+HB-TARGET-LINUX? [if]
+1 constant CLOCK-MONO                 \ Linux's CLOCK_MONOTONIC
+create MONO-SPEC 16 allot             \ a timespec: seconds, then nanoseconds
 PROCESS-SYMBOLS
 FUNCTION: CLOCK-CALL clock_gettime ( n ^u8 -- i32 ) ;FUNCTION
+[then]
 
 create POKE-BYTE $41 c,
 AIO-TEST-ALIGN8
@@ -257,6 +261,7 @@ TASK:MIN-STACK TASK:TASK FAN7
 \ mono-ns reads CLOCK_MONOTONIC, the clock epoll_wait's timeout runs on, so a
 \ deadline set from it is reached when the wait ends: a reading between two
 \ lies between.
+HB-TARGET-LINUX? [if]
 : CASE-MONO-CLOCK ( -- )
    mono-ns {: t0:n :}
    CLOCK-MONO MONO-SPEC CLOCK-CALL 0 T=
@@ -264,6 +269,10 @@ TASK:MIN-STACK TASK:TASK FAN7
    mono-ns {: t1:n :}
    t0 mid <= TTRUE
    mid t1 <= TTRUE ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: CASE-MONO-CLOCK ( -- ) ;
+[then]
 
 \ A 32-bit store leaves the bytes either side of it, and a 32-bit load answers
 \ no bit past its four bytes.
@@ -1119,7 +1128,7 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    CASE-U32-WORDS
    CASE-READABLE
    CASE-ALREADY-READY
-   HB-TARGET-LINUX? if CASE-MONO-CLOCK then
+   CASE-MONO-CLOCK
    CASE-TIMER
    CASE-POLL-DEADLINE
    CASE-READY-PAST-DEADLINE
