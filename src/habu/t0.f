@@ -435,11 +435,13 @@ variable FREE                       \ bit k set: no entry holds vreg k
 \ The vregs of mask n that hold no cell or address.
 : SPARE ( n -- n ) CACHED @ invert and ;
 
-\ The lowest vreg of mask m, which is not 0, one that holds no cell or address
-\ first.
-: LOWEST ( n -- vreg ) {: m:n :}
-   m SPARE dup 0= if drop m then {: pick:n :}
-   0 begin 1 over lshift pick and 0= while 1+ repeat CLAIM ;
+\ The bit of the lowest vreg of mask m, which is not 0, one that holds no cell
+\ or address first: the vreg LOWEST claims.
+: CLAIM-BIT ( n -- n ) {: m:n :}
+   m SPARE dup 0= if drop m then  dup negate and ;
+
+\ The vreg of mask m that CLAIM-BIT names, claimed.
+: LOWEST ( n -- vreg ) CLAIM-BIT trailing-zeros CLAIM ;
 
 \ The highest vreg of mask m, which is not 0, one that holds no cell or address
 \ first.
@@ -593,8 +595,8 @@ variable FREE                       \ bit k set: no entry holds vreg k
 \ THE SLOT CLASSES. A local's slot is reloaded (KEY-CELL) in the class of the
 \ vreg last stored to it (SLOT-PUT), which for a float bind filled from memory
 \ is float (BIND-CELLS), or that a read or a loop's head last copied it into
-\ (CROSS, HEAD-CROSS); a slot with none is integer. Paths that meet keep
-\ whichever came last in the text, which is only a guess.
+\ (CROSS, HEAD-CROSS, HEAD-UNCROSS); a slot with none is integer. Paths that
+\ meet keep whichever came last in the text, which is only a guess.
 DYNAMIC-BUFFER SLOT-FL n             \ by slot: nonzero for float
 variable SLOT-FL-N                   \ the slots SLOT-FL holds
 
@@ -1774,9 +1776,11 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
 \ also keeps the facts of the cells the loop reads in float vregs outside its
 \ layout, while two other float vregs stay free (HEAD-FLOATS), a float local's
 \ cell that a read feeds to a float operation first copied or loaded into one
-\ (HEAD-CROSS). Where the target keeps addresses, the entry also builds each data
-\ address the loop's own tokens mention that no vreg holds into a free vreg,
-\ while two others stay free for the body (HEAD-ADDR).
+\ (HEAD-CROSS), and one in a float vreg that every read feeds to an integer
+\ operation first copied into an integer vreg (HEAD-UNCROSS). Where the target
+\ keeps addresses, the entry also builds each data address the loop's own
+\ tokens mention that no vreg holds into a free vreg, while two others stay
+\ free for the body (HEAD-ADDR).
 \ A `do` head where the target reads the limit from a vreg (EMIT-LOOP-LIMIT?)
 \ keeps the limit too, before those addresses, in the vreg holding it or one it
 \ is copied or loaded into, on the same terms (HEAD-LIMIT). CACHED is cut to
@@ -2028,30 +2032,53 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
    d n >= if false exit then
    mask  n 1- d -  rshift  1 and 0<> ;
 
-\ Whether the read at token t feeds a float operation (INLINE): one taking more
-\ cells than lie above the read, past CELL-MOVER? tokens and float operations,
-\ or a replayed copy word binding it to a float local (BINDS-FLOAT?).
-: FEEDS-FLOAT? ( n -- bool ) {: t:n :}
+\ The integer cells operation code takes (INLINE), each giving back one cell,
+\ 0 for any other code.
+: INT-ARITY ( n -- n ) {: code:n :}
+   code 1 >= code 4 <= and  code 7 >= code 10 <= and or
+   code 16 >= code 18 <= and or  code 25 >= code 27 <= and or
+   code 41 = or  code 42 = or  code 88 = or  code 89 = or  if 2 exit then
+   code 11 = code 12 = or  code 14 = or  code 15 = or
+   code 37 >= code 40 <= and or  code 73 = or  code 74 = or
+   code 84 = or  code 87 = or  code 91 = or  if 1 exit then
+   0 ;
+
+\ Whether the read at token t feeds an operation (INLINE) of class fl: one
+\ taking more cells than lie above the read, past CELL-MOVER? tokens and the
+\ operations of either class that take only cells above it; for a float, a
+\ replayed copy word binding it to a float local (BINDS-FLOAT?) too.
+: FEEDS? ( n bool -- bool ) {: t:n fl:bool :}
    0  TOKENS @ t 1+ ?do  {: d:n :}
-      i TOKEN-OP FLOAT-ARITY {: a:n :}
+      i TOKEN-OP {: code:n :}
+      code FLOAT-ARITY  code INT-ARITY
+      fl 0= if swap then {: a:n o:n :}
       a 0<> if
          d a < if true unloop exit then
          d a - 1+
+      else o 0<> if
+         d o < if false unloop exit then
+         d o - 1+
       else
-         i CELL-MOVER? 0= if  i d BINDS-FLOAT?  unloop exit  then
+         i CELL-MOVER? 0= if  fl if i d BINDS-FLOAT? else false then  unloop exit  then
          i d CELLS-AFTER
          dup 0< if drop false unloop exit then
-      then
+      then then
    loop
    drop false ;
+
+: FEEDS-FLOAT? ( n -- bool ) true FEEDS? ;
+
+: FEEDS-INT? ( n -- bool ) false FEEDS? ;
+
+\ Whether a local bound before token j is a float bind.
+: FLOAT-BINDS? ( n -- bool ) {: j:n :}
+   j TOKEN-OFF @ SPLIT-BINDS {: first:n count:n :}
+   false  first count + first ?do  i BIND-CLASS @ WF-FAM-R = or  loop ;
 
 \ Each float local a read in the loop feeds a float operation (FEEDS-FLOAT?): in
 \ a free integer vreg outside held, copied as CROSS does, or in no vreg, loaded
 \ from its slot or record cell, into a float vreg the head keeps (FLOAT-KEEP).
 : HEAD-CROSS ( n n n -- ) {: j:n end:n held:n :}
-   j TOKEN-OFF @ SPLIT-BINDS {: first:n count:n :}
-   false  first count + first ?do  i BIND-CLASS @ WF-FAM-R = or  loop
-   0= if exit then
    true CLASS-MASK  held invert and {: out:n :}
    INT-MASK  held invert and {: ints:n :}
    end j 1+ ?do
@@ -2071,17 +2098,49 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
       then
    loop ;
 
+\ Whether every read in tokens j+1 .. end-1 of the float local of key feeds
+\ an integer operation (FEEDS-INT?).
+: INT-READS? ( n n n -- bool ) {: key:n j:n end:n :}
+   end j 1+ ?do
+      i FLOAT-KEY key = if  i FEEDS-INT? 0= if false unloop exit then  then
+   loop
+   true ;
+
+\ HEAD-CROSS's mirror: each float local in a float vreg outside held that the
+\ loop reads only into integer operations (INT-READS?) is copied, as CROSS
+\ does, into a free integer vreg the head keeps: one the facts' cut to their
+\ lowest c integer vregs keeps beside those the loop reads.
+: HEAD-UNCROSS ( n n n n -- ) {: j:n end:n held:n c:n :}
+   INT-MASK  held invert and {: out:n :}
+   end j 1+ ?do
+      i FLOAT-KEY {: key:n :}
+      key NO-KEY <> if key KEY-VREG else -1 then {: v:n :}
+      v 0 >= if  1 v lshift held and 0=  v >VREG FLOAT?  and  else false then
+      if  key j end INT-READS?  else false then if
+         out  j 1+ end READ-MASK and  CACHED @ and {: kept:n :}
+         FREE @ out and  kept invert and {: spare:n :}
+         spare 0<> if  spare CLAIM-BIT kept or  else 0 then {: more:n :}
+         spare 0<>  more c LOWEST-BITS more =  and if
+            spare LOWEST {: d:vreg :}
+            key d RESTORE
+            key 0 >= if  false key SLOT-FL!  then
+            d RELEASE
+         then
+      then
+   loop ;
+
 \ At entry k of a loop whose opener is token j and closer token end, -1 when
 \ the loop may call, the facts its head keeps; took as HEAD-ADDRS takes it.
 : HEAD-FACTS ( n n n n -- ) {: k:n j:n end:n took:n :}
    end 0< if CACHE-CLEAR exit then
    k CS-LAY-N @ {: n:n :}
    k n HELD-BACK {: held:n :}
-   j end held HEAD-CROSS
    k CS-KIND @ CS-DO = {: counted:bool :}
+   counted if  POOL n - 2 - 0 max  else EMIT-VREGS then {: cut:n :}
+   j FLOAT-BINDS? if  j end held HEAD-CROSS  j end held cut HEAD-UNCROSS  then
    j 1+ end READ-MASK  CACHED @ and  held invert and {: read:n :}
    read INT-MASK and
-   counted if  POOL n - 2 - 0 max  LOWEST-BITS  then
+   counted if  cut LOWEST-BITS  then
    read held HEAD-FLOATS or
    held  k 0 ?do i KEPT-MASK or loop
    counted EMIT-LOOP-LIMIT? and if took HEAD-LIMIT then

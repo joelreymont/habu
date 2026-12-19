@@ -119,6 +119,10 @@ CAST: R>BITS ( r -- n )
    0 n 0 ?do x b swap f>s swap R>BITS + + loop ;
 : SUM-PAST-STR ( r str n -- n ) {: b:r s:str n:n :}
    0 n 0 ?do b s swap dup f>s swap f>s + nip + loop ;
+: SUM-BITS-IN-D ( r n -- n ) {: a:r n:n :} a fabs {: b:r :}
+   0 n 0 ?do b R>BITS + loop ;
+: SUM-MIXED-IN-D ( r r n -- n ) {: a:r x:r n:n :} a fabs {: b:r :}
+   0 n 0 ?do b R>BITS x f>s + + loop ;
 : SUM-INNER ( r n -- r ) {: b:r n:n :}
    0.0 n 0 ?do  n 0 ?do b f+ loop  i MAG drop  loop ;
 : SUM-CAPTURED ( r n -- r ) {: b:r n:n :}
@@ -560,6 +564,40 @@ private
    s" CODE-DUMP-ARM64-TEST:SUM-PAST-STR" 1
    s" a float local swapped past a str into f>s moves to d once" PASS-MOVES ;
 
+\ The dump's crossing `fmov`s (CROSSINGS) after its first `b.ge`, a `?do`
+\ loop's entry test.
+: LOOP-CROSSINGS ( -- n )
+   GT-OUT$ {: out:str :}
+   0 false 0 begin out 10 rot STR:SPLIT-NEXT while
+      {: n:n in:bool line:str at:n :}
+      line s" fmov" STR:COUNT-SUB 0<>
+      line s" fmov x" STR:COUNT-SUB 0<>  line s" , x" STR:COUNT-SUB 0<>  or  and
+      line s" xzr" STR:COUNT-SUB 0=  and  in and
+      if n 1+ else n then
+      in  line s" b.ge" STR:COUNT-SUB 0<>  or
+      at
+   repeat 2drop drop ;
+
+\ A float local in a d register that a call-free loop reads only as integer
+\ bits moves to an x register once, before the loop: no turn moves it.
+: IN-X-BEFORE ( str str -- ) {: s:str what:str :}
+   [: s DUMP-BODY ;] GE-CAPTURE-ACTION
+   what GE-EXPECT-OK
+   s" fmov x" what GE-EXPECT-OUT-HAS
+   LOOP-CROSSINGS 0<> if what GE-FAIL then ;
+
+: CHECK-FLOAT-BITS-IN-D ( -- )
+   1.5 R>BITS {: b:n :}
+   1.5 3 SUM-BITS-IN-D  b 3 *  <>
+   1.5 2.0 3 SUM-MIXED-IN-D  b 2 + 3 *  <>  or if
+      s" float local in d read as bits answers as before" GE-FAIL
+   then
+   s" CODE-DUMP-ARM64-TEST:SUM-BITS-IN-D"
+   s" float local in d read as bits moves to x before the loop" IN-X-BEFORE
+   s" CODE-DUMP-ARM64-TEST:SUM-MIXED-IN-D"
+   s" float local in d read as bits beside f>s moves to x before the loop"
+   IN-X-BEFORE ;
+
 \ The number of the dump's first line that holds s, from 0, else -1.
 : LINE-OF ( str -- n ) {: s:str :}
    GT-OUT$ {: out:str :}
@@ -746,6 +784,7 @@ public
    CHECK-FLOAT-HEAD
    CHECK-FLOAT-ARG
    CHECK-FLOAT-BITS
+   CHECK-FLOAT-BITS-IN-D
    CHECK-FLOAT-INNER
    CHECK-FLOAT-CAPTURED
    CHECK-REPLAY-BORROWS
