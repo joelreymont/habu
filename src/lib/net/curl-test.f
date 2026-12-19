@@ -1768,6 +1768,23 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
    local SB$ CURL:URL! EXPECT-OK
    local LOOPBACK-FETCH
    s" localhost is reached past every proxy" T-LABEL
+   BODY$ HELLO$ T$=
+   PATH-HELLO$ GET-READY {: bare:CURL:handle :}
+   bare s" " CURL:NO-PROXY! EXPECT-OK
+   bare LOOPBACK-FETCH
+   s" loopback stays direct under NO-PROXY! of nothing" T-LABEL
+   BODY$ HELLO$ T$= ;
+
+
+\ The proxy child's environment names no host, so only the caller's list
+\ sends 0.0.0.0 past the proxy.
+: NO-PROXY-CASE ( -- )
+   PATH-HELLO$ NAMED-READY {: subject:CURL:handle :}
+   subject PROXY-URL$ CURL:PROXY! EXPECT-OK
+   subject s" 0.0.0.0" CURL:NO-PROXY! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject CURL:CLEANUP
+   s" a host NO-PROXY! names is reached directly" T-LABEL
    BODY$ HELLO$ T$= ;
 
 
@@ -1778,6 +1795,28 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
    subject BODY-CAP >LEN FETCH
    subject CURL:CLEANUP
    s" a host the environment's no_proxy names is reached directly" T-LABEL
+   BODY$ HELLO$ T$= ;
+
+
+\ The named child's no_proxy names 0.0.0.0, so the proxy's body shows the
+\ caller's empty list holds in its place.
+: OVERRIDE-CASE ( -- )
+   PATH-HELLO$ NAMED-READY {: subject:CURL:handle :}
+   subject PROXY-URL$ CURL:PROXY! EXPECT-OK
+   subject s" " CURL:NO-PROXY! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   s" NO-PROXY! of nothing proxies a host no_proxy names" T-LABEL
+   BODY$ PROXY-BODY$ T$=
+   subject PATH-HELLO$ NAMED-URL-FOR CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   s" ... and still does after a second URL!" T-LABEL
+   BODY$ PROXY-BODY$ T$=
+   subject CURL:RESET EXPECT-OK
+   subject PATH-HELLO$ NAMED-URL-FOR CURL:URL! EXPECT-OK
+   subject PROXY-URL$ CURL:PROXY! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject CURL:CLEANUP
+   s" RESET drops NO-PROXY!'s list for the environment's" T-LABEL
    BODY$ HELLO$ T$= ;
 
 
@@ -1899,8 +1938,8 @@ TASK:MIN-STACK TASK:TASK READY-TASK
 
 \ The cases MODE names, in a child of this file.
 : CHILD-CASES ( str -- ) {: mode:str :}
-   mode s" proxy" STR:= if PROXY-CASES UNIX-PROXY-CASE exit then
-   mode s" named" STR:= if NAMED-CASE exit then
+   mode s" proxy" STR:= if PROXY-CASES NO-PROXY-CASE UNIX-PROXY-CASE exit then
+   mode s" named" STR:= if NAMED-CASE OVERRIDE-CASE exit then
    mode s" every" STR:= if EVERY-CASE exit then
    mode s" upper" STR:= if UPPER-CASE exit then
    s" curl-test: unknown mode" EXIT-STATUS:USAGE die ;
@@ -5544,7 +5583,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   178 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   183 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
    HB-TARGET-LINUX? if 1+ then T= ;
 
 

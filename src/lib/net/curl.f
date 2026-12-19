@@ -1,9 +1,9 @@
 \ curl.f - HTTPS client over libcurl's easy interface: one request and one
 \ response, with no retry policy, authentication, payload format or URL
 \ construction; TLS, redirects, proxies and the CA bundle are libcurl's, but no
-\ proxy carries a request to localhost, 127.0.0.0/8 or ::1, and no_proxy and
-\ NO_PROXY are read as the process started. Every setter but BORROW-BODY!
-\ copies its span before it returns.
+\ proxy carries a request to localhost, 127.0.0.0/8 or ::1, nor to a host that
+\ NO-PROXY!, else no_proxy and NO_PROXY as the process started, names. Every
+\ setter but BORROW-BODY! copies its span before it returns.
 \
 \ A handle under HTTPS-DIRECT! speaks HTTPS alone, follows no redirect, takes
 \ no proxy, whatever the environment names, and no pooled connection, and
@@ -445,8 +445,8 @@ FUNCTION: MULTI-WAITFDS curl_multi_waitfds ( n n n ^u8 -- i32 ) ;FUNCTION
 CAST: >BYTES ( n -- ^u8 )
 
 
-\ A URL or a header line can carry a credential, so every text copy and request
-\ list this file frees is zeroed first; libcurl's own buffers are not.
+\ A URL or a header line can carry a credential, so every copy of one and every
+\ request list this file frees is zeroed first; libcurl's own buffers are not.
 : WIPE ( n -- )
    >BYTES {: bytes :}
    bytes ZLEN 0 ?do 0 bytes i + c! loop ;
@@ -560,21 +560,12 @@ CAST: >BYTES ( n -- ^u8 )
    s" no_proxy" GETENV drop dup STR:LEN 0= if drop s" NO_PROXY" GETENV drop then ;
 
 
-: NOPROXY-JOIN ( handle str SPAN:span<u8> -- n ) {: subject:handle env:str buf :}
+: NOPROXY-JOIN ( handle str SPAN:span<u8> -- n ) {: subject:handle list:str buf :}
    LOOPBACK-LIST STR:LEN {: k:n :}
    LOOPBACK-LIST buf SPAN:COPY
    s" ," buf k SPAN:SKIP SPAN:COPY
-   env buf k 1+ SPAN:SKIP SPAN:COPY
-   subject OPT-NOPROXY  buf k 1+ env STR:LEN + SPAN:TAKE SPAN:$  SET-TEXT-RAW ;
-
-
-\ Replaces libcurl's reading of no_proxy, so the environment's list, read here,
-\ is appended; libcurl honours * only as the whole list, so it stands alone.
-: NOPROXY! ( handle -- n ) {: subject:handle :}
-   ENV-NOPROXY {: env:str :}
-   env s" *" STR:= if subject OPT-NOPROXY env SET-TEXT-RAW exit then
-   subject env  LOOPBACK-LIST STR:LEN 1+ env STR:LEN + MEM:BYTES-ALLOC-LEN
-   [: MEM:ALLOCATION>SPAN NOPROXY-JOIN ;] MEM:WITH-BYTES ;
+   list buf k 1+ SPAN:SKIP SPAN:COPY
+   subject OPT-NOPROXY  buf k 1+ list STR:LEN + SPAN:TAKE SPAN:$  SET-TEXT-RAW ;
 
 
 \ One record per CURL*, lasting exactly as long.
@@ -595,7 +586,8 @@ CAST: >BYTES ( n -- ^u8 )
 88 constant S.SENT          \ the list a typed transfer sends, 0 when none
 96 constant S.COOKIES       \ the cookie pairs the last request carried
 104 constant S.SCAN         \ where the scan of the request's header lines is
-112 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
+112 constant S.NOPROXY      \ NO-PROXY!'s list, none for the environment's
+120 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
 256 constant CAUSE-BYTES    \ CURL_ERROR_SIZE
 S.CAUSE CAUSE-BYTES + constant STATE-BYTES
 1 constant VALID-WHOLE
@@ -639,6 +631,8 @@ CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
 : STATE-PUBLIC! ( n n -- ) S.PUBLIC STATE-FIELD LE:U64! ;
 : STATE-TARGET ( n -- ^nullable<VEC:vector<u8>> )
    S.TARGET STATE-FIELD CELL-VIEW TEXT-SLOT ;
+: STATE-NOPROXY ( n -- ^nullable<VEC:vector<u8>> )
+   S.NOPROXY STATE-FIELD CELL-VIEW TEXT-SLOT ;
 : STATE-CONNECTION@ ( n -- n ) S.CONNECTION STATE-FIELD LE:U64@ ;
 : STATE-CONNECTION! ( n n -- ) S.CONNECTION STATE-FIELD LE:U64! ;
 
@@ -691,23 +685,50 @@ CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
    state S.REJECTED STATE-FIELD LE:U64@ 0= if rc exit then
    NOT-PUBLIC-RC ;
 
+: SLOT-DROP ( ^nullable<VEC:vector<u8>> -- ) {: slot:^ :}
+   slot @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE slot ! ;
+
+
 : STATE-DESTROY ( n -- )
    {: state:n :}
    state STATE-CLEAR-HEADERS
    state STATE-HEADERS@ VEC:DELETE
-   state STATE-TARGET @ MATCH nullable
-      none OF ENDOF
-      some OF VEC:DELETE ENDOF
-   ;MATCH
+   state STATE-TARGET SLOT-DROP
+   state STATE-NOPROXY SLOT-DROP
    HEAP:ALLOCATOR state >BYTES ALLOC:FREE ;
+
+
+: TEXT-COPY ( str -- ^VEC:vector<u8> ) {: text:str :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   [: text v VEC:APPEND ;] catch {: code:n :}
+   code 0<> if v VEC:DELETE code throw then
+   v ;
 
 
 \ The browser target an impersonating handle keeps for RESET.
 : TARGET-KEEP ( n str -- ) {: state:n target:str :}
-   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
-   [: target v VEC:APPEND ;] catch {: code:n :}
-   code 0<> if v VEC:DELETE code throw then
-   v NULLABLE:SOME state STATE-TARGET ! ;
+   target TEXT-COPY NULLABLE:SOME state STATE-TARGET ! ;
+
+
+\ The list NO-PROXY! named, else the environment's.
+: NOPROXY$ ( n -- str )
+   STATE-GET STATE-NOPROXY @ MATCH nullable
+      none OF ENV-NOPROXY ENDOF
+      some OF VEC:BYTES ENDOF
+   ;MATCH ;
+
+
+\ Replaces libcurl's reading of no_proxy, so the list NOPROXY$ answers is
+\ appended; libcurl honours * only as the whole list, so it stands alone.
+: NOPROXY! ( handle -- n ) {: subject:handle :}
+   subject HANDLE-CELL NOPROXY$ {: list:str :}
+   list s" *" STR:= if subject OPT-NOPROXY list SET-TEXT-RAW exit then
+   subject list  LOOPBACK-LIST STR:LEN 1+ list STR:LEN + MEM:BYTES-ALLOC-LEN
+   [: MEM:ALLOCATION>SPAN NOPROXY-JOIN ;] MEM:WITH-BYTES ;
 
 
 \ A zeroed record whose capture lives over HEAP:WIPING, since a header can
@@ -1229,6 +1250,17 @@ public
 : PROXY! ( handle str -- status )
    {: subject:handle text:str :}
    subject OPT-PROXY text SET-TEXT ;
+
+
+\ The hosts no proxy carries the handle's requests to, in CURLOPT_NOPROXY's
+\ form, in place of no_proxy and NO_PROXY until RESET; loopback stays on the
+\ list, and an empty text names no other host.
+: NO-PROXY! ( handle str -- status ) {: subject:handle list:str :}
+   subject HANDLE-CELL STATE-GET {: state:n :}
+   list TEXT-COPY {: v:^ :}
+   state STATE-NOPROXY SLOT-DROP
+   v NULLABLE:SOME state STATE-NOPROXY !
+   subject NOPROXY! CODE>STATUS ;
 
 
 \ Set again, the new name replaces the one before, as a HEADER+ line cannot be;
@@ -2970,6 +3002,7 @@ public
    easy STATE-GET {: state:n :}
    easy EASY-RESET
    0 state STATE-PUBLIC!
+   state STATE-NOPROXY SLOT-DROP
    state STATE-CLEAR-HEADERS
    state STATE-CLEAR-RESPONSE
    easy state STATE-ATTACH dup CURLE-OK <> if
