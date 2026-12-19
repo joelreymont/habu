@@ -139,6 +139,34 @@ their library files name, which Habu does not ship, from the program's
 directory or PATH; the curl test opens the pinned `libcurl-x64.dll` above,
 beside hb.exe; the SQLite test opens winsqlite3.dll from System32.
 
+## Bundle directory
+
+A program that declares a library as `LIBRARY $ORIGIN/<file>` opens that file
+from its own directory, on every target, and from nowhere else
+(src/lib/ffi-abi.f, ORIGIN$). `<file>` is a bare file name: LIBRARY rejects
+one that is empty or holds `/` or `\` with E-FFI-SYNTAX. hb-build copies
+each such file beside the program it writes, from the bundle directory
+`--bundle DIR`, by default `$HOME/.local/opt/habu-bundle`, laid out by
+target:
+
+```text
+<bundle>/<target>/<file>
+```
+
+`<target>` is the name `--target` takes: `linux-aarch64`, `linux-x86-64`,
+`macos-aarch64` or `windows-x86-64`. The copy is read through any symbolic
+link, so an output directory holds its own files. A build of a program that
+declares an `$ORIGIN/` library needs the bundle's file for its target and
+fails, naming the path, when it is missing; a build of a program that declares
+none never reads the directory.
+
+Each file is a pinned library's build, made by that library's recipe and
+checked against its digest before it goes in:
+
+| File | Target | Recipe |
+|---|---|---|
+| `libcurl-x64.dll` | `windows-x86-64` | the curl-for-win build under [Requirements](#requirements), its SHA-256 compared |
+
 ## Convergence check
 
 `tools/chain-run-build.f` builds generation 1 with a host, generation 2 with

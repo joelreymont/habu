@@ -67,6 +67,7 @@ EXPORT SOURCE-ROOT:OPENED
 EXPORT SOURCE-ROOT:CLOSED
 EXPORT SOURCE-ROOT:NESTED-REJECT
 EXPORT CHECK:NO-ACTS
+HB-TARGET-WINDOWS? [if] EXPORT SOURCE-ROOT:EXE-PATH$ [then]
 
 \ AAPCS64's integer argument registers, and both ABIs' float slots.
 FFI-ABI:FBUF-BYTES 1 cells / constant REG-MAX
@@ -499,12 +500,142 @@ HB-TARGET-WINDOWS? [if]
    1 slot LIB-FAILED!
    dlerr reason lib slot LIB-NEXT@ RECURSE ;
 
+\ A LIBRARY path that begins $ORIGIN/ names a file in the running program's
+\ own directory, on every target: the rest of the path is the file's bare
+\ name, neither empty nor holding `/` or `\`, which LIBRARY checks
+\ (CHECK-ORIGIN). The open expands it from the program's own path, never the
+\ loader, so its meaning does not depend on glibc; a file that does not open
+\ there is E-FFI-DLOPEN naming the expanded path, with no search after it.
+\ hb-build places the file beside the program it writes
+\ (tools/hb-build-lib.f), from its bundle directory (docs/bootstrap.md
+\ "Bundle directory"). LIBRARY makes such a library alone, never part of a
+\ chain, so its open needs no walk.
+: ORIGIN$ ( -- str ) s" $ORIGIN/" ;
+
+: ORIGIN? ( str -- bool ) ORIGIN$ STR:STARTS-WITH? ;
+
+\ The file a $ORIGIN/ path names: the path past its prefix.
+: ORIGIN-FILE$ ( str -- str ) {: path:str :}
+   path ORIGIN$ STR:LEN path STR:LEN ORIGIN$ STR:LEN - STR:SLICE ;
+
+\ SELF-PATH ( ^u8 n -- n ) writes the program's path into the n bytes at the
+\ address and answers its length, 0 when there is none or it does not fit;
+\ SELF-CAP is the room it needs.
+HB-TARGET-LINUX? [if]
+: SELF-CAP ( -- n ) PATH-CAP ;
+
+: SELF-PATH ( ^u8 n -- n ) {: buf:^ cap:n :}
+   s\" /proc/self/exe\z" STR:DATA buf cap >span readlink {: u:n :}
+   u 0 < u cap >= or if 0 exit then
+   u ;
+[then]
+
+HB-TARGET-MACOS? [if]
+\ proc_pidpath's PROC_PIDPATHINFO_MAXSIZE: the vnode's full path, which the
+\ kernel's executable_path= string, as execve was given it, may not be.
+4096 constant SELF-CAP
+
+: SELF-PATH ( ^u8 n -- n ) {: buf:^ cap:n :}
+   OWN-HANDLE s\" proc_pidpath\z" STR:DATA DLSYM-RAW {: fn:n :}
+   fn 0= if 0 exit then
+   getpid FFI-BUF !  buf PTR>CELL FFI-BUF CELL + !  cap FFI-BUF 2 cells + !
+   FFI-BUF 3 fn ffi-call-n $FFFFFFFF and {: u:n :}
+   u cap >= if 0 exit then
+   u ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+\ The image's full path, QueryFullProcessImageNameW's, which the boot lays
+\ past envp (src/os/windows-x86-64/boot.f) and EXE-PATH$ reads.
+: SELF-CAP ( -- n ) EXE-PATH$ STR:LEN ;
+
+: SELF-PATH ( ^u8 n -- n ) {: buf:^ cap:n :}
+   EXE-PATH$ {: s:str :}
+   s STR:LEN cap > if 0 exit then
+   s STR:DATA buf s STR:LEN BYTE-COPY
+   s STR:LEN ;
+[then]
+
+\ The length of the n bytes' directory, through its last separator; 0 for none.
+: DIR-LEN ( ^u8 n -- n ) {: buf:^ n:n :}
+   n begin dup 0 > while
+      dup 1- buf + c@ {: c:n :}
+      c 47 = c 92 = HB-TARGET-WINDOWS? and or if exit then
+      1-
+   repeat ;
+
+\ The bytes a $ORIGIN/ path of lib expands in: the program's path, the file
+\ and a 0 byte.
+: ORIGIN-BYTES ( n -- n ) LIB-PATH$ ORIGIN-FILE$ STR:LEN SELF-CAP + 1+ ;
+
+\ lib's file in the program's directory, a 0 byte after it, written at the
+\ address; 0 when the program's path is unknown.
+: EXPAND ( n ^u8 -- n ) {: lib:n buf:^ :}
+   lib LIB-PATH$ ORIGIN-FILE$ {: file:str :}
+   buf SELF-CAP SELF-PATH {: u:n :}
+   buf u DIR-LEN {: d:n :}
+   d 0= if 0 exit then
+   file STR:DATA buf d + file STR:LEN BYTE-COPY
+   0 buf d + file STR:LEN + c!
+   d file STR:LEN + ;
+
+: ORIGIN-NOTE$ ( -- str ) s\" \n  = note: '" ;
+
+: ORIGIN-MID$ ( -- str ) s" ' names a file in the program's own directory" ;
+
+: ORIGIN-HELP$ ( -- str )
+   s\" place the file beside the program; hb-build places it from its bundle directory (docs/bootstrap.md \"Bundle directory\")" ;
+
+\ The note carries why, the loader's reason, when it is not 0.
+: ORIGIN-LEN ( n str n -- n ) {: why:n path:str lib:n :}
+   OPEN-HEAD$ STR:LEN path STR:LEN + 1+
+   ORIGIN-NOTE$ STR:LEN + lib LIB-PATH$ STR:LEN + ORIGIN-MID$ STR:LEN +
+   why 0 <> if s" : " STR:LEN + why REASON-LEN + then
+   ORIGIN-HELP$ STR:LEN HELP-LEN + ;
+
+: ORIGIN-BODY ( n str n ^u8 NUM:alloc-byte-len -- )
+   {: why:n path:str lib:n line:^ extent:NUM:alloc-byte-len :}
+   line 0 OPEN-HEAD$ PUT path PUT s" '" PUT
+   ORIGIN-NOTE$ PUT lib LIB-PATH$ PUT ORIGIN-MID$ PUT nip {: at:n :}
+   why 0 <> if line at s" : " PUT why REASON-PUT else at then {: end:n :}
+   line end ORIGIN-HELP$ HELP-PUT ERROR-TEXT:TYPE ;
+
+\ The record of lib's failed open of path, the expanded path or, when the
+\ program's path is unknown, lib's own.
+: ORIGIN-REPORT ( n str n -- )
+   {: why:n path:str lib:n :}
+   why path lib  why path lib ORIGIN-LEN MEM:BYTES-ALLOC-LEN
+   [: ORIGIN-BODY ;] MEM:WITH-BYTES ;
+
+: ORIGIN-OPEN ( n n ^u8 NUM:alloc-byte-len -- n )
+   {: dlerr:n lib:n buf:^ extent:NUM:alloc-byte-len :}
+   lib 1- {: slot:n :}
+   lib buf EXPAND {: u:n :}
+   u 0= if
+      1 slot LIB-FAILED!  0 lib LIB-PATH$ lib ORIGIN-REPORT  E-FFI-DLOPEN throw
+   then
+   buf FFI-RTLD-NOW dlerr OPEN-RAW {: handle:n why:n :}
+   handle 0 <> if handle slot LIB-HANDLE! handle exit then
+   1 slot LIB-FAILED!
+   why buf u >str lib ORIGIN-REPORT
+   E-FFI-DLOPEN throw ;
+
+\ lib's handle; a failed library throws again without the loader.
+: ORIGIN-RESOLVE ( n n -- n )
+   {: dlerr:n lib:n :}
+   lib 1- {: slot:n :}
+   slot LIB-HANDLE@ dup 0 <> if exit then
+   drop
+   slot LIB-FAILED? if E-FFI-DLOPEN throw then
+   dlerr lib  lib ORIGIN-BYTES MEM:BYTES-ALLOC-LEN [: ORIGIN-OPEN ;] MEM:WITH-BYTES ;
+
 \ The handle for lib and the library that holds it. dlerr is the loader's
 \ reason function's address, or 0 while that function itself resolves. A walk
 \ that opened nothing reports only when it failed an open of its own.
 : LIB-RESOLVE ( n n -- n n )
    {: dlerr:n lib:n :}
    lib 0= if OWN-HANDLE 0 exit then
+   lib LIB-PATH$ ORIGIN? if dlerr lib ORIGIN-RESOLVE lib exit then
    dlerr 0 0 lib OPEN-WALK {: tried:n handle:n why:n :}
    handle 0 <> if handle tried exit then
    tried 0 <> if why tried lib OPEN-REPORT then
@@ -683,6 +814,15 @@ public
    handle ;
 
 : DLSYM ( n ^u8 -- n ) DLSYM-RAW ;
+
+\ The file each LIBRARY $ORIGIN/<file> of this image names, given to xt in
+\ the order declared; hb-build runs it in the build and places each file
+\ beside the program it writes.
+: EACH-ORIGIN ( [ str -- ] -- ) {: xt :}
+   LIB-N @ 0 ?do
+      i 1+ LIB-PATH$ {: path:str :}
+      path ORIGIN? if path ORIGIN-FILE$ xt execute then
+   loop ;
 
 \ The shared C thunk every callback stub branches to: an immutable code address,
 \ never a Habu xt.
@@ -928,12 +1068,15 @@ ERRNO-SET-FN-CELL !
 \ comma-separated list of versions, renders the spelling this target
 \ loads for each, and the first call opens them in the order written until one
 \ opens.
-\ LIBRARY takes one literal, an absolute path or an unversioned name, and
-\ rejects one spelled in another target's convention. THE SELECTION BELONGS TO
-\ THE SCOPE THAT STATES IT: the package section or global scope the declarations
-\ land in. There is no default: a declaration with no selection in its own scope
-\ is E-FFI-LIBRARY, so a file cannot inherit a library an earlier file selected
-\ and resolve its symbols through that handle's dependency tree.
+\ LIBRARY takes one literal, an absolute path, an unversioned name or
+\ $ORIGIN/<file>, a file in the running program's own directory (ORIGIN$),
+\ whose <file> is a bare name, neither empty nor holding `/` or `\`
+\ (E-FFI-SYNTAX), and rejects one spelled in another target's convention.
+\ THE SELECTION BELONGS TO THE SCOPE THAT STATES IT: the package section or
+\ global scope the declarations land in. There is no default: a declaration
+\ with no selection in its own scope is E-FFI-LIBRARY, so a file cannot inherit
+\ a library an earlier file selected and resolve its symbols through that
+\ handle's dependency tree.
 \
 \ The result is the call's, at the C prototype's width: `n` (or a widening
 \ token) for a cell-wide integer (`size_t`, `ssize_t`, `off_t`, an address kept
@@ -1840,6 +1983,23 @@ private
 : CHECK-SPELLING ( str -- ) {: path:str :}
    path FOREIGN-SPELLING? if path SPELLING-REJECT then ;
 
+\ A $ORIGIN/ path's file is a bare name: not empty, and holding no separator
+\ of any target, so it names a file in the program's own directory.
+: BARE-FILE? ( str -- bool ) {: file:str :}
+   file STR:LEN 0 >
+   file s" /" STR:CONTAINS? 0= and
+   file s" \" STR:CONTAINS? 0= and ;
+
+: CHECK-ORIGIN ( str -- ) {: path:str :}
+   path ORIGIN-FILE$ BARE-FILE? if exit then
+   SYNTAX-OPEN  s" library '" REJECTION:EMIT-STR  path REJECTION:EMIT-STR
+   s" ': the file after $ORIGIN/ must be a bare name in the program's directory"
+   REJECTION:EMIT-STR
+   path SRCLOC:TOKEN$ >str REJECTION:KEPT REJECTION:AT
+   s" not a bare file name" REJECTION:EMIT-STR
+   s" write $ORIGIN/ then the file's name alone, with no directory, and place the file beside the program"
+   HELP-END ;
+
 \ A path stands where `LIBRARY` read it. One the source does not hold, which a
 \ caller passed, stands at the token being run, and its bytes are not read.
 : CHECK-PATH ( str -- ) {: path:str :}
@@ -1857,6 +2017,7 @@ private
       s" name the library by its file name, which the loader searches for"
       HELP-END
    then
+   path ORIGIN? if path CHECK-ORIGIN then
    path CHECK-SPELLING ;
 
 : SLOT ( n -- n )

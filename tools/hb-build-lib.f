@@ -37,6 +37,10 @@ create HBB-OUT-PATH PATH-CAP allot
 create HBB-MAP-SRC PATH-CAP allot
 create HBB-MAP-DST PATH-CAP allot
 create HBB-GOT-PATH PATH-CAP allot
+create HBB-BUNDLE-PATH PATH-CAP allot
+create HBB-LIB-DIR PATH-CAP allot
+create HBB-LIB-SRC PATH-CAP allot
+create HBB-LIB-DST PATH-CAP allot
 create HBB-LF-BUF 1 allot
 HBB-LF HBB-LF-BUF c!
 
@@ -45,6 +49,9 @@ variable HBB-OUT-U
 variable HBB-MAP-SRC-U
 variable HBB-MAP-DST-U
 variable HBB-GOT-U
+variable HBB-BUNDLE-U                   \ 0 until --bundle or HBB-BUNDLE$ fills it
+variable HBB-LIB-SRC-U
+variable HBB-LIB-DST-U
 variable HBB-I
 variable HBB-REPL
 variable HBB-ENGINE
@@ -144,6 +151,7 @@ variable HBB-ELAPSED-NS
    0 HBB-SIZE-REPORT !
    0 HBB-NAMES !
    false HBB-READ-BACK !
+   0 HBB-BUNDLE-U !
    RTARGET:HOST-TARGET HBB-TARGET ! ;
 
 : HBB-INC-I ( -- )
@@ -166,6 +174,15 @@ variable HBB-ELAPSED-NS
    arg RTARGET:RESOLVE HBB-TARGET !
    HBB-INC-I ;
 
+: HBB-BUNDLE-OPTION ( -- )
+   HBB-INC-I
+   HBB-I @ SCRIPT-ARGC >= if HBB-USAGE then
+   HBB-I @ HBB-ARG$ {: arg:str :}
+   arg STR:LEN 0= if s" hb-build: empty bundle path" EXIT-STATUS:USAGE die then
+   arg STR:LEN PATH-CAP > if s" hb-build: bundle path too long" EXIT-STATUS:USAGE die then
+   arg HBB-BUNDLE-PATH HBB-BUNDLE-U HBB-COPY-PATH!
+   HBB-INC-I ;
+
 : HBB-PARSE-OPTION? ( -- bool )
    HBB-I @ SCRIPT-ARGC >= if false exit then
    HBB-I @ s" --repl" HBB-ARG= if -1 HBB-REPL ! HBB-INC-I true exit then
@@ -176,6 +193,7 @@ variable HBB-ELAPSED-NS
    HBB-I @ s" --names" HBB-ARG= if -1 HBB-NAMES ! HBB-INC-I true exit then
    HBB-I @ s" --read-back-facts" HBB-ARG= if true HBB-READ-BACK ! HBB-INC-I true exit then
    HBB-I @ s" --target" HBB-ARG= if HBB-TARGET-OPTION true exit then
+   HBB-I @ s" --bundle" HBB-ARG= if HBB-BUNDLE-OPTION true exit then
    HBB-I @ HBB-ARG$ s" --" STR:= if HBB-INC-I false exit then
    HBB-ENGINE @ if HBB-I @ s" -o" HBB-ARG= if false exit then then
    HBB-I @ HBB-ARG$ s" -" STR:STARTS-WITH? if HBB-USAGE then
@@ -350,6 +368,67 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    HBB-REPLACE-ERROR
    HBB-OUT$ [: HBB-INSTALL-FILL ;] HBB-REPLACE ;
 
+\ dir/name in buf; a path past PATH-CAP ends the build.
+: HBB-JOIN ( str str ^u8 -- str ) {: dir:str name:str buf:^ :}
+   dir STR:LEN 1 + name STR:LEN + PATH-CAP > if
+      s" hb-build: bundle path too long" EXIT-STATUS:USAGE die
+   then
+   buf dir name buf FS:JOIN-PATH >str ;
+
+\ --bundle's directory, else $HOME/.local/opt/habu-bundle (docs/bootstrap.md
+\ "Bundle directory").
+: HBB-BUNDLE$ ( -- str )
+   HBB-BUNDLE-U @ 0= if
+      s" HOME" ENV-INPUT:CURRENT$ drop {: home:str :}
+      home STR:LEN 0= if
+         s" hb-build: HOME is not set; name the bundle directory with --bundle"
+         EXIT-STATUS:USAGE die
+      then
+      home s" .local/opt/habu-bundle" HBB-LIB-DIR HBB-JOIN
+      HBB-BUNDLE-PATH HBB-BUNDLE-U HBB-COPY-PATH!
+   then
+   HBB-BUNDLE-PATH HBB-BUNDLE-U @ >str ;
+
+: HBB-LIB-SRC$ ( -- str ) HBB-LIB-SRC HBB-LIB-SRC-U @ >str ;
+: HBB-LIB-DST$ ( -- str ) HBB-LIB-DST HBB-LIB-DST-U @ >str ;
+
+\ The bundle's file for the build's target, <bundle>/<target>/<file>, in
+\ HBB-LIB-SRC.
+: HBB-BUNDLED$ ( str -- str ) {: file:str :}
+   HBB-BUNDLE$ HBB-TARGET @ RTARGET:PROFILE@ RTARGET:PLATFORM-NAME
+   HBB-LIB-DIR HBB-JOIN
+   file HBB-LIB-SRC HBB-JOIN dup STR:LEN HBB-LIB-SRC-U ! ;
+
+\ A file the bundle lacks fails the build before -o changes.
+: HBB-BUNDLED? ( str -- )
+   HBB-BUNDLED$ {: path:str :}
+   path FS:FILE? if exit then
+   s" hb-build: no bundle file " HBB-WERR  path HBB-WERR
+   s\" ; docs/bootstrap.md \"Bundle directory\" says what fills it" HBB-WERR
+   HBB-WERR-LF
+   HBB-CLEANUP
+   EXIT-STATUS:NOINPUT HBB-EXIT ;
+
+: HBB-LIB-FILL ( str -- ) HBB-LIB-SRC$ swap FS:COPY-FILE-STREAM ;
+
+: HBB-SAME-LIB ( -- )
+   HBB-LIB-SRC$ HBB-LIB-DST$ [: STR:= ;] HBB-SAME-FILE? HBB-SAME-OUT ! ;
+
+\ True when the file beside -o already holds the bundle's bytes.
+: HBB-SAME-LIB? ( -- bool )
+   false HBB-SAME-OUT !
+   ['] HBB-SAME-LIB catch {: rc:n :}
+   HBB-BUFS-DELETE
+   rc 0= HBB-SAME-OUT @ and ;
+
+\ The bundle's file, read through any link, so -o's directory holds its own
+\ copy; replaced only when its bytes differ.
+: HBB-PLACE ( str -- ) {: file:str :}
+   file HBB-BUNDLED$ drop
+   HBB-OUT-DIR$ file HBB-LIB-DST HBB-JOIN STR:LEN HBB-LIB-DST-U !
+   HBB-SAME-LIB? if exit then
+   HBB-LIB-DST$ [: HBB-LIB-FILL ;] HBB-REPLACE ;
+
 : HBB-SUCCESS ( -- )
    s" hb-build OK: " type
    HBB-OUT$ type
@@ -472,7 +551,9 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    REJECTION:SENT {: sent:n :}
    ['] HBB-LINK catch {: rc:n :}
    rc 0<> if rc  REJECTION:SENT sent <>  HBB-LINK-FAILED then
+   ['] HBB-BUNDLED? HB-BUILD-CORE:EACH-ORIGIN
    HBB-INSTALL-OUT
+   ['] HBB-PLACE HB-BUILD-CORE:EACH-ORIGIN
    HBB-FINISH ;
 
 : HBB-PREPARE-OUT-CLI ( -- )

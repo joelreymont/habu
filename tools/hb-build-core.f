@@ -24,6 +24,9 @@
 \ the tree and outside the end file's directory, each once, by its path under
 \ the tree, in the builds' log order, so a built and an adopted kernel give one
 \ list.
+\ Before it writes, a build reads the files its image's LIBRARY $ORIGIN/<file>
+\ declarations name from the image's library table (EACH-ORIGIN), which
+\ hb-build places beside the program.
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -74,6 +77,7 @@ TYPED-VARIABLE TARGET RTARGET:resolved-target
 DYNAMIC-BUFFER TEXT u8                  \ the end file's text until it is written
 variable TEXT-U
 TYPED-VARIABLE RECORD-CELL nullable<VEC:vector<u8>>   \ an inputs file's bytes while KERNEL-WRITE or ADOPT? holds them
+TYPED-VARIABLE ORIGIN-CELL nullable<VEC:vector<u8>>   \ the files the last image's $ORIGIN libraries name, each before a 0 byte
 
 \ The vector c holds, made when it holds none.
 : CELL-VEC ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
@@ -606,8 +610,49 @@ create SOURCES-HEX 64 allot
    s" fix the renderer or the facts parser so each listed word has a text that reads back as its effect" REJECTION:EMIT-STR
    EXIT-STATUS:INTERNAL REJECTION:STOP ;
 
+\ The start of the tree's public word PKG:NAME, which the open build compiled.
+: TREE-WORD ( str str -- n )
+   {: p:str w:str :}
+   p BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF ENDOF
+      some OF
+         w swap XREF-PKG-PUBLIC CHECKER-RESOLVE:WL-PROBE MATCH nullable
+            none OF ENDOF
+            some OF XREF-START exit ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH
+   s" E-TREE-WORD" REJECTION:OPEN
+   s" the tree defines no public `" REJECTION:EMIT-STR  p REJECTION:EMIT-STR  s" :" REJECTION:EMIT-STR
+   w REJECTION:EMIT-STR  s" `, which this hb's build runs" REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" build this tree with an hb built from its own revision" REJECTION:EMIT-STR
+   EXIT-STATUS:DATAERR REJECTION:STOP ;
+
+\ A file name holds no 0 byte: FFI keeps each library path as a C string.
+: ORIGIN+ ( str -- )
+   ORIGIN-CELL CELL-VEC {: v:^ :}
+   v VEC:APPEND  s\" \z" v VEC:APPEND ;
+
+\ The tree's FFI:EACH-ORIGIN, which the open build compiled.
+CAST: >EACH-ORIGIN ( n -- [ [ str -- ] -- ] )
+
+\ The files the image's LIBRARY $ORIGIN/<file> declarations name, read from
+\ the image's own library table; a Wasm image loads no FFI.
+: ORIGINS ( -- )
+   ORIGIN-CELL CELL-DELETE  ORIGIN-CELL CELL-VEC drop
+   WASM? if exit then
+   ['] ORIGIN+ s" FFI" s" EACH-ORIGIN" TREE-WORD >EACH-ORIGIN execute ;
+
+\ The file at offset at given to xt, and the offset past its 0 byte.
+: ORIGIN-STEP ( n [ str -- ] -- n ) {: at:n xt :}
+   ORIGIN-CELL CELL-VEC VEC:BYTES STR:DATA at + dup ZLEN >str {: f:str :}
+   f xt execute
+   at f STR:LEN + 1+ ;
+
 \ The link writes the primitives' facts texts last, so READ-BACK follows it.
 : WRITE-OUT ( -- )
+   ORIGINS
    OUT$ LINKER:WRITE
    READ-BACK ;
 
@@ -715,25 +760,6 @@ create SOURCES-HEX 64 allot
    ENTRY-CLOSE
    s" src/habu/app-end.f" INCLUDE-FILE
    WRITE-OUT ;
-
-\ The start of the tree's public word PKG:NAME, which the open build compiled.
-: TREE-WORD ( str str -- n )
-   {: p:str w:str :}
-   p BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
-      none OF ENDOF
-      some OF
-         w swap XREF-PKG-PUBLIC CHECKER-RESOLVE:WL-PROBE MATCH nullable
-            none OF ENDOF
-            some OF XREF-START exit ENDOF
-         ;MATCH
-      ENDOF
-   ;MATCH
-   s" E-TREE-WORD" REJECTION:OPEN
-   s" the tree defines no public `" REJECTION:EMIT-STR  p REJECTION:EMIT-STR  s" :" REJECTION:EMIT-STR
-   w REJECTION:EMIT-STR  s" `, which this hb's build runs" REJECTION:EMIT-STR
-   REJECTION:HELP
-   s" build this tree with an hb built from its own revision" REJECTION:EMIT-STR
-   EXIT-STATUS:DATAERR REJECTION:STOP ;
 
 \ The tree's KERNEL-OBJECT:WRITE, which the kernel build compiled.
 CAST: >WRITER ( n -- [ bool [ str -- ] -- ] )
@@ -915,6 +941,11 @@ public
 \ kernel build of this tree may replace it with a log that holds as well, read
 \ from the tree's root.
 : KERNEL-INPUTS$ ( -- str ) INPUTS-PATH INPUTS-U @ >str ;
+
+\ Each file a LIBRARY $ORIGIN/<file> of the last build's image names, given to
+\ xt in the order declared; none for a build that wrote no image.
+: EACH-ORIGIN ( [ str -- ] -- ) {: xt :}
+   0 begin dup ORIGIN-CELL CELL-VEC VEC:COUNT < while xt ORIGIN-STEP repeat drop ;
 
 \ Where a build that ended was: loading answers its file; opening "the <mode>
 \ build's open"; between "the <mode> build outside its files"; idle empty.

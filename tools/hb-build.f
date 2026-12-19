@@ -1,6 +1,6 @@
 \ hb-build.f - the native build command (tools/hb-build-lib.f).
 \   bin/hb --load tools/hb-build.f -- [--engine | --repl | --json-errors]
-\     [--target name] [--names] [--size-report] [--report-json]
+\     [--target name] [--bundle dir] [--names] [--size-report] [--report-json]
 \     [--read-back-facts] [source.f] -o out
 \ This tree's hb under --engine, a stripped program, or under --repl hb with the
 \ source's files, linked in this process (tools/hb-build-core.f). The source
@@ -8,6 +8,10 @@
 \ hb runs before its REPL; top-level code runs once, at build time.
 \ --target names the build's target, a name RTARGET:PLATFORM? takes whose code
 \ the linker places; the host's by default.
+\ --bundle names the bundle directory, $HOME/.local/opt/habu-bundle by default:
+\ for each LIBRARY $ORIGIN/<file> the image declares, the build copies
+\ <dir>/<target>/<file>, read through any link, beside -o, and fails naming
+\ that path when it is missing (docs/bootstrap.md "Bundle directory").
 \ --names gives a Wasm module a name section naming each word's function.
 \ --read-back-facts, after the link, reads every facts text back against the
 \ effect it says and fails the build, listing each, if one reads back as another.

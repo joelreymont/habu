@@ -111,6 +111,29 @@ FUNCTION: FFI-T-LABS labs ( n -- n ) ;FUNCTION
    DECL-DIAG:HAS? TTRUE
    DECL-DIAG:OFF ;
 
+\ A $ORIGIN/ path whose file is not a bare name prints its record.
+: FFI-T-NOT-BARE ( str str -- ) {: src:str head:str :}
+   DECL-DIAG:PROSE
+   src TEST-EVAL:RC 70 T=
+   head DECL-DIAG:HAS? TTRUE
+   s" = help: write $ORIGIN/ then the file's name alone, with no directory"
+   DECL-DIAG:HAS? TTRUE
+   DECL-DIAG:OFF ;
+
+: FFI-T-ORIGIN-BARE ( -- )
+   s" LIBRARY $ORIGIN/ with no file prints its record" T-LABEL
+   s" LIBRARY $ORIGIN/"
+   s" error[E-FFI-SYNTAX]: library '$ORIGIN/': the file after $ORIGIN/ must be a bare name in the program's directory"
+   FFI-T-NOT-BARE
+   s" LIBRARY $ORIGIN/ with a directory prints its record" T-LABEL
+   s" LIBRARY $ORIGIN/a/b"
+   s" error[E-FFI-SYNTAX]: library '$ORIGIN/a/b': the file after $ORIGIN/ must be a bare name in the program's directory"
+   FFI-T-NOT-BARE
+   s" LIBRARY $ORIGIN/ with a backslash prints its record" T-LABEL
+   s" LIBRARY $ORIGIN/a\b"
+   s" error[E-FFI-SYNTAX]: library '$ORIGIN/a\b': the file after $ORIGIN/ must be a bare name in the program's directory"
+   FFI-T-NOT-BARE ;
+
 \ A library name spelled in another target's convention.
 : FFI-T-FOREIGN$ ( -- str )
    HB-TARGET-MACOS? if s" LIBRARY libx.so.5" exit then
@@ -185,6 +208,115 @@ create FFI-T-NONE 1 allot
    err s" 3 | FUNCTION: BAD-CALL getpid ( fd -- n )" STR:CONTAINS? TTRUE
    FS:CLEANUP-RUN ;
 
+\ A LIBRARY $ORIGIN/ library: hb-build places the bundle's file, read through
+\ its links, beside the program, which opens it from there and calls it; a
+\ bundle without the file fails the build naming the file's path, and the
+\ placed file deleted, the call is E-FFI-DLOPEN naming the expanded path. The
+\ bundle's file links to Debian's multiarch libz.so.1, itself a link.
+HB-TARGET-LINUX? [if]
+VERSIONED-LIBRARY z 1
+FUNCTION: FFI-T-ZVER zlibVersion ( -- ^u8 ) ;FUNCTION
+
+create FFI-T-PLACED PATH-CAP allot
+create FFI-T-BUNDLE PATH-CAP allot
+create FFI-T-TDIR PATH-CAP allot
+create FFI-T-LINK PATH-CAP allot
+
+: FFI-T-PLATFORM$ ( -- str )
+   HB-TARGET-ARM64? if s" linux-aarch64" exit then
+   s" linux-x86-64" ;
+
+: FFI-T-ZLIB$ ( -- str )
+   HB-TARGET-ARM64? if s" /lib/aarch64-linux-gnu/libz.so.1" exit then
+   s" /lib/x86_64-linux-gnu/libz.so.1" ;
+
+: FFI-T-D$ ( -- str ) FFI-T-DIR FFI-T-DIR-U @ >str ;
+
+: FFI-T-JOIN$ ( str str ^u8 -- str ) {: dir:str name:str buf:^ :}
+   buf dir name buf FS:JOIN-PATH >str ;
+
+: FFI-T-OSRC$ ( -- str ) FFI-T-D$ s" z.f" FFI-T-SRC FFI-T-JOIN$ ;
+: FFI-T-OBIN$ ( -- str ) FFI-T-D$ s" out/z" FFI-T-BIN FFI-T-JOIN$ ;
+: FFI-T-PLACED$ ( -- str ) FFI-T-D$ s" out/libz.so.1" FFI-T-PLACED FFI-T-JOIN$ ;
+: FFI-T-BUNDLE$ ( -- str ) FFI-T-D$ s" bundle" FFI-T-BUNDLE FFI-T-JOIN$ ;
+: FFI-T-TDIR$ ( -- str ) FFI-T-BUNDLE$ FFI-T-PLATFORM$ FFI-T-TDIR FFI-T-JOIN$ ;
+: FFI-T-LINK$ ( -- str ) FFI-T-TDIR$ s" libz.so.1" FFI-T-LINK FFI-T-JOIN$ ;
+
+: FFI-T-ORIGIN-SRC$ ( -- str )
+   S\" require src/lib/ffi-abi.f\nLIBRARY $ORIGIN/libz.so.1\nFUNCTION: Z-VERSION zlibVersion ( -- ^u8 ) ;FUNCTION\n: MAIN ( -- ) Z-VERSION dup ZLEN >str type ;\n" ;
+
+: FFI-T-SPAWN ( str -- len len PROCESS:ending ) {: exe:str :}
+   exe FFI-T-NONE 0 >str
+   FFI-T-COUT FFI-T-CAP >LEN  FFI-T-CERR FFI-T-CAP >LEN  TIME:FOREVER
+   RUN-ARGV-ENV-STDIN-CAPTURE-OUTCOME ;
+
+\ hb-build of the program with the bundle.
+: FFI-T-ORIGIN-BUILD ( str -- len len PROCESS:ending ) {: bundle:str :}
+   PROC-ARGV-ENV-RESET  PROC-ENV-INHERIT-MISSING
+   s" --load" PROC-ARGV+  s" tools/hb-build.f" PROC-ARGV+  s" --" PROC-ARGV+
+   s" --bundle" PROC-ARGV+  bundle PROC-ARGV+
+   FFI-T-OSRC$ PROC-ARGV+  s" -o" PROC-ARGV+  FFI-T-OBIN$ PROC-ARGV+
+   ENGINE-CANDIDATE:PATH$ FFI-T-SPAWN ;
+
+: FFI-T-ORIGIN-RUN ( -- len len PROCESS:ending )
+   PROC-ARGV-ENV-RESET  PROC-ENV-INHERIT-MISSING
+   FFI-T-OBIN$ FFI-T-SPAWN ;
+
+\ The run's stdout and stderr, checked to end with rc.
+: FFI-T-ENDED ( len len PROCESS:ending n -- str str ) {: outu:len erru:len oc want:n :}
+   FFI-T-COUT outu LEN>N >str {: out:str :}
+   FFI-T-CERR erru LEN>N >str {: err:str :}
+   FFI-T-OSRC$ out err oc want T-ENDING-EXITED=
+   out err ;
+
+\ Its own build: the bundle's check runs before -o is written.
+: FFI-T-ORIGIN-MISSING ( -- )
+   s" a bundle without the file fails the build, naming the file's path" T-LABEL
+   FFI-T-D$ FFI-T-ORIGIN-BUILD 66 FFI-T-ENDED nip {: err:str :}
+   SB-RESET  s" hb-build: no bundle file " SB-APPEND  FFI-T-D$ SB-APPEND
+   s" /" SB-APPEND  FFI-T-PLATFORM$ SB-APPEND  s" /libz.so.1" SB-APPEND
+   err SB$ STR:CONTAINS? TTRUE
+   FFI-T-OBIN$ FS:FILE? TFALSE ;
+
+: FFI-T-ORIGIN-PLACED ( -- )
+   s" hb-build places the bundle's file beside the program, links read through" T-LABEL
+   FFI-T-BUNDLE$ FFI-T-ORIGIN-BUILD 0 FFI-T-ENDED 2drop
+   FFI-T-PLACED$ FS:FILE? TTRUE
+   FFI-T-PLACED$ FS:SYMLINK? TFALSE
+   s" the program opens the placed file and calls it" T-LABEL
+   FFI-T-ORIGIN-RUN 0 FFI-T-ENDED drop {: out:str :}
+   out FFI-T-ZVER dup ZLEN >str STR:= TTRUE ;
+
+\ E-FFI-DLOPEN's status.
+: FFI-T-ORIGIN-GONE ( -- )
+   s" the placed file deleted, the call names its expanded path" T-LABEL
+   FFI-T-PLACED$ FS:REMOVE-FILE
+   FFI-T-ORIGIN-RUN 85 FFI-T-ENDED nip {: err:str :}
+   SB-RESET  s" error[E-FFI-DLOPEN]: cannot open library '" SB-APPEND
+   FFI-T-PLACED$ SB-APPEND  s" '" SB-APPEND
+   err SB$ STR:CONTAINS? TTRUE ;
+
+: FFI-T-ORIGIN ( -- )
+   FS:CLEANUP-RESET
+   s" habu-ffi-origin" FS:MKTEMP-DIR {: made:str :}
+   made STR:DATA FFI-T-DIR made STR:LEN BYTE-COPY  made STR:LEN FFI-T-DIR-U !
+   FFI-T-D$ FS:CLEANUP-TREE+
+   FFI-T-OSRC$ FFI-T-ORIGIN-SRC$ FS:WRITE-ALL
+   FFI-T-D$ s" out" FFI-T-BIN FFI-T-JOIN$ FS:MAKE-DIR
+   FFI-T-TDIR$ FS:MAKE-DIRS
+   FFI-T-ZLIB$ FFI-T-LINK$ FS:MAKE-SYMLINK
+   FFI-T-ORIGIN-MISSING
+   FFI-T-ORIGIN-PLACED
+   FFI-T-ORIGIN-GONE
+   FS:CLEANUP-RUN ;
+[then]
+
+HB-TARGET-LINUX? 0= [if]
+\ macOS keeps libz in the dyld cache, no file a bundle can hold; Windows'
+\ case is src/lib/ffi-origin-win-test.f, a program run by hand.
+: FFI-T-ORIGIN ( -- ) ;
+[then]
+
 \ src/lib/ffi-test.f calls C functions that write the sret x8 and stack-slot
 \ outputs, and names the shapes no C function witnesses.
 
@@ -195,8 +327,10 @@ create FFI-T-NONE 1 allot
    FFI-T-SHADOW
    FFI-T-NO-DASHES
    FFI-T-NO-PATH
+   FFI-T-ORIGIN-BARE
    FFI-T-FOREIGN
    FFI-T-CROSS
+   FFI-T-ORIGIN
    T-REPORT ;
 
 FFI-ABI-RUN
