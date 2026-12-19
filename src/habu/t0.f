@@ -1494,16 +1494,22 @@ variable PENDING
 \ unit, which enters its body, unit 1: a colon definition with no `does>`, not
 \ TRUSTED:, whose effect has fixed cells over one row tail, not ( -- ). The test
 \ is the same on every target, so a cross build's two walks emit the same units.
-\ A call to a word's body passes the top c cells in vregs 0 to c-1, the deepest
-\ in vreg 0, and the body gives its results back the same way: the layout of
-\ pass value v's c cells (NDICT:PASS-VALUE), in the slot past the open
-\ structures.
+\ A call to a word's body passes the top c cells, the deepest first, cell j in
+\ integer vreg j or, when the pass value (NDICT:PASS-VALUE) marks it a float,
+\ in float vreg EMIT-IREGS + j; the body gives its results back the same way.
+\ Caller and callee read the marks from the callee's record, so they agree.
+\ The layout of pass value v's cells, in the slot past the open structures.
 : PASS-LAY ( n -- n ) {: v:n :}
-   v NDICT:PASS-CELLS {: c:n :}
+   v NDICT:PASS-SPLIT {: c:n mask:n :}
    CS-N @ {: s:n :}
    s LAY-ROOM
    c s CS-LAY-N !
-   c 0 ?do i s i LAY! loop
+   s EMIT-VREGS * {: at:n :}
+   \ The common case's short path: no float cell.
+   mask 0= if  c 0 ?do  i  at i + CS-LAY !  loop  s exit  then
+   c 0 ?do
+      i  mask i rshift 1 and 0<> if EMIT-IREGS + then  at i + CS-LAY !
+   loop
    s ;
 
 \ The virtual stack moved into the layout of pass value v, the rest sunk; for
@@ -2604,7 +2610,7 @@ EXPORT CHECKER-TAPE:K-OPERAND
 \ share start-up objects.
 \ Whether a call to `to` giving back the results of pass value out is a tail
 \ branch, last when nothing follows it on its path: the unit gives back the
-\ same pass value.
+\ same pass value, so each result is in the register its caller reads.
 : TAIL? ( n n bool -- bool ) {: to:n out:n last:bool :}
    last to NPUB:IN-REGION? and REC-NEXT @ 0= and  out UNIT-M @ = and ;
 
@@ -4655,13 +4661,12 @@ EXPORT CHECK:MULTI-ERR
 
 \ Unit 0 as an entry unit when the definition is eligible: it fills the cells the
 \ body takes in registers, then jumps to it, or calls it and spills its results.
-\ The shape's pass values mark no cell a float.
+\ Its pass values mark as floats the cells its stored effect types `r`.
 : ENTRY-UNIT ( -- )
    0 UNIT0 !  0 SELF-N !  0 SELF-M !
    NDEFINITION:M-DOES @ 0<>  NDEFINITION:TRUSTED? or if exit then
-   NDEFINITION:NAME$ NDICT:SPELL-FIXED-ARITY {: i:n o:n :}
-   i 0 <  i o + 0= or if exit then
-   i 7 min 0 NDICT:PASS-VALUE  o 7 min 0 NDICT:PASS-VALUE  {: in:n out:n :}
+   NDEFINITION:NAME$ NDICT:SPELL-PASSES {: in:n out:n :}
+   in out or 0= if exit then
    in out EMIT-SHAPE!
    1 UNIT0 !
    in out PASSED  SELF-M !  SELF-N !

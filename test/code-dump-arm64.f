@@ -103,21 +103,27 @@ TYPED-VARIABLE NUL-OTHER n
 : CALLS-IN-ARM-CASE ( n -- n )
    begin dup 0 > while  dup 50 > if KEPT then  dup case 70 of KEPT endof endcase  3 -  repeat ;
 : CALLS-IN-IFS ( n -- n ) dup 0< if KEPT then  dup 5 > if KEPT then  1+ ;
-: SUM-ARG-BEGIN ( r n -- r ) {: b:r n:n :}
-   0.0 n begin dup 0 > while  swap b f+ swap 1-  repeat drop ;
-: SUM-ARG-DO ( r n -- r ) {: b:r n:n :}
-   0.0 n 0 ?do b f+ loop ;
-: SUM-LOW ( r n -- r ) {: b:r n:n :} 0.0 n 0 ?do b 0.0 f+ f+ loop ;
-: SUM-THREE ( r r r n -- r ) {: a:r b:r c:r n:n :}
-   0.0 n 0 ?do a b c f+ f+ f+ loop ;
+\ A float's bits cast, so a float local bound from them starts in an x register.
+CAST: N>R ( n -- r )
 CAST: R>BITS ( r -- n )
-: SUM-BITS ( r n -- n ) {: b:r n:n :} 0 n 0 ?do b R>BITS + loop ;
-: SUM-BITS-DO ( r n -- n ) {: b:r n:n :} 0 n 0 do b R>BITS + loop ;
-: SUM-MIXED ( r r n -- n ) {: b:r x:r n:n :}
+: SUM-ARG-BEGIN ( n n -- r ) swap N>R swap {: b:r n:n :}
+   0.0 n begin dup 0 > while  swap b f+ swap 1-  repeat drop ;
+: SUM-ARG-DO ( n n -- r ) swap N>R swap {: b:r n:n :}
+   0.0 n 0 ?do b f+ loop ;
+: SUM-LOW ( n n -- r ) swap N>R swap {: b:r n:n :}
+   0.0 n 0 ?do b 0.0 f+ f+ loop ;
+: SUM-THREE ( n n n n -- r ) {: ab:n bb:n cb:n n:n :}
+   ab N>R bb N>R cb N>R {: a:r b:r c:r :}
+   0.0 n 0 ?do a b c f+ f+ f+ loop ;
+: SUM-BITS ( n n -- n ) swap N>R swap {: b:r n:n :}
+   0 n 0 ?do b R>BITS + loop ;
+: SUM-BITS-DO ( n n -- n ) swap N>R swap {: b:r n:n :}
+   0 n 0 do b R>BITS + loop ;
+: SUM-MIXED ( n n n -- n ) {: bb:n xb:n n:n :} bb N>R xb N>R {: b:r x:r :}
    0 n 0 ?do b R>BITS x f>s + + loop ;
-: SUM-SWAPPED ( r r n -- n ) {: b:r x:r n:n :}
+: SUM-SWAPPED ( n n n -- n ) {: bb:n xb:n n:n :} bb N>R xb N>R {: b:r x:r :}
    0 n 0 ?do x b swap f>s swap R>BITS + + loop ;
-: SUM-PAST-STR ( r str n -- n ) {: b:r s:str n:n :}
+: SUM-PAST-STR ( n str n -- n ) {: bb:n s:str n:n :} bb N>R {: b:r :}
    0 n 0 ?do b s swap dup f>s swap f>s + nip + loop ;
 : SUM-BITS-IN-D ( r n -- n ) {: a:r n:n :} a fabs {: b:r :}
    0 n 0 ?do b R>BITS + loop ;
@@ -149,8 +155,8 @@ CAST: R>BITS ( r -- n )
 private
 
 \ Unit j of the word named s decoded, j from 1: its body, which its entry unit
-\ enters with the top cells in x9 to x15 and which gives its results back
-\ there, then its quotations' units.
+\ enters with the top cells in x9 to x15, a float in d16 to d22, and which
+\ gives its results back there, then its quotations' units.
 : DUMP-UNIT ( str n -- ) {: s:str j:n :}
    s XREF-FIND MATCH nullable
       none OF s" code-dump-arm64: a word the test defines is missing" EXIT-STATUS:FAILURE die ENDOF
@@ -451,25 +457,25 @@ private
 \ The dump's crossing `fmov`s.
 : CROSSINGS ( -- n ) -1 CROSSINGS-AFTER ;
 
-\ The body of the word named s moves cells between register classes only
-\ where they cross in x registers: n crossing `fmov`s, one for each float cell
-\ it takes or gives back.
+\ The body of the word named s moves cells between the register files n times:
+\ n crossing `fmov`s.
 : PASS-MOVES ( str n str -- ) {: s:str n:n what:str :}
    [: s DUMP-BODY ;] GE-CAPTURE-ACTION
    what GE-EXPECT-OK
    CROSSINGS n <> if what GE-FAIL then ;
 
-\ Float locals bind in float registers, replayed and generic ones at `r` too,
-\ each passed one moved there once, and those filled from memory loaded there;
-\ generic locals at `n` and at `r` that only move stay in x registers.
+\ Float cells pass and come back in d registers, where float locals bind,
+\ replayed and generic ones at `r` too, and those filled from memory are loaded
+\ there; generic locals at `n` and at `r` that only move stay where they came:
+\ nothing crosses the register files.
 : CHECK-FLOAT-BIND ( -- )
-   s" CODE-DUMP-ARM64-TEST:F3" 4 s" float locals" PASS-MOVES
-   s" CODE-DUMP-ARM64-TEST:F3-CALL" 4 s" replayed float locals" PASS-MOVES
-   s" CODE-DUMP-ARM64-TEST:F9" 8 s" float locals filled from memory" PASS-MOVES
+   s" CODE-DUMP-ARM64-TEST:F3" 0 s" float locals" PASS-MOVES
+   s" CODE-DUMP-ARM64-TEST:F3-CALL" 0 s" replayed float locals" PASS-MOVES
+   s" CODE-DUMP-ARM64-TEST:F9" 0 s" float locals filled from memory" PASS-MOVES
    s" ldr d" s" float locals filled from memory in d" GE-EXPECT-OUT-HAS
    s" ldur x" s" float locals filled from memory not in x" GE-EXPECT-OUT-LACKS
-   s" CODE-DUMP-ARM64-TEST:G3-USE" 4 s" generic float locals" PASS-MOVES
-   s" CODE-DUMP-ARM64-TEST:G3B-USE" 4 s" twice generic float locals" PASS-MOVES
+   s" CODE-DUMP-ARM64-TEST:G3-USE" 0 s" generic float locals" PASS-MOVES
+   s" CODE-DUMP-ARM64-TEST:G3B-USE" 0 s" twice generic float locals" PASS-MOVES
    s" CODE-DUMP-ARM64-TEST:W-N" 0 s" generic local at n" PASS-MOVES
    s" CODE-DUMP-ARM64-TEST:W-R" 0 s" generic local at r" PASS-MOVES ;
 
@@ -490,13 +496,13 @@ private
    IN-PLACE
    s" add x" s" replayed local read again, copied in" GE-EXPECT-OUT-HAS ;
 
-\ The body of the word named s loads a d register and moves only the float
-\ it takes and the one it gives back in x registers.
+\ The body of the word named s loads a d register and moves nothing: the float
+\ it takes and the one it gives back are in d registers.
 : FLOAT-LOAD ( str str -- ) {: s:str what:str :}
    [: s DUMP-BODY ;] GE-CAPTURE-ACTION
    what GE-EXPECT-OK
    s" ldr d" what GE-EXPECT-OUT-HAS
-   s" fmov" 2 what OUT-COUNT ;
+   s" fmov" 0 what OUT-COUNT ;
 
 \ A replayed `@` through `^r` loads into a float register, and so does a
 \ generic word's `@` at `r`, through a second generic word too.
@@ -518,47 +524,49 @@ private
    s" float local in a do loop" GE-EXPECT-OK
    s" ldr d" 0 s" float local in a do loop stays in d" OUT-COUNT ;
 
-\ A float local passed in an x register that a call-free loop reads moves to d
-\ once, before the loop: a crossing for each such move and one for the result.
+\ A float local bound from an x register that a call-free loop reads moves to
+\ d once, before the loop: a crossing for each such move.
 : CHECK-FLOAT-ARG ( -- )
-   1.5 4 SUM-ARG-BEGIN 6.0 f=  1.5 4 SUM-ARG-DO 6.0 f=  and 0= if
+   1.5 R>BITS {: b:n :}
+   b 4 SUM-ARG-BEGIN 6.0 f=  b 4 SUM-ARG-DO 6.0 f=  and 0= if
       s" passed float local read in a loop answers as before" GE-FAIL
    then
-   s" CODE-DUMP-ARM64-TEST:SUM-ARG-BEGIN" 2
+   s" CODE-DUMP-ARM64-TEST:SUM-ARG-BEGIN" 1
    s" passed float local in a begin loop moves once" PASS-MOVES
-   s" CODE-DUMP-ARM64-TEST:SUM-ARG-DO" 2
+   s" CODE-DUMP-ARM64-TEST:SUM-ARG-DO" 1
    s" passed float local in a do loop moves once" PASS-MOVES
-   1.5 4 SUM-LOW 6.0 f=  1.5 2.5 3.0 3 SUM-THREE 21.0 f=  and 0= if
+   b 4 SUM-LOW 6.0 f=  b 2.5 R>BITS 3.0 R>BITS 3 SUM-THREE 21.0 f=  and 0= if
       s" passed float locals read below the top answer as before" GE-FAIL
    then
-   s" CODE-DUMP-ARM64-TEST:SUM-LOW" 2
+   s" CODE-DUMP-ARM64-TEST:SUM-LOW" 1
    s" passed float local read as the lower operand moves once" PASS-MOVES
-   s" CODE-DUMP-ARM64-TEST:SUM-THREE" 4
+   s" CODE-DUMP-ARM64-TEST:SUM-THREE" 3
    s" three passed float locals in a loop move once each" PASS-MOVES ;
 
-\ A float local passed in an x register that a call-free loop reads only through
+\ A float local bound from an x register that a call-free loop reads only through
 \ a cast to an integer stays there, while one a float operation above that read
 \ takes moves to d once.
 : CHECK-FLOAT-BITS ( -- )
-   1.5 R>BITS 3 * {: want:n :}
-   1.5 3 SUM-BITS want =  1.5 3 SUM-BITS-DO want =  and 0= if
+   1.5 R>BITS {: b:n :}  2.0 R>BITS {: x:n :}
+   b 3 * {: want:n :}
+   b 3 SUM-BITS want =  b 3 SUM-BITS-DO want =  and 0= if
       s" float local read as bits in a loop answers as before" GE-FAIL
    then
    s" CODE-DUMP-ARM64-TEST:SUM-BITS" 0
    s" float local read as bits in a ?do loop stays in x" PASS-MOVES
    s" CODE-DUMP-ARM64-TEST:SUM-BITS-DO" 0
    s" float local read as bits in a do loop stays in x" PASS-MOVES
-   1.5 2.0 3 SUM-MIXED  1.5 R>BITS 2 + 3 *  <> if
+   b x 3 SUM-MIXED  b 2 + 3 *  <> if
       s" float local read as bits below f>s answers as before" GE-FAIL
    then
    s" CODE-DUMP-ARM64-TEST:SUM-MIXED" 1
    s" only the float local f>s takes moves to d" PASS-MOVES
-   1.5 2.0 3 SUM-SWAPPED  1.5 R>BITS 2 + 3 *  <> if
+   b x 3 SUM-SWAPPED  b 2 + 3 *  <> if
       s" float local swapped below f>s answers as before" GE-FAIL
    then
    s" CODE-DUMP-ARM64-TEST:SUM-SWAPPED" 1
    s" a float local swapped past f>s stays in x" PASS-MOVES
-   1.5 s" ab" 3 SUM-PAST-STR  1.5 f>s 2 * 3 *  <> if
+   b s" ab" 3 SUM-PAST-STR  1.5 f>s 2 * 3 *  <> if
       s" float local swapped past a str answers as before" GE-FAIL
    then
    s" CODE-DUMP-ARM64-TEST:SUM-PAST-STR" 1
@@ -627,14 +635,14 @@ private
       if n 1+ else n then  at
    repeat 2drop ;
 
-\ A float local passed in an x register that an inner call-free loop reads, in
+\ A float local passed in a d register that an inner call-free loop reads, in
 \ an outer loop that calls, is loaded into d once, at the inner loop's entry:
-\ no load of it into x and no crossing but the result's.
+\ no load of it into x and no crossing.
 : CHECK-FLOAT-INNER ( -- )
    1.5 3 SUM-INNER 13.5 f= 0= if
       s" float local read in an inner loop answers as before" GE-FAIL
    then
-   s" CODE-DUMP-ARM64-TEST:SUM-INNER" 1
+   s" CODE-DUMP-ARM64-TEST:SUM-INNER" 0
    s" float local in an inner loop does not cross" PASS-MOVES
    s" ldr d" FRAME-LOADS 1 <> if
       s" float local in an inner loop loads into d once" GE-FAIL

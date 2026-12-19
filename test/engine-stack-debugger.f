@@ -72,6 +72,13 @@ package STACK-LIFECYCLE-TEST
    DEBUGGER-HITS 2 T=
    DEBUGGER-VALUES 4 T=
    s" 0000000000000005" DEBUGGER-CELLS 2 T=
+   s" persistent breakpoint prints the float cells a word's body takes in d registers" T-LABEL
+   s" require src/habu/debug.f package PBP : FPAIR ( r n r -- n ) rot f+ f>s + ; keep-call ' FPAIR DEBUG:BP* : GO ( -- ) 1.5 17 2.5 FPAIR . 1.5 17 2.5 FPAIR . ; GO ;package"
+   CHILD-RC 0 T=
+   OUT OUTLEN @ >str S\" 21\n21\n" T$=
+   DEBUGGER-HITS 2 T=
+   s" 3ff8000000000000" DEBUGGER-CELLS 2 T=
+   s" 4004000000000000" DEBUGGER-CELLS 4 T=
    s" a persistent breakpoint on a body that begins with a compare and branch" T-LABEL
    s" require src/habu/debug.f package PBP : Z5 ( bool -- n ) if 1 exit then 2 ; keep-call ' Z5 DEBUG:BP* : GO ( -- ) true Z5 . false Z5 . ; GO ;package"
    CHILD-RC 0 T=
@@ -136,6 +143,15 @@ package STACK-LIFECYCLE-TEST
    ERR off 32 + + c@ 48 T=
    ERR off 34 + + 16 >str x9 T$= ;
 
+\ The continuation record's d16 line, after the thread, sp and x9 to x15.
+: EXPECT-CONT-D16 ( str -- ) {: d16:str :}
+   CONT-PAYLOAD {: off:n :}
+   off 0 >= TTRUE
+   off 0< if exit then
+   off 10 17 * + ERRLEN @ <= TTRUE
+   off 10 17 * + ERRLEN @ > if exit then
+   ERR off 9 17 * + + 16 >str d16 T$= ;
+
 : EXPECT-X86-CONT ( str -- ) {: result:str :}
    CONT-PAYLOAD {: off:n :}
    off 0 >= TTRUE
@@ -199,6 +215,12 @@ package STACK-LIFECYCLE-TEST
       OUT OUTLEN @ >str S\" 57\n40\n" T$=
       DEBUGGER-HITS 1 T=
       s" 0000000000000014" EXPECT-CONT
+      s" a native continuation prints a float result's d register" T-LABEL
+      s" : TARGET ( r -- r ) 1.0 f+ ; keep-call : CALLER ( r -- r ) TARGET 2.0 f* ; keep-call 36 ' CALLER ' TARGET DEBUG:BP-CONT+ drop 1.5 CALLER f>s ."
+      CHILD-RC 0 T=
+      OUT OUTLEN @ >str S\" 5\n" T$=
+      DEBUGGER-HITS 1 T=
+      s" 4004000000000000" EXPECT-CONT-D16
       s" a rejected offset can be caught without leaving a trap" T-LABEL
       s" : TARGET ( n -- n ) 17 + ; keep-call : CALLER ( n -- n ) TARGET 2 * ; keep-call : BAD ( -- ) 35 ['] CALLER ['] TARGET DEBUG:BP-CONT+ drop ; ' BAD catch . 2 CALLER ."
       CHILD-RC 0 T=

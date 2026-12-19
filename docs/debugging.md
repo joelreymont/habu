@@ -146,9 +146,10 @@ does not claim dynamic return ancestry. Cancel an unhit observation with
 Match the returned PC against the first value in a `habu-bp:` record.
 Continuation hits add `habu-bp-cont:` before the usual data-stack dump: Linux
 thread ID and interrupted native SP as fixed-width hex lines. On AArch64 the
-record continues with x9 through x15. These are raw registers, not seven
-typed results; interpret only those defined by the callee’s calling
-convention. On x86-64 the result is in the following Habu data-stack dump,
+record continues with x9 through x15, then d16 through d22. These are raw
+registers, not typed results: result cell i, counted from the deepest of those
+the callee gives back in registers, is in x(9+i), or in d(16+i) when the callee
+types it `r`; interpret only those. On x86-64 the result is in the following Habu data-stack dump,
 and no link-register line is emitted for the continuation. This observes a live
 Habu test image, not the correctness of a separately built stripped binary.
 

@@ -112,6 +112,15 @@ public
 $F8 constant LINUX-MCTX-LR-OFF
 $100 constant LINUX-MCTX-SP-OFF
 $108 constant LINUX-MCTX-PC-OFF
+\ The sigcontext's __reserved records, LINUX-MCTX-RESERVED-SIZE bytes from
+\ LINUX-MCTX-RESERVED-OFF, each start with a u32 magic and a u32 size, a
+\ multiple of 16, the last both 0; fpsimd_context's magic is FPSIMD-MAGIC, and
+\ its vregs[32], 16 bytes each with a register's low 64 bits first, start at
+\ its byte FPSIMD-VREGS-OFF (asm/sigcontext.h).
+$120 constant LINUX-MCTX-RESERVED-OFF
+$1000 constant LINUX-MCTX-RESERVED-SIZE
+$46508001 constant FPSIMD-MAGIC
+$10 constant FPSIMD-VREGS-OFF
 private
 $10 constant LINUX-SI-ADDR-OFF  \ siginfo_t._sifields._sigfault.si_addr
 $18 constant MACOS-SI-ADDR-OFF  \ __siginfo.si_addr, after six ints

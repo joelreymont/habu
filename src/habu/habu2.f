@@ -149,6 +149,24 @@ package ENGINE-EMIT
    12 SP 56 STR,  17 14 0 ADDI, ;
 
 HB-TARGET-LINUX? [if]
+\ x10 = the FP/SIMD record of the sigcontext at x9, 0 when it has none; the
+\ kernel always gives one. The walk stops, with none, at the area's end or a
+\ record size below 16, so no frame makes it loop or read past the area.
+\ Clobbers x11 to x13.
+: C-MCTX-FPSIMD>R10 ( -- )
+   LBL {: next:label :}  LBL {: found:label :}  LBL {: none:label :}
+   10 9 LINUX-MCTX-RESERVED-OFF ADDI,  12 FPSIMD-MAGIC LIT64,
+   13 LINUX-MCTX-RESERVED-SIZE LIT64,  13 10 13 ADD,
+   next LBL,
+   10 13 CMP,  C-CS none BCOND,
+   11 10 0 LDRW,  11 none CBZ,  11 12 CMP,  C-EQ found BCOND,
+   11 10 4 LDRW,  11 16 CMPI,  C-CC none BCOND,
+   10 10 11 ADD,  next B,
+   none LBL,  10 0 MOVZ,
+   found LBL, ;
+
+\ A continuation hit's lines: the thread, the interrupted sp, x9 to x15, then
+\ d16 to d22, where a float result comes back.
 : C-BP-CONT-CONTEXT ( -- )
    LBL {: skip:label :}
    8 SP 40 LDR,  15 8 24 LDR,  15 2 CMPI, C-NE skip BCOND,
@@ -157,6 +175,11 @@ HB-TARGET-LINUX? [if]
    9 SP 24 LDR,  9 9 LINUX-MCTX-SP-OFF LDR, LHEX LABEL@ BL,
    ENGINE-GPR:A64-PASS 0 ?do
       9 SP 24 LDR, 9 9 LINUX-MCTX-X0-OFF ENGINE-GPR:A64-PASS0 i + 8 * + LDR,
+      LHEX LABEL@ BL,
+   loop
+   9 SP 24 LDR,  C-MCTX-FPSIMD>R10  10 SP 64 STR,  10 skip CBZ,
+   ENGINE-GPR:A64-PASS 0 ?do
+      9 SP 64 LDR,  9 9 FPSIMD-VREGS-OFF ENGINE-FPR:A64-FPASS0 i + 16 * + LDR,
       LHEX LABEL@ BL,
    loop
    skip LBL, ;

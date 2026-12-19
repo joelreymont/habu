@@ -210,7 +210,7 @@ EXPORT CHECK:EFFECT-MEMBER-STRIDE
 EXPORT CHECK:PENDING-QUERY
 EXPORT CHECK:EFFQ-DIN
 EXPORT CHECK:EFFQ-DOUT
-EXPORT CHECK:EFF-ROW-TAIL
+EXPORT CHECK:EFF-ROW-SHAPE
 public
 \ ---- and how many cells a call to it moves --------------------------------
 \ CELLS and not terms: `^u8 n` is two terms and two cells, while one term of
@@ -291,14 +291,6 @@ public
    EFF-CELLS {: din:n dout:n :}
    din 0 < if ARITY-NONE ARITY-NONE exit then
    dout 0 < if ARITY-NONE ARITY-NONE exit then
-   din dout ;
-
-\ SPELL-ARITY when din and dout share one row tail, so the cells under both are
-\ one stack; else ARITY-NONE ARITY-NONE.
-: SPELL-FIXED-ARITY ( str -- n n )
-   SPELL-ARITY {: din:n dout:n :}
-   din 0 <  EFFQ-DIN @ EFF-ROW-TAIL  EFFQ-DOUT @ EFF-ROW-TAIL <>  or
-   if ARITY-NONE ARITY-NONE exit then
    din dout ;
 
 \ ---- and how many cells a layout token really moves ---------------------------
@@ -452,23 +444,51 @@ public
    0 begin v over 1+ rshift 0<> while 1+ repeat {: n:n :}
    n  v  1 n lshift 1- and ;
 
+\ The most cells a pass value carries, one per pass register; its count field's
+\ mask, the field 3 bits wide.
+7 constant PASS-REGS
+
 \ A pass value, the cells one direction of a call carries in registers: their
-\ count n, at most 7, in bits 0-2, and their float mask above, bit 3 + i set when
-\ cell i, counted from the deepest, is a float; 0 for none. Every call a word
-\ compiles reads two counts, so a count is one `and`.
+\ count n, at most PASS-REGS, in bits 0-2, and their float mask above, bit 3 + i
+\ set when cell i, counted from the deepest, is a float; 0 for none. Every call
+\ a word compiles reads two counts, so a count is one `and`.
 : PASS-VALUE ( n n -- n ) {: n:n mask:n :} mask 3 lshift n or ;
 
 \ The cells pass value v carries.
-: PASS-CELLS ( n -- n ) 7 and ;
+: PASS-CELLS ( n -- n ) PASS-REGS and ;
 
 \ A pass value's count n and float mask.
-: PASS-SPLIT ( n -- n n ) {: v:n :} v 7 and  v 3 rshift ;
+: PASS-SPLIT ( n -- n n ) {: v:n :} v PASS-REGS and  v 3 rshift ;
 
 \ Pass value v cut to its top k cells, the mask shifted with it.
 : PASS-TOP ( n n -- n ) {: v:n k:n :}
    v PASS-SPLIT {: n:n mask:n :}
    n k <= if v exit then
    k  mask n k - rshift  PASS-VALUE ;
+
+\ The low n bits of mask t in reverse order.
+: LOW-REVERSED ( n n -- n ) {: n:n t:n :}
+   0  n 0 ?do  t n 1- i - rshift 1 and  i lshift or  loop ;
+
+\ The pass value of a row's top cells, at most PASS-REGS, from its width and
+\ its float mask counted from the top (CHECK:EFF-ROW-SHAPE).
+: TOP-PASS ( n n -- n ) {: cells:n top:n :}
+   cells PASS-REGS min {: n:n :}
+   \ The common case's short path: no float cell.
+   top 0= if n exit then
+   top  1 n lshift 1-  and {: t:n :}
+   n  n t LOW-REVERSED  PASS-VALUE ;
+
+\ The pass values of the top cells a call of the definition spelled s takes and
+\ gives back; 0 0 when din and dout are not fixed cells over one row tail.
+: SPELL-PASSES ( str -- n n )
+   PENDING-QUERY 0= if 0 0 exit then
+   EFFQ-DIN @ EFF-ROW-SHAPE {: i:n imask:n itail:n :}
+   i 0 < if 0 0 exit then
+   i imask TOP-PASS {: in:n :}
+   EFFQ-DOUT @ EFF-ROW-SHAPE {: o:n omask:n otail:n :}
+   o 0 <  itail otail <> or if 0 0 exit then
+   in  o omask TOP-PASS ;
 
 \ A STEP-OPEN value: output operand q, counted from the top, above the six
 \ bits of k, the next step's name in its group of at most 62, 0 for a `@`.

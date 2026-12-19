@@ -346,19 +346,35 @@ ENUM slot-state free armed fired ;ENUM
 
 HB-TARGET-ARM64? [if]
 
+\ The load of passed cell i from the data stack's cell i into its pass
+\ register, a d register when mask marks it a float.
+: CELL-LOAD ( n n -- n ) {: mask:n i:n :}
+   ENGINE-GPR:A64-DSTACK {: ds:n :}
+   mask i rshift 1 and 0<> if
+      ENGINE-FPR:A64-FPASS0 i +  ds  i 8 *  A64ASM:ENC-LDRD exit
+   then
+   ENGINE-GPR:A64-PASS0 i +  ds  i 8 *  A64ASM:ENC-LDR ;
+
+\ The store of passed cell i from its pass register to the data stack's cell i.
+: CELL-STORE ( n n -- n ) {: mask:n i:n :}
+   ENGINE-GPR:A64-DSTACK {: ds:n :}
+   mask i rshift 1 and 0<> if
+      ENGINE-FPR:A64-FPASS0 i +  ds  i 8 *  A64ASM:ENC-STRD exit
+   then
+   ENGINE-GPR:A64-PASS0 i +  ds  i 8 *  A64ASM:ENC-STR ;
+
 \ Slot idx's code for a body at `at` that takes the cells of pass value v in
 \ registers; answers the address of the word the trap takes.
 : DETOUR ( n n n -- n ) {: at:n v:n idx:n :}
-   v NDICT:PASS-CELLS {: n:n :}
+   v NDICT:PASS-SPLIT {: n:n mask:n :}
    ENGINE-GPR:A64-DSTACK {: ds:n :}
-   ENGINE-GPR:A64-PASS0 {: r0:n :}
    idx TRAMP-OF {: back:n :}
    back TRAMP-OPEN
    ds ds n 8 * A64ASM:ENC-SUBI DWORD+
-   n 0 ?do  r0 i +  ds  i 8 * A64ASM:ENC-LDR DWORD+  loop
+   n 0 ?do  mask i CELL-LOAD DWORD+  loop
    at ENTRY+ 0= if E-BP-TARGET throw then
    TRAMP-AT @ TRAMP-U @ + {: stores:n :}
-   n 0 ?do  r0 i +  ds  i 8 * A64ASM:ENC-STR DWORD+  loop
+   n 0 ?do  mask i CELL-STORE DWORD+  loop
    ds ds n 8 * A64ASM:ENC-ADDI DWORD+
    TRAMP-AT @ TRAMP-U @ + {: trap:n :}
    back B+

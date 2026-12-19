@@ -24405,6 +24405,30 @@ variable EFFQ-DOUT          \ dout row offset
 : EFFECT-DIN-CELLS ( -- n )    EFFQ-DIN @ EFF-ROW-CELLS ;  \ fixed din width in cells, or CELLS-NONE
 : EFFECT-DOUT-CELLS ( -- n )   EFFQ-DOUT @ EFF-ROW-CELLS ; \ fixed dout width in cells, or CELLS-NONE
 
+\ Row off in one walk: its width in cells, or CELLS-NONE, as EFF-ROW-CELLS
+\ answers it; its float mask over its top 63 cells, bit j set when the cell j
+\ from the top has the built-in `r` for its term (a type variable, f32, a
+\ family and a pointer are not); and its tail, as EFF-ROW-TAIL answers it. A
+\ cell of unknown width makes the count negative for the rest of the walk.
+: EFF-ROW-SHAPE ( n -- n n n )
+   0 0 rot                                   \ ( at mask cur )
+   BEGIN dup EFF-IS-PUSH? WHILE
+      {: at:n mask:n cur:n :}
+      cur E-PTR {: p:^ :}
+      p EN.C @ {: c:n :}
+      c 0= IF  CELLS-NONE 62 lshift  ELSE  at c + 1 -  THEN
+      mask
+      at 0 >=  at 63 < and IF
+         p EN.A @ {: t:n :}
+         t 0<> IF
+            t E-PTR {: q:^ :}
+            q EN.A @ CC-R =  q EN.TAG @ EN-CON = and  IF  1 at lshift or  THEN
+         THEN
+      THEN
+      p EN.B @
+   REPEAT
+   rot dup 0< IF drop CELLS-NONE THEN  -rot ;
+
 : EFF-ROW-CON ( n n -- n )
    EFF-ROW-TERM dup 0= if exit then
    dup EFF-TAG@ EN-CON = if EFF-A@ else drop 0 then ;

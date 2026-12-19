@@ -70,7 +70,7 @@ using PLACE
 
 18 constant NVREG
 16 constant NFREG                     \ float vregs NVREG .., d16 to d31
-16 constant FBASE                     \ the d register of float vreg NVREG
+ENGINE-FPR:A64-FPASS0 constant FBASE  \ the d register of float vreg NVREG
 16 constant TMP
 17 constant ADR
 30 constant LR
@@ -91,8 +91,8 @@ ENGINE-GPR:A64-INDEX constant IDX
 \ record into its body. x21 to x24 are the homes, vregs 14 to 17 (t0-emit.f THE
 \ HOMES). The float vregs are d16 to d31. A body is entered by `bl` or `blr`
 \ and leaves by `ret` through x30; x9 to x15, vregs 0 to 6, carry the top
-\ cells a call of a word's body passes and the results it gives back (t0.f
-\ THE PASS LAYOUT).
+\ cells a call of a word's body passes and the results it gives back, a float
+\ cell in d16 to d22 instead (t0.f THE PASS LAYOUT).
 \
 \ The machine register of each integer vreg; an index past it, a float vreg,
 \ throws E-LAYOUT-BOUNDS.
@@ -106,8 +106,8 @@ NVREG TYPED-BUFFER REGS n
 
 \ The d register of a float vreg. d16 to d31 are caller-saved and carry no
 \ argument under AAPCS64, so no entry, thunk or foreign call saves them, and
-\ every call spills the virtual stack first, but the cells it passes in x9 to
-\ x15.
+\ every call spills the virtual stack first, but the cells it passes in
+\ registers.
 : DREG ( vreg -- n ) VREG>N NVREG - FBASE + ;
 
 6 TYPED-BUFFER CONDS n

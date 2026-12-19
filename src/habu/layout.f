@@ -27,7 +27,8 @@ public
 4 constant A64-HOMES
 
 \ x9 to x15, A64-PASS from A64-PASS0, carry the top cells a call of a word's
-\ body passes, deepest first, and the results it gives back.
+\ body passes, deepest first, and the results it gives back, but for the
+\ float cells ENGINE-FPR's registers carry.
 9 constant A64-PASS0
 7 constant A64-PASS
 
@@ -56,6 +57,16 @@ constant A64-MASK
 1 X64-NDICT lshift or
 1 X64-CP lshift or
 constant X64-MASK
+
+;package
+
+\ The float registers a call of a word's body passes cells in: float cell i of
+\ the top cells in d16+i, from A64-FPASS0, where an integer one is in x9+i;
+\ its results come back the same way.
+package ENGINE-FPR
+public
+
+16 constant A64-FPASS0
 
 ;package
 
