@@ -11,18 +11,30 @@
 \ an in-parameter and answered as an out-parameter, through a cell holding the
 \ number taken; one to a VARIANT is taken as the caller's VARIANT. A member
 \ whose signature holds a type no binding maps is rejected, and no file is
-\ written. The output depends only on the library, the manifest and the
-\ options.
+\ written. The file opens with one header, each fact once: that tools/com-bind.f
+\ wrote its COM bindings, the library's name, the --typelib path as given, the
+\ library's LIBID and version, the SHA-256 of the library file's bytes, the
+\ manifest's path, the command line the tool ran with, each argument quoted as
+\ CommandLineToArgvW reads it, and a line saying the file is generated and
+\ never edited. A library named by --libid has no path or digest line. The
+\ --typelib path is made full against the working directory, as
+\ GetFullPathNameW makes it, and the library is loaded and hashed at that
+\ path, so LoadTypeLibEx searches no other directory. An argument or the
+\ library's name holding a carriage return or line feed, which would end a
+\ header line, is rejected.
+\ The output depends only on the library, the manifest and the command line.
 \ STORAGE CLASS. PROCESS-WIDE: the job being written and its output.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-typelib.f
 require src/lib/arena.f
+require src/lib/crypto/sha256.f
 require src/lib/ffi-abi.f
 require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/string.f
+require src/lib/utf16.f
 require src/lib/vector.f
 require src/lib/adt/nullable.f
 
@@ -119,6 +131,7 @@ STRUCTURE job DERIVE addr
    FIELD arena ^ARENA:arena
    FIELD given n
    FIELD typelib str
+   FIELD full str
    FIELD libid str
    FIELD major str
    FIELD minor str
@@ -408,7 +421,28 @@ TYPED-VARIABLE JOB ^job
    {: bit:n name:str :}
    bit GIVEN? 0= if name REJECT-MISSING then ;
 
+\ Whether the text holds a carriage return or a line feed.
+: SPANS-LINES? ( str -- bool )
+   {: s:str :}
+   s 13 STR:COUNT-CHAR  s 10 STR:COUNT-CHAR +  0<> ;
+
+\ Rejects the command line's argument i, the program's name 0: the header
+\ writes every argument on a comment line, which a line break would end.
+: REJECT-BREAK ( n -- )
+   {: i:n :}
+   s" E-COM-BIND" REJECTION:OPEN
+   s" argument " REJECTION:EMIT-STR  i REJECTION:EMIT-U
+   s"  of the command line holds a carriage return or line feed" REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" give each argument on one line; the file's header writes it on a comment line"
+   REJECTION:EMIT-STR
+   EXIT-STATUS:USAGE REJECTION:STOP ;
+
+: ONE-LINE ( -- )
+   ARGC 0 ?do i ARGV$ SPANS-LINES? if i REJECT-BREAK then loop ;
+
 : OPTIONS ( -- )
+   ONE-LINE
    0 begin dup SCRIPT-ARGC < while OPTION repeat drop
    GIVEN-TYPELIB GIVEN? bool>n GIVEN-LIBID GIVEN? bool>n = if
       s" give one library, by path or by LIBID: " s" --typelib or --libid" REJECT-ARG
@@ -426,7 +460,7 @@ TYPED-VARIABLE JOB ^job
 : LOAD-LIB ( -- )
    JOB @ {: j:^ :}
    GIVEN-TYPELIB GIVEN? if
-      ARENA@ j JOB-TYPELIB @ COM:LOAD-TYPELIB j JOB-LIB ! exit
+      ARENA@ j JOB-FULL @ COM:LOAD-TYPELIB j JOB-LIB ! exit
    then
    ARENA@ 16 ARENA:ALLOC drop {: g:^ :}
    j JOB-LIBID @ g COM:TEXT>GUID 0= if
@@ -459,10 +493,37 @@ TYPED-VARIABLE JOB ^job
    s k 1+ s STR:LEN k - 1- STR:SLICE STR:DIGITS? 0= if s exit then
    s 0 k STR:SLICE ;
 
+LIBRARY kernel32.dll
+FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
+
+\ The UTF-16 units of the longest path Windows takes, with its NUL.
+32768 constant PATH-UNITS
+
+: REJECT-FULL ( -- )
+   s" E-COM-BIND" REJECTION:OPEN
+   s" cannot make the type library path " REJECTION:EMIT-STR
+   JOB @ JOB-TYPELIB @ REJECTION:EMIT-STR  s"  full" REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" give --typelib the library file's path" REJECTION:EMIT-STR
+   EXIT-STATUS:NOINPUT REJECTION:STOP ;
+
+\ The --typelib path made full against the working directory, as
+\ GetFullPathNameW makes it: the library is loaded and hashed there, so
+\ LoadTypeLibEx searches no other directory for a relative path.
+: FULL-LIB ( -- )
+   GIVEN-TYPELIB GIVEN? 0= if exit then
+   JOB @ {: j:^ :}
+   ARENA@ PATH-UNITS 2 * ARENA:ALLOC drop BYTE-VIEW {: buf:^ :}
+   ARENA@ j JOB-TYPELIB @ COM:>BSTR PATH-UNITS buf 0 FULL-PATH {: n:n :}
+   n 0=  n PATH-UNITS >= or if REJECT-FULL then
+   ARENA@ ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   buf n 2 * >str  v n 3 * VEC:EXTEND-N UTF16:LE>WTF8  v swap VEC:RESIZE-N
+   v VEC:BYTES j JOB-FULL ! ;
+
 \ Notes a library path whose file does not exist.
 : NOTE-NO-FILE ( -- )
    GIVEN-TYPELIB GIVEN? 0= if exit then
-   JOB @ JOB-TYPELIB @ LIB-FILE {: f:str :}
+   JOB @ JOB-FULL @ LIB-FILE {: f:str :}
    f FS:EXISTS? if exit then
    s" file" REJECTION:NOTE  f REJECTION:EMIT-STR
    s"  does not exist" REJECTION:EMIT-STR ;
@@ -869,11 +930,81 @@ TYPED-VARIABLE JOB ^job
    JOB @ JOB-ENTRIES @ {: v:^ :}
    v VEC:COUNT 0 ?do v i VEC:AT BIND-ENTRY loop ;
 
+\ Whether CommandLineToArgvW reads the argument back from its bytes alone:
+\ it is not empty and holds no space, tab, newline, vertical tab or quote.
+: PLAIN? ( str -- bool )
+   {: s:str :}
+   s STR:LEN 0<>
+   s 32 STR:COUNT-CHAR  s 9 STR:COUNT-CHAR +  s 10 STR:COUNT-CHAR +
+   s 11 STR:COUNT-CHAR +  s [char] " STR:COUNT-CHAR +  0= and ;
+
+: +BACKSLASHES ( n -- ) 0 ?do [char] \ +BYTE loop ;
+
+\ One byte of a quoted argument after `run` backslashes not yet written;
+\ answers the backslashes still held. Those before a quote are doubled and
+\ the quote escaped.
+: +QUOTED-BYTE ( n n -- n )
+   {: run:n c:n :}
+   c [char] \ = if run 1+ exit then
+   c [char] " = if run 2 * 1+ +BACKSLASHES c +BYTE 0 exit then
+   run +BACKSLASHES c +BYTE 0 ;
+
+\ The argument between quotes, the backslashes before the closing quote
+\ doubled.
+: +QUOTED ( str -- )
+   {: s:str :}
+   [char] " +BYTE
+   0 s STR:LEN 0 ?do s i BYTE-AT +QUOTED-BYTE loop
+   2 * +BACKSLASHES [char] " +BYTE ;
+
+: +ARG ( str -- ) dup PLAIN? if +$ exit then +QUOTED ;
+
+\ The SHA-256 of the library file's bytes, read at its full path.
+: +DIGEST ( -- )
+   JOB @ JOB-FULL @ LIB-FILE {: f:str :}
+   ARENA@ ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   f v FS:READ-FILE+ 0= if
+      s" E-COM-BIND" REJECTION:OPEN
+      s" cannot read the type library file " REJECTION:EMIT-STR
+      f REJECTION:EMIT-STR
+      REJECTION:HELP
+      s" give --typelib the library file's path, whose SHA-256 the header records"
+      REJECTION:EMIT-STR
+      EXIT-STATUS:NOINPUT REJECTION:STOP
+   then
+   s" \ SHA-256: " +$ v VEC:BYTES JOB @ JOB-TEXT @ SHA256:HEX+ s" " +LINE ;
+
+\ The command line the tool runs with, the program's name first.
+: +COMMAND ( -- )
+   s" \ Command:" +$
+   ARGC 0 ?do s"  " +$ i ARGV$ +ARG loop
+   s" " +LINE ;
+
+\ Rejects the library whose name holds a carriage return or line feed, which
+\ would end the header's Library line.
+: REJECT-NAME-BREAK ( -- )
+   s" E-COM-BIND" REJECTION:OPEN
+   s" the type library " REJECTION:EMIT-STR  LIB-ARG
+   s"  has a name holding a carriage return or line feed" REJECTION:EMIT-STR
+   s" the file's header writes the library's name on a comment line; name another library"
+   STOP-DATA ;
+
+\ The header, each fact once.
+: +PROVENANCE ( -- )
+   JOB @ {: j:^ :}
+   ARENA@ j JOB-LIB @ COM:TYPELIB-NAME {: name:str :}
+   name SPANS-LINES? if REJECT-NAME-BREAK then
+   s" \ COM bindings written by tools/com-bind.f." +LINE
+   s" \ Library: " +$ name +LINE
+   GIVEN-TYPELIB GIVEN? if s" \ Type library: " +$ j JOB-TYPELIB @ +LINE then
+   s" \ LIBID: " +$ +LIB-ID s" " +LINE
+   GIVEN-TYPELIB GIVEN? if +DIGEST then
+   s" \ Manifest: " +$ j JOB-MANIFEST @ +LINE
+   +COMMAND
+   s" \ Generated by the command above; never edit it by hand." +LINE ;
+
 : +HEAD ( -- )
-   s" \ COM bindings written by tools/com-bind.f; do not edit." +LINE
-   s" \ Library: " +$ ARENA@ JOB @ JOB-LIB @ COM:TYPELIB-NAME +$
-   s"  " +$ +LIB-ID s" " +LINE
-   s" \ Manifest: " +$ JOB @ JOB-MANIFEST @ +LINE
+   +PROVENANCE
    s" HB-TARGET-WINDOWS? ?TARGET" +LINE
    s" require src/lib/com.f" +LINE
    s" require src/lib/com-variant.f" +LINE
@@ -1319,6 +1450,7 @@ TYPED-VARIABLE JOB ^job
 : RUN ( ^ARENA:arena -- )
    NEW-JOB
    OPTIONS
+   FULL-LIB
    READ-MANIFEST
    OPEN-LIB
    ADD-IFACES
