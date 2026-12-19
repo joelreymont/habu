@@ -92,7 +92,7 @@ variable PIN-N
    PIN-N @ 0 ?do PINS i cells + LE:U64@ CLOSE-HANDLE drop loop
    0 PIN-N ! ;
 
-: PIN ( n -- ) {: id:n :}
+: PIN ( u32 -- ) {: id:u32 :}
    QUERY-LIMITED 0 id OPEN-THREAD {: handle:n :}
    handle 0= if exit then
    handle PINS PIN-N @ cells + LE:U64!
@@ -102,7 +102,7 @@ variable PIN-N
 \ one, so the snapshot holds a handle on each thread it lists.
 : PIN-BASE ( -- )
    UNPIN
-   BASE-N @ 0 ?do BASE-IDS i THREAD-ID-BYTES * + LE:U64@ PIN loop ;
+   BASE-N @ 0 ?do BASE-IDS i THREAD-ID-BYTES * + LE:U32@ >U32 PIN loop ;
 [then]
 
 : IN-BASE? ( n -- bool ) {: id:n :}
