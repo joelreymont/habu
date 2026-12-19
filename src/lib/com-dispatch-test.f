@@ -8,7 +8,8 @@
 \ unknown name or a member's exception not E-COM, or the exception's scode or
 \ description lost, a deferred fill-in's included; RUNNING not finding a
 \ registered object, answering another, heeding the name's case, or finding
-\ one Revoke removed; RUNNING-NAMES missing a registered name; a member
+\ one Revoke removed; RUNNING-NAMES missing a registered name; RUNNING's
+\ answer not a reference of its own, released with RUNNING's arena; a member
 \ behind CreateStdDispatch not writing a by-reference long, BSTR or VARIANT
 \ to its referent, or a VARIANT by reference for a long* not answering
 \ DISP_E_TYPEMISMATCH.
@@ -236,6 +237,27 @@ CAST: UNKNOWN>N ( COM:unknown -- n )
    s" RUNNING-NAMES holds the second name" T-LABEL
    names a other SHOWN HAS? TTRUE ;
 
+\ IUnknown's AddRef and Release vtable byte offsets.
+8 constant ADDREF-AT
+16 constant RELEASE-AT
+
+\ The object's reference count, as Release answers it after an AddRef.
+: REFS ( ^ARENA:arena COM:unknown -- n )
+   {: a:^ u:COM:unknown :}
+   a u ADDREF-AT 0 COM:METHOD COM:DONE-N drop
+   a u RELEASE-AT 0 COM:METHOD COM:DONE-N ;
+
+: HELD ( ^ARENA:arena str COM:unknown -- )
+   {: a:^ item:str one:COM:unknown :}
+   a one REFS {: before:n :}
+   ARENA:NEW {: r:^ :}
+   r a item SHOWN COM:RUNNING drop drop
+   s" RUNNING's answer is a reference of its own" T-LABEL
+   a one REFS before 1+ T=
+   r ARENA:RELEASE
+   s" released with RUNNING's arena" T-LABEL
+   a one REFS before T= ;
+
 : TEST-RUNNING ( ^ARENA:arena -- )
    {: a:^ :}
    VTBL BYTE-VIEW COM:UNKNOWN-ENTRIES
@@ -246,7 +268,7 @@ CAST: UNKNOWN>N ( COM:unknown -- n )
    a ROT {: table:COM:unknown :}
    a table one  a item MONIKER  REGISTER {: key-one:n :}
    a table two  a other MONIKER  REGISTER {: key-two:n :}
-   [: a item other one two LOOKUPS ;]
+   [: a item other one two LOOKUPS  a item one HELD ;]
    [: a table key-one REVOKE  a table key-two REVOKE ;] finally
    s" RUNNING answers false for a name Revoke removed" T-LABEL
    a a item SHOWN COM:RUNNING TFALSE drop ;

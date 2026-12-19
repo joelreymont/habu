@@ -167,33 +167,6 @@ CAST: >EXCEPINFO ( ^u8 -- ^excepinfo )
    hr DISP-E-EXCEPTION = if a e RAISE then
    hr CHECKED ;
 
-: ROT ( ^ARENA:arena -- unknown )
-   OUT-SLOT {: out:^ :}
-   FRESH
-   0 out BYTE-VIEW GET-ROT CHECKED
-   out @ ;
-
-: BIND-CTX ( ^ARENA:arena -- unknown )
-   OUT-SLOT {: out:^ :}
-   FRESH
-   0 out BYTE-VIEW NEW-BIND-CTX CHECKED
-   out @ ;
-
-: MONIKERS ( ^ARENA:arena unknown -- unknown )
-   {: a:^ table:unknown :}
-   a OUT-SLOT {: out:^ :}
-   a table ENUM-RUNNING-SLOT 1 METHOD out FFI:>CELL PASS DONE
-   out @ ;
-
-\ The enumeration's next moniker, and false at its end.
-: NEXT-MONIKER ( ^ARENA:arena unknown -- unknown bool )
-   {: a:^ e:unknown :}
-   a OUT-SLOT {: out:^ :}
-   a e NEXT-SLOT 3 METHOD 1 PASS out FFI:>CELL PASS 0 PASS
-   DONE-N {: hr:n :}
-   hr CHECKED
-   out @ hr 0= ;
-
 : FREE-HELD-NAME ( ^u8 -- ) CELL-VIEW @ TASK-MEM-FREE ;
 
 \ Bytes before a wide text's terminating zero unit.
@@ -209,9 +182,48 @@ CAST: >EXCEPINFO ( ^u8 -- ^excepinfo )
    v swap VEC:RESIZE-N
    v VEC:BYTES UTF8:VALID? ;
 
-\ Appends the moniker's display name to the empty vector as UTF-8; false
-\ when it cannot be read, so another registrant's entry fails no walk.
-: NAME-INTO ( ^ARENA:arena unknown unknown ^VEC:vector<u8> -- bool )
+public
+
+\ The steps of a walk of the Running Object Table, each on its own native
+\ call. Every interface a step answers is released with the arena it is
+\ given, newest first; a step releases nothing else.
+
+\ The Running Object Table; E-COM when it cannot be had.
+: RUNNING-TABLE ( ^ARENA:arena -- unknown )
+   OUT-SLOT {: out:^ :}
+   FRESH
+   0 out BYTE-VIEW GET-ROT CHECKED
+   out @ ;
+
+\ A new bind context, as moniker calls take.
+: BIND-CONTEXT ( ^ARENA:arena -- unknown )
+   OUT-SLOT {: out:^ :}
+   FRESH
+   0 out BYTE-VIEW NEW-BIND-CTX CHECKED
+   out @ ;
+
+\ An enumeration of the monikers the table holds.
+: RUNNING-MONIKERS ( ^ARENA:arena unknown -- unknown )
+   {: a:^ table:unknown :}
+   a OUT-SLOT {: out:^ :}
+   a table ENUM-RUNNING-SLOT 1 METHOD out FFI:>CELL PASS DONE
+   out @ ;
+
+\ The enumeration's next moniker and true; null and false at its end.
+: NEXT-MONIKER ( ^ARENA:arena unknown -- unknown bool )
+   {: a:^ e:unknown :}
+   a OUT-SLOT {: out:^ :}
+   a e NEXT-SLOT 3 METHOD 1 PASS out FFI:>CELL PASS 0 PASS
+   DONE-N {: hr:n :}
+   hr CHECKED
+   out @ hr 0= ;
+
+\ Appends the display name of the moniker, the second interface, read
+\ through the bind context, the first, to the empty vector as UTF-8, and
+\ true; false when it cannot be read or is not UTF-8, so another
+\ registrant's entry fails no walk. The name's native text is freed with
+\ the arena; no interface is released.
+: MONIKER-NAME ( ^ARENA:arena unknown unknown ^VEC:vector<u8> -- bool )
    {: a:^ ctx:unknown m:unknown v:^ :}
    a 1 cells [: FREE-HELD-NAME ;] ARENA:ALLOC-DISPOSE drop CELL-VIEW
    {: out:^ :}
@@ -220,18 +232,23 @@ CAST: >EXCEPINFO ( ^u8 -- ^excepinfo )
    DONE-N FAILED? if false exit then
    out @ >BYTES dup WIDE-BYTES >str v DECODE ;
 
+\ The object the table holds under the moniker; E-COM when it holds none.
+: RUNNING-OBJECT ( ^ARENA:arena unknown unknown -- unknown )
+   {: a:^ table:unknown m:unknown :}
+   a OUT-SLOT {: out:^ :}
+   a table GET-OBJECT-SLOT 2 METHOD
+   m UNKNOWN>N PASS  out FFI:>CELL PASS  DONE
+   out @ ;
+
+private
+
 \ Whether the moniker's display name is the text, case ignored as .NET's
 \ OrdinalIgnoreCase ignores it; an unreadable name is no match.
 : NAMED? ( ^ARENA:arena unknown unknown str -- bool )
    {: a:^ ctx:unknown m:unknown want:str :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
-   a ctx m v NAME-INTO 0= if false exit then
+   a ctx m v MONIKER-NAME 0= if false exit then
    v VEC:BYTES want UNICODE:SIMPLE-CASE= ;
-
-: BIND-RUNNING ( ^ARENA:arena unknown unknown ^unknown -- )
-   {: a:^ table:unknown m:unknown found:^ :}
-   a table GET-OBJECT-SLOT 2 METHOD
-   m UNKNOWN>N PASS  found FFI:>CELL PASS  DONE ;
 
 \ Runs the action on the enumeration's next entry; false at the end.
 : STEP ( ^ARENA:arena unknown unknown unknown [ unknown unknown unknown -- bool ] -- bool )
@@ -244,28 +261,28 @@ CAST: >EXCEPINFO ( ^u8 -- ^excepinfo )
 \ answers false.
 : EACH-RUNNING ( ^ARENA:arena [ unknown unknown unknown -- bool ] -- )
    {: a:^ act :}
-   a ROT {: table:unknown :}
-   a BIND-CTX {: ctx:unknown :}
-   a table MONIKERS {: e:unknown :}
+   a RUNNING-TABLE {: table:unknown :}
+   a BIND-CONTEXT {: ctx:unknown :}
+   a table RUNNING-MONIKERS {: e:unknown :}
    begin a table ctx e act STEP 0= until ;
 
-\ Binds the entry's object into the cell when the name names it; false
-\ once bound.
-: BIND-NAMED ( unknown unknown unknown ^ARENA:arena str ^unknown -- bool )
-   {: table:unknown ctx:unknown m:unknown a:^ want:str found:^unknown :}
+\ Binds the entry's object in the first arena into the cell when the name
+\ names it; false once bound.
+: BIND-NAMED ( unknown unknown unknown ^ARENA:arena ^ARENA:arena str ^unknown -- bool )
+   {: table:unknown ctx:unknown m:unknown to:^ a:^ want:str found:^unknown :}
    a ctx m want NAMED? 0= if true exit then
-   a table m found BIND-RUNNING
+   to table m RUNNING-OBJECT found !
    false ;
 
-: FIND-IN ( str ^unknown ^ARENA:arena -- )
-   {: name:str found:^unknown a:^ :}
-   a [: a name found BIND-NAMED ;] EACH-RUNNING ;
+: FIND-IN ( ^ARENA:arena str ^unknown ^ARENA:arena -- )
+   {: to:^ name:str found:^unknown a:^ :}
+   a [: to a name found BIND-NAMED ;] EACH-RUNNING ;
 
 \ Pushes the entry's readable name, its bytes in the first arena.
 : KEEP-NAME ( unknown unknown unknown ^ARENA:arena ^VEC:vector<str> ^ARENA:arena -- bool )
    {: table:unknown ctx:unknown m:unknown to:^ names:^ a:^ :}
    to ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
-   a ctx m v NAME-INTO if v VEC:BYTES names VEC:PUSH ! then
+   a ctx m v MONIKER-NAME if v VEC:BYTES names VEC:PUSH ! then
    true ;
 
 : NAMES-IN ( ^ARENA:arena ^VEC:vector<str> ^ARENA:arena -- )
@@ -279,10 +296,12 @@ public
 
 \ The IUnknown the Running Object Table holds under the display name, case
 \ ignored, owned by the arena, and true; null and false when it holds none.
+\ The walk's own interfaces are released before it answers.
 : RUNNING ( ^ARENA:arena str -- unknown bool )
    {: a:^ name:str :}
-   a OUT-SLOT {: found:^ :}
-   name found [: FIND-IN ;] ARENA:WITH
+   a 1 cells ARENA:ALLOC drop >UNKNOWN-CELL {: found:^ :}
+   0 >UNKNOWN found !
+   a name found [: FIND-IN ;] ARENA:WITH
    found @ dup UNKNOWN>N 0<> ;
 
 \ Appends the display name of each Running Object Table entry whose name
