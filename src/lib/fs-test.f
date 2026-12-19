@@ -375,16 +375,31 @@ create FS-TEST-READ-BUF FS-TEST-READ-CAP allot
    {: ns:str :}
    FS-TEST-BASE ns FS-TEST-JOIN$ ;
 
-\ kept.txt's stat in a directory that can be read but not searched is EACCES.
+variable FS-TEST-LOCKED-SEEN
+
+: FS-TEST-LOCKED-CB ( str -- ) {: s:str :}
+   FS-TEST-LOCKED-SEEN @ 1 + FS-TEST-LOCKED-SEEN !
+   s s" /locked/kept.txt" STR:ENDS-WITH? FS-TEST-TRUE ;
+
+\ kept.txt's stat in a directory that can be read but not searched is EACCES
+\ on POSIX. Windows has no search bit: a mode only sets the read-only
+\ attribute from its owner-write bit (os-file/windows.f HANDLE-MODE), so
+\ there the walk reaches kept.txt.
 : FS-TEST-UNSEARCHABLE-WALK ( -- )
    s" locked-walk" FS-TEST-UNDER$ dup FS:MAKE-DIR FS:CLEANUP-TREE+
    s" locked-walk/locked" FS-TEST-UNDER$ FS:MAKE-DIR
    s" locked-walk/locked/kept.txt" FS-TEST-UNDER$ s" k" FS:WRITE-ALL
    s" locked-walk/locked" FS-TEST-UNDER$
    FS-TEST-MODE-UNSEARCHABLE FS:CHMOD-MODE
-   [: s" locked-walk" FS-TEST-UNDER$ [: FS-TEST-SKIP ;] FS:WALK-FILES ;]
-   E-FS-STAT TTHROWSQ
-   FS:ERRNO FS:EACCES FS-TEST=
+   HB-TARGET-WINDOWS? if
+      0 FS-TEST-LOCKED-SEEN !
+      s" locked-walk" FS-TEST-UNDER$ [: FS-TEST-LOCKED-CB ;] FS:WALK-FILES
+      FS-TEST-LOCKED-SEEN @ 1 FS-TEST=
+   else
+      [: s" locked-walk" FS-TEST-UNDER$ [: FS-TEST-SKIP ;] FS:WALK-FILES ;]
+      E-FS-STAT TTHROWSQ
+      FS:ERRNO FS:EACCES FS-TEST=
+   then
    s" locked-walk/locked" FS-TEST-UNDER$ FS-TEST-MODE-DIR FS:CHMOD-MODE ;
 
 : FS-TEST-WALK-ROOT-TOO-LONG ( -- )

@@ -1267,6 +1267,13 @@ named words, with one word that runs them in order.
   the subject `tools/check.f` checks. A `#!` anywhere else is an ordinary token.
 - **`FS:EXECUTABLE? ( str -- bool )` reads an execute bit on POSIX.**
   Windows has none, so there it answers whether the path exists.
+- **On Windows a mode is only the read-only attribute.** `FS:CHMOD-MODE`,
+  `FS:CHMOD-DIRS` and `FS:CHMOD-X` set it when the mode's owner-write bit
+  (0200) is clear and clear it otherwise; `FS:MKDIR-MODE` ignores its mode,
+  as Windows ignores a folder's read-only attribute. There is no execute or
+  search bit, so no mode stops a read or a walk. `FS:STAT-MODE` reads a
+  folder as 0777 and a file as 0444 when read-only, else 0666
+  (src/lib/os-file/windows.f MODE, HANDLE-MODE).
 - **Script argv is explicit.** `hb tool.f arg…` treats `arg…` as script
   arguments; `SCRIPT-ARGC` counts them, and `SCRIPT-ARGV$` for a missing one
   throws `E-SCRIPT-ARGV-RANGE`.

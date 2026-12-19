@@ -160,6 +160,9 @@ private
    E-FS-IO ERRNO-FAIL ;
 
 public
+\ On Windows a mode is only the read-only attribute, set when the owner-write
+\ bit (0200) is clear; MKDIR-MODE ignores it, as Windows ignores a folder's.
+\ Windows has no execute or search bit, so no mode stops a read or a walk.
 \ A throw sets FS:ERRNO.
 : CHMOD-MODE ( str n -- ) {: s:str mode :}
    s >PATHZ mode OS-FILE:CHMOD 0 < if
