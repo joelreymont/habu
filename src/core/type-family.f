@@ -258,6 +258,7 @@ EXPORT CHECK:KEEP-QUOT
 EXPORT CHECK:LAYOUT-PARAM?
 EXPORT CHECK:LAYOUT-WIDTH-OPEN?
 EXPORT CHECK:LOAN-FIELD-FAM
+EXPORT CHECK:LOGICAL-KNOWN?
 EXPORT CHECK:MDIAG-COMPILE!
 EXPORT CHECK:MEMBERS-FIND
 EXPORT CHECK:MEMBERS-KEEP
@@ -5008,7 +5009,9 @@ TFAM-MEMBERS-INSTALL
 
 \ A product's MAKE or UNMAKE rows over FAM's lettered variables, from its make
 \ or unmake variant: MAKE takes the fields and answers the value, UNMAKE the
-\ reverse. Its body is a cast, so its value is unread.
+\ reverse. Its body is a cast, so its value is unread. A value of closed width
+\ is one logical cell, which the signature check and record read as its run;
+\ one of width 0 pushes nothing.
 : PROD-ROWS ( n n -- n n n ) {: shape:n fam:n :}
    fam TFAM-FRESH-TERM {: term:n :}
    term TFC-ARGS!
@@ -5016,7 +5019,8 @@ TFAM-MEMBERS-INSTALL
    shape CHILD-ABI:UNMAKE = IF 1 + THEN {: vid:n :}
    FRESH MK-ROW {: base:n :}
    vid base  shape CHILD-ABI:UNMAKE = IF TFC-USE ELSE TFC-STORE THEN  TFC-PAY-ROW {: pay:n :}
-   term base PUSH-LOGICAL {: value:n :}
+   term LOGICAL-KNOWN?  term T-WIDTH 0 >  and IF term base MK-PUSH
+   ELSE term base PUSH-LOGICAL THEN {: value:n :}
    shape CHILD-ABI:MAKE = IF pay value ELSE value pay THEN
    0 ;
 

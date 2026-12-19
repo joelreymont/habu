@@ -2204,6 +2204,17 @@ s\" error[E-BAD-STORED-SIGNATURE]: the signature of `SDGDEEP:MAKE` cannot be rec
 s\"   = reason: effect too deep to record (more than 2048 levels)\n" DECL-DIAG:HAS? TTRUE
 s" = signature:" DECL-DIAG:HAS? TFALSE
 DECL-DIAG:OFF
+\ A value of closed width is one cell of MAKE's effect: SDGFOLD:MAKE takes
+\ 2047 `n` fields and `^a`, 2048 cells, and answers one.
+: SDG-EFFECT$ ( str -- str )
+   XREF-FIND MATCH nullable
+      none OF s" " ENDOF
+      some OF XREF:EFFECT$ ENDOF
+   ;MATCH ;
+s" sdgfold<a>" 2047 SDBIG:FIELDS  s"  FIELD p ^a ;STRUCTURE" SDBIG:SRC+
+SDBIG:SRC$ TEST-EVAL:RC 0 T=
+s" ( " SDBIG:START  s" n " 2047 SDBIG:SRC-REP  s" ^a -- sdgfold<a> ) stored a " SDBIG:SRC+
+s" SDGFOLD:MAKE" SDG-EFFECT$ SDBIG:SRC$ STR:= TTRUE
 \ A pointee's label holds its whole name, however long
 \ (sdgtoscoped has a short one).
 1000 constant SDGW-U
