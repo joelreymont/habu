@@ -550,7 +550,7 @@ ENUM escaped
 
 \ Adds each scalar outside the 4 word pairs at w that folds into them.
 : FOLDED-WORDS ( ^parser ^n -- ) {: p:^ w:^ :}
-   UNICODE-CASE-DATA:SIMPLE-FOLD-MAPPINGS {: t:^ m:n :}
+   UNICODE-SIMPLE-FOLD-DATA:SIMPLE-FOLD-MAPPINGS {: t:^ m:n :}
    m 0 ?do
       w 4 t i 1 ENTRY-IN?  w 4 t i 0 ENTRY-IN? 0= and if
          p t i 0 ENTRY@ dup ADD-RANGE
@@ -671,7 +671,7 @@ ENUM escaped
 \ ---- case folding ----------------------------------------------------------
 
 : KEYED-COUNT ( ^n n n -- n ) {: r:^ k:n key:n :}
-   UNICODE-CASE-DATA:SIMPLE-FOLD-MAPPINGS {: t:^ m:n :}
+   UNICODE-SIMPLE-FOLD-DATA:SIMPLE-FOLD-MAPPINGS {: t:^ m:n :}
    0 m 0 ?do r k t i key ENTRY-IN? if 1+ then loop ;
 
 : PUT-POINT ( n ^n n -- n ) {: v:n dst:^ j:n :}
@@ -687,7 +687,7 @@ ENUM escaped
    p PARSER-SCRATCH @ room 2 * cells ARENA:ALLOC
    drop CELL-VIEW {: dst:^ :}
    r dst k COPY-PAIRS
-   UNICODE-CASE-DATA:SIMPLE-FOLD-MAPPINGS {: t:^ m:n :}
+   UNICODE-SIMPLE-FOLD-DATA:SIMPLE-FOLD-MAPPINGS {: t:^ m:n :}
    k m 0 ?do
       r k t i key ENTRY-IN? if t i 1 key - ENTRY@ dst rot PUT-POINT then
    loop

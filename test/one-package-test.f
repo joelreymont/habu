@@ -334,9 +334,8 @@ private
    s" src/lib/test/record.f" s" habu-name-the-pkgs-d8dbe14a" each execute
    s" src/lib/test/runner.f" s" habu-name-the-pkgs-d8dbe14a" each execute
    s" src/lib/test/subject-child.f" s" habu-name-the-pkgs-d8dbe14a" each execute
-   s" src/lib/unicode/script-data.f" s" habu-name-the-pkgs-601209b2" each execute
-   s" src/lib/unicode/simple-fold-data.f" s" habu-name-the-pkgs-601209b2" each execute
-   s" src/lib/unicode/visible-data.f" s" habu-name-the-pkgs-601209b2" each execute
+   s" src/lib/unicode/script-data.f" s" opens UNICODE-SCRIPT for script.f, which requires it, so a bake holds both" each execute
+   s" src/lib/unicode/visible-data.f" s" opens UNICODE-VISIBLE for visible.f, which requires it, so a bake holds both" each execute
    s" src/lib/net/event-stream-test.f" s" habu-name-the-pkgs-f6ecb9ad" each execute
    s" src/lib/net/event-stream.f" s" habu-name-the-pkgs-f6ecb9ad" each execute
    s" src/lib/net/http-arena.f" s" habu-name-the-pkgs-f6ecb9ad" each execute

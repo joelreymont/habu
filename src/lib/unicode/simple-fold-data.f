@@ -6,7 +6,7 @@
 require src/lib/prelude.f
 require src/lib/unicode/table.f
 
-package UNICODE-CASE-DATA
+package UNICODE-SIMPLE-FOLD-DATA
 
 private
 

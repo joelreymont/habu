@@ -378,7 +378,7 @@ TYPED-VARIABLE GOT ^VEC:vector<u8>
 \ Checks that the simple folding table's scalars rise, each with one target,
 \ and that each scalar's entry, else the scalar, is its truth.
 : CHECK-SIMPLE-FOLDS ( -- )
-   UNICODE-CASE-DATA:SIMPLE-FOLD-MAPPINGS {: table:^ count:n :}
+   UNICODE-SIMPLE-FOLD-DATA:SIMPLE-FOLD-MAPPINGS {: table:^ count:n :}
    -1 count 0 ?do
       {: last:n :}
       table i 2 * cells + @ table i 2 * cells + cell+ @ {: cp:n target:n :}
