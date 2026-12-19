@@ -1,8 +1,9 @@
 \ E2E of OS-FILE:ACCESS's R_OK and W_OK against what the file system decides,
 \ of a path past MAX_PATH and of renaming a folder or removing a tree whose file
 \ is held open,
-\ in a scratch folder under TMPDIR whose denies
-\ and itself are removed even when a case fails. A windows-x86-64 program:
+\ in a scratch folder under TMPDIR, and of a link named 3 spaces in the working
+\ directory; the folder, its denies and the link are removed even when a case
+\ fails. A windows-x86-64 program:
 \ build it and run its MAIN by hand; it runs icacls, so it runs in no suite.
 \ Fails on: a plain file or folder not readable or writable; a folder denied
 \ adding entries writable or not readable; a folder held open without write
@@ -13,14 +14,22 @@
 \ be written, found, read, renamed or removed; the longest full path Windows
 \ takes, under missing folders, not ENOENT, or one unit longer not
 \ ENAMETOOLONG, or not ERROR_FILENAME_EXCED_RANGE from CreateFileW behind
-\ `\\?\`; a relative path whose form joined to the working directory, before
-\ its `./` pairs collapse, fills WIDE-UNITS with its NUL, not ENOENT from both
-\ the access row and OPEN-RD, or one unit longer not ENAMETOOLONG from both; a
+\ `\\?\`; a relative path whose full path, its `./` collapsed, is LONGEST
+\ units not ENOENT from both the access row and OPEN-RD, or one unit longer
+\ not ENAMETOOLONG from both; a
 \ name of NAME-MAX letters or spaces not ENOENT from each path row, the
 \ open-rd, access, stat64, lstat64 and realpath rows, or one unit longer not
 \ ENAMETOOLONG from each, nor ENAMETOOLONG under a folder, ENOTDIR under a file
-\ and ENOENT under a missing folder, as Linux answers them; a
-\ link given in \??\ form to a folder not made a directory link;
+\ and ENOENT under a missing folder, as Linux answers them; a link named 3
+\ spaces in the working directory, or 255 spaces in the scratch folder, not
+\ made, seen by FS:SYMLINK? and read back, the second a directory link to a
+\ folder; files named `a ` and `c.` not listed as given, or FS:EXISTS? not
+\ seeing `a ` or seeing `a`; a path ending in `..` not its parent; `a./b`
+\ made by FS:MAKE-DIRS not listed as `a.` holding `b`, or `a./b` and `c./.`
+\ not found by the access row and OPEN-RD, or a link at `a./l` to `b` not a
+\ directory link; NULL-PATH not taking a write or not
+\ reading end of file; a file named NUL not an ordinary file FS:EXISTS? sees;
+\ a link given in \??\ form to a folder not made a directory link;
 \ a folder not renamed when its held file is closed 50 ms later, or not
 \ answering EACCES while it stays held; a tree, or a file by its path, not
 \ removed when its file, held without delete sharing, is closed 50 ms later;
@@ -29,6 +38,7 @@ HB-TARGET-WINDOWS? ?TARGET
 require src/lib/os-file.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/fs-list.f
 require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/test/assert.f
@@ -168,36 +178,43 @@ variable FIRST
    code 0<> if s" errno " type FS:ERRNO FMT:.INT cr then
    code 0 T= ;
 
+: >BACKSLASH ( n -- n ) dup [char] / = if drop [char] \ then ;
+
+\ The scratch folder's entry after the prefix, with each / made \: Win32
+\ rewrites no / past `\??\` or `\\?\`.
+: PREFIXED-AT ( str str -- str ) {: pre:str name:str :}
+   NT-PATH CODEGEN:RESET
+   pre NT-PATH CODEGEN:APPEND-STRING
+   name AT {: path:str :}
+   path STR:LEN 0 ?do
+      path STR:DATA i + c@ >BACKSLASH NT-PATH CODEGEN:APPEND-BYTE
+   loop
+   NT-PATH CODEGEN:CONTENTS ;
+
+\ The scratch folder's entry in NT form, \??\ and its path.
+: NT-AT ( str -- str ) s" \??\" swap PREFIXED-AT ;
+
 \ GetFileAttributesW's answer for the path: a link's own attributes.
 : ATTRS ( str -- n ) {: path:str :}
    path >WIDE {: wide:^ :}
    wide VEC:BYTES STR:DATA FILE-ATTRS
    wide VEC:DELETE ;
 
-\ Whether the scratch folder's link was made a directory link.
+\ Whether the scratch folder's link was made a directory link; read in
+\ `\\?\` form, which Win32 takes past MAX_PATH and leaves the name as given.
 : DIR-LINK? ( str -- bool )
-   AT ATTRS {: a :}
+   s" \\?\" swap PREFIXED-AT ATTRS {: a :}
    a INVALID-ATTRS <> a ATTR-DIRECTORY and 0<> and ;
 
-\ Removes the scratch folder's link if it was made, keeping the errno a failed
+\ Removes the link at the path if one is there, keeping the errno a failed
 \ step left for RUNS.
-: DROP-LINK ( str -- ) {: name:str :}
+: DROP-AT ( str -- ) {: path:str :}
    FS:ERRNO {: e :}
-   name AT FS:SYMLINK? if name AT FS:REMOVE-FILE then
+   [: path FS:REMOVE-FILE ;] catch drop
    e FS:CAUSE! ;
 
-: >BACKSLASH ( n -- n ) dup [char] / = if drop [char] \ then ;
+: DROP-LINK ( str -- ) AT DROP-AT ;
 
-\ The scratch folder's entry in NT form, \??\ and its path with each / made \:
-\ Win32 rewrites no / past that prefix.
-: NT-AT ( str -- str ) {: name:str :}
-   NT-PATH CODEGEN:RESET
-   s" \??\" NT-PATH CODEGEN:APPEND-STRING
-   name AT {: path:str :}
-   path STR:LEN 0 ?do
-      path STR:DATA i + c@ >BACKSLASH NT-PATH CODEGEN:APPEND-BYTE
-   loop
-   NT-PATH CODEGEN:CONTENTS ;
 
 : NT-LINK ( -- )
    s" dir" s" nt-link" NT-AT FS:MAKE-SYMLINK
@@ -355,14 +372,22 @@ CODEGEN:BUFFER REL-PATH
    cwd UTF16:UNITS
    cwd STR:DATA cwd STR:LEN + 1- c@ [char] / <> if 1+ then ;
 
-\ A relative path of n UTF-16 units: `./` pairs, then a missing name.
+200 constant REL-PART                   \ letters of a relative path's folder
+
+\ A relative path both layers build as n UTF-16 units past BASE-UNITS: `./`,
+\ which collapses, then missing folders of REL-PART letters, then a missing
+\ name of at least 16 letters.
 : REL ( n -- str ) {: n :}
    s" habu-rel-missing" {: leaf:str :}
-   n leaf STR:LEN - {: dots :}
+   n leaf STR:LEN - {: k :}
    REL-PATH CODEGEN:RESET
-   dots 2 / 0 ?do s" ./" REL-PATH CODEGEN:APPEND-STRING loop
+   s" ./" REL-PATH CODEGEN:APPEND-STRING
+   k REL-PART 1+ / 0 ?do
+      REL-PART 0 ?do [char] d REL-PATH CODEGEN:APPEND-BYTE loop
+      [char] / REL-PATH CODEGEN:APPEND-BYTE
+   loop
    leaf REL-PATH CODEGEN:APPEND-STRING
-   dots 1 and 0<> if [char] x REL-PATH CODEGEN:APPEND-BYTE then
+   k REL-PART 1+ mod 0 ?do [char] x REL-PATH CODEGEN:APPEND-BYTE loop
    REL-PATH CODEGEN:CONTENTS ;
 
 \ ACCESS's F_OK, the access row alone, and OPEN-RD, OS-FILE's own resolve,
@@ -371,13 +396,12 @@ CODEGEN:BUFFER REL-PATH
    path FS:>PATHZ 0 OS-FILE:ACCESS -1 T=  FS:ERRNO want T=
    path FS:>PATHZ OS-FILE:OPEN-RD -1 T=  FS:ERRNO want T= ;
 
-\ GetFullPathNameW takes a relative path whose form joined to the working
-\ directory, before `.` collapses, fills WIDE-UNITS with its NUL, and refuses
-\ one unit more.
+\ Both take a relative path whose full path, its `./` collapsed, is LONGEST
+\ units, and refuse one unit more.
 : TEST-RELATIVE ( -- )
-   OS-FILE-ABI:WIDE-UNITS 1- BASE-UNITS - {: n :}
-   s" a relative path's joined form at the limit is ENOENT from both" T-LABEL
-   n REL UTF16:UNITS n T=
+   LONGEST BASE-UNITS - {: n :}
+   s" a relative path built at LONGEST units is ENOENT from both" T-LABEL
+   n REL UTF16:UNITS n 2 + T=
    n REL OS-FILE:ENOENT BOTH
    s" one unit more is ENAMETOOLONG from both, not ENOENT" T-LABEL
    n 1+ REL OS-FILE:ENAMETOOLONG BOTH ;
@@ -413,7 +437,7 @@ REAL-BYTES BUFFER: REAL-OUT
 \ A component past NAME-MAX fails as Linux's walk, links followed, fails first:
 \ the path's first component, or one under a folder, is ENAMETOOLONG; under a
 \ file ENOTDIR, under a missing folder ENOENT. A blank one counts as any
-\ other, though GetFullPathNameW refuses it.
+\ other.
 : TEST-NAMES ( -- )
    NAME-MAX 1+ {: long :}
    s" a name of NAME-MAX letters or spaces is ENOENT from each path row" T-LABEL
@@ -433,6 +457,96 @@ REAL-BYTES BUFFER: REAL-OUT
    s" missing\" AT long [char] a LONG-NAME OS-FILE:ENOENT ROWS
    s" under a link to itself it is ELOOP from each path row" T-LABEL
    [: [: LOOP-LONG ;] [: s" loop" DROP-LINK ;] finally ;] RUNS ;
+
+REAL-BYTES BUFFER: REAL-UP
+64 constant LISTED-BYTES
+LISTED-BYTES BUFFER: LISTED
+
+\ A link at the path to the target, which FS:SYMLINK? sees and READ-LINK reads
+\ back.
+: LINKED ( str str -- ) {: target:str path:str :}
+   target path FS:MAKE-SYMLINK
+   path FS:SYMLINK? TTRUE
+   path READ-BACK 16 SPAN:MAKE FS:READ-LINK {: n :}
+   READ-BACK n >str target T$= ;
+
+\ The path's final path, links followed, in dst's REAL-BYTES.
+: REAL-IN ( str ^u8 -- str ) {: path:str dst:^ :}
+   path FS:>PATHZ dst REAL-BYTES SPAN:MAKE OS-FILE:REALPATH {: n :}
+   n 0 >= TTRUE
+   dst n 0 max >str ;
+
+\ Both layers keep a last component as given, which Win32 path rules would
+\ strip of trailing spaces and dots or make a device, and make a last `..` its
+\ parent.
+: TEST-AS-GIVEN ( -- )
+   s" a link named 3 spaces in the working directory is made and read back"
+   T-LABEL
+   [: [: s" x" s" " 3 STR:SPACE LONG-NAME LINKED ;]
+      [: s" " 3 STR:SPACE LONG-NAME DROP-AT ;] finally ;] RUNS
+   s" one named NAME-MAX spaces is a directory link to a folder, read back"
+   T-LABEL
+   [: [: s" dir" s" " NAME-MAX STR:SPACE LONG-NAME AT LINKED
+         s" " NAME-MAX STR:SPACE LONG-NAME DIR-LINK? TTRUE ;]
+      [: s" " NAME-MAX STR:SPACE LONG-NAME DROP-LINK ;] finally ;] RUNS
+   s" as-given" AT FS:MAKE-DIR
+   s" as-given\a " AT s" x" FS:WRITE-ALL
+   s" as-given\c." AT s" x" FS:WRITE-ALL
+   s" files named `a ` and `c.` are listed as given" T-LABEL
+   s" as-given" AT LISTED LISTED-BYTES FS-LIST:NAMES {: n :}
+   LISTED n >str s\" a \nc." T$=
+   s" FS:EXISTS? sees `a ` and not `a`" T-LABEL
+   s" as-given\a " AT FS:EXISTS? TTRUE
+   s" as-given\a" AT FS:EXISTS? TFALSE
+   s" a path ending in `..` is its parent" T-LABEL
+   s" as-given\.." AT R-OK GRANTED
+   s" as-given\.." AT REAL-OUT REAL-IN  ROOT$ REAL-UP REAL-IN  T$=
+   s" a file named NUL is an ordinary file, as on Linux" T-LABEL
+   [: s" NUL" AT s" x" FS:WRITE-ALL ;] RUNS
+   s" NUL" AT FS:EXISTS? TTRUE
+   [: s" NUL" AT s" x" READS ;] RUNS ;
+
+\ The access row alone and OPEN-RD, OS-FILE's own resolve, both find the path.
+: FOUND ( str -- ) {: path:str :}
+   path FS:>PATHZ 0 OS-FILE:ACCESS 0 T=
+   path FS:>PATHZ OS-FILE:OPEN-RD {: fd :}
+   fd 0 >= TTRUE
+   fd 0 >= if fd OS-FILE:CLOSE then ;
+
+\ Both layers keep every component as given, not only the last, which Win32
+\ path rules would strip of a trailing dot: `a.` before `b` and `c.` before `.`
+\ name themselves.
+: TEST-INNER ( -- )
+   s" FS:MAKE-DIRS makes `a./b` as `a.` holding `b`" T-LABEL
+   [: s" inner\a./b" AT FS:MAKE-DIRS ;] RUNS
+   s" inner" AT LISTED LISTED-BYTES FS-LIST:NAMES {: n :}
+   LISTED n >str s" a." T$=
+   s" inner\a." AT LISTED LISTED-BYTES FS-LIST:NAMES {: m :}
+   LISTED m >str s" b" T$=
+   s" `a./b` is found by the access row and OPEN-RD" T-LABEL
+   s" inner\a./b" AT FOUND
+   s" `c./.` names `c.` in the access row and OPEN-RD" T-LABEL
+   s" inner\c." AT FS:MAKE-DIR
+   s" inner\c./." AT FOUND
+   s" a link at `a./l` to `b` is a directory link" T-LABEL
+   [: [: s" b" s" inner\a./l" AT FS:MAKE-SYMLINK
+         s" inner\a./l" DIR-LINK? TTRUE ;]
+      [: s" inner\a./l" DROP-LINK ;] finally ;] RUNS ;
+
+\ NULL-PATH, a device path, stays the null device though a bare NUL is a name.
+: TEST-NULL ( -- )
+   s" NULL-PATH takes a write" T-LABEL
+   OS-FILE:NULL-PATH STR:DATA FS:O-WRONLY 0 OS-FILE:OPEN {: w :}
+   w -1 T<>
+   w 0 < if exit then
+   w s" x" OS-FILE:WRITE 1 T=
+   w OS-FILE:CLOSE
+   s" NULL-PATH reads end of file" T-LABEL
+   OS-FILE:NULL-PATH STR:DATA open-rd {: r :}
+   r -1 T<>
+   r 0 < if exit then
+   r READ-BACK 16 SPAN:MAKE OS-FILE:READ 0 T=
+   r OS-FILE:CLOSE ;
 
 variable BUSY-FD
 
@@ -513,7 +627,8 @@ variable HOLD-H
 
 : TEST-RUN ( -- )
    TEST-MAKE TEST-PLAIN TEST-DENIED TEST-HELD TEST-OTHERS TEST-MISSING
-   TEST-NT-LINK TEST-NEST TEST-FAR TEST-RELATIVE TEST-NAMES TEST-BUSY
+   TEST-NT-LINK TEST-NEST TEST-FAR TEST-RELATIVE TEST-NAMES TEST-AS-GIVEN
+   TEST-INNER TEST-NULL TEST-BUSY
    TEST-HELD-BUSY TEST-REMOVE-RELEASED TEST-REMOVE-HELD ;
 
 : KEEP ( n -- ) FIRST @ 0= if FIRST ! else drop then ;

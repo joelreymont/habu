@@ -268,7 +268,7 @@ DIR-BYTES 2 / constant DIR-UNITS
 : UNITS! ( str ^u8 -- ) {: text:str dst:^ :}
    text STR:LEN 0 ?do text STR:DATA i + c@ dst i 2 * + LE:U16! loop ;
 
-\ GetFullPathNameW's n units at DIR-BLOCK's unit 8 made \\?\ in place: their
+\ The full path's n units at DIR-BLOCK's unit 8 made \\?\ in place: their
 \ start and units. A share's \\ becomes \\?\UNC\; a device path stays.
 : VERBATIM ( n -- ^u8 n ) {: n :}
    DIR-BLOCK 16 + {: r:^ :}
@@ -278,28 +278,191 @@ DIR-BYTES 2 / constant DIR-UNITS
    then
    s" \\?\" DIR-BLOCK 8 + UNITS!  DIR-BLOCK 8 + n 4 + ;
 
-\ Whether the UTF-16 path at w is empty or holds only spaces.
-: BLANK? ( ^u8 -- bool ) {: w:^ :}
-   0 begin w over 2 * + LE:U16@ STR:SPACE = while 1+ repeat
-   2 * w + LE:U16@ 0= ;
+\ DIR-BLOCK's n units at unit 8, a full base, joined to the k units at name:
+\ none written for k 0; else a separator between unless the base ends in one,
+\ then the units unchanged and a NUL. Their units; at least WIDE-UNITS, with
+\ nothing written past DIR-BLOCK, when they do not fit.
+: JOIN-NAME ( n ^u8 n -- n ) {: n name:^ k :}
+   k 0= if n exit then
+   DIR-BLOCK 16 + {: r:^ :}
+   r n 1- 2 * + LE:U16@ PATH-SEP? if n else
+      [char] \ r n 2 * + LE:U16!  n 1+
+   then {: at :}
+   at k + WIDE-UNITS >= if at k + exit then
+   name r at 2 * + k 2 * BYTE-COPY
+   0 r at k + 2 * + LE:U16!
+   at k + ;
+
+: LETTER? ( n -- bool ) $20 or dup [char] a >= swap [char] z <= and ;
+
+\ Whether the UTF-16 path at w starts with a drive `X:`.
+: DRIVE-PATH? ( ^u8 -- bool ) {: w:^ :}
+   w LE:U16@ LETTER?  w 2 + LE:U16@ [char] : = and ;
+
+\ The first unit from unit at of the UTF-16 at w that is a separator or its
+\ NUL.
+: SEG-STOP ( ^u8 n -- n ) {: w:^ at :}
+   at begin w over 2 * + LE:U16@ dup 0<> swap PATH-SEP? 0= and while
+      1+
+   repeat ;
+
+\ The unit past the `\\server\share` that starts the UTF-16 at w and the
+\ separator after it.
+: SHARE-STOP ( ^u8 -- n ) {: w:^ :}
+   w 2 SEG-STOP {: e :}
+   w e 2 * + LE:U16@ 0= if e exit then
+   w e 1+ SEG-STOP {: f :}
+   w f 2 * + LE:U16@ 0<> if f 1+ else f then ;
+
+\ The units of the root that starts the full path at r: `X:` and the separator
+\ after it, or a share's `\\server\share` and the separator after it, else 0.
+: ROOT-UNITS ( ^u8 -- n ) {: r:^ :}
+   r 2 + LE:U16@ [char] : = if
+      r 4 + LE:U16@ PATH-SEP? if 3 else 2 then exit
+   then
+   r LE:U16@ PATH-SEP? r 2 + LE:U16@ PATH-SEP? and if r SHARE-STOP exit then
+   0 ;
+
+\ The root `X:\` of the path at w at r, NUL after: its units.
+: DRIVE-ROOT ( ^u8 ^u8 -- n ) {: w:^ r:^ :}
+   w LE:U16@ r LE:U16!  [char] : r 2 + LE:U16!
+   [char] \ r 4 + LE:U16!  0 r 6 + LE:U16!  3 ;
+
+\ Drive X's working directory at r, GetFullPathNameW of the `X:` that starts
+\ w alone: its units, 0 or not less than WIDE-UNITS when it answers none.
+: DRIVE-BASE ( ^u8 ^u8 -- n ) {: w:^ r:^ :}
+   w 4 + LE:U16@ {: kept :}
+   0 w 4 + LE:U16!
+   w WIDE-UNITS r 0 FULL-PATH
+   kept w 4 + LE:U16! ;
+
+\ The `\\server\share\` that starts w at r as given, `/` made `\`, NUL after:
+\ its units.
+: SHARE-BASE ( ^u8 ^u8 -- n ) {: w:^ r:^ :}
+   w SHARE-STOP {: f :}
+   f 0 ?do
+      w i 2 * + LE:U16@ dup PATH-SEP? if drop [char] \ then
+      r i 2 * + LE:U16!
+   loop
+   0 r f 2 * + LE:U16!  f ;
+
+\ w's base at DIR-BLOCK's unit 8, NUL after, and the unit where w's rest
+\ starts, as the path rows' BASE, makes them: for `X:\` that root; for `X:`
+\ and a name drive X's working directory; for a share its `\\server\share\`;
+\ else the working directory. Its units are 0, or not less than WIDE-UNITS,
+\ when Windows answers none.
+: PATH-BASE ( ^u8 -- n n ) {: w:^ :}
+   DIR-BLOCK 16 + {: r:^ :}
+   w DRIVE-PATH? if
+      w 4 + LE:U16@ PATH-SEP? if w r DRIVE-ROOT else w r DRIVE-BASE then
+      2 exit
+   then
+   w LE:U16@ PATH-SEP? w 2 + LE:U16@ PATH-SEP? and if
+      w r SHARE-BASE dup exit
+   then
+   WIDE-UNITS r CURRENT-PATH 0 ;
+
+\ The base's units at r of n, above its root's f: only the root for a path w
+\ that starts with a separator, else without a `\` ending it.
+: BASE-END ( ^u8 ^u8 n n -- n ) {: w:^ r:^ n f :}
+   w LE:U16@ PATH-SEP? if f exit then
+   n f > r n 1- 2 * + LE:U16@ [char] \ = and if n 1- else n then ;
+
+\ The end of the n units at p without their last segment above unit f: at
+\ that segment's `\`, else at f.
+: SEG-UP ( ^u8 n n -- n ) {: p:^ n f :}
+   n begin dup f > while
+      1- p over 2 * + LE:U16@ [char] \ = if exit then
+   repeat ;
+
+\ Whether the k units at w's unit at are all dots.
+: DOT-SEG? ( ^u8 n n -- bool ) {: w:^ at k :}
+   true k 0 ?do w at i + 2 * + LE:U16@ [char] . = and loop ;
+
+\ The k units at w's unit at kept from unit o, after a `\` when units from s
+\ are kept before them: the new o.
+: KEEP-SEG ( ^u8 n n n n -- n ) {: w:^ s o at k :}
+   o s > if [char] \ w o 2 * + LE:U16! o 1+ else o then {: put :}
+   w at 2 * + w put 2 * + k 2 * BYTE-COPY
+   put k + ;
+
+\ COLLAPSE's step on the segment at w's unit at, the rest from unit s kept to
+\ unit o and the base's n units at r above its root's f: the next unit, o and
+\ n, and whether a segment follows.
+: REST-STEP ( n n n ^u8 n ^u8 n -- n n n bool )
+   {: at o n w:^ s r:^ f :}
+   w at SEG-STOP {: e :}
+   w e 2 * + LE:U16@ 0<> {: more :}
+   more if e 1+ else e then  e at - {: next k :}
+   k 0= k 1 = w at 1 DOT-SEG? and or if next o n more exit then
+   k 2 = w at 2 DOT-SEG? and if
+      o s > if next w o s SEG-UP n else next o r n f SEG-UP then more exit
+   then
+   next w s o at k KEEP-SEG n more ;
+
+\ w's rest from unit s collapsed in place as the path rows' COLLAPSE, does,
+\ each `..` with no segment kept before it taking the last segment of the
+\ base's n units at r above its root's f: the units kept to and the base's.
+: COLLAPSE ( ^u8 n ^u8 n n -- n n ) {: w:^ s r:^ n f :}
+   s s n begin w s r f REST-STEP 0= until
+   rot drop ;
+
+\ Whether w's rest from unit s to its len units ends in a separator.
+: TRAILING? ( ^u8 n n -- bool ) {: w:^ s len :}
+   len s > if w len 1- 2 * + LE:U16@ PATH-SEP? else false then ;
+
+\ DIR-BLOCK's n units at unit 8 with a `\` after them unless they end in one:
+\ their units; not less than WIDE-UNITS, with nothing written, when they and
+\ a NUL do not fit.
+: ADD-SEP ( n -- n ) {: n :}
+   DIR-BLOCK 16 + {: r:^ :}
+   r n 1- 2 * + LE:U16@ [char] \ = if n exit then
+   n 1+ WIDE-UNITS >= if n 1+ exit then
+   [char] \ r n 2 * + LE:U16!  n 1+ ;
+
+\ The rest of w from unit s, len units in all, collapsed and joined to the
+\ base's n units at r above its root's f, NUL after: their units, not less
+\ than WIDE-UNITS when they do not fit.
+: JOIN-REST ( ^u8 n n ^u8 n n -- n ) {: w:^ s len r:^ n f :}
+   w s len TRAILING? {: trail :}
+   w s r n f COLLAPSE {: o m :}
+   m w s 2 * + o s - JOIN-NAME {: j :}
+   j WIDE-UNITS >= if j exit then
+   trail if j ADD-SEP else j then {: t :}
+   t WIDE-UNITS >= if t exit then
+   0 r t 2 * + LE:U16!  t ;
+
+\ w's full path at DIR-BLOCK's unit 8, NUL after, as the path rows' FULL-PATH,
+\ builds it: its units, not less than WIDE-UNITS when it does not fit or
+\ Windows answers no base.
+: FULL-UNITS ( ^u8 n -- n ) {: w:^ len :}
+   w PATH-BASE {: got s :}
+   got 0= got WIDE-UNITS >= or if WIDE-UNITS exit then
+   DIR-BLOCK 16 + {: r:^ :}
+   r ROOT-UNITS {: f :}
+   w s len r  w r got f BASE-END  f JOIN-REST ;
 
 \ w's UTF-16 path as \\?\ and its full path in DIR-BLOCK, which Win32 takes past
-\ MAX_PATH; a device path stays at w, as does an empty or blank one, which
-\ GetFullPathNameW refuses. It refuses any other path for length and gets
-\ WIDE-UNITS of room, as the access row's FULL-PATH, says. 0 or errno.
+\ MAX_PATH; a device path stays at w, as does the empty path. GetFullPathNameW
+\ strips a last component's trailing spaces and dots and an inner one's
+\ trailing dot, and makes a reserved name such as NUL, CON or COM1 its device,
+\ so it gets no component of the path: the base comes from PATH-BASE and the
+\ rest follows it collapsed (JOIN-REST), every component but an empty, `.` or
+\ `..` one as given and `/` made `\`, so `a `, `c.` and `a./b` stay themselves
+\ and a bare reserved name is an ordinary name, as on Linux. The path rows'
+\ FULL-PATH, (src/os/windows-x86-64/rows.f) follows the same rule. Fails when
+\ the full path passes WIDE-UNITS with its NUL. 0 or errno.
 : >VERBATIM ( ^u8 -- ^u8 n n ) {: w:^ :}
    w WIDE-LEN {: len :}
+   len 0= if w 0 0 exit then
    w len DEVICE-PREFIX? if w len 0 exit then
-   w WIDE-UNITS DIR-BLOCK 16 + 0 FULL-PATH {: n :}
-   n 0= if w BLANK? if w len 0 else w 0 ENAMETOOLONG then exit then
+   w len FULL-UNITS {: n :}
    n WIDE-UNITS >= if w 0 ENAMETOOLONG exit then
    n VERBATIM 0 ;
 
 \ NAME_MAX, which NTFS shares: a longer component is POSIX's ENAMETOOLONG,
 \ where CreateFileW answers ERROR_INVALID_NAME.
 255 constant NAME-MAX
-
-: LETTER? ( n -- bool ) $20 or dup [char] a >= swap [char] z <= and ;
 
 \ The unit where the UTF-16 path at w's first component past NAME-MAX units
 \ starts, or -1; `X:` and a name name it in drive X's working directory, so the
@@ -631,8 +794,9 @@ public
 : OPEN ( ^u8 n n -- n ) OPEN-CORE ROW ;
 : OPEN-RD ( ^u8 -- n ) 0 0 OPEN ;
 : OPEN-ERRNO ( ^u8 n n -- n ) OPEN-CORE LIBC ;
-\ The null device's path, NUL-terminated.
-: NULL-PATH ( -- str ) s\" NUL\z" ;
+\ The null device's path, NUL-terminated: its device path, since a bare NUL is
+\ an ordinary name as on Linux (>VERBATIM).
+: NULL-PATH ( -- str ) s\" \\\\.\\NUL\z" ;
 
 \ flock(2)'s operations in its numbers.
 1 constant LOCK-SH
@@ -2124,16 +2288,16 @@ $A0000003 constant TAG-JUNCTION
    p DIR-BLOCK next 2 * + u COPY-BACK
    next true ;
 
-\ WIDE-A made full with its subst drives replaced, at DIR-BLOCK's end: its first
-\ unit, or -1 when GetFullPathNameW refuses it, SUBST-STEP answers -1 or the
-\ substs cycle. >WIDE-PATH already made WIDE-A full in less than WIDE-UNITS,
-\ the most GetFullPathNameW answers, so it refuses only an empty or blank one,
+\ WIDE-A with its subst drives replaced, at DIR-BLOCK's end: its first unit, or
+\ -1 when SUBST-STEP answers -1, the substs cycle or WIDE-A is the empty path,
 \ which CreateSymbolicLinkW then refuses with its own errno: the -1 loses none.
+\ >WIDE-PATH already made WIDE-A `\\?\` and its full path, every component as
+\ given, or kept a device path or the empty path.
 : SUBST-PATH ( -- n )
-   WIDE-A WIDE-UNITS DIR-BLOCK 0 FULL-PATH {: n :}
-   n 0= n WIDE-UNITS >= or if -1 exit then
+   WIDE-A WIDE-LEN {: n :}
+   n 0= if -1 exit then
    DIR-UNITS n - {: c :}
-   DIR-BLOCK DIR-BLOCK c 2 * + n COPY-BACK
+   WIDE-A DIR-BLOCK c 2 * + n 2 * BYTE-COPY
    c DRIVES 0 ?do SUBST-STEP 0= if unloop exit then loop drop -1 ;
 
 \ The bytes of the path s's root without a separator ending it.

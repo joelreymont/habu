@@ -122,9 +122,10 @@ public
       34 of s" GetModuleHandleW" endof
       35 of s" CreateEventW" endof
       36 of s" GetOverlappedResult" endof
+      37 of s" GetCurrentDirectoryW" endof
       s" pe: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-37 constant IMPORTS
+38 constant IMPORTS
 
 \ The slot whose name this is; the build dies on a name the table lacks.
 : IMPORT-SLOT ( str -- n )

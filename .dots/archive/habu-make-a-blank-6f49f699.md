@@ -1,9 +1,11 @@
 ---
 title: Make a blank link name as Linux does on Windows
-status: open
+status: closed
 priority: 2
 issue-type: task
 created-at: "2026-12-19T23:17:57.989362+01:00"
+closed-at: "2026-12-20T00:12:15.344912+01:00"
+close-reason: "Fixed: >VERBATIM and the path rows' FULL-PATH, take every component of a path as given: GetFullPathNameW gets none, only `X:` alone for a drive's working directory; the rest joins its base with its empty, `.` and `..` segments collapsed by name above the root; NULL-PATH is \\\\.\\NUL. os-file windows-test passes on PULSAR (test: ok); against master's windows.f, rows.f and pe.f the test before TEST-INNER fails 7 assertions (the 3- and 255-space links, a  and c. listed and seen as given, the file named NUL), the 3-space link with errno 2; its .. and NULL-PATH cases pass on both, guarding rules master already met. Its TEST-INNER cases, `a./b` made by FS:MAKE-DIRS listed as `a.` holding `b`, and `a./b` and `c./.` found by the access row and OPEN-RD, fail 6 assertions against 2f21c8f1's windows.f and rows.f. Its link at `a./l` to `b`, a directory link, fails against SUBST-PATH's GetFullPathNameW call, which drops the inner dot under `\\\\?\\` too (PULSAR, F173)."
 ---
 
 On Windows, OS-FILE:SYMLINK with a link name of 3 or 255 spaces answers ENOENT; Linux makes the link (probe in a fresh folder, 2026-12-19: SYMLINK("x", 3 or 255 spaces) is rc 0 on Linux and -1 errno 2 on PULSAR; 0 spaces is ENOENT on both, 256 is ENAMETOOLONG on both; other counts are not observed). Inferred cause, not observed: os-file/windows.f >VERBATIM keeps a blank path unprefixed because GetFullPathNameW refuses it, so CreateSymbolicLinkW gets it without `\\?\`, where Win32 path rules apply; which rule refuses it is not observed. Acceptance: a blank link name answers what Linux answers, or its comment says why Windows cannot, with a test in os-file/windows-test.f on PULSAR.

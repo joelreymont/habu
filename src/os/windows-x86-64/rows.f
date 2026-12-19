@@ -433,13 +433,16 @@ OS-FILE-ABI:WIDE-UNITS constant WIDE-UNITS
 40 constant INFO-LINKS
 44 constant INFO-INDEX-HIGH
 
-\ The path rows' frame at r10. PF-FULL holds GetFullPathNameW's answer, which
-\ must not overlap its input, in WIDE-UNITS, the most it ever answers.
+\ The path rows' frame at r10. PF-FULL holds the full path FULL-PATH, builds,
+\ in WIDE-UNITS, and GetFullPathNameW's answer, which must not overlap its
+\ input; PF-ROOT and PF-END point into it.
 0 constant PF-HANDLE
 8 constant PF-SAVED                     \ rax across CloseHandle
 16 constant PF-TAG                      \ FILE_ATTRIBUTE_TAG_INFO
 24 constant PF-INFO                     \ BY_HANDLE_FILE_INFORMATION
-80 constant PF-WIDE                     \ the UTF-16 path; realpath's answer
+80 constant PF-ROOT                     \ past PF-FULL's root
+88 constant PF-END                      \ past PF-FULL's path
+96 constant PF-WIDE                     \ the UTF-16 path; realpath's answer
 PF-WIDE WIDE-UNITS 2 * + constant PF-FULL
 PF-FULL WIDE-UNITS 2 * + 15 + -16 and constant PF-BYTES
 \ Windows commits a stack one guard page at a time: a frame wider than a page
@@ -571,7 +574,6 @@ variable LONG-ERRNO-CELL
 \ `\\?\` and `UNC\` as four UTF-16 units each, read as one cell.
 $005C003F005C005C constant VERBATIM-UNITS
 $005C0043004E0055 constant UNC-UNITS
-$20 constant SPACE-UNIT                  \ a blank path's only unit
 
 \ Jumps to the label unless the unit at frame offset off is `/` or `\`.
 \ Clobbers rax.
@@ -602,28 +604,272 @@ $20 constant SPACE-UNIT                  \ a blank path's only unit
    off 6 + no ?SEP,  to JMP,
    no X64CODE:LBL, ;
 
-\ PF-WIDE as `\\?\` and its full path, `\\?\UNC\` for a share, which Win32 takes
-\ past MAX_PATH; a device path stays, as does an empty or blank one, which
-\ GetFullPathNameW refuses. It refuses any other path for length: its form
-\ joined to the working directory, before `.` and `..` collapse, passes
-\ WIDE-UNITS with its NUL. Given less room than WIDE-UNITS it would answer
-\ that form's size, not the full path's. Too long, or `\\?\` and the full path
-\ past WIDE-UNITS with its NUL, as OS-FILE's >VERBATIM: fail.
-: FULL-PATH, ( label -- ) {: fail:label :}
+\ Jumps to the label when the UTF-16 unit in r64 is `/` or `\`.
+: ?IS-SEP, ( r64 label -- ) {: r:r64 to:label :}
+   r [char] \ >IMM8 ASM-SINK ENC-CMP-RI8  C-E to JCC,
+   r [char] / >IMM8 ASM-SINK ENC-CMP-RI8  C-E to JCC, ;
+
+\ Stores the unit in ax at rcx and steps rcx and rdi past their units.
+: UNIT-STEP, ( -- )
+   0 >R16 RCX MEM-AT ASM-SINK ENC-MOV16-MR
+   RCX 2 >IMM8 ASM-SINK ENC-ADD-RI8  RDI 2 >IMM8 ASM-SINK ENC-ADD-RI8 ;
+
+\ PF-FULL = the base PF-WIDE's path is resolved against, PF-END past it, and
+\ rdi = where the rest of the path starts: for `X:\` that root; for `X:` and a
+\ name drive X's working directory, GetFullPathNameW of `X:` alone; for a
+\ share its `\\server\share\` as given, `/` made `\`; else GetCurrentDirectoryW's
+\ working directory. Jumps to the label when Windows answers none or not less
+\ than WIDE-UNITS. Clobbers rax, rcx, r9 and r11.
+: BASE, ( label -- ) {: long:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
-   {: device:label copy:label long:label done:label :}
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: plain:label refused:label blank:label :}
-   PF-WIDE done ?DEVICE,
+   {: other:label first:label share:label cwd:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: answered:label absolute:label copy:label sep:label :}
+   X64CODE:LBL {: based:label :}
+   R11 R10 PF-WIDE MEM-OFF ASM-SINK ENC-LEA
+   RAX R11 MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RAX $20 >IMM8 ASM-SINK ENC-OR-RI8
+   RAX [char] a >IMM8 ASM-SINK ENC-SUB-RI8
+   RAX [char] z [char] a - >IMM8 ASM-SINK ENC-CMP-RI8  C-A other JCC,
+   RAX R11 2 MEM-OFF ASM-SINK ENC-MOVZX-16-RM
+   RAX [char] : >IMM8 ASM-SINK ENC-CMP-RI8  C-NE other JCC,
+   RDI R11 4 MEM-OFF ASM-SINK ENC-LEA
+   RAX RDI MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RAX absolute ?IS-SEP,
+   \ r9 keeps the unit the cut overwrites; WIN-CALL, keeps rdi and r9.
+   R9 RDI MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RCX ZERO-REG,  1 >R16 RDI MEM-AT ASM-SINK ENC-MOV16-MR
    0 PUSH-IMM,
    RCX R10 PF-FULL MEM-OFF ASM-SINK ENC-LEA  RCX ASM-SINK ENC-PUSH
    WIDE-UNITS PUSH-IMM,
    RCX R10 PF-WIDE MEM-OFF ASM-SINK ENC-LEA  RCX ASM-SINK ENC-PUSH
    s" GetFullPathNameW" 4 WIN-CALL,
+   9 >R16 RDI MEM-AT ASM-SINK ENC-MOV16-MR
+   answered JMP,
+   absolute X64CODE:LBL,
+   RAX R11 MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   0 >R16 R10 PF-FULL MEM-OFF ASM-SINK ENC-MOV16-MR
+   RAX [char] : IMM32,  0 >R16 R10 PF-FULL 2 + MEM-OFF ASM-SINK ENC-MOV16-MR
+   RAX [char] \ IMM32,  0 >R16 R10 PF-FULL 4 + MEM-OFF ASM-SINK ENC-MOV16-MR
+   RCX R10 PF-FULL 6 + MEM-OFF ASM-SINK ENC-LEA
+   based JMP,
+   other X64CODE:LBL,
+   RDI R11 ASM-SINK ENC-MOV-RR
+   RAX R11 MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RAX first ?IS-SEP,  cwd JMP,
+   first X64CODE:LBL,
+   RAX R11 2 MEM-OFF ASM-SINK ENC-MOVZX-16-RM
+   RAX share ?IS-SEP,
+   cwd X64CODE:LBL,
+   RCX R10 PF-FULL MEM-OFF ASM-SINK ENC-LEA  RCX ASM-SINK ENC-PUSH
+   WIDE-UNITS PUSH-IMM,
+   s" GetCurrentDirectoryW" 2 WIN-CALL,
+   answered X64CODE:LBL,
    0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E refused JCC,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E long JCC,
    RAX WIDE-UNITS >IMM32 ASM-SINK ENC-CMP-RI32  C-AE long JCC,
-   R9 RAX ASM-SINK ENC-MOV-RR
+   RCX R10 PF-FULL MEM-OFF ASM-SINK ENC-LEA
+   RCX RAX ASM-SINK ENC-ADD-RR  RCX RAX ASM-SINK ENC-ADD-RR
+   based JMP,
+   \ The share's units through the separator after its name, r9 counting
+   \ separators.
+   share X64CODE:LBL,
+   R9 ZERO-REG,
+   RCX R10 PF-FULL MEM-OFF ASM-SINK ENC-LEA
+   copy X64CODE:LBL,
+   RAX RDI MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E based JCC,
+   RAX sep ?IS-SEP,
+   UNIT-STEP,  copy JMP,
+   sep X64CODE:LBL,
+   RAX [char] \ IMM32,  UNIT-STEP,
+   R9 ASM-SINK ENC-INC
+   R9 4 >IMM8 ASM-SINK ENC-CMP-RI8  C-NE copy JCC,
+   based X64CODE:LBL,
+   RCX R10 PF-END MEM-OFF ASM-SINK ENC-MOV-MR ;
+
+\ PF-ROOT = past the root of PF-FULL's path to PF-END: `X:` and the separator
+\ after it, or a share's `\\server\share` and the separator after it, else
+\ none. A path in PF-WIDE that starts with a separator keeps only that root;
+\ another drops a `\` that ends it above the root. Clobbers rax, rcx and r11.
+: ROOT, ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: share:label server:label name:label host:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: gap:label last:label past:label sep:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: rooted:label cut:label done:label :}
+   RCX R10 PF-END MEM-OFF ASM-SINK ENC-MOV-RM
    R11 R10 PF-FULL MEM-OFF ASM-SINK ENC-LEA
+   RAX R11 2 MEM-OFF ASM-SINK ENC-MOVZX-16-RM
+   RAX [char] : >IMM8 ASM-SINK ENC-CMP-RI8  C-NE share JCC,
+   R11 4 >IMM8 ASM-SINK ENC-ADD-RI8  past JMP,
+   share X64CODE:LBL,
+   RAX R11 MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RAX server ?IS-SEP,  rooted JMP,
+   server X64CODE:LBL,
+   RAX R11 2 MEM-OFF ASM-SINK ENC-MOVZX-16-RM
+   RAX name ?IS-SEP,  rooted JMP,
+   name X64CODE:LBL,
+   R11 4 >IMM8 ASM-SINK ENC-ADD-RI8
+   host X64CODE:LBL,
+   R11 RCX ASM-SINK ENC-CMP-RR  C-AE rooted JCC,
+   RAX R11 MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RAX gap ?IS-SEP,
+   R11 2 >IMM8 ASM-SINK ENC-ADD-RI8  host JMP,
+   gap X64CODE:LBL,
+   R11 2 >IMM8 ASM-SINK ENC-ADD-RI8
+   last X64CODE:LBL,
+   R11 RCX ASM-SINK ENC-CMP-RR  C-AE rooted JCC,
+   RAX R11 MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RAX sep ?IS-SEP,
+   R11 2 >IMM8 ASM-SINK ENC-ADD-RI8  last JMP,
+   past X64CODE:LBL,
+   R11 RCX ASM-SINK ENC-CMP-RR  C-AE rooted JCC,
+   RAX R11 MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RAX sep ?IS-SEP,  rooted JMP,
+   sep X64CODE:LBL,
+   R11 2 >IMM8 ASM-SINK ENC-ADD-RI8
+   rooted X64CODE:LBL,
+   R11 R10 PF-ROOT MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX R10 PF-WIDE MEM-OFF ASM-SINK ENC-MOVZX-16-RM
+   RAX cut ?IS-SEP,
+   RCX R11 ASM-SINK ENC-CMP-RR  C-BE done JCC,
+   RAX RCX -2 MEM-OFF ASM-SINK ENC-MOVZX-16-RM
+   RAX [char] \ >IMM8 ASM-SINK ENC-CMP-RI8  C-NE done JCC,
+   RCX 2 >IMM8 ASM-SINK ENC-SUB-RI8
+   RCX R10 PF-END MEM-OFF ASM-SINK ENC-MOV-MR  done JMP,
+   cut X64CODE:LBL,
+   R11 R10 PF-END MEM-OFF ASM-SINK ENC-MOV-MR
+   done X64CODE:LBL, ;
+
+\ Jumps to the label when the units at r11 are a segment of k dots, `.` or
+\ `..`. Clobbers rax.
+: ?DOTS, ( n label -- ) {: k:n to:label :}
+   X64CODE:LBL {: no:label :}
+   k 0 ?do
+      RAX R11 i 2 * MEM-OFF ASM-SINK ENC-MOVZX-16-RM
+      RAX [char] . >IMM8 ASM-SINK ENC-CMP-RI8  C-NE no JCC,
+   loop
+   RAX R11 k 2 * MEM-OFF ASM-SINK ENC-MOVZX-16-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E to JCC,
+   RAX to ?IS-SEP,
+   no X64CODE:LBL, ;
+
+\ The rest of PF-WIDE's path from rdi collapsed in place, NUL after: its empty
+\ and `.` segments dropped and each `..` with the segment kept before it, or
+\ with none kept with PF-FULL's last segment above PF-ROOT, which moves
+\ PF-END; `\` between the segments kept, and after them when the path ends in
+\ a separator. Keeps rdi; clobbers rax, rcx, r9 and r11.
+: COLLAPSE, ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: seg:label skip:label up:label back:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: outer:label popped:label keep:label copy:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: compacted:label trail:label ended:label :}
+   R9 RDI ASM-SINK ENC-MOV-RR  R11 RDI ASM-SINK ENC-MOV-RR
+   seg X64CODE:LBL,
+   RAX R11 MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E compacted JCC,
+   RAX skip ?IS-SEP,
+   1 skip ?DOTS,  2 up ?DOTS,
+   keep JMP,
+   skip X64CODE:LBL,
+   R11 2 >IMM8 ASM-SINK ENC-ADD-RI8  seg JMP,
+   up X64CODE:LBL,
+   R11 4 >IMM8 ASM-SINK ENC-ADD-RI8
+   R9 RDI ASM-SINK ENC-CMP-RR  C-E outer JCC,
+   back X64CODE:LBL,
+   R9 2 >IMM8 ASM-SINK ENC-SUB-RI8
+   R9 RDI ASM-SINK ENC-CMP-RR  C-E seg JCC,
+   RAX R9 MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RAX [char] \ >IMM8 ASM-SINK ENC-CMP-RI8  C-E seg JCC,
+   back JMP,
+   outer X64CODE:LBL,
+   R9 R10 PF-END MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX R10 PF-ROOT MEM-OFF ASM-SINK ENC-MOV-RM
+   X64CODE:LBL {: pop:label :}
+   pop X64CODE:LBL,
+   R9 RCX ASM-SINK ENC-CMP-RR  C-BE popped JCC,
+   R9 2 >IMM8 ASM-SINK ENC-SUB-RI8
+   RAX R9 MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RAX [char] \ >IMM8 ASM-SINK ENC-CMP-RI8  C-NE pop JCC,
+   popped X64CODE:LBL,
+   R9 R10 PF-END MEM-OFF ASM-SINK ENC-MOV-MR
+   R9 RDI ASM-SINK ENC-MOV-RR  seg JMP,
+   keep X64CODE:LBL,
+   R9 RDI ASM-SINK ENC-CMP-RR  C-E copy JCC,
+   RCX [char] \ IMM32,  1 >R16 R9 MEM-AT ASM-SINK ENC-MOV16-MR
+   R9 2 >IMM8 ASM-SINK ENC-ADD-RI8
+   copy X64CODE:LBL,
+   RAX R11 MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E seg JCC,
+   RAX seg ?IS-SEP,
+   0 >R16 R9 MEM-AT ASM-SINK ENC-MOV16-MR
+   R9 2 >IMM8 ASM-SINK ENC-ADD-RI8  R11 2 >IMM8 ASM-SINK ENC-ADD-RI8
+   copy JMP,
+   compacted X64CODE:LBL,
+   R11 RDI ASM-SINK ENC-CMP-RR  C-E ended JCC,
+   RAX R11 -2 MEM-OFF ASM-SINK ENC-MOVZX-16-RM
+   RAX trail ?IS-SEP,  ended JMP,
+   trail X64CODE:LBL,
+   RCX [char] \ IMM32,  1 >R16 R9 MEM-AT ASM-SINK ENC-MOV16-MR
+   R9 2 >IMM8 ASM-SINK ENC-ADD-RI8
+   ended X64CODE:LBL,
+   RCX ZERO-REG,  1 >R16 R9 MEM-AT ASM-SINK ENC-MOV16-MR ;
+
+\ Jumps to the label when rdi is past PF-FULL's last unit, the last a path's
+\ NUL may fill. Clobbers rcx.
+: ?ROOM, ( label -- ) {: long:label :}
+   RCX R10 PF-FULL WIDE-UNITS 1- 2 * + MEM-OFF ASM-SINK ENC-LEA
+   RDI RCX ASM-SINK ENC-CMP-RR  C-A long JCC, ;
+
+\ PF-FULL's path to PF-END, then the collapsed rest at rdi, if any, after a `\`
+\ unless either has one there, NUL after: r9 = its units, r11 = PF-FULL. Jumps
+\ to the label when they and the NUL pass WIDE-UNITS. Clobbers rax, rcx and rdi.
+: JOIN-REST, ( label -- ) {: long:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: apart:label copy:label counted:label :}
+   R11 RDI ASM-SINK ENC-MOV-RR
+   RDI R10 PF-END MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX R11 MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E copy JCC,
+   RCX RDI -2 MEM-OFF ASM-SINK ENC-MOVZX-16-RM
+   RCX [char] \ >IMM8 ASM-SINK ENC-CMP-RI8  C-NE apart JCC,
+   RAX [char] \ >IMM8 ASM-SINK ENC-CMP-RI8  C-NE copy JCC,
+   R11 2 >IMM8 ASM-SINK ENC-ADD-RI8  copy JMP,
+   apart X64CODE:LBL,
+   RAX [char] \ >IMM8 ASM-SINK ENC-CMP-RI8  C-E copy JCC,
+   long ?ROOM,
+   RCX [char] \ IMM32,  1 >R16 RDI MEM-AT ASM-SINK ENC-MOV16-MR
+   RDI 2 >IMM8 ASM-SINK ENC-ADD-RI8
+   copy X64CODE:LBL,
+   long ?ROOM,
+   RAX R11 MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   0 >R16 RDI MEM-AT ASM-SINK ENC-MOV16-MR
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E counted JCC,
+   RDI 2 >IMM8 ASM-SINK ENC-ADD-RI8  R11 2 >IMM8 ASM-SINK ENC-ADD-RI8
+   copy JMP,
+   counted X64CODE:LBL,
+   R11 R10 PF-FULL MEM-OFF ASM-SINK ENC-LEA
+   R9 RDI ASM-SINK ENC-MOV-RR  R9 R11 ASM-SINK ENC-SUB-RR
+   R9 1 >IMM8 ASM-SINK ENC-SHR-RI8 ;
+
+\ PF-WIDE as `\\?\` and its full path, `\\?\UNC\` for a share, which Win32 takes
+\ past MAX_PATH; a device path stays, as does the empty path. GetFullPathNameW
+\ strips a last component's trailing spaces and dots and an inner one's
+\ trailing dot, and makes a reserved name such as NUL, CON or COM1 its device,
+\ so it gets no component of the path: the base comes from BASE, and the rest
+\ follows it as COLLAPSE, leaves it, every component but an empty, `.` or `..`
+\ one as given and `/` made `\`, as on Linux. OS-FILE's >VERBATIM
+\ (src/lib/os-file/windows.f) follows the same rule. Fails when the full path,
+\ or `\\?\` and it, passes WIDE-UNITS with its NUL.
+: FULL-PATH, ( label -- ) {: fail:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: device:label copy:label long:label done:label :}
+   X64CODE:LBL {: plain:label :}
+   PF-WIDE done ?DEVICE,
+   RAX R10 PF-WIDE MEM-OFF ASM-SINK ENC-MOVZX-16-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
+   long BASE,  ROOT,  COLLAPSE,  long JOIN-REST,
    PF-FULL device ?DEVICE,
    RCX VERBATIM-UNITS IMM64,
    RCX R10 PF-WIDE MEM-OFF ASM-SINK ENC-MOV-MR
@@ -646,13 +892,6 @@ $20 constant SPACE-UNIT                  \ a blank path's only unit
    R11 2 >IMM8 ASM-SINK ENC-ADD-RI8  RDI 2 >IMM8 ASM-SINK ENC-ADD-RI8
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE copy JCC,
    done JMP,
-   refused X64CODE:LBL,
-   R11 R10 PF-WIDE MEM-OFF ASM-SINK ENC-LEA
-   blank X64CODE:LBL,
-   RAX R11 MEM-AT ASM-SINK ENC-MOVZX-16-RM
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
-   RAX SPACE-UNIT >IMM8 ASM-SINK ENC-CMP-RI8  C-NE long JCC,
-   R11 2 >IMM8 ASM-SINK ENC-ADD-RI8  blank JMP,
    long X64CODE:LBL,
    RAX ENAMETOOLONG negate >IMM32 ASM-SINK ENC-MOV-RI32  fail JMP,
    done X64CODE:LBL, ;
