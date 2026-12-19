@@ -2,7 +2,9 @@
 \ rejects every other length, digit, hyphen place and wrapping; UUID:LOWER?
 \ accepts it in lower case only. UUID:>BYTES writes the 16 bytes a text of
 \ either case spells, and rejects other text or a span not 16 bytes, writing
-\ nothing. UUID:RANDOM writes a fresh lower-case version 4 UUID and rejects a
+\ nothing. UUID:>TEXT writes 16 bytes back as the lower-case text, and rejects
+\ a binary span not 16 bytes or a text span under 36, writing nothing.
+\ UUID:RANDOM writes a fresh lower-case version 4 UUID and rejects a
 \ span too short for one.
 \ Run: bin/hb --load src/lib/uuid-test.f
 
@@ -75,6 +77,32 @@ package UUID-TEST
    [: BAD-SIZE ;] UUID:E-BINARY-SIZE TTHROWSQ
    BINARY SPAN:$ KNOWN STR:= TTRUE ;
 
+: ROUND-TRIP ( str str -- )
+   {: upper:str lower:str :}
+   upper BINARY SPAN:$ UUID:>BYTES
+   BINARY SPAN:$ FIRST SPAN:$ UUID:>TEXT
+   FIRST SPAN:$ lower T$= ;
+
+: BAD-BINARY ( -- )
+   KNOWN STR:DATA 15 >str FIRST SPAN:$ UUID:>TEXT ;
+
+: BAD-ROOM ( -- )
+   KNOWN SHORT SPAN:$ UUID:>TEXT ;
+
+: TEXT ( -- )
+   s" >BYTES then >TEXT gives the text in lower case" T-LABEL
+   s" 258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+   s" 258eafa5-e914-47da-95ca-c5ab0dc85b11" ROUND-TRIP
+   s" 01234567-89AB-CDEF-0123-456789ABCDEF"
+   s" 01234567-89ab-cdef-0123-456789abcdef" ROUND-TRIP
+   s" FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF"
+   s" ffffffff-ffff-ffff-ffff-ffffffffffff" ROUND-TRIP
+   s" a span not 16 bytes or one under 36 writes nothing" T-LABEL
+   [: BAD-BINARY ;] UUID:E-BINARY-SIZE TTHROWSQ
+   FIRST SPAN:$ s" ffffffff-ffff-ffff-ffff-ffffffffffff" T$=
+   [: BAD-ROOM ;] E-SPAN-CAPACITY TTHROWSQ
+   FIRST SPAN:$ s" ffffffff-ffff-ffff-ffff-ffffffffffff" T$= ;
+
 \ A random bit let into the version or variant digit shows in half the
 \ draws, so each is checked over 64.
 : MARKED? ( -- bool )
@@ -101,6 +129,7 @@ package UUID-TEST
    LOWER
    BYTES
    BYTES-REJECTS
+   TEXT
    RANDOM
    T-REPORT ;
 

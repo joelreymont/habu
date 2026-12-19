@@ -34,6 +34,10 @@
 \ FORMAT-YMD and FORMAT-EPOCH-UTC throw E-TIME-CAPACITY for a buffer shorter than
 \ LEN / TIME-LEN and E-TIME-RANGE for a year outside 0..9999, which four digits
 \ cannot write: FORMAT-EPOCH-UTC writes the seconds EPOCH-MIN..EPOCH-MAX.
+\ FORMAT-INSTANT-US writes epoch microseconds as RFC 3339 UTC in PostgreSQL's
+\ form, YYYY-MM-DDTHH:MM:SS.ffffff+00:00, the fraction's trailing zeros dropped
+\ and a whole second's point left out, with FORMAT-EPOCH-UTC's rejections for
+\ a buffer shorter than INSTANT-US-LEN, its longest text, or a second out of range.
 \ FORMAT-HMS writes a second of the day, 0..SECONDS-DAY, as HH:MM:SS, the day's
 \ end as 24:00:00; it throws E-TIME-CAPACITY for a buffer shorter than HMS-LEN
 \ and E-TIME-RANGE for any other second.
@@ -55,6 +59,7 @@ package DATE
 public
 10 constant LEN
 20 constant TIME-LEN
+32 constant INSTANT-US-LEN
 8 constant HMS-LEN
 private
 4 constant DATE-YEAR-LEN
@@ -130,6 +135,9 @@ private
 3600 constant DATE-SECONDS-HOUR
 1000 constant DATE-MS-SECOND
 3 constant DATE-MS-DIGITS
+1000000 constant DATE-US-SECOND
+6 constant DATE-US-DIGITS
+46 constant DATE-POINT
 public
 86400 constant SECONDS-DAY
 private
@@ -318,6 +326,34 @@ public
    second DATE-PART-LEN dst DATE-SECOND-POS WIDTH!
    DATE-Z-CHAR dst DATE-Z-POS + c!
    dst TIME-LEN >str ;
+
+private
+\ A fraction of a second in microseconds, 1..999999, its trailing zeros
+\ dropped: the digits left and their count.
+: TRIMMED ( n -- n n )
+   DATE-US-DIGITS swap
+   BEGIN dup DATE-BASE mod 0= WHILE DATE-BASE / swap 1- swap REPEAT
+   swap ;
+
+\ Writes UTC's offset +00:00 at place at of dst: the text from dst to its end.
+: UTC-OFFSET! ( ^u8 n -- str )
+   {: dst:^ at:n :}
+   s" +00:00" {: z:str :}
+   z STR:DATA dst at + z STR:LEN BYTE-COPY
+   dst at z STR:LEN + >str ;
+public
+
+: FORMAT-INSTANT-US ( n ^u8 n -- str )
+   {: us:n dst:^ cap:n :}
+   cap INSTANT-US-LEN < IF E-TIME-CAPACITY throw THEN
+   us 0 < IF us DATE-US-SECOND 1- - ELSE us THEN DATE-US-SECOND / {: seconds:n :}   \ floor
+   us seconds DATE-US-SECOND * - {: frac:n :}
+   seconds dst cap FORMAT-EPOCH-UTC drop
+   frac 0= IF dst DATE-Z-POS UTC-OFFSET! exit THEN
+   DATE-POINT dst DATE-Z-POS + c!
+   frac TRIMMED {: x:n width:n :}
+   x width dst DATE-Z-POS 1+ WIDTH!
+   dst DATE-Z-POS 1+ width + UTC-OFFSET! ;
 
 0 1 1 YMD>DAYS SECONDS-DAY * constant EPOCH-MIN                    \ 0000-01-01T00:00:00Z
 9999 12 31 YMD>DAYS 1+ SECONDS-DAY * 1- constant EPOCH-MAX        \ 9999-12-31T23:59:59Z
