@@ -1,5 +1,6 @@
 \ E2E of OS-FILE:ACCESS's R_OK and W_OK against what the file system decides,
-\ of a path past MAX_PATH and of renaming a folder whose file is held open,
+\ of a path past MAX_PATH and of renaming a folder or removing a tree whose file
+\ is held open,
 \ in a scratch folder under TMPDIR whose denies
 \ and itself are removed even when a case fails. A windows-x86-64 program:
 \ build it and run its MAIN by hand; it runs icacls, so it runs in no suite.
@@ -21,7 +22,9 @@
 \ and ENOENT under a missing folder, as Linux answers them; a
 \ link given in \??\ form to a folder not made a directory link;
 \ a folder not renamed when its held file is closed 50 ms later, or not
-\ answering EACCES while it stays held.
+\ answering EACCES while it stays held; a tree, or a file by its path, not
+\ removed when its file, held without delete sharing, is closed 50 ms later;
+\ a tree not answering E-FS-IO and EACCES while its file stays held.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/os-file.f
 require src/lib/fs.f
@@ -465,10 +468,53 @@ variable BUSY-FD
    FS:ERRNO OS-FILE:EACCES T=
    BUSY-FD @ OS-FILE:CLOSE ;
 
+\ FILE_SHARE_READ|FILE_SHARE_WRITE: a hold that refuses an open for DELETE.
+3 constant SHARE-NO-DELETE
+variable HOLD-H
+
+\ A folder and its file, which the test holds open without FILE_SHARE_DELETE.
+: HOLD-TREE ( str str -- ) {: dir:str file:str :}
+   dir AT FS:MAKE-DIR
+   file AT s" x" FS:WRITE-ALL
+   file AT SHARE-NO-DELETE HOLD dup HOLD-H !
+   INVALID-HANDLE T<> ;
+
+: RELEASE-HOLD ( -- )
+   50 >MS TASK:SLEEP
+   HOLD-H @ CLOSE-HANDLE drop
+   0 TASK:RETURN ;
+
+\ The removal runs while a task closes HOLD-H 50 ms later; then path is gone.
+: REMOVED-ONCE-RELEASED ( str [ -- ] -- ) {: path:str remove :}
+   TASK:MIN-STACK TASK:NEW {: t:^ :}
+   ['] RELEASE-HOLD t TASK:ACTIVATE
+   remove RUNS
+   t TASK:JOIN RESULT-CODE 0 T=
+   t TASK:FREE
+   path AT FS:EXISTS? TFALSE ;
+
+: TEST-REMOVE-RELEASED ( -- )
+   s" a tree is removed once its file held without delete sharing is closed"
+   T-LABEL
+   s" released" s" released\f" HOLD-TREE
+   s" released" [: s" released" AT FS:REMOVE-TREE ;] REMOVED-ONCE-RELEASED
+   s" a file held without delete sharing is removed by its path once closed"
+   T-LABEL
+   s" lone" s" lone\f" HOLD-TREE
+   s" lone\f" [: s" lone\f" AT FS:REMOVE-FILE ;] REMOVED-ONCE-RELEASED ;
+
+: TEST-REMOVE-HELD ( -- )
+   s" a tree whose file stays held without delete sharing answers EACCES"
+   T-LABEL
+   s" kept" s" kept\f" HOLD-TREE
+   [: s" kept" AT FS:REMOVE-TREE ;] catch E-FS-IO T=
+   FS:ERRNO OS-FILE:EACCES T=
+   HOLD-H @ CLOSE-HANDLE drop ;
+
 : TEST-RUN ( -- )
    TEST-MAKE TEST-PLAIN TEST-DENIED TEST-HELD TEST-OTHERS TEST-MISSING
    TEST-NT-LINK TEST-NEST TEST-FAR TEST-RELATIVE TEST-NAMES TEST-BUSY
-   TEST-HELD-BUSY ;
+   TEST-HELD-BUSY TEST-REMOVE-RELEASED TEST-REMOVE-HELD ;
 
 : KEEP ( n -- ) FIRST @ 0= if FIRST ! else drop then ;
 

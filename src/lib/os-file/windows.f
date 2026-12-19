@@ -1357,11 +1357,11 @@ $C00000BA constant IS-DIRECTORY
    then
    name WIDE-B >WIDE-NAMES ;
 
-\ name under dir's object, which no rename swaps; the empty name opens that
-\ object, with FILE_READ_ATTRIBUTES for TAG@. The handle and 0, or -1 and errno.
-: OPEN-UNDER ( n ^u8 n n n n -- n n ) {: dir name:^ access attrs disp opts :}
+\ OBJECT_ATTRIBUTES at WIDE-A's head naming name under dir's object, which no
+\ rename swaps; the empty name names that object: 0 or the errno.
+: UNDER-OBJECT ( n ^u8 -- n ) {: dir name:^ :}
    name UNDER-NAME {: bad :}
-   bad 0<> if -1 bad exit then
+   bad 0<> if bad exit then
    WIDE-A NAME-STRING + {: str:^ :}
    WIDE-B WIDE-LEN 2 * {: bytes :}
    WIDE-A UNDER-BYTES ZERO
@@ -1372,12 +1372,28 @@ $C00000BA constant IS-DIRECTORY
    bytes str LE:U16!
    bytes str 2 + LE:U16!
    WIDE-B PTR>N str 8 + LE:U64!
+   0 ;
+
+\ UNDER-OBJECT's object opened with access and FILE_READ_ATTRIBUTES, for
+\ TAG@: the handle, or -1, and NtCreateFile's status.
+: UNDER-CALL ( n n n n -- n n ) {: access attrs disp opts :}
    WIDE-A OUT-HANDLE + access SYNCHRONIZE or FILE-READ-ATTRIBUTES or
    WIDE-A IOSB 0 attrs SHARE-ALL disp opts SYNC-NONALERT or 0 0
    CREATE-RELATIVE {: status :}
-   status 0 >= if WIDE-A OUT-HANDLE + LE:U64@ 0 exit then
+   status 0 >= if WIDE-A OUT-HANDLE + LE:U64@ else -1 then status ;
+
+\ UNDER-CALL's answer as the handle and 0, or -1 and the errno.
+: UNDER-OUTCOME ( n n -- n n ) {: h status :}
+   status 0 >= if h 0 exit then
    status $FFFFFFFF and IS-DIRECTORY = if -1 EISDIR exit then
    -1 status STATUS>WIN WIN>ERRNO ;
+
+\ name under dir's object, which no rename swaps; the empty name opens that
+\ object, with FILE_READ_ATTRIBUTES for TAG@. The handle and 0, or -1 and errno.
+: OPEN-UNDER ( n ^u8 n n n n -- n n ) {: dir name:^ access attrs disp opts :}
+   dir name UNDER-OBJECT {: bad :}
+   bad 0<> if -1 bad exit then
+   access attrs disp opts UNDER-CALL UNDER-OUTCOME ;
 
 \ The :habu-lock stream of the directory handle dir, created when absent: its
 \ handle and 0, or -1 and the errno.
@@ -1489,24 +1505,68 @@ public
 private
 $10000 constant DELETE-ACCESS
 
+\ The flags the path name opens by: a link itself, but the current directory's
+\ path as itself.
+: ENTRY-FLAGS ( ^u8 -- n )
+   CWD-PATH? if BACKUP-SEMANTICS else BACKUP-SEMANTICS OPEN-REPARSE or then ;
+
+\ WIDE-A's entry opened with access and flags: the handle, or INVALID-HANDLE,
+\ and 0 or the Win32 error.
+: PATH-CALL ( n n -- n n ) {: access flags :}
+   WIDE-A access SHARE-ALL 0 OPEN-EXISTING flags 0 CREATE-FILE {: h :}
+   h INVALID-HANDLE = if h FFI:ERRNO else h 0 then ;
+
+\ PATH-CALL's answer as the handle and 0, or -1 and the errno.
+: PATH-OUTCOME ( n n -- n n ) {: h code :}
+   code 0<> if code WIDE-A PATH-FAILED exit then
+   h 0 ;
+
 \ The entry the path names, a link itself, opened with access: the handle and
 \ 0, or -1 and the errno.
 : OPEN-PATH-ENTRY ( ^u8 n -- n n ) {: name:^ access :}
    name WIDE-A >WIDE-PATH {: bad :}
    bad 0<> if -1 bad exit then
-   WIDE-A access SHARE-ALL 0 OPEN-EXISTING
-   name CWD-PATH? if BACKUP-SEMANTICS else BACKUP-SEMANTICS OPEN-REPARSE or then
-   0 CREATE-FILE {: h :}
-   h INVALID-HANDLE = if FFI:ERRNO WIDE-A PATH-FAILED exit then
-   h 0 ;
+   access name ENTRY-FLAGS PATH-CALL PATH-OUTCOME ;
+
+\ Go's cmd/go waits a hold out as long.
+2000 constant HELD-MS
+\ STATUS_SHARING_VIOLATION, which RtlNtStatusToDosError makes
+\ ERROR_SHARING_VIOLATION.
+$C0000043 constant SHARING-STATUS
+
+\ A scanner may hold an entry a moment after a write: try runs again while
+\ held? takes its code for a hold, after sleeps doubling to HELD-MS in all.
+: WAIT-OUT-AFTER ( [ -- n n ] [ n -- bool ] n -- n n ) {: try held? slept :}
+   try execute {: result code :}
+   code held? execute 0= if result code exit then
+   slept HELD-MS >= if result code exit then
+   slept 1+ HELD-MS slept - min {: ms :}
+   ms SLEEP
+   try held? slept ms + RECURSE ;
+
+: WAIT-OUT ( [ -- n n ] [ n -- bool ] -- n n ) 0 WAIT-OUT-AFTER ;
+
+\ The entry name names under dir, opened to be removed or renamed, a hold
+\ waited out: the handle and 0, or -1 and the errno.
+: UNDER-ENTRY ( n ^u8 -- n n ) {: dir name:^ :}
+   dir name UNDER-OBJECT {: bad :}
+   bad 0<> if -1 bad exit then
+   [: DELETE-ACCESS 0 NT-OPEN OPEN-REPARSE UNDER-CALL ;]
+   [: $FFFFFFFF and SHARING-STATUS = ;] WAIT-OUT UNDER-OUTCOME ;
+
+\ The entry the path names, opened to be removed or renamed, a hold waited
+\ out: the handle and 0, or -1 and the errno.
+: PATH-ENTRY ( ^u8 -- n n ) {: name:^ :}
+   name WIDE-A >WIDE-PATH {: bad :}
+   bad 0<> if -1 bad exit then
+   [: DELETE-ACCESS FILE-READ-ATTRIBUTES or name ENTRY-FLAGS PATH-CALL ;]
+   [: ERROR-SHARING-VIOLATION = ;] WAIT-OUT PATH-OUTCOME ;
 
 \ The entry name names under dir, or the path name for AT-CWD, a link itself,
 \ opened to be removed or renamed: the handle and 0, or -1 and the errno.
 : OPEN-ENTRY ( n ^u8 -- n n ) {: dir name:^ :}
-   dir AT-CWD <> if
-      dir name DELETE-ACCESS 0 NT-OPEN OPEN-REPARSE OPEN-UNDER exit
-   then
-   name DELETE-ACCESS FILE-READ-ATTRIBUTES or OPEN-PATH-ENTRY ;
+   dir AT-CWD <> if dir name UNDER-ENTRY exit then
+   name PATH-ENTRY ;
 
 \ unlinkat's check of the entry h holds: EISDIR for a directory without
 \ AT-REMOVEDIR, ENOTDIR for a non-directory, a link included, with it; else 0.
@@ -1606,28 +1666,20 @@ $42 constant RENAME-FLAGS
    to AT-CWD = if code WIDE-B PATH-FAILED exit then
    -1 code WIN>ERRNO ;
 
-2000 constant HELD-MS
-
-\ Windows denies a folder's rename while any process holds a file in it open,
-\ as a scanner may after a write; retried for 2 s, as Go's build tool does.
-: RENAME-HELD ( n n n n -- n )
-   {: h win nt slept :}
-   h win nt RENAME-SET {: code :}
-   code ERROR-ACCESS-DENIED <> if code exit then
-   slept HELD-MS >= if code exit then
-   h HANDLE-DIR? 0= if code exit then
-   slept 1+ HELD-MS slept - min {: ms :}
-   ms SLEEP
-   h win nt slept ms + RECURSE ;
+\ RENAME-SET, a hold waited out: Windows denies a folder's rename
+\ (ERROR_ACCESS_DENIED) while any process holds a file in it open.
+: RENAME-HELD ( n n n -- n ) {: h win nt :}
+   [: 0 h win nt RENAME-SET ;]
+   [: ERROR-ACCESS-DENIED = if h HANDLE-DIR? else false then ;] WAIT-OUT nip ;
 
 \ h's entry renamed to dst under to; replace is REPLACE or 0.
 : RENAME-HANDLE ( n n ^u8 n -- n n ) {: h to dst:^ replace :}
    to dst replace RENAME-FLAGS or RECORD! {: bad :}
    bad 0<> if -1 bad exit then
-   h RENAME-EX-INFO RENAME-EX-CLASS 0 RENAME-HELD {: code :}
+   h RENAME-EX-INFO RENAME-EX-CLASS RENAME-HELD {: code :}
    code NO-EX? 0= if code to CODE-OUTCOME exit then
    replace RECORD LE:U64!
-   h RENAME-INFO RENAME-CLASS 0 RENAME-HELD to CODE-OUTCOME ;
+   h RENAME-INFO RENAME-CLASS RENAME-HELD to CODE-OUTCOME ;
 
 \ renameat(2) by the source's handle; replace is REPLACE or 0.
 : RENAME-ENTRY ( n ^u8 n ^u8 n -- n n ) {: from src:^ to dst:^ replace :}
