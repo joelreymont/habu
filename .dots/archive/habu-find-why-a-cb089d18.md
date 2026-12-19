@@ -1,9 +1,11 @@
 ---
 title: Find why a first-stage hb faults
-status: open
+status: closed
 priority: 2
 issue-type: task
 created-at: "2026-12-19T22:49:37.503179+01:00"
+closed-at: "2026-12-19T23:01:07.340767+01:00"
+close-reason: "Cause (jerry, 2026-12-19): a stale builder, not a code defect. 39c56f38 changed the units trailer and copy-step layouts; an hb older than it writes its own layout while the built image reads the tree's, so a first stage faults and a second stage reads correctly, as docs/bootstrap.md says of a step value given a new meaning. The Windows hb.exe fault from the same commit has the same cause. jerry follows with a docs commit and a dot for build-time detection."
 ---
 
 An hb built from master by an older hb (stage 1) faults instead of working or refusing: built by /tmp/stuart-genfault/hb-a (from /tmp/stuart-hostthreads/hb), master's g1 dies E-MEMORY-FAULT in STARTS? building a program that is just ': MAIN ;', and a direct probe faults in CALL-ENTRY (stuart-probefix lane, 2026-12-19); the same with /tmp/stuart-curlwin/hb-master/hb as host (stuart-fsenoent and stuart-fsgate lanes, also E-MEMORY-FAULT in CALL-ENTRY on suite runs). A stage 2 built by that stage 1 works. hb.exe cross-built from master 7578c3fa by two hosts (/tmp/stuart-genfault/build/win, win2, 9129984 vs 9125888 bytes from the same source) faults in CALL-ENTRY on PULSAR loading a file that requires prelude.f plus task.f and tcp4.f, or prelude.f plus test/host-threads.f, while prelude.f alone runs; an hb.exe built about 650b645f runs them (/tmp/stuart-genfault/p2, p3, pulsar*.log). Acceptance: the cause with path:line, whether docs/bootstrap.md expects a stage 1 to be unusable, and why a stage 1 faults rather than refusing; the fix is a second lane.
