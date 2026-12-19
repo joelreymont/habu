@@ -299,11 +299,15 @@ DIR-BYTES 2 / constant DIR-UNITS
 \ where CreateFileW answers ERROR_INVALID_NAME.
 255 constant NAME-MAX
 
+: LETTER? ( n -- bool ) $20 or dup [char] a >= swap [char] z <= and ;
+
 \ The unit where the UTF-16 path at w's first component past NAME-MAX units
-\ starts, or -1.
+\ starts, or -1; `X:` and a name name it in drive X's working directory, so the
+\ count starts past the drive.
 : LONG-AT ( ^u8 -- n )
    {: w:^ :}
-   0 w WIDE-LEN 0 ?do
+   w LE:U16@ LETTER?  w 2 + LE:U16@ [char] : = and  if 2 else 0 then {: from :}
+   0 w WIDE-LEN from ?do
       w i 2 * + LE:U16@ PATH-SEP? if drop 0 else 1+ then
       dup NAME-MAX > if drop i NAME-MAX - unloop exit then
    loop
@@ -558,8 +562,6 @@ $40 constant NON-DIRECTORY-FILE
    flags mode ATTRIBUTES-OF 0 CREATE-FILE {: h :}
    h INVALID-HANDLE = if FFI:ERRNO WIDE-A PATH-FAILED exit then
    h flags OPEN-CHECKED ;
-
-: LETTER? ( n -- bool ) $20 or dup [char] a >= swap [char] z <= and ;
 
 \ `.` or a drive alone such as `C:`: CreateFileW opens a working directory by
 \ its path, so a reparse flag would open the link that path may end in.
@@ -2078,11 +2080,13 @@ $A0000003 constant TAG-JUNCTION
    next true ;
 
 \ WIDE-A made full with its subst drives replaced, at DIR-BLOCK's end: its first
-\ unit, or -1 when GetFullPathNameW fails, the full path does not fit, SUBST-STEP
-\ answers -1 or the substs cycle.
+\ unit, or -1 when GetFullPathNameW refuses it, SUBST-STEP answers -1 or the
+\ substs cycle. >WIDE-PATH already made WIDE-A full in less than WIDE-UNITS,
+\ the most GetFullPathNameW answers, so it refuses only an empty or blank one,
+\ which CreateSymbolicLinkW then refuses with its own errno: the -1 loses none.
 : SUBST-PATH ( -- n )
-   WIDE-A DIR-UNITS 4 - DIR-BLOCK 0 FULL-PATH {: n :}
-   n 0= n DIR-UNITS 4 - >= or if -1 exit then
+   WIDE-A WIDE-UNITS DIR-BLOCK 0 FULL-PATH {: n :}
+   n 0= n WIDE-UNITS >= or if -1 exit then
    DIR-UNITS n - {: c :}
    DIR-BLOCK DIR-BLOCK c 2 * + n COPY-BACK
    c DRIVES 0 ?do SUBST-STEP 0= if unloop exit then loop drop -1 ;

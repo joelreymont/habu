@@ -340,6 +340,10 @@ variable WIN-ERRNO-CELL
 variable PATH-ERRNO-CELL
 : PATH-ERRNO-LBL ( -- label ) PATH-ERRNO-CELL @ >LABEL ;
 
+\ (WIN-LONG-ERRNO), which SYSCALLS, makes and LONG-ERRNO-HELPER, emits.
+variable LONG-ERRNO-CELL
+: LONG-ERRNO-LBL ( -- label ) LONG-ERRNO-CELL @ >LABEL ;
+
 \ rcx = errno when eax holds code.
 : ERRNO-OF, ( n n -- ) {: code:n errno:n :}
    R11 errno IMM32,
@@ -546,7 +550,8 @@ $20 constant SPACE-UNIT                  \ a blank path's only unit
    done X64CODE:LBL, ;
 
 \ The NUL-terminated WTF-8 path at rsi, kept, as UTF-16 at PF-WIDE, made full.
-\ Fails -EINVAL on bad WTF-8, else -ENAMETOOLONG; clobbers rax rcx rdi r9 r11.
+\ Fails -EINVAL on bad WTF-8, (WIN-LONG-ERRNO)'s errno for a component past
+\ NAME-MAX, else -ENAMETOOLONG; clobbers rax rcx rdi r9 r11.
 : WIDE-PATH, ( label -- ) {: fail:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: count:label counted:label next:label one:label :}
@@ -580,6 +585,8 @@ $20 constant SPACE-UNIT                  \ a blank path's only unit
    RCX ASM-SINK ENC-POP  fail JMP,
    done X64CODE:LBL,
    RCX ZERO-REG,  RCX UNIT!,  RCX ASM-SINK ENC-POP
+   LONG-ERRNO-LBL CALL,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE fail JCC,
    fail FULL-PATH, ;
 
 \ rax = CreateFileW of the path at PF-WIDE for the access, sharing everything,
@@ -625,6 +632,94 @@ $20 constant SPACE-UNIT                  \ a blank path's only unit
    RCX R10 PF-HANDLE MEM-OFF ASM-SINK ENC-MOV-RM  RCX ASM-SINK ENC-PUSH
    s" CloseHandle" 1 WIN-CALL,
    RAX R10 PF-SAVED MEM-OFF ASM-SINK ENC-MOV-RM ;
+
+\ NAME_MAX, which NTFS shares: CreateFileW answers ERROR_INVALID_NAME for a
+\ longer component, where POSIX answers ENAMETOOLONG.
+255 constant NAME-MAX
+267 constant ERROR-DIRECTORY
+
+\ (WIN-LONG-ERRNO): rax = 0 when no component of PF-WIDE's path passes NAME-MAX
+\ units, else -errno as Linux's walk, links followed, fails first, as OS-FILE's
+\ LONG-ERRNO: ENAMETOOLONG for the path's first component; else the path cut
+\ before that component, made full, fails with its own errno, or answers
+\ ENAMETOOLONG when it is a directory and ENOTDIR when not. Made full, the cut
+\ path's `..` collapses by name, as in every path row, so a file or missing
+\ folder before it does not fail as it does in Linux's walk. Cuts PF-WIDE only
+\ when it answers an errno. Clobbers rcx, rdi, r9 and r11, inside a frame
+\ record.
+: LONG-ERRNO-HELPER, ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: scan:label sep:label next:label cut:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: failed:label opened:label shut:label none:label :}
+   X64CODE:LBL X64CODE:LBL {: out:label end:label :}
+   s" (WIN-LONG-ERRNO)" LONG-ERRNO-LBL LABEL>N end LABEL>N
+      ENGINE-PRIMS:HELPER-REGISTER
+   LONG-ERRNO-LBL X64CODE:LBL,  RECORD-OPEN,
+   RDI R10 PF-WIDE MEM-OFF ASM-SINK ENC-LEA
+   R9 ZERO-REG,
+   \ `X:` and a name name it in drive X's working directory: the count starts
+   \ past the drive.
+   RAX RDI MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RAX $20 >IMM8 ASM-SINK ENC-OR-RI8
+   RAX [char] a >IMM8 ASM-SINK ENC-SUB-RI8
+   RAX [char] z [char] a - >IMM8 ASM-SINK ENC-CMP-RI8  C-A scan JCC,
+   RAX RDI 2 MEM-OFF ASM-SINK ENC-MOVZX-16-RM
+   RAX [char] : >IMM8 ASM-SINK ENC-CMP-RI8  C-NE scan JCC,
+   RDI 4 >IMM8 ASM-SINK ENC-ADD-RI8
+   scan X64CODE:LBL,
+   RAX RDI MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E none JCC,
+   RAX [char] \ >IMM8 ASM-SINK ENC-CMP-RI8  C-E sep JCC,
+   RAX [char] / >IMM8 ASM-SINK ENC-CMP-RI8  C-E sep JCC,
+   R9 ASM-SINK ENC-INC
+   R9 NAME-MAX >IMM32 ASM-SINK ENC-CMP-RI32  C-A cut JCC,
+   next JMP,
+   sep X64CODE:LBL,
+   R9 ZERO-REG,
+   next X64CODE:LBL,
+   RDI 2 >IMM8 ASM-SINK ENC-ADD-RI8  scan JMP,
+   cut X64CODE:LBL,
+   RDI NAME-MAX 2 * >IMM32 ASM-SINK ENC-SUB-RI32
+   RAX ENAMETOOLONG negate >IMM32 ASM-SINK ENC-MOV-RI32
+   RCX R10 PF-WIDE MEM-OFF ASM-SINK ENC-LEA
+   RDI RCX ASM-SINK ENC-CMP-RR  C-E out JCC,
+   RCX ZERO-REG,  1 >R16 RDI MEM-AT ASM-SINK ENC-MOV16-MR
+   out FULL-PATH,
+   READ-ATTRIBUTES BACKUP-SEMANTICS OPEN-WIDE,
+   RAX -1 >IMM32 ASM-SINK ENC-CMP-RI32  C-NE opened JCC,
+   \ A file link opened with a trailing separator answers ERROR_DIRECTORY
+   \ whatever it resolves to, so the cut path opens again without it.
+   s" GetLastError" 0 WIN-CALL,
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   RAX ERROR-DIRECTORY >IMM32 ASM-SINK ENC-CMP-RI32  C-NE failed JCC,
+   WIDE-END,
+   RCX ZERO-REG,  1 >R16 RDI -2 MEM-OFF ASM-SINK ENC-MOV16-MR
+   READ-ATTRIBUTES BACKUP-SEMANTICS OPEN-WIDE,
+   RAX -1 >IMM32 ASM-SINK ENC-CMP-RI32  C-NE opened JCC,
+   failed X64CODE:LBL,
+   PATH-ERRNO-LBL CALL,  out JMP,
+   opened X64CODE:LBL,
+   RAX R10 PF-HANDLE MEM-OFF ASM-SINK ENC-MOV-MR
+   8 PUSH-IMM,
+   RCX R10 PF-TAG MEM-OFF ASM-SINK ENC-LEA  RCX ASM-SINK ENC-PUSH
+   ATTRIBUTE-TAG-INFO PUSH-IMM,
+   RAX ASM-SINK ENC-PUSH
+   s" GetFileInformationByHandleEx" 4 WIN-CALL,
+   R11 ENOTDIR negate >IMM32 ASM-SINK ENC-MOV-RI32
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E shut JCC,
+   0 >R32 R10 PF-TAG MEM-OFF ASM-SINK ENC-MOV32-RM
+   RAX ATTR-DIRECTORY >IMM32 ASM-SINK ENC-TEST-RI32  C-E shut JCC,
+   R11 ENAMETOOLONG negate >IMM32 ASM-SINK ENC-MOV-RI32
+   shut X64CODE:LBL,
+   RAX R11 ASM-SINK ENC-MOV-RR
+   CLOSE-HELD,  out JMP,
+   none X64CODE:LBL,
+   RAX ZERO-REG,
+   out X64CODE:LBL,
+   RECORD-CLOSE,  X64CODE:RET,
+   end X64CODE:LBL,  X64CODE:DATA-AFTER, ;
 
 \ ( path -- fd|-1 ) Opened for reading, sharing read, write and delete; a
 \ directory opens too.
@@ -875,6 +970,7 @@ public
 \ other row is the link's E-LINK-FOREIGN-WORD.
 : SYSCALLS, ( -- )
    X64CODE:LBL WIN-ERRNO-CELL !  X64CODE:LBL PATH-ERRNO-CELL !
+   X64CODE:LBL LONG-ERRNO-CELL !
    s" read" [: READ-ROW ;] FPRIM
    s" write" [: RDX POP, RSI POP, RDI POP,  OS-WRITE, FS-SYS-PUSH ;] FPRIM
    s" map-anon" [: MAP-ANON-ROW ;] FPRIM
@@ -895,7 +991,7 @@ public
    s" stat64" [: 0 STAT-ROW ;] FPRIM
    s" lstat64" [: OPEN-REPARSE STAT-ROW ;] FPRIM
    s" realpath" [: REALPATH-ROW ;] FPRIM
-   WIN-ERRNO-HELPER,  PATH-ERRNO-HELPER, ;
+   WIN-ERRNO-HELPER,  PATH-ERRNO-HELPER,  LONG-ERRNO-HELPER, ;
 
 private
 

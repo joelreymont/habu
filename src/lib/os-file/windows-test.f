@@ -15,6 +15,10 @@
 \ `\\?\`; a relative path whose form joined to the working directory, before
 \ its `./` pairs collapse, fills WIDE-UNITS with its NUL, not ENOENT from both
 \ the access row and OPEN-RD, or one unit longer not ENAMETOOLONG from both; a
+\ name of NAME-MAX letters or spaces not ENOENT from each path row, the
+\ open-rd, access, stat64, lstat64 and realpath rows, or one unit longer not
+\ ENAMETOOLONG from each, nor ENAMETOOLONG under a folder, ENOTDIR under a file
+\ and ENOENT under a missing folder, as Linux answers them; a
 \ link given in \??\ form to a folder not made a directory link;
 \ a folder not renamed when its held file is closed 50 ms later, or not
 \ answering EACCES while it stays held.
@@ -35,6 +39,7 @@ require src/lib/ffi-abi.f
 require src/lib/fmt.f
 require src/lib/task.f
 require src/lib/time.f
+require src/lib/span.f
 
 package OS-FILE-WINDOWS-E2E
 private
@@ -374,6 +379,58 @@ CODEGEN:BUFFER REL-PATH
    s" one unit more is ENAMETOOLONG from both, not ENOENT" T-LABEL
    n 1+ REL OS-FILE:ENAMETOOLONG BOTH ;
 
+CODEGEN:BUFFER NAME-PATH
+FS-ABI:STAT-BYTES BUFFER: STAT-OUT
+512 constant REAL-BYTES
+REAL-BYTES BUFFER: REAL-OUT
+
+\ The prefix and n copies of the byte c.
+: LONG-NAME ( str n n -- str ) {: pre:str n c :}
+   NAME-PATH CODEGEN:RESET
+   pre NAME-PATH CODEGEN:APPEND-STRING
+   n 0 ?do c NAME-PATH CODEGEN:APPEND-BYTE loop
+   NAME-PATH CODEGEN:CONTENTS ;
+
+\ Each path row, open-rd, ACCESS's F_OK, stat64, lstat64 and realpath, fails on
+\ the path with the errno.
+: ROWS ( str n -- ) {: path:str want :}
+   path FS:>PATHZ open-rd -1 T=  FS:ERRNO want T=
+   path FS:>PATHZ 0 OS-FILE:ACCESS -1 T=  FS:ERRNO want T=
+   path FS:>PATHZ STAT-OUT OS-FILE:STAT64 -1 T=  FS:ERRNO want T=
+   path FS:>PATHZ STAT-OUT OS-FILE:LSTAT64 -1 T=  FS:ERRNO want T=
+   path FS:>PATHZ REAL-OUT REAL-BYTES SPAN:MAKE OS-FILE:REALPATH -1 T=
+   FS:ERRNO want T= ;
+
+\ A link to itself, which the prefix's open reaches only without its trailing
+\ separator: ELOOP, as Linux's walk answers.
+: LOOP-LONG ( -- )
+   s" loop" s" loop" AT FS:MAKE-SYMLINK
+   s" loop\" AT NAME-MAX 1+ [char] a LONG-NAME OS-FILE:ELOOP ROWS ;
+
+\ A component past NAME-MAX fails as Linux's walk, links followed, fails first:
+\ the path's first component, or one under a folder, is ENAMETOOLONG; under a
+\ file ENOTDIR, under a missing folder ENOENT. A blank one counts as any
+\ other, though GetFullPathNameW refuses it.
+: TEST-NAMES ( -- )
+   NAME-MAX 1+ {: long :}
+   s" a name of NAME-MAX letters or spaces is ENOENT from each path row" T-LABEL
+   s" " NAME-MAX [char] a LONG-NAME OS-FILE:ENOENT ROWS
+   s" " NAME-MAX STR:SPACE LONG-NAME OS-FILE:ENOENT ROWS
+   s" after a drive a name of NAME-MAX letters is ENOENT from each path row" T-LABEL
+   s" C:" NAME-MAX [char] a LONG-NAME OS-FILE:ENOENT ROWS
+   s" C:" NAME-MAX [char] a LONG-NAME OS-FILE:ENOENT BOTH
+   s" one unit more is ENAMETOOLONG from each, letters or spaces" T-LABEL
+   s" " long [char] a LONG-NAME OS-FILE:ENAMETOOLONG ROWS
+   s" " long STR:SPACE LONG-NAME OS-FILE:ENAMETOOLONG ROWS
+   s" under a folder it is ENAMETOOLONG from each path row" T-LABEL
+   s" dir\" AT long [char] a LONG-NAME OS-FILE:ENAMETOOLONG ROWS
+   s" under a file it is ENOTDIR from each path row" T-LABEL
+   s" file\" AT long [char] a LONG-NAME OS-FILE:ENOTDIR ROWS
+   s" under a missing folder it is ENOENT from each path row" T-LABEL
+   s" missing\" AT long [char] a LONG-NAME OS-FILE:ENOENT ROWS
+   s" under a link to itself it is ELOOP from each path row" T-LABEL
+   [: [: LOOP-LONG ;] [: s" loop" DROP-LINK ;] finally ;] RUNS ;
+
 variable BUSY-FD
 
 \ Holds the scratch folder's entry open with OS-FILE's own open, which is
@@ -410,7 +467,8 @@ variable BUSY-FD
 
 : TEST-RUN ( -- )
    TEST-MAKE TEST-PLAIN TEST-DENIED TEST-HELD TEST-OTHERS TEST-MISSING
-   TEST-NT-LINK TEST-NEST TEST-FAR TEST-RELATIVE TEST-BUSY TEST-HELD-BUSY ;
+   TEST-NT-LINK TEST-NEST TEST-FAR TEST-RELATIVE TEST-NAMES TEST-BUSY
+   TEST-HELD-BUSY ;
 
 : KEEP ( n -- ) FIRST @ 0= if FIRST ! else drop then ;
 
