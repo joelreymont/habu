@@ -446,7 +446,16 @@ HB-TARGET-WINDOWS? [if]
       ENDPOINT-OUTPUT fd ACCEPT-RAW dup 0 >= if
          >CONNECTION ENDPOINT@ TCP4-ACCEPT--RESULT:ACCEPTED exit
       then drop
-      LAST-ERROR dup INTERRUPTED? 0= if TCP4-ACCEPT--RESULT:FAILED exit then drop
+      LAST-ERROR dup WOULD-BLOCK? if
+         drop fd TIME:FOREVER WAIT-READY
+         MATCH ready-result
+            ready OF ENDOF
+            idle OF ENDOF
+            failed OF TCP4-ACCEPT--RESULT:FAILED exit ENDOF
+         ;MATCH
+      else
+         dup INTERRUPTED? 0= if TCP4-ACCEPT--RESULT:FAILED exit then drop
+      then
    again ;
 
 
@@ -461,7 +470,7 @@ HB-TARGET-WINDOWS? [if]
 
 
 : ACCEPT-ABORTED? ( n -- bool ) {: code:n :}
-   code OS-SOCKET:ECONNABORTED = code FD:EAGAIN# = or if true exit then
+   code OS-SOCKET:ECONNABORTED = if true exit then
    HB-TARGET-LINUX? if code LINUX-PENDING? exit then
    false ;
 
@@ -503,7 +512,9 @@ public
 
 \ BIND returns an owned listener; the caller closes it exactly once. Port zero
 \ asks the OS for an ephemeral port, which LOCAL then reports. A listener
-\ stays blocking.
+\ starts blocking; on Windows an AIO wait on it (PENDING?, PENDING-WITHIN?, a
+\ poll of LISTENER-FD) leaves it non-blocking, as WSAEventSelect leaves every
+\ socket it selects, and ACCEPT waits whatever the mode.
 : BIND ( address port -- bind-result )
    ENDPOINT! SOCKET-RAW dup 0 < if drop LAST-ERROR TCP4-BIND--RESULT:FAILED exit then
    {: fd:n :}
@@ -536,7 +547,9 @@ public
    else ENDPOINT@ TCP4-ENDPOINT--RESULT:ENDPOINT then ;
 
 
-\ Blocks until a connection arrives. The accepted connection is owned by the
+\ Blocks until a connection arrives, whatever the listener's mode: on a
+\ non-blocking listener, such as one an AIO wait has selected on Windows, it
+\ waits in the task's AIO queue. The accepted connection is owned by the
 \ caller and closed separately from the listener.
 : ACCEPT ( listener -- accept-result )
    LISTENER>N ACCEPT-LOOP ;

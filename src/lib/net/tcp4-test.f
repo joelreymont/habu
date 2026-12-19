@@ -11,6 +11,7 @@ require src/lib/ffi-abi.f
 require src/lib/memory.f
 require src/lib/task.f
 require test/host-threads.f
+require src/lib/os-socket.f
 require src/lib/net/tcp4.f
 require src/lib/time.f
 
@@ -56,6 +57,7 @@ create DRAIN-BUF DRAIN-CAP allot
 
 TEST-ALIGN8
 variable ECHO-DONE
+variable ECHO-ARMED
 variable ECHO-BAD
 variable ECHO-PEER
 variable ECHO-GOT
@@ -229,7 +231,9 @@ TASK:MIN-STACK TASK:TASK WRITER-TASK
    conn ECHO-SERVE ;
 
 
+\ ECHO-ARMED counts the acceptor in as it reaches its ACCEPT.
 : ECHO-WORK ( -- )
+   1 ECHO-ARMED atomic-add drop
    ECHO-LISTENER @ TCP4:>LISTENER TCP4:ACCEPT
    MATCH TCP4:accept-result
       accepted OF ECHO-ACCEPTED ENDOF
@@ -239,7 +243,7 @@ TASK:MIN-STACK TASK:TASK WRITER-TASK
 
 
 : ECHO-RESET ( -- )
-   0 ECHO-DONE ! 0 ECHO-BAD ! 0 ECHO-PEER ! 0 ECHO-GOT ! 0 ECHO-ERRNO ! ;
+   0 ECHO-DONE ! 0 ECHO-ARMED ! 0 ECHO-BAD ! 0 ECHO-PEER ! 0 ECHO-GOT ! 0 ECHO-ERRNO ! ;
 
 
 : WAIT-DONE ( -- )
@@ -722,6 +726,29 @@ HB-TARGET-WINDOWS? [if]
    CLOSE-PAIR ;
 
 
+\ A non-blocking listener, as an AIO wait leaves one on Windows
+\ (WSAEventSelect) and as ADOPT may take one, answers accept EAGAIN while
+\ nothing is queued: an ACCEPT that did not wait would be done within PEER-MS
+\ of reaching it, before the connect, and the exchange is skipped.
+: T-ACCEPT-NONBLOCKING ( -- )
+   s" ACCEPT on a non-blocking listener waits for the next connection" T-LABEL
+   ECHO-RESET
+   NEW-LISTENER ECHO-LISTENER !
+   ECHO-LISTENER @ TCP4:>LISTENER TCP4:LISTENER-FD FD>N OS-SOCKET:NONBLOCK
+   ['] ECHO-WORK ECHO-TASK TASK:ACTIVATE
+   ECHO-ARMED 1 ECHO-TASK TEST-WAIT:FOR-CELL
+   PEER-MS >MS TASK:SLEEP
+   ECHO-DONE atomic@ 0 T=
+   ECHO-DONE atomic@ 0= if
+      ECHO-LISTENER @ LISTENER-PORT CONNECT-TO dup 0 >= TTRUE CLIENT-FD !
+      ECHO-EXCHANGE
+      WAIT-DONE
+   then
+   ECHO-TASK TASK:KILL
+   ECHO-CHECK
+   ECHO-LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
+
+
 \ ACCEPT-FD, keeping the peer's port in PROBE-PORT.
 : ACCEPT-PEER ( TCP4:accept-result -- n )
    MATCH TCP4:accept-result
@@ -1029,6 +1056,7 @@ HB-TARGET-WINDOWS? [if]
    T-WAIT-IDLE
    T-WAIT-CLOSED
    T-WAIT-LISTENER
+   T-ACCEPT-NONBLOCKING
    T-REJECTED
    T-READ-AFTER-CLOSE
    T-READ-WAITS
