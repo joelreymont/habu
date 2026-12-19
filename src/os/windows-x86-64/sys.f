@@ -111,8 +111,9 @@ $8000 constant MEM-RELEASE
    s" GetStdHandle" 1 WIN-CALL,
    have LBL, ;
 
-\ rax = -errno when rcx holds code, else unchanged. Clobbers r11.
-: WRITE-ERRNO, ( n n -- ) {: code:n errno:n :}
+\ rax = -errno when rcx holds the Win32 code, else unchanged; errno 0 makes rax
+\ 0. READ-ROW and WRITE-MAP, map their failures with it. Clobbers r11.
+: ERRNO-IF, ( n n -- ) {: code:n errno:n :}
    R11 errno negate >IMM32 ASM-SINK ENC-MOV-RI32
    RCX code >IMM32 ASM-SINK ENC-CMP-RI32
    C-E RAX R11 ASM-SINK ENC-CMOVCC ;
@@ -120,10 +121,10 @@ $8000 constant MEM-RELEASE
 \ rax = -errno for the Win32 code in rcx, by THE WRITE MAPPING. Clobbers r11.
 : WRITE-MAP, ( -- )
    RAX -5 >IMM32 ASM-SINK ENC-MOV-RI32           \ -EIO
-   6 9 WRITE-ERRNO,                              \ ERROR_INVALID_HANDLE: EBADF
-   39 28 WRITE-ERRNO,  112 28 WRITE-ERRNO,       \ ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL: ENOSPC
-   109 32 WRITE-ERRNO,  232 32 WRITE-ERRNO,      \ ERROR_BROKEN_PIPE, ERROR_NO_DATA: EPIPE
-   87 22 WRITE-ERRNO, ;                          \ ERROR_INVALID_PARAMETER: EINVAL
+   6 9 ERRNO-IF,                                 \ ERROR_INVALID_HANDLE: EBADF
+   39 28 ERRNO-IF,  112 28 ERRNO-IF,             \ ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL: ENOSPC
+   109 32 ERRNO-IF,  232 32 ERRNO-IF,            \ ERROR_BROKEN_PIPE, ERROR_NO_DATA: EPIPE
+   87 22 ERRNO-IF, ;                             \ ERROR_INVALID_PARAMETER: EINVAL
 
 \ Carry set when rax is a -errno, clear when it is a count. Clobbers rcx.
 : ERRNO-CARRY, ( -- )

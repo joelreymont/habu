@@ -353,7 +353,9 @@ XF-MODE 8 + constant XF-BYTES
 \ takes 0 otherwise.
 : ERRNO-PUSH, ( -- )  ERRNO-CARRY, FS-SYS-PUSH ;
 
-\ ( fd addr len -- n ) A pipe whose writer closed fails with
+\ ( fd addr len -- n ) A handle that is not open fails with
+\ ERROR_INVALID_HANDLE: -EBADF; an invalid argument with ERROR_INVALID_PARAMETER:
+\ -EINVAL, as POSIX read answers. A pipe whose writer closed fails with
 \ ERROR_BROKEN_PIPE: end of file, 0, as success with no bytes is. Any other
 \ failure is -EIO.
 : READ-ROW ( -- )
@@ -362,11 +364,11 @@ XF-MODE 8 + constant XF-BYTES
    STD-HANDLE,
    s" ReadFile" XFER,
    RCX RCX ASM-SINK ENC-TEST-RR  C-NE done JCC,
-   RCX ZERO-REG,
-   R11 -5 >IMM32 ASM-SINK ENC-MOV-RI32           \ -EIO
-   RAX ERROR-BROKEN-PIPE >IMM8 ASM-SINK ENC-CMP-RI8
-   C-NE RCX R11 ASM-SINK ENC-CMOVCC
-   RAX RCX ASM-SINK ENC-MOV-RR
+   RCX RAX ASM-SINK ENC-MOV-RR
+   RAX -5 >IMM32 ASM-SINK ENC-MOV-RI32           \ -EIO
+   6 9 ERRNO-IF,                                 \ ERROR_INVALID_HANDLE: EBADF
+   87 22 ERRNO-IF,                               \ ERROR_INVALID_PARAMETER: EINVAL
+   ERROR-BROKEN-PIPE 0 ERRNO-IF,                 \ end of file
    done X64CODE:LBL,
    ERRNO-PUSH, ;
 

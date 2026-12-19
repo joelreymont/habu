@@ -4,7 +4,8 @@
 \ suite. Fails on: 16 bytes `write`s through a connected client socket or an
 \ accepted one not arriving whole at the other end; 16 bytes sent to a socket
 \ not read whole by `read`; a second `write` to a synchronous file not landing
-\ at the position the first left.
+\ at the position the first left; `read` of a handle closed just before not
+\ answering -1 with errno EBADF.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -134,12 +135,21 @@ CODEGEN:BUFFER TEST-PATH
    path RBUF 64 FS:READ-ALL {: got :}
    RBUF got >str s" 01234567" T-STR= TTRUE ;
 
+\ ReadFile of a closed handle fails with ERROR_INVALID_HANDLE, which `read`
+\ answers as POSIX read does.
+: TEST-CLOSED-READ ( -- )
+   s" read of a handle closed just before is -1 with errno EBADF" T-LABEL
+   PATH$ FS:OPEN-APPEND-FD {: h :}
+   h OS-FILE:CLOSE
+   h RBUF 16 SPAN:MAKE read -1 T=
+   FS:ERRNO FS:EBADF T= ;
+
 global
 : MAIN ( -- )
    T-RESET
    s" habu-rows" FS:MKTEMP-DIR {: root:str :}
    TEST-ROOT CODEGEN:RESET root TEST-ROOT CODEGEN:APPEND-STRING
-   [: TEST-SOCKETS TEST-FILE ;]
+   [: TEST-SOCKETS TEST-FILE TEST-CLOSED-READ ;]
    [: TEST-ROOT CODEGEN:CONTENTS FS:REMOVE-TREE ;] finally
    T-REPORT ;
 private
