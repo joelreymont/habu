@@ -50,9 +50,9 @@
 \ STREAM-START refuse a gated handle; RESET clears the gate.
 \
 \ RETRY-AFTER, CONNECTION-ID, CONNECTS, SENT, SENT-COOKIES, UPLOADED,
-\ RESPONSE-STATUS, HEADERS-ENDED?, GATED?, HTTP-VERSION, RECEIVED,
-\ FIRST-BYTE-US, CAUSE$ and EFFECTIVE-URL$ read an idle handle's last
-\ transfer, a failed one included.
+\ RESPONSE-STATUS, CONNECT-STATUS, HEADERS-ENDED?, GATED?, HTTP-VERSION,
+\ RECEIVED, FIRST-BYTE-US, CAUSE$ and EFFECTIVE-URL$ read an idle handle's
+\ last transfer, a failed one included.
 \
 \ PERFORM's callback grows the vector on the calling task. The loop task never
 \ calls a whole body's allocator, so each whole-body record holds a window: open,
@@ -259,6 +259,7 @@ OPT-BLOB 309 + constant OPT-CA-BLOB       \ CURLOPT_CAINFO_BLOB, libcurl 7.77.0
 OPT-OBJECT 325 + constant OPT-ECH         \ CURLOPT_ECH, libcurl 8.8.0
 OPT-OFF 146 + constant OPT-MAX-RECV       \ CURLOPT_MAX_RECV_SPEED_LARGE
 INFO-LONG 2 + constant INFO-STATUS        \ CURLINFO_RESPONSE_CODE
+INFO-LONG 22 + constant INFO-CONNECT-CODE \ CURLINFO_HTTP_CONNECTCODE
 INFO-STRING 1 + constant INFO-URL         \ CURLINFO_EFFECTIVE_URL
 INFO-STRING 21 + constant INFO-PRIVATE    \ CURLINFO_PRIVATE
 INFO-STRING 61 + constant INFO-CA-FILE    \ CURLINFO_CAINFO, libcurl 7.84.0
@@ -609,7 +610,8 @@ CAST: >BYTES ( n -- ^u8 )
 128 constant S.GATE-ARG     \ the ^x HEADER-GATE! gave with it
 136 constant S.GATED        \ 1 once the gate refused this transfer's reply
 144 constant S.PERFORM      \ PERFORM's record while its transfer runs, else 0
-152 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
+152 constant S.BODY         \ 1 once BODY! or BORROW-BODY! set a body
+160 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
 256 constant CAUSE-BYTES    \ CURL_ERROR_SIZE
 S.CAUSE CAUSE-BYTES + constant STATE-BYTES
 1 constant VALID-WHOLE
@@ -662,6 +664,12 @@ CAST: GATE-ARG-SLOT ( ^n -- ^^x )
 : STATE-CONNECTION! ( n n -- ) S.CONNECTION STATE-FIELD LE:U64! ;
 : GATE? ( n -- bool ) S.GATE STATE-FIELD LE:U64@ 0<> ;
 : STATE-GATED@ ( n -- bool ) S.GATED STATE-FIELD LE:U64@ 0<> ;
+
+\ Set before libcurl's body option, which may leave the request a POST even
+\ when it fails.
+: BODY-SET! ( handle bool -- ) {: subject:handle set:bool :}
+   set if 1 else 0 then
+   subject HANDLE-CELL STATE-GET S.BODY STATE-FIELD LE:U64! ;
 
 : GATE-CLEAR ( n -- ) {: state:n :}
    0 state S.GATE STATE-FIELD LE:U64!
@@ -1327,6 +1335,7 @@ public
 : GET! ( handle -- status ) {: subject:handle :}
    subject HANDLE-CELL STATE-GET S.TYPE FIELD-RELEASE
    subject OPT-HTTPGET 1 SET-NUM-RAW dup CURLE-OK <> if CODE>STATUS exit then drop
+   subject false BODY-SET!
    subject OPT-METHOD 0 SET-NUM-RAW CODE>STATUS ;
 
 
@@ -1341,6 +1350,7 @@ public
 : BODY! ( handle str -- status ) {: subject:handle bytes:str :}
    bytes STR:LEN 0 AT-LEAST
    subject bytes STR:LEN BODY-LEN! dup CURLE-OK <> if CODE>STATUS exit then drop
+   subject true BODY-SET!
    subject HANDLE-CELL OPT-COPY-BODY bytes STR:DATA SETOPT-SPAN CODE>STATUS ;
 
 
@@ -1362,6 +1372,7 @@ public
 : BORROW-BODY! ( handle str -- status ) {: subject:handle bytes:str :}
    bytes STR:LEN 0 AT-LEAST
    subject bytes STR:LEN BODY-LEN! dup CURLE-OK <> if CODE>STATUS exit then drop
+   subject true BODY-SET!
    subject HANDLE-CELL OPT-BODY bytes STR:DATA SETOPT-SPAN CODE>STATUS ;
 
 
@@ -3041,6 +3052,7 @@ public
    easy STATE-GET {: state:n :}
    easy EASY-RESET
    0 state STATE-PUBLIC!
+   0 state S.BODY STATE-FIELD LE:U64!
    state STATE-NOPROXY SLOT-DROP
    state STATE-CLEAR-HEADERS
    state STATE-CLEAR-RESPONSE
@@ -3078,6 +3090,15 @@ public
    subject HANDLE-CELL {: easy:n :}
    easy HANDLE-BUSY? if E-STATE throw then
    easy STATE-GET STATE-GATED@ ;
+
+
+\ Whether BODY! or BORROW-BODY! set the body the handle's requests send, an
+\ empty one included, since INIT, RESET or GET!. A handle in flight is E-STATE.
+: BODY? ( handle -- bool )
+   {: subject:handle :}
+   subject HANDLE-CELL {: easy:n :}
+   easy HANDLE-BUSY? if E-STATE throw then
+   easy STATE-GET S.BODY STATE-FIELD LE:U64@ 0<> ;
 
 
 \ Appends every cookie the handle's engine holds, one Netscape cookie-file
@@ -3364,6 +3385,11 @@ public
 
 \ The HTTP status of an idle handle's last reply, 0 when no status came.
 : RESPONSE-STATUS ( handle -- n ) INFO-STATUS IDLE-INFO ;
+
+\ The status of the proxy's answer to an idle handle's last CONNECT, 0 when
+\ none came: a tunnel the proxy refused or closed fails as CURLE_RECV_ERROR
+\ either way, and RESPONSE-STATUS is 0.
+: CONNECT-STATUS ( handle -- n ) INFO-CONNECT-CODE IDLE-INFO ;
 
 \ Whether an idle handle's last transfer received its reply's whole header
 \ block; a 1xx block, a followed redirect's or a proxy's is not the reply's.

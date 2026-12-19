@@ -421,6 +421,10 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : JAR$ ( -- str )        JAR-BUF JAR-U @ >str ;
 : HELLO$ ( -- str )      S\" hello\n" ;
 : PROXY-BODY$ ( -- str ) S\" proxy\n" ;
+\ The proxy's CONNECT targets: one answered 407, one 502, one closed unanswered.
+: TUNNEL-AUTH$ ( -- str )   s" auth.invalid:443" ;
+: TUNNEL-GATEWAY$ ( -- str ) s" gateway.invalid:443" ;
+: TUNNEL-CLOSED$ ( -- str ) s" closed.invalid:443" ;
 : DECODED$ ( -- str )    S\" hello, decoded\n" ;
 : UNCODED$ ( -- str )    S\" hello, plain\n" ;
 \ DECODED$ as python3's gzip.compress(..., mtime=0) makes it.
@@ -1349,6 +1353,15 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
 : ROUTE ( TCP4:connection -- )
    {: conn:TCP4:connection :}
    s" PRI" METHOD-IS? if conn SERVE-H2 exit then
+   s" CONNECT" METHOD-IS? if
+      TUNNEL-AUTH$ PATH-IS? if
+         s" 407 Proxy Authentication Required" s" " RESPOND conn SEND-RESPONSE exit
+      then
+      TUNNEL-GATEWAY$ PATH-IS? if
+         s" 502 Bad Gateway" s" " RESPOND conn SEND-RESPONSE exit
+      then
+      TUNNEL-CLOSED$ PATH-IS? if conn TCP4:CLOSE PEER-STATUS exit then
+   then
    PATH$ s" http://" STR:STARTS-WITH? if
       s" 200 OK" PROXY-BODY$ RESPOND conn SEND-RESPONSE exit
    then
@@ -2313,6 +2326,33 @@ TASK:MIN-STACK TASK:TASK READY-TASK
    subject CURL:CLEANUP ;
 
 
+\ The empty body's echo shows BODY? agrees with what the handle sends.
+: TEST-BODY-SET ( -- )
+   PATH-ECHO$ GET-READY {: subject:CURL:handle :}
+   s" BODY? is false on a new handle" T-LABEL
+   subject CURL:BODY? TFALSE
+   subject FORM$ CURL:BODY! EXPECT-OK
+   s" BODY? is true once BODY! set a body" T-LABEL
+   subject CURL:BODY? TTRUE
+   subject CURL:RESET EXPECT-OK
+   s" BODY? is false after RESET" T-LABEL
+   subject CURL:BODY? TFALSE
+   subject PATH-ECHO$ URL-FOR CURL:URL! EXPECT-OK
+   subject s" " CURL:BODY! EXPECT-OK
+   s" BODY? is true once BODY! set an empty body, which is sent" T-LABEL
+   subject CURL:BODY? TTRUE
+   subject ECHO-FETCH
+   s" POST /echo " ECHO-STARTS? TTRUE
+   s" Content-Length: 0" ECHO-HAS? TTRUE
+   subject CURL:GET! EXPECT-OK
+   s" BODY? is false after GET!" T-LABEL
+   subject CURL:BODY? TFALSE
+   subject s" " CURL:BORROW-BODY! EXPECT-OK
+   s" BODY? is true once BORROW-BODY! set an empty body" T-LABEL
+   subject CURL:BODY? TTRUE
+   subject CURL:CLEANUP ;
+
+
 : KEEPALIVE-OPTION ( -- n ) HB-TARGET-LINUX? if 9 else 8 then ;
 
 
@@ -2979,6 +3019,41 @@ variable CUT-FD                         \ the pooled socket the cut request take
 
 
 \ libcurl names a proxy it cannot read whole, its password included.
+\ The handle's proxy is this server, which answers CONNECT to the target as
+\ ROUTE says; each refusal fails the transfer as CURLE_RECV_ERROR.
+: TUNNEL-FETCH ( CURL:handle str -- ) {: subject:CURL:handle target:str :}
+   SB-RESET
+   s" https://" SB-APPEND
+   target SB-APPEND
+   s" /" SB-APPEND
+   subject SB$ CURL:URL! EXPECT-OK
+   subject PROXY-URL$ CURL:PROXY! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   LAST-CODE @ 56 T=
+   subject CURL:RESPONSE-STATUS 0 T= ;
+
+
+\ One handle runs every case, so each answer is its last transfer's alone.
+: TEST-CONNECT-STATUS ( -- )
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject TUNNEL-AUTH$ TUNNEL-FETCH
+   s" CONNECT-STATUS answers a proxy's 407 to CONNECT" T-LABEL
+   subject CURL:CONNECT-STATUS 407 T=
+   subject TUNNEL-GATEWAY$ TUNNEL-FETCH
+   s" CONNECT-STATUS answers a proxy's 502 to CONNECT" T-LABEL
+   subject CURL:CONNECT-STATUS 502 T=
+   subject TUNNEL-CLOSED$ TUNNEL-FETCH
+   s" CONNECT-STATUS is 0 when the proxy closed CONNECT unanswered" T-LABEL
+   subject CURL:CONNECT-STATUS 0 T=
+   subject TUNNEL-AUTH$ TUNNEL-FETCH
+   subject PATH-HELLO$ URL-FOR CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   s" CONNECT-STATUS is 0 for a direct request" T-LABEL
+   LAST-STATUS @ 200 T=
+   subject CURL:CONNECT-STATUS 0 T=
+   subject CURL:CLEANUP ;
+
+
 : TEST-PROXY-CAUSE ( -- )
    OPEN-HANDLE {: subject:CURL:handle :}
    subject s" http://user:secret@proxy.invalid:99999999" CURL:PROXY! EXPECT-OK
@@ -5593,7 +5668,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   187 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   193 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
    HB-TARGET-LINUX? if 1+ then T= ;
 
 
@@ -5916,6 +5991,7 @@ public
    TEST-METHOD
    TEST-REDIRECT-VERBS
    TEST-RESET
+   TEST-BODY-SET
    TEST-SOCKET-LIMIT
    TEST-UDP-SOCKET
    TEST-TFTP-RESEND
@@ -5941,6 +6017,7 @@ public
    TEST-OS-ERRNO
    TEST-MALFORMED
    TEST-PROXY-CAUSE
+   TEST-CONNECT-STATUS
    TEST-TLS-PLAIN
    TEST-PUBLIC-ADDRESS
    TEST-PUBLIC-ONLY
