@@ -552,6 +552,7 @@ public
    got buf SPAN:LEN >= if CAUSE-CLEAR E-FS-CAPACITY throw then
    got ;
 
+\ An execute bit on POSIX; existence on Windows, which has none.
 : EXECUTABLE? ( str -- bool )
    READ-PATHZ X-OK OS-FILE:ACCESS 0= ;
 

@@ -1265,6 +1265,8 @@ named words, with one word that runs them in order.
 - **A leading `#!` line is a comment** in a program `hb` runs from a file or
   standard input, in every file `--load`, `include` and `require` load, and in
   the subject `tools/check.f` checks. A `#!` anywhere else is an ordinary token.
+- **`FS:EXECUTABLE? ( str -- bool )` reads an execute bit on POSIX.**
+  Windows has none, so there it answers whether the path exists.
 - **Script argv is explicit.** `hb tool.f arg…` treats `arg…` as script
   arguments; `SCRIPT-ARGC` counts them, and `SCRIPT-ARGV$` for a missing one
   throws `E-SCRIPT-ARGV-RANGE`.

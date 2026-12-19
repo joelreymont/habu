@@ -429,13 +429,17 @@ create FS-TEST-READ-BUF FS-TEST-READ-CAP allot
    s" no-such-habu-fs-path-for-stdlib-test" FS:FILE? FS-TEST-FALSE
    s" no-such-habu-fs-path-for-stdlib-test" FS:DIR? FS-TEST-FALSE ;
 
-\ The OS takes a path of PATH-CAP bytes and rejects one byte more: ENAMETOOLONG.
+\ The OS rejects a path of one byte more than PATH-CAP: ENAMETOOLONG.
+\ On POSIX the OS takes a path of PATH-CAP bytes; on Windows PATH-CAP
+\ bounds bytes at 3 per unit, so only the rejection holds.
 : FS-TEST-OS-PATH-CAP ( -- )
    FS-TEST-OS-PATH PATH-CAP 2 + [char] / FS-TEST-FILL
    PATH-CAP 2 + 0 ?do [char] . FS-TEST-OS-PATH i + c! 2 +loop
    FS-TEST-OS-PATH PATH-CAP + c@
    0 FS-TEST-OS-PATH PATH-CAP + c!
-   FS-TEST-OS-PATH 0 OS-FILE:ACCESS 0 FS-TEST=
+   HB-TARGET-WINDOWS? 0= if
+      FS-TEST-OS-PATH 0 OS-FILE:ACCESS 0 FS-TEST=
+   then
    FS-TEST-OS-PATH PATH-CAP + c!
    0 FS-TEST-OS-PATH PATH-CAP 1 + + c!
    FS-TEST-OS-PATH 0 OS-FILE:ACCESS -1 FS-TEST=
@@ -451,7 +455,8 @@ create FS-TEST-READ-BUF FS-TEST-READ-CAP allot
 
 : FS-TEST-EXECUTABLE ( -- )
    s" bin/hb" FS:EXECUTABLE? FS-TEST-TRUE
-   s" AGENTS.md" FS:EXECUTABLE? FS-TEST-FALSE
+   s" AGENTS.md" FS:EXECUTABLE?
+   HB-TARGET-WINDOWS? if FS-TEST-TRUE else FS-TEST-FALSE then
    s" no-such-habu-fs-path-for-stdlib-test" FS:EXECUTABLE? FS-TEST-FALSE ;
 
 : FS-TEST-FILE-SIZE ( -- )
@@ -618,25 +623,35 @@ HB-TARGET-WINDOWS? 0= [if]
    FS-TEST-CAP-SEEN @ 1 + FS-TEST-CAP-SEEN !
    FS-TEST-CAP FS-TEST$= ;
 
+\ The tree at the cap is made, read, walked and removed on POSIX only: on
+\ Windows PATH-CAP bounds bytes at 3 per UTF-16 unit, so a path of PATH-CAP
+\ ASCII bytes exceeds the OS limit there. The build, its length and the
+\ over-cap rejections hold on every target.
 : FS-TEST-PATH-CAP-EDGE ( -- )
    T-RESET
    FS-TEST-CAP-BUILD
    FS-TEST-CAP-U @ PATH-CAP FS-TEST=
-   FS-TEST-CAP-ROOT FS:MAKE-DIRS
-   FS-TEST-CAP FS:TRY-LSTAT FS-TEST-FALSE  FS:ERRNO FS-TEST-ENOENT FS-TEST=
-   FS-TEST-CAP s" cap" FS:WRITE-ALL
-   FS-TEST-CAP FS:TRY-LSTAT FS-TEST-TRUE  FS:ERRNO 0 FS-TEST=
-   FS-TEST-CAP FS:FILE? FS-TEST-TRUE
-   FS-TEST-CAP FS-TEST-READ-BUF FS-TEST-READ-CAP FS:READ-ALL FS-TEST-WRITE-LEN FS-TEST=
-   FS-TEST-READ-BUF FS-TEST-WRITE-LEN >str s" cap" FS-TEST$=
-   0 FS-TEST-CAP-SEEN !
-   FS-TEST-CAP-ROOT [: FS-TEST-CAP-CB ;] FS:WALK-FILES
-   FS-TEST-CAP-SEEN @ 1 FS-TEST=
+   HB-TARGET-WINDOWS? 0= if
+      FS-TEST-CAP-ROOT FS:MAKE-DIRS
+      FS-TEST-CAP FS:TRY-LSTAT FS-TEST-FALSE
+      FS:ERRNO FS-TEST-ENOENT FS-TEST=
+      FS-TEST-CAP s" cap" FS:WRITE-ALL
+      FS-TEST-CAP FS:TRY-LSTAT FS-TEST-TRUE  FS:ERRNO 0 FS-TEST=
+      FS-TEST-CAP FS:FILE? FS-TEST-TRUE
+      FS-TEST-CAP FS-TEST-READ-BUF FS-TEST-READ-CAP FS:READ-ALL
+      FS-TEST-WRITE-LEN FS-TEST=
+      FS-TEST-READ-BUF FS-TEST-WRITE-LEN >str s" cap" FS-TEST$=
+      0 FS-TEST-CAP-SEEN !
+      FS-TEST-CAP-ROOT [: FS-TEST-CAP-CB ;] FS:WALK-FILES
+      FS-TEST-CAP-SEEN @ 1 FS-TEST=
+   then
    [: FS-TEST-CAP-OVER FS:TRY-LSTAT drop ;] E-FS-PATH TTHROWSQ  FS:ERRNO 0 FS-TEST=
    [: FS-TEST-CAP-OVER s" cap" FS:WRITE-ALL ;] E-FS-PATH TTHROWSQ  FS:ERRNO 0 FS-TEST=
    [: FS-TEST-CAP-OVER FS:MAKE-DIRS ;] E-FS-PATH TTHROWSQ  FS:ERRNO 0 FS-TEST=
-   FS-TEST-CAP-ROOT FS:REMOVE-TREE
-   FS-TEST-CAP-ROOT FS:EXISTS? FS-TEST-FALSE
+   HB-TARGET-WINDOWS? 0= if
+      FS-TEST-CAP-ROOT FS:REMOVE-TREE
+      FS-TEST-CAP-ROOT FS:EXISTS? FS-TEST-FALSE
+   then
    T-FAILURES 0 FS-TEST= ;
 
 \ Two tasks walk two trees at once, and a callback walks a second tree while its
