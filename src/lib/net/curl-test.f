@@ -399,6 +399,10 @@ variable LAST-CODE
 variable LAST-KIND
 variable TRANSCRIPT-U
 TYPED-VARIABLE HEADER-HANDLE CURL:handle
+TYPED-VARIABLE GATE-HANDLE CURL:handle
+variable GATE-CALLS                     \ the test gate's calls
+variable GATE-STATUS                    \ the status it was last given
+variable GATE-PASS                      \ what it answers, 0 to refuse
 TYPED-VARIABLE HUGE-SENT nullable<u8> SCRATCH-ONLY  \ the huge body the server writes
 TYPED-VARIABLE BODY-VEC ^VEC:vector<u8> \ the vector a fetch appends to
 TYPED-VARIABLE HEADER-VEC ^VEC:vector<u8>
@@ -440,6 +444,7 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : PATH-RETRY-NOW$ ( -- str ) s" /retry-now" ;
 : PATH-REDIRECT$ ( -- str ) s" /redirect" ;
 : PATH-INTERIM$ ( -- str ) s" /interim" ;
+: PATH-GATE-HELD$ ( -- str ) s" /gate-held" ;
 : PATH-RETRY$ ( -- str ) s" /retry" ;
 : PATH-ECHO$ ( -- str ) s" /echo" ;
 : PATH-COUNT$ ( -- str ) s" /count" ;
@@ -491,6 +496,9 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : CR-END$ ( -- str )
    S\" HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\rX\r\n" ;
 : CR-BODY$ ( -- str ) s" abc" ;
+\ A 503 whose promised body never comes.
+: GATE-HELD$ ( -- str )
+   S\" HTTP/1.1 503 Service Unavailable\r\nContent-Length: 100\r\nRetry-After: 5\r\n\r\n" ;
 : INTERIM-FINAL$ ( -- str )
    S\" HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: Cache-Control\r\nConnection: close\r\n\r\n" ;
 : BAD-CHUNK-HEAD$ ( -- str )
@@ -1172,6 +1180,13 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    conn SEND-RESPONSE ;
 
 
+\ GATE-HELD$, then the connection is held until the client departs.
+: SERVE-GATE-HELD ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   conn GATE-HELD$ TCP4:WRITE SERVER-STATUS
+   conn DRAIN
+   conn TCP4:CLOSE PEER-STATUS ;
+
+
 \ Windows has no core poll: its peer asks each socket in turn.
 HB-TARGET-WINDOWS? 0= [if]
 \ A pollfd is an int descriptor, short events, then short returned events.
@@ -1369,6 +1384,7 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
    PATH-RETRY-NOW$ PATH-IS? if conn SERVE-RETRY-NOW exit then
    PATH-REDIRECT$ PATH-IS? if conn SERVE-REDIRECT exit then
    PATH-INTERIM$ PATH-IS? if conn SERVE-INTERIM exit then
+   PATH-GATE-HELD$ PATH-IS? if conn SERVE-GATE-HELD exit then
    PATH-HUGE$ PATH-IS? if conn SERVE-HUGE exit then
    PATH-CHUNKED$ PATH-IS? if conn SERVE-CHUNKED exit then
    PATH-CUT-HEAD$ PATH-IS? if conn SERVE-CUT-HEAD exit then
@@ -5577,7 +5593,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   183 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   187 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
    HB-TARGET-LINUX? if 1+ then T= ;
 
 
@@ -5718,6 +5734,127 @@ HB-TARGET-WINDOWS? [if]
    subject CURL:CLEANUP ;
 
 
+\ The test gate: counts each call, keeps the status, appends the block.
+: GATE-SEEN ( ^VEC:vector<u8> CURL:http-status str -- bool )
+   {: v:^ status:CURL:http-status block:str :}
+   1 GATE-CALLS +!
+   status CURL:HTTP-STATUS>N GATE-STATUS !
+   block v VEC:APPEND
+   GATE-PASS @ 0<> ;
+
+
+: GATE-ARM ( CURL:handle ^VEC:vector<u8> bool -- )
+   {: subject:CURL:handle seen:^ pass:bool :}
+   0 GATE-CALLS ! 0 GATE-STATUS !
+   pass if 1 else 0 then GATE-PASS !
+   seen 0 VEC:RESIZE
+   subject [: GATE-SEEN ;] seen CURL:HEADER-GATE! EXPECT-OK ;
+
+
+\ A gate that throws, as a caller's reading of the block might.
+: GATE-FAULT ( ^VEC:vector<u8> CURL:http-status str -- bool )
+   GATE-SEEN drop -12345 throw ;
+
+
+\ Far past a loopback head, so only the gate can end the 503 well before it.
+3000 constant GATE-TIMEOUT-MS
+
+
+: CASE-GATE-REFUSED ( ^VEC:vector<u8> -- CURL:handle ) {: seen:^ :}
+   PATH-GATE-HELD$ GET-READY {: subject:CURL:handle :}
+   subject GATE-TIMEOUT-MS >MS CURL:TIMEOUT! EXPECT-OK
+   subject seen false GATE-ARM
+   mono-ns {: started:n :}
+   subject BODY-CAP >LEN FETCH
+   started ELAPSED-MS {: elapsed:n :}
+   s" a gate refusing a 503 whose body never comes ends PERFORM at its head"
+   T-LABEL
+   elapsed GATE-TIMEOUT-MS 2 / < TTRUE
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 503 T=
+   LAST-LEN @ 0 T=
+   UNTOUCHED? TTRUE
+   subject CURL:GATED? TTRUE
+   GATE-CALLS @ 1 T=
+   GATE-STATUS @ 503 T=
+   seen VEC:BYTES GATE-HELD$ T$=
+   s" a gated stop's headers read as an idle handle's" T-LABEL
+   subject GATE-HELD$ HEADER-EXACT
+   subject CURL:RESPONSE-STATUS 503 T=
+   subject CURL:HEADERS-ENDED? TTRUE
+   subject CURL:RETRY-AFTER 5 T=
+   subject ;
+
+
+\ On the refused case's handle, as a caller asking again after a refusal.
+: CASE-GATE-PASSED ( CURL:handle ^VEC:vector<u8> -- )
+   {: subject:CURL:handle seen:^ :}
+   subject PATH-INTERIM$ URL-FOR CURL:URL! EXPECT-OK
+   subject seen true GATE-ARM
+   subject BODY-CAP >LEN FETCH
+   s" a gate answering true leaves the reply whole and GATED? false" T-LABEL
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 200 T=
+   BODY$ JSON$ T$=
+   subject CURL:GATED? TFALSE
+   s" the gate is asked once, with the final block, past 100 and 103" T-LABEL
+   GATE-CALLS @ 1 T=
+   GATE-STATUS @ 200 T=
+   seen VEC:BYTES INTERIM-FINAL$ T$=
+   subject CURL:CLEANUP ;
+
+
+: CASE-GATE-THROWN ( ^VEC:vector<u8> -- ) {: seen:^ :}
+   PATH-GATE-HELD$ GET-READY {: subject:CURL:handle :}
+   subject GATE-TIMEOUT-MS >MS CURL:TIMEOUT! EXPECT-OK
+   0 GATE-CALLS !
+   seen 0 VEC:RESIZE
+   subject [: GATE-FAULT ;] seen CURL:HEADER-GATE! EXPECT-OK
+   s" PERFORM rethrows its gate's throw once the transfer ends" T-LABEL
+   [: subject BODY-CAP >LEN FETCH ;] -12345 TTHROWSQ
+   GATE-CALLS @ 1 T=
+   UNTOUCHED? TTRUE
+   subject CURL:CLEANUP ;
+
+
+: CASE-GATE-RESET ( ^VEC:vector<u8> -- ) {: seen:^ :}
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject seen false GATE-ARM
+   subject CURL:RESET EXPECT-OK
+   subject PATH-HELLO$ URL-FOR CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   s" RESET clears the gate" T-LABEL
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 200 T=
+   BODY$ HELLO$ T$=
+   GATE-CALLS @ 0 T=
+   subject CURL:GATED? TFALSE
+   subject CURL:CLEANUP ;
+
+
+: GATED-STARTS ( -- )
+   s" START and STREAM-START refuse a gated handle with the loop running" T-LABEL
+   [: GATE-HANDLE @ CURL:STREAM-START drop ;] CURL:E-STATE TTHROWSQ
+   [: GATE-HANDLE @ BODY-CAP >LEN BODY CURL:START drop ;] CURL:E-STATE TTHROWSQ ;
+
+
+: CASE-GATE-STREAM ( ^VEC:vector<u8> -- ) {: seen:^ :}
+   PATH-HELLO$ GET-READY {: subject:CURL:handle :}
+   subject seen true GATE-ARM
+   subject GATE-HANDLE !
+   [: GATED-STARTS ;] CURL:WITH-LOOP
+   subject CURL:CLEANUP ;
+
+
+: TEST-GATE ( -- )
+   NEW-VEC {: seen:^ :}
+   seen CASE-GATE-REFUSED seen CASE-GATE-PASSED
+   seen CASE-GATE-THROWN
+   seen CASE-GATE-RESET
+   seen CASE-GATE-STREAM
+   seen VEC:DELETE ;
+
+
 : OPT-IN ( -- )
    NET-TESTS? 0= if exit then
    TEST-HTTPS
@@ -5793,6 +5930,7 @@ public
    TEST-HEADER-REDIRECT
    TEST-HEADER-FIELD
    TEST-HEADER-INTERIM
+   TEST-GATE
    TEST-TIMEOUT
    TEST-CUT-HEAD
    TEST-HEADERS-ENDED

@@ -43,10 +43,16 @@
 \ part of its body there. The first libcurl error wins; an otherwise successful
 \ transfer whose reply was cut inside its header block is 18.
 \
+\ A handle under HEADER-GATE! asks its gate, on PERFORM's task, at the empty
+\ line ending each header block that is not 1xx: a false answer ends the
+\ transfer before any body byte, and PERFORM answers a response with the
+\ reply's status and an empty body, which GATED? tells apart. START and
+\ STREAM-START refuse a gated handle; RESET clears the gate.
+\
 \ RETRY-AFTER, CONNECTION-ID, CONNECTS, SENT, SENT-COOKIES, UPLOADED,
-\ RESPONSE-STATUS, HEADERS-ENDED?, HTTP-VERSION, RECEIVED, FIRST-BYTE-US,
-\ CAUSE$ and EFFECTIVE-URL$ read an idle handle's last transfer, a failed
-\ one included.
+\ RESPONSE-STATUS, HEADERS-ENDED?, GATED?, HTTP-VERSION, RECEIVED,
+\ FIRST-BYTE-US, CAUSE$ and EFFECTIVE-URL$ read an idle handle's last
+\ transfer, a failed one included.
 \
 \ PERFORM's callback grows the vector on the calling task. The loop task never
 \ calls a whole body's allocator, so each whole-body record holds a window: open,
@@ -277,6 +283,7 @@ INFO-SLIST 28 + constant INFO-COOKIE-LIST \ CURLINFO_COOKIELIST
 7 constant CURLE-COULDNT-CONNECT
 1000 constant NOT-PUBLIC-RC               \ past every CURLcode, which libcurl numbers up from 0
 $10000001 constant WRITE-PAUSE            \ CURL_WRITEFUNC_PAUSE
+$FFFFFFFF constant WRITE-ERROR            \ CURL_WRITEFUNC_ERROR, libcurl 7.87.0
 2 constant HEADER-OUT                     \ CURLINFO_HEADER_OUT
 
 1 constant PROTO-HTTP                     \ CURLPROTO_HTTP
@@ -598,7 +605,11 @@ CAST: >BYTES ( n -- ^u8 )
 96 constant S.COOKIES       \ the cookie pairs the last request carried
 104 constant S.SCAN         \ where the scan of the request's header lines is
 112 constant S.NOPROXY      \ NO-PROXY!'s list, none for the environment's
-120 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
+120 constant S.GATE         \ HEADER-GATE!'s quotation, 0 when none
+128 constant S.GATE-ARG     \ the ^x HEADER-GATE! gave with it
+136 constant S.GATED        \ 1 once the gate refused this transfer's reply
+144 constant S.PERFORM      \ PERFORM's record while its transfer runs, else 0
+152 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
 256 constant CAUSE-BYTES    \ CURL_ERROR_SIZE
 S.CAUSE CAUSE-BYTES + constant STATE-BYTES
 1 constant VALID-WHOLE
@@ -606,6 +617,8 @@ S.CAUSE CAUSE-BYTES + constant STATE-BYTES
 
 CAST: VEC-SLOT ( ^n -- ^^VEC:vector<u8> )
 CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
+CAST: GATE-SLOT ( ^n -- ^[ ^x http-status str -- bool ] )
+CAST: GATE-ARG-SLOT ( ^n -- ^^x )
 
 : STATE-GET ( n -- n ) {: easy:n :}
    INFO-CELL CELL-CLEAR
@@ -626,7 +639,8 @@ CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
 
 : STATE-CLEAR-RESPONSE ( n -- ) {: state:n :}
    state STATE-HEADERS@ 0 VEC:RESIZE
-   0 state STATE-VALID! ;
+   0 state STATE-VALID!
+   0 state S.GATED STATE-FIELD LE:U64! ;
 
 : FIELD-RELEASE ( n n -- ) {: state:n offset:n :}
    state offset STATE-FIELD LE:U64@ dup 0 <> if SLIST-RELEASE else drop then
@@ -646,6 +660,12 @@ CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
    S.NOPROXY STATE-FIELD CELL-VIEW TEXT-SLOT ;
 : STATE-CONNECTION@ ( n -- n ) S.CONNECTION STATE-FIELD LE:U64@ ;
 : STATE-CONNECTION! ( n n -- ) S.CONNECTION STATE-FIELD LE:U64! ;
+: GATE? ( n -- bool ) S.GATE STATE-FIELD LE:U64@ 0<> ;
+: STATE-GATED@ ( n -- bool ) S.GATED STATE-FIELD LE:U64@ 0<> ;
+
+: GATE-CLEAR ( n -- ) {: state:n :}
+   0 state S.GATE STATE-FIELD LE:U64!
+   0 state S.GATE-ARG STATE-FIELD LE:U64! ;
 
 : ERRNO-NOW ( n -- n ) {: easy:n :}
    INFO-CELL CELL-CLEAR
@@ -847,7 +867,8 @@ CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
 
 
 \ A body the limit cut short is `truncated` whatever code ends the transfer:
-\ 23 over HTTP/1.1, 56 over HTTP/2 on libcurl 8.7.1.
+\ 23 over HTTP/1.1, 56 over HTTP/2 on libcurl 8.7.1. A reply the gate refused
+\ is a response.
 : BODY-RC ( n bool -- n ) {: rc:n rejected:bool :}
    rejected if CURLE-OK else rc then ;
 
@@ -949,7 +970,8 @@ SCRATCH-VARIABLE IMPERSONATE-DONE
 
 
 \ size_t header(char *, size_t, size_t, void *state). A throw answers 0, which
-\ libcurl ends the transfer on with CURLE_WRITE_ERROR.
+\ libcurl ends the transfer on with CURLE_WRITE_ERROR. Its body, HEADER-BODY,
+\ follows the header block's scan below, which the gate needs.
 CALLBACK: HEADER-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 : SP-HT? ( u8 -- bool )
@@ -992,10 +1014,6 @@ CALLBACK: HEADER-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    [: src size count * >str state HEADER-PUT ;] catch 0= if exit then
    drop 0 ;
 
-\ HEADERS reads the capture on another task.
-: HEADER-BODY ( ^u8 n n n -- n ) {: src:^ size:n count:n state:n :}
-   [: src size count state HEADER-TAKE ;] SHARED ;
-' HEADER-BODY HEADER-WRITE-BODY !
 
 
 60 constant DEAD-SECONDS                  \ keepalive period, unacknowledged-data limit
@@ -1802,13 +1820,18 @@ CAST: LIST-SLOT ( ^n -- ^nullable<n> )
 \ the transfer, and waits in the record with its text for the owner.
 CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
+\ A callback's throw, kept with its text in the record for the owner; called
+\ first after the catch that took it.
+: FAULT-KEEP ( n ^record -- ) {: code:n r:^ :}
+   code REASON:KEEP {: why :}
+   code r RECORD-THROW !
+   r TEXT-DROP
+   why r RECORD-TEXT TEXT-SLOT ! ;
+
 : PIECE-TAKE ( ^u8 n n ^record -- n ) {: src:^ size:n count:n r:^ :}
    [: src size count * >str r PIECE-PUT ;] catch {: code:n :}
    code 0= if exit then
-   code REASON:KEEP {: why :}
-   drop code r RECORD-THROW !
-   r TEXT-DROP
-   why r RECORD-TEXT TEXT-SLOT !
+   drop code r FAULT-KEEP
    0 ;
 
 \ The window, the owner's vector, the state and the wake are the owner's too.
@@ -2792,6 +2815,7 @@ private
    TASK:SELF dup FFI:>CELL 0<> if ['] OWNER-END swap TASK:AT-EXIT else drop then
    easy START-CLAIM {: idx:n :}
    easy STATE-GET {: state:n :}
+   state GATE? if idx REC-RELEASE-LOCKED E-STATE throw then
    state STATE-BEGIN
    easy ERRNO-MARK
    idx easy mode REC-FILL
@@ -2865,9 +2889,9 @@ public
 \ transfer: no other task may touch either. Body bytes within len that pass the
 \ vector's room pause the transfer until this handle's AWAIT grows it, so a
 \ vector reserved to its count plus len before START never waits. A START with
-\ no loop running, and a second START on a handle already in flight, are
-\ E-STATE. The records grow with the transfers in flight, so no count of them
-\ is rejected.
+\ no loop running, a second START on a handle already in flight, and one on a
+\ handle under HEADER-GATE!, are E-STATE. The records grow with the transfers
+\ in flight, so no count of them is rejected.
 : START ( handle len ^VEC:vector<u8> -- status )
    {: subject:handle limit:len v:^ :}
    limit LEN>N 0 AT-LEAST
@@ -2876,6 +2900,7 @@ public
 
 \ Queues the handle for incremental receive. The loop may write each span NEXT
 \ or NEXT-ARM gives until that read is taken or the task exits, after cleanups.
+\ A gated handle is E-STATE, as for START.
 : STREAM-START ( handle -- status ) {: subject:handle :}
    subject MODE-STREAM [: STREAM-SINK ;] START-WITH ;
 
@@ -3007,9 +3032,9 @@ public
    easy STATE-GET STATE-ENDED@ ;
 
 
-\ Drops every option set since INIT, header list included, and the captured
-\ response, and sets an impersonating handle's browser options again; libcurl
-\ keeps its connections, DNS and TLS caches and cookies.
+\ Drops every option set since INIT, header list and gate included, and the
+\ captured response, and sets an impersonating handle's browser options
+\ again; libcurl keeps its connections, DNS and TLS caches and cookies.
 : RESET ( handle -- status ) {: subject:handle :}
    subject HANDLE-CELL {: easy:n :}
    easy HANDLE-BUSY? if E-STATE throw then
@@ -3019,10 +3044,40 @@ public
    state STATE-NOPROXY SLOT-DROP
    state STATE-CLEAR-HEADERS
    state STATE-CLEAR-RESPONSE
+   state GATE-CLEAR
    easy state STATE-ATTACH dup CURLE-OK <> if
       CODE>STATUS exit
    then drop
    easy DEFAULTS [: easy IMPERSONATE-APPLY ;] OK-THEN CODE>STATUS ;
+
+
+\ Sets the gate the handle's later PERFORMs ask, on PERFORM's task, at the
+\ empty line ending each header block that is not 1xx, a followed redirect's
+\ included: the ^x, CURLINFO_RESPONSE_CODE and the block, status line to empty
+\ line, valid only during the call. False ends the transfer before any body
+\ byte reaches the vector, and PERFORM answers a response with that status and
+\ len 0, its headers readable as an idle handle's; true changes nothing. What
+\ the gate throws, PERFORM rethrows once the transfer ends. RESET clears the
+\ gate; START and STREAM-START on a gated handle are E-STATE, as is this on a
+\ handle in flight. The gate reads no local (E-LOCAL-ESCAPE): the ^x carries
+\ its context. The gate must not use its handle: libcurl is inside the
+\ transfer, which RESET, CLEANUP or PERFORM on it there would corrupt.
+: HEADER-GATE! ( handle [ ^x http-status str -- bool ] ^x -- status )
+   {: subject:handle gate x:^ :}
+   subject HANDLE-CELL {: easy:n :}
+   easy HANDLE-BUSY? if E-STATE throw then
+   easy STATE-GET {: state:n :}
+   gate state S.GATE STATE-FIELD CELL-VIEW GATE-SLOT !
+   x state S.GATE-ARG STATE-FIELD CELL-VIEW GATE-ARG-SLOT !
+   CURL-STATUS:OK ;
+
+
+\ Whether the gate refused an idle handle's last reply; false after RESET.
+: GATED? ( handle -- bool )
+   {: subject:handle :}
+   subject HANDLE-CELL {: easy:n :}
+   easy HANDLE-BUSY? if E-STATE throw then
+   easy STATE-GET STATE-GATED@ ;
 
 
 \ Appends every cookie the handle's engine holds, one Netscape cookie-file
@@ -3198,6 +3253,53 @@ private
    source FINAL-BLOCK? 0= if false exit then
    source FINALS subject INFO-REDIRECTS IDLE-INFO > ;
 
+
+\ The block the capture's last empty line just ended, and whether it is one
+\ the gate is asked about: not 1xx, and not a trailer's, which ends no block.
+: GATE-BLOCK ( n -- str bool ) {: state:n :}
+   state STATE-HEADERS@ VEC:BYTES {: source:str :}
+   source FINAL-BLOCK? 0= if s" " false exit then
+   BLOCK-END-CELL LE:U64@ source STR:LEN <> if s" " false exit then
+   LEN-CELL LE:U64@ {: at:n :}
+   source STR:DATA at +  source STR:LEN at -  >str {: block:str :}
+   block  block INTERIM? 0= ;
+
+
+: GATE-CALL ( n n str -- bool ) {: easy:n state:n block:str :}
+   easy STATUS-TRY 0= if drop E-RESULT throw then {: status:n :}
+   state S.GATE-ARG STATE-FIELD CELL-VIEW GATE-ARG-SLOT @
+   status >HTTP-STATUS block
+   state S.GATE STATE-FIELD CELL-VIEW GATE-SLOT @ execute ;
+
+
+\ What libcurl hears back for a header line of k bytes the capture took: k,
+\ or, at the empty line ending a block the gate refuses, CURL_WRITEFUNC_ERROR,
+\ which ends the transfer before its body. Only PERFORM sets S.PERFORM; a
+\ gate's throw answers 0 and waits in its record, which PERFORM rethrows.
+: GATE-ANSWER ( str n -- n ) {: line:str state:n :}
+   line STR:LEN {: k:n :}
+   state S.PERFORM STATE-FIELD LE:U64@ {: perform:n :}
+   perform 0= if k exit then
+   state GATE? 0= if k exit then
+   k 0= if k exit then
+   line STR:DATA 0 HEADER-BLANK? 0= if k exit then
+   state GATE-BLOCK 0= if drop k exit then {: block:str :}
+   perform N>RECORD {: r:^ :}
+   [: r RECORD-EASY @ state block GATE-CALL ;] catch {: code:n :}
+   code 0<> if drop code r FAULT-KEEP 0 exit then
+   if k exit then
+   1 state S.GATED STATE-FIELD LE:U64!
+   WRITE-ERROR ;
+
+
+\ HEADERS reads the capture on another task; the gate runs on PERFORM's own,
+\ outside the lock.
+: HEADER-BODY ( ^u8 n n n -- n ) {: src:^ size:n count:n state:n :}
+   [: src size count state HEADER-TAKE ;] SHARED {: taken:n :}
+   taken size count * <> if taken exit then
+   src taken >str state GATE-ANSWER ;
+' HEADER-BODY HEADER-WRITE-BODY !
+
 public
 
 \ The seconds the idle handle's last header block asks in Retry-After to wait:
@@ -3305,15 +3407,18 @@ private
    {: r:^ easy:n limit:n v:^ :}
    r limit v WINDOW-INIT
    MODE-CALLER r RECORD-MODE !
+   easy r RECORD-EASY !
    easy STATE-GET {: state:n :}
-   easy r state TRANSFER {: code:n :}
+   r FFI:>CELL state S.PERFORM STATE-FIELD LE:U64!
+   [: easy r state TRANSFER ;]
+   [: 0 state S.PERFORM STATE-FIELD LE:U64! ;] finally {: code:n :}
    code easy ERRNO-SETTLE
    state code REJECTED-RC {: rc:n :}
    state ENDED-NOW
    easy DATA-CLEAR {: clear-rc:n :}
    r RECORD-THROW @ {: fault:n :}
    fault 0<> if r TEXT-TAKE fault REASON:THROW-KEPT then
-   rc r CLOSED? BODY-RC clear-rc FIRST-ERROR
+   rc r CLOSED? state STATE-GATED@ or BODY-RC clear-rc FIRST-ERROR
    state CAPTURE-RC FIRST-ERROR {: outcome:n :}
    outcome CURLE-OK <> if outcome FETCH-FAILED exit then
    easy STATUS-TRY {: status:n valid:bool :}
@@ -3324,7 +3429,7 @@ private
 public
 
 \ Runs the transfer on this task, appending at most len body bytes to the
-\ vector.
+\ vector; a gate HEADER-GATE! set may end it at the reply's header block.
 : PERFORM ( handle len ^VEC:vector<u8> -- fetch-result )
    {: subject:handle limit:len v:^ :}
    subject HANDLE-CELL {: easy:n :}
