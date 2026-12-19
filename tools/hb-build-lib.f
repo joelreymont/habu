@@ -453,6 +453,9 @@ TYPED-VARIABLE HBB-SAME-OUT bool
 
 \ Exit action in a build: names where, keeps -o as it was (not --json-errors).
 \ A rejection that ended the process has said why and chosen its status: no line.
+\ Any other end keeps the status it was ending with, so a die of the build's own
+\ checker (INTERNAL) never reads as a rejection; one ending with 0 wrote no
+\ program and exits REJECTED.
 : HBB-EXITED ( -- )
    LINKER:OPEN? 0= if exit then
    REJECTION:ENDED? if exit then
@@ -461,7 +464,9 @@ TYPED-VARIABLE HBB-SAME-OUT bool
       s"  ended the process during the build" HBB-WERR
       HBB-WERR-LF
    then
-   EXIT-STATUS:REJECTED HBB-EXIT ;
+   AT-EXIT:EXIT-CODE {: rc:n :}
+   rc 0= if EXIT-STATUS:REJECTED HBB-EXIT then
+   rc HBB-EXIT ;
 
 : HBB-BUILD-REST ( -- )
    REJECTION:SENT {: sent:n :}

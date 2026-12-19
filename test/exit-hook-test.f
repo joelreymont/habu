@@ -474,6 +474,19 @@ variable STAGED-FILES
    TREE$ STAGED-BUF STAGED-CAP FS:READ-ALL {: u:n :}
    STAGED-BUF u >str s" previous" T$= ;
 
+\ Code the build runs dies INTERNAL, as a build's copy of the checker does at a
+\ failed invariant: hb-build keeps 89, never reading it as a rejection (70).
+: CASE-BUILD-INTERNAL ( -- )
+   s" build-internal.f" s" build-internal-out" CASE-PATHS
+   0 TEXT-U !
+   S\" require src/core/exit-status.f\n" TEXT+
+   S\" s\q internal: dying\q EXIT-STATUS:INTERNAL die\n: MAIN ( -- ) ;\n" TEXT+
+   RUN-BUILD {: outu:n erru:n rc:n :}
+   s" a build that dies INTERNAL exits 89" T-LABEL
+   outu erru rc EXIT-STATUS:INTERNAL EXPECT-RC
+   erru s" internal: dying" ERR-HAS? TTRUE
+   erru s" ended the process during the build" ERR-HAS? TTRUE ;
+
 \ The entry every program gets runs MAIN as an input, so a MAIN that never
 \ returns builds, and its target exits with MAIN's code.
 : CASE-BUILD-DIE ( -- )
@@ -508,7 +521,7 @@ variable STAGED-FILES
    s" build-entry.f:2:54" ENTRY-REJECTED ;
 
 \ The source's top level dies; its newer exit action dies too, and the older one still
-\ runs, before hb-build's line.
+\ runs, before hb-build's line; hb-build exits with the action's status.
 : CASE-BUILD-EXIT ( -- )
    s" build-exit.f" s" build-exit-out" CASE-PATHS
    0 TEXT-U !
@@ -519,14 +532,14 @@ variable STAGED-FILES
    S\" ARM\ns\q x\q 3 die\n: MAIN ( -- ) ;\n" TEXT+
    RUN-BUILD {: outu:n erru:n rc:n :}
    s" a build's exit action runs before hb-build's when its source exits" T-LABEL
-   outu erru rc 70 EXPECT-RC
+   outu erru rc 5 EXPECT-RC
    erru SCRIPT$ ERR-HAS? TTRUE
    erru s" ended the process during the build" ERR-HAS? TTRUE
    outu s" bye" OUT-HAS? TTRUE
    erru s" older hb-build: " ERR-HAS? TTRUE ;
 
 \ The source's task dies during the build: its exit runs hb's vector, so the
-\ source's action runs and hb-build fails 70 with its line.
+\ source's action runs and hb-build fails with the task's status and its line.
 : CASE-BUILD-TASK ( -- )
    s" build-task.f" s" build-task-out" CASE-PATHS
    0 TEXT-U !
@@ -536,8 +549,8 @@ variable STAGED-FILES
    S\"    CHILD-TASK TASK:JOIN MATCH result ok OF drop ENDOF err OF drop ENDOF ;MATCH ;\n" TEXT+
    S\" GO\n: MAIN ( -- ) ;\n" TEXT+
    RUN-BUILD {: outu:n erru:n rc:n :}
-   s" a build whose task dies fails 70 after the source's action" T-LABEL
-   outu erru rc 70 EXPECT-RC
+   s" a build whose task dies fails with its status after the source's action" T-LABEL
+   outu erru rc 3 EXPECT-RC
    erru SCRIPT$ ERR-HAS? TTRUE
    erru s" ended the process during the build" ERR-HAS? TTRUE
    outu s" bye" OUT-HAS? TTRUE ;
@@ -862,6 +875,7 @@ variable KEPT-U
    CASE-TASK-WAIT
    CASE-FORK-OWNER
    CASE-BUILD
+   CASE-BUILD-INTERNAL
    CASE-BUILD-DIE
    CASE-BUILD-ENTRY
    CASE-BUILD-EXIT
