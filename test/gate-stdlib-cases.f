@@ -134,6 +134,10 @@ SUITE windows-x86-64-build
    test/compiler/windows-x86-64-build.f
 ;SUITE
 
+SUITE build-probe-owner
+   test/build-probe-owner.f
+;SUITE
+
 HB-TARGET-LINUX? HB-TARGET-X86-64? and [if]
 SUITE x86-64-link-run
    test/compiler/x86-64-link-run.f

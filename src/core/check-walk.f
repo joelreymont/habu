@@ -2395,7 +2395,7 @@ package CHECK
 \ flag on, through OWN-XT's word, so no record it writes is the check's.
 CAST: PROBE>N ( [ str -- n nominal ] -- n )
 CAST: >OWN-RUN ( n -- [ str n -- n nominal ] )
-: PROBE ( str [ str -- n nominal ] -- n ) {: s:str q :}
+: RUN-PROBE ( str [ str -- n nominal ] -- n ) {: s:str q :}
    MULTI-ERR?  OWN-XT @ 0<>  and if  s q PROBE>N OWN-XT @ >OWN-RUN execute exit  then
    s q execute ;
 
@@ -2405,9 +2405,6 @@ CAST: >OWN-RUN ( n -- [ str n -- n nominal ] )
    s CANDIDATE-NAME-REJECT? IF arm DISARM-TEXT 0 EXIT THEN
    [: [: s CHECK-WINDOWED ;] [: arm DISARM-TEXT ;] finally ;]
    CANDIDATE-WALK ;
-
-global
-: CHECK-CANDIDATE! ( str -- n ) ['] CHECK-CANDIDATE-TEXT! PROBE ;
 
 ;package
 package CHECKER-PREFIX
@@ -2451,10 +2448,6 @@ package CHECK
    REJECTION:QUIET@ 1 - REJECTION:QUIET!
    rc 0= IF v EXIT THEN
    rc throw ;
-
-global
-: CHECK-QUIET-CANDIDATE! ( str -- n ) ['] CHECK-QUIET-TEXT! PROBE ;
-private
 
 : DEF-RESUMES? ( n -- bool )
    EXIT-STATUS:REJECTED =  MULTI-ERR? and ;
@@ -2500,8 +2493,40 @@ EXPORT CHECKER-TAPE:DONE
    unknown 0= recording and IF s verdict DONE THEN
    verdict ;
 
+\ Runs the probe of kind k, a CHECKER-OWNER-ABI:PROBE- kind, on the text in
+\ this checker.
+: OWNED-PROBE ( str n -- n ) {: s:str k:n :}
+   k CHECKER-OWNER-ABI:PROBE-CHECK = IF s ['] CHECK-TEXT! RUN-PROBE ELSE
+   k CHECKER-OWNER-ABI:PROBE-CANDIDATE = IF s ['] CHECK-CANDIDATE-TEXT! RUN-PROBE ELSE
+   k CHECKER-OWNER-ABI:PROBE-QUIET = IF s ['] CHECK-QUIET-TEXT! RUN-PROBE ELSE
+      s" checker: a probe of no kind the checker knows" EXIT-STATUS:INTERNAL die
+   THEN THEN THEN ;
+
+EXPORT CHECKER-REG:SOURCE-OWNER-A
+
+\ The probe operation of owner record p. A build hosted by an hb whose record
+\ ends before PROBE-OFF dies here: host it with an hb built from this tree.
+: OWNER-PROBE ( ^u8 -- n ) {: p:^ :}
+   p CHECKER-OWNER-ABI:HEADER-BYTES - CELL-VIEW @ CHECKER-OWNER-ABI:MAGIC =
+   p CELL - CELL-VIEW @ CHECKER-OWNER-ABI:PROBE-OFF CELL + < 0= and
+   IF p CHECKER-OWNER-ABI:PROBE-OFF + CELL-VIEW @ ELSE 0 THEN {: op:n :}
+   op 0= IF
+      s" checker: the checker that owns the source runs no probe" EXIT-STATUS:INTERNAL die
+   THEN
+   op ;
+
+\ A probe runs in the checker that owns the source, or here with none: a build's
+\ copy of this checker runs over hb's dictionary with none of its state opened.
+CAST: >PROBE ( n -- [ str n -- n ] )
+: PROBE ( str n -- n ) {: s:str k:n :}
+   SOURCE-OWNER-A @ {: owner:^ :}
+   owner NULL-PTR = owner DECLARATIONS = or IF s k OWNED-PROBE EXIT THEN
+   s k owner OWNER-PROBE >PROBE execute ;
+
 global
-: CHECK! ( str -- n ) ['] CHECK-TEXT! PROBE ;
+: CHECK! ( str -- n ) CHECKER-OWNER-ABI:PROBE-CHECK PROBE ;
+: CHECK-CANDIDATE! ( str -- n ) CHECKER-OWNER-ABI:PROBE-CANDIDATE PROBE ;
+: CHECK-QUIET-CANDIDATE! ( str -- n ) CHECKER-OWNER-ABI:PROBE-QUIET PROBE ;
 private
 
 EXPORT CHECKER-EFFECT-AUTHORITY:SCAN
@@ -4281,6 +4306,7 @@ package CHECKER-REG
 EXPORT CHECK:CHECKER-SOURCE-DOES!
 EXPORT CHECK:CHECKER-VERIFY-TOP
 EXPORT CHECKER-RESOLVE:EACH-VISIBLE
+EXPORT CHECK:OWNED-PROBE
 ' CHECKER-RECORD-SYM? DECLARATIONS CHECKER-OWNER-ABI:VERIFY-RECORD-SYM-OFF + xt!
 ' CHECKER-CTOR-DECL-AT! DECLARATIONS CHECKER-OWNER-ABI:VERIFY-CTOR-DECL-OFF + xt!
 ' CHECKER-FIND-QUIET-SYM DECLARATIONS CHECKER-OWNER-ABI:VERIFY-FIND-SYM-OFF + xt!
@@ -4301,6 +4327,7 @@ EXPORT CHECKER-RESOLVE:EACH-VISIBLE
 ' EACH-VISIBLE DECLARATIONS CHECKER-OWNER-ABI:VERIFY-EACH-VISIBLE-OFF + xt!
 ' WITH-TICK-ORDER DECLARATIONS CHECKER-OWNER-ABI:WITH-TICK-ORDER-OFF + xt!
 ' TRUST-DECL-RECORD DECLARATIONS CHECKER-OWNER-ABI:VERIFY-DECL-OFF + xt!
+' OWNED-PROBE DECLARATIONS CHECKER-OWNER-ABI:PROBE-OFF + xt!
 ' LOAD-CUT DECLARATIONS CHECKER-OWNER-ABI:CUT-OFF + xt!
 ' LOAD-MARK DECLARATIONS CHECKER-OWNER-ABI:MARK-OFF + xt!
 ' HELD-FACTS DECLARATIONS CHECKER-OWNER-ABI:HELD-END-OFF + xt!

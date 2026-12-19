@@ -57,6 +57,11 @@ $190 constant WITH-TICK-ORDER-OFF
 \ it retained the entry, so the verifier reports only the declarations whose
 \ entries were kept.
 $198 constant VERIFY-DECL-OFF
+CHECKER-OWNER-EXT:PROBE-OFF constant PROBE-OFF \ ( str n -- n )
+\ PROBE-OFF's kinds: the probes of CHECK!, CHECK-CANDIDATE! and CHECK-QUIET-CANDIDATE!.
+0 constant PROBE-CHECK
+1 constant PROBE-CANDIDATE
+2 constant PROBE-QUIET
 -8575 constant E-COMP-BINDING
 0 constant BOUND-ORD
 1 constant BOUND-KIND
