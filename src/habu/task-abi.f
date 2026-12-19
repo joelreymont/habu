@@ -61,7 +61,8 @@ public
    dup constant PARK-OFF
    SEMAPHORE-BYTES +FIELD TCB.PARK
    \ The task's queue: its epoll descriptor in the low 32 bits and its wake
-   \ eventfd in the high 32, 0 for none. Closed when its run is released.
+   \ eventfd in the high 32, 0 for none, -1 for none with a wake owed to it
+   \ (src/lib/task.f's queue machine). Closed when its run is released.
    dup constant QUEUE-OFF
    CELL +FIELD TCB.QUEUE
    \ The QUEUE-WAKEs in flight on the queue; its close waits until none are.

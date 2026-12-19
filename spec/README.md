@@ -1260,19 +1260,24 @@ ScopeRestored.
 ## TaskQueue
 
 `TaskQueue.tla` models one task's queue and the wakes other tasks post to it
-(`src/lib/task.f` QUEUE-WAKE and QUEUE-RELEASE). The owner's run may open the
-queue and store its descriptor in the TCB's QUEUE cell, then ends. A waker, at
-any time, adds 1 to WAKERS, reads the cell, writes to the descriptor it read
-when that is not 0, and adds -1. Once the owner's thread is joined, the
-releaser reads the cell; when it is not 0 it stores 0, waits for WAKERS to read
-0 and closes the queue. Anything else in the process may open a descriptor
-number while it is free, the queue's own once it is closed. It proves that a
-waker writes only to the open queue (NoWriteToClosed), that a released run
-leaves no queue open (NoLeak), and that the release ends (ReleaseEnds). The
-owner's end, the releaser's steps and each waker that has begun are weakly
-fair. The header says why one atomic step per atomic-add, store or load is
-sound on arm64 and x86-64. The bounds are two wakers, each waking once, and two
-descriptor numbers: 1,536 distinct states.
+(`src/lib/task.f` QUEUE, CELL-WAKE, QUEUE-WAKE and QUEUE-RELEASE). The TCB's
+QUEUE cell is EMPTY, WOKEN (a wake owed and no queue yet) or MADE (the queue's
+descriptor). A waker, at any time, adds 1 to WAKERS, CASes EMPTY to WOKEN,
+writes to the descriptor when the CAS met MADE, and adds -1. The owner's run
+may open the queue and CAS the cell to MADE; when it meets WOKEN it posts one
+wake to its new queue before it waits; then it waits on its queue, a wait
+taking the queue's one pending wake, and ends. Once the owner's thread is
+joined, the releaser reads the cell: WOKEN it stores EMPTY; MADE it stores
+EMPTY, waits for WAKERS to read 0 and closes the queue. Anything else in the
+process may open a descriptor number while it is free, the queue's own once it
+is closed. It proves that a waker writes only to the open queue
+(NoWriteToClosed), that a released run leaves no queue open (NoLeak), that a
+wake posted to the run, before its queue or after, is pending whenever the
+owner can wait (WakeKept), and that the release ends (ReleaseEnds). The
+owner's store of the cell and its post, its end, the releaser's steps and each
+waker that has begun are weakly fair. The header says why one atomic step per
+atomic-add, CAS, store or load is sound on arm64 and x86-64. The bounds are two
+wakers, each waking once, and two descriptor numbers: 3,820 distinct states.
 
 Check it from the repository root:
 
@@ -1282,9 +1287,17 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/TaskQueue.cfg spec/TaskQueue.
 
 A pass ends "Model checking completed. No error has been found."
 
-One mutant, a copy of `TaskQueue.tla` whose Store goes straight to the close,
-must fail: it violates NoWriteToClosed, a waker counted before the store
-writing to the descriptor after the close.
+Five mutants, each a renamed copy of `TaskQueue.tla` with one change, must
+fail under `TaskQueue.cfg`: a Store whose `rpc' = "wait"` reads
+`rpc' = "close"` violates NoWriteToClosed, a waker counted before the store
+writing to the descriptor after the close; a WakerCas whose `cell' = Woken`
+reads `UNCHANGED cell`, the wake dropped before the queue while still owed,
+violates WakeKept; a Make whose
+`opc' = IF cell = Woken THEN "post" ELSE "running"` reads `opc' = "running"`,
+the owed wake never posted, violates WakeKept; a ReadCell whose
+`[] OTHER -> "store"` reads `[] OTHER -> "clear"`, the queue taken for WOKEN,
+violates NoLeak; a Spec without `WF_vars(Make)`, an owner that may stop
+between opening its queue and storing it, violates ReleaseEnds.
 
 ## ContextEntry
 

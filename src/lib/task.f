@@ -429,41 +429,80 @@ SCRATCH-VARIABLE MAIN-QUEUE
    tcb TASK-PARK-SEM SEM-SIGNAL ;
 
 \ ---- the task's queue --------------------------------------------------------
-\ Only its own task makes a queue and stores the cell, and only its run's
-\ release or a forked child's QUEUES-FORGET stores 0; any task reads it to
-\ post the wake, so the store comes after OS-TASK:QUEUE-OPEN has made it whole.
+\ THE QUEUE CELL IS A MACHINE (spec/TaskQueue.tla): TCB.QUEUE for a task,
+\ MAIN-QUEUE for the main thread, every move one CAS or store of the cell.
+\   EMPTY (0)    no queue and no wake owed.
+\   WOKEN (-1)   no queue, and one wake owed to the owner's next wait on it. No
+\                queue equals it: OS-TASK:QUEUE-OPEN's Linux pair of
+\                descriptors and its Windows event HANDLE are never -1.
+\   MADE (q)     the queue OS-TASK:QUEUE-OPEN made.
+\ CELL-WAKE, from any task: one CAS of EMPTY to WOKEN, answering the state it
+\   met; EMPTY becomes WOKEN, WOKEN stays, MADE is posted.
+\ QUEUE-MAKE, only by the owner: EMPTY to MADE by CAS; WOKEN to MADE, then one
+\   post to the new queue before the owner can wait on it.
+\ QUEUE-RELEASE, once the owner's thread is joined: WOKEN to EMPTY; MADE to
+\   EMPTY, then the close once no QUEUE-WAKE is counted in WAKERS.
+\ QUEUES-FORGET, in a forked child before any other thread: any to EMPTY.
+\ OWN-QUEUE answers 0, no queue, for EMPTY and WOKEN.
+\ A waker whose CAS comes after the release's read or store of EMPTY moves the
+\ cell to WOKEN. WOKEN holds nothing, so TASK:FREE and TCB-CLEAR, which keep
+\ the cell, leak and free nothing; the record's next run posts that wake at its
+\ first QUEUE, the one stale wake QUEUE's waits already allow. macOS opens no
+\ queue and wakes none: its cell stays EMPTY.
+
+-1 constant QUEUE-WOKEN
 
 : QUEUE-SELF ( -- ^n )
    TASK-SELF-N 0= if MAIN-QUEUE exit then
    TASK-SELF TCB.QUEUE ;
 
+: QUEUE-MADE? ( n -- bool )
+   dup 0<> swap QUEUE-WOKEN <> and ;
+
+\ Posts a queue the cell held; EMPTY and WOKEN have none, and answer 0.
+: QUEUE-POST ( n -- n )
+   dup QUEUE-MADE? 0= if drop 0 exit then
+   OS-TASK:QUEUE-WAKE ;
+
 HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
+\ Only the owner leaves WOKEN while it runs, so the store after a CAS that met
+\ WOKEN finds WOKEN still there.
+: QUEUE-MAKE ( ^n -- n ) {: c:^ :}
+   OS-TASK:QUEUE-OPEN {: q:n :}
+   0 q c atomic-cas QUEUE-WOKEN = if
+      q c atomic!
+      q OS-TASK:QUEUE-WAKE TASK-RC0
+   then q ;
+
+: CELL-WAKE ( ^n -- n )
+   0 QUEUE-WOKEN rot atomic-cas QUEUE-POST ;
+
 public
 
 \ The calling task's queue: on Linux its epoll descriptor, its wake eventfd
 \ registered under event data 0; on Windows its wake event. TASK:JOIN,
 \ TASK:KILL or the next activation closes it; a wait may see one stale wake.
 : QUEUE ( -- n )
-   QUEUE-SELF {: q:^ :}
-   q atomic@ dup 0= if drop OS-TASK:QUEUE-OPEN dup q atomic! then
+   QUEUE-SELF {: c:^ :}
+   c atomic@ dup QUEUE-MADE? 0= if drop c QUEUE-MAKE then
    $FFFFFFFF and ;
 
 private
 [then]
-
-: QUEUE-POST ( n -- n )
-   dup 0= if exit then
-   OS-TASK:QUEUE-WAKE ;
+HB-TARGET-LINUX? HB-TARGET-WINDOWS? or 0= [if]
+: CELL-WAKE ( ^n -- n )
+   atomic@ QUEUE-POST ;
+[then]
 
 HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if] public [then]
 
 \ Ends the named task's wait on its queue, or its next; the null TCB is the main
-\ thread. Counted in WAKERS from before its read of the cell until after its
+\ thread. Counted in WAKERS from before its CAS of the cell until after its
 \ post, so QUEUE-RELEASE closes no queue a post may still reach.
 : QUEUE-WAKE ( ^n -- ) {: tcb:^ :}
-   tcb FFI:>CELL 0= if MAIN-QUEUE atomic@ QUEUE-POST TASK-RC0 exit then
+   tcb FFI:>CELL 0= if MAIN-QUEUE CELL-WAKE TASK-RC0 exit then
    1 tcb TCB.WAKERS atomic-add drop
-   tcb TCB.QUEUE atomic@ QUEUE-POST
+   tcb TCB.QUEUE CELL-WAKE
    -1 tcb TCB.WAKERS atomic-add drop
    TASK-RC0 ;
 
@@ -471,11 +510,13 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if] private [then]
 
 HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
 \ Runs once the owner's thread is joined. atomic! then atomic@ are not
-\ reordered, so a waker counted after the read of WAKERS reads the cell's 0.
+\ reordered, so a waker counted after the read of WAKERS meets EMPTY or WOKEN,
+\ never the queue, and leaves at most WOKEN, which holds nothing to close.
 : QUEUE-RELEASE ( ^n -- ) {: tcb:^ :}
    tcb TCB.QUEUE atomic@ {: q:n :}
    q 0= if exit then
    0 tcb TCB.QUEUE atomic!
+   q QUEUE-WOKEN = if exit then
    begin tcb TCB.WAKERS atomic@ 0<> while
       OS-TASK:YIELD TASK-RC0
    repeat
@@ -1369,7 +1410,7 @@ private
 \ The posts are the only steps after the CAS: a task that ends between them is
 \ left at most one stale hint in its park, which its next run drains or its
 \ re-check absorbs, and one in its queue, which its release closes or, posted
-\ after a later run opened a queue, that run's next wait absorbs.
+\ after the release, a later run's queue keeps for its next wait to absorb.
 : HALT-REQUEST? ( ^n -- bool ) {: tcb:^ :}
    TASK-RUNNING TASK-HALT-REQ tcb TCB.STATUS atomic-cas {: st:n :}
    st TASK-RUNNING = st TASK-HALT-REQ = or ;
@@ -1891,10 +1932,11 @@ TASK-MIN-STACK constant MIN-STACK
    TASK-WAKE ;
 
 HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
-\ The calling task's queue, or 0 before it made one; opens nothing. A Linux
-\ queue on descriptor 0 answers 0 too.
+\ The calling task's queue, or 0 before it made one, a wake owed to it included;
+\ opens nothing. A Linux queue on descriptor 0 answers 0 too.
 : OWN-QUEUE ( -- n )
-   QUEUE-SELF atomic@ $FFFFFFFF and ;
+   QUEUE-SELF atomic@ dup QUEUE-MADE? 0= if drop 0 exit then
+   $FFFFFFFF and ;
 [then]
 
 \ Halts a task still running, waits for its end and gives its memory back; a task
