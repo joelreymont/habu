@@ -902,25 +902,37 @@ TASK:MIN-STACK TASK:TASK FS-TEST-RACE-TASK
       1 FS-TEST-RACE-SWAPS atomic-add drop
    repeat
    0 TASK:RETURN ;
+\ The descriptor an open answers now, taken by opening the null device, which
+\ exists on every target, and closed again.
 : FS-TEST-FREE-FD ( -- n )
-   S\" /dev/null\z" STR:DATA open-rd {: fd:n :}
+   OS-FILE:NULL-PATH STR:DATA open-rd {: fd:n :}
    fd close
    fd ;
+
+\ That no descriptor leaked since FS-TEST-FREE-FD answered before. POSIX
+\ open(2) answers the lowest free descriptor, so one left open moves the
+\ probe. On Windows a descriptor is a HANDLE (os-file/windows.f), which a
+\ close lets Windows reuse but which need not be the lowest free value, so the
+\ probe's value says nothing of a leak there: only that the probe opens a
+\ real handle holds.
+: FS-TEST-SAME-FD ( n -- ) {: before:n :}
+   FS-TEST-FREE-FD
+   HB-TARGET-WINDOWS? if 0 >= FS-TEST-TRUE else before FS-TEST= then ;
 
 : FS-TEST-WALK-THROW-CLOSES ( -- )
    FS-TEST-FREE-FD {: before:n :}
    [: FS-TEST-WALK-THROW ;] E-A-BOUNDS TTHROWSQ
-   FS-TEST-FREE-FD before FS-TEST=
+   before FS-TEST-SAME-FD
    \ A callback walks the same tree again on a context of its own: every
    \ inner walk sees all four files, and both give their descriptors back.
    FS-TEST-FREE-FD {: nested:n :}
    FS-TEST-WALK-NEST
    FS-TEST-NEST-N @ 4 4 * FS-TEST=
-   FS-TEST-FREE-FD nested FS-TEST=
+   nested FS-TEST-SAME-FD
    \ An inner callback's throw unwinds both walks, and each closes its own.
    FS-TEST-FREE-FD {: inner:n :}
    [: FS-TEST-WALK-NEST-THROW ;] E-A-BOUNDS TTHROWSQ
-   FS-TEST-FREE-FD inner FS-TEST= ;
+   inner FS-TEST-SAME-FD ;
 
 \ FS:READ-AT over a file of ten known bytes: a range inside it and a range
 \ ending at its last byte read those bytes; one byte past the end is E-FS-IO
@@ -936,7 +948,7 @@ TASK:MIN-STACK TASK:TASK FS-TEST-RACE-TASK
    FS-TEST-FREE-FD {: before:n :}
    [: FS-TEST-RANGE-PATH 7 FS-TEST-READ-BUF 4 FS:READ-AT ;] E-FS-IO TTHROWSQ
    FS:ERRNO 0 FS-TEST=
-   FS-TEST-FREE-FD before FS-TEST=
+   before FS-TEST-SAME-FD
    [: FS-TEST-RANGE-PATH 0 FS-TEST-READ-BUF -1 FS:READ-AT ;]
    E-FS-CAPACITY TTHROWSQ
    [: FS-TEST-RANGE-PATH -1 FS-TEST-READ-BUF 1 FS:READ-AT ;]
@@ -1070,7 +1082,7 @@ HB-TARGET-LINUX? 0= [if]
    FS-TEST-RACE-SWAPS atomic@ 0 > FS-TEST-TRUE
    FS-TEST-RACE-REJECTED @ 0 > FS-TEST-TRUE
    FS-TEST-RACE-BAD @ 0 FS-TEST=
-   FS-TEST-FREE-FD before FS-TEST=
+   before FS-TEST-SAME-FD
    FS-TEST-RACE-LIVE FS:REMOVE-FILE ;
 
 package FS-TEST-FIFO
@@ -1216,7 +1228,7 @@ create OWNER-STAT 256 allot
 : NO-READER ( -- )
    FS-TEST-FREE-FD {: before:n :}
    FIFO$ FD:TRY-FIFO-WRITER OPENED? FS-TEST-FALSE
-   FS-TEST-FREE-FD before FS-TEST= ;
+   before FS-TEST-SAME-FD ;
 
 : REJECTIONS ( -- )
    T-RESET
