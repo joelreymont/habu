@@ -151,15 +151,14 @@ HOT-FIRST HOT-BYTES * constant HOT-FIRST-BYTES
 : HOT-COUNT ( -- ^n ) 12 SCRATCH ;
 : HOT-SLOT ( n -- ^u8 ) HOT-COUNT @ 1- and HOT-BYTES * HOT @ swap VEC:AT ;
 \ A pinned reader may reuse a verified, immutable page until it closes.
-\ The page's own one-based id is its tag. Zero never hits.
+\ Its tag is its one-based page id: zero never hits, and VEC hands over a zeroed block.
 2048 constant READ-SLOTS
 READ-SLOTS PAGE-BYTES * constant READ-CACHE-BYTES
 : CACHED? ( -- bool ) 6 SCRATCH @ 0<> ;
 : CACHE ( -- ^^VEC:vector<u8> ) 6 SCRATCH >PAGE-VECTOR ;
 : READ-SLOT ( n -- ^u8 ) READ-SLOTS 1- and PAGE-BYTES * CACHE @ swap VEC:AT ;
 : OPEN-CACHE ( -- )
-   HEAP:ALLOCATOR READ-CACHE-BYTES [type] u8 VEC:NEW CACHE !
-   READ-SLOTS 0 ?do 0 i READ-SLOT 24 + LE:U64! loop ;
+   HEAP:ALLOCATOR READ-CACHE-BYTES [type] u8 VEC:NEW CACHE ! ;
 \ BEGIN LEAN GENERATED DISCARD
 : DISCARD ( -- )
    CACHED? if CACHE @ VEC:DELETE 0 6 SCRATCH ! then
@@ -1581,7 +1580,6 @@ private
    {: st:^ db:^ body :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: storage:^ :}
    [: storage HANDLE-BYTES PATH-CAP 4 * + >U32 VEC:RESIZE
-      HANDLE-BYTES 0 ?do 0 >U8 storage i VEC:AT c! loop
       db st SESSION-DB ! storage VEC:BYTES STR:DATA dup st SESSION-STORAGE !
       HANDLE-BYTES + st SESSION-PATHS ! st body execute ;]
    [: storage VEC:DELETE ;] finally ;
