@@ -319,15 +319,14 @@ OS-FILE-ABI:WIDE-UNITS constant WIDE-UNITS
 44 constant INFO-INDEX-HIGH
 
 \ The path rows' frame at r10. PF-FULL holds GetFullPathNameW's answer, which
-\ must not overlap its input, with room to fit PF-WIDE behind `\\?\`.
+\ must not overlap its input, in WIDE-UNITS, the most it ever answers.
 0 constant PF-HANDLE
 8 constant PF-SAVED                     \ rax across CloseHandle
 16 constant PF-TAG                      \ FILE_ATTRIBUTE_TAG_INFO
 24 constant PF-INFO                     \ BY_HANDLE_FILE_INFORMATION
 80 constant PF-WIDE                     \ the UTF-16 path; realpath's answer
-WIDE-UNITS 4 - constant FULL-UNITS
 PF-WIDE WIDE-UNITS 2 * + constant PF-FULL
-PF-FULL FULL-UNITS 2 * + 15 + -16 and constant PF-BYTES
+PF-FULL WIDE-UNITS 2 * + 15 + -16 and constant PF-BYTES
 \ Windows commits a stack one guard page at a time: a frame wider than a page
 \ is opened a page at a time, each touched.
 4096 constant STACK-PAGE
@@ -460,6 +459,7 @@ variable PATH-ERRNO-CELL
 \ `\\?\` and `UNC\` as four UTF-16 units each, read as one cell.
 $005C003F005C005C constant VERBATIM-UNITS
 $005C0043004E0055 constant UNC-UNITS
+$20 constant SPACE-UNIT                  \ a blank path's only unit
 
 \ Jumps to the label unless the unit at frame offset off is `/` or `\`.
 \ Clobbers rax.
@@ -491,31 +491,40 @@ $005C0043004E0055 constant UNC-UNITS
    no X64CODE:LBL, ;
 
 \ PF-WIDE as `\\?\` and its full path, `\\?\UNC\` for a share, which Win32 takes
-\ past MAX_PATH; a device path or one with no full path stays. Too long: fail.
+\ past MAX_PATH; a device path stays, as does an empty or blank one, which
+\ GetFullPathNameW refuses. It refuses any other path for length: its form
+\ joined to the working directory, before `.` and `..` collapse, passes
+\ WIDE-UNITS with its NUL. Given less room than WIDE-UNITS it would answer
+\ that form's size, not the full path's. Too long, or `\\?\` and the full path
+\ past WIDE-UNITS with its NUL, as OS-FILE's >VERBATIM: fail.
 : FULL-PATH, ( label -- ) {: fail:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: device:label copy:label long:label done:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: plain:label refused:label blank:label :}
    PF-WIDE done ?DEVICE,
    0 PUSH-IMM,
    RCX R10 PF-FULL MEM-OFF ASM-SINK ENC-LEA  RCX ASM-SINK ENC-PUSH
-   FULL-UNITS PUSH-IMM,
+   WIDE-UNITS PUSH-IMM,
    RCX R10 PF-WIDE MEM-OFF ASM-SINK ENC-LEA  RCX ASM-SINK ENC-PUSH
    s" GetFullPathNameW" 4 WIN-CALL,
    0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
-   RAX FULL-UNITS >IMM32 ASM-SINK ENC-CMP-RI32  C-AE long JCC,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E refused JCC,
+   RAX WIDE-UNITS >IMM32 ASM-SINK ENC-CMP-RI32  C-AE long JCC,
    R9 RAX ASM-SINK ENC-MOV-RR
    R11 R10 PF-FULL MEM-OFF ASM-SINK ENC-LEA
    PF-FULL device ?DEVICE,
    RCX VERBATIM-UNITS IMM64,
    RCX R10 PF-WIDE MEM-OFF ASM-SINK ENC-MOV-MR
    RDI R10 PF-WIDE 8 + MEM-OFF ASM-SINK ENC-LEA
-   PF-FULL copy ?SEP,  PF-FULL 2 + copy ?SEP,
+   PF-FULL plain ?SEP,  PF-FULL 2 + plain ?SEP,
    R9 WIDE-UNITS 7 - >IMM32 ASM-SINK ENC-CMP-RI32  C-A long JCC,
    RCX UNC-UNITS IMM64,
    RCX R10 PF-WIDE 8 + MEM-OFF ASM-SINK ENC-MOV-MR
    RDI R10 PF-WIDE 16 + MEM-OFF ASM-SINK ENC-LEA
    R11 4 >IMM8 ASM-SINK ENC-ADD-RI8
+   copy JMP,
+   plain X64CODE:LBL,
+   R9 WIDE-UNITS 5 - >IMM32 ASM-SINK ENC-CMP-RI32  C-A long JCC,
    copy JMP,
    device X64CODE:LBL,
    RDI R10 PF-WIDE MEM-OFF ASM-SINK ENC-LEA
@@ -525,6 +534,13 @@ $005C0043004E0055 constant UNC-UNITS
    R11 2 >IMM8 ASM-SINK ENC-ADD-RI8  RDI 2 >IMM8 ASM-SINK ENC-ADD-RI8
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE copy JCC,
    done JMP,
+   refused X64CODE:LBL,
+   R11 R10 PF-WIDE MEM-OFF ASM-SINK ENC-LEA
+   blank X64CODE:LBL,
+   RAX R11 MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
+   RAX SPACE-UNIT >IMM8 ASM-SINK ENC-CMP-RI8  C-NE long JCC,
+   R11 2 >IMM8 ASM-SINK ENC-ADD-RI8  blank JMP,
    long X64CODE:LBL,
    RAX ENAMETOOLONG negate >IMM32 ASM-SINK ENC-MOV-RI32  fail JMP,
    done X64CODE:LBL, ;

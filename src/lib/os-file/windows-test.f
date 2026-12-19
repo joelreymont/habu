@@ -12,7 +12,10 @@
 \ be written, found, read, renamed or removed; the longest full path Windows
 \ takes, under missing folders, not ENOENT, or one unit longer not
 \ ENAMETOOLONG, or not ERROR_FILENAME_EXCED_RANGE from CreateFileW behind
-\ `\\?\`; a link given in \??\ form to a folder not made a directory link;
+\ `\\?\`; a relative path whose form joined to the working directory, before
+\ its `./` pairs collapse, fills WIDE-UNITS with its NUL, not ENOENT from both
+\ the access row and OPEN-RD, or one unit longer not ENAMETOOLONG from both; a
+\ link given in \??\ form to a folder not made a directory link;
 \ a folder not renamed when its held file is closed 50 ms later, or not
 \ answering EACCES while it stays held.
 HB-TARGET-WINDOWS? ?TARGET
@@ -335,6 +338,42 @@ CODEGEN:BUFFER NEST-OTHER
    s" CreateFileW one unit more is ERROR_FILENAME_EXCED_RANGE" T-LABEL
    FAR-OPEN ERROR-FILENAME-EXCED-RANGE T= ;
 
+CODEGEN:BUFFER REL-PATH
+
+\ The working directory's UTF-16 units and the separator a relative path
+\ joined to it gains.
+: BASE-UNITS ( -- n )
+   FS:CURRENT-DIR {: cwd:str :}
+   cwd UTF16:UNITS
+   cwd STR:DATA cwd STR:LEN + 1- c@ [char] / <> if 1+ then ;
+
+\ A relative path of n UTF-16 units: `./` pairs, then a missing name.
+: REL ( n -- str ) {: n :}
+   s" habu-rel-missing" {: leaf:str :}
+   n leaf STR:LEN - {: dots :}
+   REL-PATH CODEGEN:RESET
+   dots 2 / 0 ?do s" ./" REL-PATH CODEGEN:APPEND-STRING loop
+   leaf REL-PATH CODEGEN:APPEND-STRING
+   dots 1 and 0<> if [char] x REL-PATH CODEGEN:APPEND-BYTE then
+   REL-PATH CODEGEN:CONTENTS ;
+
+\ ACCESS's F_OK, the access row alone, and OPEN-RD, OS-FILE's own resolve,
+\ both fail on the path with the errno.
+: BOTH ( str n -- ) {: path:str want :}
+   path FS:>PATHZ 0 OS-FILE:ACCESS -1 T=  FS:ERRNO want T=
+   path FS:>PATHZ OS-FILE:OPEN-RD -1 T=  FS:ERRNO want T= ;
+
+\ GetFullPathNameW takes a relative path whose form joined to the working
+\ directory, before `.` collapses, fills WIDE-UNITS with its NUL, and refuses
+\ one unit more.
+: TEST-RELATIVE ( -- )
+   OS-FILE-ABI:WIDE-UNITS 1- BASE-UNITS - {: n :}
+   s" a relative path's joined form at the limit is ENOENT from both" T-LABEL
+   n REL UTF16:UNITS n T=
+   n REL OS-FILE:ENOENT BOTH
+   s" one unit more is ENAMETOOLONG from both, not ENOENT" T-LABEL
+   n 1+ REL OS-FILE:ENAMETOOLONG BOTH ;
+
 variable BUSY-FD
 
 \ Holds the scratch folder's entry open with OS-FILE's own open, which is
@@ -371,7 +410,7 @@ variable BUSY-FD
 
 : TEST-RUN ( -- )
    TEST-MAKE TEST-PLAIN TEST-DENIED TEST-HELD TEST-OTHERS TEST-MISSING
-   TEST-NT-LINK TEST-NEST TEST-FAR TEST-BUSY TEST-HELD-BUSY ;
+   TEST-NT-LINK TEST-NEST TEST-FAR TEST-RELATIVE TEST-BUSY TEST-HELD-BUSY ;
 
 : KEEP ( n -- ) FIRST @ 0= if FIRST ! else drop then ;
 

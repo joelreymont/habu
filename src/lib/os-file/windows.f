@@ -278,14 +278,21 @@ DIR-BYTES 2 / constant DIR-UNITS
    then
    s" \\?\" DIR-BLOCK 8 + UNITS!  DIR-BLOCK 8 + n 4 + ;
 
+\ Whether the UTF-16 path at w is empty or holds only spaces.
+: BLANK? ( ^u8 -- bool ) {: w:^ :}
+   0 begin w over 2 * + LE:U16@ STR:SPACE = while 1+ repeat
+   2 * w + LE:U16@ 0= ;
+
 \ w's UTF-16 path as \\?\ and its full path in DIR-BLOCK, which Win32 takes past
-\ MAX_PATH; a device path, or one with no full path, stays at w. 0 or errno.
+\ MAX_PATH; a device path stays at w, as does an empty or blank one, which
+\ GetFullPathNameW refuses. It refuses any other path for length and gets
+\ WIDE-UNITS of room, as the access row's FULL-PATH, says. 0 or errno.
 : >VERBATIM ( ^u8 -- ^u8 n n ) {: w:^ :}
    w WIDE-LEN {: len :}
    w len DEVICE-PREFIX? if w len 0 exit then
-   w DIR-UNITS 8 - DIR-BLOCK 16 + 0 FULL-PATH {: n :}
-   n 0= if w len 0 exit then
-   n DIR-UNITS 8 - >= if w 0 ENAMETOOLONG exit then
+   w WIDE-UNITS DIR-BLOCK 16 + 0 FULL-PATH {: n :}
+   n 0= if w BLANK? if w len 0 else w 0 ENAMETOOLONG then exit then
+   n WIDE-UNITS >= if w 0 ENAMETOOLONG exit then
    n VERBATIM 0 ;
 
 \ NAME_MAX, which NTFS shares: a longer component is POSIX's ENAMETOOLONG,
