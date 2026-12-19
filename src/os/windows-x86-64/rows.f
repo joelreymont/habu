@@ -33,9 +33,9 @@ $3D constant EQUALS-BYTE
 11644473600 constant S-1601-TO-1970
 3 constant ERROR-PATH-NOT-FOUND
 109 constant ERROR-BROKEN-PIPE
-\ ReadFile counts in a DWORD; a longer request reads at most this, as Linux's
-\ read caps a request near 2^31.
-$7FFFFFFF constant READ-MOST
+\ ReadFile and WriteFile count in a DWORD; a longer request moves at most
+\ this, as Linux's read and write cap one near 2^31.
+$7FFFFFFF constant IO-MOST
 4 constant ARG-REGS                        \ rcx, rdx, r8, r9; xmm0-3
 
 \ r8 = the length of the name in the entry at rdi; an entry with no `=` past
@@ -237,36 +237,149 @@ $7FFFFFFF constant READ-MOST
    0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
    RAX PUSH, ;
 
-\ ( fd addr len -- n ) ReadFile into addr; its BOOL and count are 32 bits wide.
-\ A pipe whose writer closed fails with ERROR_BROKEN_PIPE: end of file, 0, as
-\ success with no bytes is. Any other failure is -EIO.
+\ ---- read and write -------------------------------------------------------
+\ An overlapped handle gets an OVERLAPPED with a fresh manual-reset event and
+\ is waited for: given none, ReadFile and WriteFile fail on a socket with
+\ ERROR_INVALID_PARAMETER and can report a pipe's transfer done before it is.
+\ Its offsets stay 0, which a pipe or socket ignores; an overlapped file, which
+\ has no position, is moved at byte 0. A synchronous handle gets none, which
+\ would move its file position to the offset.
+
+\ The transfer's machine-stack frame at r8: the DWORD the transfer moved, the
+\ OVERLAPPED, then NtQueryInformationFile's IO_STATUS_BLOCK and answer.
+0 constant XF-MOVED
+8 constant XF-OVL
+XF-OVL OS-FILE-ABI:OVL-BYTES + constant XF-IOSB
+XF-IOSB OS-FILE-ABI:IOSB-BYTES + constant XF-MODE
+XF-MODE 8 + constant XF-BYTES
+
+\ Pushes the address of the frame's field at offset n. Clobbers rcx.
+: FIELD-PUSH, ( n -- ) {: off:n :}
+   RCX R8 off MEM-OFF ASM-SINK ENC-LEA  RCX ASM-SINK ENC-PUSH ;
+
+\ Jumps to sync unless handle rdi is overlapped: its FileModeInformation holds
+\ neither synchronous flag. The image imports from KERNEL32 alone, so ntdll's
+\ query is found by name on each call; a failed lookup or query reads as
+\ synchronous.
+: OVERLAPPED?, ( label -- ) {: sync:label :}
+   X64CODE:LBL X64CODE:LBL {: dll:label fn:label :}
+   dll s\" n\zt\zd\zl\zl\z.\zd\zl\zl\z\z\z" X64CODE:DATA-AFTER
+   fn s\" NtQueryInformationFile\z" X64CODE:DATA-AFTER
+   RCX dll MOVABS,  RCX ASM-SINK ENC-PUSH
+   s" GetModuleHandleW" 1 WIN-CALL,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E sync JCC,
+   RCX fn MOVABS,  RCX ASM-SINK ENC-PUSH  RAX ASM-SINK ENC-PUSH
+   s" GetProcAddress" 2 WIN-CALL,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E sync JCC,
+   R10 RAX ASM-SINK ENC-MOV-RR
+   OS-FILE-ABI:FILE-MODE-INFO PUSH-IMM,  4 PUSH-IMM,
+   XF-MODE FIELD-PUSH,  XF-IOSB FIELD-PUSH,  RDI ASM-SINK ENC-PUSH
+   5 WIN-CALL-R10,
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR             \ the NTSTATUS
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE sync JCC,
+   0 >R32 R8 XF-MODE MEM-OFF ASM-SINK ENC-MOV32-RM
+   RAX OS-FILE-ABI:MODE-SYNCHRONOUS >IMM32 ASM-SINK ENC-AND-RI32  C-NE sync JCC, ;
+
+\ r9 = GetLastError's code, r10 = 0. Clobbers rax, rcx and r11.
+: XF-FAILED, ( -- )
+   s" GetLastError" 0 WIN-CALL,
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   R9 RAX ASM-SINK ENC-MOV-RR  R10 ZERO-REG, ;
+
+\ r9 = the DWORD the transfer moved, r10 = 1.
+: XF-COUNT, ( -- )
+   9 >R32 R8 XF-MOVED MEM-OFF ASM-SINK ENC-MOV32-RM
+   R10 1 IMM32, ;
+
+\ ReadFile or WriteFile, `name`, of at most IO-MOST of the rdx bytes at rsi
+\ through the handle in rax: rcx 1 and rax the bytes moved, or rcx 0 and rax
+\ GetLastError's code. Lowers rdx to IO-MOST when it is above; clobbers rdi
+\ and r8-r11.
+: XFER, ( str -- ) {: name:str :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: sync:label made:label failed:label close:label moved:label done:label :}
+   X64CODE:LBL {: sent:label :}
+   RCX IO-MOST IMM32,
+   RDX RCX ASM-SINK ENC-CMP-RR  C-A RDX RCX ASM-SINK ENC-CMOVCC
+   RDI RAX ASM-SINK ENC-MOV-RR
+   RSP XF-BYTES >IMM32 ASM-SINK ENC-SUB-RI32
+   R8 RSP ASM-SINK ENC-MOV-RR
+   sync OVERLAPPED?,
+   RCX ZERO-REG,
+   OS-FILE-ABI:OVL-BYTES 0 ?do
+      RCX R8 XF-OVL i + MEM-OFF ASM-SINK ENC-MOV-MR
+   8 +loop
+   0 PUSH-IMM,  0 PUSH-IMM,  1 PUSH-IMM,  0 PUSH-IMM,
+   s" CreateEventW" 4 WIN-CALL,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE made JCC,
+   XF-FAILED,  done JMP,
+   made X64CODE:LBL,
+   RAX R8 XF-OVL OS-FILE-ABI:OVL-EVENT + MEM-OFF ASM-SINK ENC-MOV-MR
+   XF-OVL FIELD-PUSH,  XF-MOVED FIELD-PUSH,
+   RDX ASM-SINK ENC-PUSH  RSI ASM-SINK ENC-PUSH  RDI ASM-SINK ENC-PUSH
+   name 5 WIN-CALL,
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE moved JCC,
+   s" GetLastError" 0 WIN-CALL,
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   RAX OS-FILE-ABI:ERROR-IO-PENDING >IMM32 ASM-SINK ENC-CMP-RI32  C-E moved JCC,
+   R9 RAX ASM-SINK ENC-MOV-RR  R10 ZERO-REG,  close JMP,
+   \ Done at once or pending, GetOverlappedResult answers the count and outcome.
+   moved X64CODE:LBL,
+   1 PUSH-IMM,  XF-MOVED FIELD-PUSH,  XF-OVL FIELD-PUSH,  RDI ASM-SINK ENC-PUSH
+   s" GetOverlappedResult" 4 WIN-CALL,
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E failed JCC,
+   XF-COUNT,  close JMP,
+   failed X64CODE:LBL,  XF-FAILED,
+   close X64CODE:LBL,
+   RAX R8 XF-OVL OS-FILE-ABI:OVL-EVENT + MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX ASM-SINK ENC-PUSH
+   s" CloseHandle" 1 WIN-CALL,
+   done JMP,
+   sync X64CODE:LBL,
+   RCX ZERO-REG,  RCX ASM-SINK ENC-PUSH  XF-MOVED FIELD-PUSH,
+   RDX ASM-SINK ENC-PUSH  RSI ASM-SINK ENC-PUSH  RDI ASM-SINK ENC-PUSH
+   name 5 WIN-CALL,
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE sent JCC,
+   XF-FAILED,  done JMP,
+   sent X64CODE:LBL,  XF-COUNT,
+   done X64CODE:LBL,
+   RSP XF-BYTES >IMM32 ASM-SINK ENC-ADD-RI32
+   RAX R9 ASM-SINK ENC-MOV-RR  RCX R10 ASM-SINK ENC-MOV-RR ;
+
+\ Pushes rax, or -1 when it is -errno, which goes to the errno cell; the cell
+\ takes 0 otherwise.
+: ERRNO-PUSH, ( -- )  ERRNO-CARRY, FS-SYS-PUSH ;
+
+\ ( fd addr len -- n ) A pipe whose writer closed fails with
+\ ERROR_BROKEN_PIPE: end of file, 0, as success with no bytes is. Any other
+\ failure is -EIO.
 : READ-ROW ( -- )
    X64CODE:LBL {: done:label :}
    RDX POP, RSI POP, RDI POP,
    STD-HANDLE,
-   RCX READ-MOST IMM32,
-   RDX RCX ASM-SINK ENC-CMP-RR  C-A RDX RCX ASM-SINK ENC-CMOVCC
-   RAX ASM-SINK ENC-PUSH                          \ the read cell
-   RCX RSP ASM-SINK ENC-MOV-RR
-   11 >R32 11 >R32 ASM-SINK ENC-XOR32-RR
-   R11 ASM-SINK ENC-PUSH  RCX ASM-SINK ENC-PUSH
-   RDX ASM-SINK ENC-PUSH  RSI ASM-SINK ENC-PUSH  RAX ASM-SINK ENC-PUSH
-   s" ReadFile" 5 WIN-CALL,
-   1 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
-   0 >R32 RSP MEM-AT ASM-SINK ENC-MOV32-RM
-   R11 ASM-SINK ENC-POP
+   s" ReadFile" XFER,
    RCX RCX ASM-SINK ENC-TEST-RR  C-NE done JCC,
-   s" GetLastError" 0 WIN-CALL,
-   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
    RCX ZERO-REG,
    R11 -5 >IMM32 ASM-SINK ENC-MOV-RI32           \ -EIO
    RAX ERROR-BROKEN-PIPE >IMM8 ASM-SINK ENC-CMP-RI8
    C-NE RCX R11 ASM-SINK ENC-CMOVCC
    RAX RCX ASM-SINK ENC-MOV-RR
    done X64CODE:LBL,
-   RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32
-   RCX RAX ASM-SINK ENC-CMP-RR
-   FS-SYS-PUSH ;
+   ERRNO-PUSH, ;
+
+\ ( fd addr len -- n )
+: WRITE-ROW ( -- )
+   X64CODE:LBL {: done:label :}
+   RDX POP, RSI POP, RDI POP,
+   STD-HANDLE,
+   s" WriteFile" XFER,
+   RCX RCX ASM-SINK ENC-TEST-RR  C-NE done JCC,
+   RCX RAX ASM-SINK ENC-MOV-RR  WRITE-MAP,
+   done X64CODE:LBL,
+   ERRNO-PUSH, ;
 
 \ ---- the file rows ------------------------------------------------------------
 \ A path is NUL-terminated WTF-8 made UTF-16, a descriptor a HANDLE, a failure
@@ -447,13 +560,6 @@ variable LONG-ERRNO-CELL
    end X64CODE:LBL,  X64CODE:DATA-AFTER, ;
 
 : PATH-FRAME-CLOSE, ( -- )  RSP PF-BYTES >IMM32 ASM-SINK ENC-ADD-RI32 ;
-
-\ Pushes rax, or -1 when it is -errno, which goes to the errno cell; the cell
-\ takes 0 otherwise.
-: ERRNO-PUSH, ( -- )
-   RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32
-   RCX RAX ASM-SINK ENC-CMP-RR
-   FS-SYS-PUSH ;
 
 \ Jumps to the label when the BOOL in eax is FALSE.
 : ?FALSE, ( label -- ) {: to:label :}
@@ -972,7 +1078,7 @@ public
    X64CODE:LBL WIN-ERRNO-CELL !  X64CODE:LBL PATH-ERRNO-CELL !
    X64CODE:LBL LONG-ERRNO-CELL !
    s" read" [: READ-ROW ;] FPRIM
-   s" write" [: RDX POP, RSI POP, RDI POP,  OS-WRITE, FS-SYS-PUSH ;] FPRIM
+   s" write" [: WRITE-ROW ;] FPRIM
    s" map-anon" [: MAP-ANON-ROW ;] FPRIM
    \ VirtualAlloc places a reservation at its 64 KiB allocation granularity.
    s" map-align" [: RAX 65536 IMM32,  RAX PUSH, ;] PRIM

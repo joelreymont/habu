@@ -119,9 +119,12 @@ public
       31 of s" SetThreadStackGuarantee" endof
       32 of s" SetUnhandledExceptionFilter" endof
       33 of s" TerminateProcess" endof
+      34 of s" GetModuleHandleW" endof
+      35 of s" CreateEventW" endof
+      36 of s" GetOverlappedResult" endof
       s" pe: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-34 constant IMPORTS
+37 constant IMPORTS
 
 \ The slot whose name this is; the build dies on a name the table lacks.
 : IMPORT-SLOT ( str -- n )

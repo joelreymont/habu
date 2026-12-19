@@ -1171,6 +1171,7 @@ public
 \ bytes per unit.
 PATH-CAP 3 / 1+ constant WIDE-UNITS
 32 constant OVL-BYTES                   \ OVERLAPPED
+24 constant OVL-EVENT                   \ OVERLAPPED's hEvent (minwinbase.h)
 \ A full path of WIDE-UNITS behind 8 units of room for `\\?\UNC\`.
 WIDE-UNITS 8 + 2 * constant DIR-BYTES
 64 constant MAX-WAIT                    \ MAXIMUM_WAIT_OBJECTS
@@ -1181,6 +1182,10 @@ WIDE-UNITS 8 + 2 * constant DIR-BYTES
 4 constant GOT-BYTES                    \ a DWORD
 8 constant POS-BYTES                    \ a LARGE_INTEGER
 16 constant IOSB-BYTES                  \ IO_STATUS_BLOCK
+16 constant FILE-MODE-INFO              \ FileModeInformation, a ULONG
+\ FILE_SYNCHRONOUS_IO_ALERT and FILE_SYNCHRONOUS_IO_NONALERT.
+$30 constant MODE-SYNCHRONOUS
+997 constant ERROR-IO-PENDING
 64 constant PIPE-NAME-BYTES
 0 constant CAUSE-OFF
 CAUSE-OFF 1 cells + constant ARMED-OFF

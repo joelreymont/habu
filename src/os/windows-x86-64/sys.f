@@ -20,9 +20,10 @@
 \
 \ THE WRITE MAPPING. OS-WRITE, answers as the Linux write(2) row does: rax the
 \ bytes written and CF clear, or rax -errno and CF set: -EBADF for an invalid
-\ handle, -ENOSPC for a full disk, -EPIPE for a pipe whose reader has gone and
-\ -EIO for every other failure. The boot and crash code write through it too,
-\ before the seam's rows and their whole mapping exist.
+\ handle, -ENOSPC for a full disk, -EPIPE for a pipe whose reader has gone,
+\ -EINVAL for an invalid parameter and -EIO for every other failure. The boot
+\ and crash code write through it too, before the seam's rows and their whole
+\ mapping exist.
 
 require src/os/windows/pe.f
 require src/os/fixed-layout.f
@@ -88,6 +89,15 @@ $8000 constant MEM-RELEASE
    n WIN-UNFRAME,
    n 0 > if RSP RSP n 8 * MEM-OFF ASM-SINK ENC-LEA then ;
 
+\ WIN-CALL, of the function whose address r10 holds, as GetProcAddress answers
+\ one outside KERNEL32.
+: WIN-CALL-R10, ( n -- ) {: n:n :}
+   RAX RSP ASM-SINK ENC-MOV-RR
+   n WIN-FRAME,
+   R10 ASM-SINK ENC-CALL-REG
+   n WIN-UNFRAME,
+   n 0 > if RSP RSP n 8 * MEM-OFF ASM-SINK ENC-LEA then ;
+
 \ ---- the runtime's OS calls ----------------------------------------------------
 \ rax = the handle descriptor rdi names: 0, 1 and 2 name GetStdHandle(-10 -
 \ fd); any other value is the handle itself.
@@ -107,9 +117,22 @@ $8000 constant MEM-RELEASE
    RCX code >IMM32 ASM-SINK ENC-CMP-RI32
    C-E RAX R11 ASM-SINK ENC-CMOVCC ;
 
+\ rax = -errno for the Win32 code in rcx, by THE WRITE MAPPING. Clobbers r11.
+: WRITE-MAP, ( -- )
+   RAX -5 >IMM32 ASM-SINK ENC-MOV-RI32           \ -EIO
+   6 9 WRITE-ERRNO,                              \ ERROR_INVALID_HANDLE: EBADF
+   39 28 WRITE-ERRNO,  112 28 WRITE-ERRNO,       \ ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL: ENOSPC
+   109 32 WRITE-ERRNO,  232 32 WRITE-ERRNO,      \ ERROR_BROKEN_PIPE, ERROR_NO_DATA: EPIPE
+   87 22 WRITE-ERRNO, ;                          \ ERROR_INVALID_PARAMETER: EINVAL
+
+\ Carry set when rax is a -errno, clear when it is a count. Clobbers rcx.
+: ERRNO-CARRY, ( -- )
+   RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32
+   RCX RAX ASM-SINK ENC-CMP-RR ;
+
 \ rdi the descriptor, rsi the address, rdx the length. WriteFile's BOOL, its
 \ written count and GetLastError's code are 32 bits wide, so each is read
-\ zero-extended.
+\ zero-extended. It passes no OVERLAPPED, so an overlapped socket or file fails.
 : OS-WRITE, ( -- )
    LBL {: wrote:label :}
    STD-HANDLE,
@@ -125,13 +148,9 @@ $8000 constant MEM-RELEASE
    RCX RCX ASM-SINK ENC-TEST-RR  C-NE wrote JCC,
    s" GetLastError" 0 WIN-CALL,
    1 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
-   RAX -5 >IMM32 ASM-SINK ENC-MOV-RI32           \ -EIO
-   6 9 WRITE-ERRNO,                              \ ERROR_INVALID_HANDLE: EBADF
-   39 28 WRITE-ERRNO,  112 28 WRITE-ERRNO,       \ ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL: ENOSPC
-   109 32 WRITE-ERRNO,  232 32 WRITE-ERRNO,      \ ERROR_BROKEN_PIPE, ERROR_NO_DATA: EPIPE
+   WRITE-MAP,
    wrote LBL,
-   RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32
-   RCX RAX ASM-SINK ENC-CMP-RR ;
+   ERRNO-CARRY, ;
 
 \ Ends the process with status edi. Never returns: the ud2 tells a link's reach
 \ walk that control ends there.
@@ -154,8 +173,7 @@ $8000 constant MEM-RELEASE
    R11 errno negate >IMM32 ASM-SINK ENC-MOV-RI32
    RAX RAX ASM-SINK ENC-TEST-RR
    C-E RAX R11 ASM-SINK ENC-CMOVCC
-   RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32
-   RCX RAX ASM-SINK ENC-CMP-RR ;
+   ERRNO-CARRY, ;
 
 \ Pushes n as the next WIN-CALL, argument, through rcx.
 : PUSH-IMM, ( n -- ) {: v:n :}
@@ -189,8 +207,7 @@ $8000 constant MEM-RELEASE
    RAX ZERO-REG,
    RCX RCX ASM-SINK ENC-TEST-RR
    C-E RAX R11 ASM-SINK ENC-CMOVCC
-   RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32
-   RCX RAX ASM-SINK ENC-CMP-RR ;
+   ERRNO-CARRY, ;
 
 \ rdi the block, rsi its bytes, rdx the new length; rax a fresh block with rdi's first
 \ min(rsi, rdx) bytes, zero quadwords unstored, rdi freed; carry keeps rdi: Windows cannot move private pages.
@@ -224,8 +241,7 @@ $8000 constant MEM-RELEASE
    RAX -22 >IMM32 ASM-SINK ENC-MOV-RI32           \ -EINVAL
    freed LBL,
    RSP RSP 24 MEM-OFF ASM-SINK ENC-LEA
-   RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32
-   RCX RAX ASM-SINK ENC-CMP-RR
+   ERRNO-CARRY,
    done LBL, ;
 
 ;using

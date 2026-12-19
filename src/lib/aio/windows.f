@@ -65,7 +65,6 @@ OS-FILE:EPERM constant Q-READY-NOW
 -1 constant WAIT-FAILED
 109 constant ERROR-BROKEN-PIPE
 10038 constant WSAENOTSOCK
-997 constant ERROR-IO-PENDING
 995 constant ERROR-OPERATION-ABORTED
 
 \ MAXIMUM_WAIT_OBJECTS less the wake event.
@@ -199,7 +198,7 @@ TASK:+USER ROW-CAP n
    OS-FILE-ABI:OVL-BYTES * OVLS ;
 
 : SLOT-EVENT ( n -- n )
-   SLOT-OVL OS-FILE:OVL-EVENT + LE:U64@ ;
+   SLOT-OVL OS-FILE-ABI:OVL-EVENT + LE:U64@ ;
 
 : SLOT-HOLDING ( n -- n ) {: fd:n :}
    SLOT-MAX 0 ?do i S-FD @ fd = if i unloop exit then loop -1 ;
@@ -225,7 +224,7 @@ TASK:+USER ROW-CAP n
    fd k S-FD !  id k S-ID !  0 k S-EARLY !
    fd 0 GOT 0 0 k SLOT-OVL ZERO-READ 0<> if k FD:POLLIN SETTLE 0 exit then
    FFI:ERRNO {: code:n :}
-   code ERROR-IO-PENDING = if 0 exit then
+   code OS-FILE-ABI:ERROR-IO-PENDING = if 0 exit then
    code ERROR-BROKEN-PIPE = if k FD:POLLHUP SETTLE 0 exit then
    k SLOT-FREE
    code OS-FILE:WIN>ERRNO ;

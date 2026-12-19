@@ -655,23 +655,19 @@ $7FFFFFFF constant IO-MAX
 : IOSB ( -- ^u8 ) BLOCK OS-FILE-ABI:IOSB-OFF + ;
 \ BY_HANDLE_FILE_INFORMATION, or another answer of at most its 52 bytes.
 : INFO ( -- ^u8 ) BLOCK OS-FILE-ABI:INFO-OFF + ;
-16 constant FILE-MODE-INFO              \ FileModeInformation, a ULONG
-\ FILE_SYNCHRONOUS_IO_ALERT and FILE_SYNCHRONOUS_IO_NONALERT.
-$30 constant MODE-SYNCHRONOUS
 
 public
 \ Whether the handle was opened for overlapped I/O, which a zero-byte read
 \ waits on.
 : OVERLAPPED? ( n -- bool ) {: h :}
-   h IOSB GOT 4 FILE-MODE-INFO QUERY-FILE 0=
-   GOT LE:U32@ MODE-SYNCHRONOUS and 0= and ;
+   h IOSB GOT 4 OS-FILE-ABI:FILE-MODE-INFO QUERY-FILE 0=
+   GOT LE:U32@ OS-FILE-ABI:MODE-SYNCHRONOUS and 0= and ;
 
 private
 : MOVED ( bool -- n n ) OUTCOME dup 0= if nip GOT LE:U32@ swap then ;
 
 109 constant ERROR-BROKEN-PIPE
 232 constant ERROR-NO-DATA
-997 constant ERROR-IO-PENDING
 995 constant ERROR-OPERATION-ABORTED
 5 constant ERROR-ACCESS-DENIED
 
@@ -687,24 +683,21 @@ private
 OS-FILE-ABI:OVL-BYTES constant OVL-BYTES
 
 public
-\ OVERLAPPED's hEvent (minwinbase.h).
-24 constant OVL-EVENT
-
 \ ovl zeroed with a new manual-reset event: false when Windows made none. Its
 \ offsets stay 0, which a pipe ignores.
 : OVL-OPEN ( ^u8 -- bool ) {: ovl:^ :}
    ovl OVL-BYTES ZERO
    0 1 0 0 CREATE-EVENT {: ev :}
-   ev ovl OVL-EVENT + LE:U64!
+   ev ovl OS-FILE-ABI:OVL-EVENT + LE:U64!
    ev 0<> ;
 
 private
-: OVL-EVENT@ ( ^u8 -- n ) OVL-EVENT + LE:U64@ ;
+: OVL-EVENT@ ( ^u8 -- n ) OS-FILE-ABI:OVL-EVENT + LE:U64@ ;
 
 public
 : OVL-CLOSE ( ^u8 -- ) {: ovl:^ :}
    ovl OVL-EVENT@ CLOSE-HANDLE drop
-   0 ovl OVL-EVENT + LE:U64! ;
+   0 ovl OS-FILE-ABI:OVL-EVENT + LE:U64! ;
 
 \ Cancels handle n's read on the OVERLAPPED and waits for it to end, so the
 \ OVERLAPPED is free.
@@ -734,7 +727,7 @@ private
 : TRANSFER ( n ^u8 n [ n ^u8 n -- bool ] [ bool -- n n ] -- n n )
    {: h buf:^ len start outcome :}
    IO-OVL OVL-OPEN 0= if FAILED exit then
-   h buf len start execute FFI:ERRNO ERROR-IO-PENDING = or
+   h buf len start execute FFI:ERRNO OS-FILE-ABI:ERROR-IO-PENDING = or
    if h outcome FINISH else false outcome execute then
    IO-OVL OVL-CLOSE ;
 
@@ -853,14 +846,14 @@ CAST: MAPPED>PTR ( n -- ^u8 )
    rec WRITE-ABI:ANSWER-OFF REC-FRAME LE:U64@ 0<>
    if rec REC-MOVED LE:U32@ 0 exit then
    rec WRITE-ABI:CAUSE-OFF REC-FRAME LE:U64@ {: cause :}
-   cause ERROR-IO-PENDING <> if rec cause REC-FAILED exit then
+   cause OS-FILE-ABI:ERROR-IO-PENDING <> if rec cause REC-FAILED exit then
    IN-FLIGHT rec REC-STATE !  take 0 ;
 
 \ An IDLE record's write of bytes the room estimate holds, on this thread: the
 \ bytes moved and 0, or -1 and the errno. TABLE-LOCK spans the write's end.
 : REC-INLINE ( n ^u8 ^u8 n -- n n ) {: h rec:^ data:^ len :}
    h data len rec REC-MOVED rec PTR>N WRITE-FILE 0= if
-      FFI:ERRNO ERROR-IO-PENDING <> if rec FFI:ERRNO REC-FAILED exit then
+      FFI:ERRNO OS-FILE-ABI:ERROR-IO-PENDING <> if rec FFI:ERRNO REC-FAILED exit then
       0 rec REC-ROOM !
    then
    h rec PTR>N rec REC-MOVED 1 IO-RESULT
@@ -1844,7 +1837,7 @@ $40000000 constant LOCK-AT-HIGH
 : LOCK-CALL ( n n -- bool ) {: h op :}
    op LOCK-UN and 0<> if h 0 1 0 OVL PTR>N UNLOCK-FILE
    else h op LOCK-FLAGS 0 1 0 OVL PTR>N LOCK-FILE then 0<> {: ok :}
-   ok FFI:ERRNO ERROR-IO-PENDING <> or if ok exit then
+   ok FFI:ERRNO OS-FILE-ABI:ERROR-IO-PENDING <> or if ok exit then
    h OVL PTR>N GOT 1 IO-RESULT 0<> ;
 
 \ A failed lock call's errno: EAGAIN while a handle holds the byte, 0 for an
@@ -2485,10 +2478,10 @@ CAST: >FLAG ( ^n -- ^bool )
    k SLOT-OVL {: ovl:^ :}
    0 PENDING k SLOT LE:U64!
    ovl OVL-OPEN 0= if FAILED nip exit then
-   ovl OVL-EVENT + LE:U64@ EVENTS k SLOT LE:U64!
+   ovl OS-FILE-ABI:OVL-EVENT + LE:U64@ EVENTS k SLOT LE:U64!
    k 1+ ARMED !
    h GOT 0 GOT ovl PTR>N READ-FILE 0<> {: ok :}
-   ok 0= FFI:ERRNO ERROR-IO-PENDING = and
+   ok 0= FFI:ERRNO OS-FILE-ABI:ERROR-IO-PENDING = and
    if h PENDING k SLOT LE:U64! else true SETTLED ! then
    0 ;
 
