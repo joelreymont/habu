@@ -210,6 +210,18 @@ does not yet need it, with the running hb; then build the tree with that stage:
     (cd "$TMP/stage" && TMPDIR="$TMP" hb --load tools/hb-build.f -- --engine -o "$TMP/stage-hb")
     TMPDIR="$TMP" "$TMP/stage-hb" --load tools/hb-build.f -- --engine -o "$OUT"
 
+A change to the layout of a record's units trailer or of a copy word's steps
+(the trailer's shape word, a call step's bytes) has no such revision, and
+every builder must have it first, cross-builds included: build the host hb
+from the tree twice, or with tools/chain-run-build.f, before building or
+cross-building any target engine. The running hb writes every record's
+trailer and steps into the image (src/compiler/native/publish.f
+SHAPED-TRAILER, src/habu/link-band.f PLACE-UNITS and PLACE-STEPS) and the
+tree's code in it reads them (src/compiler/native/dict.f UNIT-SHAPE,
+STEP-NEXT), so a target engine an older hb built faults with E-MEMORY-FAULT
+in CALL-ENTRY or STARTS? when it compiles a call to one of its own words: a
+windows-x86-64 hb.exe so built faults loading src/lib/os-socket.f.
+
 A build runs the code it loads on hb's main thread, so that code's task
 variables and REJECTION's, FS's and OS-FILE's blocks are hb's own, at the
 distances the build's claims give them below hb's AREA-CELL (src/lib/task.f
