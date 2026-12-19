@@ -798,7 +798,7 @@ HB-TARGET-WINDOWS? [if]
    HB-TARGET-WINDOWS? 0= if got num T= then ;
 
 \ Holds the halted task on the gate pipe until the case has put bytes on the
-\ socket that took the closed one's number.
+\ next socket, which takes the closed one's number on POSIX.
 : REUSE-CLOSE ( -- )
    HALTED-TICKET @ AIO-TEST:ARMED? HALTED-ARMED !
    XC @ TCP4:CLOSE STATUS-OK
@@ -813,7 +813,8 @@ HB-TARGET-WINDOWS? [if]
    [: REUSE-CLOSE ;] finally ;
 
 \ The halt gives the wait's record back before the cleanup closes its socket;
-\ a POLL on the socket that took the number answers only once bytes arrive.
+\ a POLL on the next socket, which takes the closed one's number on POSIX,
+\ answers only once bytes arrive, and a read of that socket answers them.
 : CASE-HALTED-REUSE ( -- )
    0 REUSE-PARKED !
    0 REUSE-CLOSED !
@@ -843,7 +844,7 @@ HB-TARGET-WINDOWS? [if]
    got 0 > TTRUE
    BUF-ALLOC {: rbuf rcap:NUM:alloc-byte-len :}
    got 0 > if
-      num rbuf BUF-N SPAN:MAKE read REUSE-N T=
+      XC @ TCP4:CONNECTION-FD FD>N rbuf BUF-N SPAN:MAKE read REUSE-N T=
       rbuf REUSE-N >str 0 PAT-CHECK TTRUE
    then
    rbuf rcap MEM:RELEASE-BYTES
