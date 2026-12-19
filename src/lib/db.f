@@ -1721,7 +1721,7 @@ private
 \ for foreground writes plus blocks for the shadow root and selector.
 : STORE-DIRECTORY ( ^session -- str ) DB-ROOT PARENT ;
 
-HB-TARGET-LINUX? 1 cells 8 = and [if]
+HB-TARGET-LINUX? [if]
 PROCESS-SYMBOLS
 FUNCTION: FSTATVFS-CALL fstatvfs ( n ^u8 -- i32 ) ;FUNCTION
 
@@ -1744,7 +1744,7 @@ FUNCTION: FSTATVFS-CALL fstatvfs ( n ^u8 -- i32 ) ;FUNCTION
    st STORE-DIRECTORY FS-LOCK:OPEN-DIR {: f:fd :}
    [: pages f SHADOW-FITS? ;] [: f FD>N OS-FILE:CLOSE ;] finally ;
 [then]
-HB-TARGET-LINUX? 1 cells 8 = and 0= [if]
+HB-TARGET-LINUX? 0= [if]
 \ No unverified platform layout: ordinary reads/writes remain supported.
 : HAS-SHADOW-SPACE? ( n ^session -- bool ) 2drop false ;
 \ END LEAN GENERATED GC SPACE
