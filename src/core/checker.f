@@ -2393,9 +2393,9 @@ SCRATCH{
 TABLE-BASE XEDGES-P   variable XEDGE-CAP   variable XEDGE-N
 }SCRATCH
 64 constant XEDGE-INIT
-64 constant XEDGE-REC        \ bytes: kind, five inputs, base terms, the next edge
+72 constant XEDGE-REC        \ bytes: kind, five inputs, base terms, the next edge, a sixth input
 1 constant XEDGE-ROWS        \ a row, base: XMASK-OF
-2 constant XEDGE-CALL        \ pre row, cells popped, keep, base, callee input: CALL-EDGE-MASK
+2 constant XEDGE-CALL        \ pre row, cells popped, keep, base, callee input, its terms: CALL-EDGE-MASK
 3 constant XEDGE-RUN-D       \ row, window terms, base, quotation run, its ROW-QUOT: that one's data mask kept
 4 constant XEDGE-RUN-R       \ the same on the return row
 5 constant XEDGE-FIXED       \ a mask
@@ -2404,7 +2404,7 @@ TABLE-BASE XEDGES-P   variable XEDGE-CAP   variable XEDGE-N
 : XEDGE-AT ( n -- ^n ) 1- XEDGE-REC * XEDGES-P @ + ;
 : XEDGE@ ( n n -- n ) {: e:n i:n :} e XEDGE-AT i cells + @ ;   \ field I, 0 the kind
 : XEDGE-NEXT ( n -- n ) 7 XEDGE@ ;
-: XEDGE-NEW ( n n n n n n n n -- n ) {: kind:n a:n b:n c:n d:n e:n k:n next:n :}
+: XEDGE-NEW ( n n n n n n n n n -- n ) {: kind:n a:n b:n c:n d:n e:n f:n k:n next:n :}
    XEDGE-N @ 1 + {: h:n :}
    h XEDGE-CAP @ > IF
       h XEDGE-CAP @ 2 * max XEDGE-INIT max {: cap:n :}
@@ -2413,7 +2413,7 @@ TABLE-BASE XEDGES-P   variable XEDGE-CAP   variable XEDGE-N
    THEN
    h XEDGE-AT {: p:^ :}
    kind p !  a p 8 + !  b p 16 + !  c p 24 + !  d p 32 + !  e p 40 + !  k p 48 + !
-   next p 56 + !
+   next p 56 + !  f p 64 + !
    h XEDGE-N !  h ;
 
 512 constant MAXATOM-INIT
@@ -3707,6 +3707,7 @@ variable CUR-HOLD1   variable CUR-HOLD2
    r 3 and  dup 0= IF r ROLE-MEET and ROLE-MEET xor or THEN
    r ROLE-NEG and ROLE-NEG xor or ;
 variable CALL-DIN   variable CALL-DOUT
+variable CALL-DIN-N   variable CALL-DOUT-N   \ each row's own terms when the call froze, -1 the whole row
 SCRATCH{
 variable CALL-ARMED   variable CALL-HIT
 }SCRATCH
@@ -7248,8 +7249,9 @@ variable CALL-WANT   variable CALL-RET
    REPEAT drop 0 ;
 
 \ The cells of row s's top k pushes: past a join that binds s's tail, the cells
-\ s held before it.
+\ s held before it. k -1 counts the whole row.
 : ROW-TOP-CELLS ( n n -- n ) {: s:n k:n :}
+   k 0< IF s ROW-CELLS EXIT THEN
    0 s
    k 0 ?do R-RES dup P>TYPE ROW-TERM-CELLS rot + swap  P>REST loop
    drop ;
@@ -8661,7 +8663,7 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
 \ A field whose mask is TO's mask on rows W and G met with FROM's, read when
 \ the mask is.
 : XMEET ( n n n n n n -- n ) {: w:n g:n to:n tf:n from:n ff:n :}
-   XEDGE-MEET w g  to tf Q-XFIELD  from ff Q-XFIELD  0 XMASK-BITS 0 XEDGE-NEW XEDGES ;
+   XEDGE-MEET w g  to tf Q-XFIELD  from ff Q-XFIELD  0 0 XMASK-BITS 0 XEDGE-NEW XEDGES ;
 
 \ The trail height where the latest call's input unify began.
 variable CALL-MARK
@@ -10025,7 +10027,7 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    qa Q>DIN qb Q>DIN  qa qa Q>XDFIELD  qb qb Q>XDFIELD  XMEET {: d:n :}
    qa Q>RIN qb Q>RIN  qa qa Q>XRFIELD  qb qb Q>XRFIELD  XMEET {: r:n :}
    q d r QX!
-   XEDGE-MEET  qa Q>DIN qb Q>DIN  qa Q>KFIELD qb Q>KFIELD  0 XMASK-BITS 0 XEDGE-NEW XEDGES
+   XEDGE-MEET  qa Q>DIN qb Q>DIN  qa Q>KFIELD qb Q>KFIELD  0 0 XMASK-BITS 0 XEDGE-NEW XEDGES
    q Q-KEPT!
    qa Q>FACTS  qb Q>FACTS CTL-THROW and  or q Q-FACTS!
    qa Q>LENT qb Q>LENT and q Q-LENT!
@@ -11503,19 +11505,19 @@ variable XE-XPD
    REPEAT drop ;
 
 \ Whether edge H's kind, inputs and base terms are these: its mask is theirs.
-: XEDGE-SAME? ( n n n n n n n n -- bool ) {: kind:n a:n b:n c:n d:n e:n k:n h:n :}
+: XEDGE-SAME? ( n n n n n n n n n -- bool ) {: kind:n a:n b:n c:n d:n e:n f:n k:n h:n :}
    h 0 XEDGE@ kind =  h 1 XEDGE@ a = and  h 2 XEDGE@ b = and  h 3 XEDGE@ c = and
-   h 4 XEDGE@ d = and  h 5 XEDGE@ e = and  h 6 XEDGE@ k = and ;
+   h 4 XEDGE@ d = and  h 5 XEDGE@ e = and  h 8 XEDGE@ f = and  h 6 XEDGE@ k = and ;
 
 \ Adds an edge to the list at V; a body's first edge starts it. The edge keeps
 \ its base's width now: the cells below it lay below the edge's stack pointer.
 \ An edge equal to the list's head is not added, as the list's mask is an AND.
-: XEDGE-PUSH ( n n n n n n ^n -- ) {: kind:n a:n b:n c:n d:n e:n v:^ :}
+: XEDGE-PUSH ( n n n n n n n ^n -- ) {: kind:n a:n b:n c:n d:n e:n f:n v:^ :}
    kind XEDGE-ROWS = IF b ELSE kind XEDGE-CALL =  kind XEDGE-RECUR =  or IF d ELSE c THEN THEN {: base:n :}
    kind XEDGE-FIXED = IF XMASK-BITS ELSE base ROW-TERMS THEN {: k:n :}
    THSET @ IF v @ ELSE 0 THEN {: next:n :}
-   next 0 <> IF  kind a b c d e k next XEDGE-SAME? IF EXIT THEN  THEN
-   kind a b c d e k next XEDGE-NEW v ! ;
+   next 0 <> IF  kind a b c d e f k next XEDGE-SAME? IF EXIT THEN  THEN
+   kind a b c d e f k next XEDGE-NEW v ! ;
 
 : ROW-SKIP ( n n -- n ) {: r:n cnt:n :}
    0 XS-I !  r
@@ -11806,7 +11808,7 @@ variable XR-AT  variable XR-N  variable XR-END  variable XR-K   \ the row compar
 : ARG-LOSE ( n -- ) {: pf:n :}
    pf ARG-LOST ARG-MARK
    pf ARG-USED ARG-MARK?  THSET @ 0 <>  and IF
-      XEDGE-FIXED  1 pf CP-ID lshift invert  0 0 0 0  THDEDGES XEDGE-PUSH
+      XEDGE-FIXED  1 pf CP-ID lshift invert  0 0 0 0 0  THDEDGES XEDGE-PUSH
    THEN ;
 
 \ Marks each input fact of loop entry row A that edge row B does not hold at
@@ -12258,7 +12260,7 @@ EXPORT CHECKER-QUOT-FRESH:REQUOT
 \ din and dout come split as SPLIT-MARKED splits them.
 : RECORDED-STEP-AS ( n n bool -- ) {: din:n dout:n exp:bool :}
    0 CALL-HIT !
-   din dout  2dup CALL-DOUT ! CALL-DIN !
+   din dout  2dup CALL-DOUT ! CALL-DIN !  -1 CALL-DIN-N !  -1 CALL-DOUT-N !
    REC-ON @ CALL-ARMED !
    exp  TRIAL-DEPTH @ 0=  CHECKER-STEP-RUN
    0 CALL-ARMED ! ;
@@ -12313,19 +12315,22 @@ EXPORT CHECKER-QUOT-FRESH:REQUOT
 
 
 \ A popped caller value pairs with `din` value by value (VALUE-CELLS); it stays
-\ intact only if `keep` holds each term of its pair.
+\ intact only if `keep` holds each term of its pair. `din` ends after its top
+\ `dterms` terms, -1 at its tail.
 SCRATCH{
 variable XM-K   variable XM-CT   variable XM-ET   \ callee term; a pair's caller and callee terms
+variable XM-DN                                   \ callee terms left, -1 unbounded
 }SCRATCH
-: CALL-EDGE-MASK ( n n n n n -- n ) {: pre:n popped:n keep:n base:n din:n :}
+: CALL-EDGE-MASK ( n n n n n n -- n ) {: pre:n popped:n keep:n base:n din:n dterms:n :}
    pre base XMASK-OF XM-ACC !
    XM-ACC @ 0= IF 0 EXIT THEN                \ not comparable, or nothing intact
-   0 XM-I !  0 XM-K !
+   0 XM-I !  0 XM-K !  dterms XM-DN !
    pre din
    BEGIN XM-I @ popped < WHILE               \ ( caller row, callee row or 0 )
       swap R-RES swap R-RES
       over VALUE-CELLS XM-CT !
-      dup TAG S-PUSH = IF dup VALUE-CELLS ELSE 0 THEN XM-ET !
+      dup TAG S-PUSH =  XM-DN @ 0<> and IF dup VALUE-CELLS ELSE 0 THEN XM-ET !
+      XM-DN @ 0 > IF XM-DN @ XM-ET @ - 0 max XM-DN ! THEN
       XM-ET @ 0 >
       XM-K @ XM-ET @ + XMASK-BITS <= and
       XM-I @ XM-CT @ + popped <= and IF      \ a whole value on both sides
@@ -12351,8 +12356,8 @@ variable XM-K   variable XM-CT   variable XM-ET   \ callee term; a pair's caller
 : THROW-EDGE-ROWS ( n n -- )    \ exceptional data row, exceptional return row
    {: xd:n xr:n :}
    WIN-SEED
-   XEDGE-ROWS xd XBASE-D 0 0 0 THDEDGES XEDGE-PUSH
-   XEDGE-ROWS xr XBASE-R 0 0 0 THREDGES XEDGE-PUSH  THROW-EDGE ;
+   XEDGE-ROWS xd XBASE-D 0 0 0 0 THDEDGES XEDGE-PUSH
+   XEDGE-ROWS xr XBASE-R 0 0 0 0 THREDGES XEDGE-PUSH  THROW-EDGE ;
 
 \ A quotation whose declared rows name a concrete linear con is an explicit
 \ linear consumer/producer: its net count change is intended, so skip
@@ -12382,7 +12387,7 @@ variable CWIN-KEPT                  \ the run cell's Q>KEPT bits, none when a ce
    \ Preserve the executed or caught quotation's argument boundaries before
    \ unification extends the rows. Final metadata resolves their widths.
    REC-ON @ IF
-      QTT @ Q>DIN CALL-DIN !  QTT @ Q>DOUT CALL-DOUT !
+      QTT @ Q>DIN CALL-DIN !  QTT @ Q>DOUT CALL-DOUT !  -1 CALL-DIN-N !  -1 CALL-DOUT-N !
       CALL-FREEZE-XT
    THEN ;
 
@@ -12589,10 +12594,10 @@ variable RK-ACC
    e 0 XEDGE@ {: kind:n :}
    kind XEDGE-ROWS = IF e 1 XEDGE@ e 2 XEDGE@ XMASK-OF EXIT THEN
    kind XEDGE-CALL = IF
-      e 1 XEDGE@ e 2 XEDGE@ e 3 XEDGE@ e 4 XEDGE@ e 5 XEDGE@ CALL-EDGE-MASK EXIT
+      e 1 XEDGE@ e 2 XEDGE@ e 3 XEDGE@ e 4 XEDGE@ e 5 XEDGE@ e 8 XEDGE@ CALL-EDGE-MASK EXIT
    THEN
    kind XEDGE-RECUR = IF
-      e 1 XEDGE@ e 2 XEDGE@ e 3 XEDGE@ RECUR-KEEP@ e 4 XEDGE@ e 5 XEDGE@ CALL-EDGE-MASK EXIT
+      e 1 XEDGE@ e 2 XEDGE@ e 3 XEDGE@ RECUR-KEEP@ e 4 XEDGE@ e 5 XEDGE@ e 8 XEDGE@ CALL-EDGE-MASK EXIT
    THEN
    kind XEDGE-RUN-D = IF
       e 1 XEDGE@ e 2 XEDGE@  e 1 XEDGE@ e 2 XEDGE@ e 4 XEDGE@ e 5 XEDGE@ RUN-KEEP
@@ -24527,12 +24532,14 @@ variable BWIN-N   variable BWIN-CAP   variable UWIN-VALID
    REC-IX @ 1 + REC-IX ! ;
 
 16 constant CWIN-INIT
-$7FFFFFFFFFFFFFFF 4 cells / constant CWIN-SITE-MAX
 0 constant CW-ORD                    \ the token ordinal the site stands on
 1 constant CW-IN                     \ the kind's first answer
 2 constant CW-OUT                    \ and its second
 3 constant CW-KIND
-4 constant CW-SITE-CELLS                    \ cells one recorded site occupies
+4 constant CW-IN-TERMS               \ CW-CALL-RAW's: CW-IN's own terms, -1 the whole row
+5 constant CW-OUT-TERMS              \ and CW-OUT's
+6 constant CW-SITE-CELLS                    \ cells one recorded site occupies
+$7FFFFFFFFFFFFFFF CW-SITE-CELLS cells / constant CWIN-SITE-MAX
 -4 constant CW-MATCH-CELLS           \ instantiated bundle width, pads, or construction growth
 -3 constant CW-MATCH-PAYLOAD         \ instantiated payload cells and value boundaries
 -5 constant CW-INIT-WIDTH            \ initialized record width and byte extent
@@ -24563,7 +24570,7 @@ variable CWIN-LAST   variable CWIN-LAST-I
 : CWIN-RESET ( -- )
    0 CWIN-N !  0 CWIN-LAST !
    0 CALL-HIT !  0 CALL-ARMED !
-   0 CALL-DIN !  0 CALL-DOUT !  0 QTT !
+   0 CALL-DIN !  0 CALL-DOUT !  -1 CALL-DIN-N !  -1 CALL-DOUT-N !  0 QTT !
    0 COPIES-TO  0 RUNC-N !
    0 CWIN-DTERMS !  0 CWIN-RTERMS !
    0 CWIN-DOUT-TERMS !  0 CWIN-ROUT-TERMS ! ;
@@ -24576,14 +24583,14 @@ variable CWIN-LAST   variable CWIN-LAST-I
    CWIN-P CWIN-CAP @ CW-SITE-CELLS * cells cap CW-SITE-CELLS * cells REG-GROW1
    cap CWIN-CAP ! ;
 
-: CWIN-ADD ( n n n n -- ) {: ord:n in:n out:n kind:n :}
+: CWIN-ADD-TERMS ( n n n n n n -- ) {: ord:n in:n out:n kind:n in-t:n out-t:n :}
    CWIN-ENSURE
    CWIN-N @ {: i:n :}
-   ord  i CW-ORD CWIN-AT !
-   in   i CW-IN CWIN-AT !
-   out  i CW-OUT CWIN-AT !
-   kind i CW-KIND CWIN-AT !
+   i CW-ORD CWIN-AT {: site:^ :}
+   ord site !  in site CW-IN cells + !  out site CW-OUT cells + !  kind site CW-KIND cells + !
+   in-t site CW-IN-TERMS cells + !  out-t site CW-OUT-TERMS cells + !
    i 1 + CWIN-N !  0 CWIN-LAST ! ;
+: CWIN-ADD ( n n n n -- ) -1 -1 CWIN-ADD-TERMS ;
 
 \ ---- the finalized call facts, read back by name-independent dispatch --------
 \ These read the sites through the same CWIN-STATE the writer used: a second
@@ -24718,7 +24725,7 @@ CALL-FREEZE-INSTALL
 : CWIN-COMMIT ( -- )
    CALL-HIT @ IF
       0 CALL-HIT !
-      REC-IX @ CALL-DIN @ CALL-DOUT @ CW-CALL-RAW CWIN-ADD
+      REC-IX @ CALL-DIN @ CALL-DOUT @ CW-CALL-RAW CALL-DIN-N @ CALL-DOUT-N @ CWIN-ADD-TERMS
    THEN ;
 
 : CALL-ROW-GLUE ( n -- n ) {: row:n :}
@@ -24759,17 +24766,16 @@ TABLE-BASE PADQ-P     variable PADQ-CAP   variable PADQ-N
 : CALL-FINALIZE ( -- )
    REC-ON @ 0= IF EXIT THEN
    CWIN-N @ 0 ?do
-      i CW-KIND CWIN-AT @ CW-CALL-RAW = IF
-         i CW-IN CWIN-AT @ {: din:n :}
-         i CW-OUT CWIN-AT @ {: dout:n :}
-         din ROW-CELLS i CW-IN CWIN-AT !
-         dout ROW-CELLS i CW-OUT CWIN-AT !
-         CW-CALL i CW-KIND CWIN-AT !
+      i CW-ORD CWIN-AT {: site:^ :}
+      site CW-KIND cells + @ CW-CALL-RAW = IF
+         site CW-IN cells + @  site CW-IN-TERMS cells + @  ROW-TOP-CELLS  site CW-IN cells + !
+         site CW-OUT cells + @  site CW-OUT-TERMS cells + @  ROW-TOP-CELLS  site CW-OUT cells + !
+         CW-CALL site CW-KIND cells + !
       THEN
-      i CW-KIND CWIN-AT @ CW-PAD-PEND = IF
-         i CW-IN CWIN-AT @ PADQ-AT 3 cells + @ {: pads:n :}
-         pads 0 > IF pads ELSE CELLS-NONE THEN i CW-IN CWIN-AT !
-         CW-MATCH-CELLS i CW-KIND CWIN-AT !
+      site CW-KIND cells + @ CW-PAD-PEND = IF
+         site CW-IN cells + @ PADQ-AT 3 cells + @ {: pads:n :}
+         pads 0 > IF pads ELSE CELLS-NONE THEN site CW-IN cells + !
+         CW-MATCH-CELLS site CW-KIND cells + !
       THEN
    loop ;
 
@@ -26842,36 +26848,40 @@ variable CURSYM
 : THROW-CUR? ( -- bool )
    CTL-FLAGS-CUR CTL-THROW and 0 <> ;
 
-\ The throw edge of kind KIND of a call of input row DIN keeping the inputs
-\ masks DK and RK name; the return row pairs nothing (`| U -- U` only). Once a
-\ cut happened nothing replaces DCUR between EFF-APPLY's counts and these.
-: CALL-THROW-KEPT ( n n n n -- ) {: kind:n din:n dk:n rk:n :}
+\ The throw edge of kind KIND of a call of input row DIN, ending after its top
+\ DTERMS terms (-1 at its tail), keeping the inputs masks DK and RK name; the
+\ return row pairs nothing (`| U -- U` only). Once a cut happened nothing
+\ replaces DCUR between EFF-APPLY's counts and these.
+: CALL-THROW-KEPT ( n n n n n -- ) {: kind:n din:n dterms:n dk:n rk:n :}
    CALL-WIN-STEP drop {: popped:n :}
-   kind XE-XPD @ popped dk XBASE-D din THDEDGES XEDGE-PUSH
-   kind XE-PR @  XE-PR @ RCUR @ ROW-MEET 2drop nip  rk XBASE-R 0 THREDGES XEDGE-PUSH
+   kind XE-XPD @ popped dk XBASE-D din dterms THDEDGES XEDGE-PUSH
+   kind XE-PR @  XE-PR @ RCUR @ ROW-MEET 2drop nip  rk XBASE-R 0 0 THREDGES XEDGE-PUSH
    THROW-EDGE ;
 
 \ A symbol with no entry answers 0 0: every input overwritten.
 : CALL-THROW-EDGE ( -- )
-   XEDGE-CALL CALL-DIN @  CURSYM @ CTL-MASKS-SYM  CALL-THROW-KEPT ;
+   XEDGE-CALL CALL-DIN @ CALL-DIN-N @  CURSYM @ CTL-MASKS-SYM  CALL-THROW-KEPT ;
 
 \ ---- the inputs a word returns -------------------------------------------
 \ Node AT from the top of ROW, where DECL, the declared row the step applied,
-\ has its node AT; 0 when a value above it spans other cells in the two.
-: ROW-NODE-AT ( n n n -- n ) {: row:n decl:n at:n :}
+\ ending after its top TERMS terms (-1 at its tail), has its node AT; 0 when a
+\ value above it spans other cells in the two.
+: ROW-NODE-AT ( n n n n -- n ) {: row:n decl:n terms:n at:n :}
    row R-RES {: r:n :}  decl R-RES {: d:n :}
-   r TAG S-PUSH <>  d TAG S-PUSH <> or IF 0 EXIT THEN
+   r TAG S-PUSH <>  d TAG S-PUSH <> or  terms 0= or IF 0 EXIT THEN
    r VALUE-CELLS {: w:n :}
    d VALUE-CELLS w <> IF 0 EXIT THEN
    at w < IF row at ROW-SKIP R-RES EXIT THEN
    r VALUE-REST 0= IF drop 0 EXIT THEN
    d VALUE-REST 0= IF 2drop 0 EXIT THEN
-   at w - RECURSE ;
+   terms 0< IF -1 at w - RECURSE EXIT THEN
+   terms w < IF 2drop 0 EXIT THEN
+   terms w - at w - RECURSE ;
 
 \ The NORET PASS places of the exit row DCUR against the declared rows.
 : PASS-FACT ( -- n )
    0  PASS-OUTS 0 ?do
-      DCUR @ SGOUT @ i ROW-NODE-AT {: node:n :}
+      DCUR @ SGOUT @ -1 i ROW-NODE-AT {: node:n :}
       node 0= IF leave THEN
       node P>PROOF ARG-NOW {: now:n :}
       now 0 <> IF
@@ -26889,8 +26899,8 @@ variable CURSYM
    PASS-OUTS made min 0 ?do
       pass i PASS-INPUT {: j:n :}
       j 0 <> IF
-         XE-PD @ CALL-DIN @ j 1 - ROW-NODE-AT {: in:n :}
-         DCUR @ CALL-DOUT @ i ROW-NODE-AT {: out:n :}
+         XE-PD @ CALL-DIN @ CALL-DIN-N @ j 1 - ROW-NODE-AT {: in:n :}
+         DCUR @ CALL-DOUT @ CALL-DOUT-N @ i ROW-NODE-AT {: out:n :}
          in 0 <>  out 0 <> and IF
             in P>PROOF  dup CP-QUOT? 0= IF ARG-NOW THEN {: now:n :}
             now 0 <> IF now out P-PROOF! THEN
@@ -29246,7 +29256,7 @@ variable XG-N   variable XG-TN   variable XG-ROW
    ELSE
       base XG-PUSH-ALL  base XP-DATA-SEQ$ XG-REPLAY
    THEN THEN
-   CALL-DOUT !  CALL-DIN !
+   CALL-DOUT !  CALL-DIN !  -1 CALL-DIN-N !  -1 CALL-DOUT-N !
    CALL-FREEZE ;
 
 : XPORT-APPLY ( -- )
@@ -30663,7 +30673,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    OK @ 0 <> IF
       pd pr CALL-OPEN
       pd od popped made CALL-COUNTS!
-      XEDGE-RECUR din 0 1 CALL-THROW-KEPT
+      XEDGE-RECUR din -1 0 1 CALL-THROW-KEPT
    THEN
    scopes regions din dout rin rout SCOPE-INTRO-FENCE-XT
    h LIN-EFF-PASS ;
@@ -31168,8 +31178,8 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
      RCUR @ CWIN-RTERMS @ ROW-TOP-LOST or QUOT-LOSS !
      own Q>XHAS IF
         dopen IF DCUR @ own QTT @ ins ROW-THROW-CUT ELSE DCUR @ THEN {: xrow:n :}
-        XEDGE-RUN-D xrow CWIN-DTERMS @ XBASE-D QTT @ own THDEDGES XEDGE-PUSH
-        XEDGE-RUN-R RCUR @ CWIN-RTERMS @ XBASE-R QTT @ own THREDGES XEDGE-PUSH  THROW-EDGE
+        XEDGE-RUN-D xrow CWIN-DTERMS @ XBASE-D QTT @ own 0 THDEDGES XEDGE-PUSH
+        XEDGE-RUN-R RCUR @ CWIN-RTERMS @ XBASE-R QTT @ own 0 THREDGES XEDGE-PUSH  THROW-EDGE
      THEN
      noret IF
         TOKEN-DEAD!
@@ -31355,10 +31365,10 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
      \ One over two tails states them too: its throw gives back the depth it
      \ found, only the success arm reads the row beneath its status, and the
      \ failure arm only throws or dies, so no depth is evened.
-     reshape 0=  REC-ON @ and IF CALL-DIN @ CALL-DOUT ! THEN
+     reshape 0=  REC-ON @ and IF CALL-DIN @ CALL-DOUT !  CALL-DIN-N @ CALL-DOUT-N ! THEN
      \ One that reshapes it counts both rows above their one tail, after the step.
      reshape  REC-ON @ and IF
-        QTT @ Q>DIN CALL-DIN !  QTT @ Q>DOUT CALL-DOUT !
+        QTT @ Q>DIN CALL-DIN !  QTT @ Q>DOUT CALL-DOUT !  -1 CALL-DIN-N !  -1 CALL-DOUT-N !
         CALL-FREEZE-XT
      THEN
      noret IF
@@ -32188,11 +32198,11 @@ variable QTMP
      BROW @ BROW @ PAY CF-TOP CF.TM @ QUOT-TAIL-FREE?
      t ISROW IF  t BROW @ RBROW @ TAIL-NAMED? 0= and  THEN {: sealed:bool :}
      sealed noret or IF 0
-     ELSE XEDGE-FIXED  XMASK-ALL k XMASK-LOW  0 0 0 0  XMASK-BITS 0 XEDGE-NEW THEN {: below:n :}
+     ELSE XEDGE-FIXED  XMASK-ALL k XMASK-LOW  0 0 0 0 0  XMASK-BITS 0 XEDGE-NEW THEN {: below:n :}
      noret IF XMASK-ALL XMASK
-     ELSE XEDGE-ROWS DCUR @ BROW @ 0 0 0  k  below XEDGE-NEW XEDGES THEN {: kept:n :}
+     ELSE XEDGE-ROWS DCUR @ BROW @ 0 0 0 0  k  below XEDGE-NEW XEDGES THEN {: kept:n :}
      sealed  THDEDGES @ 0=  or IF THDEDGES @
-     ELSE XEDGE-FIXED  XMASK-ALL k XMASK-LOW  0 0 0 0  XMASK-BITS THDEDGES @ XEDGE-NEW THEN {: thrown:n :}
+     ELSE XEDGE-FIXED  XMASK-ALL k XMASK-LOW  0 0 0 0 0  XMASK-BITS THDEDGES @ XEDGE-NEW THEN {: thrown:n :}
      DCUR @ ROW-LIT-PROOF DCUR !  RCUR @ ROW-NO-PROOF RCUR !
      BROW @  DCUR @  RBROW @  RCUR @  MK-QUOT QTMP !
      kept QTMP @ Q-KEPT!
