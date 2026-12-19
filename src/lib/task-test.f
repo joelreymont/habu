@@ -2520,19 +2520,6 @@ variable BIND-PAIR-FAIL               \ the code that ended the peer's burst
 : BIND-PAIR-TRY ( -- n )
    [: TASK:SELF-CONTEXT BIND-SLOT TASK:CONTEXT-BIND ;] catch ;
 
-\ The main task's rejected bind holds the entry BUSY only until it reads the
-\ peer's binding, and an unbind meeting it is rejected E-TASK-STATE, so the
-\ peer yields and tries again.
-: BIND-PAIR-UNBIND ( -- )
-   begin
-      [: BIND-SLOT TASK:CONTEXT-UNBIND ;] catch
-      dup E-TASK-STATE =
-   while
-      drop TASK:PAUSE
-   repeat
-   {: rc:n :}
-   rc 0<> if rc throw then ;
-
 \ The answer is stored before OVER is read and the slot freed only after it, so
 \ a peer bind that won before the main task's still holds the slot.
 : BIND-PAIR-STEP ( n -- bool ) {: posts:n :}
@@ -2540,7 +2527,7 @@ variable BIND-PAIR-FAIL               \ the code that ended the peer's burst
    rc BIND-PAIR-RC atomic!
    posts BIND-PAIR-POSTS atomic!
    BIND-PAIR-OVER atomic@ 0<> if true exit then
-   rc 0= if BIND-PAIR-UNBIND then
+   rc 0= if BIND-SLOT TASK:CONTEXT-UNBIND then
    false ;
 
 : BIND-PAIR-BURST-RUN ( -- )
@@ -2617,6 +2604,70 @@ variable BIND-PAIR-FAIL               \ the code that ended the peer's burst
    BIND-PAIR-PEER-WON @ - BIND-PAIR-MAIN-WON @ - 0 T=
    s" each binder won rounds alone" T-LABEL
    BIND-PAIR-PEER-WON @ 0 <> BIND-PAIR-MAIN-WON @ 0 <> and TTRUE
+   s" the race leaves no task live" T-LABEL
+   NO-TASK-LIVE? TTRUE ;
+
+\ A bind holds the entry BUSY while it reads the binding it then rejects, and
+\ CONTEXT-UNBIND waits that out, so the task whose binding it is unbinds it
+\ without fail. Two tasks bind the slot to their own region and unbind it after
+\ each bind that won, unpinned, so on several CPUs one's bind and the other's
+\ unbind meet on the entry. spec/ContextEntry.tla models the entry.
+TASK:MIN-STACK TASK:TASK BIND-UNBIND-PEER
+
+TASK-TEST-ALIGN8
+variable BIND-UNBIND-READY            \ 1 once the peer runs
+variable BIND-UNBIND-START            \ 1 once both may try
+variable BIND-UNBIND-FAIL             \ the first code that ended the tries
+
+100000 constant BIND-UNBIND-TRIES
+
+: BIND-UNBIND-KEEP ( n -- ) {: rc:n :}
+   0 rc BIND-UNBIND-FAIL atomic-cas drop ;
+
+\ A bind rejected E-TASK-STATE lost to the other task; one that won is unbound
+\ at once. Any other code, an unbind's rejection first, is kept. True when the
+\ bind won.
+: BIND-UNBIND-TRY ( -- bool )
+   [: TASK:SELF-CONTEXT BIND-SLOT TASK:CONTEXT-BIND ;] catch {: rc:n :}
+   rc E-TASK-STATE = if false exit then
+   rc 0<> if rc BIND-UNBIND-KEEP false exit then
+   [: BIND-SLOT TASK:CONTEXT-UNBIND ;] catch {: urc:n :}
+   urc 0<> if urc BIND-UNBIND-KEEP then
+   true ;
+
+\ Tries until BIND-UNBIND-TRIES are made or either task kept a code; answers
+\ the binds that won.
+: BIND-UNBIND-RUN ( -- n )
+   0 BIND-UNBIND-TRIES 0 ?do
+      BIND-UNBIND-FAIL atomic@ 0<> if leave then
+      BIND-UNBIND-TRY if 1+ then
+   loop ;
+
+: BIND-UNBIND-PEER-BODY ( -- )
+   1 BIND-UNBIND-READY atomic!
+   begin BIND-UNBIND-START atomic@ 0= while TASK:PAUSE repeat
+   BIND-UNBIND-RUN TASK:RETURN ;
+
+: TASK-TEST-BIND-UNBIND ( -- )
+   0 BIND-UNBIND-READY atomic!
+   0 BIND-UNBIND-START atomic!
+   0 BIND-UNBIND-FAIL atomic!
+   ['] BIND-UNBIND-PEER-BODY BIND-UNBIND-PEER TASK:ACTIVATE
+   [: BIND-UNBIND-READY atomic@ 0<> ;] TEST-WAIT:POLL
+   1 BIND-UNBIND-START atomic!
+   BIND-UNBIND-RUN {: mine:n :}
+   BIND-UNBIND-PEER TASK:JOIN JOIN-UNWRAP {: theirs:n threw:n :}
+   \ Clears a binding main's rejected unbind left; the peer's ended with it.
+   BIND-SLOT TASK:CONTEXT-UNBIND
+   s" the peer's tries end without a throw (its code)" T-LABEL
+   threw 0<> if theirs else 0 then 0 T=
+   SB-RESET
+   s" no unbind of a won binding is rejected; first code kept: "
+   SB-APPEND BIND-UNBIND-FAIL atomic@ FMT:SB-INT
+   SB$ T-LABEL
+   BIND-UNBIND-FAIL atomic@ 0 T=
+   s" each task won binds" T-LABEL
+   mine 0<> theirs 0<> and TTRUE
    s" the race leaves no task live" T-LABEL
    NO-TASK-LIVE? TTRUE ;
 
@@ -3149,6 +3200,7 @@ HB-TARGET-LINUX? 0= [if]
    TASK-TEST-WAKE-RACE
    TASK-TEST-HALT-RACE
    TASK-TEST-BIND-PAIR
+   TASK-TEST-BIND-UNBIND
    TASK-TEST-NEW-LIVE
    TASK-TEST-NEW-RACE
    TASK-TEST-NEW-LOOP

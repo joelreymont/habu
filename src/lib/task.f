@@ -1462,15 +1462,53 @@ public
    ctx k ENTRY-NAME!
    0 k ENTRY-AT ENTRY-OWNER atomic! ;
 
+\ Unbinds slot n: it names no context and is idle when the word returns.
+\ Unbinding an unbound idle slot is a no-op; a slot with a thread inside is
+\ rejected. A slot that another bind, unbind or task end is moving is waited
+\ for, never rejected: that mover holds it only for steps that call, wait on
+\ and throw nothing, and the unbind then decides on the state it leaves.
+\
+\ The slot's owner cell (CB-BINDING-OWNER) is a machine. Its states are IDLE
+\ (0), BUSY (CB-BINDING-BUSY, a mover reads or moves the entry), CALLER n
+\ (4*n + CB-BINDING-CALLER, a caller binding with n threads inside) and
+\ INSIDE t (thread t entered by the region the entry names).
+\ spec/ContextEntry.tla models bind and unbind between IDLE and BUSY. Its
+\ inputs and transitions:
+\ - bind (CONTEXT-BIND): IDLE -> BUSY -> IDLE, naming the context when the
+\   entry names none and rejected when it names another; every other state
+\   rejects it, unchanged.
+\ - caller bind (CONTEXT-BIND of CALLER-CONTEXT): CALLER n stays; IDLE -> BUSY
+\   -> CALLER 0 when the entry names no region, else -> IDLE and rejected; BUSY
+\   waits; INSIDE t rejects it.
+\ - unbind: IDLE -> BUSY -> IDLE and CALLER 0 -> BUSY -> IDLE, naming no
+\   region; BUSY waits, then decides on the state it finds; CALLER n with n > 0
+\   and INSIDE t reject it, unchanged.
+\ - task end (ENTRY-END), for an entry naming the ending task's region: IDLE ->
+\   BUSY -> IDLE, naming no region; BUSY waits; INSIDE t by that region ends
+\   the process.
+\ - a caller entering or leaving (the engine's thunk): IDLE -> INSIDE t and
+\   back, CALLER n -> CALLER n+1 and back; INSIDE t entered again by t stays;
+\   BUSY waits; another thread meeting INSIDE dies.
+\ Only a mover's own CAS takes BUSY, and every mover hands it back before it
+\ returns or throws, so each BUSY a waiter meets ends, and its CAS wins once
+\ it lands between two holds (strong fairness in spec/ContextEntry.tla).
 : CONTEXT-UNBIND ( n -- ) {: k:n :}
    k SLOT-CHECK
-   0 CB-BINDING-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas {: seen:n :}
-   seen CB-BINDING-CALLER = if
-      CB-BINDING-CALLER CB-BINDING-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas
-      CB-BINDING-CALLER <> if E-TASK-STATE throw then
-   else
-      seen 0 <> if E-TASK-STATE throw then
-   then
+   \ The CAS expects the state last seen, 0 at first and after a wait, so a
+   \ lost one answers the state the next turn decides on.
+   0
+   begin {: from:n :}
+      from CB-BINDING-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas {: seen:n :}
+      seen from <>
+   while
+      seen CB-BINDING-BUSY = if
+         OS-TASK:YIELD TASK-RC0
+         0
+      else
+         seen 0 <> seen CB-BINDING-CALLER <> and if E-TASK-STATE throw then
+         seen
+      then
+   repeat
    0 k ENTRY-NAME!
    0 k ENTRY-AT ENTRY-OWNER atomic! ;
 

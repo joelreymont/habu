@@ -3,7 +3,7 @@
 This directory holds TLA+ specs of Habu's state machines. Each spec is checked
 through a `.cfg` in this directory before a change to the code it models lands.
 They are plain TLA+ with standard modules only, checked by TLC from TLA+
-tools 1.7.4.
+tools 1.8.0.
 
 ## Httpc
 
@@ -1285,6 +1285,59 @@ A pass ends "Model checking completed. No error has been found."
 One mutant, a copy of `TaskQueue.tla` whose Store goes straight to the close,
 must fail: it violates NoWriteToClosed, a waker counted before the store
 writing to the descriptor after the close.
+
+## ContextEntry
+
+`ContextEntry.tla` models one callback slot's entry and the tasks that bind and
+unbind it (`src/lib/task.f` CONTEXT-BIND and CONTEXT-UNBIND): the owner cell,
+IDLE or BUSY, and the region the entry names, so the entry is FREE, BOUND or
+BUSY. Each task binds the slot to its own region, may bind it again while its
+binding stands, and unbinds it only after a bind of its own won. A bind CASes
+the owner IDLE -> BUSY, else is rejected with nothing moved; holding BUSY it
+reads the region, names its own when there is none, and hands the entry back,
+winning unless the entry named another region. An unbind CASes IDLE -> BUSY,
+yields and CASes again while it meets BUSY, and holding BUSY names no region and
+hands the entry back. It proves that a mover reads and stores the entry only
+while BUSY is its own (OneMover); that a won binding names its task's region
+until that task unbinds it (BindingKept); and that an unbind that started
+unbinds the entry and returns, no other mover's BUSY rejecting it (UnbindEnds).
+A bind or unbind under way is weakly fair; the unbind's CAS is strongly fair, an
+assumption: another task's binds can keep taking BUSY, but each hands it back,
+so the entry keeps coming back IDLE, and the unbind is assumed to CAS during one
+of those IDLE spells in the end. Left out: a caller binding, whose bind takes
+BUSY only from IDLE and hands a bound entry back rejected as a losing bind does,
+and which an unbind takes from CALLER 0 by the same loop; a thread inside the
+slot, which rejects an unbind by design; a task's end, which takes BUSY by the
+same CAS; the yield, which moves nothing; an unbind by a task whose binding it
+is not; and binds of the main region by several tasks, which all win one
+binding. The bound is two tasks, the owner and one other mover, the fewest in
+which an unbind meets another's BUSY: one mover holds BUSY at a time, and a bind
+that meets it moves nothing, so a third task reaches no other state of the
+entry: 25 distinct states.
+
+Check it from the repository root:
+
+```sh
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ContextEntry.cfg spec/ContextEntry.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Three mutants, each a cfg, must fail on its one property:
+`ContextEntry-reject.cfg` (OnBusy "reject"), an unbind that meets BUSY rejected
+E-TASK-STATE as the code was before it waited, violates UnbindEnds when a bind
+reads the entry while its owner unbinds; `ContextEntry-take.cfg` (OnBusy
+"take"), an unbind that meets BUSY and goes on as though its CAS had taken it,
+stores and hands back an entry another mover holds, and violates OneMover;
+`ContextEntry-early.cfg` (BindOrder "read"), a bind that reads the region before
+its CAS and decides on that read, names its region over a binding another task
+won after the read, and violates BindingKept:
+
+```sh
+for m in reject take early; do
+  tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ContextEntry-$m.cfg spec/ContextEntry.tla
+done
+```
 
 ## WebSession
 
