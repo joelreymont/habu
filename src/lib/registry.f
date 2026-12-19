@@ -2,8 +2,10 @@
 \ A string value reads as .NET's RegistryKey.GetValue reads one by default,
 \ REG_EXPAND_SZ expanded by ExpandEnvironmentStringsW, which stops at the
 \ first NUL. Names and texts are WTF-8, so any UTF-16 name converts
-\ unchanged. A Win32 failure other than a missing key or value throws
-\ E-REGISTRY, its REASON text naming the call and the error's number.
+\ unchanged. A missing key or value reads as absent, and so does a value of
+\ a key deleted after it opened; any other Win32 failure, enumerating a
+\ deleted key's subkeys included, throws E-REGISTRY, its REASON text naming
+\ the call and the error's number.
 \ STORAGE CLASS. CALLER-OWNED: the module keeps no state; a key OPEN answers
 \ is the caller's to CLOSE.
 HB-TARGET-WINDOWS? ?TARGET
@@ -66,6 +68,7 @@ LIBRARY kernel32.dll
 FUNCTION: EXPAND ExpandEnvironmentStringsW ( ^u8 ^u8 n -- u32 ) READ-ONLY ;FUNCTION
 
 2 constant ERROR-FILE-NOT-FOUND
+1018 constant ERROR-KEY-DELETED
 234 constant ERROR-MORE-DATA
 259 constant ERROR-NO-MORE-ITEMS
 $20019 constant KEY-READ
@@ -153,7 +156,8 @@ private
 public
 
 \ Lends each subkey's name to the quotation for its run, in RegEnumKeyExW's
-\ order.
+\ order. A key deleted after it opened throws E-REGISTRY, as .NET's
+\ GetSubKeyNames does.
 : EACH-SUBKEY ( key [ &str -- ] -- )
    {: k:key q :}
    LIST-BYTES MEM:BYTES-ALLOC-LEN [: drop k q EACH-IN ;] MEM:WITH-BYTES ;
@@ -181,10 +185,12 @@ private
    repeat
    dup 0= if data buf SIZE-AT + LE:U32@ VEC:RESIZE-N then ;
 
-\ Whether FETCH's status left a string value in data.
+\ Whether FETCH's status left a string value in data; false for a missing
+\ value and for a key deleted after it opened, as .NET's GetValue answers.
 : STRING? ( ^u8 n -- bool )
    {: buf:^ err:n :}
    err ERROR-FILE-NOT-FOUND = if false exit then
+   err ERROR-KEY-DELETED = if false exit then
    err ERROR-MORE-DATA = if false exit then
    err s" RegQueryValueExW" CHECKED
    buf TYPE-AT + LE:U32@ STRING-TYPE? ;
@@ -243,7 +249,7 @@ public
 
 \ The value the text names, an empty text naming the key's default value, in
 \ the arena, and true when it is REG_SZ or REG_EXPAND_SZ; false when it is
-\ missing or of another type.
+\ missing or of another type, or the key was deleted after it opened.
 : TEXT ( ^ARENA:arena key str -- str bool )
    {: a:^ k:key name:str :}
    HEAP:ALLOCATOR VALUE-BYTES [type] u8 VEC:NEW-N {: data:^ :}
