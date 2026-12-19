@@ -199,6 +199,16 @@ re-delivered SIGSEGV stops at the same pc and sp, where `bt`, or x30 and the
 frame-record chain from x29 (`[x29]` the next record, `[x29+8]` its return
 address), shows the callers.
 
+A hung test's core comes from SIGABRT, which a test process neither catches
+nor ignores. A run started with `&` from a script inherits SIGINT and SIGQUIT
+ignored from the non-interactive shell, and so does every test child it
+starts: `grep -E 'Sig(Ign|Cgt)' /proc/PID/status` shows `SigIgn` 0x1006
+there (SIGINT, SIGQUIT and the SIGPIPE Habu ignores), against 0x1000 for a
+run started in the foreground, so SIGQUIT leaves such a child running. Where
+`cat /proc/sys/kernel/yama/ptrace_scope` prints 1, as on spark and neubau,
+only an ancestor may trace a process: `gdb -p PID` on a running test
+child prints `ptrace: Operation not permitted.`, so take its core instead.
+
 ## Forth disassembler (preferred over external disassemblers)
 
 Use the in-process dumps to inspect generated code before falling back to

@@ -67,6 +67,10 @@ public
 package HTTP
 : HTTP-TEST:TAKEN ( -- n )
    ACCEPTED-COUNT atomic@ ;
+\ Connection tasks started since START.
+: HTTP-TEST:STARTED ( -- n ) STARTED-COUNT atomic@ ;
+\ The bytes a connection's start maps for its record's region.
+: HTTP-TEST:SPAN-BYTES ( -- n ) SPAN-BYTES ;
 : HTTP-TEST:LISTEN-FD ( -- fd ) LISTENER@ TCP4:LISTENER-FD ;
 : HTTP-TEST:ACCEPTING? ( -- bool ) ACCEPTING @ 0<> ;
 : HTTP-TEST:STOP-GRACE! ( n -- ) STOP-GRACE-MS ! ;
@@ -1149,13 +1153,17 @@ variable CAPPED-TAKEN
    conn TCP4:CLOSE DROP-TCP-STATUS ;
 
 
+: RAW-READY? ( TCP4:connection -- TCP4:connection bool )
+   dup TCP4:READABLE?
+   MATCH TCP4:ready-result
+      ready OF true ENDOF
+      idle OF false ENDOF
+      failed OF drop true ENDOF
+   ;MATCH ;
+
+
 : RAW-AWAIT ( TCP4:connection -- )
-   [: dup TCP4:READABLE?
-      MATCH TCP4:ready-result
-         ready OF true ENDOF
-         idle OF false ENDOF
-         failed OF drop true ENDOF
-      ;MATCH ;] TEST-WAIT:POLL
+   [: RAW-READY? ;] TEST-WAIT:POLL
    drop ;
 
 
@@ -4944,9 +4952,6 @@ HB-TARGET-LINUX? [if]
 variable SAVED-AS                 \ the soft limit the case restores
 $1000 constant STATUS-CAP
 STATUS-CAP SPAN-BUFFER: STATUS-BUF
-\ Room for a log line, under the 1 MiB stack a connection's task takes
-\ (http.f TASK-STACK).
-$80000 constant AS-HEADROOM
 
 : AS-SOFT! ( n -- )
    OS-LIMIT:ADDRESS-SPACE OS-LIMIT:GET nip
@@ -4966,13 +4971,38 @@ $80000 constant AS-HEADROOM
    ;MATCH OS-MEMORY:PAGE-SIZE * ;
 
 
-\ Under the limit a peer's connection gets no room: the listener closes it.
+\ The limit's room past what is mapped: a byte under the region every start
+\ maps afresh. The kernel counts whole pages, so the region never fits, whatever
+\ pools hold the start's record, stacks and thread.
+: AS-HEADROOM ( -- n ) HTTP-TEST:SPAN-BYTES 1- ;
+
+
+\ The peer is closed, or its connection started; START zeroed the count.
+: SETTLED? ( TCP4:connection -- TCP4:connection bool )
+   HTTP-TEST:STARTED 0<> if true else RAW-READY? then ;
+
+
+: STARTED-UNDER ( n -- ) {: limit:n :}
+   T-NEXT
+   T-FAIL
+   s" assert: a connection started under a limit of " type limit FMT:.INT
+   s"  bytes, mapped " type MAPPED-BYTES FMT:.INT cr ;
+
+
+\ Under the limit a peer's connection cannot start: the listener closes it. A
+\ start that went through fails the case at once.
 : LIMITED-PEER ( -- )
    MAPPED-BYTES {: mapped:n :}
    mapped 0 > TTRUE
-   mapped AS-HEADROOM + AS-LIMIT!
+   mapped AS-HEADROOM + {: limit:n :}
+   limit AS-LIMIT!
    RAW-OPEN {: peer:TCP4:connection :}
-   peer CLOSED-WITHIN? TTRUE
+   peer [: SETTLED? ;] TEST-WAIT:POLL drop
+   HTTP-TEST:STARTED 0= if
+      peer CLOSED-WITHIN? TTRUE
+   else
+      limit STARTED-UNDER
+   then
    peer TCP4:CLOSE DROP-TCP-STATUS ;
 
 
@@ -4989,6 +5019,7 @@ $80000 constant AS-HEADROOM
 
 : STARVED-CONNECTION-CASE ( -- )
    s" a connection the server has no room for is closed and logged" T-LABEL
+   T-LABEL.
    ERR-PATH-MAKE
    ERR-PATH$ STDERR:CAPTURE
    [: STARVED-LISTENER ;] [: STDERR:;CAPTURE ;] finally
