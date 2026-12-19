@@ -296,14 +296,14 @@ TASK:MIN-STACK TASK:TASK WRITER-TASK
 
 \ AWAIT-PARKED returns once the park task is blocked in its wait, given
 \ PARK-BASE as read before the task started.
-HB-TARGET-LINUX? [if]
+HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
 : PARK-BASE ( -- n )
-   TEST-WAIT:EPOLL-BLOCKED ;
+   TEST-WAIT:WAIT-BLOCKED ;
 
 : AWAIT-PARKED ( n -- )
-   1+ PARK-TASK TEST-WAIT:FOR-EPOLL ;
+   1+ PARK-TASK TEST-WAIT:FOR-WAIT-BLOCKED ;
 [then]
-HB-TARGET-LINUX? 0= [if]
+HB-TARGET-LINUX? HB-TARGET-WINDOWS? or 0= [if]
 \ No reader of the call a thread is blocked in: a sleep stands in for it.
 : PARK-BASE ( -- n )
    0 ;

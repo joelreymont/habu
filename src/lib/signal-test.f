@@ -422,9 +422,9 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
 \ WAITER-BLOCKED returns once the waiter is blocked in its wait, given
 \ WAITER-BASE as read before it started.
 HB-TARGET-LINUX? [if]
-: WAITER-BASE ( -- n ) TEST-WAIT:EPOLL-BLOCKED ;
+: WAITER-BASE ( -- n ) TEST-WAIT:WAIT-BLOCKED ;
 
-: WAITER-BLOCKED ( n -- ) 1+ WAITER TEST-WAIT:FOR-EPOLL ;
+: WAITER-BLOCKED ( n -- ) 1+ WAITER TEST-WAIT:FOR-WAIT-BLOCKED ;
 [then]
 HB-TARGET-LINUX? 0= [if]
 \ No reader of the call a thread is blocked in: the raise may come first.
@@ -478,7 +478,7 @@ HB-TARGET-LINUX? [if]
 : RACERS-IN? ( n -- n bool ) {: base:n :}
    base
    RACER-A TASK:DONE?  RACER-B TASK:DONE?  or
-   TEST-WAIT:EPOLL-BLOCKED base 2 + >=  or ;
+   TEST-WAIT:WAIT-BLOCKED base 2 + >=  or ;
 
 : RACERS-BLOCKED ( n -- ) ['] RACERS-IN? TEST-WAIT:POLL drop ;
 [then]

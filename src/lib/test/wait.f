@@ -2,8 +2,9 @@
 \ test's WAIT line. EXPIRED names a library call's own timeout no case expects:
 \ it throws E-PROC-TIMEOUT, so the test ends as a timeout and not as a FAIL.
 \
-\ STORAGE CLASS. PROCESS-WIDE: the path and text buffers EPOLL-BLOCKED and
-\ the MAIN- words share and EPOLL-BLOCKED's count, so one task at a time reads.
+\ STORAGE CLASS. PROCESS-WIDE: the buffers WAIT-BLOCKED and the MAIN- words
+\ share (Linux's path and text, Windows's thread entry and query answers), and
+\ their count, call number and start address, so one task at a time reads.
 
 require src/lib/error.f
 require src/lib/task.f
@@ -12,6 +13,11 @@ require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/fs-list.f
 require src/lib/string-option.f
+[then]
+HB-TARGET-WINDOWS? [if]
+require src/core/exit-status.f
+require src/lib/ffi-abi.f
+require src/lib/le.f
 [then]
 
 package TEST-WAIT
@@ -109,28 +115,166 @@ variable BLOCKED-N
 
 public
 
-\ How many of the process's threads are blocked in epoll_wait(3).
-: EPOLL-BLOCKED ( -- n )
+\ How many of the process's threads are blocked in epoll_wait(3), AIO's host
+\ wait on Linux.
+: WAIT-BLOCKED ( -- n )
    0 BLOCKED-N !
    s" /proc/self/task" [: TID-SEEN ;] FS-LIST:EACH
    BLOCKED-N @ ;
+[then]
 
+HB-TARGET-WINDOWS? [if]
 private
 
-: EPOLL-REACHED? ( n ^n -- n ^n bool )
+LIBRARY KERNEL32.dll
+FUNCTION: TOOLHELP-SNAPSHOT CreateToolhelp32Snapshot ( u32 u32 -- n )
+;FUNCTION
+FUNCTION: FIRST-THREAD Thread32First ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: NEXT-THREAD Thread32Next ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: OPEN-THREAD OpenThread ( u32 i32 u32 -- n ) ;FUNCTION
+FUNCTION: CLOSE-HANDLE CloseHandle ( n -- i32 ) ;FUNCTION
+FUNCTION: PROCESS-ID GetCurrentProcessId ( -- u32 ) ;FUNCTION
+FUNCTION: THREAD-ID GetCurrentThreadId ( -- u32 ) ;FUNCTION
+FUNCTION: MODULE-HANDLE GetModuleHandleA ( ^u8 -- n ) ;FUNCTION
+\ With 0, the program's own image: its base address.
+FUNCTION: IMAGE-BASE GetModuleHandleW ( n -- ^u8 ) ;FUNCTION
+FUNCTION: PROC-ADDRESS GetProcAddress ( n ^u8 -- ^u8 ) ;FUNCTION
+LIBRARY ntdll.dll
+\ The thread, the class, the buffer, its size and where the size written
+\ lands; an NTSTATUS.
+FUNCTION: QUERY-THREAD NtQueryInformationThread ( n n ^u8 n ^u8 -- i32 )
+;FUNCTION
+
+4 constant SNAP-THREAD                  \ TH32CS_SNAPTHREAD
+28 constant ENTRY-BYTES                 \ THREADENTRY32
+8 constant ENTRY-ID-AT                  \ th32ThreadID
+12 constant ENTRY-OWNER-AT              \ th32OwnerProcessID
+\ THREAD_GET_CONTEXT, which ThreadLastSystemCall needs (THREAD_QUERY_INFORMATION
+\ alone is STATUS_ACCESS_DENIED), and THREAD_QUERY_INFORMATION.
+$48 constant THREAD-ACCESS
+87 constant ERROR-INVALID-PARAMETER
+9 constant START-CLASS                  \ ThreadQuerySetWin32StartAddress
+21 constant LAST-SYSCALL                \ ThreadLastSystemCall
+24 constant SYSCALL-INFO-BYTES          \ THREAD_LAST_SYSCALL_INFORMATION
+8 constant SYSCALL-NR-AT                \ its SystemCallNumber, a USHORT
+$C0000001 constant STATUS-UNSUCCESSFUL
+$B8D18B4C constant STUB-HEAD            \ mov r10, rcx; mov eax, imm32
+$3C constant PE-AT                      \ e_lfanew
+$28 constant ENTRY-RVA-AT               \ AddressOfEntryPoint, from "PE\0\0"
+ENTRY-BYTES BUFFER: ENTRY
+SYSCALL-INFO-BYTES BUFFER: SYSCALL-INFO
+8 BUFFER: START-INFO
+8 BUFFER: INFO-LEN
+variable BLOCKED-N
+variable WANT-NR
+variable MAIN-START
+
+: FAILED ( str -- ) EXIT-STATUS:SYSTEM die ;
+
+\ The kernel's number for the named ntdll call, its name zero-terminated: the
+\ imm32 its x86-64 stub loads into eax, which changes between Windows builds.
+: STUB-NR ( str -- n ) {: name:str :}
+   s\" ntdll.dll\z" STR:DATA MODULE-HANDLE name STR:DATA PROC-ADDRESS {: stub:^ :}
+   stub NULL-PTR - 0= if s" wait: ntdll lacks a system call" FAILED then
+   stub LE:U32@ STUB-HEAD <> if s" wait: not a system call stub" FAILED then
+   stub 4 + LE:U32@ ;
+
+\ The number of the last system call of a thread in a kernel wait, -1 for one
+\ not waiting, which ThreadLastSystemCall answers STATUS_UNSUCCESSFUL.
+: THREAD-CALL ( n -- n ) {: h:n :}
+   h LAST-SYSCALL SYSCALL-INFO SYSCALL-INFO-BYTES INFO-LEN QUERY-THREAD
+   $FFFFFFFF and {: status:n :}
+   status 0= if SYSCALL-INFO SYSCALL-NR-AT + LE:U16@ exit then
+   status STATUS-UNSUCCESSFUL = if -1 exit then
+   s" wait: NtQueryInformationThread failed" FAILED ;
+
+\ The address the thread started at: the image's entry point for the main
+\ thread, which the kernel starts there.
+: START-ADDRESS ( n -- n ) {: h:n :}
+   h START-CLASS START-INFO 8 INFO-LEN QUERY-THREAD 0<> if
+      s" wait: NtQueryInformationThread failed" FAILED
+   then
+   START-INFO LE:U64@ ;
+
+\ The program's entry point, from its image's PE header.
+: IMAGE-ENTRY ( -- n )
+   0 IMAGE-BASE {: base:^ :}
+   base PE-AT + LE:U32@ {: pe:n :}
+   base NULL-PTR - base pe + ENTRY-RVA-AT + LE:U32@ + ;
+
+\ Runs the quotation on the entry's thread when it is this process's, but not
+\ on the caller: ThreadLastSystemCall answers it STATUS_INVALID_PARAMETER.
+: OWN-EACH ( [ n -- ] -- ) {: q :}
+   ENTRY ENTRY-OWNER-AT + LE:U32@ PROCESS-ID <> if exit then
+   ENTRY ENTRY-ID-AT + LE:U32@ >U32 {: id:u32 :}
+   id THREAD-ID = if exit then
+   THREAD-ACCESS 0 id OPEN-THREAD {: h:n :}
+   h 0= if
+      \ OpenThread answers ERROR_INVALID_PARAMETER for a thread since ended.
+      FFI:ERRNO ERROR-INVALID-PARAMETER = if exit then
+      s" wait: OpenThread failed" FAILED
+   then
+   h q execute
+   h CLOSE-HANDLE drop ;
+
+\ The snapshot lists every thread on the host with its process's id.
+: THREADS-EACH ( [ n -- ] -- ) {: q :}
+   SNAP-THREAD 0 TOOLHELP-SNAPSHOT {: snap:n :}
+   snap -1 = if s" wait: CreateToolhelp32Snapshot failed" FAILED then
+   ENTRY-BYTES ENTRY LE:U32!
+   snap ENTRY FIRST-THREAD
+   begin 0<> while q OWN-EACH snap ENTRY NEXT-THREAD repeat
+   snap CLOSE-HANDLE drop ;
+
+\ Counts the thread when it waits in the call WANT-NR names.
+: COUNT-IN ( n -- )
+   THREAD-CALL WANT-NR @ = if 1 BLOCKED-N +! then ;
+
+\ Counts the thread when it is the main thread, which started at MAIN-START,
+\ and waits in the call WANT-NR names.
+: COUNT-MAIN-IN ( n -- ) {: h:n :}
+   h START-ADDRESS MAIN-START @ <> if exit then
+   h COUNT-IN ;
+
+public
+
+\ How many of the process's threads the kernel reports waiting in
+\ NtWaitForMultipleObjects, AIO's host wait on Windows.
+: WAIT-BLOCKED ( -- n )
+   s\" NtWaitForMultipleObjects\z" STUB-NR WANT-NR !
+   0 BLOCKED-N !
+   ['] COUNT-IN THREADS-EACH
+   BLOCKED-N @ ;
+
+\ Whether the main thread waits in WaitForSingleObject, where a TASK:WAIT,
+\ a timed park or a join parks it.
+: MAIN-PARKED? ( -- bool )
+   s\" NtWaitForSingleObject\z" STUB-NR WANT-NR !
+   IMAGE-ENTRY MAIN-START !
+   0 BLOCKED-N !
+   ['] COUNT-MAIN-IN THREADS-EACH
+   BLOCKED-N @ 0<> ;
+[then]
+
+HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
+private
+
+: WAIT-REACHED? ( n ^n -- n ^n bool )
    {: want:n tcb:^ :}
    want tcb
    tcb TASK:DONE?
-   EPOLL-BLOCKED want < 0= if drop true exit then
+   WAIT-BLOCKED want < 0= if drop true exit then
    tcb ENDED-THROW false ;
 
 public
 
-\ Waits until at least n threads, one the task's, are blocked in epoll_wait(3).
-\ DONE? is read first: a task that ends throws its code here, or E-TASK-NO-RESULT.
-: FOR-EPOLL ( n ^n -- )
-   ['] EPOLL-REACHED? POLL 2drop ;
+\ Waits until WAIT-BLOCKED reaches n, one of them the task's. DONE? is read
+\ first: a task that ends throws its code here, or E-TASK-NO-RESULT.
+: FOR-WAIT-BLOCKED ( n ^n -- )
+   ['] WAIT-REACHED? POLL 2drop ;
+[then]
 
+HB-TARGET-LINUX? [if]
 private
 
 \ How a syscall file starts for a thread blocked in futex(2).
@@ -163,12 +307,12 @@ public
 
 \ Returns, in a task, once the main thread is parked in its wait; a wake posted
 \ sooner stays pending, so the park still takes it.
-HB-TARGET-LINUX? [if]
+HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
 public
 : MAIN-PARKS ( -- )
    [: MAIN-PARKED? ;] POLL ;
 [then]
-HB-TARGET-LINUX? 0= [if]
+HB-TARGET-LINUX? HB-TARGET-WINDOWS? or 0= [if]
 private
 \ No reader of the call a thread is blocked in: a sleep stands in for it.
 800 constant WAKE-MS
