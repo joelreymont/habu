@@ -72,6 +72,7 @@ private
 
 \ Pushes k as the lo of an object opened inside m others.
 : OPEN-OBJECT ( ^keys n -- n ) {: keys:^ m:n :}
+   keys KEYS-OPEN
    keys KEYS-INDICES @ m 1+ VEC:ENSURE-N
    keys TABLE @  keys ORDER m cells + !
    m 1+ ;

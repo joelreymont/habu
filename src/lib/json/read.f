@@ -1716,9 +1716,12 @@ STRUCTURE keys DERIVE addr
 \ its parse grows no vector.
 32 constant KEYS-FIRST
 
-\ AT 0 is each vector's base; the table's is its count, 0 keys held.
+\ Makes the vectors at the text's first object, so a text without one
+\ allocates none. AT 0 is each vector's base; the table's is its count, 0
+\ keys held.
 : KEYS-OPEN ( ^keys -- )
    {: keys:^ :}
+   keys KEYS-TABLE @ NULL-PTR <> if exit then
    HEAP:ALLOCATOR {: al:^ :}
    al KEYS-FIRST [type] n VEC:NEW keys KEYS-TABLE !
    al KEYS-FIRST [type] n VEC:NEW keys KEYS-INDICES !
@@ -1726,14 +1729,15 @@ STRUCTURE keys DERIVE addr
    al KEYS-FIRST cells >U32 [type] u8 VEC:NEW keys KEYS-ROOM ! ;
 
 : RUN-KEYS ( R ^keys [ R ^keys -- S ] -- S )
-   over KEYS-OPEN execute ;
+   execute ;
 
 : KEYS-SCOPE ( R ^keys [ R ^keys -- S ] -- S )
    {: keys:^ body :}
    keys body
    [: RUN-KEYS ;] [: keys KEYS-CLOSE ;] finally ;
 
-\ Runs body on empty key storage, released on return or throw.
+\ Runs body on key storage that KEYS-OPEN makes, released on return or
+\ throw.
 : WITH-KEYS ( R [ R &^keys -- S ] -- S )
    {: body :}
    [type] keys [: body KEYS-SCOPE ;] MEM:WITH-RECORD ;
@@ -2018,6 +2022,7 @@ STRUCTURE keys DERIVE addr
       a s" an object" s" write the text as one JSON object"
       E-JSON-READ-STATE REJECT-TOKEN
    then
+   keys KEYS-OPEN
    a keys RECORD-KEYS
    begin a NEXT-INNER T-END = until
    keys 0 FIRST-REPEAT ;
