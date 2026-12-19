@@ -144,6 +144,9 @@ OPT-LONG 237 + constant OPT-PIPEWAIT      \ CURLOPT_PIPEWAIT
 : CURL-TEST:EASY ( CURL:handle -- n )
    HANDLE-CELL ;
 
+\ curl_easy_getinfo in the library curl.f opened, the one its handles are from.
+: CURL-TEST:GETINFO ( n n ^u8 -- n ) LIBCURL:GETINFO-CELL ;
+
 
 \ Whether FINISH published the response in the record at state.
 : CURL-TEST:PUBLISHED? ( n -- bool )
@@ -269,15 +272,6 @@ private
 
 CAST: BLEN>N ( NUM:byte-len -- n )
 CAST: N>BLEN ( n -- NUM:byte-len )
-
-VERSIONED-LIBRARY curl 4
-FUNCTION: PRIVATE-GET curl_easy_getinfo ( n n ^u8 -- i32 )
-   2 VARIADIC
-;FUNCTION
-
-FUNCTION: SOCKET-INFO curl_easy_getinfo ( n n ^u8 -- i32 )
-   2 VARIADIC
-;FUNCTION
 
 $100015 constant INFO-PRIVATE
 $50002C constant INFO-SOCKET            \ CURLINFO_ACTIVESOCKET
@@ -2309,7 +2303,7 @@ TASK:MIN-STACK TASK:TASK READY-TASK
 \ The socket of the handle's last connection while libcurl pools it, else -1.
 : ACTIVE-SOCKET ( CURL:handle -- n ) {: subject:CURL:handle :}
    -1 SOCKET-CELL LE:U64!
-   subject CURL-TEST:EASY INFO-SOCKET SOCKET-CELL SOCKET-INFO 0 T=
+   subject CURL-TEST:EASY INFO-SOCKET SOCKET-CELL CURL-TEST:GETINFO 0 T=
    HB-TARGET-WINDOWS? if SOCKET-CELL LE:U64@ exit then
    SOCKET-CELL LE:S32@ ;
 
@@ -3244,6 +3238,14 @@ variable CUT-FD                         \ the pooled socket the cut request take
    s" HABU_NET_TESTS" GETENV drop s" 1" STR:= ;
 
 
+60 constant CURLE-UNVERIFIED            \ CURLE_PEER_FAILED_VERIFICATION
+
+: PEER-REFUSED ( CURL:handle -- )
+   BODY-CAP >LEN FETCH
+   LAST-KIND @ KIND-FAILED T=
+   LAST-CODE @ CURLE-UNVERIFIED T= ;
+
+
 HB-TARGET-WINDOWS? 0= [if]
 \ TEST-TLS-PEER's server on loopback, by the host's name or address.
 : PEER-URL! ( CURL:handle str -- ) {: subject:CURL:handle host:str :}
@@ -3267,14 +3269,6 @@ HB-TARGET-WINDOWS? 0= [if]
    subject s" localhost" PEER-URL!
    subject s" ca.pem" PEER-CA!
    subject ;
-
-
-60 constant CURLE-UNVERIFIED            \ CURLE_PEER_FAILED_VERIFICATION
-
-: PEER-REFUSED ( CURL:handle -- )
-   BODY-CAP >LEN FETCH
-   LAST-KIND @ KIND-FAILED T=
-   LAST-CODE @ CURLE-UNVERIFIED T= ;
 
 
 : PEER-ANSWERS ( CURL:handle -- )
@@ -5071,7 +5065,7 @@ variable DEFER-RETURNED
 \ Read the handle's existing libcurl private slot before START transfers it to
 \ the loop, so that polling its record does not call libcurl on a busy handle.
 : DONE-STATE ( CURL:handle -- n ) {: subject:CURL:handle :}
-   subject CURL-TEST:EASY INFO-PRIVATE DONE-STATE-CELL PRIVATE-GET 0 T=
+   subject CURL-TEST:EASY INFO-PRIVATE DONE-STATE-CELL CURL-TEST:GETINFO 0 T=
    DONE-STATE-CELL LE:U64@ ;
 
 
@@ -5602,6 +5596,24 @@ TIGHT-FILL
    LAST-STATUS @ 200 T= ;
 
 
+: PUBLIC-REFUSED ( str -- ) {: url:str :}
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject url CURL:URL! EXPECT-OK
+   subject PEER-REFUSED
+   subject CURL:CLEANUP ;
+
+
+\ An untrusted root and a name mismatch fail as unverified, 60, never as 35,
+\ which LOST? reads as a lost exchange.
+: TEST-UNVERIFIED ( -- )
+   s" a public host under a root no store holds is refused as unverified" T-LABEL
+   s" https://untrusted-root.badssl.com/" PUBLIC-REFUSED
+   s" a public host's certificate for another name is refused as unverified" T-LABEL
+   s" https://wrong.host.badssl.com/" PUBLIC-REFUSED
+   s" a public host's expired certificate is refused as unverified" T-LABEL
+   s" https://expired.badssl.com/" PUBLIC-REFUSED ;
+
+
 \ Windows has no descriptor limit to starve.
 HB-TARGET-WINDOWS? 0= [if]
 \ Duplicates stdin until the limit rejects one: true when it did.
@@ -5708,7 +5720,8 @@ HB-TARGET-WINDOWS? [if]
 
 : OPT-IN ( -- )
    NET-TESTS? 0= if exit then
-   TEST-HTTPS ;
+   TEST-HTTPS
+   TEST-UNVERIFIED ;
 
 
 : PREPARE ( -- )

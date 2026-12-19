@@ -98,6 +98,35 @@ lexiforest/curl-impersonate's release
 and d89411f9dded53b817e6bd2d6e0b5b570487f2be418ecc9d97088404baebc9ae on
 aarch64) on the loader path for
 CURL:IMPERSONATE-INIT. A program that never calls that word never loads it.
+
+On Windows a program that requires src/lib/net/curl.f opens
+`libcurl-x64.dll` from its own directory: libcurl on Windows' own TLS
+(Schannel), built by the curl project's recipe, curl-for-win, and pinned by its
+digest. A consumer ships the DLL beside its .exe with the licence texts of the
+build's package: curl's `COPYING.txt` and each `dep/*/` text (brotli, libpsl,
+nghttp2, the Public Suffix List, zlib-ng and zstd). The package holds no text
+for the mingw-w64 runtime or compiler-rt code linked in, nor does curl.se's.
+The pinned build:
+
+| Item | Value |
+|---|---|
+| curl | 8.24.0, curl-for-win package 8.24.0_2 |
+| curl-for-win commit | `38aaf3f9fb4235793e4ab5810b080ea58bc58f23` |
+| Environment | `CW_CONFIG=main-werror-win-x64-ostls-noh3 CW_LLVM_MINGW_DL=1 CW_LLVM_MINGW_ONLY=1 CW_NOGET=libssh2`: Schannel only, no HTTP/3, no libssh2 |
+| Toolchain | `llvm-mingw-20261215-ucrt-ubuntu-22.04-aarch64` (clang 23.1.8, mingw-w64 15.0.0) |
+| Linked in | zlib-ng 2.3.3, zstd 1.6.0, brotli 1.2.1, libpsl 0.23.3 with the Public Suffix List of 2026-12-08, nghttp2 1.71.0 |
+| File | `libcurl-x64.dll`, 1,722,880 bytes |
+| SHA-256 | `af1f9d85a771a6932920a21b3d55290b45dab9c86b053f5796dbfea54f53e777` |
+
+To rebuild it on an aarch64 Linux host with the tools curl-for-win's
+`_ci-linux-debian.sh` installs (Python's pefile among them), clone
+https://github.com/curl/curl-for-win, check out the commit and run
+`CW_PKG_NODELETE=1 ./_build.sh` from the clone's root under the environment
+above, which keeps the unpacked package; the recipe fetches the toolchain and
+the sources. Compare `sha256sum
+curl-8.24.0_2-win64-mingw-noh3/bin/libcurl-x64.dll` with the digest; the build is
+reproducible: a clean build in another directory gives the same digest.
+
 On Linux the secret-linux test needs dbus-daemon, gnome-keyring-daemon,
 gdbus and secret-tool on PATH.
 On macOS the library tests use Homebrew openssl@3, libpq and
@@ -107,7 +136,8 @@ Keg-only postgresql@18 needs its bin directory on PATH.
 
 On Windows the library tests open the MinGW-w64 (MSYS2 mingw-w64-x86_64) DLLs
 their library files name, which Habu does not ship, from the program's
-directory or PATH; the SQLite test opens winsqlite3.dll from System32.
+directory or PATH; the curl test opens the pinned `libcurl-x64.dll` above,
+beside hb.exe; the SQLite test opens winsqlite3.dll from System32.
 
 ## Convergence check
 

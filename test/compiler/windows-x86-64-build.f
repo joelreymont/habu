@@ -5,11 +5,13 @@
 \ registry reader, the COM bindings tools/com-bind.f wrote for its test and
 \ that tool's code builds cold, then warm into the same output directory with a
 \ size report, writing byte-identical files whose header is a console x64 PE at
-\ its fixed base. A program under VERSIONED-LIBRARY curl 4 holds the name
-\ libcurl-4.dll. A program that calls fork, a primitive the Windows kernel
-\ lacks, is rejected at the link by name; one that calls thread-self, another,
-\ finds no such word, as on Linux; a FUNCTION: under PROCESS-SYMBOLS is no
-\ Windows call and FFI:PROCESS-HANDLE is not defined there: each is rejected.
+\ its fixed base. A program under VERSIONED-LIBRARY png16 16 that requires
+\ src/lib/net/curl.f holds the names libpng16-16.dll and libcurl-x64.dll, the
+\ DLL docs/bootstrap.md pins. A program that calls fork, a primitive the
+\ Windows kernel lacks, is rejected at the link by name; one that calls
+\ thread-self, another, finds no such word, as on Linux; a FUNCTION: under
+\ PROCESS-SYMBOLS is no Windows call and FFI:PROCESS-HANDLE is not defined
+\ there: each is rejected.
 \ Each rejection is its own build, because a build stops at its first. The
 \ program cut at its headers' page is rejected by the size report as an extent
 \ past the file's end. src/lib/ffi-callback-win-test.f builds. The Windows
@@ -173,13 +175,16 @@ HEADERS-PAGE BUFFER: IMAGE
    b  p b bu FS:READ-ALL >str ;
 
 : VERSIONED-SRC ( -- str )
-   s\" require src/lib/ffi-abi.f\nVERSIONED-LIBRARY curl 4\nFUNCTION: CURL-VERSION curl_version ( -- ^u8 ) ;FUNCTION\n: MAIN ( -- ) CURL-VERSION dup ZLEN >str type ;" ;
+   s\" require src/lib/ffi-abi.f\nrequire src/lib/net/curl.f\nVERSIONED-LIBRARY png16 16\nFUNCTION: PNG-VERSION png_access_version_number ( -- u32 ) ;FUNCTION\n: MAIN ( -- ) PNG-VERSION . CURL:INIT MATCH CURL:init-result ready OF CURL:CLEANUP ENDOF failed OF drop ENDOF ;MATCH ;" ;
 
 : VERSIONED ( CMD:command -- CMD:command )
    VERSIONED-SRC s" versioned.f" s" versioned.exe" CASE!
    BUILD BUILT
-   s" VERSIONED-LIBRARY curl 4 names libcurl-4.dll" T-LABEL
-   EXE$ FILE-BYTES s" libcurl-4.dll" STR:CONTAINS? TTRUE ;
+   EXE$ FILE-BYTES {: exe:str :}
+   s" VERSIONED-LIBRARY png16 16 names libpng16-16.dll" T-LABEL
+   exe s" libpng16-16.dll" STR:CONTAINS? TTRUE
+   s" a program that requires curl.f names libcurl-x64.dll" T-LABEL
+   exe s" libcurl-x64.dll" STR:CONTAINS? TTRUE ;
 
 : REJECTED ( CMD:command str -- CMD:command )
    {: want:str :}

@@ -636,8 +636,8 @@ SUITE sqlite
 ;SUITE
 
 \ Loopback HTTP in one process, and off Windows HTTPS to openssl s_server on
-\ loopback, with certificates made at test time; the one HTTPS request to a
-\ public endpoint is opt-in behind HABU_NET_TESTS.
+\ loopback, with certificates made at test time; HTTPS requests to public
+\ endpoints are opt-in behind HABU_NET_TESTS.
 SUITE curl-http
    src/lib/net/curl-test.f
 ;SUITE

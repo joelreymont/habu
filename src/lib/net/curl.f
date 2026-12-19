@@ -87,6 +87,13 @@
 \ The poll carries PROCESS:STOP-FD, off Windows, until it is readable; the
 \ loop then wakes the main thread, whose AWAIT, NEXT-TAKE or STOP-ASK runs
 \ PROCESS:STOP there and has the poll carry STOP-FD again.
+\
+\ On Windows the library is libcurl-x64.dll, the build docs/bootstrap.md pins,
+\ opened beside the program's .exe; elsewhere it is the system's libcurl. On
+\ Windows TLS is Windows' own (Schannel): its protocol versions, cipher policy
+\ and trust, TLS 1.3 only where Windows has it; CA! trusts its certificates
+\ alone; IDN is Windows'; and there is no impersonating handle. No target checks
+\ a certificate's revocation.
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/le.f
@@ -231,7 +238,7 @@ OPT-LONG 216 + constant OPT-SSL-OPTIONS   \ CURLOPT_SSL_OPTIONS
 OPT-LONG 261 + constant OPT-PROXY-SSL-OPTIONS \ CURLOPT_PROXY_SSL_OPTIONS
 \ A proxy's answer to CONNECT is never a reply's header block.
 OPT-LONG 265 + constant OPT-NO-CONNECT-HEADERS \ CURLOPT_SUPPRESS_CONNECT_HEADERS
-16 constant SSL-NATIVE-CA                 \ CURLSSLOPT_NATIVE_CA
+2 constant SSL-NO-REVOKE                  \ CURLSSLOPT_NO_REVOKE
 OPT-FUNCTION 148 + constant OPT-SOCKOPT   \ CURLOPT_SOCKOPTFUNCTION
 OPT-OBJECT 149 + constant OPT-SOCKOPT-DATA \ CURLOPT_SOCKOPTDATA
 OPT-FUNCTION 163 + constant OPT-OPEN-SOCKET    \ CURLOPT_OPENSOCKETFUNCTION
@@ -295,7 +302,8 @@ $48 TASK:+USERS IO-STORAGE u8
 \ CURLM* is opaque like CURL*; every multi answer is a CURLMcode.
 package LIBCURL
 public
-VERSIONED-LIBRARY curl 4
+HB-TARGET-WINDOWS? [if] LIBRARY libcurl-x64.dll [then]
+HB-TARGET-WINDOWS? 0= [if] VERSIONED-LIBRARY curl 4 [then]
 
 FUNCTION: GLOBAL-INIT curl_global_init ( n -- i32 ) ;FUNCTION
 FUNCTION: EASY-INIT curl_easy_init ( -- n ) ;FUNCTION
@@ -521,7 +529,10 @@ CAST: >BYTES ( n -- ^u8 )
 
 
 \ The path of the CA bundle libcurl reads by default, empty when it has none.
+\ Schannel reads none, whatever CURLINFO_CAINFO answers: the pinned Windows
+\ build answers "none", which would name a file in the working directory.
 : BUNDLE$ ( handle -- str ) {: subject:handle :}
+   HB-TARGET-WINDOWS? if s" " exit then
    INFO-CELL CELL-CLEAR
    subject HANDLE-CELL INFO-CA-FILE INFO-CELL GETINFO-CELL
    CURLE-OK <> if s" " exit then
@@ -1119,12 +1130,13 @@ CALLBACK: DEBUG-PIECE ( n i32 str n -- i32 ) 0 FALLBACK ;CALLBACK
 
 
 \ No signals inside a tasked engine. OPEN-SOCKET takes a dead connection out of
-\ the pool; TLS trusts the OS's store, as libcurl's bundle path may not exist.
+\ the pool. TLS, the handle's and its proxy's, checks no revocation on any
+\ target, as libcurl on OpenSSL never does; Schannel otherwise would.
 \ Verbose, the handle logs to DEBUG-PIECE, never to stderr.
 : DEFAULTS ( n -- n ) {: easy:n :}
    easy OPT-NO-SIGNAL 1 SETOPT-NUM dup CURLE-OK <> if exit then drop
-   easy OPT-SSL-OPTIONS SSL-NATIVE-CA SETOPT-NUM dup CURLE-OK <> if exit then drop
-   easy OPT-PROXY-SSL-OPTIONS SSL-NATIVE-CA SETOPT-NUM
+   easy OPT-SSL-OPTIONS SSL-NO-REVOKE SETOPT-NUM dup CURLE-OK <> if exit then drop
+   easy OPT-PROXY-SSL-OPTIONS SSL-NO-REVOKE SETOPT-NUM
    dup CURLE-OK <> if exit then drop
    easy OPT-NO-CONNECT-HEADERS 1 SETOPT-NUM dup CURLE-OK <> if exit then drop
    easy KEEPALIVE dup CURLE-OK <> if exit then drop
@@ -1273,7 +1285,9 @@ public
 
 
 \ PEM certificates the handle's later requests and their redirects trust beside
-\ libcurl's default bundle; set again they replace, an empty text removes them.
+\ libcurl's default bundle; on Windows they alone are trusted, as Schannel makes
+\ a CA blob the exclusive root. Set again they replace, an empty text removes
+\ them.
 : CA! ( handle str -- status ) {: subject:handle pem:str :}
    pem STR:LEN 0= if subject OPT-CA-BLOB 0 SET-NUM-RAW CODE>STATUS exit then
    HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
