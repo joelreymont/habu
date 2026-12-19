@@ -1,9 +1,11 @@
 \ curl.f - HTTPS client over libcurl's easy interface: one request and one
-\ response, with no retry policy, authentication, payload format or URL
-\ construction; TLS, redirects, proxies and the CA bundle are libcurl's, but no
-\ proxy carries a request to localhost, 127.0.0.0/8 or ::1, nor to a host that
-\ NO-PROXY!, else no_proxy and NO_PROXY as the process started, names. Every
-\ setter but BORROW-BODY! copies its span before it returns.
+\ response, with no retry policy, payload format or URL construction, and no
+\ credential but one a URL or header line carries, a proxy's sent only on its
+\ 407 under PROXY-AUTH-ANY!; TLS, redirects, proxies and the CA bundle are
+\ libcurl's, but no proxy carries a request to localhost, 127.0.0.0/8 or ::1,
+\ nor to a host that NO-PROXY!, else no_proxy and NO_PROXY as the process
+\ started, names. Every setter but BORROW-BODY! copies its span before it
+\ returns.
 \
 \ A handle under HTTPS-DIRECT! speaks HTTPS alone, follows no redirect, takes
 \ no proxy, whatever the environment names, and no pooled connection, and
