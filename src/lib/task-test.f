@@ -2291,7 +2291,29 @@ FUNCTION: SET-AFFINITY sched_setaffinity ( n n ^u8 -- i32 ) ;FUNCTION
    0 CPU-SET-BYTES CPU-SET-ONE SET-AFFINITY 0 T=
    [: 0 CPU-SET-BYTES CPU-SET-SAVED SET-AFFINITY 0 T= ;] finally ;
 [then]
-HB-TARGET-LINUX? 0= [if]
+HB-TARGET-WINDOWS? [if]
+16 constant AFFINITY-BYTES            \ the process's and the system's DWORD_PTR masks
+TASK-TEST-ALIGN8
+create AFFINITY-MASKS AFFINITY-BYTES allot
+
+LIBRARY KERNEL32.dll
+FUNCTION: SELF-PROCESS GetCurrentProcess ( -- n ) ;FUNCTION
+FUNCTION: GET-PROCESS-AFFINITY GetProcessAffinityMask ( n ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SET-PROCESS-AFFINITY SetProcessAffinityMask ( n n -- i32 ) ;FUNCTION
+
+\ A new Windows thread takes the process's affinity, not the affinity of the
+\ thread that starts it, so the whole process moves, to the lowest CPU its mask
+\ allows, and back.
+: ON-ONE-CPU ( [ -- ] -- )
+   s" the case moves to one CPU and back" T-LABEL
+   SELF-PROCESS AFFINITY-MASKS AFFINITY-MASKS CELL + GET-PROCESS-AFFINITY 0 T<>
+   AFFINITY-MASKS CELL-VIEW @ {: saved:n :}
+   SELF-PROCESS saved dup negate and SET-PROCESS-AFFINITY 0 T<>
+   [: SELF-PROCESS saved SET-PROCESS-AFFINITY 0 T<> ;] finally ;
+[then]
+\ macOS has no affinity call, so the cases run unpinned there: they stay
+\ correct, but do not test the preemption one CPU gives.
+HB-TARGET-LINUX? HB-TARGET-WINDOWS? or 0= [if]
 : ON-ONE-CPU ( [ -- ] -- )
    execute ;
 [then]
@@ -2487,12 +2509,29 @@ variable BIND-PAIR-QUIT               \ 1 once no burst follows
 variable BIND-PAIR-BOTH               \ rounds in which both binds succeeded
 variable BIND-PAIR-PEER-WON
 variable BIND-PAIR-MAIN-WON
+variable BIND-PAIR-FAIL               \ the code that ended the peer's burst
 
 1000 constant BIND-PAIR-ROUNDS
 100000 constant BIND-PAIR-NAP-NS
+\ A healthy round takes under 1 ms on Linux and about 16 ms, one timer tick,
+\ on Windows: 1,000 rounds take about 0.2 s and 16 s.
+10000000000 constant BIND-PAIR-BACK-NS \ 10 s
 
 : BIND-PAIR-TRY ( -- n )
    [: TASK:SELF-CONTEXT BIND-SLOT TASK:CONTEXT-BIND ;] catch ;
+
+\ The main task's rejected bind holds the entry BUSY only until it reads the
+\ peer's binding, and an unbind meeting it is rejected E-TASK-STATE, so the
+\ peer yields and tries again.
+: BIND-PAIR-UNBIND ( -- )
+   begin
+      [: BIND-SLOT TASK:CONTEXT-UNBIND ;] catch
+      dup E-TASK-STATE =
+   while
+      drop TASK:PAUSE
+   repeat
+   {: rc:n :}
+   rc 0<> if rc throw then ;
 
 \ The answer is stored before OVER is read and the slot freed only after it, so
 \ a peer bind that won before the main task's still holds the slot.
@@ -2501,18 +2540,23 @@ variable BIND-PAIR-MAIN-WON
    rc BIND-PAIR-RC atomic!
    posts BIND-PAIR-POSTS atomic!
    BIND-PAIR-OVER atomic@ 0<> if true exit then
-   rc 0= if BIND-SLOT TASK:CONTEXT-UNBIND then
+   rc 0= if BIND-PAIR-UNBIND then
    false ;
 
 : BIND-PAIR-BURST-RUN ( -- )
    0 begin 1+ dup BIND-PAIR-STEP until drop ;
+
+\ A throw ends the peer without its BACK; the code is kept for the main task.
+: BIND-PAIR-BURST ( -- )
+   ['] BIND-PAIR-BURST-RUN catch {: rc:n :}
+   rc 0<> if rc BIND-PAIR-FAIL atomic! rc throw then ;
 
 : BIND-PAIR-PEER-BODY ( -- )
    begin
       BIND-PAIR-GO TASK:WAIT-SEM
       BIND-PAIR-QUIT atomic@ 0=
    while
-      BIND-PAIR-BURST-RUN
+      BIND-PAIR-BURST
       BIND-PAIR-BACK TASK:SIGNAL-SEM
    repeat ;
 
@@ -2524,23 +2568,33 @@ variable BIND-PAIR-MAIN-WON
       BIND-PAIR-POSTS atomic@ 0<>
    until ;
 
-: BIND-PAIR-ROUND ( -- )
+\ The case fails naming the code the peer recorded, 0 when it did not throw.
+: BIND-PAIR-LATE ( -- )
+   SB-RESET s" the peer posts BACK within 10 s; its burst threw " SB-APPEND
+   BIND-PAIR-FAIL atomic@ FMT:SB-INT
+   SB$ T-LABEL false TTRUE ;
+
+\ True once the peer posted BACK; false, failing the case, when it did not.
+: BIND-PAIR-ROUND ( -- bool )
    0 BIND-PAIR-POSTS atomic!
    0 BIND-PAIR-OVER atomic!
    BIND-PAIR-GO TASK:SIGNAL-SEM
    BIND-PAIR-NAP
    BIND-PAIR-TRY {: m:n :}
    1 BIND-PAIR-OVER atomic!
-   BIND-PAIR-BACK TASK:WAIT-SEM
+   BIND-PAIR-BACK mono-ns BIND-PAIR-BACK-NS + TASK:WAIT-SEM-UNTIL 0= if
+      BIND-PAIR-LATE false exit
+   then
    BIND-PAIR-RC atomic@ {: p:n :}
    m 0= p 0= and if 1 BIND-PAIR-BOTH +! then
    m 0= p E-TASK-STATE = and if 1 BIND-PAIR-MAIN-WON +! then
    p 0= m E-TASK-STATE = and if 1 BIND-PAIR-PEER-WON +! then
-   BIND-SLOT TASK:CONTEXT-UNBIND ;
+   BIND-SLOT TASK:CONTEXT-UNBIND
+   true ;
 
 : BIND-PAIR-RUN ( -- )
    ['] BIND-PAIR-PEER-BODY BIND-PAIR-PEER TASK:ACTIVATE
-   BIND-PAIR-ROUNDS 0 ?do BIND-PAIR-ROUND loop
+   BIND-PAIR-ROUNDS 0 ?do BIND-PAIR-ROUND 0= if leave then loop
    1 BIND-PAIR-QUIT atomic!
    BIND-PAIR-GO TASK:SIGNAL-SEM
    BIND-PAIR-PEER TASK:KILL ;
@@ -2549,6 +2603,7 @@ variable BIND-PAIR-MAIN-WON
    0 BIND-PAIR-BOTH !
    0 BIND-PAIR-PEER-WON !
    0 BIND-PAIR-MAIN-WON !
+   0 BIND-PAIR-FAIL atomic!
    0 BIND-PAIR-QUIT atomic!
    0 BIND-PAIR-GO TASK:SEMAPHORE-INIT
    0 BIND-PAIR-BACK TASK:SEMAPHORE-INIT

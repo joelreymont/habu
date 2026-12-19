@@ -1,9 +1,11 @@
 ---
 title: "Stop BIND-PAIR's peer dying on a rejected unbind"
-status: open
+status: closed
 priority: 2
 issue-type: task
 created-at: "2026-12-19T23:31:36.751734+01:00"
+closed-at: "2026-12-19T23:43:42.950181+01:00"
+close-reason: "BIND-PAIR's peer retries its unbind while the main task's transient BUSY rejects it E-TASK-STATE; ON-ONE-CPU pins the process on Windows (SetProcessAffinityMask); a peer that throws fails the case through a 10 s bounded wait on BACK naming its code."
 ---
 
 task-test parks for good in TASK-TEST-BIND-PAIR on Windows: a deadlock, not a slow case.
