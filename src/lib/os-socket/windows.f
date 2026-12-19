@@ -1,7 +1,8 @@
 \ os-socket/windows.f - OS-SOCKET on Windows: Winsock's calls from ws2_32.dll
 \ and the numbers they take. Each call answers as its POSIX twin does: a
 \ negative number on failure, its cause in ERRNO as a Linux errno number. A
-\ socket is the SOCKET Winsock answers.
+\ socket is the SOCKET Winsock answers. A closed socket answers EBADF, as on
+\ POSIX, and a handle that is no socket ENOTSOCK (CLOSED-AS-BADF).
 
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/ffi-abi.f
@@ -44,19 +45,7 @@ $4004667F constant FIONREAD        \ bytes received and not yet read.
 
 LIBRARY ws2_32.dll
 
-\ Winsock answers an int, a transfer's count included.
-FUNCTION: BIND bind ( n str -- i32 ) ;FUNCTION
-FUNCTION: LISTEN listen ( n n -- i32 ) ;FUNCTION
-FUNCTION: SEND send ( n str n -- i32 ) ;FUNCTION
-FUNCTION: SEND-TO sendto ( n str n str -- i32 ) ;FUNCTION
-FUNCTION: RECEIVE recv ( n ^u8 n n -- i32 ) ;FUNCTION
-FUNCTION: RECEIVE-FROM recvfrom ( n str n ^u8 ^u8 -- i32 ) ;FUNCTION
-FUNCTION: SHUTDOWN shutdown ( n n -- i32 ) ;FUNCTION
-FUNCTION: CLOSE closesocket ( n -- i32 ) ;FUNCTION
-FUNCTION: OPTION! setsockopt ( n n n str -- i32 ) ;FUNCTION
-FUNCTION: OPTION@ getsockopt ( n n n ^u8 ^u8 -- i32 ) ;FUNCTION
-FUNCTION: LOCAL-NAME getsockname ( n ^u8 ^u8 -- i32 ) ;FUNCTION
-FUNCTION: SELECT-EVENTS WSAEventSelect ( n n n -- i32 ) ;FUNCTION
+\ Raw: a failure over sockets none of which is open stays WSAENOTSOCK.
 FUNCTION: WSA-POLL WSAPoll ( ^u8 n n -- i32 ) ;FUNCTION
 
 \ A WSAPOLLFD: the SOCKET, then short events and short revents.
@@ -72,6 +61,8 @@ $81 constant SOCKET-FLAGS
 $8004667E constant FIONBIO
 $9800000C constant UDP-CONNRESET     \ SIO_UDP_CONNRESET.
 \ winerror.h's codes.
+10009 constant WSAEBADF
+10038 constant WSAENOTSOCK
 10035 constant WSAEWOULDBLOCK
 10036 constant WSAEINPROGRESS
 10053 constant WSAECONNABORTED
@@ -102,6 +93,20 @@ POLLFD-BYTES TASK:+USERS POLLFD-ROW u8
 : ARG-OUT ( -- ^u8 ) 4 ARG-ROW ;
 
 LIBRARY ws2_32.dll
+\ Winsock answers an int, a transfer's count included. The public words of
+\ the same names make these calls, through CHECKED.
+FUNCTION: BIND-CALL bind ( n str -- i32 ) ;FUNCTION
+FUNCTION: LISTEN-CALL listen ( n n -- i32 ) ;FUNCTION
+FUNCTION: SEND-CALL send ( n str n -- i32 ) ;FUNCTION
+FUNCTION: SEND-TO-CALL sendto ( n str n str -- i32 ) ;FUNCTION
+FUNCTION: RECEIVE-CALL recv ( n ^u8 n n -- i32 ) ;FUNCTION
+FUNCTION: RECEIVE-FROM-CALL recvfrom ( n str n ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SHUTDOWN-CALL shutdown ( n n -- i32 ) ;FUNCTION
+FUNCTION: CLOSE-CALL closesocket ( n -- i32 ) ;FUNCTION
+FUNCTION: OPTION!-CALL setsockopt ( n n n str -- i32 ) ;FUNCTION
+FUNCTION: OPTION@-CALL getsockopt ( n n n ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: LOCAL-NAME-CALL getsockname ( n ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SELECT-EVENTS-CALL WSAEventSelect ( n n n -- i32 ) ;FUNCTION
 FUNCTION: STARTUP WSAStartup ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SOCKET-CALL WSASocketW ( n n n n n n -- n ) ;FUNCTION
 FUNCTION: ACCEPT-CALL accept ( n ^u8 ^u8 -- n ) ;FUNCTION
@@ -110,6 +115,8 @@ FUNCTION: IOCTL ioctlsocket ( n n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: WSA-IOCTL WSAIoctl ( n n ^u8 n n n ^u8 n n -- i32 ) ;FUNCTION
 FUNCTION: LAST-ERROR WSAGetLastError ( -- i32 ) ;FUNCTION
 FUNCTION: SET-ERROR WSASetLastError ( n -- ) ;FUNCTION
+LIBRARY KERNEL32.dll
+FUNCTION: HANDLE-INFO GetHandleInformation ( n ^u8 -- i32 ) READ-ONLY ;FUNCTION
 
 \ Two tasks may both start Winsock: WSAStartup counts its calls.
 : START ( -- )
@@ -118,6 +125,19 @@ FUNCTION: SET-ERROR WSASetLastError ( n -- ) ;FUNCTION
 
 : RENAME-ERROR ( n n -- ) {: from:n into:n :}
    LAST-ERROR from = if into SET-ERROR then ;
+
+\ After a failed call on socket n: a closed socket answers EBADF, as on
+\ POSIX. Winsock answers WSAENOTSOCK for a closed socket and for a handle
+\ that is no socket alike; GetHandleInformation fails only on the closed
+\ one. It overwrites the thread's last error, which is set again.
+: CLOSED-AS-BADF ( n -- ) {: sock:n :}
+   LAST-ERROR WSAENOTSOCK <> if exit then
+   sock ARG HANDLE-INFO 0= if WSAEBADF else WSAENOTSOCK then SET-ERROR ;
+
+\ A call's result on socket n, through CLOSED-AS-BADF when it failed.
+: CHECKED ( n n -- n ) {: rc:n sock:n :}
+   rc 0 < if sock CLOSED-AS-BADF then
+   rc ;
 
 \ Turns SIO_UDP_CONNRESET off, which cannot fail on an open UDP socket.
 : UDP-RESET-OFF ( n -- ) {: sock:n :}
@@ -129,6 +149,34 @@ FUNCTION: SET-ERROR WSASetLastError ( n -- ) ;FUNCTION
    bits from and 0<> if acc into or else acc then ;
 
 public
+
+\ Winsock's calls, each answering EBADF on a closed socket (CLOSED-AS-BADF).
+: BIND ( n str -- n ) {: sock:n addr:str :}
+   sock addr BIND-CALL sock CHECKED ;
+: LISTEN ( n n -- n ) {: sock:n backlog:n :}
+   sock backlog LISTEN-CALL sock CHECKED ;
+: SEND ( n str n -- n ) {: sock:n bytes:str flags:n :}
+   sock bytes flags SEND-CALL sock CHECKED ;
+: SEND-TO ( n str n str -- n ) {: sock:n bytes:str flags:n addr:str :}
+   sock bytes flags addr SEND-TO-CALL sock CHECKED ;
+: RECEIVE ( n ^u8 n n -- n ) {: sock:n buf:^u8 len:n flags:n :}
+   sock buf len flags RECEIVE-CALL sock CHECKED ;
+: RECEIVE-FROM ( n str n ^u8 ^u8 -- n )
+   {: sock:n bytes:str flags:n addr:^u8 addr-len:^u8 :}
+   sock bytes flags addr addr-len RECEIVE-FROM-CALL sock CHECKED ;
+: SHUTDOWN ( n n -- n ) {: sock:n how:n :}
+   sock how SHUTDOWN-CALL sock CHECKED ;
+: CLOSE ( n -- n ) {: sock:n :}
+   sock CLOSE-CALL sock CHECKED ;
+: OPTION! ( n n n str -- n ) {: sock:n level:n name:n value:str :}
+   sock level name value OPTION!-CALL sock CHECKED ;
+: OPTION@ ( n n n ^u8 ^u8 -- n )
+   {: sock:n level:n name:n value:^u8 len:^u8 :}
+   sock level name value len OPTION@-CALL sock CHECKED ;
+: LOCAL-NAME ( n ^u8 ^u8 -- n ) {: sock:n addr:^u8 len:^u8 :}
+   sock addr len LOCAL-NAME-CALL sock CHECKED ;
+: SELECT-EVENTS ( n n n -- n ) {: sock:n event:n events:n :}
+   sock event events SELECT-EVENTS-CALL sock CHECKED ;
 
 \ poll(2)'s events as WSAPoll's: it rejects POLLERR, POLLHUP and POLLNVAL,
 \ which it answers unasked.
@@ -150,7 +198,8 @@ public
    events FD:POLLOUT FD-WRITE FD-CONNECT or FD-CLOSE or MAP-BIT ;
 
 \ ioctlsocket for FIONREAD's count into a u_long.
-: QUEUED ( n n ^u8 -- n ) IOCTL ;
+: QUEUED ( n n ^u8 -- n ) {: sock:n cmd:n count:^u8 :}
+   sock cmd count IOCTL sock CHECKED ;
 
 \ Marks socket n non-blocking; FIONBIO cannot fail on an open socket.
 \ OS-FILE:NONBLOCK! would mark a row only OS-FILE:CLOSE drops, which a
@@ -171,17 +220,17 @@ public
 
 \ The accepted socket inherits the listener's event selection, cleared here.
 \ A queued connection its client reset answers ECONNABORTED, as on POSIX.
-: ACCEPT ( n ^u8 ^u8 -- n )
-   ACCEPT-CALL {: conn:n :}
+: ACCEPT ( n ^u8 ^u8 -- n ) {: sock:n addr:^u8 len:^u8 :}
+   sock addr len ACCEPT-CALL sock CHECKED {: conn:n :}
    conn 0 < if WSAECONNRESET WSAECONNABORTED RENAME-ERROR conn exit then
    conn OS-FILE:CLOEXEC! drop
-   conn 0 0 SELECT-EVENTS drop
+   conn 0 0 SELECT-EVENTS-CALL drop
    conn NONBLOCK conn ;
 
 \ A non-blocking connect under way fails with WSAEWOULDBLOCK, where POSIX's
 \ answers EINPROGRESS.
-: CONNECT ( n str -- n )
-   CONNECT-CALL {: rc:n :}
+: CONNECT ( n str -- n ) {: sock:n addr:str :}
+   sock addr CONNECT-CALL sock CHECKED {: rc:n :}
    rc 0 < if WSAEWOULDBLOCK WSAEINPROGRESS RENAME-ERROR then
    rc ;
 
