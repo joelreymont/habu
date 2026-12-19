@@ -1557,11 +1557,17 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
    SERVER-PORT @ path URL-AT ;
 
 
-\ 0.0.0.0 is off the loopback list, yet on Linux a connection to it reaches the
-\ listener on 127.0.0.1.
+\ The origin the proxy cases name: an IPv4-mapped IPv6 literal is off the
+\ loopback list, which holds 127.0.0.0/8 for IPv4 hosts and ::1 alone for IPv6,
+\ yet libcurl's connection to it reaches the listener on 127.0.0.1 on Linux and
+\ Windows alike. Winsock refuses a connection to 0.0.0.0, which Linux sends to
+\ loopback.
+: NAMED-HOST$ ( -- str ) s" ::ffff:127.0.0.1" ;
+
+
 : NAMED-URL-FOR ( str -- str ) {: path:str :}
    SB-RESET
-   s" http://0.0.0.0:" SB-APPEND
+   s" http://[" SB-APPEND  NAMED-HOST$ SB-APPEND  s" ]:" SB-APPEND
    SERVER-PORT @ FMT:SB-U
    path SB-APPEND
    SB$ ;
@@ -1800,11 +1806,11 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
 
 
 \ The proxy child's environment names no host, so only the caller's list
-\ sends 0.0.0.0 past the proxy.
+\ sends the named origin past the proxy.
 : NO-PROXY-CASE ( -- )
    PATH-HELLO$ NAMED-READY {: subject:CURL:handle :}
    subject PROXY-URL$ CURL:PROXY! EXPECT-OK
-   subject s" 0.0.0.0" CURL:NO-PROXY! EXPECT-OK
+   subject NAMED-HOST$ CURL:NO-PROXY! EXPECT-OK
    subject BODY-CAP >LEN FETCH
    subject CURL:CLEANUP
    s" a host NO-PROXY! names is reached directly" T-LABEL
@@ -1821,8 +1827,8 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
    BODY$ HELLO$ T$= ;
 
 
-\ The named child's no_proxy names 0.0.0.0, so the proxy's body shows the
-\ caller's empty list holds in its place.
+\ The named child's no_proxy names the named origin, so the proxy's body shows
+\ the caller's empty list holds in its place.
 : OVERRIDE-CASE ( -- )
    PATH-HELLO$ NAMED-READY {: subject:CURL:handle :}
    subject PROXY-URL$ CURL:PROXY! EXPECT-OK
@@ -1867,18 +1873,34 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
    drop ROOT$ ;
 
 
+\ The socket path as the proxy URL names it. libcurl 8.24.0 takes a Unix
+\ proxy's socket path from the URL's path, which always starts with "/", so on
+\ Windows the URL names the path without its drive, which Windows resolves on
+\ the current drive.
+: ABSENT-PATH$ ( -- str )
+   ABSENT-DIR$ s" absent.sock" ABSENT-BUF FS:JOIN-PATH {: u:n :}
+   ABSENT-BUF u >str {: path:str :}
+   HB-TARGET-WINDOWS? 0= if path exit then
+   path STR:LEN 2 < if path exit then
+   path STR:DATA 1 + c@ [char] : <> if path exit then
+   path STR:DATA 2 + path STR:LEN 2 - >str ;
+
+
 \ The URL's host is off the loopback list, so the proxy is not bypassed.
 : UNIX-PROXY-CASE ( -- )
    PATH-HELLO$ NAMED-READY {: subject:CURL:handle :}
-   ABSENT-DIR$ s" absent.sock" ABSENT-BUF FS:JOIN-PATH {: u:n :}
+   ABSENT-PATH$ {: path:str :}
    SB-RESET s" socks5h://localhost" SB-APPEND
-   ABSENT-BUF u >str SB-APPEND
+   path SB-APPEND
    subject SB$ CURL:PROXY! EXPECT-OK
    subject BODY-CAP >LEN FETCH
-   subject CURL:CLEANUP
    s" a Unix-socket proxy nothing listens on fails to connect" T-LABEL
    LAST-KIND @ KIND-FAILED T=
-   LAST-CODE @ 7 T= ;
+   LAST-CODE @ 7 T=
+   \ libcurl 8.24.0 says "over proxy PATH", 8.5.0 "localhostPATH".
+   s" ... and its cause names the socket path" T-LABEL
+   subject CURL:CAUSE$ path STR:CONTAINS? TTRUE
+   subject CURL:CLEANUP ;
 
 
 \ ---- a stop heard while the main thread waits in AWAIT -----------------------
@@ -1991,7 +2013,7 @@ TASK:MIN-STACK TASK:TASK READY-TASK
 
 
 : NAMED-CHILD ( CMD:command -- CMD:command )
-   s" no_proxy" s" 0.0.0.0" CMD:ENV+  s" NO_PROXY" CMD:UNSETENV
+   s" no_proxy" NAMED-HOST$ CMD:ENV+  s" NO_PROXY" CMD:UNSETENV
    s" named" CHILD ;
 
 
@@ -2000,17 +2022,33 @@ TASK:MIN-STACK TASK:TASK READY-TASK
    s" every" CHILD ;
 
 
+\ Windows names environment variables without regard to case, so no_proxy and
+\ NO_PROXY are one variable there and no child can hold both: TEST-PROXY
+\ starts this child off Windows only.
 : UPPER-CHILD ( CMD:command -- CMD:command )
-   s" no_proxy" s" " CMD:ENV+  s" NO_PROXY" s" 0.0.0.0" CMD:ENV+
+   s" no_proxy" s" " CMD:ENV+  s" NO_PROXY" NAMED-HOST$ CMD:ENV+
    s" upper" CHILD ;
 
 
+\ The routing cases tell the routes apart by the named origin's body, so it
+\ must answer when reached directly.
+: NAMED-DIRECT-CASE ( -- )
+   PATH-HELLO$ NAMED-READY {: subject:CURL:handle :}
+   subject s" " CURL:PROXY! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject CURL:CLEANUP
+   s" the named origin answers when reached directly" T-LABEL
+   LAST-CODE @ 0 T=
+   BODY$ HELLO$ T$= ;
+
+
 : TEST-PROXY ( -- )
+   NAMED-DIRECT-CASE
    [: PROXY-CHILD ;] CMD:WITH-COMMAND
    LOOPBACK-CASE
    [: NAMED-CHILD ;] CMD:WITH-COMMAND
    [: EVERY-CHILD ;] CMD:WITH-COMMAND
-   [: UPPER-CHILD ;] CMD:WITH-COMMAND ;
+   HB-TARGET-WINDOWS? 0= if [: UPPER-CHILD ;] CMD:WITH-COMMAND then ;
 
 
 \ The stop child in mode, captured against the silent listener, its `ready` read.
@@ -5662,14 +5700,16 @@ TIGHT-FILL
 
 \ Every request whose arrival the test guarantees arrived exactly once, and the
 \ transfers their ceilings ended arrived as their cases found; on Linux
-\ TEST-CODED's impersonating handle makes one more.
+\ TEST-CODED's impersonating handle makes one more, and on Windows, which
+\ starts no upper child, there is one fewer.
 : TEST-SERVER ( -- )
    s" the server task served every request and reported no fault" T-LABEL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   193 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
-   HB-TARGET-LINUX? if 1+ then T= ;
+   194 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   HB-TARGET-LINUX? if 1+ then
+   HB-TARGET-WINDOWS? if 1- then T= ;
 
 
 : TEST-HTTPS ( -- )
