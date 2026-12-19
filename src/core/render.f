@@ -358,7 +358,7 @@ variable RBUF-CELL   \ the cells RBUF-ROW has passed in its row, from the top
         THEN
         over RBUF-PASS
      ELSE
-        dup P>TYPE RBUF+  P>REST  1 RBUF-CELL +!
+        dup P>TYPE RBUF+  dup P>TYPE CELL-TERMS RBUF-CELL +!  P>REST
      THEN
    REPEAT
    dup RBUF-TAIL !
@@ -1169,7 +1169,7 @@ LOCSHOW-INSTALL
 \ none) and whether it has them.
 : RECORD-ROWS ( n -- n n n n bool )
    {: off:n :}
-   off E-PTR E-INST-RESET
+   off E-PTR E-INST-RESET  -1 EI-RENDERING !
    off E-PTR E-HASR@ 0 <> {: hasr:bool :}
    off E-PTR E-DIN@ E-INST  off E-PTR E-DOUT@ E-INST
    hasr IF off E-PTR E-RIN@ E-INST  off E-PTR E-ROUT@ E-INST ELSE 0 0 THEN

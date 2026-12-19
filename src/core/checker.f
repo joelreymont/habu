@@ -17322,6 +17322,7 @@ variable EI-AK-HW              \ E-I-AK-RESET clears only [0, EI-AK-HW), the spa
 variable EI-REC                \ the record being instantiated: its offset + 1, 0 for the TOP row
 variable EI-FLOWS              \ its first EN-FLOW node, 0 for none
 variable EI-TOP                \ the instance is the interpret row's, its nodes in the read buffer
+variable EI-RENDERING          \ a render takes the instance: E-INST-CELL leaves a folded cell whole
 \ Per EN.G number, the instance's term, 0 until made; EI-QN-HW is past the last set.
 TABLE-BASE EI-QN-P     variable EI-QN-CAP     variable EI-QN-HW
 \ Per EN.G number, its first and last filing (index + 1, 0 for none); EI-FK-HW is
@@ -19828,7 +19829,7 @@ package CHECK
    if rec FEP-SET then ;
 
 : E-INST-COUNTS ( n n -- ) {: tvn:n rvn:n :}
-   0 EI-REC !  0 EI-FLOWS !  0 EI-TOP !
+   0 EI-REC !  0 EI-FLOWS !  0 EI-TOP !  0 EI-RENDERING !
    EI-QN-HW @ 0 ?do 0 i cells EI-QN-P @ + ! loop  0 EI-QN-HW !
    EI-FK-HW @ 0 ?do 0 i EI-FK !  0 i EI-FK cell+ ! loop  0 EI-FK-HW !
    0 EI-FF-N !  0 EI-FILED !
@@ -19990,9 +19991,10 @@ package CHECK
    cell ;
 
 \ The pushes of row cell node in pool, whose type instantiated to t, top and
-\ lowest: a folded value's hidden cells, tag on top, else its one cell.
+\ lowest: a folded value's hidden cells, tag on top, else its one cell; a
+\ render's instance keeps a folded value as its one cell.
 : E-INST-CELL ( n ^u8 ^u8 -- n n ) {: t:n node:^ pool:^ :}
-   pool USIGS = IF node EN-FOLDED? ELSE RES-FALSE THEN 0= IF
+   pool USIGS =  EI-RENDERING @ 0=  and IF node EN-FOLDED? ELSE RES-FALSE THEN 0= IF
       t 0 MK-PUSH  node pool TOP-CELL-LOAD  dup EXIT
    THEN
    t 0 MK-HIDDEN 0 MK-PUSH {: low:n :}
