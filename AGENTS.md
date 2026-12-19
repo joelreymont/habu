@@ -40,8 +40,13 @@ Application-specific policy and model workflows stay out of the language core.
   work runs on its own task and gives back what it takes.
 - A machine that coordinates tasks or processes (a pool, a connection's
   life, a call's sends) has a TLA+ spec in `spec/` that TLC checks.
-- A source file under `src/` or `tools/` defines one package, named after
-  the file; `test/one-package-test.f` fails the suite otherwise.
+- A file under `src/` or `tools/` opens exactly one top-level package, named
+  after the file, and a file under `test/` at most one; a `package` inside an
+  open package is a part of it. No two files open one package: a build seals
+  each package it bakes, so a file of it left out of the bake is
+  `E-SEALED-PACKAGE`. Only the per-target alternatives and reopen fixtures
+  that `test/one-package-test.f` declares share one; that test fails the suite
+  on a breach of either rule by a file outside its LISTED ledger.
 
 ## Findings
 

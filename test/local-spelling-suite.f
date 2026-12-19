@@ -84,7 +84,7 @@ public
 ;package
 
 \ ---- section 3: it is the TOKEN that resolves, not the text ------------------
-package LSP-TOKENS
+package LSP-SPELLED
 public
 
 \ A longer name that contains the local's letters.
@@ -118,7 +118,7 @@ public
 ;package
 
 \ ---- the cases ---------------------------------------------------------------
-package LSP-TEST
+package LSP-CASES
 private
 
 : INCIDENT-CASE ( -- )
@@ -143,7 +143,7 @@ private
 
 : TOKEN-CASE ( -- )
    s" the local's spelling in a comment, a string or a longer name moves nothing" T-LABEL
-   3 LSP-TOKENS:SPELLED 15 T= ;
+   3 LSP-SPELLED:SPELLED 15 T= ;
 
 : UNDEFINED-CASE ( -- )
    s" a differently-cased mention with no word of that name is undefined by name" T-LABEL
@@ -163,4 +163,4 @@ public
 
 ;package
 
-LSP-TEST:RUN
+LSP-CASES:RUN

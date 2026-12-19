@@ -8,7 +8,7 @@ require src/habu/boot-cells.f
 require src/habu/code-bytes.f
 require src/compiler/native/dict.f
 require src/lib/fmt.f
-require tools/code-dump-x64.f
+HB-TARGET-X86-64? [if] require tools/code-dump-x64.f [then]
 require tools/code-dump-core.f
 require src/lib/test/runner.f
 require src/compiler/native/dict.f
