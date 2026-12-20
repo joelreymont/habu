@@ -20,6 +20,7 @@ require src/lib/vector.f
 require src/lib/heap.f
 require src/lib/map.f
 require src/lib/process.f
+require src/lib/process-reaper.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/process-cwd.f
@@ -87,39 +88,42 @@ CAST: >VECTORS ( ^n -- ^vectors )
 : ERR-CAP ( ^n -- ^n ) 13 cells + ;
 : CPU ( ^n -- ^n ) 14 cells + ;
 : PEAK ( ^n -- ^n ) 15 cells + ;
+: REAPS ( ^n -- ^n ) 16 cells + ;        \ 1: each run starts a reaper (REAPED)
+17 constant SCALARS
+: VECS ( ^n -- ^vectors ) SCALARS cells + >VECTORS ;
 \ NUL-terminated arguments, back to back
 : ARG-BYTES ( ^n -- ^^VEC:vector<u8> )
-   16 cells + >VECTORS VECTORS-ARG-BYTES ;
+   VECS VECTORS-ARG-BYTES ;
 \ NUL-terminated caller entries, back to back
 : ENV-BYTES ( ^n -- ^^VEC:vector<u8> )
-   16 cells + >VECTORS VECTORS-ENV-BYTES ;
+   VECS VECTORS-ENV-BYTES ;
 : IN-BYTES ( ^n -- ^^VEC:vector<u8> )
-   16 cells + >VECTORS VECTORS-IN-BYTES ;
+   VECS VECTORS-IN-BYTES ;
 \ UNSETENV's NUL-terminated names, back to back
 : UNSET-BYTES ( ^n -- ^^VEC:vector<u8> )
-   16 cells + >VECTORS VECTORS-UNSET-BYTES ;
+   VECS VECTORS-UNSET-BYTES ;
 \ the child's argv, built by PREPARE
 : ARGV-VEC ( ^n -- ^^VEC:vector<^u8> )
-   16 cells + >VECTORS VECTORS-ARGV ;
+   VECS VECTORS-ARGV ;
 \ the child's envp, built by PREPARE
 : ENVP-VEC ( ^n -- ^^VEC:vector<^u8> )
-   16 cells + >VECTORS VECTORS-ENVP ;
+   VECS VECTORS-ENVP ;
 \ each argument's offset in ARG-BYTES
 : ARG-OFF ( ^n -- ^^VEC:vector<n> )
-   16 cells + >VECTORS VECTORS-ARG-OFF ;
+   VECS VECTORS-ARG-OFF ;
 \ each caller entry's offset in ENV-BYTES
 : ENV-OFF ( ^n -- ^^VEC:vector<n> )
-   16 cells + >VECTORS VECTORS-ENV-OFF ;
+   VECS VECTORS-ENV-OFF ;
 \ FD+'s child/parent pairs, back to back
 : PLACED ( ^n -- ^^VEC:vector<n> )
-   16 cells + >VECTORS VECTORS-PLACED ;
+   VECS VECTORS-PLACED ;
 \ each unset name's offset in UNSET-BYTES
 : UNSET-OFF ( ^n -- ^^VEC:vector<n> )
-   16 cells + >VECTORS VECTORS-UNSET-OFF ;
+   VECS VECTORS-UNSET-OFF ;
 \ a MAP indexing envp entries by name during PREPARE, unused on Windows
 : ENV-NAMES ( ^n -- ^^VEC:vector<n> )
-   16 cells + >VECTORS VECTORS-ENV-NAMES ;
-16 VECTORS-CELLS + constant HEAD-CELLS
+   VECS VECTORS-ENV-NAMES ;
+SCALARS VECTORS-CELLS + constant HEAD-CELLS
 
 PROCESS:PATHZ-CAP constant PATHZ-CAP
 HEAD-CELLS PATHZ-CAP 2 * 7 + 8 / + constant CTX-CELLS
@@ -164,6 +168,7 @@ LINEAR: ERASE ( CMD:command -- ^n )
    h UNSET-OFF @ 0 VEC:RESIZE
    0 h CWD-LEN !
    1 h INHERIT !
+   0 h REAPS !
    PROCESS:NO-FD h CANCEL-FD !
    h CAPTURE-RESET ;
 
@@ -229,7 +234,7 @@ public
    [: RUN-BODY ;] [: CLOSE ;] finally ;
 
 \ Forget the arguments, entries, unset names, stdin, directory, placements, lent
-\ descriptor and last outcome; the storage stays for reuse.
+\ descriptor, ENV-HERMETIC, REAPED and last outcome; the storage stays for reuse.
 : RESET ( CMD:command -- CMD:command )
    CTX CLEAR-BUILD ;
 
@@ -286,6 +291,15 @@ public
 \ gives the child this process's SystemRoot unless a caller entry names it.
 : ENV-HERMETIC ( CMD:command -- CMD:command )
    CTX 0 swap INHERIT ! ;
+
+\ Until RESET a run spawns its child in a new reaper's group, SIGHUP blocked;
+\ at the run's end or this program's, SIGKILL too, the reaper kills each member
+\ with its tree, a leaver only via a parent in it. The child leads no group, so
+\ it can setsid, and then outlives this program. Windows: a kill-on-close job.
+\ A child this program forks without exec holds the reaper's pipe, so while it
+\ lives this program's death goes unseen.
+: REAPED ( CMD:command -- CMD:command )
+   CTX 1 swap REAPS ! ;
 
 
 \ The next runs' child inherits no variable of this name, neither from this
@@ -494,19 +508,20 @@ HB-TARGET-WINDOWS? 0= [if]
 
 
 \ The run's request from the context's own storage; FD+'s placements apply after
-\ the stdio slots.
-: REQUEST ( ^n -- PROCESS:request )
-   {: h:^ :}
+\ the stdio slots, then join: nothing, or PROCESS:REAPED with the run's reaper.
+: REQUEST ( ^n [ PROCESS:request -- PROCESS:request ] -- PROCESS:request )
+   {: h:^ join :}
    h PATHZ dup ZLEN >str PROCESS:NEW PROCESS:HERMETIC
    h ARGV-VEC @ 0 VEC:AT PROCESS:ARGV
    h ENVP-VEC @ 0 VEC:AT PROCESS:ENVP
    h CWD-LEN @ 0 > if h CWDZ h CWD-LEN @ >str PROCESS:CWD then
    STDIO
-   h PLACE ;
+   h PLACE
+   join execute ;
 
 
-: SPAWN ( ^n -- ) {: h:^ :}
-   [: h REQUEST PROCESS:SPAWN ;] PROCESS:CAPTURE-ADOPT-SPAWN ;
+: SPAWN ( ^n [ PROCESS:request -- PROCESS:request ] -- ) {: h:^ join :}
+   [: h join REQUEST PROCESS:SPAWN ;] PROCESS:CAPTURE-ADOPT-SPAWN ;
 
 
 \ process.f's growing loop asks for room for `need` bytes and keeps the length
@@ -553,13 +568,37 @@ HB-TARGET-WINDOWS? 0= [if]
    FD>N PROCESS:CANCEL-FD !
    PROCESS:STOP-ASK ;
 
-: CAPTURE ( ^n fd ms -- ^n fd ms )
-   {: h:^ cancel:fd timeout:ms :}
+: CAPTURE-JOINED ( ^n fd ms [ PROCESS:request -- PROCESS:request ] -- )
+   {: h:^ cancel:fd timeout:ms join :}
    timeout PROCESS:STDIN-CAPTURE-BEGIN
    cancel START-CANCEL
-   h SPAWN
+   h join SPAWN
    h IN-BYTES @ VEC:BYTES
-   [: OUT-ROOM ;] [: ERR-ROOM ;] PROCESS:RUN-STDIN-GROWING-BOTH-CAPTURE-ENDING-LOOP
+   [: OUT-ROOM ;] [: ERR-ROOM ;] PROCESS:RUN-STDIN-GROWING-BOTH-CAPTURE-ENDING-LOOP ;
+
+\ Constant text only, so the capture's stated text stays.
+: STOP ( PROCESS:reaper -- )
+   {: rp :}
+   [: rp PROCESS:REAPER-STOP ;] catch {: code:n :}
+   code 0= if exit then
+   2 s\" process-command: a run's reaper did not stop\n" write drop
+   code throw ;
+
+\ The reaper starts before the capture opens anything and stops on every way
+\ out of it, a halt included; `finally` keeps the capture's code over the stop's.
+: REAPED-CAPTURE ( ^n fd ms -- )
+   {: h:^ cancel:fd timeout:ms :}
+   PROCESS:REAPER-START {: rp :}
+   [: h cancel timeout [: rp PROCESS:REAPED ;] CAPTURE-JOINED ;]
+   [: rp STOP ;] finally ;
+
+: CAPTURE ( ^n fd ms -- ^n fd ms )
+   {: h:^ cancel:fd timeout:ms :}
+   h REAPS @ 0<> if
+      h cancel timeout REAPED-CAPTURE
+   else
+      h cancel timeout [: ;] CAPTURE-JOINED
+   then
    h cancel timeout ;
 
 : OUTCOME-OF ( ^n -- PROCESS:ending ) {: h:^ :}
