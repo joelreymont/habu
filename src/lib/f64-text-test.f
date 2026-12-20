@@ -1,4 +1,5 @@
-\ f64-text-test.f - PARSE, FORMAT and PARSE-F32 against exact answers.
+\ f64-text-test.f - PARSE, FORMAT, PARSE-F32 and FORMAT-F32 against exact
+\ answers.
 \ PARSE-F32's tests catch: a decimal rounded to binary64 and then again to
 \ binary32, which misreads one just past a binary32 halfway point at 26 digits,
 \ past 800 digits or beside 2^-150, and one just below halfway to 2^128; a
@@ -6,6 +7,12 @@
 \ 2^128; 2^-150 and its neighbours misrounded to the least subnormal or zero;
 \ zero's sign lost; nine digits of a binary32 not reading back to it; and a
 \ disagreement with PARSE narrowed where rounding twice cannot differ.
+\ FORMAT-F32's tests catch binary64's digits for a binary32; a binary64 cut
+\ short instead of rounded to the nearest binary32; the gap below a power of
+\ two taken as wide as above; an equally close pair of shortest decimals not
+\ resolved to the even digit; a misplaced point or wrong zeros at either end
+\ of binary32's range; a NaN or an overflow formatted; and an answer
+\ PARSE-F32 does not read back.
 require src/lib/string.f
 require src/lib/f64-text.f
 require src/lib/test/assert.f
@@ -231,6 +238,35 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" 0" F32-BITS 0 T=  s" -0" F32-BITS $80000000 T=
    s" -inf" PARSE-F32 ERROR-CODE 3 T=  s" 1x" PARSE-F32 ERROR-CODE 2 T= ;
 
+\ FORMAT-F32 of value is expected, which reads back to binary32 pattern bits.
+: EXPECT-NARROWED ( r n str -- ) {: value:r bits:n expected:str :}
+   value OUTPUT MAX-BYTES FORMAT-F32 MATCH result
+      ok OF ENDOF err OF drop s" format-f32 answered err" T-FAIL-AS 0 ENDOF
+   ;MATCH {: actual:n :}
+   OUTPUT actual >str expected STR:= TTRUE
+   OUTPUT actual >str F32-BITS bits T= ;
+
+\ FORMAT-F32 of binary32 pattern bits is expected, which reads back to bits.
+: EXPECT-F32 ( n str -- ) {: bits:n expected:str :}
+   bits F32:WIDEN bits expected EXPECT-NARROWED ;
+
+: F32-FORMAT-RUN ( -- )
+   0 s" 0" EXPECT-F32 $80000000 s" -0" EXPECT-F32
+   $3DCCCCCD s" 0.1" EXPECT-F32
+   \ Cut short, not rounded, binary64's -1/3 is $BEAAAAAA: -0.3333333.
+   $BFD5555555555555 BITS>F64 $BEAAAAAB s" -0.33333334" EXPECT-NARROWED
+   \ With the gap below 2^25 as wide as above, 33554430: 2^25's predecessor.
+   $4C000000 s" 33554432" EXPECT-F32
+   \ 1048576.25 is as close to 1048576.2 as to 1048576.3; both read back to it.
+   $49800002 s" 1048576.2" EXPECT-F32
+   $7F7FFFFF s" 34028235" 31 s" " PADDED EXPECT-F32
+   $00800000 s" 0." 37 s" 11754944" PADDED EXPECT-F32
+   $007FFFFF s" 0." 37 s" 11754942" PADDED EXPECT-F32
+   1 s" 0." 44 s" 1" PADDED EXPECT-F32
+   $7FC00000 F32:WIDEN OUTPUT MAX-BYTES FORMAT-F32 FORMAT-ERROR 3 T=
+   $48078287F49C4A1D BITS>F64 OUTPUT MAX-BYTES FORMAT-F32 FORMAT-ERROR 3 T=
+   $5A OUTPUT c! 0.5 OUTPUT 2 FORMAT-F32 FORMAT-ERROR 4 T= OUTPUT c@ $5A T= ;
+
 \ Hundreds of digits, and significands past 18 digits.
 : LONG-CASES ( -- )
    s" 1" 400 s" e9223372036854775807" PADDED PARSE ERROR-CODE 3 T=
@@ -294,6 +330,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
    s" f64 spellings" T-LABEL  PROPERTY-RUN [: SPELLING-OK? ;] PROP:CHECK TTRUE
    s" f32 cases" T-LABEL  F32-CASES-RUN
+   s" f32 format" T-LABEL  F32-FORMAT-RUN
    F32-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
    s" f32 spellings" T-LABEL
    PROPERTY-RUN [: F32-SPELLING-OK? ;] PROP:CHECK TTRUE

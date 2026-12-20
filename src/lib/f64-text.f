@@ -1,8 +1,10 @@
 \ f64-text.f - exact float text computed in integers: PARSE rounds a decimal to
 \ the nearest binary64, PARSE-F32 to the nearest binary32, and FORMAT writes a
-\ finite binary64's shortest decimal that reads back. None reads the locale or
-\ the rounding mode or calls anything foreign. Output is copied only after
-\ success.
+\ finite binary64's shortest decimal that reads back, FORMAT-F32 a binary32's.
+\ The private words take a format as `mant` stored mantissa bits and `width`
+\ exponent bits under the sign bit: 52 and 11, or 23 and 8.
+\ None reads the locale or the rounding mode or calls anything foreign. Output
+\ is copied only after success.
 \ STORAGE CLASS. TASK-LOCAL: the work buffers. No conversion yields.
 
 require src/lib/bignum.f
@@ -17,10 +19,11 @@ package F64-TEXT
 using MEM
 
 public
-\ Always enough for FORMAT: the length of the negative least subnormal.
+\ Always enough for FORMAT and FORMAT-F32: the length of binary64's negative
+\ least subnormal.
 327 constant MAX-BYTES
 \ `trailing`: bytes after a decimal; `nonfinite`: nan, inf, infinity, overflow;
-\ `capacity`: FORMAT room below 0 or short; `runtime`: never, callers match it.
+\ `capacity`: output room below 0 or short; `runtime`: never, callers match it.
 ENUM fault malformed trailing nonfinite capacity runtime ;ENUM
 
 private
@@ -99,11 +102,13 @@ BIG-AT FORMAT-LIMBS BIGNUM:BYTES + constant FORMAT-BYTES
 
 \ The shortest decimal in v's rounding interval, by PICK over v and its ends
 \ at 18 digits; floor(L x 1292913986 / 2^32) is k or k + 1, L the bit length.
-: FIND-DECIMAL ( n ^u8 -- n n n ) {: bits:n work:^ :}
-   bits 52 rshift {: biased:n :}
-   bits $FFFFFFFFFFFFF and {: mantissa:n :}
-   biased 0= if mantissa -1074 else
-      mantissa $10000000000000 or biased 1075 -
+: FIND-DECIMAL ( n n n ^u8 -- n n n ) {: bits:n mant:n width:n work:^ :}
+   bits mant rshift 1 width lshift 1- and {: biased:n :}
+   bits 1 mant lshift 1- and {: mantissa:n :}
+   \ Minus the least subnormal's exponent: 1074 or 149.
+   1 width 1- lshift 2 - mant + {: tiny:n :}
+   biased 0= if mantissa tiny negate else
+      mantissa 1 mant lshift or biased tiny 1+ -
    then {: f:n e:n :}
    mantissa 0= biased 1 > and if 1 else 2 then {: below:n :}
    f 1 and 0= {: even:bool :}
@@ -146,19 +151,21 @@ BIG-AT FORMAT-LIMBS BIGNUM:BYTES + constant FORMAT-BYTES
    digits divisor mod target before 1+ + precision before - PUT-DIGITS
    prefix precision 1+ + ;
 
-: FORMAT-LENGTH ( n ^u8 -- n ) {: bits:n work:^ :}
-   bits MAGNITUDE-MASK and dup 0= if
-      drop work 128 + 0 0 1 bits 0 < PLAIN! exit
-   then work FIND-DECIMAL {: digits:n exponent:n precision:n :}
-   work 128 + digits exponent precision bits 0 < PLAIN! ;
+\ Writes the text of finite bits, zero included, and answers its length.
+: FORMAT-LENGTH ( n n n ^u8 -- n ) {: bits:n mant:n width:n work:^ :}
+   bits mant width + rshift 1 and 0<> {: negative:bool :}
+   bits 1 mant width + lshift 1- and 0= if
+      work 128 + 0 0 1 negative PLAIN! exit
+   then bits mant width work FIND-DECIMAL {: digits:n exponent:n precision:n :}
+   work 128 + digits exponent precision negative PLAIN! ;
 
-: FORMAT-WORK ( n ^u8 -- n ^u8 ) {: bits:n work:^ :}
-   bits work FORMAT-LENGTH work 112 + CELL-VIEW ! bits work ;
+: FORMAT-WORK ( n n n ^u8 -- n ^u8 ) {: bits:n mant:n width:n work:^ :}
+   bits mant width work FORMAT-LENGTH work 112 + CELL-VIEW ! bits work ;
 
 \ The output is copied out before the scope releases the work buffer.
-: FORMAT-COPY ( n ^u8 n ^u8 NUM:alloc-byte-len -- result<n,fault> )
-   drop {: bits:n out:^ capacity:n work:^ :}
-   bits work FORMAT-WORK 2drop
+: FORMAT-COPY ( n n n ^u8 n ^u8 NUM:alloc-byte-len -- result<n,fault> )
+   drop {: bits:n mant:n width:n out:^ capacity:n work:^ :}
+   bits mant width work FORMAT-WORK 2drop
    work 112 + CELL-VIEW @ {: len:n :}
    len capacity > if F64--TEXT-FAULT:CAPACITY RESULT:ERR exit then
    work 128 + out len BYTE-COPY len RESULT:OK ;
@@ -172,7 +179,18 @@ public
       F64--TEXT-FAULT:NONFINITE RESULT:ERR exit
    then
    capacity 0 < if F64--TEXT-FAULT:CAPACITY RESULT:ERR exit then
-   value IEEE754:F64>BITS out capacity
+   value IEEE754:F64>BITS 52 11 out capacity
+   FORMAT-BYTES BYTES-ALLOC-LEN [: FORMAT-COPY ;] WITH-BYTES ;
+
+\ As FORMAT, for value rounded to the nearest binary32: the shortest decimal
+\ PARSE-F32 reads back to it. A value that rounds to infinity is nonfinite.
+: FORMAT-F32 ( r ^u8 n -- result<n,fault> ) {: value:r out:^ capacity:n :}
+   value F32:NARROW {: bits:n :}
+   bits $7FFFFFFF and $7F800000 < 0= if
+      F64--TEXT-FAULT:NONFINITE RESULT:ERR exit
+   then
+   capacity 0 < if F64--TEXT-FAULT:CAPACITY RESULT:ERR exit then
+   bits 23 8 out capacity
    FORMAT-BYTES BYTES-ALLOC-LEN [: FORMAT-COPY ;] WITH-BYTES ;
 
 private
@@ -201,8 +219,7 @@ private
    digits exponent work CELL-VIEW mant width F64-DECIMAL:BINARY-BITS ;
 
 
-\ The pattern nearest a text GRAMMAR admits, of `mant` stored mantissa bits
-\ and `width` exponent bits; the sign joins last, at the bit above them.
+\ The pattern nearest a text GRAMMAR admits; the sign joins last.
 : READ-DECIMAL ( str n n -- n )
    {: text:str mant:n width:n :}
    text STR:DATA c@ $2D = if 1 mant width + lshift else 0 then {: sign:n :}
