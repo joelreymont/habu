@@ -3094,7 +3094,8 @@ variable CUT-FD                         \ the pooled socket the cut request take
 
 \ libcurl names a proxy it cannot read whole, its password included.
 \ The handle's proxy is this server, which answers CONNECT to the target as
-\ ROUTE says; each refusal fails the transfer as CURLE_RECV_ERROR.
+\ ROUTE says; each refusal fails the transfer, with a code libcurl's version
+\ picks (CURLE_RECV_ERROR in 8.5, CURLE_COULDNT_CONNECT in 8.23).
 : TUNNEL-FETCH ( CURL:handle str -- ) {: subject:CURL:handle target:str :}
    SB-RESET
    s" https://" SB-APPEND
@@ -3103,7 +3104,7 @@ variable CUT-FD                         \ the pooled socket the cut request take
    subject SB$ CURL:URL! EXPECT-OK
    subject PROXY-URL$ CURL:PROXY! EXPECT-OK
    subject BODY-CAP >LEN FETCH
-   LAST-CODE @ 56 T=
+   LAST-CODE @ 0<> TTRUE
    subject CURL:RESPONSE-STATUS 0 T= ;
 
 

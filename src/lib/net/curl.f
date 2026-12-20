@@ -3399,8 +3399,8 @@ public
 : RESPONSE-STATUS ( handle -- n ) INFO-STATUS IDLE-INFO ;
 
 \ The status of the proxy's answer to an idle handle's last CONNECT, 0 when
-\ none came: a tunnel the proxy refused or closed fails as CURLE_RECV_ERROR
-\ either way, and RESPONSE-STATUS is 0.
+\ none came: a tunnel the proxy refused or closed fails the transfer either
+\ way, with a code libcurl's version picks, and RESPONSE-STATUS is 0.
 : CONNECT-STATUS ( handle -- n ) INFO-CONNECT-CODE IDLE-INFO ;
 
 \ Whether an idle handle's last transfer received its reply's whole header
