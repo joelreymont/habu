@@ -1,7 +1,8 @@
 ---- MODULE Db ----
 EXTENDS Integers, FiniteSets, DbCommitTable
 CONSTANTS Readers, Writes, Compactions, Mutant
-ASSUME Mutant \in {"none", "dbfree", "stay", "leak", "anytoken", "nocap", "late"}
+ASSUME Mutant \in {"none", "dbfree", "stay", "leak", "anytoken", "nocap", "late",
+                    "earlyack", "unsyncedsel", "keptlock", "repin"}
 Slots == 0..2
 Slot(g) == IF g = 0 THEN 0 ELSE IF g % 2 = 1 THEN 1 ELSE 2
 \* Version numbers stand for an entire immutable reachable graph, not its pages.
@@ -47,7 +48,10 @@ RootSync == /\ phase = "root-renamed" /\ Mark("root-synced")
             /\ <<"pages-synced", "installed", "complete">> \in Lines
             /\ durableRoot' = root
             /\ UNCHANGED <<selected,durableSel,root,data,shadow,done,pins,mapvars>>
-Ack == /\ phase = "root-synced" /\ Mark("idle") /\ done' = root[Active]
+Ack == /\ phase \in IF Mutant = "earlyack" THEN {"root-renamed", "root-synced"}
+                     ELSE {"root-synced"}
+       /\ Mark(IF Mutant = "keptlock" THEN "root-synced" ELSE "idle")
+       /\ done' = root[Active]
        /\ UNCHANGED <<selected,durableSel,root,durableRoot,data,shadow,pins,mapvars>>
 ShadowStart == /\ phase = "idle" /\ selected < Compactions
                /\ Mark("shadow-copy") /\ shadow' = Slot(selected+1)
@@ -64,7 +68,8 @@ Verify == /\ phase = "shadow-root-synced" /\ Mark("shadow-verified")
           /\ UNCHANGED <<selected,durableSel,root,durableRoot,data,shadow,done,pins,mapvars>>
 \* The cutover: the database's map stays on the old pair until a Map of the
 \* new token replaces it.
-SelectRename == /\ phase = "shadow-verified" /\ Mark("selector-renamed")
+SelectRename == /\ phase = "shadow-verified"
+                /\ Mark(IF Mutant = "unsyncedsel" THEN "idle" ELSE "selector-renamed")
                 /\ selected' = selected+1
                 /\ UNCHANGED <<durableSel,root,durableRoot,data,shadow,done,pins,mapvars>>
 SelectSync == /\ phase = "selector-renamed" /\ Mark("selector-synced")
@@ -77,7 +82,7 @@ Retire == /\ phase \in {"selector-synced","cleanup-ready"} /\ Mark("idle")
           /\ data' = [s \in Slots |-> IF s = Active THEN {root[s],durableRoot[s]} ELSE {}]
           /\ shadow' = NoPin
           /\ UNCHANGED <<selected,durableSel,done,pins,mapvars>>
-Pin(r) == /\ phase # "crashed" /\ pins[r] = NoPin
+Pin(r) == /\ phase # "crashed" /\ (Mutant = "repin" \/ pins[r] = NoPin)
           /\ pins' = [pins EXCEPT ![r] = root[Active]]
           /\ tok' = [tok EXCEPT ![r] = selected]
           /\ UNCHANGED <<phase,selected,durableSel,root,durableRoot,data,shadow,done,hmap,dbmap,maps>>

@@ -2379,8 +2379,9 @@ that a handle's end is within its map's cap and the map's token is the
 handle's, and that no map is of a newer token than the current one. The
 model has one store, so a map's tree is always the handle's. CONFIGURE,
 which drops the database's pin on its map before any session opens, is not
-modelled. Each `Db-<mutant>.cfg` sets `Mutant` to break one of these,
-and fails.
+modelled. Each `Db-<mutant>.cfg` sets `Mutant` to break one property,
+one of these or `MapFreed`, `Safe`, `NoEarlyRetire`, `PinStability` or
+`Progress`, and fails; its first line names the fault.
 
 | Model transition | Native transition |
 | --- | --- |
@@ -2413,12 +2414,31 @@ from the repository root:
 bin/hb --load src/lib/db-test.f
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/Db.cfg spec/Db.tla
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/Db-live.cfg spec/Db.tla
-for m in dbfree stay leak liveleak anytoken nocap late; do  # each fails
+for m in dbfree stay leak liveleak anytoken nocap late earlyack unsyncedsel repin keptlock; do  # each fails
   tlc -workers auto -metadir /tmp/habu-tlc -config spec/Db-$m.cfg spec/Db.tla
 done
 ```
 
 A pass ends "Model checking completed. No error has been found."
+
+The nine first counts are TLC's runs of Zen's `NativeStore.tla` and its
+cfgs, which are `Db.tla` and these cfgs under other names.
+
+| `.cfg` | result | distinct states | depth | time |
+| --- | --- | --- | --- | --- |
+| `Db.cfg` | no error, exit 0 | 769,975 | 59 | 4 s |
+| `Db-live.cfg` (`-lncheck final`) | no error, exit 0 | 95,258 | 52 | 7 s |
+| `Db-dbfree.cfg` | `MapLive` violated, exit 12 | 552 | trace 10 | 0 s |
+| `Db-stay.cfg` | `OneCurrent` violated, exit 12 | 527 | trace 10 | 0 s |
+| `Db-late.cfg` | `CurrentNewest` violated, exit 12 | 491 | trace 10 | 0 s |
+| `Db-leak.cfg` | `NoLeak` violated, exit 12 | 206 | trace 11 | 0 s |
+| `Db-anytoken.cfg` | `MapFits` violated, exit 12 | 206 | trace 11 | 0 s |
+| `Db-nocap.cfg` | `MapFits` violated, exit 12 | 983 | trace 16 | 0 s |
+| `Db-liveleak.cfg` (`-lncheck final`) | `MapFreed` violated, exit 13 | 64 | trace 15 | 0 s |
+| `Db-earlyack.cfg` | `Safe` violated, exit 12 | 28 | trace 6 | 0 s |
+| `Db-unsyncedsel.cfg` | `NoEarlyRetire` violated, exit 12 | 171 | trace 10 | 0 s |
+| `Db-repin.cfg` | `PinStability` violated, exit 13 | 104 | trace 7 | 0 s |
+| `Db-keptlock.cfg` (`-lncheck final`) | `Progress` violated, exit 13 | 7 | trace 7 | 0 s |
 
 The crash test is Zen's, `test/native-store-crash.py` in Zen's checkout
 (Linux, with strace and hb on PATH), and stays there. It uses a private
@@ -2441,9 +2461,9 @@ caller can acknowledge only after the directory fsync successfully
 returns, even before the writer closes. Replacing that final fsync with
 EIO yields no acknowledgement; a newly opened reader can still see the
 whole new map after the earlier rename. That visibility is not a
-durability promise. As a model control, allowing `Ack` in
-`"root-renamed"` violates `Safe`: a version can have been acknowledged
-without its root being durable.
+durability promise. `Db-earlyack.cfg` acknowledges in
+`"root-renamed"`, as a root written without that fsync would, and fails
+`Safe`: a version is acknowledged before its root is durable.
 
 ### Generated recursive deletion
 
