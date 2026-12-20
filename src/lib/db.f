@@ -68,7 +68,9 @@ private
 5 constant STAT-ROOT-PUBLISHES
 6 constant STAT-RECOVERY-TRIMS
 7 constant STAT-RECOVERY-BYTES
+public
 8 constant STAT-GETS
+private
 9 constant STAT-RANGES
 public
 \ Pages a transaction moved out to its spill and read back from it.
@@ -96,8 +98,9 @@ MAX-COUNT 1+ constant OVERFLOW
 $3FFFFFFFFFFFFF constant MAX-PAGES
 
 TASK:+USER ACTIVE-HANDLE ^u8
-: ACTIVE ( -- ^u8 )
-   ACTIVE-HANDLE @ dup 0= if drop E-STATE throw then ;
+\ A word that holds throw is never copied into its callers: ACTIVE holds none.
+: NO-HANDLE ( -- ^u8 ) E-STATE throw ;
+: ACTIVE ( -- ^u8 ) ACTIVE-HANDLE @ dup 0= if drop NO-HANDLE then ;
 : CELL-AT ( n -- ^n ) cells ACTIVE + CELL-VIEW ;
 : ROOT-LENGTH ( -- ^n ) 1 CELL-AT ;
 : DATA-FD ( -- ^n ) 2 CELL-AT ;
@@ -160,18 +163,21 @@ HOT-FIRST HOT-BYTES * constant HOT-FIRST-BYTES
 : HOT ( -- ^^VEC:vector<u8> ) 11 SCRATCH >PAGE-VECTOR ;
 : HOT-COUNT ( -- ^n ) 12 SCRATCH ;
 : HOT-SLOT ( n -- ^u8 ) HOT-COUNT @ 1- and HOT-BYTES * HOT @ swap VEC:AT ;
-\ A pinned reader may reuse a verified, immutable page until it closes.
-\ Its tag is its one-based page id: zero never hits, and VEC hands over a zeroed block.
-2048 constant READ-SLOTS
-READ-SLOTS PAGE-BYTES * constant READ-CACHE-BYTES
-: CACHED? ( -- bool ) 6 SCRATCH @ 0<> ;
-: CACHE ( -- ^^VEC:vector<u8> ) 6 SCRATCH >PAGE-VECTOR ;
-: READ-SLOT ( n -- ^u8 ) READ-SLOTS 1- and PAGE-BYTES * CACHE @ swap VEC:AT ;
-: OPEN-CACHE ( -- )
-   HEAP:ALLOCATOR READ-CACHE-BYTES [type] u8 VEC:NEW CACHE ! ;
+\ Committed pages never change, so a kind byte goes only from 0 to the one
+\ kind the page's checked bytes have: plain stores suffice across tasks.
+STRUCTURE map OPAQUE DERIVE addr
+   FIELD base ^u8     \ the pages file, from byte 0
+   FIELD cap n        \ pages mapped
+   FIELD kinds ^u8    \ cap+1 bytes by page id: 0 not admitted, 1 tree, 2 body
+   FIELD tree n
+   FIELD token n
+   FIELD pins n       \ handles reading through it, plus one while the database names it
+;STRUCTURE
+CAST: >MAP-CELL ( ^n -- ^^map )
+: MAP? ( -- bool ) 6 SCRATCH @ 0<> ;
+: MAP ( -- ^^map ) 6 SCRATCH >MAP-CELL ;
 \ BEGIN LEAN GENERATED DISCARD
 : DISCARD ( -- )
-   CACHED? if CACHE @ VEC:DELETE 0 6 SCRATCH ! then
    HOT? if HOT @ VEC:DELETE 0 11 SCRATCH ! 0 HOT-COUNT ! then
    DIRTY? if SPILL FD>N OS-FILE:CLOSE 0 SPILL-SLOT ! then ;
 \ END LEAN GENERATED DISCARD
@@ -181,7 +187,9 @@ READ-SLOTS PAGE-BYTES * constant READ-CACHE-BYTES
 : BODY-END ( -- ^n ) 8 SCRATCH ;
 : BODY-USED ( -- ^n ) 9 SCRATCH ;
 : BOOTSTRAP? ( -- ^n ) 10 SCRATCH ;
-SCRATCH-OFFSET 13 cells + constant BODY-OFFSET
+\ The end the handle's map was pinned for; zero while it has none.
+: MAP-END ( -- ^n ) 13 SCRATCH ;
+SCRATCH-OFFSET 14 cells + constant BODY-OFFSET
 : BODY-OUT ( -- ^u8 ) ACTIVE BODY-OFFSET + ;
 : BODY-IN ( -- ^u8 ) BODY-OUT PAGE-BYTES + ;
 public
@@ -207,10 +215,56 @@ private
 : TRUE? ( -- ) LIVE? @ 0= if E-STATE throw then ;
 : WRITER ( -- ) TRUE? READER? @ 0<> if E-READ-ONLY throw then ;
 : IDLE ( -- ) WRITER TX @ 0<> WALKING? @ 0<> or if E-STATE throw then ;
+\ MAP-GATE guards every map's pins and the database's map; halts wait
+\ while it is held, so none leaves a count half changed.
+TASK:FACILITY MAP-GATE
+: GATED ( R [ R -- S ] -- S ) {: body :}
+   TASK:DEFER-ENTER MAP-GATE TASK:GET
+   body [: MAP-GATE TASK:RELEASE TASK:DEFER-LEAVE ;] finally ;
+
+\ A map of the handle's pages file, pinned once, for the caller.
+: MAKE-MAP ( n n n -- ^map ) {: end:n tree:n token:n :}
+   end 2 * {: cap:n :}
+   HEAP:ALLOCATOR [type] map ALLOC:NEW {: m:^map :}
+   [: HEAP:ALLOCATOR cap 1+ ALLOC:BYTES drop m MAP-KINDS !
+      DATA FD>N cap PAGE-BYTES * OS-FILE:MAP-READ MATCH nullable
+         none OF OS-FILE:ERRNO E-FS-IO FS:ERRNO-STOP ENDOF
+         some OF ENDOF
+      ;MATCH m MAP-BASE ! ;] catch {: code:n :}
+   code 0<> if
+      HEAP:ALLOCATOR m MAP-KINDS @ ALLOC:FREE HEAP:ALLOCATOR m ALLOC:DELETE code throw
+   then
+   cap m MAP-CAP ! tree m MAP-TREE ! token m MAP-TOKEN ! 1 m MAP-PINS ! m ;
+: FREE-MAP ( ^map -- ) {: m:^map :}
+   m MAP-BASE @ m MAP-CAP @ PAGE-BYTES * OS-FILE:UNMAP-FILE drop
+   HEAP:ALLOCATOR m MAP-KINDS @ ALLOC:FREE
+   HEAP:ALLOCATOR m ALLOC:DELETE ;
+\ Under MAP-GATE.
+: DROP-PIN ( ^map -- ) {: m:^map :}
+   -1 m MAP-PINS +! m MAP-PINS @ 0= if m FREE-MAP then ;
+: UNPIN ( -- )
+   MAP? 0= if exit then
+   MAP @ {: m:^map :}
+   0 MAP-END ! 0 6 SCRATCH !
+   [: m DROP-PIN ;] GATED ;
+\ A map of the handle's own, for a reader that has no database.
+: PIN-OWN ( -- )
+   COMMITTED-END @ TREE-ID @ 0 MAKE-MAP MAP ! COMMITTED-END @ MAP-END ! ;
+: MAPPED ( n -- ^u8 ) 1- PAGE-BYTES * MAP @ MAP-BASE @ swap + ;
+\ The kind of page id, or 0 where the handle has no map or id is past its end.
+: KIND ( n -- n ) {: id:n :}
+   id 0 > id MAP-END @ <= and if MAP @ MAP-KINDS @ id + c@ else 0 then ;
+: KIND! ( n u8 -- ) {: id:n kind:u8 :}
+   id 0 > id MAP-END @ <= and if kind MAP @ MAP-KINDS @ id + c! then ;
+: TREE? ( n -- bool ) KIND 1 = ;
+: TREE! ( n -- ) 1 KIND! ;
+: BODY? ( n -- bool ) KIND 2 = ;
+: BODY! ( n -- ) 2 KIND! ;
+
 \ BEGIN LEAN GENERATED DROP-DATA
 : DROP-DATA ( -- )
    LIVE? @ 0<> if
-      DISCARD 0 LIVE? ! 0 READER? ! 0 TX ! 0 WALKING? !
+      DISCARD UNPIN 0 LIVE? ! 0 READER? ! 0 TX ! 0 WALKING? !
       DATA FD>N OS-FILE:CLOSE
    then ;
 \ END LEAN GENERATED DROP-DATA
@@ -302,9 +356,11 @@ private
 
 HB-TARGET-LINUX? [if]
 \ O_TMPFILE: the file never has a name, so a crash leaves nothing behind.
+\ BEGIN LEAN GENERATED OPEN-SPILL
 : OPEN-SPILL ( -- fd )
    ROOT$ PARENT FS-LOCK:OPEN-DIR {: dir:fd :}
    [: dir FS:TEMP-AT ;] [: dir FD>N OS-FILE:CLOSE ;] finally ;
+\ END LEAN GENERATED OPEN-SPILL
 [then]
 HB-TARGET-LINUX? 0= [if]
 \ No O_TMPFILE: a dot file named for the tree's id beside root, made and
@@ -319,6 +375,7 @@ HB-TARGET-LINUX? 0= [if]
       MANIFEST stem STR:LEN + i + c!
    loop
    0 MANIFEST stem STR:LEN + 16 + c! MANIFEST ;
+\ BEGIN LEAN GENERATED SPILL-AT
 : SPILL-AT ( fd -- fd ) {: dir:fd :}
    SPILL-NAMEZ {: name:^u8 :}
    dir FD>N name 0 OS-FILE:UNLINK-AT drop
@@ -326,9 +383,12 @@ HB-TARGET-LINUX? 0= [if]
    f 0 < if E-FS-OPEN throw then
    dir FD>N name 0 OS-FILE:UNLINK-AT 0<> if f OS-FILE:CLOSE E-FS-IO throw then
    f >FD ;
+\ END LEAN GENERATED SPILL-AT
+\ BEGIN LEAN GENERATED OPEN-SPILL
 : OPEN-SPILL ( -- fd )
    ROOT$ PARENT FS-LOCK:OPEN-DIR {: dir:fd :}
    [: dir SPILL-AT ;] [: dir FD>N OS-FILE:CLOSE ;] finally ;
+\ END LEAN GENERATED OPEN-SPILL
 [then]
 
 \ Only the writer sees these temporary page numbers. Committed pages
@@ -358,12 +418,14 @@ HB-TARGET-LINUX? 0= [if]
 \ END LEAN GENERATED HOT-CLAIM
 \ A read brings the page into its slot; commit's one read of each page
 \ (PRIVATE-ONCE) does not.
+\ BEGIN LEAN GENERATED PRIVATE@
 : PRIVATE@ ( n ^u8 -- ) {: id:n p:^ :}
    id HOT-SLOT {: s:^ :}
    s LE:U64@ id <> if
       id HOT-CLAIM drop id s 16 + SPILL@ 0 s 8 + LE:U64! id s LE:U64!
    then
    s 16 + p PAGE-BYTES BYTE-COPY ;
+\ END LEAN GENERATED PRIVATE@
 \ BEGIN LEAN GENERATED PRIVATE POINT DISPATCH
 : PRIVATE-POINT-DISPATCH@ ( n ^u8 n n -- )
    {: v0:n v1:^u8 v2:n v3:n :}
@@ -378,14 +440,17 @@ HB-TARGET-LINUX? 0= [if]
    id HOT-SLOT {: s:^ :}
    s LE:U64@ id = if s 16 + p PAGE-BYTES BYTE-COPY else id p SPILL@ then ;
 \ END LEAN GENERATED PRIVATE-ONCE
+\ BEGIN LEAN GENERATED PRIVATE!
 : PRIVATE! ( ^u8 n -- ) {: p:^ id:n :}
    id HOT-CLAIM {: s:^ :}
    p s 16 + PAGE-BYTES BYTE-COPY 1 s 8 + LE:U64! id s LE:U64! ;
+\ END LEAN GENERATED PRIVATE!
 : OPEN-HOT ( -- )
    HOT? if exit then
    HEAP:ALLOCATOR HOT-FIRST-BYTES [type] u8 VEC:NEW HOT ! HOT-FIRST HOT-COUNT ! ;
 \ Doubles the slots: a page in slot i moves to slot i + n when its number
 \ has the bit of value n set, as n is a power of two.
+\ BEGIN LEAN GENERATED GROW-HOT
 : GROW-HOT ( -- )
    HOT-COUNT @ {: n:n :}
    HOT @ n 2 * HOT-BYTES * VEC:RESIZE-N n 2 * HOT-COUNT !
@@ -395,6 +460,7 @@ HB-TARGET-LINUX? 0= [if]
          s n i + HOT-SLOT HOT-BYTES BYTE-COPY 0 s LE:U64!
       then
    loop ;
+\ END LEAN GENERATED GROW-HOT
 \ BEGIN LEAN GENERATED STAGE
 : STAGE ( ^u8 n -- n ) {: p:^u8 old:n :}
    old PRIVATE? if p old PRIVATE! old exit then
@@ -422,9 +488,7 @@ HB-TARGET-LINUX? 0= [if]
 : READ-PAGE ( n n ^u8 -- ) {: id:n limit:n p:^ :}
    id 0 <= id limit > or if E-CORRUPT throw then
    id PRIVATE? if id p PRIVATE@ exit then
-   CACHED? if id READ-SLOT 24 + LE:U64@ id = if
-      id READ-SLOT LEVEL@ HEIGHT-LIMIT >= if E-CORRUPT throw then
-      id READ-SLOT p PAGE-BYTES BYTE-COPY exit then then
+   id TREE? if id MAPPED p PAGE-BYTES BYTE-COPY exit then
    id p READ-SEALED
    p LEVEL@ HEIGHT-LIMIT >= p COUNT@ MAX-COUNT > or if E-CORRUPT throw then
    p LEVEL@ 0<> p COUNT@ 1 < and if E-CORRUPT throw then
@@ -436,7 +500,7 @@ HB-TARGET-LINUX? 0= [if]
          p i VAL@ dup 0 <= swap id >= or if E-CORRUPT throw then
       loop
    then
-   CACHED? if p id READ-SLOT PAGE-BYTES BYTE-COPY then ;
+   id TREE! ;
 \ END LEAN GENERATED READ-PAGE
 
 : CLEAR-PAGE ( ^u8 -- ) {: p:^ :} FRAME-BYTES 0 ?do 0 p i + c! loop ;
@@ -543,14 +607,18 @@ HB-TARGET-LINUX? 0= [if]
 \ sync, close or rename; an atomic write throws it for its temporary file's
 \ write as for its sync) or E-FS-SYNC (a directory's sync). E-FS-OPEN and
 \ E-FS-STAT come before anything is written.
+\ BEGIN LEAN GENERATED WROTE?
 : WROTE? ( n -- bool ) {: code:n :} code E-FS-IO = code E-FS-SYNC = or ;
+\ END LEAN GENERATED WROTE?
 
 \ Runs a step that writes and syncs: a FAULT on a throw that may have
 \ written, any other throw rethrown.
+\ BEGIN LEAN GENERATED DURABLE
 : DURABLE ( [ -- ] str -- ) {: step what:str :}
    step catch {: code:n :}
    code WROTE? if code what FAULT then
    code 0<> if code throw then ;
+\ END LEAN GENERATED DURABLE
 
 : SYNC-PAGES ( fd -- ) {: f:fd :}
    [: f FD:SYNC ;] s" pages sync failed" DURABLE ;
@@ -576,6 +644,7 @@ HB-TARGET-LINUX? 0= [if]
 \ file, while the file a create makes with O_EXCL has a new tree id that
 \ only its own root holds. The removal is synced, so a power loss cannot
 \ bring the file back.
+\ BEGIN LEAN GENERATED DROP-CREATED
 : DROP-CREATED ( str str -- ) {: pages:str root:str :}
    FS:ERRNO {: cause:n :}
    [: root ABSENT? if
@@ -587,15 +656,19 @@ HB-TARGET-LINUX? 0= [if]
       code LOG:CODE+ LOG:;LINE
    then
    cause FS:CAUSE! ;
+\ END LEAN GENERATED DROP-CREATED
 
 \ A create's step that writes and syncs: on a throw that may have written it
 \ logs the step's line, drops what the create made, then stops the process;
 \ any other throw goes to CREATE-STORE, which drops it too.
+\ BEGIN LEAN GENERATED CREATE-STEP
 : CREATE-STEP ( [ -- ] str str str -- ) {: step pages:str root:str what:str :}
    step catch {: code:n :}
    code WROTE? if code FS:ERRNO what FAULT-LINE pages root DROP-CREATED STOP then
    code 0<> if code throw then ;
+\ END LEAN GENERATED CREATE-STEP
 
+\ BEGIN LEAN GENERATED INITIAL-ROOT
 : INITIAL-ROOT ( str str -- ) {: pages:str root:str :}
    VERSION ROOT-VERSION ! 0 BODY-IN 24 + LE:U64!
    ENTROPY:RANDOM TREE-ID !
@@ -611,6 +684,7 @@ HB-TARGET-LINUX? 0= [if]
    code 0<> if code throw then
    0= if E-PATH throw then
    PUBLISHED WORK-ROOT @ dup COMMITTED-ROOT ! COMMITTED-END ! ;
+\ END LEAN GENERATED INITIAL-ROOT
 
 \ BEGIN LEAN GENERATED PAGE LOWER
 : LOWER ( ^u8 n -- n ) {: p:^ k:n :}
@@ -721,20 +795,21 @@ HB-TARGET-LINUX? 0= [if]
    p id STAGE p 0 KEY@ p COUNT@ ;
 \ END LEAN GENERATED ERASE
 
+\ BEGIN LEAN GENERATED VIEW
 : VIEW ( -- n n ) TRUE?
    TX @ 2 >= if E-STATE throw then
    TX @ 0<> if WORK-ROOT @ WORK-END @ else COMMITTED-ROOT @ COMMITTED-END @ then ;
+\ END LEAN GENERATED VIEW
 
 \ A single point search never borrows a page across a nested read.
 \ On a pinned reader look directly at the verified page, without first
 \ copying 512 bytes from every branch into the mutation frame.
+\ BEGIN LEAN GENERATED POINT-PAGE
 : POINT-PAGE ( n n -- ^u8 ) {: id:n limit:n :}
-   CACHED? if id 0 > id limit <= and if
-      id READ-SLOT dup 24 + LE:U64@ id = if
-         dup LEVEL@ HEIGHT-LIMIT >= if E-CORRUPT throw then exit then drop
-   then then
+   id TREE? if id MAPPED exit then
    id 0 > id limit <= and id PRIVATE? and if id 0 FRAME PRIVATE-POINT@ 0 FRAME exit then
    id limit 0 FRAME READ-PAGE 0 FRAME ;
+\ END LEAN GENERATED POINT-PAGE
 \ BEGIN LEAN GENERATED FIND PATH
 : FIND ( n n n -- n bool ) {: id:n limit:n k:n :}
    id limit POINT-PAGE begin dup LEVEL@ 0<> while
@@ -854,9 +929,11 @@ HEIGHT-LIMIT 1+ constant COMPACT-BODY-LEVEL
    repeat drop ;
 \ END LEAN GENERATED APPEND-BYTES
 
+\ BEGIN LEAN GENERATED BODY-ENTRY?
 : BODY-ENTRY? ( n n -- bool )
    0 > swap 0 > and ROOT-VERSION @ RECORD-VERSION >=
    TX @ 1 = BODY-END @ 0<> and or and ;
+\ END LEAN GENERATED BODY-ENTRY?
 
 \ BEGIN LEAN GENERATED BODY-LIMIT
 : BODY-LIMIT ( -- n )
@@ -871,15 +948,13 @@ HEIGHT-LIMIT 1+ constant COMPACT-BODY-LEVEL
    TX @ 1 = id BODY-END @ 1+ = and BODY-USED @ 0<> and if
       BODY-OUT ENTRY-OFF + BODY-USED @ COMPACT-BODY-LEVEL exit
    then
-   BODY-IN {: p:^ :}
-   p 24 + LE:U64@ id <> if
-      CACHED? if id READ-SLOT 24 + LE:U64@ id = else false then if
-         id READ-SLOT p PAGE-BYTES BYTE-COPY
-      else
-         [: id p READ-SEALED ;] catch dup 0<> if 0 p 24 + LE:U64! throw then drop
-         CACHED? if p LEVEL@ HEIGHT-LIMIT >= if p id READ-SLOT PAGE-BYTES BYTE-COPY then then
-      then
-   then
+   id BODY? if id MAPPED else
+      BODY-IN {: buf:^ :}
+      buf 24 + LE:U64@ id <> if
+         [: id buf READ-SEALED ;] catch dup 0<> if 0 buf 24 + LE:U64! throw then drop
+         buf LEVEL@ HEIGHT-LIMIT >= if id BODY! then
+      then buf
+   then {: p:^ :}
    p LEVEL@ dup HEIGHT-LIMIT <> if
       COMPACT-BODY-LEVEL <> ROOT-VERSION @ COMPACT-RECORD-VERSION =
       TX @ 1 = BODY-END @ 0<> and or 0= or if E-CORRUPT throw then
@@ -1150,12 +1225,14 @@ private
    first if 6 hook execute then new ;
 \ END LEAN GENERATED COPY-PAGE
 
+\ BEGIN LEAN GENERATED SYNC-SELECTED-DIR
 : SYNC-SELECTED-DIR ( str -- ) {: dir:str :}
    dir FS-LOCK:OPEN-DIR {: f:fd :}
    [: [: f FD>N OS-FILE:FULL-SYNC 0<> if
          OS-FILE:ERRNO E-FS-SYNC FS:ERRNO-STOP
       then ;] s" directory sync failed" DURABLE ;]
    [: f FD>N OS-FILE:CLOSE ;] finally ;
+\ END LEAN GENERATED SYNC-SELECTED-DIR
 
 : SHADOW-ROOT ( str n -- ) {: root:str id:n :}
    ROOT-VERSION @ {: version:n :}
@@ -1224,20 +1301,28 @@ public
    code 0<> if DROP-DATA pages root DROP-CREATED code throw then ;
 \ END LEAN GENERATED CREATE-STORE
 
+\ BEGIN LEAN GENERATED OPEN
 : OPEN ( str str -- ) {: pages:str root:str :}
    pages root PATHS
    pages FS:OPEN-RDWR-NOFOLLOW ADOPT
    ['] OPEN-WRITER catch {: code:n :}
    code 0<> if DROP-DATA code throw then ;
+\ END LEAN GENERATED OPEN
 
 private
-: OPEN-READ-MODE ( str str bool -- ) {: pages:str root:str cache:bool :}
+\ BEGIN LEAN GENERATED OPEN-READ-MODE
+: OPEN-READ-MODE ( str str -- ) {: pages:str root:str :}
    pages root PATHS
    pages OPEN-READ-FD ADOPT
    1 READER? !
-   [: OPEN-ROOT cache if OPEN-CACHE then ;] catch {: code:n :}
+   [: OPEN-ROOT ;] catch {: code:n :}
    code 0<> if DROP-DATA code throw then ;
-: OPEN-READ ( str str -- ) true OPEN-READ-MODE ;
+\ END LEAN GENERATED OPEN-READ-MODE
+\ BEGIN LEAN GENERATED OPEN-READ
+: OPEN-READ ( str str -- ) OPEN-READ-MODE
+   ['] PIN-OWN catch {: code:n :}
+   code 0<> if DROP-DATA code throw then ;
+\ END LEAN GENERATED OPEN-READ
 
 public
 \ BEGIN LEAN GENERATED CLOSE
@@ -1428,9 +1513,11 @@ public
 
 \ Borrow an already allocated handle for a pinned snapshot or one writer.
 \ Closing does not commit. An unclosed transaction cannot silently publish.
+\ BEGIN LEAN GENERATED WITH-READ
 : WITH-READ ( R ^u8 str str [ R -- S ] -- S )
    {: handle:^u8 pages:str root:str body :}
    handle [: pages root OPEN-READ body ['] CLOSE finally ;] WITH-HANDLE ;
+\ END LEAN GENERATED WITH-READ
 \ BEGIN LEAN GENERATED WITH-WRITER
 : WITH-WRITER ( R ^u8 str str [ R -- S ] -- S )
    {: handle:^u8 pages:str root:str body :}
@@ -1505,6 +1592,7 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 \ END LEAN GENERATED SELECTOR RECORD
 
 
+\ BEGIN LEAN GENERATED SLOT-PATHS
 : SLOT-PATHS ( n str str ^u8 -- str str ) {: token:n base:str root:str work:^ :}
    token 0= if base root exit then
    token 1 and 0<> if
@@ -1514,13 +1602,17 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
       root s" .native-2.pages" work SUFFIX
       root s" .native-2.root" work PATH-CAP + SUFFIX
    then ;
+\ END LEAN GENERATED SLOT-PATHS
 
 : RETIRE-PATH ( str -- ) dup FS:EXISTS? if FS:REMOVE-FILE else drop then ;
 : RETIRE ( str str -- ) RETIRE-PATH RETIRE-PATH ;
 
+\ BEGIN LEAN GENERATED LOCK-TAG
 : LOCK-TAG ( -- str ) s" zen-native-pair/v1" ;
+\ END LEAN GENERATED LOCK-TAG
 \ The lock file holds LOCK-TAG, or nothing until its first holder writes it;
 \ only a holder reads or writes it.
+\ BEGIN LEAN GENERATED CHECK-TAG
 : CHECK-TAG ( fd -- )
    {: f:fd :}
    LOCK-TAG STR:LEN {: size:n :}
@@ -1532,12 +1624,15 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
    held size <> if E-PATH throw then
    f 0 MANIFEST size READ-EXACT
    MANIFEST size >str LOCK-TAG STR:= 0= if E-PATH throw then ;
+\ END LEAN GENERATED CHECK-TAG
 
+\ BEGIN LEAN GENERATED STABLE-LOCK
 : STABLE-LOCK ( str -- fd bool )
    FS:OPEN-RDWR-NOFOLLOW {: f:fd :}
    false [: drop f FS-LOCK:TRY dup if f CHECK-TAG then ;] catch
    dup 0<> if f FD>N OS-FILE:CLOSE throw then drop
    if f true exit then f FD>N OS-FILE:CLOSE 0 >FD false ;
+\ END LEAN GENERATED STABLE-LOCK
 
 \ BEGIN LEAN GENERATED COPY-COST
 : COPY-COST ( n n -- n ) {: id:n depth:n :}
@@ -1575,6 +1670,14 @@ STRUCTURE waiter DERIVE addr
 ;STRUCTURE
 
 public
+\ A task WAKE-ON-COMMIT marks and wakes, linked into its database's wakers
+\ under WAKE-LOCK while the scope runs; pending is its mark, set and taken
+\ with atomic-cas.
+STRUCTURE waker OPAQUE DERIVE addr
+   FIELD task ^n
+   FIELD pending n
+   FIELD next ^waker
+;STRUCTURE
 \ Configuration borrows the paths, not a descriptor or a shared reader.
 \ Each request or worker leases its own session. Only a snapshot or write
 \ callback holds an open tree, never the work between callbacks. The gate
@@ -1589,6 +1692,8 @@ STRUCTURE database OPAQUE DERIVE addr
    FIELD gc-due n       \ GC-SIGNAL's request, 1 until GC-WORK takes it
    FIELD gc-maintenance [ ^database -- bool ]
    FIELD gc-scheduled bool
+   FIELD wakers ^waker
+   FIELD map nullable<map>
    BUFFER gate TASK:FACILITY-BYTES
    FIELD turn n
    FIELD first ^waiter
@@ -1605,16 +1710,23 @@ private
 : GATE ( ^database -- ^n ) DATABASE-GATE span> drop CELL-VIEW ;
 
 public
+\ Before any session of db opens: drops the database's pin on its map as REPLACE does.
 \ Also frees the writer turn: no holder, no waiter, so it never runs while a
 \ WITH-TURN on the database does.
 : CONFIGURE ( str str ^database -- ) {: pages:str root:str db:^ :}
    root db DATABASE-ROOT ! pages db DATABASE-PAGES !
    NULL-PTR db DATABASE-GC-TASK ! RECHECK-PAGES db DATABASE-GC-NEXT ! 0 db DATABASE-GC-STOP !
+   NULL-PTR db DATABASE-WAKERS !
    0 db DATABASE-GC-DUE !
    db GATE TASK:FACILITY-INIT  0 db DATABASE-TURN !
-   NULL-PTR db DATABASE-FIRST !  NULL-PTR db DATABASE-LAST ! ;
+   NULL-PTR db DATABASE-FIRST !  NULL-PTR db DATABASE-LAST !
+   [: db DATABASE-MAP @ MATCH nullable
+         none OF ENDOF
+         some OF DROP-PIN ENDOF
+      ;MATCH NULLABLE:NONE db DATABASE-MAP ! ;] GATED ;
 
 private
+\ BEGIN LEAN GENERATED SESSION-STORAGE-CALL
 : SESSION-STORAGE-CALL ( R ^session ^database [ R ^session -- S ] -- S )
    {: st:^ db:^ body :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: storage:^ :}
@@ -1622,12 +1734,15 @@ private
       db st SESSION-DB ! storage VEC:BYTES STR:DATA dup st SESSION-STORAGE !
       HANDLE-BYTES + st SESSION-PATHS ! st body execute ;]
    [: storage VEC:DELETE ;] finally ;
+\ END LEAN GENERATED SESSION-STORAGE-CALL
 
 public
+\ BEGIN LEAN GENERATED WITH-SESSION
 : WITH-SESSION ( R ^database [ R ^session -- S ] -- S ) {: db:^ body :}
    HEAP:ALLOCATOR [type] session ALLOC:NEW {: st:^ :}
    [: st db body SESSION-STORAGE-CALL ;]
    [: HEAP:ALLOCATOR st ALLOC:DELETE ;] finally ;
+\ END LEAN GENERATED WITH-SESSION
 
 \ ---- the writer turn: spec/DbTurn.tla ----
 \ One task at a time holds a database's turn; the others wait parked and
@@ -1750,6 +1865,7 @@ private
 : DB-SLOT ( n ^session -- str str ) {: token:n st:^ :}
    token st SESSION-DB @ DATABASE-PAGES @ st DB-ROOT st SESSION-PATHS @ SLOT-PATHS ;
 
+\ BEGIN LEAN GENERATED CHECK-RESERVED
 : CHECK-RESERVED ( ^session -- )
    {: st:^ :}
    st SESSION-DB @ DATABASE-PAGES @ {: original:str :}
@@ -1757,11 +1873,13 @@ private
       i st DB-SLOT {: pages:str root:str :}
       original pages STR:= original root STR:= or if E-PATH throw then
    loop ;
+\ END LEAN GENERATED CHECK-RESERVED
 
 \ The lock file is made empty with O_EXCL, so a creation killed at any step
 \ leaves neither a temporary sibling nor part of a tag, and a lost race finds
 \ the winner's file; the directory is synced either way before any pair can
 \ be made under the lock.
+\ BEGIN LEAN GENERATED ENSURE-LOCK
 : ENSURE-LOCK ( ^session str -- )
    {: st:^ name:str :}
    name FS:EXISTS? if exit then
@@ -1774,28 +1892,59 @@ private
    [: name 384 FS:CREATE-NEW FD>N OS-FILE:CLOSE ;] catch {: code:n :}
    code 0<> if FS:ERRNO FS:EEXIST <> if code throw then then
    [: name PARENT FS:SYNC-DIR ;] s" lock file creation failed" DURABLE ;
+\ END LEAN GENERATED ENSURE-LOCK
+
+\ The database's map gets a new one in its place, made for the handle; the
+\ old one is retired, freed once its last handle unpins it.
+: REPLACE ( ^database n n n -- ^map ) {: db:^database end:n tree:n token:n :}
+   end tree token MAKE-MAP {: m:^map :}
+   2 m MAP-PINS !
+   db DATABASE-MAP @ MATCH nullable
+      none OF ENDOF
+      some OF DROP-PIN ENDOF
+   ;MATCH
+   m NULLABLE:SOME db DATABASE-MAP ! m ;
+\ Tokens only grow within a tree, so a token older than the database map's
+\ was confirmed before a cutover: its handle takes a map the database never names.
+: CHOOSE ( ^database ^map n n n -- ^map ) {: db:^database d:^map end:n tree:n token:n :}
+   d MAP-TREE @ tree = if
+      token d MAP-TOKEN @ < if end tree token MAKE-MAP exit then
+      token d MAP-TOKEN @ = end d MAP-CAP @ <= and if 1 d MAP-PINS +! d exit then
+   then
+   db end tree token REPLACE ;
+\ The map of the session's database for the pair at token, under MAP-GATE
+\ (spec/Db.tla Map). A failure drops the handle's pair.
+: PIN ( n ^session -- ) {: token:n st:^ :}
+   st SESSION-DB @ {: db:^database :}
+   COMMITTED-END @ TREE-ID @ {: end:n tree:n :}
+   [: [: db DATABASE-MAP @ MATCH nullable
+            none OF db end tree token REPLACE ENDOF
+            some OF db swap end tree token CHOOSE ENDOF
+         ;MATCH ;] GATED MAP ! end MAP-END ! ;] catch
+   dup 0<> if DROP-DATA throw then drop ;
 
 \ BEGIN LEAN GENERATED OPEN-SELECTED-MODE
-: OPEN-SELECTED-MODE ( ^session bool -- n )
-   {: st:^ cache:bool :}
+: OPEN-SELECTED-MODE ( ^session -- n )
+   {: st:^ :}
    32 0 do
       st DB-ROOT SELECTED {: token:n :}
-      [: token st DB-SLOT cache OPEN-READ-MODE ;] catch {: code:n :}
+      [: token st DB-SLOT OPEN-READ-MODE ;] catch {: code:n :}
       0 [: drop st DB-ROOT SELECTED ;] catch {: sample-code:n :}
       sample-code 0<> if
          drop code 0= if CLOSE then sample-code throw
       then
       token = if
-         code 0<> if code throw then token unloop exit
+         code 0<> if code throw then token st PIN token unloop exit
       then
       code 0= if CLOSE then
    loop E-BUSY throw ;
 \ END LEAN GENERATED OPEN-SELECTED-MODE
-: OPEN-SELECTED ( ^session -- n ) true OPEN-SELECTED-MODE ;
+: OPEN-SELECTED ( ^session -- n ) OPEN-SELECTED-MODE ;
 
 \ Generated from lean-habu/StableWriter.lean. The successful poll lends
 \ its FD directly to LOCKED-WRITER's finally; even logging must run
 \ inside that scope.
+\ BEGIN LEAN GENERATED AWAIT-LOCK
 : AWAIT-LOCK ( str -- fd n ) {: name:str :}
    0 begin
       1+
@@ -1803,12 +1952,16 @@ private
       10 >MS TASK:SLEEP
       name STABLE-LOCK 0=
    while drop repeat swap ;
+\ END LEAN GENERATED AWAIT-LOCK
 
+\ BEGIN LEAN GENERATED REPORT-LOCK-WAIT
 : REPORT-LOCK-WAIT ( n n -- ) {: start:n polls:n :}
    LOG:DEBUG s" native-store" LOG:LINE
    s" writer lock taken after " LOG:TEXT+ polls LOG:INT+
    s"  polls in " LOG:TEXT+ mono-ns start - 1000 / LOG:INT+ s"  us" LOG:TEXT+ LOG:;LINE ;
+\ END LEAN GENERATED REPORT-LOCK-WAIT
 
+\ BEGIN LEAN GENERATED WITH-STABLE-WRITER
 : LOCKED-WRITER ( R ^session [ R -- S ] -- S )
    {: st:^ body :}
    st CHECK-RESERVED
@@ -1820,6 +1973,7 @@ private
    {: lock:fd polls:n waited:bool :}
    [: waited if start polls REPORT-LOCK-WAIT then body execute ;]
    [: lock FD>N OS-FILE:CLOSE ;] finally ;
+\ END LEAN GENERATED WITH-STABLE-WRITER
 
 : WITH-STABLE-WRITER ( R ^session [ R -- S ] -- S )
    {: st:^ body :}
@@ -1834,26 +1988,77 @@ private
       1 db DATABASE-GC-DUE atomic!  task TASK:WAKE
    then ;
 
+TASK:FACILITY WAKE-LOCK
+: WAKE-ENTER ( -- ) WAKE-LOCK TASK:GET ;
+: WAKE-LEAVE ( -- ) WAKE-LOCK TASK:RELEASE ;
+
+: MARK ( ^waker -- ) {: w:^ :}
+   w WAKER-TASK @ TASK:SELF = if exit then
+   0 1 w WAKER-PENDING atomic-cas 0= if w WAKER-TASK @ TASK:WAKE then ;
+
+\ Each of db's wakers but the committing task marked, and woken when its mark
+\ was clear. A task's own commit admits nothing it has not seen.
+: COMMIT-WAKE ( ^database -- ) {: db:^ :}
+   WAKE-ENTER
+   [: db DATABASE-WAKERS @ begin dup NULL-PTR <> while
+         dup MARK WAKER-NEXT @
+      repeat drop ;]
+   [: WAKE-LEAVE ;] finally ;
+
+: LINK-WAKER ( ^database ^waker -- ) {: db:^ w:^ :}
+   WAKE-ENTER
+   [: db DATABASE-WAKERS @ w WAKER-NEXT ! w db DATABASE-WAKERS ! ;]
+   [: WAKE-LEAVE ;] finally ;
+
+: UNLINK-WAKER ( ^database ^waker -- ) {: db:^ w:^ :}
+   WAKE-ENTER
+   [: db DATABASE-WAKERS @ w = if w WAKER-NEXT @ db DATABASE-WAKERS !
+      else
+         db DATABASE-WAKERS @ begin dup WAKER-NEXT @ w <> while WAKER-NEXT @ repeat
+         w WAKER-NEXT @ swap WAKER-NEXT !
+      then ;]
+   [: WAKE-LEAVE ;] finally ;
+
 private
-: SNAPSHOT-MODE ( R ^session bool [ R -- S ] -- S ) {: st:^ cache:bool body :}
+\ BEGIN LEAN GENERATED SNAPSHOT-MODE
+: SNAPSHOT-MODE ( R ^session [ R -- S ] -- S ) {: st:^ body :}
    st SESSION-STORAGE @
-   [: [: st cache OPEN-SELECTED-MODE drop body execute ;] [: LIVE? @ 0<> if CLOSE then ;] finally ;]
+   [: [: st OPEN-SELECTED-MODE drop body execute ;] [: LIVE? @ 0<> if CLOSE then ;] finally ;]
    WITH-HANDLE ;
+\ END LEAN GENERATED SNAPSHOT-MODE
 public
+\ BEGIN LEAN GENERATED SNAPSHOT
 : SNAPSHOT ( R ^session [ R -- S ] -- S ) {: st:^ body :}
-   st true body SNAPSHOT-MODE ;
-\ One short read, with the same snapshot pin and no page-cache allocation.
-: PEEK ( R ^session [ R -- S ] -- S ) {: st:^ body :}
-   st false body SNAPSHOT-MODE ;
+   st body SNAPSHOT-MODE ;
+\ END LEAN GENERATED SNAPSHOT
+\ COMMIT-WAKE runs whatever the body answers: a body that commits and then
+\ throws still wakes, and one that throws before committing costs one turn.
+\ BEGIN LEAN GENERATED WRITE
 : WRITE ( R ^session [ R -- S ] -- S ) {: st:^ body :}
-   st SESSION-STORAGE @ [:
-      st [:
-         st DB-ROOT SELECTED st DB-SLOT OPEN
-         [: body execute st SESSION-DB @ GC-SIGNAL ;] ['] CLOSE finally
-      ;] WITH-STABLE-WRITER
-   ;] WITH-HANDLE ;
+   [: st SESSION-STORAGE @ [:
+         st [:
+            st DB-ROOT SELECTED st DB-SLOT OPEN
+            [: body execute st SESSION-DB @ GC-SIGNAL ;] ['] CLOSE finally
+         ;] WITH-STABLE-WRITER
+      ;] WITH-HANDLE ;]
+   [: st SESSION-DB @ COMMIT-WAKE ;] finally ;
+\ END LEAN GENERATED WRITE
+\ BEGIN LEAN GENERATED UPDATE
 : UPDATE ( R ^session [ R -- S ] -- S ) {: body :}
    [: body WITH-TRANSACTION ;] WRITE ;
+\ END LEAN GENERATED UPDATE
+\ Runs body with the calling task's waker marked, and the task woken
+\ (TASK:WAKE) as the mark is set, after each write another task makes to
+\ session's database, once its writer lock is free. A wait inside body may
+\ take the wake; COMMITTED? takes the mark.
+: WAKE-ON-COMMIT ( R ^session [ R ^waker -- S ] -- S ) {: st:^ body :}
+   st SESSION-DB @ {: db:^ :}
+   HEAP:ALLOCATOR [type] waker ALLOC:NEW {: w:^ :}
+   TASK:SELF w WAKER-TASK ! 0 w WAKER-PENDING !
+   db w LINK-WAKER
+   w body [: db w UNLINK-WAKER HEAP:ALLOCATOR w ALLOC:DELETE ;] finally ;
+\ Whether a write marked w since the mark was last taken; takes it.
+: COMMITTED? ( ^waker -- bool ) 1 0 rot WAKER-PENDING atomic-cas 1 = ;
 
 private
 : PICK-SHADOW ( ^session n -- str str ) {: st:^ token:n :}
@@ -1913,22 +2118,28 @@ HB-TARGET-LINUX? 0= [if]
    pages root [: drop ;] COMPACT-TO
    pages root st CHECK-SHADOW ;
 
+\ BEGIN LEAN GENERATED TRY-RETIRE-SHADOW
 : TRY-RETIRE-SHADOW ( str -- ) {: path:str :}
    [: path RETIRE-PATH ;] catch dup 0<> if
       {: code:n :}
       [: LOG:WARN s" native-gc" LOG:LINE s" inactive cleanup failed: " LOG:TEXT+ code LOG:CODE+ LOG:;LINE ;] catch drop
    else drop then ;
+\ END LEAN GENERATED TRY-RETIRE-SHADOW
 
+\ BEGIN LEAN GENERATED SHADOW-FAILED
 : SHADOW-FAILED ( str str n -- ) {: pages:str root:str code:n :}
    FS:ERRNO {: cause:n :}
    pages TRY-RETIRE-SHADOW root TRY-RETIRE-SHADOW
    cause FS:CAUSE! code throw ;
+\ END LEAN GENERATED SHADOW-FAILED
 
+\ BEGIN LEAN GENERATED PREPARE-SHADOW
 : PREPARE-SHADOW ( str str ^session -- n ) {: pages:str root:str st:^ :}
    \ The selector has not been attempted. Release any blocks from an
    \ interrupted copy or verification failure before foreground writes.
    0 [: drop pages root st BUILD-SHADOW ;] catch
    dup 0<> if pages root rot SHADOW-FAILED then drop ;
+\ END LEAN GENERATED PREPARE-SHADOW
 
 \ BEGIN LEAN GENERATED RECLAIM
 : RECLAIM ( ^session n n -- n )
@@ -1963,11 +2174,13 @@ HB-TARGET-LINUX? 0= [if]
 
 \ Retires the pairs the selection, made durable by STABLE-SELECTED, does not
 \ name: the previous generation and any orphan shadow.
+\ BEGIN LEAN GENERATED RETIRE-PAIRS
 : RETIRE-PAIRS ( ^session n -- )
    {: st:^ token:n :}
    token 0= if 1 st DB-SLOT RETIRE exit then
    st 0 RETIRE-OLD
    token 1 xor dup 0= if drop 2 then st DB-SLOT RETIRE ;
+\ END LEAN GENERATED RETIRE-PAIRS
 
 \ Removes dir/name, w its scratch, if name begins pre.
 : SIBLING-ENTRY ( str str str ^VEC:vector<u8> -- )
@@ -2000,10 +2213,12 @@ HB-TARGET-LINUX? 0= [if]
    st DB-ROOT v w SIBLINGS-OF
    3 1 do i st DB-SLOT nip v w SIBLINGS-OF loop ;
 
+\ BEGIN LEAN GENERATED ROOTS-SIBLINGS-IN
 : ROOTS-SIBLINGS-IN ( ^session ^VEC:vector<u8> -- )
    {: st:^ v:^ :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: w:^ :}
    [: st v w ROOTS-SIBLINGS ;] [: w VEC:DELETE ;] finally ;
+\ END LEAN GENERATED ROOTS-SIBLINGS-IN
 
 \ A process killed during an atomic write of the root or a pair's root leaves
 \ its sibling beside it. The managed store writes those names only in WRITE's
@@ -2012,10 +2227,12 @@ HB-TARGET-LINUX? 0= [if]
 \ unmanaged writer (CREATE-STORE, WITH-WRITER) running beside it. The lock
 \ keeps no other write into the directory out: the directory is the caller's,
 \ so no other `.tmp-` goes.
+\ BEGIN LEAN GENERATED RETIRE-SIBLINGS
 : RETIRE-SIBLINGS ( ^session -- )
    {: st:^ :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    [: st v ROOTS-SIBLINGS-IN ;] [: v VEC:DELETE ;] finally ;
+\ END LEAN GENERATED RETIRE-SIBLINGS
 
 \ A failure to list the directory or to remove a pair or a sibling throws to
 \ GC-ATTEMPT's warning.
@@ -2032,12 +2249,14 @@ HB-TARGET-LINUX? 0= [if]
 \ under the lock, so each syncs the directory before it removes, truncates
 \ or reuses a pair. No root record follows a selector, so with none visible
 \ no durable selector names a pair.
+\ BEGIN LEAN GENERATED STABLE-SELECTED
 : STABLE-SELECTED ( ^session -- n )
    {: st:^ :}
    st DB-ROOT SELECTED {: token:n :}
    token 0<> if
       st STORE-DIRECTORY SYNC-SELECTED-DIR
    then token ;
+\ END LEAN GENERATED STABLE-SELECTED
 
 \ Estimate on the same pinned read used by ordinary requests. The
 \ append-only committed pages remain valid even if the selector rotates.
@@ -2092,20 +2311,25 @@ HB-TARGET-LINUX? 0= [if]
    {: st:^ :}
    st SESSION-STORAGE @ [: st GC-ON-HANDLE ;] WITH-HANDLE ;
 
+\ BEGIN LEAN GENERATED GC-ATTEMPT
 : GC-ATTEMPT ( ^database -- bool ) {: db:^ :}
    false [: drop db ['] GC-ON WITH-SESSION ;] catch {: code:n :}
    code 0<> if drop
       [: LOG:WARN s" native-gc" LOG:LINE code LOG:CODE+ LOG:;LINE ;] catch drop
       false then ;
+\ END LEAN GENERATED GC-ATTEMPT
 
+\ BEGIN LEAN GENERATED MAINTAIN
 : MAINTAIN ( ^database [ ^database -- bool ] -- bool )
    {: db:^ work :}
    false [: drop db work execute ;] catch {: code:n :}
    code 0<> if drop
       [: LOG:WARN s" native-maintenance" LOG:LINE code LOG:CODE+ LOG:;LINE ;] catch drop
       false then ;
+\ END LEAN GENERATED MAINTAIN
 
 86400000 constant DAY-MS
+\ BEGIN LEAN GENERATED GC-WORK
 
 \ Takes GC-SIGNAL's request: answers whether it was set and clears it, one
 \ atomic-cas, so a request set after the take stays for the next one.
@@ -2153,8 +2377,10 @@ HB-TARGET-LINUX? 0= [if]
          then
       then
    repeat drop drop drop ;
+\ END LEAN GENERATED GC-WORK
 
 private
+\ BEGIN LEAN GENERATED START-GC-ON
 \ Publishes the collector's task before activating it, so a write's
 \ GC-SIGNAL never finds the task running but unpublished and drops its
 \ request (spec/DbCollector.tla, Start). A failed activation unpublishes it
@@ -2171,11 +2397,13 @@ private
    code 0<> if
       NULL-PTR db DATABASE-GC-TASK !  task TASK:KILL  task TASK:FREE  code throw
    then ;
+\ END LEAN GENERATED START-GC-ON
 
 public
 : START-GC ( ^database -- ) [: drop false ;] false START-GC-ON ;
 : START-GC-WITH ( ^database [ ^database -- bool ] -- ) true START-GC-ON ;
 
+\ BEGIN LEAN GENERATED STOP-GC
 \ Stops the collector: halts and wakes its task, joins it, frees it and
 \ throws the error it ended with. Runs only after START-GC-ON has returned
 \ (spec/DbCollector.tla's Flag guard assumes it); a STOP-GC that overlaps a
@@ -2188,5 +2416,6 @@ public
    task TASK:JOIN MATCH result ok OF drop 0 ENDOF err OF ENDOF ;MATCH {: code:n :}
    task TASK:FREE NULL-PTR db DATABASE-GC-TASK !
    code 0<> if code throw then ;
+\ END LEAN GENERATED STOP-GC
 
 ;package
