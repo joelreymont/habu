@@ -22,12 +22,14 @@
 \ holding a space quoted, and the generated line; a bare --typelib file name
 \ searched for, not made full against the working directory; a written file
 \ that does not load, as when a type and a constant share a name or an enum
-\ member named And shadows the `and` a body calls; a manifest line with no
-\ dot, a library COM cannot open, a member with an unmapped type, an [in, out]
-\ BSTR, an enum of another library, two words Habu reads as one, a name
-\ --strip leaves that Habu cannot declare, an enum member's constant no
-\ definition can take or an argument holding a carriage return or line feed
-\ or a --cast file or --package holding a blank or a vertical tab, which
+\ member named And shadows the `and` a body calls; a coclass line's CLSID not
+\ its coclass's GUID, named stripped or not written after the IIDs; a manifest
+\ line with no dot naming an interface or no type, a line ending in a dot, a
+\ coclass's member, a library COM cannot open, a member with an unmapped type,
+\ an [in, out] BSTR, an enum of another library, two words Habu reads as one,
+\ a name --strip leaves that Habu cannot declare, an enum member's constant
+\ no definition can take or an argument holding a carriage return or line
+\ feed or a --cast file or --package holding a blank or a vertical tab, which
 \ Habu's reader also ends a token on, not rejected before the file is
 \ written; a
 \ missing library file not named as missing; a cast of a null COM:unknown
@@ -217,6 +219,7 @@ CAST: UNKNOWN>N ( COM:unknown -- n )
 GUID: PROBE-LIBID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F40}
 GUID: PROBE-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F41}
 GUID: STEP-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F42}
+GUID: PROBE-CLSID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F43}
 GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
 
 3 constant SYS-WIN64
@@ -413,6 +416,14 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    a info STEP-BUMP
    a info LAY-OUT ;
 
+\ coclass ProbeCell, of the GUID PROBE-CLSID and implementing no interface:
+\ the tool uses only its name, kind and GUID.
+: PROBE-COCLASS ( ^ARENA:arena COM:unknown -- )
+   {: a:^ lib:COM:unknown :}
+   a lib s" ProbeCell" COM:TKIND-COCLASS NEW-INFO {: info:COM:unknown :}
+   a info GUID-SLOT 1 COM:METHOD PROBE-CLSID FFI:>CELL COM:PASS COM:DONE
+   a info LAY-OUT ;
+
 \ Names the library ComBindProbe, makes its types and saves it.
 : PROBE-TYPES ( ^ARENA:arena COM:unknown -- )
    {: a:^ lib:COM:unknown :}
@@ -421,6 +432,7 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    a lib LIB-GUID-SLOT 1 COM:METHOD PROBE-LIBID FFI:>CELL COM:PASS COM:DONE
    a lib PROBE-IFACE
    a lib STEP-IFACE
+   a lib PROBE-COCLASS
    a lib SAVE-SLOT 0 COM:METHOD COM:DONE ;
 
 \ Writes the probe type library under TMPDIR; a failing HRESULT fails the
@@ -878,12 +890,16 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    STR:CONTAINS? TTRUE ;
 
 \ IProbeCell.Get reads a short with `and` and `xor`; ProbeMode's And is a
-\ public AND written before it.
+\ public AND written before it. Probe prefixes the coclass ProbeCell only.
 : TEST-PROBE ( CMD:command ^ARENA:arena -- CMD:command )
    {: a:^ :}
    a PROBE-PATH {: lib:str :}
    s" an enum member named And leaves the bodies' words alone: the file loads" T-LABEL
    a lib s\" IProbeCell.Get\n" s" I" s" 1 constant AND" WRITES
+   s" a coclass line writes the coclass's GUID as its CLSID, unstripped, after the IIDs, and the file loads" T-LABEL
+   a lib s\" IProbeCell.Get\nProbeCell\n" s" Probe"
+   s\" GUID: I-PROBE-CELL-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F41}\n\n\\ coclass ProbeCell\nGUID: PROBE-CELL-CLSID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F43}\n"
+   WRITES
    s" an enum of another library is rejected naming it" T-LABEL
    a lib s\" IProbeCell.Compare\n" s" I" 65
    s" :1: `IProbeCell.Compare` has a parameter of a type the library does not declare: enum CompareMethod"
@@ -1009,9 +1025,18 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
 
 : TEST-REJECTIONS ( CMD:command ^ARENA:arena -- CMD:command )
    {: a:^ :}
-   s" a manifest line with no dot is rejected as not Interface.Member" T-LABEL
+   s" a manifest line with no dot naming an interface is rejected as no coclass" T-LABEL
+   a SCRRUN s\" IFolder\n" s" I" 65
+   s" :1: `IFolder` names a type that is not a coclass: IFolder is a dispinterface" REJECTS
+   s" a coclass's member is rejected as a type with no vtable" T-LABEL
+   a SCRRUN s\" FileSystemObject.BuildPath\n" s" I" 65
+   s" :1: `FileSystemObject.BuildPath` names a type with no vtable: FileSystemObject is a coclass" REJECTS
+   s" a manifest line ending in a dot is rejected as not Interface.Member" T-LABEL
+   a SCRRUN s\" FileSystemObject.\n" s" I" 65
+   s" :1: `FileSystemObject.` is not Interface.Member" REJECTS
+   s" a manifest line with no dot naming no type is rejected naming it" T-LABEL
    a SCRRUN s\" IFolderName\n" s" I" 65
-   s" :1: `IFolderName` is not Interface.Member" REJECTS
+   s" :1: `IFolderName` names no type of the library: IFolderName" REJECTS
    s" a typelib path COM cannot open is rejected naming it" T-LABEL
    a s" C:\Windows\com-bind-missing.tlb" s\" IFolder.Name\n" s" I" 66
    s" cannot open the type library C:\Windows\com-bind-missing.tlb" REJECTS

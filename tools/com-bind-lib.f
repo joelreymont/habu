@@ -1,19 +1,26 @@
 \ com-bind-lib.f - package COM-BIND, the command tools/com-bind.f runs: typed
 \ Habu bindings to the members a manifest names in a COM type library.
-\ The manifest holds sorted, distinct `Interface.Member` lines. Each interface
-\ it names gets a NEWTYPE, its IID, a cast through QUERY, a public upcast
+\ The manifest holds sorted, distinct lines, each `Interface.Member` or, with
+\ no dot, the name of a coclass of the library. Each interface it names gets
+\ a NEWTYPE, its IID, a cast through QUERY, a public upcast
 \ to COM:unknown, STEM>UNKNOWN, and a public null pointer of its type,
 \ NULL-STEM, for an argument that names no object; each member a word per
 \ accessor, calling the vtable slot its FUNCDESC's oVft gives in the
 \ interface or the nearest base that declares it; the enums and records the
-\ signatures name get constants. As .NET interop does: a cast >STEM of a
+\ signatures name get constants; each coclass its class ID, after the IIDs,
+\ `GUID: NAME-CLSID` with the GUID of its own TYPEATTR, which
+\ COM:CREATE-INSTANCE takes with IUnknown's IID to create it as .NET's
+\ `new NameClass()` does. A line with no dot naming a type other than a
+\ coclass, or none, is rejected, and so is a coclass's member, as a type with
+\ no vtable. As .NET interop does: a cast >STEM of a
 \ null COM:unknown answers NULL-STEM and calls nothing, as `:?>` of null
 \ answers null; a member's call through a null interface throws E-COM with
 \ E_POINTER (COM:METHOD); and a member ends with COM:DONE-OF naming the
 \ manifest interface's IID, the declaring interface .NET asks
 \ ISupportErrorInfo about, so a failure's description is taken only when the
 \ called object vouches for it. A name is the library's in kebab case, a
-\ digit kept with the word before it, PREFIX stripped from interface names.
+\ digit kept with the word before it, PREFIX stripped from interface names
+\ only: NAME is the coclass's, unstripped, as an enum's or a record's is.
 \ An in-parameter is taken in order and the [retval] answered first, then the
 \ other out-parameters in order; a parameter flagged neither in nor out is an
 \ in-parameter. An [out] or [in, out] pointer to a number crosses in a cell,
@@ -119,7 +126,8 @@ private
 64 constant GIVEN-CAST
 128 constant GIVEN-BSTR-OPTION
 
-\ A manifest line.
+\ A manifest line; its member is empty, at the line's end, only on a line
+\ naming a coclass.
 STRUCTURE entry DERIVE addr
    FIELD iface str
    FIELD member str
@@ -128,6 +136,13 @@ STRUCTURE entry DERIVE addr
 
 \ A manifest interface, its vtable type and the first line naming it.
 STRUCTURE iface DERIVE addr
+   FIELD name str
+   FIELD type ^COM:type
+   FIELD from ^entry
+;STRUCTURE
+
+\ A manifest coclass, its type and the line naming it.
+STRUCTURE coclass DERIVE addr
    FIELD name str
    FIELD type ^COM:type
    FIELD from ^entry
@@ -171,6 +186,7 @@ STRUCTURE job DERIVE addr
    FIELD lib COM:unknown
    FIELD entries ^VEC:vector<entry>
    FIELD ifaces ^VEC:vector<iface>
+   FIELD coclasses ^VEC:vector<coclass>
    FIELD binds ^VEC:vector<bind>
    FIELD enums ^VEC:vector<noted>
    FIELD records ^VEC:vector<noted>
@@ -635,17 +651,18 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 
 : NOT-MEMBER ( n str -- )
    LINE-OPEN s" is not Interface.Member" REJECTION:EMIT-STR
-   s" write one `Interface.Member` a line" STOP-DATA ;
+   s" write one `Interface.Member`, or a coclass's name, a line" STOP-DATA ;
 
-\ An `Interface.Member` line, after the line before it in byte order; a line
-\ with no dot splits at an index past its end.
+\ An `Interface.Member` line, or a coclass's name with no dot, after the line
+\ before it in byte order; a line with no dot splits at an index past its end.
 : ENTRY ( str n -- )
    {: s:str n:n :}
    s [char] . 0 STR:SPLIT-NEXT drop {: iname:str next:n :}
-   next s STR:LEN > if n s NOT-MEMBER then
-   s next s STR:LEN next - STR:SLICE {: mname:str :}
+   next s STR:LEN > 0= {: dotted:bool :}
+   next s STR:LEN min {: at:n :}
+   s at s STR:LEN at - STR:SLICE {: mname:str :}
    iname STR:LEN 0=  mname STR:LEN 0= or
-   mname [char] . STR:COUNT-CHAR 0<> or if n s NOT-MEMBER then
+   mname [char] . STR:COUNT-CHAR 0<> or  dotted and if n s NOT-MEMBER then
    LAST-LINE s STR:< 0= JOB @ JOB-ENTRIES @ VEC:COUNT 0<> and if
       n s LINE-OPEN s" does not follow the line before it in byte order" REJECTION:EMIT-STR
       s" sort the manifest's lines by their bytes, each once" STOP-DATA
@@ -680,6 +697,19 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    a ti COM:READ-TYPE {: t:^ :}
    t t COM-TYPE:KIND @ COM:TKIND-INTERFACE = ;
 
+\ The ITypeInfo of the type the line names before any dot; a name the library
+\ does not declare is rejected with `help`.
+: FOUND-TYPE ( ^entry str -- COM:unknown )
+   {: e:^ help:str :}
+   e ENTRY-IFACE @ {: s:str :}
+   ARENA@ JOB @ JOB-LIB @ s COM:FIND-TYPE {: ti:COM:unknown found:bool :}
+   found 0= if
+      e ENTRY-OPEN
+      s" names no type of the library: " REJECTION:EMIT-STR s REJECTION:EMIT-STR
+      help STOP-DATA
+   then
+   ti ;
+
 : IFACE? ( str -- bool )
    {: s:str :}
    JOB @ JOB-IFACES @ {: v:^ :}
@@ -691,13 +721,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    {: e:^ :}
    e ENTRY-IFACE @ {: s:str :}
    s IFACE? if exit then
-   ARENA@ JOB @ JOB-LIB @ s COM:FIND-TYPE {: ti:COM:unknown found:bool :}
-   found 0= if
-      e ENTRY-OPEN
-      s" names no type of the library: " REJECTION:EMIT-STR s REJECTION:EMIT-STR
-      s" name an interface the type library declares" STOP-DATA
-   then
-   ti VTABLE-OF {: t:^ ok:bool :}
+   e s" name an interface the type library declares" FOUND-TYPE VTABLE-OF {: t:^ ok:bool :}
    ok 0= if
       e ENTRY-OPEN
       s" names a type with no vtable: " REJECTION:EMIT-STR s REJECTION:EMIT-STR
@@ -710,9 +734,33 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    t f IFACE-TYPE !
    e f IFACE-FROM ! ;
 
-: ADD-IFACES ( -- )
+: COCLASS-LINE? ( ^entry -- bool ) ENTRY-MEMBER @ STR:LEN 0= ;
+
+: COCLASS-HELP ( -- str )
+   s" name a coclass the type library declares, or write `Interface.Member`" ;
+
+: ADD-COCLASS ( ^entry -- )
+   {: e:^ :}
+   e ENTRY-IFACE @ {: s:str :}
+   ARENA@ e COCLASS-HELP FOUND-TYPE COM:READ-TYPE {: t:^ :}
+   t COM-TYPE:KIND @ COM:TKIND-COCLASS <> if
+      e ENTRY-OPEN
+      s" names a type that is not a coclass: " REJECTION:EMIT-STR
+      s REJECTION:EMIT-STR  s"  is a " REJECTION:EMIT-STR
+      t COM-TYPE:KIND @ KIND-NAME REJECTION:EMIT-STR
+      COCLASS-HELP STOP-DATA
+   then
+   JOB @ JOB-COCLASSES @ VEC:PUSH {: c:^ :}
+   s c COCLASS-NAME !
+   t c COCLASS-TYPE !
+   e c COCLASS-FROM ! ;
+
+: ADD-TYPES ( -- )
    JOB @ JOB-ENTRIES @ {: v:^ :}
-   v VEC:COUNT 0 ?do v i VEC:AT ADD-IFACE loop ;
+   v VEC:COUNT 0 ?do
+      v i VEC:AT {: e:^ :}
+      e COCLASS-LINE? if e ADD-COCLASS else e ADD-IFACE then
+   loop ;
 
 : IFACE-TYPE-OF ( str -- ^COM:type )
    {: s:str :}
@@ -994,7 +1042,10 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 
 : BIND-ENTRIES ( -- )
    JOB @ JOB-ENTRIES @ {: v:^ :}
-   v VEC:COUNT 0 ?do v i VEC:AT BIND-ENTRY loop ;
+   v VEC:COUNT 0 ?do
+      v i VEC:AT {: e:^ :}
+      e COCLASS-LINE? 0= if e BIND-ENTRY then
+   loop ;
 
 \ Whether CommandLineToArgvW reads the argument back from its bytes alone:
 \ it is not empty and holds no space, tab, newline, vertical tab or quote.
@@ -1127,6 +1178,14 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s +TYPE-NAME e at REJECT-TYPE-NAME s" " +LINE
    s" GUID: " +$ e [: s +STEM s" -IID" +$ ;] +NAMED s"  " +$
    f IFACE-TYPE @ COM-TYPE:GUID @ +GUID s" " +LINE ;
+
+: +COCLASS ( ^coclass -- )
+   {: c:^ :}
+   c COCLASS-NAME @ {: s:str :}
+   s" " +LINE
+   s" \ coclass " +$ s +LINE
+   s" GUID: " +$ c COCLASS-FROM @ [: s true +KEBAB s" -CLSID" +$ ;] +NAMED
+   s"  " +$ c COCLASS-TYPE @ COM-TYPE:GUID @ +GUID s" " +LINE ;
 
 \ The unchecked downcast, private: a caller's route is the checked cast.
 : +DOWNCAST ( ^iface -- )
@@ -1490,6 +1549,8 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    +HEAD +HELPERS
    s" public" +LINE
    [: +IFACE ;] EACH-IFACE
+   j JOB-COCLASSES @ {: cv:^ :}
+   cv VEC:COUNT 0 ?do cv i VEC:AT +COCLASS loop
    s" " +LINE s" private" +LINE s" " +LINE
    [: +DOWNCAST ;] EACH-IFACE
    s" " +LINE s" public" +LINE s" " +LINE
@@ -1516,6 +1577,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    a ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] entry VEC:NEW j JOB-ENTRIES !
    al 0 [type] iface VEC:NEW j JOB-IFACES !
+   al 0 [type] coclass VEC:NEW j JOB-COCLASSES !
    al 0 [type] bind VEC:NEW j JOB-BINDS !
    al 0 [type] noted VEC:NEW j JOB-ENUMS !
    al 0 [type] noted VEC:NEW j JOB-RECORDS !
@@ -1563,7 +1625,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    FULL-LIB
    READ-MANIFEST
    OPEN-LIB
-   ADD-IFACES
+   ADD-TYPES
    BIND-ENTRIES
    +BODY
    CHECK-NAMES
