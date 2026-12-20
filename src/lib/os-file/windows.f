@@ -1431,6 +1431,8 @@ public
 private
 \ The stat64 layout holds no owner here: every file counts as the caller's.
 : LIBC-UID@ ( ^u8 -- n ) drop 0 ;
+\ Nor a block count: every file counts as stored.
+: LIBC-STORED? ( ^u8 -- bool ) drop true ;
 : GETEUID ( -- u32 ) 0 ;
 
 \ glibc's strerror text for each errno this file names, empty for any other.

@@ -1101,6 +1101,23 @@ HB-TARGET-LINUX? 0= [if]
 : FS-TEST-READ-PROC ( -- ) ;
 [then]
 
+\ A sysfs file's size reads a page whatever it holds: READ-FILE+ appends what
+\ it holds, here the online CPUs' list and its newline. macOS and Windows have
+\ no /sys.
+HB-TARGET-LINUX? [if]
+: FS-TEST-READ-SYSFS ( -- )
+   s" /sys/devices/system/cpu/online" {: path:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   path v FS:READ-FILE+ FS-TEST-TRUE
+   v VEC:COUNT 0 > FS-TEST-TRUE
+   v VEC:COUNT path FS:FILE-SIZE < FS-TEST-TRUE
+   v VEC:BYTES s\" \n" STR:ENDS-WITH? FS-TEST-TRUE
+   v VEC:DELETE ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: FS-TEST-READ-SYSFS ( -- ) ;
+[then]
+
 : FS-TEST-READ-FILE ( -- )
    FS-TEST-LINKS-PATH s" abc" FS:WRITE-ALL
    FS-TEST-BASE s" read-link" FS-TEST-JOIN$ {: link:str :}
@@ -1395,6 +1412,7 @@ public
    FS-TEST-READ-TO-END
    FS-TEST-READ-FILE
    FS-TEST-READ-PROC
+   FS-TEST-READ-SYSFS
    FS-TEST-PARALLEL
    FS-TEST-RACED-REJECTION
    FS-TEST-FIFO:RUN

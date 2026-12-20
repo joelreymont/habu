@@ -837,6 +837,7 @@ private
 EXPORT OS-FILE:LIBC-SIZE@
 EXPORT OS-FILE:LIBC-CTIME@
 EXPORT OS-FILE:LIBC-NLINK@
+EXPORT OS-FILE:LIBC-STORED?
 
 \ fstat into STAT-BUF. A failure is E-FS-STAT with errno its cause, and the
 \ descriptor stays open.
@@ -947,14 +948,18 @@ public
    IO-FD @ OS-FILE:CLOSE ;
 
 \ The whole regular file at the path appended, true; false, the vector unchanged,
-\ when the path names nothing. A file whose size reads 0, as a /proc file's
-\ does, is read to its end; any other is READ-SIZED's, by its size. A throw
-\ keeps COUNT and leaves no descriptor open.
+\ when the path names nothing. A file whose size reads 0 or that keeps no
+\ blocks, as a /proc or /sys file or one all holes, is read to its end:
+\ sysfs sizes each text attribute a page. Any other is READ-SIZED's, by its
+\ size. A throw keeps COUNT and leaves no descriptor open.
 : READ-FILE+ ( str ^VEC:vector<u8> -- bool )
    {: path:str v:^ :}
    path OPEN-SIZED {: file:fd size:n found:bool :}
    found 0= if false exit then
-   size 0= if file v READ-TO-END else file v size READ-SIZED then
+   \ STAT-BUF still holds OPEN-SIZED's fstat.
+   size 0= STAT-BUF LIBC-STORED? 0= or if
+      file v READ-TO-END
+   else file v size READ-SIZED then
    true ;
 
 \ The open descriptor's file: change time, seconds then nanoseconds, and size.

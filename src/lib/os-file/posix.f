@@ -148,6 +148,11 @@ private
    HB-TARGET-X86-64? if 28 + LE:U32@ exit then
    24 + LE:U32@ ;
 
+\ Whether libc's struct stat counts blocks kept for the file: st_blocks, at 104
+\ on macOS and 64 on Linux. kernfs and procfs never set i_blocks.
+: LIBC-STORED? ( ^u8 -- bool )
+   HB-TARGET-MACOS? if 104 + else 64 + then LE:U64@ 0<> ;
+
 public
 \ The modification time of libc's struct stat, seconds then nanoseconds.
 : LIBC-MTIME@ ( ^u8 -- n n ) {: buf:^ :}
