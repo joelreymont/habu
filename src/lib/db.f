@@ -412,7 +412,8 @@ ANSWER-CAP HEAD-BYTES + constant SEND-CAP
 \ The client's session machine, one per attached database, in its served
 \ record's state (spec/DbServe.tla's client lane):
 \   connecting --WELCOME read; the reader task started--> live
-\   connecting --REFUSED or a failed handshake: ATTACH's false or throw;
+\   connecting --REFUSED, a failed handshake, no 101 within UPGRADE-MS or
+\     a halt in a handshake read's wait: ATTACH's false, throw or halt;
 \     the record freed--> closed
 \   connecting --WELCOME read, the reader task failing to start: the
 \     database detached, its paths empty; the record freed--> closed
@@ -471,6 +472,7 @@ STRUCTURE pending DERIVE addr
 STRUCTURE remote DERIVE addr
    FIELD conn TCP4:connection
    FIELD dialed n             \ 1 once the connection is made
+   FIELD upgrade-by n         \ the 101's deadline, MONO-NS, which DIAL sets
    FIELD state n              \ C-CONNECTING, C-LIVE, C-LOST or C-CLOSED
    FIELD why str              \ why it was lost, and the errno, 0 for none
    FIELD errno n
@@ -4443,22 +4445,57 @@ private
       ok OF ENDOF
       failed OF TCP4:ERRNO>N s" the served store's connection failed a write" E-SESSION STATED-STOP ENDOF
    ;MATCH ;
-\ In connecting: n bytes read into p; E-SESSION at the end of stream or a
-\ failure.
-: HANDSHAKE-READ ( ^u8 n ^remote -- ) {: p:^u8 len:n r:^remote :}
-   r REMOTE-CONN @ p len TCP4:TRANSFER-BYTES TCP4:READ-EXACT
-   MATCH TCP4:read-result
-      data OF drop ENDOF
-      closed OF drop 0 s" the server ended the served store's connection before its session began" E-SESSION STATED-STOP ENDOF
-      failed OF TCP4:ERRNO>N s" the served store's connection failed a read" E-SESSION STATED-STOP ENDOF
+\ The longest wait for the upgrade's 101, ms. DB:SERVE writes the 101
+\ before any store work, behind only the route's own check of the bearer
+\ token, so a server on this host's loopback answers it at once; a 101
+\ later than this means a server that accepted the connection and
+\ stalled. The waits after the 101 have no
+\ deadline: HELLO's answer follows the server's work for it, a whole copy
+\ or the wait for a release of the store, as long as the store makes it.
+10000 constant UPGRADE-MS
+\ In connecting: E-SESSION saying the server did not answer the upgrade.
+: UNANSWERED ( -- )
+   REASON:OPEN s" the server did not answer the served store's upgrade within " REASON:APPEND
+   UPGRADE-MS FMT:INT$ REASON:APPEND
+   s"  ms: it accepted the connection and stalled; restart or fix the server" REASON:APPEND
+   E-SESSION REASON:STOP ;
+\ In connecting: waits until a read of the connection will not wait, or
+\ until the MONO-NS deadline by, MEM-MAX-N for none; E-SESSION once by has
+\ passed (UNANSWERED) or the wait fails. The wait is AIO's, so it serves a
+\ halt, which unwinds into ATTACH's or GREETED-ONCE's finally; TCP4's
+\ READ-EXACT, a poll(2) without end, would serve none.
+: AWAIT-ANSWER ( n ^remote -- ) {: by:n r:^remote :}
+   by TIME:LEFT {: ms:ms :}
+   ms MS>N 0= if UNANSWERED then
+   r REMOTE-CONN @ TCP4:CONNECTION-FD AIO:READABLE ms AIO:WAIT-READY
+   MATCH AIO:readiness
+      ready OF drop ENDOF
+      timed-out OF ENDOF
+      rejected OF s" the served store's connection's wait for bytes failed" E-SESSION STATED-STOP ENDOF
    ;MATCH ;
-\ The connection made to address and port, with NODELAY.
+\ In connecting: n bytes read into p, each wait for them AWAIT-ANSWER's
+\ until the MONO-NS deadline by; E-SESSION at the end of stream or a
+\ failure.
+: HANDSHAKE-READ ( ^u8 n n ^remote -- ) {: p:^u8 len:n by:n r:^remote :}
+   0 begin dup len < while
+      {: k:n :}
+      r REMOTE-CONN @ p k + len k - TCP4:TRANSFER-BYTES TCP4:TRY-READ
+      MATCH TCP4:try-read-result
+         data OF BLEN>N k + ENDOF
+         closed OF drop 0 s" the server ended the served store's connection before its session began" E-SESSION STATED-STOP ENDOF
+         empty OF by r AWAIT-ANSWER k ENDOF
+         failed OF TCP4:ERRNO>N s" the served store's connection failed a read" E-SESSION STATED-STOP ENDOF
+      ;MATCH
+   repeat drop ;
+\ The connection made to address and port, with NODELAY, and the 101's
+\ deadline set UPGRADE-MS from now.
 : DIAL ( n n ^remote -- ) {: address:n port:n r:^remote :}
    address TCP4:ADDRESS port TCP4:PORT TCP4:CONNECT MATCH TCP4:connect-result
       connected OF r REMOTE-CONN ! ENDOF
       failed OF TCP4:ERRNO>N s" the served store's route could not be connected" E-SESSION STATED-STOP ENDOF
    ;MATCH
    1 r REMOTE-DIALED !
+   UPGRADE-MS >MS TIME:DEADLINE r REMOTE-UPGRADE-BY !
    r REMOTE-CONN @ true TCP4:NODELAY! MATCH TCP4:status
       ok OF ENDOF
       failed OF TCP4:ERRNO>N s" the served store's connection's TCP_NODELAY could not be set" E-SESSION STATED-STOP ENDOF
@@ -4472,13 +4509,14 @@ private
    S\" \r\nAuthorization: Bearer " v VEC:APPEND  token v VEC:APPEND
    S\" \r\nUpgrade: habu-db\r\nConnection: Upgrade\r\n\r\n" v VEC:APPEND ;
 \ The response's head read a byte at a time, so no byte after it is
-\ taken, into the in buffer through its blank line: its status line.
+\ taken, into the in buffer through its blank line, by DIAL's deadline:
+\ its status line.
 : RESPONSE-HEAD ( ^remote -- str ) {: r:^remote :}
    0 begin
       dup ANSWER-CAP >= if
          0 s" the served store's route answered a head longer than a served store's" E-SESSION STATED-STOP
       then
-      r IN-BUF over + 1 r HANDSHAKE-READ  1+
+      r IN-BUF over + 1 r REMOTE-UPGRADE-BY @ r HANDSHAKE-READ  1+
       dup 4 >= if r IN-BUF over + 4 - 4 >str S\" \r\n\r\n" STR:= else false then
    until
    r IN-BUF swap >str 13 STR:CUT drop drop ;
@@ -4538,17 +4576,18 @@ private
    HEAD-BYTES HELLO-FIXED + name STR:LEN + extra + ;
 \ HELLO for op on name, and for a copy target, sent and answered: true for
 \ WELCOME, false for REFUSED busy; E-SESSION or E-STORE-NAME for the
-\ other answers, a copy's exists naming its target.
+\ other answers, a copy's exists naming its target. Its reads have no
+\ deadline (UPGRADE-MS's comment).
 : GREETED ( u8 str str ^remote -- bool )
    {: op:u8 name:str target:str r:^remote :}
    r OUT-BUF op name target r OUT-BUF HELLO! >str r HANDSHAKE-WRITE
-   r IN-BUF HEAD-BYTES r HANDSHAKE-READ
+   r IN-BUF HEAD-BYTES MEM-MAX-N r HANDSHAKE-READ
    r IN-BUF c@ {: kind:n :}  r IN-BUF 1 + LE:U32@ {: len:n :}
    kind WELCOME-KIND = len 0= and if true exit then
    kind REFUSED-KIND <> len 17 <> or if
       0 s" the server broke the protocol: its answer to HELLO is neither WELCOME nor REFUSED" E-SESSION STATED-STOP
    then
-   r IN-BUF len r HANDSHAKE-READ
+   r IN-BUF len MEM-MAX-N r HANDSHAKE-READ
    r IN-BUF c@ {: reason:n :}
    reason BUSY-REASON = if false exit then
    reason MISMATCH-REASON = if
@@ -4646,23 +4685,27 @@ public
 \ handle words are a local store's. Each token's
 \ cache is an unnamed file in dir, as large as its pair at most: dir must
 \ not be memory. E-SESSION for a failed connection or handshake, another
-\ protocol or page version (naming both sides' numbers), or a URL of
+\ protocol or page version (naming both sides' numbers), a server that
+\ sends no 101 within UPGRADE-MS (saying it did not answer), or a URL of
 \ another form; E-DENIED for an upgrade answered 401 or 403, the token not
 \ admitted; E-STORE-NAME for a bad name or one no store has; E-STATE
-\ for a db already attached. A throw once HELLO is welcomed leaves db
-\ detached, its paths empty, as DETACH does.
+\ for a db already attached. Every wait of the handshake serves a halt,
+\ which ends ATTACH with the connection closed; the wait for HELLO's
+\ answer has no deadline, as the server may first wait for a release of
+\ the store. A throw once HELLO is welcomed leaves db detached, its paths
+\ empty, as DETACH does.
 : ATTACH ( str str str str ^database -- bool )
    {: url:str name:str dir:str token:str db:^database :}
    db DATABASE-SERVED @ NULL-PTR <> if E-STATE throw then
    name CHECK-NAME
    url ROUTE {: address:n port:n path:str where:str :}
    REMOTE-NEW {: r:^remote :}
-   [: dir r CACHE-DIR!  address port path where name token r ATTACHED ;] catch
-   {: code:n :}
-   code 0<> if r FREE-REMOTE code throw then
-   0= if r FREE-REMOTE false exit then
+   \ A finally, not a catch, as a halt passes every catch.
+   [: dir r CACHE-DIR!  address port path where name token r ATTACHED
+      dup if C-LIVE r REMOTE-STATE atomic! then ;]
+   [: r REMOTE-STATE @ C-CONNECTING = if r FREE-REMOTE then ;] finally
+   0= if false exit then
    r PAGES-NAME$ r ROOT-NAME$ db CONFIGURE
-   C-LIVE r REMOTE-STATE atomic!
    [: r START-READER ;] catch {: failed:n :}
    failed 0<> if
       s" " db DATABASE-PAGES !  s" " db DATABASE-ROOT !  true db DATABASE-DETACHED !

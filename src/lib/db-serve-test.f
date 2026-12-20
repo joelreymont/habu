@@ -66,9 +66,14 @@
 \ fault; a 403 answer to the upgrade is E-DENIED naming the status line,
 \ no store fault, while a connection the route closes unanswered and a
 \ mismatch of protocol are E-SESSION, the mismatch naming both sides'
-\ numbers; DB:LOST? of a local database is false, and of an attached one
-\ false while its session is live and true soon after the server's stop
-\ ends it, its client making no call; an ATTACH at
+\ numbers; a server that reads the upgrade's request and answers nothing
+\ makes ATTACH E-SESSION, saying it did not answer, once UPGRADE-MS has
+\ passed and well before UPGRADE-MS more, and a halt of the client's task
+\ while ATTACH waits for HELLO's answer from a server that sent the 101
+\ and answers nothing ends it within a second, the connection closed;
+\ DB:LOST? of a local database is false, and of an attached one false
+\ while its session is live and true soon after the server's stop ends
+\ it, its client making no call; an ATTACH at
 \ once after a DETACH, and after a CREATE-SERVED, is granted, ROUNDS rounds
 \ each. DROP-SERVED of a store written and detached removes its directory
 \ and a CREATE-SERVED of the name makes it anew, empty; one while another
@@ -108,6 +113,7 @@ require src/lib/fmt.f
 require src/lib/reason.f
 require src/lib/log.f
 require src/lib/test/wait.f
+require src/lib/time.f
 
 package DB-SERVE-TEST
 
@@ -116,6 +122,7 @@ EXPORT DB:GUARDED
 EXPORT DB:DATABASE-SERVED
 EXPORT DB:DATABASE-GATE
 EXPORT DB:REMOTE-GATE
+EXPORT DB:UPGRADE-MS
 
 $7F000001 constant LOOPBACK
 \ The wire this client speaks.
@@ -1235,6 +1242,57 @@ variable UPDATES-DONE
    LOST-SOON TTRUE
    OTHER DB:DETACH
    HB-TARGET-LINUX? if CACHE-FDS 0 T= then ;
+\ A silent server's end: SILENT-READ set once the handshake it reads is
+\ in, then the client's end of stream awaited and the connection closed.
+variable SILENT-READ
+: SILENT-END ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   1 SILENT-READ !
+   conn READ-OUT 1 TCP4:TRANSFER-BYTES TCP4:READ-EXACT
+   MATCH TCP4:read-result
+      data OF drop s" the client sent a byte after its handshake" STOP ENDOF
+      closed OF drop ENDOF
+      failed OF drop s" the wait for the client's end failed" STOP ENDOF
+   ;MATCH
+   conn TCP4:CLOSE OK? 0 TASK:RETURN ;
+\ A server that accepts and reads the upgrade's request, then answers
+\ nothing.
+: SERVE-SILENT ( -- )
+   ACCEPTED {: conn:TCP4:connection :} conn READ-REQUEST conn SILENT-END ;
+\ A server that writes the 101 and reads HELLO for beta, then answers
+\ nothing.
+: SERVE-UPGRADED-SILENT ( -- )
+   ACCEPTED {: conn:TCP4:connection :} conn READ-REQUEST
+   conn RESPONSE$ WRITE-ALL
+   conn READ-OUT 27 TCP4:TRANSFER-BYTES TCP4:READ-EXACT
+   MATCH TCP4:read-result
+      data OF drop ENDOF
+      closed OF drop s" no HELLO came" STOP ENDOF
+      failed OF drop s" HELLO could not be read" STOP ENDOF
+   ;MATCH
+   READ-OUT c@ HELLO-KIND T=
+   conn SILENT-END ;
+: SILENT-ATTACHER ( -- )
+   URL$ s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop 0 TASK:RETURN ;
+: SILENT-CASES ( -- )
+   s" a server that answers no upgrade: E-SESSION once UPGRADE-MS has passed" T-LABEL
+   0 SILENT-READ !  ['] SERVE-SILENT FIRST-TASK TASK:ACTIVATE
+   mono-ns {: t0:n :}
+   [: URL$ s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch {: code:n :}
+   mono-ns t0 - TIME:NS-PER-MS / {: took:n :}
+   code DB:E-SESSION T=
+   code REASON:TEXT$ s" did not answer" STR:COUNT-SUB 1 T=
+   took UPGRADE-MS >= TTRUE  took UPGRADE-MS 2 * < TTRUE
+   FIRST-TASK JOINED
+   s" a halt while ATTACH waits for HELLO's answer ends it at once" T-LABEL
+   0 SILENT-READ !  ['] SERVE-UPGRADED-SILENT FIRST-TASK TASK:ACTIVATE
+   ['] SILENT-ATTACHER CLIENT-TASK TASK:ACTIVATE
+   SILENT-READ 1 FIRST-TASK TEST-WAIT:FOR-CELL
+   mono-ns {: t1:n :}
+   CLIENT-TASK TASK:HALT
+   CLIENT-TASK TASK:JOIN MATCH result ok OF drop ENDOF err OF drop ENDOF ;MATCH
+   mono-ns t1 - TIME:NS-PER-MS / 1000 < TTRUE
+   FIRST-TASK JOINED
+   OTHER DATABASE-SERVED @ NULL-PTR = TTRUE ;
 TYPED-VARIABLE REATTACHED DB:database
 \ REATTACHED attached to gamma through a session on task: whether it is.
 : GAMMA-ON ( ^n -- bool ) {: task:^n :}
@@ -1561,7 +1619,7 @@ variable LEFT-ROOT-U
    s" lambda" s" leftover-copy.log" LEFTOVER-USED ;
 : ATTACH-CASES ( -- )
    CLIENT-SETUP CREATE-SERVED-CASE ORACLE-CASE BUSY-ATTACH-CASE
-   EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES
+   EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES SILENT-CASES
    LOST-CASE
    DETACH-ATTACH-CASE CREATE-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE COPY-DROP-CASE
    COPY-WRITTEN-CASE COPY-ONTO-CASE COPY-GONE-CASE
