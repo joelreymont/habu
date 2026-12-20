@@ -2,7 +2,8 @@
 \ "." under the caller's descriptor, getdirentries64 and close; record decoding
 \ is shared with the walker in src/lib/fs.f.
 \ STORAGE CLASS. Each word lends a private listing record through
-\ MEM:WITH-RECORD for the one call.
+\ MEM:WITH-RECORD for the one call; OPEN spells its path in an allocation of
+\ its own for the open.
 
 require src/lib/error.f
 require src/lib/span.f
@@ -33,12 +34,11 @@ private
 FS:PATHZ-CAP constant PATHZ-CAP
 
 \ The kernel fills block with getdirentries64's records and base
-\ with its cookie; pathz spells the path OPEN lists.
+\ with its cookie.
 STRUCTURE listing DERIVE addr
    FIELD fd n
    FIELD base n
    BUFFER block 4096
-   BUFFER pathz PATHZ-CAP
 ;STRUCTURE
 
 10 constant LF
@@ -50,9 +50,13 @@ STRUCTURE listing DERIVE addr
    fd 0 >= if fd OS-FILE:CLOSE then ;
 
 
+: OPEN-IN ( str ^u8 NUM:alloc-byte-len -- n )
+   MEM:ALLOCATION>SPAN {: path:str buf :}
+   path buf FS:PATHZ-INTO COMPILE-READS:FILE+ OS-FILE:OPEN-RD ;
+
 : OPEN ( ^listing str -- ) {: ls:^ path:str :}
-   path ls LISTING-PATHZ FS:PATHZ-INTO COMPILE-READS:FILE+
-   OS-FILE:OPEN-RD {: handle:n :}
+   path PATHZ-CAP MEM:BYTES-ALLOC-LEN [: OPEN-IN ;] MEM:WITH-BYTES
+   {: handle:n :}
    handle 0 < if FS:ERRNO E-OPEN FS:ERRNO-STOP then
    handle ls LISTING-FD ! ;
 
