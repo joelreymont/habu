@@ -79,7 +79,10 @@
 \ copy chunks; a copy onto a store's name, and onto one another session
 \ holds, is E-STORE-NAME and leaves both whole; a copy of a name no store
 \ has is E-STORE-NAME and makes no directory; a DROP-SERVED of the copy
-\ leaves its source whole.
+\ leaves its source whole. A create, and a copy, onto a directory a drop
+\ cut short left, a pages file and a collection's pair's pages file in it
+\ and no root, leave none of its files; the store attaches, takes writes
+\ and is collected with no collector warning.
 \ Descriptors and maps are counted on Linux only.
 \ Run: bin/hb --load src/lib/db-serve-test.f
 require src/core/exit-status.f
@@ -1466,11 +1469,55 @@ TYPED-VARIABLE COPIED DB:database
    SECOND-TASK s" eta-copy" DROPPED-ON
    s" eta-copy" STORE-DIR$ FS:EXISTS? TFALSE  ETA-WHOLE
    REATTACHED DB:DETACH FIRST-TASK JOINED ;
+\ ---- a create or copy onto a directory a drop cut short left ----
+create LEFT-ROOT PATH-CAP allot
+variable LEFT-ROOT-U
+: LEFT-ROOT$ ( -- str ) LEFT-ROOT LEFT-ROOT-U @ >str ;
+\ The path of file in store name's directory, held in GONE-AT's second
+\ PATH-CAP bytes.
+: IN-STORE$ ( str str -- str ) {: name:str file:str :}
+   name STORE-DIR$ file GONE-AT PATH-CAP + FS:JOIN-PATH GONE-AT PATH-CAP + swap >str ;
+: EMPTY-FILE ( str -- ) 384 FS:CREATE-NEW FD>N OS-FILE:CLOSE ;
+\ Store name's directory as a drop cut short after its root leaves it: a
+\ pages file and a collection's pair's pages file, no root and no lock file.
+: LEFTOVER ( str -- ) {: name:str :}
+   name STORE-DIR$ FS:MAKE-DIR
+   name s" pages" IN-STORE$ EMPTY-FILE
+   name s" root.native-1.pages" IN-STORE$ EMPTY-FILE ;
+\ In the attached store, every key up to COPY-KEYS given BODY-PUT's body
+\ for pass in one commit.
+: BODIES-PASS ( n -- ) {: pass:n :}
+   REATTACHED [: [: COPY-KEYS 1+ 1 do i i pass + BODY-PUT loop ;] DB:UPDATE ;]
+   DB:WITH-SESSION ;
+\ Store name, made over LEFTOVER, holds no file of it; attached, it takes
+\ three passes of bodies through the session, two thirds of its pages
+\ garbage then, and its collector cuts over, with no collector warning: the
+\ writer's lock rejects a leftover pair's file as E-PATH.
+: LEFTOVER-USED ( str str -- ) {: name:str log:str :}
+   name s" root.native-1.pages" IN-STORE$ FS:EXISTS? TFALSE
+   name s" root" IN-STORE$ {: root:str :}
+   root STR:DATA LEFT-ROOT root STR:LEN BYTE-COPY  root STR:LEN LEFT-ROOT-U !
+   LEFT-ROOT$ ROOT-TOKEN {: before:n :}
+   log LOG$ STDERR:CAPTURE
+   [: FIRST-TASK name ATTACHED-ON TTRUE
+      [: 0 BODIES-PASS 1 BODIES-PASS 2 BODIES-PASS ;] catch 0 T=
+      LEFT-ROOT$ before WAIT-CUTOVER
+      REATTACHED DB:DETACH FIRST-TASK JOINED ;] [: STDERR:;CAPTURE ;] finally
+   log LOG$ s" warn native-gc" LOGGED 0 T= ;
+: LEFTOVER-CREATE-CASE ( -- )
+   s" a create onto a directory a drop cut short left" T-LABEL
+   s" kappa" LEFTOVER  FIRST-TASK s" kappa" CREATED-ON
+   s" kappa" s" leftover-create.log" LEFTOVER-USED ;
+: LEFTOVER-COPY-CASE ( -- )
+   s" a copy onto a directory a drop cut short left" T-LABEL
+   s" lambda" LEFTOVER  SECOND-TASK s" eta" s" lambda" COPIED-ON 0 T=
+   s" lambda" s" leftover-copy.log" LEFTOVER-USED ;
 : ATTACH-CASES ( -- )
    CLIENT-SETUP CREATE-SERVED-CASE ORACLE-CASE BUSY-ATTACH-CASE
    EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES
    DETACH-ATTACH-CASE CREATE-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE COPY-DROP-CASE
-   COPY-WRITTEN-CASE COPY-ONTO-CASE COPY-GONE-CASE ;
+   COPY-WRITTEN-CASE COPY-ONTO-CASE COPY-GONE-CASE
+   LEFTOVER-CREATE-CASE LEFTOVER-COPY-CASE ;
 
 : CASES ( -- )
    LISTEN CREATE-CASE

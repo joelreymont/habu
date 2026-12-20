@@ -3216,12 +3216,14 @@ STRUCTURE pair DERIVE addr
 \ The server's session machine, one per connection:
 \   greeting --HELLO for an attach: store locked, database configured and
 \     its collector started; WELCOME sent--> serving
-\   greeting --HELLO for a create: store made; WELCOME sent--> ending
+\   greeting --HELLO for a create: store locked; a directory with no root
+\     emptied as a drop empties it, and synced; store made; WELCOME
+\     sent--> ending
 \   greeting --HELLO for a drop: store locked; its root, then its directory's
 \     tree removed, the stores' directory synced; WELCOME sent--> ending
 \   greeting --HELLO for a copy: the source's selected pair pinned as a
 \     reader pins it, with no turn, so its writer and collector run on; the
-\     target, the session's store, made and locked as a create's; pages
+\     target, the session's store, locked and emptied as a create's; pages
 \     [1..end] copied and synced, the source's root record published as
 \     the target's root, the stores' directory synced; the pin released;
 \     WELCOME sent--> ending
@@ -3673,14 +3675,28 @@ RELEASES-LOCK TASK:FACILITY-INIT
    HEAP:ALLOCATOR HANDLE-BYTES ALLOC:BYTES drop {: h:^u8 :}
    [: h [: c PAGES$ c STORE-ROOT$ CREATE-STORE CLOSE ;] WITH-HANDLE ;]
    [: HEAP:ALLOCATOR h ALLOC:FREE ;] finally ;
-\ create: the store's directory made where absent and locked; a pages
-\ file with no root, which a create cut short between the two leaves,
-\ removed under that lock; its pages and root made and the caller's
-\ directory synced, WELCOME sent.
+\ dir/name removed, buf its path's scratch of PATH-CAP bytes.
+: CLEAR-ENTRY ( str str ^u8 -- ) {: name:str dir:str buf:^u8 :}
+   dir name buf JOINED {: n:n :}  buf n >str FS:REMOVE-TREE ;
+\ Under the store directory's flock, its root absent: every entry in the
+\ directory removed, the set SERVE-DROP's REMOVE-TREE removes (the pages,
+\ a collection's pairs, the writer's lock file and any sibling an atomic
+\ write cut short left, whatever a create, copy or drop cut short left),
+\ then the directory synced. A store made there adopts no file of an
+\ earlier one, which the writer's lock (ENSURE-LOCK) rejects as E-PATH.
+: CLEAR-STORE ( ^client -- ) {: c:^ :}
+   HEAP:ALLOCATOR PATH-CAP ALLOC:BYTES drop {: buf:^u8 :}
+   [: c STORE$ [: c STORE$ buf CLEAR-ENTRY ;] ['] FS-LIST:EACH FILE-CALL ;]
+   [: HEAP:ALLOCATOR buf ALLOC:FREE ;] finally
+   [: c STORE$ FS:SYNC-DIR ;] s" the store's directory sync failed" DURABLE ;
+\ create: the store's directory made where absent and locked; one with no
+\ root, which a create, copy or drop cut short leaves, emptied under that
+\ lock (CLEAR-STORE); its pages and root made and the caller's directory
+\ synced, WELCOME sent.
 : SERVE-CREATE ( ^client -- ) {: c:^ :}
    true c STORE-LOCKED c LOCK-REFUSED? if exit then
    c STORE-ROOT$ FS:EXISTS? if EXISTS-REASON c REFUSE exit then
-   c PAGES$ RETIRE-PATH
+   c CLEAR-STORE
    c MAKE-STORE
    [: c CLIENT-DIR @ FS:SYNC-DIR ;] s" the stores directory sync failed" DURABLE
    c WELCOME BY-ANSWER c ENDS ;
@@ -3730,16 +3746,16 @@ RELEASES-LOCK TASK:FACILITY-INIT
    [: f COPY-INTO  [: f FD:SYNC ;] s" the copy's pages sync failed" DURABLE ;]
    [: f FD>N OS-FILE:CLOSE ;] finally ;
 \ In the source's handle, its pair open: the target's directory made where
-\ absent and locked, so no attach or drop meets it half made; a pages file
-\ with no root, which a create or copy cut short left, removed under that
-\ lock; the pinned pages copied (WRITE-COPY); the source's root record
-\ published as the target's root, synced with its directory, then the
-\ caller's directory synced. A copy cut short leaves a target with no
-\ root, which no attach opens and a drop removes.
+\ absent and locked, so no attach or drop meets it half made; one with no
+\ root, which a create, copy or drop cut short leaves, emptied under that
+\ lock (CLEAR-STORE); the pinned pages copied (WRITE-COPY); the source's
+\ root record published as the target's root, synced with its directory,
+\ then the caller's directory synced. A copy cut short leaves a target
+\ with no root, which no attach opens and a drop removes.
 : COPY-PINNED ( ^client -- ) {: c:^ :}
    true c STORE-LOCKED c LOCK-REFUSED? if exit then
    c STORE-ROOT$ FS:EXISTS? if EXISTS-REASON c REFUSE exit then
-   c PAGES$ RETIRE-PATH
+   c CLEAR-STORE
    c WRITE-COPY
    c STORE-ROOT$ GENERATION @ COMMITTED-ROOT @ ROOT-RECORD$
    s" the copy's root publication failed" CREATE-DURABLE
