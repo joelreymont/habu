@@ -368,6 +368,7 @@ variable GEN-START   \ COMMITS of the new store
 1 constant PAGE-READS
 TYPED-VARIABLE MDB DB:database
 create MAP-MAKER DB:HANDLE-BYTES allot
+create MAP-READER DB:HANDLE-BYTES allot
 create MAP-DIR PATH-CAP allot
 variable MAP-DIR-U
 create MAP-PAGES PATH-CAP allot
@@ -391,6 +392,10 @@ variable MAP-KEYS     \ keys 1 to MAP-KEYS hold their own number
    body execute PAGE-READS DB:TELEMETRY@ ;
 : MAP-SNAPSHOT ( -- n )
    MDB [: [: ['] READ-ALL READS ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;
+\ The pages MAP-READER, never opened before, read and checked as it opened.
+: FRESH-OPEN ( -- n )
+   MAP-READER [: DB:TELEMETRY-RESET true DB:TELEMETRY! ;] DB:WITH-HANDLE
+   MAP-READER MAP-PATHS [: PAGE-READS DB:TELEMETRY@ ;] DB:WITH-READ ;
 \ Each commit's pages are read once, by the read after it; the last
 \ read finds every page checked.
 : GROW-STEPS ( -- )
@@ -420,7 +425,9 @@ variable MAP-KEYS     \ keys 1 to MAP-KEYS hold their own number
    s" the store grew past twice its pages at its first map" T-LABEL
    MAP-PAGES-NOW first 2 * > TTRUE
    s" a map grown past its first extent keeps every mark" T-LABEL
-   MAP-SNAPSHOT 0 T= ;
+   MAP-SNAPSHOT 0 T=
+   s" an open of an unchanged store on a fresh handle reads no page" T-LABEL
+   FRESH-OPEN 0 T= ;
 : MAP-CASES ( -- )
    s" hb-db-maps" FS:MKTEMP-DIR {: made:str :}
    made STR:DATA MAP-DIR made STR:LEN BYTE-COPY made STR:LEN MAP-DIR-U !

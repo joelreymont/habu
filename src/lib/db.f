@@ -2,13 +2,15 @@
 \ Separate sibling page and root files; readers inside this engine are serial.
 \ A page is marked in its pages file's map only after its bytes passed the
 \ checks and only up to the marking handle's COMMITTED-END; nothing rewrites
-\ or trims a committed page. An open opens DATA before it reads the root
-\ record, and CREATE-DATA makes a slot's pages file only after PICK-SHADOW
-\ removed its root, so the record a handle admits is DATA's own or one
-\ written after DATA's pair was retired, which no writer touches again
-\ (writers read the selector under the stable lock): the page ids it names
-\ hold final bytes in DATA's file. So the root page a reused handle marks in
-\ ADMIT-ROOT before any confirm is sound.
+\ or trims a committed page. A local open opens DATA before it reads the
+\ root record, and CREATE-DATA makes a slot's pages file only after
+\ PICK-SHADOW removed its root, so the record such a handle admits is DATA's
+\ own or one written after DATA's pair was retired, which no writer touches
+\ again (writers read the selector under the stable lock): the page ids it
+\ names hold final bytes in DATA's file, and a read past its size fails. So
+\ the root page a local open marks in ADMIT-ROOT, its read bounded by the
+\ record's root, is sound before any confirm, even where DATA, opened at the
+\ token's slot path, is no longer that token's pair.
 require src/lib/error.f
 require src/lib/fsm.f
 require src/lib/fs.f
@@ -1059,8 +1061,9 @@ HB-TARGET-LINUX? 0= [if]
    MANIFEST 24 + LE:U64@ dup 0< if E-CORRUPT throw then GENERATION !
    MANIFEST 32 + LE:U64@ {: id:n :}
    id 0 <= id MAX-PAGES > or if E-CORRUPT throw then
+   id COMMITTED-END !
    id id 0 FRAME READ-PAGE
-   id COMMITTED-ROOT ! id COMMITTED-END ! 1 STAT-ROOT-OPENS STAT+ ;
+   id COMMITTED-ROOT ! 1 STAT-ROOT-OPENS STAT+ ;
 \ END LEAN GENERATED ADMIT-ROOT
 
 \ BEGIN LEAN GENERATED OPEN-ROOT
@@ -2492,8 +2495,9 @@ private
          then
       ENDOF
    ;MATCH ;
-\ The handle's map, attached here where it has none, kept for the session's
-\ database at token (KEEP, spec/Db.tla Map). A failure drops the handle's pair.
+\ The handle's map, which its open's ADMIT-ROOT attached, reached to its
+\ end and kept for the session's database at token (KEEP, spec/Db.tla Map).
+\ A failure drops the handle's pair.
 : PIN ( n ^session -- ) {: token:n st:^ :}
    st SESSION-DB @ {: db:^database :}
    [: TAKE-MAP MAP? if [: token db KEEP ;] GATED then ;] catch
@@ -2696,14 +2700,14 @@ HB-TARGET-LINUX? 0= [if]
    r REMOTE-ROOT-LEN @ ROOT-LENGTH ! ;
 \ In the active handle, counted (HANDLE+), its root record in MANIFEST: the
 \ handle opened on token's cache, pin id kept, a snapshot's reader; DATA a
-\ duplicate of the cache's descriptor; then ADMIT-ROOT, whose read of the
-\ root page fetches it, COMMITTED-END the record's root for that fetch. A failure gives back what was taken: the pin and
-\ the count before the cache is held, then UNPIN, or DROP-DATA once open.
+\ duplicate of the cache's descriptor; then ADMIT-ROOT, whose root-page read
+\ fetches the page where the cache lacks it. A failure gives back what was
+\ taken: the pin and the count before the cache is held, then UNPIN, or
+\ DROP-DATA once open.
 : ADMIT-SERVED ( n n bool ^remote -- ) {: token:n id:n reader:bool r:^remote :}
    [: token r TAKE-CACHE ;] catch {: code:n :}
    code 0<> if id 0<> if UNPIN-KIND id r SEND-ID then r HANDLE- code throw then
    CACHE !  id PIN-ID !
-   MANIFEST 32 + LE:U64@ COMMITTED-END !
    [: CACHE @ CACHE-FD @ >FD ['] FD:DUPLICATE FILE-CALL ADOPT
       reader if 1 READER? ! then
       r SERVED-ROOT-NAME ADMIT-ROOT ;] catch {: failed:n :}
