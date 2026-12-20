@@ -2959,12 +2959,12 @@ before the body gives the turn back first, and an END that then finds the task
 ended is served as a cancel. Any other frame is a protocol violation, which
 shuts the socket down. The connection ends by a loss, a throw in the writer
 task, or Zen's stop or a throw in the dispatch. The finally halts and joins the
-writer task, closes every pin descriptor and calls STOP-GC, which waits for a
-running copy; when it starts other than at the end of stream, it shuts the
-socket down first. The store turn is shared with DB:SERVE's collector, which
-cuts over (RECLAIM-CURRENT) and at its next attempt retires the old pair
-(RETIRE-INACTIVE), both under the turn: a retired pair's names are removed, and
-its data stays while a descriptor holds it.
+writer task, closes every pin descriptor and calls STOP-GC, whose halt ends a
+running copy at its next page; when it starts other than at the end of stream,
+it shuts the socket down first. The store turn is shared with DB:SERVE's
+collector, which cuts over (RECLAIM-CURRENT) and at its next attempt retires
+the old pair (RETIRE-INACTIVE), both under the turn: a retired pair's names
+are removed, and its data stays while a descriptor holds it.
 
 It proves that every FETCH served names a token whose descriptor is open
 (NoReadOfFreed); that the writer task holds the store turn exactly from its
@@ -3000,7 +3000,7 @@ holder's end assumes the stall away.
 | SEof, FinJoin, FinClose, FinGC | DB:SERVE's finally: halt and join the writer task, close the pin descriptors, STOP-GC |
 | WTake, WGrant, WCommit, WPages, WUnwind, WEnd, WShut | the writer task's `session [: ... ;] DB:WRITE`: WITH-TURN, the pin and GRANTED, the commit run and COMMITTED, a chunk's SEALED check and write, the finally, END, the socket's shutdown after a throw before the body |
 | WFail | a throw in the writer task (a failed COMMIT check, a PAGES write, TX-ABORT's resize at END, AWAIT-LOCK or OPEN before the body), which ends the session |
-| CTake, CCut, CRetire | GC-ON-HANDLE's RECLAIM-CURRENT and RETIRE-INACTIVE under WITH-STABLE-WRITER |
+| CTake, CCut, CRetire, CHalt | GC-ON-HANDLE's RECLAIM-CURRENT and RETIRE-INACTIVE under WITH-STABLE-WRITER; STOP-GC's halt served at COPY-PAGE's next page, the shadow pair discarded and the turn given back |
 
 Assumptions: the local turn and the store turn are locks whose waits serve a
 halt and pass a raced grant on (DbTurn); the client sends each frame whole
@@ -3024,10 +3024,11 @@ come (AnyGrant passes with one); one reader the fewest that shares a token
 with a writer (EarlyClose passes with none, and needs no cutover); one halt
 the fewest for a cancel (NoHalt); one loss, which a loss, a writer-task throw
 or Zen's stop spends, for the release (NoCleanup); one collection for
-STOP-GC's wait for a running copy and OneHolder's collector half (FinGC
-without `cst # "copy"` fails OneHolder and Released). With no collection every
-mutant below is still caught. `DbServe.cfg` checks the invariants,
-`DbServe-live.cfg` Released and Served. Check them from the repository root:
+STOP-GC's join of a running copy, its halt (HaltTurn) and OneHolder's
+collector half (FinGC without `cst # "copy"` fails OneHolder and Released).
+With no collection every mutant below but HaltTurn is still caught.
+`DbServe.cfg` checks the invariants, `DbServe-live.cfg` Released and Served.
+Check them from the repository root:
 
 ```sh
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/DbServe.cfg spec/DbServe.tla
@@ -3035,7 +3036,7 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/DbServe-live.cfg spec/DbSe
 ```
 
 A pass ends "Model checking completed. No error has been found." A
-transcription of the spec finds 69,606 distinct states, depth 46, for each.
+transcription of the spec finds 70,158 distinct states, depth 46, for each.
 
 Each mutant below is a copy of `DbServe.tla` with one edit, checked with
 `DbServe-live.cfg`'s constants and `DbServe.cfg`'s invariants; each fails the
@@ -3058,6 +3059,7 @@ trace).
 | NoPinned | `SPin`'s `s2c'` as `UNCHANGED s2c` | Served |
 | NoFetched | `SFetch`'s `s2c'` as `UNCHANGED s2c` | Served |
 | EndFailed | Expected's END arm without "failed" | NoViolation, depth 7 |
+| HaltTurn | `CHalt`'s `turn' = "free"` as `UNCHANGED turn`: the halt's unwind keeps the turn | OneHolder, depth 6; Released |
 
 ## DbStoreLock
 
@@ -3134,9 +3136,9 @@ server's end, promising no follow-up; Zen's stop of a serving session, which
 ends it as End does; DB:LOST?, which reads the record unguarded and which its
 caller keeps apart from DETACH; another process's flock, which refuses busy
 as a holder outside its finally does; other stores, whose waiters an unlock
-also wakes and which wait again; the collector's copy, which Gc waits for
-(DbServe); the frames a served session carries (DbServe); the writer turn's
-FIFO (DbTurn).
+also wakes and which wait again; the collector's copy, which Gc halts at its
+next page and then waits for (DbServe); the frames a served session carries
+(DbServe); the writer turn's FIFO (DbTurn).
 
 The bounds are Lead, Later, one other session and one halt, each the fewest
 that catches a mutant below: three sessions are the fewest where a session

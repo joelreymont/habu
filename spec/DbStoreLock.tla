@@ -56,9 +56,10 @@
 \* and the record's lost state, which only a stop or a loss reaches;
 \* another process's flock, which refuses busy as a holder outside its
 \* finally does; other stores, whose waiters an unlock also wakes and which
-\* try and wait again; the collector's copy, which Gc waits for
-\* (DbServe.tla's FinGC); the frames a served session carries
-\* (DbServe.tla); the writer turn's FIFO (DbTurn.tla).
+\* try and wait again; the collector's copy, which Gc halts at its next
+\* page and then waits for (DbServe.tla's CHalt and FinGC); the frames a
+\* served session carries (DbServe.tla); the writer turn's FIFO
+\* (DbTurn.tla).
 EXTENDS Naturals, FiniteSets
 
 \* Lead, Later: one client's session and its next. Others: other clients'

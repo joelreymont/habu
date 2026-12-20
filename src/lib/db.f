@@ -1741,9 +1741,13 @@ private
 
 \ Copy reachable pages in child-before-parent order. Repack only live
 \ bodies, remapping their positions before publishing the containing leaf.
-\ Source and its committed frontier remain unchanged.
+\ Source and its committed frontier remain unchanged. Each page serves a
+\ halt before it is read, so STOP-GC ends a copy at its next page; the
+\ unwind leaves the shadow root unwritten, and COMPACT-TO's and
+\ PREPARE-SHADOW's finally close and remove the shadow pages.
 \ BEGIN LEAN GENERATED COPY-PAGE
 : COPY-PAGE ( fd n n [ n -- ] -- n ) {: f:fd id:n depth:n hook :}
+   0 TASK:HALT-UNWIND
    depth FRAME {: p:^ :}
    id COMMITTED-END @ p READ-PAGE
    p LEVEL@ 0= COPY-END @ 0= and {: first:bool :}
@@ -1815,8 +1819,9 @@ public
 
 \ An explicitly managed shadow destination. The caller holds a separate
 \ stable writer lock, owns both currently nonexistent target paths, and
-\ publishes a selector only after this word returns. On throwing, no
-\ source changes are made; the manager can discard its inactive slot.
+\ publishes a selector only after this word returns. On throwing or a halt,
+\ no source changes are made and the pages' descriptor is closed; the
+\ manager can discard its inactive slot.
 \ BEGIN LEAN GENERATED COMPACT-TO
 : COMPACT-TO ( str str [ n -- ] -- ) {: pages:str root:str hook :}
    IDLE
@@ -1832,9 +1837,8 @@ public
    open 2 <> if E-STATE throw then
    pages CREATE-DATA {: f:fd :}
    1 WALKING? !
-   [: f root hook beforeCopy COPY-TREE ;] catch {: code:n :}
-   0 WALKING? ! f FD>N OS-FILE:CLOSE
-   code 0<> if code throw then ;
+   [: f root hook beforeCopy COPY-TREE ;]
+   [: 0 WALKING? ! f FD>N OS-FILE:CLOSE ;] finally ;
 \ END LEAN GENERATED COMPACT-TO
 
 : TELEMETRY! ( bool -- ) if 1 else 0 then COUNTING? ! ;
@@ -2952,8 +2956,11 @@ HB-TARGET-LINUX? 0= [if]
 : PREPARE-SHADOW ( str str ^session -- n ) {: pages:str root:str st:^ :}
    \ The selector has not been attempted. Release any blocks from an
    \ interrupted copy or verification failure before foreground writes.
-   0 [: drop pages root st BUILD-SHADOW ;] catch
-   dup 0<> if pages root rot SHADOW-FAILED then drop ;
+   \ A halt passes the catch; it is served only in the copy, before the
+   \ shadow root is written, so the finally removes pages with no root.
+   [: 0 [: drop pages root st BUILD-SHADOW ;] catch
+      dup 0<> if pages root rot SHADOW-FAILED then drop ;]
+   [: root ['] FS:EXISTS? FILE-CALL 0= if pages TRY-RETIRE-SHADOW then ;] finally ;
 \ END LEAN GENERATED PREPARE-SHADOW
 
 \ BEGIN LEAN GENERATED RECLAIM
@@ -4299,7 +4306,7 @@ TASK:FACILITY RELEASES-LOCK
 \ and joined (FinJoin), which gives back the turn (AWAIT's ABANDON or
 \ WITH-TURN's give back), the writer lock and its pin, after an fsync in
 \ flight; every pair's descriptor closed (FinClose); the collector stopped
-\ (FinGC), which waits for a running copy (it has no halt point), and the
+\ (FinGC), whose halt ends a running copy at its next page, and the
 \ database freed, so a drop or an attach the release lets in meets no copy
 \ in the store's directory; the store's lock closed, the session taken out
 \ of RELEASING and the attaches waiting for it woken (UNLOCK, run however

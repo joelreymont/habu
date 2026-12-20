@@ -79,10 +79,14 @@
 \ and a CREATE-SERVED of the name makes it anew, empty; one while another
 \ session holds the store is E-BUSY and leaves it whole; one of a name no
 \ store has is E-STORE-NAME; one at once after a DETACH of the store
-\ succeeds, ROUNDS rounds. One at once after a DETACH while the session's
-\ collector copies the store succeeds once the copy has published, with no
-\ collector warning, and the store made again attaches empty, with no pair
-\ of that collection. COPY-SERVED of a store while another session holds
+\ succeeds, ROUNDS rounds. A DETACH while the session's collector copies
+\ the store ends the session at once: the halt ends the copy, its shadow
+\ pages removed, nothing published and no collector warning, the root and
+\ pages files as they were, and the next attach is granted in under a
+\ quarter of the time its own collector then takes to copy and cut over.
+\ A drop at once after such a DETACH succeeds, with no collector warning,
+\ and the store made again attaches empty, with no pair of that
+\ collection. COPY-SERVED of a store while another session holds
 \ its writer turn, its transaction open, makes a copy that reads, attached,
 \ the store's last commit before it, its bodies past one of the server's
 \ copy chunks; a copy onto a store's name, and onto one another session
@@ -1426,7 +1430,8 @@ create GONE-AT PATH-CAP 2 * allot
    0 BUSY-N !
    [: ROUNDS 0 ?do i FIRST-TASK SECOND-TASK DROP-ROUND loop ;] QUIETLY
    BUSY-N @ 0 T= ;
-\ zeta's pages and root, and the pages file of its first collection's pair.
+\ zeta's (or mu's) pages and root, and the pages file of its first
+\ collection's pair.
 create ZETA-PAGES PATH-CAP allot
 variable ZETA-PAGES-U
 create ZETA-ROOT PATH-CAP allot
@@ -1436,22 +1441,24 @@ variable ZETA-SHADOW-U
 : ZETA-PAGES$ ( -- str ) ZETA-PAGES ZETA-PAGES-U @ >str ;
 : ZETA-ROOT$ ( -- str ) ZETA-ROOT ZETA-ROOT-U @ >str ;
 : ZETA-SHADOW$ ( -- str ) ZETA-SHADOW ZETA-SHADOW-U @ >str ;
-: ZETA-SETUP ( -- )
-   s" zeta" STORE-DIR$ {: dir:str :}
+: PAIR-SETUP ( str -- ) {: name:str :}
+   name STORE-DIR$ {: dir:str :}
    dir s" pages" ZETA-PAGES FS:JOIN-PATH ZETA-PAGES-U !
    dir s" root" ZETA-ROOT FS:JOIN-PATH ZETA-ROOT-U !
    ZETA-ROOT$ STR:DATA ZETA-SHADOW ZETA-ROOT-U @ BYTE-COPY
    s" .native-1.pages" {: tail:str :}
    tail STR:DATA ZETA-SHADOW ZETA-ROOT-U @ + tail STR:LEN BYTE-COPY
    ZETA-ROOT-U @ tail STR:LEN + ZETA-SHADOW-U ! ;
-\ zeta's bodies: each pass writes every key's, so after three passes two
-\ thirds of its pages are garbage and a collection copies the last third,
-\ long enough to be seen copying.
+: ZETA-SETUP ( -- ) s" zeta" PAIR-SETUP ;
+\ A pass writing the bodies of keys 1 to keys through HOLDER: after three
+\ passes two thirds of the store's pages are garbage and a collection
+\ copies the last third. zeta's copy is long enough to be seen copying.
 4000 constant ZETA-KEYS
-: ZETA-PASS ( n -- ) {: pass:n :}
-   HOLDER [: [: ZETA-KEYS 1+ 1 do
+: KEYS-PASS ( n n -- ) {: keys:n pass:n :}
+   HOLDER [: [: keys 1+ 1 do
          i pass + 4000 BODY-FILL  i 3 BODY-BYTES 4000 >str DB:PUT-BODY
       loop ;] DB:UPDATE ;] DB:WITH-SESSION ;
+: ZETA-PASS ( n -- ) ZETA-KEYS swap KEYS-PASS ;
 variable DROP-CODE
 variable PUBLISHED-N
 \ Whether zeta's collection is copying: its pair's pages file made, waited
@@ -1464,10 +1471,11 @@ variable PUBLISHED-N
    while 1 >MS TASK:SLEEP repeat false ;
 \ zeta, made and written through a local database, then attached: the
 \ session's collector copies it, and while it copies the client DETACHes
-\ and DROP-SERVED drops zeta at once. The drop succeeds once the copy has
-\ ended, its collection published, with no collector warning, so the drop
-\ removed the directory after the collector stopped. zeta made again and
-\ attached is empty, with no pair of the old collection.
+\ and DROP-SERVED drops zeta at once. The drop succeeds once the session
+\ has ended, its collector stopped (the halt ends the copy, COPY-HALT-CASE),
+\ with no collector warning, so the drop removed the directory after the
+\ collector stopped. zeta made again and attached is empty, with no pair
+\ of the old collection.
 : COPY-DROP-CASE ( -- )
    s" a DROP-SERVED at once after a DETACH while the collector copies" T-LABEL
    FIRST-TASK s" zeta" CREATED-ON  ZETA-SETUP
@@ -1480,10 +1488,8 @@ variable PUBLISHED-N
       REATTACHED DB:DETACH
       ['] SERVE-HTTP SECOND-TASK TASK:ACTIVATE
       [: URL$ s" zeta" TOKEN$ DB:DROP-SERVED ;] catch DROP-CODE !
-      s" copy-drop.log" LOG$ s" native-gc: reclaim published" LOGGED PUBLISHED-N !
       SECOND-TASK JOINED FIRST-TASK JOINED ;] [: STDERR:;CAPTURE ;] finally
    DROP-CODE @ 0 T=
-   PUBLISHED-N @ 1 T=
    s" copy-drop.log" LOG$ s" warn native-gc" LOGGED 0 T=
    s" zeta" STORE-DIR$ FS:EXISTS? TFALSE
    s" an attach of zeta made again finds no old collection" T-LABEL
@@ -1492,6 +1498,61 @@ variable PUBLISHED-N
    1 REATTACHED-GET TFALSE drop
    ZETA-SHADOW$ FS:EXISTS? TFALSE
    REATTACHED DB:DETACH FIRST-TASK JOINED ;
+\ mu's keys: three times zeta's, so its collection copies for a hundred
+\ times a session's end and attach (some 400 ms against 4 ms on spark).
+12000 constant MU-KEYS
+create ROOT-WAS 64 allot
+variable ROOT-WAS-N   \ mu's root file's length, and its pages file's,
+variable PAGES-WAS-N  \ before its first attach
+variable ROOT-KEPT    \ after the first session: the root file as it was,
+variable PAGES-KEPT   \ the pages file's length, and whether the
+variable SHADOW-LEFT  \ collection's pages file is left
+variable DETACHED-AT  \ mono-ns at the DETACH, at the next attach's grant
+variable GRANTED-AT   \ and at its collection's cutover
+variable CUT-AT
+\ Whether mu's root file holds what it held before its first attach.
+: ROOT-AS-WAS? ( -- bool )
+   ZETA-ROOT$ ROOT-FILE 64 FS:READ-ALL {: n:n :}
+   ROOT-FILE n >str ROOT-WAS ROOT-WAS-N @ >str STR:= ;
+\ mu's pages file's length, -1 once a cutover has retired it.
+: PAGES-NOW ( -- n )
+   ZETA-PAGES$ FS:EXISTS? if ZETA-PAGES$ FS:FILE-SIZE else -1 then ;
+\ mu, made and written through a local database, then attached: while
+\ the session's collector copies it, the client DETACHes. The session
+\ ends at once: its collector's halt ends the copy at its next page, the
+\ shadow pages removed, nothing published and no collector warning, the
+\ root file and the pages file as they were. The next attach is granted,
+\ the time from the DETACH to its grant under a quarter of the time its
+\ own collector then takes to copy mu and cut over. Before the copy
+\ served a halt, the session ended only after the copy had published.
+: COPY-HALT-CASE ( -- )
+   s" a DETACH while the collector copies ends the copy at once" T-LABEL
+   FIRST-TASK s" mu" CREATED-ON  s" mu" PAIR-SETUP
+   ZETA-PAGES$ ZETA-ROOT$ HOLDER DB:CONFIGURE
+   MU-KEYS 0 KEYS-PASS MU-KEYS 1 KEYS-PASS MU-KEYS 2 KEYS-PASS
+   s" " s" " HOLDER DB:CONFIGURE
+   ZETA-ROOT$ ROOT-WAS 64 FS:READ-ALL ROOT-WAS-N !
+   ZETA-PAGES$ FS:FILE-SIZE PAGES-WAS-N !
+   s" copy-halt.log" LOG$ STDERR:CAPTURE
+   [: FIRST-TASK s" mu" ATTACHED-ON TTRUE
+      COPYING? TTRUE
+      mono-ns DETACHED-AT !
+      REATTACHED DB:DETACH FIRST-TASK JOINED
+      ZETA-SHADOW$ FS:EXISTS? SHADOW-LEFT !
+      ROOT-AS-WAS? ROOT-KEPT !
+      PAGES-NOW PAGES-KEPT !
+      s" copy-halt.log" LOG$ s" native-gc: reclaim published" LOGGED PUBLISHED-N !
+      FIRST-TASK s" mu" ATTACHED-ON TTRUE
+      mono-ns GRANTED-AT !
+      ZETA-ROOT$ 0 WAIT-CUTOVER
+      mono-ns CUT-AT !
+      REATTACHED DB:DETACH FIRST-TASK JOINED ;] [: STDERR:;CAPTURE ;] finally
+   SHADOW-LEFT @ TFALSE
+   ROOT-KEPT @ TTRUE
+   PAGES-KEPT @ PAGES-WAS-N @ T=
+   PUBLISHED-N @ 0 T=
+   s" copy-halt.log" LOG$ s" warn native-gc" LOGGED 0 T=
+   GRANTED-AT @ DETACHED-AT @ - 4 *  CUT-AT @ GRANTED-AT @ -  < TTRUE ;
 \ ---- DB:COPY-SERVED against DB:SERVE ----
 \ eta's bodies, of 4000 bytes each: more pages than one chunk of a copy
 \ (2048 pages).
@@ -1626,7 +1687,7 @@ variable LEFT-ROOT-U
    CLIENT-SETUP CREATE-SERVED-CASE ORACLE-CASE BUSY-ATTACH-CASE
    EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES SILENT-CASES
    LOST-CASE
-   DETACH-ATTACH-CASE CREATE-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE COPY-DROP-CASE
+   DETACH-ATTACH-CASE CREATE-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE COPY-HALT-CASE COPY-DROP-CASE
    COPY-WRITTEN-CASE COPY-ONTO-CASE COPY-GONE-CASE
    LEFTOVER-CREATE-CASE LEFTOVER-COPY-CASE ;
 

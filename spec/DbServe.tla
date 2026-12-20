@@ -12,8 +12,8 @@
 \* (SETTLE, RELEASE) FinJoin, FinClose and FinGC; its writer machine STurn,
 \* SPages, SCommit, SEnd, Joined, Ended and Paged on the connection's side
 \* and WTake, WGrant, WCommit, WPages, WUnwind, WEnd, WShut and WFail on the
-\* writer task's; the collector's (spec/DbCollector.tla) CTake, CCut and
-\* CRetire.
+\* writer task's; the collector's (spec/DbCollector.tla) CTake, CCut,
+\* CRetire and CHalt.
 \*
 \* Client. Writers: the served WITH-STABLE-WRITER takes the local turn, here
 \* a lock (DbTurn.tla proves its FIFO), then sends TURN(id) and waits
@@ -57,11 +57,12 @@
 \* or a throw in the dispatch; each clears both channels. The client's
 \* reader task sees the end of stream and wakes every waiter with E-SESSION.
 \* The server's finally halts and joins the writer task, closes every pin
-\* descriptor, runs STOP-GC (which waits for a running copy, as COPY-PAGE has
-\* no halt point) and frees the database; it starts when the read sees the
-\* end of stream, at Zen's stop or at a dispatch throw, and first lists the
-\* session as releasing (so the store's next attach waits for this release)
-\* and shuts the socket down, whichever way it started.
+\* descriptor, runs STOP-GC (whose halt ends a running copy at its next
+\* page, the shadow pair discarded and the turn given back) and frees the
+\* database; it starts when the read sees the end of stream, at Zen's stop
+\* or at a dispatch throw, and first lists the session as releasing (so the
+\* store's next attach waits for this release) and shuts the socket down,
+\* whichever way it started.
 \*
 \* The store turn is shared with DB:SERVE's collector, which cuts over once
 \* per collection (RECLAIM-CURRENT: the copy and the new selection under the
@@ -455,7 +456,8 @@ FinClose ==
     /\ UNCHANGED <<cvars, c2s, s2c, live, losses, wtask, wfor, whalt, turn,
                    cst, cleft, sel, ghost>>
 
-\* STOP-GC waits for a running copy, then ends the collector.
+\* STOP-GC joins the collector, whose running copy its halt ends (CHalt),
+\* then ends it.
 FinGC ==
     /\ conn = "stopgc" /\ cst # "copy"
     /\ conn' = "ended"
@@ -574,6 +576,15 @@ CRetire ==
     /\ UNCHANGED <<cvars, c2s, s2c, live, losses, svars, turn, sel, pin, desc,
                    ghost>>
 
+\* STOP-GC's halt, served at COPY-PAGE's next page: the unwind discards the
+\* shadow pair, so the selection stays, and gives the turn back.
+CHalt ==
+    /\ conn = "stopgc" /\ cst = "copy"
+    /\ cst' = "stopped"
+    /\ turn' = "free"
+    /\ UNCHANGED <<cvars, c2s, s2c, live, losses, svars, cleft, sel, pin, desc,
+                   ghost>>
+
 -----------------------------------------------------------------------------
 
 ReaderTask == Recv \/ Eof
@@ -582,7 +593,7 @@ Connection == SPin \/ SFetch \/ SUnpin \/ STurn \/ SCommit \/ SPages
               \/ FinJoin \/ FinClose \/ FinGC
 WriterTask == WTake \/ WGrant \/ WCommit \/ WPages \/ WUnwind \/ WEnd
               \/ WShut
-Collector == CCut \/ CRetire
+Collector == CCut \/ CRetire \/ CHalt
 
 Next == \/ \E w \in Writers : Ask(w) \/ Halt(w) \/ Commit(w) \/ Release(w)
         \/ \E r \in Readers : RPin(r) \/ RFetch(r) \/ RUnpin(r)
