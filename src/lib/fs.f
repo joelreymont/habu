@@ -951,7 +951,8 @@ public
 \ when the path names nothing. A file whose size reads 0 or that keeps no
 \ blocks, as a /proc or /sys file or one all holes, is read to its end:
 \ sysfs sizes each text attribute a page. Any other is READ-SIZED's, by its
-\ size. A throw keeps COUNT and leaves no descriptor open.
+\ size, so one that grows or shrinks while it is read is E-FS-IO. A throw
+\ keeps COUNT and leaves no descriptor open.
 : READ-FILE+ ( str ^VEC:vector<u8> -- bool )
    {: path:str v:^ :}
    path OPEN-SIZED {: file:fd size:n found:bool :}
@@ -961,6 +962,17 @@ public
       file v READ-TO-END
    else file v size READ-SIZED then
    true ;
+
+\ READ-FILE+ for a file another process appends to, such as a log or a
+\ journal: read to the end its reads find, whatever the size at the open, so
+\ bytes appended meanwhile are taken and growth is never E-FS-IO. The bytes
+\ may end inside a write still being made. A throw keeps COUNT and leaves no
+\ descriptor open.
+: READ-GROWING+ ( str ^VEC:vector<u8> -- bool )
+   {: path:str v:^ :}
+   path OPEN-SIZED nip {: file:fd found:bool :}
+   found 0= if false exit then
+   file v READ-TO-END true ;
 
 \ The open descriptor's file: change time, seconds then nanoseconds, and size.
 : FD-STAMP ( fd -- n n n )

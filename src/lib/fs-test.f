@@ -1139,6 +1139,68 @@ HB-TARGET-LINUX? 0= [if]
    FS-TEST-LINKS-PATH FS:REMOVE-FILE
    T-FAILURES 0 FS-TEST= ;
 
+\ FS-TEST-GROWER gives heap blocks, but its first request once FS-TEST-GROW-FD
+\ holds a descriptor appends "defg" through it and closes it: a read whose
+\ vector grows after its open finds its file grown, with no second process.
+TYPED-VARIABLE FS-TEST-GROWER ALLOC:allocator
+variable FS-TEST-GROW-FD
+
+: FS-TEST-GROW ( -- )
+   FS-TEST-GROW-FD @ {: fd:n :}
+   fd 0= if exit then
+   0 FS-TEST-GROW-FD !
+   fd s" defg" write 4 FS-TEST=
+   fd close ;
+
+: FS-TEST-GROW-ALLOC ( ^u8 n -- ^u8 )
+   {: st:^ len:n :}
+   FS-TEST-GROW  HEAP:ALLOCATOR len ALLOC:BYTES drop ;
+
+: FS-TEST-GROW-RESIZE ( ^u8 ^u8 n n -- ^u8 )
+   {: st:^ block:^ old:n new:n :}
+   FS-TEST-GROW  HEAP:ALLOCATOR block old new ALLOC:RESIZE drop ;
+
+: FS-TEST-GROW-FREE ( ^u8 ^u8 -- )
+   {: st:^ p:^ :}
+   HEAP:ALLOCATOR p ALLOC:FREE ;
+
+\ An empty vector on FS-TEST-GROWER, armed to append to the links file, which
+\ holds "abc".
+: FS-TEST-GROWING-VEC ( -- ^VEC:vector<u8> )
+   FS-TEST-LINKS-PATH s" abc" FS:WRITE-ALL
+   FS-TEST-GROWER VEC:NEW-BYTES
+   FS-TEST-LINKS-PATH FS:OPEN-APPEND-FD FS-TEST-GROW-FD ! ;
+
+\ A file appended to after READ-FILE+ opened it is E-FS-IO, the vector
+\ unchanged; READ-GROWING+ takes the appended bytes. A file nobody appends
+\ to READ-GROWING+ reads whole, and a path naming nothing is false.
+: FS-TEST-READ-GROWING ( -- )
+   FS-TEST-GROWER BYTE-VIEW [: FS-TEST-GROW-ALLOC ;]
+   [: FS-TEST-GROW-RESIZE ;] [: FS-TEST-GROW-FREE ;] FS-TEST-GROWER ALLOC:INIT
+   T-RESET
+   FS-TEST-GROWING-VEC {: v:^ :}
+   FS:EINVAL FS:CAUSE!
+   [: FS-TEST-LINKS-PATH v FS:READ-FILE+ drop ;] E-FS-IO TTHROWSQ
+   E-FS-IO REASON:TEXT$
+   s" the file did not hold the 3 bytes expected: at least 4 read" FS-TEST$=
+   REASON:RELEASE
+   FS:ERRNO 0 FS-TEST=
+   FS-TEST-GROW-FD @ 0 FS-TEST=
+   v VEC:COUNT 0 FS-TEST=
+   v VEC:DELETE
+   FS-TEST-GROWING-VEC {: w:^ :}
+   FS-TEST-LINKS-PATH w FS:READ-GROWING+ FS-TEST-TRUE
+   FS-TEST-GROW-FD @ 0 FS-TEST=
+   w VEC:BYTES s" abcdefg" FS-TEST$=
+   s" xy" w VEC:APPEND
+   FS-TEST-LINKS-PATH w FS:READ-GROWING+ FS-TEST-TRUE
+   w VEC:BYTES s" abcdefgxyabcdefg" FS-TEST$=
+   s" no-such-habu-fs-path-for-stdlib-test" w FS:READ-GROWING+ FS-TEST-FALSE
+   w VEC:BYTES s" abcdefgxyabcdefg" FS-TEST$=
+   w VEC:DELETE
+   FS-TEST-LINKS-PATH FS:REMOVE-FILE
+   T-FAILURES 0 FS-TEST= ;
+
 
 : FS-TEST-RACED-REJECTION ( -- )
    FS-TEST-BASE s" race-link" FS-TEST-RACE-LIVE-BUF FS-TEST-RACE-LIVE-U FS-TEST-PATH!
@@ -1411,6 +1473,7 @@ public
    FS-TEST-READ-SIZED-CHANGED
    FS-TEST-READ-TO-END
    FS-TEST-READ-FILE
+   FS-TEST-READ-GROWING
    FS-TEST-READ-PROC
    FS-TEST-READ-SYSFS
    FS-TEST-PARALLEL
