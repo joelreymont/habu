@@ -18,7 +18,8 @@ also a library; `-core.f` and `-lib.f` hold what tests and other tools reuse;
   of two such reports), `sparql-corpus.f` (the SPARQL corpus compiled into
   one JSONL set, and what a tree changes against such a set on a server),
   `memory-report.f` (the file `hb --memory-profile FILE` wrote, by
-  allocating word and by table).
+  allocating word and by table), `hot-words.f` (the engine's hot-word list,
+  `src/habu/hot-words.txt`, from `build-profile.f` reports).
 - Checks: `check.f`, `lsp.f` and `lsp-*.f`.
 - Inspection: `engine-size.f`, `imagedisasm.f`, `code-dump.f`; `locate.f`
   (each definition of a word, with the comment above it and the lines after

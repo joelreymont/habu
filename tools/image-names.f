@@ -23,6 +23,7 @@ create HASH HASH-LEN allot              \ the hash on the map's image line
 variable USED variable POS variable ROWS
 variable COL-START variable COL-LEN variable COL-WID variable COL-NAME
 variable COL-KIND variable COL-ORIGIN variable COL-SOURCE
+variable COL-NAMED
 \ A namespace row holds its package's public wid in the start column and its
 \ private wid in the len column. Its name points into TEXT, which only LOAD
 \ moves, and LOAD indexes the rows again.
@@ -189,6 +190,7 @@ public
    header s" kind" COLUMN COL-KIND !
    header s" origin" COLUMN COL-ORIGIN !
    header s" source" COLUMN COL-SOURCE !
+   header s" named" COLUMN COL-NAMED !
    POS @ ROWS !
    INDEX-NAMESPACES ;
 
@@ -406,6 +408,34 @@ public
    off SPANNING {: i:n :}
    i 0 < if s" " false exit then
    i WORD-LINE$ COL-SOURCE @ FIELD$ true ;
+
+private
+
+: NAMED? ( str -- bool ) {: row:str :}
+   row COL-NAMED @ NUM-COL 1 <> if false exit then
+   row s" word" KIND?  row s" alias" KIND?  or ;
+
+: ROW-PACKAGE$ ( str -- str ) {: row:str :}
+   row COL-WID @ NUM-COL {: wid:n :}
+   wid 0 <= if s" " exit then
+   wid NS-NAME drop ;
+
+: HAND ( str [ str str str -- ] -- ) {: row:str q :}
+   row ROW-PACKAGE$  row COL-NAME @ FIELD$
+   row COL-START @ NUM-COL SOURCE-AT drop  q execute ;
+
+public
+
+\ q gets each named word and alias row's package, empty for none, its name and
+\ its code's source (SOURCE-AT), `-` for the kernel's; strings hold until LOAD.
+: EACH-NAMED ( [ str str str -- ] -- ) {: q :}
+   LOADED? 0= if exit then
+   COL-NAMED @ COL-KIND @ min COL-SOURCE @ min 0 < if exit then
+   ROWS @ begin dup USED @ < while      \ HAND and q move POS
+      POS ! LINE$ POS @ {: row:str next:n :}
+      row NAMED? if row q HAND then
+      next
+   repeat drop ;
 
 \ The start of the global word row named name, -1 for none.
 : WORD-START ( str -- n ) {: name:str :}
