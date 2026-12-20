@@ -26111,6 +26111,9 @@ package CHECK
 : NORET-ADD {: s:str flag:n :}
    s CHECKER-RECORD-SYM flag 0 0 NORET-ADD-SYM ;
 
+: NORET-SYM-PUT {: sym:n flag:n nonzero:n reads:n :}
+   sym flag 0 0 sym NORET-CREATES@ sym NORET-SOURCE@ nonzero sym NORET-PASS@ reads NORET-APPEND ;
+
 : NORET-SYM-AXIOM {: sym:n s:str flag:n nonzero:n reads:n :}
    sym BUILD-SYM-END @ < 0= IF
       s" checker: the kernel object has no record for " ERROR-TEXT:TYPE
@@ -26118,7 +26121,7 @@ package CHECK
       S\" , which a no-return axiom names\n" ERROR-TEXT:TYPE
       s" " EXIT-STATUS:INTERNAL die
    THEN
-   sym flag 0 0 sym NORET-CREATES@ sym NORET-SOURCE@ nonzero sym NORET-PASS@ reads NORET-APPEND ;
+   sym flag nonzero reads NORET-SYM-PUT ;
 
 : NORET-AXIOM {: s:str flag:n :}
    s PE-SYM-OF {: sym:n :}  sym s flag 0 sym NORET-READS@ NORET-SYM-AXIOM ;
@@ -26136,6 +26139,11 @@ package CHECK
 \ The axiom of S, a word package PKG's private section holds.
 : NORET-PRIVATE-AXIOM {: pkg:str s:str flag:n :}
    pkg SYM-PRIVATE s SYM-INTERN {: sym:n :}  sym s flag 0 sym NORET-READS@ NORET-SYM-AXIOM ;
+
+\ The axiom of PKG:S, a public word the build defines after the prefix: its
+\ body's end keeps the CTL-RENDERS and CTL-EVALUATES the axiom gives.
+: NORET-LATER-AXIOM {: pkg:str s:str flag:n :}
+   pkg SYM-PUBLIC s SYM-INTERN {: sym:n :}  sym flag 0 sym NORET-READS@ NORET-SYM-PUT ;
 
 \ The axioms of the symbols KEYWORD-EFFECTS interns, a product's whole prefix.
 : KEYWORD-AXIOMS ( -- )
@@ -26175,6 +26183,7 @@ package CHECK
    s" evaluate" CTL-RENDERS CTL-EVALUATES or CTL-CORE-OP or INTRINSIC-TOP-ONLY INTRINSIC>CTL or NORET-AXIOM
    s" evaluate-closed" CTL-RENDERS CTL-EVALUATES or NORET-AXIOM
    s" SOURCE-ROOT" s" evaluate-range" CTL-EVALUATES NORET-PRIVATE-AXIOM
+   s" INTERPRETER" s" EVAL-FRAMED" CTL-RENDERS TYPE-FACTS NORET-LATER-AXIOM
    s" parse-name" CTL-PARSES NORET-READER-AXIOM
    s" literal" CTL-RENDERS NORET-AXIOM
    s" compile," CTL-RENDERS NORET-AXIOM
