@@ -22,14 +22,15 @@
 \ changes (WRITE-CHANGED), and each kernel file whole.
 \ An engine's end file lists the files its kernel and engine builds read below
 \ the tree and outside the end file's directory, each once, by its path under
-\ the tree, in the builds' log order, so a built and an adopted kernel give one
-\ list.
+\ the tree, in the builds' log order, then the hot-word list when the tree has one,
+\ so a built and an adopted kernel give one list.
 \ Before it writes, a build reads the files its image's LIBRARY $ORIGIN/<file>
 \ declarations name from the image's library table (EACH-ORIGIN), which
 \ hb-build places beside the program.
 
 require src/core/exit-status.f
 require src/lib/error.f
+require src/lib/reason.f
 require src/lib/string.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -47,6 +48,7 @@ require src/habu/boot-files.f
 require src/compiler/target/model.f
 require src/compiler/target/native-binding.f
 require src/habu/linker.f
+require src/habu/link-band.f
 require src/habu/link-data.f
 require src/compiler/target.f
 
@@ -565,11 +567,60 @@ create SOURCES-HEX 64 allot
    s" build with an out root (HABU_OUT) that does not hold the tree" REJECTION:EMIT-STR
    EXIT-STATUS:DATAERR REJECTION:STOP ;
 
-\ Each source's line and the fingerprint into the end file.
+create HOT-PATH PATH-CAP allot  variable HOT-U  \ 0 once TAKE-HOT-WORDS found no list
+create HOT-STAMP 24 allot               \ the list's stamp before TAKE-HOT-WORDS read it, three u64s
+
+: HOT-PATH$ ( -- str ) HOT-PATH HOT-U @ >str ;
+
+: HOT-FAIL ( str -- ) {: why:str :}
+   s" E-BUILD-PATH" REJECTION:OPEN
+   s" cannot read the hot-word list `" REJECTION:EMIT-STR
+   HOT-PATH$ REJECTION:EMIT-STR
+   s" `: " REJECTION:EMIT-STR  why REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" put tools/hot-words.f's list there or remove what is there" REJECTION:EMIT-STR
+   EXIT-STATUS:IOERR REJECTION:STOP ;
+
+\ The list's bytes into the vector through one descriptor; false when no file
+\ is at the path.
+: HOT-READ ( ^VEC:vector<u8> -- bool ) {: v:^ :}
+   HOT-PATH$ FS:OPEN-SIZED {: file:fd n:n found:bool :}
+   found 0= if false exit then
+   file v n FS:READ-SIZED
+   true ;
+
+\ HOT-READ, a file that cannot be opened or read rejected.
+: HOT-READ! ( ^VEC:vector<u8> -- bool ) {: v:^ :}
+   false [: drop v HOT-READ ;] catch {: found code:n :}
+   code 0<> if
+      code E-FS-OPEN =  code E-FS-STAT = or  code E-FS-IO = or if
+         code REASON:CAUGHT$ HOT-FAIL
+      then
+      code throw
+   then
+   found ;
+
+\ The list's bytes to the engine link; with no file at the path, HOT-U 0.
+\ A tree from before the list has none, and its engine lays no hot band.
+: HOT-TAKE ( ^VEC:vector<u8> -- ) {: v:^ :}
+   v HOT-READ! if v VEC:BYTES LINKER:HOT-WORDS exit then
+   0 HOT-U ! ;
+
+\ The tree's src/habu/hot-words.txt to the engine link.
+: TAKE-HOT-WORDS ( -- )
+   SOURCE-ROOT:ENGINE$ s" src/habu/hot-words.txt" HOT-PATH FS:JOIN-PATH HOT-U !
+   HOT-PATH$ FS:>PATHZ COMPILE-READS:STAMP {: sec:n ns:n z:n :}
+   sec HOT-STAMP LE:U64!  ns HOT-STAMP 8 + LE:U64!  z HOT-STAMP 16 + LE:U64!
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   [: v HOT-TAKE ;] [: v VEC:DELETE ;] finally ;
+
+\ Each source's line, the hot list TAKE-HOT-WORDS read among them, and the
+\ fingerprint into the end file.
 : SOURCES-WRITE ( -- )
    SRCS-OPEN
    ['] KERNEL-SRCS [: RECORD-CELL CELL-DELETE ;] finally
    LINKER:INPUTS$ LOG-SRCS
+   HOT-U @ 0<> if HOT-PATH$ HOT-STAMP SRC+ then
    SRCS-U @ 0= if NO-SRCS then
    [: FOLD-SOURCES SOURCES-HEX CONTENT-KEY:FINAL-HEX ;] CONTENT-KEY:WITH-FOLD
    s\" s\" " TEXT+  SOURCES-HEX 64 >str TEXT+  s\" \" COMMAND-LINE:SOURCES!\n" TEXT+ ;
@@ -708,6 +759,7 @@ CAST: >EACH-ORIGIN ( n -- [ [ str -- ] -- ] )
    s" tools/hb-build-lib.f" REQUIRE-FILE
    ENGINE-LIB-FILES
    SEAL-ENGINE
+   TAKE-HOT-WORDS
    REQUIRE-REG:COUNT false END-WRITE
    END$ INCLUDE-FILE
    WRITE-OUT ;
@@ -742,6 +794,7 @@ CAST: >EACH-ORIGIN ( n -- [ [ str -- ] -- ] )
    ENTRY-OPEN
    SRC$ REQUIRE-FILE
    ENTRY-CLOSE
+   TAKE-HOT-WORDS
    app true END-WRITE
    END$ INCLUDE-FILE
    WRITE-OUT ;

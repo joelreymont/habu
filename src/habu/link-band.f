@@ -1,10 +1,12 @@
 \ link-band.f - the shadow emissions a program's roots reach, or every one for
 \ an engine. A native link lays them after the kernel in NATIVE's code buffer
-\ (LAYOUT) and places them at TEXT-VA plus their offset there. Words visible
-\ only inside LINKER.
+\ (LAYOUT) and places them at TEXT-VA plus their offset there; an engine link
+\ lays the emissions of the words its hot list names first (HOT-WORDS). Words
+\ visible only inside LINKER but HOT-WORDS.
 
 require src/core/exit-status.f
 require src/lib/hashmap.f
+require src/habu/fnv.f
 require src/habu/layout.f
 require src/habu/xref.f
 require src/compiler/target.f
@@ -563,32 +565,157 @@ NOTES TYPED-BUFFER NOTE-REC n
 \ rounds the address, and TEXT-VA is a page.
 : SLOT-UP ( n -- n ) NATIVE:X64? if 15 + -16 and exit then  3 + -4 and ;
 
-\ Each placed emission from NATIVE:SIZE on, in emission order, a defer's or a
-\ copy word's with room for its trailer, and one of more than one unit with
-\ room for its units trailer, when the output keeps a dictionary, the only
-\ reader of each.
+\ The hot list (HOT-WORDS): its text, and an open-addressing table of its lines
+\ keyed by their FNV hash; a slot holds a line's offset and length.
+DYNAMIC-BUFFER HOT-TEXT u8
+DYNAMIC-BUFFER HOT-KEYS n
+DYNAMIC-BUFFER HOT-USED n
+DYNAMIC-BUFFER HOT-AT n
+DYNAMIC-BUFFER HOT-LEN n
+variable HOT-CAP
+variable HOT-N                       \ the lines the table holds; 0 for no list
+
+\ Per emission, 1 when LAYOUT lays it in the hot pass.
+DYNAMIC-BUFFER HOT-EM n
+
+: HOT-LINE$ ( n -- str )
+   {: k:n :}
+   k HOT-AT @ HOT-TEXT  k HOT-LEN @ >str ;
+
+\ The slot whose line same? accepts, else the empty slot it would take: HM's
+\ linear probe from key's hash, past a slot of key that holds another line.
+: HOT-PROBE ( n [ n -- bool ] -- n )
+   {: key:n same :}
+   HOT-CAP @ 1- {: mask:n :}
+   key HM:HASH64 mask and
+   HOT-CAP @ 0 ?do
+      dup HOT-USED @ 0= if unloop exit then
+      dup HOT-KEYS @ key = if dup same execute if unloop exit then then
+      1+ mask and
+   loop
+   drop E-HM-FULL throw ;
+
+\ An empty table for at most n lines, at most half full.
+: HOT-TABLE ( n -- )
+   2 * 16 max  1 begin 2dup > while 2 * repeat nip {: cap:n :}
+   cap HOT-CAP !
+   cap HOT-KEYS-RESERVE  cap HOT-USED-RESERVE
+   cap HOT-AT-RESERVE  cap HOT-LEN-RESERVE
+   0 HOT-USED cap HM:CLEAR
+   0 HOT-N ! ;
+
+\ The line of HOT-TEXT at offset off, len bytes, into the table once.
+: HOT-ADD ( n n -- )
+   {: off:n len:n :}
+   len 0= if exit then
+   off HOT-TEXT len >str {: line:str :}
+   FNV:BASIS line FNV:BYTES {: key:n :}
+   key [: HOT-LINE$ line STR:= ;] HOT-PROBE {: k:n :}
+   k HOT-USED @ 0<> if exit then
+   1 k HOT-USED !  key k HOT-KEYS !
+   off k HOT-AT !  len k HOT-LEN !
+   1 HOT-N +! ;
+
+\ Each line of the n bytes of HOT-TEXT, its offset and length, to q.
+: EACH-LINE ( n [ n n -- ] -- )
+   {: u:n q :}
+   0  u 0 ?do
+      i HOT-TEXT c@ 10 = if  dup i over - q execute  drop i 1+  then
+   loop
+   u over - q execute ;
+
+\ Whether slot k's line is package name p, a colon, then name w.
+: LINE-IS? ( n str str -- bool )
+   {: k:n p:str w:str :}
+   k HOT-LINE$ {: line:str :}
+   p STR:LEN {: pu:n :}
+   line STR:LEN  pu 1+ w STR:LEN +  <> if false exit then
+   line STR:DATA pu >str p STR:= 0= if false exit then
+   line STR:DATA pu + c@ [char] : <> if false exit then
+   line STR:DATA pu 1+ + w STR:LEN >str w STR:= ;
+
+\ Whether a line of the hot list is name w alone.
+: BARE-HOT? ( str -- bool )
+   {: w:str :}
+   FNV:BASIS w FNV:BYTES
+   [: HOT-LINE$ w STR:= ;] HOT-PROBE HOT-USED @ 0<> ;
+
+\ Whether a line of the hot list is package record q's name, a colon and w.
+: QUAL-HOT? ( ^n str -- bool )
+   {: q:^ w:str :}
+   q XREF-NAME$ {: p:str :}
+   FNV:BASIS p FNV:BYTES  [char] : FNV:STEP  w FNV:BYTES
+   [: p w LINE-IS? ;] HOT-PROBE HOT-USED @ 0<> ;
+
+\ Whether a line of the hot list names dictionary record d.
+: REC-HOT? ( n -- bool )
+   {: d:n :}
+   d XREF-REC XREF-NAME$ {: w:str :}
+   d XREF-REC XREF-WORDLIST {: wid:n :}
+   wid XREF:NS-RECORD MATCH nullable
+      none OF w BARE-HOT? ENDOF
+      some OF w QUAL-HOT? ENDOF
+   ;MATCH ;
+
+\ Dictionary record d's emission in the hot pass when a line names d, an alias
+\ or a does> clause included, and d enters a placed shadow record's code.
+: HOT-REC ( n -- )
+   {: d:n :}
+   d REC-HOT? 0= if exit then
+   d XREF-REC XREF-START REC-AT {: r:n :}
+   r 0< if exit then
+   r NSHADOW:EMISSION@ {: e:n :}
+   e PLACED @ 0<> if 1 e HOT-EM ! then ;
+
+\ Each emission unplaced and out of the hot pass, then, when the link keeps a
+\ dictionary and a list is set, each HOT-REC puts in it; the list is spent.
+: HOT-MARKS ( bool -- )
+   {: dict:bool :}
+   NSHADOW:EMISSIONS 0 ?do
+      0 i TRAILERS !  -1 i STEPPED !  0 i UNITS-K !  -1 i OFFSETS !
+      0 i HOT-EM !
+   loop
+   dict 0= if exit then
+   HOT-N @ 0= if exit then
+   ndict@ 0 ?do i HOT-REC loop
+   0 HOT-N ! ;
+
+: IN-PASS? ( n n -- bool )
+   {: e:n hot:n :}
+   e PLACED @ 0<>  e HOT-EM @ hot = and ;
+
+\ Emission i at the offset on the stack, which passes its code and, when the
+\ output keeps a dictionary, their one reader, its defer, steps and units trailers.
+: LAY-ONE ( n n bool -- n )
+   {: i:n dict:bool :}
+   dup i OFFSETS !  i NSHADOW:SIZE +
+   dict if i EM-TRAILER else 0 then {: cell:n :}
+   cell i TRAILERS !
+   cell 0<> if TRAILER-BYTES + then
+   dict if i EM-STEPS else -1 then {: r:n :}
+   r i STEPPED !
+   r 0 >= if r XREF-REC NDICT:COPY-TRAILER STR:LEN + then
+   dict if i NSHADOW:FUNCTIONS 1 - 0 max else 0 then {: k:n :}
+   k i UNITS-K !
+   k 0<> if SLOT-UP  k NDICT:UNITS-SIZE + then ;
+
+\ Each emission IN-PASS? with hot, in emission order, from the offset on the stack.
+: LAY-PASS ( n n bool -- n )
+   {: hot:n dict:bool :}
+   NSHADOW:EMISSIONS 0 ?do
+      i hot IN-PASS? if i dict LAY-ONE then
+   loop ;
+
+\ Each placed emission from NATIVE:SIZE on, those HOT-MARKS put in the hot
+\ pass first, then the rest, each pass in emission order.
 : LAYOUT ( bool -- )
    {: dict:bool :}
    NSHADOW:EMISSIONS OFFSETS-RESERVE  NSHADOW:EMISSIONS TRAILERS-RESERVE
    NSHADOW:EMISSIONS STEPPED-RESERVE  NSHADOW:EMISSIONS UNITS-K-RESERVE
+   NSHADOW:EMISSIONS HOT-EM-RESERVE
+   dict HOT-MARKS
    NATIVE:SIZE  dup BAND-AT !
-   NSHADOW:EMISSIONS 0 ?do
-      0 i TRAILERS !  -1 i STEPPED !  0 i UNITS-K !
-      i PLACED @ 0= if
-         -1 i OFFSETS !
-      else
-         dup i OFFSETS !  i NSHADOW:SIZE +
-         dict if i EM-TRAILER else 0 then {: cell:n :}
-         cell i TRAILERS !
-         cell 0<> if TRAILER-BYTES + then
-         dict if i EM-STEPS else -1 then {: r:n :}
-         r i STEPPED !
-         r 0 >= if r XREF-REC NDICT:COPY-TRAILER STR:LEN + then
-         dict if i NSHADOW:FUNCTIONS 1 - 0 max else 0 then {: k:n :}
-         k i UNITS-K !
-         k 0<> if SLOT-UP  k NDICT:UNITS-SIZE + then
-      then
-   loop
+   1 dict LAY-PASS  0 dict LAY-PASS
    BAND-END ! ;
 
 
@@ -709,11 +836,18 @@ NOTES TYPED-BUFFER NOTE-REC n
    e PLACE-UNITS ;
 
 
-\ Each placed emission at the offset LAYOUT gave it, its data addresses
-\ through data.
+\ Each emission IN-PASS? with hot, in emission order, its data addresses through
+\ data.
+: PLACE-PASS ( n [ n -- n ] -- )
+   {: hot:n data :}
+   NSHADOW:EMISSIONS 0 ?do
+      i hot IN-PASS? if i data PLACE-ONE then
+   loop ;
+
+\ Each placed emission at the offset LAYOUT gave it, in LAYOUT's passes.
 : PLACE-LAID ( [ n -- n ] -- )
    {: data :}
-   NSHADOW:EMISSIONS 0 ?do i PLACED @ 0<> if i data PLACE-ONE then loop ;
+   1 data PLACE-PASS  0 data PLACE-PASS ;
 
 \ Each placed emission, after the kernel NATIVE:ADOPT laid, its data addresses
 \ through data; dict as LAYOUT takes it.
@@ -721,5 +855,17 @@ NOTES TYPED-BUFFER NOTE-REC n
    {: dict:bool data :}
    dict LAYOUT
    data PLACE-LAID ;
+
+public
+
+\ The next engine link's hot list, a name per line, blank lines ignored: PKG:NAME
+\ for a record of a package's wordlist, a part's PKG whole, else the bare name.
+: HOT-WORDS ( str -- )
+   {: s:str :}
+   s STR:LEN {: u:n :}
+   u HOT-TEXT-RESERVE
+   s STR:DATA 0 HOT-TEXT u BYTE-COPY
+   1  u 0 ?do s STR:DATA i + c@ 10 = if 1+ then loop  HOT-TABLE
+   u ['] HOT-ADD EACH-LINE ;
 
 ;package

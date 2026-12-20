@@ -501,10 +501,13 @@ outside a Habu tree finds no library sources, and the load is rejected
 2.5K instructions of the Zen load, so engines compared share it),
 interleaved, check each run's exit status, and count a cycle difference only
 where it exceeds the spread between one engine's copies. On spark each run of
-a copy falls in one of two L1I TLB states, about 45K or 40M `l1i_tlb_refill`
-on the Zen load, the second costing 75-85M cycles and sticking to the copy
-for later rounds: count `l1i_tlb_refill` with the cycles and compare engines
-within one state. Where code lies moves `l1i_cache_refill` on the Zen load by
+a copy falls near one of two L1I TLB states, about 45K or 40M `l1i_tlb_refill`
+on the Zen load, or between them; the second costs 75-85M cycles. The bad
+state is the engine file cached in 4 KB folios: it sticks to the copy for
+later rounds until the file's page cache is evicted, which cures it, and a
+copy can turn bad mid-session, so read `l1i_tlb_refill` beside the cycles of
+every run and discard a run not in the good state.
+Where code lies moves `l1i_cache_refill` on the Zen load by
 up to 4.6% with no code changed (a dead word that shifts every later word): a
 cycle difference between two engines counts only when it holds across several
 layouts of each, made by inserting a dead word at different places.

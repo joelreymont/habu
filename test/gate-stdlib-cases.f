@@ -217,6 +217,12 @@ SUITE link-data
    test/compiler/link-data.f
 ;SUITE
 
+\ hot-band.f reads the checkout's bin/hb and its map: the words
+\ src/habu/hot-words.txt names lie first past the kernel.
+SUITE hot-band
+   test/hot-band.f
+;SUITE
+
 \ link-run.f writes four stripped programs from one build and runs them.
 SUITE link-run
    test/compiler/link-run.f
