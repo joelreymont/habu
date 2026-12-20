@@ -30,7 +30,14 @@
 \ or a --cast file or --package holding a blank or a vertical tab, which
 \ Habu's reader also ends a token on, not rejected before the file is
 \ written; a
-\ missing library file not named as missing.
+\ missing library file not named as missing; a cast of a null COM:unknown
+\ calling QUERY or the --cast word, or not answering the typed null; a
+\ member called through the null a cast answers not throwing E-COM with
+\ E_POINTER; a member failing E_FAIL taking the error object's description
+\ though the object does not answer ISupportErrorInfo, or not taking it
+\ though the object vouches for the manifest interface's IID; --bstr-option
+\ not answering an [out] BSTR as option<str>, or answering a BSTR
+\ in-parameter as other than str; the output without it changed.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-typelib.f
@@ -111,6 +118,19 @@ GUID: UNKNOWN-IID {00000000-0000-0000-C000-000000000046}
    s" >DRIVE-COLLECTION of a FileSystemObject throws E-COM" T-LABEL
    [: a u >DRIVE-COLLECTION drop ;] COM:E-COM TTHROWSQ ;
 
+\ A cast of COM:NULL answers the typed null and calls nothing, as .NET's
+\ `:?>` of null; a member called through it throws E-COM with E_POINTER,
+\ COM:METHOD's failure for a null `this`.
+: TEST-NULL-CAST ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" >FOLDER of COM:NULL is NULL-FOLDER" T-LABEL
+   [: a COM:NULL >FOLDER FOLDER>UNKNOWN COM:NULL? TTRUE ;] catch
+   s" >FOLDER of COM:NULL throws nothing" T-LABEL 0 T=
+   s" a member through what >FOLDER answers for COM:NULL throws E-COM" T-LABEL
+   [: a a COM:NULL >FOLDER FOLDER-GET-NAME drop ;] COM:E-COM TTHROWSQ
+   s" FAILURE after it answers E_POINTER" T-LABEL
+   COM:FAILURE drop $80004003 T= ;
+
 : RUN ( ^ARENA:arena -- )
    {: a:^ :}
    a FSO {: u:COM:unknown :}
@@ -118,7 +138,8 @@ GUID: UNKNOWN-IID {00000000-0000-0000-C000-000000000046}
    a fs TEST-PATHS
    a fs TEST-FOLDER
    a fs TEST-RENAME
-   a u fs TEST-CASTS ;
+   a u fs TEST-CASTS
+   a TEST-NULL-CAST ;
 
 ;using
 
@@ -169,6 +190,10 @@ GUID: UNKNOWN-IID {00000000-0000-0000-C000-000000000046}
    lib manifest strip out BIND-ARGS
    s" --cast" CMD:ARG+ word CMD:ARG+ file CMD:ARG+
    BIND-END ;
+
+\ BIND-RUN with --bstr-option.
+: OPTION-RUN ( CMD:command str str str str -- CMD:command n )
+   BIND-ARGS s" --bstr-option" CMD:ARG+ BIND-END ;
 
 \ Loads the file in a fresh hb from the tree's root; answers its exit code.
 : LOAD-RUN ( CMD:command str -- CMD:command n )
@@ -483,6 +508,16 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    s" the tool writes each interface's typed null" T-LABEL
    text s" : NULL-FOLDER ( -- folder ) COM:NULL UNKNOWN>FOLDER ;"
    STR:CONTAINS? TTRUE
+   s" a cast answers the typed null for null before it calls QUERY" T-LABEL
+   text s\" dup COM:NULL? if 2drop NULL-FOLDER exit then\n   FOLDER-IID COM:QUERY"
+   STR:CONTAINS? TTRUE
+   s" a member ends with its interface's IID and COM:DONE-OF" T-LABEL
+   text s\"    FOLDER-IID COM:DONE-OF\n   a p1 BSTR@ ;" STR:CONTAINS? TTRUE
+   s" without --bstr-option an [out] BSTR is answered as str" T-LABEL
+   text s" FILE-SYSTEM3-BUILD-PATH ( ^ARENA:arena file-system3 str str -- str )"
+   STR:CONTAINS?
+   text s" : BSTR@ ( ^ARENA:arena ^n -- str ) @ COM:BSTR> ;" STR:CONTAINS? and
+   text s" option<str>" STR:CONTAINS? 0= and TTRUE
    s" the tool writes the committed fixture's bytes below its header" T-LABEL
    text head STR:LEN AFTER
    a s" test/fixtures/com-bind-scripting.f" FILE$ HEAD-LINES AFTER-LINES T$=
@@ -648,6 +683,92 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    v s\"    s\"  \" type count LE:S32@ FMT:INT$ type cr ;" LINE+
    v PROGRAM-END ;
 
+\ The lines of IProbeStep objects whose Bump sets the error object made with
+\ the description `vouched` and fails E_FAIL; slot 3, which a QueryInterface
+\ for ISupportErrorInfo reaches as InterfaceSupportsErrorInfo, answers S_OK
+\ only for IProbeStep's IID.
+: RAISE-OBJECT ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   v s" require src/lib/com-object.f" LINE+
+   v s" require src/lib/ffi-callback.f" LINE+
+   v s" require src/lib/string.f" LINE+
+   v s" require src/lib/task.f" LINE+
+   v s" LIBRARY oleaut32.dll" LINE+
+   v s" FUNCTION: CREATE-ERROR-INFO CreateErrorInfo ( ^u8 -- i32 ) ;FUNCTION" LINE+
+   v s" FUNCTION: SET-ERROR-INFO SetErrorInfo ( n n -- i32 ) ;FUNCTION" LINE+
+   v s" GUID: IERRORINFO {1CF2B120-547D-101B-8E65-08002B2BD119}" LINE+
+   v s" GUID: ISUPPORT-ERROR-INFO {DF0B3D60-548F-101B-8E65-08002B2BD119}" LINE+
+   v s" CAST: UNKNOWN>N ( COM:unknown -- n )" LINE+
+   v s" create RAISE-VTBL 5 cells allot" LINE+
+   v s" create RAISE-IIDS 32 allot" LINE+
+   v s" : VOUCH-IMPL ( n ^u8 -- n )" LINE+
+   v s"    {: this:n riid:^ :}" LINE+
+   v s"    riid 16 >str SCRIPTING:PROBE-STEP-IID 16 >str STR:= if 0 else 1 then ;" LINE+
+   v s" CALLBACK: ON-VOUCH ( n ^u8 -- u32 ) $8000FFFF FALLBACK ;CALLBACK" LINE+
+   v s" ' VOUCH-IMPL ON-VOUCH-BODY !" LINE+
+   v s" : RAISE-IMPL ( n ^u8 ^u8 -- n )" LINE+
+   v s"    {: this:n count:^ total:^ :}" LINE+
+   v s"    0 this COM:OBJECT-DATA @ SET-ERROR-INFO drop" LINE+
+   v s"    $80004005 ;" LINE+
+   v s" CALLBACK: ON-RAISE ( n ^u8 ^u8 -- u32 ) $8000FFFF FALLBACK ;CALLBACK" LINE+
+   v s" ' RAISE-IMPL ON-RAISE-BODY !" LINE+
+   v s" : ERROR-OBJECT ( ^ARENA:arena -- COM:unknown )" LINE+
+   v s"    {: a:^ :}" LINE+
+   v s"    a COM:OUT-SLOT {: made:^ :}" LINE+
+   v s"    made BYTE-VIEW CREATE-ERROR-INFO drop" LINE+
+   v s\"    a made @ 40 1 COM:METHOD a s\" vouched\" COM:>BSTR COM:PASS COM:DONE" LINE+
+   v s"    a made @ IERRORINFO COM:QUERY ;" LINE+
+   v s" : RAISER ( ^ARENA:arena COM:unknown n -- SCRIPTING:probe-step )" LINE+
+   v s"    {: a:^ info:COM:unknown k:n :}" LINE+
+   v s"    a RAISE-VTBL BYTE-VIEW RAISE-IIDS BYTE-VIEW k COM:OBJECT {: u:COM:unknown :}" LINE+
+   v s"    info UNKNOWN>N u UNKNOWN>N COM:OBJECT-DATA !" LINE+
+   v s"    a u SCRIPTING:>PROBE-STEP ;" LINE+ ;
+
+\ A program that prints, for an IProbeStep object answering
+\ ISupportErrorInfo and one not answering it, whether the Bump word of the
+\ file at `out` throws E-COM, the HRESULT and the description it takes.
+: RAISE-CALLER$ ( ^ARENA:arena str -- str )
+   PROGRAM {: v:^ :}
+   v RAISE-OBJECT
+   v s" : RAISED ( ^ARENA:arena SCRIPTING:probe-step str -- )" LINE+
+   v s"    {: a:^ st:SCRIPTING:probe-step name:str :}" LINE+
+   v s"    a 4 ARENA:ALLOC drop {: count:^u8 :}" LINE+
+   v s"    [: a st count SCRIPTING:PROBE-STEP-BUMP drop ;] catch {: code:n :}" LINE+
+   v s"    name type" LINE+
+   v s\"    code COM:E-COM = if s\"  E-COM \" else s\"  no E-COM \" then type" LINE+
+   v s"    COM:FAILURE drop 8 FMT:HEX-WIDTH$ type" LINE+
+   v s"    COM:DESCRIPTION MATCH option" LINE+
+   v s\"       none OF s\"  none\" type ENDOF" LINE+
+   v s\"       some OF s\"  some \" type type ENDOF" LINE+
+   v s\"    ;MATCH s\" ; \" type ;" LINE+
+   v s" : CALL-MEMBER ( ^ARENA:arena -- )" LINE+
+   v s"    {: a:^ :}" LINE+
+   v s"    RAISE-VTBL BYTE-VIEW COM:UNKNOWN-ENTRIES" LINE+
+   v s"    ON-VOUCH TASK:CALLER-CONTEXT FFI-CB:ENTRY RAISE-VTBL 3 cells + !" LINE+
+   v s"    ON-RAISE TASK:CALLER-CONTEXT FFI-CB:ENTRY RAISE-VTBL 4 cells + !" LINE+
+   v s"    SCRIPTING:PROBE-STEP-IID RAISE-IIDS BYTE-VIEW 16 BYTE-COPY" LINE+
+   v s"    ISUPPORT-ERROR-INFO RAISE-IIDS BYTE-VIEW 16 + 16 BYTE-COPY" LINE+
+   v s"    a ERROR-OBJECT {: info:COM:unknown :}" LINE+
+   v s\"    a a info 2 RAISER s\" vouching\" RAISED" LINE+
+   v s\"    a a info 1 RAISER s\" mute\" RAISED cr ;" LINE+
+   v PROGRAM-END ;
+
+\ A program that prints what the BuildPath word of the file at `out`
+\ answers for a and b on a FileSystemObject, some text or none.
+: OPTION-CALLER$ ( ^ARENA:arena str -- str )
+   PROGRAM {: v:^ :}
+   v s" GUID: CALL-CLSID {0D43FE01-F093-11CF-8940-00A0C9054228}" LINE+
+   v s" GUID: CALL-IID {00000000-0000-0000-C000-000000000046}" LINE+
+   v s" : CALL-MEMBER ( ^ARENA:arena -- )" LINE+
+   v s"    {: a:^ :}" LINE+
+   v s"    a a CALL-CLSID CALL-IID COM:CREATE-INSTANCE" LINE+
+   v s"    SCRIPTING:>FILE-SYSTEM3 {: fs:SCRIPTING:file-system3 :}" LINE+
+   v s\"    a fs s\" a\" s\" b\" SCRIPTING:FILE-SYSTEM3-BUILD-PATH MATCH option" LINE+
+   v s\"       none OF s\" answers none\" type ENDOF" LINE+
+   v s\"       some OF s\" answers some \" type type ENDOF" LINE+
+   v s"    ;MATCH cr ;" LINE+
+   v PROGRAM-END ;
+
 \ Binds the manifest's text from the library to `out`, stripping I, and
 \ checks the file holds `sig`.
 : BOUND ( CMD:command ^ARENA:arena str str str str -- CMD:command )
@@ -704,6 +825,42 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    s" PROBE-STEP-BUMP ( ^ARENA:arena probe-step ^u8 -- n )" BOUND
    s" the word answers the [retval]; the member writes the caller's bytes" T-LABEL
    a out  a out REF-CALLER$  s" answers 48 141" PRINTS ;
+
+\ IProbeStep.Bump failing E_FAIL with an error object set: the word takes
+\ the description through COM:DONE-OF only from the object that vouches for
+\ IProbeStep's IID, as .NET does.
+: TEST-VOUCHED ( CMD:command ^ARENA:arena -- CMD:command )
+   {: a:^ :}
+   a s" com-bind-case.f" TMP-PATH {: out:str :}
+   s" the probe's member ends with IProbeStep's IID and COM:DONE-OF" T-LABEL
+   a a PROBE-PATH s\" IProbeStep.Bump\n" out
+   s" PROBE-STEP-IID COM:DONE-OF" BOUND
+   s" a member failing E_FAIL through an object vouching for its interface takes the description" T-LABEL
+   a out  a out RAISE-CALLER$  s" vouching E-COM 80004005 some vouched;" PRINTS
+   s" a member failing E_FAIL through an object not answering ISupportErrorInfo takes none" T-LABEL
+   CMD:OUT$ s" mute E-COM 80004005 none;" STR:CONTAINS? TTRUE ;
+
+\ IFileSystem3.BuildPath bound with --bstr-option: its [retval] BSTR is
+\ option<str>, its BSTR in-parameters str, and the file requires option.f.
+: TEST-BSTR-OPTION ( CMD:command ^ARENA:arena -- CMD:command )
+   {: a:^ :}
+   a s" com-bind-case.members" TMP-PATH {: manifest:str :}
+   a s" com-bind-case.f" TMP-PATH {: out:str :}
+   manifest s\" IFileSystem3.BuildPath\n" FS:WRITE-ALL
+   SCRRUN manifest s" I" out OPTION-RUN
+   s" the tool writes a manifest with --bstr-option" T-LABEL 0 T=
+   a out FILE$ {: text:str :}
+   manifest FS:REMOVE-FILE
+   s" with --bstr-option an [out] BSTR is option<str>, an in-parameter str" T-LABEL
+   text s" FILE-SYSTEM3-BUILD-PATH ( ^ARENA:arena file-system3 str str -- option<str> )"
+   STR:CONTAINS? TTRUE
+   s" with --bstr-option BSTR@ reads through COM:BSTR>?" T-LABEL
+   text s" : BSTR@ ( ^ARENA:arena ^n -- option<str> ) @ COM:BSTR>? ;" STR:CONTAINS? TTRUE
+   s" with --bstr-option the file requires option.f after its other requires" T-LABEL
+   text s\" require src/lib/le.f\nrequire src/lib/adt/option.f\n\npackage SCRIPTING"
+   STR:CONTAINS? TTRUE
+   s" the BuildPath word with --bstr-option answers some text" T-LABEL
+   a out  a out OPTION-CALLER$  s" answers some a\b" PRINTS ;
 
 \ IWebBrowser2.ExecWB's last parameter is an [in, out, optional] VARIANT*.
 : TEST-IN-OUT ( CMD:command ^ARENA:arena -- CMD:command )
@@ -797,7 +954,9 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    v s" : CALL-MEMBER ( ^ARENA:arena -- )" LINE+
    v s"    {: a:^ :}" LINE+
    v s"    a a CALL-CLSID CALL-IID COM:CREATE-INSTANCE" LINE+
-   v s"    SCRIPTING:>FILE-SYSTEM3 drop ;" LINE+
+   v s"    SCRIPTING:>FILE-SYSTEM3 drop" LINE+
+   v s"    a COM:NULL SCRIPTING:>FOLDER SCRIPTING:FOLDER>UNKNOWN COM:NULL?" LINE+
+   v s\"    if s\" null folder\" type cr then ;" LINE+
    v PROGRAM-END ;
 
 \ The fixture's manifest bound with --cast: each cast calls the hook with
@@ -824,8 +983,15 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    STR:CONTAINS? and TTRUE
    s" no cast calls COM:QUERY" T-LABEL
    text s" COM:QUERY" STR:CONTAINS? TFALSE
+   s" a cast answers the typed null for null before it calls the --cast word" T-LABEL
+   text s\" dup COM:NULL? if 2drop NULL-FOLDER exit then\n   FOLDER-IID s\" IFolder\" COM-BIND-HOOK:QUERY"
+   STR:CONTAINS? TTRUE
    s" a cast of the file calls the --cast word with the interface's name" T-LABEL
    a out  a out HOOK-CALLER$  s" cast IFileSystem3" PRINTS
+   s" a cast of COM:NULL calls no --cast word and answers the typed null" T-LABEL
+   CMD:OUT$ {: seen:str :}
+   seen s" null folder" STR:CONTAINS?
+   seen s" cast IFolder" STR:CONTAINS? 0= and TTRUE
    hook FS:REMOVE-FILE
    s" a --cast file holding a blank is rejected before the file is written" T-LABEL
    SCRRUN FIXTURE-MANIFEST s" I" out HOOK s" com bind hook.f" CAST-RUN {: got:n :}
@@ -883,7 +1049,8 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
 
 : TOOL ( ^ARENA:arena -- )
    {: a:^ :}
-   [: a TEST-FIXTURE a TEST-IN-OUT a TEST-REPEATS a TEST-PROBE
+   [: a TEST-FIXTURE a TEST-IN-OUT a TEST-VOUCHED a TEST-BSTR-OPTION
+      a TEST-REPEATS a TEST-PROBE
       a TEST-REJECTIONS a TEST-BREAKS a TEST-CAST a TEST-PACKAGE ;] CMD:WITH-COMMAND ;
 
 global

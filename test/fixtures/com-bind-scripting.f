@@ -64,15 +64,19 @@ CAST: FOLDER>UNKNOWN ( folder -- COM:unknown )
 : NULL-FOLDER ( -- folder ) COM:NULL UNKNOWN>FOLDER ;
 
 : >DRIVE-COLLECTION ( ^ARENA:arena COM:unknown -- drive-collection )
+   dup COM:NULL? if 2drop NULL-DRIVE-COLLECTION exit then
    DRIVE-COLLECTION-IID COM:QUERY UNKNOWN>DRIVE-COLLECTION ;
 
 : >FILE-COLLECTION ( ^ARENA:arena COM:unknown -- file-collection )
+   dup COM:NULL? if 2drop NULL-FILE-COLLECTION exit then
    FILE-COLLECTION-IID COM:QUERY UNKNOWN>FILE-COLLECTION ;
 
 : >FILE-SYSTEM3 ( ^ARENA:arena COM:unknown -- file-system3 )
+   dup COM:NULL? if 2drop NULL-FILE-SYSTEM3 exit then
    FILE-SYSTEM3-IID COM:QUERY UNKNOWN>FILE-SYSTEM3 ;
 
 : >FOLDER ( ^ARENA:arena COM:unknown -- folder )
+   dup COM:NULL? if 2drop NULL-FOLDER exit then
    FOLDER-IID COM:QUERY UNKNOWN>FOLDER ;
 
 \ IDriveCollection.Count, get
@@ -81,7 +85,7 @@ CAST: FOLDER>UNKNOWN ( folder -- COM:unknown )
    a OUT-CELL {: p1:^ :}
    a obj DRIVE-COLLECTION>UNKNOWN 72 1 COM:METHOD
    p1 FFI:>CELL COM:PASS
-   COM:DONE
+   DRIVE-COLLECTION-IID COM:DONE-OF
    p1 I4@ ;
 
 \ IFileCollection.Count, get
@@ -90,7 +94,7 @@ CAST: FOLDER>UNKNOWN ( folder -- COM:unknown )
    a OUT-CELL {: p1:^ :}
    a obj FILE-COLLECTION>UNKNOWN 72 1 COM:METHOD
    p1 FFI:>CELL COM:PASS
-   COM:DONE
+   FILE-COLLECTION-IID COM:DONE-OF
    p1 I4@ ;
 
 \ IFileSystem3.BuildPath
@@ -101,7 +105,7 @@ CAST: FOLDER>UNKNOWN ( folder -- COM:unknown )
    a p1 COM:>BSTR COM:PASS
    a p2 COM:>BSTR COM:PASS
    p3 FFI:>CELL COM:PASS
-   COM:DONE
+   FILE-SYSTEM3-IID COM:DONE-OF
    a p3 BSTR@ ;
 
 \ IFileSystem3.Drives, get
@@ -110,7 +114,7 @@ CAST: FOLDER>UNKNOWN ( folder -- COM:unknown )
    a COM:OUT-SLOT {: p1:^ :}
    a obj FILE-SYSTEM3>UNKNOWN 56 1 COM:METHOD
    p1 FFI:>CELL COM:PASS
-   COM:DONE
+   FILE-SYSTEM3-IID COM:DONE-OF
    p1 UNKNOWN@ UNKNOWN>DRIVE-COLLECTION ;
 
 \ IFileSystem3.FolderExists
@@ -120,7 +124,7 @@ CAST: FOLDER>UNKNOWN ( folder -- COM:unknown )
    a obj FILE-SYSTEM3>UNKNOWN 144 2 COM:METHOD
    a p1 COM:>BSTR COM:PASS
    p2 FFI:>CELL COM:PASS
-   COM:DONE
+   FILE-SYSTEM3-IID COM:DONE-OF
    p2 BOOL@ ;
 
 \ IFileSystem3.GetFolder
@@ -130,7 +134,7 @@ CAST: FOLDER>UNKNOWN ( folder -- COM:unknown )
    a obj FILE-SYSTEM3>UNKNOWN 168 2 COM:METHOD
    a p1 COM:>BSTR COM:PASS
    p2 FFI:>CELL COM:PASS
-   COM:DONE
+   FILE-SYSTEM3-IID COM:DONE-OF
    p2 UNKNOWN@ UNKNOWN>FOLDER ;
 
 \ IFileSystem3.GetTempName
@@ -139,7 +143,7 @@ CAST: FOLDER>UNKNOWN ( folder -- COM:unknown )
    a OUT-CELL {: p1:^ :}
    a obj FILE-SYSTEM3>UNKNOWN 120 1 COM:METHOD
    p1 FFI:>CELL COM:PASS
-   COM:DONE
+   FILE-SYSTEM3-IID COM:DONE-OF
    a p1 BSTR@ ;
 
 \ IFolder.Files, get
@@ -148,7 +152,7 @@ CAST: FOLDER>UNKNOWN ( folder -- COM:unknown )
    a COM:OUT-SLOT {: p1:^ :}
    a obj FOLDER>UNKNOWN 208 1 COM:METHOD
    p1 FFI:>CELL COM:PASS
-   COM:DONE
+   FOLDER-IID COM:DONE-OF
    p1 UNKNOWN@ UNKNOWN>FILE-COLLECTION ;
 
 \ IFolder.Name, get
@@ -157,7 +161,7 @@ CAST: FOLDER>UNKNOWN ( folder -- COM:unknown )
    a OUT-CELL {: p1:^ :}
    a obj FOLDER>UNKNOWN 64 1 COM:METHOD
    p1 FFI:>CELL COM:PASS
-   COM:DONE
+   FOLDER-IID COM:DONE-OF
    a p1 BSTR@ ;
 
 \ IFolder.Name, put
@@ -165,6 +169,6 @@ CAST: FOLDER>UNKNOWN ( folder -- COM:unknown )
    {: a:^ obj:folder p1:str :}
    a obj FOLDER>UNKNOWN 72 1 COM:METHOD
    a p1 COM:>BSTR COM:PASS
-   COM:DONE ;
+   FOLDER-IID COM:DONE-OF ;
 
 ;package

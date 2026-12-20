@@ -6,7 +6,13 @@
 \ NULL-STEM, for an argument that names no object; each member a word per
 \ accessor, calling the vtable slot its FUNCDESC's oVft gives in the
 \ interface or the nearest base that declares it; the enums and records the
-\ signatures name get constants. A name is the library's in kebab case, a
+\ signatures name get constants. As .NET interop does: a cast >STEM of a
+\ null COM:unknown answers NULL-STEM and calls nothing, as `:?>` of null
+\ answers null; a member's call through a null interface throws E-COM with
+\ E_POINTER (COM:METHOD); and a member ends with COM:DONE-OF naming the
+\ manifest interface's IID, the declaring interface .NET asks
+\ ISupportErrorInfo about, so a failure's description is taken only when the
+\ called object vouches for it. A name is the library's in kebab case, a
 \ digit kept with the word before it, PREFIX stripped from interface names.
 \ An in-parameter is taken in order and the [retval] answered first, then the
 \ other out-parameters in order; a parameter flagged neither in nor out is an
@@ -17,7 +23,11 @@
 \ through it. The library does not say how many numbers a pointer reaches, so
 \ a member that writes more than one through an [out] or [in, out] one
 \ overruns its cell; leave it out of the manifest. An [in] or [in, out]
-\ pointer to a VARIANT is taken as the caller's VARIANT. A member
+\ pointer to a VARIANT is taken as the caller's VARIANT. An [out] or
+\ [retval] BSTR is answered as str, a null BSTR as the empty text; given
+\ --bstr-option, as option<str> (COM:BSTR>?), none for a null BSTR as .NET
+\ reads a null string, and the file requires src/lib/adt/option.f. A BSTR
+\ in-parameter is str either way. A member
 \ whose signature holds a type no binding maps is rejected, and no file is
 \ written. Given --cast WORD FILE, each cast calls WORD in place of QUERY,
 \ with QUERY's arguments and then the interface's name in the library,
@@ -107,6 +117,7 @@ private
 16 constant GIVEN-STRIP
 32 constant GIVEN-OUT
 64 constant GIVEN-CAST
+128 constant GIVEN-BSTR-OPTION
 
 \ A manifest line.
 STRUCTURE entry DERIVE addr
@@ -259,7 +270,7 @@ TYPED-VARIABLE JOB ^job
 
 : USAGE ( -- )
    REJECTION:HELP
-   s" usage: tools/com-bind.f (--typelib PATH | --libid GUID MAJOR MINOR) --manifest FILE --package NAME --strip PREFIX -o OUT.f [--cast WORD FILE]"
+   s" usage: tools/com-bind.f (--typelib PATH | --libid GUID MAJOR MINOR) --manifest FILE --package NAME --strip PREFIX -o OUT.f [--cast WORD FILE] [--bstr-option]"
    REJECTION:EMIT-STR
    EXIT-STATUS:USAGE REJECTION:STOP ;
 
@@ -468,6 +479,7 @@ TYPED-VARIABLE JOB ^job
    o s" --strip" STR:= if i GIVEN-STRIP j JOB-STRIP SET exit then
    o s" -o" STR:= if i GIVEN-OUT j JOB-OUT SET exit then
    o s" --cast" STR:= if i CAST-OPTION exit then
+   o s" --bstr-option" STR:= if i GIVEN-BSTR-OPTION GIVE i 1+ exit then
    s" unknown argument " o REJECT-ARG ;
 
 : REQUIRE-GIVEN ( n str -- )
@@ -1067,6 +1079,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s" require src/lib/float32.f" +LINE
    s" require src/lib/ieee754.f" +LINE
    s" require src/lib/le.f" +LINE
+   GIVEN-BSTR-OPTION GIVEN? if s" require src/lib/adt/option.f" +LINE then
    GIVEN-CAST GIVEN? if s" require " +$ JOB @ JOB-CAST-FILE @ +LINE then
    s" " +LINE
    s" package " +$ JOB @ JOB-PACKAGE @ +LINE ;
@@ -1143,13 +1156,15 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    GIVEN-CAST GIVEN? 0= if s" COM:QUERY " +$ exit then
    s\" s\" " +$ s +$ s\" \" " +$ JOB @ JOB-CAST-WORD @ +$ s"  " +$ ;
 
-\ The checked cast: QUERY, or the --cast word.
+\ The checked cast: NULL-STEM for a null COM:unknown, calling nothing, as
+\ .NET's `:?>` answers null for null; else QUERY, or the --cast word.
 : +QUERY ( ^iface -- )
    {: f:^ :}
    f IFACE-NAME @ {: s:str :}
    s" " +LINE
    s" : " +$ f IFACE-FROM @ [: s" >" +$ s +STEM ;] +NAMED
    s"  ( ^ARENA:arena COM:unknown -- " +$ s +TYPE-NAME s"  )" +LINE
+   s"    dup COM:NULL? if 2drop NULL-" +$ s +STEM s"  exit then" +LINE
    s"    " +$ s +STEM s" -IID " +$ s +CASTER s" UNKNOWN>" +$ s +STEM s"  ;" +LINE ;
 
 : USES? ( n -- bool ) JOB @ JOB-USES @ and 0<> ;
@@ -1159,7 +1174,13 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       USE-UNKNOWN-N of s" CAST: UNKNOWN>N ( COM:unknown -- n )" endof
       USE-ARRAY-N of s" CAST: ARRAY>N ( COM:array -- n )" endof
       USE-PASS-BOOL of s" : PASS-BOOL ( COM:call bool -- COM:call ) bool>n COM:PASS ;" endof
-      USE-BSTR-AT of s" : BSTR@ ( ^ARENA:arena ^n -- str ) @ COM:BSTR> ;" endof
+      USE-BSTR-AT of
+         GIVEN-BSTR-OPTION GIVEN? if
+            s" : BSTR@ ( ^ARENA:arena ^n -- option<str> ) @ COM:BSTR>? ;"
+         else
+            s" : BSTR@ ( ^ARENA:arena ^n -- str ) @ COM:BSTR> ;"
+         then
+      endof
       USE-I1-AT of s" : I1@ ( ^n -- n ) @ $FF and $80 xor $80 - ;" endof
       USE-I2-AT of s" : I2@ ( ^n -- n ) @ $FFFF and $8000 xor $8000 - ;" endof
       USE-I4-AT of s" : I4@ ( ^n -- n ) BYTE-VIEW LE:S32@ ;" endof
@@ -1263,11 +1284,15 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 
 : +LOCAL ( n -- ) s" p" +$ 1+ +N ;
 
-\ The type a value of the class crosses as.
+\ The type a value of the class crosses as; an answered BSTR's is
+\ option<str> given --bstr-option.
 : +TOKEN ( ^COM:param n -- )
    {: p:^ c:n :}
    c case
-      C-STR of s" str" +$ endof
+      C-STR of
+         p ANSWERED? GIVEN-BSTR-OPTION GIVEN? and
+         if s" option<str>" else s" str" then +$
+      endof
       C-INT of s" n" +$ endof
       C-ENUM of s" n" +$ endof
       C-BOOL of s" bool" +$ endof
@@ -1442,7 +1467,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s" : " +$ b BIND-FROM @ [: b +WORD-NAME ;] +NAMED
    s"  " +$ b +SIGNATURE
    b +GROUP b +OUT-SLOTS b +METHOD b +PASSES
-   +IN s" COM:DONE" +$
+   +IN b BIND-IFACE @ +STEM s" -IID COM:DONE-OF" +$
    b true +ANSWERS b false +ANSWERS
    s"  ;" +LINE ;
 
