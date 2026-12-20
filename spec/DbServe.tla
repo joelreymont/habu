@@ -74,7 +74,7 @@
 \* (DbTurn.tla); the collector's loop and its signals (DbCollector.tla);
 \* chunking; the handshake; a second session, which the store's flock keeps
 \* out until the finally closes it after FinGC, so it meets no copy of the
-\* first session's.
+\* first session's (DbStoreLock.tla).
 EXTENDS Naturals, Sequences
 
 \* Writers: the client's writer tasks, each asking once. Readers: its

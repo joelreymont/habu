@@ -3015,7 +3015,7 @@ that raced it, as one with no waiter. Left out: page contents, commits and
 durability (Db); the turn's FIFO (DbTurn); the collector's loop and signals
 (DbCollector); chunking; the handshake; a second session, which the store's
 flock keeps out until the finally closes it after STOP-GC (FinGC), so it meets
-no copy of the first session's. It proves no latency.
+no copy of the first session's (DbStoreLock). It proves no latency.
 
 The bounds are two writers, one reader, one halt, one loss and one
 collection, each the fewest that catches a mutant below: two writers are the
@@ -3058,3 +3058,122 @@ trace).
 | NoPinned | `SPin`'s `s2c'` as `UNCHANGED s2c` | Served |
 | NoFetched | `SFetch`'s `s2c'` as `UNCHANGED s2c` | Served |
 | EndFailed | Expected's END arm without "failed" | NoViolation, depth 7 |
+
+## DbStoreLock
+
+`DbStoreLock.tla` models DB:SERVE's sessions against one store's flock, across
+the sessions of one server process, and DB:DETACH's close of an attached
+client's session (`src/lib/db.f`). Every word it names exists in
+`src/lib/db.f`. A session greets with attach, create, drop or copy, a copy
+locking its target as a create does. STORE-LOCKED makes the directory for a
+create, opens the one at the path (missing when absent) and tries its flock
+under LISTED (TRY-LOCK): taken; held by a session of this process listed in
+RELEASING at the same path (RELEASED-BY?), so the session lists itself in
+WAITING and waits (AWAIT-RELEASE), its halt unlisting itself; or busy. A
+directory a drop removed meanwhile, its link count 0, is closed and the path
+opened again. Holding the flock the op runs: an attach is refused missing with
+no root, else served with its database and collector until its client's end;
+a create is refused exists with a root, else makes one; a drop removes the
+root and the directory. The finally (RELEASE) lists a session holding its
+flock in RELEASING, shuts the socket down, stops the collector (FREE-DB's
+STOP-GC) and last closes the directory (UNLOCK), which under one hold of
+LISTED takes the session out of RELEASING and frees, wakes and unlists every
+waiter. Lead is one client's session and Later the same client's next, which
+greets once the client has seen Lead's end through the server's end of
+stream: DETACH's return, or a create's or drop's WELCOME and then AWAIT-END.
+Lead's attached client has a writer, which takes the local writer turn and
+reads DATABASE-SERVED under it, and a snapshot, which reads DATABASE-SERVED
+unguarded, then under db's gate is E-STATE when detached and otherwise counts
+its handle (HELD-SERVED, HANDLE+); DETACH takes the turn only when free,
+decides under db's gate (CLOSING), marks db detached, shuts its sending side
+down, awaits the reader task's end (AWAIT-READER) and frees the record
+(CLOSED-SERVED).
+
+It proves that at most one session acts in the store's directory, from its
+flock's check to its op's end and while its collector runs, and only holding
+the flock of the directory at the path, so none acts in a removed directory
+(OneHolder); that a releasing session's waiters proceed only after its
+unlock: a session is refused busy only by a holder outside its finally
+(BusyRight), WAITING lists only waiting sessions, and a waiting session not
+yet freed is listed while a release is listed (NoLostWake); that a client's next session after it has seen its last one's
+end by DETACH or a WELCOME's end of stream is never refused busy by that last
+session (NoSelfBusy); that DETACH never frees the record under a writer, a
+counted handle or a HANDLE+ (NoFreedUse); and, under weak fairness of each
+session's server steps, the reader task and DETACH's and HANDLE+'s steps once
+begun, that every lock attempt ends taken, refused or halted (Answered), every
+ended session finishes its finally holding no directory and out of both lists
+(Released), and a DETACH that has decided returns (Detached). Greetings, a
+client's end, a halt, the writer, the snapshot's open and close and DETACH's
+call are not fair: a client that never ends its session holds the flock for
+ever, by design, and others are refused busy meanwhile. It does not prove a
+create is never refused missing: a drop between MAKE-STORE-DIR and OPEN-STORE
+refuses it missing.
+
+| Model action | Code (src/lib/db.f) |
+| --- | --- |
+| Greet | GREET's dispatch to SERVE-ATTACH, SERVE-CREATE, SERVE-COPY (COPY-PINNED locks its target as a create) and SERVE-DROP |
+| Mkdir, Open, Links | STORE-LOCKED: MAKE-STORE-DIR, OPEN-STORE, FD-LINKS and the retry's close |
+| Try, Wake, Halt | TRY-LOCK and RELEASED-BY? under LISTED; LOCK-STORE's loop; AWAIT-RELEASE and its finally |
+| Work | SERVE-ATTACH (WELCOME, CONFIGURE, START-GC), SERVE-CREATE's and COPY-PINNED's root, SERVE-DROP's RETIRE-PATH and REMOVE-TREE; REFUSE and WELCOME's ENDS |
+| End | the served session's end at the client's end of stream |
+| List, Shut, Gc, Unlock | RELEASE: RELEASING+, the socket's shutdown, STOP-WRITER, CLOSE-PAIRS and FREE-DB's STOP-GC, UNLOCK |
+| WTake, WEnd | WITH-STABLE-WRITER's WITH-TURN and its read of DATABASE-SERVED; STORED; SERVED-WRITER's END and the turn's give back |
+| OChoose, OHold, OCount, OClose | OPEN-SNAPSHOT's choice; HELD-SERVED under db's gate; HANDLE+; HANDLE- |
+| DTry, DDecide, DShut, DClose | DETACH's WITH-FREE-TURN; CLOSE-SERVED: CLOSING under db's gate, the sending side's shutdown, AWAIT-READER, CLOSED-SERVED |
+| REnd, CEnd | READER's end at the end of stream; another client's DETACH |
+
+Assumptions: a flock excludes only holders of the same directory, and a
+removed directory never returns to its path; a close releases a directory's
+flock: no other descriptor shares its open file description; LISTED is one
+lock over TRY-LOCK, RELEASING+ and UNLOCK; db's gate is one lock over
+HELD-SERVED and CLOSING. Left out: a copy's source; a REFUSED's follow-up
+(REFUSE answers before RELEASING+ and GREETED returns at once, so the
+client's next session may be refused busy by the refused one); a halted
+DETACH and a loss of the connection, after which DETACH returns without the
+server's end, promising no follow-up; Zen's stop of a serving session, which
+ends it as End does; DB:LOST?, which reads the record unguarded and which its
+caller keeps apart from DETACH; another process's flock, which refuses busy
+as a holder outside its finally does; other stores, whose waiters an unlock
+also wakes and which wait again; the collector's copy, which Gc waits for
+(DbServe); the frames a served session carries (DbServe); the writer turn's
+FIFO (DbTurn).
+
+The bounds are Lead, Later, one other session and one halt, each the fewest
+that catches a mutant below: three sessions are the fewest where a session
+waits on a directory a drop removed while another makes and holds the next one
+(NoLinks and PathCheck pass with Lead and Later alone, since Later greets only
+after Lead's end); Later the fewest for NoSelfBusy; one halt the fewest for a
+waiter's own unlisting (NoCut). `DbStoreLock.cfg` checks the invariants,
+`DbStoreLock-live.cfg` Answered, Released and Detached. Check them from the
+repository root:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/DbStoreLock.cfg spec/DbStoreLock.tla
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/DbStoreLock-live.cfg spec/DbStoreLock.tla
+```
+
+A pass ends "Model checking completed. No error has been found." A
+transcription of the spec finds 164,821 distinct states, depth 49, for each.
+
+Each mutant below is a copy of `DbStoreLock.tla` with one edit, checked with
+`DbStoreLock-live.cfg`'s constants and `DbStoreLock.cfg`'s invariants; each
+fails the properties it names and no other (the level is the shortest
+violating trace's length in states, the initial state 1, as TLC counts it).
+
+| Control | Edit | Fails |
+| --- | --- | --- |
+| NoLinks | `Links`'s `IF fd[s] # at` as `IF FALSE`: no link count check | OneHolder, level 14 |
+| PathCheck | `Links`'s `fd[s] # at` as `at = 0`: the path checked, not the opened directory | OneHolder, level 16 |
+| ListLate | `List`'s `releasing'` and `Shut`'s `shut'` swapped: the socket shut down before RELEASING+ | BusyRight, level 10; NoSelfBusy, 16 |
+| LockFirst | `Unlock` before `Gc`: the flock closed before STOP-GC | OneHolder, level 11 |
+| UnlockSplit | `Unlock`'s `releasing'`, `freed'` and `waitq'` in a step of their own between `Gc` and the close, at a pc in Fin and TypeOK | BusyRight, level 13; NoSelfBusy, 19 |
+| WakeNone | `Unlock`'s `freed'` and `waitq'` as `UNCHANGED <<freed, waitq>>` | NoLostWake, level 13; Answered |
+| NoCut | `Halt`'s `waitq'` as `UNCHANGED waitq` | NoLostWake, level 11 |
+| NoMark | `DDecide`'s `detached' = TRUE` as `UNCHANGED detached` | NoFreedUse, level 17 |
+| FreeTurn | `DTry`'s `IF lturn = None` as `IF TRUE`; `WTake` neither waits for nor takes the turn, `WEnd` leaves it | NoFreedUse, level 15 |
+| SharedAttach | `Try`'s `IF Holder(fd[s]) = {}` as `IF Holder(fd[s]) = {} \/ (op[s] = "attach" /\ \A t \in Holder(fd[s]) : op[t] = "attach")`: attaches share the flock (TRY-SHARED) | OneHolder, level 9 |
+| ListAtShut | `List`'s `releasing'` moved into `Shut`: RELEASING+ with the shutdown, not before it | BusyRight, level 10 |
+| NoAwaitEnd | `Seen`'s `ans[Lead] = "welcome" /\ shut[Lead]` as `ans[Lead] = "welcome"`: a create's or drop's client returns at WELCOME without AWAIT-END | NoSelfBusy, level 15 |
+| NoWake | `Wake`'s `freed[s]` as `FALSE`: AWAIT-RELEASE never sees its release | Answered |
+| ListHeld | `List`'s `pc[s] = "ending"` as `pc[s] = "ending" /\ has[s]`: a session without its flock skips the whole finally | Released |
+| NoShutSend | `DShut`'s `cshut'` as `UNCHANGED cshut`: CLOSE-SERVED never shuts its sending side down | Detached |
