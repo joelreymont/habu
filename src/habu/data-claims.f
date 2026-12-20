@@ -205,6 +205,7 @@ create TAB
    REASON-ABI:START                   REASON-ABI:BYTES        CLAIM REASON-ABI
    OS-TASK-ABI:START                  OS-TASK-ABI:BYTES       CLAIM OS-TASK-ABI
    BLOCK-HEAP-ABI:START               BLOCK-HEAP-ABI:BYTES    CLAIM BLOCK-HEAP-ABI
+   ARENA-SPARE-CELL                   1 cells                 CLAIM ARENA-SPARE-CELL
    FMT-ABI:START                      FMT-ABI:BYTES           CLAIM FMT-ABI
    STRING-ABI:START                   STRING-ABI:BYTES        CLAIM STRING-ABI
    PD-TABLE-OFF                       PD-TABLE-END PD-TABLE-OFF -  CLAIM PD-TABLE

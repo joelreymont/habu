@@ -1159,6 +1159,9 @@ $3CC0 constant HEAP-OFF
 $3CB8 constant RECORDS-CELL
 ;package
 
+\ ARENA-SPARE-CELL is src/lib/arena.f's spare first chunk, 0 for none.
+BLOCK-HEAP-ABI:END constant ARENA-SPARE-CELL
+
 \ FS-PATH-ABI is the FS library's per-task path slots: one block, no band, so
 \ no DATA offset grows with PATH-CAP. Offsets are from the block's base.
 package FS-PATH-ABI

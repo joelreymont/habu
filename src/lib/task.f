@@ -79,6 +79,7 @@
 
 s" src/lib/error.f" required
 s" src/lib/memory.f" required
+require src/lib/arena.f
 s" src/lib/ffi-abi.f" required
 require src/lib/os-task.f
 require src/core/exit-status.f
@@ -117,6 +118,7 @@ EXPORT CHECK:INTRINSIC
 EXPORT POINTER-STORAGE:SCRATCH-CELLS
 EXPORT CHECK:INTRINSIC-TOP-ONLY
 EXPORT STR:SB-RELEASE
+EXPORT ARENA:RELEASE-SPARE
 
 using TASK-ABI
 
@@ -940,8 +942,8 @@ variable ENTRY-N
    then
    tcb REGION-UNMAP ;
 
-\ Frees what the run's region names: its end code's text, its scopes, SB's
-\ blocks and last its block heap, whose release frees no block still taken.
+\ Frees what the run's region names, its block heap last: that release frees
+\ no block still taken.
 : REGION-RELEASE ( ^n -- ) {: tcb:^ :}
    tcb TCB.REGION-U @ 0= if exit then
    tcb END-TEXT-CELL @ MATCH nullable
@@ -949,6 +951,7 @@ variable ENTRY-N
       some OF VEC:DELETE ENDOF
    ;MATCH
    tcb TCB.REGION @ BYTE-VIEW MEM:RELEASE-SCOPES
+   tcb TCB.REGION @ BYTE-VIEW RELEASE-SPARE
    tcb TCB.REGION @ BYTE-VIEW SB-RELEASE
    tcb TCB.REGION @ BYTE-VIEW BLOCK-HEAP:RELEASE ;
 

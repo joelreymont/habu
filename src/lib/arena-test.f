@@ -29,7 +29,9 @@
 \ outside it, keeps mapped a chunk a CUT ends, or moves a top block
 \ before its chunk is full or loses its bytes when it moves;
 \ or that leaves mapped a chunk or block alone its RELEASE, a parent's RELEASE
-\ or a CUT gives back, or unmaps a block alone born below a CUT's mark, moved
+\ or a CUT gives back or a task's spare once the task is joined, maps a first
+\ chunk while the task holds a spare, keeps a second, hands out a spare's bytes
+\ not zeroed, or unmaps a block alone born below a CUT's mark, moved
 \ since or not; or that moves a block alone its mapping has room to grow in,
 \ leaves mapped one it moved or freed, or unmaps a freed one again; or that
 \ bumps the top while a chunk's tail or a moved block's old bytes, in any chunk,
@@ -759,6 +761,11 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
+\ Leaves this task holding a spare, so a RELEASE after it unmaps its first
+\ chunk.
+: HOLD-SPARE ( -- ) ARENA:NEW ARENA:RELEASE ;
+
+
 \ 19. A chunk a RELEASE, a parent's RELEASE or a CUT gives back is unmapped to
 \ its last page; `home`'s LIVE? runs before any give-back, so no check maps.
 : GIVEN-BACK ( -- )
@@ -769,6 +776,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    p ARENA:NEW-IN {: kid:^ :}
    kid 8 ARENA:ALLOC drop {: kin:^ :}
    kid BIG ARENA:ALLOC drop {: bulk:^ :}
+   HOLD-SPARE
    p ARENA:RELEASE
    home MAPPED:LIVE? TFALSE  kin MAPPED:LIVE? TFALSE
    bulk MAPPED:LIVE? TFALSE  bulk BIG + 1- MAPPED:LIVE? TFALSE
@@ -829,6 +837,85 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
 
 \ The bytes of a new arena's first chunk past its records.
 : FIRST-ROOM ( ^ARENA:arena -- n ) ARENA:MARK FIRST RECORD - swap - ;
+
+
+\ 21a. A RELEASE keeps the first chunk as the task's spare while it holds
+\ none, and the next NEW takes it instead of mapping; one spare at most.
+: SPARE-TAKEN ( -- )
+   s" spare taken" T-LABEL
+   ARENA:NEW {: x:^ :}
+   ARENA:NEW {: a:^ :}
+   a ARENA:RELEASE
+   a BYTE-VIEW MAPPED:LIVE? TTRUE
+   ARENA:NEW {: b:^ :}
+   b a = TTRUE
+   x ARENA:RELEASE
+   b ARENA:RELEASE
+   b BYTE-VIEW MAPPED:LIVE? TFALSE
+   x BYTE-VIEW MAPPED:LIVE? TTRUE ;
+
+
+\ Fills the room of `a`'s first chunk, or all but 64 bytes of it.
+: FILL-FIRST ( ^ARENA:arena bool -- )
+   {: a:^ all:bool :}
+   a FIRST-ROOM all if 0 else 64 then -
+   a swap ARENA:ALLOC >str FILL-FF ;
+
+
+\ Fills `a`'s first chunk, and past it when `past`, and releases it: the next
+\ NEW is `a` again, from the spare, its first chunk's room zero.
+: REFILLED ( ^ARENA:arena bool -- )
+   {: a:^ past:bool :}
+   a true FILL-FIRST
+   past if a 8 ARENA:ALLOC >str FILL-FF then
+   a ARENA:RELEASE
+   ARENA:NEW {: b:^ :}
+   b a = TTRUE
+   b b FIRST-ROOM ARENA:ALLOC >str ZEROED? TTRUE
+   b ARENA:RELEASE ;
+
+
+\ 21b. An arena from the spare hands out zeroed bytes after the last one wrote
+\ every byte it could in that chunk, its top in the chunk or past it.
+: SPARE-ZEROED ( -- )
+   s" spare zeroed" T-LABEL
+   ARENA:NEW {: x:^ :}
+   ARENA:NEW false REFILLED
+   ARENA:NEW true REFILLED
+   ARENA:NEW {: a:^ :}
+   a false FILL-FIRST
+   a ARENA:RELEASE
+   ARENA:NEW {: b:^ :}
+   b a = TTRUE
+   b b FIRST-ROOM ARENA:ALLOC >str ZEROED? TTRUE
+   b ARENA:RELEASE
+   x ARENA:RELEASE ;
+
+
+\ 21c. A task that ends holding a spare gives it back once joined.
+PTR-VARIABLE SPARE-AT              \ the task's spare
+variable SPARE-LIVE                \ whether it stayed mapped in the task
+TASK:MIN-STACK TASK:TASK SPARE-TASK
+
+: SPARE-BYTES ( -- ^u8 ) SPARE-AT @ ;
+
+: SPARE-WORK ( -- )
+   ARENA:NEW {: a:^ :}
+   a ARENA:RELEASE
+   a BYTE-VIEW SPARE-AT !
+   SPARE-BYTES MAPPED:LIVE? bool>n SPARE-LIVE ! ;
+
+: SPARE-ENDS ( -- )
+   s" spare ends" T-LABEL
+   0 SPARE-LIVE !
+   ['] SPARE-WORK SPARE-TASK TASK:ACTIVATE
+   SPARE-TASK TASK:JOIN
+   MATCH result
+      ok OF drop false TTRUE ENDOF
+      err OF E-TASK-NO-RESULT T= ENDOF
+   ;MATCH
+   SPARE-LIVE @ 0<> TTRUE
+   SPARE-BYTES MAPPED:LIVE? TFALSE ;
 
 
 \ Fills the first chunk of `a`, empty, and the second, then starts the next:
@@ -2412,7 +2499,7 @@ public
    EDGES EMPTY-ALLOC HELD HALTED RESIZES COPIES CUTS CUT-ACTION CUT-KEPT
    CUT-CHUNK CUT-START CUT-SHRUNK CUT-KIDS
    PEAKS FILLS LIMITS KID-LIMIT GROWTH ALONE GROWN-HOLDS CUT-CHUNKS
-   RESIZE-CHUNK GIVEN-BACK
+   RESIZE-CHUNK GIVEN-BACK SPARE-TAKEN SPARE-ZEROED SPARE-ENDS
    KID-INSIDE KID-TURNS CUT-UNMAPS SPAN-REUSE MARK-KEEPS SPANS-LISTED
    SPAN-OLDER FLOOR-LISTS CUT-CLEARS SPAN-CARVES SPAN-CLASSES SPAN-FITS
    ACTION-BIRTH CUT-RESTORES RESTORED-ZERO MARKS-APART LENDS-BOTH

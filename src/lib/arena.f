@@ -72,8 +72,10 @@
 \ and chunks are each newest first by birth, so with every head below the mark
 \ and, at EMPTY, no span listed or open, it only zeroes those bytes. RESET is
 \ a CUT to the start that ends every child too. RELEASE ends every child and
-\ gives back every mapping. No lock: one task uses an arena at a time. A handle
-\ used after RELEASE is undefined.
+\ gives back every mapping but the first chunk while the releasing task holds
+\ no spare: that chunk, zeroed up to the top, becomes its spare, which the next
+\ START on the task takes instead of mapping one. No lock: one task uses an
+\ arena at a time. A handle used after RELEASE is undefined.
 \ The arena's allocator frees without a size: its free unmaps a block alone and
 \ leaves any other. Its resize grows a block alone within its mapping while
 \ that has room, else maps the new size, copies and unmaps the old mapping; the
@@ -81,6 +83,8 @@
 \ was made keeps it however it moved since. It lists a moved block's old
 \ bytes.
 \ STORAGE CLASS. CALLER-OWNED: the caller releases each arena NEW makes.
+\ TASK-LOCAL: the spare, in the region's ARENA-SPARE-CELL (src/habu/layout.f),
+\ which RELEASE-SPARE unmaps when the task's region is released.
 
 require src/lib/error.f
 require src/lib/span.f
@@ -180,6 +184,7 @@ STRUCTURE arena OPAQUE DERIVE addr
 
 private
 
+EXPORT BOOT:data-base
 EXPORT BOOT:page-bytes
 
 \ The running process's page, at least 16 KiB so 4 KiB pages map no more
@@ -200,6 +205,7 @@ CAST: >HEAD ( ^u8 -- ^nullable<free-span> )
 CAST: >KEPT ( ^u8 -- ^kept )
 CAST: >RECORD ( ^u8 -- ^nullable<kept> )
 CAST: >CURSOR ( ^u8 -- ^^u8 )
+CAST: >SPARE ( ^u8 -- ^nullable<chunk> )
 
 : FIRST-ERROR ( n n -- n ) over 0<> if drop else nip then ;
 
@@ -223,6 +229,19 @@ CAST: >CURSOR ( ^u8 -- ^^u8 )
 : UNMAP-CHUNK ( ^chunk -- )
    {: c:^ :}
    c BYTE-VIEW c CHUNK-SIZE @ MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
+
+
+\ A first chunk is one granule, whatever its record holds.
+: UNMAP-FIRST ( ^chunk -- )
+   BYTE-VIEW GRANULE MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
+
+
+\ The spare cell of the DATA region at `base`.
+: REGION-SPARE ( ^u8 -- ^nullable<chunk> )
+   ARENA-SPARE-CELL + >SPARE ;
+
+
+: SPARE ( -- ^nullable<chunk> ) data-base BYTE-VIEW REGION-SPARE ;
 
 
 : ALONE? ( ^u8 -- bool ) PTR>N LARGEST 1- and 0= ;
@@ -823,12 +842,16 @@ private
    ;MATCH until ;
 
 
-\ Unmaps every mapping of the released arena, its first chunk last.
+\ Once the chain grew, the top lies past the first chunk: all of it is zeroed.
 : GIVE-BACK ( ^arena -- )
    {: a:^ :}
    a DROP-LATER
    a ARENA-NEWEST @ {: c:^ :}
-   c BYTE-VIEW GRANULE MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
+   SPARE {: at:^ :}
+   at @ NULLABLE:SOME? if c UNMAP-FIRST exit then
+   a ARENA-TOP @ a ARENA-BRIM @ min CHUNK-BYTES + {: used:n :}
+   0 c BYTE-VIEW used SPAN:MAKE SPAN:FILL
+   c NULLABLE:SOME at ! ;
 
 
 \ Chops the arena back to `mark`, or unlinks and unmaps it when not kept.
@@ -983,10 +1006,30 @@ private
    a r UNLINK-LONE
    a r UNMAP-LONE ;
 
+\ The task's spare, taken, else a new mapping: a zeroed granule either way.
+: FIRST-CHUNK ( -- ^chunk )
+   SPARE {: at:^ :}
+   at @  NULLABLE:NONE at !
+   MATCH nullable
+      none OF GRANULE MAP-CHUNK ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+
+\ Unmaps the spare of the DATA region at `base`, which runs no arena.
+: RELEASE-SPARE ( ^u8 -- )
+   REGION-SPARE {: at:^ :}
+   at @  NULLABLE:NONE at !
+   MATCH nullable
+      none OF ENDOF
+      some OF UNMAP-FIRST ENDOF
+   ;MATCH ;
+
+
 \ An empty arena whose record follows a zeroed first chunk's; `mapped` and
 \ `peak` stay 0.
 : START ( -- ^arena )
-   GRANULE MAP-CHUNK {: c:^chunk :}
+   FIRST-CHUNK {: c:^chunk :}
    GRANULE c CHUNK-SIZE !
    c BYTE-VIEW CHUNK-BYTES + >ARENA {: a:^arena :}
    a c NEWEST!
