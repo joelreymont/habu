@@ -298,11 +298,12 @@ TYPED-VARIABLE MAPS ^map SCRATCH-ONLY \ the first map, NULL-PTR for none
    TASK:DEFER-ENTER MAP-GATE TASK:GET
    body [: MAP-GATE TASK:RELEASE TASK:DEFER-LEAVE ;] finally ;
 
-\ Pages of an extent made to cover page id: twice id, mapped past the file's
-\ end; on Windows, where a view cannot pass the end, the pages the file holds.
+\ Pages of an extent for page id: twice id, past the file's end; on Windows,
+\ where a view stops at the end and bars a truncate, the committed pages held.
 : EXTENT-PAGES ( n -- n )
    HB-TARGET-WINDOWS? if
       drop DATA ['] FS:FD-STAT FILE-CALL FS:STAT-SIZE@ PAGE-BYTES /
+      COMMITTED-END @ min
    else 2 * then ;
 \ An extent mapping the handle's pages file's first cap pages, with kinds
 \ for the ids past from, older below it.
@@ -325,7 +326,7 @@ TYPED-VARIABLE MAPS ^map SCRATCH-ONLY \ the first map, NULL-PTR for none
    code 0<> if HEAP:ALLOCATOR m ALLOC:DELETE code throw then
    m MAP-NEWEST ! tree m MAP-TREE ! dev m MAP-DEV ! ino m MAP-INO ! m ;
 \ Under MAP-GATE: unless the newest extent covers page id, a newer one is
-\ linked; on Windows only once the file holds twice the newest's cap.
+\ linked; on Windows only once EXTENT-PAGES is twice the newest's cap.
 : GROW ( ^map n -- ) {: m:^map id:n :}
    m MAP-NEWEST @ EXTENT-CAP @ {: had:n :}
    id had <= if exit then
@@ -640,10 +641,14 @@ CAST: >REMOTE ( n -- ^remote )
 : TREE! ( n -- ) 1 KIND! ;
 : BODY? ( n -- bool ) KIND 2 = ;
 : BODY! ( n -- ) 2 KIND! ;
-\ Whether id is past COMMITTED-END and in the map. Within BODY-LIMIT such a
-\ page is one the open transaction wrote whole and nothing rewrites: no check.
+\ Within BODY-LIMIT a page past COMMITTED-END is one the open transaction
+\ wrote whole and nothing rewrites, so the map answers it with no check. A
+\ Windows extent stops at COMMITTED-END, so there no map holds such a page.
 : OWN? ( n -- bool ) {: id:n :}
-   id COMMITTED-END @ > EXTENT? and if id EXTENT @ EXTENT-CAP @ <= else false then ;
+   HB-TARGET-WINDOWS? if false exit then
+   id COMMITTED-END @ > EXTENT? and 0= if false exit then
+   id EXTENT @ EXTENT-CAP @ > if id REACH then
+   id EXTENT @ EXTENT-CAP @ <= ;
 
 \ BEGIN LEAN GENERATED DROP-DATA
 : DROP-DATA ( -- )

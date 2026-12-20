@@ -4,7 +4,7 @@ CONSTANTS Readers, Writes, Compactions, Mutant
 ASSUME Mutant \in {"none", "dbfree", "leak", "anyfile", "nocap", "late", "nobound",
                     "replace", "rootfirst",
                     "earlyack", "unsyncedsel", "keptlock", "repin", "noreach",
-                    "nosettle", "anyshadow"}
+                    "nosettle", "anyshadow", "ownmark"}
 Slots == 0..2
 Slot(g) == IF g = 0 THEN 0 ELSE IF g % 2 = 1 THEN 1 ELSE 2
 \* Version numbers stand for an entire immutable reachable graph, not its pages.
@@ -295,6 +295,16 @@ WCheck == LET synced == Mutant = "nobound" /\ phase = "append-synced"
           /\ maps' = [maps EXCEPT ![m] = Marked(x, e)]
           /\ wmap' = m /\ wfile' = f /\ wend' = e
           /\ UNCHANGED <<core,rvars,dbmap,smap,filevars>>
+\* OWN?, a transaction's read of a body page it wrote past COMMITTED-END:
+\* past the map's cap it REACHes the page under MAP-GATE, then reads it
+\* unchecked, marking nothing. The page is the one the write adds; the
+\* handle's file is the selected pair's, as no pass starts while it is open.
+\* Under "ownmark" the read marks the page.
+WOwn == LET p == End(root[Active] + 1)
+            x == Grown(maps[wmap], p) IN
+        /\ phase = "staged" /\ wmap # NoMap /\ p > maps[wmap].cap
+        /\ maps' = [maps EXCEPT ![wmap] = IF Mutant = "ownmark" THEN Marked(x, p) ELSE x]
+        /\ UNCHANGED <<core,rvars,wvars,dbmap,smap,filevars>>
 \* DB:WRITE's handle closes between transactions.
 WClose == /\ phase = "idle" /\ wmap # NoMap
           /\ WDrop
@@ -337,7 +347,7 @@ GCWork == ShadowDataSync \/ ShadowRootSync \/ Verify \/ SelectRename
           \/ SelectSync \/ Retire \/ Settle
 Work == TxWork \/ GCWork \/ Reopen \/ RecoverSelect
 Read(r) == Select(r) \/ Open(r) \/ Record(r) \/ Admit(r) \/ Confirm(r) \/ Map(r) \/ Unpin(r)
-Write == WPin \/ WCheck \/ WClose
+Write == WPin \/ WCheck \/ WOwn \/ WClose
 Next == Begin \/ ShadowStart \/ Abort \/ Discard \/ Work \/ Write \/ Kill \/ PowerLoss
         \/ \E r \in Readers : Read(r)
 Spec == Init /\ [][Next]_vars

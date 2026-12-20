@@ -16,7 +16,7 @@
 \ checked is read by no later snapshot or writer, a writer reads its own
 \ commits' pages once, and a map that grows keeps its marks; a map a
 \ writer made, kept past its close, leaves the store's lock free. A
-\ transaction reads the body pages it wrote that its map covers, unchecked.
+\ transaction reads the body pages it wrote unchecked, past its map's cap too.
 \ Run: bin/hb --load src/lib/db-test.f
 
 require src/core/exit-status.f
@@ -503,18 +503,22 @@ create OWN-POS OWN-BODIES cells allot
    DB:TX-BEGIN r OWN-PUT [: OWN-BODIES 0 do i r OWN-READ loop ;] READS ;
 2000 constant OWN-LONG-LEN
 create OWN-LONG OWN-LONG-LEN allot
+create OWN-LONG-GOT OWN-LONG-LEN allot
 : OWN-LONG$ ( -- str ) OWN-LONG OWN-LONG-LEN >str ;
 \ A new store's map spans two pages, so most of a body on pages 2 to 6 lies
-\ past it; those pages are read and checked.
+\ past it.
 : OWN-PAST ( -- n )
    OWN-LONG-LEN 0 do i 11 * 251 mod >U8 OWN-LONG i + c! loop
    DB:TX-BEGIN OWN-KEY OWN-KIND OWN-LONG$ DB:PUT-BODY
    OWN-KEY DB:GET TTRUE {: pos:n :}
-   [: OWN-KEY pos OWN-LONG$ DB:BODY-MATCH? TTRUE ;] READS DB:TX-ABORT ;
+   [: OWN-KEY pos OWN-LONG-GOT OWN-LONG-LEN DB:READ-BODY
+      OWN-LONG-LEN T= OWN-KIND T=
+      OWN-LONG-GOT OWN-LONG-LEN >str OWN-LONG$ T$=
+      OWN-KEY pos OWN-LONG$ DB:BODY-MATCH? TTRUE ;] READS DB:TX-ABORT ;
 : OWN-STEPS ( -- )
    OWN-PATHS DB:CREATE-STORE
-   s" a body past its transaction's map is read and checked" T-LABEL
-   OWN-PAST 0 > TTRUE
+   s" a transaction reads its own body pages past its map unchecked" T-LABEL
+   OWN-PAST 0 T=
    ['] OWN-TREE DB:WITH-TRANSACTION DB:CLOSE
    OWN-PATHS DB:OPEN
    s" a transaction reads its own body pages unchecked" T-LABEL
@@ -531,8 +535,8 @@ create OWN-LONG OWN-LONG-LEN allot
    [: OWN-DIR$ FS:REMOVE-TREE ;] finally ;
 [then]
 HB-TARGET-WINDOWS? [if]
-\ A Windows view spans only the pages the file held when mapped, so a
-\ transaction's own pages lie past it and are read and checked.
+\ A Windows view spans only the committed pages the file held when mapped, so
+\ a transaction's own pages lie past it and are read and checked.
 : OWN-CASES ( -- ) ;
 [then]
 
