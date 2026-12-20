@@ -12,6 +12,8 @@
 \ NEW-ARRAY and NEW-RECORDS make arrays of one dimension
 \ from 0, destroyed at their arena's release unless
 \ RELEASE-IF's gate refuses.
+\ VARIANT>VARIANT is a setter whose source may hold any
+\ type, VT_BYREF included.
 \ STORAGE CLASS. TASK-LOCAL: the cell SafeArrayGetVartype,
 \ SafeArrayCopy and SafeArrayAccessData answer into, and the
 \ index ELEMENT>VARIANT and VARIANT>ELEMENT pass.
@@ -52,6 +54,8 @@ private
 
 LIBRARY oleaut32.dll
 FUNCTION: CLEAR-VARIANT VariantClear ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: COPY-VARIANT VariantCopy
+   ( ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: CREATE-VECTOR SafeArrayCreateVector ( n n n -- n ) ;FUNCTION
 FUNCTION: CREATE-VECTOR-EX SafeArrayCreateVectorEx ( n n n n -- n ) ;FUNCTION
 FUNCTION: DESTROY-ARRAY SafeArrayDestroy ( n -- i32 ) ;FUNCTION
@@ -224,6 +228,13 @@ public
    x [: CLEAR ;] catch {: code:n :}
    code 0<> if copy DESTROY-ARRAY drop code throw then
    copy VT-ARRAY vt or x STORE ;
+
+\ A VT_BYREF x copies its pointer, AddRefing nothing behind
+\ it, as Microsoft's VariantCopy documentation states.
+: VARIANT>VARIANT ( ^value ^value -- )
+   {: x:^ y:^ :}
+   FRESH
+   y BYTE-VIEW x BYTE-VIEW COPY-VARIANT CHECKED ;
 
 private
 

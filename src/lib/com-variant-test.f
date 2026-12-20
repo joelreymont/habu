@@ -24,6 +24,10 @@
 \ of a 2-D I4 or VARIANT array, or taking an index out of
 \ bounds or outside a LONG, another count of indices than
 \ ARRAY-DIMS, or a null array.
+\ VARIANT>VARIANT's copy of a BSTR, I4, BOOL, R8, DISPATCH
+\ or BSTR array wrong in type or value, not its own, or
+\ changed by clearing or overwriting its source; a copy over
+\ a VARIANT not releasing what it held.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-variant.f
@@ -869,6 +873,150 @@ CAST: >ARRAY ( n -- COM:array )
    text s" expected an integer type, BOOL or ERROR, found BSTR; VARIANT-TYPE answers the type to read it by"
    T$= ;
 
+\ A copy of x in a fresh VARIANT of the arena.
+: COPIED ( ^ARENA:arena ^COM:value -- ^COM:value )
+   {: a:^ x:^ :}
+   a COM:VARIANT {: y:^ :}
+   x y COM:VARIANT>VARIANT
+   y ;
+
+\ The value cell, 8 bytes in: a BSTR's, interface's or
+\ array's pointer.
+: BITS ( ^COM:value -- n ) BYTE-VIEW 8 + LE:U64@ ;
+
+: CLEARED ( ^COM:value -- )
+   0 COM:VT-EMPTY rot COM:N>VARIANT ;
+
+: R-BITS ( ^COM:value -- n )
+   COM:VARIANT>R IEEE754:F64>BITS ;
+
+: TEST-COPY-TEXT ( ^ARENA:arena -- )
+   {: a:^ :}
+   a s" copied" TEXT {: x:^ :}
+   a x COPIED {: y:^ :}
+   s" a BSTR copy holds a BSTR of its own" T-LABEL
+   y BITS x BITS T<>
+   s" sought" x COM:STR>VARIANT
+   s" a BSTR copy keeps its text past the source" T-LABEL
+   a y COM:VARIANT>STR s" copied" T$= ;
+
+\ Copies n of type vt, sets the source to m, and checks the
+\ copy's type and value under the label.
+: ROUND-COPY ( ^ARENA:arena str n n n -- )
+   {: a:^ label:str n:n m:n vt:n :}
+   a n vt NUMBER {: x:^ :}
+   a x COPIED {: y:^ :}
+   m vt x COM:N>VARIANT
+   label T-LABEL
+   y COM:VARIANT-TYPE vt T=
+   y COM:VARIANT>N n T= ;
+
+: TEST-COPY-VALUES ( ^ARENA:arena -- )
+   {: a:^ :}
+   a s" an I4 copy keeps its value past the source"
+   -42 5 COM:VT-I4 ROUND-COPY
+   a s" a BOOL copy keeps true past the source"
+   -1 0 COM:VT-BOOL ROUND-COPY
+   a COM:VARIANT {: x:^ :}
+   2.5 COM:VT-R8 x COM:R>VARIANT
+   a x COPIED {: y:^ :}
+   x CLEARED
+   s" an R8 copy keeps its value past the source" T-LABEL
+   y COM:VARIANT-TYPE COM:VT-R8 T=
+   y R-BITS 2.5 IEEE754:F64>BITS T= ;
+
+\ The second dictionary's reference count while x in an
+\ inner arena holds it, while a copy of x does too, and once
+\ x is cleared; and the interface the copy holds.
+: COPY-REFS
+   ( ^ARENA:arena COM:unknown ^ARENA:arena -- n n n n )
+   {: a:^ other:COM:unknown in:^ :}
+   in COM:VARIANT {: x:^ :}
+   other COM:VT-DISPATCH x COM:UNKNOWN>VARIANT
+   a other REFS
+   in x COPIED {: y:^ :}
+   a other REFS
+   x CLEARED
+   a other REFS
+   y BITS ;
+
+: TEST-COPY-DISPATCH ( ^ARENA:arena -- )
+   {: a:^ :}
+   a DICTIONARY IDICTIONARY COM:CREATE-INSTANCE
+   {: other:COM:unknown :}
+   a other REFS {: base:n :}
+   a other [: COPY-REFS ;] ARENA:WITH
+   {: held:n both:n kept:n p:n :}
+   s" a DISPATCH copy holds a reference of its own" T-LABEL
+   both held 1+ T=
+   s" a DISPATCH copy keeps its reference past the source"
+   T-LABEL kept base 1+ T=
+   s" a DISPATCH copy keeps its interface" T-LABEL
+   p other UNKNOWN>N T=
+   s" a DISPATCH copy releases its reference with its arena"
+   T-LABEL a other REFS base T= ;
+
+\ A BSTR array holding "left" and "right", in a VARIANT.
+: TEXTS ( ^ARENA:arena -- ^COM:value )
+   {: a:^ :}
+   a COM:VT-BSTR 2 COM:NEW-ARRAY {: arr:COM:array :}
+   a s" left" TEXT arr 0 COM:VARIANT>ELEMENT
+   a s" right" TEXT arr 1 COM:VARIANT>ELEMENT
+   a COM:VARIANT {: x:^ :}
+   arr x COM:ARRAY>VARIANT
+   x ;
+
+\ The text at position n of the array y holds.
+: TEXT-AT ( ^ARENA:arena ^COM:value n -- str )
+   {: a:^ y:^ n:n :}
+   a COM:VARIANT {: e:^ :}
+   y COM:VARIANT>ARRAY n e COM:ELEMENT>VARIANT
+   a e COM:VARIANT>STR ;
+
+: TEST-COPY-ARRAY ( ^ARENA:arena -- )
+   {: a:^ :}
+   a TEXTS {: x:^ :}
+   a x COPIED {: y:^ :}
+   s" an array copy holds an array of its own" T-LABEL
+   y BITS x BITS T<>
+   x CLEARED
+   s" an array copy keeps its type past the source" T-LABEL
+   y COM:VARIANT-TYPE COM:VT-ARRAY COM:VT-BSTR or T=
+   s" an array copy keeps its texts past the source" T-LABEL
+   a y 0 TEXT-AT s" left" T$=
+   a y 1 TEXT-AT s" right" T$= ;
+
+\ The second dictionary's reference count once a BSTR is
+\ copied over a VARIANT in an inner arena that holds it; the
+\ copy's text.
+: OVERWRITTEN
+   ( ^ARENA:arena COM:unknown ^ARENA:arena -- n str )
+   {: a:^ other:COM:unknown in:^ :}
+   in COM:VARIANT {: y:^ :}
+   other COM:VT-DISPATCH y COM:UNKNOWN>VARIANT
+   in s" over" TEXT y COM:VARIANT>VARIANT
+   a other REFS
+   a y COM:VARIANT>STR ;
+
+: TEST-COPY-OVER ( ^ARENA:arena -- )
+   {: a:^ :}
+   a s" held" TEXT {: y:^ :}
+   a s" over" TEXT y COM:VARIANT>VARIANT
+   s" a copy over a BSTR holds the source's text" T-LABEL
+   a y COM:VARIANT>STR s" over" T$=
+   a DICTIONARY IDICTIONARY COM:CREATE-INSTANCE
+   {: other:COM:unknown :}
+   a other REFS {: base:n :}
+   a other [: OVERWRITTEN ;] ARENA:WITH {: refs:n s:str :}
+   s" a copy over an interface releases it" T-LABEL
+   refs base T=
+   s" a copy over an interface holds the source's text"
+   T-LABEL
+   s s" over" T$=
+   s" its arena leaves the interface no extra reference"
+   T-LABEL
+   a other REFS base T= ;
+
 : RUN ( ^ARENA:arena -- )
    {: a:^ :}
    a DICTIONARY IDICTIONARY COM:CREATE-INSTANCE {: d:COM:unknown :}
@@ -887,7 +1035,12 @@ CAST: >ARRAY ( n -- COM:array )
    a TEST-GRID
    a TEST-NULL-BSTR
    a TEST-R8S
-   a TEST-MISMATCH ;
+   a TEST-MISMATCH
+   a TEST-COPY-TEXT
+   a TEST-COPY-VALUES
+   a TEST-COPY-DISPATCH
+   a TEST-COPY-ARRAY
+   a TEST-COPY-OVER ;
 
 global
 : MAIN ( -- )
