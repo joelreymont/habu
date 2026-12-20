@@ -39,7 +39,9 @@
 \ the first DETACHes, which closes its caches, after which SNAPSHOT, WRITE,
 \ START-GC and DETACH on it are E-STATE, and once configured as a local
 \ store it reads again; a local database configured with empty paths is
-\ E-STORE-FILE for SNAPSHOT, its files failing to open; DETACH with a snapshot open is E-STATE, as
+\ E-STORE-FILE for SNAPSHOT, its files failing to open, and E-PATH for
+\ WRITE before it makes any file, no lock file in the working directory
+\ among them; DETACH with a snapshot open is E-STATE, as
 \ is DETACH while a task holds the local writer turn, as a writer does
 \ before it sends TURN, which closes once that task gives the turn back
 \ (DB's WITH-TURN, which the test exports); a snapshot's open, made while
@@ -848,11 +850,21 @@ CAST: MODEL-CELL ( ^u8 -- ^n )
    s" DETACH with a snapshot open" T-LABEL
    OTHER [: [: [: OTHER DB:DETACH ;] DB:E-STATE TTHROWSQ ;] DB:SNAPSHOT ;]
    DB:WITH-SESSION ;
-\ A local database configured with empty paths: its files fail to open.
+\ A local database configured with empty paths: its files fail to open, and
+\ a WRITE is E-PATH before it makes a file, its lock file among them, which
+\ an empty root names in the working directory. A lock file the WRITE made
+\ is removed once seen, so a failing run leaves none behind.
 : EMPTY-PATHS-CASE ( -- )
    s" a local database with empty paths: SNAPSHOT" T-LABEL
    s" " s" " HOLDER DB:CONFIGURE
-   [: HOLDER [: [: ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;] DB:E-STORE-FILE TTHROWSQ ;
+   [: HOLDER [: [: ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;] DB:E-STORE-FILE TTHROWSQ
+   s" a local database with empty paths: WRITE is E-PATH, making no lock file" T-LABEL
+   s" .native-lock" FS:EXISTS? {: before:bool :}
+   before TFALSE
+   [: HOLDER [: [: ;] DB:WRITE ;] DB:WITH-SESSION ;] DB:E-PATH TTHROWSQ
+   s" .native-lock" FS:EXISTS? {: made:bool :}
+   made before 0= and if s" .native-lock" FS:REMOVE-FILE then
+   made TFALSE ;
 \ The local writer turn of OTHER held by the test's task until TURN-GO is
 \ set, as a writer holds it from taking it to its TURN.
 variable TURN-TAKEN

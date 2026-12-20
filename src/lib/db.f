@@ -2449,9 +2449,13 @@ private
    s"  polls in " LOG:TEXT+ mono-ns start - 1000 / LOG:INT+ s"  us" LOG:TEXT+ LOG:;LINE ;
 \ END LEAN GENERATED REPORT-LOCK-WAIT
 
+\ The paths are checked set, E-PATH as CREATE-STORE's PATHS answers empty
+\ ones, before any file is made: an empty root names the lock file in the
+\ working directory.
 \ BEGIN LEAN GENERATED WITH-STABLE-WRITER
 : LOCKED-WRITER ( R ^session [ R -- S ] -- S )
    {: st:^ body :}
+   st SESSION-DB @ DATABASE-PAGES @ STR:LEN 0= st DB-ROOT STR:LEN 0= or if E-PATH throw then
    st CHECK-RESERVED
    st DB-ROOT s" .native-lock" st SESSION-PATHS @ PATH-CAP 2 * + SUFFIX {: name:str :}
    st SESSION-DB @ DATABASE-PAGES @ name STR:= if E-PATH throw then
