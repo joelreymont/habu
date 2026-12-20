@@ -1803,7 +1803,7 @@ undefine include
    MADE-DEFERS ;
 
 \ A structure's body runs its words, and a definer's statement runs it, as a
-\ top-level call does.
+\ top-level call does: its tokens and ticks resolve as top-level ones.
 : TEST-RUN-TYPE-MARK ( -- )
    s" a definer that evaluates text defers a later missing type" T-LABEL
    BODY$ S\" package LRD-RT\n: LRD-RREG ( -- ) s\q NEWTYPE lrd-rt\q evaluate-closed ;\n"
@@ -1821,7 +1821,30 @@ undefine include
    RC @ 70 T=
    BODY$ RUN
    ERR$ s" E-UNDEFINED" STR:COUNT-SUB 1 T=
-   s" LRD-RNOWORD" ASSERT-NAMED ;
+   s" LRD-RNOWORD" ASSERT-NAMED
+   s" a structure's body defers a word a declared definer's run may make" T-LABEL
+   BODY$ S\" package LRD-RG\n: LRD-RX ( -- ) parse-name EFFECT:EMPTY define-word\n"
+   FS:WRITE-ALL
+   BODY$ S\"    postpone ; ;\ngenerates: LRD-RX ( -- )\nLRD-RX LRD-RFOO\n" FS:APPEND-FILE
+   BODY$ S\" BEGIN-STRUCTURE LRD-RSG LRD-RNOPE CELL +FIELD LRD-RSG.A END-STRUCTURE\n"
+   FS:APPEND-FILE
+   BODY$ S\" ;package\n" FS:APPEND-FILE
+   BODY$ CHECK-ALL-VERIFY-RUN
+   ERR$ s" from `LRD-RNOPE` on" STR:CONTAINS? TTRUE
+   ERR$ s" E-UNDEFINED" STR:COUNT-SUB 0 T=
+   RC @ 0 T=
+   BODY$ RUN
+   s" LRD-RNOPE" ASSERT-NAMED
+   s" a tick of no word in a structure's body is rejected" T-LABEL
+   BODY$ S\" BEGIN-STRUCTURE LRD-RST ' LRD-RNOTICK drop\n" FS:WRITE-ALL
+   BODY$ S\" CELL +FIELD LRD-RST.A END-STRUCTURE\n" FS:APPEND-FILE
+   BODY$ CHECK-ALL-VERIFY-RUN
+   ERR$ s" E-UNDEFINED" STR:COUNT-SUB 1 T=
+   ERR$ s" LRD-RNOTICK" STR:CONTAINS? TTRUE
+   RC @ 70 T=
+   BODY$ RUN
+   ERR$ s" E-UNDEFINED" STR:COUNT-SUB 1 T=
+   s" LRD-RNOTICK" ASSERT-NAMED ;
 
 \ The record of keyword KW named at column COL of the one line SRC.
 : KEYWORD-EXPECT ( str str n -- )

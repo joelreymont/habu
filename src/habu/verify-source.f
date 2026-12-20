@@ -1479,11 +1479,6 @@ private
 
 CTL-RENDERS CTL-CREATES or constant MARK-UNSEEN
 
-\ Without composition or the index a require this scan does not follow may
-\ define a top-level token, so it judges none that binds nowhere.
-: TOP-RESOLVES? ( -- bool )
-   COMPOSE-ON @ INDEX-ON @ or 0<> ;
-
 \ A numeral or `[package]` pushes a value and calls no word.
 : PUSHES-ONLY? ( str -- bool )
    {: s:str :}
@@ -3846,24 +3841,126 @@ private
    dup STRUCTURE-CFIELD? IF drop true EXIT THEN
    STRUCTURE-CELL-FIELD? ;
 
-\ The body runs its words though this scanner reads their tokens, so each run
-\ is judged as at top level: RUN-MARKS places its marks, TOP-VERDICT resolves
-\ it, and a word that renders source is deferred at its token. `char` takes data
-\ and `'` names a word; both consume their next raw token.
+: TOP-CLOSE ( -- )
+   0 TOP-DEFER !  s" " TOP-DEFER-OPENER ! ;
+
+\ No cause: TOP-VERDICT answers 3 both for a name only rendered text may define
+\ and for a word whose effect names a type that may arrive.
+: TOP-DUE ( -- )
+   TOP-DEFER-OPENER @ STR:LEN 0= IF EXIT THEN
+   TOP-DEFER-OPENER @ 0 DEFER-AT
+   s" " TOP-DEFER-OPENER ! ;
+
+\ Reads past the operand body keyword a u reads, as a body does; the keyword
+\ has its record, so the source ending inside the operand adds none.
+: SKIP-OPERAND ( str -- ) {: s:str :}
+   s s" {:" STR:= IF
+      BEGIN NEXT-RAW dup STR:LEN 0= IF drop EXIT THEN s" :}" STR:= UNTIL EXIT
+   THEN
+   s s" [type]" STR:=CI IF
+      0 BEGIN
+         SCAN-I @ TOKEN-FROM TYPE-SPAN-END? IF drop EXIT THEN
+         NEXT-RAW dup STR:LEN 0= IF drop drop EXIT THEN
+         CHECKER-TYPE-SPAN-STEP
+      UNTIL drop EXIT
+   THEN
+   s s" is" STR:=CI IF NEXT-BODY drop EXIT THEN
+   s BODY-PARSER? IF NEXT-RAW drop THEN ;
+
+\ Every answer but a binding reports the token itself, so BOUND-CALL reports a
+\ gap only where no other report is, and a token has one packet at most.
+: TOP-RESOLVE ( str bool bool -- )
+   {: s:str runs:bool renders:bool :}
+   s runs TOP-VERDICT {: v:n :}
+   v -1 = IF
+      runs IF s renders BOUND-CALL THEN
+      EXIT
+   THEN
+   v 2 = IF
+      s ROOT-MOVE? IF s DW-ROOTS TOP-OPAQUE ELSE s TOP-PARSER THEN
+      EXIT
+   THEN
+   \ A stretch holds names rendered text may define; an undefined name defines
+   \ nothing, so the names after it are still resolved and rejected one by one.
+   v 0= IF s STR:DATA NULLABLE:SOME TOP-REJECTED !  runs IF s SKIP-OPERAND THEN  EXIT THEN
+   -1 TOP-DEFER !
+   s TOP-DEFER-OPENER ! ;
+
+\ The checker offers the spellings that bind at the cursor's token before it is
+\ consumed, unless a stretch left to the run holds it.
+: CSR-TOP ( -- )
+   CSR-SUBJ @ 0= IF EXIT THEN
+   CSR-HIT? 0= IF EXIT THEN
+   CSR-STATE @ CSR-PART = IF CSR-AT @ CSR-TOK @ - ELSE 0 THEN {: n:n :}
+   CSR-DONE CSR-STATE !
+   TOP-DEFER @ 0<> IF EXIT THEN
+   SOURCE@ CSR-TOK @ +  n >str  CHECKER-OWNER-ABI:VISIBLE-TOP
+   ['] CSR-VISIT
+   NCOMP-DISPATCH:DECL-VERIFY-EACH-VISIBLE-OFF OWNER-XT VISIBLE-ACTION execute ;
+
+\ A name the load reads as a word without running it here: a tick's operand,
+\ or a structure's field word, whose operand the structure scanner reads.
+: TOP-NAME-USE ( str -- )
+   {: o:str :}
+   COMPOSE-ON @ INDEX-ON @ or 0= IF EXIT THEN
+   \ A mover's token may be executed, so the tick ends the walk as a call would.
+   o ROOT-MOVE? IF o DW-ROOTS TOP-OPAQUE EXIT THEN
+   TOP-DEFER @ 0<> IF EXIT THEN
+   o false false TOP-RESOLVE ;
+
+: TOP-OPERAND ( str -- )
+   {: s:str :}
+   OPERAND {: o:str :}
+   s CHAR-KEYWORD? IF o CHAR-ONE EXIT THEN
+   CSR-TOP
+   o TOP-NAME-USE ;
+
+\ A top-level `;` closes what a call before it may have opened; the load rejects
+\ one that closes nothing, where the scan judges the token.
+: TOP-END ( str -- ) {: s:str :}
+   TOP-DEF @ MATCH def-state
+      closed OF false ENDOF
+      may-open OF true ENDOF
+   ;MATCH  DEF-CLOSED
+   TOP-DEFER @ 0<> or  COMPOSE-ON @ INDEX-ON @ or 0= or IF EXIT THEN
+   s INTERPRETER:STRAY-END-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
+
+\ A word that may define words this scan never reads (it renders source, as
+\ `;FUNCTION` and `evaluate` do, calls `create`, or is deferred) has the
+\ checker mark the statement's wordlist, with or without composition. Only here
+\ does a word that calls `create` mark: a definer arm that takes the statement
+\ records the name it makes. An undeclared renderer is deferred at its token
+\ even when no later name uses it, inside an open stretch too.
+: TOP-TOKEN ( str -- )
+   {: s:str :}
+   s PUSHES-ONLY? IF EXIT THEN
+   s STRING-OPENER? 0= IF TICK-CONTEXT-UNKNOWN THEN
+   s RUN-MARKS {: renders:bool :}
+   renders IF true ELSE s MARK-UNSEEN RENDERS-MARK? THEN {: opens:bool :}
+   \ `;` renders too: what it ends is its opener's.
+   s s" ;" STR:= IF s TOP-END ELSE  opens IF DEF-OPENED THEN THEN
+   \ Index safety still needs every call after a rejected declaration: an open
+   \ diagnostic stretch must not hide a call that can change earlier bindings.
+   COMPOSE-ON @ 0= TOP-DEFER @ 0<> or INDEX-ON @ 0= and IF
+      \ A composition inside an open stretch still follows the requires after it.
+      COMPOSE-ON @ IF s ROOT-MOVE? IF s DW-ROOTS TOP-OPAQUE EXIT THEN THEN
+      renders IF s RENDER-GAP THEN
+      EXIT
+   THEN
+   s true renders TOP-RESOLVE ;
+
+\ The body runs its words though this scanner reads their tokens, so each is
+\ judged as the same top-level token: a stretch the last one opened is due
+\ first, as at top level. A top-level keyword names no word: the scanner takes
+\ the section words and scope openers itself, as it reads a field word's name.
 : STRUCTURE-USE ( str -- )
-   dup TOP-PARSER? IF
-      dup CHAR-KEYWORD? IF drop OPERAND CHAR-ONE EXIT THEN
-      drop OPERAND
-      dup TOP-BINDING drop drop 0= IF drop EXIT THEN
-      false TOP-VERDICT drop EXIT
-   THEN
-   dup PUSHES-ONLY? IF drop EXIT THEN
-   dup RUN-MARKS IF dup RENDER-GAP THEN
-   dup TOP-BINDING drop drop 0= IF
-      dup TOP-KEYWORD?  TOP-RESOLVES? 0=  or IF drop EXIT THEN
-   THEN
-   dup dup STRUCTURE-SYNTAX? 0= TOP-VERDICT 2 =
-   IF TOP-PARSER ELSE drop THEN ;
+   {: s:str :}
+   TOP-DUE
+   s TOP-PARSER? IF s TOP-OPERAND EXIT THEN
+   s TOP-KEYWORD? IF EXIT THEN
+   s STRUCTURE-SYNTAX? 0= IF s TOP-TOKEN EXIT THEN
+   s RUN-MARKS IF s RENDER-GAP THEN
+   s TOP-NAME-USE ;
 
 \ The group open in this source is rejected when the token o ou opens another
 \ declaration or, with ou 0, when the source ends.
@@ -4460,108 +4557,6 @@ ENUM definer-arm DERIVE eq
       TICK-BODY-STEP
       APPEND-BODY-TOKEN
    AGAIN ;
-
-: TOP-CLOSE ( -- )
-   0 TOP-DEFER !  s" " TOP-DEFER-OPENER ! ;
-
-\ No cause: TOP-VERDICT answers 3 both for a name only rendered text may define
-\ and for a word whose effect names a type that may arrive.
-: TOP-DUE ( -- )
-   TOP-DEFER-OPENER @ STR:LEN 0= IF EXIT THEN
-   TOP-DEFER-OPENER @ 0 DEFER-AT
-   s" " TOP-DEFER-OPENER ! ;
-
-\ Reads past the operand body keyword a u reads, as a body does; the keyword
-\ has its record, so the source ending inside the operand adds none.
-: SKIP-OPERAND ( str -- ) {: s:str :}
-   s s" {:" STR:= IF
-      BEGIN NEXT-RAW dup STR:LEN 0= IF drop EXIT THEN s" :}" STR:= UNTIL EXIT
-   THEN
-   s s" [type]" STR:=CI IF
-      0 BEGIN
-         SCAN-I @ TOKEN-FROM TYPE-SPAN-END? IF drop EXIT THEN
-         NEXT-RAW dup STR:LEN 0= IF drop drop EXIT THEN
-         CHECKER-TYPE-SPAN-STEP
-      UNTIL drop EXIT
-   THEN
-   s s" is" STR:=CI IF NEXT-BODY drop EXIT THEN
-   s BODY-PARSER? IF NEXT-RAW drop THEN ;
-
-\ Every answer but a binding reports the token itself, so BOUND-CALL reports a
-\ gap only where no other report is, and a token has one packet at most.
-: TOP-RESOLVE ( str bool bool -- )
-   {: s:str runs:bool renders:bool :}
-   s runs TOP-VERDICT {: v:n :}
-   v -1 = IF
-      runs IF s renders BOUND-CALL THEN
-      EXIT
-   THEN
-   v 2 = IF
-      s ROOT-MOVE? IF s DW-ROOTS TOP-OPAQUE ELSE s TOP-PARSER THEN
-      EXIT
-   THEN
-   \ A stretch holds names rendered text may define; an undefined name defines
-   \ nothing, so the names after it are still resolved and rejected one by one.
-   v 0= IF s STR:DATA NULLABLE:SOME TOP-REJECTED !  runs IF s SKIP-OPERAND THEN  EXIT THEN
-   -1 TOP-DEFER !
-   s TOP-DEFER-OPENER ! ;
-
-\ The checker offers the spellings that bind at the cursor's token before it is
-\ consumed, unless a stretch left to the run holds it.
-: CSR-TOP ( -- )
-   CSR-SUBJ @ 0= IF EXIT THEN
-   CSR-HIT? 0= IF EXIT THEN
-   CSR-STATE @ CSR-PART = IF CSR-AT @ CSR-TOK @ - ELSE 0 THEN {: n:n :}
-   CSR-DONE CSR-STATE !
-   TOP-DEFER @ 0<> IF EXIT THEN
-   SOURCE@ CSR-TOK @ +  n >str  CHECKER-OWNER-ABI:VISIBLE-TOP
-   ['] CSR-VISIT
-   NCOMP-DISPATCH:DECL-VERIFY-EACH-VISIBLE-OFF OWNER-XT VISIBLE-ACTION execute ;
-
-: TOP-OPERAND ( str -- )
-   {: s:str :}
-   OPERAND {: o:str :}
-   s CHAR-KEYWORD? IF o CHAR-ONE EXIT THEN
-   CSR-TOP
-   COMPOSE-ON @ INDEX-ON @ or 0= IF EXIT THEN
-   \ A mover's token may be executed, so the tick ends the walk as a call would.
-   o ROOT-MOVE? IF o DW-ROOTS TOP-OPAQUE EXIT THEN
-   TOP-DEFER @ 0<> IF EXIT THEN
-   o false false TOP-RESOLVE ;
-
-\ A top-level `;` closes what a call before it may have opened; the load rejects
-\ one that closes nothing, where the scan judges the token.
-: TOP-END ( str -- ) {: s:str :}
-   TOP-DEF @ MATCH def-state
-      closed OF false ENDOF
-      may-open OF true ENDOF
-   ;MATCH  DEF-CLOSED
-   TOP-DEFER @ 0<> or  COMPOSE-ON @ INDEX-ON @ or 0= or IF EXIT THEN
-   s INTERPRETER:STRAY-END-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
-
-\ A word that may define words this scan never reads (it renders source, as
-\ `;FUNCTION` and `evaluate` do, calls `create`, or is deferred) has the
-\ checker mark the statement's wordlist, with or without composition. Only here
-\ does a word that calls `create` mark: a definer arm that takes the statement
-\ records the name it makes. An undeclared renderer is deferred at its token
-\ even when no later name uses it, inside an open stretch too.
-: TOP-TOKEN ( str -- )
-   {: s:str :}
-   s PUSHES-ONLY? IF EXIT THEN
-   s STRING-OPENER? 0= IF TICK-CONTEXT-UNKNOWN THEN
-   s RUN-MARKS {: renders:bool :}
-   renders IF true ELSE s MARK-UNSEEN RENDERS-MARK? THEN {: opens:bool :}
-   \ `;` renders too: what it ends is its opener's.
-   s s" ;" STR:= IF s TOP-END ELSE  opens IF DEF-OPENED THEN THEN
-   \ Index safety still needs every call after a rejected declaration: an open
-   \ diagnostic stretch must not hide a call that can change earlier bindings.
-   COMPOSE-ON @ 0= TOP-DEFER @ 0<> or INDEX-ON @ 0= and IF
-      \ A composition inside an open stretch still follows the requires after it.
-      COMPOSE-ON @ IF s ROOT-MOVE? IF s DW-ROOTS TOP-OPAQUE EXIT THEN THEN
-      renders IF s RENDER-GAP THEN
-      EXIT
-   THEN
-   s true renders TOP-RESOLVE ;
 
 \ The name a learned or created arm read is the first operand its `parses:`
 \ declaration counts; the rest are the run's.
