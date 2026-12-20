@@ -39,17 +39,16 @@ public
 -10326 s" a body range starts before the body or ends past it; give an offset and length within the body" ERROR:CODE E-RANGE
 -10327 s" the store's own file work failed or met one of the store's limits, its stated reason saying which and why: the store or its host failed, not what the caller gave" ERROR:FAULT E-STORE-FILE
 \ Whether a throw is the store's rather than the work's that met it: the
-\ store's own codes, E-STORE-FILE among them, and E-FS-IO, E-FS-SYNC,
-\ E-FS-OPEN, E-FS-STAT and E-FS-CAPACITY, which DB throws for none of its own
-\ files (FILE-CALL) but which count here until no caller tests for them.
-\ Work that meets one stops, and the next run takes it from the last commit
-\ (docs/design.md, "Documents and durable jobs"); a write that may have
-\ reached the disk has already ended the process (FAULT).
+\ store's own codes only, E-STORE-FILE among them, which DB throws for every
+\ failure of its own files (FILE-CALL). A file code (E-FS-IO, E-FS-OPEN and
+\ the like) is never the store's: the caller's own file work met it, and it
+\ is that work's failure. Work that meets a store fault stops, and the next
+\ run takes it from the last commit (docs/design.md, "Documents and durable
+\ jobs"); a write that may have reached the disk has already ended the
+\ process (FAULT).
 : FAULT? ( n -- bool ) {: code:n :}
    code E-STATE = code E-CORRUPT = or code E-PATH = or code E-BUSY = or
-   code E-READ-ONLY = or code E-BULK = or code E-FS-IO = or code E-FS-SYNC = or
-   code E-FS-OPEN = or code E-FS-STAT = or code E-FS-CAPACITY = or
-   code E-STORE-FILE = or ;
+   code E-READ-ONLY = or code E-BULK = or code E-STORE-FILE = or ;
 \ Run first after a CATCH around one of the store's own FS or FD calls, on the
 \ code it caught: 0 does nothing; a file code (E-FS-IO, E-FS-SYNC, E-FS-OPEN,
 \ E-FS-STAT, E-FS-CAPACITY, E-FS-LIST-OPEN, E-FS-LIST-READ or E-FS-LIST-ENTRY)

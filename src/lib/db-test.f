@@ -6,7 +6,8 @@
 \ A grant racing a halt is the scheduler's to make: TLC alone checks it.
 \ FILE-FAULT turns each file code into E-STORE-FILE stating the code's text,
 \ then its reason; a store file DB cannot open leaves DB as E-STORE-FILE
-\ stating why, and a body's own file code passes DB unchanged.
+\ stating why, and a body's own file code passes DB unchanged. FAULT?
+\ counts E-STORE-FILE and no file code.
 \ COMMITS counts the commits that change the root, a compacted copy keeps
 \ it, and CHANGED? answers whether COMMIT will publish.
 \ Run: bin/hb --load src/lib/db-test.f
@@ -261,6 +262,15 @@ HB-TARGET-LINUX? 0= [if]
    [: s" the work's own rejection" DB:E-RANGE FAULTED ;] DB:E-RANGE TTHROWS
    DB:E-RANGE REASON:TEXT$ s" the work's own rejection" T$= ;
 
+: FAULT-CASES ( -- )
+   s" FAULT? counts E-STORE-FILE and none of the file codes the work meets" T-LABEL
+   DB:E-STORE-FILE DB:FAULT? TTRUE
+   E-FS-IO DB:FAULT? TFALSE
+   E-FS-SYNC DB:FAULT? TFALSE
+   E-FS-OPEN DB:FAULT? TFALSE
+   E-FS-STAT DB:FAULT? TFALSE
+   E-FS-CAPACITY DB:FAULT? TFALSE ;
+
 \ A store and its compacted copy in a fresh private directory.
 create GEN-HANDLE DB:HANDLE-BYTES allot
 create GEN-DIR PATH-CAP allot
@@ -322,6 +332,7 @@ variable GEN-START   \ COMMITS of the new store
 : RUN ( -- )
    T-RESET
    FILE-FAULT-CASES
+   FAULT-CASES
    COMMITS-CASES
    s" src/lib/db.f" s" COMMIT-PUBLICATION" s" DbCommit" TEST-FSM:TABLE-IS-MODEL
    TURN-CASES
