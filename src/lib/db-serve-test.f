@@ -6,11 +6,23 @@
 \ protocol and one of another page version each refused with the server's
 \ numbers; a bad name refused; PIN answered with the root file's record and
 \ FETCH with the pages file's bytes; UNPIN, after which a FETCH of its token
-\ is a violation, as are a FETCH past its pin's end and TURN, each ending
-\ the session, which the client reads as the end of stream; a connection
+\ is a violation, as is a FETCH past its pin's end, each ending the
+\ session, which the client reads as the end of stream; a connection
 \ dropped while pinned gives back its pair's descriptor, its maps and the
-\ store's lock as its session ends. Descriptors and maps are counted on
-\ Linux only.
+\ store's lock as its session ends. The writer: TURN granted with the root
+\ file's record, PAGES then COMMIT committed at the next generation, a
+\ second TURN after END granted at once with the new root, which a new
+\ attach pins and fetches; END after PAGES with no COMMIT leaves the last
+\ commit, the pages file cut back to its end; END while the TURN waits
+\ behind the collector (which waits for the writer lock the test holds)
+\ cancels it, the session serving on; a COMMIT with a bad checksum, of a
+\ wrong generation or of a root below the last page, and PAGES with a page
+\ failing SEALED, each end the session and leave the store's record as it
+\ was; a connection dropped while holding, and a throw in the writer's
+\ body during PAGES (a page failing SEALED in the second chunk), each give
+\ back the store's lock, every pin's descriptor and map, and the turn: a
+\ new attach is granted a TURN. Descriptors and maps are counted on Linux
+\ only.
 \ Run: bin/hb --load src/lib/db-serve-test.f
 require src/core/exit-status.f
 require src/lib/test/assert.f
@@ -40,6 +52,19 @@ $7F000001 constant LOOPBACK
 7 constant FETCH-KIND
 8 constant FETCHED-KIND
 9 constant TURN-KIND
+10 constant GRANTED-KIND
+11 constant PAGES-KIND
+12 constant COMMIT-KIND
+13 constant COMMITTED-KIND
+14 constant END-KIND
+$5A42505041474531 constant PAGE-MAGIC
+$5A4250524F4F5431 constant ROOT-MAGIC
+\ The one entry of each leaf page the writer cases send.
+5 constant LEAF-KEY
+55 constant LEAF-VALUE
+\ The most pages one PAGES of these cases sends: past one chunk of the
+\ server's (64 pages).
+65 constant MOST-PAGES
 1 constant ATTACH-OP
 2 constant CREATE-OP
 1 constant MISMATCH-REASON
@@ -75,8 +100,17 @@ create EARLY 16 allot
 create MAPS 262144 allot
 create BODY-BYTES 4096 allot
 create RAW DB:HANDLE-BYTES allot
+create PAGES-OUT MOST-PAGES PAGE-BYTES * 16 + allot
+create SAVED ROOT-BYTES allot
+variable REC-TREE     \ the last PINNED's or GRANTED's record: tree id,
+variable REC-GEN      \ generation and root page, its end
+variable REC-END
+variable LOCKED       \ the test's own writer holds the writer lock
+variable UNLOCK       \ and gives it back once this is set
+TYPED-VARIABLE STORE DB:database
 1048576 TASK:TASK FIRST-TASK
 1048576 TASK:TASK SECOND-TASK
+1048576 TASK:TASK LOCK-TASK
 
 : DIR$ ( -- str ) DIR DIR-U @ >str ;
 : PAGES$ ( -- str ) PAGES-AT PAGES-U @ >str ;
@@ -192,6 +226,51 @@ create RAW DB:HANDLE-BYTES allot
 : RECORD$ ( -- str ) IN 5 + 16 + ROOT-BYTES >str ;
 : END@ ( -- n ) IN 5 + 16 + 32 + LE:U64@ ;
 
+\ The record the last PINNED or GRANTED holds: its tree, generation and
+\ end kept, its bytes in SAVED.
+: KEEP ( -- )
+   RECORD$ {: r:str :} r STR:DATA SAVED ROOT-BYTES BYTE-COPY
+   r STR:DATA 16 + LE:U64@ REC-TREE !  r STR:DATA 24 + LE:U64@ REC-GEN !
+   END@ REC-END ! ;
+: SAVED$ ( -- str ) SAVED ROOT-BYTES >str ;
+\ TURN for id granted: its token, its record kept.
+: GRANTED ( n -- n ) {: id:n :}
+   TURN-KIND id REQUEST ANSWER 16 ROOT-BYTES + T= GRANTED-KIND T=
+   0 BODY@ id T= KEEP 8 BODY@ ;
+\ The store's checksum, FNV-1a, of n bytes at p.
+: FNV ( ^u8 n -- n ) {: p:^u8 len:n :}
+   $CBF29CE484222325 len 0 ?do p i + c@ xor $100000001B3 * loop ;
+\ A sealed leaf of the kept tree at p for page id, its one entry the
+\ leaf's key and value.
+: LEAF ( n ^u8 -- ) {: id:n p:^u8 :}
+   PAGE-BYTES 0 ?do 0 p i + c! loop
+   PAGE-MAGIC p LE:U64! PAGE-VERSION p 8 + LE:U64! REC-TREE @ p 16 + LE:U64!
+   id p 24 + LE:U64! 1 p 32 + LE:U64!
+   LEAF-KEY p 40 + LE:U64! LEAF-VALUE p 48 + LE:U64!
+   p PAGE-BYTES 8 - FNV p PAGE-BYTES 8 - + LE:U64! ;
+\ PAGES of count leaves from page id first; page bad, unless 0, has a byte
+\ changed after it was sealed.
+: PAGES ( n n n -- ) {: first:n count:n bad:n :}
+   PAGES-KIND >U8 PAGES-OUT c!  count PAGE-BYTES * 8 + PAGES-OUT 1 + LE:U32!
+   first PAGES-OUT 5 + LE:U64!
+   count 0 ?do first i + PAGES-OUT 13 + i PAGE-BYTES * + LEAF loop
+   bad 0<> if
+      PAGES-OUT 13 + bad first - PAGE-BYTES * + 100 + {: q:^u8 :} q c@ 1 xor >U8 q c!
+   then
+   CONN PAGES-OUT 13 count PAGE-BYTES * + >str TCP4:WRITE OK? ;
+\ COMMIT for id of a record of the kept tree at generation gen and root
+\ page root, its checksum broken when bad.
+: COMMIT-FRAME ( n n n bool -- ) {: id:n gen:n root:n bad:bool :}
+   COMMIT-KIND 56 HEAD! id 0 FIELD!
+   ROOT-MAGIC 8 FIELD! PAGE-VERSION 16 FIELD! REC-TREE @ 24 FIELD!
+   gen 32 FIELD! root 40 FIELD!
+   OUT 13 + 40 FNV bad if 1 xor then 48 FIELD!
+   61 SEND ;
+\ COMMITTED for id: its generation.
+: COMMITTED ( n -- n ) {: id:n :}
+   ANSWER 16 T= COMMITTED-KIND T= 0 BODY@ id T= 8 BODY@ ;
+: END-FRAME ( -- ) END-KIND 0 HEAD! 5 SEND ;
+
 \ Bodies across more pages than FETCHED streams at once, and plain keys.
 : SEED ( -- )
    [: 14 1 do i 41 BODY-BYTES 4096 >str DB:PUT-BODY loop
@@ -260,10 +339,92 @@ create RAW DB:HANDLE-BYTES allot
    FIRST-TASK ATTACH WELCOMED
    2 PINNED {: token:n :} END@ {: end:n :}
    3 token 1 end 1+ FETCH ENDED HANG-UP FIRST-TASK JOINED ;
-: TURN-CASE ( -- )
-   s" TURN" T-LABEL
+: COMMIT-CASE ( -- )
+   s" TURN, PAGES and COMMIT committed; a second TURN after END" T-LABEL
    FIRST-TASK ATTACH WELCOMED
-   TURN-KIND 4 REQUEST ENDED HANG-UP FIRST-TASK JOINED ;
+   11 GRANTED drop
+   ROOT$ ROOT-FILE 64 FS:READ-ALL ROOT-BYTES T=  SAVED$ ROOT-FILE ROOT-BYTES >str T$=
+   REC-END @ 1+ {: root:n :}  REC-GEN @ {: gen:n :}
+   root 1 0 PAGES  12 gen 1+ root false COMMIT-FRAME
+   12 COMMITTED gen 1+ T=
+   END-FRAME
+   13 GRANTED drop REC-GEN @ gen 1+ T= REC-END @ root T=
+   END-FRAME HANG-UP FIRST-TASK JOINED
+   s" a new attach reads the committed root" T-LABEL
+   FIRST-TASK ATTACH WELCOMED
+   14 PINNED {: token:n :} KEEP REC-GEN @ gen 1+ T= REC-END @ root T=
+   15 token root 1 FETCH ANSWER PAGE-BYTES 8 + T= FETCHED-KIND T=
+   IN 13 + 40 + LE:U64@ LEAF-KEY T= IN 13 + 48 + LE:U64@ LEAF-VALUE T=
+   HANG-UP FIRST-TASK JOINED ;
+\ END after PAGES with no COMMIT: the last commit's record pinned, and the
+\ pages file cut back to its end.
+: ABORT-CASE ( -- )
+   s" END without COMMIT leaves the last commit" T-LABEL
+   FIRST-TASK ATTACH WELCOMED
+   21 GRANTED drop REC-END @ {: end:n :}
+   end 1+ 3 0 PAGES END-FRAME
+   22 PINNED drop RECORD$ SAVED$ T$=
+   PAGES$ FILE FILE-CAP FS:READ-ALL end PAGE-BYTES * T=
+   HANG-UP FIRST-TASK JOINED ;
+\ The test's own writer, on the store's files: it holds the writer lock
+\ until UNLOCK is set.
+: LOCK-HOLD ( -- )
+   1 LOCKED ! begin UNLOCK @ 0= while 10 >MS TASK:SLEEP repeat ;
+: LOCK-HOLDER ( -- )
+   STORE [: [: LOCK-HOLD ;] DB:WRITE ;] DB:WITH-SESSION 0 TASK:RETURN ;
+\ The writer lock held, the session's collector, which takes the turn and
+\ then the lock on its first pass, and the TURN wait; END cancels the TURN,
+\ a PIN is answered, and once the lock is free a TURN is granted.
+: WAIT-CASE ( -- )
+   s" END while the TURN waits behind the collector" T-LABEL
+   PAGES$ ROOT$ STORE DB:CONFIGURE
+   0 LOCKED ! 0 UNLOCK ! ['] LOCK-HOLDER LOCK-TASK TASK:ACTIVATE
+   begin LOCKED @ 0= while 10 >MS TASK:SLEEP repeat
+   FIRST-TASK ATTACH WELCOMED
+   TURN-KIND 31 REQUEST END-FRAME
+   32 PINNED drop
+   1 UNLOCK ! LOCK-TASK JOINED
+   33 GRANTED drop END-FRAME HANG-UP FIRST-TASK JOINED ;
+\ A session granted a TURN, its record kept.
+: OPENED ( -- ) FIRST-TASK ATTACH WELCOMED 41 GRANTED drop ;
+\ The session ended by the server; a new attach then pins the record the
+\ ended one was granted.
+: UNCHANGED ( -- )
+   ENDED HANG-UP FIRST-TASK JOINED
+   FIRST-TASK ATTACH WELCOMED 49 PINNED drop RECORD$ SAVED$ T$=
+   HANG-UP FIRST-TASK JOINED ;
+: CHECK-CASES ( -- )
+   s" COMMIT with a bad checksum" T-LABEL
+   OPENED REC-END @ 1+ 1 0 PAGES 42 REC-GEN @ 1+ REC-END @ 1+ true COMMIT-FRAME
+   UNCHANGED
+   s" COMMIT of a wrong generation" T-LABEL
+   OPENED REC-END @ 1+ 1 0 PAGES 42 REC-GEN @ 2 + REC-END @ 1+ false COMMIT-FRAME
+   UNCHANGED
+   s" COMMIT of a root below the last page" T-LABEL
+   OPENED REC-END @ 1+ 2 0 PAGES 42 REC-GEN @ 1+ REC-END @ 1+ false COMMIT-FRAME
+   UNCHANGED
+   s" PAGES with a page failing SEALED" T-LABEL
+   OPENED REC-END @ 1+ 1 REC-END @ 1+ PAGES
+   UNCHANGED ;
+\ The session's end left no descriptor or map of the pages file, and a new
+\ attach is granted a TURN at the record the ended one was granted.
+: RELEASED ( -- )
+   HB-TARGET-LINUX? if HELD-FDS 0 T= MAPPINGS 0 T= then
+   FIRST-TASK ATTACH WELCOMED 71 PINNED drop RECORD$ SAVED$ T$=
+   72 GRANTED drop END-FRAME HANG-UP FIRST-TASK JOINED ;
+: HOLD-DROP-CASE ( -- )
+   s" a connection dropped while holding gives back the turn, lock and pins" T-LABEL
+   FIRST-TASK ATTACH WELCOMED
+   51 PINNED drop 52 GRANTED drop
+   REC-END @ 1+ 1 0 PAGES
+   HB-TARGET-LINUX? if HELD-FDS 0 > TTRUE then
+   HANG-UP FIRST-TASK JOINED RELEASED ;
+: PAGES-THROW-CASE ( -- )
+   s" a throw in the writer during PAGES gives back the turn, lock and pins" T-LABEL
+   FIRST-TASK ATTACH WELCOMED
+   61 PINNED drop 62 GRANTED drop
+   REC-END @ 1+ MOST-PAGES REC-END @ MOST-PAGES + PAGES
+   ENDED HANG-UP FIRST-TASK JOINED RELEASED ;
 : REFUSED-CASE ( n n u8 str n -- ) {: protocol:n version:n op:u8 name:str reason:n :}
    FIRST-TASK protocol version op name OPEN
    reason REFUSED ENDED HANG-UP FIRST-TASK JOINED ;
@@ -279,7 +440,9 @@ create RAW DB:HANDLE-BYTES allot
    LISTEN CREATE-CASE
    FIRST-TASK ATTACH WELCOMED
    FETCH-CASE BUSY-CASE UNPIN-CASE
-   DROP-CASE PAST-END-CASE TURN-CASE REFUSALS
+   DROP-CASE PAST-END-CASE
+   COMMIT-CASE ABORT-CASE WAIT-CASE CHECK-CASES HOLD-DROP-CASE PAGES-THROW-CASE
+   REFUSALS
    LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER OK? ;
 : RUN ( -- )
    T-RESET SETUP

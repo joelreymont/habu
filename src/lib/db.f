@@ -2511,6 +2511,12 @@ public
 \   PIN     id: PINNED, id, token, root record (ROOT-BYTES)
 \   UNPIN   id of the PIN; no answer
 \   FETCH   id, token, first page, count: FETCHED, id, then the pages
+\   TURN    id: GRANTED, id, token, root record, once the session's writer
+\           task holds the store's writer turn; the token is pinned for id
+\           until END
+\   PAGES   first page, then whole pages: no answer
+\   COMMIT  id, root record: COMMITTED, id, generation
+\   END     (empty): no answer
 \ PROTOCOL changes with any change to the frames, the root record or the
 \ page layout; a HELLO with any other number, or another VERSION, is refused.
 private
@@ -2523,6 +2529,12 @@ private
 6 constant UNPIN-KIND
 7 constant FETCH-KIND
 8 constant FETCHED-KIND
+9 constant TURN-KIND
+10 constant GRANTED-KIND
+11 constant PAGES-KIND
+12 constant COMMIT-KIND
+13 constant COMMITTED-KIND
+14 constant END-KIND
 1 constant ATTACH-OP
 2 constant CREATE-OP
 1 constant MISMATCH-REASON
@@ -2541,6 +2553,11 @@ CHUNK-PAGES PAGE-BYTES * 32 + constant CLIENT-BUF-BYTES
 \ The session's names: the store's name, then its directory, pages and root.
 256 constant NAME-CAP
 NAME-CAP PATH-CAP 3 * + constant PATHS-BYTES
+\ The writer task's frames, the largest GRANTED's head, id, token and root
+\ record (HEAD-BYTES 16 + ROOT-BYTES +), and the COMMIT it takes, its id and
+\ root record (8 ROOT-BYTES +).
+69 constant WRITER-BUF-BYTES
+56 constant COMMIT-BYTES
 
 \ A pin: its request id and the token of the pair it holds.
 STRUCTURE lease DERIVE addr
@@ -2563,9 +2580,12 @@ STRUCTURE pair DERIVE addr
 \   greeting --HELLO refused (mismatch, missing, exists, busy, name);
 \     REFUSED sent--> ending
 \   serving --PIN, UNPIN or FETCH within its checks; answered--> serving
+\   serving --TURN, PAGES, COMMIT or END the writer machine below takes;
+\     handed to the writer task--> serving
 \   greeting, serving --the client's end of stream--> ending
 \   greeting, serving --another frame or a failed check (a protocol
-\     violation), a failed read or write, any other throw, a halt--> ending
+\     violation), a failed read or write, any other throw, a halt, a throw
+\     in the writer task--> ending
 \ ending is SETTLE, DB:SERVE's finally.
 0 constant GREETING
 1 constant SERVING
@@ -2573,6 +2593,50 @@ STRUCTURE pair DERIVE addr
 \ How a session that threw nothing ended.
 1 constant BY-STREAM       \ the client's end of stream
 2 constant BY-ANSWER       \ REFUSED, or WELCOME to a create, sent
+
+\ The writer machine, one per session: its state in the session's wstate,
+\ which the connection moves only from idle and holding, by atomic-cas,
+\ and the writer task from the others. The task runs
+\ `session [: ... ;] DB:WRITE` per TURN, so the turn is the store's writer
+\ turn (WITH-TURN), shared with the collector.
+\   none --TURN: the task started for its id--> waiting
+\   idle --TURN handed to the task for its id--> waiting
+\   waiting --DB:WRITE's turn, writer lock and open of the selected pair;
+\     the pair pinned for the TURN's id; holding stored, then GRANTED
+\     sent--> holding
+\   waiting --END: the task halted, joined and freed--> none
+\   holding --PAGES: each chunk handed to the task, the connection waiting
+\     until the state is no longer paging--> paging
+\   paging --TX-BEGIN when TX = 0; each page passing SEALED at the id after
+\     WORK-END; the chunk written with pwrite, WORK-END advanced--> holding
+\   holding --COMMIT handed to the task; no wait--> committing
+\   committing --the record's checks passed (COMMIT-CHECKS); WORK-ROOT and
+\     ROOT-VERSION set; COMMIT run; the pin's end raised; holding stored,
+\     then COMMITTED sent--> holding
+\   holding --END handed to the task, the connection waiting until the
+\     state is no longer ending--> ending
+\   ending --TX-ABORT when TX = 1; the pin removed; DB:WRITE runs
+\     GC-SIGNAL, closes the pair, gives back the lock and the turn--> idle
+\   waiting, holding, paging, committing, ending --a throw in the task--> gone
+\   gone --END: joined and freed--> none
+\ A throw in the task ends the session (WRITER-FAIL): one in its body
+\ shuts the socket down before it leaves WITH-TURN; one in DB:WRITE's steps
+\ before the body gives the turn back first, then shuts the socket down, and
+\ an END that finds the task so ending is served as at a waiting one. Every
+\ wait of the connection on the task, END's and a PAGES chunk's, ends at
+\ gone, and the connection then ends the session (THREW). The task removes
+\ its pin in a finally, whether it ends by END, a throw or a halt. Its take
+\ of the turn and its sends serve no halt; its waits (AWAIT, AWAIT-LOCK,
+\ its wait for the next request) do. The session's finally halts and joins
+\ it before it closes the pins, the lock and the database.
+0 constant W-NONE
+1 constant W-IDLE
+2 constant W-WAITING
+3 constant W-HOLDING
+4 constant W-PAGING
+5 constant W-COMMITTING
+6 constant W-ENDING
+7 constant W-GONE
 
 STRUCTURE client DERIVE addr
    FIELD conn TCP4:connection
@@ -2600,7 +2664,20 @@ STRUCTURE client DERIVE addr
    FIELD pins n            \ PINs, FETCHes and pages fetched
    FIELD fetches n
    FIELD fetched n
+   FIELD commits n         \ COMMITs published and pages received
+   FIELD received n
+   FIELD conn-task ^n      \ the connection's task, which the writer wakes
+   FIELD writer ^n         \ the writer task, NULL-PTR in none
+   FIELD wstate n          \ the writer machine's state
+   FIELD wcode n           \ the throw that ended the writer task, 0 for none
+   FIELD wid n             \ the TURN's id
+   FIELD wfirst n          \ the PAGES chunk handed over: its first page id
+   FIELD wcount n          \ and its pages, at the buffer's start
    BUFFER gate TASK:FACILITY-BYTES
+   \ Taken across every read and change of pairs, which both tasks make.
+   BUFFER pin-gate TASK:FACILITY-BYTES
+   BUFFER wbuf WRITER-BUF-BYTES
+   BUFFER wrec COMMIT-BYTES      \ the COMMIT handed over: id, root record
 ;STRUCTURE
 
 : NAME$ ( ^client -- str ) dup CLIENT-PATHS @ swap CLIENT-NAME-LEN @ >str ;
@@ -2633,9 +2710,11 @@ STRUCTURE client DERIVE addr
       failed OF s" the connection's write failed" LOST ENDOF
    ;MATCH ;
 : HEAD! ( u8 n ^u8 -- ) {: kind:u8 len:n p:^u8 :} kind p c! len p 1 + LE:U32! ;
+\ The frame of n body bytes at p sent.
+: SEND-FROM ( ^u8 n ^client -- ) {: p:^u8 len:n c:^ :}
+   c [: p len HEAD-BYTES + >str c TRANSMIT ;] SENDING ;
 \ The frame of n body bytes at the buffer's start sent.
-: SEND ( n ^client -- ) {: len:n c:^ :}
-   c [: c CLIENT-BUF @ len HEAD-BYTES + >str c TRANSMIT ;] SENDING ;
+: SEND ( n ^client -- ) {: len:n c:^ :} c CLIENT-BUF @ len c SEND-FROM ;
 
 \ Fills n bytes at p from the early bytes, then the connection: true once
 \ filled; false at the end of stream, which ends the session.
@@ -2683,6 +2762,7 @@ STRUCTURE client DERIVE addr
    c CLIENT-PROTOCOL @ c CLIENT-VERSION @ NUMBERS+
    s" , server " LOG:TEXT+ PROTOCOL VERSION NUMBERS+ LOG:;LINE ;
 : WHY$ ( n ^client -- str ) {: code:n c:^ :}
+   c CLIENT-WCODE @ 0<> if s" a throw in the writer task" exit then
    code 0<> if s" a throw" exit then
    c CLIENT-ENDED @ BY-STREAM = if s" the client's end of stream" exit then
    c CLIENT-REFUSED @ 0<> if s" REFUSED" exit then
@@ -2696,6 +2776,8 @@ STRUCTURE client DERIVE addr
    mono-ns c CLIENT-START @ - 1000000 / LOG:INT+ s"  ms, pins " LOG:TEXT+
    c CLIENT-PINS @ LOG:INT+ s" , fetches " LOG:TEXT+ c CLIENT-FETCHES @ LOG:INT+
    s" , pages fetched " LOG:TEXT+ c CLIENT-FETCHED @ LOG:INT+
+   s" , commits " LOG:TEXT+ c CLIENT-COMMITS @ LOG:INT+
+   s" , pages received " LOG:TEXT+ c CLIENT-RECEIVED @ LOG:INT+
    s" , ended by " LOG:TEXT+ code c WHY$ LOG:TEXT+
    code 0<> if s" : " LOG:TEXT+ code LOG:CODE+ then
    gc 0<> if s" ; collector: " LOG:TEXT+ gc LOG:CODE+ then
@@ -2811,9 +2893,16 @@ STRUCTURE client DERIVE addr
 : CUT-PAIR ( n ^client -- ) {: i:n c:^ :}
    c CLIENT-PAIRS @ {: v:^VEC:vector<pair> :}
    v v VEC:COUNT 1- VEC:AT @ v i VEC:AT !  v v VEC:COUNT 1- VEC:RESIZE-N ;
-\ In the handle the pair at token is open in: its record, made with a
-\ descriptor of the session's own on its first lease, takes one more lease
-\ and the handle's end where that is larger.
+: PIN-GATE ( ^client -- ^n ) CLIENT-PIN-GATE span> drop CELL-VIEW ;
+\ Runs body holding the session's pin gate, which the connection and the
+\ writer task take across every read and change of its pairs; a halt waits
+\ for its release.
+: PINNING ( R ^client [ R -- S ] -- S ) {: c:^ body :}
+   TASK:DEFER-ENTER c PIN-GATE TASK:GET
+   body [: c PIN-GATE TASK:RELEASE TASK:DEFER-LEAVE ;] finally ;
+\ Under the pin gate, in the handle the pair at token is open in: its
+\ record, made with a descriptor of the session's own on its first lease,
+\ takes one more lease and the handle's end where that is larger.
 : HOLD-PAIR ( n ^client -- ) {: token:n c:^ :}
    token c PAIR-INDEX {: i:n :}
    c CLIENT-PAIRS @ {: v:^VEC:vector<pair> :}
@@ -2826,11 +2915,18 @@ STRUCTURE client DERIVE addr
    then
    v i VEC:AT {: p:^pair :}
    p PAIR-END @ COMMITTED-END @ max p PAIR-END !  1 p PAIR-LEASES +! ;
+\ Under the pin gate: one lease of the pair at token given back, its
+\ descriptor closed with its last.
+: DROP-PAIR ( n ^client -- ) {: token:n c:^ :}
+   token c PAIR-INDEX {: j:n :}
+   c CLIENT-PAIRS @ j VEC:AT {: p:^pair :}
+   -1 p PAIR-LEASES +!
+   p PAIR-LEASES @ 0= if p PAIR-FD @ OS-FILE:CLOSE j c CUT-PAIR then ;
 \ In the active handle: the session's selected pair opened and held, its
 \ root record copied to PINNED's place in the buffer; answers its token.
 : PIN-OPEN ( ^session ^client -- n ) {: st:^session c:^ :}
    st OPEN-SELECTED-MODE {: token:n :}
-   [: token c HOLD-PAIR
+   [: c [: token c HOLD-PAIR ;] PINNING
       GENERATION @ COMMITTED-ROOT @ ROOT-RECORD$ STR:DATA
       c CLIENT-BUF @ HEAD-BYTES 16 + + ROOT-BYTES BYTE-COPY ;]
    ['] CLOSE finally token ;
@@ -2854,10 +2950,7 @@ STRUCTURE client DERIVE addr
    i 0 < if s" protocol violation: UNPIN names an id no pin holds" VIOLATION then
    c CLIENT-LEASES @ i VEC:AT LEASE-TOKEN @ {: token:n :}
    i c CUT-LEASE
-   token c PAIR-INDEX {: j:n :}
-   c CLIENT-PAIRS @ j VEC:AT {: p:^pair :}
-   -1 p PAIR-LEASES +!
-   p PAIR-LEASES @ 0= if p PAIR-FD @ OS-FILE:CLOSE j c CUT-PAIR then ;
+   c [: token c DROP-PAIR ;] PINNING ;
 \ FETCHED for id under the send gate: count pages of descriptor f from page
 \ first, read with pread into the buffer CHUNK-PAGES at a time, each chunk
 \ written; the frame's head goes before the first.
@@ -2872,11 +2965,10 @@ STRUCTURE client DERIVE addr
       p at k PAGE-BYTES * + >str c TRANSMIT
       0 page k + left k -
    repeat drop drop drop ;
-\ FETCH: only of a pinned token's pages, up to the largest end its pins gave.
-: SERVE-FETCH ( ^client -- ) {: c:^ :}
-   c CLIENT-BUF @ {: p:^u8 :}
-   p LE:U64@ p 8 + LE:U64@ p 16 + LE:U64@ p 24 + LE:U64@
-   {: id:n token:n first:n count:n :}
+\ Under the pin gate: the descriptor of the pair at token, held for one
+\ more lease while it streams, once the FETCH of count pages from first
+\ passes its checks.
+: FETCH-HOLD ( n n n ^client -- n ) {: token:n first:n count:n c:^ :}
    token c PAIR-INDEX {: i:n :}
    i 0 < if s" protocol violation: FETCH names a token no pin holds" VIOLATION then
    c CLIENT-PAIRS @ i VEC:AT {: pr:^pair :}
@@ -2886,23 +2978,269 @@ STRUCTURE client DERIVE addr
    first pr PAIR-END @ > first count + 1- pr PAIR-END @ > or if
       s" protocol violation: FETCH reaches past the end its pins gave" VIOLATION
    then
-   pr PAIR-FD @ {: f:n :}
-   c [: id f first count c STREAM ;] SENDING
+   1 pr PAIR-LEASES +! pr PAIR-FD @ ;
+\ FETCH: only of a pinned token's pages, up to the largest end its pins
+\ gave; the pair is held across the stream, so the writer task's removal
+\ of its pin cannot close the descriptor read.
+: SERVE-FETCH ( ^client -- ) {: c:^ :}
+   c CLIENT-BUF @ {: p:^u8 :}
+   p LE:U64@ p 8 + LE:U64@ p 16 + LE:U64@ p 24 + LE:U64@
+   {: id:n token:n first:n count:n :}
+   c [: token first count c FETCH-HOLD ;] PINNING {: f:n :}
+   [: c [: id f first count c STREAM ;] SENDING ;]
+   [: c [: token c DROP-PAIR ;] PINNING ;] finally
    1 c CLIENT-FETCHES +! count c CLIENT-FETCHED +! ;
+
+\ ---- the writer machine (see its table above) ----
+: WSTATE@ ( ^client -- n ) CLIENT-WSTATE atomic@ ;
+: WSTATE! ( n ^client -- ) CLIENT-WSTATE atomic! ;
+: WBUF ( ^client -- ^u8 ) CLIENT-WBUF span> drop ;
+: WREC ( ^client -- ^u8 ) CLIENT-WREC span> drop ;
+\ Waits, serving a halt, while the writer's state is s: the other task
+\ moves it and wakes this one.
+: AWAIT-NOT ( n ^client -- ) {: s:n c:^ :}
+   begin 0 TASK:HALT-UNWIND c WSTATE@ s = while TASK:WAIT repeat ;
+\ The writer task's step to state s, the connection woken.
+: TO-CONN ( n ^client -- ) {: s:n c:^ :}
+   s c WSTATE! c CLIENT-CONN-TASK @ TASK:WAKE ;
+\ The connection's step from state from to state to, the task woken; false
+\ when the task has gone first.
+: HAND ( n n ^client -- bool ) {: from:n to:n c:^ :}
+   from to c CLIENT-WSTATE atomic-cas from = dup if c CLIENT-WRITER @ TASK:WAKE then ;
+\ Throws the writer task's throw, once one has ended it: the session ends.
+: THREW ( ^client -- ) CLIENT-WCODE atomic@ {: code:n :} code 0<> if code throw then ;
+
+\ A throw in the writer task: its code kept, the socket shut down, so the
+\ connection's read sees the end and the client the session's, and the
+\ throw logged; only the first is kept. Its halts are deferred, so a
+\ cancel's halt cuts none of it.
+: WRITER-FAIL ( n ^client -- ) {: code:n c:^ :}
+   c CLIENT-WCODE atomic@ 0<> if exit then
+   TASK:DEFER-ENTER
+   [: code c CLIENT-WCODE atomic!
+      c CLIENT-CONN @ TCP4:BOTH TCP4:SHUTDOWN drop
+      LOG:WARN s" served-store" LOG:LINE
+      s" writer task ended, store " LOG:TEXT+ c NAME$ LOG:TEXT+ s" : " LOG:TEXT+
+      code LOG:CODE+ LOG:;LINE ;]
+   [: TASK:DEFER-LEAVE ;] finally ;
+
+\ The bytes written at offset off of descriptor f with pwrite, a short
+\ write continued; a failure is E-STORE-FILE, as a page write's is.
+: PWRITE-EXACT ( fd n str -- ) {: f:fd off:n bytes:str :}
+   0 begin dup bytes STR:LEN < while
+      {: done:n :}
+      f FD>N bytes STR:DATA done + bytes STR:LEN done - >str off done +
+      OS-FILE:PWRITE {: put:n :}
+      put 0 < if
+         OS-FILE:ERRNO OS-FILE:EINTR <> if OS-FILE:ERRNO s" a store file write failed" STORE-FAULT then done
+      else
+         put 0= if 0 s" a store file write wrote nothing" STORE-FAULT then
+         done put +
+      then
+   repeat drop ;
+\ Runs body, a check that throws E-CORRUPT for a page that fails it: that
+\ throw becomes the protocol violation stating check; any other is thrown.
+: CHECKED ( [ -- ] str -- ) {: body check:str :}
+   body catch {: code:n :}
+   code E-CORRUPT = if check VIOLATION then
+   code 0<> if code throw then ;
+\ paging, in the writer's handle: TX-BEGIN when TX = 0; each page of the
+\ chunk at the buffer's start passing SEALED at its id, from the one after
+\ WORK-END; the chunk written there with pwrite, WORK-END advanced.
+: TAKE-PAGES ( ^client -- ) {: c:^ :}
+   TX @ 0= if TX-BEGIN then
+   c CLIENT-WFIRST @ WORK-END @ 1+ <> if
+      s" protocol violation: PAGES does not start at the page after the last one sent" VIOLATION
+   then
+   c CLIENT-WCOUNT @ {: k:n :}  c CLIENT-BUF @ {: p:^u8 :}
+   WORK-END @ k + MAX-PAGES > if 0 s" a store holds at most MAX-PAGES pages" STORE-FAULT then
+   [: k 0 ?do WORK-END @ 1+ i + p i PAGE-BYTES * + SEALED loop ;]
+   s" protocol violation: a page PAGES sent fails SEALED at its id" CHECKED
+   DATA WORK-END @ PAGE-BYTES * p k PAGE-BYTES * >str PWRITE-EXACT
+   k WORK-END +!  k STAT-PAGE-WRITES STAT+  k PAGE-BYTES * STAT-WRITE-BYTES STAT+ ;
+\ committing, in the writer's handle: the record at p, ROOT-BYTES long by
+\ its frame, has ROOT-MAGIC, a root version this engine reads and its
+\ checksum; names the store's tree, the next generation, and a root that is
+\ the last page PAGES sent and above COMMITTED-END; and that root page
+\ passes READ-PAGE's cold checks. Answers its root version and root.
+: COMMIT-CHECKS ( ^u8 -- n n ) {: r:^u8 :}
+   TX @ 0= if s" protocol violation: COMMIT with no PAGES since the turn or the last commit" VIOLATION then
+   r LE:U64@ ROOT-MAGIC <> if s" protocol violation: COMMIT's record has no ROOT-MAGIC" VIOLATION then
+   r 8 + LE:U64@ {: version:n :}
+   version VERSION <> version RECORD-VERSION <> and version COMPACT-RECORD-VERSION <> and if
+      s" protocol violation: COMMIT's record is of a root version this engine does not read" VIOLATION
+   then
+   r ROOT-BYTES 8 - CHECKSUM r ROOT-BYTES 8 - + LE:U64@ <> if
+      s" protocol violation: COMMIT's record fails its checksum" VIOLATION
+   then
+   r 16 + LE:U64@ TREE-ID @ <> if s" protocol violation: COMMIT's record names another tree" VIOLATION then
+   r 24 + LE:U64@ GENERATION @ 1+ <> if
+      s" protocol violation: COMMIT's generation is not the store's next" VIOLATION
+   then
+   r 32 + LE:U64@ {: root:n :}
+   root WORK-END @ <> root COMMITTED-END @ <= or if
+      s" protocol violation: COMMIT's root is not the last page PAGES sent" VIOLATION
+   then
+   [: root WORK-END @ 0 FRAME READ-PAGE ;]
+   s" protocol violation: COMMIT's root page fails READ-PAGE's checks" CHECKED
+   version root ;
+\ Under the pin gate: the pair at token's end raised to COMMITTED-END.
+: RAISE-END ( n ^client -- ) {: token:n c:^ :}
+   c CLIENT-PAIRS @ token c PAIR-INDEX VEC:AT {: p:^pair :}
+   p PAIR-END @ COMMITTED-END @ max p PAIR-END ! ;
+\ committing: the record checked, WORK-ROOT and ROOT-VERSION set and COMMIT
+\ run; the pin of token raised to the new end; holding stored, then
+\ COMMITTED sent with the new generation.
+: TAKE-COMMIT ( n ^client -- ) {: token:n c:^ :}
+   c WREC {: r:^u8 :}
+   r 8 + COMMIT-CHECKS {: version:n root:n :}
+   version ROOT-VERSION ! root WORK-ROOT ! COMMIT
+   c [: token c RAISE-END ;] PINNING
+   1 c CLIENT-COMMITS +!
+   W-HOLDING c WSTATE!
+   c WBUF {: p:^u8 :}
+   COMMITTED-KIND 16 p HEAD!
+   r LE:U64@ p HEAD-BYTES + LE:U64!  GENERATION @ p HEAD-BYTES 8 + + LE:U64!
+   p 16 c SEND-FROM ;
+\ holding, the pair at token pinned: holding stored, then GRANTED sent; each
+\ request handed over taken until END, then TX-ABORT when TX = 1.
+: SERVE-WRITES ( n ^client -- ) {: token:n c:^ :}
+   W-HOLDING c WSTATE!
+   c WBUF {: p:^u8 :}
+   GRANTED-KIND 16 ROOT-BYTES + p HEAD!
+   c CLIENT-WID @ p HEAD-BYTES + LE:U64!  token p HEAD-BYTES 8 + + LE:U64!
+   GENERATION @ COMMITTED-ROOT @ ROOT-RECORD$ STR:DATA
+   p HEAD-BYTES 16 + + ROOT-BYTES BYTE-COPY
+   p 16 ROOT-BYTES + c SEND-FROM
+   begin
+      W-HOLDING c AWAIT-NOT
+      c WSTATE@ {: s:n :}
+      s W-ENDING <>
+   while
+      s W-PAGING = if c TAKE-PAGES W-HOLDING c TO-CONN else token c TAKE-COMMIT then
+   repeat
+   TX @ 1 = if TX-ABORT then ;
+\ The selected pair, re-read from the selector, pinned for the TURN's id
+\ until the writes end, however they end.
+: PINNED-WRITES ( ^session ^client -- ) {: st:^session c:^ :}
+   st DB-ROOT SELECTED {: token:n :}
+   c [: token c HOLD-PAIR ;] PINNING
+   [: token c SERVE-WRITES ;] [: c [: token c DROP-PAIR ;] PINNING ;] finally ;
+\ DB:WRITE's body, the turn and the writer lock held and the selected pair
+\ open in the active handle. A throw shuts the socket down (WRITER-FAIL)
+\ before WITH-TURN gives the turn back.
+: HOLD ( ^session ^client -- ) {: st:^session c:^ :}
+   [: st c PINNED-WRITES ;] catch {: code:n :}
+   code 0<> if code c WRITER-FAIL code throw then ;
+\ The writer task's loop in its session: idle until a TURN, then DB:WRITE
+\ until END, then idle again, the connection woken.
+: WRITE-LOOP ( ^client ^session -- ) {: c:^ st:^session :}
+   begin
+      W-IDLE c AWAIT-NOT
+      st [: st c HOLD ;] WRITE
+      W-IDLE c TO-CONN
+   again ;
+: WRITES ( ^client -- ) {: c:^ :}
+   c CLIENT-DB @ [: c swap WRITE-LOOP ;] WITH-SESSION ;
+\ The writer task: a throw, a halt never, ends the session (WRITER-FAIL),
+\ then gone, the connection woken.
+: WRITER-TASK ( ^client -- ) {: c:^ :}
+   0 TASK:RETURN
+   [: c WRITES ;] catch {: code:n :}
+   code 0<> if code c WRITER-FAIL W-GONE c TO-CONN then ;
+\ none: the writer task made and started, in waiting.
+: START-WRITER ( ^client -- ) {: c:^ :}
+   1048576 TASK:NEW {: task:^n :}
+   task c CLIENT-WRITER !  W-WAITING c WSTATE!
+   [: c ['] WRITER-TASK task TASK:ACTIVATE-WITH ;] catch {: code:n :}
+   code 0<> if
+      NULL-PTR c CLIENT-WRITER !  W-NONE c WSTATE!  task TASK:KILL  task TASK:FREE
+      code throw
+   then ;
+\ The writer task halted, joined and freed: none.
+: STOP-WRITER ( ^client -- ) {: c:^ :}
+   c CLIENT-WRITER @ {: task:^n :}
+   task NULL-PTR = if exit then
+   task TASK:HALT
+   task TASK:JOIN MATCH result ok OF drop ENDOF err OF drop ENDOF ;MATCH
+   task TASK:FREE  NULL-PTR c CLIENT-WRITER !  W-NONE c WSTATE! ;
+\ Ends the session for a frame the writer's state s does not take: the
+\ writer task's throw when one has ended it, else the violation stating
+\ check.
+: UNTAKEN ( str ^client -- ) {: check:str c:^ :} c THREW check VIOLATION ;
+
+\ TURN: the writer task started, or the idle one handed the TURN's id.
+: SERVE-TURN ( ^client -- ) {: c:^ :}
+   c WSTATE@ {: s:n :}
+   s W-NONE <> s W-IDLE <> and if
+      s" protocol violation: TURN while the session's writer asks for or holds the turn" c UNTAKEN
+   then
+   c CLIENT-BUF @ LE:U64@ c CLIENT-WID !
+   s W-NONE = if c START-WRITER exit then
+   W-IDLE W-WAITING c HAND 0= if c THREW then ;
+\ PAGES: each chunk of at most CHUNK-PAGES pages read into the buffer and
+\ handed to the holding writer task, the connection waiting until it is
+\ written or the task has gone.
+: SERVE-PAGES ( n ^client -- ) {: len:n c:^ :}
+   len 8 PAGE-BYTES + < len 8 - PAGE-BYTES mod 0<> or if
+      s" protocol violation: PAGES is not a first page id and whole pages" VIOLATION
+   then
+   c WSTATE@ W-HOLDING <> if
+      s" protocol violation: PAGES while the session's writer does not hold the turn" c UNTAKEN
+   then
+   c CLIENT-BUF @ 8 c RECEIVE 0= if exit then
+   c CLIENT-BUF @ LE:U64@ {: first:n :}
+   len 8 - PAGE-BYTES / {: count:n :}
+   0 begin dup count < while
+      {: done:n :}
+      count done - CHUNK-PAGES min {: k:n :}
+      c CLIENT-BUF @ k PAGE-BYTES * c RECEIVE 0= if exit then
+      first done + c CLIENT-WFIRST !  k c CLIENT-WCOUNT !
+      W-HOLDING W-PAGING c HAND 0= if c THREW then
+      W-PAGING c AWAIT-NOT  c THREW
+      k c CLIENT-RECEIVED +!
+      done k +
+   repeat drop ;
+\ COMMIT: its id and record handed to the holding writer task.
+: SERVE-COMMIT ( ^client -- ) {: c:^ :}
+   c WSTATE@ W-HOLDING <> if
+      s" protocol violation: COMMIT while the session's writer does not hold the turn" c UNTAKEN
+   then
+   c CLIENT-BUF @ c WREC COMMIT-BYTES BYTE-COPY
+   W-HOLDING W-COMMITTING c HAND 0= if c THREW then ;
+\ END: a waiting writer task, or one gone, halted, joined and freed; a
+\ holding one handed END, the connection waiting until it has given the
+\ turn back or gone.
+: SERVE-END ( ^client -- ) {: c:^ :}
+   c WSTATE@ {: s:n :}
+   s W-WAITING = s W-GONE = or if c STOP-WRITER exit then
+   s W-HOLDING <> if s" protocol violation: END with no TURN asked or held" c UNTAKEN then
+   W-HOLDING W-ENDING c HAND if W-ENDING c AWAIT-NOT else c STOP-WRITER then ;
 : UNSERVED ( n -- ) {: kind:n :}
    REASON:OPEN s" protocol violation: a frame of kind " REASON:APPEND
    kind FMT:INT$ REASON:APPEND s"  while the session serves" REASON:APPEND
    E-SESSION REASON:STOP ;
-\ serving: one frame read and answered.
+\ serving: one frame read and answered, or handed to the writer task. Once
+\ a throw has ended the writer task, only END is served (as a cancel).
 : SERVE-FRAME ( ^session ^client -- ) {: st:^session c:^ :}
    c NEXT-HEAD 0= if 2drop exit then {: kind:n len:n :}
+   kind END-KIND <> if c THREW then
    kind PIN-KIND = if len 8 c BODY if st c SERVE-PIN then exit then
    kind UNPIN-KIND = if len 8 c BODY if c SERVE-UNPIN then exit then
    kind FETCH-KIND = if len 32 c BODY if c SERVE-FETCH then exit then
+   kind TURN-KIND = if len 8 c BODY if c SERVE-TURN then exit then
+   kind PAGES-KIND = if len c SERVE-PAGES exit then
+   kind COMMIT-KIND = if len COMMIT-BYTES c BODY if c SERVE-COMMIT then exit then
+   kind END-KIND = if len 0 c BODY if c SERVE-END then exit then
    kind UNSERVED ;
+\ Frames served until the session ends; a throw that ended the writer task
+\ ends it too, the end of stream its shutdown made included.
 : SERVE-FRAMES ( ^session ^client -- ) {: st:^session c:^ :}
-   begin c CLIENT-STATE @ SERVING = while st c SERVE-FRAME repeat ;
+   begin c CLIENT-STATE @ SERVING = while c THREW st c SERVE-FRAME repeat
+   c THREW ;
 : PARTS ( ^client -- ) {: c:^ :}
+   TASK:SELF c CLIENT-CONN-TASK !
+   c PIN-GATE TASK:FACILITY-INIT
    c SEND-GATE TASK:FACILITY-INIT
    HEAP:ALLOCATOR CLIENT-BUF-BYTES ALLOC:BYTES drop c CLIENT-BUF !
    HEAP:ALLOCATOR PATHS-BYTES ALLOC:BYTES drop c CLIENT-PATHS !
@@ -2935,19 +3273,23 @@ STRUCTURE client DERIVE addr
    db DROP-MAP HEAP:ALLOCATOR db ALLOC:DELETE gc ;
 \ The finally's steps, in order: the socket shut down unless the session
 \ ended at the client's end of stream, so a task sending on it, and the
-\ client, see the end; every pair's descriptor closed; the store's lock
-\ closed; the collector stopped, which waits for a running copy (it has no
-\ halt point); the database freed; the connection closed; the end logged,
-\ code the throw that ended the session.
+\ client, see the end; the writer task halted and joined, which gives back
+\ the turn (AWAIT's ABANDON or WITH-TURN's give back), the writer lock and
+\ its pin, after an fsync in flight; every pair's descriptor closed; the
+\ store's lock closed; the collector stopped, which waits for a running copy
+\ (it has no halt point); the database freed; the connection closed; the
+\ end logged, code the throw that ended the session, the writer task's when
+\ one ended it.
 : RELEASE ( n ^client -- ) {: code:n c:^ :}
    code 0<> c CLIENT-ENDED @ BY-STREAM <> or if
       c CLIENT-CONN @ TCP4:BOTH TCP4:SHUTDOWN drop
    then
+   c STOP-WRITER
    c CLOSE-PAIRS
    c CLIENT-LOCK @ 0<> if c CLIENT-LOCK @ 1- OS-FILE:CLOSE then
    c FREE-DB {: gc:n :}
    c CLIENT-CONN @ TCP4:CLOSE drop
-   code gc c END-LINE ;
+   c CLIENT-WCODE @ 0<> if c CLIENT-WCODE @ else code then gc c END-LINE ;
 : FREE-CLIENT ( ^client -- ) {: c:^ :}
    c CLIENT-LEASES @ VEC:DELETE
    HEAP:ALLOCATOR c CLIENT-BUF @ ALLOC:FREE
