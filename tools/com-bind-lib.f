@@ -19,7 +19,11 @@
 \ overruns its cell; leave it out of the manifest. An [in] or [in, out]
 \ pointer to a VARIANT is taken as the caller's VARIANT. A member
 \ whose signature holds a type no binding maps is rejected, and no file is
-\ written. The file opens with one header, each fact once: that tools/com-bind.f
+\ written. Given --cast WORD FILE, each cast calls WORD in place of QUERY,
+\ with QUERY's arguments and then the interface's name in the library,
+\ ( ^ARENA:arena COM:unknown ^u8 str -- COM:unknown ), and the file requires
+\ FILE after its other requires; WORD or FILE empty or holding a blank is
+\ rejected. The file opens with one header, each fact once: that tools/com-bind.f
 \ wrote its COM bindings, the library's name, the --typelib path as given, the
 \ library's LIBID and version, the SHA-256 of the library file's bytes, the
 \ manifest's path, the command line the tool ran with, each argument quoted as
@@ -100,6 +104,7 @@ private
 8 constant GIVEN-PACKAGE
 16 constant GIVEN-STRIP
 32 constant GIVEN-OUT
+64 constant GIVEN-CAST
 
 \ A manifest line.
 STRUCTURE entry DERIVE addr
@@ -148,6 +153,8 @@ STRUCTURE job DERIVE addr
    FIELD package str
    FIELD strip str
    FIELD out str
+   FIELD cast-word str
+   FIELD cast-file str
    FIELD lib COM:unknown
    FIELD entries ^VEC:vector<entry>
    FIELD ifaces ^VEC:vector<iface>
@@ -250,7 +257,7 @@ TYPED-VARIABLE JOB ^job
 
 : USAGE ( -- )
    REJECTION:HELP
-   s" usage: tools/com-bind.f (--typelib PATH | --libid GUID MAJOR MINOR) --manifest FILE --package NAME --strip PREFIX -o OUT.f"
+   s" usage: tools/com-bind.f (--typelib PATH | --libid GUID MAJOR MINOR) --manifest FILE --package NAME --strip PREFIX -o OUT.f [--cast WORD FILE]"
    REJECTION:EMIT-STR
    EXIT-STATUS:USAGE REJECTION:STOP ;
 
@@ -413,6 +420,26 @@ TYPED-VARIABLE JOB ^job
    i 3 + ARG JOB @ JOB-MINOR !
    i 4 + ;
 
+\ Whether the text is one token a written line can hold: not empty, no
+\ blank in it.
+: TOKEN? ( str -- bool )
+   {: s:str :}
+   s STR:LEN 0<>  s 32 STR:COUNT-CHAR  s 9 STR:COUNT-CHAR +  0=  and ;
+
+\ The cast hook's word and the file defining it; each is written as one
+\ token, so one that is empty or holds a blank is rejected.
+: CAST-OPTION ( n -- n )
+   {: i:n :}
+   i 2 + SCRIPT-ARGC < 0= if s" --cast takes WORD and FILE after " i ARG REJECT-ARG then
+   i GIVEN-CAST GIVE
+   i 1+ ARG {: word:str :}
+   i 2 + ARG {: file:str :}
+   word TOKEN? 0= if s" --cast takes a word with no blank: " word REJECT-ARG then
+   file TOKEN? 0= if s" --cast takes a file with no blank: " file REJECT-ARG then
+   word JOB @ JOB-CAST-WORD !
+   file JOB @ JOB-CAST-FILE !
+   i 3 + ;
+
 \ Reads the option at i; answers the index after it.
 : OPTION ( n -- n )
    {: i:n :}
@@ -424,6 +451,7 @@ TYPED-VARIABLE JOB ^job
    o s" --package" STR:= if i GIVEN-PACKAGE j JOB-PACKAGE SET exit then
    o s" --strip" STR:= if i GIVEN-STRIP j JOB-STRIP SET exit then
    o s" -o" STR:= if i GIVEN-OUT j JOB-OUT SET exit then
+   o s" --cast" STR:= if i CAST-OPTION exit then
    s" unknown argument " o REJECT-ARG ;
 
 : REQUIRE-GIVEN ( n str -- )
@@ -1023,6 +1051,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s" require src/lib/float32.f" +LINE
    s" require src/lib/ieee754.f" +LINE
    s" require src/lib/le.f" +LINE
+   GIVEN-CAST GIVEN? if s" require " +$ JOB @ JOB-CAST-FILE @ +LINE then
    s" " +LINE
    s" package " +$ JOB @ JOB-PACKAGE @ +LINE ;
 
@@ -1070,7 +1099,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s" GUID: " +$ e [: s +STEM s" -IID" +$ ;] +NAMED s"  " +$
    f IFACE-TYPE @ COM-TYPE:GUID @ +GUID s" " +LINE ;
 
-\ The unchecked downcast, private: a caller's route is the QUERY cast.
+\ The unchecked downcast, private: a caller's route is the checked cast.
 : +DOWNCAST ( ^iface -- )
    {: f:^ :}
    f IFACE-NAME @ {: s:str :}
@@ -1091,13 +1120,21 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s" : " +$ f IFACE-FROM @ [: s" NULL-" +$ s +STEM ;] +NAMED
    s"  ( -- " +$ s +TYPE-NAME s"  ) COM:NULL UNKNOWN>" +$ s +STEM s"  ;" +LINE ;
 
+\ What a cast calls with the interface's IID, followed by a blank: COM:QUERY,
+\ or the --cast word given the interface's name in the library.
+: +CASTER ( str -- )
+   {: s:str :}
+   GIVEN-CAST GIVEN? 0= if s" COM:QUERY " +$ exit then
+   s\" s\" " +$ s +$ s\" \" " +$ JOB @ JOB-CAST-WORD @ +$ s"  " +$ ;
+
+\ The checked cast: QUERY, or the --cast word.
 : +QUERY ( ^iface -- )
    {: f:^ :}
    f IFACE-NAME @ {: s:str :}
    s" " +LINE
    s" : " +$ f IFACE-FROM @ [: s" >" +$ s +STEM ;] +NAMED
    s"  ( ^ARENA:arena COM:unknown -- " +$ s +TYPE-NAME s"  )" +LINE
-   s"    " +$ s +STEM s" -IID COM:QUERY UNKNOWN>" +$ s +STEM s"  ;" +LINE ;
+   s"    " +$ s +STEM s" -IID " +$ s +CASTER s" UNKNOWN>" +$ s +STEM s"  ;" +LINE ;
 
 : USES? ( n -- bool ) JOB @ JOB-USES @ and 0<> ;
 

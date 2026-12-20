@@ -14,7 +14,9 @@
 \ answered as another; a property put not reaching its slot; a cast through
 \ QUERY with a wrong IID; an upcast to COM:unknown not
 \ public or not the object's; an interface's typed null not written or not
-\ null; the fixture not what the tool writes below its header; the header not
+\ null; the fixture not what the tool writes below its header; a --cast word
+\ not called in place of QUERY with the interface's name by each cast, or its
+\ file not required; the header not
 \ each fact once, exactly: the tool, the library's name, its path as given,
 \ LIBID, version and SHA-256, the manifest, the command line with an argument
 \ holding a space quoted, and the generated line; a bare --typelib file name
@@ -25,8 +27,8 @@
 \ BSTR, an enum of another library, two words Habu reads as one, a name
 \ --strip leaves that Habu cannot declare, an enum member's constant no
 \ definition can take or an argument holding a carriage return or line feed
-\ not rejected before the file is written; a missing library file not named as
-\ missing.
+\ or a --cast file holding a blank not rejected before the file is written; a
+\ missing library file not named as missing.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-typelib.f
@@ -133,9 +135,9 @@ GUID: UNKNOWN-IID {00000000-0000-0000-C000-000000000046}
    s" TMPDIR" GETENV drop name buf FS:JOIN-PATH {: n:n :}
    buf n >str ;
 
-\ Runs the tool from the tree's root on the manifest, the library and the
-\ strip prefix, writing OUT; answers its exit code.
-: BIND-RUN ( CMD:command str str str str -- CMD:command n )
+\ The tool's command line from the tree's root on the manifest, the library
+\ and the strip prefix, writing OUT.
+: BIND-ARGS ( CMD:command str str str str -- CMD:command )
    {: lib:str manifest:str strip:str out:str :}
    CMD:RESET
    s" --load" CMD:ARG+ s" tools/com-bind.f" CMD:ARG+ s" --" CMD:ARG+
@@ -143,9 +145,23 @@ GUID: UNKNOWN-IID {00000000-0000-0000-C000-000000000046}
    s" --manifest" CMD:ARG+ manifest CMD:ARG+
    s" --package" CMD:ARG+ s" SCRIPTING" CMD:ARG+
    s" --strip" CMD:ARG+ strip CMD:ARG+
-   s" -o" CMD:ARG+ out CMD:ARG+
+   s" -o" CMD:ARG+ out CMD:ARG+ ;
+
+\ Runs the command line; answers its exit code.
+: BIND-END ( CMD:command -- CMD:command n )
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
+
+\ Runs the tool on the manifest, the library and the strip prefix, writing
+\ OUT; answers its exit code.
+: BIND-RUN ( CMD:command str str str str -- CMD:command n ) BIND-ARGS BIND-END ;
+
+\ BIND-RUN with --cast naming the word and the file defining it.
+: CAST-RUN ( CMD:command str str str str str str -- CMD:command n )
+   {: lib:str manifest:str strip:str out:str word:str file:str :}
+   lib manifest strip out BIND-ARGS
+   s" --cast" CMD:ARG+ word CMD:ARG+ file CMD:ARG+
+   BIND-END ;
 
 \ Loads the file in a fresh hb from the tree's root; answers its exit code.
 : LOAD-RUN ( CMD:command str -- CMD:command n )
@@ -734,6 +750,84 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    s" :1: `IProbeCell.Get` names interface `IProbeCell`, which strips to `cell`, a name Habu reserves" REJECTS
    lib FS:EXISTS? if lib FS:REMOVE-FILE then ;
 
+\ The --cast word the hook file defines.
+: HOOK ( -- str ) s" COM-BIND-HOOK:QUERY" ;
+
+\ Writes at `path` a file defining HOOK, which prints the name it is given,
+\ then casts through COM:QUERY.
+: HOOK-FILE ( ^ARENA:arena str -- )
+   {: a:^ path:str :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   v s" HB-TARGET-WINDOWS? ?TARGET" LINE+
+   v s" require src/lib/com.f" LINE+
+   v s" require src/lib/arena.f" LINE+
+   v s" package COM-BIND-HOOK" LINE+
+   v s" public" LINE+
+   v s" : QUERY ( ^ARENA:arena COM:unknown ^u8 str -- COM:unknown )" LINE+
+   v s"    {: a:^ u:COM:unknown iid:^ name:str :}" LINE+
+   v s\"    s\" cast \" type name type cr" LINE+
+   v s"    a u iid COM:QUERY ;" LINE+
+   v s" ;package" LINE+
+   path v VEC:BYTES FS:WRITE-ALL ;
+
+\ The lines ending the head of a file the tool writes with the hook file at
+\ `hook`: it is required after the other requires.
+: HOOK-REQUIRE ( ^ARENA:arena str -- str )
+   {: a:^ hook:str :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   v s" require src/lib/le.f" LINE+
+   s" require " v VEC:APPEND  v hook LINE+
+   v s" " LINE+
+   v s" package SCRIPTING" LINE+
+   v VEC:BYTES ;
+
+\ A program that casts a FileSystemObject through the >FILE-SYSTEM3 of the
+\ file at `out`.
+: HOOK-CALLER$ ( ^ARENA:arena str -- str )
+   PROGRAM {: v:^ :}
+   v s" GUID: CALL-CLSID {0D43FE01-F093-11CF-8940-00A0C9054228}" LINE+
+   v s" GUID: CALL-IID {00000000-0000-0000-C000-000000000046}" LINE+
+   v s" : CALL-MEMBER ( ^ARENA:arena -- )" LINE+
+   v s"    {: a:^ :}" LINE+
+   v s"    a a CALL-CLSID CALL-IID COM:CREATE-INSTANCE" LINE+
+   v s"    SCRIPTING:>FILE-SYSTEM3 drop ;" LINE+
+   v PROGRAM-END ;
+
+\ The fixture's manifest bound with --cast: each cast calls the hook with
+\ the interface's name in place of COM:QUERY, the file requires the hook's
+\ file, and a cast reaches the hook.
+: TEST-CAST ( CMD:command ^ARENA:arena -- CMD:command )
+   {: a:^ :}
+   a s" com-bind-hook.f" TMP-PATH {: hook:str :}
+   a s" com-bind-case.f" TMP-PATH {: out:str :}
+   a hook HOOK-FILE
+   SCRRUN FIXTURE-MANIFEST s" I" out HOOK hook CAST-RUN
+   s" the tool writes the fixture's manifest with a --cast word" T-LABEL 0 T=
+   a out FILE$ {: text:str :}
+   s" the file requires the --cast file after its other requires" T-LABEL
+   text a hook HOOK-REQUIRE STR:CONTAINS? TTRUE
+   s" each cast calls the --cast word with the interface's name" T-LABEL
+   text s\"    DRIVE-COLLECTION-IID s\" IDriveCollection\" COM-BIND-HOOK:QUERY UNKNOWN>DRIVE-COLLECTION ;"
+   STR:CONTAINS?
+   text s\"    FILE-COLLECTION-IID s\" IFileCollection\" COM-BIND-HOOK:QUERY UNKNOWN>FILE-COLLECTION ;"
+   STR:CONTAINS? and
+   text s\"    FILE-SYSTEM3-IID s\" IFileSystem3\" COM-BIND-HOOK:QUERY UNKNOWN>FILE-SYSTEM3 ;"
+   STR:CONTAINS? and
+   text s\"    FOLDER-IID s\" IFolder\" COM-BIND-HOOK:QUERY UNKNOWN>FOLDER ;"
+   STR:CONTAINS? and TTRUE
+   s" no cast calls COM:QUERY" T-LABEL
+   text s" COM:QUERY" STR:CONTAINS? TFALSE
+   s" a cast of the file calls the --cast word with the interface's name" T-LABEL
+   a out  a out HOOK-CALLER$  s" cast IFileSystem3" PRINTS
+   hook FS:REMOVE-FILE
+   s" a --cast file holding a blank is rejected before the file is written" T-LABEL
+   SCRRUN FIXTURE-MANIFEST s" I" out HOOK s" com bind hook.f" CAST-RUN {: got:n :}
+   CMD:ERR$ s" --cast takes a file with no blank: `com bind hook.f`" STR:CONTAINS? TTRUE
+   got EXIT-STATUS:USAGE T=
+   out FS:EXISTS? {: wrote:bool :}
+   wrote TFALSE
+   wrote if out FS:REMOVE-FILE then ;
+
 : TEST-REJECTIONS ( CMD:command ^ARENA:arena -- CMD:command )
    {: a:^ :}
    s" a manifest line with no dot is rejected as not Interface.Member" T-LABEL
@@ -762,7 +856,7 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
 : TOOL ( ^ARENA:arena -- )
    {: a:^ :}
    [: a TEST-FIXTURE a TEST-IN-OUT a TEST-REPEATS a TEST-PROBE
-      a TEST-REJECTIONS a TEST-BREAKS ;] CMD:WITH-COMMAND ;
+      a TEST-REJECTIONS a TEST-BREAKS a TEST-CAST ;] CMD:WITH-COMMAND ;
 
 global
 : MAIN ( -- )
