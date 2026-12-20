@@ -45,15 +45,16 @@ GUID: FOLDER-IID {C7C3F5A2-88A3-11D0-ABCB-00A0C90FFFC0}
 private
 
 CAST: UNKNOWN>DRIVE-COLLECTION ( COM:unknown -- drive-collection )
-CAST: DRIVE-COLLECTION>UNKNOWN ( drive-collection -- COM:unknown )
 CAST: UNKNOWN>FILE-COLLECTION ( COM:unknown -- file-collection )
-CAST: FILE-COLLECTION>UNKNOWN ( file-collection -- COM:unknown )
 CAST: UNKNOWN>FILE-SYSTEM3 ( COM:unknown -- file-system3 )
-CAST: FILE-SYSTEM3>UNKNOWN ( file-system3 -- COM:unknown )
 CAST: UNKNOWN>FOLDER ( COM:unknown -- folder )
-CAST: FOLDER>UNKNOWN ( folder -- COM:unknown )
 
 public
+
+CAST: DRIVE-COLLECTION>UNKNOWN ( drive-collection -- COM:unknown )
+CAST: FILE-COLLECTION>UNKNOWN ( file-collection -- COM:unknown )
+CAST: FILE-SYSTEM3>UNKNOWN ( file-system3 -- COM:unknown )
+CAST: FOLDER>UNKNOWN ( folder -- COM:unknown )
 
 : >DRIVE-COLLECTION ( ^ARENA:arena COM:unknown -- drive-collection )
    DRIVE-COLLECTION-IID COM:QUERY UNKNOWN>DRIVE-COLLECTION ;

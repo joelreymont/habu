@@ -1,11 +1,12 @@
 \ com-bind-lib.f - package COM-BIND, the command tools/com-bind.f runs: typed
 \ Habu bindings to the members a manifest names in a COM type library.
 \ The manifest holds sorted, distinct `Interface.Member` lines. Each interface
-\ it names gets a NEWTYPE, its IID and a cast through QUERY; each member a word
-\ per accessor, calling the vtable slot its FUNCDESC's oVft gives in the
-\ interface or the nearest base that declares it; the enums and records the
-\ signatures name get constants. A name is the library's in kebab case, a
-\ digit kept with the word before it, PREFIX stripped from interface names.
+\ it names gets a NEWTYPE, its IID, a cast through QUERY and a public upcast
+\ to COM:unknown, STEM>UNKNOWN; each member a word per accessor, calling the
+\ vtable slot its FUNCDESC's oVft gives in the interface or the nearest base
+\ that declares it; the enums and records the signatures name get constants.
+\ A name is the library's in kebab case, a digit kept with the word before it,
+\ PREFIX stripped from interface names.
 \ An in-parameter is taken in order and the [retval] answered first, then the
 \ other out-parameters in order. An [in, out] pointer to a number is taken as
 \ an in-parameter and answered as an out-parameter, through a cell holding the
@@ -1060,11 +1061,18 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s" GUID: " +$ e [: s +STEM s" -IID" +$ ;] +NAMED s"  " +$
    f IFACE-TYPE @ COM-TYPE:GUID @ +GUID s" " +LINE ;
 
-: +CASTS ( ^iface -- )
+\ The unchecked downcast, private: a caller's route is the QUERY cast.
+: +DOWNCAST ( ^iface -- )
    {: f:^ :}
    f IFACE-NAME @ {: s:str :}
-   s" CAST: UNKNOWN>" +$ s +STEM s"  ( COM:unknown -- " +$ s +TYPE-NAME s"  )" +LINE
-   s" CAST: " +$ s +STEM s" >UNKNOWN ( " +$ s +TYPE-NAME s"  -- COM:unknown )" +LINE ;
+   s" CAST: UNKNOWN>" +$ s +STEM s"  ( COM:unknown -- " +$ s +TYPE-NAME s"  )" +LINE ;
+
+\ The upcast, public: a caller passes the interface as COM:unknown with it.
+: +UPCAST ( ^iface -- )
+   {: f:^ :}
+   f IFACE-NAME @ {: s:str :}
+   s" CAST: " +$ f IFACE-FROM @ [: s +STEM s" >UNKNOWN" +$ ;] +NAMED
+   s"  ( " +$ s +TYPE-NAME s"  -- COM:unknown )" +LINE ;
 
 : +QUERY ( ^iface -- )
    {: f:^ :}
@@ -1386,8 +1394,9 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s" public" +LINE
    [: +IFACE ;] EACH-IFACE
    s" " +LINE s" private" +LINE s" " +LINE
-   [: +CASTS ;] EACH-IFACE
-   s" " +LINE s" public" +LINE
+   [: +DOWNCAST ;] EACH-IFACE
+   s" " +LINE s" public" +LINE s" " +LINE
+   [: +UPCAST ;] EACH-IFACE
    [: +QUERY ;] EACH-IFACE
    j JOB-ENUMS @ {: ev:^ :}
    ev VEC:COUNT 0 ?do ev i VEC:AT +ENUM loop

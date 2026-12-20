@@ -15,7 +15,7 @@
 \ RELEASE-IF's refusal; RELEASE-NOW not releasing at once, releasing twice,
 \ or leaving its arena a reference to release; IDENTITY not a COM:OBJECT's
 \ own pointer, differing between two pointers to one object, or changing the
-\ count.
+\ count; NULL? answering false for NULL or true for a live interface.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-object.f
@@ -327,6 +327,13 @@ create PLAIN-VTBL 3 cells allot
    s" every owned reference is released once" T-LABEL
    a factory REFS base T= ;
 
+: TEST-NULL ( COM:unknown -- )
+   {: factory:COM:unknown :}
+   s" NULL is null" T-LABEL
+   COM:NULL COM:NULL? TTRUE
+   s" a live interface is not null" T-LABEL
+   factory COM:NULL? TFALSE ;
+
 \ Leaves the thread an error object whose description no later call set.
 : STALE ( ^ARENA:arena -- )
    {: a:^ :}
@@ -362,6 +369,7 @@ create PLAIN-VTBL 3 cells allot
    a TEST-SINGLE
    a bitmap TEST-FAILED
    a factory TEST-ORDER
+   factory TEST-NULL
    a TEST-STALE
    a TEST-RETAIN
    a TEST-RELEASE-NOW

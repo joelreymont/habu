@@ -497,6 +497,20 @@ public
 
 private
 
+CAST: CELL>UNKNOWN ( n -- unknown )
+
+public
+
+\ The null interface pointer, passed for an interface argument that names no
+\ object; no method is called through it.
+: NULL ( -- unknown ) 0 CELL>UNKNOWN ;
+
+\ Whether the interface pointer is null: one a method answers for no object,
+\ or one read from an OUT-SLOT no method wrote.
+: NULL? ( unknown -- bool ) UNKNOWN>N 0= ;
+
+private
+
 GUID: IID-UNKNOWN {00000000-0000-0000-c000-000000000046}
 
 \ The object's IUnknown pointer, its reference released before it answers.
