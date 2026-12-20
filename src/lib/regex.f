@@ -60,6 +60,7 @@ require src/lib/vector.f
 require src/lib/allocator.f
 require src/lib/arena.f
 require src/lib/utf8-scalar.f
+require src/lib/utf16.f
 require src/lib/reason.f
 require src/lib/sort.f
 require src/lib/unicode/table.f
@@ -450,9 +451,6 @@ ENUM escaped
       swap 4 lshift or  p 1 SKIP
    loop ;
 
-: HIGH? ( n -- bool ) dup $D800 >= swap $DBFF <= and ;
-: LOW? ( n -- bool ) dup $DC00 >= swap $DFFF <= and ;
-
 \ The low surrogate a `\uXXXX` at the offset read next holds, else -1.
 : LOW-FOLLOWS ( ^parser -- n ) {: p:^ :}
    p 0 BYTE-AT BACKSLASH <> if -1 exit then
@@ -461,10 +459,7 @@ ENUM escaped
       p i BYTE-AT HEX dup 0< if 2drop unloop -1 exit then
       swap 4 lshift or
    loop
-   dup LOW? 0= if drop -1 then ;
-
-: PAIR>POINT ( n n -- n ) {: hi:n lo:n :}
-   hi $D800 - 10 lshift lo $DC00 - or $10000 + ;
+   dup UTF16:LOW? 0= if drop -1 then ;
 
 \ After `\u{`: hex digits up to MOST-POINT, then `}`.
 : BRACED ( ^parser -- n ) {: p:^ :}
@@ -484,11 +479,11 @@ ENUM escaped
    p 1 SKIP
    p PEEK [char] { = if p 1 SKIP p BRACED exit then
    p HEX4 {: hi:n :}
-   hi HIGH? 0= if hi exit then
+   hi UTF16:HIGH? 0= if hi exit then
    p LOW-FOLLOWS {: lo:n :}
    lo 0< if hi exit then
    p 6 SKIP
-   hi lo PAIR>POINT ;
+   hi lo UTF16:PAIR>SCALAR ;
 
 \ An escape the dialect rejects, c the byte after the backslash at at.
 : BAD-ESCAPE ( ^parser n n -- ) {: p:^ at:n c:n :}
