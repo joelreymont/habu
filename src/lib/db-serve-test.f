@@ -37,8 +37,12 @@
 \ attached, both agreeing with the oracle and every answer the same;
 \ START-GC on it is E-STATE; a second ATTACH answers false, then true once
 \ the first DETACHes, which closes its caches, after which SNAPSHOT, WRITE,
-\ START-GC and DETACH on it are E-STATE; DETACH with a snapshot open is
-\ E-STATE; a halt in a TURN's wait (the writer lock held by the test's own
+\ START-GC and DETACH on it are E-STATE, and once configured as a local
+\ store it reads again; a local database configured with empty paths is
+\ E-STORE-FILE for SNAPSHOT, its files failing to open; DETACH with a snapshot open is E-STATE, as
+\ is DETACH while a task holds the local writer turn, as a writer does
+\ before it sends TURN, which closes once that task gives the turn back
+\ (DB's WITH-TURN, which the test exports); a halt in a TURN's wait (the writer lock held by the test's own
 \ writer), once the server's debug line shows the TURN read, sends END,
 \ and the next TURN is granted; the server's task halted and killed while
 \ a TURN so waits makes that call and every later one E-SESSION, a store
@@ -63,8 +67,11 @@ require src/lib/property.f
 require src/lib/fmt.f
 require src/lib/reason.f
 require src/lib/log.f
+require src/lib/test/wait.f
 
 package DB-SERVE-TEST
+
+EXPORT DB:WITH-TURN
 
 $7F000001 constant LOOPBACK
 \ The wire this client speaks.
@@ -829,10 +836,36 @@ CAST: MODEL-CELL ( ^u8 -- ^n )
    [: SERVED [: [: ;] DB:WRITE ;] DB:WITH-SESSION ;] DB:E-STATE TTHROWSQ
    [: SERVED DB:START-GC ;] DB:E-STATE TTHROWSQ
    [: SERVED DB:DETACH ;] DB:E-STATE TTHROWSQ
+   s" a detached database configured as a local store" T-LABEL
+   LOCAL-PAGES$ LOCAL-ROOT$ SERVED DB:CONFIGURE
+   SERVED [: [: 0 DB:GET 2drop ;] DB:SNAPSHOT ;] DB:WITH-SESSION
    FIRST-TASK OTHER ATTACH-AS TTRUE
    s" DETACH with a snapshot open" T-LABEL
    OTHER [: [: [: OTHER DB:DETACH ;] DB:E-STATE TTHROWSQ ;] DB:SNAPSHOT ;]
    DB:WITH-SESSION ;
+\ A local database configured with empty paths: its files fail to open.
+: EMPTY-PATHS-CASE ( -- )
+   s" a local database with empty paths: SNAPSHOT" T-LABEL
+   s" " s" " HOLDER DB:CONFIGURE
+   [: HOLDER [: [: ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;] DB:E-STORE-FILE TTHROWSQ ;
+\ The local writer turn of OTHER held by the test's task until TURN-GO is
+\ set, as a writer holds it from taking it to its TURN.
+variable TURN-TAKEN
+variable TURN-GO
+: TURN-HOLD ( -- )
+   OTHER [: 1 TURN-TAKEN !  [: TURN-GO @ 0<> ;] TEST-WAIT:POLL ;] WITH-TURN
+   0 TASK:RETURN ;
+\ DETACH while the task holds the turn is E-STATE; once it gives the turn
+\ back DETACH closes, and OTHER attaches again for the cases after.
+: TURN-DETACH-CASE ( -- )
+   s" DETACH while a task holds the local writer turn" T-LABEL
+   0 TURN-TAKEN !  0 TURN-GO !  ['] TURN-HOLD SECOND-TASK TASK:ACTIVATE
+   TURN-TAKEN 1 SECOND-TASK TEST-WAIT:FOR-CELL
+   [: OTHER DB:DETACH ;] DB:E-STATE TTHROWSQ
+   1 TURN-GO !  SECOND-TASK JOINED
+   s" DETACH once the turn is given back" T-LABEL
+   OTHER DB:DETACH FIRST-TASK JOINED
+   FIRST-TASK OTHER ATTACH-AS TTRUE ;
 \ The test's own writer on beta's files holds its writer lock until UNLOCK.
 : BETA-HOLDER ( -- )
    HOLDER [: [: LOCK-HOLD ;] DB:WRITE ;] DB:WITH-SESSION 0 TASK:RETURN ;
@@ -908,7 +941,7 @@ variable WAIT-KEY
    FIRST-TASK JOINED ;
 : ATTACH-CASES ( -- )
    CLIENT-SETUP CREATE-SERVED-CASE ORACLE-CASE BUSY-ATTACH-CASE
-   HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES ;
+   EMPTY-PATHS-CASE TURN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES ;
 
 : CASES ( -- )
    LISTEN CREATE-CASE

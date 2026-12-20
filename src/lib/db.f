@@ -349,9 +349,9 @@ $FFFFFFFF 8 - PAGE-BYTES / constant FETCH-MOST
 \   live --the reader task meets the end of stream, a failed read or an
 \     answer that breaks the protocol; or a send fails: the socket shut
 \     down, every waiter woken--> lost (Eof)
-\   live, lost --DB:DETACH, no handle open, no request waiting, the writer
-\     idle: the socket shut down, the reader joined, the socket and every
-\     cache closed--> closed
+\   live, lost --DB:DETACH, holding the local writer turn, which no writer
+\     holds or waits for, no handle open, no request waiting: the socket
+\     shut down, the reader joined, the socket and every cache closed--> closed
 \ In lost every waiting request and every later one throws E-SESSION,
 \ stating why the session was lost.
 0 constant C-CONNECTING
@@ -2163,6 +2163,7 @@ STRUCTURE database OPAQUE DERIVE addr
    FIELD first ^waiter
    FIELD last ^waiter
    FIELD served ^remote  \ the session DB:ATTACH opened; NULL-PTR: local
+   FIELD detached bool   \ true from DB:DETACH until CONFIGURE or DB:ATTACH
 ;STRUCTURE
 STRUCTURE session OPAQUE DERIVE addr
    FIELD db ^database
@@ -2184,8 +2185,8 @@ private
 public
 \ Before any session of db opens: drops the database's map (DROP-MAP).
 \ Also frees the writer turn: no holder, no waiter, so it never runs while a
-\ WITH-TURN on the database does. The database is local: DB:ATTACH
-\ configures a served one.
+\ WITH-TURN on the database does. The database is local, and no longer
+\ detached (DB:DETACH): DB:ATTACH configures a served one.
 : CONFIGURE ( str str ^database -- ) {: pages:str root:str db:^ :}
    root db DATABASE-ROOT ! pages db DATABASE-PAGES !
    NULL-PTR db DATABASE-GC-TASK ! RECHECK-PAGES db DATABASE-GC-NEXT ! 0 db DATABASE-GC-STOP !
@@ -2193,13 +2194,13 @@ public
    0 db DATABASE-GC-DUE !
    db GATE TASK:FACILITY-INIT  0 db DATABASE-TURN !
    NULL-PTR db DATABASE-FIRST !  NULL-PTR db DATABASE-LAST !
-   NULL-PTR db DATABASE-SERVED !
+   NULL-PTR db DATABASE-SERVED !  false db DATABASE-DETACHED !
    db DROP-MAP ;
 
 private
-\ E-STATE for a database with no store: never configured or attached, or
-\ detached since (its paths empty).
-: STORED ( ^database -- ) DATABASE-PAGES @ STR:LEN 0= if E-STATE throw then ;
+\ E-STATE for a database DB:DETACH closed, until it is configured or
+\ attached again.
+: STORED ( ^database -- ) DATABASE-DETACHED @ if E-STATE throw then ;
 \ E-STATE unless the database is a configured local one: a served one's
 \ collector is DB:SERVE's.
 : LOCAL-STORE ( ^database -- )
@@ -2339,6 +2340,16 @@ private
    db ARRIVE {: w:^ :}
    w NULL-PTR = if db body HOLD-CALL else w db body QUEUED-CALL then ;
 
+\ Runs the body holding the turn, never waiting for it: the spec's Arrive
+\ on a free turn, then the body and the give back as WITH-TURN's; E-STATE,
+\ changing nothing, while a task holds the turn, whose waiters queue only
+\ while it is held.
+: WITH-FREE-TURN ( R ^database [ R -- S ] -- S ) {: db:^ body :}
+   db GATE-ENTER
+   db DATABASE-TURN @ 0<> if db GATE-EXIT E-STATE throw then
+   TURN-OWNER db DATABASE-TURN !  db GATE-EXIT
+   db body HOLD-CALL ;
+
 : DB-ROOT ( ^session -- str ) SESSION-DB @ DATABASE-ROOT @ ;
 : DB-SLOT ( n ^session -- str str ) {: token:n st:^ :}
    token st SESSION-DB @ DATABASE-PAGES @ st DB-ROOT st SESSION-PATHS @ SLOT-PATHS ;
@@ -2469,7 +2480,10 @@ private
 \   holding --the body's end, throw or halt: END sent, which a lost
 \     session drops--> idle (Release)
 \ The body opens the writer's handle (OPEN-WRITE), and may commit: PAGES,
-\ then COMMIT and its wait, serving no halt (Commit).
+\ then COMMIT and its wait, serving no halt (Commit). DB:DETACH closes the
+\ session only holding the local turn (WITH-FREE-TURN), so it never closes
+\ while a writer is between taking that turn and its TURN, and a writer
+\ granted the turn after it finds the database detached (STORED).
 : SERVED-WRITER ( R ^session [ R -- S ] -- S ) {: st:^session body :}
    st SESSION-DB @ DATABASE-SERVED @ {: r:^remote :}
    CW-ASKING r REMOTE-WSTATE atomic!
@@ -2478,15 +2492,16 @@ private
    [: r SEND-END  CW-IDLE r REMOTE-WSTATE atomic! ;] finally ;
 \ The local turn, then the stable lock file; a served database's server
 \ turn in place of the lock (SERVED-WRITER), so two tasks of one client
-\ never ask for the turn on its one session.
+\ never ask for the turn on its one session. Whether db is served is read
+\ holding the local turn, which DB:DETACH holds while it closes.
 : WITH-STABLE-WRITER ( R ^session [ R -- S ] -- S )
    {: st:^ body :}
    st SESSION-DB @ {: db:^database :}
-   db DATABASE-SERVED @ NULL-PTR <> if
-      db [: st body SERVED-WRITER ;] WITH-TURN
-   else
-      db STORED  db [: st body LOCKED-WRITER ;] WITH-TURN
-   then ;
+   db [: db DATABASE-SERVED @ NULL-PTR <> if
+         st body SERVED-WRITER
+      else
+         db STORED  st body LOCKED-WRITER
+      then ;] WITH-TURN ;
 
 : GC-SIGNAL ( ^database -- )
    {: db:^ :}
@@ -4098,12 +4113,24 @@ private
    address port r DIAL  path where token r UPGRADE  ATTACH-OP name r GREETED ;
 : ROOT-NAME$ ( ^remote -- str ) dup ROOT-AT$ swap REMOTE-ROOT-LEN @ >str ;
 : PAGES-NAME$ ( ^remote -- str ) dup PAGES-AT$ swap REMOTE-PAGES-LEN @ >str ;
-\ Under the gate: the session closed when no handle is open or opening, no
-\ request waits and the writer is idle; false when one is.
+\ Under the gate: the session closed when no handle is open or opening and
+\ no request waits; false when one is.
 : CLOSING ( ^remote -- bool ) {: r:^remote :}
-   r REMOTE-HANDLES @ 0<> r REMOTE-FIRST @ NULL-PTR <> or
-   r REMOTE-WSTATE atomic@ CW-IDLE <> or if false exit then
+   r REMOTE-HANDLES @ 0<> r REMOTE-FIRST @ NULL-PTR <> or if false exit then
    C-CLOSED r REMOTE-STATE atomic!  true ;
+\ DETACH's steps, holding db's writer turn; E-STATE for a db not attached,
+\ which a DETACH before it may have left.
+: CLOSE-SERVED ( ^database -- ) {: db:^database :}
+   db DATABASE-SERVED @ {: r:^remote :}
+   r NULL-PTR = if E-STATE throw then
+   r [: r CLOSING ;] GUARDED 0= if E-STATE throw then
+   r REMOTE-CONN @ TCP4:BOTH TCP4:SHUTDOWN drop
+   r REMOTE-READER @ {: task:^n :}
+   task TASK:JOIN MATCH result ok OF drop ENDOF err OF drop ENDOF ;MATCH
+   task TASK:FREE
+   NULL-PTR db DATABASE-SERVED !  true db DATABASE-DETACHED !  db DROP-MAP
+   s" " db DATABASE-PAGES !  s" " db DATABASE-ROOT !
+   r FREE-REMOTE ;
 
 public
 \ Attaches db, unconfigured or detached, to the store named name that the
@@ -4136,22 +4163,18 @@ public
    failed 0<> if r FREE-REMOTE failed throw then
    r db DATABASE-SERVED !  true ;
 \ Ends db's session and drops its caches: the socket shut down, the reader
-\ task joined, the socket and every cache closed, db unattached and its
-\ paths, which named the freed caches, emptied, so SNAPSHOT, WRITE and
-\ START-GC on it are E-STATE until it is configured or attached again.
-\ E-STATE while a handle of db is open or opening, a request waits, or its
-\ writer asks for or holds the turn; and for a db not attached.
+\ task joined, the socket and every cache closed, db unattached and
+\ detached, its paths, which named the freed caches, emptied, so SNAPSHOT,
+\ WRITE and START-GC on it are E-STATE until it is configured or attached
+\ again. It holds db's writer turn while it closes, so a writer that
+\ arrives meanwhile waits and then finds db detached. E-STATE while a task
+\ holds or waits for the writer turn (a writer from taking it to the end
+\ of its TURN), a handle of db is open or opening, or a request waits; and
+\ for a db not attached. Its first test leaves a db never configured,
+\ whose turn's gate is not made, untouched.
 : DETACH ( ^database -- ) {: db:^database :}
-   db DATABASE-SERVED @ {: r:^remote :}
-   r NULL-PTR = if E-STATE throw then
-   r [: r CLOSING ;] GUARDED 0= if E-STATE throw then
-   r REMOTE-CONN @ TCP4:BOTH TCP4:SHUTDOWN drop
-   r REMOTE-READER @ {: task:^n :}
-   task TASK:JOIN MATCH result ok OF drop ENDOF err OF drop ENDOF ;MATCH
-   task TASK:FREE
-   NULL-PTR db DATABASE-SERVED !  db DROP-MAP
-   s" " db DATABASE-PAGES !  s" " db DATABASE-ROOT !
-   r FREE-REMOTE ;
+   db DATABASE-SERVED @ NULL-PTR = if E-STATE throw then
+   db [: db CLOSE-SERVED ;] WITH-FREE-TURN ;
 \ Makes an empty store named name in the DB:SERVE behind the route url,
 \ the bearer token admitting it, as ATTACH connects. E-STORE-NAME for a bad
 \ name or one a store has; E-SESSION as ATTACH's.
