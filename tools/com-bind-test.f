@@ -27,8 +27,9 @@
 \ BSTR, an enum of another library, two words Habu reads as one, a name
 \ --strip leaves that Habu cannot declare, an enum member's constant no
 \ definition can take or an argument holding a carriage return or line feed
-\ or a --cast file or --package holding a blank not rejected before the file
-\ is written; a
+\ or a --cast file or --package holding a blank or a vertical tab, which
+\ Habu's reader also ends a token on, not rejected before the file is
+\ written; a
 \ missing library file not named as missing.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
@@ -828,24 +829,32 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    hook FS:REMOVE-FILE
    s" a --cast file holding a blank is rejected before the file is written" T-LABEL
    SCRRUN FIXTURE-MANIFEST s" I" out HOOK s" com bind hook.f" CAST-RUN {: got:n :}
-   CMD:ERR$ s" --cast takes a file with no blank: `com bind hook.f`" STR:CONTAINS? TTRUE
+   CMD:ERR$ s" --cast takes a file with no space or C0 control: `com bind hook.f`" STR:CONTAINS? TTRUE
    got EXIT-STATUS:USAGE T=
    out FS:EXISTS? {: wrote:bool :}
    wrote TFALSE
    wrote if out FS:REMOVE-FILE then ;
 
 \ A --package holding a blank, which the file's package line would write as
-\ two tokens, is rejected with the usage status and writes no file.
+\ two tokens, is rejected with the usage status and writes no file; so is one
+\ holding a vertical tab, a byte Habu's reader also ends a token on.
 : TEST-PACKAGE ( CMD:command ^ARENA:arena -- CMD:command )
    {: a:^ :}
    a s" com-bind-case.f" TMP-PATH {: out:str :}
    s" a --package holding a blank is rejected before the file is written" T-LABEL
    SCRRUN FIXTURE-MANIFEST s" COM BIND" s" I" out PACKAGE-ARGS BIND-END {: got:n :}
-   CMD:ERR$ s" --package takes a name with no blank: `COM BIND`" STR:CONTAINS? TTRUE
+   CMD:ERR$ s" --package takes a name with no space or C0 control: `COM BIND`" STR:CONTAINS? TTRUE
    got EXIT-STATUS:USAGE T=
    out FS:EXISTS? {: wrote:bool :}
    wrote TFALSE
-   wrote if out FS:REMOVE-FILE then ;
+   wrote if out FS:REMOVE-FILE then
+   s" a --package holding a vertical tab is rejected before the file is written" T-LABEL
+   SCRRUN FIXTURE-MANIFEST s\" COM\vBIND" s" I" out PACKAGE-ARGS BIND-END {: vt-got:n :}
+   CMD:ERR$ s\" --package takes a name with no space or C0 control: `COM\vBIND`" STR:CONTAINS? TTRUE
+   vt-got EXIT-STATUS:USAGE T=
+   out FS:EXISTS? {: vt-wrote:bool :}
+   vt-wrote TFALSE
+   vt-wrote if out FS:REMOVE-FILE then ;
 
 : TEST-REJECTIONS ( CMD:command ^ARENA:arena -- CMD:command )
    {: a:^ :}

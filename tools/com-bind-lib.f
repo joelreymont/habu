@@ -23,8 +23,8 @@
 \ with QUERY's arguments and then the interface's name in the library,
 \ ( ^ARENA:arena COM:unknown ^u8 str -- COM:unknown ), and the file requires
 \ FILE after its other requires. WORD, FILE and the --package NAME are each
-\ written as one token, so one empty or holding a blank is rejected before
-\ the file is written. The file opens with one header, each fact once: that tools/com-bind.f
+\ written as one token, so one empty or holding a byte Habu's reader ends a
+\ token on, a space or a C0 control, is rejected before the file is written. The file opens with one header, each fact once: that tools/com-bind.f
 \ wrote its COM bindings, the library's name, the --typelib path as given, the
 \ library's LIBID and version, the SHA-256 of the library file's bytes, the
 \ manifest's path, the command line the tool ran with, each argument quoted as
@@ -46,6 +46,7 @@ require src/lib/ffi-abi.f
 require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/source-lex.f
 require src/lib/string.f
 require src/lib/utf16.f
 require src/lib/vector.f
@@ -421,33 +422,38 @@ TYPED-VARIABLE JOB ^job
    i 3 + ARG JOB @ JOB-MINOR !
    i 4 + ;
 
-\ Whether the text is one token a written line can hold: not empty, no
-\ blank in it.
+\ Whether the text is one token as Habu's reader reads it: not empty, and no
+\ byte in it that ends a token (LINT-LEX:ENGINE-DELIM?, a space or a C0
+\ control).
 : TOKEN? ( str -- bool )
    {: s:str :}
-   s STR:LEN 0<>  s 32 STR:COUNT-CHAR  s 9 STR:COUNT-CHAR +  0=  and ;
+   s STR:LEN 0= if false exit then
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ LINT-LEX:ENGINE-DELIM? if false unloop exit then
+   loop
+   true ;
 
 \ The cast hook's word and the file defining it; each is written as one
-\ token, so one that is empty or holds a blank is rejected.
+\ token, so one that is not a TOKEN? is rejected.
 : CAST-OPTION ( n -- n )
    {: i:n :}
    i 2 + SCRIPT-ARGC < 0= if s" --cast takes WORD and FILE after " i ARG REJECT-ARG then
    i GIVEN-CAST GIVE
    i 1+ ARG {: word:str :}
    i 2 + ARG {: file:str :}
-   word TOKEN? 0= if s" --cast takes a word with no blank: " word REJECT-ARG then
-   file TOKEN? 0= if s" --cast takes a file with no blank: " file REJECT-ARG then
+   word TOKEN? 0= if s" --cast takes a word with no space or C0 control: " word REJECT-ARG then
+   file TOKEN? 0= if s" --cast takes a file with no space or C0 control: " file REJECT-ARG then
    word JOB @ JOB-CAST-WORD !
    file JOB @ JOB-CAST-FILE !
    i 3 + ;
 
-\ The package the file opens, written as one token, so one that is empty or
-\ holds a blank is rejected.
+\ The package the file opens, written as one token, so one that is not a
+\ TOKEN? is rejected.
 : PACKAGE-OPTION ( n -- n )
    {: i:n :}
    i GIVEN-PACKAGE JOB @ JOB-PACKAGE SET {: next:n :}
    JOB @ JOB-PACKAGE @ {: name:str :}
-   name TOKEN? 0= if s" --package takes a name with no blank: " name REJECT-ARG then
+   name TOKEN? 0= if s" --package takes a name with no space or C0 control: " name REJECT-ARG then
    next ;
 
 \ Reads the option at i; answers the index after it.
