@@ -11,16 +11,21 @@
 \ release. COM text is WTF-8, so any BSTR, an unpaired surrogate included,
 \ converts to it and back unchanged.
 \ A failed HRESULT (bit 31 set) is logged with the IErrorInfo description and
-\ thrown as E-COM; each call first clears the thread's error object, so a
-\ description is the failing call's. HRESULTs are answered as their 32 bits.
+\ thrown as E-COM. DONE takes the thread's error object's description unasked;
+\ DONE-OF, for a call through an interface the caller names, only when the
+\ called object vouches for it through ISupportErrorInfo, as .NET does. Each
+\ call first clears the thread's error object, so a description is the
+\ failing call's; .NET clears none, so its description can be one an earlier,
+\ unrelated call left on the thread. HRESULTs are answered as their 32 bits.
 \ A call through a null interface (METHOD, and so QUERY, QUERY?, IDENTITY and
 \ every binding, or RETAIN) calls nothing and throws E-COM with E_POINTER,
 \ 0x80004003, and no description: the library's defined failure for a null
 \ `this`, where DispCallFunc would call the vtable offset as an address, and
 \ .NET throws NullReferenceException. Releasing a null releases nothing.
-\ STORAGE CLASS. TASK-LOCAL: the latest E-COM's HRESULT and description, a
-\ vector the task's ending releases (the main task's lasts the process), the
-\ VARIANT AddRef and Release answer into, and RELEASE-IF's gate.
+\ STORAGE CLASS. TASK-LOCAL: the latest E-COM's HRESULT, whether it took a
+\ description, and the description, a vector the task's ending releases (the
+\ main task's lasts the process), the VARIANT AddRef and Release answer into,
+\ and RELEASE-IF's gate.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/arena.f
 require src/lib/adt/option.f
@@ -148,11 +153,12 @@ $80004002 constant E-NOINTERFACE
 $80004003 constant E-POINTER
 $8007000E constant E-OUTOFMEMORY
 $FFFFFFFF constant LOW32
-\ IUnknown's and IErrorInfo's vtable byte offsets.
+\ IUnknown's, IErrorInfo's and ISupportErrorInfo's vtable byte offsets.
 0 constant QUERY-SLOT
 8 constant ADDREF-SLOT
 16 constant RELEASE-SLOT
 40 constant DESCRIPTION-SLOT
+24 constant SUPPORTS-SLOT          \ InterfaceSupportsErrorInfo
 
 \ An x64 VARIANTARG: vt in the low 16 bits of the first cell, whose three
 \ reserved words stay zero, and the value in the second.
@@ -183,10 +189,11 @@ CAST: >UNKNOWN-CELL ( ^u8 -- ^unknown )
 \ A BSTR's characters, SysStringByteLen bytes long.
 CAST: BSTR>BYTES ( n -- ^u8 )
 
-\ The task's latest E-COM: its HRESULT, and its description, none until the
-\ task's first.
+\ The task's latest E-COM: its HRESULT, its description, none until the
+\ task's first, and whether it took one, LAST-TEXT's bytes empty when not.
 TASK:+USER LAST-HR n
 TASK:+USER LAST-TEXT nullable<VEC:vector<u8>>
+TASK:+USER LAST-TOOK bool
 TASK:+USER RELEASED arg
 \ RELEASE-IF's gate and the ^x it is asked with, the gate none outside a
 \ RELEASE-IF and while it runs; GATE-ARG means nothing while the gate is none.
@@ -318,32 +325,43 @@ private
    {: b:n v:^ :}
    [: b v COPY-BSTR ;] [: b SYS-FREE ;] finally ;
 
-\ The thread's error object's description, appended to v.
-: DESCRIBE ( ^VEC:vector<u8> ^ARENA:arena -- )
-   {: v:^ a:^ :}
+\ Takes the thread's error object and, when `vouched` answers true for it,
+\ appends its description to v and answers true: false for no object, one
+\ `vouched` refuses, released with the arena, or a GetDescription that fails
+\ or answers a null BSTR. The asking calls use INVOKE, never FAIL.
+: DESCRIBE ( ^VEC:vector<u8> ^ARENA:arena [ ^ARENA:arena -- bool ] -- bool )
+   {: v:^ a:^ vouched :}
    a OUT-SLOT {: info:^ :}
    0 info BYTE-VIEW GET-ERROR-INFO drop
-   info @ UNKNOWN>N 0= if exit then
+   info @ UNKNOWN>N 0= if false exit then
+   a vouched execute 0= if false exit then
    a 1 cells ARENA:ALLOC drop CELL-VIEW {: out:^ :}
    a info @ DESCRIPTION-SLOT 1 RAW-METHOD
    out FFI:>CELL PASS INVOKE {: hr:n result:n :}
-   hr FAILED? result FAILED? or if exit then
-   out @ 0= if exit then
-   out @ v APPEND-BSTR ;
+   hr FAILED? result FAILED? or if false exit then
+   out @ 0= if false exit then
+   out @ v APPEND-BSTR
+   true ;
 
-\ Records the HRESULT as the task's latest E-COM, logs it and throws E-COM.
-: FAIL ( n -- )
-   LOW32 and {: hr:n :}
+\ Records the HRESULT as the task's latest E-COM, with the description of the
+\ thread's error object when `vouched` answers true, logs it and throws E-COM.
+: FAIL-BY ( n [ ^ARENA:arena -- bool ] -- )
+   {: code:n vouched :}
+   code LOW32 and {: hr:n :}
    hr LAST-HR !
+   false LAST-TOOK !
    TEXT-OPEN {: v:^ :}
    v 0 VEC:RESIZE
-   [: v swap DESCRIBE ;] ARENA:WITH
+   [: v swap vouched DESCRIBE ;] ARENA:WITH LAST-TOOK !
    v VEC:BYTES {: text:str :}
    LOG:ERROR s" com" LOG:LINE
    s" HRESULT 0x" LOG:TEXT+ hr 8 FMT:HEX-WIDTH$ LOG:TEXT+
    text STR:LEN 0<> if s" : " LOG:TEXT+ text LOG:TEXT+ then
    LOG:;LINE
    E-COM throw ;
+
+\ FAIL-BY taking the description unasked.
+: FAIL ( n -- ) [: drop true ;] FAIL-BY ;
 
 : CHECKED ( n -- ) dup FAILED? if FAIL then drop ;
 
@@ -555,6 +573,39 @@ public
 
 private
 
+GUID: IID-SUPPORT-ERROR-INFO {DF0B3D60-548F-101B-8E65-08002B2BD119}
+
+\ Whether the object vouches for the thread's error object for a call through
+\ the interface the IID names, as .NET asks it: QueryInterface for
+\ ISupportErrorInfo answers S_OK, and so does its InterfaceSupportsErrorInfo.
+\ Through INVOKE, so a failure answers false and cannot re-enter FAIL.
+: VOUCHES? ( ^ARENA:arena unknown ^u8 -- bool )
+   {: a:^ u:unknown iid:^ :}
+   a OUT-SLOT {: support:^ :}
+   a u QUERY-SLOT 2 RAW-METHOD
+   IID-SUPPORT-ERROR-INFO FFI:>CELL PASS support FFI:>CELL PASS
+   INVOKE {: hr:n result:n :}
+   hr 0<> result 0<> or if false exit then
+   support @ UNKNOWN>N 0= if false exit then
+   a support @ SUPPORTS-SLOT 1 RAW-METHOD iid FFI:>CELL PASS
+   INVOKE {: asked:n answer:n :}
+   asked 0= answer 0= and ;
+
+public
+
+\ DONE for a call made through the interface the IID names: a failed
+\ HRESULT's description is taken only when the called object vouches for it
+\ (VOUCHES?), as .NET takes it; DONE takes it unasked.
+: DONE-OF ( call ^u8 -- )
+   {: c:call iid:^ :}
+   c CALL>FRAME FRAME-THIS @ CELL>UNKNOWN {: u:unknown :}
+   c INVOKE {: hr:n result:n :}
+   hr CHECKED
+   result FAILED? 0= if exit then
+   result [: u iid VOUCHES? ;] FAIL-BY ;
+
+private
+
 CAST: GATE>STORED ( [ ^x -- bool ] -- [ ^u8 -- bool ] )
 CAST: ARG>STORED ( ^x -- ^u8 )
 
@@ -599,12 +650,25 @@ public
    a b BSTR> OPTION:SOME ;
 
 \ The task's latest E-COM: its HRESULT and its IErrorInfo description, empty
-\ when the call set none. Valid until the task's next E-COM.
+\ when the call set none or the object did not vouch for it (DONE-OF). Valid
+\ until the task's next E-COM.
 : FAILURE ( -- n str )
    LAST-HR @
    LAST-TEXT @ MATCH nullable
       none OF s" " ENDOF
       some OF VEC:BYTES ENDOF
+   ;MATCH ;
+
+\ The latest E-COM's description: some, of any length, when it took one;
+\ none for no error object, one the called object did not vouch for
+\ (DONE-OF), or a description that failed or was a null BSTR. Valid as long
+\ as FAILURE.
+: DESCRIPTION ( -- option<str> )
+   LAST-TEXT @ MATCH nullable
+      none OF OPTION:NONE ENDOF
+      some OF
+         LAST-TOOK @ if VEC:BYTES OPTION:SOME else drop OPTION:NONE then
+      ENDOF
    ;MATCH ;
 
 ;package

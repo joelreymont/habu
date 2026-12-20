@@ -19,7 +19,10 @@
 \ answering some for a null BSTR, or other than some of its text for a
 \ zero-length or non-empty one; a member called through NULL, or RETAIN of
 \ it, not E-COM with E_POINTER and no description, or RELEASE-NOW of a null
-\ cell not returning.
+\ cell not returning; DONE-OF's DESCRIPTION not some text when the object
+\ vouches for it through ISupportErrorInfo, an empty one included, or not
+\ none when it answers S_FALSE, does not answer ISupportErrorInfo, or set no
+\ error object; DONE not taking the text from an object that does not vouch.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-object.f
@@ -61,6 +64,8 @@ $8000FFFF constant E-UNEXPECTED
 80 constant SET-RESOLUTION-SLOT    \ IWICBitmap::SetResolution
 40 constant SET-DESCRIPTION-SLOT   \ ICreateErrorInfo::SetDescription
 24 constant SINGLE-SLOT            \ the single-taking object's method
+32 constant RAISE-SLOT             \ the failing fake's method
+$80004005 constant E-FAIL
 
 GUID: WIC-FACTORY {cacaf262-9370-4615-a13b-9f5539da4c0a}
 GUID: IWIC-FACTORY {ec5ec8a9-c395-4314-9c77-54d7a935ff70}
@@ -69,6 +74,8 @@ GUID: IUNKNOWN {00000000-0000-0000-c000-000000000046}
 GUID: NOT-ANSWERED {0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0}
 GUID: IERRORINFO {1cf2b120-547d-101b-8e65-08002b2bd119}
 GUID: UNREGISTERED {5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d}
+GUID: ISUPPORT-ERROR-INFO {df0b3d60-548f-101b-8e65-08002b2bd119}
+GUID: FAKE-ITF {3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f}
 
 CAST: UNKNOWN>N ( COM:unknown -- n )
 CAST: BSTR>BYTES ( n -- ^u8 )
@@ -366,15 +373,20 @@ create PLAIN-VTBL 3 cells allot
    s" a live interface is not null" T-LABEL
    factory COM:NULL? TFALSE ;
 
-\ Leaves the thread an error object whose description no later call set.
-: STALE ( ^ARENA:arena -- )
-   {: a:^ :}
+\ An error object's IErrorInfo, its description the text, held by the arena.
+: ERROR-OBJECT ( ^ARENA:arena str -- COM:unknown )
+   {: a:^ text:str :}
    a COM:OUT-SLOT {: made:^ :}
    made BYTE-VIEW CREATE-ERROR-INFO
    s" CreateErrorInfo makes an error object" T-LABEL 0 T=
    a made @ SET-DESCRIPTION-SLOT 1 COM:METHOD
-   a s" stale" COM:>BSTR COM:PASS COM:DONE
-   0 a made @ IERRORINFO COM:QUERY UNKNOWN>N SET-ERROR-INFO
+   a text COM:>BSTR COM:PASS COM:DONE
+   a made @ IERRORINFO COM:QUERY ;
+
+\ Leaves the thread an error object whose description no later call set.
+: STALE ( ^ARENA:arena -- )
+   {: a:^ :}
+   0 a s" stale" ERROR-OBJECT UNKNOWN>N SET-ERROR-INFO
    s" SetErrorInfo sets the thread's error object" T-LABEL 0 T= ;
 
 : TEST-STALE ( ^ARENA:arena -- )
@@ -416,6 +428,86 @@ create PLAIN-VTBL 3 cells allot
    s" RELEASE-NOW of a null cell returns" T-LABEL
    true TTRUE ;
 
+\ Fakes whose slot 3, InterfaceSupportsErrorInfo when asked through
+\ ISupportErrorInfo, answers S_OK (VOUCH) or S_FALSE (DECLINE), and whose
+\ slot 4 sets the object's data, an IErrorInfo unless 0, as the thread's
+\ error object and answers E_FAIL.
+create VOUCH-VTBL 5 cells allot
+create DECLINE-VTBL 5 cells allot
+
+: VOUCH ( n ^u8 -- n ) 2drop 0 ;
+: DECLINE ( n ^u8 -- n ) 2drop 1 ;
+
+: RAISE ( n -- n )
+   COM:OBJECT-DATA @ {: info:n :}
+   info 0<> if 0 info SET-ERROR-INFO drop then
+   E-FAIL ;
+
+CALLBACK: ON-VOUCH ( n ^u8 -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
+CALLBACK: ON-DECLINE ( n ^u8 -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
+CALLBACK: ON-RAISE ( n -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
+
+' VOUCH ON-VOUCH-BODY !
+' DECLINE ON-DECLINE-BODY !
+' RAISE ON-RAISE-BODY !
+
+: BIND-FAKE ( ^u8 FFI-CB:callback -- )
+   {: vtbl:^ slot3 :}
+   vtbl COM:UNKNOWN-ENTRIES
+   slot3 TASK:CALLER-CONTEXT FFI-CB:ENTRY vtbl 3 cells + CELL-VIEW !
+   ON-RAISE TASK:CALLER-CONTEXT FFI-CB:ENTRY vtbl 4 cells + CELL-VIEW ! ;
+
+\ A fake on the vtable, answering ISupportErrorInfo when `asks` is true, whose
+\ slot 4 raises the error object `info`, NULL for none.
+: FAKE ( ^ARENA:arena ^u8 bool COM:unknown -- COM:unknown )
+   {: a:^ vtbl:^ asks:bool info:COM:unknown :}
+   asks if 1 else 0 then {: k:n :}
+   a vtbl ISUPPORT-ERROR-INFO k COM:OBJECT {: u:COM:unknown :}
+   info UNKNOWN>N u UNKNOWN>N COM:OBJECT-DATA !
+   u ;
+
+\ DESCRIPTION after the fake's slot 4 fails through DONE-OF, naming FAKE-ITF.
+: RAISED-OF ( ^ARENA:arena COM:unknown -- option<str> )
+   {: a:^ u:COM:unknown :}
+   [: a u RAISE-SLOT 0 COM:METHOD FAKE-ITF COM:DONE-OF ;] COM:E-COM TTHROWSQ
+   COM:DESCRIPTION ;
+
+\ DESCRIPTION after the fake's slot 4 fails through DONE.
+: RAISED ( ^ARENA:arena COM:unknown -- option<str> )
+   {: a:^ u:COM:unknown :}
+   [: a u RAISE-SLOT 0 COM:METHOD COM:DONE ;] COM:E-COM TTHROWSQ
+   COM:DESCRIPTION ;
+
+: TEST-SUPPORT ( ^ARENA:arena -- )
+   {: a:^ :}
+   VOUCH-VTBL BYTE-VIEW ON-VOUCH BIND-FAKE
+   DECLINE-VTBL BYTE-VIEW ON-DECLINE BIND-FAKE
+   a s" vouched" ERROR-OBJECT {: info:COM:unknown :}
+   a VOUCH-VTBL BYTE-VIEW true info FAKE {: vouch:COM:unknown :}
+   a DECLINE-VTBL BYTE-VIEW true info FAKE {: decline:COM:unknown :}
+   a VOUCH-VTBL BYTE-VIEW false info FAKE {: mute:COM:unknown :}
+   s" DONE-OF through an object vouching S_OK: some description" T-LABEL
+   a vouch RAISED-OF s" vouched" SOME$=
+   s" FAILURE after it answers E_FAIL and the description" T-LABEL
+   COM:FAILURE {: hr:n text:str :}
+   hr E-FAIL T=  text s" vouched" T$=
+   s" DONE-OF through an object answering S_FALSE: none" T-LABEL
+   a decline RAISED-OF NONE?
+   s" FAILURE after it answers no description" T-LABEL
+   COM:FAILURE nip s" " T$=
+   s" DONE-OF through an object not answering ISupportErrorInfo: none" T-LABEL
+   a mute RAISED-OF NONE?
+   s" DONE through the S_FALSE object takes the text" T-LABEL
+   a decline RAISED s" vouched" SOME$=
+   s" DONE through the object not answering ISupportErrorInfo takes the text" T-LABEL
+   a mute RAISED s" vouched" SOME$=
+   a VOUCH-VTBL BYTE-VIEW true a s" " ERROR-OBJECT FAKE {: empty:COM:unknown :}
+   s" DONE-OF with a vouched empty description: some empty text" T-LABEL
+   a empty RAISED-OF s" " SOME$=
+   a VOUCH-VTBL BYTE-VIEW true COM:NULL FAKE {: unset:COM:unknown :}
+   s" DONE-OF with no error object set: none" T-LABEL
+   a unset RAISED-OF NONE? ;
+
 : RUN ( ^ARENA:arena -- )
    {: a:^ :}
    a TEST-TYPELIB
@@ -432,6 +524,7 @@ create PLAIN-VTBL 3 cells allot
    factory TEST-NULL
    a TEST-NULL-CALL
    a TEST-STALE
+   a TEST-SUPPORT
    a TEST-RETAIN
    a TEST-RELEASE-NOW
    a TEST-RETAIN-GATE
