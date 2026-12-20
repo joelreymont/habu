@@ -2,10 +2,10 @@
 \ answers a zeroed VARIANT (VT_EMPTY), cleared by VariantClear at its arena's
 \ release, unless RELEASE-IF's gate refuses, and by each setter before it
 \ stores; the BSTR, interface or array copy a setter stores is the variant's
-\ own. A getter reads only the types it names, VT_BYREF never, and throws
-\ E-VARIANT with the found and expected types otherwise. REF>VARIANT makes a
-\ by-reference argument pointing into another variant, its referent: the
-\ member a call passes it to writes the referent, which the getter of its
+\ own. A getter but VARIANT>R8S reads only the types it names, VT_BYREF never,
+\ and throws E-VARIANT with the found and expected types otherwise. REF>VARIANT
+\ makes a by-reference argument pointing into another variant, its referent:
+\ the member a call passes it to writes the referent, which the getter of its
 \ type reads. The words read arrays of one dimension, ARRAY-DIMS and
 \ ZERO-BASED? any array's shape; NEW-ARRAY and NEW-RECORDS make them from 0,
 \ destroyed at their arena's release unless RELEASE-IF's gate refuses.
@@ -413,6 +413,30 @@ public
    arr ARRAY>N ANSWER BYTE-VIEW ACCESS-DATA CHECKED
    ANSWER @ >BYTES {: p:^ :}
    p body [: DATA-BODY ;] [: arr ARRAY>N UNACCESS-DATA drop ;] finally ;
+
+private
+
+\ The vector is made once the lock is held: a lock that fails makes none.
+: READ-R8 ( ^ALLOC:allocator n ^u8 -- ^VEC:vector<r> )
+   {: al:^ k:n p:^ :}
+   al k [type] r VEC:NEW-N {: v:^ :}
+   k 0 ?do
+      p i 8 * + LE:U64@ IEEE754:BITS>F64  v i VEC:AT !
+   loop
+   v ;
+
+public
+
+\ The doubles of the array x holds, in the allocator; a null array's are none.
+\ x holds a one-dimensional VT_ARRAY|VT_R8 array, as nothing here checks.
+: VARIANT>R8S ( ^ALLOC:allocator ^value -- ^VEC:vector<r> )
+   {: al:^ x:^ :}
+   x VALUE-DATA @ >ARRAY {: arr:array :}
+   arr ARRAY>BYTES MATCH nullable
+      none OF 0 ENDOF
+      some OF COUNT-AT + LE:U32@ ENDOF
+   ;MATCH {: k:n :}
+   al k arr [: READ-R8 ;] WITH-DATA ;
 
 private
 

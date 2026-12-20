@@ -16,7 +16,9 @@
 \ unsupported VARTYPE, or clearing its argument before rejecting; records not
 \ laid at their type's field offsets; an interface a VARIANT or array holds
 \ released twice or never; VARIANT>STR? answering some for a VT_BSTR holding
-\ NULL, or other than some empty text for an empty BSTR.
+\ NULL, or other than some empty text for an empty BSTR; VARIANT>R8S
+\ misreading an R8 array's doubles or their count, or answering any for an
+\ empty or null array.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-variant.f
@@ -29,6 +31,7 @@ require src/lib/reason.f
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/utf16.f
+require src/lib/vector.f
 
 package COM-VARIANT-TEST
 private
@@ -608,19 +611,49 @@ CAST: >ARRAY ( n -- COM:array )
       some OF drop false TTRUE ENDOF
    ;MATCH ;
 
-\ A VT_BSTR VARIANT holding NULL; nothing to clear.
-: NULL-BSTR ( ^ARENA:arena -- ^COM:value )
-   {: a:^ :}
+\ A VARIANT of the VARTYPE holding a null pointer; nothing to clear.
+: NULL-OF ( ^ARENA:arena n -- ^COM:value )
+   {: a:^ vt:n :}
    a VARIANT-SIZE ARENA:ALLOC drop {: p:^ :}
-   COM:VT-BSTR p LE:U16!
+   vt p LE:U16!
    p >VALUE ;
 
 : TEST-NULL-BSTR ( ^ARENA:arena -- )
    {: a:^ :}
    s" VARIANT>STR? of a VT_BSTR holding NULL is none" T-LABEL
-   a a NULL-BSTR COM:VARIANT>STR? NONE?
+   a a COM:VT-BSTR NULL-OF COM:VARIANT>STR? NONE?
    s" VARIANT>STR? of an empty BSTR is some empty text" T-LABEL
    a a s" " TEXT COM:VARIANT>STR? s" " SOME$= ;
+
+: FILL-R8 ( ^u8 -- ) {: p:^ :}
+   1.5 IEEE754:F64>BITS p LE:U64!
+   -2.25 IEEE754:F64>BITS p 8 + LE:U64!
+   1000000.5 IEEE754:F64>BITS p 16 + LE:U64! ;
+
+\ An R8 array of k elements from 0, FILL-R8's when k is 3, held by a VARIANT.
+: R8-VARIANT ( ^ARENA:arena n -- ^COM:value )
+   {: a:^ k:n :}
+   a COM:VT-R8 k COM:NEW-ARRAY {: arr:COM:array :}
+   k 3 = if arr [: FILL-R8 ;] COM:WITH-DATA then
+   a COM:VARIANT {: x:^ :}
+   arr x COM:ARRAY>VARIANT
+   x ;
+
+: BITS@ ( ^VEC:vector<r> n -- n ) VEC:AT @ IEEE754:F64>BITS ;
+
+: TEST-R8S ( ^ARENA:arena -- )
+   {: a:^ :}
+   a ARENA:ALLOCATOR a 3 R8-VARIANT COM:VARIANT>R8S {: v:^ :}
+   s" VARIANT>R8S reads an R8 array's count" T-LABEL
+   v VEC:COUNT 3 T=
+   s" VARIANT>R8S reads an R8 array's doubles in order" T-LABEL
+   v 0 BITS@ 1.5 IEEE754:F64>BITS T=
+   v 1 BITS@ -2.25 IEEE754:F64>BITS T=
+   v 2 BITS@ 1000000.5 IEEE754:F64>BITS T=
+   s" VARIANT>R8S of an empty R8 array is empty" T-LABEL
+   a ARENA:ALLOCATOR a 0 R8-VARIANT COM:VARIANT>R8S VEC:COUNT 0 T=
+   s" VARIANT>R8S of a null R8 array is empty" T-LABEL
+   a ARENA:ALLOCATOR a COM:VT-ARRAY COM:VT-R8 or NULL-OF COM:VARIANT>R8S VEC:COUNT 0 T= ;
 
 \ The text E-VARIANT states for a BSTR read as an integer.
 : STATED ( ^COM:value -- n str )
@@ -689,6 +722,7 @@ CAST: >ARRAY ( n -- COM:array )
    a TEST-DIMENSIONS
    a TEST-SHAPE
    a TEST-NULL-BSTR
+   a TEST-R8S
    a TEST-MISMATCH ;
 
 global
