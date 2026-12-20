@@ -2635,13 +2635,22 @@ variable BIND-UNBIND-FAIL             \ the first code that ended the tries
    urc 0<> if urc BIND-UNBIND-KEEP then
    true ;
 
-\ Tries until BIND-UNBIND-TRIES are made or either task kept a code; answers
-\ the binds that won.
+\ Tries until either task kept a code, or until BIND-UNBIND-TRIES are made and
+\ one bind won; answers the binds that won. A bind is rejected only while the
+\ other task holds the slot, and a task preempted holding it can outlast every
+\ try the other makes, so a fixed count of tries can win none. A bind that
+\ meets the slot free wins, and a task that ends its tries leaves it free, so
+\ each task wins in the end; one that never does hangs, named by its WAIT line.
 : BIND-UNBIND-RUN ( -- n )
-   0 BIND-UNBIND-TRIES 0 ?do
-      BIND-UNBIND-FAIL atomic@ 0<> if leave then
-      BIND-UNBIND-TRY if 1+ then
-   loop ;
+   0 0
+   begin {: won:n tries:n :}
+      won tries
+      BIND-UNBIND-FAIL atomic@ 0=
+      tries BIND-UNBIND-TRIES < won 0= or and
+   while
+      BIND-UNBIND-TRY if swap 1+ swap then 1+
+   repeat
+   drop ;
 
 : BIND-UNBIND-PEER-BODY ( -- )
    1 BIND-UNBIND-READY atomic!
@@ -2655,7 +2664,7 @@ variable BIND-UNBIND-FAIL             \ the first code that ended the tries
    ['] BIND-UNBIND-PEER-BODY BIND-UNBIND-PEER TASK:ACTIVATE
    [: BIND-UNBIND-READY atomic@ 0<> ;] TEST-WAIT:POLL
    1 BIND-UNBIND-START atomic!
-   BIND-UNBIND-RUN {: mine:n :}
+   BIND-UNBIND-RUN drop
    BIND-UNBIND-PEER TASK:JOIN JOIN-UNWRAP {: theirs:n threw:n :}
    \ Clears a binding main's rejected unbind left; the peer's ended with it.
    BIND-SLOT TASK:CONTEXT-UNBIND
@@ -2666,8 +2675,6 @@ variable BIND-UNBIND-FAIL             \ the first code that ended the tries
    SB-APPEND BIND-UNBIND-FAIL atomic@ FMT:SB-INT
    SB$ T-LABEL
    BIND-UNBIND-FAIL atomic@ 0 T=
-   s" each task won binds" T-LABEL
-   mine 0<> theirs 0<> and TTRUE
    s" the race leaves no task live" T-LABEL
    NO-TASK-LIVE? TTRUE ;
 
