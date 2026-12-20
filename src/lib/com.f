@@ -266,9 +266,8 @@ private
    r BYTE-VIEW DISP-CALL
    r ARG-VALUE @ LOW32 and ;
 
-\ METHOD without its null test, for a caller that wants DispCallFunc's null
-\ `this`, which calls the vtable offset as an address (FILL-IN), or tests its
-\ own (DESCRIBE, which FAIL runs).
+\ METHOD without its null test: a null `this` has DispCallFunc call the
+\ offset as an address, and the calls FAIL makes test their own.
 : RAW-METHOD ( ^ARENA:arena unknown n n -- call )
    {: a:^ u:unknown off:n count:n :}
    a FRAME-BYTES ARENA:ALLOC drop >FRAME {: f:^ :}
@@ -326,33 +325,30 @@ private
    [: b v COPY-BSTR ;] [: b SYS-FREE ;] finally ;
 
 \ Takes the thread's error object and, when `vouched` answers true for it,
-\ appends its description to v and answers true: false for no object, one
-\ `vouched` refuses, released with the arena, or a GetDescription that fails
-\ or answers a null BSTR. The asking calls use INVOKE, never FAIL.
-: DESCRIBE ( ^VEC:vector<u8> ^ARENA:arena [ ^ARENA:arena -- bool ] -- bool )
-   {: v:^ a:^ vouched :}
+\ answers its description's BSTR, the caller's to free: 0 for none.
+: DESCRIBE ( ^ARENA:arena [ ^ARENA:arena -- bool ] -- n )
+   {: a:^ vouched :}
    a OUT-SLOT {: info:^ :}
    0 info BYTE-VIEW GET-ERROR-INFO drop
-   info @ UNKNOWN>N 0= if false exit then
-   a vouched execute 0= if false exit then
+   info @ UNKNOWN>N 0= if 0 exit then
+   a vouched execute 0= if 0 exit then
    a 1 cells ARENA:ALLOC drop CELL-VIEW {: out:^ :}
    a info @ DESCRIPTION-SLOT 1 RAW-METHOD
    out FFI:>CELL PASS INVOKE {: hr:n result:n :}
-   hr FAILED? result FAILED? or if false exit then
-   out @ 0= if false exit then
-   out @ v APPEND-BSTR
-   true ;
+   hr FAILED? result FAILED? or if 0 exit then
+   out @ ;
 
 \ Records the HRESULT as the task's latest E-COM, with the description of the
 \ thread's error object when `vouched` answers true, logs it and throws E-COM.
 : FAIL-BY ( n [ ^ARENA:arena -- bool ] -- )
    {: code:n vouched :}
    code LOW32 and {: hr:n :}
+   TEXT-OPEN {: v:^ :}
+   [: vouched DESCRIBE ;] ARENA:WITH {: b:n :}
    hr LAST-HR !
    false LAST-TOOK !
-   TEXT-OPEN {: v:^ :}
    v 0 VEC:RESIZE
-   [: v swap vouched DESCRIBE ;] ARENA:WITH LAST-TOOK !
+   b 0<> if b v APPEND-BSTR true LAST-TOOK ! then
    v VEC:BYTES {: text:str :}
    LOG:ERROR s" com" LOG:LINE
    s" HRESULT 0x" LOG:TEXT+ hr 8 FMT:HEX-WIDTH$ LOG:TEXT+
@@ -575,10 +571,8 @@ private
 
 GUID: IID-SUPPORT-ERROR-INFO {DF0B3D60-548F-101B-8E65-08002B2BD119}
 
-\ Whether the object vouches for the thread's error object for a call through
-\ the interface the IID names, as .NET asks it: QueryInterface for
-\ ISupportErrorInfo answers S_OK, and so does its InterfaceSupportsErrorInfo.
-\ Through INVOKE, so a failure answers false and cannot re-enter FAIL.
+\ Whether QueryInterface for ISupportErrorInfo and InterfaceSupportsErrorInfo
+\ of the IID both answer S_OK, as .NET asks. INVOKE keeps FAIL from re-entry.
 : VOUCHES? ( ^ARENA:arena unknown ^u8 -- bool )
    {: a:^ u:unknown iid:^ :}
    a OUT-SLOT {: support:^ :}
@@ -593,9 +587,8 @@ GUID: IID-SUPPORT-ERROR-INFO {DF0B3D60-548F-101B-8E65-08002B2BD119}
 
 public
 
-\ DONE for a call made through the interface the IID names: a failed
-\ HRESULT's description is taken only when the called object vouches for it
-\ (VOUCHES?), as .NET takes it; DONE takes it unasked.
+\ DONE for a call through the interface the IID names: a failure takes the
+\ error object's description only when the called object vouches for it.
 : DONE-OF ( call ^u8 -- )
    {: c:call iid:^ :}
    c CALL>FRAME FRAME-THIS @ CELL>UNKNOWN {: u:unknown :}
@@ -641,17 +634,15 @@ public
    b 0<> if b v APPEND-BSTR then
    v VEC:BYTES ;
 
-\ Some of the BSTR's text copied into the arena, the empty text for a
-\ zero-length one, and the BSTR freed; none for a null BSTR, which .NET reads
-\ as a null string.
+\ BSTR> answering some of the text, empty for a zero-length BSTR, and none
+\ for a null one, which .NET reads as a null string.
 : BSTR>? ( ^ARENA:arena n -- option<str> )
    {: a:^ b:n :}
    b 0= if OPTION:NONE exit then
    a b BSTR> OPTION:SOME ;
 
-\ The task's latest E-COM: its HRESULT and its IErrorInfo description, empty
-\ when the call set none or the object did not vouch for it (DONE-OF). Valid
-\ until the task's next E-COM.
+\ The task's latest E-COM: its HRESULT and the description it took, empty
+\ for none. Valid until the task's next E-COM.
 : FAILURE ( -- n str )
    LAST-HR @
    LAST-TEXT @ MATCH nullable
@@ -659,10 +650,8 @@ public
       some OF VEC:BYTES ENDOF
    ;MATCH ;
 
-\ The latest E-COM's description: some, of any length, when it took one;
-\ none for no error object, one the called object did not vouch for
-\ (DONE-OF), or a description that failed or was a null BSTR. Valid as long
-\ as FAILURE.
+\ The latest E-COM's description, of any length, or none when it took none;
+\ valid as long as FAILURE.
 : DESCRIPTION ( -- option<str> )
    LAST-TEXT @ MATCH nullable
       none OF OPTION:NONE ENDOF

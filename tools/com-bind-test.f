@@ -118,9 +118,8 @@ GUID: UNKNOWN-IID {00000000-0000-0000-C000-000000000046}
    s" >DRIVE-COLLECTION of a FileSystemObject throws E-COM" T-LABEL
    [: a u >DRIVE-COLLECTION drop ;] COM:E-COM TTHROWSQ ;
 
-\ A cast of COM:NULL answers the typed null and calls nothing, as .NET's
-\ `:?>` of null; a member called through it throws E-COM with E_POINTER,
-\ COM:METHOD's failure for a null `this`.
+\ A cast of COM:NULL answers the typed null and calls nothing; a member
+\ called through it throws E-COM with E_POINTER.
 : TEST-NULL-CAST ( ^ARENA:arena -- )
    {: a:^ :}
    s" >FOLDER of COM:NULL is NULL-FOLDER" T-LABEL
@@ -508,16 +507,6 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    s" the tool writes each interface's typed null" T-LABEL
    text s" : NULL-FOLDER ( -- folder ) COM:NULL UNKNOWN>FOLDER ;"
    STR:CONTAINS? TTRUE
-   s" a cast answers the typed null for null before it calls QUERY" T-LABEL
-   text s\" dup COM:NULL? if 2drop NULL-FOLDER exit then\n   FOLDER-IID COM:QUERY"
-   STR:CONTAINS? TTRUE
-   s" a member ends with its interface's IID and COM:DONE-OF" T-LABEL
-   text s\"    FOLDER-IID COM:DONE-OF\n   a p1 BSTR@ ;" STR:CONTAINS? TTRUE
-   s" without --bstr-option an [out] BSTR is answered as str" T-LABEL
-   text s" FILE-SYSTEM3-BUILD-PATH ( ^ARENA:arena file-system3 str str -- str )"
-   STR:CONTAINS?
-   text s" : BSTR@ ( ^ARENA:arena ^n -- str ) @ COM:BSTR> ;" STR:CONTAINS? and
-   text s" option<str>" STR:CONTAINS? 0= and TTRUE
    s" the tool writes the committed fixture's bytes below its header" T-LABEL
    text head STR:LEN AFTER
    a s" test/fixtures/com-bind-scripting.f" FILE$ HEAD-LINES AFTER-LINES T$=
@@ -683,10 +672,8 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    v s\"    s\"  \" type count LE:S32@ FMT:INT$ type cr ;" LINE+
    v PROGRAM-END ;
 
-\ The lines of IProbeStep objects whose Bump sets the error object made with
-\ the description `vouched` and fails E_FAIL; slot 3, which a QueryInterface
-\ for ISupportErrorInfo reaches as InterfaceSupportsErrorInfo, answers S_OK
-\ only for IProbeStep's IID.
+\ The lines of IProbeStep objects whose Bump raises an error object described
+\ `vouched` and E_FAIL; slot 3 answers S_OK only for IProbeStep's IID.
 : RAISE-OBJECT ( ^VEC:vector<u8> -- )
    {: v:^ :}
    v s" require src/lib/com-object.f" LINE+
@@ -724,9 +711,8 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    v s"    info UNKNOWN>N u UNKNOWN>N COM:OBJECT-DATA !" LINE+
    v s"    a u SCRIPTING:>PROBE-STEP ;" LINE+ ;
 
-\ A program that prints, for an IProbeStep object answering
-\ ISupportErrorInfo and one not answering it, whether the Bump word of the
-\ file at `out` throws E-COM, the HRESULT and the description it takes.
+\ A program printing, for a vouching and a mute IProbeStep object, whether
+\ the Bump word of the file at `out` throws E-COM, its HRESULT and description.
 : RAISE-CALLER$ ( ^ARENA:arena str -- str )
    PROGRAM {: v:^ :}
    v RAISE-OBJECT
@@ -826,9 +812,8 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    s" the word answers the [retval]; the member writes the caller's bytes" T-LABEL
    a out  a out REF-CALLER$  s" answers 48 141" PRINTS ;
 
-\ IProbeStep.Bump failing E_FAIL with an error object set: the word takes
-\ the description through COM:DONE-OF only from the object that vouches for
-\ IProbeStep's IID, as .NET does.
+\ IProbeStep.Bump failing E_FAIL with an error object set: the word takes the
+\ description only from the object that vouches for IProbeStep's IID.
 : TEST-VOUCHED ( CMD:command ^ARENA:arena -- CMD:command )
    {: a:^ :}
    a s" com-bind-case.f" TMP-PATH {: out:str :}

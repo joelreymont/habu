@@ -380,7 +380,7 @@ public
    ;MATCH DIMS-AT + LE:U16@ ;
 
 \ True only for a non-null array of one dimension whose lower bound is 0, the
-\ shape .NET reads as T[] (olevariant.cpp's SafeArray marshaler).
+\ shape .NET reads as T[].
 : ZERO-BASED? ( array -- bool )
    ARRAY>BYTES MATCH nullable
       none OF false exit ENDOF

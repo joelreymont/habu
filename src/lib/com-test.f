@@ -18,11 +18,13 @@
 \ count; NULL? answering false for NULL or true for a live interface; BSTR>?
 \ answering some for a null BSTR, or other than some of its text for a
 \ zero-length or non-empty one; a member called through NULL, or RETAIN of
-\ it, not E-COM with E_POINTER and no description, or RELEASE-NOW of a null
-\ cell not returning; DONE-OF's DESCRIPTION not some text when the object
-\ vouches for it through ISupportErrorInfo, an empty one included, or not
-\ none when it answers S_FALSE, does not answer ISupportErrorInfo, or set no
-\ error object; DONE not taking the text from an object that does not vouch.
+\ it, not E-COM with E_POINTER and no description; OWN of NULL into a full
+\ arena not throwing E-LIMIT, or calling Release through NULL; DONE-OF's
+\ DESCRIPTION not some text when the object vouches for it through
+\ ISupportErrorInfo, an empty one included, or not none when it answers
+\ S_FALSE or a failed HRESULT (or FAILURE then not the member's HRESULT),
+\ does not answer ISupportErrorInfo, set no error object or set one with no
+\ description; DONE not taking the text from an object that does not vouch.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-object.f
@@ -383,6 +385,14 @@ create PLAIN-VTBL 3 cells allot
    a text COM:>BSTR COM:PASS COM:DONE
    a made @ IERRORINFO COM:QUERY ;
 
+\ An error object no description was set on: GetDescription answers NULL.
+: BARE-OBJECT ( ^ARENA:arena -- COM:unknown )
+   {: a:^ :}
+   a COM:OUT-SLOT {: made:^ :}
+   made BYTE-VIEW CREATE-ERROR-INFO
+   s" CreateErrorInfo makes an error object" T-LABEL 0 T=
+   a made @ IERRORINFO COM:QUERY ;
+
 \ Leaves the thread an error object whose description no later call set.
 : STALE ( ^ARENA:arena -- )
    {: a:^ :}
@@ -400,6 +410,16 @@ create PLAIN-VTBL 3 cells allot
    [: a UNREGISTERED IUNKNOWN COM:CREATE-INSTANCE drop ;] COM:E-COM TTHROWSQ
    s" FAILURE answers the failing call's description" T-LABEL
    COM:FAILURE nip STR:LEN 0<> TTRUE ;
+
+\ A child of the arena with its one chunk full and its limit below what it
+\ has mapped, so every request it gets throws E-LIMIT.
+: FULL-ARENA ( ^ARENA:arena -- ^ARENA:arena )
+   ARENA:NEW-IN {: c:^ :}
+   c 1 ARENA:LIMIT!
+   begin [: c 1 cells ARENA:ALLOC 2drop ;] catch dup 0= while drop repeat
+   s" cells fill the limited arena until E-LIMIT" T-LABEL
+   ARENA:E-LIMIT T=
+   c ;
 
 \ FAILURE after a call through NULL: E_POINTER, and no description although
 \ STALE left the thread one.
@@ -424,19 +444,19 @@ create PLAIN-VTBL 3 cells allot
    s" RETAIN of NULL throws E-COM" T-LABEL
    [: a COM:NULL COM:RETAIN drop ;] COM:E-COM TTHROWSQ
    POINTER-FAILURE
-   a COM:OUT-SLOT COM:RELEASE-NOW
-   s" RELEASE-NOW of a null cell returns" T-LABEL
-   true TTRUE ;
+   a FULL-ARENA {: full:^ :}
+   s" OWN of COM:NULL into a full arena throws E-LIMIT, releasing no null" T-LABEL
+   [: full COM:NULL COM:OWN drop ;] ARENA:E-LIMIT TTHROWSQ ;
 
-\ Fakes whose slot 3, InterfaceSupportsErrorInfo when asked through
-\ ISupportErrorInfo, answers S_OK (VOUCH) or S_FALSE (DECLINE), and whose
-\ slot 4 sets the object's data, an IErrorInfo unless 0, as the thread's
-\ error object and answers E_FAIL.
+\ Fakes: slot 3, InterfaceSupportsErrorInfo, answers S_OK (VOUCH), S_FALSE
+\ (DECLINE) or E_NOTIMPL (REFUSE-ASK); slot 4 raises the object's data and E_FAIL.
 create VOUCH-VTBL 5 cells allot
 create DECLINE-VTBL 5 cells allot
+create REFUSE-VTBL 5 cells allot
 
 : VOUCH ( n ^u8 -- n ) 2drop 0 ;
 : DECLINE ( n ^u8 -- n ) 2drop 1 ;
+: REFUSE-ASK ( n ^u8 -- n ) 2drop $80004001 ;   \ E_NOTIMPL
 
 : RAISE ( n -- n )
    COM:OBJECT-DATA @ {: info:n :}
@@ -445,10 +465,12 @@ create DECLINE-VTBL 5 cells allot
 
 CALLBACK: ON-VOUCH ( n ^u8 -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
 CALLBACK: ON-DECLINE ( n ^u8 -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
+CALLBACK: ON-REFUSE ( n ^u8 -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
 CALLBACK: ON-RAISE ( n -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
 
 ' VOUCH ON-VOUCH-BODY !
 ' DECLINE ON-DECLINE-BODY !
+' REFUSE-ASK ON-REFUSE-BODY !
 ' RAISE ON-RAISE-BODY !
 
 : BIND-FAKE ( ^u8 FFI-CB:callback -- )
@@ -506,7 +528,16 @@ CALLBACK: ON-RAISE ( n -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
    a empty RAISED-OF s" " SOME$=
    a VOUCH-VTBL BYTE-VIEW true COM:NULL FAKE {: unset:COM:unknown :}
    s" DONE-OF with no error object set: none" T-LABEL
-   a unset RAISED-OF NONE? ;
+   a unset RAISED-OF NONE?
+   a VOUCH-VTBL BYTE-VIEW true a BARE-OBJECT FAKE {: bare:COM:unknown :}
+   s" DONE-OF with a vouched error object of no description: none" T-LABEL
+   a bare RAISED-OF NONE?
+   REFUSE-VTBL BYTE-VIEW ON-REFUSE BIND-FAKE
+   a REFUSE-VTBL BYTE-VIEW true info FAKE {: refuse:COM:unknown :}
+   s" DONE-OF through an object whose InterfaceSupportsErrorInfo fails: none" T-LABEL
+   a refuse RAISED-OF NONE?
+   s" FAILURE after it answers the member's HRESULT, not the asking call's" T-LABEL
+   COM:FAILURE drop E-FAIL T= ;
 
 : RUN ( ^ARENA:arena -- )
    {: a:^ :}
