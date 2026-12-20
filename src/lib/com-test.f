@@ -19,8 +19,9 @@
 \ answering some for a null BSTR, or other than some of its text for a
 \ zero-length or non-empty one; a member called through NULL, or RETAIN of
 \ it, not E-COM with E_POINTER and no description; OWN of NULL into a full
-\ arena not throwing E-LIMIT, or calling Release through NULL; DONE-OF's
-\ DESCRIPTION not some text when the object vouches for it through
+\ arena not throwing E-LIMIT, or calling Release through NULL; OWN of a live
+\ interface into a full arena keeping its reference; DONE-OF's DESCRIPTION
+\ not some text when the object vouches for it through
 \ ISupportErrorInfo, an empty one included, or not none when it answers
 \ S_FALSE or a failed HRESULT (or FAILURE then not the member's HRESULT),
 \ does not answer ISupportErrorInfo, set no error object or set one with no
@@ -199,6 +200,10 @@ create PLAIN-VTBL 3 cells allot
 \ Gives up one reference to u.
 : LET-GO ( ^ARENA:arena COM:unknown -- )
    RELEASE-SLOT 0 COM:METHOD COM:DONE-N drop ;
+
+\ Takes one more reference to u, held by no arena.
+: ADD-REF ( ^ARENA:arena COM:unknown -- )
+   ADDREF-SLOT 0 COM:METHOD COM:DONE-N drop ;
 
 \ A plain object with two more references held in `a`, so a test failing
 \ by an extra release leaves it alive for the later cases.
@@ -448,6 +453,18 @@ create PLAIN-VTBL 3 cells allot
    s" OWN of COM:NULL into a full arena throws E-LIMIT, releasing no null" T-LABEL
    [: full COM:NULL COM:OWN drop ;] ARENA:E-LIMIT TTHROWSQ ;
 
+\ OWN given a reference a full arena cannot hold releases it before the throw.
+: TEST-OWN-FULL ( ^ARENA:arena -- )
+   {: a:^ :}
+   a SHARED {: u:COM:unknown :}
+   a u REFS {: base:n :}
+   a u ADD-REF
+   a FULL-ARENA {: full:^ :}
+   s" OWN of a live interface into a full arena throws E-LIMIT" T-LABEL
+   [: full u COM:OWN drop ;] ARENA:E-LIMIT TTHROWSQ
+   s" OWN releases the live interface its full arena cannot hold" T-LABEL
+   a u REFS base T= ;
+
 \ Fakes: slot 3, InterfaceSupportsErrorInfo, answers S_OK (VOUCH), S_FALSE
 \ (DECLINE) or E_NOTIMPL (REFUSE-ASK); slot 4 raises the object's data and E_FAIL.
 create VOUCH-VTBL 5 cells allot
@@ -554,6 +571,7 @@ CALLBACK: ON-RAISE ( n -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
    a factory TEST-ORDER
    factory TEST-NULL
    a TEST-NULL-CALL
+   a TEST-OWN-FULL
    a TEST-STALE
    a TEST-SUPPORT
    a TEST-RETAIN
