@@ -1048,6 +1048,7 @@ SUITE tsv
 
 SUITE json-value
    src/lib/json-value-test.f
+   src/lib/json-written-test.f
 ;SUITE
 
 SUITE byte-buffer

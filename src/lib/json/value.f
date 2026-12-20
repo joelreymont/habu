@@ -15,14 +15,16 @@
 \ object holds a key below an inner object's lo, so the stack stays below the
 \ range a check groups. The repeat earliest in the text is rejected once the
 \ whole text has read well formed.
-\ Every value a word answers lies in text PARSE checked, so GET, FIND, EACH,
-\ EACH-MEMBER and the -WHILE forms step over a value by its brackets and
-\ strings alone, where a backslash escapes the byte after it and a quote
-\ closes the string; they open a cursor only to reject, or to decode a name
-\ with an escape. WALK runs its quotation while its cursor is open. A value
-\ a walk gives borrows the text, so it stays valid after the walk. WALK keeps
-\ each open container's start on a stack that grows with its depth, so a
-\ walk of any depth takes constant machine stack.
+\ GET, FIND, EACH, EACH-MEMBER and the -WHILE forms step over a value by its
+\ brackets and strings alone, where a backslash escapes the byte after it and
+\ a quote closes the string; they open a cursor only to reject, or to decode a
+\ name with an escape. Every scan stops at the value's end and steps forward
+\ or throws a reader code: on text PARSE checked it answers as the reader
+\ would, on any other text WRITTEN takes it may answer wrongly or throw, but
+\ reads nothing outside the text. WALK runs its quotation while its cursor is
+\ open. A value a walk gives borrows the text, so it stays valid after the
+\ walk. WALK keeps each open container's start on a stack that grows with its
+\ depth, so a walk of any depth takes constant machine stack.
 \ STORAGE CLASS. CALLER-OWNED: the caller owns the text a value borrows and
 \ the vector APPEND-STRING grows. The cursor and key records live in MEM
 \ scopes, the cursor's depth mapping in a mapping of its own, and the key
@@ -186,11 +188,22 @@ private
    state first s" a member name not used before in this object"
    s" remove the repeated member" E-MEMBER REJECT-AT ;
 
-\ The value of a text read as one: only white space is around it.
+\ The byte at index i of a text; E-JSON-READ-EOF at or past its end.
+: BYTE ( str n -- n ) {: s:str i:n :}
+   i s STR:LEN u< if s STR:DATA i + c@ exit then
+   E-JSON-READ-EOF throw ;
+
+\ The value of a text read as one: only white space is around it. A text of
+\ white space alone throws E-JSON-READ-EOF; else the byte at `at` ends the
+\ backward scan.
 : TRIMMED ( str -- value ) {: text:str :}
-   0 begin text STR:DATA over + c@ WS? while 1+ repeat {: at:n :}
-   text STR:LEN begin text STR:DATA over + 1- c@ WS? while 1- repeat {: end:n :}
-   text STR:DATA at end at - VALUE-MAKE ;
+   text STR:DATA {: p:^ :}  text STR:LEN {: len:n :}
+   0 begin
+      dup len >= if E-JSON-READ-EOF throw then
+      p over + c@ WS?
+   while 1+ repeat {: at:n :}
+   len begin p over + 1- c@ WS? while 1- repeat {: end:n :}
+   p at end at - VALUE-MAKE ;
 
 public
 
@@ -202,12 +215,20 @@ public
    [: [: CHECK-KEYS ;] WITH-KEYS ;] WITH-CURSOR
    text TRIMMED ;
 
+\ The value of text JSON's writer made, kept intact since, without PARSE's
+\ check; any other text goes through PARSE.
+: WRITTEN ( str -- value ) {: text:str :}
+   text REQUIRE-SOURCE
+   text TRIMMED ;
+
 : TEXT$ ( value -- str )
    VALUE-UNMAKE {: doc:^ at:n len:n :}
    doc at + len >str ;
 
 private
 
+\ No value is empty: TRIMMED, PART and the cursor each make one of a byte
+\ or more.
 : FIRST-BYTE ( value -- n )
    TEXT$ STR:DATA c@ ;
 
@@ -236,9 +257,11 @@ private
    loop drop ;
 
 \ The negated magnitude of 0.d1..dn * 10^x for x >= n. Each zero appended
-\ grows it tenfold, so a large x ends in E-JSON-READ-NUMBER.
+\ grows it tenfold, so a large x ends in E-JSON-READ-NUMBER; past 18 zeros
+\ any nonzero magnitude leaves a cell, decided before appending any.
 : NEGATED-WHOLE ( ^u8 n n n -- n )
    {: p:^ x:n f:n count:n :}
+   x count - 18 > if E-JSON-READ-NUMBER throw then
    p f count NEGATED-DIGITS
    x count - 0 ?do 0 DIGIT-ONTO loop ;
 
@@ -293,7 +316,7 @@ private
 \ negative; the lexeme has one.
 : NEGATIVE-EXP? ( str n -- bool )
    {: s:str m:n :}
-   s STR:DATA m + 1+ c@ MINUS = ;
+   s m 1+ BYTE MINUS = ;
 
 \ Whether a number lexeme's value has no fractional part. A point exponent no
 \ cell holds outweighs every digit, so the stated exponent's sign alone decides.
@@ -347,43 +370,58 @@ private
 : NOT-KIND ( value str str -- ) {: v es:str fs:str :}
    v [: dup NEXT-INNER drop es fs WRONG-KIND ;] WITH-CURSOR ;
 
-\ NEST-END through MEMBER-ENDS scan a container's text from an index with
-\ no bound: the container's close follows every value inside it.
+\ NEST-END, SCALAR-END and WS-END read below the length and answer past it
+\ at the end (WS-END at it); VALUE-END and the walks throw E-JSON-READ-EOF.
 
 \ The index after the string or container at i. Or-ing $20 reads `[` as `{`,
 \ `]` as `}`, and no byte checked text holds outside a string as `"`.
 : NEST-END ( str n -- n ) {: s:str i:n :}
-   s STR:DATA {: p:^ :}
-   0 i begin
+   s STR:DATA {: p:^ :}  s STR:LEN {: len:n :}
+   0 i begin dup len < while
       p over + c@ $20 or
-      dup DQ = if drop 1+ begin p over + c@ dup DQ <> while
-            BACKSLASH = if 2 + else 1+ then repeat drop 1+ else
+      dup DQ = if drop 1+ begin
+            dup len >= if 2drop len 1+ exit then
+            p over + c@ dup DQ <>
+         while BACKSLASH = if 2 + else 1+ then repeat drop 1+ else
          dup LBRACE = if drop swap 1+ swap else
          RBRACE = if swap 1- swap then then 1+
       then
-      over 0=
-   until nip ;
+      over 0= if nip exit then
+   repeat 2drop len 1+ ;
 
-\ The index after the number or literal at i.
-: SCALAR-END ( str n -- n ) {: s:str i:n :}
-   s STR:DATA {: p:^ :}
-   p i + c@ {: b:n :}
+\ The index after the number or literal at i, whose first byte is b; i for
+\ none.
+: SCALAR-END ( str n n -- n ) {: s:str i:n b:n :}
    b CH-T = b CH-N = or if i 4 + exit then
    b CH-F = if i 5 + exit then
-   i begin p over + c@ NUM-CHAR? while 1+ repeat ;
+   s STR:DATA {: p:^ :}  s STR:LEN {: len:n :}
+   i begin
+      dup len >= if drop len 1+ exit then
+      p over + c@ NUM-CHAR?
+   while 1+ repeat ;
 
+\ E-JSON-READ-EOF for a value the text ends inside, E-JSON-READ-MALFORMED
+\ for no value at i.
 : VALUE-END ( str n -- n ) {: s:str i:n :}
+   s STR:LEN {: len:n :}
+   i len >= if E-JSON-READ-EOF throw then
    s STR:DATA i + c@ {: b:n :}
-   b DQ = b LBRACE = or b LBRACK = or if s i NEST-END exit then
-   s i SCALAR-END ;
+   b DQ = b LBRACE = or b LBRACK = or
+   if s i NEST-END else s i b SCALAR-END then
+   dup len > if E-JSON-READ-EOF throw then
+   dup i = if E-JSON-READ-MALFORMED throw then ;
 
 : WS-END ( str n -- n ) {: s:str i:n :}
-   s STR:DATA {: p:^ :}
-   i begin p over + c@ WS? while 1+ repeat ;
+   s STR:DATA {: p:^ :}  s STR:LEN {: len:n :}
+   i begin
+      dup len >= if exit then
+      p over + c@ WS?
+   while 1+ repeat ;
 
 \ The index of the item after a value that ends at e, or of the close.
 : NEXT-ITEM ( str n -- n ) {: s:str e:n :}
    s e WS-END {: j:n :}
+   j s STR:LEN >= if E-JSON-READ-EOF throw then
    s STR:DATA j + c@ COMMA = if s j 1+ WS-END exit then
    j ;
 
@@ -404,7 +442,10 @@ private
    {: v fs:str body :}
    v ARRAY? 0= if v s" an array" fs NOT-KIND then
    v TEXT$ {: s:str :}
-   s 1 WS-END begin s STR:DATA over + c@ RBRACK <> while
+   s 1 WS-END begin
+      dup s STR:LEN >= if E-JSON-READ-EOF throw then
+      s STR:DATA over + c@ RBRACK <>
+   while
       {: i:n :} s i VALUE-END {: e:n :}
       v i e PART body execute 0= if exit then
       s e NEXT-ITEM
@@ -415,7 +456,10 @@ private
    {: v fs:str body :}
    v OBJECT? 0= if v s" an object" fs NOT-KIND then
    v TEXT$ {: s:str :}
-   s 1 WS-END begin s STR:DATA over + c@ RBRACE <> while
+   s 1 WS-END begin
+      dup s STR:LEN >= if E-JSON-READ-EOF throw then
+      s STR:DATA over + c@ RBRACE <>
+   while
       {: k:n :} s k MEMBER-ENDS {: ke:n i:n e:n :}
       v k ke PART v i e PART body execute 0= if exit then
       s e NEXT-ITEM
@@ -522,10 +566,16 @@ private
    state NEXT-INNER drop
    state want MATCH-INNER ;
 
-\ A string's text inside its quotes.
+\ A string's text inside its quotes. A value of one quote answers length
+\ -1, which QUOTED= answers false for before reading.
 : INSIDE$ ( value -- str )
    VALUE-UNMAKE {: doc:^ at:n len:n :}
    doc at + 1+ len 2 - >str ;
+
+\ Whether a value starts with a quote and holds two bytes or more; a lone
+\ quote is left to the cursor, which rejects it.
+: QUOTED? ( value -- bool ) {: v :}
+   v STRING?  v TEXT$ STR:LEN 1 >  and ;
 
 : ESCAPED? ( str -- bool )
    BACKSLASH STR:INDEX-OF MATCH option
@@ -558,7 +608,10 @@ public
 : FIND ( value str -- option<value> ) {: v name:str :}
    v OBJECT? 0= name BAD-KEY? or if v name LOOKUP-REJECT then
    v TEXT$ {: s:str :}
-   s 1 WS-END begin s STR:DATA over + c@ RBRACE <> while
+   s 1 WS-END begin
+      dup s STR:LEN >= if E-JSON-READ-EOF throw then
+      s STR:DATA over + c@ RBRACE <>
+   while
       {: k:n :} s k MEMBER-ENDS {: ke:n i:n e:n :}
       v k ke PART name QUOTED= if v i e PART OPTION:SOME exit then
       s e NEXT-ITEM
@@ -670,7 +723,7 @@ public
 \ The text is lent for the call only: the bytes inside the quotes when the
 \ string holds no escape, else its decoding in a vector of its own.
 : WITH-STRING ( R value [ R &str -- S ] -- S ) {: v body :}
-   v STRING? if
+   v QUOTED? if
       v INSIDE$ dup ESCAPED? 0= if body execute exit then
       drop
    then
@@ -680,7 +733,7 @@ public
 
 \ Appends the string's decoded bytes after the vector's own.
 : APPEND-STRING ( value ^VEC:vector<u8> -- ) {: v out:^ :}
-   v STRING? if
+   v QUOTED? if
       v INSIDE$ dup ESCAPED? 0= if out VEC:APPEND exit then
       drop
    then
@@ -770,7 +823,7 @@ STRUCTURE search DERIVE addr
 \ Whether a container's item at offset i is its close.
 : CLOSER-AT? ( value n -- bool )
    {: v i:n :}
-   v TEXT$ STR:DATA i + c@ {: c:n :}
+   v TEXT$ i BYTE {: c:n :}
    c RBRACE =  c RBRACK =  or ;
 
 \ The element of an array at offset i.

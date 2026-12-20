@@ -10,7 +10,8 @@
 \ PARSE checks a text as one JSON value and answers a JSON:value: one value
 \ inside that text, borrowed, valid while the text is unchanged, as a str is.
 \ PARSE rejects malformed text and an object that repeats a member name, at any
-\ depth, with the place. TEXT$ answers the value as written. REJECT rejects a
+\ depth, with the place. WRITTEN answers the value of text JSON's writer made
+\ without that check. TEXT$ answers the value as written. REJECT rejects a
 \ value at its place with a program's own expected text and fix. GET, FIND and
 \ AT find a member by decoded name or a value by RFC 6901 pointer. EACH and
 \ EACH-MEMBER walk an array or object, and EACH-WHILE and EACH-MEMBER-WHILE

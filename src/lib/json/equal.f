@@ -44,11 +44,15 @@ MEM-MAX-N 10 mod 1+ constant TEN-LAST        \ the largest digit after m = -TEN-
 
 
 \ One mantissa byte at offset i onto the offsets of the first and the last
-\ significant digit and of the point so far, -1 for none yet.
+\ significant digit and of the point so far, -1 for none yet. A second point
+\ throws E-JSON-READ-MALFORMED: the digit walks step over one.
 : MANTISSA-BYTE ( n n n ^u8 n -- n n n n )
    {: f:n l:n dot:n p:^ i:n :}
    p i + c@ {: c:n :}
-   c DOT = if f l i  i 1+ exit then
+   c DOT = if
+      dot 0< 0= if E-JSON-READ-MALFORMED throw then
+      f l i  i 1+ exit
+   then
    c SIGNIFICANT? 0= if f l dot  i 1+ exit then
    f 0< if i else f then  i dot  i 1+ ;
 
@@ -70,12 +74,13 @@ MEM-MAX-N 10 mod 1+ constant TEN-LAST        \ the largest digit after m = -TEN-
    m 10 * d - ;
 
 
-\ The exponent the lexeme states after its mantissa's end m, 0 without one;
-\ one a signed cell cannot hold is E-JSON-READ-NUMBER.
+\ The exponent the lexeme states after its mantissa's end m, 0 without one
+\ or for a marker that ends the lexeme; one a signed cell cannot hold is
+\ E-JSON-READ-NUMBER.
 : STATED-EXP ( str n -- n )
    {: s:str m:n :}
    m 1+ {: at:n :}
-   at s STR:LEN > if 0 exit then
+   at s STR:LEN >= if 0 exit then
    s STR:DATA at + c@ {: sign:n :}
    sign PLUS =  sign MINUS =  or if at 1+ else at then {: from:n :}
    0 s STR:LEN from ?do s STR:DATA i + c@ ZERO - DIGIT-ONTO loop
