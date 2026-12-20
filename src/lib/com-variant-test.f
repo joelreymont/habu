@@ -9,10 +9,13 @@
 \ variant's own; an element read or stored through a VARIANT of another type,
 \ value or position, or read from a records array; a position outside a LONG
 \ or a null array not rejected; an array of more than one dimension not
-\ rejected by ELEMENT>VARIANT, VARIANT>ELEMENT or ARRAY-COUNT; REF>VARIANT
-\ taking a referent of another type or an unsupported VARTYPE, or clearing its
-\ argument before rejecting; records not laid at their type's field offsets;
-\ an interface a VARIANT or array holds released twice or never.
+\ rejected by ELEMENT>VARIANT, VARIANT>ELEMENT or ARRAY-COUNT; ARRAY-DIMS
+\ miscounting a null, one- or two-dimensional array's dimensions; ZERO-BASED?
+\ true of a null, two-dimensional or from-1 array, or false of one from 0
+\ (an empty one too); REF>VARIANT taking a referent of another type or an
+\ unsupported VARTYPE, or clearing its argument before rejecting; records not
+\ laid at their type's field offsets; an interface a VARIANT or array holds
+\ released twice or never.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-variant.f
@@ -564,6 +567,31 @@ CAST: >ARRAY ( n -- COM:array )
    s" ARRAY-COUNT of a 2-D array throws E-VARIANT" T-LABEL
    [: arr COM:ARRAY-COUNT drop ;] COM:E-VARIANT TTHROWSQ ;
 
+\ .NET reads an array as T[] only when it is one-dimensional and from 0.
+: TEST-SHAPE ( ^ARENA:arena -- )
+   {: a:^ :}
+   a COM:VT-I4 3 COM:NEW-ARRAY {: arr:COM:array :}
+   a COM:VT-I4 0 COM:NEW-ARRAY {: empty:COM:array :}
+   a COM:ARRAY-SLOT @ {: none:COM:array :}
+   a FROM-ONE {: one:COM:array :}
+   a SQUARE {: sq:COM:array :}
+   s" ZERO-BASED? of a NEW-ARRAY is true" T-LABEL
+   arr COM:ZERO-BASED? TTRUE
+   s" ZERO-BASED? of an empty NEW-ARRAY is true" T-LABEL
+   empty COM:ZERO-BASED? TTRUE
+   s" ZERO-BASED? of a null array is false" T-LABEL
+   none COM:ZERO-BASED? TFALSE
+   s" ZERO-BASED? of an array from 1 is false" T-LABEL
+   one COM:ZERO-BASED? TFALSE
+   s" ZERO-BASED? of a 2-D array from 0 is false" T-LABEL
+   sq COM:ZERO-BASED? TFALSE
+   s" ARRAY-DIMS of a NEW-ARRAY is 1" T-LABEL
+   arr COM:ARRAY-DIMS 1 T=
+   s" ARRAY-DIMS of a null array is 0" T-LABEL
+   none COM:ARRAY-DIMS 0 T=
+   s" ARRAY-DIMS of a 2-D array is 2" T-LABEL
+   sq COM:ARRAY-DIMS 2 T= ;
+
 \ The text E-VARIANT states for a BSTR read as an integer.
 : STATED ( ^COM:value -- n str )
    {: v:^ :}
@@ -629,6 +657,7 @@ CAST: >ARRAY ( n -- COM:array )
    a TEST-RECORDS
    a TEST-NULL
    a TEST-DIMENSIONS
+   a TEST-SHAPE
    a TEST-MISMATCH ;
 
 global

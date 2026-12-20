@@ -6,9 +6,9 @@
 \ E-VARIANT with the found and expected types otherwise. REF>VARIANT makes a
 \ by-reference argument pointing into another variant, its referent: the
 \ member a call passes it to writes the referent, which the getter of its
-\ type reads. The words read arrays of one dimension; NEW-ARRAY and
-\ NEW-RECORDS make them from 0, destroyed at their arena's release unless
-\ RELEASE-IF's gate refuses.
+\ type reads. The words read arrays of one dimension, ARRAY-DIMS and
+\ ZERO-BASED? any array's shape; NEW-ARRAY and NEW-RECORDS make them from 0,
+\ destroyed at their arena's release unless RELEASE-IF's gate refuses.
 \ STORAGE CLASS. TASK-LOCAL: the cell SafeArrayGetVartype, SafeArrayCopy and
 \ SafeArrayAccessData answer into, and the index SafeArrayGetElement and
 \ SafeArrayPutElement read.
@@ -361,6 +361,23 @@ public
    ;MATCH {: p:^ :}
    p ONE-DIMENSION
    p COUNT-AT + LE:U32@ ;
+
+\ The array's dimension count, 0 for a null array.
+: ARRAY-DIMS ( array -- n )
+   ARRAY>BYTES MATCH nullable
+      none OF 0 exit ENDOF
+      some OF ENDOF
+   ;MATCH DIMS-AT + LE:U16@ ;
+
+\ True only for a non-null array of one dimension whose lower bound is 0, the
+\ shape .NET reads as T[] (olevariant.cpp's SafeArray marshaler).
+: ZERO-BASED? ( array -- bool )
+   ARRAY>BYTES MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: p:^ :}
+   p DIMS-AT + LE:U16@ 1 <> if false exit then
+   p BOUND-AT + LE:S32@ 0= ;
 
 : ARRAY-TYPE ( array -- n )
    FRESH
