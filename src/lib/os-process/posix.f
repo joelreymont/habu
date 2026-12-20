@@ -37,7 +37,7 @@ private
 
 PROCESS-SYMBOLS
 FUNCTION: WAIT4 wait4 ( n ^u8 n ^u8 -- i32 ) ;FUNCTION
-FUNCTION: SELF-PATH proc_pidpath ( n ^u8 n -- n ) ;FUNCTION
+FUNCTION: SELF-PATH proc_pidpath ( n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: SIGACTION-CALL sigaction ( n nullable<u8> ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SIGMASK-CALL pthread_sigmask ( n ^u8 nullable<u8> -- i32 ) ;FUNCTION
 FUNCTION: GETPGRP getpgrp ( -- i32 ) ;FUNCTION

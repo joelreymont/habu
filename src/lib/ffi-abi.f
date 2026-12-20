@@ -535,6 +535,7 @@ HB-TARGET-MACOS? [if]
 \ kernel's executable_path= string, as execve was given it, may not be.
 4096 constant SELF-CAP
 
+\ Not OS-PROCESS:OWN-PATH: os-process/posix.f requires this file (:7).
 : SELF-PATH ( ^u8 n -- n ) {: buf:^ cap:n :}
    OWN-HANDLE s\" proc_pidpath\z" STR:DATA DLSYM-RAW {: fn:n :}
    fn 0= if 0 exit then
