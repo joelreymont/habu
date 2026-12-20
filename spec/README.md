@@ -1192,8 +1192,8 @@ Both configs take each task's steps and each child's process ending as weakly
 fair; a fault need not come, and what a child left behind may never end. In
 `GatePool.cfg` a join, the drain's return and the answer to a signal are
 strongly fair, since a beat disables them while it runs and the code comes to
-each of them between two beats. Left out are a SIGKILL of the pool, a reaper
-that exits non-zero, what a process that left its reaper's group started, a
+each of them between two beats. Left out are a SIGKILL of the pool, which
+[Reaper](#reaper) models, a reaper that exits non-zero, what a process that left its reaper's group started, a
 stalled reader of the pool's output, a start after GT-POOL-KILL-ALL and before
 GT-POOL-RESET, and a signal answered after the last drain. The bound is two
 children: 15,188 distinct states in `GatePool.cfg` and 15,188 in
@@ -2004,6 +2004,88 @@ child born after it; and a `Reads` of a `"spawning"` process with its stop
 pending that answers `"settled"`. One fails Ends: a hold in `holding` that
 goes on to `holding` without the budget test (`Go(next)` in place of
 `Go(After(next, s))`), a process asleep for ever.
+
+## Reaper
+
+`Reaper.tla` models a reaper's lifeline (`src/lib/process-reaper.f`): one
+parent that started a reaper (PROCESS:REAPER-START, :106-112) and holds the
+write end of its pipe, one child it spawns REAPED (:116-121) and one
+grandchild the child forks into the reaper's group. The reaper, this program
+started as habu-reaper (REAPER-ENTRY, :99-103, called first by ROUTED,
+`src/habu/main.f:396-397`), reads the pipe until end of file (DRAIN, :46-47),
+then kills every process in its group, each with its tree
+(PROC-TREE:KILL-PEERS, `src/lib/process-tree.f:19-21`, :1532), and exits.
+End of file comes once no process holds the write end: the parent gives its
+end up by REAPER-STOP (:125-128) or by dying, SIGKILL included. On Linux the
+spawn is clone(CLONE_VM | CLONE_VFORK | SIGCHLD) with no CLONE_FILES
+(`src/habu/habu1.f:567`, :618), so the child holds a copy of the write end,
+close-on-exec since FD:PIPE (`src/lib/fd.f:298-302`), from its clone until
+its exec: it calls setpgid into the reaper's group (:669), marks every
+descriptor close-on-exec (:674-675) and execs, or fails and exits. On macOS
+posix_spawn with POSIX_SPAWN_SETPGROUP and POSIX_SPAWN_CLOEXEC_DEFAULT
+(habu1.f:1363) makes the child exec'd in the group with no copy, one step
+(`Fused`). The child forks, may call setsid and leave the group, and ends;
+the grandchild may call setsid and leave the group, and ends. The parent
+reaps an exited child while it lives, may stop the reaper at any step, as the
+gate pool does after its end pipe closes or a step throws while the child may
+run (`test/gate-pool.f:40-50`, :593-611), and may die at any step; init, or
+the subreaper the child is handed to, reaps an exited child of a dead parent.
+The walk kills the child when it is in the group, and the grandchild when it
+is in the group or left it while the child is still a member, reached through
+the child's tree. It proves that the reaper walks only once the parent is
+dead or stopped (Early); that it never walks while the child may still join
+its group (NoLateJoin); that once it is done the child is not in or on its way
+into the group and the grandchild has ended, been killed, or left with its
+parent outside the tree, ended or gone from the group (Reach); and that a dead
+or stopped parent leads to the reaper done, so REAPER-STOP's wait ends (Ends).
+The child's exec or failure and the reaper's steps are weakly fair: the reaper
+blocks SIGHUP and the stop signals (:71-87). An exec, or a member asleep
+uninterruptibly (`src/lib/process-tree.f:81-84`), that never returns holds
+the reaper. Left out are the walk itself, which `ProcTree.tla` models, and a
+walk cut off under Yama ptrace_scope 1; the reaper's own start; the reaper
+killed or stopped, as by a signal a member sends its own group, or exiting
+non-zero; a child the parent forks without exec (PROC-FORK), which holds a
+copy of the write end until it exits or execs; the parent's other spawns,
+each holding one from its clone to its exec; and Windows, where the reaper is
+a kill-on-close job. There are no bounds but the one child and one
+grandchild.
+
+The expected counts, from the reachable states taken by the parent's four
+phases (live, stopped, dead, dead after a stop), are 205 distinct states for
+`Reaper.cfg` and 197 for `Reaper-macos.cfg`. The writers follow from the
+other variables. Live: the reaper waits, with 22 child and grandchild states
+(none, cloned, joined, running with the grandchild none, in the group, left or
+ended, and left the group, exited or reaped each with five grandchild states).
+Stopped, dead and dead after a stop: 22 waiting, 20 walking (never cloned or
+joined), 19 done (none, killed with three grandchild states, and left, exited
+or reaped with five), 61 each. On macOS the cloned and joined states go: 20
+waiting in each phase.
+
+Check it from the repository root:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -lncheck final -config spec/Reaper.cfg spec/Reaper.tla
+tlc -workers auto -metadir /tmp/habu-tlc -lncheck final -config spec/Reaper-macos.cfg spec/Reaper.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Five mutants, each a cfg that sets `Mutant` and checks only the property it
+must violate: `nocopy`, a clone that leaves the child no copy of the write
+end, lets the parent die before the child's setpgid and the reaper walk
+without it, and violates NoLateJoin (`Reaper-nocopy.cfg`) and Reach
+(`Reaper-nocopy-reach.cfg`); `readfail`, a DRAIN that takes a failed read for
+end of file, violates Early (`Reaper-readfail.cfg`); `notree`, a walk that
+does not follow the child's tree, violates Reach (`Reaper-notree.cfg`);
+`leak`, an exec that keeps the child's copy of the write end, violates Ends
+(`Reaper-leak.cfg`, with `-lncheck final`):
+
+```sh
+for m in nocopy nocopy-reach readfail notree; do
+  tlc -workers auto -metadir /tmp/habu-tlc -config spec/Reaper-$m.cfg spec/Reaper.tla
+done
+tlc -workers auto -metadir /tmp/habu-tlc -lncheck final -config spec/Reaper-leak.cfg spec/Reaper.tla
+```
 
 ## DoesFrame
 
