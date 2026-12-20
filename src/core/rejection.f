@@ -1918,11 +1918,10 @@ public
 
 \ Runs q with a u as the token the reader walking the subject is on, then puts
 \ back the one it found, on a throw too.
-: READING ( str [ -- ] -- ) {: s:str q :}
+: READING ( R str [ R -- S ] -- S ) {: s:str q :}
    READER-A @ READER-U @ {: was:^ wu:n :}
    s STR:DATA READER-A !  s STR:LEN READER-U !
-   q catch {: rc:n :}
-   was READER-A !  wu READER-U !  rc 0 <> IF rc throw THEN ;
+   q [: was READER-A !  wu READER-U ! ;] finally ;
 
 private
 \ Unmaps the room of c bytes at p unless it is the first room f or none.

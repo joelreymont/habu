@@ -293,8 +293,10 @@ public
   application's files load its own: the working directory answers only what
   neither root holds, such as a tree-relative require in an application entry
   below its tree, run from the tree. That entry's tree-relative require of a
-  path Habu also has loads Habu's file, so an entry below its tree requires
-  the tree's files relative to itself (`../src/model.f`). A relative `--load`
+  path Habu also has loads Habu's file, so an entry below its tree first sets
+  its root to the tree (`s" .." SOURCE-ROOT:ROOT!`), then requires the tree's
+  files tree-relative (`src/model.f`): it loads from any working directory,
+  and `tools/check.f` checks it and every file it loads. A relative `--load`
   entry or program file is relative to the working directory alone; a dependency keeps the root that resolved it for
   its own loads; an absolute path bypasses the search, and its root is the
   first of the requiring file's root, the engine root and, outside a command,
@@ -314,14 +316,17 @@ public
   only a path saved in the same scope. They never change the engine root or
   the process working directory, and an image cannot be saved with a path
   pushed. A file sets its root with
-  `SOURCE-ROOT:ROOT! ( ^u8 n -- )`, legal at the top level, inside a load
+  `SOURCE-ROOT:ROOT! ( str -- )`, legal at the top level, inside a load
   and inside a `WITH` body: the directory, relative to the current root when
   relative, becomes the current root, and the end of the load or `WITH` scope
   it runs in restores the root that was current when that load or scope began
   (`CD <dir>` is `ROOT!`). A file scopes a root with
-  `SOURCE-ROOT:WITH ( ^u8 n [ -- ] -- )`, which restores the caller's on
+  `SOURCE-ROOT:WITH ( str [ -- ] -- )`, which restores the caller's on
   return or throw; a root that does not resolve to a searchable directory, and
   an image save inside the scope, are rejected by name.
+  `SOURCE-ROOT:ACTIVE-SOURCE ( -- str str str )` answers the file the
+  innermost load is reading: the path it resolved to, the root that resolved
+  it and its bytes; called with no file loading it is rejected `E-SOURCE-ROOT`.
 - A build's loader does every load, at a file's top level: a word that loads or
   provides a file is rejected when it runs during a build, so a file that
   scoped its root by loading from a word sets it with `ROOT!` instead. The

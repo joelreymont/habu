@@ -207,6 +207,7 @@ EXPORT FFI:DECLARED-TEXTS
 EXPORT POINTER-STORAGE:PERSISTED-OPTION-CELL
 EXPORT REJECTION:DEST
 EXPORT REJECTION:TEXT-LEN
+EXPORT SOURCE-ROOT:ROOT-CHECK
 
 public
 
@@ -3294,13 +3295,42 @@ public
 
 private
 
-: BOUND-CALL ( str bool -- )
+\ Runs the call with its word s as the token read last, as on the native path,
+\ until the call returns or throws.
+: LOADER-AT ( R [ R -- S ] str -- S )
+   {: s:str :}
+   SRCLOC:TOKEN$ {: oa:^ ou:n :}
+   s STR:DATA s STR:LEN SRCLOC:TOKEN!
+   [: oa ou SRCLOC:TOKEN! ;] finally ;
+
+\ Whether the token binds the engine's SOURCE-ROOT:ROOT! (a sealed package's
+\ word, so no program's) and an s" literal is right before it.
+: LITERAL-ROOT? ( str -- bool )
+   STR-LAST-KIND @ LIT-PATH <> IF drop false EXIT THEN
+   TOP-BINDING drop {: sym:n eff1:n :}
+   s" SOURCE-ROOT:ROOT!" TOP-BINDING drop {: want:n weff1:n :}
+   sym 0<>  sym want = and  eff1 weff1 = and ;
+
+\ A top-level SOURCE-ROOT:ROOT! of a literal answers the root it sets, until
+\ the next canon: the rest of the file is scanned under it, as the load runs
+\ it. Any other root move ends the scan and answers empty.
+: ROOT-CALL ( str -- str )
+   {: s:str :}
+   COMPOSE-ON @ IF s LITERAL-ROOT? IF
+      [: s" SOURCE-ROOT:ROOT!" STR-LAST @ SOURCE-ROOT:CURRENT$ ROOT-CHECK nip ;]
+      s LOADER-AT EXIT
+   THEN THEN
+   s DW-ROOTS TOP-OPAQUE  s" " ;
+
+\ Answers the root ROOT-CALL answers, else empty.
+: BOUND-CALL ( str bool -- str )
    {: s:str renders:bool :}
-   s ROOT-MOVE? IF s DW-ROOTS TOP-OPAQUE EXIT THEN
+   s ROOT-MOVE? IF s ROOT-CALL EXIT THEN
    renders IF s RENDER-GAP THEN
    s TOP-NAMED
    \ Literal openers only push the scanned string. Other calls may alter bindings.
-   INDEX-ON @ IF s STRING-OPENER? 0= IF s 0 TOP-OPAQUE THEN THEN ;
+   INDEX-ON @ IF s STRING-OPENER? 0= IF s 0 TOP-OPAQUE THEN THEN
+   s" " ;
 
 : BINDING-ID ( n -- n )
    CHECKER-OWNER-ABI:BINDING-ID-MASK and CHECKER-OWNER-ABI:BINDING-ID-SHIFT rshift ;
@@ -3662,26 +3692,17 @@ TYPED-VARIABLE LOAD-TARGET str SCRATCH-ONLY                           \ the path
    SOURCE@ STR-LAST-AT @ +  STR-LAST-END @ STR-LAST-AT @ - >str  LOAD-PLACE!
    q TOKEN-BYTE @ u RUN-LOADER ;
 
-: QUIET-TOP? ( str -- bool ) {: s:str :}
-   s s" include" STR:=CI IF s STR:LEN true QUIET-WORD-LOAD true EXIT THEN
-   s s" require" STR:=CI IF s STR:LEN false QUIET-WORD-LOAD true EXIT THEN
-   s s" included" STR:=CI IF s STR:LEN true FILE-LOAD QUIET-STRING-LOAD true EXIT THEN
-   s s" required" STR:=CI IF s STR:LEN false FILE-LOAD QUIET-STRING-LOAD true EXIT THEN
+: QUIET-TOP ( str -- ) {: s:str :}
+   s s" include" STR:=CI IF s STR:LEN true QUIET-WORD-LOAD EXIT THEN
+   s s" require" STR:=CI IF s STR:LEN false QUIET-WORD-LOAD EXIT THEN
+   s s" included" STR:=CI IF s STR:LEN true FILE-LOAD QUIET-STRING-LOAD EXIT THEN
+   s s" required" STR:=CI IF s STR:LEN false FILE-LOAD QUIET-STRING-LOAD EXIT THEN
    s s" script-required" STR:=CI IF
-      s STR:LEN [: LOAD$ COMPOSE-SCRIPT-REQUIRED ;] QUIET-STRING-LOAD true EXIT
+      s STR:LEN [: LOAD$ COMPOSE-SCRIPT-REQUIRED ;] QUIET-STRING-LOAD EXIT
    THEN
    s s" provided" STR:=CI IF
-      s STR:LEN [: dup LOAD$ COMPOSE-PROVIDED ;] QUIET-STRING-LOAD true EXIT
-   THEN
-   false ;
-
-\ Runs the loader call with its loader word a u as the token read last, as on
-\ the native path, until the call returns or throws.
-: LOADER-AT ( R [ R -- S ] str -- S )
-   {: s:str :}
-   SRCLOC:TOKEN$ {: oa:^ ou:n :}
-   s STR:DATA s STR:LEN SRCLOC:TOKEN!
-   [: oa ou SRCLOC:TOKEN! ;] finally ;
+      s STR:LEN [: dup LOAD$ COMPOSE-PROVIDED ;] QUIET-STRING-LOAD EXIT
+   THEN ;
 
 : LOADER-WORD? ( str -- bool ) {: s:str :}
    s s" include" STR:=CI  s s" require" STR:=CI or
@@ -3733,7 +3754,8 @@ TYPED-VARIABLE LOAD-TARGET str SCRATCH-ONLY                           \ the path
    s QUIET-USE
    s TOKEN-BYTE @ s TOP-BINDING drop drop ENGINE-ORIGIN-USE
    s LOADS? IF s GROUP-LOAD-STOP THEN
-   s [: QUIET-TOP? ;] s LOADER-AT ;
+   s [: QUIET-TOP ;] s LOADER-AT
+   true ;
 
 public
 \ Writes, open after its help, the record of the entry opened at line l, column c
@@ -3869,22 +3891,26 @@ private
 
 \ Every answer but a binding reports the token itself, so BOUND-CALL reports a
 \ gap only where no other report is, and a token has one packet at most.
-: TOP-RESOLVE ( str bool bool -- )
+\ Answers the root BOUND-CALL answers, else empty.
+: TOP-RESOLVE ( str bool bool -- str )
    {: s:str runs:bool renders:bool :}
    s runs TOP-VERDICT {: v:n :}
    v -1 = IF
-      runs IF s renders BOUND-CALL THEN
-      EXIT
+      runs IF s renders BOUND-CALL EXIT THEN
+      s" " EXIT
    THEN
    v 2 = IF
       s ROOT-MOVE? IF s DW-ROOTS TOP-OPAQUE ELSE s TOP-PARSER THEN
-      EXIT
+      s" " EXIT
    THEN
    \ A stretch holds names rendered text may define; an undefined name defines
    \ nothing, so the names after it are still resolved and rejected one by one.
-   v 0= IF s STR:DATA NULLABLE:SOME TOP-REJECTED !  runs IF s SKIP-OPERAND THEN  EXIT THEN
+   v 0= IF
+      s STR:DATA NULLABLE:SOME TOP-REJECTED !  runs IF s SKIP-OPERAND THEN
+      s" " EXIT
+   THEN
    -1 TOP-DEFER !
-   s TOP-DEFER-OPENER ! ;
+   s TOP-DEFER-OPENER !  s" " ;
 
 \ The checker offers the spellings that bind at the cursor's token before it is
 \ consumed, unless a stretch left to the run holds it.
@@ -3906,7 +3932,7 @@ private
    \ A mover's token may be executed, so the tick ends the walk as a call would.
    o ROOT-MOVE? IF o DW-ROOTS TOP-OPAQUE EXIT THEN
    TOP-DEFER @ 0<> IF EXIT THEN
-   o false false TOP-RESOLVE ;
+   o false false TOP-RESOLVE drop ;
 
 : TOP-OPERAND ( str -- )
    {: s:str :}
@@ -3930,10 +3956,11 @@ private
 \ checker mark the statement's wordlist, with or without composition. Only here
 \ does a word that calls `create` mark: a definer arm that takes the statement
 \ records the name it makes. An undeclared renderer is deferred at its token
-\ even when no later name uses it, inside an open stretch too.
-: TOP-TOKEN ( str -- )
+\ even when no later name uses it, inside an open stretch too. Answers the root
+\ TOP-RESOLVE answers, else empty.
+: TOP-TOKEN ( str -- str )
    {: s:str :}
-   s PUSHES-ONLY? IF EXIT THEN
+   s PUSHES-ONLY? IF s" " EXIT THEN
    s STRING-OPENER? 0= IF TICK-CONTEXT-UNKNOWN THEN
    s RUN-MARKS {: renders:bool :}
    renders IF true ELSE s MARK-UNSEEN RENDERS-MARK? THEN {: opens:bool :}
@@ -3943,9 +3970,9 @@ private
    \ diagnostic stretch must not hide a call that can change earlier bindings.
    COMPOSE-ON @ 0= TOP-DEFER @ 0<> or INDEX-ON @ 0= and IF
       \ A composition inside an open stretch still follows the requires after it.
-      COMPOSE-ON @ IF s ROOT-MOVE? IF s DW-ROOTS TOP-OPAQUE EXIT THEN THEN
+      COMPOSE-ON @ IF s ROOT-MOVE? IF s DW-ROOTS TOP-OPAQUE s" " EXIT THEN THEN
       renders IF s RENDER-GAP THEN
-      EXIT
+      s" " EXIT
    THEN
    s true renders TOP-RESOLVE ;
 
@@ -3958,7 +3985,11 @@ private
    TOP-DUE
    s TOP-PARSER? IF s TOP-OPERAND EXIT THEN
    s TOP-KEYWORD? IF EXIT THEN
-   s STRUCTURE-SYNTAX? 0= IF s TOP-TOKEN EXIT THEN
+   \ A literal root move in the body is one inside an open stretch: it ends the
+   \ scan and opens no scope.
+   s STRUCTURE-SYNTAX? 0= IF
+      s TOP-TOKEN STR:LEN 0<> IF s DW-ROOTS TOP-OPAQUE THEN EXIT
+   THEN
    s RUN-MARKS IF s RENDER-GAP THEN
    s TOP-NAME-USE ;
 
@@ -4426,7 +4457,7 @@ ENUM definer-arm DERIVE eq
    {: s:str :}
    s CALL-RENDERS? {: renders:bool :}
    renders IF DEF-OPENED THEN
-   s renders BOUND-CALL
+   s renders BOUND-CALL drop
    TICK-CONTEXT-UNKNOWN
    \ The clause's record carries what its walk measured; the text only its rows.
    s DEFINER-MADE-OF {: made:n :}
@@ -4436,7 +4467,7 @@ ENUM definer-arm DERIVE eq
 : RUN-CREATED ( str -- )
    {: s:str :}
    s FIND-SYM {: dsym:n :}
-   s  s CALL-RENDERS?  BOUND-CALL
+   s  s CALL-RENDERS?  BOUND-CALL drop
    dsym CREATES-SYM? CREATED-TRUST-NEXT  TICK-CONTEXT-UNKNOWN ;
 
 : RUN-ARM ( str definer-arm -- )
@@ -4693,19 +4724,41 @@ variable ARM-RESUME
 
 \ A parsing keyword and its operand are one value on the interpret stack, and
 \ the keyword stays the token before whatever follows: `char 0 TYPED-BUFFER B n`
-\ hands the count reader `char`, which names the count's word.
-: SCAN-TOP ( str -- )
+\ hands the count reader `char`, which names the count's word. Answers the root
+\ TOP-TOKEN answers, else empty.
+: SCAN-TOP ( str -- str )
    CSR-TOP
    dup WALK-NAMES
-   dup KNOWN-IF? IF drop ELSE
-   dup TOP-PARSER? IF TOP-OPERAND ELSE
-   dup COLON? IF drop VERIFY-DEFINITION TOP-CLOSE  DEF-CLOSED ELSE
-   dup COMPOSE-TOP? IF drop TOP-CLOSE ELSE
-   dup TOP-DEFINER? IF drop ELSE TOP-TOKEN THEN THEN THEN THEN THEN
+   dup KNOWN-IF? IF drop s" " ELSE
+   dup TOP-PARSER? IF TOP-OPERAND s" " ELSE
+   dup COLON? IF drop VERIFY-DEFINITION TOP-CLOSE  DEF-CLOSED s" " ELSE
+   dup COMPOSE-TOP? IF drop TOP-CLOSE s" " ELSE
+   dup TOP-DEFINER? IF drop s" " ELSE TOP-TOKEN THEN THEN THEN THEN THEN
    \ A literal's record lasts the token after it.
    s" " s" " SRCLOC:LITERAL!
    TOP-CUR @ FFI-LITERAL
    TOP-CUR @ FLAG-STEP ;     \ after any file this token loaded
+
+\ Scans the top-level token s; answers the root SCAN-TOP answers, else empty.
+: SCAN-STEP ( str -- str )
+   TOP-DUE
+   dup TOP-CUR !
+   [: TOP-CUR @ SCAN-TOP ;] REJECTION:READING
+   TOP-CUR @ TOP-PREV ! ;
+
+\ Scans the rest of the source; a step that answers a root scans the rest
+\ under it, so the end of the source is met in the innermost scope.
+: SCAN-REST ( -- )
+   BEGIN
+      TICK-REMAINDER @ IF s" " ELSE NEXT-SCAN THEN
+      dup STR:LEN 0 > WHILE
+      SCAN-STEP
+      dup STR:LEN 0 > IF [: RECURSE ;] SOURCE-ROOT:WITH EXIT THEN drop
+   REPEAT drop
+   TICK-REMAINDER @ IF EXIT THEN
+   CSR-TOP                                      \ a cursor in the blanks the source ends with
+   TOP-DUE
+   s" " FFI-UNCLOSED ;
 
 \ A record no source places is placed at the top-level token.
 : VERIFY-SOURCE ( -- )
@@ -4714,18 +4767,7 @@ variable ARM-RESUME
    s" " TOP-PREV !  NULLABLE:NONE TOP-REJECTED !
    0 SHADOWED !  0 RETIRED !  0 NEWEST-SYM !
    TOP-CLOSE
-   BEGIN
-      TICK-REMAINDER @ IF s" " ELSE NEXT-SCAN THEN
-      dup STR:LEN 0 > WHILE
-      TOP-DUE
-      dup TOP-CUR !
-      [: TOP-CUR @ SCAN-TOP ;] REJECTION:READING
-      TOP-CUR @ TOP-PREV !
-   REPEAT drop
-   TICK-REMAINDER @ IF EXIT THEN
-   CSR-TOP                                      \ a cursor in the blanks the source ends with
-   TOP-DUE
-   s" " FFI-UNCLOSED ;
+   SCAN-REST ;
 
 : SOURCE-ARM ( -- )
    SOURCE@ SOURCE-TEXT @ STR:LEN >str 1 1 0 REJECTION:SOURCE! ;

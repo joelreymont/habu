@@ -1076,11 +1076,13 @@ EXPORT SRCLOC:INPUT-END
    PATH-CAP REJECTION:EMIT-U  s"  bytes" REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-\ ROOT! for word w, the one the program called.
-: ROOT-SET ( str str -- ) {: w:str s:str :}
+\ The directory ROOT! for word w, the one the program called, makes of the path
+\ s against the root base: its spelling joined to base and its canonical path,
+\ which lasts until the next canon. A path ROOT! rejects is rejected here.
+: ROOT-CHECK ( str str str -- str str ) {: w:str s:str base:str :}
    w s s LOADER-PATH-CHECK
    s STR:LEN PATH-CAP > if w s s STR:LEN ROOT-LONG then
-   CURRENT$ s JOIN {: p:str :}
+   base s JOIN {: p:str :}
    p STR:LEN PATH-CAP > if w s p STR:LEN ROOT-LONG then
    p ROOT-N {: n:n :}
    n -1 = if
@@ -1091,10 +1093,15 @@ EXPORT SRCLOC:INPUT-END
       w s p s" is not a directory this process can search"
       s" name a directory, one this process may search" PATH-DIE
    then
-   p CANON-BUF n >str COMPILE-READS:ROOT+
-   CANON-BUF n >str MAP-COPY {: fresh:^ :}
+   p CANON-BUF n >str ;
+
+\ ROOT! for word w, the one the program called.
+: ROOT-SET ( str str -- ) {: w:str s:str :}
+   w s CURRENT$ ROOT-CHECK {: p:str c:str :}
+   p c COMPILE-READS:ROOT+
+   c MAP-COPY {: fresh:^ :}
    RELEASE-CURRENT
-   fresh n >str CURRENT! ;
+   fresh c STR:LEN >str CURRENT! ;
 
 public
 

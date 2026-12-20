@@ -5823,12 +5823,13 @@ HB-TARGET-LINUX? 0= [if]
    s" : Y ( -- ) NOPE ;" SB-APPEND LF+
    s" defer-body.f" FIXTURE!
    0 1 s" MADE" s" rewrite the code from `MADE` on with words whose effects the check knows" DEFER-SUGGESTS
-   s" a top-level call that moves the source root before a require under it" T-LABEL
+   s" a top-level root move of a computed operand before a require under it" T-LABEL
    s" defer-roots" NAMED!  FX-PATH$ FS:MAKE-DIR
    s" defer-roots/sub" NAMED!  FX-PATH$ FS:MAKE-DIR
    s" : LIB-ONE ( -- n ) 1 ;" s" defer-roots/sub/lib.f" LINE-FIXTURE
    SB-RESET
-   s\" s\" sub\" SOURCE-ROOT:ROOT!" SB-APPEND LF+
+   s" : MY-ID ( str -- str ) ;" SB-APPEND LF+
+   s\" s\" sub\" MY-ID SOURCE-ROOT:ROOT!" SB-APPEND LF+
    s" require lib.f" SB-APPEND LF+
    s" LIB-ONE drop" SB-APPEND LF+
    s" defer-roots/top.f" FIXTURE!

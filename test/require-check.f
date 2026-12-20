@@ -47,7 +47,11 @@
 \ path holds blanks and after the file moves its root, and is told a file only
 \ the working directory holds by its name there, unless the engine root holds
 \ that name. It is told a file hb carries by its name from a root that lacks
-\ that name where the engine root's src is a symlink.
+\ that name where the engine root's src is a symlink. An entry below its tree
+\ that sets its root to the tree by a literal loads the tree's files
+\ tree-relative from any directory, and check.f --verify-only follows that
+\ root into them, suggests the require that root resolves, and ends a root a
+\ file it requires sets with that file.
 \ hb-build.f and check.f read their argv, so they are spawned, one process per
 \ file.
 
@@ -743,10 +747,6 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s\" : RQC-ROOTED-FS-M ( -- n ) RQC-ROOTED-FS ;\n" {: u:str :}
    g k u w REJECTED-FROM  g k u w FOLLOWED-FROM ;
 
-: PATH-CASES ( CMD:command -- CMD:command )
-   OWN-NAME-CASE  BLANK-CASE  MOVED-CASE  SHARED-CASE
-   ROOTED-CASE ;
-
 \ check.f --verify-only of the file f: its rc.
 : VERIFY ( CMD:command str -- CMD:command n )
    {: f:str :}
@@ -769,6 +769,53 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    {: f:str h:str p:str :}
    f VERIFY EXIT-STATUS:REJECTED T=
    h ERR-HAS  p ERR-HAS ;
+
+\ DIR$'s below/test/main.f sets its root to below and requires src/x.f, which
+\ requires src/y.f of text y.
+: BELOW-TREE ( str -- )
+   {: y:str :}
+   s" below/test" IN-DIR FS:MAKE-DIRS  s" below/src" IN-DIR FS:MAKE-DIRS
+   s" below/src/y.f" IN-DIR y FS:WRITE-ALL
+   s" below/src/x.f" IN-DIR
+   s\" require src/y.f\n: RQC-BELOW-X ( -- n ) RQC-BELOW-Y ;\n" FS:WRITE-ALL
+   s" below/test/main.f" IN-DIR
+   s\" s\q ..\q SOURCE-ROOT:ROOT!\nrequire src/x.f\n" FS:WRITE-ALL ;
+
+: BELOW-CASE ( CMD:command -- CMD:command )
+   s" an entry below its tree that sets its root loads from any directory"
+   T-LABEL
+   s\" : RQC-BELOW-Y ( -- n ) 7 ;\n" BELOW-TREE
+   s" below/test/main.f" {: f:str :}
+   f s" below" LOAD-FROM 0 T=  f s" ." LOAD-FROM 0 T=  f LOAD-IN 0 T=
+   s" and check.f --verify-only follows the root it sets" T-LABEL
+   f IN-DIR VERIFY 0 T=
+   s" and rejects a file it requires there" T-LABEL
+   s\" : RQC-BELOW-Y ( -- n ) 7 ;\n: RQC-BELOW-BAD ( -- n ) s\q a\q ;\n"
+   BELOW-TREE
+   f IN-DIR s" error[E-MISMATCH]: RQC-BELOW-BAD ends with str on the stack"
+   s" below/src/y.f:2:26" VERIFY-REJECTS
+   s" and suggests the require the root it sets resolves" T-LABEL
+   s\" : RQC-BELOW-Y ( -- n ) 7 ;\n" BELOW-TREE
+   s" below/test/def.f" IN-DIR
+   s\" s\q ..\q SOURCE-ROOT:ROOT!\nrequire src/x.f\n: RQC-BELOW-USE ( -- n ) RQC-BELOW-Y ;\n"
+   FS:WRITE-ALL
+   s" below/test/def.f" IN-DIR VERIFY EXIT-STATUS:REJECTED T=
+   s" error[E-UNREQUIRED]: `RQC-BELOW-Y`" ERR-HAS
+   s" = help: add `require src/y.f`" ERR-HAS
+   s" and ends a root a file it requires sets with that file" T-LABEL
+   s" below/src/src" IN-DIR FS:MAKE-DIRS
+   s" below/src/n.f" IN-DIR
+   s\" s\q src\q SOURCE-ROOT:ROOT!\n: RQC-BELOW-N ( -- n ) 1 ;\n" FS:WRITE-ALL
+   s" below/src/z.f" IN-DIR s\" : RQC-BELOW-Z ( -- n ) 3 ;\n" FS:WRITE-ALL
+   s" below/src/src/z.f" IN-DIR
+   s\" : RQC-BELOW-Z ( -- n ) s\q trap\q ;\n" FS:WRITE-ALL
+   s" below/test/leak.f" IN-DIR
+   s\" s\q ..\q SOURCE-ROOT:ROOT!\nrequire src/n.f\nrequire src/z.f\n" FS:WRITE-ALL
+   s" below/test/leak.f" IN-DIR VERIFY 0 T= ;
+
+: PATH-CASES ( CMD:command -- CMD:command )
+   OWN-NAME-CASE  BLANK-CASE  MOVED-CASE  SHARED-CASE
+   ROOTED-CASE  BELOW-CASE ;
 
 \ check.f --verify-only stops in the file f with no rejection, naming head and
 \ place.
