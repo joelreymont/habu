@@ -246,10 +246,12 @@ them beside each program it builds with a bundle file, and a consumer ships
 
 ## Convergence check
 
-`tools/chain-run-build.f` builds generation 1 with a host, generation 2 with
-generation 1, and generation 3 with generation 2 when the first two differ,
-each by `tools/hb-build.f -- --engine`, and passes when two successive
-generations are the same image (CODESIGN:SAME-IMAGE?):
+`tools/chain-run-build.f` builds generation 1 with a host, then each
+generation with the one before while the last two differ, each by
+`tools/hb-build.f -- --engine`, and passes when two successive generations
+are the same image (CODESIGN:SAME-IMAGE?). Even generations go to the second
+path and odd ones from 3 to the third, so both hold the converged image when
+it passes; one still differing at generation 4 fails it:
 
     TMPDIR=$TMP bin/hb --load tools/chain-run-build.f -- bin/hb $TMP/g1 $TMP/g2 $TMP/g3 $TMP
 
@@ -262,10 +264,13 @@ A codegen change can first appear in generation two because generation one
 was compiled by the old host. Compare successive targets, not an arbitrary
 seed and target.
 
-A facts change to a run word a build lays from hb (src/habu/linker.f
-PROVIDED+), such as STORAGE-LINE gaining `reads-more`, reaches its callers'
-facts only in generation three: run the check from a host built from the
-change.
+A build lays each run word from hb with hb's facts text (src/habu/linker.f
+PROVIDED+), and code that EXPORTs PROVIDED-XT's copy derives its facts from
+that text, so a facts change through k copied run words reaches its fixpoint at
+generation k+2. The deepest chain is two: VARIABLE-RUN reaches CHILD-RUN's copy
+through LBUF:TYPED-VARIABLE-NODE, so a change to CHILD-RUN's facts reaches the
+callers of VARIABLE-RUN's copy, such as EFFECT:VARIABLE-OF, only in generation
+3, which generation 4 repeats.
 
 ## Staged hosts
 

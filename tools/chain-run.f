@@ -2,7 +2,15 @@
 \ Run: bin/hb --load tools/chain-run-build.f -- host gen1 gen2 gen3 TMPDIR
 \ Each child inherits only the caller's environment plus the private TMPDIR and
 \ the engine override naming the engine that runs that build. The host builds
-\ gen1, gen1 builds gen2, and gen2 builds gen3 only when the first two differ.
+\ generation 1 into gen1, and each generation builds the next while the last two
+\ differ: even generations into gen2, odd ones from 3 into gen3, so both hold
+\ the converged image when the chain passes.
+\ A build lays each run word from the hb building it, with that hb's facts text
+\ (src/habu/linker.f PROVIDED+), and code that EXPORTs PROVIDED-XT's copy derives
+\ its facts from that text. A facts change through k copied run words reaches
+\ its fixpoint at generation k+2. The deepest chain is two, VARIABLE-RUN reaching
+\ CHILD-RUN's copy through LBUF:TYPED-VARIABLE-NODE, so a chain still differing
+\ at generation 4 does not converge.
 \ tools/chain-run-build.f states the exit statuses.
 
 require src/lib/error.f
@@ -21,6 +29,8 @@ private
 
 \ An engine build takes 5 minutes at most.
 300000 constant BUILD-MS
+\ The last generation a chain builds: the deepest copied run word chain plus 2.
+4 constant GEN-CAP
 DYNAMIC-BUFFER FILES u8
 
 : ARG ( n -- str ) SCRIPT-ARGV$ ;
@@ -37,8 +47,11 @@ DYNAMIC-BUFFER FILES u8
    s" chain-run: hb-build stderr: " type CMD:ERR$ type cr
    E-BUILD-STATUS throw ;
 
+\ The output goes first: generations share two paths, so a build that writes
+\ nothing must not pass on an earlier generation's image.
 : BUILD-IN ( str str str CMD:command -- CMD:command )
    >r {: host:str out:str tmp:str :} r>
+   out FS:EXISTS? if out FS:REMOVE-FILE then
    s" --load" CMD:ARG+
    s" tools/hb-build.f" CMD:ARG+
    s" --" CMD:ARG+
@@ -78,15 +91,21 @@ private
 : REPORT ( n -- )
    s" chain-run: fixpoint at generation " type . cr ;
 
+\ Generation n's path: gen1 for 1, gen2 for an even n, gen3 for an odd one.
+: GEN-PATH ( n -- str )
+   dup 1 = if drop 1 ARG exit then
+   2 mod 0= if 2 ARG else 3 ARG then ;
+
 public
 
 : MAIN ( -- )
    NEED-ARGS
    0 ARG 1 ARG 4 ARG BUILD
-   1 ARG 2 ARG 4 ARG BUILD
-   1 ARG 2 ARG SAME-FILES? if 2 REPORT exit then
-   2 ARG 3 ARG 4 ARG BUILD
-   2 ARG 3 ARG SAME-FILES? if 3 REPORT exit then
-   s" chain-run: generation 3 is not the same image as generation 2" EXIT-STATUS:FAILURE die ;
+   GEN-CAP 1 + 2 ?do
+      i 1 - GEN-PATH  i GEN-PATH  4 ARG BUILD
+      i 1 - GEN-PATH  i GEN-PATH  SAME-FILES? if i REPORT unloop exit then
+   loop
+   s" chain-run: no fixpoint by generation " type GEN-CAP . cr
+   s" chain-run: the chain does not converge" EXIT-STATUS:FAILURE die ;
 
 ;package
