@@ -24,6 +24,7 @@ require src/lib/process-argv.f
 require src/lib/process.f
 require src/lib/process-cwd.f
 require src/lib/ffi-abi.f
+require src/lib/le.f
 require src/lib/adt/result.f
 require src/lib/reason.f
 require src/lib/heap.f
@@ -2137,6 +2138,210 @@ public
 
 ;package
 
+\ Each FS word that answers a path answers a view only its own next call
+\ writes: a call of another FS word between the answer and its use leaves it
+\ whole.
+package FMT-ANSWERS
+private
+
+PATH-CAP 1+ constant CAP
+10 constant NL
+create SAVED PATH-CAP allot
+create OTHER PATH-CAP allot
+create OUT CAP allot
+create ERR CAP allot
+create PROG-BUF PATH-CAP allot
+variable SAVED-U
+variable OTHER-U
+variable PROG-U
+
+: SAVE ( str -- ) {: s:str :}
+   s STR:DATA SAVED s STR:LEN BYTE-COPY  s STR:LEN SAVED-U ! ;
+
+: SAVED$ ( -- str ) SAVED SAVED-U @ >str ;
+
+: OTHER$ ( -- str ) OTHER OTHER-U @ >str ;
+
+: PROG$ ( -- str ) PROG-BUF PROG-U @ >str ;
+
+: KEPT ( str -- ) SAVED$ T$= ;
+
+: PATHZ-KEPT ( -- )
+   s" FS:>PATHZ's path survives another FS call" T-LABEL
+   s" answer-pathz" FS:>PATHZ {: z:^ :}
+   s" no-such-answer-path" FS:DIR? TFALSE
+   z s" answer-pathz" STR:LEN >str s" answer-pathz" T$=
+   z s" answer-pathz" STR:LEN + c@ 0 T= ;
+
+: TARGET-KEPT ( -- )
+   s" FS:ATOMIC-TARGET's path survives another FS call" T-LABEL
+   FMT-ROOT$ s" target" OTHER FS:JOIN-PATH OTHER-U !
+   OTHER$ FS:ATOMIC-TARGET {: t:str :}
+   t SAVE
+   s" habu-answer-target" FS:MKTEMP-DIR FS:CLEANUP-DIR+
+   t KEPT ;
+
+\ The sibling outlasts ATOMIC-TARGET's stash of the target's last name.
+: SIBLING-KEPT ( [ str -- str n ] -- ) {: reserve :}
+   FMT-ROOT$ s" sibling-target" OTHER FS:JOIN-PATH OTHER-U !
+   OTHER$ reserve execute {: sib:str fd:n :}
+   sib SAVE
+   fd FS:CLOSE-FD 0 T=
+   OTHER$ FS:ATOMIC-TARGET drop
+   sib KEPT
+   SAVED$ FS:REMOVE-FILE ;
+
+: MKTEMP-DIR-IN-KEPT ( -- )
+   s" FS:MKTEMP-DIR-IN's path survives another FS call" T-LABEL
+   FMT-ROOT$ s" answer-in" FS:MKTEMP-DIR-IN {: d:str :}
+   d SAVE
+   s" habu-answer-in" FS:MKTEMP-DIR FS:CLEANUP-DIR+
+   d KEPT
+   SAVED$ FS:REMOVE-DIR ;
+
+: MKTEMP-DIR-KEPT ( -- )
+   s" FS:MKTEMP-DIR's path survives another FS call" T-LABEL
+   s" habu-answer-dir" FS:MKTEMP-DIR {: d:str :}
+   d SAVE
+   FMT-ROOT$ s" answer-dir" FS:MKTEMP-DIR-IN FS:CLEANUP-DIR+
+   d KEPT
+   SAVED$ FS:REMOVE-DIR ;
+
+\ REPLACE-STAGED makes its stage, a temp directory, beside the file it
+\ replaces.
+: MKTEMP-KEPT ( -- )
+   s" FS:MKTEMP's path survives FS:REPLACE-STAGED onto it" T-LABEL
+   s" habu-answer-file" FS:MKTEMP {: p:str file:fd :}
+   p SAVE
+   file FD>N FS:CLOSE-FD 0 T=
+   p [: s" staged" FS:WRITE-ALL ;] FS:REPLACE-STAGED
+   p KEPT
+   SAVED$ OUT CAP FS:READ-ALL {: u:n :}
+   OUT u >str s" staged" T$=
+   SAVED$ FS:REMOVE-FILE ;
+
+: CURRENT-DIR-KEPT ( -- )
+   s" FS:CURRENT-DIR's path survives another FS call" T-LABEL
+   FS:CURRENT-DIR {: c:str :}
+   c SAVE
+   s" habu-answer-cwd" FS:MKTEMP-DIR FS:CLEANUP-DIR+
+   c KEPT ;
+
+\ With TMPDIR empty FS:TEMP-DIR answers the host's directory, which the child
+\ prints after an FS:CURRENT-DIR, then again on its own line.
+: HOST-SRC$ ( -- str )
+   S\" require src/lib/fs-mutate.f\n: GO ( -- ) FS:TEMP-DIR {: t:str :} FS:CURRENT-DIR drop t type 10 emit FS:TEMP-DIR type ;\nGO\n" ;
+
+: HOST-OUT ( -- str )
+   FMT-ROOT$ s" answer-host.f" PROG-BUF FS:JOIN-PATH PROG-U !
+   PROG$ HOST-SRC$ FS:WRITE-ALL
+   PROG$ FS:CLEANUP+
+   PROC-ARGV-ENV-RESET  s" TMPDIR" s" " PROC-ENV-SET
+   PROC-ENV-INHERIT-MISSING  PROG$ PROC-ARGV+
+   ENGINE-CANDIDATE:PATH$ FMT-ROOT$ s" "
+   OUT CAP >LEN ERR CAP >LEN TIME:FOREVER
+   PROC-CWD:RUN-ARGV-ENV-CWD-STDIN-CAPTURE-OUTCOME {: outu:len erru:len oc :}
+   PROG$ OUT outu LEN>N >str ERR erru LEN>N >str oc 0 T-ENDING-EXITED=
+   OUT outu LEN>N >str ;
+
+: TEMP-DIR-KEPT ( -- )
+   s" FS:TEMP-DIR's host directory survives another FS call" T-LABEL
+   HOST-OUT {: out:str :}
+   out STR:LEN 2 / {: k:n :}
+   k 0 > TTRUE
+   out STR:LEN k 2 * 1+ T=
+   out STR:DATA k + c@ NL T=
+   out STR:DATA k >str  out STR:DATA k 1+ + k >str T$= ;
+
+public
+
+: RUN ( -- )
+   PATHZ-KEPT
+   TARGET-KEPT
+   s" FS:RESERVE-SIBLING's path survives another FS call" T-LABEL
+   [: FS:RESERVE-SIBLING ;] SIBLING-KEPT
+   s" FS:RESERVE-SIBLING-PRIVATE's path survives another FS call" T-LABEL
+   [: FS:RESERVE-SIBLING-PRIVATE ;] SIBLING-KEPT
+   MKTEMP-DIR-IN-KEPT
+   MKTEMP-DIR-KEPT
+   MKTEMP-KEPT
+   CURRENT-DIR-KEPT
+   TEMP-DIR-KEPT ;
+
+;package
+
+\ A task takes an answer slot from the heap only when it calls the slot's
+\ word, reuses it on the word's next call, and gives it back when it ends.
+\ glibc's mallinfo2 counts the heap's bytes in use over all its arenas.
+HB-TARGET-LINUX? [if]
+package FMT-SLOTS
+private
+
+PROCESS-SYMBOLS
+FUNCTION: MALLINFO2 mallinfo2 ( ^u8 -- ) 80 STRUCT-RESULT ;FUNCTION
+create INFO 80 allot
+7 cells constant UORDBLKS               \ struct mallinfo2's bytes in use
+
+$10000 constant STACK-BYTES
+STACK-BYTES TASK:TASK WORKER
+variable QUIET-BEFORE
+variable QUIET-AFTER
+variable FIRST
+variable SECOND
+
+: IN-USE ( -- n ) INFO MALLINFO2 INFO UORDBLKS + LE:U64@ ;
+
+\ Calls an FS word that answers no path.
+: QUIET ( -- )
+   IN-USE QUIET-BEFORE !
+   s" no-such-slot-path" FS:DIR? drop
+   IN-USE QUIET-AFTER !
+   0 TASK:RETURN ;
+
+\ Two temp directories, each removed at once; where each answer lay.
+: TWICE ( -- )
+   s" habu-slot" FS:MKTEMP-DIR {: a:str :}
+   a STR:DATA NULL-PTR - FIRST !
+   a FS:REMOVE-DIR
+   s" habu-slot" FS:MKTEMP-DIR {: b:str :}
+   b STR:DATA NULL-PTR - SECOND !
+   b FS:REMOVE-DIR
+   0 TASK:RETURN ;
+
+\ The heap bytes in use the body's run on WORKER, joined, left behind.
+: RUN-JOINED ( [ -- ] -- n ) {: body :}
+   IN-USE {: before:n :}
+   body WORKER TASK:ACTIVATE
+   WORKER TASK:JOIN MATCH result
+      ok OF 0 T= ENDOF
+      err OF 0 T= ENDOF
+   ;MATCH
+   IN-USE before - ;
+
+public
+
+\ The first runs leave what glibc keeps for the next thread: its arena.
+: RUN ( -- )
+   [: QUIET ;] RUN-JOINED drop
+   [: TWICE ;] RUN-JOINED drop
+   s" a task calling no path-answering FS word takes no heap" T-LABEL
+   [: QUIET ;] RUN-JOINED {: idle:n :}
+   QUIET-AFTER @ QUIET-BEFORE @ T=
+   s" FS:MKTEMP-DIR's second call on a task reuses its slot" T-LABEL
+   [: TWICE ;] RUN-JOINED {: twice:n :}
+   SECOND @ FIRST @ T=
+   s" a finished task gives its answer slots back" T-LABEL
+   twice idle T= ;
+
+;package
+[then]
+HB-TARGET-LINUX? 0= [if]
+package FMT-SLOTS
+public
+: RUN ( -- ) ;
+;package
+[then]
+
 : FMT-PATH-IDENTITY-MISSING ( -- )
    FMT-BROKEN-TARGET FS:PATH-IDENTITY 2drop ;
 
@@ -3101,6 +3306,8 @@ public
    FMT-TEST-MKTEMP
    FMT-TMPDIR:RUN
    FMT-CWD:RUN
+   FMT-ANSWERS:RUN
+   FMT-SLOTS:RUN
    FMT-TEST-SYMLINK
    FMT-TEST-BROKEN-SYMLINK
    FMT-TEST-READ-LINK

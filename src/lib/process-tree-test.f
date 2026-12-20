@@ -962,7 +962,7 @@ variable PARENT-LINES                \ lines for the orphan's parent
    s" runs: nothing runs a byte copy of the engine" T-LABEL
    IDLE-COPY$ PROC-TREE:RUNS? TFALSE ;
 
-\ MKTEMP-DIR's answer lasts until this task's next temp, so RUNS-DIR keeps it.
+\ MKTEMP-DIR's answer lasts until this task's next one, so RUNS-DIR keeps it.
 : RUNS ( -- )
    s" proc-tree-runs" FS:MKTEMP-DIR {: dir:str :}
    dir STR:DATA RUNS-DIR dir STR:LEN BYTE-COPY

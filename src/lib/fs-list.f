@@ -30,12 +30,15 @@ E-FS-LIST-CAPACITY constant E-CAPACITY
 10 constant DT-LNK
 
 private
+FS:PATHZ-CAP constant PATHZ-CAP
+
 \ The kernel fills block with getdirentries64's records and base
-\ with its cookie.
+\ with its cookie; pathz spells the path OPEN lists.
 STRUCTURE listing DERIVE addr
    FIELD fd n
    FIELD base n
    BUFFER block 4096
+   BUFFER pathz PATHZ-CAP
 ;STRUCTURE
 
 10 constant LF
@@ -48,7 +51,7 @@ STRUCTURE listing DERIVE addr
 
 
 : OPEN ( ^listing str -- ) {: ls:^ path:str :}
-   path FS:>PATHZ COMPILE-READS:FILE+
+   path ls LISTING-PATHZ FS:PATHZ-INTO COMPILE-READS:FILE+
    OS-FILE:OPEN-RD {: handle:n :}
    handle 0 < if FS:ERRNO E-OPEN FS:ERRNO-STOP then
    handle ls LISTING-FD ! ;

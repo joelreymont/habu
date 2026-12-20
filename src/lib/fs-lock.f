@@ -14,9 +14,11 @@
 \ There OPEN-DIR's descriptor names the directory's lock stream, not the
 \ directory, so a volume without streams cannot lock a directory.
 \ STORAGE CLASS. CALLER-OWNED: the held descriptor; no module state.
+\ OPEN-DIR spells its path in an allocation of its own for the call.
 
 require src/lib/error.f
 require src/lib/fs.f
+require src/lib/memory.f
 require src/lib/os-file.f
 
 package FS-LOCK
@@ -38,11 +40,16 @@ package FS-LOCK
       OS-FILE:ERRNO OS-FILE:EINTR <> if FLOCK-FAIL then
    again ;
 
+: OPEN-IN ( str ^u8 NUM:alloc-byte-len -- n )
+   MEM:ALLOCATION>SPAN {: path:str buf :}
+   path buf FS:PATHZ-INTO OS-FILE:OPEN-LOCK-DIR ;
+
 public
 
 : OPEN-DIR ( str -- fd )
    {: path:str :}
-   path FS:>PATHZ OS-FILE:OPEN-LOCK-DIR {: opened:n :}
+   path FS:PATHZ-CAP MEM:BYTES-ALLOC-LEN [: OPEN-IN ;] MEM:WITH-BYTES
+   {: opened:n :}
    opened 0 < if path FS:OPEN-CALL-FAIL then
    opened >FD ;
 

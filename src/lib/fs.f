@@ -7,10 +7,10 @@
 \ text it stated; a temp root's rejection also carries its REJECTION record.
 \ STORAGE CLASS. TASK-LOCAL: the FS cause, STAT-BUF, the read probe and
 \ ERRNO$'s text are the FS-ABI band of the per-task DATA region; the path
-\ slots, PATHZ-BUF among them, are the PATHS block. A read's or write's
-\ descriptor and counts are its own locals, so an FS call an allocator makes
-\ while a read grows its vector leaves that read whole. Every data buffer an
-\ FS word takes is CALLER-OWNED.
+\ slots, PATHZ-BUF and each path answer's own slot among them, are the PATHS
+\ block. A read's or write's descriptor and counts are its own locals, so an
+\ FS call an allocator makes while a read grows its vector leaves that read
+\ whole. Every data buffer an FS word takes is CALLER-OWNED.
 \ Each walk maps a context of its own for one call and releases it on return
 \ or throw. WALK-FILES-IF visits regular files depth-first, in the order the
 \ directory stream returns (a caller that needs lexical order sorts). Its allow
@@ -34,6 +34,9 @@ require src/lib/memory.f
 require src/lib/vector.f
 require src/lib/reason.f
 require src/lib/fmt.f
+require src/lib/allocator.f
+require src/lib/heap.f
+require src/lib/adt/nullable.f
 require src/core/compile-reads.f
 
 package FS
@@ -137,8 +140,9 @@ $7FFFFFFF constant PREAD-MAX
    data-base FS-ABI:TEXT-OFF + BYTE-VIEW ;
 
 public
-\ Errno n's whole host text without its NUL, valid until this task's next ERRNO$;
-\ ERRNO unchanged. On macOS a text whose NUL passes TEXT-CAP is E-SPAN-CAPACITY.
+\ Errno n's whole host text without its NUL, valid until this task's next
+\ ERRNO$ or FS throw that states an errno; ERRNO unchanged. On macOS a text
+\ whose NUL passes TEXT-CAP is E-SPAN-CAPACITY.
 : ERRNO$ ( n -- str )
    {: e:n :}
    e TEXT-BUF TEXT-CAP OS-FILE:ERRNO-TEXT {: text:str rc:n :}
@@ -235,13 +239,30 @@ private
    then
    E-FS-PATH REASON:STOP ;
 
+\ The answer slot of each public word that answers a path: its answer lasts
+\ until this task's next call of that word, as no other word writes the slot.
+\ A task takes a slot from the heap at its first call of the slot's word, and
+\ its end gives the slot back (task.f REGION-RELEASE); main's go with the
+\ process, as its other region storage does.
+0 constant PATHZ-SLOT
+1 constant TARGET-SLOT
+2 constant SIBLING-SLOT
+3 constant PRIVATE-SLOT
+4 constant MKTEMP-DIR-IN-SLOT
+5 constant MKTEMP-DIR-SLOT
+6 constant MKTEMP-SLOT
+7 constant TEMP-DIR-SLOT
+8 constant CURRENT-DIR-SLOT
+9 constant ANSWER-N
+
 \ A region is a fresh zeroed mapping, so a new task's cells start at zero.
-\ layout.f loads before this file and cannot see STAT-CAP, READ-PROBE-CAP or
-\ TEXT-CAP, so BAND-AGREE checks those widths once at load.
+\ layout.f loads before this file and cannot see STAT-CAP, READ-PROBE-CAP,
+\ TEXT-CAP or ANSWER-N, so BAND-AGREE checks them once at load.
 : BAND-AGREE ( -- )
    STAT-CAP FS-ABI:STAT-BYTES <> if E-FS-BAND throw then
    READ-PROBE-CAP FS-ABI:PROBE-BYTES <> if E-FS-BAND throw then
-   TEXT-CAP FS-ABI:TEXT-BYTES <> if E-FS-BAND throw then ;
+   TEXT-CAP FS-ABI:TEXT-BYTES <> if E-FS-BAND throw then
+   ANSWER-N FS-PATH-ABI:ANSWERS <> if E-FS-BAND throw then ;
 BAND-AGREE
 
 : STAT-BUF ( -- ^u8 )
@@ -250,14 +271,61 @@ BAND-AGREE
 : READ-PROBE ( -- ^u8 )
    data-base FS-ABI:PROBE-OFF + BYTE-VIEW ;
 
-\ The calling thread's FS-PATH-ABI block, under REJECTION's at the end of its
-\ task-variable area.
-: PATHS ( -- ^u8 )
-   data-base USER-BAND:AREA-CELL + 0 ptr-field @
+\ The FS-PATH-ABI block under REJECTION's, at the end of a task-variable area.
+: AREA>PATHS ( ^u8 -- ^u8 )
    REJECTION:BLOCK-BYTES - FS-PATH-ABI:BYTES - ;
+
+\ The calling thread's FS-PATH-ABI block.
+: PATHS ( -- ^u8 )
+   data-base USER-BAND:AREA-CELL + 0 ptr-field @ AREA>PATHS ;
+
+\ A region's area end, none once its pages are cleared; an answer's cell.
+CAST: >AREA-END ( ^u8 -- ^nullable<u8> )
+CAST: >SLOT-CELL ( ^u8 -- ^nullable<u8> )
+
+: SLOT-CELL ( ^u8 n -- ^nullable<u8> ) {: paths:^ slot:n :}
+   paths FS-PATH-ABI:ANSWER-OFF + slot cells + >SLOT-CELL ;
 
 : PATHZ-BUF ( -- SPAN:span<u8> )
    PATHS FS-PATH-ABI:PATHZ-OFF + FS-PATH-ABI:PATHZ-BYTES SPAN:MAKE ;
+
+\ FD-LINKZ's answer, too short to be worth a slot of its own on the heap.
+: LINKZ-BUF ( -- ^u8 )
+   PATHS FS-PATH-ABI:LINKZ-OFF + ;
+
+: ANSWER ( n -- SPAN:span<u8> )
+   PATHS swap SLOT-CELL {: cell:^ :}
+   cell @ MATCH nullable
+      none OF
+         HEAP:ALLOCATOR PATHZ-CAP ALLOC:BYTES drop
+         dup NULLABLE:SOME cell !
+      ENDOF
+      some OF ENDOF
+   ;MATCH
+   PATHZ-CAP SPAN:MAKE ;
+
+: SLOT-FREE ( ^nullable<u8> -- ) {: cell:^ :}
+   cell @ MATCH nullable
+      none OF ENDOF
+      some OF HEAP:ALLOCATOR swap ALLOC:FREE ENDOF
+   ;MATCH
+   NULLABLE:NONE cell ! ;
+
+\ Gives back the answer slots the task of the DATA region at base took; a
+\ region whose pages were cleared holds none.
+: RELEASE-ANSWERS ( ^u8 -- )
+   USER-BAND:AREA-CELL + >AREA-END @ MATCH nullable
+      none OF ENDOF
+      some OF AREA>PATHS {: paths:^ :}
+         ANSWER-N 0 ?do paths i SLOT-CELL SLOT-FREE loop
+      ENDOF
+   ;MATCH ;
+
+\ The path, PATH-CAP bytes at most, copied into answer slot n.
+: >ANSWER ( str n -- str ) {: s:str slot:n :}
+   slot ANSWER {: dst :}
+   s dst SPAN:COPY
+   dst s STR:LEN SPAN:TAKE SPAN:$ ;
 
 \ THE HANDLE is WALK-HANDLE-CELLS cells and does not move for the whole call:
 \   FRAMES  cell 0   the frames mapping, a ptr-field cell, the one raw storage
@@ -435,8 +503,15 @@ public
    s PATH-CHECK
    s dst OS-FILE:CSTR ;
 
-: >PATHZ ( str -- ^u8 )
+private
+\ >PATHZ into FS's own buffer, for a word's host call.
+: >CALL-PATHZ ( str -- ^u8 )
    PATHZ-BUF PATHZ-INTO ;
+
+public
+\ The path NUL-terminated, valid until this task's next >PATHZ.
+: >PATHZ ( str -- ^u8 )
+   PATHZ-SLOT ANSWER PATHZ-INTO ;
 
 \ Whether >PATHZ can spell the path: 0 to PATH-CAP bytes, none of them 0.
 : PATHZ? ( str -- bool ) {: s:str :}
@@ -448,12 +523,12 @@ public
    ;MATCH ;
 
 private
-\ >PATHZ of a path whose file a word reads, the read recorded.
-: READ-PATHZ ( str -- ^u8 ) >PATHZ COMPILE-READS:FILE+ ;
+\ >CALL-PATHZ of a path whose file a word reads, the read recorded.
+: READ-PATHZ ( str -- ^u8 ) >CALL-PATHZ COMPILE-READS:FILE+ ;
 
-\ >PATHZ of a path whose final symlink a word reads, not its target, the read
-\ recorded.
-: READ-LPATHZ ( str -- ^u8 ) >PATHZ COMPILE-READS:LFILE+ ;
+\ >CALL-PATHZ of a path whose final symlink a word reads, not its target,
+\ the read recorded.
+: READ-LPATHZ ( str -- ^u8 ) >CALL-PATHZ COMPILE-READS:LFILE+ ;
 
 \ Whether stat answers for the NUL-terminated path, into STAT-BUF; it records no
 \ read.
@@ -1017,7 +1092,7 @@ private
 : WRITE-BY-FLAGS ( str str n -- ) {: ps:str src:str flags :}
    s" the data's length" src STR:LEN E-FS-CAPACITY LEN-CHECK
    ps EXISTS? if ps FILE? 0= if ps NOT-FILE-FAIL then then
-   ps >PATHZ flags MODE-0644 OS-FILE:OPEN {: file :}
+   ps >CALL-PATHZ flags MODE-0644 OS-FILE:OPEN {: file :}
    file 0 < if ps OPEN-FAIL then
    ps FILE? 0= if file OS-FILE:CLOSE ps NOT-FILE-FAIL then
    0 begin dup src STR:LEN < while file src WRITE-ONCE repeat drop
@@ -1032,7 +1107,8 @@ public
 
 : OPEN-APPEND-FD ( str -- n ) {: ps:str :}
    ps EXISTS? if ps FILE? 0= if ps NOT-FILE-FAIL then then
-   ps >PATHZ O-WRONLY O-CREAT or O-APPEND or MODE-0644 OS-FILE:OPEN {: fd :}
+   ps >CALL-PATHZ O-WRONLY O-CREAT or O-APPEND or MODE-0644 OS-FILE:OPEN
+   {: fd :}
    fd 0 < if ps OPEN-FAIL then
    fd ;
 
@@ -1132,8 +1208,8 @@ private
    dup 0 < if drop ERRNO E-FS-DIR ERRNO-STOP then
    dup ctx N! 0 > ;
 
-\ The root reaches the depth-0 slot before any >PATHZ judges it, so the length
-\ gate's rejection is made here.
+\ The root reaches the depth-0 slot before any >CALL-PATHZ judges it, so the
+\ length gate's rejection is made here.
 : WALK-ROOT! ( ^n str -- ) {: ctx:^ s:str :}
    CAUSE-CLEAR
    s PATH-CHECK

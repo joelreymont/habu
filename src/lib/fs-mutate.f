@@ -72,9 +72,8 @@ SCRATCH-VARIABLE CLEANUP-CAP
 SCRATCH-VARIABLE CLEANUP-N
 variable CLEANUP-LOCK
 
-\ The staged paths are task-local, in PATHS: the path FS:MKTEMP-DIR-IN,
-\ FS:MKTEMP, FS:TEMP-DIR or FS:CURRENT-DIR answers stays this task's until it
-\ calls any of them again, and a new task's paths start empty.
+\ The staged paths are task-local, in PATHS, FS's own and no public word's
+\ answer; a new task's paths start empty.
 : PATHZ2-BUF ( -- SPAN:span<u8> )
    PATHS FS-PATH-ABI:PATHZ2-OFF + FS-PATH-ABI:PATHZ2-BYTES SPAN:MAKE ;
 
@@ -143,11 +142,13 @@ private
 public
 \ A throw sets FS:ERRNO.
 : REMOVE-FILE ( str -- ) {: s:str :}
-   s >PATHZ OS-FILE:UNLINK 0 < if s" remove" s ERRNO E-FS-IO CANNOT-STOP then ;
+   s >CALL-PATHZ OS-FILE:UNLINK 0 < if
+      s" remove" s ERRNO E-FS-IO CANNOT-STOP
+   then ;
 
 \ A throw sets FS:ERRNO.
 : RENAME-FILE ( str str -- ) {: src:str dst:str :}
-   src >PATHZ dst >PATHZ2 OS-FILE:RENAME 0 < if
+   src >CALL-PATHZ dst >PATHZ2 OS-FILE:RENAME 0 < if
       s" rename" src dst ERRNO E-FS-IO CANNOT-TO-STOP
    then ;
 
@@ -168,7 +169,7 @@ public
 \ Windows has no execute or search bit, so no mode stops a read or a walk.
 \ A throw sets FS:ERRNO.
 : CHMOD-MODE ( str n -- ) {: s:str mode :}
-   s >PATHZ mode OS-FILE:CHMOD 0 < if
+   s >CALL-PATHZ mode OS-FILE:CHMOD 0 < if
       s" change the mode of" s ERRNO E-FS-IO CANNOT-STOP
    then ;
 
@@ -191,20 +192,20 @@ public
 
 \ A throw sets FS:ERRNO.
 : MAKE-SYMLINK ( str str -- ) {: target:str link:str :}
-   target >PATHZ link >PATHZ2 OS-FILE:SYMLINK 0 < if
+   target >CALL-PATHZ link >PATHZ2 OS-FILE:SYMLINK 0 < if
       s" make the symbolic link" link target ERRNO E-FS-IO CANNOT-TO-STOP
    then ;
 
 \ A hard link; an existing LINK is E-FS-IO, not replaced. A throw sets FS:ERRNO.
 : MAKE-LINK ( str str -- )
    {: target:str link:str :}
-   target >PATHZ link >PATHZ2 OS-FILE:LINK 0<> if
+   target >CALL-PATHZ link >PATHZ2 OS-FILE:LINK 0<> if
       s" make the hard link" link target OS-FILE:ERRNO E-FS-IO CANNOT-TO-STOP
    then ;
 
 \ A throw sets FS:ERRNO.
 : MKDIR-MODE ( str n -- ) {: s:str mode :}
-   s >PATHZ mode OS-FILE:MKDIR 0 < if
+   s >CALL-PATHZ mode OS-FILE:MKDIR 0 < if
       s" make the directory" s ERRNO E-FS-IO CANNOT-STOP
    then ;
 
@@ -214,7 +215,7 @@ public
 
 \ A throw sets FS:ERRNO.
 : REMOVE-DIR ( str -- ) {: s:str :}
-   s >PATHZ OS-FILE:RMDIR 0 < if
+   s >CALL-PATHZ OS-FILE:RMDIR 0 < if
       s" remove the directory" s ERRNO E-FS-IO CANNOT-STOP
    then ;
 
@@ -226,13 +227,14 @@ private
 \ already gone (ENOENT) is false: a missing root, or an entry removed since its
 \ directory was read. Any other failure is E-FS-STAT.
 : LSTAT-AT? ( n str -- bool ) {: parent:n name:str :}
-   parent name >PATHZ STAT-BUF AT-NOFOLLOW OS-FILE:STAT-AT 0= if true exit then
+   parent name >CALL-PATHZ STAT-BUF AT-NOFOLLOW OS-FILE:STAT-AT
+   0= if true exit then
    OS-FILE:ERRNO ENOENT = if false exit then
    OS-FILE:ERRNO CAUSE!  name ERRNO ERRNO$ STAT-STOP ;
 
 
 : UNLINK-AT ( n str n -- ) {: parent:n name:str flags:n :}
-   parent name >PATHZ flags OS-FILE:UNLINK-AT 0= if exit then
+   parent name >CALL-PATHZ flags OS-FILE:UNLINK-AT 0= if exit then
    s" remove" name OS-FILE:ERRNO E-FS-IO CANNOT-STOP ;
 
 HB-TARGET-WINDOWS? [if]
@@ -266,7 +268,7 @@ HB-TARGET-WINDOWS? [if]
 \ An emptied folder's removal; ENOTEMPTY's reason also says what the folder
 \ still holds.
 : RMDIR-AT ( ^n n str -- ) {: ctx:^ parent:n name:str :}
-   name >PATHZ {: z:^ :}
+   name >CALL-PATHZ {: z:^ :}
    parent z AT-REMOVEDIR OS-FILE:UNLINK-AT 0= if exit then
    OS-FILE:ERRNO ENOTEMPTY = if ctx parent z name NOT-EMPTY-STOP then
    s" remove" name OS-FILE:ERRNO E-FS-IO CANNOT-STOP ;
@@ -287,7 +289,7 @@ HB-TARGET-WINDOWS? 0= [if]
 \ frame is made: a child's name lies in its parent's dirent block, which
 \ growing the frames moves.
 : OPEN-AT ( ^n n str -- ) {: ctx:^ parent:n name:str :}
-   name >PATHZ {: z:^ :}
+   name >CALL-PATHZ {: z:^ :}
    ctx WALK-DEPTH@ 1 + {: d :}
    ctx d ENSURE-DEPTH
    d ctx WALK-DEPTH!
@@ -391,7 +393,7 @@ private
 \ folder is there; a non-directory there is ENOTDIR below len, EEXIST at it.
 : MKDIR-AT ( str n n -- n ) {: s:str n:n len:n :}
    s STR:DATA n >str {: p:str :}
-   p >PATHZ MODE-DIR OS-FILE:MKDIR 0 >= if 0 exit then
+   p >CALL-PATHZ MODE-DIR OS-FILE:MKDIR 0 >= if 0 exit then
    ERRNO EEXIST <> if ERRNO exit then
    p DIR? if 0 exit then
    n len < if ENOTDIR else EEXIST then ;
@@ -610,7 +612,7 @@ public
 \ included, dangling or not, is E-FS-OPEN with FS:ERRNO EEXIST; every other
 \ failure is E-FS-OPEN with its errno in FS:ERRNO.
 : CREATE-NEW ( str n -- fd ) {: path:str mode :}
-   path >PATHZ CREATE-NEW-FLAGS mode OS-FILE:OPEN-ERRNO {: file:n :}
+   path >CALL-PATHZ CREATE-NEW-FLAGS mode OS-FILE:OPEN-ERRNO {: file:n :}
    file 0 < if path OPEN-CALL-FAIL then
    file >FD ;
 
@@ -619,7 +621,7 @@ public
 \ FS:ERRNO the host's answer, ELOOP on Linux. Every failure is E-FS-OPEN with
 \ its errno in FS:ERRNO.
 : OPEN-RDWR-NOFOLLOW ( str -- fd ) {: path:str :}
-   path >PATHZ RDWR-NOFOLLOW-FLAGS 0 OS-FILE:OPEN-ERRNO {: file:n :}
+   path >CALL-PATHZ RDWR-NOFOLLOW-FLAGS 0 OS-FILE:OPEN-ERRNO {: file:n :}
    file 0 < if path OPEN-CALL-FAIL then
    file >FD ;
 
@@ -629,7 +631,7 @@ private
 \ any other rejection.
 : OPEN-CANDIDATE ( str n n -- n )
    {: path:str flags mode :}
-   path >PATHZ flags mode OS-FILE:OPEN-ERRNO {: fd :}
+   path >CALL-PATHZ flags mode OS-FILE:OPEN-ERRNO {: fd :}
    fd 0 >= if fd exit then
    OS-FILE:ERRNO EEXIST = if -1 exit then
    path OPEN-CALL-FAIL ;
@@ -665,8 +667,8 @@ private
 : PARENT-REAL ( str -- str )
    {: path:str :}
    path ATOMIC-BASE-OFF {: off:n :}
-   off 0= if s" ." >PATHZ else
-      path STR:DATA off >str PREFIX-DIR >PATHZ
+   off 0= if s" ." >CALL-PATHZ else
+      path STR:DATA off >str PREFIX-DIR >CALL-PATHZ
    then {: parent:^ :}
    parent PATHZ2-BUF OS-FILE:REALPATH {: u:n :}
    u -2 = if s" the directory of " path REAL-FILLS then
@@ -679,15 +681,11 @@ private
    then
    PATHZ2-BUF SPAN:$ STR:DATA u >str ;
 
-public
-\ Resolve the complete spelling when it exists, including its final symlink.
-\ For a new basename, resolve its parent and append the basename unchanged.
-\ The answer is absolute and borrowed from this task's PATHZ2 buffer until the
-\ next use of that buffer; callers retaining it copy it.
-\ This buffer survives sibling reservation and is used unchanged at rename.
-: ATOMIC-TARGET ( str -- str )
+\ ATOMIC-TARGET's answer in this task's PATHZ2 buffer, which survives sibling
+\ reservation and is used unchanged at rename.
+: ATOMIC-REAL ( str -- str )
    {: path:str :}
-   path >PATHZ {: input:^ :}
+   path >CALL-PATHZ {: input:^ :}
    input PATHZ2-BUF OS-FILE:REALPATH {: u:n :}
    u -2 = if s" " path REAL-FILLS then
    u 0 >= if PATHZ2-BUF SPAN:$ STR:DATA u >str exit then
@@ -709,11 +707,18 @@ public
       E-FS-STAT REASON:STOP
    then
    input off + path STR:LEN off - >str ATOMIC-PATH SPAN:COPY
-   \ The caller's path, not input: PARENT-REAL's >PATHZ writes over input.
+   \ The caller's path, not input: PARENT-REAL's >CALL-PATHZ writes over input.
    path PARENT-REAL
    ATOMIC-PATH SPAN:$ STR:DATA path STR:LEN off - >str
    PATHZ2-BUF PATH-CAP SPAN:TAKE JOIN-PATH-INTO {: targetu:n :}
    PATHZ2-BUF SPAN:$ STR:DATA targetu >str ;
+
+public
+\ Resolve the complete spelling when it exists, including its final symlink.
+\ For a new basename, resolve its parent and append the basename unchanged.
+\ The answer is absolute and lasts until this task's next ATOMIC-TARGET.
+: ATOMIC-TARGET ( str -- str )
+   ATOMIC-REAL TARGET-SLOT >ANSWER ;
 
 private
 : ATOMIC-OLD-MODE ( str -- n ) {: path:str :}
@@ -763,7 +768,7 @@ private
 \ Opened for search only: a directory the caller may write and search but not
 \ list still opens.
 : OPEN-DIR-SEARCH ( str -- n ) {: s:str :}
-   AT-CWD s >PATHZ SEARCH-DIR-FLAGS 0 OS-FILE:OPEN-AT {: dir :}
+   AT-CWD s >CALL-PATHZ SEARCH-DIR-FLAGS 0 OS-FILE:OPEN-AT {: dir :}
    dir 0 < if s OPEN-CALL-FAIL then
    dir ;
 
@@ -772,7 +777,7 @@ private
 : ATOMIC-OPEN-DIR ( str bool -- n ) {: dst:str strict?:bool :}
    dst STR:DATA dst ATOMIC-BASE-OFF >str PREFIX-DIR {: path:str :}
    strict? 0= if path OPEN-DIR-SEARCH exit then
-   AT-CWD path >PATHZ OPEN-DIR-FLAGS 0 OS-FILE:OPEN-AT {: dir :}
+   AT-CWD path >CALL-PATHZ OPEN-DIR-FLAGS 0 OS-FILE:OPEN-AT {: dir :}
    dir 0 < if path OPEN-CALL-FAIL then
    dir ;
 
@@ -822,7 +827,7 @@ private
    code 0<> if code throw then ;
 
 : SYNC-PATH ( str [ n -- n ] -- ) {: path:str sync :}
-   path path >PATHZ OS-FILE:OPEN-RD sync SYNC-FD ;
+   path path >CALL-PATHZ OS-FILE:OPEN-RD sync SYNC-FD ;
 
 : SYNC-ENTRY ( str -- )
    [: dup OS-FILE:FSYNC 0<> if E-FS-IO ERRNO-FAIL then ;] SYNC-PATH ;
@@ -974,7 +979,7 @@ private
 : ATOMIC-WRITE-SEED ( str str n bool bool bool -- bool )
    {: path:str src:str seed private?:bool claim?:bool strict?:bool :}
    s" the data's length" src STR:LEN E-FS-CAPACITY LEN-CHECK
-   path ATOMIC-TARGET {: dst:str :}
+   path ATOMIC-REAL {: dst:str :}
    dst STR:LEN PATHZ2-BUF OS-FILE:CSTR! drop
    claim? if dst TRY-LSTAT if false exit then then
    private? if MODE-PRIVATE-FILE else dst ATOMIC-OLD-MODE then {: mode:n :}
@@ -1004,24 +1009,30 @@ private
    dir s" " ATOMIC-PATH JOIN-PATH-INTO {: u:n :}
    ATOMIC-PATH u SPAN:TAKE SPAN:$ key mode RESERVE-IN ;
 
-\ The WITH-BYTES body: path's sibling, keyed by its last name, made with mode.
-: SIBLING-RESERVE ( str n ^u8 NUM:alloc-byte-len -- str n )
-   drop {: path:str mode buf:^ :}
+\ The WITH-BYTES body: path's sibling, keyed by its last name, made with mode,
+\ its path copied into answer slot n2.
+: SIBLING-RESERVE ( str n n ^u8 NUM:alloc-byte-len -- str n )
+   drop {: path:str mode slot:n buf:^ :}
    path STR:DATA path ATOMIC-BASE-OFF >str
-   path BASENAME buf NAME-KEY mode RESERVE-IN ;
+   path BASENAME buf NAME-KEY mode RESERVE-IN {: sib:str fd:n :}
+   sib slot >ANSWER fd ;
 
-\ RESERVE-SIBLING's file created with mode, before the umask.
-: RESERVE-MODE ( str n -- str n ) {: path:str mode :}
+\ RESERVE-SIBLING's file created with mode, before the umask, its path in
+\ answer slot n2.
+: RESERVE-MODE ( str n n -- str n ) {: path:str mode slot:n :}
    s" the path's length" path STR:LEN E-FS-PATH LEN-CHECK
-   path mode KEY-ROOM MEM:BYTES-ALLOC-LEN [: SIBLING-RESERVE ;] MEM:WITH-BYTES ;
+   path mode slot KEY-ROOM MEM:BYTES-ALLOC-LEN [: SIBLING-RESERVE ;]
+   MEM:WITH-BYTES ;
 
 public
-\ Opens a new `.tmp-*` sibling of path, the caller's to remove; this task's next
-\ sibling, ATOMIC-WRITE-* or ATOMIC-TARGET ends its path. A throw sets FS:ERRNO.
-: RESERVE-SIBLING ( str -- str n ) MODE-0644 RESERVE-MODE ;
+\ Opens a new `.tmp-*` sibling of path, the caller's to remove; its path lasts
+\ until this task's next RESERVE-SIBLING. A throw sets FS:ERRNO.
+: RESERVE-SIBLING ( str -- str n ) MODE-0644 SIBLING-SLOT RESERVE-MODE ;
 
-\ RESERVE-SIBLING for a file only its owner may read: 0600 from its creation.
-: RESERVE-SIBLING-PRIVATE ( str -- str n ) MODE-PRIVATE-FILE RESERVE-MODE ;
+\ RESERVE-SIBLING for a file only its owner may read: 0600 from its creation;
+\ its path lasts until this task's next RESERVE-SIBLING-PRIVATE.
+: RESERVE-SIBLING-PRIVATE ( str -- str n )
+   MODE-PRIVATE-FILE PRIVATE-SLOT RESERVE-MODE ;
 
 \ Replace path's file with src's bytes; a reader or crash sees old or whole new.
 \ A throw sets FS:ERRNO; E-FS-SYNC, after the rename, leaves the new file.
@@ -1247,11 +1258,11 @@ private
    loop
    off TEMP-DIGITS + ;
 
-: BUILD-TEMP-TRY ( str str n n -- str ) {: base:str prefix:str seed attempt :}
+: BUILD-TEMP-TRY ( str str n n SPAN:span<u8> -- str )
+   {: base:str prefix:str seed attempt dst :}
    s" the prefix" prefix STR:LEN 0 TEMP-DIR-BASE-MAX E-FS-CAPACITY CAP-CHECK
    s" the base" base STR:LEN prefix STR:LEN TEMP-DIR-BASE-MAX
    E-FS-CAPACITY CAP-CHECK
-   TMP-PATH-BUF {: dst :}
    base prefix dst JOIN-PATH-INTO {: off:n :}
    DASH dst off SPAN:U8!
    seed attempt TEMP-DRAW dst off 1+ TEMP-DIGITS+ {: u:n :}
@@ -1261,48 +1272,52 @@ private
 \ entry or a dangling link, even one gone since, so the next name is tried;
 \ any other failure throws E-FS-IO with mkdir's cause.
 : MKDIR-CANDIDATE? ( str -- bool ) {: s:str :}
-   s >PATHZ MODE-PRIVATE-DIR OS-FILE:MKDIR 0= if 0 0= exit then
+   s >CALL-PATHZ MODE-PRIVATE-DIR OS-FILE:MKDIR 0= if 0 0= exit then
    ERRNO EEXIST = if 0 0= 0= exit then
    s" make the directory" s ERRNO E-FS-IO CANNOT-STOP ;
 
-: MKTEMP-DIR-SEED ( str str n -- str ) {: base:str prefix:str seed :}
+: MKTEMP-DIR-SEED ( str str n SPAN:span<u8> -- str )
+   {: base:str prefix:str seed dst :}
    0 begin dup TMP-RETRIES < while
       dup {: attempt:n :}
-      base prefix seed attempt BUILD-TEMP-TRY
+      base prefix seed attempt dst BUILD-TEMP-TRY
       dup MKDIR-CANDIDATE? if nip exit then
       drop 1+
    repeat drop
    s" make a temporary directory in" base EEXIST E-FS-IO CANNOT-STOP ;
 
-: MKTEMP-SEED ( str str n -- str n )
-   {: base:str prefix:str seed :}
+: MKTEMP-SEED ( str str n SPAN:span<u8> -- str n )
+   {: base:str prefix:str seed dst :}
    0 begin dup TMP-RETRIES < while
       dup {: attempt:n :}
-      base prefix seed attempt BUILD-TEMP-TRY
+      base prefix seed attempt dst BUILD-TEMP-TRY
       dup EXCL-RDWR-FLAGS MODE-PRIVATE-FILE OPEN-CANDIDATE {: fd:n :}
       fd 0 >= if nip fd exit then
       drop 1+
    repeat drop
    s" make a temporary file in" base EEXIST E-FS-IO CANNOT-STOP ;
 
+\ MKTEMP-DIR-IN's directory, its path built in dst.
+: MKTEMP-DIR-INTO ( str str SPAN:span<u8> -- str ) {: base:str prefix:str dst :}
+   base prefix mono-ns dst MKTEMP-DIR-SEED ;
+
 public
 \ FS:MKTEMP-DIR-IN makes the directory under the base as given, and the answer
 \ keeps the caller's spelling: a relative base gives a relative answer. The
-\ answer stays this task's until its next FS:MKTEMP, FS:MKTEMP-DIR,
-\ FS:MKTEMP-DIR-IN, FS:TEMP-DIR or FS:CURRENT-DIR: a caller that makes two
-\ copies the first. A throw sets FS:ERRNO: E-FS-IO carries mkdir's cause,
+\ answer lasts until this task's next FS:MKTEMP-DIR-IN: a caller that makes
+\ two copies the first. A throw sets FS:ERRNO: E-FS-IO carries mkdir's cause,
 \ EEXIST when every name it tried was taken, and E-FS-CAPACITY for a base or
 \ prefix too long for a temp carries none.
 : MKTEMP-DIR-IN ( str str -- str )
-   mono-ns MKTEMP-DIR-SEED ;
+   MKTEMP-DIR-IN-SLOT ANSWER PATH-CAP SPAN:TAKE MKTEMP-DIR-INTO ;
 
 private
 \ realpath of a temp root into this task's PATHZ2 buffer: the canonical
-\ spelling's length, below 0 when realpath rejects the root. FS:MKTEMP-DIR-IN
-\ and FS:MKTEMP build and make their candidates through TMP-PATH-BUF and
-\ >PATHZ only, so the spelling stands through every attempt.
+\ spelling's length, below 0 when realpath rejects the root. A temp's
+\ candidates are built in another buffer and made through >CALL-PATHZ only,
+\ so the spelling stands through every attempt.
 : TEMP-REAL ( str -- n )
-   >PATHZ PATHZ2-BUF OS-FILE:REALPATH ;
+   >CALL-PATHZ PATHZ2-BUF OS-FILE:REALPATH ;
 
 \ TMPDIR's value, empty when it is not set.
 : TMPDIR$ ( -- str )  s" TMPDIR" GETENV drop ;
@@ -1371,7 +1386,7 @@ private
 \ Whether the path is a directory, and a failed stat's errno, else 0; it records
 \ no read: a temp made in the root moves its change time, which no compile reads.
 : TMPDIR-STAT ( str -- bool n )
-   >PATHZ STAT-Z? 0= if false ERRNO exit then
+   >CALL-PATHZ STAT-Z? 0= if false ERRNO exit then
    STAT-MODE@ S-IFMT and S-IFDIR = 0 ;
 
 \ The answer is the canonical spelling, borrowed from this task's PATHZ2 buffer.
@@ -1400,13 +1415,13 @@ private
    then
    PATHZ2-BUF SPAN:$ STR:DATA real >str ;
 
-\ E-FS-IO: the host's temporary directory past TMP-PATH-BUF for an answer
-\ of -2, else that the host names none, with errno n2 when it answered -1.
+\ E-FS-IO: the host's temporary directory past PATH-CAP for an answer of -2,
+\ else that the host names none, with errno n2 when it answered -1.
 : HOST-TEMP-STOP ( n n -- ) {: rc:n e:n :}
    rc -2 = if
       CAUSE-CLEAR  REASON:OPEN
       s" the host's temporary directory does not fit the " REASON:APPEND
-      TMP-PATH-BUF SPAN:LEN APPEND-INT  s" -byte buffer" REASON:APPEND
+      PATH-CAP APPEND-INT  s" -byte buffer" REASON:APPEND
       E-FS-IO REASON:STOP
    then
    REASON:OPEN  s" the host names no temporary directory" REASON:APPEND
@@ -1424,15 +1439,18 @@ private
    s" set TMPDIR to an existing directory"
    E-FS-IO [: rc e HOST-TEMP-STOP ;] HELP-THROW ;
 
+\ TEMP-DIR, the host's directory written in dst, PATH-CAP bytes.
+: TEMP-DIR-INTO ( SPAN:span<u8> -- str ) {: dst :}
+   TMPDIR-SET? if TMPDIR$ exit then
+   dst OS-FILE:TEMP-DIR {: n :}
+   n 0 < if n HOST-TEMP-REJECT then
+   dst SPAN:$ STR:DATA n >str ;
+
 public
 \ TMPDIR when it is set and not empty, else the host's temporary directory,
-\ which lives in this task's TMP-PATH-BUF until its next temp is made, or its
-\ next FS:TEMP-DIR or FS:CURRENT-DIR. A throw sets FS:ERRNO.
+\ which lasts until this task's next FS:TEMP-DIR. A throw sets FS:ERRNO.
 : TEMP-DIR ( -- str )
-   TMPDIR-SET? if TMPDIR$ exit then
-   TMP-PATH-BUF OS-FILE:TEMP-DIR {: n :}
-   n 0 < if n HOST-TEMP-REJECT then
-   TMP-PATH-BUF SPAN:$ STR:DATA n >str ;
+   TEMP-DIR-SLOT ANSWER PATH-CAP SPAN:TAKE TEMP-DIR-INTO ;
 
 private
 \ CWD-REJECT's text: E-FS-IO with errno n2 for an answer of -1, else
@@ -1465,14 +1483,13 @@ private
    [: rc e CWD-STOP ;] HELP-THROW ;
 
 public
-\ The process's current directory, which FS does not canonicalise. A throw sets
-\ FS:ERRNO.
+\ The process's current directory, which FS does not canonicalise, until this
+\ task's next FS:CURRENT-DIR. A throw sets FS:ERRNO.
 : CURRENT-DIR ( -- str )
    PATHZ2-BUF OS-FILE:CURRENT-DIR {: n :}
    n 0 < if n CWD-REJECT then
    n PATH-CAP > if n CWD-REJECT then
-   PATHZ2-BUF SPAN:$ STR:DATA  TMP-PATH-BUF SPAN:$ STR:DATA  n BYTE-COPY
-   TMP-PATH-BUF SPAN:$ STR:DATA n >str ;
+   PATHZ2-BUF SPAN:$ STR:DATA n >str CURRENT-DIR-SLOT >ANSWER ;
 
 private
 \ The root is answered in its canonical spelling, so every temp FS:MKTEMP-DIR
@@ -1485,21 +1502,26 @@ private
 \ good.
 : TEMP-ROOT ( n -- str )
    {: prefixu:n :}
-   TEMP-DIR prefixu TMPDIR-CHECK ;
+   TMP-PATH-BUF TEMP-DIR-INTO prefixu TMPDIR-CHECK ;
+
+\ MKTEMP's file, its path built in dst.
+: MKTEMP-INTO ( str SPAN:span<u8> -- str fd ) {: prefix:str dst :}
+   prefix STR:LEN TEMP-ROOT prefix mono-ns dst MKTEMP-SEED >FD ;
 
 public
 \ FS:MKTEMP-DIR-IN in the temp root: a new private directory
-\ `<root>/<prefix>-<digits>`. A throw sets FS:ERRNO.
+\ `<root>/<prefix>-<digits>`, until this task's next FS:MKTEMP-DIR. A throw
+\ sets FS:ERRNO.
 : MKTEMP-DIR ( str -- str )
    {: prefix:str :}
-   prefix STR:LEN TEMP-ROOT prefix MKTEMP-DIR-IN ;
+   prefix STR:LEN TEMP-ROOT prefix
+   MKTEMP-DIR-SLOT ANSWER PATH-CAP SPAN:TAKE MKTEMP-DIR-INTO ;
 
 \ Creates and opens a new file `<root>/<prefix>-<digits>` in the temp root, as
-\ mkstemp(3) does. The caller closes and removes it; nothing is registered. A
-\ throw sets FS:ERRNO.
+\ mkstemp(3) does; its path lasts until this task's next FS:MKTEMP. The caller
+\ closes and removes it; nothing is registered. A throw sets FS:ERRNO.
 : MKTEMP ( str -- str fd )
-   {: prefix:str :}
-   prefix STR:LEN TEMP-ROOT prefix mono-ns MKTEMP-SEED >FD ;
+   MKTEMP-SLOT ANSWER PATH-CAP SPAN:TAKE MKTEMP-INTO ;
 
 \ One task only: a forked child's inherited paths are its parent's to remove,
 \ and a registration another task was in at the fork leaves the lock held.
@@ -1658,7 +1680,7 @@ private
       then
       STAT-MODE@ MODE-EXEC and mode or
    else -1 then {: kept:n :}
-   tmp tmp >PATHZ O-WRONLY 0 OS-FILE:OPEN [:
+   tmp tmp >CALL-PATHZ O-WRONLY 0 OS-FILE:OPEN [:
       kept 0 >= if
          dup kept OS-FILE:FCHMOD 0<> if E-FS-IO ERRNO-FAIL then
       then
@@ -1728,7 +1750,7 @@ private
 \ The stage's descriptor, or -1 when its name went before the open. EACCES
 \ throws: a RESERVE that cannot open what it made would turn for ever.
 : STAGE-OPEN ( str -- n ) {: stage:str :}
-   stage >PATHZ OS-FILE:OPEN-LOCK-DIR {: opened:n :}
+   stage >CALL-PATHZ OS-FILE:OPEN-LOCK-DIR {: opened:n :}
    opened 0 >= if opened exit then
    OS-FILE:ERRNO ENOENT = if -1 exit then
    stage OPEN-CALL-FAIL ;
@@ -1757,7 +1779,7 @@ private
 \ move its name. Windows' descriptor is the lock's stream, so there by path.
 : STAGE-CREATE ( str fd n -- n ) {: tmp:str dir:fd mode:n :}
    HB-TARGET-WINDOWS? if
-      tmp >PATHZ EXCL-WRITE-FLAGS mode OS-FILE:OPEN-ERRNO exit
+      tmp >CALL-PATHZ EXCL-WRITE-FLAGS mode OS-FILE:OPEN-ERRNO exit
    then
    dir FD>N S\" f\z" STR:DATA EXCL-WRITE-FLAGS mode OS-FILE:OPEN-AT ;
 
@@ -1767,7 +1789,7 @@ private
    tmp dir mode STAGE-CREATE {: file:n :}
    file 0 < if
       OS-FILE:ERRNO {: cause:n :}
-      STAGE-MINE? if stage >PATHZ OS-FILE:RMDIR drop then
+      STAGE-MINE? if stage >CALL-PATHZ OS-FILE:RMDIR drop then
       cause CAUSE!  tmp OPEN-FAIL
    then
    [: file FD-OWNER dir FD>N FD-OWNER = ;] catch {: code:n :}
@@ -1788,7 +1810,7 @@ private
    s" the base" base STR:LEN STAGE-PREFIX$ STR:LEN 2 + TEMP-DIR-BASE-MAX
    E-FS-CAPACITY CAP-CHECK
    begin
-      base STAGE-PREFIX$ MKTEMP-DIR-IN s" /f" dst SUFFIX-PATH {: u:n :}
+      base STAGE-PREFIX$ dst MKTEMP-DIR-INTO s" /f" dst SUFFIX-PATH {: u:n :}
       dst u 2 - SPAN:TAKE SPAN:$ {: stage:str :}
       dst u SPAN:TAKE SPAN:$ {: tmp:str :}
       stage STAGE-OPEN {: opened:n :}
@@ -1998,7 +2020,7 @@ private
 \ On Darwin the last entry's barrier orders the fsyncs before it ahead of
 \ every rename.
 : ENTRY-SYNC ( str bool -- ) {: sib:str last:bool :}
-   sib sib >PATHZ O-WRONLY 0 OS-FILE:OPEN
+   sib sib >CALL-PATHZ O-WRONLY 0 OS-FILE:OPEN
    last if [: ORDER-SYNC ;] SYNC-FD else [: FILE-SYNC ;] SYNC-FD then ;
 
 : GROUP-SYNC ( ^VEC:vector<u8> -- ) {: group:^ :}

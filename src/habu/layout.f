@@ -1157,18 +1157,25 @@ $3CB8 constant RECORDS-CELL
 BLOCK-HEAP-ABI:END constant ARENA-SPARE-CELL
 
 \ FS-PATH-ABI is the FS library's per-task path slots: one block, no band, so
-\ no DATA offset grows with PATH-CAP. Offsets are from the block's base.
+\ no DATA offset grows with PATH-CAP. Offsets are from the block's base. The
+\ four buffers are FS's own; LINKZ is FS:FD-LINKZ's answer; then ANSWERS
+\ cells, one for each other public FS word that answers a path, 0 until that
+\ word's first call on the task takes its slot from the heap (fs.f ANSWER).
 package FS-PATH-ABI
 public
 PATH-CAP 1 + constant PATHZ-BYTES
 PATH-CAP 1 + constant PATHZ2-BYTES
 PATH-CAP constant ATOMIC-BYTES
 PATH-CAP constant TMP-BYTES
+35 constant LINKZ-BYTES         \ /proc/self/fd/, a sign, 19 digits and a NUL
+9 constant ANSWERS
 0 constant PATHZ-OFF
 PATHZ-OFF PATHZ-BYTES + constant PATHZ2-OFF
 PATHZ2-OFF PATHZ2-BYTES + constant ATOMIC-OFF
 ATOMIC-OFF ATOMIC-BYTES + constant TMP-OFF
-TMP-OFF TMP-BYTES + 7 + 8 / 8 * constant BYTES     \ the next block starts on a cell
+TMP-OFF TMP-BYTES + constant LINKZ-OFF
+LINKZ-OFF LINKZ-BYTES + 7 + 8 / 8 * constant ANSWER-OFF     \ on a cell
+ANSWER-OFF ANSWERS 8 * + constant BYTES
 ;package
 
 \ OS-FILE-ABI is the Windows OS-FILE library's per-task block: its cells, then

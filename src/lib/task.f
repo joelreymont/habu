@@ -96,6 +96,7 @@ require src/lib/pool.f
 require src/lib/vector.f
 require src/lib/adt/nullable.f
 require src/lib/time.f
+require src/lib/fs.f
 
 package TASK
 public
@@ -119,6 +120,7 @@ EXPORT POINTER-STORAGE:SCRATCH-CELLS
 EXPORT CHECK:INTRINSIC-TOP-ONLY
 EXPORT STR:SB-RELEASE
 EXPORT ARENA:RELEASE-SPARE
+EXPORT FS:RELEASE-ANSWERS
 
 using TASK-ABI
 
@@ -953,6 +955,7 @@ variable ENTRY-N
    tcb TCB.REGION @ BYTE-VIEW MEM:RELEASE-SCOPES
    tcb TCB.REGION @ BYTE-VIEW RELEASE-SPARE
    tcb TCB.REGION @ BYTE-VIEW SB-RELEASE
+   tcb TCB.REGION @ BYTE-VIEW RELEASE-ANSWERS
    tcb TCB.REGION @ BYTE-VIEW BLOCK-HEAP:RELEASE ;
 
 \ Gives a kept region's pages back at its address and length (whole pages,

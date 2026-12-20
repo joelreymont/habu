@@ -10,8 +10,8 @@
 \ Programs outside this tree call its public words.
 \ STORAGE CLASS. CALLER-OWNED: every descriptor answered is the caller's.
 \ TASK-LOCAL: a walk's work area, a TASK:+USERS slot apart from every band a
-\ caller's path may live in; a name's NUL copy, FD-LINKZ's path and
-\ TRY-STAT-AT's stat, in fs.f's band.
+\ caller's path may live in; a name's NUL copy and TRY-STAT-AT's stat, in
+\ fs.f's band.
 require src/lib/fs.f
 require src/lib/os-file.f
 require src/lib/fs-mutate.f
@@ -151,7 +151,7 @@ A-WORK-BYTES TASK:+USERS A-WORK-SLOT u8
 : A-OPEN-BASE ( str n ^u8 -- ) {: path:str flags:n work:^ :}
    path STR:DATA path PATH-ROOT-END >str {: root:str :}
    root STR:LEN 0= if s" ." else root then {: base:str :}
-   AT-CWD base >PATHZ flags 0 OS-FILE:OPEN-AT
+   AT-CWD base >CALL-PATHZ flags 0 OS-FILE:OPEN-AT
    dup 0 < if drop base OPEN-CALL-FAIL then
    work A-CUR! ;
 
@@ -295,7 +295,7 @@ public
 \ and the caller's. A failure is E-FS-OPEN with its errno in FS:ERRNO.
 : OPEN-DIR-FOLLOW ( str -- fd ) {: src:str :}
    COMPILE-READS:MISS
-   AT-CWD src >PATHZ OS-FILE:FOLLOW-DIR-FLAGS 0 OS-FILE:OPEN-AT {: dir:n :}
+   AT-CWD src >CALL-PATHZ OS-FILE:FOLLOW-DIR-FLAGS 0 OS-FILE:OPEN-AT {: dir:n :}
    dir 0 < if src OPEN-CALL-FAIL then
    dir >FD ;
 
@@ -359,12 +359,12 @@ private
 
 : A-UNLINK ( fd str n -- bool ) {: dir:fd name:str flags:n :}
    name A-NAME? 0= if A-REJECT false exit then
-   dir FD>N name >PATHZ flags OS-FILE:UNLINK-AT A-DONE ;
+   dir FD>N name >CALL-PATHZ flags OS-FILE:UNLINK-AT A-DONE ;
 
 : A-RENAME ( fd str fd str bool -- bool )
    {: from:fd src:str to:fd dst:str replace:bool :}
    src A-NAME? dst A-NAME? and 0= if A-REJECT false exit then
-   from FD>N src >PATHZ to FD>N dst >PATHZ2
+   from FD>N src >CALL-PATHZ to FD>N dst >PATHZ2
    replace if OS-FILE:RENAME-AT else OS-FILE:RENAME-AT-NOREPLACE then A-DONE ;
 
 public
@@ -381,7 +381,7 @@ public
 : TRY-STAT-AT ( fd str -- bool ) {: dir:fd name:str :}
    COMPILE-READS:MISS
    name A-NAME? 0= if A-REJECT false exit then
-   dir FD>N name >PATHZ STAT-BUF AT-NOFOLLOW OS-FILE:STAT-AT
+   dir FD>N name >CALL-PATHZ STAT-BUF AT-NOFOLLOW OS-FILE:STAT-AT
    A-DONE dup if LIBC>STAT then ;
 
 HB-TARGET-LINUX? [if]
@@ -415,7 +415,7 @@ $1000 constant A-EMPTY-PATH                  \ AT_EMPTY_PATH
    {: dir:fd name:str flags:n :}
    COMPILE-READS:MISS
    name A-NAME? 0= if A-REJECT OPTION:NONE exit then
-   dir FD>N name >PATHZ flags 0 OS-FILE:OPEN-AT A-OPENED ;
+   dir FD>N name >CALL-PATHZ flags 0 OS-FILE:OPEN-AT A-OPENED ;
 
 : A-DIGIT-COUNT ( n -- n )
    1 swap begin dup 9 > while 10 / swap 1+ swap repeat drop ;
@@ -439,14 +439,18 @@ public
 \ O_PATH: any kind of entry, a symlink itself included, pinning its inode.
 : TRY-OPEN-ENTRY-AT ( fd str -- option<fd> )
    A-ENTRY-FLAGS A-OPEN-NAME ;
-\ /proc/self/fd/<fd>, NUL-terminated, until this task's FS builds a path.
+private
+\ /proc/self/fd/<fd>, NUL-terminated, written at z.
 \ No FMT word renders the fd: FMT's number buffer may hold the caller's text.
-: FD-LINKZ ( fd -- ^u8 )
-   PATHZ-BUF SPAN:$ STR:DATA {: z:^ :}
+: LINKZ-AT ( fd ^u8 -- ^u8 ) {: file:fd z:^ :}
    s" /proc/self/fd/" {: prefix:str :}
    prefix STR:DATA z prefix STR:LEN BYTE-COPY
-   FD>N z prefix STR:LEN + A-SIGNED {: du:n :}
+   file FD>N z prefix STR:LEN + A-SIGNED {: du:n :}
    0 z prefix STR:LEN du + + c!  z ;
+public
+\ /proc/self/fd/<fd>, NUL-terminated, valid until this task's next FD-LINKZ.
+: FD-LINKZ ( fd -- ^u8 )
+   LINKZ-BUF LINKZ-AT ;
 \ The text of /proc/self/fd/<fd>: the path, " (deleted)" after it once unlinked.
 \ readlink cuts silently, so a count that fills the span is E-FS-CAPACITY.
 : FD-PATH ( fd SPAN:span<u8> -- n ) {: file:fd buf :}
@@ -456,7 +460,7 @@ public
       s" the buffer for the descriptor's path is empty"
       E-FS-CAPACITY REASON:THROW
    then
-   file FD-LINKZ buf readlink {: got:n :}
+   file PATHZ-BUF SPAN:$ STR:DATA LINKZ-AT buf readlink {: got:n :}
    got 0 < if ERRNO E-FS-STAT ERRNO-STOP then
    got buf SPAN:LEN >= if
       PATHZ-BUF SPAN:$ {: z:str :}
@@ -472,7 +476,7 @@ public
 \ Names the open file in the directory; an existing name is EEXIST.
 : TRY-LINK-AT ( fd fd str -- bool ) {: file:fd dir:fd name:str :}
    name A-NAME? 0= if A-REJECT false exit then
-   file FD>N S\" \z" STR:DATA dir FD>N name >PATHZ
+   file FD>N S\" \z" STR:DATA dir FD>N name >CALL-PATHZ
    A-EMPTY-PATH A-LINK-CALL A-DONE ;
 \ An existing target is replaced.
 : TRY-RENAME-AT ( fd str fd str -- bool )
@@ -483,15 +487,15 @@ public
 \ The last n is the new directory's mode, before the umask.
 : TRY-MAKE-DIR-AT ( fd str n -- bool ) {: dir:fd name:str mode:n :}
    name A-NAME? 0= if A-REJECT false exit then
-   dir FD>N name >PATHZ mode A-MKDIR-CALL A-DONE ;
+   dir FD>N name >CALL-PATHZ mode A-MKDIR-CALL A-DONE ;
 [then]
 
 private
 \ FS:MKTEMP's `<prefix>-<digits>`, unlinked at once: a process killed between
 \ the two leaves it.
 : TEMP-UNLINKED ( str -- fd ) {: prefix:str :}
-   prefix MKTEMP {: path:str file:fd :}
-   path >PATHZ OS-FILE:UNLINK 0 < if
+   prefix TMP-PATH-BUF MKTEMP-INTO {: path:str file:fd :}
+   path >CALL-PATHZ OS-FILE:UNLINK 0 < if
       ERRNO {: cause:n :}
       file FD>N OS-FILE:CLOSE
       s" remove" path cause E-FS-IO CANNOT-STOP
@@ -504,7 +508,7 @@ HB-TARGET-LINUX? [if]
 \ CIFS). Opened by path, with no directory descriptor a later open could start
 \ at, so a compile records no read: its bytes are only those its caller writes.
 : TEMP-UNNAMED ( str -- option<fd> ) {: root:str :}
-   AT-CWD root >PATHZ A-TEMP-FLAGS MODE-PRIVATE-FILE OS-FILE:OPEN-AT
+   AT-CWD root >CALL-PATHZ A-TEMP-FLAGS MODE-PRIVATE-FILE OS-FILE:OPEN-AT
    {: file:n :}
    file 0 < if
       OS-FILE:ERRNO A-EOPNOTSUPP = if OPTION:NONE exit then

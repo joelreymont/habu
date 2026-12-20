@@ -471,6 +471,17 @@ create LINK-BUF PATH-CAP allot
    f FS:CLOSE-DIR
    [: f LINK-BUF PATH-CAP SPAN:MAKE FS:FD-PATH drop ;] E-FS-STAT TTHROWSQ
    FS:ERRNO FS:ENOENT T= ;
+\ FD-LINKZ's path survives another FS word's call, which spells its own path.
+: LINKZ-KEPT ( -- )
+   s" FS:FD-LINKZ's path survives another FS call" T-LABEL
+   D FS:FD-LINKZ {: z:^ :}
+   s" missing" FS:DIR? TFALSE
+   NEW-BYTES {: want:^ :}
+   s" /proc/self/fd/" want VEC:APPEND  D FD>N FMT:INT$ want VEC:APPEND
+   want VEC:BYTES {: w:str :}
+   z w STR:LEN >str w T$=
+   z w STR:LEN + c@ 0 T=
+   want VEC:DELETE ;
 : DIRS ( -- )
    D s" sub" FS:TRY-OPEN-DIR-AT SOME FS:CLOSE-DIR
    s" a directory open of a symlink is ENOTDIR" T-LABEL
@@ -548,7 +559,8 @@ create LINK-BUF PATH-CAP allot
 
 \ Cases of words only Linux has, and DIRS, whose ENOTDIR for a link is Linux's.
 : LINUX-NAMED ( -- )
-   FD-PATHS WRITES ENTRIES DIRS MAKES RENAMES REMOVES TEMPS MOVED-ANCHOR ;
+   FD-PATHS LINKZ-KEPT WRITES ENTRIES DIRS MAKES RENAMES REMOVES TEMPS
+   MOVED-ANCHOR ;
 [then]
 HB-TARGET-LINUX? 0= [if]
 : LINUX-NAMED ( -- ) ;
