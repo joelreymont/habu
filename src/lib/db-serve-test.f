@@ -1,33 +1,39 @@
 \ db-serve-test.f - DB:SERVE over loopback, each session on a task of the
 \ test's that accepts one connection, driven by a raw-frame client of the
 \ test's own that speaks protocol 1 over page version 1: a create, its HELLO
-\ partly in the early bytes, then an attach; a second attach refused busy,
+\ partly in the early bytes, over a pages file a create cut short left with
+\ no root, then an attach; a second attach refused busy,
 \ then granted once the first connection has ended; a HELLO of another
-\ protocol and one of another page version each refused with the server's
+\ protocol, one of another protocol and a length no HELLO of this one has,
+\ and one of another page version each refused with the server's
 \ numbers; a bad name refused; PIN answered with the root file's record and
-\ FETCH with the pages file's bytes; UNPIN, after which a FETCH of its token
-\ is a violation, as is a FETCH past its pin's end, each ending the
+\ FETCH of FETCH-PAGES pages with the pages file's bytes; UNPIN, after which
+\ a FETCH of its token is a violation, as is a FETCH past its pin's end and
+\ one of more than FETCH-PAGES pages, each ending the
 \ session, which the client reads as the end of stream; a connection
 \ dropped while pinned gives back its pair's descriptor, its maps and the
 \ store's lock as its session ends. The writer: TURN granted with the root
 \ file's record, PAGES then COMMIT committed at the next generation, a
 \ second TURN after END granted at once with the new root, which a new
 \ attach pins and fetches; END after PAGES with no COMMIT leaves the last
-\ commit, the pages file cut back to its end; END while the TURN waits
+\ commit, the pages file cut back to its end; a PIN that joins the pair the
+\ writer holds, still held after END, leaves the next TURN granted (the
+\ writer's own descriptor keeps no lock); END while the TURN waits
 \ behind the collector (which waits for the writer lock the test holds)
 \ cancels it, the session serving on; a COMMIT with a bad checksum, of a
 \ wrong generation or of a root below the last page, and PAGES with a page
 \ failing SEALED, each end the session and leave the store's record as it
 \ was; a connection dropped while holding, and a throw in the writer's
-\ body during PAGES (a page failing SEALED in the second chunk), each give
+\ body during PAGES (a page failing SEALED in a later chunk), each give
 \ back the store's lock, every pin's descriptor and map, and the turn: a
 \ new attach is granted a TURN; so does a session's task halted and killed
 \ as HTTP:STOP halts and kills it, at once, its end line naming the halt.
 \ The server's stop: an idle pinned session whose stopping test answers
-\ true, woken as HTTP:STOP's WAKE-LIVE wakes it, ends within a second,
-\ releases everything and logs its end at info as at the server's stop; a
-\ session holding the turn, so woken, serves on until halted, then logs the
-\ halt. The other cases' sessions pass a stopping test that answers false.
+\ true, woken as HTTP:STOP's WAKE-LIVE wakes it, ends well within the
+\ stop's grace, releases everything and logs its end at info as at the
+\ server's stop; a session holding the turn, so woken, logs that it serves
+\ on, and does until halted, then logs the halt. The other cases' sessions
+\ pass a stopping test that answers false.
 \ Then the client, DB:ATTACH and its kin, against DB:SERVE behind a task
 \ that reads the upgrade's request as Zen's route does: CREATE-SERVED makes
 \ beta, its request bearing the token, and a second is E-STORE-NAME, as a
@@ -39,9 +45,11 @@
 \ the first DETACHes, which closes its caches, after which SNAPSHOT, WRITE,
 \ START-GC and DETACH on it are E-STATE, and once configured as a local
 \ store it reads again; a local database configured with empty paths is
-\ E-STORE-FILE for SNAPSHOT, its files failing to open, and E-PATH for
-\ WRITE before it makes any file, no lock file in the working directory
-\ among them; DETACH with a snapshot open is E-STATE, as
+\ E-PATH for SNAPSHOT and for WRITE before it makes any file, no lock file
+\ in the working directory among them; a snapshot opened during another
+\ task's UPDATE, so its PIN joins the pair the server's writer holds, held
+\ across that task's next UPDATE, which commits, and reading the store as
+\ it was before both; DETACH with a snapshot open is E-STATE, as
 \ is DETACH while a task holds the local writer turn, as a writer does
 \ before it sends TURN, which closes once that task gives the turn back
 \ (DB's WITH-TURN, which the test exports); a snapshot's open, made while
@@ -63,6 +71,7 @@ require src/lib/net/tcp4.f
 require src/lib/task.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/os-file.f
 require src/lib/fs-list.f
 require src/lib/span.f
 require src/lib/string.f
@@ -103,8 +112,10 @@ $5A4250524F4F5431 constant ROOT-MAGIC
 \ The one entry of each leaf page the writer cases send.
 5 constant LEAF-KEY
 55 constant LEAF-VALUE
-\ The most pages one PAGES of these cases sends: past one chunk of the
-\ server's (64 pages).
+\ The most pages a FETCH asks for, and so the server's chunk of PAGES.
+8 constant FETCH-PAGES
+\ The most pages one PAGES of these cases sends: past several chunks of
+\ the server's.
 65 constant MOST-PAGES
 1 constant ATTACH-OP
 2 constant CREATE-OP
@@ -337,26 +348,30 @@ TYPED-VARIABLE STORE DB:database
    s" /proc/self/maps" MAPS 262144 FS:READ-ALL {: len:n :}
    MAPS len >str PAGES$ STR:COUNT-SUB ;
 
+\ The create meets a pages file with no root, as a create cut short between
+\ the two leaves it.
 : CREATE-CASE ( -- )
-   s" a create, its HELLO partly early" T-LABEL
+   s" a create over a rootless pages file, its HELLO partly early" T-LABEL
+   STORE-AT STORE-U @ >str FS:MAKE-DIR  PAGES$ 384 FS:CREATE-NEW FD>N OS-FILE:CLOSE
    ['] SERVE-EARLY FIRST-TASK TASK:ACTIVATE
    CONNECT PROTOCOL PAGE-VERSION CREATE-OP s" alpha" HELLO SWITCHED
    WELCOMED ENDED HANG-UP FIRST-TASK JOINED
    ROOT$ FS:EXISTS? TTRUE
    RAW PAGES$ ROOT$ ['] SEED DB:WITH-WRITER ;
-\ PIN gives the root file's record; FETCH of its pages gives the pages
-\ file's bytes, past one write's chunk. Answers the pin's token.
+\ PIN gives the root file's record; FETCH of FETCH-PAGES of its pages
+\ gives the pages file's bytes. Answers the pin's token.
 : FETCH-CASE ( -- n )
    s" PIN and FETCH of an attached store" T-LABEL
    7 PINNED {: token:n :}
    ROOT$ ROOT-FILE 64 FS:READ-ALL ROOT-BYTES T=
    RECORD$ ROOT-FILE ROOT-BYTES >str T$=
    END@ {: end:n :}
-   end 64 > TTRUE
-   8 token 1 end FETCH
-   ANSWER end PAGE-BYTES * 8 + T= FETCHED-KIND T= 0 BODY@ 8 T=
+   end FETCH-PAGES > TTRUE
+   FETCH-PAGES PAGE-BYTES * {: bytes:n :}
+   8 token 1 FETCH-PAGES FETCH
+   ANSWER bytes 8 + T= FETCHED-KIND T= 0 BODY@ 8 T=
    PAGES$ FILE FILE-CAP FS:READ-ALL end PAGE-BYTES * T=
-   IN 13 + end PAGE-BYTES * >str FILE end PAGE-BYTES * >str STR:= TTRUE
+   IN 13 + bytes >str FILE bytes >str STR:= TTRUE
    token ;
 \ A second attach while the first is open is refused busy.
 : BUSY-CASE ( -- )
@@ -384,7 +399,14 @@ TYPED-VARIABLE STORE DB:database
    s" a FETCH past its pin's end" T-LABEL
    FIRST-TASK ATTACH WELCOMED
    2 PINNED {: token:n :} END@ {: end:n :}
-   3 token 1 end 1+ FETCH ENDED HANG-UP FIRST-TASK JOINED ;
+   3 token end 2 FETCH ENDED HANG-UP FIRST-TASK JOINED ;
+\ The store's end lies past FETCH-PAGES pages (FETCH-CASE), so only the
+\ count breaks the FETCH.
+: FETCH-CAP-CASE ( -- )
+   s" a FETCH of more than FETCH-PAGES pages" T-LABEL
+   FIRST-TASK ATTACH WELCOMED
+   4 PINNED {: token:n :}
+   5 token 1 FETCH-PAGES 1+ FETCH ENDED HANG-UP FIRST-TASK JOINED ;
 : COMMIT-CASE ( -- )
    s" TURN, PAGES and COMMIT committed; a second TURN after END" T-LABEL
    FIRST-TASK ATTACH WELCOMED
@@ -412,6 +434,13 @@ TYPED-VARIABLE STORE DB:database
    22 PINNED drop RECORD$ SAVED$ T$=
    PAGES$ FILE FILE-CAP FS:READ-ALL end PAGE-BYTES * T=
    HANG-UP FIRST-TASK JOINED ;
+\ A TURN granted while no pin holds the selected pair, then a PIN of it,
+\ still held after END: the next TURN is granted.
+: JOIN-CASE ( -- )
+   s" a PIN joining the writer's pair, held past END; the next TURN" T-LABEL
+   FIRST-TASK ATTACH WELCOMED
+   26 GRANTED drop 27 PINNED drop END-FRAME
+   28 GRANTED drop END-FRAME HANG-UP FIRST-TASK JOINED ;
 \ The test's own writer, on the store's files: it holds the writer lock
 \ until UNLOCK is set.
 : LOCK-HOLD ( -- )
@@ -500,15 +529,18 @@ TYPED-VARIABLE STORE DB:database
 \ How often the text occurs in the log file at path.
 : LOGGED ( str str -- n ) {: path:str text:str :}
    path FILE FILE-CAP FS:READ-ALL {: len:n :} FILE len >str text STR:COUNT-SUB ;
-\ STOP-WAKE, then a wait of at most a second for FIRST-TASK's end.
+\ STOP-WAKE, then a wait for FIRST-TASK's end of at most five seconds, a
+\ ceiling under HTTP:STOP's 10 s grace, after which only its halt would end
+\ a session that did not end by itself.
 : STOPPED-SOON ( -- )
    STOP-WAKE mono-ns {: t0:n :}
-   begin FIRST-TASK TASK:DONE? 0= mono-ns t0 - 1000000000 < and while
+   begin FIRST-TASK TASK:DONE? 0= mono-ns t0 - 5000000000 < and while
       1 >MS TASK:SLEEP
    repeat ;
 \ An idle pinned session, woken with its stopping test true, ends by
-\ itself within a second (it is halted only if it has not), its end line
-\ at info, and RELEASED holds; its client then reads the end of stream.
+\ itself within STOPPED-SOON's ceiling (it is halted only if it has not),
+\ its end line at info, and RELEASED holds; its client then reads the end
+\ of stream.
 : STOP-CASE ( -- )
    s" an idle pinned session ends at the server's stop at once" T-LABEL
    ATTACH-STOPPABLE 91 PINNED drop KEEP
@@ -521,16 +553,27 @@ TYPED-VARIABLE STORE DB:database
    s" stop.log" LOG$ s" , ended at the server's stop" LOGGED 1 T=
    CLIENT @ HELD !  RELEASED  HELD @ CLIENT !
    ENDED HANG-UP ;
-\ A session holding the turn, woken with its stopping test true, serves on
-\ (a PIN is answered) until halted and killed as in HALT-CASE, then logs
-\ the halt, and RELEASED holds.
+\ The server's debug line for a wake of alpha's session that leaves it
+\ serving, read in the log file at path: a wait of at most ten seconds.
+: WOKEN-READ ( str -- ) {: path:str :}
+   mono-ns {: t0:n :}
+   begin
+      path s" woken with a writer in flight, store alpha" LOGGED 0=
+      mono-ns t0 - 10000000000 < and
+   while 1 >MS TASK:SLEEP repeat ;
+\ A session holding the turn, woken with its stopping test true, logs at
+\ debug that it serves on, once it has taken the wake with no frame in
+\ flight, and does (a PIN sent after that line is answered) until halted
+\ and killed as in HALT-CASE, then logs the halt, and RELEASED holds.
 : HOLD-STOP-CASE ( -- )
    s" a session holding the turn serves on past the server's stop until halted" T-LABEL
    ATTACH-STOPPABLE 101 PINNED drop 102 GRANTED drop
    s" hold-stop.log" LOG$ STDERR:CAPTURE
-   [: STOP-WAKE 200 >MS TASK:SLEEP FIRST-TASK TASK:DONE? TFALSE
+   [: LOG:DEBUG LOG:LEVEL!  STOP-WAKE  s" hold-stop.log" LOG$ WOKEN-READ
+      s" hold-stop.log" LOG$ s" woken with a writer in flight, store alpha" LOGGED 1 T=
       103 PINNED drop FIRST-TASK TASK:DONE? TFALSE
-      FIRST-TASK TASK:HALT FIRST-TASK TASK:KILL ;] [: STDERR:;CAPTURE ;] finally
+      FIRST-TASK TASK:HALT FIRST-TASK TASK:KILL ;]
+   [: LOG:INFO LOG:LEVEL!  STDERR:;CAPTURE ;] finally
    s" hold-stop.log" LOG$ s" ended by a halt of its task" LOGGED 1 T=
    s" hold-stop.log" LOG$ s" server's stop" LOGGED 0 T=
    CLIENT @ HELD !  RELEASED  HELD @ CLIENT !
@@ -538,9 +581,16 @@ TYPED-VARIABLE STORE DB:database
 : REFUSED-CASE ( n n u8 str n -- ) {: protocol:n version:n op:u8 name:str reason:n :}
    FIRST-TASK protocol version op name OPEN
    reason REFUSED ENDED HANG-UP FIRST-TASK JOINED ;
+\ A HELLO of protocol and page version whose body is those numbers alone.
+: NUMBERS-HELLO ( n n -- ) {: protocol:n version:n :}
+   HELLO-KIND 16 HEAD! protocol 0 FIELD! version 8 FIELD! 21 SEND ;
 : REFUSALS ( -- )
    s" another protocol refused" T-LABEL
    PROTOCOL 1+ PAGE-VERSION ATTACH-OP s" alpha" MISMATCH-REASON REFUSED-CASE
+   s" another protocol's HELLO of a length no HELLO of this one has refused" T-LABEL
+   ['] SERVE-ONE FIRST-TASK TASK:ACTIVATE
+   CONNECT PROTOCOL 1+ PAGE-VERSION NUMBERS-HELLO SWITCHED
+   MISMATCH-REASON REFUSED ENDED HANG-UP FIRST-TASK JOINED
    s" another page version refused" T-LABEL
    PROTOCOL PAGE-VERSION 1+ ATTACH-OP s" alpha" MISMATCH-REASON REFUSED-CASE
    s" a bad name refused" T-LABEL
@@ -850,14 +900,14 @@ CAST: MODEL-CELL ( ^u8 -- ^n )
    s" DETACH with a snapshot open" T-LABEL
    OTHER [: [: [: OTHER DB:DETACH ;] DB:E-STATE TTHROWSQ ;] DB:SNAPSHOT ;]
    DB:WITH-SESSION ;
-\ A local database configured with empty paths: its files fail to open, and
-\ a WRITE is E-PATH before it makes a file, its lock file among them, which
-\ an empty root names in the working directory. A lock file the WRITE made
-\ is removed once seen, so a failing run leaves none behind.
+\ A local database configured with empty paths: a SNAPSHOT is E-PATH before
+\ it opens, and a WRITE before it makes a file, its lock file among them,
+\ which an empty root names in the working directory. A lock file the WRITE
+\ made is removed once seen, so a failing run leaves none behind.
 : EMPTY-PATHS-CASE ( -- )
-   s" a local database with empty paths: SNAPSHOT" T-LABEL
+   s" a local database with empty paths: SNAPSHOT is E-PATH" T-LABEL
    s" " s" " HOLDER DB:CONFIGURE
-   [: HOLDER [: [: ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;] DB:E-STORE-FILE TTHROWSQ
+   [: HOLDER [: [: ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;] DB:E-PATH TTHROWSQ
    s" a local database with empty paths: WRITE is E-PATH, making no lock file" T-LABEL
    s" .native-lock" FS:EXISTS? {: before:bool :}
    before TFALSE
@@ -974,6 +1024,28 @@ variable WAIT-KEY
    [: OTHER [: [: 504 4 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION ;] DB:E-SESSION TTHROWSQ
    OTHER DB:DETACH  FREE-LOCK
    HB-TARGET-LINUX? if CACHE-FDS 0 T= then ;
+\ A snapshot of OTHER opened while the second task's UPDATE holds the turn,
+\ so its PIN joins the pair the server's writer holds, and kept open across
+\ that task's next UPDATE, which commits; the snapshot reads the store as
+\ it was before both.
+variable IN-UPDATE
+variable SNAP-OPEN
+variable UPDATES-DONE
+: UPDATER ( -- )
+   OTHER [: [: 601 1 DB:PUT  1 IN-UPDATE !  [: SNAP-OPEN @ 0<> ;] TEST-WAIT:POLL ;]
+      DB:UPDATE ;] DB:WITH-SESSION
+   OTHER [: [: 602 2 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION
+   1 UPDATES-DONE !  0 TASK:RETURN ;
+: SNAPSHOT-UPDATES-CASE ( -- )
+   s" a snapshot held across another task's UPDATEs" T-LABEL
+   0 IN-UPDATE !  0 SNAP-OPEN !  0 UPDATES-DONE !
+   ['] UPDATER SECOND-TASK TASK:ACTIVATE
+   IN-UPDATE 1 SECOND-TASK TEST-WAIT:FOR-CELL
+   OTHER [: [: 1 SNAP-OPEN !  UPDATES-DONE 1 SECOND-TASK TEST-WAIT:FOR-CELL
+         601 DB:GET TFALSE drop  602 DB:GET TFALSE drop ;] DB:SNAPSHOT ;]
+   DB:WITH-SESSION
+   SECOND-TASK JOINED
+   601 OTHER-GET TTRUE 1 T=  602 OTHER-GET TTRUE 2 T= ;
 : REFUSED-ATTACH-CASES ( -- )
    s" an upgrade answered 403 is E-SESSION naming its status line" T-LABEL
    ['] SERVE-FORBIDDEN FIRST-TASK TASK:ACTIVATE
@@ -991,14 +1063,14 @@ variable WAIT-KEY
    FIRST-TASK JOINED ;
 : ATTACH-CASES ( -- )
    CLIENT-SETUP CREATE-SERVED-CASE ORACLE-CASE BUSY-ATTACH-CASE
-   EMPTY-PATHS-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES ;
+   EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES ;
 
 : CASES ( -- )
    LISTEN CREATE-CASE
    FIRST-TASK ATTACH WELCOMED
    FETCH-CASE BUSY-CASE UNPIN-CASE
-   DROP-CASE PAST-END-CASE
-   COMMIT-CASE ABORT-CASE WAIT-CASE CHECK-CASES HOLD-DROP-CASE PAGES-THROW-CASE
+   DROP-CASE PAST-END-CASE FETCH-CAP-CASE
+   COMMIT-CASE ABORT-CASE JOIN-CASE WAIT-CASE CHECK-CASES HOLD-DROP-CASE PAGES-THROW-CASE
    HALT-CASE STOP-CASE HOLD-STOP-CASE
    REFUSALS
    ATTACH-CASES

@@ -328,17 +328,17 @@ private
 5 constant NAME-REASON
 5 constant HEAD-BYTES      \ a frame's kind and body length
 18 constant HELLO-FIXED    \ HELLO's body before the name's bytes
-\ The most pages one FETCHED holds, its body's length being a u32.
-$FFFFFFFF 8 - PAGE-BYTES / constant FETCH-MOST
 \ A client's FETCH asks for the aligned block of FETCH-PAGES pages around an
 \ absent page, 4 KiB, which one loopback round trip carries; its SYNC-PAGES
-\ sends PAGES of as many.
+\ sends PAGES of as many. A FETCH of more is a violation, so no client that
+\ stops reading holds a server's stop behind a long FETCHED.
 8 constant FETCH-PAGES
-\ The longest answer body a client takes, FETCHED's id and block (8 plus
-\ FETCH-PAGES x PAGE-BYTES), and the longest frame it sends, PAGES' head,
-\ first page id and block (HEAD-BYTES plus as many).
-4104 constant ANSWER-CAP
-4109 constant SEND-CAP
+\ The longest answer body a client takes, FETCHED's id and block, and the
+\ longest frame it sends, PAGES' head, first page id and block.
+FETCH-PAGES PAGE-BYTES * 8 + constant ANSWER-CAP
+ANSWER-CAP HEAD-BYTES + constant SEND-CAP
+\ GRANTED's body: id, token and root record.
+16 ROOT-BYTES + constant GRANTED-BYTES
 : HEAD! ( u8 n ^u8 -- ) {: kind:u8 len:n p:^u8 :} kind p c! len p 1 + LE:U32! ;
 
 \ The client's session machine, one per attached database, in its served
@@ -346,13 +346,15 @@ $FFFFFFFF 8 - PAGE-BYTES / constant FETCH-MOST
 \   connecting --WELCOME read; the reader task started--> live
 \   connecting --REFUSED or a failed handshake: ATTACH's false or throw;
 \     the record freed--> closed
+\   connecting --WELCOME read, the reader task failing to start: the
+\     database detached, its paths empty; the record freed--> closed
 \   live --the reader task meets the end of stream, a failed read or an
 \     answer that breaks the protocol; or a send fails: the socket shut
 \     down, every waiter woken--> lost (Eof)
 \   live, lost --DB:DETACH, holding the local writer turn, which no writer
 \     holds or waits for, and the database's gate, no handle open or
-\     opening, no request waiting: the database marked detached under that
-\     gate, then the socket shut down, the reader joined, the socket and
+\     opening, so no request waiting: the database marked detached under
+\     that gate, then the socket shut down, the reader joined, the socket and
 \     every cache closed--> closed
 \ In lost every waiting request and every later one throws E-SESSION,
 \ stating why the session was lost.
@@ -416,7 +418,7 @@ STRUCTURE remote DERIVE addr
    FIELD in ^u8               \ ANSWER-CAP bytes
    FIELD names ^u8            \ <cache dir>/root, then /pages, PATH-CAP
                               \ each: names nothing makes
-   BUFFER granted 64          \ GRANTED's body: id, token, root record
+   BUFFER granted GRANTED-BYTES
    BUFFER name 64             \ a cache file's name where there is no O_TMPFILE
 ;STRUCTURE
 CAST: >REMOTE ( n -- ^remote )
@@ -2171,7 +2173,8 @@ STRUCTURE session OPAQUE DERIVE addr
 ;STRUCTURE
 
 private
-\ The TASK:FACILITY taken only across updates of the turn's fields.
+\ The TASK:FACILITY taken across updates of the turn's fields and
+\ DB:DETACH's decision to close (HELD-SERVED, CLOSE-SERVED).
 : GATE ( ^database -- ^n ) DATABASE-GATE span> drop CELL-VIEW ;
 
 \ Drops the database's pin on its map as REPLACE does, and names none.
@@ -2663,9 +2666,13 @@ HB-TARGET-LINUX? 0= [if]
 \ through its session (SERVED-SNAPSHOT, SERVED-WRITE). Whether db is served
 \ is read here unguarded only to choose the path: SERVED-SNAPSHOT reads it
 \ again under db's gate, and a db DETACH has closed is E-STATE (STORED).
+\ A local snapshot's paths are checked set before it opens, E-PATH for an
+\ empty one, as WRITE's are (LOCKED-WRITER).
 : OPEN-SNAPSHOT ( ^session -- ) {: st:^ :}
    st SESSION-DB @ DATABASE-SERVED @ NULL-PTR <> if st SERVED-SNAPSHOT exit then
-   st SESSION-DB @ STORED  st OPEN-SELECTED-MODE drop ;
+   st SESSION-DB @ STORED
+   st SESSION-DB @ DATABASE-PAGES @ STR:LEN 0= st DB-ROOT STR:LEN 0= or if E-PATH throw then
+   st OPEN-SELECTED-MODE drop ;
 : OPEN-WRITE ( ^session -- ) {: st:^ :}
    st SESSION-DB @ DATABASE-SERVED @ {: r:^remote :}
    r NULL-PTR <> if r SERVED-WRITE exit then
@@ -3073,18 +3080,16 @@ public
 \ ---- the served store: DB:SERVE, the server's side of a client's session ----
 \ Its wire is stated with its constants, before the client's words.
 private
-\ FETCHED streams this many pages per write through the session's buffer,
-\ which also holds each frame read.
-64 constant CHUNK-PAGES
-CHUNK-PAGES PAGE-BYTES * 32 + constant CLIENT-BUF-BYTES
+\ The session's buffer: each frame read, a PAGES chunk of FETCH-PAGES pages
+\ the longest, and each FETCHED sent, its head before its pages.
+FETCH-PAGES PAGE-BYTES * 32 + constant CLIENT-BUF-BYTES
 \ The session's names: the store's name, then its directory, pages and root.
 256 constant NAME-CAP
 NAME-CAP PATH-CAP 3 * + constant PATHS-BYTES
-\ The writer task's frames, the largest GRANTED's head, id, token and root
-\ record (HEAD-BYTES 16 + ROOT-BYTES +), and the COMMIT it takes, its id and
-\ root record (8 ROOT-BYTES +).
-69 constant WRITER-BUF-BYTES
-56 constant COMMIT-BYTES
+\ The writer task's frames, the largest GRANTED's head and body, and the
+\ COMMIT it takes, its id and root record.
+HEAD-BYTES GRANTED-BYTES + constant WRITER-BUF-BYTES
+8 ROOT-BYTES + constant COMMIT-BYTES
 
 \ A pin: its request id and the token of the pair it holds.
 STRUCTURE lease DERIVE addr
@@ -3123,7 +3128,6 @@ STRUCTURE pair DERIVE addr
 \ server's stop (Stop's halt at that wait, ahead of the grace) or a throw in
 \ the dispatch. Its end line names the caught code, or BY-HALT, which SETTLE
 \ sets from TASK:HALTED? for a halted session that had not ended.
-0 constant GREETING
 1 constant SERVING
 2 constant ENDING
 \ How a session that threw nothing ended.
@@ -3182,7 +3186,7 @@ STRUCTURE client DERIVE addr
    FIELD early-len n
    FIELD early-at n        \ of them, the bytes read
    FIELD dir str           \ the caller's directory of stores
-   FIELD state n           \ GREETING, SERVING or ENDING
+   FIELD state n           \ 0 while greeting, then SERVING or ENDING
    FIELD ended n           \ BY-STREAM, BY-ANSWER, BY-HALT or BY-STOP, 0 until set
    FIELD stopping [ -- bool ] \ the caller's test: has the server's stop come
    FIELD code n            \ the throw SESSION ended by, 0 for none or a halt
@@ -3240,9 +3244,7 @@ STRUCTURE client DERIVE addr
 \ Runs body holding the connection's send gate, which every task sending
 \ on it takes, so frames stay whole and in order; a halt waits for its
 \ release, so none cuts a frame.
-: SENDING ( R ^client [ R -- S ] -- S ) {: c:^ body :}
-   TASK:DEFER-ENTER c SEND-GATE TASK:GET
-   body [: c SEND-GATE TASK:RELEASE TASK:DEFER-LEAVE ;] finally ;
+: SENDING ( R ^client [ R -- S ] -- S ) {: c:^ body :} c SEND-GATE body GATE-HELD ;
 \ Under the send gate: bytes written on the connection.
 : TRANSMIT ( str ^client -- ) {: bytes:str c:^ :}
    c CLIENT-CONN @ bytes TCP4:WRITE MATCH TCP4:status
@@ -3260,15 +3262,22 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 \ no TURN asked or held.
 : QUIET? ( ^client -- bool )
    CLIENT-WSTATE atomic@ {: s:n :} s W-NONE = s W-IDLE = or ;
+\ A wake at a frame's start that leaves the session serving, at debug: its
+\ writer asks for or holds the turn.
+: WOKEN-LINE ( ^client -- ) {: c:^ :}
+   LOG:DEBUG s" served-store" LOG:LINE
+   s" woken with a writer in flight, store " LOG:TEXT+ c NAME$ LOG:TEXT+
+   s" : serving on" LOG:TEXT+ LOG:;LINE ;
 \ Waits until a read of the connection will not wait: false. The wait is
 \ AIO's, so it serves a halt (HTTP:STOP halts the task after WAKE-LIVE's
 \ wake and its grace), and the halt unwinds into DB:SERVE's finally
 \ (spec/DbServe.tla's Stop). At a wake of the task's queue that brings no
 \ halt, a session at a frame's start (idle, no byte of it read) that is
 \ QUIET? and whose stopping test answers true ends at the server's stop:
-\ true. Any other wake waits again, so a session with anything in flight
-\ keeps HTTP:STOP's grace until the halt. TCP4:READ's wait, a poll(2)
-\ without end, would serve no halt.
+\ true. Any other wake waits again, one at a frame's start that is not
+\ QUIET? logged (WOKEN-LINE), so a session with anything in flight keeps
+\ HTTP:STOP's grace until the halt. TCP4:READ's wait, a poll(2) without
+\ end, would serve no halt.
 : AWAIT-READABLE ( bool ^client -- bool ) {: idle:bool c:^ :}
    begin
       c CLIENT-CONN @ TCP4:CONNECTION-FD AIO:READABLE TIME:FOREVER
@@ -3283,7 +3292,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
       woke idle and if
          c QUIET? if
             c CLIENT-STOPPING @ execute if BY-STOP c ENDS true exit then
-         then
+         else c WOKEN-LINE then
       then
       woke 0=
    until false ;
@@ -3427,21 +3436,27 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    HEAP:ALLOCATOR HANDLE-BYTES ALLOC:BYTES drop {: h:^u8 :}
    [: h [: c PAGES$ c STORE-ROOT$ CREATE-STORE CLOSE ;] WITH-HANDLE ;]
    [: HEAP:ALLOCATOR h ALLOC:FREE ;] finally ;
-\ create: the store's directory made where absent and locked, its pages
-\ and root made and the caller's directory synced, WELCOME sent.
+\ create: the store's directory made where absent and locked; a pages
+\ file with no root, which a create cut short between the two leaves,
+\ removed under that lock; its pages and root made and the caller's
+\ directory synced, WELCOME sent.
 : SERVE-CREATE ( ^client -- ) {: c:^ :}
    c MAKE-STORE-DIR
    c OPEN-STORE 0= if MISSING-REASON c REFUSE exit then
    c LOCK-STORE 0= if BUSY-REASON c REFUSE exit then
    c STORE-ROOT$ FS:EXISTS? if EXISTS-REASON c REFUSE exit then
+   c PAGES$ RETIRE-PATH
    c MAKE-STORE
    [: c CLIENT-DIR @ FS:SYNC-DIR ;] s" the stores directory sync failed" DURABLE
    c WELCOME BY-ANSWER c ENDS ;
 
-\ HELLO's fields read into the session, the name's bytes as its name.
+\ HELLO's op and name, after its numbers, read into the session, the
+\ name's bytes as its name.
 : HELLO@ ( n ^client -- ) {: len:n c:^ :}
+   len HELLO-FIXED < len HELLO-FIXED 255 + > or if
+      s" protocol violation: HELLO's length is not its fields'" VIOLATION
+   then
    c CLIENT-BUF @ {: p:^u8 :}
-   p LE:U64@ c CLIENT-PROTOCOL !  p 8 + LE:U64@ c CLIENT-VERSION !
    p 16 + c@ c CLIENT-OP !  p 17 + c@ {: n:n :}
    len HELLO-FIXED n + <> if
       s" protocol violation: HELLO's length is not its fields'" VIOLATION
@@ -3449,18 +3464,22 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    p HELLO-FIXED + c CLIENT-PATHS @ n BYTE-COPY n c CLIENT-NAME-LEN ! ;
 : OP? ( ^client -- bool )
    CLIENT-OP @ {: op:n :} op ATTACH-OP = op CREATE-OP = or ;
-\ greeting: HELLO read and answered.
+\ greeting: HELLO read and answered. Its numbers, its first 16 bytes, are
+\ compared before any other check, so a HELLO of another protocol, of
+\ whatever length, is refused as a mismatch; its body is read whole where
+\ the buffer holds it, so the session's close finds no unread byte and its
+\ REFUSED reaches the client.
 : GREET ( ^client -- ) {: c:^ :}
    c NEXT-HEAD 0= if 2drop exit then {: kind:n len:n :}
    kind HELLO-KIND <> if s" protocol violation: the first frame is not HELLO" VIOLATION then
-   len HELLO-FIXED < len HELLO-FIXED 255 + > or if
-      s" protocol violation: HELLO's length is not its fields'" VIOLATION
-   then
-   c CLIENT-BUF @ len c RECEIVE 0= if exit then
-   len c HELLO@ c START-LINE
+   len 16 < if s" protocol violation: HELLO's length is not its fields'" VIOLATION then
+   c CLIENT-BUF @ len CLIENT-BUF-BYTES min c RECEIVE 0= if exit then
+   c CLIENT-BUF @ {: p:^u8 :}
+   p LE:U64@ c CLIENT-PROTOCOL !  p 8 + LE:U64@ c CLIENT-VERSION !
    c CLIENT-PROTOCOL @ PROTOCOL <> c CLIENT-VERSION @ VERSION <> or if
       MISMATCH-REASON c REFUSE exit
    then
+   len c HELLO@ c START-LINE
    c OP? 0= if s" protocol violation: HELLO names an op this server does not serve" VIOLATION then
    c NAME$ NAME? 0= if NAME-REASON c REFUSE exit then
    c STORE-PATHS
@@ -3487,18 +3506,18 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 \ Runs body holding the session's pin gate, which the connection and the
 \ writer task take across every read and change of its pairs; a halt waits
 \ for its release.
-: PINNING ( R ^client [ R -- S ] -- S ) {: c:^ body :}
-   TASK:DEFER-ENTER c PIN-GATE TASK:GET
-   body [: c PIN-GATE TASK:RELEASE TASK:DEFER-LEAVE ;] finally ;
+: PINNING ( R ^client [ R -- S ] -- S ) {: c:^ body :} c PIN-GATE body GATE-HELD ;
 \ Under the pin gate, in the handle the pair at token is open in: its
-\ record, made with a descriptor of the session's own on its first lease,
-\ takes one more lease and the handle's end where that is larger.
-: HOLD-PAIR ( n ^client -- ) {: token:n c:^ :}
+\ record, made on its first lease with the descriptor make answers, one of
+\ the session's own, takes one more lease and the handle's end where that
+\ is larger. A descriptor that shares the writer's open file would keep its
+\ flock, and so the writer lock, while any pin holds the pair.
+: HOLD-PAIR ( [ -- n ] n ^client -- ) {: make token:n c:^ :}
    token c PAIR-INDEX {: i:n :}
    c CLIENT-PAIRS @ {: v:^VEC:vector<pair> :}
    i 0 < if
       v v VEC:COUNT 1+ VEC:RESERVE-N
-      DATA FD:DUPLICATE FD>N {: f:n :}
+      make execute {: f:n :}
       v VEC:PUSH {: p:^pair :}
       token p PAIR-TOKEN ! f p PAIR-FD ! COMMITTED-END @ p PAIR-END !
       1 p PAIR-LEASES ! exit
@@ -3512,11 +3531,12 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    c CLIENT-PAIRS @ j VEC:AT {: p:^pair :}
    -1 p PAIR-LEASES +!
    p PAIR-LEASES @ 0= if p PAIR-FD @ OS-FILE:CLOSE j c CUT-PAIR then ;
-\ In the active handle: the session's selected pair opened and held, its
-\ root record copied to PINNED's place in the buffer; answers its token.
+\ In the active handle: the session's selected pair opened and held, with
+\ a duplicate of the handle's unlocked descriptor, its root record copied
+\ to PINNED's place in the buffer; answers its token.
 : PIN-OPEN ( ^session ^client -- n ) {: st:^session c:^ :}
    st OPEN-SELECTED-MODE {: token:n :}
-   [: c [: token c HOLD-PAIR ;] PINNING
+   [: c [: [: DATA FD:DUPLICATE FD>N ;] token c HOLD-PAIR ;] PINNING
       GENERATION @ COMMITTED-ROOT @ ROOT-RECORD$ STR:DATA
       c CLIENT-BUF @ HEAD-BYTES 16 + + ROOT-BYTES BYTE-COPY ;]
    ['] CLOSE finally token ;
@@ -3541,20 +3561,14 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    c CLIENT-LEASES @ i VEC:AT LEASE-TOKEN @ {: token:n :}
    i c CUT-LEASE
    c [: token c DROP-PAIR ;] PINNING ;
-\ FETCHED for id under the send gate: count pages of descriptor f from page
-\ first, read with pread into the buffer CHUNK-PAGES at a time, each chunk
-\ written; the frame's head goes before the first.
+\ FETCHED for id under the send gate: count pages, at most FETCH-PAGES, of
+\ descriptor f from page first, read with pread into the buffer after the
+\ frame's head and written with it.
 : STREAM ( n n n n ^client -- ) {: id:n f:n first:n count:n c:^ :}
    c CLIENT-BUF @ {: p:^u8 :}
    FETCHED-KIND count PAGE-BYTES * 8 + p HEAD!  id p HEAD-BYTES + LE:U64!
-   HEAD-BYTES 8 + first count
-   begin dup 0 > while
-      {: at:n page:n left:n :}
-      left CHUNK-PAGES min {: k:n :}
-      f >FD page OFFSET p at + k PAGE-BYTES * PREAD-EXACT
-      p at k PAGE-BYTES * + >str c TRANSMIT
-      0 page k + left k -
-   repeat drop drop drop ;
+   f >FD first OFFSET p HEAD-BYTES 8 + + count PAGE-BYTES * PREAD-EXACT
+   p HEAD-BYTES 8 + count PAGE-BYTES * + >str c TRANSMIT ;
 \ Under the pin gate: the descriptor of the pair at token, held for one
 \ more lease while it streams, once the FETCH of count pages from first
 \ passes its checks.
@@ -3562,8 +3576,8 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    token c PAIR-INDEX {: i:n :}
    i 0 < if s" protocol violation: FETCH names a token no pin holds" VIOLATION then
    c CLIENT-PAIRS @ i VEC:AT {: pr:^pair :}
-   first 1 < count 1 < or count FETCH-MOST > or if
-      s" protocol violation: FETCH asks for no page, or more than a FETCHED holds" VIOLATION
+   first 1 < count 1 < or count FETCH-PAGES > or if
+      s" protocol violation: FETCH asks for no page, or more than FETCH-PAGES pages" VIOLATION
    then
    first pr PAIR-END @ > first count + 1- pr PAIR-END @ > or if
       s" protocol violation: FETCH reaches past the end its pins gave" VIOLATION
@@ -3697,10 +3711,12 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    repeat
    TX @ 1 = if TX-ABORT then ;
 \ The selected pair, re-read from the selector, pinned for the TURN's id
-\ until the writes end, however they end.
+\ until the writes end, however they end; a pair no pin holds yet is held
+\ with a read-only descriptor of its pages file opened apart from the
+\ writer's locked one, safe under the turn and the writer lock.
 : PINNED-WRITES ( ^session ^client -- ) {: st:^session c:^ :}
    st DB-ROOT SELECTED {: token:n :}
-   c [: token c HOLD-PAIR ;] PINNING
+   c [: [: token st DB-SLOT drop OPEN-READ-FD FD>N ;] token c HOLD-PAIR ;] PINNING
    [: token c SERVE-WRITES ;] [: c [: token c DROP-PAIR ;] PINNING ;] finally ;
 \ DB:WRITE's body, the turn and the writer lock held and the selected pair
 \ open in the active handle. A throw shuts the socket down (WRITER-FAIL)
@@ -3754,7 +3770,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    c CLIENT-BUF @ LE:U64@ c CLIENT-WID !  c TURN-LINE
    s W-NONE = if c START-WRITER exit then
    W-IDLE W-WAITING c HAND 0= if c THREW then ;
-\ PAGES: each chunk of at most CHUNK-PAGES pages read into the buffer and
+\ PAGES: each chunk of at most FETCH-PAGES pages read into the buffer and
 \ handed to the holding writer task, the connection waiting until it is
 \ written or the task has gone.
 : SERVE-PAGES ( n ^client -- ) {: len:n c:^ :}
@@ -3769,7 +3785,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    len 8 - PAGE-BYTES / {: count:n :}
    0 begin dup count < while
       {: done:n :}
-      count done - CHUNK-PAGES min {: k:n :}
+      count done - FETCH-PAGES min {: k:n :}
       c CLIENT-BUF @ k PAGE-BYTES * c RECEIVE 0= if exit then
       first done + c CLIENT-WFIRST !  k c CLIENT-WCOUNT !
       W-HOLDING W-PAGING c HAND 0= if c THREW then
@@ -4130,10 +4146,11 @@ private
    address port r DIAL  path where token r UPGRADE  ATTACH-OP name r GREETED ;
 : ROOT-NAME$ ( ^remote -- str ) dup ROOT-AT$ swap REMOTE-ROOT-LEN @ >str ;
 : PAGES-NAME$ ( ^remote -- str ) dup PAGES-AT$ swap REMOTE-PAGES-LEN @ >str ;
-\ Under the gate: the session closed when no handle is open or opening and
-\ no request waits; false when one is.
+\ Under the gate: the session closed when no handle is open or opening;
+\ false when one is. No request then waits: each is a handle's, or a
+\ writer's, whose turn DETACH holds.
 : CLOSING ( ^remote -- bool ) {: r:^remote :}
-   r REMOTE-HANDLES @ 0<> r REMOTE-FIRST @ NULL-PTR <> or if false exit then
+   r REMOTE-HANDLES @ 0<> if false exit then
    C-CLOSED r REMOTE-STATE atomic!  true ;
 \ DETACH's steps, holding db's writer turn; E-STATE for a db not attached,
 \ which a DETACH before it may have left. Whether it closes is decided
@@ -4166,7 +4183,8 @@ public
 \ not be memory. E-SESSION for a failed connection or handshake, another
 \ protocol or page version (naming both sides' numbers), or a URL of
 \ another form; E-STORE-NAME for a bad name or one no store has; E-STATE
-\ for a db already attached.
+\ for a db already attached. A throw once HELLO is welcomed leaves db
+\ detached, its paths empty, as DETACH does.
 : ATTACH ( str str str str ^database -- bool )
    {: url:str name:str dir:str token:str db:^database :}
    db DATABASE-SERVED @ NULL-PTR <> if E-STATE throw then
@@ -4180,7 +4198,10 @@ public
    r PAGES-NAME$ r ROOT-NAME$ db CONFIGURE
    C-LIVE r REMOTE-STATE atomic!
    [: r START-READER ;] catch {: failed:n :}
-   failed 0<> if r FREE-REMOTE failed throw then
+   failed 0<> if
+      s" " db DATABASE-PAGES !  s" " db DATABASE-ROOT !  true db DATABASE-DETACHED !
+      r FREE-REMOTE failed throw
+   then
    r db DATABASE-SERVED !  true ;
 \ Ends db's session and drops its caches: the socket shut down, the reader
 \ task joined, the socket and every cache closed, db unattached and
@@ -4191,8 +4212,8 @@ public
 \ under db's gate, where a snapshot's open counts its handle, so an open
 \ that comes after that decision is E-STATE. E-STATE while a task
 \ holds or waits for the writer turn (a writer from taking it to the end
-\ of its TURN), a handle of db is open or opening, or a request waits; and
-\ for a db not attached. Its first test leaves a db never configured,
+\ of its TURN) or a handle of db is open or opening; and for a db not
+\ attached. Its first test leaves a db never configured,
 \ whose turn's gate is not made, untouched.
 : DETACH ( ^database -- ) {: db:^database :}
    db DATABASE-SERVED @ NULL-PTR = if E-STATE throw then
