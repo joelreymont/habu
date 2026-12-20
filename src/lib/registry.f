@@ -1,7 +1,8 @@
 \ registry.f - reads the Windows registry, package REGISTRY, writing nothing.
 \ A string value reads as .NET's RegistryKey.GetValue reads one by default,
 \ REG_EXPAND_SZ expanded by ExpandEnvironmentStringsW, which stops at the
-\ first NUL. Names and texts are WTF-8, so any UTF-16 name converts
+\ first NUL; a REG_BINARY value reads as its bytes and a REG_DWORD as a
+\ signed 32-bit number. Names and texts are WTF-8, so any UTF-16 name converts
 \ unchanged. A missing key or value reads as absent, and so does a value of
 \ a key deleted after it opened; any other Win32 failure, enumerating a
 \ deleted key's subkeys included, throws E-REGISTRY, its REASON text naming
@@ -75,6 +76,8 @@ FUNCTION: EXPAND ExpandEnvironmentStringsW ( ^u8 ^u8 n -- u32 ) READ-ONLY ;FUNCT
 $20019 constant KEY-READ
 1 constant REG-SZ
 2 constant REG-EXPAND-SZ
+3 constant REG-BINARY
+4 constant REG-DWORD
 256 constant NAME-UNITS        \ a key name's most UTF-16 units, 255, and its NUL
 256 constant VALUE-BYTES       \ the first read's room for a value
 256 constant EXPAND-UNITS      \ the first expansion's room
@@ -189,26 +192,41 @@ private
    data VEC:BYTES STR:DATA buf SIZE-AT + REG-QUERY ;
 
 \ The status of reading the value whole into data, sized to its bytes; a
-\ value of another type is read no further than the first answer.
-: FETCH ( ^u8 key ^VEC:vector<u8> -- n )
-   {: buf:^ k:key data:^ :}
+\ value of a type the predicate refuses is read no further than the first
+\ answer.
+: FETCH ( ^u8 key ^VEC:vector<u8> [ n -- bool ] -- n )
+   {: buf:^ k:key data:^ want :}
    begin
       buf k data ASK
-      dup ERROR-MORE-DATA = buf TYPE-AT + LE:U32@ STRING-TYPE? and
+      dup ERROR-MORE-DATA = buf TYPE-AT + LE:U32@ want execute and
    while
       drop data buf SIZE-AT + LE:U32@ VEC:RESIZE-N
    repeat
    dup 0= if data buf SIZE-AT + LE:U32@ VEC:RESIZE-N then ;
 
-\ Whether FETCH's status left a string value in data; false for a missing
-\ value and for a key deleted after it opened, as .NET's GetValue answers.
-: STRING? ( ^u8 n -- bool )
-   {: buf:^ err:n :}
+\ Whether FETCH's status left a value of a type the predicate takes in
+\ data; false for a missing value and for a key deleted after it opened,
+\ as .NET's GetValue answers.
+: WANTED? ( ^u8 n [ n -- bool ] -- bool )
+   {: buf:^ err:n want :}
    err ERROR-FILE-NOT-FOUND = if false exit then
    err ERROR-KEY-DELETED = if false exit then
    err ERROR-MORE-DATA = if false exit then
    err s" RegQueryValueExW" CHECKED
-   buf TYPE-AT + LE:U32@ STRING-TYPE? ;
+   buf TYPE-AT + LE:U32@ want execute ;
+
+: QUERY ( ^u8 key str ^VEC:vector<u8> [ n -- bool ] -- n bool )
+   {: buf:^ k:key name:str data:^ want :}
+   name buf NAME-AT + WIDE!
+   buf buf k data want FETCH want WANTED?
+   buf TYPE-AT + LE:U32@ swap ;
+
+\ The value's type, and whether data holds the value whole and the
+\ predicate takes its type.
+: LOAD ( key str ^VEC:vector<u8> [ n -- bool ] -- n bool )
+   {: k:key name:str data:^ want :}
+   name WIDE-BYTES NAME-AT + MEM:BYTES-ALLOC-LEN
+   [: drop k name data want QUERY ;] MEM:WITH-BYTES ;
 
 : LAST-NUL? ( ^VEC:vector<u8> n -- bool )
    {: data:^ n:n :}
@@ -243,22 +261,33 @@ private
    [: a data VEC:BYTES STR:DATA out EXPAND-INTO >TEXT ;]
    [: out VEC:DELETE ;] finally ;
 
-: READ-STRING ( ^ARENA:arena ^u8 ^VEC:vector<u8> -- str )
-   {: a:^ buf:^ data:^ :}
+\ The string value of the type in data.
+: READ-STRING ( ^ARENA:arena n ^VEC:vector<u8> -- str )
+   {: a:^ type:n data:^ :}
    data STRING-UNITS {: n:n :}
-   buf TYPE-AT + LE:U32@ REG-EXPAND-SZ = if a data EXPANDED exit then
+   type REG-EXPAND-SZ = if a data EXPANDED exit then
    a data VEC:BYTES STR:DATA n 2 * >str >TEXT ;
 
-: READ ( ^u8 ^ARENA:arena key str ^VEC:vector<u8> -- str bool )
-   {: buf:^ a:^ k:key name:str data:^ :}
-   name buf NAME-AT + WIDE!
-   buf buf k data FETCH STRING? 0= if s" " false exit then
-   a buf data READ-STRING true ;
-
-: READ-WITH ( ^ARENA:arena key str ^VEC:vector<u8> -- str bool )
+: READ-TEXT ( ^ARENA:arena key str ^VEC:vector<u8> -- str bool )
    {: a:^ k:key name:str data:^ :}
-   name WIDE-BYTES NAME-AT + MEM:BYTES-ALLOC-LEN
-   [: drop a k name data READ ;] MEM:WITH-BYTES ;
+   k name data [: STRING-TYPE? ;] LOAD
+   0= if drop s" " false exit then
+   a swap data READ-STRING true ;
+
+: READ-BINARY ( ^ARENA:arena key str ^VEC:vector<u8> -- str bool )
+   {: a:^ k:key name:str data:^ :}
+   k name data [: REG-BINARY = ;] LOAD nip
+   0= if s" " false exit then
+   data VEC:BYTES a ARENA:COPY true ;
+
+\ .NET's GetValue answers a REG_DWORD as an int only at four bytes, and
+\ any other length as a long or bytes.
+: READ-DWORD ( key str ^VEC:vector<u8> -- n bool )
+   {: k:key name:str data:^ :}
+   k name data [: REG-DWORD = ;] LOAD nip
+   0= if 0 false exit then
+   data VEC:COUNT 4 <> if 0 false exit then
+   data VEC:BYTES STR:DATA LE:S32@ true ;
 
 public
 
@@ -268,6 +297,20 @@ public
 : TEXT ( ^ARENA:arena key str -- str bool )
    {: a:^ k:key name:str :}
    HEAP:ALLOCATOR VALUE-BYTES [type] u8 VEC:NEW-N {: data:^ :}
-   [: a k name data READ-WITH ;] [: data VEC:DELETE ;] finally ;
+   [: a k name data READ-TEXT ;] [: data VEC:DELETE ;] finally ;
+
+\ The REG_BINARY value the text names, its bytes in the arena, and true;
+\ false as TEXT answers it.
+: BINARY ( ^ARENA:arena key str -- str bool )
+   {: a:^ k:key name:str :}
+   HEAP:ALLOCATOR VALUE-BYTES [type] u8 VEC:NEW-N {: data:^ :}
+   [: a k name data READ-BINARY ;] [: data VEC:DELETE ;] finally ;
+
+\ The REG_DWORD value the text names as a signed 32-bit number, and true;
+\ false as TEXT answers it, and for a REG_DWORD that is not four bytes.
+: DWORD ( key str -- n bool )
+   {: k:key name:str :}
+   HEAP:ALLOCATOR VALUE-BYTES [type] u8 VEC:NEW-N {: data:^ :}
+   [: k name data READ-DWORD ;] [: data VEC:DELETE ;] finally ;
 
 ;package

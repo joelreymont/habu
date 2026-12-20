@@ -3,17 +3,20 @@
 \ reads the host's registry, so it runs in no suite. Fails on: a view not
 \ passed to RegOpenKeyExW, HKCU not opening, a REG_SZ or REG_EXPAND_SZ value
 \ or the default value misread, one past the first read's 256 bytes
-\ included, a REG_EXPAND_SZ left unexpanded or cut past 256 units, a value
-\ of another type, a missing value or a key under a missing key not answering
-\ false, a denied key not throwing E-REGISTRY, a subkey not listed, or
-\ OPEN-STATUS not answering a missing key's ERROR_FILE_NOT_FOUND and a null
-\ key, or an existing key's 0 and a key that reads, a key DISPOSE closed
-\ still reading, or DISPOSE of a key whose close fails throwing, stating a
-\ text or, in a cleanup, replacing its body's code or text.
+\ included, a REG_EXPAND_SZ left unexpanded or cut past 256 units, a
+\ REG_BINARY's bytes or a REG_DWORD misread, a value of another type, one
+\ of four bytes included, a missing value or a key under a missing key not
+\ answering false, a denied key not throwing E-REGISTRY, a subkey not
+\ listed, or OPEN-STATUS not answering a missing key's ERROR_FILE_NOT_FOUND
+\ and a null key, or an existing key's 0 and a key that reads, a key
+\ DISPOSE closed still reading, or DISPOSE of a key whose close fails
+\ throwing, stating a text or, in a cleanup, replacing its body's code or
+\ text.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/registry.f
 require src/lib/arena.f
 require src/lib/ffi-abi.f
+require src/lib/fmt.f
 require src/lib/le.f
 require src/lib/reason.f
 require src/lib/span.f
@@ -224,6 +227,77 @@ FUNCTION: SET-ENV SetEnvironmentVariableW ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" it expands whole" T-LABEL
    long T$= ;
 
+: ZONES$ ( -- str )
+   s" SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\" ;
+
+\ The key at Time Zones\<tail> under HKLM, which exists.
+: ZONE-KEY ( ^ARENA:arena str -- REGISTRY:key )
+   {: a:^ tail:str :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   ZONES$ v VEC:APPEND
+   tail v VEC:APPEND
+   v VEC:BYTES {: path:str :}
+   REGISTRY:HKLM REGISTRY:VIEW-64 path REGISTRY:OPEN
+   a path EXISTS$ T-LABEL TTRUE ;
+
+: ZONE-BINARY ( ^ARENA:arena REGISTRY:key -- )
+   {: a:^ k:REGISTRY:key :}
+   a k s" TZI" REGISTRY:BINARY
+   s" TZI, a REG_BINARY, reads" T-LABEL TTRUE {: tzi:str :}
+   s" TZI is a REG_TZI_FORMAT's 44 bytes" T-LABEL tzi STR:LEN 44 T=
+   a k s" Display" REGISTRY:BINARY
+   s" BINARY of Display, a REG_SZ, answers false" T-LABEL TFALSE drop
+   a k s" NoSuchValue-registry-test" REGISTRY:BINARY
+   s" BINARY of a missing value answers false" T-LABEL TFALSE drop
+   \ After Display's read, which refills a freed scratch block.
+   s" TZI's Bias is UTC+1's -60 minutes" T-LABEL
+   tzi STR:DATA LE:S32@ -60 T= ;
+
+: ZONE-DWORD ( REGISTRY:key -- )
+   {: k:REGISTRY:key :}
+   k s" NoSuchValue-registry-test" REGISTRY:DWORD
+   s" DWORD of a missing value answers false" T-LABEL TFALSE drop ;
+
+: TEST-ZONE ( ^ARENA:arena -- )
+   {: a:^ :}
+   a s" W. Europe Standard Time" ZONE-KEY {: k:REGISTRY:key :}
+   [: a k ZONE-BINARY k ZONE-DWORD ;] [: k REGISTRY:CLOSE ;] finally ;
+
+\ Dynamic DST holds a REG_TZI_FORMAT named by each year from FirstEntry to
+\ LastEntry.
+: DYNAMIC ( ^ARENA:arena REGISTRY:key -- )
+   {: a:^ k:REGISTRY:key :}
+   k s" FirstEntry" REGISTRY:DWORD
+   s" FirstEntry, a REG_DWORD, reads" T-LABEL TTRUE {: first:n :}
+   k s" LastEntry" REGISTRY:DWORD
+   s" LastEntry, a REG_DWORD, reads" T-LABEL TTRUE {: last:n :}
+   s" FirstEntry is no later than LastEntry" T-LABEL first last <= TTRUE
+   a k first FMT:INT$ REGISTRY:BINARY
+   s" FirstEntry's year names a rule" T-LABEL TTRUE
+   s" the rule is 44 bytes" T-LABEL STR:LEN 44 T= ;
+
+: TEST-DYNAMIC ( ^ARENA:arena -- )
+   {: a:^ :}
+   a s" Russian Standard Time\Dynamic DST" ZONE-KEY {: k:REGISTRY:key :}
+   [: a k DYNAMIC ;] [: k REGISTRY:CLOSE ;] finally ;
+
+\ FontSmoothing, a REG_SZ of one character and its NUL, is four bytes, as a
+\ REG_DWORD is.
+: SHORT-TEXT ( ^ARENA:arena REGISTRY:key -- )
+   {: a:^ k:REGISTRY:key :}
+   a k s" FontSmoothing" REGISTRY:TEXT
+   s" FontSmoothing, a REG_SZ, reads" T-LABEL TTRUE
+   s" FontSmoothing is one character" T-LABEL STR:LEN 1 T=
+   k s" FontSmoothing" REGISTRY:DWORD
+   s" DWORD of a four-byte REG_SZ answers false" T-LABEL TFALSE drop ;
+
+: TEST-SHORT-TEXT ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" HKCU's Control Panel\Desktop opens" T-LABEL
+   REGISTRY:HKCU REGISTRY:VIEW-64 s" Control Panel\Desktop" REGISTRY:OPEN
+   TTRUE {: k:REGISTRY:key :}
+   [: a k SHORT-TEXT ;] [: k REGISTRY:CLOSE ;] finally ;
+
 : RUN ( ^ARENA:arena -- )
    {: a:^ :}
    a TEST-VIEWS
@@ -239,6 +313,9 @@ FUNCTION: SET-ENV SetEnvironmentVariableW ( ^u8 ^u8 -- i32 ) ;FUNCTION
    a TEST-DISPOSE
    TEST-DISPOSE-FAILED
    TEST-DISPOSE-CLEANUP
+   a TEST-ZONE
+   a TEST-DYNAMIC
+   a TEST-SHORT-TEXT
    a TEST-LONG-EXPAND ;
 
 global
