@@ -557,10 +557,12 @@ PROCESS-SYMBOLS
 FUNCTION: MAP-CALL mmap ( n n n n n n -- ^u8 ) ;FUNCTION
 
 public
-\ A private read-only mapping of the file's first n bytes, or none with the
-\ cause in ERRNO. PROT_READ 1 and MAP_PRIVATE 2 are the same on both hosts.
+\ A shared read-only mapping of the file's first n bytes, or none with the
+\ cause in ERRNO. Shared, so a later write to the file within the range shows
+\ through; POSIX leaves that unspecified for a private mapping. PROT_READ 1
+\ and MAP_SHARED 1 are the same on both hosts.
 : MAP-READ ( n n -- nullable<u8> ) {: fd len :}
-   0 len 1 2 fd 0 MAP-CALL {: at:^ :}
+   0 len 1 1 fd 0 MAP-CALL {: at:^ :}
    at PTR>N -1 = if NULLABLE:NONE exit then
    at NULLABLE:SOME ;
 
