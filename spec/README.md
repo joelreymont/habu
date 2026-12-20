@@ -2746,12 +2746,15 @@ with `DbCommitWake.cfg`'s constants; each fails only the property it names.
 ## DbServe
 
 `DbServe.tla` models DB's served store (`src/lib/db.f`): one client process
-attached over one connection to `DB:SERVE`, which holds the store for it. The
-words it names are the served-store design's: the collector's and DB:SERVE's
-exist (its connection and writer tasks, src/lib/db.f), and OPEN-SNAPSHOT,
-FETCHED, PUBLISH-ROOT and SEALED exist as seams with local bodies only; ATTACH,
-the reader task and every served branch do not exist yet. The client's lane
-ties its actions to their code.
+attached over one connection to `DB:SERVE`, which holds the store for it.
+Every word it names exists in `src/lib/db.f`: DB:SERVE, DB:ATTACH, the reader
+task, the served branches of WITH-STABLE-WRITER, OPEN-SNAPSHOT, FETCHED,
+SYNC-PAGES, PUBLISH-ROOT and UNPIN, and the collector's words. db.f's machines
+tie the actions to their code: the client's served writer's machine Ask, Halt,
+Commit and Release, its request machine (EXCHANGE) the waits and Recv, its
+session machine Eof; the server's session machine its dispatch, Violation,
+SEof and Stop, its end (SETTLE, RELEASE) the Fin actions, and its writer
+machine the connection's hand-overs and the writer task's W actions.
 The client's writers take the local turn, here a lock (DbTurn proves its FIFO),
 send TURN(id) and wait; the reader task matches GRANTED(id) to its waiter by id
 and drops one with no waiter, so a GRANTED for an abandoned TURN never reaches
@@ -2809,7 +2812,7 @@ pins for ever, by design, blocking only its own store's collector: exclusive
 attach leaves no other party for it to block, and the weak fairness on each
 holder's end assumes the stall away.
 
-| Model action | Code (the design's words; built by DB:SERVE's and the client's lanes) |
+| Model action | Code (src/lib/db.f) |
 | --- | --- |
 | Ask, Halt, Commit, Release | the served WITH-STABLE-WRITER: the local WITH-TURN, then TURN and its wait, which serves a halt by sending END; the served SYNC-PAGES's PAGES and the served PUBLISH-ROOT's COMMIT and its wait for COMMITTED; END at the body's end |
 | RPin, RFetch, RUnpin | OPEN-SNAPSHOT's PIN, FETCHED's FETCH, UNPIN's served branch |

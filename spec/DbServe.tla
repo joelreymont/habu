@@ -1,13 +1,19 @@
 ------------------------------ MODULE DbServe ------------------------------
 \* DB's served store (src/lib/db.f): one client process attached over one
-\* connection to DB:SERVE, which holds the store for it. The words named here
-\* are the served-store design's. The collector's (GC-ON-HANDLE,
-\* RETIRE-INACTIVE, RECLAIM-CURRENT) exist, and OPEN-SNAPSHOT, FETCHED,
-\* PUBLISH-ROOT and SEALED exist as seams with local bodies only; DB:SERVE,
-\* ATTACH, the reader task and every served branch do not exist yet.
-\* DB:SERVE's lane (its connection task, writer task and finally) and the
-\* client's lane (ATTACH, the reader task, the served WITH-STABLE-WRITER,
-\* OPEN-SNAPSHOT, FETCHED and UNPIN) tie each action to their code.
+\* connection to DB:SERVE, which holds the store for it. Every word named
+\* here exists in src/lib/db.f: DB:SERVE, DB:ATTACH, the reader task, the
+\* served branches of WITH-STABLE-WRITER, OPEN-SNAPSHOT, FETCHED, SYNC-PAGES,
+\* PUBLISH-ROOT and UNPIN, and the collector's GC-ON-HANDLE, RETIRE-INACTIVE
+\* and RECLAIM-CURRENT. db.f's machines tie the actions to their code: the
+\* client's served writer's machine Ask, Halt, Commit and Release; its
+\* request machine (EXCHANGE) Ask's, RPin's, RFetch's and Commit's waits and
+\* Recv; its session machine Eof; UNPIN's served branch RUnpin. The server's
+\* session machine SPin, SFetch, SUnpin, Violation, SEof and Stop, its end
+\* (SETTLE, RELEASE) FinJoin, FinClose and FinGC; its writer machine STurn,
+\* SPages, SCommit, SEnd, Joined, Ended and Paged on the connection's side
+\* and WTake, WGrant, WCommit, WPages, WUnwind, WEnd, WShut and WFail on the
+\* writer task's; the collector's (spec/DbCollector.tla) CTake, CCut and
+\* CRetire.
 \*
 \* Client. Writers: the served WITH-STABLE-WRITER takes the local turn, here
 \* a lock (DbTurn.tla proves its FIFO), then sends TURN(id) and waits

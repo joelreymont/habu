@@ -28,6 +28,22 @@
 \ releases everything and logs its end at info as at the server's stop; a
 \ session holding the turn, so woken, serves on until halted, then logs the
 \ halt. The other cases' sessions pass a stopping test that answers false.
+\ Then the client, DB:ATTACH and its kin, against DB:SERVE behind a task
+\ that reads the upgrade's request as Zen's route does: CREATE-SERVED makes
+\ beta, its request bearing the token, and a second is E-STORE-NAME, as a
+\ bad name is, and a route off the loopback E-SESSION; db-property-test's
+\ random operations and their oracle, with bodies and a collection under a
+\ pinned snapshot, run through sessions on a local store and on beta
+\ attached, both agreeing with the oracle and every answer the same;
+\ START-GC on it is E-STATE; a second ATTACH answers false, then true once
+\ the first DETACHes, which closes its caches, after which SNAPSHOT, WRITE,
+\ START-GC and DETACH on it are E-STATE; DETACH with a snapshot open is
+\ E-STATE; a halt in a TURN's wait (the writer lock held by the test's own
+\ writer), once the server's debug line shows the TURN read, sends END,
+\ and the next TURN is granted; the server's task halted and killed while
+\ a TURN so waits makes that call and every later one E-SESSION, a store
+\ fault; a 403 answer to the upgrade and a mismatch of protocol are
+\ E-SESSION naming the status line and both sides' numbers.
 \ Descriptors and maps are counted on Linux only.
 \ Run: bin/hb --load src/lib/db-serve-test.f
 require src/core/exit-status.f
@@ -43,6 +59,10 @@ require src/lib/span.f
 require src/lib/string.f
 require src/lib/le.f
 require src/lib/test/stderr.f
+require src/lib/property.f
+require src/lib/fmt.f
+require src/lib/reason.f
+require src/lib/log.f
 
 package DB-SERVE-TEST
 
@@ -512,6 +532,384 @@ TYPED-VARIABLE STORE DB:database
    s" a bad name refused" T-LABEL
    PROTOCOL PAGE-VERSION ATTACH-OP s" Bad_Name" NAME-REASON REFUSED-CASE ;
 
+\ ---- DB:ATTACH, DB:DETACH and DB:CREATE-SERVED against DB:SERVE ----
+\ The client's route, cache directory and bearer token, and its stores.
+create URL 64 allot
+variable URL-U
+create CACHE-DIR PATH-CAP allot
+variable CACHE-DIR-U
+create BETA-DIR PATH-CAP allot
+create BETA-PAGES PATH-CAP allot
+variable BETA-PAGES-U
+create BETA-ROOT PATH-CAP allot
+variable BETA-ROOT-U
+create LOCAL-PAGES PATH-CAP allot
+variable LOCAL-PAGES-U
+create LOCAL-ROOT PATH-CAP allot
+variable LOCAL-ROOT-U
+create REQUEST-HEAD 4096 allot
+variable REQUEST-U
+create READ-OUT 8192 allot
+TYPED-VARIABLE SERVED DB:database
+TYPED-VARIABLE OTHER DB:database
+TYPED-VARIABLE LOCAL DB:database
+TYPED-VARIABLE HOLDER DB:database
+1048576 TASK:TASK CLIENT-TASK
+: URL$ ( -- str ) URL URL-U @ >str ;
+: CACHE-DIR$ ( -- str ) CACHE-DIR CACHE-DIR-U @ >str ;
+: BETA-PAGES$ ( -- str ) BETA-PAGES BETA-PAGES-U @ >str ;
+: BETA-ROOT$ ( -- str ) BETA-ROOT BETA-ROOT-U @ >str ;
+: LOCAL-PAGES$ ( -- str ) LOCAL-PAGES LOCAL-PAGES-U @ >str ;
+: LOCAL-ROOT$ ( -- str ) LOCAL-ROOT LOCAL-ROOT-U @ >str ;
+: TOKEN$ ( -- str ) s" test-token-1" ;
+: URL+ ( str -- ) {: s:str :}
+   s STR:DATA URL URL-U @ + s STR:LEN BYTE-COPY s STR:LEN URL-U +! ;
+\ The route on the listener's port, the cache directory and the paths of
+\ store beta and of the local store the oracle runs on beside it.
+: CLIENT-SETUP ( -- )
+   0 URL-U ! s" http://127.0.0.1:" URL+ PORT @ FMT:INT$ URL+ s" /client-store" URL+
+   DIR$ s" cache" CACHE-DIR FS:JOIN-PATH CACHE-DIR-U !  CACHE-DIR$ FS:MAKE-DIR
+   DIR$ s" beta" BETA-DIR FS:JOIN-PATH {: n:n :}
+   BETA-DIR n >str s" pages" BETA-PAGES FS:JOIN-PATH BETA-PAGES-U !
+   BETA-DIR n >str s" root" BETA-ROOT FS:JOIN-PATH BETA-ROOT-U !
+   DIR$ s" local-pages" LOCAL-PAGES FS:JOIN-PATH LOCAL-PAGES-U !
+   DIR$ s" local-root" LOCAL-ROOT FS:JOIN-PATH LOCAL-ROOT-U ! ;
+
+\ The upgrade's request head read a byte at a time through its blank line,
+\ as an HTTP server reads it before it hands the connection over.
+: READ-REQUEST ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   0 begin
+      dup REQUEST-HEAD + {: at:^u8 :}
+      conn at 1 TCP4:TRANSFER-BYTES TCP4:READ-EXACT
+      MATCH TCP4:read-result
+         data OF drop ENDOF
+         closed OF drop s" the upgrade's request ended early" STOP ENDOF
+         failed OF drop s" the upgrade's request could not be read" STOP ENDOF
+      ;MATCH
+      1+ dup 4 >= if REQUEST-HEAD over + 4 - 4 >str S\" \r\n\r\n" STR:= else false then
+   until REQUEST-U ! ;
+: REQUEST$ ( -- str ) REQUEST-HEAD REQUEST-U @ >str ;
+\ A session's task as Zen's route runs one: the request read, then DB:SERVE.
+: SERVE-HTTP ( -- )
+   ACCEPTED {: conn:TCP4:connection :} conn READ-REQUEST
+   conn s" " DIR$ [: false ;] DB:SERVE 0 TASK:RETURN ;
+: WRITE-ALL ( TCP4:connection str -- ) TCP4:WRITE OK? ;
+\ A server of another kind: its answer to the upgrade a 403.
+: SERVE-FORBIDDEN ( -- )
+   ACCEPTED {: conn:TCP4:connection :} conn READ-REQUEST
+   conn S\" HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n" WRITE-ALL
+   conn TCP4:CLOSE OK? 0 TASK:RETURN ;
+\ A server of protocol 2: the upgrade granted, then HELLO for beta refused
+\ as a mismatch, naming protocol 2 on page version 1.
+: SERVE-MISMATCH ( -- )
+   ACCEPTED {: conn:TCP4:connection :} conn READ-REQUEST
+   conn RESPONSE$ WRITE-ALL
+   conn READ-OUT 27 TCP4:TRANSFER-BYTES TCP4:READ-EXACT
+   MATCH TCP4:read-result
+      data OF drop ENDOF
+      closed OF drop s" no HELLO came" STOP ENDOF
+      failed OF drop s" HELLO could not be read" STOP ENDOF
+   ;MATCH
+   READ-OUT c@ HELLO-KIND T=  READ-OUT 13 + LE:U64@ PAGE-VERSION T=
+   REFUSED-KIND >U8 READ-OUT c!  17 READ-OUT 1 + LE:U32!  MISMATCH-REASON >U8 READ-OUT 5 + c!
+   2 READ-OUT 6 + LE:U64!  1 READ-OUT 14 + LE:U64!
+   conn READ-OUT 22 >str WRITE-ALL
+   conn TCP4:CLOSE OK? 0 TASK:RETURN ;
+
+\ ---- the oracle: db-property-test's random operations, through sessions --
+384 constant HALF
+HALF 2 * constant WIDTH
+32 constant TRANSACTIONS
+32 constant STEPS
+create LIVE WIDTH 2 * cells allot
+create TRIAL WIDTH 2 * cells allot
+create FROZEN WIDTH 2 * cells allot
+variable DIGEST       \ every answer the store gave, mixed
+CAST: MODEL-CELL ( ^u8 -- ^n )
+: MIX ( n -- ) DIGEST @ xor $100000001B3 * DIGEST ! ;
+: CHECK ( bool -- ) TTRUE ;
+: SAME-BIT? ( bool bool -- bool ) if else 0= then ;
+: COPY ( ^u8 ^u8 -- ) {: src:^ dest:^ :}
+   WIDTH 2 * 0 do src i cells + MODEL-CELL @ dest i cells + MODEL-CELL ! loop ;
+\ A model of no key.
+: CLEAR-MODEL ( ^u8 -- ) {: model:^ :}
+   WIDTH 2 * 0 do 0 model i cells + MODEL-CELL ! loop ;
+: KEY ( n -- n ) HALF - ;
+: CELL@ ( ^u8 n -- ^n ) HALF + 2 * cells + MODEL-CELL ;
+: SET ( ^u8 n n bool -- ) {: model:^ key:n value:n present:bool :}
+   model key CELL@ {: at:^n :}
+   present if 1 else 0 then at ! value at cell+ ! ;
+: POINT ( ^u8 n -- ) {: model:^ key:n :}
+   model key CELL@ {: at:^n :}
+   key DB:GET {: value:n present:bool :}
+   present at @ 0<> SAME-BIT? CHECK  present bool>n MIX
+   present if value MIX value at cell+ @ = CHECK then ;
+: NEXT-KEY ( ^u8 n n -- n ) {: model:^ lo:n hi:n :}
+   lo begin dup hi < while dup model swap CELL@ @ 0<> if exit then 1+ repeat ;
+: MATCH-ENTRY ( ^u8 n n n n -- ^u8 n n ) {: model:^ next:n hi:n observed:n value:n :}
+   model next hi NEXT-KEY {: expected:n :}
+   observed MIX value MIX
+   expected hi < observed expected = and CHECK
+   model expected CELL@ cell+ @ value = CHECK
+   model expected 1+ hi ;
+: CHECK-RANGE ( ^u8 n n -- ) {: model:^ lo:n hi:n :}
+   model lo hi lo hi ['] MATCH-ENTRY DB:RANGE
+   NEXT-KEY hi >= CHECK ;
+: CHECK-SEEK ( ^u8 n n -- ) {: model:^ lo:n hi:n :}
+   model lo hi NEXT-KEY {: expect:n :}
+   lo hi DB:SEEK {: key:n value:n present:bool :}
+   expect hi < present SAME-BIT? CHECK
+   present if key MIX value MIX key expect = CHECK model expect CELL@ cell+ @ value = CHECK then ;
+: CHECK-ALL ( ^u8 -- ) {: model:^ :}
+   DB:VERIFY  DB:COMMITS MIX
+   model HALF negate HALF $8000000000000000 $7FFFFFFFFFFFFFFF
+   ['] MATCH-ENTRY DB:RANGE NEXT-KEY HALF = CHECK
+   $7FFFFFFFFFFFFFFF DB:GET 0= CHECK drop
+   WIDTH 0 do model i KEY POINT loop
+   model HALF HALF CHECK-SEEK
+   model HALF HALF 1- CHECK-RANGE ;
+: DRAW-KEY ( -- n ) WIDTH PROP:RND% KEY ;
+: DRAW-VALUE ( -- n ) 65537 PROP:RND% 32768 - ;
+: PUT-ONE ( n n -- ) {: key:n value:n :}
+   key value DB:PUT TRIAL key value true SET TRIAL key POINT ;
+: DEL-ONE ( n -- ) {: key:n :}
+   key DB:DELETE dup bool>n MIX TRIAL key CELL@ @ 0<> SAME-BIT? CHECK
+   TRIAL key 0 false SET TRIAL key POINT ;
+: RANGE-ONE ( -- )
+   DRAW-KEY DRAW-KEY {: a:n b:n :}
+   a b min {: lo:n :} a b max 1+ {: hi:n :}
+   TRIAL lo hi CHECK-RANGE TRIAL lo hi CHECK-SEEK ;
+: EDIT ( -- )
+   DRAW-KEY {: key:n :}
+   5 PROP:RND% {: op:n :}
+   op 2 < if key DRAW-VALUE PUT-ONE exit then
+   op 2 = if key DEL-ONE exit then
+   op 3 = if TRIAL key POINT exit then RANGE-ONE ;
+: SNAP-CHECK ( ^DB:session ^u8 -- ) {: st:^DB:session model:^ :}
+   st [: model CHECK-ALL ;] DB:SNAPSHOT ;
+: INITIAL ( ^DB:session -- ) {: st:^DB:session :}
+   st [: WIDTH 0 do i 1 and 0= if i KEY i 31 mod 15 - PUT-ONE then loop ;] DB:UPDATE
+   TRIAL LIVE COPY  st LIVE SNAP-CHECK ;
+\ One transaction of STEPS edits in DB:WRITE, committed or, one time in
+\ three, aborted.
+: TRANSACT ( ^DB:session -- ) {: st:^DB:session :}
+   LIVE TRIAL COPY
+   3 PROP:RND% 0= {: abort:bool :}
+   st [: DB:TX-BEGIN
+      STEPS 0 do EDIT loop TRIAL CHECK-ALL DB:CHANGED? bool>n MIX
+      abort if DB:TX-ABORT else DB:COMMIT then ;] DB:WRITE
+   abort 0= if TRIAL LIVE COPY then
+   st LIVE SNAP-CHECK ;
+: PERMUTE ( -- n n )
+   WIDTH PROP:RND% 4 PROP:RND%
+   dup 0= if drop 1 exit then
+   dup 1 = if drop 5 exit then
+   2 = if 7 else 11 then ;
+: DRAIN ( ^DB:session -- ) {: st:^DB:session :}
+   LIVE TRIAL COPY  PERMUTE {: start:n stride:n :}
+   st [: WIDTH 0 do start i stride * + WIDTH mod KEY DEL-ONE loop ;] DB:UPDATE
+   TRIAL LIVE COPY  st LIVE SNAP-CHECK ;
+: REFILL ( ^DB:session -- ) {: st:^DB:session :}
+   LIVE TRIAL COPY  PERMUTE {: start:n stride:n :}
+   st [: WIDTH 0 do start i stride * + WIDTH mod KEY DRAW-VALUE PUT-ONE loop ;] DB:UPDATE
+   TRIAL LIVE COPY  st LIVE SNAP-CHECK ;
+\ Commits enough to make a collection worth its copy.
+: CHURN ( ^DB:session -- ) {: st:^DB:session :}
+   LIVE TRIAL COPY
+   96 0 do st [: 16 0 do DRAW-KEY DRAW-VALUE PUT-ONE loop ;] DB:UPDATE loop
+   TRIAL LIVE COPY ;
+\ The selected pair's token the root file names: 0 for a root record.
+: ROOT-TOKEN ( str -- n ) {: root:str :}
+   root ROOT-FILE 64 FS:READ-ALL 32 = if ROOT-FILE 8 + LE:U64@ else 0 then ;
+\ A collection has cut over from the pair at token.
+: WAIT-CUTOVER ( str n -- ) {: root:str token:n :}
+   800 0 do
+      root ROOT-TOKEN token <> if unloop exit then
+      10 >MS TASK:SLEEP
+   loop false CHECK ;
+\ A snapshot pinned with one key read, then commits while it is held, and
+\ a collector started on the store's files through gc, after them, which
+\ cuts over: the snapshot's view stays the pinned one, read after the
+\ cutover, its pages fetched then on a served store.
+: GC-FROZEN ( ^DB:database ^DB:database str -- )
+   {: db:^DB:database gc:^DB:database root:str :}
+   root ROOT-TOKEN {: before:n :}
+   FROZEN 0 POINT
+   db [: CHURN ;] DB:WITH-SESSION
+   gc DB:START-GC
+   [: root before WAIT-CUTOVER FROZEN CHECK-ALL ;] [: gc DB:STOP-GC ;] finally ;
+\ The bodies the nine verbs read: three, across pages and FETCH blocks.
+: BODY-BYTE ( n n -- u8 ) 7 * + 255 and >U8 ;
+: BODY-FILL ( n n -- ) {: key:n size:n :}
+   size 0 ?do key i BODY-BYTE BODY-BYTES i + c! loop ;
+: BODY-SIZE ( n -- n ) dup 1001 = if drop 100 exit then 1002 = if 700 else 4000 then ;
+: PUT-BODIES ( ^DB:session -- ) {: st:^DB:session :}
+   st [: 1004 1001 do i i BODY-SIZE BODY-FILL i 3 BODY-BYTES i BODY-SIZE >str DB:PUT-BODY loop ;]
+   DB:UPDATE ;
+: RANGE-BYTES ( n n str -- n n ) {: key:n at:n s:str :}
+   s STR:LEN 0 ?do s STR:DATA i + c@ dup MIX key at i + BODY-BYTE = CHECK loop
+   key at s STR:LEN + ;
+: CHECK-BODY ( n -- ) {: key:n :}
+   key DB:GET CHECK {: pos:n :}
+   key pos DB:BODY-INFO {: kind:n size:n :}
+   kind MIX size MIX  kind 3 = CHECK  size key BODY-SIZE = CHECK
+   key pos READ-OUT 8192 DB:READ-BODY 2drop
+   size 0 ?do READ-OUT i + c@ key i BODY-BYTE = CHECK loop
+   key 50 key pos 50 size 60 - ['] RANGE-BYTES DB:BODY-RANGE 2drop ;
+: CHECK-BODIES ( ^DB:session -- ) {: st:^DB:session :}
+   st [: 1004 1001 do i CHECK-BODY loop ;] DB:SNAPSHOT ;
+\ The whole run on db, whose store holds nothing, gc a local database on
+\ its files: the digest of every answer it gave.
+: PROPERTY ( ^DB:database ^DB:database str -- n )
+   {: db:^DB:database gc:^DB:database root:str :}
+   0 DIGEST !  PROP:DEFAULT-SEED TRANSACTIONS PROP:RUN-RESET
+   LIVE CLEAR-MODEL TRIAL CLEAR-MODEL FROZEN CLEAR-MODEL
+   db [: INITIAL ;] DB:WITH-SESSION
+   TRANSACTIONS 0 do db [: TRANSACT ;] DB:WITH-SESSION loop
+   db [: DRAIN ;] DB:WITH-SESSION  db [: REFILL ;] DB:WITH-SESSION
+   LIVE FROZEN COPY
+   db [: [: db gc root GC-FROZEN ;] DB:SNAPSHOT ;] DB:WITH-SESSION
+   db [: LIVE SNAP-CHECK ;] DB:WITH-SESSION
+   db [: PUT-BODIES ;] DB:WITH-SESSION  db [: CHECK-BODIES ;] DB:WITH-SESSION
+   DIGEST @ ;
+
+\ ---- the cases ----
+: CACHE-ENTRY ( str -- ) {: name:str :}
+   s" /proc/self/fd" name FD-AT FS:JOIN-PATH {: n:n :}
+   0 [: drop FD-AT n >str LINK PATH-CAP SPAN:MAKE FS:READ-LINK ;] catch
+   {: code:n :}
+   code 0<> if drop exit then
+   LINK swap >str s" /cache/" STR:COUNT-SUB 0<> if 1 FOUND +! then ;
+\ This process's descriptors on files of the cache directory.
+: CACHE-FDS ( -- n )
+   0 FOUND ! s" /proc/self/fd" [: CACHE-ENTRY ;] FS-LIST:EACH FOUND @ ;
+: ATTACH-AS ( ^n ^DB:database -- bool ) {: task:^n db:^DB:database :}
+   ['] SERVE-HTTP task TASK:ACTIVATE
+   URL$ s" beta" CACHE-DIR$ TOKEN$ db DB:ATTACH ;
+: CREATE-SERVED-CASE ( -- )
+   s" CREATE-SERVED makes beta, its upgrade bearing the token" T-LABEL
+   ['] SERVE-HTTP FIRST-TASK TASK:ACTIVATE
+   URL$ s" beta" TOKEN$ DB:CREATE-SERVED FIRST-TASK JOINED
+   BETA-ROOT$ FS:EXISTS? TTRUE
+   REQUEST$ s" GET /client-store HTTP/1.1" STR:STARTS-WITH? TTRUE
+   REQUEST$ S\" \r\nAuthorization: Bearer test-token-1\r\n" STR:COUNT-SUB 1 T=
+   REQUEST$ S\" \r\nUpgrade: habu-db\r\n" STR:COUNT-SUB 1 T=
+   s" a second CREATE-SERVED of beta" T-LABEL
+   ['] SERVE-HTTP FIRST-TASK TASK:ACTIVATE
+   [: URL$ s" beta" TOKEN$ DB:CREATE-SERVED ;] DB:E-STORE-NAME TTHROWSQ
+   FIRST-TASK JOINED
+   s" a bad name, rejected before connecting" T-LABEL
+   [: URL$ s" Beta" TOKEN$ DB:CREATE-SERVED ;] DB:E-STORE-NAME TTHROWSQ
+   s" a route off the loopback" T-LABEL
+   [: s" http://10.0.0.1:80/client-store" s" beta" TOKEN$ DB:CREATE-SERVED ;]
+   DB:E-SESSION TTHROWSQ ;
+\ The oracle's run on a local store and on beta through DB:ATTACH: both
+\ agree with the oracle, and the digests of every answer are equal.
+: ORACLE-CASE ( -- )
+   s" the oracle's run on a local store" T-LABEL
+   RAW [: LOCAL-PAGES$ LOCAL-ROOT$ DB:CREATE-STORE DB:CLOSE ;] DB:WITH-HANDLE
+   LOCAL-PAGES$ LOCAL-ROOT$ LOCAL DB:CONFIGURE
+   LOCAL LOCAL LOCAL-ROOT$ PROPERTY {: local:n :}
+   s" the oracle's run on beta, attached" T-LABEL
+   FIRST-TASK SERVED ATTACH-AS TTRUE
+   BETA-PAGES$ BETA-ROOT$ HOLDER DB:CONFIGURE
+   SERVED HOLDER BETA-ROOT$ PROPERTY local T=
+   HB-TARGET-LINUX? if CACHE-FDS 0 > TTRUE then
+   s" START-GC on an attached database" T-LABEL
+   [: SERVED DB:START-GC ;] DB:E-STATE TTHROWSQ ;
+\ A second attach of beta answers false; true once the first detaches.
+: BUSY-ATTACH-CASE ( -- )
+   s" a second ATTACH of beta answers false" T-LABEL
+   SECOND-TASK OTHER ATTACH-AS TFALSE SECOND-TASK JOINED
+   s" true once the first DETACHes" T-LABEL
+   SERVED DB:DETACH FIRST-TASK JOINED
+   HB-TARGET-LINUX? if CACHE-FDS 0 T= then
+   s" a detached database's calls, until attached again" T-LABEL
+   [: SERVED [: [: ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;] DB:E-STATE TTHROWSQ
+   [: SERVED [: [: ;] DB:WRITE ;] DB:WITH-SESSION ;] DB:E-STATE TTHROWSQ
+   [: SERVED DB:START-GC ;] DB:E-STATE TTHROWSQ
+   [: SERVED DB:DETACH ;] DB:E-STATE TTHROWSQ
+   FIRST-TASK OTHER ATTACH-AS TTRUE
+   s" DETACH with a snapshot open" T-LABEL
+   OTHER [: [: [: OTHER DB:DETACH ;] DB:E-STATE TTHROWSQ ;] DB:SNAPSHOT ;]
+   DB:WITH-SESSION ;
+\ The test's own writer on beta's files holds its writer lock until UNLOCK.
+: BETA-HOLDER ( -- )
+   HOLDER [: [: LOCK-HOLD ;] DB:WRITE ;] DB:WITH-SESSION 0 TASK:RETURN ;
+: HOLD-LOCK ( -- )
+   BETA-PAGES$ BETA-ROOT$ HOLDER DB:CONFIGURE
+   0 LOCKED ! 0 UNLOCK ! ['] BETA-HOLDER LOCK-TASK TASK:ACTIVATE
+   begin LOCKED @ 0= while 10 >MS TASK:SLEEP repeat ;
+: FREE-LOCK ( -- ) 1 UNLOCK ! LOCK-TASK JOINED ;
+\ The client's task: one UPDATE putting key with value, which waits in its
+\ TURN while the writer lock is held.
+variable WAIT-KEY
+: TURN-WAITER ( -- )
+   OTHER [: [: WAIT-KEY @ 1 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION 0 TASK:RETURN ;
+\ The server's debug line for beta's TURN, read in the log file at path:
+\ a wait of at most ten seconds for it.
+: TURN-READ ( str -- ) {: path:str :}
+   mono-ns {: t0:n :}
+   begin
+      path s" turn asked, store beta" LOGGED 0= mono-ns t0 - 10000000000 < and
+   while 1 >MS TASK:SLEEP repeat ;
+\ The client's task started on its UPDATE of key, and waited for until the
+\ server has read its TURN: the server's debug line for it, fd 2 captured
+\ into the log file name, shows the frame sent, so a halt that follows
+\ meets the TURN's wait.
+: WAIT-IN-TURN ( n str -- ) {: key:n name:str :}
+   key WAIT-KEY !
+   name LOG$ STDERR:CAPTURE
+   [: LOG:DEBUG LOG:LEVEL!  ['] TURN-WAITER CLIENT-TASK TASK:ACTIVATE
+      name LOG$ TURN-READ ;]
+   [: LOG:INFO LOG:LEVEL!  STDERR:;CAPTURE ;] finally
+   name LOG$ s" turn asked, store beta" LOGGED 1 T= ;
+: OTHER-GET ( n -- n bool ) {: key:n :}
+   OTHER [: [: key DB:GET ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;
+\ A halt of the client's task in its TURN wait sends END; the next TURN is
+\ granted once the lock is free, and only its write is committed.
+: HALT-TURN-CASE ( -- )
+   s" a halt during a TURN wait sends END; the next TURN is granted" T-LABEL
+   HOLD-LOCK 501 s" halt-turn.log" WAIT-IN-TURN
+   CLIENT-TASK TASK:HALT
+   CLIENT-TASK TASK:JOIN MATCH result ok OF drop ENDOF err OF drop ENDOF ;MATCH
+   FREE-LOCK
+   OTHER [: [: 502 2 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION
+   501 OTHER-GET TFALSE drop  502 OTHER-GET TTRUE 2 T= ;
+\ The server's task halted and killed while the client's task waits in its
+\ TURN: the wait and every later call throw E-SESSION, a store fault.
+: KILLED-CASE ( -- )
+   s" a server killed mid-session: the waiting call and later ones" T-LABEL
+   HOLD-LOCK 503 s" killed.log" WAIT-IN-TURN
+   FIRST-TASK TASK:HALT FIRST-TASK TASK:KILL
+   CLIENT-TASK TASK:JOIN MATCH result
+      ok OF drop -1 ENDOF
+      err OF ENDOF
+   ;MATCH {: code:n :}
+   code DB:E-SESSION T=  code DB:FAULT? TTRUE
+   [: 503 OTHER-GET 2drop ;] DB:E-SESSION TTHROWSQ
+   [: OTHER [: [: 504 4 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION ;] DB:E-SESSION TTHROWSQ
+   OTHER DB:DETACH  FREE-LOCK
+   HB-TARGET-LINUX? if CACHE-FDS 0 T= then ;
+: REFUSED-ATTACH-CASES ( -- )
+   s" an upgrade answered 403 is E-SESSION naming its status line" T-LABEL
+   ['] SERVE-FORBIDDEN FIRST-TASK TASK:ACTIVATE
+   [: URL$ s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch {: code:n :}
+   code REASON:TEXT$ s" HTTP/1.1 403 Forbidden" STR:COUNT-SUB 1 T=
+   code DB:E-SESSION T=
+   FIRST-TASK JOINED
+   s" a version mismatch is E-SESSION naming both numbers" T-LABEL
+   ['] SERVE-MISMATCH FIRST-TASK TASK:ACTIVATE
+   [: URL$ s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch {: refused:n :}
+   refused REASON:TEXT$
+   s" protocol 2 on page version 1, this client protocol 1 on page version 1"
+   STR:COUNT-SUB 1 T=
+   refused DB:E-SESSION T=
+   FIRST-TASK JOINED ;
+: ATTACH-CASES ( -- )
+   CLIENT-SETUP CREATE-SERVED-CASE ORACLE-CASE BUSY-ATTACH-CASE
+   HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES ;
+
 : CASES ( -- )
    LISTEN CREATE-CASE
    FIRST-TASK ATTACH WELCOMED
@@ -520,6 +918,7 @@ TYPED-VARIABLE STORE DB:database
    COMMIT-CASE ABORT-CASE WAIT-CASE CHECK-CASES HOLD-DROP-CASE PAGES-THROW-CASE
    HALT-CASE STOP-CASE HOLD-STOP-CASE
    REFUSALS
+   ATTACH-CASES
    LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER OK? ;
 : RUN ( -- )
    T-RESET SETUP

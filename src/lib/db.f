@@ -228,7 +228,12 @@ CAST: >MAP-CELL ( ^n -- ^^map )
 : BOOTSTRAP? ( -- ^n ) 10 SCRATCH ;
 \ The end the handle's map was pinned for; zero while it has none.
 : MAP-END ( -- ^n ) 13 SCRATCH ;
-SCRATCH-OFFSET 14 cells + constant BODY-OFFSET
+\ A served handle's cache, its token's cache record (CACHE, below), zero
+\ for a local handle; and its server pin's request id, zero for none, as
+\ for the writer's handle, whose pin END gives back.
+: CACHED? ( -- bool ) 14 SCRATCH @ 0<> ;
+: PIN-ID ( -- ^n ) 15 SCRATCH ;
+SCRATCH-OFFSET 16 cells + constant BODY-OFFSET
 : BODY-OUT ( -- ^u8 ) ACTIVE BODY-OFFSET + ;
 : BODY-IN ( -- ^u8 ) BODY-OUT PAGE-BYTES + ;
 public
@@ -281,7 +286,234 @@ TASK:FACILITY MAP-GATE
 \ Under MAP-GATE.
 : DROP-PIN ( ^map -- ) {: m:^map :}
    -1 m MAP-PINS +! m MAP-PINS @ 0= if m FREE-MAP then ;
+\ ---- the served store's wire, and its client's session ----
+\ The wire, after the 101 DB:SERVE writes: frames of a kind (u8), the body's
+\ length (u32 LE) and the body; integers are u64 LE, pages their 512 stored
+\ bytes. HELLO comes first; the others once the session serves an attach.
+\   HELLO   protocol, page VERSION, op (u8), name (u8 length, bytes):
+\           WELCOME (empty), or REFUSED: reason (u8), PROTOCOL, VERSION
+\   PIN     id: PINNED, id, token, root record (ROOT-BYTES)
+\   UNPIN   id of the PIN; no answer
+\   FETCH   id, token, first page, count: FETCHED, id, then the pages
+\   TURN    id: GRANTED, id, token, root record, once the session's writer
+\           task holds the store's writer turn; the token is pinned for id
+\           until END
+\   PAGES   first page, then whole pages: no answer
+\   COMMIT  id, root record: COMMITTED, id, generation
+\   END     (empty): no answer
+\ PROTOCOL changes with any change to the frames, the root record or the
+\ page layout; a HELLO with any other number, or another VERSION, is refused.
+private
+1 constant PROTOCOL
+1 constant HELLO-KIND
+2 constant WELCOME-KIND
+3 constant REFUSED-KIND
+4 constant PIN-KIND
+5 constant PINNED-KIND
+6 constant UNPIN-KIND
+7 constant FETCH-KIND
+8 constant FETCHED-KIND
+9 constant TURN-KIND
+10 constant GRANTED-KIND
+11 constant PAGES-KIND
+12 constant COMMIT-KIND
+13 constant COMMITTED-KIND
+14 constant END-KIND
+1 constant ATTACH-OP
+2 constant CREATE-OP
+1 constant MISMATCH-REASON
+2 constant MISSING-REASON
+3 constant EXISTS-REASON
+4 constant BUSY-REASON
+5 constant NAME-REASON
+5 constant HEAD-BYTES      \ a frame's kind and body length
+18 constant HELLO-FIXED    \ HELLO's body before the name's bytes
+\ The most pages one FETCHED holds, its body's length being a u32.
+$FFFFFFFF 8 - PAGE-BYTES / constant FETCH-MOST
+\ A client's FETCH asks for the aligned block of FETCH-PAGES pages around an
+\ absent page, 4 KiB, which one loopback round trip carries; its SYNC-PAGES
+\ sends PAGES of as many.
+8 constant FETCH-PAGES
+\ The longest answer body a client takes, FETCHED's id and block (8 plus
+\ FETCH-PAGES x PAGE-BYTES), and the longest frame it sends, PAGES' head,
+\ first page id and block (HEAD-BYTES plus as many).
+4104 constant ANSWER-CAP
+4109 constant SEND-CAP
+: HEAD! ( u8 n ^u8 -- ) {: kind:u8 len:n p:^u8 :} kind p c! len p 1 + LE:U32! ;
+
+\ The client's session machine, one per attached database, in its served
+\ record's state (spec/DbServe.tla's client lane):
+\   connecting --WELCOME read; the reader task started--> live
+\   connecting --REFUSED or a failed handshake: ATTACH's false or throw;
+\     the record freed--> closed
+\   live --the reader task meets the end of stream, a failed read or an
+\     answer that breaks the protocol; or a send fails: the socket shut
+\     down, every waiter woken--> lost (Eof)
+\   live, lost --DB:DETACH, no handle open, no request waiting, the writer
+\     idle: the socket shut down, the reader joined, the socket and every
+\     cache closed--> closed
+\ In lost every waiting request and every later one throws E-SESSION,
+\ stating why the session was lost.
+0 constant C-CONNECTING
+1 constant C-LIVE
+2 constant C-LOST
+3 constant C-CLOSED
+\ A request's machine: sent --its answer handed over by id--> answered;
+\ sent --the session lost--> lost. Its record is registered before its
+\ frame is sent, so only an abandoned TURN's answer finds no waiter.
+0 constant Q-WAITING
+1 constant Q-ANSWERED
+\ The served writer's machine, under the local turn (SERVED-WRITER).
+0 constant CW-IDLE
+1 constant CW-ASKING
+2 constant CW-HOLDING
+
+\ A token's cache: one unnamed file in the cache directory holding page id
+\ at (id-1) x PAGE-BYTES, as the pages file does; a page is present once a
+\ FETCHED wrote it or this client's own commit of it is COMMITTED, one bit
+\ per page under the cache's gate. Its owner is its served record.
+STRUCTURE cache DERIVE addr
+   FIELD next ^cache
+   FIELD owner n              \ the served record, PTR>N
+   FIELD token n
+   FIELD fd n
+   FIELD refs n               \ handles open on it
+   FIELD bits ^VEC:vector<u8> \ presence, page id's at bit id-1
+   BUFFER gate TASK:FACILITY-BYTES
+;STRUCTURE
+CAST: >CACHE-CELL ( ^n -- ^^cache )
+: CACHE ( -- ^^cache ) 14 SCRATCH >CACHE-CELL ;
+\ A request waiting for its answer: of kind, its body want bytes long,
+\ written into answer by the reader task under the session's gate.
+STRUCTURE pending DERIVE addr
+   FIELD next ^pending
+   FIELD id n
+   FIELD task ^n              \ TASK:SELF, which the reader task wakes
+   FIELD kind n
+   FIELD want n
+   FIELD state n              \ Q-WAITING or Q-ANSWERED
+   BUFFER answer ANSWER-CAP
+;STRUCTURE
+\ An attached database's session (DATABASE-SERVED). The gate guards state,
+\ why, errno, next-id, first, handles, caches and latest; the send gate
+\ every frame sent, built in out; in is the reader task's.
+STRUCTURE remote DERIVE addr
+   FIELD conn TCP4:connection
+   FIELD dialed n             \ 1 once the connection is made
+   FIELD state n              \ C-CONNECTING, C-LIVE, C-LOST or C-CLOSED
+   FIELD why str              \ why it was lost, and the errno, 0 for none
+   FIELD errno n
+   FIELD reader ^n            \ the reader task, NULL-PTR before it starts
+   FIELD next-id n
+   FIELD first ^pending       \ the requests waiting
+   FIELD handles n            \ handles open, and opening
+   FIELD caches ^cache
+   FIELD latest n             \ the newest token PINNED or GRANTED gave
+   FIELD dir n                \ the cache directory's descriptor plus one
+   FIELD wstate n             \ CW-IDLE, CW-ASKING or CW-HOLDING
+   FIELD root-len n
+   FIELD pages-len n
+   BUFFER gate TASK:FACILITY-BYTES
+   BUFFER send-gate TASK:FACILITY-BYTES
+   FIELD out ^u8              \ SEND-CAP bytes
+   FIELD in ^u8               \ ANSWER-CAP bytes
+   FIELD names ^u8            \ <cache dir>/root, then /pages, PATH-CAP
+                              \ each: names nothing makes
+   BUFFER granted 64          \ GRANTED's body: id, token, root record
+   BUFFER name 64             \ a cache file's name where there is no O_TMPFILE
+;STRUCTURE
+CAST: >REMOTE ( n -- ^remote )
+: OWNER ( ^cache -- ^remote ) CACHE-OWNER @ >REMOTE ;
+: OUT-BUF ( ^remote -- ^u8 ) REMOTE-OUT @ ;
+: IN-BUF ( ^remote -- ^u8 ) REMOTE-IN @ ;
+: ROOT-AT$ ( ^remote -- ^u8 ) REMOTE-NAMES @ ;
+: PAGES-AT$ ( ^remote -- ^u8 ) REMOTE-NAMES @ PATH-CAP + ;
+: GRANTED-BUF ( ^remote -- ^u8 ) REMOTE-GRANTED span> drop ;
+: ANSWER-BUF ( ^pending -- ^u8 ) PENDING-ANSWER span> drop ;
+
+\ Runs body holding the TASK:FACILITY at f, halts deferred, so none leaves
+\ it held.
+: GATE-HELD ( R ^n [ R -- S ] -- S ) {: f:^n body :}
+   TASK:DEFER-ENTER f TASK:GET
+   body [: f TASK:RELEASE TASK:DEFER-LEAVE ;] finally ;
+: GUARDED ( R ^remote [ R -- S ] -- S ) {: r:^remote body :}
+   r REMOTE-GATE span> drop CELL-VIEW body GATE-HELD ;
+\ Runs body holding the send gate, which every task sending on the
+\ connection takes: frames stay whole and in order, and none is cut by a
+\ halt. It is never taken under the gate.
+: OUTGOING ( R ^remote [ R -- S ] -- S ) {: r:^remote body :}
+   r REMOTE-SEND-GATE span> drop CELL-VIEW body GATE-HELD ;
+: C-GATED ( R ^cache [ R -- S ] -- S ) {: c:^cache body :}
+   c CACHE-GATE span> drop CELL-VIEW body GATE-HELD ;
+
+\ Under the gate: a live session lost (spec Eof), errno e and why kept,
+\ every waiting request's task woken to throw E-SESSION.
+: MARK-LOST ( n str ^remote -- ) {: e:n why:str r:^remote :}
+   r REMOTE-STATE atomic@ C-LIVE <> if exit then
+   why r REMOTE-WHY !  e r REMOTE-ERRNO !  C-LOST r REMOTE-STATE atomic!
+   r REMOTE-FIRST @ begin dup NULL-PTR <> while
+      dup PENDING-TASK @ TASK:WAKE PENDING-NEXT @
+   repeat drop ;
+\ The session lost, then its socket shut down, so the server ends it too.
+: LOSE ( n str ^remote -- ) {: e:n why:str r:^remote :}
+   r [: e why r MARK-LOST ;] GUARDED
+   r REMOTE-CONN @ TCP4:BOTH TCP4:SHUTDOWN drop ;
+\ Throws E-SESSION stating why the session was lost.
+: ENDED ( ^remote -- ) {: r:^remote :}
+   r REMOTE-ERRNO @ r REMOTE-WHY @ E-SESSION STATED-STOP ;
+
+\ Under the send gate: the out buffer's first n bytes written; a session no
+\ longer live sends nothing (the spec's Send on a lost connection), and a
+\ failed write loses it.
+: PUT-OUT ( n ^remote -- ) {: len:n r:^remote :}
+   r REMOTE-STATE atomic@ C-LIVE <> if exit then
+   r REMOTE-CONN @ r OUT-BUF len >str TCP4:WRITE MATCH TCP4:status
+      ok OF ENDOF
+      failed OF TCP4:ERRNO>N s" the served store's connection failed a write" r LOSE ENDOF
+   ;MATCH ;
+\ PIN, UNPIN or TURN for request id sent.
+: SEND-ID ( u8 n ^remote -- ) {: kind:u8 id:n r:^remote :}
+   r [: kind 8 r OUT-BUF HEAD!  id r OUT-BUF HEAD-BYTES + LE:U64!
+      HEAD-BYTES 8 + r PUT-OUT ;] OUTGOING ;
+: SEND-END ( ^remote -- ) {: r:^remote :}
+   r [: END-KIND 0 r OUT-BUF HEAD! HEAD-BYTES r PUT-OUT ;] OUTGOING ;
+
+\ Under the gate: the cache of token, NULL-PTR for none.
+: FIND-CACHE ( n ^remote -- ^cache ) {: token:n r:^remote :}
+   r REMOTE-CACHES @ begin dup NULL-PTR <> while
+      dup CACHE-TOKEN @ token = if exit then CACHE-NEXT @
+   repeat ;
+\ Under the gate: the cache unlinked, its file closed and its record freed.
+: FREE-CACHE ( ^cache ^remote -- ) {: c:^cache r:^remote :}
+   r REMOTE-CACHES @ c = if c CACHE-NEXT @ r REMOTE-CACHES ! else
+      r REMOTE-CACHES @ begin dup CACHE-NEXT @ c <> while CACHE-NEXT @ repeat
+      c CACHE-NEXT @ swap CACHE-NEXT !
+   then
+   c CACHE-FD @ OS-FILE:CLOSE  c CACHE-BITS @ VEC:DELETE
+   HEAP:ALLOCATOR c ALLOC:DELETE ;
+\ Under the gate: a cache no handle holds closed, unless its token is the
+\ latest (cache rule 7).
+: RETIRE-CACHE ( ^cache ^remote -- ) {: c:^cache r:^remote :}
+   c CACHE-REFS @ 0= c CACHE-TOKEN @ r REMOTE-LATEST @ <> and if
+      c r FREE-CACHE
+   then ;
+\ Under the gate: one handle's hold on the cache given back.
+: DROP-CACHE ( ^cache ^remote -- ) {: c:^cache r:^remote :}
+   -1 c CACHE-REFS +!  c r RETIRE-CACHE ;
+\ UNPIN's served branch (spec RUnpin): the handle's pin given back by
+\ UNPIN, which a lost session drops, the writer's sending none; its cache
+\ given back; the handle no longer counted. Throws nothing, as it runs
+\ from DROP-DATA.
+: RELEASE-SERVED ( -- )
+   CACHE @ {: c:^cache :}  PIN-ID @ {: id:n :}
+   0 14 SCRATCH !  0 PIN-ID !
+   c OWNER {: r:^remote :}
+   id 0<> if UNPIN-KIND id r SEND-ID then
+   r [: c r DROP-CACHE  -1 r REMOTE-HANDLES +! ;] GUARDED ;
+
+\ Gives back the handle's map pin, and a served handle's pin and cache.
 : UNPIN ( -- )
+   CACHED? if RELEASE-SERVED then
    MAP? 0= if exit then
    MAP @ {: m:^map :}
    0 MAP-END ! 0 6 SCRATCH !
@@ -515,10 +747,120 @@ HB-TARGET-LINUX? 0= [if]
    1 WORK-END +! WORK-END @ ;
 \ END LEAN GENERATED STAGE
 
+\ ---- the client's requests and its fetch ----
+\ A pending request of the calling task, answered by kind with a body of
+\ want bytes, made for body and freed after it.
+: WITH-PENDING ( R n n [ R ^pending -- S ] -- S ) {: kind:n want:n body :}
+   HEAP:ALLOCATOR [type] pending ALLOC:NEW {: p:^pending :}
+   kind p PENDING-KIND !  want p PENDING-WANT !  TASK:SELF p PENDING-TASK !
+   Q-WAITING p PENDING-STATE !
+   [: p body execute ;] [: HEAP:ALLOCATOR p ALLOC:DELETE ;] finally ;
+\ Under the gate: p linked with the session's next id while it is live;
+\ false when it is not.
+: LINK-PENDING ( ^pending ^remote -- bool ) {: p:^pending r:^remote :}
+   r REMOTE-STATE atomic@ C-LIVE <> if false exit then
+   1 r REMOTE-NEXT-ID +!  r REMOTE-NEXT-ID @ p PENDING-ID !
+   r REMOTE-FIRST @ p PENDING-NEXT !  p r REMOTE-FIRST !  true ;
+\ Under the gate: p unlinked, where it is linked.
+: UNLINK-PENDING ( ^pending ^remote -- ) {: p:^pending r:^remote :}
+   r REMOTE-FIRST @ p = if p PENDING-NEXT @ r REMOTE-FIRST ! exit then
+   r REMOTE-FIRST @ begin dup NULL-PTR <> while
+      dup PENDING-NEXT @ p = if p PENDING-NEXT @ swap PENDING-NEXT ! exit then
+      PENDING-NEXT @
+   repeat drop ;
+\ Whether p still waits: unanswered, its session live.
+: WAITING? ( ^pending ^remote -- bool ) {: p:^pending r:^remote :}
+   p PENDING-STATE atomic@ Q-WAITING = r REMOTE-STATE atomic@ C-LIVE = and ;
+\ One request, which the spec makes one step of its asker (Ask, RPin,
+\ RFetch, Commit): p registered, then its frame, which frame builds in the
+\ out buffer from p's id, answering its length, sent, then the wait for its
+\ answer; a wait that halts serves a halt at its head (the TURN's), one
+\ that does not serves none (PIN's, FETCH's, COMMIT's). E-SESSION, stated,
+\ when the session is lost first.
+: EXCHANGE ( ^pending ^remote [ n -- n ] bool -- )
+   {: p:^pending r:^remote frame halts:bool :}
+   r [: p r LINK-PENDING ;] GUARDED 0= if r ENDED then
+   [: r [: p PENDING-ID @ frame execute r PUT-OUT ;] OUTGOING
+      begin halts if 0 TASK:HALT-UNWIND then p r WAITING? while TASK:WAIT repeat ;]
+   [: r [: p r UNLINK-PENDING ;] GUARDED ;] finally
+   p PENDING-STATE atomic@ Q-ANSWERED <> if r ENDED then ;
+\ A request whose wait serves no halt, halts deferred throughout: a halt
+\ cuts neither its frame nor the reader task's write of its answer.
+: ASKED ( ^pending ^remote [ n -- n ] -- ) {: p:^pending r:^remote frame :}
+   TASK:DEFER-ENTER
+   [: p r frame false EXCHANGE ;] [: TASK:DEFER-LEAVE ;] finally ;
+
+\ Under the cache's gate: whether page id is present.
+: BIT? ( n ^cache -- bool ) {: id:n c:^cache :}
+   c CACHE-BITS @ {: v:^VEC:vector<u8> :}
+   id 1- 8 / {: at:n :}
+   at v VEC:COUNT >= if false exit then
+   v at VEC:AT c@ 1 id 1- 7 and lshift and 0<> ;
+: PRESENT? ( n ^cache -- bool ) {: id:n c:^cache :} c [: id c BIT? ;] C-GATED ;
+\ Under the cache's gate: count pages from first marked present, the bits
+\ grown, zeroed, to hold them.
+: BITS! ( n n ^cache -- ) {: first:n count:n c:^cache :}
+   c CACHE-BITS @ {: v:^VEC:vector<u8> :}
+   first count + 2 - 8 / 1+ {: need:n :}
+   v VEC:COUNT {: had:n :}
+   need had > if
+      v need VEC:RESIZE-N  need had ?do 0 v i VEC:AT c! loop
+   then
+   count 0 ?do
+      first i + 1- {: b:n :}
+      v b 8 / VEC:AT {: at:^u8 :}
+      at c@ 1 b 7 and lshift or >U8 at c!
+   loop ;
+: MARK-PRESENT ( n n ^cache -- ) {: first:n count:n c:^cache :}
+   c [: first count c BITS! ;] C-GATED ;
+
+\ The bytes written at offset off of descriptor f with pwrite, a short
+\ write continued; a failure is E-STORE-FILE, as a page write's is.
+: PWRITE-EXACT ( fd n str -- ) {: f:fd off:n bytes:str :}
+   0 begin dup bytes STR:LEN < while
+      {: done:n :}
+      f FD>N bytes STR:DATA done + bytes STR:LEN done - >str off done +
+      OS-FILE:PWRITE {: put:n :}
+      put 0 < if
+         OS-FILE:ERRNO OS-FILE:EINTR <> if OS-FILE:ERRNO s" a store file write failed" STORE-FAULT then done
+      else
+         put 0= if 0 s" a store file write wrote nothing" STORE-FAULT then
+         done put +
+      then
+   repeat drop ;
+\ FETCH for count pages from first answered into p (spec RFetch, then Recv
+\ or Eof), written into the cache with pwrite, then marked present.
+: FETCH-INTO ( ^pending n n ^cache ^remote -- )
+   {: p:^pending first:n count:n c:^cache r:^remote :}
+   p r [: r OUT-BUF HEAD-BYTES + LE:U64!
+      c CACHE-TOKEN @ r OUT-BUF HEAD-BYTES 8 + + LE:U64!
+      first r OUT-BUF HEAD-BYTES 16 + + LE:U64!
+      count r OUT-BUF HEAD-BYTES 24 + + LE:U64!
+      FETCH-KIND 32 r OUT-BUF HEAD!  HEAD-BYTES 32 + ;] ASKED
+   c CACHE-FD @ >FD first OFFSET p ANSWER-BUF 8 + count PAGE-BYTES * >str
+   PWRITE-EXACT
+   first count c MARK-PRESENT ;
+\ FETCHED's served branch, in the active handle: committed page id, absent
+\ from its token's cache, fetched with the aligned block of FETCH-PAGES
+\ pages around it, clipped to COMMITTED-END (cache rules 2-5).
+: FETCH-BLOCK ( n -- ) {: id:n :}
+   CACHE @ {: c:^cache :}
+   id c PRESENT? if exit then
+   id 1- FETCH-PAGES / FETCH-PAGES * 1+ {: first:n :}
+   COMMITTED-END @ first - 1+ FETCH-PAGES min {: count:n :}
+   c OWNER {: r:^remote :}
+   FETCHED-KIND count PAGE-BYTES * 8 +
+   [: first count c r FETCH-INTO ;] WITH-PENDING ;
+
 \ The host's boundary before a committed page's read: page id is readable
 \ at its offset in DATA once it returns. A local handle's DATA is the
-\ store's own file, so it returns at once.
-: FETCHED ( n -- ) drop ;
+\ store's own file, so it returns at once; so does a served handle for a
+\ page above COMMITTED-END, which its writer wrote into the cache (cache
+\ rule 4), and else fetches it (FETCH-BLOCK).
+: FETCHED ( n -- ) {: id:n :}
+   CACHED? 0= if exit then
+   id COMMITTED-END @ > if exit then
+   id FETCH-BLOCK ;
 
 \ BEGIN LEAN GENERATED SEALED
 : SEALED ( n ^u8 -- ) {: id:n p:^ :}
@@ -679,7 +1021,30 @@ HB-TARGET-LINUX? 0= [if]
    code 0<> if code FILE-THROW then ;
 \ END LEAN GENERATED DURABLE
 
+\ Under the send gate: PAGES of k pages from first, read back from the
+\ cache f, sent.
+: PAGES-FRAME ( fd n n ^remote -- ) {: f:fd first:n k:n r:^remote :}
+   PAGES-KIND k PAGE-BYTES * 8 + r OUT-BUF HEAD!
+   first r OUT-BUF HEAD-BYTES + LE:U64!
+   f first OFFSET r OUT-BUF HEAD-BYTES 8 + + k PAGE-BYTES * PREAD-EXACT
+   HEAD-BYTES 8 + k PAGE-BYTES * + r PUT-OUT ;
+\ The served SYNC-PAGES (spec Commit's PAGES): the pages after
+\ COMMITTED-END up to WORK-END, which SYNC-APPEND wrote into the cache f,
+\ sent FETCH-PAGES at a time, awaiting no answer. A lost session sends
+\ nothing, and the COMMIT that follows throws E-SESSION.
+: SEND-PAGES ( fd -- ) {: f:fd :}
+   CACHE @ OWNER {: r:^remote :}
+   COMMITTED-END @ 1+
+   begin dup WORK-END @ <= while
+      {: first:n :}
+      WORK-END @ first - 1+ FETCH-PAGES min {: k:n :}
+      r [: f first k r PAGES-FRAME ;] OUTGOING
+      first k +
+   repeat drop ;
+\ The pages step's sync: a served handle's sends its pages (SEND-PAGES), so
+\ pages-synced means the server holds every page.
 : SYNC-PAGES ( fd -- ) {: f:fd :}
+   CACHED? if f SEND-PAGES exit then
    [: f FD:SYNC ;] s" pages sync failed" DURABLE ;
 
 \ Strict shadow root creation under DURABLE; a taken name is E-PATH.
@@ -1493,10 +1858,32 @@ ENUM root-next installed ;ENUM
    construct commit-next synced ;
 \ END LEAN GENERATED SYNC-APPEND
 
+\ COMMIT of the record for gen and root answered into p (spec Commit's
+\ COMMIT, then Recv or Eof), serving no halt: COMMITTED's generation
+\ checked, then the pages this commit sent marked present in the cache.
+: COMMITTED-INTO ( ^pending n n ^cache ^remote -- )
+   {: p:^pending gen:n root:n c:^cache r:^remote :}
+   gen root ROOT-RECORD$ {: rec:str :}
+   p r [: r OUT-BUF HEAD-BYTES + LE:U64!
+      rec STR:DATA r OUT-BUF HEAD-BYTES 8 + + ROOT-BYTES BYTE-COPY
+      COMMIT-KIND 8 ROOT-BYTES + r OUT-BUF HEAD!  HEAD-BYTES 8 + ROOT-BYTES + ;]
+   ASKED
+   p ANSWER-BUF 8 + LE:U64@ gen <> if
+      0 s" the server broke the protocol: COMMITTED names another generation than its COMMIT" r LOSE
+      r ENDED
+   then
+   COMMITTED-END @ 1+ root over - 1+ c MARK-PRESENT ;
+\ The served PUBLISH-ROOT, in the active handle.
+: COMMIT-SERVED ( n n -- ) {: gen:n root:n :}
+   CACHE @ {: c:^cache :}
+   COMMITTED-KIND 16 [: gen root c c OWNER COMMITTED-INTO ;] WITH-PENDING ;
 \ The host's publication of the root record for generation and root: a
 \ local store replaces ROOT$ by a synced atomic write, and a failure that
-\ may have written stops the process (DURABLE).
+\ may have written stops the process (DURABLE); a served one sends COMMIT
+\ and awaits COMMITTED, so complete means the server has synced the pages
+\ and published the root.
 : PUBLISH-ROOT ( n n -- ) {: generation:n root:n :}
+   CACHED? if generation root COMMIT-SERVED exit then
    [: ROOT$ generation root ROOT-RECORD$ FS:ATOMIC-WRITE-PRIVATE-SYNCED ;]
    s" root publication failed" DURABLE ;
 
@@ -1775,6 +2162,7 @@ STRUCTURE database OPAQUE DERIVE addr
    FIELD turn n
    FIELD first ^waiter
    FIELD last ^waiter
+   FIELD served ^remote  \ the session DB:ATTACH opened; NULL-PTR: local
 ;STRUCTURE
 STRUCTURE session OPAQUE DERIVE addr
    FIELD db ^database
@@ -1796,7 +2184,8 @@ private
 public
 \ Before any session of db opens: drops the database's map (DROP-MAP).
 \ Also frees the writer turn: no holder, no waiter, so it never runs while a
-\ WITH-TURN on the database does.
+\ WITH-TURN on the database does. The database is local: DB:ATTACH
+\ configures a served one.
 : CONFIGURE ( str str ^database -- ) {: pages:str root:str db:^ :}
    root db DATABASE-ROOT ! pages db DATABASE-PAGES !
    NULL-PTR db DATABASE-GC-TASK ! RECHECK-PAGES db DATABASE-GC-NEXT ! 0 db DATABASE-GC-STOP !
@@ -1804,9 +2193,17 @@ public
    0 db DATABASE-GC-DUE !
    db GATE TASK:FACILITY-INIT  0 db DATABASE-TURN !
    NULL-PTR db DATABASE-FIRST !  NULL-PTR db DATABASE-LAST !
+   NULL-PTR db DATABASE-SERVED !
    db DROP-MAP ;
 
 private
+\ E-STATE for a database with no store: never configured or attached, or
+\ detached since (its paths empty).
+: STORED ( ^database -- ) DATABASE-PAGES @ STR:LEN 0= if E-STATE throw then ;
+\ E-STATE unless the database is a configured local one: a served one's
+\ collector is DB:SERVE's.
+: LOCAL-STORE ( ^database -- )
+   dup STORED DATABASE-SERVED @ NULL-PTR <> if E-STATE throw then ;
 \ BEGIN LEAN GENERATED SESSION-STORAGE-CALL
 : SESSION-STORAGE-CALL ( R ^session ^database [ R ^session -- S ] -- S )
    {: st:^ db:^ body :}
@@ -2056,9 +2453,40 @@ private
    [: lock FD>N OS-FILE:CLOSE ;] finally ;
 \ END LEAN GENERATED WITH-STABLE-WRITER
 
+\ ---- the served writer and snapshot ----
+\ The served WITH-STABLE-WRITER's TURN answered into p, its wait serving a
+\ halt: GRANTED's token and root record kept.
+: GRANTED-INTO ( ^pending ^remote -- ) {: p:^pending r:^remote :}
+   p r [: r OUT-BUF HEAD-BYTES + LE:U64!  TURN-KIND 8 r OUT-BUF HEAD!
+      HEAD-BYTES 8 + ;] true EXCHANGE
+   p ANSWER-BUF r GRANTED-BUF 16 ROOT-BYTES + BYTE-COPY ;
+\ The served writer's machine, in its served record's wstate, under the
+\ local WITH-TURN, which is the spec's lturn (spec/DbTurn.tla its FIFO):
+\   idle --TURN sent--> asking (Ask)
+\   asking --GRANTED, its token and record kept--> holding (Recv)
+\   asking --a halt, served in the wait: END sent--> idle (Halt)
+\   asking --the session lost: E-SESSION, END dropped--> idle (Eof)
+\   holding --the body's end, throw or halt: END sent, which a lost
+\     session drops--> idle (Release)
+\ The body opens the writer's handle (OPEN-WRITE), and may commit: PAGES,
+\ then COMMIT and its wait, serving no halt (Commit).
+: SERVED-WRITER ( R ^session [ R -- S ] -- S ) {: st:^session body :}
+   st SESSION-DB @ DATABASE-SERVED @ {: r:^remote :}
+   CW-ASKING r REMOTE-WSTATE atomic!
+   [: GRANTED-KIND 16 ROOT-BYTES + [: r GRANTED-INTO ;] WITH-PENDING
+      CW-HOLDING r REMOTE-WSTATE atomic!  body execute ;]
+   [: r SEND-END  CW-IDLE r REMOTE-WSTATE atomic! ;] finally ;
+\ The local turn, then the stable lock file; a served database's server
+\ turn in place of the lock (SERVED-WRITER), so two tasks of one client
+\ never ask for the turn on its one session.
 : WITH-STABLE-WRITER ( R ^session [ R -- S ] -- S )
    {: st:^ body :}
-   st SESSION-DB @ [: st body LOCKED-WRITER ;] WITH-TURN ;
+   st SESSION-DB @ {: db:^database :}
+   db DATABASE-SERVED @ NULL-PTR <> if
+      db [: st body SERVED-WRITER ;] WITH-TURN
+   else
+      db STORED  db [: st body LOCKED-WRITER ;] WITH-TURN
+   then ;
 
 : GC-SIGNAL ( ^database -- )
    {: db:^ :}
@@ -2101,10 +2529,115 @@ TASK:FACILITY WAKE-LOCK
    [: WAKE-LEAVE ;] finally ;
 
 private
+\ Under the gate: the cache of token, an unnamed file in the cache
+\ directory made for it where there is none (cache rule 1).
+HB-TARGET-LINUX? [if]
+: CACHE-FILE ( n ^remote -- fd ) {: token:n r:^remote :}
+   r REMOTE-DIR @ 1- >FD ['] FS:TEMP-AT FILE-CALL ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+\ No O_TMPFILE: a dot file named for the tree's id (MANIFEST holds the
+\ handle's record) and the token, made and unlinked at once, as SPILL-AT
+\ makes the spill.
+: CACHE-FILE ( n ^remote -- fd ) {: token:n r:^remote :}
+   r REMOTE-NAME span> drop {: at:^u8 :}
+   s" .native-cache-" {: stem:str :}
+   stem STR:DATA at stem STR:LEN BYTE-COPY
+   32 0 do
+      i 16 < if MANIFEST 16 + LE:U64@ 60 i 4 * - else token 124 i 4 * - then
+      rshift 15 and s" 0123456789abcdef" STR:DATA + c@ at stem STR:LEN + i + c!
+   loop
+   0 at stem STR:LEN + 32 + c!
+   r REMOTE-DIR @ 1- {: dir:n :}
+   dir at 0 OS-FILE:UNLINK-AT drop
+   dir at OS-FILE:CREATE-NEW-FLAGS 1 invert and 2 or 384 OS-FILE:OPEN-AT {: f:n :}
+   f 0 < if OS-FILE:ERRNO s" a served store's cache file could not be made" STORE-FAULT then
+   dir at 0 OS-FILE:UNLINK-AT 0<> if
+      OS-FILE:ERRNO f OS-FILE:CLOSE s" a served store's cache file could not be unnamed" STORE-FAULT
+   then
+   f >FD ;
+[then]
+: NEW-CACHE ( n ^remote -- ^cache ) {: token:n r:^remote :}
+   token r CACHE-FILE {: f:fd :}
+   HEAP:ALLOCATOR [type] cache ALLOC:NEW {: c:^cache :}
+   r PTR>N c CACHE-OWNER !  token c CACHE-TOKEN !  f FD>N c CACHE-FD !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW c CACHE-BITS !
+   c CACHE-GATE span> drop CELL-VIEW TASK:FACILITY-INIT
+   r REMOTE-CACHES @ c CACHE-NEXT !  c r REMOTE-CACHES !  c ;
+\ Under the gate: latest raised to token, the newest token PINNED or
+\ GRANTED gave; the cache it leaves closes once no handle holds it.
+: LATEST! ( n ^remote -- ) {: token:n r:^remote :}
+   token r REMOTE-LATEST @ <= if exit then
+   r REMOTE-LATEST @ r FIND-CACHE {: old:^cache :}
+   token r REMOTE-LATEST !
+   old NULL-PTR <> if old r RETIRE-CACHE then ;
+\ A handle's hold on the cache of token, made where there is none.
+: TAKE-CACHE ( n ^remote -- ^cache ) {: token:n r:^remote :}
+   r [: token r FIND-CACHE dup NULL-PTR = if drop token r NEW-CACHE then
+      1 over CACHE-REFS +!  token r LATEST! ;] GUARDED ;
+\ One more handle of the session counted, from before its open's first
+\ request, while the session is live; E-SESSION when it is not.
+: HANDLE+ ( ^remote -- ) {: r:^remote :}
+   r [: r REMOTE-STATE atomic@ C-LIVE = dup if 1 r REMOTE-HANDLES +! then ;]
+   GUARDED 0= if r ENDED then ;
+: HANDLE- ( ^remote -- ) {: r:^remote :} r [: -1 r REMOTE-HANDLES +! ;] GUARDED ;
+\ The handle's ROOT-NAME <cache dir>/root, a name nothing makes, so the
+\ unchanged OPEN-SPILL spills into the cache directory.
+: SERVED-ROOT-NAME ( ^remote -- ) {: r:^remote :}
+   r ROOT-AT$ ROOT-NAME r REMOTE-ROOT-LEN @ BYTE-COPY
+   r REMOTE-ROOT-LEN @ ROOT-LENGTH ! ;
+\ In the active handle, counted (HANDLE+), its root record in MANIFEST: the
+\ handle opened on token's cache, pin id kept, a snapshot's reader; DATA a
+\ duplicate of the cache's descriptor; then ADMIT-ROOT, whose read of the
+\ root page fetches it, COMMITTED-END the record's root for that fetch. A failure gives back what was taken: the pin and
+\ the count before the cache is held, then UNPIN, or DROP-DATA once open.
+: ADMIT-SERVED ( n n bool ^remote -- ) {: token:n id:n reader:bool r:^remote :}
+   [: token r TAKE-CACHE ;] catch {: code:n :}
+   code 0<> if id 0<> if UNPIN-KIND id r SEND-ID then r HANDLE- code throw then
+   CACHE !  id PIN-ID !
+   MANIFEST 32 + LE:U64@ COMMITTED-END !
+   [: CACHE @ CACHE-FD @ >FD ['] FD:DUPLICATE FILE-CALL ADOPT
+      reader if 1 READER? ! then
+      r SERVED-ROOT-NAME ADMIT-ROOT ;] catch {: failed:n :}
+   failed 0<> if LIVE? @ 0<> if DROP-DATA else UNPIN then failed throw then ;
+\ OPEN-SNAPSHOT's PIN answered into p (spec RPin, then Recv or Eof),
+\ serving no halt: its root record copied into MANIFEST; answers the pin's
+\ id and token.
+: PINNED-INTO ( ^pending ^remote -- n n ) {: p:^pending r:^remote :}
+   p r [: r OUT-BUF HEAD-BYTES + LE:U64!  PIN-KIND 8 r OUT-BUF HEAD!
+      HEAD-BYTES 8 + ;] ASKED
+   p ANSWER-BUF 16 + MANIFEST ROOT-BYTES BYTE-COPY
+   p PENDING-ID @ p ANSWER-BUF 8 + LE:U64@ ;
+\ The served OPEN-SNAPSHOT: PIN, its token's cache held, the handle
+\ admitted, and the existing PIN of the database's map, which maps the
+\ cache file. Its close sends UNPIN (RELEASE-SERVED).
+: SERVED-SNAPSHOT ( ^session -- ) {: st:^session :}
+   st SESSION-DB @ DATABASE-SERVED @ {: r:^remote :}
+   LIVE? @ 0<> if E-STATE throw then
+   r HANDLE+
+   [: PINNED-KIND 16 ROOT-BYTES + [: r PINNED-INTO ;] WITH-PENDING ;] catch
+   {: code:n :}
+   code 0<> if r HANDLE- code throw then
+   {: id:n token:n :}
+   token id true r ADMIT-SERVED
+   token st PIN ;
+\ The served OPEN-WRITE, holding: the handle admitted at GRANTED's token
+\ and record, with no pin of its own.
+: SERVED-WRITE ( ^remote -- ) {: r:^remote :}
+   LIVE? @ 0<> if E-STATE throw then
+   r HANDLE+
+   r GRANTED-BUF 16 + MANIFEST ROOT-BYTES BYTE-COPY
+   r GRANTED-BUF 8 + LE:U64@ 0 false r ADMIT-SERVED ;
 \ The host's opens of the session's selected pair in the active handle,
-\ for a snapshot, pinned, and for the writer.
-: OPEN-SNAPSHOT ( ^session -- ) OPEN-SELECTED-MODE drop ;
-: OPEN-WRITE ( ^session -- ) {: st:^ :} st DB-ROOT SELECTED st DB-SLOT OPEN ;
+\ for a snapshot, pinned, and for the writer; a served database's
+\ through its session (SERVED-SNAPSHOT, SERVED-WRITE).
+: OPEN-SNAPSHOT ( ^session -- ) {: st:^ :}
+   st SESSION-DB @ DATABASE-SERVED @ NULL-PTR <> if st SERVED-SNAPSHOT exit then
+   st SESSION-DB @ STORED  st OPEN-SELECTED-MODE drop ;
+: OPEN-WRITE ( ^session -- ) {: st:^ :}
+   st SESSION-DB @ DATABASE-SERVED @ {: r:^remote :}
+   r NULL-PTR <> if r SERVED-WRITE exit then
+   st DB-ROOT SELECTED st DB-SLOT OPEN ;
 \ BEGIN LEAN GENERATED SNAPSHOT-MODE
 : SNAPSHOT-MODE ( R ^session [ R -- S ] -- S ) {: st:^ body :}
    st SESSION-STORAGE @
@@ -2485,8 +3018,10 @@ private
 \ END LEAN GENERATED START-GC-ON
 
 public
-: START-GC ( ^database -- ) [: drop false ;] false START-GC-ON ;
-: START-GC-WITH ( ^database [ ^database -- bool ] -- ) true START-GC-ON ;
+\ Starts db's collector. E-STATE for a served database, whose collector is
+\ DB:SERVE's, and for one with no store (STORED).
+: START-GC ( ^database -- ) dup LOCAL-STORE [: drop false ;] false START-GC-ON ;
+: START-GC-WITH ( ^database [ ^database -- bool ] -- ) over LOCAL-STORE true START-GC-ON ;
 
 \ BEGIN LEAN GENERATED STOP-GC
 \ Stops the collector: halts and wakes its task, joins it, frees it and
@@ -2504,49 +3039,8 @@ public
 \ END LEAN GENERATED STOP-GC
 
 \ ---- the served store: DB:SERVE, the server's side of a client's session ----
-\ The wire, after the 101 DB:SERVE writes: frames of a kind (u8), the body's
-\ length (u32 LE) and the body; integers are u64 LE, pages their 512 stored
-\ bytes. HELLO comes first; the others once the session serves an attach.
-\   HELLO   protocol, page VERSION, op (u8), name (u8 length, bytes):
-\           WELCOME (empty), or REFUSED: reason (u8), PROTOCOL, VERSION
-\   PIN     id: PINNED, id, token, root record (ROOT-BYTES)
-\   UNPIN   id of the PIN; no answer
-\   FETCH   id, token, first page, count: FETCHED, id, then the pages
-\   TURN    id: GRANTED, id, token, root record, once the session's writer
-\           task holds the store's writer turn; the token is pinned for id
-\           until END
-\   PAGES   first page, then whole pages: no answer
-\   COMMIT  id, root record: COMMITTED, id, generation
-\   END     (empty): no answer
-\ PROTOCOL changes with any change to the frames, the root record or the
-\ page layout; a HELLO with any other number, or another VERSION, is refused.
+\ Its wire is stated with its constants, before the client's words.
 private
-1 constant PROTOCOL
-1 constant HELLO-KIND
-2 constant WELCOME-KIND
-3 constant REFUSED-KIND
-4 constant PIN-KIND
-5 constant PINNED-KIND
-6 constant UNPIN-KIND
-7 constant FETCH-KIND
-8 constant FETCHED-KIND
-9 constant TURN-KIND
-10 constant GRANTED-KIND
-11 constant PAGES-KIND
-12 constant COMMIT-KIND
-13 constant COMMITTED-KIND
-14 constant END-KIND
-1 constant ATTACH-OP
-2 constant CREATE-OP
-1 constant MISMATCH-REASON
-2 constant MISSING-REASON
-3 constant EXISTS-REASON
-4 constant BUSY-REASON
-5 constant NAME-REASON
-5 constant HEAD-BYTES      \ a frame's kind and body length
-18 constant HELLO-FIXED    \ HELLO's body before the name's bytes
-\ The most pages one FETCHED holds, its body's length being a u32.
-$FFFFFFFF 8 - PAGE-BYTES / constant FETCH-MOST
 \ FETCHED streams this many pages per write through the session's buffer,
 \ which also holds each frame read.
 64 constant CHUNK-PAGES
@@ -2723,7 +3217,6 @@ STRUCTURE client DERIVE addr
       ok OF ENDOF
       failed OF s" the connection's write failed" LOST ENDOF
    ;MATCH ;
-: HEAD! ( u8 n ^u8 -- ) {: kind:u8 len:n p:^u8 :} kind p c! len p 1 + LE:U32! ;
 \ The frame of n body bytes at p sent.
 : SEND-FROM ( ^u8 n ^client -- ) {: p:^u8 len:n c:^ :}
    c [: p len HEAD-BYTES + >str c TRANSMIT ;] SENDING ;
@@ -2813,6 +3306,11 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    s" session start, store " LOG:TEXT+ c NAME$ LOG:TEXT+
    s" , op " LOG:TEXT+ c CLIENT-OP @ LOG:INT+ s" , client " LOG:TEXT+
    c CLIENT-PROTOCOL @ c CLIENT-VERSION @ NUMBERS+ LOG:;LINE ;
+\ A TURN read, at debug: the time a writer asked, before its wait.
+: TURN-LINE ( ^client -- ) {: c:^ :}
+   LOG:DEBUG s" served-store" LOG:LINE
+   s" turn asked, store " LOG:TEXT+ c NAME$ LOG:TEXT+
+   s" , id " LOG:TEXT+ c CLIENT-WID @ LOG:INT+ LOG:;LINE ;
 : REFUSED-LINE ( ^client -- ) {: c:^ :}
    LOG:WARN s" served-store" LOG:LINE
    s" refused " LOG:TEXT+ c CLIENT-REFUSED @ REASON$ LOG:TEXT+
@@ -3084,20 +3582,6 @@ CAST: BLEN>N ( NUM:byte-len -- n )
       code LOG:CODE+ LOG:;LINE ;]
    [: TASK:DEFER-LEAVE ;] finally ;
 
-\ The bytes written at offset off of descriptor f with pwrite, a short
-\ write continued; a failure is E-STORE-FILE, as a page write's is.
-: PWRITE-EXACT ( fd n str -- ) {: f:fd off:n bytes:str :}
-   0 begin dup bytes STR:LEN < while
-      {: done:n :}
-      f FD>N bytes STR:DATA done + bytes STR:LEN done - >str off done +
-      OS-FILE:PWRITE {: put:n :}
-      put 0 < if
-         OS-FILE:ERRNO OS-FILE:EINTR <> if OS-FILE:ERRNO s" a store file write failed" STORE-FAULT then done
-      else
-         put 0= if 0 s" a store file write wrote nothing" STORE-FAULT then
-         done put +
-      then
-   repeat drop ;
 \ Runs body, a check that throws E-CORRUPT for a page that fails it: that
 \ throw becomes the protocol violation stating check; any other is thrown.
 : CHECKED ( [ -- ] str -- ) {: body check:str :}
@@ -3235,7 +3719,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    s W-NONE <> s W-IDLE <> and if
       s" protocol violation: TURN while the session's writer asks for or holds the turn" c UNTAKEN
    then
-   c CLIENT-BUF @ LE:U64@ c CLIENT-WID !
+   c CLIENT-BUF @ LE:U64@ c CLIENT-WID !  c TURN-LINE
    s W-NONE = if c START-WRITER exit then
    W-IDLE W-WAITING c HAND 0= if c THREW then ;
 \ PAGES: each chunk of at most CHUNK-PAGES pages read into the buffer and
@@ -3386,5 +3870,299 @@ public
    \ The catch keeps SESSION's throw for SETTLE; a halt passes it, and the
    \ finally runs SETTLE on a return, a throw and a halt alike.
    [: [: c SESSION ;] catch c CLIENT-CODE ! ;] [: c SETTLE ;] finally ;
+
+\ ---- the served store's client: DB:ATTACH, DB:DETACH, DB:CREATE-SERVED ----
+private
+\ The reader task, n bytes read into p: false, the session lost, at the
+\ end of stream or a failed read.
+: TAKE-IN ( ^u8 n ^remote -- bool ) {: p:^u8 len:n r:^remote :}
+   r REMOTE-CONN @ p len TCP4:TRANSFER-BYTES TCP4:READ-EXACT
+   MATCH TCP4:read-result
+      data OF drop true ENDOF
+      closed OF drop 0 s" the server ended the served store's session" r LOSE false ENDOF
+      failed OF TCP4:ERRNO>N s" the served store's connection failed a read" r LOSE false ENDOF
+   ;MATCH ;
+: ANSWER-KIND? ( n -- bool ) {: kind:n :}
+   kind PINNED-KIND = kind FETCHED-KIND = or kind GRANTED-KIND = or
+   kind COMMITTED-KIND = or ;
+\ Under the gate: the answer of kind, n bytes in the in buffer, handed to
+\ the request of its id (spec Recv), its task woken; dropped when none
+\ waits for it, as an abandoned TURN's GRANTED; false when it is not of
+\ that request's kind and length.
+: DELIVER ( n n ^remote -- bool ) {: kind:n len:n r:^remote :}
+   r IN-BUF LE:U64@ {: id:n :}
+   r REMOTE-FIRST @ begin dup NULL-PTR <> while
+      dup PENDING-ID @ id = if
+         {: p:^pending :}
+         p PENDING-KIND @ kind <> p PENDING-WANT @ len <> or if false exit then
+         r IN-BUF p ANSWER-BUF len BYTE-COPY
+         Q-ANSWERED p PENDING-STATE atomic!  p PENDING-TASK @ TASK:WAKE
+         true exit
+      then
+      PENDING-NEXT @
+   repeat drop true ;
+\ One answer read and handed over: false while the session is live.
+: NEXT-ANSWER ( ^remote -- bool ) {: r:^remote :}
+   r IN-BUF HEAD-BYTES r TAKE-IN 0= if true exit then
+   r IN-BUF c@ {: kind:n :}  r IN-BUF 1 + LE:U32@ {: len:n :}
+   kind ANSWER-KIND? len 8 >= and len ANSWER-CAP <= and 0= if
+      0 s" the server broke the protocol: a frame of a kind or length no answer has" r LOSE
+      true exit
+   then
+   r IN-BUF len r TAKE-IN 0= if true exit then
+   r [: kind len r DELIVER ;] GUARDED if false exit then
+   0 s" the server broke the protocol: an answer of another kind or length than its request's" r LOSE
+   true ;
+\ The reader task: answers read in order and handed over by id until the
+\ session is lost. It reads with TCP4:READ-EXACT, a poll on its own thread
+\ that serves no halt: DB:DETACH's shutdown of the socket ends it.
+: READER ( ^remote -- ) {: r:^remote :}
+   0 TASK:RETURN
+   [: begin r NEXT-ANSWER until ;] catch {: code:n :}
+   code 0<> if 0 s" the served store's reader task failed" r LOSE then ;
+: START-READER ( ^remote -- ) {: r:^remote :}
+   1048576 TASK:NEW {: task:^n :}
+   task r REMOTE-READER !
+   [: r ['] READER task TASK:ACTIVATE-WITH ;] catch {: code:n :}
+   code 0<> if
+      NULL-PTR r REMOTE-READER !  task TASK:KILL  task TASK:FREE  code throw
+   then ;
+
+\ The route URL's address, port, path and host:port: E-SESSION for any
+\ other URL than http://127.a.b.c:port/path, as the protocol is plaintext.
+: BAD-ROUTE ( -- )
+   0 s" a served store's route is http://127.a.b.c:port/path, on this host's loopback, as the protocol is plaintext: give such a URL" E-SESSION STATED-STOP ;
+\ The decimal number s spells, 1 to 5 digits, at most max; -1 for none.
+: NUMBER-UPTO ( str n -- n ) {: s:str max:n :}
+   s STR:LEN 0= s STR:LEN 5 > or if -1 exit then
+   s STR:DIGITS? 0= if -1 exit then
+   s STR:PARSE-POS MATCH option none OF -1 ENDOF some OF ENDOF ;MATCH
+   dup max > if drop -1 then ;
+\ The octet before the first '.' of s, or of all of s; -1 for none; and
+\ the bytes after that '.'.
+: OCTET ( str -- n str ) {: s:str :}
+   s [char] . STR:CUT drop {: part:str rest:str :}
+   part 255 NUMBER-UPTO rest ;
+\ The address the dotted quad spells, its first octet 127; -1 for any other.
+: LOOPBACK ( str -- n ) {: s:str :}
+   s OCTET {: a:n r1:str :}  r1 OCTET {: b:n r2:str :}
+   r2 OCTET {: c:n r3:str :}  r3 255 NUMBER-UPTO {: d:n :}
+   a 127 <> b 0< or c 0< or d 0< or if -1 exit then
+   a 24 lshift b 16 lshift or c 8 lshift or d or ;
+: ROUTE ( str -- n n str str ) {: url:str :}
+   url s" http://" STR:STARTS-WITH? 0= if BAD-ROUTE then
+   url 7 url STR:LEN 7 - STR:SLICE [char] / STR:CUT 0= if BAD-ROUTE then
+   {: where:str after:str :}
+   where [char] : STR:CUT 0= if BAD-ROUTE then {: host:str port$:str :}
+   host LOOPBACK {: address:n :}  port$ 65535 NUMBER-UPTO {: port:n :}
+   address 0< port 1 < or if BAD-ROUTE then
+   address port after STR:DATA 1- after STR:LEN 1+ >str where ;
+
+\ In connecting: bytes written; E-SESSION on a failure.
+: HANDSHAKE-WRITE ( str ^remote -- ) {: bytes:str r:^remote :}
+   r REMOTE-CONN @ bytes TCP4:WRITE MATCH TCP4:status
+      ok OF ENDOF
+      failed OF TCP4:ERRNO>N s" the served store's connection failed a write" E-SESSION STATED-STOP ENDOF
+   ;MATCH ;
+\ In connecting: n bytes read into p; E-SESSION at the end of stream or a
+\ failure.
+: HANDSHAKE-READ ( ^u8 n ^remote -- ) {: p:^u8 len:n r:^remote :}
+   r REMOTE-CONN @ p len TCP4:TRANSFER-BYTES TCP4:READ-EXACT
+   MATCH TCP4:read-result
+      data OF drop ENDOF
+      closed OF drop 0 s" the server ended the served store's connection before its session began" E-SESSION STATED-STOP ENDOF
+      failed OF TCP4:ERRNO>N s" the served store's connection failed a read" E-SESSION STATED-STOP ENDOF
+   ;MATCH ;
+\ The connection made to address and port, with NODELAY.
+: DIAL ( n n ^remote -- ) {: address:n port:n r:^remote :}
+   address TCP4:ADDRESS port TCP4:PORT TCP4:CONNECT MATCH TCP4:connect-result
+      connected OF r REMOTE-CONN ! ENDOF
+      failed OF TCP4:ERRNO>N s" the served store's route could not be connected" E-SESSION STATED-STOP ENDOF
+   ;MATCH
+   1 r REMOTE-DIALED !
+   r REMOTE-CONN @ true TCP4:NODELAY! MATCH TCP4:status
+      ok OF ENDOF
+      failed OF TCP4:ERRNO>N s" the served store's connection's TCP_NODELAY could not be set" E-SESSION STATED-STOP ENDOF
+   ;MATCH ;
+\ The upgrade's request: GET path with Host, the bearer token, Upgrade:
+\ habu-db and Connection: Upgrade.
+: UPGRADE-HEAD ( str str str ^VEC:vector<u8> -- )
+   {: path:str where:str token:str v:^VEC:vector<u8> :}
+   s" GET " v VEC:APPEND  path v VEC:APPEND
+   S\"  HTTP/1.1\r\nHost: " v VEC:APPEND  where v VEC:APPEND
+   S\" \r\nAuthorization: Bearer " v VEC:APPEND  token v VEC:APPEND
+   S\" \r\nUpgrade: habu-db\r\nConnection: Upgrade\r\n\r\n" v VEC:APPEND ;
+\ The response's head read a byte at a time, so no byte after it is
+\ taken, into the in buffer through its blank line: its status line.
+: RESPONSE-HEAD ( ^remote -- str ) {: r:^remote :}
+   0 begin
+      dup ANSWER-CAP >= if
+         0 s" the served store's route answered a head longer than a served store's" E-SESSION STATED-STOP
+      then
+      r IN-BUF over + 1 r HANDSHAKE-READ  1+
+      dup 4 >= if r IN-BUF over + 4 - 4 >str S\" \r\n\r\n" STR:= else false then
+   until
+   r IN-BUF swap >str 13 STR:CUT drop drop ;
+: SWITCHED? ( str -- bool ) {: line:str :}
+   line s" HTTP/1.1 101" STR:STARTS-WITH? 0= if false exit then
+   line STR:LEN 12 = if true exit then
+   line STR:DATA 12 + c@ 32 = ;
+\ The upgrade asked for and answered 101; else E-SESSION naming the
+\ status line.
+: UPGRADE ( str str str ^remote -- ) {: path:str where:str token:str r:^remote :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^VEC:vector<u8> :}
+   [: path where token v UPGRADE-HEAD  v VEC:BYTES r HANDSHAKE-WRITE ;]
+   [: v VEC:DELETE ;] finally
+   r RESPONSE-HEAD {: line:str :}
+   line SWITCHED? 0= if
+      REASON:OPEN s" the served store's route answered " REASON:APPEND
+      line REASON:APPEND s" , not HTTP/1.1 101 Switching Protocols" REASON:APPEND
+      E-SESSION REASON:STOP
+   then ;
+\ REFUSED's mismatch: E-SESSION naming the server's numbers and this
+\ client's.
+: MISMATCHED ( n n -- ) {: protocol:n version:n :}
+   REASON:OPEN s" the server runs protocol " REASON:APPEND
+   protocol FMT:INT$ REASON:APPEND s"  on page version " REASON:APPEND
+   version FMT:INT$ REASON:APPEND s" , this client protocol " REASON:APPEND
+   PROTOCOL FMT:INT$ REASON:APPEND s"  on page version " REASON:APPEND
+   VERSION FMT:INT$ REASON:APPEND
+   s" : install a server and client of one protocol" REASON:APPEND
+   E-SESSION REASON:STOP ;
+\ REFUSED's other reasons: E-STORE-NAME stating which, for the name.
+: MISNAMED ( str n -- ) {: name:str reason:n :}
+   REASON:OPEN
+   reason MISSING-REASON = if s" no store is named " else
+      reason NAME-REASON = if s" the server rejects the store name " else
+         s" a store is named " then then REASON:APPEND
+   name REASON:APPEND
+   reason MISSING-REASON = reason NAME-REASON = or 0= if
+      s"  already" REASON:APPEND
+   then
+   E-STORE-NAME REASON:STOP ;
+\ HELLO for op on name sent and answered: true for WELCOME, false for
+\ REFUSED busy; E-SESSION or E-STORE-NAME for the other answers.
+: GREETED ( u8 str ^remote -- bool ) {: op:u8 name:str r:^remote :}
+   r OUT-BUF {: p:^u8 :}
+   HELLO-KIND HELLO-FIXED name STR:LEN + p HEAD!
+   PROTOCOL p HEAD-BYTES + LE:U64!  VERSION p HEAD-BYTES 8 + + LE:U64!
+   op p HEAD-BYTES 16 + + c!  name STR:LEN >U8 p HEAD-BYTES 17 + + c!
+   name STR:DATA p HEAD-BYTES HELLO-FIXED + + name STR:LEN BYTE-COPY
+   p HEAD-BYTES HELLO-FIXED + name STR:LEN + >str r HANDSHAKE-WRITE
+   r IN-BUF HEAD-BYTES r HANDSHAKE-READ
+   r IN-BUF c@ {: kind:n :}  r IN-BUF 1 + LE:U32@ {: len:n :}
+   kind WELCOME-KIND = len 0= and if true exit then
+   kind REFUSED-KIND <> len 17 <> or if
+      0 s" the server broke the protocol: its answer to HELLO is neither WELCOME nor REFUSED" E-SESSION STATED-STOP
+   then
+   r IN-BUF len r HANDSHAKE-READ
+   r IN-BUF c@ {: reason:n :}
+   reason BUSY-REASON = if false exit then
+   reason MISMATCH-REASON = if
+      r IN-BUF 1 + LE:U64@ r IN-BUF 9 + LE:U64@ MISMATCHED
+   then
+   name reason MISNAMED ;
+\ E-STORE-NAME unless the name is 1 to 255 lowercase letters, digits and
+\ '-'.
+: CHECK-NAME ( str -- ) {: name:str :}
+   name NAME? name STR:LEN 255 <= and if exit then
+   REASON:OPEN s" a store name is 1 to 255 lowercase letters, digits and '-', not " REASON:APPEND
+   name REASON:APPEND E-STORE-NAME REASON:STOP ;
+\ A served record, connecting.
+: REMOTE-NEW ( -- ^remote )
+   HEAP:ALLOCATOR [type] remote ALLOC:NEW {: r:^remote :}
+   r REMOTE-GATE span> drop CELL-VIEW TASK:FACILITY-INIT
+   r REMOTE-SEND-GATE span> drop CELL-VIEW TASK:FACILITY-INIT
+   HEAP:ALLOCATOR SEND-CAP ALLOC:BYTES drop r REMOTE-OUT !
+   HEAP:ALLOCATOR ANSWER-CAP ALLOC:BYTES drop r REMOTE-IN !
+   HEAP:ALLOCATOR PATH-CAP 2 * ALLOC:BYTES drop r REMOTE-NAMES !
+   C-CONNECTING r REMOTE-STATE !  NULL-PTR r REMOTE-READER !  r ;
+\ The record's connection, caches and cache directory closed and the
+\ record freed; nothing else holds them.
+: FREE-REMOTE ( ^remote -- ) {: r:^remote :}
+   r REMOTE-DIALED @ 0<> if r REMOTE-CONN @ TCP4:CLOSE drop then
+   begin r REMOTE-CACHES @ dup NULL-PTR <> while r FREE-CACHE repeat drop
+   r REMOTE-DIR @ 0<> if r REMOTE-DIR @ 1- OS-FILE:CLOSE then
+   HEAP:ALLOCATOR r REMOTE-OUT @ ALLOC:FREE
+   HEAP:ALLOCATOR r REMOTE-IN @ ALLOC:FREE
+   HEAP:ALLOCATOR r REMOTE-NAMES @ ALLOC:FREE
+   HEAP:ALLOCATOR r ALLOC:DELETE ;
+\ The cache directory opened, its root and pages names kept.
+: CACHE-DIR! ( str ^remote -- ) {: dir:str r:^remote :}
+   [: dir s" root" r ROOT-AT$ JOINED r REMOTE-ROOT-LEN !
+      dir s" pages" r PAGES-AT$ JOINED r REMOTE-PAGES-LEN ! ;] FILE-CALL
+   dir ['] FS-LOCK:OPEN-DIR FILE-CALL FD>N 1+ r REMOTE-DIR ! ;
+\ ATTACH's steps from connecting: the connection, the upgrade, HELLO.
+: ATTACHED ( n n str str str str ^remote -- bool )
+   {: address:n port:n path:str where:str name:str token:str r:^remote :}
+   address port r DIAL  path where token r UPGRADE  ATTACH-OP name r GREETED ;
+: ROOT-NAME$ ( ^remote -- str ) dup ROOT-AT$ swap REMOTE-ROOT-LEN @ >str ;
+: PAGES-NAME$ ( ^remote -- str ) dup PAGES-AT$ swap REMOTE-PAGES-LEN @ >str ;
+\ Under the gate: the session closed when no handle is open or opening, no
+\ request waits and the writer is idle; false when one is.
+: CLOSING ( ^remote -- bool ) {: r:^remote :}
+   r REMOTE-HANDLES @ 0<> r REMOTE-FIRST @ NULL-PTR <> or
+   r REMOTE-WSTATE atomic@ CW-IDLE <> or if false exit then
+   C-CLOSED r REMOTE-STATE atomic!  true ;
+
+public
+\ Attaches db, unconfigured or detached, to the store named name that the
+\ DB:SERVE behind the route url serves, its caches in the directory dir,
+\ the bearer token admitting it: true once attached; false when another
+\ session holds the store. The url is http://127.a.b.c:port/path. The
+\ client writes the upgrade's GET itself and takes only a 101; then HELLO
+\ (the session machine's connecting, above). Once attached, WITH-SESSION,
+\ SNAPSHOT, UPDATE, WRITE and the verbs work on db as on a local store;
+\ START-GC on it is E-STATE, its collector the server's; CONFIGURE and the
+\ handle words are a local store's. Each token's
+\ cache is an unnamed file in dir, as large as its pair at most: dir must
+\ not be memory. E-SESSION for a failed connection or handshake, another
+\ protocol or page version (naming both sides' numbers), or a URL of
+\ another form; E-STORE-NAME for a bad name or one no store has; E-STATE
+\ for a db already attached.
+: ATTACH ( str str str str ^database -- bool )
+   {: url:str name:str dir:str token:str db:^database :}
+   db DATABASE-SERVED @ NULL-PTR <> if E-STATE throw then
+   name CHECK-NAME
+   url ROUTE {: address:n port:n path:str where:str :}
+   REMOTE-NEW {: r:^remote :}
+   [: dir r CACHE-DIR!  address port path where name token r ATTACHED ;] catch
+   {: code:n :}
+   code 0<> if r FREE-REMOTE code throw then
+   0= if r FREE-REMOTE false exit then
+   r PAGES-NAME$ r ROOT-NAME$ db CONFIGURE
+   C-LIVE r REMOTE-STATE atomic!
+   [: r START-READER ;] catch {: failed:n :}
+   failed 0<> if r FREE-REMOTE failed throw then
+   r db DATABASE-SERVED !  true ;
+\ Ends db's session and drops its caches: the socket shut down, the reader
+\ task joined, the socket and every cache closed, db unattached and its
+\ paths, which named the freed caches, emptied, so SNAPSHOT, WRITE and
+\ START-GC on it are E-STATE until it is configured or attached again.
+\ E-STATE while a handle of db is open or opening, a request waits, or its
+\ writer asks for or holds the turn; and for a db not attached.
+: DETACH ( ^database -- ) {: db:^database :}
+   db DATABASE-SERVED @ {: r:^remote :}
+   r NULL-PTR = if E-STATE throw then
+   r [: r CLOSING ;] GUARDED 0= if E-STATE throw then
+   r REMOTE-CONN @ TCP4:BOTH TCP4:SHUTDOWN drop
+   r REMOTE-READER @ {: task:^n :}
+   task TASK:JOIN MATCH result ok OF drop ENDOF err OF drop ENDOF ;MATCH
+   task TASK:FREE
+   NULL-PTR db DATABASE-SERVED !  db DROP-MAP
+   s" " db DATABASE-PAGES !  s" " db DATABASE-ROOT !
+   r FREE-REMOTE ;
+\ Makes an empty store named name in the DB:SERVE behind the route url,
+\ the bearer token admitting it, as ATTACH connects. E-STORE-NAME for a bad
+\ name or one a store has; E-SESSION as ATTACH's.
+: CREATE-SERVED ( str str str -- ) {: url:str name:str token:str :}
+   name CHECK-NAME
+   url ROUTE {: address:n port:n path:str where:str :}
+   REMOTE-NEW {: r:^remote :}
+   [: address port r DIAL  path where token r UPGRADE  CREATE-OP name r GREETED ;]
+   catch {: code:n :}
+   r FREE-REMOTE
+   code 0<> if code throw then
+   0= if name EXISTS-REASON MISNAMED then ;
 
 ;package
