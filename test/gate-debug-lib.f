@@ -2,6 +2,7 @@
 \ test/gate-debug.f.
 
 require src/lib/error.f
+require src/lib/json/value.f
 require src/lib/string.f
 require src/lib/string-option.f
 require tools/code-dump-core.f
@@ -667,16 +668,31 @@ variable GDB-SKEWED
    third 0 <> if s" prof-reset left samples behind" GE-FAIL then
    s" PASS: prof-off stops sampling, keeps the counters, prof-reset clears them" type cr ;
 
+\ A word may be named with a quote and a backslash, which the report escapes.
+: GDB-ROW-NAMED? ( bool JSON:value -- bool )
+   s" word" JSON:GET  S\" GDB-A\"B\\C" JSON:STRING=  or ;
+
+: GDB-NAME-INTACT ( -- )
+   false  GT-OUT$ JSON:PARSE s" rows" JSON:GET
+   [: GDB-ROW-NAMED? ;] JSON:EACH 0= if
+      s" profiler json lost a name's quote or backslash" GE-FAIL
+   then ;
+
 : GDB-PROFILER-JSON ( -- )
    GE-HB-RESET
    GDB-PROF-PKG-SRC
-   s" 0 prof-on GDBPKG:OUTER drop prof-off prof-json" GE-SRC-LINE
+   S\" : GDB-A\"B\\C ( -- ) 80000000 begin 1- dup 0= until drop ;" GE-SRC-LINE
+   S\" 0 prof-on GDBPKG:OUTER drop GDB-A\"B\\C prof-off prof-json" GE-SRC-LINE
    GDB-PROF-RUN
    s" profiler json report" GE-EXPECT-OK
    S\" {\"samples\":" s" profiler json has no samples field" GE-EXPECT-OUT-HAS
    S\" \"word\":\"GDBPKG:BUSY\"" s" profiler json row is not qualified" GE-EXPECT-OUT-HAS
    S\" ,\"edges\":[" s" profiler json has no edge array" GE-EXPECT-OUT-HAS
-   s" PASS: profiler json reports the same walk as the text report" type cr ;
+   [: GDB-NAME-INTACT ;] catch 0<> if
+      s" profiler json does not parse" GE-FAIL
+   then
+   s" PASS: profiler json reports the same walk as the text report" type cr
+   s" PASS: profiler json escapes a quote and a backslash in a name" type cr ;
 
 : GDB-CODE-DUMP ( -- )
    GE-HB-RESET

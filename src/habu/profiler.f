@@ -1087,10 +1087,25 @@ target
 
 : COMMA ( bool -- ) if s" ," SAY then ;
 
+\ A profile ID's name, "(unknown)" for none, as a JSON string's body: " and \
+\ escaped, each byte below 32 as \u00XX.
+: JSON-NAME ( n -- )
+   dup PROF-CALLER-NONE = if drop s" (unknown)" SAY exit then
+   REC dup RID-NAME ENT-FIELD @ N>BYTES
+   swap RID-LEN ENT-FIELD @ >str {: s:str :}
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@
+      dup $22 =  over $5C =  or if $5C BYTE then
+      dup $20 < if
+         s" \u00" SAY  dup 16 / $30 + >U8 BYTE
+         15 and dup 10 < if $30 else $57 then + >U8
+      then BYTE
+   loop ;
+
 : JSON-ROW ( bool n -- bool )
    {: more:bool id:n :}
    id CNT id INCL or 0= if more exit then
-   more COMMA  s\" {\"word\":\"" SAY  id NAME  DQ
+   more COMMA  s\" {\"word\":\"" SAY  id JSON-NAME  DQ
    s\" ,\"excl\":" SAY  id CNT 1 NUM
    s\" ,\"incl\":" SAY  id INCL 1 NUM  s" }" SAY  true ;
 
@@ -1104,8 +1119,8 @@ target
    slot SLOT-KEY @ dup 0= if drop more exit then
    1- {: k:n :}
    more COMMA  s\" {\"word\":\"" SAY
-   k PROF-REC-BITS rshift CALLER-NAME  DQ
-   s\" ,\"caller\":\"" SAY  k PROF-REC-MASK and CALLER-NAME  DQ
+   k PROF-REC-BITS rshift JSON-NAME  DQ
+   s\" ,\"caller\":\"" SAY  k PROF-REC-MASK and JSON-NAME  DQ
    s\" ,\"n\":" SAY  slot SLOT-COUNT @ 1 NUM  s" }" SAY  true ;
 
 : JSON-EDGES ( -- )
