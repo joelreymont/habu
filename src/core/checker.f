@@ -180,10 +180,11 @@
 \ slots 0 to W-2 and the tag at W-1 on top. Each reuses the logical family id,
 \ name and argument terms and carries its slot plus one in PARAMHID, 0 meaning
 \ logical. A hidden term pairs only with the same family and slot and binds
-\ no con, pointer or atom, and no var but a MOVED or UNSIZED one when the value
-\ is one cell wide. An unsigned definition's or a quotation literal's input
-\ is moved whole once its type is named: its UNSIZED var meeting a group's tag
-\ takes the logical value (U-ROW), as a MOVED var meeting a one-cell group does.
+\ no con, pointer, atom or move var, and no other var but a NOMINAL one when
+\ the value is one cell wide. An unsigned definition's or a quotation
+\ literal's input is moved whole once its type is named: its UNSIZED var
+\ meeting a group's tag takes the logical value (U-ROW), as a MOVED var
+\ meeting a one-cell group does.
 \ A call expands a logical cell whose width it resolved so too (OUTPUT-COPY). Whole-bundle transports (dup, swap,
 \ >r and kin) move the group by row surgery (XPORT-STEP?). A layout whose
 \ width reads an open argument (LAYOUT-WIDTH-OPEN?) stays one logical cell: a
@@ -7592,17 +7593,24 @@ variable XT-DECL
    why MD-MEMORY-ARG = IF MD-MEMORY-ARG t v PAY CELL-HIT! THEN
    why 0 =  why MD-MEMORY-OPEN = or ;
 
-\ A move var takes a closed one-cell layout value that cannot be linear; an
-\ UNSIZED one outside a step takes any value, which the taint rows judge.
+\ Whether family type t is one cell, by a width no open argument reads, and
+\ can hold no linear value.
+: MOVED-CELL? ( n -- bool ) {: t:n :}
+   t LAYOUT-WIDTH-OPEN? IF RES-FALSE EXIT THEN
+   t LAYOUT-MAYBE-LINEAR? IF RES-FALSE EXIT THEN
+   t T-WIDTH 1 = ;
+\ A move var takes a one-cell layout value MOVED-CELL? admits; an UNSIZED one
+\ outside a step takes any value, which the taint rows judge. Neither takes a
+\ hidden cell (HIDDEN-PARAM?): MOVE-VAR-BIND moves a group whole where
+\ MOVE-VAR-AT? admits it.
 : MOVED-TAKES? ( n n -- bool ) {: v:n t:n :}
    v ISVAR 0= IF RES-FALSE EXIT THEN
    v PAY TVK@ {: k:n :}
    k MOVE-KIND? 0= IF RES-FALSE EXIT THEN
    t TAG T-PARAM <> IF RES-FALSE EXIT THEN
-   k TVK-UNSIZED =  t HIDDEN-PARAM? 0= and  LAYOUT-XPORT @ 0= and IF RES-TRUE EXIT THEN
-   t LAYOUT-WIDTH-OPEN? IF RES-FALSE EXIT THEN
-   t LAYOUT-MAYBE-LINEAR? IF RES-FALSE EXIT THEN
-   t T-WIDTH 1 = ;
+   t HIDDEN-PARAM? IF RES-FALSE EXIT THEN
+   k TVK-UNSIZED =  LAYOUT-XPORT @ 0= and IF RES-TRUE EXIT THEN
+   t MOVED-CELL? ;
 
 \ A NOMINAL var takes a one-cell, never linear TK-CELL family's, nullable's or
 \ one-field product's value; such a product's value is its one hidden cell.
@@ -9846,15 +9854,19 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    v ISVAR 0= IF RES-FALSE EXIT THEN
    th TAG T-STALE = IF RES-FALSE EXIT THEN
    th HIDDEN-PARAM? ;
-\ An open move var v takes whole the group whose tag is th: UNSIZED one whose
-\ layout is closed, linear too, MOVED a one-cell one. LOGHID-EXPAND pairs its fields.
+\ An open move var v takes whole the group whose tag is th, never one it
+\ occurs in: UNSIZED one whose width no open argument reads, as every split
+\ group's, linear too; MOVED one MOVED-CELL? admits. LOGHID-EXPAND pairs its fields.
 : MOVE-VAR-AT? ( n n -- bool )
    {: th:n v:n :}
    th v MOVE-VAR-FACING? 0= IF RES-FALSE EXIT THEN
-   v PAY TVK@ TVK-UNSIZED <> IF v th MOVED-TAKES? EXIT THEN
+   v PAY TVK@ {: k:n :}
+   k MOVE-KIND? 0= IF RES-FALSE EXIT THEN
+   v PAY th BIND-OCC? IF RES-FALSE EXIT THEN
+   k TVK-UNSIZED <> IF th MOVED-CELL? EXIT THEN
    th T-WIDTH {: w:n :}
    th HIDDEN-SLOT@ w 1 - <> IF RES-FALSE EXIT THEN
-   th TYPE-REP-CLOSED? ;
+   th LAYOUT-WIDTH-OPEN? 0= ;
 \ A MOVED var v facing tag th of a group wider than one cell: MOVED-TAKES?
 \ never admits it, so its pair fails with ONE-CELL-MET's reason.
 : MOVE-VAR-WIDE? ( n n -- bool )

@@ -751,6 +751,14 @@ public
    s\" \"message\":\"this quotation does more than the type that keeps it states\"" SUBJECT:REJECTED? TTRUE ;
 
 
+\ What a quotation's `@` reads through its open input meets a family value split
+\ into cells, as its width cannot change: it takes the whole value, never a cell.
+: SPLIT-GROUP-MOVES ( -- )
+   s" a quotation's `@` of its open input takes a whole one-cell nullable, a two-cell structure and a branch join's generic nullable, and runs" T-LABEL
+   S\" require src/lib/vector.f require src/lib/adt/nullable.f require src/lib/heap.f STRUCTURE cshgref DERIVE addr FIELD kind n ;STRUCTURE STRUCTURE cshgduo<a> FIELD p ^a FIELD q n ;STRUCTURE : CS-HGGET ( nullable<a> -- ^a ) MATCH nullable none OF -1 throw ENDOF some OF ENDOF ;MATCH ; : CS-HGIF ( ^VEC:vector<t> [ ^t -- bool ] -- n ) {: v:^ q :} 0 v VEC:COUNT 0 ?do v i VEC:AT q execute if 1+ then loop ; : CS-HGQ ( cshgduo<a> -- n ) CSHGDUO:UNMAKE nip ; defer CS-HGP ( -- ^nullable<a> ) variable CS-HGV : CS-HG1 ( ^VEC:vector<nullable<cshgref>> -- n ) [: @ CS-HGGET CSHGREF:KIND @ 3 = ;] CS-HGIF ; : CS-HG3 ( ^VEC:vector<cshgduo<n>> -- n ) [: @ CS-HGQ 7 = ;] CS-HGIF ; : CS-HG5 ( ^VEC:vector<nullable<n>> -- n ) [: true IF @ ELSE drop CS-HGP @ THEN NULLABLE:SOME? ;] CS-HGIF ; : CS-HG2 ( -- ) HEAP:ALLOCATOR 0 [type] cshgref VEC:NEW {: rs:^ :} HEAP:ALLOCATOR 0 [type] nullable<cshgref> VEC:NEW {: ns:^ :} 3 rs VEC:PUSH CSHGREF:KIND !  5 rs VEC:PUSH CSHGREF:KIND !  3 rs VEC:PUSH CSHGREF:KIND !  3 0 ?do rs i VEC:AT NULLABLE:SOME ns VEC:PUSH ! loop ns CS-HG1 2 <> IF s\" CS-HG1 did not count the two refs of kind 3\" 1 die THEN ; : CS-HG4 ( -- ) HEAP:ALLOCATOR 0 [type] cshgduo<n> VEC:NEW {: ds:^ :} CS-HGV 7 CSHGDUO:MAKE ds VEC:PUSH !  CS-HGV 5 CSHGDUO:MAKE ds VEC:PUSH !  CS-HGV 7 CSHGDUO:MAKE ds VEC:PUSH ! ds CS-HG3 2 <> IF s\" CS-HG3 did not count the two holding 7\" 1 die THEN ; : CS-HG6 ( -- ) HEAP:ALLOCATOR 0 [type] nullable<n> VEC:NEW {: ns:^ :} CS-HGV NULLABLE:SOME ns VEC:PUSH !  NULLABLE:NONE ns VEC:PUSH !  CS-HGV NULLABLE:SOME ns VEC:PUSH ! ns CS-HG5 2 <> IF s\" CS-HG5 did not count the two that hold a value\" 1 die THEN ; CS-HG2 CS-HG4 CS-HG6" SRC$ 0
+      SUBJECT:EXITED? TTRUE ;
+
+
 : KEPT-OCCURS ( -- )
    s" a call that renames a variable an occurs check read still finds it in a term holding itself" T-LABEL
    \ CS-OKEEP keeps the pointer's greatest age, the input's; each later call renames the input to a
@@ -808,6 +816,7 @@ public
    SIGNATURE-END
    WIDE-COUNT
    LINEAR-LATE-COPY
+   SPLIT-GROUP-MOVES
    KEPT-OCCURS
    ROLLBACK-SYMBOLS
    FOLDED-NAMES
