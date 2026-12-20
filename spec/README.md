@@ -2479,8 +2479,8 @@ done
 B-tree implementation. A version stands for the entire immutable committed
 map at a root. The safety configuration checks two writes, one reader and
 the writer's handle, and three compactions, enough to reuse a physical
-shadow slot. The second configuration checks progress with no crashes or
-caller aborts, weak fairness of enabled writer, maintenance and completion
+shadow slot. The second configuration checks progress with no crashes,
+caller aborts or discarded copies, weak fairness of enabled writer, maintenance and completion
 steps, strong fairness of the collector's start, which waits for the
 writer's handle, and that a map of a retired file is freed, or kept by the
 database, once every handle on it closes. This does not promise a latency,
@@ -2505,15 +2505,19 @@ to cover the handle's end, so no growth or cutover drops a mark, and a
 writer's checks after its own commits REACH the pages they added. PIN gives
 the map the handle's token, and the database keeps the map of the newest
 token it has seen, moving its keep only to a newer one, or keeping the
-first map pinned when it keeps none. CHECK-SHADOW's map lives only while it
-verifies, so its marks stay only where a handle's ADMIT-ROOT attach holds
-the shadow file's map. The safety
+first map pinned when it keeps none. CHECK-SHADOW's KEEP-SHADOW pins the
+map it verified as the database's shadow keep, so its marks outlive the
+verify handle; as GC-ON's pass ends, SETTLE-SHADOW keeps that map as PIN
+does, with the selected token, when the selected pair's pages file is the
+copy's, and drops the shadow's pin, so a copy RECLAIM discarded leaves no
+map. The next pass starts only after the settle. The safety
 configuration checks that neither a handle's map nor the database's
 keep is freed, that a map nothing keeps or pins is freed, that a handle's
 map is of its file and covers its end, that no map has a newer token than
 the database's, that every marked page of a map is a committed page of its
-file or a page of a file no path names, and that a map that stays live
-keeps every mark. The model has one store, so a map's tree is always the
+file or a page of a file no path names, that a map that stays live
+keeps every mark, and that no map of an unpublished copy is kept after its
+settle. The model has one store, so a map's tree is always the
 handle's. It has POSIX growth: on Windows a map grows only once the file
 holds twice its newest extent, so a handle's map may not cover its end
 there; KIND-AT answers no kind past the extent, so such a page is read and
@@ -2524,7 +2528,7 @@ checked as before; the model has no step for it, as the read changes no
 modelled state. CONFIGURE, which drops the database's pin on its map
 before any session opens, is not modelled. Each
 `Db-<mutant>.cfg` sets `Mutant` to break one property, one of these or
-`MapFreed`, `Safe`, `NoEarlyRetire`, `PinStability` or `Progress`, and
+`MapFreed`, `ShadowSettled`, `Safe`, `NoEarlyRetire`, `PinStability` or `Progress`, and
 fails; its first line names the fault.
 
 | Model transition | Native transition |
@@ -2535,8 +2539,10 @@ fails; its first line names the fault.
 | Select, Open, Admit, Confirm, Unpin | OPEN-SELECTED-MODE: SELECTED, the slot's pages file opened, then its root file read and admitted (ADMIT-ROOT sets COMMITTED-END to the record's root, then reads the root page from the pages file, attaching the handle to its file's map grown to that end, failing past the file's size and keeping that COMMITTED-END), SELECTED again; a failed confirm or CLOSE calls UNPIN through DROP-DATA, and the retry reopens the same handle; pinned descriptors outlive unlink |
 | Map | PIN under MAP-GATE, after OPEN-SELECTED-MODE's confirm: the handle REACHes its end in the map ADMIT-ROOT attached it to, found by (dev, ino, tree) in MAPS or made; the map takes the handle's token, and the database keeps it in place of its map, dropping that pin, when it keeps none or one of an older token |
 | WPin, WCheck, WClose | OPEN-WRITE: OPEN, whose ADMIT-ROOT attaches the handle, then PIN with the selected token; KIND-AT, bounded by COMMITTED-END, REACHes the handle's end and marks the page a transaction's read or the collector's VERIFY-NODE and COPY-TREE checked on RECLAIM-CURRENT's plain OPEN, whose ADMIT-ROOT attach the model makes at its first check; DB:WRITE closes its handle between transactions |
-| ShadowStart, ShadowDataSync, ShadowRootSync, Verify | RECLAIM's PICK-SHADOW removes the slot's root, then its pages (in the model Retire has removed both); PREPARE-SHADOW's COMPACT-TO runs VERIFY-NODE, then CREATE-DATA makes a new pages file, then COPY-TREE, data sync, atomic shadow root creation, then CHECK-SHADOW, whose VERIFY marks the shadow file's map when a handle holds it |
+| ShadowStart, ShadowDataSync, ShadowRootSync, Verify | RECLAIM's PICK-SHADOW removes the slot's root, then its pages (in the model Retire has removed both); PREPARE-SHADOW's COMPACT-TO runs VERIFY-NODE, then CREATE-DATA makes a new pages file, then COPY-TREE, data sync, atomic shadow root creation, then CHECK-SHADOW, whose WITH-READ attaches to the shadow file's map, VERIFY marks it and KEEP-SHADOW keeps it as the database's shadow |
 | SelectRename, SelectSync, Retire | RECLAIM atomically replaces the selector and syncs its directory, then retires old names and closes RECLAIM-CURRENT's handle |
+| Discard | RECLAIM ends with the verified copy unpublished: op 4 retires its names; a selector write that throws before it writes leaves them for the next pass's RETIRE-INACTIVE, which the model folds into this step; RECLAIM-CURRENT's handle closes |
+| Settle | SETTLE-SHADOW in GC-ON's finally: when the selected pair's pages file is the shadow's (dev, ino), KEEP keeps it with the selected token; then the shadow's pin is dropped |
 | Kill / PowerLoss, Reopen, RecoverSelect | Process kill, including `FAULT`'s exit on a failed sync, keeps currently visible names; power loss may choose old/whole-new before directory sync and closes every pin. OPEN-WRITER trims trailing pages. RETIRE-INACTIVE makes the selected shadow durable before removing old names |
 
 Assumptions: one stable writer lease; same-filesystem sibling rename is
@@ -2561,7 +2567,7 @@ bin/hb --load src/lib/db-test.f
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/Db.cfg spec/Db.tla
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/Db-live.cfg spec/Db.tla
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/Db-writes.cfg spec/Db.tla
-for m in dbfree late leak liveleak anyfile nocap noreach nobound replace rootfirst earlyack unsyncedsel repin keptlock; do  # each fails
+for m in dbfree late leak liveleak anyfile nocap noreach nobound replace rootfirst earlyack unsyncedsel repin keptlock nosettle anyshadow; do  # each fails
   tlc -workers auto -metadir /tmp/habu-tlc -config spec/Db-$m.cfg spec/Db.tla
 done
 ```
@@ -2577,18 +2583,20 @@ The result column is each cfg's expected outcome.
 | `Db-writes.cfg` | no error, exit 0 | 6,292 | 44 | 0 s |
 | `Db-dbfree.cfg` | `MapLive` violated, exit 12 | - | - | - |
 | `Db-late.cfg` | `CurrentNewest` violated, exit 12 | - | - | - |
-| `Db-leak.cfg` | `NoLeak` violated, exit 12 | 92 | trace 11 | 0 s |
-| `Db-anyfile.cfg` | `MapFits` violated, exit 12 | 92 | trace 11 | 0 s |
+| `Db-leak.cfg` | `NoLeak` violated, exit 12 | - | - | - |
+| `Db-anyfile.cfg` | `MapFits` violated, exit 12 | - | - | - |
 | `Db-nocap.cfg` | `MapFits` violated, exit 12 | 865 | trace 16 | 0 s |
 | `Db-noreach.cfg` | `MapFits` violated, exit 12 | 1,487 | trace 16 | 0 s |
 | `Db-nobound.cfg` | `MarksCommitted` violated, exit 12 | 128 | trace 6 | 0 s |
 | `Db-replace.cfg` | `MarksKept` violated, exit 13 | 988 | trace 17 | 0 s |
 | `Db-rootfirst.cfg` | `MarksCommitted` violated, exit 12 | - | - | - |
-| `Db-liveleak.cfg` (`-lncheck final`) | `MapFreed` violated, exit 13 | 36 | trace 14 | 0 s |
+| `Db-liveleak.cfg` (`-lncheck final`) | `MapFreed` violated, exit 13 | - | - | - |
 | `Db-earlyack.cfg` | `Safe` violated, exit 12 | 111 | trace 6 | 0 s |
-| `Db-unsyncedsel.cfg` | `NoEarlyRetire` violated, exit 12 | 732 | trace 10 | 0 s |
+| `Db-unsyncedsel.cfg` | `NoEarlyRetire` violated, exit 12 | - | - | - |
 | `Db-repin.cfg` | `PinStability` violated, exit 13 | - | - | - |
 | `Db-keptlock.cfg` (`-lncheck final`) | `Progress` violated, exit 13 | 27 | trace 10 | 0 s |
+| `Db-nosettle.cfg` | `ShadowSettled` violated, exit 12 | - | - | - |
+| `Db-anyshadow.cfg` | `ShadowSettled` violated, exit 12 | - | - | - |
 
 The crash test is Zen's, `test/native-store-crash.py` in Zen's checkout
 (Linux, with strace and hb on PATH), and stays there. It uses a private

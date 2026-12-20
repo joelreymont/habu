@@ -3,7 +3,9 @@
 \ of the collector's new pair and the removal of its own pair, and
 \ CONFIGURE drops the database's map. Mappings are counted on Linux only.
 \ After CONFIGURE, a first write that grows nothing does not signal the
-\ collector: it sets the baseline a later write signals past.
+\ collector: it sets the baseline a later write signals past. When a
+\ collection that published a copy ends, the retired pair is unmapped and the
+\ copy's first open reads none of its pages, which the collector's check marked.
 require src/lib/db.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -15,8 +17,11 @@ require src/lib/test/wait.f
 package DB-GC-TEST
 private
 EXPORT DB:DATABASE-GC-DUE
+EXPORT DB:STAT-PAGE-READS
 TYPED-VARIABLE STORE DB:database
 TYPED-VARIABLE FRESH DB:database
+TYPED-VARIABLE KEPT DB:database
+variable CALLS
 variable PARKED
 variable GO
 variable LAST-ID
@@ -36,7 +41,18 @@ create FRESH-PAGES-AT PATH-CAP allot
 variable FRESH-PAGES-U
 create FRESH-ROOT-AT PATH-CAP allot
 variable FRESH-ROOT-U
+create KEPT-PAGES-AT PATH-CAP allot
+variable KEPT-PAGES-U
+create KEPT-ROOT-AT PATH-CAP allot
+variable KEPT-ROOT-U
+create COPY-PAGES-AT PATH-CAP allot
+variable COPY-PAGES-U
+create COPY-ROOT-AT PATH-CAP allot
+variable COPY-ROOT-U
 : DIR$ ( -- str ) DIR DIR-U @ >str ;
+\ The path DIR/name into at, its length into len.
+: PLACE ( str ^u8 ^n -- ) {: name:str at:^u8 len:^n :}
+   DIR$ name at FS:JOIN-PATH len ! ;
 : PAGES$ ( -- str ) PAGES-AT PAGES-U @ >str ;
 : ROOT$ ( -- str ) ROOT-AT ROOT-U @ >str ;
 : FRESH-PAGES$ ( -- str ) FRESH-PAGES-AT FRESH-PAGES-U @ >str ;
@@ -48,7 +64,11 @@ variable FRESH-ROOT-U
    DIR$ s" pages" PAGES-AT FS:JOIN-PATH PAGES-U !
    DIR$ s" root" ROOT-AT FS:JOIN-PATH ROOT-U !
    DIR$ s" fresh-pages" FRESH-PAGES-AT FS:JOIN-PATH FRESH-PAGES-U !
-   DIR$ s" fresh-root" FRESH-ROOT-AT FS:JOIN-PATH FRESH-ROOT-U ! ;
+   DIR$ s" fresh-root" FRESH-ROOT-AT FS:JOIN-PATH FRESH-ROOT-U !
+   s" kept-pages" KEPT-PAGES-AT KEPT-PAGES-U PLACE
+   s" kept-root" KEPT-ROOT-AT KEPT-ROOT-U PLACE
+   s" kept-root.native-1.pages" COPY-PAGES-AT COPY-PAGES-U PLACE
+   s" kept-root.native-1.root" COPY-ROOT-AT COPY-ROOT-U PLACE ;
 : PATHS ( -- str str ) PAGES$ ROOT$ ;
 : CHECK ( bool -- ) 0= if -1 throw then ;
 \ The kind and size of the body at id, copied into out.
@@ -162,7 +182,31 @@ variable FRESH-ROOT-U
    FRESH ['] HOLD DB:START-GC-WITH
    ['] SIGNALS [: 1 GO atomic!  FRESH DB:STOP-GC ;] finally
    s" a write that grows nothing sets the collector's baseline" type cr ;
+\ The collector's maintenance callback: more work on its first call, so its
+\ second comes on the next pass, once the first pass's collection has ended.
+: COUNTED ( ^DB:database -- bool ) drop CALLS atomic@ 1+ dup CALLS atomic! 1 = ;
+\ KEPT's collector, stopped once its first pass has ended.
+: COLLECT ( -- )
+   0 CALLS !  KEPT ['] COUNTED DB:START-GC-WITH
+   [: [: CALLS atomic@ 2 >= ;] TEST-WAIT:POLL ;] [: KEPT DB:STOP-GC ;] finally ;
+: KEPT-PAGES$ ( -- str ) KEPT-PAGES-AT KEPT-PAGES-U @ >str ;
+: KEPT-ROOT$ ( -- str ) KEPT-ROOT-AT KEPT-ROOT-U @ >str ;
+: COPY-PAGES$ ( -- str ) COPY-PAGES-AT COPY-PAGES-U @ >str ;
+: COPY-PATHS ( -- str str ) COPY-PAGES$ COPY-ROOT-AT COPY-ROOT-U @ >str ;
+\ Body 1 rewritten 200 times: some 2000 pages, a few of them live.
+: KEPT-STORE ( -- )
+   RAW [: KEPT-PAGES$ KEPT-ROOT$ DB:CREATE-STORE
+      [: 1 41 BEFORE 4096 >str DB:PUT-BODY ;] DB:WITH-TRANSACTION DB:CLOSE ;]
+   DB:WITH-HANDLE
+   KEPT-PAGES$ KEPT-ROOT$ KEPT DB:CONFIGURE
+   KEPT [: 200 0 do dup i STEP loop drop ;] DB:WITH-SESSION ;
+: KEPT-CASE ( -- )
+   KEPT-STORE COLLECT  KEPT-PAGES$ GONE
+   RAW [: DB:TELEMETRY-RESET true DB:TELEMETRY! ;] DB:WITH-HANDLE
+   RAW COPY-PATHS [: DB:VERIFY STAT-PAGE-READS DB:TELEMETRY@ ;] DB:WITH-READ
+   0= CHECK
+   s" a collection's end unmaps the retired pair, and the copy's first open reads none of its pages" type cr ;
 : RUN ( -- )
-   SETUP [: CASES BASELINE ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
+   SETUP [: CASES BASELINE KEPT-CASE ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
 RUN
 ;package

@@ -233,8 +233,8 @@ STRUCTURE map OPAQUE DERIVE addr
    FIELD dev n
    FIELD ino n
    FIELD tree n
-   FIELD token n      \ the token PIN gave it, 0 for none: orders the database's keep only
-   FIELD pins n       \ handles attached to it, plus one while the database keeps it
+   FIELD token n      \ the token KEEP gave it, 0 for none: orders the database's keep only
+   FIELD pins n       \ handles attached to it, plus one per database keep (map, shadow)
    FIELD next ^map    \ MAPS' link
 ;STRUCTURE
 CAST: >MAP-CELL ( ^n -- ^^map )
@@ -290,8 +290,8 @@ private
 : TRUE? ( -- ) LIVE? @ 0= if E-STATE throw then ;
 : WRITER ( -- ) TRUE? READER? @ 0<> if E-READ-ONLY throw then ;
 : IDLE ( -- ) WRITER TX @ 0<> WALKING? @ 0<> or if E-STATE throw then ;
-\ MAP-GATE guards MAPS, every map's pins and extents and the database's
-\ map; halts wait while it is held, so none leaves a count half changed.
+\ MAP-GATE guards MAPS, every map's pins and extents and the database's map
+\ and shadow; halts wait while it is held, so none leaves a count half changed.
 TASK:FACILITY MAP-GATE
 TYPED-VARIABLE MAPS ^map SCRATCH-ONLY \ the first map, NULL-PTR for none
 : GATED ( R [ R -- S ] -- S ) {: body :}
@@ -2302,6 +2302,9 @@ STRUCTURE database OPAQUE DERIVE addr
    FIELD gc-scheduled bool
    FIELD wakers ^waker
    FIELD map nullable<map>
+   \ The map CHECK-SHADOW verified, from KEEP-SHADOW to SETTLE-SHADOW in
+   \ GC-ON's finally: none outside a collector's pass.
+   FIELD shadow nullable<map>
    BUFFER gate TASK:FACILITY-BYTES
    FIELD turn n
    FIELD first ^waiter
@@ -2528,10 +2531,9 @@ private
    [: name PARENT FS:SYNC-DIR ;] s" lock file creation failed" DURABLE ;
 \ END LEAN GENERATED ENSURE-LOCK
 
-\ Under MAP-GATE: the handle's map takes token, and db keeps it in place of
-\ a map it keeps of another tree or an older token, or of none.
-: KEEP ( n ^database -- ) {: token:n db:^database :}
-   MAP @ {: m:^map :}
+\ Under MAP-GATE: m takes token, and db keeps it in place of a map it keeps
+\ of another tree or an older token, or of none.
+: KEEP ( ^map n ^database -- ) {: m:^map token:n db:^database :}
    token m MAP-TOKEN !
    db DATABASE-MAP @ MATCH nullable
       none OF 1 m MAP-PINS +! m NULLABLE:SOME db DATABASE-MAP ! ENDOF
@@ -2546,8 +2548,31 @@ private
 \ A failure drops the handle's pair.
 : PIN ( n ^session -- ) {: token:n st:^ :}
    st SESSION-DB @ {: db:^database :}
-   [: TAKE-MAP MAP? if [: token db KEEP ;] GATED then ;] catch
+   [: TAKE-MAP MAP? if [: MAP @ token db KEEP ;] GATED then ;] catch
    dup 0<> if DROP-DATA throw then drop ;
+\ The handle's map pinned as db's shadow, which holds none: GC-ON's finally
+\ settled the last pass's.
+: KEEP-SHADOW ( ^database -- ) {: db:^database :}
+   MAP @ {: m:^map :}
+   [: 1 m MAP-PINS +! m NULLABLE:SOME db DATABASE-SHADOW ! ;] GATED ;
+\ The selected token, and whether the selected pair's pages file is m's.
+: SHADOW-SELECTED? ( ^map ^session -- n bool ) {: m:^map st:^ :}
+   st DB-ROOT SELECTED {: token:n :}
+   token  token st DB-SLOT drop FS:TRY-STAT 0= if false exit then
+   FS:STAT-DEV@ m MAP-DEV @ = FS:STAT-INO@ m MAP-INO @ = and ;
+\ Ends db's shadow: kept as db's map when it is the selected pair's, else
+\ freed with its last pin. Throws nothing: GC-ON runs it in a finally.
+: SETTLE-SHADOW ( ^session -- ) {: st:^ :}
+   st SESSION-DB @ {: db:^database :}
+   [: db DATABASE-SHADOW @ NULLABLE:NONE db DATABASE-SHADOW ! ;] GATED
+   MATCH nullable
+      none OF ENDOF
+      some OF {: m:^map :}
+         0 false [: 2drop m st SHADOW-SELECTED? ;] catch
+         0<> if 2drop 0 false then {: token:n same:bool :}
+         [: same if m token db KEEP then m DROP-PIN ;] GATED
+      ENDOF
+   ;MATCH ;
 
 \ BEGIN LEAN GENERATED OPEN-SELECTED-MODE
 : OPEN-SELECTED-MODE ( ^session -- n )
@@ -2861,11 +2886,12 @@ private
 
 : CHECK-SHADOW ( str str ^session -- n )
    {: pages:str root:str st:^ :}
+   st SESSION-DB @ {: db:^database :}
    \ Secondary handle verifies the new tree while the old writer holds
    \ both locks. The original handle needs its manifest buffer for publish.
-   st SESSION-DB @ [:
+   db [:
       SESSION-STORAGE @ pages root
-      [: VERIFY COMMITTED-END @ ;] WITH-READ
+      [: VERIFY db KEEP-SHADOW COMMITTED-END @ ;] WITH-READ
    ;] WITH-SESSION ;
 
 \ Check the destination directory, not the old page descriptor (which
@@ -3097,7 +3123,8 @@ HB-TARGET-LINUX? 0= [if]
 \ END LEAN GENERATED RECLAIM CURRENT
 : GC-ON ( ^session -- bool )
    {: st:^ :}
-   st SESSION-STORAGE @ [: st GC-ON-HANDLE ;] WITH-HANDLE ;
+   st SESSION-STORAGE @
+   [: [: st GC-ON-HANDLE ;] [: st SETTLE-SHADOW ;] finally ;] WITH-HANDLE ;
 
 \ BEGIN LEAN GENERATED GC-ATTEMPT
 : GC-ATTEMPT ( ^database -- bool ) {: db:^ :}

@@ -3,16 +3,17 @@ EXTENDS Integers, FiniteSets, DbCommitTable
 CONSTANTS Readers, Writes, Compactions, Mutant
 ASSUME Mutant \in {"none", "dbfree", "leak", "anyfile", "nocap", "late", "nobound",
                     "replace", "rootfirst",
-                    "earlyack", "unsyncedsel", "keptlock", "repin", "noreach"}
+                    "earlyack", "unsyncedsel", "keptlock", "repin", "noreach",
+                    "nosettle", "anyshadow"}
 Slots == 0..2
 Slot(g) == IF g = 0 THEN 0 ELSE IF g % 2 = 1 THEN 1 ELSE 2
 \* Version numbers stand for an entire immutable reachable graph, not its pages.
 VARIABLES phase, selected, durableSel, root, durableRoot, data, shadow,
           done, stage, pins, tok, hfile, hmap, wmap, wfile, wend, dbmap, maps,
-          ino, fend, fsize
+          smap, ino, fend, fsize
 rvars == <<stage,pins,tok,hfile,hmap>>
 wvars == <<wmap,wfile,wend>>
-mapvars == <<dbmap,maps>>
+mapvars == <<dbmap,maps,smap>>
 hvars == <<rvars,wvars,mapvars>>
 filevars == <<ino,fend,fsize>>
 vars == <<phase,selected,durableSel,root,durableRoot,data,shadow,done,hvars,filevars>>
@@ -20,17 +21,17 @@ core == <<phase,selected,durableSel,root,durableRoot,data,shadow,done>>
 NoPin == -1
 \* A pages file is an inode; a slot's path names one, ino[s]. The OS reuses
 \* an inode only when no path, descriptor or mapping holds it. The slots,
-\* each handle and the database's keep hold at most one each, so a shadow
-\* always finds one free. fend is a file's committed end: the ghost a map's
-\* marks are checked against. fsize is the pages the file holds, past which
-\* a read fails.
+\* each handle and the database's keep hold at most one each, and its
+\* shadow keep none when a pass starts, so a shadow always finds one free.
+\* fend is a file's committed end: the ghost a map's marks are checked
+\* against. fsize is the pages the file holds, past which a read fails.
 Inos == 1..(Cardinality(Readers) + 4)
 NoIno == 0
 \* The process's maps, one per pages file, found by the file's identity, so
 \* a map's id is its file's inode. refs counts the handles on it and the
-\* database's keep; token is the one the last PIN gave it, which orders the
-\* keep only; cap is the pages its extents cover; marks the pages whose
-\* checks it holds.
+\* database's two keeps; token is the one the last KEEP gave it, which
+\* orders the keep only; cap is the pages its extents cover; marks the
+\* pages whose checks it holds.
 NoMap == 0
 Gone == [refs |-> 0, token |-> 0, cap |-> 0, marks |-> {}]
 \* Pages a version's root reaches; it grows with each write to a pair, and
@@ -45,7 +46,7 @@ Init == /\ phase = "idle" /\ selected = 0 /\ durableSel = 0
         /\ hmap = [r \in Readers |-> NoMap]
         /\ stage = [r \in Readers |-> "none"]
         /\ wmap = NoMap /\ wfile = NoIno /\ wend = 0
-        /\ dbmap = NoMap /\ maps = [i \in Inos |-> Gone]
+        /\ dbmap = NoMap /\ maps = [i \in Inos |-> Gone] /\ smap = NoMap
         /\ ino = [s \in Slots |-> IF s = 0 THEN 1 ELSE NoIno]
         /\ fend = [i \in Inos |-> IF i = 1 THEN End(0) ELSE 0]
         /\ fsize = fend
@@ -77,15 +78,18 @@ Joined(m, e) == IF maps[m].refs = 0 THEN [Gone EXCEPT !.refs = 1, !.cap = 2 * e]
 Drop(x) == CASE Mutant = "dbfree" -> Gone
              [] Mutant = "leak" -> x
              [] OTHER -> Unref(x)
-\* PIN's keep, from maps x: the handle's map m gets token t; the database
-\* keeps it in place of its map when it keeps none or one of an older token.
-KeepIn(x, m, t) ==
+\* KEEP, from maps x: map m gets token t; the database keeps it in place of
+\* its map when it keeps none or one of an older token. The maps and the
+\* database's map after.
+Kept(x, m, t) ==
   LET y == [x EXCEPT ![m].token = t]
       moves == dbmap # m /\ (dbmap = NoMap \/ Mutant = "late" \/ x[dbmap].token < t) IN
-  /\ maps' = IF moves THEN [i \in Inos |-> IF i = m THEN [y[i] EXCEPT !.refs = @ + 1]
-                                          ELSE IF i = dbmap THEN Drop(y[i]) ELSE y[i]]
-             ELSE y
-  /\ dbmap' = IF moves THEN m ELSE dbmap
+  [maps |-> IF moves THEN [i \in Inos |-> IF i = m THEN [y[i] EXCEPT !.refs = @ + 1]
+                                        ELSE IF i = dbmap THEN Drop(y[i]) ELSE y[i]]
+            ELSE y,
+   db |-> IF moves THEN m ELSE dbmap]
+\* PIN's keep of the handle's map m.
+KeepIn(x, m, t) == LET k == Kept(x, m, t) IN maps' = k.maps /\ dbmap' = k.db
 \* The writer's handle closes.
 WDrop == /\ wmap' = NoMap /\ wfile' = NoIno /\ wend' = 0
          /\ maps' = IF wmap = NoMap THEN maps ELSE [maps EXCEPT ![wmap] = Unref(@)]
@@ -116,13 +120,16 @@ Ack == /\ phase \in IF Mutant = "earlyack" THEN {"root-renamed", "root-synced"}
        /\ UNCHANGED <<selected,durableSel,root,durableRoot,data,shadow,hvars,filevars>>
 \* The collector holds the writer's lease, so no DB:WRITE handle is open;
 \* RECLAIM-CURRENT's own, which attaches in its OPEN, is modelled from its
-\* first page check (WCheck).
-\* PICK-SHADOW finds the slot's path empty, as Retire left it, and
-\* CREATE-DATA makes a new pages file there, exclusively: an inode no path,
-\* descriptor or map holds.
+\* first page check (WCheck). A pass starts once the last one's settle has
+\* run (GC-ON), so the database keeps no shadow; under "nosettle" GC-ON
+\* runs no settle.
+\* PICK-SHADOW finds the slot's path empty, as Retire or Discard left it,
+\* and CREATE-DATA makes a new pages file there, exclusively: an inode no
+\* path, descriptor or map holds.
 ShadowStart == LET s == Slot(selected+1)
                    f == CHOOSE i \in Inos : ~Held(i) IN
                /\ phase = "idle" /\ selected < Compactions /\ wmap = NoMap
+               /\ (smap = NoMap \/ Mutant = "nosettle")
                /\ s # Active
                /\ Mark("shadow-copy") /\ shadow' = s
                /\ ino' = [ino EXCEPT ![s] = f]
@@ -139,12 +146,15 @@ ShadowRootSync == /\ phase = "shadow-data-synced" /\ Mark("shadow-root-synced")
                   /\ fend' = [fend EXCEPT ![ino[shadow]] = End(root[Active])]
                   /\ UNCHANGED <<selected,durableSel,data,shadow,done,hvars,ino,fsize>>
 \* CHECK-SHADOW's WITH-READ attaches to the shadow file's map in its
-\* ADMIT-ROOT, VERIFY marks its pages and the close drops the pin, so its
-\* marks stay only where another handle's ADMIT-ROOT attach holds that map.
+\* ADMIT-ROOT and VERIFY marks its pages; KEEP-SHADOW pins that map as the
+\* database's shadow, which keeps none (ShadowStart), and the close drops
+\* the handle's pin.
 Verify == LET f == ino[shadow]
-              e == End(root[shadow]) IN
+              e == End(root[shadow])
+              m == Find(f) IN
           /\ phase = "shadow-root-synced" /\ Mark("shadow-verified")
-          /\ maps' = IF Live(f) THEN [maps EXCEPT ![f] = Marked(Grown(@, e), e)] ELSE maps
+          /\ maps' = [maps EXCEPT ![m] = Marked(Joined(m, e), e)]
+          /\ smap' = m
           /\ UNCHANGED <<selected,durableSel,root,durableRoot,data,shadow,done,rvars,wvars,dbmap,filevars>>
 \* The cutover: the database keeps the old pair's map until a PIN of the
 \* new token.
@@ -164,7 +174,36 @@ Retire == /\ phase \in {"selector-synced","cleanup-ready"} /\ Mark("idle")
           /\ shadow' = NoPin
           /\ ino' = [s \in Slots |-> IF s = Active THEN ino[s] ELSE NoIno]
           /\ WDrop
-          /\ UNCHANGED <<selected,durableSel,done,rvars,dbmap,fend,fsize>>
+          /\ UNCHANGED <<selected,durableSel,done,rvars,dbmap,smap,fend,fsize>>
+\* RECLAIM ends with the verified copy unpublished: op 4 retires its names;
+\* a selector write that throws before it writes leaves them to the next
+\* pass's RETIRE-INACTIVE, which this step folds in. RECLAIM-CURRENT's
+\* handle closes.
+Discard == /\ phase = "shadow-verified" /\ Mark("idle")
+           /\ root' = [root EXCEPT ![shadow] = -1]
+           /\ durableRoot' = [durableRoot EXCEPT ![shadow] = -1]
+           /\ data' = [data EXCEPT ![shadow] = {}]
+           /\ ino' = [ino EXCEPT ![shadow] = NoIno]
+           /\ shadow' = NoPin
+           /\ WDrop
+           /\ UNCHANGED <<selected,durableSel,done,rvars,dbmap,smap,fend,fsize>>
+\* SETTLE-SHADOW, as GC-ON's pass ends, after RECLAIM-CURRENT's handle closed
+\* and the writer's lease was given back: when the selected pair's pages
+\* file is the shadow's, KEEP keeps it with the selected token as PIN does
+\* for an open; then the shadow's pin is dropped. Its sections are one step:
+\* no other step reads the shadow keep, its pin holds the map to the last
+\* section, and only a collection changes the selection, which this process
+\* starts only after the settle. A throw of SELECTED or the stat drops it
+\* unkept. Under "anyshadow" it keeps the shadow whatever pair is selected.
+Settle == LET m == smap
+              keep == Mutant = "anyshadow" \/ m = ino[Active] IN
+          /\ Mutant # "nosettle" /\ m # NoMap /\ shadow = NoPin
+          /\ \E kept \in IF keep THEN BOOLEAN ELSE {FALSE} :
+               LET k == IF kept THEN Kept(maps, m, selected) ELSE [maps |-> maps, db |-> dbmap] IN
+               /\ maps' = [k.maps EXCEPT ![m] = Drop(@)]
+               /\ dbmap' = k.db
+          /\ smap' = NoMap
+          /\ UNCHANGED <<core,rvars,wvars,filevars>>
 \* A reader handle's open, OPEN-SELECTED-MODE: SELECTED; the pages file at
 \* the token's slot path opened, then its root file read and ADMIT-ROOT;
 \* SELECTED again as the confirm; then PIN. A failed step closes the pair
@@ -205,7 +244,7 @@ Admit(r) == LET s == Slot(tok[r])
             /\ hmap' = IF attach THEN [hmap EXCEPT ![r] = m] ELSE hmap
             /\ maps' = IF attach THEN [maps EXCEPT ![m] = IF ok THEN Marked(x, e) ELSE x]
                        ELSE maps
-            /\ UNCHANGED <<core,tok,hfile,wvars,dbmap,filevars>>
+            /\ UNCHANGED <<core,tok,hfile,wvars,dbmap,smap,filevars>>
 Confirm(r) == /\ stage[r] = "open" /\ selected = tok[r]
               /\ stage' = [stage EXCEPT ![r] = "confirmed"]
               /\ UNCHANGED <<core,pins,tok,hfile,hmap,wvars,mapvars,filevars>>
@@ -218,7 +257,7 @@ Map(r) == LET e == End(pins[r])
           /\ stage[r] = "confirmed"
           /\ stage' = [stage EXCEPT ![r] = "pinned"]
           /\ KeepIn([maps EXCEPT ![m] = Marked(Grown(maps[m], e), e)], m, tok[r])
-          /\ UNCHANGED <<core,pins,tok,hfile,hmap,wvars,filevars>>
+          /\ UNCHANGED <<core,pins,tok,hfile,hmap,wvars,smap,filevars>>
 \* CLOSE, or a failed open's DROP-DATA, calls UNPIN.
 Unpin(r) == /\ stage[r] # "none"
             /\ stage' = [stage EXCEPT ![r] = "none"]
@@ -228,7 +267,7 @@ Unpin(r) == /\ stage[r] # "none"
             /\ hmap' = [hmap EXCEPT ![r] = NoMap]
             /\ maps' = IF hmap[r] = NoMap THEN maps
                        ELSE [maps EXCEPT ![hmap[r]] = Unref(@)]
-            /\ UNCHANGED <<core,wvars,dbmap,filevars>>
+            /\ UNCHANGED <<core,wvars,dbmap,smap,filevars>>
 \* OPEN-WRITE between transactions, under the writer's lease: OPEN, whose
 \* ADMIT-ROOT attaches the handle to the selected pair's file (modelled here,
 \* without its root page's mark), then PIN with the selected token.
@@ -238,7 +277,7 @@ WPin == LET f == ino[Active]
         /\ phase = "idle" /\ wmap = NoMap
         /\ wmap' = m /\ wfile' = f /\ wend' = e
         /\ KeepIn([maps EXCEPT ![m] = Joined(m, e)], m, selected)
-        /\ UNCHANGED <<core,rvars,filevars>>
+        /\ UNCHANGED <<core,rvars,smap,filevars>>
 \* A page check of the writer's handle: a transaction's reads, or the
 \* collector's VERIFY-NODE and COPY-TREE on RECLAIM-CURRENT's plain OPEN,
 \* whose ADMIT-ROOT attach is modelled at its first. KIND-AT, bounded by
@@ -255,22 +294,23 @@ WCheck == LET synced == Mutant = "nobound" /\ phase = "append-synced"
              \/ synced /\ wmap # NoMap
           /\ maps' = [maps EXCEPT ![m] = Marked(x, e)]
           /\ wmap' = m /\ wfile' = f /\ wend' = e
-          /\ UNCHANGED <<core,rvars,dbmap,filevars>>
+          /\ UNCHANGED <<core,rvars,dbmap,smap,filevars>>
 \* DB:WRITE's handle closes between transactions.
 WClose == /\ phase = "idle" /\ wmap # NoMap
           /\ WDrop
-          /\ UNCHANGED <<core,rvars,dbmap,filevars>>
+          /\ UNCHANGED <<core,rvars,dbmap,smap,filevars>>
 \* The readers' process ends: its maps go with it.
 Closed == /\ stage' = [r \in Readers |-> "none"]
           /\ pins' = [r \in Readers |-> NoPin] /\ tok' = [r \in Readers |-> NoPin]
           /\ hfile' = [r \in Readers |-> NoIno] /\ hmap' = [r \in Readers |-> NoMap]
           /\ wmap' = NoMap /\ wfile' = NoIno /\ wend' = 0
-          /\ dbmap' = NoMap /\ maps' = [i \in Inos |-> Gone]
+          /\ dbmap' = NoMap /\ maps' = [i \in Inos |-> Gone] /\ smap' = NoMap
 \* Killing the owner process does not roll an OS-visible rename back.
 \* Other processes' pinned FDs and maps may continue; a power loss closes
-\* all. A writer handle in the readers' process makes it the owner.
+\* all. A writer handle in the readers' process, or a shadow keep while its
+\* pass holds the writer's lease, makes it the owner.
 Kill == /\ phase # "crashed" /\ Mark("crashed")
-        /\ \/ wmap = NoMap /\ UNCHANGED hvars
+        /\ \/ wmap = NoMap /\ (smap = NoMap \/ shadow = NoPin) /\ UNCHANGED hvars
            \/ Closed
         /\ UNCHANGED <<selected,durableSel,root,durableRoot,data,shadow,done,filevars>>
 \* Between rename and directory fsync, a power loss may persist either
@@ -294,11 +334,11 @@ RecoverSelect == /\ phase = "reopened" /\ Mark("cleanup-ready")
                  /\ UNCHANGED <<selected,root,data,shadow,done,hvars,filevars>>
 TxWork == Stage \/ DataSync \/ RootRename \/ RootSync \/ Ack
 GCWork == ShadowDataSync \/ ShadowRootSync \/ Verify \/ SelectRename
-          \/ SelectSync \/ Retire
+          \/ SelectSync \/ Retire \/ Settle
 Work == TxWork \/ GCWork \/ Reopen \/ RecoverSelect
 Read(r) == Select(r) \/ Open(r) \/ Record(r) \/ Admit(r) \/ Confirm(r) \/ Map(r) \/ Unpin(r)
 Write == WPin \/ WCheck \/ WClose
-Next == Begin \/ ShadowStart \/ Abort \/ Work \/ Write \/ Kill \/ PowerLoss
+Next == Begin \/ ShadowStart \/ Abort \/ Discard \/ Work \/ Write \/ Kill \/ PowerLoss
         \/ \E r \in Readers : Read(r)
 Spec == Init /\ [][Next]_vars
 Safe == /\ root[Active] \in data[Active] /\ durableRoot[Durable] \in data[Durable]
@@ -310,7 +350,9 @@ Handles(m) == {r \in Readers : hmap[r] = m}
 MapLive == /\ \A r \in Readers : hmap[r] # NoMap => Live(hmap[r])
            /\ wmap # NoMap => Live(wmap)
            /\ dbmap # NoMap => Live(dbmap)
-NoLeak == \A m \in Inos : Live(m) => m = dbmap \/ m = wmap \/ Handles(m) # {}
+           /\ smap # NoMap => Live(smap)
+NoLeak == \A m \in Inos : Live(m) =>
+            m = dbmap \/ m = smap \/ m = wmap \/ Handles(m) # {}
 MapFits == /\ \A r \in Readers : hmap[r] # NoMap /\ Live(hmap[r]) =>
                 /\ hmap[r] = hfile[r]
                 /\ End(pins[r]) <= maps[hmap[r]].cap
@@ -326,9 +368,17 @@ MarksCommitted == \A m \in Inos : Live(m) => \A p \in maps[m].marks :
 \* A map that stays live keeps every mark: no page is checked twice.
 MarksKept == [][\A m \in Inos : Live(m) /\ maps'[m].refs > 0 =>
                   maps[m].marks \subseteq maps'[m].marks]_vars
-\* Liveness is conditional: crashes/abort cease, the worker progresses and
-\* every open handle closes. The collector may wait on writer handles that
-\* open again, so its start is strongly fair.
+\* No map of an unpublished copy is kept after its settle: the shadow keep
+\* holds the open pass's copy, or the ended pass's until its settle, which
+\* the next pass waits for; and a map of a file no path names that the
+\* database keeps is a retired pair's, of a token older than the selected,
+\* never a discarded copy's that a settle kept.
+ShadowSettled == /\ smap # NoMap => shadow = NoPin \/ smap = ino[shadow]
+                 /\ (dbmap # NoMap /\ \A s \in Slots : ino[s] # dbmap) =>
+                      maps[dbmap].token < selected
+\* Liveness is conditional: crashes, aborts and discards cease, the worker
+\* progresses and every open handle closes. The collector may wait on
+\* writer handles that open again, so its start is strongly fair.
 LiveSpec == Init /\ [][(Begin \/ ShadowStart \/ Work \/ Write \/ \E r \in Readers : Read(r))]_vars
                  /\ WF_vars(Work) /\ WF_vars(Begin) /\ SF_vars(ShadowStart)
                  /\ WF_vars(WClose) /\ \A r \in Readers : WF_vars(Unpin(r))
