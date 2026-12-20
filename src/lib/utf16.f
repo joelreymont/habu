@@ -2,18 +2,21 @@
 \ positions take by default), the order of two texts' units (COMPARE), the same
 \ three for WTF-8 text (WTF8-UNITS, WTF8-OFFSET, WTF8-COMPARE), strict UTF-16LE
 \ conversion both ways, strict UTF-16BE decoding, WTF-8 to and from UTF-16LE in
-\ a caller's span (WTF8>LE, LE>WTF8), and UTF-16LE appended to a vector as WTF-8
-\ (APPEND-LE>WTF8). UNITS, OFFSET and
+\ a caller's span (WTF8>LE, LE>WTF8), UTF-16LE appended to a vector as WTF-8
+\ (APPEND-LE>WTF8), and WTF-8 appended to a vector as .NET's UTF-8 of it
+\ (WTF8>UTF8+). UNITS, OFFSET and
 \ COMPARE take each byte UTF8:NEXT answers as `raw-byte` as one unit, U+FFFD,
 \ departing from Unicode's maximal-subpart practice (chapter 3, "U+FFFD
 \ Substitution of Maximal Subparts") only for a truncated sequence that starts
 \ well (E2 82 then `A`, or F0 9F 98 at the span's end), which that practice
-\ makes one U+FFFD. A negative length or unit index is E-STR-BOUNDS. Every
-\ conversion is strict: no replacement character, BOM, terminator or
-\ normalisation; NUL is ordinary; input may not overlap the destination. An
-\ APPEND- conversion appends to a vector without clearing it, which may move its
-\ storage; a negative length throws before a byte moves, any other throw may
-\ leave part of the append, which the caller discards. WTF-8 is UTF-8 that also
+\ makes one U+FFFD. A negative length or unit index is E-STR-BOUNDS, thrown
+\ before a byte moves, except at WTF8>UTF8+, which takes a length of 0 or
+\ more. Every conversion is strict but for WTF8>UTF8+'s U+FFFD for a lone
+\ surrogate: no replacement character, BOM, terminator or normalisation; NUL
+\ is ordinary; input may not overlap the destination. An APPEND- conversion
+\ and WTF8>UTF8+ append to a vector without clearing it, which may move its
+\ storage; a throw may leave part of the append, which the caller discards.
+\ WTF-8 is UTF-8 that also
 \ spells a surrogate, U+D800 to U+DFFF, in its three bytes ED A0 80 to ED BF BF,
 \ so any UTF-16 converts to bytes and back unchanged: a pair is always the
 \ four-byte scalar it encodes. WTF8>LE and LE>WTF8 write from the span's start
@@ -112,6 +115,11 @@ public
    {: unit:n :}
    unit HIGH-FIRST >= unit LOW-FIRST < and ;
 
+\ Whether the unit is a low (trailing) surrogate, $DC00 to $DFFF.
+: LOW? ( n -- bool )
+   {: unit:n :}
+   unit LOW-FIRST >= unit LOW-END < and ;
+
 private
 
 \ A place is a byte and the low surrogate due from the pair before it, else 0,
@@ -162,10 +170,6 @@ public
    [: UTF8-CODE ;] COMPARE-BY ;
 
 private
-
-: LOW? ( n -- bool )
-   {: unit:n :}
-   unit LOW-FIRST >= unit LOW-END < and ;
 
 \ The decoding words below take READ, which answers the unit at a byte in the
 \ input's byte order (LE:U16@ or BE:U16@).
@@ -351,5 +355,28 @@ public
 \ COMPARE of WTF-8 texts.
 : WTF8-COMPARE ( str str -- n )
    [: WTF8-CODE ;] COMPARE-BY ;
+
+private
+
+\ The character at byte at, appended to the vector: the next byte.
+: REPLACE-STEP ( n str ^VEC:vector<u8> -- n )
+   {: at:n s:str v:^ :}
+   s at UTF8:NEXT-WTF8 MATCH UTF8:scalar-step
+      scalar OF
+         {: c:n next:n :}
+         c SURROGATE? if REPLACEMENT else c then v UTF8:APPEND-SCALAR
+         next
+      ENDOF
+      raw-byte OF 2drop E-UTF8 throw ENDOF
+   ;MATCH ;
+
+public
+
+\ The UTF-8 .NET's Encoding.UTF8.GetBytes writes for the text's UTF-16: a lone
+\ surrogate is U+FFFD, EF BF BD, and every byte WTF8>LE rejects is E-UTF8.
+: WTF8>UTF8+ ( str ^VEC:vector<u8> -- )
+   {: s:str v:^ :}
+   0 begin dup s STR:LEN < while s v REPLACE-STEP repeat
+   drop ;
 
 ;package

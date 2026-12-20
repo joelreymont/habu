@@ -1,7 +1,8 @@
 \ utf16-test.f - UTF-16 code units of UTF-8 spans, the byte back from a unit,
 \ their order, the same three for WTF-8, strict UTF-16LE conversion, strict
-\ UTF-16BE decoding, WTF-8 to and from UTF-16LE in a span, and UTF-16LE
-\ appended to a vector as WTF-8, through src/lib/utf16.f.
+\ UTF-16BE decoding, WTF-8 to and from UTF-16LE in a span, UTF-16LE appended
+\ to a vector as WTF-8, and WTF-8 appended as .NET's UTF-8, through
+\ src/lib/utf16.f.
 \ Run: bin/hb --load src/lib/utf16-test.f
 \ The cases pin edges and rejections, their counts and bytes written from the
 \ definitions. The property draws mixed texts and checks them against a model
@@ -483,6 +484,29 @@ variable PAST
    s\" \xED\xB0\x80" s\" \xF0\x9F\x98\x80" 1 WTF8-COMPARE=       \ U+DC00 above D83D DE00
    s\" \xED\xA0\xBD\xEE\x80\x80" s\" \xF0\x9F\x98\x80" 1 WTF8-COMPARE= ; \ D83D E000 above D83D DE00
 
+\ ---- WTF-8 as the UTF-8 .NET's Encoding.UTF8 writes -------------------------
+
+: WTF8>UTF8= ( str str -- )
+   {: text:str want:str :}
+   LE-BUF MADE 0 VEC:RESIZE
+   text LE-BUF MADE UTF16:WTF8>UTF8+
+   LE-BUF MADE GOT$ want T$= ;
+
+: WTF8>UTF8-CASES ( -- )
+   LE-BUF FRESH
+   \ Every width, U+D7FF and U+E000 beside the surrogates: unchanged.
+   s\" a\xC3\xA9\xED\x9F\xBF\xEE\x80\x80\xF0\x9F\x98\x80"
+   s\" a\xC3\xA9\xED\x9F\xBF\xEE\x80\x80\xF0\x9F\x98\x80" WTF8>UTF8=
+   s\" \xED\xA0\x80" s\" \xEF\xBF\xBD" WTF8>UTF8=                      \ a lone high surrogate
+   s\" a\xED\xBF\xBFb" s\" a\xEF\xBF\xBDb" WTF8>UTF8=                  \ a lone low surrogate
+   LE-BUF MADE 0 VEC:RESIZE  s" xy" LE-BUF MADE VEC:APPEND           \ bytes before stay
+   s\" \xED\xB0\x80" LE-BUF MADE UTF16:WTF8>UTF8+
+   LE-BUF MADE GOT$ s\" xy\xEF\xBF\xBD" T$=
+   \ A pair spelled as its halves.
+   [: s\" \xED\xA0\xBD\xED\xB8\x80" LE-BUF MADE UTF16:WTF8>UTF8+ ;] UTF16:E-UTF8 TTHROWSQ
+   [: s\" a\xFF" LE-BUF MADE UTF16:WTF8>UTF8+ ;] UTF16:E-UTF8 TTHROWSQ  \ a byte no UTF-8 holds
+   LE-BUF RELEASE ;
+
 \ ---- WTF-8 of drawn UTF-16 against its units --------------------------------
 \ Two UTF-16LE texts share some units and differ in others, each drawn from an
 \ edge of a range, so lone and paired surrogates meet in both orders.
@@ -583,6 +607,13 @@ TYPED-VARIABLE TEXT-B nullable<VEC:vector<u8>>
    $DBFF UTF16:HIGH? TTRUE
    $DC00 UTF16:HIGH? TFALSE ;
 
+\ The low surrogates' edges, and the units beside them, which are none.
+: LOWS ( -- )
+   $DBFF UTF16:LOW? TFALSE
+   $DC00 UTF16:LOW? TTRUE
+   $DFFF UTF16:LOW? TTRUE
+   $E000 UTF16:LOW? TFALSE ;
+
 : MAIN ( -- )
    T-RESET
    UNIT-EDGES
@@ -593,8 +624,10 @@ TYPED-VARIABLE TEXT-B nullable<VEC:vector<u8>>
    WTF
    PROPERTY
    HIGHS
+   LOWS
    COMPARES
    WTF8-MEASURES
+   WTF8>UTF8-CASES
    WTF8-PROPERTY
    T-REPORT
    s" utf16-test: ok" type cr ;
