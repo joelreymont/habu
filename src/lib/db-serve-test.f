@@ -468,6 +468,8 @@ TYPED-VARIABLE STORE DB:database
    TURN-KIND 31 REQUEST END-FRAME
    32 PINNED drop
    1 UNLOCK ! LOCK-TASK JOINED
+   \ Drops the map STORE keeps from its writer, which RELEASED would count.
+   PAGES$ ROOT$ STORE DB:CONFIGURE
    33 GRANTED drop END-FRAME HANG-UP FIRST-TASK JOINED ;
 \ A session granted a TURN, its record kept.
 : OPENED ( -- ) FIRST-TASK ATTACH WELCOMED 41 GRANTED drop ;

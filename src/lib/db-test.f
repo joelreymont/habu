@@ -10,6 +10,10 @@
 \ counts E-STORE-FILE and no file code.
 \ COMMITS counts the commits that change the root, a compacted copy keeps
 \ it, and CHANGED? answers whether COMMIT will publish.
+\ A database's handles share its pages file's map: a page one snapshot
+\ checked is read by no later snapshot or writer, a writer reads its own
+\ commits' pages once, and a map that grows keeps its marks; a map a
+\ writer made, kept past its close, leaves the store's lock free.
 \ Run: bin/hb --load src/lib/db-test.f
 
 require src/core/exit-status.f
@@ -360,11 +364,80 @@ variable GEN-START   \ COMMITS of the new store
       GEN-HANDLE COPY-PATHS ['] GEN-COPY DB:WITH-READ ;]
    [: GEN-DIR$ FS:REMOVE-TREE ;] finally ;
 
+\ Telemetry v1's counter of pages read and checked.
+1 constant PAGE-READS
+TYPED-VARIABLE MDB DB:database
+create MAP-MAKER DB:HANDLE-BYTES allot
+create MAP-DIR PATH-CAP allot
+variable MAP-DIR-U
+create MAP-PAGES PATH-CAP allot
+variable MAP-PAGES-U
+create MAP-ROOT PATH-CAP allot
+variable MAP-ROOT-U
+variable MAP-KEYS     \ keys 1 to MAP-KEYS hold their own number
+2000 constant MAP-STEP \ keys a transaction adds
+: MAP-DIR$ ( -- str ) MAP-DIR MAP-DIR-U @ >str ;
+: MAP-PATHS ( -- str str )
+   MAP-PAGES MAP-PAGES-U @ >str MAP-ROOT MAP-ROOT-U @ >str ;
+: MAP-PAGES-NOW ( -- n ) MAP-PAGES MAP-PAGES-U @ >str FS:FILE-SIZE 512 / ;
+: ADD-KEYS ( -- )
+   MAP-KEYS @ MAP-STEP + {: last:n :}
+   last 1+ MAP-KEYS @ 1+ ?do i i DB:PUT loop last MAP-KEYS ! ;
+: READ-ALL ( -- )
+   true MAP-KEYS @ 1+ 1 ?do i DB:GET swap i = and and loop TTRUE ;
+\ The pages the active handle read and checked while body ran.
+: READS ( [ -- ] -- n ) {: body :}
+   DB:TELEMETRY-RESET true DB:TELEMETRY!
+   body execute PAGE-READS DB:TELEMETRY@ ;
+: MAP-SNAPSHOT ( -- n )
+   MDB [: [: ['] READ-ALL READS ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;
+\ Each commit's pages are read once, by the read after it; the last
+\ read finds every page checked.
+: GROW-STEPS ( -- )
+   4 0 do
+      DB:TELEMETRY-RESET true DB:TELEMETRY!
+      ['] ADD-KEYS DB:WITH-TRANSACTION READ-ALL
+      s" a writer reads only the pages its last commit wrote" T-LABEL
+      PAGE-READS DB:TELEMETRY@ DB:STAT-PAGE-WRITES DB:TELEMETRY@ <= TTRUE
+   loop
+   s" a writer reads none of its own committed pages twice" T-LABEL
+   ['] READ-ALL READS 0 T= ;
+: SAME-PUT ( -- ) 1 1 DB:PUT ;
+: SAME-UPDATE ( -- ) MDB [: ['] SAME-PUT DB:UPDATE ;] DB:WITH-SESSION ;
+\ The first write makes the map, from its own descriptor, which holds the
+\ store's lock; the database keeps the map once the write closes.
+: LOCK-STEPS ( -- )
+   MAP-PATHS MDB DB:CONFIGURE SAME-UPDATE
+   s" a write after one whose map the database keeps takes the store's lock" T-LABEL
+   ['] SAME-UPDATE catch 0 T= ;
+: MAP-STEPS ( -- )
+   LOCK-STEPS
+   MAP-PATHS MDB DB:CONFIGURE
+   MAP-SNAPSHOT drop MAP-PAGES-NOW {: first:n :}
+   s" a page a snapshot checked is not read by a writer" T-LABEL
+   MDB [: [: ['] READ-ALL READS ;] DB:WRITE ;] DB:WITH-SESSION 0 T=
+   MDB [: ['] GROW-STEPS DB:WRITE ;] DB:WITH-SESSION
+   s" the store grew past twice its pages at its first map" T-LABEL
+   MAP-PAGES-NOW first 2 * > TTRUE
+   s" a map grown past its first extent keeps every mark" T-LABEL
+   MAP-SNAPSHOT 0 T= ;
+: MAP-CASES ( -- )
+   s" hb-db-maps" FS:MKTEMP-DIR {: made:str :}
+   made STR:DATA MAP-DIR made STR:LEN BYTE-COPY made STR:LEN MAP-DIR-U !
+   MAP-DIR$ s" pages" MAP-PAGES FS:JOIN-PATH MAP-PAGES-U !
+   MAP-DIR$ s" root" MAP-ROOT FS:JOIN-PATH MAP-ROOT-U !
+   0 MAP-KEYS !
+   [: MAP-MAKER [: MAP-PATHS DB:CREATE-STORE ['] ADD-KEYS DB:WITH-TRANSACTION
+         DB:CLOSE ;] DB:WITH-HANDLE
+      MAP-STEPS ;]
+   [: MAP-DIR$ FS:REMOVE-TREE ;] finally ;
+
 : RUN ( -- )
    T-RESET
    FILE-FAULT-CASES
    FAULT-CASES
    COMMITS-CASES
+   MAP-CASES
    s" src/lib/db.f" s" COMMIT-PUBLICATION" s" DbCommit" TEST-FSM:TABLE-IS-MODEL
    TURN-CASES
    T-REPORT ;

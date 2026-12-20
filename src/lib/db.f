@@ -1,5 +1,14 @@
 \ Append-only native B+ tree for one cooperating writer and pinned readers.
 \ Separate sibling page and root files; readers inside this engine are serial.
+\ A page is marked in its pages file's map only after its bytes passed the
+\ checks and only up to the marking handle's COMMITTED-END; nothing rewrites
+\ or trims a committed page. An open opens DATA before it reads the root
+\ record, and CREATE-DATA makes a slot's pages file only after PICK-SHADOW
+\ removed its root, so the record a handle admits is DATA's own or one
+\ written after DATA's pair was retired, which no writer touches again
+\ (writers read the selector under the stable lock): the page ids it names
+\ hold final bytes in DATA's file. So the root page a reused handle marks in
+\ ADMIT-ROOT before any confirm is sound.
 require src/lib/error.f
 require src/lib/fsm.f
 require src/lib/fs.f
@@ -204,13 +213,25 @@ HOT-FIRST HOT-BYTES * constant HOT-FIRST-BYTES
 : HOT-SLOT ( n -- ^u8 ) HOT-COUNT @ 1- and HOT-BYTES * HOT @ swap VEC:AT ;
 \ Committed pages never change, so a kind byte goes only from 0 to the one
 \ kind the page's checked bytes have: plain stores suffice across tasks.
-STRUCTURE map OPAQUE DERIVE addr
-   FIELD base ^u8     \ the pages file, from byte 0
+\ The pages file mapped from byte 0, with the kinds of ids from+1 to cap (0
+\ unchecked, 1 tree, 2 body); fixed once linked, unmapped only with its map.
+STRUCTURE extent OPAQUE DERIVE addr
+   FIELD base ^u8
    FIELD cap n        \ pages mapped
-   FIELD kinds ^u8    \ cap+1 bytes by page id: 0 not admitted, 1 tree, 2 body
+   FIELD from n
+   FIELD kinds ^u8    \ page id's at kinds + id - from - 1
+   FIELD older ^extent \ NULL-PTR for the first
+;STRUCTURE
+\ One map per pages file, found in MAPS by dev, ino and tree; it holds the
+\ file, so dev and ino are not reused while a mark in it stands.
+STRUCTURE map OPAQUE DERIVE addr
+   FIELD newest ^extent
+   FIELD dev n
+   FIELD ino n
    FIELD tree n
-   FIELD token n
-   FIELD pins n       \ handles reading through it, plus one while the database names it
+   FIELD token n      \ the token PIN gave it, 0 for none: orders the database's keep only
+   FIELD pins n       \ handles attached to it, plus one while the database keeps it
+   FIELD next ^map    \ MAPS' link
 ;STRUCTURE
 CAST: >MAP-CELL ( ^n -- ^^map )
 : MAP? ( -- bool ) 6 SCRATCH @ 0<> ;
@@ -226,8 +247,10 @@ CAST: >MAP-CELL ( ^n -- ^^map )
 : BODY-END ( -- ^n ) 8 SCRATCH ;
 : BODY-USED ( -- ^n ) 9 SCRATCH ;
 : BOOTSTRAP? ( -- ^n ) 10 SCRATCH ;
-\ The end the handle's map was pinned for; zero while it has none.
-: MAP-END ( -- ^n ) 13 SCRATCH ;
+\ The newest extent of the handle's map it has seen; zero while it has none.
+CAST: >EXTENT-CELL ( ^n -- ^^extent )
+: EXTENT? ( -- bool ) 13 SCRATCH @ 0<> ;
+: EXTENT ( -- ^^extent ) 13 SCRATCH >EXTENT-CELL ;
 \ A served handle's cache, its token's cache record (CACHE, below), zero
 \ for a local handle; and its server pin's request id, zero for none, as
 \ for the writer's handle, whose pin END gives back.
@@ -259,29 +282,60 @@ private
 : TRUE? ( -- ) LIVE? @ 0= if E-STATE throw then ;
 : WRITER ( -- ) TRUE? READER? @ 0<> if E-READ-ONLY throw then ;
 : IDLE ( -- ) WRITER TX @ 0<> WALKING? @ 0<> or if E-STATE throw then ;
-\ MAP-GATE guards every map's pins and the database's map; halts wait
-\ while it is held, so none leaves a count half changed.
+\ MAP-GATE guards MAPS, every map's pins and extents and the database's
+\ map; halts wait while it is held, so none leaves a count half changed.
 TASK:FACILITY MAP-GATE
+TYPED-VARIABLE MAPS ^map SCRATCH-ONLY \ the first map, NULL-PTR for none
 : GATED ( R [ R -- S ] -- S ) {: body :}
    TASK:DEFER-ENTER MAP-GATE TASK:GET
    body [: MAP-GATE TASK:RELEASE TASK:DEFER-LEAVE ;] finally ;
 
-\ A map of the handle's pages file, pinned once, for the caller.
-: MAKE-MAP ( n n n -- ^map ) {: end:n tree:n token:n :}
-   end 2 * {: cap:n :}
-   HEAP:ALLOCATOR [type] map ALLOC:NEW {: m:^map :}
-   [: HEAP:ALLOCATOR cap 1+ ALLOC:BYTES drop m MAP-KINDS !
+\ Pages of an extent made to cover page id: twice id, mapped past the file's
+\ end; on Windows, where a view cannot pass the end, the pages the file holds.
+: EXTENT-PAGES ( n -- n )
+   HB-TARGET-WINDOWS? if
+      drop DATA ['] FS:FD-STAT FILE-CALL FS:STAT-SIZE@ PAGE-BYTES /
+   else 2 * then ;
+\ An extent mapping the handle's pages file's first cap pages, with kinds
+\ for the ids past from, older below it.
+: NEW-EXTENT ( n n ^extent -- ^extent ) {: from:n cap:n older:^extent :}
+   HEAP:ALLOCATOR [type] extent ALLOC:NEW {: e:^extent :}
+   [: HEAP:ALLOCATOR cap from - ALLOC:BYTES drop e EXTENT-KINDS !
       DATA FD>N cap PAGE-BYTES * OS-FILE:MAP-READ MATCH nullable
          none OF OS-FILE:ERRNO s" the store's pages file could not be mapped" STORE-FAULT ENDOF
          some OF ENDOF
-      ;MATCH m MAP-BASE ! ;] catch {: code:n :}
+      ;MATCH e EXTENT-BASE ! ;] catch {: code:n :}
    code 0<> if
-      HEAP:ALLOCATOR m MAP-KINDS @ ALLOC:FREE HEAP:ALLOCATOR m ALLOC:DELETE code throw
+      HEAP:ALLOCATOR e EXTENT-KINDS @ ALLOC:FREE HEAP:ALLOCATOR e ALLOC:DELETE code throw
    then
-   cap m MAP-CAP ! tree m MAP-TREE ! token m MAP-TOKEN ! 1 m MAP-PINS ! m ;
+   cap e EXTENT-CAP ! from e EXTENT-FROM ! older e EXTENT-OLDER ! e ;
+\ A map of the handle's pages file, of dev, ino and tree, its one extent
+\ made to cover end; neither pinned nor linked.
+: MAKE-MAP ( n n n n -- ^map ) {: end:n tree:n dev:n ino:n :}
+   HEAP:ALLOCATOR [type] map ALLOC:NEW {: m:^map :}
+   [: 0 end EXTENT-PAGES NULL-PTR NEW-EXTENT ;] catch {: code:n :}
+   code 0<> if HEAP:ALLOCATOR m ALLOC:DELETE code throw then
+   m MAP-NEWEST ! tree m MAP-TREE ! dev m MAP-DEV ! ino m MAP-INO ! m ;
+\ Under MAP-GATE: unless the newest extent covers page id, a newer one is
+\ linked; on Windows only once the file holds twice the newest's cap.
+: GROW ( ^map n -- ) {: m:^map id:n :}
+   m MAP-NEWEST @ EXTENT-CAP @ {: had:n :}
+   id had <= if exit then
+   id EXTENT-PAGES {: cap:n :}
+   cap HB-TARGET-WINDOWS? if had 2 * else had 1+ then < if exit then
+   had cap m MAP-NEWEST @ NEW-EXTENT m MAP-NEWEST ! ;
+\ Under MAP-GATE: the map unlinked from MAPS, every extent unmapped and freed.
 : FREE-MAP ( ^map -- ) {: m:^map :}
-   m MAP-BASE @ m MAP-CAP @ PAGE-BYTES * OS-FILE:UNMAP-FILE drop
-   HEAP:ALLOCATOR m MAP-KINDS @ ALLOC:FREE
+   MAPS @ m = if m MAP-NEXT @ MAPS ! else
+      MAPS @ begin dup MAP-NEXT @ m <> while MAP-NEXT @ repeat
+      m MAP-NEXT @ swap MAP-NEXT !
+   then
+   m MAP-NEWEST @ begin dup NULL-PTR <> while
+      {: e:^extent :}
+      e EXTENT-BASE @ e EXTENT-CAP @ PAGE-BYTES * OS-FILE:UNMAP-FILE drop
+      HEAP:ALLOCATOR e EXTENT-KINDS @ ALLOC:FREE
+      e EXTENT-OLDER @ HEAP:ALLOCATOR e ALLOC:DELETE
+   repeat drop
    HEAP:ALLOCATOR m ALLOC:DELETE ;
 \ Under MAP-GATE.
 : DROP-PIN ( ^map -- ) {: m:^map :}
@@ -516,22 +570,56 @@ CAST: >REMOTE ( n -- ^remote )
    id 0<> if UNPIN-KIND id r SEND-ID then
    r [: c r DROP-CACHE  -1 r REMOTE-HANDLES +! ;] GUARDED ;
 
-\ Gives back the handle's map pin, and a served handle's pin and cache.
+\ Gives back a served handle's pin and cache, else a writer's flock, which a
+\ map outliving DATA's close would hold; then the map pin. Never throws.
 : UNPIN ( -- )
-   CACHED? if RELEASE-SERVED then
+   CACHED? if RELEASE-SERVED else
+      READER? @ 0= if [: DATA FS-LOCK:RELEASE ;] catch drop then
+   then
    MAP? 0= if exit then
    MAP @ {: m:^map :}
-   0 MAP-END ! 0 6 SCRATCH !
+   0 13 SCRATCH ! 0 6 SCRATCH !
    [: m DROP-PIN ;] GATED ;
-\ A map of the handle's own, for a reader that has no database.
-: PIN-OWN ( -- )
-   COMMITTED-END @ TREE-ID @ 0 MAKE-MAP MAP ! COMMITTED-END @ MAP-END ! ;
-: MAPPED ( n -- ^u8 ) 1- PAGE-BYTES * MAP @ MAP-BASE @ swap + ;
-\ The kind of page id, or 0 where the handle has no map or id is past its end.
-: KIND ( n -- n ) {: id:n :}
-   id 0 > id MAP-END @ <= and if MAP @ MAP-KINDS @ id + c@ else 0 then ;
+\ GROW of the handle's map for page id; its EXTENT then the map's newest.
+: REACH ( n -- ) {: id:n :}
+   MAP @ {: m:^map :}
+   [: m id GROW m MAP-NEWEST @ EXTENT ! ;] GATED ;
+\ Under MAP-GATE: the map in MAPS of dev, ino and TREE-ID, else one made to
+\ cover COMMITTED-END and linked; NULL-PTR where a Windows file has no page.
+: FILE-MAP ( n n -- ^map ) {: dev:n ino:n :}
+   MAPS @ begin dup NULL-PTR <> while
+      dup MAP-DEV @ dev = over MAP-INO @ ino = and over MAP-TREE @ TREE-ID @ = and
+      if exit then
+      MAP-NEXT @
+   repeat drop
+   COMMITTED-END @ EXTENT-PAGES 0 > 0= if NULL-PTR exit then
+   COMMITTED-END @ TREE-ID @ dev ino MAKE-MAP MAPS @ over MAP-NEXT ! dup MAPS ! ;
+\ The handle attached to its pages file's map (FILE-MAP) and pinned, GROW
+\ asked to cover COMMITTED-END.
+: TAKE-MAP ( -- )
+   EXTENT? if COMMITTED-END @ REACH exit then
+   DATA ['] FS:FD-STAT FILE-CALL FS:STAT-DEV@ FS:STAT-INO@ {: dev:n ino:n :}
+   [: dev ino FILE-MAP dup NULL-PTR <> if
+         dup COMMITTED-END @ GROW 1 over MAP-PINS +! dup MAP ! MAP-NEWEST @ EXTENT !
+      else drop then ;] GATED ;
+\ TAKE-MAP for OPEN-READ's reader, which has no database to keep its map.
+: PIN-OWN ( -- ) TAKE-MAP ;
+\ Page id's kinds byte, NULL-PTR past COMMITTED-END or where no map covers
+\ it; the first call attaches the handle, and an id past EXTENT REACHes.
+: KIND-AT ( n -- ^u8 ) {: id:n :}
+   id 0 > id COMMITTED-END @ <= and 0= if NULL-PTR exit then
+   EXTENT? 0= if TAKE-MAP EXTENT? 0= if NULL-PTR exit then then
+   id EXTENT @ EXTENT-CAP @ > if
+      id REACH id EXTENT @ EXTENT-CAP @ > if NULL-PTR exit then
+   then
+   EXTENT @ begin id over EXTENT-FROM @ <= while EXTENT-OLDER @ repeat
+   {: e:^extent :} e EXTENT-KINDS @ id e EXTENT-FROM @ - 1- + ;
+\ Asked only for a page KIND-AT answered, which the handle's EXTENT covers.
+: MAPPED ( n -- ^u8 ) 1- PAGE-BYTES * EXTENT @ EXTENT-BASE @ swap + ;
+\ The kind of page id, 0 where KIND-AT has no byte for it.
+: KIND ( n -- n ) KIND-AT dup NULL-PTR = if drop 0 else c@ then ;
 : KIND! ( n u8 -- ) {: id:n kind:u8 :}
-   id 0 > id MAP-END @ <= and if kind MAP @ MAP-KINDS @ id + c! then ;
+   id KIND-AT dup NULL-PTR = if drop else kind swap c! then ;
 : TREE? ( n -- bool ) KIND 1 = ;
 : TREE! ( n -- ) 1 KIND! ;
 : BODY? ( n -- bool ) KIND 2 = ;
@@ -2183,7 +2271,7 @@ private
 \ DB:DETACH's decision to close (HELD-SERVED, CLOSE-SERVED).
 : GATE ( ^database -- ^n ) DATABASE-GATE span> drop CELL-VIEW ;
 
-\ Drops the database's pin on its map as REPLACE does, and names none.
+\ Drops the database's pin on the map it keeps, and keeps none.
 : DROP-MAP ( ^database -- ) {: db:^ :}
    [: db DATABASE-MAP @ MATCH nullable
          none OF ENDOF
@@ -2391,33 +2479,24 @@ private
    [: name PARENT FS:SYNC-DIR ;] s" lock file creation failed" DURABLE ;
 \ END LEAN GENERATED ENSURE-LOCK
 
-\ The database's map gets a new one in its place, made for the handle; the
-\ old one is retired, freed once its last handle unpins it.
-: REPLACE ( ^database n n n -- ^map ) {: db:^database end:n tree:n token:n :}
-   end tree token MAKE-MAP {: m:^map :}
-   2 m MAP-PINS !
+\ Under MAP-GATE: the handle's map takes token, and db keeps it in place of
+\ a map it keeps of another tree or an older token, or of none.
+: KEEP ( n ^database -- ) {: token:n db:^database :}
+   MAP @ {: m:^map :}
+   token m MAP-TOKEN !
    db DATABASE-MAP @ MATCH nullable
-      none OF ENDOF
-      some OF DROP-PIN ENDOF
-   ;MATCH
-   m NULLABLE:SOME db DATABASE-MAP ! m ;
-\ Tokens only grow within a tree, so a token older than the database map's
-\ was confirmed before a cutover: its handle takes a map the database never names.
-: CHOOSE ( ^database ^map n n n -- ^map ) {: db:^database d:^map end:n tree:n token:n :}
-   d MAP-TREE @ tree = if
-      token d MAP-TOKEN @ < if end tree token MAKE-MAP exit then
-      token d MAP-TOKEN @ = end d MAP-CAP @ <= and if 1 d MAP-PINS +! d exit then
-   then
-   db end tree token REPLACE ;
-\ The map of the session's database for the pair at token, under MAP-GATE
-\ (spec/Db.tla Map). A failure drops the handle's pair.
+      none OF 1 m MAP-PINS +! m NULLABLE:SOME db DATABASE-MAP ! ENDOF
+      some OF {: d:^map :}
+         d m <> d MAP-TREE @ m MAP-TREE @ <> d MAP-TOKEN @ token < or and if
+            1 m MAP-PINS +! d DROP-PIN m NULLABLE:SOME db DATABASE-MAP !
+         then
+      ENDOF
+   ;MATCH ;
+\ The handle's map, attached here where it has none, kept for the session's
+\ database at token (KEEP, spec/Db.tla Map). A failure drops the handle's pair.
 : PIN ( n ^session -- ) {: token:n st:^ :}
    st SESSION-DB @ {: db:^database :}
-   COMMITTED-END @ TREE-ID @ {: end:n tree:n :}
-   [: [: db DATABASE-MAP @ MATCH nullable
-            none OF db end tree token REPLACE ENDOF
-            some OF db swap end tree token CHOOSE ENDOF
-         ;MATCH ;] GATED MAP ! end MAP-END ! ;] catch
+   [: TAKE-MAP MAP? if [: token db KEEP ;] GATED then ;] catch
    dup 0<> if DROP-DATA throw then drop ;
 
 \ BEGIN LEAN GENERATED OPEN-SELECTED-MODE
@@ -2647,10 +2726,8 @@ HB-TARGET-LINUX? 0= [if]
          db DATABASE-SERVED @ dup NULL-PTR <> if dup HANDLE+ then
       then ;] GATE-HELD
    dup NULL-PTR = if E-STATE throw then ;
-\ The served OPEN-SNAPSHOT: its handle counted (HELD-SERVED), PIN, its
-\ token's cache held, the handle admitted, and the existing PIN of the
-\ database's map, which maps the cache file. Its close sends UNPIN
-\ (RELEASE-SERVED).
+\ The served OPEN-SNAPSHOT: counted (HELD-SERVED), the server's PIN asked,
+\ its token's cache held, admitted, then the cache file's map kept (PIN).
 : SERVED-SNAPSHOT ( ^session -- ) {: st:^session :}
    LIVE? @ 0<> if E-STATE throw then
    st SESSION-DB @ HELD-SERVED {: r:^remote :}
@@ -2667,11 +2744,8 @@ HB-TARGET-LINUX? 0= [if]
    r HANDLE+
    r GRANTED-BUF 16 + MANIFEST ROOT-BYTES BYTE-COPY
    r GRANTED-BUF 8 + LE:U64@ 0 false r ADMIT-SERVED ;
-\ The host's opens of the session's selected pair in the active handle,
-\ for a snapshot, pinned, and for the writer; a served database's
-\ through its session (SERVED-SNAPSHOT, SERVED-WRITE). Whether db is served
-\ is read here unguarded only to choose the path: SERVED-SNAPSHOT reads it
-\ again under db's gate, and a db DETACH has closed is E-STATE (STORED).
+\ The selected pair opened and kept (PIN), or a served database's through its
+\ session; DATABASE-SERVED is read unguarded only to choose: each path rechecks.
 \ A local snapshot's paths are checked set before it opens, E-PATH for an
 \ empty one, as WRITE's are (LOCKED-WRITER).
 : OPEN-SNAPSHOT ( ^session -- ) {: st:^ :}
@@ -2682,7 +2756,8 @@ HB-TARGET-LINUX? 0= [if]
 : OPEN-WRITE ( ^session -- ) {: st:^ :}
    st SESSION-DB @ DATABASE-SERVED @ {: r:^remote :}
    r NULL-PTR <> if r SERVED-WRITE exit then
-   st DB-ROOT SELECTED st DB-SLOT OPEN ;
+   st DB-ROOT SELECTED {: token:n :}
+   token st DB-SLOT OPEN token st PIN ;
 \ BEGIN LEAN GENERATED SNAPSHOT-MODE
 : SNAPSHOT-MODE ( R ^session [ R -- S ] -- S ) {: st:^ body :}
    st SESSION-STORAGE @
@@ -3595,8 +3670,7 @@ RELEASES-LOCK TASK:FACILITY-INIT
 \ Under the pin gate, in the handle the pair at token is open in: its
 \ record, made on its first lease with the descriptor make answers, one of
 \ the session's own, takes one more lease and the handle's end where that
-\ is larger. A descriptor that shares the writer's open file would keep its
-\ flock, and so the writer lock, while any pin holds the pair.
+\ is larger.
 : HOLD-PAIR ( [ -- n ] n ^client -- ) {: make token:n c:^ :}
    token c PAIR-INDEX {: i:n :}
    c CLIENT-PAIRS @ {: v:^VEC:vector<pair> :}

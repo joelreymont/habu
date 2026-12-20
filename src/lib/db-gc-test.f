@@ -109,15 +109,15 @@ variable FRESH-ROOT-U
    STORE [: begin PAGES$ FS:FILE-SIZE size 2 * <= while
          dup 0 STEP dup 1 STEP
       repeat drop ;] DB:WITH-SESSION ;
-\ A snapshot past the database map's cap gets a new map; the old one lasts
-\ while the snapshot holding it does.
+\ A store past its map's cap grows the map by an extent; the map keeps both
+\ mapped while it lives, and the database keeps the map.
 : OUTGROWN ( -- )
    PAGES$ FS:FILE-SIZE GROW
    STORE [: [: DB:VERIFY BEFORE EXPECT EXPECT-MIXED 2 MAPPED ;]
       DB:SNAPSHOT ;] DB:WITH-SESSION
    BEFORE EXPECT EXPECT-MIXED ;
 : DOUBLED ( -- )
-   STORE [: ['] OUTGROWN DB:SNAPSHOT ;] DB:WITH-SESSION 1 MAPPED ;
+   STORE [: ['] OUTGROWN DB:SNAPSHOT ;] DB:WITH-SESSION 2 MAPPED ;
 \ The snapshot's map outlives the file's doubling, a later snapshot's map of
 \ the collector's new pair, and the removal of its own pair.
 : PINNED ( -- )
