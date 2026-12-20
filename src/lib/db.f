@@ -623,6 +623,8 @@ CAST: >REMOTE ( n -- ^remote )
 : MAPPED ( n -- ^u8 ) 1- PAGE-BYTES * EXTENT @ EXTENT-BASE @ swap + ;
 \ The kind of page id, 0 where KIND-AT has no byte for it.
 : KIND ( n -- n ) KIND-AT dup NULL-PTR = if drop 0 else c@ then ;
+\ Two handles of one process may check one unmarked page at once and both
+\ store its kind: the bytes are equal, and a claim would make readers wait.
 : KIND! ( n u8 -- ) {: id:n kind:u8 :}
    id KIND-AT dup NULL-PTR = if drop else kind swap c! then ;
 : TREE? ( n -- bool ) KIND 1 = ;
