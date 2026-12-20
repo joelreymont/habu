@@ -827,6 +827,10 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
 : LABEL$ ( ^call -- str )
    {: c :}
    c PURPOSE-BUF HELD c LEDGER LEDGER-LABEL-U @ SPAN:TAKE SPAN:$ ;
+\ The purpose PURPOSE! left pending, empty when none is.
+: PENDING$ ( ^call -- str )
+   {: c :}
+   c PURPOSE-BUF HELD c LEDGER LEDGER-PENDING-U @ SPAN:TAKE SPAN:$ ;
 \ The wall clock's ms since the epoch.
 : EPOCH-MS ( -- n ) epoch-ns TIME:NS-PER-MS / ;
 \ The request is leaving for the backend: from here on the call is recorded,
@@ -870,7 +874,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    c PURPOSES-BUF BUF:SPAN idx PURPOSE-BYTES * k cells + 1 cells SPAN:SUB
    SPAN:$ STR:DATA CELL-VIEW @ ;
 \ Field 0, 1, 2 or 3 of purpose entry idx: its purpose, model, effort or service tier.
-: PURPOSE$ ( n n ^call -- str )
+: ENTRY$ ( n n ^call -- str )
    {: idx:n field:n c :}
    c PURPOSE-TEXT-BUF BUF:SPAN
    idx field 2 * c PURPOSE-CELL idx field 2 * 1+ c PURPOSE-CELL SPAN:SUB SPAN:$ ;
@@ -884,7 +888,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
 : FIND-PURPOSE ( str ^call -- n )
    {: s:str c :}
    c PURPOSE-COUNT 0 ?do
-      i 0 c PURPOSE$ s STR:= if i 1+ unloop exit then
+      i 0 c ENTRY$ s STR:= if i 1+ unloop exit then
    loop 0 ;
 
 : EVENT-TYPE-COUNT ( ^call -- n )
@@ -918,7 +922,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
 : GEN$ ( ^call -- str )
    {: c :}
    c PICK-CELL @ {: r:n :}
-   r 0<> if r 1- 1 c PURPOSE$ exit then
+   r 0<> if r 1- 1 c ENTRY$ exit then
    c GEN-BUF BUFFER$ ;
 : EMBED-MODEL$ ( ^call -- str ) EMBED-BUF BUFFER$ ;
 : KEY-SPEC$ ( ^call -- str ) KEY-SPEC-BUF BUFFER$ ;
@@ -931,7 +935,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
 : EFFORT$ ( ^call -- str )
    {: c :}
    c PICK-CELL @ {: r:n :}
-   r 0<> if r 1- 2 c PURPOSE$ exit then
+   r 0<> if r 1- 2 c ENTRY$ exit then
    c EFFORT-BUF BUFFER$ ;
 : CACHE-KEY$ ( ^call -- str ) CACHE-KEY-BUF BUFFER$ ;
 : CACHE-MODE$ ( ^call -- str ) CACHE-MODE-BYTES VEC:BYTES ;
@@ -950,7 +954,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    {: c :}
    c TIER-NAMED? 0= if s" " exit then
    c PICK-CELL @ {: r:n :}
-   r 0<> if r 1- 3 c PURPOSE$ exit then
+   r 0<> if r 1- 3 c ENTRY$ exit then
    c TIER-BUF BUFFER$ ;
 : ENDPOINT$ ( ^call -- str ) ENDPOINT-BUF BUFFER$ ;
 : IDENTITY$ ( ^call -- str ) IDENTITY-BUF BUFFER$ ;
@@ -1413,6 +1417,16 @@ public
    s c PURPOSE-BUF REPLACE$
    s STR:LEN c LEDGER LEDGER-PENDING-U ! ;
 
+\ The purpose of the call's request: the one PURPOSE! left pending, which a
+\ request JOURNAL-INPUT$ finished carries, until a call takes it, then that
+\ call's until the next PURPOSE!, so a journal get or put reads the purpose of
+\ the request it receives. Empty when there is none. Valid until the next
+\ PURPOSE! or CLOSE.
+: PURPOSE$ ( ^call -- str )
+   {: c :}
+   c LEDGER LEDGER-PENDING-U @ 0<> if c PENDING$ exit then
+   c LABEL$ ;
+
 \ Text naming the work the call does, as the caller names it, copied into the
 \ call and put into each of its failure lines; empty clears it. It changes no
 \ request, journal input, cache key or record. An idle or prepared call is
@@ -1602,7 +1616,7 @@ public
 : PURPOSE-EFFORT$ ( str ^call -- str )
    {: p:str c :}
    p c FIND-PURPOSE {: r:n :}
-   r 0<> if r 1- 2 c PURPOSE$ exit then
+   r 0<> if r 1- 2 c ENTRY$ exit then
    c EFFORT-BUF BUFFER$ ;
 
 \ The embedding model, its dimensions and the deadline in milliseconds that
@@ -5104,7 +5118,7 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
 \ The entry of the purpose PURPOSE! left pending, plus one; 0 is none.
 : PENDING-PURPOSE ( ^call -- n )
    {: c :}
-   c PURPOSE-BUF HELD c LEDGER LEDGER-PENDING-U @ SPAN:TAKE SPAN:$ c FIND-PURPOSE ;
+   c PENDING$ c FIND-PURPOSE ;
 
 \ A call starts: its pending purpose becomes its label, required when a
 \ recorder is installed, and selects the purpose's entry. A fault before it

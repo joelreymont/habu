@@ -4139,6 +4139,42 @@ variable ASKED-U
    PURPOSE M MODEL:JOURNAL-INPUT$ ASKED$ STR:= ASSERT ;
 
 
+create GET-PURPOSE 64 allot    \ M's PURPOSE$ as PURPOSE-GET last ran
+variable GET-PURPOSE-U
+create PUT-PURPOSE 64 allot    \ M's PURPOSE$ as PURPOSE-PUT last ran
+variable PUT-PURPOSE-U
+\ A journal getter that never hits and keeps M's purpose.
+: PURPOSE-GET ( n str ^n -- bool )
+   drop drop drop
+   M MODEL:PURPOSE$ {: s:str :}
+   s STR:LEN 64 <= ASSERT
+   s GET-PURPOSE 64 SPAN:MAKE SPAN:COPY
+   s STR:LEN GET-PURPOSE-U !
+   false ;
+\ A journal put that keeps M's purpose.
+: PURPOSE-PUT ( n str str -- )
+   drop drop drop
+   M MODEL:PURPOSE$ {: s:str :}
+   s STR:LEN 64 <= ASSERT
+   s PUT-PURPOSE 64 SPAN:MAKE SPAN:COPY
+   s STR:LEN PUT-PURPOSE-U ! ;
+\ Chats under purpose p: PURPOSE$ answers it once JOURNAL-INPUT$ finished
+\ the request, and so it does to the journal's get and put.
+: PURPOSE-HEARD ( str -- )
+   {: p:str :}
+   0 GET-PURPOSE-U ! 0 PUT-PURPOSE-U !
+   p M MODEL:PURPOSE! s" valid" ASK
+   M MODEL:PURPOSE$ p STR:= ASSERT
+   M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
+   GET-PURPOSE GET-PURPOSE-U @ >str p STR:= ASSERT
+   PUT-PURPOSE PUT-PURPOSE-U @ >str p STR:= ASSERT ;
+\ A journal get and put read the purpose of the request they receive.
+: JOURNAL-PURPOSE ( -- )
+   0 [: PURPOSE-GET ;] [: PURPOSE-PUT ;] M MODEL:JOURNAL!
+   s" assemble" PURPOSE-HEARD
+   s" reason" PURPOSE-HEARD ;
+
+
 TYPED-VARIABLE RECORD-W JSON:writer
 
 \ Makes the kept record its origin, configuration and content, with the reply
@@ -6872,6 +6908,7 @@ $2000000 constant STALL-U
    SETUP REJECTION-PUT-HALT SETUP RECORD-FAULT-AWAITED
    SETUP RECORD-FAULT-CLOSED SETUP PENDING-HALT
    SETUP RECORDED-CALLS REPLAYED-CALLS REJECTION-PUT-FAULT CALLER-JOURNAL
+   JOURNAL-PURPOSE
    RECORDED-RESEND RESTS LANDED-CANCEL KEY-RESTS
    CUT-REST HALT-AT-DUE CANCELLED-TWICE
    LOOKUP-FAULT PUT-FAULT CUT-KEY PROVIDER-KEY
