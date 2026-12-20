@@ -492,6 +492,11 @@ Habu's words too: from a copy of lean-habu at its main,
 `HB=<candidate>/bin/hb HABU_REPO=<candidate tree> bash test/check.sh`; a
 candidate it rejects waits the same way for lean-habu's re-pin.
 
+A suite a qualifying host cannot run for a tool it lacks (db-serve-kill
+without strace on pulsar) is recorded as not run, with the test's own reason,
+never as a pass; the test keeps failing there, and nothing is installed on a
+host to make it run without Joel.
+
 Libraries loaded from source must match the installed engine. Relative paths
 resolve by the source-root rule in [forth.md](forth.md#packages), so an
 installed engine runs source-based tools from any directory that is not a Habu
