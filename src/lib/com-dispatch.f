@@ -174,12 +174,10 @@ CAST: >EXCEPINFO ( ^u8 -- ^excepinfo )
    {: p:^ :}
    0 begin p over + LE:U16@ 0<> while 2 + repeat ;
 
-\ Room for 3 bytes a unit, the most WTF-8 one takes; the WTF-8 is UTF-8
-\ unless a surrogate is unpaired.
+\ The WTF-8 is UTF-8 unless a surrogate is unpaired.
 : DECODE ( str ^VEC:vector<u8> -- bool )
    {: wide:str v:^ :}
-   wide v wide STR:LEN 2 / 3 * VEC:EXTEND-N UTF16:LE>WTF8
-   v swap VEC:RESIZE-N
+   wide v UTF16:APPEND-LE>WTF8
    v VEC:BYTES UTF8:VALID? ;
 
 public

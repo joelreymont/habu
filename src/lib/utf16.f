@@ -1,7 +1,8 @@
 \ utf16.f - UTF-16 code units of UTF-8 text (UNITS and OFFSET, the measure LSP
 \ positions take by default), the order of two texts' units (COMPARE), strict
-\ UTF-16LE conversion both ways, strict UTF-16BE decoding, and WTF-8 to and from
-\ UTF-16LE in a caller's span (WTF8>LE, LE>WTF8). UNITS, OFFSET and
+\ UTF-16LE conversion both ways, strict UTF-16BE decoding, WTF-8 to and from
+\ UTF-16LE in a caller's span (WTF8>LE, LE>WTF8), and UTF-16LE appended to a
+\ vector as WTF-8 (APPEND-LE>WTF8). UNITS, OFFSET and
 \ COMPARE take each byte UTF8:NEXT answers as `raw-byte` as one unit, U+FFFD,
 \ departing from Unicode's maximal-subpart practice (chapter 3, "U+FFFD
 \ Substitution of Maximal Subparts") only for a truncated sequence that starts
@@ -155,10 +156,14 @@ private
    unit v UTF8:APPEND-SCALAR
    at UNIT-BYTES + ;
 
+: CHECK-LENGTH ( str -- )
+   {: s:str :}
+   s STR:LEN 0 < if E-STR-BOUNDS throw then
+   s STR:LEN UNIT-BYTES mod 0<> if E-UTF16 throw then ;
+
 : DECODE-UNITS ( str [ ^u8 -- n ] ^VEC:vector<u8> -- )
    {: s:str read v:^ :}
-   s STR:LEN 0 < if E-STR-BOUNDS throw then
-   s STR:LEN UNIT-BYTES mod 0<> if E-UTF16 throw then
+   s CHECK-LENGTH
    0 begin dup s STR:LEN < while s read v DECODE-STEP repeat
    drop ;
 
@@ -265,6 +270,8 @@ $3F constant CONT-BITS
    lone if code dst out SPAN:AT SURROGATE! next exit then
    code dst out SPAN:AT UTF8:SCALAR! drop next ;
 
+3 constant WTF8-UNIT-MOST         \ the most WTF-8 bytes one unit takes
+
 public
 
 \ A surrogate's three bytes are one unit; a high surrogate's bytes followed by a
@@ -279,9 +286,17 @@ public
 \ odd byte length is E-UTF16.
 : LE>WTF8 ( str SPAN:span<u8> -- n )
    {: s:str dst :}
-   s STR:LEN 0 < if E-STR-BOUNDS throw then
-   s STR:LEN UNIT-BYTES mod 0<> if E-UTF16 throw then
+   s CHECK-LENGTH
    0 0 begin over s STR:LEN < over 0 >= and while s dst LE-STEP repeat
    nip ;
+
+\ LE>WTF8's text, appended through room for three bytes a unit; an odd or
+\ negative byte length throws before the vector grows.
+: APPEND-LE>WTF8 ( str ^VEC:vector<u8> -- )
+   {: s:str v:^ :}
+   s CHECK-LENGTH
+   v VEC:COUNT {: old:n :}
+   s v s STR:LEN UNIT-BYTES / WTF8-UNIT-MOST * VEC:EXTEND-N LE>WTF8
+   v swap old + VEC:RESIZE-N ;
 
 ;package

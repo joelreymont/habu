@@ -110,8 +110,7 @@ UTF8-AT NAME-UNITS 3 * + constant LIST-BYTES
 : >TEXT ( ^ARENA:arena str -- str )
    {: a:^ s:str :}
    a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   s v s STR:LEN 2 / 3 * VEC:EXTEND-N UTF16:LE>WTF8
-   v swap VEC:RESIZE-N
+   s v UTF16:APPEND-LE>WTF8
    v VEC:BYTES ;
 
 \ The block holds the opened key's cell at 0 and the path at NAME-AT.

@@ -1,6 +1,7 @@
 \ utf16-test.f - UTF-16 code units of UTF-8 spans, the byte back from a unit,
-\ their order, strict UTF-16LE conversion, strict UTF-16BE decoding, and WTF-8
-\ to and from UTF-16LE in a span, through src/lib/utf16.f.
+\ their order, strict UTF-16LE conversion, strict UTF-16BE decoding, WTF-8 to
+\ and from UTF-16LE in a span, and UTF-16LE appended to a vector as WTF-8,
+\ through src/lib/utf16.f.
 \ Run: bin/hb --load src/lib/utf16-test.f
 \ The cases pin edges and rejections, their counts and bytes written from the
 \ definitions. The property draws mixed texts and checks them against a model
@@ -259,10 +260,41 @@ TYPED-VARIABLE LE-OUT nullable<VEC:vector<u8>>
    [: s" ab" STR:DATA -2 >str WTF-OUT UTF16:LE>WTF8 drop ;] E-STR-BOUNDS TTHROWSQ
    [: s\" a\x00b" WTF-OUT UTF16:LE>WTF8 drop ;] UTF16:E-UTF16 TTHROWSQ ;                \ an odd length
 
+\ The vector holds the first string's bytes, then the second's WTF-8.
+: APPEND-WTF8= ( str str str -- )
+   {: before:str le:str want:str :}
+   LE-BUF MADE 0 VEC:RESIZE
+   before LE-BUF MADE VEC:APPEND
+   le LE-BUF MADE UTF16:APPEND-LE>WTF8
+   LE-BUF MADE GOT$ want T$= ;
+
+\ The rejected append leaves the vector's bytes and room as they were; the
+\ vector is fresh, so its room is just its two bytes and any growth shows.
+: APPEND-WTF8-REJECTS ( str n -- )
+   {: le:str code:n :}
+   LE-BUF FRESH
+   s" xy" LE-BUF MADE VEC:APPEND
+   LE-BUF MADE VEC:CAP {: cap:n :}
+   [: le LE-BUF MADE UTF16:APPEND-LE>WTF8 ;] code TTHROWSQ
+   LE-BUF MADE GOT$ s" xy" T$=
+   LE-BUF MADE VEC:CAP cap T= ;
+
+: WTF-APPENDS ( -- )
+   LE-BUF FRESH
+   s" " s" " s" " APPEND-WTF8=                                         \ empty
+   s" " s\" a\x00b\x00" s" ab" APPEND-WTF8=                           \ ASCII
+   s" " s\" \x3D\xD8\x00\xDE" s\" \xF0\x9F\x98\x80" APPEND-WTF8=       \ U+1F600, a pair
+   s" " s\" \x00\xD8" s\" \xED\xA0\x80" APPEND-WTF8=                  \ a lone high surrogate
+   s" xy" s\" a\x00\x00\xD8" s\" xya\xED\xA0\x80" APPEND-WTF8=         \ after bytes, which stay
+   s\" a\x00b" UTF16:E-UTF16 APPEND-WTF8-REJECTS                         \ an odd length
+   s" ab" STR:DATA -2 >str E-STR-BOUNDS APPEND-WTF8-REJECTS              \ a negative length
+   LE-BUF RELEASE ;
+
 : WTF ( -- )
    WTF-VECTORS
    WTF-ROUND-TRIP
-   WTF-REJECTIONS ;
+   WTF-REJECTIONS
+   WTF-APPENDS ;
 
 \ ---- A drawn text against a model built beside it --------------------------
 \ A text is a list of elements, each a scalar of a drawn UTF-8 width or a stray

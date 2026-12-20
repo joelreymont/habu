@@ -305,13 +305,9 @@ private
       some OF ENDOF
    ;MATCH ;
 
-\ Room for 3 bytes a unit, the most WTF-8 one takes.
 : COPY-BSTR ( n ^VEC:vector<u8> -- )
    {: b:n v:^ :}
-   v VEC:COUNT {: old:n :}
-   b BSTR>BYTES b SYS-BYTES >str
-   v b SYS-BYTES 2 / 3 * VEC:EXTEND-N UTF16:LE>WTF8
-   v swap old + VEC:RESIZE-N ;
+   b BSTR>BYTES b SYS-BYTES >str v UTF16:APPEND-LE>WTF8 ;
 
 : APPEND-BSTR ( n ^VEC:vector<u8> -- )
    {: b:n v:^ :}

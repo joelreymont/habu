@@ -517,7 +517,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    ARENA@ j JOB-TYPELIB @ COM:>BSTR PATH-UNITS buf 0 FULL-PATH {: n:n :}
    n 0=  n PATH-UNITS >= or if REJECT-FULL then
    ARENA@ ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
-   buf n 2 * >str  v n 3 * VEC:EXTEND-N UTF16:LE>WTF8  v swap VEC:RESIZE-N
+   buf n 2 * >str v UTF16:APPEND-LE>WTF8
    v VEC:BYTES j JOB-FULL ! ;
 
 \ Notes a library path whose file does not exist.
