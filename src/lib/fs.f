@@ -217,7 +217,8 @@ BAND-AGREE
 \   DEPTH   cell 2   the depth being walked
 \
 \ THE FRAMES are one mapping of CAP records, one per depth, FRAME-BYTES each:
-\   BASE    cell 0   getdirentries64 base cookie
+\   BASE    cell 0   getdirentries64 base cookie; on Windows, which keeps
+\                    none, when REMOVE-TREE began listing (fs-mutate.f BASE-START)
 \   FD      cell 1   the directory descriptor, -1 when closed
 \   N       cell 2   bytes the last block read answered
 \   OFF     cell 3   offset of the current record in that block

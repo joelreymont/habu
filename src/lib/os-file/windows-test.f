@@ -33,7 +33,13 @@
 \ a folder not renamed when its held file is closed 50 ms later, or not
 \ answering EACCES while it stays held; a tree, or a file by its path, not
 \ removed when its file, held without delete sharing, is closed 50 ms later;
-\ a tree not answering E-FS-IO and EACCES while its file stays held.
+\ a tree not answering E-FS-IO and EACCES while its file stays held; a folder
+\ holding a file made before a listing time, one after it and one kept open
+\ after plain FileDispositionInfo not failing its removal with ENOTEMPTY, or
+\ OS-FILE-NOT-EMPTY:EVIDENCE not giving STATUS_DIRECTORY_NOT_EMPTY and marking
+\ them skipped, late creator and late writer, and delete pending with
+\ STATUS_DELETE_PENDING, or not ending in "and 2 more" within a cap that
+\ holds one, or the folder not removed by REMOVE-TREE once the file closes.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/os-file.f
 require src/lib/fs.f
@@ -53,6 +59,7 @@ require src/lib/fmt.f
 require src/lib/task.f
 require src/lib/time.f
 require src/lib/span.f
+require src/lib/os-file/not-empty.f
 
 package OS-FILE-WINDOWS-E2E
 private
@@ -61,6 +68,8 @@ LIBRARY KERNEL32.dll
 FUNCTION: CREATE-FILE CreateFileW ( ^u8 n n n n n n -- n ) ;FUNCTION
 FUNCTION: CLOSE-HANDLE CloseHandle ( n -- i32 ) ;FUNCTION
 FUNCTION: FILE-ATTRS GetFileAttributesW ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SET-FILE-INFO SetFileInformationByHandle ( n n ^u8 n -- i32 )
+;FUNCTION
 
 4 constant R-OK
 2 constant W-OK
@@ -625,11 +634,102 @@ variable HOLD-H
    FS:ERRNO OS-FILE:EACCES T=
    HOLD-H @ CLOSE-HANDLE drop ;
 
+\ DELETE with all sharing, and FILE_DISPOSITION_INFO's class.
+$10000 constant DELETE-ACCESS
+7 constant SHARE-ALL
+4 constant DISPOSITION-INFO
+variable PENDING-H
+8 BUFFER: DISPOSE-REC
+4096 constant EVIDENCE-BYTES
+EVIDENCE-BYTES BUFFER: EVIDENCE-BUF
+
+\ The path opened for DELETE with all sharing and marked for delete by plain
+\ FileDispositionInfo, in PENDING-H: its name stays listed while it is open.
+: MARK-PENDING ( str -- ) {: path:str :}
+   path >WIDE {: wide:^ :}
+   wide VEC:BYTES STR:DATA DELETE-ACCESS SHARE-ALL 0 OPEN-EXISTING 0 0
+   CREATE-FILE
+   wide VEC:DELETE
+   dup PENDING-H ! INVALID-HANDLE T<>
+   1 DISPOSE-REC c!
+   PENDING-H @ DISPOSITION-INFO DISPOSE-REC 1 SET-FILE-INFO 0<> TTRUE ;
+
+\ The scratch folder's handle, for removals under it.
+: ROOT-DIR ( -- n )
+   OS-FILE:AT-CWD ROOT$ FS:>PATHZ OS-FILE:OPEN-DIR-FLAGS 0 OS-FILE:OPEN-AT ;
+
+\ The removal of `full` under dir and, straight after, its evidence in cap
+\ bytes: the removal's answer, its errno and the text.
+: FULL-EVIDENCE ( n n n -- n n str ) {: dir listed cap :}
+   dir s\" full\z" STR:DATA OS-FILE:AT-REMOVEDIR OS-FILE:UNLINK-AT {: rc :}
+   OS-FILE:ERRNO {: e :}
+   dir s\" full\z" STR:DATA listed EVIDENCE-BUF cap
+   OS-FILE-NOT-EMPTY:EVIDENCE {: k :}
+   rc e EVIDENCE-BUF k >str ;
+
+: IDX ( option<idx> -- n )
+   MATCH option
+     none OF -1 ENDOF
+     some OF IDX>N ENDOF
+   ;MATCH ;
+
+: HAS? ( str str -- bool ) STR:FIND-SUB IDX 0 >= ;
+
+\ The text's entry that starts with name, up to the next `;`; empty when
+\ the text has none.
+: ENTRY ( str str -- str ) {: text:str name:str :}
+   text name STR:FIND-SUB IDX {: at :}
+   at 0 < if s" " exit then
+   text STR:DATA at + text STR:LEN at - >str {: rest:str :}
+   rest s" ;" STR:FIND-SUB IDX {: end :}
+   end 0 < if rest exit then
+   rest STR:DATA end >str ;
+
+: MARKED ( str str str -- ) {: text:str name:str mark:str :}
+   text name ENTRY mark STR:ENDS-WITH? TTRUE ;
+
+: NOT-EMPTY-RUN ( n n -- ) {: dir listed :}
+   s" the folder's removal fails with ENOTEMPTY" T-LABEL
+   dir listed EVIDENCE-BYTES FULL-EVIDENCE {: rc e text:str :}
+   rc -1 T=  e OS-FILE:ENOTEMPTY T=
+   s" the evidence gives STATUS_DIRECTORY_NOT_EMPTY" T-LABEL
+   text s" ; NTSTATUS 0xC0000101 at " HAS? TTRUE
+   s" an entry made before the listing is skipped" T-LABEL
+   text s" `early`" s"  open 0 skipped" MARKED
+   s" an entry made after it is a late creator and writer" T-LABEL
+   text s" `late`" s"  open 0 late creator, late writer" MARKED
+   s" an entry kept open after plain disposition is delete pending" T-LABEL
+   text s" `pending`" s"  open 0xC0000056 delete pending" MARKED
+   s" every entry fits 4096 bytes" T-LABEL
+   text s" more" HAS? TFALSE
+   s" a cap that holds one entry counts the other two" T-LABEL
+   dir listed 300 FULL-EVIDENCE {: rc2 e2 cut:str :}
+   cut STR:LEN 300 <= TTRUE
+   cut s" `early`" HAS? TTRUE
+   cut s" ; and 2 more" STR:ENDS-WITH? TTRUE ;
+
+: TEST-NOT-EMPTY ( -- )
+   s" full" AT FS:MAKE-DIR
+   s" full\early" AT s" x" FS:WRITE-ALL
+   s" full\pending" AT s" x" FS:WRITE-ALL
+   s" full\pending" AT MARK-PENDING
+   50 >MS TASK:SLEEP
+   epoch-ns {: listed :}
+   50 >MS TASK:SLEEP
+   s" full\late" AT s" x" FS:WRITE-ALL
+   ROOT-DIR {: dir :}
+   dir 0 >= TTRUE
+   [: dir listed NOT-EMPTY-RUN ;] [: dir OS-FILE:CLOSE ;] finally
+   PENDING-H @ CLOSE-HANDLE drop
+   s" the folder is removed once the pending file is closed" T-LABEL
+   [: s" full" AT FS:REMOVE-TREE ;] RUNS
+   s" full" AT FS:EXISTS? TFALSE ;
+
 : TEST-RUN ( -- )
    TEST-MAKE TEST-PLAIN TEST-DENIED TEST-HELD TEST-OTHERS TEST-MISSING
    TEST-NT-LINK TEST-NEST TEST-FAR TEST-RELATIVE TEST-NAMES TEST-AS-GIVEN
    TEST-INNER TEST-NULL TEST-BUSY
-   TEST-HELD-BUSY TEST-REMOVE-RELEASED TEST-REMOVE-HELD ;
+   TEST-HELD-BUSY TEST-REMOVE-RELEASED TEST-REMOVE-HELD TEST-NOT-EMPTY ;
 
 : KEEP ( n -- ) FIRST @ 0= if FIRST ! else drop then ;
 

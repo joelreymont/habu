@@ -29,6 +29,7 @@ require src/lib/span.f
 require src/lib/memory.f
 require src/lib/at-exit.f
 require src/lib/reason.f
+HB-TARGET-WINDOWS? [if] require src/lib/os-file/not-empty.f [then]
 
 package FS
 
@@ -232,6 +233,52 @@ private
    parent name >PATHZ flags OS-FILE:UNLINK-AT 0= if exit then
    s" remove" name OS-FILE:ERRNO E-FS-IO CANNOT-STOP ;
 
+HB-TARGET-WINDOWS? [if]
+\ Windows keeps no getdirentries64 cookie, so a folder's BASE holds when, in
+\ epoch nanoseconds, REMOVE-TREE began listing it, for NOT-EMPTY-STOP.
+: BASE-START ( -- n ) epoch-ns ;
+
+\ The evidence is gathered into a buffer before REASON:OPEN, since nothing but
+\ REASON's words may run while a text is written.
+16384 constant EVIDENCE-CAP
+
+\ Throws E-FS-IO for the folder name, z as given, whose removal under parent
+\ just failed with ENOTEMPTY: CANNOT-STOP's text, then
+\ OS-FILE-NOT-EMPTY:EVIDENCE gathered into buf.
+: NOT-EMPTY-THROW ( n ^u8 n str ^u8 NUM:alloc-byte-len -- )
+   drop {: parent:n z:^ listed:n name:str buf:^ :}
+   parent z listed buf EVIDENCE-CAP OS-FILE-NOT-EMPTY:EVIDENCE {: k :}
+   s" remove" name CANNOT-BEGIN
+   ENOTEMPTY CAUSE!
+   s" : " REASON:APPEND  ENOTEMPTY ERRNO$ REASON:APPEND
+   buf k >str REASON:VISIBLE
+   E-FS-IO REASON:STOP ;
+
+\ NOT-EMPTY-THROW with the time REMOVE-TREE began listing the folder, whose
+\ frame is one past the walk's depth, which has left it.
+: NOT-EMPTY-STOP ( ^n n ^u8 str -- ) {: ctx:^ parent:n z:^ name:str :}
+   ctx ctx WALK-DEPTH@ 1+ FRAME-BASE-CELL FRAME-FIELD @ {: listed :}
+   parent z listed name EVIDENCE-CAP MEM:BYTES-ALLOC-LEN
+   [: NOT-EMPTY-THROW ;] MEM:WITH-BYTES ;
+
+\ An emptied folder's removal; ENOTEMPTY's reason also says what the folder
+\ still holds.
+: RMDIR-AT ( ^n n str -- ) {: ctx:^ parent:n name:str :}
+   name >PATHZ {: z:^ :}
+   parent z AT-REMOVEDIR OS-FILE:UNLINK-AT 0= if exit then
+   OS-FILE:ERRNO ENOTEMPTY = if ctx parent z name NOT-EMPTY-STOP then
+   s" remove" name OS-FILE:ERRNO E-FS-IO CANNOT-STOP ;
+[then]
+
+HB-TARGET-WINDOWS? 0= [if]
+\ getdirentries64's first cookie.
+: BASE-START ( -- n ) 0 ;
+
+\ An emptied folder's removal.
+: RMDIR-AT ( ^n n str -- ) {: ctx:^ parent:n name:str :}
+   parent name AT-REMOVEDIR UNLINK-AT ;
+[then]
+
 
 \ The directory opens one depth down, O_NOFOLLOW, so a link swapped in since
 \ the stat is rejected, never followed. The name is staged before that depth's
@@ -245,7 +292,7 @@ private
    parent z OPEN-DIR-FLAGS 0 OS-FILE:OPEN-AT
    dup 0 < if drop name OPEN-AT-FAIL then
    ctx FD!
-   0 ctx BASE@ ! ;
+   BASE-START ctx BASE@ ! ;
 
 \ The name an emptied directory is unlinked by, once its traversal is back at
 \ its parent's depth. That traversal may have grown the frames and so moved the
@@ -274,7 +321,7 @@ private
    repeat
    ctx CLOSE-CUR-DIR
    ctx ASCEND-PATH
-   parent ctx name OWN-NAME AT-REMOVEDIR UNLINK-AT ;
+   ctx parent ctx name OWN-NAME RMDIR-AT ;
 
 
 \ n less the separators that end s's first n bytes, the root kept.
@@ -312,6 +359,12 @@ private
 public
 \ Removes the tree at a, unlinking a symlink root even with a trailing slash; a
 \ missing root is a no-op. Descriptors bound its depth. A throw sets FS:ERRNO.
+\ On Windows a folder's ENOTEMPTY reason goes on to give the failure's NTSTATUS
+\ and time, when this began listing the folder, and the entries still listed,
+\ as many as a bounded text holds and then how many more, each with its
+\ attributes, creation and last-write times and the status of an
+\ attributes-only open, marked late creator, delete pending or skipped, and
+\ late writer (src/lib/os-file/not-empty.f).
 : REMOVE-TREE ( str -- ) {: s:str :}
    s STR:LEN 0 <= if CAUSE-CLEAR E-FS-PATH throw then
    s WALK-HANDLE-BYTES MEM:BYTES-ALLOC-LEN [: REMOVE-SCOPE ;] MEM:WITH-BYTES ;
