@@ -2,16 +2,24 @@
 \ snapshot's map outlives the pages file's doubling, a later snapshot's map
 \ of the collector's new pair and the removal of its own pair, and
 \ CONFIGURE drops the database's map. Mappings are counted on Linux only.
+\ After CONFIGURE, a first write that grows nothing does not signal the
+\ collector: it sets the baseline a later write signals past.
 require src/lib/db.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/string.f
 require src/lib/task.f
 require src/lib/time.f
+require src/lib/test/wait.f
 
 package DB-GC-TEST
 private
+EXPORT DB:DATABASE-GC-DUE
 TYPED-VARIABLE STORE DB:database
+TYPED-VARIABLE FRESH DB:database
+variable PARKED
+variable GO
+variable LAST-ID
 create RAW DB:HANDLE-BYTES allot
 create BEFORE 4096 allot
 create AFTER 4096 allot
@@ -24,15 +32,23 @@ create PAGES-AT PATH-CAP allot
 variable PAGES-U
 create ROOT-AT PATH-CAP allot
 variable ROOT-U
+create FRESH-PAGES-AT PATH-CAP allot
+variable FRESH-PAGES-U
+create FRESH-ROOT-AT PATH-CAP allot
+variable FRESH-ROOT-U
 : DIR$ ( -- str ) DIR DIR-U @ >str ;
 : PAGES$ ( -- str ) PAGES-AT PAGES-U @ >str ;
 : ROOT$ ( -- str ) ROOT-AT ROOT-U @ >str ;
+: FRESH-PAGES$ ( -- str ) FRESH-PAGES-AT FRESH-PAGES-U @ >str ;
+: FRESH-PATHS ( -- str str ) FRESH-PAGES$ FRESH-ROOT-AT FRESH-ROOT-U @ >str ;
 \ A fresh private directory, holding none of the files the paths name.
 : SETUP ( -- )
    s" hb-db-gc" FS:MKTEMP-DIR {: made:str :}
    made STR:DATA DIR made STR:LEN BYTE-COPY made STR:LEN DIR-U !
    DIR$ s" pages" PAGES-AT FS:JOIN-PATH PAGES-U !
-   DIR$ s" root" ROOT-AT FS:JOIN-PATH ROOT-U ! ;
+   DIR$ s" root" ROOT-AT FS:JOIN-PATH ROOT-U !
+   DIR$ s" fresh-pages" FRESH-PAGES-AT FS:JOIN-PATH FRESH-PAGES-U !
+   DIR$ s" fresh-root" FRESH-ROOT-AT FS:JOIN-PATH FRESH-ROOT-U ! ;
 : PATHS ( -- str str ) PAGES$ ROOT$ ;
 : CHECK ( bool -- ) 0= if -1 throw then ;
 \ The kind and size of the body at id, copied into out.
@@ -120,6 +136,33 @@ variable ROOT-U
    ['] TEST [: STORE DB:STOP-GC ;] finally
    PAGES$ FS:EXISTS? 0= CHECK
    s" a pinned snapshot keeps its map past doubling and the collector's switch" type cr ;
-: RUN ( -- ) SETUP ['] CASES [: DIR$ FS:REMOVE-TREE ;] finally ;
+\ The collector's first pass waits here, before it collects, until GO.
+: HOLD ( ^DB:database -- bool ) drop
+   1 PARKED atomic!  [: GO atomic@ 0<> ;] TEST-WAIT:POLL  false ;
+\ One transaction of new bodies on FRESH's store.
+: FILL ( -- )
+   FRESH [: [: 32 0 do
+            LAST-ID @ 1+ dup LAST-ID ! 41 BEFORE 4096 >str DB:PUT-BODY
+         loop ;] DB:UPDATE ;] DB:WITH-SESSION ;
+: FILL-PAST ( n -- ) {: size:n :}
+   begin FRESH-PAGES$ FS:FILE-SIZE size <= while FILL repeat ;
+\ With the collector parked in HOLD; baselines never exceed 2.25 x end.
+: SIGNALS ( -- )
+   [: PARKED atomic@ 0<> ;] TEST-WAIT:POLL
+   FRESH-PAGES$ FS:FILE-SIZE {: size:n :}
+   FRESH [: [: ;] DB:WRITE ;] DB:WITH-SESSION
+   FRESH DATABASE-GC-DUE atomic@ 0= CHECK
+   size 3 * FILL-PAST
+   FRESH DATABASE-GC-DUE atomic@ 1 = CHECK ;
+\ On a store past RECHECK-PAGES' 512 KiB.
+: BASELINE ( -- )
+   RAW [: FRESH-PATHS DB:CREATE-STORE DB:CLOSE ;] DB:WITH-HANDLE
+   FRESH-PATHS FRESH DB:CONFIGURE  1000 LAST-ID !  2097152 FILL-PAST
+   0 PARKED !  0 GO !
+   FRESH ['] HOLD DB:START-GC-WITH
+   ['] SIGNALS [: 1 GO atomic!  FRESH DB:STOP-GC ;] finally
+   s" a write that grows nothing sets the collector's baseline" type cr ;
+: RUN ( -- )
+   SETUP [: CASES BASELINE ;] [: DIR$ FS:REMOVE-TREE ;] finally ;
 RUN
 ;package

@@ -2150,7 +2150,7 @@ STRUCTURE database OPAQUE DERIVE addr
    FIELD pages str
    FIELD root str
    FIELD gc-task ^n
-   FIELD gc-next n
+   FIELD gc-next n      \ GC-SIGNAL's threshold in pages, 0 for no baseline yet
    FIELD gc-stop n
    FIELD gc-due n       \ GC-SIGNAL's request, 1 until GC-WORK takes it
    FIELD gc-maintenance [ ^database -- bool ]
@@ -2188,7 +2188,7 @@ public
 \ detached (DB:DETACH): DB:ATTACH configures a served one.
 : CONFIGURE ( str str ^database -- ) {: pages:str root:str db:^ :}
    root db DATABASE-ROOT ! pages db DATABASE-PAGES !
-   NULL-PTR db DATABASE-GC-TASK ! RECHECK-PAGES db DATABASE-GC-NEXT ! 0 db DATABASE-GC-STOP !
+   NULL-PTR db DATABASE-GC-TASK ! 0 db DATABASE-GC-NEXT ! 0 db DATABASE-GC-STOP !
    NULL-PTR db DATABASE-WAKERS !
    0 db DATABASE-GC-DUE !
    db GATE TASK:FACILITY-INIT  0 db DATABASE-TURN !
@@ -2510,7 +2510,9 @@ private
    {: db:^ :}
    db DATABASE-GC-TASK @ {: task:^ :}
    task NULL-PTR = if exit then
-   COMMITTED-END @ db DATABASE-GC-NEXT atomic@ >= if
+   0 COMMITTED-END @ NEXT-GC-CHECK db DATABASE-GC-NEXT atomic-cas {: next:n :}
+   next 0= if exit then
+   COMMITTED-END @ next >= if
       COMMITTED-END @ NEXT-GC-CHECK db DATABASE-GC-NEXT atomic!
       1 db DATABASE-GC-DUE atomic!  task TASK:WAKE
    then ;
