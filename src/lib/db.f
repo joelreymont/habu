@@ -507,15 +507,26 @@ HB-TARGET-LINUX? 0= [if]
    1 WORK-END +! WORK-END @ ;
 \ END LEAN GENERATED STAGE
 
-\ BEGIN LEAN GENERATED READ-SEALED
-: READ-SEALED ( n ^u8 -- ) {: id:n p:^ :}
-   DATA id OFFSET p PAGE-BYTES READ-EXACT
-   1 STAT-PAGE-READS STAT+
+\ The host's boundary before a committed page's read: page id is readable
+\ at its offset in DATA once it returns. A local handle's DATA is the
+\ store's own file, so it returns at once.
+: FETCHED ( n -- ) drop ;
+
+\ BEGIN LEAN GENERATED SEALED
+: SEALED ( n ^u8 -- ) {: id:n p:^ :}
    p LE:U64@ PAGE-MAGIC <> p 8 + LE:U64@ VERSION <> or
    p 16 + LE:U64@ TREE-ID @ <> or
    p 24 + LE:U64@ id <> or
    p PAGE-BYTES 8 - CHECKSUM p PAGE-BYTES 8 - + LE:U64@ <> or
    if E-CORRUPT throw then ;
+\ END LEAN GENERATED SEALED
+
+\ BEGIN LEAN GENERATED READ-SEALED
+: READ-SEALED ( n ^u8 -- ) {: id:n p:^ :}
+   id FETCHED
+   DATA id OFFSET p PAGE-BYTES READ-EXACT
+   1 STAT-PAGE-READS STAT+
+   id p SEALED ;
 \ END LEAN GENERATED READ-SEALED
 
 \ BEGIN LEAN GENERATED READ-PAGE
@@ -593,13 +604,8 @@ HB-TARGET-LINUX? 0= [if]
    f 0 MANIFEST ROOT-BYTES READ-EXACT ;
 \ END LEAN GENERATED READ-MANIFEST
 
-\ BEGIN LEAN GENERATED OPEN-ROOT
-: OPEN-ROOT ( -- )
-   \ Size and bytes come from the same inode across atomic rename.
-   ROOT$ OPEN-READ-FD {: f:fd :}
-   [: f READ-MANIFEST ;] catch
-   f FD>N OS-FILE:CLOSE
-   dup 0<> if throw else drop then
+\ BEGIN LEAN GENERATED ADMIT-ROOT
+: ADMIT-ROOT ( -- )
    MANIFEST 8 + LE:U64@ {: version:n :}
    MANIFEST LE:U64@ ROOT-MAGIC <> version VERSION <> version RECORD-VERSION <> and
    version COMPACT-RECORD-VERSION <> and or
@@ -612,6 +618,16 @@ HB-TARGET-LINUX? 0= [if]
    id 0 <= id MAX-PAGES > or if E-CORRUPT throw then
    id id 0 FRAME READ-PAGE
    id COMMITTED-ROOT ! id COMMITTED-END ! 1 STAT-ROOT-OPENS STAT+ ;
+\ END LEAN GENERATED ADMIT-ROOT
+
+\ BEGIN LEAN GENERATED OPEN-ROOT
+: OPEN-ROOT ( -- )
+   \ Size and bytes come from the same inode across atomic rename.
+   ROOT$ OPEN-READ-FD {: f:fd :}
+   [: f READ-MANIFEST ;] catch
+   f FD>N OS-FILE:CLOSE
+   dup 0<> if throw else drop then
+   ADMIT-ROOT ;
 \ END LEAN GENERATED OPEN-ROOT
 
 \ BEGIN LEAN GENERATED OPEN-WRITER
@@ -1469,12 +1485,18 @@ ENUM root-next installed ;ENUM
    construct commit-next synced ;
 \ END LEAN GENERATED SYNC-APPEND
 
+\ The host's publication of the root record for generation and root: a
+\ local store replaces ROOT$ by a synced atomic write, and a failure that
+\ may have written stops the process (DURABLE).
+: PUBLISH-ROOT ( n n -- ) {: generation:n root:n :}
+   [: ROOT$ generation root ROOT-RECORD$ FS:ATOMIC-WRITE-PRIVATE-SYNCED ;]
+   s" root publication failed" DURABLE ;
+
 \ BEGIN LEAN GENERATED INSTALL-ROOT
 : INSTALL-ROOT ( fd -- root-next )
    drop
    GENERATION @ 1+ WORK-ROOT @ {: generation:n root:n :}
-   [: ROOT$ generation root ROOT-RECORD$ FS:ATOMIC-WRITE-PRIVATE-SYNCED ;]
-   s" root publication failed" DURABLE
+   generation root PUBLISH-ROOT
    PUBLISHED
    generation GENERATION !
    root COMMITTED-ROOT ! root COMMITTED-END !
@@ -2067,10 +2089,14 @@ TASK:FACILITY WAKE-LOCK
    [: WAKE-LEAVE ;] finally ;
 
 private
+\ The host's opens of the session's selected pair in the active handle,
+\ for a snapshot, pinned, and for the writer.
+: OPEN-SNAPSHOT ( ^session -- ) OPEN-SELECTED-MODE drop ;
+: OPEN-WRITE ( ^session -- ) {: st:^ :} st DB-ROOT SELECTED st DB-SLOT OPEN ;
 \ BEGIN LEAN GENERATED SNAPSHOT-MODE
 : SNAPSHOT-MODE ( R ^session [ R -- S ] -- S ) {: st:^ body :}
    st SESSION-STORAGE @
-   [: [: st OPEN-SELECTED-MODE drop body execute ;] [: LIVE? @ 0<> if CLOSE then ;] finally ;]
+   [: [: st OPEN-SNAPSHOT body execute ;] [: LIVE? @ 0<> if CLOSE then ;] finally ;]
    WITH-HANDLE ;
 \ END LEAN GENERATED SNAPSHOT-MODE
 public
@@ -2084,7 +2110,7 @@ public
 : WRITE ( R ^session [ R -- S ] -- S ) {: st:^ body :}
    [: st SESSION-STORAGE @ [:
          st [:
-            st DB-ROOT SELECTED st DB-SLOT OPEN
+            st OPEN-WRITE
             [: body execute st SESSION-DB @ GC-SIGNAL ;] ['] CLOSE finally
          ;] WITH-STABLE-WRITER
       ;] WITH-HANDLE ;]

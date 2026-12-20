@@ -2387,7 +2387,7 @@ one of these or `MapFreed`, `Safe`, `NoEarlyRetire`, `PinStability` or
 | --- | --- |
 | Begin, Stage, Abort | TX-BEGIN, PUT/PUT-BODY/DELETE/BULK-BUILD, TX-ABORT |
 | DataSync | SYNC-APPEND finishes the copy-on-write append and syncs pages |
-| RootRename, RootSync, Ack | INSTALL-ROOT calls FS:ATOMIC-WRITE-PRIVATE-SYNCED, then advances the committed handle; COMMIT drops the publication fence |
+| RootRename, RootSync, Ack | INSTALL-ROOT calls PUBLISH-ROOT, whose local body calls FS:ATOMIC-WRITE-PRIVATE-SYNCED, then advances the committed handle; COMMIT drops the publication fence |
 | Pin, Unpin | SNAPSHOT selects and opens a consistent root/page pair, then closes the handle, whose DROP-DATA calls UNPIN; pinned descriptors outlive unlink |
 | Map | PIN under MAP-GATE, once OPEN-SELECTED-MODE confirms the token: a token older than the database map's gets a MAKE-MAP of its own, which the database never names; else the database's map if its token matches and its cap covers the handle's end, else MAKE-MAP at twice that end, which the database names instead, dropping its pin on the old |
 | ShadowStart, ShadowDataSync, ShadowRootSync, Verify | PREPARE-SHADOW invokes COMPACT-TO/COPY-TREE, data sync, atomic shadow root creation, then CHECK-SHADOW |
