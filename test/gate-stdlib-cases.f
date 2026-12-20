@@ -1512,6 +1512,14 @@ SUITE db
    src/lib/db-serve-test.f
 ;SUITE
 
+\ DB:SERVE's and DB:ATTACH's processes killed and failed by strace's
+\ injection, apart from the db suite as strace and /proc are Linux's.
+HB-TARGET-LINUX? [if]
+SUITE db-serve-kill
+   src/lib/db-serve-kill-test.f
+;SUITE
+[then]
+
 SUITE os-cpu
    src/lib/os-cpu-test.f
 ;SUITE

@@ -1,0 +1,615 @@
+\ db-serve-kill-test.f - DB:SERVE and DB:ATTACH in separate processes, each
+\ killed or failed at one point of a served session, the point reached by
+\ strace's fault and signal injection or by a line a child writes, never by
+\ a sleep; each outcome is read by attaching afresh. Every case runs on a
+\ fresh store alpha, seeded through a local database (which makes its lock
+\ file, so a served writer's fsyncs are the commit's alone: the pages file,
+\ the root's temporary file, the store's directory), and a fresh server.
+\ 1. A client killed holding the turn (its line `holding`): the session
+\    ends at its end of stream, and a new attach commits at once.
+\ 2. A client killed by strace at the send of its COMMIT, after its PAGES
+\    (the send's number on its thread found by a traced run first): the
+\    root file is unchanged, the last commit reads, and the next commits.
+\ 3. A client killed while the server is stopped by strace after the
+\    commit's pages sync, so after its COMMIT and before COMMITTED: the
+\    session ends once the server goes on, and the keys read old or new.
+\ 4. A client pinning the first pair while it churns (its line `churned`)
+\    until the server's collector has published another pair: the server
+\    holds the retired pages file's descriptor, and once the client is
+\    killed, neither a descriptor nor a map of it, nor its name.
+\ 5. The server killed by strace at each step of a served commit, before
+\    the pages sync, the root's sync, its rename and the directory's sync,
+\    and stopped after the directory's sync, then killed: the client's
+\    commit is E-SESSION, and restarted the server reads the old keys
+\    before the rename and the new after it.
+\ 6. EIO on the server's pages sync: its native-store line, exit 74, the
+\    client's E-SESSION, and the old keys after a restart.
+\ 11. A client task halted while its COMMIT waits (the server stopped after
+\    its pages sync), and one halted while its FETCH waits (the server
+\    stopped at the FETCHED's send, which fails EINTR and is sent again):
+\    each request finishes. The commit reads, the session commits again
+\    and ends at the client's end of stream with two commits; the fetch's
+\    pages stay cached, so the session ends having fetched once.
+\ db-serve-test.f holds, in one process, a halt in a TURN's wait, a second
+\ attach, a mismatch of numbers and the protocol violations.
+\ This file is its own children. `-- server DIR` serves DIR's stores on a
+\ loopback port, one session at a time, after writing `ready PORT PID`;
+\ `-- client URL CACHE hold|commit|pin` attaches alpha and acts. Each child
+\ ends when its standard input does, and the test kills every process group
+\ it started however it ends. Linux only (strace, /proc): with no strace on
+\ PATH the run says so and fails.
+\ Run: bin/hb --load src/lib/db-serve-kill-test.f
+require src/core/exit-status.f
+require src/lib/test/assert.f
+require src/lib/adt/result.f
+require src/lib/db.f
+require src/lib/net/tcp4.f
+require src/lib/task.f
+require src/lib/fs.f
+require src/lib/fs-mutate.f
+require src/lib/fs-list.f
+require src/lib/span.f
+require src/lib/string.f
+require src/lib/fmt.f
+require src/lib/le.f
+require src/lib/fd.f
+require src/lib/os-file.f
+require src/lib/process.f
+require src/lib/spawn.f
+require src/lib/process-env.f
+require src/lib/signal.f
+require src/os/script-argv.f
+
+package DB-SERVE-KILL-TEST
+
+$7F000001 constant LOOPBACK
+\ The keys a commit writes, over more than one PAGES frame; a seeded key
+\ holds itself, a committed one itself plus NEW-OFFSET.
+400 constant KEYS
+1000 constant NEW-OFFSET
+\ A store within one FETCH block (the client's FETCH-PAGES, 8 pages).
+40 constant FEW-KEYS
+5000 constant LATER-KEY
+\ The pinning client's commits: enough pages past the collector's first
+\ check (1,024) that its estimate finds a copy worth making.
+10000 constant CHURN-FIRST
+300 constant CHURN-KEYS
+120 constant CHURNS
+8192 constant LINE-CAP
+1048576 constant FILE-CAP
+
+create DIR PATH-CAP allot
+variable DIR-U
+create STORES PATH-CAP allot
+variable STORES-U
+create ALPHA PATH-CAP allot
+variable ALPHA-U
+create PAGES-AT PATH-CAP allot
+variable PAGES-U
+create ROOT-AT PATH-CAP allot
+variable ROOT-U
+create CACHE PATH-CAP allot
+variable CACHE-U
+create TRACE PATH-CAP allot
+variable TRACE-U
+create STRACE-AT PATH-CAP allot
+variable STRACE-U
+create URL 64 allot
+variable URL-U
+create SPEC 128 allot
+variable SPEC-U
+create PROC-AT PATH-CAP allot
+variable PROC-U
+create ENTRY-AT PATH-CAP allot
+create LINK PATH-CAP allot
+create FILE FILE-CAP allot
+create SAVED 64 allot
+create ROOT-FILE 64 allot
+create LINE LINE-CAP allot
+create REQUEST-HEAD 4096 allot
+create ONE 1 allot
+create RAW DB:HANDLE-BYTES allot
+TYPED-VARIABLE LOCAL DB:database
+TYPED-VARIABLE SERVED DB:database
+variable LISTENER
+variable PORT
+variable FOUND
+variable SERVER-GROUP  \ the server's group leader, strace or the engine
+variable SERVER-PID    \ the serving engine, from its ready line
+variable SERVER-LIFE   \ the write end of the server's standard input
+variable CLIENT-GROUP
+variable CLIENT-LIFE
+1048576 TASK:TASK CLIENT-TASK
+1048576 TASK:TASK LIFE-TASK
+
+: DIR$ ( -- str ) DIR DIR-U @ >str ;
+: STORES$ ( -- str ) STORES STORES-U @ >str ;
+: ALPHA$ ( -- str ) ALPHA ALPHA-U @ >str ;
+: PAGES$ ( -- str ) PAGES-AT PAGES-U @ >str ;
+: ROOT$ ( -- str ) ROOT-AT ROOT-U @ >str ;
+: CACHE$ ( -- str ) CACHE CACHE-U @ >str ;
+: TRACE$ ( -- str ) TRACE TRACE-U @ >str ;
+: STRACE$ ( -- str ) STRACE-AT STRACE-U @ >str ;
+: URL$ ( -- str ) URL URL-U @ >str ;
+: SPEC$ ( -- str ) SPEC SPEC-U @ >str ;
+: TOKEN$ ( -- str ) s" kill-test-token" ;
+: SELF$ ( -- str ) s" src/lib/db-serve-kill-test.f" ;
+: APPEND ( str ^u8 ^n -- ) {: s:str buf:^u8 u:^n :}
+   s STR:DATA buf u @ + s STR:LEN BYTE-COPY s STR:LEN u +! ;
+: URL+ ( str -- ) URL URL-U APPEND ;
+: SPEC+ ( str -- ) SPEC SPEC-U APPEND ;
+\ A case's check failed past going on: its text named, then the case
+\ thrown out to RUN, which cleans up.
+: FAILED ( str -- ) T-FAIL-AS E-PROC-OUTPUT throw ;
+: HAS ( str str -- ) {: line:str text:str :}
+   line text STR:COUNT-SUB 0<> dup 0= if
+      s" lacks " type text type s" : " type line type cr
+   then TTRUE ;
+
+\ ---- the children: the server and the clients ----
+: OK? ( TCP4:status -- )
+   MATCH TCP4:status
+      ok OF ENDOF
+      failed OF drop s" a socket call failed" EXIT-STATUS:FAILURE die ENDOF
+   ;MATCH ;
+: LISTEN ( -- )
+   LOOPBACK TCP4:ADDRESS 0 TCP4:PORT TCP4:BIND MATCH TCP4:bind-result
+      bound OF TCP4:LISTENER>N LISTENER ! ENDOF
+      failed OF drop s" bind failed" EXIT-STATUS:FAILURE die ENDOF
+   ;MATCH
+   LISTENER @ TCP4:>LISTENER 4 TCP4:LISTEN OK?
+   LISTENER @ TCP4:>LISTENER TCP4:LOCAL MATCH TCP4:endpoint-result
+      endpoint OF TCP4:PORT>N PORT ! drop ENDOF
+      failed OF drop s" the listener's port is unknown" EXIT-STATUS:FAILURE die ENDOF
+   ;MATCH ;
+: ACCEPTED ( -- TCP4:connection )
+   LISTENER @ TCP4:>LISTENER TCP4:ACCEPT MATCH TCP4:accept-result
+      accepted OF drop drop ENDOF
+      failed OF drop s" accept failed" EXIT-STATUS:FAILURE die ENDOF
+   ;MATCH ;
+\ The upgrade's request head read a byte at a time through its blank line,
+\ as Zen's HTTP server reads it before it hands the connection over.
+: READ-REQUEST ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   0 begin
+      dup REQUEST-HEAD + {: at:^u8 :}
+      conn at 1 TCP4:TRANSFER-BYTES TCP4:READ-EXACT
+      MATCH TCP4:read-result
+         data OF drop ENDOF
+         closed OF drop s" the upgrade's request ended early" EXIT-STATUS:FAILURE die ENDOF
+         failed OF drop s" the upgrade's request could not be read" EXIT-STATUS:FAILURE die ENDOF
+      ;MATCH
+      1+ dup 4 >= if REQUEST-HEAD over + 4 - 4 >str S\" \r\n\r\n" STR:= else false then
+   until drop ;
+\ Standard input read until its end, which is the test's: then the
+\ process ends.
+: LINGER ( -- )
+   begin 0 ONE 1 SPAN:MAKE OS-FILE:READ 0 > while repeat
+   s" db-serve-kill-test: the test's end of input" EXIT-STATUS:FAILURE die ;
+: SAY ( str -- ) FD:STDOUT swap FD:WRITE-FULL ;
+: SERVE-NEXT ( -- )
+   ACCEPTED {: conn:TCP4:connection :}
+   conn READ-REQUEST conn s" " 1 SCRIPT-ARGV$ [: false ;] DB:SERVE ;
+\ The server: ready PORT PID written, then one session at a time.
+: SERVER-MAIN ( -- )
+   ['] LINGER LIFE-TASK TASK:ACTIVATE
+   LISTEN s" ready " SAY PORT @ FMT:INT$ SAY s"  " SAY
+   getpid FMT:INT$ SAY S\" \n" SAY
+   begin SERVE-NEXT again ;
+
+\ Each key below count written with itself plus offset, in one commit.
+: VALUES ( n n -- ) {: count:n offset:n :}
+   SERVED [: [: count 0 ?do i i offset + DB:PUT loop ;] DB:UPDATE ;]
+   DB:WITH-SESSION ;
+: CHURN-ONE ( n -- ) {: v:n :}
+   SERVED [: [: CHURN-KEYS 0 ?do CHURN-FIRST i + v DB:PUT loop ;] DB:UPDATE ;]
+   DB:WITH-SESSION ;
+: CHURN ( -- ) CHURNS 0 ?do i CHURN-ONE loop ;
+: HOLD ( -- )
+   SERVED [: [: S\" holding\n" SAY LINGER ;] DB:WRITE ;] DB:WITH-SESSION ;
+: COMMIT ( -- )
+   KEYS NEW-OFFSET VALUES S\" committed\n" SAY SERVED DB:DETACH ;
+\ A snapshot of the first pair held while the client churns.
+: PIN ( -- )
+   SERVED [: [: 0 DB:GET 2drop CHURN S\" churned\n" SAY LINGER ;] DB:SNAPSHOT ;]
+   DB:WITH-SESSION ;
+: CLIENT-MAIN ( -- )
+   1 SCRIPT-ARGV$ s" alpha" 2 SCRIPT-ARGV$ TOKEN$ SERVED DB:ATTACH 0= if
+      s" db-serve-kill-test client: the attach answered false" EXIT-STATUS:FAILURE die
+   then
+   3 SCRIPT-ARGV$ {: what:str :}
+   what s" hold" STR:= if HOLD exit then
+   what s" commit" STR:= if COMMIT exit then
+   what s" pin" STR:= if PIN exit then
+   s" db-serve-kill-test client: hold, commit or pin" EXIT-STATUS:USAGE die ;
+
+\ ---- the test's lines from its children ----
+\ A reader of a child's pipe: its descriptor, the bytes held, then them.
+create SERVER-OUT 16 LINE-CAP + allot
+create SERVER-ERR 16 LINE-CAP + allot
+create CLIENT-OUT 16 LINE-CAP + allot
+CAST: CELL-AT ( ^u8 -- ^n )
+: R-FD ( ^u8 -- ^n ) CELL-AT ;
+: R-LEN ( ^u8 -- ^n ) 8 + CELL-AT ;
+: R-BYTES ( ^u8 -- ^u8 ) 16 + ;
+: R-OPEN ( fd ^u8 -- ) {: f:fd r:^u8 :} f FD>N r R-FD ! 0 r R-LEN ! ;
+: R-CLOSE ( ^u8 -- ) {: r:^u8 :}
+   r R-FD @ 0 > if r R-FD @ OS-FILE:CLOSE then 0 r R-FD ! ;
+\ The index of the first newline held, -1 for none.
+: NEWLINE ( ^u8 -- n ) {: r:^u8 :}
+   r R-LEN @ 0 ?do r R-BYTES i + c@ 10 = if i unloop exit then loop -1 ;
+\ More bytes read from the pipe; false at its end.
+: MORE ( ^u8 -- bool ) {: r:^u8 :}
+   r R-LEN @ LINE-CAP >= if s" a child's line is longer than its reader holds" FAILED then
+   r R-FD @ r R-BYTES r R-LEN @ + LINE-CAP r R-LEN @ - SPAN:MAKE OS-FILE:READ {: k:n :}
+   k 0< if s" a read of a child's pipe failed" FAILED then
+   k r R-LEN +! k 0 > ;
+\ The next line without its newline, copied into LINE; false at the end.
+: NEXT-LINE ( ^u8 -- str bool ) {: r:^u8 :}
+   begin r NEWLINE dup 0< while
+      drop r MORE 0= if LINE 0 >str false exit then
+   repeat {: at:n :}
+   r R-BYTES LINE at BYTE-COPY
+   r R-BYTES at 1+ + r R-BYTES r R-LEN @ at - 1- BYTE-COPY
+   at 1+ negate r R-LEN +!
+   LINE at >str true ;
+\ Lines read until one holds text, which is answered; the pipe's end
+\ first fails the case, naming what was awaited. A hang here is this
+\ case's WAIT.
+: AWAIT-LINE ( ^u8 str str -- str ) {: r:^u8 text:str what:str :}
+   begin r NEXT-LINE while
+      dup text STR:COUNT-SUB 0<> if exit then drop
+   repeat drop
+   what FAILED ;
+
+\ ---- the test's processes ----
+: STRACE? ( -- bool )
+   s" strace" STRACE-AT FIND-EXECUTABLE MATCH option
+      none OF false ENDOF
+      some OF STRACE-U ! true ENDOF
+   ;MATCH ;
+: ENGINE-ARGS ( PROCESS:request -- PROCESS:request )
+   s" --load" PROCESS:ARG SELF$ PROCESS:ARG s" --" PROCESS:ARG ;
+: DIRECT ( -- PROCESS:request ) PROCESS:OWN-PATH PROCESS:NEW ENGINE-ARGS ;
+\ strace following every thread, its paths shown, with the -e options
+\ given (an empty one left out), writing to path, running this engine.
+: STRACE ( str str str -- PROCESS:request ) {: traced:str inject:str out:str :}
+   STRACE$ PROCESS:NEW s" -f" PROCESS:ARG s" -qq" PROCESS:ARG s" -yy" PROCESS:ARG
+   s" -e" PROCESS:ARG traced PROCESS:ARG
+   inject STR:LEN 0<> if s" -e" PROCESS:ARG inject PROCESS:ARG then
+   s" -o" PROCESS:ARG out PROCESS:ARG
+   PROCESS:OWN-PATH PROCESS:ARG ENGINE-ARGS ;
+\ A server under strace, the trace in its standard error.
+: TRACED-SERVER ( str str -- PROCESS:request ) s" /dev/fd/2" STRACE ;
+\ A server stopped after the first sync of alpha's pages file.
+: PAGES-STOP ( -- PROCESS:request )
+   STRACE$ PROCESS:NEW s" -f" PROCESS:ARG s" -qq" PROCESS:ARG s" -yy" PROCESS:ARG
+   s" -e" PROCESS:ARG s" trace=fsync" PROCESS:ARG s" -P" PROCESS:ARG PAGES$ PROCESS:ARG
+   s" -e" PROCESS:ARG s" inject=fsync:signal=SIGSTOP:when=1" PROCESS:ARG
+   s" -o" PROCESS:ARG s" /dev/fd/2" PROCESS:ARG
+   PROCESS:OWN-PATH PROCESS:ARG ENGINE-ARGS ;
+: CLOSE-FD ( fd -- ) FD>N OS-FILE:CLOSE ;
+: NUMBER ( str -- n )
+   STR:PARSE-POS MATCH option
+      none OF s" a child's line lacks a number" FAILED ENDOF
+      some OF ENDOF
+   ;MATCH ;
+\ The ready line's port and pid kept, and the route built on the port.
+: READY ( str -- ) {: line:str :}
+   line 6 line STR:LEN 6 - STR:SLICE 32 STR:CUT drop {: port:str pid:str :}
+   port NUMBER PORT ! pid NUMBER SERVER-PID !
+   0 URL-U ! s" http://127.0.0.1:" URL+ PORT @ FMT:INT$ URL+ s" /client-store" URL+ ;
+\ The server the request runs, serving STORES, started and ready.
+: SERVER ( PROCESS:request -- )
+   s" server" PROCESS:ARG STORES$ PROCESS:ARG
+   FD:PIPE {: life-r:fd life-w:fd :}
+   FD:PIPE {: out-r:fd out-w:fd :}
+   FD:PIPE {: err-r:fd err-w:fd :}
+   FD:STDIN life-r PROCESS:FD FD:STDOUT out-w PROCESS:FD FD:STDERR err-w PROCESS:FD
+   PROCESS:SPAWN PID>N SERVER-GROUP !
+   life-r CLOSE-FD out-w CLOSE-FD err-w CLOSE-FD
+   life-w FD>N SERVER-LIFE !
+   out-r SERVER-OUT R-OPEN err-r SERVER-ERR R-OPEN
+   SERVER-OUT s" ready " s" the server's ready line" AWAIT-LINE READY ;
+\ The client the request runs, acting what, started; its standard error
+\ is the test's.
+: CLIENT ( PROCESS:request str -- ) {: what:str :}
+   s" client" PROCESS:ARG URL$ PROCESS:ARG CACHE$ PROCESS:ARG what PROCESS:ARG
+   FD:PIPE {: life-r:fd life-w:fd :}
+   FD:PIPE {: out-r:fd out-w:fd :}
+   FD:STDIN life-r PROCESS:FD FD:STDOUT out-w PROCESS:FD
+   PROCESS:SPAWN PID>N CLIENT-GROUP !
+   life-r CLOSE-FD out-w CLOSE-FD
+   life-w FD>N CLIENT-LIFE !
+   out-r CLIENT-OUT R-OPEN ;
+: LIFE-CLOSE ( ^n -- ) {: v:^n :} v @ 0 > if v @ OS-FILE:CLOSE then 0 v ! ;
+\ The server's group leader reaped, its pipes closed: its exit status,
+\ 128 plus the signal for one killed (strace ends with its tracee's).
+: SERVER-REAPED ( -- n )
+   SERVER-GROUP @ >PID PROCESS:WAIT PROCESS:STATUS>RC RC>N
+   0 SERVER-GROUP ! SERVER-LIFE LIFE-CLOSE
+   SERVER-OUT R-CLOSE SERVER-ERR R-CLOSE ;
+: SERVER-KILLED ( -- n ) SERVER-GROUP @ negate PROCESS:SIGKILL kill drop SERVER-REAPED ;
+: CLIENT-REAPED ( -- n )
+   CLIENT-GROUP @ >PID PROCESS:WAIT PROCESS:STATUS>RC RC>N
+   0 CLIENT-GROUP ! CLIENT-LIFE LIFE-CLOSE CLIENT-OUT R-CLOSE ;
+: CLIENT-KILLED ( -- n ) CLIENT-GROUP @ negate PROCESS:SIGKILL kill drop CLIENT-REAPED ;
+128 PROCESS:SIGKILL + constant BY-KILL
+\ Every process group the test started and has not reaped, killed.
+: KILL-ALL ( -- )
+   CLIENT-GROUP @ 0<> if CLIENT-KILLED drop then
+   SERVER-GROUP @ 0<> if SERVER-KILLED drop then ;
+: CONTINUE ( -- ) SERVER-PID @ SIGNAL:SIGCONT kill drop ;
+
+\ ---- the store and the test's own client ----
+: SETUP ( -- )
+   s" hb-db-serve-kill" FS:MKTEMP-DIR {: made:str :}
+   made STR:DATA DIR made STR:LEN BYTE-COPY made STR:LEN DIR-U !
+   DIR$ s" stores" STORES FS:JOIN-PATH STORES-U !  STORES$ FS:MAKE-DIR
+   STORES$ s" alpha" ALPHA FS:JOIN-PATH ALPHA-U !
+   ALPHA$ s" pages" PAGES-AT FS:JOIN-PATH PAGES-U !
+   ALPHA$ s" root" ROOT-AT FS:JOIN-PATH ROOT-U !
+   DIR$ s" cache" CACHE FS:JOIN-PATH CACHE-U !  CACHE$ FS:MAKE-DIR
+   DIR$ s" trace" TRACE FS:JOIN-PATH TRACE-U ! ;
+\ alpha made anew, its keys below count each holding itself.
+: FRESH ( n -- ) {: count:n :}
+   ALPHA$ FS:EXISTS? if ALPHA$ FS:REMOVE-TREE then ALPHA$ FS:MAKE-DIR
+   RAW [: PAGES$ ROOT$ DB:CREATE-STORE DB:CLOSE ;] DB:WITH-HANDLE
+   PAGES$ ROOT$ LOCAL DB:CONFIGURE
+   LOCAL [: [: count 0 ?do i i DB:PUT loop ;] DB:UPDATE ;] DB:WITH-SESSION ;
+: ATTACHED ( -- ) URL$ s" alpha" CACHE$ TOKEN$ SERVED DB:ATTACH TTRUE ;
+\ How many keys below count hold themselves plus offset.
+: HOLDING ( n n -- n ) {: count:n offset:n :}
+   0 count 0 ?do i DB:GET if i offset + = if 1+ then else drop then loop ;
+\ The keys below count read in one verified snapshot: 0 when all are as
+\ seeded, 1 when all are as committed, -1 for anything else.
+: STATE ( n -- n ) {: count:n :}
+   SERVED [: [: DB:VERIFY count 0 HOLDING count NEW-OFFSET HOLDING ;] DB:SNAPSHOT ;]
+   DB:WITH-SESSION {: old:n new:n :}
+   old count = if 0 exit then new count = if 1 exit then -1 ;
+: LATER@ ( -- n bool ) SERVED [: [: LATER-KEY DB:GET ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;
+: SESSION-END ( -- str )
+   SERVER-ERR s" session end, store alpha" s" the server's session end line" AWAIT-LINE ;
+: DETACHED ( -- str ) SERVED DB:DETACH SESSION-END ;
+: END-CLEAN ( str -- ) {: line:str :}
+   line s" ended by the client's end of stream" HAS ;
+\ The test's own commit and read, each on CLIENT-TASK.
+: COMMITTER ( -- ) KEYS NEW-OFFSET VALUES 0 TASK:RETURN ;
+: READER ( -- ) SERVED [: [: 0 DB:GET 2drop ;] DB:SNAPSHOT ;] DB:WITH-SESSION 0 TASK:RETURN ;
+: JOINED ( -- n )
+   CLIENT-TASK TASK:JOIN MATCH result
+      ok OF drop 0 ENDOF
+      err OF ENDOF
+   ;MATCH ;
+\ A plain server started; alpha's keys below count read as want; the
+\ session's end; the server killed.
+: READS ( n n -- ) {: count:n want:n :}
+   DIRECT SERVER ATTACHED count STATE want T= DETACHED END-CLEAN
+   SERVER-KILLED BY-KILL T= ;
+
+\ ---- the cases ----
+: HOLD-CASE ( -- )
+   s" a client killed holding the turn: a new attach commits at once" T-LABEL
+   KEYS FRESH DIRECT SERVER
+   DIRECT s" hold" CLIENT
+   CLIENT-OUT s" holding" s" the client's holding line" AWAIT-LINE drop
+   CLIENT-KILLED BY-KILL T=
+   SESSION-END {: line:str :} line s" commits 0," HAS line END-CLEAN
+   ATTACHED KEYS NEW-OFFSET VALUES KEYS STATE 1 T=
+   DETACHED END-CLEAN SERVER-KILLED BY-KILL T= ;
+
+\ The trace file's lines, each handed to q.
+: TRACE-LINES ( [ str -- ] -- ) {: q :}
+   TRACE$ FILE FILE-CAP FS:READ-ALL {: len:n :}
+   FILE len >str 10 q STR:EACH-SPLIT ;
+: COMMIT-BYTES ( -- str ) S\" \"\\f8\\0\\0\\0" ;
+: PAGES-BYTES ( -- str ) S\" \"\\v" ;
+variable LINE-NO
+variable COMMIT-NO
+variable COMMITS-SENT
+variable SENDS
+variable PAGES-SENT
+create PID-AT 32 allot
+variable PID-U
+: PID-OF ( str -- str ) 32 STR:CUT drop drop ;
+: SEND? ( str -- bool ) s" sendto(" STR:COUNT-SUB 0<> ;
+: COMMIT-LINE? ( str -- bool ) {: l:str :} l SEND? l COMMIT-BYTES STR:COUNT-SUB 0<> and ;
+: FIND-COMMIT ( str -- ) {: l:str :}
+   1 LINE-NO +!
+   l COMMIT-LINE? if
+      1 COMMITS-SENT +! LINE-NO @ COMMIT-NO !
+      l PID-OF {: p:str :} p STR:DATA PID-AT p STR:LEN BYTE-COPY p STR:LEN PID-U !
+   then ;
+\ A send of the COMMIT's thread up to the COMMIT counted, and a PAGES.
+: COUNT-SEND ( str -- ) {: l:str :}
+   1 LINE-NO +!
+   LINE-NO @ COMMIT-NO @ <= l PID-OF PID-AT PID-U @ >str STR:= and l SEND? and if
+      1 SENDS +! l PAGES-BYTES STR:COUNT-SUB 0<> if 1 PAGES-SENT +! then
+   then ;
+\ The calibrating trace's COMMIT: one, after PAGES on its thread, answered
+\ as its send's number there, as strace's when= counts.
+: COMMIT-SEND ( -- n )
+   0 LINE-NO ! 0 COMMIT-NO ! 0 COMMITS-SENT ! [: FIND-COMMIT ;] TRACE-LINES
+   COMMITS-SENT @ 1 T=
+   0 LINE-NO ! 0 SENDS ! 0 PAGES-SENT ! [: COUNT-SEND ;] TRACE-LINES
+   PAGES-SENT @ 0 > TTRUE SENDS @ ;
+variable KILLED-SENDS
+create RESUME-AT 32 allot
+variable RESUME-U     \ the thread whose killed COMMIT strace cut, else 0
+\ The injected trace's COMMIT, its end the kill's `= ?`: on its line, or,
+\ where strace cut it as unfinished for another thread's exit line, on the
+\ line that resumes it on its thread.
+: KILLED-SEND ( str -- ) {: l:str :}
+   RESUME-U @ 0<> if
+      l PID-OF RESUME-AT RESUME-U @ >str STR:=
+      l s"  <... " STR:COUNT-SUB 0<> and if
+         l s" = ?" HAS 0 RESUME-U ! 1 KILLED-SENDS +!
+      then exit
+   then
+   l COMMIT-LINE? 0= if exit then
+   l s" <unfinished ...>" STR:COUNT-SUB 0<> if
+      l PID-OF {: p:str :} p STR:DATA RESUME-AT p STR:LEN BYTE-COPY p STR:LEN RESUME-U !
+      exit
+   then
+   l s" = ?" HAS 1 KILLED-SENDS +! ;
+: CLIENT-TRACE ( str -- PROCESS:request ) s" trace=sendto" swap TRACE$ STRACE ;
+\ The calibrating run: the commit sent, traced, on a fresh store.
+: CALIBRATE ( -- n )
+   KEYS FRESH DIRECT SERVER
+   s" " CLIENT-TRACE s" commit" CLIENT
+   CLIENT-OUT s" committed" s" the client's committed line" AWAIT-LINE drop
+   CLIENT-REAPED 0 T=
+   SESSION-END END-CLEAN SERVER-KILLED BY-KILL T=
+   COMMIT-SEND ;
+: KILL-AT ( n -- str )
+   0 SPEC-U ! s" inject=sendto:error=EIO:signal=SIGKILL:when=" SPEC+ FMT:INT$ SPEC+ SPEC$ ;
+: PAGES-CASE ( -- )
+   s" a client killed after PAGES, before COMMIT: the last commit reads, the next commits" T-LABEL
+   CALIBRATE {: n:n :}
+   KEYS FRESH ROOT$ SAVED 64 FS:READ-ALL drop DIRECT SERVER
+   n KILL-AT CLIENT-TRACE s" commit" CLIENT
+   CLIENT-REAPED BY-KILL T=
+   0 KILLED-SENDS ! 0 RESUME-U ! [: KILLED-SEND ;] TRACE-LINES KILLED-SENDS @ 1 T=
+   SESSION-END {: line:str :} line s" commits 0," HAS line END-CLEAN
+   ROOT$ ROOT-FILE 64 FS:READ-ALL {: len:n :}
+   ROOT-FILE len >str SAVED len >str T$=
+   ATTACHED KEYS STATE 0 T= KEYS NEW-OFFSET VALUES KEYS STATE 1 T=
+   DETACHED END-CLEAN SERVER-KILLED BY-KILL T= ;
+
+\ The server's first trace line holding at, its call's end holding mark:
+\ on that line, or, where strace cut it as unfinished for another thread's
+\ line (a killed thread's exit, a stopped one's stop), on the line that
+\ resumes it on its thread.
+: INJECTED ( str str -- ) {: at:str mark:str :}
+   SERVER-ERR at s" the injected call's trace line" AWAIT-LINE {: line:str :}
+   line s" <unfinished ...>" STR:COUNT-SUB 0= if line mark HAS exit then
+   0 SPEC-U ! line PID-OF SPEC+ s"  <... " SPEC+
+   SERVER-ERR SPEC$ s" the injected call's resumed line" AWAIT-LINE mark HAS ;
+\ The server stopped by PAGES-STOP after the commit's pages sync.
+: STOPPED ( -- )
+   SERVER-ERR s" /alpha/pages>" s" the pages sync's trace line" AWAIT-LINE drop
+   SERVER-ERR s" stopped by SIGSTOP" s" the server's stop" AWAIT-LINE drop ;
+: WHOLE ( n -- ) {: state:n :} state 0= state 1 = or TTRUE ;
+: COMMITTED-CASE ( -- )
+   s" a client killed after COMMIT, before COMMITTED: old or new, whole" T-LABEL
+   KEYS FRESH PAGES-STOP SERVER
+   DIRECT s" commit" CLIENT
+   STOPPED CLIENT-KILLED BY-KILL T= CONTINUE
+   SESSION-END drop SERVER-KILLED BY-KILL T=
+   DIRECT SERVER ATTACHED KEYS STATE WHOLE
+   DETACHED END-CLEAN SERVER-KILLED BY-KILL T= ;
+
+\ This process's server's descriptors and maps of alpha's retired pages.
+: PROC ( str -- str ) {: name:str :}
+   0 PROC-U ! s" /proc/" PROC-AT PROC-U APPEND
+   SERVER-PID @ FMT:INT$ PROC-AT PROC-U APPEND
+   s" /" PROC-AT PROC-U APPEND name PROC-AT PROC-U APPEND PROC-AT PROC-U @ >str ;
+: RETIRED? ( str -- bool ) s" /alpha/pages (deleted)" STR:ENDS-WITH? ;
+: FD-ENTRY ( str -- ) {: name:str :}
+   s" fd" PROC name ENTRY-AT FS:JOIN-PATH {: n:n :}
+   0 [: drop ENTRY-AT n >str LINK PATH-CAP SPAN:MAKE FS:READ-LINK ;] catch {: code:n :}
+   code 0<> if drop exit then
+   LINK swap >str RETIRED? if 1 FOUND +! then ;
+: RETIRED-FDS ( -- n ) 0 FOUND ! s" fd" PROC [: FD-ENTRY ;] FS-LIST:EACH FOUND @ ;
+: RETIRED-MAPS ( -- n )
+   s" maps" PROC FILE FILE-CAP FS:READ-ALL {: len:n :}
+   FILE len >str s" /alpha/pages (deleted)" STR:COUNT-SUB ;
+: GC-LINE ( -- str )
+   SERVER-ERR s" native-gc: " s" the server's collector line" AWAIT-LINE ;
+: PIN-CASE ( -- )
+   s" a client killed pinning the pair a cutover retired: its file freed" T-LABEL
+   KEYS FRESH DIRECT SERVER
+   DIRECT s" pin" CLIENT
+   CLIENT-OUT s" churned" s" the client's churned line" AWAIT-LINE drop
+   GC-LINE s" reclaim published" HAS
+   PAGES$ FS:EXISTS? TFALSE RETIRED-FDS 0 > TTRUE
+   CLIENT-KILLED BY-KILL T=
+   SESSION-END END-CLEAN
+   RETIRED-FDS 0 T= RETIRED-MAPS 0 T=
+   ATTACHED KEYS STATE 0 T= DETACHED END-CLEAN SERVER-KILLED BY-KILL T= ;
+
+\ The server killed by strace at the commit step inject names, its trace
+\ line holding at: the test's commit is E-SESSION; restarted, the store
+\ reads want.
+: STEP-CASE ( str str str n -- ) {: traced:str inject:str at:str want:n :}
+   KEYS FRESH traced inject TRACED-SERVER SERVER
+   ATTACHED ['] COMMITTER CLIENT-TASK TASK:ACTIVATE
+   JOINED DB:E-SESSION T= SERVED DB:DETACH
+   at s" = ?" INJECTED
+   SERVER-REAPED BY-KILL T=
+   KEYS want READS ;
+\ Each step's trace holds only its own call, so the first line with at is
+\ the injected call's.
+: STEP-CASES ( -- )
+   s" the server killed before the commit's pages sync" T-LABEL
+   s" trace=fsync" s" inject=fsync:error=EIO:signal=SIGKILL:when=1"
+   s" /alpha/pages>" 0 STEP-CASE
+   s" the server killed before the root's sync" T-LABEL
+   s" trace=fsync" s" inject=fsync:error=EIO:signal=SIGKILL:when=2"
+   s" /alpha/.tmp-" 0 STEP-CASE
+   s" the server killed before the root's rename" T-LABEL
+   s" trace=renameat" s" inject=renameat:error=EIO:signal=SIGKILL:when=1"
+   S\" , \"root\"" 0 STEP-CASE
+   s" the server killed before the directory's sync" T-LABEL
+   s" trace=fsync" s" inject=fsync:error=EIO:signal=SIGKILL:when=3"
+   s" /alpha>" 1 STEP-CASE
+   s" the server killed after the directory's sync, before COMMITTED" T-LABEL
+   KEYS FRESH s" trace=fsync" s" inject=fsync:signal=SIGSTOP:when=3" TRACED-SERVER SERVER
+   ATTACHED ['] COMMITTER CLIENT-TASK TASK:ACTIVATE
+   SERVER-ERR s" /alpha>" s" the directory sync's trace line" AWAIT-LINE drop
+   SERVER-ERR s" stopped by SIGSTOP" s" the server's stop" AWAIT-LINE drop
+   SERVER-KILLED BY-KILL T=
+   JOINED DB:E-SESSION T= SERVED DB:DETACH
+   KEYS 1 READS ;
+: EIO-CASE ( -- )
+   s" EIO on the server's pages sync: exit 74 and E-SESSION" T-LABEL
+   KEYS FRESH s" trace=fsync" s" inject=fsync:error=EIO:when=1" TRACED-SERVER SERVER
+   ATTACHED ['] COMMITTER CLIENT-TASK TASK:ACTIVATE
+   SERVER-ERR s" native-store: pages sync failed (Input/output error)"
+   s" the server's pages sync line" AWAIT-LINE drop
+   JOINED DB:E-SESSION T= SERVED DB:DETACH
+   SERVER-REAPED EXIT-STATUS:IOERR T=
+   KEYS 0 READS ;
+
+\ CLIENT-TASK halted while the server is stopped, then the server goes on.
+: HALTED ( -- n ) CLIENT-TASK TASK:HALT CONTINUE JOINED ;
+: HALT-COMMIT-CASE ( -- )
+   s" a halt while COMMIT waits finishes it; the session serves on" T-LABEL
+   KEYS FRESH PAGES-STOP SERVER
+   ATTACHED ['] COMMITTER CLIENT-TASK TASK:ACTIVATE
+   STOPPED HALTED drop
+   KEYS STATE 1 T=
+   SERVED [: [: LATER-KEY 1 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION
+   LATER@ TTRUE 1 T=
+   DETACHED {: line:str :} line s" commits 2," HAS line END-CLEAN
+   SERVER-KILLED BY-KILL T= ;
+: HALT-FETCH-CASE ( -- )
+   s" a halt while FETCH waits finishes it; its pages stay cached" T-LABEL
+   FEW-KEYS FRESH
+   s" trace=sendto" s" inject=sendto:error=EINTR:signal=SIGSTOP:when=4" TRACED-SERVER SERVER
+   ATTACHED ['] READER CLIENT-TASK TASK:ACTIVATE
+   S\" \"\\10" s" (INJECTED)" INJECTED
+   SERVER-ERR s" stopped by SIGSTOP" s" the server's stop" AWAIT-LINE drop
+   HALTED drop
+   FEW-KEYS STATE 0 T=
+   DETACHED {: line:str :} line s" fetches 1," HAS line END-CLEAN
+   SERVER-KILLED BY-KILL T= ;
+
+: CASES ( -- )
+   STRACE? 0= if
+      s" strace is not on PATH: the kill and failure cases inject through it" FAILED
+   then
+   HOLD-CASE PAGES-CASE COMMITTED-CASE PIN-CASE STEP-CASES EIO-CASE
+   HALT-COMMIT-CASE HALT-FETCH-CASE ;
+: RUN ( -- )
+   T-RESET SETUP
+   ['] CASES catch {: code:n :}
+   KILL-ALL DIR$ FS:REMOVE-TREE
+   code 0<> if s" a case ended the run" T-FAIL-AS then
+   T-REPORT ;
+: MAIN ( -- )
+   SCRIPT-ARGC 0= if RUN exit then
+   0 SCRIPT-ARGV$ s" server" STR:= if SERVER-MAIN then
+   0 SCRIPT-ARGV$ s" client" STR:= if CLIENT-MAIN exit then
+   s" db-serve-kill-test: no argument, server DIR or client URL CACHE ACT" EXIT-STATUS:USAGE die ;
+MAIN
+;package
