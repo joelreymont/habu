@@ -55,7 +55,8 @@ BAND-AGREE
 : HIDE-COUNT ( -- ^n )
    data-base REASON-ABI:HIDE-OFF + ;
 
-\ The band's text cells hold a vector's address, none until its first use.
+\ The band's text cells hold a vector's address, none until its first use, or
+\ DROP-MARK's once the heap could not grow the text.
 CAST: >TEXT-CELL ( ^n -- ^nullable<VEC:vector<u8>> )
 
 : LAST-CELL ( -- ^nullable<VEC:vector<u8>> )
@@ -64,8 +65,15 @@ CAST: >TEXT-CELL ( ^n -- ^nullable<VEC:vector<u8>> )
 : NEXT-CELL ( -- ^nullable<VEC:vector<u8>> )
    data-base REASON-ABI:NEXT-OFF + >TEXT-CELL ;
 
-\ The cell's vector, made on its first use.
+\ A dropped text's mark; no vector word runs on it.
+TYPED-VARIABLE DROP-MARK VEC:vector<u8>
+
+: DROPPED? ( ^nullable<VEC:vector<u8>> -- bool )
+   @ DROP-MARK NULLABLE:SOME = ;
+
+\ The cell's vector, made on its first use and after a drop.
 : MADE ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> ) {: c:^ :}
+   c DROPPED? if NULLABLE:NONE c ! then
    c @ MATCH nullable
       none OF
          HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME c !
@@ -78,22 +86,50 @@ CAST: >TEXT-CELL ( ^n -- ^nullable<VEC:vector<u8>> )
 : NEXT-TEXT ( -- ^VEC:vector<u8> )  NEXT-CELL MADE ;
 
 : DELETE-TEXT ( ^nullable<VEC:vector<u8>> -- ) {: c:^ :}
+   c DROPPED? if NULLABLE:NONE c ! then
    c @ MATCH nullable
       none OF ENDOF
       some OF VEC:DELETE ENDOF
    ;MATCH
    NULLABLE:NONE c ! ;
 
-\ A copy of the span in the task's last text; the span may be the old text: it
-\ is appended first.
+\ Whether the span starts in the vector's block, as the old text does.
+: HELD? ( str ^VEC:vector<u8> -- bool ) {: s:str t:^ :}
+   s STR:DATA  t VEC:BYTES STR:DATA  - {: off:n :}
+   off 0 >=  off t VEC:CAP <  and ;
+
+\ The span as the vector's bytes: one the block holds moves to its start, so
+\ only a span from elsewhere takes room.
+: STORE ( str ^VEC:vector<u8> -- ) {: s:str t:^ :}
+   s t HELD? if
+      s STR:DATA  t VEC:BYTES STR:DATA  s STR:LEN BYTE-COPY
+      t s STR:LEN VEC:RESIZE-N exit
+   then
+   t 0 VEC:RESIZE  s t VEC:APPEND ;
+
+\ Runs the part, which writes the cell's text; when the heap cannot grow it,
+\ the text is dropped, so its throw keeps its code.
+: WRITTEN ( [ -- ] ^nullable<VEC:vector<u8>> -- ) {: part c:^ :}
+   part catch {: rc:n :}
+   rc 0= if exit then
+   rc E-MEM-MAP <> if rc throw then
+   c DELETE-TEXT  DROP-MARK NULLABLE:SOME c ! ;
+
+\ The cell's text, empty once dropped.
+: CELL$ ( ^nullable<VEC:vector<u8>> -- str ) {: c:^ :}
+   c DROPPED? if s" " exit then
+   c MADE VEC:BYTES ;
+
+\ A copy of the span in the task's last text, empty when the heap cannot hold
+\ it.
 : COPIED ( str -- str ) {: s:str :}
-   LAST-TEXT {: t:^ :}
-   t VEC:COUNT {: k:n :}
-   s t VEC:APPEND
-   t VEC:BYTES STR:DATA {: p:^ :}
-   p k + p s STR:LEN BYTE-COPY
-   t s STR:LEN VEC:RESIZE-N
-   t VEC:BYTES ;
+   [: s LAST-TEXT STORE ;] LAST-CELL WRITTEN
+   LAST-CELL CELL$ ;
+
+\ Runs the part on the next text; a text dropped since OPEN takes none.
+: PART ( [ -- ] -- ) {: part :}
+   NEXT-CELL DROPPED? if exit then
+   part NEXT-CELL WRITTEN ;
 
 public
 
@@ -123,8 +159,9 @@ public
    t STR:LEN 0<> if t exit then
    code ERROR:TEXT$ ;
 
-\ Throws n with a copy of the span as the task's text; an empty span throws n
-\ plain and the text stays. The span may be the old text: it is appended first.
+\ Throws n with a copy of the span as the task's text, an empty text when the
+\ heap cannot hold the copy; an empty span throws n plain and the text stays.
+\ The span may be the old text.
 : THROW ( str n -- ) {: s:str code:n :}
    s STR:LEN 0= if code throw then
    s COPIED code REJECTION:PASS-TEXT ;
@@ -135,10 +172,12 @@ public
 \ stated again, under a stamp of its own. The quotation begins no throw it
 \ catches itself: that throw would take the stamp, and this one another.
 : THROW-STAMPED ( str n [ n -- ] -- ) {: s:str code:n note :}
+   \ Copied before the stamp is read: a copy the heap rejects begins throws.
+   s COPIED {: c:str :}
    REJECTION:NEXT-THROW {: k:n :}
    [: k note execute ;] catch {: rc:n :}
    rc 0<> if rc TEXT$ rc THROW then
-   s COPIED code REJECTION:PASS-TEXT ;
+   c code REJECTION:PASS-TEXT ;
 
 \ A heap copy of the text code n's throw stated, none when it stated none
 \ or no memory holds one; called first after the catch that took n.
@@ -169,11 +208,11 @@ public
    s QUOTE-MOST UTF8:FIT {: k:n :}
    s STR:DATA k >str  k s STR:LEN < ;
 
-\ Empties the next text.
-: OPEN ( -- )  NEXT-TEXT 0 VEC:RESIZE ;
+\ Empties the next text, making it afresh once dropped.
+: OPEN ( -- )  [: NEXT-TEXT 0 VEC:RESIZE ;] NEXT-CELL WRITTEN ;
 
 \ Appends the span as given.
-: APPEND ( str -- )  NEXT-TEXT VEC:APPEND ;
+: APPEND ( str -- ) {: s:str :}  [: s NEXT-TEXT VEC:APPEND ;] PART ;
 
 \ Appends `L:C: `, the line then the column.
 : AT ( n n -- ) {: line:n col:n :}
@@ -188,7 +227,7 @@ public
 \ Appends the span's visible form, or `(hidden)` inside HIDDEN.
 : VISIBLE ( str -- ) {: s:str :}
    HIDDEN? if s" (hidden)" APPEND exit then
-   s NEXT-TEXT UNICODE-VISIBLE:APPEND ;
+   [: s NEXT-TEXT UNICODE-VISIBLE:APPEND ;] PART ;
 
 \ Appends the span's visible form in backticks, with `...` before the closing
 \ one when the flag is true, or `(hidden)` alone inside HIDDEN.
@@ -208,9 +247,9 @@ public
 : FOUND-BYTE ( n n -- ) {: c:n at:n :}
    FOUND c BYTE  s"  at offset " APPEND  at FMT:INT$ APPEND ;
 
-\ Throws code n with the next text through REASON:THROW.
+\ Throws code n with the next text through REASON:THROW, plain once dropped.
 : STOP ( n -- ) {: code:n :}
-   NEXT-TEXT VEC:BYTES code THROW ;
+   NEXT-CELL CELL$ code THROW ;
 
 \ Deletes the calling task's texts.
 : RELEASE ( -- )

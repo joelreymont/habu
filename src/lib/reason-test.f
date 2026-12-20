@@ -252,13 +252,54 @@ TASK:MIN-STACK TASK:TASK WORKER-B
    st 0<> TTRUE  st NOTED @ <> TTRUE
    CODE-B REASON:TEXT$ s" inner" T$= ;
 
+\ A span longer than any heap block; no copy reads its bytes.
+: HUGE ( -- str )  s" x" STR:DATA $4000000000000001 >str ;
+
+\ A text the heap cannot hold leaves its throw's code with an empty text and
+\ the stamp the quotation learned; the next text is stated whole.
+: CHECK-UNHELD ( -- )
+   [: HUGE CODE-A REASON:THROW ;] CODE-A TTHROWSQ
+   CODE-A REASON:TEXT$ STR:LEN 0 T=
+   [: HUGE CODE-A [: ( n -- ) NOTED ! ;] REASON:THROW-STAMPED ;]
+   CODE-A TTHROWSQ
+   CODE-A REASON:STAMP NOTED @ T=
+   CODE-A REASON:TEXT$ STR:LEN 0 T=
+   s" stated again" CODE-A STATE
+   CODE-A REASON:TEXT$ s" stated again" T$= ;
+
+\ A part the heap cannot hold drops the text: later parts add nothing and STOP
+\ throws its code with none; the next OPEN states its text whole.
+: CHECK-PART-UNHELD ( -- )
+   [: REASON:OPEN s" before " REASON:APPEND HUGE REASON:APPEND
+      s" after" REASON:APPEND CODE-B REASON:STOP ;] CODE-B TTHROWSQ
+   CODE-B REASON:TEXT$ STR:LEN 0 T=
+   [: REASON:OPEN s" whole" REASON:APPEND CODE-B REASON:STOP ;]
+   CODE-B TTHROWSQ
+   CODE-B REASON:TEXT$ s" whole" T$= ;
+
+variable EARLY-BAD
+
+\ A part before any OPEN writes the task's next text, which STOP states.
+: EARLY-BODY ( -- )
+   [: s" early" REASON:APPEND CODE-B REASON:STOP ;] catch
+   CODE-B <> if 1 EARLY-BAD +! then
+   CODE-B REASON:TEXT$ s" early" STR:= 0= if 1 EARLY-BAD +! then
+   0 TASK:RETURN ;
+
+: CHECK-PART-FIRST ( -- )
+   0 EARLY-BAD !
+   ['] EARLY-BODY WORKER-A TASK:ACTIVATE
+   WORKER-A JOIN-OK
+   EARLY-BAD @ 0 T= ;
+
 public
 : MAIN ( -- )
    CHECK-MAIN CHECK-LONG CHECK-TASKS CHECK-QUOTE
    CHECK-STALE CHECK-HIDDEN CHECK-THROW-ON CHECK-HOP CHECK-HOP-RESTATED
    CHECK-EMPTY CHECK-CLEANUP CHECK-KEPT CHECK-HOP-SWAPPED CHECK-PASSED
    CHECK-EVALUATED CHECK-CAUGHT CHECK-KEEP CHECK-STAMP CHECK-STAMPED
-   CHECK-STAMP-ESCAPE
+   CHECK-STAMP-ESCAPE CHECK-UNHELD CHECK-PART-UNHELD
+   CHECK-PART-FIRST
    T-REPORT s" reason-test: ok" type cr ;
 ;package
 
