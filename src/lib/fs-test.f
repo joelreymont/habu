@@ -148,6 +148,18 @@ create FS-TEST-READ-BUF FS-TEST-READ-CAP allot
    REASON:RELEASE
    text VEC:DELETE ;
 
+\ The E-FS-PATH just caught states a path one byte past PATH-CAP.
+: FS-TEST-PATH-CAP-TEXT ( -- )
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: text:^ :}
+   s" the path is " text VEC:APPEND
+   PATH-CAP 1 + FMT:INT$ text VEC:APPEND
+   s"  bytes, past the " text VEC:APPEND
+   PATH-CAP FMT:INT$ text VEC:APPEND
+   s" -byte cap" text VEC:APPEND
+   E-FS-PATH REASON:TEXT$ text VEC:BYTES FS-TEST$=
+   REASON:RELEASE
+   text VEC:DELETE ;
+
 \ Fills dst[0,u) with c; FS-TEST-PARALLEL compares the bytes, so a wrong fill
 \ fails there.
 : FS-TEST-FILL ( ^u8 n u8 -- ) {: dst:^ u c :}
@@ -775,6 +787,7 @@ TASK:MIN-STACK TASK:TASK FS-TEST-WALK-B-TASK
 : FS-TEST-THROWS ( -- )
    T-RESET
    [: FS-TEST-PATH-TOO-LONG ;] E-FS-PATH TTHROWSQ
+   FS-TEST-PATH-CAP-TEXT
    [: FS-TEST-JOIN-TOO-LONG ;] E-FS-CAPACITY TTHROWSQ
    [: FS-TEST-JOIN-NEG-PARENT ;] E-FS-PATH TTHROWSQ
    [: FS-TEST-JOIN-NEG-NAME ;] E-FS-PATH TTHROWSQ
@@ -947,6 +960,10 @@ TASK:MIN-STACK TASK:TASK FS-TEST-RACE-TASK
    FS-TEST-READ-BUF 4 >str s" 6789" FS-TEST$=
    FS-TEST-FREE-FD {: before:n :}
    [: FS-TEST-RANGE-PATH 7 FS-TEST-READ-BUF 4 FS:READ-AT ;] E-FS-IO TTHROWSQ
+   E-FS-IO REASON:TEXT$
+   s" the file ends at or before byte 10, short of the 4 bytes asked from byte 7"
+   FS-TEST$=
+   REASON:RELEASE
    FS:ERRNO 0 FS-TEST=
    before FS-TEST-SAME-FD
    [: FS-TEST-RANGE-PATH 0 FS-TEST-READ-BUF -1 FS:READ-AT ;]
@@ -1015,6 +1032,35 @@ TASK:MIN-STACK TASK:TASK FS-TEST-RACE-TASK
    [: b v bu 1+ FS:READ-SIZED ;] E-FS-IO TTHROWSQ
    b v FS-TEST-SIZED-KEPT
    v VEC:DELETE
+   FS-TEST-LINKS-PATH FS:REMOVE-FILE
+   T-FAILURES 0 FS-TEST= ;
+
+\ A 3-byte file the quotation changes between OPEN-SIZED and READ-SIZED is
+\ E-FS-IO stating the text, FS:ERRNO 0 over the EINVAL set before it.
+: FS-TEST-SIZED-CHANGE ( [ -- ] str -- )
+   {: change want:str :}
+   FS-TEST-LINKS-PATH s" abc" FS:WRITE-ALL
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   FS-TEST-LINKS-PATH FS:OPEN-SIZED {: file:fd size:n ok :}
+   ok FS-TEST-ASSERT
+   change execute
+   FS:EINVAL FS:CAUSE!
+   [: file v size FS:READ-SIZED ;] E-FS-IO TTHROWSQ
+   E-FS-IO REASON:TEXT$ want FS-TEST$=
+   REASON:RELEASE
+   FS:ERRNO 0 FS-TEST=
+   v VEC:DELETE ;
+
+\ A file grown or shrunk between OPEN-SIZED and READ-SIZED states the size
+\ its stat gave and the bytes the read found.
+: FS-TEST-READ-SIZED-CHANGED ( -- )
+   T-RESET
+   [: FS-TEST-LINKS-PATH s" d" FS:APPEND-FILE ;]
+   s" the file did not hold the 3 bytes expected: at least 4 read"
+   FS-TEST-SIZED-CHANGE
+   [: FS-TEST-LINKS-PATH s" ab" FS:WRITE-ALL ;]
+   s" the file did not hold the 3 bytes expected: 2 read"
+   FS-TEST-SIZED-CHANGE
    FS-TEST-LINKS-PATH FS:REMOVE-FILE
    T-FAILURES 0 FS-TEST= ;
 
@@ -1326,6 +1372,7 @@ public
    FS-TEST-FD-STAT
    FS-TEST-FD-LINKS
    FS-TEST-READ-SIZED-FAIL
+   FS-TEST-READ-SIZED-CHANGED
    FS-TEST-READ-FILE
    FS-TEST-READ-PROC
    FS-TEST-PARALLEL

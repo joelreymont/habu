@@ -1,7 +1,8 @@
-\ fs.f - checked filesystem helpers. An E-FS-OPEN FS throws carries a
-\ REASON:TEXT$: what it could not open or make, with the host's reason, or the
-\ rule that rejected the open; any other throw after a failed host call states
-\ the errno's text.
+\ fs.f - checked filesystem helpers. Each E-FS- throw of a public word in this
+\ file states what happened as REASON:TEXT$: E-FS-OPEN what it could not open
+\ or make, with the host's reason or the rule that rejected the open; a throw
+\ after a failed host call the errno's text; any other the rule the input
+\ broke or what the host answered, with FS:ERRNO 0.
 \ STORAGE CLASS. TASK-LOCAL: the per-call slots, the FS cause, STAT-BUF, the
 \ read probe and ERRNO$'s text are the FS-ABI band of the per-task DATA region;
 \ the path slots, PATHZ-BUF among them, are the PATHS block. Every data buffer
@@ -101,14 +102,13 @@ EXPORT OS-FILE:ENODATA
 \ fs-anchored.f, fs-identity.f or an fs-mutate.f word that says so, an E-FS-IO
 \ from a printing word or a profiler report, an E-TASK-THREAD from task.f, an
 \ E-GET or E-SET from os-limit.f, or the engine's open, read, write or ioctl
-\ primitive answering -1: the host errno, or 0 for a semantic rejection.
+\ primitive answering -1: the host errno, or 0 for a throw no failed call
+\ made.
 : ERRNO ( -- n )
    data-base FS-ABI:ERRNO-OFF + @ ;
 
 \ Whether throw code n is one an FS or FS-LIST word throws when a host call
-\ fails, so ERRNO holds its errno (0 where the word's own rule rejected):
-\ E-FS-OPEN, E-FS-STAT, E-FS-DIR, E-FS-IO, E-FS-SYNC, E-FS-LIST-OPEN or
-\ E-FS-LIST-READ.
+\ fails, so ERRNO may hold its errno.
 : FAILED? ( n -- bool )
    {: code:n :}
    code E-FS-OPEN =  code E-FS-STAT = or  code E-FS-DIR = or
@@ -183,6 +183,39 @@ private
    verb path CANNOT-BEGIN
    s"  to " REASON:APPEND  to false REASON:QUOTE
    cause code CANNOT-END ;
+
+: APPEND-INT ( n -- )  FMT:INT$ REASON:APPEND ;
+
+\ Throws E-FS-IO, FS:ERRNO 0: "VERB answered K bytes, past the N asked".
+: PAST ( str n n -- )
+   {: verb:str k:n ask:n :}
+   CAUSE-CLEAR  REASON:OPEN  verb REASON:APPEND
+   s"  answered " REASON:APPEND  k APPEND-INT
+   s"  bytes, past the " REASON:APPEND  ask APPEND-INT
+   s"  asked" REASON:APPEND  E-FS-IO REASON:STOP ;
+
+\ Throws E-FS-IO, FS:ERRNO 0, for a write of n bytes that moved none.
+: TOOK-NONE ( n -- )
+   {: ask:n :}
+   CAUSE-CLEAR  REASON:OPEN  s" write took no byte of " REASON:APPEND
+   ask APPEND-INT  E-FS-IO REASON:STOP ;
+
+\ Throws code n2, FS:ERRNO 0, stating "WHAT N1 is negative" when n1 is.
+: LEN-CHECK ( str n n -- )
+   {: what:str k:n code:n :}
+   k 0 >= if exit then
+   CAUSE-CLEAR  REASON:OPEN  what REASON:APPEND  s"  " REASON:APPEND
+   k APPEND-INT  s"  is negative" REASON:APPEND  code REASON:STOP ;
+
+\ Throws code n3, FS:ERRNO 0, stating "WHAT is N1 bytes, past the N2-byte
+\ cap" when n1 passes n2.
+: CAP-CHECK ( str n n n -- )
+   {: what:str k:n cap:n code:n :}
+   k cap <= if exit then
+   CAUSE-CLEAR  REASON:OPEN  what REASON:APPEND
+   s"  is " REASON:APPEND  k APPEND-INT
+   s"  bytes, past the " REASON:APPEND  cap APPEND-INT
+   s" -byte cap" REASON:APPEND  code REASON:STOP ;
 
 \ A region is a fresh zeroed mapping, so a new task's cells start at zero.
 \ layout.f loads before this file and cannot see STAT-CAP, READ-PROBE-CAP or
@@ -382,6 +415,12 @@ FRAME-DIR-OFF DIR-CAP + constant FRAME-BYTES
    ctx cap grown FDS-CLEAR
    old MEM:FREE-SPAN ;
 
+\ E-FS-PATH, FS:ERRNO 0, for a path of a negative length or past PATH-CAP.
+: PATH-CHECK ( str -- )
+   {: s:str :}
+   s" the path's length" s STR:LEN E-FS-PATH LEN-CHECK
+   s" the path" s STR:LEN PATH-CAP E-FS-PATH CAP-CHECK ;
+
 public
 \ FS owns the length gate: a caller's path longer than PATH-CAP, stored or
 \ opened as given, is E-FS-PATH, the rejection every fs consumer tests for.
@@ -390,8 +429,7 @@ public
 : PATHZ-INTO ( str SPAN:span<u8> -- ^u8 )
    {: s:str dst :}
    CAUSE-CLEAR
-   s STR:LEN 0 < if E-FS-PATH throw then
-   s STR:LEN PATH-CAP > if E-FS-PATH throw then
+   s PATH-CHECK
    s dst OS-FILE:CSTR ;
 
 : >PATHZ ( str -- ^u8 )
@@ -556,14 +594,30 @@ public
      some OF S-IFMT and S-IFLNK = ENDOF
    ;MATCH ;
 
+private
+\ E-FS-CAPACITY, FS:ERRNO 0: the target of the link at the path fills the
+\ n-byte buffer, so readlink may have cut it.
+: LINK-FILLS ( str n -- )
+   {: path:str cap:n :}
+   CAUSE-CLEAR  REASON:OPEN
+   s" the target of the symbolic link " REASON:APPEND
+   path false REASON:QUOTE
+   s"  fills the " REASON:APPEND  cap APPEND-INT
+   s" -byte buffer and may be cut; pass a longer one" REASON:APPEND
+   E-FS-CAPACITY REASON:STOP ;
+
+public
 \ The link's target into buf: its length. An empty buf, or a target filling it,
-\ which readlink cuts silently, is E-FS-CAPACITY; no link, E-FS-IO with EINVAL,
-\ stating the path and the host's reason.
+\ which readlink cuts silently, is E-FS-CAPACITY stating which; no link,
+\ E-FS-IO with EINVAL, stating the path and the host's reason.
 : READ-LINK ( str SPAN:span<u8> -- n ) {: s:str buf :}
-   buf SPAN:LEN 1 < if CAUSE-CLEAR E-FS-CAPACITY throw then
+   buf SPAN:LEN 1 < if
+      CAUSE-CLEAR
+      s" the buffer for the link's target is empty" E-FS-CAPACITY REASON:THROW
+   then
    s READ-LPATHZ buf OS-FILE:READLINK {: got:n :}
    got 0 < if s" read the symbolic link" s ERRNO E-FS-IO CANNOT-STOP then
-   got buf SPAN:LEN >= if CAUSE-CLEAR E-FS-CAPACITY throw then
+   got buf SPAN:LEN >= if s buf SPAN:LEN LINK-FILLS then
    got ;
 
 \ An execute bit on POSIX; existence on Windows, which has none.
@@ -601,11 +655,12 @@ public
 \ length meets dst's on its own first, so a huge one cannot wrap the sum.
 : JOIN-PATH-INTO ( str str SPAN:span<u8> -- n ) {: ps:str ns:str dst :}
    CAUSE-CLEAR
-   ps STR:LEN 0 < if E-FS-PATH throw then
-   ns STR:LEN 0 < if E-FS-PATH throw then
+   s" the parent path's length" ps STR:LEN E-FS-PATH LEN-CHECK
+   s" the name's length" ns STR:LEN E-FS-PATH LEN-CHECK
    dst SPAN:LEN {: cap :}
-   ps STR:LEN cap > ns STR:LEN cap > or if E-FS-CAPACITY throw then
-   ps ns STR:LEN JOIN-LEN cap > if E-FS-CAPACITY throw then
+   s" the parent path" ps STR:LEN cap E-FS-CAPACITY CAP-CHECK
+   s" the name" ns STR:LEN cap E-FS-CAPACITY CAP-CHECK
+   s" the joined path" ps ns STR:LEN JOIN-LEN cap E-FS-CAPACITY CAP-CHECK
    ps dst SPAN:COPY
    ps JOIN-SEPARATED? if
       ns dst ps STR:LEN SPAN:SKIP SPAN:COPY
@@ -623,10 +678,17 @@ private
 : PATH= ( str str -- bool )
    STR:= ;
 
-\ Closes IO-FD and throws E-FS-IO stating the errno its read left, none for
-\ a count no call rejected.
+\ Closes IO-FD and throws E-FS-IO stating the errno its failed read left.
 : IO-FAIL ( -- )
    ERRNO  IO-FD @ OS-FILE:CLOSE  E-FS-IO ERRNO-STOP ;
+
+\ Closes IO-FD and throws when the read just made answered past the n bytes
+\ it asked.
+: READ-WITHIN ( n -- )
+   {: ask:n :}
+   IO-RD @ ask <= if exit then
+   IO-RD @ {: k:n :}
+   IO-FD @ OS-FILE:CLOSE  s" read" k ask PAST ;
 
 \ A FUNCTION: syscall saves no cause of its own.
 : ERRNO-FAIL ( n -- )
@@ -687,7 +749,7 @@ private
    begin IO-LEN @ cap < while
       IO-FD @ dst IO-LEN @ + cap IO-LEN @ - SPAN:MAKE OS-FILE:READ IO-RD !
       IO-RD @ 0 < if IO-FAIL then
-      IO-RD @ cap IO-LEN @ - > if IO-FAIL then
+      cap IO-LEN @ - READ-WITHIN
       IO-RD @ 0= if IO-LEN @ exit then
       IO-LEN @ IO-RD @ + IO-LEN !
    repeat
@@ -698,33 +760,55 @@ private
    IO-RD @ 0 < if IO-FAIL then
    IO-RD @ 0 > ;
 
+\ E-FS-CAPACITY, FS:ERRNO 0: the file at the path holds more than n bytes.
+: LONGER-STOP ( str n -- )
+   {: path:str cap:n :}
+   CAUSE-CLEAR  REASON:OPEN
+   s" the file " REASON:APPEND  path false REASON:QUOTE
+   s"  is longer than the " REASON:APPEND  cap APPEND-INT
+   s" -byte buffer" REASON:APPEND  E-FS-CAPACITY REASON:STOP ;
+
 public
 : READ-ALL ( str ^u8 n -- n ) {: ps:str dst:^ cap :}
-   cap 0 < if CAUSE-CLEAR E-FS-CAPACITY throw then
+   s" the buffer's capacity" cap E-FS-CAPACITY LEN-CHECK
    ps READ-PATHZ OS-FILE:OPEN-RD IO-FD !
    IO-FD @ 0 < if ps OPEN-FAIL then
    dst cap READ-FILL {: got :}
-   got cap = if READ-MORE? if IO-FD @ OS-FILE:CLOSE E-FS-CAPACITY throw then then
+   got cap = if
+      READ-MORE? if IO-FD @ OS-FILE:CLOSE  ps cap LONGER-STOP then
+   then
    IO-FD @ OS-FILE:CLOSE
    got ;
 
 private
-\ Close file, then throw E-FS-IO with cause as this task's FS:ERRNO.
+\ Closes file n1, then throws E-FS-IO stating errno n2, its failed pread's,
+\ as this task's FS:ERRNO.
 : PREAD-FAIL ( n n -- )
    {: file cause :}
    file OS-FILE:CLOSE
    cause E-FS-IO ERRNO-STOP ;
 
+\ Throws E-FS-IO, FS:ERRNO 0, for a file that ends at or before byte n1,
+\ short of the n3 bytes asked from byte n2.
+: ENDED-STOP ( n n n -- )
+   {: at:n off:n len:n :}
+   CAUSE-CLEAR  REASON:OPEN
+   s" the file ends at or before byte " REASON:APPEND  at APPEND-INT
+   s" , short of the " REASON:APPEND  len APPEND-INT
+   s"  bytes asked from byte " REASON:APPEND  off APPEND-INT
+   E-FS-IO REASON:STOP ;
+
 \ One pread of at most PREAD-MAX bytes of the rest of dst[0,len) into dst+done,
 \ from off+done; answers done grown by the bytes it read. A failed pread is
 \ E-FS-IO with its errno; an end of file before len, or an answer past the
-\ count asked, is E-FS-IO with no cause. Each throw closes file first.
+\ count asked, is E-FS-IO stating it, FS:ERRNO 0. Each throw closes file first.
 : PREAD-STEP ( n n n ^u8 n -- n )
    {: done file off dst:^ len :}
    len done - PREAD-MAX min {: want :}
    file dst done + want off done + OS-FILE:PREAD {: got :}
    got 0 < if file OS-FILE:ERRNO PREAD-FAIL then
-   got 0= got want > or if file 0 PREAD-FAIL then
+   got 0= if file OS-FILE:CLOSE  off done + off len ENDED-STOP then
+   got want > if file OS-FILE:CLOSE  s" pread" got want PAST then
    done got + ;
 
 : PREAD-FILL ( n n ^u8 n -- )
@@ -735,14 +819,15 @@ public
 \ Read exactly len bytes of the file at the path, from byte offset off, into
 \ dst, which holds at least len. The open is READ-ALL's: a failed one is
 \ E-FS-OPEN. pread reads on until len bytes are in dst; an end of file
-\ before then is E-FS-IO with no cause, a failed pread E-FS-IO with its
-\ errno. A negative off or len is E-FS-CAPACITY with no cause; a len of 0
+\ before then is E-FS-IO stating the byte the file ends at or before, a
+\ failed pread E-FS-IO with its errno. A negative off or len is E-FS-CAPACITY naming it; a len of 0
 \ reads nothing once the open succeeds. The descriptor is closed on every
 \ path. Its state is locals and the task's path buffer, so tasks may call it
 \ at once.
 : READ-AT ( str n ^u8 n -- )
    {: ps:str off dst:^ len :}
-   off 0 < len 0 < or if CAUSE-CLEAR E-FS-CAPACITY throw then
+   s" the offset" off E-FS-CAPACITY LEN-CHECK
+   s" the byte count" len E-FS-CAPACITY LEN-CHECK
    ps READ-PATHZ OS-FILE:OPEN-RD {: file :}
    file 0 < if ps OPEN-FAIL then
    file off dst len PREAD-FILL
@@ -802,16 +887,30 @@ private
    [: v v VEC:COUNT size + VEC:RESERVE-N ;] catch
    dup 0<> if IO-FD @ OS-FILE:CLOSE throw then drop ;
 
-\ The span filled whole and nothing left after it; IO-FAIL closes.
+\ Throws E-FS-IO, FS:ERRNO 0: "the file did not hold the N1 bytes expected:
+\ HOW N2 read".
+: SIZE-CHANGED ( n str n -- )
+   {: size:n how:str got:n :}
+   CAUSE-CLEAR  REASON:OPEN
+   s" the file did not hold the " REASON:APPEND
+   size APPEND-INT  s"  bytes expected: " REASON:APPEND
+   how REASON:APPEND  got APPEND-INT  s"  read" REASON:APPEND
+   E-FS-IO REASON:STOP ;
+
+\ The span filled whole and nothing left after it; a throw closes IO-FD.
 : FILL-EXACT ( SPAN:span<u8> -- )
    SPAN:$ {: dst:str :}
-   dst STR:DATA dst STR:LEN READ-FILL
-   dst STR:LEN <> if IO-FAIL then
-   READ-MORE? if IO-FAIL then ;
+   dst STR:LEN {: size:n :}
+   dst STR:DATA size READ-FILL {: got:n :}
+   got size <> if IO-FD @ OS-FILE:CLOSE  size s" " got SIZE-CHANGED then
+   READ-MORE? if
+      IO-FD @ OS-FILE:CLOSE  size s" at least " size 1+ SIZE-CHANGED
+   then ;
 
 public
 \ Append exactly the size OPEN-SIZED gave and close the descriptor on every
-\ path; a throw keeps COUNT. Another size means the file changed: E-FS-IO.
+\ path; a throw keeps COUNT. Another size is E-FS-IO stating the size
+\ expected and the bytes read.
 : READ-SIZED ( fd ^VEC:vector<u8> n -- )
    {: file:fd v:^ size :}
    file FD>N IO-FD !
@@ -872,8 +971,18 @@ public
    FD-FSTAT LIBC>STAT ;
 
 private
+\ Closes IO-FD and throws when the write just made, which did not fail, moved
+\ no byte or past the n bytes it asked.
+: WRITE-WITHIN ( n -- )
+   {: ask:n :}
+   IO-WR @ {: k:n :}
+   k 0 > k ask <= and if exit then
+   IO-FD @ OS-FILE:CLOSE
+   k 0= if ask TOOK-NONE then
+   s" write" k ask PAST ;
+
 : WRITE-BY-FLAGS ( str str n -- ) {: ps:str src:str flags :}
-   src STR:LEN 0 < if CAUSE-CLEAR E-FS-CAPACITY throw then
+   s" the data's length" src STR:LEN E-FS-CAPACITY LEN-CHECK
    ps EXISTS? if ps FILE? 0= if ps NOT-FILE-FAIL then then
    ps >PATHZ flags MODE-0644 OS-FILE:OPEN IO-FD !
    IO-FD @ 0 < if ps OPEN-FAIL then
@@ -882,8 +991,7 @@ private
    begin IO-OFF @ src STR:LEN < while
       IO-FD @ src STR:DATA IO-OFF @ + src STR:LEN IO-OFF @ - >str OS-FILE:WRITE IO-WR !
       IO-WR @ 0 < if ERRNO IO-FD @ OS-FILE:CLOSE E-FS-IO ERRNO-STOP then
-      IO-WR @ 0= if IO-FD @ OS-FILE:CLOSE CAUSE-CLEAR E-FS-IO throw then
-      IO-WR @ src STR:LEN IO-OFF @ - > if IO-FD @ OS-FILE:CLOSE CAUSE-CLEAR E-FS-IO throw then
+      src STR:LEN IO-OFF @ - WRITE-WITHIN
       IO-OFF @ IO-WR @ + IO-OFF !
    repeat
    IO-FD @ OS-FILE:CLOSE ;
@@ -933,10 +1041,21 @@ EXPORT OS-FILE:DIRENT-NAME-OFFSET
 EXPORT OS-FILE:DIRENT-TYPE
 
 private
-\ A malformed record throws plainly here: closing descriptors belongs to
-\ whoever opened them.
+\ E-FS-DIR, FS:ERRNO 0, for a record of n bytes with no NUL after its name.
+: NO-NUL ( n -- )
+   {: rec:n :}
+   CAUSE-CLEAR  REASON:OPEN
+   s" a directory record of " REASON:APPEND  rec APPEND-INT
+   s"  bytes holds no NUL to end its name" REASON:APPEND
+   E-FS-DIR REASON:STOP ;
+
+\ A malformed record throws here without closing a descriptor: closing
+\ belongs to whoever opened it.
 : DIRENT-NAMELEN ( ^u8 -- n )
-   OS-FILE:DIRENT-NAMELEN dup 0 < if CAUSE-CLEAR E-FS-DIR throw then ;
+   {: ent:^ :}
+   ent OS-FILE:DIRENT-NAMELEN {: len:n :}
+   len 0 < if ent DIRENT-RECLEN NO-NUL then
+   len ;
 
 public
 : DIRENT-NAME ( ^u8 -- str )
@@ -946,12 +1065,40 @@ private
 : DIRENT-NAME-END ( ^u8 -- n ) {: ent:^ :}
    DIRENT-NAME-OFFSET ent DIRENT-NAMELEN + ;
 
+\ Opens E-FS-DIR's text, FS:ERRNO 0, for the malformed record at byte n of
+\ the block the host read.
+: RECORD-OPEN ( n -- )
+   CAUSE-CLEAR  REASON:OPEN
+   s" the directory record at byte " REASON:APPEND  APPEND-INT ;
+
+\ The record at byte n1 gives its length as n2, 0 or less.
+: RECORD-EMPTY ( n n -- )
+   {: off:n rec:n :}
+   off RECORD-OPEN  s"  gives its length as " REASON:APPEND
+   rec APPEND-INT  E-FS-DIR REASON:STOP ;
+
+\ The record at byte n1, of n2 bytes, passes the n3 bytes the host read.
+: RECORD-PAST ( n n n -- )
+   {: off:n rec:n got:n :}
+   off RECORD-OPEN  s"  of " REASON:APPEND  rec APPEND-INT
+   s"  bytes passes the end of the " REASON:APPEND  got APPEND-INT
+   s"  bytes the host read" REASON:APPEND  E-FS-DIR REASON:STOP ;
+
+\ The record at byte n1, of n2 bytes, ends its name past them.
+: NAME-PAST ( n n ^u8 -- )
+   {: off:n rec:n ent:^ :}
+   ent DIRENT-NAME-END {: end:n :}
+   off RECORD-OPEN  s"  of " REASON:APPEND  rec APPEND-INT
+   s"  bytes ends its name at its byte " REASON:APPEND  end APPEND-INT
+   E-FS-DIR REASON:STOP ;
+
+\ E-FS-DIR, FS:ERRNO 0, for a record the host answered malformed: a length
+\ of 0 or less, a record past the block or a name past the record.
 : CHECK-RECORD ( ^n ^u8 -- ) {: ctx:^ ent:^ :}
-   ctx REC@ 0 <= if CAUSE-CLEAR E-FS-DIR throw then
-   ctx OFF@ ctx REC@ + ctx N@ > if CAUSE-CLEAR E-FS-DIR throw then
-   ent DIRENT-NAME-END ctx REC@ > if
-      CAUSE-CLEAR E-FS-DIR throw
-   then ;
+   ctx OFF@ ctx REC@ ctx N@ {: off:n rec:n got:n :}
+   rec 0 <= if off rec RECORD-EMPTY then
+   off rec + got > if off rec got RECORD-PAST then
+   ent DIRENT-NAME-END rec > if off rec ent NAME-PAST then ;
 
 : READ-DIR ( ^n -- bool ) {: ctx:^ :}
    ctx FD@ ctx CUR-DIR ctx BASE@ OS-FILE:GETDIRENTRIES64
@@ -962,8 +1109,7 @@ private
 \ gate's rejection is made here.
 : WALK-ROOT! ( ^n str -- ) {: ctx:^ s:str :}
    CAUSE-CLEAR
-   s STR:LEN 0 < if E-FS-PATH throw then
-   s STR:LEN PATH-CAP > if E-FS-PATH throw then
+   s PATH-CHECK
    s ctx 0 PATH-SLOT SPAN:COPY
    s STR:LEN ctx 0 PATH-U ! ;
 
