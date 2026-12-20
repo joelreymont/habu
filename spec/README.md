@@ -605,12 +605,9 @@ charge is out only while its send is started and dispatched, its record live,
 IdleUncharged that an idle or closed call holds none, and OwnerEndUncharged
 that none is out once the owner has ended: MODEL's OWNER-END, one of the
 owner's AT-EXIT cleanups, gives back the charges of the calls it left started.
-With TIER-RESEND!, ROUTE routes a send whose tier machine is preferred through
-the model's flex state as BUILD builds it, and again as SEND-HELD builds it
-again after feeding the hold's route its end: the state, which FlexState.tla
-models, answers named, probe or unnamed, chosen freely here; unnamed makes the
-tier machine standard. The send feeds its end as it lands (FLEX-LANDED), and
-RouteInFlight shows that only a send in flight feeds it.
+With TIER-RESEND!, a send names the call's tier while the call's tier machine
+is preferred, whatever another call's sends met, and only such a send may land
+E-TIER (Take).
 With EndWaits, the owner may wait in the place endwait for a started call's
 transfer to end, its record running, no read of it waiting and the body left
 fitting the hold, so the end comes with no read: src/lib/net/model-test.f's
@@ -660,10 +657,11 @@ TASK's HALT, DEFER-ENTER, DEFER-LEAVE, HALT-UNWIND and PAUSE and the caller's
 finally; and the owner's park and its counted hints for TASK's WAIT and WAKE.
 
 Check it from the repository root with its three configurations. Their counts
-below are an explorer's, not TLC's: no TLC run has checked `ModelCall.cfg`
-since AwaitStop and RestStop were added, nor `ModelCall-two.cfg` and
-`ModelCall-rests.cfg` since ROUTE's answer was left free and SEND-HELD built a
-held send again.
+below are an explorer's, not TLC's, and predate the spec's present form: no TLC
+run has checked `ModelCall.cfg` since AwaitStop and RestStop were added, nor
+`ModelCall-two.cfg` and `ModelCall-rests.cfg` since SEND-HELD built a held send
+again, and no run of any has counted states since the per-call flex route left
+the spec.
 
 - `ModelCall.cfg` checks one call whole, its new and tier sends free to be held
   and resting once, the send SEND-HELD builds again free to be held again
@@ -707,39 +705,6 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall-stopleave.cfg spec/
 ```
 
 A pass ends "Model checking completed. No error has been found."
-
-
-## FlexState
-
-`FlexState.tla` models one model's flex state (`src/lib/net/model.f`
-FLEX-MACHINE), which the chat and compaction sends that name the model's tier
-with TIER-RESEND! share, whichever call and task send them. Route is ROUTE's
-step under WINDOW-LOCK: open, the send names the tier; out, it names it as the
-probe, numbered, its task the probe's owner, and the state probes; probing, it
-names none. Feed is FLEX-LANDED's step as a routed send ends, served, refused
-(E-TIER) or otherwise, with its ticket, the probe's number for the probe and 0
-for any other: served opens the state, a refusal of an open one makes it out,
-and the probe's end makes a probing one out, while another send's leaves it
-probing. OwnerEnd is a task's OWNER-END, which ends the probe it owns; an
-ended task's sends may still feed their ends, as a later task on its TCB
-AWAITs or SERVEs them (REQUIRE-STARTER), or never (Abandon). It proves that the state probes on one send at
-a time, in flight, of a task that has not ended (ProbeOut), that a send goes
-at the standard tier only while another send is the probe
-(UnnamedWhileProbing) and, with each send's end weakly fair, that a probing
-state leaves probing (ProbeEnds). The bounds are K = 3 sends, alternating
-between two tasks.
-
-Check it from the repository root:
-
-```sh
-tlc -workers 4 -metadir /tmp/habu-tlc -config spec/FlexState.cfg spec/FlexState.tla
-tlc -workers 4 -metadir /tmp/habu-tlc -config spec/FlexState-other.cfg spec/FlexState.tla
-```
-
-The first must end "Model checking completed. No error has been found."
-`FlexState-other.cfg` must fail: NoOtherEnd is violated by a run in which a
-send that is not the probe ends while the state probes, which leaves it
-probing. Neither is checked yet.
 
 
 ## ProfClock

@@ -3820,7 +3820,7 @@ variable LOOKUPS    \ COUNT-GET's lookups
 \ Call n on a model of this test's own, naming flex with TIER-RESEND! on.
 : FLEX-CALL ( n -- )
    dup SETUP-CALL CALL {: c:^ :}
-   s" test-flex-shared" c MODEL:GENERATION-MODEL!
+   s" test-own-tier" c MODEL:GENERATION-MODEL!
    s" flex" c MODEL:SERVICE-TIER!
    true c MODEL:TIER-RESEND!
    s" assemble" c MODEL:PURPOSE! ;
@@ -3832,139 +3832,51 @@ variable LOOKUPS    \ COUNT-GET's lookups
    c MODEL:PARTS-RESET s c MODEL:TEXT+
    c MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT ;
 
-\ From an open flex state: call 2's flex send reaches the peer, its refusal
-\ landed later; call 0's is refused, so the state is out; call 1's goes as
-\ the probe and is refused; call 0's next names flex as the new probe and is
-\ refused, and its next, the probe again, is held at the peer. Call 2's
-\ refusal, landed now, is not the probe's: call 1's next names no tier.
-: FLEX-PROBES ( -- )
-   s" assemble" 2 CALL MODEL:PURPOSE!
-   MODEL-PEER:CALLS@ {: calls:n :}
-   s" flex-then" 2 CALL START-CHAT
-   [: MODEL-PEER:CALLS@ calls <> ;] TEST-WAIT:POLL
+\ SB holds the start of the info line of FLEX-CALL's send that the reply
+\ names the tier of and that lands with the outcome, through its first byte.
+: SENT-LINE ( str str -- )
+   {: tier:str outcome:str :}
+   SB-RESET s"  info model: assemble test-own-tier tier " SB-APPEND
+   tier SB-APPEND s"  " SB-APPEND outcome SB-APPEND
+   s"  in # ms, held 0 ms, first byte # ms" SB-APPEND ;
+
+\ A call's tier depends on its own sends alone. Call 0's flex send is turned
+\ away and sent again naming none; call 3's next send, held at the peer, and
+\ call 1's, served at once, name flex all the same. Each send's info line
+\ shows how long after dispatch its stream's first output came, and the
+\ turn-away's shows none. MODEL:LOG stays on for the process, so this case
+\ runs last, on call 3, as ENDED-UNCHARGED leaves call 2 started.
+: OWN-TIER ( -- )
+   MODEL:LOG
+   0 FLEX-CALL
+   1 FLEX-CALL
+   3 FLEX-CALL
    RESEND-MARK
    s" flex-then" 0 FLEX-CHAT
    SENDS-SINCE 2 = ASSERT
-   RESEND-MARK
-   s" flex-then" 1 FLEX-CHAT
-   SENDS-SINCE 2 = ASSERT
    NO-TIER
-   RESEND-MARK
-   s" flex-then" 0 FLEX-CHAT
-   SENDS-SINCE 2 = ASSERT
-   s" assemble" M MODEL:PURPOSE!
-   s" flex-gated" M START-CHAT
-   MODEL-PEER:AWAIT-HOLD
-   FLEX-TIER
-   2 CALL MODEL:AWAIT
-   2 CALL MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
-   RESEND-MARK
-   s" flex-then" 1 FLEX-CHAT
-   SENDS-SINCE 1 = ASSERT
-   NO-TIER
-   MODEL-PEER:LET-GO
-   M MODEL:AWAIT
-   M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT ;
-
-\ Calls on one model share its flex state. Once call 0's flex send is
-\ refused, its count leaves the state as it is, call 1's send goes as the
-\ probe, naming flex, and call 0's next, sent while the probe is out, names
-\ no tier and is served at once, with no flex wait; the probe served at flex
-\ makes call 0's next name flex again.
-: FLEX-SHARED ( -- )
-   0 FLEX-CALL
-   1 FLEX-CALL
-   2 FLEX-CALL
-   1 CALL {: c:^ :}
-   RESEND-MARK
-   s" flex-then" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
-   SENDS-SINCE 2 = ASSERT
-   NO-TIER
-   s" assemble" M MODEL:PURPOSE!
-   s" flex-then" PREP M MODEL:COUNT-INPUT drop
-   RESEND-MARK
-   s" flex-gated" c START-CHAT
-   MODEL-PEER:AWAIT-HOLD
-   FLEX-TIER
-   s" assemble" M MODEL:PURPOSE!
-   s" flex-then" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
-   SENDS-SINCE 2 = ASSERT
-   NO-TIER
-   MODEL-PEER:LET-GO
-   c MODEL:AWAIT
-   c MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
-   RESEND-MARK
-   s" assemble" M MODEL:PURPOSE!
-   s" tiered" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
-   SENDS-SINCE 1 = ASSERT
-   FLEX-TIER
-   FLEX-PROBES
-   c MODEL:CLOSE
-   2 CALL MODEL:CLOSE ;
-
-\ Starts call n's paced flex chat of the text, of 1000 tokens, which the
-\ window a window-empty reply reported holds unsent.
-: FLEX-HELD ( str n -- )
-   CALL {: s:str c:^ :}
-   1000 c MODEL:MAX-OUTPUT!
-   true c MODEL:PACE!
-   MODEL-PEER:CALLS@ {: calls:n :}
-   s" assemble" c MODEL:PURPOSE!
-   s c START-CHAT
-   c MODEL:RESEND-DUE 0<> ASSERT
-   MODEL-PEER:CALLS@ calls = ASSERT ;
-
-\ A held send is routed again as its hold ends. From the open state
-\ FLEX-SHARED leaves, call 0's paced flex send is held for its window;
-\ call 1's is refused, so the state is out, and call 2's goes as the
-\ probe, held at the peer. Call 0's window refills while the probe is
-\ out: its send, routed again, names no tier, where sent as first built
-\ it would name flex.
-: HELD-UNNAMED ( -- )
-   0 FLEX-CALL
-   1 FLEX-CALL
-   2 FLEX-CALL
-   s" window-empty" 0 FLEX-CHAT
-   s" valid" 0 FLEX-HELD
-   RESEND-MARK
-   s" flex-then" 1 FLEX-CHAT
-   SENDS-SINCE 2 = ASSERT
-   2 CALL {: c:^ :}
-   s" assemble" c MODEL:PURPOSE!
+   3 CALL {: c:^ :}
    s" flex-gated" c START-CHAT
    MODEL-PEER:AWAIT-HOLD
    FLEX-TIER
    RESEND-MARK
-   0 CALL MODEL:AWAIT
-   0 CALL MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   s" tiered" 1 FLEX-CHAT
    SENDS-SINCE 1 = ASSERT
-   NO-TIER
+   FLEX-TIER
    MODEL-PEER:LET-GO
    c MODEL:AWAIT
    c MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
-   3 0 ?do i CALL MODEL:CLOSE loop ;
-
-\ A held probe stays the probe. From the open state HELD-UNNAMED leaves,
-\ call 1's flex send is refused, so the state is out, and call 0's paced
-\ one goes as the probe, held for its window. As its hold ends the state
-\ is fed the probe's end, so it is out and the send, routed again, goes
-\ as the probe once more, naming flex; left probing, the state would
-\ send it naming no tier.
-: HELD-PROBE ( -- )
-   0 FLEX-CALL
-   1 FLEX-CALL
-   s" window-empty" 0 FLEX-CHAT
-   RESEND-MARK
-   s" flex-then" 1 FLEX-CHAT
-   SENDS-SINCE 2 = ASSERT
-   s" tiered" 0 FLEX-HELD
-   RESEND-MARK
-   0 CALL MODEL:AWAIT
-   0 CALL MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
-   SENDS-SINCE 1 = ASSERT
-   FLEX-TIER
-   0 CALL MODEL:CLOSE
-   1 CALL MODEL:CLOSE ;
+   s" none" s" tier_unavailable" SENT-LINE
+   s" , no output, # B sent, resend 0" SB-APPEND
+   SB-LOGGED
+   s" none" s" ok" SENT-LINE
+   s" , first output # ms, # B sent, # input tokens" SB-APPEND
+   s" , # cached tokens, # output tokens" SB-APPEND
+   s" , # reasoning tokens, resend 0" SB-APPEND
+   SB-LOGGED
+   M MODEL:CLOSE
+   1 CALL MODEL:CLOSE
+   c MODEL:CLOSE ;
 
 
 \ A service tier reaches a generation request only when set. The record
@@ -6985,9 +6897,6 @@ $2000000 constant STALL-U
    M MODEL:CLOSE
    SETUP TIER-LOST-WAKE
    M MODEL:CLOSE
-   FLEX-SHARED
-   M MODEL:CLOSE
-   HELD-UNNAMED HELD-PROBE
    SETUP REST-LOST-WAKE
    M MODEL:CLOSE
    SETUP START-LOST-WAKE
@@ -7000,7 +6909,8 @@ $2000000 constant STALL-U
    M MODEL:CLOSE
    SETUP OLLAMA-CASES
    M MODEL:CLOSE
-   SETTINGS UNNAMED-SETTINGS ;
+   SETTINGS UNNAMED-SETTINGS
+   OWN-TIER ;
 
 
 : PEERED ( -- )

@@ -17,9 +17,8 @@
 \ Test: src/lib/net/model-test.f.
 \ STORAGE CLASS. CALLER-OWNED: each call and settings record, and the arena
 \ OPEN allocates for a call until CLOSE. PROCESS-WIDE: the list of rate-limit
-\ windows chat and embedding replies report and the list of flex states, never
-\ freed, under one lock (WINDOW-LOCK), and MODEL:LOG's flag, written before
-\ the first call.
+\ windows chat and embedding replies report, never freed, under one lock
+\ (WINDOW-LOCK), and MODEL:LOG's flag, written before the first call.
 require src/lib/base64.f
 require src/lib/byte-buffer.f
 require src/lib/entropy.f
@@ -83,11 +82,9 @@ require src/lib/adt/result.f
 \ in a take whose read is ready, so a round of resting calls would leave it
 \ unanswered until a rest falls due.
 \ With TIER-RESEND!, a call whose send fails
-\ E-TIER is sent again inside SERVE or AWAIT, and SERVE answers false until
-\ that send lands; and every call's chat and compaction sends that name one
-\ model's tier share one flex state (FLEX-MACHINE): once one of them fails
-\ E-TIER, the next goes as the probe and every other names no tier until one
-\ is served at the tier or the probe ends. With
+\ E-TIER is sent again inside SERVE or AWAIT, naming no tier, and SERVE
+\ answers false until that send lands; the tier a call's send names depends
+\ on its own sends alone, never on another call's. With
 \ RESEND-WAIT!, a send that fails in RESENDS?'s class, once its request left
 \ or in its key read at dispatch, has its line written, is recorded when it
 \ was dispatched or an earlier send of the call was recorded, and the call
@@ -95,7 +92,7 @@ require src/lib/adt/result.f
 \ Retry-After asked and a random time after it, whose bound doubles with each
 \ resend; SERVE answers false until RESEND-DUE, then it or AWAIT sends the
 \ same request again: journal input, purpose, model and cache key as last
-\ sent, its body and tier too unless the flex state routes it to name none.
+\ sent, its body and tier too.
 \ With PACE!, a chat or embedding send that the rate-limit
 \ window its provider reported has no room for is held, started with no
 \ transfer: SERVE answers false and senses the window again, until it has
@@ -364,12 +361,6 @@ ENUM ending
 \ halted, a halt of its starter served there.
 ENUM tier-step preferred resuming standard done ;ENUM
 ENUM tier-event settled tier-out halted ;ENUM
-\ FLEX-MACHINE's states and inputs, probing's inputs, which tell the probe's
-\ end from another send's by its ticket, and how ROUTE sends a send begun.
-ENUM flex-step open out probing ;ENUM
-ENUM flex-event begun served refused ended ;ENUM
-ENUM probe-event begun served probe-ended other-ended ;ENUM
-ENUM tier-route named probe unnamed ;ENUM
 \ The resend machine's states: sending, a send is out, has landed or is held;
 \ begun, a rest just begun, sensed once more in the step that began it;
 \ resting, a send RESENDS? accepts waits its rest out; resuming, a due rest's
@@ -418,23 +409,6 @@ STRUCTURE window DERIVE addr
    FIELD until n
 ;STRUCTURE
 
-\ A model's flex state, made at the first send that reads it, keyed as the
-\ window of the tier it names (WINDOW-KEY$): its FLEX-MACHINE state; probe,
-\ the number of the last probe, from 1; owner, the TASK:SELF-N that sent it.
-\ input, ticket and answer serve one step under WINDOW-LOCK: the input fed,
-\ the feeding send's ticket (the probe's number, 0 for any other send) and
-\ how a send begun goes.
-STRUCTURE flex DERIVE addr
-   FIELD next nullable<flex>
-   BUFFER key 32
-   FIELD step flex-step
-   FIELD probe n
-   FIELD owner n
-   FIELD input flex-event
-   FIELD ticket n
-   FIELD answer tier-route
-;STRUCTURE
-
 \ A paced send's charge: the window it was added to, none while none is
 \ out, the next on its task's CHARGES, and what its three meters took into out.
 STRUCTURE charge DERIVE addr
@@ -463,9 +437,7 @@ STRUCTURE charge DERIVE addr
 \ received, first-byte, os-errno and cause, CURL's CONNECTION-ID, CONNECTS,
 \ SENT, UPLOADED, RESPONSE-STATUS, HTTP-VERSION, RECEIVED, FIRST-BYTE-US,
 \ OS-ERRNO and CAUSE$ of the last transfer that ended, connection below 0 and
-\ cause empty while none has; flex, the flex state the send that names its
-\ tier feeds as it ends, none when it feeds none or has fed it; ticket, the
-\ send's number as the probe, 0 when it is not one.
+\ cause empty while none has.
 STRUCTURE receipt DERIVE addr
    FIELD status CURL:http-status
    FIELD code n
@@ -499,8 +471,6 @@ STRUCTURE receipt DERIVE addr
    FIELD first-byte n
    FIELD os-errno n
    FIELD cause ^VEC:vector<u8>
-   FIELD flex nullable<flex>
-   FIELD ticket n
 ;STRUCTURE
 
 CAST: >RECEIPT ( ^u8 -- ^receipt )
@@ -1296,8 +1266,6 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    0 c MODEL-CALL:RESEND-WAIT !
    construct tier-step preferred c RECEIPT RECEIPT-TIER !
    NULLABLE:NONE c RECEIPT RECEIPT-CHARGE CHARGE-WINDOW !
-   NULLABLE:NONE c RECEIPT RECEIPT-FLEX !
-   0 c RECEIPT RECEIPT-TICKET !
    OPTION:NONE c MODEL-CALL:REPLAY-KIND !
    0 c PICK-CELL !
    0 c MAX-OUTPUT-CELL !
@@ -1567,9 +1535,7 @@ public
 \ Whether a call whose send fails E-TIER is sent again at once, once, with no
 \ service tier, so the provider serves its default: each send is recorded,
 \ the first tier_unavailable. A second E-TIER, a stopped call or a failed
-\ recorder ends it. On, the call's sends that name a tier read and feed the
-\ flex state of the model and tier, shared with every other call: a send
-\ built while another is out as the probe names no tier.
+\ recorder ends it. Another call's E-TIER changes no tier this call names.
 : TIER-RESEND! ( bool ^call -- )
    {: on:bool c :}
    c REQUIRE-REST
@@ -2860,8 +2826,7 @@ private
    m [: b VEC:APPEND ;] JSON:WITH-STRING ;
 
 TYPED-VARIABLE WINDOW-LIST nullable<window> SCRATCH-ONLY
-TYPED-VARIABLE FLEX-LIST nullable<flex> SCRATCH-ONLY
-\ Held for the two lists, a window's arithmetic and a flex state's step only.
+\ Held for the list and a window's arithmetic only.
 TASK:FACILITY WINDOW-LOCK
 WINDOW-LOCK TASK:FACILITY-INIT
 
@@ -2930,130 +2895,6 @@ WINDOW-LOCK TASK:FACILITY-INIT
    key r WINDOW-KEY SPAN:COPY
    WINDOW-LIST @ r WINDOW-NEXT !
    r NULLABLE:SOME WINDOW-LIST !  r ;
-
-\ The flex state after f and true when f is one not keyed so, else f and
-\ false.
-: FLEX-SEEK ( nullable<flex> str -- nullable<flex> bool )
-   {: f key:str :}
-   f MATCH nullable
-      none OF f false ENDOF
-      some OF
-         dup FLEX-KEY SPAN:$ key STR:=
-         if drop f false else FLEX-NEXT @ true then
-      ENDOF
-   ;MATCH ;
-
-\ Under WINDOW-LOCK: the flex state keyed so, a new open one when none is.
-: FLEX-FOR ( str -- ^flex )
-   {: key:str :}
-   FLEX-LIST @ begin key FLEX-SEEK 0= until
-   MATCH nullable
-      none OF ENDOF
-      some OF exit ENDOF
-   ;MATCH
-   HEAP:ALLOCATOR [type] flex ALLOC:NEW {: f:^ :}
-   key f FLEX-KEY SPAN:COPY
-   construct flex-step open f FLEX-STEP !
-   0 f FLEX-PROBE !
-   0 f FLEX-OWNER !
-   FLEX-LIST @ f FLEX-NEXT !
-   f NULLABLE:SOME FLEX-LIST !  f ;
-
-: FEED-SENSE ( ^flex -- flex-event ) FLEX-INPUT @ ;
-
-\ An end, probing, is the probe's when the feeding send's ticket is its number.
-: PROBE-END ( ^flex -- probe-event )
-   {: f :}
-   f FLEX-TICKET @ f FLEX-PROBE @ = if
-      construct probe-event probe-ended exit
-   then
-   construct probe-event other-ended ;
-
-: PROBE-SENSE ( ^flex -- probe-event )
-   {: f :}
-   f FLEX-INPUT @ MATCH flex-event
-      begun OF construct probe-event begun ENDOF
-      served OF construct probe-event served ENDOF
-      refused OF f PROBE-END ENDOF
-      ended OF f PROBE-END ENDOF
-   ;MATCH ;
-
-\ The send begun is the probe: the next number, sent by the calling task.
-: MAKE-PROBE ( ^flex -- )
-   {: f :}
-   1 f FLEX-PROBE +!
-   TASK:SELF-N f FLEX-OWNER !
-   construct tier-route probe f FLEX-ANSWER ! ;
-
-: UNNAME ( ^flex -- ) construct tier-route unnamed swap FLEX-ANSWER ! ;
-
-\ Stepped under WINDOW-LOCK as a send that would name the tier is built
-\ (ROUTE) and as it ends (FLEX-LANDED, or OWNER-END for a probe left out).
-FSM:DEFINE FLEX-MACHINE ( ^flex ) flex-step flex-event
-   IN open  FEED-SENSE
-      begun    -           >open
-      served   -           >open
-      refused  -           >out
-      ended    -           >open
-   IN out  FEED-SENSE
-      begun    MAKE-PROBE  >probing
-      served   -           >open
-      refused  -           >out
-      ended    -           >out
-   IN probing  PROBE-SENSE ( probe-event )
-      begun        UNNAME  >probing
-      served       -       >open
-      probe-ended  -       >out
-      other-ended  -       >probing
-;DEFINE
-
-\ Under WINDOW-LOCK: steps the flex state with the input, fed by a send
-\ whose ticket is n; a send begun names the tier unless the step says
-\ otherwise.
-: FLEX-FEED ( flex-event n ^flex -- )
-   {: e t:n f :}
-   e f FLEX-INPUT !
-   t f FLEX-TICKET !
-   construct tier-route named f FLEX-ANSWER !
-   f f FLEX-STEP @ FLEX-MACHINE-STEP drop
-   f FLEX-STEP ! ;
-
-\ Under WINDOW-LOCK: the probe of a flex state probing on a send of task n
-\ ends.
-: OWNED-PROBE-END ( n ^flex -- )
-   {: self:n f :}
-   f FLEX-OWNER @ self <> if exit then
-   f FLEX-STEP @ MATCH flex-step
-      open OF ENDOF
-      out OF ENDOF
-      probing OF construct flex-event ended f FLEX-PROBE @ f FLEX-FEED ENDOF
-   ;MATCH ;
-
-\ The probe self has out on f ended; the flex state after f and true, or f
-\ and false at the list's end.
-: PROBE-STEP ( nullable<flex> n -- nullable<flex> bool )
-   {: self:n :}
-   dup MATCH nullable
-      none OF false ENDOF
-      some OF nip dup self swap OWNED-PROBE-END FLEX-NEXT @ true ENDOF
-   ;MATCH ;
-
-\ Ends each probe the calling task has out.
-: PROBES-END ( -- )
-   TASK:SELF-N {: self:n :}
-   [: FLEX-LIST @ begin self PROBE-STEP 0= until drop ;] WITH-WINDOW-LOCK ;
-
-\ Feeds the flex state the call's send fed as it began, once, how it ended.
-: FLEX-LANDED ( flex-event ^call -- )
-   {: e c :}
-   c RECEIPT {: r :}
-   r RECEIPT-FLEX @ MATCH nullable
-      none OF exit ENDOF
-      some OF ENDOF
-   ;MATCH {: f:^ :}
-   NULLABLE:NONE r RECEIPT-FLEX !
-   r RECEIPT-TICKET @ {: t:n :}
-   [: e t f FLEX-FEED ;] WITH-WINDOW-LOCK ;
 
 \ What a head reported of one meter: its limit, what is left and the ms
 \ until it is whole; limit -1 unless its three headers all parse.
@@ -3337,11 +3178,9 @@ TASK:+USER CHARGES nullable<charge>
       some OF GIVE-BACK true ENDOF
    ;MATCH ;
 
-\ An ending task's cleanup: gives back every charge it has out and ends
-\ every probe it has out.
+\ An ending task's cleanup: gives back every charge it has out.
 : OWNER-END ( -- )
-   begin GIVE-FIRST 0= until
-   PROBES-END ;
+   begin GIVE-FIRST 0= until ;
 
 \ Adds the amounts to the window's meters' out and keeps them, with the window, as
 \ the call's charge, on the calling task's charges out.
@@ -5516,6 +5355,13 @@ private
    rc 0<> if rc c RECEIPT CURL+ then
    code E-TRANSPORT = code E-TIMEOUT = or if c CONNECTION+ then ;
 
+\ The ms after dispatch the call's stream carried its first output event
+\ (response.output_*); none when it carried none.
+: FIRST-OUTPUT ( ^call -- option<n> )
+   {: c :}
+   c STREAM STREAM-OUTPUT-NS @ {: at:n :}
+   at 0= if OPTION:NONE exit then
+   at c LEDGER LEDGER-STARTED-NS @ - TIME:NS-PER-MS / OPTION:SOME ;
 
 \ The count of each event type the stream carried, its added output items by
 \ type and a message's by phase, and how long after dispatch its first output
@@ -5529,10 +5375,12 @@ private
       s"  " LOG:TEXT+ i c EVENT-TYPE$ LOG:TEXT+
       s" =" LOG:TEXT+ i 2 c EVENT-CELL @ LOG:INT+
    loop
-   c STREAM STREAM-OUTPUT-NS @ {: at:n :}
-   at 0= if s" ; no output" LOG:TEXT+ exit then
-   s" ; first output after " LOG:TEXT+
-   at c LEDGER LEDGER-STARTED-NS @ - TIME:NS-PER-MS / LOG:INT+ s"  ms" LOG:TEXT+ ;
+   c FIRST-OUTPUT MATCH option
+      none OF s" ; no output" LOG:TEXT+ ENDOF
+      some OF
+         s" ; first output after " LOG:TEXT+ LOG:INT+ s"  ms" LOG:TEXT+
+      ENDOF
+   ;MATCH ;
 
 
 \ The call's kind and model.
@@ -5745,28 +5593,8 @@ ENUM put-event put ;ENUM
    cancelled  fault replayed cancelled c KEPT-ENDING
    c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;
 
-\ What a landed send that named its tier, with fault n, tells its flex
-\ state: refused for E-TIER, served when served or cut short
-\ (E-INCOMPLETE), else ended.
-: FLEX-ENDING ( n ending -- flex-event )
-   {: fault:n e :}
-   fault E-TIER = if construct flex-event refused exit then
-   fault E-CAPACITY = if construct flex-event ended exit then
-   e MATCH ending
-      cut OF construct flex-event ended ENDOF
-      cut-unsent OF construct flex-event ended ENDOF
-      cut-failed OF construct flex-event ended ENDOF
-      replayed OF construct flex-event ended ENDOF
-      replay-failed OF construct flex-event ended ENDOF
-      served OF construct flex-event served ENDOF
-      unsent OF construct flex-event ended ENDOF
-      rejected OF construct flex-event served ENDOF
-      failed OF construct flex-event ended ENDOF
-   ;MATCH ;
-
 \ Ends the call's transfer, charge, decoder and handle, wipes its header and
-\ parses its reply, keeping the first fault; lands it, feeds its flex state
-\ and answers its ending.
+\ parses its reply, keeping the first fault; lands it and answers its ending.
 : SETTLE-SENSE ( ^call -- ending )
    {: c :}
    c RECEIPT {: r :}
@@ -5810,7 +5638,6 @@ ENUM put-event put ;ENUM
    r RECEIPT-OUTCOME @ {: fault:n :}
    fault replayed c END-RUN {: cancelled:bool e :}
    fault cancelled c END-LEDGER
-   fault e FLEX-ENDING c FLEX-LANDED
    e ;
 
 : LAND-CUT ( ^call -- ) E-CANCELLED swap OUTCOME! ;
@@ -5841,6 +5668,22 @@ variable LOGGING
       some OF s" , " LOG:TEXT+ LOG:INT+ LOG:TEXT+ ENDOF
    ;MATCH ;
 
+\ A streamed send's first output: the ms after dispatch its first output
+\ event came, or no output, as a send turned away for its tier has; nothing
+\ for a send that does not stream (an embedding, count or compaction).
+: FIRST-OUTPUT+ ( ^call -- )
+   {: c :}
+   c MODEL-CALL:KIND @ MATCH call-kind
+      chat OF ENDOF
+      embed OF exit ENDOF
+      tally OF exit ENDOF
+      compaction OF exit ENDOF
+   ;MATCH
+   c FIRST-OUTPUT MATCH option
+      none OF s" , no output" LOG:TEXT+ ENDOF
+      some OF s" , first output " LOG:TEXT+ LOG:INT+ s"  ms" LOG:TEXT+ ENDOF
+   ;MATCH ;
+
 \ After MODEL:LOG, the info line of a landed send that went out.
 : SENT-LOG ( ^call -- )
    {: c :}
@@ -5862,6 +5705,7 @@ variable LOGGING
       none OF s" , no first byte" LOG:TEXT+ ENDOF
       some OF s" , first byte " LOG:TEXT+ LOG:INT+ s"  ms" LOG:TEXT+ ENDOF
    ;MATCH
+   c FIRST-OUTPUT+
    s" , " LOG:TEXT+ c BODY$ STR:LEN LOG:INT+ s"  B sent" LOG:TEXT+
    c TOKENS {: t :}
    t TOKENS-SEEN @ if
@@ -6042,52 +5886,10 @@ ENUM dispatch-event armed faulted ;ENUM
    ;MATCH
    c ;
 
-\ Whether the call's request body names its tier: a count's names none.
-: BODY-TIER? ( ^call -- bool )
-   MODEL-CALL:KIND @ MATCH call-kind
-      chat OF true ENDOF
-      embed OF false ENDOF
-      tally OF false ENDOF
-      compaction OF true ENDOF
-   ;MATCH ;
-
-\ Under WINDOW-LOCK: feeds a send begun to the flex state keyed so and
-\ answers the state, how the send goes and the state's last probe number.
-: FLEX-BEGUN ( str -- ^flex tier-route n )
-   FLEX-FOR {: f:^ :}
-   construct flex-event begun 0 f FLEX-FEED
-   f f FLEX-ANSWER @ f FLEX-PROBE @ ;
-
-\ Routes a send naming its tier through its flex state (TIER-RESEND! on);
-\ told to name none, it and its rests' resends go at the standard tier.
-: ROUTE ( ^call -- ^call )
-   {: c :}
-   c RECEIPT {: r :}
-   NULLABLE:NONE r RECEIPT-FLEX !
-   0 r RECEIPT-TICKET !
-   c MODEL-CALL:TIER-RESEND @ 0= if c exit then
-   c BODY-TIER? 0= if c exit then
-   c SENT-TIER$ STR:LEN 0= if c exit then
-   TASK:SELF-N 0<> if ['] OWNER-END TASK:SELF TASK:AT-EXIT then
-   c WINDOW-KEY$ {: key:str :}
-   [: key FLEX-BEGUN ;] WITH-WINDOW-LOCK {: f:^ answer n:n :}
-   answer MATCH tier-route
-      named OF f NULLABLE:SOME r RECEIPT-FLEX ! ENDOF
-      probe OF
-         f NULLABLE:SOME r RECEIPT-FLEX !  n r RECEIPT-TICKET !
-      ENDOF
-      unnamed OF
-         construct tier-step standard r RECEIPT-TIER !
-         construct tier-step standard r RECEIPT-SENT !
-      ENDOF
-   ;MATCH
-   c ;
-
-\ Routes the send, then builds its request body, which pacing measures and
-\ POST sends.
+\ Builds the send's request body, which pacing measures and POST sends.
 : BUILD ( ^call -- build-event )
    {: c :}
-   c [: ROUTE WRITE-BODY ;] catch {: code:n :} drop
+   c [: WRITE-BODY ;] catch {: code:n :} drop
    code 0= if construct build-event built exit then
    code c KEEP-FAULT
    c ENDED-NOW
@@ -6164,7 +5966,6 @@ CAST: N>CALL ( n -- ^call )
 : LAND-THREW ( n ^call -- )
    {: rc:n c :}
    rc c OUTCOME!
-   construct flex-event ended c FLEX-LANDED
    construct land-step landed c STEP! ;
 
 : SETTLE-RUN ( ^call -- ^call )
@@ -6739,12 +6540,11 @@ private
 : RESUME-LOCKED ( ^call -- ^call ) REST-END-LOCKED RESEND-LOCKED ;
 
 \ Lands E-CANCELLED, with n ms held for its window, a call a stop or CANCEL
-\ kept from being sent again, after the line its send keeps, if any; a held
-\ send feeds its flex state its end. The outcome is stored in the gate hold
-\ that lands it, so a CANCEL once it is released finds it.
+\ kept from being sent again, after the line its send keeps, if any. The
+\ outcome is stored in the gate hold that lands it, so a CANCEL once it is
+\ released finds it.
 : LAND-STOPPED ( n ^call -- )
    {: held:n c :}
-   construct flex-event ended c FLEX-LANDED
    c REPORT-SENT
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
    c REST-END-LOCKED LAND-CUT
@@ -6801,9 +6601,8 @@ private
 
 \ Ends a send's hold once HOLD-SENSE took its charge, after its line; a
 \ pending halt of its starter is served first, the charge given back. The
-\ send gives back its charge and feeds its flex state its end, then is
-\ built and paced again: a send that named its tier is routed again and
-\ charged to the window of the tier it names now, held again without room.
+\ send gives back its charge, then is built and paced again: charged to the
+\ window of the tier it names, held again without room.
 : SEND-HELD ( ^call -- )
    {: c :}
    TASK:HALT-DUE? if c UNCHARGE 0 TASK:HALT-UNWIND then
@@ -6815,7 +6614,6 @@ private
    ms c HELD-REPORT
    1 c RECEIPT RECEIPT-BEGUN +!
    c UNCHARGE
-   construct flex-event ended c FLEX-LANDED
    construct send-step building c SEND-RUN ;
 
 \ Rests a send that failed in a way that clears without a person (RESENDS?),
@@ -7550,12 +7348,14 @@ public
 : FIRST-BYTE-MS ( ^call -- option<n> ) FIRST-BYTE ;
 \ From now on, each send that went out writes one info line as it lands,
 \ once its record is written: `<note>: <purpose> <model> tier <tier>
-\ <outcome> in <ms> ms, held <h> ms, first byte <f> ms, <n> B sent, <i> input
-\ tokens, <c> cached tokens, <o> output tokens, <r> reasoning tokens, resend
-\ <k>`. The note and purpose are left out when empty, tier is the one the
-\ reply names, none for none, outcome as the record's, `no first byte` stands
-\ for a reply with none, and each usage count is left out when the reply gave
-\ none. Call it before the first call.
+\ <outcome> in <ms> ms, held <h> ms, first byte <f> ms, first output <u> ms,
+\ <n> B sent, <i> input tokens, <c> cached tokens, <o> output tokens, <r>
+\ reasoning tokens, resend <k>`. The note and purpose are left out when empty,
+\ tier is the one the reply names, none for none, outcome as the record's,
+\ `no first byte` stands for a reply with none, first output is the ms after
+\ dispatch a chat's stream carried its first output event, `no output` for
+\ none and left out for a send that does not stream, and each usage count is
+\ left out when the reply gave none. Call it before the first call.
 : LOG ( -- ) 1 LOGGING ! ;
 
 ;package
