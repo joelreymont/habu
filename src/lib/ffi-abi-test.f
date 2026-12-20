@@ -212,10 +212,15 @@ create FFI-T-NONE 1 allot
 \ its links, beside the program, which opens it from there and calls it; a
 \ bundle without the file fails the build naming the file's path, and the
 \ placed file deleted, the call is E-FFI-DLOPEN naming the expanded path. The
-\ bundle's file links to Debian's multiarch libz.so.1, itself a link.
+\ bundle's file links to the libz.so.1 the dynamic loader opens on this host.
 HB-TARGET-LINUX? [if]
 VERSIONED-LIBRARY z 1
 FUNCTION: FFI-T-ZVER zlibVersion ( -- ^u8 ) ;FUNCTION
+
+\ dladdr's Dl_info: four pointers, the first the file that holds the address.
+4 TYPED-BUFFER FFI-T-INFO nullable<u8>
+PROCESS-SYMBOLS
+FUNCTION: FFI-T-DLADDR dladdr ( n ^u8 -- i32 ) ;FUNCTION
 
 create FFI-T-PLACED PATH-CAP allot
 create FFI-T-BUNDLE PATH-CAP allot
@@ -226,9 +231,17 @@ create FFI-T-LINK PATH-CAP allot
    HB-TARGET-ARM64? if s" linux-aarch64" exit then
    s" linux-x86-64" ;
 
+\ The file the dynamic loader opens for libz.so.1, as dladdr names the one
+\ holding its zlibVersion; empty when the loader finds none.
 : FFI-T-ZLIB$ ( -- str )
-   HB-TARGET-ARM64? if s" /lib/aarch64-linux-gnu/libz.so.1" exit then
-   s" /lib/x86_64-linux-gnu/libz.so.1" ;
+   s\" libz.so.1\z" STR:DATA FFI:NOW FFI:DLOPEN {: lib:n :}
+   lib 0= if s" " exit then
+   lib s\" zlibVersion\z" STR:DATA FFI:DLSYM
+   0 FFI-T-INFO BYTE-VIEW FFI-T-DLADDR 0= if s" " exit then
+   0 FFI-T-INFO @ MATCH nullable
+      none OF s" " ENDOF
+      some OF dup ZLEN >str ENDOF
+   ;MATCH ;
 
 : FFI-T-D$ ( -- str ) FFI-T-DIR FFI-T-DIR-U @ >str ;
 
@@ -296,7 +309,7 @@ create FFI-T-LINK PATH-CAP allot
    FFI-T-PLACED$ SB-APPEND  s" '" SB-APPEND
    err SB$ STR:CONTAINS? TTRUE ;
 
-: FFI-T-ORIGIN ( -- )
+: FFI-T-ORIGIN-IN ( str -- ) {: zlib:str :}
    FS:CLEANUP-RESET
    s" habu-ffi-origin" FS:MKTEMP-DIR {: made:str :}
    made STR:DATA FFI-T-DIR made STR:LEN BYTE-COPY  made STR:LEN FFI-T-DIR-U !
@@ -304,11 +317,17 @@ create FFI-T-LINK PATH-CAP allot
    FFI-T-OSRC$ FFI-T-ORIGIN-SRC$ FS:WRITE-ALL
    FFI-T-D$ s" out" FFI-T-BIN FFI-T-JOIN$ FS:MAKE-DIR
    FFI-T-TDIR$ FS:MAKE-DIRS
-   FFI-T-ZLIB$ FFI-T-LINK$ FS:MAKE-SYMLINK
+   zlib FFI-T-LINK$ FS:MAKE-SYMLINK
    FFI-T-ORIGIN-MISSING
    FFI-T-ORIGIN-PLACED
    FFI-T-ORIGIN-GONE
    FS:CLEANUP-RUN ;
+
+: FFI-T-ORIGIN ( -- )
+   s" the dynamic loader opens libz.so.1 and finds its zlibVersion" T-LABEL
+   FFI-T-ZLIB$ {: zlib:str :}
+   zlib STR:LEN 0 > dup TTRUE
+   if zlib FFI-T-ORIGIN-IN then ;
 [then]
 
 HB-TARGET-LINUX? 0= [if]
