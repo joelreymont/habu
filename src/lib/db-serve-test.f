@@ -21,8 +21,9 @@
 \ was; a connection dropped while holding, and a throw in the writer's
 \ body during PAGES (a page failing SEALED in the second chunk), each give
 \ back the store's lock, every pin's descriptor and map, and the turn: a
-\ new attach is granted a TURN. Descriptors and maps are counted on Linux
-\ only.
+\ new attach is granted a TURN; so does a session's task halted and killed
+\ as HTTP:STOP halts and kills it, at once, its end line naming the halt.
+\ Descriptors and maps are counted on Linux only.
 \ Run: bin/hb --load src/lib/db-serve-test.f
 require src/core/exit-status.f
 require src/lib/test/assert.f
@@ -36,6 +37,7 @@ require src/lib/fs-list.f
 require src/lib/span.f
 require src/lib/string.f
 require src/lib/le.f
+require src/lib/test/stderr.f
 
 package DB-SERVE-TEST
 
@@ -91,6 +93,7 @@ variable PAGES-U
 create ROOT-AT PATH-CAP allot
 variable ROOT-U
 create FD-AT PATH-CAP allot
+create LOG-AT PATH-CAP allot
 create LINK PATH-CAP allot
 create OUT 1024 allot
 create IN FILE-CAP allot
@@ -425,6 +428,22 @@ TYPED-VARIABLE STORE DB:database
    61 PINNED drop 62 GRANTED drop
    REC-END @ 1+ MOST-PAGES REC-END @ MOST-PAGES + PAGES
    ENDED HANG-UP FIRST-TASK JOINED RELEASED ;
+\ A session pinned and holding the turn, its task halted and killed as
+\ HTTP:STOP does a connection's: before its client reads anything, the end
+\ line, read under a capture of fd 2, names the halt, and RELEASED holds; the
+\ halted session's client then reads the end of stream.
+: HALT-CASE ( -- )
+   s" a session's task halted gives back the turn, lock and pins at once" T-LABEL
+   FIRST-TASK ATTACH WELCOMED
+   81 PINNED drop 82 GRANTED drop
+   HB-TARGET-LINUX? if HELD-FDS 0 > TTRUE then
+   DIR$ s" halt.log" LOG-AT FS:JOIN-PATH {: n:n :}
+   LOG-AT n >str STDERR:CAPTURE
+   [: FIRST-TASK TASK:HALT FIRST-TASK TASK:KILL ;] [: STDERR:;CAPTURE ;] finally
+   LOG-AT n >str FILE FILE-CAP FS:READ-ALL {: len:n :}
+   FILE len >str s" ended by a halt of its task" STR:COUNT-SUB 1 T=
+   CLIENT @ HELD !  RELEASED  HELD @ CLIENT !
+   ENDED HANG-UP ;
 : REFUSED-CASE ( n n u8 str n -- ) {: protocol:n version:n op:u8 name:str reason:n :}
    FIRST-TASK protocol version op name OPEN
    reason REFUSED ENDED HANG-UP FIRST-TASK JOINED ;
@@ -442,6 +461,7 @@ TYPED-VARIABLE STORE DB:database
    FETCH-CASE BUSY-CASE UNPIN-CASE
    DROP-CASE PAST-END-CASE
    COMMIT-CASE ABORT-CASE WAIT-CASE CHECK-CASES HOLD-DROP-CASE PAGES-THROW-CASE
+   HALT-CASE
    REFUSALS
    LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER OK? ;
 : RUN ( -- )

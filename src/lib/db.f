@@ -28,6 +28,7 @@ require src/lib/adt/result.f
 require src/lib/ffi-abi.f
 require src/lib/native-compaction.f
 require src/lib/net/tcp4.f
+require src/lib/aio.f
 require src/lib/span.f
 
 package DB
@@ -2586,13 +2587,19 @@ STRUCTURE pair DERIVE addr
 \   greeting, serving --another frame or a failed check (a protocol
 \     violation), a failed read or write, any other throw, a halt, a throw
 \     in the writer task--> ending
-\ ending is SETTLE, DB:SERVE's finally.
+\ ending is SETTLE, run from DB:SERVE's finally around SESSION, so SESSION's
+\ return, its throw and its task's halt all reach it: spec/DbServe.tla's
+\ SEof for the end of stream, the end a Violation or a writer task's WFail
+\ makes included, and Stop for Zen's halt (HTTP:STOP) or a throw in the
+\ dispatch. Its end line names the caught code, or BY-HALT, which SETTLE
+\ sets from TASK:HALTED? for a halted session that had not ended.
 0 constant GREETING
 1 constant SERVING
 2 constant ENDING
 \ How a session that threw nothing ended.
 1 constant BY-STREAM       \ the client's end of stream
 2 constant BY-ANSWER       \ REFUSED, or WELCOME to a create, sent
+3 constant BY-HALT         \ its task halted (Zen's HTTP:STOP), no throw caught
 
 \ The writer machine, one per session: its state in the session's wstate,
 \ which the connection moves only from idle and holding, by atomic-cas,
@@ -2645,7 +2652,8 @@ STRUCTURE client DERIVE addr
    FIELD early-at n        \ of them, the bytes read
    FIELD dir str           \ the caller's directory of stores
    FIELD state n           \ GREETING, SERVING or ENDING
-   FIELD ended n           \ BY-STREAM or BY-ANSWER, 0 until set
+   FIELD ended n           \ BY-STREAM, BY-ANSWER or BY-HALT, 0 until set
+   FIELD code n            \ the throw SESSION ended by, 0 for none or a halt
    FIELD refused n         \ the reason REFUSED gave, 0 for none
    FIELD op n              \ HELLO's op and the client's numbers
    FIELD protocol n
@@ -2716,19 +2724,45 @@ STRUCTURE client DERIVE addr
 \ The frame of n body bytes at the buffer's start sent.
 : SEND ( n ^client -- ) {: len:n c:^ :} c CLIENT-BUF @ len c SEND-FROM ;
 
+CAST: BLEN>N ( NUM:byte-len -- n )
+\ Waits until a read of the connection will not wait. The wait is AIO's, so
+\ it serves a halt (HTTP:STOP halts the task after WAKE-LIVE's wake and its
+\ grace), and the halt unwinds into DB:SERVE's finally (spec/DbServe.tla's
+\ Stop); a wake of the task's queue that brings no halt waits again.
+\ TCP4:READ's wait, a poll(2) without end, would serve no halt.
+: AWAIT-READABLE ( ^client -- ) {: c:^ :}
+   begin
+      c CLIENT-CONN @ TCP4:CONNECTION-FD AIO:READABLE TIME:FOREVER
+      AIO:WAIT-READY-WAKE {: woke:bool :}
+      MATCH AIO:readiness
+         ready OF drop ENDOF
+         timed-out OF ENDOF
+         rejected OF {: e:n :}
+            e s" the connection's wait for bytes failed" E-SESSION STATED-STOP
+         ENDOF
+      ;MATCH
+      woke 0=
+   until ;
+\ One read into p from offset k up to len, waiting first while there is
+\ nothing to read: the new offset, -1 at the end of stream.
+: TAKE-SOME ( ^u8 n n ^client -- n ) {: p:^u8 k:n len:n c:^ :}
+   c CLIENT-CONN @ p k + len k - TCP4:TRANSFER-BYTES TCP4:TRY-READ
+   MATCH TCP4:try-read-result
+      data OF BLEN>N k + ENDOF
+      closed OF drop -1 ENDOF
+      empty OF c AWAIT-READABLE k ENDOF
+      failed OF s" the connection's read failed" LOST ENDOF
+   ;MATCH ;
 \ Fills n bytes at p from the early bytes, then the connection: true once
 \ filled; false at the end of stream, which ends the session.
 : RECEIVE ( ^u8 n ^client -- bool ) {: p:^u8 len:n c:^ :}
    c CLIENT-EARLY-LEN @ c CLIENT-EARLY-AT @ - len min {: k:n :}
    c CLIENT-EARLY @ c CLIENT-EARLY-AT @ + p k BYTE-COPY
    k c CLIENT-EARLY-AT +!
-   k len = if true exit then
-   c CLIENT-CONN @ p k + len k - TCP4:TRANSFER-BYTES TCP4:READ-EXACT
-   MATCH TCP4:read-result
-      data OF drop true ENDOF
-      closed OF drop BY-STREAM c ENDS false ENDOF
-      failed OF s" the connection's read failed" LOST ENDOF
-   ;MATCH ;
+   k begin dup len < while
+      p swap len c TAKE-SOME
+      dup 0< if drop BY-STREAM c ENDS false exit then
+   repeat drop true ;
 \ The next frame's kind and body length; false at the end of stream.
 : NEXT-HEAD ( ^client -- n n bool ) {: c:^ :}
    c CLIENT-BUF @ HEAD-BYTES c RECEIVE 0= if 0 0 false exit then
@@ -2765,6 +2799,7 @@ STRUCTURE client DERIVE addr
    c CLIENT-WCODE @ 0<> if s" a throw in the writer task" exit then
    code 0<> if s" a throw" exit then
    c CLIENT-ENDED @ BY-STREAM = if s" the client's end of stream" exit then
+   c CLIENT-ENDED @ BY-HALT = if s" a halt of its task" exit then
    c CLIENT-REFUSED @ 0<> if s" REFUSED" exit then
    s" WELCOME to a create" ;
 \ The session's end: its store, time, counts and why it ended, code the
@@ -3295,10 +3330,13 @@ STRUCTURE client DERIVE addr
    HEAP:ALLOCATOR c CLIENT-BUF @ ALLOC:FREE
    HEAP:ALLOCATOR c CLIENT-PATHS @ ALLOC:FREE
    HEAP:ALLOCATOR c ALLOC:DELETE ;
-\ DB:SERVE's finally, its halts deferred so a halt cuts none of its steps.
-: SETTLE ( n ^client -- ) {: code:n c:^ :}
+\ DB:SERVE's finally, its halts deferred so a halt cuts none of its steps:
+\ a halted session that had not ended ends BY-HALT, and RELEASE shuts its
+\ socket down first, as at Stop.
+: SETTLE ( ^client -- ) {: c:^ :}
    TASK:DEFER-ENTER
-   [: code c RELEASE ;] [: c FREE-CLIENT TASK:DEFER-LEAVE ;] finally ;
+   c CLIENT-ENDED @ 0= TASK:HALTED? and if BY-HALT c CLIENT-ENDED ! then
+   [: c CLIENT-CODE @ c RELEASE ;] [: c FREE-CLIENT TASK:DEFER-LEAVE ;] finally ;
 
 public
 \ Serves one client's session of the stores in dir, each a directory
@@ -3314,6 +3352,8 @@ public
    {: c:^client :}
    conn c CLIENT-CONN ! early STR:DATA c CLIENT-EARLY !
    early STR:LEN c CLIENT-EARLY-LEN ! dir c CLIENT-DIR ! mono-ns c CLIENT-START !
-   [: c SESSION ;] catch c SETTLE ;
+   \ The catch keeps SESSION's throw for SETTLE; a halt passes it, and the
+   \ finally runs SETTLE on a return, a throw and a halt alike.
+   [: [: c SESSION ;] catch c CLIENT-CODE ! ;] [: c SETTLE ;] finally ;
 
 ;package
