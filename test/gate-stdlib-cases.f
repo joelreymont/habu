@@ -1488,6 +1488,11 @@ SUITE db
    src/lib/db-spill-test.f
    src/lib/db-property-test.f
    src/lib/db-body-range-test.f
+   src/lib/db-commit-wake-test.f
+   src/lib/db-gc-test.f
+   src/lib/db-generated-commit-test.f
+   src/lib/db-compaction-test.f
+   src/lib/db-pinned-point-test.f
 ;SUITE
 
 SUITE os-cpu
