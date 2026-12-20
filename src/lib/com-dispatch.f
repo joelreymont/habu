@@ -174,12 +174,6 @@ CAST: >EXCEPINFO ( ^u8 -- ^excepinfo )
    {: p:^ :}
    0 begin p over + LE:U16@ 0<> while 2 + repeat ;
 
-\ The WTF-8 is UTF-8 unless a surrogate is unpaired.
-: DECODE ( str ^VEC:vector<u8> -- bool )
-   {: wide:str v:^ :}
-   wide v UTF16:APPEND-LE>WTF8
-   v VEC:BYTES UTF8:VALID? ;
-
 public
 
 \ The steps of a walk of the Running Object Table, each on its own native
@@ -217,10 +211,10 @@ public
    out @ hr 0= ;
 
 \ Appends the display name of the moniker, the second interface, read
-\ through the bind context, the first, to the empty vector as UTF-8, and
-\ true; false when it cannot be read or is not UTF-8, so another
-\ registrant's entry fails no walk. The name's native text is freed with
-\ the arena; no interface is released.
+\ through the bind context, the first, to the empty vector as WTF-8, so an
+\ unpaired surrogate is kept, and true; false when it cannot be read, so
+\ another registrant's entry fails no walk. The name's native text is freed
+\ with the arena; no interface is released.
 : MONIKER-NAME ( ^ARENA:arena unknown unknown ^VEC:vector<u8> -- bool )
    {: a:^ ctx:unknown m:unknown v:^ :}
    a 1 cells [: FREE-HELD-NAME ;] ARENA:ALLOC-DISPOSE drop CELL-VIEW
@@ -228,7 +222,8 @@ public
    a m DISPLAY-NAME-SLOT 3 METHOD
    ctx UNKNOWN>N PASS  0 PASS  out FFI:>CELL PASS
    DONE-N FAILED? if false exit then
-   out @ >BYTES dup WIDE-BYTES >str v DECODE ;
+   out @ >BYTES dup WIDE-BYTES >str v UTF16:APPEND-LE>WTF8
+   true ;
 
 \ The object the table holds under the moniker; E-COM when it holds none.
 : RUNNING-OBJECT ( ^ARENA:arena unknown unknown -- unknown )
@@ -240,12 +235,18 @@ public
 
 private
 
+\ MONIKER-NAME, false also for a name that is not UTF-8.
+: UTF8-NAME? ( ^ARENA:arena unknown unknown ^VEC:vector<u8> -- bool )
+   {: a:^ ctx:unknown m:unknown v:^ :}
+   a ctx m v MONIKER-NAME 0= if false exit then
+   v VEC:BYTES UTF8:VALID? ;
+
 \ Whether the moniker's display name is the text, case ignored as .NET's
-\ OrdinalIgnoreCase ignores it; an unreadable name is no match.
+\ OrdinalIgnoreCase ignores it; a name unreadable or not UTF-8 is no match.
 : NAMED? ( ^ARENA:arena unknown unknown str -- bool )
    {: a:^ ctx:unknown m:unknown want:str :}
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
-   a ctx m v MONIKER-NAME 0= if false exit then
+   a ctx m v UTF8-NAME? 0= if false exit then
    v VEC:BYTES want UNICODE:SIMPLE-CASE= ;
 
 \ Runs the action on the enumeration's next entry; false at the end.
@@ -276,11 +277,12 @@ private
    {: to:^ name:str found:^unknown a:^ :}
    a [: to a name found BIND-NAMED ;] EACH-RUNNING ;
 
-\ Pushes the entry's readable name, its bytes in the first arena.
+\ Pushes the entry's name when it reads as UTF-8, its bytes in the first
+\ arena.
 : KEEP-NAME ( unknown unknown unknown ^ARENA:arena ^VEC:vector<str> ^ARENA:arena -- bool )
    {: table:unknown ctx:unknown m:unknown to:^ names:^ a:^ :}
    to ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
-   a ctx m v MONIKER-NAME if v VEC:BYTES names VEC:PUSH ! then
+   a ctx m v UTF8-NAME? if v VEC:BYTES names VEC:PUSH ! then
    true ;
 
 : NAMES-IN ( ^ARENA:arena ^VEC:vector<str> ^ARENA:arena -- )

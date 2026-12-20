@@ -8,7 +8,9 @@
 \ unknown name or a member's exception not E-COM, or the exception's scode or
 \ description lost, a deferred fill-in's included; RUNNING not finding a
 \ registered object, answering another, heeding the name's case, or finding
-\ one Revoke removed; RUNNING-NAMES missing a registered name; RUNNING's
+\ one Revoke removed; RUNNING-NAMES missing a registered name; MONIKER-NAME
+\ not reading a name that holds an unpaired surrogate as its WTF-8, or
+\ RUNNING-NAMES listing that name or RUNNING failing a walk past it; RUNNING's
 \ answer not a reference of its own, released with RUNNING's arena; a member
 \ behind CreateStdDispatch not writing a by-reference long, BSTR or VARIANT
 \ to its referent, or a VARIANT by reference for a long* not answering
@@ -237,6 +239,40 @@ CAST: UNKNOWN>N ( COM:unknown -- n )
    s" RUNNING-NAMES holds the second name" T-LABEL
    names a other SHOWN HAS? TTRUE ;
 
+\ U+D800, unpaired, as WTF-8.
+: LONE ( -- str ) s\" \xED\xA0\x80" ;
+
+\ Whether MONIKER-NAME reads the entry's name as the text.
+: NAME-IS? ( COM:unknown ^ARENA:arena COM:unknown str -- bool )
+   {: m:COM:unknown a:^ ctx:COM:unknown want:str :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   a ctx m v COM:MONIKER-NAME 0= if false exit then
+   v VEC:BYTES want STR:= ;
+
+\ Whether MONIKER-NAME reads the text as an entry's name in a walk of the
+\ table.
+: READS? ( ^ARENA:arena str -- bool )
+   {: a:^ want:str :}
+   a COM:RUNNING-TABLE {: table:COM:unknown :}
+   a COM:BIND-CONTEXT {: ctx:COM:unknown :}
+   a table COM:RUNNING-MONIKERS {: e:COM:unknown :}
+   false begin a e COM:NEXT-MONIKER while
+      a ctx want NAME-IS? or
+   repeat drop ;
+
+\ The table holds an entry whose name is the item's, then LONE.
+: LONE-CASES ( ^ARENA:arena str -- )
+   {: a:^ item:str :}
+   a a item LONE JOIN SHOWN {: lone:str :}
+   s" MONIKER-NAME reads a name holding an unpaired surrogate as WTF-8" T-LABEL
+   a lone READS? TTRUE
+   a ARENA:ALLOCATOR 0 [type] str VEC:NEW {: names:^ :}
+   a names COM:RUNNING-NAMES
+   s" RUNNING-NAMES leaves out a name that is not UTF-8" T-LABEL
+   names lone HAS? TFALSE
+   s" RUNNING walks past a name that is not UTF-8" T-LABEL
+   a a a item s" -absent" JOIN SHOWN COM:RUNNING TFALSE drop ;
+
 \ IUnknown's AddRef and Release vtable byte offsets.
 8 constant ADDREF-AT
 16 constant RELEASE-AT
@@ -268,8 +304,10 @@ CAST: UNKNOWN>N ( COM:unknown -- n )
    a ROT {: table:COM:unknown :}
    a table one  a item MONIKER  REGISTER {: key-one:n :}
    a table two  a other MONIKER  REGISTER {: key-two:n :}
-   [: a item other one two LOOKUPS  a item one HELD ;]
-   [: a table key-one REVOKE  a table key-two REVOKE ;] finally
+   a table one  a a item LONE JOIN MONIKER  REGISTER {: key-lone:n :}
+   [: a item other one two LOOKUPS  a item one HELD  a item LONE-CASES ;]
+   [: a table key-one REVOKE  a table key-two REVOKE
+      a table key-lone REVOKE ;] finally
    s" RUNNING answers false for a name Revoke removed" T-LABEL
    a a item SHOWN COM:RUNNING TFALSE drop ;
 
