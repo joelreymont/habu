@@ -4655,6 +4655,18 @@ public
 : DETACH ( ^database -- ) {: db:^database :}
    db DATABASE-SERVED @ NULL-PTR = if E-STATE throw then
    db [: db CLOSE-SERVED ;] WITH-FREE-TURN ;
+\ Whether db's session is lost (the session machine's lost, above): true
+\ once its reader task has met the server's end of stream, a failed read or
+\ an answer that breaks the protocol, or a send on it has failed, each
+\ through LOSE, so every store call on db throws E-SESSION; false for a
+\ local database, a detached one and a live session. It reads the state
+\ those set and asks the server nothing, so a caller between store calls
+\ learns the server went away. Not while a DETACH of db runs, which frees
+\ the session it reads.
+: LOST? ( ^database -- bool ) {: db:^database :}
+   db DATABASE-SERVED @ {: r:^remote :}
+   r NULL-PTR = if false exit then
+   r REMOTE-STATE atomic@ C-LOST = ;
 
 private
 \ After WELCOME to a create, a drop or a copy: the sending side shut down

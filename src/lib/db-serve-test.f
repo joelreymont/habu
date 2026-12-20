@@ -66,7 +66,9 @@
 \ fault; a 403 answer to the upgrade is E-DENIED naming the status line,
 \ no store fault, while a connection the route closes unanswered and a
 \ mismatch of protocol are E-SESSION, the mismatch naming both sides'
-\ numbers; an ATTACH at
+\ numbers; DB:LOST? of a local database is false, and of an attached one
+\ false while its session is live and true soon after the server's stop
+\ ends it, its client making no call; an ATTACH at
 \ once after a DETACH, and after a CREATE-SERVED, is granted, ROUNDS rounds
 \ each. DROP-SERVED of a store written and detached removes its directory
 \ and a CREATE-SERVED of the name makes it anew, empty; one while another
@@ -1204,6 +1206,35 @@ variable UPDATES-DONE
    STR:COUNT-SUB 1 T=
    refused DB:E-SESSION T=
    FIRST-TASK JOINED ;
+\ A session's task as SERVE-HTTP's, its stopping test answering STOP-ASKED.
+: SERVE-HTTP-STOPPABLE ( -- )
+   ACCEPTED {: conn:TCP4:connection :} conn READ-REQUEST
+   conn s" " DIR$ [: STOP-ASKED @ 0<> ;] DB:SERVE 0 TASK:RETURN ;
+\ Whether OTHER reads lost within five seconds, no store call made.
+: LOST-SOON ( -- bool )
+   mono-ns {: t0:n :}
+   begin OTHER DB:LOST? 0= mono-ns t0 - 5000000000 < and while
+      1 >MS TASK:SLEEP
+   repeat OTHER DB:LOST? ;
+\ LOST? of a local database, and of OTHER attached to beta while live and
+\ once the server's stop has ended its session (STOPPED-SOON, as in
+\ STOP-CASE), the client making no call; OTHER is then detached.
+: LOST-CASE ( -- )
+   s" LOST? of a local database" T-LABEL
+   LOCAL DB:LOST? TFALSE
+   s" LOST? of a live session, then of one the server's stop ended" T-LABEL
+   0 STOP-ASKED !  ['] SERVE-HTTP-STOPPABLE FIRST-TASK TASK:ACTIVATE
+   URL$ s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH TTRUE
+   OTHER DB:LOST? TFALSE
+   s" lost.log" LOG$ STDERR:CAPTURE
+   ['] STOPPED-SOON [: STDERR:;CAPTURE ;] finally
+   FIRST-TASK TASK:DONE? dup TTRUE
+   if FIRST-TASK JOINED else FIRST-TASK TASK:HALT FIRST-TASK TASK:KILL then
+   s" lost.log" LOG$ s" info served-store: session end, store beta" LOGGED 1 T=
+   s" lost.log" LOG$ s" , ended at the server's stop" LOGGED 1 T=
+   LOST-SOON TTRUE
+   OTHER DB:DETACH
+   HB-TARGET-LINUX? if CACHE-FDS 0 T= then ;
 TYPED-VARIABLE REATTACHED DB:database
 \ REATTACHED attached to gamma through a session on task: whether it is.
 : GAMMA-ON ( ^n -- bool ) {: task:^n :}
@@ -1531,6 +1562,7 @@ variable LEFT-ROOT-U
 : ATTACH-CASES ( -- )
    CLIENT-SETUP CREATE-SERVED-CASE ORACLE-CASE BUSY-ATTACH-CASE
    EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES
+   LOST-CASE
    DETACH-ATTACH-CASE CREATE-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE COPY-DROP-CASE
    COPY-WRITTEN-CASE COPY-ONTO-CASE COPY-GONE-CASE
    LEFTOVER-CREATE-CASE LEFTOVER-COPY-CASE ;
