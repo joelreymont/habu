@@ -4,6 +4,7 @@
 \ queue behind a holder's write on a store in a fresh private directory;
 \ and the scheduled collector's request when a turn wait takes its wake.
 \ A grant racing a halt is the scheduler's to make: TLC alone checks it.
+\ FILE-FAULT turns each file code into E-STORE-FILE keeping its reason.
 \ Run: bin/hb --load src/lib/db-test.f
 
 require src/core/exit-status.f
@@ -14,6 +15,7 @@ require src/lib/task.f
 require src/lib/adt/result.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/reason.f
 require src/lib/db.f
 
 package DB-TEST
@@ -200,8 +202,31 @@ HB-TARGET-LINUX? 0= [if]
 : TURN-CASES ( -- ) ;
 [then]
 
+\ FILE-FAULT run on what a CATCH took from a throw of code n stating the text.
+: FAULTED ( str n -- ) {: s:str code:n :}
+   [: s code REASON:THROW ;] catch DB:FILE-FAULT ;
+
+\ FILE-FAULT on a file code throws E-STORE-FILE stating that throw's own text.
+: KEPT ( str n -- ) {: s:str code:n :}
+   [: s code FAULTED ;] DB:E-STORE-FILE TTHROWS
+   DB:E-STORE-FILE REASON:TEXT$ s T$= ;
+
+: FILE-FAULT-CASES ( -- )
+   s" FILE-FAULT on 0 does nothing" T-LABEL
+   [: 0 DB:FILE-FAULT ;] catch 0 T=
+   s" FILE-FAULT turns each file code into E-STORE-FILE, its reason kept" T-LABEL
+   s" cannot read `pages`: EIO" E-FS-IO KEPT
+   s" cannot sync `root`: ENOSPC" E-FS-SYNC KEPT
+   s" cannot open `spill`: EACCES" E-FS-OPEN KEPT
+   s" cannot read the status of `pages`: ENOENT" E-FS-STAT KEPT
+   s" `spill` holds no more pages" E-FS-CAPACITY KEPT
+   s" FILE-FAULT throws another code on unchanged, its reason with it" T-LABEL
+   [: s" the work's own rejection" DB:E-RANGE FAULTED ;] DB:E-RANGE TTHROWS
+   DB:E-RANGE REASON:TEXT$ s" the work's own rejection" T$= ;
+
 : RUN ( -- )
    T-RESET
+   FILE-FAULT-CASES
    s" src/lib/db.f" s" COMMIT-PUBLICATION" s" DbCommit" TEST-FSM:TABLE-IS-MODEL
    TURN-CASES
    T-REPORT ;

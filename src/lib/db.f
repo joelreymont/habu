@@ -37,6 +37,7 @@ public
 -10324 s" durable tree snapshot is read-only" ERROR:CODE E-READ-ONLY
 -10325 s" bulk build requires an empty tree and strictly increasing keys" ERROR:CODE E-BULK
 -10326 s" a body range starts before the body or ends past it; give an offset and length within the body" ERROR:CODE E-RANGE
+-10327 s" the store's own file work failed, its stated reason naming the file and why: the store or its host failed, not what the caller gave" ERROR:FAULT E-STORE-FILE
 \ Whether a throw is the store's or its file system's rather than the work's
 \ that met it: the store's own codes and the file-system codes its reads,
 \ writes and syncs throw. Work that meets one stops, and the next run takes it
@@ -46,6 +47,15 @@ public
    code E-STATE = code E-CORRUPT = or code E-PATH = or code E-BUSY = or
    code E-READ-ONLY = or code E-BULK = or code E-FS-IO = or code E-FS-SYNC = or
    code E-FS-OPEN = or code E-FS-STAT = or code E-FS-CAPACITY = or ;
+\ Run first after a CATCH around one of the store's own FS or FD calls, on the
+\ code it caught: 0 does nothing; E-FS-IO, E-FS-SYNC, E-FS-OPEN, E-FS-STAT or
+\ E-FS-CAPACITY throws E-STORE-FILE with the caught throw's stated reason;
+\ any other code is thrown on unchanged, its reason with it.
+: FILE-FAULT ( n -- ) {: code:n :}
+   code 0= if exit then
+   code E-FS-IO = code E-FS-SYNC = or code E-FS-OPEN = or code E-FS-STAT = or
+   code E-FS-CAPACITY = or if code REASON:TEXT$ E-STORE-FILE REASON:THROW then
+   code throw ;
 \ Per-process opt-in counters. IDs are stable within telemetry v1.
 private
 0 constant STAT-READ-BYTES
