@@ -1,8 +1,10 @@
-\ fs.f - checked filesystem helpers. Each E-FS- throw of a public word in this
-\ file states what happened as REASON:TEXT$: E-FS-OPEN what it could not open
-\ or make, with the host's reason or the rule that rejected the open; a throw
-\ after a failed host call the errno's text; any other the rule the input
-\ broke or what the host answered, with FS:ERRNO 0.
+\ fs.f - checked filesystem helpers. Each E-FS- throw of a public word of
+\ package FS (this file, fs-mutate.f, fs-anchored.f, fs-identity.f) states what
+\ happened as REASON:TEXT$: E-FS-OPEN what it could not open or make, with the
+\ host's reason or the rule that rejected the open; a throw after a failed host
+\ call the errno's text; any other the rule the input broke or what the host
+\ answered, with FS:ERRNO 0. A throw caught to clean up first goes on with the
+\ text it stated; a temp root's rejection also carries its REJECTION record.
 \ STORAGE CLASS. TASK-LOCAL: the per-call slots, the FS cause, STAT-BUF, the
 \ read probe and ERRNO$'s text are the FS-ABI band of the per-task DATA region;
 \ the path slots, PATHZ-BUF among them, are the PATHS block. Every data buffer

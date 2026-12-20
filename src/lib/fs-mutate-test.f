@@ -147,6 +147,7 @@ $1000 constant FMT-S-IFIFO              \ S_IFIFO on both targets
 $FFF constant FMT-MODE-PERM             \ st_mode's permission bits
 $49 constant FMT-MODE-EXEC              \ 0111, execute for all
 $1ED constant FMT-MODE-0755
+$140 constant FMT-MODE-0500
 create FMT-STREAM-SRC-DATA FMT-STREAM-LEN allot
 create FMT-STREAM-DST-DATA FMT-STREAM-LEN allot
 
@@ -827,18 +828,19 @@ HB-TARGET-WINDOWS? [if]
    [: FMT-ATOMIC-PATH fill FS:REPLACE-STAGED ;]
    [: STDERR:;CAPTURE ;] finally ;
 
-: FMT-STAGED-WANT ( -- str )
+: FMT-STAGED-WANT ( str -- str ) {: stage:str :}
    SB-RESET
    E-FS-IO FMT-CLASS$ SB-APPEND
    s"  habu: " SB-APPEND
-   FMT-STAGED-TMP SB-APPEND
+   stage SB-APPEND
    s" : staged replacement cleanup failed, errno " SB-APPEND
    SB$ ;
 
-\ The errno's digits sit between the fixed text and the line's end.
-: FMT-STAGED-LINE ( -- )
+\ The line stage's failed removal wrote; the errno's digits sit between the
+\ fixed text and the line's end.
+: FMT-STAGED-LINE ( str -- ) {: stage:str :}
    FMT-ERR-PATH FMT-ERR-BUF FMT-ERR-CAP FS:READ-ALL {: u:n :}
-   FMT-STAGED-WANT {: want:str :}
+   stage FMT-STAGED-WANT {: want:str :}
    u want STR:LEN 1+ > TTRUE
    FMT-ERR-BUF want STR:LEN >str want T$=
    FMT-ERR-BUF u + 1- c@ 10 T=
@@ -860,7 +862,7 @@ HB-TARGET-WINDOWS? [if]
    FMT-ATOMIC-PATH FMT-READ-BUF 64 FS:READ-ALL {: u:n :}
    FMT-READ-BUF u >str s" new" T$=
    s" the stage it keeps is one line on fd 2" T-LABEL
-   FMT-STAGED-LINE
+   FMT-STAGED-TMP FMT-STAGED-LINE
    FMT-STAGED-TMP FS:DIR? TTRUE
    FMT-STAGED-TMP FS:REMOVE-TREE
    FMT-ATOMIC-PATH FS:REMOVE-FILE ;
@@ -872,11 +874,67 @@ HB-TARGET-WINDOWS? [if]
    FMT-ATOMIC-PATH FMT-READ-BUF 64 FS:READ-ALL {: u:n :}
    FMT-READ-BUF u >str s" previous" T$=
    s" the cleanup rejection's line names its operation and errno" T-LABEL
-   FMT-STAGED-LINE
+   FMT-STAGED-TMP FMT-STAGED-LINE
    FMT-STAGED-TMP FS:DIR? TTRUE
    FMT-STAGED-TMP FMT-MODE-0755 FS:CHMOD-MODE
    \ No slot names the stage now: FMT-TEST-CLEANUP's run must leave it.
    FMT-ATOMIC-PATH FS:REMOVE-FILE ;
+
+HB-TARGET-WINDOWS? 0= [if]
+PROCESS-SYMBOLS
+FUNCTION: FMT-GETEUID geteuid ( -- u32 ) ;FUNCTION
+
+create FMT-SUB-BUF PATH-CAP allot
+create FMT-SUB-X-BUF PATH-CAP allot
+create FMT-GONE-BUF PATH-CAP allot
+create FMT-KEPT-STAGE-BUF PATH-CAP allot
+variable FMT-SUB-U
+variable FMT-KEPT-STAGE-U
+
+: FMT-KEPT-STAGE$ ( -- str ) FMT-KEPT-STAGE-BUF FMT-KEPT-STAGE-U @ >str ;
+
+: FMT-SUB$ ( -- str ) FMT-SUB-BUF FMT-SUB-U @ >str ;
+
+: FMT-GONE$ ( -- str )
+   FMT-ROOT$ s" no-such-file" FMT-GONE-BUF FS:JOIN-PATH {: u:n :}
+   FMT-GONE-BUF u >str ;
+
+\ Makes <stage>/sub/x and leaves sub unwritable, so the stage's removal
+\ fails, then throws the stated E-FS-IO of removing a missing file.
+: FMT-STAGED-SUB-FAIL ( str -- )
+   FMT-STAGE-OF {: stage:str :}
+   stage FMT-KEPT-STAGE-BUF FMT-KEPT-STAGE-U FMT-COPY!
+   stage s" sub" FMT-SUB-BUF FS:JOIN-PATH FMT-SUB-U !
+   FMT-SUB$ FS:MAKE-DIR
+   FMT-SUB$ s" x" FMT-SUB-X-BUF FS:JOIN-PATH {: u:n :}
+   FMT-SUB-X-BUF u >str s" x" FS:WRITE-ALL
+   FMT-SUB$ FMT-MODE-0500 FS:CHMOD-MODE
+   FMT-GONE$ FS:REMOVE-FILE ;
+
+\ The fill's code, errno and text survive the stage's failed removal, whose
+\ REMOVE-TREE states a text of its own. Root removes x whatever sub's mode.
+: FMT-TEST-STAGED-KEPT ( -- )
+   FMT-GETEUID 0= if exit then
+   FMT-ATOMIC-PATH s" previous" FS:WRITE-ALL
+   s" a staged fill's stated rejection keeps its text past a failed cleanup"
+   T-LABEL
+   [: [: FMT-STAGED-SUB-FAIL ;] FMT-STAGED-CAPTURED ;] E-FS-IO TTHROWSQ
+   E-FS-IO REASON:TEXT$ {: got:str :}
+   FS:ERRNO FS:ENOENT T=
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: want:^ :}
+   s" cannot remove `" want VEC:APPEND  FMT-GONE$ want VEC:APPEND
+   s" `: " want VEC:APPEND  FS:ENOENT FS:ERRNO$ want VEC:APPEND
+   got want VEC:BYTES T$=
+   REASON:RELEASE
+   want VEC:DELETE
+   FMT-KEPT-STAGE$ FMT-STAGED-LINE
+   FMT-SUB$ FMT-MODE-0755 FS:CHMOD-MODE
+   FMT-KEPT-STAGE$ FS:REMOVE-TREE
+   FMT-ATOMIC-PATH FS:REMOVE-FILE ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: FMT-TEST-STAGED-KEPT ( -- ) ;
+[then]
 
 : FMT-STAGED-STR ( str str -- str )
    {: data:str path:str :}
@@ -1761,12 +1819,15 @@ create PROG-BUF PATH-CAP allot
 create FILE-PROG-BUF PATH-CAP allot
 create CANON-PROG-BUF PATH-CAP allot
 create CAUGHT-PROG-BUF PATH-CAP allot
-create WANT-BUF PATH-CAP 256 + allot  \ a record's code, message, value and help
+create TEXT-PROG-BUF PATH-CAP allot
+create OVER-BUF PATH-CAP 1+ allot
+create WANT-BUF PATH-CAP 2 * 512 + allot  \ a record's code, message, value, reason and help
 variable MISSING-U
 variable PROG-U
 variable FILE-PROG-U
 variable CANON-PROG-U
 variable CAUGHT-PROG-U
+variable TEXT-PROG-U
 variable WANT-U
 
 : MISSING$ ( -- str )
@@ -1784,12 +1845,16 @@ variable WANT-U
 : CAUGHT-PROG$ ( -- str )
    CAUGHT-PROG-BUF CAUGHT-PROG-U @ >str ;
 
+: TEXT-PROG$ ( -- str )
+   TEXT-PROG-BUF TEXT-PROG-U @ >str ;
+
 : PATHS! ( -- )
    FMT-ROOT$ s" no-such-tmpdir" MISSING-BUF FS:JOIN-PATH MISSING-U !
    FMT-ROOT$ s" tmpdir-child.f" PROG-BUF FS:JOIN-PATH PROG-U !
    FMT-ROOT$ s" tmpdir-file.f" FILE-PROG-BUF FS:JOIN-PATH FILE-PROG-U !
    FMT-ROOT$ s" tmpdir-canon.f" CANON-PROG-BUF FS:JOIN-PATH CANON-PROG-U !
-   FMT-ROOT$ s" tmpdir-caught.f" CAUGHT-PROG-BUF FS:JOIN-PATH CAUGHT-PROG-U ! ;
+   FMT-ROOT$ s" tmpdir-caught.f" CAUGHT-PROG-BUF FS:JOIN-PATH CAUGHT-PROG-U !
+   FMT-ROOT$ s" tmpdir-text.f" TEXT-PROG-BUF FS:JOIN-PATH TEXT-PROG-U ! ;
 
 : PROG-SRC$ ( -- str )
    S\" require src/lib/fs-mutate.f\ns\q tmpdir-child\q FS:MKTEMP-DIR drop\n" ;
@@ -1799,6 +1864,9 @@ variable WANT-U
 
 : CAUGHT-PROG-SRC$ ( -- str )
    S\" require src/lib/fs-mutate.f\n: GO ( -- ) [: s\q tmpdir-caught\q FS:MKTEMP drop drop ;] catch E-FS-DIR <> if 3 throw then 1 s\q on\q write drop ;\nGO\n" ;
+
+: TEXT-PROG-SRC$ ( -- str )
+   S\" require src/lib/fs-mutate.f\nrequire src/lib/reason.f\n: GO ( -- ) [: s\q tmpdir-child\q FS:MKTEMP-DIR drop ;] catch {: rc:n :} rc 0= if 3 throw then rc . rc REASON:TEXT$ type ;\nGO\n" ;
 
 : CANON-PROG-SRC$ ( -- str )
    S\" require src/lib/fs-mutate.f\n: LINE ( str -- ) {: s :} 1 s write drop 1 S\\\q \\n\q write drop ;\ns\q canon\q FS:MKTEMP-DIR LINE\n" ;
@@ -1823,19 +1891,33 @@ variable WANT-U
    WANT-U @ s STR:LEN + WANT-U ! ;
 
 \ The prose record of TMPDIR s, kept out of SB: RECORD-ONCE reads it after the
-\ library calls that run the child, which may reset SB.
-: WANT! ( str str str str -- )
-   {: name:str why:str s:str h:str :}
+\ library calls that run the child, which may reset SB. The quotation appends
+\ its reason with WANT+.
+: WANT! ( str str str [ -- ] str -- )
+   {: name:str why:str s:str reason h:str :}
    0 WANT-U !
    s" error[" WANT+  name WANT+  s" ]: " WANT+  why WANT+
    S\" \n  = TMPDIR: " WANT+  s WANT+
+   S\" \n  = reason: " WANT+  reason execute
    S\" \n  = help: " WANT+  h WANT+  S\" \n\n" WANT+ ;
 
 : WANT$ ( -- str ) WANT-BUF WANT-U @ >str ;
 
 : DIR-WANT! ( str -- ) {: s:str :}
    s" E-FS-DIR" s" the temporary directory is not a directory" s
+   [: s" TMPDIR `" WANT+  s WANT+  s" ` names no directory: " WANT+
+      FS:ENOENT FS:ERRNO$ WANT+ ;]
    s" point TMPDIR at an existing directory" WANT! ;
+
+\ The record of a TMPDIR whose real path leaves no room for the temp name.
+: LONG-WANT! ( -- )
+   LONG$ {: long:str :}
+   s" E-FS-CAPACITY" s" the temporary directory is too long for a temp path" long
+   [: s" the real path of TMPDIR `" WANT+  long WANT+  s" ` is " WANT+
+      long STR:LEN FMT:INT$ WANT+  s"  bytes, past the " WANT+
+      s" tmpdir-child" STR:LEN FS:TEMP-DIR-BASE-MAX FMT:INT$ WANT+
+      s" -byte cap" WANT+ ;]
+   s" point TMPDIR at a directory with a shorter path" WANT! ;
 
 \ The child failed printing WANT$ once, as the record its uncaught throw of code
 \ carries, in place of the engine's own record of that throw.
@@ -1870,6 +1952,54 @@ variable WANT-U
    OUT outu LEN>N >str s" on" T$=
    ERR erru LEN>N >str s" " T$= ;
 
+\ Code n's line, as `.` prints it, the start of what TEXT-PROG$ prints.
+: TEXT-WANT ( n -- ^VEC:vector<u8> ) {: code:n :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   code FMT:INT$ v VEC:APPEND  S\" \n" v VEC:APPEND
+   v ;
+
+\ A child that catches FS:MKTEMP-DIR's rejection under TMPDIR s prints its
+\ code and the text it states, the bytes v holds; v is deleted.
+: STATED ( str ^VEC:vector<u8> -- ) {: s:str v:^ :}
+   s CHILD-ENV TEXT-PROG$ CAPTURE {: outu:len erru:len oc :}
+   TEXT-PROG$ OUT outu LEN>N >str ERR erru LEN>N >str oc 0 T-ENDING-EXITED=
+   OUT outu LEN>N >str v VEC:BYTES T$=
+   v VEC:DELETE ;
+
+\ A child under TMPDIR path states code n's text: TMPDIR `PATH`, then rest.
+: ROOT-WANT ( n str str -- ) {: code:n path:str rest:str :}
+   code TEXT-WANT {: v:^ :}
+   s" TMPDIR `" v VEC:APPEND  path v VEC:APPEND  s" `" v VEC:APPEND
+   rest v VEC:APPEND
+   path v STATED ;
+
+\ The texts of a missing TMPDIR, one naming a file, one past PATH-CAP and one
+\ whose real path leaves no room for the temp name.
+: TEXTS ( -- )
+   TEXT-PROG$ TEXT-PROG-SRC$ FS:WRITE-ALL
+   TEXT-PROG$ FS:CLEANUP+
+   E-FS-DIR TEXT-WANT {: v:^ :}
+   s" TMPDIR `" v VEC:APPEND  MISSING$ v VEC:APPEND
+   s" ` names no directory: " v VEC:APPEND  FS:ENOENT FS:ERRNO$ v VEC:APPEND
+   MISSING$ v STATED
+   E-FS-DIR PROG$ s"  names no directory" ROOT-WANT
+   [char] / OVER-BUF c!
+   [char] a >U8 OVER-BUF 1+ PATH-CAP SPAN:MAKE SPAN:FILL
+   OVER-BUF PATH-CAP 1+ >str {: over:str :}
+   E-FS-CAPACITY TEXT-WANT {: w:^ :}
+   s" TMPDIR is " w VEC:APPEND  PATH-CAP 1+ FMT:INT$ w VEC:APPEND
+   s"  bytes, past the " w VEC:APPEND  PATH-CAP FMT:INT$ w VEC:APPEND
+   s" -byte cap" w VEC:APPEND
+   over w STATED
+   LONG$ {: long:str :}
+   E-FS-CAPACITY TEXT-WANT {: x:^ :}
+   s" the real path of TMPDIR `" x VEC:APPEND  long x VEC:APPEND
+   s" ` is " x VEC:APPEND  long STR:LEN FMT:INT$ x VEC:APPEND
+   s"  bytes, past the " x VEC:APPEND
+   s" tmpdir-child" STR:LEN FS:TEMP-DIR-BASE-MAX FMT:INT$ x VEC:APPEND
+   s" -byte cap" x VEC:APPEND
+   long x STATED ;
+
 \ With TMPDIR a link to a directory, the line the child prints is its own
 \ realpath. The directory is removed by name, so the parent's removal shows the
 \ child made nothing else there.
@@ -1903,14 +2033,14 @@ public
    MISSING$ DIR-WANT!  PROG$ MISSING$ E-FS-DIR CHECK-REJECTED
    s" a TMPDIR with no room for the temp name is rejected by a record naming it"
    T-LABEL
-   s" E-FS-CAPACITY" s" the temporary directory is too long for a temp path" LONG$
-   s" point TMPDIR at a directory with a shorter path"
-   WANT!
+   LONG-WANT!
    PROG$ LONG$ E-FS-CAPACITY REJECTED
    s" a caught rejection of a missing TMPDIR prints no record" T-LABEL
    CAUGHT-PROG$ CAUGHT-PROG-SRC$ FS:WRITE-ALL
    CAUGHT-PROG$ FS:CLEANUP+
    CAUGHT
+   s" a caught rejection of a TMPDIR states what it found" T-LABEL
+   TEXTS
    s" a TMPDIR through a link makes a canonical temp directory" T-LABEL
    CANONICAL ;
 
@@ -1925,24 +2055,58 @@ PATH-CAP 1+ constant CAP
 create OUT CAP allot
 create ERR CAP allot
 create PROG-BUF PATH-CAP allot
+create GONE-PROG-BUF PATH-CAP allot
+create GONE-BUF PATH-CAP allot
 variable PROG-U
+variable GONE-PROG-U
+variable GONE-U
 
 : PROG$ ( -- str ) PROG-BUF PROG-U @ >str ;
 
+: GONE-PROG$ ( -- str ) GONE-PROG-BUF GONE-PROG-U @ >str ;
+
+: GONE$ ( -- str ) GONE-BUF GONE-U @ >str ;
+
 : PROG-SRC$ ( -- str ) S\" require src/lib/fs-mutate.f\nFS:CURRENT-DIR type\n" ;
+
+\ Removes the directory it starts in, then prints the code and the text of
+\ FS:CURRENT-DIR's rejection.
+: GONE-PROG-SRC$ ( -- str )
+   S\" require src/lib/fs-mutate.f\nrequire src/lib/reason.f\n: GO ( -- ) FS:CURRENT-DIR FS:REMOVE-DIR [: FS:CURRENT-DIR drop ;] catch {: rc:n :} rc 0= if 3 throw then rc . rc REASON:TEXT$ type ;\nGO\n" ;
 
 : PROG! ( -- )
    FMT-ROOT$ s" cwd-child.f" PROG-BUF FS:JOIN-PATH PROG-U !
    PROG$ PROG-SRC$ FS:WRITE-ALL
    PROG$ FS:CLEANUP+ ;
 
-: CHILD ( str -- str ) {: cwd:str :}
-   PROC-ARGV-ENV-RESET  PROC-ENV-INHERIT-MISSING  PROG$ PROC-ARGV+
+\ What program prog, run in directory cwd, printed; it exits 0.
+: RUN-IN ( str str -- str ) {: prog:str cwd:str :}
+   PROC-ARGV-ENV-RESET  PROC-ENV-INHERIT-MISSING  prog PROC-ARGV+
    ENGINE-CANDIDATE:PATH$ cwd s" "
    OUT CAP >LEN ERR CAP >LEN TIME:FOREVER
    PROC-CWD:RUN-ARGV-ENV-CWD-STDIN-CAPTURE-OUTCOME {: outu:len erru:len oc :}
-   PROG$ OUT outu LEN>N >str ERR erru LEN>N >str oc 0 T-ENDING-EXITED=
+   prog OUT outu LEN>N >str ERR erru LEN>N >str oc 0 T-ENDING-EXITED=
    OUT outu LEN>N >str ;
+
+: CHILD ( str -- str ) {: cwd:str :}
+   PROG$ cwd RUN-IN ;
+
+\ getcwd fails with ENOENT once the directory it would name is removed, on
+\ Linux; Windows removes no process's current directory.
+: GONE ( -- )
+   FMT-ROOT$ s" cwd-gone.f" GONE-PROG-BUF FS:JOIN-PATH GONE-PROG-U !
+   GONE-PROG$ GONE-PROG-SRC$ FS:WRITE-ALL
+   GONE-PROG$ FS:CLEANUP+
+   FMT-ROOT$ s" cwd-gone" GONE-BUF FS:JOIN-PATH GONE-U !
+   GONE$ FS:MAKE-DIR
+   GONE$ FS:CLEANUP-TREE+
+   GONE-PROG$ GONE$ RUN-IN {: got:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: want:^ :}
+   E-FS-IO FMT:INT$ want VEC:APPEND
+   S\" \nthe host cannot name the current directory: " want VEC:APPEND
+   FS:ENOENT FS:ERRNO$ want VEC:APPEND
+   got want VEC:BYTES T$=
+   want VEC:DELETE ;
 
 : THROUGH-LINK ( -- )
    FMT-PARENT-A FS:MAKE-DIR
@@ -1965,7 +2129,11 @@ public
    s" FS:CURRENT-DIR under a symlinked directory is the resolved directory" T-LABEL
    THROUGH-LINK
    s" FS:CURRENT-DIR answers a directory of PATH-CAP bytes" T-LABEL
-   AT-PATH-CAP ;
+   AT-PATH-CAP
+   HB-TARGET-LINUX? if
+      s" FS:CURRENT-DIR in a removed directory states getcwd's errno" T-LABEL
+      GONE
+   then ;
 
 ;package
 
@@ -2916,6 +3084,7 @@ public
    FS-TEST:CREATE-MANY-NO-DESCRIPTOR
    FMT-TEST-STAGED-EXTRA
    FMT-TEST-STAGED-PRIMARY
+   FMT-TEST-STAGED-KEPT
    FMT-TEST-DIRS
    FMT-TEST-DIRS-DENIED
    FMT-TEST-DIRS-FILE

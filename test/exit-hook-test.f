@@ -661,6 +661,8 @@ variable RUN-FILE-U
    0 TEXT-U !
    S\" error[E-FS-DIR]: the temporary directory is not a directory\n  = TMPDIR: " TEXT+
    RUN-FILE$ TEXT+
+   S\" \n  = reason: TMPDIR `" TEXT+  RUN-FILE$ TEXT+
+   s" ` names no directory: " TEXT+  FS:ENOENT FS:ERRNO$ TEXT+
    S\" \n  = help: point TMPDIR at an existing directory\n" TEXT+
    ERR pe >str TEXT$ STR:COUNT-SUB 1 T=
    pe s" uncaught throw" ERR-HAS? TFALSE

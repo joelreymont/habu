@@ -29,6 +29,7 @@ require src/lib/span.f
 require src/lib/memory.f
 require src/lib/at-exit.f
 require src/lib/reason.f
+require src/lib/adt/nullable.f
 HB-TARGET-WINDOWS? [if] require src/lib/os-file/not-empty.f [then]
 
 package FS
@@ -890,6 +891,38 @@ private
    dir pre SIBLING-Z nameu >str ATOMIC-DISCARD
    cause ;
 
+\ Throws the code, the cause as FS:ERRNO: "cannot VERB `PATH`: why", why the
+\ cause's text, or for a cause of 0 the text str3 its caught throw stated.
+: RESTATE-STOP ( str str str n n -- )
+   {: verb:str path:str stated:str cause:n code:n :}
+   verb path CANNOT-BEGIN
+   cause 0=  stated STR:LEN 0<>  and if
+      s" : " REASON:APPEND  stated REASON:APPEND
+   then
+   cause code CANNOT-END ;
+
+\ The text REASON:KEEP copied, empty for none.
+: KEPT$ ( nullable<VEC:vector<u8>> -- str )
+   MATCH nullable
+      none OF s" " ENDOF
+      some OF VEC:BYTES ENDOF
+   ;MATCH ;
+
+\ Deletes REASON:KEEP's copy, if it made one.
+: KEPT-DELETE ( nullable<VEC:vector<u8>> -- )
+   MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH ;
+
+\ Runs the cleanup, then throws n2 again with the text its caught throw stated
+\ and n1 as FS:ERRNO; a throw out of the cleanup goes on in place of n2.
+: CLEAN-THROW ( n n [ -- ] -- ) {: cause:n code:n clean :}
+   code REASON:KEEP {: kept :}
+   clean catch {: rc:n :}
+   rc 0<> if  kept KEPT-DELETE  rc throw  then
+   cause CAUSE!  kept code REASON:THROW-KEPT ;
+
 \ Runs after the rename, hence E-FS-SYNC: a throw leaves the new file in place.
 : ATOMIC-SYNC-RENAME ( n str bool -- ) {: dir dst:str strict?:bool :}
    strict? if dir OS-FILE:FULL-SYNC else dir OS-FILE:DIR-SYNC then
@@ -911,11 +944,12 @@ private
    KEY-ROOM MEM:BYTES-ALLOC-LEN [: WRITE-RESERVE ;] MEM:WITH-BYTES
    {: nameu fd :}
    fd src mode [: ATOMIC-FILL ;] catch {: write-code:n :}
+   write-code REASON:TEXT$ {: why:str :}
    2drop drop
    write-code 0<> if
       fd CLOSE-FD drop
-      s" write the temporary file for" dst dir pre nameu ATOMIC-ABANDON
-      write-code CANNOT-STOP
+      s" write the temporary file for" dst why dir pre nameu ATOMIC-ABANDON
+      write-code RESTATE-STOP
    then
    fd [: ATOMIC-CLOSE ;] catch {: close-code:n :}
    drop
@@ -1270,75 +1304,153 @@ private
 : TEMP-REAL ( str -- n )
    >PATHZ PATHZ2-BUF OS-FILE:REALPATH ;
 
+\ TMPDIR's value, empty when it is not set.
+: TMPDIR$ ( -- str )  s" TMPDIR" GETENV drop ;
+
+\ Whether TMPDIR names the temp root: it is set and not empty.
+: TMPDIR-SET? ( -- bool )  TMPDIR$ STR:LEN 0<> ;
+
 \ Named before anything is made, as a later failure would not name it; it
 \ comes from the environment or the host, so the record has no place.
 : TMPDIR-OPEN ( str str str -- )
    {: s:str c:str why:str :}
    c REJECTION:OPEN  why REJECTION:EMIT-STR
-   s" TMPDIR" GETENV drop STR:LEN 0<> if s" TMPDIR" else s" host" then
+   TMPDIR-SET? if s" TMPDIR" else s" host" then
    REJECTION:NOTE  s REJECTION:EMIT-STR ;
 
-\ Throws the code carrying the record, which prints only if nothing catches it:
-\ a caller may catch a temp root's rejection and go on.
-: HELP-THROW ( str n -- ) {: h:str code :}
+\ Throws the code with the text the quotation states and the record, which
+\ prints, that text its reason, only if nothing catches the throw.
+: HELP-THROW ( str n [ -- ] -- ) {: h:str code stated :}
+   stated catch {: rc:n :}
+   rc code = if  s" reason" REJECTION:NOTE  rc REASON:TEXT$ REJECTION:EMIT-STR  then
    REJECTION:HELP  h REJECTION:EMIT-STR
-   REJECTION:SAVE  code REJECTION:PASS ;
+   REJECTION:SAVE
+   rc code <> if rc throw then
+   rc REJECTION:PASS-ON ;
 
-: TMPDIR-LONG ( str -- )
-   s" E-FS-CAPACITY" s" the temporary directory is too long for a temp path" TMPDIR-OPEN
+\ How a temp root's text names it: from TMPDIR when that is set and not
+\ empty, else from the host.
+: ROOT-SOURCE$ ( -- str )
+   TMPDIR-SET? if s" TMPDIR " exit then
+   s" the host's temporary directory " ;
+
+\ E-FS-CAPACITY, FS:ERRNO 0: "WHAT<source> `S` is N1 bytes, past the N2-byte
+\ cap".
+: ROOT-PAST ( str str n n -- ) {: what:str s:str k:n cap:n :}
+   ROOT-SOURCE$ {: src:str :}
+   CAUSE-CLEAR  REASON:OPEN  what REASON:APPEND
+   src REASON:APPEND  s false REASON:QUOTE
+   s"  is " REASON:APPEND  k APPEND-INT
+   s"  bytes, past the " REASON:APPEND  cap APPEND-INT
+   s" -byte cap" REASON:APPEND  E-FS-CAPACITY REASON:STOP ;
+
+\ E-FS-DIR: "<source> `S` names no directory" for a cause of 0, ENOENT or
+\ ENOTDIR, else "cannot stat <source> `S`"; then the errno's text, the cause
+\ as FS:ERRNO.
+: ROOT-NO-DIR ( str n -- ) {: s:str cause:n :}
+   ROOT-SOURCE$ {: src:str :}
+   cause 0=  cause ENOENT = or  cause ENOTDIR = or {: none:bool :}
+   REASON:OPEN
+   none 0= if s" cannot stat " REASON:APPEND then
+   src REASON:APPEND  s false REASON:QUOTE
+   none if s"  names no directory" REASON:APPEND then
+   cause E-FS-DIR CANNOT-END ;
+
+\ E-FS-IO: "cannot resolve <source> `S`: why", the cause as FS:ERRNO.
+: ROOT-UNRESOLVED ( str n -- ) {: s:str cause:n :}
+   ROOT-SOURCE$ {: src:str :}
+   REASON:OPEN  s" cannot resolve " REASON:APPEND
+   src REASON:APPEND  s false REASON:QUOTE
+   cause E-FS-IO CANNOT-END ;
+
+: TMPDIR-LONG ( str [ -- ] -- ) {: s:str stated :}
+   s s" E-FS-CAPACITY" s" the temporary directory is too long for a temp path" TMPDIR-OPEN
    s" point TMPDIR at a directory with a shorter path"
-   E-FS-CAPACITY HELP-THROW ;
+   E-FS-CAPACITY stated HELP-THROW ;
 
-\ DIR? recording no read: a temp made in the root moves its change time, which
-\ no compile's answer depends on.
-: TMPDIR-DIR? ( str -- bool )
-   >PATHZ STAT-Z? 0= if false exit then
-   STAT-MODE@ S-IFMT and S-IFDIR = ;
+\ Whether the path is a directory, and a failed stat's errno, else 0; it records
+\ no read: a temp made in the root moves its change time, which no compile reads.
+: TMPDIR-STAT ( str -- bool n )
+   >PATHZ STAT-Z? 0= if false ERRNO exit then
+   STAT-MODE@ S-IFMT and S-IFDIR = 0 ;
 
 \ The answer is the canonical spelling, borrowed from this task's PATHZ2 buffer.
 : TMPDIR-CHECK ( str n -- str ) {: s:str prefixu :}
-   s STR:LEN PATH-CAP > if s TMPDIR-LONG then
-   s TMPDIR-DIR? 0= if
+   s STR:LEN PATH-CAP > if
+      s [: s" TMPDIR" s STR:LEN PATH-CAP E-FS-CAPACITY CAP-CHECK ;] TMPDIR-LONG
+   then
+   s TMPDIR-STAT {: dir?:bool cause:n :}
+   dir? 0= if
       s s" E-FS-DIR" s" the temporary directory is not a directory" TMPDIR-OPEN
       s" point TMPDIR at an existing directory"
-      E-FS-DIR HELP-THROW
+      E-FS-DIR [: s cause ROOT-NO-DIR ;] HELP-THROW
    then
    s TEMP-REAL OS-FILE:ERRNO {: real:n e:n :}
    \ -2: the canonical spelling and its NUL do not fit PATHZ-CAP.
-   real -2 = if s TMPDIR-LONG then
+   real -2 = if s [: ROOT-SOURCE$ s REAL-FILLS ;] TMPDIR-LONG then
    real 0 < if
       s s" E-FS-IO" s" the temporary directory has no canonical path" TMPDIR-OPEN
       s" errno" REJECTION:NOTE  e REJECTION:EMIT-U
       s" make every directory on its path searchable, or point TMPDIR at another"
-      E-FS-IO HELP-THROW
+      E-FS-IO [: s e ROOT-UNRESOLVED ;] HELP-THROW
    then
-   real prefixu TEMP-DIR-BASE-MAX > if s TMPDIR-LONG then
+   real prefixu TEMP-DIR-BASE-MAX > if
+      s [: s" the real path of " s real prefixu TEMP-DIR-BASE-MAX ROOT-PAST ;]
+      TMPDIR-LONG
+   then
    PATHZ2-BUF SPAN:$ STR:DATA real >str ;
 
-: HOST-TEMP-REJECT ( n -- ) {: rc :}
+\ E-FS-IO: the host's temporary directory past TMP-PATH-BUF for an answer
+\ of -2, else that the host names none, with errno n2 when it answered -1.
+: HOST-TEMP-STOP ( n n -- ) {: rc:n e:n :}
+   rc -2 = if
+      CAUSE-CLEAR  REASON:OPEN
+      s" the host's temporary directory does not fit the " REASON:APPEND
+      TMP-PATH-BUF SPAN:LEN APPEND-INT  s" -byte buffer" REASON:APPEND
+      E-FS-IO REASON:STOP
+   then
+   REASON:OPEN  s" the host names no temporary directory" REASON:APPEND
+   rc -1 = if e else 0 then E-FS-IO CANNOT-END ;
+
+: HOST-TEMP-REJECT ( n -- ) OS-FILE:ERRNO {: rc e :}
    s" E-FS-IO" REJECTION:OPEN
    rc -2 = if s" the host's temporary directory is too long"
    else s" the host names no temporary directory" then REJECTION:EMIT-STR
    s" call" REJECTION:NOTE  s" OS-FILE:TEMP-DIR" REJECTION:EMIT-STR
    s" answer" REJECTION:NOTE  rc REJECTION:EMIT-N
    rc -1 = if
-      s" errno" REJECTION:NOTE  OS-FILE:ERRNO REJECTION:EMIT-U
+      s" errno" REJECTION:NOTE  e REJECTION:EMIT-U
    then
-   s" set TMPDIR to an existing directory" E-FS-IO HELP-THROW ;
+   s" set TMPDIR to an existing directory"
+   E-FS-IO [: rc e HOST-TEMP-STOP ;] HELP-THROW ;
 
 public
 \ TMPDIR when it is set and not empty, else the host's temporary directory,
 \ which lives in this task's TMP-PATH-BUF until its next temp is made, or its
-\ next FS:TEMP-DIR or FS:CURRENT-DIR.
+\ next FS:TEMP-DIR or FS:CURRENT-DIR. A throw sets FS:ERRNO.
 : TEMP-DIR ( -- str )
-   s" TMPDIR" GETENV drop dup STR:LEN 0<> if exit then drop
+   TMPDIR-SET? if TMPDIR$ exit then
    TMP-PATH-BUF OS-FILE:TEMP-DIR {: n :}
    n 0 < if n HOST-TEMP-REJECT then
    TMP-PATH-BUF SPAN:$ STR:DATA n >str ;
 
 private
+\ CWD-REJECT's text: E-FS-IO with errno n2 for an answer of -1, else
+\ E-FS-CAPACITY, FS:ERRNO 0: past PATHZ2-BUF (-2), or n1 bytes past PATH-CAP.
+: CWD-STOP ( n n -- ) {: rc:n e:n :}
+   rc -1 = if
+      REASON:OPEN  s" the host cannot name the current directory" REASON:APPEND
+      e E-FS-IO CANNOT-END
+   then
+   s" the current directory" rc PATH-CAP E-FS-CAPACITY CAP-CHECK
+   CAUSE-CLEAR  REASON:OPEN
+   s" the current directory does not fit the " REASON:APPEND
+   PATHZ2-BUF SPAN:LEN APPEND-INT  s" -byte buffer" REASON:APPEND
+   E-FS-CAPACITY REASON:STOP ;
+
+\ n is OS-FILE:CURRENT-DIR's answer below 0, or a length past PATH-CAP.
 : CWD-REJECT ( n -- ) OS-FILE:ERRNO {: rc e :}
-   rc -2 = if
+   rc -1 <> if
       s" E-FS-CAPACITY" REJECTION:OPEN
       s" the current directory is too long" REJECTION:EMIT-STR
    else
@@ -1347,17 +1459,18 @@ private
       s" errno" REJECTION:NOTE  e REJECTION:EMIT-U
    then
    s" call" REJECTION:NOTE  s" OS-FILE:CURRENT-DIR" REJECTION:EMIT-STR
-   rc -2 = if
+   rc -1 <> if
       s" start the program in a directory with a shorter path" E-FS-CAPACITY
    else s" start the program in a directory that exists" E-FS-IO then
-   HELP-THROW ;
+   [: rc e CWD-STOP ;] HELP-THROW ;
 
 public
-\ The process's current directory, which FS does not canonicalise.
+\ The process's current directory, which FS does not canonicalise. A throw sets
+\ FS:ERRNO.
 : CURRENT-DIR ( -- str )
    PATHZ2-BUF OS-FILE:CURRENT-DIR {: n :}
    n 0 < if n CWD-REJECT then
-   n PATH-CAP > if -2 CWD-REJECT then
+   n PATH-CAP > if n CWD-REJECT then
    PATHZ2-BUF SPAN:$ STR:DATA  TMP-PATH-BUF SPAN:$ STR:DATA  n BYTE-COPY
    TMP-PATH-BUF SPAN:$ STR:DATA n >str ;
 
@@ -1375,12 +1488,15 @@ private
    TEMP-DIR prefixu TMPDIR-CHECK ;
 
 public
+\ FS:MKTEMP-DIR-IN in the temp root: a new private directory
+\ `<root>/<prefix>-<digits>`. A throw sets FS:ERRNO.
 : MKTEMP-DIR ( str -- str )
    {: prefix:str :}
    prefix STR:LEN TEMP-ROOT prefix MKTEMP-DIR-IN ;
 
 \ Creates and opens a new file `<root>/<prefix>-<digits>` in the temp root, as
-\ mkstemp(3) does. The caller closes and removes it; nothing is registered.
+\ mkstemp(3) does. The caller closes and removes it; nothing is registered. A
+\ throw sets FS:ERRNO.
 : MKTEMP ( str -- str fd )
    {: prefix:str :}
    prefix STR:LEN TEMP-ROOT prefix mono-ns MKTEMP-SEED >FD ;
@@ -1406,20 +1522,21 @@ private
       path REMOVE-FILE
    then then ;
 
-\ Under the lock. Newest first, so a parent registered before its child goes
-\ after it. Every slot is tried; the first removal that threw is thrown again
-\ after the last, with its FS:ERRNO, which a later removal's syscalls replace,
-\ and a text stating the path and its cause.
+\ Under the lock, newest first, so a child goes before its parent. Every slot is
+\ tried; the first throw is restated after the last, with its errno or kept text.
 : CLEANUP-REMOVE-ALL ( -- )
-   0 0 0 CLEANUP-N @ begin dup 0 > while
-      1 - {: first:n cause:n slot:n idx:n :}
+   NULLABLE:NONE 0 0 0 CLEANUP-N @ begin dup 0 > while
+      1 - {: kept first:n cause:n slot:n idx:n :}
       idx [: CLEANUP-REMOVE ;] catch ERRNO {: code:n now:n :}
-      first 0=  code 0<>  and if code now idx else first cause slot then idx
+      first 0=  code 0<>  and if
+         code REASON:KEEP code now idx
+      else kept first cause slot then idx
    repeat drop
    0 CLEANUP-N !
-   {: first:n cause:n slot:n :}
+   {: kept first:n cause:n slot:n :}
    first 0= if exit then
-   s" remove" slot CLEANUP-PATH cause first CANNOT-STOP ;
+   [: s" remove" slot CLEANUP-PATH kept KEPT$ cause first RESTATE-STOP ;]
+   [: kept KEPT-DELETE ;] finally ;
 
 public
 \ THE RUN HOLDS THE LOCK FROM ITS FIRST SLOT TO ITS LAST. A slot's path is read
@@ -1709,6 +1826,10 @@ private
    stage CLEANUP-FORGET
    dir FD>N CLOSE-FD drop ;
 
+\ ABANDON's end of the hold: the stage and all it holds go.
+: STAGE-WIPE ( str fd -- ) {: stage:str dir:fd :}
+   stage dir [: stage REMOVE-TREE ;] STAGE-END ;
+
 : STAGED-SCOPE ( R str [ R str -- R ] bool ^u8 NUM:alloc-byte-len -- R )
    MEM:ALLOCATION>SPAN {: path:str fill durable:bool buf :}
    s" the path's length" path STR:LEN E-FS-PATH LEN-CHECK
@@ -1722,8 +1843,7 @@ private
    drop drop drop drop drop drop
    code 0<> if
       ERRNO {: cause:n :}
-      stage dir [: stage REMOVE-TREE ;] STAGE-END
-      cause CAUSE!  code throw
+      cause code [: stage dir STAGE-WIPE ;] CLEAN-THROW
    then
    stage dir [: stage REMOVE-DIR ;] STAGE-END ;
 
@@ -1745,15 +1865,15 @@ public
    false STAGED-REPLACE ;
 
 private
-\ One RECLAIM-STAGED call: the entry's path, and the first failure's code, 0
-\ before one, its errno and its path. Each path's room is PATH-CAP bytes, which
-\ on Windows are more than a record may hold.
+\ A RECLAIM-STAGED call: the entry's path and the first failure's code (0 before
+\ one), errno, path and kept text; PATH-CAP rooms outgrow a record on Windows.
 STRUCTURE reclaim DERIVE addr
    FIELD code n
    FIELD cause n
    FIELD len n
    FIELD failed SPAN:span<u8>
    FIELD path SPAN:span<u8>
+   FIELD text nullable<VEC:vector<u8>>
 ;STRUCTURE
 
 : B32-DIGIT? ( n -- bool ) {: c:n :}
@@ -1788,6 +1908,7 @@ STRUCTURE reclaim DERIVE addr
 : FAILED! ( str n n ^reclaim -- )
    {: stage:str cause:n code:n pass:^ :}
    pass RECLAIM-CODE @ 0<> if exit then
+   code REASON:KEEP pass RECLAIM-TEXT !
    stage pass RECLAIM-FAILED @ SPAN:COPY
    stage STR:LEN pass RECLAIM-LEN !
    cause pass RECLAIM-CAUSE !
@@ -1805,9 +1926,10 @@ STRUCTURE reclaim DERIVE addr
    base [: base pass RECLAIM-ENTRY ;] FS-LIST:EACH ;
 
 : RECLAIM-STOP ( ^reclaim -- ) {: pass:^ :}
+   pass RECLAIM-TEXT @ KEPT$ {: why:str :}
    s" remove"
-   pass RECLAIM-FAILED @ pass RECLAIM-LEN @ SPAN:TAKE SPAN:$
-   pass RECLAIM-CAUSE @ pass RECLAIM-CODE @ CANNOT-STOP ;
+   pass RECLAIM-FAILED @ pass RECLAIM-LEN @ SPAN:TAKE SPAN:$ why
+   pass RECLAIM-CAUSE @ pass RECLAIM-CODE @ RESTATE-STOP ;
 
 : RECLAIM-SCOPE ( str ^reclaim -- ) {: base:str pass:^ :}
    [: base pass RECLAIM-LIST ;] catch ERRNO {: code:n cause:n :}
@@ -1822,7 +1944,7 @@ STRUCTURE reclaim DERIVE addr
    MEM:ALLOCATION>SPAN {: room :}
    room PATH-CAP SPAN:TAKE pass RECLAIM-FAILED !
    room PATH-CAP SPAN:SKIP pass RECLAIM-PATH !
-   pass RECLAIM-SCOPE ;
+   [: pass RECLAIM-SCOPE ;] [: pass RECLAIM-TEXT @ KEPT-DELETE ;] finally ;
 
 public
 \ Removes from directory path each `.habu-stage-*` directory REPLACE-STAGED or
@@ -1855,7 +1977,7 @@ private
    off sibu + dstu + 2 cells + ;
 
 \ Removes a sibling; a failure is reported on fd 2, never thrown, so the error
-\ that called the cleanup stands.
+\ that called the cleanup stands; its text CLEAN-THROW keeps.
 : STAGE-DROP ( str -- ) {: tmp:str :}
    CAUSE-CLEAR
    tmp [: STAGED-CLEAN ;] catch {: clean-code:n :}
@@ -1887,9 +2009,7 @@ private
    repeat drop ;
 
 : RENAME-FAIL ( ^VEC:vector<u8> n n -- ) {: group:^ off:n code:n :}
-   ERRNO {: cause:n :}
-   group off GROUP-DISCARD
-   cause CAUSE!  code throw ;
+   ERRNO code [: group off GROUP-DISCARD ;] CLEAN-THROW ;
 
 : GROUP-RENAME ( ^VEC:vector<u8> -- ) {: group:^ :}
    group VEC:COUNT {: end:n :}
@@ -1904,9 +2024,7 @@ private
 : GROUP-PUBLISH ( ^VEC:vector<u8> -- ) {: group:^ :}
    [: group GROUP-SYNC ;] catch {: code:n :}
    code 0<> if
-      ERRNO {: cause:n :}
-      group 0 GROUP-DISCARD
-      cause CAUSE!  code throw
+      ERRNO code [: group 0 GROUP-DISCARD ;] CLEAN-THROW
    then
    group GROUP-RENAME ;
 
@@ -1940,13 +2058,11 @@ public
    tmp fd src [: STAGE-FILL ;] catch {: code:n :}
    drop drop drop
    code 0<> if
-      ERRNO {: cause:n :}
-      fd CLOSE-FD drop  tmp STAGE-DROP
-      cause CAUSE!  code throw
+      ERRNO code [: fd CLOSE-FD drop  tmp STAGE-DROP ;] CLEAN-THROW
    then
    tmp fd STAGE-CLOSE
    [: tmp path group GROUP-ADD ;] catch {: add-code:n :}
-   add-code 0<> if  tmp STAGE-DROP  add-code throw  then ;
+   add-code 0<> if  0 add-code [: tmp STAGE-DROP ;] CLEAN-THROW  then ;
 
 \ Syncs every sibling, then renames each over its target in stage order with no directory
 \ sync, and empties group; a throw removes each sibling not renamed and sets FS:ERRNO.
