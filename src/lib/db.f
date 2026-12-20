@@ -1479,6 +1479,15 @@ public
    [: TX @ ZEN-COMMIT-CANCEL if TX-ABORT then ;] finally ;
 \ END LEAN GENERATED ORDINARY COMMIT
 
+\ The open tree's generation: every commit that changes the root publishes
+\ one more, an unchanged one none, and compaction keeps it.
+: COMMITS ( -- n ) TRUE? GENERATION @ ;
+\ Whether the open transaction changed the root, the test by which COMMIT
+\ publishes it or nothing.
+: CHANGED? ( -- bool )
+   WRITER TX @ 1 <> WALKING? @ 0<> or if E-STATE throw then
+   WORK-ROOT @ COMMITTED-ROOT @ <> ;
+
 \ BEGIN LEAN GENERATED GET POINT
 : GET ( n -- n bool ) {: key:n :}
    WALKING? @ 0<> if E-STATE throw then 1 STAT-GETS STAT+ VIEW key FIND ;

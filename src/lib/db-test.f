@@ -5,6 +5,8 @@
 \ and the scheduled collector's request when a turn wait takes its wake.
 \ A grant racing a halt is the scheduler's to make: TLC alone checks it.
 \ FILE-FAULT turns each file code into E-STORE-FILE keeping its reason.
+\ COMMITS counts the commits that change the root, a compacted copy keeps
+\ it, and CHANGED? answers whether COMMIT will publish.
 \ Run: bin/hb --load src/lib/db-test.f
 
 require src/core/exit-status.f
@@ -224,9 +226,68 @@ HB-TARGET-LINUX? 0= [if]
    [: s" the work's own rejection" DB:E-RANGE FAULTED ;] DB:E-RANGE TTHROWS
    DB:E-RANGE REASON:TEXT$ s" the work's own rejection" T$= ;
 
+\ A store and its compacted copy in a fresh private directory.
+create GEN-HANDLE DB:HANDLE-BYTES allot
+create GEN-DIR PATH-CAP allot
+variable GEN-DIR-U
+create GEN-PAGES PATH-CAP allot
+variable GEN-PAGES-U
+create GEN-ROOT PATH-CAP allot
+variable GEN-ROOT-U
+create COPY-PAGES PATH-CAP allot
+variable COPY-PAGES-U
+create COPY-ROOT PATH-CAP allot
+variable COPY-ROOT-U
+variable GEN-START   \ COMMITS of the new store
+: GEN-DIR$ ( -- str ) GEN-DIR GEN-DIR-U @ >str ;
+: GEN-PATHS ( -- str str )
+   GEN-PAGES GEN-PAGES-U @ >str GEN-ROOT GEN-ROOT-U @ >str ;
+: COPY-PATHS ( -- str str )
+   COPY-PAGES COPY-PAGES-U @ >str COPY-ROOT COPY-ROOT-U @ >str ;
+\ The path GEN-DIR/name into at, its length into len.
+: GEN-PLACE ( str ^u8 ^n -- ) {: name:str at:^u8 len:^n :}
+   GEN-DIR$ name at FS:JOIN-PATH len ! ;
+: GEN-SETUP ( -- )
+   s" hb-db-commits" FS:MKTEMP-DIR {: made:str :}
+   made STR:DATA GEN-DIR made STR:LEN BYTE-COPY made STR:LEN GEN-DIR-U !
+   s" pages" GEN-PAGES GEN-PAGES-U GEN-PLACE
+   s" root" GEN-ROOT GEN-ROOT-U GEN-PLACE
+   s" copy-pages" COPY-PAGES COPY-PAGES-U GEN-PLACE
+   s" copy-root" COPY-ROOT COPY-ROOT-U GEN-PLACE ;
+: GEN-SINCE ( n -- ) DB:COMMITS GEN-START @ - swap T= ;
+
+: GEN-STEPS ( -- )
+   DB:COMMITS GEN-START !
+   s" CHANGED? is E-STATE outside a transaction" T-LABEL
+   [: DB:CHANGED? drop ;] DB:E-STATE TTHROWS
+   s" CHANGED? is false at a transaction's start" T-LABEL
+   [: DB:CHANGED? TFALSE ;] DB:WITH-TRANSACTION
+   s" a commit that changes nothing publishes no generation" T-LABEL
+   0 GEN-SINCE
+   s" CHANGED? is true after a PUT" T-LABEL
+   [: 7 70 DB:PUT DB:CHANGED? TTRUE ;] DB:WITH-TRANSACTION
+   s" a commit that changes the root publishes one more" T-LABEL
+   1 GEN-SINCE
+   \ PUT writes new pages, so the root moves even when the value is back.
+   s" a PUT that restores the value changes the root" T-LABEL
+   [: 7 71 DB:PUT 7 70 DB:PUT DB:CHANGED? TTRUE ;] DB:WITH-TRANSACTION
+   2 GEN-SINCE
+   COPY-PATHS [: drop ;] DB:COMPACT-TO ;
+: GEN-WRITES ( -- )
+   GEN-PATHS DB:CREATE-STORE ['] GEN-STEPS [: DB:CLOSE ;] finally ;
+: GEN-COPY ( -- )
+   s" a compacted copy keeps COMMITS" T-LABEL
+   2 GEN-SINCE ;
+: COMMITS-CASES ( -- )
+   GEN-SETUP
+   [: GEN-HANDLE ['] GEN-WRITES DB:WITH-HANDLE
+      GEN-HANDLE COPY-PATHS ['] GEN-COPY DB:WITH-READ ;]
+   [: GEN-DIR$ FS:REMOVE-TREE ;] finally ;
+
 : RUN ( -- )
    T-RESET
    FILE-FAULT-CASES
+   COMMITS-CASES
    s" src/lib/db.f" s" COMMIT-PUBLICATION" s" DbCommit" TEST-FSM:TABLE-IS-MODEL
    TURN-CASES
    T-REPORT ;
