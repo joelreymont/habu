@@ -824,7 +824,7 @@ generates: FAULT ( -- n )
 -9232 s" a curl handle that is empty, not live or another task's, or a transfer already in flight" ERROR:CODE E-CURL-STATE
 -9233 s" libcurl answered a call with a result it cannot give, or a capture that is not whole" ERROR:FAULT E-CURL-RESULT
 -9234 s" a curl argument out of range, a header holding CR or LF, or a record index outside the table" ERROR:CODE E-CURL-OPERAND
--9236 s" the libcurl or libcurl-impersonate opened is not the version src/lib/net/curl.f pins" ERROR:FAULT E-CURL-VERSION
+-9236 s" the libcurl or libcurl-impersonate opened is not the version src/lib/net/curl.f pins or lacks a feature curl.f uses" ERROR:FAULT E-CURL-VERSION
 -9270 s" a span the operation cannot accept, or an RS256 word run while one runs on the same task" ERROR:CODE E-CRYPTO-OPERAND
 -9271 s" an AES-256-GCM key that is not 32 bytes" ERROR:CODE E-CRYPTO-CIPHER-KEY
 -9272 s" a sealed value shorter than its nonce and tag, or whose tag does not check under the key and additional data" ERROR:CODE E-CRYPTO-OPEN

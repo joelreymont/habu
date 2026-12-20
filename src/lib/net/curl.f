@@ -52,9 +52,9 @@
 \ STREAM-START refuse a gated handle; RESET clears the gate.
 \
 \ RETRY-AFTER, CONNECTION-ID, CONNECTS, SENT, SENT-COOKIES, UPLOADED,
-\ RESPONSE-STATUS, CONNECT-STATUS, HEADERS-ENDED?, GATED?, HTTP-VERSION,
-\ RECEIVED, FIRST-BYTE-US, CAUSE$ and EFFECTIVE-URL$ read an idle handle's
-\ last transfer, a failed one included.
+\ RESPONSE-STATUS, CONNECT-STATUS, USED-PROXY?, HEADERS-ENDED?, GATED?,
+\ HTTP-VERSION, RECEIVED, FIRST-BYTE-US, CAUSE$ and EFFECTIVE-URL$ read an
+\ idle handle's last transfer, a failed one included.
 \
 \ PERFORM's callback grows the vector on the calling task. The loop task never
 \ calls a whole body's allocator, so each whole-body record holds a window: open,
@@ -293,6 +293,7 @@ INFO-LONG 12 + constant INFO-SENT         \ CURLINFO_REQUEST_SIZE
 INFO-LONG 25 + constant INFO-OS-ERRNO     \ CURLINFO_OS_ERRNO
 INFO-LONG 20 + constant INFO-REDIRECTS    \ CURLINFO_REDIRECT_COUNT
 INFO-SLIST 28 + constant INFO-COOKIE-LIST \ CURLINFO_COOKIELIST
+INFO-LONG 66 + constant INFO-USED-PROXY   \ CURLINFO_USED_PROXY, libcurl 8.7.0
 
 3 constant GLOBAL-DEFAULT                 \ CURL_GLOBAL_DEFAULT
 0 constant CURLE-OK
@@ -301,6 +302,7 @@ INFO-SLIST 28 + constant INFO-COOKIE-LIST \ CURLINFO_COOKIELIST
 23 constant CURLE-WRITE-ERROR
 18 constant CURLE-PARTIAL-FILE
 7 constant CURLE-COULDNT-CONNECT
+48 constant CURLE-UNKNOWN-OPTION          \ an option or info id the library lacks
 1000 constant NOT-PUBLIC-RC               \ past every CURLcode, which libcurl numbers up from 0
 $10000001 constant WRITE-PAUSE            \ CURL_WRITEFUNC_PAUSE
 $FFFFFFFF constant WRITE-ERROR            \ CURL_WRITEFUNC_ERROR, libcurl 7.87.0
@@ -3505,6 +3507,55 @@ private
    easy id INFO-CELL GETINFO-CELL CURLE-OK <> if E-RESULT throw then
    INFO-CELL LE:U64@ ;
 
+\ Ends the reason INFO-MISSING opened, which names the library: it lacks the
+\ info name, which libcurl answers from release since, and the fix.
+: LACKS-STOP ( str str -- ) {: name:str since:str :}
+   s"  lacks " REASON:APPEND  name REASON:APPEND
+   s" , which libcurl answers from " REASON:APPEND  since REASON:APPEND
+   REASON:FIX  s" load a library of that version or later" REASON:APPEND
+   E-VERSION REASON:STOP ;
+
+\ Pinned class (Linux, Windows; the header says why): the reason names the
+\ version the library reports.
+HB-TARGET-MACOS? 0= [if]
+\ The version_num of the library that made easy.
+: EASY-VERSION ( n -- n ) {: easy:n :}
+   easy IMPERSONATING? if
+      VERSION-FIRST IMPERSONATE:VERSION-INFO VERSION-NUM-OFF + LE:U32@ exit
+   then
+   VERSION-FIRST LIBCURL:VERSION-INFO VERSION-NUM-OFF + LE:U32@ ;
+
+\ Throws E-VERSION: the library that made easy lacks the info name, which
+\ libcurl answers from release since.
+: INFO-MISSING ( n str str -- ) {: easy:n name:str since:str :}
+   REASON:OPEN
+   easy IMPERSONATING? if s" libcurl-impersonate " else s" libcurl " then
+   REASON:APPEND  easy EASY-VERSION VERSION-PUT
+   name since LACKS-STOP ;
+[then]
+\ System class (macOS): no version is read, so the reason names the library
+\ alone.
+HB-TARGET-MACOS? [if]
+: INFO-MISSING ( n str str -- ) {: easy:n name:str since:str :}
+   REASON:OPEN
+   easy IMPERSONATING? if s" libcurl-impersonate" else s" libcurl" then
+   REASON:APPEND  name since LACKS-STOP ;
+[then]
+
+\ IDLE-INFO's answer for the info id name, which libcurl answers from release
+\ since, spelled major.minor.patch. An older library answers
+\ CURLE_UNKNOWN_OPTION, which throws E-VERSION naming the info, since and, on
+\ a pinned target, the version opened, never a value that reads as an answer;
+\ only a library on macOS, where none is pinned, can be one.
+: IDLE-INFO-SINCE ( handle n str str -- n )
+   {: subject:handle id:n since:str name:str :}
+   subject HANDLE-CELL {: easy:n :}
+   easy HANDLE-BUSY? if E-STATE throw then
+   INFO-CELL CELL-CLEAR
+   easy id INFO-CELL GETINFO-CELL {: rc:n :}
+   rc CURLE-UNKNOWN-OPTION = if easy name since INFO-MISSING then
+   rc CURLE-OK <> if E-RESULT throw then
+   INFO-CELL LE:U64@ ;
 
 : RETRY-FIELD? ( str -- bool ) {: block:str :}
    block 0 s" retry-after" FIELD-NEXT 0 >= ;
@@ -3675,6 +3726,14 @@ public
 \ system libcurl fails either with a code its version picks; RESPONSE-STATUS
 \ is 0.
 : CONNECT-STATUS ( handle -- n ) INFO-CONNECT-CODE IDLE-INFO ;
+
+\ Whether an idle handle's last transfer went through a proxy, a refused
+\ tunnel's included, since libcurl marks it as it picks the connection: false
+\ for one PROXY! named but that went direct, as to loopback or a host
+\ NO-PROXY! names. libcurl answers it from 8.7.0, so an older one, which only
+\ a library on macOS can be, throws E-VERSION.
+: USED-PROXY? ( handle -- bool )
+   INFO-USED-PROXY s" 8.7.0" s" CURLINFO_USED_PROXY" IDLE-INFO-SINCE 0<> ;
 
 \ Whether an idle handle's last transfer received its reply's whole header
 \ block; a 1xx block, a followed redirect's or a proxy's is not the reply's.

@@ -3441,6 +3441,48 @@ HB-TARGET-MACOS? [if]
 [then]
 
 
+\ Pinned class (Linux, Windows; curl.f's header says why): the handle's answer
+\ is want, since the version check passed only a pinned library, which is
+\ later than 8.7.0.
+HB-TARGET-MACOS? 0= [if]
+: USED-PROXY-IS ( CURL:handle bool -- ) {: subject:CURL:handle want:bool :}
+   subject CURL:USED-PROXY? want if TTRUE else TFALSE then ;
+[then]
+\ System class (macOS): the handle's answer is want, or E-VERSION from a system
+\ library older than 8.7.0, which has none.
+HB-TARGET-MACOS? [if]
+: USED-PROXY-IS ( CURL:handle bool -- ) {: subject:CURL:handle want:bool :}
+   [: subject CURL:USED-PROXY? want if TTRUE else TFALSE then ;] catch
+   {: code:n :}
+   code 0<> if code CURL:E-VERSION T= then ;
+[then]
+
+
+\ One handle runs every case, so each answer is its last transfer's alone: the
+\ named origin direct, then through the proxy, then loopback past the proxy
+\ still set; the proxy's body tells each route. Each library sends the three
+\ requests TEST-SERVER counts.
+: TEST-USED-PROXY ( -- )
+   PATH-HELLO$ NAMED-READY {: subject:CURL:handle :}
+   subject s" " CURL:PROXY! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   s" USED-PROXY? is false for a request with no proxy" T-LABEL
+   BODY$ HELLO$ T$=
+   subject false USED-PROXY-IS
+   subject PROXY-URL$ CURL:PROXY! EXPECT-OK
+   subject s" " CURL:NO-PROXY! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   s" USED-PROXY? is true for a request the proxy carried" T-LABEL
+   BODY$ PROXY-BODY$ T$=
+   subject true USED-PROXY-IS
+   subject PATH-HELLO$ URL-FOR CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   s" USED-PROXY? is false for loopback reached past PROXY!'s proxy" T-LABEL
+   BODY$ HELLO$ T$=
+   subject false USED-PROXY-IS
+   subject CURL:CLEANUP ;
+
+
 : TEST-PROXY-CAUSE ( -- )
    OPEN-HANDLE {: subject:CURL:handle :}
    subject s" http://user:secret@proxy.invalid:99999999" CURL:PROXY! EXPECT-OK
@@ -6196,7 +6238,7 @@ HB-TARGET-MACOS? 0= [if]
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   205 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   208 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
    HB-TARGET-LINUX? if 10 + then
    HB-TARGET-WINDOWS? if 1- then T= ;
 [then]
@@ -6211,7 +6253,7 @@ HB-TARGET-MACOS? [if]
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   197 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   200 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
    HB-TARGET-LINUX? if 1+ then
    HB-TARGET-WINDOWS? if 1- then T= ;
 [then]
@@ -6594,6 +6636,7 @@ HB-TARGET-MACOS? 0= [if]
    TEST-PROXY-CAUSE
    TEST-PROXY-AUTH
    TEST-CONNECT-STATUS
+   TEST-USED-PROXY
    TEST-TUNNEL-REJECTED
    TEST-REDIRECT-REJECTED
    TEST-TLS-PLAIN
@@ -6668,6 +6711,7 @@ HB-TARGET-MACOS? [if]
    TEST-PROXY-CAUSE
    TEST-PROXY-AUTH
    TEST-CONNECT-STATUS
+   TEST-USED-PROXY
    TEST-TLS-PLAIN
    TEST-PUBLIC-ADDRESS
    TEST-PUBLIC-ONLY
