@@ -4,7 +4,9 @@
 \ queue behind a holder's write on a store in a fresh private directory;
 \ and the scheduled collector's request when a turn wait takes its wake.
 \ A grant racing a halt is the scheduler's to make: TLC alone checks it.
-\ FILE-FAULT turns each file code into E-STORE-FILE keeping its reason.
+\ FILE-FAULT turns each file code into E-STORE-FILE stating the code's text,
+\ then its reason; a store file DB cannot open leaves DB as E-STORE-FILE
+\ stating why, and a body's own file code passes DB unchanged.
 \ COMMITS counts the commits that change the root, a compacted copy keeps
 \ it, and CHANGED? answers whether COMMIT will publish.
 \ Run: bin/hb --load src/lib/db-test.f
@@ -18,6 +20,9 @@ require src/lib/adt/result.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/reason.f
+require src/lib/string.f
+require src/lib/heap.f
+require src/lib/vector.f
 require src/lib/db.f
 
 package DB-TEST
@@ -37,10 +42,13 @@ create PAGES-AT PATH-CAP allot
 variable PAGES-U
 create ROOT-AT PATH-CAP allot
 variable ROOT-U
+create ABSENT-AT PATH-CAP allot
+variable ABSENT-U
 create MAKER DB:HANDLE-BYTES allot
 : DIR$ ( -- str ) DIR DIR-U @ >str ;
 : PAGES$ ( -- str ) PAGES-AT PAGES-U @ >str ;
 : ROOT$ ( -- str ) ROOT-AT ROOT-U @ >str ;
+: ABSENT$ ( -- str ) ABSENT-AT ABSENT-U @ >str ;
 
 \ A fresh private directory holding a new, empty store.
 : STORE-SETUP ( -- )
@@ -48,7 +56,24 @@ create MAKER DB:HANDLE-BYTES allot
    made STR:DATA DIR made STR:LEN BYTE-COPY made STR:LEN DIR-U !
    DIR$ s" pages" PAGES-AT FS:JOIN-PATH PAGES-U !
    DIR$ s" root" ROOT-AT FS:JOIN-PATH ROOT-U !
+   DIR$ s" absent-root" ABSENT-AT FS:JOIN-PATH ABSENT-U !
    MAKER [: PAGES$ ROOT$ DB:CREATE-STORE DB:CLOSE ;] DB:WITH-HANDLE ;
+
+\ A store file DB cannot open leaves DB as E-STORE-FILE, its errno kept and
+\ the file named; a body's own file code passes DB unchanged, its reason
+\ with it.
+: FILE-CASES ( -- )
+   s" a store file DB cannot open leaves as E-STORE-FILE stating why" T-LABEL
+   [: MAKER PAGES$ ABSENT$ [: 1 DB:GET 2drop ;] DB:WITH-READ ;]
+   DB:E-STORE-FILE TTHROWS
+   FS:ERRNO FS:ENOENT T=
+   DB:E-STORE-FILE REASON:TEXT$ ABSENT$ STR:CONTAINS? TTRUE
+   s" a body's own file code passes DB unchanged" T-LABEL
+   [: MAKER PAGES$ ROOT$
+      [: [: FS:ENOENT FS:CAUSE! s" /nonexistent/zz" FS:OPEN-FAIL ;]
+         DB:WITH-TRANSACTION ;] DB:WITH-WRITER ;]
+   E-FS-OPEN TTHROWS
+   E-FS-OPEN REASON:TEXT$ s" /nonexistent/zz" STR:CONTAINS? TTRUE ;
 
 : CASE-RESET ( -- )
    0 SEEN !  0 STARTED !  TEST-WAIT:FUTEX-BLOCKED BASE ! ;
@@ -195,7 +220,8 @@ variable ORPHAN-U
 
 : TURN-CASES ( -- )
    STORE-SETUP
-   [: PAGES$ ROOT$ TDB DB:CONFIGURE
+   [: FILE-CASES
+      PAGES$ ROOT$ TDB DB:CONFIGURE
       ORDER-CASE KILL-CASE BUSY-CASE THROW-CASE SIGNAL-CASE ;]
    [: DIR$ FS:REMOVE-TREE ;] finally ;
 [then]
@@ -208,10 +234,15 @@ HB-TARGET-LINUX? 0= [if]
 : FAULTED ( str n -- ) {: s:str code:n :}
    [: s code REASON:THROW ;] catch DB:FILE-FAULT ;
 
-\ FILE-FAULT on a file code throws E-STORE-FILE stating that throw's own text.
+\ FILE-FAULT on a file code throws E-STORE-FILE stating the code's declared
+\ text, then on the next line the text that throw stated, if any.
 : KEPT ( str n -- ) {: s:str code:n :}
    [: s code FAULTED ;] DB:E-STORE-FILE TTHROWS
-   DB:E-STORE-FILE REASON:TEXT$ s T$= ;
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: want:^ :}
+   [: code ERROR:TEXT$ want VEC:APPEND
+      s STR:LEN 0<> if S\" \n" want VEC:APPEND s want VEC:APPEND then
+      DB:E-STORE-FILE REASON:TEXT$ want VEC:BYTES T$= ;]
+   [: want VEC:DELETE ;] finally ;
 
 : FILE-FAULT-CASES ( -- )
    s" FILE-FAULT on 0 does nothing" T-LABEL
@@ -222,6 +253,10 @@ HB-TARGET-LINUX? 0= [if]
    s" cannot open `spill`: EACCES" E-FS-OPEN KEPT
    s" cannot read the status of `pages`: ENOENT" E-FS-STAT KEPT
    s" `spill` holds no more pages" E-FS-CAPACITY KEPT
+   s" Bad file descriptor (errno 9)" E-FS-LIST-OPEN KEPT
+   s" Input/output error (errno 5)" E-FS-LIST-READ KEPT
+   s" " E-FS-LIST-ENTRY KEPT
+   s" " E-FS-CAPACITY KEPT
    s" FILE-FAULT throws another code on unchanged, its reason with it" T-LABEL
    [: s" the work's own rejection" DB:E-RANGE FAULTED ;] DB:E-RANGE TTHROWS
    DB:E-RANGE REASON:TEXT$ s" the work's own rejection" T$= ;

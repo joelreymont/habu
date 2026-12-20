@@ -35,27 +35,59 @@ public
 -10322 s" durable tree files must be different siblings" ERROR:CODE E-PATH
 -10323 s" another writer has the durable tree open, or this task already holds the database's writer turn" ERROR:CODE E-BUSY
 -10324 s" durable tree snapshot is read-only" ERROR:CODE E-READ-ONLY
--10325 s" bulk build requires an empty tree and strictly increasing keys" ERROR:CODE E-BULK
+-10325 s" bulk build requires an empty tree, strictly increasing keys and a count from 0 to MAX-PAGES" ERROR:CODE E-BULK
 -10326 s" a body range starts before the body or ends past it; give an offset and length within the body" ERROR:CODE E-RANGE
--10327 s" the store's own file work failed, its stated reason naming the file and why: the store or its host failed, not what the caller gave" ERROR:FAULT E-STORE-FILE
-\ Whether a throw is the store's or its file system's rather than the work's
-\ that met it: the store's own codes and the file-system codes its reads,
-\ writes and syncs throw. Work that meets one stops, and the next run takes it
-\ from the last commit (docs/design.md, "Documents and durable jobs"); a write
-\ that may have reached the disk has already ended the process (FAULT).
+-10327 s" the store's own file work failed or met one of the store's limits, its stated reason saying which and why: the store or its host failed, not what the caller gave" ERROR:FAULT E-STORE-FILE
+\ Whether a throw is the store's rather than the work's that met it: the
+\ store's own codes, E-STORE-FILE among them, and E-FS-IO, E-FS-SYNC,
+\ E-FS-OPEN, E-FS-STAT and E-FS-CAPACITY, which DB throws for none of its own
+\ files (FILE-CALL) but which count here until no caller tests for them.
+\ Work that meets one stops, and the next run takes it from the last commit
+\ (docs/design.md, "Documents and durable jobs"); a write that may have
+\ reached the disk has already ended the process (FAULT).
 : FAULT? ( n -- bool ) {: code:n :}
    code E-STATE = code E-CORRUPT = or code E-PATH = or code E-BUSY = or
    code E-READ-ONLY = or code E-BULK = or code E-FS-IO = or code E-FS-SYNC = or
-   code E-FS-OPEN = or code E-FS-STAT = or code E-FS-CAPACITY = or ;
+   code E-FS-OPEN = or code E-FS-STAT = or code E-FS-CAPACITY = or
+   code E-STORE-FILE = or ;
 \ Run first after a CATCH around one of the store's own FS or FD calls, on the
-\ code it caught: 0 does nothing; E-FS-IO, E-FS-SYNC, E-FS-OPEN, E-FS-STAT or
-\ E-FS-CAPACITY throws E-STORE-FILE with the caught throw's stated reason;
-\ any other code is thrown on unchanged, its reason with it.
+\ code it caught: 0 does nothing; a file code (E-FS-IO, E-FS-SYNC, E-FS-OPEN,
+\ E-FS-STAT, E-FS-CAPACITY, E-FS-LIST-OPEN, E-FS-LIST-READ or E-FS-LIST-ENTRY)
+\ throws E-STORE-FILE stating that code's declared text, then on the next
+\ line the text its throw stated, if any; any other code is thrown on
+\ unchanged, its reason with it.
 : FILE-FAULT ( n -- ) {: code:n :}
    code 0= if exit then
    code E-FS-IO = code E-FS-SYNC = or code E-FS-OPEN = or code E-FS-STAT = or
-   code E-FS-CAPACITY = or if code REASON:TEXT$ E-STORE-FILE REASON:THROW then
+   code E-FS-CAPACITY = or code E-FS-LIST-OPEN = or code E-FS-LIST-READ = or
+   code E-FS-LIST-ENTRY = or if
+      code REASON:TEXT$ {: why:str :}
+      REASON:OPEN code ERROR:TEXT$ REASON:APPEND
+      why STR:LEN 0<> if S\" \n" REASON:APPEND why REASON:APPEND then
+      E-STORE-FILE REASON:STOP
+   then
    code throw ;
+private
+\ Throws code n, nonzero, that a CATCH took from the store's own file work,
+\ as FILE-FAULT does; it never returns, so a caught result past
+\ `code 0<> if code FILE-THROW then` reads as past `code throw`.
+: FILE-THROW ( n -- ) {: code:n :} code FILE-FAULT code throw ;
+\ Runs body, one of the store's own FS or FD calls, its file codes thrown as
+\ E-STORE-FILE (FILE-FAULT).
+: FILE-CALL ( R [ R -- S ] -- S ) {: body :}
+   body catch {: code:n :} code 0<> if code FILE-THROW then ;
+\ Throws E-STORE-FILE for a rule of the store's own file work, or one of the
+\ store's limits, that failed, errno n as FS:ERRNO (0 for none), stating the
+\ rule, then the errno's text and number: `the rule` and
+\ `Input/output error (errno 5)` on the next line.
+: STORE-FAULT ( n str -- ) {: cause:n rule:str :}
+   cause FS:CAUSE!
+   REASON:OPEN rule REASON:APPEND
+   cause 0<> if
+      S\" \n" REASON:APPEND cause FS:ERRNO$ REASON:APPEND
+      s"  (errno " REASON:APPEND cause FMT:INT$ REASON:APPEND s" )" REASON:APPEND
+   then
+   E-STORE-FILE REASON:STOP ;
 \ Per-process opt-in counters. IDs are stable within telemetry v1.
 private
 0 constant STAT-READ-BYTES
@@ -228,7 +260,7 @@ TASK:FACILITY MAP-GATE
    HEAP:ALLOCATOR [type] map ALLOC:NEW {: m:^map :}
    [: HEAP:ALLOCATOR cap 1+ ALLOC:BYTES drop m MAP-KINDS !
       DATA FD>N cap PAGE-BYTES * OS-FILE:MAP-READ MATCH nullable
-         none OF OS-FILE:ERRNO E-FS-IO FS:ERRNO-STOP ENDOF
+         none OF OS-FILE:ERRNO s" the store's pages file could not be mapped" STORE-FAULT ENDOF
          some OF ENDOF
       ;MATCH m MAP-BASE ! ;] catch {: code:n :}
    code 0<> if
@@ -294,24 +326,24 @@ TASK:FACILITY MAP-GATE
    \ POSIX read-only access, preserving no-follow and close-on-exec.
    path FS:>PATHZ OS-FILE:RDWR-NOFOLLOW-FLAGS 3 invert and 0
    OS-FILE:OPEN-ERRNO {: f:n :}
-   f 0 < if path FS:OPEN-CALL-FAIL then f >FD ;
+   f 0 < if path ['] FS:OPEN-CALL-FAIL FILE-CALL then f >FD ;
 
-: TAKE-LOCK ( -- ) DATA FS-LOCK:TRY 0= if E-BUSY throw then ;
+: TAKE-LOCK ( -- ) DATA ['] FS-LOCK:TRY FILE-CALL 0= if E-BUSY throw then ;
 
 : CREATE-DATA ( str -- fd ) {: path:str :}
    \ CREATE-NEW uses POSIX O_WRONLY; preserve its exclusive and CLOEXEC flags.
    path FS:>PATHZ OS-FILE:CREATE-NEW-FLAGS 1 invert and 2 or 384
    OS-FILE:OPEN-ERRNO {: f:n :}
-   f 0 < if path FS:OPEN-CALL-FAIL then f >FD ;
+   f 0 < if path ['] FS:OPEN-CALL-FAIL FILE-CALL then f >FD ;
 
 \ BEGIN LEAN GENERATED CREATE-STORE-DATA
 : CREATE-STORE-DATA ( str -- fd ) {: path:str :}
    0 >FD [: drop path CREATE-DATA ;] catch {: code:n :}
-   code E-FS-OPEN = FS:ERRNO FS:EEXIST = and if
+   code E-STORE-FILE = FS:ERRNO FS:EEXIST = and if
       [: LOG:WARN s" native-store" LOG:LINE
          s" create refused: DATA path already exists; left untouched; use fresh offline paths" LOG:TEXT+
          LOG:;LINE ;] catch drop
-      FS:EEXIST FS:CAUSE! path FS:OPEN-FAIL
+      FS:EEXIST FS:CAUSE! path ['] FS:OPEN-FAIL FILE-CALL
    then
    code 0<> if code throw then ;
 \ END LEAN GENERATED CREATE-STORE-DATA
@@ -341,7 +373,7 @@ TASK:FACILITY MAP-GATE
       {: done:n :}
       f FD>N p done + len done - off done + OS-FILE:PREAD {: got:n :}
       got 0 < if
-         OS-FILE:ERRNO OS-FILE:EINTR <> if E-FS-IO throw then done
+         OS-FILE:ERRNO OS-FILE:EINTR <> if OS-FILE:ERRNO s" a store file read failed" STORE-FAULT then done
       else
          got 0= if E-CORRUPT throw then
          done got +
@@ -358,8 +390,8 @@ HB-TARGET-LINUX? [if]
 \ O_TMPFILE: the file never has a name, so a crash leaves nothing behind.
 \ BEGIN LEAN GENERATED OPEN-SPILL
 : OPEN-SPILL ( -- fd )
-   ROOT$ PARENT FS-LOCK:OPEN-DIR {: dir:fd :}
-   [: dir FS:TEMP-AT ;] [: dir FD>N OS-FILE:CLOSE ;] finally ;
+   ROOT$ PARENT ['] FS-LOCK:OPEN-DIR FILE-CALL {: dir:fd :}
+   [: dir ['] FS:TEMP-AT FILE-CALL ;] [: dir FD>N OS-FILE:CLOSE ;] finally ;
 \ END LEAN GENERATED OPEN-SPILL
 [then]
 HB-TARGET-LINUX? 0= [if]
@@ -380,13 +412,15 @@ HB-TARGET-LINUX? 0= [if]
    SPILL-NAMEZ {: name:^u8 :}
    dir FD>N name 0 OS-FILE:UNLINK-AT drop
    dir FD>N name OS-FILE:CREATE-NEW-FLAGS 1 invert and 2 or 384 OS-FILE:OPEN-AT {: f:n :}
-   f 0 < if E-FS-OPEN throw then
-   dir FD>N name 0 OS-FILE:UNLINK-AT 0<> if f OS-FILE:CLOSE E-FS-IO throw then
+   f 0 < if OS-FILE:ERRNO s" the store's spill file could not be made" STORE-FAULT then
+   dir FD>N name 0 OS-FILE:UNLINK-AT 0<> if
+      OS-FILE:ERRNO f OS-FILE:CLOSE s" the store's spill file could not be unnamed" STORE-FAULT
+   then
    f >FD ;
 \ END LEAN GENERATED SPILL-AT
 \ BEGIN LEAN GENERATED OPEN-SPILL
 : OPEN-SPILL ( -- fd )
-   ROOT$ PARENT FS-LOCK:OPEN-DIR {: dir:fd :}
+   ROOT$ PARENT ['] FS-LOCK:OPEN-DIR FILE-CALL {: dir:fd :}
    [: dir SPILL-AT ;] [: dir FD>N OS-FILE:CLOSE ;] finally ;
 \ END LEAN GENERATED OPEN-SPILL
 [then]
@@ -402,7 +436,8 @@ HB-TARGET-LINUX? 0= [if]
 \ END LEAN GENERATED SPILL@
 \ BEGIN LEAN GENERATED SPILL WRITE
 : SPILL! ( ^u8 n -- ) {: p:^ id:n :}
-   SPILL id DISK-END @ - OFFSET FD:SEEK SPILL p PAGE-BYTES >str FD:WRITE-FULL
+   SPILL id DISK-END @ - OFFSET ['] FD:SEEK FILE-CALL
+   SPILL p PAGE-BYTES >str ['] FD:WRITE-FULL FILE-CALL
    1 STAT-SPILL-WRITES STAT+ ;
 \ END LEAN GENERATED SPILL WRITE
 \ The slot of private page n, emptied of any other page, which goes to the
@@ -464,7 +499,7 @@ HB-TARGET-LINUX? 0= [if]
 \ BEGIN LEAN GENERATED STAGE
 : STAGE ( ^u8 n -- n ) {: p:^u8 old:n :}
    old PRIVATE? if p old PRIVATE! old exit then
-   WORK-END @ MAX-PAGES >= if E-FS-CAPACITY throw then
+   WORK-END @ MAX-PAGES >= if 0 s" a store holds at most MAX-PAGES pages" STORE-FAULT then
    DIRTY? 0= if
       OPEN-HOT WORK-END @ DISK-END ! OPEN-SPILL FD>N 1+ SPILL-SLOT !
    then
@@ -507,13 +542,14 @@ HB-TARGET-LINUX? 0= [if]
 
 \ BEGIN LEAN GENERATED WRITE-SEALED
 : WRITE-SEALED ( fd ^u8 n n -- ) {: f:fd p:^ id:n used:n :}
-   id MAX-PAGES > if E-FS-CAPACITY throw then
+   id MAX-PAGES > if 0 s" a store holds at most MAX-PAGES pages" STORE-FAULT then
    PAGE-MAGIC p LE:U64! VERSION p 8 + LE:U64!
    TREE-ID @ p 16 + LE:U64! id p 24 + LE:U64!
    p used + {: end:^ :}
    PAGE-BYTES used - 0 ?do 0 end i + c! loop
    p PAGE-BYTES 8 - CHECKSUM p PAGE-BYTES 8 - + LE:U64!
-   f id OFFSET FD:SEEK f p PAGE-BYTES >str FD:WRITE-FULL
+   f id OFFSET ['] FD:SEEK FILE-CALL
+   f p PAGE-BYTES >str ['] FD:WRITE-FULL FILE-CALL
    1 STAT-PAGE-WRITES STAT+ PAGE-BYTES STAT-WRITE-BYTES STAT+ ;
 \ END LEAN GENERATED WRITE-SEALED
 
@@ -554,7 +590,7 @@ HB-TARGET-LINUX? 0= [if]
 
 \ BEGIN LEAN GENERATED READ-MANIFEST
 : READ-MANIFEST ( fd -- ) {: f:fd :}
-   f FS:FD-STAMP nip nip ROOT-BYTES <> if E-CORRUPT throw then
+   f ['] FS:FD-STAMP FILE-CALL nip nip ROOT-BYTES <> if E-CORRUPT throw then
    f 0 MANIFEST ROOT-BYTES READ-EXACT ;
 \ END LEAN GENERATED READ-MANIFEST
 
@@ -583,9 +619,9 @@ HB-TARGET-LINUX? 0= [if]
 : OPEN-WRITER ( -- )
    TAKE-LOCK OPEN-ROOT
    COMMITTED-END @ PAGE-BYTES * {: end:n :}
-   DATA FS:FD-STAMP nip nip end - {: suffix:n :}
+   DATA ['] FS:FD-STAMP FILE-CALL nip nip end - {: suffix:n :}
    0 suffix < if
-      DATA end FD:RESIZE
+      DATA end ['] FD:RESIZE FILE-CALL
       1 STAT-RECOVERY-TRIMS STAT+ suffix STAT-RECOVERY-BYTES STAT+
    then ;
 \ END LEAN GENERATED OPEN-WRITER
@@ -617,7 +653,7 @@ HB-TARGET-LINUX? 0= [if]
 : DURABLE ( [ -- ] str -- ) {: step what:str :}
    step catch {: code:n :}
    code WROTE? if code what FAULT then
-   code 0<> if code throw then ;
+   code 0<> if code FILE-THROW then ;
 \ END LEAN GENERATED DURABLE
 
 : SYNC-PAGES ( fd -- ) {: f:fd :}
@@ -627,7 +663,7 @@ HB-TARGET-LINUX? 0= [if]
 : CREATE-DURABLE ( str str str -- ) {: path:str bytes:str what:str :}
    false [: drop path bytes FS:ATOMIC-CREATE-PRIVATE-SYNCED ;] catch {: code:n :}
    code WROTE? if code what FAULT then
-   code 0<> if code throw then
+   code 0<> if code FILE-THROW then
    0= if E-PATH throw then ;
 
 : PUBLISHED ( -- )
@@ -665,7 +701,7 @@ HB-TARGET-LINUX? 0= [if]
 : CREATE-STEP ( [ -- ] str str str -- ) {: step pages:str root:str what:str :}
    step catch {: code:n :}
    code WROTE? if code FS:ERRNO what FAULT-LINE pages root DROP-CREATED STOP then
-   code 0<> if code throw then ;
+   code 0<> if code FILE-THROW then ;
 \ END LEAN GENERATED CREATE-STEP
 
 \ BEGIN LEAN GENERATED INITIAL-ROOT
@@ -681,7 +717,7 @@ HB-TARGET-LINUX? 0= [if]
       code FS:ERRNO s" root publication failed" FAULT-LINE
       pages root DROP-CREATED STOP
    then
-   code 0<> if code throw then
+   code 0<> if code FILE-THROW then
    0= if E-PATH throw then
    PUBLISHED WORK-ROOT @ dup COMMITTED-ROOT ! COMMITTED-END ! ;
 \ END LEAN GENERATED INITIAL-ROOT
@@ -901,7 +937,7 @@ HEIGHT-LIMIT 1+ constant COMPACT-BODY-LEVEL
 : FLUSH-BODY ( fd -- ) {: f:fd :}
    BODY-USED @ 0= if exit then
    BODY-END @ NATIVE-COMPACTION:NEXT-PAGE {: new:n :}
-   new 0= if E-FS-CAPACITY throw then
+   new 0= if 0 s" a store holds at most MAX-PAGES pages" STORE-FAULT then
    BODY-USED @ COMPACT-BODY-LEVEL BODY-OUT COUNTS!
    f BODY-OUT new ENTRY-OFF BODY-USED @ + WRITE-SEALED
    new BODY-END ! 0 BODY-USED ! ;
@@ -912,7 +948,7 @@ HEIGHT-LIMIT 1+ constant COMPACT-BODY-LEVEL
    key 0 <= kind 0 <= or size 0< or if E-CORRUPT throw then
    key UINT-LEN kind UINT-LEN + size UINT-LEN + {: header:n :}
    BODY-USED @ header NATIVE-COMPACTION:HEADER-FITS 0= if f FLUSH-BODY then
-   BODY-END @ MAX-PAGES >= if E-FS-CAPACITY throw then
+   BODY-END @ MAX-PAGES >= if 0 s" a store holds at most MAX-PAGES pages" STORE-FAULT then
    BODY-OUT ENTRY-OFF + BODY-USED @ + {: p:^ :}
    key p UINT! kind swap UINT! size swap UINT! drop
    BODY-END @ BODY-USED @ header NATIVE-COMPACTION:POSITION BODY-USED ! ;
@@ -1220,14 +1256,14 @@ private
       next
    repeat
    COPY-END @ NATIVE-COMPACTION:NEXT-PAGE {: new:n :}
-   new 0= if E-FS-CAPACITY throw then
+   new 0= if 0 s" a store holds at most MAX-PAGES pages" STORE-FAULT then
    f p new WRITE-PAGE new COPY-END !
    first if 6 hook execute then new ;
 \ END LEAN GENERATED COPY-PAGE
 
 \ BEGIN LEAN GENERATED SYNC-SELECTED-DIR
 : SYNC-SELECTED-DIR ( str -- ) {: dir:str :}
-   dir FS-LOCK:OPEN-DIR {: f:fd :}
+   dir ['] FS-LOCK:OPEN-DIR FILE-CALL {: f:fd :}
    [: [: f FD>N OS-FILE:FULL-SYNC 0<> if
          OS-FILE:ERRNO E-FS-SYNC FS:ERRNO-STOP
       then ;] s" directory sync failed" DURABLE ;]
@@ -1270,7 +1306,7 @@ public
 : COMPACT-TO ( str str [ n -- ] -- ) {: pages:str root:str hook :}
    IDLE
    pages STR:LEN 0= root STR:LEN 0= or
-   pages root STR:= or root FS:EXISTS? or if E-PATH throw then
+   pages root STR:= or root ['] FS:EXISTS? FILE-CALL or if E-PATH throw then
    pages PARENT-LEN {: n:n :}
    root PARENT-LEN n <> if E-PATH throw then
    pages STR:DATA n >str root STR:DATA n >str STR:= 0= if E-PATH throw then
@@ -1295,7 +1331,7 @@ public
 \ BEGIN LEAN GENERATED CREATE-STORE
 : CREATE-STORE ( str str -- ) {: pages:str root:str :}
    pages root PATHS
-   root FS:EXISTS? if E-PATH throw then
+   root ['] FS:EXISTS? FILE-CALL if E-PATH throw then
    pages CREATE-STORE-DATA ADOPT
    [: TAKE-LOCK pages root INITIAL-ROOT ;] catch {: code:n :}
    code 0<> if DROP-DATA pages root DROP-CREATED code throw then ;
@@ -1304,7 +1340,7 @@ public
 \ BEGIN LEAN GENERATED OPEN
 : OPEN ( str str -- ) {: pages:str root:str :}
    pages root PATHS
-   pages FS:OPEN-RDWR-NOFOLLOW ADOPT
+   pages ['] FS:OPEN-RDWR-NOFOLLOW FILE-CALL ADOPT
    ['] OPEN-WRITER catch {: code:n :}
    code 0<> if DROP-DATA code throw then ;
 \ END LEAN GENERATED OPEN
@@ -1343,7 +1379,7 @@ public
    right 0= if left WORK-ROOT ! else
       0 FRAME {: p:^ :}
       p LEVEL@ 1+ {: level:n :}
-      level HEIGHT-LIMIT >= if E-FS-CAPACITY throw then
+      level HEIGHT-LIMIT >= if 0 s" a store's tree is at most HEIGHT-LIMIT levels high" STORE-FAULT then
       p CLEAR-PAGE 2 level p COUNTS!
       lk left p 0 SLOT! rk right p 1 SLOT!
       p 0 STAGE WORK-ROOT !
@@ -1387,7 +1423,10 @@ public
 \ BEGIN LEAN GENERATED BULK-BUILD
 : BULK-BUILD ( n [ -- n n ] -- ) {: count:n supply :}
    WRITER TX @ 1 <> WALKING? @ 0<> or if E-STATE throw then
-   count 0< count MAX-PAGES > or if E-FS-CAPACITY throw then
+   count 0< count MAX-PAGES > or if
+      REASON:OPEN s" a bulk build's count is 0 to MAX-PAGES" REASON:APPEND
+      S\" \n" REASON:APPEND count FMT:INT$ REASON:APPEND E-BULK REASON:STOP
+   then
    WORK-ROOT @ WORK-END @ 0 FRAME READ-PAGE
    0 FRAME COUNT@ 0<> if E-BULK throw then
    count 0= if exit then
@@ -1405,7 +1444,7 @@ public
 \ BEGIN LEAN GENERATED TX-ABORT
 : TX-ABORT ( -- )
    WRITER TX @ 0= TX @ 3 >= or WALKING? @ 0<> or if E-STATE throw then
-   2 TX ! DISCARD DATA COMMITTED-END @ PAGE-BYTES * FD:RESIZE 0 TX ! ;
+   2 TX ! DISCARD DATA COMMITTED-END @ PAGE-BYTES * ['] FD:RESIZE FILE-CALL 0 TX ! ;
 \ END LEAN GENERATED TX-ABORT
 
 private
@@ -1418,7 +1457,7 @@ ENUM root-next installed ;ENUM
    DIRTY? if
       \ A spilled page whose write-back failed reads back stale with no
       \ error; the spill's sync reports that failure before commit reads it.
-      SPILL FS:FD-STAMP nip nip 0<> if SPILL FD:SYNC then
+      SPILL ['] FS:FD-STAMP FILE-CALL nip nip 0<> if SPILL ['] FD:SYNC FILE-CALL then
       BODY-END @ 0<> if
          f FLUSH-BODY COMPACT-RECORD-VERSION ROOT-VERSION ! BODY-END @
       else DISK-END @ then
@@ -1448,10 +1487,10 @@ ENUM root-next installed ;ENUM
 \ fenced until close, and the next open trims the pages past the installed
 \ root; a failed sync, or a publication that may have written, is a FAULT.
 \ BEGIN LEAN GENERATED ORDINARY COMMIT
-: ZEN-COMMIT-ADMISSION ( n n n n n -- n )
+: COMMIT-ADMISSION ( n n n n n -- n )
    {: v0:n v1:n v2:n v3:n v4:n :} 
    v0 1 = if v1 0 = if v2 v3 = if 1 else v4 9223372036854775807 = if 2 else 3 then then else 0 then else 0 then ;
-: ZEN-COMMIT-CANCEL ( n -- bool )
+: COMMIT-CANCEL ( n -- bool )
    {: v0:n :} 
    v0 0 = if false else v0 3 < then ;
 FSM:DEFINE COMMIT-PUBLICATION ( fd ) commit-phase commit-next
@@ -1465,10 +1504,10 @@ FSM:DEFINE COMMIT-PUBLICATION ( fd ) commit-phase commit-next
 public
 
 : COMMIT ( -- )
-   WRITER TX @ WALKING? @ WORK-ROOT @ COMMITTED-ROOT @ GENERATION @ ZEN-COMMIT-ADMISSION
+   WRITER TX @ WALKING? @ WORK-ROOT @ COMMITTED-ROOT @ GENERATION @ COMMIT-ADMISSION
    dup 0= if drop E-STATE throw then
    dup 1 = if drop 0 TX ! exit then
-   2 = if E-FS-CAPACITY throw then
+   2 = if 0 s" a store's generation number has no next" STORE-FAULT then
    3 TX !
    DATA construct commit-phase staged COMMIT-PUBLICATION
    0 TX ! ;
@@ -1476,7 +1515,7 @@ public
 : WITH-TRANSACTION ( R [ R -- S ] -- S ) {: body :}
    TX-BEGIN
    [: body execute COMMIT ;]
-   [: TX @ ZEN-COMMIT-CANCEL if TX-ABORT then ;] finally ;
+   [: TX @ COMMIT-CANCEL if TX-ABORT then ;] finally ;
 \ END LEAN GENERATED ORDINARY COMMIT
 
 \ The open tree's generation: every commit that changes the root publishes
@@ -1574,7 +1613,7 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 \ BEGIN LEAN GENERATED SELECTOR-READ
 : SELECTOR-READ ( fd -- n )
    {: f:fd :}
-   f FS:FD-STAMP nip nip {: size:n :}
+   f ['] FS:FD-STAMP FILE-CALL nip nip {: size:n :}
    size ROOT-BYTES <> size SELECTOR-BYTES <> and if E-CORRUPT throw then
    f 0 MANIFEST size READ-EXACT size ;
 \ END LEAN GENERATED SELECTOR-READ
@@ -1613,7 +1652,7 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
    then ;
 \ END LEAN GENERATED SLOT-PATHS
 
-: RETIRE-PATH ( str -- ) dup FS:EXISTS? if FS:REMOVE-FILE else drop then ;
+: RETIRE-PATH ( str -- ) dup ['] FS:EXISTS? FILE-CALL if ['] FS:REMOVE-FILE FILE-CALL else drop then ;
 : RETIRE ( str str -- ) RETIRE-PATH RETIRE-PATH ;
 
 \ BEGIN LEAN GENERATED LOCK-TAG
@@ -1625,7 +1664,7 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 : CHECK-TAG ( fd -- )
    {: f:fd :}
    LOCK-TAG STR:LEN {: size:n :}
-   f FS:FD-STAMP nip nip {: held:n :}
+   f ['] FS:FD-STAMP FILE-CALL nip nip {: held:n :}
    held 0= if
       [: f LOCK-TAG FD:WRITE-FULL f FD:SYNC ;] s" lock file creation failed" DURABLE
       exit
@@ -1637,9 +1676,9 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 
 \ BEGIN LEAN GENERATED STABLE-LOCK
 : STABLE-LOCK ( str -- fd bool )
-   FS:OPEN-RDWR-NOFOLLOW {: f:fd :}
+   ['] FS:OPEN-RDWR-NOFOLLOW FILE-CALL {: f:fd :}
    false [: drop f FS-LOCK:TRY dup if f CHECK-TAG then ;] catch
-   dup 0<> if f FD>N OS-FILE:CLOSE throw then drop
+   dup 0<> if f FD>N OS-FILE:CLOSE FILE-THROW then drop
    if f true exit then f FD>N OS-FILE:CLOSE 0 >FD false ;
 \ END LEAN GENERATED STABLE-LOCK
 
@@ -1891,15 +1930,15 @@ private
 \ BEGIN LEAN GENERATED ENSURE-LOCK
 : ENSURE-LOCK ( ^session str -- )
    {: st:^ name:str :}
-   name FS:EXISTS? if exit then
+   name ['] FS:EXISTS? FILE-CALL if exit then
    \ Never adopt another application's files as a disposable shadow.
    3 1 do
-      i st DB-SLOT FS:EXISTS? swap FS:EXISTS? or if
-         name FS:EXISTS? if unloop exit then E-PATH throw
+      i st DB-SLOT ['] FS:EXISTS? FILE-CALL swap ['] FS:EXISTS? FILE-CALL or if
+         name ['] FS:EXISTS? FILE-CALL if unloop exit then E-PATH throw
       then
    loop
    [: name 384 FS:CREATE-NEW FD>N OS-FILE:CLOSE ;] catch {: code:n :}
-   code 0<> if FS:ERRNO FS:EEXIST <> if code throw then then
+   code 0<> if FS:ERRNO FS:EEXIST <> if code FILE-THROW then then
    [: name PARENT FS:SYNC-DIR ;] s" lock file creation failed" DURABLE ;
 \ END LEAN GENERATED ENSURE-LOCK
 
@@ -2114,7 +2153,7 @@ FUNCTION: FSTATVFS-CALL fstatvfs ( n ^u8 -- i32 ) ;FUNCTION
 
 : HAS-SHADOW-SPACE? ( n ^session -- bool )
    {: pages:n st:^ :}
-   st STORE-DIRECTORY FS-LOCK:OPEN-DIR {: f:fd :}
+   st STORE-DIRECTORY ['] FS-LOCK:OPEN-DIR FILE-CALL {: f:fd :}
    [: pages f SHADOW-FITS? ;] [: f FD>N OS-FILE:CLOSE ;] finally ;
 [then]
 HB-TARGET-LINUX? 0= [if]
@@ -2157,7 +2196,7 @@ HB-TARGET-LINUX? 0= [if]
    0 COMMITTED-END @ 0 token room NATIVE-COMPACTION:MANAGED
    {: open:n beforeVerify:n :}
    open 0= if -2 exit then
-   open -1 = if E-FS-CAPACITY throw then
+   open -1 = if 0 s" a store's collection token has no next" STORE-FAULT then
    open 1 <> if E-STATE throw then
    token NATIVE-COMPACTION:NEXT-TOKEN {: fresh:n :}
    st fresh PICK-SHADOW {: pages:str root:str :}
@@ -2195,7 +2234,7 @@ HB-TARGET-LINUX? 0= [if]
 : SIBLING-ENTRY ( str str str ^VEC:vector<u8> -- )
    {: name:str dir:str pre:str w:^ :}
    name pre STR:STARTS-WITH? 0= if exit then
-   w 0 VEC:RESIZE-N dir w VEC:APPEND name w VEC:APPEND w VEC:BYTES FS:REMOVE-FILE
+   w 0 VEC:RESIZE-N dir w VEC:APPEND name w VEC:APPEND w VEC:BYTES ['] FS:REMOVE-FILE FILE-CALL
    LOG:WARN s" native-gc" LOG:LINE s" removed a killed write's sibling " LOG:TEXT+ name LOG:TEXT+ LOG:;LINE ;
 
 \ Removes the siblings that atomic writes of path left when their process was
@@ -2205,7 +2244,7 @@ HB-TARGET-LINUX? 0= [if]
 : SIBLINGS-OF ( str ^VEC:vector<u8> ^VEC:vector<u8> -- )
    {: path:str v:^ w:^ :}
    v 0 VEC:RESIZE-N
-   path FS:ATOMIC-TARGET v VEC:APPEND
+   path ['] FS:ATOMIC-TARGET FILE-CALL v VEC:APPEND
    v VEC:BYTES PARENT-LEN {: at:n :}
    v VEC:COUNT {: end:n :}
    s" .tmp-" v VEC:APPEND
@@ -2214,7 +2253,7 @@ HB-TARGET-LINUX? 0= [if]
    v VEC:BYTES {: all:str :}
    all STR:DATA at >str {: dir:str :}
    all STR:DATA end + all STR:LEN end - >str {: pre:str :}
-   dir [: dir pre w SIBLING-ENTRY ;] FS-LIST:EACH ;
+   dir [: dir pre w SIBLING-ENTRY ;] ['] FS-LIST:EACH FILE-CALL ;
 
 \ SIBLINGS-OF the root and each pair's root.
 : ROOTS-SIBLINGS ( ^session ^VEC:vector<u8> ^VEC:vector<u8> -- )
