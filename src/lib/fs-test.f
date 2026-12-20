@@ -1064,6 +1064,25 @@ TASK:MIN-STACK TASK:TASK FS-TEST-RACE-TASK
    FS-TEST-LINKS-PATH FS:REMOVE-FILE
    T-FAILURES 0 FS-TEST= ;
 
+\ A file grown after its descriptor was opened is read to its new end, after
+\ the vector's bytes, and the descriptor is closed.
+: FS-TEST-READ-TO-END ( -- )
+   FS-TEST-LINKS-PATH s" abc" FS:WRITE-ALL
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   s" xy" v VEC:APPEND
+   T-RESET
+   FS-TEST-LINKS-PATH FS:OPEN-SIZED {: file:fd size:n ok :}
+   ok FS-TEST-ASSERT
+   size 3 FS-TEST=
+   FS-TEST-LINKS-PATH s" defg" FS:APPEND-FILE
+   file v FS:READ-TO-END
+   v VEC:BYTES s" xyabcdefg" FS-TEST$=
+   [: file FS:FD-LINKS drop ;] E-FS-STAT TTHROWSQ
+   FS:ERRNO 9 FS-TEST=
+   v VEC:DELETE
+   FS-TEST-LINKS-PATH FS:REMOVE-FILE
+   T-FAILURES 0 FS-TEST= ;
+
 \ A /proc file's size reads 0 although it holds bytes: READ-FILE+ appends
 \ them all, here argv's NUL-ended words.
 HB-TARGET-LINUX? [if]
@@ -1373,6 +1392,7 @@ public
    FS-TEST-FD-LINKS
    FS-TEST-READ-SIZED-FAIL
    FS-TEST-READ-SIZED-CHANGED
+   FS-TEST-READ-TO-END
    FS-TEST-READ-FILE
    FS-TEST-READ-PROC
    FS-TEST-PARALLEL

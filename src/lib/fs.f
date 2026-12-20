@@ -935,6 +935,7 @@ private
    v at got + VEC:RESIZE-N
    got READ-STEP = ;
 
+public
 \ Append the file to its end, whatever its size, and close the descriptor on
 \ every path; a throw keeps COUNT.
 : READ-TO-END ( fd ^VEC:vector<u8> -- )
@@ -945,7 +946,6 @@ private
    dup 0<> if v old VEC:RESIZE-N throw then drop
    IO-FD @ OS-FILE:CLOSE ;
 
-public
 \ The whole regular file at the path appended, true; false, the vector unchanged,
 \ when the path names nothing. A file whose size reads 0, as a /proc file's
 \ does, is read to its end; any other is READ-SIZED's, by its size. A throw
