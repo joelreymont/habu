@@ -33,6 +33,9 @@ $DFFF constant SURROGATE-LAST
 7 constant CLASS-OTHER-SYMBOL
 8 constant CLASS-HIDDEN
 9 constant CLASS-DIGIT
+10 constant CLASS-PUNCTUATION
+\ Sc and Sk; Sm and So have their own classes.
+11 constant CLASS-SYMBOL
 111 constant OPEN-TYPE
 99 constant CLOSE-TYPE
 
@@ -69,6 +72,12 @@ variable MATH-N
 RANGE-CAPACITY TYPED-BUFFER SO-LO n
 RANGE-CAPACITY TYPED-BUFFER SO-HI n
 variable SO-N
+RANGE-CAPACITY TYPED-BUFFER PUNCT-LO n
+RANGE-CAPACITY TYPED-BUFFER PUNCT-HI n
+variable PUNCT-N
+RANGE-CAPACITY TYPED-BUFFER SYMBOL-LO n
+RANGE-CAPACITY TYPED-BUFFER SYMBOL-HI n
+variable SYMBOL-N
 RANGE-CAPACITY TYPED-BUFFER HIDDEN-LO n
 RANGE-CAPACITY TYPED-BUFFER HIDDEN-HI n
 variable HIDDEN-N
@@ -139,7 +148,7 @@ private
    c s" mcko" CATEGORY-SECOND? 0= if E-SYNTAX throw then
    c 109 = if CLASS-MATH-SYMBOL exit then
    c 111 = if CLASS-OTHER-SYMBOL exit then
-   0 ;
+   CLASS-SYMBOL ;
 
 : OTHER-CLASS ( n -- n ) {: c:n :}
    c s" cfson" CATEGORY-SECOND? 0= if E-SYNTAX throw then
@@ -164,7 +173,7 @@ private
       CLASS-NUMBER exit
    then
    s STR:DATA c@ 77 = if s STR:DATA 1+ c@ s" nce" CATEGORY-SECOND? 0= if E-SYNTAX throw then CLASS-MARK exit then
-   s STR:DATA c@ 80 = if s STR:DATA 1+ c@ s" cdseifo" CATEGORY-SECOND? 0= if E-SYNTAX throw then 0 exit then
+   s STR:DATA c@ 80 = if s STR:DATA 1+ c@ s" cdseifo" CATEGORY-SECOND? 0= if E-SYNTAX throw then CLASS-PUNCTUATION exit then
    s STR:DATA c@ 83 = if s STR:DATA 1+ c@ SYMBOL-CLASS exit then
    s STR:DATA c@ 90 = if s STR:DATA 1+ c@ SEPARATOR-CLASS exit then
    s STR:DATA c@ 67 = if s STR:DATA 1+ c@ OTHER-CLASS exit then
@@ -209,12 +218,19 @@ private
       lo hi 0 MARK-LO 0 MARK-HI MARK-N RANGE-APPEND
       exit
    then
+   class CLASS-PUNCTUATION = if
+      lo hi 0 PUNCT-LO 0 PUNCT-HI PUNCT-N RANGE-APPEND
+      exit
+   then
    class CLASS-MATH-SYMBOL = if
       lo hi 0 MATH-LO 0 MATH-HI MATH-N RANGE-APPEND
-      exit
    then
    class CLASS-OTHER-SYMBOL = if
       lo hi 0 SO-LO 0 SO-HI SO-N RANGE-APPEND
+   then
+   class CLASS-SYMBOL = class CLASS-MATH-SYMBOL = or
+   class CLASS-OTHER-SYMBOL = or if
+      lo hi 0 SYMBOL-LO 0 SYMBOL-HI SYMBOL-N RANGE-APPEND
       exit
    then
    class CLASS-HIDDEN = if
@@ -398,12 +414,12 @@ public
    0 NUMBER-N !
    0 DIGIT-N !
    0 SPACE-N ! 0 NL-N ! 0 OTHER-N ! 0 UPPER-N ! 0 OTHER-UPPER-N ! 0 MARK-N !
-   0 MATH-N ! 0 SO-N ! 0 HIDDEN-N ! 0 IGNORABLE-N !
+   0 MATH-N ! 0 SO-N ! 0 PUNCT-N ! 0 SYMBOL-N ! 0 HIDDEN-N ! 0 IGNORABLE-N !
    0 OPEN-N ! 0 CLOSE-N ! ;
 
 : PARSE-UNICODE ( str -- )
    0 LETTER-N ! 0 NUMBER-N ! 0 DIGIT-N ! 0 NL-N ! 0 UPPER-N ! 0 MARK-N !
-   0 MATH-N ! 0 SO-N ! 0 HIDDEN-N !
+   0 MATH-N ! 0 SO-N ! 0 PUNCT-N ! 0 SYMBOL-N ! 0 HIDDEN-N !
    -1 SOURCE-PREV ! FALSE-VALUE PENDING !
    SCAN-UNICODE ;
 
@@ -471,6 +487,16 @@ public
 
 : OTHER-SYMBOL-RANGE@ ( n -- n n )
    0 SO-LO 0 SO-HI SO-N @ RANGE@ ;
+
+: PUNCTUATION-COUNT ( -- n ) PUNCT-N @ ;
+
+: PUNCTUATION-RANGE@ ( n -- n n )
+   0 PUNCT-LO 0 PUNCT-HI PUNCT-N @ RANGE@ ;
+
+: SYMBOL-COUNT ( -- n ) SYMBOL-N @ ;
+
+: SYMBOL-RANGE@ ( n -- n n )
+   0 SYMBOL-LO 0 SYMBOL-HI SYMBOL-N @ RANGE@ ;
 
 : HIDDEN-COUNT ( -- n ) HIDDEN-N @ ;
 

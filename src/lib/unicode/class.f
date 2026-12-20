@@ -55,6 +55,18 @@ public
    cp UNICODE-CLASS-DATA:OTHER-SYMBOL-RANGES
    UNICODE-TABLE:IN-RANGES? ;
 
+\ Unicode General_Category P.
+: PUNCTUATION? ( n -- bool ) {: cp:n :}
+   cp SCALAR? 0= if false exit then
+   cp UNICODE-CLASS-DATA:PUNCTUATION-RANGES
+   UNICODE-TABLE:IN-RANGES? ;
+
+\ Unicode General_Category S.
+: SYMBOL? ( n -- bool ) {: cp:n :}
+   cp SCALAR? 0= if false exit then
+   cp UNICODE-CLASS-DATA:SYMBOL-RANGES
+   UNICODE-TABLE:IN-RANGES? ;
+
 : WHITE-SPACE? ( n -- bool ) {: cp:n :}
    cp SCALAR? 0= if false exit then
    cp UNICODE-CLASS-DATA:WHITE-SPACE-RANGES

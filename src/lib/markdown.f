@@ -1258,17 +1258,12 @@ FSM:DEFINE BLOCKS ( ^md ) leaf flow-line
    c UNICODE-CLASS:WHITE-SPACE?
    c $85 <> and c $2028 <> and c $2029 <> and ;
 
-\ CommonMark's Unicode punctuation, P and S: past ASCII, a scalar from
-\ U+00A0 in no letter, mark, number, white-space or default-ignorable
-\ class, so an unassigned or private-use scalar counts too.
+\ CommonMark's Unicode punctuation: General_Category P or S. In ASCII
+\ those are exactly the characters a backslash escapes.
 : PUNCT? ( n -- bool )
    {: c:n :}
    c 128 < if c ESCAPABLE? exit then
-   c $A0 < if false exit then
-   c UNICODE-CLASS:SCALAR? 0= if false exit then
-   c UNICODE-CLASS:LETTER? c UNICODE-CLASS:MARK? or
-   c UNICODE-CLASS:NUMBER? or c UNICODE-CLASS:WHITE-SPACE? or
-   c UNICODE-CLASS:DEFAULT-IGNORABLE? or 0= ;
+   c UNICODE-CLASS:PUNCTUATION? c UNICODE-CLASS:SYMBOL? or ;
 
 : SCALAR-AT ( ^md n -- n )
    {: md at:n :}

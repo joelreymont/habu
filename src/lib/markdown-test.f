@@ -1,8 +1,9 @@
 \ markdown-test.f - MARKDOWN:>JSON on markdown-test.json: the CommonMark
 \ and GitHub Flavored Markdown spec examples of the constructs it reads,
 \ each against the tree the spec's HTML gives, and cases of its own:
-\ constructs left literal, text cut short, nesting past the cap and
-\ edges the examples miss.
+\ constructs left literal, which scalars flanking a delimiter are
+\ punctuation, text cut short, nesting past the cap and edges the
+\ examples miss.
 \ Run: bin/hb --load src/lib/markdown-test.f
 
 require src/lib/markdown.f
