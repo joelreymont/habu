@@ -216,6 +216,12 @@ variable TAT-SCRIPT-U
    1 TAT-LONG 600 >str TAT-EXPECT-RECORD
    T-LABEL-CLEAR ;
 
+\ Called with no failure counted, T-REPORT prints T-OK$ as one line.
+: TAT-TEST-OK-LINE ( -- )
+   ['] T-REPORT TAT-CAPTURE
+   SB-RESET T-OK$ SB-APPEND TAT-LF
+   GT-OUT$ SB$ T$= ;
+
 : TAT-RUNNER-FAILS ( -- )
    300 0 ?do  i 1+ FMT:INT$ GT-FAIL+  loop
    GT-REPORT-FAILS ;
@@ -269,6 +275,7 @@ TAT-SB-SURVIVES-FAILURE
 TAT-COUNT-CONCURRENT
 
 T-RESET
+TAT-TEST-OK-LINE
 
 \ T-RESET also zeroes the failure count, so 0 TAT-EXPECT-FAILURES
 \ checks these first.

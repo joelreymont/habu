@@ -261,7 +261,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    s" test/process-command-run-child.f" CMD:ARG+
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER MS>N RUN# {: rc:n :}
    CMD:ERR$ s" child-err" T$=
-   CMD:OUT$ s" test: ok" CHECK-LINE STR:LEN 0 T=
+   CMD:OUT$ T-OK$ CHECK-LINE STR:LEN 0 T=
    rc 0 T= ;
 
 : RUN-TIMEOUT ( CMD:command -- CMD:command )

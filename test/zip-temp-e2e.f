@@ -63,7 +63,7 @@ variable LEFT
    BAD$ s" test/zip-temp-source.f" SPAWN
    RC @ 0<> if OUT OUT-U @ >str type ERR ERR-U @ >str type then
    RC @ 0 T=
-   OUT OUT-U @ >str s" test: ok" STR:CONTAINS? TTRUE ;
+   OUT OUT-U @ >str T-OK$ STR:CONTAINS? TTRUE ;
 
 
 : SNAPSHOT-NAME ( str -- )

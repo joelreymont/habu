@@ -473,7 +473,7 @@ variable RC
    FOREIGN$ PROC-ARGV+
    s" tree" A$ PROC-ARGV+
    s" tree/bin/hb" HB-AT$ FOREIGN$ RUN-ARGS
-   S\" test: ok\n" 0 EXPECT ;
+   SB-RESET T-OK$ LINE SB$ 0 EXPECT ;
 
 \ A relative dependency searches its owner, the root, then the working
 \ directory; a relative --load entry is relative to the working directory only;

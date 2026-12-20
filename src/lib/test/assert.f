@@ -1,7 +1,7 @@
 \ assert.f - checked test assertions. An assertion counts
 \ one case and never throws on a mismatch: it prints `F<case>`, the label, a TFAIL
 \ record (src/lib/test/record.f) and an `assert:` line, and the run continues; a
-\ string mismatch prints both strings whole. T-REPORT prints `test: ok` or exits
+\ string mismatch prints both strings whole. T-REPORT prints T-OK$ or exits
 \ EXIT-STATUS:FAILURE. T-LABEL names every assertion until the next T-LABEL,
 \ T-LABEL-CLEAR or T-RESET.
 \ STORAGE CLASS. PROCESS-WIDE: static counters, label and report; see below.
@@ -198,8 +198,11 @@ TYPED-VARIABLE T-LABEL-VEC ^VEC:vector<u8>
    col T=
    r  ls r STR:DATA +  le ls - >str  c T-GUTTER? TTRUE ;
 
+\ The line T-REPORT prints for a run with no failure counted.
+: T-OK$ ( -- str ) s" test: ok" ;
+
 : T-REPORT ( -- )
-   T-FAIL# @ 0= if s" test: ok" type cr exit then
+   T-FAIL# @ 0= if T-OK$ type cr exit then
    s" test: " type T-FAIL# @ FMT:.INT s"  failure(s)" type cr
    s" test: failures" EXIT-STATUS:FAILURE die ;
 
