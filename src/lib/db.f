@@ -27,6 +27,8 @@ require src/lib/reason.f
 require src/lib/adt/result.f
 require src/lib/ffi-abi.f
 require src/lib/native-compaction.f
+require src/lib/net/tcp4.f
+require src/lib/span.f
 
 package DB
 public
@@ -38,6 +40,8 @@ public
 -10325 s" bulk build requires an empty tree, strictly increasing keys and a count from 0 to MAX-PAGES" ERROR:CODE E-BULK
 -10326 s" a body range starts before the body or ends past it; give an offset and length within the body" ERROR:CODE E-RANGE
 -10327 s" the store's own file work failed or met one of the store's limits, its stated reason saying which and why: the store or its host failed, not what the caller gave" ERROR:FAULT E-STORE-FILE
+-10328 s" the served store's session ended: its connection failed, or one side broke the protocol or runs another protocol or page version, its stated reason saying which; the connection or a side failed, not what the caller gave" ERROR:FAULT E-SESSION
+-10329 s" a store name is 1 to 255 lowercase letters, digits and '-', and names a store that exists to attach it, or none that exists to create it: give such a name" ERROR:CODE E-STORE-NAME
 \ Whether a throw is the store's rather than the work's that met it: the
 \ store's own codes only, E-STORE-FILE among them, which DB throws for every
 \ failure of its own files (FILE-CALL). A file code (E-FS-IO, E-FS-OPEN and
@@ -48,7 +52,8 @@ public
 \ process (FAULT).
 : FAULT? ( n -- bool ) {: code:n :}
    code E-STATE = code E-CORRUPT = or code E-PATH = or code E-BUSY = or
-   code E-READ-ONLY = or code E-BULK = or code E-STORE-FILE = or ;
+   code E-READ-ONLY = or code E-BULK = or code E-STORE-FILE = or
+   code E-SESSION = or ;
 \ Run first after a CATCH around one of the store's own FS or FD calls, on the
 \ code it caught: 0 does nothing; a file code (E-FS-IO, E-FS-SYNC, E-FS-OPEN,
 \ E-FS-STAT, E-FS-CAPACITY, E-FS-LIST-OPEN, E-FS-LIST-READ or E-FS-LIST-ENTRY)
@@ -75,18 +80,20 @@ private
 \ E-STORE-FILE (FILE-FAULT).
 : FILE-CALL ( R [ R -- S ] -- S ) {: body :}
    body catch {: code:n :} code 0<> if code FILE-THROW then ;
-\ Throws E-STORE-FILE for a rule of the store's own file work, or one of the
-\ store's limits, that failed, errno n as FS:ERRNO (0 for none), stating the
-\ rule, then the errno's text and number: `the rule` and
-\ `Input/output error (errno 5)` on the next line.
-: STORE-FAULT ( n str -- ) {: cause:n rule:str :}
-   cause FS:CAUSE!
+\ Throws code, stating the rule, then errno n's text and number (none for 0):
+\ `the rule` and `Input/output error (errno 5)` on the next line.
+: STATED-STOP ( n str n -- ) {: cause:n rule:str code:n :}
    REASON:OPEN rule REASON:APPEND
    cause 0<> if
       S\" \n" REASON:APPEND cause FS:ERRNO$ REASON:APPEND
       s"  (errno " REASON:APPEND cause FMT:INT$ REASON:APPEND s" )" REASON:APPEND
    then
-   E-STORE-FILE REASON:STOP ;
+   code REASON:STOP ;
+\ Throws E-STORE-FILE for a rule of the store's own file work, or one of the
+\ store's limits, that failed, errno n as FS:ERRNO (0 for none), as
+\ STATED-STOP states it.
+: STORE-FAULT ( n str -- ) {: cause:n rule:str :}
+   cause FS:CAUSE! cause rule E-STORE-FILE STATED-STOP ;
 \ Per-process opt-in counters. IDs are stable within telemetry v1.
 private
 0 constant STAT-READ-BYTES
@@ -1778,8 +1785,15 @@ private
 \ The TASK:FACILITY taken only across updates of the turn's fields.
 : GATE ( ^database -- ^n ) DATABASE-GATE span> drop CELL-VIEW ;
 
+\ Drops the database's pin on its map as REPLACE does, and names none.
+: DROP-MAP ( ^database -- ) {: db:^ :}
+   [: db DATABASE-MAP @ MATCH nullable
+         none OF ENDOF
+         some OF DROP-PIN ENDOF
+      ;MATCH NULLABLE:NONE db DATABASE-MAP ! ;] GATED ;
+
 public
-\ Before any session of db opens: drops the database's pin on its map as REPLACE does.
+\ Before any session of db opens: drops the database's map (DROP-MAP).
 \ Also frees the writer turn: no holder, no waiter, so it never runs while a
 \ WITH-TURN on the database does.
 : CONFIGURE ( str str ^database -- ) {: pages:str root:str db:^ :}
@@ -1789,10 +1803,7 @@ public
    0 db DATABASE-GC-DUE !
    db GATE TASK:FACILITY-INIT  0 db DATABASE-TURN !
    NULL-PTR db DATABASE-FIRST !  NULL-PTR db DATABASE-LAST !
-   [: db DATABASE-MAP @ MATCH nullable
-         none OF ENDOF
-         some OF DROP-PIN ENDOF
-      ;MATCH NULLABLE:NONE db DATABASE-MAP ! ;] GATED ;
+   db DROP-MAP ;
 
 private
 \ BEGIN LEAN GENERATED SESSION-STORAGE-CALL
@@ -2490,5 +2501,477 @@ public
    task TASK:FREE NULL-PTR db DATABASE-GC-TASK !
    code 0<> if code throw then ;
 \ END LEAN GENERATED STOP-GC
+
+\ ---- the served store: DB:SERVE, the server's side of a client's session ----
+\ The wire, after the 101 DB:SERVE writes: frames of a kind (u8), the body's
+\ length (u32 LE) and the body; integers are u64 LE, pages their 512 stored
+\ bytes. HELLO comes first; the others once the session serves an attach.
+\   HELLO   protocol, page VERSION, op (u8), name (u8 length, bytes):
+\           WELCOME (empty), or REFUSED: reason (u8), PROTOCOL, VERSION
+\   PIN     id: PINNED, id, token, root record (ROOT-BYTES)
+\   UNPIN   id of the PIN; no answer
+\   FETCH   id, token, first page, count: FETCHED, id, then the pages
+\ PROTOCOL changes with any change to the frames, the root record or the
+\ page layout; a HELLO with any other number, or another VERSION, is refused.
+private
+1 constant PROTOCOL
+1 constant HELLO-KIND
+2 constant WELCOME-KIND
+3 constant REFUSED-KIND
+4 constant PIN-KIND
+5 constant PINNED-KIND
+6 constant UNPIN-KIND
+7 constant FETCH-KIND
+8 constant FETCHED-KIND
+1 constant ATTACH-OP
+2 constant CREATE-OP
+1 constant MISMATCH-REASON
+2 constant MISSING-REASON
+3 constant EXISTS-REASON
+4 constant BUSY-REASON
+5 constant NAME-REASON
+5 constant HEAD-BYTES      \ a frame's kind and body length
+18 constant HELLO-FIXED    \ HELLO's body before the name's bytes
+\ The most pages one FETCHED holds, its body's length being a u32.
+$FFFFFFFF 8 - PAGE-BYTES / constant FETCH-MOST
+\ FETCHED streams this many pages per write through the session's buffer,
+\ which also holds each frame read.
+64 constant CHUNK-PAGES
+CHUNK-PAGES PAGE-BYTES * 32 + constant CLIENT-BUF-BYTES
+\ The session's names: the store's name, then its directory, pages and root.
+256 constant NAME-CAP
+NAME-CAP PATH-CAP 3 * + constant PATHS-BYTES
+
+\ A pin: its request id and the token of the pair it holds.
+STRUCTURE lease DERIVE addr
+   FIELD id n
+   FIELD token n
+;STRUCTURE
+\ A pair some pin holds: its token, a descriptor of its pages file of the
+\ session's own, the largest end a PIN of it gave, and its leases.
+STRUCTURE pair DERIVE addr
+   FIELD token n
+   FIELD fd n
+   FIELD end n
+   FIELD leases n
+;STRUCTURE
+
+\ The server's session machine, one per connection:
+\   greeting --HELLO for an attach: store locked, database configured and
+\     its collector started; WELCOME sent--> serving
+\   greeting --HELLO for a create: store made; WELCOME sent--> ending
+\   greeting --HELLO refused (mismatch, missing, exists, busy, name);
+\     REFUSED sent--> ending
+\   serving --PIN, UNPIN or FETCH within its checks; answered--> serving
+\   greeting, serving --the client's end of stream--> ending
+\   greeting, serving --another frame or a failed check (a protocol
+\     violation), a failed read or write, any other throw, a halt--> ending
+\ ending is SETTLE, DB:SERVE's finally.
+0 constant GREETING
+1 constant SERVING
+2 constant ENDING
+\ How a session that threw nothing ended.
+1 constant BY-STREAM       \ the client's end of stream
+2 constant BY-ANSWER       \ REFUSED, or WELCOME to a create, sent
+
+STRUCTURE client DERIVE addr
+   FIELD conn TCP4:connection
+   FIELD early ^u8         \ the bytes the HTTP server read past the request
+   FIELD early-len n
+   FIELD early-at n        \ of them, the bytes read
+   FIELD dir str           \ the caller's directory of stores
+   FIELD state n           \ GREETING, SERVING or ENDING
+   FIELD ended n           \ BY-STREAM or BY-ANSWER, 0 until set
+   FIELD refused n         \ the reason REFUSED gave, 0 for none
+   FIELD op n              \ HELLO's op and the client's numbers
+   FIELD protocol n
+   FIELD version n
+   FIELD lock n            \ the store directory's descriptor plus one; 0: none
+   FIELD db ^database      \ the attached store's, NULL-PTR before
+   FIELD buf ^u8           \ CLIENT-BUF-BYTES
+   FIELD paths ^u8         \ PATHS-BYTES
+   FIELD name-len n
+   FIELD store-len n
+   FIELD pages-len n
+   FIELD root-len n
+   FIELD leases ^VEC:vector<lease>
+   FIELD pairs ^VEC:vector<pair>
+   FIELD start n           \ mono-ns
+   FIELD pins n            \ PINs, FETCHes and pages fetched
+   FIELD fetches n
+   FIELD fetched n
+   BUFFER gate TASK:FACILITY-BYTES
+;STRUCTURE
+
+: NAME$ ( ^client -- str ) dup CLIENT-PATHS @ swap CLIENT-NAME-LEN @ >str ;
+: STORE-AT ( ^client -- ^u8 ) CLIENT-PATHS @ NAME-CAP + ;
+: PAGES-AT ( ^client -- ^u8 ) STORE-AT PATH-CAP + ;
+: ROOT-AT ( ^client -- ^u8 ) PAGES-AT PATH-CAP + ;
+: STORE$ ( ^client -- str ) dup STORE-AT swap CLIENT-STORE-LEN @ >str ;
+: PAGES$ ( ^client -- str ) dup PAGES-AT swap CLIENT-PAGES-LEN @ >str ;
+: STORE-ROOT$ ( ^client -- str ) dup ROOT-AT swap CLIENT-ROOT-LEN @ >str ;
+: ENDS ( n ^client -- ) {: how:n c:^ :}
+   how c CLIENT-ENDED ! ENDING c CLIENT-STATE ! ;
+
+\ Ends the session as a protocol violation: E-SESSION stating the check.
+: VIOLATION ( str -- ) {: check:str :} 0 check E-SESSION STATED-STOP ;
+\ Ends the session for a failed transfer on the connection.
+: LOST ( TCP4:errno str -- ) {: e:TCP4:errno what:str :}
+   e TCP4:ERRNO>N what E-SESSION STATED-STOP ;
+
+: SEND-GATE ( ^client -- ^n ) CLIENT-GATE span> drop CELL-VIEW ;
+\ Runs body holding the connection's send gate, which every task sending
+\ on it takes, so frames stay whole and in order; a halt waits for its
+\ release, so none cuts a frame.
+: SENDING ( R ^client [ R -- S ] -- S ) {: c:^ body :}
+   TASK:DEFER-ENTER c SEND-GATE TASK:GET
+   body [: c SEND-GATE TASK:RELEASE TASK:DEFER-LEAVE ;] finally ;
+\ Under the send gate: bytes written on the connection.
+: TRANSMIT ( str ^client -- ) {: bytes:str c:^ :}
+   c CLIENT-CONN @ bytes TCP4:WRITE MATCH TCP4:status
+      ok OF ENDOF
+      failed OF s" the connection's write failed" LOST ENDOF
+   ;MATCH ;
+: HEAD! ( u8 n ^u8 -- ) {: kind:u8 len:n p:^u8 :} kind p c! len p 1 + LE:U32! ;
+\ The frame of n body bytes at the buffer's start sent.
+: SEND ( n ^client -- ) {: len:n c:^ :}
+   c [: c CLIENT-BUF @ len HEAD-BYTES + >str c TRANSMIT ;] SENDING ;
+
+\ Fills n bytes at p from the early bytes, then the connection: true once
+\ filled; false at the end of stream, which ends the session.
+: RECEIVE ( ^u8 n ^client -- bool ) {: p:^u8 len:n c:^ :}
+   c CLIENT-EARLY-LEN @ c CLIENT-EARLY-AT @ - len min {: k:n :}
+   c CLIENT-EARLY @ c CLIENT-EARLY-AT @ + p k BYTE-COPY
+   k c CLIENT-EARLY-AT +!
+   k len = if true exit then
+   c CLIENT-CONN @ p k + len k - TCP4:TRANSFER-BYTES TCP4:READ-EXACT
+   MATCH TCP4:read-result
+      data OF drop true ENDOF
+      closed OF drop BY-STREAM c ENDS false ENDOF
+      failed OF s" the connection's read failed" LOST ENDOF
+   ;MATCH ;
+\ The next frame's kind and body length; false at the end of stream.
+: NEXT-HEAD ( ^client -- n n bool ) {: c:^ :}
+   c CLIENT-BUF @ HEAD-BYTES c RECEIVE 0= if 0 0 false exit then
+   c CLIENT-BUF @ c@ c CLIENT-BUF @ 1 + LE:U32@ true ;
+\ The body read into the buffer, its length the one its kind takes; false
+\ at the end of stream.
+: BODY ( n n ^client -- bool ) {: len:n want:n c:^ :}
+   len want <> if
+      s" protocol violation: a frame's body is not its kind's length" VIOLATION
+   then
+   c CLIENT-BUF @ len c RECEIVE ;
+
+: REASON$ ( n -- str ) {: reason:n :}
+   reason MISMATCH-REASON = if s" mismatch" exit then
+   reason MISSING-REASON = if s" missing" exit then
+   reason EXISTS-REASON = if s" exists" exit then
+   reason BUSY-REASON = if s" busy" exit then
+   s" name" ;
+: NUMBERS+ ( n n -- ) {: protocol:n version:n :}
+   s" protocol " LOG:TEXT+ protocol LOG:INT+
+   s"  version " LOG:TEXT+ version LOG:INT+ ;
+: START-LINE ( ^client -- ) {: c:^ :}
+   LOG:INFO s" served-store" LOG:LINE
+   s" session start, store " LOG:TEXT+ c NAME$ LOG:TEXT+
+   s" , op " LOG:TEXT+ c CLIENT-OP @ LOG:INT+ s" , client " LOG:TEXT+
+   c CLIENT-PROTOCOL @ c CLIENT-VERSION @ NUMBERS+ LOG:;LINE ;
+: REFUSED-LINE ( ^client -- ) {: c:^ :}
+   LOG:WARN s" served-store" LOG:LINE
+   s" refused " LOG:TEXT+ c CLIENT-REFUSED @ REASON$ LOG:TEXT+
+   s" , store " LOG:TEXT+ c NAME$ LOG:TEXT+ s" , client " LOG:TEXT+
+   c CLIENT-PROTOCOL @ c CLIENT-VERSION @ NUMBERS+
+   s" , server " LOG:TEXT+ PROTOCOL VERSION NUMBERS+ LOG:;LINE ;
+: WHY$ ( n ^client -- str ) {: code:n c:^ :}
+   code 0<> if s" a throw" exit then
+   c CLIENT-ENDED @ BY-STREAM = if s" the client's end of stream" exit then
+   c CLIENT-REFUSED @ 0<> if s" REFUSED" exit then
+   s" WELCOME to a create" ;
+\ The session's end: its store, time, counts and why it ended, code the
+\ throw that ended it and gc STOP-GC's.
+: END-LINE ( n n ^client -- ) {: code:n gc:n c:^ :}
+   code 0<> gc 0<> or c CLIENT-REFUSED @ 0<> or if LOG:WARN else LOG:INFO then
+   s" served-store" LOG:LINE
+   s" session end, store " LOG:TEXT+ c NAME$ LOG:TEXT+ s" , " LOG:TEXT+
+   mono-ns c CLIENT-START @ - 1000000 / LOG:INT+ s"  ms, pins " LOG:TEXT+
+   c CLIENT-PINS @ LOG:INT+ s" , fetches " LOG:TEXT+ c CLIENT-FETCHES @ LOG:INT+
+   s" , pages fetched " LOG:TEXT+ c CLIENT-FETCHED @ LOG:INT+
+   s" , ended by " LOG:TEXT+ code c WHY$ LOG:TEXT+
+   code 0<> if s" : " LOG:TEXT+ code LOG:CODE+ then
+   gc 0<> if s" ; collector: " LOG:TEXT+ gc LOG:CODE+ then
+   LOG:;LINE ;
+
+\ REFUSED for reason sent, with the server's numbers; the session ends.
+: REFUSE ( u8 ^client -- ) {: reason:u8 c:^ :}
+   c CLIENT-BUF @ {: p:^u8 :}
+   REFUSED-KIND 17 p HEAD!  reason p HEAD-BYTES + c!
+   PROTOCOL p HEAD-BYTES 1 + + LE:U64!  VERSION p HEAD-BYTES 9 + + LE:U64!
+   17 c SEND
+   reason c CLIENT-REFUSED ! c REFUSED-LINE BY-ANSWER c ENDS ;
+: WELCOME ( ^client -- ) {: c:^ :}
+   WELCOME-KIND 0 c CLIENT-BUF @ HEAD! 0 c SEND ;
+
+: NAME-CHAR? ( n -- bool ) {: ch:n :}
+   ch [char] a >= ch [char] z <= and
+   ch [char] 0 >= ch [char] 9 <= and or ch [char] - = or ;
+\ Whether the name is 1 to 255 lowercase letters, digits and '-'.
+: NAME? ( str -- bool ) {: s:str :}
+   s STR:LEN 0= if false exit then
+   true s STR:LEN 0 ?do s STR:DATA i + c@ NAME-CHAR? and loop ;
+: JOINED ( str str ^u8 -- n ) PATH-CAP SPAN:MAKE FS:JOIN-PATH-INTO ;
+\ The store's directory <dir>/<name>, its pages and its root.
+: STORE-PATHS ( ^client -- ) {: c:^ :}
+   [: c CLIENT-DIR @ c NAME$ c STORE-AT JOINED c CLIENT-STORE-LEN !
+      c STORE$ s" pages" c PAGES-AT JOINED c CLIENT-PAGES-LEN !
+      c STORE$ s" root" c ROOT-AT JOINED c CLIENT-ROOT-LEN ! ;] FILE-CALL ;
+\ The store's directory opened, its descriptor kept in lock; false when it
+\ is absent.
+: OPEN-STORE ( ^client -- bool ) {: c:^ :}
+   0 >FD [: drop c STORE$ FS-LOCK:OPEN-DIR ;] catch {: code:n :}
+   code 0<> if
+      drop FS:ERRNO FS:ENOENT = if false exit then code FILE-THROW
+   then
+   FD>N 1+ c CLIENT-LOCK ! true ;
+\ The store directory's flock: false while another session holds it.
+: LOCK-STORE ( ^client -- bool )
+   CLIENT-LOCK @ 1- >FD ['] FS-LOCK:TRY FILE-CALL ;
+
+\ attach: the store's directory locked, a database configured for its
+\ pages and root and its collector started, WELCOME sent.
+: SERVE-ATTACH ( ^client -- ) {: c:^ :}
+   c OPEN-STORE 0= if MISSING-REASON c REFUSE exit then
+   c LOCK-STORE 0= if BUSY-REASON c REFUSE exit then
+   c STORE-ROOT$ FS:EXISTS? 0= if MISSING-REASON c REFUSE exit then
+   HEAP:ALLOCATOR [type] database ALLOC:NEW {: db:^database :}
+   db c CLIENT-DB !
+   c PAGES$ c STORE-ROOT$ db CONFIGURE
+   db START-GC
+   c WELCOME SERVING c CLIENT-STATE ! ;
+: MAKE-STORE-DIR ( ^client -- ) {: c:^ :}
+   [: c STORE$ FS:MAKE-DIR ;] catch {: code:n :}
+   code 0<> if FS:ERRNO FS:EEXIST <> if code FILE-THROW then then ;
+\ CREATE-STORE's pages and root, in a handle of the session's own.
+: MAKE-STORE ( ^client -- ) {: c:^ :}
+   HEAP:ALLOCATOR HANDLE-BYTES ALLOC:BYTES drop {: h:^u8 :}
+   [: h [: c PAGES$ c STORE-ROOT$ CREATE-STORE CLOSE ;] WITH-HANDLE ;]
+   [: HEAP:ALLOCATOR h ALLOC:FREE ;] finally ;
+\ create: the store's directory made where absent and locked, its pages
+\ and root made and the caller's directory synced, WELCOME sent.
+: SERVE-CREATE ( ^client -- ) {: c:^ :}
+   c MAKE-STORE-DIR
+   c OPEN-STORE 0= if MISSING-REASON c REFUSE exit then
+   c LOCK-STORE 0= if BUSY-REASON c REFUSE exit then
+   c STORE-ROOT$ FS:EXISTS? if EXISTS-REASON c REFUSE exit then
+   c MAKE-STORE
+   [: c CLIENT-DIR @ FS:SYNC-DIR ;] s" the stores directory sync failed" DURABLE
+   c WELCOME BY-ANSWER c ENDS ;
+
+\ HELLO's fields read into the session, the name's bytes as its name.
+: HELLO@ ( n ^client -- ) {: len:n c:^ :}
+   c CLIENT-BUF @ {: p:^u8 :}
+   p LE:U64@ c CLIENT-PROTOCOL !  p 8 + LE:U64@ c CLIENT-VERSION !
+   p 16 + c@ c CLIENT-OP !  p 17 + c@ {: n:n :}
+   len HELLO-FIXED n + <> if
+      s" protocol violation: HELLO's length is not its fields'" VIOLATION
+   then
+   p HELLO-FIXED + c CLIENT-PATHS @ n BYTE-COPY n c CLIENT-NAME-LEN ! ;
+: OP? ( ^client -- bool )
+   CLIENT-OP @ {: op:n :} op ATTACH-OP = op CREATE-OP = or ;
+\ greeting: HELLO read and answered.
+: GREET ( ^client -- ) {: c:^ :}
+   c NEXT-HEAD 0= if 2drop exit then {: kind:n len:n :}
+   kind HELLO-KIND <> if s" protocol violation: the first frame is not HELLO" VIOLATION then
+   len HELLO-FIXED < len HELLO-FIXED 255 + > or if
+      s" protocol violation: HELLO's length is not its fields'" VIOLATION
+   then
+   c CLIENT-BUF @ len c RECEIVE 0= if exit then
+   len c HELLO@ c START-LINE
+   c CLIENT-PROTOCOL @ PROTOCOL <> c CLIENT-VERSION @ VERSION <> or if
+      MISMATCH-REASON c REFUSE exit
+   then
+   c OP? 0= if s" protocol violation: HELLO names an op this server does not serve" VIOLATION then
+   c NAME$ NAME? 0= if NAME-REASON c REFUSE exit then
+   c STORE-PATHS
+   c CLIENT-OP @ ATTACH-OP = if c SERVE-ATTACH else c SERVE-CREATE then ;
+
+\ The index of the lease with request id n, -1 for none.
+: LEASE-INDEX ( n ^client -- n ) {: id:n c:^ :}
+   -1 c CLIENT-LEASES @ VEC:COUNT 0 ?do
+      c CLIENT-LEASES @ i VEC:AT LEASE-ID @ id = if drop i leave then
+   loop ;
+\ The index of the pair at token n, -1 for none.
+: PAIR-INDEX ( n ^client -- n ) {: token:n c:^ :}
+   -1 c CLIENT-PAIRS @ VEC:COUNT 0 ?do
+      c CLIENT-PAIRS @ i VEC:AT PAIR-TOKEN @ token = if drop i leave then
+   loop ;
+\ The record at index i removed, the last moved into its place.
+: CUT-LEASE ( n ^client -- ) {: i:n c:^ :}
+   c CLIENT-LEASES @ {: v:^VEC:vector<lease> :}
+   v v VEC:COUNT 1- VEC:AT @ v i VEC:AT !  v v VEC:COUNT 1- VEC:RESIZE-N ;
+: CUT-PAIR ( n ^client -- ) {: i:n c:^ :}
+   c CLIENT-PAIRS @ {: v:^VEC:vector<pair> :}
+   v v VEC:COUNT 1- VEC:AT @ v i VEC:AT !  v v VEC:COUNT 1- VEC:RESIZE-N ;
+\ In the handle the pair at token is open in: its record, made with a
+\ descriptor of the session's own on its first lease, takes one more lease
+\ and the handle's end where that is larger.
+: HOLD-PAIR ( n ^client -- ) {: token:n c:^ :}
+   token c PAIR-INDEX {: i:n :}
+   c CLIENT-PAIRS @ {: v:^VEC:vector<pair> :}
+   i 0 < if
+      v v VEC:COUNT 1+ VEC:RESERVE-N
+      DATA FD:DUPLICATE FD>N {: f:n :}
+      v VEC:PUSH {: p:^pair :}
+      token p PAIR-TOKEN ! f p PAIR-FD ! COMMITTED-END @ p PAIR-END !
+      1 p PAIR-LEASES ! exit
+   then
+   v i VEC:AT {: p:^pair :}
+   p PAIR-END @ COMMITTED-END @ max p PAIR-END !  1 p PAIR-LEASES +! ;
+\ In the active handle: the session's selected pair opened and held, its
+\ root record copied to PINNED's place in the buffer; answers its token.
+: PIN-OPEN ( ^session ^client -- n ) {: st:^session c:^ :}
+   st OPEN-SELECTED-MODE {: token:n :}
+   [: token c HOLD-PAIR
+      GENERATION @ COMMITTED-ROOT @ ROOT-RECORD$ STR:DATA
+      c CLIENT-BUF @ HEAD-BYTES 16 + + ROOT-BYTES BYTE-COPY ;]
+   ['] CLOSE finally token ;
+\ PIN: the selected pair opened in st's handle and held for id, PINNED sent.
+: SERVE-PIN ( ^session ^client -- ) {: st:^session c:^ :}
+   c CLIENT-BUF @ LE:U64@ {: id:n :}
+   id c LEASE-INDEX 0 < 0= if
+      s" protocol violation: PIN repeats the id of a pin it holds" VIOLATION
+   then
+   c CLIENT-LEASES @ dup VEC:COUNT 1+ VEC:RESERVE-N
+   st SESSION-STORAGE @ [: st c PIN-OPEN ;] WITH-HANDLE {: token:n :}
+   c CLIENT-LEASES @ VEC:PUSH {: l:^lease :}
+   id l LEASE-ID ! token l LEASE-TOKEN ! 1 c CLIENT-PINS +!
+   c CLIENT-BUF @ {: p:^u8 :}
+   PINNED-KIND 16 ROOT-BYTES + p HEAD!
+   id p HEAD-BYTES + LE:U64! token p HEAD-BYTES 8 + + LE:U64!
+   16 ROOT-BYTES + c SEND ;
+\ UNPIN: the lease gone, its pair's descriptor closed with its last lease.
+: SERVE-UNPIN ( ^client -- ) {: c:^ :}
+   c CLIENT-BUF @ LE:U64@ c LEASE-INDEX {: i:n :}
+   i 0 < if s" protocol violation: UNPIN names an id no pin holds" VIOLATION then
+   c CLIENT-LEASES @ i VEC:AT LEASE-TOKEN @ {: token:n :}
+   i c CUT-LEASE
+   token c PAIR-INDEX {: j:n :}
+   c CLIENT-PAIRS @ j VEC:AT {: p:^pair :}
+   -1 p PAIR-LEASES +!
+   p PAIR-LEASES @ 0= if p PAIR-FD @ OS-FILE:CLOSE j c CUT-PAIR then ;
+\ FETCHED for id under the send gate: count pages of descriptor f from page
+\ first, read with pread into the buffer CHUNK-PAGES at a time, each chunk
+\ written; the frame's head goes before the first.
+: STREAM ( n n n n ^client -- ) {: id:n f:n first:n count:n c:^ :}
+   c CLIENT-BUF @ {: p:^u8 :}
+   FETCHED-KIND count PAGE-BYTES * 8 + p HEAD!  id p HEAD-BYTES + LE:U64!
+   HEAD-BYTES 8 + first count
+   begin dup 0 > while
+      {: at:n page:n left:n :}
+      left CHUNK-PAGES min {: k:n :}
+      f >FD page OFFSET p at + k PAGE-BYTES * PREAD-EXACT
+      p at k PAGE-BYTES * + >str c TRANSMIT
+      0 page k + left k -
+   repeat drop drop drop ;
+\ FETCH: only of a pinned token's pages, up to the largest end its pins gave.
+: SERVE-FETCH ( ^client -- ) {: c:^ :}
+   c CLIENT-BUF @ {: p:^u8 :}
+   p LE:U64@ p 8 + LE:U64@ p 16 + LE:U64@ p 24 + LE:U64@
+   {: id:n token:n first:n count:n :}
+   token c PAIR-INDEX {: i:n :}
+   i 0 < if s" protocol violation: FETCH names a token no pin holds" VIOLATION then
+   c CLIENT-PAIRS @ i VEC:AT {: pr:^pair :}
+   first 1 < count 1 < or count FETCH-MOST > or if
+      s" protocol violation: FETCH asks for no page, or more than a FETCHED holds" VIOLATION
+   then
+   first pr PAIR-END @ > first count + 1- pr PAIR-END @ > or if
+      s" protocol violation: FETCH reaches past the end its pins gave" VIOLATION
+   then
+   pr PAIR-FD @ {: f:n :}
+   c [: id f first count c STREAM ;] SENDING
+   1 c CLIENT-FETCHES +! count c CLIENT-FETCHED +! ;
+: UNSERVED ( n -- ) {: kind:n :}
+   REASON:OPEN s" protocol violation: a frame of kind " REASON:APPEND
+   kind FMT:INT$ REASON:APPEND s"  while the session serves" REASON:APPEND
+   E-SESSION REASON:STOP ;
+\ serving: one frame read and answered.
+: SERVE-FRAME ( ^session ^client -- ) {: st:^session c:^ :}
+   c NEXT-HEAD 0= if 2drop exit then {: kind:n len:n :}
+   kind PIN-KIND = if len 8 c BODY if st c SERVE-PIN then exit then
+   kind UNPIN-KIND = if len 8 c BODY if c SERVE-UNPIN then exit then
+   kind FETCH-KIND = if len 32 c BODY if c SERVE-FETCH then exit then
+   kind UNSERVED ;
+: SERVE-FRAMES ( ^session ^client -- ) {: st:^session c:^ :}
+   begin c CLIENT-STATE @ SERVING = while st c SERVE-FRAME repeat ;
+: PARTS ( ^client -- ) {: c:^ :}
+   c SEND-GATE TASK:FACILITY-INIT
+   HEAP:ALLOCATOR CLIENT-BUF-BYTES ALLOC:BYTES drop c CLIENT-BUF !
+   HEAP:ALLOCATOR PATHS-BYTES ALLOC:BYTES drop c CLIENT-PATHS !
+   HEAP:ALLOCATOR 0 [type] lease VEC:NEW c CLIENT-LEASES !
+   HEAP:ALLOCATOR 0 [type] pair VEC:NEW c CLIENT-PAIRS ! ;
+\ The session machine from greeting: the 101 and HELLO answered, then, for
+\ an attach, frames served in a session of the database's until it ends.
+: SESSION ( ^client -- ) {: c:^ :}
+   c PARTS
+   c [: S\" HTTP/1.1 101 Switching Protocols\r\nUpgrade: habu-db\r\nConnection: Upgrade\r\n\r\n"
+      c TRANSMIT ;] SENDING
+   c CLIENT-CONN @ true TCP4:NODELAY! MATCH TCP4:status
+      ok OF ENDOF
+      failed OF s" the connection's TCP_NODELAY could not be set" LOST ENDOF
+   ;MATCH
+   c GREET
+   c CLIENT-STATE @ SERVING = if
+      c CLIENT-DB @ [: c SERVE-FRAMES ;] WITH-SESSION
+   then ;
+: CLOSE-PAIRS ( ^client -- ) {: c:^ :}
+   c CLIENT-PAIRS @ {: v:^VEC:vector<pair> :}
+   v NULL-PTR = if exit then
+   v VEC:COUNT 0 ?do v i VEC:AT PAIR-FD @ OS-FILE:CLOSE loop
+   v VEC:DELETE ;
+\ STOP-GC's code, the database's map dropped and the database freed.
+: FREE-DB ( ^client -- n ) {: c:^ :}
+   c CLIENT-DB @ {: db:^database :}
+   db NULL-PTR = if 0 exit then
+   [: db STOP-GC ;] catch {: gc:n :}
+   db DROP-MAP HEAP:ALLOCATOR db ALLOC:DELETE gc ;
+\ The finally's steps, in order: the socket shut down unless the session
+\ ended at the client's end of stream, so a task sending on it, and the
+\ client, see the end; every pair's descriptor closed; the store's lock
+\ closed; the collector stopped, which waits for a running copy (it has no
+\ halt point); the database freed; the connection closed; the end logged,
+\ code the throw that ended the session.
+: RELEASE ( n ^client -- ) {: code:n c:^ :}
+   code 0<> c CLIENT-ENDED @ BY-STREAM <> or if
+      c CLIENT-CONN @ TCP4:BOTH TCP4:SHUTDOWN drop
+   then
+   c CLOSE-PAIRS
+   c CLIENT-LOCK @ 0<> if c CLIENT-LOCK @ 1- OS-FILE:CLOSE then
+   c FREE-DB {: gc:n :}
+   c CLIENT-CONN @ TCP4:CLOSE drop
+   code gc c END-LINE ;
+: FREE-CLIENT ( ^client -- ) {: c:^ :}
+   c CLIENT-LEASES @ VEC:DELETE
+   HEAP:ALLOCATOR c CLIENT-BUF @ ALLOC:FREE
+   HEAP:ALLOCATOR c CLIENT-PATHS @ ALLOC:FREE
+   HEAP:ALLOCATOR c ALLOC:DELETE ;
+\ DB:SERVE's finally, its halts deferred so a halt cuts none of its steps.
+: SETTLE ( n ^client -- ) {: code:n c:^ :}
+   TASK:DEFER-ENTER
+   [: code c RELEASE ;] [: c FREE-CLIENT TASK:DEFER-LEAVE ;] finally ;
+
+public
+\ Serves one client's session of the stores in dir, each a directory
+\ <dir>/<name> holding its pages and root, on the connection the caller's
+\ HTTP handler took (HTTP:TAKE-OVER), inside that handler: early is the
+\ bytes it read past the request, valid only until the handler ends. Writes
+\ the 101, runs the session machine to its end, logged with tag
+\ served-store, and closes the connection; it throws only a failed
+\ allocation of the session's record, after closing the connection.
+: SERVE ( TCP4:connection str str -- ) {: conn:TCP4:connection early:str dir:str :}
+   NULL-PTR [: drop HEAP:ALLOCATOR [type] client ALLOC:NEW ;] catch {: code:n :}
+   code 0<> if drop conn TCP4:CLOSE drop code throw then
+   {: c:^client :}
+   conn c CLIENT-CONN ! early STR:DATA c CLIENT-EARLY !
+   early STR:LEN c CLIENT-EARLY-LEN ! dir c CLIENT-DIR ! mono-ns c CLIENT-START !
+   [: c SESSION ;] catch c SETTLE ;
 
 ;package

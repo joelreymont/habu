@@ -1,0 +1,289 @@
+\ db-serve-test.f - DB:SERVE over loopback, each session on a task of the
+\ test's that accepts one connection, driven by a raw-frame client of the
+\ test's own that speaks protocol 1 over page version 1: a create, its HELLO
+\ partly in the early bytes, then an attach; a second attach refused busy,
+\ then granted once the first connection has ended; a HELLO of another
+\ protocol and one of another page version each refused with the server's
+\ numbers; a bad name refused; PIN answered with the root file's record and
+\ FETCH with the pages file's bytes; UNPIN, after which a FETCH of its token
+\ is a violation, as are a FETCH past its pin's end and TURN, each ending
+\ the session, which the client reads as the end of stream; a connection
+\ dropped while pinned gives back its pair's descriptor, its maps and the
+\ store's lock as its session ends. Descriptors and maps are counted on
+\ Linux only.
+\ Run: bin/hb --load src/lib/db-serve-test.f
+require src/core/exit-status.f
+require src/lib/test/assert.f
+require src/lib/adt/result.f
+require src/lib/db.f
+require src/lib/net/tcp4.f
+require src/lib/task.f
+require src/lib/fs.f
+require src/lib/fs-mutate.f
+require src/lib/fs-list.f
+require src/lib/span.f
+require src/lib/string.f
+require src/lib/le.f
+
+package DB-SERVE-TEST
+
+$7F000001 constant LOOPBACK
+\ The wire this client speaks.
+1 constant PROTOCOL
+1 constant PAGE-VERSION
+1 constant HELLO-KIND
+2 constant WELCOME-KIND
+3 constant REFUSED-KIND
+4 constant PIN-KIND
+5 constant PINNED-KIND
+6 constant UNPIN-KIND
+7 constant FETCH-KIND
+8 constant FETCHED-KIND
+9 constant TURN-KIND
+1 constant ATTACH-OP
+2 constant CREATE-OP
+1 constant MISMATCH-REASON
+4 constant BUSY-REASON
+5 constant NAME-REASON
+512 constant PAGE-BYTES
+48 constant ROOT-BYTES
+\ The HELLO bytes the create's task reads before DB:SERVE, as an HTTP
+\ server reads past the request: the head and part of the body.
+9 constant EARLY-BYTES
+1048576 constant FILE-CAP
+
+variable LISTENER
+variable PORT
+variable CLIENT       \ the client's connection
+variable HELD         \ the first attach's connection while another runs
+variable FOUND        \ descriptors found on the pages file
+create DIR PATH-CAP allot
+variable DIR-U
+create STORE-AT PATH-CAP allot
+variable STORE-U
+create PAGES-AT PATH-CAP allot
+variable PAGES-U
+create ROOT-AT PATH-CAP allot
+variable ROOT-U
+create FD-AT PATH-CAP allot
+create LINK PATH-CAP allot
+create OUT 1024 allot
+create IN FILE-CAP allot
+create FILE FILE-CAP allot
+create ROOT-FILE 64 allot
+create EARLY 16 allot
+create MAPS 262144 allot
+create BODY-BYTES 4096 allot
+create RAW DB:HANDLE-BYTES allot
+1048576 TASK:TASK FIRST-TASK
+1048576 TASK:TASK SECOND-TASK
+
+: DIR$ ( -- str ) DIR DIR-U @ >str ;
+: PAGES$ ( -- str ) PAGES-AT PAGES-U @ >str ;
+: ROOT$ ( -- str ) ROOT-AT ROOT-U @ >str ;
+: STOP ( str -- ) EXIT-STATUS:FAILURE die ;
+\ A fresh private directory of stores, and the paths of its store alpha.
+: SETUP ( -- )
+   s" hb-db-serve" FS:MKTEMP-DIR {: made:str :}
+   made STR:DATA DIR made STR:LEN BYTE-COPY made STR:LEN DIR-U !
+   DIR$ s" alpha" STORE-AT FS:JOIN-PATH STORE-U !
+   STORE-AT STORE-U @ >str s" pages" PAGES-AT FS:JOIN-PATH PAGES-U !
+   STORE-AT STORE-U @ >str s" root" ROOT-AT FS:JOIN-PATH ROOT-U ! ;
+
+: OK? ( TCP4:status -- )
+   MATCH TCP4:status
+      ok OF ENDOF
+      failed OF drop s" a socket call failed" STOP ENDOF
+   ;MATCH ;
+\ The listener each session's task accepts its connection from.
+: LISTEN ( -- )
+   LOOPBACK TCP4:ADDRESS 0 TCP4:PORT TCP4:BIND MATCH TCP4:bind-result
+      bound OF TCP4:LISTENER>N LISTENER ! ENDOF
+      failed OF drop s" bind failed" STOP ENDOF
+   ;MATCH
+   LISTENER @ TCP4:>LISTENER 4 TCP4:LISTEN OK?
+   LISTENER @ TCP4:>LISTENER TCP4:LOCAL MATCH TCP4:endpoint-result
+      endpoint OF TCP4:PORT>N PORT ! drop ENDOF
+      failed OF drop s" the listener's port is unknown" STOP ENDOF
+   ;MATCH ;
+: ACCEPTED ( -- TCP4:connection )
+   LISTENER @ TCP4:>LISTENER TCP4:ACCEPT MATCH TCP4:accept-result
+      accepted OF drop drop ENDOF
+      failed OF drop s" accept failed" STOP ENDOF
+   ;MATCH ;
+\ A session's task: one connection accepted and served.
+: SERVE-ONE ( -- ) ACCEPTED s" " DIR$ DB:SERVE 0 TASK:RETURN ;
+\ As SERVE-ONE, the first EARLY-BYTES the client sent read first and given
+\ to DB:SERVE as the bytes the HTTP server read past the request.
+: SERVE-EARLY ( -- )
+   ACCEPTED {: conn:TCP4:connection :}
+   conn EARLY EARLY-BYTES TCP4:TRANSFER-BYTES TCP4:READ-EXACT
+   MATCH TCP4:read-result
+      data OF drop ENDOF
+      closed OF drop s" no early bytes came" STOP ENDOF
+      failed OF drop s" the early bytes' read failed" STOP ENDOF
+   ;MATCH
+   conn EARLY EARLY-BYTES >str DIR$ DB:SERVE 0 TASK:RETURN ;
+: JOINED ( ^n -- )
+   TASK:JOIN MATCH result
+      ok OF drop ENDOF
+      err OF drop s" a session's task failed" T-FAIL-AS ENDOF
+   ;MATCH ;
+
+: CONN ( -- TCP4:connection ) CLIENT @ TCP4:>CONNECTION ;
+: CONNECT ( -- )
+   LOOPBACK TCP4:ADDRESS PORT @ TCP4:PORT TCP4:CONNECT
+   MATCH TCP4:connect-result
+      connected OF TCP4:CONNECTION>N CLIENT ! ENDOF
+      failed OF drop s" connect failed" STOP ENDOF
+   ;MATCH ;
+: HANG-UP ( -- ) CONN TCP4:CLOSE OK? ;
+: SEND ( n -- ) {: len:n :} CONN OUT len >str TCP4:WRITE OK? ;
+: HEAD! ( u8 n -- ) {: kind:u8 len:n :} kind OUT c! len OUT 1 + LE:U32! ;
+: FIELD! ( n n -- ) {: v:n at:n :} v OUT 5 + at + LE:U64! ;
+: HELLO ( n n u8 str -- ) {: protocol:n version:n op:u8 name:str :}
+   HELLO-KIND 18 name STR:LEN + HEAD!
+   protocol 0 FIELD! version 8 FIELD! op OUT 21 + c!
+   name STR:LEN >U8 OUT 22 + c!
+   name STR:DATA OUT 23 + name STR:LEN BYTE-COPY
+   23 name STR:LEN + SEND ;
+\ PIN, UNPIN or TURN for id.
+: REQUEST ( u8 n -- ) {: kind:u8 id:n :} kind 8 HEAD! id 0 FIELD! 13 SEND ;
+: FETCH ( n n n n -- ) {: id:n token:n first:n count:n :}
+   FETCH-KIND 32 HEAD!
+   id 0 FIELD! token 8 FIELD! first 16 FIELD! count 24 FIELD! 37 SEND ;
+
+\ n bytes read into IN at offset at; false at the end of stream.
+: TAKE ( n n -- bool ) {: at:n len:n :}
+   CONN IN at + len TCP4:TRANSFER-BYTES TCP4:READ-EXACT
+   MATCH TCP4:read-result
+      data OF drop true ENDOF
+      closed OF drop false ENDOF
+      failed OF drop s" a client read failed" T-FAIL-AS false ENDOF
+   ;MATCH ;
+: RESPONSE$ ( -- str )
+   S\" HTTP/1.1 101 Switching Protocols\r\nUpgrade: habu-db\r\nConnection: Upgrade\r\n\r\n" ;
+\ The 101 DB:SERVE writes before any frame.
+: SWITCHED ( -- )
+   RESPONSE$ STR:LEN {: n:n :} 0 n TAKE TTRUE IN n >str RESPONSE$ T$= ;
+\ The next frame read into IN: its kind and body length; -1 0 at the end
+\ of stream.
+: ANSWER ( -- n n )
+   0 5 TAKE 0= if -1 0 exit then
+   IN c@ IN 1 + LE:U32@ {: kind:n len:n :}
+   5 len TAKE 0= if -1 0 exit then kind len ;
+: BODY@ ( n -- n ) IN 5 + + LE:U64@ ;
+\ The server has ended the session: the client reads the end of stream.
+: ENDED ( -- ) 0 1 TAKE TFALSE ;
+: WELCOMED ( -- ) ANSWER 0 T= WELCOME-KIND T= ;
+: REFUSED ( n -- ) {: reason:n :}
+   ANSWER 17 T= REFUSED-KIND T=
+   IN 5 + c@ reason T= 1 BODY@ PROTOCOL T= 9 BODY@ PAGE-VERSION T= ;
+\ A session of task's opened with a HELLO for op on name, its 101 read.
+: OPEN ( ^n n n u8 str -- ) {: task:^n protocol:n version:n op:u8 name:str :}
+   ['] SERVE-ONE task TASK:ACTIVATE
+   CONNECT protocol version op name HELLO SWITCHED ;
+: ATTACH ( ^n -- ) PROTOCOL PAGE-VERSION ATTACH-OP s" alpha" OPEN ;
+\ PIN for id answered: its token.
+: PINNED ( n -- n ) {: id:n :}
+   PIN-KIND id REQUEST ANSWER 16 ROOT-BYTES + T= PINNED-KIND T=
+   0 BODY@ id T= 8 BODY@ ;
+\ The root record the last PINNED holds: its root page is its end.
+: RECORD$ ( -- str ) IN 5 + 16 + ROOT-BYTES >str ;
+: END@ ( -- n ) IN 5 + 16 + 32 + LE:U64@ ;
+
+\ Bodies across more pages than FETCHED streams at once, and plain keys.
+: SEED ( -- )
+   [: 14 1 do i 41 BODY-BYTES 4096 >str DB:PUT-BODY loop
+      200 100 do i i 7 * DB:PUT loop ;] DB:WITH-TRANSACTION ;
+
+\ This process's descriptors on alpha's pages file, read through
+\ /proc/self/fd; one closed while the listing runs is not counted.
+: FD-ENTRY ( str -- ) {: name:str :}
+   s" /proc/self/fd" name FD-AT FS:JOIN-PATH {: n:n :}
+   0 [: drop FD-AT n >str LINK PATH-CAP SPAN:MAKE FS:READ-LINK ;] catch
+   {: code:n :}
+   code 0<> if drop exit then
+   LINK swap >str s" /alpha/pages" STR:ENDS-WITH? if 1 FOUND +! then ;
+: HELD-FDS ( -- n )
+   0 FOUND ! s" /proc/self/fd" [: FD-ENTRY ;] FS-LIST:EACH FOUND @ ;
+\ This process's mappings of the pages file.
+: MAPPINGS ( -- n )
+   s" /proc/self/maps" MAPS 262144 FS:READ-ALL {: len:n :}
+   MAPS len >str PAGES$ STR:COUNT-SUB ;
+
+: CREATE-CASE ( -- )
+   s" a create, its HELLO partly early" T-LABEL
+   ['] SERVE-EARLY FIRST-TASK TASK:ACTIVATE
+   CONNECT PROTOCOL PAGE-VERSION CREATE-OP s" alpha" HELLO SWITCHED
+   WELCOMED ENDED HANG-UP FIRST-TASK JOINED
+   ROOT$ FS:EXISTS? TTRUE
+   RAW PAGES$ ROOT$ ['] SEED DB:WITH-WRITER ;
+\ PIN gives the root file's record; FETCH of its pages gives the pages
+\ file's bytes, past one write's chunk. Answers the pin's token.
+: FETCH-CASE ( -- n )
+   s" PIN and FETCH of an attached store" T-LABEL
+   7 PINNED {: token:n :}
+   ROOT$ ROOT-FILE 64 FS:READ-ALL ROOT-BYTES T=
+   RECORD$ ROOT-FILE ROOT-BYTES >str T$=
+   END@ {: end:n :}
+   end 64 > TTRUE
+   8 token 1 end FETCH
+   ANSWER end PAGE-BYTES * 8 + T= FETCHED-KIND T= 0 BODY@ 8 T=
+   PAGES$ FILE FILE-CAP FS:READ-ALL end PAGE-BYTES * T=
+   IN 13 + end PAGE-BYTES * >str FILE end PAGE-BYTES * >str STR:= TTRUE
+   token ;
+\ A second attach while the first is open is refused busy.
+: BUSY-CASE ( -- )
+   s" a second attach refused busy" T-LABEL
+   CLIENT @ HELD !
+   SECOND-TASK ATTACH BUSY-REASON REFUSED ENDED HANG-UP SECOND-TASK JOINED
+   HELD @ CLIENT ! ;
+\ UNPIN keeps the session; a FETCH of a token no pin holds then ends it.
+: UNPIN-CASE ( n -- ) {: token:n :}
+   s" UNPIN, then a FETCH of its token" T-LABEL
+   UNPIN-KIND 7 REQUEST
+   9 PINNED token T=
+   UNPIN-KIND 9 REQUEST
+   10 token 1 1 FETCH ENDED HANG-UP FIRST-TASK JOINED ;
+\ The first connection ended: an attach is granted, and dropped while
+\ pinned it gives back its pair's descriptor, maps and lock at once.
+: DROP-CASE ( -- )
+   s" granted once the first has ended; dropped while pinned" T-LABEL
+   FIRST-TASK ATTACH WELCOMED
+   1 PINNED drop
+   HB-TARGET-LINUX? if HELD-FDS 0 > TTRUE then
+   HANG-UP FIRST-TASK JOINED
+   HB-TARGET-LINUX? if HELD-FDS 0 T= MAPPINGS 0 T= then ;
+: PAST-END-CASE ( -- )
+   s" a FETCH past its pin's end" T-LABEL
+   FIRST-TASK ATTACH WELCOMED
+   2 PINNED {: token:n :} END@ {: end:n :}
+   3 token 1 end 1+ FETCH ENDED HANG-UP FIRST-TASK JOINED ;
+: TURN-CASE ( -- )
+   s" TURN" T-LABEL
+   FIRST-TASK ATTACH WELCOMED
+   TURN-KIND 4 REQUEST ENDED HANG-UP FIRST-TASK JOINED ;
+: REFUSED-CASE ( n n u8 str n -- ) {: protocol:n version:n op:u8 name:str reason:n :}
+   FIRST-TASK protocol version op name OPEN
+   reason REFUSED ENDED HANG-UP FIRST-TASK JOINED ;
+: REFUSALS ( -- )
+   s" another protocol refused" T-LABEL
+   PROTOCOL 1+ PAGE-VERSION ATTACH-OP s" alpha" MISMATCH-REASON REFUSED-CASE
+   s" another page version refused" T-LABEL
+   PROTOCOL PAGE-VERSION 1+ ATTACH-OP s" alpha" MISMATCH-REASON REFUSED-CASE
+   s" a bad name refused" T-LABEL
+   PROTOCOL PAGE-VERSION ATTACH-OP s" Bad_Name" NAME-REASON REFUSED-CASE ;
+
+: CASES ( -- )
+   LISTEN CREATE-CASE
+   FIRST-TASK ATTACH WELCOMED
+   FETCH-CASE BUSY-CASE UNPIN-CASE
+   DROP-CASE PAST-END-CASE TURN-CASE REFUSALS
+   LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER OK? ;
+: RUN ( -- )
+   T-RESET SETUP
+   ['] CASES [: DIR$ FS:REMOVE-TREE ;] finally
+   T-REPORT ;
+RUN
+;package
