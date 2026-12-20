@@ -3829,11 +3829,12 @@ TASK:+USER CHARGES nullable<charge>
    c VECTORS-BUF c VECTOR-BYTES BUF:N>BLEN BUF:GROW SPAN:$ STR:DATA ;
 
 
-\ A number narrowed to binary32 bits; a NaN or infinity is E-RESPONSE.
+\ A number's text rounded once to binary32 bits (NARROW of PARSE-F32's widened
+\ value is exact); one past binary32's range rounds to infinity, E-RESPONSE.
 : COMPONENT-BITS ( JSON:value -- n )
    {: x :}
    x JSON:NUMBER? 0= if E-RESPONSE throw then
-   x JSON:TEXT$ F64-TEXT:PARSE MATCH result
+   x JSON:TEXT$ F64-TEXT:PARSE-F32 MATCH result
       ok OF F32:NARROW ENDOF
       err OF drop E-RESPONSE throw ENDOF
    ;MATCH

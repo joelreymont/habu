@@ -1420,6 +1420,13 @@ variable KEPT-U
       response [: S\" {\qembeddings\q:[[1e39,0,1]]}" JSON:WRITE-RAW ;]
       HTTP:JSON! exit
    then
+   \ 1 + 2^-24 + 10^-25, just past halfway from 1 to binary32's next value:
+   \ read as binary64 first, it becomes the halfway point and ties to 1
+   \ (dot habu-parse-model-f-ca95ad10).
+   i s" past-half" STR:= if
+      response [: S\" {\qembeddings\q:[[1.0000000596046447753906251,0,1]]}" JSON:WRITE-RAW ;]
+      HTTP:JSON! exit
+   then
    i s" too-large" STR:= if
       response 400 HTTP:STATUS!
       response [: S\" {\qerror\q:\qthe input length exceeds the context length\q}" JSON:WRITE-RAW ;] HTTP:JSON!
@@ -6466,6 +6473,9 @@ $2000000 constant STALL-U
    s" bad-dims" EMBED-ERROR
    s" bad-finite" EMBED-ERROR
    s" bad-single" EMBED-ERROR
+   s" past-half" INPUTS
+   M MODEL:EMBED
+   0 M MODEL:VECTOR@ $3F800001 0 $3F800000 VECTOR-IS
    s" too-large" INPUTS
    EMBED-CODE MODEL:E-CAPACITY = ASSERT
    M MODEL:HTTP-STATUS 400 = ASSERT
