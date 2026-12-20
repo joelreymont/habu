@@ -567,6 +567,14 @@ public
    b 0<> if b v APPEND-BSTR then
    v VEC:BYTES ;
 
+\ Some of the BSTR's text copied into the arena, the empty text for a
+\ zero-length one, and the BSTR freed; none for a null BSTR, which .NET reads
+\ as a null string.
+: BSTR>? ( ^ARENA:arena n -- option<str> )
+   {: a:^ b:n :}
+   b 0= if OPTION:NONE exit then
+   a b BSTR> OPTION:SOME ;
+
 \ The task's latest E-COM: its HRESULT and its IErrorInfo description, empty
 \ when the call set none. Valid until the task's next E-COM.
 : FAILURE ( -- n str )

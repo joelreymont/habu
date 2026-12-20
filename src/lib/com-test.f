@@ -15,10 +15,13 @@
 \ RELEASE-IF's refusal; RELEASE-NOW not releasing at once, releasing twice,
 \ or leaving its arena a reference to release; IDENTITY not a COM:OBJECT's
 \ own pointer, differing between two pointers to one object, or changing the
-\ count; NULL? answering false for NULL or true for a live interface.
+\ count; NULL? answering false for NULL or true for a live interface; BSTR>?
+\ answering some for a null BSTR, or other than some of its text for a
+\ zero-length or non-empty one.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-object.f
+require src/lib/adt/option.f
 require src/lib/arena.f
 require src/lib/ffi-abi.f
 require src/lib/ffi-callback.f
@@ -278,6 +281,33 @@ create PLAIN-VTBL 3 cells allot
    s" e acute and U+1F600 come back through >BSTR and BSTR>" T-LABEL
    a s\" \xC3\xA9 \xF0\x9F\x98\x80" ROUND-TRIP s\" \xC3\xA9 \xF0\x9F\x98\x80" T$= ;
 
+\ The option holds the text.
+: SOME$= ( option<str> str -- )
+   {: want:str :}
+   MATCH option
+      none OF false TTRUE ENDOF
+      some OF want T$= ENDOF
+   ;MATCH ;
+
+: NONE? ( option<str> -- )
+   MATCH option
+      none OF true TTRUE ENDOF
+      some OF drop false TTRUE ENDOF
+   ;MATCH ;
+
+: TEST-NULL-BSTR ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" BSTR>? of a null BSTR is none" T-LABEL
+   a 0 COM:BSTR>? NONE?
+   0 0 SYS-ALLOC {: e:n :}
+   s" SysAllocStringLen(NULL, 0) answers a non-null BSTR" T-LABEL
+   e 0<> TTRUE
+   s" BSTR>? of a zero-length BSTR is some empty text" T-LABEL
+   a e COM:BSTR>? s" " SOME$=
+   a s" abc" COM:>BSTR {: b:n :}
+   s" BSTR>? of abc is some abc" T-LABEL
+   a  b b SYS-LEN SYS-ALLOC  COM:BSTR>? s" abc" SOME$= ;
+
 \ A test GUID's text as given and as GUID>TEXT answers it.
 : MIXED ( -- str ) s" {6fDDc324-4E03-4bfe-B185-3d77768dc90F}" ;
 : UPPER ( -- str ) s" {6FDDC324-4E03-4BFE-B185-3D77768DC90F}" ;
@@ -361,6 +391,7 @@ create PLAIN-VTBL 3 cells allot
    {: a:^ :}
    a TEST-TYPELIB
    a TEST-WTF8
+   a TEST-NULL-BSTR
    TEST-VT-NAME
    a TEST-GUID-TEXT
    a WIC-FACTORY IWIC-FACTORY COM:CREATE-INSTANCE {: factory:COM:unknown :}

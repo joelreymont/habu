@@ -15,10 +15,12 @@
 \ (an empty one too); REF>VARIANT taking a referent of another type or an
 \ unsupported VARTYPE, or clearing its argument before rejecting; records not
 \ laid at their type's field offsets; an interface a VARIANT or array holds
-\ released twice or never.
+\ released twice or never; VARIANT>STR? answering some for a VT_BSTR holding
+\ NULL, or other than some empty text for an empty BSTR.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-variant.f
+require src/lib/adt/option.f
 require src/lib/arena.f
 require src/lib/ffi-abi.f
 require src/lib/ieee754.f
@@ -592,6 +594,34 @@ CAST: >ARRAY ( n -- COM:array )
    s" ARRAY-DIMS of a 2-D array is 2" T-LABEL
    sq COM:ARRAY-DIMS 2 T= ;
 
+\ The option holds the text.
+: SOME$= ( option<str> str -- )
+   {: want:str :}
+   MATCH option
+      none OF false TTRUE ENDOF
+      some OF want T$= ENDOF
+   ;MATCH ;
+
+: NONE? ( option<str> -- )
+   MATCH option
+      none OF true TTRUE ENDOF
+      some OF drop false TTRUE ENDOF
+   ;MATCH ;
+
+\ A VT_BSTR VARIANT holding NULL; nothing to clear.
+: NULL-BSTR ( ^ARENA:arena -- ^COM:value )
+   {: a:^ :}
+   a VARIANT-SIZE ARENA:ALLOC drop {: p:^ :}
+   COM:VT-BSTR p LE:U16!
+   p >VALUE ;
+
+: TEST-NULL-BSTR ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" VARIANT>STR? of a VT_BSTR holding NULL is none" T-LABEL
+   a a NULL-BSTR COM:VARIANT>STR? NONE?
+   s" VARIANT>STR? of an empty BSTR is some empty text" T-LABEL
+   a a s" " TEXT COM:VARIANT>STR? s" " SOME$= ;
+
 \ The text E-VARIANT states for a BSTR read as an integer.
 : STATED ( ^COM:value -- n str )
    {: v:^ :}
@@ -658,6 +688,7 @@ CAST: >ARRAY ( n -- COM:array )
    a TEST-NULL
    a TEST-DIMENSIONS
    a TEST-SHAPE
+   a TEST-NULL-BSTR
    a TEST-MISMATCH ;
 
 global

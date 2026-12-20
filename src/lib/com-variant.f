@@ -14,6 +14,7 @@
 \ SafeArrayPutElement read.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
+require src/lib/adt/option.f
 require src/lib/arena.f
 require src/lib/ffi-abi.f
 require src/lib/float32.f
@@ -276,6 +277,15 @@ public
    x VALUE-DATA @ {: b:n :}
    b 0<> if b v COPY-BSTR then
    v VEC:BYTES ;
+
+\ As VARIANT>STR, but none for a null BSTR, which .NET reads as a null
+\ string, and some of the text, maybe empty, otherwise.
+: VARIANT>STR? ( ^ARENA:arena ^value -- option<str> )
+   {: a:^ x:^ :}
+   x VARIANT-TYPE VT-BSTR = if
+      x VALUE-DATA @ 0= if OPTION:NONE exit then
+   then
+   a x VARIANT>STR OPTION:SOME ;
 
 \ AddRef'd and released with the arena; a null interface answers null.
 : VARIANT>UNKNOWN ( ^ARENA:arena ^value -- unknown )
