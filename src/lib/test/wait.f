@@ -2,10 +2,10 @@
 \ test's WAIT line. EXPIRED names a library call's own timeout no case expects:
 \ it throws E-PROC-TIMEOUT, so the test ends as a timeout and not as a FAIL.
 \
-\ STORAGE CLASS. PROCESS-WIDE: the buffers WAIT-BLOCKED, FUTEX-BLOCKED and the
-\ MAIN- words share (Linux's path and text, Windows's thread entry and query
-\ answers), and their count, call number and start address, so one task at a
-\ time reads.
+\ STORAGE CLASS. PROCESS-WIDE: the buffers WAIT-BLOCKED, FUTEX-BLOCKED,
+\ FUTEX-WAITERS and the MAIN- words share (Linux's path and text, Windows's
+\ thread entry and query answers), and their count, call number, futex word
+\ range and start address, so one task at a time reads.
 
 require src/lib/error.f
 require src/lib/task.f
@@ -88,6 +88,8 @@ PATH-CAP BUFFER: SYSCALL-PATH-BUF
 SYSCALL-CAP BUFFER: SYSCALL-BUF
 variable BLOCKED-N
 variable BLOCKED-NR   \ the syscall a count looks for
+variable WORD-AT      \ the futex word's address a count looks for, from
+variable WORD-END     \ WORD-AT to before WORD-END; any while WORD-END is 0
 
 \ The syscall epoll_wait(3) enters: arm64 has only epoll_pwait.
 : EPOLL-NR ( -- n )
@@ -102,12 +104,27 @@ variable BLOCKED-NR   \ the syscall a count looks for
    TID-DIR-BUF n >str s" syscall" SYSCALL-PATH-BUF FS:JOIN-PATH {: m:n :}
    SYSCALL-PATH-BUF m >str ;
 
-: IN-CALL? ( str -- bool )
-   STR:SPACE 0 STR:SPLIT-NEXT drop drop
+: CALL-NR? ( str -- bool )
    STR:>NUMBER? MATCH option
       some OF BLOCKED-NR @ = ENDOF
       none OF false ENDOF
    ;MATCH ;
+
+\ Whether the field, an address in hex after 0x, lies in the word range.
+: WORD-IN? ( str -- bool ) {: at:str :}
+   at s" 0x" STR:STARTS-WITH? 0= if false exit then
+   at 2 at STR:LEN 2 - STR:SLICE STR:HEX>NUMBER? MATCH option
+      some OF dup WORD-AT @ < 0= swap WORD-END @ < and ENDOF
+      none OF false ENDOF
+   ;MATCH ;
+
+\ Whether the syscall file's text names the call a count looks for and, with
+\ a word range, a first argument in it: futex(2)'s first is its word.
+: IN-CALL? ( str -- bool ) {: line:str :}
+   line STR:SPACE 0 STR:SPLIT-NEXT drop {: nr:str next:n :}
+   nr CALL-NR? 0= if false exit then
+   WORD-END @ 0= if true exit then
+   line STR:SPACE next STR:SPLIT-NEXT drop drop WORD-IN? ;
 
 : TID-COUNT ( str -- )
    SYSCALL-PATH SYSCALL-BUF SYSCALL-CAP FS:READ-ALL {: len:n :}
@@ -119,11 +136,16 @@ variable BLOCKED-NR   \ the syscall a count looks for
    rc 0= rc E-FS-OPEN = or rc E-FS-IO = or if exit then
    rc throw ;
 
-\ How many of the process's threads are blocked in the syscall n.
-: BLOCKED-IN ( n -- n )
+\ How many of the process's threads are blocked in the syscall n, within
+\ the word range when it has one.
+: COUNT-CALL ( n -- n )
    BLOCKED-NR !  0 BLOCKED-N !
    s" /proc/self/task" [: TID-SEEN ;] FS-LIST:EACH
    BLOCKED-N @ ;
+
+\ How many of the process's threads are blocked in the syscall n.
+: BLOCKED-IN ( n -- n )
+   0 WORD-END !  COUNT-CALL ;
 
 public
 
@@ -134,6 +156,14 @@ public
 \ How many of the process's threads are blocked in futex(2), where a
 \ TASK:WAIT parks and a contended lock waits.
 : FUTEX-BLOCKED ( -- n ) FUTEX-NR BLOCKED-IN ;
+
+\ How many of the process's threads are blocked in futex(2) on a word in the
+\ n bytes at the address: the waiters of the lock those bytes hold, such as a
+\ TASK:FACILITY's record, whatever else parks meanwhile.
+: FUTEX-WAITERS ( ^u8 n -- n ) {: at:^u8 n:n :}
+   at NULL-PTR - {: a:n :}
+   a WORD-AT !  a n + WORD-END !
+   FUTEX-NR COUNT-CALL ;
 [then]
 
 HB-TARGET-WINDOWS? [if]
@@ -300,7 +330,7 @@ private
 
 \ Whether the main thread, its tid the pid, is blocked in the syscall n.
 : MAIN-IN? ( n -- bool )
-   BLOCKED-NR !
+   BLOCKED-NR !  0 WORD-END !
    getpid FMT:INT$ SYSCALL-PATH SYSCALL-BUF SYSCALL-CAP FS:READ-ALL {: len:n :}
    SYSCALL-BUF len >str IN-CALL? ;
 

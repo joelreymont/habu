@@ -54,7 +54,7 @@
 \ before it sends TURN, which closes once that task gives the turn back
 \ (DB's WITH-TURN, which the test exports); a snapshot's open, made while
 \ DETACH waits to decide whether it closes, is E-STATE and DETACH closes
-\ (Linux only: the case counts threads parked in futex(2)); a halt in a
+\ (Linux only: the case reads the threads blocked on each gate); a halt in a
 \ TURN's wait (the writer lock held by the test's own
 \ writer), once the server's debug line shows the TURN read, sends END,
 \ and the next TURN is granted; the server's task halted and killed while
@@ -88,6 +88,8 @@ package DB-SERVE-TEST
 EXPORT DB:WITH-TURN
 EXPORT DB:GUARDED
 EXPORT DB:DATABASE-SERVED
+EXPORT DB:DATABASE-GATE
+EXPORT DB:REMOTE-GATE
 
 $7F000001 constant LOOPBACK
 \ The wire this client speaks.
@@ -936,30 +938,67 @@ variable TURN-GO
 HB-TARGET-LINUX? [if]
 \ A snapshot's open of OTHER after DETACH has decided to close it, met in
 \ the window between the open's read of the served record and its count of
-\ the handle: the record's gate (DB's GUARDED, which the test exports) is
-\ held by the test's task, DETACH waits for it on the second task, and the
-\ open, made once DETACH is parked, parks behind it. Each parks in futex(2),
-\ where nothing else blocks while the case counts, so
-\ TEST-WAIT:FUTEX-BLOCKED rises by one as DETACH parks, and
-\ TEST-WAIT:MAIN-PARKED? answers the open's park on the main thread.
+\ the handle: the session's gate (DB's GUARDED, which the test exports) is
+\ held by the test's task, DETACH waits for it on the second task holding
+\ db's gate, and the open, made once DETACH waits, waits behind it on db's
+\ gate. Each wait is read as a thread blocked in futex(2) on a word of that
+\ gate's record (TEST-WAIT:FUTEX-WAITERS), never as a count of every
+\ thread's futex(2), which the session's own tasks raise as they park. The
+\ test's task reads db's gate only once the main thread has ended its own
+\ reads, as TEST-WAIT's buffers require.
 variable GATE-TAKEN
+variable GATE-GO      \ 1: the open is made, wait for it; 2: give the gate back
+variable OPEN-PARKED  \ 1 once the open was seen waiting behind DETACH
+10000000000 constant CASE-NS
+\ Asks the predicate until it answers true, or n ns pass: whether it did.
+: SOON-IN ( [ -- bool ] n -- bool ) {: q span:n :}
+   mono-ns span + {: deadline:n :}
+   begin q execute 0= while
+      mono-ns deadline > if false exit then
+      1 >MS TASK:SLEEP
+   repeat true ;
+: SOON ( [ -- bool ] -- bool ) CASE-NS SOON-IN ;
+\ The case failed with a line naming what did not come in time; the run
+\ ends here, since its tasks may still hold the session.
+: LATE ( str -- ) T-FAIL-AS E-PROC-TIMEOUT throw ;
+\ The task ended, within CASE-NS, and joined.
+: ENDS ( ^n str -- ) {: t:^n what:str :}
+   [: t TASK:DONE? ;] SOON 0= if what LATE then
+   t JOINED ;
+: SERVED-GATE ( -- ^u8 n ) OTHER DATABASE-SERVED @ REMOTE-GATE span> ;
+: DB-GATE ( -- ^u8 n ) OTHER DATABASE-GATE span> ;
 : GATE-HOLD ( -- )
    OTHER DATABASE-SERVED @
-   [: 1 GATE-TAKEN !  [: TEST-WAIT:MAIN-PARKED? ;] TEST-WAIT:POLL ;] GUARDED
+   [: 1 GATE-TAKEN !
+      \ Past the main thread's two waits before it sets GATE-GO.
+      [: GATE-GO @ 0<> ;] 3 CASE-NS * SOON-IN drop
+      GATE-GO @ 1 = if
+         [: DB-GATE TEST-WAIT:FUTEX-WAITERS 0<> ;] SOON if 1 OPEN-PARKED ! then
+      then ;] GUARDED
    0 TASK:RETURN ;
 : DETACH-OTHER ( -- ) OTHER DB:DETACH 0 TASK:RETURN ;
 \ The open is E-STATE and DETACH closes; OTHER attaches again for the
 \ cases after.
 : OPEN-DETACH-CASE ( -- )
    s" a snapshot's open while DETACH closes" T-LABEL
-   0 GATE-TAKEN !  ['] GATE-HOLD LOCK-TASK TASK:ACTIVATE
-   GATE-TAKEN 1 LOCK-TASK TEST-WAIT:FOR-CELL
-   TEST-WAIT:FUTEX-BLOCKED {: base:n :}
+   0 GATE-TAKEN !  0 GATE-GO !  0 OPEN-PARKED !
+   ['] GATE-HOLD LOCK-TASK TASK:ACTIVATE
+   [: GATE-TAKEN @ 0<> ;] SOON 0= if
+      2 GATE-GO !  s" the test's task taking the session's gate" LATE
+   then
    ['] DETACH-OTHER SECOND-TASK TASK:ACTIVATE
-   [: base TEST-WAIT:FUTEX-BLOCKED < SECOND-TASK TASK:DONE? or ;] TEST-WAIT:POLL
-   SECOND-TASK TASK:DONE? TFALSE
-   [: OTHER [: [: ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;] DB:E-STATE TTHROWSQ
-   LOCK-TASK JOINED  SECOND-TASK JOINED  FIRST-TASK JOINED
+   [: SERVED-GATE TEST-WAIT:FUTEX-WAITERS 0<> SECOND-TASK TASK:DONE? or ;] SOON 0= if
+      2 GATE-GO !  s" DETACH waiting on the session's gate" LATE
+   then
+   SECOND-TASK TASK:DONE? dup TFALSE if
+      2 GATE-GO !  LOCK-TASK s" the test's task's end" ENDS
+   else
+      1 GATE-GO !
+      [: OTHER [: [: ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;] DB:E-STATE TTHROWSQ
+      LOCK-TASK s" the test's task's end" ENDS
+      OPEN-PARKED @ 1 T=
+   then
+   SECOND-TASK s" DETACH's end" ENDS  FIRST-TASK s" the session's end" ENDS
    FIRST-TASK OTHER ATTACH-AS TTRUE ;
 [then]
 HB-TARGET-LINUX? 0= [if]
