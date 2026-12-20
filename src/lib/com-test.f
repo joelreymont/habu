@@ -26,10 +26,13 @@
 \ S_FALSE or a failed HRESULT (or FAILURE then not the member's HRESULT),
 \ does not answer ISupportErrorInfo, set no error object or set one with no
 \ description; DONE not taking the text from an object that does not vouch;
-\ FAILURE or DESCRIPTION after RESTATE not its HRESULT's low 32 bits and
-\ description (some text, an empty one included, or none), on a task that
-\ already failed or one that never did, or not the bytes when they were
-\ FAILURE's or DESCRIPTION's own, or still an earlier failure's.
+\ RAISE not throwing E-COM, or FAILURE or DESCRIPTION after it not its
+\ HRESULT's low 32 bits and description (some text, an empty one included,
+\ or none), on a task that already failed or one that never did, or not the
+\ bytes when they were FAILURE's or DESCRIPTION's own, or still an earlier
+\ failure's; a failed HRESULT writing to fd 2, or a caught E-COM, RAISE's
+\ included, not stating `HRESULT 0x`, the eight hex digits and, for a
+\ non-empty description, `: ` and its visible form, as a failed call does.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-object.f
@@ -39,10 +42,14 @@ require src/lib/arena.f
 require src/lib/ffi-abi.f
 require src/lib/ffi-callback.f
 require src/lib/float32.f
+require src/lib/fs.f
+require src/lib/fs-mutate.f
 require src/lib/ieee754.f
 require src/lib/le.f
+require src/lib/reason.f
 require src/lib/task.f
 require src/lib/test/assert.f
+require src/lib/test/stderr.f
 require src/lib/utf16.f
 require src/lib/vector.f
 
@@ -76,12 +83,18 @@ $8000FFFF constant E-UNEXPECTED
 32 constant RAISE-SLOT             \ the failing fake's method
 $80004005 constant E-FAIL
 
-\ FRESH-TASK, a task no COM call failed on, restates a failure; it leaves what
-\ FAILURE and DESCRIPTION then answered for the main task to check.
+\ FRESH-TASK, a task no COM call failed on, raises a failure; it leaves the
+\ caught code, whether it stated the failure and what FAILURE and DESCRIPTION
+\ then answered for the main task to check.
 TASK:MIN-STACK TASK:TASK FRESH-TASK
+TYPED-VARIABLE FRESH-CODE n
+TYPED-VARIABLE FRESH-STATED? bool
 TYPED-VARIABLE FRESH-HR n
 TYPED-VARIABLE FRESH-TEXT? bool
 TYPED-VARIABLE FRESH-SOME? bool
+
+create CAPTURE-BUF PATH-CAP allot   \ the path fd 2 is captured to
+TYPED-VARIABLE CAPTURE-U n
 
 GUID: WIC-FACTORY {cacaf262-9370-4615-a13b-9f5539da4c0a}
 GUID: IWIC-FACTORY {ec5ec8a9-c395-4314-9c77-54d7a935ff70}
@@ -583,50 +596,80 @@ CALLBACK: ON-RAISE ( n -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
    text v VEC:APPEND
    v VEC:BYTES ;
 
-: TEST-RESTATE ( ^ARENA:arena -- )
+: RAISES ( n option<str> str -- )
+   {: hr:n d:option<str> want:str :}
+   [: hr d COM:RAISE ;] catch {: code:n :}
+   code REASON:TEXT$ {: said:str :}
+   code COM:E-COM T=  said want T$= ;
+
+: TEST-RAISE ( ^ARENA:arena -- )
    {: a:^ :}
    s" CREATE-INSTANCE of an unregistered class throws E-COM" T-LABEL
    [: a UNREGISTERED IUNKNOWN COM:CREATE-INSTANCE drop ;] COM:E-COM TTHROWSQ
+   a COM:E-COM REASON:TEXT$ KEPT {: stated:str :}
+   s" CREATE-INSTANCE's E-COM states its failure" T-LABEL
+   stated STR:LEN 0<> TTRUE
    COM:FAILURE {: hr:n text:str :}
    hr {: was:n :}
    a text KEPT {: kept:str :}
    s" a member through NULL throws E-COM" T-LABEL
    [: a COM:NULL 24 0 COM:METHOD COM:DONE ;] COM:E-COM TTHROWSQ
-   was kept OPTION:SOME COM:RESTATE
-   s" RESTATE after another E-COM makes the kept failure the latest" T-LABEL
+   s" RAISE of a kept failure states it as its call did" T-LABEL
+   was kept OPTION:SOME stated RAISES
+   s" RAISE after another E-COM makes the kept failure the latest" T-LABEL
    was kept SAID
-   E-FAIL s" first" OPTION:SOME COM:RESTATE
-   s" RESTATE replaces the latest with its HRESULT and text" T-LABEL
+   s" RAISE of some text states it" T-LABEL
+   E-FAIL s" first" OPTION:SOME s" HRESULT 0x80004005: first" RAISES
+   s" RAISE replaces the latest with its HRESULT and text" T-LABEL
    E-FAIL s" first" SAID
-   E-UNEXPECTED OPTION:NONE COM:RESTATE
-   s" RESTATE of none: FAILURE answers empty text, DESCRIPTION none" T-LABEL
+   s" RAISE states some text's visible form" T-LABEL
+   E-FAIL S\" two\r\nlines" OPTION:SOME
+   s" HRESULT 0x80004005: twoU+000DU+000Alines" RAISES
+   s" RAISE keeps the text's own bytes" T-LABEL
+   E-FAIL S\" two\r\nlines" SAID
+   s" RAISE of none states only the HRESULT" T-LABEL
+   E-UNEXPECTED OPTION:NONE s" HRESULT 0x8000FFFF" RAISES
+   s" RAISE of none: FAILURE answers empty text, DESCRIPTION none" T-LABEL
    COM:FAILURE {: none-hr:n none-text:str :}
    none-hr E-UNEXPECTED T=  none-text s" " T$=
    COM:DESCRIPTION NONE?
-   E-FAIL s" " OPTION:SOME COM:RESTATE
-   s" RESTATE of some empty text: DESCRIPTION some empty text" T-LABEL
+   s" RAISE of some empty text states only the HRESULT" T-LABEL
+   E-FAIL s" " OPTION:SOME s" HRESULT 0x80004005" RAISES
+   s" RAISE of some empty text: DESCRIPTION some empty text" T-LABEL
    E-FAIL s" " SAID
-   E-FAIL s" kept text" OPTION:SOME COM:RESTATE
+   s" RAISE of other text states it" T-LABEL
+   E-FAIL s" kept text" OPTION:SOME s" HRESULT 0x80004005: kept text" RAISES
    COM:FAILURE {: own-hr:n own:str :}
-   own-hr own OPTION:SOME COM:RESTATE
-   s" RESTATE of FAILURE's own bytes answers them" T-LABEL
+   s" RAISE of FAILURE's own bytes states them" T-LABEL
+   own-hr own OPTION:SOME s" HRESULT 0x80004005: kept text" RAISES
+   s" RAISE of FAILURE's own bytes answers them" T-LABEL
    E-FAIL s" kept text" SAID
    COM:FAILURE nip 5 4 STR:SLICE {: tail:str :}
-   E-UNEXPECTED tail OPTION:SOME COM:RESTATE
-   s" RESTATE of the tail of FAILURE's own bytes answers it" T-LABEL
+   s" RAISE of the tail of FAILURE's own bytes states it" T-LABEL
+   E-UNEXPECTED tail OPTION:SOME s" HRESULT 0x8000FFFF: text" RAISES
+   s" RAISE of the tail of FAILURE's own bytes answers it" T-LABEL
    E-UNEXPECTED s" text" SAID
-   E-FAIL COM:DESCRIPTION COM:RESTATE
-   s" RESTATE of DESCRIPTION's own bytes answers them" T-LABEL
+   s" RAISE of DESCRIPTION's own bytes states them" T-LABEL
+   E-FAIL COM:DESCRIPTION s" HRESULT 0x80004005: text" RAISES
+   s" RAISE of DESCRIPTION's own bytes answers them" T-LABEL
    E-FAIL s" text" SAID
-   $FFFFFFFF80004005 OPTION:NONE COM:RESTATE
-   s" RESTATE stores the HRESULT's low 32 bits" T-LABEL
+   s" RAISE states the HRESULT's low 32 bits" T-LABEL
+   $FFFFFFFF80004005 OPTION:NONE s" HRESULT 0x80004005" RAISES
+   s" RAISE stores the HRESULT's low 32 bits" T-LABEL
    COM:FAILURE drop E-FAIL T=
-   1 OPTION:NONE COM:RESTATE
-   s" RESTATE stores an HRESULT without bit 31 as given" T-LABEL
-   COM:FAILURE drop 1 T= ;
+   s" RAISE states an HRESULT without bit 31 in eight digits" T-LABEL
+   1 OPTION:NONE s" HRESULT 0x00000001" RAISES
+   s" RAISE stores an HRESULT without bit 31 as given" T-LABEL
+   COM:FAILURE drop 1 T=
+   E-FAIL s" set" OPTION:SOME COM:RESTATE
+   s" RESTATE makes a failure the latest without a throw" T-LABEL
+   E-FAIL s" set" SAID ;
 
 : ON-FRESH ( -- )
-   E-FAIL s" first" OPTION:SOME COM:RESTATE
+   [: E-FAIL s" first" OPTION:SOME COM:RAISE ;] catch {: code:n :}
+   code FRESH-CODE !
+   code REASON:TEXT$ s" HRESULT 0x80004005: first" STR:=
+   FRESH-STATED? !
    COM:FAILURE {: hr:n text:str :}
    hr FRESH-HR !
    text s" first" STR:= FRESH-TEXT? !
@@ -636,21 +679,83 @@ CALLBACK: ON-RAISE ( n -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
    ;MATCH FRESH-SOME? !
    0 TASK:RETURN ;
 
-: TEST-RESTATE-TASK ( -- )
+: TEST-RAISE-TASK ( -- )
+   0 FRESH-CODE !  false FRESH-STATED? !
    0 FRESH-HR !  false FRESH-TEXT? !  false FRESH-SOME? !
    ['] ON-FRESH FRESH-TASK TASK:ACTIVATE
    FRESH-TASK TASK:JOIN MATCH result
       ok OF ENDOF
       err OF ENDOF
    ;MATCH {: rc:n :}
-   s" the task that restates on a task that never failed ends with 0" T-LABEL
+   s" the task that raises on a task that never failed ends with 0" T-LABEL
    rc 0 T=
-   s" RESTATE on a task that never failed: FAILURE answers its HRESULT" T-LABEL
+   s" RAISE on a task that never failed throws E-COM" T-LABEL
+   FRESH-CODE @ COM:E-COM T=
+   s" RAISE on a task that never failed states its failure" T-LABEL
+   FRESH-STATED? @ TTRUE
+   s" RAISE on a task that never failed: FAILURE answers its HRESULT" T-LABEL
    FRESH-HR @ E-FAIL T=
-   s" RESTATE on a task that never failed: FAILURE answers its text" T-LABEL
+   s" RAISE on a task that never failed: FAILURE answers its text" T-LABEL
    FRESH-TEXT? @ TTRUE
-   s" RESTATE on a task that never failed: DESCRIPTION answers some text" T-LABEL
+   s" RAISE on a task that never failed: DESCRIPTION answers some text" T-LABEL
    FRESH-SOME? @ TTRUE ;
+
+\ A capture file in a private temp directory, removed at exit.
+: CAPTURE-MAKE ( -- )
+   s" com-test" FS:MKTEMP-DIR {: dir:str :}
+   dir FS:CLEANUP-TREE+
+   dir s" stderr.txt" CAPTURE-BUF FS:JOIN-PATH CAPTURE-U ! ;
+
+: CAPTURE$ ( -- str ) CAPTURE-BUF CAPTURE-U @ >str ;
+
+\ The fake's slot 4 failing through DONE-OF, caught: its code into `at` and
+\ the text it stated appended to `seen`.
+: STATED-RAISE ( ^ARENA:arena COM:unknown ^VEC:vector<u8> ^n -- )
+   {: a:^ u:COM:unknown seen:^ at:^ :}
+   [: a u RAISE-SLOT 0 COM:METHOD FAKE-ITF COM:DONE-OF ;] catch {: code:n :}
+   code REASON:TEXT$ seen VEC:APPEND
+   code at ! ;
+
+\ STATED-RAISE for a member called through NULL.
+: STATED-NULL ( ^ARENA:arena ^VEC:vector<u8> ^n -- )
+   {: a:^ seen:^ at:^ :}
+   [: a COM:NULL 24 0 COM:METHOD COM:DONE ;] catch {: code:n :}
+   code REASON:TEXT$ seen VEC:APPEND
+   code at ! ;
+
+\ A capture returned 0 having written nothing to fd 2, its caught code E-COM
+\ and its stated text the wanted one.
+: STATED= ( n str ^n ^VEC:vector<u8> str -- )
+   {: rc:n err:str at:^ seen:^ want:str :}
+   s" the capture of a caught failure returns" T-LABEL
+   rc 0 T=
+   s" a failed call writes nothing to fd 2" T-LABEL
+   err s" " T$=
+   s" the caught code is E-COM" T-LABEL
+   at @ COM:E-COM T=
+   s" E-COM states the HRESULT and the description's visible form" T-LABEL
+   seen VEC:BYTES want T$= ;
+
+: NEW-TEXT ( ^ARENA:arena -- ^VEC:vector<u8> )
+   ARENA:ALLOCATOR 0 [type] u8 VEC:NEW ;
+
+: TEST-STATED ( ^ARENA:arena -- )
+   {: a:^ :}
+   CAPTURE-MAKE
+   VOUCH-VTBL BYTE-VIEW ON-VOUCH BIND-FAKE
+   a VOUCH-VTBL BYTE-VIEW true a s" vouched" ERROR-OBJECT FAKE {: vouch:COM:unknown :}
+   a VOUCH-VTBL BYTE-VIEW true a S\" two\r\nlines" ERROR-OBJECT FAKE
+   {: lines:COM:unknown :}
+   a 1 CELLS-IN {: at:^ :}
+   a NEW-TEXT {: one:^ :}
+   [: a vouch one at STATED-RAISE ;] CAPTURE$ a STDERR:CAPTURING
+   at one s" HRESULT 0x80004005: vouched" STATED=
+   a NEW-TEXT {: two:^ :}
+   [: a lines two at STATED-RAISE ;] CAPTURE$ a STDERR:CAPTURING
+   at two s" HRESULT 0x80004005: twoU+000DU+000Alines" STATED=
+   a NEW-TEXT {: bare:^ :}
+   [: a bare at STATED-NULL ;] CAPTURE$ a STDERR:CAPTURING
+   at bare s" HRESULT 0x80004003" STATED= ;
 
 : RUN ( ^ARENA:arena -- )
    {: a:^ :}
@@ -670,7 +775,8 @@ CALLBACK: ON-RAISE ( n -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
    a TEST-OWN-FULL
    a TEST-STALE
    a TEST-SUPPORT
-   a TEST-RESTATE
+   a TEST-RAISE
+   a TEST-STATED
    a TEST-RETAIN
    a TEST-RELEASE-NOW
    a TEST-RETAIN-GATE
@@ -690,7 +796,7 @@ global
    T-RESET
    [: RUN ;] COM:WITH-STA
    TEST-LEAVE
-   TEST-RESTATE-TASK
+   TEST-RAISE-TASK
    T-REPORT ;
 private
 ;package

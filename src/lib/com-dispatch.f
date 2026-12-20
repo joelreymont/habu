@@ -146,7 +146,7 @@ CAST: >EXCEPINFO ( ^u8 -- ^excepinfo )
    a made @ SET-TEXT-SLOT 1 METHOD text PASS DONE
    0 a made @ IID-ERRORINFO QUERY UNKNOWN>N SET-ERROR-INFO CHECKED ;
 
-: RAISE ( ^ARENA:arena ^excepinfo -- )
+: FAIL-EXCEPTION ( ^ARENA:arena ^excepinfo -- )
    {: a:^ e:^ :}
    a e FILL-IN
    e EXCEPINFO-TEXT @ {: text:n :}
@@ -164,7 +164,7 @@ CAST: >EXCEPINFO ( ^u8 -- ^excepinfo )
    id PASS  IID-NULL FFI:>CELL PASS  LOCALE-USER PASS  flags PASS
    p FFI:>CELL PASS  result FFI:>CELL PASS  e FFI:>CELL PASS
    bad FFI:>CELL PASS  DONE-N {: hr:n :}
-   hr DISP-E-EXCEPTION = if a e RAISE then
+   hr DISP-E-EXCEPTION = if a e FAIL-EXCEPTION then
    hr CHECKED ;
 
 : FREE-HELD-NAME ( ^u8 -- ) CELL-VIEW @ TASK-MEM-FREE ;
