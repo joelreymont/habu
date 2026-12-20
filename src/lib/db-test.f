@@ -477,7 +477,7 @@ create OWN-ROOT PATH-CAP allot
 variable OWN-ROOT-U
 8 constant OWN-BODIES
 300 constant OWN-LEN
-3000 constant OWN-KEY \ body keys follow MAP-STEP's tree keys
+3000 constant OWN-KEY \ body keys; MAP-STEP's tree keys are below 0
 41 constant OWN-KIND
 create OWN-WANT OWN-LEN allot
 create OWN-GOT OWN-LEN allot
@@ -485,7 +485,7 @@ create OWN-POS OWN-BODIES cells allot
 : OWN-DIR$ ( -- str ) OWN-DIR OWN-DIR-U @ >str ;
 : OWN-PATHS ( -- str str )
    OWN-PAGES OWN-PAGES-U @ >str OWN-ROOT OWN-ROOT-U @ >str ;
-: OWN-TREE ( -- ) MAP-STEP 1+ 1 do i i DB:PUT loop ;
+: OWN-TREE ( -- ) MAP-STEP 1+ 1 do i negate i DB:PUT loop ;
 \ Body k of round r into OWN-WANT.
 : OWN-FILL ( n n -- ) {: k:n r:n :}
    OWN-LEN 0 do i 7 * k 13 * + r 101 * + 251 mod >U8 OWN-WANT i + c! loop ;

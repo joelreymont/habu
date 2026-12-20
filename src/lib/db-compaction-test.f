@@ -61,9 +61,15 @@ variable SHADOW-ROOT-U
    loop ;
 : BEFORE ( -- )
    SCALARS 99 DB:GET CHECK 400 = CHECK ;
+\ The plain value at 99, a key above 0, holds back the store's first body
+\ until 99 goes; once the store holds a body, a plain value at a key above
+\ 0 is rejected too. Each rejection leaves the transaction as it was.
 : UPGRADE ( -- )
+   [: 5 41 BYTES 1837 >str DB:PUT-BODY ;] catch DB:E-PLAIN-VALUE = CHECK
    99 DB:DELETE CHECK
    5 41 BYTES 1837 >str DB:PUT-BODY
+   [: 7 9 DB:PUT ;] catch DB:E-PLAIN-VALUE = CHECK
+   7 DB:GET nip 0= CHECK
    -271 0 DB:PUT ;
 : AFTER ( -- )
    DB:VERIFY

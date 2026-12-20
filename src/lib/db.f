@@ -54,6 +54,7 @@ public
 -10327 s" the store's own file work failed or met one of the store's limits, its stated reason saying which and why: the store or its host failed, not what the caller gave" ERROR:FAULT E-STORE-FILE
 -10328 s" the served store's session ended: its connection failed, or one side broke the protocol or runs another protocol or page version, its stated reason saying which; the connection or a side failed, not what the caller gave" ERROR:FAULT E-SESSION
 -10329 s" a store name is 1 to 255 lowercase letters, digits and '-', and names a store that exists to attach, drop or copy it, or none that exists to create it or copy onto it: give such a name" ERROR:CODE E-STORE-NAME
+-10350 s" a store that holds bodies reads a value above 0 at a key above 0 as a body's position, so it holds no plain value there: give a plain value a key below 0, or write a body with PUT-BODY" ERROR:CODE E-PLAIN-VALUE
 \ Whether a throw is the store's rather than the work's that met it: the
 \ store's own codes only, E-STORE-FILE among them, which DB throws for every
 \ failure of its own files (FILE-CALL). A file code (E-FS-IO, E-FS-OPEN and
@@ -1878,8 +1879,8 @@ public
 \ END LEAN GENERATED TX-BEGIN
 
 \ BEGIN LEAN GENERATED PUT ROOT
-: PUT ( n n -- ) {: key:n val:n :}
-   WRITER TX @ 1 <> WALKING? @ 0<> or if E-STATE throw then
+private
+: PUT-ENTRY ( n n -- ) {: key:n val:n :}
    2 TX !
    WORK-ROOT @ key val 0 INSERT {: left:n lk:n right:n rk:n :}
    right 0= if left WORK-ROOT ! else
@@ -1891,6 +1892,11 @@ public
       p 0 STAGE WORK-ROOT !
    then
    1 TX ! ;
+public
+: PUT ( n n -- ) {: key:n val:n :}
+   WRITER TX @ 1 <> WALKING? @ 0<> or if E-STATE throw then
+   key val BODY-ENTRY? if E-PLAIN-VALUE throw then
+   key val PUT-ENTRY ;
 \ END LEAN GENERATED PUT ROOT
 
 \ Explicit bulk bootstrap only, bounded by the size of the prior file
@@ -1901,18 +1907,35 @@ public
    COMMITTED-END @ MAX-COUNT dup * <= if 1 BOOTSTRAP? ! then ;
 \ END LEAN GENERATED DENSE-BOOTSTRAP
 
-\ Only the record owner opts into this format: positive keys then hold
-\ either legacy negative heads or checked byte positions, not arbitrary n.
+private
+\ Throws E-PLAIN-VALUE when the writer's tree holds a value above 0 at a key
+\ above 0: one walk of the positive keys, then the largest, which WALK's
+\ bound leaves out.
+: NO-PLAIN ( -- )
+   WORK-ROOT @ WORK-END @ 1 $7FFFFFFFFFFFFFFF 0
+   [: nip 0 > if E-PLAIN-VALUE throw then ;] WALK
+   WORK-ROOT @ WORK-END @ $7FFFFFFFFFFFFFFF FIND
+   swap 0 > and if E-PLAIN-VALUE throw then ;
+public
+
+\ A store holding bodies reads a value above 0 at a key above 0 as a body's
+\ position (BODY-ENTRY?), so it holds no plain value there: PUT rejects one
+\ once the transaction holds a body or the store's format does, and each
+\ transaction's first body into a version-1 store rejects a store already
+\ holding one (NO-PLAIN), both with E-PLAIN-VALUE and the transaction left
+\ as it was. Positive keys then hold legacy negative heads or checked body
+\ positions.
 \ BEGIN LEAN GENERATED PUT-BODY
 : PUT-BODY ( n n str -- ) {: key:n kind:n bytes:str :}
    WRITER TX @ 1 <> WALKING? @ 0<> or key 0 <= or kind 0 <= or if E-STATE throw then
+   BODY-END @ 0= ROOT-VERSION @ RECORD-VERSION < and if NO-PLAIN then
    2 TX !
    \ A bulk build can have appended tree pages before the first body.
    \ Private tree IDs are virtual until FLUSH-PAGE follows the last body.
    BODY-END @ 0= if DIRTY? if DISK-END @ else WORK-END @ then BODY-END ! then
    DATA key kind bytes STR:LEN START-BODY {: pos:n :}
    DATA bytes APPEND-BYTES
-   1 TX ! key pos PUT ;
+   1 TX ! key pos PUT-ENTRY ;
 \ END LEAN GENERATED PUT-BODY
 
 \ BEGIN LEAN GENERATED DELETE

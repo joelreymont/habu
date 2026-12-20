@@ -353,10 +353,11 @@ TYPED-VARIABLE STORE DB:database
    ANSWER 16 T= COMMITTED-KIND T= 0 BODY@ id T= 8 BODY@ ;
 : END-FRAME ( -- ) END-KIND 0 HEAD! 5 SEND ;
 
-\ Bodies across more pages than FETCHED streams at once, and plain keys.
+\ Bodies across more pages than FETCHED streams at once, and plain values
+\ at keys below 0, where a store holding bodies takes them.
 : SEED ( -- )
    [: 14 1 do i 41 BODY-BYTES 4096 >str DB:PUT-BODY loop
-      200 100 do i i 7 * DB:PUT loop ;] DB:WITH-TRANSACTION ;
+      200 100 do i negate i 7 * DB:PUT loop ;] DB:WITH-TRANSACTION ;
 
 \ This process's descriptors on alpha's pages file, read through
 \ /proc/self/fd; one closed while the listing runs is not counted.
@@ -823,7 +824,10 @@ CAST: MODEL-CELL ( ^u8 -- ^n )
    model HALF HALF CHECK-SEEK
    model HALF HALF 1- CHECK-RANGE ;
 : DRAW-KEY ( -- n ) WIDTH PROP:RND% KEY ;
-: DRAW-VALUE ( -- n ) 65537 PROP:RND% 32768 - ;
+\ Values are at most 0: the run's store takes bodies after it (PUT-BODIES),
+\ and a store holding bodies reads a value above 0 at a key above 0 as a
+\ body's position.
+: DRAW-VALUE ( -- n ) 32769 PROP:RND% negate ;
 : PUT-ONE ( n n -- ) {: key:n value:n :}
    key value DB:PUT TRIAL key value true SET TRIAL key POINT ;
 : DEL-ONE ( n -- ) {: key:n :}
@@ -842,7 +846,7 @@ CAST: MODEL-CELL ( ^u8 -- ^n )
 : SNAP-CHECK ( ^DB:session ^u8 -- ) {: st:^DB:session model:^ :}
    st [: model CHECK-ALL ;] DB:SNAPSHOT ;
 : INITIAL ( ^DB:session -- ) {: st:^DB:session :}
-   st [: WIDTH 0 do i 1 and 0= if i KEY i 31 mod 15 - PUT-ONE then loop ;] DB:UPDATE
+   st [: WIDTH 0 do i 1 and 0= if i KEY i 31 mod negate PUT-ONE then loop ;] DB:UPDATE
    TRIAL LIVE COPY  st LIVE SNAP-CHECK ;
 \ One transaction of STEPS edits in DB:WRITE, committed or, one time in
 \ three, aborted.
@@ -1102,7 +1106,8 @@ HB-TARGET-LINUX? 0= [if]
    begin LOCKED @ 0= while 10 >MS TASK:SLEEP repeat ;
 : FREE-LOCK ( -- ) 1 UNLOCK ! LOCK-TASK JOINED ;
 \ The client's task: one UPDATE putting key with value, which waits in its
-\ TURN while the writer lock is held.
+\ TURN while the writer lock is held. beta holds the oracle's bodies, so
+\ these cases put their plain values at keys below 0.
 variable WAIT-KEY
 : TURN-WAITER ( -- )
    OTHER [: [: WAIT-KEY @ 1 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION 0 TASK:RETURN ;
@@ -1130,25 +1135,25 @@ variable WAIT-KEY
 \ granted once the lock is free, and only its write is committed.
 : HALT-TURN-CASE ( -- )
    s" a halt during a TURN wait sends END; the next TURN is granted" T-LABEL
-   HOLD-LOCK 501 s" halt-turn.log" WAIT-IN-TURN
+   HOLD-LOCK -501 s" halt-turn.log" WAIT-IN-TURN
    CLIENT-TASK TASK:HALT
    CLIENT-TASK TASK:JOIN MATCH result ok OF drop ENDOF err OF drop ENDOF ;MATCH
    FREE-LOCK
-   OTHER [: [: 502 2 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION
-   501 OTHER-GET TFALSE drop  502 OTHER-GET TTRUE 2 T= ;
+   OTHER [: [: -502 2 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION
+   -501 OTHER-GET TFALSE drop  -502 OTHER-GET TTRUE 2 T= ;
 \ The server's task halted and killed while the client's task waits in its
 \ TURN: the wait and every later call throw E-SESSION, a store fault.
 : KILLED-CASE ( -- )
    s" a server killed mid-session: the waiting call and later ones" T-LABEL
-   HOLD-LOCK 503 s" killed.log" WAIT-IN-TURN
+   HOLD-LOCK -503 s" killed.log" WAIT-IN-TURN
    FIRST-TASK TASK:HALT FIRST-TASK TASK:KILL
    CLIENT-TASK TASK:JOIN MATCH result
       ok OF drop -1 ENDOF
       err OF ENDOF
    ;MATCH {: code:n :}
    code DB:E-SESSION T=  code DB:FAULT? TTRUE
-   [: 503 OTHER-GET 2drop ;] DB:E-SESSION TTHROWSQ
-   [: OTHER [: [: 504 4 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION ;] DB:E-SESSION TTHROWSQ
+   [: -503 OTHER-GET 2drop ;] DB:E-SESSION TTHROWSQ
+   [: OTHER [: [: -504 4 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION ;] DB:E-SESSION TTHROWSQ
    OTHER DB:DETACH  FREE-LOCK
    HB-TARGET-LINUX? if CACHE-FDS 0 T= then ;
 \ A snapshot of OTHER opened while the second task's UPDATE holds the turn,
@@ -1159,9 +1164,9 @@ variable IN-UPDATE
 variable SNAP-OPEN
 variable UPDATES-DONE
 : UPDATER ( -- )
-   OTHER [: [: 601 1 DB:PUT  1 IN-UPDATE !  [: SNAP-OPEN @ 0<> ;] TEST-WAIT:POLL ;]
+   OTHER [: [: -601 1 DB:PUT  1 IN-UPDATE !  [: SNAP-OPEN @ 0<> ;] TEST-WAIT:POLL ;]
       DB:UPDATE ;] DB:WITH-SESSION
-   OTHER [: [: 602 2 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION
+   OTHER [: [: -602 2 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION
    1 UPDATES-DONE !  0 TASK:RETURN ;
 : SNAPSHOT-UPDATES-CASE ( -- )
    s" a snapshot held across another task's UPDATEs" T-LABEL
@@ -1169,10 +1174,10 @@ variable UPDATES-DONE
    ['] UPDATER SECOND-TASK TASK:ACTIVATE
    IN-UPDATE 1 SECOND-TASK TEST-WAIT:FOR-CELL
    OTHER [: [: 1 SNAP-OPEN !  UPDATES-DONE 1 SECOND-TASK TEST-WAIT:FOR-CELL
-         601 DB:GET TFALSE drop  602 DB:GET TFALSE drop ;] DB:SNAPSHOT ;]
+         -601 DB:GET TFALSE drop  -602 DB:GET TFALSE drop ;] DB:SNAPSHOT ;]
    DB:WITH-SESSION
    SECOND-TASK JOINED
-   601 OTHER-GET TTRUE 1 T=  602 OTHER-GET TTRUE 2 T= ;
+   -601 OTHER-GET TTRUE 1 T=  -602 OTHER-GET TTRUE 2 T= ;
 : REFUSED-ATTACH-CASES ( -- )
    s" an upgrade answered 403 is E-SESSION naming its status line" T-LABEL
    ['] SERVE-FORBIDDEN FIRST-TASK TASK:ACTIVATE
