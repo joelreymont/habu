@@ -6,6 +6,8 @@
 \ mapped once per process.
 require src/core/exit-status.f
 require src/habu/prof-abi.f
+require src/lib/ffi-abi.f
+require src/lib/memory.f
 require src/lib/fs.f
 require src/lib/os-limit.f
 require src/compiler/native/dict.f
@@ -50,9 +52,9 @@ private
 88 constant ARN-OLDHI       \ the high mark before a rebuild: what the handler could name
 96 constant ARN-IDS         \ profile identities issued this session, at most DICT-CAP
 104 constant ARN-CHUNKS      \ linked chunks holding copied names
-\ prof-on leaves both 0 when ARN-OWNER is not the main thread: no SP lies in [0, 0).
-112 constant ARN-STACK-TOP   \ the main stack's top, as boot recorded it
-120 constant ARN-STACK-LOW   \ the top less the stack limit
+\ prof-on leaves both 0 when the host does not say the owner's stack: no SP lies in [0, 0).
+112 constant ARN-STACK-TOP   \ the owner's stack top
+120 constant ARN-STACK-LOW   \ its lowest address
 128 constant ARN-LAST        \ mono-ns at the last sample, or at arming
 136 constant ARN-TICKS       \ the sampling interval in nanoseconds, at least 1000
 144 constant ARN-SEQ         \ the stamps' serial: each sample taken or replayed adds one
@@ -83,8 +85,8 @@ DICT-CAP constant PROF-CALLER-NONE      \ no record index reaches it: the unknow
 24 constant PROF-CALL-ENT               \ key+1, the count, then the ARN-SEQ that last counted it
 8  constant PROF-CALL-PROBE
 $9E3779B97F4A7C15 constant PROF-HASH    \ golden-ratio multiplier; the top 16 bits index
-64 constant PROF-WALK-CELLS             \ off the main stack: the walk's reach, in cells
-$FFF constant PROF-PAGE-MASK            \ off the main stack: never past SP's 4 KiB block
+64 constant PROF-WALK-CELLS             \ off the owner's stack: the walk's reach, in cells
+$FFF constant PROF-PAGE-MASK            \ off the owner's stack: never past SP's 4 KiB block
 $800000 constant PROF-STACK-BYTES       \ the main stack's limit when getrlimit has none
 \ A deferred sample is eight cells. A 92-second self-build at 1 kHz put 13,991
 \ of 92,000 samples here, so $40000 slots hold about eighteen such builds.
@@ -1191,7 +1193,7 @@ host
 \ that weighs 0 moves ARN-SEQ only.
 \ The walk names callers from the interrupted return address, then follows
 \ the frame records from the frame pointer, each above the last and below the
-\ walk's end: the stack's top on the owner's main
+\ walk's end: the stack's top on the owner's
 \ stack, else the end of sp's 4 KiB block, which is mapped because sp is. On
 \ arm64 the return address is x30; on x86-64 the entry passes none and
 \ LINK-PICK reads it by the interrupted unit's shape. Each word the walk names
@@ -1258,7 +1260,7 @@ target
    {: sp:n :}
    sp ARN-WALK ARENA@ cells +  sp PROF-PAGE-MASK or 1+  min ;
 
-\ The walk's end: the main stack's top, else the end of sp's block.
+\ The walk's end: the owner's stack top, else the end of sp's block.
 : SCAN-END ( n -- n )
    {: sp:n :}
    sp ARN-STACK-LOW ARENA@ >=  sp ARN-STACK-TOP ARENA@ < and if
@@ -1477,7 +1479,9 @@ host
 \ mono-ns nanoseconds.
 \ The owner is the thread that ran prof-on. On the main thread the walk's
 \ bounds are the stack top boot stored and that top less the soft
-\ RLIMIT_STACK; another owner's are 0 and 0, so its walks stay block-bounded.
+\ RLIMIT_STACK; another owner's are its pthread stack's, so a walk on a task
+\ reaches the task's entry: PROF-WALK-CELLS above sp held two nested
+\ `finally` frames, 26 cells each, and the walk lost every caller above.
 private
 
 EXPORT BOOT:data-base
@@ -1565,6 +1569,40 @@ target
    top ARN-STACK-TOP ARENA!
    top  soft top STACK-LIMIT -  ARN-STACK-LOW ARENA! ;
 
+\ The calling thread's stack top and lowest address, 0 0 when the host
+\ rejects the read.
+PROCESS-SYMBOLS
+FUNCTION: SELF-CALL pthread_self ( -- n ) ;FUNCTION
+
+HB-TARGET-LINUX? [if]
+64 constant ATTR-BYTES      \ glibc's pthread_attr_t: 64 bytes on aarch64, 56 on x86-64
+FUNCTION: GETATTR-CALL pthread_getattr_np ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: GETSTACK-CALL pthread_attr_getstack ( ^u8 ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: DESTROY-CALL pthread_attr_destroy ( ^u8 -- i32 ) ;FUNCTION
+
+\ buf: the attributes, then the stack's lowest address and its size.
+: READ-BOUNDS ( ^u8 NUM:alloc-byte-len -- n n )
+   drop {: buf :}
+   SELF-CALL buf GETATTR-CALL 0<> if 0 0 exit then
+   buf  buf ATTR-BYTES +  buf ATTR-BYTES + CELL +  GETSTACK-CALL {: rc:n :}
+   buf DESTROY-CALL drop
+   rc 0<> if 0 0 exit then
+   buf ATTR-BYTES + CELL-VIEW @ {: low:n :}
+   low  buf ATTR-BYTES + CELL + CELL-VIEW @ +  low ;
+
+: THREAD-BOUNDS ( -- n n )
+   ATTR-BYTES 2 cells + MEM:BYTES-ALLOC-LEN [: READ-BOUNDS ;] MEM:WITH-BYTES ;
+[then]
+
+HB-TARGET-MACOS? [if]
+FUNCTION: STACKADDR-CALL pthread_get_stackaddr_np ( n -- n ) ;FUNCTION
+FUNCTION: STACKSIZE-CALL pthread_get_stacksize_np ( n -- n ) ;FUNCTION
+
+: THREAD-BOUNDS ( -- n n )
+   SELF-CALL {: t:n :}
+   t STACKADDR-CALL  dup t STACKSIZE-CALL - ;
+[then]
+
 \ soft is the soft RLIMIT_STACK. ARN-OWNER-DATA is the owner's DATA.
 : OWNER ( n -- )
    {: soft:n :}
@@ -1576,7 +1614,7 @@ target
    MAIN-THREAD N>CELL @ = if
       soft MAIN-BOUNDS
    else
-      0 ARN-STACK-TOP ARENA!  0 ARN-STACK-LOW ARENA!
+      THREAD-BOUNDS ARN-STACK-LOW ARENA!  ARN-STACK-TOP ARENA!
    then ;
 
 \ PROF-TOT, its buckets and every ID's count.

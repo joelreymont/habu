@@ -374,9 +374,10 @@ require src/habu/profiler.f
   words the frame records name, followed from the interrupted frame pointer
   (x29, rbp), so every caller is a word still running, on both machines.
   A sample taken while a throw moves to its catch is charged to the word
-  whose catch frame it resumes, such as `catch`. The walk runs to the
-  stack's top on the main thread's stack; any other sample's walk reads at
-  most `PROF-WALK-CELLS` cells and none past its 4 KiB block. Each two words
+  whose catch frame it resumes, such as `catch`. The walk runs to the top of
+  the stack of the thread that ran `prof-on`, a task's included; a sample off
+  that stack reads at most `PROF-WALK-CELLS` cells and none past its 4 KiB
+  block. Each two words
   the walk names in a row are a caller edge, counted once per sample. The walk
   cannot name code compiled after `prof-on`: a word it called shows
   `(unknown)`, but a sample taken in such code gets its word, that word's

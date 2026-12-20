@@ -252,6 +252,30 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    GT-OUT$ -1 GDB-ACCOUNT
    s" PASS: a task that runs prof-on gets its own samples" type cr ;
 
+\ A task's walk reaches the task's entry: the frames of two `finally` and a
+\ `catch`, 74 cells, outgrow the PROF-WALK-CELLS a walk off the owner's stack
+\ reads, so GDB-D1 had no caller and finally's caller was (unknown).
+: GDB-PROFILER-TASK-FINALLY ( -- )
+   GE-HB-RESET
+   GDB-SRC-PROF
+   s" require src/lib/task.f" GE-SRC-LINE
+   s" : GDB-BUSY ( -- ) 80000000 begin 1- dup dup * drop dup 0= until drop ;" GE-SRC-LINE
+   s" : GDB-D3 ( -- ) [: GDB-BUSY ;] catch drop ;" GE-SRC-LINE
+   s" : GDB-D2 ( -- ) [: GDB-D3 ;] [: ;] finally ;" GE-SRC-LINE
+   s" : GDB-D1 ( -- ) [: GDB-D2 ;] [: ;] finally ;" GE-SRC-LINE
+   s" TASK:MIN-STACK TASK:TASK GDB-WORKER" GE-SRC-LINE
+   s" : GDB-PROFILE ( -- ) 0 prof-on GDB-D1 prof-off prof-json 0 TASK:RETURN ;" GE-SRC-LINE
+   S\" : GDB-JOIN ( -- ) GDB-WORKER TASK:JOIN MATCH result ok OF drop ENDOF err OF drop s\" task failed\" 78 die ENDOF ;MATCH ;" GE-SRC-LINE
+   s" : GDB-GO ( -- ) ['] GDB-PROFILE GDB-WORKER TASK:ACTIVATE GDB-JOIN ; GDB-GO" GE-SRC-LINE
+   GDB-PROF-RUN
+   s" profiler under finally on a task" GE-EXPECT-OK
+   GT-OUT$ -1 GDB-ACCOUNT
+   S\" {\"word\":\"GDB-D1\",\"caller\":\"GDB-PROFILE\""
+   s" a task's walk stopped below the word that called finally" GE-EXPECT-OUT-HAS
+   S\" {\"word\":\"finally\",\"caller\":\"(unknown)\""
+   s" a task's walk named no caller for finally" GE-EXPECT-OUT-LACKS
+   s" PASS: a task's walk reaches the callers above finally and catch" type cr ;
+
 \ The owner blocks SIGALRM while it joins. A tick pending at the unblock arrives
 \ after prof-off: macOS's forward, or Linux's own on a kernel that keeps it.
 : GDB-PROFILER-OWNER ( -- )
@@ -780,6 +804,7 @@ variable GDB-SKEWED
    GDB-PROFILER-FOREIGN
    GDB-PROFILER-FFI-CHAIN
    GDB-PROFILER-TASK
+   GDB-PROFILER-TASK-FINALLY
    GDB-PROFILER-OWNER
    GDB-PROFILER-CLOCK
    GDB-PROFILER-CLOCK-CALLER
