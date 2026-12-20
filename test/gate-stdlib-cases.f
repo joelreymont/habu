@@ -1813,6 +1813,11 @@ SUITE engine-sources
    test/engine-sources-test.f
 ;SUITE
 
+\ hb-build stamps a program's FINGERPRINT and --program-version.
+SUITE program-id
+   test/program-id-test.f
+;SUITE
+
 \ A signalled check.f, and a check run past its deadline, leave no process and
 \ no scratch behind.
 SUITE check-signal

@@ -132,6 +132,8 @@ variable TAIL-N                          \ and the paths that end with it
 variable MARK-S                          \ the newest object change time MARK saw, seconds
 variable MARK-NS                         \ and nanoseconds
 variable NEWER-N                         \ the objects REWRITTEN saw changed after it
+variable END-N                           \ of them, a program's end files' objects
+variable PID-N                           \ of them, src/lib/program-id.f's
 variable LEFT-N                          \ the entries TOOL-RUN found in its TMPDIR
 TAILS TYPED-BUFFER KEPT-SIZE n          \ by tail, the object's size and its change time's
 TAILS TYPED-BUFFER KEPT-S n             \ seconds and nanoseconds, as KEEP read them; size -1
@@ -795,12 +797,19 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    cs cns LATER? 0= if exit then
    cs MARK-S !  cns MARK-NS ! ;
 
+\ FOUND$ leaves out a program's end file's object, new on each source edit, and src/lib/program-id.f's,
+\ which is rewritten with app-end.f's.
 : NEWER-SEEN ( str -- )
    {: p:str :}
    p s" .hfo" STR:ENDS-WITH? 0= if exit then
    p FS:FILE-META {: size:n ms:n mns:n cs:n cns:n :}
    cs cns LATER? 0= if exit then
-   1 NEWER-N +!  p STR:DATA FOUND p STR:LEN BYTE-COPY  p STR:LEN FOUND-U ! ;
+   p s" /end/" STR:CONTAINS?  p FS:BASENAME s" program-" STR:STARTS-WITH? and if
+      1 END-N +! exit
+   then
+   p s" /src/lib/program-id.f.hfo" STR:ENDS-WITH? if 1 PID-N +! exit then
+   1 NEWER-N +!
+   p STR:DATA FOUND p STR:LEN BYTE-COPY  p STR:LEN FOUND-U ! ;
 
 : MARK-WALK ( -- ) ROOT ROOT-U @ >str ['] MARK-SEEN FS:WALK-FILES ;
 : NEWER-WALK ( -- ) ROOT ROOT-U @ >str ['] NEWER-SEEN FS:WALK-FILES ;
@@ -808,8 +817,10 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ MARK holds the newest change time among the out root's objects.
 : MARK ( str -- ) ROOT!  0 MARK-S !  0 MARK-NS !  ['] MARK-WALK WALKED ;
 
-\ The out root's objects changed after MARK's time; FOUND$ is the last of them.
-: REWRITTEN ( str -- n ) ROOT!  0 NEWER-N !  0 FOUND-U !  ['] NEWER-WALK WALKED  NEWER-N @ ;
+\ The out root's objects changed after MARK's time but end files' and program-id.f's, which END-N and
+\ PID-N count; FOUND$ is the last of them.
+: REWRITTEN ( str -- n )
+   ROOT!  0 NEWER-N !  0 END-N !  0 PID-N !  0 FOUND-U !  ['] NEWER-WALK WALKED  NEWER-N @ ;
 
 \ The label holds when the build's object of tail i is the one KEEP held.
 : LINKED ( str n -- ) {: s:str i:n :}
@@ -940,7 +951,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    CMD:OUT$ s\" \nby source\n" STR:CONTAINS? TTRUE ;
 
 \ Guards a lock across a build: L's program holds no mutex the build locked and takes HELD, which log-first.f left
-\ held; and linker.f OWNED-RECORDS: L2, after M rewrites app-end.f's object, rewrites only that object.
+\ held; and linker.f OWNED-RECORDS: L2, after M rewrites app-end.f's object, rewrites only it and program-id.f's.
 \ M's size report groups its code by package and by source.
 : LOG-CASE ( CMD:command -- CMD:command )
    s" L" WHICH!  s" test/fixtures/file-objects/log-main.f" FIXTURE-BUILD 0= if exit then
@@ -951,6 +962,8 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the build links log-first.f" LOG-FIRST LINKED
    F$ REWRITTEN {: n:n :}
    s" the build rewrites only app-end.f's object" LABEL  n 1 T=
+   s" and program-id.f's" LABEL  PID-N @ 1 T=
+   s" and no end file's" LABEL  END-N @ 0 T=
    s" the object it rewrites is app-end.f's" LABEL  FOUND$ s" /app-end.f.hfo" STR:ENDS-WITH? TTRUE
    LOG-RUN ;
 
@@ -1836,7 +1849,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    false WRITE-PRIMITIVE-MAIN ;
 
 \ Guards a retirement of hb's own record: P compiles u.f, whose object names hb's dup; P2, after
-\ main.f's edit, links u.f's object, retiring hb's dup again, and compiles main.f's two parts alone.
+\ main.f's edit, links u.f's object, retiring hb's dup again, and compiles main.f's two parts and its end file alone.
 : PRIMITIVE-CASE ( CMD:command -- CMD:command )
    WRITE-PRIMITIVE
    s" P" WHICH!  s" main.f" s" prog-p" NEST-BUILD 0= if exit then
@@ -1845,6 +1858,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" P2" WHICH!  s" main.f" s" prog-p" NEST-BUILD 0= if exit then
    L$ REWRITTEN {: n:n :}
    s" build two rewrites main.f's two objects alone" LABEL  n 2 T=
+   s" and writes a new end file's object" LABEL  END-N @ 1 T=
    s" prog-p" s\" 105\n" s" the program prints u.f's dup of 5" NEST-RUN ;
 
 \ The hb-retire sequence's s.f: empty, or an undefine of hb's own dup when the flag is true.
@@ -1961,7 +1975,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" r.f" REQUIRE+  s\" : MAIN ( -- ) FILE-OBJECTS-QR:K . cr ;\n" SRC+  s" main.f" NEST-WRITE ;
 
 \ Guards a lookup in a package's public wordlist, which reaches none of its private names: after QS's
-\ private HELPER changes, PL2 compiles only s.f, and r.f, which spells a HELPER of its own, links.
+\ private HELPER changes, PL2 compiles only s.f and its end file, and r.f, which spells a HELPER of its own, links.
 : PUBLIC-LOOKUP-CASE ( CMD:command -- CMD:command )
    WRITE-PUBLIC
    s" PL" WHICH!  s" main.f" s" prog-pl" NEST-BUILD 0= if exit then  L$ MARK
@@ -1969,6 +1983,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" PL2" WHICH!  s" main.f" s" prog-pl" NEST-BUILD 0= if exit then
    L$ REWRITTEN {: n:n :}
    s" build two rewrites only s.f's object" LABEL  n 1 T=
+   s" and writes a new end file's object" LABEL  END-N @ 1 T=
    s" the object it rewrites is s.f's" LABEL  FOUND$ s" /s.f.hfo" STR:ENDS-WITH? TTRUE
    s" prog-pl" s\" 8\n\n" s" the program prints K" NEST-RUN ;
 

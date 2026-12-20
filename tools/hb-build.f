@@ -1,7 +1,7 @@
 \ hb-build.f - the native build command (tools/hb-build-lib.f).
 \   bin/hb --load tools/hb-build.f -- [--engine | --repl | --json-errors]
 \     [--target name] [--bundle dir] [--names] [--size-report] [--report-json]
-\     [--read-back-facts] [source.f] -o out
+\     [--read-back-facts] [--program-version text] [source.f] -o out
 \ This tree's hb under --engine, a stripped program, or under --repl hb with the
 \ source's files, linked in this process (tools/hb-build-core.f). The source
 \ defines a checked global MAIN ( -- ), any other effect rejected, which --repl's
@@ -13,6 +13,8 @@
 \ <dir>/<target>/<file>, read through any link, beside -o, and the texts of
 \ <dir>/<target>/LICENSES/ in LICENSES/ there, and fails naming that path when
 \ it is missing (docs/bootstrap.md "Bundle directory").
+\ --program-version stamps the text, at most PROGRAM-ID:VERSION-CAP bytes, as a
+\ program's PROGRAM-ID:VERSION (src/lib/program-id.f); an engine takes none.
 \ --names gives a Wasm module a name section naming each word's function.
 \ --read-back-facts, after the link, reads every facts text back against the
 \ effect it says and fails the build, listing each, if one reads back as another.

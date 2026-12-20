@@ -4614,21 +4614,21 @@ TYPED-VARIABLE LOG-ROOTS nullable<VEC:vector<u8>>
    kind COMPILE-READS:FILE-READ = if a b STR:DATA q execute then
    true ;
 
-\ A part's record from past its kind: its source path with its stamp, then each file its compile read
-\ (COMPILE-READS:FILE-READ) with that file's stamp, to q; the offset past the record, -1 when the bytes end first.
-: PART-SOURCES ( str n [ str ^u8 -- ] -- n )
-   {: p:str at:n q :}
+\ A part's record from past its kind: its source path with its stamp, then, when reads, each file its compile
+\ read (COMPILE-READS:FILE-READ) with that file's stamp, to q; the offset past the record, -1 when the bytes end first.
+: PART-SOURCES ( str n [ str ^u8 -- ] bool -- n )
+   {: p:str at:n q reads:bool :}
    p at PART-FIELDS {: st:n en:n ex:n rd:n tp:n :}
    tp 0< if -1 exit then
    p at LOG-FIELD drop  p STR:DATA st +  q execute
-   p rd LOG-FIELD drop  [: q FILE-SOURCE ;] EACH-READ drop
+   reads if p rd LOG-FIELD drop  [: q FILE-SOURCE ;] EACH-READ drop then
    p tp  [: drop 2drop true ;]  [: 2drop 2drop true ;]  [: 2drop 2drop true ;]  PART-TAIL ;
 
-: RECORD-SOURCES ( str n [ str ^u8 -- ] -- n )
-   {: p:str at:n q :}
+: RECORD-SOURCES ( str n [ str ^u8 -- ] bool -- n )
+   {: p:str at:n q reads:bool :}
    p at LOG-CELL {: kind:n at1:n :}
    at1 0< if -1 exit then
-   kind INPUT-PART = if p at1 q PART-SOURCES exit then
+   kind INPUT-PART = if p at1 q reads PART-SOURCES exit then
    p at1 LOG-EVENT {: _r:str _s:str _c:str past:n :}
    past ;
 
@@ -6148,7 +6148,13 @@ public
 \ part, and each file its compile read (COMPILE-READS:FILE-READ). Bytes that do not parse to their end are E-COMP-STATE.
 : EACH-SOURCE ( str [ str ^u8 -- ] -- )
    {: p:str q :}
-   p [: q RECORD-SOURCES ;] EACH-RECORD
+   p [: q true RECORD-SOURCES ;] EACH-RECORD
+   p STR:LEN <> if E-COMP-STATE throw then ;
+
+\ EACH-SOURCE's part source paths alone, without the files a compile read.
+: EACH-PART-SOURCE ( str [ str ^u8 -- ] -- )
+   {: p:str q :}
+   p [: q false RECORD-SOURCES ;] EACH-RECORD
    p STR:LEN <> if E-COMP-STATE throw then ;
 
 private

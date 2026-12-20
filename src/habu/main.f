@@ -444,6 +444,9 @@ public
    SOURCE-LINES-RELEASE
    0 SOURCE-LINES-U ! ;
 
+\ The fingerprint SOURCES! laid, empty in an hb built without it.
+: SOURCES$ ( -- str ) SOURCES-DIGEST SOURCES-DIGEST-U @ >str ;
+
 \ Install MAIN as the entry the engine boot calls.
 : INSTALL ( -- )
    ['] MAIN data-base ENGINE-MAIN:XT-CELL + xt! ;

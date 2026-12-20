@@ -9,9 +9,11 @@
 \ it holds (SEAL-ENGINE); then --repl loads the program's source, hb and --repl
 \ their registry and installs, and a stripped program its source and its
 \ entry. The build loads src/core/source-reset.f and src/habu/app-end.f from
-\ the tree; a stripped program's build loads nothing from under the out. Under
-\ <out>/hb-build/<target>/ it writes hb's end file, its registry and installs,
-\ which it loads like a source, so a warm build links the end file's object.
+\ the tree. It writes an end file (END-WRITE, PROGRAM-END-WRITE), hb's under
+\ <out>/hb-build/<target>/ and a program's in the building hb's object tree
+\ (SOURCE-END!), and loads it like a source, so a warm build links the end
+\ file's object. A program's superseded end files stay while that hb's object
+\ tree does and go with it.
 \ Kernel objects and their inputs files sit in hb's object directory, one
 \ directory per target and tree (KERNEL-PATHS), each file's name starting with
 \ its kind. An object's name holds its checksum, so an object file is never
@@ -23,7 +25,8 @@
 \ An engine's end file lists the files its kernel and engine builds read below
 \ the tree and outside the end file's directory, each once, by its path under
 \ the tree, in the builds' log order, then the hot-word list when the tree has one,
-\ so a built and an adopted kernel give one list.
+\ so a built and an adopted kernel give one list. A program's end file stamps
+\ PROGRAM-ID from its build's part source files, those outside the tree included.
 \ Before it writes, a build reads the files its image's LIBRARY $ORIGIN/<file>
 \ declarations name from the image's library table (EACH-ORIGIN), which
 \ hb-build places beside the program.
@@ -43,7 +46,9 @@ require src/lib/process.f
 require src/lib/process-env.f
 require src/lib/process-argv.f
 require src/lib/content-key.f
+require src/lib/program-id.f
 require src/core/include.f
+require src/habu/main.f
 require src/habu/boot-files.f
 require src/compiler/target/model.f
 require src/compiler/target/native-binding.f
@@ -67,7 +72,7 @@ TYPED-VARIABLE SRC-PATH str
 TYPED-VARIABLE OUT-Q [ -- str ]
 create DIR PATH-CAP allot  variable DIR-U
 create END-PATH PATH-CAP allot  variable END-U
-create END-DIR PATH-CAP allot           \ a --repl end file's directory (REPL-END!)
+create END-DIR PATH-CAP allot  variable END-DIR-U   \ a program's end file's directory (SOURCE-END!)
 create KNAME PATH-CAP allot  variable KNAME-U    \ a name KERNEL-PATHS joins
 create KERNEL-DIR PATH-CAP allot  variable KERNEL-DIR-U
 create KERNEL-PATH PATH-CAP allot  variable KERNEL-U
@@ -165,7 +170,7 @@ TYPED-VARIABLE ORIGIN-CELL nullable<VEC:vector<u8>>   \ the files the last image
 
 
 \ The tool's files sit under the target's name, since their text follows from the target.
-\ END-PATH holds <out>/hb-build until ENGINE-END! or REPL-END! fills it.
+\ END-PATH holds <out>/hb-build until ENGINE-END! or TEXT-END! fills it.
 : PATHS ( -- )
    BUILD-OUT:BASE$ s" hb-build" END-PATH FS:JOIN-PATH {: u:n :}
    END-PATH u >str  TARGET @ RTARGET:PROFILE$  DIR FS:JOIN-PATH DIR-U !
@@ -351,15 +356,17 @@ TYPED-VARIABLE ORIGIN-CELL nullable<VEC:vector<u8>>   \ the files the last image
    s STR:DATA  END-DIR u +  s STR:LEN BYTE-COPY
    u s STR:LEN + ;
 
-\ A --repl program's end file is <out>/hb-build/<target>/end/<its source's canonical path>/end.f:
-\ its text follows from the tree, the target and that source, so programs under one out root never share it.
-: REPL-END! ( -- )
+\ A program's end files sit in BUILD-OUT:OBJ$ of <profile>/end/<its source's
+\ canonical path>: their text folds the building hb's fingerprint, so no other
+\ hb reads them, and they go with that hb's object tree.
+: SOURCE-END! ( -- )
    SRC$ SOURCE-ROOT:CANONICAL drop PATH-ROOT-NAME {: root:str rest:str :}
-   DIR DIR-U @ >str s" end" END-DIR FS:JOIN-PATH
+   0 TARGET @ RTARGET:PROFILE$ END-DIR+  s" /end" END-DIR+
    root STR:LEN 0 > if  s" /" END-DIR+  root END-DIR+  then
-   rest END-DIR+ {: diru:n :}
-   END-DIR diru >str FS:MAKE-DIRS
-   END-DIR diru >str s" end.f" END-PATH FS:JOIN-PATH END-U ! ;
+   rest END-DIR+ {: u:n :}
+   END-DIR u >str BUILD-OUT:OBJ$ {: d:str :}
+   d STR:DATA END-DIR d STR:LEN BYTE-COPY  d STR:LEN END-DIR-U !
+   END-DIR END-DIR-U @ >str FS:MAKE-DIRS ;
 
 
 create GIT-PATH PATH-CAP allot
@@ -448,13 +455,15 @@ create KERNEL-SUM SUM-U allot           \ the checksum of the kernel object this
    code E-MEM-MAP = or  if false exit then
    code throw ;
 
-\ The paths SRC+ kept, each its length as a u64 low byte first, then its bytes.
+\ The canonical paths SRC+ kept, each its length as a u64 low byte first, then its bytes.
 DYNAMIC-BUFFER SRCS u8
 variable SRCS-U
 variable SRCS-N                         \ how many paths SRC+ kept
 DYNAMIC-BUFFER STAMPS u8                \ each kept path's stamp, its three u64s, in SRCS' order
-create SKIP-DIR PATH-CAP allot  variable SKIP-DIR-U   \ the end file's directory, canonical
-create SRC-FULL PATH-CAP allot  variable SRC-FULL-U
+create SKIP-DIR PATH-CAP allot  variable SKIP-DIR-U   \ the end files' directory, canonical
+\ A program build's source directory, canonical; 0 bytes in an engine build.
+create PROG-DIR PATH-CAP allot  variable PROG-DIR-U
+create PROG-PATH PATH-CAP allot  variable PROG-PATH-U   \ PROGRAM-PATH's answer
 create SRC-CTX SHA256-FILE-CTX-BYTES allot
 create SRC-DG 32 allot
 create SRC-HEX 64 allot
@@ -462,10 +471,14 @@ create SOURCES-HEX 64 allot
 
 : SKIP-DIR$ ( -- str ) SKIP-DIR SKIP-DIR-U @ >str ;
 
-\ The list empties and the end file's directory is taken for SRC+ to leave out.
-: SRCS-OPEN ( -- )
+: PROG-DIR$ ( -- str ) PROG-DIR PROG-DIR-U @ >str ;
+
+\ The list empties, the program's directory, empty in an engine build, is kept
+\ and the end files' directory, skip, is taken for SRC+ to leave out.
+: SRCS-OPEN ( str str -- ) {: prog:str skip:str :}
    0 SRCS-U !  0 SRCS-N !
-   DIR DIR-U @ >str SOURCE-ROOT:CANONICAL drop {: c:str :}
+   prog STR:DATA PROG-DIR prog STR:LEN BYTE-COPY  prog STR:LEN PROG-DIR-U !
+   skip SOURCE-ROOT:CANONICAL drop {: c:str :}
    c STR:DATA SKIP-DIR c STR:LEN BYTE-COPY  c STR:LEN SKIP-DIR-U ! ;
 
 \ The entry at the offset and the offset past it.
@@ -480,28 +493,32 @@ create SOURCES-HEX 64 allot
       next
    repeat drop false ;
 
+\ An engine build keeps only the files below its tree.
 : SRC+ ( str ^u8 -- ) {: c:str st:^ :}
-   SOURCE-ROOT:ENGINE$ {: root:str :}
-   c root SOURCE-ROOT:BELOW? 0= if exit then
+   c SOURCE-ROOT:ENGINE$ SOURCE-ROOT:BELOW?
+   PROG-DIR-U @ 0<> or 0= if exit then
    c SKIP-DIR$ SOURCE-ROOT:BELOW? if exit then
-   c root SOURCE-ROOT:RELATIVE {: rel:str :}
-   rel SRC-KNOWN? if exit then
-   SRCS-U @ 8 + rel STR:LEN + SRCS-RESERVE
-   rel STR:LEN  SRCS-U @ SRCS  LE:U64!
-   rel STR:DATA  SRCS-U @ 8 + SRCS  rel STR:LEN BYTE-COPY
-   rel STR:LEN 8 + SRCS-U +!
+   c SRC-KNOWN? if exit then
+   SRCS-U @ 8 + c STR:LEN + SRCS-RESERVE
+   c STR:LEN  SRCS-U @ SRCS  LE:U64!
+   c STR:DATA  SRCS-U @ 8 + SRCS  c STR:LEN BYTE-COPY
+   c STR:LEN 8 + SRCS-U +!
    SRCS-N @ 1+ 24 * STAMPS-RESERVE
    st  SRCS-N @ 24 * STAMPS  24 BYTE-COPY
    1 SRCS-N +! ;
 
-: LOG-SRCS ( str -- ) ['] SRC+ LINKER:EACH-SOURCE ;
+\ An engine's list takes the files a compile read too; a program's fingerprint
+\ takes only its parts' source files.
+: LOG-SRCS ( str -- )
+   PROG-DIR-U @ 0= if ['] SRC+ LINKER:EACH-SOURCE exit then
+   ['] SRC+ LINKER:EACH-PART-SOURCE ;
 
-\ Rejects the file at SRC-FULL, named rel, when its stamp now is not the cells
-\ at the address; a size of -1 there, an UNLINKABLE part's, is not checked.
-: STAMP-CHECK ( str ^u8 -- ) {: rel:str st:^ :}
+\ Rejects the file at c, named rel, when its stamp now is not the cells at the
+\ address; a size of -1 there, an UNLINKABLE part's, is not checked.
+: STAMP-CHECK ( str str ^u8 -- ) {: c:str rel:str st:^ :}
    st 16 + LE:U64@ {: size:n :}
    size -1 = if exit then
-   SRC-FULL SRC-FULL-U @ >str FS:>PATHZ COMPILE-READS:STAMP {: sec:n ns:n z:n :}
+   c FS:>PATHZ COMPILE-READS:STAMP {: sec:n ns:n z:n :}
    sec st LE:U64@ =  ns st 8 + LE:U64@ = and  z size = and if exit then
    s" E-BUILD-SOURCE" REJECTION:OPEN
    s" `" REJECTION:EMIT-STR  rel REJECTION:EMIT-STR
@@ -510,28 +527,79 @@ create SOURCES-HEX 64 allot
    s" build again once nothing writes to the tree's files" REJECTION:EMIT-STR
    EXIT-STATUS:DATAERR REJECTION:STOP ;
 
-\ The file's line, its SHA-256 and its path, from one read whose digest SRC-DG
-\ keeps; a path a line cannot hold, or a file changed since, is rejected.
-: SOURCE-LINE ( str ^u8 -- ) {: rel:str st:^ :}
+: PROG+ ( str -- ) {: s:str :}
+   PROG-PATH-U @ s STR:LEN + PATH-CAP > if E-FS-CAPACITY throw then
+   s STR:DATA  PROG-PATH PROG-PATH-U @ +  s STR:LEN BYTE-COPY
+   s STR:LEN PROG-PATH-U +! ;
+
+\ The offset of the last separator c and d hold before they first differ, -1
+\ for none.
+: SHARED ( str str -- n ) {: c:str d:str :}
+   c STR:LEN d STR:LEN min {: u:n :}
+   -1 0 begin
+      dup u < if dup c STR:DATA + c@  over d STR:DATA + c@ = else false then
+   while
+      dup c STR:DATA + c@ FS:SLASH = if nip dup then
+      1+
+   repeat drop ;
+
+\ The bytes of s past its separator at the offset.
+: PAST ( str n -- str ) {: s:str at:n :}
+   s STR:DATA at + 1+  s STR:LEN at - 1-  >str ;
+
+\ A `../` per name of the program's directory past the separator at the offset,
+\ then c past it.
+: UP+ ( str n -- ) {: c:str at:n :}
+   PROG-DIR$ at PAST FS:SLASH STR:COUNT-CHAR 1+ 0 ?do s" ../" PROG+ loop
+   c at PAST PROG+ ;
+
+\ c from the program's directory, `./` then its path below it, else through the
+\ separator they last share; c whole when they share none.
+: PROGRAM-PATH ( str -- str ) {: c:str :}
+   0 PROG-PATH-U !
+   c PROG-DIR$ SOURCE-ROOT:BELOW? if
+      s" ./" PROG+  c PROG-DIR$ SOURCE-ROOT:RELATIVE PROG+
+   else
+      c PROG-DIR$ SHARED dup 0< if drop c exit then
+      c swap UP+
+   then
+   PROG-PATH PROG-PATH-U @ >str ;
+
+\ The name the fold and the line give c: its path under the engine's tree,
+\ else PROGRAM-PATH's.
+: SRC-NAME ( str -- str ) {: c:str :}
+   SOURCE-ROOT:ENGINE$ {: root:str :}
+   c root SOURCE-ROOT:BELOW? if c root SOURCE-ROOT:RELATIVE exit then
+   c PROGRAM-PATH ;
+
+\ The file's SHA-256 into SRC-DG and SRC-HEX from one read; a file changed
+\ since the build read it is rejected.
+: SOURCE-READ ( str str ^u8 -- ) {: c:str rel:str st:^ :}
    rel LOADING
-   rel STR:LEN 0 ?do
-      rel STR:DATA i + c@ 10 = if E-BUILD-PATH throw then
-   loop
-   SOURCE-ROOT:ENGINE$ rel SRC-FULL FS:JOIN-PATH SRC-FULL-U !
-   SRC-CTX SRC-FULL SRC-FULL-U @ >str SRC-DG SHA256-FILE-IN
+   SRC-CTX c SRC-DG SHA256-FILE-IN
    dup 0 <> if throw then drop
-   rel st STAMP-CHECK
+   c rel st STAMP-CHECK
    SRC-DG SRC-HEX SHA256>HEX
-   s\" s\\\" " TEXT+  SRC-HEX 64 >str TEXT+  s"  " TEXT+  rel PATH+
-   s\" \" COMMAND-LINE:SOURCE+\n" TEXT+
    BETWEEN ;
 
-\ The fingerprint folds each file's path with its bytes' digest.
+\ The file's line, its SHA-256 and its path; a path a line cannot hold is
+\ rejected.
+: SOURCE-LINE ( str -- ) {: rel:str :}
+   rel STR:LEN 0 ?do
+      rel STR:DATA i + c@ 10 = if rel LOADING E-BUILD-PATH throw then
+   loop
+   s\" s\\\" " TEXT+  SRC-HEX 64 >str TEXT+  s"  " TEXT+  rel PATH+
+   s\" \" COMMAND-LINE:SOURCE+\n" TEXT+ ;
+
+\ The fingerprint folds each file's name with its bytes' digest; an engine's
+\ end file takes each file's line.
 : FOLD-SOURCES ( CONTENT-KEY:fold -- CONTENT-KEY:fold )
    0 0 begin over SRCS-U @ < while
       {: at:n k:n :}
-      at SRC-AT {: rel:str next:n :}
-      rel  k 24 * STAMPS  SOURCE-LINE
+      at SRC-AT {: c:str next:n :}
+      c SRC-NAME {: rel:str :}
+      c rel  k 24 * STAMPS  SOURCE-READ
+      PROG-DIR-U @ 0= if rel SOURCE-LINE then
       rel CONTENT-KEY:TEXT+  SRC-DG CONTENT-KEY:DIGEST+
       next  k 1+
    repeat 2drop ;
@@ -614,19 +682,73 @@ create HOT-STAMP 24 allot               \ the list's stamp before TAKE-HOT-WORDS
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
    [: v HOT-TAKE ;] [: v VEC:DELETE ;] finally ;
 
-\ Each source's line, the hot list TAKE-HOT-WORDS read among them, and the
-\ fingerprint into the end file.
-: SOURCES-WRITE ( -- )
+\ The files the fold reads: the kernel build's, this build's and, in an engine
+\ build, the hot list TAKE-HOT-WORDS read; a Wasm program has no kernel build.
+: SRCS-TAKE ( str str -- )
    SRCS-OPEN
-   ['] KERNEL-SRCS [: RECORD-CELL CELL-DELETE ;] finally
+   WASM? 0= if ['] KERNEL-SRCS [: RECORD-CELL CELL-DELETE ;] finally then
    LINKER:INPUTS$ LOG-SRCS
-   HOT-U @ 0<> if HOT-PATH$ HOT-STAMP SRC+ then
+   HOT-U @ 0<>  PROG-DIR-U @ 0= and if HOT-PATH$ HOT-STAMP SRC+ then ;
+
+\ Each source's line and the fingerprint into the end file.
+: SOURCES-WRITE ( -- )
+   s" " DIR DIR-U @ >str SRCS-TAKE
    SRCS-U @ 0= if NO-SRCS then
    [: FOLD-SOURCES SOURCES-HEX CONTENT-KEY:FINAL-HEX ;] CONTENT-KEY:WITH-FOLD
    s\" s\" " TEXT+  SOURCES-HEX 64 >str TEXT+  s\" \" COMMAND-LINE:SOURCES!\n" TEXT+ ;
 
+create PROG-VERSION PROGRAM-ID:VERSION-CAP allot  variable PROG-VERSION-U
+
+\ The program's source directory, canonical: its path before its last name.
+: SRC-DIR$ ( -- str )
+   SRC$ SOURCE-ROOT:CANONICAL drop {: c:str :}
+   c STR:LEN c FS:BASENAME STR:LEN - 1- 1 max {: u:n :}
+   c STR:DATA u >str ;
+
+\ A version byte inside the end file's s\" literal: any but printable ASCII
+\ other than `"` and `\` as `\xHH`.
+: ESCAPE+ ( ^u8 -- ) {: at:^u8 :}
+   at c@ {: b:n :}
+   b 32 >= b 126 <= and b 34 <> and b 92 <> and if at 1 >str TEXT+ exit then
+   s\" \\x" TEXT+
+   s" 0123456789abcdef" STR:DATA {: d:^ :}
+   d b 4 rshift + 1 >str TEXT+
+   d b 15 and + 1 >str TEXT+ ;
+
+\ The program's fingerprint, the running hb's own folded before the files, and
+\ the version, when one was given, into the end file.
+: PROGRAM-WRITE ( -- )
+   SRC-DIR$ END-DIR END-DIR-U @ >str SRCS-TAKE
+   [: COMMAND-LINE:SOURCES$ CONTENT-KEY:TEXT+  FOLD-SOURCES
+      SOURCES-HEX CONTENT-KEY:FINAL-HEX ;] CONTENT-KEY:WITH-FOLD
+   s\" s\" " TEXT+  SOURCES-HEX 64 >str TEXT+
+   s\" \" PROGRAM-ID:FINGERPRINT!\n" TEXT+
+   PROG-VERSION-U @ 0= if exit then
+   s\" s\\\" " TEXT+
+   PROG-VERSION-U @ 0 ?do PROG-VERSION i + ESCAPE+ loop
+   s\" \" PROGRAM-ID:VERSION!\n" TEXT+ ;
+
+create END-CTX SHA256-CTX-BYTES allot
+create END-DG 32 allot
+create END-NAME 80 allot  variable END-NAME-U
+
+: END-NAME+ ( str -- ) {: s:str :}
+   s STR:DATA  END-NAME END-NAME-U @ +  s STR:LEN BYTE-COPY
+   s STR:LEN END-NAME-U +! ;
+
+\ A program's end file is <kind>-<its text's SHA-256 in hex>.f in SOURCE-END!'s
+\ directory: builds whose texts differ never share it; an unchanged text links warm.
+: TEXT-END! ( str -- ) {: kind:str :}
+   END-CTX  0 TEXT TEXT-U @ >str  END-DG SHA256-IN
+   0 END-NAME-U !  kind END-NAME+  s" -" END-NAME+
+   END-DG  END-NAME END-NAME-U @ +  SHA256>HEX  64 END-NAME-U +!
+   s" .f" END-NAME+
+   END-DIR END-DIR-U @ >str  END-NAME END-NAME-U @ >str
+   END-PATH FS:JOIN-PATH END-U ! ;
+
 \ The end file states the build's registry entries and each file's run of records,
-\ then the installs, hb's revision and sources and, under --repl, MAIN as hb's entry.
+\ then the installs, hb's revision and sources, or under --repl the program's
+\ PROGRAM-ID and MAIN as hb's entry.
 : END-WRITE ( n bool -- )
    {: app:n entry:bool :}
    0 TEXT-U !
@@ -642,8 +764,18 @@ create HOT-STAMP 24 allot               \ the list's stamp before TAKE-HOT-WORDS
       s\" \" COMMAND-LINE:BUILD-REVISION!\n" TEXT+
    then
    entry 0= if SOURCES-WRITE then
+   entry if PROGRAM-WRITE then
    POSIX? if s\" PROFILER:INSTALL\n" TEXT+ then
    entry if s\" ' MAIN APP-ENTRY:XT-CELL!\n" TEXT+ then
+   entry if s" end" TEXT-END! then
+   END$ 0 TEXT TEXT-U @ >str WRITE-CHANGED
+   TEXT-RELEASE ;
+
+\ A stripped program's end file states its PROGRAM-ID.
+: PROGRAM-END-WRITE ( -- )
+   0 TEXT-U !
+   PROGRAM-WRITE
+   s" program" TEXT-END!
    END$ 0 TEXT TEXT-U @ >str WRITE-CHANGED
    TEXT-RELEASE ;
 
@@ -794,6 +926,7 @@ CAST: >EACH-ORIGIN ( n -- [ [ str -- ] -- ] )
    ENTRY-OPEN
    SRC$ REQUIRE-FILE
    ENTRY-CLOSE
+   s" src/lib/program-id.f" REQUIRE-FILE
    TAKE-HOT-WORDS
    app true END-WRITE
    END$ INCLUDE-FILE
@@ -811,7 +944,10 @@ CAST: >EACH-ORIGIN ( n -- [ [ str -- ] -- ] )
    ENTRY-OPEN
    SRC$ ENTRY-FILE
    ENTRY-CLOSE
+   s" src/lib/program-id.f" REQUIRE-FILE
    s" src/habu/app-end.f" INCLUDE-FILE
+   PROGRAM-END-WRITE
+   END$ INCLUDE-FILE
    WRITE-OUT ;
 
 \ The tree's KERNEL-OBJECT:WRITE, which the kernel build compiled.
@@ -959,6 +1095,17 @@ TYPED-VARIABLE PRIMS-LOADED? bool       \ PRIMS-BODY's walk has loaded src/habu/
    name REJECTION:EMIT-STR  s"  program" REJECTION:EMIT-STR
    EXIT-STATUS:USAGE REJECTION:STOP ;
 
+: VERSION-LONG ( str -- ) {: s:str :}
+   s" E-BUILD-USAGE" REJECTION:OPEN
+   s" `--program-version` is " REJECTION:EMIT-STR  s STR:LEN REJECTION:EMIT-U
+   s"  bytes, more than the " REJECTION:EMIT-STR
+   PROGRAM-ID:VERSION-CAP REJECTION:EMIT-U
+   s"  PROGRAM-ID:VERSION holds" REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" give a version of at most " REJECTION:EMIT-STR
+   PROGRAM-ID:VERSION-CAP REJECTION:EMIT-U  s"  bytes" REJECTION:EMIT-STR
+   EXIT-STATUS:USAGE REJECTION:STOP ;
+
 \ hb and a REPL program run where hb runs, so a Wasm target builds only a
 \ program: ENGINE and REPL call this before they make anything.
 : REJECT-PROGRAM-ONLY ( RTARGET:resolved-target -- )
@@ -971,6 +1118,13 @@ public
 
 \ Whether the builds that follow count their misread facts texts and fail on one.
 : READ-BACK-FACTS! ( bool -- ) READ-BACK? ! ;
+
+\ The text the program builds that follow stamp as PROGRAM-ID:VERSION, empty
+\ for none; one longer than PROGRAM-ID:VERSION-CAP is rejected.
+: PROGRAM-VERSION! ( str -- ) {: s:str :}
+   s STR:LEN PROGRAM-ID:VERSION-CAP > if s VERSION-LONG then
+   s STR:DATA PROG-VERSION s STR:LEN BYTE-COPY
+   s STR:LEN PROG-VERSION-U ! ;
 
 \ Writes this tree's kernel object unless the last one written still holds (ADOPT?), then reads it for the builds
 \ that follow; run from the tree's root with an empty registry, its files load from the tree whatever the caller's root.
@@ -1026,7 +1180,7 @@ public
    {: src:str out target:RTARGET:resolved-target :}
    target REJECT-PROGRAM-ONLY
    src SRC-PATH !  out OUT-Q !
-   true target KERNEL-BUILD  REPL-END!
+   true target KERNEL-BUILD  SOURCE-END!
    s" engine" target ['] REPL-BODY LINK ;
 
 \ Build the source as a stripped program for the target and write it to
@@ -1035,6 +1189,7 @@ public
    {: src:str out target:RTARGET:resolved-target :}
    src SRC-PATH !  out OUT-Q !
    target TARGET !
+   SOURCE-END!
    WASM? 0= if false target KERNEL-BUILD then
    s" app" target ['] APP-BODY LINK ;
 

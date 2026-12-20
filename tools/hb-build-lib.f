@@ -66,6 +66,8 @@ variable HBB-REPORT-JSON
 variable HBB-SIZE-REPORT
 variable HBB-NAMES
 TYPED-VARIABLE HBB-READ-BACK bool
+TYPED-VARIABLE HBB-VERSION str          \ --program-version's text, empty until given
+TYPED-VARIABLE HBB-VERSION? bool        \ whether --program-version was given
 TYPED-VARIABLE HBB-TARGET RTARGET:resolved-target
 variable HBB-START-NS
 variable HBB-ELAPSED-NS
@@ -157,6 +159,7 @@ variable HBB-ELAPSED-NS
    0 HBB-SIZE-REPORT !
    0 HBB-NAMES !
    false HBB-READ-BACK !
+   s" " HBB-VERSION !  false HBB-VERSION? !
    0 HBB-BUNDLE-U !
    RTARGET:HOST-TARGET HBB-TARGET ! ;
 
@@ -189,6 +192,12 @@ variable HBB-ELAPSED-NS
    arg HBB-BUNDLE-PATH HBB-BUNDLE-U HBB-COPY-PATH!
    HBB-INC-I ;
 
+: HBB-VERSION-OPTION ( -- )
+   HBB-INC-I
+   HBB-I @ SCRIPT-ARGC >= if HBB-USAGE then
+   HBB-I @ HBB-ARG$ HBB-VERSION !  true HBB-VERSION? !
+   HBB-INC-I ;
+
 : HBB-PARSE-OPTION? ( -- bool )
    HBB-I @ SCRIPT-ARGC >= if false exit then
    HBB-I @ s" --repl" HBB-ARG= if -1 HBB-REPL ! HBB-INC-I true exit then
@@ -200,6 +209,7 @@ variable HBB-ELAPSED-NS
    HBB-I @ s" --read-back-facts" HBB-ARG= if true HBB-READ-BACK ! HBB-INC-I true exit then
    HBB-I @ s" --target" HBB-ARG= if HBB-TARGET-OPTION true exit then
    HBB-I @ s" --bundle" HBB-ARG= if HBB-BUNDLE-OPTION true exit then
+   HBB-I @ s" --program-version" HBB-ARG= if HBB-VERSION-OPTION true exit then
    HBB-I @ HBB-ARG$ s" --" STR:= if HBB-INC-I false exit then
    HBB-ENGINE @ if HBB-I @ s" -o" HBB-ARG= if false exit then then
    HBB-I @ HBB-ARG$ s" -" STR:STARTS-WITH? if HBB-USAGE then
@@ -208,12 +218,24 @@ variable HBB-ELAPSED-NS
 : HBB-PARSE-OPTIONS ( -- )
    begin HBB-PARSE-OPTION? while repeat ;
 
+\ The option, which builds a program, given with --engine.
+: HBB-ENGINE-CONFLICT ( str -- ) {: opt:str :}
+   s" E-BUILD-USAGE" REJECTION:OPEN
+   s" `--engine` builds hb, so it takes no `" REJECTION:EMIT-STR
+   opt REJECTION:EMIT-STR  s" `" REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" drop `" REJECTION:EMIT-STR  opt REJECTION:EMIT-STR
+   s" ` to build hb, or `--engine` to build a program" REJECTION:EMIT-STR
+   EXIT-STATUS:USAGE REJECTION:STOP ;
+
 : HBB-PARSE ( -- )
    HBB-RESET-OPTIONS
    0 HBB-I !
    HBB-PARSE-OPTIONS
    HBB-ENGINE @ if
-      HBB-REPL @ 0<> HBB-JSON @ or if HBB-USAGE then
+      HBB-REPL @ 0<> if s" --repl" HBB-ENGINE-CONFLICT then
+      HBB-VERSION? @ if s" --program-version" HBB-ENGINE-CONFLICT then
+      HBB-JSON @ if HBB-USAGE then
       SCRIPT-ARGC HBB-I @ - 2 <> if HBB-USAGE then
       HBB-I @ s" -o" HBB-ARG= 0= if HBB-USAGE then
       HBB-I @ 1+ HBB-ARG$ HBB-OUT-ARG!
@@ -687,6 +709,7 @@ TYPED-VARIABLE HBB-CLAIMED bool                       \ HBB-CLAIMED?'s answer
    HBB-ENGINE @ if
       [: HBB-PREPARE-GOT HBB-GOT$ ;] HBB-TARGET @ HB-BUILD-CORE:ENGINE
    else
+      HBB-VERSION @ HB-BUILD-CORE:PROGRAM-VERSION!
       HBB-SRC$ [: HBB-PREPARE-GOT HBB-GOT$ ;] HBB-TARGET @
       HBB-REPL @ if HB-BUILD-CORE:REPL else HB-BUILD-CORE:APP then
    then
