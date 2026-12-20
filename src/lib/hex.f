@@ -1,12 +1,13 @@
 \ hex.f - RFC 4648 section 8 base16: two digits of 0-9 and A-F for each byte,
-\ high digit first, letters of either case as section 8 allows; no spaces,
-\ prefix or padding.
+\ high digit first; no spaces, prefix or padding. ENCODE+ writes lowercase
+\ letters; DECODE+ reads either case, as section 8 allows.
 \ DECODE+ checks the whole input before writing.
 \ A rejection's code carries the text `L:C: expected X, found Y; fix`, L:C the
 \ rejected byte's line and column in the input, or its end's for E-LENGTH.
 \ STORAGE CLASS. CALLER-OWNED: the module keeps no state.
 
 require src/lib/error.f
+require src/lib/memory.f
 require src/lib/span.f
 require src/lib/vector.f
 require src/lib/reason.f
@@ -65,7 +66,25 @@ private
 : PUT ( str n ^u8 -- ) {: s:str u:n out :}
    u 0 ?do s i 2 * PAIR >U8 out i + c! loop ;
 
+\ The lowercase digit of the nibble d.
+: DIGIT ( n -- n ) s" 0123456789abcdef" STR:DATA + c@ ;
+
+\ Writes at out two digits for each byte of src, high digit first.
+: PUT-DIGITS ( str ^u8 -- ) {: src:str out :}
+   src STR:LEN 0 ?do
+      src i BYTE@ 4 rshift DIGIT >U8 out i 2 * + c!
+      src i BYTE@ 15 and DIGIT >U8 out i 2 * 1+ + c!
+   loop ;
+
 public
+
+\ The source may not lie in the vector this appends to: growth may move it.
+\ A length past half the largest cell is rejected before it is doubled, which
+\ would wrap.
+: ENCODE+ ( str ^VEC:vector<u8> -- )
+   {: src:str v:^ :}
+   src STR:LEN MEM-MAX-N 2 / > if E-VEC-CAPACITY throw then
+   src v src STR:LEN 2 * VEC:EXTEND-N SPAN:$ STR:DATA PUT-DIGITS ;
 
 \ The source may not lie in the vector this appends to: growth may move it. A
 \ rejected input leaves the vector as it was.

@@ -1,6 +1,7 @@
-\ hex-test.f - RFC 4648 base16: a 32-byte key's 64 digits in either case, the
-\ empty text, a vector of edge bytes, and the odd length and non-hex byte
-\ rejections with their reasons.
+\ hex-test.f - RFC 4648 base16: a 32-byte key's 64 digits in either case and
+\ its lowercase encoding, the empty text both ways, a vector of edge bytes,
+\ every byte value through ENCODE+ and back, and the odd length and non-hex
+\ byte rejections with their reasons.
 \ Run: bin/hb --load src/lib/hex-test.f
 
 require src/lib/string.f
@@ -37,15 +38,38 @@ package HEX-TEST
    lo VEC:COUNT 32 T=
    32 0 do lo i BYTE@ i KEY-BYTE T= loop
    lo VEC:BYTES up VEC:BYTES T$=
+   s" the key's 32 bytes encode to its 64 lowercase digits" T-LABEL
+   NEW-VEC {: out:^ :}
+   up VEC:BYTES out HEX:ENCODE+
+   out VEC:BYTES LOWER-KEY T$=
    lo VEC:DELETE
-   up VEC:DELETE ;
+   up VEC:DELETE
+   out VEC:DELETE ;
 
 : EMPTY ( -- )
    s" the empty text appends nothing" T-LABEL
    NEW-VEC {: v:^ :}
    s" " v HEX:DECODE+
    v VEC:COUNT 0 T=
+   s" the empty text encodes to nothing" T-LABEL
+   s" " v HEX:ENCODE+
+   v VEC:COUNT 0 T=
    v VEC:DELETE ;
+
+: ALL-BYTES ( -- )
+   s" every byte value encodes to two digits and decodes back" T-LABEL
+   NEW-VEC {: src:^ :}
+   src 256 VEC:EXTEND-N SPAN:$ STR:DATA {: p :}
+   256 0 do i >U8 p i + c! loop
+   NEW-VEC {: text:^ :}
+   src VEC:BYTES text HEX:ENCODE+
+   text VEC:COUNT 512 T=
+   NEW-VEC {: back:^ :}
+   text VEC:BYTES back HEX:DECODE+
+   back VEC:BYTES src VEC:BYTES T$=
+   src VEC:DELETE
+   text VEC:DELETE
+   back VEC:DELETE ;
 
 : EDGES ( -- )
    s" 00ff7F80" T-LABEL
@@ -82,7 +106,7 @@ public
 
 : RUN ( -- )
    T-RESET
-   KEY EMPTY EDGES REJECTIONS ;
+   KEY EMPTY EDGES ALL-BYTES REJECTIONS ;
 
 ;package
 
