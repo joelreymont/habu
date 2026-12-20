@@ -5,7 +5,8 @@
 \ bounded wait for a readable pipe; a poll's window; a copied descriptor, and
 \ standard output and error sent to a pipe and given back; printing to a full
 \ device, to a pipe with no reader, with no standard output and through short
-\ writes; a profiler report to a full device.
+\ writes; a profiler report to a full device; a pty's slave or a console a
+\ terminal, a pipe and a file not.
 \ Run: bin/hb --load src/lib/fd-test.f
 \ A pipe holds far less than PAYLOAD, so one read answers short and READ-EXACT
 \ loops; a blocking write answers short only when a caught signal lands after
@@ -32,8 +33,11 @@ require src/lib/test/fd-limit.f
 require src/lib/os-file.f
 require src/lib/adt/result.f
 require src/lib/fd-fixture.f
-\ Windows' engine builds in no profiler.
-HB-TARGET-WINDOWS? 0= [if] require src/habu/profiler.f [then]
+\ Windows' engine builds in no profiler, and PTY loads only on macOS and Linux.
+HB-TARGET-WINDOWS? 0= [if]
+require src/habu/profiler.f
+require src/lib/pty.f
+[then]
 
 package FD-TEST
 using FD
@@ -869,6 +873,42 @@ HB-TARGET-WINDOWS? [if]
 : PIPES-STARVED ( -- ) ;
 [then]
 
+\ A suite run's standard descriptors are no terminal, so the terminal is a
+\ pty's slave, or on Windows the console hb.exe gets unless started detached.
+HB-TARGET-WINDOWS? 0= [if]
+create PTY-SLAVE PTY:SLAVE-PATH-CAP allot
+
+: A-TERMINAL ( -- )
+   PTY-SLAVE PTY:SLAVE-PATH-CAP PTY:OPEN drop {: m:PTY:master :}
+   PTY-SLAVE PTY:PTY-OPEN-FLAGS 0 open {: s:n :}
+   s 0 >= TTRUE
+   s >FD TERMINAL? TTRUE
+   s close
+   m PTY:CLOSE ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: A-TERMINAL ( -- )
+   s" \\.\CONOUT$" FS:>PATHZ FS:O-RDWR 0 OS-FILE:OPEN {: h:n :}
+   h 0 >= TTRUE
+   h >FD TERMINAL? TTRUE
+   h OS-FILE:CLOSE ;
+[then]
+
+: TERMINALS ( -- )
+   A-TERMINAL
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   r TERMINAL? TFALSE
+   r FD>N close
+   w FD>N close
+   OS-FILE:NULL-PATH STR:DATA FS:O-RDWR 0 OS-FILE:OPEN {: d:n :}
+   d 0 >= TTRUE
+   d >FD TERMINAL? TFALSE
+   d OS-FILE:CLOSE
+   s" fd-test" FS:MKTEMP {: path:str f:fd :}
+   f TERMINAL? TFALSE
+   f FD>N close
+   path FS:REMOVE-FILE ;
+
 : MAIN ( -- )
    T-RESET
    PAYLOAD BYTES-ALLOC-LEN ALLOC-SPAN SRC !
@@ -908,6 +948,7 @@ HB-TARGET-WINDOWS? [if]
    HELD-WRITE
    FULL-WRITE-OUTCOMES
    REJECTED-MARK
+   TERMINALS
    SRC @ FREE-SPAN
    DST @ FREE-SPAN
    T-REPORT

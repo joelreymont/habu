@@ -6,6 +6,7 @@
 \ STORAGE CLASS. PROCESS-WIDE: the terminal mode copies, the line and the
 \ history ring (one terminal per process).
 
+require src/lib/fd.f
 HB-TARGET-WINDOWS? [if] require src/lib/ffi-abi.f [then]
 
 package LINE-EDITOR
@@ -80,16 +81,10 @@ $5 constant VT-OUT
    TIOB MODES! ;
 
 : RAW-OFF ( -- )  TIOB0 MODES! ;
-
-public
-
-\ GetConsoleMode fails on a pipe, a file and NUL.
-: TTY? ( -- bool )  IN-HANDLE TIOB CONSOLE-MODE 0<> ;
-
 [then]
 HB-TARGET-WINDOWS? 0= [if]
-\ Linux's termios is one struct on every architecture, so one Linux value
-\ serves aarch64 and x86-64.
+\ Linux's termios, its requests and its offsets are one on aarch64 and x86-64,
+\ so one Linux value serves both.
 : TIO-GET ( -- n ) HB-TARGET-MACOS? if $40487413 else $5401 then ;
 : TIO-SET ( -- n ) HB-TARGET-MACOS? if $80487414 else $5402 then ;
 : RAW-MASK ( -- n ) HB-TARGET-MACOS? if $188 else $B then ;
@@ -120,11 +115,11 @@ HB-TARGET-WINDOWS? 0= [if]
 : RAW-OFF ( -- )  0 TIO-SET TIOB0 ioctl drop ;
 
 : MODE-SAVE ( -- )  0 TIO-GET TIOB0 ioctl drop ;
+[then]
 
 public
 
-: TTY? ( -- bool )  0 TIO-GET TIOB ioctl 0 = ;
-[then]
+: TTY? ( -- bool )  FD:STDIN FD:TERMINAL? ;
 
 \ Reads descriptor 0 whatever the task's output device. A read answering 0
 \ (hangup) or -1 (any failure, EINTR included) leaves no byte in KB: end of input.

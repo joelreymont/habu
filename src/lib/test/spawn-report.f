@@ -16,15 +16,8 @@ require src/lib/fd.f
 package SPAWN-REPORT
 private
 
-\ The terminal-attribute request is host-specific: the Linux TCGETS on macOS
-\ kills the process (measured: exit 83), so the engine's target predicate picks
-\ it and an unknown host throws.
-$50 constant TIO-CAP                 \ termios: 60 bytes on macOS, 44 on Linux
-$40487413 constant TIO-GET-BSD       \ TIOCGETA
-$5401 constant TIO-GET-SYSV          \ TCGETS
 1 constant F-GETFD
 
-create TIO-BUF TIO-CAP allot
 create MARK-BUF PATH-CAP allot
 
 variable MARK-U
@@ -61,17 +54,11 @@ variable MARK-U
 : FD-FLAGS ( n -- n ) {: fd:n :}
    fd FD:F-GETFL 0 fcntl ;
 
-: TIO-GET ( -- n )
-   HB-TARGET-MACOS? if TIO-GET-BSD else TIO-GET-SYSV then ;
-
-: FD-TTY? ( n -- bool ) {: fd:n :}
-   fd TIO-GET TIO-BUF ioctl 0 = ;
-
 : FD-LINE ( str n -- ) {: ks:str fd:n :}
    ks KEY
    s" open " type fd FD-OPEN? YN$ type
    s"  flags " type fd FD-FLAGS N-TYPE
-   s"  tty " type fd FD-TTY? YN$ type cr ;
+   s"  tty " type fd >FD FD:TERMINAL? YN$ type cr ;
 
 : FD-LINES ( -- )
    s" fd0" 0 FD-LINE

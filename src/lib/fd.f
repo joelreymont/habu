@@ -4,12 +4,12 @@
 \ engine reports EAGAIN as a failed call), one write that never waits on a
 \ non-blocking descriptor, a bounded wait for a descriptor to turn readable,
 \ syncing, resizing, changing the mode and modification time of and seeking in
-\ a file. A rejected PIPE or PIPE-TO-CHILD, mark, read, write, wait, sync,
-\ resize, mode change, modification time or seek, nanoseconds outside 0 to
-\ 999999999, a write that takes no byte and a count past the asked one are
-\ E-FS-IO, which TRY-WRITE-FULL answers as how far its write got; TRY-WRITE
-\ answers 0 for a full descriptor or a signal. A negative length or offset is
-\ E-SPAN-LENGTH.
+\ a file, and whether a descriptor is a terminal. A rejected PIPE or
+\ PIPE-TO-CHILD, mark, read, write, wait, sync, resize, mode change,
+\ modification time or seek, nanoseconds outside 0 to 999999999, a write that
+\ takes no byte and a count past the asked one are E-FS-IO, which
+\ TRY-WRITE-FULL answers as how far its write got; TRY-WRITE answers 0 for a
+\ full descriptor or a signal. A negative length or offset is E-SPAN-LENGTH.
 \ A rejected PIPE-PAIR, FD-CLOEXEC!, FD-NOSIGPIPE!, WITH-NOSIGPIPE, DUPLICATE,
 \ STDOUT! or STDERR! is E-PROC-OUTPUT, as is OPEN-STANDARD's on Windows when the
 \ handle cannot be set; a null device it cannot open is E-FS-OPEN.
@@ -18,10 +18,11 @@
 \ range make no failed call, so FS:ERRNO holds no errno of theirs.
 \ Signals and descriptors stay the caller's.
 \ STORAGE CLASS. TASK-LOCAL: one pollfd slot, MTIME!'s two timespecs, the new
-\ handle of DUPLICATE on Windows, and src/lib/fs.f's task-local path and stat
-\ buffers for TRY-FIFO-WRITER; byte spans stay with the caller. PROCESS-WIDE:
-\ standard output and error, which STDOUT! and STDERR! replace, and the standard
-\ descriptors OPEN-STANDARD opens.
+\ handle of DUPLICATE on Windows, TERMINAL?'s termios or console mode, and
+\ src/lib/fs.f's task-local path and stat buffers for TRY-FIFO-WRITER; byte
+\ spans stay with the caller. PROCESS-WIDE: standard output and error, which
+\ STDOUT! and STDERR! replace, and the standard descriptors OPEN-STANDARD
+\ opens.
 
 require src/lib/error.f
 require src/lib/os-file.f
@@ -400,6 +401,16 @@ public
    FD>N OS-FILE:F-DUPFD-CLOEXEC 3 fcntl {: rc:n :}
    rc 0 < if rc E-PROC-OUTPUT RC-FAIL then
    rc >FD ;
+
+private
+\ A termios: 72 bytes on macOS (TIOCGETA's size field), 36 on Linux.
+80 TASK:+USERS TERMIOS u8
+
+public
+\ Whether fd is a terminal: the host's request for its termios, macOS's
+\ TIOCGETA or Linux's TCGETS (one value on aarch64 and x86-64), succeeds.
+: TERMINAL? ( fd -- bool )
+   FD>N HB-TARGET-MACOS? if $40487413 else $5401 then 0 TERMIOS ioctl 0= ;
 [then]
 
 HB-TARGET-WINDOWS? [if]
@@ -409,9 +420,11 @@ FUNCTION: SET-STD-HANDLE SetStdHandle ( n n -- i32 ) ;FUNCTION
 FUNCTION: SELF GetCurrentProcess ( -- n ) ;FUNCTION
 FUNCTION: DUPLICATE-HANDLE DuplicateHandle ( n n n ^u8 n n n -- i32 )
 ;FUNCTION
+FUNCTION: CONSOLE-MODE GetConsoleMode ( n ^u8 -- i32 ) ;FUNCTION
 
 2 constant SAME-ACCESS                  \ DUPLICATE_SAME_ACCESS
 TASK:+USER DUPED n                      \ DuplicateHandle's new handle
+TASK:+USER CONSOLE n                    \ GetConsoleMode's answer
 
 \ Throws n with the failed call's last error as this task's FS:ERRNO.
 : LAST-FAIL ( n -- )
@@ -424,6 +437,10 @@ public
    SELF h SELF DUPED BYTE-VIEW 0 0 SAME-ACCESS DUPLICATE-HANDLE
    0= if E-PROC-OUTPUT LAST-FAIL then
    DUPED @ >FD ;
+
+\ Whether fd is a console: GetConsoleMode fails on a pipe, a file and NUL.
+: TERMINAL? ( fd -- bool )
+   FD>N OS-FILE:HANDLE-OF CONSOLE BYTE-VIEW CONSOLE-MODE 0<> ;
 
 private
 EXPORT OS-FILE:STD-HELD?
