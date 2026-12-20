@@ -1,10 +1,11 @@
 \ curl.f - HTTPS client over libcurl's easy interface: one request and one
 \ response, with no retry policy, payload format or URL construction, and no
-\ credential but one a URL or header line carries, a proxy's sent only on its
-\ 407 under PROXY-AUTH-ANY!; a socks5 proxy is offered no authentication and,
-\ with its URL's credentials, user and password only, never GSS-API, so never
-\ the logged-on user's Kerberos credentials. TLS, redirects, proxies and the
-\ CA bundle are libcurl's, but no proxy carries a request to localhost,
+\ credential but one a URL or header line carries, a proxy's sent under
+\ PROXY-AUTH-ANY! only once a 407 on the handle has asked for it. A socks5
+\ proxy is offered no authentication and, with its URL's credentials, user
+\ and password only, never GSS-API, so never the logged-on user's Kerberos
+\ credentials. TLS, redirects, proxies and the CA bundle are libcurl's, but
+\ no proxy carries a request to localhost,
 \ 127.0.0.0/8 or ::1, nor to a host that NO-PROXY!, else no_proxy and NO_PROXY
 \ as the process started, names. Every setter but BORROW-BODY! copies its span
 \ before it returns.
@@ -54,9 +55,9 @@
 \ STREAM-START refuse a gated handle; RESET clears the gate.
 \
 \ RETRY-AFTER, CONNECTION-ID, CONNECTS, SENT, SENT-COOKIES, UPLOADED,
-\ RESPONSE-STATUS, CONNECT-STATUS, USED-PROXY?, HEADERS-ENDED?, GATED?,
-\ HTTP-VERSION, RECEIVED, FIRST-BYTE-US, CAUSE$ and EFFECTIVE-URL$ read an
-\ idle handle's last transfer, a failed one included.
+\ RESPONSE-STATUS, CONNECT-STATUS, USED-PROXY?, PROXY-AUTH-USED,
+\ HEADERS-ENDED?, GATED?, HTTP-VERSION, RECEIVED, FIRST-BYTE-US, CAUSE$ and
+\ EFFECTIVE-URL$ read an idle handle's last transfer, a failed one included.
 \
 \ PERFORM's callback grows the vector on the calling task. The loop task never
 \ calls a whole body's allocator, so each whole-body record holds a window: open,
@@ -300,6 +301,7 @@ INFO-LONG 25 + constant INFO-OS-ERRNO     \ CURLINFO_OS_ERRNO
 INFO-LONG 20 + constant INFO-REDIRECTS    \ CURLINFO_REDIRECT_COUNT
 INFO-SLIST 28 + constant INFO-COOKIE-LIST \ CURLINFO_COOKIELIST
 INFO-LONG 66 + constant INFO-USED-PROXY   \ CURLINFO_USED_PROXY, libcurl 8.7.0
+INFO-LONG 70 + constant INFO-PROXY-AUTH-USED \ CURLINFO_PROXYAUTH_USED, libcurl 8.12.0
 
 3 constant GLOBAL-DEFAULT                 \ CURL_GLOBAL_DEFAULT
 0 constant CURLE-OK
@@ -1479,10 +1481,12 @@ public
    subject OPT-PROXY text SET-TEXT ;
 
 
-\ The proxy's credentials, from its URL's user information, go out only once a
-\ 407 asks for them, in the strongest scheme it offers that libcurl supports;
-\ without this, and after RESET, libcurl sends them as Basic with the first
-\ request or CONNECT.
+\ The proxy's credentials, from its URL's user information, go out only once
+\ a 407 on the handle has asked for them, in the strongest scheme it offers
+\ that libcurl supports, and from then on unasked in every CONNECT or request
+\ to the proxy until RESET or a PROXY! of other text, "" included. Without
+\ this, and after RESET, libcurl sends them as Basic with the first request or
+\ CONNECT.
 : PROXY-AUTH-ANY! ( handle -- status ) {: subject:handle :}
    subject OPT-PROXY-AUTH AUTH-ANY SET-NUM-RAW CODE>STATUS ;
 
@@ -3729,12 +3733,14 @@ public
 \ The HTTP status of an idle handle's last reply, 0 when no status came.
 : RESPONSE-STATUS ( handle -- n ) INFO-STATUS IDLE-INFO ;
 
-\ The status of the proxy's answer to an idle handle's last CONNECT, 0 when
-\ none came: a tunnel the proxy refused fails the transfer as
-\ CURLE_COULDNT_CONNECT, one it closed unanswered as CURLE_RECV_ERROR, on the
-\ pinned libcurl 8.24 and libcurl-impersonate's 8.23 alike, and macOS's
-\ system libcurl fails either with a code its version picks; RESPONSE-STATUS
-\ is 0.
+\ The status of the proxy's last answer to CONNECT in an idle handle's last
+\ transfer, 0 when none came. libcurl clears it as a transfer starts, never
+\ between the transfer's CONNECTs, so a CONNECT closed unanswered after a 407
+\ in the same transfer leaves 407. A tunnel the proxy refused fails the
+\ transfer as CURLE_COULDNT_CONNECT, one it closed unanswered as
+\ CURLE_RECV_ERROR, on the pinned libcurl 8.24 and libcurl-impersonate's 8.23
+\ alike, and macOS's system libcurl fails either with a code its version
+\ picks; RESPONSE-STATUS is 0.
 : CONNECT-STATUS ( handle -- n ) INFO-CONNECT-CODE IDLE-INFO ;
 
 \ Whether an idle handle's last transfer went through a proxy, a refused
@@ -3744,6 +3750,19 @@ public
 \ a library on macOS can be, throws E-VERSION.
 : USED-PROXY? ( handle -- bool )
    INFO-USED-PROXY s" 8.7.0" s" CURLINFO_USED_PROXY" IDLE-INFO-SINCE 0<> ;
+
+\ The CURLAUTH bit (1 Basic, 2 Digest, 4 Negotiate) of the scheme whose
+\ credentials an idle handle's last transfer's last CONNECT or request to the
+\ proxy carried, 0 when it carried none or none went to the proxy; a transfer
+\ that ended after a 407 picked a scheme and before the CONNECT or request it
+\ asked for went out answers that scheme. A transfer failed as
+\ CURLE_RECV_ERROR with CONNECT-STATUS 407 answers the scheme when it failed
+\ on a CONNECT carrying credentials, closed unanswered or its own 407 cut,
+\ and 0 when the cut 407 answered a CONNECT without them. libcurl answers it
+\ from 8.12.0, so an older one, which only a library on macOS can be, throws
+\ E-VERSION.
+: PROXY-AUTH-USED ( handle -- n )
+   INFO-PROXY-AUTH-USED s" 8.12.0" s" CURLINFO_PROXYAUTH_USED" IDLE-INFO-SINCE ;
 
 \ Whether an idle handle's last transfer received its reply's whole header
 \ block; a 1xx block, a followed redirect's or a proxy's is not the reply's.

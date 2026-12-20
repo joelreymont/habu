@@ -459,6 +459,10 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : TUNNEL-AUTH$ ( -- str )   s" auth.invalid:443" ;
 : TUNNEL-GATEWAY$ ( -- str ) s" gateway.invalid:443" ;
 : TUNNEL-CLOSED$ ( -- str ) s" closed.invalid:443" ;
+\ The credential cases' CONNECT targets: one answered 407 Basic until a CONNECT
+\ carries credentials, which is closed unanswered, one whose 407 is cut.
+: TUNNEL-LOST$ ( -- str )   s" lost.invalid:443" ;
+: TUNNEL-CUT$ ( -- str )    s" cut.invalid:443" ;
 \ The credential cases' URLs: the proxy answers the first 200, the second 407
 \ until a request carries credentials.
 : PROXY-OPEN-URL$ ( -- str )      s" http://origin.invalid/open" ;
@@ -1469,6 +1473,22 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
    s" 200 OK" seen RESPOND conn SEND-RESPONSE ;
 
 
+\ A CONNECT without credentials is answered 407 Basic; one with them is closed
+\ unanswered.
+: SERVE-LOST ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   PROXY-SEEN$ s" none" STR:= if conn SEND-CHALLENGE exit then
+   conn TCP4:CLOSE PEER-STATUS ;
+
+
+\ A 407's status line and challenge and then the close, with no blank line
+\ ending the block.
+: SERVE-CUT-CHALLENGE ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   RES-RESET
+   s" HTTP/1.1 407 Proxy Authentication Required" RES+ CRLF+
+   s\" Proxy-Authenticate: Basic realm=\"x\"" RES+ CRLF+
+   conn SEND-RESPONSE ;
+
+
 : ROUTE ( TCP4:connection -- )
    {: conn:TCP4:connection :}
    s" PRI" METHOD-IS? if conn SERVE-H2 exit then
@@ -1480,6 +1500,8 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
          s" 502 Bad Gateway" s" " RESPOND conn SEND-RESPONSE exit
       then
       TUNNEL-CLOSED$ PATH-IS? if conn TCP4:CLOSE PEER-STATUS exit then
+      TUNNEL-LOST$ PATH-IS? if conn SERVE-LOST exit then
+      TUNNEL-CUT$ PATH-IS? if conn SERVE-CUT-CHALLENGE exit then
    then
    PROXY-OPEN-URL$ PATH-IS? if conn false SERVE-PROXY-AUTH exit then
    PROXY-CHALLENGE-URL$ PATH-IS? if conn true SERVE-PROXY-AUTH exit then
@@ -3524,6 +3546,50 @@ HB-TARGET-MACOS? [if]
    LAST-STATUS @ 200 T=
    BODY$ s" basic" T$=
    PROXY-CHALLENGES atomic@ before - 1 T= ;
+
+
+\ Pinned class (Linux, Windows; curl.f's header says why): the codes the pinned
+\ libraries fail with and a version that answers PROXY-AUTH-USED.
+HB-TARGET-MACOS? 0= [if]
+\ A transfer to target through the credential proxy under PROXY-AUTH-ANY!
+\ fails as CURLE_RECV_ERROR after the proxy's 407 to CONNECT.
+: AUTH-TUNNEL ( CURL:handle str -- ) {: subject:CURL:handle target:str :}
+   SB-RESET
+   s" https://" SB-APPEND
+   target SB-APPEND
+   s" /" SB-APPEND
+   subject SB$ CURL:URL! EXPECT-OK
+   subject CREDENTIAL-PROXY$ CURL:PROXY! EXPECT-OK
+   subject CURL:PROXY-AUTH-ANY! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   LAST-KIND @ KIND-FAILED T=
+   LAST-CODE @ 56 T=
+   subject CURL:CONNECT-STATUS 407 T= ;
+
+
+\ The lost authenticated CONNECT and the cut 407 both fail 56 with
+\ CONNECT-STATUS 407; PROXY-AUTH-USED answers 1, CURLAUTH_BASIC, for the
+\ first, whose CONNECT sent Basic credentials, and 0 for the second, whose 407
+\ answered a CONNECT without them. The first handle's direct fetch then shows
+\ the answer is its last transfer's.
+: TEST-PROXY-AUTH-USED ( -- )
+   OPEN-HANDLE {: subject:CURL:handle :}
+   s" PROXY-AUTH-USED is Basic for an authenticated CONNECT lost after a 407" T-LABEL
+   subject TUNNEL-LOST$ AUTH-TUNNEL
+   subject CURL:PROXY-AUTH-USED 1 T=
+   subject s" " CURL:PROXY! EXPECT-OK
+   subject PATH-HELLO$ URL-FOR CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   s" PROXY-AUTH-USED is 0 for a request with no proxy" T-LABEL
+   LAST-STATUS @ 200 T=
+   subject CURL:PROXY-AUTH-USED 0 T=
+   subject CURL:CLEANUP
+   OPEN-HANDLE {: cut:CURL:handle :}
+   s" PROXY-AUTH-USED is 0 for a 407 to CONNECT cut past its status line" T-LABEL
+   cut TUNNEL-CUT$ AUTH-TUNNEL
+   cut CURL:PROXY-AUTH-USED 0 T=
+   cut CURL:CLEANUP ;
+[then]
 
 
 : RETHROW ( n -- ) dup 0= if drop exit then throw ;
@@ -6312,7 +6378,7 @@ HB-TARGET-MACOS? 0= [if]
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   208 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   212 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
    HB-TARGET-LINUX? if 10 + then
    HB-TARGET-WINDOWS? if 1- then T= ;
 [then]
@@ -6712,6 +6778,7 @@ HB-TARGET-MACOS? 0= [if]
    TEST-SOCKS5-AUTH
    TEST-CONNECT-STATUS
    TEST-USED-PROXY
+   TEST-PROXY-AUTH-USED
    TEST-TUNNEL-REJECTED
    TEST-REDIRECT-REJECTED
    TEST-TLS-PLAIN
