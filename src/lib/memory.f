@@ -348,6 +348,7 @@ CAST: >RECORD ( ^u8 -- ^t )
 
 public
 
+\ Lends that many zeroed bytes, released on exit and on a throw.
 : WITH-BYTES ( R NUM:alloc-byte-len [ R &^u8 NUM:alloc-byte-len -- S ] -- S )
    {: body :}
    WB-ENTER body [: WB-LEAVE ;] finally ;
