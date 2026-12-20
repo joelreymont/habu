@@ -42,7 +42,10 @@
 \ E-STORE-FILE for SNAPSHOT, its files failing to open; DETACH with a snapshot open is E-STATE, as
 \ is DETACH while a task holds the local writer turn, as a writer does
 \ before it sends TURN, which closes once that task gives the turn back
-\ (DB's WITH-TURN, which the test exports); a halt in a TURN's wait (the writer lock held by the test's own
+\ (DB's WITH-TURN, which the test exports); a snapshot's open, made while
+\ DETACH waits to decide whether it closes, is E-STATE and DETACH closes
+\ (Linux only: the case counts threads parked in futex(2)); a halt in a
+\ TURN's wait (the writer lock held by the test's own
 \ writer), once the server's debug line shows the TURN read, sends END,
 \ and the next TURN is granted; the server's task halted and killed while
 \ a TURN so waits makes that call and every later one E-SESSION, a store
@@ -72,6 +75,8 @@ require src/lib/test/wait.f
 package DB-SERVE-TEST
 
 EXPORT DB:WITH-TURN
+EXPORT DB:GUARDED
+EXPORT DB:DATABASE-SERVED
 
 $7F000001 constant LOOPBACK
 \ The wire this client speaks.
@@ -866,6 +871,39 @@ variable TURN-GO
    s" DETACH once the turn is given back" T-LABEL
    OTHER DB:DETACH FIRST-TASK JOINED
    FIRST-TASK OTHER ATTACH-AS TTRUE ;
+HB-TARGET-LINUX? [if]
+\ A snapshot's open of OTHER after DETACH has decided to close it, met in
+\ the window between the open's read of the served record and its count of
+\ the handle: the record's gate (DB's GUARDED, which the test exports) is
+\ held by the test's task, DETACH waits for it on the second task, and the
+\ open, made once DETACH is parked, parks behind it. Each parks in futex(2),
+\ where nothing else blocks while the case counts, so
+\ TEST-WAIT:FUTEX-BLOCKED rises by one as DETACH parks, and
+\ TEST-WAIT:MAIN-PARKED? answers the open's park on the main thread.
+variable GATE-TAKEN
+: GATE-HOLD ( -- )
+   OTHER DATABASE-SERVED @
+   [: 1 GATE-TAKEN !  [: TEST-WAIT:MAIN-PARKED? ;] TEST-WAIT:POLL ;] GUARDED
+   0 TASK:RETURN ;
+: DETACH-OTHER ( -- ) OTHER DB:DETACH 0 TASK:RETURN ;
+\ The open is E-STATE and DETACH closes; OTHER attaches again for the
+\ cases after.
+: OPEN-DETACH-CASE ( -- )
+   s" a snapshot's open while DETACH closes" T-LABEL
+   0 GATE-TAKEN !  ['] GATE-HOLD LOCK-TASK TASK:ACTIVATE
+   GATE-TAKEN 1 LOCK-TASK TEST-WAIT:FOR-CELL
+   TEST-WAIT:FUTEX-BLOCKED {: base:n :}
+   ['] DETACH-OTHER SECOND-TASK TASK:ACTIVATE
+   [: base TEST-WAIT:FUTEX-BLOCKED < SECOND-TASK TASK:DONE? or ;] TEST-WAIT:POLL
+   SECOND-TASK TASK:DONE? TFALSE
+   [: OTHER [: [: ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;] DB:E-STATE TTHROWSQ
+   LOCK-TASK JOINED  SECOND-TASK JOINED  FIRST-TASK JOINED
+   FIRST-TASK OTHER ATTACH-AS TTRUE ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+\ No reader of the call a thread is blocked in: the case is Linux's.
+: OPEN-DETACH-CASE ( -- ) ;
+[then]
 \ The test's own writer on beta's files holds its writer lock until UNLOCK.
 : BETA-HOLDER ( -- )
    HOLDER [: [: LOCK-HOLD ;] DB:WRITE ;] DB:WITH-SESSION 0 TASK:RETURN ;
@@ -941,7 +979,7 @@ variable WAIT-KEY
    FIRST-TASK JOINED ;
 : ATTACH-CASES ( -- )
    CLIENT-SETUP CREATE-SERVED-CASE ORACLE-CASE BUSY-ATTACH-CASE
-   EMPTY-PATHS-CASE TURN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES ;
+   EMPTY-PATHS-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES ;
 
 : CASES ( -- )
    LISTEN CREATE-CASE

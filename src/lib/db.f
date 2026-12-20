@@ -350,8 +350,10 @@ $FFFFFFFF 8 - PAGE-BYTES / constant FETCH-MOST
 \     answer that breaks the protocol; or a send fails: the socket shut
 \     down, every waiter woken--> lost (Eof)
 \   live, lost --DB:DETACH, holding the local writer turn, which no writer
-\     holds or waits for, no handle open, no request waiting: the socket
-\     shut down, the reader joined, the socket and every cache closed--> closed
+\     holds or waits for, and the database's gate, no handle open or
+\     opening, no request waiting: the database marked detached under that
+\     gate, then the socket shut down, the reader joined, the socket and
+\     every cache closed--> closed
 \ In lost every waiting request and every later one throws E-SESSION,
 \ stating why the session was lost.
 0 constant C-CONNECTING
@@ -363,10 +365,6 @@ $FFFFFFFF 8 - PAGE-BYTES / constant FETCH-MOST
 \ frame is sent, so only an abandoned TURN's answer finds no waiter.
 0 constant Q-WAITING
 1 constant Q-ANSWERED
-\ The served writer's machine, under the local turn (SERVED-WRITER).
-0 constant CW-IDLE
-1 constant CW-ASKING
-2 constant CW-HOLDING
 
 \ A token's cache: one unnamed file in the cache directory holding page id
 \ at (id-1) x PAGE-BYTES, as the pages file does; a page is present once a
@@ -410,7 +408,6 @@ STRUCTURE remote DERIVE addr
    FIELD caches ^cache
    FIELD latest n             \ the newest token PINNED or GRANTED gave
    FIELD dir n                \ the cache directory's descriptor plus one
-   FIELD wstate n             \ CW-IDLE, CW-ASKING or CW-HOLDING
    FIELD root-len n
    FIELD pages-len n
    BUFFER gate TASK:FACILITY-BYTES
@@ -2146,7 +2143,9 @@ STRUCTURE waker OPAQUE DERIVE addr
 \ Each request or worker leases its own session. Only a snapshot or write
 \ callback holds an open tree, never the work between callbacks. The gate
 \ guards the writer turn's fields (WITH-TURN): its holder, 0 while free,
-\ and the FIFO of its waiters.
+\ and the FIFO of its waiters; and detached, which DB:DETACH sets as it
+\ decides to close while a served snapshot's open counts its handle under
+\ the same gate (CLOSE-SERVED, HELD-SERVED).
 STRUCTURE database OPAQUE DERIVE addr
    FIELD pages str
    FIELD root str
@@ -2471,8 +2470,9 @@ private
    p r [: r OUT-BUF HEAD-BYTES + LE:U64!  TURN-KIND 8 r OUT-BUF HEAD!
       HEAD-BYTES 8 + ;] true EXCHANGE
    p ANSWER-BUF r GRANTED-BUF 16 ROOT-BYTES + BYTE-COPY ;
-\ The served writer's machine, in its served record's wstate, under the
-\ local WITH-TURN, which is the spec's lturn (spec/DbTurn.tla its FIFO):
+\ The served writer's machine, its state the step SERVED-WRITER is at,
+\ under the local WITH-TURN, which is the spec's lturn (spec/DbTurn.tla
+\ its FIFO):
 \   idle --TURN sent--> asking (Ask)
 \   asking --GRANTED, its token and record kept--> holding (Recv)
 \   asking --a halt, served in the wait: END sent--> idle (Halt)
@@ -2486,10 +2486,9 @@ private
 \ granted the turn after it finds the database detached (STORED).
 : SERVED-WRITER ( R ^session [ R -- S ] -- S ) {: st:^session body :}
    st SESSION-DB @ DATABASE-SERVED @ {: r:^remote :}
-   CW-ASKING r REMOTE-WSTATE atomic!
    [: GRANTED-KIND 16 ROOT-BYTES + [: r GRANTED-INTO ;] WITH-PENDING
-      CW-HOLDING r REMOTE-WSTATE atomic!  body execute ;]
-   [: r SEND-END  CW-IDLE r REMOTE-WSTATE atomic! ;] finally ;
+      body execute ;]
+   [: r SEND-END ;] finally ;
 \ The local turn, then the stable lock file; a served database's server
 \ turn in place of the lock (SERVED-WRITER), so two tasks of one client
 \ never ask for the turn on its one session. Whether db is served is read
@@ -2623,13 +2622,23 @@ HB-TARGET-LINUX? 0= [if]
       HEAD-BYTES 8 + ;] ASKED
    p ANSWER-BUF 16 + MANIFEST ROOT-BYTES BYTE-COPY
    p PENDING-ID @ p ANSWER-BUF 8 + LE:U64@ ;
-\ The served OPEN-SNAPSHOT: PIN, its token's cache held, the handle
-\ admitted, and the existing PIN of the database's map, which maps the
-\ cache file. Its close sends UNPIN (RELEASE-SERVED).
+\ Under db's gate, which DETACH holds while it decides to close: db's
+\ served record, the open's handle counted on it (HANDLE+); E-STATE, with
+\ nothing counted, once DETACH has decided to close it or closed it.
+\ Either DETACH sees the handle counted and is E-STATE, or the open sees
+\ db detached and is E-STATE, never reading a record DETACH freed.
+: HELD-SERVED ( ^database -- ^remote ) {: db:^database :}
+   db GATE [: db DATABASE-DETACHED @ if NULL-PTR else
+         db DATABASE-SERVED @ dup NULL-PTR <> if dup HANDLE+ then
+      then ;] GATE-HELD
+   dup NULL-PTR = if E-STATE throw then ;
+\ The served OPEN-SNAPSHOT: its handle counted (HELD-SERVED), PIN, its
+\ token's cache held, the handle admitted, and the existing PIN of the
+\ database's map, which maps the cache file. Its close sends UNPIN
+\ (RELEASE-SERVED).
 : SERVED-SNAPSHOT ( ^session -- ) {: st:^session :}
-   st SESSION-DB @ DATABASE-SERVED @ {: r:^remote :}
    LIVE? @ 0<> if E-STATE throw then
-   r HANDLE+
+   st SESSION-DB @ HELD-SERVED {: r:^remote :}
    [: PINNED-KIND 16 ROOT-BYTES + [: r PINNED-INTO ;] WITH-PENDING ;] catch
    {: code:n :}
    code 0<> if r HANDLE- code throw then
@@ -2645,7 +2654,9 @@ HB-TARGET-LINUX? 0= [if]
    r GRANTED-BUF 8 + LE:U64@ 0 false r ADMIT-SERVED ;
 \ The host's opens of the session's selected pair in the active handle,
 \ for a snapshot, pinned, and for the writer; a served database's
-\ through its session (SERVED-SNAPSHOT, SERVED-WRITE).
+\ through its session (SERVED-SNAPSHOT, SERVED-WRITE). Whether db is served
+\ is read here unguarded only to choose the path: SERVED-SNAPSHOT reads it
+\ again under db's gate, and a db DETACH has closed is E-STATE (STORED).
 : OPEN-SNAPSHOT ( ^session -- ) {: st:^ :}
    st SESSION-DB @ DATABASE-SERVED @ NULL-PTR <> if st SERVED-SNAPSHOT exit then
    st SESSION-DB @ STORED  st OPEN-SELECTED-MODE drop ;
@@ -4119,16 +4130,19 @@ private
    r REMOTE-HANDLES @ 0<> r REMOTE-FIRST @ NULL-PTR <> or if false exit then
    C-CLOSED r REMOTE-STATE atomic!  true ;
 \ DETACH's steps, holding db's writer turn; E-STATE for a db not attached,
-\ which a DETACH before it may have left.
+\ which a DETACH before it may have left. Whether it closes is decided
+\ under db's gate, as a snapshot's open counts its handle (HELD-SERVED),
+\ and db is marked detached there, so no open counts a handle after it.
 : CLOSE-SERVED ( ^database -- ) {: db:^database :}
    db DATABASE-SERVED @ {: r:^remote :}
    r NULL-PTR = if E-STATE throw then
-   r [: r CLOSING ;] GUARDED 0= if E-STATE throw then
+   db GATE [: r [: r CLOSING ;] GUARDED dup if true db DATABASE-DETACHED ! then ;]
+   GATE-HELD 0= if E-STATE throw then
    r REMOTE-CONN @ TCP4:BOTH TCP4:SHUTDOWN drop
    r REMOTE-READER @ {: task:^n :}
    task TASK:JOIN MATCH result ok OF drop ENDOF err OF drop ENDOF ;MATCH
    task TASK:FREE
-   NULL-PTR db DATABASE-SERVED !  true db DATABASE-DETACHED !  db DROP-MAP
+   NULL-PTR db DATABASE-SERVED !  db DROP-MAP
    s" " db DATABASE-PAGES !  s" " db DATABASE-ROOT !
    r FREE-REMOTE ;
 
@@ -4167,7 +4181,9 @@ public
 \ detached, its paths, which named the freed caches, emptied, so SNAPSHOT,
 \ WRITE and START-GC on it are E-STATE until it is configured or attached
 \ again. It holds db's writer turn while it closes, so a writer that
-\ arrives meanwhile waits and then finds db detached. E-STATE while a task
+\ arrives meanwhile waits and then finds db detached; it decides to close
+\ under db's gate, where a snapshot's open counts its handle, so an open
+\ that comes after that decision is E-STATE. E-STATE while a task
 \ holds or waits for the writer turn (a writer from taking it to the end
 \ of its TURN), a handle of db is open or opening, or a request waits; and
 \ for a db not attached. Its first test leaves a db never configured,
