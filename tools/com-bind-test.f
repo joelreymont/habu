@@ -10,20 +10,21 @@
 \ or read wrong; an [in, out] integer not taken and answered through its
 \ cell; an [in, out] long or double answered as taken, not as the member
 \ wrote it; an interface answered as another; a property put not reaching
-\ its slot; a cast through QUERY with a wrong IID; an upcast to COM:unknown not
-\ public or not the object's; the fixture not what the tool writes below its
-\ header; the header not each fact once, exactly: the tool, the library's name,
-\ its path as given, LIBID, version and SHA-256, the manifest, the command line
-\ with an argument holding a space quoted, and the generated line; a bare
-\ --typelib file name searched for, not made full against the working
-\ directory; a written file that does not load, as when a type and a constant
-\ share a name or an enum member named And shadows the `and` a body calls; a
-\ manifest line with no dot, a library COM cannot open, a member with an
-\ unmapped type, an [in, out] BSTR, an enum of another library, two words Habu
-\ reads as one, a name --strip leaves that Habu cannot declare, an enum
-\ member's constant no definition can take or an argument holding a carriage
-\ return or line feed not rejected before the file is written; a missing
-\ library file not named as missing.
+\ its slot; a cast through QUERY with a wrong IID; an upcast to COM:unknown
+\ not public or not the object's; an interface's typed null not written or not
+\ null; the fixture not what the tool writes below its header; the header not
+\ each fact once, exactly: the tool, the library's name, its path as given,
+\ LIBID, version and SHA-256, the manifest, the command line with an argument
+\ holding a space quoted, and the generated line; a bare --typelib file name
+\ searched for, not made full against the working directory; a written file
+\ that does not load, as when a type and a constant share a name or an enum
+\ member named And shadows the `and` a body calls; a manifest line with no
+\ dot, a library COM cannot open, a member with an unmapped type, an [in, out]
+\ BSTR, an enum of another library, two words Habu reads as one, a name
+\ --strip leaves that Habu cannot declare, an enum member's constant no
+\ definition can take or an argument holding a carriage return or line feed
+\ not rejected before the file is written; a missing library file not named as
+\ missing.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-typelib.f
@@ -95,6 +96,8 @@ GUID: UNKNOWN-IID {00000000-0000-0000-C000-000000000046}
    {: a:^ u:COM:unknown fs:file-system3 :}
    s" FILE-SYSTEM3>UNKNOWN answers the FileSystemObject" T-LABEL
    fs FILE-SYSTEM3>UNKNOWN COM:IDENTITY u COM:IDENTITY T=
+   s" NULL-FOLDER is the null pointer" T-LABEL
+   NULL-FOLDER FOLDER>UNKNOWN COM:NULL? TTRUE
    s" >FOLDER of a FileSystemObject throws E-COM" T-LABEL
    [: a u >FOLDER drop ;] COM:E-COM TTHROWSQ
    s" >FILE-COLLECTION of a FileSystemObject throws E-COM" T-LABEL
@@ -441,6 +444,9 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    a out FIXTURE-HEAD {: head:str :}
    s" the header holds each fact once: the tool, the library's name, its path as given, LIBID, version and SHA-256, the manifest, the command line, the generated line" T-LABEL
    text 0 head STR:LEN text STR:LEN min STR:SLICE head T$=
+   s" the tool writes each interface's typed null" T-LABEL
+   text s" : NULL-FOLDER ( -- folder ) COM:NULL UNKNOWN>FOLDER ;"
+   STR:CONTAINS? TTRUE
    s" the tool writes the committed fixture's bytes below its header" T-LABEL
    text head STR:LEN AFTER
    a s" test/fixtures/com-bind-scripting.f" FILE$ HEAD-LINES AFTER-LINES T$=

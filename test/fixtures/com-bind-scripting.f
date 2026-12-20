@@ -56,6 +56,13 @@ CAST: FILE-COLLECTION>UNKNOWN ( file-collection -- COM:unknown )
 CAST: FILE-SYSTEM3>UNKNOWN ( file-system3 -- COM:unknown )
 CAST: FOLDER>UNKNOWN ( folder -- COM:unknown )
 
+\ The null interface pointer as each type, passed for an interface argument
+\ that names no object; no method is called through it.
+: NULL-DRIVE-COLLECTION ( -- drive-collection ) COM:NULL UNKNOWN>DRIVE-COLLECTION ;
+: NULL-FILE-COLLECTION ( -- file-collection ) COM:NULL UNKNOWN>FILE-COLLECTION ;
+: NULL-FILE-SYSTEM3 ( -- file-system3 ) COM:NULL UNKNOWN>FILE-SYSTEM3 ;
+: NULL-FOLDER ( -- folder ) COM:NULL UNKNOWN>FOLDER ;
+
 : >DRIVE-COLLECTION ( ^ARENA:arena COM:unknown -- drive-collection )
    DRIVE-COLLECTION-IID COM:QUERY UNKNOWN>DRIVE-COLLECTION ;
 

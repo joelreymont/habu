@@ -1,12 +1,13 @@
 \ com-bind-lib.f - package COM-BIND, the command tools/com-bind.f runs: typed
 \ Habu bindings to the members a manifest names in a COM type library.
 \ The manifest holds sorted, distinct `Interface.Member` lines. Each interface
-\ it names gets a NEWTYPE, its IID, a cast through QUERY and a public upcast
-\ to COM:unknown, STEM>UNKNOWN; each member a word per accessor, calling the
-\ vtable slot its FUNCDESC's oVft gives in the interface or the nearest base
-\ that declares it; the enums and records the signatures name get constants.
-\ A name is the library's in kebab case, a digit kept with the word before it,
-\ PREFIX stripped from interface names.
+\ it names gets a NEWTYPE, its IID, a cast through QUERY, a public upcast
+\ to COM:unknown, STEM>UNKNOWN, and a public null pointer of its type,
+\ NULL-STEM, for an argument that names no object; each member a word per
+\ accessor, calling the vtable slot its FUNCDESC's oVft gives in the
+\ interface or the nearest base that declares it; the enums and records the
+\ signatures name get constants. A name is the library's in kebab case, a
+\ digit kept with the word before it, PREFIX stripped from interface names.
 \ An in-parameter is taken in order and the [retval] answered first, then the
 \ other out-parameters in order. An [in, out] pointer to a number is taken as
 \ an in-parameter and answered as an out-parameter, through a cell holding the
@@ -1074,6 +1075,14 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s" CAST: " +$ f IFACE-FROM @ [: s +STEM s" >UNKNOWN" +$ ;] +NAMED
    s"  ( " +$ s +TYPE-NAME s"  -- COM:unknown )" +LINE ;
 
+\ The null pointer of the interface's type, public: a caller passes it, as
+\ COM:NULL for a COM:unknown, for an argument that names no object.
+: +NULL ( ^iface -- )
+   {: f:^ :}
+   f IFACE-NAME @ {: s:str :}
+   s" : " +$ f IFACE-FROM @ [: s" NULL-" +$ s +STEM ;] +NAMED
+   s"  ( -- " +$ s +TYPE-NAME s"  ) COM:NULL UNKNOWN>" +$ s +STEM s"  ;" +LINE ;
+
 : +QUERY ( ^iface -- )
    {: f:^ :}
    f IFACE-NAME @ {: s:str :}
@@ -1397,6 +1406,10 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    [: +DOWNCAST ;] EACH-IFACE
    s" " +LINE s" public" +LINE s" " +LINE
    [: +UPCAST ;] EACH-IFACE
+   s" " +LINE
+   s" \ The null interface pointer as each type, passed for an interface argument" +LINE
+   s" \ that names no object; no method is called through it." +LINE
+   [: +NULL ;] EACH-IFACE
    [: +QUERY ;] EACH-IFACE
    j JOB-ENUMS @ {: ev:^ :}
    ev VEC:COUNT 0 ?do ev i VEC:AT +ENUM loop
