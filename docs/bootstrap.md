@@ -487,7 +487,10 @@ its install: from a Zen workspace at master@origin, with the candidate first
 on `PATH` and its z3 named (Zen's docs/development.md, "Running the native
 suite"), `hb --load test/run.f scripts/run.f -- --only native-spec.py`. A
 candidate they reject is installed once Zen has re-pinned, as AGENTS.md rules
-for every change to what another repository reads from Habu.
+for every change to what another repository reads from Habu. lean-habu pins
+Habu's words too: from a copy of lean-habu at its main,
+`HB=<candidate>/bin/hb HABU_REPO=<candidate tree> bash test/check.sh`; a
+candidate it rejects waits the same way for lean-habu's re-pin.
 
 Libraries loaded from source must match the installed engine. Relative paths
 resolve by the source-root rule in [forth.md](forth.md#packages), so an
