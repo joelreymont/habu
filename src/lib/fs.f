@@ -217,6 +217,20 @@ private
    s"  bytes, past the " REASON:APPEND  cap APPEND-INT
    s" -byte cap" REASON:APPEND  code REASON:STOP ;
 
+\ Throws E-FS-PATH, FS:ERRNO 0, stating "WHAT is empty" when n is 0 or
+\ "WHAT's length N is negative" when n is.
+: EMPTY-CHECK ( str n -- )
+   {: what:str k:n :}
+   k 0 > if exit then
+   CAUSE-CLEAR  REASON:OPEN  what REASON:APPEND
+   k 0= if
+      s"  is empty" REASON:APPEND
+   else
+      s" 's length " REASON:APPEND  k APPEND-INT
+      s"  is negative" REASON:APPEND
+   then
+   E-FS-PATH REASON:STOP ;
+
 \ A region is a fresh zeroed mapping, so a new task's cells start at zero.
 \ layout.f loads before this file and cannot see STAT-CAP, READ-PROBE-CAP or
 \ TEXT-CAP, so BAND-AGREE checks those widths once at load.

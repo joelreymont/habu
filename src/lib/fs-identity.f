@@ -37,7 +37,7 @@ STAT-CAP PATHZ-CAP + constant WORK-BYTES
 
 : CHECK-PATH ( str -- )
    {: text:str :}
-   text STR:LEN 0 <= text STR:LEN PATH-CAP > or if E-FS-PATH throw then ;
+   s" the path" text STR:LEN EMPTY-CHECK ;
 
 
 \ 0 when the stat filled the block, else the errno it failed with.

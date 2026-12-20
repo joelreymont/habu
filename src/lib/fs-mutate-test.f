@@ -482,6 +482,17 @@ public
 : FMT-SUFFIX-NO-ROOM ( -- )
    s" ab" s" .c" FMT-READ-BUF 3 SPAN:MAKE FS:SUFFIX-PATH drop ;
 
+\ A body FS:ATOMIC-CREATE-FILES never asks for: its count is negative.
+: FMT-NO-FILE ( n -- str str ) drop s" " s" " ;
+
+: FMT-NEGATIVE-COUNT ( -- )
+   s" ." -1 [: FMT-NO-FILE ;] FS:ATOMIC-CREATE-FILES 2drop ;
+
+\ The text the throw of code just caught stated.
+: FMT-STATED ( n str -- ) {: code:n want:str :}
+   code REASON:TEXT$ want T$=
+   REASON:RELEASE ;
+
 : FMT-MAKE-SYMLINK-EXISTS ( -- )
    FMT-LINK-TARGET FMT-LINK FS:MAKE-SYMLINK ;
 
@@ -624,6 +635,36 @@ HB-TARGET-WINDOWS? [if]
    FMT-COPY-DST FS:FILE? TTRUE
    FMT-COPY-DST FMT-READ-BUF 64 FS:READ-ALL 8 T=
    FMT-READ-BUF 8 >str s" copy-src" T$= ;
+
+HB-TARGET-WINDOWS? 0= [if]
+create FMT-DIR-DST-BUF PATH-CAP allot
+
+: FMT-DIR-DST$ ( -- str )
+   FMT-ROOT$ s" copy-dir-dst.txt" FMT-DIR-DST-BUF FS:JOIN-PATH
+   FMT-DIR-DST-BUF swap >str ;
+
+: FMT-COPY-DIR ( -- )
+   FMT-ROOT$ FMT-DIR-DST$ FS:COPY-FILE-STREAM ;
+
+\ A directory opens for reading but its read fails: E-FS-IO stating EISDIR.
+: FMT-TEST-COPY-DIR ( -- )
+   s" copying from a directory is E-FS-IO, EISDIR" T-LABEL
+   [: FMT-COPY-DIR ;] E-FS-IO TTHROWSQ
+   FS:ERRNO FS:EISDIR T=
+   E-FS-IO REASON:TEXT$ {: got:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: want:^ :}
+   FS:EISDIR FS:ERRNO$ want VEC:APPEND
+   s"  (errno " want VEC:APPEND  FS:EISDIR FMT:INT$ want VEC:APPEND
+   s" )" want VEC:APPEND
+   got want VEC:BYTES T$=
+   REASON:RELEASE
+   want VEC:DELETE
+   T-LABEL-CLEAR
+   FMT-DIR-DST$ FS:REMOVE-FILE ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: FMT-TEST-COPY-DIR ( -- ) ;
+[then]
 
 \ The copy destination followed by a NUL byte.
 : FMT-NUL-DST$ ( -- str )
@@ -2846,6 +2887,7 @@ public
    FS-TEST:CREATE-NEW
    FS-TEST:OPEN-RDWR-NOFOLLOW
    FMT-TEST-COPY
+   FMT-TEST-COPY-DIR
    FMT-TEST-NUL-SECOND-PATH
    FMT-TEST-STREAM-REJECTED-DST
    FMT-TEST-STREAM-COPY
@@ -2915,6 +2957,11 @@ public
    [: FS-TEST:ATOMIC-TARGET-NO-ROOM ;] E-FS-CAPACITY TTHROWSQ
    s" a suffixed path past its span is E-FS-CAPACITY" T-LABEL
    [: FMT-SUFFIX-NO-ROOM ;] E-FS-CAPACITY TTHROWSQ
+   E-FS-CAPACITY s" the suffixed path is 4 bytes, past the 3-byte cap"
+   FMT-STATED
+   s" a negative count of files is E-FS-CAPACITY" T-LABEL
+   [: FMT-NEGATIVE-COUNT ;] E-FS-CAPACITY TTHROWSQ
+   E-FS-CAPACITY s" the count -1 is negative" FMT-STATED
    s" a temp base with no room for the name is E-FS-CAPACITY" T-LABEL
    [: FMT-TEMP-BASE-NO-ROOM ;] E-FS-CAPACITY TTHROWSQ
    s" ... and leaves no cause in FS:ERRNO" T-LABEL

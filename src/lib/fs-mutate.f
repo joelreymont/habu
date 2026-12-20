@@ -87,22 +87,23 @@ variable CLEANUP-LOCK
    PATHZ2-BUF PATHZ-INTO ;
 
 public
-\ A path that does not fit dst is E-FS-CAPACITY, with nothing written: the
-\ suffix meets the room the path leaves, which no length can wrap.
+\ A path that does not fit dst is E-FS-CAPACITY, with nothing written: each
+\ length meets dst's on its own first, so a huge one cannot wrap the sum.
 : SUFFIX-PATH ( str str SPAN:span<u8> -- n ) {: path:str sfx:str dst :}
    CAUSE-CLEAR
-   path STR:LEN 0 < if E-FS-PATH throw then
-   sfx STR:LEN 0 < if E-FS-PATH throw then
+   s" the path's length" path STR:LEN E-FS-PATH LEN-CHECK
+   s" the suffix's length" sfx STR:LEN E-FS-PATH LEN-CHECK
    dst SPAN:LEN {: cap :}
-   sfx STR:LEN cap path STR:LEN - > if E-FS-CAPACITY throw then
+   s" the path" path STR:LEN cap E-FS-CAPACITY CAP-CHECK
+   s" the suffix" sfx STR:LEN cap E-FS-CAPACITY CAP-CHECK
+   s" the suffixed path" path STR:LEN sfx STR:LEN + cap
+   E-FS-CAPACITY CAP-CHECK
    path dst SPAN:COPY
    sfx dst path STR:LEN SPAN:SKIP SPAN:COPY
    path STR:LEN sfx STR:LEN + ;
 
 private
 : CLEANUP-AT ( n -- ^n ) {: idx :}
-   idx 0 < if E-FS-CAPACITY throw then
-   idx CLEANUP-CAP @ >= if E-FS-CAPACITY throw then
    CLEANUP-TABLE @ idx CLEANUP-STRIDE * cells + ;
 
 : CLEANUP-KIND ( n -- ^n ) CLEANUP-AT CELL + ;
@@ -217,7 +218,7 @@ public
    then ;
 
 \ WALK-UNMAP closes whatever descriptors the walk's frames still hold, however
-\ the traversal ended, so the error paths below throw plainly.
+\ the traversal ended, so the error paths below close none before they throw.
 
 private
 \ The entry's own mode, never a link target's, lands in STAT-BUF. A name
@@ -366,7 +367,7 @@ public
 \ attributes-only open, marked late creator, delete pending or skipped, and
 \ late writer (src/lib/os-file/not-empty.f).
 : REMOVE-TREE ( str -- ) {: s:str :}
-   s STR:LEN 0 <= if CAUSE-CLEAR E-FS-PATH throw then
+   s" the path" s STR:LEN EMPTY-CHECK
    s WALK-HANDLE-BYTES MEM:BYTES-ALLOC-LEN [: REMOVE-SCOPE ;] MEM:WITH-BYTES ;
 
 private
@@ -421,7 +422,7 @@ public
 \ A root that is a directory makes nothing: CreateDirectoryW rejects a root
 \ with EACCES. A throw sets FS:ERRNO.
 : MAKE-DIRS ( str -- ) {: s:str :}
-   s STR:LEN 0 <= if CAUSE-CLEAR E-FS-PATH throw then
+   s" the path" s STR:LEN EMPTY-CHECK
    s s STR:LEN SEP-END {: len:n :}
    len s PATH-ROOT-END <= if s DIR? if exit then then
    s len MKDIR-UP begin dup len < while
@@ -441,10 +442,9 @@ private
 : CLOSE-COPY-FD ( n -- ) {: fd :}
    fd 0 >= if fd OS-FILE:CLOSE then ;
 
-: COPY-THROW ( n n n -- ) {: in out code :}
+: COPY-CLOSE ( n n -- ) {: in out :}
    in CLOSE-COPY-FD
-   out CLOSE-COPY-FD
-   code throw ;
+   out CLOSE-COPY-FD ;
 
 : COPY-OPEN-SRC ( str -- n ) {: src:str :}
    src READ-PATHZ OS-FILE:OPEN-RD {: in :}
@@ -489,8 +489,10 @@ private
 : COPY-WRITE-ONE ( n SPAN:span<u8> n n n -- n )
    {: off buf in out u :}
    out buf off SPAN:SKIP  u off - SPAN:TAKE SPAN:$ OS-FILE:WRITE {: wr :}
-   wr 0 <= if in out E-FS-IO COPY-THROW then
-   wr u off - > if in out E-FS-IO COPY-THROW then
+   u off - {: ask:n :}
+   wr 0 < if ERRNO in out COPY-CLOSE E-FS-IO ERRNO-STOP then
+   wr 0= if in out COPY-CLOSE ask TOOK-NONE then
+   wr ask > if in out COPY-CLOSE s" write" wr ask PAST then
    off wr + ;
 
 : COPY-WRITE-CHUNK ( n SPAN:span<u8> n n -- ) {: u buf in out :}
@@ -500,8 +502,8 @@ private
 
 : COPY-READ-ONE ( SPAN:span<u8> n n -- n ) {: buf in out :}
    in buf OS-FILE:READ {: rd :}
-   rd 0 < if in out E-FS-IO COPY-THROW then
-   rd COPY-CAP > if in out E-FS-IO COPY-THROW then
+   rd 0 < if ERRNO in out COPY-CLOSE E-FS-IO ERRNO-STOP then
+   rd COPY-CAP > if in out COPY-CLOSE s" read" rd COPY-CAP PAST then
    rd ;
 
 : COPY-PUMP ( SPAN:span<u8> n n -- ) {: buf in out :}
@@ -528,18 +530,13 @@ public
 
 private
 : U-DIGITS ( n -- n ) {: n :}
-   n 0 < if E-FS-PATH throw then
    n 10 < if 1 exit then
    n 10 / RECURSE 1+ ;
 
-\ Writes value at off as exactly width digits, zero-padded, and answers the
-\ offset past them.
+\ Writes value, which has at most width digits, at off as exactly width
+\ digits, zero-padded, and answers the offset past them.
 : PADDED-U+ ( n SPAN:span<u8> n n -- n ) {: value:n dst off:n width:n :}
-   value 0 < if E-FS-PATH throw then
-   width 0= if
-      value 0<> if E-FS-PATH throw then
-      off exit
-   then
+   width 0= if off exit then
    value 10 / dst off width 1- RECURSE {: next:n :}
    value 10 mod 48 + >U8 dst next SPAN:U8!
    next 1+ ;
@@ -582,8 +579,8 @@ SHA256-CTX-BYTES $20 + KEY-DIGITS + constant KEY-ROOM
 \ outside it. pre is `<dir>/`, a drive (`C:`), or empty for a descriptor's name.
 : BUILD-SIBLING ( str str n n -- str ) {: pre:str key:str seed attempt :}
    CAUSE-CLEAR
-   pre STR:LEN 0 < if E-FS-PATH throw then
-   pre STR:LEN SIBLING-LEN-MAX + PATH-CAP > if E-FS-CAPACITY throw then
+   s" the sibling's path" pre STR:LEN SIBLING-LEN-MAX + PATH-CAP
+   E-FS-CAPACITY CAP-CHECK
    ATOMIC-PATH {: dst :}
    pre dst SPAN:COPY
    s" .tmp-" dst pre STR:LEN SPAN:SKIP SPAN:COPY
@@ -641,8 +638,9 @@ private
       {: off:n :}
       fd src STR:DATA off + src STR:LEN off - >str OS-FILE:WRITE {: wr:n :}
       wr 0 < if ERRNO E-FS-IO ERRNO-STOP then
-      wr 0= if CAUSE-CLEAR E-FS-IO throw then
-      wr src STR:LEN off - > if CAUSE-CLEAR E-FS-IO throw then
+      src STR:LEN off - {: ask:n :}
+      wr 0= if ask TOOK-NONE then
+      wr ask > if s" write" wr ask PAST then
       off wr +
    repeat drop ;
 
@@ -651,6 +649,15 @@ private
 : PREFIX-DIR ( str -- str ) {: pre:str :}
    pre PATH-ROOT-END pre STR:LEN = if pre exit then
    pre STR:DATA pre STR:LEN 1- >str ;
+
+\ E-FS-CAPACITY, FS:ERRNO 0: "the real path of WHAT`PATH` does not fit the
+\ N-byte buffer", N the PATHZ2 buffer's.
+: REAL-FILLS ( str str -- )
+   {: what:str path:str :}
+   CAUSE-CLEAR  REASON:OPEN  s" the real path of " REASON:APPEND
+   what REASON:APPEND  path false REASON:QUOTE
+   s"  does not fit the " REASON:APPEND  PATHZ2-BUF SPAN:LEN APPEND-INT
+   s" -byte buffer" REASON:APPEND  E-FS-CAPACITY REASON:STOP ;
 
 \ The realpath of the directory holding path's last component, borrowed from
 \ this task's PATHZ2 buffer.
@@ -661,7 +668,7 @@ private
       path STR:DATA off >str PREFIX-DIR >PATHZ
    then {: parent:^ :}
    parent PATHZ2-BUF OS-FILE:REALPATH {: u:n :}
-   u -2 = if CAUSE-CLEAR E-FS-CAPACITY throw then
+   u -2 = if s" the directory of " path REAL-FILLS then
    u 0 < if
       OS-FILE:ERRNO CAUSE!  ERRNO ERRNO$ {: why:str :}
       REASON:OPEN
@@ -681,7 +688,7 @@ public
    {: path:str :}
    path >PATHZ {: input:^ :}
    input PATHZ2-BUF OS-FILE:REALPATH {: u:n :}
-   u -2 = if CAUSE-CLEAR E-FS-CAPACITY throw then
+   u -2 = if s" " path REAL-FILLS then
    u 0 >= if PATHZ2-BUF SPAN:$ STR:DATA u >str exit then
    OS-FILE:ERRNO {: e:n :}
    input path STR:LEN >str SYMLINK? if
@@ -932,7 +939,7 @@ private
 \ 0600, else the old regular mode or umasked 0644; false if claimed and taken.
 : ATOMIC-WRITE-SEED ( str str n bool bool bool -- bool )
    {: path:str src:str seed private?:bool claim?:bool strict?:bool :}
-   src STR:LEN 0 < if CAUSE-CLEAR E-FS-CAPACITY throw then
+   s" the data's length" src STR:LEN E-FS-CAPACITY LEN-CHECK
    path ATOMIC-TARGET {: dst:str :}
    dst STR:LEN PATHZ2-BUF OS-FILE:CSTR! drop
    claim? if dst TRY-LSTAT if false exit then then
@@ -959,7 +966,7 @@ private
 
 \ A new `.tmp-*` file in dir, built in ATOMIC-PATH after dir's prefix there.
 : RESERVE-DIR ( str str n -- str n ) {: dir:str key:str mode :}
-   dir STR:LEN 0 <= if CAUSE-CLEAR E-FS-PATH throw then
+   s" the directory path" dir STR:LEN EMPTY-CHECK
    dir s" " ATOMIC-PATH JOIN-PATH-INTO {: u:n :}
    ATOMIC-PATH u SPAN:TAKE SPAN:$ key mode RESERVE-IN ;
 
@@ -971,7 +978,7 @@ private
 
 \ RESERVE-SIBLING's file created with mode, before the umask.
 : RESERVE-MODE ( str n -- str n ) {: path:str mode :}
-   path STR:LEN 0 < if CAUSE-CLEAR E-FS-PATH throw then
+   s" the path's length" path STR:LEN E-FS-PATH LEN-CHECK
    path mode KEY-ROOM MEM:BYTES-ALLOC-LEN [: SIBLING-RESERVE ;] MEM:WITH-BYTES ;
 
 public
@@ -1087,9 +1094,9 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
 : SLOT-FILL ( R n str ^n ^u8 n bool [ R n -- R str str ] -- R bool )
    {: dir path:str pub:^ slots:^ idx held?:bool body :}
    idx body execute {: name:str src:str :}
-   name STR:LEN 1 < if CAUSE-CLEAR E-FS-PATH throw then
-   name STR:LEN NAME-MAX > if CAUSE-CLEAR E-FS-CAPACITY throw then
-   src STR:LEN 0 < if CAUSE-CLEAR E-FS-CAPACITY throw then
+   s" the name" name STR:LEN EMPTY-CHECK
+   s" the name" name STR:LEN NAME-MAX E-FS-CAPACITY CAP-CHECK
+   s" the data's length" src STR:LEN E-FS-CAPACITY LEN-CHECK
    dir name LSTAT-AT? if held? exit then
    name pub PUB-KEY NAME-KEY {: key:str :}
    dir path key pub slots idx held? SLOT-RESERVE {: sibu fd :}
@@ -1171,7 +1178,7 @@ public
 \ in place. A throw sets FS:ERRNO.
 : ATOMIC-CREATE-FILES ( R str n [ R n -- R str str ] -- R n n )
    {: path:str count body :}
-   count 0 < if CAUSE-CLEAR E-FS-CAPACITY throw then
+   s" the count" count E-FS-CAPACITY LEN-CHECK
    count 0= if 0 0 exit then
    path OPEN-DIR-SEARCH {: dir :}
    dir path count body [: CREATE-RUN ;] catch {: code:n :}
@@ -1207,9 +1214,9 @@ private
    off TEMP-DIGITS + ;
 
 : BUILD-TEMP-TRY ( str str n n -- str ) {: base:str prefix:str seed attempt :}
-   base STR:LEN prefix STR:LEN TEMP-DIR-BASE-MAX > if
-      CAUSE-CLEAR E-FS-CAPACITY throw
-   then
+   s" the prefix" prefix STR:LEN 0 TEMP-DIR-BASE-MAX E-FS-CAPACITY CAP-CHECK
+   s" the base" base STR:LEN prefix STR:LEN TEMP-DIR-BASE-MAX
+   E-FS-CAPACITY CAP-CHECK
    TMP-PATH-BUF {: dst :}
    base prefix dst JOIN-PATH-INTO {: off:n :}
    DASH dst off SPAN:U8!
@@ -1250,8 +1257,8 @@ public
 \ answer stays this task's until its next FS:MKTEMP, FS:MKTEMP-DIR,
 \ FS:MKTEMP-DIR-IN, FS:TEMP-DIR or FS:CURRENT-DIR: a caller that makes two
 \ copies the first. A throw sets FS:ERRNO: E-FS-IO carries mkdir's cause,
-\ EEXIST when every name it tried was taken, and E-FS-CAPACITY for a base too
-\ long for a temp carries none.
+\ EEXIST when every name it tried was taken, and E-FS-CAPACITY for a base or
+\ prefix too long for a temp carries none.
 : MKTEMP-DIR-IN ( str str -- str )
    mono-ns MKTEMP-DIR-SEED ;
 
@@ -1465,7 +1472,7 @@ private
 \ (E-FS-PATH) or a table that cannot grow - leaves the count it found.
 : CLEANUP-APPEND ( str n -- ) {: s:str kind :}
    CLEANUP-N @ {: idx :}
-   s STR:LEN PATH-CAP > if E-FS-PATH throw then
+   s" the path" s STR:LEN PATH-CAP E-FS-PATH CAP-CHECK
    idx CLEANUP-CAP @ = if CLEANUP-GROW then
    s idx CLEANUP-SLOT SPAN:COPY
    s STR:LEN idx CLEANUP-AT !
@@ -1474,10 +1481,7 @@ private
 
 : CLEANUP-KIND+ ( str n -- ) {: s:str kind :}
    ['] CLEANUP-AT-EXIT AT-EXIT:ADD
-   s STR:LEN 0 < if E-FS-PATH throw then
-   kind CLEANUP-FILE <>
-   kind CLEANUP-DIR <> and
-   kind CLEANUP-TREE <> and if E-FS-IO throw then
+   s" the path's length" s STR:LEN E-FS-PATH LEN-CHECK
    CLEANUP-ACQUIRE
    s kind [: CLEANUP-APPEND ;] [: CLEANUP-RELEASE ;] finally ;
 
@@ -1521,7 +1525,7 @@ public
 \ the run order keeps no gap. A path no slot names is a no-op; an empty path is
 \ E-FS-PATH.
 : CLEANUP-FORGET ( str -- ) {: s:str :}
-   s STR:LEN 0 <= if E-FS-PATH throw then
+   s" the path" s STR:LEN EMPTY-CHECK
    CLEANUP-ACQUIRE
    s [: CLEANUP-DROP ;] [: CLEANUP-RELEASE ;] finally ;
 
@@ -1664,9 +1668,8 @@ private
 \ stage's locked descriptor. The base leaves room for both within PATH-CAP.
 : STAGE-RESERVE ( str n SPAN:span<u8> -- str str fd )
    {: base:str mode:n dst :}
-   base STR:LEN STAGE-PREFIX$ STR:LEN 2 + TEMP-DIR-BASE-MAX > if
-      CAUSE-CLEAR E-FS-CAPACITY throw
-   then
+   s" the base" base STR:LEN STAGE-PREFIX$ STR:LEN 2 + TEMP-DIR-BASE-MAX
+   E-FS-CAPACITY CAP-CHECK
    begin
       base STAGE-PREFIX$ MKTEMP-DIR-IN s" /f" dst SUFFIX-PATH {: u:n :}
       dst u 2 - SPAN:TAKE SPAN:$ {: stage:str :}
@@ -1708,7 +1711,7 @@ private
 
 : STAGED-SCOPE ( R str [ R str -- R ] bool ^u8 NUM:alloc-byte-len -- R )
    MEM:ALLOCATION>SPAN {: path:str fill durable:bool buf :}
-   path STR:LEN 0 < if CAUSE-CLEAR E-FS-PATH throw then
+   s" the path's length" path STR:LEN E-FS-PATH LEN-CHECK
    path ATOMIC-OLD-MODE {: mode:n :}
    path ATOMIC-BASE-OFF {: off:n :}
    off 0= if s" ." else path STR:DATA off >str PREFIX-DIR then

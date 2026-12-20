@@ -98,6 +98,16 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    {: fd:fd path:str want:str :}
    fd path READ$ want STR:LEN T=
    BUF @ VEC:BYTES want T$= ;
+\ The text the throw of code just caught stated.
+: STATED ( n str -- ) {: code:n want:str :}
+   code REASON:TEXT$ want T$= ;
+\ The rule a component `..` at byte 6 breaks.
+: DOTS-TEXT ( -- str )
+   HB-TARGET-WINDOWS? if
+      s" the path's component `..` at byte 6 is empty, . or .., or holds :"
+      exit
+   then
+   s" the path's component `..` at byte 6 is empty, . or .." ;
 
 : READ-CHECK-CLOSE ( fd str str -- )
    {: fd:fd path:str want:str :}
@@ -141,16 +151,22 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    ROOT FS:OPEN-DIR {: root:fd :}
    root FD>N ANCHOR !
    [: s" " FS:OPEN-DIR drop ;] E-FS-PATH TTHROWSQ
+   E-FS-PATH s" the path is empty" STATED
    [: s" /tmp/" FS:OPEN-DIR drop ;] E-FS-PATH TTHROWSQ
    [: ANCHOR @ >FD s" " FS:OPEN-DIR-AT drop ;] E-FS-PATH TTHROWSQ
    [: ANCHOR @ >FD s" ." FS:OPEN-DIR-AT drop ;] E-FS-PATH TTHROWSQ
    FS:ERRNO 0 T=
    [: ANCHOR @ >FD s" /child" FS:OPEN-DIR-AT drop ;] E-FS-PATH TTHROWSQ
+   E-FS-PATH s" the path `/child` starts at a root, which an AT word rejects"
+   STATED
    [: ANCHOR @ >FD s" child//file" READ$ drop ;] E-FS-PATH TTHROWSQ
    [: ANCHOR @ >FD s" child/" READ$ drop ;] E-FS-PATH TTHROWSQ
+   E-FS-PATH s" the path `child/` ends in a separator" STATED
    [: ANCHOR @ >FD s" ./child" READ$ drop ;] E-FS-PATH TTHROWSQ
    [: ANCHOR @ >FD s" child/../file" READ$ drop ;] E-FS-PATH TTHROWSQ
+   E-FS-PATH DOTS-TEXT STATED
    [: ANCHOR @ >FD s" child" STR:DATA -1 >str READ$ drop ;] E-FS-PATH TTHROWSQ
+   E-FS-PATH s" the path's length -1 is negative" STATED
    [: ANCHOR @ >FD s\" bad\zname" READ$ drop ;] E-FFI-NUL TTHROWSQ
    [: ANCHOR @ >FD LONG PATH-CAP 1 + >str READ$ drop ;] E-FS-PATH TTHROWSQ
    s" a read appends after the bytes the vector holds" T-LABEL
@@ -193,6 +209,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    root FD>N ANCHOR !
    [: ANCHOR @ >FD s" child" READ$ drop ;] E-FS-STAT TTHROWSQ
    FS:ERRNO 0 T=
+   E-FS-STAT s" `child` is neither a regular file nor a symbolic link" STATED
    [: ANCHOR @ >FD s" fifo" READ$ drop ;] E-FS-STAT TTHROWSQ
    FS:ERRNO 0 T=
    root FS:CLOSE-DIR ;
@@ -427,8 +444,19 @@ create LINK-BUF PATH-CAP allot
    D s" link" FS:TRY-OPEN-ENTRY-AT OPENED-SIZE 4 T=
    D s" missing" FS:TRY-OPEN-ENTRY-AT FS:ENOENT NONE-WITH
    [: FS:TRY-OPEN-ENTRY-AT FS:EINVAL NONE-WITH ;] REJECTED ;
-\ FD-PATH names the descriptor's directory, leaves FMT's text intact, and
-\ rejects a span the name would fill and a closed descriptor (ENOENT).
+\ The text FD-PATH states for D's path filling a span of n bytes.
+: FILLS-TEXT ( n -- ) {: cap:n :}
+   E-FS-CAPACITY REASON:TEXT$ {: got:str :}
+   NEW-BYTES {: want:^ :}
+   s" the target of the symbolic link `/proc/self/fd/" want VEC:APPEND
+   D FD>N FMT:INT$ want VEC:APPEND
+   s" ` fills the " want VEC:APPEND
+   cap FMT:INT$ want VEC:APPEND
+   s" -byte buffer and may be cut; pass a longer one" want VEC:APPEND
+   got want VEC:BYTES T$=
+   want VEC:DELETE ;
+\ FD-PATH names the descriptor's directory and leaves FMT's text intact; a
+\ full or empty span is rejected stating why, a closed descriptor ENOENT.
 : FD-PATHS ( -- )
    $1ED 4 FMT:OCT-WIDTH$ {: mode:str :}
    D LINK-BUF PATH-CAP SPAN:MAKE FS:FD-PATH {: u:n :}
@@ -436,6 +464,9 @@ create LINK-BUF PATH-CAP allot
    mode s" 0755" T$=
    [: D LINK-BUF AT-DIR STR:LEN 1- SPAN:MAKE FS:FD-PATH drop ;]
    E-FS-CAPACITY TTHROWSQ
+   AT-DIR STR:LEN 1- FILLS-TEXT
+   [: D LINK-BUF 0 SPAN:MAKE FS:FD-PATH drop ;] E-FS-CAPACITY TTHROWSQ
+   E-FS-CAPACITY s" the buffer for the descriptor's path is empty" STATED
    D s" sub" FS:TRY-OPEN-DIR-AT SOME {: f:fd :}
    f FS:CLOSE-DIR
    [: f LINK-BUF PATH-CAP SPAN:MAKE FS:FD-PATH drop ;] E-FS-STAT TTHROWSQ

@@ -21,6 +21,7 @@ require src/lib/ffi-abi.f
 require src/lib/span.f
 require src/lib/string.f
 require src/lib/vector.f
+require src/lib/reason.f
 
 package FS
 private
@@ -79,7 +80,8 @@ A-WORK-BYTES TASK:+USERS A-WORK-SLOT u8
 
 : A-SNAPSHOT ( str ^u8 -- ^u8 )
    {: src:str work:^ :}
-   src STR:LEN 0 <= src STR:LEN PATH-CAP > or if E-FS-PATH throw then
+   s" the path" src STR:LEN EMPTY-CHECK
+   s" the path" src STR:LEN PATH-CAP E-FS-PATH CAP-CHECK
    work A-PATH-BUF {: dst:^ :}
    src dst PATHZ-CAP SPAN:MAKE FFI:CSTR ;
 : A-COMPONENT-END ( str n -- n ) {: path:str at:n :}
@@ -99,12 +101,27 @@ A-WORK-BYTES TASK:+USERS A-WORK-SLOT u8
    u 1 = if name c@ DOT <> exit then
    u 2 = if name c@ DOT = name 1 + c@ DOT = and 0= exit then
    true ;
-: A-COMPONENT-OK ( ^u8 n n -- )
-   A-COMPONENT? 0= if E-FS-PATH throw then ;
+\ E-FS-PATH, FS:ERRNO 0, for path's bytes from up to stop that are no name.
+: A-COMPONENT-OK ( ^u8 n n -- ) {: path:^ from:n stop:n :}
+   path from stop A-COMPONENT? if exit then
+   CAUSE-CLEAR  REASON:OPEN  s" the path's component " REASON:APPEND
+   path from + stop from - >str false REASON:QUOTE
+   s"  at byte " REASON:APPEND  from APPEND-INT
+   s"  is empty, . or .." REASON:APPEND
+   HB-TARGET-WINDOWS? if s" , or holds :" REASON:APPEND then
+   E-FS-PATH REASON:STOP ;
+\ E-FS-PATH, FS:ERRNO 0: "the path `PATH` WHY".
+: A-PATH-STOP ( str str -- ) {: path:str why:str :}
+   CAUSE-CLEAR  REASON:OPEN  s" the path " REASON:APPEND
+   path false REASON:QUOTE  why REASON:APPEND
+   E-FS-PATH REASON:STOP ;
 : A-VALIDATE ( str bool -- n )
    {: path:str base:bool :}
    path PATH-ROOT-END {: start:n :}
-   start 0<> base 0= and if E-FS-PATH throw then
+   start 0<> base 0= and if
+      path s"  starts at a root, which an AT word rejects"
+      A-PATH-STOP
+   then
    base if
       start path STR:LEN = if start exit then
       path STR:LEN 1 = path STR:DATA c@ DOT = and if 1 exit then
@@ -116,7 +133,9 @@ A-WORK-BYTES TASK:+USERS A-WORK-SLOT u8
       stop path STR:LEN < if stop 1 + else stop then
    repeat
    drop
-   path STR:DATA path STR:LEN 1 - + c@ SEPARATOR? if E-FS-PATH throw then
+   path STR:DATA path STR:LEN 1 - + c@ SEPARATOR? if
+      path s"  ends in a separator" A-PATH-STOP
+   then
    start ;
 
 \ A directory the walk passes through needs search permission only, as
@@ -149,12 +168,19 @@ A-WORK-BYTES TASK:+USERS A-WORK-SLOT u8
    parent name STR:DATA work A-STAT-BUF AT-NOFOLLOW OS-FILE:STAT-AT
    0<> if name OPEN-AT-FAIL then
    work A-STAT-BUF LIBC-MODE@ S-IFMT and {: kind:n :}
-   kind S-IFREG <> kind S-IFLNK <> and if E-FS-STAT throw then ;
+   kind S-IFREG = kind S-IFLNK = or if exit then
+   CAUSE-CLEAR  REASON:OPEN  name false REASON:QUOTE
+   s"  is neither a regular file nor a symbolic link" REASON:APPEND
+   E-FS-STAT REASON:STOP ;
 \ The opened file's own type: an entry swapped in after A-ENTRY-CHECK's stat is
 \ rejected here, a FIFO among them opened O_NONBLOCK so the open does not wait.
-: A-REGULAR ( ^u8 -- ) {: work:^ :}
+: A-REGULAR ( str ^u8 -- ) {: path:str work:^ :}
    work A-CUR@ work A-STAT-BUF OS-FILE:FSTAT 0<> if E-FS-STAT ERRNO-FAIL then
-   work A-STAT-BUF LIBC-MODE@ S-IFMT and S-IFREG <> if E-FS-STAT throw then ;
+   work A-STAT-BUF LIBC-MODE@ S-IFMT and S-IFREG = if exit then
+   CAUSE-CLEAR  REASON:OPEN  s" the file opened at " REASON:APPEND
+   path false REASON:QUOTE
+   s"  is not a regular file" REASON:APPEND
+   E-FS-STAT REASON:STOP ;
 
 \ A-VALIDATE checks every component before the first open. Splitting ends each
 \ component through FFI:CSTR! inside this call's snapshot, never in the caller's
@@ -186,7 +212,7 @@ A-WORK-BYTES TASK:+USERS A-WORK-SLOT u8
    src work A-SNAPSHOT {: path:^ :}
    path src STR:LEN >str false A-VALIDATE {: start:n :}
    path src STR:LEN >str start work anchor FD>N file A-WALK
-   file if work A-REGULAR then
+   file if src work A-REGULAR then
    anchor src work file ;
 
 \ Whether a TRY word answers none for the walk's code.
@@ -230,7 +256,9 @@ A-WORK-BYTES TASK:+USERS A-WORK-SLOT u8
       work room STR:DATA done + room STR:LEN done - from done + A-READ-STEP
       {: got:n :}
       got 0= if done true exit then
-      got room STR:LEN done - > if E-FS-IO throw then
+      got room STR:LEN done - > if
+         s" pread" got room STR:LEN done - PAST
+      then
       done got +
    repeat false ;
 \ The first room is fstat's size and a byte for EOF's probe. A file grown since
@@ -421,10 +449,17 @@ public
 \ readlink cuts silently, so a count that fills the span is E-FS-CAPACITY.
 : FD-PATH ( fd SPAN:span<u8> -- n ) {: file:fd buf :}
    COMPILE-READS:MISS
-   buf SPAN:LEN 1 < if CAUSE-CLEAR E-FS-CAPACITY throw then
+   buf SPAN:LEN 1 < if
+      CAUSE-CLEAR
+      s" the buffer for the descriptor's path is empty"
+      E-FS-CAPACITY REASON:THROW
+   then
    file FD-LINKZ buf readlink {: got:n :}
    got 0 < if ERRNO E-FS-STAT ERRNO-STOP then
-   got buf SPAN:LEN >= if CAUSE-CLEAR E-FS-CAPACITY throw then
+   got buf SPAN:LEN >= if
+      PATHZ-BUF SPAN:$ {: z:str :}
+      z STR:DATA z NUL-AT >str buf SPAN:LEN LINK-FILLS
+   then
    CAUSE-CLEAR got ;
 \ An unnamed regular file of mode 0600 in the directory, which TRY-LINK-AT
 \ names. A failure is E-FS-OPEN with its errno in FS:ERRNO.

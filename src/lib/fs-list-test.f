@@ -10,6 +10,7 @@ require src/lib/fs-mutate.f
 require src/lib/task.f
 require src/lib/fs-list.f
 require src/lib/adt/result.f
+require src/lib/reason.f
 
 create FLT-ROOT-BUF PATH-CAP allot
 create FLT-PATH-BUF PATH-CAP allot
@@ -235,6 +236,36 @@ create FLT-DIRENT-TYPE-FIXTURE 24 allot
 : FLT-TOO-SMALL ( -- )
    FLT-ROOT$ FLT-NAMES 8 FS-LIST:NAMES drop ;
 
+\ The text the throw of code just caught stated.
+: FLT-STATED ( n str -- ) {: code:n want:str :}
+   code REASON:TEXT$ want T$=
+   REASON:RELEASE ;
+
+: FLT-STATED-NAMES ( n -- )
+   {: cap:n :}
+   s" stated" FLT-PATH FLT-NAMES cap FS-LIST:NAMES drop ;
+
+\ NAMES states what it rejects: a negative capacity, names past the buffer
+\ and, where a name may hold one, a newline.
+: FLT-TEST-STATED ( -- )
+   s" stated" FLT-PATH FS:MAKE-DIR
+   s" stated/abcd" FLT-PATH s" x" FS:WRITE-ALL
+   [: -1 FLT-STATED-NAMES ;] E-FS-LIST-CAPACITY TTHROWSQ
+   E-FS-LIST-CAPACITY s" the buffer's capacity -1 is negative" FLT-STATED
+   [: 2 FLT-STATED-NAMES ;] E-FS-LIST-CAPACITY TTHROWSQ
+   E-FS-LIST-CAPACITY s" the names take at least 4 bytes, past the 2-byte buffer"
+   FLT-STATED
+   s" stated/abcd" FLT-PATH FS:REMOVE-FILE
+   HB-TARGET-WINDOWS? 0= if
+      S\" stated/a\nb" FLT-PATH s" x" FS:WRITE-ALL
+      [: 64 FLT-STATED-NAMES ;] E-FS-LIST-ENTRY TTHROWSQ
+      E-FS-LIST-ENTRY
+      s" the name `aU+000Ab` holds a newline, which NAMES writes between names"
+      FLT-STATED
+      FS:ERRNO 0 T=
+   then
+   s" stated" FLT-PATH FS:REMOVE-TREE ;
+
 : FLT-MISSING ( -- )
    s" missing" FLT-PATH [: FLT-COUNT ;] FS-LIST:EACH ;
 
@@ -353,6 +384,7 @@ TASK:MIN-STACK TASK:TASK FLT-LISTER
    [: FLT-TOO-SMALL ;] E-FS-LIST-CAPACITY TTHROWSQ
    [: FLT-MISSING ;] E-FS-LIST-OPEN TTHROWSQ
    FLT-ROOT$ FLT-NAMES 64 FS-LIST:NAMES 15 T=      \ a rejected listing leaves the next one intact
+   FLT-TEST-STATED
    FLT-SUB!
    FLT-TEST-NESTED
    FLT-TEST-TWO-TASKS

@@ -9,6 +9,8 @@ require src/lib/span.f
 require src/lib/memory.f
 require src/lib/fs.f
 require src/lib/os-file.f
+require src/lib/reason.f
+require src/lib/fmt.f
 require src/core/compile-reads.f
 
 package FS-LIST
@@ -68,19 +70,52 @@ STRUCTURE listing DERIVE addr
    got ;
 
 
+\ FS's helpers that state a throw are private to FS: these state FS-LIST's
+\ through REASON's public words.
+: APPEND-INT ( n -- )  FMT:INT$ REASON:APPEND ;
+
+\ Opens E-ENTRY's text, FS:ERRNO 0, for the record at byte n of the block.
+: RECORD-OPEN ( n -- )
+   FS:CAUSE-CLEAR  REASON:OPEN
+   s" the directory record at byte " REASON:APPEND  APPEND-INT ;
+
+\ The record at byte n1 has n2 bytes left in the block, short of a header.
+: HEADER-SHORT ( n n -- ) {: at:n left:n :}
+   at RECORD-OPEN  s"  has " REASON:APPEND  left APPEND-INT
+   s"  bytes left, short of its " REASON:APPEND
+   FS:DIRENT-NAME-OFFSET APPEND-INT  s" -byte header" REASON:APPEND
+   E-ENTRY REASON:STOP ;
+
+\ The record at byte n1 gives its length as n2, within its header.
+: RECORD-SHORT ( n n -- ) {: at:n rec:n :}
+   at RECORD-OPEN  s"  gives its length as " REASON:APPEND  rec APPEND-INT
+   s" , within its " REASON:APPEND  FS:DIRENT-NAME-OFFSET APPEND-INT
+   s" -byte header" REASON:APPEND  E-ENTRY REASON:STOP ;
+
+\ The record at byte n1, of n2 bytes, passes the n3 bytes the host read.
+: RECORD-PAST ( n n n -- ) {: at:n rec:n filled:n :}
+   at RECORD-OPEN  s"  of " REASON:APPEND  rec APPEND-INT
+   s"  bytes passes the end of the " REASON:APPEND  filled APPEND-INT
+   s"  bytes the host read" REASON:APPEND  E-ENTRY REASON:STOP ;
+
+\ The record at byte n1, of n2 bytes, ends its name at its byte n3.
+: NAME-PAST ( n n n -- ) {: at:n rec:n end:n :}
+   at RECORD-OPEN  s"  of " REASON:APPEND  rec APPEND-INT
+   s"  bytes ends its name at its byte " REASON:APPEND  end APPEND-INT
+   E-ENTRY REASON:STOP ;
+
 \ Validate the header before field reads, then validate the name inside rec.
 : RECORD ( n n ^listing -- n n str u8 )
    {: filled:n at:n ls:^ :}
-   filled at - FS:DIRENT-NAME-OFFSET < if
-      FS:CAUSE-CLEAR E-ENTRY throw
-   then
+   filled at - {: left:n :}
+   left FS:DIRENT-NAME-OFFSET < if at left HEADER-SHORT then
    ls LISTING-BLOCK SPAN:$ STR:DATA at + {: ent:^ :}
    ent FS:DIRENT-RECLEN {: rec:n :}
-   rec FS:DIRENT-NAME-OFFSET <= rec filled at - > or if
-      FS:CAUSE-CLEAR E-ENTRY throw
-   then
+   rec FS:DIRENT-NAME-OFFSET <= if at rec RECORD-SHORT then
+   rec left > if at rec filled RECORD-PAST then
    ent FS:DIRENT-NAME {: name:str :}
-   name STR:LEN rec FS:DIRENT-NAME-OFFSET - > if FS:CAUSE-CLEAR E-ENTRY throw then
+   FS:DIRENT-NAME-OFFSET name STR:LEN + {: end:n :}
+   end rec > if at rec end NAME-PAST then
    filled at rec + name ent FS:DIRENT-TYPE ;
 
 
@@ -121,10 +156,26 @@ STRUCTURE listing DERIVE addr
    dst STR:LEN min ;
 
 
+\ E-ENTRY, FS:ERRNO 0, for a name holding a newline, the separator NAMES
+\ writes.
+: LF-CHECK ( str -- ) {: name:str :}
+   name LF STR:COUNT-CHAR 0= if exit then
+   FS:CAUSE-CLEAR  REASON:OPEN  s" the name " REASON:APPEND
+   name false REASON:QUOTE
+   s"  holds a newline, which NAMES writes between names" REASON:APPEND
+   E-ENTRY REASON:STOP ;
+
+\ E-CAPACITY, FS:ERRNO 0, for names so far of n1 bytes past the n2-byte buffer.
+: ROOM-CHECK ( n n -- ) {: need:n cap:n :}
+   need cap <= if exit then
+   FS:CAUSE-CLEAR  REASON:OPEN  s" the names take at least " REASON:APPEND
+   need APPEND-INT  s"  bytes, past the " REASON:APPEND  cap APPEND-INT
+   s" -byte buffer" REASON:APPEND  E-CAPACITY REASON:STOP ;
+
 : INSERT ( n str ^u8 n -- n ) {: len:n name:str dst:^ cap:n :}
-   name STR:LEN 0 ?do name STR:DATA i + c@ LF = if FS:CAUSE-CLEAR E-ENTRY throw then loop
+   name LF-CHECK
    len 0 > if 1 else 0 then {: separator:n :}
-   len name STR:LEN + separator + cap > if FS:CAUSE-CLEAR E-CAPACITY throw then
+   len name STR:LEN + separator + cap ROOM-CHECK
    name dst len >str INSERT-AT {: at:n :}
    at len = if
       separator 0 <> if LF dst len + c! then
@@ -212,6 +263,12 @@ STRUCTURE listing DERIVE addr
    code 0<> if drop drop drop drop code throw then
    >r drop drop drop r> ;
 
+\ E-CAPACITY, FS:ERRNO 0, for a buffer capacity n below 0.
+: CAPACITY-CHECK ( n -- ) {: cap:n :}
+   cap 0 >= if exit then
+   FS:CAUSE-CLEAR  REASON:OPEN  s" the buffer's capacity " REASON:APPEND
+   cap APPEND-INT  s"  is negative" REASON:APPEND  E-CAPACITY REASON:STOP ;
+
 public
 
 \ Hands each name except . and .. to the quotation, in directory order.
@@ -234,7 +291,7 @@ public
 \ byte order, so two listings of one directory compare equal; answers the
 \ length. A name holding a newline is rejected; a short buffer is E-FS-LIST-CAPACITY.
 : NAMES ( str ^u8 n -- n ) {: path:str dst:^ cap:n :}
-   cap 0 < if FS:CAUSE-CLEAR E-CAPACITY throw then
+   cap CAPACITY-CHECK
    path dst cap [type] listing [: NAMES-WITH ;] MEM:WITH-RECORD ;
 
 ;package
