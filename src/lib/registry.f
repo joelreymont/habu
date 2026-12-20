@@ -8,7 +8,7 @@
 \ the call and the error's number. OPEN-STATUS answers an open's Win32 error
 \ instead, for a caller that tells failures apart.
 \ STORAGE CLASS. CALLER-OWNED: the module keeps no state; a key OPEN or
-\ OPEN-STATUS answers is the caller's to CLOSE.
+\ OPEN-STATUS answers is the caller's to CLOSE, or to DISPOSE in a cleanup.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/arena.f
 require src/lib/error.f
@@ -142,6 +142,12 @@ public
    k true ;
 
 : CLOSE ( key -- ) KEY>N REG-CLOSE s" RegCloseKey" CHECKED ;
+
+\ Closes the key, ignoring RegCloseKey's status: it states no text and never
+\ throws, as .NET's RegistryKey.Dispose. A cleanup (`finally`) closes with it
+\ so that a failed close cannot replace its body's failure, code and text. A
+\ predefined root needs no close and takes this as it takes CLOSE.
+: DISPOSE ( key -- ) KEY>N REG-CLOSE drop ;
 
 private
 

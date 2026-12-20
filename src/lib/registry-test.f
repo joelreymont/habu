@@ -7,12 +7,15 @@
 \ of another type, a missing value or a key under a missing key not answering
 \ false, a denied key not throwing E-REGISTRY, a subkey not listed, or
 \ OPEN-STATUS not answering a missing key's ERROR_FILE_NOT_FOUND and a null
-\ key, or an existing key's 0 and a key that reads.
+\ key, or an existing key's 0 and a key that reads, a key DISPOSE closed
+\ still reading, or DISPOSE of a key whose close fails throwing, stating a
+\ text or, in a cleanup, replacing its body's code or text.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/registry.f
 require src/lib/arena.f
 require src/lib/ffi-abi.f
 require src/lib/le.f
+require src/lib/reason.f
 require src/lib/span.f
 require src/lib/string.f
 require src/lib/utf16.f
@@ -142,6 +145,52 @@ TYPED-VARIABLE WINLOGON bool
    s" a denied key throws E-REGISTRY" T-LABEL
    [: OPEN-SECURITY ;] REGISTRY:E-REGISTRY TTHROWSQ ;
 
+LIBRARY advapi32.dll
+FUNCTION: REG-CLOSE RegCloseKey ( n -- i32 ) READ-ONLY ;FUNCTION
+
+\ A plain code nothing else in this program throws.
+7 constant BODY-CODE
+
+: NT-KEY ( -- REGISTRY:key )
+   REGISTRY:HKLM REGISTRY:VIEW-64 NT$ REGISTRY:OPEN
+   s" the key exists" T-LABEL TTRUE ;
+
+\ A key closed already, so that a close of it fails: RegCloseKey answers
+\ ERROR_INVALID_HANDLE (6) until another open takes the handle's value.
+: CLOSED-KEY ( -- REGISTRY:key )
+   NT-KEY {: k:REGISTRY:key :}
+   s" the first RegCloseKey succeeds" T-LABEL k KEY>N REG-CLOSE 0 T=
+   s" a second RegCloseKey fails" T-LABEL k KEY>N REG-CLOSE 6 T=
+   k ;
+
+: TEST-DISPOSE ( ^ARENA:arena -- )
+   {: a:^ :}
+   NT-KEY {: k:REGISTRY:key :}
+   k REGISTRY:DISPOSE
+   s" a disposed key's read throws E-REGISTRY" T-LABEL
+   [: a k s" ProductName" REGISTRY:TEXT drop drop ;]
+   REGISTRY:E-REGISTRY TTHROWSQ
+   s" its handle is closed" T-LABEL
+   REGISTRY:E-REGISTRY REASON:TEXT$ s" Win32 error 6" STR:ENDS-WITH? TTRUE ;
+
+\ A text stated before DISPOSE still answers only when DISPOSE began no throw.
+: TEST-DISPOSE-FAILED ( -- )
+   CLOSED-KEY {: k:REGISTRY:key :}
+   [: s" the body's text" BODY-CODE REASON:THROW ;] BODY-CODE TTHROWSQ
+   s" DISPOSE of a key whose close fails throws nothing" T-LABEL
+   [: k REGISTRY:DISPOSE ;] 0 TTHROWSQ
+   s" it states no text" T-LABEL
+   BODY-CODE REASON:TEXT$ s" the body's text" T$= ;
+
+: TEST-DISPOSE-CLEANUP ( -- )
+   CLOSED-KEY {: k:REGISTRY:key :}
+   s" a cleanup's failed DISPOSE keeps its body's code" T-LABEL
+   [: [: s" the body's text" BODY-CODE REASON:THROW ;]
+      [: k REGISTRY:DISPOSE ;] finally ;]
+   BODY-CODE TTHROWSQ
+   s" and its body's text" T-LABEL
+   BODY-CODE REASON:TEXT$ s" the body's text" T$= ;
+
 LIBRARY kernel32.dll
 FUNCTION: SET-ENV SetEnvironmentVariableW ( ^u8 ^u8 -- i32 ) ;FUNCTION
 
@@ -187,6 +236,9 @@ FUNCTION: SET-ENV SetEnvironmentVariableW ( ^u8 ^u8 -- i32 ) ;FUNCTION
    a TEST-DEFAULT
    TEST-USER
    TEST-DENIED
+   a TEST-DISPOSE
+   TEST-DISPOSE-FAILED
+   TEST-DISPOSE-CLEANUP
    a TEST-LONG-EXPAND ;
 
 global
