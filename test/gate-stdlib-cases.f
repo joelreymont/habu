@@ -1046,6 +1046,10 @@ SUITE tsv
    src/lib/tsv-test.f
 ;SUITE
 
+SUITE markdown
+   src/lib/markdown-test.f
+;SUITE
+
 SUITE json-value
    src/lib/json-value-test.f
    src/lib/json-written-test.f
