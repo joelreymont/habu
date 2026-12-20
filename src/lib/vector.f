@@ -103,12 +103,15 @@ public
 EXPORT VEC:ENSURE-N
 EXPORT VEC:RESERVE-N
 
+\ k live zeroed elements, which COUNT answers at once, not spare room: a vector
+\ PUSH fills starts from 0 and takes room from RESERVE or RESERVE-N.
 : NEW-N ( ^ALLOC:allocator n width<t> -- ^vector<t> ) width>n MAKE ;
 : NEW ( ^ALLOC:allocator u32 width<t> -- ^vector<t> ) NEW-N ;
 
 : NEW-BYTES ( ^ALLOC:allocator -- ^vector<u8> ) 0 [type] u8 NEW ;
 
-\ The header and elements come from the allocator the region was made from.
+\ The header and elements come from the allocator the region was made from;
+\ the count makes live zeroed elements, as NEW's does.
 : NEW-IN ( ALLOC:region<q> u32 width-in<q,t> -- ^vector<t> )
    width-in>n {: k:n wn:n :} ALLOC:>ALLOCATOR k wn MAKE ;
 
