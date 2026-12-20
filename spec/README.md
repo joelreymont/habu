@@ -2419,26 +2419,26 @@ or progress under continuous faults or contention.
 
 The process keeps one read-only map per pages file, found by the file's
 identity: a pages file is an inode, and the OS reuses one only when no
-path, descriptor or map holds it. A snapshot attaches at its PIN, after
-its confirm; DB:WRITE's handle at the PIN after its OPEN, or in that
-OPEN's ADMIT-ROOT when the handle is reused; RECLAIM-CURRENT's plain OPEN
-at the collector's first page check. An open's root-page read in
-ADMIT-ROOT runs with the handle's previous COMMITTED-END, which close does
-not clear, so a reused handle whose old end covers the root page attaches
-and marks it before the confirm, possibly in a file at the token's slot
-path that is no longer that token's pair. An open opens the slot's pages
-file before it reads the root record, and a read past a file's size fails,
-so the page marked is a committed page of that file or a page of a retired
-one, which no writer touches again; `Db-rootfirst.cfg` reads the record
-first, and a reused handle marks a page of a new shadow file no root names
-yet. The attach makes the map if the process has none and otherwise grows
-it in place to cover the handle's end, so no growth or cutover drops a
-mark, and a writer's checks after its own commits REACH the pages they
-added. PIN gives the map the handle's token, and the database keeps the
-map of the newest token it has seen, moving its keep only to a newer one,
-or keeping the first map pinned when it keeps none. CHECK-SHADOW's map
-lives only while it verifies, so its marks stay only where a reused
-handle's early attach holds the shadow file's map. The safety
+path, descriptor or map holds it. Every open attaches its handle in
+ADMIT-ROOT; the model attaches DB:WRITE's at its PIN (WPin) and
+RECLAIM-CURRENT's plain OPEN at the collector's first page check (WCheck).
+ADMIT-ROOT sets COMMITTED-END to the record's root
+before it reads the root page, so the handle attaches, grown to that end,
+and marks the page before the confirm, possibly in a file at the token's
+slot path that is no longer that token's pair; a failed read keeps that
+COMMITTED-END and marks nothing. An open opens the slot's pages file before
+it reads the root record, and a read past a file's size fails, so the page
+marked is a committed page of that file or a page of a retired one, which
+no writer touches again; `Db-rootfirst.cfg` reads the record first, and
+a handle marks a page of a new shadow file no root names yet. The attach
+makes the map if the process has none and otherwise grows it in place
+to cover the handle's end, so no growth or cutover drops a mark, and a
+writer's checks after its own commits REACH the pages they added. PIN gives
+the map the handle's token, and the database keeps the map of the newest
+token it has seen, moving its keep only to a newer one, or keeping the
+first map pinned when it keeps none. CHECK-SHADOW's map lives only while it
+verifies, so its marks stay only where a handle's ADMIT-ROOT attach holds
+the shadow file's map. The safety
 configuration checks that neither a handle's map nor the database's
 keep is freed, that a map nothing keeps or pins is freed, that a handle's
 map is of its file and covers its end, that no map has a newer token than
@@ -2459,9 +2459,9 @@ fails; its first line names the fault.
 | Begin, Stage, Abort | TX-BEGIN, PUT/PUT-BODY/DELETE/BULK-BUILD, TX-ABORT |
 | DataSync | SYNC-APPEND finishes the copy-on-write append and syncs pages |
 | RootRename, RootSync, Ack | INSTALL-ROOT calls PUBLISH-ROOT, whose local body calls FS:ATOMIC-WRITE-PRIVATE-SYNCED, then advances the committed handle; COMMIT drops the publication fence |
-| Select, Open, Admit, Confirm, Unpin | OPEN-SELECTED-MODE: SELECTED, the slot's pages file opened, then its root file read and admitted (ADMIT-ROOT's root-page read from the pages file, under the handle's previous COMMITTED-END, failing past the file's size), SELECTED again; a failed confirm or CLOSE calls UNPIN through DROP-DATA, and the retry reopens the same handle; pinned descriptors outlive unlink |
-| Map | PIN under MAP-GATE, after OPEN-SELECTED-MODE's confirm: the handle attaches to its file's map unless ADMIT-ROOT did (then it REACHes its end), found by (dev, ino, tree) in MAPS or made, grown to cover its end and pinned; the map takes the handle's token, and the database keeps it in place of its map, dropping that pin, when it keeps none or one of an older token |
-| WPin, WCheck, WClose | OPEN-WRITE: OPEN, then PIN with the selected token; KIND-AT, bounded by COMMITTED-END, REACHes the handle's end and marks the page a transaction's read or the collector's VERIFY-NODE and COPY-TREE checked, attaching RECLAIM-CURRENT's plain OPEN at its first; DB:WRITE closes its handle between transactions |
+| Select, Open, Admit, Confirm, Unpin | OPEN-SELECTED-MODE: SELECTED, the slot's pages file opened, then its root file read and admitted (ADMIT-ROOT sets COMMITTED-END to the record's root, then reads the root page from the pages file, attaching the handle to its file's map grown to that end, failing past the file's size and keeping that COMMITTED-END), SELECTED again; a failed confirm or CLOSE calls UNPIN through DROP-DATA, and the retry reopens the same handle; pinned descriptors outlive unlink |
+| Map | PIN under MAP-GATE, after OPEN-SELECTED-MODE's confirm: the handle REACHes its end in the map ADMIT-ROOT attached it to, found by (dev, ino, tree) in MAPS or made; the map takes the handle's token, and the database keeps it in place of its map, dropping that pin, when it keeps none or one of an older token |
+| WPin, WCheck, WClose | OPEN-WRITE: OPEN, whose ADMIT-ROOT attaches the handle, then PIN with the selected token; KIND-AT, bounded by COMMITTED-END, REACHes the handle's end and marks the page a transaction's read or the collector's VERIFY-NODE and COPY-TREE checked on RECLAIM-CURRENT's plain OPEN, whose ADMIT-ROOT attach the model makes at its first check; DB:WRITE closes its handle between transactions |
 | ShadowStart, ShadowDataSync, ShadowRootSync, Verify | RECLAIM's PICK-SHADOW removes the slot's root, then its pages (in the model Retire has removed both); PREPARE-SHADOW's COMPACT-TO runs VERIFY-NODE, then CREATE-DATA makes a new pages file, then COPY-TREE, data sync, atomic shadow root creation, then CHECK-SHADOW, whose VERIFY marks the shadow file's map when a handle holds it |
 | SelectRename, SelectSync, Retire | RECLAIM atomically replaces the selector and syncs its directory, then retires old names and closes RECLAIM-CURRENT's handle |
 | Kill / PowerLoss, Reopen, RecoverSelect | Process kill, including `FAULT`'s exit on a failed sync, keeps currently visible names; power loss may choose old/whole-new before directory sync and closes every pin. OPEN-WRITER trims trailing pages. RETIRE-INACTIVE makes the selected shadow durable before removing old names |
@@ -2499,22 +2499,22 @@ The result column is each cfg's expected outcome.
 
 | `.cfg` | result | distinct states | depth | time |
 | --- | --- | --- | --- | --- |
-| `Db.cfg` | no error, exit 0 | 5,310,331 | 82 | 95 s |
-| `Db-live.cfg` (`-lncheck final`) | no error, exit 0 | 334,297 | 60 | 33 s |
+| `Db.cfg` | no error, exit 0 | - | - | - |
+| `Db-live.cfg` (`-lncheck final`) | no error, exit 0 | - | - | - |
 | `Db-writes.cfg` | no error, exit 0 | 6,292 | 44 | 0 s |
-| `Db-dbfree.cfg` | `MapLive` violated, exit 12 | 1,236 | trace 15 | 0 s |
-| `Db-late.cfg` | `CurrentNewest` violated, exit 12 | 1,273 | trace 14 | 0 s |
+| `Db-dbfree.cfg` | `MapLive` violated, exit 12 | - | - | - |
+| `Db-late.cfg` | `CurrentNewest` violated, exit 12 | - | - | - |
 | `Db-leak.cfg` | `NoLeak` violated, exit 12 | 92 | trace 11 | 0 s |
 | `Db-anyfile.cfg` | `MapFits` violated, exit 12 | 92 | trace 11 | 0 s |
 | `Db-nocap.cfg` | `MapFits` violated, exit 12 | 865 | trace 16 | 0 s |
 | `Db-noreach.cfg` | `MapFits` violated, exit 12 | 1,487 | trace 16 | 0 s |
 | `Db-nobound.cfg` | `MarksCommitted` violated, exit 12 | 128 | trace 6 | 0 s |
 | `Db-replace.cfg` | `MarksKept` violated, exit 13 | 988 | trace 17 | 0 s |
-| `Db-rootfirst.cfg` | `MarksCommitted` violated, exit 12 | 11,370 | trace 26 | 0 s |
+| `Db-rootfirst.cfg` | `MarksCommitted` violated, exit 12 | - | - | - |
 | `Db-liveleak.cfg` (`-lncheck final`) | `MapFreed` violated, exit 13 | 36 | trace 14 | 0 s |
 | `Db-earlyack.cfg` | `Safe` violated, exit 12 | 111 | trace 6 | 0 s |
 | `Db-unsyncedsel.cfg` | `NoEarlyRetire` violated, exit 12 | 732 | trace 10 | 0 s |
-| `Db-repin.cfg` | `PinStability` violated, exit 13 | 826 | trace 11 | 0 s |
+| `Db-repin.cfg` | `PinStability` violated, exit 13 | - | - | - |
 | `Db-keptlock.cfg` (`-lncheck final`) | `Progress` violated, exit 13 | 27 | trace 10 | 0 s |
 
 The crash test is Zen's, `test/native-store-crash.py` in Zen's checkout

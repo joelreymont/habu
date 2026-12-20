@@ -8,9 +8,9 @@ Slots == 0..2
 Slot(g) == IF g = 0 THEN 0 ELSE IF g % 2 = 1 THEN 1 ELSE 2
 \* Version numbers stand for an entire immutable reachable graph, not its pages.
 VARIABLES phase, selected, durableSel, root, durableRoot, data, shadow,
-          done, stage, pins, tok, hfile, hmap, hcend, wmap, wfile, wend, dbmap, maps,
+          done, stage, pins, tok, hfile, hmap, wmap, wfile, wend, dbmap, maps,
           ino, fend, fsize
-rvars == <<stage,pins,tok,hfile,hmap,hcend>>
+rvars == <<stage,pins,tok,hfile,hmap>>
 wvars == <<wmap,wfile,wend>>
 mapvars == <<dbmap,maps>>
 hvars == <<rvars,wvars,mapvars>>
@@ -43,7 +43,7 @@ Init == /\ phase = "idle" /\ selected = 0 /\ durableSel = 0
         /\ shadow = NoPin /\ done = 0 /\ pins = [r \in Readers |-> NoPin]
         /\ tok = [r \in Readers |-> NoPin] /\ hfile = [r \in Readers |-> NoIno]
         /\ hmap = [r \in Readers |-> NoMap]
-        /\ stage = [r \in Readers |-> "none"] /\ hcend = [r \in Readers |-> 0]
+        /\ stage = [r \in Readers |-> "none"]
         /\ wmap = NoMap /\ wfile = NoIno /\ wend = 0
         /\ dbmap = NoMap /\ maps = [i \in Inos |-> Gone]
         /\ ino = [s \in Slots |-> IF s = 0 THEN 1 ELSE NoIno]
@@ -138,9 +138,9 @@ ShadowRootSync == /\ phase = "shadow-data-synced" /\ Mark("shadow-root-synced")
                   /\ durableRoot' = root'
                   /\ fend' = [fend EXCEPT ![ino[shadow]] = End(root[Active])]
                   /\ UNCHANGED <<selected,durableSel,data,shadow,done,hvars,ino,fsize>>
-\* CHECK-SHADOW's WITH-READ attaches (PIN-OWN) to the shadow file's map,
-\* VERIFY marks its pages and the close drops the pin, so its marks stay
-\* only where a reused handle's early attach holds that map.
+\* CHECK-SHADOW's WITH-READ attaches to the shadow file's map in its
+\* ADMIT-ROOT, VERIFY marks its pages and the close drops the pin, so its
+\* marks stay only where another handle's ADMIT-ROOT attach holds that map.
 Verify == LET f == ino[shadow]
               e == End(root[shadow]) IN
           /\ phase = "shadow-root-synced" /\ Mark("shadow-verified")
@@ -172,57 +172,54 @@ Retire == /\ phase \in {"selector-synced","cleanup-ready"} /\ Mark("idle")
 Select(r) == /\ phase # "crashed" /\ (Mutant = "repin" \/ stage[r] = "none")
              /\ stage' = [stage EXCEPT ![r] = "sel"]
              /\ tok' = [tok EXCEPT ![r] = selected]
-             /\ UNCHANGED <<core,pins,hfile,hmap,hcend,wvars,mapvars,filevars>>
+             /\ UNCHANGED <<core,pins,hfile,hmap,wvars,mapvars,filevars>>
 \* The pages file at the slot path; under "rootfirst" after Record.
 Open(r) == LET s == Slot(tok[r]) IN
            /\ stage[r] = IF Mutant = "rootfirst" THEN "rec" ELSE "sel"
            /\ ino[s] # NoIno
            /\ stage' = [stage EXCEPT ![r] = "data"]
            /\ hfile' = [hfile EXCEPT ![r] = ino[s]]
-           /\ UNCHANGED <<core,pins,tok,hmap,hcend,wvars,mapvars,filevars>>
+           /\ UNCHANGED <<core,pins,tok,hmap,wvars,mapvars,filevars>>
 \* Under "rootfirst" the root record is read before the pages file opens.
 Record(r) == LET s == Slot(tok[r]) IN
              /\ Mutant = "rootfirst" /\ stage[r] = "sel" /\ root[s] >= 0
              /\ stage' = [stage EXCEPT ![r] = "rec"]
              /\ pins' = [pins EXCEPT ![r] = root[s]]
-             /\ UNCHANGED <<core,tok,hfile,hmap,hcend,wvars,mapvars,filevars>>
+             /\ UNCHANGED <<core,tok,hfile,hmap,wvars,mapvars,filevars>>
 \* The root record at the slot path, which may no longer be the pages
 \* file's, then ADMIT-ROOT's read of its root page from the pages file with
-\* COMMITTED-END still hcend, the handle's last, which close does not
-\* clear: when that covers the page, KIND-AT attaches to the file's map,
-\* grown to hcend. A read past the file's size fails (PREAD-EXACT) and
-\* marks nothing; one that passes marks the page in that map.
+\* COMMITTED-END set to the record's end e: KIND-AT attaches a handle that
+\* has no map to the file's map, grown to e. A read past the file's size
+\* fails (PREAD-EXACT) and marks nothing; one that passes marks the page in
+\* that map.
 Admit(r) == LET s == Slot(tok[r])
                 v == IF Mutant = "rootfirst" THEN pins[r] ELSE root[s]
                 e == End(v)
                 ok == e <= fsize[hfile[r]]
                 m == Find(hfile[r])
-                early == hcend[r] >= e /\ hmap[r] = NoMap
-                x == Joined(m, hcend[r]) IN
+                attach == hmap[r] = NoMap
+                x == Joined(m, e) IN
             /\ stage[r] = "data" /\ v >= 0
             /\ stage' = [stage EXCEPT ![r] = IF ok THEN "open" ELSE "failed"]
             /\ pins' = IF ok THEN [pins EXCEPT ![r] = v] ELSE pins
-            /\ hcend' = IF ok THEN [hcend EXCEPT ![r] = e] ELSE hcend
-            /\ hmap' = IF early THEN [hmap EXCEPT ![r] = m] ELSE hmap
-            /\ maps' = IF early THEN [maps EXCEPT ![m] = IF ok THEN Marked(x, e) ELSE x]
+            /\ hmap' = IF attach THEN [hmap EXCEPT ![r] = m] ELSE hmap
+            /\ maps' = IF attach THEN [maps EXCEPT ![m] = IF ok THEN Marked(x, e) ELSE x]
                        ELSE maps
             /\ UNCHANGED <<core,tok,hfile,wvars,dbmap,filevars>>
 Confirm(r) == /\ stage[r] = "open" /\ selected = tok[r]
               /\ stage' = [stage EXCEPT ![r] = "confirmed"]
-              /\ UNCHANGED <<core,pins,tok,hfile,hmap,hcend,wvars,mapvars,filevars>>
-\* PIN under MAP-GATE: the handle attaches to its file's map, or REACHes its
-\* end in the map it attached in ADMIT-ROOT, then keeps it as the
-\* database's when its token is newer. Its page checks then mark up to its
-\* end. Under "late" the keep moves to any token.
+              /\ UNCHANGED <<core,pins,tok,hfile,hmap,wvars,mapvars,filevars>>
+\* PIN under MAP-GATE: the handle REACHes its end in the map it attached to
+\* in ADMIT-ROOT, then keeps it as the database's when its token is newer.
+\* Its page checks then mark up to its end. Under "late" the keep moves to
+\* any token.
 Map(r) == LET e == End(pins[r])
-              m == IF hmap[r] = NoMap THEN Find(hfile[r]) ELSE hmap[r]
-              x == IF hmap[r] = NoMap THEN Joined(m, e) ELSE Grown(maps[m], e) IN
+              m == hmap[r] IN
           /\ stage[r] = "confirmed"
           /\ stage' = [stage EXCEPT ![r] = "pinned"]
-          /\ hmap' = [hmap EXCEPT ![r] = m]
-          /\ KeepIn([maps EXCEPT ![m] = Marked(x, e)], m, tok[r])
-          /\ UNCHANGED <<core,pins,tok,hfile,hcend,wvars,filevars>>
-\* CLOSE, or a failed open's DROP-DATA, calls UNPIN; COMMITTED-END stays.
+          /\ KeepIn([maps EXCEPT ![m] = Marked(Grown(maps[m], e), e)], m, tok[r])
+          /\ UNCHANGED <<core,pins,tok,hfile,hmap,wvars,filevars>>
+\* CLOSE, or a failed open's DROP-DATA, calls UNPIN.
 Unpin(r) == /\ stage[r] # "none"
             /\ stage' = [stage EXCEPT ![r] = "none"]
             /\ pins' = [pins EXCEPT ![r] = NoPin]
@@ -231,10 +228,10 @@ Unpin(r) == /\ stage[r] # "none"
             /\ hmap' = [hmap EXCEPT ![r] = NoMap]
             /\ maps' = IF hmap[r] = NoMap THEN maps
                        ELSE [maps EXCEPT ![hmap[r]] = Unref(@)]
-            /\ UNCHANGED <<core,hcend,wvars,dbmap,filevars>>
-\* OPEN-WRITE between transactions, under the writer's lease: OPEN (a reused
-\* handle attaches there to the selected pair's file, marking only its root
-\* page, End(root[Active]); not modelled), then PIN with the selected token.
+            /\ UNCHANGED <<core,wvars,dbmap,filevars>>
+\* OPEN-WRITE between transactions, under the writer's lease: OPEN, whose
+\* ADMIT-ROOT attaches the handle to the selected pair's file (modelled here,
+\* without its root page's mark), then PIN with the selected token.
 WPin == LET f == ino[Active]
             e == End(root[Active])
             m == Find(f) IN
@@ -244,8 +241,8 @@ WPin == LET f == ino[Active]
         /\ UNCHANGED <<core,rvars,filevars>>
 \* A page check of the writer's handle: a transaction's reads, or the
 \* collector's VERIFY-NODE and COPY-TREE on RECLAIM-CURRENT's plain OPEN,
-\* which attaches at its first. KIND-AT, bounded by COMMITTED-END, REACHes
-\* the handle's end and marks its page.
+\* whose ADMIT-ROOT attach is modelled at its first. KIND-AT, bounded by
+\* COMMITTED-END, REACHes the handle's end and marks its page.
 \* Under "nobound" the bound is the map's extent: a synced page no root
 \* names yet is marked.
 WCheck == LET synced == Mutant = "nobound" /\ phase = "append-synced"
@@ -264,7 +261,7 @@ WClose == /\ phase = "idle" /\ wmap # NoMap
           /\ WDrop
           /\ UNCHANGED <<core,rvars,dbmap,filevars>>
 \* The readers' process ends: its maps go with it.
-Closed == /\ stage' = [r \in Readers |-> "none"] /\ hcend' = [r \in Readers |-> 0]
+Closed == /\ stage' = [r \in Readers |-> "none"]
           /\ pins' = [r \in Readers |-> NoPin] /\ tok' = [r \in Readers |-> NoPin]
           /\ hfile' = [r \in Readers |-> NoIno] /\ hmap' = [r \in Readers |-> NoMap]
           /\ wmap' = NoMap /\ wfile' = NoIno /\ wend' = 0
