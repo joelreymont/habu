@@ -1083,25 +1083,19 @@ RELOC-OFF RELOC-BYTES + constant END
 END START - constant BYTES
 ;package
 
-\ FS-ABI is src/lib/fs.f's per-call slots. 64 text bytes hold every errno's
-\ text on macOS (the longest is 47 bytes) and glibc (49).
+\ FS-ABI is src/lib/fs.f's per-task errno and buffers. 64 text bytes hold
+\ every errno's text on macOS (the longest is 47 bytes) and glibc (49).
 package FS-ABI
 public
-6 constant IO-CELLS
 256 constant STAT-BYTES
 1 constant PROBE-BYTES
 64 constant TEXT-BYTES
-IO-CELLS cells STAT-BYTES + PROBE-BYTES + TEXT-BYTES + constant MEMBER-BYTES
+1 cells STAT-BYTES + PROBE-BYTES + TEXT-BYTES + constant MEMBER-BYTES
 MEMBER-BYTES 7 + 8 / 8 * constant BYTES     \ the band base is a cell boundary
 FFI-ABI:END constant START
 START BYTES + constant END
 START constant ERRNO-OFF
-ERRNO-OFF 8 + constant FD-OFF
-FD-OFF 8 + constant LEN-OFF
-LEN-OFF 8 + constant RD-OFF
-RD-OFF 8 + constant OFF-OFF
-OFF-OFF 8 + constant WR-OFF
-WR-OFF 8 + constant STAT-OFF
+ERRNO-OFF 8 + constant STAT-OFF
 STAT-OFF STAT-BYTES + constant PROBE-OFF
 PROBE-OFF PROBE-BYTES + constant TEXT-OFF
 

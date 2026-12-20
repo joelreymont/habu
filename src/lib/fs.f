@@ -5,10 +5,12 @@
 \ call the errno's text; any other the rule the input broke or what the host
 \ answered, with FS:ERRNO 0. A throw caught to clean up first goes on with the
 \ text it stated; a temp root's rejection also carries its REJECTION record.
-\ STORAGE CLASS. TASK-LOCAL: the per-call slots, the FS cause, STAT-BUF, the
-\ read probe and ERRNO$'s text are the FS-ABI band of the per-task DATA region;
-\ the path slots, PATHZ-BUF among them, are the PATHS block. Every data buffer
-\ an FS word takes is CALLER-OWNED.
+\ STORAGE CLASS. TASK-LOCAL: the FS cause, STAT-BUF, the read probe and
+\ ERRNO$'s text are the FS-ABI band of the per-task DATA region; the path
+\ slots, PATHZ-BUF among them, are the PATHS block. A read's or write's
+\ descriptor and counts are its own locals, so an FS call an allocator makes
+\ while a read grows its vector leaves that read whole. Every data buffer an
+\ FS word takes is CALLER-OWNED.
 \ Each walk maps a context of its own for one call and releases it on return
 \ or throw. WALK-FILES-IF visits regular files depth-first, in the order the
 \ directory stream returns (a caller that needs lexical order sorts). Its allow
@@ -241,21 +243,6 @@ private
    READ-PROBE-CAP FS-ABI:PROBE-BYTES <> if E-FS-BAND throw then
    TEXT-CAP FS-ABI:TEXT-BYTES <> if E-FS-BAND throw then ;
 BAND-AGREE
-
-: IO-FD ( -- ^n )
-   data-base FS-ABI:FD-OFF + ;
-
-: IO-LEN ( -- ^n )
-   data-base FS-ABI:LEN-OFF + ;
-
-: IO-RD ( -- ^n )
-   data-base FS-ABI:RD-OFF + ;
-
-: IO-OFF ( -- ^n )
-   data-base FS-ABI:OFF-OFF + ;
-
-: IO-WR ( -- ^n )
-   data-base FS-ABI:WR-OFF + ;
 
 : STAT-BUF ( -- ^u8 )
    data-base FS-ABI:STAT-OFF + BYTE-VIEW ;
@@ -694,17 +681,17 @@ private
 : PATH= ( str str -- bool )
    STR:= ;
 
-\ Closes IO-FD and throws E-FS-IO stating the errno its failed read left.
-: IO-FAIL ( -- )
-   ERRNO  IO-FD @ OS-FILE:CLOSE  E-FS-IO ERRNO-STOP ;
+\ Closes file n and throws E-FS-IO stating the errno its failed read left.
+: IO-FAIL ( n -- )
+   {: file :}
+   ERRNO  file OS-FILE:CLOSE  E-FS-IO ERRNO-STOP ;
 
-\ Closes IO-FD and throws when the read just made answered past the n bytes
-\ it asked.
-: READ-WITHIN ( n -- )
-   {: ask:n :}
-   IO-RD @ ask <= if exit then
-   IO-RD @ {: k:n :}
-   IO-FD @ OS-FILE:CLOSE  s" read" k ask PAST ;
+\ Closes file n1 and throws when the read just made answered n2 bytes, past
+\ the n3 it asked.
+: READ-WITHIN ( n n n -- )
+   {: file k ask :}
+   k ask <= if exit then
+   file OS-FILE:CLOSE  s" read" k ask PAST ;
 
 \ A FUNCTION: syscall saves no cause of its own.
 : ERRNO-FAIL ( n -- )
@@ -760,21 +747,26 @@ private
 : OPEN-RULE-FAIL ( str -- )
    CAUSE-CLEAR  E-FS-OPEN REASON:THROW ;
 
-: READ-FILL ( ^u8 n -- n ) {: dst:^ cap :}
-   0 IO-LEN !
-   begin IO-LEN @ cap < while
-      IO-FD @ dst IO-LEN @ + cap IO-LEN @ - SPAN:MAKE OS-FILE:READ IO-RD !
-      IO-RD @ 0 < if IO-FAIL then
-      cap IO-LEN @ - READ-WITHIN
-      IO-RD @ 0= if IO-LEN @ exit then
-      IO-LEN @ IO-RD @ + IO-LEN !
-   repeat
-   IO-LEN @ ;
+\ One read from file n2 into dst[len,cap), len n1; answers len grown by the
+\ bytes it read and whether any came. A throw closes file.
+: READ-ONCE ( n n ^u8 n -- n bool )
+   {: len file dst:^ cap :}
+   file dst len + cap len - SPAN:MAKE OS-FILE:READ {: got :}
+   got 0 < if file IO-FAIL then
+   file got cap len - READ-WITHIN
+   len got +  got 0<> ;
 
-: READ-MORE? ( -- bool )
-   IO-FD @ READ-PROBE READ-PROBE-CAP SPAN:MAKE OS-FILE:READ IO-RD !
-   IO-RD @ 0 < if IO-FAIL then
-   IO-RD @ 0 > ;
+\ Reads file n1 into dst until cap bytes or its end; answers the bytes read.
+\ A throw closes file.
+: READ-FILL ( n ^u8 n -- n ) {: file dst:^ cap :}
+   0 begin dup cap < while
+      file dst cap READ-ONCE 0= if exit then
+   repeat ;
+
+: READ-MORE? ( n -- bool ) {: file :}
+   file READ-PROBE READ-PROBE-CAP SPAN:MAKE OS-FILE:READ {: got :}
+   got 0 < if file IO-FAIL then
+   got 0 > ;
 
 \ E-FS-CAPACITY, FS:ERRNO 0: the file at the path holds more than n bytes.
 : LONGER-STOP ( str n -- )
@@ -787,13 +779,13 @@ private
 public
 : READ-ALL ( str ^u8 n -- n ) {: ps:str dst:^ cap :}
    s" the buffer's capacity" cap E-FS-CAPACITY LEN-CHECK
-   ps READ-PATHZ OS-FILE:OPEN-RD IO-FD !
-   IO-FD @ 0 < if ps OPEN-FAIL then
-   dst cap READ-FILL {: got :}
+   ps READ-PATHZ OS-FILE:OPEN-RD {: file :}
+   file 0 < if ps OPEN-FAIL then
+   file dst cap READ-FILL {: got :}
    got cap = if
-      READ-MORE? if IO-FD @ OS-FILE:CLOSE  ps cap LONGER-STOP then
+      file READ-MORE? if file OS-FILE:CLOSE  ps cap LONGER-STOP then
    then
-   IO-FD @ OS-FILE:CLOSE
+   file OS-FILE:CLOSE
    got ;
 
 private
@@ -897,12 +889,12 @@ public
    file >FD STAT-BUF LIBC-SIZE@ true ;
 
 private
-\ Room in the vector for n more bytes, so an EXTEND of them cannot throw;
-\ else the descriptor closed and the rejection thrown on.
-: ROOM-OR-CLOSE ( ^VEC:vector<u8> n -- )
-   {: v:^ size :}
+\ Room in the vector for n2 more bytes, so an EXTEND of them cannot throw;
+\ else file n1 closed and the rejection thrown on.
+: ROOM-OR-CLOSE ( n ^VEC:vector<u8> n -- )
+   {: file v:^ size :}
    [: v v VEC:COUNT size + VEC:RESERVE-N ;] catch
-   dup 0<> if IO-FD @ OS-FILE:CLOSE throw then drop ;
+   dup 0<> if file OS-FILE:CLOSE throw then drop ;
 
 \ Throws E-FS-IO, FS:ERRNO 0: "the file did not hold the N1 bytes expected:
 \ HOW N2 read".
@@ -914,14 +906,15 @@ private
    how REASON:APPEND  got APPEND-INT  s"  read" REASON:APPEND
    E-FS-IO REASON:STOP ;
 
-\ The span filled whole and nothing left after it; a throw closes IO-FD.
-: FILL-EXACT ( SPAN:span<u8> -- )
-   SPAN:$ {: dst:str :}
+\ The span filled whole from file n and nothing left after it; a throw
+\ closes file.
+: FILL-EXACT ( n SPAN:span<u8> -- )
+   SPAN:$ {: file dst:str :}
    dst STR:LEN {: size:n :}
-   dst STR:DATA size READ-FILL {: got:n :}
-   got size <> if IO-FD @ OS-FILE:CLOSE  size s" " got SIZE-CHANGED then
-   READ-MORE? if
-      IO-FD @ OS-FILE:CLOSE  size s" at least " size 1+ SIZE-CHANGED
+   file dst STR:DATA size READ-FILL {: got:n :}
+   got size <> if file OS-FILE:CLOSE  size s" " got SIZE-CHANGED then
+   file READ-MORE? if
+      file OS-FILE:CLOSE  size s" at least " size 1+ SIZE-CHANGED
    then ;
 
 public
@@ -930,24 +923,23 @@ public
 \ expected and the bytes read.
 : READ-SIZED ( fd ^VEC:vector<u8> n -- )
    {: file:fd v:^ size :}
-   file FD>N IO-FD !
    v VEC:COUNT {: old:n :}
-   v size ROOM-OR-CLOSE
-   [: v size VEC:EXTEND-N FILL-EXACT ;] catch
+   file FD>N v size ROOM-OR-CLOSE
+   [: file FD>N  v size VEC:EXTEND-N FILL-EXACT ;] catch
    dup 0<> if v old VEC:RESIZE-N throw then drop
-   IO-FD @ OS-FILE:CLOSE ;
+   file FD>N OS-FILE:CLOSE ;
 
 private
 \ Bytes of room each turn of READ-TURN reserves and fills.
 4096 constant READ-STEP
 
-\ Room for READ-STEP more bytes, filled from IO-FD up to its end and cut to
+\ Room for READ-STEP more bytes, filled from file n up to its end and cut to
 \ what came; true when the turn filled whole, so more may follow.
-: READ-TURN ( ^VEC:vector<u8> -- bool )
-   {: v:^ :}
-   v READ-STEP ROOM-OR-CLOSE
+: READ-TURN ( n ^VEC:vector<u8> -- bool )
+   {: file v:^ :}
+   file v READ-STEP ROOM-OR-CLOSE
    v VEC:COUNT {: at:n :}
-   v READ-STEP VEC:EXTEND-N SPAN:$ STR:DATA
+   file  v READ-STEP VEC:EXTEND-N SPAN:$ STR:DATA
    READ-STEP READ-FILL {: got:n :}
    v at got + VEC:RESIZE-N
    got READ-STEP = ;
@@ -957,11 +949,10 @@ public
 \ every path; a throw keeps COUNT.
 : READ-TO-END ( fd ^VEC:vector<u8> -- )
    {: file:fd v:^ :}
-   file FD>N IO-FD !
    v VEC:COUNT {: old:n :}
-   [: begin v READ-TURN 0= until ;] catch
+   [: begin file FD>N v READ-TURN 0= until ;] catch
    dup 0<> if v old VEC:RESIZE-N throw then drop
-   IO-FD @ OS-FILE:CLOSE ;
+   file FD>N OS-FILE:CLOSE ;
 
 \ The whole regular file at the path appended, true; false, the vector unchanged,
 \ when the path names nothing. A file whose size reads 0 or that keeps no
@@ -1004,30 +995,33 @@ public
    FD-FSTAT LIBC>STAT ;
 
 private
-\ Closes IO-FD and throws when the write just made, which did not fail, moved
-\ no byte or past the n bytes it asked.
-: WRITE-WITHIN ( n -- )
-   {: ask:n :}
-   IO-WR @ {: k:n :}
+\ Closes file n1 and throws when the write just made, which did not fail,
+\ moved n2 bytes: none, or past the n3 it asked.
+: WRITE-WITHIN ( n n n -- )
+   {: file k ask :}
    k 0 > k ask <= and if exit then
-   IO-FD @ OS-FILE:CLOSE
+   file OS-FILE:CLOSE
    k 0= if ask TOOK-NONE then
    s" write" k ask PAST ;
+
+\ One write to file n2 of src from byte n1; answers n1 grown by the bytes it
+\ wrote. A throw closes file.
+: WRITE-ONCE ( n n str -- n )
+   {: off file src:str :}
+   src STR:DATA off +  src STR:LEN off -  >str {: rest:str :}
+   file rest OS-FILE:WRITE {: k :}
+   k 0 < if ERRNO file OS-FILE:CLOSE E-FS-IO ERRNO-STOP then
+   file k rest STR:LEN WRITE-WITHIN
+   off k + ;
 
 : WRITE-BY-FLAGS ( str str n -- ) {: ps:str src:str flags :}
    s" the data's length" src STR:LEN E-FS-CAPACITY LEN-CHECK
    ps EXISTS? if ps FILE? 0= if ps NOT-FILE-FAIL then then
-   ps >PATHZ flags MODE-0644 OS-FILE:OPEN IO-FD !
-   IO-FD @ 0 < if ps OPEN-FAIL then
-   ps FILE? 0= if IO-FD @ OS-FILE:CLOSE ps NOT-FILE-FAIL then
-   0 IO-OFF !
-   begin IO-OFF @ src STR:LEN < while
-      IO-FD @ src STR:DATA IO-OFF @ + src STR:LEN IO-OFF @ - >str OS-FILE:WRITE IO-WR !
-      IO-WR @ 0 < if ERRNO IO-FD @ OS-FILE:CLOSE E-FS-IO ERRNO-STOP then
-      src STR:LEN IO-OFF @ - WRITE-WITHIN
-      IO-OFF @ IO-WR @ + IO-OFF !
-   repeat
-   IO-FD @ OS-FILE:CLOSE ;
+   ps >PATHZ flags MODE-0644 OS-FILE:OPEN {: file :}
+   file 0 < if ps OPEN-FAIL then
+   ps FILE? 0= if file OS-FILE:CLOSE ps NOT-FILE-FAIL then
+   0 begin dup src STR:LEN < while file src WRITE-ONCE repeat drop
+   file OS-FILE:CLOSE ;
 
 public
 : WRITE-ALL ( str str -- )

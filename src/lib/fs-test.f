@@ -839,10 +839,8 @@ TASK:MIN-STACK TASK:TASK FS-TEST-WALK-B-TASK
    FS:CLEANUP-RUN
    FS-TEST-BASE FS:EXISTS? FS-TEST-FALSE ;
 
-\ Two tasks through FS:READ-ALL and FS:FILE-SIZE at once: the per-call slots are
-\ the FS-ABI band of each task's own region. Shared slots make the pair hang
-\ rather than fail (one task's `0 IO-LEN !` resets the other's progress). The two
-\ files differ in length and content, so a crossed descriptor is caught either way.
+\ Two tasks through FS:READ-ALL and FS:FILE-SIZE at once. The two files differ
+\ in length and content, so a crossed descriptor is caught either way.
 TASK:MIN-STACK TASK:TASK FS-TEST-PAR-A-TASK
 TASK:MIN-STACK TASK:TASK FS-TEST-PAR-B-TASK
 
@@ -1201,6 +1199,52 @@ variable FS-TEST-GROW-FD
    FS-TEST-LINKS-PATH FS:REMOVE-FILE
    T-FAILURES 0 FS-TEST= ;
 
+\ FS-TEST-NESTER gives heap blocks, but its first request once FS-TEST-NESTED
+\ is armed runs it: an FS call made while a read grows its vector.
+TYPED-VARIABLE FS-TEST-NESTER ALLOC:allocator
+TYPED-VARIABLE FS-TEST-NESTED [ -- ]
+
+: FS-TEST-NEST ( -- )
+   FS-TEST-NESTED @  [: ;] FS-TEST-NESTED !  execute ;
+
+: FS-TEST-NEST-ALLOC ( ^u8 n -- ^u8 )
+   {: st:^ len:n :}
+   FS-TEST-NEST  HEAP:ALLOCATOR len ALLOC:BYTES drop ;
+
+: FS-TEST-NEST-RESIZE ( ^u8 ^u8 n n -- ^u8 )
+   {: st:^ block:^ old:n new:n :}
+   FS-TEST-NEST  HEAP:ALLOCATOR block old new ALLOC:RESIZE drop ;
+
+: FS-TEST-NESTED-PATH ( -- str )
+   FS-TEST-BASE s" nested" FS-TEST-JOIN$ ;
+
+\ FS:APPEND-FILE inside a read's vector growth leaves the read whole:
+\ READ-GROWING+ takes the line appended to the file it reads, READ-FILE+
+\ reads its file while the line goes to another, and each closes its own
+\ descriptor.
+: FS-TEST-READ-NESTED ( -- )
+   FS-TEST-NESTER BYTE-VIEW [: FS-TEST-NEST-ALLOC ;]
+   [: FS-TEST-NEST-RESIZE ;] [: FS-TEST-GROW-FREE ;] FS-TEST-NESTER ALLOC:INIT
+   [: ;] FS-TEST-NESTED !
+   T-RESET
+   FS-TEST-FREE-FD {: before:n :}
+   FS-TEST-LINKS-PATH s" abc" FS:WRITE-ALL
+   FS-TEST-NESTER VEC:NEW-BYTES {: v:^ :}
+   [: FS-TEST-LINKS-PATH s\" defg\n" FS:APPEND-FILE ;] FS-TEST-NESTED !
+   FS-TEST-LINKS-PATH v FS:READ-GROWING+ FS-TEST-TRUE
+   v VEC:BYTES s\" abcdefg\n" FS-TEST$=
+   v VEC:DELETE
+   FS-TEST-NESTER VEC:NEW-BYTES {: w:^ :}
+   [: FS-TEST-NESTED-PATH s\" x\n" FS:APPEND-FILE ;] FS-TEST-NESTED !
+   FS-TEST-LINKS-PATH w FS:READ-FILE+ FS-TEST-TRUE
+   w VEC:BYTES s\" abcdefg\n" FS-TEST$=
+   w VEC:DELETE
+   FS-TEST-NESTED-PATH FS:FILE-SIZE 2 FS-TEST=
+   before FS-TEST-SAME-FD
+   FS-TEST-NESTED-PATH FS:REMOVE-FILE
+   FS-TEST-LINKS-PATH FS:REMOVE-FILE
+   T-FAILURES 0 FS-TEST= ;
+
 
 : FS-TEST-RACED-REJECTION ( -- )
    FS-TEST-BASE s" race-link" FS-TEST-RACE-LIVE-BUF FS-TEST-RACE-LIVE-U FS-TEST-PATH!
@@ -1474,6 +1518,7 @@ public
    FS-TEST-READ-TO-END
    FS-TEST-READ-FILE
    FS-TEST-READ-GROWING
+   FS-TEST-READ-NESTED
    FS-TEST-READ-PROC
    FS-TEST-READ-SYSFS
    FS-TEST-PARALLEL
