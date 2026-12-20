@@ -10,6 +10,8 @@
 \ counts E-STORE-FILE and no file code.
 \ COMMITS counts the commits that change the root, a compacted copy keeps
 \ it, and CHANGED? answers whether COMMIT will publish.
+\ A handle that found a key in one store finds it from another's pages
+\ when that store's last root has the same page id.
 \ A database's handles share its pages file's map: a page one snapshot
 \ checked is read by no later snapshot or writer, a writer reads its own
 \ commits' pages once, and a map that grows keeps its marks; a map a
@@ -26,6 +28,7 @@ require src/lib/task.f
 require src/lib/adt/result.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/le.f
 require src/lib/reason.f
 require src/lib/string.f
 require src/lib/heap.f
@@ -307,7 +310,8 @@ HB-TARGET-LINUX? 0= [if]
    E-FS-STAT DB:FAULT? TFALSE
    E-FS-CAPACITY DB:FAULT? TFALSE ;
 
-\ A store and its compacted copy in a fresh private directory.
+\ Two pairs in a fresh private directory: a store and its compacted copy,
+\ or two stores.
 create GEN-HANDLE DB:HANDLE-BYTES allot
 create GEN-DIR PATH-CAP allot
 variable GEN-DIR-U
@@ -363,6 +367,27 @@ variable GEN-START   \ COMMITS of the new store
    GEN-SETUP
    [: GEN-HANDLE ['] GEN-WRITES DB:WITH-HANDLE
       GEN-HANDLE COPY-PATHS ['] GEN-COPY DB:WITH-READ ;]
+   [: GEN-DIR$ FS:REMOVE-TREE ;] finally ;
+
+create TWIN-RECORD 64 allot
+\ Keys 1 to 64 holding their own number: a root above several leaves.
+: TWIN-KEYS ( -- ) 65 1 do i i DB:PUT loop ;
+\ A store of TWIN-KEYS, then key k given v by a second commit.
+: TWIN-STORE ( str str n n -- ) {: pages:str root:str k:n v:n :}
+   pages root DB:CREATE-STORE
+   [: ['] TWIN-KEYS DB:WITH-TRANSACTION [: k v DB:PUT ;] DB:WITH-TRANSACTION ;]
+   [: DB:CLOSE ;] finally ;
+\ The root page id the root record at root names.
+: ROOT-PAGE ( str -- n ) TWIN-RECORD 64 FS:READ-ALL drop TWIN-RECORD 32 + LE:U64@ ;
+: TWIN-CASES ( -- )
+   GEN-SETUP
+   [: GEN-HANDLE [: GEN-PATHS 64 640 TWIN-STORE COPY-PATHS 1 99 TWIN-STORE ;]
+         DB:WITH-HANDLE
+      s" two stores' last roots share a page id" T-LABEL
+      GEN-ROOT GEN-ROOT-U @ >str ROOT-PAGE COPY-ROOT COPY-ROOT-U @ >str ROOT-PAGE T=
+      GEN-HANDLE GEN-PATHS [: 1 DB:GET TTRUE 1 T= ;] DB:WITH-READ
+      s" a handle that found a key in one store finds it in the other's pages" T-LABEL
+      GEN-HANDLE COPY-PATHS [: 1 DB:GET TTRUE 99 T= ;] DB:WITH-READ ;]
    [: GEN-DIR$ FS:REMOVE-TREE ;] finally ;
 
 \ Telemetry v1's counter of pages read and checked.
@@ -516,6 +541,7 @@ HB-TARGET-WINDOWS? [if]
    FILE-FAULT-CASES
    FAULT-CASES
    COMMITS-CASES
+   TWIN-CASES
    MAP-CASES
    OWN-CASES
    s" src/lib/db.f" s" COMMIT-PUBLICATION" s" DbCommit" TEST-FSM:TABLE-IS-MODEL

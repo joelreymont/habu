@@ -258,7 +258,11 @@ CAST: >EXTENT-CELL ( ^n -- ^^extent )
 \ for the writer's handle, whose pin END gives back.
 : CACHED? ( -- bool ) 14 SCRATCH @ 0<> ;
 : PIN-ID ( -- ^n ) 15 SCRATCH ;
-SCRATCH-OFFSET 16 cells + constant BODY-OFFSET
+\ The committed root the last FIND descended from and the leaf it reached,
+\ valid while DATA is one file: no committed page in it ever changes.
+: LAST-ROOT ( -- ^n ) 16 SCRATCH ;
+: LAST-LEAF ( -- ^n ) 17 SCRATCH ;
+SCRATCH-OFFSET 18 cells + constant BODY-OFFSET
 : BODY-OUT ( -- ^u8 ) ACTIVE BODY-OFFSET + ;
 : BODY-IN ( -- ^u8 ) BODY-OUT PAGE-BYTES + ;
 public
@@ -662,7 +666,7 @@ CAST: >REMOTE ( n -- ^remote )
 
 \ BEGIN LEAN GENERATED ADOPT
 : ADOPT ( fd -- )
-   FD>N DATA-FD ! 1 LIVE? ! ;
+   FD>N DATA-FD ! 1 LIVE? ! 0 LAST-ROOT ! ;
 \ END LEAN GENERATED ADOPT
 
 : OPEN-READ-FD ( str -- fd ) {: path:str :}
@@ -1340,10 +1344,16 @@ HB-TARGET-LINUX? 0= [if]
    id limit 0 FRAME READ-PAGE 0 FRAME ;
 \ END LEAN GENERATED POINT-PAGE
 \ BEGIN LEAN GENERATED FIND PATH
+\ k lies within the leaf's own first and last keys.
+: HOLDS? ( ^u8 n -- bool ) {: p:^ k:n :}
+   p COUNT@ {: c:n :} c 0<> if p 0 KEY@ k <= p c 1- KEY@ k >= and else false then ;
+: DESCEND ( n n n -- ^u8 ) {: id:n limit:n k:n :}
+   id begin dup limit POINT-PAGE dup LEVEL@ 0<> while nip dup k BRANCH-SLOT VAL@ repeat {: c:n p:^ :}
+   id COMMITTED-END @ <= if id LAST-ROOT ! c LAST-LEAF ! then p ;
 : FIND ( n n n -- n bool ) {: id:n limit:n k:n :}
-   id limit POINT-PAGE begin dup LEVEL@ 0<> while
-      dup k BRANCH-SLOT VAL@ limit POINT-PAGE
-   repeat {: p:^ :}
+   id LAST-ROOT @ = if
+      LAST-LEAF @ limit POINT-PAGE dup k HOLDS? 0= if drop id limit k DESCEND then
+   else id limit k DESCEND then {: p:^ :}
    p k LOWER {: i:n :}
    i p COUNT@ < if p i KEY@ k = if p i VAL@ true exit then then
    0 false ;
