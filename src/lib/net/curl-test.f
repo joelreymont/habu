@@ -3805,6 +3805,39 @@ HB-TARGET-WINDOWS? 0= [if]
    subject CURL:CLEANUP ;
 
 
+\ The handle under the proxy CA in the scratch directory's file.
+: PEER-PROXY-CA! ( CURL:handle str -- ) {: subject:CURL:handle name:str :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   name TEST-TLS-PEER:IN-DIR v FS:READ-FILE+ TTRUE
+   subject v VEC:BYTES CURL:PROXY-CA! EXPECT-OK
+   v VEC:DELETE ;
+
+
+\ The peer as an https:// proxy, by its certificate's name, for an http://
+\ origin only a proxy reaches; s_server answers the forwarded GET itself.
+\ NO-PROXY! of nothing keeps no_proxy and NO_PROXY from sending it direct.
+: PEER-PROXY! ( CURL:handle -- ) {: subject:CURL:handle :}
+   SB-RESET  s" https://localhost:" SB-APPEND  TEST-TLS-PEER:PORT FMT:SB-U
+   subject SB$ CURL:PROXY! EXPECT-OK
+   subject s" " CURL:NO-PROXY! EXPECT-OK
+   subject PROXY-OPEN-URL$ CURL:URL! EXPECT-OK ;
+
+
+\ One handle throughout, so each answer is the last PROXY-CA!'s alone.
+: PEER-PROXY-CA ( -- )
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject PEER-PROXY!
+   s" an https proxy whose issuer the system's store lacks is refused" T-LABEL
+   subject PEER-REFUSED
+   s" CA! of the proxy's issuer leaves the proxy refused" T-LABEL
+   subject s" ca.pem" PEER-CA!  subject PEER-REFUSED
+   s" PROXY-CA! makes the proxy's issuer trusted" T-LABEL
+   subject s" ca.pem" PEER-PROXY-CA!  subject PEER-ANSWERS
+   s" an empty PROXY-CA! takes the proxy's issuer away" T-LABEL
+   subject s" " CURL:PROXY-CA! EXPECT-OK  subject PEER-REFUSED
+   subject CURL:CLEANUP ;
+
+
 \ Without its directory of CAs libcurl has only the bundle CA! keeps.
 : CA-KEEPS-STORE ( -- )
    PEER-READY {: subject:CURL:handle :}
@@ -3938,7 +3971,7 @@ HB-TARGET-WINDOWS? 0= [if]
 : TEST-PEER ( -- )
    s" habu-curl-tls" TEST-TLS-PEER:SCRATCH
    [: TEST-TLS-PEER:CERTS  false TEST-TLS-PEER:WWW-SERVE
-      PEER-PUBLIC PEER-DIRECT PEER-CA
+      PEER-PUBLIC PEER-DIRECT PEER-CA PEER-PROXY-CA
       HB-TARGET-LINUX? if PEER-IMPERSONATE then
       NET-TESTS? if CA-KEEPS-STORE then ;]
    [: TEST-TLS-PEER:CLEAN ;] finally ;

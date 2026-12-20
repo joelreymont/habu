@@ -111,9 +111,9 @@
 \ by the check's mark alone. Each word the classes define apart is chosen by
 \ `HB-TARGET-MACOS?` and says its class. On
 \ Windows TLS is Windows' own (Schannel): its protocol versions, cipher policy
-\ and trust, TLS 1.3 only where Windows has it; CA! trusts its certificates
-\ alone; IDN is Windows'; and there is no impersonating handle. No target checks
-\ a certificate's revocation.
+\ and trust, TLS 1.3 only where Windows has it; CA! and PROXY-CA! trust their
+\ certificates alone; IDN is Windows'; and there is no impersonating handle. No
+\ target checks a certificate's revocation.
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/le.f
@@ -274,6 +274,7 @@ OPT-LONG 41 + constant OPT-VERBOSE        \ CURLOPT_VERBOSE
 OPT-FUNCTION 312 + constant OPT-PREREQ    \ CURLOPT_PREREQFUNCTION, libcurl 7.80.0
 OPT-OBJECT 313 + constant OPT-PREREQ-DATA \ CURLOPT_PREREQDATA
 OPT-BLOB 309 + constant OPT-CA-BLOB       \ CURLOPT_CAINFO_BLOB, libcurl 7.77.0
+OPT-BLOB 310 + constant OPT-PROXY-CA-BLOB \ CURLOPT_PROXY_CAINFO_BLOB, libcurl 7.77.0
 OPT-OBJECT 325 + constant OPT-ECH         \ CURLOPT_ECH, libcurl 8.8.0
 OPT-OFF 146 + constant OPT-MAX-RECV       \ CURLOPT_MAX_RECV_SPEED_LARGE
 INFO-LONG 2 + constant INFO-STATUS        \ CURLINFO_RESPONSE_CODE
@@ -576,15 +577,24 @@ CAST: >BYTES ( n -- ^u8 )
    >BYTES dup ZLEN >str ;
 
 
-\ libcurl reads a CA blob in its default bundle's place, so the bundle goes into
-\ the blob first; a bundle path that names nothing adds nothing.
-: CA-JOIN ( handle str ^VEC:vector<u8> -- n )
-   {: subject:handle pem:str v:^ :}
+\ libcurl reads a CA blob, the origin's or the proxy's option, in the default
+\ bundle's place, which serves both, so the bundle goes into the blob first; a
+\ bundle path that names nothing adds nothing.
+: CA-JOIN ( handle n str ^VEC:vector<u8> -- n )
+   {: subject:handle option:n pem:str v:^ :}
    subject BUNDLE$ {: path:str :}
    path STR:LEN 0 > if path v FS:READ-FILE+ drop then
    S\" \n" v VEC:APPEND
    pem v VEC:APPEND
-   subject OPT-CA-BLOB v VEC:BYTES SET-BLOB-RAW ;
+   subject option v VEC:BYTES SET-BLOB-RAW ;
+
+
+\ The CA blob option set to the bundle and the PEM text, or cleared by an empty
+\ text.
+: CA-SET ( handle n str -- status ) {: subject:handle option:n pem:str :}
+   pem STR:LEN 0= if subject option 0 SET-NUM-RAW CODE>STATUS exit then
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   [: subject option pem v CA-JOIN ;] [: v VEC:DELETE ;] finally CODE>STATUS ;
 
 
 \ Runs the next setter only while every earlier one answered CURLE_OK.
@@ -1489,10 +1499,14 @@ public
 \ libcurl's default bundle; on Windows they alone are trusted, as Schannel makes
 \ a CA blob the exclusive root. Set again they replace, an empty text removes
 \ them.
-: CA! ( handle str -- status ) {: subject:handle pem:str :}
-   pem STR:LEN 0= if subject OPT-CA-BLOB 0 SET-NUM-RAW CODE>STATUS exit then
-   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
-   [: subject pem v CA-JOIN ;] [: v VEC:DELETE ;] finally CODE>STATUS ;
+: CA! ( handle str -- status ) OPT-CA-BLOB swap CA-SET ;
+
+
+\ PEM certificates trusted for the TLS of an https:// proxy, as CA! trusts
+\ them for the origin's: beside libcurl's default bundle, alone on Windows;
+\ set again they replace, an empty text removes them. CA! does not reach the
+\ proxy, nor this the origin.
+: PROXY-CA! ( handle str -- status ) OPT-PROXY-CA-BLOB swap CA-SET ;
 
 
 \ libcurl picks GET by default and POST once BODY! has been used. METHOD!
