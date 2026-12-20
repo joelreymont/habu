@@ -181,8 +181,8 @@ variable LINKED                       \ nonzero once this unit calls
    v 0 > v $FFF and 0= and v 12 rshift IMM12-LIM < and ;
 
 \ rd becomes rn + v, in the fewest words: an immediate, its negation, a page
-\ count, else v in x16. sp as rn is copied first there, since a register add
-\ reads 31 as the zero register.
+\ count, a page count then an immediate, else v in x16. sp as rn is copied first
+\ there, since a register add reads 31 as the zero register.
 : ADD-IMM ( n n n -- ) {: rd:n rn:n v:n :}
    v 0 = if rd rn = if exit then rd rn 0 ENC-ADDI W exit then
    v 0 > v IMM12-LIM < and if rd rn v ENC-ADDI W exit then
@@ -190,6 +190,13 @@ variable LINKED                       \ nonzero once this unit calls
    nv 0 > nv IMM12-LIM < and if rd rn nv ENC-SUBI W exit then
    v PAGES? if rd rn v 12 rshift ENC-ADDI-LSL12 W exit then
    nv PAGES? if rd rn nv 12 rshift ENC-SUBI-LSL12 W exit then
+   v 0 > if v else nv then {: mag:n :}
+   mag 12 rshift IMM12-LIM < if
+      v 0 > if
+         rd rn mag 12 rshift ENC-ADDI-LSL12 W  rd rd mag $FFF and ENC-ADDI W exit
+      then
+      rd rn mag 12 rshift ENC-SUBI-LSL12 W  rd rd mag $FFF and ENC-SUBI W exit
+   then
    rn SP = if rd SP 0 ENC-ADDI W rd else rn then {: src:n :}
    v TMP LIT-R
    rd src TMP ENC-ADD W ;
@@ -849,6 +856,14 @@ variable PEEP-P
 : DISP? ( n width -- bool ) WIDTH>N {: off:n w:n :}
    off 0 >=  off w 1- and 0= and  off w IMM12-LIM * < and ;
 
+\ The low twelve bits of off when they are a w-byte displacement and the rest is
+\ one page count ADD-IMM adds in one word; else 0.
+: DISP-SPLIT ( n width -- n ) {: off:n w:width :}
+   off $FFF and {: lo:n :}
+   off lo - {: hi:n :}
+   hi PAGES?  hi negate PAGES? or  lo w DISP? and if lo exit then
+   0 ;
+
 \ A load into the register that holds its address reads that register's
 \ value where the peephole holds it: an add's base and index, a copy's source.
 : LOAD ( vreg vreg n width -- )
@@ -1156,6 +1171,7 @@ variable PEEP-P
    ['] INT>FLOAT k EMIT-S>F-XT !
    ['] FLOAT>INT k EMIT-F>S-XT !
    ['] DISP? k EMIT-DISP?-XT !
+   ['] DISP-SPLIT k EMIT-DISP-SPLIT-XT !
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !
    ['] STORE-LAST k EMIT-STORE-LAST-XT !

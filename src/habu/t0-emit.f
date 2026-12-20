@@ -785,6 +785,16 @@ ARCHES TYPED-BUFFER EMIT-STORE-LAST-XT [ vreg vreg n width -- ]
 \ them requires; every target encodes 0.
 : EMIT-DISP? ( n width -- bool ) CUR @ EMIT-DISP?-XT @ execute ;
 
+\ The part of an offset EMIT-DISP? rejects that a w-byte access encodes once its
+\ base takes the rest in one EMIT-ADD instruction, else 0; unset where a target splits none.
+ARCHES TYPED-BUFFER EMIT-DISP-SPLIT-XT [ n width -- n ]
+
+\ The displacement a w-byte access at offset n encodes.
+: EMIT-DISP-PART ( n width -- n ) {: off:n w:width :}
+   off w EMIT-DISP? if off exit then
+   CUR @ EMIT-DISP-SPLIT-XT @ CALLABLE>N 0= if 0 exit then
+   off w CUR @ EMIT-DISP-SPLIT-XT @ execute ;
+
 \ EMIT-LOAD sets d to the w bytes at a plus n, zero-extended. EMIT-STORE puts s's
 \ low w bytes there and sets no vreg. Neither checks the address, nor do kernel
 \ primitives.

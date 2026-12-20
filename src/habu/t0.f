@@ -337,10 +337,10 @@ variable DEAD                        \ nonzero: the fallthrough is unreachable
 \ it pushes its flag into a free vreg.
 \
 \ THE OFFSETS. Adding a literal to an entry in a vreg changes its offset and
-\ emits nothing, and a shuffle carries the offset. A fetch or store puts its
-\ address's offset in the instruction where the target encodes it (MAT-ADDR);
-\ every other use of the entry, a join's layout included, adds it first
-\ (ADD-OFF). Only an integer vreg has an offset other than 0.
+\ emits nothing, and a shuffle carries the offset. A fetch or store puts as much
+\ of its address's offset in the instruction as the target encodes and adds the
+\ rest first (MAT-ADDR); every other use of the entry, a join's layout included,
+\ adds it first (ADD-OFF). Only an integer vreg has an offset other than 0.
 \
 \ A local's read takes the vreg that holds its cell, sharing one an entry
 \ holds, and loads only when none does.
@@ -659,12 +659,14 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
    k MAT ;
 
 \ Entry k, an address, as a base vreg and the offset a w-byte access encodes; the
-\ entry then holds the base.
+\ entry then holds the base. An offset another entry holds the vreg at too is
+\ added whole, so both share the sum.
 : MAT-ADDR ( n width -- vreg n ) {: k:n w:width :}
    k VS-OFF @ {: off:n :}
-   off w EMIT-DISP? 0= if k MAT 0 exit then
-   0 k VS-OFF !
-   k MAT off ;
+   off w EMIT-DISP? if 0 k VS-OFF !  k MAT off exit then
+   k VS-VAL @ off AT-OFF 1 = if off w EMIT-DISP-PART else 0 then {: disp:n :}
+   off disp - k VS-OFF !
+   k MAT disp ;
 
 \ The offset of every entry that holds vreg r added.
 : ADD-HELD ( vreg -- ) VREG>N {: v:n :}
@@ -2675,11 +2677,13 @@ EXPORT CHECKER-TAPE:K-OPERAND
    d 0 ;
 
 \ a's new b and the displacement of a w-byte access at off, a being b bytes
-\ past the address: a moves to off where the target cannot encode off - b.
+\ past the address: a moves by the part of off - b the access cannot encode.
 : REACH ( n vreg n width -- n n ) {: b:n a:vreg off:n w:width :}
-   off b - w EMIT-DISP? if b off b - exit then
-   a a off b - EMIT-ADD
-   off 0 ;
+   off b - w EMIT-DISP-PART {: disp:n :}
+   off b - disp - {: rest:n :}
+   rest 0= if b disp exit then
+   a a rest EMIT-ADD
+   b rest + disp ;
 
 \ A wide value's address leaves the stack first: it is read once, no cell moves
 \ down over it, and a bool cell is a value, not a compare a branch takes.

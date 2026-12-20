@@ -1,9 +1,11 @@
 \ t0-addr.f - tier 0's data addresses kept in vregs within a word, package
 \ T0-ADDR. Each case gives a wrong value on arm64 when a mention takes a vreg
-\ that no longer holds its address; the last also fails there when a leaf
-\ loop builds its address inside the loop.
+\ that no longer holds its address; the leaf loop's also fails there when it
+\ builds its address inside the loop, and the task slot's when its read or
+\ write takes more words than a variable's.
 
 require src/lib/test/assert.f
+require src/lib/task.f
 HB-TARGET-ARM64? [if] require src/habu/code-bytes.f [then]
 
 package T0-ADDR
@@ -17,6 +19,10 @@ variable TA-D
 variable TA-Q
 variable TA-R
 variable TA-B
+variable TA-V
+TASK:+USER TA-U n                       \ more than a page below its area's end
+TYPED-VARIABLE TA-S str
+TASK:+USER TA-PS str
 
 \ Thirteen values leave one free vreg, so TA-X's fetch writes over its address and the second
 \ mention builds it again; `execute` keeps WRITTEN from being replayed.
@@ -58,6 +64,15 @@ variable TA-B
 
 \ A leaf loop whose body alone mentions TA-B: its entry builds the address once.
 : LOOPED ( n -- n ) 0 swap 0 ?do TA-B @ + loop ;
+
+: U@ ( -- n ) TA-U @ ;
+: U! ( n -- ) TA-U ! ;
+: V@ ( -- n ) TA-V @ ;
+: V! ( n -- ) TA-V ! ;
+: PS@ ( -- str ) TA-PS @ ;
+: PS! ( str -- ) TA-PS ! ;
+: S@ ( -- str ) TA-S @ ;
+: S! ( str -- ) TA-S ! ;
 
 HB-TARGET-ARM64? [if]
 CAST: XT>N ( [ R -- S ] -- n )
@@ -101,8 +116,19 @@ variable HEAD-AT                        \ the lowest target of a backward branch
    BUILT-AT @ 0 >=  BUILT-AT @ HEAD-AT @ < and  HEAD-AT @ s STR:LEN < and ;
 
 : LOOPED-SHAPE ( -- ) ['] LOOPED XT>N  TA-B NULL-PTR -  BUILT-BEFORE? TTRUE ;
+
+: CODE-LEN ( n -- n ) CODE-OF STR:LEN ;
+
+: SLOT-SHAPE ( -- )
+   ['] U@ XT>N CODE-LEN  ['] V@ XT>N CODE-LEN  <= TTRUE
+   ['] U! XT>N CODE-LEN  ['] V! XT>N CODE-LEN  <= TTRUE
+   ['] PS@ XT>N CODE-LEN  ['] S@ XT>N CODE-LEN  <= TTRUE
+   ['] PS! XT>N CODE-LEN  ['] S! XT>N CODE-LEN  <= TTRUE ;
 [then]
-HB-TARGET-ARM64? 0= [if] : LOOPED-SHAPE ( -- ) ; [then]
+HB-TARGET-ARM64? 0= [if]
+: LOOPED-SHAPE ( -- ) ;
+: SLOT-SHAPE ( -- ) ;
+[then]
 
 public
 
@@ -127,6 +153,10 @@ public
    7 TA-B !
    s" tier 0 builds a leaf loop's address at its entry" T-LABEL
    5 LOOPED 35 T=
-   LOOPED-SHAPE ;
+   LOOPED-SHAPE
+   s" tier 0 reads and writes a task slot in a variable's words" T-LABEL
+   91 U!  U@ 91 T=  -3 U!  U@ -3 T=
+   s" slot" PS!  PS@ s" slot" T$=
+   SLOT-SHAPE ;
 
 ;package
