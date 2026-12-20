@@ -17,6 +17,7 @@ require src/lib/vector.f
 
 variable T-CASE#
 variable T-FAIL#
+variable T-FAIL-ALL#   \ every failure in the process; T-RESET leaves it
 
 \ Only the counters accept concurrent increments. Reset, labels, failure
 \ output, and report stay process-owned.
@@ -38,6 +39,10 @@ TYPED-VARIABLE T-LABEL-VEC ^VEC:vector<u8>
 
 : T-FAILURES ( -- n )
    T-FAIL# @ ;
+
+\ Every failure the process counted, whatever T-RESET erased.
+: T-PROCESS-FAILURES ( -- n )
+   T-FAIL-ALL# @ ;
 
 : T-NEXT ( -- )
    1 T-CASE# atomic-add drop ;
@@ -62,7 +67,8 @@ TYPED-VARIABLE T-LABEL-VEC ^VEC:vector<u8>
    T-LABEL$ STR:LEN 0 > if s" case: " type T-LABEL$ type cr then ;
 
 : T-FAIL+ ( -- )
-   1 T-FAIL# atomic-add drop ;
+   1 T-FAIL# atomic-add drop
+   1 T-FAIL-ALL# atomic-add drop ;
 
 : T-FAIL-AS ( str -- ) {: ls:str :}
    [char] F emit T-CASE# @ .

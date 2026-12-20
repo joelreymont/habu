@@ -222,6 +222,18 @@ variable TAT-SCRIPT-U
    SB-RESET T-OK$ SB-APPEND TAT-LF
    GT-OUT$ SB$ T$= ;
 
+\ T-RESET erases the file's count, not the process's. The failure runs under
+\ TAT-CAPTURE and TAT-EXPECT-FAILURES checks it before T-RESET undoes it.
+: TAT-TEST-PROCESS-FAILURES ( -- )
+   T-PROCESS-FAILURES {: before:n :}
+   ['] TAT-FAIL-EQ TAT-CAPTURE
+   1 TAT-EXPECT-FAILURES T-RESET
+   T-PROCESS-FAILURES before 1+ T=
+   T-FAILURES 0 T=
+   T-PROCESS-FAILURES {: after:n :}
+   1 1 T=
+   T-PROCESS-FAILURES after T= ;
+
 : TAT-RUNNER-FAILS ( -- )
    300 0 ?do  i 1+ FMT:INT$ GT-FAIL+  loop
    GT-REPORT-FAILS ;
@@ -296,6 +308,7 @@ T-LABEL$ s" " T$=
 
 TAT-TEST-ONE-LINE
 TAT-TEST-LABEL-SPAN
+TAT-TEST-PROCESS-FAILURES
 TAT-TEST-LONG-LABEL
 TAT-TEST-RUNNER-FAILS
 
