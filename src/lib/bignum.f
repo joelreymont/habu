@@ -216,20 +216,23 @@ public
    big TRIM whole 32 * k - big SHR rest or ;
 
 
-\ The pattern of the binary64 nearest big x 2^-s, ties to even, where lost
-\ says a nonzero fraction below big was dropped before; the round's carry runs
-\ into the exponent, up to the infinite pattern.
-: ROUND-F64 ( n bool ^n -- n )
-   {: s:n lost:bool big:^ :}
+\ The pattern nearest big x 2^-s, ties to even, of `mant` stored mantissa and
+\ `width` exponent bits, lost a dropped fraction below big; a carry reaches inf.
+: ROUND-BINARY ( n bool ^n n n -- n )
+   {: s:n lost:bool big:^ mant:n width:n :}
+   1 width 1- lshift 1- {: bias:n :}
    big BITS 1- s - {: top:n :}
-   top 1023 > if $7FF0000000000000 exit then
-   top -1022 < if 0 s 1074 - else top 1022 + top 52 - s + then
+   top bias > if 1 width lshift 1- mant lshift exit then
+   \ A normal result's leading bit lands at bit `mant`: it adds 1 to the field.
+   top 1 bias - < if 0 s bias 1- mant + - else top bias + 1- top mant - s + then
    {: field:n shift:n :}
-   shift 1 < if big CELL shift negate lshift field 52 lshift + exit then
+   shift 1 < if big CELL shift negate lshift field mant lshift + exit then
    shift 1- big SHR lost or {: sticky:bool :}
    big CELL 1 and 1 = {: half:bool :}
    1 big SHR drop
-   big CELL field 52 lshift + {: pattern:n :}
+   big CELL field mant lshift + {: pattern:n :}
    half sticky pattern 1 and 1 = or and if pattern 1+ else pattern then ;
+
+: ROUND-F64 ( n bool ^n -- n ) 52 11 ROUND-BINARY ;
 
 ;package

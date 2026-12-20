@@ -1,3 +1,11 @@
+\ f64-text-test.f - PARSE, FORMAT and PARSE-F32 against exact answers.
+\ PARSE-F32's tests catch: a decimal rounded to binary64 and then again to
+\ binary32, which misreads one just past a binary32 halfway point at 26 digits,
+\ past 800 digits or beside 2^-150, and one just below halfway to 2^128; a
+\ halfway decimal not rounded to even; overflow before, or not at, halfway to
+\ 2^128; 2^-150 and its neighbours misrounded to the least subnormal or zero;
+\ zero's sign lost; nine digits of a binary32 not reading back to it; and a
+\ disagreement with PARSE narrowed where rounding twice cannot differ.
 require src/lib/string.f
 require src/lib/f64-text.f
 require src/lib/test/assert.f
@@ -5,6 +13,7 @@ require src/lib/ieee754.f
 require src/lib/adt/result.f
 require src/lib/fmt.f
 require src/lib/property.f
+require src/lib/float32.f
 
 package F64-TEXT-TEST
 using F64-TEXT
@@ -86,16 +95,17 @@ variable SIG-POWER
       SIG-LEN @ 1- SIG-LEN !  SIG-POWER @ 1+ SIG-POWER !
    repeat ;
 
-: DRAW-FIELD ( -- n )
-   4 PROP:RND% {: kind:n :}
-   kind 0= if 0 exit then  kind 1 = if 1 exit then  kind 2 = if 2046 exit then
-   2047 PROP:RND% ;
-
-: DRAW-MANTISSA ( -- n )
+: DRAW-FIELD ( n -- n ) {: top:n :}
    4 PROP:RND% {: kind:n :}
    kind 0= if 0 exit then  kind 1 = if 1 exit then
-   kind 2 = if $FFFFFFFFFFFFF exit then
-   $10000000000000 PROP:RND% ;
+   kind 2 = if top 1- exit then
+   top PROP:RND% ;
+
+: DRAW-MANTISSA ( n -- n ) {: bits:n :}
+   4 PROP:RND% {: kind:n :}
+   kind 0= if 0 exit then  kind 1 = if 1 exit then
+   kind 2 = if 1 bits lshift 1- exit then
+   1 bits lshift PROP:RND% ;
 
 \ None, a few, or up to 999, past the significant digits PARSE keeps.
 : DRAW-ZEROS ( -- n )
@@ -130,21 +140,96 @@ variable SIG-POWER
    power trail - frac + EXPONENT+ ;
 
 500 constant PROPERTY-CASES
+2000 constant F32-CASES
 TYPED-VARIABLE PROPERTY-RUN PROP:config
 
-\ Every spelling of a finite double's shortest digits reads back to it; zero
-\ takes any exponent.
-: SPELLING-OK? ( -- bool )
-   2 PROP:RND% 63 lshift  DRAW-FIELD 52 lshift or  DRAW-MANTISSA or {: bits:n :}
-   bits BITS>F64 FORMAT-OK {: len:n :}
-   OUTPUT len >str {: text:str :}
-   text SPLIT
+: NOTE-SPELLING ( str -- )
+   s" spelling " PROP:NOTE  PROP:BUF$ PROP:NOTE  s"  of " PROP:NOTE  PROP:NOTE ;
+
+\ SIG's power, or for zero any exponent.
+: DRAWN-POWER ( -- n )
    SIG-LEN @ 0= if
       2 PROP:RND% 0<> if -1000 1000 PROP:BETWEEN else 0 then
-   else SIG-POWER @ then
-   bits 0 < RESPELL
-   s" spelling " PROP:NOTE  PROP:BUF$ PROP:NOTE  s"  of " PROP:NOTE  text PROP:NOTE
+   else SIG-POWER @ then ;
+
+\ Every spelling of a finite double's shortest digits reads back to it.
+: SPELLING-OK? ( -- bool )
+   2 PROP:RND% 63 lshift  2047 DRAW-FIELD 52 lshift or
+   52 DRAW-MANTISSA or {: bits:n :}
+   bits BITS>F64 FORMAT-OK {: len:n :}
+   OUTPUT len >str {: text:str :}
+   text SPLIT DRAWN-POWER bits 0 < RESPELL
+   text NOTE-SPELLING
    text PARSED bits =  PROP:BUF$ PARSED bits =  and ;
+
+\ The binary32 PARSE-F32 answers, or -1, which no binary32 is, on err.
+: F32-BITS ( str -- n )
+   PARSE-F32 MATCH result
+      ok OF F32:NARROW ENDOF err OF drop -1 ENDOF
+   ;MATCH ;
+
+\ SIG cut to its first nine digits, which pin a binary32.
+: NINE-DIGITS ( -- )
+   SIG-LEN @ 9 <= if exit then
+   SIG-POWER @ SIG-LEN @ 9 - + SIG-POWER !  9 SIG-LEN ! ;
+
+\ Every spelling of nine digits of a finite binary32 reads back to it: they
+\ lie within a part in 10^8 of it, less than half its last place.
+: F32-SPELLING-OK? ( -- bool )
+   2 PROP:RND% 31 lshift  255 DRAW-FIELD 23 lshift or
+   23 DRAW-MANTISSA or {: bits:n :}
+   bits F32:WIDEN FORMAT-OK {: len:n :}
+   OUTPUT len >str {: text:str :}
+   text SPLIT NINE-DIGITS DRAWN-POWER bits $80000000 and 0<> RESPELL
+   text NOTE-SPELLING
+   PROP:BUF$ F32-BITS bits = ;
+
+\ Whether binary64 pattern d lies halfway between two binary32 values: its
+\ significand's `cut` bits below binary32's last place are one half.
+: F32-HALFWAY? ( n -- bool ) {: d:n :}
+   d 52 rshift $7FF and {: e:n :}
+   e 0= if false exit then
+   d $FFFFFFFFFFFFF and 1 52 lshift or {: sig:n :}
+   897 e - 0 max 29 + {: cut:n :}
+   cut 53 > if false exit then
+   sig 1 cut lshift 1- and  1 cut 1- lshift = ;
+
+\ In PROP's buffer, a signed decimal of up to 30 digits from 10^-80 to 10^70.
+: DRAW-DECIMAL ( -- )
+   PROP:BUF-RESET
+   2 PROP:RND% 0<> if $2D PROP:BUF-C+ then
+   30 PROP:RND% 1+ 0 ?do 10 PROP:RND% $30 + PROP:BUF-C+ loop
+   $65 PROP:BUF-C+  -80 40 PROP:BETWEEN FMT:INT$ PROP:BUF+ ;
+
+\ Rounding to binary64 first changes no binary32 unless it lands halfway.
+: NARROWS-ALIKE? ( -- bool )
+   DRAW-DECIMAL PROP:BUF$ {: text:str :}
+   s" decimal " PROP:NOTE  text PROP:NOTE
+   text PARSED {: d:n :}
+   d F32-HALFWAY? if true exit then
+   d BITS>F64 F32:NARROW  text F32-BITS = ;
+
+\ 2^-150, halfway below the least subnormal, in all its digits.
+: TWO-150 ( -- str )
+   s" 70064923216240853546186479164495806564013097093825" 0
+   s" 7885878534141944895541342930300743319094181060791015625e-150" PADDED ;
+
+: F32-CASES-RUN ( -- )
+   s" 1.00000005960464477539062499" F32-BITS $3F800000 T=
+   s" 1.000000059604644775390625" F32-BITS $3F800000 T=
+   s" 1.0000000596046447753906251" F32-BITS $3F800001 T=
+   s" 1.000000059604644775390625" 800 s" 1" PADDED F32-BITS $3F800001 T=
+   s" 3.4028234663852886e38" F32-BITS $7F7FFFFF T=
+   s" 340282356779733661637539395458142568447" F32-BITS $7F7FFFFF T=
+   s" 340282356779733661637539395458142568448" F32-BITS $7F800000 T=
+   s" -1e9999" F32-BITS $FF800000 T=
+   s" 1.4e-45" F32-BITS 1 T=  s" 7e-46" F32-BITS 0 T=
+   s" 7.1e-46" F32-BITS 1 T=  TWO-150 F32-BITS 0 T=
+   s" 70064923216240853546186479164495806564013097093825" 0
+   s" 78858785341419448955413429303007433190941810607910156251e-151" PADDED
+   F32-BITS 1 T=
+   s" 0" F32-BITS 0 T=  s" -0" F32-BITS $80000000 T=
+   s" -inf" PARSE-F32 ERROR-CODE 3 T=  s" 1x" PARSE-F32 ERROR-CODE 2 T= ;
 
 \ Hundreds of digits, and significands past 18 digits.
 : LONG-CASES ( -- )
@@ -208,6 +293,12 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
    PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
    s" f64 spellings" T-LABEL  PROPERTY-RUN [: SPELLING-OK? ;] PROP:CHECK TTRUE
+   s" f32 cases" T-LABEL  F32-CASES-RUN
+   F32-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
+   s" f32 spellings" T-LABEL
+   PROPERTY-RUN [: F32-SPELLING-OK? ;] PROP:CHECK TTRUE
+   s" f32 narrowing" T-LABEL
+   PROPERTY-RUN [: NARROWS-ALIKE? ;] PROP:CHECK TTRUE
    T-LABEL-CLEAR
    T-REPORT ;
 

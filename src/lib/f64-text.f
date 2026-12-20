@@ -1,11 +1,13 @@
-\ f64-text.f - exact finite binary64 text computed in integers: PARSE
-\ rounds a decimal to the nearest binary64 and FORMAT writes the shortest
-\ decimal that reads back. Neither reads the locale or the rounding mode, and
-\ neither calls anything foreign. Output is copied only after success.
+\ f64-text.f - exact float text computed in integers: PARSE rounds a decimal to
+\ the nearest binary64, PARSE-F32 to the nearest binary32, and FORMAT writes a
+\ finite binary64's shortest decimal that reads back. None reads the locale or
+\ the rounding mode or calls anything foreign. Output is copied only after
+\ success.
 \ STORAGE CLASS. TASK-LOCAL: the work buffers. No conversion yields.
 
 require src/lib/bignum.f
 require src/lib/f64-decimal.f
+require src/lib/float32.f
 require src/lib/ieee754.f
 require src/lib/memory.f
 require src/lib/string.f
@@ -194,34 +196,54 @@ private
    first text text first DIGITS FRACTION-END ;
 
 
-: CONVERT ( str n n ^u8 NUM:alloc-byte-len -- result<r,fault> )
-   drop {: digits:str exponent:n sign:n work:^ :}
-   digits exponent work CELL-VIEW F64-DECIMAL:BITS {: bits:n :}
-   bits $7FF0000000000000 >= if F64--TEXT-FAULT:NONFINITE RESULT:ERR exit then
-   bits sign or IEEE754:BITS>F64 RESULT:OK ;
+: CONVERT ( str n n n ^u8 NUM:alloc-byte-len -- n )
+   drop {: digits:str exponent:n mant:n width:n work:^ :}
+   digits exponent work CELL-VIEW mant width F64-DECIMAL:BINARY-BITS ;
 
 
-\ The sign joins last.
-: READ-DECIMAL ( str -- result<r,fault> )
-   {: text:str :}
-   text STR:DATA c@ $2D = if $8000000000000000 else 0 then {: sign:n :}
+\ The pattern nearest a text GRAMMAR admits, of `mant` stored mantissa bits
+\ and `width` exponent bits; the sign joins last, at the bit above them.
+: READ-DECIMAL ( str n n -- n )
+   {: text:str mant:n width:n :}
+   text STR:DATA c@ $2D = if 1 mant width + lshift else 0 then {: sign:n :}
    text PARTS {: first:n end:n :}
    end text STR:LEN < if text end 1+ EXPONENT-VALUE else 0 then {: exponent:n :}
-   text STR:DATA first + end first - >str exponent sign
-   F64-DECIMAL:WORK-BYTES BYTES-ALLOC-LEN [: CONVERT ;] WITH-BYTES ;
+   text STR:DATA first + end first - >str exponent mant width
+   F64-DECIMAL:WORK-BYTES BYTES-ALLOC-LEN [: CONVERT ;] WITH-BYTES sign or ;
+
+
+\ READ-DECIMAL's pattern for a text the grammar admits, else its fault.
+: READ-BITS ( str n n -- result<n,fault> )
+   {: text:str mant:n width:n :}
+   text STR:LEN 0 < if F64--TEXT-FAULT:MALFORMED RESULT:ERR exit then
+   text NONFINITE-TEXT? if F64--TEXT-FAULT:NONFINITE RESULT:ERR exit then
+   text GRAMMAR {: code:n :}
+   code 1 = if F64--TEXT-FAULT:MALFORMED RESULT:ERR exit then
+   code 2 = if F64--TEXT-FAULT:TRAILING RESULT:ERR exit then
+   text mant width READ-DECIMAL RESULT:OK ;
+
+
+: FINITE-F64 ( n -- result<r,fault> ) {: bits:n :}
+   bits MAGNITUDE-MASK and EXPONENT-MASK < 0= if
+      F64--TEXT-FAULT:NONFINITE RESULT:ERR exit
+   then
+   bits IEEE754:BITS>F64 RESULT:OK ;
 
 
 public
 \ The nearest binary64 to a signed decimal/exponent text, ties to even, zero's
 \ sign kept; padding, hex, nonfinite values and trailing bytes are rejected.
 : PARSE ( str -- result<r,fault> )
-   {: text:str :}
-   text STR:LEN 0 < if F64--TEXT-FAULT:MALFORMED RESULT:ERR exit then
-   text NONFINITE-TEXT? if F64--TEXT-FAULT:NONFINITE RESULT:ERR exit then
-   text GRAMMAR {: code:n :}
-   code 1 = if F64--TEXT-FAULT:MALFORMED RESULT:ERR exit then
-   code 2 = if F64--TEXT-FAULT:TRAILING RESULT:ERR exit then
-   text READ-DECIMAL ;
+   52 11 READ-BITS MATCH result
+      ok OF FINITE-F64 ENDOF err OF RESULT:ERR ENDOF
+   ;MATCH ;
+
+\ PARSE's text rounded once to the nearest binary32, widened exactly; a
+\ magnitude at or past halfway to 2^128 answers infinity, not a fault.
+: PARSE-F32 ( str -- result<r,fault> )
+   23 8 READ-BITS MATCH result
+      ok OF F32:WIDEN RESULT:OK ENDOF err OF RESULT:ERR ENDOF
+   ;MATCH ;
 
 ;using
 ;package
