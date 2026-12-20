@@ -73,7 +73,13 @@
 \ succeeds, ROUNDS rounds. One at once after a DETACH while the session's
 \ collector copies the store succeeds once the copy has published, with no
 \ collector warning, and the store made again attaches empty, with no pair
-\ of that collection.
+\ of that collection. COPY-SERVED of a store while another session holds
+\ its writer turn, its transaction open, makes a copy that reads, attached,
+\ the store's last commit before it, its bodies past one of the server's
+\ copy chunks; a copy onto a store's name, and onto one another session
+\ holds, is E-STORE-NAME and leaves both whole; a copy of a name no store
+\ has is E-STORE-NAME and makes no directory; a DROP-SERVED of the copy
+\ leaves its source whole.
 \ Descriptors and maps are counted on Linux only.
 \ Run: bin/hb --load src/lib/db-serve-test.f
 require src/core/exit-status.f
@@ -1373,10 +1379,98 @@ variable PUBLISHED-N
    1 REATTACHED-GET TFALSE drop
    ZETA-SHADOW$ FS:EXISTS? TFALSE
    REATTACHED DB:DETACH FIRST-TASK JOINED ;
+\ ---- DB:COPY-SERVED against DB:SERVE ----
+\ eta's bodies, of 4000 bytes each: more pages than one chunk of a copy
+\ (2048 pages).
+400 constant COPY-KEYS
+variable WRITING      \ the writer's task holds eta's turn, its transaction
+variable UNWRITE      \ open, and commits once this is set
+TYPED-VARIABLE COPIED DB:database
+\ In a write: the body at key, of 4000 bytes, BODY-FILL's for fill. Every
+\ value these cases put is a body: in a store that holds bodies, the
+\ collector reads a plain value at a positive key as a body's position.
+: BODY-PUT ( n n -- ) {: key:n fill:n :}
+   fill 4000 BODY-FILL  key 3 BODY-BYTES 4000 >str DB:PUT-BODY ;
+: ETA-BODIES ( -- )
+   REATTACHED [: [: COPY-KEYS 1+ 1 do i i BODY-PUT loop 900 900 BODY-PUT ;]
+      DB:UPDATE ;] DB:WITH-SESSION ;
+\ The writer's task: in one DB:WRITE on eta, 900 set to 901's body and 901
+\ put, then the turn and the transaction held until UNWRITE; then
+\ committed.
+: ETA-WRITE ( -- )
+   DB:TX-BEGIN 900 901 BODY-PUT 901 901 BODY-PUT 1 WRITING !
+   begin UNWRITE @ 0= while 10 >MS TASK:SLEEP repeat DB:COMMIT ;
+: ETA-WRITER ( -- )
+   REATTACHED [: [: ETA-WRITE ;] DB:WRITE ;] DB:WITH-SESSION 0 TASK:RETURN ;
+\ In a snapshot: whether the body at key is BODY-PUT's for fill.
+: BODY-AS? ( n n -- bool ) {: key:n fill:n :}
+   key DB:GET 0= if drop false exit then {: pos:n :}
+   key pos READ-OUT 8192 DB:READ-BODY 2drop  fill 4000 BODY-FILL
+   READ-OUT 4000 >str BODY-BYTES 4000 >str STR:= ;
+\ In a snapshot: how many of the keys up to COPY-KEYS read otherwise than
+\ ETA-BODIES wrote them.
+: BODIES-OFF ( -- n ) 0 COPY-KEYS 1+ 1 do i i BODY-AS? 0= if 1+ then loop ;
+\ db read in a snapshot: BODIES-OFF; whether 900 holds fill's body;
+\ whether 901 holds any value.
+: DB-READ ( ^DB:database n -- n bool bool ) {: db:^DB:database fill:n :}
+   db [: [: BODIES-OFF 900 fill BODY-AS? 901 DB:GET nip ;] DB:SNAPSHOT ;]
+   DB:WITH-SESSION ;
+\ eta-copy attached as COPIED through a session on task reads eta as it
+\ was at the copy's pin: every body as ETA-BODIES wrote it, 900's its
+\ own, and 901 absent.
+: AS-PINNED ( ^n -- ) {: task:^n :}
+   ['] SERVE-HTTP task TASK:ACTIVATE
+   URL$ s" eta-copy" CACHE-DIR$ TOKEN$ COPIED DB:ATTACH TTRUE
+   COPIED 900 DB-READ TFALSE TTRUE 0 T=
+   COPIED DB:DETACH task JOINED ;
+\ eta, attached as REATTACHED, as its writer left it.
+: ETA-WHOLE ( -- ) REATTACHED 901 DB-READ TTRUE TTRUE 0 T= ;
+\ COPY-SERVED of name to target through a session on task: its throw.
+: COPIED-ON ( ^n str str -- n ) {: task:^n name:str target:str :}
+   ['] SERVE-HTTP task TASK:ACTIVATE
+   [: URL$ name target TOKEN$ DB:COPY-SERVED ;] catch  task JOINED ;
+\ eta written and attached as REATTACHED, then copied while the writer's
+\ task holds its turn with 900 and 901 put and not committed: the copy
+\ takes no turn, so it ends while the turn is held; the copy reads eta as
+\ it was before that write, and eta reads the write once committed.
+: COPY-WRITTEN-CASE ( -- )
+   s" COPY-SERVED of a store while another session writes it" T-LABEL
+   FIRST-TASK s" eta" CREATED-ON  FIRST-TASK s" eta" ATTACHED-ON TTRUE
+   ETA-BODIES
+   0 WRITING ! 0 UNWRITE ! ['] ETA-WRITER CLIENT-TASK TASK:ACTIVATE
+   WRITING 1 CLIENT-TASK TEST-WAIT:FOR-CELL
+   SECOND-TASK s" eta" s" eta-copy" COPIED-ON 0 T=
+   1 UNWRITE ! CLIENT-TASK JOINED
+   s" the copy reads the store as it was at the copy's pin" T-LABEL
+   SECOND-TASK AS-PINNED ETA-WHOLE ;
+\ A copy onto eta-copy, and onto eta, which REATTACHED holds, is
+\ E-STORE-NAME naming the target, and both stores read as before.
+: COPY-ONTO-CASE ( -- )
+   s" a copy onto a store's name is E-STORE-NAME" T-LABEL
+   SECOND-TASK s" eta" s" eta-copy" COPIED-ON {: code:n :}
+   code DB:E-STORE-NAME T=
+   code REASON:TEXT$ s" a store is named eta-copy already" STR:COUNT-SUB 1 T=
+   s" a copy onto a store another session holds is E-STORE-NAME" T-LABEL
+   SECOND-TASK s" eta-copy" s" eta" COPIED-ON DB:E-STORE-NAME T=
+   s" and leaves both whole" T-LABEL
+   SECOND-TASK AS-PINNED ETA-WHOLE ;
+\ A copy of theta, which no store has, is E-STORE-NAME naming it and makes
+\ no iota; a drop of eta-copy leaves eta whole.
+: COPY-GONE-CASE ( -- )
+   s" a copy of a name no store has is E-STORE-NAME" T-LABEL
+   SECOND-TASK s" theta" s" iota" COPIED-ON {: code:n :}
+   code DB:E-STORE-NAME T=
+   code REASON:TEXT$ s" no store is named theta" STR:COUNT-SUB 1 T=
+   s" iota" STORE-DIR$ FS:EXISTS? TFALSE
+   s" a dropped copy leaves its source whole" T-LABEL
+   SECOND-TASK s" eta-copy" DROPPED-ON
+   s" eta-copy" STORE-DIR$ FS:EXISTS? TFALSE  ETA-WHOLE
+   REATTACHED DB:DETACH FIRST-TASK JOINED ;
 : ATTACH-CASES ( -- )
    CLIENT-SETUP CREATE-SERVED-CASE ORACLE-CASE BUSY-ATTACH-CASE
    EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES
-   DETACH-ATTACH-CASE CREATE-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE COPY-DROP-CASE ;
+   DETACH-ATTACH-CASE CREATE-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE COPY-DROP-CASE
+   COPY-WRITTEN-CASE COPY-ONTO-CASE COPY-GONE-CASE ;
 
 : CASES ( -- )
    LISTEN CREATE-CASE

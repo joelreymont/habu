@@ -53,7 +53,7 @@ public
 -10326 s" a body range starts before the body or ends past it; give an offset and length within the body" ERROR:CODE E-RANGE
 -10327 s" the store's own file work failed or met one of the store's limits, its stated reason saying which and why: the store or its host failed, not what the caller gave" ERROR:FAULT E-STORE-FILE
 -10328 s" the served store's session ended: its connection failed, or one side broke the protocol or runs another protocol or page version, its stated reason saying which; the connection or a side failed, not what the caller gave" ERROR:FAULT E-SESSION
--10329 s" a store name is 1 to 255 lowercase letters, digits and '-', and names a store that exists to attach or drop it, or none that exists to create it: give such a name" ERROR:CODE E-STORE-NAME
+-10329 s" a store name is 1 to 255 lowercase letters, digits and '-', and names a store that exists to attach, drop or copy it, or none that exists to create it or copy onto it: give such a name" ERROR:CODE E-STORE-NAME
 \ Whether a throw is the store's rather than the work's that met it: the
 \ store's own codes only, E-STORE-FILE among them, which DB throws for every
 \ failure of its own files (FILE-CALL). A file code (E-FS-IO, E-FS-OPEN and
@@ -350,7 +350,8 @@ TYPED-VARIABLE MAPS ^map SCRATCH-ONLY \ the first map, NULL-PTR for none
 \ The wire, after the 101 DB:SERVE writes: frames of a kind (u8), the body's
 \ length (u32 LE) and the body; integers are u64 LE, pages their 512 stored
 \ bytes. HELLO comes first; the others once the session serves an attach.
-\   HELLO   protocol, page VERSION, op (u8: attach, create or drop), name
+\   HELLO   protocol, page VERSION, op (u8: attach, create, drop or copy),
+\           name (u8 length, bytes), and for a copy the target's name
 \           (u8 length, bytes):
 \           WELCOME (empty), or REFUSED: reason (u8), PROTOCOL, VERSION
 \   PIN     id: PINNED, id, token, root record (ROOT-BYTES)
@@ -383,6 +384,7 @@ private
 1 constant ATTACH-OP
 2 constant CREATE-OP
 3 constant DROP-OP
+4 constant COPY-OP
 1 constant MISMATCH-REASON
 2 constant MISSING-REASON
 3 constant EXISTS-REASON
@@ -390,6 +392,7 @@ private
 5 constant NAME-REASON
 5 constant HEAD-BYTES      \ a frame's kind and body length
 18 constant HELLO-FIXED    \ HELLO's body before the name's bytes
+HELLO-FIXED 511 + constant HELLO-MOST \ a copy's, with two names of 255
 \ A client's FETCH asks for the aligned block of FETCH-PAGES pages around an
 \ absent page, 4 KiB, which one loopback round trip carries; its SYNC-PAGES
 \ sends PAGES of as many. A FETCH of more is a violation, so no client that
@@ -3187,9 +3190,10 @@ private
 \ The session's buffer: each frame read, a PAGES chunk of FETCH-PAGES pages
 \ the longest, and each FETCHED sent, its head before its pages.
 FETCH-PAGES PAGE-BYTES * 32 + constant CLIENT-BUF-BYTES
-\ The session's names: the store's name, then its directory, pages and root.
+\ The session's names: the store's name, then its directory, pages and root;
+\ then a copy's source's name, directory, pages and root.
 256 constant NAME-CAP
-NAME-CAP PATH-CAP 3 * + constant PATHS-BYTES
+NAME-CAP PATH-CAP 3 * + 2 * constant PATHS-BYTES
 \ The writer task's frames, the largest GRANTED's head and body, and the
 \ COMMIT it takes, its id and root record.
 HEAD-BYTES GRANTED-BYTES + constant WRITER-BUF-BYTES
@@ -3215,14 +3219,22 @@ STRUCTURE pair DERIVE addr
 \   greeting --HELLO for a create: store made; WELCOME sent--> ending
 \   greeting --HELLO for a drop: store locked; its root, then its directory's
 \     tree removed, the stores' directory synced; WELCOME sent--> ending
-\   greeting --HELLO for an attach, a create or a drop whose store's flock a
-\     session of this process holds from its finally (RELEASING): the
-\     release waited for, serving a halt, then the flock tried again
+\   greeting --HELLO for a copy: the source's selected pair pinned as a
+\     reader pins it, with no turn, so its writer and collector run on; the
+\     target, the session's store, made and locked as a create's; pages
+\     [1..end] copied and synced, the source's root record published as
+\     the target's root, the stores' directory synced; the pin released;
+\     WELCOME sent--> ending
+\   greeting --HELLO for an attach, a create, a drop or a copy whose store's
+\     flock a session of this process holds from its finally (RELEASING):
+\     the release waited for, serving a halt, then the flock tried again
 \     --> greeting
-\   greeting --HELLO for an attach, a create or a drop whose store's flock,
-\     once taken, is a directory a drop removed meanwhile (no link left):
-\     the descriptor closed, the path opened and locked again--> greeting
-\   greeting --HELLO refused (mismatch, missing, exists, busy, name);
+\   greeting --HELLO for an attach, a create, a drop or a copy whose store's
+\     flock, once taken, is a directory a drop removed meanwhile (no link
+\     left): the descriptor closed, the path opened and locked again
+\     --> greeting
+\   greeting --HELLO refused (mismatch, missing, exists, busy, name; a
+\     copy's missing its source's, its exists and busy its target's);
 \     REFUSED sent--> ending
 \   serving --PIN, UNPIN or FETCH within its checks; answered--> serving
 \   serving --TURN, PAGES, COMMIT or END the writer machine below takes;
@@ -3254,7 +3266,7 @@ STRUCTURE pair DERIVE addr
 2 constant ENDING
 \ How a session that threw nothing ended.
 1 constant BY-STREAM       \ the client's end of stream
-2 constant BY-ANSWER       \ REFUSED, or WELCOME to a create or a drop, sent
+2 constant BY-ANSWER       \ REFUSED, or WELCOME to a create, drop or copy, sent
 3 constant BY-HALT         \ its task halted (Zen's HTTP:STOP), no throw caught
 4 constant BY-STOP         \ the caller's stopping test true while idle
 
@@ -3327,6 +3339,9 @@ STRUCTURE client DERIVE addr
    FIELD store-len n
    FIELD pages-len n
    FIELD root-len n
+   FIELD source-len n      \ a copy's source's name, pages and root
+   FIELD source-pages-len n
+   FIELD source-root-len n
    FIELD leases ^VEC:vector<lease>
    FIELD pairs ^VEC:vector<pair>
    FIELD start n           \ mono-ns
@@ -3356,6 +3371,13 @@ STRUCTURE client DERIVE addr
 : STORE$ ( ^client -- str ) dup STORE-AT swap CLIENT-STORE-LEN @ >str ;
 : PAGES$ ( ^client -- str ) dup PAGES-AT swap CLIENT-PAGES-LEN @ >str ;
 : STORE-ROOT$ ( ^client -- str ) dup ROOT-AT swap CLIENT-ROOT-LEN @ >str ;
+: SOURCE-AT ( ^client -- ^u8 ) ROOT-AT PATH-CAP + ;
+: SOURCE-STORE-AT ( ^client -- ^u8 ) SOURCE-AT NAME-CAP + ;
+: SOURCE-PAGES-AT ( ^client -- ^u8 ) SOURCE-STORE-AT PATH-CAP + ;
+: SOURCE-ROOT-AT ( ^client -- ^u8 ) SOURCE-PAGES-AT PATH-CAP + ;
+: SOURCE$ ( ^client -- str ) dup SOURCE-AT swap CLIENT-SOURCE-LEN @ >str ;
+: SOURCE-PAGES$ ( ^client -- str ) dup SOURCE-PAGES-AT swap CLIENT-SOURCE-PAGES-LEN @ >str ;
+: SOURCE-ROOT$ ( ^client -- str ) dup SOURCE-ROOT-AT swap CLIENT-SOURCE-ROOT-LEN @ >str ;
 : ENDS ( n ^client -- ) {: how:n c:^ :}
    how c CLIENT-ENDED ! ENDING c CLIENT-STATE ! ;
 
@@ -3470,6 +3492,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 : START-LINE ( ^client -- ) {: c:^ :}
    LOG:INFO s" served-store" LOG:LINE
    s" session start, store " LOG:TEXT+ c NAME$ LOG:TEXT+
+   c CLIENT-OP @ COPY-OP = if s" , copied from " LOG:TEXT+ c SOURCE$ LOG:TEXT+ then
    s" , op " LOG:TEXT+ c CLIENT-OP @ LOG:INT+ s" , client " LOG:TEXT+
    c CLIENT-PROTOCOL @ c CLIENT-VERSION @ NUMBERS+ LOG:;LINE ;
 \ A TURN read, at debug: the time a writer asked, before its wait.
@@ -3491,6 +3514,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    c CLIENT-ENDED @ BY-STOP = if s" at the server's stop" exit then
    c CLIENT-REFUSED @ 0<> if s" by REFUSED" exit then
    c CLIENT-OP @ DROP-OP = if s" by WELCOME to a drop" exit then
+   c CLIENT-OP @ COPY-OP = if s" by WELCOME to a copy" exit then
    s" by WELCOME to a create" ;
 \ The session's end: its store, time, counts and why it ended, code the
 \ throw that ended it and gc STOP-GC's.
@@ -3674,21 +3698,112 @@ RELEASES-LOCK TASK:FACILITY-INIT
    [: c STORE$ FS:REMOVE-TREE ;] FILE-CALL
    [: c CLIENT-DIR @ FS:SYNC-DIR ;] s" the stores directory sync failed" DURABLE
    c WELCOME BY-ANSWER c ENDS ;
+\ A copy's source's directory, pages and root: <dir>/<source>/pages and
+\ <dir>/<source>/root.
+: SOURCE-JOIN ( ^client -- ) {: c:^ :}
+   c CLIENT-DIR @ c SOURCE$ c SOURCE-STORE-AT JOINED {: n:n :}
+   c SOURCE-STORE-AT n >str {: store:str :}
+   store s" pages" c SOURCE-PAGES-AT JOINED c CLIENT-SOURCE-PAGES-LEN !
+   store s" root" c SOURCE-ROOT-AT JOINED c CLIENT-SOURCE-ROOT-LEN ! ;
+: SOURCE-PATHS ( ^client -- ) {: c:^ :} [: c SOURCE-JOIN ;] FILE-CALL ;
+\ The pages a copy moves in one read and one write, 1 MiB.
+2048 constant COPY-PAGES
+\ In the source's handle, its pair open: the chunk of at most COPY-PAGES
+\ pages from page first read through buf and written into f at the same
+\ offset with pwrite, then a halt served, so Zen's stop ends a long copy,
+\ leaving the target with no root; answers the next chunk's first page.
+: COPY-CHUNK ( n fd ^u8 -- n ) {: first:n f:fd buf:^u8 :}
+   COMMITTED-END @ first - 1+ COPY-PAGES min PAGE-BYTES * {: len:n :}
+   DATA first OFFSET buf len PREAD-EXACT
+   f first OFFSET buf len >str PWRITE-EXACT
+   0 TASK:HALT-UNWIND  first COPY-PAGES + ;
+\ Pages [1..COMMITTED-END] copied into f a chunk at a time (COPY-CHUNK),
+\ through a buffer of its own.
+: COPY-INTO ( fd -- ) {: f:fd :}
+   HEAP:ALLOCATOR COPY-PAGES PAGE-BYTES * ALLOC:BYTES drop {: buf:^u8 :}
+   [: 1 begin dup COMMITTED-END @ <= while f buf COPY-CHUNK repeat drop ;]
+   [: HEAP:ALLOCATOR buf ALLOC:FREE ;] finally ;
+\ The target's pages file made with O_EXCL, the pinned pages copied into
+\ it (COPY-INTO) and synced, and closed however that ends.
+: WRITE-COPY ( ^client -- ) {: c:^ :}
+   c PAGES$ CREATE-DATA {: f:fd :}
+   [: f COPY-INTO  [: f FD:SYNC ;] s" the copy's pages sync failed" DURABLE ;]
+   [: f FD>N OS-FILE:CLOSE ;] finally ;
+\ In the source's handle, its pair open: the target's directory made where
+\ absent and locked, so no attach or drop meets it half made; a pages file
+\ with no root, which a create or copy cut short left, removed under that
+\ lock; the pinned pages copied (WRITE-COPY); the source's root record
+\ published as the target's root, synced with its directory, then the
+\ caller's directory synced. A copy cut short leaves a target with no
+\ root, which no attach opens and a drop removes.
+: COPY-PINNED ( ^client -- ) {: c:^ :}
+   true c STORE-LOCKED c LOCK-REFUSED? if exit then
+   c STORE-ROOT$ FS:EXISTS? if EXISTS-REASON c REFUSE exit then
+   c PAGES$ RETIRE-PATH
+   c WRITE-COPY
+   c STORE-ROOT$ GENERATION @ COMMITTED-ROOT @ ROOT-RECORD$
+   s" the copy's root publication failed" CREATE-DURABLE
+   [: c CLIENT-DIR @ FS:SYNC-DIR ;] s" the stores directory sync failed" DURABLE ;
+\ In st's active handle: the source's selected pair opened as a reader
+\ opens it (OPEN-SELECTED-MODE), true. It takes no turn, so the source's
+\ writer and collector run on, and its descriptor keeps a pair the
+\ collector retires meanwhile. A source with no root, its directory absent
+\ or left by a create or drop cut short, is refused missing: false.
+: PIN-SOURCE ( ^session ^client -- bool ) {: st:^session c:^ :}
+   [: st OPEN-SELECTED-MODE drop ;] catch {: code:n :}
+   code 0= if true exit then
+   c SOURCE-ROOT$ ABSENT? 0= if code throw then
+   MISSING-REASON c REFUSE false ;
+\ In st's handle: the source pinned (PIN-SOURCE), the copy made from it
+\ (COPY-PINNED) and the pair closed however that ends.
+: COPY-SESSION ( ^session ^client -- ) {: st:^session c:^ :}
+   st SESSION-STORAGE @
+   [: st c PIN-SOURCE if [: c COPY-PINNED ;] ['] CLOSE finally then ;]
+   WITH-HANDLE ;
+\ copy: the source pinned in a database of the session's own, configured
+\ for its pages and root and freed however the copy ends (COPY-SESSION);
+\ once the pin is released, WELCOME sent.
+: SERVE-COPY ( ^client -- ) {: c:^ :}
+   c SOURCE-PATHS
+   HEAP:ALLOCATOR [type] database ALLOC:NEW {: db:^database :}
+   c SOURCE-PAGES$ c SOURCE-ROOT$ db CONFIGURE
+   [: db [: c COPY-SESSION ;] WITH-SESSION ;]
+   [: db DROP-MAP HEAP:ALLOCATOR db ALLOC:DELETE ;] finally
+   c CLIENT-STATE @ ENDING = if exit then
+   c WELCOME BY-ANSWER c ENDS ;
 
 \ HELLO's op and name, after its numbers, read into the session, the
-\ name's bytes as its name.
+\ name's bytes as its name; a copy's name as its source and its target's
+\ name as its name, the store the session locks.
 : HELLO@ ( n ^client -- ) {: len:n c:^ :}
-   len HELLO-FIXED < len HELLO-FIXED 255 + > or if
+   len HELLO-FIXED < len HELLO-MOST > or if
       s" protocol violation: HELLO's length is not its fields'" VIOLATION
    then
    c CLIENT-BUF @ {: p:^u8 :}
    p 16 + c@ c CLIENT-OP !  p 17 + c@ {: n:n :}
-   len HELLO-FIXED n + <> if
+   c CLIENT-OP @ COPY-OP <> if
+      len HELLO-FIXED n + <> if
+         s" protocol violation: HELLO's length is not its fields'" VIOLATION
+      then
+      p HELLO-FIXED + c CLIENT-PATHS @ n BYTE-COPY n c CLIENT-NAME-LEN ! exit
+   then
+   len HELLO-FIXED n + 1+ < if
       s" protocol violation: HELLO's length is not its fields'" VIOLATION
    then
-   p HELLO-FIXED + c CLIENT-PATHS @ n BYTE-COPY n c CLIENT-NAME-LEN ! ;
+   p HELLO-FIXED + n + c@ {: m:n :}
+   len HELLO-FIXED n + 1+ m + <> if
+      s" protocol violation: HELLO's length is not its fields'" VIOLATION
+   then
+   p HELLO-FIXED + c SOURCE-AT n BYTE-COPY n c CLIENT-SOURCE-LEN !
+   p HELLO-FIXED + n + 1+ c CLIENT-PATHS @ m BYTE-COPY m c CLIENT-NAME-LEN ! ;
 : OP? ( ^client -- bool )
-   CLIENT-OP @ {: op:n :} op ATTACH-OP = op CREATE-OP = or op DROP-OP = or ;
+   CLIENT-OP @ {: op:n :}
+   op ATTACH-OP = op CREATE-OP = or op DROP-OP = or op COPY-OP = or ;
+\ Whether HELLO's names are store names: a copy's source's too.
+: NAMES? ( ^client -- bool ) {: c:^ :}
+   c NAME$ NAME? 0= if false exit then
+   c CLIENT-OP @ COPY-OP <> if true exit then
+   c SOURCE$ NAME? ;
 \ greeting: HELLO read and answered. Its numbers, its first 16 bytes, are
 \ compared before any other check, so a HELLO of another protocol, of
 \ whatever length, is refused as a mismatch; its body is read whole where
@@ -3706,11 +3821,12 @@ RELEASES-LOCK TASK:FACILITY-INIT
    then
    len c HELLO@ c START-LINE
    c OP? 0= if s" protocol violation: HELLO names an op this server does not serve" VIOLATION then
-   c NAME$ NAME? 0= if NAME-REASON c REFUSE exit then
+   c NAMES? 0= if NAME-REASON c REFUSE exit then
    c STORE-PATHS
    c CLIENT-OP @ {: op:n :}
    op ATTACH-OP = if c SERVE-ATTACH exit then
    op CREATE-OP = if c SERVE-CREATE exit then
+   op COPY-OP = if c SERVE-COPY exit then
    c SERVE-DROP ;
 
 \ The index of the lease with request id n, -1 for none.
@@ -4158,7 +4274,7 @@ public
    \ finally runs SETTLE on a return, a throw and a halt alike.
    [: [: c SESSION ;] catch c CLIENT-CODE ! ;] [: c SETTLE ;] finally ;
 
-\ ---- the served store's client: ATTACH, DETACH, CREATE-SERVED, DROP-SERVED ----
+\ ---- the served store's client: ATTACH, DETACH, CREATE-SERVED, DROP-SERVED, COPY-SERVED ----
 private
 \ The reader task, n bytes read into p: false, the session lost, at the
 \ end of stream or a failed read.
@@ -4331,15 +4447,25 @@ private
       s"  already" REASON:APPEND
    then
    E-STORE-NAME REASON:STOP ;
-\ HELLO for op on name sent and answered: true for WELCOME, false for
-\ REFUSED busy; E-SESSION or E-STORE-NAME for the other answers.
-: GREETED ( u8 str ^remote -- bool ) {: op:u8 name:str r:^remote :}
-   r OUT-BUF {: p:^u8 :}
-   HELLO-KIND HELLO-FIXED name STR:LEN + p HEAD!
+\ HELLO for op on name, and for a copy its target's name, written at p:
+\ the frame's length.
+: HELLO! ( u8 str str ^u8 -- n ) {: op:u8 name:str target:str p:^u8 :}
+   p HEAD-BYTES HELLO-FIXED + + name STR:LEN + {: q:^u8 :}
+   op COPY-OP = if target STR:LEN 1+ else 0 then {: extra:n :}
+   HELLO-KIND HELLO-FIXED name STR:LEN + extra + p HEAD!
    PROTOCOL p HEAD-BYTES + LE:U64!  VERSION p HEAD-BYTES 8 + + LE:U64!
    op p HEAD-BYTES 16 + + c!  name STR:LEN >U8 p HEAD-BYTES 17 + + c!
    name STR:DATA p HEAD-BYTES HELLO-FIXED + + name STR:LEN BYTE-COPY
-   p HEAD-BYTES HELLO-FIXED + name STR:LEN + >str r HANDSHAKE-WRITE
+   extra 0<> if
+      target STR:LEN >U8 q c!  target STR:DATA q 1+ target STR:LEN BYTE-COPY
+   then
+   HEAD-BYTES HELLO-FIXED + name STR:LEN + extra + ;
+\ HELLO for op on name, and for a copy target, sent and answered: true for
+\ WELCOME, false for REFUSED busy; E-SESSION or E-STORE-NAME for the
+\ other answers, a copy's exists naming its target.
+: GREETED ( u8 str str ^remote -- bool )
+   {: op:u8 name:str target:str r:^remote :}
+   r OUT-BUF op name target r OUT-BUF HELLO! >str r HANDSHAKE-WRITE
    r IN-BUF HEAD-BYTES r HANDSHAKE-READ
    r IN-BUF c@ {: kind:n :}  r IN-BUF 1 + LE:U32@ {: len:n :}
    kind WELCOME-KIND = len 0= and if true exit then
@@ -4352,7 +4478,8 @@ private
    reason MISMATCH-REASON = if
       r IN-BUF 1 + LE:U64@ r IN-BUF 9 + LE:U64@ MISMATCHED
    then
-   name reason MISNAMED ;
+   reason EXISTS-REASON = op COPY-OP = and if target else name then
+   reason MISNAMED ;
 \ E-STORE-NAME unless the name is 1 to 255 lowercase letters, digits and
 \ '-'.
 : CHECK-NAME ( str -- ) {: name:str :}
@@ -4387,7 +4514,8 @@ private
 \ ATTACH's steps from connecting: the connection, the upgrade, HELLO.
 : ATTACHED ( n n str str str str ^remote -- bool )
    {: address:n port:n path:str where:str name:str token:str r:^remote :}
-   address port r DIAL  path where token r UPGRADE  ATTACH-OP name r GREETED ;
+   address port r DIAL  path where token r UPGRADE
+   ATTACH-OP name s" " r GREETED ;
 : ROOT-NAME$ ( ^remote -- str ) dup ROOT-AT$ swap REMOTE-ROOT-LEN @ >str ;
 : PAGES-NAME$ ( ^remote -- str ) dup PAGES-AT$ swap REMOTE-PAGES-LEN @ >str ;
 \ Under the gate: the session closed when no handle is open or opening;
@@ -4484,7 +4612,8 @@ public
    db [: db CLOSE-SERVED ;] WITH-FREE-TURN ;
 
 private
-\ After WELCOME to a create or a drop: the sending side shut down and the
+\ After WELCOME to a create, a drop or a copy: the sending side shut down
+\ and the
 \ server's end of stream awaited, serving a halt (AIO's wait), so the server
 \ has listed the session as releasing the store (DB:SERVE's RELEASE) and an
 \ ATTACH right after is not refused busy; a failed read, the session
@@ -4495,7 +4624,7 @@ private
       r REMOTE-CONN @ r IN-BUF 1 TCP4:TRANSFER-BYTES TCP4:TRY-READ
       MATCH TCP4:try-read-result
          data OF drop
-            0 s" the server broke the protocol: a frame after WELCOME to a create or a drop" E-SESSION STATED-STOP
+            0 s" the server broke the protocol: a frame after WELCOME to a create, a drop or a copy" E-SESSION STATED-STOP
          ENDOF
          closed OF drop true ENDOF
          empty OF
@@ -4505,15 +4634,16 @@ private
          failed OF drop true ENDOF
       ;MATCH
    until ;
-\ HELLO for op on name sent over a connection of its own, as ATTACH connects,
-\ and answered: true for WELCOME, once the server's end is read (AWAIT-END);
-\ false for REFUSED busy; GREETED's throws for the rest. The connection is
-\ closed however it ends.
-: GREETED-ONCE ( str str str u8 -- bool ) {: url:str name:str token:str op:u8 :}
-   name CHECK-NAME
+\ HELLO for op on name, and for a copy target, sent over a connection of
+\ its own, as ATTACH connects, and answered: true for WELCOME, once the
+\ server's end is read (AWAIT-END); false for REFUSED busy; GREETED's
+\ throws for the rest. The connection is closed however it ends.
+: GREETED-ONCE ( str str str str u8 -- bool )
+   {: url:str name:str target:str token:str op:u8 :}
+   name CHECK-NAME  op COPY-OP = if target CHECK-NAME then
    url ROUTE {: address:n port:n path:str where:str :}
    REMOTE-NEW {: r:^remote :}
-   [: address port r DIAL  path where token r UPGRADE  op name r GREETED
+   [: address port r DIAL  path where token r UPGRADE  op name target r GREETED
       dup if r AWAIT-END then ;]
    [: r FREE-REMOTE ;] finally ;
 
@@ -4524,7 +4654,7 @@ public
 \ is not refused busy. E-STORE-NAME for a bad name or one a store has;
 \ E-SESSION as ATTACH's.
 : CREATE-SERVED ( str str str -- ) {: url:str name:str token:str :}
-   url name token CREATE-OP GREETED-ONCE 0= if name EXISTS-REASON MISNAMED then ;
+   url name s" " token CREATE-OP GREETED-ONCE 0= if name EXISTS-REASON MISNAMED then ;
 \ Removes the store named name, its files and its directory, from the
 \ DB:SERVE behind the route url, the bearer token admitting it, as ATTACH
 \ connects; after WELCOME it waits, serving a halt, for the server's end of
@@ -4535,9 +4665,23 @@ public
 \ is left whole; E-STORE-NAME for a bad name or one no store has;
 \ E-SESSION as ATTACH's.
 : DROP-SERVED ( str str str -- ) {: url:str name:str token:str :}
-   url name token DROP-OP GREETED-ONCE if exit then
+   url name s" " token DROP-OP GREETED-ONCE if exit then
    REASON:OPEN s" another session holds the store named " REASON:APPEND
    name REASON:APPEND s" : drop it once that session ends" REASON:APPEND
    E-BUSY REASON:STOP ;
+\ Copies the store named name to a new store named target in the DB:SERVE
+\ behind the route url, the bearer token admitting it, as ATTACH connects.
+\ The server pins name's last commit as a snapshot does, taking no turn,
+\ so a session writing name writes on, and target holds that commit whole
+\ once WELCOME comes; after it, the wait for the server's end is
+\ CREATE-SERVED's. A copy cut short leaves a target no attach opens and a
+\ DROP-SERVED removes. E-STORE-NAME for a bad name, a name no store has, or
+\ a target a store has or another session holds, as CREATE-SERVED's;
+\ E-SESSION as ATTACH's.
+: COPY-SERVED ( str str str str -- )
+   {: url:str name:str target:str token:str :}
+   url name target token COPY-OP GREETED-ONCE 0= if
+      target EXISTS-REASON MISNAMED
+   then ;
 
 ;package
