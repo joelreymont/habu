@@ -6,19 +6,26 @@
 \ and throws E-VARIANT with the found and expected types otherwise. REF>VARIANT
 \ makes a by-reference argument pointing into another variant, its referent:
 \ the member a call passes it to writes the referent, which the getter of its
-\ type reads. The words read arrays of one dimension, ARRAY-DIMS and
-\ ZERO-BASED? any array's shape; NEW-ARRAY and NEW-RECORDS make them from 0,
-\ destroyed at their arena's release unless RELEASE-IF's gate refuses.
-\ STORAGE CLASS. TASK-LOCAL: the cell SafeArrayGetVartype, SafeArrayCopy and
-\ SafeArrayAccessData answer into, and the index SafeArrayGetElement and
-\ SafeArrayPutElement read.
+\ type reads. The words read arrays of one dimension;
+\ ARRAY-DIMS, ARRAY-BOUND and ZERO-BASED? give any array's
+\ shape, and INDEXED>VARIANT reads an element of any.
+\ NEW-ARRAY and NEW-RECORDS make arrays of one dimension
+\ from 0, destroyed at their arena's release unless
+\ RELEASE-IF's gate refuses.
+\ STORAGE CLASS. TASK-LOCAL: the cell SafeArrayGetVartype,
+\ SafeArrayCopy and SafeArrayAccessData answer into, and the
+\ index ELEMENT>VARIANT and VARIANT>ELEMENT pass.
+\ CALLER-OWNED: INDEXED>VARIANT's indices, a heap block
+\ freed before it returns or throws.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/adt/option.f
+require src/lib/allocator.f
 require src/lib/arena.f
 require src/lib/ffi-abi.f
 require src/lib/float32.f
 require src/lib/fmt.f
+require src/lib/heap.f
 require src/lib/ieee754.f
 require src/lib/le.f
 require src/lib/reason.f
@@ -62,6 +69,9 @@ $4000 constant VT-BYREF
 0 constant DIMS-AT
 24 constant COUNT-AT
 28 constant BOUND-AT
+\ A SAFEARRAYBOUND's bytes; rgsabound holds dimension 1's
+\ last.
+8 constant BOUND-BYTES
 
 CAST: >VALUE ( ^u8 -- ^value )
 CAST: >ARRAY ( n -- array )
@@ -443,6 +453,14 @@ private
 \ DISP_E_BADINDEX, SafeArrayGetElement's answer for an index out of bounds.
 $8002000B constant BAD-INDEX
 
+\ Throws DISP_E_BADINDEX for an index outside a LONG.
+: IN-LONG ( n -- n )
+   {: i:n :}
+   i -2147483648 < i 2147483647 > or if
+      FRESH BAD-INDEX FAIL
+   then
+   i ;
+
 \ The index of position n, counted from 0 whatever the array's lower bound.
 \ A null array has no position, nor has an index outside a LONG.
 : ELEMENT-INDEX ( array n -- n )
@@ -453,9 +471,7 @@ $8002000B constant BAD-INDEX
       some OF ENDOF
    ;MATCH {: p:^ :}
    p ONE-DIMENSION
-   p BOUND-AT + LE:S32@ n + {: i:n :}
-   i -2147483648 < i 2147483647 > or if BAD-INDEX FAIL then
-   i ;
+   p BOUND-AT + LE:S32@ n + IN-LONG ;
 
 \ The array's element type, one a VARIANT holds by value.
 : ELEMENT-TYPE ( array -- n )
@@ -466,6 +482,15 @@ $8002000B constant BAD-INDEX
       s" WITH-DATA reads and writes records" MISMATCH
    then
    vt ;
+
+\ Empties x for an element of type vt, answering where
+\ SafeArrayGetElement writes it: x itself for a VARIANT.
+: EMPTIED ( ^value n -- ^u8 )
+   {: x:^ vt:n :}
+   x CLEAR
+   0 VT-EMPTY x STORE
+   vt VT-VARIANT = if x BYTE-VIEW exit then
+   x VALUE-DATA BYTE-VIEW ;
 
 \ What SafeArrayPutElement copies from: a BSTR or an interface itself, the
 \ address of any other value.
@@ -487,10 +512,7 @@ public
    {: arr:array n:n x:^ :}
    arr n ELEMENT-INDEX {: i:n :}
    arr ELEMENT-TYPE {: vt:n :}
-   x CLEAR
-   0 VT-EMPTY x STORE
-   vt VT-VARIANT = if x BYTE-VIEW else x VALUE-DATA BYTE-VIEW then
-   {: dest:^ :}
+   x vt EMPTIED {: dest:^ :}
    FRESH
    i POSITION !
    arr ARRAY>N POSITION BYTE-VIEW dest GET-ELEMENT CHECKED
@@ -506,5 +528,67 @@ public
    FRESH
    i POSITION !
    arr ARRAY>N POSITION BYTE-VIEW src PUT-ELEMENT CHECKED ;
+
+private
+
+\ The SAFEARRAYBOUND of dimension d.
+: BOUND-OF ( array n -- ^u8 )
+   {: arr:array d:n :}
+   FRESH
+   arr ARRAY>BYTES MATCH nullable
+      none OF BAD-INDEX FAIL ENDOF
+      some OF ENDOF
+   ;MATCH {: p:^ :}
+   p DIMS-AT + LE:U16@ {: dims:n :}
+   d 1 < d dims > or if BAD-INDEX FAIL then
+   p COUNT-AT +  dims d - BOUND-BYTES * + ;
+
+\ Throws E-VARIANT for k indices into n dimensions.
+: INDEX-MISMATCH ( n n -- )
+   {: dims:n k:n :}
+   REASON:OPEN
+   REASON:EXPECTED dims FMT:INT$ REASON:APPEND
+   s"  indices, one per dimension" REASON:APPEND
+   REASON:FOUND k FMT:INT$ REASON:APPEND
+   REASON:FIX s" pass ARRAY-DIMS indices" REASON:APPEND
+   E-VARIANT REASON:STOP ;
+
+\ rgIndices as SafeArrayGetElement reads them: LONGs,
+\ dimension 1's first, not reversed as rgsabound is.
+: PUT-INDICES ( ^VEC:vector<n> ^u8 -- )
+   {: v:^ at:^ :}
+   v VEC:COUNT 0 ?do
+      v i VEC:AT @ IN-LONG  at i 4 * + LE:U32!
+   loop ;
+
+: READ-AT ( array ^VEC:vector<n> ^u8 ^value -- )
+   {: arr:array v:^ at:^ x:^ :}
+   v at PUT-INDICES
+   arr ELEMENT-TYPE {: vt:n :}
+   x vt EMPTIED {: dest:^ :}
+   FRESH
+   arr ARRAY>N at dest GET-ELEMENT CHECKED
+   vt VT-VARIANT <> if vt x VALUE-VT ! then ;
+
+public
+
+\ Dimension n's lower bound and element count; dimensions
+\ count from 1, the leftmost, as SafeArrayGetLBound's do.
+: ARRAY-BOUND ( array n -- n n )
+   BOUND-OF {: q:^ :}
+   q BOUND-AT COUNT-AT - + LE:S32@
+   q LE:U32@ ;
+
+\ A copy of the element at one index per dimension, given in
+\ dimension order, as ELEMENT>VARIANT copies one.
+: INDEXED>VARIANT ( array ^VEC:vector<n> ^value -- )
+   {: arr:array v:^ x:^ :}
+   arr ARRAY-DIMS {: dims:n :}
+   dims 0= if FRESH BAD-INDEX FAIL then
+   v VEC:COUNT {: k:n :}
+   k dims <> if dims k INDEX-MISMATCH then
+   HEAP:ALLOCATOR dims 4 * ALLOC:BYTES drop {: at:^ :}
+   [: arr v at x READ-AT ;]
+   [: HEAP:ALLOCATOR at ALLOC:FREE ;] finally ;
 
 ;package

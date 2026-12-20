@@ -18,7 +18,12 @@
 \ released twice or never; VARIANT>STR? answering some for a VT_BSTR holding
 \ NULL, or other than some empty text for an empty BSTR; VARIANT>R8S
 \ misreading an R8 array's doubles or their count, or answering any for an
-\ empty or null array.
+\ empty or null array; ARRAY-BOUND misreading a dimension's
+\ lower bound or count, or taking one outside 1..ARRAY-DIMS
+\ or of a null array; INDEXED>VARIANT misreading an element
+\ of a 2-D I4 or VARIANT array, or taking an index out of
+\ bounds or outside a LONG, another count of indices than
+\ ARRAY-DIMS, or a null array.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-variant.f
@@ -41,6 +46,10 @@ FUNCTION: LOAD-REG-TLB LoadRegTypeLib ( ^u8 n n n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: COPY-ARRAY SafeArrayCopy ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: CREATE-VECTOR SafeArrayCreateVector ( n n n -- n ) ;FUNCTION
 FUNCTION: CREATE-ARRAY SafeArrayCreate ( n n ^u8 -- n ) ;FUNCTION
+FUNCTION: PUT-ELEMENT SafeArrayPutElement
+   ( n ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: GET-LBOUND SafeArrayGetLBound
+   ( n n ^u8 -- i32 ) ;FUNCTION
 
 GUID: DICTIONARY {ee09b103-97e0-11cf-978f-00a02463e06f}
 GUID: IDICTIONARY {42c642c1-97e1-11cf-978f-00a02463e06f}
@@ -547,7 +556,12 @@ CAST: >ARRAY ( n -- COM:array )
    none [: drop true ;] COM:WITH-DATA TTRUE
    a COM:VARIANT {: x:^ :}
    s" ELEMENT>VARIANT of a null array throws E-COM" T-LABEL
-   [: none 0 x COM:ELEMENT>VARIANT ;] COM:E-COM TTHROWSQ ;
+   [: none 0 x COM:ELEMENT>VARIANT ;] COM:E-COM TTHROWSQ
+   s" ARRAY-BOUND of a null array throws E-COM" T-LABEL
+   [: none 1 COM:ARRAY-BOUND 2drop ;] COM:E-COM TTHROWSQ
+   a ARENA:ALLOCATOR 1 [type] n VEC:NEW {: one:^ :}
+   s" INDEXED>VARIANT of a null array throws E-COM" T-LABEL
+   [: none one x COM:INDEXED>VARIANT ;] COM:E-COM TTHROWSQ ;
 
 \ An I4 array of two dimensions of two elements from 0, destroyed with the
 \ arena. A SAFEARRAYBOUND is cElements (u32), then lLbound (i32).
@@ -571,6 +585,155 @@ CAST: >ARRAY ( n -- COM:array )
    [: five arr 0 COM:VARIANT>ELEMENT ;] COM:E-VARIANT TTHROWSQ
    s" ARRAY-COUNT of a 2-D array throws E-VARIANT" T-LABEL
    [: arr COM:ARRAY-COUNT drop ;] COM:E-VARIANT TTHROWSQ ;
+
+\ A 2x3 array from 1 and from -1, destroyed with the arena;
+\ SafeArrayCreate takes dimension 1's SAFEARRAYBOUND first.
+: GRID ( ^ARENA:arena n -- COM:array )
+   {: a:^ vt:n :}
+   a 2 CELLS-IN BYTE-VIEW {: bounds:^ :}
+   2 bounds LE:U32!  1 bounds 4 + LE:U32!
+   3 bounds 8 + LE:U32!  -1 bounds 12 + LE:U32!
+   a COM:ARRAY-SLOT {: slot:^ :}
+   vt 2 bounds CREATE-ARRAY >ARRAY slot !
+   slot @ ;
+
+\ rgIndices of element (r, c), dimension 1's first.
+: AT-RC ( ^ARENA:arena n n -- ^u8 )
+   {: a:^ r:n c:n :}
+   a 1 CELLS-IN BYTE-VIEW {: at:^ :}
+   r at LE:U32!  c at 4 + LE:U32!
+   at ;
+
+\ Element (r, c) of the grid holds r * 10 + c.
+: PUT-I4 ( ^ARENA:arena COM:array n n -- )
+   {: a:^ arr:COM:array r:n c:n :}
+   a 1 CELLS-IN BYTE-VIEW {: x:^ :}
+   r 10 * c + x LE:U32!
+   arr ARRAY>N a r c AT-RC x PUT-ELEMENT
+   s" SafeArrayPutElement puts a grid element" T-LABEL
+   0 T= ;
+
+\ Element (r, c) of a VARIANT grid holds the text, a BSTR.
+: PUT-TEXT ( ^ARENA:arena COM:array n n str -- )
+   {: a:^ arr:COM:array r:n c:n s:str :}
+   a COM:VARIANT {: x:^ :}
+   s x COM:STR>VARIANT
+   arr ARRAY>N a r c AT-RC x BYTE-VIEW PUT-ELEMENT
+   s" SafeArrayPutElement puts a VARIANT element" T-LABEL
+   0 T= ;
+
+: INDICES ( ^ARENA:arena n n -- ^VEC:vector<n> )
+   {: a:^ r:n c:n :}
+   a ARENA:ALLOCATOR 2 [type] n VEC:NEW {: v:^ :}
+   r v 0 VEC:AT !  c v 1 VEC:AT !
+   v ;
+
+\ Reads element (r, c) into x by INDEXED>VARIANT, answering
+\ its throw code.
+: READ-RC ( ^ARENA:arena COM:array n n ^COM:value -- n )
+   {: a:^ arr:COM:array r:n c:n x:^ :}
+   a r c INDICES {: v:^ :}
+   [: arr v x COM:INDEXED>VARIANT ;] catch ;
+
+: CHECK-I4 ( ^ARENA:arena COM:array n n -- )
+   {: a:^ arr:COM:array r:n c:n :}
+   a COM:VARIANT {: x:^ :}
+   s" INDEXED>VARIANT reads a grid element" T-LABEL
+   a arr r c x READ-RC {: code:n :}
+   code 0 T=
+   code 0<> if exit then
+   x COM:VARIANT-TYPE COM:VT-I4 T=
+   x COM:VARIANT>N r 10 * c + T= ;
+
+: CHECK-STR ( ^ARENA:arena COM:array n n str -- )
+   {: a:^ arr:COM:array r:n c:n want:str :}
+   a COM:VARIANT {: x:^ :}
+   s" INDEXED>VARIANT reads a VARIANT element" T-LABEL
+   a arr r c x READ-RC {: code:n :}
+   code 0 T=
+   code 0<> if exit then
+   a x COM:VARIANT>STR want T$= ;
+
+\ Every element of the grid, by PUT-I4 and by CHECK-I4.
+: PUT-ALL ( ^ARENA:arena COM:array -- )
+   {: a:^ arr:COM:array :}
+   3 0 ?do 2 0 ?do a arr i 1+ j 1- PUT-I4 loop loop ;
+
+: CHECK-ALL ( ^ARENA:arena COM:array -- )
+   {: a:^ arr:COM:array :}
+   3 0 ?do 2 0 ?do a arr i 1+ j 1- CHECK-I4 loop loop ;
+
+\ SafeArrayGetLBound's lower bound of dimension d.
+: LBOUND ( ^ARENA:arena COM:array n -- n )
+   {: a:^ arr:COM:array d:n :}
+   a 1 CELLS-IN BYTE-VIEW {: out:^ :}
+   arr ARRAY>N d out GET-LBOUND
+   s" SafeArrayGetLBound answers S_OK" T-LABEL 0 T=
+   out LE:S32@ ;
+
+: CHECK-BOUNDS ( ^ARENA:arena COM:array -- )
+   {: a:^ arr:COM:array :}
+   a arr 1 LBOUND {: one:n :}
+   a arr 2 LBOUND {: two:n :}
+   s" ARRAY-BOUND of dimension 1 is GetLBound's, 2 long"
+   T-LABEL
+   arr 1 COM:ARRAY-BOUND 2 T= one T=
+   s" ARRAY-BOUND of dimension 2 is GetLBound's, 3 long"
+   T-LABEL
+   arr 2 COM:ARRAY-BOUND 3 T= two T= ;
+
+: CHECK-BAD-INDEX ( -- )
+   s" that E-COM is DISP_E_BADINDEX" T-LABEL
+   COM:FAILURE {: hr:n text:str :} hr BAD-INDEX T= ;
+
+: TEST-BOUND-THROWS ( COM:array -- )
+   {: arr:COM:array :}
+   s" ARRAY-BOUND of dimension 0 throws E-COM" T-LABEL
+   [: arr 0 COM:ARRAY-BOUND 2drop ;] COM:E-COM TTHROWSQ
+   CHECK-BAD-INDEX
+   s" ARRAY-BOUND past ARRAY-DIMS throws E-COM" T-LABEL
+   [: arr 3 COM:ARRAY-BOUND 2drop ;] COM:E-COM TTHROWSQ
+   CHECK-BAD-INDEX ;
+
+: TEST-INDEX-THROWS ( ^ARENA:arena COM:array -- )
+   {: a:^ arr:COM:array :}
+   a COM:VARIANT {: x:^ :}
+   a ARENA:ALLOCATOR 1 [type] n VEC:NEW {: one:^ :}
+   s" one index into a 2-D array throws E-VARIANT" T-LABEL
+   [: arr one x COM:INDEXED>VARIANT ;]
+   COM:E-VARIANT TTHROWSQ
+   a ARENA:ALLOCATOR 3 [type] n VEC:NEW {: three:^ :}
+   s" three indices into a 2-D array throw E-VARIANT"
+   T-LABEL
+   [: arr three x COM:INDEXED>VARIANT ;]
+   COM:E-VARIANT TTHROWSQ
+   a 3 0 INDICES {: past:^ :}
+   s" an index past dimension 1's last throws E-COM" T-LABEL
+   [: arr past x COM:INDEXED>VARIANT ;] COM:E-COM TTHROWSQ
+   CHECK-BAD-INDEX
+   a 1 -2 INDICES {: before:^ :}
+   s" an index before dimension 2's first throws E-COM"
+   T-LABEL
+   [: arr before x COM:INDEXED>VARIANT ;] COM:E-COM TTHROWSQ
+   CHECK-BAD-INDEX
+   a $100000001 0 INDICES {: wide:^ :}
+   s" an index outside a LONG throws E-COM" T-LABEL
+   [: arr wide x COM:INDEXED>VARIANT ;] COM:E-COM TTHROWSQ
+   CHECK-BAD-INDEX ;
+
+: TEST-GRID ( ^ARENA:arena -- )
+   {: a:^ :}
+   a COM:VT-I4 GRID {: arr:COM:array :}
+   a arr PUT-ALL
+   a arr CHECK-BOUNDS
+   a arr CHECK-ALL
+   arr TEST-BOUND-THROWS
+   a arr TEST-INDEX-THROWS
+   a COM:VT-VARIANT GRID {: texts:COM:array :}
+   a texts 2 -1 s" low" PUT-TEXT
+   a texts 1 1 s" high" PUT-TEXT
+   a texts 2 -1 s" low" CHECK-STR
+   a texts 1 1 s" high" CHECK-STR ;
 
 \ .NET reads an array as T[] only when it is one-dimensional and from 0.
 : TEST-SHAPE ( ^ARENA:arena -- )
@@ -721,6 +884,7 @@ CAST: >ARRAY ( n -- COM:array )
    a TEST-NULL
    a TEST-DIMENSIONS
    a TEST-SHAPE
+   a TEST-GRID
    a TEST-NULL-BSTR
    a TEST-R8S
    a TEST-MISMATCH ;
