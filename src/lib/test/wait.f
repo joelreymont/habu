@@ -2,9 +2,10 @@
 \ test's WAIT line. EXPIRED names a library call's own timeout no case expects:
 \ it throws E-PROC-TIMEOUT, so the test ends as a timeout and not as a FAIL.
 \
-\ STORAGE CLASS. PROCESS-WIDE: the buffers WAIT-BLOCKED and the MAIN- words
-\ share (Linux's path and text, Windows's thread entry and query answers), and
-\ their count, call number and start address, so one task at a time reads.
+\ STORAGE CLASS. PROCESS-WIDE: the buffers WAIT-BLOCKED, FUTEX-BLOCKED and the
+\ MAIN- words share (Linux's path and text, Windows's thread entry and query
+\ answers), and their count, call number and start address, so one task at a
+\ time reads.
 
 require src/lib/error.f
 require src/lib/task.f
@@ -86,26 +87,31 @@ PATH-CAP BUFFER: TID-DIR-BUF
 PATH-CAP BUFFER: SYSCALL-PATH-BUF
 SYSCALL-CAP BUFFER: SYSCALL-BUF
 variable BLOCKED-N
+variable BLOCKED-NR   \ the syscall a count looks for
 
 \ The syscall epoll_wait(3) enters: arm64 has only epoll_pwait.
 : EPOLL-NR ( -- n )
    HB-TARGET-X86-64? if 232 else 22 then ;
+
+\ The syscall a thread parked in TASK:WAIT or on a lock is blocked in.
+: FUTEX-NR ( -- n )
+   HB-TARGET-X86-64? if 202 else 98 then ;
 
 : SYSCALL-PATH ( str -- str ) {: tid:str :}
    s" /proc/self/task" tid TID-DIR-BUF FS:JOIN-PATH {: n:n :}
    TID-DIR-BUF n >str s" syscall" SYSCALL-PATH-BUF FS:JOIN-PATH {: m:n :}
    SYSCALL-PATH-BUF m >str ;
 
-: IN-EPOLL? ( str -- bool )
+: IN-CALL? ( str -- bool )
    STR:SPACE 0 STR:SPLIT-NEXT drop drop
    STR:>NUMBER? MATCH option
-      some OF EPOLL-NR = ENDOF
+      some OF BLOCKED-NR @ = ENDOF
       none OF false ENDOF
    ;MATCH ;
 
 : TID-COUNT ( str -- )
    SYSCALL-PATH SYSCALL-BUF SYSCALL-CAP FS:READ-ALL {: len:n :}
-   SYSCALL-BUF len >str IN-EPOLL? if 1 BLOCKED-N +! then ;
+   SYSCALL-BUF len >str IN-CALL? if 1 BLOCKED-N +! then ;
 
 \ A thread that ended after the listing has no syscall file to open or read.
 : TID-SEEN ( str -- ) {: tid:str :}
@@ -113,14 +119,21 @@ variable BLOCKED-N
    rc 0= rc E-FS-OPEN = or rc E-FS-IO = or if exit then
    rc throw ;
 
+\ How many of the process's threads are blocked in the syscall n.
+: BLOCKED-IN ( n -- n )
+   BLOCKED-NR !  0 BLOCKED-N !
+   s" /proc/self/task" [: TID-SEEN ;] FS-LIST:EACH
+   BLOCKED-N @ ;
+
 public
 
 \ How many of the process's threads are blocked in epoll_wait(3), AIO's host
 \ wait on Linux.
-: WAIT-BLOCKED ( -- n )
-   0 BLOCKED-N !
-   s" /proc/self/task" [: TID-SEEN ;] FS-LIST:EACH
-   BLOCKED-N @ ;
+: WAIT-BLOCKED ( -- n ) EPOLL-NR BLOCKED-IN ;
+
+\ How many of the process's threads are blocked in futex(2), where a
+\ TASK:WAIT parks and a contended lock waits.
+: FUTEX-BLOCKED ( -- n ) FUTEX-NR BLOCKED-IN ;
 [then]
 
 HB-TARGET-WINDOWS? [if]
@@ -277,32 +290,28 @@ public
 HB-TARGET-LINUX? [if]
 private
 
-\ How a syscall file starts for a thread blocked in futex(2).
-: FUTEX$ ( -- str )
-   HB-TARGET-X86-64? if s" 202 " else s" 98 " then ;
+\ The syscall clock_nanosleep(2), which nanosleep(3) enters.
+: SLEEP-NR ( -- n )
+   HB-TARGET-X86-64? if 230 else 115 then ;
 
-\ The same for clock_nanosleep(2), which nanosleep(3) enters.
-: SLEEP$ ( -- str )
-   HB-TARGET-X86-64? if s" 230 " else s" 115 " then ;
+\ The syscall poll(3) enters; arm64 has only ppoll.
+: POLL-NR ( -- n )
+   HB-TARGET-X86-64? if 7 else 73 then ;
 
-\ The same for poll(3); arm64 has only ppoll.
-: POLL$ ( -- str )
-   HB-TARGET-X86-64? if s" 7 " else s" 73 " then ;
-
-\ Whether the main thread's syscall file, its tid the pid, starts with the string.
-: MAIN-IN? ( str -- bool )
-   {: call:str :}
+\ Whether the main thread, its tid the pid, is blocked in the syscall n.
+: MAIN-IN? ( n -- bool )
+   BLOCKED-NR !
    getpid FMT:INT$ SYSCALL-PATH SYSCALL-BUF SYSCALL-CAP FS:READ-ALL {: len:n :}
-   SYSCALL-BUF len >str call STR:STARTS-WITH? ;
+   SYSCALL-BUF len >str IN-CALL? ;
 
 public
 
-: MAIN-PARKED? ( -- bool ) FUTEX$ MAIN-IN? ;
+: MAIN-PARKED? ( -- bool ) FUTEX-NR MAIN-IN? ;
 
 \ Whether the main thread is inside a TASK:SLEEP.
-: MAIN-ASLEEP? ( -- bool ) SLEEP$ MAIN-IN? ;
+: MAIN-ASLEEP? ( -- bool ) SLEEP-NR MAIN-IN? ;
 
-: MAIN-POLLING? ( -- bool ) POLL$ MAIN-IN? ;
+: MAIN-POLLING? ( -- bool ) POLL-NR MAIN-IN? ;
 [then]
 
 \ Returns, in a task, once the main thread is parked in its wait; a wake posted

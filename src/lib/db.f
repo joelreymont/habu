@@ -33,7 +33,7 @@ public
 -10320 s" durable tree state does not permit the operation" ERROR:CODE E-STATE
 -10321 s" durable tree page or root record is inconsistent" ERROR:CODE E-CORRUPT
 -10322 s" durable tree files must be different siblings" ERROR:CODE E-PATH
--10323 s" another writer has the durable tree open" ERROR:CODE E-BUSY
+-10323 s" another writer has the durable tree open, or this task already holds the database's writer turn" ERROR:CODE E-BUSY
 -10324 s" durable tree snapshot is read-only" ERROR:CODE E-READ-ONLY
 -10325 s" bulk build requires an empty tree and strictly increasing keys" ERROR:CODE E-BULK
 -10326 s" a body range starts before the body or ends past it; give an offset and length within the body" ERROR:CODE E-RANGE
@@ -1553,10 +1553,23 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
    COMMITTED-END @ swap NATIVE-COMPACTION:WORTHWHILE 0<> ;
 \ END LEAN GENERATED GC WORTH
 
+\ A task waiting for the database's writer turn (WITH-TURN, spec/DbTurn.tla),
+\ linked in its FIFO from its arrival until it is granted or leaves. Made
+\ only for an arrival that queues, its WITH-TURN call owns it, so it
+\ outlives every step that reads it.
+STRUCTURE waiter DERIVE addr
+   FIELD next ^waiter   \ the record linked after it
+   FIELD task ^n        \ TASK:SELF, which TASK:WAKE takes
+   FIELD owner n        \ TURN-OWNER, the turn's holder once granted
+   FIELD state n        \ QUEUED, GRANTED or HOLDING; read unlocked
+;STRUCTURE
+
 public
 \ Configuration borrows the paths, not a descriptor or a shared reader.
 \ Each request or worker leases its own session. Only a snapshot or write
-\ callback holds an open tree, never the work between callbacks.
+\ callback holds an open tree, never the work between callbacks. The gate
+\ guards the writer turn's fields (WITH-TURN): its holder, 0 while free,
+\ and the FIFO of its waiters.
 STRUCTURE database OPAQUE DERIVE addr
    FIELD pages str
    FIELD root str
@@ -1565,15 +1578,29 @@ STRUCTURE database OPAQUE DERIVE addr
    FIELD gc-stop n
    FIELD gc-maintenance [ ^database -- bool ]
    FIELD gc-scheduled bool
+   BUFFER gate TASK:FACILITY-BYTES
+   FIELD turn n
+   FIELD first ^waiter
+   FIELD last ^waiter
 ;STRUCTURE
 STRUCTURE session OPAQUE DERIVE addr
    FIELD db ^database
    FIELD storage ^u8
    FIELD paths ^u8
 ;STRUCTURE
+
+private
+\ The TASK:FACILITY taken only across updates of the turn's fields.
+: GATE ( ^database -- ^n ) DATABASE-GATE span> drop CELL-VIEW ;
+
+public
+\ Also frees the writer turn: no holder, no waiter, so it never runs while a
+\ WITH-TURN on the database does.
 : CONFIGURE ( str str ^database -- ) {: pages:str root:str db:^ :}
    root db DATABASE-ROOT ! pages db DATABASE-PAGES !
-   NULL-PTR db DATABASE-GC-TASK ! RECHECK-PAGES db DATABASE-GC-NEXT ! 0 db DATABASE-GC-STOP ! ;
+   NULL-PTR db DATABASE-GC-TASK ! RECHECK-PAGES db DATABASE-GC-NEXT ! 0 db DATABASE-GC-STOP !
+   db GATE TASK:FACILITY-INIT  0 db DATABASE-TURN !
+   NULL-PTR db DATABASE-FIRST !  NULL-PTR db DATABASE-LAST ! ;
 
 private
 : SESSION-STORAGE-CALL ( R ^session ^database [ R ^session -- S ] -- S )
@@ -1590,7 +1617,123 @@ public
    [: st db body SESSION-STORAGE-CALL ;]
    [: HEAP:ALLOCATOR st ALLOC:DELETE ;] finally ;
 
+\ ---- the writer turn: spec/DbTurn.tla ----
+\ One task at a time holds a database's turn; the others wait parked and
+\ are granted it in the order they arrived. Each step under the gate is one
+\ step of the spec. The turn names its holder by TURN-OWNER, never 0, so a
+\ free turn names no task, the main thread included.
 private
+0 constant QUEUED     \ linked in the FIFO
+1 constant GRANTED    \ popped by a grant: the turn is its owner's
+2 constant HOLDING    \ its wait loop saw the grant and holds the turn
+
+\ The caller as TASK:FACILITY names its owner: its TASK:SELF, or on the
+\ main thread, whose TASK:SELF is null, its context.
+: TURN-OWNER ( -- n )
+   TASK:SELF-N dup 0= if drop TASK:SELF-CONTEXT then ;
+
+\ No halt unwinds while the gate is held, which would keep it held.
+: GATE-ENTER ( ^database -- ) TASK:DEFER-ENTER GATE TASK:GET ;
+: GATE-EXIT ( ^database -- ) GATE TASK:RELEASE TASK:DEFER-LEAVE ;
+
+\ Links the record at the FIFO's tail.
+: ENQUEUE ( ^waiter ^database -- ) {: w:^ db:^ :}
+   db DATABASE-LAST @ {: tail:^ :}
+   tail NULL-PTR = if w db DATABASE-FIRST ! else w tail WAITER-NEXT ! then
+   w db DATABASE-LAST ! ;
+
+\ The record linked before w, NULL-PTR for the FIFO's head.
+: LINKED-BEFORE ( ^waiter ^database -- ^waiter ) {: w:^ db:^ :}
+   NULL-PTR db DATABASE-FIRST @
+   begin dup w <> while nip dup WAITER-NEXT @ repeat drop ;
+
+\ Unlinks the record: the spec's Drop.
+: UNQUEUE ( ^waiter ^database -- ) {: w:^ db:^ :}
+   w db LINKED-BEFORE {: prev:^ :}
+   w WAITER-NEXT @ {: after:^ :}
+   prev NULL-PTR = if
+      after db DATABASE-FIRST !
+   else
+      after prev WAITER-NEXT !
+   then
+   db DATABASE-LAST @ w = if prev db DATABASE-LAST ! then ;
+
+\ The spec's Grant, under the gate: the FIFO's head holds the turn, its
+\ record granted, and is woken; an empty FIFO frees the turn.
+: GRANT ( ^database -- ) {: db:^ :}
+   db DATABASE-FIRST @ {: head:^ :}
+   head NULL-PTR = if 0 db DATABASE-TURN ! exit then
+   head db UNQUEUE
+   head WAITER-OWNER @ db DATABASE-TURN !
+   GRANTED head WAITER-STATE atomic!
+   head WAITER-TASK @ TASK:WAKE ;
+
+\ A waiter's record, made under the gate: a failed allocation leaves the
+\ gate free and changes nothing.
+: WAITER-NEW ( ^database -- ^waiter ) {: db:^ :}
+   [: HEAP:ALLOCATOR [type] waiter ALLOC:NEW ;] catch {: code:n :}
+   code 0<> if db GATE-EXIT code throw then ;
+
+\ The spec's Arrive, under the gate: the holder's own arrival is E-BUSY
+\ and changes nothing; on a free turn the arriver holds it, answering
+\ NULL-PTR; else a record made for it joins the FIFO's tail, answered.
+: ARRIVE ( ^database -- ^waiter ) {: db:^ :}
+   TURN-OWNER {: me:n :}
+   db GATE-ENTER
+   db DATABASE-TURN @ me = if db GATE-EXIT E-BUSY throw then
+   db DATABASE-TURN @ 0= if
+      me db DATABASE-TURN !  db GATE-EXIT  NULL-PTR exit
+   then
+   db WAITER-NEW {: w:^ :}
+   TASK:SELF w WAITER-TASK !  me w WAITER-OWNER !
+   QUEUED w WAITER-STATE !  w db ENQUEUE
+   db GATE-EXIT w ;
+
+\ The wait loop's finally, the spec's Woke on a halt, under the gate: a
+\ grant that raced the halt is passed on as give back does; a record not
+\ granted is unlinked. A loop that left holding the turn needs nothing.
+: ABANDON ( ^waiter ^database -- ) {: w:^ db:^ :}
+   w WAITER-STATE atomic@ HOLDING = if exit then
+   db GATE-ENTER
+   w WAITER-STATE atomic@ GRANTED = if db GRANT else w db UNQUEUE then
+   db GATE-EXIT ;
+
+\ The wait loop, the spec's Woke, Check and Park: the halt is served at its
+\ head, before every TASK:WAIT, and a halt sent after that test posts the
+\ hint that WAIT takes; a wake with nothing granted waits again.
+: AWAIT ( ^waiter ^database -- ) {: w:^ db:^ :}
+   [: begin
+         0 TASK:HALT-UNWIND
+         w WAITER-STATE atomic@ GRANTED <>
+      while TASK:WAIT repeat
+      HOLDING w WAITER-STATE atomic! ;]
+   [: w db ABANDON ;] finally ;
+
+\ The spec's GiveBack, after the body or a halt's unwind.
+: GIVE-BACK ( ^database -- ) {: db:^ :}
+   db GATE-ENTER  db GRANT  db GATE-EXIT ;
+
+: HOLD-CALL ( R ^database [ R -- S ] -- S ) {: db:^ body :}
+   body [: db GIVE-BACK ;] finally ;
+
+\ Frees the record after the wait and the body: ABANDON or the give back
+\ takes the gate, so the grant that read the record has released it.
+: QUEUED-CALL ( R ^waiter ^database [ R -- S ] -- S )
+   {: w:^ db:^ body :}
+   [: w db AWAIT  db body HOLD-CALL ;]
+   [: HEAP:ALLOCATOR w ALLOC:DELETE ;] finally ;
+
+\ Runs the body holding the database's writer turn, which one task at a
+\ time holds: a task that finds it held waits parked and is granted it in
+\ the order it arrived (spec/DbTurn.tla). Not reentrant: the holder's own
+\ WITH-TURN is E-BUSY and leaves the turn held. A TASK:HALT of a waiting
+\ task ends its wait. The turn is given back after the body, thrown or
+\ halted too. Never called in a callback or DEFER-ENTER, where the wait
+\ would not serve a halt.
+: WITH-TURN ( R ^database [ R -- S ] -- S ) {: db:^ body :}
+   db ARRIVE {: w:^ :}
+   w NULL-PTR = if db body HOLD-CALL else w db body QUEUED-CALL then ;
+
 : DB-ROOT ( ^session -- str ) SESSION-DB @ DATABASE-ROOT @ ;
 : DB-SLOT ( n ^session -- str str ) {: token:n st:^ :}
    token st SESSION-DB @ DATABASE-PAGES @ st DB-ROOT st SESSION-PATHS @ SLOT-PATHS ;
@@ -1639,7 +1782,7 @@ private
 : OPEN-SELECTED ( ^session -- n ) true OPEN-SELECTED-MODE ;
 
 \ Generated from lean-habu/StableWriter.lean. The successful poll lends
-\ its FD directly to WITH-STABLE-WRITER's finally; even logging must run
+\ its FD directly to LOCKED-WRITER's finally; even logging must run
 \ inside that scope.
 : AWAIT-LOCK ( str -- fd n ) {: name:str :}
    0 begin
@@ -1654,7 +1797,7 @@ private
    s" writer lock taken after " LOG:TEXT+ polls LOG:INT+
    s"  polls in " LOG:TEXT+ mono-ns start - 1000 / LOG:INT+ s"  us" LOG:TEXT+ LOG:;LINE ;
 
-: WITH-STABLE-WRITER ( R ^session [ R -- S ] -- S )
+: LOCKED-WRITER ( R ^session [ R -- S ] -- S )
    {: st:^ body :}
    st CHECK-RESERVED
    st DB-ROOT s" .native-lock" st SESSION-PATHS @ PATH-CAP 2 * + SUFFIX {: name:str :}
@@ -1665,6 +1808,10 @@ private
    {: lock:fd polls:n waited:bool :}
    [: waited if start polls REPORT-LOCK-WAIT then body execute ;]
    [: lock FD>N OS-FILE:CLOSE ;] finally ;
+
+: WITH-STABLE-WRITER ( R ^session [ R -- S ] -- S )
+   {: st:^ body :}
+   st SESSION-DB @ [: st body LOCKED-WRITER ;] WITH-TURN ;
 
 : GC-SIGNAL ( ^database -- )
    {: db:^ :}

@@ -2450,3 +2450,97 @@ visitor's code. Frame acquisition and callback stack/exception semantics
 remain adapter obligations, not general AArch64 or runtime proofs. Zen's
 `spec/native-range-path-fixture.py` is the compiled, multi-page test of
 bounds, early stop, and recovery from a corrupt later leaf.
+
+## DbTurn
+
+`DbTurn.tla` models DB's in-process writer turn, one per `DB:database`
+(`src/lib/db.f`), which WITH-STABLE-WRITER takes around its existing body,
+so WRITE, UPDATE and both collector steps queue in the process and one task
+at a time tries the cross-process flock. The database holds a gate (a
+TASK:FACILITY taken only across field updates), the task holding the turn and
+a FIFO of waiter records, each owned by its waiting task's WITH-TURN call;
+every step under the gate is one atomic step. The turn is not reentrant:
+WITH-TURN by the task that already holds it fails at once with E-BUSY and
+never waits, which changes no state the model holds. On a free turn the
+arriver holds it; else it links its record at the tail and loops: it calls
+`0 TASK:HALT-UNWIND` before every wait, as PgPool does, then reads its record
+and holds the turn once granted, else parks on TASK:WAIT and loops again. A
+finally around the loop unlinks a record that was not granted or passes on a
+grant that raced the halt. Give back pops the head, makes it the holder, marks
+its record granted and wakes it; an empty FIFO frees the turn. A halted holder
+gives back through the same finally. The park counts hints: a WAKE to a task
+that runs is kept until a WAIT takes it, to one that has ended is dropped; a
+stray WAKE may wake the loop with nothing granted; a WAIT outside the loop,
+before arrival or in the body, may take a hint; TASK:HALT marks the task and
+posts its park.
+
+It proves that at most one task holds the turn and it is the database's holder
+(OneHolder), that a free turn has no waiter (FreeEmpty), that no waiter is
+granted while one that linked before it still waits (FifoOrder), that no
+waiter both left by halt and holds the turn (NoGrantedLeft), that every linked
+record is a task still in its loop and not granted (NoLinkedLeft), that a
+halted waiter parks only with a hint, which wakes it to serve its halt
+(HaltWakes), and, under weak fairness of each task's own steps, that every
+arrival that waits holds the turn or leaves by halt (Served). Arrivals, halts,
+strays and waits elsewhere are not fair.
+
+| Model action | Native code |
+| --- | --- |
+| Arrive | WITH-TURN (`src/lib/db.f`) calls ARRIVE under the database's gate: the turn's fields in `database`, the `waiter` record made by WAITER-NEW and linked by ENQUEUE, the gate's TASK:FACILITY-INIT in CONFIGURE |
+| Woke, Check, Park | AWAIT, WITH-TURN's wait loop: `0 TASK:HALT-UNWIND` (`src/lib/task.f`) at its head, the record's state read, TASK:WAIT (TASK-STOP) and ABANDON, the finally that unlinks (UNQUEUE) or passes on |
+| GiveBack | GIVE-BACK, WITH-TURN's finally (HOLD-CALL): GRANT grants the head and TASK:WAKEs it (TASK-WAKE), or frees the turn |
+| Halt | TASK:HALT: marks the task, posts its park |
+| Stray, Elsewhere | Another WAKE of the task; a WAIT outside the loop taking a hint (TASK:WAIT's doc) |
+
+Assumptions: the gate's sections are mutually exclusive (TASK:FACILITY's
+mutex); WAIT and WAKE keep TASK-STOP and TASK-WAKE's counted semaphore; the
+turn is never taken inside a callback or DEFER-ENTER, where HALT-UNWIND would
+not serve a halt; a holder's body ends or is halted. The code keeps what the
+model takes as given: a free turn equals no task's identity. TASK:SELF answers
+null on the main thread (TASK-SELF; TASK-WAKE's null branch), so the turn
+names its holder as TASK:FACILITY names its owner (task.f's TASK-OWNER); give
+back reads the head's task and wakes it before it releases the gate, and the
+waiter frees its record only after it takes the gate again (ABANDON or
+GIVE-BACK), so the record and the task it names are live for the wake; the
+loop's cleanup runs only when the loop throws, never on the exit that holds
+the turn. Left out: the group commit (followers, outcomes), which is not
+built; the flock, STABLE-LOCK and AWAIT-LOCK, unchanged, which another process
+holds; a second arrival by one task, for which a stray before its arrival
+stands. It does not prove a latency, fairness between processes, or anything
+about two `database` records on one store, which meet only at the flock.
+
+The bounds are three tasks that each arrive once, one halt and one stray wake:
+three tasks are the fewest where two waiters queue behind a holder and a
+halted head passes a raced grant on to a waiter that stays; one halt the
+fewest for that race and an unlink; one stray the fewest where a waiter that
+was not halted wakes with nothing granted. `DbTurn.cfg` checks the invariants,
+`DbTurn-live.cfg` Served. Check them from the repository root:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/DbTurn.cfg spec/DbTurn.tla
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/DbTurn-live.cfg spec/DbTurn.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+`DbTurn.cfg` and `DbTurn-live.cfg` each find 12,601 distinct states, depth 17.
+
+Three controls, each a cfg with one constant made FALSE, must fail:
+`DbTurn-nowake.cfg` (WakeHead), a give back that wakes nobody, leaves the
+granted head parked with no hint, and violates Served; `DbTurn-linked.cfg`
+(Unlink), a halt's finally that leaves its record linked, and violates
+NoLinkedLeft; `DbTurn-order.cfg` (HeadFirst), a give back that grants the
+tail, and violates FifoOrder:
+
+```sh
+for m in nowake linked order; do
+  tlc -workers auto -metadir /tmp/habu-tlc -config spec/DbTurn-$m.cfg spec/DbTurn.tla
+done
+```
+
+Three more mutants, each a copy with one change, must fail: a copy whose
+Arrive on a free turn leaves `turn` None, as a free turn equal to the main
+thread's null TASK:SELF would, violates OneHolder; a copy whose halted,
+granted waiter marks its record left and leaves `turn` on itself violates
+NoGrantedLeft; a copy whose halted, granted waiter frees the turn instead of
+granting the next violates FreeEmpty, which needs the third task. A copy whose
+Arrive links the waiter at the check violates HaltWakes.
