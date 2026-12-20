@@ -87,6 +87,8 @@ $4000 constant VT-BYREF
 \ (u32) and lLbound (i32).
 0 constant DIMS-AT
 24 constant COUNT-AT
+\ A SAFEARRAY's cbElements (u32).
+4 constant SIZE-AT
 28 constant BOUND-AT
 \ A SAFEARRAYBOUND's bytes; rgsabound holds dimension 1's
 \ last.
@@ -493,17 +495,25 @@ private
    loop
    v ;
 
+\ An R8 array's count; another element size throws E-VARIANT, where .NET
+\ throws SafeArrayTypeMismatchException.
+: R8-COUNT ( ^u8 -- n ) {: p:^ :}
+   p SIZE-AT + LE:U32@ 8 <> if
+      VT-ARRAY VT-R8 or s" an array of 8-byte elements" HELD-MISMATCH
+   then
+   p COUNT-AT + LE:U32@ ;
+
 public
 
 \ The doubles of the array x holds, in the allocator; a null
 \ array's are none. x holds a one-dimensional VT_ARRAY|VT_R8
-\ array, as nothing here checks.
+\ array, as nothing here checks but its 8-byte elements.
 : VARIANT>R8S ( ^ALLOC:allocator ^value -- ^VEC:vector<r> )
    {: al:^ x:^ :}
    x VALUE-DATA @ >ARRAY {: arr:array :}
    arr ARRAY>BYTES MATCH nullable
       none OF 0 ENDOF
-      some OF COUNT-AT + LE:U32@ ENDOF
+      some OF R8-COUNT ENDOF
    ;MATCH {: k:n :}
    al k arr [: READ-R8 ;] WITH-DATA ;
 

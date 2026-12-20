@@ -24,8 +24,8 @@
 \ holds released twice or never; VARIANT>STR? answering some
 \ for a VT_BSTR holding NULL, or other than some empty text
 \ for an empty BSTR; VARIANT>R8S misreading an R8 array's
-\ doubles or their count, or answering any for an empty or
-\ null array; ARRAY-BOUND misreading a dimension's lower
+\ doubles or their count, answering any for an empty or
+\ null array, or reading an I4 array as R8; ARRAY-BOUND misreading a dimension's lower
 \ bound or count, or taking one outside 1..ARRAY-DIMS or of
 \ a null array; INDEXED>VARIANT misreading an element of a
 \ 2-D I4 or VARIANT array, or taking an index out of bounds
@@ -897,6 +897,19 @@ CAST: >ARRAY ( n -- COM:array )
 : BITS@ ( ^VEC:vector<r> n -- n )
    VEC:AT @ IEEE754:F64>BITS ;
 
+\ VT_ARRAY | VT_R8 over SafeArrayCreate's array of three I4s,
+\ destroyed with the arena; VariantClear never sees the VARIANT.
+: I4-AS-R8 ( ^ARENA:arena -- ^COM:value )
+   {: a:^ :}
+   a 1 CELLS-IN BYTE-VIEW {: bound:^ :}
+   3 bound LE:U32!  0 bound 4 + LE:U32!
+   a COM:ARRAY-SLOT {: slot:^ :}
+   COM:VT-I4 1 bound CREATE-ARRAY >ARRAY slot !
+   a VARIANT-SIZE ARENA:ALLOC drop {: p:^ :}
+   COM:VT-ARRAY COM:VT-R8 or p LE:U16!
+   slot @ ARRAY>N p 8 + LE:U64!
+   p >VALUE ;
+
 : TEST-R8S ( ^ARENA:arena -- )
    {: a:^ :}
    a ARENA:ALLOCATOR a 3 R8-VARIANT COM:VARIANT>R8S
@@ -913,7 +926,12 @@ CAST: >ARRAY ( n -- COM:array )
    VEC:COUNT 0 T=
    s" VARIANT>R8S of a null R8 array is empty" T-LABEL
    a ARENA:ALLOCATOR a COM:VT-ARRAY COM:VT-R8 or NULL-OF
-   COM:VARIANT>R8S VEC:COUNT 0 T= ;
+   COM:VARIANT>R8S VEC:COUNT 0 T=
+   a I4-AS-R8 {: x:^ :}
+   s" VARIANT>R8S of an I4 array held as R8 throws E-VARIANT"
+   T-LABEL
+   [: a ARENA:ALLOCATOR x COM:VARIANT>R8S drop ;]
+   COM:E-VARIANT TTHROWSQ ;
 
 \ The text E-VARIANT states for a BSTR read as an integer.
 : STATED ( ^COM:value -- n str )
