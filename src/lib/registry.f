@@ -5,9 +5,10 @@
 \ unchanged. A missing key or value reads as absent, and so does a value of
 \ a key deleted after it opened; any other Win32 failure, enumerating a
 \ deleted key's subkeys included, throws E-REGISTRY, its REASON text naming
-\ the call and the error's number.
-\ STORAGE CLASS. CALLER-OWNED: the module keeps no state; a key OPEN answers
-\ is the caller's to CLOSE.
+\ the call and the error's number. OPEN-STATUS answers an open's Win32 error
+\ instead, for a caller that tells failures apart.
+\ STORAGE CLASS. CALLER-OWNED: the module keeps no state; a key OPEN or
+\ OPEN-STATUS answers is the caller's to CLOSE.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/arena.f
 require src/lib/error.f
@@ -114,22 +115,31 @@ UTF8-AT NAME-UNITS 3 * + constant LIST-BYTES
    v VEC:BYTES ;
 
 \ The block holds the opened key's cell at 0 and the path at NAME-AT.
-: OPEN-AT ( ^u8 key n str -- key bool )
+: OPEN-AT ( ^u8 key n str -- key n )
    {: buf:^ root:key view:n path:str :}
    path buf NAME-AT + WIDE!
    root KEY>N buf NAME-AT + 0 KEY-READ view or buf REG-OPEN {: err:n :}
-   err ERROR-FILE-NOT-FOUND = if 0 >KEY false exit then
-   err s" RegOpenKeyExW" CHECKED
-   buf CELL-VIEW @ >KEY true ;
+   err 0<> if 0 >KEY err exit then
+   buf CELL-VIEW @ >KEY 0 ;
 
 public
 
-\ The key at the path under root or under a key OPEN answered, opened to read
-\ in the view, and true; false when no such key exists, the key then 0.
-: OPEN ( key n str -- key bool )
+\ The key at the path under root or under a key opened here, opened to read
+\ in the view, and 0; when the open fails, a key of 0 and RegOpenKeyExW's
+\ Win32 error, such as 2 (ERROR_FILE_NOT_FOUND) for a missing key or 5
+\ (ERROR_ACCESS_DENIED) for a denied one. It throws nothing for a failed open.
+: OPEN-STATUS ( key n str -- key n )
    {: root:key view:n path:str :}
    path WIDE-BYTES NAME-AT + MEM:BYTES-ALLOC-LEN
    [: drop root view path OPEN-AT ;] MEM:WITH-BYTES ;
+
+\ OPEN-STATUS's key and true; false when no such key exists, the key then 0.
+\ Any other failure throws E-REGISTRY.
+: OPEN ( key n str -- key bool )
+   OPEN-STATUS {: k:key err:n :}
+   err ERROR-FILE-NOT-FOUND = if k false exit then
+   err s" RegOpenKeyExW" CHECKED
+   k true ;
 
 : CLOSE ( key -- ) KEY>N REG-CLOSE s" RegCloseKey" CHECKED ;
 

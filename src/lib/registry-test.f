@@ -5,7 +5,9 @@
 \ or the default value misread, one past the first read's 256 bytes
 \ included, a REG_EXPAND_SZ left unexpanded or cut past 256 units, a value
 \ of another type, a missing value or a key under a missing key not answering
-\ false, a denied key not throwing E-REGISTRY, or a subkey not listed.
+\ false, a denied key not throwing E-REGISTRY, a subkey not listed, or
+\ OPEN-STATUS not answering a missing key's ERROR_FILE_NOT_FOUND and a null
+\ key, or an existing key's 0 and a key that reads.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/registry.f
 require src/lib/arena.f
@@ -85,6 +87,24 @@ private
    REGISTRY:HKLM REGISTRY:VIEW-64 s" SOFTWARE\NoSuchKey-registry-test\Deeper"
    REGISTRY:OPEN TFALSE drop ;
 
+CAST: KEY>N ( REGISTRY:key -- n )
+
+: TEST-STATUS-MISSING ( -- )
+   REGISTRY:HKLM REGISTRY:VIEW-64 s" SOFTWARE\NoSuchKey-registry-test\Deeper"
+   REGISTRY:OPEN-STATUS
+   s" OPEN-STATUS of a missing key answers ERROR_FILE_NOT_FOUND" T-LABEL 2 T=
+   s" OPEN-STATUS of a missing key answers a null key" T-LABEL KEY>N 0 T= ;
+
+: TEST-STATUS-OPEN ( ^ARENA:arena -- )
+   {: a:^ :}
+   REGISTRY:HKLM REGISTRY:VIEW-64 NT$ REGISTRY:OPEN-STATUS
+   s" OPEN-STATUS of an existing key answers 0" T-LABEL 0 T=
+   {: k:REGISTRY:key :}
+   [: a k s" ProductName" REGISTRY:TEXT ;] [: k REGISTRY:CLOSE ;] finally
+   s" OPEN-STATUS's key reads ProductName" T-LABEL TTRUE
+   s" OPEN-STATUS's ProductName is Windows'" T-LABEL
+   s" Windows" STR:STARTS-WITH? TTRUE ;
+
 TYPED-VARIABLE WINLOGON bool
 
 : WINLOGON? ( str -- ) s" Winlogon" STR:= if true WINLOGON ! then ;
@@ -161,6 +181,8 @@ FUNCTION: SET-ENV SetEnvironmentVariableW ( ^u8 ^u8 -- i32 ) ;FUNCTION
    a TEST-TYPES
    a TEST-LONG
    TEST-MISSING-KEY
+   TEST-STATUS-MISSING
+   a TEST-STATUS-OPEN
    TEST-SUBKEYS
    a TEST-DEFAULT
    TEST-USER
