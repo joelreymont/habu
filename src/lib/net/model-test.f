@@ -3317,6 +3317,15 @@ variable PAUSED-RECORDS
    M MODEL:RECORD-FAULT 0= ASSERT
    PURPOSE s" length" MODEL:E-INCOMPLETE FAILS
    s" incomplete_reason" RECORDED s" max_output_tokens" STR-IS
+   s" outcome" RECORDED s" failed" STR-IS
+   \ A warm's reply its output limit cut ended as meant: recorded warm, the
+   \ call still ending E-INCOMPLETE; the next call is no warm.
+   M MODEL:WARM!
+   PURPOSE s" length" MODEL:E-INCOMPLETE FAILS
+   s" outcome" RECORDED s" warm" STR-IS
+   s" fault" RECORDED MODEL:E-INCOMPLETE INT-IS
+   PURPOSE s" length" MODEL:E-INCOMPLETE FAILS
+   s" outcome" RECORDED s" failed" STR-IS
    \ A reply whose vectors fail records its usage counts.
    s" embed" M MODEL:PURPOSE!
    s" bad-data" INPUTS
@@ -4941,6 +4950,20 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    counted execute same before 1 NEW-LINES ;
 
 
+\ A WARM! chat its output limit cuts, as SETTLES-ON starts it: it lands
+\ E-INCOMPLETE after one send and writes no line.
+: WARM-SETTLES ( -- )
+   TIME:MONO-NS CHAT-NS !
+   LINES {: before:n :}
+   RESEND-MARK
+   M MODEL:WARM!
+   PURPOSE s" length" PREP M MODEL:START
+   SERVE-SETTLED ASSERT
+   AWAIT-CODE MODEL:E-INCOMPLETE = ASSERT
+   SENDS-SINCE 1 = ASSERT
+   LINES before = ASSERT ;
+
+
 \ NOTED, then the fixture key's service and ", account ": a key fault's line
 \ up to the account.
 : KEY-NOTED ( str str -- )
@@ -4954,7 +4977,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
 \ rejects after one send, and a missing key or a key store that refuses the
 \ read or is not set up after none. So do a model the provider does not
 \ serve (404), a rejection, a bad request, or an incomplete answer, each with
-\ its one failure line.
+\ its one failure line, but for a warm's answer its output limit cut.
 : WHAT-RESTS ( -- )
    60000 M MODEL:RESEND-WAIT!
    NOTE$ M MODEL:LOG-NOTE!
@@ -5000,6 +5023,8 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    s" warn" s" MODEL:E-INCOMPLETE in # ms incomplete max_output_tokens" ID-NOTED
    CUT-TAIL PLACE+
    s" length" MODEL:E-INCOMPLETE [: SB-COUNT ;] 1 SETTLES-ON
+   \ A warm (WARM!) its output limit cut writes no line.
+   WARM-SETTLES
    0 M MODEL:RESEND-WAIT!
    s" " M MODEL:LOG-NOTE! ;
 

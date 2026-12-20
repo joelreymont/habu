@@ -291,9 +291,10 @@ CAST: >TOKENS ( ^u8 -- ^tokens )
 \ its transfer ended, its recorded call id, whether its recorder has run for
 \ the call, thrown or not, the recorder's fault, the libcurl code of the
 \ call's failed step, 0 when none, whether the provider throttled the send:
-\ HTTP 429, or an error coded rate_limit_exceeded or slow_down, and the ms the
+\ HTTP 429, or an error coded rate_limit_exceeded or slow_down, the ms the
 \ send was held for its window before it was dispatched, 0 when it was not
-\ held.
+\ held, whether WARM! left the next call a warm and whether the call in
+\ progress is one.
 STRUCTURE ledger DERIVE addr
    FIELD context n
    FIELD record [ n str -- n ]
@@ -313,6 +314,8 @@ STRUCTURE ledger DERIVE addr
    FIELD transport n
    FIELD throttled bool
    FIELD held-ms n
+   FIELD warm-pending bool
+   FIELD warm bool
 ;STRUCTURE
 
 CAST: >LEDGER ( ^u8 -- ^ledger )
@@ -1520,6 +1523,20 @@ public
       CONFIG-REJECT
    then
    n c MAX-OUTPUT-CELL ! ;
+
+\ The next CHAT, START or REPLAY is a warm, sent only to write the provider's
+\ cache for the text its request starts with: a reply MAX-OUTPUT!'s limit
+\ cuts, E-INCOMPLETE with the reason max_output_tokens, is its intended end.
+\ Such a send is recorded and logged with the outcome warm, never failed, and
+\ writes no failure line; the call still ends E-INCOMPLETE, as the reply it
+\ asked for is cut. Any other ending is recorded as it would be. The next
+\ call consumes it, as it does PURPOSE!'s purpose. It changes no request,
+\ journal input or cache key. An idle or prepared call is required, else
+\ E-STATE.
+: WARM! ( ^call -- )
+   {: c :}
+   c REQUIRE-REST
+   true c LEDGER LEDGER-WARM-PENDING ! ;
 
 \ The input tokens past which each later chat request asks the provider to
 \ compact its input before inference, a compaction item, which carries the
@@ -5110,11 +5127,22 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    l LEDGER-CANCELLED @ if E-CANCELLED exit then
    l LEDGER-CODE @ ;
 
-\ The landed send's outcome: ok, cancelled, tier_unavailable for E-TIER, else
-\ failed.
-: OUTCOME$ ( ^ledger -- str )
-   {: l :}
+\ Whether the landed send is a WARM! call's whose reply its output limit cut.
+: WARMED? ( ^call -- bool )
+   {: c :}
+   c LEDGER {: l :}
+   l LEDGER-WARM @ 0= l LEDGER-CANCELLED @ or if false exit then
+   l LEDGER-CODE @ E-INCOMPLETE <> if false exit then
+   c CONTENT-BUF HELD c MODEL-CALL:INCOMPLETE-U @ SPAN:TAKE SPAN:$
+   s" max_output_tokens" STR:= ;
+
+\ The landed send's outcome: ok, cancelled, warm for WARMED?,
+\ tier_unavailable for E-TIER, else failed.
+: OUTCOME$ ( ^call -- str )
+   {: c :}
+   c LEDGER {: l :}
    l LEDGER-CANCELLED @ if s" cancelled" exit then
+   c WARMED? if s" warm" exit then
    l LEDGER-CODE @ {: fault:n :}
    fault E-TIER = if s" tier_unavailable" exit then
    fault 0<> if s" failed" exit then
@@ -5179,7 +5207,7 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    JSON:WRITE-COMMA s" served_at"
    c SERVED-BY SERVED-BY-CREATED @ COUNT-FIELD
    JSON:WRITE-COMMA s" purpose" c LABEL$ JSON:WRITE-FIELD-S
-   JSON:WRITE-COMMA s" outcome" l OUTCOME$ JSON:WRITE-FIELD-S
+   JSON:WRITE-COMMA s" outcome" c OUTCOME$ JSON:WRITE-FIELD-S
    JSON:WRITE-COMMA s" fault" fault NONZERO COUNT-FIELD
    JSON:WRITE-COMMA s" http_status" c MODEL-CALL:HTTP-STATUS @ NONZERO COUNT-FIELD
    l LEDGER-THROTTLED @ if
@@ -5251,6 +5279,8 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    u l LEDGER-LABEL-U !
    c PENDING-PURPOSE c PICK-CELL !
    0 l LEDGER-PENDING-U !
+   l LEDGER-WARM-PENDING @ l LEDGER-WARM !
+   false l LEDGER-WARM-PENDING !
    false l LEDGER-DISPATCHED !
    0 l LEDGER-CALL-ID !
    false l LEDGER-RECORDED !
@@ -5824,7 +5854,7 @@ variable LOGGING
    c SENT-MODEL$ LOG:TEXT+ s"  tier " LOG:TEXT+
    c SERVED-BY SERVED-BY-TIER @ VEC:BYTES {: tier:str :}
    tier STR:LEN 0<> if tier else s" none" then LOG:TEXT+
-   s"  " LOG:TEXT+ l OUTCOME$ LOG:TEXT+
+   s"  " LOG:TEXT+ c OUTCOME$ LOG:TEXT+
    s"  in " LOG:TEXT+ l SENT-MS LOG:INT+
    s"  ms, held " LOG:TEXT+ l LEDGER-HELD-MS @ LOG:INT+ s"  ms" LOG:TEXT+
    c FIRST-BYTE MATCH option
@@ -5879,7 +5909,11 @@ variable LOGGING
 : PUT-REJECTED ( ^call -- put-event )
    LAND-REJECTED construct put-event put ;
 
-: REPORT-OUTCOME ( ^call -- ) dup RECEIPT RECEIPT-OUTCOME @ swap REPORT ;
+\ A rejection's failure line; a WARMED? send, which ended as meant, writes none.
+: REPORT-OUTCOME ( ^call -- )
+   {: c :}
+   c WARMED? if exit then
+   c RECEIPT RECEIPT-OUTCOME @ c REPORT ;
 
 \ A failed send's line waits for the resend machine, which knows whether the
 \ send rests.
