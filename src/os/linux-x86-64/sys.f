@@ -22,6 +22,7 @@
 \ number and the result are rax; the engine's x0..x5 order maps onto them in that
 \ sequence. G-POP and G-PUSH therefore name x86_64 register numbers here.
 
+HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/os/linux-flags.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f

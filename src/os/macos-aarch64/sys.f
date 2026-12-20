@@ -2,6 +2,7 @@
 \ Engine emitters say
 \ `NR-WRITE SYS,`; porting to another OS/arch swaps this file.
 
+HB-TARGET-MACOS? HB-TARGET-ARM64? and ?TARGET
 require src/core/exit-status.f
 require src/habu/prof-abi.f
 require src/arch/arm64/asm.f

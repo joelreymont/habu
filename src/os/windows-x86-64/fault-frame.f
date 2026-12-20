@@ -10,6 +10,7 @@
 \ passes the exception on to the next handler when it answers
 \ EXCEPTION_CONTINUE_SEARCH (0). An exception no handler takes ends the process
 \ with its code.
+HB-TARGET-WINDOWS? HB-TARGET-X86-64? and ?TARGET
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
 require src/os/windows-x86-64/sys.f

@@ -6,7 +6,7 @@
 \ not read whole by `read`; a second `write` to a synchronous file not landing
 \ at the position the first left; `read` of a handle closed just before not
 \ answering -1 with errno EBADF.
-HB-TARGET-WINDOWS? ?TARGET
+HB-TARGET-WINDOWS? HB-TARGET-X86-64? and ?TARGET
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/fd.f

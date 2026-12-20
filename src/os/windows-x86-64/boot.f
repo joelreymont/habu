@@ -28,6 +28,7 @@
 \   quote writes one quote, else quoted flips. Any other byte writes the count,
 \   then a blank outside quotes ends the argument and any other byte is written.
 \ A NUL ends the line in every phase.
+HB-TARGET-WINDOWS? HB-TARGET-X86-64? and ?TARGET
 require src/core/exit-status.f
 require src/habu/layout.f
 require src/habu/stack-abi.f

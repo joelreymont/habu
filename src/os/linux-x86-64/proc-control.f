@@ -13,6 +13,7 @@
 \ (src/arch/x86-64/rt.f), imported rather than qualified for the reason
 \ proc-watch.f gives.
 
+HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/arch/x86-64/rt.f
 require src/os/linux-x86-64/sys.f
 

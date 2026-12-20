@@ -5,6 +5,7 @@
 \ syscall ABI does not use the carry flag: the raw syscall already leaves 0 or
 \ -errno in x0, so publishing x0 unchanged is exactly the -errno contract.
 
+HB-TARGET-LINUX? HB-TARGET-ARM64? and ?TARGET
 require src/habu/rt.f
 require src/os/linux-aarch64/sys.f
 

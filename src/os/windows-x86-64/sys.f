@@ -25,6 +25,7 @@
 \ and crash code write through it too, before the seam's rows and their whole
 \ mapping exist.
 
+HB-TARGET-WINDOWS? HB-TARGET-X86-64? and ?TARGET
 require src/os/windows/pe.f
 require src/os/fixed-layout.f
 require src/arch/x86-64/asm.f

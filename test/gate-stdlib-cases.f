@@ -51,6 +51,10 @@ SUITE check-run
    test/check-run-test.f
 ;SUITE
 
+SUITE seam-target
+   test/seam-target-test.f
+;SUITE
+
 SUITE acts
    test/acts-test.f
 ;SUITE

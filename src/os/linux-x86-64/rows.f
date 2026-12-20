@@ -13,6 +13,7 @@
 \ RLIMIT_DATA, soft and hard, through the frame's SPN-LIMIT pair. Then an
 \ OPEN-FILES other than 0, at most the hard RLIMIT_NOFILE read and kept,
 \ unsigned, becomes its soft one.
+HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/core/exit-status.f
 require src/habu/layout.f
 require src/habu/wl.f

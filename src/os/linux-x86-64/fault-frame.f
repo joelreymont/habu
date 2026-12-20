@@ -4,6 +4,7 @@
 \ numbers, the kernel's stack_t and the signal-stack test, and the handler's
 \ entry, its fault-kind and no-address tests, its resume, its death and where a
 \ fault that is not Habu code's goes.
+HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/core/exit-status.f
 require src/core/cell.f
 require src/arch/x86-64/asm.f

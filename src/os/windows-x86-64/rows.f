@@ -4,6 +4,7 @@
 \ from WTF-8 into one scratch mapping of two bytes per name byte, the entry's
 \ name first, then CompareStringOrdinal ignoring case. A query that is empty
 \ or not WTF-8 names no variable.
+HB-TARGET-WINDOWS? HB-TARGET-X86-64? and ?TARGET
 require src/core/exit-status.f
 require src/habu/layout.f
 require src/habu/task-abi.f
