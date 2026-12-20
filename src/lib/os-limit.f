@@ -44,8 +44,8 @@ FUNCTION: GET-CALL getrlimit ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SET-CALL setrlimit ( n ^u8 -- i32 ) ;FUNCTION
 
 \ The errno, which nothing between the call and here has changed, becomes
-\ FS:ERRNO.
-: REJECTED ( n -- ) FFI:ERRNO FS:CAUSE! throw ;
+\ FS:ERRNO and the throw's stated text.
+: REJECTED ( n -- ) FFI:ERRNO swap FS:ERRNO-STOP ;
 
 : LIMITS@ ( ^u8 -- n n ) {: buf :}
    buf CELL-VIEW @  buf 1 cells + CELL-VIEW @ ;

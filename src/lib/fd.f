@@ -13,9 +13,10 @@
 \ A rejected PIPE-PAIR, FD-CLOEXEC!, FD-NOSIGPIPE!, WITH-NOSIGPIPE, DUPLICATE,
 \ STDOUT! or STDERR! is E-PROC-OUTPUT, as is OPEN-STANDARD's on Windows when the
 \ handle cannot be set; a null device it cannot open is E-FS-OPEN.
-\ Every rejected call leaves its errno in FS:ERRNO; a write that takes no byte,
-\ a count past the asked one, a mark the host drops and nanoseconds out of
-\ range make no failed call, so FS:ERRNO holds no errno of theirs.
+\ Every rejected call leaves its errno in FS:ERRNO and states its text and
+\ number on the throw; a write that takes no byte, a count past the asked
+\ one, a mark the host drops and nanoseconds out of range make no failed
+\ call, so FS:ERRNO holds no errno of theirs and the throw states none.
 \ Signals and descriptors stay the caller's.
 \ STORAGE CLASS. TASK-LOCAL: one pollfd slot, MTIME!'s two timespecs, the new
 \ handle of DUPLICATE on Windows, TERMINAL?'s termios or console mode, and
@@ -91,7 +92,7 @@ private
 \ Throws n with -rc, an engine call's -errno answer, as this task's FS:ERRNO.
 : RC-FAIL ( n n -- )
    {: rc:n code:n :}
-   rc negate FS:CAUSE! code throw ;
+   rc negate code FS:ERRNO-STOP ;
 
 public
 
@@ -130,7 +131,7 @@ private
 
 \ Throws n with the failed libc call's errno as this task's FS:ERRNO.
 : ERRNO-FAIL ( n -- )
-   OS-FILE:ERRNO FS:CAUSE! throw ;
+   OS-FILE:ERRNO swap FS:ERRNO-STOP ;
 
 TASK:+USER POLL-SLOT pollfd
 2 TASK:+USERS TIMES TASK:timespec     \ futimens's access, then modification time
@@ -201,7 +202,7 @@ public
    k 0= if E-FS-IO throw then
    OS-FILE:ERRNO {: cause:n :}
    cause EINTR# = cause EAGAIN# = or if 0 exit then
-   cause FS:CAUSE! E-FS-IO throw ;
+   cause E-FS-IO FS:ERRNO-STOP ;
 
 private
 
@@ -228,7 +229,7 @@ private
    {: got:n f:fd dst :}
    dst got SPAN:SKIP {: room :}
    f FD>N room OS-FILE:READ {: k:n :}
-   k 0 < if E-FS-IO throw then
+   k 0 < if FS:ERRNO E-FS-IO FS:ERRNO-STOP then
    k room SPAN:LEN > if E-FS-IO throw then
    k ;
 
@@ -282,8 +283,8 @@ public
 : WRITE-FULL ( fd str -- )
    TRY-WRITE-FULL MATCH wrote
       all OF ENDOF
-      none OF E-FS-IO throw ENDOF
-      part OF E-FS-IO throw ENDOF
+      none OF FS:ERRNO E-FS-IO FS:ERRNO-STOP ENDOF
+      part OF FS:ERRNO E-FS-IO FS:ERRNO-STOP ENDOF
    ;MATCH ;
 
 \ Arms O_NONBLOCK for the call, writes through libc to keep errno, and waits for
@@ -361,7 +362,7 @@ public
 \ deadline and the retries.
 : TRY-FIFO-WRITER ( str -- option<fd> )
    {: ps:str :}
-   ps FS:FIFO? 0= if E-FS-OPEN throw then
+   ps FS:FIFO? 0= if FS:ERRNO E-FS-OPEN FS:ERRNO-STOP then
    ps FS:>PATHZ FS:O-WRONLY O-NONBLOCK or 0 OS-FILE:OPEN-ERRNO {: opened:n :}
    opened 0 < if
       OS-FILE:ERRNO FS:ENXIO = if OPTION:NONE exit then
@@ -375,7 +376,7 @@ private
 \ Not close-on-exec: a child inherits the standard descriptor it fills.
 : NULL-FD ( -- n )
    OS-FILE:NULL-PATH STR:DATA FS:O-RDWR 0 OS-FILE:OPEN {: d:n :}
-   d 0 < if E-FS-OPEN throw then
+   d 0 < if FS:ERRNO E-FS-OPEN FS:ERRNO-STOP then
    d ;
 
 HB-TARGET-WINDOWS? 0= [if]
@@ -428,7 +429,7 @@ TASK:+USER CONSOLE n                    \ GetConsoleMode's answer
 
 \ Throws n with the failed call's last error as this task's FS:ERRNO.
 : LAST-FAIL ( n -- )
-   FFI:ERRNO OS-FILE:WIN>ERRNO FS:CAUSE! throw ;
+   FFI:ERRNO OS-FILE:WIN>ERRNO swap FS:ERRNO-STOP ;
 
 public
 \ A new handle for fd's open file, not inherited by children.
@@ -450,7 +451,7 @@ EXPORT OS-FILE:STD-HELD?
    {: h:n :}
    FFI:ERRNO {: e:n :}
    h OS-FILE:CLOSE
-   e OS-FILE:WIN>ERRNO FS:CAUSE! E-PROC-OUTPUT throw ;
+   e OS-FILE:WIN>ERRNO E-PROC-OUTPUT FS:ERRNO-STOP ;
 
 \ Descriptor n, one of 0-2, writes to a copy of fd's file; the handle it named
 \ closes unless fd or 0-2 name it. Not atomic: no task may write to n meanwhile.

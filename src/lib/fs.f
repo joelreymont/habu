@@ -1,6 +1,7 @@
 \ fs.f - checked filesystem helpers. An E-FS-OPEN FS throws carries a
 \ REASON:TEXT$: what it could not open or make, with the host's reason, or the
-\ rule that rejected the open.
+\ rule that rejected the open; any other throw after a failed host call states
+\ the errno's text.
 \ STORAGE CLASS. TASK-LOCAL: the per-call slots, the FS cause, STAT-BUF, the
 \ read probe and ERRNO$'s text are the FS-ABI band of the per-task DATA region;
 \ the path slots, PATHZ-BUF among them, are the PATHS block. Every data buffer
@@ -27,6 +28,7 @@ require src/lib/span.f
 require src/lib/memory.f
 require src/lib/vector.f
 require src/lib/reason.f
+require src/lib/fmt.f
 require src/core/compile-reads.f
 
 package FS
@@ -144,6 +146,17 @@ public
 
 : CAUSE-CLEAR ( -- )
    0 data-base FS-ABI:ERRNO-OFF + ! ;
+
+\ Throws code n2 with errno n1 as ERRNO, stating its text and number, as
+\ `No space left on device (errno 28)`; an errno of 0 throws n2 plain.
+: ERRNO-STOP ( n n -- ) {: cause:n code:n :}
+   cause CAUSE!
+   cause 0= if code throw then
+   REASON:OPEN
+   cause ERRNO$ REASON:APPEND
+   s"  (errno " REASON:APPEND  cause FMT:INT$ REASON:APPEND
+   s" )" REASON:APPEND
+   code REASON:STOP ;
 
 private
 \ Opens the text "cannot VERB `PATH`" that CANNOT-END throws.
@@ -610,17 +623,14 @@ private
 : PATH= ( str str -- bool )
    STR:= ;
 
+\ Closes IO-FD and throws E-FS-IO stating the errno its read left, none for
+\ a count no call rejected.
 : IO-FAIL ( -- )
-   IO-FD @ OS-FILE:CLOSE E-FS-IO throw ;
+   ERRNO  IO-FD @ OS-FILE:CLOSE  E-FS-IO ERRNO-STOP ;
 
 \ A FUNCTION: syscall saves no cause of its own.
 : ERRNO-FAIL ( n -- )
-   OS-FILE:ERRNO data-base FS-ABI:ERRNO-OFF + ! throw ;
-
-\ Throw n1 with n2 as this task's FS:ERRNO: a cause read before cleanup whose
-\ own primitives replaced it.
-: CAUSE-FAIL ( n n -- )
-   data-base FS-ABI:ERRNO-OFF + ! throw ;
+   OS-FILE:ERRNO swap ERRNO-STOP ;
 
 \ E-FS-OPEN with the text "cannot open `NAME`", where, ": " and why; the name
 \ shows whole. why may be ERRNO$'s text: nothing between OPEN and STOP writes it.
@@ -703,7 +713,7 @@ private
 : PREAD-FAIL ( n n -- )
    {: file cause :}
    file OS-FILE:CLOSE
-   E-FS-IO cause CAUSE-FAIL ;
+   cause E-FS-IO ERRNO-STOP ;
 
 \ One pread of at most PREAD-MAX bytes of the rest of dst[0,len) into dst+done,
 \ from off+done; answers done grown by the bytes it read. A failed pread is
@@ -747,7 +757,7 @@ EXPORT OS-FILE:LIBC-NLINK@
 \ descriptor stays open.
 : FD-FSTAT ( fd -- ) {: file:fd :}
    file FD>N STAT-BUF OS-FILE:FSTAT
-   0<> if OS-FILE:ERRNO CAUSE! E-FS-STAT throw then ;
+   0<> if OS-FILE:ERRNO E-FS-STAT ERRNO-STOP then ;
 
 EXPORT OS-FILE:LIBC-MTIME@
 
@@ -871,7 +881,7 @@ private
    0 IO-OFF !
    begin IO-OFF @ src STR:LEN < while
       IO-FD @ src STR:DATA IO-OFF @ + src STR:LEN IO-OFF @ - >str OS-FILE:WRITE IO-WR !
-      IO-WR @ 0 < if OS-FILE:ERRNO IO-FD @ OS-FILE:CLOSE E-FS-IO swap CAUSE-FAIL then
+      IO-WR @ 0 < if ERRNO IO-FD @ OS-FILE:CLOSE E-FS-IO ERRNO-STOP then
       IO-WR @ 0= if IO-FD @ OS-FILE:CLOSE CAUSE-CLEAR E-FS-IO throw then
       IO-WR @ src STR:LEN IO-OFF @ - > if IO-FD @ OS-FILE:CLOSE CAUSE-CLEAR E-FS-IO throw then
       IO-OFF @ IO-WR @ + IO-OFF !
@@ -945,7 +955,7 @@ private
 
 : READ-DIR ( ^n -- bool ) {: ctx:^ :}
    ctx FD@ ctx CUR-DIR ctx BASE@ OS-FILE:GETDIRENTRIES64
-   dup 0 < if drop E-FS-DIR throw then
+   dup 0 < if drop ERRNO E-FS-DIR ERRNO-STOP then
    dup ctx N! 0 > ;
 
 \ The root reaches the depth-0 slot before any >PATHZ judges it, so the length

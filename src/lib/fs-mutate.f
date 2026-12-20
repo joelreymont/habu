@@ -640,7 +640,7 @@ private
    0 begin dup src STR:LEN < while
       {: off:n :}
       fd src STR:DATA off + src STR:LEN off - >str OS-FILE:WRITE {: wr:n :}
-      wr 0 < if E-FS-IO ERRNO-FAIL then
+      wr 0 < if ERRNO E-FS-IO ERRNO-STOP then
       wr 0= if CAUSE-CLEAR E-FS-IO throw then
       wr src STR:LEN off - > if CAUSE-CLEAR E-FS-IO throw then
       off wr +
@@ -869,15 +869,13 @@ private
    dir ;
 
 \ Unlinks sib, a NUL-terminated name in dir; a failure is reported under the
-\ prefix pre, never thrown, so the error that called the cleanup stands.
+\ prefix pre and never thrown, so the error that called the cleanup stands
+\ with the text it stated.
 : ATOMIC-DISCARD ( n str str -- ) {: dir pre:str sib:str :}
    CAUSE-CLEAR
-   [: dir sib STR:DATA 0 OS-FILE:UNLINK-AT 0<> if E-FS-IO ERRNO-FAIL then ;]
-   catch {: clean-code:n :}
-   clean-code 0<> if
-      s" atomic replacement" s" cleanup" clean-code
-      pre sib STAGED-REPORT
-   then ;
+   dir sib STR:DATA 0 OS-FILE:UNLINK-AT 0= if exit then
+   OS-FILE:ERRNO CAUSE!
+   s" atomic replacement" s" cleanup" E-FS-IO pre sib STAGED-REPORT ;
 
 \ Unlinks the sibling; answers the cause found before its cleanup.
 : ATOMIC-ABANDON ( n str n -- n ) {: dir pre:str nameu :}
@@ -1920,7 +1918,7 @@ private
    fd CLOSE-FD 0= if exit then
    OS-FILE:ERRNO {: cause:n :}
    tmp STAGE-DROP
-   E-FS-IO cause CAUSE-FAIL ;
+   cause E-FS-IO ERRNO-STOP ;
 
 \ The WITH-BYTES body: a sibling in dir, keyed by path's last name.
 : CACHED-RESERVE ( str str ^u8 NUM:alloc-byte-len -- str n )

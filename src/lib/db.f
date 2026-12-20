@@ -1143,7 +1143,7 @@ private
 : SYNC-SELECTED-DIR ( str -- ) {: dir:str :}
    dir FS-LOCK:OPEN-DIR {: f:fd :}
    [: [: f FD>N OS-FILE:FULL-SYNC 0<> if
-         OS-FILE:ERRNO FS:CAUSE! E-FS-SYNC throw
+         OS-FILE:ERRNO E-FS-SYNC FS:ERRNO-STOP
       then ;] s" directory sync failed" DURABLE ;]
    [: f FD>N OS-FILE:CLOSE ;] finally ;
 

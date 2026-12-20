@@ -22,7 +22,7 @@ require src/lib/os-file.f
 package FS-LOCK
 
 : FLOCK-FAIL ( -- )
-   OS-FILE:ERRNO FS:CAUSE! E-FS-IO throw ;
+   OS-FILE:ERRNO E-FS-IO FS:ERRNO-STOP ;
 
 \ Take the lock op names without waiting: false when another holder blocks it.
 : TRY-OP ( fd n -- bool )

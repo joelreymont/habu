@@ -56,7 +56,7 @@ FUNCTION: REMOVE-CALL fremovexattr ( n ^u8 -- i32 ) ;FUNCTION
    LOG:ERROR s" xattr" LOG:LINE
    call LOG:TEXT+ s"  " LOG:TEXT+ name LOG:TEXT+
    s" : " LOG:TEXT+ text LOG:TEXT+ LOG:;LINE
-   e FS:CAUSE! E-XATTR throw ;
+   e E-XATTR FS:ERRNO-STOP ;
 
 \ fgetxattr with no room answers the value's size instead of ERANGE.
 : GOT ( n n -- got )

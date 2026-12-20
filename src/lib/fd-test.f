@@ -5,8 +5,9 @@
 \ bounded wait for a readable pipe; a poll's window; a copied descriptor, and
 \ standard output and error sent to a pipe and given back; printing to a full
 \ device, to a pipe with no reader, with no standard output and through short
-\ writes; a profiler report to a full device; a pty's slave or a console a
-\ terminal, a pipe and a file not.
+\ writes; a profiler report to a full device; a full device's errno stated on
+\ WRITE-FULL's throw; a pty's slave or a console a terminal, a pipe and a file
+\ not.
 \ Run: bin/hb --load src/lib/fd-test.f
 \ A pipe holds far less than PAYLOAD, so one read answers short and READ-EXACT
 \ loops; a blocking write answers short only when a caught signal lands after
@@ -33,6 +34,7 @@ require src/lib/test/fd-limit.f
 require src/lib/os-file.f
 require src/lib/adt/result.f
 require src/lib/fd-fixture.f
+require src/lib/reason.f
 \ Windows' engine builds in no profiler, and PTY loads only on macOS and Linux.
 HB-TARGET-WINDOWS? 0= [if]
 require src/habu/profiler.f
@@ -558,6 +560,11 @@ HB-TARGET-WINDOWS? 0= [if]
 
 : REPORT-FULL ( -- )
    [: REPORT-LOST ;] WITH-FULL ;
+
+: WRITE-FULL-STATED ( -- )
+   [: [: FULL-WRITE ;] E-FS-IO TTHROWSQ
+      E-FS-IO REASON:TEXT$ s" No space left on device (errno 28)" T$= ;]
+   WITH-FULL ;
 [then]
 HB-TARGET-WINDOWS? [if]
 : SHORT-WRITE-PREMISE ( -- ) ;
@@ -567,6 +574,7 @@ HB-TARGET-WINDOWS? [if]
 : PRINT-CLOSED ( -- ) ;
 : PRINT-FULL ( -- ) ;
 : REPORT-FULL ( -- ) ;
+: WRITE-FULL-STATED ( -- ) ;
 [then]
 
 \ An append descriptor writes the next part at the end RESIZE leaves, once the
@@ -930,6 +938,7 @@ HB-TARGET-WINDOWS? [if]
    PRINT-CLOSED
    PRINT-FULL
    REPORT-FULL
+   WRITE-FULL-STATED
    BOUNDED-EDGES
    NONBLOCK-WRITE
    BOUNDED-SUCCESS

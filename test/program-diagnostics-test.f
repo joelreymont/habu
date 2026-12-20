@@ -397,6 +397,24 @@ create NEED-PATH PATH-CAP allot
 : NEED-FILE ( str str -- ) {: name:str text:str :}
    name NEED$ text FS:WRITE-ALL ;
 
+\ A write past the file-size limit, SIGXFSZ ignored, fails with EFBIG: the
+\ E-FS-IO FS:WRITE-ALL throws states the write's own errno.
+: FSIZE-WRITE ( -- )
+   s" fsize-write" {: label:str :}
+   s" fsize-write.out" NEED$ {: out:str :}
+   SB-RESET
+   S\" trap '' XFSZ; ulimit -f 1; printf '%s\n'" SB-APPEND
+   S\"  'require src/lib/error.f' 'require src/lib/fs.f'" SB-APPEND
+   S\"  'require src/lib/reason.f' '4096 BUFFER: PD-B'" SB-APPEND
+   S\"  ': PD-W ( -- ) s\" " SB-APPEND  out SB-APPEND
+   S\" \" PD-B 4096 >str FS:WRITE-ALL ;'" SB-APPEND
+   S\"  ': PD-GO ( -- ) [: PD-W ;] catch {: c:n :}" SB-APPEND
+   S\"  E-FS-IO REASON:TEXT$ type cr ;' 'PD-GO' | bin/hb" SB-APPEND
+   GE-HB-RESET  s" -c" GE-ARG+  SB$ GE-ARG+
+   s" /bin/sh" GE-RUN-ENV
+   S\" File too large (errno 27)\n" label GE-EXPECT-OUT
+   label GE-EXPECT-OK ;
+
 \ hb with arguments args in the fixture's directory dir.
 : NEED-RUN ( str str -- ) {: dir:str args:str :}
    SB-RESET  s" cd '" SB-APPEND  dir NEED$ SB-APPEND
@@ -464,6 +482,7 @@ create NEED-PATH PATH-CAP allot
    MAP-REJECTS
    HB-TARGET-LINUX? if MAP-LIMITED then
    FSIZE-START
+   FSIZE-WRITE
    s" test/program-diagnostic-long-row.f" 70 s" LONG-ROW-ARMED"
       s" error[E-MISMATCH]: LONG-ROW ends with n n" NEGATIVE
    s" test/program-diagnostic-long-quot.f" 70 s" LONG-QUOT-ARMED"

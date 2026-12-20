@@ -71,10 +71,11 @@ A-WORK-BYTES TASK:+USERS A-WORK-SLOT u8
    code 0<> if code cause exit then
    closing 0<> if E-FS-IO closing exit then
    0 0 ;
-: A-FINISH ( ^u8 n n -- )
-   A-SETTLE {: code:n cause:n :}
-   cause CAUSE!
-   code 0<> if code throw then ;
+\ Throws the caught code on: a walk that succeeded leaves nothing open, so
+\ cleanup's close can fail only beside a caught code.
+: A-FINISH ( ^u8 n n -- ) {: work:^ caught:n why:n :}
+   work caught why A-SETTLE nip CAUSE!
+   caught 0<> if caught throw then ;
 
 : A-SNAPSHOT ( str ^u8 -- ^u8 )
    {: src:str work:^ :}
@@ -137,7 +138,8 @@ A-WORK-BYTES TASK:+USERS A-WORK-SLOT u8
    parent name STR:DATA flags 0 OS-FILE:OPEN-AT
    dup 0 < if drop name OPEN-AT-FAIL then
    work A-NEXT!
-   work A-CUR-CELL A-CLOSE-SLOT dup 0<> if CAUSE! E-FS-IO throw then drop
+   work A-CUR-CELL A-CLOSE-SLOT {: closed:n :}
+   closed 0<> if closed E-FS-IO ERRNO-STOP then
    work A-NEXT@ work A-CUR!
    -1 work A-NEXT! ;
 
@@ -218,7 +220,7 @@ A-WORK-BYTES TASK:+USERS A-WORK-SLOT u8
    begin
       work A-CUR@ dst count off OS-FILE:PREAD {: got:n :}
       got 0 >= if got exit then
-      OS-FILE:ERRNO dup A-INTERRUPTED = if drop else CAUSE! E-FS-IO throw then
+      OS-FILE:ERRNO dup A-INTERRUPTED = if drop else E-FS-IO ERRNO-STOP then
    again ;
 \ The bytes read into the room, which starts at the file's offset n, until it
 \ fills or read answers 0, and whether read answered 0.
@@ -273,10 +275,7 @@ public
    work code cause A-FINISH
    opened >FD ;
 : OPEN-DIR-AT ( fd str -- fd )
-   false false A-OPEN-AT {: opened:n code:n cause:n :}
-   cause CAUSE!
-   code 0<> if code throw then
-   opened >FD ;
+   false false A-OPEN-AT CAUSE! drop >FD ;
 \ OPEN-DIR-AT's walk; none where it throws E-FS-OPEN or E-FS-IO, or a rejection
 \ with EINVAL. On Linux a symlink component is ENOTDIR (O_DIRECTORY first).
 : TRY-OPEN-DIR-AT ( fd str -- option<fd> )
@@ -301,13 +300,10 @@ public
    failed 0<> if v old VEC:RESIZE-N then
    why CAUSE!
    code 0<> if code throw then
-   failed 0<> if failed throw then ;
+   failed 0<> if why failed ERRNO-STOP then ;
 \ READ-FILE-AT's walk and regular check without the read, with its codes.
 : OPEN-FILE-AT ( fd str -- fd )
-   true false A-OPEN-AT {: opened:n code:n cause:n :}
-   cause CAUSE!
-   code 0<> if code throw then
-   opened >FD ;
+   true false A-OPEN-AT CAUSE! drop >FD ;
 \ OPEN-FILE-AT's walk: none where it throws, FS:ERRNO as it sets it (0 for an
 \ entry not regular) or EINVAL for a rejection.
 : TRY-OPEN-FILE-AT ( fd str -- option<fd> )
@@ -427,7 +423,7 @@ public
    COMPILE-READS:MISS
    buf SPAN:LEN 1 < if CAUSE-CLEAR E-FS-CAPACITY throw then
    file FD-LINKZ buf readlink {: got:n :}
-   got 0 < if E-FS-STAT throw then
+   got 0 < if ERRNO E-FS-STAT ERRNO-STOP then
    got buf SPAN:LEN >= if CAUSE-CLEAR E-FS-CAPACITY throw then
    CAUSE-CLEAR got ;
 \ An unnamed regular file of mode 0600 in the directory, which TRY-LINK-AT

@@ -1616,7 +1616,7 @@ target
 : ?SENT ( n -- )
    {: cause:n :}
    cause WHOLE = if exit then
-   cause FS:CAUSE!  E-FS-IO throw ;
+   cause E-FS-IO FS:ERRNO-STOP ;
 
 \ The held clock keeps a sample out between the report's reads of PROF-TOT
 \ and the counts.

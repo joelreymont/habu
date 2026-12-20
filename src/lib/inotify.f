@@ -72,7 +72,7 @@ FUNCTION: READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
    e FS:ERRNO$ {: text:str :}
    LOG:ERROR s" inotify" LOG:LINE
    s" read: " LOG:TEXT+ text LOG:TEXT+ LOG:;LINE
-   e FS:CAUSE! E-INOTIFY throw ;
+   e E-INOTIFY FS:ERRNO-STOP ;
 
 \ One read into the buffer: the bytes it read, and whether more may be pending.
 : READ-ONCE ( fd ^u8 -- n bool )

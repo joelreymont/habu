@@ -49,8 +49,7 @@ FUNCTION: STATX-CALL statx ( n ^u8 n n ^u8 -- i32 ) READ-ONLY ;FUNCTION
    LOG:ERROR s" fs-statx" LOG:LINE
    s" statx of fd " LOG:TEXT+ file FD>N LOG:INT+
    s" : " LOG:TEXT+ e FS:ERRNO$ LOG:TEXT+ LOG:;LINE
-   e FS:CAUSE!
-   E-FS-STAT throw ;
+   e E-FS-STAT FS:ERRNO-STOP ;
 
 \ statx asking for the mask's fields; whether stx_mask reports any of them.
 : STATX ( fd n -- bool ) {: file:fd mask:n :}

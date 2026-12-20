@@ -48,7 +48,7 @@ STRUCTURE listing DERIVE addr
 : OPEN ( ^listing str -- ) {: ls:^ path:str :}
    path FS:>PATHZ COMPILE-READS:FILE+
    OS-FILE:OPEN-RD {: handle:n :}
-   handle 0 < if E-OPEN throw then
+   handle 0 < if FS:ERRNO E-OPEN FS:ERRNO-STOP then
    handle ls LISTING-FD ! ;
 
 \ "." under the caller's directory: an open file description of its own, so
@@ -57,14 +57,14 @@ STRUCTURE listing DERIVE addr
    COMPILE-READS:MISS
    dir FD>N S\" .\z" STR:DATA FS:OPEN-DIR-FLAGS 0 OS-FILE:OPEN-AT
    {: handle:n :}
-   handle 0 < if OS-FILE:ERRNO FS:CAUSE! E-OPEN throw then
+   handle 0 < if OS-FILE:ERRNO E-OPEN FS:ERRNO-STOP then
    handle ls LISTING-FD ! ;
 
 
 : READ-BLOCK ( ^listing -- n ) {: ls:^ :}
    ls LISTING-FD @ ls LISTING-BLOCK ls LISTING-BASE
    OS-FILE:GETDIRENTRIES64 {: got:n :}
-   got 0 < if E-READ throw then
+   got 0 < if FS:ERRNO E-READ FS:ERRNO-STOP then
    got ;
 
 

@@ -25,7 +25,8 @@ STAT-CAP PATHZ-CAP + constant WORK-BYTES
    buffer OS-FILE:LIBC-DEV@ buffer STAT-INO-OFF + LE:U64@ ;
 
 : FD-IDENTITY ( fd ^u8 -- n n ) {: file buffer :}
-   file FD>N buffer OS-FILE:FSTAT 0<> if E-FS-STAT throw then
+   file FD>N buffer OS-FILE:FSTAT
+   0<> if OS-FILE:ERRNO E-FS-STAT ERRNO-STOP then
    buffer DEVICE-INODE ;
 
 : COMPARE-FDS ( fd fd ^u8 NUM:alloc-byte-len -- bool )
