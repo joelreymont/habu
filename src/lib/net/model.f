@@ -6692,7 +6692,7 @@ private
    c MODEL-CALL:RESEND-WAIT @ min ;
 
 \ A random ms of 0 to the bound; the bound, a legal rest, when the draw
-\ fails, which entropy.f has logged.
+\ fails (E-FILL), whose stated text this drops.
 : JITTER ( n -- n )
    {: bound:n :}
    [: ENTROPY:RANDOM ;] catch {: drawn code:n :}

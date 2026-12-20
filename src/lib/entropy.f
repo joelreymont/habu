@@ -1,13 +1,16 @@
 \ entropy.f - one cell from the host's secure generator: libc getentropy
 \ (macOS; glibc 2.25 and later), on Windows bcrypt's BCryptGenRandom.
 \ RANDOM blocks only until the generator is first seeded. A failed call is
-\ logged with its errno, on Windows its NTSTATUS, then E-FILL.
+\ E-FILL, stated on the throw with the call's name and its errno, on Windows
+\ its NTSTATUS, and not logged: a caller may go on without the cell, as
+\ MODEL's rest jitter does.
 \ STORAGE CLASS. TASK-LOCAL: the call writes through a pointer, so its cell
 \ is a TASK:+USER slot.
 
 require src/lib/error.f
 require src/lib/ffi-abi.f
-require src/lib/log.f
+require src/lib/reason.f
+require src/lib/fmt.f
 require src/lib/task.f
 
 package ENTROPY
@@ -24,9 +27,8 @@ TASK:+USER DRAWN n
 
 : FILL-FAILED ( str n -- )
    {: what:str code:n :}
-   LOG:ERROR s" entropy" LOG:LINE what LOG:TEXT+
-      code LOG:INT+ LOG:;LINE
-   E-FILL throw ;
+   REASON:OPEN  what REASON:APPEND  code FMT:INT$ REASON:APPEND
+   E-FILL REASON:STOP ;
 
 HB-TARGET-WINDOWS? 0= [if]
 PROCESS-SYMBOLS
