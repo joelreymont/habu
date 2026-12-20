@@ -16,6 +16,7 @@ require src/core/exit-status.f
 require src/lib/test-fsm.f
 require src/lib/test/assert.f
 require src/lib/test/wait.f
+require src/habu/task-abi.f
 require src/lib/task.f
 require src/lib/adt/result.f
 require src/lib/fs.f
@@ -30,13 +31,31 @@ package DB-TEST
 
 HB-TARGET-LINUX? [if]
 \ A case acts once its waiters are parked in the turn's FIFO, which no
-\ public word answers: a waiter parks in TASK:WAIT, futex(2), and nothing
-\ else blocks there while a case counts, so TEST-WAIT:FUTEX-BLOCKED rises by
-\ one as each waiter parks.
+\ public word answers: a waiter parks in AWAIT's TASK:WAIT, in futex(2) on
+\ its own task's park, so the case reads the threads blocked on a word of
+\ that park (TEST-WAIT:FUTEX-WAITERS), never a count of every thread's
+\ futex(2), which any other park raises. Only the main thread reads
+\ TEST-WAIT, as its buffers require; each wait ends within CASE-NS or fails
+\ the case with a line naming what did not come.
+EXPORT DB:DATABASE-GC-TASK
 TYPED-VARIABLE TDB DB:database
 variable SEEN      \ the served waiters' ids, one decimal digit each
 variable STARTED   \ waiters that began
-variable BASE      \ threads in futex(2) before the case's first waiter
+10000000000 constant CASE-NS
+\ Asks the predicate until it answers true, or n ns pass: whether it did.
+: SOON-IN ( [ -- bool ] n -- bool ) {: q span:n :}
+   mono-ns span + {: deadline:n :}
+   begin q execute 0= while
+      mono-ns deadline > if false exit then
+      1 >MS TASK:SLEEP
+   repeat true ;
+: SOON ( [ -- bool ] -- bool ) CASE-NS SOON-IN ;
+\ The case failed with a line naming what did not come in time; the run
+\ ends here, since its tasks may still hold the turn.
+: LATE ( str -- ) T-FAIL-AS E-PROC-TIMEOUT throw ;
+\ The bytes of the task's park, the semaphore its TASK:WAIT blocks on.
+: PARK ( ^n -- ^u8 n ) BYTE-VIEW TASK-ABI:PARK-OFF + TASK-ABI:SEMAPHORE-BYTES ;
+: PARKED? ( ^n -- bool ) PARK TEST-WAIT:FUTEX-WAITERS 0<> ;
 create DIR PATH-CAP allot
 variable DIR-U
 create PAGES-AT PATH-CAP allot
@@ -77,7 +96,7 @@ create MAKER DB:HANDLE-BYTES allot
    E-FS-OPEN REASON:TEXT$ s" /nonexistent/zz" STR:CONTAINS? TTRUE ;
 
 : CASE-RESET ( -- )
-   0 SEEN !  0 STARTED !  TEST-WAIT:FUTEX-BLOCKED BASE ! ;
+   0 SEEN !  0 STARTED ! ;
 
 \ A write on the store through a session of its own, as each task leases.
 : TURN-WRITE ( R [ R -- S ] -- S ) {: body :}
@@ -93,18 +112,24 @@ create MAKER DB:HANDLE-BYTES allot
    [: SERVE ;] TURN-WRITE
    0 TASK:RETURN ;
 
-\ Starts the waiter, the case's k-th, and answers it once it is parked;
-\ one that ended instead fails the case.
+\ Starts the waiter, the case's k-th, and answers it once it is parked:
+\ past its count of STARTED, its only park is AWAIT's. One that ended
+\ instead fails the case.
 : QUEUED ( [ -- ] n -- ^n ) {: body k:n :}
    TASK:MIN-STACK TASK:NEW {: t:^ :}
    body t TASK:ACTIVATE
-   STARTED k t TEST-WAIT:FOR-CELL
-   [: BASE @ k + TEST-WAIT:FUTEX-BLOCKED <= t TASK:DONE? or ;]
-   TEST-WAIT:POLL
+   [: STARTED atomic@ k < 0= t TASK:DONE? or ;] SOON 0= if
+      s" a waiter's start" LATE
+   then
+   [: t PARKED? t TASK:DONE? or ;] SOON 0= if
+      s" a waiter parking in the turn" LATE
+   then
    t TASK:DONE? TFALSE
    t ;
 
+\ The task ended within CASE-NS with 0, joined and freed.
 : JOINED ( ^n -- ) {: t:^ :}
+   [: t TASK:DONE? ;] SOON 0= if s" a waiter's end" LATE then
    t TASK:JOIN MATCH result
       ok OF 0 T= ENDOF
       err OF throw ENDOF
@@ -176,25 +201,27 @@ variable ORPHAN-U
 
 \ Answers more work on its first call, so the collector calls it again on
 \ its next pass, after its first collection; that call writes once the
-\ case holds the turn, and later calls do nothing.
+\ case holds the turn, and later calls do nothing. Its wait outlasts the
+\ main thread's before HELD, which, ending first, names the failure; a
+\ wait that ends unanswered skips the write.
 : MAINT ( ^DB:database -- bool ) drop
    CALLS atomic@ 1+ dup CALLS atomic! {: n:n :}
    n 1 = if true exit then
    n 2 = if
-      [: HELD atomic@ 0<> ;] TEST-WAIT:POLL
-      [: ;] TURN-WRITE
+      [: HELD atomic@ 0<> ;] 3 CASE-NS * SOON-IN if [: ;] TURN-WRITE then
    then false ;
 
 \ Ascending keys whose commit passes NEXT-GC-CHECK's 1024 pages.
 24000 constant BULK-KEYS
 : BULK-BODY ( -- ) BULK-KEYS 0 do i 100 + i DB:PUT loop ;
 
-\ Holds the turn until the callback's write waits parked in it. The count
-\ starts while the collector sleeps in MAINT's POLL, outside futex(2).
+\ Holds the turn until the callback's write waits parked in it: the
+\ collector, inside MAINT's second call, sleeps in TASK:SLEEP until HELD,
+\ so its only park after that is AWAIT's.
 : HOLD-BODY ( -- )
-   TEST-WAIT:FUTEX-BLOCKED {: base:n :}
+   TDB DATABASE-GC-TASK @ {: gc:^ :}
    1 HELD atomic!
-   [: base TEST-WAIT:FUTEX-BLOCKED < ;] TEST-WAIT:POLL ;
+   [: gc PARKED? ;] SOON 0= if s" the collector's write parking in the turn" LATE then ;
 
 \ The bulk write's GC-SIGNAL wakes the collector while its callback waits
 \ for HELD; the callback's write then queues behind HOLD-BODY's, and
@@ -206,11 +233,15 @@ variable ORPHAN-U
    s" a collection request outlives a wake the turn's wait takes" T-LABEL
    0 CALLS !  0 HELD !  ORPHAN-SETUP
    TDB ['] MAINT DB:START-GC-WITH
-   [: [: CALLS atomic@ 2 >= ;] TEST-WAIT:POLL
+   [: [: CALLS atomic@ 2 >= ;] SOON 0= if
+         s" the collector's second maintenance call" LATE
+      then
       ORPHAN$ s" " FS:WRITE-ALL
       ['] BULK-BODY TURN-UPDATE
       ['] HOLD-BODY TURN-WRITE
-      [: ORPHAN$ FS:EXISTS? 0= ;] TEST-WAIT:POLL ;]
+      [: ORPHAN$ FS:EXISTS? 0= ;] SOON 0= if
+         s" the collection removing the orphan" LATE
+      then ;]
    [: TDB DB:STOP-GC ;] finally ;
 
 \ A write whose body throws gives the turn back: the next write runs.
@@ -227,7 +258,7 @@ variable ORPHAN-U
    [: DIR$ FS:REMOVE-TREE ;] finally ;
 [then]
 HB-TARGET-LINUX? 0= [if]
-\ FUTEX-BLOCKED reads Linux's /proc: elsewhere the turn's cases do not run.
+\ FUTEX-WAITERS reads Linux's /proc: elsewhere the turn's cases do not run.
 : TURN-CASES ( -- ) ;
 [then]
 
