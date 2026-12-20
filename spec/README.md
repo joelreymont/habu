@@ -2448,7 +2448,11 @@ keeps every mark. The model has one store, so a map's tree is always the
 handle's. It has POSIX growth: on Windows a map grows only once the file
 holds twice its newest extent, so a handle's map may not cover its end
 there; KIND-AT answers no kind past the extent, so such a page is read and
-checked unmapped. CONFIGURE, which drops the database's pin on its map
+checked unmapped. A transaction's read of a body page it wrote past
+COMMITTED-END (OWN?, in BODY-PAGE) is answered from the writer's map,
+unchecked and unmarked, when the map already covers it, else read and
+checked as before; the model has no step for it, as the read changes no
+modelled state. CONFIGURE, which drops the database's pin on its map
 before any session opens, is not modelled. Each
 `Db-<mutant>.cfg` sets `Mutant` to break one property, one of these or
 `MapFreed`, `Safe`, `NoEarlyRetire`, `PinStability` or `Progress`, and

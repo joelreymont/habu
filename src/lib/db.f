@@ -616,7 +616,8 @@ CAST: >REMOTE ( n -- ^remote )
    then
    EXTENT @ begin id over EXTENT-FROM @ <= while EXTENT-OLDER @ repeat
    {: e:^extent :} e EXTENT-KINDS @ id e EXTENT-FROM @ - 1- + ;
-\ Asked only for a page KIND-AT answered, which the handle's EXTENT covers.
+\ Asked only for a page the handle's EXTENT covers, one KIND-AT or OWN?
+\ answered.
 : MAPPED ( n -- ^u8 ) 1- PAGE-BYTES * EXTENT @ EXTENT-BASE @ swap + ;
 \ The kind of page id, 0 where KIND-AT has no byte for it.
 : KIND ( n -- n ) KIND-AT dup NULL-PTR = if drop 0 else c@ then ;
@@ -626,6 +627,10 @@ CAST: >REMOTE ( n -- ^remote )
 : TREE! ( n -- ) 1 KIND! ;
 : BODY? ( n -- bool ) KIND 2 = ;
 : BODY! ( n -- ) 2 KIND! ;
+\ Whether id is past COMMITTED-END and in the map. Within BODY-LIMIT such a
+\ page is one the open transaction wrote whole and nothing rewrites: no check.
+: OWN? ( n -- bool ) {: id:n :}
+   id COMMITTED-END @ > EXTENT? and if id EXTENT @ EXTENT-CAP @ <= else false then ;
 
 \ BEGIN LEAN GENERATED DROP-DATA
 : DROP-DATA ( -- )
@@ -1468,7 +1473,7 @@ HEIGHT-LIMIT 1+ constant COMPACT-BODY-LEVEL
    TX @ 1 = id BODY-END @ 1+ = and BODY-USED @ 0<> and if
       BODY-OUT ENTRY-OFF + BODY-USED @ COMPACT-BODY-LEVEL exit
    then
-   id BODY? if id MAPPED else
+   id BODY? id OWN? or if id MAPPED else
       BODY-IN {: buf:^ :}
       buf 24 + LE:U64@ id <> if
          [: id buf READ-SEALED ;] catch dup 0<> if 0 buf 24 + LE:U64! throw then drop

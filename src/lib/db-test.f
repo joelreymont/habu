@@ -13,7 +13,8 @@
 \ A database's handles share its pages file's map: a page one snapshot
 \ checked is read by no later snapshot or writer, a writer reads its own
 \ commits' pages once, and a map that grows keeps its marks; a map a
-\ writer made, kept past its close, leaves the store's lock free.
+\ writer made, kept past its close, leaves the store's lock free. A
+\ transaction reads the body pages it wrote that its map covers, unchecked.
 \ Run: bin/hb --load src/lib/db-test.f
 
 require src/core/exit-status.f
@@ -439,12 +440,84 @@ variable MAP-KEYS     \ keys 1 to MAP-KEYS hold their own number
       MAP-STEPS ;]
    [: MAP-DIR$ FS:REMOVE-TREE ;] finally ;
 
+HB-TARGET-WINDOWS? 0= [if]
+\ The map made on open spans twice the store's pages, so it covers the bodies
+\ past COMMITTED-END; after an abort the next transaction reuses their ids.
+create OWN-HANDLE DB:HANDLE-BYTES allot
+create OWN-DIR PATH-CAP allot
+variable OWN-DIR-U
+create OWN-PAGES PATH-CAP allot
+variable OWN-PAGES-U
+create OWN-ROOT PATH-CAP allot
+variable OWN-ROOT-U
+8 constant OWN-BODIES
+300 constant OWN-LEN
+3000 constant OWN-KEY \ body keys follow MAP-STEP's tree keys
+41 constant OWN-KIND
+create OWN-WANT OWN-LEN allot
+create OWN-GOT OWN-LEN allot
+create OWN-POS OWN-BODIES cells allot
+: OWN-DIR$ ( -- str ) OWN-DIR OWN-DIR-U @ >str ;
+: OWN-PATHS ( -- str str )
+   OWN-PAGES OWN-PAGES-U @ >str OWN-ROOT OWN-ROOT-U @ >str ;
+: OWN-TREE ( -- ) MAP-STEP 1+ 1 do i i DB:PUT loop ;
+\ Body k of round r into OWN-WANT.
+: OWN-FILL ( n n -- ) {: k:n r:n :}
+   OWN-LEN 0 do i 7 * k 13 * + r 101 * + 251 mod >U8 OWN-WANT i + c! loop ;
+: OWN-WANT$ ( -- str ) OWN-WANT OWN-LEN >str ;
+: OWN-PUT ( n -- ) {: r:n :}
+   OWN-BODIES 0 do i r OWN-FILL OWN-KEY i + OWN-KIND OWN-WANT$ DB:PUT-BODY loop
+   OWN-BODIES 0 do OWN-KEY i + DB:GET TTRUE OWN-POS i cells + ! loop ;
+: OWN-READ ( n n -- ) {: k:n r:n :}
+   k r OWN-FILL OWN-KEY k + OWN-POS k cells + @ {: key:n pos:n :}
+   key pos OWN-GOT OWN-LEN DB:READ-BODY OWN-LEN T= OWN-KIND T=
+   OWN-GOT OWN-LEN >str OWN-WANT$ T$=
+   key pos OWN-WANT$ DB:BODY-MATCH? TTRUE ;
+\ Round r's bodies written, then read; the pages the reads read and checked.
+: OWN-ROUND ( n -- n ) {: r:n :}
+   DB:TX-BEGIN r OWN-PUT [: OWN-BODIES 0 do i r OWN-READ loop ;] READS ;
+2000 constant OWN-LONG-LEN
+create OWN-LONG OWN-LONG-LEN allot
+: OWN-LONG$ ( -- str ) OWN-LONG OWN-LONG-LEN >str ;
+\ A new store's map spans two pages, so most of a body on pages 2 to 6 lies
+\ past it; those pages are read and checked.
+: OWN-PAST ( -- n )
+   OWN-LONG-LEN 0 do i 11 * 251 mod >U8 OWN-LONG i + c! loop
+   DB:TX-BEGIN OWN-KEY OWN-KIND OWN-LONG$ DB:PUT-BODY
+   OWN-KEY DB:GET TTRUE {: pos:n :}
+   [: OWN-KEY pos OWN-LONG$ DB:BODY-MATCH? TTRUE ;] READS DB:TX-ABORT ;
+: OWN-STEPS ( -- )
+   OWN-PATHS DB:CREATE-STORE
+   s" a body past its transaction's map is read and checked" T-LABEL
+   OWN-PAST 0 > TTRUE
+   ['] OWN-TREE DB:WITH-TRANSACTION DB:CLOSE
+   OWN-PATHS DB:OPEN
+   s" a transaction reads its own body pages unchecked" T-LABEL
+   1 OWN-ROUND 0 T= DB:TX-ABORT
+   s" after an abort a transaction reads its own new bodies unchecked" T-LABEL
+   2 OWN-ROUND 0 T= DB:TX-ABORT
+   DB:CLOSE ;
+: OWN-CASES ( -- )
+   s" hb-db-own" FS:MKTEMP-DIR {: made:str :}
+   made STR:DATA OWN-DIR made STR:LEN BYTE-COPY made STR:LEN OWN-DIR-U !
+   OWN-DIR$ s" pages" OWN-PAGES FS:JOIN-PATH OWN-PAGES-U !
+   OWN-DIR$ s" root" OWN-ROOT FS:JOIN-PATH OWN-ROOT-U !
+   [: OWN-HANDLE ['] OWN-STEPS DB:WITH-HANDLE ;]
+   [: OWN-DIR$ FS:REMOVE-TREE ;] finally ;
+[then]
+HB-TARGET-WINDOWS? [if]
+\ A Windows view spans only the pages the file held when mapped, so a
+\ transaction's own pages lie past it and are read and checked.
+: OWN-CASES ( -- ) ;
+[then]
+
 : RUN ( -- )
    T-RESET
    FILE-FAULT-CASES
    FAULT-CASES
    COMMITS-CASES
    MAP-CASES
+   OWN-CASES
    s" src/lib/db.f" s" COMMIT-PUBLICATION" s" DbCommit" TEST-FSM:TABLE-IS-MODEL
    TURN-CASES
    T-REPORT ;
