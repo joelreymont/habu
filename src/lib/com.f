@@ -22,10 +22,10 @@
 \ 0x80004003, and no description: the library's defined failure for a null
 \ `this`, where DispCallFunc would call the vtable offset as an address, and
 \ .NET throws NullReferenceException. Releasing a null releases nothing.
-\ STORAGE CLASS. TASK-LOCAL: the latest E-COM's HRESULT, whether it took a
-\ description, and the description, a vector the task's ending releases (the
-\ main task's lasts the process), the VARIANT AddRef and Release answer into,
-\ and RELEASE-IF's gate.
+\ STORAGE CLASS. TASK-LOCAL: the latest E-COM's or RESTATE's HRESULT, whether
+\ it took a description, and the description, a vector the task's ending
+\ releases (the main task's lasts the process), the VARIANT AddRef and
+\ Release answer into, and RELEASE-IF's gate.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/arena.f
 require src/lib/adt/option.f
@@ -189,8 +189,8 @@ CAST: >UNKNOWN-CELL ( ^u8 -- ^unknown )
 \ A BSTR's characters, SysStringByteLen bytes long.
 CAST: BSTR>BYTES ( n -- ^u8 )
 
-\ The task's latest E-COM: its HRESULT, its description, none until the
-\ task's first, and whether it took one, LAST-TEXT's bytes empty when not.
+\ The task's latest E-COM or RESTATE: its HRESULT, its description, none until
+\ the task's first, and whether it took one, LAST-TEXT's bytes empty when not.
 TASK:+USER LAST-HR n
 TASK:+USER LAST-TEXT nullable<VEC:vector<u8>>
 TASK:+USER LAST-TOOK bool
@@ -309,7 +309,7 @@ private
    [: TEXT-REGISTER ;] catch {: code:n :}
    code 0<> if TEXT-DISPOSE code throw then ;
 
-\ The task's description, made at its first E-COM.
+\ The task's description, made at its first E-COM or RESTATE.
 : TEXT-OPEN ( -- ^VEC:vector<u8> )
    LAST-TEXT @ MATCH nullable
       none OF TEXT-MAKE ENDOF
@@ -323,6 +323,44 @@ private
 : APPEND-BSTR ( n ^VEC:vector<u8> -- )
    {: b:n v:^ :}
    [: b v COPY-BSTR ;] [: b SYS-FREE ;] finally ;
+
+public
+
+\ The BSTR's text copied into the arena; the BSTR is freed. A null BSTR is
+\ the empty text.
+: BSTR> ( ^ARENA:arena n -- str )
+   {: a:^ b:n :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   b 0<> if b v APPEND-BSTR then
+   v VEC:BYTES ;
+
+\ BSTR> answering some of the text, empty for a zero-length BSTR, and none
+\ for a null one, which .NET reads as a null string.
+: BSTR>? ( ^ARENA:arena n -- option<str> )
+   {: a:^ b:n :}
+   b 0= if OPTION:NONE exit then
+   a b BSTR> OPTION:SOME ;
+
+private
+
+\ FAIL-BY's and RESTATE's one store. The description may be the latest's own
+\ bytes and its copy may throw, so the copy comes before they or a cell change.
+: LATEST! ( n option<str> -- )
+   {: code:n d:option<str> :}
+   TEXT-OPEN {: v:^ :}
+   d MATCH option
+      none OF v 0 VEC:RESIZE false ENDOF
+      some OF {: s:str :}
+         v VEC:COUNT {: k:n :}
+         s v VEC:APPEND
+         v VEC:BYTES STR:DATA {: p:^ :}
+         p k + p s STR:LEN BYTE-COPY
+         v s STR:LEN VEC:RESIZE-N
+         true
+      ENDOF
+   ;MATCH {: took:bool :}
+   code LOW32 and LAST-HR !
+   took LAST-TOOK ! ;
 
 \ Takes the thread's error object and, when `vouched` answers true for it,
 \ answers its description's BSTR, the caller's to free: 0 for none.
@@ -343,13 +381,8 @@ private
 : FAIL-BY ( n [ ^ARENA:arena -- bool ] -- )
    {: code:n vouched :}
    code LOW32 and {: hr:n :}
-   TEXT-OPEN {: v:^ :}
-   [: vouched DESCRIBE ;] ARENA:WITH {: b:n :}
-   hr LAST-HR !
-   false LAST-TOOK !
-   v 0 VEC:RESIZE
-   b 0<> if b v APPEND-BSTR true LAST-TOOK ! then
-   v VEC:BYTES {: text:str :}
+   [: dup vouched DESCRIBE BSTR>? hr swap LATEST! ;] ARENA:WITH
+   TEXT-OPEN VEC:BYTES {: text:str :}
    LOG:ERROR s" com" LOG:LINE
    s" HRESULT 0x" LOG:TEXT+ hr 8 FMT:HEX-WIDTH$ LOG:TEXT+
    text STR:LEN 0<> if s" : " LOG:TEXT+ text LOG:TEXT+ then
@@ -626,23 +659,8 @@ public
    a 1 cells [: FREE-HELD-BSTR ;] ARENA:ALLOC-DISPOSE drop CELL-VIEW {: held:^ :}
    s NEW-BSTR dup held ! ;
 
-\ The BSTR's text copied into the arena; the BSTR is freed. A null BSTR is
-\ the empty text.
-: BSTR> ( ^ARENA:arena n -- str )
-   {: a:^ b:n :}
-   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   b 0<> if b v APPEND-BSTR then
-   v VEC:BYTES ;
-
-\ BSTR> answering some of the text, empty for a zero-length BSTR, and none
-\ for a null one, which .NET reads as a null string.
-: BSTR>? ( ^ARENA:arena n -- option<str> )
-   {: a:^ b:n :}
-   b 0= if OPTION:NONE exit then
-   a b BSTR> OPTION:SOME ;
-
-\ The task's latest E-COM: its HRESULT and the description it took, empty
-\ for none. Valid until the task's next E-COM.
+\ The task's latest E-COM or RESTATE: its HRESULT and the description it
+\ took, empty for none. Valid until the task's next E-COM or RESTATE.
 : FAILURE ( -- n str )
    LAST-HR @
    LAST-TEXT @ MATCH nullable
@@ -659,5 +677,9 @@ public
          LAST-TOOK @ if VEC:BYTES OPTION:SOME else drop OPTION:NONE then
       ENDOF
    ;MATCH ;
+
+\ Makes n's low 32 bits and the description the task's latest E-COM as the call
+\ that failed with them left it, before E-COM is thrown on; no log, no COM call.
+: RESTATE ( n option<str> -- ) LATEST! ;
 
 ;package

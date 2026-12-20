@@ -25,11 +25,16 @@
 \ ISupportErrorInfo, an empty one included, or not none when it answers
 \ S_FALSE or a failed HRESULT (or FAILURE then not the member's HRESULT),
 \ does not answer ISupportErrorInfo, set no error object or set one with no
-\ description; DONE not taking the text from an object that does not vouch.
+\ description; DONE not taking the text from an object that does not vouch;
+\ FAILURE or DESCRIPTION after RESTATE not its HRESULT's low 32 bits and
+\ description (some text, an empty one included, or none), on a task that
+\ already failed or one that never did, or not the bytes when they were
+\ FAILURE's or DESCRIPTION's own, or still an earlier failure's.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-object.f
 require src/lib/adt/option.f
+require src/lib/adt/result.f
 require src/lib/arena.f
 require src/lib/ffi-abi.f
 require src/lib/ffi-callback.f
@@ -39,6 +44,7 @@ require src/lib/le.f
 require src/lib/task.f
 require src/lib/test/assert.f
 require src/lib/utf16.f
+require src/lib/vector.f
 
 package COM-TEST
 private
@@ -69,6 +75,13 @@ $8000FFFF constant E-UNEXPECTED
 24 constant SINGLE-SLOT            \ the single-taking object's method
 32 constant RAISE-SLOT             \ the failing fake's method
 $80004005 constant E-FAIL
+
+\ FRESH-TASK, a task no COM call failed on, restates a failure; it leaves what
+\ FAILURE and DESCRIPTION then answered for the main task to check.
+TASK:MIN-STACK TASK:TASK FRESH-TASK
+TYPED-VARIABLE FRESH-HR n
+TYPED-VARIABLE FRESH-TEXT? bool
+TYPED-VARIABLE FRESH-SOME? bool
 
 GUID: WIC-FACTORY {cacaf262-9370-4615-a13b-9f5539da4c0a}
 GUID: IWIC-FACTORY {ec5ec8a9-c395-4314-9c77-54d7a935ff70}
@@ -556,6 +569,89 @@ CALLBACK: ON-RAISE ( n -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
    s" FAILURE after it answers the member's HRESULT, not the asking call's" T-LABEL
    COM:FAILURE drop E-FAIL T= ;
 
+\ FAILURE answers the HRESULT and the text, and DESCRIPTION some of the text.
+: SAID ( n str -- )
+   {: want:n text:str :}
+   COM:FAILURE {: hr:n got:str :}
+   hr want T=  got text T$=
+   COM:DESCRIPTION text SOME$= ;
+
+\ The text copied into the arena, as a holder keeps a caught failure's.
+: KEPT ( ^ARENA:arena str -- str )
+   {: a:^ text:str :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   text v VEC:APPEND
+   v VEC:BYTES ;
+
+: TEST-RESTATE ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" CREATE-INSTANCE of an unregistered class throws E-COM" T-LABEL
+   [: a UNREGISTERED IUNKNOWN COM:CREATE-INSTANCE drop ;] COM:E-COM TTHROWSQ
+   COM:FAILURE {: hr:n text:str :}
+   hr {: was:n :}
+   a text KEPT {: kept:str :}
+   s" a member through NULL throws E-COM" T-LABEL
+   [: a COM:NULL 24 0 COM:METHOD COM:DONE ;] COM:E-COM TTHROWSQ
+   was kept OPTION:SOME COM:RESTATE
+   s" RESTATE after another E-COM makes the kept failure the latest" T-LABEL
+   was kept SAID
+   E-FAIL s" first" OPTION:SOME COM:RESTATE
+   s" RESTATE replaces the latest with its HRESULT and text" T-LABEL
+   E-FAIL s" first" SAID
+   E-UNEXPECTED OPTION:NONE COM:RESTATE
+   s" RESTATE of none: FAILURE answers empty text, DESCRIPTION none" T-LABEL
+   COM:FAILURE {: none-hr:n none-text:str :}
+   none-hr E-UNEXPECTED T=  none-text s" " T$=
+   COM:DESCRIPTION NONE?
+   E-FAIL s" " OPTION:SOME COM:RESTATE
+   s" RESTATE of some empty text: DESCRIPTION some empty text" T-LABEL
+   E-FAIL s" " SAID
+   E-FAIL s" kept text" OPTION:SOME COM:RESTATE
+   COM:FAILURE {: own-hr:n own:str :}
+   own-hr own OPTION:SOME COM:RESTATE
+   s" RESTATE of FAILURE's own bytes answers them" T-LABEL
+   E-FAIL s" kept text" SAID
+   COM:FAILURE nip 5 4 STR:SLICE {: tail:str :}
+   E-UNEXPECTED tail OPTION:SOME COM:RESTATE
+   s" RESTATE of the tail of FAILURE's own bytes answers it" T-LABEL
+   E-UNEXPECTED s" text" SAID
+   E-FAIL COM:DESCRIPTION COM:RESTATE
+   s" RESTATE of DESCRIPTION's own bytes answers them" T-LABEL
+   E-FAIL s" text" SAID
+   $FFFFFFFF80004005 OPTION:NONE COM:RESTATE
+   s" RESTATE stores the HRESULT's low 32 bits" T-LABEL
+   COM:FAILURE drop E-FAIL T=
+   1 OPTION:NONE COM:RESTATE
+   s" RESTATE stores an HRESULT without bit 31 as given" T-LABEL
+   COM:FAILURE drop 1 T= ;
+
+: ON-FRESH ( -- )
+   E-FAIL s" first" OPTION:SOME COM:RESTATE
+   COM:FAILURE {: hr:n text:str :}
+   hr FRESH-HR !
+   text s" first" STR:= FRESH-TEXT? !
+   COM:DESCRIPTION MATCH option
+      none OF false ENDOF
+      some OF s" first" STR:= ENDOF
+   ;MATCH FRESH-SOME? !
+   0 TASK:RETURN ;
+
+: TEST-RESTATE-TASK ( -- )
+   0 FRESH-HR !  false FRESH-TEXT? !  false FRESH-SOME? !
+   ['] ON-FRESH FRESH-TASK TASK:ACTIVATE
+   FRESH-TASK TASK:JOIN MATCH result
+      ok OF ENDOF
+      err OF ENDOF
+   ;MATCH {: rc:n :}
+   s" the task that restates on a task that never failed ends with 0" T-LABEL
+   rc 0 T=
+   s" RESTATE on a task that never failed: FAILURE answers its HRESULT" T-LABEL
+   FRESH-HR @ E-FAIL T=
+   s" RESTATE on a task that never failed: FAILURE answers its text" T-LABEL
+   FRESH-TEXT? @ TTRUE
+   s" RESTATE on a task that never failed: DESCRIPTION answers some text" T-LABEL
+   FRESH-SOME? @ TTRUE ;
+
 : RUN ( ^ARENA:arena -- )
    {: a:^ :}
    a TEST-TYPELIB
@@ -574,6 +670,7 @@ CALLBACK: ON-RAISE ( n -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
    a TEST-OWN-FULL
    a TEST-STALE
    a TEST-SUPPORT
+   a TEST-RESTATE
    a TEST-RETAIN
    a TEST-RELEASE-NOW
    a TEST-RETAIN-GATE
@@ -593,6 +690,7 @@ global
    T-RESET
    [: RUN ;] COM:WITH-STA
    TEST-LEAVE
+   TEST-RESTATE-TASK
    T-REPORT ;
 private
 ;package
