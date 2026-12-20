@@ -12,6 +12,21 @@
 \ build, rewrites no object of icode.f the first build wrote. Last, the copy's
 \ realpath entry gains a data cell, and its warm build is rejected: build-time
 \ code typed by the tree's entry would run hb's body.
+\ Every build takes a bundle under the test's directory holding one library
+\ and one licence text for the host, and writes its engine in that directory,
+\ so each places them beside it (docs/bootstrap.md "Bundle directory"); no
+\ build needs one of its own for that. The first build places both and
+\ records the text in LICENSES/.habu-bundle, keeping a text already in
+\ LICENSES/ that no record names. The bundle then drops its text while the
+\ record gains a line of another target, as that target's engine build into
+\ the directory writes, and the padded warm build removes the dropped text and
+\ keeps the other target's text, its line and the unrecorded text. The bundle
+\ takes its text back for the padded cold build, then drops it again while
+\ another target's line names it, and the noted warm build keeps it. A build
+\ whose LICENSES/ beside its engine is a link is refused before it writes its
+\ engine. A build whose bundle LICENSES/ holds a directory is refused before it
+\ writes its engine. macOS places no bundle file, so there each build checks
+\ only that.
 
 require src/lib/error.f
 require src/core/exit-status.f
@@ -26,6 +41,7 @@ require src/lib/engine-candidate.f
 require src/lib/tree-copy.f
 require tools/chain-run.f
 require src/lib/time.f
+require src/compiler/target/model.f
 
 package WARM-ENGINE-TEST
 private
@@ -37,6 +53,11 @@ PATH-CAP BUFFER: OBJ-ROOT   variable OBJ-ROOT-U   \ out-warm's obj directory
 PATH-CAP BUFFER: KEPT-ROOT  variable KEPT-ROOT-U  \ the first build's icode.f objects
 variable SEEN-N                                   \ the walk's paths its word counts
 variable ALL-SAME                                 \ SAME-ICODE's copies all match
+PATH-CAP BUFFER: TDIR       variable TDIR-U       \ the bundle's directory for the host
+PATH-CAP BUFFER: BLIC                             \ its LICENSES/
+PATH-CAP BUFFER: PUT-PATH
+256 BUFFER: HELD                                  \ a placed file's bytes
+256 BUFFER: WANT            variable WANT-U       \ a record's expected lines
 1 17 lshift constant PRIMS-CAP
 create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
 
@@ -46,6 +67,113 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
 : AT$ ( str -- str ) {: s:str :}
    ROOT$ s JOINED FS:JOIN-PATH {: ju:n :}
    JOINED ju >str ;
+
+\ The host's bundle and its licence texts, and LICENSES/ beside the engines.
+: TDIR$ ( -- str ) TDIR TDIR-U @ >str ;
+: BLIC$ ( -- str ) TDIR$ s" LICENSES" BLIC FS:JOIN-PATH {: u:n :} BLIC u >str ;
+: OUT-LIC$ ( -- str ) s" LICENSES" AT$ ;
+
+: HOST$ ( -- str ) RTARGET:HOST-TARGET RTARGET:PROFILE@ RTARGET:PLATFORM-NAME ;
+
+\ A target other than the host: its record lines and text stand for its engine
+\ build into the test's directory, which as a cross-build would show nothing more.
+: OTHER$ ( -- str )
+   HOST$ s" windows-x86-64" STR:= if s" linux-x86-64" exit then
+   s" windows-x86-64" ;
+
+: LIB$ ( -- str ) s" warm-engine-lib" ;
+: TEXT$ ( -- str ) s" warm-engine-COPYING" ;
+: FOREIGN$ ( -- str ) s" warm-engine-foreign" ;
+: OTHER-TEXT$ ( -- str ) s" warm-engine-other" ;
+: RECORD$ ( -- str ) s" .habu-bundle" ;
+
+\ dir/name, in PUT-PATH.
+: IN$ ( str str -- str ) PUT-PATH FS:JOIN-PATH {: u:n :} PUT-PATH u >str ;
+
+\ dir/name holding data, dir made.
+: PUT ( str str str -- ) {: dir:str name:str data:str :}
+   dir FS:MAKE-DIRS
+   dir name IN$ data FS:WRITE-ALL ;
+
+\ dir/name is a file holding want.
+: HOLDS ( str str str -- ) {: dir:str name:str want:str :}
+   dir name IN$ {: p:str :}
+   p FS:FILE? TTRUE
+   p FS:FILE? 0= if exit then
+   p HELD 256 FS:READ-ALL {: got:n :}
+   HELD got >str want T$= ;
+
+: ABSENT ( str str -- ) IN$ FS:TRY-LSTAT TFALSE ;
+
+: WANT+ ( str -- ) {: s:str :}
+   s STR:DATA WANT WANT-U @ + s STR:LEN BYTE-COPY  s STR:LEN WANT-U +! ;
+
+\ A record line `<target> <name>`.
+: LINE+ ( str str -- ) {: t:str n:str :}
+   t WANT+ s"  " WANT+ n WANT+ S\" \n" WANT+ ;
+
+: WANT$ ( -- str ) WANT WANT-U @ >str ;
+
+\ The record holds the lines LINE+ gave since WANT-U was cleared.
+: RECORDED ( -- ) OUT-LIC$ RECORD$ WANT$ HOLDS ;
+
+: BUNDLE ( -- )
+   s" bundle" AT$ HOST$ TDIR FS:JOIN-PATH TDIR-U !
+   TDIR$ LIB$ s" its library" PUT
+   BLIC$ TEXT$ s" its licence text" PUT
+   OUT-LIC$ FOREIGN$ s" no bundle's text" PUT ;
+
+: PLACED ( -- )
+   HB-TARGET-MACOS? if
+      s" a macOS engine build places no bundle file" T-LABEL
+      ROOT$ LIB$ ABSENT  exit
+   then
+   s" an engine build places the bundle's library beside it" T-LABEL
+   ROOT$ LIB$ s" its library" HOLDS
+   s" an engine build places the bundle's licence text in LICENSES/" T-LABEL
+   OUT-LIC$ TEXT$ s" its licence text" HOLDS
+   s" an engine build records the text it placed" T-LABEL
+   0 WANT-U !  HOST$ TEXT$ LINE+  RECORDED
+   s" a text in LICENSES/ before any record is kept" T-LABEL
+   OUT-LIC$ FOREIGN$ s" no bundle's text" HOLDS ;
+
+\ The bundle drops its text, and another target's engine build has placed and
+\ recorded a text of its own.
+: DROP-TEXT ( -- )
+   HB-TARGET-MACOS? if exit then
+   BLIC$ TEXT$ IN$ FS:REMOVE-FILE
+   OUT-LIC$ OTHER-TEXT$ s" another target's text" PUT
+   0 WANT-U !  OTHER$ OTHER-TEXT$ LINE+
+   OUT-LIC$ RECORD$ IN$ WANT$ FS:APPEND-FILE ;
+
+: DROPPED ( -- )
+   HB-TARGET-MACOS? if exit then
+   s" a text the bundle dropped is removed" T-LABEL
+   OUT-LIC$ TEXT$ ABSENT
+   s" a text no record line names is kept" T-LABEL
+   OUT-LIC$ FOREIGN$ s" no bundle's text" HOLDS
+   s" another target's recorded text is kept" T-LABEL
+   OUT-LIC$ OTHER-TEXT$ s" another target's text" HOLDS
+   s" the record keeps another target's line and drops the dropped text's" T-LABEL
+   0 WANT-U !  OTHER$ OTHER-TEXT$ LINE+  RECORDED ;
+
+: RESTORE-TEXT ( -- )
+   HB-TARGET-MACOS? if exit then
+   BLIC$ TEXT$ s" its licence text" PUT ;
+
+\ The bundle drops its text again, which another target's line now names.
+: SHARE-TEXT ( -- )
+   HB-TARGET-MACOS? if exit then
+   BLIC$ TEXT$ IN$ FS:REMOVE-FILE
+   0 WANT-U !  OTHER$ TEXT$ LINE+
+   OUT-LIC$ RECORD$ IN$ WANT$ FS:APPEND-FILE ;
+
+: SHARED ( -- )
+   HB-TARGET-MACOS? if exit then
+   s" a text the bundle dropped stays while another target's line names it" T-LABEL
+   OUT-LIC$ TEXT$ s" its licence text" HOLDS
+   s" the record drops the host's line for it and keeps the other target's" T-LABEL
+   0 WANT-U !  OTHER$ OTHER-TEXT$ LINE+  OTHER$ TEXT$ LINE+  RECORDED ;
 
 \ A failed build shows its status and what it printed on both streams.
 : SHOW ( CMD:command n -- CMD:command ) {: rc:n :}
@@ -59,6 +187,7 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
    CMD:RESET
    s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+  s" --" CMD:ARG+
    s" --engine" CMD:ARG+
+   s" --bundle" CMD:ARG+  s" bundle" AT$ CMD:ARG+
    facts if s" --read-back-facts" CMD:ARG+ then
    s" -o" CMD:ARG+  dst AT$ CMD:ARG+
    s" HABU_OUT" out AT$ CMD:ENV+
@@ -71,6 +200,49 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
    RUN-BUILD {: rc:n :}
    rc 0<> if rc SHOW then
    rc 0 T= ;
+
+\ The build is refused for a LICENSES/ beside -o that is a link, before it
+\ writes its engine.
+: LINKED ( CMD:command -- CMD:command )
+   HB-TARGET-MACOS? if exit then
+   ROOT$ s" linked" IN$ FS:MAKE-DIRS
+   ROOT$ s" linked/LICENSES" JOINED-2 FS:JOIN-PATH {: u:n :}
+   OUT-LIC$ JOINED-2 u >str FS:MAKE-SYMLINK
+   s" a LICENSES/ beside -o that is a link is refused" T-LABEL
+   s" out-warm" s" linked/hb" false RUN-BUILD {: rc:n :}
+   rc EXIT-STATUS:DATAERR <> if rc SHOW then
+   rc EXIT-STATUS:DATAERR T=
+   CMD:ERR$ s" LICENSES is not a directory" STR:CONTAINS? TTRUE
+   s" a build refused for its LICENSES/ link writes no engine" T-LABEL
+   ROOT$ s" linked/hb" ABSENT ;
+
+\ The build is refused for a record line naming a path outside LICENSES/,
+\ before it writes its engine or removes the path.
+: MISRECORDED ( CMD:command -- CMD:command )
+   HB-TARGET-MACOS? if exit then
+   s" misrecorded" AT$ s" x" s" kept" PUT
+   0 WANT-U !  HOST$ s" ../x" LINE+
+   s" misrecorded/LICENSES" AT$ RECORD$ WANT$ PUT
+   s" a record line naming a path outside LICENSES/ is refused" T-LABEL
+   s" out-warm" s" misrecorded/hb" false RUN-BUILD {: rc:n :}
+   rc EXIT-STATUS:DATAERR <> if rc SHOW then
+   rc EXIT-STATUS:DATAERR T=
+   s" a refused build writes no engine and removes nothing" T-LABEL
+   ROOT$ s" misrecorded/hb" ABSENT
+   s" misrecorded" AT$ s" x" s" kept" HOLDS ;
+
+\ The build is refused for its bundle's LICENSES/ directory before it writes
+\ its engine.
+: REFUSED ( CMD:command -- CMD:command )
+   HB-TARGET-MACOS? if exit then
+   BLIC$ s" warm-engine-dir" IN$ FS:MAKE-DIRS
+   s" a bundle whose LICENSES/ holds a directory is refused" T-LABEL
+   s" out-warm" s" bad-hb" false RUN-BUILD {: rc:n :}
+   rc EXIT-STATUS:DATAERR <> if rc SHOW then
+   rc EXIT-STATUS:DATAERR T=
+   CMD:ERR$ s" is not a library file or LICENSES/ of files" STR:CONTAINS? TTRUE
+   s" a refused build writes no engine" T-LABEL
+   ROOT$ s" bad-hb" ABSENT ;
 
 \ The build is rejected for realpath's entry.
 : REJECTED ( CMD:command str str -- CMD:command )
@@ -164,19 +336,28 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
 : BUILDS ( CMD:command -- CMD:command )
    s" the copy builds cold" T-LABEL
    s" out-warm" s" first-hb" true BUILD
+   PLACED
    SHARED-UTIL
    KEEP-ICODES
    PAD
+   DROP-TEXT
    s" the padded copy builds warm" T-LABEL
    s" out-warm" s" warm-hb" false BUILD
+   DROPPED
    SAME-ICODES
+   RESTORE-TEXT
    s" the padded copy builds cold" T-LABEL
    s" out-cold" s" cold-hb" false BUILD
    NOTE
+   SHARE-TEXT
    s" the noted copy builds warm" T-LABEL
    s" out-warm" s" warm-hb-2" false BUILD
+   SHARED
    s" the noted copy builds cold" T-LABEL
    s" out-noted" s" noted-hb" false BUILD
+   LINKED
+   MISRECORDED
+   REFUSED
    WIDEN
    s" an entry whose cells differ from hb's is rejected" T-LABEL
    s" out-warm" s" wide-hb" REJECTED ;
@@ -186,6 +367,7 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
    ROOT$ s" icode" KEPT-ROOT FS:JOIN-PATH KEPT-ROOT-U !
    s" tree" AT$ TREE-COPY:BUILD-SOURCES
    s" tmp" AT$ FS:MAKE-DIRS
+   BUNDLE
    [: BUILDS ;] CMD:WITH-COMMAND
    s" the warm build writes the cold build's engine" T-LABEL
    s" warm-hb" s" cold-hb" SAME? TTRUE

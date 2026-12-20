@@ -193,12 +193,25 @@ declares an `$ORIGIN/` library needs the bundle's file for its target and
 fails, naming the path, when it is missing; a build of a program that declares
 none never reads the directory. An engine build (`--engine`) places every file
 of `<bundle>/<target>/` beside the engine, and the texts of its `LICENSES/`
-in `LICENSES/` there, replacing that directory whole so a text the bundle
-dropped does not stay, since an engine runs programs that may open any of
+in `LICENSES/` there, since an engine runs programs that may open any of
 them; a bundle with no directory for the target places nothing, and an entry
-that is neither a file nor `LICENSES/` of files fails the build. A macOS
+that is neither a file nor `LICENSES/` of files, or a text the record cannot
+name (`.habu-bundle`, or a name holding `\` or LF), fails the build. A macOS
 engine build places nothing either, since a macOS program opens the system's
 libcurl ([Requirements](#requirements)).
+
+`LICENSES/` beside the engine may hold texts no bundle placed, so the build
+keeps a record there, `LICENSES/.habu-bundle`: one line `<target> <name>`,
+ended by LF, per text an engine build for `<target>` placed. A build for
+target T removes `LICENSES/<name>`, only a regular file and never what a link
+names, when the record has `T <name>`, T's bundle `LICENSES/` lacks `<name>`
+and no line of another target names it. It then rewrites T's lines to name the
+texts it places, keeping every other target's lines, each that target's claim
+until its own next build, and copies the texts. A `LICENSES/` beside the
+engine that is not a directory, a record that is not a regular file, or a
+non-empty record line that is not a target's name, a space and a bare file
+name fails the build before it writes the engine (tools/hb-build-lib.f,
+HBB-LICENSES-PLACE).
 tools/install.f carries the candidate `bin/`'s copies of those files and
 texts into the installed tree, so the installed hb opens what its candidate
 opened; on macOS it carries none.

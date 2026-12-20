@@ -397,10 +397,13 @@ TYPED-VARIABLE HBB-SAME-OUT bool
 : HBB-LIB-SRC$ ( -- str ) HBB-LIB-SRC HBB-LIB-SRC-U @ >str ;
 : HBB-LIB-DST$ ( -- str ) HBB-LIB-DST HBB-LIB-DST-U @ >str ;
 
+: HBB-TARGET-NAME$ ( -- str )
+   HBB-TARGET @ RTARGET:PROFILE@ RTARGET:PLATFORM-NAME ;
+
 \ The bundle's file for the build's target, <bundle>/<target>/<file>, in
 \ HBB-LIB-SRC.
 : HBB-BUNDLED$ ( str -- str ) {: file:str :}
-   HBB-BUNDLE$ HBB-TARGET @ RTARGET:PROFILE@ RTARGET:PLATFORM-NAME
+   HBB-BUNDLE$ HBB-TARGET-NAME$
    HBB-LIB-DIR HBB-JOIN
    file HBB-LIB-SRC HBB-JOIN dup STR:LEN HBB-LIB-SRC-U ! ;
 
@@ -434,24 +437,31 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    HBB-SAME-LIB? if exit then
    HBB-LIB-DST$ [: HBB-LIB-FILL ;] HBB-REPLACE ;
 
-\ An engine runs any program, and a program may open any of the bundle's
-\ libraries through $ORIGIN/, so an engine build places each file of
-\ <bundle>/<target>/ beside -o, and each file of its LICENSES/, the licence
-\ texts those libraries carry, in LICENSES/ there, which it replaces whole so
-\ a text the bundle dropped does not stay. A bundle with no directory for the
-\ target places nothing, and neither does a macOS build, whose programs open
-\ the system's libcurl. An entry that is neither a file nor the directory
-\ LICENSES/, or a LICENSES/ entry that is no file, fails the build before -o
-\ changes. Links are followed.
+\ An engine build places <bundle>/<target>/ beside -o and its LICENSES/ texts
+\ in LICENSES/ there, by the record (docs/bootstrap.md "Bundle directory").
 : HBB-LICENSES$ ( -- str ) s" LICENSES" ;
+: HBB-RECORD-NAME$ ( -- str ) s" .habu-bundle" ;
+
+create HBB-OUT-LDIR PATH-CAP allot
+create HBB-REC PATH-CAP allot
+create HBB-DROP PATH-CAP allot
+TYPED-VARIABLE HBB-RECORD nullable<VEC:vector<u8>>   \ the record as read
+TYPED-VARIABLE HBB-NEXT nullable<VEC:vector<u8>>     \ the record to write
+TYPED-VARIABLE HBB-CLAIMED bool                       \ HBB-CLAIMED?'s answer
 
 \ <bundle>/<target>, in HBB-TDIR.
-: HBB-TDIR$ ( -- str )
-   HBB-BUNDLE$ HBB-TARGET @ RTARGET:PROFILE@ RTARGET:PLATFORM-NAME
-   HBB-TDIR HBB-JOIN ;
+: HBB-TDIR$ ( -- str ) HBB-BUNDLE$ HBB-TARGET-NAME$ HBB-TDIR HBB-JOIN ;
 
 \ <bundle>/<target>/LICENSES, in HBB-LDIR.
 : HBB-LDIR$ ( -- str ) HBB-TDIR$ HBB-LICENSES$ HBB-LDIR HBB-JOIN ;
+
+\ LICENSES beside -o, in HBB-OUT-LDIR.
+: HBB-OUT-LDIR$ ( -- str ) HBB-OUT-DIR$ HBB-LICENSES$ HBB-OUT-LDIR HBB-JOIN ;
+
+\ The record, in HBB-REC.
+: HBB-REC$ ( -- str ) HBB-OUT-LDIR$ HBB-RECORD-NAME$ HBB-REC HBB-JOIN ;
+
+: HBB-RECORD$ ( -- str ) HBB-RECORD HBB-BUF VEC:BYTES ;
 
 : HBB-MACOS? ( -- bool )
    HBB-TARGET @ RTARGET:OS@ RTARGET-OS:MACOS RTARGET-OS:EQ ;
@@ -467,8 +477,17 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    HBB-CLEANUP
    EXIT-STATUS:DATAERR HBB-EXIT ;
 
+\ A name the record may hold: a bare file name, not the record's, with no LF
+\ or 0 byte.
+: HBB-TEXT-NAME? ( str -- bool ) {: name:str :}
+   name HBB-RECORD-NAME$ STR:= if false exit then
+   name [char] / STR:COUNT-CHAR  name [char] \ STR:COUNT-CHAR +
+   name HBB-LF STR:COUNT-CHAR +  name 0 STR:COUNT-CHAR +
+   0=  name STR:LEN 0<> and ;
+
 : HBB-LICENSE? ( str -- ) {: name:str :}
    HBB-LDIR$ name HBB-ENTRY HBB-JOIN {: path:str :}
+   name HBB-TEXT-NAME? 0= if path HBB-BUNDLE-BAD then
    path FS:FILE? 0= if path HBB-BUNDLE-BAD then ;
 
 : HBB-ENTRY? ( str -- ) {: name:str :}
@@ -479,18 +498,90 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    then
    path FS:FILE? 0= if path HBB-BUNDLE-BAD then ;
 
+\ The path beside -o is not what the record's rule needs: DATAERR before -o
+\ changes.
+: HBB-RECORD-BAD ( str str -- ) {: path:str why:str :}
+   s" hb-build: " HBB-WERR  path HBB-WERR  why HBB-WERR
+   s\" ; docs/bootstrap.md \"Bundle directory\" says what LICENSES/ beside an engine holds" HBB-WERR
+   HBB-WERR-LF
+   HBB-CLEANUP
+   EXIT-STATUS:DATAERR HBB-EXIT ;
+
+\ The path's file type by lstat, 0 when it names nothing.
+: HBB-LTYPE ( str -- n )
+   FS:TRY-LSTAT 0= if 0 exit then
+   FS:STAT-MODE@ FS:S-IFMT and ;
+
+\ Q takes a record line's target and name, once the paths the build joins
+\ for the name fit; an empty text, as after the last LF, is no line.
+: HBB-RECORD-LINE ( str [ str str -- ] -- ) {: line:str q :}
+   line STR:LEN 0= if exit then
+   line STR:SPACE STR:CUT {: t:str n:str cut:bool :}
+   cut t RTARGET:PLATFORM? and n HBB-TEXT-NAME? and 0= if
+      HBB-REC$ s"  holds a line that is not `<target> <name>`" HBB-RECORD-BAD
+   then
+   HBB-LDIR$ n HBB-LIC HBB-JOIN drop  HBB-OUT-LDIR$ n HBB-DROP HBB-JOIN drop
+   t n q execute ;
+
+: HBB-EACH-LINE ( [ str str -- ] -- ) {: q :}
+   HBB-RECORD$ STR:LF [: q HBB-RECORD-LINE ;] STR:EACH-SPLIT ;
+
+\ Reads the record and checks it before -o changes: LICENSES/ beside -o is
+\ absent or a directory, the record absent or a regular file.
+: HBB-RECORD-READ ( -- )
+   HBB-OUT-LDIR$ HBB-LTYPE {: dir:n :}
+   dir 0= if exit then
+   dir FS:S-IFDIR <> if HBB-OUT-LDIR$ s"  is not a directory" HBB-RECORD-BAD then
+   HBB-REC$ HBB-LTYPE {: rec:n :}
+   rec 0= if exit then
+   rec FS:S-IFREG <> if HBB-REC$ s"  is not a regular file" HBB-RECORD-BAD then
+   HBB-REC$ HBB-RECORD HBB-BUF HBB-READ
+   [: drop drop ;] HBB-EACH-LINE ;
+
+: HBB-CLAIM ( str str str -- ) {: t:str n:str name:str :}
+   n name STR:=  t HBB-TARGET-NAME$ STR:= 0= and if true HBB-CLAIMED ! then ;
+
+\ True when a line of another target names the text.
+: HBB-CLAIMED? ( str -- bool ) {: name:str :}
+   false HBB-CLAIMED !
+   [: name HBB-CLAIM ;] HBB-EACH-LINE
+   HBB-CLAIMED @ ;
+
+\ The record to write gains the line `t n`.
+: HBB-LINE+ ( str str -- ) {: t:str n:str :}
+   HBB-NEXT HBB-BUF {: v:^ :}
+   t v VEC:APPEND  s"  " v VEC:APPEND  n v VEC:APPEND  HBB-LF-BUF 1 >str v VEC:APPEND ;
+
+: HBB-RECORD-TEXT ( str -- ) {: name:str :} HBB-TARGET-NAME$ name HBB-LINE+ ;
+
+\ Keeps another target's line; drops this target's, removing its text, a
+\ regular file by lstat, when the bundle lacks it and no other target's names it.
+: HBB-RECORD-KEEP ( str str -- ) {: t:str n:str :}
+   t HBB-TARGET-NAME$ STR:= 0= if t n HBB-LINE+ exit then
+   HBB-LDIR$ n HBB-LIC HBB-JOIN FS:FILE? if exit then
+   n HBB-CLAIMED? if exit then
+   HBB-OUT-LDIR$ n HBB-DROP HBB-JOIN {: path:str :}
+   path HBB-LTYPE FS:S-IFREG <> if exit then
+   [: path FS:REMOVE-FILE ;] catch HBB-REPLACE-ERROR ;
+
 : HBB-PLACE-LICENSE ( str -- ) {: name:str :}
    HBB-LICENSES$ name HBB-LIC HBB-JOIN HBB-PLACE ;
 
-: HBB-PLACE-ENTRY ( str -- ) {: name:str :}
-   name HBB-LICENSES$ STR:= 0= if name HBB-PLACE exit then
-   HBB-OUT-DIR$ HBB-LICENSES$ HBB-ENTRY HBB-JOIN FS:MAKE-DIRS
-   HBB-LDIR$ [: HBB-PLACE-LICENSE ;] FS-LIST:EACH ;
+\ Removes, rewrites the record, then copies, so a build cut short leaves
+\ recorded every text a build placed and has not removed.
+: HBB-LICENSES-PLACE ( -- )
+   HBB-LDIR$ FS:DIR? {: texts:bool :}
+   texts HBB-RECORD$ STR:LEN 0<> or 0= if exit then
+   HBB-NEXT HBB-BUF 0 VEC:RESIZE
+   [: HBB-RECORD-KEEP ;] HBB-EACH-LINE
+   texts if HBB-LDIR$ [: HBB-RECORD-TEXT ;] FS-LIST:EACH then
+   HBB-OUT-LDIR$ FS:MAKE-DIRS
+   HBB-REC$ [: HBB-NEXT HBB-BUF VEC:BYTES FS:WRITE-ALL ;] HBB-REPLACE
+   texts if HBB-LDIR$ [: HBB-PLACE-LICENSE ;] FS-LIST:EACH then
+   HBB-RECORD HBB-BUF-DELETE  HBB-NEXT HBB-BUF-DELETE ;
 
-\ Removes LICENSES/ beside -o, a missing one included.
-: HBB-LICENSES-CLEAR ( -- )
-   [: HBB-OUT-DIR$ HBB-LICENSES$ HBB-ENTRY HBB-JOIN FS:REMOVE-TREE ;] catch
-   HBB-REPLACE-ERROR ;
+: HBB-PLACE-ENTRY ( str -- ) {: name:str :}
+   name HBB-LICENSES$ STR:= 0= if name HBB-PLACE then ;
 
 : HBB-SUCCESS ( -- )
    s" hb-build OK: " type
@@ -549,7 +640,7 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    s" E-BUILD-USAGE" REJECTION:OPEN
    s" `--names` applies to Wasm builds only, and this build's target is "
    REJECTION:EMIT-STR
-   HBB-TARGET @ RTARGET:PROFILE@ RTARGET:PLATFORM-NAME REJECTION:EMIT-STR
+   HBB-TARGET-NAME$ REJECTION:EMIT-STR
    REJECTION:HELP
    s" drop `--names`, or build with `--target wasm`; a native program's map names its words"
    REJECTION:EMIT-STR
@@ -615,12 +706,16 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    ['] HBB-LINK catch {: rc:n :}
    rc 0<> if rc  REJECTION:SENT sent <>  HBB-LINK-FAILED then
    ['] HBB-BUNDLED? HB-BUILD-CORE:EACH-ORIGIN
-   HBB-ENGINE-BUNDLE? if HBB-TDIR$ [: HBB-ENTRY? ;] FS-LIST:EACH then
+   HBB-ENGINE-BUNDLE? {: bundled:bool :}
+   bundled if
+      HBB-TDIR$ [: HBB-ENTRY? ;] FS-LIST:EACH
+      HBB-RECORD-READ
+   then
    HBB-INSTALL-OUT
    ['] HBB-PLACE HB-BUILD-CORE:EACH-ORIGIN
-   HBB-ENGINE-BUNDLE? if
-      HBB-LICENSES-CLEAR
+   bundled if
       HBB-TDIR$ [: HBB-PLACE-ENTRY ;] FS-LIST:EACH
+      HBB-LICENSES-PLACE
    then
    HBB-FINISH ;
 

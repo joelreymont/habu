@@ -13,7 +13,9 @@
 \ sweeps it. The scratch HOME's bundle directory holds a library and a
 \ LICENSES/ text, and the trees' bin/ copies of them, the library a link; the
 \ installed tree holds both as files with their bytes, and on macOS, whose
-\ install carries no bundle file, neither.
+\ install carries no bundle file, neither. Before any install, one from a tree
+\ whose bin/ lacks the library is refused.
+require src/core/exit-status.f
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/fd.f
@@ -205,6 +207,18 @@ variable TREES-N
    PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T= ;
 
 : INSTALL ( str -- ) SPAWN-INSTALL INSTALLED ;
+
+\ B's tree without its library: the install is refused before it writes, as the
+\ next install's one tree shows; macOS carries no bundle file.
+: UNBUNDLED ( -- )
+   HB-TARGET-MACOS? if exit then
+   s" an install from a tree whose bin/ lacks a bundle file is refused" T-LABEL
+   TREE-B$ INTO!
+   INTO$ LIB-REL$ TO FS:JOIN-PATH TO-U !
+   TO$ FS:REMOVE-FILE
+   TREE-B$ SPAWN-INSTALL PROCESS:WAIT PROCESS:STATUS>RC RC>N
+   EXIT-STATUS:NOINPUT T=
+   BUNDLE-BIN ;
 
 : TREE+ ( str -- )
    drop 1 TREES-N +! ;
@@ -420,6 +434,7 @@ variable TREES-N
    TREES$ FS:DIR? if TREES$ 493 FS:CHMOD-DIRS then ;
 
 : CASES ( -- )
+   UNBUNDLED
    s" a release installs into an empty HOME" T-LABEL
    TREE-A$ INSTALL
    LAID-OUT
