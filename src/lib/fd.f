@@ -16,7 +16,8 @@
 \ Every rejected call leaves its errno in FS:ERRNO and states its text and
 \ number on the throw; a write that takes no byte, a count past the asked
 \ one, a mark the host drops and nanoseconds out of range make no failed
-\ call, so FS:ERRNO holds no errno of theirs and the throw states none.
+\ call, so FS:ERRNO holds no errno of theirs and the throw states what
+\ happened.
 \ Signals and descriptors stay the caller's.
 \ STORAGE CLASS. TASK-LOCAL: one pollfd slot, MTIME!'s two timespecs, the new
 \ handle of DUPLICATE on Windows, TERMINAL?'s termios or console mode, and
@@ -31,6 +32,8 @@ require src/lib/span.f
 require src/lib/task.f
 require src/lib/fd-lock.f
 require src/lib/fs.f
+require src/lib/reason.f
+require src/lib/fmt.f
 require src/lib/adt/option.f
 require src/lib/ffi-abi.f
 require src/lib/time.f
@@ -133,6 +136,28 @@ private
 : ERRNO-FAIL ( n -- )
    OS-FILE:ERRNO swap FS:ERRNO-STOP ;
 
+\ Throws E-FS-IO stating the text: a rejection no call set errno for.
+: STATED ( str -- )  E-FS-IO REASON:THROW ;
+
+\ Throws E-FS-IO stating "VERB answered K bytes, past the N WHAT".
+: PAST ( str n n str -- ) {: verb:str k:n ask:n what:str :}
+   REASON:OPEN  verb REASON:APPEND
+   s"  answered " REASON:APPEND  k FMT:INT$ REASON:APPEND
+   s"  bytes, past the " REASON:APPEND
+   ask FMT:INT$ REASON:APPEND  what REASON:APPEND
+   E-FS-IO REASON:STOP ;
+
+\ Throws E-FS-IO for a write of n bytes that moved none and set no errno.
+: TOOK-NONE ( n -- ) {: ask:n :}
+   REASON:OPEN  s" write took no byte of " REASON:APPEND
+   ask FMT:INT$ REASON:APPEND  E-FS-IO REASON:STOP ;
+
+\ Throws E-FS-IO for n nanoseconds outside a second.
+: NS-OUTSIDE ( n -- ) {: ns:n :}
+   REASON:OPEN  s" nanoseconds " REASON:APPEND
+   ns FMT:INT$ REASON:APPEND
+   s"  outside 0 to 999999999" REASON:APPEND  E-FS-IO REASON:STOP ;
+
 TASK:+USER POLL-SLOT pollfd
 2 TASK:+USERS TIMES TASK:timespec     \ futimens's access, then modification time
 
@@ -157,7 +182,9 @@ TASK:+USER POLL-SLOT pollfd
    rc 0 < if f RESTORE rc E-FS-IO RC-FAIL then
    f FD>N OS-FILE:NONBLOCK? {: armed:n :}
    armed 0 < if f RESTORE armed E-FS-IO RC-FAIL then
-   armed 1 <> if f RESTORE E-FS-IO throw then
+   armed 1 <> if
+      f RESTORE  s" the host kept no non-blocking mark" STATED
+   then
    true ;
 
 \ A positive poll count includes POLLERR/HUP/NVAL. The next write names that
@@ -197,9 +224,11 @@ public
    src STR:LEN 0 < if E-SPAN-LENGTH throw then
    src STR:LEN 0= if 0 exit then
    f FD>N src OS-FILE:WRITE-ERRNO {: k:n :}
-   k src STR:LEN > if E-FS-IO throw then
+   k src STR:LEN > if
+      s" write" k src STR:LEN s"  asked" PAST
+   then
    k 0 > if k exit then
-   k 0= if E-FS-IO throw then
+   k 0= if src STR:LEN TOOK-NONE then
    OS-FILE:ERRNO {: cause:n :}
    cause EINTR# = cause EAGAIN# = or if 0 exit then
    cause E-FS-IO FS:ERRNO-STOP ;
@@ -230,14 +259,40 @@ private
    dst got SPAN:SKIP {: room :}
    f FD>N room OS-FILE:READ {: k:n :}
    k 0 < if FS:ERRNO E-FS-IO FS:ERRNO-STOP then
-   k room SPAN:LEN > if E-FS-IO throw then
+   k room SPAN:LEN > if
+      s" read" k room SPAN:LEN s"  of room" PAST
+   then
    k ;
 
-\ The bytes one write moved, 0 when it moved none; a count past the asked one is
-\ answered as the call gave it.
+\ What one write of the bytes past n answered: the bytes it moved, a count
+\ past the asked one as the call gave it, below 0 when it failed with its
+\ errno in FS:ERRNO.
 : SENT ( n fd str -- n )
    {: done:n f:fd src:str :}
-   f FD>N src STR:DATA done + src STR:LEN done - >str OS-FILE:WRITE 0 max ;
+   f FD>N src STR:DATA done + src STR:LEN done - >str OS-FILE:WRITE ;
+
+\ Throws E-FS-IO for the write that ended a full write short, which answered
+\ n1 of the n2 bytes it asked: its errno when it failed, else what it answered.
+: SHORT ( n n -- ) {: k:n ask:n :}
+   k 0 < if FS:ERRNO E-FS-IO FS:ERRNO-STOP then
+   k 0= if ask TOOK-NONE then
+   s" write" k ask s"  asked" PAST ;
+
+\ TRY-WRITE-FULL, with what the last write answered and the bytes it asked;
+\ 0 0 for `all`.
+: WRITE-LAST ( fd str -- wrote n n )
+   {: f:fd src:str :}
+   src STR:LEN 0 < if E-SPAN-LENGTH throw then
+   0 begin dup src STR:LEN < while
+      {: done:n :}
+      src STR:LEN done - {: ask:n :}
+      done f src SENT {: k:n :}
+      k 0 <= if
+         done 0= if FD-WROTE:NONE else FD-WROTE:PART then k ask exit
+      then
+      k ask > if FD-WROTE:PART k ask exit then
+      done k +
+   repeat drop FD-WROTE:ALL 0 0 ;
 
 \ A pipe's ends from its OS-FILE call, both marked close-on-exec.
 : HOLD-ENDS ( n n n -- fd fd )
@@ -268,23 +323,16 @@ public
 \ with no reader raises SIGPIPE, which ends the process unless the caller armed
 \ FD-NOSIGPIPE! or writes inside WITH-NOSIGPIPE; then the write is rejected. A
 \ count past the asked one is `part`: bytes moved, but not the ones asked.
-: TRY-WRITE-FULL ( fd str -- wrote )
-   {: f:fd src:str :}
-   src STR:LEN 0 < if E-SPAN-LENGTH throw then
-   0 begin dup src STR:LEN < while
-      dup dup f src SENT +
-      2dup = if drop 0= if FD-WROTE:NONE else FD-WROTE:PART then exit then
-      dup src STR:LEN > if 2drop FD-WROTE:PART exit then
-      nip
-   repeat drop FD-WROTE:ALL ;
+: TRY-WRITE-FULL ( fd str -- wrote )  WRITE-LAST 2drop ;
 
 
-\ TRY-WRITE-FULL, with E-FS-IO for anything short of `all`.
+\ TRY-WRITE-FULL, with E-FS-IO for anything short of `all`, stating the last
+\ write's errno or what it answered.
 : WRITE-FULL ( fd str -- )
-   TRY-WRITE-FULL MATCH wrote
+   WRITE-LAST {: k:n ask:n :} MATCH wrote
       all OF ENDOF
-      none OF FS:ERRNO E-FS-IO FS:ERRNO-STOP ENDOF
-      part OF FS:ERRNO E-FS-IO FS:ERRNO-STOP ENDOF
+      none OF k ask SHORT ENDOF
+      part OF k ask SHORT ENDOF
    ;MATCH ;
 
 \ Arms O_NONBLOCK for the call, writes through libc to keep errno, and waits for
@@ -327,7 +375,7 @@ public
 \ leaves its access time as it was.
 : MTIME! ( fd n n -- )
    {: f:fd sec:n ns:n :}
-   ns 0 <  ns TIME:NS-PER-S >= or if E-FS-IO throw then
+   ns 0 <  ns TIME:NS-PER-S >= or if ns NS-OUTSIDE then
    sec ns TIMES!
    f FD>N 0 TIMES BYTE-VIEW OS-FILE:FUTIMENS 0<> if E-FS-IO ERRNO-FAIL then ;
 
