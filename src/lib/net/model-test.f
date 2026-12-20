@@ -2476,6 +2476,7 @@ variable NOTE-U
    0 [: drop M MODEL:JOURNAL-INPUT$ drop 0 ;] STATE-IS
    CONTENT-CODE MODEL:E-STATE = ASSERT
    0 [: drop s" Read source evidence." M MODEL:SYSTEM! 0 ;] STATE-IS
+   0 [: drop s" assemble" M MODEL:PURPOSE! 0 ;] STATE-IS
    0 [: drop M MODEL:CLOSE 0 ;] STATE-IS
    M MODEL:CANCEL ASSERT
    AWAIT-CODE MODEL:E-CANCELLED = ASSERT

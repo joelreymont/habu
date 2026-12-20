@@ -1401,6 +1401,7 @@ public
 \ What the next CHAT, START, COUNT-INPUT, COMPACT, EMBED, START-EMBED or REPLAY
 \ is for: nonblank.
 \ Each consumes it; with a recorder installed, one without a purpose is E-STATE.
+\ An idle or prepared call is required, else E-STATE.
 : PURPOSE? ( str -- bool )
    {: s:str :}
    s STR:LEN 0= if false exit then
