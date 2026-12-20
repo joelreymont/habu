@@ -1,5 +1,5 @@
 ---
-title: "Specify a task's halt and context bind in TLA+"
+title: "Specify a task's halt request in TLA+"
 status: open
 priority: 2
 issue-type: task
