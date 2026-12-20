@@ -480,6 +480,13 @@ HB-TARGET-WINDOWS? [if]
    code OS-SOCKET:ENOBUFS = or code ENOMEM = or ;
 
 
+\ The address and port descriptor n's own end is bound to (getsockname).
+: LOCAL-ENDPOINT ( n -- endpoint-result )
+   ENDPOINT-OUTPUT
+   LOCAL-RAW 0 < if LAST-ERROR TCP4-ENDPOINT--RESULT:FAILED
+   else ENDPOINT@ TCP4-ENDPOINT--RESULT:ENDPOINT then ;
+
+
 public
 
 
@@ -542,9 +549,13 @@ public
 
 
 : LOCAL ( listener -- endpoint-result )
-   LISTENER>N ENDPOINT-OUTPUT
-   LOCAL-RAW 0 < if LAST-ERROR TCP4-ENDPOINT--RESULT:FAILED
-   else ENDPOINT@ TCP4-ENDPOINT--RESULT:ENDPOINT then ;
+   LISTENER>N LOCAL-ENDPOINT ;
+
+
+\ The connection's own end: for one CONNECT made, the port the OS chose, which
+\ the listener's ACCEPT answers as the peer's.
+: CONNECTION-LOCAL ( connection -- endpoint-result )
+   CONNECTION>N LOCAL-ENDPOINT ;
 
 
 \ Blocks until a connection arrives, whatever the listener's mode: on a

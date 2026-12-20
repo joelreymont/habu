@@ -774,6 +774,28 @@ HB-TARGET-WINDOWS? [if]
    CLOSE-PAIR ;
 
 
+\ The port CONNECTION-LOCAL answers for connection n, 0 when it fails.
+: CONNECTION-PORT ( n -- n )
+   TCP4:>CONNECTION TCP4:CONNECTION-LOCAL
+   MATCH TCP4:endpoint-result
+      endpoint OF TCP4:PORT>N swap TCP4:ADDRESS>N drop ENDOF
+      failed OF TCP4:ERRNO>N drop s" local failed" T-FAIL-AS 0 ENDOF
+   ;MATCH ;
+
+
+: T-CONNECTION-LOCAL ( -- )
+   s" CONNECTION-LOCAL answers a connected end's nonzero port" T-LABEL
+   NEW-LISTENER PROBE-LISTENER !
+   PROBE-LISTENER @ LISTENER-PORT CONNECT-TO dup 0 >= TTRUE CLIENT-FD !
+   CLIENT-FD @ CONNECTION-PORT 0<> TTRUE
+   s" and the listener's accepted side sees it as its peer's" T-LABEL
+   PROBE-LISTENER @ PENDING-WITHIN
+   PROBE-LISTENER @ TCP4:>LISTENER TCP4:ACCEPT ACCEPT-PEER dup 0 >= TTRUE
+   PROBE-CONNECTION !
+   CLIENT-FD @ CONNECTION-PORT PROBE-PORT @ T=
+   CLOSE-PAIR ;
+
+
 \ No socket is opened between the close and the read, so the descriptor number
 \ cannot have been handed to another socket in between.
 : T-READ-AFTER-CLOSE ( -- )
@@ -1058,6 +1080,7 @@ HB-TARGET-WINDOWS? [if]
    T-WAIT-LISTENER
    T-ACCEPT-NONBLOCKING
    T-REJECTED
+   T-CONNECTION-LOCAL
    T-READ-AFTER-CLOSE
    T-READ-WAITS
    T-TRY-READ
