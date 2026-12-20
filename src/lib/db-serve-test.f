@@ -32,8 +32,12 @@
 \ true, woken as HTTP:STOP's WAKE-LIVE wakes it, ends well within the
 \ stop's grace, releases everything and logs its end at info as at the
 \ server's stop; a session holding the turn, so woken, logs that it serves
-\ on, and does until halted, then logs the halt. The other cases' sessions
-\ pass a stopping test that answers false.
+\ on, and does until halted, then logs the halt; a stop's wake taken while
+\ a frame is partly read leaves that frame served, then the idle session
+\ asks its stopping test again and ends at the server's stop. The other
+\ cases' sessions pass a stopping test that answers false. An attach at
+\ once after a create's WELCOME, or after a REFUSED that held the store's
+\ lock, its end read, is granted, ROUNDS rounds.
 \ Then the client, DB:ATTACH and its kin, against DB:SERVE behind a task
 \ that reads the upgrade's request as Zen's route does: CREATE-SERVED makes
 \ beta, its request bearing the token, and a second is E-STORE-NAME, as a
@@ -60,7 +64,9 @@
 \ and the next TURN is granted; the server's task halted and killed while
 \ a TURN so waits makes that call and every later one E-SESSION, a store
 \ fault; a 403 answer to the upgrade and a mismatch of protocol are
-\ E-SESSION naming the status line and both sides' numbers.
+\ E-SESSION naming the status line and both sides' numbers; an ATTACH at
+\ once after a DETACH, and after a CREATE-SERVED, is granted, ROUNDS rounds
+\ each.
 \ Descriptors and maps are counted on Linux only.
 \ Run: bin/hb --load src/lib/db-serve-test.f
 require src/core/exit-status.f
@@ -122,6 +128,7 @@ $5A4250524F4F5431 constant ROOT-MAGIC
 1 constant ATTACH-OP
 2 constant CREATE-OP
 1 constant MISMATCH-REASON
+3 constant EXISTS-REASON
 4 constant BUSY-REASON
 5 constant NAME-REASON
 512 constant PAGE-BYTES
@@ -531,14 +538,15 @@ TYPED-VARIABLE STORE DB:database
 \ How often the text occurs in the log file at path.
 : LOGGED ( str str -- n ) {: path:str text:str :}
    path FILE FILE-CAP FS:READ-ALL {: len:n :} FILE len >str text STR:COUNT-SUB ;
-\ STOP-WAKE, then a wait for FIRST-TASK's end of at most five seconds, a
-\ ceiling under HTTP:STOP's 10 s grace, after which only its halt would end
-\ a session that did not end by itself.
-: STOPPED-SOON ( -- )
-   STOP-WAKE mono-ns {: t0:n :}
+\ A wait for FIRST-TASK's end of at most five seconds, a ceiling under
+\ HTTP:STOP's 10 s grace, after which only its halt would end a session
+\ that did not end by itself.
+: DONE-SOON ( -- )
+   mono-ns {: t0:n :}
    begin FIRST-TASK TASK:DONE? 0= mono-ns t0 - 5000000000 < and while
       1 >MS TASK:SLEEP
    repeat ;
+: STOPPED-SOON ( -- ) STOP-WAKE DONE-SOON ;
 \ An idle pinned session, woken with its stopping test true, ends by
 \ itself within STOPPED-SOON's ceiling (it is halted only if it has not),
 \ its end line at info, and RELEASED holds; its client then reads the end
@@ -580,6 +588,27 @@ TYPED-VARIABLE STORE DB:database
    s" hold-stop.log" LOG$ s" server's stop" LOGGED 0 T=
    CLIENT @ HELD !  RELEASED  HELD @ CLIENT !
    ENDED HANG-UP ;
+\ A stop's wake that comes while a frame is in flight, its first two bytes
+\ read and the rest sent after the wake, is taken with the session not
+\ idle, as AIO's WAKE-WAIT drops one that comes in the pass that finds a
+\ frame's bytes; once that PIN is answered the session, QUIET?, asks its
+\ stopping test again and ends within DONE-SOON's ceiling, at the server's
+\ stop, with no second wake; RELEASED holds.
+: STOP-FRAME-CASE ( -- )
+   s" a stop's wake during a frame ends the idle session once it is served" T-LABEL
+   ATTACH-STOPPABLE 111 PINNED drop
+   PIN-KIND 8 HEAD! 112 0 FIELD!
+   CONN OUT 2 >str TCP4:WRITE OK?
+   s" stop-frame.log" LOG$ STDERR:CAPTURE
+   [: 20 >MS TASK:SLEEP  STOP-WAKE  20 >MS TASK:SLEEP
+      CONN OUT 2 + 11 >str TCP4:WRITE OK?
+      ANSWER 16 ROOT-BYTES + T= PINNED-KIND T= 0 BODY@ 112 T=
+      DONE-SOON ;] [: STDERR:;CAPTURE ;] finally
+   FIRST-TASK TASK:DONE? dup TTRUE
+   if FIRST-TASK JOINED else FIRST-TASK TASK:HALT FIRST-TASK TASK:KILL then
+   s" stop-frame.log" LOG$ s" , ended at the server's stop" LOGGED 1 T=
+   CLIENT @ HELD !  RELEASED  HELD @ CLIENT !
+   ENDED HANG-UP ;
 : REFUSED-CASE ( n n u8 str n -- ) {: protocol:n version:n op:u8 name:str reason:n :}
    FIRST-TASK protocol version op name OPEN
    reason REFUSED ENDED HANG-UP FIRST-TASK JOINED ;
@@ -597,6 +626,47 @@ TYPED-VARIABLE STORE DB:database
    PROTOCOL PAGE-VERSION 1+ ATTACH-OP s" alpha" MISMATCH-REASON REFUSED-CASE
    s" a bad name refused" T-LABEL
    PROTOCOL PAGE-VERSION ATTACH-OP s" Bad_Name" NAME-REASON REFUSED-CASE ;
+
+\ The rounds of each release case, and the attaches in them refused busy.
+300 constant ROUNDS
+variable BUSY-N
+\ Runs body with the server's lines, two a session and a REFUSED's at
+\ warn, left out; BUSY-N counts the refusals the cases look for.
+: QUIETLY ( [ -- ] -- ) {: body :}
+   LOG:ERROR LOG:LEVEL!  body [: LOG:INFO LOG:LEVEL! ;] finally ;
+create ROUND-AT 16 allot
+\ The name <ch><i> of round i's store, held in ROUND-AT.
+: ROUND$ ( n u8 -- str ) {: i:n ch:u8 :}
+   ch ROUND-AT c!  i FMT:INT$ {: s:str :}
+   s STR:DATA ROUND-AT 1 + s STR:LEN BYTE-COPY  ROUND-AT s STR:LEN 1 + >str ;
+\ An attach of name on task opened at once after a session the server
+\ ended, whose task, ended, may still be releasing the store: WELCOME, or
+\ REFUSED busy counted in BUSY-N. The ended task is joined once it is
+\ answered; then the client ends the attach's session and it is joined.
+: ATTACH-AFTER ( ^n ^n str -- ) {: task:^n ended:^n name:str :}
+   task PROTOCOL PAGE-VERSION ATTACH-OP name OPEN
+   ANSWER {: kind:n len:n :}
+   kind REFUSED-KIND = if IN 5 + c@ BUSY-REASON T= 1 BUSY-N +!
+   else kind WELCOME-KIND T= len 0 T= then
+   ended JOINED HANG-UP task JOINED ;
+\ Round i: a create of r<i> welcomed, its end read, then an attach of it;
+\ a second create of r<i> refused as existing, its end read, then an
+\ attach of it. Each session the server ends held the store's lock.
+: RELEASE-ROUND ( n -- ) {: i:n :}
+   i [char] r >U8 ROUND$ {: name:str :}
+   FIRST-TASK PROTOCOL PAGE-VERSION CREATE-OP name OPEN WELCOMED ENDED HANG-UP
+   SECOND-TASK FIRST-TASK name ATTACH-AFTER
+   FIRST-TASK PROTOCOL PAGE-VERSION CREATE-OP name OPEN
+   EXISTS-REASON REFUSED ENDED HANG-UP
+   SECOND-TASK FIRST-TASK name ATTACH-AFTER ;
+\ A client that has read the end of a session the server ended attaches at
+\ once, its store's lock still held by that session's release: every
+\ attach granted. Without the server's RELEASING wait a round is refused
+\ busy only in a run among several at once (8 copies), the release's window
+\ from the end it sends to the flock's close being short.
+: RELEASE-CASE ( -- )
+   s" an attach at once after a create's WELCOME or a REFUSED is granted" T-LABEL
+   0 BUSY-N !  [: ROUNDS 0 ?do i RELEASE-ROUND loop ;] QUIETLY  BUSY-N @ 0 T= ;
 
 \ ---- DB:ATTACH, DB:DETACH and DB:CREATE-SERVED against DB:SERVE ----
 \ The client's route, cache directory and bearer token, and its stores.
@@ -1100,9 +1170,64 @@ variable UPDATES-DONE
    STR:COUNT-SUB 1 T=
    refused DB:E-SESSION T=
    FIRST-TASK JOINED ;
+TYPED-VARIABLE REATTACHED DB:database
+\ REATTACHED attached to gamma through a session on task: whether it is.
+: GAMMA-ON ( ^n -- bool ) {: task:^n :}
+   ['] SERVE-HTTP task TASK:ACTIVATE
+   URL$ s" gamma" CACHE-DIR$ TOKEN$ REATTACHED DB:ATTACH ;
+\ REATTACHED detached from the session on prev, then attached again at once on
+\ task; prev joined once it answers. One refused busy is counted in BUSY-N
+\ and attached again once both sessions have ended.
+: DETACH-ROUND ( ^n ^n -- ) {: task:^n prev:^n :}
+   REATTACHED DB:DETACH
+   task GAMMA-ON {: ok:bool :}
+   prev JOINED
+   ok 0= if 1 BUSY-N +!  task JOINED  task GAMMA-ON TTRUE then ;
+\ DETACH, then an ATTACH of the same store at once, ROUNDS times: each
+\ granted. Without DETACH's wait for the server's end, a round is refused
+\ busy in a run among several at once: the server has not yet read the end
+\ of stream.
+: DETACH-ATTACH-CASE ( -- )
+   s" an ATTACH at once after a DETACH is granted" T-LABEL
+   ['] SERVE-HTTP FIRST-TASK TASK:ACTIVATE
+   URL$ s" gamma" TOKEN$ DB:CREATE-SERVED FIRST-TASK JOINED
+   0 BUSY-N !
+   [: FIRST-TASK GAMMA-ON TTRUE
+      ROUNDS 0 ?do
+         i 1 and 0= if SECOND-TASK FIRST-TASK else FIRST-TASK SECOND-TASK then
+         DETACH-ROUND
+      loop
+      REATTACHED DB:DETACH
+      ROUNDS 1 and 0= if FIRST-TASK else SECOND-TASK then JOINED ;] QUIETLY
+   BUSY-N @ 0 T= ;
+\ Round i: CREATE-SERVED of c<i> on task, then at once REATTACHED attached
+\ to it on other; one refused busy is counted in BUSY-N and attached again
+\ once both sessions have ended. Then it detaches.
+: CREATE-ROUND ( n ^n ^n -- ) {: i:n task:^n other:^n :}
+   i [char] c >U8 ROUND$ {: name:str :}
+   ['] SERVE-HTTP task TASK:ACTIVATE
+   URL$ name TOKEN$ DB:CREATE-SERVED
+   ['] SERVE-HTTP other TASK:ACTIVATE
+   URL$ name CACHE-DIR$ TOKEN$ REATTACHED DB:ATTACH {: ok:bool :}
+   task JOINED
+   ok 0= if
+      1 BUSY-N +!  other JOINED
+      ['] SERVE-HTTP other TASK:ACTIVATE
+      URL$ name CACHE-DIR$ TOKEN$ REATTACHED DB:ATTACH TTRUE
+   then
+   REATTACHED DB:DETACH  other JOINED ;
+\ CREATE-SERVED, then an ATTACH of the store it made at once, ROUNDS
+\ times: each granted. Without CREATE-SERVED's wait for the server's end,
+\ a round is refused busy in a run among several at once.
+: CREATE-ATTACH-CASE ( -- )
+   s" an ATTACH at once after a CREATE-SERVED is granted" T-LABEL
+   0 BUSY-N !
+   [: ROUNDS 0 ?do i FIRST-TASK SECOND-TASK CREATE-ROUND loop ;] QUIETLY
+   BUSY-N @ 0 T= ;
 : ATTACH-CASES ( -- )
    CLIENT-SETUP CREATE-SERVED-CASE ORACLE-CASE BUSY-ATTACH-CASE
-   EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES ;
+   EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES
+   DETACH-ATTACH-CASE CREATE-ATTACH-CASE ;
 
 : CASES ( -- )
    LISTEN CREATE-CASE
@@ -1110,8 +1235,8 @@ variable UPDATES-DONE
    FETCH-CASE BUSY-CASE UNPIN-CASE
    DROP-CASE PAST-END-CASE FETCH-CAP-CASE
    COMMIT-CASE ABORT-CASE JOIN-CASE WAIT-CASE CHECK-CASES HOLD-DROP-CASE PAGES-THROW-CASE
-   HALT-CASE STOP-CASE HOLD-STOP-CASE
-   REFUSALS
+   HALT-CASE STOP-CASE HOLD-STOP-CASE STOP-FRAME-CASE
+   REFUSALS RELEASE-CASE
    ATTACH-CASES
    LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER OK? ;
 : RUN ( -- )

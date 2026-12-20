@@ -354,8 +354,11 @@ ANSWER-CAP HEAD-BYTES + constant SEND-CAP
 \   live, lost --DB:DETACH, holding the local writer turn, which no writer
 \     holds or waits for, and the database's gate, no handle open or
 \     opening, so no request waiting: the database marked detached under
-\     that gate, then the socket shut down, the reader joined, the socket and
-\     every cache closed--> closed
+\     that gate; then the socket's sending side shut down and the reader's
+\     end awaited, serving a halt: the server's end of stream, which DB:SERVE
+\     sends once it has listed the session as releasing, or the session's
+\     loss; then the socket shut down, the reader joined, the socket and
+\     every cache closed, a halt in the wait included--> closed
 \ In lost every waiting request and every later one throws E-SESSION,
 \ stating why the session was lost.
 0 constant C-CONNECTING
@@ -404,6 +407,9 @@ STRUCTURE remote DERIVE addr
    FIELD why str              \ why it was lost, and the errno, 0 for none
    FIELD errno n
    FIELD reader ^n            \ the reader task, NULL-PTR before it starts
+   FIELD read-end n           \ 1 once the reader task's loop has ended
+   FIELD closing n            \ 1 once DETACH awaits the reader's end
+   FIELD closer ^n            \ DETACH's task, which the reader's end wakes
    FIELD next-id n
    FIELD first ^pending       \ the requests waiting
    FIELD handles n            \ handles open, and opening
@@ -3109,6 +3115,9 @@ STRUCTURE pair DERIVE addr
 \   greeting --HELLO for an attach: store locked, database configured and
 \     its collector started; WELCOME sent--> serving
 \   greeting --HELLO for a create: store made; WELCOME sent--> ending
+\   greeting --HELLO for an attach or a create whose store's flock a session
+\     of this process holds from its finally (RELEASING): the release
+\     waited for, serving a halt, then the flock tried again--> greeting
 \   greeting --HELLO refused (mismatch, missing, exists, busy, name);
 \     REFUSED sent--> ending
 \   serving --PIN, UNPIN or FETCH within its checks; answered--> serving
@@ -3118,6 +3127,9 @@ STRUCTURE pair DERIVE addr
 \   greeting, serving --a wake of its task at a frame's start, no bytes
 \     pending, the writer in none or idle, the caller's stopping test
 \     true--> ending
+\   serving --HELLO or a frame served, the writer in none or idle, the
+\     caller's stopping test true (asked again, as a wake that comes in
+\     the pass that finds a frame's bytes is not seen)--> ending
 \   greeting, serving --another frame or a failed check (a protocol
 \     violation), a failed read or write, any other throw, a halt, a throw
 \     in the writer task--> ending
@@ -3127,7 +3139,13 @@ STRUCTURE pair DERIVE addr
 \ makes included, and Stop for Zen's halt (HTTP:STOP), the end at the
 \ server's stop (Stop's halt at that wait, ahead of the grace) or a throw in
 \ the dispatch. Its end line names the caught code, or BY-HALT, which SETTLE
-\ sets from TASK:HALTED? for a halted session that had not ended.
+\ sets from TASK:HALTED? for a halted session that had not ended. A session
+\ holding its store's flock is listed in RELEASING from its finally's start,
+\ before its socket is shut down, until its flock is closed, so a client
+\ that has seen the end and attaches again at once waits for that release
+\ instead of being refused busy. The spec models one session, a second kept
+\ out by the flock, so the wait is none of its actions; REFUSED busy stays
+\ for a store a session holds outside its finally, or another process.
 1 constant SERVING
 2 constant ENDING
 \ How a session that threw nothing ended.
@@ -3195,6 +3213,9 @@ STRUCTURE client DERIVE addr
    FIELD protocol n
    FIELD version n
    FIELD lock n            \ the store directory's descriptor plus one; 0: none
+   FIELD held n            \ 1 while it holds the store's flock
+   FIELD next ^client      \ in RELEASING or WAITING, never both
+   FIELD freed n           \ set when a release it waits for has ended
    FIELD db ^database      \ the attached store's, NULL-PTR before
    FIELD buf ^u8           \ CLIENT-BUF-BYTES
    FIELD paths ^u8         \ PATHS-BYTES
@@ -3413,9 +3434,73 @@ CAST: BLEN>N ( NUM:byte-len -- n )
       drop FS:ERRNO FS:ENOENT = if false exit then code FILE-THROW
    then
    FD>N 1+ c CLIENT-LOCK ! true ;
-\ The store directory's flock: false while another session holds it.
-: LOCK-STORE ( ^client -- bool )
-   CLIENT-LOCK @ 1- >FD ['] FS-LOCK:TRY FILE-CALL ;
+\ The sessions of this process in their finally that hold their store's
+\ flock, and the attaches and creates waiting for one of those releases,
+\ each linked by its next; RELEASES-LOCK guards both lists and freed.
+TYPED-VARIABLE RELEASING ^client SCRATCH-ONLY
+TYPED-VARIABLE WAITING ^client SCRATCH-ONLY
+TASK:FACILITY RELEASES-LOCK
+RELEASES-LOCK TASK:FACILITY-INIT
+: LISTED ( R [ R -- S ] -- S ) {: body :} RELEASES-LOCK body GATE-HELD ;
+\ Under LISTED: c taken out of the list whose first is head, which holds
+\ it: the list's new first.
+: CUT ( ^client ^client -- ^client ) {: head:^ c:^ :}
+   head c = if c CLIENT-NEXT @ exit then
+   head begin dup CLIENT-NEXT @ c <> while CLIENT-NEXT @ repeat
+   c CLIENT-NEXT @ swap CLIENT-NEXT !  head ;
+\ Under LISTED: whether a session in RELEASING holds the store at c's
+\ path, so one served from the same directory of stores.
+: RELEASED-BY? ( ^client -- bool ) {: c:^ :}
+   RELEASING @ begin dup NULL-PTR <> while
+      dup STORE$ c STORE$ STR:= if drop true exit then
+      CLIENT-NEXT @
+   repeat drop false ;
+\ What LOCK-STORE's try under LISTED found: the flock taken, held by a
+\ session in its finally (c now in WAITING), or held otherwise.
+0 constant LOCK-TAKEN
+1 constant LOCK-RELEASING
+2 constant LOCK-BUSY
+\ Under LISTED, where UNLOCK closes a flock: the flock tried, and when held
+\ by a session in RELEASING, c listed in WAITING.
+: TRY-LOCK ( ^client -- n ) {: c:^ :}
+   c CLIENT-LOCK @ 1- >FD ['] FS-LOCK:TRY FILE-CALL if
+      1 c CLIENT-HELD !  LOCK-TAKEN exit
+   then
+   c RELEASED-BY? 0= if LOCK-BUSY exit then
+   0 c CLIENT-FREED !  WAITING @ c CLIENT-NEXT !  c WAITING !  LOCK-RELEASING ;
+\ Waits, serving a halt, until a release ends and frees c, which the
+\ release takes out of WAITING; a halt before that takes it out itself.
+: AWAIT-RELEASE ( ^client -- ) {: c:^ :}
+   [: begin 0 TASK:HALT-UNWIND c CLIENT-FREED atomic@ 0= while TASK:WAIT repeat ;]
+   [: [: c CLIENT-FREED @ 0= if WAITING @ c CUT WAITING ! then ;] LISTED ;]
+   finally ;
+\ The store directory's flock taken: false while another session holds it
+\ outside its finally, or another process. One this process's session
+\ holds from its finally is waited for (AWAIT-RELEASE), then tried again.
+: LOCK-STORE ( ^client -- bool ) {: c:^ :}
+   begin [: c TRY-LOCK ;] LISTED dup LOCK-RELEASING = while
+      drop c AWAIT-RELEASE
+   repeat LOCK-TAKEN = ;
+\ c, when it holds its store's flock, listed in RELEASING: its finally has
+\ started.
+: RELEASING+ ( ^client -- ) {: c:^ :}
+   c CLIENT-HELD @ 0= if exit then
+   [: RELEASING @ c CLIENT-NEXT !  c RELEASING ! ;] LISTED ;
+\ The store's directory closed, its flock with it; under the same hold of
+\ LISTED, c taken out of RELEASING and every waiting attach freed, taken
+\ out of WAITING and woken, so one that found c listed is woken. A waiter
+\ for another store's release tries its flock again and waits again.
+: UNLOCK ( ^client -- ) {: c:^ :}
+   c CLIENT-LOCK @ 0= if exit then
+   [: c CLIENT-LOCK @ 1- OS-FILE:CLOSE  0 c CLIENT-LOCK !
+      c CLIENT-HELD @ 0<> if
+         RELEASING @ c CUT RELEASING !  0 c CLIENT-HELD !
+         WAITING @ begin dup NULL-PTR <> while
+            1 over CLIENT-FREED atomic!  dup CLIENT-CONN-TASK @ TASK:WAKE
+            CLIENT-NEXT @
+         repeat drop
+         NULL-PTR WAITING !
+      then ;] LISTED ;
 
 \ attach: the store's directory locked, a database configured for its
 \ pages and root and its collector started, WELCOME sent.
@@ -3825,10 +3910,18 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    kind COMMIT-KIND = if len COMMIT-BYTES c BODY if c SERVE-COMMIT then exit then
    kind END-KIND = if len 0 c BODY if c SERVE-END then exit then
    kind UNSERVED ;
+\ At a frame's start, after HELLO or a frame served: a session QUIET?
+\ whose stopping test answers true ends at the server's stop, as at
+\ AWAIT-READABLE's wake. A stop's wake that AIO:WAIT-READY-WAKE took in the
+\ pass that found a frame's bytes, or one taken while a frame was partly
+\ read, is seen here.
+: ASK-STOP ( ^client -- ) {: c:^ :}
+   c CLIENT-STATE @ SERVING = c QUIET? and 0= if exit then
+   c CLIENT-STOPPING @ execute if BY-STOP c ENDS then ;
 \ Frames served until the session ends; a throw that ended the writer task
 \ ends it too, the end of stream its shutdown made included.
 : SERVE-FRAMES ( ^session ^client -- ) {: st:^session c:^ :}
-   begin c CLIENT-STATE @ SERVING = while c THREW st c SERVE-FRAME repeat
+   begin c ASK-STOP c CLIENT-STATE @ SERVING = while c THREW st c SERVE-FRAME repeat
    c THREW ;
 : PARTS ( ^client -- ) {: c:^ :}
    TASK:SELF c CLIENT-CONN-TASK !
@@ -3863,22 +3956,26 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    db NULL-PTR = if 0 exit then
    [: db STOP-GC ;] catch {: gc:n :}
    db DROP-MAP HEAP:ALLOCATOR db ALLOC:DELETE gc ;
-\ The finally's steps, in order: the socket shut down unless the session
-\ ended at the client's end of stream, so a task sending on it, and the
-\ client, see the end; the writer task halted and joined, which gives back
-\ the turn (AWAIT's ABANDON or WITH-TURN's give back), the writer lock and
-\ its pin, after an fsync in flight; every pair's descriptor closed; the
-\ store's lock closed; the collector stopped, which waits for a running copy
+\ The finally's steps, in order: the session listed in RELEASING when it
+\ holds its store's flock (RELEASING+); the socket shut down, so a task
+\ sending on it, and the client, see the end (spec/DbServe.tla's Stop; at
+\ the client's end of stream, SEof, a DETACH or CREATE-SERVED that awaits
+\ the server's end), so a client that has seen it finds the session listed
+\ if it attaches again at once; the writer task halted
+\ and joined (FinJoin), which gives back the turn (AWAIT's ABANDON or
+\ WITH-TURN's give back), the writer lock and its pin, after an fsync in
+\ flight; every pair's descriptor closed (FinClose); the store's lock
+\ closed, the session taken out of RELEASING and the attaches waiting for it
+\ woken (UNLOCK, run however the steps before it end); the collector
+\ stopped (FinGC), which waits for a running copy
 \ (it has no halt point); the database freed; the connection closed; the
 \ end logged, code the throw that ended the session, the writer task's when
 \ one ended it.
 : RELEASE ( n ^client -- ) {: code:n c:^ :}
-   code 0<> c CLIENT-ENDED @ BY-STREAM <> or if
-      c CLIENT-CONN @ TCP4:BOTH TCP4:SHUTDOWN drop
-   then
-   c STOP-WRITER
-   c CLOSE-PAIRS
-   c CLIENT-LOCK @ 0<> if c CLIENT-LOCK @ 1- OS-FILE:CLOSE then
+   c RELEASING+
+   [: c CLIENT-CONN @ TCP4:BOTH TCP4:SHUTDOWN drop
+      c STOP-WRITER
+      c CLOSE-PAIRS ;] [: c UNLOCK ;] finally
    c FREE-DB {: gc:n :}
    c CLIENT-CONN @ TCP4:CLOSE drop
    c CLIENT-WCODE @ 0<> if c CLIENT-WCODE @ else code then gc c END-LINE ;
@@ -3888,8 +3985,8 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    HEAP:ALLOCATOR c CLIENT-PATHS @ ALLOC:FREE
    HEAP:ALLOCATOR c ALLOC:DELETE ;
 \ DB:SERVE's finally, its halts deferred so a halt cuts none of its steps:
-\ a halted session that had not ended ends BY-HALT, and RELEASE shuts its
-\ socket down first, as at Stop.
+\ a halted session that had not ended ends BY-HALT, and RELEASE lists it
+\ as releasing and shuts its socket down first, as at Stop.
 : SETTLE ( ^client -- ) {: c:^ :}
    TASK:DEFER-ENTER
    c CLIENT-ENDED @ 0= TASK:HALTED? and if BY-HALT c CLIENT-ENDED ! then
@@ -3962,12 +4059,16 @@ private
    0 s" the server broke the protocol: an answer of another kind or length than its request's" r LOSE
    true ;
 \ The reader task: answers read in order and handed over by id until the
-\ session is lost. It reads with TCP4:READ-EXACT, a poll on its own thread
-\ that serves no halt: DB:DETACH's shutdown of the socket ends it.
+\ session is lost; then read-end set and a DETACH awaiting it woken. It
+\ reads with TCP4:READ-EXACT, a poll on its own thread that serves no
+\ halt: the server's end of stream ends it, or DB:DETACH's shutdown of the
+\ socket.
 : READER ( ^remote -- ) {: r:^remote :}
    0 TASK:RETURN
    [: begin r NEXT-ANSWER until ;] catch {: code:n :}
-   code 0<> if 0 s" the served store's reader task failed" r LOSE then ;
+   code 0<> if 0 s" the served store's reader task failed" r LOSE then
+   1 r REMOTE-READ-END atomic!
+   r REMOTE-CLOSING atomic@ 0<> if r REMOTE-CLOSER @ TASK:WAKE then ;
 : START-READER ( ^remote -- ) {: r:^remote :}
    1048576 TASK:NEW {: task:^n :}
    task r REMOTE-READER !
@@ -4124,7 +4225,8 @@ private
    HEAP:ALLOCATOR SEND-CAP ALLOC:BYTES drop r REMOTE-OUT !
    HEAP:ALLOCATOR ANSWER-CAP ALLOC:BYTES drop r REMOTE-IN !
    HEAP:ALLOCATOR PATH-CAP 2 * ALLOC:BYTES drop r REMOTE-NAMES !
-   C-CONNECTING r REMOTE-STATE !  NULL-PTR r REMOTE-READER !  r ;
+   C-CONNECTING r REMOTE-STATE !  NULL-PTR r REMOTE-READER !
+   0 r REMOTE-READ-END !  0 r REMOTE-CLOSING !  r ;
 \ The record's connection, caches and cache directory closed and the
 \ record freed; nothing else holds them.
 : FREE-REMOTE ( ^remote -- ) {: r:^remote :}
@@ -4152,15 +4254,15 @@ private
 : CLOSING ( ^remote -- bool ) {: r:^remote :}
    r REMOTE-HANDLES @ 0<> if false exit then
    C-CLOSED r REMOTE-STATE atomic!  true ;
-\ DETACH's steps, holding db's writer turn; E-STATE for a db not attached,
-\ which a DETACH before it may have left. Whether it closes is decided
-\ under db's gate, as a snapshot's open counts its handle (HELD-SERVED),
-\ and db is marked detached there, so no open counts a handle after it.
-: CLOSE-SERVED ( ^database -- ) {: db:^database :}
-   db DATABASE-SERVED @ {: r:^remote :}
-   r NULL-PTR = if E-STATE throw then
-   db GATE [: r [: r CLOSING ;] GUARDED dup if true db DATABASE-DETACHED ! then ;]
-   GATE-HELD 0= if E-STATE throw then
+\ Waits, serving a halt, until the reader task's loop has ended: at the
+\ server's end of stream, or at once for a session already lost.
+: AWAIT-READER ( ^remote -- ) {: r:^remote :}
+   TASK:SELF r REMOTE-CLOSER !  1 r REMOTE-CLOSING atomic!
+   begin 0 TASK:HALT-UNWIND r REMOTE-READ-END atomic@ 0= while TASK:WAIT repeat ;
+\ The session's end, the reader gone: the socket shut down, which ends a
+\ reader a halt left reading, the reader joined, db unattached, its map
+\ dropped and its paths emptied, and the record freed.
+: CLOSED-SERVED ( ^remote ^database -- ) {: r:^remote db:^database :}
    r REMOTE-CONN @ TCP4:BOTH TCP4:SHUTDOWN drop
    r REMOTE-READER @ {: task:^n :}
    task TASK:JOIN MATCH result ok OF drop ENDOF err OF drop ENDOF ;MATCH
@@ -4168,6 +4270,23 @@ private
    NULL-PTR db DATABASE-SERVED !  db DROP-MAP
    s" " db DATABASE-PAGES !  s" " db DATABASE-ROOT !
    r FREE-REMOTE ;
+\ DETACH's steps, holding db's writer turn; E-STATE for a db not attached,
+\ which a DETACH before it may have left. Whether it closes is decided
+\ under db's gate, as a snapshot's open counts its handle (HELD-SERVED),
+\ and db is marked detached there, so no open counts a handle after it.
+\ Then the sending side is shut down and the server's end of stream
+\ awaited (AWAIT-READER), so the server has listed the session as
+\ releasing its store, which an attach waits for, before DETACH returns;
+\ CLOSED-SERVED runs however that wait ends, a halt included.
+: CLOSE-SERVED ( ^database -- ) {: db:^database :}
+   db DATABASE-SERVED @ {: r:^remote :}
+   r NULL-PTR = if E-STATE throw then
+   db GATE [: r [: r CLOSING ;] GUARDED dup if true db DATABASE-DETACHED ! then ;]
+   GATE-HELD 0= if E-STATE throw then
+   r REMOTE-CONN @ TCP4:SENDING TCP4:SHUTDOWN drop
+   [: r AWAIT-READER ;]
+   [: TASK:DEFER-ENTER [: r db CLOSED-SERVED ;] [: TASK:DEFER-LEAVE ;] finally ;]
+   finally ;
 
 public
 \ Attaches db, unconfigured or detached, to the store named name that the
@@ -4203,32 +4322,57 @@ public
       r FREE-REMOTE failed throw
    then
    r db DATABASE-SERVED !  true ;
-\ Ends db's session and drops its caches: the socket shut down, the reader
-\ task joined, the socket and every cache closed, db unattached and
-\ detached, its paths, which named the freed caches, emptied, so SNAPSHOT,
-\ WRITE and START-GC on it are E-STATE until it is configured or attached
-\ again. It holds db's writer turn while it closes, so a writer that
-\ arrives meanwhile waits and then finds db detached; it decides to close
-\ under db's gate, where a snapshot's open counts its handle, so an open
-\ that comes after that decision is E-STATE. E-STATE while a task
-\ holds or waits for the writer turn (a writer from taking it to the end
-\ of its TURN) or a handle of db is open or opening; and for a db not
-\ attached. Its first test leaves a db never configured,
+\ Ends db's session and drops its caches: the socket's sending side shut
+\ down and the server's end of stream awaited, serving a halt, so the
+\ server has begun releasing the store and an ATTACH right after is not
+\ refused busy; a lost session ends that wait, and a halt ends it with the
+\ rest done; then the reader task joined, the socket and every cache
+\ closed, db unattached and detached, its paths, which named the freed
+\ caches, emptied, so SNAPSHOT, WRITE and START-GC on it are E-STATE until
+\ it is configured or attached again. It holds db's writer turn while it
+\ closes, so a writer that arrives meanwhile waits and then finds db
+\ detached; it decides to close under db's gate, where a snapshot's open
+\ counts its handle, so an open that comes after that decision is E-STATE.
+\ E-STATE while a task holds or waits for the writer turn (a writer from
+\ taking it to the end of its TURN) or a handle of db is open or opening;
+\ and for a db not attached. Its first test leaves a db never configured,
 \ whose turn's gate is not made, untouched.
 : DETACH ( ^database -- ) {: db:^database :}
    db DATABASE-SERVED @ NULL-PTR = if E-STATE throw then
    db [: db CLOSE-SERVED ;] WITH-FREE-TURN ;
 \ Makes an empty store named name in the DB:SERVE behind the route url,
-\ the bearer token admitting it, as ATTACH connects. E-STORE-NAME for a bad
-\ name or one a store has; E-SESSION as ATTACH's.
+\ the bearer token admitting it, as ATTACH connects; after WELCOME it waits,
+\ serving a halt, for the server's end of stream, so an ATTACH right after
+\ is not refused busy. E-STORE-NAME for a bad name or one a store has;
+\ E-SESSION as ATTACH's.
+\ After WELCOME to a create: the sending side shut down and the server's
+\ end of stream awaited, serving a halt (AIO's wait), so the server has
+\ listed the session as releasing the store (DB:SERVE's RELEASE) and an
+\ ATTACH right after is not refused busy; a failed read, the session
+\ lost, ends the wait too. E-SESSION for a byte the server sends instead.
+: AWAIT-END ( ^remote -- ) {: r:^remote :}
+   r REMOTE-CONN @ TCP4:SENDING TCP4:SHUTDOWN drop
+   begin
+      r REMOTE-CONN @ r IN-BUF 1 TCP4:TRANSFER-BYTES TCP4:TRY-READ
+      MATCH TCP4:try-read-result
+         data OF drop
+            0 s" the server broke the protocol: a frame after WELCOME to a create" E-SESSION STATED-STOP
+         ENDOF
+         closed OF drop true ENDOF
+         empty OF
+            r REMOTE-CONN @ TCP4:CONNECTION-FD AIO:READABLE TIME:FOREVER AIO:WAIT-READY
+            drop false
+         ENDOF
+         failed OF drop true ENDOF
+      ;MATCH
+   until ;
 : CREATE-SERVED ( str str str -- ) {: url:str name:str token:str :}
    name CHECK-NAME
    url ROUTE {: address:n port:n path:str where:str :}
    REMOTE-NEW {: r:^remote :}
-   [: address port r DIAL  path where token r UPGRADE  CREATE-OP name r GREETED ;]
-   catch {: code:n :}
-   r FREE-REMOTE
-   code 0<> if code throw then
+   [: address port r DIAL  path where token r UPGRADE  CREATE-OP name r GREETED
+      dup if r AWAIT-END then ;]
+   [: r FREE-REMOTE ;] finally
    0= if name EXISTS-REASON MISNAMED then ;
 
 ;package

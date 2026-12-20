@@ -59,8 +59,9 @@
 \* The server's finally halts and joins the writer task, closes every pin
 \* descriptor, runs STOP-GC (which waits for a running copy, as COPY-PAGE has
 \* no halt point) and frees the database; it starts when the read sees the
-\* end of stream, or at Zen's stop or a dispatch throw, when it first shuts
-\* the socket down.
+\* end of stream, at Zen's stop or at a dispatch throw, and first lists the
+\* session as releasing (so the store's next attach waits for this release)
+\* and shuts the socket down, whichever way it started.
 \*
 \* The store turn is shared with DB:SERVE's collector, which cuts over once
 \* per collection (RECLAIM-CURRENT: the copy and the new selection under the
