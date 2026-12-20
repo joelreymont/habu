@@ -601,9 +601,9 @@ by who began them (new, tier, rest or held). A paced send that claims a transfer
 its charge out on its window (charged) until UNCHARGE gives it back: at its
 reply's head (READ-HEAD), at the end of its transfer (SETTLE-SENSE), at a
 dispatch fault, or as SEND-HELD ends a hold. ChargeDispatched shows that a
-charge is out only while its send is started and dispatched, its record live,
-IdleUncharged that an idle or closed call holds none, and OwnerEndUncharged
-that none is out once the owner has ended: MODEL's OWNER-END, one of the
+charge is out only while its send is started and dispatched, its record
+live, so an idle or closed call holds none, and OwnerEndUncharged that none
+is out once the owner has ended: MODEL's OWNER-END, one of the
 owner's AT-EXIT cleanups, gives back the charges of the calls it left started.
 With TIER-RESEND!, a send names the call's tier while the call's tier machine
 is preferred, whatever another call's sends met, and only such a send may land
@@ -656,18 +656,21 @@ finish of a transfer; Halt, the halt handling, the unwind and FinallyStep for
 TASK's HALT, DEFER-ENTER, DEFER-LEAVE, HALT-UNWIND and PAUSE and the caller's
 finally; and the owner's park and its counted hints for TASK's WAIT and WAKE.
 
-Check it from the repository root with its three configurations. Their counts
-below are an explorer's, not TLC's, and predate the spec's present form: no TLC
-run has checked `ModelCall.cfg` since AwaitStop and RestStop were added, nor
-`ModelCall-two.cfg` and `ModelCall-rests.cfg` since SEND-HELD built a held send
-again, and no run of any has counted states since the per-call flex route left
-the spec.
+TLC last checked `ModelCall.cfg` at 56e535f3 (84d7e3e8). 529a92cf's spec is
+that spec with every send's route named, so that run covers it; counts below
+are an explorer's. `ModelCall-rests.cfg` and `ModelCall-two.cfg` have not been
+checked by TLC since SEND-HELD built a held send again. No TLC run checks
+ParkedHinted's post by a SERVE a send began in with two calls, nor any
+leads-to property with two calls, nor a second rest with a chunk and the end
+wait: no two-call cfg fits TLC's 300 s limit, and these stay an explorer's.
 
 - `ModelCall.cfg` checks one call whole, its new and tier sends free to be held
   and resting once, the send SEND-HELD builds again free to be held again
   once, its owner free to wait for its transfer's end, with every
-  invariant and property: TLC finds 5,358,057 distinct states of 26,240,730
-  generated, depth 57, in 33 minutes with twelve workers.
+  invariant and property: 4,697,173 distinct states of 22,697,660
+  generated, depth 57. TLC's run at 56e535f3, which still fingerprinted the
+  route, found 5,358,057 of 26,240,730, depth 57, in 33 minutes with twelve
+  workers.
 - `ModelCall-two.cfg` checks what needs two calls: two calls whose replies have
   no chunk and which neither rest nor are held, the first's send free to end
   E-TIER and be sent again, the second sent once. It shows that one call's
@@ -677,34 +680,100 @@ the spec.
   OwnerEnds, RecordsFreed, NoWakeAfterEnd, ClosedFreed, SpanSafe); and every
   other invariant and property, each of which reads the owner the two calls
   share, but RestStops, which holds at once with no call resting or held,
-  ChargeDispatched, IdleUncharged and OwnerEndUncharged, which hold at once
-  with no call paced,
+  ChargeDispatched and OwnerEndUncharged, which hold at once with no call
+  paced,
   and SilentEnds, which holds at once with neither ending silent:
-  27,221,188 distinct states, not checked by TLC. Its owner never waits for
+  13,822,916 distinct states of 101,935,868 generated, depth 39, not checked
+  by TLC. Its owner never waits for
   a transfer's end (EndWaits): with that wait the run had found 3,081,714
   distinct states in 16 minutes, its queue still growing. One rest more, for
-  the first call, makes 26 million distinct states before any property is
-  checked, too many to check them within spark's memory and half an hour. Two
-  calls streaming, resting or held at once are checked by no run.
+  the first call, makes more than 32 million distinct states (an explorer,
+  unfinished) before any property is checked, too many to check them within
+  spark's memory and half an hour. Two calls streaming, resting or held at
+  once are checked by no run.
 - `ModelCall-rests.cfg` runs one call through two rests, which a resend that
   rests again needs (NoSendAfterCancel), its rests' resends free to be held and
-  its owner free to wait for its transfer's end: 5,192,352 distinct states,
-  not checked by TLC.
+  its owner free to wait for its transfer's end: 4,504,270 distinct states of
+  21,771,857 generated, depth 70, not checked by TLC.
 
 `ModelCall-two.cfg` leaves out StopIdle, which holds at once with no call
-resting or held. One mutant, a cfg that sets RestCancel FALSE, must fail:
-`ModelCall-stopleave.cfg`, an AWAIT that rethrows the hook's code at once and
-leaves the resting call started, violates StopIdle. It runs one call through
-one rest, with no chunk, hold or end wait.
+resting or held.
+
+TLC checks these smaller cfgs, each within its limit. Their cfg comments say
+what each keeps:
+
+- `ModelCall-live-hold.cfg` and `ModelCall-live-rest.cfg`, every invariant and
+  property of one paced call held, its resend held again once, and of one
+  call resting once, with the leads-to properties (`-lncheck final`).
+- `ModelCall-endwait.cfg`, one call that streams a chunk and whose owner waits
+  for its transfer's end (EndWaitEnds), with the leads-to properties
+  (`-lncheck final`): the least constants that reach the end wait.
+- `ModelCall-rests-safe.cfg`, `ModelCall-rests.cfg`'s two rests and holds of
+  their resends with one chunk and no tier resend, its invariants and action
+  properties and no leads-to property.
+- `ModelCall-two-safe.cfg`, two calls with no chunk, rest, hold, tier resend
+  or silent end and no leads-to property. No send begins in a SERVE there, so
+  ParkedHinted's post by such a SERVE is checked only by `ModelCall-two.cfg`.
+  It has no TLC run yet: 36,454,688 generated states.
+
+Each mutant must fail, with one property listed: `ModelCall-stopleave.cfg`
+and `ModelCall-holdleave.cfg` set RestCancel FALSE, an AWAIT that rethrows
+the hook's code at once and leaves the resting or held call started; each
+`ModelCall-m-*.cfg` sets one of the switches after RestCancel in
+`ModelCall.tla` TRUE, on the bounds of the cfg its comment names. In its
+whole space of 447,808 states, `ModelCall-stopleave.cfg` first violates
+StopIdle at level 8.
+
+TLC's runs on neubau through `tlc-neubau`, twelve workers (`-workers auto`).
+A violation's states are those found when TLC stopped, which vary from run
+to run with more than one worker; the passes' and m-leave's are the whole
+space. `ModelCall-rests-safe.cfg` generated about 490,000 states a second.
+
+| `.cfg` | result | distinct states | generated | depth | time |
+| --- | --- | --- | --- | --- | --- |
+| `ModelCall-live-hold.cfg` (`-lncheck final`) | no error, exit 0 | 189,777 | 834,892 | depth 31 | 27 s |
+| `ModelCall-live-rest.cfg` (`-lncheck final`) | no error, exit 0 | 275,957 | 1,217,437 | depth 33 | 40 s |
+| `ModelCall-endwait.cfg` (`-lncheck final`) | no error, exit 0 | 66,294 | 293,020 | depth 23 | 9 s |
+| `ModelCall-rests-safe.cfg` | no error, exit 0 | 968,464 | 4,393,973 | depth 48 | 9 s |
+| `ModelCall-stopleave.cfg` | `StopIdle` violated, exit 13 | 7,856 | 23,843 | trace 8 | 0 s |
+| `ModelCall-holdleave.cfg` | `StopIdle` violated, exit 13 | 501 | 834 | trace 5 | 0 s |
+| `ModelCall-m-rehold.cfg` | `TypeOK` violated, exit 12 | 1,585 | 3,429 | trace 8 | 0 s |
+| `ModelCall-m-startclosed.cfg` | `SpanSafe` violated, exit 12 | 5,799 | 15,825 | trace 7 | 0 s |
+| `ModelCall-m-cleanup.cfg` | `OneRequest` violated, exit 12 | 1,064 | 2,461 | trace 7 | 0 s |
+| `ModelCall-m-ownermark.cfg` | `NoWakeAfterEnd` violated, exit 12 | 922 | 1,966 | trace 6 | 0 s |
+| `ModelCall-m-startpost.cfg` | `ParkedHinted` violated, exit 12 | 59,648 | 229,316 | trace 10 | 1 s |
+| `ModelCall-m-holddue.cfg` | `RestIdle` violated, exit 12 | 486 | 855 | trace 5 | 0 s |
+| `ModelCall-m-closeopen.cfg` | `ClosedFreed` violated, exit 12 | 91 | 123 | trace 4 | 0 s |
+| `ModelCall-m-quit.cfg` | `RuleLands` violated, exit 12 | 528 | 1,051 | trace 4 | 0 s |
+| `ModelCall-m-faultcharge.cfg` | `ChargeDispatched` violated, exit 12 | 399 | 605 | trace 4 | 0 s |
+| `ModelCall-m-endcharge.cfg` | `OwnerEndUncharged` violated, exit 12 | 257 | 391 | trace 4 | 0 s |
+| `ModelCall-m-pausecut.cfg` | `CancelEnds` violated, exit 13 | 2,748 | 7,214 | trace 7 | 0 s |
+| `ModelCall-m-holdcancel.cfg` | `NoSendAfterCancel` violated, exit 13 | 477 | 770 | trace 5 | 0 s |
+| `ModelCall-m-holdstop.cfg` | `NoSendAfterStop` violated, exit 13 | 729 | 1,274 | trace 5 | 0 s |
+| `ModelCall-m-claim.cfg` | `NoClaimAfterStop` violated, exit 13 | 637 | 1,218 | trace 4 | 0 s |
+| `ModelCall-m-holdhalt.cfg` | `NoHaltedSend` violated, exit 13 | 653 | 1,122 | trace 5 | 0 s |
+| `ModelCall-m-timeout.cfg` | `SilentEnds` violated, exit 13 | 7,816 | 23,530 | trace 8 | 0 s |
+| `ModelCall-m-throwidle.cfg` | `StopIdle` violated, exit 13 | 2,374 | 5,603 | trace 7 | 0 s |
+| `ModelCall-m-leave.cfg` (`-lncheck final`) | `RecordsFreed` violated, exit 13 | 274,187 | 1,204,135 | trace 8 | 12 s |
+
+Check them from the repository root:
 
 ```sh
-tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall.cfg spec/ModelCall.tla
-tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall-two.cfg spec/ModelCall.tla
-tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall-rests.cfg spec/ModelCall.tla
-tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall-stopleave.cfg spec/ModelCall.tla
+T=~/.agents/bin/tlc-neubau
+for c in live-hold live-rest endwait m-leave; do
+  TLC_MEM=4 $T spec ModelCall-$c.cfg ModelCall.tla -workers auto -lncheck final
+done
+TLC_MEM=4 $T spec ModelCall-rests-safe.cfg ModelCall.tla -workers auto
+for c in stopleave holdleave m-rehold m-startclosed m-cleanup m-ownermark \
+    m-startpost m-holddue m-closeopen m-quit m-faultcharge m-endcharge \
+    m-pausecut m-holdcancel m-holdstop m-claim m-holdhalt m-timeout m-throwidle; do
+  TLC_MEM=2 $T spec ModelCall-$c.cfg ModelCall.tla -workers auto  # each fails
+done
 ```
 
 A pass ends "Model checking completed. No error has been found."
+`ModelCall.cfg`, `ModelCall-two.cfg` and `ModelCall-rests.cfg` do not fit
+`tlc-neubau`'s 300 s limit; their counts above are an explorer's.
 
 
 ## ProfClock

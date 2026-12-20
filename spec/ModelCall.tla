@@ -29,6 +29,28 @@ ASSUME EndWaits \in BOOLEAN
 (* AWAIT rethrows at once, leaving the call started.                      *)
 RestCancel == TRUE
 
+(* Mutant switches: each is FALSE in every run but its mutant's, a        *)
+(* ModelCall-m-*.cfg that sets it TRUE and must violate the one property  *)
+(* it lists (spec/README.md, ModelCall). Each breaks the step it names.   *)
+NoReholdBound == FALSE       \* CanHold: a send held again without bound
+StartClosed == FALSE         \* Start: a closed call starts again
+CleanupKeepsLc == FALSE      \* CleanupStep: a left call does not land
+OwnerKeepsRecs == FALSE      \* OwnerEnd: OWNER-MARK abandons no record
+StartNoPost == FALSE         \* TailAt: START posts no hint
+HoldKeepsDue == FALSE        \* HoldStep: SEND-HELD keeps the call due
+CloseStarted == FALSE        \* CloseBody: CLOSE frees a started call
+QuitIgnoresRule == FALSE     \* Quit: the owner ends inside its rule
+FaultKeepsCharge == FALSE    \* FaultAs: a dispatch fault keeps its charge
+OwnerEndKeepsCharge == FALSE \* OwnerEnd: OWNER-END gives back no charge
+PauseNoCut == FALSE          \* PauseAfter: a halt's PAUSE cuts no transfer
+HoldIgnoresCancel == FALSE   \* HoldStep: a cancelled held call is sent
+HoldIgnoresStop == FALSE     \* HoldStep: a stopped held call is sent
+DispatchIgnoresStop == FALSE \* Dispatch: a stopped call claims a transfer
+HoldIgnoresHalt == FALSE     \* HoldStep: a held call is sent under a halt
+TimeoutRests == FALSE        \* Take: a silent call's failure rests
+ThrowLeavesLanded == FALSE   \* TailAt: AWAIT leaves a thrown call landed
+LeaveStopsAtEnd == FALSE     \* LeaveRun: no record is left once the owner ended
+
 (* Tiered is the calls whose sends may end E-TIER, which TIER-RESEND!      *)
 (* sends again: every call, unless a run's configuration sets this         *)
 (* definition. ModelCall-two.cfg runs two calls with no chunk, rest or     *)
@@ -157,7 +179,7 @@ Kinds == {"new", "tier", "rest", "held"}
 CanHold(c, k) ==
     /\ c \in Paced
     /\ k \in HoldKinds
-    /\ k = "held" => resend[c].reholds < MaxReholds
+    /\ k = "held" /\ ~NoReholdBound => resend[c].reholds < MaxReholds
 Takers == {"serve", "await"}
 (* What follows ACCOUNT (PutDone): receive, TIER-STEP and SENT-SENSE of a  *)
 (* received send; settle, the resend machine settling a send that never    *)
@@ -322,7 +344,7 @@ Uncharged(c) == charged' = [charged EXCEPT ![c] = FALSE]
 (* (CleanupStep) before the call lands.                                    *)
 FaultAs(c, t) ==
     /\ transport' = [transport EXCEPT ![c] = FALSE]
-    /\ Uncharged(c)
+    /\ IF FaultKeepsCharge THEN UNCHANGED charged ELSE Uncharged(c)
     /\ IF t[2] = "done"
        THEN /\ rec' = [rec EXCEPT ![c] = "none"]
             /\ req' = [req EXCEPT ![c] = "none"]
@@ -379,7 +401,7 @@ Take(c) ==
              e \in IF cancelled[c] THEN {"cut", "cut-failed"}
                    ELSE IF timeout THEN {"failed"}
                    ELSE {"served", "rejected", "failed"} :
-          \E o \in IF e = "failed" /\ CanRest(c) /\ ~timeout
+          \E o \in IF e = "failed" /\ CanRest(c) /\ (TimeoutRests \/ ~timeout)
                    THEN BOOLEAN ELSE {FALSE} :
              /\ t => e = "failed"
              /\ ~(t /\ o)
@@ -423,8 +445,8 @@ Answer(c) == said' = [said EXCEPT ![c] = IF cancelled'[c] THEN "yes" ELSE "no"]
 (* between the two, and MODEL's touches nothing that CURL's or a loop step *)
 (* reads or writes, so a loop step between them commutes with it.          *)
 OwnerEnd ==
-    /\ rec' = [c \in Calls |-> IF rec[c] = "none" THEN "none" ELSE "abandoned"]
-    /\ charged' = [c \in Calls |-> FALSE]
+    /\ rec' = IF OwnerKeepsRecs THEN rec ELSE [c \in Calls |-> IF rec[c] = "none" THEN "none" ELSE "abandoned"]
+    /\ charged' = IF OwnerEndKeepsCharge THEN charged ELSE [c \in Calls |-> FALSE]
     /\ opc' = <<"ended">>
 
 (* Where the unwind starts: the rule's finally, else the cleanups. *)
@@ -465,14 +487,14 @@ ServeEnd(c, l) == ServeEndAt(c, l, hints, begunIn)
 (* landed one idle and returns.                                            *)
 TailAt(c, f, l, h, b) ==
     IF f = "await" /\ ~Pending /\ l = "landed"
-    THEN /\ lc' = [lc EXCEPT ![c] = "idle"]
+    THEN /\ lc' = [lc EXCEPT ![c] = IF ThrowLeavesLanded /\ thrown[c] THEN "landed" ELSE "idle"]
          /\ opc' = Back
          /\ hints' = h
          /\ UNCHANGED <<unwound, quiet, begunIn>>
     ELSE /\ lc' = [lc EXCEPT ![c] = l]
          /\ IF f = "start"
             THEN /\ opc' = <<"free">>
-                 /\ hints' = h + 1
+                 /\ hints' = IF StartNoPost THEN h ELSE h + 1
                  /\ UNCHANGED <<unwound, quiet, begunIn>>
             ELSE IF f = "serve"
                  THEN ServeEndAt(c, l, h, b)
@@ -502,7 +524,7 @@ Tail(c, f, l) == TailAt(c, f, l, hints, begunIn)
 PauseAfter(c, f) ==
     /\ LET cut == rest[c] = "reading" IN
           /\ cancelled' = [cancelled EXCEPT ![c] = @ \/ cut]
-          /\ tcut' = [tcut EXCEPT ![c] = @ \/ cut]
+          /\ tcut' = IF PauseNoCut THEN tcut ELSE [tcut EXCEPT ![c] = @ \/ cut]
     /\ lc' = [lc EXCEPT ![c] = "landed"]
     /\ Uncharged(c)
     /\ ecan' = [ecan EXCEPT ![c] = cancelled'[c]]
@@ -555,7 +577,7 @@ Free == opc = <<"free">> /\ ~halted
 (* park (Tail). The owner has not SERVEd the new call.                     *)
 Start(c) ==
     /\ Free
-    /\ lc[c] = "idle"
+    /\ lc[c] \in IF StartClosed THEN {"idle", "closed"} ELSE {"idle"}
     /\ starts[c] < MaxStarts
     /\ ~stopped[c]
     /\ lc' = [lc EXCEPT ![c] = "started"]
@@ -663,7 +685,7 @@ Dispatch(c) ==
                       /\ UNCHANGED <<rest, transport, rec, req, left, held,
                                      ends, sent, ecan, unwound, quiet,
                                      charged, tier>>
-                 ELSE IF cancelled[c] \/ stopped[c]
+                 ELSE IF cancelled[c] \/ (stopped[c] /\ ~DispatchIgnoresStop)
                  THEN /\ cancelled' = [cancelled EXCEPT ![c] = TRUE]
                       /\ ecan' = [ecan EXCEPT ![c] = TRUE]
                       /\ IF sent[c]
@@ -1052,7 +1074,7 @@ CleanupStep(c) ==
               /\ rec' = [rec EXCEPT ![c] = "none"]
               /\ req' = [req EXCEPT ![c] = "none"]
               /\ held' = [held EXCEPT ![c] = FALSE]
-              /\ lc' = [lc EXCEPT ![c] = "landed"]
+              /\ lc' = IF CleanupKeepsLc THEN lc ELSE [lc EXCEPT ![c] = "landed"]
               /\ ecan' = [ecan EXCEPT ![c] = cancelled[c]]
               /\ opc' = <<"account", c, f, "receive">>
               /\ UNCHANGED <<hints, unwound>>
@@ -1290,12 +1312,12 @@ HoldStep(c, f) ==
                        /\ hints' = hints - 1
                        /\ UNCHANGED <<opc, unwound, quiet, begunIn>>
           /\ UNCHANGED <<lc, due, ecan>>
-       \/ /\ ~cancelled[c] /\ ~stopped[c]
-          /\ IF Pending
+       \/ /\ (HoldIgnoresCancel \/ ~cancelled[c]) /\ (HoldIgnoresStop \/ ~stopped[c])
+          /\ IF Pending /\ ~HoldIgnoresHalt
              THEN /\ unwound' = TRUE
                   /\ opc' = Unwind
                   /\ UNCHANGED due
-             ELSE /\ due' = [due EXCEPT ![c] = FALSE]
+             ELSE /\ due' = IF HoldKeepsDue THEN due ELSE [due EXCEPT ![c] = FALSE]
                   /\ opc' = <<"dispatch", c, f, "held">>
                   /\ UNCHANGED unwound
           /\ UNCHANGED <<lc, hints, ecan, quiet, begunIn>>
@@ -1343,7 +1365,7 @@ RestStop(c) ==
 (* CLOSE (model.f) frees an idle or landed call's arena, a landed one once *)
 (* it has run what it owes (RunOwed); a started one is rejected.           *)
 CloseBody(c) ==
-    /\ lc[c] \in {"idle", "landed"}
+    /\ lc[c] \in {"idle", "landed"} \/ (CloseStarted /\ lc[c] = "started" /\ ~due[c])
     /\ RunOwed(c)
     /\ lc' = [lc EXCEPT ![c] = "closed"]
     /\ span' = [span EXCEPT ![c] = "freed"]
@@ -1362,7 +1384,7 @@ Close(c) ==
 (* OWNER-END exists for.                                                   *)
 Quit ==
     /\ opc = <<"free">>
-    /\ ~rule
+    /\ QuitIgnoresRule \/ ~rule
     /\ OwnerEnd
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                    hints, halted, deferred, unwound, req, left, held, ends,
@@ -1610,6 +1632,7 @@ CancelRun(c) ==
 (* ABANDON, is woken; an abandoned record's owner has ended.               *)
 LeaveRun(c) ==
     /\ rec[c] \in {"abandoned", "leaving"}
+    /\ ~LeaveStopsAtEnd \/ opc /= <<"ended">>
     /\ held' = [held EXCEPT ![c] = FALSE]
     /\ IF rec[c] = "leaving"
        THEN /\ rec' = [rec EXCEPT ![c] = "left"]
@@ -1844,10 +1867,6 @@ ChargeDispatched ==
                       /\ lc[c] = "started"
                       /\ sent[c]
                       /\ rec[c] /= "none"
-
-(* An idle or closed call holds no charge. *)
-IdleUncharged ==
-    \A c \in Calls : lc[c] \in {"idle", "closed"} => ~charged[c]
 
 (* No charge is out once the owner has ended, its started calls' included. *)
 OwnerEndUncharged ==
