@@ -1,15 +1,20 @@
 \ utf16-test.f - UTF-16 code units of UTF-8 spans, the byte back from a unit,
-\ their order, strict UTF-16LE conversion, strict UTF-16BE decoding, WTF-8 to
-\ and from UTF-16LE in a span, and UTF-16LE appended to a vector as WTF-8,
-\ through src/lib/utf16.f.
+\ their order, the same three for WTF-8, strict UTF-16LE conversion, strict
+\ UTF-16BE decoding, WTF-8 to and from UTF-16LE in a span, and UTF-16LE
+\ appended to a vector as WTF-8, through src/lib/utf16.f.
 \ Run: bin/hb --load src/lib/utf16-test.f
 \ The cases pin edges and rejections, their counts and bytes written from the
 \ definitions. The property draws mixed texts and checks them against a model
-\ built beside them.
+\ built beside them. The WTF-8 cases catch a surrogate measured as its three
+\ bytes, a high one before a low one's bytes measured as raw bytes, and a lone
+\ surrogate ordered as U+FFFD bytes or by its scalar instead of by its unit; the
+\ second property checks WTF8-UNITS and WTF8-COMPARE of drawn UTF-16's WTF-8
+\ against its units.
 
 require src/lib/error.f
 require src/lib/fmt.f
 require src/lib/heap.f
+require src/lib/le.f
 require src/lib/property.f
 require src/lib/span.f
 require src/lib/string.f
@@ -458,6 +463,119 @@ variable PAST
    s\" \xF0\x90\x8F\xBF" s\" \xF0\x90\x90\x80" -1 COMPARE=
    s\" \xFFa" s\" \xEF\xBF\xBDa" 0 COMPARE= ;   \ a raw byte orders as U+FFFD
 
+\ ---- WTF-8 measured as the UTF-16 it encodes --------------------------------
+
+: WTF8-UNITS= ( str n -- )
+   {: s:str want:n :}
+   s UTF16:WTF8-UNITS want T= ;
+
+: WTF8-COMPARE= ( str str n -- )
+   {: a:str b:str want:n :}
+   a b UTF16:WTF8-COMPARE want T= ;
+
+: WTF8-MEASURES ( -- )
+   s\" \xED\xA0\x80\xED\xB0\x80" 2 WTF8-UNITS=                   \ U+D800 and U+DC00 joined
+   s\" \xED\xA0\x80\xFF\xED\xA0" 4 WTF8-UNITS=                   \ U+D800, then raw bytes to the end
+   s\" \xED\xA0\x80A" 1 UTF16:WTF8-OFFSET 3 T=
+   s\" \xED\xA0\x80" s\" \xEE\x80\x80" -1 WTF8-COMPARE=          \ U+D800, U+E000
+   s\" \xED\xA0\x80" s\" \xEF\xBF\xBD" -1 WTF8-COMPARE=          \ U+D800, U+FFFD
+   s\" \xED\xA0\x80" s\" \xED\xAF\xBF" -1 WTF8-COMPARE=          \ U+D800, U+DBFF
+   s\" \xED\xB0\x80" s\" \xF0\x9F\x98\x80" 1 WTF8-COMPARE=       \ U+DC00 above D83D DE00
+   s\" \xED\xA0\xBD\xEE\x80\x80" s\" \xF0\x9F\x98\x80" 1 WTF8-COMPARE= ; \ D83D E000 above D83D DE00
+
+\ ---- WTF-8 of drawn UTF-16 against its units --------------------------------
+\ Two UTF-16LE texts share some units and differ in others, each drawn from an
+\ edge of a range, so lone and paired surrogates meet in both orders.
+
+TYPED-VARIABLE TEXT-A nullable<VEC:vector<u8>>
+TYPED-VARIABLE TEXT-B nullable<VEC:vector<u8>>
+128 SPAN-BUFFER: WTF-A        \ room for 3 bytes a unit, at most one unit an element
+128 SPAN-BUFFER: WTF-B
+
+: EDGE-UNIT ( -- n )
+   6 PROP:RND% {: kind:n :}
+   2 PROP:RND% {: end:n :}
+   kind 0 = if $41 end + exit then
+   kind 1 = if end $3FF * $D800 + exit then
+   kind 2 = if end $3FF * $DC00 + exit then
+   kind 3 = if end $1FFF * $E000 + exit then
+   kind 4 = if $FFFD exit then
+   $D7FF ;
+
+: LE+ ( n ^nullable<VEC:vector<u8>> -- )
+   {: u:n c:^ :}
+   u c MADE BYTE+  u 8 rshift c MADE BYTE+ ;
+
+: BOTH+ ( n -- )
+   {: u:n :}
+   u TEXT-A LE+  u TEXT-B LE+ ;
+
+\ One unit in both texts, one in each, or one in either.
+: PAIR-ELEMENT ( -- )
+   4 PROP:RND% {: kind:n :}
+   kind 2 < if EDGE-UNIT BOTH+ exit then
+   kind 2 = if EDGE-UNIT TEXT-A LE+  EDGE-UNIT TEXT-B LE+ exit then
+   2 PROP:RND% 0= if EDGE-UNIT TEXT-A LE+ else EDGE-UNIT TEXT-B LE+ then ;
+
+: DRAW-PAIR ( -- )
+   TEXT-A MADE 0 VEC:RESIZE  TEXT-B MADE 0 VEC:RESIZE
+   0 begin dup ELEMENTS-MOST <  8 PROP:MORE?  and while PAIR-ELEMENT 1+ repeat
+   drop ;
+
+: UNIT@ ( str n -- n )
+   {: le:str i:n :}
+   le STR:DATA i 2 * + LE:U16@ ;
+
+: NOTE-UNITS ( str str -- )
+   {: label:str le:str :}
+   label PROP:NOTE
+   le STR:LEN 2 / 0 ?do
+      s"  " PROP:NOTE  le i UNIT@ 4 FMT:HEX-WIDTH$ PROP:NOTE
+   loop
+   s" ; " PROP:NOTE ;
+
+\ The first unit two UTF-16LE texts differ in, else the units both hold.
+: FIRST-DIFFERENT ( str str -- n )
+   {: a:str b:str :}
+   a STR:LEN b STR:LEN min 2 / {: common:n :}
+   common 0 ?do a i UNIT@ b i UNIT@ <> if i unloop exit then loop
+   common ;
+
+\ -1, 0 or 1 by the units of two UTF-16LE texts, a prefix first.
+: LE-ORDER ( str str -- n )
+   {: a:str b:str :}
+   a b FIRST-DIFFERENT {: i:n :}
+   i 2 * a STR:LEN <  i 2 * b STR:LEN <  and if
+      a i UNIT@ b i UNIT@ < if -1 else 1 then exit
+   then
+   a STR:LEN b STR:LEN 2dup < if 2drop -1 exit then
+   > if 1 else 0 then ;
+
+\ The UTF-16LE text's WTF-8, written into the span.
+: WTF8-OF ( str SPAN:span<u8> -- str )
+   {: le:str dst :}
+   dst  le dst UTF16:LE>WTF8  SPAN:TAKE SPAN:$ ;
+
+: WTF8-AGREES? ( -- bool )
+   DRAW-PAIR
+   TEXT-A MADE VEC:BYTES {: a:str :}
+   TEXT-B MADE VEC:BYTES {: b:str :}
+   s" a" a NOTE-UNITS  s" b" b NOTE-UNITS
+   a WTF-A WTF8-OF {: wa:str :}
+   b WTF-B WTF8-OF {: wb:str :}
+   wa UTF16:WTF8-UNITS a STR:LEN 2 / =
+   wb UTF16:WTF8-UNITS b STR:LEN 2 / =  and
+   wa wb UTF16:WTF8-COMPARE  a b LE-ORDER =  and ;
+
+: WTF8-PROPERTY ( -- )
+   TEXT-A FRESH  TEXT-B FRESH
+   PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
+   s" WTF8-UNITS and WTF8-COMPARE agree with drawn UTF-16's units" T-LABEL
+   PROPERTY-RUN [: WTF8-AGREES? ;] PROP:CHECK TTRUE
+   T-LABEL-CLEAR
+   TEXT-B RELEASE  TEXT-A RELEASE ;
+
 \ The high surrogates' edges, and a low surrogate, which is none.
 : HIGHS ( -- )
    $D7FF UTF16:HIGH? TFALSE
@@ -476,6 +594,8 @@ variable PAST
    PROPERTY
    HIGHS
    COMPARES
+   WTF8-MEASURES
+   WTF8-PROPERTY
    T-REPORT
    s" utf16-test: ok" type cr ;
 

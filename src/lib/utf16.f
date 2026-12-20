@@ -1,8 +1,9 @@
 \ utf16.f - UTF-16 code units of UTF-8 text (UNITS and OFFSET, the measure LSP
-\ positions take by default), the order of two texts' units (COMPARE), strict
-\ UTF-16LE conversion both ways, strict UTF-16BE decoding, WTF-8 to and from
-\ UTF-16LE in a caller's span (WTF8>LE, LE>WTF8), and UTF-16LE appended to a
-\ vector as WTF-8 (APPEND-LE>WTF8). UNITS, OFFSET and
+\ positions take by default), the order of two texts' units (COMPARE), the same
+\ three for WTF-8 text (WTF8-UNITS, WTF8-OFFSET, WTF8-COMPARE), strict UTF-16LE
+\ conversion both ways, strict UTF-16BE decoding, WTF-8 to and from UTF-16LE in
+\ a caller's span (WTF8>LE, LE>WTF8), and UTF-16LE appended to a vector as WTF-8
+\ (APPEND-LE>WTF8). UNITS, OFFSET and
 \ COMPARE take each byte UTF8:NEXT answers as `raw-byte` as one unit, U+FFFD,
 \ departing from Unicode's maximal-subpart practice (chapter 3, "U+FFFD
 \ Substitution of Maximal Subparts") only for a truncated sequence that starts
@@ -17,7 +18,11 @@
 \ so any UTF-16 converts to bytes and back unchanged: a pair is always the
 \ four-byte scalar it encodes. WTF8>LE and LE>WTF8 write from the span's start
 \ and answer the bytes written, or -1 when they do not fit, the span's bytes
-\ then unspecified.
+\ then unspecified. The WTF8- measures take the UTF-16 the text encodes: a
+\ surrogate's three bytes are one unit, a high one's before a low one's too (the
+\ two units of two WTF-8 texts joined bytewise), and the rest is taken as UNITS
+\ takes it. COMPARE and WTF8-COMPARE step a unit at a time: a lone high
+\ surrogate's next unit meets the low one of a pair in the other text.
 \ STORAGE CLASS. CALLER-OWNED: the module keeps no state.
 
 require src/lib/be.f
@@ -45,40 +50,51 @@ $E000 constant LOW-END            \ the first unit past the low surrogates
 $3FF constant PAIR-MASK
 2 constant UNIT-BYTES
 8 constant BYTE-SHIFT
-16 constant UNIT-BITS
 $FFFD constant REPLACEMENT
 
 : SCALAR-UNITS ( n -- n )
    PAIR-FIRST < if 1 else 2 then ;
 
-: NEXT-SCALAR ( str n -- n n )
-   UTF8:NEXT MATCH UTF8:scalar-step
+\ The step's scalar and next byte, a byte it answers as `raw-byte` U+FFFD.
+: STEP>CODE ( UTF8:scalar-step -- n n )
+   MATCH UTF8:scalar-step
       scalar OF ENDOF
       raw-byte OF nip REPLACEMENT swap ENDOF
    ;MATCH ;
 
-: STEP ( n n str -- n n )
-   {: units:n cursor:n s:str :}
-   s cursor NEXT-SCALAR swap SCALAR-UNITS units + swap ;
+: UTF8-CODE ( str n -- n n )
+   UTF8:NEXT STEP>CODE ;
+
+\ The words below take CODE, which answers the code at a byte and the next byte:
+\ UTF8-CODE, or WTF8-CODE for WTF-8 text.
+: STEP ( n n str [ str n -- n n ] -- n n )
+   {: units:n cursor:n s:str code :}
+   s cursor code execute swap SCALAR-UNITS units + swap ;
+
+: UNITS-BY ( str [ str n -- n n ] -- n )
+   {: s:str code :}
+   s STR:LEN 0 < if E-STR-BOUNDS throw then
+   0 0 begin dup s STR:LEN < while s code STEP repeat
+   drop ;
+
+: OFFSET-BY ( str n [ str n -- n n ] -- n )
+   {: s:str unit:n code :}
+   s STR:LEN 0 < if E-STR-BOUNDS throw then
+   unit 0 < if E-STR-BOUNDS throw then
+   0 0 begin over unit < over s STR:LEN < and while s code STEP repeat
+   nip ;
 
 public
 
 \ A scalar below U+10000 is one unit, one at or above it a surrogate pair.
 : UNITS ( str -- n )
-   {: s:str :}
-   s STR:LEN 0 < if E-STR-BOUNDS throw then
-   0 0 begin dup s STR:LEN < while s STEP repeat
-   drop ;
+   [: UTF8-CODE ;] UNITS-BY ;
 
 \ The byte where a unit index starts: index 0 is byte 0, an index at or past the
 \ span's units is its length, and an index inside a surrogate pair rounds to the
 \ byte after that scalar. It inverts UNITS only at scalar boundaries.
 : OFFSET ( str n -- n )
-   {: s:str unit:n :}
-   s STR:LEN 0 < if E-STR-BOUNDS throw then
-   unit 0 < if E-STR-BOUNDS throw then
-   0 0 begin over unit < over s STR:LEN < and while s STEP repeat
-   nip ;
+   [: UTF8-CODE ;] OFFSET-BY ;
 
 \ The scalar a high and a low surrogate encode; the caller checks their ranges.
 : PAIR>SCALAR ( n n -- n )
@@ -98,38 +114,52 @@ public
 
 private
 
-\ A scalar's units in one number, the first unit in the high bits, so that
-\ numbers order as the units do.
-: UNIT-KEY ( n -- n )
-   {: c:n :}
-   c PAIR-FIRST < if c UNIT-BITS lshift exit then
-   c SCALAR>PAIR swap UNIT-BITS lshift or ;
+\ A place is a byte and the low surrogate due from the pair before it, else 0,
+\ which no surrogate is. The unit at a place, and the next place.
+: UNIT-STEP ( str n n [ str n -- n n ] -- n n n )
+   {: s:str at:n low:n code :}
+   low 0<> if low at 0 exit then
+   s at code execute {: c:n next:n :}
+   c PAIR-FIRST < if c next 0 exit then
+   c SCALAR>PAIR {: high:n second:n :}
+   high next second ;
 
-: KEY-STEP ( str n -- n n )
-   NEXT-SCALAR swap UNIT-KEY swap ;
+\ Positive while units are left from the place.
+: LEFT ( n n str -- n )
+   {: at:n low:n s:str :}
+   s STR:LEN at -  low 0<> if 1+ then ;
 
 : ORDER ( n n -- n )
    2dup < if 2drop -1 exit then
    > if 1 else 0 then ;
 
-: STEP-BOTH ( n n str str -- n n n )
-   {: at-a:n at-b:n a:str b:str :}
-   a at-a KEY-STEP {: key-a:n next-a:n :}
-   b at-b KEY-STEP {: key-b:n next-b:n :}
-   next-a next-b key-a key-b ORDER ;
+: BOTH-LEFT? ( n n n n str str -- n n n n bool )
+   {: at-a:n low-a:n at-b:n low-b:n a:str b:str :}
+   at-a low-a at-b low-b
+   at-a low-a a LEFT 0 >  at-b low-b b LEFT 0 >  and ;
+
+\ Both texts' next places and the order of their units at the given ones.
+: STEP-BOTH ( n n n n str str [ str n -- n n ] -- n n n n n )
+   {: at-a:n low-a:n at-b:n low-b:n a:str b:str code :}
+   a at-a low-a code UNIT-STEP {: unit-a:n next-a:n then-a:n :}
+   b at-b low-b code UNIT-STEP {: unit-b:n next-b:n then-b:n :}
+   next-a then-a next-b then-b unit-a unit-b ORDER ;
+
+: COMPARE-BY ( str str [ str n -- n n ] -- n )
+   {: a:str b:str code :}
+   a STR:LEN 0 <  b STR:LEN 0 <  or if E-STR-BOUNDS throw then
+   0 0 0 0 begin a b BOTH-LEFT? while
+      a b code STEP-BOTH dup 0<> if nip nip nip nip exit then drop
+   repeat
+   {: at-a:n low-a:n at-b:n low-b:n :}
+   at-a low-a a LEFT  at-b low-b b LEFT  ORDER ;
 
 public
 
 \ -1, 0 or 1 by .NET's String.CompareOrdinal order of the texts' units: a
 \ scalar at or above U+10000 sorts below U+E000..U+FFFF, a prefix first.
 : COMPARE ( str str -- n )
-   {: a:str b:str :}
-   a STR:LEN 0 <  b STR:LEN 0 <  or if E-STR-BOUNDS throw then
-   0 0 begin over a STR:LEN <  over b STR:LEN <  and while
-      a b STEP-BOTH dup 0<> if nip nip exit then drop
-   repeat
-   {: at-a:n at-b:n :}
-   a STR:LEN at-a -  b STR:LEN at-b -  ORDER ;
+   [: UTF8-CODE ;] COMPARE-BY ;
 
 private
 
@@ -298,5 +328,28 @@ public
    v VEC:COUNT {: old:n :}
    s v s STR:LEN UNIT-BYTES / WTF8-UNIT-MOST * VEC:EXTEND-N LE>WTF8
    v swap old + VEC:RESIZE-N ;
+
+private
+
+4 constant SEQUENCE-MOST          \ the most bytes a UTF-8 sequence takes
+\ NEXT-WTF8's code, U+FFFD for a `raw-byte`, in the text cut after the longest
+\ sequence at the byte, where a high surrogate before a low one is itself.
+: WTF8-CODE ( str n -- n n )
+   {: s:str at:n :}
+   s STR:DATA  at SEQUENCE-MOST + s STR:LEN min  >str  at UTF8:NEXT-WTF8 STEP>CODE ;
+
+public
+
+\ UNITS of WTF-8 text.
+: WTF8-UNITS ( str -- n )
+   [: WTF8-CODE ;] UNITS-BY ;
+
+\ OFFSET of WTF-8 text.
+: WTF8-OFFSET ( str n -- n )
+   [: WTF8-CODE ;] OFFSET-BY ;
+
+\ COMPARE of WTF-8 texts.
+: WTF8-COMPARE ( str str -- n )
+   [: WTF8-CODE ;] COMPARE-BY ;
 
 ;package
