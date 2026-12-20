@@ -57,6 +57,7 @@ variable HBB-GOT-U
 variable HBB-BUNDLE-U                   \ 0 until --bundle or HBB-BUNDLE$ fills it
 variable HBB-LIB-SRC-U
 variable HBB-LIB-DST-U
+variable HBB-ORIGINS                    \ how many $ORIGIN/ bundle files HBB-BUNDLED? found
 variable HBB-I
 variable HBB-REPL
 variable HBB-ENGINE
@@ -411,6 +412,7 @@ TYPED-VARIABLE HBB-SAME-OUT bool
       HBB-CLEANUP
       EXIT-STATUS:NOINPUT HBB-EXIT
    then
+   1 HBB-ORIGINS +!
    HBB-OUT-DIR$ file HBB-LIB-DST HBB-JOIN HBB-DEST? ;
 
 : HBB-LIB-FILL ( str -- ) HBB-LIB-SRC$ swap FS:COPY-FILE-STREAM ;
@@ -433,8 +435,7 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    HBB-SAME-LIB? if exit then
    HBB-LIB-DST$ [: HBB-LIB-FILL ;] HBB-REPLACE ;
 
-\ An engine build places <bundle>/<target>/ beside -o and its LICENSES/ texts
-\ in LICENSES/ there, by the record (docs/bootstrap.md "Bundle directory").
+\ The bundle's LICENSES/ texts go in LICENSES/ beside -o, by the record.
 : HBB-LICENSES$ ( -- str ) s" LICENSES" ;
 : HBB-RECORD-NAME$ ( -- str ) s" .habu-bundle" ;
 
@@ -498,11 +499,16 @@ TYPED-VARIABLE HBB-CLAIMED bool                       \ HBB-CLAIMED?'s answer
    path FS:FILE? 0= if path HBB-BUNDLE-BAD then
    HBB-OUT-DIR$ name HBB-LIB-DST HBB-JOIN HBB-DEST? ;
 
+\ A program's bundle LICENSES/ entry, found by lstat as an engine build's
+\ listing finds it, passes the check an engine's does.
+: HBB-LICENSES? ( -- )
+   HBB-LDIR$ FS:TRY-LSTAT if HBB-LICENSES$ HBB-ENTRY? then ;
+
 \ The path beside -o is not what the record's rule needs: DATAERR before -o
 \ changes.
 : HBB-RECORD-BAD ( str str -- ) {: path:str why:str :}
    s" hb-build: " HBB-WERR  path HBB-WERR  why HBB-WERR
-   s\" ; docs/bootstrap.md \"Bundle directory\" says what LICENSES/ beside an engine holds" HBB-WERR
+   s\" ; docs/bootstrap.md \"Bundle directory\" says what LICENSES/ beside a program holds" HBB-WERR
    HBB-WERR-LF
    HBB-CLEANUP
    EXIT-STATUS:DATAERR HBB-EXIT ;
@@ -729,18 +735,21 @@ TYPED-VARIABLE HBB-CLAIMED bool                       \ HBB-CLAIMED?'s answer
    REJECTION:SENT {: sent:n :}
    ['] HBB-LINK catch {: rc:n :}
    rc 0<> if rc  REJECTION:SENT sent <>  HBB-LINK-FAILED then
+   0 HBB-ORIGINS !
    ['] HBB-BUNDLED? HB-BUILD-CORE:EACH-ORIGIN
    HBB-ENGINE-BUNDLE? {: bundled:bool :}
+   \ The texts go wherever a bundle file goes (docs/bootstrap.md "Bundle directory").
+   bundled HBB-ORIGINS @ 0<> or {: texts:bool :}
    bundled if
       HBB-TDIR$ [: HBB-ENTRY? ;] FS-LIST:EACH
-      HBB-RECORD-READ
-   then
+   else texts if
+      HBB-LICENSES?
+   then then
+   texts if HBB-RECORD-READ then
    HBB-INSTALL-OUT
    ['] HBB-PLACE HB-BUILD-CORE:EACH-ORIGIN
-   bundled if
-      HBB-TDIR$ [: HBB-PLACE-ENTRY ;] FS-LIST:EACH
-      HBB-LICENSES-PLACE
-   then
+   bundled if HBB-TDIR$ [: HBB-PLACE-ENTRY ;] FS-LIST:EACH then
+   texts if HBB-LICENSES-PLACE then
    HBB-FINISH ;
 
 : HBB-PREPARE-OUT-CLI ( -- )

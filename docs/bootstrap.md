@@ -190,27 +190,29 @@ target:
 `macos-aarch64` or `windows-x86-64`. The copy is read through any symbolic
 link, so an output directory holds its own files. A build of a program that
 declares an `$ORIGIN/` library needs the bundle's file for its target and
-fails, naming the path, when it is missing; a build of a program that declares
-none never reads the directory. An engine build (`--engine`) places every file
-of `<bundle>/<target>/` beside the engine, and the texts of its `LICENSES/`
-in `LICENSES/` there, since an engine runs programs that may open any of
-them; a bundle with no directory for the target places nothing, and an entry
-that is neither a file nor `LICENSES/` of files, or a text the record cannot
-name (`.habu-bundle`, or a name holding `\` or LF), fails the build. A macOS
-engine build places nothing either, since a macOS program opens the system's
-libcurl ([Requirements](#requirements)).
+fails, naming the path, when it is missing, and places the texts of the
+bundle's `LICENSES/` in `LICENSES/` beside its output; a build of a program
+that declares none never reads the directory. An engine build (`--engine`)
+places every file of `<bundle>/<target>/` beside the engine, and the texts of
+its `LICENSES/` in `LICENSES/` there, since an engine runs programs that may
+open any of them; a bundle with no directory for the target places nothing,
+nor does a macOS engine build, since a macOS program opens the system's
+libcurl ([Requirements](#requirements)). A bundle `LICENSES/` that is not a
+directory of files, a text the record cannot name (`.habu-bundle`, or a name
+holding `\` or LF), or, for an engine, an entry that is neither a file nor
+`LICENSES/` fails the build before it writes its output.
 
-`LICENSES/` beside the engine may hold texts no bundle placed, so the build
+`LICENSES/` beside the program may hold texts no bundle placed, so the build
 keeps a record there, `LICENSES/.habu-bundle`: one line `<target> <name>`,
-ended by LF, per text an engine build for `<target>` placed. A build for
-target T removes `LICENSES/<name>`, only a regular file and never what a link
+ended by LF, per text a build for `<target>` placed. A build for target T
+removes `LICENSES/<name>`, only a regular file and never what a link
 names, when the record has `T <name>`, T's bundle `LICENSES/` lacks `<name>`
 and no line of another target names it. It then rewrites T's lines to name the
 texts it places, keeping every other target's lines, each that target's claim
 until its own next build, and copies the texts. A `LICENSES/` beside the
-engine that is not a directory, a record that is not a regular file, or a
+program that is not a directory, a record that is not a regular file, or a
 non-empty record line that is not a target's name, a space and a bare file
-name fails the build before it writes the engine (tools/hb-build-lib.f,
+name fails the build before it writes the program (tools/hb-build-lib.f,
 HBB-RECORD-READ); a destination beside the program or in `LICENSES/` there
 that is neither a regular file nor a link fails the build, naming the path,
 before it writes the program (HBB-DEST?).
@@ -227,8 +229,9 @@ checked against its digest before it goes in:
 | `libcurl.so.4` | `linux-aarch64`, `linux-x86-64` | the upstream curl build under [Requirements](#requirements), its source's SHA-256 and signature checked |
 
 `<bundle>/<target>/LICENSES/` holds the licence texts of exactly the code its
-files contain, one file per text, named `<project>-<file>`; a program build
-does not copy them, and a consumer ships them with the files it ships:
+files contain, one file per text, named `<project>-<file>`; hb-build places
+them beside each program it builds with a bundle file, and a consumer ships
+`LICENSES/` with the files it ships:
 
 | Target | Texts |
 |---|---|

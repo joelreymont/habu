@@ -5,16 +5,17 @@
 \ registry reader, the COM bindings tools/com-bind.f wrote for its test and
 \ that tool's code builds cold, then warm into the same output directory with a
 \ size report, writing byte-identical files whose header is a console x64 PE at
-\ its fixed base. A program under VERSIONED-LIBRARY png16 16 that requires
+\ its fixed base, and, though the bundle holds a licence text, no LICENSES/
+\ beside them. A program under VERSIONED-LIBRARY png16 16 that requires
 \ src/lib/net/curl.f holds the names libpng16-16.dll and
 \ $ORIGIN/libcurl-x64.dll, the DLL docs/bootstrap.md pins, opened beside the
-\ program; its build with a directory where that DLL goes is refused, naming
-\ the path, before it writes the program. A program that calls fork, a
-\ primitive the Windows kernel lacks,
-\ is rejected at the link by name; one that calls
-\ thread-self, another, finds no such word, as on Linux; a FUNCTION: under
-\ PROCESS-SYMBOLS is no Windows call and FFI:PROCESS-HANDLE is not defined
-\ there: each is rejected.
+\ program, and gets the bundle's licence text in LICENSES/ there, whose record
+\ keeps another target's line; its build with a directory where that DLL goes
+\ is refused, naming the path, before it writes the program. A program that
+\ calls fork, a primitive the Windows kernel lacks, is rejected at the link by
+\ name; one that calls thread-self, another, finds no such word, as on Linux; a
+\ FUNCTION: under PROCESS-SYMBOLS is no Windows call and FFI:PROCESS-HANDLE is
+\ not defined there: each is rejected.
 \ Each rejection is its own build, because a build stops at its first. The
 \ program cut at its headers' page is rejected by the size report as an extent
 \ past the file's end. src/lib/ffi-callback-win-test.f builds. The Windows
@@ -56,6 +57,7 @@ PATH-CAP BUFFER: EXE  variable EXE-U
 PATH-CAP BUFFER: MAP  variable MAP-U
 PATH-CAP BUFFER: BUNDLE  variable BUNDLE-U
 PATH-CAP BUFFER: DLL  variable DLL-U
+PATH-CAP BUFFER: PLACED  variable PLACED-U
 DOS-SZ BUFFER: DOS
 HEAD-SZ BUFFER: HEAD
 SHA256-FILE-CTX-BYTES BUFFER: HASH
@@ -83,20 +85,34 @@ HEADERS-PAGE BUFFER: IMAGE
    exe EXE!
    SOURCE$ text FS:WRITE-ALL ;
 
-\ A bundle under the case's root whose libcurl-x64.dll stands in for the
-\ pinned one: the build copies it beside the program and never opens it.
+\ The stand-in licence text's bytes.
+: COPYING$ ( -- str ) s" stand-in licence" ;
+
+\ A bundle under the case's root whose libcurl-x64.dll and licence text stand
+\ in for the pinned ones: the build copies both beside the program and never
+\ loads the DLL.
 : STAND-IN ( -- )
    ROOT$ s" bundle" BUNDLE FS:JOIN-PATH BUNDLE-U !
-   BUNDLE$ s" windows-x86-64" DLL FS:JOIN-PATH DLL-U !
+   BUNDLE$ s" windows-x86-64/LICENSES" DLL FS:JOIN-PATH DLL-U !
    DLL$ FS:MAKE-DIRS
+   BUNDLE$ s" windows-x86-64/LICENSES/stand-in-COPYING" DLL FS:JOIN-PATH DLL-U !
+   DLL$ COPYING$ FS:WRITE-ALL
    BUNDLE$ s" windows-x86-64/libcurl-x64.dll" DLL FS:JOIN-PATH DLL-U !
    DLL$ s" stand-in" FS:WRITE-ALL ;
 
-\ hb-build's command line for windows-x86-64 up to its source.
+\ The path under the case's root.
+: PLACED$ ( str -- str )
+   {: name:str :}
+   ROOT$ name PLACED FS:JOIN-PATH PLACED-U !
+   PLACED PLACED-U @ >str ;
+
+\ hb-build's command line for windows-x86-64, with the stand-in bundle, up to
+\ its source.
 : HB-BUILD ( CMD:command -- CMD:command )
    CMD:RESET
    s" --load" CMD:ARG+ s" tools/hb-build.f" CMD:ARG+
-   s" --" CMD:ARG+ s" --target" CMD:ARG+ s" windows-x86-64" CMD:ARG+ ;
+   s" --" CMD:ARG+ s" --target" CMD:ARG+ s" windows-x86-64" CMD:ARG+
+   s" --bundle" CMD:ARG+ BUNDLE$ CMD:ARG+ ;
 
 \ Ends the command line at the exe name and runs it with its outputs under the
 \ case's root.
@@ -147,6 +163,8 @@ HEADERS-PAGE BUFFER: IMAGE
    ROOT$ s" program.exe.map" MAP FS:JOIN-PATH MAP-U !
    BUILD BUILT COLD DIGESTS
    SIZED-BUILD BUILT WARM DIGESTS
+   s" a program with no $ORIGIN/ library has no LICENSES/ beside it" T-LABEL
+   s" LICENSES" PLACED$ FS:EXISTS? TFALSE
    s" the size report prints its total" T-LABEL
    CMD:OUT$ s\" \ntotal\t" STR:CONTAINS? TTRUE
    s" cold and warm builds write byte-identical files" T-LABEL
@@ -190,26 +208,38 @@ HEADERS-PAGE BUFFER: IMAGE
    p FS:FILE-SIZE MEM-ALLOC-BYTES {: b:^ bu:n :}
    b  p b bu FS:READ-ALL >str ;
 
+\ The bytes of the file under the case's root, empty when it is no file.
+: PLACED-BYTES ( str -- str )
+   PLACED$ {: p:str :}
+   p FS:FILE? 0= if s" " exit then
+   p FILE-BYTES ;
+
 : VERSIONED-SRC ( -- str )
    s\" require src/lib/ffi-abi.f\nrequire src/lib/net/curl.f\nVERSIONED-LIBRARY png16 16\nFUNCTION: PNG-VERSION png_access_version_number ( -- u32 ) ;FUNCTION\n: MAIN ( -- ) PNG-VERSION . CURL:INIT MATCH CURL:init-result ready OF CURL:CLEANUP ENDOF failed OF drop ENDOF ;MATCH ;" ;
 
 : VERSIONED ( CMD:command -- CMD:command )
    VERSIONED-SRC s" versioned.f" s" versioned.exe" CASE!
-   STAND-IN HB-BUILD s" --bundle" CMD:ARG+ BUNDLE$ CMD:ARG+ SOURCE$ CMD:ARG+ OUTCOME BUILT
+   s" LICENSES" PLACED$ FS:MAKE-DIRS
+   s" LICENSES/.habu-bundle" PLACED$ s\" linux-x86-64 other-COPYING\n" FS:WRITE-ALL
+   BUILD BUILT
    EXE$ FILE-BYTES {: exe:str :}
    s" VERSIONED-LIBRARY png16 16 names libpng16-16.dll" T-LABEL
    exe s" libpng16-16.dll" STR:CONTAINS? TTRUE
    s" a program that requires curl.f names $ORIGIN/libcurl-x64.dll" T-LABEL
-   exe s" $ORIGIN/libcurl-x64.dll" STR:CONTAINS? TTRUE ;
+   exe s" $ORIGIN/libcurl-x64.dll" STR:CONTAINS? TTRUE
+   s" the build places the bundle's licence text beside the program" T-LABEL
+   s" LICENSES/stand-in-COPYING" PLACED-BYTES COPYING$ T$=
+   s" the record beside the program keeps another target's line and names the text it placed" T-LABEL
+   s" LICENSES/.habu-bundle" PLACED-BYTES
+   S\" linux-x86-64 other-COPYING\nwindows-x86-64 stand-in-COPYING\n" T$= ;
 
 \ The build is refused, naming the path, for a directory where it places the
 \ bundle's libcurl-x64.dll beside -o, before it writes the program.
 : DLL-BLOCKED ( CMD:command -- CMD:command )
    VERSIONED-SRC s" versioned.f" s" blocked/versioned.exe" CASE!
-   STAND-IN
    ROOT$ s" blocked/libcurl-x64.dll" DLL FS:JOIN-PATH DLL-U !
    DLL$ FS:MAKE-DIRS
-   HB-BUILD s" --bundle" CMD:ARG+ BUNDLE$ CMD:ARG+ SOURCE$ CMD:ARG+ OUTCOME {: rc:n :}
+   BUILD {: rc:n :}
    s" a directory where the build places a bundle file is refused" T-LABEL
    CMD:ERR$ DLL$ STR:CONTAINS? TTRUE
    rc EXIT-STATUS:DATAERR T=
@@ -322,8 +352,8 @@ variable ROW-SEEN
    KERNEL-ROWS @ 0 > TTRUE ;
 
 : CHECK ( -- )
-   [: SAME-BUILDS HEADER CUT VERSIONED DLL-BLOCKED REJECTIONS NO-PROCESS-HANDLE UNPROVIDED
-      CALLBACK-TEST ENGINE KERNEL-LENS ;]
+   [: STAND-IN SAME-BUILDS HEADER CUT VERSIONED DLL-BLOCKED REJECTIONS
+      NO-PROCESS-HANDLE UNPROVIDED CALLBACK-TEST ENGINE KERNEL-LENS ;]
    CMD:WITH-COMMAND ;
 
 public

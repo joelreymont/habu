@@ -10,8 +10,9 @@
 \ the linker places; the host's by default.
 \ --bundle names the bundle directory, $HOME/.local/opt/habu-bundle by default:
 \ for each LIBRARY $ORIGIN/<file> the image declares, the build copies
-\ <dir>/<target>/<file>, read through any link, beside -o, and fails naming
-\ that path when it is missing (docs/bootstrap.md "Bundle directory").
+\ <dir>/<target>/<file>, read through any link, beside -o, and the texts of
+\ <dir>/<target>/LICENSES/ in LICENSES/ there, and fails naming that path when
+\ it is missing (docs/bootstrap.md "Bundle directory").
 \ --names gives a Wasm module a name section naming each word's function.
 \ --read-back-facts, after the link, reads every facts text back against the
 \ effect it says and fails the build, listing each, if one reads back as another.
