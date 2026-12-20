@@ -1,7 +1,8 @@
 \ db-test.f - DB's COMMIT-PUBLICATION table is spec/DbCommitTable.tla whole,
 \ the lines spec/Db.tla's DataSync and RootSync take; and the writer turn
 \ spec/DbTurn.tla models, which DB:WRITE takes, run by tasks whose writes
-\ queue behind a holder's write on a store in a fresh private directory.
+\ queue behind a holder's write on a store in a fresh private directory;
+\ and the scheduled collector's request when a turn wait takes its wake.
 \ A grant racing a halt is the scheduler's to make: TLC alone checks it.
 \ Run: bin/hb --load src/lib/db-test.f
 
@@ -20,8 +21,8 @@ package DB-TEST
 HB-TARGET-LINUX? [if]
 \ A case acts once its waiters are parked in the turn's FIFO, which no
 \ public word answers: a waiter parks in TASK:WAIT, futex(2), and nothing
-\ else in a case blocks there, so TEST-WAIT:FUTEX-BLOCKED rises by one as
-\ each waiter parks.
+\ else blocks there while a case counts, so TEST-WAIT:FUTEX-BLOCKED rises by
+\ one as each waiter parks.
 TYPED-VARIABLE TDB DB:database
 variable SEEN      \ the served waiters' ids, one decimal digit each
 variable STARTED   \ waiters that began
@@ -132,6 +133,56 @@ create MAKER DB:HANDLE-BYTES allot
    BUSY-READ TTRUE BUSY-VALUE T=
    NESTED ;
 
+variable CALLS     \ the maintenance callback's calls
+variable HELD      \ set once the case's write holds the turn
+create ORPHAN-AT PATH-CAP allot
+variable ORPHAN-U
+: ORPHAN$ ( -- str ) ORPHAN-AT ORPHAN-U @ >str ;
+
+\ The pages file of the pair a store with no selector does not use, which a
+\ collection removes (RETIRE-INACTIVE).
+: ORPHAN-SETUP ( -- )
+   DIR$ s" root.native-1.pages" ORPHAN-AT FS:JOIN-PATH ORPHAN-U ! ;
+
+\ Answers more work on its first call, so the collector calls it again on
+\ its next pass, after its first collection; that call writes once the
+\ case holds the turn, and later calls do nothing.
+: MAINT ( ^DB:database -- bool ) drop
+   CALLS atomic@ 1+ dup CALLS atomic! {: n:n :}
+   n 1 = if true exit then
+   n 2 = if
+      [: HELD atomic@ 0<> ;] TEST-WAIT:POLL
+      [: ;] TURN-WRITE
+   then false ;
+
+\ Ascending keys whose commit passes NEXT-GC-CHECK's 1024 pages.
+24000 constant BULK-KEYS
+: BULK-BODY ( -- ) BULK-KEYS 0 do i 100 + i DB:PUT loop ;
+
+\ Holds the turn until the callback's write waits parked in it. The count
+\ starts while the collector sleeps in MAINT's POLL, outside futex(2).
+: HOLD-BODY ( -- )
+   TEST-WAIT:FUTEX-BLOCKED {: base:n :}
+   1 HELD atomic!
+   [: base TEST-WAIT:FUTEX-BLOCKED < ;] TEST-WAIT:POLL ;
+
+\ The bulk write's GC-SIGNAL wakes the collector while its callback waits
+\ for HELD; the callback's write then queues behind HOLD-BODY's, and
+\ AWAIT's TASK:WAIT takes that wake before it parks. The collection the
+\ signal asked for still runs on the collector's same pass and removes the
+\ orphan; a collector that took the wake as the request does not collect
+\ until another wake reaches its park, and the case hangs at its last POLL.
+: SIGNAL-CASE ( -- )
+   s" a collection request outlives a wake the turn's wait takes" T-LABEL
+   0 CALLS !  0 HELD !  ORPHAN-SETUP
+   TDB ['] MAINT DB:START-GC-WITH
+   [: [: CALLS atomic@ 2 >= ;] TEST-WAIT:POLL
+      ORPHAN$ s" " FS:WRITE-ALL
+      ['] BULK-BODY TURN-UPDATE
+      ['] HOLD-BODY TURN-WRITE
+      [: ORPHAN$ FS:EXISTS? 0= ;] TEST-WAIT:POLL ;]
+   [: TDB DB:STOP-GC ;] finally ;
+
 \ A write whose body throws gives the turn back: the next write runs.
 : THROW-CASE ( -- )
    s" a write whose body throws gives the turn back" T-LABEL
@@ -141,7 +192,7 @@ create MAKER DB:HANDLE-BYTES allot
 : TURN-CASES ( -- )
    STORE-SETUP
    [: PAGES$ ROOT$ TDB DB:CONFIGURE
-      ORDER-CASE KILL-CASE BUSY-CASE THROW-CASE ;]
+      ORDER-CASE KILL-CASE BUSY-CASE THROW-CASE SIGNAL-CASE ;]
    [: DIR$ FS:REMOVE-TREE ;] finally ;
 [then]
 HB-TARGET-LINUX? 0= [if]

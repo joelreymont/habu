@@ -1576,6 +1576,7 @@ STRUCTURE database OPAQUE DERIVE addr
    FIELD gc-task ^n
    FIELD gc-next n
    FIELD gc-stop n
+   FIELD gc-due n       \ GC-SIGNAL's request, 1 until GC-WORK takes it
    FIELD gc-maintenance [ ^database -- bool ]
    FIELD gc-scheduled bool
    BUFFER gate TASK:FACILITY-BYTES
@@ -1599,6 +1600,7 @@ public
 : CONFIGURE ( str str ^database -- ) {: pages:str root:str db:^ :}
    root db DATABASE-ROOT ! pages db DATABASE-PAGES !
    NULL-PTR db DATABASE-GC-TASK ! RECHECK-PAGES db DATABASE-GC-NEXT ! 0 db DATABASE-GC-STOP !
+   0 db DATABASE-GC-DUE !
    db GATE TASK:FACILITY-INIT  0 db DATABASE-TURN !
    NULL-PTR db DATABASE-FIRST !  NULL-PTR db DATABASE-LAST ! ;
 
@@ -1819,7 +1821,7 @@ private
    task NULL-PTR = if exit then
    COMMITTED-END @ db DATABASE-GC-NEXT atomic@ >= if
       COMMITTED-END @ NEXT-GC-CHECK db DATABASE-GC-NEXT atomic!
-      task TASK:WAKE
+      1 db DATABASE-GC-DUE atomic!  task TASK:WAKE
    then ;
 
 private
@@ -2094,6 +2096,29 @@ HB-TARGET-LINUX? 0= [if]
       false then ;
 
 86400000 constant DAY-MS
+
+\ Takes GC-SIGNAL's request: answers whether it was set and clears it, one
+\ atomic-cas, so a request set after the take stays for the next one.
+: GC-DUE? ( ^database -- bool )
+   1 0 rot DATABASE-GC-DUE atomic-cas 1 = ;
+
+\ The collector's machine. Each pass is maintaining, then collecting, then
+\ waiting; stopping ends it. Its inputs are the signal (GC-SIGNAL's request
+\ flag, which GC-DUE? takes), a timeout and stop.
+\ - Maintaining runs the maintenance callback, in scheduled mode only, on a
+\   new UTC day or while its last answer said more work is left.
+\ - Collecting runs GC-ATTEMPT on the first pass, after a stale attempt, or
+\   when the signal is set; it takes the signal either way.
+\ - Waiting is skipped while the signal is set; otherwise it parks until a
+\   wake or the timeout: 10 ms after a stale attempt or while maintenance
+\   has more, the next UTC day in scheduled mode, none otherwise. A wake is
+\   a hint, not the signal: a TASK:WAIT elsewhere in this task, AWAIT's in
+\   the callback's or the collection's write, may take GC-SIGNAL's wake,
+\   and a wake may be a stray, such as the one a skipped wait left. So
+\   WAIT-MS's answer is dropped and the next pass acts on the inputs alone.
+\ - Stopping: STOP-GC's flag, read at the head of each pass. Its wake and
+\   halt end the wait; the halt also ends a pass at the first TASK:PAUSE or
+\   TASK:HALT-UNWIND the callback or a write reaches.
 : GC-WORK ( ^database -- )
    {: db:^ :}
    db DATABASE-GC-MAINTENANCE @ {: work :}
@@ -2102,18 +2127,20 @@ HB-TARGET-LINUX? 0= [if]
    -1 false true
    begin
       db DATABASE-GC-STOP atomic@ 0<> 0= while
-      {: last:n pending:bool collect:bool :}
+      {: last:n pending:bool retry:bool :}
       epoch-ns 1000000 / DAY-MS / {: day:n :}
       scheduled if
          pending day last <> or if db work MAINTAIN else false then
       else false then {: more:bool :}
-      collect if db GC-ATTEMPT else false then {: stale:bool :}
-      day more
-      stale more or if
-         10 >MS TASK:WAIT-MS stale or
-      else
-         scheduled if epoch-ns 1000000 / DAY-MS mod DAY-MS swap - 1 max >MS TASK:WAIT-MS
-         else TASK:WAIT true then
+      retry db GC-DUE? or if db GC-ATTEMPT else false then {: stale:bool :}
+      day more stale
+      db DATABASE-GC-DUE atomic@ 0= if
+         stale more or if
+            10 >MS TASK:WAIT-MS drop
+         else
+            scheduled if epoch-ns 1000000 / DAY-MS mod DAY-MS swap - 1 max >MS TASK:WAIT-MS drop
+            else TASK:WAIT then
+         then
       then
    repeat drop drop drop ;
 
