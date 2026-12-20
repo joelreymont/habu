@@ -484,7 +484,8 @@ never waits for a client: a client that needs an older Habu keeps its own copy.
 
 Zen's spec checks pin db.f words by hash, so a candidate runs them before
 its install: from a Zen workspace at master@origin, with the candidate first
-on `PATH`, `hb --load test/run.f scripts/run.f -- --only native-spec.py`. A
+on `PATH` and its z3 named (Zen's docs/development.md, "Running the native
+suite"), `hb --load test/run.f scripts/run.f -- --only native-spec.py`. A
 candidate they reject is installed once Zen has re-pinned, as AGENTS.md rules
 for every change to what another repository reads from Habu.
 
