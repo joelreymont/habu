@@ -32,7 +32,8 @@
 \ bytes when they were FAILURE's or DESCRIPTION's own, or still an earlier
 \ failure's; a failed HRESULT writing to fd 2, or a caught E-COM, RAISE's
 \ included, not stating `HRESULT 0x`, the eight hex digits and, for a
-\ non-empty description, `: ` and its visible form, as a failed call does.
+\ non-empty description, `: ` and its visible form, as a failed call does;
+\ RESTATE not making its failure the latest without a throw.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-object.f
