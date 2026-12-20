@@ -836,6 +836,43 @@ TASK:MIN-STACK TASK:TASK PARKER
    PARKER TASK:JOIN MATCH result ok OF drop 1 0 T= ENDOF err OF E-TASK-NO-RESULT T= ENDOF ;MATCH
    PARK-ADDR @ MAPPED -1 T= ;
 
+\ A halt observed at a tick's TASK:PAUSE during an unreaped run passes the
+\ capture's catch; the capture still ends the child's tree, so once the task
+\ is joined no member of the child's group is live. The tick pauses only once
+\ the child has echoed, after its background sleeper was forked.
+10 constant HALT-TICK-MS
+variable HALT-GROUP
+variable HALT-READY
+TASK:MIN-STACK TASK:TASK HALTEE
+
+: HALT-TICK ( -- )
+   PROCESS:OUT-LEN @ 0= if exit then
+   PROCESS:PID @ HALT-GROUP !
+   1 HALT-READY atomic!
+   begin TASK:PAUSE again ;
+
+: TICKED-RUN ( CMD:command -- CMD:command )
+   s" -c" CMD:ARG+
+   s" sleep 30 & echo up; exec sleep 30" CMD:ARG+
+   s" /bin/sh" TIME:FOREVER CMD:RUN-OUTCOME drop ;
+
+: TICKED-BODY ( -- )
+   [: HALT-TICK ;] HALT-TICK-MS >MS
+   [: [: TICKED-RUN ;] CMD:WITH-COMMAND ;] PROCESS:WITH-TICK ;
+
+: HALTEE-DONE? ( -- bool ) HALTEE TASK:DONE? ;
+
+: HALTED-CAPTURE ( -- )
+   0 HALT-READY !
+   ['] TICKED-BODY HALTEE TASK:ACTIVATE
+   HALT-READY 1 HALTEE TEST-WAIT:FOR-CELL
+   HALTEE TASK:HALT
+   [: HALTEE-DONE? ;] TEST-WAIT:POLL
+   HALTEE TASK:JOIN MATCH result ok OF drop 1 0 T= ENDOF err OF E-TASK-NO-RESULT T= ENDOF ;MATCH
+   s" a halted capture leaves no live member of its child's group" T-LABEL
+   HALT-GROUP @ PROC-TREE:GROUP-LIVE? TFALSE
+   T-LABEL-CLEAR ;
+
 \ `yes` writes until the deadline kills it, and is run again for twice as long
 \ when the deadline came before it had written a page. The run answers the timeout
 \ outcome with the capture grown past a page and the killed child's peak, and the
@@ -1061,6 +1098,7 @@ public
    LATE-DEFAULT
    LOCK-HELD
    HALTED-TASK
+   HALTED-CAPTURE
    RUNAWAY-FREED
    [: REAPED-DEATH ;] [: GT-CLEANUP ;] finally
    [: LEFTOVER ;] CMD:WITH-COMMAND

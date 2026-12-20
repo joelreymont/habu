@@ -557,12 +557,16 @@ HB-TARGET-WINDOWS? 0= [if]
      timeout OF 0 h CODE ! 0 h EXITED ! 1 h TIMED-OUT ! ENDOF
    ;MATCH ;
 
-\ After the capture's cleanup: drops the borrowed cancel fd and keeps the
-\ run's code, which OUTCOME@ and RC@ throw again with no text.
+\ Keeps the run's code, which OUTCOME@ and RC@ throw again with no text.
 : RUN-DONE ( n ^n -- )
    {: code:n h:^ :}
-   PROCESS:NO-FD PROCESS:CANCEL-FD !
    code h FAILED ! ;
+
+\ On every path out of a run, a halt's included: the task's capture keeps
+\ neither the context nor its borrowed cancel fd.
+: RUN-LEFT ( -- )
+   NULLABLE:NONE RUNNING !
+   PROCESS:NO-FD PROCESS:CANCEL-FD ! ;
 
 : START-CANCEL ( fd -- )
    FD>N PROCESS:CANCEL-FD !
@@ -618,8 +622,8 @@ HB-TARGET-WINDOWS? 0= [if]
    h path PREPARE
    h CAPTURE-RESET
    h NULLABLE:SOME RUNNING !
-   h cancel timeout [: CAPTURE ;] catch {: code:n :} drop 2drop
-   NULLABLE:NONE RUNNING !
+   h cancel timeout [: [: CAPTURE ;] [: RUN-LEFT ;] finally ;] catch
+   {: code:n :} drop 2drop
    PROCESS:OUT-LEN @ h OUT-LEN !
    PROCESS:ERR-LEN @ h ERR-LEN !
    PROCESS:CPU @ h CPU !

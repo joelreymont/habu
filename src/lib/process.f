@@ -567,6 +567,16 @@ private
 : END-CAPTURE ( -- )
    [: KILL-CAPTURE ;] [: CLOSE-ALL-CAPTURE-FDS ;] finally ;
 
+\ A halt passes every catch and runs only finally (docs/forth.md "finally"),
+\ so a word that ends the capture on a caught throw catches the caller's code
+\ run under HALT-ENDS, which ends it as a halt unwinds through; a halt
+\ requested but not yet unwinding leaves it running.
+: HALT-UNWINDING? ( -- bool )
+   TASK:HALTED? TASK:HALT-PENDING? 0= and ;
+
+: HALT-ENDS ( R [ R -- S ] -- S )
+   [: HALT-UNWINDING? if END-CAPTURE then ;] finally ;
+
 public
 : REAP-CAPTURE-TIMEOUT ( -- )
    END-CAPTURE
@@ -654,7 +664,8 @@ public
 \ STOP-FD each turn, so it is set before that loop starts.
 \ STOP takes what made STOP-FD readable or does not return. A code it throws
 \ ends the wait it ran in and is never one a caller retries (MODEL's RESENDS?
-\ class, SCRAPE's backoff), so a stop stops every retrying caller.
+\ class, SCRAPE's backoff), so a stop stops every retrying caller. A halt seen
+\ in STOP during a capture ends that capture.
 variable STOP-FD
 NO-FD STOP-FD !
 
@@ -672,7 +683,7 @@ private
 
 : STOP-HEARD ( -- )
    STOP-SLOT >IDX PFD-REVENTS 0= if exit then
-   [: STOP ;] catch {: code:n :}
+   [: [: STOP ;] HALT-ENDS ;] catch {: code:n :}
    code 0<> if code THROW-CAPTURE then ;
 
 4 constant CANCEL-SLOT
@@ -706,7 +717,7 @@ TASK:+USER TICK-DUE n
 \ A throw from the tick ends the capture as STOP-HEARD's does.
 : TICK-RUN ( [ -- ] -- ) {: tick :}
    TICK-DUE @ TIME:MONO-NS > if exit then
-   tick catch {: code:n :}
+   [: tick HALT-ENDS ;] catch {: code:n :}
    TICK-START
    code 0<> if code THROW-CAPTURE then ;
 
@@ -720,9 +731,10 @@ public
 \ Runs body with tick called at most once every ms while a capture of this
 \ task runs; a throw from tick ends that capture as a throw from STOP does
 \ (tree killed, descriptors closed, child reaped; OUT-LEN and ERR-LEN keep what
-\ was read) and leaves body. The previous tick, if any, is back when body returns or
-\ throws. tick runs inside the capture, on its task: a capture the tick
-\ starts on this task overwrites the running one's record.
+\ was read) and leaves body, and so does a halt observed in tick. The previous
+\ tick, if any, is back when body returns or throws. tick runs inside the
+\ capture, on its task: a capture the tick starts on this task overwrites the
+\ running one's record.
 : WITH-TICK ( [ -- ] ms [ -- ] -- )
    {: tick period body :}
    TICK @ {: old :}
@@ -735,8 +747,8 @@ private
 \ The task's deadline look; a fresh task's reads none.
 TASK:+USER LOOK option<[ -- ]>
 
-: LOOK-RUN ( [ -- ] -- )
-   catch {: code:n :}
+: LOOK-RUN ( [ -- ] -- ) {: look :}
+   [: look HALT-ENDS ;] catch {: code:n :}
    s" process: the look at a child past its deadline threw, code "
    code CODE-REPORT ;
 
@@ -750,10 +762,10 @@ public
 \ Runs body with look called when a capture of this task passes its deadline,
 \ before the capture ends the child's tree: PID names the child, not yet
 \ reaped, and nothing of its tree is stopped or killed. A throw from look is
-\ reported on fd 2 and the capture ends all the same. The previous look, if
-\ any, is back when body returns or throws. look runs inside the capture, on
-\ its task: a capture the look starts on this task overwrites the running
-\ one's record.
+\ reported on fd 2 and the capture ends all the same; a halt seen in look ends
+\ it too. The previous look, if any, is back when body returns or throws. look
+\ runs inside the capture, on its task: a capture the look starts on this task
+\ overwrites the running one's record.
 : WITH-DEADLINE-LOOK ( [ -- ] [ -- ] -- )
    {: look body :}
    LOOK @ {: old :}
@@ -1164,7 +1176,7 @@ public
 \ child running. A caught code is thrown in this body, so it keeps its stated
 \ text; a negative pid, a failed fork's, holds no errno.
 : CAPTURE-ADOPT-SPAWN ( [ -- pid ] -- ) {: spawn :}
-   [: spawn execute ;] catch {: pid code:n :}
+   [: spawn HALT-ENDS ;] catch {: pid code:n :}
    code 0<> if END-CAPTURE code throw then
    pid PID>N 0 < if
       END-CAPTURE
