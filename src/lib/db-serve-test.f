@@ -63,8 +63,10 @@
 \ writer), once the server's debug line shows the TURN read, sends END,
 \ and the next TURN is granted; the server's task halted and killed while
 \ a TURN so waits makes that call and every later one E-SESSION, a store
-\ fault; a 403 answer to the upgrade and a mismatch of protocol are
-\ E-SESSION naming the status line and both sides' numbers; an ATTACH at
+\ fault; a 403 answer to the upgrade is E-DENIED naming the status line,
+\ no store fault, while a connection the route closes unanswered and a
+\ mismatch of protocol are E-SESSION, the mismatch naming both sides'
+\ numbers; an ATTACH at
 \ once after a DETACH, and after a CREATE-SERVED, is granted, ROUNDS rounds
 \ each. DROP-SERVED of a store written and detached removes its directory
 \ and a CREATE-SERVED of the name makes it anew, empty; one while another
@@ -754,6 +756,10 @@ TYPED-VARIABLE HOLDER DB:database
    ACCEPTED {: conn:TCP4:connection :} conn READ-REQUEST
    conn S\" HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n" WRITE-ALL
    conn TCP4:CLOSE OK? 0 TASK:RETURN ;
+\ A route that closes the connection without answering the upgrade.
+: SERVE-CLOSED ( -- )
+   ACCEPTED {: conn:TCP4:connection :} conn READ-REQUEST
+   conn TCP4:CLOSE OK? 0 TASK:RETURN ;
 \ A server of protocol 2: the upgrade granted, then HELLO for beta refused
 \ as a mismatch, naming protocol 2 on page version 1.
 : SERVE-MISMATCH ( -- )
@@ -1179,11 +1185,16 @@ variable UPDATES-DONE
    SECOND-TASK JOINED
    -601 OTHER-GET TTRUE 1 T=  -602 OTHER-GET TTRUE 2 T= ;
 : REFUSED-ATTACH-CASES ( -- )
-   s" an upgrade answered 403 is E-SESSION naming its status line" T-LABEL
+   s" an upgrade answered 403 is E-DENIED naming its status line" T-LABEL
    ['] SERVE-FORBIDDEN FIRST-TASK TASK:ACTIVATE
    [: URL$ s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch {: code:n :}
    code REASON:TEXT$ s" HTTP/1.1 403 Forbidden" STR:COUNT-SUB 1 T=
-   code DB:E-SESSION T=
+   code DB:E-DENIED T=  code DB:FAULT? TFALSE
+   FIRST-TASK JOINED
+   s" an upgrade the route closes unanswered is E-SESSION" T-LABEL
+   ['] SERVE-CLOSED FIRST-TASK TASK:ACTIVATE
+   [: URL$ s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch {: closed:n :}
+   closed DB:E-SESSION T=
    FIRST-TASK JOINED
    s" a version mismatch is E-SESSION naming both numbers" T-LABEL
    ['] SERVE-MISMATCH FIRST-TASK TASK:ACTIVATE

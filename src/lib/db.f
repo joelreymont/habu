@@ -55,6 +55,7 @@ public
 -10328 s" the served store's session ended: its connection failed, or one side broke the protocol or runs another protocol or page version, its stated reason saying which; the connection or a side failed, not what the caller gave" ERROR:FAULT E-SESSION
 -10329 s" a store name is 1 to 255 lowercase letters, digits and '-', and names a store that exists to attach, drop or copy it, or none that exists to create it or copy onto it: give such a name" ERROR:CODE E-STORE-NAME
 -10350 s" a store that holds bodies reads a value above 0 at a key above 0 as a body's position, so it holds no plain value there: give a plain value a key below 0, or write a body with PUT-BODY" ERROR:CODE E-PLAIN-VALUE
+-10351 s" the served store's route refused the bearer token, answering the upgrade 401 or 403: admit this client to the route, or give a token it accepts" ERROR:CODE E-DENIED
 \ Whether a throw is the store's rather than the work's that met it: the
 \ store's own codes only, E-STORE-FILE among them, which DB throws for every
 \ failure of its own files (FILE-CALL). A file code (E-FS-IO, E-FS-OPEN and
@@ -4449,21 +4450,25 @@ private
       dup 4 >= if r IN-BUF over + 4 - 4 >str S\" \r\n\r\n" STR:= else false then
    until
    r IN-BUF swap >str 13 STR:CUT drop drop ;
-: SWITCHED? ( str -- bool ) {: line:str :}
-   line s" HTTP/1.1 101" STR:STARTS-WITH? 0= if false exit then
+\ Whether the status line's status is status, a "HTTP/1.1 nnn" of 12
+\ bytes: the line is that, or that and a space and its reason phrase.
+: STATUS? ( str str -- bool ) {: line:str status:str :}
+   line status STR:STARTS-WITH? 0= if false exit then
    line STR:LEN 12 = if true exit then
    line STR:DATA 12 + c@ 32 = ;
-\ The upgrade asked for and answered 101; else E-SESSION naming the
-\ status line.
+\ The upgrade asked for and answered 101; else E-DENIED for 401 or 403,
+\ the token not admitted, and E-SESSION for any other answer, each naming
+\ the status line.
 : UPGRADE ( str str str ^remote -- ) {: path:str where:str token:str r:^remote :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^VEC:vector<u8> :}
    [: path where token v UPGRADE-HEAD  v VEC:BYTES r HANDSHAKE-WRITE ;]
    [: v VEC:DELETE ;] finally
    r RESPONSE-HEAD {: line:str :}
-   line SWITCHED? 0= if
+   line s" HTTP/1.1 101" STATUS? 0= if
       REASON:OPEN s" the served store's route answered " REASON:APPEND
       line REASON:APPEND s" , not HTTP/1.1 101 Switching Protocols" REASON:APPEND
-      E-SESSION REASON:STOP
+      line s" HTTP/1.1 401" STATUS?  line s" HTTP/1.1 403" STATUS? or
+      if E-DENIED else E-SESSION then REASON:STOP
    then ;
 \ REFUSED's mismatch: E-SESSION naming the server's numbers and this
 \ client's.
@@ -4610,7 +4615,8 @@ public
 \ cache is an unnamed file in dir, as large as its pair at most: dir must
 \ not be memory. E-SESSION for a failed connection or handshake, another
 \ protocol or page version (naming both sides' numbers), or a URL of
-\ another form; E-STORE-NAME for a bad name or one no store has; E-STATE
+\ another form; E-DENIED for an upgrade answered 401 or 403, the token not
+\ admitted; E-STORE-NAME for a bad name or one no store has; E-STATE
 \ for a db already attached. A throw once HELLO is welcomed leaves db
 \ detached, its paths empty, as DETACH does.
 : ATTACH ( str str str str ^database -- bool )
@@ -4691,7 +4697,7 @@ public
 \ the bearer token admitting it, as ATTACH connects; after WELCOME it waits,
 \ serving a halt, for the server's end of stream, so an ATTACH right after
 \ is not refused busy. E-STORE-NAME for a bad name or one a store has;
-\ E-SESSION as ATTACH's.
+\ E-SESSION and E-DENIED as ATTACH's.
 : CREATE-SERVED ( str str str -- ) {: url:str name:str token:str :}
    url name s" " token CREATE-OP GREETED-ONCE 0= if name EXISTS-REASON MISNAMED then ;
 \ Removes the store named name, its files and its directory, from the
@@ -4702,7 +4708,7 @@ public
 \ releasing the store, as an attach does, so a drop right after a DETACH
 \ is not refused busy. E-BUSY while another session holds the store, which
 \ is left whole; E-STORE-NAME for a bad name or one no store has;
-\ E-SESSION as ATTACH's.
+\ E-SESSION and E-DENIED as ATTACH's.
 : DROP-SERVED ( str str str -- ) {: url:str name:str token:str :}
    url name s" " token DROP-OP GREETED-ONCE if exit then
    REASON:OPEN s" another session holds the store named " REASON:APPEND
@@ -4716,7 +4722,7 @@ public
 \ CREATE-SERVED's. A copy cut short leaves a target no attach opens and a
 \ DROP-SERVED removes. E-STORE-NAME for a bad name, a name no store has, or
 \ a target a store has or another session holds, as CREATE-SERVED's;
-\ E-SESSION as ATTACH's.
+\ E-SESSION and E-DENIED as ATTACH's.
 : COPY-SERVED ( str str str str -- )
    {: url:str name:str target:str token:str :}
    url name target token COPY-OP GREETED-ONCE 0= if
