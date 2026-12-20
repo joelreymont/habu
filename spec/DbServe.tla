@@ -1,0 +1,659 @@
+------------------------------ MODULE DbServe ------------------------------
+\* DB's served store (src/lib/db.f): one client process attached over one
+\* connection to DB:SERVE, which holds the store for it. The words named here
+\* are the served-store design's. The collector's (GC-ON-HANDLE,
+\* RETIRE-INACTIVE, RECLAIM-CURRENT) exist, and OPEN-SNAPSHOT, FETCHED,
+\* PUBLISH-ROOT and SEALED exist as seams with local bodies only; DB:SERVE,
+\* ATTACH, the reader task and every served branch do not exist yet.
+\* DB:SERVE's lane (its connection task, writer task and finally) and the
+\* client's lane (ATTACH, the reader task, the served WITH-STABLE-WRITER,
+\* OPEN-SNAPSHOT, FETCHED and UNPIN) tie each action to their code.
+\*
+\* Client. Writers: the served WITH-STABLE-WRITER takes the local turn, here
+\* a lock (DbTurn.tla proves its FIFO), then sends TURN(id) and waits
+\* (asking); the reader task matches GRANTED(id) to its waiter by id and
+\* drops an answer with no waiter; the writer then holds, may send COMMIT and
+\* wait for COMMITTED (committing) once, and sends END when its body ends
+\* (released). A TURN wait serves a halt: the writer sends END and unwinds. A
+\* halt is served at the wait loop's head, before the record is read, so a
+\* grant that raced it is dropped as one with no waiter; Halt is one step.
+\* Readers: a snapshot sends PIN and takes PINNED's token, FETCHED sends
+\* FETCH for that token's pages, UNPIN sends UNPIN on close. The PIN, FETCH
+\* and COMMIT waits serve no halt. Sends go under a send gate, so each frame
+\* is whole and each direction is one ordered channel. Each request registers
+\* its waiter before it sends, so a request and its wait are one step.
+\*
+\* Server. The connection task reads frames in order. PIN pins the selected
+\* token (OPEN-SELECTED-MODE on a scratch handle) and opens the token's
+\* descriptor once; UNPIN removes the pin and closes the descriptor when no
+\* pin holds its token; FETCH requires a pin on its token. TURN starts the
+\* writer task (or hands TURN to the idle one); END to a waiting writer task
+\* halts it, joins it and frees it (cancel); END to a holding one is handed
+\* over, and the connection waits until the turn is given back or the task
+\* has ended, so the next TURN always finds the writer idle; PAGES to a
+\* holding one is handed over, and the connection waits until the chunk is
+\* written or the task has ended; COMMIT to a holding one is handed over.
+\* The writer task runs `session [: ... ;] DB:WRITE`: it waits for the store
+\* turn, then re-reads SELECTED and pins the token for its TURN's id (granted);
+\* it stores holding and then sends GRANTED, and a commit run stores holding and
+\* then sends COMMITTED, so a client's next frame always finds the state its
+\* answer promised. The task's take and grant serve no halt; its waits (the
+\* turn's, AWAIT-LOCK, the next handed-over frame) serve one. The connection's
+\* cancel reads the task's state and then halts it, so it may meet a task that
+\* already has the turn, its pin and even GRANTED sent. On END or a halt the
+\* task gives the turn back and removes its own pin in a finally; a throw in it
+\* ends the session. Any other frame is a protocol violation: the server shuts
+\* the socket down. The connection task and the writer task send under one send
+\* gate with halts deferred, so each frame is whole and s2c is one ordered
+\* channel even when a cancel's halt meets GRANTED's send.
+\*
+\* The connection ends by a loss, a throw in the writer task, or Zen's stop
+\* or a throw in the dispatch; each clears both channels. The client's
+\* reader task sees the end of stream and wakes every waiter with E-SESSION.
+\* The server's finally halts and joins the writer task, closes every pin
+\* descriptor, runs STOP-GC (which waits for a running copy, as COPY-PAGE has
+\* no halt point) and frees the database; it starts when the read sees the
+\* end of stream, or at Zen's stop or a dispatch throw, when it first shuts
+\* the socket down.
+\*
+\* The store turn is shared with DB:SERVE's collector, which cuts over once
+\* per collection (RECLAIM-CURRENT: the copy and the new selection under the
+\* turn) and then retires the old pair (RETIRE-INACTIVE, at its next attempt,
+\* under the turn). A retired pair has its names removed; its data stays
+\* while a descriptor holds it, so a FETCH must find its token's descriptor
+\* open.
+\*
+\* Left out: page contents, commits and durability (Db.tla); the turn's FIFO
+\* (DbTurn.tla); the collector's loop and its signals (DbCollector.tla);
+\* chunking; the handshake; a second session, which the store's flock keeps
+\* out until the finally closes it before STOP-GC; a reattach then meets the
+\* first session's running copy at the stable lock file.
+EXTENDS Naturals, Sequences
+
+\* Writers: the client's writer tasks, each asking once. Readers: its
+\* snapshots, each pinning once. Halts: halts of an asking writer. Losses:
+\* the connection's ends (a loss, a writer-task throw, Zen's stop or a
+\* dispatch throw). Collections: the collector's cutovers.
+CONSTANTS Writers, Readers, Halts, Losses, Collections
+
+None == "none"
+\* A request's id is its asker's name: each asks once, and 64-bit ids never
+\* repeat.
+Ids == Writers \cup Readers
+Tokens == 1..(Collections + 1)
+
+\* Client. wst: a writer's place, "idle", "asking" (TURN sent), "holding"
+\* (GRANTED taken), "committing" (COMMIT sent), "done" (END sent, by its end
+\* or a halt), "lost" (woken by E-SESSION). lturn: the local turn's holder.
+\* committed: the writers that sent COMMIT. rst: a reader's place, "idle",
+\* "pinning", "pinned", "fetching", "fetched", "done" (UNPIN sent), "lost".
+\* rtok: its PINNED token. halts: halts left. seen: the reader task saw the
+\* end of stream.
+\* Wire. c2s, s2c: the ordered channels. live: the connection is up.
+\* losses: losses left.
+\* Server. conn: the connection task, "serve", "cancel" (joining a halted
+\* writer task), "ending" (waiting for END's give back), "paging" (waiting
+\* for a PAGES chunk's write), and the finally's steps "fin", "close",
+\* "stopgc", then "ended". wtask: the writer task, "none", "waiting" (for
+\* the store turn), "granted" (turn and pin, GRANTED not yet sent),
+\* "holding", "committing" (COMMIT handed over), "paging" (writing a chunk),
+\* "ending" (END handed over), "failed" (a throw before the body gave the
+\* turn back; the socket not yet shut down), "idle", "gone" (ended by a halt
+\* or a throw, not yet joined). wfor: its TURN's id. whalt: TASK:HALT sent
+\* to it.
+\* Store. turn: the store turn's holder, "free", "writer", "collector". cst:
+\* the collector, "ready", "copy" (holding the turn), "cut" (cut over, old
+\* pair not yet retired), "done", "stopped". cleft: collections left. sel:
+\* the selected token. pin: each id's pinned token, 0 for none. desc: a
+\* token's descriptor is open.
+\* Ghosts. misread: a FETCH was served on a closed descriptor. violated: the
+\* server met a protocol violation.
+VARIABLES wst, lturn, committed, rst, rtok, halts, seen,
+          c2s, s2c, live, losses,
+          conn, wtask, wfor, whalt,
+          turn, cst, cleft, sel, pin, desc,
+          misread, violated
+cvars == <<wst, lturn, committed, rst, rtok, halts, seen>>
+svars == <<conn, wtask, wfor, whalt>>
+store == <<turn, cst, cleft, sel, pin, desc>>
+ghost == <<misread, violated>>
+vars == <<cvars, c2s, s2c, live, losses, svars, store, ghost>>
+
+Msg(k, i, t) == [k |-> k, id |-> i, tok |-> t]
+Kinds == {"PIN", "FETCH", "UNPIN", "TURN", "PAGES", "COMMIT", "END",
+          "PINNED", "FETCHED", "GRANTED", "COMMITTED"}
+\* A frame sent on a lost connection goes nowhere.
+Send(ch, m) == IF live THEN Append(ch, m) ELSE ch
+InFlight(m) == \E i \in 1..Len(c2s) : c2s[i] = m
+
+TypeOK ==
+    /\ wst \in [Writers -> {"idle", "asking", "holding", "committing", "done",
+                            "lost"}]
+    /\ lturn \in Writers \cup {None}
+    /\ committed \in SUBSET Writers
+    /\ rst \in [Readers -> {"idle", "pinning", "pinned", "fetching",
+                            "fetched", "done", "lost"}]
+    /\ rtok \in [Readers -> {0} \cup Tokens]
+    /\ halts \in 0..Halts
+    /\ seen \in BOOLEAN
+    /\ c2s \in Seq([k : Kinds, id : Ids, tok : {0} \cup Tokens])
+    /\ s2c \in Seq([k : Kinds, id : Ids, tok : {0} \cup Tokens])
+    /\ live \in BOOLEAN
+    /\ losses \in 0..Losses
+    /\ conn \in {"serve", "cancel", "ending", "paging", "fin", "close",
+                 "stopgc", "ended"}
+    /\ wtask \in {"none", "waiting", "granted", "holding", "committing",
+                  "paging", "ending", "failed", "idle", "gone"}
+    /\ wfor \in Writers \cup {None}
+    /\ whalt \in BOOLEAN
+    /\ turn \in {"free", "writer", "collector"}
+    /\ cst \in {"ready", "copy", "cut", "done", "stopped"}
+    /\ cleft \in 0..Collections
+    /\ sel \in Tokens
+    /\ pin \in [Ids -> {0} \cup Tokens]
+    /\ desc \in [Tokens -> BOOLEAN]
+    /\ misread \in BOOLEAN
+    /\ violated \in BOOLEAN
+
+Init ==
+    /\ wst = [w \in Writers |-> "idle"]
+    /\ lturn = None
+    /\ committed = {}
+    /\ rst = [r \in Readers |-> "idle"]
+    /\ rtok = [r \in Readers |-> 0]
+    /\ halts = Halts
+    /\ seen = FALSE
+    /\ c2s = <<>>
+    /\ s2c = <<>>
+    /\ live = TRUE
+    /\ losses = Losses
+    /\ conn = "serve"
+    /\ wtask = "none"
+    /\ wfor = None
+    /\ whalt = FALSE
+    /\ turn = "free"
+    /\ cst = IF Collections > 0 THEN "ready" ELSE "done"
+    /\ cleft = Collections
+    /\ sel = 1
+    /\ pin = [i \in Ids |-> 0]
+    /\ desc = [t \in Tokens |-> FALSE]
+    /\ misread = FALSE
+    /\ violated = FALSE
+
+Held(p, t) == \E i \in Ids : p[i] = t
+\* Pins the selected token for id i, opening its descriptor once.
+Pin(i) == /\ pin' = [pin EXCEPT ![i] = sel]
+          /\ desc' = [desc EXCEPT ![sel] = TRUE]
+\* Removes id i's pin, closing its token's descriptor once no pin holds it.
+Unpin(i) == LET t == pin[i]
+                p == [pin EXCEPT ![i] = 0]
+            IN /\ pin' = p
+               /\ desc' = IF t = 0 THEN desc ELSE [desc EXCEPT ![t] = Held(p, t)]
+
+-----------------------------------------------------------------------------
+\* The client.
+
+\* The served WITH-STABLE-WRITER: the local turn, then TURN(id). A writer
+\* whose session is lost throws E-SESSION before it asks (left out).
+Ask(w) ==
+    /\ wst[w] = "idle" /\ lturn = None /\ ~seen
+    /\ lturn' = w
+    /\ wst' = [wst EXCEPT ![w] = "asking"]
+    /\ c2s' = Send(c2s, Msg("TURN", w, 0))
+    /\ UNCHANGED <<committed, rst, rtok, halts, seen, s2c, live, losses, svars,
+                   store, ghost>>
+
+\* A halt served in the TURN wait: END, and the local turn given back.
+Halt(w) ==
+    /\ wst[w] = "asking" /\ halts > 0
+    /\ halts' = halts - 1
+    /\ wst' = [wst EXCEPT ![w] = "done"]
+    /\ lturn' = None
+    /\ c2s' = Send(c2s, Msg("END", w, 0))
+    /\ UNCHANGED <<committed, rst, rtok, seen, s2c, live, losses, svars, store,
+                   ghost>>
+
+\* The served SYNC-PAGES and PUBLISH-ROOT from a holding writer, once: PAGES,
+\* which wait for no answer, then COMMIT, whose wait for COMMITTED serves no
+\* halt.
+Commit(w) ==
+    /\ wst[w] = "holding" /\ w \notin committed /\ ~seen
+    /\ committed' = committed \cup {w}
+    /\ wst' = [wst EXCEPT ![w] = "committing"]
+    /\ c2s' = Send(Send(c2s, Msg("PAGES", w, 0)), Msg("COMMIT", w, 0))
+    /\ UNCHANGED <<lturn, rst, rtok, halts, seen, s2c, live, losses, svars,
+                   store, ghost>>
+
+\* The body ends (or is halted): END, which a lost session's send drops,
+\* and the local turn given back.
+Release(w) ==
+    /\ wst[w] = "holding"
+    /\ wst' = [wst EXCEPT ![w] = "done"]
+    /\ lturn' = None
+    /\ c2s' = Send(c2s, Msg("END", w, 0))
+    /\ UNCHANGED <<committed, rst, rtok, halts, seen, s2c, live, losses, svars,
+                   store, ghost>>
+
+\* OPEN-SNAPSHOT's PIN.
+RPin(r) ==
+    /\ rst[r] = "idle" /\ ~seen
+    /\ rst' = [rst EXCEPT ![r] = "pinning"]
+    /\ c2s' = Send(c2s, Msg("PIN", r, 0))
+    /\ UNCHANGED <<wst, lturn, committed, rtok, halts, seen, s2c, live, losses,
+                   svars, store, ghost>>
+
+\* FETCHED's FETCH for the snapshot's token, on a page not yet cached.
+RFetch(r) ==
+    /\ rst[r] = "pinned" /\ ~seen
+    /\ rst' = [rst EXCEPT ![r] = "fetching"]
+    /\ c2s' = Send(c2s, Msg("FETCH", r, rtok[r]))
+    /\ UNCHANGED <<wst, lturn, committed, rtok, halts, seen, s2c, live, losses,
+                   svars, store, ghost>>
+
+\* UNPIN on the snapshot's close.
+RUnpin(r) ==
+    /\ rst[r] = "fetched"
+    /\ rst' = [rst EXCEPT ![r] = "done"]
+    /\ c2s' = Send(c2s, Msg("UNPIN", r, 0))
+    /\ UNCHANGED <<wst, lturn, committed, rtok, halts, seen, s2c, live, losses,
+                   svars, store, ghost>>
+
+\* The reader task: the next answer goes to its waiter by id; GRANTED with
+\* no asking waiter of its id (an abandoned TURN) is dropped.
+Recv ==
+    /\ s2c # <<>>
+    /\ LET m == Head(s2c) IN
+       /\ s2c' = Tail(s2c)
+       /\ CASE m.k = "PINNED" ->
+                 /\ rst' = [rst EXCEPT ![m.id] = "pinned"]
+                 /\ rtok' = [rtok EXCEPT ![m.id] = m.tok]
+                 /\ UNCHANGED wst
+            [] m.k = "FETCHED" ->
+                 /\ rst' = [rst EXCEPT ![m.id] = "fetched"]
+                 /\ UNCHANGED <<rtok, wst>>
+            [] m.k = "GRANTED" ->
+                 /\ wst' = IF wst[m.id] = "asking"
+                           THEN [wst EXCEPT ![m.id] = "holding"] ELSE wst
+                 /\ UNCHANGED <<rst, rtok>>
+            [] m.k = "COMMITTED" ->
+                 /\ wst' = [wst EXCEPT ![m.id] = "holding"]
+                 /\ UNCHANGED <<rst, rtok>>
+    /\ UNCHANGED <<lturn, committed, halts, seen, c2s, live, losses, svars,
+                   store, ghost>>
+
+\* The reader task sees the end of stream: the session is lost, and every
+\* waiter is woken with E-SESSION. A holding writer meets it at its END.
+Eof ==
+    /\ ~live /\ ~seen
+    /\ seen' = TRUE
+    /\ wst' = [w \in Writers |->
+                 IF wst[w] \in {"asking", "committing"} THEN "lost" ELSE wst[w]]
+    /\ lturn' = IF lturn # None /\ wst[lturn] \in {"asking", "committing"}
+                THEN None ELSE lturn
+    /\ rst' = [r \in Readers |->
+                 IF rst[r] \in {"pinning", "fetching"} THEN "lost" ELSE rst[r]]
+    /\ UNCHANGED <<committed, rtok, halts, c2s, s2c, live, losses, svars, store,
+                   ghost>>
+
+\* The connection is lost (a kill, FIN or RST, a write error): both channels
+\* are cleared.
+Loss ==
+    /\ live /\ losses > 0
+    /\ losses' = losses - 1
+    /\ live' = FALSE
+    /\ c2s' = <<>>
+    /\ s2c' = <<>>
+    /\ UNCHANGED <<cvars, svars, store, ghost>>
+
+-----------------------------------------------------------------------------
+\* The server's connection task.
+
+Front == Head(c2s)
+Reading == conn = "serve" /\ c2s # <<>>
+
+\* The frames the connection serves; any other is a protocol violation.
+Expected(m) ==
+    CASE m.k = "PIN" -> TRUE
+      [] m.k = "FETCH" -> pin[m.id] = m.tok
+      [] m.k = "UNPIN" -> pin[m.id] # 0
+      [] m.k = "TURN" -> wtask \in {"none", "idle"}
+      [] m.k \in {"PAGES", "COMMIT"} -> wfor = m.id /\ wtask = "holding"
+      [] m.k = "END" -> wfor = m.id /\ wtask \in {"waiting", "granted", "holding", "failed"}
+      [] OTHER -> FALSE
+
+SPin ==
+    /\ Reading /\ Front.k = "PIN"
+    /\ c2s' = Tail(c2s)
+    /\ Pin(Front.id)
+    /\ s2c' = Send(s2c, Msg("PINNED", Front.id, sel))
+    /\ UNCHANGED <<cvars, live, losses, svars, turn, cst, cleft, sel, ghost>>
+
+\* FETCH, its pin checked: pread on the token's descriptor.
+SFetch ==
+    /\ Reading /\ Front.k = "FETCH" /\ Expected(Front)
+    /\ c2s' = Tail(c2s)
+    /\ misread' = (misread \/ ~desc[Front.tok])
+    /\ s2c' = Send(s2c, Msg("FETCHED", Front.id, 0))
+    /\ UNCHANGED <<cvars, live, losses, svars, store, violated>>
+
+SUnpin ==
+    /\ Reading /\ Front.k = "UNPIN" /\ Expected(Front)
+    /\ c2s' = Tail(c2s)
+    /\ Unpin(Front.id)
+    /\ UNCHANGED <<cvars, s2c, live, losses, svars, turn, cst, cleft, sel,
+                   ghost>>
+
+\* TURN starts the writer task, or hands TURN to the idle one.
+STurn ==
+    /\ Reading /\ Front.k = "TURN" /\ Expected(Front)
+    /\ c2s' = Tail(c2s)
+    /\ wtask' = "waiting"
+    /\ wfor' = Front.id
+    /\ UNCHANGED <<cvars, s2c, live, losses, conn, whalt, store, ghost>>
+
+\* COMMIT handed over to the holding writer task.
+SCommit ==
+    /\ Reading /\ Front.k = "COMMIT" /\ Expected(Front)
+    /\ c2s' = Tail(c2s)
+    /\ wtask' = "committing"
+    /\ UNCHANGED <<cvars, s2c, live, losses, conn, wfor, whalt, store, ghost>>
+
+\* PAGES handed over to the holding writer task; the connection waits until
+\* the chunk is written or the task has ended.
+SPages ==
+    /\ Reading /\ Front.k = "PAGES" /\ Expected(Front)
+    /\ c2s' = Tail(c2s)
+    /\ wtask' = "paging" /\ conn' = "paging"
+    /\ UNCHANGED <<cvars, s2c, live, losses, wfor, whalt, store, ghost>>
+
+\* END: a holding writer task gets it handed over and the connection waits
+\* for the give back; a waiting one (granted included: GRANTED not yet
+\* sent), or one a throw before its body has ended (failed), is halted and
+\* joined.
+SEnd ==
+    /\ Reading /\ Front.k = "END" /\ Expected(Front)
+    /\ c2s' = Tail(c2s)
+    /\ IF wtask = "holding"
+       THEN /\ wtask' = "ending" /\ conn' = "ending"
+            /\ UNCHANGED whalt
+       ELSE /\ whalt' = TRUE /\ conn' = "cancel"
+            /\ UNCHANGED wtask
+    /\ UNCHANGED <<cvars, s2c, live, losses, wfor, store, ghost>>
+
+\* A protocol violation: the server shuts the socket down.
+Violation ==
+    /\ Reading /\ ~Expected(Front)
+    /\ violated' = TRUE
+    /\ live' = FALSE
+    /\ c2s' = <<>>
+    /\ s2c' = <<>>
+    /\ UNCHANGED <<cvars, losses, svars, store, misread>>
+
+\* TASK:JOIN returns; FREE; the next TURN starts a new writer task.
+Joined ==
+    /\ conn = "cancel" /\ wtask = "gone"
+    /\ conn' = "serve"
+    /\ wtask' = "none"
+    /\ wfor' = None
+    /\ whalt' = FALSE
+    /\ UNCHANGED <<cvars, c2s, s2c, live, losses, store, ghost>>
+
+\* END's give back done, or the writer task ended by a throw: the connection
+\* reads on.
+Ended ==
+    /\ conn = "ending" /\ wtask \in {"idle", "gone"}
+    /\ conn' = "serve"
+    /\ UNCHANGED <<cvars, c2s, s2c, live, losses, wtask, wfor, whalt, store,
+                   ghost>>
+
+\* The chunk written, or the writer task ended by a throw: the connection
+\* reads on.
+Paged ==
+    /\ conn = "paging" /\ wtask \in {"holding", "gone"}
+    /\ conn' = "serve"
+    /\ UNCHANGED <<cvars, c2s, s2c, live, losses, wtask, wfor, whalt, store,
+                   ghost>>
+
+\* The read sees the end of stream: the finally halts the writer task.
+SEof ==
+    /\ conn = "serve" /\ ~live
+    /\ conn' = "fin"
+    /\ whalt' = TRUE
+    /\ UNCHANGED <<cvars, c2s, s2c, live, losses, wtask, wfor, store, ghost>>
+
+\* Zen's stop halts the connection task at any of its waits, or a throw ends
+\* its dispatch (PIN's E-BUSY or open, FETCH's pread): the finally shuts the
+\* socket down first, then runs as at the end of stream. It uses a loss.
+Stop ==
+    /\ live /\ losses > 0 /\ conn \in {"serve", "cancel", "ending", "paging"}
+    /\ losses' = losses - 1
+    /\ live' = FALSE /\ c2s' = <<>> /\ s2c' = <<>>
+    /\ conn' = "fin" /\ whalt' = TRUE
+    /\ UNCHANGED <<cvars, wtask, wfor, store, ghost>>
+
+\* The finally's join of the writer task (an idle one ends at the halt).
+FinJoin ==
+    /\ conn = "fin" /\ wtask \in {"none", "idle", "gone"}
+    /\ conn' = "close"
+    /\ wtask' = "none"
+    /\ wfor' = None
+    /\ UNCHANGED <<cvars, c2s, s2c, live, losses, whalt, store, ghost>>
+
+\* The finally closes every pin descriptor.
+FinClose ==
+    /\ conn = "close"
+    /\ conn' = "stopgc"
+    /\ pin' = [i \in Ids |-> 0]
+    /\ desc' = [t \in Tokens |-> FALSE]
+    /\ UNCHANGED <<cvars, c2s, s2c, live, losses, wtask, wfor, whalt, turn,
+                   cst, cleft, sel, ghost>>
+
+\* STOP-GC waits for a running copy, then ends the collector.
+FinGC ==
+    /\ conn = "stopgc" /\ cst # "copy"
+    /\ conn' = "ended"
+    /\ cst' = IF cst = "done" THEN "done" ELSE "stopped"
+    /\ UNCHANGED <<cvars, c2s, s2c, live, losses, wtask, wfor, whalt, turn,
+                   cleft, sel, pin, desc, ghost>>
+
+-----------------------------------------------------------------------------
+\* The server's writer task.
+
+\* WITH-TURN grants the store turn; the body re-reads SELECTED and pins its
+\* token for the TURN's id. A queued waiter that is halted leaves the wait
+\* (DbTurn passes a raced grant on), but a halt sent before the task arrives
+\* does not stop it taking a free turn: ARRIVE serves no halt.
+WTake ==
+    /\ wtask = "waiting" /\ turn = "free"
+    /\ turn' = "writer"
+    /\ wtask' = "granted"
+    /\ Pin(wfor)
+    /\ UNCHANGED <<cvars, c2s, s2c, live, losses, conn, wfor, whalt, cst,
+                   cleft, sel, ghost>>
+
+\* The task stores holding, then sends GRANTED; nothing between serves a
+\* halt, and an END handed over meanwhile is taken after the send.
+WGrant ==
+    /\ wtask = "granted"
+    /\ wtask' = "holding"
+    /\ s2c' = Send(s2c, Msg("GRANTED", wfor, 0))
+    /\ UNCHANGED <<cvars, c2s, live, losses, conn, wfor, whalt, store, ghost>>
+
+\* The commit run: the task stores holding, then sends COMMITTED.
+WCommit ==
+    /\ wtask = "committing"
+    /\ wtask' = "holding"
+    /\ s2c' = Send(s2c, Msg("COMMITTED", wfor, 0))
+    /\ UNCHANGED <<cvars, c2s, live, losses, conn, wfor, whalt, store, ghost>>
+
+\* The chunk passes SEALED and is written; the pwrite serves no halt.
+WPages ==
+    /\ wtask = "paging"
+    /\ wtask' = "holding"
+    /\ UNCHANGED <<cvars, c2s, s2c, live, losses, conn, wfor, whalt, store,
+                   ghost>>
+
+\* A halt unwinds the task: WITH-TURN gives the turn back, and its finally
+\* removes the task's own pin.
+WUnwind ==
+    /\ whalt /\ wtask \in {"waiting", "granted", "holding", "committing"}
+    /\ wtask' = "gone"
+    /\ turn' = IF wtask = "waiting" THEN turn ELSE "free"
+    /\ Unpin(wfor)
+    /\ UNCHANGED <<cvars, c2s, s2c, live, losses, conn, wfor, whalt, cst,
+                   cleft, sel, ghost>>
+
+\* END: TX-ABORT, the pin removed, WRITE gives the turn back.
+WEnd ==
+    /\ wtask = "ending"
+    /\ wtask' = "idle"
+    /\ wfor' = None
+    /\ turn' = "free"
+    /\ Unpin(wfor)
+    /\ UNCHANGED <<cvars, c2s, s2c, live, losses, conn, whalt, cst, cleft,
+                   sel, ghost>>
+
+\* A throw in the writer task while it holds the turn. One in its body (a
+\* failed COMMIT check, a PAGES write, TX-ABORT's resize at END) shuts the
+\* socket down before it leaves WITH-TURN, then unwinds as a halt does. One
+\* in DB:WRITE's steps before the body (AWAIT-LOCK, OPEN) gives the turn
+\* back first (failed), and WShut then shuts the socket down. It uses a loss.
+WFail ==
+    /\ live /\ losses > 0
+    /\ wtask \in {"granted", "holding", "committing", "paging", "ending"}
+    /\ losses' = losses - 1
+    /\ turn' = "free" /\ Unpin(wfor)
+    /\ IF wtask = "granted"
+       THEN /\ wtask' = "failed"
+            /\ UNCHANGED <<live, c2s, s2c>>
+       ELSE /\ wtask' = "gone"
+            /\ live' = FALSE /\ c2s' = <<>> /\ s2c' = <<>>
+    /\ UNCHANGED <<cvars, conn, wfor, whalt, cst, cleft, sel, ghost>>
+
+\* The throw from before the body reaches the task's end: the socket shut
+\* down, the task ended.
+WShut ==
+    /\ wtask = "failed"
+    /\ wtask' = "gone"
+    /\ live' = FALSE /\ c2s' = <<>> /\ s2c' = <<>>
+    /\ UNCHANGED <<cvars, losses, conn, wfor, whalt, store, ghost>>
+
+-----------------------------------------------------------------------------
+\* DB:SERVE's collector.
+
+\* RECLAIM-CURRENT takes the turn for its copy.
+CTake ==
+    /\ cst = "ready" /\ turn = "free"
+    /\ turn' = "collector"
+    /\ cst' = "copy"
+    /\ UNCHANGED <<cvars, c2s, s2c, live, losses, svars, cleft, sel, pin, desc,
+                   ghost>>
+
+\* The new pair selected; the turn given back.
+CCut ==
+    /\ cst = "copy"
+    /\ sel' = sel + 1
+    /\ turn' = "free"
+    /\ cst' = "cut"
+    /\ UNCHANGED <<cvars, c2s, s2c, live, losses, svars, cleft, pin, desc,
+                   ghost>>
+
+\* RETIRE-INACTIVE, under the turn at the next attempt: the old pair's
+\* names removed. Its data stays while a descriptor holds it.
+CRetire ==
+    /\ cst = "cut" /\ turn = "free"
+    /\ cleft' = cleft - 1
+    /\ cst' = IF cleft > 1 THEN "ready" ELSE "done"
+    /\ UNCHANGED <<cvars, c2s, s2c, live, losses, svars, turn, sel, pin, desc,
+                   ghost>>
+
+-----------------------------------------------------------------------------
+
+ReaderTask == Recv \/ Eof
+Connection == SPin \/ SFetch \/ SUnpin \/ STurn \/ SCommit \/ SPages
+              \/ SEnd \/ Violation \/ Joined \/ Ended \/ Paged \/ SEof
+              \/ FinJoin \/ FinClose \/ FinGC
+WriterTask == WTake \/ WGrant \/ WCommit \/ WPages \/ WUnwind \/ WEnd
+              \/ WShut
+Collector == CCut \/ CRetire
+
+Next == \/ \E w \in Writers : Ask(w) \/ Halt(w) \/ Commit(w) \/ Release(w)
+        \/ \E r \in Readers : RPin(r) \/ RFetch(r) \/ RUnpin(r)
+        \/ ReaderTask \/ Loss \/ Stop \/ WFail
+        \/ Connection \/ WriterTask \/ CTake \/ Collector
+
+Spec == Init /\ [][Next]_vars
+
+\* Weak fairness on the server's tasks, the client's reader task and each
+\* holding writer's end; asking, committing, pinning, fetching, unpinning,
+\* halts, losses, Zen's stop, a writer-task throw and the start of a
+\* collection are not fair. No action times out: a client that stays
+\* connected but stalls holds the turn and its pins for ever, and the weak
+\* fairness on its end assumes the stall away.
+LiveSpec == Spec /\ WF_vars(Connection) /\ WF_vars(WriterTask)
+            /\ WF_vars(Collector) /\ WF_vars(ReaderTask)
+            /\ \A w \in Writers : WF_vars(Release(w))
+
+\* Every FETCH served names a token with an open descriptor, so no read
+\* meets a freed pair.
+NoReadOfFreed == ~misread
+
+\* One store turn holder: the writer task holds it from WTake to its give
+\* back, the collector during its copy; and a client writer has the local
+\* turn exactly while it asks, holds or commits.
+OneHolder ==
+    /\ (wtask \in {"granted", "holding", "committing", "paging", "ending"})
+       = (turn = "writer")
+    /\ (cst = "copy") = (turn = "collector")
+    /\ \A w \in Writers :
+           (wst[w] \in {"asking", "holding", "committing"}) = (lturn = w)
+
+\* A client writer holding or committing its id: the writer task holds the
+\* store turn for that id, or the connection is lost.
+GrantMatches ==
+    \A w \in Writers :
+        wst[w] \in {"holding", "committing"} =>
+            (turn = "writer" /\ wfor = w) \/ ~live
+
+\* The writer task holds the store turn only for a client writer asking,
+\* holding or committing, or whose END is in flight or being served, or for
+\* a lost connection the finally has yet to release.
+NoTurnForNobody ==
+    turn = "writer" =>
+        \/ wst[wfor] \in {"asking", "holding", "committing"}
+        \/ InFlight(Msg("END", wfor, 0))
+        \/ whalt
+        \/ wtask = "ending"
+        \/ ~live
+
+\* A writer id's pin lives only while the writer task holds the store turn
+\* for it: END, a halt and a throw alike remove it, before the task ends.
+OwnPin ==
+    \A w \in Writers :
+        pin[w] # 0 =>
+            wfor = w /\ wtask \in {"granted", "holding", "committing", "paging",
+                                 "ending"}
+
+\* A client that keeps the protocol never meets a violation: each answer
+\* finds the state it promises stored, and the TURN after an END finds the
+\* writer task idle.
+NoViolation == ~violated
+
+\* Any end of the connection leads to the finally's end, with no store turn,
+\* pin or descriptor.
+Released ==
+    ~live ~> /\ conn = "ended"
+             /\ turn = "free"
+             /\ \A i \in Ids : pin[i] = 0
+             /\ \A t \in Tokens : ~desc[t]
+
+\* Every TURN is granted, cancelled by a halt, or lost; every COMMIT, PIN
+\* and FETCH is answered or lost.
+Served ==
+    /\ \A w \in Writers :
+           /\ wst[w] = "asking" ~> wst[w] \in {"holding", "done", "lost"}
+           /\ wst[w] = "committing" ~> wst[w] \in {"holding", "lost"}
+    /\ \A r \in Readers :
+           /\ rst[r] = "pinning" ~> rst[r] \in {"pinned", "lost"}
+           /\ rst[r] = "fetching" ~> rst[r] \in {"fetched", "lost"}
+=============================================================================

@@ -2742,3 +2742,139 @@ with `DbCommitWake.cfg`'s constants; each fails only the property it names.
 | 1 | `Mark`'s last `ELSE UNCHANGED <<mark, posting>>` as `ELSE posting' = posting + 1 /\ UNCHANGED mark` | `MARK` posting whatever its atomic-cas answers | `StaleBound`, exit 12, a trace of at least 17 states |
 | 2 | `TurnMore` and `TurnIdle` without `/\ ~halted` | `TURN-SENSE` without its second `TASK:HALTED?` | `HaltStops` by stuttering, exit 13 |
 | 3 | `Check`'s `mark' = 0` as `UNCHANGED mark` | `COMMITTED?` reading the mark without taking it, so the worker never waits | `TypeOK`, exit 12, a trace of at least 15 states |
+
+## DbServe
+
+`DbServe.tla` models DB's served store (`src/lib/db.f`): one client process
+attached over one connection to `DB:SERVE`, which holds the store for it. The
+words it names are the served-store design's: the collector's exist, and
+OPEN-SNAPSHOT, FETCHED, PUBLISH-ROOT and SEALED exist as seams with local
+bodies only; DB:SERVE, ATTACH, the reader task and every served branch do not
+exist yet. DB:SERVE's lane and the client's lane tie each action to their code.
+The client's writers take the local turn, here a lock (DbTurn proves its FIFO),
+send TURN(id) and wait; the reader task matches GRANTED(id) to its waiter by id
+and drops one with no waiter, so a GRANTED for an abandoned TURN never reaches
+the next writer; a holder may send PAGES and then COMMIT once and wait for
+COMMITTED, and sends END when its body ends; a halt served in the TURN wait
+sends END and unwinds. Its readers send PIN, then FETCH for PINNED's token,
+then UNPIN. Each direction is one ordered channel, and every end of the
+connection clears both. The server's connection task serves PIN (it pins the
+selected token and opens that token's descriptor once), FETCH (its pin
+checked), UNPIN (the descriptor closes when no pin holds its token), TURN (it
+starts or wakes the writer task), PAGES (handed over to a holding writer task;
+the connection waits until the chunk is written or the task has ended), COMMIT
+(handed over to a holding writer task) and END: a holding writer task gets END
+handed over and the connection waits until the turn is given back or the task
+has ended, so the next TURN always finds the writer idle; a waiting one is
+halted, joined and freed. The writer task waits for the store turn, re-reads
+SELECTED and pins its token for the TURN's id; it stores holding and then sends
+GRANTED, and a commit run stores holding and then sends COMMITTED, so a
+client's next frame always finds the state its answer promised. Its take and
+grant serve no halt, so a cancel may meet a task that already has the turn, its
+pin and even GRANTED sent; on END or a halt it gives the turn back and removes
+its own pin in a finally, and a throw in it ends the session: one in its body
+shuts the socket down before it gives the turn back, one in DB:WRITE's steps
+before the body gives the turn back first, and an END that then finds the task
+ended is served as a cancel. Any other frame is a protocol violation, which
+shuts the socket down. The connection ends by a loss, a throw in the writer
+task, or Zen's stop or a throw in the dispatch. The finally halts and joins the
+writer task, closes every pin descriptor and calls STOP-GC, which waits for a
+running copy; when it starts other than at the end of stream, it shuts the
+socket down first. The store turn is shared with DB:SERVE's collector, which
+cuts over (RECLAIM-CURRENT) and at its next attempt retires the old pair
+(RETIRE-INACTIVE), both under the turn: a retired pair's names are removed, and
+its data stays while a descriptor holds it.
+
+It proves that every FETCH served names a token whose descriptor is open
+(NoReadOfFreed); that the writer task holds the store turn exactly from its
+grant to its give back, the collector only during its copy, and a client
+writer has the local turn exactly while it asks, holds or commits
+(OneHolder); that a client writer holding or committing its id has the writer
+task holding the turn for that id, or a lost connection (GrantMatches); that
+the writer task holds the turn only for a client writer asking, holding or
+committing, or whose END is in flight or being served, or for a lost
+connection (NoTurnForNobody); that a writer id's pin lives only while the
+writer task holds the turn for it (OwnPin); that a client keeping the protocol
+meets no violation (NoViolation); and, under weak fairness of the server's
+connection and writer tasks, the collector's cutover and retirement, the
+client's reader task and each holder's end, that every end of the connection
+leads to the finally's end with no store turn, pin or descriptor (Released),
+and that every TURN is granted, cancelled or lost, and every COMMIT, PIN and
+FETCH answered or lost (Served). Asking,
+committing, pinning, fetching, unpinning, halts, losses, Zen's stop, a
+writer-task throw and the start of a collection are not fair, and no action
+times out. A client that stays connected but stalls holds the turn and its
+pins for ever, by design, blocking only its own store's collector: exclusive
+attach leaves no other party for it to block, and the weak fairness on each
+holder's end assumes the stall away.
+
+| Model action | Code (the design's words; built by DB:SERVE's and the client's lanes) |
+| --- | --- |
+| Ask, Halt, Commit, Release | the served WITH-STABLE-WRITER: the local WITH-TURN, then TURN and its wait, which serves a halt by sending END; the served SYNC-PAGES's PAGES and the served PUBLISH-ROOT's COMMIT and its wait for COMMITTED; END at the body's end |
+| RPin, RFetch, RUnpin | OPEN-SNAPSHOT's PIN, FETCHED's FETCH, UNPIN's served branch |
+| Recv, Eof | the client's reader task: an answer to its waiter by id; the end of stream waking every waiter with E-SESSION |
+| Loss | a kill, FIN or RST, a write error |
+| SPin, SFetch, SUnpin, STurn, SCommit, SPages, SEnd, Violation, Joined, Ended, Paged | DB:SERVE's connection task: its dispatch, the cancel (TASK:HALT, JOIN, FREE), PAGES', COMMIT's and END's hand-over, the waits for a PAGES chunk's write and END's give back |
+| Stop | Zen's HTTP:STOP halt of the connection task, or a throw in its dispatch (PIN's E-BUSY or open, FETCH's pread): the finally's shutdown of the socket and its halt of the writer task |
+| SEof, FinJoin, FinClose, FinGC | DB:SERVE's finally: halt and join the writer task, close the pin descriptors, STOP-GC |
+| WTake, WGrant, WCommit, WPages, WUnwind, WEnd, WShut | the writer task's `session [: ... ;] DB:WRITE`: WITH-TURN, the pin and GRANTED, the commit run and COMMITTED, a chunk's SEALED check and write, the finally, END, the socket's shutdown after a throw before the body |
+| WFail | a throw in the writer task (a failed COMMIT check, a PAGES write, TX-ABORT's resize at END, AWAIT-LOCK or OPEN before the body), which ends the session |
+| CTake, CCut, CRetire | GC-ON-HANDLE's RECLAIM-CURRENT and RETIRE-INACTIVE under WITH-STABLE-WRITER |
+
+Assumptions: the local turn and the store turn are locks whose waits serve a
+halt and pass a raced grant on (DbTurn); the client sends each frame whole
+under its send gate; the connection task and the writer task send under one
+send gate with halts deferred, so each frame is whole and s2c is one ordered
+channel even when a cancel's halt meets GRANTED's send; each request registers
+its waiter before it sends its frame; the writer task's waits (the turn's,
+AWAIT-LOCK, the next handed-over frame) serve a halt, and its take of a free
+turn (ARRIVE) and its grant serve none; PIN's open of the selected pair
+confirms its token (Db); a halt served at the TURN wait's head drops a grant
+that raced it, as one with no waiter. Left out: page contents, commits and
+durability (Db); the turn's FIFO (DbTurn); the collector's loop and signals
+(DbCollector); chunking; the handshake; a second session, which the store's
+flock keeps out until the finally closes it before STOP-GC; a reattach then
+meets the first session's running copy at the stable lock file. It proves no
+latency.
+
+The bounds are two writers, one reader, one halt, one loss and one
+collection, each the fewest that catches a mutant below: two writers are the
+fewest where w2's TURN follows w1's abandoned one, whose GRANTED may still
+come (AnyGrant passes with one); one reader the fewest that shares a token
+with a writer (EarlyClose passes with none, and needs no cutover); one halt
+the fewest for a cancel (NoHalt); one loss, which a loss, a writer-task throw
+or Zen's stop spends, for the release (NoCleanup); one collection for
+STOP-GC's wait for a running copy and OneHolder's collector half (FinGC
+without `cst # "copy"` fails OneHolder and Released). With no collection every
+mutant below is still caught. `DbServe.cfg` checks the invariants,
+`DbServe-live.cfg` Released and Served. Check them from the repository root:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/DbServe.cfg spec/DbServe.tla
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/DbServe-live.cfg spec/DbServe.tla
+```
+
+A pass ends "Model checking completed. No error has been found." A
+transcription of the spec finds 69,606 distinct states, depth 46, for each.
+
+Each mutant below is a copy of `DbServe.tla` with one edit, checked with
+`DbServe-live.cfg`'s constants and `DbServe.cfg`'s invariants; each fails the
+properties it names and no other (the depth is the transcription's shortest
+trace).
+
+| Control | Edit | Fails |
+| --- | --- | --- |
+| LocalKeep | `Halt`'s `lturn' = None` as `UNCHANGED lturn` | OneHolder, depth 3 |
+| AnyGrant | `Recv`'s GRANTED arm gives the turn to whichever writer asks: `wst' = [v \in Writers \|-> IF wst[v] = "asking" THEN "holding" ELSE wst[v]]` | GrantMatches, depth 8 (then NoViolation, 14) |
+| NoGrant | `WGrant`'s `s2c'` as `UNCHANGED s2c` | Served |
+| NoHalt | `SEnd`'s `ELSE /\ whalt' = TRUE /\ conn' = "cancel" /\ UNCHANGED wtask` as `ELSE /\ conn' = "cancel" /\ UNCHANGED <<wtask, whalt>>` | NoTurnForNobody, depth 6; Released; Served |
+| EarlyClose | `Unpin`'s `Held(p, t)` as `FALSE`: a descriptor closes at any unpin | NoReadOfFreed, depth 10 |
+| NoCleanup | `FinClose`'s `pin'` and `desc'` as `UNCHANGED <<pin, desc>>` | Released |
+| NoWait | `SEnd`'s `conn' = "ending"` as `UNCHANGED conn`: END handed over without waiting | NoViolation, depth 9 |
+| KeepPin | `WUnwind`'s `Unpin(wfor)` as `UNCHANGED <<pin, desc>>` | OwnPin, depth 6 |
+| NoShut | `Stop`'s `live' = FALSE /\ c2s' = <<>> /\ s2c' = <<>>` as `UNCHANGED <<live, c2s, s2c>>`: the finally starts with the socket up | GrantMatches, depth 8; Served |
+| PagesWait | Paged's wtask \in {"holding", "gone"} as wtask = "holding" | Released |
+| NoCommitted | `WCommit`'s `s2c'` as `UNCHANGED s2c` | Served |
+| NoPinned | `SPin`'s `s2c'` as `UNCHANGED s2c` | Served |
+| NoFetched | `SFetch`'s `s2c'` as `UNCHANGED s2c` | Served |
+| EndFailed | Expected's END arm without "failed" | NoViolation, depth 7 |
