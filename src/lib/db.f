@@ -2102,9 +2102,9 @@ HB-TARGET-LINUX? 0= [if]
 : GC-DUE? ( ^database -- bool )
    1 0 rot DATABASE-GC-DUE atomic-cas 1 = ;
 
-\ The collector's machine. Each pass is maintaining, then collecting, then
-\ waiting; stopping ends it. Its inputs are the signal (GC-SIGNAL's request
-\ flag, which GC-DUE? takes), a timeout and stop.
+\ The collector's machine, spec/DbCollector.tla. Each pass is maintaining,
+\ then collecting, then waiting; stopping ends it. Its inputs are the signal
+\ (GC-SIGNAL's request flag, which GC-DUE? takes), a timeout and stop.
 \ - Maintaining runs the maintenance callback, in scheduled mode only, on a
 \   new UTC day or while its last answer said more work is left.
 \ - Collecting runs GC-ATTEMPT on the first pass, after a stale attempt, or
@@ -2145,20 +2145,31 @@ HB-TARGET-LINUX? 0= [if]
    repeat drop drop drop ;
 
 private
+\ Publishes the collector's task before activating it, so a write's
+\ GC-SIGNAL never finds the task running but unpublished and drops its
+\ request (spec/DbCollector.tla, Start). A failed activation unpublishes it
+\ and gives it back: KILL first, since a start that failed after PREPARE
+\ leaves it prepared, which TASK:FREE refuses.
 : START-GC-ON ( ^database [ ^database -- bool ] bool -- )
    {: db:^ work scheduled:bool :}
    db DATABASE-GC-TASK @ NULL-PTR <> if E-STATE throw then
    0 db DATABASE-GC-STOP atomic!
    1048576 TASK:NEW {: task:^ :}
    work db DATABASE-GC-MAINTENANCE ! scheduled db DATABASE-GC-SCHEDULED !
+   task db DATABASE-GC-TASK !
    [: db ['] GC-WORK task TASK:ACTIVATE-WITH ;] catch {: code:n :}
-   code 0<> if task TASK:FREE code throw then
-   task db DATABASE-GC-TASK ! ;
+   code 0<> if
+      NULL-PTR db DATABASE-GC-TASK !  task TASK:KILL  task TASK:FREE  code throw
+   then ;
 
 public
 : START-GC ( ^database -- ) [: drop false ;] false START-GC-ON ;
 : START-GC-WITH ( ^database [ ^database -- bool ] -- ) true START-GC-ON ;
 
+\ Stops the collector: halts and wakes its task, joins it, frees it and
+\ throws the error it ended with. Runs only after START-GC-ON has returned
+\ (spec/DbCollector.tla's Flag guard assumes it); a STOP-GC that overlaps a
+\ start is misuse.
 : STOP-GC ( ^database -- )
    {: db:^ :}
    db DATABASE-GC-TASK @ {: task:^ :}

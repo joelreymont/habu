@@ -2544,3 +2544,104 @@ granted waiter marks its record left and leaves `turn` on itself violates
 NoGrantedLeft; a copy whose halted, granted waiter frees the turn instead of
 granting the next violates FreeEmpty, which needs the third task. A copy whose
 Arrive links the waiter at the check violates HaltWakes.
+
+## DbCollector
+
+`DbCollector.tla` models DB's collector task, GC-WORK (`src/lib/db.f`), which
+START-GC or START-GC-WITH runs for one `DB:database`, with the writers that
+signal it and the task that stops it. START-GC-ON publishes the task before it
+activates it, so a writer may signal before the first pass: its store lands and
+its wake posts nothing to a task that does not run yet. Each pass of its loop
+reads STOP-GC's
+flag at its head and ends once it is set; then maintains, in scheduled mode
+only, on a new UTC day or while the callback's last answer said more; then
+takes the request flag with GC-DUE?, one atomic-cas from 1 to 0 on every pass,
+and collects on the first pass, after a stale attempt or for a taken request;
+then waits, unless the flag is set again: 10 ms after a stale attempt or while
+maintenance has more, until the next UTC day in scheduled mode, with no timeout
+otherwise. WAIT-MS's answer is dropped, so a wake starts no collection. A
+writer's GC-SIGNAL stores 1 into the flag, then wakes the collector, two steps
+that may land anywhere in its run. STOP-GC stores its flag, then halts the
+collector (TASK:HALT's CAS that marks it, then the post of its park), then
+wakes it. The park counts hints as DbTurn's does: a wake posted before the
+collector parks is kept, one to a task that has ended is dropped, a stray may
+wake it with nothing to do, and a TASK:WAIT elsewhere in the task, AWAIT's in
+a write of the callback or the collection, may take a hint, GC-SIGNAL's
+included. A halt ends a pass in the callback or the collection at its first
+TASK:PAUSE or TASK:HALT-UNWIND.
+
+It proves that a collection begins only on the first pass, after a stale
+attempt or for a signal sent since the last collection began, so no signal
+starts two (Once); and, under weak fairness of the collector's own steps,
+GC-SIGNAL's wake and STOP-GC's steps once called, that every signal is
+followed by a collection that begins after it unless STOP-GC has been called
+(Delivered), and that STOP-GC ends the collector from every state (Stops).
+Signals, strays, waits elsewhere, the day's timeout and the call of STOP-GC are
+not fair, so neither liveness property rests on a day passing.
+
+| Model action | Native code |
+| --- | --- |
+| Start | START-GC-ON's TASK:ACTIVATE-WITH, after it stored the task into DATABASE-GC-TASK |
+| Head | GC-WORK's loop head: the stop flag (DATABASE-GC-STOP) read, and the choice to maintain |
+| MaintEnd | MAINTAIN: the callback's answer, false when it threw |
+| Take | GC-DUE? (DATABASE-GC-DUE's atomic-cas) and the choice to call GC-ATTEMPT |
+| AttemptEnd | GC-ATTEMPT: whether the attempt was stale |
+| Check | the flag's atomic@ before the wait |
+| ParkHint, ParkShort, ParkDay | TASK:WAIT-MS or TASK:WAIT (TASK-STOP, TASK-STOP-UNTIL) taking a hint or timing out |
+| Unwind | a pending halt served by TASK:PAUSE or TASK:HALT-UNWIND in the callback or AWAIT, through GC-WORK |
+| Elsewhere | AWAIT's TASK:WAIT in a write the callback or GC-ON-HANDLE makes |
+| Signal, Post | GC-SIGNAL: `1 DATABASE-GC-DUE atomic!`, then TASK:WAKE (TASK-WAKE) |
+| Stray | another WAKE of the task, such as GRANT's that AWAIT left |
+| Flag, Mark, HaltPost, StopWake | STOP-GC: its flag's store, TASK:HALT (HALT-REQUEST?'s CAS, then the post), TASK:WAKE |
+
+Assumptions: a TASK:WAIT elsewhere in the collector's task serves a pending
+halt before it waits, as AWAIT's `0 TASK:HALT-UNWIND` does, so a halted
+collector takes at most the one hint that ends the wait the halt found it in
+and then unwinds; Unwind stands for both, since no hint is read after it; a
+callback or a collection that is not halted returns: its turn waits end, as
+DbTurn's Served gives once every holder's body ends, and so does AWAIT-LOCK's
+poll for another process's flock; a collection that begins sees every write whose
+signal came before it, since GC-SIGNAL runs inside the writer's turn. Left
+out: the store, the turn (DbTurn) and what a collection does; GC-SIGNAL's
+throttle (GC-NEXT), which decides only whether a write signals; which day it
+is, so a scheduled pass may maintain on any pass; an activation that fails,
+after which no pass runs; a second run of the task. It does not prove how soon a collection follows a signal.
+
+The bounds are two signals and one stray wake, in both modes (Init picks
+scheduled), with STOP-GC called at any point or never: two signals are the
+fewest where one's store lands between another's store and wake; one stray the
+fewest where a wake no signal sent comes before STOP-GC. Every control below
+already fails with one signal and no stray (1,493 states).
+`DbCollector.cfg` checks TypeOK and Once, `DbCollector-live.cfg` Delivered and
+Stops. Check them from the repository root:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/DbCollector.cfg spec/DbCollector.tla
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/DbCollector-live.cfg spec/DbCollector.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+`DbCollector.cfg` and `DbCollector-live.cfg` each find 10,553 distinct states, depth 21.
+
+Three controls, each a cfg with one constant flipped, must fail:
+`DbCollector-noskip.cfg` (Skip FALSE), a wait that is never skipped, parks with
+the flag set after a write's AWAIT took the signal's wake, and violates
+Delivered; `DbCollector-bywake.cfg` (ByWake TRUE), a park that took a hint also
+collects, as the code before the flag did, so the signal's wake left in the
+park after its request was taken starts a second collection, and violates
+Once; `DbCollector-nostop.cfg` (ReadStop FALSE), a head that never reads the
+stop flag, lets the parks take STOP-GC's two posts and parks for good, and
+violates Stops:
+
+```sh
+for m in noskip bywake nostop; do
+  tlc -workers auto -metadir /tmp/habu-tlc -config spec/DbCollector-$m.cfg spec/DbCollector.tla
+done
+```
+
+Three more mutants, each a copy with one change, must fail: a copy whose take
+reads the flag and stores 0 in two steps, so a signal stored between them is
+erased with no collection after it, violates Delivered. A copy whose Elsewhere
+drops `~halted`, so a halted collector takes hints outside its park and goes
+on, violates Stops. A copy that publishes after activation, whose signal before
+the publish stores nothing, violates Delivered.
