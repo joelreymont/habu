@@ -2141,7 +2141,8 @@ public
 \ Each FS word that answers a path answers a view only its own next call
 \ writes: a call of another FS word between the answer and its use leaves it
 \ whole.
-package FMT-ANSWERS
+package FS-TEST
+package ANSWERS
 private
 
 PATH-CAP 1+ constant CAP
@@ -2270,11 +2271,16 @@ public
 
 ;package
 
+public
+: PATH-ANSWERS ( -- ) ANSWERS:RUN ;
+;package
+
 \ A task takes an answer slot from the heap only when it calls the slot's
 \ word, reuses it on the word's next call, and gives it back when it ends.
 \ glibc's mallinfo2 counts the heap's bytes in use over all its arenas.
 HB-TARGET-LINUX? [if]
-package FMT-SLOTS
+package FS-TEST
+package SLOTS
 private
 
 PROCESS-SYMBOLS
@@ -2334,11 +2340,15 @@ public
    twice idle T= ;
 
 ;package
+
+public
+: ANSWER-SLOTS ( -- ) SLOTS:RUN ;
+;package
 [then]
 HB-TARGET-LINUX? 0= [if]
-package FMT-SLOTS
+package FS-TEST
 public
-: RUN ( -- ) ;
+: ANSWER-SLOTS ( -- ) ;
 ;package
 [then]
 
@@ -3306,8 +3316,8 @@ public
    FMT-TEST-MKTEMP
    FMT-TMPDIR:RUN
    FMT-CWD:RUN
-   FMT-ANSWERS:RUN
-   FMT-SLOTS:RUN
+   FS-TEST:PATH-ANSWERS
+   FS-TEST:ANSWER-SLOTS
    FMT-TEST-SYMLINK
    FMT-TEST-BROKEN-SYMLINK
    FMT-TEST-READ-LINK
