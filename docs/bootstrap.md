@@ -128,8 +128,9 @@ curl-8.24.0_2-win64-mingw-noh3/bin/libcurl-x64.dll` with the digest; the build i
 reproducible: a clean build in another directory gives the same digest.
 
 On Linux a program that requires src/lib/net/curl.f opens `libcurl.so.4`
-from its own directory: upstream curl 8.24.0 built on the host against the
-host's OpenSSL. The source is https://curl.se/download/curl-8.24.0.tar.xz,
+from its own directory: upstream curl 8.24.0 built against OpenSSL once, on
+one host, and copied, byte-identical, to every host that builds Habu for that
+target. The source is https://curl.se/download/curl-8.24.0.tar.xz,
 whose sha256 is fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174;
 check its signature, `curl-8.24.0.tar.xz.asc`, against the curl release key,
 fingerprint `27EDEAF22F3ABCEB50DB9A125CC908FDB71E12C2`, before building. From
@@ -141,14 +142,19 @@ the unpacked source run
 The configure script fails when OpenSSL, nghttp2, libpsl, brotli or zstd is
 missing but only warns for libidn2 and zlib. Check that
 `<dir>/bin/curl --version` names `libcurl/8.24.0` with OpenSSL, zlib, brotli,
-zstd, libidn2, libpsl and nghttp2, each the host's. The build links the host's
-libraries, so it is per host and not byte-reproducible: the source digest and
-the version check, CURL:E-VERSION at the first CURL:INIT when the library
-opened is not 8.24.0, are the pin. `<dir>/lib/libcurl.so.4.8.0` goes in the
+zstd, libidn2, libpsl and nghttp2. The library links those by their sonames
+from the host it runs on, so the build host is one whose sonames every host
+of the target has: the `linux-aarch64` build was made on spark against
+OpenSSL 3.0.13, since every such host has its libssl.so.3, while a build
+against neubau's libssl.so.4 fails to load on spark. The build is not
+byte-reproducible: the source digest and the version check, CURL:E-VERSION
+at the first CURL:INIT when the library opened is not 8.24.0, are the pin,
+and the copy keeps the hosts alike. `<dir>/lib/libcurl.so.4.8.0` goes in the
 [bundle directory](#bundle-directory) as `<bundle>/linux-aarch64/libcurl.so.4`
-(`linux-x86-64` on an x86-64 host), a link or a copy, and hb-build places it
-beside each program. A consumer ships it beside its program with the licence
-text the bundle directory keeps for it.
+(`linux-x86-64` on an x86-64 host), a link or a copy on the build host and a
+copy on every other, and hb-build places it beside each program. A consumer
+ships it beside its program with the licence text the bundle directory keeps
+for it.
 
 On macOS a program that requires src/lib/net/curl.f opens the system's
 libcurl, `VERSIONED-LIBRARY curl 4`, wherever the loader finds it, unpinned
@@ -470,7 +476,10 @@ The one installed Habu is the tree the link `~/.local/lib/habu` names, with
 lasts only while a process runs it. Update it by running
 `bin/hb --load tools/install.f` from the root of the tree that passed its
 checks; the tool's header says what it writes. Ordinary development does not
-require installation or publication.
+require installation or publication. Where more than one host installs, the
+sha256 of every file under each host's `habu-bundle/<target>`
+([Bundle directory](#bundle-directory)) must match across them before any
+installs: a difference stops the install until the bundles are identical.
 
 A shell that changes into `~/.local/lib/habu` stays in the tree of that moment,
 and an hb started there, by any name, reads that tree's sources, except a
