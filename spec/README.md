@@ -2747,10 +2747,11 @@ with `DbCommitWake.cfg`'s constants; each fails only the property it names.
 
 `DbServe.tla` models DB's served store (`src/lib/db.f`): one client process
 attached over one connection to `DB:SERVE`, which holds the store for it. The
-words it names are the served-store design's: the collector's exist, and
-OPEN-SNAPSHOT, FETCHED, PUBLISH-ROOT and SEALED exist as seams with local
-bodies only; DB:SERVE, ATTACH, the reader task and every served branch do not
-exist yet. DB:SERVE's lane and the client's lane tie each action to their code.
+words it names are the served-store design's: the collector's and DB:SERVE's
+exist (its connection and writer tasks, src/lib/db.f), and OPEN-SNAPSHOT,
+FETCHED, PUBLISH-ROOT and SEALED exist as seams with local bodies only; ATTACH,
+the reader task and every served branch do not exist yet. The client's lane
+ties its actions to their code.
 The client's writers take the local turn, here a lock (DbTurn proves its FIFO),
 send TURN(id) and wait; the reader task matches GRANTED(id) to its waiter by id
 and drops one with no waiter, so a GRANTED for an abandoned TURN never reaches
@@ -2815,7 +2816,7 @@ holder's end assumes the stall away.
 | Recv, Eof | the client's reader task: an answer to its waiter by id; the end of stream waking every waiter with E-SESSION |
 | Loss | a kill, FIN or RST, a write error |
 | SPin, SFetch, SUnpin, STurn, SCommit, SPages, SEnd, Violation, Joined, Ended, Paged | DB:SERVE's connection task: its dispatch, the cancel (TASK:HALT, JOIN, FREE), PAGES', COMMIT's and END's hand-over, the waits for a PAGES chunk's write and END's give back |
-| Stop | Zen's HTTP:STOP halt of the connection task, or a throw in its dispatch (PIN's E-BUSY or open, FETCH's pread): the finally's shutdown of the socket and its halt of the writer task |
+| Stop | Zen's HTTP:STOP halt of the connection task, a wake its stopping test answers true while nothing is in flight (the session's normal end at the server's stop, by the same finally), or a throw in its dispatch (PIN's E-BUSY or open, FETCH's pread): the finally's shutdown of the socket and its halt of the writer task |
 | SEof, FinJoin, FinClose, FinGC | DB:SERVE's finally: halt and join the writer task, close the pin descriptors, STOP-GC |
 | WTake, WGrant, WCommit, WPages, WUnwind, WEnd, WShut | the writer task's `session [: ... ;] DB:WRITE`: WITH-TURN, the pin and GRANTED, the commit run and COMMITTED, a chunk's SEALED check and write, the finally, END, the socket's shutdown after a throw before the body |
 | WFail | a throw in the writer task (a failed COMMIT check, a PAGES write, TX-ABORT's resize at END, AWAIT-LOCK or OPEN before the body), which ends the session |

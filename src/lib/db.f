@@ -2584,14 +2584,18 @@ STRUCTURE pair DERIVE addr
 \   serving --TURN, PAGES, COMMIT or END the writer machine below takes;
 \     handed to the writer task--> serving
 \   greeting, serving --the client's end of stream--> ending
+\   greeting, serving --a wake of its task at a frame's start, no bytes
+\     pending, the writer in none or idle, the caller's stopping test
+\     true--> ending
 \   greeting, serving --another frame or a failed check (a protocol
 \     violation), a failed read or write, any other throw, a halt, a throw
 \     in the writer task--> ending
 \ ending is SETTLE, run from DB:SERVE's finally around SESSION, so SESSION's
 \ return, its throw and its task's halt all reach it: spec/DbServe.tla's
 \ SEof for the end of stream, the end a Violation or a writer task's WFail
-\ makes included, and Stop for Zen's halt (HTTP:STOP) or a throw in the
-\ dispatch. Its end line names the caught code, or BY-HALT, which SETTLE
+\ makes included, and Stop for Zen's halt (HTTP:STOP), the end at the
+\ server's stop (Stop's halt at that wait, ahead of the grace) or a throw in
+\ the dispatch. Its end line names the caught code, or BY-HALT, which SETTLE
 \ sets from TASK:HALTED? for a halted session that had not ended.
 0 constant GREETING
 1 constant SERVING
@@ -2600,6 +2604,7 @@ STRUCTURE pair DERIVE addr
 1 constant BY-STREAM       \ the client's end of stream
 2 constant BY-ANSWER       \ REFUSED, or WELCOME to a create, sent
 3 constant BY-HALT         \ its task halted (Zen's HTTP:STOP), no throw caught
+4 constant BY-STOP         \ the caller's stopping test true while idle
 
 \ The writer machine, one per session: its state in the session's wstate,
 \ which the connection moves only from idle and holding, by atomic-cas,
@@ -2652,7 +2657,8 @@ STRUCTURE client DERIVE addr
    FIELD early-at n        \ of them, the bytes read
    FIELD dir str           \ the caller's directory of stores
    FIELD state n           \ GREETING, SERVING or ENDING
-   FIELD ended n           \ BY-STREAM, BY-ANSWER or BY-HALT, 0 until set
+   FIELD ended n           \ BY-STREAM, BY-ANSWER, BY-HALT or BY-STOP, 0 until set
+   FIELD stopping [ -- bool ] \ the caller's test: has the server's stop come
    FIELD code n            \ the throw SESSION ended by, 0 for none or a halt
    FIELD refused n         \ the reason REFUSED gave, 0 for none
    FIELD op n              \ HELLO's op and the client's numbers
@@ -2725,12 +2731,20 @@ STRUCTURE client DERIVE addr
 : SEND ( n ^client -- ) {: len:n c:^ :} c CLIENT-BUF @ len c SEND-FROM ;
 
 CAST: BLEN>N ( NUM:byte-len -- n )
-\ Waits until a read of the connection will not wait. The wait is AIO's, so
-\ it serves a halt (HTTP:STOP halts the task after WAKE-LIVE's wake and its
-\ grace), and the halt unwinds into DB:SERVE's finally (spec/DbServe.tla's
-\ Stop); a wake of the task's queue that brings no halt waits again.
-\ TCP4:READ's wait, a poll(2) without end, would serve no halt.
-: AWAIT-READABLE ( ^client -- ) {: c:^ :}
+\ Whether the session has nothing in flight on its writer: none or idle,
+\ no TURN asked or held.
+: QUIET? ( ^client -- bool )
+   CLIENT-WSTATE atomic@ {: s:n :} s W-NONE = s W-IDLE = or ;
+\ Waits until a read of the connection will not wait: false. The wait is
+\ AIO's, so it serves a halt (HTTP:STOP halts the task after WAKE-LIVE's
+\ wake and its grace), and the halt unwinds into DB:SERVE's finally
+\ (spec/DbServe.tla's Stop). At a wake of the task's queue that brings no
+\ halt, a session at a frame's start (idle, no byte of it read) that is
+\ QUIET? and whose stopping test answers true ends at the server's stop:
+\ true. Any other wake waits again, so a session with anything in flight
+\ keeps HTTP:STOP's grace until the halt. TCP4:READ's wait, a poll(2)
+\ without end, would serve no halt.
+: AWAIT-READABLE ( bool ^client -- bool ) {: idle:bool c:^ :}
    begin
       c CLIENT-CONN @ TCP4:CONNECTION-FD AIO:READABLE TIME:FOREVER
       AIO:WAIT-READY-WAKE {: woke:bool :}
@@ -2741,31 +2755,41 @@ CAST: BLEN>N ( NUM:byte-len -- n )
             e s" the connection's wait for bytes failed" E-SESSION STATED-STOP
          ENDOF
       ;MATCH
+      woke idle and if
+         c QUIET? if
+            c CLIENT-STOPPING @ execute if BY-STOP c ENDS true exit then
+         then
+      then
       woke 0=
-   until ;
+   until false ;
 \ One read into p from offset k up to len, waiting first while there is
-\ nothing to read: the new offset, -1 at the end of stream.
-: TAKE-SOME ( ^u8 n n ^client -- n ) {: p:^u8 k:n len:n c:^ :}
+\ nothing to read, idle as AWAIT-READABLE takes it: the new offset, -1 once
+\ the session has ended, at the end of stream or the server's stop.
+: TAKE-SOME ( ^u8 n n bool ^client -- n ) {: p:^u8 k:n len:n idle:bool c:^ :}
    c CLIENT-CONN @ p k + len k - TCP4:TRANSFER-BYTES TCP4:TRY-READ
    MATCH TCP4:try-read-result
       data OF BLEN>N k + ENDOF
-      closed OF drop -1 ENDOF
-      empty OF c AWAIT-READABLE k ENDOF
+      closed OF drop BY-STREAM c ENDS -1 ENDOF
+      empty OF idle c AWAIT-READABLE if -1 else k then ENDOF
       failed OF s" the connection's read failed" LOST ENDOF
    ;MATCH ;
 \ Fills n bytes at p from the early bytes, then the connection: true once
-\ filled; false at the end of stream, which ends the session.
-: RECEIVE ( ^u8 n ^client -- bool ) {: p:^u8 len:n c:^ :}
+\ filled; false once the session has ended, at the end of stream or, when
+\ idle (a frame's start) and no byte is read yet, at the server's stop.
+: FILL ( ^u8 n bool ^client -- bool ) {: p:^u8 len:n idle:bool c:^ :}
    c CLIENT-EARLY-LEN @ c CLIENT-EARLY-AT @ - len min {: k:n :}
    c CLIENT-EARLY @ c CLIENT-EARLY-AT @ + p k BYTE-COPY
    k c CLIENT-EARLY-AT +!
    k begin dup len < while
-      p swap len c TAKE-SOME
-      dup 0< if drop BY-STREAM c ENDS false exit then
+      {: at:n :} p at len idle at 0= and c TAKE-SOME
+      dup 0< if drop false exit then
    repeat drop true ;
-\ The next frame's kind and body length; false at the end of stream.
+\ FILL within a frame: false at the end of stream.
+: RECEIVE ( ^u8 n ^client -- bool ) {: p:^u8 len:n c:^ :} p len false c FILL ;
+\ The next frame's kind and body length; false once the session has ended,
+\ at the end of stream or the server's stop.
 : NEXT-HEAD ( ^client -- n n bool ) {: c:^ :}
-   c CLIENT-BUF @ HEAD-BYTES c RECEIVE 0= if 0 0 false exit then
+   c CLIENT-BUF @ HEAD-BYTES true c FILL 0= if 0 0 false exit then
    c CLIENT-BUF @ c@ c CLIENT-BUF @ 1 + LE:U32@ true ;
 \ The body read into the buffer, its length the one its kind takes; false
 \ at the end of stream.
@@ -2796,12 +2820,13 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    c CLIENT-PROTOCOL @ c CLIENT-VERSION @ NUMBERS+
    s" , server " LOG:TEXT+ PROTOCOL VERSION NUMBERS+ LOG:;LINE ;
 : WHY$ ( n ^client -- str ) {: code:n c:^ :}
-   c CLIENT-WCODE @ 0<> if s" a throw in the writer task" exit then
-   code 0<> if s" a throw" exit then
-   c CLIENT-ENDED @ BY-STREAM = if s" the client's end of stream" exit then
-   c CLIENT-ENDED @ BY-HALT = if s" a halt of its task" exit then
-   c CLIENT-REFUSED @ 0<> if s" REFUSED" exit then
-   s" WELCOME to a create" ;
+   c CLIENT-WCODE @ 0<> if s" by a throw in the writer task" exit then
+   code 0<> if s" by a throw" exit then
+   c CLIENT-ENDED @ BY-STREAM = if s" by the client's end of stream" exit then
+   c CLIENT-ENDED @ BY-HALT = if s" by a halt of its task" exit then
+   c CLIENT-ENDED @ BY-STOP = if s" at the server's stop" exit then
+   c CLIENT-REFUSED @ 0<> if s" by REFUSED" exit then
+   s" by WELCOME to a create" ;
 \ The session's end: its store, time, counts and why it ended, code the
 \ throw that ended it and gc STOP-GC's.
 : END-LINE ( n n ^client -- ) {: code:n gc:n c:^ :}
@@ -2813,7 +2838,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    s" , pages fetched " LOG:TEXT+ c CLIENT-FETCHED @ LOG:INT+
    s" , commits " LOG:TEXT+ c CLIENT-COMMITS @ LOG:INT+
    s" , pages received " LOG:TEXT+ c CLIENT-RECEIVED @ LOG:INT+
-   s" , ended by " LOG:TEXT+ code c WHY$ LOG:TEXT+
+   s" , ended " LOG:TEXT+ code c WHY$ LOG:TEXT+
    code 0<> if s" : " LOG:TEXT+ code LOG:CODE+ then
    gc 0<> if s" ; collector: " LOG:TEXT+ gc LOG:CODE+ then
    LOG:;LINE ;
@@ -3342,16 +3367,22 @@ public
 \ Serves one client's session of the stores in dir, each a directory
 \ <dir>/<name> holding its pages and root, on the connection the caller's
 \ HTTP handler took (HTTP:TAKE-OVER), inside that handler: early is the
-\ bytes it read past the request, valid only until the handler ends. Writes
-\ the 101, runs the session machine to its end, logged with tag
+\ bytes it read past the request, valid only until the handler ends.
+\ stopping answers whether the server's stop has come (Zen passes
+\ HTTP:STOPPING?); a wake of the task (HTTP:STOP's WAKE-LIVE) that finds it
+\ true while the session waits at a frame's start with no TURN asked or
+\ held ends the session normally, without waiting out the stop's grace.
+\ Writes the 101, runs the session machine to its end, logged with tag
 \ served-store, and closes the connection; it throws only a failed
 \ allocation of the session's record, after closing the connection.
-: SERVE ( TCP4:connection str str -- ) {: conn:TCP4:connection early:str dir:str :}
+: SERVE ( TCP4:connection str str [ -- bool ] -- )
+   {: conn:TCP4:connection early:str dir:str stopping :}
    NULL-PTR [: drop HEAP:ALLOCATOR [type] client ALLOC:NEW ;] catch {: code:n :}
    code 0<> if drop conn TCP4:CLOSE drop code throw then
    {: c:^client :}
    conn c CLIENT-CONN ! early STR:DATA c CLIENT-EARLY !
    early STR:LEN c CLIENT-EARLY-LEN ! dir c CLIENT-DIR ! mono-ns c CLIENT-START !
+   stopping c CLIENT-STOPPING !
    \ The catch keeps SESSION's throw for SETTLE; a halt passes it, and the
    \ finally runs SETTLE on a return, a throw and a halt alike.
    [: [: c SESSION ;] catch c CLIENT-CODE ! ;] [: c SETTLE ;] finally ;

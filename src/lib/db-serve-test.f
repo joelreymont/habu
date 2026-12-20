@@ -23,6 +23,11 @@
 \ back the store's lock, every pin's descriptor and map, and the turn: a
 \ new attach is granted a TURN; so does a session's task halted and killed
 \ as HTTP:STOP halts and kills it, at once, its end line naming the halt.
+\ The server's stop: an idle pinned session whose stopping test answers
+\ true, woken as HTTP:STOP's WAKE-LIVE wakes it, ends within a second,
+\ releases everything and logs its end at info as at the server's stop; a
+\ session holding the turn, so woken, serves on until halted, then logs the
+\ halt. The other cases' sessions pass a stopping test that answers false.
 \ Descriptors and maps are counted on Linux only.
 \ Run: bin/hb --load src/lib/db-serve-test.f
 require src/core/exit-status.f
@@ -84,6 +89,7 @@ variable PORT
 variable CLIENT       \ the client's connection
 variable HELD         \ the first attach's connection while another runs
 variable FOUND        \ descriptors found on the pages file
+variable STOP-ASKED   \ what SERVE-STOPPABLE's stopping test answers
 create DIR PATH-CAP allot
 variable DIR-U
 create STORE-AT PATH-CAP allot
@@ -149,7 +155,10 @@ TYPED-VARIABLE STORE DB:database
       failed OF drop s" accept failed" STOP ENDOF
    ;MATCH ;
 \ A session's task: one connection accepted and served.
-: SERVE-ONE ( -- ) ACCEPTED s" " DIR$ DB:SERVE 0 TASK:RETURN ;
+: SERVE-ONE ( -- ) ACCEPTED s" " DIR$ [: false ;] DB:SERVE 0 TASK:RETURN ;
+\ As SERVE-ONE, its stopping test answering STOP-ASKED.
+: SERVE-STOPPABLE ( -- )
+   ACCEPTED s" " DIR$ [: STOP-ASKED @ 0<> ;] DB:SERVE 0 TASK:RETURN ;
 \ As SERVE-ONE, the first EARLY-BYTES the client sent read first and given
 \ to DB:SERVE as the bytes the HTTP server read past the request.
 : SERVE-EARLY ( -- )
@@ -160,7 +169,7 @@ TYPED-VARIABLE STORE DB:database
       closed OF drop s" no early bytes came" STOP ENDOF
       failed OF drop s" the early bytes' read failed" STOP ENDOF
    ;MATCH
-   conn EARLY EARLY-BYTES >str DIR$ DB:SERVE 0 TASK:RETURN ;
+   conn EARLY EARLY-BYTES >str DIR$ [: false ;] DB:SERVE 0 TASK:RETURN ;
 : JOINED ( ^n -- )
    TASK:JOIN MATCH result
       ok OF drop ENDOF
@@ -444,6 +453,54 @@ TYPED-VARIABLE STORE DB:database
    FILE len >str s" ended by a halt of its task" STR:COUNT-SUB 1 T=
    CLIENT @ HELD !  RELEASED  HELD @ CLIENT !
    ENDED HANG-UP ;
+\ A SERVE-STOPPABLE session on FIRST-TASK attached, the stop not yet asked.
+: ATTACH-STOPPABLE ( -- )
+   0 STOP-ASKED !
+   ['] SERVE-STOPPABLE FIRST-TASK TASK:ACTIVATE
+   CONNECT PROTOCOL PAGE-VERSION ATTACH-OP s" alpha" HELLO SWITCHED WELCOMED ;
+\ The stop asked, and FIRST-TASK woken as HTTP:STOP's WAKE-LIVE wakes a
+\ connection's task.
+: STOP-WAKE ( -- ) 1 STOP-ASKED !  FIRST-TASK dup TASK:WAKE TASK:QUEUE-WAKE ;
+\ The path of the log file name in the directory of stores.
+: LOG$ ( str -- str ) {: name:str :} DIR$ name LOG-AT FS:JOIN-PATH LOG-AT swap >str ;
+\ How often the text occurs in the log file at path.
+: LOGGED ( str str -- n ) {: path:str text:str :}
+   path FILE FILE-CAP FS:READ-ALL {: len:n :} FILE len >str text STR:COUNT-SUB ;
+\ STOP-WAKE, then a wait of at most a second for FIRST-TASK's end.
+: STOPPED-SOON ( -- )
+   STOP-WAKE mono-ns {: t0:n :}
+   begin FIRST-TASK TASK:DONE? 0= mono-ns t0 - 1000000000 < and while
+      1 >MS TASK:SLEEP
+   repeat ;
+\ An idle pinned session, woken with its stopping test true, ends by
+\ itself within a second (it is halted only if it has not), its end line
+\ at info, and RELEASED holds; its client then reads the end of stream.
+: STOP-CASE ( -- )
+   s" an idle pinned session ends at the server's stop at once" T-LABEL
+   ATTACH-STOPPABLE 91 PINNED drop KEEP
+   HB-TARGET-LINUX? if HELD-FDS 0 > TTRUE then
+   s" stop.log" LOG$ STDERR:CAPTURE
+   ['] STOPPED-SOON [: STDERR:;CAPTURE ;] finally
+   FIRST-TASK TASK:DONE? dup TTRUE
+   if FIRST-TASK JOINED else FIRST-TASK TASK:HALT FIRST-TASK TASK:KILL then
+   s" stop.log" LOG$ s" info served-store: session end, store alpha" LOGGED 1 T=
+   s" stop.log" LOG$ s" , ended at the server's stop" LOGGED 1 T=
+   CLIENT @ HELD !  RELEASED  HELD @ CLIENT !
+   ENDED HANG-UP ;
+\ A session holding the turn, woken with its stopping test true, serves on
+\ (a PIN is answered) until halted and killed as in HALT-CASE, then logs
+\ the halt, and RELEASED holds.
+: HOLD-STOP-CASE ( -- )
+   s" a session holding the turn serves on past the server's stop until halted" T-LABEL
+   ATTACH-STOPPABLE 101 PINNED drop 102 GRANTED drop
+   s" hold-stop.log" LOG$ STDERR:CAPTURE
+   [: STOP-WAKE 200 >MS TASK:SLEEP FIRST-TASK TASK:DONE? TFALSE
+      103 PINNED drop FIRST-TASK TASK:DONE? TFALSE
+      FIRST-TASK TASK:HALT FIRST-TASK TASK:KILL ;] [: STDERR:;CAPTURE ;] finally
+   s" hold-stop.log" LOG$ s" ended by a halt of its task" LOGGED 1 T=
+   s" hold-stop.log" LOG$ s" server's stop" LOGGED 0 T=
+   CLIENT @ HELD !  RELEASED  HELD @ CLIENT !
+   ENDED HANG-UP ;
 : REFUSED-CASE ( n n u8 str n -- ) {: protocol:n version:n op:u8 name:str reason:n :}
    FIRST-TASK protocol version op name OPEN
    reason REFUSED ENDED HANG-UP FIRST-TASK JOINED ;
@@ -461,7 +518,7 @@ TYPED-VARIABLE STORE DB:database
    FETCH-CASE BUSY-CASE UNPIN-CASE
    DROP-CASE PAST-END-CASE
    COMMIT-CASE ABORT-CASE WAIT-CASE CHECK-CASES HOLD-DROP-CASE PAGES-THROW-CASE
-   HALT-CASE
+   HALT-CASE STOP-CASE HOLD-STOP-CASE
    REFUSALS
    LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER OK? ;
 : RUN ( -- )
