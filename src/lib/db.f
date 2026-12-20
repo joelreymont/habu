@@ -47,13 +47,13 @@ public
 -10320 s" durable tree state does not permit the operation" ERROR:CODE E-STATE
 -10321 s" durable tree page or root record is inconsistent" ERROR:CODE E-CORRUPT
 -10322 s" durable tree files must be different siblings" ERROR:CODE E-PATH
--10323 s" another writer has the durable tree open, or this task already holds the database's writer turn" ERROR:CODE E-BUSY
+-10323 s" another writer has the durable tree open, another session holds the served store to drop, or this task already holds the database's writer turn" ERROR:CODE E-BUSY
 -10324 s" durable tree snapshot is read-only" ERROR:CODE E-READ-ONLY
 -10325 s" bulk build requires an empty tree, strictly increasing keys and a count from 0 to MAX-PAGES" ERROR:CODE E-BULK
 -10326 s" a body range starts before the body or ends past it; give an offset and length within the body" ERROR:CODE E-RANGE
 -10327 s" the store's own file work failed or met one of the store's limits, its stated reason saying which and why: the store or its host failed, not what the caller gave" ERROR:FAULT E-STORE-FILE
 -10328 s" the served store's session ended: its connection failed, or one side broke the protocol or runs another protocol or page version, its stated reason saying which; the connection or a side failed, not what the caller gave" ERROR:FAULT E-SESSION
--10329 s" a store name is 1 to 255 lowercase letters, digits and '-', and names a store that exists to attach it, or none that exists to create it: give such a name" ERROR:CODE E-STORE-NAME
+-10329 s" a store name is 1 to 255 lowercase letters, digits and '-', and names a store that exists to attach or drop it, or none that exists to create it: give such a name" ERROR:CODE E-STORE-NAME
 \ Whether a throw is the store's rather than the work's that met it: the
 \ store's own codes only, E-STORE-FILE among them, which DB throws for every
 \ failure of its own files (FILE-CALL). A file code (E-FS-IO, E-FS-OPEN and
@@ -346,7 +346,8 @@ TYPED-VARIABLE MAPS ^map SCRATCH-ONLY \ the first map, NULL-PTR for none
 \ The wire, after the 101 DB:SERVE writes: frames of a kind (u8), the body's
 \ length (u32 LE) and the body; integers are u64 LE, pages their 512 stored
 \ bytes. HELLO comes first; the others once the session serves an attach.
-\   HELLO   protocol, page VERSION, op (u8), name (u8 length, bytes):
+\   HELLO   protocol, page VERSION, op (u8: attach, create or drop), name
+\           (u8 length, bytes):
 \           WELCOME (empty), or REFUSED: reason (u8), PROTOCOL, VERSION
 \   PIN     id: PINNED, id, token, root record (ROOT-BYTES)
 \   UNPIN   id of the PIN; no answer
@@ -377,6 +378,7 @@ private
 14 constant END-KIND
 1 constant ATTACH-OP
 2 constant CREATE-OP
+3 constant DROP-OP
 1 constant MISMATCH-REASON
 2 constant MISSING-REASON
 3 constant EXISTS-REASON
@@ -3199,9 +3201,15 @@ STRUCTURE pair DERIVE addr
 \   greeting --HELLO for an attach: store locked, database configured and
 \     its collector started; WELCOME sent--> serving
 \   greeting --HELLO for a create: store made; WELCOME sent--> ending
-\   greeting --HELLO for an attach or a create whose store's flock a session
-\     of this process holds from its finally (RELEASING): the release
-\     waited for, serving a halt, then the flock tried again--> greeting
+\   greeting --HELLO for a drop: store locked; its root, then its directory's
+\     tree removed, the stores' directory synced; WELCOME sent--> ending
+\   greeting --HELLO for an attach, a create or a drop whose store's flock a
+\     session of this process holds from its finally (RELEASING): the
+\     release waited for, serving a halt, then the flock tried again
+\     --> greeting
+\   greeting --HELLO for an attach, a create or a drop whose store's flock,
+\     once taken, is a directory a drop removed meanwhile (no link left):
+\     the descriptor closed, the path opened and locked again--> greeting
 \   greeting --HELLO refused (mismatch, missing, exists, busy, name);
 \     REFUSED sent--> ending
 \   serving --PIN, UNPIN or FETCH within its checks; answered--> serving
@@ -3234,7 +3242,7 @@ STRUCTURE pair DERIVE addr
 2 constant ENDING
 \ How a session that threw nothing ended.
 1 constant BY-STREAM       \ the client's end of stream
-2 constant BY-ANSWER       \ REFUSED, or WELCOME to a create, sent
+2 constant BY-ANSWER       \ REFUSED, or WELCOME to a create or a drop, sent
 3 constant BY-HALT         \ its task halted (Zen's HTTP:STOP), no throw caught
 4 constant BY-STOP         \ the caller's stopping test true while idle
 
@@ -3470,6 +3478,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    c CLIENT-ENDED @ BY-HALT = if s" by a halt of its task" exit then
    c CLIENT-ENDED @ BY-STOP = if s" at the server's stop" exit then
    c CLIENT-REFUSED @ 0<> if s" by REFUSED" exit then
+   c CLIENT-OP @ DROP-OP = if s" by WELCOME to a drop" exit then
    s" by WELCOME to a create" ;
 \ The session's end: its store, time, counts and why it ended, code the
 \ throw that ended it and gc STOP-GC's.
@@ -3586,20 +3595,43 @@ RELEASES-LOCK TASK:FACILITY-INIT
          NULL-PTR WAITING !
       then ;] LISTED ;
 
+: MAKE-STORE-DIR ( ^client -- ) {: c:^ :}
+   [: c STORE$ FS:MAKE-DIR ;] catch {: code:n :}
+   code 0<> if FS:ERRNO FS:EEXIST <> if code FILE-THROW then then ;
+\ What STORE-LOCKED found besides LOCK-TAKEN and LOCK-BUSY: no directory at
+\ the store's path.
+3 constant LOCK-MISSING
+\ The store's directory, made first where make, opened and its flock taken
+\ (LOCK-STORE): LOCK-TAKEN; LOCK-BUSY while another holds it; LOCK-MISSING
+\ with no directory at its path. A directory a drop removed while this
+\ opened it or waited for its flock, its link count 0, is closed, unlisted
+\ (no waiter waits for this session's flock outside its finally), and the
+\ path opened again: a session holding a flock holds its path's directory,
+\ so no drop removes, and no attach serves, a store made at the path since.
+: STORE-LOCKED ( bool ^client -- n ) {: make:bool c:^ :}
+   begin
+      make if c MAKE-STORE-DIR then
+      c OPEN-STORE 0= if LOCK-MISSING exit then
+      c LOCK-STORE 0= if LOCK-BUSY exit then
+      c CLIENT-LOCK @ 1- >FD ['] FS:FD-LINKS FILE-CALL 0=
+   while
+      c CLIENT-LOCK @ 1- OS-FILE:CLOSE  0 c CLIENT-LOCK !  0 c CLIENT-HELD !
+   repeat LOCK-TAKEN ;
+\ The REFUSED STORE-LOCKED's answer n gives, true; false for LOCK-TAKEN.
+: LOCK-REFUSED? ( n ^client -- bool ) {: found:n c:^ :}
+   found LOCK-MISSING = if MISSING-REASON c REFUSE true exit then
+   found LOCK-BUSY = if BUSY-REASON c REFUSE true exit then
+   false ;
 \ attach: the store's directory locked, a database configured for its
 \ pages and root and its collector started, WELCOME sent.
 : SERVE-ATTACH ( ^client -- ) {: c:^ :}
-   c OPEN-STORE 0= if MISSING-REASON c REFUSE exit then
-   c LOCK-STORE 0= if BUSY-REASON c REFUSE exit then
+   false c STORE-LOCKED c LOCK-REFUSED? if exit then
    c STORE-ROOT$ FS:EXISTS? 0= if MISSING-REASON c REFUSE exit then
    HEAP:ALLOCATOR [type] database ALLOC:NEW {: db:^database :}
    db c CLIENT-DB !
    c PAGES$ c STORE-ROOT$ db CONFIGURE
    db START-GC
    c WELCOME SERVING c CLIENT-STATE ! ;
-: MAKE-STORE-DIR ( ^client -- ) {: c:^ :}
-   [: c STORE$ FS:MAKE-DIR ;] catch {: code:n :}
-   code 0<> if FS:ERRNO FS:EEXIST <> if code FILE-THROW then then ;
 \ CREATE-STORE's pages and root, in a handle of the session's own.
 : MAKE-STORE ( ^client -- ) {: c:^ :}
    HEAP:ALLOCATOR HANDLE-BYTES ALLOC:BYTES drop {: h:^u8 :}
@@ -3610,12 +3642,24 @@ RELEASES-LOCK TASK:FACILITY-INIT
 \ removed under that lock; its pages and root made and the caller's
 \ directory synced, WELCOME sent.
 : SERVE-CREATE ( ^client -- ) {: c:^ :}
-   c MAKE-STORE-DIR
-   c OPEN-STORE 0= if MISSING-REASON c REFUSE exit then
-   c LOCK-STORE 0= if BUSY-REASON c REFUSE exit then
+   true c STORE-LOCKED c LOCK-REFUSED? if exit then
    c STORE-ROOT$ FS:EXISTS? if EXISTS-REASON c REFUSE exit then
    c PAGES$ RETIRE-PATH
    c MAKE-STORE
+   [: c CLIENT-DIR @ FS:SYNC-DIR ;] s" the stores directory sync failed" DURABLE
+   c WELCOME BY-ANSWER c ENDS ;
+\ drop: the store's directory locked; its root removed and that removal
+\ synced first, so a drop cut short leaves a directory no attach opens
+\ (missing) and a create or drop of the name finishes; then the directory's
+\ tree removed, the pages, the selector's pairs and any sibling an atomic
+\ write cut short left with it, and the caller's directory synced, WELCOME
+\ sent. A directory with no root, one a create or a drop cut short left,
+\ is a store to drop: only a name with no directory is missing.
+: SERVE-DROP ( ^client -- ) {: c:^ :}
+   false c STORE-LOCKED c LOCK-REFUSED? if exit then
+   c STORE-ROOT$ RETIRE-PATH
+   [: c STORE$ FS:SYNC-DIR ;] s" the store's directory sync failed" DURABLE
+   [: c STORE$ FS:REMOVE-TREE ;] FILE-CALL
    [: c CLIENT-DIR @ FS:SYNC-DIR ;] s" the stores directory sync failed" DURABLE
    c WELCOME BY-ANSWER c ENDS ;
 
@@ -3632,7 +3676,7 @@ RELEASES-LOCK TASK:FACILITY-INIT
    then
    p HELLO-FIXED + c CLIENT-PATHS @ n BYTE-COPY n c CLIENT-NAME-LEN ! ;
 : OP? ( ^client -- bool )
-   CLIENT-OP @ {: op:n :} op ATTACH-OP = op CREATE-OP = or ;
+   CLIENT-OP @ {: op:n :} op ATTACH-OP = op CREATE-OP = or op DROP-OP = or ;
 \ greeting: HELLO read and answered. Its numbers, its first 16 bytes, are
 \ compared before any other check, so a HELLO of another protocol, of
 \ whatever length, is refused as a mismatch; its body is read whole where
@@ -3652,7 +3696,10 @@ RELEASES-LOCK TASK:FACILITY-INIT
    c OP? 0= if s" protocol violation: HELLO names an op this server does not serve" VIOLATION then
    c NAME$ NAME? 0= if NAME-REASON c REFUSE exit then
    c STORE-PATHS
-   c CLIENT-OP @ ATTACH-OP = if c SERVE-ATTACH else c SERVE-CREATE then ;
+   c CLIENT-OP @ {: op:n :}
+   op ATTACH-OP = if c SERVE-ATTACH exit then
+   op CREATE-OP = if c SERVE-CREATE exit then
+   c SERVE-DROP ;
 
 \ The index of the lease with request id n, -1 for none.
 : LEASE-INDEX ( n ^client -- n ) {: id:n c:^ :}
@@ -4099,7 +4146,7 @@ public
    \ finally runs SETTLE on a return, a throw and a halt alike.
    [: [: c SESSION ;] catch c CLIENT-CODE ! ;] [: c SETTLE ;] finally ;
 
-\ ---- the served store's client: DB:ATTACH, DB:DETACH, DB:CREATE-SERVED ----
+\ ---- the served store's client: ATTACH, DETACH, CREATE-SERVED, DROP-SERVED ----
 private
 \ The reader task, n bytes read into p: false, the session lost, at the
 \ end of stream or a failed read.
@@ -4423,14 +4470,11 @@ public
 : DETACH ( ^database -- ) {: db:^database :}
    db DATABASE-SERVED @ NULL-PTR = if E-STATE throw then
    db [: db CLOSE-SERVED ;] WITH-FREE-TURN ;
-\ Makes an empty store named name in the DB:SERVE behind the route url,
-\ the bearer token admitting it, as ATTACH connects; after WELCOME it waits,
-\ serving a halt, for the server's end of stream, so an ATTACH right after
-\ is not refused busy. E-STORE-NAME for a bad name or one a store has;
-\ E-SESSION as ATTACH's.
-\ After WELCOME to a create: the sending side shut down and the server's
-\ end of stream awaited, serving a halt (AIO's wait), so the server has
-\ listed the session as releasing the store (DB:SERVE's RELEASE) and an
+
+private
+\ After WELCOME to a create or a drop: the sending side shut down and the
+\ server's end of stream awaited, serving a halt (AIO's wait), so the server
+\ has listed the session as releasing the store (DB:SERVE's RELEASE) and an
 \ ATTACH right after is not refused busy; a failed read, the session
 \ lost, ends the wait too. E-SESSION for a byte the server sends instead.
 : AWAIT-END ( ^remote -- ) {: r:^remote :}
@@ -4439,7 +4483,7 @@ public
       r REMOTE-CONN @ r IN-BUF 1 TCP4:TRANSFER-BYTES TCP4:TRY-READ
       MATCH TCP4:try-read-result
          data OF drop
-            0 s" the server broke the protocol: a frame after WELCOME to a create" E-SESSION STATED-STOP
+            0 s" the server broke the protocol: a frame after WELCOME to a create or a drop" E-SESSION STATED-STOP
          ENDOF
          closed OF drop true ENDOF
          empty OF
@@ -4449,13 +4493,39 @@ public
          failed OF drop true ENDOF
       ;MATCH
    until ;
-: CREATE-SERVED ( str str str -- ) {: url:str name:str token:str :}
+\ HELLO for op on name sent over a connection of its own, as ATTACH connects,
+\ and answered: true for WELCOME, once the server's end is read (AWAIT-END);
+\ false for REFUSED busy; GREETED's throws for the rest. The connection is
+\ closed however it ends.
+: GREETED-ONCE ( str str str u8 -- bool ) {: url:str name:str token:str op:u8 :}
    name CHECK-NAME
    url ROUTE {: address:n port:n path:str where:str :}
    REMOTE-NEW {: r:^remote :}
-   [: address port r DIAL  path where token r UPGRADE  CREATE-OP name r GREETED
+   [: address port r DIAL  path where token r UPGRADE  op name r GREETED
       dup if r AWAIT-END then ;]
-   [: r FREE-REMOTE ;] finally
-   0= if name EXISTS-REASON MISNAMED then ;
+   [: r FREE-REMOTE ;] finally ;
+
+public
+\ Makes an empty store named name in the DB:SERVE behind the route url,
+\ the bearer token admitting it, as ATTACH connects; after WELCOME it waits,
+\ serving a halt, for the server's end of stream, so an ATTACH right after
+\ is not refused busy. E-STORE-NAME for a bad name or one a store has;
+\ E-SESSION as ATTACH's.
+: CREATE-SERVED ( str str str -- ) {: url:str name:str token:str :}
+   url name token CREATE-OP GREETED-ONCE 0= if name EXISTS-REASON MISNAMED then ;
+\ Removes the store named name, its files and its directory, from the
+\ DB:SERVE behind the route url, the bearer token admitting it, as ATTACH
+\ connects; after WELCOME it waits, serving a halt, for the server's end of
+\ stream, as CREATE-SERVED does, so a CREATE-SERVED of the name right after
+\ is not refused busy. The server waits for a session of its own that is
+\ releasing the store, as an attach does, so a drop right after a DETACH
+\ is not refused busy. E-BUSY while another session holds the store, which
+\ is left whole; E-STORE-NAME for a bad name or one no store has;
+\ E-SESSION as ATTACH's.
+: DROP-SERVED ( str str str -- ) {: url:str name:str token:str :}
+   url name token DROP-OP GREETED-ONCE if exit then
+   REASON:OPEN s" another session holds the store named " REASON:APPEND
+   name REASON:APPEND s" : drop it once that session ends" REASON:APPEND
+   E-BUSY REASON:STOP ;
 
 ;package

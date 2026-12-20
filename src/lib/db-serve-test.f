@@ -66,7 +66,11 @@
 \ fault; a 403 answer to the upgrade and a mismatch of protocol are
 \ E-SESSION naming the status line and both sides' numbers; an ATTACH at
 \ once after a DETACH, and after a CREATE-SERVED, is granted, ROUNDS rounds
-\ each.
+\ each. DROP-SERVED of a store written and detached removes its directory
+\ and a CREATE-SERVED of the name makes it anew, empty; one while another
+\ session holds the store is E-BUSY and leaves it whole; one of a name no
+\ store has is E-STORE-NAME; one at once after a DETACH of the store
+\ succeeds, ROUNDS rounds.
 \ Descriptors and maps are counted on Linux only.
 \ Run: bin/hb --load src/lib/db-serve-test.f
 require src/core/exit-status.f
@@ -1226,10 +1230,84 @@ TYPED-VARIABLE REATTACHED DB:database
    0 BUSY-N !
    [: ROUNDS 0 ?do i FIRST-TASK SECOND-TASK CREATE-ROUND loop ;] QUIETLY
    BUSY-N @ 0 T= ;
+\ ---- DB:DROP-SERVED against DB:SERVE ----
+create GONE-AT PATH-CAP 2 * allot
+\ The directory of store name in DIR, held in GONE-AT's first PATH-CAP bytes.
+: STORE-DIR$ ( str -- str ) {: name:str :} DIR$ name GONE-AT FS:JOIN-PATH GONE-AT swap >str ;
+\ REATTACHED attached to store name through a session on task: whether it is.
+: ATTACHED-ON ( ^n str -- bool ) {: task:^n name:str :}
+   ['] SERVE-HTTP task TASK:ACTIVATE
+   URL$ name CACHE-DIR$ TOKEN$ REATTACHED DB:ATTACH ;
+\ CREATE-SERVED and DROP-SERVED of name through a session on task, joined.
+: CREATED-ON ( ^n str -- ) {: task:^n name:str :}
+   ['] SERVE-HTTP task TASK:ACTIVATE  URL$ name TOKEN$ DB:CREATE-SERVED  task JOINED ;
+: DROPPED-ON ( ^n str -- ) {: task:^n name:str :}
+   ['] SERVE-HTTP task TASK:ACTIVATE  URL$ name TOKEN$ DB:DROP-SERVED  task JOINED ;
+: REATTACHED-PUT ( n n -- ) {: key:n value:n :}
+   REATTACHED [: [: key value DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION ;
+: REATTACHED-GET ( n -- n bool ) {: key:n :}
+   REATTACHED [: [: key DB:GET ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;
+\ A drop of delta, written and detached, removes its directory; a
+\ CREATE-SERVED of the name then makes it anew, empty. A drop while another
+\ session holds delta is E-BUSY and leaves it whole; a drop of a name no
+\ store has is E-STORE-NAME, naming it.
+: DROP-SERVED-CASE ( -- )
+   s" DROP-SERVED of a detached store removes its directory" T-LABEL
+   FIRST-TASK s" delta" CREATED-ON
+   FIRST-TASK s" delta" ATTACHED-ON TTRUE
+   701 7 REATTACHED-PUT
+   REATTACHED DB:DETACH FIRST-TASK JOINED
+   s" delta" STORE-DIR$ FS:EXISTS? TTRUE
+   FIRST-TASK s" delta" DROPPED-ON
+   s" delta" STORE-DIR$ FS:EXISTS? TFALSE
+   s" a CREATE-SERVED of the dropped name makes it anew" T-LABEL
+   FIRST-TASK s" delta" CREATED-ON
+   FIRST-TASK s" delta" ATTACHED-ON TTRUE
+   701 REATTACHED-GET TFALSE drop
+   s" a drop while another session holds the store is E-BUSY" T-LABEL
+   702 2 REATTACHED-PUT
+   ['] SERVE-HTTP SECOND-TASK TASK:ACTIVATE
+   [: URL$ s" delta" TOKEN$ DB:DROP-SERVED ;] DB:E-BUSY TTHROWSQ
+   SECOND-TASK JOINED
+   s" and leaves it whole" T-LABEL
+   s" delta" STORE-DIR$ s" root" GONE-AT PATH-CAP + FS:JOIN-PATH
+   GONE-AT PATH-CAP + swap >str FS:EXISTS? TTRUE
+   702 REATTACHED-GET TTRUE 2 T=
+   REATTACHED DB:DETACH FIRST-TASK JOINED
+   FIRST-TASK s" delta" ATTACHED-ON TTRUE
+   702 REATTACHED-GET TTRUE 2 T=
+   REATTACHED DB:DETACH FIRST-TASK JOINED
+   s" a drop of a name no store has is E-STORE-NAME" T-LABEL
+   ['] SERVE-HTTP FIRST-TASK TASK:ACTIVATE
+   [: URL$ s" epsilon" TOKEN$ DB:DROP-SERVED ;] catch {: code:n :}
+   FIRST-TASK JOINED
+   code DB:E-STORE-NAME T=
+   code REASON:TEXT$ s" no store is named epsilon" STR:COUNT-SUB 1 T= ;
+\ Round i: d<i> created and attached on task, then DETACHed and dropped at
+\ once on other: the drop waits for the session's release, and the
+\ directory is gone. One refused busy is counted in BUSY-N and dropped again
+\ once both sessions have ended.
+: DROP-ROUND ( n ^n ^n -- ) {: i:n task:^n other:^n :}
+   i [char] d >U8 ROUND$ {: name:str :}
+   task name CREATED-ON
+   task name ATTACHED-ON TTRUE
+   REATTACHED DB:DETACH
+   ['] SERVE-HTTP other TASK:ACTIVATE
+   [: URL$ name TOKEN$ DB:DROP-SERVED ;] catch {: code:n :}
+   other JOINED task JOINED
+   code DB:E-BUSY = if 1 BUSY-N +!  other name DROPPED-ON else code 0 T= then
+   name STORE-DIR$ FS:EXISTS? TFALSE ;
+\ DETACH, then a DROP-SERVED of the same store at once, ROUNDS times: each
+\ succeeds, none refused busy, as DETACH-ATTACH-CASE's attaches.
+: DETACH-DROP-CASE ( -- )
+   s" a DROP-SERVED at once after a DETACH succeeds" T-LABEL
+   0 BUSY-N !
+   [: ROUNDS 0 ?do i FIRST-TASK SECOND-TASK DROP-ROUND loop ;] QUIETLY
+   BUSY-N @ 0 T= ;
 : ATTACH-CASES ( -- )
    CLIENT-SETUP CREATE-SERVED-CASE ORACLE-CASE BUSY-ATTACH-CASE
    EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES
-   DETACH-ATTACH-CASE CREATE-ATTACH-CASE ;
+   DETACH-ATTACH-CASE CREATE-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE ;
 
 : CASES ( -- )
    LISTEN CREATE-CASE
