@@ -27,7 +27,8 @@
 \ BSTR, an enum of another library, two words Habu reads as one, a name
 \ --strip leaves that Habu cannot declare, an enum member's constant no
 \ definition can take or an argument holding a carriage return or line feed
-\ or a --cast file holding a blank not rejected before the file is written; a
+\ or a --cast file or --package holding a blank not rejected before the file
+\ is written; a
 \ missing library file not named as missing.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
@@ -135,17 +136,22 @@ GUID: UNKNOWN-IID {00000000-0000-0000-C000-000000000046}
    s" TMPDIR" GETENV drop name buf FS:JOIN-PATH {: n:n :}
    buf n >str ;
 
-\ The tool's command line from the tree's root on the manifest, the library
-\ and the strip prefix, writing OUT.
-: BIND-ARGS ( CMD:command str str str str -- CMD:command )
-   {: lib:str manifest:str strip:str out:str :}
+\ The tool's command line from the tree's root on the manifest, the library,
+\ the package and the strip prefix, writing OUT.
+: PACKAGE-ARGS ( CMD:command str str str str str -- CMD:command )
+   {: lib:str manifest:str package:str strip:str out:str :}
    CMD:RESET
    s" --load" CMD:ARG+ s" tools/com-bind.f" CMD:ARG+ s" --" CMD:ARG+
    s" --typelib" CMD:ARG+ lib CMD:ARG+
    s" --manifest" CMD:ARG+ manifest CMD:ARG+
-   s" --package" CMD:ARG+ s" SCRIPTING" CMD:ARG+
+   s" --package" CMD:ARG+ package CMD:ARG+
    s" --strip" CMD:ARG+ strip CMD:ARG+
    s" -o" CMD:ARG+ out CMD:ARG+ ;
+
+\ PACKAGE-ARGS for package SCRIPTING.
+: BIND-ARGS ( CMD:command str str str str -- CMD:command )
+   {: lib:str manifest:str strip:str out:str :}
+   lib manifest s" SCRIPTING" strip out PACKAGE-ARGS ;
 
 \ Runs the command line; answers its exit code.
 : BIND-END ( CMD:command -- CMD:command n )
@@ -828,6 +834,19 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    wrote TFALSE
    wrote if out FS:REMOVE-FILE then ;
 
+\ A --package holding a blank, which the file's package line would write as
+\ two tokens, is rejected with the usage status and writes no file.
+: TEST-PACKAGE ( CMD:command ^ARENA:arena -- CMD:command )
+   {: a:^ :}
+   a s" com-bind-case.f" TMP-PATH {: out:str :}
+   s" a --package holding a blank is rejected before the file is written" T-LABEL
+   SCRRUN FIXTURE-MANIFEST s" COM BIND" s" I" out PACKAGE-ARGS BIND-END {: got:n :}
+   CMD:ERR$ s" --package takes a name with no blank: `COM BIND`" STR:CONTAINS? TTRUE
+   got EXIT-STATUS:USAGE T=
+   out FS:EXISTS? {: wrote:bool :}
+   wrote TFALSE
+   wrote if out FS:REMOVE-FILE then ;
+
 : TEST-REJECTIONS ( CMD:command ^ARENA:arena -- CMD:command )
    {: a:^ :}
    s" a manifest line with no dot is rejected as not Interface.Member" T-LABEL
@@ -856,7 +875,7 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
 : TOOL ( ^ARENA:arena -- )
    {: a:^ :}
    [: a TEST-FIXTURE a TEST-IN-OUT a TEST-REPEATS a TEST-PROBE
-      a TEST-REJECTIONS a TEST-BREAKS a TEST-CAST ;] CMD:WITH-COMMAND ;
+      a TEST-REJECTIONS a TEST-BREAKS a TEST-CAST a TEST-PACKAGE ;] CMD:WITH-COMMAND ;
 
 global
 : MAIN ( -- )

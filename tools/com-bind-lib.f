@@ -22,8 +22,9 @@
 \ written. Given --cast WORD FILE, each cast calls WORD in place of QUERY,
 \ with QUERY's arguments and then the interface's name in the library,
 \ ( ^ARENA:arena COM:unknown ^u8 str -- COM:unknown ), and the file requires
-\ FILE after its other requires; WORD or FILE empty or holding a blank is
-\ rejected. The file opens with one header, each fact once: that tools/com-bind.f
+\ FILE after its other requires. WORD, FILE and the --package NAME are each
+\ written as one token, so one empty or holding a blank is rejected before
+\ the file is written. The file opens with one header, each fact once: that tools/com-bind.f
 \ wrote its COM bindings, the library's name, the --typelib path as given, the
 \ library's LIBID and version, the SHA-256 of the library file's bytes, the
 \ manifest's path, the command line the tool ran with, each argument quoted as
@@ -440,6 +441,15 @@ TYPED-VARIABLE JOB ^job
    file JOB @ JOB-CAST-FILE !
    i 3 + ;
 
+\ The package the file opens, written as one token, so one that is empty or
+\ holds a blank is rejected.
+: PACKAGE-OPTION ( n -- n )
+   {: i:n :}
+   i GIVEN-PACKAGE JOB @ JOB-PACKAGE SET {: next:n :}
+   JOB @ JOB-PACKAGE @ {: name:str :}
+   name TOKEN? 0= if s" --package takes a name with no blank: " name REJECT-ARG then
+   next ;
+
 \ Reads the option at i; answers the index after it.
 : OPTION ( n -- n )
    {: i:n :}
@@ -448,7 +458,7 @@ TYPED-VARIABLE JOB ^job
    o s" --typelib" STR:= if i GIVEN-TYPELIB j JOB-TYPELIB SET exit then
    o s" --libid" STR:= if i LIBID-OPTION exit then
    o s" --manifest" STR:= if i GIVEN-MANIFEST j JOB-MANIFEST SET exit then
-   o s" --package" STR:= if i GIVEN-PACKAGE j JOB-PACKAGE SET exit then
+   o s" --package" STR:= if i PACKAGE-OPTION exit then
    o s" --strip" STR:= if i GIVEN-STRIP j JOB-STRIP SET exit then
    o s" -o" STR:= if i GIVEN-OUT j JOB-OUT SET exit then
    o s" --cast" STR:= if i CAST-OPTION exit then
