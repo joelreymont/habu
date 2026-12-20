@@ -29,6 +29,11 @@ SUITE websocket
    src/lib/net/ws-test.f
 ;SUITE
 
+\ TEST-WS-PEER, the WebSocket client tests use, against WS on a loopback port.
+SUITE test-ws-peer
+   src/lib/net/test-ws-peer-test.f
+;SUITE
+
 \ The Wasm and browser modules, validated by wasm-tools and run by bun; both on
 \ PATH are a suite requirement (docs/bootstrap.md "Requirements").
 SUITE wasm-device
