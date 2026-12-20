@@ -17,7 +17,9 @@
 \ own pointer, differing between two pointers to one object, or changing the
 \ count; NULL? answering false for NULL or true for a live interface; BSTR>?
 \ answering some for a null BSTR, or other than some of its text for a
-\ zero-length or non-empty one.
+\ zero-length or non-empty one; a member called through NULL, or RETAIN of
+\ it, not E-COM with E_POINTER and no description, or RELEASE-NOW of a null
+\ cell not returning.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-object.f
@@ -387,6 +389,33 @@ create PLAIN-VTBL 3 cells allot
    s" FAILURE answers the failing call's description" T-LABEL
    COM:FAILURE nip STR:LEN 0<> TTRUE ;
 
+\ FAILURE after a call through NULL: E_POINTER, and no description although
+\ STALE left the thread one.
+: POINTER-FAILURE ( -- )
+   COM:FAILURE {: hr:n text:str :}
+   s" FAILURE answers E_POINTER" T-LABEL
+   hr $80004003 T=
+   s" FAILURE answers no description" T-LABEL
+   text STR:LEN 0 T= ;
+
+: TEST-NULL-CALL ( ^ARENA:arena -- )
+   {: a:^ :}
+   a STALE
+   s" a member at slot 24 through NULL throws E-COM" T-LABEL
+   [: a COM:NULL 24 0 COM:METHOD COM:DONE ;] COM:E-COM TTHROWSQ
+   POINTER-FAILURE
+   a STALE
+   s" a member at slot 0 through NULL throws E-COM" T-LABEL
+   [: a COM:NULL 0 0 COM:METHOD COM:DONE ;] COM:E-COM TTHROWSQ
+   POINTER-FAILURE
+   a STALE
+   s" RETAIN of NULL throws E-COM" T-LABEL
+   [: a COM:NULL COM:RETAIN drop ;] COM:E-COM TTHROWSQ
+   POINTER-FAILURE
+   a COM:OUT-SLOT COM:RELEASE-NOW
+   s" RELEASE-NOW of a null cell returns" T-LABEL
+   true TTRUE ;
+
 : RUN ( ^ARENA:arena -- )
    {: a:^ :}
    a TEST-TYPELIB
@@ -401,6 +430,7 @@ create PLAIN-VTBL 3 cells allot
    a bitmap TEST-FAILED
    a factory TEST-ORDER
    factory TEST-NULL
+   a TEST-NULL-CALL
    a TEST-STALE
    a TEST-RETAIN
    a TEST-RELEASE-NOW

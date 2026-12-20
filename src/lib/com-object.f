@@ -20,7 +20,6 @@ require src/lib/task.f
 package COM
 private
 
-$80004003 constant E-POINTER
 $8000FFFF constant E-UNEXPECTED
 16 constant IID-BYTES
 

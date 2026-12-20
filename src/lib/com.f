@@ -13,6 +13,11 @@
 \ A failed HRESULT (bit 31 set) is logged with the IErrorInfo description and
 \ thrown as E-COM; each call first clears the thread's error object, so a
 \ description is the failing call's. HRESULTs are answered as their 32 bits.
+\ A call through a null interface (METHOD, and so QUERY, QUERY?, IDENTITY and
+\ every binding, or RETAIN) calls nothing and throws E-COM with E_POINTER,
+\ 0x80004003, and no description: the library's defined failure for a null
+\ `this`, where DispCallFunc would call the vtable offset as an address, and
+\ .NET throws NullReferenceException. Releasing a null releases nothing.
 \ STORAGE CLASS. TASK-LOCAL: the latest E-COM's HRESULT and description, a
 \ vector the task's ending releases (the main task's lasts the process), the
 \ VARIANT AddRef and Release answer into, and RELEASE-IF's gate.
@@ -140,6 +145,7 @@ FUNCTION: CO-CREATE CoCreateInstance ( ^u8 n n ^u8 ^u8 -- i32 ) ;FUNCTION
 2 constant COINIT-APARTMENT        \ COINIT_APARTMENTTHREADED
 $15 constant CLSCTX-SERVER         \ in-process, local and remote servers
 $80004002 constant E-NOINTERFACE
+$80004003 constant E-POINTER
 $8007000E constant E-OUTOFMEMORY
 $FFFFFFFF constant LOW32
 \ IUnknown's and IErrorInfo's vtable byte offsets.
@@ -189,12 +195,8 @@ TASK:+USER GATE-ARG ^u8
 
 : FAILED? ( n -- bool ) $80000000 and 0<> ;
 
-: ADDREF ( n -- )
-   ADDREF-SLOT CC-STDCALL VT-UI4 0 NULLABLE:NONE NULLABLE:NONE
-   RELEASED BYTE-VIEW
-   DISP-CALL drop ;
-
 : RELEASE ( n -- )
+   dup 0= if drop exit then
    RELEASE-SLOT CC-STDCALL VT-UI4 0 NULLABLE:NONE NULLABLE:NONE
    RELEASED BYTE-VIEW
    DISP-CALL drop ;
@@ -257,9 +259,10 @@ private
    r BYTE-VIEW DISP-CALL
    r ARG-VALUE @ LOW32 and ;
 
-public
-
-: METHOD ( ^ARENA:arena unknown n n -- call )
+\ METHOD without its null test, for a caller that wants DispCallFunc's null
+\ `this`, which calls the vtable offset as an address (FILL-IN), or tests its
+\ own (DESCRIBE, which FAIL runs).
+: RAW-METHOD ( ^ARENA:arena unknown n n -- call )
    {: a:^ u:unknown off:n count:n :}
    a FRAME-BYTES ARENA:ALLOC drop >FRAME {: f:^ :}
    count 1+ ARG-BYTES * {: arg-bytes:n :}
@@ -271,6 +274,8 @@ public
    off f FRAME-OFFSET !
    count f FRAME-COUNT !
    f FRAME>CALL ;
+
+public
 
 : PASS ( call n -- call ) VT-I8 swap STAGE ;
 
@@ -320,7 +325,7 @@ private
    0 info BYTE-VIEW GET-ERROR-INFO drop
    info @ UNKNOWN>N 0= if exit then
    a 1 cells ARENA:ALLOC drop CELL-VIEW {: out:^ :}
-   a info @ DESCRIPTION-SLOT 1 METHOD
+   a info @ DESCRIPTION-SLOT 1 RAW-METHOD
    out FFI:>CELL PASS INVOKE {: hr:n result:n :}
    hr FAILED? result FAILED? or if exit then
    out @ 0= if exit then
@@ -341,6 +346,24 @@ private
    E-COM throw ;
 
 : CHECKED ( n -- ) dup FAILED? if FAIL then drop ;
+
+\ E-COM with E_POINTER and no description, for a call through a null `this`.
+: NULL-THIS ( -- ) FRESH E-POINTER FAIL ;
+
+: ADDREF ( n -- )
+   dup 0= if NULL-THIS then
+   ADDREF-SLOT CC-STDCALL VT-UI4 0 NULLABLE:NONE NULLABLE:NONE
+   RELEASED BYTE-VIEW
+   DISP-CALL drop ;
+
+public
+
+: METHOD ( ^ARENA:arena unknown n n -- call )
+   {: a:^ u:unknown off:n count:n :}
+   u UNKNOWN>N 0= if NULL-THIS then
+   a u off count RAW-METHOD ;
+
+private
 
 \ A BSTR of the text, the caller's to free. The UTF-16 is staged on the heap
 \ in 2 bytes a text byte, the most any byte takes.

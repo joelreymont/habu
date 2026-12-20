@@ -135,7 +135,7 @@ CAST: >EXCEPINFO ( ^u8 -- ^excepinfo )
    {: a:^ e:^ :}
    e EXCEPINFO-FILL @ {: fill:n :}
    fill 0= if exit then
-   a 0 >UNKNOWN fill 1 METHOD e FFI:>CELL PASS DONE-N drop ;
+   a 0 >UNKNOWN fill 1 RAW-METHOD e FFI:>CELL PASS DONE-N drop ;
 
 \ Makes the BSTR's text the thread's error description.
 : SET-TEXT ( ^ARENA:arena n -- )
