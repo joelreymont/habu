@@ -3,7 +3,7 @@
 \ record (src/lib/test/record.f) and an `assert:` line, and the run continues; a
 \ string mismatch prints both strings whole. T-REPORT prints T-OK$ or exits
 \ EXIT-STATUS:FAILURE. T-LABEL names every assertion until the next T-LABEL,
-\ T-LABEL-CLEAR or T-RESET.
+\ T-LABEL-CLEAR, T-CASE or T-RESET.
 \ STORAGE CLASS. PROCESS-WIDE: static counters, label and report; see below.
 
 require src/lib/error.f
@@ -14,6 +14,7 @@ require src/lib/fmt.f                          \ FMT:.INT - one-line number text
 require src/core/exit-status.f
 require src/lib/heap.f
 require src/lib/vector.f
+require src/lib/reason.f
 
 variable T-CASE#
 variable T-FAIL#
@@ -224,3 +225,16 @@ TYPED-VARIABLE T-LABEL-VEC ^VEC:vector<u8>
 \ Named execution tokens and literal quotations share the same checked effect.
 : TTHROWS ( [ -- ] n -- )
    TTHROWSQ ;
+
+\ A throw fails the case and later cases run; E-PROC-TIMEOUT, no verdict, goes
+\ on. The label is cleared first, so an early throw names no earlier case.
+: T-CASE ( [ -- ] -- )
+   {: body :}
+   T-LABEL-CLEAR
+   body catch {: code:n :}
+   code 0= if exit then
+   code E-PROC-TIMEOUT = if code throw then
+   code REASON:CAUGHT$ {: why:str :}
+   T-NEXT  s" throw" T-FAIL-AS
+   s" throw: " type code FMT:.INT
+   why STR:LEN 0<> if s" : " type why type then cr ;

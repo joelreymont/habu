@@ -14,6 +14,7 @@ require src/lib/test/wait.f
 require src/core/exit-status.f
 require src/lib/adt/result.f
 require src/lib/engine-candidate.f
+require src/lib/reason.f
 
 TASK:MIN-STACK TASK:TASK TAT-COUNT-A
 TASK:MIN-STACK TASK:TASK TAT-COUNT-B
@@ -121,26 +122,31 @@ variable TAT-SCRIPT-U
 : TAT-FIELD ( str n -- str n ) {: line:str at:n :}
    line STR:TAB at STR:SPLIT-NEXT drop ;
 
-: TAT-RECORD? ( str n str -- bool ) {: line:str id:n label:str :}
+: TAT-RECORD? ( str n str str -- bool )
+   {: line:str id:n ls:str label:str :}
    line 0 TAT-FIELD {: tag:str a:n :}
    line a TAT-FIELD {: layer:str b:n :}
    line b TAT-FIELD {: num:str c:n :}
    line c TAT-FIELD {: rest:str d:n :}
    tag s" TFAIL" STR:=
-   layer s" assert" STR:= and
+   layer ls STR:= and
    num id FMT:INT$ STR:= and
    rest label STR:= and
    d line STR:LEN 1+ = and ;
 
-\ The capture holds case id's record, labelled label, as a whole line: a
-\ record that starts mid-line fails no test.
-: TAT-EXPECT-RECORD ( n str -- ) {: id:n label:str :}
+\ The capture holds case id's record of layer ls, labelled label, as a whole
+\ line: a record that starts mid-line fails no test.
+: TAT-EXPECT-RECORD-AS ( n str str -- )
+   {: id:n ls:str label:str :}
    GT-OUT$ {: out:str :}
    0 begin out STR:LF rot STR:SPLIT-NEXT while
-      swap id label TAT-RECORD? over out STR:LEN <= and if drop exit then
+      swap id ls label TAT-RECORD? over out STR:LEN <= and if drop exit then
    repeat 2drop
    out type
    s" assert-test: missing failure record" EXIT-STATUS:FAILURE die ;
+
+: TAT-EXPECT-RECORD ( n str -- ) {: id:n label:str :}
+   id s" assert" label TAT-EXPECT-RECORD-AS ;
 
 : TAT-FAIL-EQ ( -- )
    1 2 T= ;
@@ -311,5 +317,58 @@ TAT-TEST-LABEL-SPAN
 TAT-TEST-PROCESS-FAILURES
 TAT-TEST-LONG-LABEL
 TAT-TEST-RUNNER-FAILS
+
+: TAT-CASE-PASS ( -- )
+   s" pass-case" T-LABEL
+   1 1 T= ;
+
+: TAT-CASE-BOOM ( -- )
+   s" boom-case" T-LABEL
+   s" tcase boom" 5 REASON:THROW ;
+
+: TAT-CASE-PAIR ( -- )
+   [: TAT-CASE-BOOM ;] T-CASE
+   [: TAT-CASE-PASS ;] T-CASE ;
+
+\ A throwing case fails once under its label with its code and text, and the
+\ passing case after it fails nothing: two cases are counted.
+: TAT-TEST-CASE-THROW ( -- )
+   T-RESET
+   [: TAT-CASE-PAIR ;] TAT-CAPTURE
+   1 TAT-EXPECT-FAILURES
+   1 s" throw" s" boom-case" TAT-EXPECT-RECORD-AS
+   T-CASES {: cases:n :}
+   T-RESET
+   cases 2 T=
+   s" throw: 5: tcase boom" s" t-case throw line" GT-STDOUT-HAS
+   GT-FAILURES 0 T= ;
+
+: TAT-CASE-EARLY ( -- )
+   s" early" 6 REASON:THROW ;
+
+: TAT-CASE-AFTER-LABEL ( -- )
+   s" earlier-case" T-LABEL
+   [: TAT-CASE-EARLY ;] T-CASE ;
+
+\ A throw before the case's own T-LABEL is recorded with no label, never
+\ under the label an earlier case left.
+: TAT-TEST-CASE-EARLY ( -- )
+   T-RESET
+   [: TAT-CASE-AFTER-LABEL ;] TAT-CAPTURE
+   1 TAT-EXPECT-FAILURES
+   1 s" throw" s" " TAT-EXPECT-RECORD-AS
+   T-RESET ;
+
+\ A deadline goes on out of T-CASE with no failure or case counted.
+: TAT-TEST-CASE-DEADLINE ( -- )
+   T-RESET
+   [: [: TT-THROW-DEADLINE ;] T-CASE ;] catch {: code:n :}
+   0 TAT-EXPECT-FAILURES
+   T-CASES 0 T=
+   code E-PROC-TIMEOUT T= ;
+
+TAT-TEST-CASE-THROW
+TAT-TEST-CASE-DEADLINE
+TAT-TEST-CASE-EARLY
 
 T-REPORT
