@@ -1478,16 +1478,30 @@ private
    NCOMP-DISPATCH:DECL-VERIFY-RENDERS-OFF OWNER-XT RENDERS-ACTION execute ;
 
 CTL-RENDERS CTL-CREATES or constant MARK-UNSEEN
-CTL-RENDERS CTL-NOMINAL or constant MARK-NOMINAL
 
-\ Only a reached call whose outputs this reader does not model can introduce
-\ nominal types absent from the source. A modeled declaration checks its own
-\ complete type before it publishes anything.
-: NOMINAL-MARK ( str -- )
+\ Without composition or the index a require this scan does not follow may
+\ define a top-level token, so it judges none that binds nowhere.
+: TOP-RESOLVES? ( -- bool )
+   COMPOSE-ON @ INDEX-ON @ or 0<> ;
+
+\ A numeral or `[package]` pushes a value and calls no word.
+: PUSHES-ONLY? ( str -- bool )
    {: s:str :}
-   s NUMERAL:READ drop nip nip IF EXIT THEN
-   s STRING-OPENER? IF EXIT THEN
-   s MARK-NOMINAL RENDERS-MARK? drop ;
+   s NUMERAL:READ drop nip nip IF true EXIT THEN
+   s s" [package]" STR:=CI ;
+
+\ The one judgment of a top-level run of the token: the marks it places. A
+\ token that pushes only, a string or a keyword the load reads before it looks a
+\ word up runs no word and places none. A bound word places the type mark where
+\ TYPES-MARK keys on it and, when it renders or is deferred, the product mark:
+\ the answer. One bound nowhere places none here: TOP-VERDICT judges it where
+\ the scan resolves top-level tokens.
+: RUN-MARKS ( str -- bool )
+   {: s:str :}
+   s PUSHES-ONLY? IF false EXIT THEN
+   s TOP-KEYWORD? IF false EXIT THEN
+   s STRING-OPENER? 0= IF s CTL-NOMINAL RENDERS-MARK? drop THEN
+   s CTL-RENDERS RENDERS-MARK? ;
 
 \ A call in the body of the TRUSTED: word NAME: the checker adds what the word
 \ the token names may do when it runs to what NAME may do.
@@ -3832,9 +3846,10 @@ private
    dup STRUCTURE-CFIELD? IF drop true EXIT THEN
    STRUCTURE-CELL-FIELD? ;
 
-\ The body executes its bound words though this scanner reads their tokens.
-\ `char` takes data and `'` names a word; both consume their next raw token. A
-\ word that renders source is deferred at its token, as at top level.
+\ The body runs its words though this scanner reads their tokens, so each run
+\ is judged as at top level: RUN-MARKS places its marks, TOP-VERDICT resolves
+\ it, and a word that renders source is deferred at its token. `char` takes data
+\ and `'` names a word; both consume their next raw token.
 : STRUCTURE-USE ( str -- )
    dup TOP-PARSER? IF
       dup CHAR-KEYWORD? IF drop OPERAND CHAR-ONE EXIT THEN
@@ -3842,8 +3857,11 @@ private
       dup TOP-BINDING drop drop 0= IF drop EXIT THEN
       false TOP-VERDICT drop EXIT
    THEN
-   dup TOP-BINDING drop drop 0= IF drop EXIT THEN
-   dup CTL-RENDERS RENDERS-MARK? IF dup RENDER-GAP THEN
+   dup PUSHES-ONLY? IF drop EXIT THEN
+   dup RUN-MARKS IF dup RENDER-GAP THEN
+   dup TOP-BINDING drop drop 0= IF
+      dup TOP-KEYWORD?  TOP-RESOLVES? 0=  or IF drop EXIT THEN
+   THEN
    dup dup STRUCTURE-SYNTAX? 0= TOP-VERDICT 2 =
    IF TOP-PARSER ELSE drop THEN ;
 
@@ -4255,17 +4273,17 @@ ENUM definer-arm DERIVE eq
    ctl CHECKER-OWNER-ABI:BINDING-PARSES and 0=  or IF false EXIT THEN
    sym eff1 PARSES-OF nip nip 0= ;
 
-\ learned and created state their products, so only unread and other mark. A
-\ definer that reads on takes no arm: TOP-TOKEN judges it as any parsing word.
+\ The statement runs the word whatever arm takes it, so RUN-MARKS judges the
+\ run first. A definer that reads on takes no arm: TOP-TOKEN judges it as any
+\ parsing word.
 : CALL-ARM ( str bool -- definer-arm )
    {: s:str decl:bool :}
-   s CALL-RENDERS? {: renders:bool :}
-   decl renders 0= and IF s NOMINAL-MARK construct definer-arm unread EXIT THEN
+   s RUN-MARKS {: renders:bool :}
+   decl renders 0= and IF construct definer-arm unread EXIT THEN
    s READS-ON? 0= IF
       s DEFINER-EFFECT STR:LEN 0<> IF construct definer-arm learned EXIT THEN
       s FIND-SYM CREATES-SYM? 0<> IF construct definer-arm created EXIT THEN
    THEN
-   s NOMINAL-MARK
    construct definer-arm other ;
 
 : DEFINER? ( definer-arm -- bool )
@@ -4529,11 +4547,9 @@ ENUM definer-arm DERIVE eq
 \ even when no later name uses it, inside an open stretch too.
 : TOP-TOKEN ( str -- )
    {: s:str :}
-   s NUMERAL:READ drop nip nip IF EXIT THEN
-   s s" [package]" STR:=CI IF EXIT THEN   \ pushes a name, calls nothing
+   s PUSHES-ONLY? IF EXIT THEN
    s STRING-OPENER? 0= IF TICK-CONTEXT-UNKNOWN THEN
-   s NOMINAL-MARK
-   s CTL-RENDERS RENDERS-MARK? {: renders:bool :}
+   s RUN-MARKS {: renders:bool :}
    renders IF true ELSE s MARK-UNSEEN RENDERS-MARK? THEN {: opens:bool :}
    \ `;` renders too: what it ends is its opener's.
    s s" ;" STR:= IF s TOP-END ELSE  opens IF DEF-OPENED THEN THEN

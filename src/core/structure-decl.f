@@ -447,7 +447,7 @@ EXPORT CHECK:WIDTH-IN-FAM
    ns DECL-REJECT:TOKEN!
    s" unknown" s" " ns SD-PTR-FIX$ TYPE-DECL:E-TDECL-PAYLOAD SD-REJECT throw ;
 
-defer SD-PARSE-NODE ( str n n -- n n nominal )
+defer SD-PARSE-NODE ( str n n -- n n )
 
 \ The argument arg fills slot k of fam; LETTER-TYPE judges a
 \ parameter argument. A wrap reaches no region slot: each follows two scope
@@ -549,7 +549,7 @@ defer SD-PARSE-NODE ( str n n -- n n nominal )
    base SD-ARG-N !
    fam start k SCHEMA-APP j ;
 
-defer SD-LOOSE-NODE ( str n -- n nominal )
+defer SD-LOOSE-NODE ( str n -- n )
 
 : SD-LOOSE-ARGS ( str n n -- n ) {: s:str h:n i:n :}
    s  s i SD-LOOSE-NODE  SD-SKIP {: j:n :}

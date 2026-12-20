@@ -1760,6 +1760,69 @@ undefine include
    FS:APPEND-FILE
    s" LRD-QNEW:LRD-QW" ASSERT-QUALIFIED-DEFERS  s" 7" ASSERT-OK-OUT ;
 
+\ BODY$ up to the top-level call of LRD-MK, which makes LRD-MADE, a word that
+\ registers lrd-mt when it runs.
+: MADE-HEAD ( -- )
+   BODY$ S\" package LRD-MT\n: LRD-MREG ( -- ) s\q NEWTYPE lrd-mt\q evaluate-closed ;\n"
+   FS:WRITE-ALL
+   BODY$ S\" : LRD-MK ( -- ) s\q LRD-MADE\q EFFECT:EMPTY define-word\n"
+   FS:APPEND-FILE
+   BODY$ S\"    s\q LRD-MREG\q EFFECT:CALL postpone ; ;\nLRD-MK\n" FS:APPEND-FILE ;
+
+\ BODY$ ends with SRC, then a use of lrd-mt; its check defers that use, and
+\ the run defines it.
+: MADE-DEFERS ( str -- ) {: src:str :}
+   BODY$ src FS:APPEND-FILE
+   BODY$ S\" : LRD-MW ( lrd-mt -- ) drop ;\n;package\n" FS:APPEND-FILE
+   s" lrd-mt" ASSERT-QUALIFIED-DEFERS  ASSERT-OK ;
+
+\ A word a definer made may register a type when it runs. A buffer check
+\ resolves no top-level token, so this case runs through tools/check.f.
+: TEST-MADE-TYPE-MARK ( -- )
+   s" a top-level call of a word the check did not see defers a later missing type"
+   T-LABEL
+   MADE-HEAD  S\" LRD-MADE\n" MADE-DEFERS
+   s" a call of a made word in a structure's body defers a later missing type"
+   T-LABEL
+   MADE-HEAD
+   S\" BEGIN-STRUCTURE LRD-MS LRD-MADE CELL +FIELD LRD-MS.A END-STRUCTURE\n"
+   MADE-DEFERS
+   s" a call in a structure's body of a definition the check left to the run defers a later missing type"
+   T-LABEL
+   MADE-HEAD  BODY$ S\" : LRD-MU ( -- ) LRD-MADE ;\n" FS:APPEND-FILE
+   S\" BEGIN-STRUCTURE LRD-MS LRD-MU CELL +FIELD LRD-MS.A END-STRUCTURE\n"
+   MADE-DEFERS
+   s" a definer that calls a made word defers a later missing type" T-LABEL
+   MADE-HEAD
+   S\" : LRD-MD ( -- ) LRD-MADE create 0 , does> ( -- ^n ) ;\nLRD-MD LRD-MF\n"
+   MADE-DEFERS
+   s" a definer that calls one which calls a made word defers a later missing type"
+   T-LABEL
+   MADE-HEAD  BODY$ S\" : LRD-MU ( -- ) LRD-MADE ;\n" FS:APPEND-FILE
+   S\" : LRD-MD ( -- ) LRD-MU create 0 , does> ( -- ^n ) ;\nLRD-MD LRD-MF\n"
+   MADE-DEFERS ;
+
+\ A structure's body runs its words, and a definer's statement runs it, as a
+\ top-level call does.
+: TEST-RUN-TYPE-MARK ( -- )
+   s" a definer that evaluates text defers a later missing type" T-LABEL
+   BODY$ S\" package LRD-RT\n: LRD-RREG ( -- ) s\q NEWTYPE lrd-rt\q evaluate-closed ;\n"
+   FS:WRITE-ALL
+   BODY$ S\" : LRD-RD ( -- ) LRD-RREG create 0 , does> ( -- ^n ) ;\nLRD-RD LRD-RF\n"
+   FS:APPEND-FILE
+   BODY$ S\" : LRD-RW ( lrd-rt -- ) drop ;\n;package\n" FS:APPEND-FILE
+   s" lrd-rt" ASSERT-QUALIFIED-DEFERS  ASSERT-OK
+   s" an undefined word in a structure's body is rejected" T-LABEL
+   BODY$ S\" package LRD-RS\nBEGIN-STRUCTURE LRD-RSZ LRD-RNOWORD\n" FS:WRITE-ALL
+   BODY$ S\" CELL +FIELD LRD-RS.A END-STRUCTURE\n;package\n" FS:APPEND-FILE
+   BODY$ CHECK-ALL-VERIFY-RUN
+   ERR$ s" E-UNDEFINED" STR:COUNT-SUB 1 T=
+   ERR$ s" LRD-RNOWORD" STR:CONTAINS? TTRUE
+   RC @ 70 T=
+   BODY$ RUN
+   ERR$ s" E-UNDEFINED" STR:COUNT-SUB 1 T=
+   s" LRD-RNOWORD" ASSERT-NAMED ;
+
 \ The record of keyword KW named at column COL of the one line SRC.
 : KEYWORD-EXPECT ( str str n -- )
    {: kw:str src:str col:n :}
@@ -2071,6 +2134,8 @@ variable LONG-U
    TEST-TYPE-DEFERRED
    TEST-TYPE-MARK-SCOPE
    TEST-QUALIFIED-MARK
+   TEST-MADE-TYPE-MARK
+   TEST-RUN-TYPE-MARK
    TEST-KEYWORD-OPERAND
    TEST-EVALUATED-UNDEFINED
    TEST-SHADOW

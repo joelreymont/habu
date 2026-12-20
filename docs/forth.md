@@ -3013,9 +3013,15 @@ sections above.
   package's public one. There, a later unresolved word or type name that may
   be its product is checked by the subsequent `bin/hb --load` run; in
   `--verify-only` it is `W-CHECK-DEFERRED` at the use and the verdict is
-  `deferred`. A failure the check pins before that use decides the definition
-  there, rejected or uncheckable; the load names the use instead when the run
-  does not define it. Any call's mark covers every later name qualified by a
+  `deferred`. A word that reaches `define-word` but no evaluate word, nominal
+  registration, definition the check left to the run, or `defer` or quotation
+  whose type states `renders` or `nominal` marks words alone: a later missing
+  type is rejected. A top-level run of a word the check did not see, such as
+  one a definer made, or of a definition the check left to the run, defers a
+  later missing type, whether the statement runs it alone, in a structure's
+  body or as a definer. A failure the check pins before that use decides the
+  definition there, rejected or uncheckable; the load names the use instead
+  when the run does not define it. Any call's mark covers every later name qualified by a
   package the check does not know, since a qualified definition, `DEFLINEAR`
   or `VALUE-RECORD` it renders may make it. The mark of a call outside every
   package covers every later bare use. The mark of a call in a package covers
@@ -3028,7 +3034,7 @@ sections above.
   A `TRUSTED:` body carries
   bound calls' renderer facts, and a deferred body retains the facts of calls
   it binds. A call through a `defer` or an executed quotation has the facts
-  its type states. A quotation that makes one name has the type `[ -- creates ]`,
+  its type states, and one stating `renders` may evaluate text. A quotation that makes one name has the type `[ -- creates ]`,
   and one that makes more or reads on has `[ -- parses creates ]`. A quotation
   that calls `recurse` has its definition's facts, as if run more than once. A word that
   runs a quotation it is handed, other than `execute`, `catch`, `finally` and a

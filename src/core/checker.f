@@ -741,11 +741,12 @@
 \ bind.
 \
 \ Rendering marks: a top-level statement that calls a CTL-RENDERS word defines
-\ words, and may register nominal types, from text the source pre-pass never
-\ reads. The pre-pass marks the wordlist current then with a symbol whose name
-\ holds a space, which no token can spell; the mark carries no effect and
-\ retires with its scope's symbols. A body token that resolves nowhere defers
-\ its definition to the run only when its lookup walks a marked wordlist, and
+\ words the source pre-pass never reads, and one that calls a word TYPES-MARK
+\ keys on, or a word the check did not see, may also register nominal types.
+\ The pre-pass marks the wordlist current then with a symbol whose name holds a
+\ space, which no token can spell; the mark carries no effect and retires with
+\ its scope's symbols. A body token that resolves nowhere defers its definition
+\ to the run only when its lookup walks a marked wordlist, and
 \ an unresolved nominal type defers when its resolution reaches a type mark.
 \ A type mark lands where a type declared at the statement would. A rendering
 \ statement anywhere can make a name qualified by a package the check does not
@@ -2211,10 +2212,13 @@ $80000 constant CTL-READS-MORE
 \ CTL-ACTS: a call may change a file, a process or a signal, or call foreign code
 \ not declared READ-ONLY. A body that names one has it; no quotation carries it.
 1 59 lshift constant CTL-ACTS
+\ CTL-EVALUATES: a call may evaluate text as source, which may declare any type.
+\ No type states it: a type that states `renders` has it (TYPE-FACTS).
+1 58 lshift constant CTL-EVALUATES
 \ A call with either fact may read the source after it.
 CTL-PARSES CTL-CREATES or constant CTL-READS
 CTL-RENDERS CTL-PARSES or CTL-CREATES or CTL-NOMINAL or CTL-ROOTS or CTL-OPAQUE or
-CTL-ENTRY or CTL-READS-MORE or CTL-ACTS or constant CTL-INHERITED
+CTL-ENTRY or CTL-READS-MORE or CTL-ACTS or CTL-EVALUATES or constant CTL-INHERITED
 \ The facts a quotation type may state after its outputs.
 CTL-RENDERS CTL-PARSES or CTL-CREATES or CTL-NOMINAL or CTL-ROOTS or constant CTL-STATABLE
 \ CTL-RECURSES means a body runs the definition being checked, whose facts its end tells.
@@ -2635,8 +2639,8 @@ variable PARAM-CAP     variable PARAM-SCR-CAP-V
 \ type-family.f at prefix load. The TFAM-CON-LIN, TFAM-MEMBERS, TFAM-LIN-N
 \ and TFAM-MAY-LIN hooks have no default: their call sites never run before
 \ type-family.f installs them, and an unset one fails closed (DEFER-UNSET).
-defer TFAM-RESOLVE-XT ( str str -- n bool nominal )   \ pkg + name -> family id, true | false
-defer TFAM-CLAIMED?-XT ( str -- bool nominal )             \ some scope reads the token as a family (any package, either visibility)
+defer TFAM-RESOLVE-XT ( str str -- n bool )   \ pkg + name -> family id, true | false
+defer TFAM-CLAIMED?-XT ( str -- bool )             \ some scope reads the token as a family (any package, either visibility)
 defer TFAM-ARITY-XT ( n -- n )                          \ family id -> declared arity
 defer TFAM-LAYOUT?-XT ( n -- bool )                     \ family id occupies an ADT layout
 defer TFAM-CELL?-XT ( n -- bool )                       \ family id is a scalar cell kind (TK-CELL)
@@ -11332,15 +11336,15 @@ variable UF-NEED   variable UF-HAVE   variable UF-MARK   variable UF-PRE
 
 variable QTT
 
-\ A word with more than 20 declared inputs, or 19 return inputs, keeps no evidence
+\ A word with more than 20 declared inputs, or 18 return inputs, keeps no evidence
 \ for the deeper ones, the conservative answer.
 $FFFFF constant XFER-MASK-ALL
-$7FFFF constant XFER-RMASK-ALL
+$3FFFF constant XFER-RMASK-ALL
 20 constant XFER-DMASK-SHIFT
 40 constant XFER-RMASK-SHIFT
-\ the control flags, the defer bit, CTL-NAMES, CTL-GENERATES, CTL-READS-MORE, CTL-ACTS,
-\ CTL-ROOTS, CTL-OPAQUE, CTL-MAYDEAD and CTL-ENTRY
-$FFFFF CTL-ACTS or 1 60 lshift or 1 61 lshift or 1 62 lshift or 1 63 lshift or constant XFER-FLAG-MASK
+\ the control flags, the defer bit, CTL-NAMES, CTL-GENERATES, CTL-READS-MORE,
+\ CTL-EVALUATES, CTL-ACTS, CTL-ROOTS, CTL-OPAQUE, CTL-MAYDEAD and CTL-ENTRY
+$FFFFF CTL-EVALUATES or CTL-ACTS or 1 60 lshift or 1 61 lshift or 1 62 lshift or 1 63 lshift or constant XFER-FLAG-MASK
 
 : XFER-PACK ( n n n -- n ) {: flags:n dmask:n rmask:n :}
    flags XFER-FLAG-MASK and
@@ -11380,8 +11384,8 @@ $20 constant CTL-ZERO-TRUE
 $40 constant CTL-ZERO-FALSE
 
 \ Control word bits: 0-7 and 13-18 flags with 16 the defer bit, 8-12 the INTRINSIC id, 19
-\ CTL-READS-MORE, 20-39 and 40-58 the intact masks, 59 CTL-ACTS, 60 CTL-ROOTS,
-\ 61 CTL-OPAQUE, 62 CTL-MAYDEAD, 63 CTL-ENTRY.
+\ CTL-READS-MORE, 20-39 and 40-57 the intact masks, 58 CTL-EVALUATES, 59 CTL-ACTS,
+\ 60 CTL-ROOTS, 61 CTL-OPAQUE, 62 CTL-MAYDEAD, 63 CTL-ENTRY.
 CHECKER-OWNER-ABI:BINDING-ID-SHIFT constant CTL-INTRINSIC-SHIFT
 CHECKER-OWNER-ABI:BINDING-ID-MASK constant CTL-INTRINSIC-MASK
 CTL-CORE-OP CTL-INTRINSIC-MASK or constant CTL-IDENTITY
@@ -11470,6 +11474,7 @@ CHECKER-OWNER-ABI:BINDING-NAMES constant CTL-NAMES
    f CTL-GENERATES = IF s" generates" EXIT THEN
    f CTL-READS-MORE = IF s" reads-more" EXIT THEN
    f CTL-ACTS = IF s" acts" EXIT THEN
+   f CTL-EVALUATES = IF s" evaluates" EXIT THEN
    f CTL-ROOTS = IF s" roots" EXIT THEN
    f CTL-OPAQUE = IF s" opaque" EXIT THEN
    f CTL-MAYDEAD = IF s" may-noret" EXIT THEN
@@ -11504,10 +11509,12 @@ CTL-TAGS-FILL
       THEN
    loop
    0 ;
-\ The facts a quotation type keeps of facts n: the statable ones, and
-\ CTL-READS-MORE beside CTL-PARSES, as a stated `parses` promises no count.
+\ The facts a quotation type keeps of facts n: the statable ones,
+\ CTL-READS-MORE beside CTL-PARSES, as a stated `parses` promises no count,
+\ and CTL-EVALUATES beside CTL-RENDERS, as a stated `renders` promises no body.
 : TYPE-FACTS ( n -- n )
-   CTL-STATABLE and  dup CTL-PARSES and 0 <> IF CTL-READS-MORE or THEN ;
+   CTL-STATABLE and  dup CTL-PARSES and 0 <> IF CTL-READS-MORE or THEN
+   dup CTL-RENDERS and 0 <> IF CTL-EVALUATES or THEN ;
 \ The facts a quotation type's token s states, 0 when it states none.
 : STATED-FLAG ( str -- n ) TAG>CTL-FLAG TYPE-FACTS ;
 
@@ -12968,7 +12975,7 @@ variable VRC-RVN
 : VREC-ENTRY! ( n n -- ) {: ix:n id:n :} ix 1 + id cells VREC-ENTRY + ! ;
 
 \ Answers the id of value record s, registered from type entry ix.
-defer VREC-READ-XT ( str n -- n nominal )
+defer VREC-READ-XT ( str n -- n )
 
 : VREC-FIND ( str -- n bool ) {: s:str :}
    0 VREC-I !
@@ -13749,7 +13756,7 @@ private
 
 \ Installed by the nominal resolver once its package and grammar rules exist.
 \ A pre-install parse retains the ordinary unknown-type rejection.
-defer TYPE-MAY-ARRIVE-XT ( str -- bool nominal )
+defer TYPE-MAY-ARRIVE-XT ( str -- bool )
 
 : BAD-SIG-TYPE ( str -- n )
    SGBAD-UNKNOWN!
@@ -14035,9 +14042,9 @@ SCRATCH-VARIABLE LINEAR-TEXT-CAP  \ LINEAR-TEXT-P's room, in cells
 
 \ SIG-QUOT-XT needs PSTACK, defined below SIG-TYPE, so it is bound just after
 \ PSTACK; nothing reaches it before then.
-defer SIG-QUOT-XT ( -- n nominal )
-defer SIG-BINDER-BODY-XT ( -- n nominal )
-defer SIG-TYPE-XT ( str -- n nominal )
+defer SIG-QUOT-XT ( -- n )
+defer SIG-BINDER-BODY-XT ( -- n )
+defer SIG-TYPE-XT ( str -- n )
 
 : SIG-PARENT-NAME? ( str n -- bool )
    {: s:str bound:n :}
@@ -21727,9 +21734,9 @@ global
 7202 constant E-CHECKER-STORAGE-UNRESOLVED
 7205 constant E-CHECKER-IDENTITY-UNRESOLVED
 private
-defer CTOR-OWNER-XT ( str -- str str bool nominal )   \ the family a ctor package is of
-defer CTOR-WORD?-XT ( str -- bool nominal )
-defer CTOR-EXTEND?-XT ( str -- bool nominal )    \ new tail in a closed ctor package?
+defer CTOR-OWNER-XT ( str -- str str bool )   \ the family a ctor package is of
+defer CTOR-WORD?-XT ( str -- bool )
+defer CTOR-EXTEND?-XT ( str -- bool )    \ new tail in a closed ctor package?
 : CTOR-PROT-DEFAULTS ( -- )
    [: STR:DATA dup 0 >str swap 0 >str RES-FALSE ;] is CTOR-OWNER-XT
    [: drop RES-FALSE ;] is CTOR-WORD?-XT
@@ -23869,7 +23876,7 @@ variable BODY-WALK      \ a definition body's walk runs (CHECK-SCAN)
 
 \ Reads a bound record's facts text into the stores the first time a lookup binds
 \ it (CHECK:READ-BOUND, which needs words defined below).
-defer FACTS-READ-XT ( ^n -- nominal )
+defer FACTS-READ-XT ( ^n -- )
 : FACTS-READ-DEFAULT ( -- ) [: drop ;] is FACTS-READ-XT ;
 FACTS-READ-DEFAULT
 
@@ -24242,6 +24249,12 @@ SCRATCH-VARIABLE MARK-NAME-CAP  \ MARK-NAME-P's room, in bytes
 \ Marks the nominal type NAME, which the run may register, where its
 \ declaration lands.
 : CHECKER-TYPE-MARK ( str -- ) TYPE-MARK-NAME$ TYPE-MARK-RECORD ;
+
+\ Marks every nominal type, which the run may register, where a declaration
+\ lands, and its companion for names of packages the check does not know.
+: CHECKER-TYPES-MARK ( -- )
+   TYPE-MARK$ TYPE-MARK-RECORD
+   TYPE-MARK$ ANY-MARK$ CHECKER-GLOBAL-SYM drop ;
 
 \ Whether the wordlist holds MARK, or EACH then NAME.
 : MARK-IN? ( str n str str str -- bool )
@@ -26131,9 +26144,9 @@ package CHECK
    s" r@" CTL-CORE-OP NORET-AXIOM
    s" variable" INTRINSIC-VARIABLE INTRINSIC>CTL NORET-AXIOM
    s" constant" INTRINSIC-CONSTANT INTRINSIC>CTL NORET-AXIOM
-   s" included" CTL-RENDERS NORET-AXIOM
-   s" required" CTL-RENDERS NORET-AXIOM
-   s" script-required" CTL-RENDERS NORET-AXIOM
+   s" included" CTL-RENDERS CTL-EVALUATES or NORET-AXIOM
+   s" required" CTL-RENDERS CTL-EVALUATES or NORET-AXIOM
+   s" script-required" CTL-RENDERS CTL-EVALUATES or NORET-AXIOM
    s" define-word" CTL-RENDERS NORET-AXIOM
    s" HB-TARGET-LINUX?" CTL-CORE-OP NORET-AXIOM
    s" HB-TARGET-MACOS?" CTL-CORE-OP NORET-AXIOM
@@ -26159,8 +26172,9 @@ package CHECK
    s" die" CTL-DEAD NORET-AXIOM
    s" TASK" s" halt-throw" CTL-DEAD CTL-THROW or NORET-PRIVATE-AXIOM
    s" PROFILER" s" die-closed" CTL-DEAD NORET-PRIVATE-AXIOM
-   s" evaluate" CTL-RENDERS CTL-CORE-OP or INTRINSIC-TOP-ONLY INTRINSIC>CTL or NORET-AXIOM
-   s" evaluate-closed" CTL-RENDERS NORET-AXIOM
+   s" evaluate" CTL-RENDERS CTL-EVALUATES or CTL-CORE-OP or INTRINSIC-TOP-ONLY INTRINSIC>CTL or NORET-AXIOM
+   s" evaluate-closed" CTL-RENDERS CTL-EVALUATES or NORET-AXIOM
+   s" SOURCE-ROOT" s" evaluate-range" CTL-EVALUATES NORET-PRIVATE-AXIOM
    s" parse-name" CTL-PARSES NORET-READER-AXIOM
    s" literal" CTL-RENDERS NORET-AXIOM
    s" compile," CTL-RENDERS NORET-AXIOM
@@ -26589,14 +26603,14 @@ variable NO-ACTS
    0 RES-FALSE ;
 
 : TYPES-MARK ( n bool -- ) {: flags:n deferred:bool :}
-   flags CTL-RENDERS CTL-NOMINAL or and 0= deferred 0= and IF EXIT THEN
-   TYPE-MARK$ TYPE-MARK-RECORD
-   TYPE-MARK$ ANY-MARK$ CHECKER-GLOBAL-SYM drop ;
+   flags CTL-EVALUATES CTL-NOMINAL or CTL-OPAQUE or and 0= deferred 0= and IF EXIT THEN
+   CHECKER-TYPES-MARK ;
 
 \ May the word define words no source text spells? A deferred word may: it runs
 \ whatever word was set, a renderer or a definer among them. Only a renderer, a
-\ creator or a deferred word marks unseen products; a renderer, a deferred word
-\ or a nominal match marks types.
+\ creator or a deferred word marks unseen products; a word that may evaluate
+\ text, register a nominal type or run a body the check deferred, or a deferred
+\ word, marks types.
 : CHECKER-VERIFY-RENDERS ( str n -- bool )
    {: s:str mask:n :}
    s CHECKER-TOP-SYM IF
@@ -26847,9 +26861,11 @@ package CHECK
    NORET-CREATES@ ;
 
 \ Gives made word SYM its clause's facts (control word CTL, NONZERO NZ, PASS
-\ places PASS); of an earlier definition only the symbol's identity stays.
+\ places PASS); of an earlier definition only the symbol's identity and its
+\ CTL-RENDERS, CTL-EVALUATES and CTL-NOMINAL stay, which may be axioms no clause
+\ derives.
 : MADE-GIVE ( n n n n -- ) {: sym:n ctl:n nz:n pass:n :}
-   sym CTL-FLAGS-SYM CTL-IDENTITY CTL-RENDERS or CTL-NOMINAL or and
+   sym CTL-FLAGS-SYM CTL-IDENTITY CTL-RENDERS or CTL-EVALUATES or CTL-NOMINAL or and
    ctl XFER-FLAGS or {: flags:n :}
    sym CTL-WORD-SYM  flags ctl XFER-DMASK ctl XFER-RMASK XFER-PACK <>
    sym NORET-NONZERO@ nz <> or

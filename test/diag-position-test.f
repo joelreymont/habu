@@ -5717,10 +5717,10 @@ HB-TARGET-LINUX? 0= [if]
    s" a quotation that calls a parse-name definer once creates" T-LABEL
    SB-RESET
    s" require src/lib/error.f" SB-APPEND LF+
-   s" TYPED-VARIABLE XC [ -- creates ]" SB-APPEND LF+
+   s" TYPED-VARIABLE XC [ -- ]" SB-APPEND LF+
    s\" : SETX ( -- ) [: -9957 s\" c\" ERROR:CODE ;] XC ! ;" SB-APPEND LF+
    s" definer-reads-kept.f" FIXTURE!
-   s" found: [ -- creates nominal ]" 70 LOADED
+   s" found: [ -- creates ]" 70 LOADED
    s" a quotation that calls a definer reading two names reads on" T-LABEL
    SB-RESET
    s" : TD: ( -- ) parse-name drop parse-name EFFECT:EMPTY define-word postpone ; ;" SB-APPEND LF+
@@ -5728,7 +5728,7 @@ HB-TARGET-LINUX? 0= [if]
    s" TYPED-VARIABLE TC [ -- ]" SB-APPEND LF+
    s" : SETT ( -- ) [: TD: ;] TC ! ;" SB-APPEND LF+
    s" definer-reads-two-names.f" FIXTURE!
-   s" found: [ -- renders parses nominal ]" 70 LOADED
+   s" found: [ -- renders parses ]" 70 LOADED
    s" a stored word counts as running the quotation it is handed more than once" T-LABEL
    SB-RESET
    s" : RUN ( [ -- ] -- ) execute ;" SB-APPEND LF+
@@ -5761,7 +5761,7 @@ HB-TARGET-LINUX? 0= [if]
    s" TYPED-VARIABLE XC [ -- creates ]" SB-APPEND LF+
    s" : SETX ( -- ) [: D: ;] XC ! ;" SB-APPEND LF+
    s" definer-reads-generates-first.f" FIXTURE!
-   s" found: [ -- renders creates nominal ]" 70 LOADED ;
+   s" found: [ -- renders creates ]" 70 LOADED ;
 
 \ A deferral's help names what lifts its cause; one with no known cause keeps the
 \ general text, and a parsing word its parses: declaration bounds has no help.

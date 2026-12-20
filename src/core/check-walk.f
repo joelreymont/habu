@@ -1930,9 +1930,9 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
       \ tag and the engine's-own-word mark) stays: a replay of the engine's
       \ own source re-records the word and never runs the line that tagged
       \ it, while `undefine` zeroed it, so a redefinition carries none.
-      \ CTL-RENDERS stays for the same reason: the evaluate boundary's is an
-      \ axiom, and no body derives it.
-      sym CTL-FLAGS-SYM CTL-IDENTITY CTL-RENDERS or CTL-NOMINAL or and
+      \ CTL-RENDERS and CTL-EVALUATES stay for the same reason: the evaluate
+      \ boundary's are axioms, and no body derives them.
+      sym CTL-FLAGS-SYM CTL-IDENTITY CTL-RENDERS or CTL-EVALUATES or CTL-NOMINAL or and
       CTLNEW @ or CTLNEW !
       \ The control word and the NONZERO cell together say whether this
       \ definition adds anything the store does not already hold about its
@@ -2969,8 +2969,9 @@ variable SRC-DOES-MADE
             flags deferred runs TOP-RUNS EXIT
          THEN
       THEN
-      \ A statement that runs code the check did not see may define anything.
-      s UNSEEN-COVERS? IF CHECKER-UNSEEN-MARK 3 EXIT THEN
+      \ A statement that runs or ticks a word the check did not see may define
+      \ anything, a nominal type among them.
+      s UNSEEN-COVERS? IF CHECKER-UNSEEN-MARK CHECKER-TYPES-MARK 3 EXIT THEN
    THEN
    s runs  CHECKER-QBAD-TOK @ 0 <>  TOP-REJECT ;
 
@@ -4546,10 +4547,11 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP   variable GUEST-ROWMAP-HW
    last PE-LAST !  RES-TRUE ;
 
 \ A text's control bits beside the ones storing an effect derives from its rows,
-\ and the symbol's CTL-RENDERS, an axiom a text written for another word lacks.
+\ and the symbol's CTL-RENDERS and CTL-EVALUATES, axioms a text written for
+\ another word lacks.
 : READ-FLAGS ( n n -- n )
    {: sym:n ctl:n :}
-   sym CTL-FLAGS-SYM  CTL-BARRIER EFFECT-EXTERNAL or CTL-RENDERS or  and
+   sym CTL-FLAGS-SYM  CTL-BARRIER EFFECT-EXTERNAL or CTL-RENDERS or CTL-EVALUATES or  and
    ctl XFER-FLAGS CHECKER-OWNER-ABI:BINDING-DEFER invert and  or ;
 
 \ Links record ix, sym's, with sym's newest effect entry. With no effect, as

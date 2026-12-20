@@ -480,13 +480,18 @@ definer reads none of the tokens after it, so they are checked. A reached
 definer no declaration or group declares is `W-CHECK-DEFERRED` at its own token, so a
 `deferred` verdict always locates its gap.
 
-After a reached call that may define words or register nominal types, verification
-defers a later use of a missing type to the run; a check no run follows reports
-it as `W-CHECK-DEFERRED` at that type. It consumes the declaration without
-publishing a type, layout, signature or generated words. Known syntax,
-visibility, arity and count errors still reject. Defining a provider, taking its
-tick or reading an uncalled body does not create this uncertainty; ordinary
-loading keeps its existing rules.
+After a reached call that may register a nominal type, evaluate text, run a
+deferred word or run a definition the check left to the run, verification defers
+a later use of a missing type to the run; a check no run follows reports it as
+`W-CHECK-DEFERRED` at that type. A call that only defines words (`define-word`,
+`FSM:DEFINE`) defers uses of the words it defines; a top-level call of such a
+word also defers a later missing type, whether it stands alone, in a structure's
+body or as a definer. A run of a quotation or `defer` whose type states
+`renders` counts as one that may evaluate text. Verification consumes a
+declaration whose missing type it defers without publishing a type, layout,
+signature or generated words. Known syntax, visibility, arity and count errors
+still reject. Defining a provider, taking its tick or reading an uncalled body
+does not create this uncertainty; ordinary loading keeps its existing rules.
 
 An immediate V in a checked body runs while the body compiles: its effect is
 `( -- )`, it reads the tokens its `parses: V N` declaration states (none when it reads

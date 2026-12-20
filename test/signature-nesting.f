@@ -8,9 +8,12 @@
 \ packet of a RECURSE with no declared effect has no declared note and is in
 \ the record form. A failure pinned before a name a rendering statement may
 \ define keeps its packet and answer, and that name alone defers its
-\ definition. An undefined word is rejected in packet and answer. A mismatch
-\ over values below prints the word's inputs and the cells that fill them, so it
-\ is a type fault and a surplus a depth fault; one over an open input (a
+\ definition. A missing type after a statement that only defines words or
+\ declares a typed variable is rejected, and after one that may register a
+\ nominal type, or a top-level call of a definition the check left to the run,
+\ defers its definition. An undefined word is rejected in packet and answer. A
+\ mismatch over values below prints the word's inputs and the cells that fill
+\ them, so it is a type fault and a surplus a depth fault; one over an open input (a
 \ quotation's or an unsigned definition's) prints its found row over the cells
 \ it would take, so it is a type fault too, while one over a row the signature
 \ declares is a missing value. The tokens after a rejection check in time
@@ -757,6 +760,37 @@ defer SN-RL64 ( -- [
    S\" \"code\":\"E-UNDEFINED\"" S\" \"token\":\"SIGNATURE-NESTING:MADE\""
    S\" \"message\":\"cannot find word `SIGNATURE-NESTING:MADE`\"" VERDICT-REJECTED PACKET-HAS ;
 
+\ A definer that makes a word from a name and an effect, and evaluates no text.
+: SN-MAKE ( -- ) s" SN-MADE" EFFECT:EMPTY define-word postpone ; ;
+\ A word that may register a nominal type, and evaluates no text.
+TYPED-VARIABLE SN-NOMQ [ -- nominal ]
+: SN-NOM ( -- ) SN-NOMQ @ execute ;
+\ A definer that declares a typed variable.
+: SN-MKV ( -- ) s" SN-VV" EFFECT:N EFFECT:VARIABLE-OF ;
+
+\ A definition whose signature names a type no source declares, which the
+\ check rejects or defers.
+: MISSING-TYPE ( -- ) SRC-RESET  s" SN-MT ( sn-unmade -- ) drop" S+ ;
+: MISSING-REJECTED ( -- )
+   MISSING-TYPE
+   S\" \"code\":\"E-UNKNOWN-SIGNATURE-TYPE\"" S\" \"token\":\"sn-unmade\""
+   S\" \"message\":\"unknown type `sn-unmade` in signature\"" VERDICT-REJECTED PACKET-HAS ;
+: MISSING-DEFERRED ( -- ) MISSING-TYPE  SRC$ CHECK-CANDIDATE! VERDICT-DEFERRED T= ;
+
+\ Each runs in scope after the statement its label names.
+: MADE-TYPE-CASES ( -- )
+   s" a missing type after a call that only defines words is rejected" T-LABEL
+   MISSING-REJECTED ;
+: VARIABLE-TYPE-CASES ( -- )
+   s" a missing type after a call that declares a typed variable is rejected" T-LABEL
+   MISSING-REJECTED ;
+: NOMINAL-TYPE-CASES ( -- )
+   s" a missing type after a call that may register a nominal type defers its definition" T-LABEL
+   MISSING-DEFERRED ;
+: LEFT-TYPE-CASES ( -- )
+   s" a missing type after a top-level call of a definition the check left to the run defers its definition" T-LABEL
+   MISSING-DEFERRED ;
+
 : REPORT ( -- )
    JSON-WAS @ REJECTION:JSON!
    T-REPORT
@@ -772,6 +806,10 @@ SIGNATURE-NESTING:PAIR-CASE
 \ covers it alone; the cases run in the scan's scope.
 package UNSEEN-NAMES
 s\" s\" \" evaluate-closed" ' SIGNATURE-NESTING:UNSEEN-CASES VERIFY:SOURCE-BUF-THEN-IN-SCOPE
+s" SIGNATURE-NESTING:SN-MAKE" ' SIGNATURE-NESTING:MADE-TYPE-CASES VERIFY:SOURCE-BUF-THEN-IN-SCOPE
+s" SIGNATURE-NESTING:SN-NOM" ' SIGNATURE-NESTING:NOMINAL-TYPE-CASES VERIFY:SOURCE-BUF-THEN-IN-SCOPE
+s" SIGNATURE-NESTING:SN-MKV" ' SIGNATURE-NESTING:VARIABLE-TYPE-CASES VERIFY:SOURCE-BUF-THEN-IN-SCOPE
+s" SIGNATURE-NESTING:SN-MAKE : SN-USE ( -- ) SN-MADE ; SN-USE" ' SIGNATURE-NESTING:LEFT-TYPE-CASES VERIFY:SOURCE-BUF-THEN-IN-SCOPE
 ;package
 
 SIGNATURE-NESTING:REPORT

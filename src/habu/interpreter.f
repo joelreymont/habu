@@ -1,9 +1,10 @@
 \ interpreter.f - the interpreter written in Habu: the dictionary search
 \ and the token readers, the package keywords, the definition heads and
 \ body capture, then the loop, which reads a buffer token by token.
-\ INTERPRETER:EVAL-FRAMED and EVAL-FRAMED-RANGE run the loop under the engine's
-\ evaluate frame, and INTERPRETER:INSTALL-EVALUATE stores them, the range one
-\ as EVAL-OWN-RANGE, in the engine's evaluate cells.
+\ EVAL-TEXT and EVAL-FRAMED-RANGE run the loop under the engine's evaluate
+\ frame, and INTERPRETER:INSTALL-EVALUATE stores them, the range one as
+\ EVAL-OWN-RANGE, in the engine's evaluate cells, and EVAL-TEXT in the defer
+\ EVAL-RUN, which INTERPRETER:EVAL-FRAMED calls.
 \
 \ A backslash or `(` opens a comment only as a whole one-byte token. The comment
 \ runs past the next newline or `)`. A backslash comment may also run to the end
@@ -3844,12 +3845,18 @@ SCRATCH-VARIABLE CHAIN-FILE-CAP      \ in bytes
    f FRAME-FREE
    out FRAME-DONE <> if code throw then ;
 
-public
-
-: EVAL-FRAMED ( str -- ) {: s:str :}
+\ `evaluate`'s provider.
+: EVAL-TEXT ( str -- ) {: s:str :}
    s COMPILE-READS:TEXT+
    TOKENS-CELL CELL@ 1 + TOKENS-CELL CELL!
    [: s 0 s STR:LEN false EVAL-FRAMED-RANGE ;] REQUIRES:AS-TEXT ;
+
+\ EVAL-TEXT for a program's call: the text it runs may define words, which a
+\ colon definition's effect cannot state.
+defer EVAL-RUN ( str -- renders )
+
+public
+: EVAL-FRAMED ( str -- ) EVAL-RUN ;
 
 private
 \ `evaluate-range` is SOURCE-ROOT's: it reads a file or the root stream.
@@ -3858,7 +3865,7 @@ private
 \ `evaluate-closed`'s text runs on a stack of its own (habu1.f B-EVAL-CLOSED),
 \ so `depth` after it counts the cells the text left.
 : EVAL-CLOSED ( str -- )
-   EVAL-FRAMED  depth {: left:n :}
+   EVAL-TEXT  depth {: left:n :}
    left 0= if exit then
    s" E-EVAL-RESIDUE" REJECTION:OPEN
    s" an evaluated closed text did not leave the stack as it found it" SAY
@@ -3870,7 +3877,8 @@ private
 
 public
 : INSTALL-EVALUATE ( -- )
-   ['] EVAL-FRAMED data-base PROVIDED-XT:EVALUATE-CELL + xt!
+   ['] EVAL-TEXT is EVAL-RUN
+   ['] EVAL-TEXT data-base PROVIDED-XT:EVALUATE-CELL + xt!
    ['] EVAL-CLOSED data-base PROVIDED-XT:EVALUATE-CLOSED-CELL + xt!
    ['] EVAL-OWN-RANGE data-base PROVIDED-XT:EVALUATE-RANGE-CELL + xt!
    ['] POLICY-ADMIT data-base PROVIDED-XT:POLICY-ADMIT-CELL + xt!

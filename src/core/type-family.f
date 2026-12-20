@@ -781,7 +781,9 @@ variable TFX-CUR              \ private bucket-walk cursor
       1 +
    REPEAT drop ;
 
-: TFAM-DECL ( str n str n n -- n )
+\ Registers the family a declaration or a type entry names; TFAM-DECL is a
+\ declaration's, which registers a nominal type, and ER-HEAD reads one declared.
+: TFAM-REGISTER ( str n str n n -- n )
    {: ps:str vis:n ns:str arity:n kind:n :}
    WRITE-WINDOW-CK                        \ src/core/checker.f WRITE-WINDOW
    ns TF-REQUIRE-CANON
@@ -814,6 +816,8 @@ variable TFX-CUR              \ private bucket-walk cursor
    id TFX-ADD                             \ the record's tail is written: it can be found now
    arity TFAM-PK-RESERVE
    id ;
+
+: TFAM-DECL ( str n str n n -- n ) TFAM-REGISTER ;
 NOMINAL-PROVIDER
 
 \ SUMV: sum/enum variant records, keyed by (family-id, variant tail).
@@ -3907,7 +3911,7 @@ PTR-VARIABLE ER-P   variable ER-U          \ the rest of the text being read
    ER-NUM {: kind:n :}
    ER-NUM {: vis:n :}
    ER-NUM {: arity:n :}
-   ps vis ts arity kind TFAM-DECL {: id:n :}
+   ps vis ts arity kind TFAM-REGISTER {: id:n :}
    id ix ENTRY!
    ix REQUIRES:RECORD-FILE id TF-REC@ TF.FILE !
    0 id TF-REC@ TF.SEAL !

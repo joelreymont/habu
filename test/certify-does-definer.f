@@ -455,7 +455,7 @@ defer CDD-VSAME ( mut-view<p,q,a,u8> mut-view<p,q,a,u8> -- )
    s" : CDD-NORET ( n -- ) create , does> ( n -- ^u8 ) drop 5 throw ;" TEST-EVAL:RC 0 T= ;
 
 \ Section 14: a clause naming a type a reached renderer may declare is deferred
-\ unwalked at that type, as its colon twin is (verify-source.f NOMINAL-MARK).
+\ unwalked at that type, as its colon twin is (verify-source.f RUN-MARKS).
 : CDD-QUIET$ ( -- str )
    s\" package CDD-QP\n: CDD-QREG ( -- ) s\" NEWTYPE cdd-qt\" evaluate-closed ;\nCDD-QREG\n: CDD-QB ( n -- ) create , does> ( cdd-qt -- cdd-qt ) drop drop 5 ;\n;package\n" ;
 
