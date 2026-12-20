@@ -70,7 +70,10 @@
 \ and a CREATE-SERVED of the name makes it anew, empty; one while another
 \ session holds the store is E-BUSY and leaves it whole; one of a name no
 \ store has is E-STORE-NAME; one at once after a DETACH of the store
-\ succeeds, ROUNDS rounds.
+\ succeeds, ROUNDS rounds. One at once after a DETACH while the session's
+\ collector copies the store succeeds once the copy has published, with no
+\ collector warning, and the store made again attaches empty, with no pair
+\ of that collection.
 \ Descriptors and maps are counted on Linux only.
 \ Run: bin/hb --load src/lib/db-serve-test.f
 require src/core/exit-status.f
@@ -1304,10 +1307,76 @@ create GONE-AT PATH-CAP 2 * allot
    0 BUSY-N !
    [: ROUNDS 0 ?do i FIRST-TASK SECOND-TASK DROP-ROUND loop ;] QUIETLY
    BUSY-N @ 0 T= ;
+\ zeta's pages and root, and the pages file of its first collection's pair.
+create ZETA-PAGES PATH-CAP allot
+variable ZETA-PAGES-U
+create ZETA-ROOT PATH-CAP allot
+variable ZETA-ROOT-U
+create ZETA-SHADOW PATH-CAP allot
+variable ZETA-SHADOW-U
+: ZETA-PAGES$ ( -- str ) ZETA-PAGES ZETA-PAGES-U @ >str ;
+: ZETA-ROOT$ ( -- str ) ZETA-ROOT ZETA-ROOT-U @ >str ;
+: ZETA-SHADOW$ ( -- str ) ZETA-SHADOW ZETA-SHADOW-U @ >str ;
+: ZETA-SETUP ( -- )
+   s" zeta" STORE-DIR$ {: dir:str :}
+   dir s" pages" ZETA-PAGES FS:JOIN-PATH ZETA-PAGES-U !
+   dir s" root" ZETA-ROOT FS:JOIN-PATH ZETA-ROOT-U !
+   ZETA-ROOT$ STR:DATA ZETA-SHADOW ZETA-ROOT-U @ BYTE-COPY
+   s" .native-1.pages" {: tail:str :}
+   tail STR:DATA ZETA-SHADOW ZETA-ROOT-U @ + tail STR:LEN BYTE-COPY
+   ZETA-ROOT-U @ tail STR:LEN + ZETA-SHADOW-U ! ;
+\ zeta's bodies: each pass writes every key's, so after three passes two
+\ thirds of its pages are garbage and a collection copies the last third,
+\ long enough to be seen copying.
+4000 constant ZETA-KEYS
+: ZETA-PASS ( n -- ) {: pass:n :}
+   HOLDER [: [: ZETA-KEYS 1+ 1 do
+         i pass + 4000 BODY-FILL  i 3 BODY-BYTES 4000 >str DB:PUT-BODY
+      loop ;] DB:UPDATE ;] DB:WITH-SESSION ;
+variable DROP-CODE
+variable PUBLISHED-N
+\ Whether zeta's collection is copying: its pair's pages file made, waited
+\ for at most ten seconds.
+: COPYING? ( -- bool )
+   mono-ns {: t0:n :}
+   begin
+      ZETA-SHADOW$ FS:EXISTS? if true exit then
+      mono-ns t0 - 10000000000 <
+   while 1 >MS TASK:SLEEP repeat false ;
+\ zeta, made and written through a local database, then attached: the
+\ session's collector copies it, and while it copies the client DETACHes
+\ and DROP-SERVED drops zeta at once. The drop succeeds once the copy has
+\ ended, its collection published, with no collector warning, so the drop
+\ removed the directory after the collector stopped. zeta made again and
+\ attached is empty, with no pair of the old collection.
+: COPY-DROP-CASE ( -- )
+   s" a DROP-SERVED at once after a DETACH while the collector copies" T-LABEL
+   FIRST-TASK s" zeta" CREATED-ON  ZETA-SETUP
+   ZETA-PAGES$ ZETA-ROOT$ HOLDER DB:CONFIGURE
+   0 ZETA-PASS 1 ZETA-PASS 2 ZETA-PASS
+   s" " s" " HOLDER DB:CONFIGURE
+   s" copy-drop.log" LOG$ STDERR:CAPTURE
+   [: FIRST-TASK s" zeta" ATTACHED-ON TTRUE
+      COPYING? TTRUE
+      REATTACHED DB:DETACH
+      ['] SERVE-HTTP SECOND-TASK TASK:ACTIVATE
+      [: URL$ s" zeta" TOKEN$ DB:DROP-SERVED ;] catch DROP-CODE !
+      s" copy-drop.log" LOG$ s" native-gc: reclaim published" LOGGED PUBLISHED-N !
+      SECOND-TASK JOINED FIRST-TASK JOINED ;] [: STDERR:;CAPTURE ;] finally
+   DROP-CODE @ 0 T=
+   PUBLISHED-N @ 1 T=
+   s" copy-drop.log" LOG$ s" warn native-gc" LOGGED 0 T=
+   s" zeta" STORE-DIR$ FS:EXISTS? TFALSE
+   s" an attach of zeta made again finds no old collection" T-LABEL
+   FIRST-TASK s" zeta" CREATED-ON
+   FIRST-TASK s" zeta" ATTACHED-ON TTRUE
+   1 REATTACHED-GET TFALSE drop
+   ZETA-SHADOW$ FS:EXISTS? TFALSE
+   REATTACHED DB:DETACH FIRST-TASK JOINED ;
 : ATTACH-CASES ( -- )
    CLIENT-SETUP CREATE-SERVED-CASE ORACLE-CASE BUSY-ATTACH-CASE
    EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES
-   DETACH-ATTACH-CASE CREATE-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE ;
+   DETACH-ATTACH-CASE CREATE-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE COPY-DROP-CASE ;
 
 : CASES ( -- )
    LISTEN CREATE-CASE

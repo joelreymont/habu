@@ -73,8 +73,8 @@
 \* Left out: page contents, commits and durability (Db.tla); the turn's FIFO
 \* (DbTurn.tla); the collector's loop and its signals (DbCollector.tla);
 \* chunking; the handshake; a second session, which the store's flock keeps
-\* out until the finally closes it before STOP-GC; a reattach then meets the
-\* first session's running copy at the stable lock file.
+\* out until the finally closes it after FinGC, so it meets no copy of the
+\* first session's.
 EXTENDS Naturals, Sequences
 
 \* Writers: the client's writer tasks, each asking once. Readers: its

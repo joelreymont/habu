@@ -2987,9 +2987,8 @@ confirms its token (Db); a halt served at the TURN wait's head drops a grant
 that raced it, as one with no waiter. Left out: page contents, commits and
 durability (Db); the turn's FIFO (DbTurn); the collector's loop and signals
 (DbCollector); chunking; the handshake; a second session, which the store's
-flock keeps out until the finally closes it before STOP-GC; a reattach then
-meets the first session's running copy at the stable lock file. It proves no
-latency.
+flock keeps out until the finally closes it after STOP-GC (FinGC), so it meets
+no copy of the first session's. It proves no latency.
 
 The bounds are two writers, one reader, one halt, one loss and one
 collection, each the fewest that catches a mutant below: two writers are the

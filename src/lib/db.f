@@ -4106,19 +4106,19 @@ RELEASES-LOCK TASK:FACILITY-INIT
 \ if it attaches again at once; the writer task halted
 \ and joined (FinJoin), which gives back the turn (AWAIT's ABANDON or
 \ WITH-TURN's give back), the writer lock and its pin, after an fsync in
-\ flight; every pair's descriptor closed (FinClose); the store's lock
-\ closed, the session taken out of RELEASING and the attaches waiting for it
-\ woken (UNLOCK, run however the steps before it end); the collector
-\ stopped (FinGC), which waits for a running copy
-\ (it has no halt point); the database freed; the connection closed; the
-\ end logged, code the throw that ended the session, the writer task's when
-\ one ended it.
+\ flight; every pair's descriptor closed (FinClose); the collector stopped
+\ (FinGC), which waits for a running copy (it has no halt point), and the
+\ database freed, so a drop or an attach the release lets in meets no copy
+\ in the store's directory; the store's lock closed, the session taken out
+\ of RELEASING and the attaches waiting for it woken (UNLOCK, run however
+\ the steps before it end); the connection closed; the end logged, code the
+\ throw that ended the session, the writer task's when one ended it.
 : RELEASE ( n ^client -- ) {: code:n c:^ :}
    c RELEASING+
    [: c CLIENT-CONN @ TCP4:BOTH TCP4:SHUTDOWN drop
       c STOP-WRITER
-      c CLOSE-PAIRS ;] [: c UNLOCK ;] finally
-   c FREE-DB {: gc:n :}
+      c CLOSE-PAIRS
+      c FREE-DB ;] [: c UNLOCK ;] finally {: gc:n :}
    c CLIENT-CONN @ TCP4:CLOSE drop
    c CLIENT-WCODE @ 0<> if c CLIENT-WCODE @ else code then gc c END-LINE ;
 : FREE-CLIENT ( ^client -- ) {: c:^ :}
