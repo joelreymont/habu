@@ -350,29 +350,6 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    s STR:LEN s FS:BASENAME STR:LEN - {: u:n :}
    u 0= if s" ." else s STR:DATA u >str then ;
 
-\ Removes what a killed build left beside -o: one line on fd 2 for a removal
-\ that failed, and the build goes on.
-: HBB-RECLAIM-OUT ( -- )
-   [: HBB-OUT-DIR$ FS:RECLAIM-STAGED ;] catch {: rc:n :}
-   rc 0= if exit then
-   rc REASON:CAUGHT$ {: why:str :}
-   2 s" hb-build: " write drop  2 why write drop  2 S\" \n" write drop ;
-
-\ Only a program that replaces -o is team-signed, in place before it is copied
-\ beside -o: an unchanged build signs nothing.
-: HBB-INSTALL-OUT ( -- )
-   HBB-RECLAIM-OUT
-   HBB-GOT$ FS:FILE? 0= if E-BUILD-PATH throw then
-   HBB-WASM? if HBB-INSTALL-MODULE exit then
-   HBB-OUT$ HBB-MAP-DST!
-   HBB-SAME-OUT? if exit then
-   HBB-MAP-SRC$ FS:FILE? 0= if E-BUILD-PATH throw then
-   HBB-GOT$ CODESIGN:ENSURE
-   \ The map is in -o's directory, whose sync after -o's rename covers it.
-   [: HBB-MAP-DST$ [: HBB-MAP-FILL ;] FS:REPLACE-CACHED ;] catch
-   HBB-REPLACE-ERROR
-   HBB-OUT$ [: HBB-INSTALL-FILL ;] HBB-REPLACE ;
-
 \ dir/name in buf; a path past PATH-CAP ends the build.
 : HBB-JOIN ( str str ^u8 -- str ) {: dir:str name:str buf:^ :}
    dir STR:LEN 1 + name STR:LEN + PATH-CAP > if
@@ -407,15 +384,34 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    HBB-LIB-DIR HBB-JOIN
    file HBB-LIB-SRC HBB-JOIN dup STR:LEN HBB-LIB-SRC-U ! ;
 
-\ A file the bundle lacks fails the build before -o changes.
-: HBB-BUNDLED? ( str -- )
-   HBB-BUNDLED$ {: path:str :}
-   path FS:FILE? if exit then
-   s" hb-build: no bundle file " HBB-WERR  path HBB-WERR
-   s\" ; docs/bootstrap.md \"Bundle directory\" says what fills it" HBB-WERR
+\ The path's file type by lstat, 0 when it names nothing.
+: HBB-LTYPE ( str -- n )
+   FS:TRY-LSTAT 0= if 0 exit then
+   FS:STAT-MODE@ FS:S-IFMT and ;
+
+\ A path the build places beside -o that exists and is neither a regular file
+\ nor a link: DATAERR before -o changes.
+: HBB-DEST? ( str -- ) {: path:str :}
+   path HBB-LTYPE {: kind:n :}
+   kind 0=  kind FS:S-IFREG = or  kind FS-ABI:S-IFLNK = or if exit then
+   s" hb-build: " HBB-WERR  path HBB-WERR
+   s\"  is neither a regular file nor a link; docs/bootstrap.md \"Bundle directory\" says what a build places beside its program" HBB-WERR
    HBB-WERR-LF
    HBB-CLEANUP
-   EXIT-STATUS:NOINPUT HBB-EXIT ;
+   EXIT-STATUS:DATAERR HBB-EXIT ;
+
+\ A file the bundle lacks, or a destination beside -o HBB-DEST? refuses, fails
+\ the build before -o changes.
+: HBB-BUNDLED? ( str -- ) {: file:str :}
+   file HBB-BUNDLED$ {: path:str :}
+   path FS:FILE? 0= if
+      s" hb-build: no bundle file " HBB-WERR  path HBB-WERR
+      s\" ; docs/bootstrap.md \"Bundle directory\" says what fills it" HBB-WERR
+      HBB-WERR-LF
+      HBB-CLEANUP
+      EXIT-STATUS:NOINPUT HBB-EXIT
+   then
+   HBB-OUT-DIR$ file HBB-LIB-DST HBB-JOIN HBB-DEST? ;
 
 : HBB-LIB-FILL ( str -- ) HBB-LIB-SRC$ swap FS:COPY-FILE-STREAM ;
 
@@ -488,7 +484,10 @@ TYPED-VARIABLE HBB-CLAIMED bool                       \ HBB-CLAIMED?'s answer
 : HBB-LICENSE? ( str -- ) {: name:str :}
    HBB-LDIR$ name HBB-ENTRY HBB-JOIN {: path:str :}
    name HBB-TEXT-NAME? 0= if path HBB-BUNDLE-BAD then
-   path FS:FILE? 0= if path HBB-BUNDLE-BAD then ;
+   path FS:FILE? 0= if path HBB-BUNDLE-BAD then
+   \ HBB-RECORD-READ refuses a LICENSES/ beside -o that is no directory.
+   HBB-OUT-LDIR$ HBB-LTYPE FS:S-IFDIR <> if exit then
+   HBB-OUT-LDIR$ name HBB-DROP HBB-JOIN HBB-DEST? ;
 
 : HBB-ENTRY? ( str -- ) {: name:str :}
    HBB-TDIR$ name HBB-ENTRY HBB-JOIN {: path:str :}
@@ -496,7 +495,8 @@ TYPED-VARIABLE HBB-CLAIMED bool                       \ HBB-CLAIMED?'s answer
       path FS:DIR? 0= if path HBB-BUNDLE-BAD then
       HBB-LDIR$ [: HBB-LICENSE? ;] FS-LIST:EACH exit
    then
-   path FS:FILE? 0= if path HBB-BUNDLE-BAD then ;
+   path FS:FILE? 0= if path HBB-BUNDLE-BAD then
+   HBB-OUT-DIR$ name HBB-LIB-DST HBB-JOIN HBB-DEST? ;
 
 \ The path beside -o is not what the record's rule needs: DATAERR before -o
 \ changes.
@@ -506,11 +506,6 @@ TYPED-VARIABLE HBB-CLAIMED bool                       \ HBB-CLAIMED?'s answer
    HBB-WERR-LF
    HBB-CLEANUP
    EXIT-STATUS:DATAERR HBB-EXIT ;
-
-\ The path's file type by lstat, 0 when it names nothing.
-: HBB-LTYPE ( str -- n )
-   FS:TRY-LSTAT 0= if 0 exit then
-   FS:STAT-MODE@ FS:S-IFMT and ;
 
 \ Q takes a record line's target and name, once the paths the build joins
 \ for the name fit; an empty text, as after the last LF, is no line.
@@ -537,6 +532,35 @@ TYPED-VARIABLE HBB-CLAIMED bool                       \ HBB-CLAIMED?'s answer
    rec FS:S-IFREG <> if HBB-REC$ s"  is not a regular file" HBB-RECORD-BAD then
    HBB-REC$ HBB-RECORD HBB-BUF HBB-READ
    [: drop drop ;] HBB-EACH-LINE ;
+
+\ Removes what a killed build left in dir: one line on fd 2 for a removal that
+\ failed, and the build goes on.
+: HBB-RECLAIM ( str -- ) {: dir:str :}
+   [: dir FS:RECLAIM-STAGED ;] catch {: rc:n :}
+   rc 0= if exit then
+   rc REASON:CAUGHT$ {: why:str :}
+   2 s" hb-build: " write drop  2 why write drop  2 S\" \n" write drop ;
+
+\ Reclaims beside -o and in LICENSES/ only when a directory by lstat: no build
+\ stages a text through a link there.
+: HBB-RECLAIM-OUT ( -- )
+   HBB-OUT-DIR$ HBB-RECLAIM
+   HBB-OUT-LDIR$ HBB-LTYPE FS:S-IFDIR = if HBB-OUT-LDIR$ HBB-RECLAIM then ;
+
+\ Only a program that replaces -o is team-signed, in place before it is copied
+\ beside -o: an unchanged build signs nothing.
+: HBB-INSTALL-OUT ( -- )
+   HBB-RECLAIM-OUT
+   HBB-GOT$ FS:FILE? 0= if E-BUILD-PATH throw then
+   HBB-WASM? if HBB-INSTALL-MODULE exit then
+   HBB-OUT$ HBB-MAP-DST!
+   HBB-SAME-OUT? if exit then
+   HBB-MAP-SRC$ FS:FILE? 0= if E-BUILD-PATH throw then
+   HBB-GOT$ CODESIGN:ENSURE
+   \ The map is in -o's directory, whose sync after -o's rename covers it.
+   [: HBB-MAP-DST$ [: HBB-MAP-FILL ;] FS:REPLACE-CACHED ;] catch
+   HBB-REPLACE-ERROR
+   HBB-OUT$ [: HBB-INSTALL-FILL ;] HBB-REPLACE ;
 
 : HBB-CLAIM ( str str str -- ) {: t:str n:str name:str :}
    n name STR:=  t HBB-TARGET-NAME$ STR:= 0= and if true HBB-CLAIMED ! then ;

@@ -211,7 +211,9 @@ until its own next build, and copies the texts. A `LICENSES/` beside the
 engine that is not a directory, a record that is not a regular file, or a
 non-empty record line that is not a target's name, a space and a bare file
 name fails the build before it writes the engine (tools/hb-build-lib.f,
-HBB-LICENSES-PLACE).
+HBB-RECORD-READ); a destination beside the program or in `LICENSES/` there
+that is neither a regular file nor a link fails the build, naming the path,
+before it writes the program (HBB-DEST?).
 tools/install.f carries the candidate `bin/`'s copies of those files and
 texts into the installed tree, so the installed hb opens what its candidate
 opened; on macOS it carries none.

@@ -22,11 +22,15 @@
 \ the directory writes, and the padded warm build removes the dropped text and
 \ keeps the other target's text, its line and the unrecorded text. The bundle
 \ takes its text back for the padded cold build, then drops it again while
-\ another target's line names it, and the noted warm build keeps it. A build
+\ another target's line names it, and the noted warm build keeps it and
+\ removes a stage directory a killed build left in LICENSES/. A build
 \ whose LICENSES/ beside its engine is a link is refused before it writes its
-\ engine. A build whose bundle LICENSES/ holds a directory is refused before it
-\ writes its engine. macOS places no bundle file, so there each build checks
-\ only that.
+\ engine. With its text back in the bundle, a build is refused, naming the
+\ path, before it writes its engine, for a directory where that text goes in
+\ LICENSES/ beside it, and another for one where the bundle's library goes
+\ beside it. A build whose bundle LICENSES/ holds a directory is refused before
+\ it writes its engine. macOS places no bundle file, so there the first build
+\ checks only that, and the noted warm build the stage's removal.
 
 require src/lib/error.f
 require src/core/exit-status.f
@@ -168,6 +172,17 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
    0 WANT-U !  OTHER$ TEXT$ LINE+
    OUT-LIC$ RECORD$ IN$ WANT$ FS:APPEND-FILE ;
 
+\ A stage directory with its file, as a killed write of a text leaves it.
+: STAGE$ ( -- str ) s" .habu-stage-0000000a" ;
+
+: STAGE ( -- )
+   OUT-LIC$ STAGE$ JOINED-2 FS:JOIN-PATH {: u:n :}
+   JOINED-2 u >str s" f" s" a killed write's text" PUT ;
+
+: RECLAIMED ( -- )
+   s" a stage directory a killed build left in LICENSES/ is removed" T-LABEL
+   OUT-LIC$ STAGE$ ABSENT ;
+
 : SHARED ( -- )
    HB-TARGET-MACOS? if exit then
    s" a text the bundle dropped stays while another target's line names it" T-LABEL
@@ -230,6 +245,33 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
    s" a refused build writes no engine and removes nothing" T-LABEL
    ROOT$ s" misrecorded/hb" ABSENT
    s" misrecorded" AT$ s" x" s" kept" HOLDS ;
+
+\ The build is refused, naming the path, for a directory where it places the
+\ bundle's text in LICENSES/ beside -o, before it writes its engine.
+: BLOCKED ( CMD:command -- CMD:command )
+   HB-TARGET-MACOS? if exit then
+   RESTORE-TEXT
+   s" blocked/LICENSES" AT$ TEXT$ IN$ FS:MAKE-DIRS
+   s" a directory where the build places a text is refused" T-LABEL
+   s" out-warm" s" blocked/hb" false RUN-BUILD {: rc:n :}
+   rc EXIT-STATUS:DATAERR <> if rc SHOW then
+   rc EXIT-STATUS:DATAERR T=
+   CMD:ERR$ s" blocked/LICENSES" AT$ TEXT$ IN$ STR:CONTAINS? TTRUE
+   s" a build refused for a text's directory writes no engine" T-LABEL
+   ROOT$ s" blocked/hb" ABSENT ;
+
+\ The build is refused, naming the path, for a directory where it places the
+\ bundle's library beside -o, before it writes its engine.
+: LIB-BLOCKED ( CMD:command -- CMD:command )
+   HB-TARGET-MACOS? if exit then
+   s" lib-blocked" AT$ LIB$ IN$ FS:MAKE-DIRS
+   s" a directory where the build places a library is refused" T-LABEL
+   s" out-warm" s" lib-blocked/hb" false RUN-BUILD {: rc:n :}
+   rc EXIT-STATUS:DATAERR <> if rc SHOW then
+   CMD:ERR$ s" lib-blocked" AT$ LIB$ IN$ STR:CONTAINS? TTRUE
+   rc EXIT-STATUS:DATAERR T=
+   s" a build refused for a library's directory writes no engine" T-LABEL
+   ROOT$ s" lib-blocked/hb" ABSENT ;
 
 \ The build is refused for its bundle's LICENSES/ directory before it writes
 \ its engine.
@@ -350,13 +392,17 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
    s" out-cold" s" cold-hb" false BUILD
    NOTE
    SHARE-TEXT
+   STAGE
    s" the noted copy builds warm" T-LABEL
    s" out-warm" s" warm-hb-2" false BUILD
    SHARED
+   RECLAIMED
    s" the noted copy builds cold" T-LABEL
    s" out-noted" s" noted-hb" false BUILD
    LINKED
    MISRECORDED
+   BLOCKED
+   LIB-BLOCKED
    REFUSED
    WIDEN
    s" an entry whose cells differ from hb's is rejected" T-LABEL

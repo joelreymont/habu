@@ -8,7 +8,9 @@
 \ its fixed base. A program under VERSIONED-LIBRARY png16 16 that requires
 \ src/lib/net/curl.f holds the names libpng16-16.dll and
 \ $ORIGIN/libcurl-x64.dll, the DLL docs/bootstrap.md pins, opened beside the
-\ program. A program that calls fork, a primitive the Windows kernel lacks,
+\ program; its build with a directory where that DLL goes is refused, naming
+\ the path, before it writes the program. A program that calls fork, a
+\ primitive the Windows kernel lacks,
 \ is rejected at the link by name; one that calls
 \ thread-self, another, finds no such word, as on Linux; a FUNCTION: under
 \ PROCESS-SYMBOLS is no Windows call and FFI:PROCESS-HANDLE is not defined
@@ -200,6 +202,20 @@ HEADERS-PAGE BUFFER: IMAGE
    s" a program that requires curl.f names $ORIGIN/libcurl-x64.dll" T-LABEL
    exe s" $ORIGIN/libcurl-x64.dll" STR:CONTAINS? TTRUE ;
 
+\ The build is refused, naming the path, for a directory where it places the
+\ bundle's libcurl-x64.dll beside -o, before it writes the program.
+: DLL-BLOCKED ( CMD:command -- CMD:command )
+   VERSIONED-SRC s" versioned.f" s" blocked/versioned.exe" CASE!
+   STAND-IN
+   ROOT$ s" blocked/libcurl-x64.dll" DLL FS:JOIN-PATH DLL-U !
+   DLL$ FS:MAKE-DIRS
+   HB-BUILD s" --bundle" CMD:ARG+ BUNDLE$ CMD:ARG+ SOURCE$ CMD:ARG+ OUTCOME {: rc:n :}
+   s" a directory where the build places a bundle file is refused" T-LABEL
+   CMD:ERR$ DLL$ STR:CONTAINS? TTRUE
+   rc EXIT-STATUS:DATAERR T=
+   s" a build refused for a bundle file's directory writes no program" T-LABEL
+   EXE$ FS:TRY-LSTAT TFALSE ;
+
 : REJECTED ( CMD:command str -- CMD:command )
    {: want:str :}
    BUILD {: rc:n :}
@@ -306,7 +322,7 @@ variable ROW-SEEN
    KERNEL-ROWS @ 0 > TTRUE ;
 
 : CHECK ( -- )
-   [: SAME-BUILDS HEADER CUT VERSIONED REJECTIONS NO-PROCESS-HANDLE UNPROVIDED
+   [: SAME-BUILDS HEADER CUT VERSIONED DLL-BLOCKED REJECTIONS NO-PROCESS-HANDLE UNPROVIDED
       CALLBACK-TEST ENGINE KERNEL-LENS ;]
    CMD:WITH-COMMAND ;
 
