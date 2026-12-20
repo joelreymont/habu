@@ -2041,20 +2041,19 @@ private
    tmp STAGE-DROP
    cause E-FS-IO ERRNO-STOP ;
 
-\ The WITH-BYTES body: a sibling in dir, keyed by path's last name.
-: CACHED-RESERVE ( str str ^u8 NUM:alloc-byte-len -- str n )
-   drop {: path:str dir:str buf:^ :}
-   dir path BASENAME buf NAME-KEY MODE-0644 RESERVE-DIR ;
+\ A sibling in dir, keyed by path's last name, its name copied from
+\ ATOMIC-PATH into buf past the key: group's allocator may make an FS call
+\ that reuses ATOMIC-PATH.
+: CACHED-RESERVE ( str str ^u8 -- str n ) {: path:str dir:str buf:^ :}
+   dir path BASENAME buf NAME-KEY MODE-0644 RESERVE-DIR {: sib:str fd :}
+   buf KEY-ROOM + {: own:^ :}
+   sib STR:DATA own sib STR:LEN BYTE-COPY
+   own sib STR:LEN >str fd ;
 
-\ A group, which only FS reads, goes EMPTY, STAGED(n), SYNCING, RENAMING(k), then
-\ EMPTY. FS runs nothing for it at exit.
-public
-\ Adds to group a file holding src, umasked 0644, in dir, on path's file system, for
-\ PUBLISH-CACHED to rename over path; a throw adds none and sets FS:ERRNO.
-: STAGE-CACHED ( str str str ^VEC:vector<u8> -- )
-   {: path:str src:str dir:str group:^ :}
-   path dir KEY-ROOM MEM:BYTES-ALLOC-LEN [: CACHED-RESERVE ;] MEM:WITH-BYTES
-   {: tmp:str fd :}
+\ The WITH-BYTES body of STAGE-CACHED.
+: CACHED-STAGE ( str str str ^VEC:vector<u8> ^u8 NUM:alloc-byte-len -- )
+   drop {: path:str src:str dir:str group:^ buf:^ :}
+   path dir buf CACHED-RESERVE {: tmp:str fd :}
    tmp fd src [: STAGE-FILL ;] catch {: code:n :}
    drop drop drop
    code 0<> if
@@ -2063,6 +2062,14 @@ public
    tmp fd STAGE-CLOSE
    [: tmp path group GROUP-ADD ;] catch {: add-code:n :}
    add-code 0<> if  0 add-code [: tmp STAGE-DROP ;] CLEAN-THROW  then ;
+
+\ A group, which only FS reads, goes EMPTY, STAGED(n), SYNCING, RENAMING(k), then
+\ EMPTY. FS runs nothing for it at exit.
+public
+\ Adds to group a file holding src, umasked 0644, in dir, on path's file system, for
+\ PUBLISH-CACHED to rename over path; a throw adds none and sets FS:ERRNO.
+: STAGE-CACHED ( str str str ^VEC:vector<u8> -- )
+   KEY-ROOM PATH-CAP + MEM:BYTES-ALLOC-LEN [: CACHED-STAGE ;] MEM:WITH-BYTES ;
 
 \ Syncs every sibling, then renames each over its target in stage order with no directory
 \ sync, and empties group; a throw removes each sibling not renamed and sets FS:ERRNO.

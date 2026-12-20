@@ -52,13 +52,16 @@ A-WORK-BYTES TASK:+USERS A-WORK-SLOT u8
    -1 work A-CUR! -1 work A-NEXT!
    work ;
 
+\ The close's errno, 0 when it closed.
+: A-CLOSE ( n -- n )
+   OS-FILE:CLOSE-ERRNO 0= if 0 exit then
+   OS-FILE:ERRNO ;
 \ close(2) can have retired a descriptor even on failure. Clear its slot first.
 : A-CLOSE-SLOT ( ^u8 n -- n ) {: work:^ idx:n :}
    work idx A-SLOT @ {: file:n :}
    file 0 < if 0 exit then
    -1 work idx A-SLOT !
-   file OS-FILE:CLOSE-ERRNO 0= if 0 exit then
-   OS-FILE:ERRNO ;
+   file A-CLOSE ;
 : A-CLEANUP ( ^u8 -- n ) {: work:^ :}
    work A-NEXT-CELL A-CLOSE-SLOT {: first:n :}
    work A-CUR-CELL A-CLOSE-SLOT {: second:n :}
@@ -242,18 +245,18 @@ A-WORK-BYTES TASK:+USERS A-WORK-SLOT u8
    code E-FS-PATH = code E-FFI-NUL = or if EINVAL exit then
    cause ;
 
-: A-READ-STEP ( ^u8 ^u8 n n -- n ) {: work:^ dst:^ count:n off:n :}
+: A-READ-STEP ( n ^u8 n n -- n ) {: file:n dst:^ count:n off:n :}
    begin
-      work A-CUR@ dst count off OS-FILE:PREAD {: got:n :}
+      file dst count off OS-FILE:PREAD {: got:n :}
       got 0 >= if got exit then
       OS-FILE:ERRNO dup A-INTERRUPTED = if drop else E-FS-IO ERRNO-STOP then
    again ;
-\ The bytes read into the room, which starts at the file's offset n, until it
-\ fills or read answers 0, and whether read answered 0.
-: A-READ-FILL ( ^u8 str n -- n bool ) {: work:^ room:str from:n :}
+\ The bytes read from file n1 into the room, which starts at the file's offset
+\ n2, until it fills or read answers 0, and whether read answered 0.
+: A-READ-FILL ( n str n -- n bool ) {: file:n room:str from:n :}
    0 begin dup room STR:LEN < while
       {: done:n :}
-      work room STR:DATA done + room STR:LEN done - from done + A-READ-STEP
+      file room STR:DATA done + room STR:LEN done - from done + A-READ-STEP
       {: got:n :}
       got 0= if done true exit then
       got room STR:LEN done - > if
@@ -261,22 +264,29 @@ A-WORK-BYTES TASK:+USERS A-WORK-SLOT u8
       then
       done got +
    repeat false ;
-\ The first room is fstat's size and a byte for EOF's probe. A file grown since
+\ File n1 appended to the vector, the first room n2 bytes. A file grown since
 \ fills it; each next room is all the read has taken, so the rooms double.
-: A-READ-CONTENT ( ^u8 ^VEC:vector<u8> -- ) {: work:^ v:^ :}
+: A-READ-CONTENT ( n ^VEC:vector<u8> n -- ) {: file:n v:^ first:n :}
    v VEC:COUNT {: base:n :}
-   work A-STAT-BUF LIBC-SIZE@ 1 + begin
+   first begin
       {: room:n :}
       v VEC:COUNT {: at:n :}
-      work v room VEC:EXTEND-N SPAN:$ at base - A-READ-FILL {: got:n ended:bool :}
+      file v room VEC:EXTEND-N SPAN:$ at base - A-READ-FILL {: got:n ended:bool :}
       ended if v at got + VEC:RESIZE-N exit then
       v VEC:COUNT base -
    again ;
-: A-READ-RUN ( fd str ^VEC:vector<u8> ^u8 -- fd str ^VEC:vector<u8> ^u8 )
-   {: anchor:fd src:str v:^ work:^ :}
-   anchor src work true A-OPEN-AT-RUN drop drop drop drop
-   work v A-READ-CONTENT
-   anchor src v work ;
+\ A-READ-CONTENT, then file n1 closed whatever it answers. The descriptor is a
+\ local, out of the work area: the vector's allocator may make an FS call that
+\ walks. A throw leaves the vector's count as it was.
+: A-READ-CLOSE ( n ^VEC:vector<u8> n -- ) {: file:n v:^ first:n :}
+   v VEC:COUNT {: old:n :}
+   [: file v first A-READ-CONTENT ;] catch {: code:n :}
+   ERRNO {: cause:n :}
+   file A-CLOSE {: closing:n :}
+   code 0= closing 0= and if 0 CAUSE! exit then
+   v old VEC:RESIZE-N
+   code 0<> if cause CAUSE!  code throw then
+   closing E-FS-IO ERRNO-STOP ;
 
 public
 \ A directory the user configured, its path resolved as the kernel resolves
@@ -317,18 +327,10 @@ public
 \ after a throw the vector holds what it held before.
 : READ-FILE-AT ( fd str ^VEC:vector<u8> -- )
    {: anchor:fd src:str v:^ :}
-   COMPILE-READS:MISS
-   0 CAUSE!
-   v VEC:COUNT {: old:n :}
-   A-WORK {: work:^ :}
-   anchor src v work [: A-READ-RUN ;] catch {: code:n :}
-   drop drop drop drop
-   ERRNO {: cause:n :}
-   work code cause A-SETTLE {: failed:n why:n :}
-   failed 0<> if v old VEC:RESIZE-N then
-   why CAUSE!
-   code 0<> if code throw then
-   failed 0<> if why failed ERRNO-STOP then ;
+   anchor src true false A-OPEN-AT 2drop {: file:n :}
+   \ The walk's A-REGULAR left the file's fstat in the work area.
+   0 A-WORK-SLOT A-STAT-BUF LIBC-SIZE@ 1 + {: first:n :}
+   file v first A-READ-CLOSE ;
 \ READ-FILE-AT's walk and regular check without the read, with its codes.
 : OPEN-FILE-AT ( fd str -- fd )
    true false A-OPEN-AT CAUSE! drop >FD ;

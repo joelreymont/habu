@@ -12,6 +12,7 @@ require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/fs-anchored.f
 require src/lib/reason.f
 require src/lib/memory.f                \ MEM-MAX-N for the join overflow tests
 require src/lib/heap.f
@@ -1218,14 +1219,17 @@ TYPED-VARIABLE FS-TEST-NESTED [ -- ]
 : FS-TEST-NESTED-PATH ( -- str )
    FS-TEST-BASE s" nested" FS-TEST-JOIN$ ;
 
+\ Once per run: ALLOC:INIT fills a record once.
+: FS-TEST-NESTER-INIT ( -- )
+   FS-TEST-NESTER BYTE-VIEW [: FS-TEST-NEST-ALLOC ;]
+   [: FS-TEST-NEST-RESIZE ;] [: FS-TEST-GROW-FREE ;] FS-TEST-NESTER ALLOC:INIT
+   [: ;] FS-TEST-NESTED ! ;
+
 \ FS:APPEND-FILE inside a read's vector growth leaves the read whole:
 \ READ-GROWING+ takes the line appended to the file it reads, READ-FILE+
 \ reads its file while the line goes to another, and each closes its own
 \ descriptor.
 : FS-TEST-READ-NESTED ( -- )
-   FS-TEST-NESTER BYTE-VIEW [: FS-TEST-NEST-ALLOC ;]
-   [: FS-TEST-NEST-RESIZE ;] [: FS-TEST-GROW-FREE ;] FS-TEST-NESTER ALLOC:INIT
-   [: ;] FS-TEST-NESTED !
    T-RESET
    FS-TEST-FREE-FD {: before:n :}
    FS-TEST-LINKS-PATH s" abc" FS:WRITE-ALL
@@ -1241,6 +1245,44 @@ TYPED-VARIABLE FS-TEST-NESTED [ -- ]
    w VEC:DELETE
    FS-TEST-NESTED-PATH FS:FILE-SIZE 2 FS-TEST=
    before FS-TEST-SAME-FD
+   FS-TEST-NESTED-PATH FS:REMOVE-FILE
+   FS-TEST-LINKS-PATH FS:REMOVE-FILE
+   T-FAILURES 0 FS-TEST= ;
+
+\ FS:OPEN-DIR inside FS:READ-FILE-AT's vector growth leaves the read whole: it
+\ reads its file and closes its descriptor.
+: FS-TEST-READ-AT-NESTED ( -- )
+   T-RESET
+   FS-TEST-FREE-FD {: before:n :}
+   FS-TEST-LINKS-PATH s" abc" FS:WRITE-ALL
+   FS-TEST-BASE FS:OPEN-DIR {: dir:fd :}
+   FS-TEST-NESTER VEC:NEW-BYTES {: v:^ :}
+   [: FS-TEST-BASE FS:OPEN-DIR FS:CLOSE-DIR ;] FS-TEST-NESTED !
+   [: dir s" links.txt" v FS:READ-FILE-AT ;] catch 0 FS-TEST=
+   v VEC:BYTES s" abc" FS-TEST$=
+   FS:ERRNO 0 FS-TEST=
+   v VEC:DELETE
+   dir FS:CLOSE-DIR
+   before FS-TEST-SAME-FD
+   FS-TEST-LINKS-PATH FS:REMOVE-FILE
+   T-FAILURES 0 FS-TEST= ;
+
+: FS-TEST-READ-BACK$ ( str -- str )
+   FS-TEST-READ-BUF FS-TEST-READ-CAP FS:READ-ALL
+   FS-TEST-READ-BUF swap >str ;
+
+\ FS:ATOMIC-WRITE-FILE inside FS:STAGE-CACHED's group growth leaves the file
+\ staged the group's: FS:PUBLISH-CACHED renames it over its target.
+: FS-TEST-STAGE-NESTED ( -- )
+   T-RESET
+   FS-TEST-LINKS-PATH s" old" FS:WRITE-ALL
+   FS-TEST-NESTER VEC:NEW-BYTES {: g:^ :}
+   [: FS-TEST-NESTED-PATH s" nested" FS:ATOMIC-WRITE-FILE ;] FS-TEST-NESTED !
+   [: FS-TEST-LINKS-PATH s" staged" FS-TEST-BASE g FS:STAGE-CACHED
+      g FS:PUBLISH-CACHED ;] catch 0 FS-TEST=
+   g VEC:DELETE
+   FS-TEST-LINKS-PATH FS-TEST-READ-BACK$ s" staged" FS-TEST$=
+   FS-TEST-NESTED-PATH FS-TEST-READ-BACK$ s" nested" FS-TEST$=
    FS-TEST-NESTED-PATH FS:REMOVE-FILE
    FS-TEST-LINKS-PATH FS:REMOVE-FILE
    T-FAILURES 0 FS-TEST= ;
@@ -1491,6 +1533,7 @@ public
 
 : FS-TEST-MAIN ( -- )
    FS-TEST-SETUP
+   FS-TEST-NESTER-INIT
    FS-TEST-PREPARE-FIXTURE
    FS-TEST-TRY-STAT
    FS-TEST-PATHS
@@ -1519,6 +1562,8 @@ public
    FS-TEST-READ-FILE
    FS-TEST-READ-GROWING
    FS-TEST-READ-NESTED
+   FS-TEST-READ-AT-NESTED
+   FS-TEST-STAGE-NESTED
    FS-TEST-READ-PROC
    FS-TEST-READ-SYSFS
    FS-TEST-PARALLEL
