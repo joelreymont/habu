@@ -1,11 +1,13 @@
 \ curl.f - HTTPS client over libcurl's easy interface: one request and one
 \ response, with no retry policy, payload format or URL construction, and no
 \ credential but one a URL or header line carries, a proxy's sent only on its
-\ 407 under PROXY-AUTH-ANY!; TLS, redirects, proxies and the CA bundle are
-\ libcurl's, but no proxy carries a request to localhost, 127.0.0.0/8 or ::1,
-\ nor to a host that NO-PROXY!, else no_proxy and NO_PROXY as the process
-\ started, names. Every setter but BORROW-BODY! copies its span before it
-\ returns.
+\ 407 under PROXY-AUTH-ANY!; a socks5 proxy is offered no authentication and,
+\ with its URL's credentials, user and password only, never GSS-API, so never
+\ the logged-on user's Kerberos credentials. TLS, redirects, proxies and the
+\ CA bundle are libcurl's, but no proxy carries a request to localhost,
+\ 127.0.0.0/8 or ::1, nor to a host that NO-PROXY!, else no_proxy and NO_PROXY
+\ as the process started, names. Every setter but BORROW-BODY! copies its span
+\ before it returns.
 \
 \ A handle under HTTPS-DIRECT! speaks HTTPS alone, follows no redirect, takes
 \ no proxy, whatever the environment names, and no pooled connection, and
@@ -249,6 +251,7 @@ OPT-LONG 74 + constant OPT-FRESH-CONNECT  \ CURLOPT_FRESH_CONNECT
 OPT-LONG 80 + constant OPT-HTTPGET        \ CURLOPT_HTTPGET
 OPT-LONG 99 + constant OPT-NO-SIGNAL      \ CURLOPT_NOSIGNAL
 OPT-LONG 111 + constant OPT-PROXY-AUTH    \ CURLOPT_PROXYAUTH
+OPT-LONG 267 + constant OPT-SOCKS5-AUTH   \ CURLOPT_SOCKS5_AUTH
 OPT-LONG 155 + constant OPT-TIMEOUT-MS    \ CURLOPT_TIMEOUT_MS
 OPT-LONG 156 + constant OPT-CONNECT-MS    \ CURLOPT_CONNECTTIMEOUT_MS
 OPT-LONG 227 + constant OPT-EXPECT-100-MS \ CURLOPT_EXPECT_100_TIMEOUT_MS
@@ -262,7 +265,10 @@ OPT-LONG 261 + constant OPT-PROXY-SSL-OPTIONS \ CURLOPT_PROXY_SSL_OPTIONS
 \ A proxy's answer to CONNECT is never a reply's header block.
 OPT-LONG 265 + constant OPT-NO-CONNECT-HEADERS \ CURLOPT_SUPPRESS_CONNECT_HEADERS
 2 constant SSL-NO-REVOKE                  \ CURLSSLOPT_NO_REVOKE
-16 invert constant AUTH-ANY               \ CURLAUTH_ANY, all but CURLAUTH_DIGEST_IE
+\ CURLAUTH_ANY: all but CURLAUTH_DIGEST_IE and CURLAUTH_HTTPSIG, in libcurl's
+\ 32 bits.
+16 256 or invert $FFFFFFFF and constant AUTH-ANY
+1 constant AUTH-BASIC                     \ CURLAUTH_BASIC
 OPT-FUNCTION 148 + constant OPT-SOCKOPT   \ CURLOPT_SOCKOPTFUNCTION
 OPT-OBJECT 149 + constant OPT-SOCKOPT-DATA \ CURLOPT_SOCKOPTDATA
 OPT-FUNCTION 163 + constant OPT-OPEN-SOCKET    \ CURLOPT_OPENSOCKETFUNCTION
@@ -1335,9 +1341,13 @@ CALLBACK: DEBUG-PIECE ( n i32 str n -- i32 ) 0 FALLBACK ;CALLBACK
 \ No signals inside a tasked engine. OPEN-SOCKET takes a dead connection out of
 \ the pool. TLS, the handle's and its proxy's, checks no revocation on any
 \ target, as libcurl on OpenSSL never does; Schannel otherwise would.
-\ Verbose, the handle logs to DEBUG-PIECE, never to stderr.
+\ Verbose, the handle logs to DEBUG-PIECE, never to stderr. A socks5 greeting
+\ offers user/password, not libcurl's default GSS-API too, which a libcurl
+\ built with GSS-API or SSPI, as Windows' is, would answer with the logged-on
+\ user's Kerberos credentials.
 : DEFAULTS ( n -- n ) {: easy:n :}
    easy OPT-NO-SIGNAL 1 SETOPT-NUM dup CURLE-OK <> if exit then drop
+   easy OPT-SOCKS5-AUTH AUTH-BASIC SETOPT-NUM dup CURLE-OK <> if exit then drop
    easy OPT-SSL-OPTIONS SSL-NO-REVOKE SETOPT-NUM dup CURLE-OK <> if exit then drop
    easy OPT-PROXY-SSL-OPTIONS SSL-NO-REVOKE SETOPT-NUM
    dup CURLE-OK <> if exit then drop

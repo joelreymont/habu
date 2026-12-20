@@ -412,6 +412,7 @@ variable CLOSED-LISTENER                \ opened only to learn a free port, then
 variable CLOSED-PORT
 variable PLAIN-LISTENER                 \ the one-shot peer that answers TLS with plain HTTP
 variable PLAIN-PORT
+variable GREETING-U                     \ the socks5 peer's greeting bytes, in PLAIN-BUF
 variable CEILING-HITS                   \ requests a ceiling cut, those that got out
 variable DRIBBLE-ENDS                   \ dribbles served to the end or cut by the client
 variable STREAM-ACK                     \ the peer may finish only after NEXT delivered
@@ -3532,6 +3533,79 @@ HB-TARGET-MACOS? [if]
    TASK:THROW@ RETHROW ;
 
 
+\ want more bytes of the socks5 greeting, after those PLAIN-BUF holds.
+: GREETING-READ ( TCP4:connection n -- bool ) {: conn:TCP4:connection want:n :}
+   conn PLAIN-BUF GREETING-U @ + want TCP4:TRANSFER-BYTES TCP4:READ-EXACT
+   MATCH TCP4:read-result
+      data OF BLEN>N GREETING-U +! true ENDOF
+      closed OF drop false ENDOF
+      failed OF SERVER-FAILED false ENDOF
+   ;MATCH ;
+
+
+\ A socks5 peer reads the client's greeting, its version, method count and
+\ methods, into PLAIN-BUF, and refuses every method offered.
+: SOCKS-SERVE ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   0 GREETING-U !
+   conn 2 GREETING-READ if
+      conn PLAIN-BUF 1 + c@ GREETING-READ if
+         conn S\" \x05\xFF" TCP4:WRITE SERVER-STATUS
+      then
+   then
+   conn TCP4:CLOSE PEER-STATUS ;
+
+
+: SOCKS-ACCEPTED ( TCP4:connection TCP4:address TCP4:port -- )
+   {: conn:TCP4:connection peer:TCP4:address peer-port:TCP4:port :}
+   conn SOCKS-SERVE ;
+
+
+: SOCKS-WORK ( -- )
+   PLAIN-LISTENER @ TCP4:>LISTENER {: listener:TCP4:listener :}
+   listener TCP4:ACCEPT
+   MATCH TCP4:accept-result
+      accepted OF SOCKS-ACCEPTED ENDOF
+      failed OF SERVER-FAILED ENDOF
+   ;MATCH
+   listener TCP4:CLOSE-LISTENER SERVER-STATUS ;
+
+
+\ socks5h, so the name goes to the proxy: under socks5 libcurl resolves
+\ origin.invalid itself and fails before the greeting.
+: SOCKS-PROXY$ ( -- str )
+   SB-RESET
+   s" socks5h://user:secret@127.0.0.1:" SB-APPEND
+   PLAIN-PORT @ FMT:SB-U
+   SB$ ;
+
+
+\ One request through the socks5 peer, whose greeting lands in PLAIN-BUF.
+: SOCKS-FETCH ( CURL:handle -- ) {: subject:CURL:handle :}
+   s" a listener for the socks5 peer opens on loopback" T-LABEL
+   PLAIN-LISTENER PLAIN-PORT LISTEN-LOOPBACK TTRUE
+   ['] SOCKS-WORK PLAIN-TASK TASK:ACTIVATE
+   subject SOCKS-PROXY$ CURL:PROXY! EXPECT-OK
+   subject s" http://origin.invalid/" CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   PLAIN-TASK AWAIT-END PLAIN-TASK TASK:KILL ;
+
+
+\ The greeting is version 5 and two methods, no authentication and
+\ user/password, on a new handle and after RESET. By default libcurl on
+\ Windows, built with SSPI, offers GSS-API, method 1, too, which DEFAULTS turns
+\ off; the pinned Linux library has no GSS-API.
+: TEST-SOCKS5-AUTH ( -- )
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject SOCKS-FETCH
+   s" a socks5 proxy with credentials is offered methods 0 and 2 alone" T-LABEL
+   PLAIN-BUF GREETING-U @ >str S\" \x05\x02\x00\x02" T$=
+   subject CURL:RESET EXPECT-OK
+   subject SOCKS-FETCH
+   subject CURL:CLEANUP
+   s" ... and still after RESET" T-LABEL
+   PLAIN-BUF GREETING-U @ >str S\" \x05\x02\x00\x02" T$= ;
+
+
 : PLAIN-ANSWER$ ( -- str )
    S\" HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n" ;
 
@@ -6635,6 +6709,7 @@ HB-TARGET-MACOS? 0= [if]
    TEST-VERSION
    TEST-PROXY-CAUSE
    TEST-PROXY-AUTH
+   TEST-SOCKS5-AUTH
    TEST-CONNECT-STATUS
    TEST-USED-PROXY
    TEST-TUNNEL-REJECTED
@@ -6710,6 +6785,7 @@ HB-TARGET-MACOS? [if]
    TEST-MALFORMED
    TEST-PROXY-CAUSE
    TEST-PROXY-AUTH
+   TEST-SOCKS5-AUTH
    TEST-CONNECT-STATUS
    TEST-USED-PROXY
    TEST-TLS-PLAIN
