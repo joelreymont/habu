@@ -3,15 +3,17 @@
 \ a Scripting.FileSystemObject, then the tool spawned on manifests under
 \ TMPDIR naming members of scrrun.dll, ieframe.dll and a type library made
 \ there, IWebBrowser2.ClientToWindow's word called on a WebBrowser control
-\ and IProbeStep.Next's on a com-object.f object. Windows only: run it with
-\ the Windows hb's --load from the tree's root with TMPDIR set; it needs COM,
-\ so it runs in no suite. Fails on: a vtable slot read from the wrong
-\ interface of the chain; a BSTR, bool or integer argument or answer staged
-\ or read wrong; an [in, out] integer not taken and answered through its
-\ cell; an [in, out] long or double answered as taken, not as the member
-\ wrote it; an interface answered as another; a property put not reaching
-\ its slot; a cast through QUERY with a wrong IID; an upcast to COM:unknown
-\ not public or not the object's; an interface's typed null not written or not
+\ and IProbeStep's Next and Bump words on a com-object.f object. Windows
+\ only: run it with the Windows hb's --load from the tree's root with TMPDIR
+\ set; it needs COM, so it runs in no suite. Fails on: a vtable slot read
+\ from the wrong interface of the chain; a BSTR, bool or integer argument or
+\ answer staged or read wrong; an [in, out] integer not taken and answered
+\ through its cell; an [in, out] long or double answered as taken, not as
+\ the member wrote it; an [in] long* not taken as the caller's bytes, which
+\ the member writes, or the [retval] beside it not answered; an interface
+\ answered as another; a property put not reaching its slot; a cast through
+\ QUERY with a wrong IID; an upcast to COM:unknown not
+\ public or not the object's; an interface's typed null not written or not
 \ null; the fixture not what the tool writes below its header; the header not
 \ each fact once, exactly: the tool, the library's name, its path as given,
 \ LIBID, version and SHA-256, the manifest, the command line with an argument
@@ -341,8 +343,18 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    vt d 8 + LE:U16!
    d ;
 
+\ HRESULT Bump([in] long* count, [out, retval] long* total) as the second
+\ function.
+: STEP-BUMP ( ^ARENA:arena COM:unknown -- )
+   {: a:^ info:COM:unknown :}
+   a 64 ZEROS {: ps:^ :}
+   a COM:VT-I4 POINTEE FFI:>CELL COM:VT-PTR FLAG-IN ps ELEM!
+   a COM:VT-I4 POINTEE FFI:>CELL COM:VT-PTR
+   FLAG-OUT FLAG-RETVAL or ps 32 + ELEM!
+   a info 1 ps 2 a s" Bump" s" count" s" total" NAMES ADD-FUNC ;
+
 \ interface IProbeStep : IUnknown {
-\ HRESULT Next([in, out] long* count, [in, out] double* size) }.
+\ HRESULT Next([in, out] long* count, [in, out] double* size); Bump }.
 : STEP-IFACE ( ^ARENA:arena COM:unknown -- )
    {: a:^ lib:COM:unknown :}
    a lib s" IProbeStep" STEP-IID NEW-IFACE {: info:COM:unknown :}
@@ -351,6 +363,7 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    a COM:VT-I4 POINTEE FFI:>CELL COM:VT-PTR io ps ELEM!
    a COM:VT-R8 POINTEE FFI:>CELL COM:VT-PTR io ps 32 + ELEM!
    a info 0 ps 2 a s" Next" s" count" s" size" NAMES ADD-FUNC
+   a info STEP-BUMP
    a info LAY-OUT ;
 
 \ Names the library ComBindProbe, makes its types and saves it.
@@ -552,7 +565,8 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    v s\"    s\"  \" type y FMT:INT$ type cr ;" LINE+
    v PROGRAM-END ;
 
-\ The IProbeStep object's lines: its Next writes count + 1 and size * 2.
+\ The IProbeStep object's lines: its Next writes count + 1 and size * 2,
+\ its Bump count + 100 and answers count + 7.
 : STEP-OBJECT ( ^VEC:vector<u8> -- )
    {: v:^ :}
    v s" require src/lib/com-object.f" LINE+
@@ -560,7 +574,7 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    v s" require src/lib/ieee754.f" LINE+
    v s" require src/lib/le.f" LINE+
    v s" require src/lib/task.f" LINE+
-   v s" create STEP-VTBL 4 cells allot" LINE+
+   v s" create STEP-VTBL 5 cells allot" LINE+
    v s" : NEXT-IMPL ( n ^u8 ^u8 -- n )" LINE+
    v s"    {: this:n count:^ size:^ :}" LINE+
    v s"    count LE:S32@ 1+ count LE:U32!" LINE+
@@ -569,10 +583,18 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    v s"    0 ;" LINE+
    v s" CALLBACK: ON-NEXT ( n ^u8 ^u8 -- u32 ) $8000FFFF FALLBACK ;CALLBACK" LINE+
    v s" ' NEXT-IMPL ON-NEXT-BODY !" LINE+
+   v s" : BUMP-IMPL ( n ^u8 ^u8 -- n )" LINE+
+   v s"    {: this:n count:^ total:^ :}" LINE+
+   v s"    count LE:S32@ 7 + total LE:U32!" LINE+
+   v s"    count LE:S32@ 100 + count LE:U32!" LINE+
+   v s"    0 ;" LINE+
+   v s" CALLBACK: ON-BUMP ( n ^u8 ^u8 -- u32 ) $8000FFFF FALLBACK ;CALLBACK" LINE+
+   v s" ' BUMP-IMPL ON-BUMP-BODY !" LINE+
    v s" : STEP ( ^ARENA:arena -- SCRIPTING:probe-step )" LINE+
    v s"    {: a:^ :}" LINE+
    v s"    STEP-VTBL BYTE-VIEW COM:UNKNOWN-ENTRIES" LINE+
    v s"    ON-NEXT TASK:CALLER-CONTEXT FFI-CB:ENTRY STEP-VTBL 3 cells + !" LINE+
+   v s"    ON-BUMP TASK:CALLER-CONTEXT FFI-CB:ENTRY STEP-VTBL 4 cells + !" LINE+
    v s"    a a STEP-VTBL BYTE-VIEW SCRIPTING:PROBE-STEP-IID 1 COM:OBJECT" LINE+
    v s"    SCRIPTING:>PROBE-STEP ;" LINE+ ;
 
@@ -586,6 +608,21 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    v s"    a a STEP 41 1.5 SCRIPTING:PROBE-STEP-NEXT {: count:n size:r :}" LINE+
    v s\"    s\" answers \" type count FMT:INT$ type" LINE+
    v s\"    s\"  \" type size 2 FMT:F.N cr ;" LINE+
+   v PROGRAM-END ;
+
+\ A program that prints what the Bump word of the file at `out` answers on
+\ the IProbeStep object for bytes holding 41, and what they then hold.
+: REF-CALLER$ ( ^ARENA:arena str -- str )
+   PROGRAM {: v:^ :}
+   v STEP-OBJECT
+   v s" : CALL-MEMBER ( ^ARENA:arena -- )" LINE+
+   v s"    {: a:^ :}" LINE+
+   v s"    a STEP {: st:SCRIPTING:probe-step :}" LINE+
+   v s"    a 4 ARENA:ALLOC drop {: count:^u8 :}" LINE+
+   v s"    41 count LE:U32!" LINE+
+   v s"    a st count SCRIPTING:PROBE-STEP-BUMP {: total:n :}" LINE+
+   v s\"    s\" answers \" type total FMT:INT$ type" LINE+
+   v s\"    s\"  \" type count LE:S32@ FMT:INT$ type cr ;" LINE+
    v PROGRAM-END ;
 
 \ Binds the manifest's text from the library to `out`, stripping I, and
@@ -634,6 +671,17 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    s" the word called answers the numbers the member wrote" T-LABEL
    a out  a out STEP-CALLER$  s" answers 42 3.00" PRINTS ;
 
+\ IProbeStep.Bump's [in] long* beside an [out, retval] long*, on an object
+\ whose Bump writes a number other than the one it reads, and answers a third.
+: TEST-BY-REF ( CMD:command ^ARENA:arena -- CMD:command )
+   {: a:^ :}
+   a s" com-bind-case.f" TMP-PATH {: out:str :}
+   s" an [in] long* is taken as the caller's bytes" T-LABEL
+   a a PROBE-PATH s\" IProbeStep.Bump\n" out
+   s" PROBE-STEP-BUMP ( ^ARENA:arena probe-step ^u8 -- n )" BOUND
+   s" the word answers the [retval]; the member writes the caller's bytes" T-LABEL
+   a out  a out REF-CALLER$  s" answers 48 141" PRINTS ;
+
 \ IWebBrowser2.ExecWB's last parameter is an [in, out, optional] VARIANT*.
 : TEST-IN-OUT ( CMD:command ^ARENA:arena -- CMD:command )
    {: a:^ :}
@@ -643,6 +691,7 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    WRITES
    a TEST-CALL
    a TEST-WRITTEN
+   a TEST-BY-REF
    s" an [in, out] BSTR is rejected" T-LABEL
    a a PROBE-PATH s\" IProbeCell.Text\n" s" I" 65
    s" :1: `IProbeCell.Text` has a parameter of a type no binding maps" REJECTS

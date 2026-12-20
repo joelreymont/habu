@@ -9,9 +9,15 @@
 \ signatures name get constants. A name is the library's in kebab case, a
 \ digit kept with the word before it, PREFIX stripped from interface names.
 \ An in-parameter is taken in order and the [retval] answered first, then the
-\ other out-parameters in order. An [in, out] pointer to a number is taken as
-\ an in-parameter and answered as an out-parameter, through a cell holding the
-\ number taken; one to a VARIANT is taken as the caller's VARIANT. A member
+\ other out-parameters in order; a parameter flagged neither in nor out is an
+\ in-parameter. An [out] or [in, out] pointer to a number crosses in a cell,
+\ holding 0 or the number taken, and the word answers the number the member
+\ left there. An [in] pointer to a number is taken as the caller's bytes, as
+\ many as the member reads, and is not answered: a proxy copies nothing back
+\ through it. The library does not say how many numbers a pointer reaches, so
+\ a member that writes more than one through an [out] or [in, out] one
+\ overruns its cell; leave it out of the manifest. An [in] or [in, out]
+\ pointer to a VARIANT is taken as the caller's VARIANT. A member
 \ whose signature holds a type no binding maps is rejected, and no file is
 \ written. The file opens with one header, each fact once: that tools/com-bind.f
 \ wrote its COM bindings, the library's name, the --typelib path as given, the
@@ -64,6 +70,7 @@ private
 9 constant C-ARRAY
 10 constant C-ENUM
 11 constant C-VARIANT-REF
+12 constant C-BYTES
 
 \ The generated file's private helpers a member's code calls, in the order
 \ they are written; up to USE-ARRAY-AT each is one line.
@@ -316,12 +323,12 @@ TYPED-VARIABLE JOB ^job
    ;MATCH ;
 
 : MAPPED-HELP ( -- )
-   s" the bindings map BSTR, the integer types, ERROR, BOOL, R8, R4, enums, interfaces, VARIANT and SAFEARRAY, and [in, out] only those but BSTR, interfaces and SAFEARRAY; drop the member from the manifest"
+   s" the bindings map BSTR, the integer types, ERROR, BOOL, R8, R4, enums, interfaces, VARIANT and SAFEARRAY, and by reference, [in] or [in, out], only those but BSTR, interfaces and SAFEARRAY; drop the member from the manifest"
    STOP-DATA ;
 
 : DIRECTION ( ^COM:param -- n ) COM-PARAM:FLAGS @ FLAG-IN FLAG-OUT or and ;
 
-\ Out and not in: an [in, out] parameter is taken as an in-parameter, and
+\ Out and not in: any other parameter is taken as an in-parameter, and
 \ answered too when CELLED?.
 : OUT? ( ^COM:param -- bool ) DIRECTION FLAG-OUT = ;
 
@@ -733,8 +740,8 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    d POINTER? 0= if false exit then
    d INNER-TYPE CLASS CELL-CLASS? ;
 
-\ An [in, out] pointer crosses only as the caller's VARIANT, updated in
-\ place, or CELLED?.
+\ A pointer taken crosses as CELLED?, as the caller's VARIANT, updated in
+\ place, or, [in] only, as the caller's bytes or an interface.
 : IN-CLASS ( ^COM:param -- n )
    {: p:^ :}
    p COM-PARAM:DESC @ UNALIASED {: d:^ :}
@@ -742,6 +749,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    d POINTER? if
       d INNER-TYPE COM-DESC:VT @ COM:VT-VARIANT = if C-VARIANT-REF exit then
       p IN-OUT? if C-NONE exit then
+      d INNER-TYPE CLASS CELL-CLASS? if C-BYTES exit then
    then
    d CLASS ;
 
@@ -1216,6 +1224,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       C-TYPED of p VALUE-DESC INNER-TYPE COM-DESC:NAME @ +TYPE-NAME endof
       C-VARIANT of s" ^COM:value" +$ endof
       C-VARIANT-REF of s" ^COM:value" +$ endof
+      C-BYTES of s" ^u8" +$ endof
       C-ARRAY of s" COM:array" +$ endof
    endcase ;
 
@@ -1324,6 +1333,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       C-R4 of s"  COM:PASS-R4" endof
       C-UNKNOWN of s"  UNKNOWN>N COM:PASS" endof
       C-VARIANT-REF of s"  FFI:>CELL COM:PASS" endof
+      C-BYTES of s"  FFI:>CELL COM:PASS" endof
       C-ARRAY of s"  ARRAY>N COM:PASS" endof
       C-TYPED of
          s"  " +$ p VALUE-DESC INNER-TYPE COM-DESC:NAME @ +STEM
