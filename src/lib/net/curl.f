@@ -30,8 +30,8 @@
 \ A handle IMPERSONATE-INIT makes is libcurl-impersonate's, a second libcurl
 \ on BoringSSL whose curl_easy_impersonate presents a browser's TLS ClientHello,
 \ HTTP/2 settings and header lines, loaded at the first such handle; every
-\ other handle is the system libcurl's. A CURL* reaches only the library that
-\ made it, so the loop drives a multi handle of each and polls the system one
+\ other handle is the plain libcurl's. A CURL* reaches only the library that
+\ made it, so the loop drives a multi handle of each and polls the plain one
 \ with the other's descriptors joined. Such a handle decodes the body the
 \ browser's Accept-Encoding line asks for, as a COMPRESSED! one does. It
 \ sends GREASE for ECH, whatever the target, so its ClientHello waits for no DNS
@@ -96,8 +96,20 @@
 \ loop then wakes the main thread, whose AWAIT, NEXT-TAKE or STOP-ASK runs
 \ PROCESS:STOP there and has the poll carry STOP-FD again.
 \
-\ On Windows the library is libcurl-x64.dll, the build docs/bootstrap.md pins,
-\ opened beside the program's .exe; elsewhere it is the system's libcurl. On
+\ The plain library is of one of two classes, chosen by the target as the
+\ program is built. Pinned, on Linux and Windows, it is the build
+\ docs/bootstrap.md pins for the target, opened from the program's own
+\ directory and from nowhere else: libcurl-x64.dll, curl's curl-for-win
+\ build, on Windows; libcurl.so.4, upstream curl 8.24.0 built on the host
+\ against its OpenSSL, on Linux. hb-build copies it beside the program from
+\ the bundle directory. The first INIT or LOOP-START throws E-VERSION when the
+\ library opened is not the version pinned, and the first IMPERSONATE-INIT
+\ when libcurl-impersonate is not; this class's rules are 8.24's. System, on
+\ macOS, where no build is pinned, it is the system's libcurl, unpinned and
+\ unchecked, under the rules older releases need: the errno mark, the
+\ cleared message, the pause limit, the obs-fold join and a rejection named
+\ by the check's mark alone. Each word the classes define apart is chosen by
+\ `HB-TARGET-MACOS?` and says its class. On
 \ Windows TLS is Windows' own (Schannel): its protocol versions, cipher policy
 \ and trust, TLS 1.3 only where Windows has it; CA! trusts its certificates
 \ alone; IDN is Windows'; and there is no impersonating handle. No target checks
@@ -127,6 +139,7 @@ require src/lib/pool.f
 require src/lib/map-core.f
 require src/lib/map.f
 require src/lib/reason.f
+require src/lib/fmt.f
 require src/lib/process.f
 require src/os/env-base.f
 
@@ -192,6 +205,7 @@ E-CURL-OPERAND constant E-OPERAND
 E-CURL-STATE constant E-STATE
 E-CURL-LOOP constant E-LOOP
 E-CURL-RESULT constant E-RESULT
+E-CURL-VERSION constant E-VERSION
 
 \ A C long option's largest value: 32 bits on Windows, 64 elsewhere.
 HB-TARGET-WINDOWS? [if] $7FFFFFFF constant MAX-TIMEOUT [then]
@@ -314,10 +328,16 @@ $48 TASK:+USERS IO-STORAGE u8
 \ CURLM* is opaque like CURL*; every multi answer is a CURLMcode.
 package LIBCURL
 public
-HB-TARGET-WINDOWS? [if] LIBRARY libcurl-x64.dll [then]
-HB-TARGET-WINDOWS? 0= [if] VERSIONED-LIBRARY curl 4 [then]
+HB-TARGET-WINDOWS? [if] LIBRARY $ORIGIN/libcurl-x64.dll [then]
+HB-TARGET-LINUX? [if] LIBRARY $ORIGIN/libcurl.so.4 [then]
+\ System class (macOS): the system's libcurl, wherever the loader finds it.
+HB-TARGET-MACOS? [if] VERSIONED-LIBRARY curl 4 [then]
 
 FUNCTION: GLOBAL-INIT curl_global_init ( n -- i32 ) ;FUNCTION
+\ Pinned class (Linux, Windows): the version check's.
+HB-TARGET-MACOS? 0= [if]
+FUNCTION: VERSION-INFO curl_version_info ( n -- ^u8 ) ;FUNCTION
+[then]
 FUNCTION: EASY-INIT curl_easy_init ( -- n ) ;FUNCTION
 FUNCTION: EASY-CLEANUP curl_easy_cleanup ( n -- ) ;FUNCTION
 FUNCTION: EASY-RESET curl_easy_reset ( n -- ) ;FUNCTION
@@ -354,6 +374,10 @@ public
 VERSIONED-LIBRARY curl-impersonate 4
 
 FUNCTION: GLOBAL-INIT curl_global_init ( n -- i32 ) ;FUNCTION
+\ Pinned class (Linux, Windows): the version check's.
+HB-TARGET-MACOS? 0= [if]
+FUNCTION: VERSION-INFO curl_version_info ( n -- ^u8 ) ;FUNCTION
+[then]
 FUNCTION: EASY-INIT curl_easy_init ( -- n ) ;FUNCTION
 FUNCTION: EASY-IMPERSONATE curl_easy_impersonate ( n ^u8 i32 -- i32 ) ;FUNCTION
 FUNCTION: EASY-CLEANUP curl_easy_cleanup ( n -- ) ;FUNCTION
@@ -597,6 +621,29 @@ CAST: >BYTES ( n -- ^u8 )
 16 constant S.ENDED
 \ 0 none, VALID-WHOLE a response's, VALID-EARLY a stream's once its body began
 24 constant S.VALID
+\ Pinned class (Linux, Windows; the header says why): libcurl 8.24 keeps
+\ the transfer's own errno, so the record holds no errno and no mark.
+HB-TARGET-MACOS? 0= [if]
+\ 1 + the connections the transfer had made when the check last rejected an
+\ address in it, 0 when it rejected none
+32 constant S.REJECTED
+40 constant S.CONNECTION
+48 constant S.PUBLIC        \ 1 while the handle is under PUBLIC-ONLY!
+56 constant S.TARGET        \ an impersonating handle's browser target
+64 constant S.TYPE          \ TYPE!'s one-line list, 0 when unset
+72 constant S.SENT          \ the list a typed transfer sends, 0 when none
+80 constant S.COOKIES       \ the cookie pairs the last request carried
+88 constant S.SCAN          \ where the scan of the request's header lines is
+96 constant S.NOPROXY       \ NO-PROXY!'s list, none for the environment's
+104 constant S.GATE         \ HEADER-GATE!'s quotation, 0 when none
+112 constant S.GATE-ARG     \ the ^x HEADER-GATE! gave with it
+120 constant S.GATED        \ 1 once the gate refused this transfer's reply
+128 constant S.PERFORM      \ PERFORM's record while its transfer runs, else 0
+136 constant S.BODY         \ 1 once BODY! or BORROW-BODY! set a body
+144 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
+[then]
+\ System class (macOS): the record keeps the transfer's errno and its mark.
+HB-TARGET-MACOS? [if]
 32 constant S.REJECTED      \ 1 once the check rejected an address in this transfer
 40 constant S.CONNECTION
 48 constant S.ERRNO         \ the transfer's own OS errno, as it ended
@@ -616,6 +663,7 @@ CAST: >BYTES ( n -- ^u8 )
 144 constant S.PERFORM      \ PERFORM's record while its transfer runs, else 0
 152 constant S.BODY         \ 1 once BODY! or BORROW-BODY! set a body
 160 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
+[then]
 256 constant CAUSE-BYTES    \ CURL_ERROR_SIZE
 S.CAUSE CAUSE-BYTES + constant STATE-BYTES
 1 constant VALID-WHOLE
@@ -679,6 +727,48 @@ CAST: GATE-ARG-SLOT ( ^n -- ^^x )
    0 state S.GATE STATE-FIELD LE:U64!
    0 state S.GATE-ARG STATE-FIELD LE:U64! ;
 
+\ Pinned class (Linux, Windows): libcurl 8.24 starts a transfer's errno and a
+\ resend's message afresh; a rejection names a failure with no connection since.
+HB-TARGET-MACOS? 0= [if]
+\ The connection easy's request goes out on, -1 when libcurl names none.
+: CONNECTION-READ ( n -- ) {: easy:n :}
+   INFO-CELL CELL-CLEAR
+   easy INFO-CONNECTION INFO-CELL GETINFO-CELL
+   CURLE-OK = if INFO-CELL LE:U64@ else -1 then
+   easy STATE-GET STATE-CONNECTION! ;
+
+
+\ What a transfer about to start keeps of the handle's last one: nothing.
+: STATE-BEGIN ( n -- ) {: state:n :}
+   state STATE-CLEAR-RESPONSE
+   0 state S.ENDED STATE-FIELD LE:U64!
+   0 state STATE-REJECTED!
+   -1 state STATE-CONNECTION!
+   0 state S.COOKIES STATE-FIELD LE:U64!
+   0 state S.SCAN STATE-FIELD LE:U64!
+   0 state S.CAUSE STATE-FIELD c! ;
+
+
+\ The connections easy's transfer opened, as CONNECTS answers.
+: CONNECTS-NOW ( n -- n ) {: easy:n :}
+   INFO-CELL CELL-CLEAR
+   easy INFO-CONNECTS INFO-CELL GETINFO-CELL CURLE-OK <> if E-RESULT throw then
+   INFO-CELL LE:U64@ ;
+
+\ libcurl answers CURLE_COULDNT_CONNECT once no address it tried connected,
+\ and also for a tunnel its proxy refused, once one had; the check's mark
+\ names a rejected address only while the transfer has made no connection
+\ since, at any hop of it.
+: REJECTED-RC ( n n n -- n ) {: easy:n state:n rc:n :}
+   rc CURLE-COULDNT-CONNECT <> if rc exit then
+   state S.REJECTED STATE-FIELD LE:U64@ {: mark:n :}
+   mark 0= if rc exit then
+   easy CONNECTS-NOW 1+ mark <> if rc exit then
+   NOT-PUBLIC-RC ;
+[then]
+\ System class (macOS): an older release needs the errno marked and settled,
+\ the message cleared at each connection read, and the rejection's mark alone.
+HB-TARGET-MACOS? [if]
 : ERRNO-NOW ( n -- n ) {: easy:n :}
    INFO-CELL CELL-CLEAR
    easy INFO-OS-ERRNO INFO-CELL GETINFO-CELL
@@ -727,6 +817,7 @@ CAST: GATE-ARG-SLOT ( ^n -- ^^x )
    rc CURLE-COULDNT-CONNECT <> if rc exit then
    state S.REJECTED STATE-FIELD LE:U64@ 0= if rc exit then
    NOT-PUBLIC-RC ;
+[then]
 
 : SLOT-DROP ( ^nullable<VEC:vector<u8>> -- ) {: slot:^ :}
    slot @ MATCH nullable
@@ -951,9 +1042,45 @@ SCRATCH-VARIABLE GLOBAL-DONE
 SCRATCH-VARIABLE IMPERSONATE-DONE
 
 
+\ Pinned class (Linux, Windows; the header says why): the version check.
+HB-TARGET-MACOS? 0= [if]
+\ The version_num, $XXYYZZ for curl XX.YY.ZZ, of the build docs/bootstrap.md
+\ pins: curl 8.24.0, and curl-impersonate 2.4.2's curl 8.23.0.
+$081800 constant PINNED
+$081700 constant IMPERSONATE-PINNED
+
+\ CURLVERSION_FIRST: every age of the answered record has version_num, a u32,
+\ at offset 16 on a 64-bit target.
+0 constant VERSION-FIRST
+16 constant VERSION-NUM-OFF
+
+\ Appends version_num v as major.minor.patch.
+: VERSION-PUT ( n -- ) {: v:n :}
+   v 16 rshift FMT:INT$ REASON:APPEND  s" ." REASON:APPEND
+   v 8 rshift 255 and FMT:INT$ REASON:APPEND  s" ." REASON:APPEND
+   v 255 and FMT:INT$ REASON:APPEND ;
+
+\ Throws E-CURL-VERSION, naming the version found and the version pinned and
+\ ending with the fix, unless the curl_version_info record at info, of the
+\ library name, holds pinned.
+: VERSION-CHECK ( ^u8 n str str -- ) {: info:^ pinned:n name:str fix:str :}
+   info VERSION-NUM-OFF + LE:U32@ {: found:n :}
+   found pinned = if exit then
+   REASON:OPEN
+   name REASON:APPEND  s"  " REASON:APPEND  found VERSION-PUT
+   s"  opened where " REASON:APPEND  pinned VERSION-PUT
+   s"  is pinned" REASON:APPEND  REASON:FIX  fix REASON:APPEND
+   E-CURL-VERSION REASON:STOP ;
+
+: LIBCURL-CHECK ( n -- ) {: pin:n :}
+   VERSION-FIRST LIBCURL:VERSION-INFO pin s" libcurl"
+   s" place the build docs/bootstrap.md pins beside the program" VERSION-CHECK ;
+[then]
+
 \ Two curl_global_init calls may not overlap, and no task goes on before the
 \ first has ended: the flag is stored after it, under CURL-LOCK. A library
-\ that does not open throws out of the call.
+\ that does not open, or on a pinned target is not the version pinned, throws
+\ out of the call and leaves the flag clear.
 : GLOBAL-INIT-LOCKED ( ^n [ n -- n ] -- n ) {: done:^ init :}
    CURL-LOCK TASK:GET
    [: done atomic@ 0= if
@@ -962,6 +1089,28 @@ SCRATCH-VARIABLE IMPERSONATE-DONE
       else CURLE-OK then ;]
    [: CURL-LOCK TASK:RELEASE ;] finally ;
 
+\ Pinned class (Linux, Windows; the header says why): each library is
+\ checked against its pin as it initialises.
+HB-TARGET-MACOS? 0= [if]
+: GLOBAL-READY ( -- n )
+   GLOBAL-DONE atomic@ 0<> if CURLE-OK exit then
+   GLOBAL-DONE
+   [: LIBCURL:GLOBAL-INIT dup CURLE-OK = if PINNED LIBCURL-CHECK then ;]
+   GLOBAL-INIT-LOCKED ;
+
+: IMPERSONATE-READY ( -- n )
+   IMPERSONATE-DONE atomic@ 0<> if CURLE-OK exit then
+   IMPERSONATE-DONE
+   [: IMPERSONATE:GLOBAL-INIT dup CURLE-OK = if
+         VERSION-FIRST IMPERSONATE:VERSION-INFO IMPERSONATE-PINNED
+         s" libcurl-impersonate"
+         s" put the build docs/bootstrap.md pins on the loader path"
+         VERSION-CHECK
+      then ;]
+   GLOBAL-INIT-LOCKED ;
+[then]
+\ System class (macOS): no library is checked.
+HB-TARGET-MACOS? [if]
 : GLOBAL-READY ( -- n )
    GLOBAL-DONE atomic@ 0<> if CURLE-OK exit then
    GLOBAL-DONE [: LIBCURL:GLOBAL-INIT ;] GLOBAL-INIT-LOCKED ;
@@ -969,6 +1118,7 @@ SCRATCH-VARIABLE IMPERSONATE-DONE
 : IMPERSONATE-READY ( -- n )
    IMPERSONATE-DONE atomic@ 0<> if CURLE-OK exit then
    IMPERSONATE-DONE [: IMPERSONATE:GLOBAL-INIT ;] GLOBAL-INIT-LOCKED ;
+[then]
 
 
 \ Only HTTP and HTTPS, for the first URL and for whatever a redirect names, so a
@@ -989,6 +1139,16 @@ CALLBACK: HEADER-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 : SP-HT? ( u8 -- bool )
    dup $20 = swap $09 = or ;
 
+\ Pinned class (Linux, Windows; the header says why): libcurl 8.24 and
+\ the impersonating 8.23 join an obs-fold before the callback.
+HB-TARGET-MACOS? 0= [if]
+: HEADER-PUT ( str n -- n ) {: src:str state:n :}
+   src state STATE-HEADERS@ VEC:APPEND
+   src STR:LEN ;
+[then]
+\ System class (macOS): a release before 8.18 hands an obs-fold over as it
+\ came, so the callback joins it.
+HB-TARGET-MACOS? [if]
 \ The bytes ending a block's last line: 2 for CRLF, 1 for LF, else 0.
 : EOL-LEN ( str -- n ) {: s:str :}
    s STR:LEN {: len:n :}
@@ -1021,6 +1181,7 @@ CALLBACK: HEADER-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    state STATE-HEADERS@ {: v:^ :}
    src v VEC:BYTES FOLD? if src v UNFOLD else src v VEC:APPEND then
    src STR:LEN ;
+[then]
 
 : HEADER-TAKE ( ^u8 n n n -- n ) {: src:^ size:n count:n state:n :}
    [: src size count * >str state HEADER-PUT ;] catch 0= if exit then
@@ -1270,7 +1431,9 @@ public
 \ after RESET too, presents the TLS ClientHello, HTTP/2 settings and header
 \ lines of the browser the target names, as curl_easy_impersonate spells it
 \ ("chrome154"). An unknown target fails as libcurl's 43; a host without the
-\ library throws E-FFI-DLOPEN, the loader's report on stderr at the first call.
+\ library throws E-FFI-DLOPEN, the loader's report on stderr at the first call,
+\ and, on a pinned target, one whose library is not the version pinned throws
+\ E-VERSION.
 : IMPERSONATE-INIT ( str -- init-result ) {: target:str :}
    target STR:LEN 1 AT-LEAST
    IMPERSONATE-READY dup CURLE-OK <> if
@@ -1542,6 +1705,26 @@ private
 
 \ libcurl's own opener's socket, under PUBLIC-ONLY! for a public address only;
 \ TCP ends once data waits DEAD-SECONDS unacked or, on Linux, unsent.
+\ Pinned class (Linux, Windows; the header says why): a rejection marks
+\ the connections the transfer has made, for REJECTED-RC.
+HB-TARGET-MACOS? 0= [if]
+: SOCKET-MAKE ( n n ^u8 -- n ) nip {: easy:n at :}
+   easy STATE-GET {: state:n :}
+   state STATE-PUBLIC@ 0<> if
+      at SOCKADDR-BYTES PUBLIC-ADDRESS? 0= if
+         easy CONNECTS-NOW 1+ state STATE-REJECTED! -1 exit
+      then
+   then
+   at LE:U32@ {: family:n :}
+   at 4 + LE:U32@ {: kind:n :}
+   family kind at 8 + LE:U32@ OS-SOCKET:SOCKET {: fd:n :}
+   fd 0< if fd exit then
+   family IP? kind SOCK-TYPE and SOCK-STREAM = and 0= if fd exit then
+   fd LIMIT-SET SOCKOPT-OK = if fd exit then
+   fd OS-SOCKET:CLOSE drop -1 ;
+[then]
+\ System class (macOS): a rejection marks the transfer.
+HB-TARGET-MACOS? [if]
 : SOCKET-MAKE ( n n ^u8 -- n ) nip {: easy:n at :}
    easy STATE-GET {: state:n :}
    state STATE-PUBLIC@ 0<> if
@@ -1556,6 +1739,7 @@ private
    family IP? kind SOCK-TYPE and SOCK-STREAM = and 0= if fd exit then
    fd LIMIT-SET SOCKOPT-OK = if fd exit then
    fd OS-SOCKET:CLOSE drop -1 ;
+[then]
 ' SOCKET-MAKE OPEN-SOCKET-BODY !
 
 
@@ -1897,11 +2081,20 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 ' STREAM-BODY STREAM-WRITE-BODY !
 
 
+\ Pinned class (Linux, Windows; the header says why): libcurl 8.24 and the
+\ impersonating 8.23 run again a handle whose transfer ended while paused.
+HB-TARGET-MACOS? 0= [if]
+: TRANSFER-SINK ( n n -- n ) {: easy:n state:n :}
+   easy OPT-HEADER-DATA state SETOPT-NUM ;
+[then]
+\ System class (macOS): the pause limit's reset.
+HB-TARGET-MACOS? [if]
 \ libcurl 8.18 leaves a handle whose transfer ended while paused blocked, and
 \ this limit's default unblocks it; releases after 8.18 fix it.
 : TRANSFER-SINK ( n n -- n ) {: easy:n state:n :}
    easy OPT-MAX-RECV 0 SETOPT-NUM dup CURLE-OK <> if exit then drop
    easy OPT-HEADER-DATA state SETOPT-NUM ;
+[then]
 
 
 : TRANSFER ( n ^record n -- n ) {: easy:n r:^ state:n :}
@@ -2367,6 +2560,20 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 \ CURLMsg is libcurl's memory, so the struct is copied into this loop's own
 \ bytes and read from the copy. Its CURL* is libcurl-impersonate's when imp.
+\ Pinned class (Linux, Windows; the header says why): REJECTED-RC reads
+\ the transfer's connections.
+HB-TARGET-MACOS? 0= [if]
+: MSG-TAKE ( n bool -- n ) {: msg:n imp:bool :}
+   msg >BYTES MSG-BUF MSG-BYTES BYTE-COPY
+   MSG-BUF MSG.KIND + LE:U32@ MSG-DONE <> if CURLM-OK exit then
+   MSG-BUF MSG.EASY + LE:U64@
+   imp if >IMPERSONATING then {: easy:n :}
+   MSG-BUF MSG.RESULT + LE:U32@ {: rc:n :}
+   easy REC-FIND dup 0 < if drop CURLM-OK exit then
+   easy over REC RECORD-PRIVATE @ rc REJECTED-RC FINISH ;
+[then]
+\ System class (macOS): the errno is settled as the transfer ends.
+HB-TARGET-MACOS? [if]
 : MSG-TAKE ( n bool -- n ) {: msg:n imp:bool :}
    msg >BYTES MSG-BUF MSG-BYTES BYTE-COPY
    MSG-BUF MSG.KIND + LE:U32@ MSG-DONE <> if CURLM-OK exit then
@@ -2376,6 +2583,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    easy REC-FIND dup 0 < if drop CURLM-OK exit then
    rc easy ERRNO-SETTLE
    dup REC RECORD-PRIVATE @ rc REJECTED-RC FINISH ;
+[then]
 
 
 : MSG-READ ( bool -- n )
@@ -2831,6 +3039,38 @@ private
    easy OPT-WRITE-DATA r FFI:>CELL SETOPT-NUM ;
 
 
+\ Pinned class (Linux, Windows; the header says why): no errno mark.
+HB-TARGET-MACOS? 0= [if]
+: START-WITH-BODY ( handle n [ n -- n ] -- status )
+   {: subject:handle mode:n sink :}
+   subject HANDLE-CELL {: easy:n :}
+   LOOP-LIVE atomic@ 0= if E-STATE throw then
+   TASK:SELF dup FFI:>CELL 0<> if ['] OWNER-END swap TASK:AT-EXIT else drop then
+   easy START-CLAIM {: idx:n :}
+   easy STATE-GET {: state:n :}
+   state GATE? if idx REC-RELEASE-LOCKED E-STATE throw then
+   state STATE-BEGIN
+   idx easy mode REC-FILL
+   state idx REC RECORD-PRIVATE !
+   idx sink execute
+   [: easy state TRANSFER-SINK ;] OK-THEN
+   [: easy state HEADERS-SEND ;] OK-THEN dup CURLE-OK <> if
+      idx STREAM-DROP drop
+      idx REC-RELEASE-LOCKED
+      CODE>STATUS exit
+   then drop
+   CURL-LOCK TASK:GET
+   STOP-FLAG atomic@ 0= {: live:bool :}
+   live if STATE-CLAIMED idx REC-STATE! idx LIST-ADD then
+   CURL-LOCK TASK:RELEASE
+   live 0= if
+      idx STREAM-DROP drop idx REC-RELEASE-LOCKED E-STATE throw
+   then
+   MULTI-CELL atomic@ LIBCURL:MULTI-WAKEUP drop
+   CURL-STATUS:OK ;
+[then]
+\ System class (macOS): the errno is marked as the transfer starts.
+HB-TARGET-MACOS? [if]
 : START-WITH-BODY ( handle n [ n -- n ] -- status )
    {: subject:handle mode:n sink :}
    subject HANDLE-CELL {: easy:n :}
@@ -2859,6 +3099,7 @@ private
    then
    MULTI-CELL atomic@ LIBCURL:MULTI-WAKEUP drop
    CURL-STATUS:OK ;
+[then]
 
 
 \ No halt may leave a half-initialized transfer behind. Once published, the
@@ -3353,6 +3594,19 @@ public
 \ or connected none.
 : CONNECTS ( handle -- n ) INFO-CONNECTS IDLE-INFO ;
 
+\ Pinned class (Linux, Windows; the header says why): libcurl 8.24's own
+\ errno for the transfer.
+HB-TARGET-MACOS? 0= [if]
+\ libcurl's errno for an idle handle's last transfer: that of the last socket
+\ call of it that failed, at any address or connection it tried, 0 when none
+\ did; libcurl holds the host's code, Winsock's on Windows. It names the
+\ failure only beside a code that names a socket's, such as 7 or 56: a
+\ transfer refused at ::1 that connected at 127.0.0.1 and then stalled answers
+\ 111 beside 28.
+: OS-ERRNO ( handle -- n ) INFO-OS-ERRNO IDLE-INFO OS-SOCKET:>ERRNO ;
+[then]
+\ System class (macOS): the errno the transfer's end settled.
+HB-TARGET-MACOS? [if]
 \ The errno the idle handle's last transfer's own failing socket call set, 0
 \ when none did; libcurl holds the host's code, Winsock's on Windows.
 : OS-ERRNO ( handle -- n )
@@ -3360,6 +3614,7 @@ public
    subject HANDLE-CELL {: easy:n :}
    easy HANDLE-BUSY? if E-STATE throw then
    easy STATE-GET S.ERRNO STATE-FIELD LE:U64@ OS-SOCKET:>ERRNO ;
+[then]
 
 private
 
@@ -3380,8 +3635,9 @@ public
    cause CREDENTIAL? if s" " else cause then ;
 
 \ The request bytes an idle handle's last transfer sent, 0 when it sent
-\ none. libcurl 8.23 times a refused connect's pretransfer, so a time cannot
-\ tell.
+\ none. libcurl 8.24 times pretransfer only for a transfer that reached DO
+\ (multi.c:124), so a refused connect's time is 0; the impersonating 8.23
+\ times it too, as other releases may, so only this count tells on each.
 : SENT ( handle -- n ) INFO-SENT IDLE-INFO ;
 
 \ The cookie pairs an idle handle's last request sent, a redirect's or a retry's
@@ -3399,8 +3655,11 @@ public
 : RESPONSE-STATUS ( handle -- n ) INFO-STATUS IDLE-INFO ;
 
 \ The status of the proxy's answer to an idle handle's last CONNECT, 0 when
-\ none came: a tunnel the proxy refused or closed fails the transfer either
-\ way, with a code libcurl's version picks, and RESPONSE-STATUS is 0.
+\ none came: a tunnel the proxy refused fails the transfer as
+\ CURLE_COULDNT_CONNECT, one it closed unanswered as CURLE_RECV_ERROR, on the
+\ pinned libcurl 8.24 and libcurl-impersonate's 8.23 alike, and macOS's
+\ system libcurl fails either with a code its version picks; RESPONSE-STATUS
+\ is 0.
 : CONNECT-STATUS ( handle -- n ) INFO-CONNECT-CODE IDLE-INFO ;
 
 \ Whether an idle handle's last transfer received its reply's whole header
@@ -3439,6 +3698,48 @@ public
 
 private
 
+\ Pinned class (Linux, Windows; the header says why): no errno mark, and
+\ REJECTED-RC reads the transfer's connections.
+HB-TARGET-MACOS? 0= [if]
+\ PERFORM's record is its own, outside the table, and the callback appends on
+\ this task, growing the vector; what that growth throws is rethrown here.
+: PERFORM-IN ( ^record n n ^VEC:vector<u8> -- fetch-result )
+   {: r:^ easy:n limit:n v:^ :}
+   r limit v WINDOW-INIT
+   MODE-CALLER r RECORD-MODE !
+   easy r RECORD-EASY !
+   easy STATE-GET {: state:n :}
+   r FFI:>CELL state S.PERFORM STATE-FIELD LE:U64!
+   [: easy r state TRANSFER ;]
+   [: 0 state S.PERFORM STATE-FIELD LE:U64! ;] finally {: code:n :}
+   easy state code REJECTED-RC {: rc:n :}
+   state ENDED-NOW
+   easy DATA-CLEAR {: clear-rc:n :}
+   r RECORD-THROW @ {: fault:n :}
+   fault 0<> if r TEXT-TAKE fault REASON:THROW-KEPT then
+   rc r CLOSED? state STATE-GATED@ or BODY-RC clear-rc FIRST-ERROR
+   state CAPTURE-RC FIRST-ERROR {: outcome:n :}
+   outcome CURLE-OK <> if outcome FETCH-FAILED exit then
+   easy STATUS-TRY {: status:n valid:bool :}
+   valid 0= if E-RESULT throw then
+   VALID-WHOLE state STATE-VALID!
+   status r RECORD-LEN @ r CLOSED? FETCH-RESULT ;
+
+public
+
+\ Runs the transfer on this task, appending at most len body bytes to the
+\ vector; a gate HEADER-GATE! set may end it at the reply's header block.
+: PERFORM ( handle len ^VEC:vector<u8> -- fetch-result )
+   {: subject:handle limit:len v:^ :}
+   subject HANDLE-CELL {: easy:n :}
+   limit LEN>N 0 AT-LEAST
+   easy HANDLE-BUSY? if E-STATE throw then
+   easy STATE-GET STATE-BEGIN
+   [type] record [: easy limit LEN>N v PERFORM-IN ;] MEM:WITH-RECORD ;
+[then]
+\ System class (macOS): the errno is marked as the transfer starts and
+\ settled as it ends.
+HB-TARGET-MACOS? [if]
 \ PERFORM's record is its own, outside the table, and the callback appends on
 \ this task, growing the vector; what that growth throws is rethrown here.
 : PERFORM-IN ( ^record n n ^VEC:vector<u8> -- fetch-result )
@@ -3476,6 +3777,7 @@ public
    easy STATE-GET STATE-BEGIN
    easy ERRNO-MARK
    [type] record [: easy limit LEN>N v PERFORM-IN ;] MEM:WITH-RECORD ;
+[then]
 
 
 \ Gives up the caller's uncollected transfer as a halted owner does; another

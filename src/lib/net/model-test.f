@@ -2208,7 +2208,7 @@ variable NOTE-U
 
 
 \ Whether REJECTED's line was captured, sep between the address and its port:
-\ ` port ` in libcurl 8.5's message, `:` in 8.23's.
+\ `:` in the pinned libcurl 8.24's message, ` port ` in libcurl 8.5's.
 : REJECTED-LOGGED? ( str -- bool )
    {: sep:str :}
    s" warn" s" chat test-generation" REJECTED-BASE$ s" /responses" SB-LINE

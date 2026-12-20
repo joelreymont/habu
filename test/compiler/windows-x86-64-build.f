@@ -6,9 +6,10 @@
 \ that tool's code builds cold, then warm into the same output directory with a
 \ size report, writing byte-identical files whose header is a console x64 PE at
 \ its fixed base. A program under VERSIONED-LIBRARY png16 16 that requires
-\ src/lib/net/curl.f holds the names libpng16-16.dll and libcurl-x64.dll, the
-\ DLL docs/bootstrap.md pins. A program that calls fork, a primitive the
-\ Windows kernel lacks, is rejected at the link by name; one that calls
+\ src/lib/net/curl.f holds the names libpng16-16.dll and
+\ $ORIGIN/libcurl-x64.dll, the DLL docs/bootstrap.md pins, opened beside the
+\ program. A program that calls fork, a primitive the Windows kernel lacks,
+\ is rejected at the link by name; one that calls
 \ thread-self, another, finds no such word, as on Linux; a FUNCTION: under
 \ PROCESS-SYMBOLS is no Windows call and FFI:PROCESS-HANDLE is not defined
 \ there: each is rejected.
@@ -51,6 +52,8 @@ PATH-CAP BUFFER: ROOT  variable ROOT-U
 PATH-CAP BUFFER: SOURCE  variable SOURCE-U
 PATH-CAP BUFFER: EXE  variable EXE-U
 PATH-CAP BUFFER: MAP  variable MAP-U
+PATH-CAP BUFFER: BUNDLE  variable BUNDLE-U
+PATH-CAP BUFFER: DLL  variable DLL-U
 DOS-SZ BUFFER: DOS
 HEAD-SZ BUFFER: HEAD
 SHA256-FILE-CTX-BYTES BUFFER: HASH
@@ -63,6 +66,8 @@ HEADERS-PAGE BUFFER: IMAGE
 : SOURCE$ ( -- str ) SOURCE SOURCE-U @ >str ;
 : EXE$ ( -- str ) EXE EXE-U @ >str ;
 : MAP$ ( -- str ) MAP MAP-U @ >str ;
+: BUNDLE$ ( -- str ) BUNDLE BUNDLE-U @ >str ;
+: DLL$ ( -- str ) DLL DLL-U @ >str ;
 
 \ Aims the build at the exe name.
 : EXE! ( str -- )
@@ -75,6 +80,15 @@ HEADERS-PAGE BUFFER: IMAGE
    ROOT$ src SOURCE FS:JOIN-PATH SOURCE-U !
    exe EXE!
    SOURCE$ text FS:WRITE-ALL ;
+
+\ A bundle under the case's root whose libcurl-x64.dll stands in for the
+\ pinned one: the build copies it beside the program and never opens it.
+: STAND-IN ( -- )
+   ROOT$ s" bundle" BUNDLE FS:JOIN-PATH BUNDLE-U !
+   BUNDLE$ s" windows-x86-64" DLL FS:JOIN-PATH DLL-U !
+   DLL$ FS:MAKE-DIRS
+   BUNDLE$ s" windows-x86-64/libcurl-x64.dll" DLL FS:JOIN-PATH DLL-U !
+   DLL$ s" stand-in" FS:WRITE-ALL ;
 
 \ hb-build's command line for windows-x86-64 up to its source.
 : HB-BUILD ( CMD:command -- CMD:command )
@@ -179,12 +193,12 @@ HEADERS-PAGE BUFFER: IMAGE
 
 : VERSIONED ( CMD:command -- CMD:command )
    VERSIONED-SRC s" versioned.f" s" versioned.exe" CASE!
-   BUILD BUILT
+   STAND-IN HB-BUILD s" --bundle" CMD:ARG+ BUNDLE$ CMD:ARG+ SOURCE$ CMD:ARG+ OUTCOME BUILT
    EXE$ FILE-BYTES {: exe:str :}
    s" VERSIONED-LIBRARY png16 16 names libpng16-16.dll" T-LABEL
    exe s" libpng16-16.dll" STR:CONTAINS? TTRUE
-   s" a program that requires curl.f names libcurl-x64.dll" T-LABEL
-   exe s" libcurl-x64.dll" STR:CONTAINS? TTRUE ;
+   s" a program that requires curl.f names $ORIGIN/libcurl-x64.dll" T-LABEL
+   exe s" $ORIGIN/libcurl-x64.dll" STR:CONTAINS? TTRUE ;
 
 : REJECTED ( CMD:command str -- CMD:command )
    {: want:str :}

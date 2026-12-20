@@ -12,6 +12,7 @@ require src/lib/vector.f
 require src/lib/fs.f
 require src/lib/reason.f
 require src/lib/fs-mutate.f
+require src/lib/fs-list.f
 require src/lib/at-exit.f
 require src/lib/codesign.f
 require src/lib/source.f
@@ -41,6 +42,10 @@ create HBB-BUNDLE-PATH PATH-CAP allot
 create HBB-LIB-DIR PATH-CAP allot
 create HBB-LIB-SRC PATH-CAP allot
 create HBB-LIB-DST PATH-CAP allot
+create HBB-TDIR PATH-CAP allot
+create HBB-LDIR PATH-CAP allot
+create HBB-ENTRY PATH-CAP allot
+create HBB-LIC PATH-CAP allot
 create HBB-LF-BUF 1 allot
 HBB-LF HBB-LF-BUF c!
 
@@ -429,6 +434,64 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    HBB-SAME-LIB? if exit then
    HBB-LIB-DST$ [: HBB-LIB-FILL ;] HBB-REPLACE ;
 
+\ An engine runs any program, and a program may open any of the bundle's
+\ libraries through $ORIGIN/, so an engine build places each file of
+\ <bundle>/<target>/ beside -o, and each file of its LICENSES/, the licence
+\ texts those libraries carry, in LICENSES/ there, which it replaces whole so
+\ a text the bundle dropped does not stay. A bundle with no directory for the
+\ target places nothing, and neither does a macOS build, whose programs open
+\ the system's libcurl. An entry that is neither a file nor the directory
+\ LICENSES/, or a LICENSES/ entry that is no file, fails the build before -o
+\ changes. Links are followed.
+: HBB-LICENSES$ ( -- str ) s" LICENSES" ;
+
+\ <bundle>/<target>, in HBB-TDIR.
+: HBB-TDIR$ ( -- str )
+   HBB-BUNDLE$ HBB-TARGET @ RTARGET:PROFILE@ RTARGET:PLATFORM-NAME
+   HBB-TDIR HBB-JOIN ;
+
+\ <bundle>/<target>/LICENSES, in HBB-LDIR.
+: HBB-LDIR$ ( -- str ) HBB-TDIR$ HBB-LICENSES$ HBB-LDIR HBB-JOIN ;
+
+: HBB-MACOS? ( -- bool )
+   HBB-TARGET @ RTARGET:OS@ RTARGET-OS:MACOS RTARGET-OS:EQ ;
+
+: HBB-ENGINE-BUNDLE? ( -- bool )
+   HBB-ENGINE @ 0= HBB-WASM? or HBB-MACOS? or if false exit then
+   HBB-TDIR$ FS:DIR? ;
+
+: HBB-BUNDLE-BAD ( str -- ) {: path:str :}
+   s" hb-build: bundle entry " HBB-WERR  path HBB-WERR
+   s\"  is not a library file or LICENSES/ of files; docs/bootstrap.md \"Bundle directory\" says what it holds" HBB-WERR
+   HBB-WERR-LF
+   HBB-CLEANUP
+   EXIT-STATUS:DATAERR HBB-EXIT ;
+
+: HBB-LICENSE? ( str -- ) {: name:str :}
+   HBB-LDIR$ name HBB-ENTRY HBB-JOIN {: path:str :}
+   path FS:FILE? 0= if path HBB-BUNDLE-BAD then ;
+
+: HBB-ENTRY? ( str -- ) {: name:str :}
+   HBB-TDIR$ name HBB-ENTRY HBB-JOIN {: path:str :}
+   name HBB-LICENSES$ STR:= if
+      path FS:DIR? 0= if path HBB-BUNDLE-BAD then
+      HBB-LDIR$ [: HBB-LICENSE? ;] FS-LIST:EACH exit
+   then
+   path FS:FILE? 0= if path HBB-BUNDLE-BAD then ;
+
+: HBB-PLACE-LICENSE ( str -- ) {: name:str :}
+   HBB-LICENSES$ name HBB-LIC HBB-JOIN HBB-PLACE ;
+
+: HBB-PLACE-ENTRY ( str -- ) {: name:str :}
+   name HBB-LICENSES$ STR:= 0= if name HBB-PLACE exit then
+   HBB-OUT-DIR$ HBB-LICENSES$ HBB-ENTRY HBB-JOIN FS:MAKE-DIRS
+   HBB-LDIR$ [: HBB-PLACE-LICENSE ;] FS-LIST:EACH ;
+
+\ Removes LICENSES/ beside -o, a missing one included.
+: HBB-LICENSES-CLEAR ( -- )
+   [: HBB-OUT-DIR$ HBB-LICENSES$ HBB-ENTRY HBB-JOIN FS:REMOVE-TREE ;] catch
+   HBB-REPLACE-ERROR ;
+
 : HBB-SUCCESS ( -- )
    s" hb-build OK: " type
    HBB-OUT$ type
@@ -552,8 +615,13 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    ['] HBB-LINK catch {: rc:n :}
    rc 0<> if rc  REJECTION:SENT sent <>  HBB-LINK-FAILED then
    ['] HBB-BUNDLED? HB-BUILD-CORE:EACH-ORIGIN
+   HBB-ENGINE-BUNDLE? if HBB-TDIR$ [: HBB-ENTRY? ;] FS-LIST:EACH then
    HBB-INSTALL-OUT
    ['] HBB-PLACE HB-BUILD-CORE:EACH-ORIGIN
+   HBB-ENGINE-BUNDLE? if
+      HBB-LICENSES-CLEAR
+      HBB-TDIR$ [: HBB-PLACE-ENTRY ;] FS-LIST:EACH
+   then
    HBB-FINISH ;
 
 : HBB-PREPARE-OUT-CLI ( -- )

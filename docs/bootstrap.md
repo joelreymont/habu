@@ -5,7 +5,9 @@ How `hb` builds `hb`, and how a missing or broken `bin/hb` is recovered.
 ## How hb builds hb
 
 `hb --load tools/hb-build.f -- --engine -o <out>` builds this tree's hb inside
-the running hb and writes it, with its `.map`, to `<out>`
+the running hb and writes it, with its `.map`, to `<out>`, and the
+[bundle directory](#bundle-directory)'s files for the target beside it, none
+for macOS
 (tools/hb-build-core.f). The build is a cross-build for the running
 machine: the target is data the build writes, never a slice of the
 running hb's memory. The text of its start-up files, its kernel and its layout
@@ -97,16 +99,14 @@ lexiforest/curl-impersonate's release
 41ef1eabf946270ba55056f5e1505ce28728fc736371a6d1c8810ad6ad2c8dba on x86_64
 and d89411f9dded53b817e6bd2d6e0b5b570487f2be418ecc9d97088404baebc9ae on
 aarch64) on the loader path for
-CURL:IMPERSONATE-INIT. A program that never calls that word never loads it.
+CURL:IMPERSONATE-INIT, which throws CURL:E-VERSION unless its curl is 8.23.0,
+the version 2.4.2 carries. A program that never calls that word never loads it.
 
 On Windows a program that requires src/lib/net/curl.f opens
 `libcurl-x64.dll` from its own directory: libcurl on Windows' own TLS
 (Schannel), built by the curl project's recipe, curl-for-win, and pinned by its
-digest. A consumer ships the DLL beside its .exe with the licence texts of the
-build's package: curl's `COPYING.txt` and each `dep/*/` text (brotli, libpsl,
-nghttp2, the Public Suffix List, zlib-ng and zstd). The package holds no text
-for the mingw-w64 runtime or compiler-rt code linked in, nor does curl.se's.
-The pinned build:
+digest. A consumer ships the DLL beside its .exe with the licence texts the
+[bundle directory](#bundle-directory) keeps for it. The pinned build:
 
 | Item | Value |
 |---|---|
@@ -126,6 +126,39 @@ above, which keeps the unpacked package; the recipe fetches the toolchain and
 the sources. Compare `sha256sum
 curl-8.24.0_2-win64-mingw-noh3/bin/libcurl-x64.dll` with the digest; the build is
 reproducible: a clean build in another directory gives the same digest.
+
+On Linux a program that requires src/lib/net/curl.f opens `libcurl.so.4`
+from its own directory: upstream curl 8.24.0 built on the host against the
+host's OpenSSL. The source is https://curl.se/download/curl-8.24.0.tar.xz,
+whose sha256 is fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174;
+check its signature, `curl-8.24.0.tar.xz.asc`, against the curl release key,
+fingerprint `27EDEAF22F3ABCEB50DB9A125CC908FDB71E12C2`, before building. From
+the unpacked source run
+
+    ./configure --prefix=<dir> --with-openssl --with-nghttp2 --with-libpsl --with-libidn2 --with-zlib --with-brotli --with-zstd --without-libssh --without-libssh2 --disable-ldap --disable-ldaps --disable-static --with-ca-bundle=/etc/ssl/certs/ca-certificates.crt --with-ca-path=/etc/ssl/certs
+    make && make install
+
+The configure script fails when OpenSSL, nghttp2, libpsl, brotli or zstd is
+missing but only warns for libidn2 and zlib. Check that
+`<dir>/bin/curl --version` names `libcurl/8.24.0` with OpenSSL, zlib, brotli,
+zstd, libidn2, libpsl and nghttp2, each the host's. The build links the host's
+libraries, so it is per host and not byte-reproducible: the source digest and
+the version check, CURL:E-VERSION at the first CURL:INIT when the library
+opened is not 8.24.0, are the pin. `<dir>/lib/libcurl.so.4.8.0` goes in the
+[bundle directory](#bundle-directory) as `<bundle>/linux-aarch64/libcurl.so.4`
+(`linux-x86-64` on an x86-64 host), a link or a copy, and hb-build places it
+beside each program. A consumer ships it beside its program with the licence
+text the bundle directory keeps for it.
+
+On macOS a program that requires src/lib/net/curl.f opens the system's
+libcurl, `VERSIONED-LIBRARY curl 4`, wherever the loader finds it, unpinned
+and unchecked, under curl.f's system class, which keeps the rules older
+releases need; hb-build places no libcurl beside a macOS program or engine.
+No libcurl build for macOS is pinned: none has been built and qualified on a
+Mac.
+
+On Linux every test that opens libcurl needs the host target's
+`libcurl.so.4` in the bundle directory.
 
 On Linux the secret-linux test needs dbus-daemon, gnome-keyring-daemon,
 gdbus and secret-tool on PATH.
@@ -158,7 +191,17 @@ target:
 link, so an output directory holds its own files. A build of a program that
 declares an `$ORIGIN/` library needs the bundle's file for its target and
 fails, naming the path, when it is missing; a build of a program that declares
-none never reads the directory.
+none never reads the directory. An engine build (`--engine`) places every file
+of `<bundle>/<target>/` beside the engine, and the texts of its `LICENSES/`
+in `LICENSES/` there, replacing that directory whole so a text the bundle
+dropped does not stay, since an engine runs programs that may open any of
+them; a bundle with no directory for the target places nothing, and an entry
+that is neither a file nor `LICENSES/` of files fails the build. A macOS
+engine build places nothing either, since a macOS program opens the system's
+libcurl ([Requirements](#requirements)).
+tools/install.f carries the candidate `bin/`'s copies of those files and
+texts into the installed tree, so the installed hb opens what its candidate
+opened; on macOS it carries none.
 
 Each file is a pinned library's build, made by that library's recipe and
 checked against its digest before it goes in:
@@ -166,6 +209,16 @@ checked against its digest before it goes in:
 | File | Target | Recipe |
 |---|---|---|
 | `libcurl-x64.dll` | `windows-x86-64` | the curl-for-win build under [Requirements](#requirements), its SHA-256 compared |
+| `libcurl.so.4` | `linux-aarch64`, `linux-x86-64` | the upstream curl build under [Requirements](#requirements), its source's SHA-256 and signature checked |
+
+`<bundle>/<target>/LICENSES/` holds the licence texts of exactly the code its
+files contain, one file per text, named `<project>-<file>`; a program build
+does not copy them, and a consumer ships them with the files it ships:
+
+| Target | Texts |
+|---|---|
+| `linux-aarch64`, `linux-x86-64` | curl's `COPYING` from the 8.24.0 source: `libcurl.so.4` links its other libraries from the host |
+| `windows-x86-64` | curl's `COPYING`, and those of the code the build links into the DLL statically (its link map): zlib-ng's `LICENSE.md`, brotli's `LICENSE`, zstd's `LICENSE` and `COPYING` (it is dual-licensed), nghttp2's `COPYING`, libpsl's `COPYING`, the Public Suffix List's `LICENSE`, the mingw-w64 runtime's `COPYING.MinGW-w64-runtime.txt`, named `mingw-w64-runtime-COPYING.txt` there, and LLVM's `LICENSE.TXT` for compiler-rt's builtins, the last two from the build's llvm-mingw toolchain |
 
 ## Convergence check
 
@@ -318,10 +371,11 @@ entries that name it makes an hb built before the rename reject
 src/habu/interpreter.f with `E-UNDEFINED`. Seed that host with an engine a
 current host cross-builds for it, such as `hb --load tools/hb-build.f --
 --engine --target linux-aarch64 -o "$OUT"` for Linux arm64, copied there with
-its `.map`; it then builds the tree as any trusted hb does. So does a change to a
-cell tier 0's code reads. A host with no current peer cross-builds an engine for
-another target first, which cross-builds this host's: a cross-build compiles what
-it runs apart from what it makes.
+its `.map` and the bundle files hb-build placed beside it; it then builds the
+tree as any trusted hb does. So does a change to a cell tier 0's code reads. A
+host with no current peer cross-builds an engine for another target first,
+which cross-builds this host's: a cross-build compiles what it runs apart from
+what it makes.
 
 ## What the engine carries
 
@@ -370,11 +424,13 @@ no file requires the new one, then take steps 2 and 3 in the tree.
 
 After `bin/hb` exists, use it as the host for normal native builds. Build a
 private hb with `TMPDIR=$TMP $HOST --load tools/hb-build.f -- --engine -o
-$OUT` and qualify it: copy it and its `.map` as regular files, not symlinks,
-into `bin/` of a private copy of its matching tree and run the test suite
-there (test/AGENTS.md). The size report reads the `.map` beside the program
+$OUT` and qualify it: copy it, its `.map` and the bundle files and `LICENSES/`
+hb-build placed beside it, as regular files, not symlinks, into `bin/` of a
+private copy of its matching tree and run the test suite there
+(test/AGENTS.md). The size report reads the `.map` beside the program
 (tools/image-names.f), so copy the two together. Promote
-the qualified hb to `bin/hb` only after the suite passes, by copying it beside
+the qualified hb to `bin/hb` only after the suite passes, with its `.map` and
+the bundle files and `LICENSES/` hb-build placed beside it, by copying it beside
 `bin/hb` and renaming it into place: a copy over `bin/hb` keeps the inode whose
 code signature the kernel cached, and a later launch can die by SIGKILL, rc 137
 (the kernel logs `load code signature error 2 for file "hb"`).
@@ -383,7 +439,8 @@ If the checkout's `bin/hb` is missing or too old to load current source, use a
 trusted installed native engine as `HOST` and build from the checkout root
 with the command above. Build a second target with `$OUT` as `HOST`; if those
 bytes differ, build another generation until successive targets match. Keep
-each output private, with its paired `.map` file, and qualify the converged
+each output private, with its paired `.map` file and the bundle files and
+`LICENSES/` hb-build placed beside it, and qualify the converged
 target before promotion. A stale host can fail to compile an
 application against newer source while still compiling the current engine.
 

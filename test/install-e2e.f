@@ -10,7 +10,10 @@
 \ and holds a REVISION, which its installed tree keeps; that tree also holds
 \ this checkout's language card and forth.md byte for byte, and not the test/
 \ that A holds. An installed tree takes no write, and a later install still
-\ sweeps it.
+\ sweeps it. The scratch HOME's bundle directory holds a library and a
+\ LICENSES/ text, and the trees' bin/ copies of them, the library a link; the
+\ installed tree holds both as files with their bytes, and on macOS, whose
+\ install carries no bundle file, neither.
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/fd.f
@@ -23,6 +26,7 @@ require src/lib/engine-candidate.f
 require src/lib/vector.f
 require src/lib/heap.f
 require src/core/include.f
+require src/compiler/target/model.f
 
 package INSTALL-E2E
 private
@@ -102,12 +106,44 @@ variable TREES-N
    INTO$ rel TO FS:JOIN-PATH TO-U !
    TO$ data FS:WRITE-ALL ;
 
+: LIB-NAME$ ( -- str ) s" libinstall-e2e.so" ;
+: LIB-BYTES$ ( -- str ) s" a bundled library" ;
+: TEXT-NAME$ ( -- str ) s" LICENSES/install-e2e-COPYING" ;
+: TEXT-BYTES$ ( -- str ) s" its licence text" ;
+: LIB-REL$ ( -- str ) s" bin/libinstall-e2e.so" ;
+: TEXT-REL$ ( -- str ) s" bin/LICENSES/install-e2e-COPYING" ;
+
+\ dir/rel holding data, its directories made.
+: PUT ( str str str -- ) {: dir:str rel:str data:str :}
+   dir rel TO FS:JOIN-PATH TO-U !
+   TO$ STR:DATA  TO$ STR:LEN TO$ FS:BASENAME STR:LEN - 1 -  >str FS:MAKE-DIRS
+   TO$ data FS:WRITE-ALL ;
+
+\ The scratch HOME's bundle directory for this host, the library's bytes beside
+\ it under ROOT for the trees' links to name.
+: WRITE-BUNDLE ( -- )
+   HOME$ s" .local/opt/habu-bundle" PATH FS:JOIN-PATH {: u:n :}
+   PATH u >str RTARGET:HOST-TARGET RTARGET:PROFILE@ RTARGET:PLATFORM-NAME
+   KEPT FS:JOIN-PATH {: k:n :}
+   KEPT k >str LIB-NAME$ LIB-BYTES$ PUT
+   KEPT k >str TEXT-NAME$ TEXT-BYTES$ PUT
+   ROOT$ LIB-NAME$ LIB-BYTES$ PUT ;
+
+\ The tree's bin/ copies, as hb-build places them beside an engine, the
+\ library a link.
+: BUNDLE-BIN ( -- )
+   INTO$ TEXT-REL$ TEXT-BYTES$ PUT
+   ROOT$ LIB-NAME$ PATH FS:JOIN-PATH {: u:n :}
+   INTO$ LIB-REL$ TO FS:JOIN-PATH TO-U !
+   PATH u >str TO$ FS:MAKE-SYMLINK ;
+
 : COPY-TREE ( str -- )
    INTO!
    s" src" CARRY-DIR
    s" tools" CARRY-DIR
    CARRY-DOCS
-   CARRY-BIN ;
+   CARRY-BIN
+   BUNDLE-BIN ;
 
 : REV-A ( -- str ) s" 0123456789abcdef0123456789abcdef01234567" ;
 
@@ -154,7 +190,7 @@ variable TREES-N
    HOME-PATHS!
    ROOT$ s" a" TREE-A FS:JOIN-PATH TREE-A-U !
    ROOT$ s" b" TREE-B FS:JOIN-PATH TREE-B-U !
-   WRITE-A WRITE-B WRITE-READER ;
+   WRITE-BUNDLE WRITE-A WRITE-B WRITE-READER ;
 
 : SPAWN-INSTALL ( str -- pid ) {: tree:str :}
    tree s" bin/hb" PATH FS:JOIN-PATH {: hbu:n :}
@@ -307,6 +343,30 @@ variable TREES-N
    PATH u >str OUT IO-CAP FS:READ-ALL {: got:n :}
    OUT got >str REV-A T$= ;
 
+\ The installed tree's rel is a file holding want.
+: BIN-HOLDS ( str str -- ) {: rel:str want:str :}
+   LINK$ rel TO FS:JOIN-PATH TO-U !
+   TO$ FS:SYMLINK? TFALSE
+   TO$ OUT IO-CAP FS:READ-ALL {: got:n :}
+   OUT got >str want T$= ;
+
+: BIN-ABSENT ( str -- ) {: rel:str :}
+   LINK$ rel TO FS:JOIN-PATH TO-U !
+   TO$ FS:TRY-LSTAT TFALSE ;
+
+: BUNDLE-KEPT ( -- )
+   HB-TARGET-MACOS? if
+      s" a macOS install carries no bundled library" T-LABEL
+      LIB-REL$ BIN-ABSENT
+      s" a macOS install carries no bundled licence text" T-LABEL
+      TEXT-REL$ BIN-ABSENT
+      exit
+   then
+   s" an installed tree holds the bundled library beside hb as a file" T-LABEL
+   LIB-REL$ LIB-BYTES$ BIN-HOLDS
+   s" an installed tree holds the bundled licence text" T-LABEL
+   TEXT-REL$ TEXT-BYTES$ BIN-HOLDS ;
+
 \ The doc at path d under root r appended to v.
 : DOC+ ( str str ^VEC:vector<u8> -- ) {: r:str d:str v:^ :}
    r d PATH FS:JOIN-PATH {: u:n :}
@@ -364,6 +424,7 @@ variable TREES-N
    TREE-A$ INSTALL
    LAID-OUT
    REVISION-KEPT
+   BUNDLE-KEPT
    DOCS-KEPT
    NO-TEST
    READ-ONLY

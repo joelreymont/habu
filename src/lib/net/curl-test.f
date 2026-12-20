@@ -206,7 +206,8 @@ OPT-LONG 98 + constant OPT-BUFFER-SIZE    \ CURLOPT_BUFFERSIZE
 $1800 constant SLOW-RATE                  \ bytes a second
 TYPED-VARIABLE PIECE-HOOK [ -- ]
 
-\ The cap is set as the request goes out: each start clears it.
+\ The cap is set as the request goes out; on Linux and Windows it stays until
+\ CLEANUP, and on macOS each start clears it.
 : SLOW-PREREQ ( n n n n n -- n )
    2drop 2drop {: easy:n :}
    easy REQUEST-START
@@ -240,6 +241,35 @@ TYPED-VARIABLE PIECE-HOOK [ -- ]
    subject OPT-OPEN-SOCKET 0 SET-NUM-RAW
    [: subject OPT-PROTOCOLS PROTO-WEB SET-NUM-RAW ;] OK-THEN
    CODE>STATUS ;
+
+
+\ Pinned class (Linux, Windows; curl.f's header says why): the rejection
+\ count and the version check, which the system class has not.
+HB-TARGET-MACOS? 0= [if]
+variable V6-REJECTS                       \ the IPv6 addresses V6-REJECTED rejected
+
+\ An IPv6 address is rejected as the check rejects one that is not public;
+\ any other opens as SOCKET-MAKE opens it.
+: V6-REJECTED ( n n ^u8 -- n ) {: easy:n purpose:n at :}
+   at LE:U32@ OS-SOCKET:AF-INET6 = if
+      1 V6-REJECTS +!
+      easy CONNECTS-NOW 1+ easy STATE-GET STATE-REJECTED! -1 exit
+   then
+   easy purpose at SOCKET-MAKE ;
+
+\ Until CHECK-RESTORE, every handle's opener rejects each IPv6 address as the
+\ check does one that is not public, so localhost's ::1 is rejected and its
+\ 127.0.0.1 connects.
+: CURL-TEST:REJECT-V6 ( -- ) 0 V6-REJECTS ! ['] V6-REJECTED OPEN-SOCKET-BODY ! ;
+: CURL-TEST:CHECK-RESTORE ( -- ) ['] SOCKET-MAKE OPEN-SOCKET-BODY ! ;
+: CURL-TEST:V6-REJECTS ( -- n ) V6-REJECTS @ ;
+
+
+: CURL-TEST:PINNED ( -- n ) PINNED ;
+
+\ The version check of the opened libcurl's own record against pin.
+: CURL-TEST:CHECK-AGAINST ( n -- ) GLOBAL-READY drop LIBCURL-CHECK ;
+[then]
 
 
 $800 constant PROTO-TFTP                  \ CURLPROTO_TFTP
@@ -309,7 +339,8 @@ CURL:MAX-TIMEOUT 1000 / 1+ constant OVER-LONG
 $4000001 constant HUGE-BODY-U           \ one past 64 MiB: a request body has no fixed cap
 $200000 constant WAIT-BODY-U            \ 2 MiB: past 1 MiB libcurl asks for 100-continue
 $4001000 constant HUGE-U                \ a page past 64 MiB: a reply has no fixed cap
-\ Past the 64 KiB the cut peer lets out unread, under 128 KiB: libcurl 8.5.0
+\ Past the 64 KiB the cut peer lets out unread, so libcurl 8.24 is still
+\ sending the head when the peer resets it; under 128 KiB, as libcurl 8.5.0
 \ (fixed later) sends a bodiless head's first piece and one 64 KiB buffer only.
 $18000 constant CUT-U
 251 constant HUGE-PERIOD                \ a prime period, so a shifted copy cannot match
@@ -368,6 +399,7 @@ variable SERVER-BAD
 variable SERVER-ERRNO
 variable SERVER-HITS
 variable RETRY-POST-HITS
+variable RESET-NEXT                     \ how the resend's connection ends, 0 before
 variable PROXY-CHALLENGES               \ 407s the credential cases' proxy sent
 variable SILENT-LISTENER
 variable SILENT-PORT
@@ -465,6 +497,8 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : PATH-BODIED-REDIRECT$ ( -- str ) s" /bodied-redirect" ;
 : PATH-CUT-HEAD$ ( -- str ) s" /cut-head" ;
 : PATH-CR-END$ ( -- str ) s" /cr-end" ;
+: PATH-RESET$ ( -- str ) s" /reset" ;
+: PATH-RESET-CLOSED$ ( -- str ) s" /reset-closed" ;
 : PATH-FOLD-BLANK$ ( -- str ) s" /fold-blank" ;
 : PATH-HINT-CUT$ ( -- str ) s" /hint-cut" ;
 : PATH-BAD-CHUNK$ ( -- str ) s" /bad-chunk" ;
@@ -478,6 +512,7 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : PATH-INTO-SCOPED$ ( -- str ) s" /into-scoped" ;
 : PATH-SCOPED-PRIME$ ( -- str ) s" /scoped/prime" ;
 : PATH-SCOPED-CUT$ ( -- str ) s" /scoped/cut" ;
+: PATH-TO-V6$ ( -- str ) s" /to-v6" ;
 \ Read only between HUGE-ALLOC's store and HUGE-RELEASE.
 : SENT-BYTES ( -- ^u8 )
    HUGE-SENT @ MATCH nullable
@@ -1118,6 +1153,16 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
 : SERVE-MOVED ( TCP4:connection str -- ) PATH-ECHO$ SERVE-MOVED-TO ;
 
 
+\ A redirect to this server's port at ::1, where nothing listens.
+: SERVE-TO-V6 ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   RES-RESET
+   s" 302 Found" STATUS-LINE
+   s" Location: http://[::1]:" RES+ SERVER-PORT @ RES-NUM s" /" RES+ CRLF+
+   s" Content-Length: 0" RES+ CRLF+
+   s" Connection: close" RES+ CRLF+ CRLF+
+   conn SEND-RESPONSE ;
+
+
 \ A redirect whose own body is longer than the limit its final answer fills.
 : SERVE-BODIED-REDIRECT ( TCP4:connection -- ) {: conn:TCP4:connection :}
    RES-RESET
@@ -1258,6 +1303,45 @@ HB-TARGET-WINDOWS? [if]
    RES-RESET
    S\" HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok" RES+
    conn RES-BUF RES-U @ >str TCP4:WRITE SERVER-STATUS ;
+
+
+\ SO_LINGER, on with no wait, makes a close reset the connection: struct
+\ linger is two ints, two u_shorts on Windows, the first 1.
+HB-TARGET-LINUX? [if] 13 constant SO-LINGER [then]
+HB-TARGET-LINUX? 0= [if] $80 constant SO-LINGER [then]
+HB-TARGET-WINDOWS? [if] 4 constant LINGER-BYTES [then]
+HB-TARGET-WINDOWS? 0= [if] 8 constant LINGER-BYTES [then]
+create LINGER-VAL 8 allot               \ the server task's struct linger
+
+: RESET-CLOSE ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   1 LINGER-VAL LE:U32!  0 LINGER-VAL 4 + LE:U32!
+   conn TCP4:CONNECTION-FD FD>N OS-SOCKET:SOL-SOCKET SO-LINGER
+   LINGER-VAL LINGER-BYTES >str OS-SOCKET:OPTION! 0 <> if 1 SERVER-BAD +! then
+   conn TCP4:CLOSE PEER-STATUS ;
+
+
+1 constant RESEND-RESET                 \ /reset resets the resend's connection
+2 constant RESEND-CLOSE                 \ /reset-closed closes it unanswered
+
+\ /reset answers its first request and keeps the connection pooled until the
+\ next request reaches it, then resets it, and ends the request again on the
+\ next connection, libcurl's resend, as resend says.
+: SERVE-RESET ( TCP4:connection n -- ) {: conn:TCP4:connection resend:n :}
+   RESET-NEXT @ {: pending:n :}
+   pending 0<> if
+      0 RESET-NEXT !
+      pending RESEND-RESET = if conn RESET-CLOSE else conn TCP4:CLOSE PEER-STATUS then
+      exit
+   then
+   conn SEND-KEPT
+   conn RETRY-NEXT {: next:n :}
+   next 1 = if
+      1 SERVER-HITS atomic-add drop
+      resend RESET-NEXT !
+      conn RESET-CLOSE exit
+   then
+   conn TCP4:CLOSE PEER-STATUS
+   next 0< if 1 SERVER-STOP atomic-add drop then ;
 
 
 \ Keep the priming connection live until the POST reaches that socket or a
@@ -1415,6 +1499,7 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
    PATH-CHAIN-B$ PATH-IS? if conn s" 302 Found" PATH-HELLO$ SERVE-MOVED-TO exit then
    PATH-SCOPED-MOVED$ PATH-IS? if conn s" 302 Found" PATH-SCOPED$ SERVE-MOVED-TO exit then
    PATH-INTO-SCOPED$ PATH-IS? if conn s" 302 Found" PATH-SCOPED-MOVED$ SERVE-MOVED-TO exit then
+   PATH-TO-V6$ PATH-IS? if conn SERVE-TO-V6 exit then
    PATH-SCOPED$ PATH-IS? if conn SERVE-SCOPED exit then
    PATH-SCOPED-PRIME$ PATH-IS? if conn SERVE-CUT-PRIME exit then
    s" POST" METHOD-IS? if conn SERVE-UNIMPLEMENTED exit then
@@ -1438,6 +1523,8 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
    PATH-CHUNKED$ PATH-IS? if conn SERVE-CHUNKED exit then
    PATH-CUT-HEAD$ PATH-IS? if conn SERVE-CUT-HEAD exit then
    PATH-CR-END$ PATH-IS? if conn SERVE-CR-END exit then
+   PATH-RESET$ PATH-IS? if conn RESEND-RESET SERVE-RESET exit then
+   PATH-RESET-CLOSED$ PATH-IS? if conn RESEND-CLOSE SERVE-RESET exit then
    PATH-FOLD-BLANK$ PATH-IS? if conn SERVE-FOLD-BLANK exit then
    PATH-HINT-CUT$ PATH-IS? if conn SERVE-HINT-CUT exit then
    PATH-EMPTY$ PATH-IS? if conn SERVE-EMPTY exit then
@@ -1764,6 +1851,16 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
    OPEN-HANDLE {: subject:CURL:handle :}
    subject path URL-FOR CURL:URL! EXPECT-OK
    subject ;
+
+
+\ Pinned class (Linux, Windows; curl.f's header says why): the pinned cases'.
+HB-TARGET-MACOS? 0= [if]
+\ GET-READY's handle, impersonating.
+: IMPERSONATING-GET ( str -- CURL:handle ) {: path:str :}
+   OPEN-IMPERSONATING {: subject:CURL:handle :}
+   subject path URL-FOR CURL:URL! EXPECT-OK
+   subject ;
+[then]
 
 
 : NAMED-READY ( str -- CURL:handle ) {: path:str :}
@@ -2727,10 +2824,11 @@ variable CUT-FD                         \ the pooled socket the cut request take
 
 \ /scoped/prime pools a connection whose peer reads one piece of the next
 \ request, which carries two cookies and the cut line, and resets the rest.
-\ libcurl 8.5.0 retries a request on a pooled connection whose reset a receive
-\ reports, but not one whose reset a send reports in the perform state, and a
-\ perform round receives before it sends: the hook waits after the head's first
-\ piece until the reset is there to receive, so the retry always comes.
+\ libcurl, 8.5.0 and 8.24 alike, retries a request on a pooled connection
+\ whose reset a receive reports, but not one whose reset a send reports in the
+\ perform state, and a perform round receives before it sends: the hook waits
+\ after the head's first piece until the reset is there to receive, so the
+\ retry always comes.
 : CUT-CASE ( ^u8 -- ) {: line:^ :}
    PATH-SCOPED$ GET-READY {: subject:CURL:handle :}
    subject s" " CURL:COOKIE-FILE! EXPECT-OK
@@ -2987,6 +3085,48 @@ variable CUT-FD                         \ the pooled socket the cut request take
    direct CURL:CLEANUP ;
 
 
+\ Pinned class (Linux, Windows; curl.f's header says why): libcurl 8.24's
+\ header block rules, and the impersonating 8.23's beside them.
+HB-TARGET-MACOS? 0= [if]
+\ libcurl 8.24 refuses a header block a CR-led line ends; the impersonating
+\ library, curl 8.23, reads the line as the block's end.
+: TEST-CR-END ( -- )
+   PATH-CR-END$ GET-READY {: subject:CURL:handle :}
+   subject BODY-CAP >LEN FETCH
+   subject CURL:CLEANUP
+   s" a header block ended by a CR-led line fails as CURLE_WEIRD_SERVER_REPLY" T-LABEL
+   LAST-KIND @ KIND-FAILED T=
+   LAST-CODE @ 8 T=
+   HB-TARGET-LINUX? if
+      OPEN-IMPERSONATING {: chrome:CURL:handle :}
+      chrome PATH-CR-END$ URL-FOR CURL:URL! EXPECT-OK
+      chrome BODY-CAP >LEN FETCH
+      s" an impersonating handle reads a CR-led line as its header block's end" T-LABEL
+      LAST-KIND @ KIND-RESPONSE T=
+      LAST-STATUS @ 200 T=
+      BODY$ CR-BODY$ T$=
+      chrome CR-END$ HEADER-EXACT
+      chrome CURL:CLEANUP
+   then ;
+
+
+\ Both libraries join an obs-fold to its field line before the header callback.
+: TEST-FOLD-BLANK ( -- )
+   PATH-FOLD-BLANK$ GET-READY {: subject:CURL:handle :}
+   subject BODY-CAP >LEN FETCH
+   s" a blank obs-fold adds nothing and trailing blanks go" T-LABEL
+   subject FOLD-JOINED$ HEADER-EXACT
+   subject CURL:CLEANUP
+   HB-TARGET-LINUX? if
+      PATH-FOLD-BLANK$ IMPERSONATING-GET {: chrome:CURL:handle :}
+      chrome BODY-CAP >LEN FETCH
+      s" an impersonating handle joins an obs-fold as a plain one does" T-LABEL
+      chrome FOLD-JOINED$ HEADER-EXACT
+      chrome CURL:CLEANUP
+   then ;
+[then]
+\ System class (macOS): the system libcurl's header block rules.
+HB-TARGET-MACOS? [if]
 : TEST-CR-END ( -- )
    PATH-CR-END$ GET-READY {: subject:CURL:handle :}
    subject BODY-CAP >LEN FETCH
@@ -3004,6 +3144,7 @@ variable CUT-FD                         \ the pooled socket the cut request take
    s" a blank obs-fold adds nothing and trailing blanks go" T-LABEL
    subject FOLD-JOINED$ HEADER-EXACT
    subject CURL:CLEANUP ;
+[then]
 
 
 : CLOSED-HANDLE ( -- CURL:handle )
@@ -3039,12 +3180,99 @@ variable CUT-FD                         \ the pooled socket the cut request take
    subject ;
 
 
-\ Whether libcurl's message names the port: 8.5 as ` port N `, 8.23 as `:N `.
+\ Whether libcurl's message names the port: 8.5 as ` port N `, 8.23 and 8.24
+\ as `:N `.
 : NAMES-PORT? ( str n -- bool ) {: cause:str port:n :}
    SB-RESET port FMT:SB-U s"  " SB-APPEND
    cause SB$ STR:CONTAINS? ;
 
 
+\ Pinned class (Linux, Windows; curl.f's header says why): libcurl 8.24's
+\ own errno, the resend's cause and the version check.
+HB-TARGET-MACOS? 0= [if]
+\ libcurl clears its errno as each transfer starts and keeps the last failing
+\ socket call's. It times a stall only once connected, so no slow connect
+\ ends the silent one.
+: TEST-OS-ERRNO ( -- )
+   SILENT-PORT @ LOCALHOST-READY {: silent:CURL:handle :}
+   silent 1 LOW-SECONDS CURL:LOW-SPEED! EXPECT-OK
+   silent TIME:FOREVER CURL:CONNECT-TIMEOUT! EXPECT-OK
+   silent BODY-CAP >LEN FETCH
+   s" a timeout after ::1 refused and 127.0.0.1 connected names ::1's errno 111" T-LABEL
+   LAST-CODE @ 28 T=
+   silent CURL:OS-ERRNO 111 T=
+   silent CURL:CLEANUP
+   s" a free loopback port is found and closed again" T-LABEL
+   CLOSED-LISTENER CLOSED-PORT LISTEN-LOOPBACK TTRUE
+   CLOSED-LISTENER @ TCP4:>LISTENER
+   TCP4:CLOSE-LISTENER SERVER-STATUS
+   CLOSED-PORT @ LOCALHOST-READY {: subject:CURL:handle :}
+   subject BODY-CAP >LEN FETCH
+   s" localhost refused at every address names errno 111" T-LABEL
+   LAST-CODE @ 7 T=
+   subject CURL:OS-ERRNO 111 T=
+   s" its message names the port no address answered at" T-LABEL
+   subject CURL:CAUSE$ CLOSED-PORT @ NAMES-PORT? TTRUE
+   subject FILE-URL$ CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   s" a later transfer on the handle that makes no socket names no errno" T-LABEL
+   LAST-CODE @ 1 T=
+   subject CURL:OS-ERRNO 0 T=
+   s" nor the port of the transfer before it" T-LABEL
+   subject CURL:CAUSE$ CLOSED-PORT @ NAMES-PORT? TFALSE
+   subject CURL:CLEANUP ;
+
+
+\ libcurl sends a request again on a new connection when its pooled one
+\ resets before any reply; /reset resets both.
+: TEST-RESEND-ERRNO ( -- )
+   PATH-RESET$ GET-READY {: subject:CURL:handle :}
+   subject BODY-CAP >LEN FETCH
+   s" /reset answers its first request" T-LABEL
+   LAST-STATUS @ 200 T=
+   subject BODY-CAP >LEN FETCH
+   s" a reset after libcurl's own resend fails as CURLE_RECV_ERROR, errno 104" T-LABEL
+   LAST-KIND @ KIND-FAILED T=
+   LAST-CODE @ 56 T=
+   subject CURL:CONNECTS 1 T=
+   subject CURL:OS-ERRNO 104 T=
+   subject CURL:CLEANUP ;
+
+
+: RESEND-CAUSE ( CURL:handle -- ) {: subject:CURL:handle :}
+   subject BODY-CAP >LEN FETCH
+   LAST-STATUS @ 200 T=
+   subject BODY-CAP >LEN FETCH
+   LAST-CODE @ 52 T=
+   subject CURL:CONNECTS 1 T=
+   subject CURL:CAUSE$ s" Empty reply" STR:CONTAINS? TTRUE
+   subject CURL:CLEANUP ;
+
+
+\ Both libraries clear a transfer's message as its resend connects, so the
+\ message is the resend's, never the reset's that set it off.
+: TEST-RESEND-CAUSE ( -- )
+   s" a resend's own failure names its cause, not the reset before it" T-LABEL
+   PATH-RESET-CLOSED$ GET-READY RESEND-CAUSE
+   HB-TARGET-LINUX? if
+      s" an impersonating handle's resend names its own cause too" T-LABEL
+      PATH-RESET-CLOSED$ IMPERSONATING-GET RESEND-CAUSE
+   then ;
+
+
+\ The library opened against its own pin and against another, whose
+\ E-VERSION names both versions.
+: TEST-VERSION ( -- )
+   s" the library opened is the version pinned" T-LABEL
+   [: CURL-TEST:PINNED CURL-TEST:CHECK-AGAINST ;] catch 0 T=
+   s" a library of another version than pinned throws E-VERSION naming both" T-LABEL
+   [: $080500 CURL-TEST:CHECK-AGAINST ;] catch {: code:n :}
+   code REASON:TEXT$ {: why:str :}
+   code CURL:E-VERSION T=
+   why s" libcurl 8.24.0 opened where 8.5.0 is pinned" STR:CONTAINS? TTRUE ;
+[then]
+\ System class (macOS): the errno curl.f marks and settles.
+HB-TARGET-MACOS? [if]
 \ libcurl keeps its errno across a handle's transfers and never clears it. It
 \ times a stall only once connected, so no slow connect ends the silent one.
 : TEST-OS-ERRNO ( -- )
@@ -3075,6 +3303,7 @@ variable CUT-FD                         \ the pooled socket the cut request take
    s" nor the port of the transfer before it" T-LABEL
    subject CURL:CAUSE$ CLOSED-PORT @ NAMES-PORT? TFALSE
    subject CURL:CLEANUP ;
+[then]
 
 
 : TEST-MALFORMED ( -- )
@@ -3092,6 +3321,88 @@ variable CUT-FD                         \ the pooled socket the cut request take
    0 CURL:>CODE CURL:LOCAL? TFALSE ;
 
 
+\ Pinned class (Linux, Windows; curl.f's header says why): libcurl 8.24's
+\ codes for a refused tunnel, and REJECTED-RC's count of connections.
+HB-TARGET-MACOS? 0= [if]
+\ libcurl names a proxy it cannot read whole, its password included.
+\ The handle's proxy is this server, named by host, which answers CONNECT to
+\ the target as ROUTE says; each refusal fails the transfer with code.
+: TUNNEL-VIA ( CURL:handle str str n -- )
+   {: subject:CURL:handle target:str host:str code:n :}
+   SB-RESET
+   s" https://" SB-APPEND
+   target SB-APPEND
+   s" /" SB-APPEND
+   subject SB$ CURL:URL! EXPECT-OK
+   SB-RESET
+   s" http://" SB-APPEND
+   host SB-APPEND
+   s" :" SB-APPEND
+   SERVER-PORT @ FMT:SB-U
+   subject SB$ CURL:PROXY! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   LAST-KIND @ KIND-FAILED T=
+   LAST-CODE @ code T=
+   subject CURL:RESPONSE-STATUS 0 T= ;
+
+: TUNNEL-FETCH ( CURL:handle str n -- ) {: subject:CURL:handle target:str code:n :}
+   subject target s" 127.0.0.1" code TUNNEL-VIA ;
+
+
+\ The proxy at localhost: the check rejected ::1, and 127.0.0.1 connected
+\ and refused the tunnel, which is the proxy's failure and not the check's.
+: TEST-TUNNEL-REJECTED ( -- )
+   OPEN-HANDLE {: subject:CURL:handle :}
+   s" a refused tunnel after a rejected address is 7, not NOT-PUBLIC" T-LABEL
+   CURL-TEST:REJECT-V6
+   [: subject TUNNEL-AUTH$ s" localhost" 7 TUNNEL-VIA ;]
+   [: CURL-TEST:CHECK-RESTORE ;] finally
+   CURL-TEST:V6-REJECTS 0 > TTRUE
+   subject CURL:CONNECTS 1 T=
+   subject CURL:CONNECT-STATUS 407 T=
+   subject CURL:CLEANUP ;
+
+
+\ libcurl counts a transfer's connections across its redirects: the first hop
+\ connected to 127.0.0.1, and the check rejected the ::1 its 302 named.
+: TEST-REDIRECT-REJECTED ( -- )
+   PATH-TO-V6$ GET-READY {: subject:CURL:handle :}
+   subject true CURL:FOLLOW! EXPECT-OK
+   CURL-TEST:REJECT-V6
+   [: subject BODY-CAP >LEN FETCH ;]
+   [: CURL-TEST:CHECK-RESTORE ;] finally
+   s" a redirect to a rejected address after a connected hop is NOT-PUBLIC" T-LABEL
+   LAST-KIND @ KIND-FAILED T=
+   LAST-CODE @ CURL:NOT-PUBLIC CURL:CODE>N T=
+   CURL-TEST:V6-REJECTS 0 > TTRUE
+   subject CURL:CONNECTS 1 T=
+   subject CURL:CLEANUP ;
+
+
+\ One handle runs every case, so each answer is its last transfer's alone. A
+\ refused CONNECT fails as CURLE_COULDNT_CONNECT, one closed unanswered as
+\ CURLE_RECV_ERROR.
+: TEST-CONNECT-STATUS ( -- )
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject TUNNEL-AUTH$ 7 TUNNEL-FETCH
+   s" CONNECT-STATUS answers a proxy's 407 to CONNECT" T-LABEL
+   subject CURL:CONNECT-STATUS 407 T=
+   subject TUNNEL-GATEWAY$ 7 TUNNEL-FETCH
+   s" CONNECT-STATUS answers a proxy's 502 to CONNECT" T-LABEL
+   subject CURL:CONNECT-STATUS 502 T=
+   subject TUNNEL-CLOSED$ 56 TUNNEL-FETCH
+   s" CONNECT-STATUS is 0 when the proxy closed CONNECT unanswered" T-LABEL
+   subject CURL:CONNECT-STATUS 0 T=
+   subject TUNNEL-AUTH$ 7 TUNNEL-FETCH
+   subject PATH-HELLO$ URL-FOR CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   s" CONNECT-STATUS is 0 for a direct request" T-LABEL
+   LAST-STATUS @ 200 T=
+   subject CURL:CONNECT-STATUS 0 T=
+   subject CURL:CLEANUP ;
+[then]
+\ System class (macOS): a code the system libcurl's version picks.
+HB-TARGET-MACOS? [if]
 \ libcurl names a proxy it cannot read whole, its password included.
 \ The handle's proxy is this server, which answers CONNECT to the target as
 \ ROUTE says; each refusal fails the transfer, with a code libcurl's version
@@ -3127,6 +3438,7 @@ variable CUT-FD                         \ the pooled socket the cut request take
    LAST-STATUS @ 200 T=
    subject CURL:CONNECT-STATUS 0 T=
    subject CURL:CLEANUP ;
+[then]
 
 
 : TEST-PROXY-CAUSE ( -- )
@@ -5454,6 +5766,37 @@ TASK:MIN-STACK TASK:TASK OTHER-TASK
    STREAM-SETTLED ;
 
 
+\ Pinned class (Linux, Windows; curl.f's header says why): both libraries
+\ run again unaided.
+HB-TARGET-MACOS? 0= [if]
+: STREAM-RESTART ( CURL:handle -- ) {: subject:CURL:handle :}
+   subject STREAM-PAUSED
+   subject CURL:CANCEL
+   subject STREAM-CHUNK STREAM-CAP >LEN CURL:NEXT
+   MATCH CURL:chunk-result
+      chunk OF 2drop false TTRUE ENDOF
+      response OF drop false TTRUE ENDOF
+      failed OF CURL:CODE>N 42 T= ENDOF
+   ;MATCH
+   subject PATH-HELLO$ URL-FOR CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN MULTI-FETCH
+   subject CURL:CLEANUP
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 200 T=
+   BODY$ HELLO$ T$= ;
+
+
+\ Both libraries let a handle whose transfer ended while paused run again.
+: CASE-STREAM-RESTART ( -- )
+   s" a handle cancelled while its stream was paused starts again" T-LABEL
+   PATH-STREAM-PAST$ GET-READY STREAM-RESTART
+   HB-TARGET-LINUX? if
+      s" an impersonating handle cancelled while paused starts again" T-LABEL
+      PATH-STREAM-PAST$ IMPERSONATING-GET STREAM-RESTART
+   then ;
+[then]
+\ System class (macOS): curl.f's pause limit reset runs it again.
+HB-TARGET-MACOS? [if]
 : CASE-STREAM-RESTART ( -- )
    PATH-STREAM-PAST$ GET-READY {: subject:CURL:handle :}
    subject STREAM-PAUSED
@@ -5471,6 +5814,7 @@ TASK:MIN-STACK TASK:TASK OTHER-TASK
    LAST-KIND @ KIND-RESPONSE T=
    LAST-STATUS @ 200 T=
    BODY$ HELLO$ T$= ;
+[then]
 
 
 : STREAM-CODE ( CURL:handle -- n ) {: subject:CURL:handle :}
@@ -5490,6 +5834,45 @@ TASK:MIN-STACK TASK:TASK OTHER-TASK
    1 LIMIT-SET atomic! ;
 
 
+\ Pinned class (Linux, Windows; curl.f's header says why): both libraries
+\ run again unaided.
+HB-TARGET-MACOS? 0= [if]
+\ The limit is set at the pause, which nothing ends, and the loop is woken once
+\ the stream is older than it: libcurl arms no timer for a limit set in flight.
+\ The labels name the timeout and then the restart.
+: STREAM-TIMEOUT-RESTART ( str str CURL:handle -- )
+   {: timed:str again:str subject:CURL:handle :}
+   timed T-LABEL T-LABEL.
+   0 LIMIT-SET atomic!
+   [: LIMIT-PIECE ;] CURL-TEST:ON-PAUSE
+   subject STREAM-PAUSED
+   [: LIMIT-SET atomic@ 1 = ;] TEST-WAIT:POLL
+   PAUSED-MS >MS TASK:SLEEP
+   CURL-TEST:WAKE
+   [: OWNER-HANDLE @ CURL-TEST:SETTLED? ;] TEST-WAIT:POLL
+   subject STREAM-CODE 28 T=
+   again T-LABEL T-LABEL.
+   subject TIME:FOREVER CURL:TIMEOUT! EXPECT-OK
+   subject PATH-HELLO$ URL-FOR CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN MULTI-FETCH
+   subject CURL:CLEANUP
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 200 T=
+   BODY$ HELLO$ T$= ;
+
+
+: CASE-STREAM-TIMEOUT-RESTART ( -- )
+   s" a stream paused past its time limit fails as timed out"
+   s" a handle timed out while its stream was paused starts again"
+   PATH-STREAM-PAST$ GET-READY STREAM-TIMEOUT-RESTART
+   HB-TARGET-LINUX? if
+      s" an impersonating stream paused past its time limit fails as timed out"
+      s" an impersonating handle timed out while paused starts again"
+      PATH-STREAM-PAST$ IMPERSONATING-GET STREAM-TIMEOUT-RESTART
+   then ;
+[then]
+\ System class (macOS): curl.f's pause limit reset runs it again.
+HB-TARGET-MACOS? [if]
 \ The limit is set at the pause, which nothing ends, and the loop is woken once
 \ the stream is older than it: libcurl arms no timer for a limit set in flight.
 : CASE-STREAM-TIMEOUT-RESTART ( -- )
@@ -5513,6 +5896,7 @@ TASK:MIN-STACK TASK:TASK OTHER-TASK
    LAST-KIND @ KIND-RESPONSE T=
    LAST-STATUS @ 200 T=
    BODY$ HELLO$ T$= ;
+[then]
 
 
 : START-COLD ( -- )
@@ -5766,6 +6150,25 @@ TIGHT-FILL
    CASE-RESTART ;
 
 
+\ Pinned class (Linux, Windows; curl.f's header says why): the pinned cases'
+\ requests.
+HB-TARGET-MACOS? 0= [if]
+\ Every request whose arrival the test guarantees arrived exactly once, and the
+\ transfers their ceilings ended arrived as their cases found; on Linux the
+\ impersonating handles of TEST-CODED, TEST-CR-END, TEST-FOLD-BLANK,
+\ TEST-RESEND-CAUSE and the two paused-stream restarts make ten more, and on
+\ Windows, which starts no upper child, there is one fewer.
+: TEST-SERVER ( -- )
+   s" the server task served every request and reported no fault" T-LABEL
+   SERVER-BAD @ 0 T=
+   SERVER-ERRNO @ 0 T=
+   SERVER-HITS atomic@
+   205 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   HB-TARGET-LINUX? if 10 + then
+   HB-TARGET-WINDOWS? if 1- then T= ;
+[then]
+\ System class (macOS): the system class's cases' requests.
+HB-TARGET-MACOS? [if]
 \ Every request whose arrival the test guarantees arrived exactly once, and the
 \ transfers their ceilings ended arrived as their cases found; on Linux
 \ TEST-CODED's impersonating handle makes one more, and on Windows, which
@@ -5778,6 +6181,7 @@ TIGHT-FILL
    197 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
    HB-TARGET-LINUX? if 1+ then
    HB-TARGET-WINDOWS? if 1- then T= ;
+[then]
 
 
 : TEST-HTTPS ( -- )
@@ -5841,6 +6245,29 @@ HB-TARGET-WINDOWS? 0= [if]
    [: CLOSE-FILLERS [: SAVED-LIMIT @ FD-LIMIT:SOFT! ;] catch 0 T= ;] finally ;
 
 
+\ Pinned class (Linux; curl.f's header says why): libcurl 8.24's failure.
+HB-TARGET-MACOS? 0= [if]
+\ With the descriptor table full, libcurl makes no wake socket for the multi
+\ handle, the loop's first descriptor once an earlier test ran global init.
+\ LOOP-START makes only the plain library's multi handle, and libcurl 8.24
+\ fails curl_multi_init when its wake socket fails (multi.c:318), so
+\ curl_multi_wakeup never answers 9 here.
+: TEST-WAKE-REJECTED ( -- )
+   FD-LIMIT:SOFT SAVED-LIMIT !
+   s" stderr.txt" CAPTURE-BUF UNDER-ROOT {: u:n :}
+   ARENA:NEW {: a:^ :}
+   s" a failed wake is CURL:E-LOOP" T-LABEL
+   [: STARVED-START ;] CAPTURE-BUF u >str a STDERR:CAPTURING
+   {: text:str :}
+   CURL:E-LOOP T=
+   s" CURL logs the call that failed, its answer and the cause" T-LABEL
+   text s"  error curl: the loop has no multi handle: curl_multi_init answered NULL, as a full descriptor table or no memory causes"
+   STR:CONTAINS? TTRUE
+   a ARENA:RELEASE ;
+[then]
+\ System class (macOS): the failure either call of the system libcurl
+\ reports.
+HB-TARGET-MACOS? [if]
 \ With the descriptor table full, libcurl makes no wake socket for the multi
 \ handle, the loop's first descriptor once an earlier test ran global init.
 \ libcurl 8.5 says so at curl_multi_wakeup, 8.23 at curl_multi_init.
@@ -5858,6 +6285,7 @@ HB-TARGET-WINDOWS? 0= [if]
    text s"  error curl: the loop has no multi handle: curl_multi_init answered NULL, as a full descriptor table or no memory causes"
    STR:CONTAINS? or TTRUE
    a ARENA:RELEASE ;
+[then]
 [then]
 HB-TARGET-WINDOWS? [if]
 : TEST-WAKE-REJECTED ( -- ) ;
@@ -6080,6 +6508,86 @@ HB-TARGET-WINDOWS? [if]
 
 public
 
+\ Pinned class (Linux, Windows; curl.f's header says why): the pinned
+\ cases.
+HB-TARGET-MACOS? 0= [if]
+: RUN ( -- )
+   T-RESET
+   SCRIPT-ARGC 0 > if CHILD-RUN T-REPORT exit then
+   PREPARE
+   TEST-PROXY
+   TEST-STOP
+   TEST-AGENT
+   TEST-GET
+   TEST-CONNECTION
+   TEST-MISSING
+   TEST-HEADER
+   TEST-CODED
+   TEST-POST
+   TEST-HUGE-POST
+   TEST-NO-EXPECT-WAIT
+   TEST-BORROWED-POST
+   TEST-METHOD
+   TEST-REDIRECT-VERBS
+   TEST-RESET
+   TEST-BODY-SET
+   TEST-SOCKET-LIMIT
+   TEST-UDP-SOCKET
+   TEST-TFTP-RESEND
+   TEST-COOKIES
+   TEST-COOKIE-LINES
+   TEST-SENT-COOKIES
+   TEST-RETRIED-COOKIES
+   TEST-LIMITS
+   TEST-HUGE
+   TEST-RESPONSE-HEADERS
+   TEST-CUT-BODY-HEADERS
+   TEST-HEADER-REDIRECT
+   TEST-HEADER-FIELD
+   TEST-HEADER-INTERIM
+   TEST-GATE
+   TEST-TIMEOUT
+   TEST-CUT-HEAD
+   TEST-HEADERS-ENDED
+   TEST-EFFECTIVE-URL
+   TEST-CR-END
+   TEST-FOLD-BLANK
+   TEST-REJECTED
+   TEST-OS-ERRNO
+   TEST-RESEND-ERRNO
+   TEST-RESEND-CAUSE
+   TEST-MALFORMED
+   TEST-VERSION
+   TEST-PROXY-CAUSE
+   TEST-PROXY-AUTH
+   TEST-CONNECT-STATUS
+   TEST-TUNNEL-REJECTED
+   TEST-REDIRECT-REJECTED
+   TEST-TLS-PLAIN
+   TEST-PUBLIC-ADDRESS
+   TEST-PUBLIC-ONLY
+   TEST-HTTPS-DIRECT
+   TEST-PEER
+   TEST-LOW-SPEED
+   TEST-WINDOW
+   TEST-CONNECT-WINDOW
+   TEST-NO-URL
+   TEST-FILE-SCHEME
+   TEST-REJECTIONS
+   TEST-LONG-TEXT
+   TEST-HOST:SNAPSHOT
+   TEST-MULTI
+   TEST-WAKE-REJECTED
+   TEST-WITH-LOOP
+   TEST-CLOSED-ID
+   OPT-IN
+   TEARDOWN
+   TEST-SERVER
+   T-REPORT
+   s" curl-test: ok" type cr ;
+[then]
+\ System class (macOS): the system class's cases.
+HB-TARGET-MACOS? [if]
 : RUN ( -- )
    T-RESET
    SCRIPT-ARGC 0 > if CHILD-RUN T-REPORT exit then
@@ -6149,6 +6657,7 @@ public
    TEST-SERVER
    T-REPORT
    s" curl-test: ok" type cr ;
+[then]
 
 ;package
 

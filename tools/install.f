@@ -6,8 +6,13 @@
 \ and docs/forth.md, the reference the card names, with no other file of docs/
 \ and no test/ (only Habu's own tests load it, in a checkout: a module other
 \ repositories import, such as src/lib/browser/chrome.mjs, lives in src/),
-\ into a new tree in $HOME/.local/lib/habu-trees, then renames a
-\ fresh link, habu.next, over $HOME/.local/lib/habu to name it.
+\ and, through any link, the tree's bin/<file> and bin/LICENSES/<file> for
+\ each file and LICENSES/ text of the host's bundle directory,
+\ $HOME/.local/opt/habu-bundle/<target> (docs/bootstrap.md "Bundle
+\ directory"), which hb-build places beside the engine, so the installed hb
+\ opens the libraries its candidate opened (none on macOS), into a new tree in
+\ $HOME/.local/lib/habu-trees, then renames a fresh link, habu.next, over
+\ $HOME/.local/lib/habu to name it.
 \ The new tree is left read-only, its directories and bin/hb 0555 and its other
 \ files 0444, because nothing changes it after its install and a stray write by
 \ its own user would break every hb that runs from it.
@@ -47,6 +52,7 @@ require src/lib/process-env.f
 require src/lib/process-command.f
 require src/lib/vector.f
 require src/lib/heap.f
+require src/compiler/target/model.f
 
 package INSTALL
 
@@ -60,7 +66,11 @@ create ENTRY-HB PATH-CAP allot      variable ENTRY-HB-U
 create TO PATH-CAP allot            variable TO-U
 create FROM PATH-CAP allot          variable FROM-U
 create JJ PATH-CAP allot            variable JJ-U
-create MSG 64 allot
+create BUNDLE PATH-CAP allot        variable BUNDLE-U
+create BUNDLED PATH-CAP allot       variable BUNDLED-U
+create LDIR PATH-CAP allot          variable LDIR-U
+create REL PATH-CAP allot           variable REL-U
+create MSG PATH-CAP 64 + allot
 
 365 constant MODE-0555
 292 constant MODE-0444
@@ -75,6 +85,11 @@ create MSG 64 allot
 : TO$ ( -- str ) TO TO-U @ >str ;
 : FROM$ ( -- str ) FROM FROM-U @ >str ;
 : JJ$ ( -- str ) JJ JJ-U @ >str ;
+: BUNDLE$ ( -- str ) BUNDLE BUNDLE-U @ >str ;
+: BUNDLED$ ( -- str ) BUNDLED BUNDLED-U @ >str ;
+: LDIR$ ( -- str ) LDIR LDIR-U @ >str ;
+: REL$ ( -- str ) REL REL-U @ >str ;
+: LICENSES$ ( -- str ) s" LICENSES" ;
 
 
 \ A tree-relative name as a path in the new tree and as a working-directory
@@ -97,7 +112,11 @@ create MSG 64 allot
    h s" .local/lib" LIB FS:JOIN-PATH LIB-U !
    LIB$ s" habu-trees" LIB-TREES FS:JOIN-PATH LIB-TREES-U !
    LIB$ s" habu" LINK FS:JOIN-PATH LINK-U !
-   LIB$ s" habu.next" NEXT FS:JOIN-PATH NEXT-U ! ;
+   LIB$ s" habu.next" NEXT FS:JOIN-PATH NEXT-U !
+   h s" .local/opt/habu-bundle" BUNDLE FS:JOIN-PATH BUNDLE-U !
+   BUNDLE$ RTARGET:HOST-TARGET RTARGET:PROFILE@ RTARGET:PLATFORM-NAME
+   BUNDLED FS:JOIN-PATH BUNDLED-U !
+   BUNDLED$ LICENSES$ LDIR FS:JOIN-PATH LDIR-U ! ;
 
 
 : MISSING ( str -- ) {: s:str :}
@@ -119,10 +138,30 @@ create MSG 64 allot
    MISSING ;
 
 
+\ bin/<name>, or bin/LICENSES/<name> when lic, in REL.
+: REL! ( str bool -- ) {: name:str lic:bool :}
+   lic if s" bin/LICENSES" else s" bin" then name REL FS:JOIN-PATH REL-U ! ;
+
+: NEED-LICENSE ( str -- ) true REL! REL$ NEED-FILE ;
+
+\ The tree's copy of the bundle's entry name: bin/LICENSES/ holds each text of
+\ the bundle's LICENSES/.
+: NEED-BUNDLED ( str -- ) {: name:str :}
+   name LICENSES$ STR:= if LDIR$ [: NEED-LICENSE ;] FS-LIST:EACH exit then
+   name false REL! REL$ NEED-FILE ;
+
+\ Each entry of the host's bundle directory, none when it has no directory or
+\ the host is macOS, beside whose engine hb-build places no bundle file.
+: EACH-BUNDLED ( [ str -- ] -- ) {: q :}
+   RTARGET:HOST-TARGET RTARGET:OS@ RTARGET-OS:MACOS RTARGET-OS:EQ if exit then
+   BUNDLED$ FS:DIR? 0= if exit then
+   BUNDLED$ q FS-LIST:EACH ;
+
 \ Writes nothing, so a tree that fails it leaves the installation as it was.
 : CHECK ( -- )
    s" bin/hb" NEED-FILE
    s" bin/hb.map" NEED-FILE
+   [: NEED-BUNDLED ;] EACH-BUNDLED
    s" src" NEED-DIR
    s" tools" NEED-DIR
    s" docs/forth-card.md" NEED-FILE
@@ -245,6 +284,17 @@ create MSG 64 allot
    [: id RECORD-WHY ;] [: id VEC:DELETE ;] finally ;
 
 
+\ The tree's copy of each bundle entry, read through any link.
+: CARRY-LICENSE ( str -- ) true REL! REL$ FROM! FROM$ CARRY ;
+
+: CARRY-BUNDLED ( str -- ) {: name:str :}
+   name LICENSES$ STR:= if
+      s" bin/LICENSES" TO! TO$ FS:MAKE-DIRS
+      LDIR$ [: CARRY-LICENSE ;] FS-LIST:EACH exit
+   then
+   name false REL! REL$ FROM! FROM$ CARRY ;
+
+
 \ 0555 keeps read and search, so the walk still lists a directory it has made
 \ read-only.
 : FREEZE? ( str -- bool ) {: s:str :}
@@ -269,6 +319,7 @@ create MSG 64 allot
    s" bin" TO! TO$ FS:MAKE-DIRS
    s" bin/hb.map" FROM! FROM$ CARRY
    s" bin/hb" FROM! FROM$ CARRY
+   [: CARRY-BUNDLED ;] EACH-BUNDLED
    RECORD
    FREEZE ;
 
