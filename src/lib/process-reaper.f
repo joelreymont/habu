@@ -16,6 +16,7 @@ HB-TARGET-WINDOWS? 0= [if]
 require src/core/exit-status.f
 require src/lib/vector.f
 require src/lib/fd.f
+require src/lib/fs.f
 require src/lib/process-tree.f
 
 package PROCESS
@@ -103,6 +104,11 @@ CHUNK SCRATCH-BUFFER: SINK
    r
    r REAPER-REQUEST SPAWN PID>N ;
 
+\ The placeholders carry the ends out, so catch keeps the depth.
+: LIFELINE ( n n -- n n )
+   2drop FD:PIPE {: r:fd w:fd :}
+   r FD>N w FD>N ;
+
 public
 
 \ An entry calls this first: with MARK$ as argv[0] it runs the reaper and exits,
@@ -113,9 +119,12 @@ public
    [: REAP ;] ERROR:TOP-LEVEL
    s" " EXIT-STATUS:SUCCESS die ;
 
-\ Spawns this program as a reaper on a fresh pipe and keeps the write end.
+\ Spawns this program as a reaper on a fresh pipe and keeps the write end; a
+\ pipe that cannot be made throws E-PROC-SPAWN with its errno.
 : REAPER-START ( -- PROCESS:reaper )
-   FD:PIPE {: r:fd w:fd :}
+   0 0 [: LIFELINE ;] catch {: code:n :}
+   code 0<> if 2drop s" open a reaper's pipe" FS:ERRNO STEP-STOP then
+   >FD swap >FD swap {: r:fd w:fd :}
    r 0 [: REAPER-SPAWN ;] catch {: rc :}
    r FD>N close
    rc 0<> if drop drop w FD>N close rc throw then
