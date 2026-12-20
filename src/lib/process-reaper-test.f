@@ -3,7 +3,7 @@
 \ stops it; REAPER-STOP names a reaper that did not exit 0; a program started
 \ with the reaper's mark in a group it does not lead kills nothing; a REAPED
 \ child that catches SIGHUP receives it; a reaper still kills its group after a
-\ terminal stop signal to the whole group. A test reads the reaper's pid as the
+\ terminal stop signal or a SIGTERM to the whole group. A test reads the reaper's pid as the
 \ group a REAPED child reports. The pool that dies is the fixture built stripped
 \ outside any tree, so its reaper is that program's. A stripped program that
 \ never starts a reaper links no REAPER-ENTRY.
@@ -22,6 +22,7 @@ require src/lib/process.f
 require src/lib/process-reaper.f
 require src/lib/signal.f
 require src/lib/spawn.f
+require src/lib/process-tree.f
 
 package PROCESS-REAPER-TEST
 private
@@ -283,9 +284,29 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    s" TTIN" GROUP-STOP
    s" TTOU" GROUP-STOP
    s" TSTP" GROUP-STOP ;
+
+\ 8: a member that ignores SIGTERM sends its whole group SIGTERM and exits;
+\ the reaper lives through it and kills the sleeper the member left.
+: TEST-GROUP-TERM ( -- )
+   PROCESS:REAPER-START {: rp :}
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   s" /bin/sh" PROCESS:NEW
+   s" -c" PROCESS:ARG
+   s" trap '' TERM; /bin/sleep 30 >/dev/null & kill -s TERM 0; ps -o pgid= -p $$"
+   PROCESS:ARG
+   1 >FD w PROCESS:FD
+   rp PROCESS:REAPED PROCESS:SPAWN {: c:pid :}
+   w FD>N close
+   r 1 READ-LINES
+   PARSE
+   c RC 0 T=
+   s" a reaper its group sent SIGTERM stops with exit 0" T-LABEL
+   [: rp PROCESS:REAPER-STOP ;] catch 0 T=
+   s" the reaper killed what the SIGTERM left in its group" T-LABEL
+   0 PIDS @ PROC-TREE:GROUP-LIVE? TFALSE ;
 [then]
 
-\ 8
+\ 9
 : TEST-NO-REAPER ( -- )
    s" idle.f" SRC-BUF AT {: src:str :}
    src s\" : MAIN ( -- ) ;\n" FS:WRITE-ALL
@@ -305,6 +326,7 @@ HB-TARGET-WINDOWS? 0= [if]
    TEST-NO-LEADER
    TEST-CATCH-HUP
    TEST-GROUP-STOP
+   TEST-GROUP-TERM
    TEST-NO-REAPER ;
 [then]
 \ Windows has no process groups or signals, and the fixture runs /bin/sh, ps

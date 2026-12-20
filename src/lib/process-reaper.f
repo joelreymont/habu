@@ -36,6 +36,12 @@ $300000 constant TTY-BITS                \ SIGTTIN's and SIGTTOU's, 21 and 22 on
 : TSTP-BIT ( -- n )
    HB-TARGET-LINUX? if $80000 else $20000 then ;
 
+$4006 constant END-BITS                  \ SIGINT's, SIGQUIT's and SIGTERM's: 2, 3, 15
+
+\ SIGUSR1's and SIGUSR2's bits, 10 and 12 on Linux, 30 and 31 on macOS.
+: USR-BITS ( -- n )
+   HB-TARGET-LINUX? if $A00 else $60000000 then ;
+
 3 constant WATCH-FD
 64 constant CHUNK
 CHUNK SCRATCH-BUFFER: SINK
@@ -78,10 +84,15 @@ CHUNK SCRATCH-BUFFER: SINK
 : BLOCK-STOPS ( PROCESS:request -- PROCESS:request )
    TTY-BITS TSTP-BIT or BLOCK-BITS ;
 
+\ A member's kill of its whole group (kill 0, a shell's `trap 'kill 0' EXIT`)
+\ with one of these would end the reaper before it walks the group.
+: BLOCK-ENDS ( PROCESS:request -- PROCESS:request )
+   END-BITS USR-BITS or BLOCK-BITS ;
+
 \ This program as a reaper, the pipe's read end its fd 3, fds 0 and 1 closed.
 : REAPER-REQUEST ( fd -- PROCESS:request )
    {: r:fd :}
-   OWN-PATH NEW MARKED BLOCK-HUP BLOCK-STOPS
+   OWN-PATH NEW MARKED BLOCK-HUP BLOCK-STOPS BLOCK-ENDS
    WATCH-FD >FD r FD
    0 >FD CLOSED
    1 >FD CLOSED ;
