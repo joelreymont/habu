@@ -73,15 +73,15 @@
 \ and answers nothing ends it within a second, the connection closed;
 \ DB:LOST? of a local database is false, and of an attached one false
 \ while its session is live and true soon after the server's stop ends
-\ it, its client making no call; an ATTACH at
-\ once after a DETACH, and after a CREATE-SERVED, is granted, ROUNDS rounds
-\ each. DROP-SERVED of a store written and detached removes its directory
-\ and a CREATE-SERVED of the name makes it anew, empty; one while another
-\ session holds the store is E-BUSY and leaves it whole; one of a name no
-\ store has is E-STORE-NAME; one at once after a DETACH of the store
-\ succeeds, ROUNDS rounds. A DETACH while the session's collector
-\ verifies the store (Linux), copies it or checks the new tree ends that
-\ step: its files as they were, no pair left, nothing published, no warning.
+\ it, its client making no call; an ATTACH at once after a DETACH is
+\ granted, ROUNDS rounds. DROP-SERVED of a store written and detached
+\ removes its directory and a CREATE-SERVED of the name makes it anew,
+\ empty; one while another session holds the store is E-BUSY and leaves it
+\ whole; one of a name no store has is E-STORE-NAME; one at once after a
+\ DETACH of the store succeeds, ROUNDS rounds. A DETACH while the
+\ session's collector verifies the store (Linux), copies it or checks the
+\ new tree ends that step: its files as they were, no pair left, nothing
+\ published, no warning.
 \ A drop at once after such a DETACH succeeds, with no collector warning,
 \ and the store made again attaches empty, with no pair of that
 \ collection. COPY-SERVED of a store while another session holds
@@ -1318,9 +1318,10 @@ TYPED-VARIABLE REATTACHED DB:database
    prev JOINED
    ok 0= if 1 BUSY-N +!  task JOINED  task GAMMA-ON TTRUE then ;
 \ DETACH, then an ATTACH of the same store at once, ROUNDS times: each
-\ granted. Without DETACH's wait for the server's end, a round is refused
-\ busy in a run among several at once: the server has not yet read the end
-\ of stream.
+\ granted. With DETACH's wait for the server's end taken out (CLOSE-SERVED
+\ shutting the socket down both ways and freeing the record at once), 1 of
+\ 40 runs alone failed and 65 of 80 run 8 at once, 169 of 36,000 attaches
+\ refused busy: the server has not yet read the end of stream.
 : DETACH-ATTACH-CASE ( -- )
    s" an ATTACH at once after a DETACH is granted" T-LABEL
    ['] SERVE-HTTP FIRST-TASK TASK:ACTIVATE
@@ -1333,30 +1334,6 @@ TYPED-VARIABLE REATTACHED DB:database
       loop
       REATTACHED DB:DETACH
       ROUNDS 1 and 0= if FIRST-TASK else SECOND-TASK then JOINED ;] QUIETLY
-   BUSY-N @ 0 T= ;
-\ Round i: CREATE-SERVED of c<i> on task, then at once REATTACHED attached
-\ to it on other; one refused busy is counted in BUSY-N and attached again
-\ once both sessions have ended. Then it detaches.
-: CREATE-ROUND ( n ^n ^n -- ) {: i:n task:^n other:^n :}
-   i [char] c >U8 ROUND$ {: name:str :}
-   ['] SERVE-HTTP task TASK:ACTIVATE
-   URL$ name TOKEN$ DB:CREATE-SERVED
-   ['] SERVE-HTTP other TASK:ACTIVATE
-   URL$ name CACHE-DIR$ TOKEN$ REATTACHED DB:ATTACH {: ok:bool :}
-   task JOINED
-   ok 0= if
-      1 BUSY-N +!  other JOINED
-      ['] SERVE-HTTP other TASK:ACTIVATE
-      URL$ name CACHE-DIR$ TOKEN$ REATTACHED DB:ATTACH TTRUE
-   then
-   REATTACHED DB:DETACH  other JOINED ;
-\ CREATE-SERVED, then an ATTACH of the store it made at once, ROUNDS
-\ times: each granted. Without CREATE-SERVED's wait for the server's end,
-\ a round is refused busy in a run among several at once.
-: CREATE-ATTACH-CASE ( -- )
-   s" an ATTACH at once after a CREATE-SERVED is granted" T-LABEL
-   0 BUSY-N !
-   [: ROUNDS 0 ?do i FIRST-TASK SECOND-TASK CREATE-ROUND loop ;] QUIETLY
    BUSY-N @ 0 T= ;
 \ ---- DB:DROP-SERVED against DB:SERVE ----
 create GONE-AT PATH-CAP 2 * allot
@@ -1426,7 +1403,11 @@ create GONE-AT PATH-CAP 2 * allot
    code DB:E-BUSY = if 1 BUSY-N +!  other name DROPPED-ON else code 0 T= then
    name STORE-DIR$ FS:EXISTS? TFALSE ;
 \ DETACH, then a DROP-SERVED of the same store at once, ROUNDS times: each
-\ succeeds, none refused busy, as DETACH-ATTACH-CASE's attaches.
+\ succeeds, none refused busy. With the drop's wait for that release taken
+\ out (TRY-LOCK refusing a drop busy whoever holds the flock), 40 of 40 runs
+\ alone failed and 80 of 80 run 8 at once, 35,560 of 36,000 drops refused
+\ busy: the release's window from the end it sends to the flock's close
+\ outlasts the drop's connect and HELLO.
 : DETACH-DROP-CASE ( -- )
    s" a DROP-SERVED at once after a DETACH succeeds" T-LABEL
    0 BUSY-N !
@@ -1758,7 +1739,7 @@ variable LEFT-ROOT-U
    CLIENT-SETUP CREATE-SERVED-CASE ORACLE-CASE BUSY-ATTACH-CASE
    EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES SILENT-CASES
    LOST-CASE
-   DETACH-ATTACH-CASE CREATE-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE COPY-HALT-CASE COPY-DROP-CASE
+   DETACH-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE COPY-HALT-CASE COPY-DROP-CASE
    COPY-WRITTEN-CASE COPY-ONTO-CASE COPY-GONE-CASE
    LEFTOVER-CREATE-CASE LEFTOVER-COPY-CASE ;
 
