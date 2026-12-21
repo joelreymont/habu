@@ -872,7 +872,7 @@ $20 constant EPIPE
 
 
 \ Writes the window the scenario names and answers whether it names one:
-\ empty refills in 3 s, dry in 6 minutes, pair holds a second 1000 for minutes.
+\ empty refills in 1 s, dry in 6 minutes, pair holds a second 1000 for minutes.
 : WINDOW-HEADERS? ( HTTP:response str -- bool )
    {: answer:HTTP:response t:str :}
    t s" window-first" STR:= t s" window-same" STR:= or if
@@ -884,7 +884,7 @@ $20 constant EPIPE
       TEST-MODEL:RATE-LIMIT! true exit
    then
    t s" window-empty" STR:= if
-      answer s" 1000" s" 0" s" 3s" TOKEN-WINDOW! true exit
+      answer s" 1000" s" 0" s" 1s" TOKEN-WINDOW! true exit
    then
    t s" window-dry" STR:= if
       answer s" 1000" s" 0" s" 6m0s" TOKEN-WINDOW! true exit
@@ -2219,15 +2219,38 @@ variable NOTE-U
    fd fd PORT-OF ;
 
 
-\ Whether REJECTED's line was captured, sep between the address and its port:
-\ `:` in the pinned libcurl 8.24's message, ` port ` in libcurl 8.5's.
-: REJECTED-LOGGED? ( str -- bool )
-   {: sep:str :}
+\ How long a start of the pattern HEAD-TAIL-LINE? matches at a line's start;
+\ it matches the rest at the line's end.
+variable HEAD-U
+
+\ Whether the pattern matches the text from the index to its end.
+: TAIL-AT? ( str n str -- bool )
+   {: text:str at:n tail:str :}
+   text STR:DATA at + text STR:LEN at - >str {: rest:str :}
+   rest tail PATTERN-LEN rest STR:LEN = ;
+
+\ Whether a captured line, after its stamp, starts with the pattern's first
+\ HEAD-U bytes and ends with the rest, any text between them.
+: HEAD-TAIL-LINE? ( str str -- bool )
+   {: line:str want:str :}
+   line STR:LEN DATE:TIME-LEN < if false exit then
+   line UNSTAMPED {: text:str :}
+   want STR:DATA HEAD-U @ >str {: head:str :}
+   want STR:DATA HEAD-U @ + want STR:LEN HEAD-U @ - >str {: tail:str :}
+   text head PATTERN-LEN {: from:n :}
+   from 0 < if false exit then
+   text STR:LEN 1+ from ?do
+      text i tail TAIL-AT? if true unloop exit then
+   loop false ;
+
+\ Whether REJECTED's line was captured: MODEL's part, with libcurl's message
+\ between the parentheses unchecked, since its wording is libcurl's.
+: REJECTED-LOGGED? ( -- bool )
    s" warn" s" chat test-generation" REJECTED-BASE$ s" /responses" SB-LINE
    s" MODEL:E-TRANSPORT in # ms curl 7: " SB-APPEND 7 CURL:>CODE CURL:ERROR$ SB-APPEND
-   s"  (Failed to connect to 127.0.0.1" SB-APPEND sep SB-APPEND
-   s" # after # ms: " SB-APPEND 7 CURL:>CODE CURL:ERROR$ SB-APPEND s" )" SB-APPEND
-   s" ; connection #, request never sent" SB-APPEND PLACE+ SB$ LOGGED? ;
+   s"  (" SB-APPEND SB$ STR:LEN HEAD-U !
+   s" ); connection #, request never sent" SB-APPEND PLACE+
+   SB$ [: HEAD-TAIL-LINE? ;] LOGGED-BY? ;
 
 
 \ A rejected connection is the transport's failure, logged with libcurl's code
@@ -2240,8 +2263,7 @@ variable NOTE-U
    REJECTED-BASE$ M MODEL:BASE-URL!
    s" valid" MODEL:E-TRANSPORT FAILS
    MODEL-PEER:BASE-URL$ M MODEL:BASE-URL!
-   s"  port " REJECTED-LOGGED? s" :" REJECTED-LOGGED? or
-   dup 0= if SB$ type cr LOG$ type then ASSERT ;
+   REJECTED-LOGGED? dup 0= if SB$ type cr LOG$ type then ASSERT ;
 
 
 : CHAT-WORK ( -- )
@@ -6899,7 +6921,7 @@ variable KEY-U
 50 constant CANCEL-AFTER-MS
 
 \ A held chat CANCELled after CANCEL-AFTER-MS lands with no record and answers
-\ the ms it was held, at least that; window-empty's 3 s refill keeps it held.
+\ the ms it was held, at least that; window-empty's 1 s refill keeps it held.
 : CANCELLED-HOLD-MS ( -- )
    PURPOSE s" window-empty" REPORTS
    1 PACED-CALL
@@ -6945,7 +6967,7 @@ variable KEY-U
    PAD WHOLE-U >str INPUTS
    PURPOSE M MODEL:START-EMBED
    M MODEL:RESEND-DUE {: due:n :}
-   due t0 - 3000 1000000 * >= ASSERT
+   due t0 - 1000 1000000 * >= ASSERT
    M MODEL:SERVE 0= ASSERT
    MODEL-PEER:CALLS@ calls = ASSERT
    M MODEL:AWAIT
