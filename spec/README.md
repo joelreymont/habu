@@ -4,7 +4,8 @@ This directory holds TLA+ specs of Habu's state machines. Each spec is checked
 through a `.cfg` in this directory before a change to the code it models lands.
 They are plain TLA+ with standard modules only, checked by TLC from TLA+
 tools 1.8.0. A citation of a source line is `WORD path:N`, as
-`test/spec-cite-test.f` states and checks.
+`test/spec-cite-test.f` states and checks; a change to a cited file runs it
+(`bin/hb --load test/run.f -- spec-cites`) before it lands.
 
 ## Httpc
 
