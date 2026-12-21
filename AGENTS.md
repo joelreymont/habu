@@ -42,6 +42,10 @@ Application-specific policy and model workflows stay out of the language core.
   work runs on its own task and gives back what it takes.
 - A machine that coordinates tasks or processes (a pool, a connection's
   life, a call's sends) has a TLA+ spec in `spec/` that TLC checks.
+- A change to a file under `src/` or `tools/` runs
+  `bin/hb --load test/run.f -- spec-cites` before it lands; a cite it moved
+  is updated, comment only, to the line holding the cited text, by
+  [spec/README.md](spec/README.md).
 - A file under `src/` or `tools/` is one module, by
   [docs/forth.md](docs/forth.md#packages)'s rule "Packages"; a file under
   `test/` opens at most one package. `test/one-package-test.f` fails the suite
