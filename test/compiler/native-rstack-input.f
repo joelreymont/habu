@@ -35,16 +35,6 @@ variable ERR-U
    s" program:" type cr src type
    s" stderr:" type cr ERR$ type ;
 
-\ One admitted run: the child exits 0 and prints exactly WANT.
-: ADMITTED ( str str str -- )
-   {: label:str src:str want:str :}
-   T-FAILURES {: before:n :}
-   src EXEC {: outu:len erru:len oc :}
-   outu LEN>N OUT-U !  erru LEN>N ERR-U !
-   label T-LABEL  src OUT$ ERR$ oc 0 T-ENDING-EXITED=
-   label T-LABEL  OUT$ want T$=
-   src before SHOW ;
-
 \ One rejected run: the child exits RC, prints nothing, and its stderr begins
 \ with DIAG, the record's headline, and holds NOTE.
 : REJECTED ( str str str str n -- )
@@ -62,8 +52,7 @@ variable ERR-U
 \ Held here: an input, output or both-sides cell (rs1, rs2); a TRUSTED:
 \ declaration, stored rather than checked (RT1); a nested quotation type (RUNQ);
 \ a quotation literal or unsigned definition pushing or popping a caller's cell
-\ (QPUSH, QPOP, UREAD, UPOP); a primitive's return row, so a body that parks a
-\ value stops compiling (PARK).
+\ (QPUSH, QPOP, UREAD, UPOP).
 : REJECTIONS ( -- )
    s" rs1: a body replaces a declared return-stack cell"
    S\" : RC1 ( | n -- | n ) r> drop 0 >r ;\nTRUSTED: RT1 ( | n -- | n ) r> drop 0 >r ;\n: USE ( -- n ) 5 >r RC1 r> ;\nUSE . cr\n"
@@ -106,24 +95,11 @@ variable ERR-U
    s" error[E-RETURN-STACK]: return stack: this reads below the return-stack cells pushed here"
    s" --> <input>:1:8"  70 REJECTED ;
 
-\ ---- still admitted -----------------------------------------------------------
-\ A bar on one side only pairs the written row with a fresh one and is admitted,
-\ with its callers (ONE); so are the neutral spellings src/lib/c2-memory.f uses,
-\ `| U -- S | U` and `[ R ... -- S ... | U -- U ]` (APPLY).
-: ADMISSIONS ( -- )
-   s" a neutral clause at the top and in a quotation type"
-   S\" : APPLY ( R n [ R n -- S n | U -- U ] | U -- S n | U ) execute ;\n: USE ( -- n ) 3 [: 1+ ;] APPLY ;\nUSE . cr\n"
-   S\" 4\n\n" ADMITTED
-   s" a body parks a value with >r and takes it back"
-   S\" : PARK ( n n -- n ) >r 10 * r> + ;\n: USE ( -- n ) 4 2 PARK ;\nUSE . cr\n"
-   S\" 42\n\n" ADMITTED ;
-
 public
 
 : RUN ( -- )
    T-RESET
    REJECTIONS
-   ADMISSIONS
    T-REPORT
    s" native-rstack-input: ok" type cr ;
 

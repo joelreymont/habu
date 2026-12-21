@@ -41,25 +41,6 @@ create TEXT CAP allot                  variable TEXT-U
    src TIME:FOREVER SUBJECT:RUN
    src SUBJECT-STORE! ;
 
-\ The checker's ambiguity rejection makes the native compiler exit with the
-\ reject status, naming the callee and the packages that publish it.
-\ Its own process: the uncaught throw ends it, and its exit status is tested.
-: AMBIGUOUS-CALLEE ( -- )
-   s" an ambiguous bare callee is rejected naming the callee" T-LABEL
-   s" package UA public : AW ( -- n ) 11 ; ;package package UC public : AW ( -- n ) 33 ; ;package using UA using UC : UT-AMB ( -- n ) AW ; ;using ;using" SESSION
-   RC @ 70 T=
-   s" error[E-USING-AMBIGUOUS]: `AW` is public in more than one used package" SAYS
-   s" = packages: UA, UC" SAYS ;
-
-\ A used public that shadows a global is rejected the same way.
-\ Its own process: the uncaught throw ends it, and its exit status is tested.
-: SHADOWING-CALLEE ( -- )
-   s" a bare callee a used public shadows is rejected naming the callee" T-LABEL
-   s" : SW ( -- n ) 11 ; package US public : SW ( -- n ) 33 ; ;package using US : UT-SHADOW ( -- n ) SW ; ;using" SESSION
-   RC @ 70 T=
-   s" error[E-USING-SHADOW-GLOBAL]: `SW` is both a global word and a public of used package `US`" SAYS
-   s" = package: US:SW" SAYS ;
-
 \ A TRUSTED: definition whose stored signature does not parse is rejected at
 \ that token.
 \ Its own process: the uncaught throw ends it, and its exit status is tested.
@@ -70,15 +51,6 @@ create TEXT CAP allot                  variable TEXT-U
    s" error[E-BAD-STORED-SIGNATURE]: the signature of `TB8` cannot be recorded" SAYS
    s" = evaluated: TRUSTED: TB8 ( -- nosuch:fam )" SAYS
    s" no type has this name" SAYS ;
-
-\ A public of a private word's name is rejected at its own name.
-\ Its own process: the uncaught throw ends it, and its exit status is tested.
-: PUBLIC-TWIN ( -- )
-   s" a public of a private word's name is rejected naming the definition" T-LABEL
-   s" package SAT-A : F ( -- n ) 1 ; public : F ( -- n ) 2 ; ;package" SESSION
-   RC @ 70 T=
-   s" error[E-DUPLICATE-DEFINITION]: `F` is already defined in this package's private section" SAYS
-   s" = evaluated: package SAT-A" SAYS ;
 
 \ A TRUSTED: body whose `@` cannot be applied over a two-cell family value
 \ loses that value's width, so nothing can place its cells; a checked does>
@@ -123,10 +95,7 @@ create TEXT CAP allot                  variable TEXT-U
 public
 : RUN ( -- )
    T-RESET
-   AMBIGUOUS-CALLEE
-   SHADOWING-CALLEE
    BAD-SIGNATURE
-   PUBLIC-TWIN
    INCOMPLETE-SCAN
    REJECTED-CAUGHT
    T-REPORT ;

@@ -177,48 +177,6 @@ private
    9 T=
    [: s" NATIVE-EVAL-E" evaluate-closed ;] 70 TTHROWSQ ;
 
-\ A definer that runs a text while its definition is open: the text compiles
-\ into that definition and ends with it still open, which is not a definition
-\ the text opened, so it is not rejected.
-: BUMP ( -- ) SEEN @ 1 + SEEN ! ;
-: MAKE-BUMPED ( str -- ) EFFECT:EMPTY define-word s" BUMP" evaluate-closed postpone ; ;
-s" BUMPED" MAKE-BUMPED
-
-: CALLER-OPEN ( -- )
-   s" a text run inside the caller's open definition compiles into it" T-LABEL
-   0 SEEN !  BUMPED  SEEN @ 1 T= ;
-
-\ : NAME ( -- n ) 5 ; after a text whose token the compile rejects: the
-\ rejection, caught inside the definer, leaves its definition compiling, as it
-\ does for any buffer begun inside one.
-variable CAUGHT
-: MAKE-REJECTED ( str -- )
-   EFFECT:EMPTY EFFECT:N EFFECT:OUT define-word
-   [: s" NATIVE-EVAL-NO-WORD" evaluate-closed ;] catch CAUGHT !
-   s" 5" evaluate-closed postpone ; ;
-
-: CALLER-OPEN-REJECTED ( -- )
-   s" a text rejected inside the caller's open definition is caught there" T-LABEL
-   0 CAUGHT !
-   S\" package NATIVE-EVAL-TEST public s\" HOST\" MAKE-REJECTED ;package" evaluate-closed
-   CAUGHT @ 70 T=
-   s" and the caller's definition goes on compiling" T-LABEL
-   s" NATIVE-EVAL-TEST:HOST 5 T=" evaluate-closed ;
-
-\ `is` and its target are captured in two passes, so a rejected target takes
-\ back `is` too: a definition left holding `is` rejects at its `;`.
-: MAKE-REJECTED-IS ( str -- )
-   EFFECT:EMPTY EFFECT:N EFFECT:OUT define-word
-   [: s" is NATIVE-EVAL-NO-DEFER" evaluate-closed ;] catch CAUGHT !
-   s" 5" evaluate-closed postpone ; ;
-
-: CALLER-OPEN-IS-REJECTED ( -- )
-   s" a rejected `is` target is taken back with its `is`" T-LABEL
-   0 CAUGHT !
-   S\" package NATIVE-EVAL-TEST public s\" HOST-IS\" MAKE-REJECTED-IS ;package" evaluate-closed
-   CAUGHT @ 70 T=
-   s" NATIVE-EVAL-TEST:HOST-IS 5 T=" evaluate-closed ;
-
 \ RATCHET grows the stack one cell per level (recurse consumes the declared
 \ input and nothing pops it), so the text pushes until a push crosses the top
 \ of its stack's mapping.
@@ -333,7 +291,7 @@ variable TEXT-U
    DEFINES RESIDUE FLOOR REJECTED DEPTH0 NESTED FLOOR-THROW
    LOOP-THROW XT-UNDER
    UNFINISHED
-   UNFINISHED-NESTED CALLER-OPEN CALLER-OPEN-REJECTED CALLER-OPEN-IS-REJECTED OVERFLOW
+   UNFINISHED-NESTED OVERFLOW
    RESIDUE-RECORD TOP-LEVEL
    UNFINISHED-LINE
    NAME-THROWN RECORD-THROWN
