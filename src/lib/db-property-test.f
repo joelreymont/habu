@@ -5,8 +5,6 @@ require src/lib/property.f
 require src/lib/fmt.f
 require src/lib/string.f
 require src/lib/fs.f
-require src/lib/task.f
-require src/lib/time.f
 require src/lib/fs-mutate.f
 
 package DB-PROPERTY-TEST
@@ -22,7 +20,6 @@ create PINNED WIDTH 2 * cells allot
 create WRITER DB:HANDLE-BYTES allot
 create READER DB:HANDLE-BYTES allot
 create REOPEN DB:HANDLE-BYTES allot
-TYPED-VARIABLE STORE DB:database
 variable SEED
 variable EPOCH
 variable STEP
@@ -31,7 +28,6 @@ variable PUTS
 variable DELETES
 variable COMMITS
 variable ABORTS
-variable GCS
 CAST: MODEL-CELL ( ^u8 -- ^n )
 
 create DIR PATH-CAP allot
@@ -158,45 +154,15 @@ variable COPY-ROOT-U
    PINNED CHECK-ALL
    WRITER PATHS ['] EDIT-ALL DB:WITH-WRITER
    PINNED CHECK-ALL ;
-: GC-CHURN ( ^DB:session -- ) {: writer:^ :}
-   34 EPOCH !
-   LIVE TRIAL COPY
-   \ Separate commits create obsolete pages; write enough to make a
-   \ reclaim worthwhile without making every single put an fsync.
-   96 0 do i STEP !
-      writer [: 16 0 do DRAW-KEY DRAW-VALUE PUT-ONE loop ;] DB:UPDATE
-      1 COMMITS +!
-   loop
-   TRIAL LIVE COPY ;
-: WAIT-SWITCH ( -- )
-   400 0 do
-      ROOT$ FS:FILE-SIZE 32 = if 1 GCS +! unloop exit then
-      10 >MS TASK:SLEEP
-   loop false CHECK ;
-: GC-PINNED ( -- )
-   PINNED CHECK-ALL
-   STORE ['] GC-CHURN DB:WITH-SESSION
-   \ Start the actual worker after generated writes settle, while the old
-   \ view is pinned. Its first estimate cannot race a subsequent commit.
-   STORE DB:START-GC
-   [: WAIT-SWITCH PINNED CHECK-ALL ;]
-   [: STORE DB:STOP-GC ;] finally ;
-: GC-CASE ( -- )
-   LIVE PINNED COPY
-   PATHS STORE DB:CONFIGURE
-   STORE [: ['] GC-PINNED DB:SNAPSHOT ;] DB:WITH-SESSION
-   STORE [: [: LIVE CHECK-ALL ;] DB:SNAPSHOT ;] DB:WITH-SESSION
-   PAGES$ FS:EXISTS? 0= CHECK ;
 : CASES ( -- )
    PROP:DEFAULT-SEED dup SEED ! TRANSACTIONS PROP:RUN-RESET
    WRITER ['] INITIAL DB:WITH-HANDLE
    LIVE PINNED COPY READER PATHS ['] OLD-VIEW DB:WITH-READ
    REOPEN PATHS [: LIVE CHECK-ALL ;] DB:WITH-READ
    REOPEN COPY-PATHS [: LIVE CHECK-ALL ;] DB:WITH-READ
-   GC-CASE
    s" seed=" type SEED @ FMT:.INT s"  puts=" type PUTS @ FMT:.INT
    s"  delete_attempts=" type DELETES @ FMT:.INT s"  commits=" type COMMITS @ FMT:.INT
-   s"  aborts=" type ABORTS @ FMT:.INT s"  gc_switches=" type GCS @ FMT:.INT s"  checks=" type CHECKS @ FMT:.INT cr ;
+   s"  aborts=" type ABORTS @ FMT:.INT s"  checks=" type CHECKS @ FMT:.INT cr ;
 : RUN ( -- ) SETUP ['] CASES [: DIR$ FS:REMOVE-TREE ;] finally ;
 RUN
 ;package

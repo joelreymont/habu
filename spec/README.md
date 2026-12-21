@@ -2727,7 +2727,7 @@ and rename order. It kills only that process at the calibrated syscall
 boundary, and separately fails each sync and rename with EIO, where the
 process must stop with status 74 before any later sync or rename; subsequent
 readers and a writer reopen must recover the complete expected map and
-manifest frontier. `src/lib/db-property-test.f` separately tests reader
+manifest frontier. `src/lib/db-gc-test.f` separately tests reader
 pins across automatic compaction.
 
 The ordinary commit section, between the `LEAN GENERATED ORDINARY COMMIT`
