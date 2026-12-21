@@ -66,8 +66,8 @@ variable LEFT
    OUT OUT-U @ >str T-OK$ STR:CONTAINS? TTRUE ;
 
 
-: SNAPSHOT-NAME ( str -- )
-   s" habu-zip-source" STR:STARTS-WITH? if 1 LEFT +! then ;
+: ENTRY ( str -- )
+   drop 1 LEFT +! ;
 
 \ SIGKILL ends the child, so 137; a child whose OPEN threw exits otherwise.
 : RUN-KILLED ( -- )
@@ -75,8 +75,8 @@ variable LEFT
    RC @ 137 <> if OUT OUT-U @ >str type ERR ERR-U @ >str type then
    s" the child was killed with its archive open" T-LABEL
    RC @ 137 T=
-   s" the killed child's snapshot left no entry in its TMPDIR" T-LABEL
-   0 LEFT !  KILLED$ [: SNAPSHOT-NAME ;] FS-LIST:EACH  LEFT @ 0 T= ;
+   s" the killed child left no entry in its TMPDIR" T-LABEL
+   0 LEFT !  KILLED$ [: ENTRY ;] FS-LIST:EACH  LEFT @ 0 T= ;
 
 public
 

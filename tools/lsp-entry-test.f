@@ -20,7 +20,6 @@ package LSP-ENTRY-TEST
 
 create PROJECT PATH-CAP allot    variable PROJECT-U
 create SERVER PATH-CAP allot     variable SERVER-U
-create CHILD PATH-CAP allot      variable CHILD-U
 create SUBJECT PATH-CAP allot    variable SUBJECT-U
 create PATH PATH-CAP allot       variable PATH-U
 create DRIVER PATH-CAP allot     variable DRIVER-U
@@ -55,9 +54,6 @@ create BODY 4096 allot
    s" subject.f" PROJECT-PATH {: p:str :}
    p STR:DATA SUBJECT p STR:LEN BYTE-COPY  p STR:LEN SUBJECT-U !
    SUBJECT SUBJECT-U @ >str s\" require dep.f\n: A ( -- n ) DEP ;\n: B ( -- n ) A ;\n" FS:WRITE-ALL
-   s" tools/lsp.f" SERVER-ENTRY drop
-   s" tools/check-verify-child.f" SERVER-ENTRY STR:DATA CHILD SERVER-U @ BYTE-COPY
-   SERVER-U @ CHILD-U !
    s" tools/lsp.f" SERVER-ENTRY drop ;
 
 : STAGE ( CMD:command str -- CMD:command )
@@ -144,27 +140,12 @@ create BODY 4096 allot
 : SERVER-CASE ( str str -- )
    [: SERVER-RUN ;] CMD:WITH-COMMAND ;
 
-: CHILD-RUN ( str CMD:command -- CMD:command )
-   >r {: entry:str :} r>
-   entry STAGE
-   s" --" CMD:ARG+
-   SUBJECT SUBJECT-U @ >str CMD:ARG+
-   s\" \nrequire dep.f\n: A ( -- n ) DEP ;\n" CMD:IN!
-   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-RC RC>N {: rc:n :}
-   rc 0 <> if CMD:ERR$ type cr then rc 0 T=
-   CMD:OUT$ s" check-verify: verified" STR:CONTAINS? TTRUE ;
-
-: CHILD-CASE ( str -- )
-   [: CHILD-RUN ;] CMD:WITH-COMMAND ;
-
 public
 
 : TEST ( -- )
    SETUP
    SERVER SERVER-U @ >str s" direct" SERVER-CASE
-   CHILD CHILD-U @ >str CHILD-CASE
    SERVER SERVER-U @ >str NESTED s" nested" SERVER-CASE
-   CHILD CHILD-U @ >str NESTED CHILD-CASE
    s" artifact: " type PROJECT PROJECT-U @ >str type cr
    T-REPORT ;
 

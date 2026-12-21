@@ -1,4 +1,4 @@
-\ A two-member public ZIP consumer for source and native builds.
+\ A two-member public ZIP consumer.
 require src/lib/string.f
 require src/lib/zip.f
 require src/lib/test/assert.f
@@ -15,6 +15,7 @@ variable ROOT-LEN
 create PATH PATH-CAP allot
 create BACKUP PATH-CAP allot
 variable FILL-CALLS
+variable FILES
 
 : STORED$ ( -- str )
    S\" PK\x03\x04\x14\x00\x00\x00\x00\x00\x00\x00!P\xE2/\x8Ay\x90\x00\x00\x00\x90\x00\x00\x00\x08\x00\x00\x00keep.txtkept member bytes kept member bytes kept member bytes kept member bytes kept member bytes kept member bytes kept member bytes kept member bytes PK\x03\x04\x14\x00\x00\x00\x00\x00\x00\x00!PY\xEF\xACI\x22\x00\x00\x00\x22\x00\x00\x00\x0B\x00\x00\x00preview.binZIP-REMOVED-PREVIEW-PAYLOAD-9C52E6PK\x01\x02\x14\x03\x14\x00\x00\x00\x00\x00\x00\x00!P\xE2/\x8Ay\x90\x00\x00\x00\x90\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x01\x00\x00\x00\x00keep.txtPK\x01\x02\x14\x03\x14\x00\x00\x00\x00\x00\x00\x00!PY\xEF\xACI\x22\x00\x00\x00\x22\x00\x00\x00\x0B\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x01\xB6\x00\x00\x00preview.binPK\x05\x06\x00\x00\x00\x00\x02\x00\x02\x00o\x00\x00\x00\x01\x01\x00\x00\x00\x00" ;
@@ -47,7 +48,7 @@ variable FILL-CALLS
 : TRY-REMOVE ( ZIP:archive ZIP:entry -- ZIP:archive ZIP:entry )
    2dup ZIP:REMOVE ;
 : TRY-COMMIT ( ZIP:archive -- ZIP:archive ) dup ZIP:COMMIT ;
-: NO-TEMP ( str -- ) FS:BASENAME s" .tmp-" STR:STARTS-WITH? TFALSE ;
+: SAVED-ONLY ( str -- ) SAVED$ T$= 1 FILES +! ;
 
 : CHECK-ARTIFACT ( str -- ) {: local:str :}
    ARCHIVE$ RAW RAW-CAP FS:READ-ALL {: size:n :}
@@ -112,7 +113,7 @@ variable FILL-CALLS
    ARCHIVE$ SAVED$ FS:RENAME-FILE
    ARCHIVE$ FS:MAKE-DIR
    archive [: TRY-COMMIT ;] catch ZIP:E-COMMIT T= drop
-   ROOT$ [: NO-TEMP ;] FS:WALK-FILES
+   0 FILES !  ROOT$ [: SAVED-ONLY ;] FS:WALK-FILES  FILES @ 1 T=
    archive ZIP:COUNT 2 T=
    archive preview ZIP:READ s" ZIP-REMOVED-PREVIEW-PAYLOAD-9C52E6" T$=
    ARCHIVE$ FS:REMOVE-DIR

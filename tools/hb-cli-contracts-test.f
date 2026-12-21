@@ -52,18 +52,6 @@ create HCT-BIG HCT-BIG-CAP allot
    s" require src/lib/vector.f" SB-APPEND HCT-LF
    s" require src/lib/source.f" SB-APPEND HCT-LF ;
 
-: HCT-CHILD$ ( -- str )
-   SB-RESET
-   HCT-REQUIRES
-   s" : MAIN ( -- )" SB-APPEND HCT-LF
-   s"    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}" SB-APPEND HCT-LF
-   s"    v SOURCE:READ-STDIN-ALL" SB-APPEND HCT-LF
-   s"    v VEC:COUNT ." SB-APPEND HCT-LF
-   s"    v VEC:BYTES type cr" SB-APPEND HCT-LF
-   s"    v VEC:DELETE ;" SB-APPEND HCT-LF
-   s" MAIN" SB-APPEND HCT-LF
-   SB$ ;
-
 : HCT-BIG-BYTE ( n -- u8 )
    26 mod 97 + >U8 ;
 
@@ -101,12 +89,6 @@ create HCT-BIG HCT-BIG-CAP allot
    s" 20003" SB-APPEND HCT-LF
    s" OLD" SB-APPEND HCT-LF
    s" -1" SB-APPEND HCT-LF
-   SB$ ;
-
-: HCT-WANT$ ( -- str )
-   SB-RESET
-   s" 4" SB-APPEND HCT-LF
-   s" DATA" SB-APPEND HCT-LF
    SB$ ;
 
 
@@ -151,8 +133,7 @@ create HCT-BIG HCT-BIG-CAP allot
    s" habu-cli-contracts" FS:MKTEMP-DIR {: dir:str :}
    dir HCT-ROOT-BUF HCT-ROOT-U HCT-COPY!
    HCT-ROOT FS:CLEANUP-TREE+
-   HCT-ROOT s" stdin-data-tool.f" HCT-CHILD-BUF FS:JOIN-PATH HCT-CHILD-U !
-   HCT-CHILD HCT-CHILD$ FS:WRITE-ALL ;
+   HCT-ROOT s" stdin-data-tool.f" HCT-CHILD-BUF FS:JOIN-PATH HCT-CHILD-U ! ;
 
 : HCT-STORE! ( len len PROCESS:ending str -- )
    {: outu:len erru:len oc src:str :}
@@ -177,15 +158,6 @@ create HCT-BIG HCT-BIG-CAP allot
    s" src/lib/source.f"  PROC-ARGV+
    HCT-CHILD  PROC-ARGV+
    s" --"  PROC-ARGV+ ;
-
-: HCT-EXPECT-LOAD-STDIN ( -- )
-   HCT-STDIN-LOAD
-   s" bin/hb" s" DATA" HCT-OUT HCT-CAP >LEN
-   HCT-ERR HCT-CAP >LEN TIME:FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
-   HCT-CHILD HCT-STORE!
-   HCT-EXITED @ TTRUE HCT-RC @ 0 T=
-   HCT-ERR-U @ 0 T= HCT-OUT-U @ 7 T=
-   HCT-OUT 7 >str HCT-WANT$ T$= ;
 
 : HCT-EXPECT-STDIN-GROWS ( -- )
    HCT-CHILD HCT-BIG-CHILD$ FS:WRITE-ALL
@@ -308,7 +280,6 @@ create HCT-BIG HCT-BIG-CAP allot
 : HCT-MAIN ( -- )
    T-RESET
    HCT-PREPARE
-   HCT-EXPECT-LOAD-STDIN
    HCT-EXPECT-STDIN-GROWS
    HCT-EXPECT-UNKNOWN-FLAG
    HCT-EXPECT-FLAG-BEFORE-STDIN

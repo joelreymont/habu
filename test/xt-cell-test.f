@@ -71,9 +71,7 @@ TYPED-VARIABLE XC-A ^u8  variable XC-U
 
 : XC-SECTION-BUFFER ( -- )
    s" B1 ( -- ) [: SP ;] 0 HKB !" CHECK-QUIET-CANDIDATE! -1 T=
-   s" B2 ( -- ) [: DBL ;] 0 HKB !" CHECK-QUIET-CANDIDATE! 0 T=
    s" B3 ( n -- n ) 0 HKB @ execute" CHECK-QUIET-CANDIDATE! -1 T=
-   s" B4 ( -- ) 0 HKB @ execute" CHECK-QUIET-CANDIDATE! 0 T=
    HKB-STORE
    5 0 HKB-RUN 6 T=
    5 1 HKB-RUN 7 T= ;

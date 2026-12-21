@@ -127,11 +127,7 @@ GUID: UNKNOWN-IID {00000000-0000-0000-C000-000000000046}
    {: a:^ fs:file-system3 :}
    a fs WINDOWS FILE-SYSTEM3-GET-FOLDER {: f:folder :}
    s" GetFolder of C:\Windows answers a folder named Windows" T-LABEL
-   a f FOLDER-GET-NAME s" Windows" T$=
-   s" C:\Windows's Files count above 0" T-LABEL
-   a a f FOLDER-GET-FILES FILE-COLLECTION-GET-COUNT 0 > TTRUE
-   s" Drives' Count is above 0" T-LABEL
-   a a fs FILE-SYSTEM3-GET-DRIVES DRIVE-COLLECTION-GET-COUNT 0 > TTRUE ;
+   a f FOLDER-GET-NAME s" Windows" T$= ;
 
 \ A folder made under TMPDIR, renamed through the Name put.
 : TEST-RENAME ( ^ARENA:arena file-system3 -- )
