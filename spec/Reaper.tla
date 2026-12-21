@@ -17,8 +17,8 @@
 \* NR-SETPGID src/os/linux-x86-64/rows.f:553) and marks every descriptor
 \* close-on-exec (LINUX-CLOSE-RANGE-CLOEXEC src/habu/habu1.f:690-691; on
 \* x86-64 CLOSE-RANGE-CLOEXEC src/os/linux-x86-64/rows.f:558-559), and the
-\* write end, close-on-exec since FD:PIPE src/lib/fd.f:397
-\* (HOLD-ENDS src/lib/fd.f:298-302), closes at exec. On macOS posix_spawn
+\* write end, close-on-exec since FD:PIPE src/lib/fd.f:392
+\* (HOLD-ENDS src/lib/fd.f:296-300), closes at exec. On macOS posix_spawn
 \* with POSIX_SPAWN_SETPGROUP and POSIX_SPAWN_CLOEXEC_DEFAULT
 \* (POSIX-SPAWN-SETPGROUP src/habu/habu1.f:1382) makes C in R's group,
 \* exec'd, holding no write end: one step.
