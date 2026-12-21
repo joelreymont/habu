@@ -200,7 +200,7 @@
 \   than that flat list ........................... document-symbol-after-change
 \ - a request after a change whose check did not complete answered with the
 \   definitions of the text before it, which workspace symbols still list
-\   ................................................. document-symbol-incomplete
+\   ........................................................ incomplete-requests
 \ - an open document's outline answered from a later check of another
 \   document; with its file open again by another URI and other text, either
 \   document's outline answered with the other's definitions or at the
@@ -217,10 +217,10 @@
 \   word, not answered with the declaring token's range in its text on disk
 \   at its canonical file URI; the source-backed `require` that loads it,
 \   whose file's index defers, answered with a Location
-\   ...................................................... definition-dependency
+\   ........................................................ dependency-requests
 \ - a use of a dependency open with lines inserted and swapped, unsaved, not
 \   answered with its declaring token's range in the open text, which the
-\   check read, at the URI the client opened it by .. definition-dependency-open
+\   check read, at the URI the client opened it by .... dependency-open-requests
 \ - a definition request after a missing loader target appears on disk
 \   answering before its root is rechecked ..... definition-created-dependency
 \ - a definition request after an unreadable loader target becomes readable
@@ -238,7 +238,7 @@
 \   not with the declaration's new range ............. definition-after-change
 \ - a use asked about after a change whose check did not complete answered
 \   from the uses of the text before it, or the definitions of the last check
-\   that completed not listed .......................... definition-incomplete
+\   that completed not listed ............................ incomplete-requests
 \ - a use of a primitive, in a body, at top level or ticked, not answered, by
 \   definition and declaration, with its `EPRIM:` entry in its source; a use of
 \   an engine word declared in source not answered with its declaration
@@ -273,19 +273,19 @@
 \   declaration's kind, word, effect, package, file relative to the working
 \   directory and 1-based line as a fenced habu block, over the use .... hover
 \ - a use of a dependency on disk, its global or, qualified, its public word,
-\   not answered with its declaration there ............... hover-dependency
+\   not answered with its declaration there ............ dependency-requests
 \ - a use of a dependency open with lines inserted and swapped, unsaved, not
 \   answered with its declaration in the open text, which the check read
-\   ...................................................... hover-dependency-open
+\   ................................................... dependency-open-requests
 \ - a declaring token not answered with its definition, over it
-\   ...................................................... hover-definition
+\   ................................................................. hover
 \ - a use of a word SCRATCH-BUFFER: made not answered with its definition
-\   and its effect ( -- ^u8 ) ......................... hover-made-scratch
+\   and its effect ( -- ^u8 ) ................................. hover-made
 \ - a use of a word TYPED-BUFFER made not answered with its definition and
-\   its effect ( n -- ^n ) ............................... hover-made-typed
+\   its effect ( n -- ^n ) ..................................... hover-made
 \ - a use of either converter a DEFTYPE declares, both at its name's token,
 \   in either case or package-qualified, not answered with that converter's
-\   own definition ........................................... hover-deftype
+\   own definition ........................................ deftype-requests
 \ - a comment, the space before a use or a stack comment answered other
 \   than null ................................................ hover-none
 \ - a client whose hovers take plain text answered other than with the
@@ -307,10 +307,10 @@
 \ - a use of either converter a DEFTYPE declares, both at its name's token,
 \   in either case or package-qualified, answered with the other converter's
 \   uses; that shared token, which selects neither word, answered other than
-\   null ................................................. highlight-deftype
+\   null .................................................. deftype-requests
 \ - a use of a dependency on disk, its global or, qualified, its public word,
 \   answered with its declaration, which is outside the document, or without
-\   the use ........................................... highlight-dependency
+\   the use ............................................ dependency-requests
 \ - a position in a document not open answered other than -32602
 \   ..................................................... highlight-not-open
 \ - a use asked about in the turn of a change that moved it and its
@@ -321,9 +321,9 @@
 \ - a use in a document whose last check was rejected, or deferred at a
 \   top-level word that parses, answered other than null: neither verdict
 \   says the check reported every use; go to definition at that byte not
-\   answered from the same check ......................... highlight-unproved
+\   answered from the same check .......................... unproved-requests
 \ - a use asked about after a change whose check did not complete answered
-\   other than null ................................... highlight-incomplete
+\   other than null .................................... incomplete-requests
 \ - a use of a word whose token, in a file included into two packages, or
 \   again after `undefine`, declares the other's word too, answered other
 \   than null: no use's spelling tells them apart ........ highlight-included
@@ -349,26 +349,23 @@
 \   one ................................................... semantic-tokens
 \ - the token at which a DEFTYPE declares both converters, neither word,
 \   given one; a use of either, in either case or qualified, not a function
-\   ............................................... semantic-tokens-deftype
+\   ...................................................... deftype-requests
 \ - a use of a dependency on disk, its global or, qualified, its public word,
-\   not typed by its declaration there ........... semantic-tokens-dependency
+\   not typed by its declaration there .................. dependency-requests
 \ - a document whose last check was rejected, or deferred at a top-level word
 \   that parses, not given the tokens of the words that check bound
-\   .............................................. semantic-tokens-unproved
+\   ..................................................... unproved-requests
 \ - tokens asked after a change whose check did not complete answered from
-\   the check of the text before it ............ semantic-tokens-incomplete
+\   the check of the text before it ................... incomplete-requests
 \
-\ Declaration identities, which no reply states yet: each case runs the store
-\ in the test's own process, on the lines the test's own check of the text states
-\ - a file included into two packages not giving two decls at its token, one
-\   per package, each with its own visit: each use of P:K and Q:K must name
-\   the package it selects and that package's decl's visit
-\   .................................................. identities-included
-\ - DEFTYPE's two converters not giving two decls at its name's token under
-\   one visit, or a use of either not naming its own converter
-\   ..................................................... identities-deftype
+\ Declaration identities kept across checks: references states a use's
+\ identity, but no reply states the store's groups, decls and uses whole,
+\ which these cases compare. Each runs the store in the test's own process, on
+\ the lines the test's own check of the text states
 \ - an earlier check, replaced by its document's next one, changing a later
-\   check's decls or uses ............................... identities-remove
+\   check's decls or uses: P:K and Q:K, from a file included into two
+\   packages, each no longer naming its package and that package's decl's
+\   visit, or their token no longer holding two decls ...... identities-remove
 \ - a probe of a file on disk changing an open document's groups, decls or
 \   uses while kept or once removed, or not keeping its use's identity
 \   ....................................................... identities-probe
@@ -382,10 +379,10 @@
 \ - a position in a document not open answered other than -32602
 \   ................................................... completion-not-open
 \ - a cursor asked about in the turn of a change answered before the check of
-\   the changed text, or not from it .............. completion-after-change
+\   the changed text, or not from it ........................... completion
 \ - a bare prefix, or a package's name and an edge colon, answered without
 \   a qualified spelling a qualified prefix offers there, or with another
-\   detail ................................................ completion-qualified
+\   detail .......................................................... completion
 \ - an incomplete check after an edit answered -32801 from the old check's
 \   source stamp ........................................ completion-incomplete
 \
@@ -413,12 +410,12 @@
 \
 \ The files that reach a file
 \ - asked of tools/lsp-workspace.f in the test's own process, over a fixture
-\   tree, since no request asks it yet: a file whose loads reach the file
-\   left out, or one whose loads do not given; a file whose open text loads
-\   it but whose text on disk does not left out, or a file loading one whose
-\   text on disk loads it but whose open text does not given; a file
-\   that reaches it only through a file outside the workspace left out, or
-\   that file given; a file under .jj-ws.noindex/ given; the file itself not
+\   tree: a file whose loads reach the file left out, or one whose loads do
+\   not given; a file whose open text loads it but whose text on disk does
+\   not left out, or a file loading one whose text on disk loads it but whose
+\   open text does not given; a file that reaches it only through a file
+\   outside the workspace left out, or that file given; a file under
+\   .jj-ws.noindex/ given; the file itself not
 \   given first, or given when neither the workspace nor an open document holds
 \   it; a load of a file not there rejected; a file reached under two roots,
 \   whose loads resolve against the root, walked under one; a file whose loader
@@ -438,7 +435,7 @@
 \   entry in its source and the use ................................. references
 \ - a document not open answered other than -32602 ...... references-not-open
 \ - params without context.includeDeclaration true or false, or with a
-\   negative character, answered other than -32602 ......... references-params
+\   negative character, answered other than -32602 ................ references
 \ - a file of a workspace folder whose loads reach the declaration, open or
 \   on disk, directly, through another or through a file outside the
 \   folders, left out; a same-spelled private word's uses listed; a folder
@@ -452,7 +449,7 @@
 \   not named ........................................... references-identity
 \ - the token a DEFTYPE's converters share answered other than -32803
 \   naming the document; a use of either answered with the other's
-\   ........................................................ references-deftype
+\   .......................................................... deftype-requests
 \ - a file whose check declares the word in two visits (include, undefine,
 \   include) not named, or its uses listed ............... references-lifetimes
 \ - a file of the folder whose check was rejected or deferred not named with
@@ -464,7 +461,7 @@
 \ - a queued edit of a file a rejected probe consumed answered from old bindings
 \   ................................................. references-partial-edit
 \ - an incomplete check after an edit answered -32801 from the old check's
-\   source stamp ........................................ references-incomplete
+\   source stamp .......................................... incomplete-requests
 \ - two open aliases with different text treated as one source revision, or
 \   ROOK's declaration and use placed at DUCK's URI .. references-open-alias
 \ - a resolved use in an open rejected document rejected without its known
@@ -493,7 +490,7 @@
 \   ....................................................... references-conflict
 \ - a shared use that another check binds to an engine word or primitive
 \   not listed for the declaration, or its file not named
-\   ................................. references-engine, references-engine-image
+\   .......................................................... references-engine
 \ - a file whose check read the declaring file but declares the word there
 \   only into another package, binding its uses to that, not named, or its
 \   use listed ............................................. references-package
@@ -591,7 +588,7 @@
 \ - newName missing or not a string answered other than -32602; empty, or
 \   holding a space, a control byte, a colon, a quote or a backslash,
 \   answered other than -32803, or once the document is checked
-\   ............................................................. rename-params
+\   .................................................................... rename
 \ - a file of a workspace folder whose loads reach the declaration, open or
 \   on disk, not edited, or under another URI than references gives; the
 \   declaration's file not first or the rest not in the order of their paths
@@ -610,7 +607,7 @@
 \   with its verdict in a -32803, or a file that loads nothing and that a
 \   verified check read named for its own rejected check ...... rename-conflict
 \ - a shared use bound to an engine word or primitive in another check
-\   edited, or no -32803 naming its file .... rename-engine, rename-engine-image
+\   edited, or no -32803 naming its file ......................... rename-engine
 \ - a declaring token that a check of a file including it into a package
 \   declares as that package's word edited, or no -32803 naming that file,
 \   on disk or open ............................................ rename-package
@@ -857,8 +854,9 @@ variable OPEN-N
 
 : TELL ( str str -- )  TELL$ FRAMED ;
 
+\ The client takes hovers in Markdown, as hover-plaintext's does not.
 : INITIALIZE$ ( -- str )
-   s\" {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}" ;
+   s\" {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{\"textDocument\":{\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]}}}}}" ;
 
 : INITIALIZE ( -- )  INITIALIZE$ FRAMED ;
 : SESSION-INITIALIZE ( -- )  SHARED? @ 0= if INITIALIZE then ;
@@ -3144,25 +3142,6 @@ DYNAMIC-BUFFER TREE-TEXT u8
 : URI-LINE ( str str -- str n )
    PATH-LINE {: at:n :} URI-OF at ;
 
-\ The engine's require binding is known, but include.f's top-level dictionary
-\ calls defer its whole source index.
-: DEF-DEP-TURNS ( -- )
-   DEF-DEP-PATH TEXT-DEF-DEP FS:WRITE-ALL
-   SESSION-INITIALIZE
-   DEF-B-PATH TEXT-DEF-B 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   DEF-B-PATH 1 CLEAN
-   s" 3" DEF-B-PATH 1 19 DEFINITION-ASK
-   s" 4" DEF-B-PATH 1 27 DEFINITION-ASK
-   s" 5" DEF-B-PATH 1 27 DECLARATION-ASK
-   s" 6" DEF-B-PATH 0 2 DEFINITION-ASK
-   SAY
-   s" 3" DEF-DEP-CANON URI-OF 4 2 9 LOCATED
-   s" 4" DEF-DEP-CANON URI-OF 2 2 9 LOCATED
-   s" 5" DEF-DEP-CANON URI-OF 2 2 9 LOCATED
-   s" 6" NOWHERE ;
-
 \ roles.f's NOMINAL-PROVIDER is a dictionary call; pointer-storage.f calls
 \ nothing through the dictionary.
 : AIO-PATH ( -- str )  s" src/lib/aio.f" IN-TREE ;
@@ -3394,22 +3373,6 @@ DYNAMIC-BUFFER TREE-TEXT u8
 : TEXT-DEF-OD ( -- str )
    s\" require def-od-dep.f\n: DEF-USE ( -- n ) DEF-DEPA DEF-DEPB + + ;\n" ;
 
-: DEF-OPEN-DEP-TURNS ( -- )
-   DEF-OD-DEP-PATH TEXT-DEF-OD-DISK FS:WRITE-ALL
-   SESSION-INITIALIZE
-   DEF-OD-DEP-PATH TEXT-DEF-OD-EDIT 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   TEXT-DEF-OD-EDIT DEF-OD-DEP-PATH 1 s" verified" LISTED
-   DEF-OD-PATH TEXT-DEF-OD 1 OPENS
-   SAY
-   TEXT-DEF-OD DEF-OD-PATH 1 s" verified" LISTED
-   s" 3" DEF-OD-PATH 1 19 DEFINITION-ASK
-   s" 4" DEF-OD-PATH 1 28 DEFINITION-ASK
-   SAY
-   s" 3" DEF-OD-DEP-PATH URI-OF 4 2 10 LOCATED
-   s" 4" DEF-OD-DEP-PATH URI-OF 3 2 10 LOCATED ;
-
 : DEF-NOT-OPEN-TURNS ( -- )
    SESSION-INITIALIZE
    s" 3" DEF-A-PATH 1 19 DEFINITION-ASK
@@ -3447,28 +3410,6 @@ DYNAMIC-BUFFER TREE-TEXT u8
 
 : TEXT-DEF-C-SWAPPED ( -- str )
    s\" : DEF-ONE ( -- n ) 1 ;\n: DEF-TWO ( -- n ) 2 ;\n: DEF-SUM ( -- n ) DEF-TWO DEF-ONE + ;\n" ;
-
-: DEF-INCOMPLETE-TURNS ( -- )
-   SESSION-INITIALIZE
-   DEF-A-PATH TEXT-DEF-C 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   TEXT-DEF-C DEF-A-PATH 1 s" verified" LISTED
-   DEF-A-PATH TEXT-DEF-C-SWAPPED 2 CHANGES
-   s" 3" DEF-A-PATH 2 19 DEFINITION-ASK
-   s" 4" s\" {\"query\":\"def-\"}" SYMBOLS-ASK
-   INCOMPLETE-ON
-   SAY
-   TEXT-DEF-C-SWAPPED DEF-A-PATH CHECKS
-   DEF-A-PATH s" not checked: exit 89" SAID
-   s" 3" NOWHERE
-   s" 4" SYMBOLS-START
-   s" DEF-ONE" 12 DEF-A-PATH URI-OF 0 2 9 s" " SYMBOL+
-   s" DEF-TWO" 12 DEF-A-PATH URI-OF 1 2 9 s" " SYMBOL+
-   s" DEF-SUM" 12 DEF-A-PATH URI-OF 2 2 9 s" " SYMBOL+
-   SYMBOLS-END
-   LOGGED
-   INCOMPLETE-OFF ;
 
 \ ---- document symbols --------------------------------------------------------
 
@@ -3538,28 +3479,6 @@ DYNAMIC-BUFFER TREE-TEXT u8
    s" ZED" 12 SYM-A-PATH URI-OF 2 2 5 s" " SYMBOL+
    SYMBOLS-END ;
 
-: OUTLINE-INCOMPLETE-TURNS ( -- )
-   SESSION-INITIALIZE
-   DEF-A-PATH TEXT-DEF-C 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   TEXT-DEF-C DEF-A-PATH 1 s" verified" LISTED
-   DEF-A-PATH TEXT-DEF-C-SWAPPED 2 CHANGES
-   s" 3" DEF-A-PATH OUTLINE-ASK
-   s" 4" s\" {\"query\":\"def-\"}" SYMBOLS-ASK
-   INCOMPLETE-ON
-   SAY
-   TEXT-DEF-C-SWAPPED DEF-A-PATH CHECKS
-   DEF-A-PATH s" not checked: exit 89" SAID
-   s" 3" SYMBOLS-START SYMBOLS-END
-   s" 4" SYMBOLS-START
-   s" DEF-ONE" 12 DEF-A-PATH URI-OF 0 2 9 s" " SYMBOL+
-   s" DEF-TWO" 12 DEF-A-PATH URI-OF 1 2 9 s" " SYMBOL+
-   s" DEF-SUM" 12 DEF-A-PATH URI-OF 2 2 9 s" " SYMBOL+
-   SYMBOLS-END
-   LOGGED
-   INCOMPLETE-OFF ;
-
 \ ---- hover -------------------------------------------------------------------
 
 : INITIALIZE-AS ( str -- )
@@ -3569,8 +3488,6 @@ DYNAMIC-BUFFER TREE-TEXT u8
    f MSG+ s" }}}}}" MSG+
    MSG$ FRAMED ;
 
-: MARKDOWN-CLIENT ( -- )
-   SHARED? @ 0= if s\" [\"markdown\",\"plaintext\"]" INITIALIZE-AS then ;
 : PLAIN-CLIENT ( -- )  s\" [\"plaintext\"]" INITIALIZE-AS ;
 
 : HOVER-ASK ( str str n n -- )
@@ -3616,35 +3533,26 @@ DYNAMIC-BUFFER TREE-TEXT u8
    TXT-B CLEAR s\" ```habu\n" HV+ HV-ONE-LINES s\" \n```" HV+ ;
 
 : HOVER-TURNS ( -- )
-   MARKDOWN-CLIENT
+   SESSION-INITIALIZE
    HOVER-A-PATH TEXT-HOVER-A 1 OPENS
    SAY
    SESSION-CAPABILITIES
    HOVER-A-PATH 1 CLEAN
    s" 3" HOVER-A-PATH 2 18 HOVER-ASK
    s" 4" HOVER-A-PATH 2 23 HOVER-ASK
+   s" 5" HOVER-A-PATH 1 2 HOVER-ASK
+   s" 6" HOVER-A-PATH 1 7 HOVER-ASK
    SAY
    2 HV-ONE-MD s" 3" s" markdown" 2 18 24 HOVERED
-   2 HV-ONE-MD s" 4" s" markdown" 2 18 24 HOVERED ;
+   2 HV-ONE-MD s" 4" s" markdown" 2 18 24 HOVERED
+   2 HV-ONE-MD s" 5" s" markdown" 1 2 8 HOVERED
+   2 HV-ONE-MD s" 6" s" markdown" 1 2 8 HOVERED ;
 
-: HOVER-DEP-TURNS ( -- )
-   DEF-DEP-PATH TEXT-DEF-DEP FS:WRITE-ALL
-   MARKDOWN-CLIENT
-   DEF-B-PATH TEXT-DEF-B 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   DEF-B-PATH 1 CLEAN
-   s" 3" DEF-B-PATH 1 19 HOVER-ASK
-   s" 4" DEF-B-PATH 1 27 HOVER-ASK
-   SAY
-   TXT-B CLEAR s\" ```habu\n: DEF-DEP ( -- n )\n\\ " HV+ DEF-DEP-CANON WHERE+ s\" :5\n```" HV+
-   s" 3" s" markdown" 1 19 26 HOVERED
-   TXT-B CLEAR s\" ```habu\n: DEF-PUB ( -- n )\n\\ package dd, " HV+ DEF-DEP-CANON WHERE+ s\" :3\n```" HV+
-   s" 4" s" markdown" 1 27 37 HOVERED ;
-
-: HOVER-OPEN-DEP-TURNS ( -- )
+\ Go to definition and hover over a dependency open with lines inserted and
+\ swapped, unsaved.
+: OPEN-DEP-ASKS-TURNS ( -- )
    DEF-OD-DEP-PATH TEXT-DEF-OD-DISK FS:WRITE-ALL
-   MARKDOWN-CLIENT
+   SESSION-INITIALIZE
    DEF-OD-DEP-PATH TEXT-DEF-OD-EDIT 1 OPENS
    SAY
    SESSION-CAPABILITIES
@@ -3652,25 +3560,17 @@ DYNAMIC-BUFFER TREE-TEXT u8
    DEF-OD-PATH TEXT-DEF-OD 1 OPENS
    SAY
    TEXT-DEF-OD DEF-OD-PATH 1 s" verified" LISTED
-   s" 3" DEF-OD-PATH 1 19 HOVER-ASK
-   s" 4" DEF-OD-PATH 1 28 HOVER-ASK
+   s" 3" DEF-OD-PATH 1 19 DEFINITION-ASK
+   s" 4" DEF-OD-PATH 1 28 DEFINITION-ASK
+   s" 5" DEF-OD-PATH 1 19 HOVER-ASK
+   s" 6" DEF-OD-PATH 1 28 HOVER-ASK
    SAY
+   s" 3" DEF-OD-DEP-PATH URI-OF 4 2 10 LOCATED
+   s" 4" DEF-OD-DEP-PATH URI-OF 3 2 10 LOCATED
    TXT-B CLEAR s\" ```habu\n: DEF-DEPA ( -- n )\n\\ " HV+ DEF-OD-DEP-CANON WHERE+ s\" :5\n```" HV+
-   s" 3" s" markdown" 1 19 27 HOVERED
+   s" 5" s" markdown" 1 19 27 HOVERED
    TXT-B CLEAR s\" ```habu\n: DEF-DEPB ( -- n n )\n\\ " HV+ DEF-OD-DEP-CANON WHERE+ s\" :4\n```" HV+
-   s" 4" s" markdown" 1 28 36 HOVERED ;
-
-: HOVER-DEF-TURNS ( -- )
-   MARKDOWN-CLIENT
-   HOVER-A-PATH TEXT-HOVER-A 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   HOVER-A-PATH 1 CLEAN
-   s" 3" HOVER-A-PATH 1 2 HOVER-ASK
-   s" 4" HOVER-A-PATH 1 7 HOVER-ASK
-   SAY
-   2 HV-ONE-MD s" 3" s" markdown" 1 2 8 HOVERED
-   2 HV-ONE-MD s" 4" s" markdown" 1 2 8 HOVERED ;
+   s" 6" s" markdown" 1 28 36 HOVERED ;
 
 : HOVER-MADE-PATH ( -- str )  s" hover-made.f" IN-TREE ;
 : TEXT-HOVER-MADE ( -- str )
@@ -3684,26 +3584,19 @@ DYNAMIC-BUFFER TREE-TEXT u8
    s"  ( " HV+ e HV+ s\"  )\n\\ package hv-m, hover-made.f:" HV+
    SB-RESET l FMT:SB-INT SB$ HV+ s\" \n```" HV+ ;
 
-\ Asks for the hover at 0-based line L, character C of the checked document.
-: HOVER-MADE-ASK ( n n -- )
-   {: l:n c:n :}
-   MARKDOWN-CLIENT
+: HOVER-MADE-TURNS ( -- )
+   SESSION-INITIALIZE
    HOVER-MADE-PATH TEXT-HOVER-MADE 1 OPENS
    SAY
    SESSION-CAPABILITIES
    HOVER-MADE-PATH 1 CLEAN
-   s" 3" HOVER-MADE-PATH l c HOVER-ASK
-   SAY ;
-
-: HOVER-SCRATCH-TURNS ( -- )
-   3 18 HOVER-MADE-ASK
+   s" 3" HOVER-MADE-PATH 3 18 HOVER-ASK
+   s" 4" HOVER-MADE-PATH 4 18 HOVER-ASK
+   SAY
    s" SCRATCH-BUFFER:" s" SB" s" -- ^u8" 2 MADE-MD
-   s" 3" s" markdown" 3 18 20 HOVERED ;
-
-: HOVER-TYPED-TURNS ( -- )
-   4 18 HOVER-MADE-ASK
+   s" 3" s" markdown" 3 18 20 HOVERED
    s" TYPED-BUFFER" s" HV-TB" s" n -- ^n" 3 MADE-MD
-   s" 3" s" markdown" 4 18 23 HOVERED ;
+   s" 4" s" markdown" 4 18 23 HOVERED ;
 
 : HOVER-CVT-PATH ( -- str )  s" hover-cvt.f" IN-TREE ;
 : TEXT-HOVER-CVT ( -- str )
@@ -3715,30 +3608,8 @@ DYNAMIC-BUFFER TREE-TEXT u8
    TXT-B CLEAR s\" ```habu\nDEFTYPE " HV+ w HV+
    s"  ( " HV+ e HV+ s\"  )\n\\ package hv-p, hover-cvt.f:4\n```" HV+ ;
 
-\ A qualified use's whole spelling is neither converter's word,
-\ so the server compares its tail, the bytes after its colon.
-: HOVER-DEFTYPE-TURNS ( -- )
-   MARKDOWN-CLIENT
-   HOVER-CVT-PATH TEXT-HOVER-CVT 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   HOVER-CVT-PATH 1 CLEAN
-   s" 3" HOVER-CVT-PATH 4 20 HOVER-ASK
-   s" 4" HOVER-CVT-PATH 4 27 HOVER-ASK
-   s" 5" HOVER-CVT-PATH 4 35 HOVER-ASK
-   s" 6" HOVER-CVT-PATH 4 42 HOVER-ASK
-   s" 7" HOVER-CVT-PATH 6 18 HOVER-ASK
-   s" 8" HOVER-CVT-PATH 6 30 HOVER-ASK
-   SAY
-   s" >CVT-T" s" n -- cvt-t" CVT-MD s" 3" s" markdown" 4 20 26 HOVERED
-   s" CVT-T>N" s" cvt-t -- n" CVT-MD s" 4" s" markdown" 4 27 34 HOVERED
-   s" >CVT-T" s" n -- cvt-t" CVT-MD s" 5" s" markdown" 4 35 41 HOVERED
-   s" CVT-T>N" s" cvt-t -- n" CVT-MD s" 6" s" markdown" 4 42 49 HOVERED
-   s" >CVT-T" s" n -- cvt-t" CVT-MD s" 7" s" markdown" 6 18 29 HOVERED
-   s" CVT-T>N" s" cvt-t -- n" CVT-MD s" 8" s" markdown" 6 30 42 HOVERED ;
-
 : HOVER-NONE-TURNS ( -- )
-   MARKDOWN-CLIENT
+   SESSION-INITIALIZE
    DEF-A-PATH TEXT-DEF-A-MOVED 1 OPENS
    SAY
    SESSION-CAPABILITIES
@@ -3763,14 +3634,14 @@ DYNAMIC-BUFFER TREE-TEXT u8
    s" 3" s" plaintext" 2 18 24 HOVERED ;
 
 : HOVER-NOT-OPEN-TURNS ( -- )
-   MARKDOWN-CLIENT
+   SESSION-INITIALIZE
    s" 3" HOVER-A-PATH 2 18 HOVER-ASK
    SAY
    SESSION-CAPABILITIES
    HEAR s" 3" -32602 REJECTED ;
 
 : HOVER-AFTER-CHANGE-TURNS ( -- )
-   MARKDOWN-CLIENT
+   SESSION-INITIALIZE
    HOVER-A-PATH TEXT-HOVER-A 1 OPENS
    SAY
    SESSION-CAPABILITIES
@@ -3829,37 +3700,6 @@ DYNAMIC-BUFFER TREE-TEXT u8
    s" 8" SYMBOLS-START SYMBOLS-END
    HEAR s" 9" -32602 REJECTED ;
 
-: HIGHLIGHT-DEFTYPE-TURNS ( -- )
-   SESSION-INITIALIZE
-   HOVER-CVT-PATH TEXT-HOVER-CVT 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   HOVER-CVT-PATH 1 CLEAN
-   s" 3" HOVER-CVT-PATH 4 20 HIGHLIGHT-ASK
-   s" 4" HOVER-CVT-PATH 6 30 HIGHLIGHT-ASK
-   s" 5" HOVER-CVT-PATH 3 9 HIGHLIGHT-ASK
-   SAY
-   s" 3" SYMBOLS-START
-   3 8 13 HIGHLIGHT+ 4 20 26 HIGHLIGHT+ 4 35 41 HIGHLIGHT+ 6 18 29 HIGHLIGHT+
-   SYMBOLS-END
-   s" 4" SYMBOLS-START
-   3 8 13 HIGHLIGHT+ 4 27 34 HIGHLIGHT+ 4 42 49 HIGHLIGHT+ 6 30 42 HIGHLIGHT+
-   SYMBOLS-END
-   HEAR s" 5" NULL-RESULT ;
-
-: HIGHLIGHT-DEP-TURNS ( -- )
-   DEF-DEP-PATH TEXT-DEF-DEP FS:WRITE-ALL
-   SESSION-INITIALIZE
-   DEF-B-PATH TEXT-DEF-B 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   DEF-B-PATH 1 CLEAN
-   s" 3" DEF-B-PATH 1 19 HIGHLIGHT-ASK
-   s" 4" DEF-B-PATH 1 27 HIGHLIGHT-ASK
-   SAY
-   s" 3" SYMBOLS-START 1 19 26 HIGHLIGHT+ SYMBOLS-END
-   s" 4" SYMBOLS-START 1 27 37 HIGHLIGHT+ SYMBOLS-END ;
-
 : HIGHLIGHT-NOT-OPEN-TURNS ( -- )
    SESSION-INITIALIZE
    s" 3" DEF-A-PATH 1 19 HIGHLIGHT-ASK
@@ -3892,45 +3732,6 @@ DYNAMIC-BUFFER TREE-TEXT u8
 : TEXT-HU ( -- str )  s\" : HU-ONE ( -- n ) 1 ;\n: HU-BAD ( -- ) HU-ONE ;\n" ;
 : TEXT-HD ( -- str )
    s\" : HD-ONE ( -- n ) 1 ;\n: HD-TWO ( -- n ) HD-ONE ;\n: PN ( -- ) parse-name drop ;\nPN anything\n" ;
-
-: HIGHLIGHT-UNPROVED-TURNS ( -- )
-   SESSION-INITIALIZE
-   HU-PATH TEXT-HU 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   TEXT-HU HU-PATH CHECKS
-   HU-PATH s" rejected" COMPLETED
-   HU-PATH 1 EXPECT 1 16 1 22 1 s" E-MISMATCH" DIAG+ PUBLISHES
-   HD-PATH TEXT-HD 1 OPENS
-   SAY
-   TEXT-HD HD-PATH CHECKS
-   HD-PATH s" deferred" COMPLETED
-   HD-PATH 1 EXPECT 3 0 3 2 2 s" W-CHECK-STOPPED" DIAG+ PUBLISHES
-   s" 3" HU-PATH 1 16 HIGHLIGHT-ASK
-   s" 4" HU-PATH 1 16 DEFINITION-ASK
-   s" 5" HD-PATH 1 18 HIGHLIGHT-ASK
-   s" 6" HD-PATH 1 18 DEFINITION-ASK
-   SAY
-   HEAR s" 3" NULL-RESULT
-   s" 4" HU-PATH URI-OF 0 2 8 LOCATED
-   HEAR s" 5" NULL-RESULT
-   s" 6" HD-PATH URI-OF 0 2 8 LOCATED ;
-
-: HIGHLIGHT-INCOMPLETE-TURNS ( -- )
-   SESSION-INITIALIZE
-   DEF-A-PATH TEXT-DEF-C 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   TEXT-DEF-C DEF-A-PATH 1 s" verified" LISTED
-   DEF-A-PATH TEXT-DEF-C-SWAPPED 2 CHANGES
-   s" 3" DEF-A-PATH 2 19 HIGHLIGHT-ASK
-   INCOMPLETE-ON
-   SAY
-   TEXT-DEF-C-SWAPPED DEF-A-PATH CHECKS
-   DEF-A-PATH s" not checked: exit 89" SAID
-   HEAR s" 3" NULL-RESULT
-   LOGGED
-   INCOMPLETE-OFF ;
 
 : HL-COMMON-PATH ( -- str )  s" hl-common.f" FIXTURE ;
 : HL-TWICE-PATH ( -- str )  s" hl-twice.f" FIXTURE ;
@@ -4082,34 +3883,41 @@ DYNAMIC-BUFFER TREE-TEXT u8
    2 2 4 FUNCTION+  0 28 4 FUNCTION+  0 6 4 FUNCTION+  0 5 6 FUNCTION+
    TOKENS-END ;
 
-: TOKENS-DEFTYPE-TURNS ( -- )
-   SESSION-INITIALIZE
-   HOVER-CVT-PATH TEXT-HOVER-CVT 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   HOVER-CVT-PATH 1 CLEAN
-   s" 3" HOVER-CVT-PATH TOKENS-ASK
-   SAY
-   s" 3" TOKENS-START
-   4 2 6 FUNCTION+  0 18 6 FUNCTION+  0 7 7 FUNCTION+
-   0 8 6 FUNCTION+  0 7 7 FUNCTION+
-   2 2 4 FUNCTION+  0 16 11 FUNCTION+  0 12 12 FUNCTION+
-   TOKENS-END ;
-
-: TOKENS-DEP-TURNS ( -- )
+\ Each request at a use of a dependency on disk, its global and, qualified,
+\ its public word. The engine's require binding is known, but include.f's
+\ top-level dictionary calls defer its whole source index.
+: DEP-ASKS-TURNS ( -- )
    DEF-DEP-PATH TEXT-DEF-DEP FS:WRITE-ALL
    SESSION-INITIALIZE
    DEF-B-PATH TEXT-DEF-B 1 OPENS
    SAY
    SESSION-CAPABILITIES
    DEF-B-PATH 1 CLEAN
-   s" 3" DEF-B-PATH TOKENS-ASK
+   s" 3" DEF-B-PATH 1 19 DEFINITION-ASK
+   s" 4" DEF-B-PATH 1 27 DEFINITION-ASK
+   s" 5" DEF-B-PATH 1 27 DECLARATION-ASK
+   s" 6" DEF-B-PATH 0 2 DEFINITION-ASK
+   s" 7" DEF-B-PATH 1 19 HOVER-ASK
+   s" 8" DEF-B-PATH 1 27 HOVER-ASK
+   s" 9" DEF-B-PATH 1 19 HIGHLIGHT-ASK
+   s" 10" DEF-B-PATH 1 27 HIGHLIGHT-ASK
+   s" 11" DEF-B-PATH TOKENS-ASK
    SAY
-   s" 3" TOKENS-START
+   s" 3" DEF-DEP-CANON URI-OF 4 2 9 LOCATED
+   s" 4" DEF-DEP-CANON URI-OF 2 2 9 LOCATED
+   s" 5" DEF-DEP-CANON URI-OF 2 2 9 LOCATED
+   s" 6" NOWHERE
+   TXT-B CLEAR s\" ```habu\n: DEF-DEP ( -- n )\n\\ " HV+ DEF-DEP-CANON WHERE+ s\" :5\n```" HV+
+   s" 7" s" markdown" 1 19 26 HOVERED
+   TXT-B CLEAR s\" ```habu\n: DEF-PUB ( -- n )\n\\ package dd, " HV+ DEF-DEP-CANON WHERE+ s\" :3\n```" HV+
+   s" 8" s" markdown" 1 27 37 HOVERED
+   s" 9" SYMBOLS-START 1 19 26 HIGHLIGHT+ SYMBOLS-END
+   s" 10" SYMBOLS-START 1 27 37 HIGHLIGHT+ SYMBOLS-END
+   s" 11" TOKENS-START
    1 2 7 FUNCTION+  0 17 7 FUNCTION+  0 8 10 FUNCTION+
    TOKENS-END ;
 
-: TOKENS-UNPROVED-TURNS ( -- )
+: UNPROVED-ASKS-TURNS ( -- )
    SESSION-INITIALIZE
    HU-PATH TEXT-HU 1 OPENS
    SAY
@@ -4122,34 +3930,24 @@ DYNAMIC-BUFFER TREE-TEXT u8
    TEXT-HD HD-PATH CHECKS
    HD-PATH s" deferred" COMPLETED
    HD-PATH 1 EXPECT 3 0 3 2 2 s" W-CHECK-STOPPED" DIAG+ PUBLISHES
-   s" 3" HU-PATH TOKENS-ASK
-   s" 4" HD-PATH TOKENS-ASK
+   s" 3" HU-PATH 1 16 HIGHLIGHT-ASK
+   s" 4" HU-PATH 1 16 DEFINITION-ASK
+   s" 5" HD-PATH 1 18 HIGHLIGHT-ASK
+   s" 6" HD-PATH 1 18 DEFINITION-ASK
+   s" 7" HU-PATH TOKENS-ASK
+   s" 8" HD-PATH TOKENS-ASK
    SAY
-   s" 3" TOKENS-START
+   HEAR s" 3" NULL-RESULT
+   s" 4" HU-PATH URI-OF 0 2 8 LOCATED
+   HEAR s" 5" NULL-RESULT
+   s" 6" HD-PATH URI-OF 0 2 8 LOCATED
+   s" 7" TOKENS-START
    0 2 6 FUNCTION+  1 2 6 FUNCTION+  0 14 6 FUNCTION+
    TOKENS-END
-   s" 4" TOKENS-START
+   s" 8" TOKENS-START
    0 2 6 FUNCTION+  1 2 6 FUNCTION+  0 16 6 FUNCTION+
    1 2 2 FUNCTION+  1 0 2 FUNCTION+
    TOKENS-END ;
-
-\ Tokens asked in the turn of a change whose check did not complete: no check
-\ is of the document's text, so none is answered.
-: TOKENS-INCOMPLETE-TURNS ( -- )
-   SESSION-INITIALIZE
-   DEF-A-PATH TEXT-DEF-C 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   TEXT-DEF-C DEF-A-PATH 1 s" verified" LISTED
-   DEF-A-PATH TEXT-DEF-C-SWAPPED 2 CHANGES
-   s" 3" DEF-A-PATH TOKENS-ASK
-   INCOMPLETE-ON
-   SAY
-   TEXT-DEF-C-SWAPPED DEF-A-PATH CHECKS
-   DEF-A-PATH s" not checked: exit 89" SAID
-   s" 3" TOKENS-START TOKENS-END
-   LOGGED
-   INCOMPLETE-OFF ;
 
 \ ---- declaration identities --------------------------------------------------
 
@@ -4261,46 +4059,26 @@ create WAS-B HDR-BYTES allot
    slot u LSP-DEFS:USE-GROUP s e nm p u LSP-DEFS:USE-VIS VISIT-OF
    l T-LABEL u LSP-DEFS:USE-VISIT T= ;
 
-: ID-INCLUDED ( n -- )
-   {: slot:n :}
-   slot LSP-DEFS:DEFS-USE-RANGE {: lim:n first:n :}
-   s" identities-included: uses" T-LABEL lim first - 3 >= TTRUE
+\ Rechecking id-dt.f leaves id-twice.f's two K identities intact: each use of
+\ P:K and Q:K names the package it selects and that package's decl's visit,
+\ and their token holds two decls, one visit each. The two checks also read
+\ include.f, so the newer check can answer for that shared loader source in
+\ place of the older one's group.
+: ID-REMOVE ( n n -- )
+   {: dt:n twice:n :}
+   dt s" identities-remove: verified" ID-KEEP
+   twice LSP-DEFS:DEFS-USE-RANGE {: lim:n first:n :}
+   s" identities-remove: uses" T-LABEL lim first - 3 >= TTRUE
    lim first - 3 < if exit then
    lim 3 - {: use:n :}
    use LSP-DEFS:USE-GROUP {: g:n :}
    use LSP-DEFS:USE-TARGET {: s:n e:n :}
-   slot use s" k" s" p" s" identities-included: P:K" USE-NAMES
-   slot use 1+ s" k" s" q" s" identities-included: Q:K" USE-NAMES
-   s" identities-included: one token" T-LABEL use 1+ LSP-DEFS:USE-GROUP g T=
-   s" identities-included: two decls" T-LABEL slot g s e DECLS-AT 2 T=
-   s" identities-included: two visits" T-LABEL
+   twice use s" k" s" p" s" identities-remove: P:K" USE-NAMES
+   twice use 1+ s" k" s" q" s" identities-remove: Q:K" USE-NAMES
+   s" identities-remove: one token" T-LABEL use 1+ LSP-DEFS:USE-GROUP g T=
+   s" identities-remove: two decls" T-LABEL twice g s e DECLS-AT 2 T=
+   s" identities-remove: two visits" T-LABEL
    use LSP-DEFS:USE-VISIT use 1+ LSP-DEFS:USE-VISIT <> TTRUE ;
-
-: ID-DEFTYPE ( n -- )
-   {: slot:n :}
-   slot LSP-DEFS:DEFS-USE-RANGE {: lim:n first:n :}
-   s" identities-deftype: uses" T-LABEL lim first - 2 >= TTRUE
-   lim first - 2 < if exit then
-   lim 2 - {: use:n :}
-   use LSP-DEFS:USE-GROUP {: g:n :}
-   use LSP-DEFS:USE-TARGET {: s:n e:n :}
-   slot use s" >id-cvt" s" id-dt" s" identities-deftype: >ID-CVT" USE-NAMES
-   slot use 1+ s" id-cvt>n" s" id-dt" s" identities-deftype: ID-CVT>N" USE-NAMES
-   use 1+ LSP-DEFS:USE-TARGET {: s2:n e2:n :}
-   s" identities-deftype: one token" T-LABEL use 1+ LSP-DEFS:USE-GROUP g T=
-   s" identities-deftype: one token" T-LABEL s2 s T=
-   s" identities-deftype: one token" T-LABEL e2 e T=
-   s" identities-deftype: two decls" T-LABEL slot g s e DECLS-AT 2 T=
-   s" identities-deftype: one visit" T-LABEL
-   use LSP-DEFS:USE-VISIT use 1+ LSP-DEFS:USE-VISIT T= ;
-
-\ Rechecking id-dt.f leaves id-twice.f's two K identities intact. The two
-\ checks also read include.f, so the newer check can answer for that shared
-\ loader source in place of the older one's group.
-: ID-REMOVE ( n n -- )
-   {: dt:n twice:n :}
-   dt s" identities-remove: verified" ID-KEEP
-   twice ID-INCLUDED ;
 
 : ID-PROBE ( n n -- )
    {: dt:n twice:n :}
@@ -4328,10 +4106,8 @@ create WAS-B HDR-BYTES allot
    ID-PROBE-PATH TEXT-ID-PROBE FS:WRITE-ALL
    ID-DT-PATH TEXT-ID-DT ID-OPEN {: dt:n :}
    ID-TWICE-PATH TEXT-ID-TWICE ID-OPEN {: twice:n :}
-   dt s" identities-deftype: verified" ID-KEEP
-   twice s" identities-included: verified" ID-KEEP
-   dt ID-DEFTYPE
-   twice ID-INCLUDED
+   dt s" identities: id-dt.f verified" ID-KEEP
+   twice s" identities: id-twice.f verified" ID-KEEP
    dt twice ID-REMOVE
    dt twice ID-PROBE ;
 
@@ -4372,7 +4148,13 @@ create WAS-B HDR-BYTES allot
    MSG$ HEARD ;
 
 \ Each request checks the document with its cursor, as its turn, so the
-\ document's list comes before each answer.
+\ document's list comes before each answer. In CMPQ-USE's body, at CMPQ, the
+\ package's name, a bare prefix, and at CMPQ:, its name and an edge colon,
+\ each answer holds every qualified spelling that the qualified prefixes
+\ CMPQ:> and CMPQ:C there offer, with the same detail: the client's filter of
+\ the first answer as the token grows to either keeps what a later request
+\ would offer. CMPL asked about in the turn of the change that renamed
+\ CMPL-ONE checks the changed text, so its list comes before the answer.
 : CMP-TURNS ( -- )
    CMP-DEP-PATH TEXT-CMP-DEP FS:WRITE-ALL
    CMP-A-PATH TEXT-CMP-A 1 OPENS
@@ -4384,6 +4166,8 @@ create WAS-B HDR-BYTES allot
    s" 6" CMP-A-PATH 7 37 COMPLETION-ASK
    s" 7" CMP-A-PATH 12 32 COMPLETION-ASK
    s" 8" CMP-A-PATH 12 47 COMPLETION-ASK
+   s" 9" CMP-A-PATH 12 26 COMPLETION-ASK
+   s" 10" CMP-A-PATH 12 27 COMPLETION-ASK
    SAY
    CMP-A-PATH s" verified" COMPLETED
    CMP-A-PATH 1 CLEAN
@@ -4416,6 +4200,26 @@ create WAS-B HDR-BYTES allot
    s" 8" ITEMS-START
    s" CMPQ:CMPQ-T>N" s" ( cmpq-t -- n ) \\ package cmpq" ITEM+
    ITEMS-END
+   CMP-A-PATH s" verified" COMPLETED
+   CMP-A-PATH 1 CLEAN
+   s" 9" ITEMS-START
+   s" CMPQ:>CMPQ-T" s" ( n -- cmpq-t ) \\ package cmpq" ITEM+
+   s" CMPQ:CMPQ-T>N" s" ( cmpq-t -- n ) \\ package cmpq" ITEM+
+   ITEMS-END
+   CMP-A-PATH s" verified" COMPLETED
+   CMP-A-PATH 1 CLEAN
+   s" 10" ITEMS-START
+   s" CMPQ:>CMPQ-T" s" ( n -- cmpq-t ) \\ package cmpq" ITEM+
+   s" CMPQ:CMPQ-T>N" s" ( cmpq-t -- n ) \\ package cmpq" ITEM+
+   ITEMS-END
+   CMP-A-PATH TEXT-CMP-A-NEW 2 CHANGES
+   s" 11" CMP-A-PATH 3 24 COMPLETION-ASK
+   SAY
+   TEXT-CMP-A-NEW CMP-A-PATH 2 s" verified" LISTED
+   s" 11" ITEMS-START
+   s" CMPL-DEP" s" ( n -- n )" ITEM+
+   s" CMPL-NEW" s" ( -- n ) \\ package cmpa" ITEM+
+   ITEMS-END
    CMP-A-PATH CLOSES SAY
    CMP-A-PATH -1 EXPECT PUBLISHES ;
 
@@ -4423,64 +4227,6 @@ create WAS-B HDR-BYTES allot
    s" 3" CMP-A-PATH 2 24 COMPLETION-ASK
    SAY
    HEAR s" 3" -32602 REJECTED ;
-
-\ CMPL asked about in the turn of the change that renamed CMPL-ONE: the
-\ request checks the changed text, so its list comes before the answer.
-: CMP-AFTER-CHANGE-TURNS ( -- )
-   CMP-DEP-PATH TEXT-CMP-DEP FS:WRITE-ALL
-   CMP-A-PATH TEXT-CMP-A 1 OPENS
-   SAY
-   TEXT-CMP-A CMP-A-PATH 1 s" verified" LISTED
-   CMP-A-PATH TEXT-CMP-A-NEW 2 CHANGES
-   s" 3" CMP-A-PATH 3 24 COMPLETION-ASK
-   SAY
-   TEXT-CMP-A-NEW CMP-A-PATH 2 s" verified" LISTED
-   s" 3" ITEMS-START
-   s" CMPL-DEP" s" ( n -- n )" ITEM+
-   s" CMPL-NEW" s" ( -- n ) \\ package cmpa" ITEM+
-   ITEMS-END
-   CMP-A-PATH CLOSES SAY
-   CMP-A-PATH -1 EXPECT PUBLISHES ;
-
-\ In CMPQ-USE's body, at CMPQ, the package's name, a bare prefix, and at
-\ CMPQ:, its name and an edge colon, each answer holds every qualified
-\ spelling that the qualified prefixes CMPQ:> and CMPQ:C there offer, with
-\ the same detail: the client's filter of the first answer as the token grows
-\ to either keeps what a later request would offer.
-: CMP-QUALIFIED-TURNS ( -- )
-   CMP-DEP-PATH TEXT-CMP-DEP FS:WRITE-ALL
-   CMP-A-PATH TEXT-CMP-A 1 OPENS
-   SAY
-   TEXT-CMP-A CMP-A-PATH 1 s" verified" LISTED
-   s" 3" CMP-A-PATH 12 26 COMPLETION-ASK
-   s" 4" CMP-A-PATH 12 27 COMPLETION-ASK
-   s" 5" CMP-A-PATH 12 28 COMPLETION-ASK
-   s" 6" CMP-A-PATH 12 41 COMPLETION-ASK
-   SAY
-   CMP-A-PATH s" verified" COMPLETED
-   CMP-A-PATH 1 CLEAN
-   s" 3" ITEMS-START
-   s" CMPQ:>CMPQ-T" s" ( n -- cmpq-t ) \\ package cmpq" ITEM+
-   s" CMPQ:CMPQ-T>N" s" ( cmpq-t -- n ) \\ package cmpq" ITEM+
-   ITEMS-END
-   CMP-A-PATH s" verified" COMPLETED
-   CMP-A-PATH 1 CLEAN
-   s" 4" ITEMS-START
-   s" CMPQ:>CMPQ-T" s" ( n -- cmpq-t ) \\ package cmpq" ITEM+
-   s" CMPQ:CMPQ-T>N" s" ( cmpq-t -- n ) \\ package cmpq" ITEM+
-   ITEMS-END
-   CMP-A-PATH s" verified" COMPLETED
-   CMP-A-PATH 1 CLEAN
-   s" 5" ITEMS-START
-   s" CMPQ:>CMPQ-T" s" ( n -- cmpq-t ) \\ package cmpq" ITEM+
-   ITEMS-END
-   CMP-A-PATH s" verified" COMPLETED
-   CMP-A-PATH 1 CLEAN
-   s" 6" ITEMS-START
-   s" CMPQ:CMPQ-T>N" s" ( cmpq-t -- n ) \\ package cmpq" ITEM+
-   ITEMS-END
-   CMP-A-PATH CLOSES SAY
-   CMP-A-PATH -1 EXPECT PUBLISHES ;
 
 \ ---- document links ----------------------------------------------------------
 
@@ -4947,6 +4693,10 @@ variable WS-ROOT-U
    s" 8" REF-A-PATH 0 6 DECL-TOO REFS-ASK
    s" 9" REF-A-PATH 0 7 DECL-TOO REFS-ASK
    s" 10" REF-A-PATH 1 26 DECL-TOO REFS-ASK
+   s" 11" REF-A-PATH 1 15 s" " REFS-ASK
+   s" 12" REF-A-PATH 1 15 s\" ,\"context\":{}" REFS-ASK
+   s" 13" REF-A-PATH 1 15 s\" ,\"context\":{\"includeDeclaration\":\"yes\"}" REFS-ASK
+   s" 14" REF-A-PATH 1 -1 DECL-TOO REFS-ASK
    SAY
    s" 3" SYMBOLS-START ROOK-DECL+ ROOK-USES+ SYMBOLS-END
    s" 4" SYMBOLS-START ROOK-USES+ SYMBOLS-END
@@ -4958,7 +4708,11 @@ variable WS-ROOT-U
    s" 10" SYMBOLS-START
    PRIM-SOURCE-PATH s" EPRIM: + " URI-LINE 7 8 REF+
    REF-A-PATH URI-OF 1 26 27 REF+
-   SYMBOLS-END ;
+   SYMBOLS-END
+   HEAR s" 11" -32602 REJECTED
+   HEAR s" 12" -32602 REJECTED
+   HEAR s" 13" -32602 REJECTED
+   HEAR s" 14" -32602 REJECTED ;
 
 : REFS-NOT-OPEN-TURNS ( -- )
    SESSION-INITIALIZE
@@ -4966,22 +4720,6 @@ variable WS-ROOT-U
    SAY
    SESSION-CAPABILITIES
    HEAR s" 3" -32602 REJECTED ;
-
-: REFS-PARAMS-TURNS ( -- )
-   SESSION-INITIALIZE
-   REF-A-PATH TEXT-REF-A 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   TEXT-REF-A REF-A-PATH 1 s" verified" LISTED
-   s" 3" REF-A-PATH 1 15 s" " REFS-ASK
-   s" 4" REF-A-PATH 1 15 s\" ,\"context\":{}" REFS-ASK
-   s" 5" REF-A-PATH 1 15 s\" ,\"context\":{\"includeDeclaration\":\"yes\"}" REFS-ASK
-   s" 6" REF-A-PATH 1 -1 DECL-TOO REFS-ASK
-   SAY
-   HEAR s" 3" -32602 REJECTED
-   HEAR s" 4" -32602 REJECTED
-   HEAR s" 5" -32602 REJECTED
-   HEAR s" 6" -32602 REJECTED ;
 
 : REFS-WS-TREE ( -- )
    s" refs-ws" REFS-DIR s" refs-ws/w" REFS-DIR s" refs-ws/out" REFS-DIR
@@ -5053,23 +4791,55 @@ variable WS-ROOT-U
    {: l:n c1:n c2:n :}
    HOVER-CVT-PATH URI-OF l c1 c2 REF+ ;
 
-: REFS-DEFTYPE-TURNS ( -- )
+\ Each request at either converter a DEFTYPE declares, at its name's token, in
+\ either case or package-qualified. A qualified use's whole spelling is
+\ neither converter's word, so the server compares its tail, the bytes after
+\ its colon.
+: DEFTYPE-ASKS-TURNS ( -- )
    SESSION-INITIALIZE
    HOVER-CVT-PATH TEXT-HOVER-CVT 1 OPENS
    SAY
    SESSION-CAPABILITIES
    HOVER-CVT-PATH 1 CLEAN
-   s" 3" HOVER-CVT-PATH 4 20 DECL-TOO REFS-ASK
-   s" 4" HOVER-CVT-PATH 6 30 DECL-NOT REFS-ASK
-   s" 5" HOVER-CVT-PATH 3 9 DECL-TOO REFS-ASK
+   s" 3" HOVER-CVT-PATH 4 20 HOVER-ASK
+   s" 4" HOVER-CVT-PATH 4 27 HOVER-ASK
+   s" 5" HOVER-CVT-PATH 4 35 HOVER-ASK
+   s" 6" HOVER-CVT-PATH 4 42 HOVER-ASK
+   s" 7" HOVER-CVT-PATH 6 18 HOVER-ASK
+   s" 8" HOVER-CVT-PATH 6 30 HOVER-ASK
+   s" 9" HOVER-CVT-PATH 4 20 HIGHLIGHT-ASK
+   s" 10" HOVER-CVT-PATH 6 30 HIGHLIGHT-ASK
+   s" 11" HOVER-CVT-PATH 3 9 HIGHLIGHT-ASK
+   s" 12" HOVER-CVT-PATH TOKENS-ASK
+   s" 13" HOVER-CVT-PATH 4 20 DECL-TOO REFS-ASK
+   s" 14" HOVER-CVT-PATH 6 30 DECL-NOT REFS-ASK
+   s" 15" HOVER-CVT-PATH 3 9 DECL-TOO REFS-ASK
    SAY
-   s" 3" SYMBOLS-START
+   s" >CVT-T" s" n -- cvt-t" CVT-MD s" 3" s" markdown" 4 20 26 HOVERED
+   s" CVT-T>N" s" cvt-t -- n" CVT-MD s" 4" s" markdown" 4 27 34 HOVERED
+   s" >CVT-T" s" n -- cvt-t" CVT-MD s" 5" s" markdown" 4 35 41 HOVERED
+   s" CVT-T>N" s" cvt-t -- n" CVT-MD s" 6" s" markdown" 4 42 49 HOVERED
+   s" >CVT-T" s" n -- cvt-t" CVT-MD s" 7" s" markdown" 6 18 29 HOVERED
+   s" CVT-T>N" s" cvt-t -- n" CVT-MD s" 8" s" markdown" 6 30 42 HOVERED
+   s" 9" SYMBOLS-START
+   3 8 13 HIGHLIGHT+ 4 20 26 HIGHLIGHT+ 4 35 41 HIGHLIGHT+ 6 18 29 HIGHLIGHT+
+   SYMBOLS-END
+   s" 10" SYMBOLS-START
+   3 8 13 HIGHLIGHT+ 4 27 34 HIGHLIGHT+ 4 42 49 HIGHLIGHT+ 6 30 42 HIGHLIGHT+
+   SYMBOLS-END
+   HEAR s" 11" NULL-RESULT
+   s" 12" TOKENS-START
+   4 2 6 FUNCTION+  0 18 6 FUNCTION+  0 7 7 FUNCTION+
+   0 8 6 FUNCTION+  0 7 7 FUNCTION+
+   2 2 4 FUNCTION+  0 16 11 FUNCTION+  0 12 12 FUNCTION+
+   TOKENS-END
+   s" 13" SYMBOLS-START
    3 8 13 CVT-REF+ 4 20 26 CVT-REF+ 4 35 41 CVT-REF+ 6 18 29 CVT-REF+
    SYMBOLS-END
-   s" 4" SYMBOLS-START
+   s" 14" SYMBOLS-START
    4 27 34 CVT-REF+ 4 42 49 CVT-REF+ 6 30 42 CVT-REF+
    SYMBOLS-END
-   s" 5" HOVER-CVT-PATH FAILED ;
+   s" 15" HOVER-CVT-PATH FAILED ;
 
 \ g.f, which no folder holds, is not named: a verified check reads it.
 : REFS-LIFE-TURNS ( -- )
@@ -5429,6 +5199,8 @@ variable WS-ROOT-U
    s\" : ZU ( n -- n n ) DUP ;\n: AU ( n -- u8 ) >U8 ;\n" ;
 : TEXT-ENG-E ( -- str )  s\" require z.f\n" ;
 
+\ References of REVIEW's DUP, which z.f alone binds to the primitive, and of
+\ its >U8, which z.f alone binds to the image word.
 : REFS-ENG-TURNS ( -- )
    s" refs-eng" REFS-DIR s" refs-eng/w" REFS-DIR
    s" refs-eng/w/d.f" TEXT-ENG-D REFS-FILE
@@ -5440,31 +5212,19 @@ variable WS-ROOT-U
    SESSION-CAPABILITIES
    TEXT-ENG-D s" refs-eng/w/d.f" FIXTURE 1 s" verified" LISTED
    s" 3" s" refs-eng/w/d.f" FIXTURE 1 2 DECL-TOO REFS-ASK
+   s" 4" s" refs-eng/w/d.f" FIXTURE 2 2 DECL-TOO REFS-ASK
    SAY
    1 NAMED s" refs-eng/w/z.f" 1 s" refs-eng/w/z.f" ELSEWHERE+
    CONFLICT-FIRST? dup s" primitive binding conflicts" HOLDS if
       s" 3" SYMBOLS-START
       s" refs-eng/w/d.f" OPEN-URI 1 2 5 REF+
       s" refs-eng/w/z.f" DISK-URI 0 18 21 REF+ SYMBOLS-END
-   then ;
-
-: REFS-IMG-TURNS ( -- )
-   s" refs-img" REFS-DIR s" refs-img/w" REFS-DIR
-   s" refs-img/w/d.f" TEXT-ENG-D REFS-FILE
-   s" refs-img/w/z.f" TEXT-ENG-Z REFS-FILE
-   s" refs-img/w/e.f" TEXT-ENG-E REFS-FILE
-   s" refs-img/w" ROOT-URI+ PAR$ INITIALIZE-WITH
-   s" refs-img/w/d.f" FIXTURE TEXT-ENG-D 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   TEXT-ENG-D s" refs-img/w/d.f" FIXTURE 1 s" verified" LISTED
-   s" 3" s" refs-img/w/d.f" FIXTURE 2 2 DECL-TOO REFS-ASK
-   SAY
-   1 NAMED s" refs-img/w/z.f" 2 s" refs-img/w/z.f" ELSEWHERE+
+   then
+   1 NAMED s" refs-eng/w/z.f" 2 s" refs-eng/w/z.f" ELSEWHERE+
    CONFLICT-FIRST? dup s" image binding conflicts" HOLDS if
-      s" 3" SYMBOLS-START
-      s" refs-img/w/d.f" OPEN-URI 2 2 5 REF+
-      s" refs-img/w/z.f" DISK-URI 1 17 20 REF+ SYMBOLS-END
+      s" 4" SYMBOLS-START
+      s" refs-eng/w/d.f" OPEN-URI 2 2 5 REF+
+      s" refs-eng/w/z.f" DISK-URI 1 17 20 REF+ SYMBOLS-END
    then ;
 
 : TEXT-RPKG ( -- str )
@@ -6167,30 +5927,50 @@ variable PROBE-DECLS
    AIO-PTR-PATH URI-OF 0 2 14 REF+
    SYMBOLS-END ;
 
-: REFS-INCOMPLETE-TURNS ( -- )
+\ Requests asked in the turn of a change whose check did not complete: no
+\ check is of the document's text, so none is answered from one, while
+\ workspace symbols still list the definitions of the last check that
+\ completed. Each request about the document finds that check's inputs stale
+\ and checks it again (CHECK-WAITING), so each of the five ends without a
+\ verdict and says so.
+: INCOMPLETE-ASKS-TURNS ( -- )
    SESSION-INITIALIZE
    DEF-A-PATH TEXT-DEF-C 1 OPENS
-   SAY SESSION-CAPABILITIES
+   SAY
+   SESSION-CAPABILITIES
    TEXT-DEF-C DEF-A-PATH 1 s" verified" LISTED
    DEF-A-PATH TEXT-DEF-C-SWAPPED 2 CHANGES
-   s" 3" DEF-A-PATH 2 19 DECL-NOT REFS-ASK
+   s" 3" DEF-A-PATH 2 19 DEFINITION-ASK
+   s" 4" s\" {\"query\":\"def-\"}" SYMBOLS-ASK
+   s" 5" DEF-A-PATH OUTLINE-ASK
+   s" 6" DEF-A-PATH 2 19 HIGHLIGHT-ASK
+   s" 7" DEF-A-PATH TOKENS-ASK
+   s" 8" DEF-A-PATH 2 19 DECL-NOT REFS-ASK
    INCOMPLETE-ON
    SAY
    TEXT-DEF-C-SWAPPED DEF-A-PATH CHECKS
-   DEF-A-PATH s" not checked: exit 89" SAID
+   5 0 ?do DEF-A-PATH s" not checked: exit 89" SAID loop
    s" 3" NOWHERE
+   s" 4" SYMBOLS-START
+   s" DEF-ONE" 12 DEF-A-PATH URI-OF 0 2 9 s" " SYMBOL+
+   s" DEF-TWO" 12 DEF-A-PATH URI-OF 1 2 9 s" " SYMBOL+
+   s" DEF-SUM" 12 DEF-A-PATH URI-OF 2 2 9 s" " SYMBOL+
+   SYMBOLS-END
+   s" 5" SYMBOLS-START SYMBOLS-END
+   HEAR s" 6" NULL-RESULT
+   s" 7" TOKENS-START TOKENS-END
+   s" 8" NOWHERE
    LOGGED
    INCOMPLETE-OFF ;
 
 : TEST-REFERENCES ( -- )
    s" references" [: REFS-TURNS ;] TALK
    s" references-not-open" [: REFS-NOT-OPEN-TURNS ;] TALK
-   s" references-params" [: REFS-PARAMS-TURNS ;] TALK
    s" references-identity" [: REFS-ID-TURNS ;] TALK
-   s" references-deftype" [: REFS-DEFTYPE-TURNS ;] TALK
+   s" deftype-requests" [: DEFTYPE-ASKS-TURNS ;] TALK
    s" references-lifetimes" [: REFS-LIFE-TURNS ;] TALK
    s" references-open-alias" [: REFS-ALIAS-TURNS ;] TALK
-   s" references-incomplete" [: REFS-INCOMPLETE-TURNS ;] TALK
+   s" incomplete-requests" [: INCOMPLETE-ASKS-TURNS ;] TALK
    s" references-named" [: REFS-NAMED-TURNS ;] TALK ;
 
 
@@ -6322,31 +6102,9 @@ variable PROBE-DECLS
    2 2 6 EDIT+  3 15 19 EDIT+  3 20 24 EDIT+  5 19 23 EDIT+
    EDITS-END ;
 
+\ The malformed names are asked with the document's opening: each is answered
+\ before its check publishes.
 : RENAME-TURNS ( -- )
-   SESSION-INITIALIZE
-   RN-PREP-PATH TEXT-RN-PREP 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   RN-PREP-PATH 1 CLEAN
-   s" 3" RN-PREP-PATH 3 15 CROW RENAME-ASK
-   s" 4" RN-PREP-PATH 3 18 CROW RENAME-ASK
-   s" 5" RN-PREP-PATH 5 15 CROW RENAME-ASK
-   s" 6" RN-PREP-PATH 5 2 CROW RENAME-ASK
-   s" 7" RN-PREP-PATH 3 14 CROW RENAME-ASK
-   s" 8" RN-PREP-PATH 3 19 CROW RENAME-ASK
-   s" 9" RN-PREP-PATH 2 6 CROW RENAME-ASK
-   s" 10" RN-PREP-PATH 3 25 CROW RENAME-ASK
-   SAY
-   s" 3" ROOK-EDITS
-   s" 4" ROOK-EDITS
-   s" 5" ROOK-EDITS
-   s" 6" EDITS-START RN-PREP-PATH URI-OF EDITS-IN 5 4 5 EDIT+  6 16 17 EDIT+ EDITS-END
-   HEAR s" 7" NULL-RESULT
-   s" 8" ROOK-EDITS
-   s" 9" ROOK-EDITS
-   HEAR s" 10" NULL-RESULT ;
-
-: RENAME-PARAMS-TURNS ( -- )
    SESSION-INITIALIZE
    RN-PREP-PATH TEXT-RN-PREP 1 OPENS
    s" 3" RN-PREP-PATH 3 15 s" " RENAME-ASK
@@ -6367,7 +6125,24 @@ variable PROBE-DECLS
    HEAR s" 8" -32803 REJECTED
    HEAR s" 9" -32803 REJECTED
    HEAR s" 10" -32803 REJECTED
-   RN-PREP-PATH 1 CLEAN ;
+   RN-PREP-PATH 1 CLEAN
+   s" 11" RN-PREP-PATH 3 15 CROW RENAME-ASK
+   s" 12" RN-PREP-PATH 3 18 CROW RENAME-ASK
+   s" 13" RN-PREP-PATH 5 15 CROW RENAME-ASK
+   s" 14" RN-PREP-PATH 5 2 CROW RENAME-ASK
+   s" 15" RN-PREP-PATH 3 14 CROW RENAME-ASK
+   s" 16" RN-PREP-PATH 3 19 CROW RENAME-ASK
+   s" 17" RN-PREP-PATH 2 6 CROW RENAME-ASK
+   s" 18" RN-PREP-PATH 3 25 CROW RENAME-ASK
+   SAY
+   s" 11" ROOK-EDITS
+   s" 12" ROOK-EDITS
+   s" 13" ROOK-EDITS
+   s" 14" EDITS-START RN-PREP-PATH URI-OF EDITS-IN 5 4 5 EDIT+  6 16 17 EDIT+ EDITS-END
+   HEAR s" 15" NULL-RESULT
+   s" 16" ROOK-EDITS
+   s" 17" ROOK-EDITS
+   HEAR s" 18" NULL-RESULT ;
 
 : RENAME-WS-TURNS ( -- )
    s" rn-ws" REFS-DIR s" rn-ws/w" REFS-DIR
@@ -6535,23 +6310,11 @@ variable PROBE-DECLS
    SESSION-CAPABILITIES
    TEXT-ENG-D s" rn-eng/w/d.f" FIXTURE 1 s" verified" LISTED
    s" 3" s" rn-eng/w/d.f" FIXTURE 1 2 CROW RENAME-ASK
+   s" 4" s" rn-eng/w/d.f" FIXTURE 2 2 CROW RENAME-ASK
    SAY
    s" 3" 1 NOT-APPLIED s" rn-eng/w/z.f" 1 s" rn-eng/w/z.f" ELSEWHERE+
-   CONFLICT-FIRST? s" primitive rename rejects edits" HOLDS ;
-
-: RENAME-IMG-TURNS ( -- )
-   s" rn-img" REFS-DIR s" rn-img/w" REFS-DIR
-   s" rn-img/w/d.f" TEXT-ENG-D REFS-FILE
-   s" rn-img/w/z.f" TEXT-ENG-Z REFS-FILE
-   s" rn-img/w/e.f" TEXT-ENG-E REFS-FILE
-   s" rn-img/w" ROOT-URI+ PAR$ INITIALIZE-WITH
-   s" rn-img/w/d.f" FIXTURE TEXT-ENG-D 1 OPENS
-   SAY
-   SESSION-CAPABILITIES
-   TEXT-ENG-D s" rn-img/w/d.f" FIXTURE 1 s" verified" LISTED
-   s" 3" s" rn-img/w/d.f" FIXTURE 2 2 CROW RENAME-ASK
-   SAY
-   s" 3" 1 NOT-APPLIED s" rn-img/w/z.f" 2 s" rn-img/w/z.f" ELSEWHERE+
+   CONFLICT-FIRST? s" primitive rename rejects edits" HOLDS
+   s" 4" 1 NOT-APPLIED s" rn-eng/w/z.f" 2 s" rn-eng/w/z.f" ELSEWHERE+
    CONFLICT-FIRST? s" image rename rejects edits" HOLDS ;
 
 : RENAME-PKG-TURNS ( -- )
@@ -6685,7 +6448,6 @@ variable PROBE-DECLS
    s" rename-sumtype" [: SUMTYPE-RENAME-TURNS ;] TALK
    s" rename-variant-definer" [: VARIANT-DEFINER-RENAME-TURNS ;] TALK
    s" rename" [: RENAME-TURNS ;] TALK
-   s" rename-params" [: RENAME-PARAMS-TURNS ;] TALK
    s" rename-named" [: RENAME-NAMED-TURNS ;] TALK ;
 
 
@@ -6716,7 +6478,7 @@ variable PROBE-DECLS
    ITEMS-END ;
 
 : CANCEL-HOVER-TURNS ( -- )
-   MARKDOWN-CLIENT
+   SESSION-INITIALIZE
    HOVER-A-PATH TEXT-HOVER-A 1 OPENS
    SAY
    SESSION-CAPABILITIES
@@ -6947,6 +6709,7 @@ variable PROBE-DECLS
 
 : TEST-CANCELS ( -- )
    s" cancel-completion" [: CANCEL-CMP-TURNS ;] TALK
+   s" cancel-hover" [: CANCEL-HOVER-TURNS ;] TALK
    s" content-modified" [: MODIFIED-TURNS ;] TALK
    s" cancel-stray" [: STRAY-TURNS ;] TALK
    s" definition-growth" [: DEF-GROWTH-TURNS ;] TALK ;
@@ -6969,8 +6732,6 @@ variable PROBE-DECLS
 : COMPLETION-CASES ( -- )
    s" completion" [: CMP-TURNS ;] TALK
    s" completion-not-open" [: CMP-NOT-OPEN-TURNS ;] TALK
-   s" completion-after-change" [: CMP-AFTER-CHANGE-TURNS ;] TALK
-   s" completion-qualified" [: CMP-QUALIFIED-TURNS ;] TALK
    s" completion-incomplete" [: COMPLETION-INCOMPLETE-TURNS ;] TALK ;
 
 : TEST-COMPLETIONS ( -- )
@@ -7010,33 +6771,23 @@ variable PROBE-DECLS
 
 : TEST-HOVERS ( -- )
    s" hover" [: HOVER-TURNS ;] TALK
-   s" hover-dependency" [: HOVER-DEP-TURNS ;] TALK
-   s" hover-dependency-open" [: HOVER-OPEN-DEP-TURNS ;] TALK
-   s" hover-definition" [: HOVER-DEF-TURNS ;] TALK
-   s" hover-made-scratch" [: HOVER-SCRATCH-TURNS ;] TALK
-   s" hover-made-typed" [: HOVER-TYPED-TURNS ;] TALK
-   s" hover-deftype" [: HOVER-DEFTYPE-TURNS ;] TALK
+   s" dependency-open-requests" [: OPEN-DEP-ASKS-TURNS ;] TALK
+   s" hover-made" [: HOVER-MADE-TURNS ;] TALK
    s" hover-none" [: HOVER-NONE-TURNS ;] TALK
    s" hover-not-open" [: HOVER-NOT-OPEN-TURNS ;] TALK
    s" hover-after-change" [: HOVER-AFTER-CHANGE-TURNS ;] TALK ;
 
 : TEST-HIGHLIGHTS ( -- )
    s" highlight" [: HIGHLIGHT-TURNS ;] TALK
-   s" highlight-deftype" [: HIGHLIGHT-DEFTYPE-TURNS ;] TALK
-   s" highlight-dependency" [: HIGHLIGHT-DEP-TURNS ;] TALK
    s" highlight-not-open" [: HIGHLIGHT-NOT-OPEN-TURNS ;] TALK
    s" highlight-after-change" [: HIGHLIGHT-AFTER-CHANGE-TURNS ;] TALK
-   s" highlight-unproved" [: HIGHLIGHT-UNPROVED-TURNS ;] TALK
-   s" highlight-incomplete" [: HIGHLIGHT-INCOMPLETE-TURNS ;] TALK
    s" highlight-included" [: HIGHLIGHT-INCLUDED-TURNS ;] TALK
    HIGHLIGHT-CASE-REREAD ;
 
 : TEST-TOKENS ( -- )
    s" semantic-tokens" [: TOKENS-TURNS ;] TALK
-   s" semantic-tokens-deftype" [: TOKENS-DEFTYPE-TURNS ;] TALK
-   s" semantic-tokens-dependency" [: TOKENS-DEP-TURNS ;] TALK
-   s" semantic-tokens-unproved" [: TOKENS-UNPROVED-TURNS ;] TALK
-   s" semantic-tokens-incomplete" [: TOKENS-INCOMPLETE-TURNS ;] TALK ;
+   s" dependency-requests" [: DEP-ASKS-TURNS ;] TALK
+   s" unproved-requests" [: UNPROVED-ASKS-TURNS ;] TALK ;
 
 \ Off until an engine word has a source location.
 false constant ENGINE-ORIGINS?
@@ -7053,17 +6804,14 @@ false constant ENGINE-ORIGINS?
    then
    s" definition-prefix-structure" [: PREFIX-STRUCT-TURNS ;] TALK
    s" definition-prefix-shadow" [: PREFIX-SHADOW-TURNS ;] TALK
-   s" definition-dependency" [: DEF-DEP-TURNS ;] TALK
    ENGINE-ORIGINS? if
       s" definition-sumtype" [: SUMTYPE-DEF-TURNS ;] TALK
    then
-   s" definition-dependency-open" [: DEF-OPEN-DEP-TURNS ;] TALK
    s" definition-not-open" [: DEF-NOT-OPEN-TURNS ;] TALK
    s" definition-before-check" [: DEF-BEFORE-CHECK-TURNS ;] TALK
    s" definition-after-change" [: DEF-AFTER-CHANGE-TURNS ;] TALK
    s" definition-created-dependency" [: MISSING-REQUEST-TURNS ;] TALK
-   s" definition-readable-dependency" [: UNREAD-REQUEST-TURNS ;] TALK
-   s" definition-incomplete" [: DEF-INCOMPLETE-TURNS ;] TALK ;
+   s" definition-readable-dependency" [: UNREAD-REQUEST-TURNS ;] TALK ;
 
 : TEST-SYMBOLS ( -- )
    s" workspace-symbol" [: SYMBOL-TURNS ;] TALK
@@ -7080,8 +6828,7 @@ false constant ENGINE-ORIGINS?
    loop ;
 
 : TEST-OUTLINES ( -- )
-   s" document-symbol" [: OUTLINE-TURNS ;] TALK
-   s" document-symbol-incomplete" [: OUTLINE-INCOMPLETE-TURNS ;] TALK ;
+   s" document-symbol" [: OUTLINE-TURNS ;] TALK ;
 
 : REPLACED-TRUSTED ( -- str )  s\" : X ( -- ) ;\nundefine X\nTRUSTED: X ( -- zz ) ;\n" ;
 
@@ -7242,7 +6989,6 @@ public
    s" references-fragment" [: REFS-FRG-TURNS ;] TALK
    s" references-conflict" [: REFS-CNF-TURNS ;] TALK
    s" references-engine" [: REFS-ENG-TURNS ;] TALK
-   s" references-engine-image" [: REFS-IMG-TURNS ;] TALK
    s" references-package" [: REFS-PKG-TURNS ;] TALK
    s" references-visits" [: REFS-VIS-TURNS ;] TALK
    s" references-primitive" [: PRIM-REF-TURNS ;] TALK
@@ -7265,7 +7011,6 @@ public
    s" rename-fragment" [: RENAME-FRG-TURNS ;] TALK
    s" rename-conflict" [: RENAME-CNF-TURNS ;] TALK
    s" rename-engine" [: RENAME-ENG-TURNS ;] TALK
-   s" rename-engine-image" [: RENAME-IMG-TURNS ;] TALK
    s" rename-package" [: RENAME-PKG-TURNS ;] TALK
    s" rename-visits" [: RENAME-VIS-TURNS ;] TALK
    s" rename-export" [: RENAME-EXP-TURNS ;] TALK
@@ -7290,6 +7035,7 @@ public
    TEST-SYMBOLS
    TEST-OUTLINES
    TEST-DEFINITIONS
+   TEST-HOVERS
    TEST-HIGHLIGHTS
    TEST-TOKENS
    TEST-IDENTITIES
@@ -7300,10 +7046,6 @@ public
    TEST-REFERENCES
    TEST-RENAMES
    TEST-CANCELS ;
-
-: HOVER-CASES ( -- )
-   TEST-HOVERS
-   s" cancel-hover" [: CANCEL-HOVER-TURNS ;] TALK ;
 
 : TEST ( -- )
    TEST-INIT
@@ -7320,7 +7062,6 @@ public
    TEST-STDOUT-CLOSED
    TEST-CANCEL-SHUTDOWN
    s" lsp-session" [: INITIALIZE ;] [: DEFAULT-CASES ;] SESSION-RUN
-   s" hover-session" [: MARKDOWN-CLIENT ;] [: HOVER-CASES ;] SESSION-RUN
    true WORKSPACE? !
    s" workspace-session" [: WORKSPACE-INIT ;] [: WORKSPACE-CASES ;] SESSION-RUN
    false WORKSPACE? !
