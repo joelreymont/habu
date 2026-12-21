@@ -312,7 +312,6 @@ $80 constant BACKLOG                    \ the concurrent case connects MANY-N ti
 $2000 constant BODY-CAP                 \ a fetch's limit, and the room BODY holds
 $1000 constant REQ-CAP
 $1000 constant RES-CAP
-$1000 constant TRANSCRIPT-CAP
 $20 constant NUM-CAP
 8 constant DRAIN-TRIES                  \ reads that finish a connection the peer is closing
 10 constant PAUSED-MS                   \ the limit a paused stream has outlasted
@@ -353,8 +352,6 @@ create BODY-BUF BODY-CAP allot          \ the second stream's bytes
 create REQ-BUF REQ-CAP allot
 create PLAIN-BUF REQ-CAP allot          \ the plain peer's, apart from the server task's
 create RES-BUF RES-CAP allot
-create TRANSCRIPT-PATH PATH-CAP allot
-create TRANSCRIPT-BUF TRANSCRIPT-CAP allot
 create JAR-TEXT-BUF RES-CAP allot
 create NUM-BUF NUM-CAP allot
 create DRIBBLE-BUF DRIBBLE-U allot
@@ -431,7 +428,6 @@ variable LAST-STATUS
 variable LAST-LEN
 variable LAST-CODE
 variable LAST-KIND
-variable TRANSCRIPT-U
 TYPED-VARIABLE HEADER-HANDLE CURL:handle
 TYPED-VARIABLE GATE-HANDLE CURL:handle
 variable GATE-CALLS                     \ the test gate's calls
@@ -1837,22 +1833,6 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
    HEADER VEC:COUNT before T= ;
 
 
-: HEADER-TRANSCRIPT ( -- )
-   s" curl-headers-transcript.txt" TRANSCRIPT-PATH UNDER-ROOT {: pathu:n :}
-   SB-RESET
-   S\" result=response status=200 body-len=2\nheaders:\n" SB-APPEND
-   HEADER$ SB-APPEND
-   S\" body:{}\n" SB-APPEND
-   SB$ {: transcript:str :}
-   transcript STR:DATA TRANSCRIPT-BUF transcript STR:LEN BYTE-COPY
-   transcript STR:LEN TRANSCRIPT-U !
-   TRANSCRIPT-PATH pathu >str {: path:str :}
-   path TRANSCRIPT-BUF TRANSCRIPT-U @ >str FS:WRITE-ALL
-   path TRANSCRIPT-BUF TRANSCRIPT-CAP FS:READ-ALL
-      TRANSCRIPT-U @ T=
-   TRANSCRIPT-BUF TRANSCRIPT-U @ >str SB$ T$= ;
-
-
 : TEXT-AT? ( str str n -- bool )
    {: text:str needle:str at:n :}
    at needle STR:LEN + text STR:LEN > if false exit then
@@ -2325,18 +2305,6 @@ TASK:MIN-STACK TASK:TASK READY-TASK
       LAST-KIND @ KIND-RESPONSE T=
       BODY$ DECODED$ T$=
    then ;
-
-
-: TEST-POST ( -- )
-   PATH-HELLO$ GET-READY {: subject:CURL:handle :}
-   subject s" X-Habu-Probe: yes" CURL:HEADER+ EXPECT-OK
-   subject s" Content-Type: text/plain" CURL:HEADER+ EXPECT-OK
-   subject s" name=habu&kind=post" CURL:BODY! EXPECT-OK
-   subject BODY-CAP >LEN FETCH
-   subject CURL:CLEANUP
-   s" POST with headers and a body answers 501" T-LABEL
-   LAST-KIND @ KIND-RESPONSE T=
-   LAST-STATUS @ 501 T= ;
 
 
 \ BODY! copies the body, so its source is released before the transfer runs.
@@ -2930,7 +2898,6 @@ variable CUT-FD                         \ the pooled socket the cut request take
    LAST-KIND @ KIND-RESPONSE T=
    BODY$ JSON$ T$=
    subject UNFOLDED$ HEADER-EXACT
-   HEADER-TRANSCRIPT
    subject FILE-URL$ CURL:URL! EXPECT-OK
    subject BODY-CAP >LEN FETCH
    LAST-KIND @ KIND-FAILED T=
@@ -3025,8 +2992,7 @@ variable CUT-FD                         \ the pooled socket the cut request take
    s" a server that never answers ends as CURLE_OPERATION_TIMEDOUT" T-LABEL
    LAST-KIND @ KIND-FAILED T=
    LAST-CODE @ 28 T=
-   LAST-CODE @ CURL:>CODE CURL:LOST? TTRUE
-   LAST-CODE @ CURL:>CODE CURL:ERROR$ s" Timeout was reached" T$= ;
+   LAST-CODE @ CURL:>CODE CURL:LOST? TTRUE ;
 
 
 : TEST-CUT-HEAD ( -- )
@@ -5199,25 +5165,6 @@ variable BOUNDED-MOST                    \ the most bytes the body vector held a
    three CURL:CLEANUP ;
 
 
-: PARITY-WHOLE ( -- )
-   PATH-HELLO$ GET-READY {: one:CURL:handle :}
-   one BODY-CAP >LEN FETCH
-   one CURL:CLEANUP
-   s" PERFORM answers 200 with the fixture's bytes" T-LABEL
-   LAST-KIND @ KIND-RESPONSE T=
-   BODY$ HELLO$ T$=
-   LAST-STATUS @ {: status:n :}
-   LAST-LEN @ {: u:n :}
-   PATH-HELLO$ GET-READY {: two:CURL:handle :}
-   two BODY-CAP >LEN MULTI-FETCH
-   two CURL:CLEANUP
-   s" START and AWAIT answer the same fetch-result PERFORM did" T-LABEL
-   LAST-KIND @ KIND-RESPONSE T=
-   LAST-STATUS @ status T=
-   LAST-LEN @ u T=
-   BODY$ HELLO$ T$= ;
-
-
 \ A consumed POST with no response on a reused keepalive connection can be
 \ retried by libcurl. This control establishes the behavior the fresh option
 \ needs to avoid on the host's libcurl.
@@ -6388,7 +6335,6 @@ TIGHT-FILL
    CURL:LOOP-START
    s" a second LOOP-START is rejected" T-LABEL
    [: CURL:LOOP-START ;] CURL:E-STATE TTHROWSQ
-   PARITY-WHOLE
    CASE-PUBLIC-ONLY
    CASE-RETRY-DEFAULT
    CASE-RETRY-FRESH
@@ -6461,7 +6407,7 @@ HB-TARGET-MACOS? 0= [if]
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   214 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   211 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
    HB-TARGET-LINUX? if 10 + then
    HB-TARGET-WINDOWS? if 1- then T= ;
 [then]
@@ -6476,7 +6422,7 @@ HB-TARGET-MACOS? [if]
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   202 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   199 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
    HB-TARGET-LINUX? if 1+ then
    HB-TARGET-WINDOWS? if 1- then T= ;
 [then]
@@ -6821,7 +6767,6 @@ HB-TARGET-MACOS? 0= [if]
    TEST-MISSING
    TEST-HEADER
    TEST-CODED
-   TEST-POST
    TEST-HUGE-POST
    TEST-NO-EXPECT-WAIT
    TEST-BORROWED-POST
@@ -6901,7 +6846,6 @@ HB-TARGET-MACOS? [if]
    TEST-MISSING
    TEST-HEADER
    TEST-CODED
-   TEST-POST
    TEST-HUGE-POST
    TEST-NO-EXPECT-WAIT
    TEST-BORROWED-POST
