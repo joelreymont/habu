@@ -426,11 +426,12 @@ included, or is a `defer` is `W-CHECK-STOPPED` at the word,
 verdict `deferred`; `--verify-only` exits 1 unless something is rejected, and
 the check discovers nothing after it: no definition, package, load or use in
 this file or any file that loads it. A top-level call or tick
-of a word that may move the source root (`SOURCE-ROOT:ROOT!`, `SOURCE-ROOT:CD`,
-`SOURCE-ROOT:POPPATH`, `SOURCE-ROOT:ENGINE!`, or a word that calls or ticks
-one) ends the check the same way, but for a call of `SOURCE-ROOT:ROOT!` right
-after an `s"` literal outside an open stretch: the check moves the root as the
-load does and checks on, under it. For a word that parses, state what it
+of a word that may move the source root (`SOURCE-ROOT:ROOT!`,
+`SOURCE-ROOT:FILE-ROOT!`, `SOURCE-ROOT:CD`, `SOURCE-ROOT:POPPATH`,
+`SOURCE-ROOT:ENGINE!`, or a word that calls or ticks one) ends the check the
+same way, but for a call of `SOURCE-ROOT:ROOT!` or `SOURCE-ROOT:FILE-ROOT!`
+right after an `s"` literal outside an open stretch: the check moves the root
+as the load does and checks on, under it. For a word that parses, state what it
 reads, after its definition, and the check goes on after its operands:
 
 ```forth

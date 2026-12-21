@@ -320,7 +320,12 @@ public
   and inside a `WITH` body: the directory, relative to the current root when
   relative, becomes the current root, and the end of the load or `WITH` scope
   it runs in restores the root that was current when that load or scope began
-  (`CD <dir>` is `ROOT!`). A file scopes a root with
+  (`CD <dir>` is `ROOT!`). `SOURCE-ROOT:FILE-ROOT! ( str -- )` acts as
+  `ROOT!` does, but a relative directory is taken relative to the directory of
+  the file the innermost load reads, so `s" .." SOURCE-ROOT:FILE-ROOT!` sets the
+  same root whoever loads the file. `tools/check.f` follows a top-level call of
+  either word right after an `s"` literal and checks on under the root it sets.
+  A file scopes a root with
   `SOURCE-ROOT:WITH ( str [ -- ] -- )`, which restores the caller's on
   return or throw; a root that does not resolve to a searchable directory, and
   an image save inside the scope, are rejected by name.

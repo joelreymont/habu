@@ -813,9 +813,30 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s\" s\q ..\q SOURCE-ROOT:ROOT!\nrequire src/n.f\nrequire src/z.f\n" FS:WRITE-ALL
    s" below/test/leak.f" IN-DIR VERIFY 0 T= ;
 
+\ below/test/froot.f moves its root to below by its own directory, so a file
+\ elsewhere that requires it, whose root ROOT! would move instead, loads it.
+: FILE-ROOT-CASE ( CMD:command -- CMD:command )
+   s" a file that sets its root by its own directory loads whoever loads it"
+   T-LABEL
+   s\" : RQC-BELOW-Y ( -- n ) 7 ;\n" BELOW-TREE
+   s" below/test/froot.f" {: f:str :}
+   f IN-DIR s\" s\q ..\q SOURCE-ROOT:FILE-ROOT!\nrequire src/x.f\n" FS:WRITE-ALL
+   s" fother" IN-DIR FS:MAKE-DIRS
+   s" fother/main.f" {: o:str :}
+   o IN-DIR s\" require ../below/test/froot.f\n" FS:WRITE-ALL
+   f s" below" LOAD-FROM 0 T=  f s" ." LOAD-FROM 0 T=  f LOAD-IN 0 T=
+   o s" fother" LOAD-FROM 0 T=  o LOAD-IN 0 T=
+   s" and check.f --verify-only follows the root it sets" T-LABEL
+   f IN-DIR VERIFY 0 T=  o IN-DIR VERIFY 0 T=
+   s" and rejects a file it requires there" T-LABEL
+   s\" : RQC-BELOW-Y ( -- n ) 7 ;\n: RQC-BELOW-BAD ( -- n ) s\q a\q ;\n"
+   BELOW-TREE
+   o IN-DIR s" error[E-MISMATCH]: RQC-BELOW-BAD ends with str on the stack"
+   s" below/src/y.f:2:26" VERIFY-REJECTS ;
+
 : PATH-CASES ( CMD:command -- CMD:command )
    OWN-NAME-CASE  BLANK-CASE  MOVED-CASE  SHARED-CASE
-   ROOTED-CASE  BELOW-CASE ;
+   ROOTED-CASE  BELOW-CASE  FILE-ROOT-CASE ;
 
 \ check.f --verify-only stops in the file f with no rejection, naming head and
 \ place.

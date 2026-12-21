@@ -1095,9 +1095,9 @@ EXPORT SRCLOC:INPUT-END
    then
    p CANON-BUF n >str ;
 
-\ ROOT! for word w, the one the program called.
-: ROOT-SET ( str str -- ) {: w:str s:str :}
-   w s CURRENT$ ROOT-CHECK {: p:str c:str :}
+\ ROOT! for word w, the one the program called, against the root base.
+: ROOT-SET ( str str str -- ) {: w:str s:str base:str :}
+   w s base ROOT-CHECK {: p:str c:str :}
    p c COMPILE-READS:ROOT+
    c MAP-COPY {: fresh:^ :}
    RELEASE-CURRENT
@@ -1108,13 +1108,13 @@ public
 \ The directory is the current root, searched first by a relative require, until
 \ the load or WITH body it runs in ends. hb's directory and engine root stay.
 : ROOT! ( str -- ) {: s:str :}
-   s" SOURCE-ROOT:ROOT!" s ROOT-SET ;
+   s" SOURCE-ROOT:ROOT!" s CURRENT$ ROOT-SET ;
 ROOT-MOVER
 
 : CD ( -- )
    s" SOURCE-ROOT:CD" INCLUDE-FALSE SRCLOC:SPELLED drop {: w:str :}
    LINE-BLANK? if CURRENT$ type cr exit then
-   w parse-name ROOT-SET ;
+   w parse-name CURRENT$ ROOT-SET ;
 ROOT-MOVER
 
 \ An empty slot is the top-level root.
@@ -2576,6 +2576,13 @@ public
    frame FR-PATH + frame FR-PATHLEN + CELL-VIEW @ >str
    frame FRAME-ROOT$
    SOURCE frame FR-SIZE + CELL-VIEW @ >str ;
+
+\ ROOT! of a directory relative to that of the file the innermost load reads.
+: FILE-ROOT! ( str -- ) {: s:str :}
+   s" SOURCE-ROOT:FILE-ROOT!" {: w:str :}
+   w CHECK-ACTIVE
+   w s TOP-PATH$ DIRNAME ROOT-SET ;
+ROOT-MOVER
 
 \ The active file's COMPILE-READS:STAMP as STAMP! took it; 0 0 -1 for bytes
 \ READ-OS did not read, as WITH-SUPPLIED's are.

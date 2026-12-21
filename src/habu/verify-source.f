@@ -3303,23 +3303,34 @@ private
    s STR:DATA s STR:LEN SRCLOC:TOKEN!
    [: oa ou SRCLOC:TOKEN! ;] finally ;
 
-\ Whether the token binds the engine's SOURCE-ROOT:ROOT! (a sealed package's
-\ word, so no program's) and an s" literal is right before it.
-: LITERAL-ROOT? ( str -- bool )
-   STR-LAST-KIND @ LIT-PATH <> IF drop false EXIT THEN
-   TOP-BINDING drop {: sym:n eff1:n :}
-   s" SOURCE-ROOT:ROOT!" TOP-BINDING drop {: want:n weff1:n :}
+\ Whether the token s binds the engine's word w (a sealed package's word, so
+\ no program's) and an s" literal is right before it.
+: LITERAL-CALL? ( str str -- bool )
+   {: s:str w:str :}
+   STR-LAST-KIND @ LIT-PATH <> IF false EXIT THEN
+   s TOP-BINDING drop {: sym:n eff1:n :}
+   w TOP-BINDING drop {: want:n weff1:n :}
    sym 0<>  sym want = and  eff1 weff1 = and ;
 
-\ A top-level SOURCE-ROOT:ROOT! of a literal answers the root it sets, until
-\ the next canon: the rest of the file is scanned under it, as the load runs
-\ it. Any other root move ends the scan and answers empty.
+\ A top-level SOURCE-ROOT:ROOT! or SOURCE-ROOT:FILE-ROOT! of a literal answers
+\ the root it sets, until the next canon: the rest of the file is scanned under
+\ it, as the load runs it. Any other root move ends the scan and answers empty.
 : ROOT-CALL ( str -- str )
    {: s:str :}
-   COMPOSE-ON @ IF s LITERAL-ROOT? IF
-      [: s" SOURCE-ROOT:ROOT!" STR-LAST @ SOURCE-ROOT:CURRENT$ ROOT-CHECK nip ;]
-      s LOADER-AT EXIT
-   THEN THEN
+   COMPOSE-ON @ IF
+      s s" SOURCE-ROOT:ROOT!" LITERAL-CALL? IF
+         [: s" SOURCE-ROOT:ROOT!" STR-LAST @ SOURCE-ROOT:CURRENT$ ROOT-CHECK nip ;]
+         s LOADER-AT EXIT
+      THEN
+      \ The file scanned is the subject or the one a nested compose opened; a
+      \ relative path of either is the engine root's, as COMPOSE-SUBJ! keeps one.
+      s s" SOURCE-ROOT:FILE-ROOT!" LITERAL-CALL? IF
+         [: s" SOURCE-ROOT:FILE-ROOT!" STR-LAST @
+            SOURCE-ROOT:ENGINE$ COMPOSE-CUR-PATH @ SOURCE-ROOT:JOIN
+            SOURCE-ROOT:DIRNAME ROOT-CHECK nip ;]
+         s LOADER-AT EXIT
+      THEN
+   THEN
    s DW-ROOTS TOP-OPAQUE  s" " ;
 
 \ Answers the root ROOT-CALL answers, else empty.
