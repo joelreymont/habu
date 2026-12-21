@@ -1605,12 +1605,12 @@ public
    page PAGE-BYTES * len at encoding visit CHUNKS ;
 
 private
-\ Check the full visible tree on demand: expected child level and minima,
-\ disjoint ordered partitions, and non-root occupancy. Normal opens only
-\ validate the root; reads validate every page they touch.
+\ Checks the visible tree below id: child levels and minima, disjoint
+\ ordered partitions, non-root occupancy; a halt ends it at its next page.
 \ BEGIN LEAN GENERATED VERIFY-NODE
 : VERIFY-NODE ( n n n n n n bool -- )
    {: id:n limit:n depth:n min-key:n level:n high:n bounded:bool :}
+   0 TASK:HALT-UNWIND
    depth FRAME {: p:^ :}
    id limit p READ-PAGE
    p COUNT@ {: count:n :}
@@ -1792,12 +1792,15 @@ private
    root manifest s" shadow root publication failed" CREATE-DURABLE
    PUBLISHED ;
 
+\ A halt is served before each step, so one after the last page ends the
+\ copy before the sync or the shadow root; neither step serves one.
 \ BEGIN LEAN GENERATED COPY-TREE
 : COPY-TREE ( fd str [ n -- ] n -- ) {: f:fd root:str hook phase:n :}
    0 phase begin
       NATIVE-COMPACTION:SHADOW {: id:n op:n next:n :}
       op 0<>
    while
+      0 TASK:HALT-UNWIND
       op 3 = if
          0 COPY-END !
          f COMMITTED-ROOT @ 0 hook COPY-PAGE
@@ -2915,9 +2918,17 @@ HB-TARGET-LINUX? 0= [if]
 \ END LEAN GENERATED GC SPACE
 [then]
 
+\ At debug, in a halt's unwind, the step it ended: the check if checking, else
+\ the copy once COMPACT-TO has made pages, else the source's verify.
+: HALT-STEP-LINE ( str bool -- ) {: pages:str checking:bool :}
+   TASK:HALT-UNWINDING? 0= if exit then
+   [: LOG:DEBUG s" native-gc" LOG:LINE s" halt ended the pass in its " LOG:TEXT+
+      checking if s" check of the new tree"
+      else pages ['] FS:EXISTS? FILE-CALL if s" copy" else s" source's verify" then
+      then LOG:TEXT+ LOG:;LINE ;] catch drop ;
 : BUILD-SHADOW ( str str ^session -- n ) {: pages:str root:str st:^ :}
-   pages root [: drop ;] COMPACT-TO
-   pages root st CHECK-SHADOW ;
+   [: pages root [: drop ;] COMPACT-TO ;] [: pages false HALT-STEP-LINE ;] finally
+   [: pages root st CHECK-SHADOW ;] [: pages true HALT-STEP-LINE ;] finally ;
 
 \ BEGIN LEAN GENERATED TRY-RETIRE-SHADOW
 : TRY-RETIRE-SHADOW ( str -- ) {: path:str :}
@@ -2936,13 +2947,15 @@ HB-TARGET-LINUX? 0= [if]
 
 \ BEGIN LEAN GENERATED PREPARE-SHADOW
 : PREPARE-SHADOW ( str str ^session -- n ) {: pages:str root:str st:^ :}
-   \ The selector has not been attempted. Release any blocks from an
-   \ interrupted copy or verification failure before foreground writes.
-   \ A halt passes the catch; it is served only in the copy, before the
-   \ shadow root is written, so the finally removes pages with no root.
+   \ No selector has been tried: a failed build's blocks are freed before
+   \ foreground writes.
    [: 0 [: drop pages root st BUILD-SHADOW ;] catch
       dup 0<> if pages root rot SHADOW-FAILED then drop ;]
-   [: root ['] FS:EXISTS? FILE-CALL 0= if pages TRY-RETIRE-SHADOW then ;] finally ;
+   \ A halt passes the catch, so the finally retires the pair once its
+   \ unwind has begun; one still pending at the return leaves it to RECLAIM.
+   [: TASK:HALT-UNWINDING? if
+         pages TRY-RETIRE-SHADOW root TRY-RETIRE-SHADOW
+      then ;] finally ;
 \ END LEAN GENERATED PREPARE-SHADOW
 
 \ BEGIN LEAN GENERATED RECLAIM

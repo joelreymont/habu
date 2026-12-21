@@ -178,8 +178,9 @@ Retire == /\ phase \in {"selector-synced","cleanup-ready"} /\ Mark("idle")
 \* RECLAIM ends with the copy unpublished. One that ends in the process
 \* before KEEP-SHADOW, by a throw (SHADOW-FAILED) in the copy, the root's
 \* create or CHECK-SHADOW, whose close gives back the map it attached, or
-\* by a STOP-GC halt served at a copied page, leaves PREPARE-SHADOW with
-\* its pages and root removed and no shadow kept, so GC-ON's settle finds
+\* by a STOP-GC halt served at the pass's next page (VERIFY-NODE's or
+\* COPY-PAGE's) or COPY-TREE's next step, leaves PREPARE-SHADOW with its
+\* pages and root removed and no shadow kept, so GC-ON's settle finds
 \* none; a verified one's names op 4 retires. Names a failed removal, or a
 \* selector write that throws before it writes, leaves are the next pass's
 \* RETIRE-INACTIVE's, which this step folds in. RECLAIM-CURRENT's handle

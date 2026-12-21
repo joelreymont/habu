@@ -576,8 +576,9 @@ CRetire ==
     /\ UNCHANGED <<cvars, c2s, s2c, live, losses, svars, turn, sel, pin, desc,
                    ghost>>
 
-\* STOP-GC's halt, served at COPY-PAGE's next page: the unwind discards the
-\* shadow pair, so the selection stays, and gives the turn back.
+\* STOP-GC's halt, served under the turn at AWAIT-LOCK's poll, a page of
+\* the pass's verifies or copy, or COPY-TREE's next step: the unwind
+\* discards the shadow pair, so the selection stays, and gives the turn back.
 CHalt ==
     /\ conn = "stopgc" /\ cst = "copy"
     /\ cst' = "stopped"

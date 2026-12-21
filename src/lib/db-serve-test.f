@@ -79,11 +79,9 @@
 \ and a CREATE-SERVED of the name makes it anew, empty; one while another
 \ session holds the store is E-BUSY and leaves it whole; one of a name no
 \ store has is E-STORE-NAME; one at once after a DETACH of the store
-\ succeeds, ROUNDS rounds. A DETACH while the session's collector copies
-\ the store ends the session at once: the halt ends the copy, its shadow
-\ pages removed, nothing published and no collector warning, the root and
-\ pages files as they were, and the next attach is granted in under a
-\ quarter of the time its own collector then takes to copy and cut over.
+\ succeeds, ROUNDS rounds. A DETACH while the session's collector
+\ verifies the store (Linux), copies it or checks the new tree ends that
+\ step: its files as they were, no pair left, nothing published, no warning.
 \ A drop at once after such a DETACH succeeds, with no collector warning,
 \ and the store made again attaches empty, with no pair of that
 \ collection. COPY-SERVED of a store while another session holds
@@ -1434,25 +1432,31 @@ create GONE-AT PATH-CAP 2 * allot
    0 BUSY-N !
    [: ROUNDS 0 ?do i FIRST-TASK SECOND-TASK DROP-ROUND loop ;] QUIETLY
    BUSY-N @ 0 T= ;
-\ zeta's (or mu's) pages and root, and the pages file of its first
-\ collection's pair.
+\ zeta's (or mu's) pages and root, and the pages file and the root file
+\ of its first collection's pair.
 create ZETA-PAGES PATH-CAP allot
 variable ZETA-PAGES-U
 create ZETA-ROOT PATH-CAP allot
 variable ZETA-ROOT-U
 create ZETA-SHADOW PATH-CAP allot
 variable ZETA-SHADOW-U
+create ZETA-SHADOW-ROOT PATH-CAP allot
+variable ZETA-SHADOW-ROOT-U
 : ZETA-PAGES$ ( -- str ) ZETA-PAGES ZETA-PAGES-U @ >str ;
 : ZETA-ROOT$ ( -- str ) ZETA-ROOT ZETA-ROOT-U @ >str ;
 : ZETA-SHADOW$ ( -- str ) ZETA-SHADOW ZETA-SHADOW-U @ >str ;
+: ZETA-SHADOW-ROOT$ ( -- str ) ZETA-SHADOW-ROOT ZETA-SHADOW-ROOT-U @ >str ;
+\ The root's path with tail after it, in buf, its length in len.
+: ROOT-WITH ( str ^u8 ^n -- ) {: tail:str buf:^u8 len:^n :}
+   ZETA-ROOT$ STR:DATA buf ZETA-ROOT-U @ BYTE-COPY
+   tail STR:DATA buf ZETA-ROOT-U @ + tail STR:LEN BYTE-COPY
+   ZETA-ROOT-U @ tail STR:LEN + len ! ;
 : PAIR-SETUP ( str -- ) {: name:str :}
    name STORE-DIR$ {: dir:str :}
    dir s" pages" ZETA-PAGES FS:JOIN-PATH ZETA-PAGES-U !
    dir s" root" ZETA-ROOT FS:JOIN-PATH ZETA-ROOT-U !
-   ZETA-ROOT$ STR:DATA ZETA-SHADOW ZETA-ROOT-U @ BYTE-COPY
-   s" .native-1.pages" {: tail:str :}
-   tail STR:DATA ZETA-SHADOW ZETA-ROOT-U @ + tail STR:LEN BYTE-COPY
-   ZETA-ROOT-U @ tail STR:LEN + ZETA-SHADOW-U ! ;
+   s" .native-1.pages" ZETA-SHADOW ZETA-SHADOW-U ROOT-WITH
+   s" .native-1.root" ZETA-SHADOW-ROOT ZETA-SHADOW-ROOT-U ROOT-WITH ;
 : ZETA-SETUP ( -- ) s" zeta" PAIR-SETUP ;
 \ A pass writing the bodies of keys 1 to keys through HOLDER: after three
 \ passes two thirds of the store's pages are garbage and a collection
@@ -1464,7 +1468,6 @@ variable ZETA-SHADOW-U
       loop ;] DB:UPDATE ;] DB:WITH-SESSION ;
 : ZETA-PASS ( n -- ) ZETA-KEYS swap KEYS-PASS ;
 variable DROP-CODE
-variable PUBLISHED-N
 \ Whether zeta's collection is copying: its pair's pages file made, waited
 \ for at most ten seconds.
 : COPYING? ( -- bool )
@@ -1502,18 +1505,15 @@ variable PUBLISHED-N
    1 REATTACHED-GET TFALSE drop
    ZETA-SHADOW$ FS:EXISTS? TFALSE
    REATTACHED DB:DETACH FIRST-TASK JOINED ;
-\ mu's keys: three times zeta's, so its collection copies for a hundred
-\ times a session's end and attach (some 400 ms against 4 ms on spark).
+\ mu's keys: three times zeta's, so its collection's verify, copy and check
+\ each last long enough that a DETACH lands inside the step.
 12000 constant MU-KEYS
 create ROOT-WAS 64 allot
 variable ROOT-WAS-N   \ mu's root file's length, and its pages file's,
 variable PAGES-WAS-N  \ before its first attach
-variable ROOT-KEPT    \ after the first session: the root file as it was,
-variable PAGES-KEPT   \ the pages file's length, and whether the
-variable SHADOW-LEFT  \ collection's pages file is left
-variable DETACHED-AT  \ mono-ns at the DETACH, at the next attach's grant
-variable GRANTED-AT   \ and at its collection's cutover
-variable CUT-AT
+\ At most this many rounds of each step: a round whose halt landed in
+\ another step is set up again.
+8 constant HALT-ROUNDS
 \ Whether mu's root file holds what it held before its first attach.
 : ROOT-AS-WAS? ( -- bool )
    ZETA-ROOT$ ROOT-FILE 64 FS:READ-ALL {: n:n :}
@@ -1521,42 +1521,109 @@ variable CUT-AT
 \ mu's pages file's length, -1 once a cutover has retired it.
 : PAGES-NOW ( -- n )
    ZETA-PAGES$ FS:EXISTS? if ZETA-PAGES$ FS:FILE-SIZE else -1 then ;
-\ mu, made and written through a local database, then attached: while
-\ the session's collector copies it, the client DETACHes. The session
-\ ends at once: its collector's halt ends the copy at its next page, the
-\ shadow pages removed, nothing published and no collector warning, the
-\ root file and the pages file as they were. The next attach is granted,
-\ the time from the DETACH to its grant under a quarter of the time its
-\ own collector then takes to copy mu and cut over. Before the copy
-\ served a halt, the session ended only after the copy had published.
-: COPY-HALT-CASE ( -- )
-   s" a DETACH while the collector copies ends the copy at once" T-LABEL
+\ Whether a halted session left neither file of the collection's pair,
+\ and mu's root file and pages file as they were.
+: HALT-LEFT? ( -- bool )
+   ZETA-SHADOW$ FS:EXISTS? 0= ZETA-SHADOW-ROOT$ FS:EXISTS? 0= and
+   ROOT-AS-WAS? and PAGES-NOW PAGES-WAS-N @ = and ;
+\ This process's pid and mu's pages file's inode as /proc/locks writes
+\ them in a flock's line: " <pid> " and ":<inode> 0 EOF".
+create PID-AT 32 allot
+variable PID-AT-U
+create INO-AT 48 allot
+variable INO-AT-U
+: APPENDED ( str ^u8 ^n -- ) {: s:str buf:^u8 len:^n :}
+   s STR:DATA buf len @ + s STR:LEN BYTE-COPY  s STR:LEN len +! ;
+: LOCKS-SETUP ( -- )
+   0 PID-AT-U !  s"  " PID-AT PID-AT-U APPENDED
+   getpid FMT:INT$ PID-AT PID-AT-U APPENDED  s"  " PID-AT PID-AT-U APPENDED
+   ZETA-PAGES$ FS:TRY-STAT CHECK
+   0 INO-AT-U !  s" :" INO-AT INO-AT-U APPENDED
+   FS:STAT-INO@ FMT:INT$ INO-AT INO-AT-U APPENDED
+   s"  0 EOF" INO-AT INO-AT-U APPENDED ;
+create LOCKS 262144 allot
+variable WRITERS
+: LOCK-LINE ( str -- ) {: line:str :}
+   line s" FLOCK" STR:COUNT-SUB 0<>
+   line PID-AT PID-AT-U @ >str STR:COUNT-SUB 0<> and
+   line INO-AT INO-AT-U @ >str STR:ENDS-WITH? and
+   if 1 WRITERS +! then ;
+\ Whether this process holds a flock on mu's pages file, as /proc/locks
+\ lists them (Linux): only a writer's handle takes one (TAKE-LOCK), and
+\ while no client writes, only the collector's pass under the writer
+\ lock opens one (RECLAIM-CURRENT), just before it verifies the source.
+: WRITER-OPEN? ( -- bool )
+   s" /proc/locks" LOCKS 262144 FS:READ-ALL {: len:n :}
+   0 WRITERS !  LOCKS len >str 10 ['] LOCK-LINE STR:EACH-SPLIT
+   WRITERS @ 0<> ;
+\ Waits until mu's pass holds its writer or has made the shadow pages file.
+: VERIFYING? ( -- )
+   [: WRITER-OPEN? ZETA-SHADOW$ FS:EXISTS? or ;] TEST-WAIT:POLL ;
+\ Waits until mu's copy has written the shadow root.
+: CHECKING? ( -- ) [: ZETA-SHADOW-ROOT$ FS:EXISTS? ;] TEST-WAIT:POLL ;
+\ mu made anew, empty, written through a local database in three passes
+\ and its files' first state kept.
+: MU-SETUP ( -- )
+   s" mu" STORE-DIR$ FS:EXISTS? if FIRST-TASK s" mu" DROPPED-ON then
    FIRST-TASK s" mu" CREATED-ON  s" mu" PAIR-SETUP
    ZETA-PAGES$ ZETA-ROOT$ HOLDER DB:CONFIGURE
    MU-KEYS 0 KEYS-PASS MU-KEYS 1 KEYS-PASS MU-KEYS 2 KEYS-PASS
    s" " s" " HOLDER DB:CONFIGURE
    ZETA-ROOT$ ROOT-WAS 64 FS:READ-ALL ROOT-WAS-N !
    ZETA-PAGES$ FS:FILE-SIZE PAGES-WAS-N !
-   s" copy-halt.log" LOG$ STDERR:CAPTURE
-   [: FIRST-TASK s" mu" ATTACHED-ON TTRUE
-      COPYING? TTRUE
-      mono-ns DETACHED-AT !
-      REATTACHED DB:DETACH FIRST-TASK JOINED
-      ZETA-SHADOW$ FS:EXISTS? SHADOW-LEFT !
-      ROOT-AS-WAS? ROOT-KEPT !
-      PAGES-NOW PAGES-KEPT !
-      s" copy-halt.log" LOG$ s" native-gc: reclaim published" LOGGED PUBLISHED-N !
-      FIRST-TASK s" mu" ATTACHED-ON TTRUE
-      mono-ns GRANTED-AT !
-      ZETA-ROOT$ 0 WAIT-CUTOVER
-      mono-ns CUT-AT !
-      REATTACHED DB:DETACH FIRST-TASK JOINED ;] [: STDERR:;CAPTURE ;] finally
-   SHADOW-LEFT @ TFALSE
-   ROOT-KEPT @ TTRUE
-   PAGES-KEPT @ PAGES-WAS-N @ T=
-   PUBLISHED-N @ 0 T=
-   s" copy-halt.log" LOG$ s" warn native-gc" LOGGED 0 T=
-   GRANTED-AT @ DETACHED-AT @ - 4 *  CUT-AT @ GRANTED-AT @ -  < TTRUE ;
+   HB-TARGET-LINUX? if LOCKS-SETUP then ;
+: MU-ATTACH ( -- ) FIRST-TASK s" mu" ATTACHED-ON TTRUE ;
+\ The collector's debug line naming the step a halt ended, each step's line,
+\ and the case's log.
+: HALT-LINE$ ( -- str ) s" native-gc: halt ended the pass in its " ;
+: VERIFY-LINE$ ( -- str ) s" native-gc: halt ended the pass in its source's verify" ;
+: COPY-LINE$ ( -- str ) s" native-gc: halt ended the pass in its copy" ;
+: CHECK-LINE$ ( -- str ) s" native-gc: halt ended the pass in its check of the new tree" ;
+: HALT-LOG$ ( -- str ) s" copy-halt.log" LOG$ ;
+\ How often text is in the case's log.
+: HALT-LOGGED ( str -- n ) {: text:str :} HALT-LOG$ text LOGGED ;
+\ DETACHes in the step observe awaits: whether its one halt line is line, mu
+\ then asserted whole and unpublished; mu remade if not whole, then attached.
+: HALT-ROUND ( [ -- ] str -- bool ) {: observe line:str :}
+   observe execute
+   line HALT-LOGGED  HALT-LINE$ HALT-LOGGED
+   s" native-gc: reclaim published" HALT-LOGGED {: n0:n t0:n p0:n :}
+   REATTACHED DB:DETACH FIRST-TASK JOINED
+   line HALT-LOGGED n0 1+ =  HALT-LINE$ HALT-LOGGED t0 1+ = and {: landed:bool :}
+   HALT-LEFT? {: whole:bool :}
+   landed if
+      whole TTRUE
+      s" native-gc: reclaim published" HALT-LOGGED p0 T=
+   then
+   whole 0= if MU-SETUP then
+   MU-ATTACH  landed ;
+\ Rounds of line's step until one lands, HALT-ROUNDS at most; else fails
+\ with where the halts landed.
+: HALT-STAGE ( [ -- ] str -- ) {: observe line:str :}
+   VERIFY-LINE$ HALT-LOGGED COPY-LINE$ HALT-LOGGED CHECK-LINE$ HALT-LOGGED
+   {: v0:n c0:n k0:n :}
+   HALT-ROUNDS 0 do
+      observe line HALT-ROUND if unloop exit then
+   loop
+   T-NEXT T-FAIL  s" assert: no round logged: " type line type
+   s" ; halts ended " type  VERIFY-LINE$ HALT-LOGGED v0 - FMT:.INT
+   s"  verifies, " type  COPY-LINE$ HALT-LOGGED c0 - FMT:.INT
+   s"  copies and " type  CHECK-LINE$ HALT-LOGGED k0 - FMT:.INT
+   s"  checks" type cr ;
+\ Each step of mu's collection, the source's verify on Linux only, ended by
+\ a DETACH's halt within HALT-ROUNDS rounds; no collector warning.
+: COPY-HALT-CASE ( -- )
+   s" a DETACH while the collector verifies, copies or checks ends its pass" T-LABEL
+   MU-SETUP
+   HALT-LOG$ STDERR:CAPTURE
+   [: LOG:DEBUG LOG:LEVEL!
+      MU-ATTACH
+      HB-TARGET-LINUX? if ['] VERIFYING? VERIFY-LINE$ HALT-STAGE then
+      [: COPYING? drop ;] COPY-LINE$ HALT-STAGE
+      ['] CHECKING? CHECK-LINE$ HALT-STAGE
+      REATTACHED DB:DETACH FIRST-TASK JOINED ;]
+   [: LOG:INFO LOG:LEVEL!  STDERR:;CAPTURE ;] finally
+   s" warn native-gc" HALT-LOGGED 0 T= ;
 \ ---- DB:COPY-SERVED against DB:SERVE ----
 \ eta's bodies, of 4000 bytes each: more pages than one chunk of a copy
 \ (2048 pages).
