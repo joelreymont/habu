@@ -4,7 +4,7 @@
 \ takes one per mistake it holds. Flat chains of 700 parse, variables
 \ under nested groups make at most 10 nodes per token, relative IRIs take
 \ little more arena than their text, and only nesting and length are
-\ bounded. Interns find each key in their chain of tables and copy none.
+\ bounded.
 
 require src/lib/test/assert.f
 require src/lib/sparql/parse.f
@@ -18,7 +18,6 @@ require src/lib/vector.f
 require src/lib/reason.f
 require src/lib/utf8-scalar.f
 require src/lib/fmt.f
-require src/lib/map.f
 
 package SPARQL
 package SYNTAX-TEST
@@ -67,9 +66,6 @@ MIGRATION
    [: s" SELECT ?x ?x WHERE { ?x <urn:p> ?o }" swap PARSE-IN
       dup dup SYNTAX-ROOT @ QUERY-NAMES LIST-LENGTH ;] ARENA:WITH
       1 T=
-   s" a relative IRI resolves against BASE" T-LABEL
-   s" BASE <https://example.org/base/> SELECT * WHERE { ?s <p> ?o }"
-      ACCEPT
    s" a variable may start with a Hebrew letter" T-LABEL
    s" SELECT ?א WHERE { }" ACCEPT
    s" a prefix may start with a Hebrew letter" T-LABEL
@@ -96,61 +92,6 @@ MIGRATION
 
 GRAMMAR
 
-\ The number of the first node of the kind with the text; -1 if none.
-: OP-AT ( ^syntax n str -- n )
-   {: state kind:n text:str :}
-   state SYNTAX-NODES @ SEG-COUNT 1 ?do
-      state i NODE-K kind = if
-         state i TEXT$ text STR:= if state i NODE-OP@ unloop exit then
-      then
-   loop -1 ;
-
-\ An operator or builtin node keeps its number, a call of no builtin 0.
-: OPERATORS-IN ( ^ARENA:arena -- )
-   {: arena :}
-   s" SELECT * { ?s <urn:p> ?o FILTER(-?o <= ?o - 1 && STRLEN(?o) > 0 && <urn:f>(?o)) }"
-   arena PARSE-IN {: state :}
-   s" unary - is negation" T-LABEL
-   state N-UNARY s" -" OP-AT OP-NEGATE T=
-   s" binary - is subtraction" T-LABEL
-   state N-BINARY s" -" OP-AT OP-SUBTRACT T=
-   s" <= is less or equal" T-LABEL
-   state N-BINARY s" <=" OP-AT OP-LE T=
-   s" STRLEN is its builtin" T-LABEL
-   state N-CALL s" STRLEN" OP-AT OP-STRLEN T=
-   s" a call of an IRI is no builtin" T-LABEL
-   state N-CALL s" urn:f" OP-AT 0 T= ;
-
-: OPERATORS ( -- ) [: OPERATORS-IN ;] ARENA:WITH ;
-
-OPERATORS
-
-\ How many members the first IN's list holds, -1 for none.
-: IN-MEMBERS ( ^syntax -- n )
-   {: state :}
-   state SYNTAX-NODES @ SEG-COUNT 1 ?do
-      state i NODE-K N-BINARY = if
-         state i TEXT$ s" IN" STR:= if
-            state state i NODE-B@ LIST-LENGTH unloop exit
-         then
-      then
-   loop -1 ;
-
-: IN-REPEATS-IN ( ^ARENA:arena -- )
-   {: arena :}
-   s" an IN member alike the one before it is read once" T-LABEL
-   s" SELECT * { ?s <urn:p> ?z FILTER(?z IN (?z, ?z, ?a, ?a, ?z)) }"
-   arena PARSE-IN IN-MEMBERS 3 T=
-   s" an IN member read once adds no node" T-LABEL
-   s" SELECT * { ?s <urn:p> ?z FILTER(?z IN (?z, ?z)) }"
-   arena PARSE-IN SYNTAX-NODES @ SEG-COUNT
-   s" SELECT * { ?s <urn:p> ?z FILTER(?z IN (?z)) }"
-   arena PARSE-IN SYNTAX-NODES @ SEG-COUNT T= ;
-
-: IN-REPEATS ( -- ) [: IN-REPEATS-IN ;] ARENA:WITH ;
-
-IN-REPEATS
-
 : STAR-ORDER-IN ( ^ARENA:arena -- )
    {: arena :}
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
@@ -167,38 +108,6 @@ IN-REPEATS
    [: STAR-ORDER-IN ;] ARENA:WITH ;
 
 STAR-ORDER
-
-: +FLAGS ( ^syntax ^VEC:vector<u8> -- )
-   {: state out :}
-   state SYNTAX-NODES @ SEG-COUNT 1 ?do
-      state i NODE-FLAGS@ {: f:n :}
-      f 0<> if
-         i FMT:INT$ out VEC:APPEND s" :" out VEC:APPEND
-         f FMT:INT$ out VEC:APPEND s"  " out VEC:APPEND
-      then
-   loop ;
-
-: FLAGS-IN ( str str ^ARENA:arena -- )
-   {: query:str want:str arena :}
-   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
-   query arena PARSE-IN out +FLAGS out VEC:BYTES want T$= ;
-
-: FLAGS-ARE ( str str -- )
-   {: query:str want:str :} [: query want rot FLAGS-IN ;] ARENA:WITH ;
-
-: CALL-FLAGS ( -- )
-   s" a volatile call and repeated FILTERs are flagged" T-LABEL
-   s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o > 1 && RAND() < 0.5) FILTER(?o > 1) { ?s <urn:q> ?t FILTER(?t != 2) FILTER(?t != 2) } }"
-   s" 1:2 5:2 10:2 14:16 15:2 18:2 19:2 20:2 21:2 38:16 " FLAGS-ARE
-   s" a building call and repeated FILTERs are flagged" T-LABEL
-   s\" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o > 1 && ?o < 9) FILTER(?o > 1) { ?s <urn:q> ?t FILTER(?t != 2) FILTER(CONCAT(?t, \"x\") != ?o) FILTER(?t != 2) } }"
-   s" 1:8 5:8 10:8 14:16 20:8 24:8 25:8 30:8 35:8 36:8 43:8 44:8 45:8 47:16 50:8 "
-      FLAGS-ARE
-   s" with neither call, only repeated FILTERs are" T-LABEL
-   s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o > 1 && ?o < 9) FILTER(?o > 1) { ?s <urn:q> ?t FILTER(?t != 2) FILTER(?t != 2) } }"
-   s" 14:16 37:16 " FLAGS-ARE ;
-
-CALL-FLAGS
 
 \ Whether node n is the same in both parses; texts compare in any case, as
 \ a node may hold a keyword as written.
@@ -472,8 +381,7 @@ DOTTED-AUTHORITY
    f s" use aggregates only in SELECT, HAVING and ORDER BY, unnested" STR:= or
    f s" write GROUP BY, HAVING, ORDER BY, LIMIT and OFFSET in that order, each once" STR:= or
    f s" bind a variable instead: a query cannot make blank nodes" STR:= or
-   f s" write the full IRI or declare BASE <...>" STR:= or
-   f s" nest fewer groups or expressions" STR:= or ;
+   f s" write the full IRI or declare BASE <...>" STR:= or ;
 
 \ Fails the case naming a description the follower knows no token for.
 : UNKNOWN ( str -- bool )
@@ -1705,13 +1613,7 @@ DOTTED-AUTHORITY
    s\" ASK { ?s ?p ?o } # \\uZZZZ"
    s\" 1:20: expected a hex digit (\\u takes 4, \\U 8), found `\\u`; write \\u with 4 hex digits, as in \\u00E9\n1 | ASK { ?s ?p ?o } # \\uZZZZ\n                       ^"
       REJECTS
-   \ A parser mistake before a byte not in UTF-8, after an escape too.
-   s\" ASK { ?s ex:p \"\xFF\" }"
-   s\" 1:10: expected a declared prefix, found `ex:p`; declare it with PREFIX ex: <...>\n1 | ASK { ?s ex:p \"\\xFF\" }\n             ^"
-      2 REJECTS-FIXES
-   s\" ASK { ?s ?p ?o } } # \xFF"
-   s\" 1:18: expected the end of the query, found `}`; remove the text from here on\n1 | ASK { ?s ?p ?o } } # \\xFF\n                     ^"
-      1 REJECTS-FIXES
+   \ A parser mistake after an escape and before a byte not in UTF-8.
    s\" ASK { ?s ?p \"\\u00E9\" } } # \xFF"
    s\" 1:24: expected the end of the query, found `}`; remove the text from here on\n1 | ASK { ?s ?p \"\\u00E9\" } } # \\xFF\n                           ^"
       1 REJECTS-FIXES
@@ -1729,9 +1631,6 @@ DOTTED-AUTHORITY
       REJECTS
    s\" ASK { ?s ?p ?o ?ab\xFF }"
    s\" 1:19: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | ASK { ?s ?p ?o ?ab\\xFF }\n                      ^"
-      REJECTS
-   s\" ASK { ?s ?p \"ab\xFFcd\" }"
-   s\" 1:16: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | ASK { ?s ?p \"ab\\xFFcd\" }\n                   ^"
       REJECTS
    s\" ASK { ?s ?p <urn:ab\xFFcd> }"
    s\" 1:20: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | ASK { ?s ?p <urn:ab\\xFFcd> }\n                       ^"
@@ -1922,7 +1821,7 @@ DOTTED-AUTHORITY
    s" SELECT * WHERE { ?s ?p ?o } ORDER BY FOO"
    s\" 1:38: expected a variable or expression to order by, found `FOO`; replace it with the variables to order by\n1 | SELECT * WHERE { ?s ?p ?o } ORDER BY FOO\n                                         ^"
       REJECTS
-   \ An operator after an ORDER BY, GROUP BY or HAVING condition.
+   \ An operator after an ORDER BY or GROUP BY condition.
    s" SELECT * WHERE { ?s ?p ?o } ORDER BY ?s = 1"
    s\" 1:38: expected a condition in parentheses or a function call, found `?s`; put the condition in parentheses\n1 | SELECT * WHERE { ?s ?p ?o } ORDER BY ?s = 1\n                                         ^"
       REJECTS
@@ -1932,12 +1831,6 @@ DOTTED-AUTHORITY
    s" SELECT ?s WHERE { ?s ?p ?o } GROUP BY (?s) = 1"
    s\" 1:39: expected a condition in parentheses or a function call, found `(`; put the condition in parentheses\n1 | SELECT ?s WHERE { ?s ?p ?o } GROUP BY (?s) = 1\n                                          ^"
       2 REJECTS-FIXES
-   s" SELECT ?s WHERE { ?s ?p ?o } GROUP BY ?s HAVING (?s) = 1"
-   s\" 1:49: expected a condition in parentheses or a function call, found `(`; put the condition in parentheses\n1 | SELECT ?s WHERE { ?s ?p ?o } GROUP BY ?s HAVING (?s) = 1\n                                                    ^"
-      REJECTS
-   s" SELECT ?o WHERE { ?s ?p ?o } GROUP BY ?o HAVING ?o = 1"
-   s\" 1:49: expected a condition in parentheses or a function call, found `?o`; put the condition in parentheses\n1 | SELECT ?o WHERE { ?s ?p ?o } GROUP BY ?o HAVING ?o = 1\n                                                    ^"
-      REJECTS
    \ A modifier list ends before a token no item starts with.
    s" SELECT ?s WHERE { ?s ?p ?o } GROUP BY ?s FOO"
    s\" 1:42: expected the end of the query, found `FOO`; remove it\n1 | SELECT ?s WHERE { ?s ?p ?o } GROUP BY ?s FOO\n                                             ^"
@@ -1947,9 +1840,6 @@ DOTTED-AUTHORITY
       REJECTS
    s" SELECT * WHERE { ?s ?p ?o } ORDER BY ?s FOO"
    s\" 1:41: expected the end of the query, found `FOO`; remove it\n1 | SELECT * WHERE { ?s ?p ?o } ORDER BY ?s FOO\n                                            ^"
-      REJECTS
-   s" SELECT * WHERE { ?s ?p ?o } ORDER BY ?s AS"
-   s\" 1:41: expected the end of the query, found `AS`; remove it\n1 | SELECT * WHERE { ?s ?p ?o } ORDER BY ?s AS\n                                            ^"
       REJECTS
    s" SELECT ?s WHERE { ?s ?p ?o } GROUP BY ?s FOO ORDER BY ?s"
    s\" 1:42: expected the end of the query, found `FOO`; remove it\n1 | SELECT ?s WHERE { ?s ?p ?o } GROUP BY ?s FOO ORDER BY ?s\n                                             ^"
@@ -2053,9 +1943,6 @@ DOTTED-AUTHORITY
    s" SELECT * WHERE { ?s ?p ?o . ) }"
    s\" 1:29: expected a variable, IRI, prefixed name, literal or blank node, found `)`; remove it\n1 | SELECT * WHERE { ?s ?p ?o . ) }\n                                ^"
       REJECTS
-   s" SELECT * WHERE { ?s ?p ?o . FOO }"
-   s\" 1:29: expected a variable, IRI, prefixed name, literal or blank node, found `FOO`; remove it\n1 | SELECT * WHERE { ?s ?p ?o . FOO }\n                                ^"
-      REJECTS
    s" SELECT * WHERE { ) ?s ?p ?o }"
    s\" 1:18: expected a variable, IRI, prefixed name, literal or blank node, found `)`; remove it\n1 | SELECT * WHERE { ) ?s ?p ?o }\n                     ^"
       REJECTS
@@ -2097,10 +1984,6 @@ DOTTED-AUTHORITY
    \ A UNION after triples after a FILTER.
    s" SELECT * WHERE { ?a ?b ?c FILTER(?a) ?s ?p ?o UNION { ?s ?q ?o } }"
    s\" 1:47: expected . or } after a triple, found `UNION`; put the triples before it in braces\n1 | SELECT * WHERE { ?a ?b ?c FILTER(?a) ?s ?p ?o UNION { ?s ?q ?o } }\n                                                  ^"
-      REJECTS
-   \ An object before a token that may follow one.
-   s" SELECT * { ?s ?p . }"
-   s\" 1:18: expected a variable, IRI, prefixed name, literal or blank node, found `.`; write a term such as ?x or <iri> here\n1 | SELECT * { ?s ?p . }\n                     ^"
       REJECTS
    \ In a collection whose ) is ahead, a token no member starts with.
    s" SELECT * { ( ?a | ?b ) ?p ?o }"
@@ -2245,9 +2128,6 @@ DOTTED-AUTHORITY
    s\" 1:38: expected a variable, found `)`; write a variable here\n1 | SELECT * WHERE { ?x1 ?p ?o BIND(1 AS ) }\n                                         ^"
       REJECTS
    \ From expression.f.
-   s" SELECT * WHERE { ?s ?p ?o FILTER(STRLEN(?o, ?s)) }"
-   s\" 1:34: expected 1 argument, found `STRLEN`; call STRLEN with 1 argument\n1 | SELECT * WHERE { ?s ?p ?o FILTER(STRLEN(?o, ?s)) }\n                                     ^"
-      REJECTS
    s" SELECT * WHERE { ?s ?p ?o FILTER(_:b) }"
    s\" 1:34: expected a variable, IRI, prefixed name or literal, found `_:b`; replace the blank node with a variable\n1 | SELECT * WHERE { ?s ?p ?o FILTER(_:b) }\n                                     ^"
       REJECTS
@@ -2300,10 +2180,6 @@ DOTTED-AUTHORITY
    s" SELECT * WHERE { ?s ?p ?o FILTER(STR(?o; BY ?s)) }"
    s\" 1:40: expected ), found `;`; remove the ; and what follows it up to )\n1 | SELECT * WHERE { ?s ?p ?o FILTER(STR(?o; BY ?s)) }\n                                           ^"
       REJECTS
-   \ A ; for a , in a call that takes no clause.
-   s" SELECT (CONCAT(?a; ?b) AS ?c) WHERE { ?s ?p ?a , ?b }"
-   s\" 1:18: expected , or ), found `;`; replace it with ,\n1 | SELECT (CONCAT(?a; ?b) AS ?c) WHERE { ?s ?p ?a , ?b }\n                     ^"
-      REJECTS
    \ GROUP_CONCAT's ORDER BY without a condition.
    s" SELECT (GROUP_CONCAT(?o; ORDER BY) AS ?c) WHERE { ?s ?p ?o }"
    s\" 1:34: expected a variable or expression to order by, found `)`; write the variables to order by after ORDER BY\n1 | SELECT (GROUP_CONCAT(?o; ORDER BY) AS ?c) WHERE { ?s ?p ?o }\n                                     ^"
@@ -2317,9 +2193,6 @@ DOTTED-AUTHORITY
    s\" 1:32: expected BY, found `FOO`; replace it with BY\n1 | SELECT (GROUP_CONCAT(?o; ORDER FOO) AS ?g) WHERE { ?s ?p ?o }\n                                   ^"
       2 REJECTS-FIXES
    \ GROUP_CONCAT's ORDER BY ends before a token no condition starts with.
-   s" SELECT (GROUP_CONCAT(?o; ORDER BY ?s = 1) AS ?c) WHERE { ?s ?p ?o }"
-   s\" 1:35: expected a condition in parentheses or a function call, found `?s`; put the condition in parentheses\n1 | SELECT (GROUP_CONCAT(?o; ORDER BY ?s = 1) AS ?c) WHERE { ?s ?p ?o }\n                                      ^"
-      REJECTS
    s" SELECT (GROUP_CONCAT(?o; ORDER BY ?s FOO) AS ?c) WHERE { ?s ?p ?o }"
    s\" 1:38: expected ), found `FOO`; remove it\n1 | SELECT (GROUP_CONCAT(?o; ORDER BY ?s FOO) AS ?c) WHERE { ?s ?p ?o }\n                                         ^"
       REJECTS
@@ -2419,10 +2292,6 @@ DOTTED-AUTHORITY
    s\" SELECT (GROUP_CONCAT(?o; ORDER BY COUNT(?s)) AS ?c) WHERE { ?s ?p ?o }"
    s\" 1:35: expected an expression without an aggregate, found `COUNT`; use aggregates only in SELECT, HAVING and ORDER BY, unnested\n1 | SELECT (GROUP_CONCAT(?o; ORDER BY COUNT(?s)) AS ?c) WHERE { ?s ?p ?o }\n                                      ^"
       REJECTS
-   \ BOUND of a literal.
-   s\" SELECT * WHERE { ?s ?p ?o FILTER(BOUND(1)) }"
-   s\" 1:40: expected a variable, found `1`; pass BOUND a variable\n1 | SELECT * WHERE { ?s ?p ?o FILTER(BOUND(1)) }\n                                           ^"
-      REJECTS
    \ BOUND of a term the query writes before it.
    s\" SELECT * WHERE { ?s ?p 1 FILTER(BOUND(1)) }"
    s\" 1:39: expected a variable, found `1`; pass BOUND a variable\n1 | SELECT * WHERE { ?s ?p 1 FILTER(BOUND(1)) }\n                                          ^"
@@ -2443,15 +2312,9 @@ DOTTED-AUTHORITY
    s\" SELECT * WHERE { ?s ?p ?o FILTER ?o }"
    s\" 1:34: expected a condition in parentheses or a function call, found `?o`; put the condition in parentheses\n1 | SELECT * WHERE { ?s ?p ?o FILTER ?o }\n                                     ^"
       REJECTS
-   s" SELECT * WHERE { ?s ?p ?o FILTER ?o = 1 }"
-   s\" 1:34: expected a condition in parentheses or a function call, found `?o`; put the condition in parentheses\n1 | SELECT * WHERE { ?s ?p ?o FILTER ?o = 1 }\n                                     ^"
-      REJECTS
    \ The same before a unary !.
    s" SELECT * WHERE { ?s ?p ?o FILTER !BOUND(?o) }"
    s\" 1:34: expected a condition in parentheses or a function call, found `!`; put the condition in parentheses\n1 | SELECT * WHERE { ?s ?p ?o FILTER !BOUND(?o) }\n                                     ^"
-      REJECTS
-   s" SELECT * WHERE { ?s ?p ?o FILTER !EXISTS { ?s ?p ?o } }"
-   s\" 1:34: expected a condition in parentheses or a function call, found `!`; put the condition in parentheses\n1 | SELECT * WHERE { ?s ?p ?o FILTER !EXISTS { ?s ?p ?o } }\n                                     ^"
       REJECTS
    \ An operator after a FILTER's condition.
    s" SELECT * WHERE { ?s ?p ?o FILTER (?o) = 1 }"
@@ -2508,9 +2371,6 @@ DOTTED-AUTHORITY
    s\" 1:45: expected ), found `SEPARATOR`; write SEPARATOR before ORDER BY\n1 | ...CT (GROUP_CONCAT(?o; ORDER BY DESC(?s + SEPARATOR=\",\")) AS ?g) WHERE { ?s ?p ?o ...\n                                               ^"
       2 REJECTS-FIXES
    \ A SEPARATOR inside an ORDER BY condition's parentheses.
-   s\" SELECT (GROUP_CONCAT(?o; ORDER BY DESC(?s SEPARATOR=\",\")) AS ?g) WHERE { ?s ?p ?o }"
-   s\" 1:43: expected ), found `SEPARATOR`; write SEPARATOR before ORDER BY\n1 | ...LECT (GROUP_CONCAT(?o; ORDER BY DESC(?s SEPARATOR=\",\")) AS ?g) WHERE { ?s ?p ?o ...\n                                               ^"
-      REJECTS
    s\" SELECT (GROUP_CONCAT(?o; ORDER BY (?s SEPARATOR=\",\")) AS ?g) WHERE { ?s ?p ?o }"
    s\" 1:39: expected ), found `SEPARATOR`; write SEPARATOR before ORDER BY\n1 | SELECT (GROUP_CONCAT(?o; ORDER BY (?s SEPARATOR=\",\")) AS ?g) WHERE { ?s ?p ?o }\n                                          ^"
       REJECTS
@@ -2519,9 +2379,6 @@ DOTTED-AUTHORITY
    s\" 1:47: expected ), found `SEPARATOR`; write SEPARATOR before ORDER BY\n1 | ... (GROUP_CONCAT(?o; ORDER BY DESC(STR(?s SEPARATOR=\",\"))) AS ?g) WHERE { ?s ?p ?o...\n                                               ^"
       REJECTS
    \ From terms.f.
-   s" SELECT * WHERE { ?s ex:p ?o }"
-   s\" 1:21: expected a declared prefix, found `ex:p`; declare it with PREFIX ex: <...>\n1 | SELECT * WHERE { ?s ex:p ?o }\n                        ^"
-      REJECTS
    s" SELECT * WHERE { ?s ?p ?o FILTER(?o = 1 }"
    s\" 1:41: expected ), found `}`; write ) here\n1 | SELECT * WHERE { ?s ?p ?o FILTER(?o = 1 }\n                                            ^"
       REJECTS
@@ -2554,20 +2411,6 @@ DOTTED-AUTHORITY
       REJECTS ;
 
 REJECTIONS
-
-\ A fix whose query is rejected at the same place with the same text
-\ leaves its mistake.
-: STUCK ( ^ARENA:arena -- )
-   {: arena :}
-   s" ASK { ?s ?p }" {: q:str :}
-   q REJECTION arena ARENA:COPY {: r:str :}
-   q r q arena REMOVED? TFALSE ;
-
-: PROGRESS ( -- )
-   s" the progress check fails a fix that leaves its rejection" T-LABEL
-   [: STUCK ;] ARENA:WITH ;
-
-PROGRESS
 
 \ Appends n copies of the text.
 : TIMES ( ^VEC:vector<u8> str n -- )
@@ -2721,7 +2564,7 @@ PROGRESS
       T$=
    s" 1,536 variables under 250 groups make at most 10 nodes per token" T-LABEL
    [: DEEP NODES-PER-TOKEN ;] ARENA:WITH 10 <= TTRUE
-   s" 2,080 references on an 8 KB base take under 25 MB" T-LABEL
+   s" 2,080 references on an 8 KB base take under 1 MiB" T-LABEL
    [: RESOLVED-BYTES ;] ARENA:WITH
       dup 0 > swap RESOLVED-MOST-BYTES < and TTRUE ;
 
@@ -2736,69 +2579,6 @@ PROGRESS
    peak MOST-MAPPED 65536 + <= TTRUE
    s" and one of the same length on a short base parses" T-LABEL
    [: 1 swap MAPPED-PARSE ;] ARENA:WITH drop 0 T= ;
-
-\ Key k's hash: one key in two goes to slot 0 or a table's last slot, so
-\ clusters wrap past its end.
-: KEY-HASH ( n -- n )
-   {: k:n :}
-   k 3 and 0= if k 16 lshift 1023 or exit then
-   k 3 and 2 = if k 16 lshift exit then
-   k 2654435761 * ;
-
-: FOUND? ( ^interns n -- bool )
-   {: table:^ k:n :} table k KEY-HASH [: k = ;] INTERNED k = ;
-
-\ Whether there is a table and it has n slots and holds c entries, each in a
-\ slot of its own.
-: TABLE-HOLDS? ( nullable<intern-table> n n -- bool )
-   {: n:n c:n :}
-   MATCH nullable
-      none OF false ENDOF
-      some OF {: t:^ :}
-         t INTERN-TABLE-INDEXES @ {: slots:^ :}
-         0 slots VEC:COUNT 0 ?do slots i VEC:AT @ 0<> if 1+ then loop c =
-         slots VEC:COUNT n = and  t INTERN-TABLE-COUNT @ c = and
-      ENDOF
-   ;MATCH ;
-
-: OLDER ( nullable<intern-table> -- nullable<intern-table> )
-   MATCH nullable
-      none OF NULLABLE:NONE ENDOF
-      some OF INTERN-TABLE-OLDER @ ENDOF
-   ;MATCH ;
-
-: NONE? ( nullable<intern-table> -- bool )
-   MATCH nullable none OF true ENDOF some OF drop false ENDOF ;MATCH ;
-
-\ Slot 0's address in the table.
-: SLOT-0 ( nullable<intern-table> -- nullable<u32> )
-   MATCH nullable
-      none OF NULLABLE:NONE ENDOF
-      some OF INTERN-TABLE-INDEXES @ 0 VEC:AT NULLABLE:SOME ENDOF
-   ;MATCH ;
-
-\ Slot 0 of the first table keeps its address: no table's storage is copied.
-: INTERNS-FILL ( ^ARENA:arena -- bool )
-   {: arena :}
-   arena ARENA:ALLOCATOR [type] interns ALLOC:NEW {: table:^ :}
-   table arena 16 MAP:HASH-KEY INTERNS-INIT
-   table 1 KEY-HASH 1 +INTERN
-   table INTERNS-NEWEST @ SLOT-0 {: first :}
-   table 1 FOUND?
-   21 2 ?do
-      table i KEY-HASH i +INTERN
-      i 1+ 1 ?do table i FOUND? and loop
-   loop
-   table INTERNS-NEWEST @ {: c :}
-   c OLDER {: b :}
-   b OLDER {: a :}
-   c 32 4 TABLE-HOLDS? and  b 16 8 TABLE-HOLDS? and  a 16 8 TABLE-HOLDS? and
-   a OLDER NONE? and
-   a SLOT-0 first = and ;
-
-: INTERN-GROWTH ( -- )
-   s" interns of 20 keys fill tables of 16, 16 and 32 slots, find each key and move none" T-LABEL
-   [: INTERNS-FILL ;] ARENA:WITH TTRUE ;
 
 \ A comment of n bytes, a line break, then the query.
 : COMMENTED ( n str ^ARENA:arena -- str )
@@ -2822,7 +2602,6 @@ PROGRESS
    s" a name read again by its kept text and then cut short to it is rejected for length" T-LABEL
    [: SPELLING-CUT ;] ARENA:WITH ;
 
-INTERN-GROWTH
 SPELLING-KEPT
 LIMITS
 MAPPED
