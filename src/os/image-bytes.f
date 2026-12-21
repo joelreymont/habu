@@ -120,7 +120,7 @@ private
 \ left: in a sum, a length near the maximum cell wraps back under MSIZE.
 : M-CHECK-ROOM ( len -- )
    LEN>N {: u:n :}
-   u 0 < u MSIZE M-HERE - > or if s" image-bytes: write exceeds buffer" M-FAIL then ;
+   u MSIZE M-HERE - > if s" image-bytes: write exceeds buffer" M-FAIL then ;
 
 : M-ADVANCE ( len -- )
    LEN>N MP@ swap M-BYTE+ MP ! ;
@@ -154,7 +154,7 @@ public
 
 : M-BYTES ( str -- )
    {: s:str :}
-   s STR:LEN M-LEN {: u:len :}
+   s STR:LEN >LEN {: u:len :}
    u M-CHECK-ROOM
    s STR:DATA MP@ u BYTE-COPY-LEN
    u M-ADVANCE ;

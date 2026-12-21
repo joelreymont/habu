@@ -62,13 +62,11 @@ E-HTTP-BASIC-USER constant E-BASIC-USER
 E-HTTP-BASIC-PASSWORD constant E-BASIC-PASSWORD
 
 \ Appends `Basic ` and the RFC 4648 standard base64, padded, of user `:`
-\ password, neither of which may lie in the vector: its block may move. A
-\ negative length is E-SPAN-LENGTH, a user holding `:` or a control character
-\ E-BASIC-USER, a password holding a control character E-BASIC-PASSWORD; a
-\ rejection leaves the vector as it was.
+\ password, neither of which may lie in the vector: its block may move. A user
+\ holding `:` or a control character is E-BASIC-USER, a password holding a
+\ control character E-BASIC-PASSWORD; a rejection leaves the vector as it was.
 : BASIC-CREDENTIALS ( str str ^VEC:vector<u8> -- )
    {: user:str pass:str v:^ :}
-   user STR:LEN 0 < pass STR:LEN 0 < or if E-SPAN-LENGTH throw then
    user USER-CHECKED
    pass PASS-CHECKED
    v VEC:COUNT {: old:n :}

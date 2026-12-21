@@ -598,13 +598,9 @@ public
 
 private
 
-\ The root length is the caller's: one below 0 is rejected, and one whose sum
-\ with u wraps is a joined path too long. Built in WORK-BUF, so a root or name
-\ in JOIN-BUF is read first.
+\ A root whose length's sum with u wraps is a joined path too long. Built in
+\ WORK-BUF, so a root or name in JOIN-BUF is read first.
 : JOIN! ( str str -- ) {: root:str s:str :}
-   root STR:LEN 0 < if
-      root STR:DATA 0 >str E-PATH-RANGE root STR:LEN INCLUDE-FALSE PATH-CAP PATH-PASS
-   then
    root STR:LEN s STR:LEN + 1+ {: n:n :}
    n 0 < if root STR:DATA 0 >str E-PATH-RANGE 0 INCLUDE-TRUE PATH-CAP PATH-PASS then
    n WORK-FIT

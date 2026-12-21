@@ -312,7 +312,6 @@ public
 \ body built in SB goes out intact.
 : SEND ( fd str -- )
    {: f:fd s:str :}
-   s STR:LEN 0 < if E-SPAN-LENGTH throw then
    f s STR:LEN HEADER$ WRITE-FULL
    f s WRITE-FULL ;
 

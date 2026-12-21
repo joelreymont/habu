@@ -54,7 +54,7 @@ package JSON
 
 public
 
--3914 s" a negative length, or a null source of positive length"
+-3914 s" a null source of positive length"
 ERROR:CODE E-READ-SOURCE
 -3915 s" no object, an unknown, repeated or missing member, a member name or value its reader or a program rejected, or a value of another kind than the word reads"
 ERROR:CODE E-MEMBER
@@ -579,7 +579,6 @@ private
    state CURSOR-FAIL @ 0<> if state THROW-FAILURE then ;
 
 : REQUIRE-SOURCE ( str -- ) {: source:str :}
-   source STR:LEN 0 < if E-READ-SOURCE throw then
    source STR:LEN 0 > source STR:DATA 0= and if E-READ-SOURCE throw then ;
 
 : CLEAR-CURSOR ( ^cursor -- ) {: state:^ :}
@@ -1354,11 +1353,11 @@ private
    dup ST-KEY = swap ST-SEP = or ;
 
 : BAD-KEY? ( str -- bool ) {: key:str :}
-   key STR:LEN 0 <  key STR:LEN 0 > key STR:DATA 0= and  or ;
+   key STR:LEN 0 > key STR:DATA 0= and ;
 
 : REQUIRE-KEY-SPAN ( ^cursor str -- ) {: state:^ key:str :}
    key BAD-KEY? if
-      state s" a key of 0 or more bytes at a non-null address"
+      state s" a key at a non-null address"
       s" pass the key's address and its length"
       E-JSON-READ-STATE REJECT-TOKEN
    then ;
