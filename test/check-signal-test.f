@@ -28,7 +28,7 @@ require src/lib/time.f
 
 package CHECK-SIGNAL-TEST
 
-5000 constant DEADLINE-MS            \ the subject reported 0.6 s after check.f began, at load 15; the sleeper outlasts it
+2000 constant DEADLINE-MS            \ past the subject's report, at most 0.6 s after check.f began at load 15; the sleeper outlasts it
 1 cells constant REPORT-BYTES        \ the subject's pid
 512 constant FEED-CHUNK              \ PIPE_BUF on macOS: a write poll admitted cannot block
 $20000 constant PAD-BYTES            \ twice the 64 KiB a pipe holds on either host
@@ -444,16 +444,17 @@ PROCESS:NO-FD FEED-WR !
 \ in its default mode with the run's output open and in --json-errors with it
 \ closed, so a deadline that passes after the subject's report passes in each
 \ wait. The sleeper had ended when check.f ended, and a check.f that kept no
-\ deadline waits on it and never ends. A host that keeps the subject off a CPU
-\ can let the deadline, counted from the run's start, pass before the report:
-\ the case still passes, the read then finding no writer, though there may have
-\ been no sleeper to kill and, with the output closed, no reap's wait to cut.
+\ deadline waits on it and never ends. The deadline, counted from the run's
+\ start, must pass after the report: before it there may be no sleeper to kill
+\ and, with the output closed, no reap's wait to cut.
 \ The record is asserted less the kill's own lines (LOG-RECORDS$): a host that
 \ holds a killed member in the kernel adds one, and how fast the kill ends is
 \ no claim of this case.
 : LATE-BODY ( bool -- )
    {: json:bool :}
    json LATE-START
+   s" deadline: the subject reported before the deadline" T-LABEL
+   REPORT-READ? TTRUE
    CHECK-ENDED-SLEEPER
    s" deadline: check.f exits its rejection status" T-LABEL
    CHECK-REAP PROCESS:STATUS>RC RC>N 70 T=

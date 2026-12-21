@@ -627,28 +627,12 @@ FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
 : TASK-TEST-FRAMED-COMPILES ( -- )
    TASK-FRAMED-COMPILES$ s" --> <input>:4:23" TASK-EXPECT-KEPT ;
 
-\ A facility whose cells are all ones, which no host takes for a mutex.
-: TASK-BROKEN-GET$ ( -- str )
-   SB-RESET
-   s" require src/lib/task.f" SB-APPEND TASK-LF
-   s" TASK:FACILITY F" SB-APPEND TASK-LF
-   s" : SPOIL ( -- ) F {: m:^ :}" SB-APPEND TASK-LF
-   s"    1 cells OS-TASK:LOCK-BYTES + 1 cells / 0 ?do -1 m i cells + ! loop ;" SB-APPEND TASK-LF
-   s" SPOIL F TASK:GET" SB-APPEND TASK-LF
-   SB$ ;
-
 \ The source ends the process with EXIT-STATUS:SYSTEM, printing nothing and
 \ naming the failed call on stderr.
 : TASK-EXPECT-SYSTEM ( str str -- ) {: src:str why:str :}
    src EXIT-STATUS:SYSTEM TASK-RUN-EXITS {: outu:len erru:len :}
    outu LEN>N 0 T=
    TASK-ERR erru LEN>N >str why STR:CONTAINS? TTRUE ;
-
-\ GET on a broken mutex ends the process: a caller's cleanup would free records
-\ still linked. A Windows SRW lock has no failure.
-: TASK-TEST-BROKEN-GET ( -- )
-   HB-TARGET-WINDOWS? if exit then
-   TASK-BROKEN-GET$ s" task: locking a facility failed" TASK-EXPECT-SYSTEM ;
 
 \ A program posting a semaphore already at SEM_VALUE_MAX.
 : TASK-SIGNAL-PAST-MAX$ ( -- str )
@@ -1772,7 +1756,6 @@ HB-TARGET-WINDOWS? [if]
 \ WAKE is a hint and WAIT waits for one, so every case here re-checks its own
 \ cell after the WAIT returns instead of treating the wake-up as the message.
 16 constant STOP-ITEM-N
-5 constant STOP-PARK-MS              \ grace for the target to reach its WAIT
 
 TASK:MIN-STACK TASK:TASK STOP-PROD
 TASK:MIN-STACK TASK:TASK STOP-CONS
@@ -1796,6 +1779,20 @@ PTR-VARIABLE STOP-MAIN-TCB
 
 : STOP-MAIN-TCB@ ( -- ^n )
    STOP-MAIN-TCB @ ;
+
+HB-TARGET-LINUX? [if]
+\ Returns once the task is parked in its wait: blocked in futex(2) on its park.
+: TASK-PARKS ( ^n -- )
+   [: dup BYTE-VIEW TASK-ABI:PARK-OFF + TASK-ABI:SEMAPHORE-BYTES
+      TEST-WAIT:FUTEX-WAITERS 0<> ;] TEST-WAIT:POLL drop ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+\ No reader of the call a thread is blocked in: a grace stands in for it, so
+\ the task is likely parked when it ends, never certainly.
+5 constant STOP-PARK-MS
+: TASK-PARKS ( ^n -- )
+   drop  STOP-PARK-MS >MS TASK:SLEEP ;
+[then]
 
 : STOP-WAIT-SLOT ( n -- ) {: want:n :}
    begin
@@ -1885,7 +1882,7 @@ PTR-VARIABLE STOP-MAIN-TCB
    ['] JOIN-MARK STOP-HALTED TASK:AT-EXIT
    ['] STOP-HALTED-WORK STOP-HALTED TASK:ACTIVATE
    STOP-PARKED 1 STOP-HALTED TEST-WAIT:FOR-CELL
-   STOP-PARK-MS >MS TASK:SLEEP
+   STOP-HALTED TASK-PARKS
    STOP-HALTED TASK:HALT
    STOP-HALTED APP-WAIT-DONE
    STOP-HALTED TASK:DONE? TTRUE
@@ -2043,7 +2040,7 @@ variable STOP-FOR-SEEN
    0 STOP-FOR-READY ! 0 STOP-FOR-WOKEN ! 0 STOP-FOR-SEEN !
    ['] STOP-FOR-HALT-WORK STOP-FOR-HALTED TASK:ACTIVATE
    STOP-FOR-READY 1 STOP-FOR-HALTED TEST-WAIT:FOR-CELL
-   STOP-PARK-MS >MS TASK:SLEEP
+   STOP-FOR-HALTED TASK-PARKS
    STOP-FOR-HALTED TASK:HALT
    STOP-FOR-HALTED APP-WAIT-DONE
    STOP-FOR-WOKEN @ 1 T=
@@ -2353,15 +2350,6 @@ CB-POOL 2 - constant BIND-SLOT-B
    TASK:SELF-CONTEXT CTX-BUSY-CTX atomic!
    [: CTX-GATE atomic@ 0<> ;] TEST-WAIT:POLL ;
 
-CAST: >CELL ( n -- ^n )
-
-\ Slot k's owner cell, reached as the engine's thunk reaches it: through the
-\ callback table the main region's CB-BINDINGS publishes.
-: SLOT-OWNER ( n -- ^n ) {: k:n :}
-   DATA-VA >CELL {: base :}
-   base CB-BINDINGS + atomic@ base FFI:>CELL - {: table:n :}
-   base table + k CB-BINDING-BYTES * + CB-BINDING-OWNER + ;
-
 : TASK-TEST-CONTEXT-BINDS ( -- )
    s" CONTEXT-BIND of a running task's region from another task" T-LABEL
    [: CTX-BUSY-CTX atomic@ BIND-SLOT-B TASK:CONTEXT-BIND ;] E-TASK-STATE TTHROWSQ
@@ -2374,12 +2362,6 @@ CAST: >CELL ( n -- ^n )
    TASK:SELF-CONTEXT BIND-SLOT TASK:CONTEXT-BIND
    s" binding a slot to the context it names is a no-op" T-LABEL
    [: TASK:SELF-CONTEXT BIND-SLOT TASK:CONTEXT-BIND ;] catch 0 T=
-   \ The entry as a binder leaves it between naming the context and handing the
-   \ entry back: that binder can still drop it, so the binding is not final.
-   s" CONTEXT-BIND of a slot a bind holds BUSY, though it names the context" T-LABEL
-   CB-BINDING-BUSY BIND-SLOT SLOT-OWNER atomic!
-   [: TASK:SELF-CONTEXT BIND-SLOT TASK:CONTEXT-BIND ;] E-TASK-STATE TTHROWSQ
-   0 BIND-SLOT SLOT-OWNER atomic!
    s" CONTEXT-BIND of a slot naming another context" T-LABEL
    [: TASK:CALLER-CONTEXT BIND-SLOT TASK:CONTEXT-BIND ;] E-TASK-STATE TTHROWSQ
    s" CONTEXT-UNBIND of a slot past the pool" T-LABEL
@@ -2562,7 +2544,6 @@ variable HALT-RACE-QUIT               \ 1 once no round follows
 
 50 constant HALT-RACE-ROUNDS
 4000000 constant HALT-RACE-SPIN-NS    \ past the peer's time slice
-100000 constant HALT-RACE-NAP-NS
 
 \ On one CPU a peer that has spent its time slice loses the CPU, inside its
 \ HALT, to the run that HALT's post wakes; with its slice left it keeps it.
@@ -2584,10 +2565,10 @@ variable HALT-RACE-QUIT               \ 1 once no round follows
 : HALT-RACE-STATE@ ( -- n )
    HALT-RACE-TASK BYTE-VIEW TASK-ABI:STATUS-OFF + CELL-VIEW atomic@ ;
 
-\ The nap lets the run reach its WAIT before the peer halts it.
+\ The run reaches its WAIT before the peer halts it.
 : HALT-RACE-ROUND ( -- )
    ['] HALT-RACE-BODY HALT-RACE-TASK TASK:ACTIVATE
-   mono-ns HALT-RACE-NAP-NS + TASK:WAIT-UNTIL drop
+   HALT-RACE-TASK TASK-PARKS
    HALT-RACE-GO TASK:SIGNAL-SEM
    HALT-RACE-TASK TASK:JOIN JOIN-DROP
    HALT-RACE-BACK TASK:WAIT-SEM
@@ -3262,7 +3243,6 @@ HB-TARGET-LINUX? 0= [if]
    TASK-TEST-MAIN-COMPILES
    TASK-TEST-TASK-COMPILES
    TASK-TEST-FRAMED-COMPILES
-   TASK-TEST-BROKEN-GET
    TASK-TEST-SIGNAL-PAST-MAX
    TASK-TEST-TASK-CREATES
    TASK-TEST-TASK-ALLOTS

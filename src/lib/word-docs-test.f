@@ -1,6 +1,6 @@
 \ word-docs-test.f - package WORD-DOCS through its public API: an inline fixture
-\ for each recording rule, the rejections, storage beyond one chunk, and a real
-\ source file.
+\ for each recording rule, the rejections, storage beyond one chunk, and a
+\ module read from disk (test/fixtures/word-docs/module.f).
 \ Run: bin/hb --load src/lib/word-docs-test.f
 
 require src/lib/string.f
@@ -205,14 +205,14 @@ variable FIX-U
    -1 ;
 
 : REAL-FILE ( -- )
-   s" src/lib/unicode.f" T-LABEL
+   s" test/fixtures/word-docs/module.f" T-LABEL
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   s" src/lib/unicode.f" v READ-FILE  v VEC:BYTES DOCS
-   s" CASEFOLD=" FIND {: k:n :}
-   k s" CASEFOLD=" s" UNICODE" s" str str -- bool" REC=
+   s" test/fixtures/word-docs/module.f" v READ-FILE  v VEC:BYTES DOCS
+   s" WDT-SAME=" FIND {: k:n :}
+   k s" WDT-SAME=" s" WDT-MODULE" s" str str -- bool" REC=
    k WORD-DOCS:PUBLIC? TTRUE
-   s" UNICODE-CLASS:WHITE-SPACE?" FIND {: w:n :}
-   w s" UNICODE-CLASS:WHITE-SPACE?" s" UNICODE" s" " REC=
+   s" STR:TRIM" FIND {: w:n :}
+   w s" STR:TRIM" s" WDT-MODULE" s" " REC=
    w WORD-DOCS:PUBLIC? TTRUE
    w WORD-DOCS:EXPORT? TTRUE
    WORD-DOCS:RESET  v VEC:DELETE ;

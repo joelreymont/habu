@@ -1015,6 +1015,7 @@ SUITE test-stdlib
    src/lib/test/assert-test.f
    src/lib/test/mapped-test.f
    src/lib/test/stderr-test.f
+   src/lib/test/subject-test.f
 ;SUITE
 
 SUITE date-helpers
