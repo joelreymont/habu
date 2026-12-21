@@ -661,6 +661,43 @@ TYPED-VARIABLE SPELLING-RUN PROP:config
    s" tier 0's spellings of a binary operator answer as PRIM-REF" T-LABEL
    SPELLING-RUN [: SPELLINGS-OK? ;] PROP:CHECK TTRUE ;
 
+\ `copy-forward` answers as PRIM-REF:BYTEWISE-COPY at every overlap d = dst - src
+\ in -70..70 and count 0..200, about arm64's 8- and 64-byte steps, from a source
+\ at a cell boundary or 3 bytes past it; the first copy that differs is printed.
+$200 constant OVL-N
+OVL-N BUFFER: OVL-GOT
+OVL-N BUFFER: OVL-WANT
+
+: OVL-FILL ( -- )
+   OVL-N 0 DO  I 7 * 3 + >U8 dup OVL-GOT I + c!  OVL-WANT I + c!  LOOP ;
+
+: OVL-SAME? ( -- bool )
+   OVL-N 0 DO  OVL-GOT I + c@  OVL-WANT I + c@  <> IF false UNLOOP EXIT THEN  LOOP
+   true ;
+
+: OVL-COPY? ( n n n -- bool ) {: s:n d:n n:n :}
+   OVL-FILL
+   OVL-GOT s +  OVL-GOT s + d +  n  BYTE-COPY
+   OVL-WANT s +  OVL-WANT s + d +  n  PRIM-REF:BYTEWISE-COPY
+   OVL-SAME? dup 0= IF
+      s" copy-forward differs: source " type s FMT:INT$ type  s"  d " type d FMT:INT$ type
+      s"  count " type n FMT:INT$ type cr
+   THEN ;
+
+: OVL-D? ( n n -- bool ) {: s:n d:n :}
+   201 0 DO  s d I OVL-COPY? 0= IF false UNLOOP EXIT THEN  LOOP  true ;
+
+\ k bytes past the cell boundary at or below OVL-GOT's offset 80.
+: OVL-AT? ( n -- bool ) {: k:n :}
+   80 OVL-GOT PTR>N 7 and - k + {: s:n :}
+   71 -70 DO  s I OVL-D? 0= IF false UNLOOP EXIT THEN  LOOP  true ;
+
+: OVERLAPS ( -- )
+   s" copy-forward answers as the byte copy at every overlap, source aligned" T-LABEL
+   0 OVL-AT? TTRUE
+   s" copy-forward answers as the byte copy at every overlap, source off by 3" T-LABEL
+   3 OVL-AT? TTRUE ;
+
 : REPORT ( -- )
    TALLY
    s" prim-parity: entries " type PRIM-SPEC:COUNT .
@@ -701,6 +738,7 @@ T0-LOOP:LOOPS
 T0-HOMES:HOMED
 T0-PASS:PASSED
 T0-ADDR:ADDRS
+OVERLAPS
 REPORT
 T-REPORT
 

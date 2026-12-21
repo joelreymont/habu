@@ -3872,15 +3872,20 @@ package ENGINE-EMIT
    none LBL,  15 0 MOVZ,
    done LBL,  15 G-PUSH ;
 
-\ copy-forward ( ^u8 ^u8 n -- ) source, destination, count. d = dst - src = 0 copies
-\ nothing; a cell step equals eight byte steps unless 0 < d < 8: those take bytes.
+\ copy-forward ( ^u8 ^u8 n -- ) source, destination, count. The step is the widest of 64, 8 or 1
+\ bytes not above unsigned d = dst - src, d = 0 none: a 32-byte half stores no later half's source.
 : BCOPYFORWARD ( -- )
-   LBL LBL LBL LBL {: bulk:label small:label tail:label done:label :}
+   LBL LBL LBL LBL LBL {: wide:label cells:label small:label tail:label done:label :}
    C G-POP  B G-POP  A G-POP              \ x11 = count, x10 = destination, x9 = source
    C 0 CMPI,  C-LE done BCOND,
    12 B A SUB,  12 8 CMPI,  C-CC small BCOND,
-   bulk LBL,  C 8 CMPI,  C-CC tail BCOND,
-   13 A 0 LDR,  13 B 0 STR,  A A 8 ADDI,  B B 8 ADDI,  C C 8 SUBI,  bulk B,
+   12 64 CMPI,  C-CC cells BCOND,
+   wide LBL,  C 64 CMPI,  C-CC cells BCOND,
+   12 13 A 0 LDP,  14 15 A 16 LDP,  12 13 B 0 STP,  14 15 B 16 STP,
+   12 13 A 32 LDP,  14 15 A 48 LDP,  12 13 B 32 STP,  14 15 B 48 STP,
+   A A 64 ADDI,  B B 64 ADDI,  C C 64 SUBI,  wide B,
+   cells LBL,  C 8 CMPI,  C-CC tail BCOND,
+   13 A 0 LDR,  13 B 0 STR,  A A 8 ADDI,  B B 8 ADDI,  C C 8 SUBI,  cells B,
    small LBL,  12 done CBZ,
    tail LBL,  C done CBZ,
    13 A 0 LDRB,  13 B 0 STRB,  A A 1 ADDI,  B B 1 ADDI,  C C 1 SUBI,  tail B,
