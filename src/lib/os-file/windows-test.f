@@ -21,7 +21,11 @@
 \ open-rd, access, stat64, lstat64 and realpath rows, or one unit longer not
 \ ENAMETOOLONG from each, nor ENAMETOOLONG under a folder, ENOTDIR under a file
 \ and ENOENT under a missing folder, as Linux answers them; a missing path's
-\ REALPATH after an EACCES from OPEN-ERRNO not ENOENT in OS-FILE:ERRNO; a link
+\ REALPATH after an EACCES from OPEN-ERRNO not ENOENT in OS-FILE:ERRNO;
+\ OS-FILE:RESERVE not growing a file to its length or not allocating its
+\ clusters, a store through MAP-WRITE not read back by another handle after
+\ MSYNC, MAP-WRITE of a read-only handle not none with EACCES, or RESERVE or
+\ MSYNC of a bad handle not -1 with EBADF; a link
 \ named 3 spaces in the working directory, or 255 spaces in the scratch folder,
 \ not made, seen by FS:SYMLINK? and read back, the second a directory link to a
 \ folder; files named `a ` and `c.` not listed as given, or FS:EXISTS? not
@@ -56,6 +60,7 @@ require src/lib/utf16.f
 require src/lib/vector.f
 require src/lib/heap.f
 require src/lib/ffi-abi.f
+require src/lib/le.f
 require src/lib/fmt.f
 require src/lib/task.f
 require src/lib/time.f
@@ -70,6 +75,8 @@ FUNCTION: CREATE-FILE CreateFileW ( ^u8 n n n n n n -- n ) ;FUNCTION
 FUNCTION: CLOSE-HANDLE CloseHandle ( n -- i32 ) ;FUNCTION
 FUNCTION: FILE-ATTRS GetFileAttributesW ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SET-FILE-INFO SetFileInformationByHandle ( n n ^u8 n -- i32 )
+;FUNCTION
+FUNCTION: FILE-INFO-EX GetFileInformationByHandleEx ( n n ^u8 n -- i32 )
 ;FUNCTION
 
 4 constant R-OK
@@ -448,6 +455,65 @@ REAL-BYTES BUFFER: REAL-OUT
    s" absent" AT FS:>PATHZ REAL-OUT REAL-BYTES SPAN:MAKE OS-FILE:REALPATH -1 T=
    OS-FILE:ERRNO OS-FILE:ENOENT T= ;
 
+65536 constant MAP-LEN
+\ FileStandardInfo's class and FILE_STANDARD_INFO: AllocationSize, then
+\ EndOfFile, then the links and two flags.
+1 constant STANDARD-INFO
+24 constant STANDARD-BYTES
+STANDARD-BYTES BUFFER: STANDARD
+\ A handle past the handle table's reach: every call answers
+\ ERROR_INVALID_HANDLE.
+$3FFFFFFC constant BAD-HANDLE
+
+: MAP-SYNCED ( n ^u8 -- ) {: fd at:^ :}
+   $A5 at c!  $3C at MAP-LEN 1- + c!
+   fd at MAP-LEN OS-FILE:MSYNC 0 T=
+   s" MSYNC of a bad handle answers -1 with EBADF" T-LABEL
+   BAD-HANDLE at MAP-LEN OS-FILE:MSYNC -1 T=
+   OS-FILE:ERRNO OS-FILE:EBADF T=
+   at MAP-LEN OS-FILE:UNMAP-FILE 0 T= ;
+
+: MAPPED ( n -- ) {: fd :}
+   s" RESERVE grows a file and allocates its clusters" T-LABEL
+   fd MAP-LEN OS-FILE:RESERVE 0 T=
+   fd STANDARD-INFO STANDARD STANDARD-BYTES FILE-INFO-EX 0<> TTRUE
+   STANDARD 8 + LE:U64@ MAP-LEN T=
+   STANDARD LE:U64@ MAP-LEN >= TTRUE
+   s" a store through MAP-WRITE reads back after MSYNC" T-LABEL
+   fd MAP-LEN OS-FILE:MAP-WRITE MATCH nullable
+      none OF T-FAIL ENDOF
+      some OF fd swap MAP-SYNCED ENDOF
+   ;MATCH ;
+
+: MAP-BYTE ( n n -- n ) {: fd off :}
+   fd READ-BACK 1 off OS-FILE:PREAD 1 T=
+   READ-BACK c@ ;
+
+: MAP-READ-ONLY ( n -- ) {: fd :}
+   fd 0 MAP-BYTE $A5 T=  fd MAP-LEN 1- MAP-BYTE $3C T=
+   s" MAP-WRITE of a read-only handle answers none with EACCES" T-LABEL
+   fd MAP-LEN OS-FILE:MAP-WRITE MATCH nullable
+      none OF OS-FILE:ERRNO OS-FILE:EACCES T= ENDOF
+      some OF MAP-LEN OS-FILE:UNMAP-FILE drop T-FAIL ENDOF
+   ;MATCH ;
+
+\ A file reserved, mapped read-write and synced, read back by another handle.
+: TEST-MAP ( -- )
+   s" a scratch file opens to read and write" T-LABEL
+   s" spill" AT FS:>PATHZ FS:O-RDWR FS:O-CREAT or FS:MODE-0644 OS-FILE:OPEN
+   {: fd :}
+   fd 0 >= TTRUE
+   fd 0 < if exit then
+   fd MAPPED
+   fd OS-FILE:CLOSE
+   s" a separate handle reads the stored bytes" T-LABEL
+   s" spill" AT FS:>PATHZ OS-FILE:OPEN-RD {: r :}
+   r 0 >= TTRUE
+   r 0 >= if r MAP-READ-ONLY r OS-FILE:CLOSE then
+   s" RESERVE of a bad handle answers -1 with EBADF" T-LABEL
+   BAD-HANDLE MAP-LEN OS-FILE:RESERVE -1 T=
+   OS-FILE:ERRNO OS-FILE:EBADF T= ;
+
 \ A link to itself, which the prefix's open reaches only without its trailing
 \ separator: ELOOP, as Linux's walk answers.
 : LOOP-LONG ( -- )
@@ -738,7 +804,7 @@ EVIDENCE-BYTES BUFFER: EVIDENCE-BUF
 
 : TEST-RUN ( -- )
    TEST-MAKE TEST-PLAIN TEST-DENIED TEST-HELD TEST-OTHERS TEST-MISSING
-   TEST-REAL-CAUSE
+   TEST-REAL-CAUSE TEST-MAP
    TEST-NT-LINK TEST-NEST TEST-FAR TEST-RELATIVE TEST-NAMES TEST-AS-GIVEN
    TEST-INNER TEST-NULL TEST-BUSY
    TEST-HELD-BUSY TEST-REMOVE-RELEASED TEST-REMOVE-HELD TEST-NOT-EMPTY ;

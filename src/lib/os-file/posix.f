@@ -580,8 +580,81 @@ public
    at PTR>N -1 = if NULLABLE:NONE exit then
    at NULLABLE:SOME ;
 
+\ A shared read-write mapping of the file's first n bytes, or none with the
+\ cause in ERRNO: EACCES for a descriptor not open to read and write. A store
+\ through it reaches the file, which MSYNC makes durable; one past the file's
+\ end faults, so the caller RESERVEs the range first. PROT_READ|PROT_WRITE 3
+\ is the same on both hosts.
+: MAP-WRITE ( n n -- nullable<u8> ) {: fd len :}
+   0 len 3 1 fd 0 MAP-CALL {: at:^ :}
+   at PTR>N -1 = if NULLABLE:NONE exit then
+   at NULLABLE:SOME ;
+
 PROCESS-SYMBOLS
 FUNCTION: UNMAP-FILE munmap ( ^u8 n -- i32 ) ;FUNCTION
+
+private
+PROCESS-SYMBOLS
+\ posix_fallocate(3) answers its error, leaving errno alone; glibc's errno
+\ location takes it. Linux only.
+FUNCTION: FALLOCATE-CALL posix_fallocate ( n n n -- i32 ) ;FUNCTION
+FUNCTION: ERRNO-AT __errno_location ( -- ^u8 ) ;FUNCTION
+FUNCTION: MSYNC-CALL msync ( ^u8 n n -- i32 ) ;FUNCTION
+
+\ Darwin's fcntl that reserves a file's blocks, and its fstore_t's
+\ F_ALLOCATEALL and F_PEOFPOSMODE: xnu bsd/sys/fcntl.h. fstore_t is the flags
+\ (u32), the mode (int), then the offset, the length and the bytes it
+\ allocated (off_t each).
+42 constant F-PREALLOCATE
+4 constant ALLOCATE-ALL
+3 constant PEOF-MODE
+
+\ libc's struct stat fits: 144 bytes on macOS and Linux x86-64, 128 on arm64.
+256 constant STAT-BYTES
+
+\ msync's MS_SYNC: Linux asm-generic/mman-common.h, Darwin sys/mman.h.
+: MS-SYNC ( -- n ) HB-TARGET-MACOS? if $10 else 4 then ;
+
+\ posix_fallocate answers EINVAL for no bytes, where Darwin and Windows have
+\ nothing to reserve.
+: LINUX-RESERVE ( n n -- n ) {: fd len :}
+   len 0= if 0 exit then
+   fd 0 len FALLOCATE-CALL {: e :}
+   e 0= if 0 exit then
+   e ERRNO-AT LE:U32!  -1 ;
+
+\ Darwin reserves blocks only past the file's physical end: the bytes from
+\ its size to len, all or none, which ftruncate then makes the file's.
+: MACOS-RESERVE-INTO ( n n ^u8 NUM:alloc-byte-len -- n ) drop
+   {: fd len buf:^ :}
+   fd buf FSTAT 0<> if -1 exit then
+   buf LIBC-SIZE@ {: size :}
+   size len >= if 0 exit then
+   ALLOCATE-ALL buf LE:U32!
+   PEOF-MODE buf 4 + LE:U32!
+   0 buf 8 + LE:U64!
+   len size - buf 16 + LE:U64!
+   0 buf 24 + LE:U64!
+   fd F-PREALLOCATE buf PTR>N LIBC-FCNTL -1 = if -1 exit then
+   fd len FTRUNCATE ;
+
+public
+\ Blocks reserved for the file's first n bytes, the file made at least that
+\ long and never shortened, so a store through MAP-WRITE within them cannot
+\ fault for want of space: 0, or -1 with the cause in ERRNO (ENOSPC for a full
+\ file system, EBADF for a descriptor not open to write). Linux's
+\ posix_fallocate also fills the file's holes; Darwin reserves only past its
+\ end.
+: RESERVE ( n n -- n ) {: fd len :}
+   HB-TARGET-LINUX? if fd len LINUX-RESERVE exit then
+   fd len STAT-BYTES MEM:BYTES-ALLOC-LEN
+   [: MACOS-RESERVE-INTO ;] MEM:WITH-BYTES ;
+
+\ The changed pages of a MAP-WRITE range at the address, n bytes long, written
+\ to the file, a failed write-back reported: 0, or -1 with the cause in ERRNO
+\ (EINVAL for an address not on a page, ENOMEM for one not mapped). msync's
+\ MS_SYNC needs no descriptor; Windows flushes it.
+: MSYNC ( n ^u8 n -- n ) rot drop MS-SYNC MSYNC-CALL ;
 
 private
 PROCESS-SYMBOLS

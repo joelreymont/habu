@@ -1662,6 +1662,12 @@ SUITE realpath
    test/realpath-test.f
 ;SUITE
 
+\ A file reserved, mapped read-write, stored through and synced reads back
+\ through another descriptor; each failure answers its errno.
+SUITE os-file-map
+   test/os-file-map-test.f
+;SUITE
+
 SUITE source-root
    test/source-root-test.f
 ;SUITE

@@ -109,6 +109,8 @@ FUNCTION: CREATE-MAPPING CreateFileMappingW ( n n n n n n -- n )
    ;FUNCTION
 FUNCTION: MAP-VIEW MapViewOfFile ( n n n n n -- nullable<u8> ) ;FUNCTION
 FUNCTION: UNMAP-VIEW UnmapViewOfFile ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: FLUSH-VIEW FlushViewOfFile ( ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: SET-EOF SetEndOfFile ( n -- i32 ) ;FUNCTION
 FUNCTION: VIRTUAL-ALLOC VirtualAlloc ( n n n n -- n ) ;FUNCTION
 FUNCTION: VIRTUAL-FREE VirtualFree ( ^u8 n n -- i32 ) ;FUNCTION
 
@@ -1920,9 +1922,11 @@ private
    off 32 rshift OVL 20 + LE:U32!
    OVL PTR>N ;
 
-\ CreateFileMappingW's PAGE_READONLY and MapViewOfFile's FILE_MAP_READ.
+\ CreateFileMappingW's PAGE_READONLY (PAGE-READWRITE is VirtualAlloc's too),
+\ and MapViewOfFile's FILE_MAP_READ and FILE_MAP_WRITE.
 2 constant PAGE-READONLY
 4 constant FILE-MAP-READ
+2 constant FILE-MAP-WRITE
 
 \ SetFilePointerEx's FILE_BEGIN and FILE_CURRENT.
 0 constant FILE-BEGIN
@@ -1981,6 +1985,52 @@ public
    map CLOSE-HANDLE drop view ;
 
 : UNMAP-FILE ( ^u8 n -- n ) drop UNMAP-VIEW 0<> OUTCOME LIBC ;
+
+\ A shared read-write mapping of the file's first n bytes, or none with the
+\ cause in ERRNO: EACCES for a handle not open to read and write, and a range
+\ past the file's end fails, so the caller RESERVEs it first. A store through
+\ it reaches the file, which MSYNC makes durable. The view keeps the mapping,
+\ so its handle closes here.
+: MAP-WRITE ( n n -- nullable<u8> ) {: fd len :}
+   fd HANDLE-OF 0 PAGE-READWRITE 0 0 0 CREATE-MAPPING {: map :}
+   map 0= if FAILED LIBC drop NULLABLE:NONE exit then
+   map FILE-MAP-WRITE 0 0 len MAP-VIEW {: view :}
+   view MATCH nullable
+      none OF FAILED LIBC drop ENDOF
+      some OF drop ENDOF
+   ;MATCH
+   map CLOSE-HANDLE drop view ;
+
+\ The changed pages of a MAP-WRITE range at the address, n bytes long, written
+\ to the file, and the file's own buffers through the descriptor, so a failed
+\ write-back is reported: 0, or -1 with the cause in ERRNO (EBADF for a handle
+\ that is not open).
+: MSYNC ( n ^u8 n -- n ) {: fd at:^ len :}
+   at len FLUSH-VIEW 0= if FAILED LIBC exit then
+   fd FSYNC ;
+
+private
+\ SetEndOfFile at the length in END-OF-FILE, through the handle's file pointer.
+: END-AT ( n -- bool ) {: h :}
+   h END-OF-FILE LE:U64@ NULLABLE:NONE FILE-BEGIN SET-POINTER
+   0= if false exit then
+   h SET-EOF 0<> ;
+
+public
+\ Blocks reserved for the file's first n bytes, the file made at least that
+\ long and never shortened: 0, or -1 with the cause in ERRNO (ENOSPC for a full
+\ volume, EBADF for a handle that is not open). NTFS allocates a file's
+\ extension, which is not sparse. SetEndOfFile needs FILE_WRITE_DATA, so an
+\ append descriptor extends through a second handle, as FTRUNCATE does; the
+\ handle's file pointer is put back.
+: RESERVE ( n n -- n ) swap HANDLE-OF swap {: h len :}
+   h INFO FILE-INFO 0= if FAILED LIBC exit then
+   INFO INFO-SIZE-HIGH + U64-HL@ len >= if 0 exit then
+   h SAVE-POINTER {: e :}
+   e 0<> if -1 e LIBC exit then
+   len END-OF-FILE LE:U64!
+   h FILE-WRITE-DATA [: END-AT ;] WITH-ACCESS
+   h RESTORE-POINTER LIBC ;
 
 private
 \ LockFileEx's flags (minwinbase.h).
