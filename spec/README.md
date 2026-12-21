@@ -2963,14 +2963,15 @@ snapshot's close sends UNPIN, and an answer that comes after finds no waiter
 and is dropped; a COMMIT's halt loses the session, as END would meet the
 server's writer committing. A halt served before a PAGES frame or before COMMIT
 is sent ends the body, END following the PAGES sent, which aborts the
-transaction. A halted task's send slice the server takes no byte of loses the
-session; a frame it cuts ends the stream, which the server reads as the
-session's end. A halt's loss wakes every waiter and shuts the socket down both
-ways: the client reads and sends nothing more, and the server reads the frames
-sent before it, then the end of stream, or its next answer's write fails
-(EPIPE), ending the session as a dispatch throw (Stop) or the writer task's
-(WFail). Each direction is one ordered channel, and every end of the connection
-clears both. The server's
+transaction. A send slice that ends with no room in the socket, the server
+having freed none for SEND-SLICE-MS, loses the session when its task is halted
+or a halted task waits for the send gate behind it; a frame it cuts ends the
+stream, which the server reads as the session's end. A halt's loss wakes every
+waiter and shuts the socket down both ways: the client reads and sends nothing
+more, and the server reads the frames sent before it, then the end of stream,
+or its next answer's write fails (EPIPE), ending the session as a dispatch throw
+(Stop) or the writer task's (WFail). Each direction is one ordered channel, and
+every end of the connection clears both. The server's
 connection task serves PIN (it pins the selected token and opens that token's
 descriptor once), FETCH (its pin checked), UNPIN (the descriptor closes when no
 pin holds its token), TURN (it
@@ -3033,7 +3034,7 @@ holder's end assumes the stall away.
 | PagesHalt | a halt served before a PAGES frame (SEND-PAGES) or at COMMIT-SERVED's start, once a PAGES frame is sent: SERVED-WRITER's finally sends END |
 | RPin, RFetch, RUnpin | OPEN-SNAPSHOT's PIN, FETCHED's FETCH, UNPIN's served branch |
 | RHalt | a halt served in a PIN's wait (PINNED-INTO's abandon sends UNPIN) or a FETCH's (FETCH-INTO's abandon sends nothing; the snapshot's close in the unwind sends UNPIN) |
-| HaltEnd | LOSE from a halt: COMMITTED-INTO's abandon in a COMMIT's wait, or PUT-OUT's send slice the server takes no byte of for a halted task; every waiter woken, the socket shut down both ways |
+| HaltEnd | LOSE from a halt: COMMITTED-INTO's abandon in a COMMIT's wait, or PUT-OUT's send slice that ends with no room in the socket, the server having freed none for SEND-SLICE-MS, for a halted task or while a halted task waits for the send gate (OUTGOING); every waiter woken, the socket shut down both ways |
 | Recv, Eof | the client's reader task: an answer to its waiter by id (DELIVER), dropped when none waits for it; the end of stream waking every waiter with E-SESSION |
 | Loss | a kill, FIN or RST, a write error |
 | SPin, SFetch, SUnpin, STurn, SCommit, SPages, SEnd, Violation, Joined, Ended, Paged | DB:SERVE's connection task: its dispatch, the cancel (TASK:HALT, JOIN, FREE), PAGES', COMMIT's and END's hand-over, the waits for a PAGES chunk's write and END's give back |
@@ -3196,10 +3197,10 @@ sharing its open file description; LISTED is one lock over TRY-LOCK,
 RELEASING+ and UNLOCK; db's gate is one lock over HELD-SERVED and CLOSING.
 Left out: a copy's source; a symbolic link at the path whose target is absent,
 which MAKE-STORE-DIR finds and OPEN-STORE does not, so a create is refused
-missing there; a DETACH halted before it or in its wait, a halted AWAIT-END and
-a loss of the connection: after each the client's call returns without the
-server's end after RELEASING+,
-promising no follow-up; Zen's stop of a serving session, which ends it as End
+missing there; a DETACH halted before it or in its wait, a halted AWAIT-END, a
+loss of the connection and the DETACH of a session a halt lost: after each the
+client's call returns without the server's end after RELEASING+, promising no
+follow-up; Zen's stop of a serving session, which ends it as End
 does; DB:LOST?, which reads the record unguarded and which its caller keeps
 apart from DETACH; another process's flock, which refuses busy as a holder
 outside its finally does; other stores, whose waiters an unlock also wakes and

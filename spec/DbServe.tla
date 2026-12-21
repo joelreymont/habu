@@ -32,9 +32,11 @@
 \* halt served before a PAGES frame or before COMMIT is sent ends the body,
 \* END following the PAGES sent (PagesHalt, or Release before any). Sends go
 \* under a send gate, so each frame is whole and each direction is one
-\* ordered channel; a halted task's send slice the server takes no byte of
-\* loses the session (HaltEnd); a frame it cuts ends the stream, the server
-\* reading the frames before it, then a part frame and the end of stream.
+\* ordered channel; a send slice that ends with no room in the socket, the
+\* server having freed none for SEND-SLICE-MS, from a halted task or while a
+\* halted task waits for the send gate behind it, loses the session
+\* (HaltEnd); a frame it cuts ends the stream, the server reading the frames
+\* before it, then a part frame and the end of stream.
 \* Each request registers its waiter before it sends, so a request and its
 \* wait are one step.
 \*
@@ -98,7 +100,7 @@ EXTENDS Naturals, Sequences
 \* Writers: the client's writer tasks, each asking once. Readers: its
 \* snapshots, each pinning once. Halts: halts of the client's tasks, served
 \* in a request's wait or before a commit's frame, or losing the session
-\* (a COMMIT's wait, a send slice the server takes nothing of). Losses:
+\* (a COMMIT's wait, a send slice that ends with no room). Losses:
 \* the connection's ends (a loss, a writer-task throw, Zen's stop or a
 \* dispatch throw). Collections: the collector's cutovers.
 CONSTANTS Writers, Readers, Halts, Losses, Collections
@@ -316,10 +318,11 @@ PagesHalt(w) ==
                    ghost>>
 
 \* A halt loses the session (LOSE): one served in a COMMIT's wait, or a
-\* halted task's send slice the server takes no byte of (PUT-OUT). Every
-\* waiter is woken with E-SESSION and the socket shut down both ways, so the
-\* client reads no more answers; the frames already sent stay for the
-\* server to read.
+\* send slice that ends with no room in the socket, the server having freed
+\* none for SEND-SLICE-MS, from a halted task or ahead of a halted task's
+\* frame (PUT-OUT). Every waiter is woken with E-SESSION and the socket shut
+\* down both ways, so the client reads no more answers; the frames already
+\* sent stay for the server to read.
 HaltEnd ==
     /\ halts > 0 /\ ~seen
     /\ halts' = halts - 1

@@ -38,7 +38,12 @@
 \    halts deferred, while a commit's pages fill the socket (the server
 \    stopped at its first write of the pages file), whenever the halt
 \    lands, the session is lost, its warn line naming the cut
-\    frame, and the store keeps its last commit.
+\    frame, and the store keeps its last commit; a task halted in its
+\    snapshot, whose close's UNPIN then waits for the send gate behind the
+\    main thread's commit stuck in the full socket (the server stopped
+\    likewise), ends: the commit's slice cut, the session lost, its warn
+\    line naming the halted task's wait, and the store keeps its last
+\    commit.
 \ db-serve-test.f holds, in one process, a halt in a TURN's wait, a second
 \ attach, a mismatch of numbers and the protocol violations.
 \ This file is its own children. `-- server DIR SOCKET` serves DIR's stores
@@ -54,6 +59,7 @@ require src/core/exit-status.f
 require src/lib/test/assert.f
 require src/lib/test/socket.f
 require src/lib/test/stderr.f
+require src/lib/test/wait.f
 require src/lib/adt/result.f
 require src/lib/db.f
 require src/lib/net/tcp4.f
@@ -68,6 +74,7 @@ require src/lib/fmt.f
 require src/lib/le.f
 require src/lib/fd.f
 require src/lib/os-file.f
+require src/lib/os-socket.f
 require src/lib/process.f
 require src/lib/spawn.f
 require src/lib/process-env.f
@@ -136,6 +143,7 @@ variable CLIENT-GROUP
 variable CLIENT-LIFE
 1048576 TASK:TASK CLIENT-TASK
 1048576 TASK:TASK LIFE-TASK
+1048576 TASK:TASK HALTER-TASK
 
 : DIR$ ( -- str ) DIR DIR-U @ >str ;
 : STORES$ ( -- str ) STORES STORES-U @ >str ;
@@ -600,15 +608,18 @@ variable RESUME-U     \ the thread whose killed COMMIT strace cut, else 0
 \ How long a halted task may take to end while the server is stopped,
 \ which the halt cases expect.
 1000000000 constant HALT-NS
-\ CLIENT-TASK halted while the server is stopped, ending within HALT-NS;
-\ else the case fails and the server goes on, so the task ends. Answers
-\ the task's code.
-: HALTED ( -- n )
+\ CLIENT-TASK halted while the server is stopped: whether it ended within
+\ HALT-NS.
+: HALT-ENDED? ( -- bool )
    CLIENT-TASK TASK:HALT  mono-ns {: t0:n :}
    begin CLIENT-TASK TASK:DONE? 0= mono-ns t0 - HALT-NS < and while
       1 >MS TASK:SLEEP
    repeat
-   CLIENT-TASK TASK:DONE? 0= if
+   CLIENT-TASK TASK:DONE? ;
+\ CLIENT-TASK halted, ending within HALT-NS; else the case fails and the
+\ server goes on, so the task ends. Answers the task's code.
+: HALTED ( -- n )
+   HALT-ENDED? 0= if
       s" the halted task did not end within a second" T-FAIL-AS CONTINUE
    then JOINED ;
 \ HALTED with the test's standard error in its log, which a loss's warn
@@ -694,7 +705,61 @@ variable RESUME-U     \ the thread whose killed COMMIT strace cut, else 0
    KEYS FRESH WRITE-STOP SERVER
    ATTACHED ['] MANY-COMMITTER CLIENT-TASK TASK:ACTIVATE
    STOPPED HALTED-LOGGED
-   s" session lost, store alpha: a halted task's send slice the server took no byte of"
+   s" session lost, store alpha: a halted task's send slice ended with no room in the socket"
+   LOGGED 1 T=
+   LOST-AGAIN KEYS STATE 0 T= DETACHED END-CLEAN SERVER-KILLED BY-KILL T= ;
+\ CLIENT-TASK's snapshot, open (SNAPPED set) until a halt, whose unwind
+\ closes it, sending UNPIN.
+variable SNAPPED
+: SNAPSHOT-HELD ( -- )
+   SERVED [: [: 1 SNAPPED atomic! begin TASK:WAIT 0 TASK:HALT-UNWIND again ;]
+   DB:SNAPSHOT ;] DB:WITH-SESSION 0 TASK:RETURN ;
+\ The test process's one socket, its connection to alpha's server, from
+\ /proc/self/fd; any other count fails the case.
+variable SOCKETS
+variable SOCKET-FD
+: SOCKET-ENTRY ( str -- ) {: name:str :}
+   s" /proc/self/fd" name ENTRY-AT FS:JOIN-PATH {: n:n :}
+   0 [: drop ENTRY-AT n >str LINK PATH-CAP SPAN:MAKE FS:READ-LINK ;] catch {: code:n :}
+   code 0<> if drop exit then
+   LINK swap >str s" socket:" STR:STARTS-WITH? 0= if exit then
+   1 SOCKETS +!  name NUMBER SOCKET-FD ! ;
+: CLIENT-SOCKET ( -- n )
+   0 SOCKETS !  s" /proc/self/fd" [: SOCKET-ENTRY ;] FS-LIST:EACH
+   SOCKETS @ 1 <> if s" the test process holds other than one socket" FAILED then
+   SOCKET-FD @ ;
+\ Whether poll(2) finds room to send on fd: on a Linux unix stream socket,
+\ three quarters of its buffer free.
+: ROOM? ( n -- bool ) FD:POLLOUT 0 OS-SOCKET:POLL 1 = swap FD:POLLOUT and 0<> and ;
+\ HALTER-TASK's steps while the main thread commits: once the server is
+\ stopped and the socket shows no room, which the stopped server frees no
+\ more of, a poll(2) of the main thread's, which only PUT-OUT's wait for
+\ room makes there, never ends with room, so the main thread holds the
+\ send gate in that PUT-OUT; then CLIENT-TASK halted, the test's standard
+\ error in its log, and it must end within HALT-NS.
+: HALT-BEHIND ( -- )
+   STOPPED CLIENT-SOCKET {: fd:n :}
+   [: fd ROOM? 0= ;] TEST-WAIT:POLL
+   [: TEST-WAIT:MAIN-POLLING? ;] TEST-WAIT:POLL
+   LOG$ STDERR:CAPTURE [: HALT-ENDED? ;] [: STDERR:;CAPTURE ;] finally
+   0= if s" the halted task did not end within a second" FAILED then
+   JOINED drop ;
+\ HALT-BEHIND on HALTER-TASK. A throw kills the server, which ends the main
+\ thread's commit, as the server going on would only fill the trace pipe
+\ nothing reads with its writes of the commit's pages.
+: HALTER ( -- )
+   ['] HALT-BEHIND catch {: code:n :}
+   code 0<> if SERVER-KILLED drop code throw then 0 TASK:RETURN ;
+: HALT-BEHIND-CASE ( -- )
+   s" a halted task's frame behind a stuck commit's loses the session" T-LABEL
+   KEYS FRESH WRITE-STOP SERVER ATTACHED
+   0 SNAPPED !  ['] SNAPSHOT-HELD CLIENT-TASK TASK:ACTIVATE
+   SNAPPED 1 CLIENT-TASK TEST-WAIT:FOR-CELL
+   ['] HALTER HALTER-TASK TASK:ACTIVATE
+   [: MANY-KEYS NEW-OFFSET VALUES ;] catch {: code:n :}
+   HALTER-TASK TASK:JOIN MATCH result ok OF drop ENDOF err OF throw ENDOF ;MATCH
+   code DB:E-SESSION <> if s" the commit the halted task waited behind was not lost" FAILED then
+   s" session lost, store alpha: a halted task's frame waited behind a send slice that ended with no room"
    LOGGED 1 T=
    LOST-AGAIN KEYS STATE 0 T= DETACHED END-CLEAN SERVER-KILLED BY-KILL T= ;
 
@@ -703,7 +768,8 @@ variable RESUME-U     \ the thread whose killed COMMIT strace cut, else 0
       s" strace is not on PATH: the kill and failure cases inject through it" FAILED
    then
    HOLD-CASE PAGES-CASE COMMITTED-CASE PIN-CASE STEP-CASES EIO-CASE
-   HALT-COMMIT-CASE HALT-FETCH-CASE HALT-PIN-CASE HALT-DETACH-CASE HALT-CUT-CASE ;
+   HALT-COMMIT-CASE HALT-FETCH-CASE HALT-PIN-CASE HALT-DETACH-CASE HALT-CUT-CASE
+   HALT-BEHIND-CASE ;
 : RUN ( -- )
    T-RESET SETUP
    ['] CASES catch {: code:n :}

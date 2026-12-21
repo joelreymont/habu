@@ -431,18 +431,20 @@ ANSWER-CAP HEAD-BYTES + constant SEND-CAP
 \   live --the reader task meets the end of stream, a failed read or an
 \     answer that breaks the protocol; or a send fails: the socket shut
 \     down, every waiter woken--> lost (Eof)
-\   live --a halt served in a COMMIT's wait, or a send slice the server
-\     takes no byte of from a halted task (PUT-OUT): the socket shut down,
-\     every waiter woken--> lost
+\   live --a halt served in a COMMIT's wait, or a send slice that ends
+\     with no room in the socket, the server having freed none for
+\     SEND-SLICE-MS, from a halted task or while a halted task waits for
+\     the send gate (PUT-OUT): the socket shut down, every waiter
+\     woken--> lost
 \   live, lost --DB:DETACH, holding the local writer turn, which no writer
 \     holds or waits for, and the database's gate, no handle open or
 \     opening, so no request waiting: the database marked detached under
 \     that gate; then the socket's sending side shut down and the reader's
-\     end awaited, serving a halt: the server's end of stream, which DB:SERVE
-\     sends once it has listed the session as releasing, or the session's
-\     loss, and for a task already halted nothing; then the socket shut
-\     down, the reader joined, the socket and every cache closed, a halt in
-\     the wait included--> closed
+\     end awaited: the server's end of stream, which DB:SERVE sends once it
+\     has listed the session as releasing, or the session's loss, and for a
+\     halted task, its halt coming before or in the wait, nothing; then the
+\     socket shut down, the reader joined, the socket and every cache
+\     closed, a halt in the wait included--> closed
 \ In lost every waiting request and every later one throws E-SESSION,
 \ stating why the session was lost.
 0 constant C-CONNECTING
@@ -508,6 +510,7 @@ STRUCTURE remote DERIVE addr
    FIELD pages-len n
    BUFFER gate TASK:FACILITY-BYTES
    BUFFER send-gate TASK:FACILITY-BYTES
+   FIELD halted-waits n       \ halted tasks waiting for the send gate
    FIELD out ^u8              \ SEND-CAP bytes
    FIELD in ^u8               \ ANSWER-CAP bytes
    FIELD names ^u8            \ <cache dir>/root, then /pages, PATH-CAP
@@ -531,8 +534,14 @@ CAST: >REMOTE ( n -- ^remote )
 \ Runs body holding the send gate, which every task sending on the
 \ connection takes: frames stay whole and in order, and a halt cuts none
 \ but by losing the session (PUT-OUT). It is never taken under the gate.
+\ A task for which TASK:HALTED? holds counts in halted-waits until it holds
+\ the gate, so the sender ahead of it is cut (PUT-OUT) as it would be.
 : OUTGOING ( R ^remote [ R -- S ] -- S ) {: r:^remote body :}
-   r REMOTE-SEND-GATE span> drop CELL-VIEW body GATE-HELD ;
+   TASK:HALTED? {: halted:bool :}
+   halted if 1 r REMOTE-HALTED-WAITS atomic-add drop then
+   r REMOTE-SEND-GATE span> drop CELL-VIEW
+   [: halted if -1 r REMOTE-HALTED-WAITS atomic-add drop then body execute ;]
+   GATE-HELD ;
 : C-GATED ( R ^cache [ R -- S ] -- S ) {: c:^cache body :}
    c CACHE-GATE span> drop CELL-VIEW body GATE-HELD ;
 
@@ -576,12 +585,14 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 \ Under the send gate: the out buffer's first n bytes written in send
 \ slices (TCP4:SEND-SLICE), a TASK:PAUSE after each that leaves bytes; a
 \ session no longer live sends nothing (the spec's Send on a lost
-\ connection), and a failed write loses it. After a slice the server took
-\ no byte of, a task for which TASK:HALTED? holds (its halt pending or
-\ unwinding, halts deferred or not) loses the session, as a cut frame
-\ breaks the stream, so no frame holds a halted task past SEND-SLICE-MS of
-\ a stalled server; a slice that moved some bytes is flow control, never
-\ cut.
+\ connection), and a failed write loses it. After a slice that ends with
+\ no room in the socket, the server having freed none for SEND-SLICE-MS, a
+\ task for which TASK:HALTED? holds (its halt pending or unwinding, halts
+\ deferred or not), or any task while a halted one waits for the send gate
+\ (OUTGOING), loses the session, as a cut frame breaks the stream, so no
+\ frame, its own or one ahead of it, holds a halted task past
+\ SEND-SLICE-MS of a stalled server; a slice that moved some bytes is flow
+\ control, never cut.
 : PUT-OUT ( n ^remote -- ) {: len:n r:^remote :}
    r REMOTE-STATE atomic@ C-LIVE <> if exit then
    0 begin {: sent:n :}
@@ -590,7 +601,12 @@ CAST: BLEN>N ( NUM:byte-len -- n )
          moved OF BLEN>N sent + ENDOF
          empty OF
             TASK:HALTED? if
-               0 s" a halted task's send slice the server took no byte of" r LOSE exit
+               0 s" a halted task's send slice ended with no room in the socket, the server having freed none for SEND-SLICE-MS"
+               r LOSE exit
+            then
+            r REMOTE-HALTED-WAITS atomic@ 0<> if
+               0 s" a halted task's frame waited behind a send slice that ended with no room in the socket, the server having freed none for SEND-SLICE-MS"
+               r LOSE exit
             then sent ENDOF
          failed OF TCP4:ERRNO>N s" the served store's connection failed a write" r LOSE exit ENDOF
       ;MATCH
@@ -956,8 +972,8 @@ HB-TARGET-LINUX? 0= [if]
 \ waits is decided, and p unlinked, under the gate DELIVER answers under,
 \ so an answered request is never abandoned. A request made in a halt's
 \ cleanup, where no halt is due, waits for its answer. The frame goes
-\ under the send gate, where halts are deferred and PUT-OUT loses the
-\ session only for a halted task's send slice the server takes nothing of;
+\ under the send gate, where halts are deferred and only PUT-OUT's cut,
+\ which loses the session, breaks it;
 \ p is unlinked under the gate however the wait ends, so the reader task
 \ never writes into it once freed. E-SESSION, stated, when the session
 \ is lost first, a halt that is due served before it.
@@ -2844,9 +2860,6 @@ HB-TARGET-LINUX? 0= [if]
 : SERVED-ROOT-NAME ( ^remote -- ) {: r:^remote :}
    r ROOT-AT$ ROOT-NAME r REMOTE-ROOT-LEN @ BYTE-COPY
    r REMOTE-ROOT-LEN @ ROOT-LENGTH ! ;
-\ Runs body; when body throws, runs undo, then throws on.
-: THROW-UNDONE ( R [ R -- S ] [ -- ] -- S ) {: body undo :}
-   body catch {: code:n :} code 0<> if undo execute code throw then ;
 \ Runs body; when body unwinds, by a throw or by a halt whose unwind began
 \ in it, runs undo once, and the throw or halt goes on as it came. A halt
 \ passes every catch: the catch undoes a throw, the finally a halt. A run
@@ -2854,7 +2867,7 @@ HB-TARGET-LINUX? 0= [if]
 \ halt there. undo serves no halt, so none begins in it to run it twice.
 : ON-UNWIND ( R [ R -- S ] [ -- ] -- S ) {: body undo :}
    TASK:HALT-UNWINDING? {: before:bool :}
-   [: body undo THROW-UNDONE ;]
+   [: body catch dup 0<> if undo execute throw then drop ;]
    [: before 0= TASK:HALT-UNWINDING? and if undo execute then ;] finally ;
 \ In the active handle, counted (HANDLE+), its root record in MANIFEST: the
 \ handle opened on token's cache, pin id kept, a snapshot's reader; DATA a
@@ -4785,7 +4798,7 @@ private
    HEAP:ALLOCATOR ANSWER-CAP ALLOC:BYTES drop r REMOTE-IN !
    HEAP:ALLOCATOR PATH-CAP 2 * ALLOC:BYTES drop r REMOTE-NAMES !
    C-CONNECTING r REMOTE-STATE !  NULL-PTR r REMOTE-READER !
-   0 r REMOTE-READ-END !  0 r REMOTE-CLOSING !  r ;
+   0 r REMOTE-READ-END !  0 r REMOTE-CLOSING !  0 r REMOTE-HALTED-WAITS !  r ;
 \ The record's connection, caches and cache directory closed and the
 \ record freed; nothing else holds them.
 : FREE-REMOTE ( ^remote -- ) {: r:^remote :}
@@ -4814,18 +4827,14 @@ private
 : CLOSING ( ^remote -- bool ) {: r:^remote :}
    r REMOTE-HANDLES @ 0<> if false exit then
    C-CLOSED r REMOTE-STATE atomic!  true ;
-\ Waits, serving a halt, until the reader task's loop has ended: at the
-\ server's end of stream, or at once for a session already lost. A task
-\ for which TASK:HALTED? holds, its halt unwinding or pending where it is
-\ not served (a callback, a DEFER-ENTER section), waits for nothing: the
-\ server's end only serves an attach after it, which a halt does not
-\ promise.
+\ Waits until the reader task's loop has ended: at the server's end of
+\ stream, or at once for a session already lost. A task for which
+\ TASK:HALTED? holds, its halt coming before or in the wait, waits for
+\ nothing, its halt served after: the server's end only serves an attach
+\ after it, which a halt does not promise.
 : AWAIT-READER ( ^remote -- ) {: r:^remote :}
    TASK:SELF r REMOTE-CLOSER !  1 r REMOTE-CLOSING atomic!
-   begin
-      0 TASK:HALT-UNWIND
-      TASK:HALTED? 0= r REMOTE-READ-END atomic@ 0= and
-   while TASK:WAIT repeat ;
+   begin TASK:HALTED? 0= r REMOTE-READ-END atomic@ 0= and while TASK:WAIT repeat ;
 \ The session's end, the reader gone: the socket shut down, which ends a
 \ reader a halt left reading, the reader joined, db unattached, its map
 \ dropped and its paths emptied, and the record freed.
@@ -4888,10 +4897,12 @@ public
 \ attached, a halt served in a request's wait drops the request inside
 \ the protocol, the session serving on: a TURN by END, a PIN by UNPIN, a
 \ FETCH by nothing; one served before a commit's COMMIT is sent aborts the
-\ transaction. A halt in a COMMIT's wait, or a halted task's send slice
-\ the server takes no byte of within TCP4:SEND-SLICE-MS, which may cut a
-\ frame, loses the session, and every request on it then throws E-SESSION
-\ stating which. A request made in a halt's cleanup waits for its answer.
+\ transaction. A halt in a COMMIT's wait, or a send slice that ends with
+\ no room in the socket, the server having freed none for
+\ TCP4:SEND-SLICE-MS, from a halted task or while a halted task waits
+\ behind it to send, which may cut a frame, loses the session, and every
+\ request on it then throws E-SESSION stating which. A request made in a
+\ halt's cleanup waits for its answer.
 : ATTACH ( ^route str str str ^database -- bool )
    {: at:^route name:str dir:str token:str db:^database :}
    db DATABASE-SERVED @ NULL-PTR <> if E-STATE throw then
@@ -4910,18 +4921,20 @@ public
    then
    r db DATABASE-SERVED !  true ;
 \ Ends db's session and drops its caches: the socket's sending side shut
-\ down and the server's end of stream awaited, serving a halt, so the
-\ server has begun releasing the store and an ATTACH right after is not
-\ refused busy; a lost session ends that wait, and a halt ends it with the
-\ rest done, as does a halt that came before DETACH (DETACH in a halt's
-\ cleanup), which awaits no end, so an ATTACH right after either may be
-\ refused busy; then the reader task joined, the socket and every cache
-\ closed, db unattached and detached, its paths, which named the freed
-\ caches, emptied, so SNAPSHOT, WRITE and START-GC on it are E-STATE until
-\ it is configured or attached again. It holds db's writer turn while it
-\ closes, so a writer that arrives meanwhile waits and then finds db
-\ detached; it decides to close under db's gate, where a snapshot's open
-\ counts its handle, so an open that comes after that decision is E-STATE.
+\ down and the server's end of stream awaited, so the server has begun
+\ releasing the store and an ATTACH right after is not refused busy; a
+\ lost session ends that wait, and a halt ends it with the rest done, as
+\ does a halt that came before DETACH (DETACH in a halt's cleanup), which
+\ awaits no end, so an ATTACH right after a halted DETACH, or after the
+\ DETACH of a session a halt lost (DB:LOST?), whose server has yet to read
+\ its end, may be refused busy; then the reader task joined, the socket
+\ and every cache closed, db unattached and detached, its paths, which
+\ named the freed caches, emptied, so SNAPSHOT, WRITE and START-GC on it
+\ are E-STATE until it is configured or attached again. It holds db's
+\ writer turn while it closes, so a writer that arrives meanwhile waits
+\ and then finds db detached; it decides to close under db's gate, where a
+\ snapshot's open counts its handle, so an open that comes after that
+\ decision is E-STATE.
 \ E-STATE while a task holds or waits for the writer turn (a writer from
 \ taking it to the end of its TURN) or a handle of db is open or opening;
 \ and for a db not attached. Its first test leaves a db never configured,
@@ -4932,10 +4945,10 @@ public
 \ Whether db's session is lost (the session machine's lost, above): true
 \ once its reader task has met the server's end of stream, a failed read or
 \ an answer that breaks the protocol, or a send on it has failed, or a
-\ halt has ended a COMMIT's wait or a halted task's send slice the server
-\ took no byte of, each through LOSE, so every store call on db throws
-\ E-SESSION; false for a local database, a detached one and a live
-\ session. It reads the state
+\ halt has ended a COMMIT's wait, or a send slice that ended with no room
+\ in the socket, the server having freed none for SEND-SLICE-MS, from a
+\ halted task or while a halted task waited to send, each through LOSE, so every store call on db throws E-SESSION; false for a
+\ local database, a detached one and a live session. It reads the state
 \ those set and asks the server nothing, so a caller between store calls
 \ learns the server went away. Not while a DETACH of db runs, which frees
 \ the session it reads.
