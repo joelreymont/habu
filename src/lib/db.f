@@ -501,6 +501,8 @@ STRUCTURE remote DERIVE addr
                               \ each: names nothing makes
    BUFFER granted GRANTED-BYTES
    BUFFER name 64             \ a cache file's name where there is no O_TMPFILE
+   FIELD store-len n          \ the store's name, which ATTACH keeps before
+   BUFFER store 255           \ the record is shared
 ;STRUCTURE
 CAST: >REMOTE ( n -- ^remote )
 : OWNER ( ^cache -- ^remote ) CACHE-OWNER @ >REMOTE ;
@@ -522,17 +524,37 @@ CAST: >REMOTE ( n -- ^remote )
    c CACHE-GATE span> drop CELL-VIEW body GATE-HELD ;
 
 \ Under the gate: a live session lost (spec Eof), errno e and why kept,
-\ every waiting request's task woken to throw E-SESSION.
-: MARK-LOST ( n str ^remote -- ) {: e:n why:str r:^remote :}
-   r REMOTE-STATE atomic@ C-LIVE <> if exit then
+\ every waiting request's task woken to throw E-SESSION: true; false for
+\ a session not live: connecting, lost already, or closed by DB:DETACH.
+: MARK-LOST ( n str ^remote -- bool ) {: e:n why:str r:^remote :}
+   r REMOTE-STATE atomic@ C-LIVE <> if false exit then
    why r REMOTE-WHY !  e r REMOTE-ERRNO !  C-LOST r REMOTE-STATE atomic!
    r REMOTE-FIRST @ begin dup NULL-PTR <> while
       dup PENDING-TASK @ TASK:WAKE PENDING-NEXT @
-   repeat drop ;
-\ The session lost, then its socket shut down, so the server ends it too.
+   repeat drop true ;
+: STORE-NAME! ( str ^remote -- ) {: name:str r:^remote :}
+   name STR:DATA r REMOTE-STORE span> drop name STR:LEN BYTE-COPY
+   name STR:LEN r REMOTE-STORE-LEN ! ;
+: STORE-NAME$ ( ^remote -- str )
+   dup REMOTE-STORE span> drop swap REMOTE-STORE-LEN @ >str ;
+\ The loss's warn line, its why and errno e's text as E-SESSION states
+\ them: `session lost, store <name>: <why>[: <errno text> (errno <e>)]`.
+: LOSS-LINE ( n str ^remote -- ) {: e:n why:str r:^remote :}
+   LOG:WARN s" served-store" LOG:LINE
+   s" session lost, store " LOG:TEXT+ r STORE-NAME$ LOG:TEXT+
+   s" : " LOG:TEXT+ why LOG:TEXT+
+   e 0<> if
+      s" : " LOG:TEXT+ e FS:ERRNO$ LOG:TEXT+
+      s"  (errno " LOG:TEXT+ e LOG:INT+ s" )" LOG:TEXT+
+   then LOG:;LINE ;
+\ The session lost, then its socket shut down, so the server ends it too;
+\ the loss of a live session logged once (LOSS-LINE), outside the gate.
+\ DB:DETACH marks the session closed before it ends the stream, so the
+\ end it asks for logs nothing.
 : LOSE ( n str ^remote -- ) {: e:n why:str r:^remote :}
    r [: e why r MARK-LOST ;] GUARDED
-   r REMOTE-CONN @ TCP4:BOTH TCP4:SHUTDOWN drop ;
+   r REMOTE-CONN @ TCP4:BOTH TCP4:SHUTDOWN drop
+   if e why r LOSS-LINE then ;
 \ Throws E-SESSION stating why the session was lost.
 : ENDED ( ^remote -- ) {: r:^remote :}
    r REMOTE-ERRNO @ r REMOTE-WHY @ E-SESSION STATED-STOP ;
@@ -4759,7 +4781,7 @@ public
    db DATABASE-SERVED @ NULL-PTR <> if E-STATE throw then
    name CHECK-NAME
    url ROUTE {: address:n port:n path:str where:str :}
-   REMOTE-NEW {: r:^remote :}
+   REMOTE-NEW {: r:^remote :}  name r STORE-NAME!
    \ A finally, not a catch, as a halt passes every catch.
    [: dir r CACHE-DIR!  address port path where name token r ATTACHED
       dup if C-LIVE r REMOTE-STATE atomic! then ;]

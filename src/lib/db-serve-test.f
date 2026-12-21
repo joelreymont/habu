@@ -58,11 +58,11 @@
 \ it was before both; DETACH with a snapshot open is E-STATE, as
 \ is DETACH while a task holds the local writer turn, as a writer does
 \ before it sends TURN, which closes once that task gives the turn back
-\ (DB's WITH-TURN, which the test exports); a snapshot's open, made while
-\ DETACH waits to decide whether it closes, is E-STATE and DETACH closes
-\ (Linux only: the case reads the threads blocked on each gate); a halt in a
-\ TURN's wait (the writer lock held by the test's own
-\ writer), once the server's debug line shows the TURN read, sends END,
+\ (DB's WITH-TURN, which the test exports), logging no loss; a snapshot's
+\ open, made while DETACH waits to decide whether it closes, is E-STATE
+\ and DETACH closes (Linux only: the case reads the threads blocked on
+\ each gate); a halt in a TURN's wait (the writer lock held by the test's
+\ own writer), once the server's debug line shows the TURN read, sends END,
 \ and the next TURN is granted; the server's task halted and killed while
 \ a TURN so waits makes that call and every later one E-SESSION, a store
 \ fault; a 403 answer to the upgrade is E-DENIED naming the status line,
@@ -75,15 +75,16 @@
 \ and answers nothing ends it within a second, the connection closed;
 \ DB:LOST? of a local database is false, and of an attached one false
 \ while its session is live and true soon after the server's stop ends
-\ it, its client making no call; an ATTACH at once after a DETACH is
-\ granted, ROUNDS rounds. DROP-SERVED of a store written and detached
-\ removes its directory and a CREATE-SERVED of the name makes it anew,
-\ empty; one while another session holds the store is E-BUSY and leaves it
-\ whole; one of a name no store has is E-STORE-NAME; one at once after a
-\ DETACH of the store succeeds, ROUNDS rounds. A DETACH while the
-\ session's collector verifies the store (Linux), copies it or checks the
-\ new tree ends that step: its files as they were, no pair left, nothing
-\ published, no warning.
+\ it, its client making no call and logging the loss once at warn, with
+\ the store's name and why, which its DETACH adds nothing to; an ATTACH at
+\ once after a DETACH is granted, ROUNDS rounds. DROP-SERVED of a store
+\ written and detached removes its directory and a CREATE-SERVED of the
+\ name makes it anew, empty; one while another session holds the store is
+\ E-BUSY and leaves it whole; one of a name no store has is E-STORE-NAME;
+\ one at once after a DETACH of the store succeeds, ROUNDS rounds. A
+\ DETACH while the session's collector verifies the store (Linux), copies
+\ it or checks the new tree ends that step: its files as they were, no
+\ pair left, nothing published, no warning.
 \ A drop at once after such a DETACH succeeds, with no collector warning,
 \ and the store made again attaches empty, with no pair of that
 \ collection. COPY-SERVED of a store while another session holds
@@ -1058,7 +1059,8 @@ variable TURN-GO
    OTHER [: 1 TURN-TAKEN !  [: TURN-GO @ 0<> ;] TEST-WAIT:POLL ;] WITH-TURN
    0 TASK:RETURN ;
 \ DETACH while the task holds the turn is E-STATE; once it gives the turn
-\ back DETACH closes, and OTHER attaches again for the cases after.
+\ back DETACH closes, the session's end in the log and no loss, and
+\ OTHER attaches again for the cases after.
 : TURN-DETACH-CASE ( -- )
    s" DETACH while a task holds the local writer turn" T-LABEL
    0 TURN-TAKEN !  0 TURN-GO !  ['] TURN-HOLD SECOND-TASK TASK:ACTIVATE
@@ -1066,7 +1068,10 @@ variable TURN-GO
    [: OTHER DB:DETACH ;] DB:E-STATE TTHROWSQ
    1 TURN-GO !  SECOND-TASK JOINED
    s" DETACH once the turn is given back" T-LABEL
-   OTHER DB:DETACH FIRST-TASK JOINED
+   s" detach.log" LOG$ STDERR:CAPTURE
+   [: OTHER DB:DETACH FIRST-TASK JOINED ;] [: STDERR:;CAPTURE ;] finally
+   s" detach.log" LOG$ s" info served-store: session end, store beta" LOGGED 1 T=
+   s" detach.log" LOG$ s" session lost" LOGGED 0 T=
    FIRST-TASK OTHER ATTACH-AS TTRUE ;
 HB-TARGET-LINUX? [if]
 \ A snapshot's open of OTHER after DETACH has decided to close it, met in
@@ -1243,6 +1248,9 @@ variable UPDATES-DONE
 : SERVE-HTTP-STOPPABLE ( -- )
    ACCEPTED {: conn:TCP4:connection :} conn READ-REQUEST
    conn s" " DIR$ [: STOP-ASKED @ 0<> ;] DB:SERVE 0 TASK:RETURN ;
+\ The client's line for beta's session that the server's stop ended.
+: LOSS$ ( -- str )
+   S\" warn served-store: session lost, store beta: the server ended the served store's session\n" ;
 \ Whether OTHER reads lost within five seconds, no store call made.
 : LOST-SOON ( -- bool )
    mono-ns {: t0:n :}
@@ -1251,7 +1259,8 @@ variable UPDATES-DONE
    repeat OTHER DB:LOST? ;
 \ LOST? of a local database, and of OTHER attached to beta while live and
 \ once the server's stop has ended its session (STOPPED-SOON, as in
-\ STOP-CASE), the client making no call; OTHER is then detached.
+\ STOP-CASE), the client making no call; OTHER is then detached. The
+\ client's log holds the loss's one line, which the DETACH adds nothing to.
 : LOST-CASE ( -- )
    s" LOST? of a local database" T-LABEL
    LOCAL DB:LOST? TFALSE
@@ -1260,13 +1269,14 @@ variable UPDATES-DONE
    URL$ s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH TTRUE
    OTHER DB:LOST? TFALSE
    s" lost.log" LOG$ STDERR:CAPTURE
-   ['] STOPPED-SOON [: STDERR:;CAPTURE ;] finally
+   [: STOPPED-SOON LOST-SOON OTHER DB:DETACH ;] [: STDERR:;CAPTURE ;] finally
+   TTRUE
    FIRST-TASK TASK:DONE? dup TTRUE
    if FIRST-TASK JOINED else FIRST-TASK TASK:HALT FIRST-TASK TASK:KILL then
    s" lost.log" LOG$ s" info served-store: session end, store beta" LOGGED 1 T=
    s" lost.log" LOG$ s" , ended at the server's stop" LOGGED 1 T=
-   LOST-SOON TTRUE
-   OTHER DB:DETACH
+   s" lost.log" LOG$ LOSS$ LOGGED 1 T=
+   s" lost.log" LOG$ s" session lost" LOGGED 1 T=
    HB-TARGET-LINUX? if CACHE-FDS 0 T= then ;
 \ A silent server's end: SILENT-READ set once the handshake it reads is
 \ in, then the client's end of stream awaited and the connection closed.
