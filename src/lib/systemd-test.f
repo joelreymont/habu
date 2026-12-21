@@ -4,6 +4,7 @@ HB-TARGET-LINUX? ?TARGET
 
 require src/lib/string.f
 require src/lib/test/assert.f
+require src/lib/test/socket.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/fmt.f
@@ -89,12 +90,7 @@ variable ABSTRACT-FD
 
 : SETUP ( -- )
    FS:CLEANUP-RESET
-   s" HB_SOCK_TMP" GETENV drop dup STR:LEN 0 > if
-      SOCKETS!
-   else
-      drop s" habu-sd" FS:MKTEMP-DIR SOCKETS!
-      SOCKETS$ FS:CLEANUP-TREE+
-   then
+   TEST-SOCKET:DIR SOCKETS!
    s" habu-sd-" GOT NAMED {: u:n :}
    SOCKETS$ GOT u >str BOUND FS:JOIN-PATH BOUND-U !
    s" habu-sd-missing-" GOT NAMED {: v:n :}

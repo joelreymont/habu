@@ -1,15 +1,14 @@
-\ unix-test.f - unix-domain stream sockets bound in the pool's short
-\ HB_SOCK_TMP, else under TMPDIR: one task binds, connects, accepts and
-\ carries bytes both ways, since a connect completes once the listener's
-\ queue takes it.
+\ unix-test.f - unix-domain stream sockets bound in TEST-SOCKET:DIR: one
+\ task binds, connects, accepts and carries bytes both ways, since a connect
+\ completes once the listener's queue takes it.
 \ Run: bin/hb --load src/lib/net/unix-test.f
 require src/lib/test/assert.f
+require src/lib/test/socket.f
 require src/lib/string.f
 require src/lib/num-types.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/ffi-abi.f
-require src/os/env-base.f
 require src/lib/net/tcp4.f
 require src/lib/net/unix.f
 require src/lib/time.f
@@ -256,12 +255,9 @@ HB-TARGET-WINDOWS? [if]
    s STR:DATA DIR s STR:LEN BYTE-COPY s STR:LEN DIR-U ! ;
 
 
-\ A gate test's TMPDIR leaves sun_path no room; HB_SOCK_TMP is short.
 : SETUP ( -- )
    FS:CLEANUP-RESET
-   s" HB_SOCK_TMP" GETENV drop dup STR:LEN 0 > if DIR! exit then
-   drop s" habu-unix" FS:MKTEMP-DIR DIR!
-   DIR$ FS:CLEANUP-TREE+ ;
+   TEST-SOCKET:DIR DIR! ;
 
 
 : RUN ( -- )

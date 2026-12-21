@@ -15,6 +15,7 @@ require src/lib/net/http-router.f
 require src/lib/net/http-static.f
 require src/lib/test/assert.f
 require src/lib/test/wait.f
+require src/lib/test/socket.f
 require src/lib/prelude.f
 require src/lib/string.f
 require src/lib/string-option.f
@@ -3854,12 +3855,8 @@ create LOCK-PATH PATH-CAP allot   variable LOCK-PATH-U
 : LOCK$ ( -- str ) LOCK-PATH LOCK-PATH-U @ >str ;
 
 
-\ HB_SOCK_TMP is short where a gate test's TMPDIR leaves sun_path no room; else
-\ /tmp, since others may write a directory above TMPDIR, which HTTP rejects.
 : SOCK-DIR! ( -- )
-   s" HB_SOCK_TMP" GETENV drop dup STR:LEN 0= if
-      drop s" /tmp" s" habu-http" FS:MKTEMP-DIR-IN dup FS:CLEANUP-TREE+
-   then {: dir:str :}
+   TEST-SOCKET:DIR {: dir:str :}
    dir STR:DATA SOCK-DIR dir STR:LEN BYTE-COPY
    dir STR:LEN SOCK-DIR-U !
    SOCK-DIR SOCK-DIR-U @ >str s" http-test.sock" SOCK-PATH FS:JOIN-PATH

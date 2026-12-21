@@ -2,7 +2,7 @@
 \ label SECRET:LINUX-ITEM! binds, against a private D-Bus session bus and a
 \ gnome-keyring-daemon on it, unlocked with a fixed password: both this
 \ process's children, given only a scratch HOME and XDG directories (sockets
-\ under HB_SOCK_TMP), and killed whatever the cases do. This process reaches
+\ in TEST-SOCKET:DIR), and killed whatever the cases do. This process reaches
 \ the bus through DBUS_SESSION_BUS_ADDRESS, set before its first SECRET call,
 \ so no case reaches the user's keyring. secret-tool is the other client.
 \ Fails on: a write secret-tool cannot look up under the bound keys, or that
@@ -26,6 +26,7 @@ require src/lib/process.f
 require src/lib/process-env.f
 require src/lib/process-command.f
 require src/lib/test/stderr.f
+require src/lib/test/socket.f
 require src/lib/vector.f
 require src/lib/heap.f
 require src/lib/ffi-abi.f
@@ -103,16 +104,9 @@ NO-PID KEY-PID !
    s" secret-tool" SECRET-TOOL TOOL SECRET-TOOL-U ! ;
 
 
-\ The bus and keyring sockets go under HB_SOCK_TMP, the short directory a gate
-\ pool gives each test: sun_path holds 108 bytes and TMPDIR there about 100.
 : SOCKETS-MAKE ( -- )
-   s" HB_SOCK_TMP" GETENV drop dup STR:LEN 0 > if
-      s" kr" FS:MKTEMP-DIR-IN
-   else
-      drop s" habu-kr" FS:MKTEMP-DIR
-   then {: dir:str :}
-   dir STR:DATA SOCKETS dir STR:LEN BYTE-COPY dir STR:LEN SOCKETS-U !
-   SOCKETS$ FS:CLEANUP-TREE+ ;
+   TEST-SOCKET:DIR {: dir:str :}
+   dir STR:DATA SOCKETS dir STR:LEN BYTE-COPY dir STR:LEN SOCKETS-U ! ;
 
 : CONF+ ( str -- ) CONF CODEGEN:APPEND-STRING ;
 

@@ -1,5 +1,5 @@
-\ udp-test.f - unix datagram sockets bound in the pool's short HB_SOCK_TMP,
-\ else under TMPDIR, and abstract names.
+\ udp-test.f - unix datagram sockets bound in TEST-SOCKET:DIR, and abstract
+\ names.
 \
 \ A unix datagram is queued before sendto returns, so every receive is one
 \ try at a window of 0 or less and AIO never starts.
@@ -7,6 +7,7 @@
 \ Off on Windows: it has no unix-domain datagram socket.
 HB-TARGET-WINDOWS? 0= [if]
 require src/lib/test/assert.f
+require src/lib/test/socket.f
 require src/lib/string.f
 require src/lib/num-types.f
 require src/lib/span.f
@@ -15,7 +16,6 @@ require src/lib/vector.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/fmt.f
-require src/os/env-base.f
 require src/lib/net/udp.f
 require src/lib/net/unix.f
 require src/core/exit-status.f
@@ -289,12 +289,9 @@ HB-TARGET-MACOS? [if]
    s STR:DATA DIR s STR:LEN BYTE-COPY s STR:LEN DIR-U ! ;
 
 
-\ A gate test's TMPDIR leaves sun_path no room; HB_SOCK_TMP is short.
 : SETUP ( -- )
    FS:CLEANUP-RESET
-   s" HB_SOCK_TMP" GETENV drop dup STR:LEN 0 > if DIR! exit then
-   drop s" habu-udp" FS:MKTEMP-DIR DIR!
-   DIR$ FS:CLEANUP-TREE+ ;
+   TEST-SOCKET:DIR DIR! ;
 
 
 : RUN ( -- )
