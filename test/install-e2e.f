@@ -151,7 +151,7 @@ variable TREES-N
 
 : WRITE-A ( -- )
    TREE-A$ COPY-TREE
-   s" test" CARRY-DIR
+   INTO$ s" test/install-e2e.f" S\" \\ a test the install leaves out\n" PUT
    s" src/install-race-x.f" S\" : RACE-X ( -- n ) 1 ;\n" RACE!
    s" src/install-race-y.f" S\" : RACE-Y ( -- n ) 1 ;\n" RACE!
    s" REVISION" REV-A RACE! ;

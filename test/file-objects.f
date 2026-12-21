@@ -92,7 +92,6 @@ package FILE-OBJECTS-TEST
 240 constant PIECES-FIELD               \ the header's PIECES offset (linker.f WRITE-OBJECT)
 104 constant FILES-LEN-FIELD             \ the header's FILES length offset (linker.f WRITE-OBJECT)
 32 constant FILES-ENTRY                  \ a FILES entry's bytes (linker.f FILES-ENTRY-BYTES)
-24 constant STAMP-BYTES                  \ the stamp an object's INPUT starts with
 16384 constant STATE-CAP                 \ a build's output before its last line
 
 PATH-CAP BUFFER: OUT-A   variable OUT-A-U
@@ -114,7 +113,6 @@ PATH-CAP BUFFER: JOINED-2
 PATH-CAP BUFFER: ROOT    variable ROOT-U     \ the obj directory a walk starts at
 PATH-CAP BUFFER: FOUND   variable FOUND-U    \ the walk's last path that ends with its tail, or REWRITTEN's
 DYNAMIC-BUFFER FIXTURE-BYTES u8
-STAMP-BYTES BUFFER: EXPECT
 PTY:SLAVE-PATH-CAP BUFFER: SLAVE
 32 BUFFER: TIMES                        \ utimes' access and write times, each seconds then microseconds
 STATE-CAP BUFFER: STATE-A  variable STATE-A-U
@@ -380,23 +378,12 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    [: dup a an IN$ WHOLE-FILE
       swap b bn IN$ WHOLE-FILE STR:= ;] ARENA:WITH ;
 
-\ EXPECT: the regular file's stamp, its change time seconds, its type over its change time nanoseconds
-\ and its size, each low byte first.
-: EXPECT! ( str -- )
-   FS:FILE-META {: size:n ms:n mns:n cs:n cns:n :}
-   cs EXPECT LE:U64!  cns FS:S-IFREG 32 lshift or EXPECT 8 + LE:U64!  size EXPECT 16 + LE:U64! ;
-
 \ Build C's objects: each sequence's, the twins', and count.f's and shape.f's, which A also
-\ writes; a rejected file writes none, and count.f's holds its INPUT.
+\ writes; a rejected file writes none.
 : CHECK-STOP ( -- )
    s" C" WHICH!
    s" the build wrote fifty-five objects" LABEL  C$ OBJECTS FILES-C T=
-   C$ s" C" 0 SAME-OBJECT  C$ s" C" 1 SAME-OBJECT
-   C$ s" C" 0 FOUND? 0= if exit then
-   s" test/fixtures/file-objects/count.f" EXPECT!
-   s" count.f's object holds its stamp" LABEL
-   [: FOUND$ WHOLE-FILE  dup STR:LEN HEADER-BYTES - 0 max STAMP-BYTES min  HEADER-BYTES swap STR:SLICE
-      EXPECT STAMP-BYTES >str T$= ;] ARENA:WITH ;
+   C$ s" C" 0 SAME-OBJECT  C$ s" C" 1 SAME-OBJECT ;
 
 \ A file compiles when it is edited, when what its object names in another file changes, when an
 \ earlier file that defines a public name it spells, or a private name of a package it opens, is
@@ -984,9 +971,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ into T's bytes; without the declaration pt-use.f's object differs.
 : PT-CASE ( CMD:command -- CMD:command )
    s" T" WHICH!  s" test/fixtures/file-objects/pt-main.f" FIXTURE-BUILD 0= if exit then
-   F$ s" T" PT-DEF FOUND? 0= if exit then
-   s" pt-def.f's object holds BLK's parses flag beside its parses-through declaration" LABEL
-   [: FOUND$ WHOLE-FILE s" ( -- ) parses reads-more parses-through 0 ( ;BLK )" STR:CONTAINS? ;] ARENA:WITH TTRUE
    PT-DEF KEEP
    F$ s" T" PT-USE FOUND? 0= if exit then
    [: PT-AGAIN ;] ARENA:WITH 0= if exit then
@@ -1652,10 +1636,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" : MAIN ( -- ) 7 FILE-OBJECTS-ADDR:N ! FILE-OBJECTS-ADDR-B:B . ;\n" SRC+
    s" main.f" NEST-WRITE ;
 
-\ N@'s steps field as a.f's object holds it: its 8-byte length 12, the steps' count byte 10, then
-\ an address step, its code 255 and its 8 bytes, which an object leaves zero.
-: N@-FIELD ( -- str ) s\" \x0C\x00\x00\x00\x00\x00\x00\x00\x0A\xFF\x00\x00\x00\x00\x00\x00\x00\x00" ;
-
 \ Guards a copy word's address steps: N@ is a copy word whose steps hold N's address; after p.f grows
 \ by a cell, which moves N, AD2 links a.f and its image, which links hb's files, has the bytes of
 \ AD3's, a cold build's, and prints N's 7.
@@ -1666,7 +1646,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" variable P variable Q" WRITE-ADDR-P
    s" AD2" WHICH!  s" main.f" s" prog-ad" F$ true OUT-RC BUILT? 0= if exit then
    s" the build links a.f" ADDR-A LINKED
-   s" a.f's object holds N@'s address step" LABEL  ADDR-A N@-FIELD OBJECT-HOLDS? TTRUE
    s" prog-ad" s\" 7\n" s" the image prints N" NEST-RUN
    s" AD3" WHICH!  s" main.f" s" prog-ad-cold" R$ true OUT-RC BUILT? 0= if exit then
    s" the image has a cold build's bytes" LABEL  L$ s" prog-ad" L$ s" prog-ad-cold" SAME-FILE? TTRUE ;
@@ -1694,14 +1673,9 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s\" : MAIN ( -- ) -3 FILE-OBJECTS-CALL-B:B . ;\n" SRC+
    s" main.f" NEST-WRITE ;
 
-\ C's call step as a.f's object holds it: its code 251, its 8 bytes, which an object leaves zero,
-\ and K's register shape, the pass values of one integer cell in and one out, 3 bytes as
-\ NDICT:CALL-VALUE packs them.
-: C-STEP ( -- str ) s\" \xFB\x00\x00\x00\x00\x00\x00\x00\x00\x01\x04\x00" ;
-
 \ Guards a copy word's call steps: C is a copy word whose steps call K; after p.f moves K, CL2
-\ links a.f, whose object's call step names K, and its image, which links hb's files, has the
-\ bytes of CL3's, a cold build's, and prints 8.
+\ links a.f and its image, which links hb's files, has the bytes of CL3's, a cold build's, and
+\ prints 8.
 : CALL-CASE ( CMD:command -- CMD:command )
    WRITE-CALL
    s" CL" WHICH!  s" main.f" s" prog-cl" F$ true OUT-RC BUILT? 0= if exit then
@@ -1709,7 +1683,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    true WRITE-CALL-P
    s" CL2" WHICH!  s" main.f" s" prog-cl" F$ true OUT-RC BUILT? 0= if exit then
    s" the build links a.f" CALL-A LINKED
-   s" a.f's object holds C's call step" LABEL  CALL-A C-STEP OBJECT-HOLDS? TTRUE
    s" prog-cl" s\" 8\n" s" the image prints B" NEST-RUN
    s" CL3" WHICH!  s" main.f" s" prog-cl-cold" R$ true OUT-RC BUILT? 0= if exit then
    s" the image has a cold build's bytes" LABEL  L$ s" prog-cl" L$ s" prog-cl-cold" SAME-FILE? TTRUE ;

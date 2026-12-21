@@ -471,6 +471,17 @@ HB-TARGET-X86-64? [if]
       at i 2 * cells + AT name HOLDS? if at i 2 * 1+ cells + AT + then
    loop ;
 
+\ Whether the profile names a word whose name starts with prefix.
+: NAMED-UNDER? ( str -- bool ) {: prefix:str :}
+   RECORDS begin dup 8 AT < while
+      dup AT 2 = if dup NAME prefix STR:STARTS-WITH? if drop true exit then then
+      NEXT
+   repeat drop false ;
+
+\ The profile names the word named name: HELD-IN answers 0 for a name it
+\ lacks, so a bound on a renamed word would hold.
+: KNOWN ( str -- ) {: name:str :}  name T-LABEL  name NAMED? TTRUE ;
+
 \ The checker's tables are the memory ARENA-PAGES' words map, bounded in the
 \ 16 kB pages the counts below were taken in: a finer page holds no more.
 $4000 constant COARSE
@@ -481,6 +492,8 @@ $4000 constant COARSE
 : SMALL ( str -- ) {: dir:str :}
    dir s" empty.prof" s" test/fixtures/memory-profile/empty.f" PROFILED
    s" empty's status" T-LABEL  0 T=
+   s" REQUIRES:STAMP" KNOWN
+   s" ARENA-PAGES:" T-LABEL  s" ARENA-PAGES:" NAMED-UNDER? TTRUE
    112 AT s" REQUIRES:STAMP" HELD-IN {: ids:n :}
    ndict@ cells COARSE + 1- COARSE / COARSE * {: room:n :}
    s" an empty program's file runs hold at most a cell for each record" T-LABEL
@@ -517,18 +530,22 @@ $10000 constant GRAIN                 \ USIGS-GRAIN
 : FILED ( str -- ) {: dir:str :}
    dir s" files.prof" s" test/fixtures/memory-profile/files.f" PROFILED
    s" files' status" T-LABEL  0 T=
+   s" CHECK:USIGS-GROW" KNOWN  s" CHECK:UIX-ENT-GROW" KNOWN
+   s" CHECK:CHX-ENT-GROW" KNOWN
    112 AT s" CHECK:USIGS-GROW" HELD-IN  112 AT s" CHECK:UIX-ENT-GROW" HELD-IN +
    112 AT s" CHECK:CHX-ENT-GROW" HELD-IN +  112 AT s" CHECK:NORET-ENSURE" HELD-IN +
    {: held:n :}
    2 GRAIN * {: most:n :}
    s" sixteen loads leave the effect stores one load's working set" T-LABEL
    held most max most T=
+   s" CHECK:SYM-GROW" KNOWN  s" CHECK:HIDX-BUILD" KNOWN
    112 AT s" CHECK:SYM-GROW" HELD-IN  112 AT s" CHECK:HIDX-BUILD" HELD-IN +  {: syms:n :}
    SYMBOL-PAGES COARSE * {: room:n :}
    s" and the symbol tables one load's symbols" T-LABEL
    syms room max room T=
    s" and the symbol names their boot pool" T-LABEL
    112 AT s" CHECK:SYM-STR-ENSURE" HELD-IN 0 T=
+   s" CHECK:RT-ROOM" KNOWN
    112 AT s" CHECK:RT-ROOM" HELD-IN {: recs:n :}
    RECORD-TABLE-PAGES COARSE * {: pages:n :}
    s" and the record table one load's records" T-LABEL

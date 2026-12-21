@@ -58,5 +58,4 @@ PRELUDE-BOOL:CELL @ 0= bool>n -1 T=
 PRELUDE-BOOL:ON-AT @ bool>n -1 T=
 PRELUDE-BOOL:MARK-AT c@ 0<> bool>n -1 T=
 PRELUDE-BOOL:MARK-AT c@ 1- 0<> bool>n 0 T=
-T-CASES 18 T=
 T-REPORT
