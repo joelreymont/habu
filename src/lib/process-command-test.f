@@ -37,7 +37,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
 1000 constant CMD-TIMEOUT-MS
 50 constant SHORT-TIMEOUT-MS
 9 constant EBADF                         \ a closed fd's errno, Darwin and Linux alike
-24 constant SIGXCPU                      \ Darwin and Linux alike
+15 constant SIGTERM                      \ Darwin and Linux alike
 \ Four `times` fields that each print up to a 10 ms tick less than the
 \ kernel counted (dash prints times(2)'s ticks, which round down), and the
 \ shell's exit after it printed them.
@@ -224,15 +224,15 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    field FIELD-MS rest RECURSE + ;
 
 \ At a second of CPU, SIGXCPU's trap prints what the shell and its waited
-\ children (dd, which read 64 MiB into one buffer) spent, then dies by it.
-\ The core limit keeps SIGXCPU from writing a core.
+\ children (dd, which read 64 MiB into one buffer) spent, then dies by
+\ SIGTERM: SIGXCPU's own death dumps core, which coredump records as a crash.
 : USAGE ( CMD:command -- CMD:command )
    s" -c" CMD:ARG+
-   s" dd if=/dev/zero of=/dev/null bs=67108864 count=1 2>/dev/null; ulimit -c 0; ulimit -S -t 1; trap 'times; trap - XCPU; kill -XCPU $$' XCPU; while :; do :; done"
+   s" dd if=/dev/zero of=/dev/null bs=67108864 count=1 2>/dev/null; ulimit -S -t 1; trap 'times; kill -TERM $$' XCPU; while :; do :; done"
    CMD:ARG+
    s" /bin/sh" TIME:FOREVER CMD:RUN-OUTCOME {: o :}
    CMD:OUT$ {: out:str :}  CMD:ERR$ {: err:str :}
-   s" sh" out err o SIGXCPU T-ENDING-SIGNALED=
+   s" sh" out err o SIGTERM T-ENDING-SIGNALED=
    CMD:CPU-NS@ NS>N TIME:NS-PER-MS / {: cpu:n :}
    out TIMES-MS {: counted:n :}
    s" the reap answers no less CPU than the shell counted, but its rounding" T-LABEL
