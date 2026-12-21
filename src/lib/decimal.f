@@ -792,23 +792,37 @@ public
 
 private
 
-: SUM ( ^number ^number -- )
-   {: x:^ y:^ :}
-   x NUMBER-SCALE @  y NUMBER-SCALE @  max {: s:n :}
-   x LIMBS  x s SHIFT-TO EXTENT  y LIMBS  y s SHIFT-TO EXTENT  max 1+ {: k:n :}
-   x LIMBS k VEC:RESERVE-N
-   x s RESCALE
-   x LIMBS  y LIMBS  y s SHIFT-TO
-   {: a:^ b:^ q:n p:n m:n :}
+\ x becomes x plus y shifted as SHIFT says; x is at the sum's scale.
+: ACCUMULATE ( ^number ^number n n n -- )
+   {: x:^ y:^ q:n p:n m:n :}
+   x LIMBS  y LIMBS {: a:^ b:^ :}
    x NEG? bool>n  y NEG? bool>n  = if a b q p m ADD-ABS exit then
    a b q p m CMP-ABS {: c:n :}
    c 0= if a 0 VEC:RESIZE  false x NUMBER-NEGATIVE ! exit then
    a b q p m  c 0 <  SUB-ABS
    c 0 < if y NEG? x NUMBER-NEGATIVE ! then ;
 
+\ At equal scales y needs no shift and x no rescale.
+: SUM ( ^number ^number -- )
+   {: x:^ y:^ :}
+   x NUMBER-SCALE @  y NUMBER-SCALE @ = if
+      x LIMBS  dup VEC:COUNT  y LIMBS VEC:COUNT  max 1+  VEC:RESERVE-N
+      x y 0 BASE 1 ACCUMULATE exit
+   then
+   x NUMBER-SCALE @  y NUMBER-SCALE @  max {: s:n :}
+   x LIMBS  x s SHIFT-TO EXTENT  y LIMBS  y s SHIFT-TO EXTENT  max 1+ {: k:n :}
+   x LIMBS k VEC:RESERVE-N
+   x s RESCALE
+   x y  y s SHIFT-TO  ACCUMULATE ;
+
 \ True when the number has MOST-WHOLE whole digits: a sum with it may pass.
+\ A limb holds at most 18 digits, so digits are counted only when the limbs
+\ could hold MOST-WHOLE whole ones.
 : FULL? ( ^number -- bool )
-   dup LIMBS  swap NUMBER-SCALE @  WHOLE-OF  MOST-WHOLE >= ;
+   {: x:^ :}
+   x LIMBS  x NUMBER-SCALE @ {: v:^ s:n :}
+   v VEC:COUNT LIMB-DIGITS *  s -  MOST-WHOLE < if false exit then
+   v s WHOLE-OF  MOST-WHOLE >= ;
 
 public
 

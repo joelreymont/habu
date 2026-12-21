@@ -281,6 +281,11 @@ create LONG-SRC 1048600 allot
    v VEC:BYTES X @ DECIMAL:SET  s" 1" Y @ DECIMAL:SET
    X @ Y @ DECIMAL:ADD
    v 0 VEC:RESIZE  v 49 1 REPEATED  v 48 MOST-WHOLE 1- REPEATED
+   v VEC:BYTES X=
+   \ 131076 digits fill 7282 limbs of 18 exactly.
+   v 0 VEC:RESIZE  v 57 MOST-WHOLE REPEATED  s" .9999" v VEC:APPEND
+   v VEC:BYTES X @ DECIMAL:SET  s" 0.0001" Y @ DECIMAL:SET
+   [: X @ Y @ DECIMAL:ADD ;] DECIMAL:E-OVERFLOW TTHROWSQ
    v VEC:BYTES X= ;
 
 \ A product past 131072 whole digits is rejected and X keeps its value.
