@@ -1,12 +1,14 @@
 \ seed.f - checked native seed installation helpers: validate against
 \ HABU_SEED_SHA256 when set, install it as bin/hb, smoke it, then rebuild
 \ bin/hb from current source with `tools/hb-build.f -- --engine -o bin/hb`.
+\ The build inherits the caller's environment: hb-build reads HOME.
 
 require src/lib/error.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-argv.f
+require src/lib/process-env.f
 require src/lib/codesign.f
 require src/core/sha256.f
 require src/core/exit-status.f
@@ -161,7 +163,8 @@ variable SEED-LAST
    PROC-ARGV+ ;
 
 : SEED-PREPARE-BUILD-ARGV ( -- )
-   PROC-ARGV-RESET
+   PROC-ARGV-ENV-RESET
+   PROC-ENV-INHERIT-MISSING
    s" --load"  PROC-ARGV+
    s" tools/hb-build.f"  PROC-ARGV+
    s" --"  PROC-ARGV+
@@ -174,7 +177,7 @@ variable SEED-LAST
    hb
    SEED-BUILD-OUT SEED-BUILD-OUT-CAP >LEN
    SEED-BUILD-ERR SEED-BUILD-ERR-CAP >LEN
-   SEED-BUILD-TIMEOUT-MS >MS RUN-ARGV-CAPTURE MATCH result
+   SEED-BUILD-TIMEOUT-MS >MS RUN-ARGV-ENV-CAPTURE MATCH result
      ok  OF PCAP-CAPTURED:UNMAKE 2drop ENDOF
      err OF PCAP-FAILED:UNMAKE  drop {: outu:len erru:len :}
              outu LEN>N erru LEN>N SEED-REPLAY-BUILD-OUTPUT
