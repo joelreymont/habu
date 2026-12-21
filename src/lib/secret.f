@@ -56,7 +56,7 @@ CAST: >BYTES ( n -- ^u8 )
 
 : INPUT ( str -- )
    {: s:str :}
-   s STR:LEN 0 <= s STR:DATA 0= or if E-CONFIG throw then
+   s STR:LEN 0= s STR:DATA 0= or if E-CONFIG throw then
    s STR:LEN 0 ?do s STR:DATA i + c@ 0= if E-CONFIG throw then loop
    s UTF8:VALID? 0= if E-CONFIG throw then ;
 

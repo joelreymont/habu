@@ -48,7 +48,7 @@ variable VALID
 
 : READ-FILE ( str -- bool )
    {: path:str :}
-   path STR:LEN 0 <= path STR:LEN PATH-CAP > or if false exit then
+   path STR:LEN 0= path STR:LEN PATH-CAP > or if false exit then
    path ZPATH PATH-CAP 1+ PATHZ
    ZPATH open-rd {: fd:n :}
    fd 0 < if false exit then

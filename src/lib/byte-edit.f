@@ -16,7 +16,7 @@ public
 DEFLINEAR EDIT:editor
 -9141 s" a destination too short for the edits, or a result longer than a cell holds: size the destination to the result"
    ERROR:CODE E-CAPACITY
--9142 s" a negative length, a null span with bytes, a span past the end of memory, or an edit outside the source" ERROR:CODE E-RANGE
+-9142 s" an edit outside the source" ERROR:CODE E-RANGE
 -9143 s" an edit starts before the previous one ends: give edits in source order, without overlap" ERROR:CODE E-ORDER
 -9144 s" source, a replacement or the destination share bytes: give each its own memory" ERROR:CODE E-ALIAS
 
@@ -33,8 +33,8 @@ STRUCTURE header DERIVE addr
 
 $7FFFFFFFFFFFFFFF constant MAX-SIZE
 
-\ Representation leaf: a span's address as a number, used only by the range
-\ and alias checks; its extent and lifetime stay caller-owned.
+\ Representation leaf: a span's address as a number, used only by the alias
+\ check; its extent and lifetime stay caller-owned.
 : ADDRESS ( ^u8 -- n ) NULL-PTR BYTE-VIEW - ;
 
 LINEAR: MINT ( ^header -- EDIT:editor )
@@ -42,13 +42,6 @@ LINEAR: ERASE ( EDIT:editor -- ^header )
 
 : STATE ( EDIT:editor -- EDIT:editor ^header )
    ERASE dup MINT swap ;
-
-: REQUIRE-SPAN ( str -- )
-   {: source:str :}
-   source STR:DATA ADDRESS {: start:n :}
-   start 0 < if E-RANGE throw then
-   source STR:LEN 0 > start 0= and if E-RANGE throw then
-   source STR:LEN MAX-SIZE start - > if E-RANGE throw then ;
 
 : OVERLAPS? ( str str -- bool )
    {: first:str second:str :}
@@ -72,7 +65,6 @@ LINEAR: ERASE ( EDIT:editor -- ^header )
 public
 : INIT ( ^ALLOC:allocator str -- EDIT:editor )
    {: al:^ source:str :}
-   source REQUIRE-SPAN
    al [type] header ALLOC:NEW {: state :}
    [: al 0 [type] edit VEC:NEW state HEADER-EDITS ! ;] catch {: code:n :}
    code 0<> if al state ALLOC:DELETE code throw then
@@ -89,7 +81,6 @@ public
 private
 : EDIT-CHECK ( ^header n n str -- )
    {: state start:n removed:n replacement:str :}
-   replacement REQUIRE-SPAN
    start 0 < removed 0 < or if E-RANGE throw then
    start state SOURCE$ STR:LEN > if E-RANGE throw then
    removed state SOURCE$ STR:LEN start - > if E-RANGE throw then
@@ -127,7 +118,6 @@ public
 private
 : DESTINATION-CHECK ( ^header str -- )
    {: state destination:str :}
-   destination REQUIRE-SPAN
    state HEADER-RESULT-LEN @ destination STR:LEN > if E-CAPACITY throw then
    state SOURCE$ destination OVERLAPS? if E-ALIAS throw then
    state USED 0 ?do

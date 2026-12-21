@@ -6140,7 +6140,7 @@ public
 \ end inside a load, a path no FS call takes (PATH-OK?) and a spelling the resolver rejects (E-PATH-RANGE).
 : INPUTS-HOLD? ( str -- bool )
    {: p:str :}
-   p STR:LEN 0 <= if false exit then
+   p STR:LEN 0= if false exit then
    HOLD-OPEN
    [: p HOLD-CAUGHT ;] [: HOLD-CLOSE ;] finally ;
 

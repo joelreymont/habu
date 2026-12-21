@@ -22264,7 +22264,7 @@ public
 \ The source bytes a nonempty s stands for: itself where a source holds it,
 \ else the literal it copies where a source holds that; else empty.
 : ORIGIN$ ( str -- str ) {: s:str :}
-   s STR:LEN 0 <= IF s" " EXIT THEN
+   s STR:LEN 0= IF s" " EXIT THEN
    s STR:DATA REJECTION:PLACES-IN? IF s EXIT THEN
    s LITERAL$ {: t:str :}
    t STR:LEN 0= IF s" " EXIT THEN

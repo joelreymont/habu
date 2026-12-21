@@ -707,7 +707,7 @@ public
 \ A parent that already ends in a separator, or is a drive alone such as `C:`,
 \ takes no separator; the measure and the write share this one answer.
 : JOIN-SEPARATED? ( str -- bool ) {: ps:str :}
-   ps STR:LEN 0 <= if false exit then
+   ps STR:LEN 0= if false exit then
    ps STR:LEN 2 = ps PATH-ROOT-END 2 = and if true exit then
    ps STR:DATA ps STR:LEN 1 - + c@ SEPARATOR? ;
 

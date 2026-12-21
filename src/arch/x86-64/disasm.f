@@ -603,7 +603,7 @@ private
 
 : DECODE ( str n -- ) {: s:str pc:n :}
    s STR:DATA DA ! s STR:LEN DU ! pc DPC ! 0 DI ! 0 DREX ! 0 D-HASREX ! 0 DPFX ! 0 DLOCK ! 0 DRIP ! 0 DSEG !
-   s STR:LEN 0 <= if TRUNC then
+   s STR:LEN 0= if TRUNC then
    PREFIXES OPCODE
    \ The one segment Habu names is fs:, and only in a mov's memory operand.
    DSEG @ 0<> DOP @ $88 < DOP @ $8B > or and if UNKNOWN then
