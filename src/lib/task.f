@@ -1447,8 +1447,8 @@ private
 \ HALT'S REQUEST IS THE STATUS ITSELF: HALT-REQ, which only HALT's CAS writes,
 \ over RUNNING. The CAS is a CASAL and TASK-STATE@ an LDAR, so the request and
 \ the worker's stop read here are a release/acquire pair. TCB.STOP is the run's
-\ own mark that it is ending: PAUSE sets it before it starts the halt unwind
-\ and TASK-END sets it first for every ending, so a cleanup that pauses yields
+\ own mark that it is ending: HALT-UNWIND sets it before it starts the halt
+\ unwind and TASK-END sets it first for every ending, so a cleanup that pauses yields
 \ instead of starting a second unwind, and PREPARE and TASK-START clear it before the
 \ thread exists. No other thread writes it, so it is a plain cell, and a second
 \ HALT racing the exit cannot re-arm it.
