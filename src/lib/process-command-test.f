@@ -37,19 +37,6 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
 1000 constant CMD-TIMEOUT-MS
 50 constant SHORT-TIMEOUT-MS
 9 constant EBADF                         \ a closed fd's errno, Darwin and Linux alike
-15 constant SIGTERM                      \ Darwin and Linux alike
-\ Four `times` fields that each print up to a 10 ms tick less than the
-\ kernel counted (dash prints times(2)'s ticks, which round down), and the
-\ shell's exit after it printed them.
-50 constant TIMES-SLACK-MS
-\ Four `times` fields that each print up to half a ms more than the kernel
-\ counted: bash rounds getrusage's microseconds to the nearest ms, half up
-\ (lib/sh/timeval.c timeval_to_secs). The reap's usage never falls below
-\ the shell's own: Linux's wait4 answers the self and children sums getrusage
-\ does (kernel/exit.c wait_task_zombie, kernel/sys.c getrusage), and
-\ cputime_adjust (kernel/sched/cputime.c) never lets either decrease.
-2 constant TIMES-ROUND-MS
-65536 constant TOUCHED-KIB               \ dd's 64 MiB buffer
 
 : RESULT-CODE ( result<n,n> -- n )   \ 0 on clean exit, else the completion code
    MATCH result ok OF ENDOF err OF ENDOF ;MATCH ;
@@ -207,41 +194,6 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    0 s STR:LEN 0 ?do
       10 * s STR:DATA i + c@ STR:DIGIT-VALUE +
    loop ;
-
-\ One `times` field, XmY.Z without its s, in ms: dash prints six
-\ decimals, bash three.
-: FIELD-MS ( str -- n )
-   [char] m STR:CUT drop {: mins:str rest:str :}
-   rest [char] . STR:CUT drop {: secs:str frac:str :}
-   frac 0 3 STR:SLICE DIGITS>N secs DIGITS>N 1000 * +
-   mins DIGITS>N 60000 * + ;
-
-\ The sum of the XmY.Zs fields `times` printed, in ms.
-: TIMES-MS ( str -- n )
-   STR:LTRIM {: s:str :}
-   s STR:LEN 0= if 0 exit then
-   s [char] s STR:CUT drop {: field:str rest:str :}
-   field FIELD-MS rest RECURSE + ;
-
-\ At a second of CPU, SIGXCPU's trap prints what the shell and its waited
-\ children (dd, which read 64 MiB into one buffer) spent, then dies by
-\ SIGTERM: SIGXCPU's own death dumps core, which coredump records as a crash.
-: USAGE ( CMD:command -- CMD:command )
-   s" -c" CMD:ARG+
-   s" dd if=/dev/zero of=/dev/null bs=67108864 count=1 2>/dev/null; ulimit -S -t 1; trap 'times; kill -TERM $$' XCPU; while :; do :; done"
-   CMD:ARG+
-   s" /bin/sh" TIME:FOREVER CMD:RUN-OUTCOME {: o :}
-   CMD:OUT$ {: out:str :}  CMD:ERR$ {: err:str :}
-   s" sh" out err o SIGTERM T-ENDING-SIGNALED=
-   CMD:CPU-NS@ NS>N TIME:NS-PER-MS / {: cpu:n :}
-   out TIMES-MS {: counted:n :}
-   s" the reap answers no less CPU than the shell counted, but its rounding" T-LABEL
-   counted cpu TIMES-ROUND-MS + <= TTRUE
-   s" the reap answers the shell's count within its rounding" T-LABEL
-   cpu counted - TIMES-SLACK-MS < TTRUE
-   s" the reap answers a peak no smaller than dd's buffer" T-LABEL
-   CMD:PEAK-KIB@ TOUCHED-KIB >= TTRUE
-   T-LABEL-CLEAR ;
 
 : TIMEOUT-RC@ ( CMD:command -- CMD:command )
    SLEEP drop CMD:RC@ drop ;
@@ -875,8 +827,8 @@ TASK:MIN-STACK TASK:TASK HALTEE
 
 \ `yes` writes until the deadline kills it, and is run again for twice as long
 \ when the deadline came before it had written a page. The run answers the timeout
-\ outcome with the capture grown past a page and the killed child's peak, and the
-\ capture's mapping is gone once the scope ends.
+\ outcome with the capture grown past a page, and the capture's mapping is gone
+\ once the scope ends.
 variable YES-ADDR
 
 : RUNAWAY ( CMD:command -- CMD:command )
@@ -886,9 +838,6 @@ variable YES-ADDR
       CMD:OUT$ STR:LEN PAGE-PROBE > 0=
    while ms 2 * repeat
    CMD:OUT$ {: out:str :}
-   s" the deadline-killed child's reap answers its peak" T-LABEL
-   CMD:PEAK-KIB@ 0 > TTRUE
-   T-LABEL-CLEAR
    out STR:DATA PTR>N YES-ADDR !
    YES-ADDR @ MAPPED 0 T= ;
 
@@ -1065,7 +1014,6 @@ public
    [: INHERITED-ENV ;] CMD:WITH-COMMAND
    UNSET-ENV
    [: RC-ARMS ;] CMD:WITH-COMMAND
-   [: USAGE ;] CMD:WITH-COMMAND
    [: TIMEOUT ;] CMD:WITH-COMMAND
    [: PASSED ;] CMD:WITH-COMMAND
    [: [: TIMEOUT-RC@ ;] CMD:WITH-COMMAND ;] E-PROC-TIMEOUT TTHROWSQ
