@@ -80,6 +80,9 @@ public
 ;package
 ```
 
+- A file is one module (forth.md **Packages**): one package named after the
+  file or, in a directory named after a package, that package reopened with
+  one part named after the file (`app/core.f`: `APP`, part `CORE`).
 - A qualified name is one non-edge colon, `HB:COUNT`, and selects a package's
   **public** wordlist: `HB:HELPER` is `E-UNDEFINED`, and so is a bare `COUNT`
   outside HB. Match the case of qualifier and tail. Qualify only *across*

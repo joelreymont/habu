@@ -118,9 +118,22 @@ an operation, direction or role on that subject: no `-READ`, `-WRITE`, `-IN`,
 `-OUT`, `-READER` or `-WRITER` package. The operation belongs in the word,
 verb first: `JSON:WRITE-OBJECT-START`, not `JSON-WRITE:OBJECT-START`;
 `JSON:READ-NEXT`, not `JR:NEXT`. One subject's reading and writing words share
-its package; a large one spreads across files that each reopen it. Resolve a
-tail collision in the word name, never with a new package. A test package is
-`<SUBJECT>-TEST`.
+its package; a large one spreads across the part files of its directory.
+Resolve a tail collision in the word name, never with a new package. A test
+package is `<SUBJECT>-TEST`.
+
+**A Habu file is one module**: it defines one package named after the file or,
+in a directory named after a package, reopens that package and opens one part
+named after the file: `app.f` defines `APP`, and `app/core.f` reopens `APP` and
+opens its part `CORE` (the example below). A part is named for a sub-subject,
+never an operation. Outside the package no name reaches a part, so a part file
+defines any public words of the package in the reopened package, outside its
+part. A directory-prefixed package (`APP-CORE`) is a
+faked namespace. A build seals each package it bakes, so a file of it left out
+of the bake is `E-SEALED-PACKAGE`; a package's files are its file and its
+directory's part files, which are baked together, so the package stays whole
+and sealed. `test/one-package-test.f` checks the rule under `src/` and
+`tools/`; a file under `test/` opens at most one package.
 
 ```forth
 package HB
@@ -219,28 +232,35 @@ private
   package qualifies (`OTHER:WORD`), imports it with `using OTHER` or reopens it. A subsystem is a few internal
   module packages plus one public-interface package; only truly external code
   writes the qualifier.
-- A multi-file package reopens per file. Each file requires the files whose
-  words it calls and whose types it names, even when the loader lists every
-  file in order (`bin/hb --load app/core.f app/api.f`): a listed file that
-  calls another's words without requiring it is rejected with `E-UNREQUIRED`:
+- A multi-file package is its file and the part files of its directory:
+  `app.f` defines `APP` and its public words, and `app/core.f` reopens `APP`
+  and opens the part `CORE` with the helpers `APP`'s words call. Each file
+  requires the files whose words it calls and whose types it names, even when
+  the loader lists every file in order (`bin/hb --load app/core.f app.f`): a
+  listed file that calls another's words without requiring it is rejected with
+  `E-UNREQUIRED`:
 
 ```forth
 \ app/core.f
 package APP
+
+package CORE
 
 : HELPER ( -- n )
    9 ;
 
 public
 
-: CORE ( -- n )
-   HELPER ;
+: TWICE ( -- n )
+   HELPER 2 * ;
+
+;package
 
 ;package
 ```
 
 ```forth
-\ app/api.f
+\ app.f
 require app/core.f
 
 package APP
@@ -248,7 +268,7 @@ package APP
 public
 
 : RUN ( -- n )
-   CORE ;
+   CORE:TWICE ;
 
 ;package
 ```

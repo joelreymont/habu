@@ -1,23 +1,26 @@
-\ one-package-test.f - each tracked Habu file under src/ and tools/ opens one
-\ top-level package, each under test/ at most one, and no other file opens it:
-\ a bake holds every file of a package it holds and seals it
-\ (docs/forth-card.md "seal-package"), so a package split across files can be
-\ sealed without the rest. A file's packages are the names its `package NAME`
-\ tokens open outside any package the file opened, read as the reader reads
-\ them (LINT-LEX, src/lib/source-lex.f): a comment, a string or a FIELD's name
-\ opens none, a package opened again is still one, and a `package` inside an
-\ open package opens a part of it, which is that package's. Under src/ and
-\ tools/ the package is also named after the file: src/lib/pg-pool.f opens
-\ PG-POOL, or after its directory and name, src/lib/scrape/url.f SCRAPE-URL,
-\ compared ignoring case. Two files may open one package only when
-\ ALTERNATIVES declares both under checks no target meets together, each
-\ loaded only under its own, or FIXTURES declares one of them. The test fails
-\ on a file that breaks the rule unless LISTED holds it, with the open dot that
-\ plans its split or rename, and RECORDS the packages it opens; on a listed
-\ file that opens a package RECORDS does not hold for it, no longer opens one
-\ RECORDS holds, now keeps the rule, is not tracked or names a dot that is not
-\ open; and on a RECORDS line for a file LISTED does not hold, so the lists
-\ only shrink. The tracked files are the ones `jj file list` names.
+\ one-package-test.f - each tracked Habu file under src/ and tools/ is one
+\ module, by docs/forth.md "Packages": it opens one top-level package named
+\ after the file, or sits in a directory named after a package, reopens it and
+\ opens one part named after the file (app/core.f reopens APP and opens its
+\ part CORE). Each file under test/ opens at most one top-level
+\ package, of any name. No other file opens a file's package, but the part
+\ files of its directory: a bake holds every file of a package it holds and
+\ seals it (docs/forth-card.md "seal-package"), so a package split across files
+\ can be sealed without the rest. A file's packages and parts are the names its
+\ `package NAME` tokens open, read as the reader reads them (LINT-LEX,
+\ src/lib/source-lex.f): a comment, a string or a FIELD's name opens none, a
+\ package or part opened again is still one, and a `package` inside an open
+\ package opens a part of it, which is that package's. Names compare ignoring
+\ case. Two files may also open one package when ALTERNATIVES declares both
+\ under checks no target meets together, each loaded only under its own, or
+\ FIXTURES declares one of them. The test fails on a file that breaks the rule
+\ unless LISTED holds it, with the open dot that plans its split or rename, and
+\ RECORDS the packages it opens; on a listed file that opens a package RECORDS
+\ does not hold for it, no longer opens one RECORDS holds, now keeps the rule,
+\ is not tracked or names a dot that is not open; and on a RECORDS line for a
+\ file LISTED does not hold. From the module rule on, the lists only shrink:
+\ its directory-prefixed names (SCRAPE-URL) entered them as its baseline. The
+\ tracked files are the ones `jj file list` names.
 
 require src/core/exit-status.f
 require src/lib/string.f
@@ -37,7 +40,8 @@ private
 
 \ The files that break the rule today, each with the open dot that plans its
 \ split or rename; a file's line goes when it keeps the rule, and no line is
-\ added.
+\ added: the lines of the module rule's directory-prefixed names (SCRAPE-URL)
+\ were its baseline.
 : LISTED ( [ str str -- ] -- ) {: each :}
    s" src/core/checker.f" s" habu-split-src-core-3450a581" each execute
    s" src/habu/layout.f" s" habu-split-src-habu-8ba413fb" each execute
@@ -61,7 +65,6 @@ private
    s" tools/check-verify-child-lib.f" s" habu-split-tools-check-5b13cea3" each execute
    s" src/os/env-base.f" s" habu-split-src-os-e8f7ab03" each execute
    s" src/lib/zip-lifecycle-test.f" s" habu-split-src-lib-54539ade" each execute
-   s" src/lib/sparql/syntax-test.f" s" habu-split-src-lib-37adb39f" each execute
    s" src/lib/sparql/emit-test.f" s" habu-split-src-lib-c67c6fd4" each execute
    s" src/lib/secret/azure-test.f" s" habu-split-src-lib-4e90cac1" each execute
    s" src/lib/secret-test.f" s" habu-split-src-lib-78c6ba54" each execute
@@ -623,7 +626,48 @@ private
    s" test/x86-64-peer-harness.f" s" habu-keep-every-baked-68209378" each execute
    s" test/zip-killed-source.f" s" habu-keep-every-baked-68209378" each execute
    s" test/zip-temp-consumer.f" s" habu-keep-every-baked-68209378" each execute
-   s" tools/lsp-check.f" s" habu-name-each-habu-ed72c281" each execute
+   s" tools/lsp-check.f" s" habu-name-each-habu-ed72c281" each execute   s" src/lib/browser/event.f" s" habu-name-the-pkgs-91375999" each execute
+   s" src/lib/browser/host-test.f" s" habu-name-the-pkgs-91375999" each execute
+   s" src/lib/browser/host.f" s" habu-name-the-pkgs-91375999" each execute
+   s" src/lib/html/form-test.f" s" habu-name-the-pkgs-5f410fc5" each execute
+   s" src/lib/os-file/not-empty.f" s" habu-name-the-pkgs-e51d6798" each execute
+   s" src/lib/scrape/address-test.f" s" habu-name-each-habu-ed72c281" each execute
+   s" src/lib/scrape/address.f" s" habu-name-each-habu-ed72c281" each execute
+   s" src/lib/scrape/mark-test.f" s" habu-name-each-habu-ed72c281" each execute
+   s" src/lib/scrape/mark.f" s" habu-name-each-habu-ed72c281" each execute
+   s" src/lib/scrape/run-test.f" s" habu-name-each-habu-ed72c281" each execute
+   s" src/lib/scrape/run.f" s" habu-name-each-habu-ed72c281" each execute
+   s" src/lib/scrape/url-test.f" s" habu-name-each-habu-ed72c281" each execute
+   s" src/lib/scrape/url.f" s" habu-name-each-habu-ed72c281" each execute
+   s" src/lib/secret/dir-test.f" s" habu-name-the-pkgs-8268aaf4" each execute
+   s" src/lib/secret/linux-test.f" s" habu-name-the-pkgs-8268aaf4" each execute
+   s" src/lib/sparql/results-test.f" s" habu-name-the-pkgs-9a7b306b" each execute
+   s" src/lib/sparql/runtime-test.f" s" habu-name-the-pkgs-9a7b306b" each execute
+   s" src/lib/test/eval.f" s" habu-name-the-pkgs-d8dbe14a" each execute
+   s" src/lib/test/fifo.f" s" habu-name-the-pkgs-d8dbe14a" each execute
+   s" src/lib/test/socket.f" s" habu-name-the-pkgs-d8dbe14a" each execute
+   s" src/lib/test/stop-child.f" s" habu-name-the-pkgs-d8dbe14a" each execute
+   s" src/lib/test/wait.f" s" habu-name-the-pkgs-d8dbe14a" each execute
+   s" src/lib/unicode/case-data.f" s" habu-name-the-pkgs-601209b2" each execute
+   s" src/lib/unicode/class-data.f" s" habu-name-the-pkgs-601209b2" each execute
+   s" src/lib/unicode/class.f" s" habu-name-the-pkgs-601209b2" each execute
+   s" src/lib/unicode/collate-data.f" s" habu-name-the-pkgs-601209b2" each execute
+   s" src/lib/unicode/compose-data.f" s" habu-name-the-pkgs-601209b2" each execute
+   s" src/lib/unicode/decompose-data.f" s" habu-name-the-pkgs-601209b2" each execute
+   s" src/lib/unicode/decompose.f" s" habu-name-the-pkgs-601209b2" each execute
+   s" src/lib/unicode/line-break-test.f" s" habu-name-the-pkgs-601209b2" each execute
+   s" src/lib/unicode/line-break.f" s" habu-name-the-pkgs-601209b2" each execute
+   s" src/lib/unicode/simple-fold-data.f" s" habu-name-the-pkgs-601209b2" each execute
+   s" src/lib/unicode/table.f" s" habu-name-the-pkgs-601209b2" each execute
+   s" tools/encoding/verify.f" s" habu-name-the-pkgs-252d1407" each execute
+   s" tools/unicode/case-verify.f" s" habu-name-the-pkgs-f41feeae" each execute
+   s" tools/unicode/class-verify.f" s" habu-name-the-pkgs-f41feeae" each execute
+   s" tools/unicode/collate-generate-main.f" s" habu-name-the-pkgs-f41feeae" each execute
+   s" tools/unicode/collate-generate.f" s" habu-name-the-pkgs-f41feeae" each execute
+   s" tools/unicode/collate-verify-main.f" s" habu-name-the-pkgs-f41feeae" each execute
+   s" tools/unicode/compose-verify.f" s" habu-name-the-pkgs-f41feeae" each execute
+   s" tools/unicode/decompose-verify.f" s" habu-name-the-pkgs-f41feeae" each execute
+   s" tools/unicode/script-verify.f" s" habu-name-the-pkgs-f41feeae" each execute
    ;
 
 \ The top-level packages each LISTED file opens today, a line each; a line goes
@@ -765,7 +809,6 @@ private
    s" src/os/env-base.f" s" ENV-INPUT" each execute
    s" src/lib/zip-lifecycle-test.f" s" ZIP-TEST" each execute
    s" src/lib/zip-lifecycle-test.f" s" ZIP" each execute
-   s" src/lib/sparql/syntax-test.f" s" SPARQL" each execute
    s" src/lib/sparql/emit-test.f" s" SPARQL" each execute
    s" src/lib/sparql/emit-test.f" s" SPARQL-EMIT-TEST" each execute
    s" src/lib/secret/azure-test.f" s" SECRET" each execute
@@ -1549,6 +1592,48 @@ private
    s" test/zip-killed-source.f" s" ZIP-TEST" each execute
    s" test/zip-temp-consumer.f" s" ZIP-TEST" each execute
    s" tools/lsp-check.f" s" LSP-CHECK" each execute
+   s" src/lib/browser/event.f" s" BROWSER-EVENT" each execute
+   s" src/lib/browser/host-test.f" s" BROWSER-HOST-TEST" each execute
+   s" src/lib/browser/host.f" s" BROWSER-HOST" each execute
+   s" src/lib/html/form-test.f" s" HTML-FORM-TEST" each execute
+   s" src/lib/os-file/not-empty.f" s" OS-FILE-NOT-EMPTY" each execute
+   s" src/lib/scrape/address-test.f" s" SCRAPE-ADDRESS-TEST" each execute
+   s" src/lib/scrape/address.f" s" SCRAPE-ADDRESS" each execute
+   s" src/lib/scrape/mark-test.f" s" SCRAPE-MARK-TEST" each execute
+   s" src/lib/scrape/mark.f" s" SCRAPE-MARK" each execute
+   s" src/lib/scrape/run-test.f" s" SCRAPE-RUN-TEST" each execute
+   s" src/lib/scrape/run.f" s" SCRAPE-RUN" each execute
+   s" src/lib/scrape/url-test.f" s" SCRAPE-URL-TEST" each execute
+   s" src/lib/scrape/url.f" s" SCRAPE-URL" each execute
+   s" src/lib/secret/dir-test.f" s" SECRET-DIR-TEST" each execute
+   s" src/lib/secret/linux-test.f" s" SECRET-LINUX-TEST" each execute
+   s" src/lib/sparql/results-test.f" s" SPARQL-RESULTS-TEST" each execute
+   s" src/lib/sparql/runtime-test.f" s" SPARQL-RUNTIME-TEST" each execute
+   s" src/lib/test/eval.f" s" TEST-EVAL" each execute
+   s" src/lib/test/fifo.f" s" TEST-FIFO" each execute
+   s" src/lib/test/socket.f" s" TEST-SOCKET" each execute
+   s" src/lib/test/stop-child.f" s" TEST-STOP-CHILD" each execute
+   s" src/lib/test/wait.f" s" TEST-WAIT" each execute
+   s" src/lib/unicode/case-data.f" s" UNICODE-CASE-DATA" each execute
+   s" src/lib/unicode/class-data.f" s" UNICODE-CLASS-DATA" each execute
+   s" src/lib/unicode/class.f" s" UNICODE-CLASS" each execute
+   s" src/lib/unicode/collate-data.f" s" UNICODE-COLLATE-DATA" each execute
+   s" src/lib/unicode/compose-data.f" s" UNICODE-COMPOSE-DATA" each execute
+   s" src/lib/unicode/decompose-data.f" s" UNICODE-DECOMPOSE-DATA" each execute
+   s" src/lib/unicode/decompose.f" s" UNICODE-DECOMPOSE" each execute
+   s" src/lib/unicode/line-break-test.f" s" UNICODE-LINE-BREAK-TEST" each execute
+   s" src/lib/unicode/line-break.f" s" UNICODE-LINE-BREAK" each execute
+   s" src/lib/unicode/simple-fold-data.f" s" UNICODE-SIMPLE-FOLD-DATA" each execute
+   s" src/lib/unicode/table.f" s" UNICODE-TABLE" each execute
+   s" tools/encoding/verify.f" s" ENCODING-VERIFY" each execute
+   s" tools/unicode/case-verify.f" s" UNICODE-CASE-VERIFY" each execute
+   s" tools/unicode/class-verify.f" s" UNICODE-CLASS-VERIFY" each execute
+   s" tools/unicode/collate-generate-main.f" s" UNICODE-COLLATE-GENERATE-MAIN" each execute
+   s" tools/unicode/collate-generate.f" s" UNICODE-COLLATE-GENERATE" each execute
+   s" tools/unicode/collate-verify-main.f" s" UNICODE-COLLATE-VERIFY-MAIN" each execute
+   s" tools/unicode/compose-verify.f" s" UNICODE-COMPOSE-VERIFY" each execute
+   s" tools/unicode/decompose-verify.f" s" UNICODE-DECOMPOSE-VERIFY" each execute
+   s" tools/unicode/script-verify.f" s" UNICODE-SCRIPT-VERIFY" each execute
    ;
 
 \ Per-target files that open one package, each with the target check that
@@ -1642,6 +1727,10 @@ TYPED-VARIABLE POOL ^VEC:vector<u8>  \ the names' bytes, end to end
 TYPED-VARIABLE NAME-AT ^VEC:vector<n>   \ a name's offset in POOL
 TYPED-VARIABLE NAME-LEN ^VEC:vector<n>  \ a name's length
 TYPED-VARIABLE NAME-FILE ^VEC:vector<n> \ the file that opens it
+TYPED-VARIABLE PART-FROM ^VEC:vector<n> \ each file's first part in the PART- vectors
+TYPED-VARIABLE PARTS# ^VEC:vector<n> \ how many parts each file opens
+TYPED-VARIABLE PART-AT ^VEC:vector<n>   \ a part's name's offset in POOL
+TYPED-VARIABLE PART-LEN ^VEC:vector<n>  \ its length
 TYPED-VARIABLE GUARDS ^VEC:vector<n> \ the open `[if]`s: first condition token,
                                      \ `[if]` token, 1 in the true branch
 TYPED-VARIABLE SEEN ^VEC:vector<u8>  \ each picked path its picker names under its
@@ -1688,11 +1777,18 @@ variable THIS                        \ the file a verdict is on
 : COUNT@ ( n -- n ) NAMES# @ swap VEC:AT @ ;
 : FROM@ ( n -- n ) FROM @ swap VEC:AT @ ;
 : FILE@ ( n -- n ) NAME-FILE @ swap VEC:AT @ ;
+: PART-FROM@ ( n -- n ) PART-FROM @ swap VEC:AT @ ;
+: PARTS#@ ( n -- n ) PARTS# @ swap VEC:AT @ ;
 
 \ Name r, as the file that opens it spells it.
 : NAME$ ( n -- str ) {: r:n :}
    POOL @ VEC:BYTES STR:DATA  NAME-AT @ r VEC:AT @ +
    NAME-LEN @ r VEC:AT @  >str ;
+
+\ Part r's name, as the file that opens it spells it.
+: PART$ ( n -- str ) {: r:n :}
+   POOL @ VEC:BYTES STR:DATA  PART-AT @ r VEC:AT @ +
+   PART-LEN @ r VEC:AT @  >str ;
 
 \ The file with the path, -1 when none is tracked.
 : FILE-OF ( str -- n ) {: p:str :}
@@ -1711,6 +1807,16 @@ variable THIS                        \ the file a verdict is on
    PATHS @ VEC:COUNT 1- NAME-FILE @ VEC:PUSH !
    s POOL @ VEC:APPEND ;
 
+\ The name opens a part of the file's top-level package; a part opened before
+\ is the same part.
+: PART+ ( str -- ) {: s:str :}
+   PART-AT @ VEC:COUNT  PATHS @ VEC:COUNT 1- PART-FROM@ ?do
+      i PART$ s STR:=CI if unloop exit then
+   loop
+   POOL @ VEC:COUNT PART-AT @ VEC:PUSH !
+   s STR:LEN PART-LEN @ VEC:PUSH !
+   s POOL @ VEC:APPEND ;
+
 \ Token k is the word, as the reader runs it.
 : WORD? ( n str -- bool ) {: k:n w:str :}
    k LINT-LEX:KIND@ LINT-LEX:WORD <> if false exit then
@@ -1723,6 +1829,7 @@ variable THIS                        \ the file a verdict is on
    k LINT-LEX:OPERAND
    k 1+ LINT-LEX:COUNT >= if exit then
    DEPTH @ 0= if k 1+ LINT-LEX:TOKEN NAME+ then
+   DEPTH @ 1 = if k 1+ LINT-LEX:TOKEN PART+ then
    DEPTH @ 1+ DEPTH ! ;
 
 \ ---- the target checks a require stands under -------------------------------
@@ -1877,14 +1984,17 @@ variable THIS                        \ the file a verdict is on
    p s" .f" STR:ENDS-WITH? 0= if exit then
    p PATHS @ VEC:PUSH !
    NAME-AT @ VEC:COUNT FROM @ VEC:PUSH !
+   PART-AT @ VEC:COUNT PART-FROM @ VEC:PUSH !
    p CUR !  p T-LABEL
    TEXT @ 0 VEC:RESIZE
    p TEXT @ FS:READ-FILE+ 0= if
       p +$ s"  is tracked but cannot be read" +$ FAIL
-      -1 NAMES# @ VEC:PUSH ! exit
+      -1 NAMES# @ VEC:PUSH !  0 PARTS# @ VEC:PUSH ! exit
    then
    TEXT @ VEC:BYTES LINT-LEX:SOURCE
-   [: SCANNED NAMES# @ VEC:PUSH ! ;] [: LINT-LEX:RELEASE ;] finally ;
+   [: SCANNED NAMES# @ VEC:PUSH !
+      PART-AT @ VEC:COUNT  PATHS @ VEC:COUNT 1- PART-FROM@ -  PARTS# @ VEC:PUSH ! ;]
+   [: LINT-LEX:RELEASE ;] finally ;
 
 \ ---- each file's verdict -----------------------------------------------------
 
@@ -1904,27 +2014,29 @@ variable THIS                        \ the file a verdict is on
    e begin dup 0 > if p STR:DATA over 1- + c@ 47 <> else false then while 1- repeat {: a:n :}
    p STR:DATA a +  e a -  >str ;
 
-\ Whether s is the file's directory, `-` and its name: SCRAPE-URL for
-\ src/lib/scrape/url.f, as two directories' url.f would share URL.
-: PREFIXED? ( str str -- bool ) {: s:str p:str :}
-   p PARENT {: d:str :}  p STEM {: t:str :}
-   s STR:LEN  d STR:LEN 1+ t STR:LEN +  <> if false exit then
-   s STR:DATA d STR:LEN >str  d STR:=CI 0= if false exit then
-   s STR:DATA d STR:LEN + c@ [char] - <> if false exit then
-   s STR:DATA d STR:LEN 1+ +  t STR:LEN >str  t STR:=CI ;
-
-\ Under src/ or tools/, where a file's package is named after it.
+\ Under src/ or tools/, where a file is one module.
 : NAMED-TREE? ( str -- bool ) {: p:str :}
    p s" src/" STR:STARTS-WITH?  p s" tools/" STR:STARTS-WITH? or ;
 
-\ File f opens one top-level package, named after the file, under src/ and
-\ tools/, and at most one under test/: a file that opens none splits nothing.
+\ File f, under src/ or tools/, sits in a directory named after the package it
+\ reopens and opens one part, named after the file: app/core.f opens APP and
+\ its part CORE.
+: PART-FILE? ( n -- bool ) {: f:n :}
+   f PATH@ NAMED-TREE? 0= if false exit then
+   f COUNT@ 1 <> if false exit then
+   f PARTS#@ 1 <> if false exit then
+   f FROM@ NAME$ f PATH@ PARENT STR:=CI 0= if false exit then
+   f PART-FROM@ PART$ f PATH@ STEM STR:=CI ;
+
+\ File f keeps the rule: under src/ and tools/ it is one module, opening one
+\ top-level package named after the file or being a part file; under test/
+\ it opens at most one top-level package, so a file that opens none splits
+\ nothing.
 : ONE? ( n -- bool ) {: f:n :}
    f PATH@ NAMED-TREE? 0= if f COUNT@ 2 < exit then
    f COUNT@ 1 <> if false exit then
-   f FROM@ NAME$ {: s:str :}
-   s f PATH@ STEM STR:=CI if true exit then
-   s f PATH@ PREFIXED? ;
+   f FROM@ NAME$ f PATH@ STEM STR:=CI if true exit then
+   f PART-FILE? ;
 
 \ Check d is check c and ` 0=`.
 : NEGATES? ( str str -- bool ) {: c:str d:str :}
@@ -1960,6 +2072,13 @@ variable THIS                        \ the file a verdict is on
    g PATH@ ALTERNATIVE? 0= if false exit then
    c FOUND @ EXCLUSIVE? ;
 
+\ Files f and g are files of one package by its directory: one is a part file
+\ of it, and the other is no part file of the same part.
+: PARTED? ( n n -- bool ) {: f:n g:n :}
+   f PART-FILE? 0=  g PART-FILE? 0=  and if false exit then
+   f PART-FILE? 0=  g PART-FILE? 0=  or if true exit then
+   f PATH@ STEM g PATH@ STEM STR:=CI 0= ;
+
 \ Another file that opens file f's one package, undeclared; -1 when none.
 : CLASH ( n -- n ) {: f:n :}
    f COUNT@ 1 <> if -1 exit then
@@ -1967,7 +2086,9 @@ variable THIS                        \ the file a verdict is on
    NAME-AT @ VEC:COUNT 0 ?do
       i FILE@ f <> if
          i NAME$ s STR:=CI if
-            f i FILE@ DECLARED? 0= if i FILE@ unloop exit then
+            f i FILE@ DECLARED? 0=  f i FILE@ PARTED? 0=  and if
+               i FILE@ unloop exit
+            then
          then
       then
    loop -1 ;
@@ -1986,9 +2107,10 @@ variable THIS                        \ the file a verdict is on
    f PATH@ {: p:str :}
    p +$ s"  " +$ f FOUND+
    p NAMED-TREE? if
-      s" ; a file under src/ or tools/ opens one package, named after the file:" +$
-      s"  split it, one package a file, or name its package " +$
-      p STEM UPPER+
+      s" ; a file under src/ or tools/ is one module (docs/forth.md `Packages`):" +$
+      s"  it opens one package " +$ p STEM UPPER+
+      s" , or reopens " +$ p PARENT UPPER+ s"  and opens its part " +$ p STEM UPPER+
+      s" : split it, one module a file, or rename its package" +$
    else
       s" ; a file under test/ opens at most one top-level package: split it, one package a file" +$
    then FAIL ;
@@ -1996,8 +2118,9 @@ variable THIS                        \ the file a verdict is on
 : SHARED ( n n -- ) {: f:n g:n :}
    f PATH@ +$ s"  opens package " +$ f FROM@ NAME$ +$
    s" , which " +$ g PATH@ +$
-   s"  opens too; one file opens a package unless ALTERNATIVES declares them" +$
-   s"  under checks that exclude each other, or FIXTURES declares one:" +$
+   s"  opens too; one file opens a package unless the other files reopen it as" +$
+   s"  parts in its directory, ALTERNATIVES declares them under checks that" +$
+   s"  exclude each other, or FIXTURES declares one:" +$
    s"  rename one, or declare them" +$
    FAIL ;
 
@@ -2184,6 +2307,7 @@ public
    U8S SEEN !  s\" \n" SEEN @ VEC:APPEND
    HEAP:ALLOCATOR 0 [type] str VEC:NEW PATHS !
    NS FROM !  NS NAMES# !  NS NAME-AT !  NS NAME-LEN !  NS NAME-FILE !  NS GUARDS !
+   NS PART-FROM !  NS PARTS# !  NS PART-AT !  NS PART-LEN !
    TRACKED-LIST
    OUT @ 10 [: SCAN ;] STR:EACH-SPLIT
    PATHS @ VEC:COUNT 0 ?do i VERDICT loop
@@ -2195,6 +2319,7 @@ public
    TEXT @ VEC:DELETE  MSG @ VEC:DELETE  COND @ VEC:DELETE  POOL @ VEC:DELETE  SEEN @ VEC:DELETE
    PATHS @ VEC:DELETE  FROM @ VEC:DELETE  NAMES# @ VEC:DELETE
    NAME-AT @ VEC:DELETE  NAME-LEN @ VEC:DELETE  NAME-FILE @ VEC:DELETE  GUARDS @ VEC:DELETE
+   PART-FROM @ VEC:DELETE  PARTS# @ VEC:DELETE  PART-AT @ VEC:DELETE  PART-LEN @ VEC:DELETE
    T-REPORT ;
 
 MAIN
