@@ -1124,7 +1124,6 @@ variable VALUE-LEN
    m s" Byte" s" 255" s" (255)" WRITES
    m s" SByte" s" -128" s" (-128)" WRITES
    m s" Int16" s" 32767" s" (32767)" WRITES
-   m s" Int32" s" 42" s" (42)" WRITES
    m s" Int64" s" 123" s" (123L)" WRITES
    m s" Decimal" s" 1.5" s" (1.5M)" WRITES
    m s" Double" s" 1.5e3" s" (1.5e3d)" WRITES

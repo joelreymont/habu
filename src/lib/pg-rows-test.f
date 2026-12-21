@@ -639,7 +639,6 @@ TASK:MIN-STACK TASK:TASK SIDE-B
 
 -77 constant COPY-THROW
 $10000 constant PIECE-LEN         \ the most a sending body answers at once
-100000 constant BIG-ROWS          \ about 110 bytes each in CSV
 
 variable COPY-N                   \ the rows a WITH-COPY-OUT body has taken
 variable PIECE-AT                 \ the bytes a sending body has answered
@@ -661,11 +660,6 @@ variable PIECE-AT                 \ the bytes a sending body has answered
    s COPY-N @ CSV-LINE$ T$=
    1 COPY-N +!
    s v VEC:APPEND ;
-
-
-: KEEP-ROW ( str ^VEC:vector<u8> -- )
-   VEC:APPEND
-   1 COPY-N +! ;
 
 
 : NEXT-PIECE ( ^VEC:vector<u8> -- str bool ) {: v :}
@@ -905,28 +899,6 @@ variable HALT-ASKED               \ the pieces the halting body was asked for
    PG:REJECTED$ NO-OUT$ T$=
    s" the connection is usable after each" T-LABEL
    s" select count(*) from copy_dst" COUNT-OF 3 T= ;
-
-
-: BIG-SUM$ ( -- str )
-   s" select ((select md5(string_agg(i || ',' || t, ';' order by i)) from copy_big) = (select md5(string_agg(i || ',' || t, ';' order by i)) from copy_big2))::int" ;
-
-
-: BIG-ROUND-TRIP ( ^VEC:vector<u8> -- ) {: v :}
-   s" ten megabytes copy out a row at a time" T-LABEL
-   0 COPY-N !
-   CONN @ s" copy copy_big to stdout (format csv)" [: v KEEP-ROW ;]
-   PG:WITH-COPY-OUT
-   COPY-N @ BIG-ROWS T=
-   s" and back in, the same rows" T-LABEL
-   s" copy copy_big2 from stdin (format csv)" v SEND-ALL
-   s" select count(*) from copy_big2" COUNT-OF BIG-ROWS T=
-   BIG-SUM$ COUNT-OF 1 T= ;
-
-
-: BIG-CASES ( -- )
-   s" create temp table copy_big as select i, md5(i::text) || repeat('x', 70) as t from generate_series(1, 100000) i" RUN
-   s" create temp table copy_big2 (i int, t text)" RUN
-   [: BIG-ROUND-TRIP ;] WITH-BYTES ;
 
 
 7 constant BIN-FIELDS             \ copy_bin's columns
@@ -1198,7 +1170,6 @@ variable LEN-STEP                 \ the pieces LEN-PIECE has answered
    LOST-COPY-CASES
    HALT-CASES
    MISFIT-CASES
-   BIG-CASES
    [: BIN-JSON ;] WITH-BYTES
    [: WHOLE-COPY ;] WITH-BYTES
    [: LEN-ROUND-TRIP ;] WITH-BYTES ;

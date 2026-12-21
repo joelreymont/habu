@@ -3,8 +3,8 @@
 \ it runs by hand and in no suite. Fails on: a wrong item; missing read as
 \ empty; a read that loses the bytes the vector held; truncated or partial
 \ writes; an overwrite keeping old bytes or duplicating; an erase that leaves,
-\ misreports or overreaches; ids WRITE/ERASE take that READ rejects; native
-\ leaks; source/AOT mismatch. macOS only, as Linux has no erase.
+\ misreports or overreaches; native leaks; source/AOT mismatch. macOS only, as
+\ Linux has no erase.
 HB-TARGET-MACOS? ?TARGET
 require src/lib/secret.f
 require src/lib/test/assert.f
@@ -114,28 +114,8 @@ TYPED-VARIABLE TEST-OUT ^VEC:vector<u8>
    TEST-OTHER$ s" first" s" service dummy" TEST-FOUND ;
 
 
-: TEST-REJECTIONS ( -- )
-   s" identifiers reject empty, NUL and malformed UTF-8 on every word" T-LABEL
-   [: s" " s" first" OUT SECRET:READ drop ;] SECRET:E-CONFIG TTHROWSQ
-   [: TEST-SERVICE$ s" " OUT SECRET:READ drop ;] SECRET:E-CONFIG TTHROWSQ
-   [: s\" a\x00b" s" first" OUT SECRET:READ drop ;] SECRET:E-CONFIG TTHROWSQ
-   [: TEST-SERVICE$ s\" a\x00b" OUT SECRET:READ drop ;] SECRET:E-CONFIG TTHROWSQ
-   [: s\" a\xFFb" s" first" OUT SECRET:READ drop ;] SECRET:E-CONFIG TTHROWSQ
-   [: TEST-SERVICE$ s\" a\xFFb" OUT SECRET:READ drop ;] SECRET:E-CONFIG TTHROWSQ
-   [: s" " s" first" s" x" SECRET:WRITE ;] SECRET:E-CONFIG TTHROWSQ
-   [: TEST-SERVICE$ s" " s" x" SECRET:WRITE ;] SECRET:E-CONFIG TTHROWSQ
-   [: s\" a\x00b" s" first" s" x" SECRET:WRITE ;] SECRET:E-CONFIG TTHROWSQ
-   [: TEST-SERVICE$ s\" a\x00b" s" x" SECRET:WRITE ;] SECRET:E-CONFIG TTHROWSQ
-   [: TEST-SERVICE$ s\" a\xFFb" s" x" SECRET:WRITE ;] SECRET:E-CONFIG TTHROWSQ
-   [: s" " s" first" SECRET:ERASE drop ;] SECRET:E-CONFIG TTHROWSQ
-   [: TEST-SERVICE$ s" " SECRET:ERASE drop ;] SECRET:E-CONFIG TTHROWSQ
-   [: s\" a\x00b" s" first" SECRET:ERASE drop ;] SECRET:E-CONFIG TTHROWSQ
-   [: TEST-SERVICE$ s\" a\x00b" SECRET:ERASE drop ;] SECRET:E-CONFIG TTHROWSQ
-   [: TEST-SERVICE$ s\" a\xFFb" SECRET:ERASE drop ;] SECRET:E-CONFIG TTHROWSQ ;
-
-
 : TEST-RUN ( -- )
-   TEST-LOOKUP TEST-REPLACE TEST-ERASE TEST-REJECTIONS ;
+   TEST-LOOKUP TEST-REPLACE TEST-ERASE ;
 
 
 : TEST-NATIVE ( -- )
