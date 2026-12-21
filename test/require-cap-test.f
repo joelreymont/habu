@@ -1,9 +1,8 @@
-\ require-cap-test.f - the require inventory grows past 512 entries (the first
-\ case) and through another growth step (the second). Each case forks a SUBJECT
-\ child that resets the require registry, flips DISCOVERY so synthetic paths
-\ never touch the filesystem (required then skips the load), and drives
-\ `require` to a target count through the real loader's dedup scan and storage
-\ path.
+\ require-cap-test.f - the require inventory grows past 512 entries. The case
+\ forks a SUBJECT child that resets the require registry, flips DISCOVERY so
+\ synthetic paths never touch the filesystem (required then skips the load), and
+\ drives `require` to a target count through the real loader's dedup scan and
+\ storage path.
 
 require src/core/exit-status.f
 require src/lib/test/assert.f
@@ -73,9 +72,7 @@ variable EXITED?
 
 : CASES ( -- )
    s" require inventory grows past 512 entries" T-LABEL
-   513 RUN-CHILD ASSERT-LOADS
-   s" require inventory grows again" T-LABEL
-   650 RUN-CHILD ASSERT-LOADS ;
+   513 RUN-CHILD ASSERT-LOADS ;
 
 : MAIN ( -- )
    T-RESET

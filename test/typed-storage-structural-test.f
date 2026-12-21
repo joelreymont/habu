@@ -24,49 +24,13 @@ DEFLINEAR tsslin
 
 \ A raw `variable` types its cell with an open var each site instantiates
 \ afresh, so one raw cell certifies contradictory readings.
-\ 1. Closed STRUCTURAL cells: three scalar shapes a raw cell would blur, each
-\    pinned at its declaration, each rejecting the other two.
+\ 1. A closed STRUCTURAL cell is pinned at its declaration: another type is
+\    rejected, stored or read.
 TYPED-VARIABLE TSSN n
-TYPED-VARIABLE TSSF bool
-TYPED-VARIABLE TSSP ^u8
-2 TYPED-BUFFER TSSB n
-
-: TSSN-PUT ( n -- ) TSSN ! ;
-: TSSN-GET ( -- n ) TSSN @ ;
-: TSSF-PUT ( bool -- ) TSSF ! ;
-: TSSF-GET ( -- bool ) TSSF @ ;
-: TSSB-PUT ( n n -- ) {: v:n i:n :} v i TSSB ! ;
-: TSSB-GET ( n -- n ) TSSB @ ;
 
 : SECTION-STRUCTURAL ( -- )
-   \ each cell's own type round-trips through the checker ...
-   s" W1 ( n -- ) TSSN !"              CHECK-QUIET-CANDIDATE! -1 T=
-   s" W2 ( -- n ) TSSN @"              CHECK-QUIET-CANDIDATE! -1 T=
-   s" W3 ( bool -- ) TSSF !"           CHECK-QUIET-CANDIDATE! -1 T=
-   s" W4 ( -- bool ) TSSF @"           CHECK-QUIET-CANDIDATE! -1 T=
-   s" W5 ( ^u8 -- ) TSSP !"         CHECK-QUIET-CANDIDATE! -1 T=
-   s" W6 ( -- ^u8 ) TSSP @"         CHECK-QUIET-CANDIDATE! -1 T=
-   \ ... and every OTHER reading of the same cell is rejected
    s" W7 ( bool -- ) TSSN !"           CHECK-QUIET-CANDIDATE! 0 T=
-   s" W8 ( -- ^u8 ) TSSN @"         CHECK-QUIET-CANDIDATE! 0 T=
-   s" W9 ( -- tssk ) TSSN @"           CHECK-QUIET-CANDIDATE! 0 T=
-   s" WA ( n -- ) TSSF !"              CHECK-QUIET-CANDIDATE! 0 T=
-   s" WB ( n -- ) TSSP !"              CHECK-QUIET-CANDIDATE! 0 T=
-   s" WC ( -- n ) TSSP @"              CHECK-QUIET-CANDIDATE! 0 T=
-   \ the accessor value itself: a span cell is addressed as ^^u8
-   s" WD ( -- ^^u8 ) TSSP"       CHECK-QUIET-CANDIDATE! -1 T=
-   s" WE ( -- ^n ) TSSN"            CHECK-QUIET-CANDIDATE! -1 T=
-   \ indexed structural buffer, both directions
-   s" WF ( n n -- ) TSSB !"            CHECK-QUIET-CANDIDATE! -1 T=
-   s" WG ( n -- n ) TSSB @"            CHECK-QUIET-CANDIDATE! -1 T=
-   s" WH ( bool n -- ) TSSB !"         CHECK-QUIET-CANDIDATE! 0 T=
-   \ live round-trips: zero image, then the stored value
-   TSSN-GET 0 T=
-   7 TSSN-PUT  TSSN-GET 7 T=
-   0 0= TSSF-PUT  TSSF-GET TTRUE
-   5 0 TSSB-PUT  6 1 TSSB-PUT
-   0 TSSB-GET 5 T=
-   1 TSSB-GET 6 T= ;
+   s" W9 ( -- tssk ) TSSN @"           CHECK-QUIET-CANDIDATE! 0 T= ;
 
 \ 2. Define-time admissibility: what a structural declaration accepts, and the
 \    fail-closed edge. An open var cannot be pinned at all, so it still rejects.

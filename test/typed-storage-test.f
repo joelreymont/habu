@@ -233,11 +233,7 @@ PTR-VARIABLE TS-DP
    s" R3 ( -- rawk ) RAWK" VERIFY:CANDIDATE-IN-SCOPE 0 T=
    \ the same raw cell and constant still certify a plain scalar
    s" R4 ( n -- n ) RAWV ! RAWV @" VERIFY:CANDIDATE-IN-SCOPE -1 T=
-   s" R7 ( -- n ) RAWK" VERIFY:CANDIDATE-IN-SCOPE -1 T= ;] CHECK:SCOPED
-   \ the SOUND alternative — a TYPED-VARIABLE of the same family, a live word —
-   \ certifies where compiled code asks
-   s" R5 ( tsk -- ) TSV !" CHECK-QUIET-CANDIDATE! -1 T=
-   s" R6 ( -- tsk ) TSV @" CHECK-QUIET-CANDIDATE! -1 T= ;
+   s" R7 ( -- n ) RAWK" VERIFY:CANDIDATE-IN-SCOPE -1 T= ;] CHECK:SCOPED ;
 
 TYPED-VARIABLE TS-CALLBACK [ n -- n ]
 

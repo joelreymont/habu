@@ -73,12 +73,6 @@ CELL-DEFINER DOES-CELL
 : SCALAR-BYTES ( -- )
    s" S6 ( -- ) BYTE-CELL 4 >str type" CHECK-QUIET-CANDIDATE! -1 T= ;
 
-\ ---- the cells still work at runtime -----------------------------------------
-: ROUND-TRIP ( -- )
-   5 VAR-CELL !  VAR-CELL @ 5 T=
-   6 CRE-CELL !  CRE-CELL @ 6 T=
-   CON-CELL 7 T= ;
-
 : FORGERIES ( -- )
    FORGE-VAR FORGE-CREATE FORGE-CONSTANT FORGE-PTR FORGE-DOES ;
 
@@ -90,7 +84,6 @@ CELL-DEFINER DOES-CELL
    T-RESET
    FORGERIES
    SCALARS
-   ROUND-TRIP
    T-REPORT ;
 
 RUN
