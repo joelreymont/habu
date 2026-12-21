@@ -8,8 +8,8 @@
 \ leaves the statement live, so CLOSE rejects; a malformed file, a full
 \ database or a held lock is thrown as another class; OPEN-READ follows a
 \ symlink, or writes.
-\ A reused statement keeps a failed step's error, or logs it twice; a write
-\ that fails as it finishes, a RETURNING insert's or a COMMIT's, is dropped;
+\ A failure writes to fd 2, or its throw lacks SQLite's message and extended
+\ code; a reused statement keeps a failed step's error; a write that fails as it finishes, a RETURNING insert's or a COMMIT's, is dropped;
 \ a body hands back another scope's statement unnoticed; a text with a NUL or
 \ two statements runs in part; OPEN follows a symlink; an empty bind reads
 \ back NULL, an empty column reads back with a NULL base, or a bound buffer
@@ -20,6 +20,7 @@ require src/lib/test/assert.f
 require src/lib/fs-mutate.f
 require src/lib/test/stderr.f
 require src/lib/ffi-abi.f
+require src/lib/reason.f
 require src/lib/sqlite.f
 require src/lib/fs.f
 
@@ -152,10 +153,12 @@ create HELD 3 allot
 : INSERT-AGAIN ( SQLITE:statement n -- SQLITE:statement )
    1 SQLITE:BIND-INT SQLITE:STEP TFALSE SQLITE:RESET ;
 
-\ The UNIQUE violation is the one line the run logs.
+\ The UNIQUE violation is stated on its throw.
 : DUPLICATE ( SQLITE:statement -- SQLITE:statement )
    1 1 SQLITE:BIND-INT
-   [: SQLITE:STEP drop ;] catch SQLITE:E-SQL T=
+   [: SQLITE:STEP drop ;] catch {: code:n :}
+   code REASON:TEXT$ s" UNIQUE constraint failed: r.v (extended code 2067)" T$=
+   code SQLITE:E-SQL T=
    SQLITE:RESET ;
 
 : REUSE-BODY ( SQLITE:statement -- SQLITE:statement )
@@ -167,17 +170,26 @@ create HELD 3 allot
    c s" INSERT INTO r VALUES (?)" [: REUSE-BODY ;]
    SQLITE:WITH-STATEMENT ;
 
-: LINES ( str -- n )
-   {: s:str :}
-   0 s STR:LEN 0 ?do s STR:DATA i + c@ $0A = if 1+ then loop ;
-
 : REUSE ( SQLITE:connection -- )
    {: c:SQLITE:connection :}
    LOG$ STDERR:CAPTURE
    [: c REUSE-RUN ;] [: STDERR:;CAPTURE ;] finally
-   LOG$ LOG-BUF LOG-CAP FS:READ-ALL {: n:n :}
-   LOG-BUF n >str LINES 1 T=
+   LOG$ LOG-BUF LOG-CAP FS:READ-ALL 0 T=
    c s" SELECT count(*) FROM r" COUNT 3 T= ;
+
+\ ---- 6h: a failed statement's text ----------------------------------------
+
+: MISSING ( SQLITE:connection -- )
+   {: c:SQLITE:connection :}
+   [: c s" SELECT * FROM missing" SQLITE:EXEC ;] catch {: code:n :}
+   code REASON:TEXT$ s" no such table: missing (extended code 1)" T$=
+   code SQLITE:E-SQL T= ;
+
+: STATED ( SQLITE:connection -- )
+   {: c:SQLITE:connection :}
+   LOG$ STDERR:CAPTURE
+   [: c MISSING ;] [: STDERR:;CAPTURE ;] finally
+   LOG$ LOG-BUF LOG-CAP FS:READ-ALL 0 T= ;
 
 \ ---- 3: WITH-TRANSACTION --------------------------------------------------
 
@@ -229,17 +241,18 @@ create HELD 3 allot
 
 : WRITE-REJECTED ( SQLITE:connection SQLITE:connection -- )
    {: a:SQLITE:connection b:SQLITE:connection :}
-   [: a b WRITE-HELD ;] SQLITE:E-SQL TTHROWSQ ;
+   [: a b WRITE-HELD ;] catch {: code:n :}
+   code REASON:TEXT$ s" (extended code 5)" STR:CONTAINS? TTRUE
+   code SQLITE:E-SQL T= ;
 
-\ SQLITE_BUSY is primary code 5, which the one logged line names.
+\ SQLITE_BUSY is primary code 5, which the stated text names; the rollback
+\ that runs as the body's throw leaves keeps that text.
 : BUSY ( SQLITE:connection SQLITE:connection -- )
    {: a:SQLITE:connection b:SQLITE:connection :}
    LOG$ STDERR:CAPTURE
    [: a b WRITE-REJECTED ;]
    [: STDERR:;CAPTURE ;] finally
-   LOG$ LOG-BUF LOG-CAP FS:READ-ALL {: n:n :}
-   LOG-BUF n >str LINES 1 T=
-   LOG-BUF n >str s" (extended code 5)" STR:CONTAINS? TTRUE ;
+   LOG$ LOG-BUF LOG-CAP FS:READ-ALL 0 T= ;
 
 : READ-TX ( -- )
    MAIN$ SQLITE:OPEN {: a:SQLITE:connection :}
@@ -262,7 +275,7 @@ create HELD 3 allot
 : ON-MAIN ( -- )
    MAIN$ SQLITE:OPEN {: c:SQLITE:connection :}
    c ROUND-TRIP c EMPTY-AND-COPY c TWO-STATEMENTS c WHOLE-TEXT
-   c REUSE c TX-ROLLBACK c TX-COMMIT
+   c REUSE c STATED c TX-ROLLBACK c TX-COMMIT
    [: c SWAPPED ;] SQLITE:E-HANDLE TTHROWSQ
    c SQLITE:CLOSE ;
 

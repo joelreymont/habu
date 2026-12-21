@@ -2,11 +2,11 @@
 \ declarer, package SQLITE. A connection is the sqlite3 pointer; only the task
 \ that opened it uses it. A statement is a linear token that lives inside
 \ WITH-STATEMENT, which finalizes it when the body returns or throws.
-\ Every failure is logged once, tagged sqlite, with SQLite's message and
-\ extended code, then thrown: E-CORRUPT for a primary code CORRUPT or NOTADB,
-\ E-FULL for FULL, E-SQL for any other. A misuse SQLite cannot see (a column
-\ outside the row, a count past a C int, a NUL in a path or a text, a text with
-\ no statement or more than one) is logged with its own text and is E-SQL.
+\ Every failure is thrown with SQLite's message and extended code stated on
+\ it through REASON, and not logged: E-CORRUPT for a primary code CORRUPT or
+\ NOTADB, E-FULL for FULL, E-SQL for any other. A misuse SQLite cannot see (a
+\ column outside the row, a count past a C int, a NUL in a path or a text, a
+\ text with no statement or more than one) is E-SQL stated with its own text.
 \ A WITH-STATEMENT body that hands back another statement is E-HANDLE.
 \ STORAGE CLASS. TASK-LOCAL: the cells sqlite3_open_v2 and sqlite3_prepare_v2
 \ write their outputs to. CALLER-OWNED: connections and statements.
@@ -16,7 +16,8 @@ require src/lib/ffi-abi.f
 require src/lib/memory.f
 require src/lib/type/deftype.f
 require src/lib/task.f
-require src/lib/log.f
+require src/lib/reason.f
+require src/lib/fmt.f
 
 package SQLITE
 
@@ -97,37 +98,31 @@ FUNCTION: LIB-AUTOCOMMIT sqlite3_get_autocommit ( ^u8 -- i32 ) ;FUNCTION
 
 : NULL-ADDR? ( ^u8 -- bool ) FFI:>CELL 0= ;
 
-: LOG-OPEN ( -- ) LOG:ERROR s" sqlite" LOG:LINE ;
-
-\ db's last failure, read before any other call on db replaces it.
-: REPORT ( ^u8 -- )
-   {: db:^ :}
-   LOG-OPEN
-   db LIB-ERRMSG dup ZLEN >str LOG:TEXT+
-   s"  (extended code " LOG:TEXT+
-   db LIB-EXTENDED LOG:INT+
-   s" )" LOG:TEXT+ LOG:;LINE ;
-
 : CLASS ( n -- n ) PRIMARY-MASK and {: p:n :}
    p CORRUPT = p NOTADB = or if E-CORRUPT exit then
    p FULL = if E-FULL exit then
    E-SQL ;
 
+\ Throws rc's class stating db's last failure, read before any other call on
+\ db replaces it.
 : FAIL ( n ^u8 -- )
    {: rc:n db:^ :}
-   db REPORT rc CLASS throw ;
+   REASON:OPEN
+   db LIB-ERRMSG dup ZLEN >str REASON:APPEND
+   s"  (extended code " REASON:APPEND
+   db LIB-EXTENDED FMT:INT$ REASON:APPEND
+   s" )" REASON:APPEND
+   rc CLASS REASON:STOP ;
 
 : CHECK ( n ^u8 -- )
    {: rc:n db:^ :}
    rc OK <> if rc db FAIL then ;
 
-: MISUSE ( str -- )
-   {: s:str :}
-   LOG-OPEN s LOG:TEXT+ LOG:;LINE E-SQL throw ;
+: MISUSE ( str -- ) E-SQL REASON:THROW ;
 
 : OUTSIDE ( n str -- )
    {: v:n s:str :}
-   LOG-OPEN v LOG:INT+ s LOG:TEXT+ LOG:;LINE E-SQL throw ;
+   REASON:OPEN v FMT:INT$ REASON:APPEND s REASON:APPEND E-SQL REASON:STOP ;
 
 \ A count or index SQLite takes as a C int, which would otherwise be cut.
 : C-INT ( n -- n )
@@ -165,7 +160,7 @@ FUNCTION: LIB-AUTOCOMMIT sqlite3_get_autocommit ( ^u8 -- i32 ) ;FUNCTION
    s STR:DATA z s STR:LEN BYTE-COPY  0 z s STR:LEN + c!
    z OUT-CELL BYTE-VIEW flags NULL-ARG LIB-OPEN
    OUT-CELL @ {: rc:n db:^ :}
-   rc OK <> if db REPORT db LIB-CLOSE drop rc CLASS throw then
+   rc OK <> if [: rc db FAIL ;] [: db LIB-CLOSE drop ;] finally then
    db >CONNECTION ;
 
 : OPEN-WITH ( str n -- connection )
@@ -191,9 +186,7 @@ FUNCTION: LIB-AUTOCOMMIT sqlite3_get_autocommit ( ^u8 -- i32 ) ;FUNCTION
    stmt LIB-STEP {: rc:n :}
    rc ROW = if true exit then
    rc DONE = if false exit then
-   stmt LIB-STMT-DB REPORT
-   stmt LIB-RESET drop
-   rc CLASS throw ;
+   [: rc stmt LIB-STMT-DB FAIL ;] [: stmt LIB-RESET drop ;] finally ;
 
 : DRAIN ( ^u8 -- )
    {: stmt:^ :}
