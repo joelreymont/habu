@@ -3307,11 +3307,12 @@ STRUCTURE pair DERIVE addr
 \     in the writer task--> ending
 \ ending is SETTLE, run from DB:SERVE's finally around SESSION, so SESSION's
 \ return, its throw and its task's halt all reach it: spec/DbServe.tla's
-\ SEof for the end of stream, the end a Violation or a writer task's WFail
-\ makes included, and Stop for Zen's halt (HTTP:STOP), the end at the
-\ server's stop (Stop's halt at that wait, ahead of the grace) or a throw in
-\ the dispatch. Its end line names the caught code, or BY-HALT, which SETTLE
-\ sets from TASK:HALTED? for a halted session that had not ended. A session
+\ SEof for the end of stream, the end a Violation makes included, SFail for
+\ a writer task's throw (WFail), which wakes the read, and Stop for Zen's
+\ halt (HTTP:STOP), the end at the server's stop (Stop's halt at that wait,
+\ ahead of the grace) or a throw in the dispatch. Its end line names the
+\ caught code, or BY-HALT, which SETTLE sets from TASK:HALTED? for a halted
+\ session that had not ended. A session
 \ holding its store's flock is listed in RELEASING from its finally's start,
 \ before its socket is shut down, until its flock is closed, so a client
 \ that has seen the end and attaches again at once waits for that release
@@ -3351,9 +3352,11 @@ STRUCTURE pair DERIVE addr
 \     GC-SIGNAL, closes the pair, gives back the lock and the turn--> idle
 \   waiting, holding, paging, committing, ending --a throw in the task--> gone
 \   gone --END: joined and freed--> none
-\ A throw in the task ends the session (WRITER-FAIL): one in its body
-\ shuts the socket down before it leaves WITH-TURN; one in DB:WRITE's steps
-\ before the body gives the turn back first, then shuts the socket down, and
+\ A throw in the task ends the session (WRITER-FAIL): its code kept and the
+\ connection woken, which throws it at its next frame or at that wake of
+\ its read (AWAIT-READABLE), so RELEASE's shutdown after RELEASING+ is the
+\ client's only end; one in its body does so before it leaves WITH-TURN,
+\ one in DB:WRITE's steps before the body after it gives the turn back, and
 \ an END that finds the task so ending is served as at a waiting one. Every
 \ wait of the connection on the task, END's and a PAGES chunk's, ends at
 \ gone, and the connection then ends the session (THREW). The task removes
@@ -3474,7 +3477,9 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 \ Waits until a read of the connection will not wait: false. The wait is
 \ AIO's, so it serves a halt (HTTP:STOP halts the task after WAKE-LIVE's
 \ wake and its grace), and the halt unwinds into DB:SERVE's finally
-\ (spec/DbServe.tla's Stop). At a wake of the task's queue that brings no
+\ (spec/DbServe.tla's Stop). At any wake, mid-frame included, once a throw
+\ has ended the writer task (WRITER-FAIL's wake), that throw is thrown
+\ (spec/DbServe.tla's SFail). At a wake of the task's queue that brings no
 \ halt, a session at a frame's start (idle, no byte of it read) that is
 \ QUIET? and whose stopping test answers true ends at the server's stop:
 \ true. Any other wake waits again, one at a frame's start that is not
@@ -3492,6 +3497,10 @@ CAST: BLEN>N ( NUM:byte-len -- n )
             e s" the connection's wait for bytes failed" E-SESSION STATED-STOP
          ENDOF
       ;MATCH
+      woke if
+         c CLIENT-WCODE atomic@ {: wcode:n :}
+         wcode 0<> if wcode throw then
+      then
       woke idle and if
          c QUIET? if
             c CLIENT-STOPPING @ execute if BY-STOP c ENDS true exit then
@@ -3501,7 +3510,8 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    until false ;
 \ One read into p from offset k up to len, waiting first while there is
 \ nothing to read, idle as AWAIT-READABLE takes it: the new offset, -1 once
-\ the session has ended, at the end of stream or the server's stop.
+\ the session has ended, at the end of stream or the server's stop; the
+\ writer task's throw, thrown at a wake of that wait once one has ended it.
 : TAKE-SOME ( ^u8 n n bool ^client -- n ) {: p:^u8 k:n len:n idle:bool c:^ :}
    c CLIENT-CONN @ p k + len k - TCP4:TRANSFER-BYTES TCP4:TRY-READ
    MATCH TCP4:try-read-result
@@ -4054,15 +4064,18 @@ TASK:FACILITY RELEASES-LOCK
 \ Throws the writer task's throw, once one has ended it: the session ends.
 : THREW ( ^client -- ) CLIENT-WCODE atomic@ {: code:n :} code 0<> if code throw then ;
 
-\ A throw in the writer task: its code kept, the socket shut down, so the
-\ connection's read sees the end and the client the session's, and the
-\ throw logged; only the first is kept. Its halts are deferred, so a
-\ cancel's halt cuts none of it.
+\ A throw in the writer task: its code kept, then the connection's task
+\ woken on its queue (TASK:QUEUE-WAKE), whose read throws it at that wake
+\ (AWAIT-READABLE) and whose frame loop at its next frame (SERVE-FRAMES),
+\ and the throw logged; only the first is kept. The socket stays up:
+\ RELEASE shuts it down after RELEASING+, so a client that has seen the end
+\ and attaches again at once finds the session listed. Its halts are
+\ deferred, so a cancel's halt cuts none of it.
 : WRITER-FAIL ( n ^client -- ) {: code:n c:^ :}
    c CLIENT-WCODE atomic@ 0<> if exit then
    TASK:DEFER-ENTER
    [: code c CLIENT-WCODE atomic!
-      c CLIENT-CONN @ TCP4:BOTH TCP4:SHUTDOWN drop
+      c CLIENT-CONN-TASK @ TASK:QUEUE-WAKE
       LOG:WARN s" served-store" LOG:LINE
       s" writer task ended, store " LOG:TEXT+ c NAME$ LOG:TEXT+ s" : " LOG:TEXT+
       code LOG:CODE+ LOG:;LINE ;]
@@ -4159,8 +4172,8 @@ TASK:FACILITY RELEASES-LOCK
    c [: [: token st DB-SLOT drop OPEN-READ-FD FD>N ;] token c HOLD-PAIR ;] PINNING
    [: token c SERVE-WRITES ;] [: c [: token c DROP-PAIR ;] PINNING ;] finally ;
 \ DB:WRITE's body, the turn and the writer lock held and the selected pair
-\ open in the active handle. A throw shuts the socket down (WRITER-FAIL)
-\ before WITH-TURN gives the turn back.
+\ open in the active handle. A throw ends the session (WRITER-FAIL) before
+\ WITH-TURN gives the turn back.
 : HOLD ( ^session ^client -- ) {: st:^session c:^ :}
    [: st c PINNED-WRITES ;] catch {: code:n :}
    code 0<> if code c WRITER-FAIL code throw then ;
@@ -4274,7 +4287,8 @@ TASK:FACILITY RELEASES-LOCK
    c CLIENT-STATE @ SERVING = c QUIET? and 0= if exit then
    c CLIENT-STOPPING @ execute if BY-STOP c ENDS then ;
 \ Frames served until the session ends; a throw that ended the writer task
-\ ends it too, the end of stream its shutdown made included.
+\ ends it too, thrown here at a frame's start or by the read at
+\ WRITER-FAIL's wake (AWAIT-READABLE).
 : SERVE-FRAMES ( ^session ^client -- ) {: st:^session c:^ :}
    begin c ASK-STOP c CLIENT-STATE @ SERVING = while c THREW st c SERVE-FRAME repeat
    c THREW ;

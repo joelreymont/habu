@@ -2971,10 +2971,12 @@ GRANTED, and a commit run stores holding and then sends COMMITTED, so a
 client's next frame always finds the state its answer promised. Its take and
 grant serve no halt, so a cancel may meet a task that already has the turn, its
 pin and even GRANTED sent; on END or a halt it gives the turn back and removes
-its own pin in a finally, and a throw in it ends the session: one in its body
-shuts the socket down before it gives the turn back, one in DB:WRITE's steps
-before the body gives the turn back first, and an END that then finds the task
-ended is served as a cancel. Any other frame is a protocol violation, which
+its own pin in a finally, and a throw in it ends the session: it keeps the
+throw's code and wakes the connection task (WRITER-FAIL), one in its body
+before it gives the turn back, one in DB:WRITE's steps before the body after;
+the connection then serves no frame but END, as a cancel when it finds the
+task ended, and ends the session at its next frame or at that wake of its read
+(AWAIT-READABLE), its finally shutting the socket down. Any other frame is a protocol violation, which
 shuts the socket down. The connection ends by a loss, a throw in the writer
 task, or Zen's stop or a throw in the dispatch. The finally halts and joins the
 writer task, closes every pin descriptor and calls STOP-GC, whose halt ends a
@@ -2989,7 +2991,8 @@ It proves that every FETCH served names a token whose descriptor is open
 grant to its give back, the collector only during its copy, and a client
 writer has the local turn exactly while it asks, holds or commits
 (OneHolder); that a client writer holding or committing its id has the writer
-task holding the turn for that id, or a lost connection (GrantMatches); that
+task holding the turn for that id, a writer task's throw kept, or a lost
+connection (GrantMatches); that
 the writer task holds the turn only for a client writer asking, holding or
 committing, or whose END is in flight or being served, or for a lost
 connection (NoTurnForNobody); that a writer id's pin lives only while the
@@ -3016,8 +3019,9 @@ holder's end assumes the stall away.
 | SPin, SFetch, SUnpin, STurn, SCommit, SPages, SEnd, Violation, Joined, Ended, Paged | DB:SERVE's connection task: its dispatch, the cancel (TASK:HALT, JOIN, FREE), PAGES', COMMIT's and END's hand-over, the waits for a PAGES chunk's write and END's give back |
 | Stop | Zen's HTTP:STOP halt of the connection task, a wake its stopping test answers true while nothing is in flight (the session's normal end at the server's stop, by the same finally), or a throw in its dispatch (PIN's E-BUSY or open, FETCH's pread): the finally's shutdown of the socket and its halt of the writer task |
 | SEof, FinJoin, FinClose, FinGC | DB:SERVE's finally: halt and join the writer task, close the pin descriptors, STOP-GC |
-| WTake, WGrant, WCommit, WPages, WUnwind, WEnd, WShut | the writer task's `session [: ... ;] DB:WRITE`: WITH-TURN, the pin and GRANTED, the commit run and COMMITTED, a chunk's SEALED check and write, the finally, END, the socket's shutdown after a throw before the body |
-| WFail | a throw in the writer task (a failed COMMIT check, a PAGES write, TX-ABORT's resize at END, AWAIT-LOCK or OPEN before the body), which ends the session |
+| SFail | the writer task's kept throw thrown by the connection: by AWAIT-READABLE at WRITER-FAIL's wake of its queue, or by SERVE-FRAMES at a frame's start; then the finally, whose shutdown of the socket comes after RELEASING+ |
+| WTake, WGrant, WCommit, WPages, WUnwind, WEnd, WGone | the writer task's `session [: ... ;] DB:WRITE`: WITH-TURN, the pin and GRANTED, the commit run and COMMITTED, a chunk's SEALED check and write, the finally, END, WRITER-TASK's catch of a throw before the body (WRITER-FAIL) |
+| WFail | a throw in the writer task (a failed COMMIT check, a PAGES write, TX-ABORT's resize at END, AWAIT-LOCK or OPEN before the body); one in the body kept by WRITER-FAIL, which wakes the connection's task on its queue, the socket left up |
 | CTake, CCut, CRetire, CHalt | GC-ON-HANDLE's RECLAIM-CURRENT and RETIRE-INACTIVE under WITH-STABLE-WRITER; STOP-GC's halt served under the turn at AWAIT-LOCK's poll, a page of the pass's verifies or copy, or COPY-TREE's next step, the shadow pair discarded and the turn given back |
 
 Assumptions: the local turn and the store turn are locks whose waits serve a
@@ -3054,7 +3058,7 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/DbServe-live.cfg spec/DbSe
 ```
 
 A pass ends "Model checking completed. No error has been found." A
-transcription of the spec finds 70,158 distinct states, depth 46, for each.
+transcription of the spec finds 94,268 distinct states, depth 46, for each.
 
 Each mutant below is a copy of `DbServe.tla` with one edit, checked with
 `DbServe-live.cfg`'s constants and `DbServe.cfg`'s invariants; each fails the
@@ -3072,12 +3076,16 @@ trace).
 | NoWait | `SEnd`'s `conn' = "ending"` as `UNCHANGED conn`: END handed over without waiting | NoViolation, depth 9 |
 | KeepPin | `WUnwind`'s `Unpin(wfor)` as `UNCHANGED <<pin, desc>>` | OwnPin, depth 6 |
 | NoShut | `Stop`'s `live' = FALSE /\ c2s' = <<>> /\ s2c' = <<>>` as `UNCHANGED <<live, c2s, s2c>>`: the finally starts with the socket up | GrantMatches, depth 8; Served |
-| PagesWait | Paged's wtask \in {"holding", "gone"} as wtask = "holding" | Released |
+| PagesWait | Paged's wtask \in {"holding", "gone"} as wtask = "holding" | Served |
 | NoCommitted | `WCommit`'s `s2c'` as `UNCHANGED s2c` | Served |
 | NoPinned | `SPin`'s `s2c'` as `UNCHANGED s2c` | Served |
 | NoFetched | `SFetch`'s `s2c'` as `UNCHANGED s2c` | Served |
 | EndFailed | Expected's END arm without "failed" | NoViolation, depth 7 |
 | HaltTurn | `CHalt`'s `turn' = "free"` as `UNCHANGED turn`: the halt's unwind keeps the turn | OneHolder, depth 6; Released |
+| NoFailWake | `SFail`'s `conn = "serve" /\ wcode` as `conn = "serve" /\ wcode /\ c2s # <<>>`: the connection sees a writer task's throw only at a frame it reads, not at WRITER-FAIL's wake | Served |
+| EndGone | Expected's END arm without "gone": an END the client sent before it saw the end, met by a task a throw ended | NoViolation, depth 8 |
+| ServeAfterFail | `Reading`'s `(~wcode \/ Front.k = "END")` as `TRUE`: frames other than END served after a writer task's throw | NoViolation, depth 9 |
+| WGoneNoCode | `WGone`'s `wcode' = TRUE` as `UNCHANGED wcode`: a throw before the body ends the task but is never kept, so the connection never ends the session | Served |
 
 ## DbStoreLock
 
@@ -3093,9 +3101,10 @@ so the session lists itself in WAITING and waits (AWAIT-RELEASE), its halt
 unlisting itself; or busy. A directory a drop removed meanwhile, its link count
 0, has its flock released and is closed (CLOSE-LOCK), and the path opened
 again. Holding the flock the op runs: an attach is refused missing with no
-root, else served with its database and collector until its client's end; a
-create is refused exists with a root, else makes one; a drop removes the root
-and the directory. The finally (RELEASE) lists a session holding its flock in
+root, else served with its database and collector until its client's end or a
+throw in its writer task, which WRITER-FAIL keeps and wakes the connection for,
+whose read throws it with the socket still up; a create is refused exists with
+a root, else makes one; a drop removes the root and the directory. The finally (RELEASE) lists a session holding its flock in
 RELEASING, shuts the socket down, stops the collector (FREE-DB's STOP-GC) and
 last releases its flock and closes the directory (UNLOCK's CLOSE-LOCK), which
 under one hold of LISTED takes the session out of RELEASING and frees, wakes
@@ -3117,17 +3126,18 @@ the flock of the directory at the path, so none acts in a removed directory
 a session is refused busy only by a holder outside its finally (BusyRight),
 WAITING lists only waiting sessions, and a waiting session not yet freed is
 listed while a release is listed (NoLostWake); that a client's next session
-after it has seen its last one's end by DETACH or the end of stream after a
-WELCOME or a REFUSED is never refused busy by that last session (NoSelfBusy);
+after it has seen its last one's end by DETACH (after a writer task's failure
+too) or the end of stream after a WELCOME or a REFUSED is never refused busy by
+that last session (NoSelfBusy);
 that DETACH never frees the record under a writer, a counted handle or a
 HANDLE+ (NoFreedUse); and, under weak fairness of each session's server steps,
 the reader task and DETACH's and HANDLE+'s steps once begun, that every lock
 attempt ends taken, refused or halted (Answered), every ended session finishes
 its finally holding no directory and out of both lists (Released), and a DETACH
-that has decided returns (Detached). Greetings, a client's end, a halt, the
-writer, the snapshot's open and close and DETACH's call are not fair: a client
-that never ends its session holds the flock for ever, by design, and others are
-refused busy meanwhile. A create is never refused missing by construction: Open
+that has decided returns (Detached). Greetings, a client's end, a halt, a
+writer task's failure, the writer, the snapshot's open and close and DETACH's
+call are not fair: a client that never ends its session holds the flock for
+ever, by design, and others are refused busy meanwhile. A create is never refused missing by construction: Open
 refuses only an attach or a drop missing and sends a create back to Mkdir;
 Answered shows that loop ends, as only a drop's removal sends a create back and
 Mkdir then makes the directory again.
@@ -3139,6 +3149,7 @@ Mkdir then makes the directory again.
 | Try, Wake, Halt | TRY-LOCK and RELEASED-BY? under LISTED; LOCK-STORE's loop; AWAIT-RELEASE and its finally |
 | Work | SERVE-ATTACH (WELCOME, CONFIGURE, START-GC), SERVE-CREATE's and COPY-PINNED's root, SERVE-DROP's RETIRE-PATH and REMOVE-TREE; REFUSE and WELCOME's ENDS |
 | End | the served session's end at the client's end of stream |
+| WriterFail | a throw in the served session's writer task: WRITER-FAIL's kept code and wake of the connection's queue; AWAIT-READABLE's throw at that wake, or SERVE-FRAMES's at a frame's start |
 | List, Shut, Gc, Unlock | RELEASE: RELEASING+, the socket's shutdown, STOP-WRITER, CLOSE-PAIRS and FREE-DB's STOP-GC, UNLOCK |
 | WTake, WEnd | WITH-STABLE-WRITER's WITH-TURN and its read of DATABASE-SERVED; STORED; SERVED-WRITER's END and the turn's give back |
 | OChoose, OHold, OCount, OClose | OPEN-SNAPSHOT's choice; HELD-SERVED under db's gate; HANDLE+; HANDLE- |
@@ -3152,14 +3163,13 @@ sharing its open file description; LISTED is one lock over TRY-LOCK,
 RELEASING+ and UNLOCK; db's gate is one lock over HELD-SERVED and CLOSING.
 Left out: a copy's source; a symbolic link at the path whose target is absent,
 which MAKE-STORE-DIR finds and OPEN-STORE does not, so a create is refused
-missing there; a halted DETACH or AWAIT-END, a loss of the connection, and a
-writer task's failure, whose shutdown of the socket (WRITER-FAIL) comes before
-RELEASING+: after each the client's call returns without the server's end after
-RELEASING+, promising no follow-up; Zen's stop of a serving session, which ends
-it as End does; DB:LOST?, which reads the record unguarded and which its caller
-keeps apart from DETACH; another process's flock, which refuses busy as a
-holder outside its finally does; other stores, whose waiters an unlock also
-wakes and which wait again; the collector's copy, which Gc halts at its next
+missing there; a halted DETACH or AWAIT-END and a loss of the connection: after
+each the client's call returns without the server's end after RELEASING+,
+promising no follow-up; Zen's stop of a serving session, which ends it as End
+does; DB:LOST?, which reads the record unguarded and which its caller keeps
+apart from DETACH; another process's flock, which refuses busy as a holder
+outside its finally does; other stores, whose waiters an unlock also wakes and
+which wait again; the collector's copy, which Gc halts at its next
 page and then waits for (DbServe); the frames a served session carries
 (DbServe); the writer turn's FIFO (DbTurn).
 
@@ -3178,7 +3188,7 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/DbStoreLock-live.cfg spec/
 ```
 
 A pass ends "Model checking completed. No error has been found." A
-transcription of the spec finds 185,091 distinct states, depth 49, for each.
+transcription of the spec finds 239,205 distinct states, depth 49, for each.
 
 Each mutant below is a copy of `DbStoreLock.tla` with one edit, checked with
 `DbStoreLock-live.cfg`'s constants and `DbStoreLock.cfg`'s invariants; each
@@ -3190,7 +3200,7 @@ violating trace's length in states, the initial state 1, as TLC counts it).
 | NoLinks | `Links`'s `IF fd[s] # at` as `IF FALSE`: no link count check | OneHolder, level 14 |
 | PathCheck | `Links`'s `fd[s] # at` as `at = 0`: the path checked, not the opened directory | OneHolder, level 16 |
 | ListLate | `List`'s `releasing'` and `Shut`'s `shut'` swapped: the socket shut down before RELEASING+ | BusyRight, level 10; NoSelfBusy, 11 |
-| LockFirst | `Unlock` before `Gc`: the flock closed before STOP-GC | OneHolder, level 11 |
+| LockFirst | `Unlock` before `Gc`: the flock closed before STOP-GC | OneHolder, level 10 |
 | UnlockSplit | `Unlock`'s `releasing'`, `freed'` and `waitq'` in a step of their own between `Gc` and the close, at a pc in Fin and TypeOK | BusyRight, level 13; NoSelfBusy, 14 |
 | WakeNone | `Unlock`'s `freed'` and `waitq'` as `UNCHANGED <<freed, waitq>>` | NoLostWake, level 13; Answered |
 | NoCut | `Halt`'s `waitq'` as `UNCHANGED waitq` | NoLostWake, level 11 |
@@ -3203,3 +3213,4 @@ violating trace's length in states, the initial state 1, as TLC counts it).
 | ListHeld | `List`'s `pc[s] = "ending"` as `pc[s] = "ending" /\ has[s]`: a session without its flock skips the whole finally | Released |
 | NoShutSend | `DShut`'s `cshut'` as `UNCHANGED cshut`: CLOSE-SERVED never shuts its sending side down | Detached |
 | NoMake | `Mkdir`'s `IF at = 0` as `IF FALSE`: MAKE-STORE-DIR never makes the directory, so a create Open sends back loops for ever | Answered |
+| EarlyShut | `WriterFail`'s `shut` taken out of its `UNCHANGED` and set, `shut' = [shut EXCEPT ![s] = TRUE]`: WRITER-FAIL shuts the socket down itself, before RELEASING+ | NoSelfBusy, level 15 |

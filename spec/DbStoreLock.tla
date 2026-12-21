@@ -18,7 +18,9 @@
 \* again (STORE-LOCKED's retry, Links). Holding the flock, the op runs
 \* (SERVE-ATTACH, SERVE-CREATE, SERVE-DROP, COPY-PINNED; Work): an attach
 \* is refused missing with no root, else welcomed and served with its
-\* database and collector until the client's end (End); a create is
+\* database and collector until the client's end (End) or a throw in its
+\* writer task, which WRITER-FAIL keeps and wakes the connection for, whose
+\* read throws it, the socket still up (WriterFail); a create is
 \* refused exists with a root, else makes one; a drop removes the root and
 \* the directory. A REFUSE, or a create's or drop's WELCOME, ends the
 \* session. The finally (SETTLE, RELEASE) lists the session in RELEASING
@@ -52,19 +54,16 @@
 \*
 \* Left out: a copy's source; a symbolic link at the path whose target is
 \* absent, which MAKE-STORE-DIR finds and OPEN-STORE does not, so a create
-\* is refused missing there; a halted DETACH or AWAIT-END, a loss of the
-\* connection, and a writer task's failure, whose shutdown of the socket
-\* (WRITER-FAIL) comes before RELEASING+: after each the client's call
-\* returns without the server's end after RELEASING+, promising no
-\* follow-up; Zen's stop of a serving session, which ends it as End does,
-\* and the record's lost state, which only a stop, a writer's failure or a
-\* loss reaches;
-\* another process's flock, which refuses busy as a holder outside its
-\* finally does; other stores, whose waiters an unlock also wakes and which
-\* try and wait again; the collector's copy, which Gc halts at its next
-\* page and then waits for (DbServe.tla's CHalt and FinGC); the frames a
-\* served session carries (DbServe.tla); the writer turn's FIFO
-\* (DbTurn.tla).
+\* is refused missing there; a halted DETACH or AWAIT-END and a loss of the
+\* connection: after each the client's call returns without the server's
+\* end after RELEASING+, promising no follow-up; Zen's stop of a serving
+\* session, which ends it as End does, and the record's lost state, which
+\* only a stop, a writer task's failure or a loss reaches; another process's
+\* flock, which refuses busy as a holder outside its finally does; other
+\* stores, whose waiters an unlock also wakes and which try and wait again;
+\* the collector's copy, which Gc halts at its next page and then waits for
+\* (DbServe.tla's CHalt and FinGC); the frames a served session carries
+\* (DbServe.tla); the writer turn's FIFO (DbTurn.tla).
 EXTENDS Naturals, FiniteSets
 
 \* Lead, Later: one client's session and its next. Others: other clients'
@@ -282,6 +281,16 @@ End(s) ==
     /\ UNCHANGED <<op, fd, has, ans, releasing, waitq, freed, shut, db, halts,
                    dir, client, ghost>>
 
+\* A throw in a served session's writer task: WRITER-FAIL keeps its code and
+\* wakes the connection, whose read throws it (AWAIT-READABLE), or its frame
+\* loop at the next frame; the session ends with its socket up, so its
+\* client sees the end only at RELEASE's shutdown after RELEASING+ (Shut).
+WriterFail(s) ==
+    /\ pc[s] = "serving"
+    /\ Go(s, "ending")
+    /\ UNCHANGED <<op, fd, has, ans, releasing, waitq, freed, shut, db, halts,
+                   dir, client, ghost>>
+
 \* RELEASE's RELEASING+: the session listed when it holds its flock.
 List(s) ==
     /\ pc[s] = "ending"
@@ -337,8 +346,9 @@ CEnd(s) ==
 Attached == rec # "none"
 cOnly == <<server, dir, cshut, ghost>>
 
-\* READER: the loop ends at the server's end of stream, which comes only
-\* after DETACH's decision, so the record stays closed.
+\* READER: the loop ends at the server's end of stream. After DETACH's
+\* decision the record stays closed; after a writer task's failure the
+\* record's lost state is left out, so it stays live.
 REnd ==
     /\ rec \in {"live", "closed"} /\ ~readEnd /\ shut[Lead]
     /\ readEnd' = TRUE
@@ -432,7 +442,8 @@ DClose ==
 Client == REnd \/ DDecide \/ DShut \/ DClose \/ OCount
 
 Next == \/ \E s \in Sessions : \/ \E o \in Ops : Greet(s, o)
-                               \/ Server(s) \/ Halt(s) \/ CEnd(s)
+                               \/ Server(s) \/ Halt(s) \/ WriterFail(s)
+                               \/ CEnd(s)
         \/ WTake \/ WEnd \/ OChoose \/ OHold \/ OClose \/ DTry
         \/ Client
 
@@ -440,9 +451,10 @@ Spec == Init /\ [][Next]_vars
 
 \* Weak fairness of each session's server steps, of the reader task and of
 \* DETACH's and HANDLE+'s steps once begun. Greetings, a client's end, a
-\* halt, the writer, the snapshot's open and close and DETACH's call
-\* are not fair: a client that never ends its session holds its flock for
-\* ever, by design, and others are refused busy meanwhile.
+\* halt, a writer task's failure, the writer, the snapshot's open and close
+\* and DETACH's call are not fair: a client that never ends its session
+\* holds its flock for ever, by design, and others are refused busy
+\* meanwhile.
 LiveSpec == Spec /\ (\A s \in Sessions : WF_vars(Server(s))) /\ WF_vars(Client)
 
 \* At most one session acts in the store's directory, and a session acts only
@@ -463,8 +475,8 @@ NoLostWake ==
            pc[s] = "waiting" /\ ~freed[s] => s \in waitq /\ releasing # {}
 
 \* A client's next session after it has seen the end of its last, by
-\* DETACH or the end of stream after a WELCOME or a REFUSED, is never
-\* refused busy by that last session.
+\* DETACH (after a writer task's failure too) or the end of stream after a
+\* WELCOME or a REFUSED, is never refused busy by that last session.
 NoSelfBusy == busyBy[Later] # Lead
 
 \* DETACH never frees the record under a writer, a counted handle or a
