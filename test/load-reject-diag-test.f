@@ -1105,7 +1105,8 @@ variable TRUSTED-LINE
    BODY$ S\" TRUSTED: LRD-BS\n  ( -- nosuch:fam )\n  1 ;\n" FS:WRITE-ALL
    BODY$ RUN
    s" error[E-BAD-STORED-SIGNATURE]: the signature of `LRD-BS` cannot be recorded"
-      s" :2:8" BODY-REJECT-AT ;
+      s" :2:8" BODY-REJECT-AT
+   ERR$ s" no type has this name" STR:CONTAINS? TTRUE ;
 
 : TEST-REPLAY-TASK ( -- )
    s" a replay inside a definition while a task is live is rejected" T-LABEL

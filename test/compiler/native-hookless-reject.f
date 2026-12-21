@@ -41,17 +41,6 @@ create TEXT CAP allot                  variable TEXT-U
    src TIME:FOREVER SUBJECT:RUN
    src SUBJECT-STORE! ;
 
-\ A TRUSTED: definition whose stored signature does not parse is rejected at
-\ that token.
-\ Its own process: the uncaught throw ends it, and its exit status is tested.
-: BAD-SIGNATURE ( -- )
-   s" a rejected stored signature is rejected naming its token" T-LABEL
-   s" TRUSTED: TB8 ( -- nosuch:fam ) 1 ;" SESSION
-   RC @ 70 T=
-   s" error[E-BAD-STORED-SIGNATURE]: the signature of `TB8` cannot be recorded" SAYS
-   s" = evaluated: TRUSTED: TB8 ( -- nosuch:fam )" SAYS
-   s" no type has this name" SAYS ;
-
 \ A TRUSTED: body whose `@` cannot be applied over a two-cell family value
 \ loses that value's width, so nothing can place its cells; a checked does>
 \ clause that applies `@` to one is rejected for the type first.
@@ -95,7 +84,6 @@ create TEXT CAP allot                  variable TEXT-U
 public
 : RUN ( -- )
    T-RESET
-   BAD-SIGNATURE
    INCOMPLETE-SCAN
    REJECTED-CAUGHT
    T-REPORT ;
