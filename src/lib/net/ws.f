@@ -516,7 +516,6 @@ LOCK TASK:FACILITY-INIT
 
 
 : SEND ( n n str -- ) {: h:n wire:n s:str :}
-   s STR:LEN 0 < if E-WS-LENGTH throw then
    LOCK TASK:GET
    h wire s [: SHIP ;] [: UNLOCK ;] finally {: got:n :}
    POKE

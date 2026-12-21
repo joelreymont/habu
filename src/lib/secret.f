@@ -62,7 +62,6 @@ CAST: >BYTES ( n -- ^u8 )
 
 : COPY-VALUE ( str ^request -- )
    {: s:str req:^ :}
-   s STR:LEN 0 < if E-ACCESS throw then
    s req REQUEST-DEST @ VEC:APPEND
    true req REQUEST-FOUND ! ;
 

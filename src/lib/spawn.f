@@ -164,7 +164,6 @@ CAST: >CWD-CELL ( ^n -- ^nullable<u8> )
 \ argv[0] is the path unless the first arguments came from ARGV.
 : ADD-ARG ( ^n str -- ^n str )
    {: h:^ s:str :}
-   s STR:LEN 0 < if E-PROC-OUTPUT throw then
    h ARGS @ VEC:COUNT 0= if h PATH-CELL @ h ARGS @ VEC:PUSH ! then
    s h CHUNK-ZCOPY h ARGS @ VEC:PUSH !
    h s ;
@@ -596,7 +595,7 @@ HB-TARGET-LINUX? [if]
 
 
 \ Appends a copy of one argument; the first is argv[1], and a request with none
-\ spawns argv {path}. A negative length: E-PROC-OUTPUT.
+\ spawns argv {path}.
 : ARG ( PROCESS:request str -- PROCESS:request )
    swap ERASE {: s:str h:^ :}
    h s [: ADD-ARG ;] catch {: rc :} drop drop

@@ -232,7 +232,6 @@ private
 \ READ-DECIMAL's pattern for a text the grammar admits, else its fault.
 : READ-BITS ( str n n -- result<n,fault> )
    {: text:str mant:n width:n :}
-   text STR:LEN 0 < if F64--TEXT-FAULT:MALFORMED RESULT:ERR exit then
    text NONFINITE-TEXT? if F64--TEXT-FAULT:NONFINITE RESULT:ERR exit then
    text GRAMMAR {: code:n :}
    code 1 = if F64--TEXT-FAULT:MALFORMED RESULT:ERR exit then

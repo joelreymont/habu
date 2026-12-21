@@ -722,7 +722,6 @@ CAST: N>CANCEL-REC ( n -- ^cancel-rec )
 \ Reserve first: an impossible length must fail without reading source bytes.
 : ARENA-CSTR ( str n -- n )
    {: s:str slot:n :}
-   s STR:LEN 0 < if E-CAPACITY throw then
    s STR:LEN FFI:CSTR-ROOM {: room:n :}
    slot room ARENA-ENSURE
    slot ARENA-U@ {: off:n :}

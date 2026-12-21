@@ -58,7 +58,6 @@ LINEAR: ERASE ( CONTENT-KEY:fold -- ^u8 )
 \ A fragment is its tag, its length in two little-endian bytes and its bytes:
 \ FILE+ folds the file's name, and a path of PATH-CAP bytes has to fold whole.
 : FRAG+ ( ^u8 n str -- ) {: st:^ tag:n s:str :}
-   s STR:LEN 0 < if E-STR-BOUNDS throw then
    s STR:LEN CK-FRAG-MAX > if E-STR-BOUNDS throw then
    st tag U8+
    st s STR:LEN STR:BYTE-MAX and U8+

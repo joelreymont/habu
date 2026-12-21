@@ -154,7 +154,7 @@ DIR-LOCK TASK:FACILITY-INIT
 \ Within PATH-CAP and holding no NUL: a path the host takes and a line shows.
 : DIR-TEXT? ( str -- bool )
    {: dir:str :}
-   dir STR:LEN 0 < dir STR:LEN PATH-CAP > or if false exit then
+   dir STR:LEN PATH-CAP > if false exit then
    dir STR:LEN 0 ?do dir STR:DATA i + c@ 0= if unloop false exit then loop
    true ;
 
@@ -175,7 +175,7 @@ DIR-LOCK TASK:FACILITY-INIT
 \ and search, is E-CONFIG, logged as one ERROR line tagged secret.
 : DIR-CHECK ( str -- )
    {: dir:str :}
-   dir STR:LEN 0 < dir STR:LEN PATH-CAP > or if
+   dir STR:LEN PATH-CAP > if
       dir DIR-REJECTING s" a path of " LOG:TEXT+
       dir STR:LEN LOG:INT+ s"  bytes" DIR-REJECTED
    then

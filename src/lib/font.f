@@ -261,7 +261,7 @@ CAST: >LINK ( ^n -- ^nullable<n> )
    script ink data cursor TEXT-STEP ;
 
 : TEXT-CHECK ( str -- n ) {: data:str :}
-   data STR:LEN 0 < data STR:LEN MAX-TEXT > or if E-TEXT throw then
+   data STR:LEN MAX-TEXT > if E-TEXT throw then
    0 0 0 begin dup data STR:LEN < while data STEP-IN repeat drop nip ;
 
 : BLOB-PRESENT? ( ^u8 -- bool )
