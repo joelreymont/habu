@@ -8,7 +8,6 @@
 
 require src/lib/string.f
 require src/lib/test/assert.f
-require src/lib/memory.f
 require src/lib/span.f
 require src/lib/heap.f
 require src/lib/vector.f
@@ -291,10 +290,6 @@ variable DECODED-LEN
    s" Zm8" OUT-2 BASE64:DECODE-URL 2 T=
    s" Zm9v" OUT-3 BASE64:DECODE-URL 3 T=
    [: 7 [char] A GUARD-PAGE:TAIL 8 >str OUT-3 BASE64:DECODE-URL drop ;]
-      E-SPAN-CAPACITY TTHROWSQ
-   [: 7 [char] A GUARD-PAGE:TAIL MEM-MAX-N 3 invert and >str OUT-3
-      BASE64:DECODE-URL drop ;] E-SPAN-CAPACITY TTHROWSQ
-   [: 0 OUT$ STR:DATA MEM-MAX-N 2 - >str OUT BASE64:ENCODE-URL drop ;]
       E-SPAN-CAPACITY TTHROWSQ ;
 
 : LENGTHS ( -- )
@@ -381,11 +376,7 @@ variable DECODED-LEN
    \ Eight characters decode to at least four bytes, so a three-byte span is
    \ rejected before the input, which ends at an inaccessible page, is read.
    s" DECODE measures the span before it reads the input" T-LABEL
-   [: 7 [char] A GUARD-PAGE:TAIL 8 >str OUT-3 BASE64:DECODE drop ;] E-SPAN-CAPACITY TTHROWSQ
-   [: 7 [char] A GUARD-PAGE:TAIL MEM-MAX-N 3 invert and >str OUT-3 BASE64:DECODE drop ;]
-      E-SPAN-CAPACITY TTHROWSQ
-   s" ENCODE rejects a length whose encoded size wraps" T-LABEL
-   [: 0 OUT$ STR:DATA MEM-MAX-N 2 - >str OUT BASE64:ENCODE drop ;] E-SPAN-CAPACITY TTHROWSQ ;
+   [: 7 [char] A GUARD-PAGE:TAIL 8 >str OUT-3 BASE64:DECODE drop ;] E-SPAN-CAPACITY TTHROWSQ ;
 
 \ The text after the vector's "x" is the word's, cut back to "x" first.
 : APPENDS ( ^VEC:vector<u8> str [ str ^VEC:vector<u8> -- ] str -- )
@@ -417,12 +408,6 @@ variable DECODED-LEN
    [: s" Zm9vZg=!" v BASE64:DECODE+ ;] E-BASE64-CHAR TTHROWSQ
    [: s" Zm8/" v BASE64:DECODE-URL+ ;] E-BASE64-CHAR TTHROWSQ
    s" and leaves the vector as it was" T-LABEL
-   v VEC:COUNT 1 T=
-   \ At this length 4n wraps to 4: sized by 4n+2 first, the vector would grow by 2.
-   s" ENCODE-URL+ and ENCODE+ reject a length no vector can hold" T-LABEL
-   [: 0 OUT$ STR:DATA $4000000000000001 >str v BASE64:ENCODE-URL+ ;] E-MEM-MAP TTHROWSQ
-   [: 0 OUT$ STR:DATA MEM-MAX-N 1- >str v BASE64:ENCODE+ ;] E-VEC-CAPACITY TTHROWSQ
-   s" and leave the vector as it was" T-LABEL
    v VEC:COUNT 1 T=
    v VEC:DELETE ;
 

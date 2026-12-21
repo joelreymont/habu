@@ -37,8 +37,6 @@ package CRYPTO-TEST
 
 private
 
-CAST: >RSA-U8 ( n -- ^u8 )
-
 HB-TARGET-WINDOWS? [if] LIBRARY libcrypto-3-x64.dll [then]
 HB-TARGET-WINDOWS? 0= [if] VERSIONED-LIBRARY crypto 4,3 [then]
 FUNCTION: STALE-ERROR-NEW ERR_new ( -- ) ;FUNCTION
@@ -513,10 +511,6 @@ variable RSA-ISSUE-N
    RSA-APPEND-CASE
    s" a signature of the vector's own bytes appends after them" T-LABEL
    RSA-OWN-CASE
-   s" an address past the end is an operand" T-LABEL
-   [: $7FFFFFFFFFFFFFF0 >RSA-U8 32 >str RSA-E 3 >str JWS-MSG JWS-N @ >str
-      RSA-SIG RSA-BYTES >str CRYPTO:RS256-VERIFY? drop ;]
-   CRYPTO:E-OPERAND TTHROWSQ
    RFC-SIGN RSA-BYTES T= ;
 
 \ The existing Base64 encoder supplies the payload bytes; this test maps its

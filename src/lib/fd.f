@@ -9,7 +9,7 @@
 \ modification time or seek, nanoseconds outside 0 to 999999999, a write that
 \ takes no byte and a count past the asked one are E-FS-IO, which
 \ TRY-WRITE-FULL answers as how far its write got; TRY-WRITE answers 0 for a
-\ full descriptor or a signal. A negative offset is E-SPAN-LENGTH.
+\ full descriptor or a signal.
 \ A rejected PIPE-PAIR, FD-CLOEXEC!, FD-NOSIGPIPE!, WITH-NOSIGPIPE, DUPLICATE,
 \ STDOUT! or STDERR! is E-PROC-OUTPUT, as is OPEN-STANDARD's on Windows when the
 \ handle cannot be set; a null device it cannot open is E-FS-OPEN.
@@ -379,7 +379,6 @@ public
 \ next read or write begins.
 : SEEK ( fd n -- )
    {: f:fd at:n :}
-   at 0 < if E-SPAN-LENGTH throw then
    f FD>N at SEEK-SET OS-FILE:LSEEK 0 < if E-FS-IO ERRNO-FAIL then ;
 
 \ Marks the descriptor non-blocking, or leaves it so; a mark rejected or not kept

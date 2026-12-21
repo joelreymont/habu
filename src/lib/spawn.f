@@ -183,7 +183,6 @@ CAST: >CWD-CELL ( ^n -- ^nullable<u8> )
 \ A C-string name=value copy in the request's own chunks.
 : ADD-ENV ( ^n str str -- ^n str str )
    {: h:^ name:str val:str :}
-   name STR:LEN 0 < val STR:LEN 0 < or if E-PROC-ENV throw then
    name CHECK-NAME
    name STR:LEN 1+ val STR:LEN + {: rowlen :}
    rowlen FFI:CSTR-ROOM {: need :}
@@ -607,8 +606,7 @@ HB-TARGET-LINUX? [if]
 
 \ Appends a copy of the entry name=value. The child gets the request's entries in
 \ order, then, unless HERMETIC, this process's entries read at SPAWN, skipping a name
-\ a request entry gives. A negative length, an empty name or one holding `=`:
-\ E-PROC-ENV.
+\ a request entry gives. An empty name or one holding `=`: E-PROC-ENV.
 : ENV ( PROCESS:request str str -- PROCESS:request )
    {: name:str val:str :}
    ERASE {: h:^ :}

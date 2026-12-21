@@ -235,7 +235,6 @@ $86 constant PKEY-PUBLIC
 16384 constant RSA-MAX-BITS
 3072 constant RSA-EXP-LIMIT-BITS
 8 constant RSA-LARGE-EXP-BYTES
-$7FFFFFFFFFFFFFFF constant RS-MAX-ADDRESS
 
 \ OpenSSL 3's public err.h packs the library in bits 23..30 and the reason
 \ in bits 0..22. COMMON/FATAL mark operational errors within a library.
@@ -294,12 +293,7 @@ CAST: RS>BYTES ( n -- ^u8 )
    RS-CLEAR ;
 
 : RS-SPAN ( str -- )
-   {: source:str :}
-   source STR:LEN SPAN-LEN
-   source STR:DATA FFI:>CELL {: start:n :}
-   start 0 < if E-OPERAND throw then
-   source STR:LEN 0 > start 0= and if E-OPERAND throw then
-   source STR:LEN RS-MAX-ADDRESS start - > if E-OPERAND throw then ;
+   STR:LEN SPAN-LEN ;
 
 
 : RS-JWK-INT ( str -- )

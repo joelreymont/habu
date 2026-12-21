@@ -8,7 +8,6 @@
 \ STORAGE CLASS. CALLER-OWNED: the module keeps no state.
 
 require src/lib/error.f
-require src/lib/memory.f
 require src/lib/span.f
 require src/lib/vector.f
 require src/lib/reason.f
@@ -214,28 +213,23 @@ URL-ALPHABET 0 URL-SEXTETS INVERT
    u 3 and 1 = if s true REJECT-LENGTH then
    u 4 / 3 * u 3 and dup 0<> if 1- then + ;
 
-\ cap becomes the input bytes it can encode, three per four, before it meets u:
-\ u scaled up instead wraps near the maximum cell and can pass any cap.
-: ENCODE-LEN ( n n n -- n ) {: u:n cap:n code:n :}
-   cap 4 / 3 * u < if code throw then
+\ The characters u bytes encode to: four per group of three, the last padded.
+: ENCODE-LEN ( n -- n ) {: u:n :}
    u 2 + 3 / 4 * ;
 
-\ Complete groups are checked before they are multiplied by four, then the
-\ last group's 2 or 3 characters against what cap has left.
-: URL-ENCODE-LEN ( n n n -- n ) {: u:n cap:n code:n :}
-   u 3 / cap 4 / > if code throw then
-   u 3 / 4 * {: full:n :}
+\ The characters u bytes encode to unpadded: four per whole group of three, and
+\ 2 or 3 for a last group of 1 or 2 bytes.
+: URL-ENCODE-LEN ( n -- n ) {: u:n :}
    u 3 mod {: tail:n :}
-   tail 0<> if tail 1+ else 0 then {: extra:n :}
-   extra cap full - > if code throw then
-   full extra + ;
+   u 3 / 4 *  tail 0<> if tail 1+ + then ;
 
 public
 
 \ A group is gathered whole before its characters are scattered, so one group
 \ may be encoded in place.
 : ENCODE ( str SPAN:span<u8> -- n ) {: src:str s :}
-   src STR:LEN s SPAN:$ STR:LEN E-SPAN-CAPACITY ENCODE-LEN {: len:n :}
+   src STR:LEN ENCODE-LEN {: len:n :}
+   len s SPAN:$ STR:LEN > if E-SPAN-CAPACITY throw then
    s SPAN:$ STR:DATA {: out :}
    src STR:LEN 2 + 3 / {: groups:n :}
    groups 0 ?do
@@ -255,7 +249,8 @@ public
    len ;
 
 : ENCODE-URL ( str SPAN:span<u8> -- n ) {: src:str s :}
-   s SPAN:$ STR:LEN src STR:LEN swap E-SPAN-CAPACITY URL-ENCODE-LEN {: len:n :}
+   src STR:LEN URL-ENCODE-LEN {: len:n :}
+   len s SPAN:$ STR:LEN > if E-SPAN-CAPACITY throw then
    s SPAN:$ STR:DATA {: out :}
    src STR:LEN 2 + 3 / 0 ?do
       src STR:LEN i 3 * - 3 min {: k:n :}
@@ -268,10 +263,10 @@ public
 \ rejected length or input leaves the vector as it was.
 : ENCODE+ ( str ^VEC:vector<u8> -- )
    {: src:str v:^ :}
-   src v src STR:LEN MEM-MAX-N E-VEC-CAPACITY ENCODE-LEN VEC:EXTEND-N ENCODE drop ;
+   src v src STR:LEN ENCODE-LEN VEC:EXTEND-N ENCODE drop ;
 : ENCODE-URL+ ( str ^VEC:vector<u8> -- )
    {: src:str v:^ :}
-   src v src STR:LEN MEM-MAX-N E-VEC-CAPACITY URL-ENCODE-LEN VEC:EXTEND-N ENCODE-URL drop ;
+   src v src STR:LEN URL-ENCODE-LEN VEC:EXTEND-N ENCODE-URL drop ;
 : DECODE+ ( str ^VEC:vector<u8> -- )
    {: src:str v:^ :}
    src CHECKED {: len:n :}

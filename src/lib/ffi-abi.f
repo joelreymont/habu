@@ -2003,7 +2003,7 @@ private
 \ A path stands where `LIBRARY` read it. One the source does not hold, which a
 \ caller passed, stands at the token being run, and its bytes are not read.
 : CHECK-PATH ( str -- ) {: path:str :}
-   path STR:LEN 0 <= if
+   path STR:LEN 0= if
       s" E-FFI-SYNTAX" s" the library path is empty"
       SRCLOC:TOKEN$ >str s" expected a library path after this" REJECTION:OPEN-AT
       s" write the library's path or file name after LIBRARY, on its line"
