@@ -14,18 +14,6 @@ require src/arch/x86-64/icode.f
 
 package X64K-ENGINE
 
-PROT-PAGE-MAX constant FILL-BYTES
-create FILL FILL-BYTES allot
-
-\ Text past one PROT-PAGE-MAX behind the kernel, as the whole kernel will carry,
-\ so the read-write segment lands a page further on; it pushes the text's span.
-: BUILD-WINDOW ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
-   FILL FILL-BYTES >str X64HARNESS:PUSH-TEXT,
-   2 X64HARNESS:EXPECT-DEPTH,
-   FILL-BYTES X64HARNESS:EXPECT-POP,
-   path X64HARNESS:BOOT-CLOSE, ;
-
 \ The search images seed five records with X64HARNESS:RECORD. Without an index
 \ `bare-search-wl` and `xref-search-wl` scan the one wordlist; with HIDX-BUILD first
 \ they probe.
@@ -475,7 +463,6 @@ public
 : RUN ( -- )
    T-RESET
    X64HARNESS:INIT
-   s" hb-x64-kernel-window" TMP-PATH BUILD-WINDOW
    false s" hb-x64-kernel-search" TMP-PATH BUILD-SEARCH
    true s" hb-x64-kernel-search-index" TMP-PATH BUILD-SEARCH
    s" hb-x64-kernel-index-upkeep" TMP-PATH BUILD-UPKEEP

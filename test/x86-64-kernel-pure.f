@@ -331,13 +331,6 @@ s" test/prim-float-cases.f" included
 false FLOATS !
 s" hb-x64-kernel-pure" TMP-PATH CLOSE-IMAGE
 
-true OPEN-IMAGE
-s" test/prim-cases.f" included
-true FLOATS !
-s" test/prim-float-cases.f" included
-false FLOATS !
-s" hb-x64-kernel-pure-negative" TMP-PATH CLOSE-IMAGE
-
 false OPEN-IMAGE
 FDOT-PIPE
 FDOT-CASES

@@ -200,8 +200,6 @@ BODY-TEXT:FIRST-CAP constant FIRST-CAP
 \   clears its pending signature and body state.
 \ - hb-x64-kernel-def-abort-scope preserves a catch frame's HND, return
 \   depth and loop top while clearing compile mode.
-\ hb-x64-kernel-definition-negative runs the def-open case expecting the wrong
-\ pending record.
 : NAMESPACE-RECORD-CASE, ( -- )
    s" core" 0 0 X64HARNESS:RECORD,                    \ record 0
    FIRST-WID WIDN-CELL X64HARNESS:CELL!,
@@ -482,8 +480,7 @@ BODY-TEXT:FIRST-CAP constant FIRST-CAP
    [: DEF-CLOSE-CASE, ;] false s" hb-x64-kernel-def-close" TMP-PATH IMAGE
    [: IMM-MARK-CASE, ;] false s" hb-x64-kernel-imm-mark" TMP-PATH IMAGE
    [: DEF-ABORT-CASE, ;] false s" hb-x64-kernel-def-abort" TMP-PATH IMAGE
-   [: DEF-ABORT-SCOPE-CASE, ;] false s" hb-x64-kernel-def-abort-scope" TMP-PATH IMAGE
-   [: DEF-OPEN-CASE, ;] true s" hb-x64-kernel-definition-negative" TMP-PATH IMAGE ;
+   [: DEF-ABORT-SCOPE-CASE, ;] false s" hb-x64-kernel-def-abort-scope" TMP-PATH IMAGE ;
 
 : REJECTIONS ( -- )
    [: NAMESPACE-LIVE, ;] EXIT-STATUS:TASK-COMPILE

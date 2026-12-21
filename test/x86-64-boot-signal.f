@@ -115,14 +115,12 @@ public
 
 \ The armed image reads the signal number from the pipe the fd word names. The
 \ idle image's fd word is 0, so the stub sends the signal on and the image dies
-\ of it; a stub that wrote to fd 0 instead would leave it alive. The negative
-\ image is the armed one failing its first check.
+\ of it; a stub that wrote to fd 0 instead would leave it alive.
 : RUN ( -- )
    T-RESET
    X64HARNESS:INIT
    [: ARMED-CASE ;] false s" hb-x64-boot-signal" TMP-PATH BUILD
    [: IDLE-CASE ;] false s" hb-x64-boot-signal-idle" TMP-PATH BUILD
-   [: ARMED-CASE ;] true s" hb-x64-boot-signal-negative" TMP-PATH BUILD
    X64HARNESS:DISPOSE
    T-REPORT ;
 

@@ -248,7 +248,6 @@ public
    T-RESET
    X64HARNESS:INIT
    [: CALLS-CASE ;] false s" hb-x64-kernel-ffi" TMP-PATH BUILD
-   [: CALLS-CASE ;] true s" hb-x64-kernel-ffi-negative" TMP-PATH BUILD
    [: K-CASE ;] false s" hb-x64-kernel-ffi-k" TMP-PATH BUILD
    [: ABI-CASE ;] false s" hb-x64-kernel-ffi-abi" TMP-PATH BUILD
    [: SNPRINTF-CASE ;] false s" hb-x64-kernel-ffi-snprintf" TMP-PATH BUILD

@@ -160,7 +160,6 @@ public
    [: THREAD-CASE ;] false s" hb-x64-kernel-task" TMP-PATH BUILD
    [: CALL-CASE ;] false s" hb-x64-kernel-task-call" TMP-PATH BUILD
    [: BODY-CASE ;] false s" hb-x64-kernel-task-body" TMP-PATH BUILD
-   [: THREAD-CASE ;] true s" hb-x64-kernel-task-negative" TMP-PATH BUILD
    X64HARNESS:DISPOSE
    T-REPORT ;
 

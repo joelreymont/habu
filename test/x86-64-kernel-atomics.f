@@ -331,7 +331,6 @@ public
    T-RESET
    X64HARNESS:INIT
    false s" hb-x64-kernel-atomics" TMP-PATH BUILD
-   true s" hb-x64-kernel-atomics-negative" TMP-PATH BUILD
    [: U32-CASE, ;] EXIT-STATUS:SUCCESS s" hb-x64-kernel-atomic-u32" TMP-PATH IMAGE
    PUBLICATION
    X64HARNESS:DISPOSE

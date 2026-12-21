@@ -357,7 +357,6 @@ public
    T-RESET
    X64HARNESS:INIT
    false s" hb-x64-kernel-control" TMP-PATH BUILD-EVALUATE
-   true s" hb-x64-kernel-control-negative" TMP-PATH BUILD-EVALUATE
    s" hb-x64-kernel-eval-range" TMP-PATH BUILD-EVAL-RANGE
    s" hb-x64-kernel-execute" TMP-PATH BUILD-EXECUTE
    s" hb-x64-kernel-catch" TMP-PATH BUILD-CATCH

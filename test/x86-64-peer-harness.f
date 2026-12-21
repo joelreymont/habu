@@ -46,6 +46,9 @@ variable EXIT-CELL                   \ the label every check exits through
 variable CASE-NEXT                   \ the status the next case check exits with
 variable WRONG-AT                    \ the check a negative image fails, or 0
 variable ENDING                      \ the image's exit status, or its signal negated
+\ Set by INIT: the header ELF:BUILD writes holds nothing an image's code
+\ changes, so only a run's first image checks it.
+TYPED-VARIABLE HEADER-DUE bool
 
 \ The types wordlist, above every test wid: its names compare exactly.
 1000 constant TYPES-WID
@@ -224,10 +227,13 @@ public
    CTARGET-ARCH:X86-64 ELF:BUILD   \ no DATA, so an empty carrier
    s" x64-peer" ELF:SET-SIGID ELF:CODESIG2
    path DRV-WRITE-IMAGE
-   s" ELF names x86-64 and enters this fixture's code" T-LABEL
-   $12 M-OFF M-LE32@ $FFFF and 62 T=
-   $18 M-OFF M-LE32@ TEXT-VA T=
-   $1C M-OFF M-LE32@ 0 T=
+   HEADER-DUE @ if
+      s" ELF names x86-64 and enters this fixture's code" T-LABEL
+      $12 M-OFF M-LE32@ $FFFF and 62 T=
+      $18 M-OFF M-LE32@ TEXT-VA T=
+      $1C M-OFF M-LE32@ 0 T=
+      false HEADER-DUE !
+   then
    HB-TARGET-LINUX? HB-TARGET-X86-64? and if
       [: path args RUN-IMAGE ;] CMD:WITH-COMMAND
    then ;
@@ -236,7 +242,8 @@ public
 
 \ The sink every image is staged in and the import names, held across the
 \ images of one run.
-: INIT ( -- ) SINK-OPEN  ASM-SINK CODE-CAP-BYTES VEC:RESERVE  IMPORTS! ;
+: INIT ( -- )
+   SINK-OPEN  ASM-SINK CODE-CAP-BYTES VEC:RESERVE  IMPORTS!  true HEADER-DUE ! ;
 : DISPOSE ( -- )
    SINK-CLOSE  IMPORT-BUF @ VEC:DELETE  NULL-PTR IMPORT-BUF !
    UNSTATE-TEXT ;

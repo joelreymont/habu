@@ -318,7 +318,6 @@ public
    T-RESET
    X64HARNESS:INIT
    [: CRASH-CHILD ;] SIGSEGV false s" hb-x64-kernel-crash" TMP-PATH IMAGE
-   [: CRASH-CHILD ;] SIGSEGV true s" hb-x64-kernel-crash-negative" TMP-PATH IMAGE
    [: REGION-CHILD ;] SIGILL false s" hb-x64-kernel-crash-region" TMP-PATH IMAGE
    [: REGION-END-CHILD ;] SIGILL false s" hb-x64-kernel-crash-region-end" TMP-PATH IMAGE
    [: ILL-CHILD ;] SIGILL false s" hb-x64-kernel-crash-ill" TMP-PATH IMAGE

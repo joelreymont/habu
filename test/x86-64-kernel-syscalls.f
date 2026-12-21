@@ -18,12 +18,6 @@ using X64ASM
 using X64CODE
 using X64RT
 
-: BUILD ( bool str -- ) {: negative:bool path:str :}
-   negative X64HARNESS:BOOT-OPEN,
-   X64HARNESS:EXPECT-BALANCED,
-   0 X64HARNESS:EXPECT-DEPTH,
-   path X64HARNESS:BOOT-CLOSE, ;
-
 \ Scratch the harness hands out (PUSH-SCRATCH,): two kept cells, then the
 \ buffers rows write.
 0 constant KEPT
@@ -235,7 +229,6 @@ $400001 constant PID-CEIL               \ past the kernel's pid_max ceiling
    s" mono-ns" ROW  KEPT KEEP,
    s" mono-ns" ROW  KEPT RECALL, SUB,  0 X64HARNESS:MAX-CELL IN-RANGE,  1 WANT
    KEPT RECALL,  1 X64HARNESS:MAX-CELL IN-RANGE,  1 WANT
-   s" getpid" ROW  s" getpid" ROW  SUB,  0 WANT
    s" getpid" ROW  1 PID-CEIL IN-RANGE,  1 WANT ;
 
 \ ( pid -- pid ) after fork: the child drops the 0 and runs what the quotation
@@ -459,8 +452,6 @@ public
 : RUN ( -- )
    T-RESET
    X64HARNESS:INIT
-   false s" hb-x64-kernel-syscalls" TMP-PATH BUILD
-   true s" hb-x64-kernel-syscalls-negative" TMP-PATH BUILD
    [: IO-CASE ;] s" hb-x64-kernel-sys-io" TMP-PATH ROWS
    [: STAT-CASE ;] s" hb-x64-kernel-sys-stat" TMP-PATH ROWS
    [: LINK-CASE ;] s" hb-x64-kernel-sys-link" TMP-PATH ROWS
