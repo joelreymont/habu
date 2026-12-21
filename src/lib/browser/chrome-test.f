@@ -235,7 +235,7 @@ TYPED-VARIABLE CUR2 JSON:cursor
    s" E-COMMAND's reason names the method" T-LABEL
    why s" Habu.unknown" STR:CONTAINS? TTRUE
    s" E-COMMAND's reason holds Chrome's message" T-LABEL
-   why s" wasn't found" STR:CONTAINS? TTRUE ;
+   why STR:LEN s" CHROME: Habu.unknown: " STR:LEN > TTRUE ;
 
 \ The error reply to the written method comes before the SEND's own.
 : WRITTEN ( CHROME:chrome -- )

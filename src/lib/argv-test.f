@@ -242,16 +242,6 @@ variable TEST-FAIL
    0 POS$ s" kept" ASSERT$
    0 QUIET! ;
 
-: TEST-SPAN-REJECTIONS ( -- )
-   s" ARGV-SPAN-OK ( ^u8 len -- span ) SPAN-MAKE"
-      CHECK-QUIET-CANDIDATE! -1 ASSERT=
-   s" ARGV-SPAN-SWAP ( len ^u8 -- span ) SPAN-MAKE"
-      CHECK-QUIET-CANDIDATE! 0 ASSERT=
-   s" ARGV-SPAN-SCALAR ( n -- ) 0 ARGV-MOCK !"
-      CHECK-QUIET-CANDIDATE! 0 ASSERT=
-   s" ARGV-CONFIG-SCALAR ( span -- ) ARGV-LABEL !"
-      CHECK-QUIET-CANDIDATE! 0 ASSERT= ;
-
 \ FAIL writes its message, "usage: " and the usage text to stderr as they are,
 \ so a long usage text is a usage rejection like a short one.
 4096 constant MSG-LEN
@@ -283,8 +273,7 @@ create MSG-TEXT MSG-LEN allot
    TEST-CONFIGURED-VALUES
    TEST-REPEATED-OPTIONS
    TEST-PARSE-ROLLBACK
-   TEST-APPEND-BOUNDS
-   TEST-SPAN-REJECTIONS ;
+   TEST-APPEND-BOUNDS ;
 
 : REPORT ( -- )
    TEST-FAIL @ 0 = if

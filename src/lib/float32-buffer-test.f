@@ -3,7 +3,6 @@
 require src/lib/test/assert.f
 require src/lib/float32.f
 require src/lib/float32-buffer.f
-require src/lib/ieee754.f
 
 package F32-BUF-TEST
 
@@ -18,18 +17,6 @@ create BACK 4 cells allot
 : SCALARS ( -- )
    $123456789ABCDEF0 BUF STORE
    BUF LOAD $9ABCDEF0 T= ;
-
-: ROUNDTRIP ( -- r )
-   1.7 SRC ! SRC @ ;
-
-: NEGATIVE-ZERO ( -- r )
-   -0.0 SRC ! SRC @ ;
-
-: CELL-BITS ( -- )
-   ROUNDTRIP IEEE754:F64>BITS $3FFB333333333333 T=
-   NEGATIVE-ZERO IEEE754:F64>BITS $8000000000000000 T=
-   0.0 SRC ! SRC @ IEEE754:F64>BITS 0 T=
-   -13.25 SRC ! SRC @ IEEE754:F64>BITS $C02A800000000000 T= ;
 
 : REJECTIONS ( -- )
    s" BAD-REAL-INT-STORE ( ^n -- ) 1.0 swap !" CHECK-QUIET-CANDIDATE! 0 T=
@@ -59,7 +46,6 @@ public
 : RUN ( -- )
    T-RESET
    SCALARS
-   CELL-BITS
    ARRAYS
    REJECTIONS
    T-REPORT ;

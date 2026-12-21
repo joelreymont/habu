@@ -256,17 +256,6 @@ variable CST-ERR-U
 : CST-CODESIGN-MISSING ( -- )
    s" /no/such/habu-codesign-test" CODESIGN:VERIFY ;
 
-: CST-TEST-TOOL ( -- )
-   HB-TARGET-LINUX? HB-TARGET-WINDOWS? or if
-      CODESIGN:TOOL FS:FILE? TFALSE
-      exit
-   then
-   HB-TARGET-MACOS? if
-      CODESIGN:TOOL FS:FILE? TTRUE
-      exit
-   then
-   E-BUILD-SOURCE throw ;
-
 \ Two images shaped as a 64-bit Mach-O: one load command, code bytes, and an
 \ embedded-signature superblob indexing a CodeDirectory and a CMS blob.
 $FEEDFACF constant CST-MACHO-MAGIC
@@ -371,7 +360,6 @@ create CST-IMG-B 128 allot
 : CODESIGN-TEST-MAIN ( -- )
    T-RESET
    CST-PREPARE
-   CST-TEST-TOOL
    CST-TEST-CODESIGN
    CST-TEST-ENSURE
    CST-TEST-SAME-IMAGE

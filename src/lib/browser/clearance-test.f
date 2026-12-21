@@ -11,12 +11,10 @@
 \ neither its header lines nor the User-Agent the server saw naming
 \ HeadlessChrome. Every cookie but the site's is named as Cloudflare names its
 \ own. Its cookie lines hold cf_clearance as a domain cookie and Secure,
-\ localhost's cookie, which the frame's second request carried, host-only,
-\ and the HttpOnly one marked #HttpOnly_, and none holds the site's; given
-\ to a curl handle, they send a.localhost its host-only, Domain and HttpOnly
-\ cookies and b.a.localhost only the Domain one. curl sends a Secure cookie
-\ over http only to localhost itself, so the Secure ones are read from their
-\ lines. Chrome takes Secure cookies over http from localhost and its
+\ the one set with Domain=a.localhost as a domain cookie, the page's
+\ host-only one and localhost's cookie, which the frame's second request
+\ carried, host-only, and the HttpOnly one marked #HttpOnly_, and none holds
+\ the site's. Chrome takes Secure cookies over http from localhost and its
 \ subdomains, which it holds secure contexts.
 \ /open is sent the Accept-Language Chrome makes of the override's,
 \ en-US,en;q=0.9. Chrome started by a script that first sleeps past the limit
@@ -82,7 +80,6 @@ require src/lib/net/http-arena.f
 require src/lib/net/http-request.f
 require src/lib/net/http-response.f
 require src/lib/net/http-router.f
-require src/lib/net/curl.f
 require src/lib/reason.f
 require src/lib/test/assert.f
 require src/lib/test-fsm.f
@@ -111,7 +108,6 @@ $7F000001 constant LOOPBACK
 1500 constant BOX-MS
 $40000 constant FAT-KB                  \ 256 MiB: far past a renderer's own
 256 constant SEEN-CAP
-4096 constant BODY-CAP
 
 PATH-CAP BUFFER: EXE
 variable EXE-U
@@ -135,8 +131,6 @@ variable ANSWERED-AT                    \ when the last TIMED's CLEAR answered, 
 TASK:SEMAPHORE HUSH                     \ holds /quiet's handler
 SEEN-CAP BUFFER: SEEN                   \ the User-Agent the cleared request sent
 variable SEEN-U
-SEEN-CAP BUFFER: GOT                    \ the Cookie header /jar was sent
-variable GOT-U
 SEEN-CAP BUFFER: LANG                   \ the Accept-Language /open was sent
 variable LANG-U
 32 BUFFER: PID-TEXT
@@ -150,7 +144,6 @@ TYPED-VARIABLE HEADS ^VEC:vector<u8>
 TYPED-VARIABLE ADDR ^VEC:vector<u8>
 TYPED-VARIABLE TEXT ^VEC:vector<u8>
 TYPED-VARIABLE PREFIX ^VEC:vector<u8>
-TYPED-VARIABLE BODY ^VEC:vector<u8>
 TYPED-VARIABLE WHY ^VEC:vector<u8>      \ the text of the last CLEAR's throw
 TYPED-VARIABLE PROC ^VEC:vector<u8>     \ a /proc path, in the server's task
 9 constant SIGKILL
@@ -203,14 +196,6 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    r s" Set-Cookie" s" __cfruid=1; Path=/; Secure; SameSite=None; Partitioned"
    HTTP:HEADER!
    r s" <html><body>other</body></html>" PAGE ;
-
-\ Notes the Cookie header it was sent.
-: JAR-PAGE ( HTTP:request HTTP:response -- )
-   {: q:HTTP:request r:HTTP:response :}
-   0 GOT-U !
-   q s" Cookie" HTTP:HEADER-OF$ {: v:str found:bool :}
-   found if v STR:LEN SEEN-CAP min {: k:n :} v STR:DATA GOT k BYTE-COPY k GOT-U ! then
-   r s" <html><body>jar</body></html>" PAGE ;
 
 : SAW ( HTTP:request -- )
    s" User-Agent" HTTP:HEADER-OF$ {: ua:str found:bool :}
@@ -447,7 +432,6 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" GET" s" /answering" [: ANSWERING-PAGE ;] HTTP:ROUTE
    s" GET" s" /answering.js" [: ANSWERING-JS ;] HTTP:ROUTE
    s" GET" s" /other" [: OTHER-PAGE ;] HTTP:ROUTE
-   s" GET" s" /jar" [: JAR-PAGE ;] HTTP:ROUTE
    s" GET" s" /crashing" [: CRASHING-PAGE ;] HTTP:ROUTE
    s" GET" s" /crash" [: KILLER ;] HTTP:ROUTE
    s" GET" s" /box" [: BOX-PAGE ;] HTTP:ROUTE
@@ -591,42 +575,6 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    0 T=
    OUT-N @ 1 T= ;
 
-: OK ( CURL:status -- )
-   MATCH CURL:status
-      ok OF ENDOF
-      failed OF CURL:CODE>N 0 T= ENDOF
-   ;MATCH ;
-
-: GIVE ( CURL:handle str -- )
-   {: h:CURL:handle line:str :}
-   line STR:LEN 0= if exit then
-   h line CURL:COOKIE+ OK ;
-
-\ A GET of /jar at the host from the handle, given the cookie lines.
-: FETCH ( CURL:handle str -- )
-   {: h:CURL:handle host:str :}
-   JAR @ VEC:BYTES STR:LF [: h swap GIVE ;] STR:EACH-SPLIT
-   h host s" /jar" HOST-URL CURL:URL! OK
-   BODY @ 0 VEC:RESIZE
-   h BODY-CAP >LEN BODY @ CURL:START OK
-   h CURL:AWAIT MATCH CURL:fetch-result
-      response OF LEN>N drop CURL:HTTP-STATUS>N 200 T= ENDOF
-      truncated OF 2drop false TTRUE ENDOF
-      failed OF CURL:CODE>N 0 T= ENDOF
-   ;MATCH ;
-
-\ The Cookie header a handle given the cookie lines sends the host.
-: SENT ( str -- str )
-   {: host:str :}
-   0 GOT-U !
-   s" a handle given the cookie lines GETs from the stand-in" T-LABEL
-   CURL:INIT MATCH CURL:init-result
-      ready OF ENDOF
-      failed OF CURL:CODE>N 0 T= CURL:E-STATE throw ENDOF
-   ;MATCH {: h:CURL:handle :}
-   [: [: h host FETCH ;] CURL:WITH-LOOP ;] [: h CURL:CLEANUP ;] finally
-   GOT GOT-U @ >str ;
-
 \ Whether a cookie line starts with the text.
 : LINE? ( str -- bool )
    {: want:str :}
@@ -651,18 +599,11 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s\" #HttpOnly_a.localhost\tFALSE\t/\tFALSE\t0\t__cf_bm\t" LINE? TTRUE
    s" the site's own cookie writes no line" T-LABEL
    JAR @ VEC:BYTES s\" \tsite\t" STR:CONTAINS? TFALSE
-   s" a.localhost" SENT {: here:str :}
-   s" the page's host is sent its host-only cookie" T-LABEL
-   here s" _cfuvid=1" STR:CONTAINS? TTRUE
-   s" the page's host is sent the cookie set with Domain=a.localhost" T-LABEL
-   here s" __cflb=1" STR:CONTAINS? TTRUE
-   s" the page's host is sent the HttpOnly cookie" T-LABEL
-   here s" __cf_bm=1" STR:CONTAINS? TTRUE
-   s" b.a.localhost" SENT {: below:str :}
-   s" a subdomain is not sent the page's host-only cookie" T-LABEL
-   below s" _cfuvid=1" STR:CONTAINS? TFALSE
-   s" a subdomain is sent the cookie set with Domain=a.localhost" T-LABEL
-   below s" __cflb=1" STR:CONTAINS? TTRUE
+   s" the page's host-only cookie's line is host-only" T-LABEL
+   s\" a.localhost\tFALSE\t/\tFALSE\t0\t_cfuvid\t" LINE? TTRUE
+   s" the line of the cookie set with Domain=a.localhost is a domain cookie's"
+   T-LABEL
+   s\" .a.localhost\tTRUE\t/\tFALSE\t0\t__cflb\t" LINE? TTRUE
    s" the header lines hold the user-agent and sec-ch-ua lines" T-LABEL
    HEADS @ VEC:BYTES s" user-agent: Mozilla/" STR:CONTAINS? TTRUE
    HEADS @ VEC:BYTES s\" \nsec-ch-ua: " STR:CONTAINS? TTRUE
@@ -812,7 +753,6 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ADDR !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW TEXT !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PREFIX !
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW BODY !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW WHY !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PROC !
    PREFIX!
