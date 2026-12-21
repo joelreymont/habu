@@ -303,8 +303,8 @@ $1716151413121110 constant CELL-C
 
 \ An image: the pipe, the fork, the child the quotation emits and the
 \ parent's checks, then the stack checks every image ends with.
-: IMAGE ( [ -- ] n bool str -- ) {: status:n negative:bool path:str :}
-   negative X64HARNESS:BOOT-OPEN,
+: IMAGE ( [ -- ] n str -- ) {: status:n path:str :}
+   X64HARNESS:BOOT-OPEN,
    s" pipe" ROW  0 G-POP  WFD KEEP,  RFD KEEP,
    s" fork" ROW  CHILD,
    status PARENT,
@@ -317,17 +317,17 @@ public
 : RUN ( -- )
    T-RESET
    X64HARNESS:INIT
-   [: CRASH-CHILD ;] SIGSEGV false s" hb-x64-kernel-crash" TMP-PATH IMAGE
-   [: REGION-CHILD ;] SIGILL false s" hb-x64-kernel-crash-region" TMP-PATH IMAGE
-   [: REGION-END-CHILD ;] SIGILL false s" hb-x64-kernel-crash-region-end" TMP-PATH IMAGE
-   [: ILL-CHILD ;] SIGILL false s" hb-x64-kernel-crash-ill" TMP-PATH IMAGE
-   [: DATA-CHILD ;] NAMED false s" hb-x64-kernel-crash-data" TMP-PATH IMAGE
-   [: RETURN-CHILD ;] NAMED false s" hb-x64-kernel-crash-return" TMP-PATH IMAGE
-   [: LOOP-CHILD ;] NAMED false s" hb-x64-kernel-crash-loop" TMP-PATH IMAGE
-   [: MACHINE-CHILD ;] NAMED false s" hb-x64-kernel-crash-machine" TMP-PATH IMAGE
-   [: PAST-CHILD ;] SIGSEGV false s" hb-x64-kernel-crash-past" TMP-PATH IMAGE
-   [: REGION-GUARD-CHILD ;] NAMED false s" hb-x64-kernel-crash-region-guard" TMP-PATH IMAGE
-   [: ZERO-BASE-CHILD ;] THROWN false s" hb-x64-kernel-crash-zero-base" TMP-PATH IMAGE
+   [: CRASH-CHILD ;] SIGSEGV s" hb-x64-kernel-crash" TMP-PATH IMAGE
+   [: REGION-CHILD ;] SIGILL s" hb-x64-kernel-crash-region" TMP-PATH IMAGE
+   [: REGION-END-CHILD ;] SIGILL s" hb-x64-kernel-crash-region-end" TMP-PATH IMAGE
+   [: ILL-CHILD ;] SIGILL s" hb-x64-kernel-crash-ill" TMP-PATH IMAGE
+   [: DATA-CHILD ;] NAMED s" hb-x64-kernel-crash-data" TMP-PATH IMAGE
+   [: RETURN-CHILD ;] NAMED s" hb-x64-kernel-crash-return" TMP-PATH IMAGE
+   [: LOOP-CHILD ;] NAMED s" hb-x64-kernel-crash-loop" TMP-PATH IMAGE
+   [: MACHINE-CHILD ;] NAMED s" hb-x64-kernel-crash-machine" TMP-PATH IMAGE
+   [: PAST-CHILD ;] SIGSEGV s" hb-x64-kernel-crash-past" TMP-PATH IMAGE
+   [: REGION-GUARD-CHILD ;] NAMED s" hb-x64-kernel-crash-region-guard" TMP-PATH IMAGE
+   [: ZERO-BASE-CHILD ;] THROWN s" hb-x64-kernel-crash-zero-base" TMP-PATH IMAGE
    X64HARNESS:DISPOSE
    T-REPORT ;
 

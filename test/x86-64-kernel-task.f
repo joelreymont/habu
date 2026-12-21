@@ -145,8 +145,8 @@ $5ABE11 constant PUSHED
    TASK-ABI:HALT-REQ REGION SAW-STATUS + X64HARNESS:EXPECT-CELL, ;
 
 \ An image: the case, then the stack checks every case ends with.
-: BUILD ( [ -- ] bool str -- ) {: negative:bool path:str :}
-   negative X64HARNESS:BOOT-OPEN,
+: BUILD ( [ -- ] str -- ) {: path:str :}
+   X64HARNESS:BOOT-OPEN,
    execute
    0 X64HARNESS:EXPECT-DEPTH,
    X64HARNESS:EXPECT-BALANCED,
@@ -157,9 +157,9 @@ public
 : RUN ( -- )
    T-RESET
    X64HARNESS:INIT
-   [: THREAD-CASE ;] false s" hb-x64-kernel-task" TMP-PATH BUILD
-   [: CALL-CASE ;] false s" hb-x64-kernel-task-call" TMP-PATH BUILD
-   [: BODY-CASE ;] false s" hb-x64-kernel-task-body" TMP-PATH BUILD
+   [: THREAD-CASE ;] s" hb-x64-kernel-task" TMP-PATH BUILD
+   [: CALL-CASE ;] s" hb-x64-kernel-task-call" TMP-PATH BUILD
+   [: BODY-CASE ;] s" hb-x64-kernel-task-body" TMP-PATH BUILD
    X64HARNESS:DISPOSE
    T-REPORT ;
 

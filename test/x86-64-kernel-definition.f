@@ -452,35 +452,35 @@ BODY-TEXT:FIRST-CAP constant FIRST-CAP
    X64HARNESS:EXPECT-BALANCED,
    X64HARNESS:BOOT-CLOSE, ;
 
-: IMAGE ( [ -- ] bool str -- ) {: negative:bool path:str :}
-   negative X64HARNESS:BOOT-OPEN,
+: IMAGE ( [ -- ] str -- ) {: path:str :}
+   X64HARNESS:BOOT-OPEN,
    execute
    path CLOSE ;
 
 : ARMED ( [ -- ] n str -- ) {: status:n path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    status X64HARNESS:EXPECT-EXIT
    execute
    path CLOSE ;
 
 : WRITERS ( -- )
-   [: NAMESPACE-RECORD-CASE, ;] false s" hb-x64-kernel-namespace-record" TMP-PATH IMAGE
-   [: NAMESPACE-PRIVATE-CASE, ;] false s" hb-x64-kernel-namespace-private" TMP-PATH IMAGE
-   [: ALIAS-RECORD-CASE, ;] false s" hb-x64-kernel-alias-record" TMP-PATH IMAGE
-   [: PACKAGE-SCOPE-CASE, ;] false s" hb-x64-kernel-package-scope" TMP-PATH IMAGE
-   [: DEF-OPEN-CASE, ;] false s" hb-x64-kernel-def-open" TMP-PATH IMAGE
-   [: DEF-OPEN-STATE-CASE, ;] false s" hb-x64-kernel-def-open-state" TMP-PATH IMAGE
-   [: DEF-OPEN-LONG-CASE, ;] false s" hb-x64-kernel-def-open-long" TMP-PATH IMAGE
-   [: BODY-APPEND-CASE, ;] false s" hb-x64-kernel-body-append" TMP-PATH IMAGE
-   [: BODY-APPEND-FILL-CASE, ;] false s" hb-x64-kernel-body-append-fill" TMP-PATH IMAGE
-   [: BODY-APPEND-GROW-CASE, ;] false s" hb-x64-kernel-body-append-grow" TMP-PATH IMAGE
-   [: BODY-APPEND-ROWS-CASE, ;] false s" hb-x64-kernel-body-append-rows" TMP-PATH IMAGE
-   [: TRUST-SIG-CASE, ;] false s" hb-x64-kernel-trust-sig" TMP-PATH IMAGE
-   [: CREATED-SIG-CASE, ;] false s" hb-x64-kernel-created-sig" TMP-PATH IMAGE
-   [: DEF-CLOSE-CASE, ;] false s" hb-x64-kernel-def-close" TMP-PATH IMAGE
-   [: IMM-MARK-CASE, ;] false s" hb-x64-kernel-imm-mark" TMP-PATH IMAGE
-   [: DEF-ABORT-CASE, ;] false s" hb-x64-kernel-def-abort" TMP-PATH IMAGE
-   [: DEF-ABORT-SCOPE-CASE, ;] false s" hb-x64-kernel-def-abort-scope" TMP-PATH IMAGE ;
+   [: NAMESPACE-RECORD-CASE, ;] s" hb-x64-kernel-namespace-record" TMP-PATH IMAGE
+   [: NAMESPACE-PRIVATE-CASE, ;] s" hb-x64-kernel-namespace-private" TMP-PATH IMAGE
+   [: ALIAS-RECORD-CASE, ;] s" hb-x64-kernel-alias-record" TMP-PATH IMAGE
+   [: PACKAGE-SCOPE-CASE, ;] s" hb-x64-kernel-package-scope" TMP-PATH IMAGE
+   [: DEF-OPEN-CASE, ;] s" hb-x64-kernel-def-open" TMP-PATH IMAGE
+   [: DEF-OPEN-STATE-CASE, ;] s" hb-x64-kernel-def-open-state" TMP-PATH IMAGE
+   [: DEF-OPEN-LONG-CASE, ;] s" hb-x64-kernel-def-open-long" TMP-PATH IMAGE
+   [: BODY-APPEND-CASE, ;] s" hb-x64-kernel-body-append" TMP-PATH IMAGE
+   [: BODY-APPEND-FILL-CASE, ;] s" hb-x64-kernel-body-append-fill" TMP-PATH IMAGE
+   [: BODY-APPEND-GROW-CASE, ;] s" hb-x64-kernel-body-append-grow" TMP-PATH IMAGE
+   [: BODY-APPEND-ROWS-CASE, ;] s" hb-x64-kernel-body-append-rows" TMP-PATH IMAGE
+   [: TRUST-SIG-CASE, ;] s" hb-x64-kernel-trust-sig" TMP-PATH IMAGE
+   [: CREATED-SIG-CASE, ;] s" hb-x64-kernel-created-sig" TMP-PATH IMAGE
+   [: DEF-CLOSE-CASE, ;] s" hb-x64-kernel-def-close" TMP-PATH IMAGE
+   [: IMM-MARK-CASE, ;] s" hb-x64-kernel-imm-mark" TMP-PATH IMAGE
+   [: DEF-ABORT-CASE, ;] s" hb-x64-kernel-def-abort" TMP-PATH IMAGE
+   [: DEF-ABORT-SCOPE-CASE, ;] s" hb-x64-kernel-def-abort-scope" TMP-PATH IMAGE ;
 
 : REJECTIONS ( -- )
    [: NAMESPACE-LIVE, ;] EXIT-STATUS:TASK-COMPILE

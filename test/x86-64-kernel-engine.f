@@ -55,7 +55,7 @@ package X64K-ENGINE
    X64HARNESS:EXPECT-BALANCED, ;
 
 : BUILD-SEARCH ( bool str -- ) {: indexed:bool path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    SEED,
    indexed if X64KERNEL:HIDX-BUILD, then
    SEARCHES,
@@ -67,7 +67,7 @@ package X64K-ENGINE
 \ HIDX-ADD, and another until HIDX-REBUILD, and one under WL:RETIRED is
 \ found by the scan the probe leaves that wid to.
 : BUILD-UPKEEP ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    SEED,
    s" eccwbv" 0 0 X64HARNESS:RECORD,                     \ record 5
    s" hktfoj" 0 0 X64HARNESS:RECORD,                     \ record 6
@@ -108,7 +108,7 @@ $1122334455667788 constant CELL-VALUE
 \ next cell; `,` fills it and c, stores the low byte of its cell alone. The walk
 \ returns to the floor.
 : BUILD-HEAP ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    HEAP-BOUNDS,
    3 ALLOT,  s" align" ROW
    CELL-VALUE X64HARNESS:PUSH,  s" ," ROW
@@ -126,7 +126,7 @@ $1122334455667788 constant CELL-VALUE
 \ DP may reach the ceiling; one byte past it throws E-DATA-SPACE, which nothing
 \ catches.
 : BUILD-HEAP-HIGH ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:UNCAUGHT X64HARNESS:EXPECT-EXIT
    s" " X64HARNESS:EXPECT-ERR
    HEAP-BOUNDS,
@@ -137,7 +137,7 @@ $1122334455667788 constant CELL-VALUE
 
 \ One byte below the floor throws E-DATA-SPACE.
 : BUILD-HEAP-LOW ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:UNCAUGHT X64HARNESS:EXPECT-EXIT
    s" " X64HARNESS:EXPECT-ERR
    HEAP-BOUNDS,
@@ -146,7 +146,7 @@ $1122334455667788 constant CELL-VALUE
 
 \ `,` on a task's thread.
 : BUILD-HEAP-ARMED ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:TASK-COMPILE X64HARNESS:EXPECT-EXIT
    1 TASK-TCB-CELL X64HARNESS:CELL!,
    1 X64HARNESS:PUSH,  s" ," ROW
@@ -161,7 +161,7 @@ $7FFFFFFFFFFFFFFF constant MAX-CELL
 \ The bytes the ARM64 engine writes for the same values; .s leaves the cells,
 \ and depth counts them.
 : BUILD-PRINT ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    s\" -9223372036854775808\n9223372036854775807\n0\n-1\n18446744073709551615\n0\nA B\nhello\n7\n-3\n"
       X64HARNESS:EXPECT-OUT
    MIN-CELL DOT,  MAX-CELL DOT,  0 DOT,  -1 DOT,
@@ -186,7 +186,7 @@ $7FFFFFFFFFFFFFFF constant MAX-CELL
 \ Device 1 brackets the first three and leaves the busy and active cells as they
 \ were; row 0 and a busy funnel write fd 1 with the handler still in WRITE-CELL.
 : BUILD-GENIO ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    s\" [hi][42\n][Z]tb" X64HARNESS:EXPECT-OUT
    BRACKET, GENIO-ABI:WRITE-CELL X64HARNESS:LABEL-CELL!,
    5 GENIO-ABI:ACTIVE-CELL X64HARNESS:CELL!,
@@ -209,7 +209,7 @@ $7FFFFFFFFFFFFFFF constant MAX-CELL
 \ pair (the inner disarm of a nested window); re-arming the parked hook
 \ resumes its preflight, and any other hook starts without one.
 : BUILD-HOOKS ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    0 CHECK-HOOK!
    s" check@" ROW  0 X64HARNESS:EXPECT-POP-REGION,
    64 PREFLIGHT!  64 PREFLIGHT!
@@ -227,19 +227,19 @@ $7FFFFFFFFFFFFFFF constant MAX-CELL
 
 \ Each of these ends in one hook row's fd-2 rejection.
 : BUILD-HOOKS-CHECK ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:REJECTED X64HARNESS:EXPECT-EXIT
    X64HARNESS:BOOT-CP CHECK-HOOK!
    path X64HARNESS:BOOT-CLOSE, ;
 
 : BUILD-HOOKS-REPLACED ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:REJECTED X64HARNESS:EXPECT-EXIT
    64 PREFLIGHT!  128 PREFLIGHT!
    path X64HARNESS:BOOT-CLOSE, ;
 
 : BUILD-HOOKS-EMPTY ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:REJECTED X64HARNESS:EXPECT-EXIT
    0 X64HARNESS:PUSH,  s" set-preflight" ROW
    path X64HARNESS:BOOT-CLOSE, ;
@@ -248,7 +248,7 @@ $7FFFFFFFFFFFFFFF constant MAX-CELL
 
 \ The getters answer what the boot published, and wordlist counts WIDN-CELL.
 : BUILD-STATE ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    s" cp@" ROW  X64HARNESS:BOOT-CP X64HARNESS:EXPECT-POP-REGION,
    s" dbase@" ROW  0 X64HARNESS:EXPECT-POP-REGION,
    s" data-base" ROW  0 X64HARNESS:EXPECT-POP-DATA,
@@ -272,7 +272,7 @@ REGION SLOT-BYTES - constant TOP-SLOT
 \ cp! sets CP to a code slot from the boot's CP to TOP-SLOT, both ends included,
 \ and cp@ reads each back.
 : BUILD-CP ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    TOP-SLOT CP!,  s" cp@" ROW  TOP-SLOT X64HARNESS:EXPECT-POP-REGION,
    X64HARNESS:BOOT-CP 64 + CP!,
    s" cp@" ROW  X64HARNESS:BOOT-CP 64 + X64HARNESS:EXPECT-POP-REGION,
@@ -285,7 +285,7 @@ REGION SLOT-BYTES - constant TOP-SLOT
 
 \ Lowering the count hides the records past it.
 : BUILD-NDICT ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    SEED,  X64KERNEL:HIDX-BUILD,
    5 NDICT?,
    4 DREC * LASTC-CELL X64HARNESS:REGION-ADDR!,
@@ -308,7 +308,7 @@ REGION SLOT-BYTES - constant TOP-SLOT
 \ ndict-append counts the pending record and then, with a clause pending
 \ (CLAUSE-CELL), its companion one record past it; the index learns each as it lands.
 : BUILD-APPEND ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    PENDING,
    5 APPEND,  6 NDICT?,
    s" delta" 0 SEARCH,  6 X64HARNESS:EXPECT-POP,
@@ -321,7 +321,7 @@ REGION SLOT-BYTES - constant TOP-SLOT
 
 \ The companion's place with no clause pending.
 : BUILD-APPEND-FOREIGN ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:SEAL-VIOLATION X64HARNESS:EXPECT-EXIT
    PENDING,  6 NDICT!,  6 APPEND,
    path X64HARNESS:BOOT-CLOSE, ;
@@ -352,7 +352,7 @@ REGION SLOT-BYTES - constant TOP-SLOT
 \ DRAIN-PRETRUST replays the table from the top, slot 1 and then slot 0, and
 \ empties it; a second drain calls nothing.
 : BUILD-DRAIN ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    s\" T( n -- n )xyz\nDxyz\nT( -- )ab\nDab\n" X64HARNESS:EXPECT-OUT
    PENDING-DEFERS,  DECL,
    s" DRAIN-PRETRUST" ROW
@@ -364,7 +364,7 @@ REGION SLOT-BYTES - constant TOP-SLOT
 
 \ A pending table the drain meets without a checker to take it.
 : BUILD-PENDING ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:INTERNAL X64HARNESS:EXPECT-EXIT
    s\" trust-decl\n" X64HARNESS:EXPECT-ERR
    PENDING-DEFERS,
@@ -375,7 +375,7 @@ REGION SLOT-BYTES - constant TOP-SLOT
 \ before it alone. The record's pages start read and execute only, as a
 \ published record's are, so the row writes only through its alias.
 : BUILD-WIDE-MARK ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    SEED,  4 5 X64HARNESS:PROT-RECORD,  s" wide-mark" ROW
    DNAME-WIDE DNAME-INT or 6 or  4 X64KERNEL:REC-FLAGS X64HARNESS:EXPECT-RECORD,
    6  3 X64KERNEL:REC-FLAGS X64HARNESS:EXPECT-RECORD,
@@ -394,7 +394,7 @@ REGION SLOT-BYTES - constant TOP-SLOT
 
 \ xt! stores into a scratch cell and ptr-cell-mark admits one.
 : BUILD-XT-STORE ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    ADDRESS-CELLS:BOOT-CAP ADDRESS-HEADER,  OPEN-DATA,
    CELL-VALUE X64HARNESS:PUSH,  0 X64HARNESS:PUSH-SCRATCH,  s" xt!" ROW
    CELL-VALUE 0 X64HARNESS:EXPECT-SCRATCH,
@@ -410,7 +410,7 @@ REGION SLOT-BYTES - constant TOP-SLOT
    path X64HARNESS:BOOT-CLOSE, ;
 
 : BUILD-ADDR-GROW ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    2 ADDRESS-HEADER,  OPEN-DATA,
    0 X64HARNESS:PUSH-SCRATCH, s" ptr-cell-mark" ROW
    CELL X64HARNESS:PUSH-SCRATCH, s" ptr-cell-mark" ROW
@@ -426,7 +426,7 @@ REGION SLOT-BYTES - constant TOP-SLOT
 
 \ An xt! over a cell ptr-cell-mark marked.
 : BUILD-ADDR-KIND ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:ADDRESS-CELL X64HARNESS:EXPECT-EXIT
    s\" E-XTKIND habu: address cell kind mismatch lr 0xADDR\n" X64HARNESS:EXPECT-ERR
    ADDRESS-CELLS:BOOT-CAP ADDRESS-HEADER,  OPEN-DATA,
@@ -437,7 +437,7 @@ REGION SLOT-BYTES - constant TOP-SLOT
 \ With no image open xt! only stores; with DATA open, a ptr-cell-mark of a cell
 \ that runs past its end declares nothing.
 : BUILD-ADDR-OUTSIDE ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    ADDRESS-CELLS:BOOT-CAP ADDRESS-HEADER,
    CELL-VALUE X64HARNESS:PUSH,  0 X64HARNESS:PUSH-SCRATCH,  s" xt!" ROW
    CELL-VALUE 0 X64HARNESS:EXPECT-SCRATCH,
@@ -450,7 +450,7 @@ REGION SLOT-BYTES - constant TOP-SLOT
 
 \ A ptr-cell-mark in an open image with no address-cell header.
 : BUILD-ADDR-HEADER ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:ADDRESS-CELL X64HARNESS:EXPECT-EXIT
    s\" E-XTCELL habu: invalid address-cell storage header lr 0xADDR\n"
       X64HARNESS:EXPECT-ERR

@@ -234,8 +234,8 @@ $00352E3220352E31 constant FLOATS-TEXT    \ "1.5 2.5"
    0 ABI, s" snprintf" LIBC, s" ffi-call-abi" ROW  PRINTED WANT
    FLOATS-TEXT OUT X64HARNESS:EXPECT-SCRATCH, ;
 
-: BUILD ( [ -- ] bool str -- ) {: negative:bool path:str :}
-   negative X64HARNESS:BOOT-OPEN,
+: BUILD ( [ -- ] str -- ) {: path:str :}
+   X64HARNESS:BOOT-OPEN,
    ARGS,
    execute
    0 X64HARNESS:EXPECT-DEPTH,
@@ -247,10 +247,10 @@ public
 : RUN ( -- )
    T-RESET
    X64HARNESS:INIT
-   [: CALLS-CASE ;] false s" hb-x64-kernel-ffi" TMP-PATH BUILD
-   [: K-CASE ;] false s" hb-x64-kernel-ffi-k" TMP-PATH BUILD
-   [: ABI-CASE ;] false s" hb-x64-kernel-ffi-abi" TMP-PATH BUILD
-   [: SNPRINTF-CASE ;] false s" hb-x64-kernel-ffi-snprintf" TMP-PATH BUILD
+   [: CALLS-CASE ;] s" hb-x64-kernel-ffi" TMP-PATH BUILD
+   [: K-CASE ;] s" hb-x64-kernel-ffi-k" TMP-PATH BUILD
+   [: ABI-CASE ;] s" hb-x64-kernel-ffi-abi" TMP-PATH BUILD
+   [: SNPRINTF-CASE ;] s" hb-x64-kernel-ffi-snprintf" TMP-PATH BUILD
    X64HARNESS:DISPOSE
    T-REPORT ;
 

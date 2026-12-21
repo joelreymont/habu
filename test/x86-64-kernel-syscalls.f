@@ -441,7 +441,7 @@ FDS 9 CELL * + constant PID2
 \ A row image: the case, then the stack checks every case ends with, at most
 \ ten checks in all.
 : ROWS ( [ -- ] str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    execute
    0 X64HARNESS:EXPECT-DEPTH,
    X64HARNESS:EXPECT-BALANCED,

@@ -254,7 +254,7 @@ parses: CASES 1
 private
 
 \ ---- the images --------------------------------------------------------------
-: OPEN-IMAGE ( bool -- ) X64HARNESS:BOOT-OPEN, ;
+: OPEN-IMAGE ( -- ) X64HARNESS:BOOT-OPEN, ;
 
 : CLOSE-IMAGE ( str -- )
    0 X64HARNESS:EXPECT-DEPTH,
@@ -324,14 +324,14 @@ $40 constant GOT-CAP
 T-RESET
 X64HARNESS:INIT
 
-false OPEN-IMAGE
+OPEN-IMAGE
 s" test/prim-cases.f" included
 true FLOATS !
 s" test/prim-float-cases.f" included
 false FLOATS !
 s" hb-x64-kernel-pure" TMP-PATH CLOSE-IMAGE
 
-false OPEN-IMAGE
+OPEN-IMAGE
 FDOT-PIPE
 FDOT-CASES
 s" hb-x64-kernel-pure-fdot" TMP-PATH CLOSE-IMAGE

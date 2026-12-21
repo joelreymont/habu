@@ -177,8 +177,8 @@ DATA-START $10000 + constant CLOSED-SCRATCH
    ROUTINE  0 PUSH,  0 PUSH,  rc PUSH,  s" die" ROW,  ;ROUTINE ;
 
 \ ---- images ------------------------------------------------------------------
-: BUILD-EVALUATE ( bool str -- ) {: negative:bool path:str :}
-   negative X64HARNESS:BOOT-OPEN,
+: BUILD-EVALUATE ( str -- ) {: path:str :}
+   X64HARNESS:BOOT-OPEN,
    s" 1 2 +" X64HARNESS:PUSH-TEXT,
    2 X64HARNESS:EXPECT-DEPTH,
    2 TAKES PROVIDED-XT:EVALUATE-CELL XT!,
@@ -187,7 +187,7 @@ DATA-START $10000 + constant CLOSED-SCRATCH
    path X64HARNESS:BOOT-CLOSE, ;
 
 : BUILD-EVAL-RANGE ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    s" 1" X64HARNESS:PUSH-TEXT,  0 PUSH,  1 PUSH,
    4 TAKES PROVIDED-XT:EVALUATE-RANGE-CELL XT!,
    s" evaluate-range" ROW,
@@ -196,7 +196,7 @@ DATA-START $10000 + constant CLOSED-SCRATCH
 
 \ Clean, residue, throw and a real low guard fault return the segment to a pool.
 : BUILD-EVAL-CLOSED ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    0 EVAL-CLEAN PROVIDED-XT:EVALUATE-CLOSED-CELL XT!,
    11 PUSH,  s" ok" X64HARNESS:PUSH-TEXT,  s" evaluate-closed" ROW,
    11 EXPECT-POP,  0 X64HARNESS:EXPECT-DEPTH,
@@ -233,7 +233,7 @@ DATA-START $10000 + constant CLOSED-SCRATCH
 
 \ A throw out of an open code window closes the band before catch resumes.
 : BUILD-THROW-CLOSE ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    5 PUSH,  THROW-WINDOW PUSH-XT,  s" catch" ROW,
    31 EXPECT-POP,  5 EXPECT-POP,
    DICT-SIZE X64HARNESS:PROBE,  X64HARNESS:FAULTED EXPECT-POP,
@@ -243,7 +243,7 @@ DATA-START $10000 + constant CLOSED-SCRATCH
 
 \ The data-floor recovery entry empties the faulting stack before it throws.
 : BUILD-FLOORREC ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    5 PUSH,  FLOOR-THROW PUSH-XT,  s" catch" ROW,
    E-UNDERFLOW EXPECT-POP,  5 EXPECT-POP,
    0 X64HARNESS:EXPECT-DEPTH,
@@ -251,7 +251,7 @@ DATA-START $10000 + constant CLOSED-SCRATCH
    path X64HARNESS:BOOT-CLOSE, ;
 
 : BUILD-STACK-CLEAR ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    5 PUSH,  6 PUSH,  s" stack-clear" ROW,
    0 X64HARNESS:EXPECT-DEPTH,
    9 PUSH,  9 EXPECT-POP,
@@ -260,7 +260,7 @@ DATA-START $10000 + constant CLOSED-SCRATCH
    path X64HARNESS:BOOT-CLOSE, ;
 
 : BUILD-EXECUTE ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    3 PUSH,  ADD4 PUSH-XT,  s" execute" ROW,  7 EXPECT-POP,
    5 PUSH,  6 PUSH,  s" 2>r" ROW,
    s" 2r@" ROW,  6 EXPECT-POP,  5 EXPECT-POP,
@@ -275,7 +275,7 @@ DATA-START $10000 + constant CLOSED-SCRATCH
 \ The throw comes from a nested call that moved the data, return, loop and
 \ machine stacks.
 : BUILD-CATCH ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    11 PUSH,
    5 PUSHES PUSH-XT,  s" catch" ROW,  0 EXPECT-POP,  5 EXPECT-POP,
    0 HND-CELL EXPECT-CELL,
@@ -289,7 +289,7 @@ DATA-START $10000 + constant CLOSED-SCRATCH
 
 \ The body's code is rethrown even when the cleanup throws too.
 : BUILD-FINALLY ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    5 PUSHES PUSH-XT,  CLEANUP PUSH-XT,  s" finally" ROW,
    5 EXPECT-POP,  1 0 X64HARNESS:EXPECT-SCRATCH,
    7 THROWS CLEANUP FINALLY-OF PUSH-XT,  s" catch" ROW,
@@ -304,7 +304,7 @@ DATA-START $10000 + constant CLOSED-SCRATCH
 \ A clean callback, residue, a nested throw and an exactly full stack return
 \ restore the caller's stack and extent.
 : BUILD-SOURCE-UNIT ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    7 PUSH,  NOTHING CLOSED-OF CALL,  7 EXPECT-POP,
    7 PUSH,  5 PUSHES CLOSED-OF PUSH-XT,  s" catch" ROW,
    0 EXPECT-POP,  7 EXPECT-POP,
@@ -319,7 +319,7 @@ DATA-START $10000 + constant CLOSED-SCRATCH
 
 \ An uncaught THROWN-CODE throw with a reporter installed.
 : BUILD-THROW ( [ -- label ] n str -- ) {: status:n path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    status X64HARNESS:EXPECT-EXIT
    execute UNCGH-CELL XT!,
    THROWN-CODE PUSH,  s" throw" ROW,
@@ -328,7 +328,7 @@ DATA-START $10000 + constant CLOSED-SCRATCH
 \ die with rc n, a message and an exit hook installed. The hook of -die-hook dies
 \ itself, and ends the image only if its cell was cleared before the call.
 : BUILD-DIE ( [ -- label ] n n str -- ) {: rc:n status:n path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    status X64HARNESS:EXPECT-EXIT
    execute EXIT-HOOK-CELL XT!,
    s" hb: die" X64HARNESS:PUSH-TEXT,  rc PUSH,  s" die" ROW,
@@ -338,7 +338,7 @@ DATA-START $10000 + constant CLOSED-SCRATCH
 \ installed. Before the hook runs, die empties the handler chain, so the throw
 \ reaches the reporter instead of resuming the catch and returning from die.
 : BUILD-DIE-THROW ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    THROWN-CODE REPORT-SHIFT + X64HARNESS:EXPECT-EXIT
    REPORTS-EXIT UNCGH-CELL XT!,
    THROWN-CODE THROWS EXIT-HOOK-CELL XT!,
@@ -346,7 +346,7 @@ DATA-START $10000 + constant CLOSED-SCRATCH
    path X64HARNESS:BOOT-CLOSE, ;
 
 : BUILD-DIE-WIDE ( str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:UNCAUGHT X64HARNESS:EXPECT-EXIT
    s" hb: die" X64HARNESS:PUSH-TEXT,  256 PUSH,  s" die" ROW,
    path X64HARNESS:BOOT-CLOSE, ;
@@ -356,7 +356,7 @@ public
 : RUN ( -- )
    T-RESET
    X64HARNESS:INIT
-   false s" hb-x64-kernel-control" TMP-PATH BUILD-EVALUATE
+   s" hb-x64-kernel-control" TMP-PATH BUILD-EVALUATE
    s" hb-x64-kernel-eval-range" TMP-PATH BUILD-EVAL-RANGE
    s" hb-x64-kernel-execute" TMP-PATH BUILD-EXECUTE
    s" hb-x64-kernel-catch" TMP-PATH BUILD-CATCH

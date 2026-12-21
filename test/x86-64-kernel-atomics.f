@@ -77,8 +77,8 @@ $98000004D constant U32-BOTH
    0 X64HARNESS:EXPECT-DEPTH,
    X64HARNESS:EXPECT-BALANCED, ;
 
-: BUILD ( bool str -- ) {: negative:bool path:str :}
-   negative X64HARNESS:BOOT-OPEN,
+: BUILD ( str -- ) {: path:str :}
+   X64HARNESS:BOOT-OPEN,
    ROWS,
    path X64HARNESS:BOOT-CLOSE, ;
 
@@ -301,7 +301,7 @@ LONG-TAIL CELL + constant LONG-PAD
    s" code-publish" X64HARNESS:CALL-ROW, ;
 
 : IMAGE ( [ -- ] n str -- ) {: status:n path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    status X64HARNESS:EXPECT-EXIT
    execute
    path X64HARNESS:BOOT-CLOSE, ;
@@ -330,7 +330,7 @@ public
 : RUN ( -- )
    T-RESET
    X64HARNESS:INIT
-   false s" hb-x64-kernel-atomics" TMP-PATH BUILD
+   s" hb-x64-kernel-atomics" TMP-PATH BUILD
    [: U32-CASE, ;] EXIT-STATUS:SUCCESS s" hb-x64-kernel-atomic-u32" TMP-PATH IMAGE
    PUBLICATION
    X64HARNESS:DISPOSE

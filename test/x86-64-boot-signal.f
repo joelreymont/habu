@@ -104,8 +104,8 @@ $1000 constant WINDOW
    0 SIGNAL-ABI:FD-CELL X64HARNESS:EXPECT-CELL,
    INSTALL,  STUBBED,  RAISE, ;
 
-: BUILD ( [ -- ] bool str -- ) {: negative:bool path:str :}
-   negative X64HARNESS:BOOT-OPEN,
+: BUILD ( [ -- ] str -- ) {: path:str :}
+   X64HARNESS:BOOT-OPEN,
    execute
    0 X64HARNESS:EXPECT-DEPTH,
    X64HARNESS:EXPECT-BALANCED,
@@ -119,8 +119,8 @@ public
 : RUN ( -- )
    T-RESET
    X64HARNESS:INIT
-   [: ARMED-CASE ;] false s" hb-x64-boot-signal" TMP-PATH BUILD
-   [: IDLE-CASE ;] false s" hb-x64-boot-signal-idle" TMP-PATH BUILD
+   [: ARMED-CASE ;] s" hb-x64-boot-signal" TMP-PATH BUILD
+   [: IDLE-CASE ;] s" hb-x64-boot-signal-idle" TMP-PATH BUILD
    X64HARNESS:DISPOSE
    T-REPORT ;
 

@@ -126,7 +126,7 @@ QSORT-FN CELL + constant THUNK
    CALL-ENTRY, ;
 
 : BUILD ( [ -- ] str -- ) {: path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    execute
    0 X64HARNESS:EXPECT-DEPTH,
    X64HARNESS:EXPECT-BALANCED,

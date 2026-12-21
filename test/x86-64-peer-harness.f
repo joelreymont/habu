@@ -35,8 +35,7 @@ public
 
 $8000000000000000 constant MIN-CELL
 $7FFFFFFFFFFFFFFF constant MAX-CELL
-\ Each check exits with its own status, FIRST-CASE upward in staging order; a
-\ negative image fails its first check, so it exits FIRST-CASE.
+\ Each check exits with its own status, FIRST-CASE upward in staging order.
 21 constant FIRST-CASE
 
 private
@@ -44,11 +43,7 @@ private
 31 constant CASE-END                 \ one past the last check's status
 variable EXIT-CELL                   \ the label every check exits through
 variable CASE-NEXT                   \ the status the next case check exits with
-variable WRONG-AT                    \ the check a negative image fails, or 0
 variable ENDING                      \ the image's exit status, or its signal negated
-\ Set by INIT: the header ELF:BUILD writes holds nothing an image's code
-\ changes, so only a run's first image checks it.
-TYPED-VARIABLE HEADER-DUE bool
 
 \ The types wordlist, above every test wid: its names compare exactly.
 1000 constant TYPES-WID
@@ -82,11 +77,9 @@ using FIXED-LAYOUT   \ the guard
    s 1+ CASE-NEXT !
    s ;
 
-\ Compare rax with what the next case check expects, which rcx holds: one less
-\ in the check a negative image gets wrong.
+\ Compare rax with what the next case check expects, which rcx holds.
 : EXPECT-RCX, ( -- )
    STATUS {: s:n :}
-   s WRONG-AT @ = if RCX 1 >IMM32 ASM-SINK ENC-SUB-RI32 then
    RAX RCX ASM-SINK ENC-CMP-RR s ASSERT-EQ ;
 
 : EXPECT, ( n -- ) {: want:n :}  RCX want IMM EXPECT-RCX, ;
@@ -227,13 +220,6 @@ public
    CTARGET-ARCH:X86-64 ELF:BUILD   \ no DATA, so an empty carrier
    s" x64-peer" ELF:SET-SIGID ELF:CODESIG2
    path DRV-WRITE-IMAGE
-   HEADER-DUE @ if
-      s" ELF names x86-64 and enters this fixture's code" T-LABEL
-      $12 M-OFF M-LE32@ $FFFF and 62 T=
-      $18 M-OFF M-LE32@ TEXT-VA T=
-      $1C M-OFF M-LE32@ 0 T=
-      false HEADER-DUE !
-   then
    HB-TARGET-LINUX? HB-TARGET-X86-64? and if
       [: path args RUN-IMAGE ;] CMD:WITH-COMMAND
    then ;
@@ -242,9 +228,14 @@ public
 
 \ The sink every image is staged in and the import names, held across the
 \ images of one run.
-: INIT ( -- )
-   SINK-OPEN  ASM-SINK CODE-CAP-BYTES VEC:RESERVE  IMPORTS!  true HEADER-DUE ! ;
+: INIT ( -- ) SINK-OPEN  ASM-SINK CODE-CAP-BYTES VEC:RESERVE  IMPORTS! ;
+\ The header ELF:BUILD writes holds nothing an image's code changes, so a run
+\ checks it once, as it ends, in the last image it wrote, which MBUF still holds.
 : DISPOSE ( -- )
+   s" ELF names x86-64 and enters this fixture's code" T-LABEL
+   $12 M-OFF M-LE32@ $FFFF and 62 T=
+   $18 M-OFF M-LE32@ TEXT-VA T=
+   $1C M-OFF M-LE32@ 0 T=
    SINK-CLOSE  IMPORT-BUF @ VEC:DELETE  NULL-PTR IMPORT-BUF !
    UNSTATE-TEXT ;
 ;using   \ FIXED-LAYOUT

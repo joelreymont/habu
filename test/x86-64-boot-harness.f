@@ -44,16 +44,15 @@ public
 DICT-SIZE BREAKPOINT:BYTES + constant BOOT-CP
 
 \ Checks exit FIRST-CASE upward in staging order, as the peer harness numbers
-\ its checks; a negative image (BOOT-OPEN, given true) expects a wrong answer
-\ from its first check.
+\ its checks.
 \ Fresh labels and a fresh registry per image: labels die with the stream the
 \ last image linked; registry rows do not.
 \ The engine boot reads an empty DATA run list and record list.
-: BOOT-OPEN, ( bool -- ) {: negative:bool :}
+: BOOT-OPEN, ( -- )
    ASM-RESET
    X64CODE:LBL EXIT-CELL !
    FIRST-CASE CASE-NEXT !
-   negative if FIRST-CASE else 0 then dup WRONG-AT !  EXPECT-EXIT
+   0 EXPECT-EXIT
    UNSTATE-TEXT
    X64KERNEL:FLOORREC-NEW
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
@@ -270,31 +269,12 @@ using X64RT
 public
 
 \ Compare rax with rcx; on a mismatch the kernel's `die` row writes the text and
-\ LF on fd 2 and exits FIRST-CASE. Staged before any numbered check, so a
-\ negative image expects one less, as EXPECT-RCX, does.
+\ LF on fd 2 and exits FIRST-CASE.
 : CHECK-RCX, ( str -- ) {: s:str :}
    X64CODE:LBL {: ok:label :}
-   WRONG-AT @ CASE-NEXT @ = if
-      RCX 1 >IMM32 ASM-SINK ENC-SUB-RI32
-      0 WRONG-AT !
-   then
    RAX RCX ASM-SINK ENC-CMP-RR  C-E ok JCC,
    s PUSH-TEXT,  FIRST-CASE PUSH,  s" die" CALL-ROW,
    ok X64CODE:LBL, ;
-
-;using
-;using
-;using
-;package
-
-\ The profiler cases' word: a record whose code is a span of text the image
-\ fixes only at link time.
-package X64HARNESS
-using X64ASM
-using X64CODE
-using X64RT
-
-public
 
 ;using
 ;using

@@ -88,7 +88,7 @@ using FIXED-LAYOUT
 \ A real primitive registered after CONTROL still owns a seeded record. Put
 \ the registry's last global row at its actual seed ordinal.
 : BUILD-LATE ( -- )
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    LAST-GLOBAL {: row:n :}
    ENGINE-GPR:X64-NDICT >R64 row >IMM64 ASM-SINK ENC-MOV-RI64
    row ENGINE-PRIMS:NAME$ row ENGINE-PRIMS:HELPER-WID 0 X64HARNESS:RECORD,
@@ -98,7 +98,7 @@ using FIXED-LAYOUT
    s" hb-x64-scope-late-seed" TMP-PATH X64HARNESS:BOOT-CLOSE, ;
 
 : BUILD ( bool n str -- ) {: indexed:bool kind:n path:str :}
-   false X64HARNESS:BOOT-OPEN,
+   X64HARNESS:BOOT-OPEN,
    SEED,
    indexed if X64KERNEL:HIDX-BUILD, then
    kind CASE,
