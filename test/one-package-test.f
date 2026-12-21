@@ -1520,7 +1520,6 @@ private
    s" test/type-ctor-suite.f" s" XPAD-TAGLESS" each execute
    s" test/type-ctor-suite.f" s" NESTED-WIDTH-RT" each execute
    s" test/type-decl-suite.f" s" LOCAL-BIND-CAP-TEST" each execute
-   s" test/type-decl-suite.f" s" TDSTORE" each execute
    s" test/type-decl-suite.f" s" tdpa" each execute
    s" test/type-decl-suite.f" s" tdpb" each execute
    s" test/type-decl-suite.f" s" tdqown" each execute

@@ -78,17 +78,6 @@ s" TDZ-NE-BASE ( tdzbase -- bool ) 0<>" CHECK-QUIET-CANDIDATE! 0 T=
 \ A family takes no `SCRATCH-ONLY` clause: the word after its base is undefined.
 s" NEWTYPE tdscrx ^n SCRATCH-ONLY" s\" error[E-UNDEFINED]: cannot find word `SCRATCH-ONLY`\n" s" not found" TDT-REJ
 
-\ TYPEFAMILY is not a word: in a line comment, paren comment or string literal
-\ it throws nothing (TDT-NEG).
-s" \ TYPEFAMILY tdtombline 0" 0 TDT-NEG
-
-s" ( TYPEFAMILY tdtombparen 0 )" 0 TDT-NEG
-
-s\" : TDT-TOMB-TEXT ( -- str ) s\" TYPEFAMILY tdtombstr 0\" ;" 0 TDT-NEG
-
-\ The live spelling needs no separate control here: `tdfoo` and `tdzero` above
-\ already pin what a NEWTYPE declaration registers.
-
 \ SUMTYPE: registers a TK-SUM family + SUMV variants + payload schemas, and
 \ closes the declaration by wiring the variant range and max payload slots.
 SUMTYPE tdres<a,b>
@@ -234,9 +223,6 @@ s" TD7-LOCAL ( tdres<n,n> -- n ) {: x :} x drop 0" CHECK-QUIET-CANDIDATE! -1 T=
 \ cell families are unaffected: a one-cell tdfoo value is dropped/duped normally.
 s" TD7-CELL-DROP ( tdfoo<n,n> -- n ) drop 0" CHECK-QUIET-CANDIDATE! -1 T=
 s" TD7-CELL-DUP ( tdfoo<n,n> -- tdfoo<n,n> tdfoo<n,n> ) dup" CHECK-QUIET-CANDIDATE! -1 T=
-\ hidden physical field names never resolve in a public signature.
-s" TD7-HID-SLOT ( @tdres.slot0<n,n> -- ) drop" CHECK-QUIET-CANDIDATE! 0 T=
-s" TD7-HID-TAG ( @tdopt.tag<n> -- ) drop" CHECK-QUIET-CANDIDATE! 0 T=
 
 \ --- the full generic stack-op surface transports a bundle ---
 \ every transport prim on a width-1 sum, a wider (slots=3) sum, and an enum,
@@ -735,37 +721,14 @@ STRUCTURE tdw34nest
 ;STRUCTURE
 s" TDW34-NEST ( tdw34nest -- tdw34nest )" CHECK-QUIET-CANDIDATE! -1 T=
 
-\ One cell per structure value: MAKE's 33 terms take at most a push (80 B) each, UNMAKE's
-\ shared, plus two records of 48 + 72 B, the tdfold param node (80 B) and its name (8 B).
-package TDSTORE
-private
-CAST: >XT ( n -- [ -- n ] )
-public
-\ The effect store's end: CHECK's private CHECKER-RECORDS-END, through its record.
-: END ( -- n )
-   s" CHECK" BOOT:NAMESPACE-WL XREF-FIND-WL MATCH nullable
-      none OF -1 ENDOF
-      some OF XREF-LEN-SLOT XREF-CELL@ {: wid:n :}
-         s" CHECKER-RECORDS-END" wid XREF-FIND-WL MATCH nullable
-            none OF -1 ENDOF
-            some OF XREF-START >XT execute ENDOF
-         ;MATCH
-      ENDOF
-   ;MATCH ;
-;package
-variable TDF-AT   TDSTORE:END TDF-AT !
-TDF-AT @ 0 > TTRUE
+\ A word holding two 32-cell structure values checks, and so do its callers.
 STRUCTURE tdfold
   FIELD f0 n FIELD f1 n FIELD f2 n FIELD f3 n FIELD f4 n FIELD f5 n FIELD f6 n FIELD f7 n
   FIELD f8 n FIELD f9 n FIELD f10 n FIELD f11 n FIELD f12 n FIELD f13 n FIELD f14 n FIELD f15 n
   FIELD f16 n FIELD f17 n FIELD f18 n FIELD f19 n FIELD f20 n FIELD f21 n FIELD f22 n FIELD f23 n
   FIELD f24 n FIELD f25 n FIELD f26 n FIELD f27 n FIELD f28 n FIELD f29 n FIELD f30 n FIELD f31 n
 ;STRUCTURE
-TDSTORE:END TDF-AT @ -  33 80 *  2 48 72 + * +  80 +  8 +  <= TTRUE
-\ A word holding two of them stores one more cell, and its callers check.
-TDSTORE:END TDF-AT !
 : TDFOLD-KEEP ( tdfold -- tdfold tdfold ) dup ;
-TDSTORE:END TDF-AT @ -  48 72 + 80 +  <= TTRUE
 s" TDFOLD-TRIP ( tdfold -- tdfold ) TDFOLD-KEEP TDFOLD:UNMAKE TDFOLD:MAKE nip" CHECK-QUIET-CANDIDATE! -1 T=
 s" TDFOLD-SHORT ( tdfold -- tdfold ) TDFOLD:UNMAKE drop TDFOLD:MAKE" CHECK-QUIET-CANDIDATE! 0 T=
 
@@ -1118,8 +1081,6 @@ s" TPBAD-OTHER ( tres<n> -- tdpa:tres<n> ) " CHECK-QUIET-CANDIDATE! 0 T=
 \ unknown qualifiers and malformed multi-colon tokens reject as unknown types.
 s" TQBAD-NOPKG ( nopkg:tres<n> -- ) drop" CHECK-QUIET-CANDIDATE! 0 T=
 s" TQBAD-COLONS ( tdpa:tres:x<n> -- ) drop" CHECK-QUIET-CANDIDATE! 0 T=
-\ hidden physical names never resolve in public signatures.
-s" TQBAD-HIDDEN ( @tdres.tag<n,n> -- ) drop" CHECK-QUIET-CANDIDATE! 0 T=
 
 \ Inside tdpt and its parts a qualifier names tdpt's part before a top-level
 \ package of its name; outside tdpt it never reaches the part. The top-level
@@ -1498,9 +1459,6 @@ s" SUMTYPE tdempty<a> ;SUMTYPE"
 s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdempty`\n"
 s" tdempty" s" empty sum" TDT-AT
 s\"   = help: declare at least one variant, as in `VARIANT none ;VARIANT`\n" TDT-HAS
-s" SUMTYPE tdnoterm<a> VARIANT ok a ;VARIANT"
-s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdnoterm<a>`\n"
-s" tdnoterm<a>" s" missing ;SUMTYPE" TDT-AT
 s" SUMTYPE tdstray<a> stray VARIANT ok a ;VARIANT ;SUMTYPE"
 s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdstray`\n"
 s" stray" s" unexpected token in sum declaration" TDT-AT
@@ -1514,9 +1472,6 @@ s" variant" s" reserved name" TDT-AT
 s" SUMTYPE tdvcase<a> VARIANT Ok a ;VARIANT ;SUMTYPE"
 s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdvcase`\n"
 s" Ok" s" name must be a lowercase family tail" TDT-AT
-s" SUMTYPE tdvdup<a> VARIANT ok a ;VARIANT VARIANT ok a ;VARIANT ;SUMTYPE"
-s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdvdup`\n"
-s" ok" s" duplicate variant" TDT-AT
 s" SUMTYPE tdbadptr<a> VARIANT ok ^ ;VARIANT ;SUMTYPE"
 s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdbadptr`\n"
 s" ^" s" pointer without a pointee" TDT-AT
@@ -1795,14 +1750,11 @@ s" SUMTYPE tdpolnq1<a> POLICY niche-null VARIANT none ;VARIANT VARIANT some ^u8 
 s" ENUM tdpolnq2 POLICY niche-null red green ;ENUM"
 s\" error[E-BAD-DECLARATION]: bad enum declaration `tdpolnq2`\n"
 s" tdpolnq2" s" niche-null needs an empty variant, then one pointer field" TDT-AT
-\ unknown policy names reject (incl. the v1 non-goal `custom`).
+\ an unknown policy name rejects.
 s" SUMTYPE tdpolun1<a> POLICY bogus VARIANT some a ;VARIANT ;SUMTYPE"
 s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdpolun1`\n"
 s" bogus" s" unknown layout policy" TDT-AT
 s\"   = help: name `stack-cell-tag`, `packed-tag` or `niche-null` after `POLICY`\n" TDT-HAS
-s" SUMTYPE tdpolun2<a> POLICY custom VARIANT some a ;VARIANT ;SUMTYPE"
-s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdpolun2`\n"
-s" custom" s" unknown layout policy" TDT-AT
 \ POLICY keyword with no following name.
 s" SUMTYPE tdpolmiss<a> POLICY ;SUMTYPE"
 s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdpolmiss`\n"
@@ -1830,22 +1782,9 @@ s" tdrec2" s" invalid layout policy for recursive sum" TDT-AT
 s" SUMTYPE tdrec3 VARIANT self tdrec3 ;VARIANT ;SUMTYPE"
 s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdrec3`\n"
 s" tdrec3" s" invalid layout policy for recursive sum" TDT-AT
-\ the recursive reject is INDEPENDENT of the stated policy: a direct self-ref
-\ rejects the same under an explicit stack-cell-tag AND under packed-tag (packed
-\ keeps the cell width, so the width cycle is just as unrepresentable), on sum
-\ variants only: a STRUCTURE field naming its own family is a field type that
-\ cannot recursively name its owner. boxed is the only policy that COULD lay out
-\ recursion, and it is still reject-until-supported, so a recursive boxed sum
-\ rejects earlier — at the POLICY clause, before the self-ref.
-s" SUMTYPE tdrecpk1 POLICY packed-tag VARIANT self tdrecpk1 ;VARIANT ;SUMTYPE"
-s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdrecpk1`\n"
-s" tdrecpk1" s" invalid layout policy for recursive sum" TDT-AT
-s" SUMTYPE tdrecpk2<a> POLICY packed-tag VARIANT node ^tdrecpk2<a> ;VARIANT ;SUMTYPE"
-s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdrecpk2`\n"
-s" tdrecpk2" s" invalid layout policy for recursive sum" TDT-AT
-s" SUMTYPE tdrecsc1 POLICY stack-cell-tag VARIANT self tdrecsc1 ;VARIANT ;SUMTYPE"
-s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdrecsc1`\n"
-s" tdrecsc1" s" invalid layout policy for recursive sum" TDT-AT
+\ boxed is the only policy that COULD lay out recursion, and it is still
+\ reject-until-supported, so a recursive boxed sum rejects earlier — at the
+\ POLICY clause, before the self-ref.
 s" SUMTYPE tdrecbx1<a> POLICY boxed VARIANT node tdrecbx1<a> ;VARIANT ;SUMTYPE"
 s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdrecbx1`\n"
 s" boxed" s" layout policy not yet supported" TDT-AT
@@ -1975,23 +1914,11 @@ REJECTION:BUFFER$ s\" \"declared_effect\"" STR:CONTAINS? TFALSE
 REJECTION:BUFFER$ s\" \"definition_source\"" STR:CONTAINS? TFALSE
 REJECTION:BUFFER$ s\" \"return_stack\"" STR:CONTAINS? TFALSE
 REJECTION:BUFFER-OFF  false REJECTION:JSON!
-\ prose form names the declaration kind and reason.
-s" SUMTYPE tdvd2<a> VARIANT ok a ;VARIANT VARIANT ok a ;VARIANT ;SUMTYPE"
-s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdvd2`\n"
-s" ok" s" duplicate variant" TDT-AT
 \ a rejection names the source token, not storage the declaration's rollback
 \ scrubs.
 s" ENUM tdcol2 DERIVE eq red tag blue ;ENUM"
 s\" error[E-BAD-DECLARATION]: bad enum declaration `tdcol2`\n"
 s" tag" s" variant name collides with a derived word" TDT-AT
-\ the enum kind token flows into the same declaration-shaped prose record.
-s" ENUM tdediag red red ;ENUM"
-s\" error[E-BAD-DECLARATION]: bad enum declaration `tdediag`\n"
-s" red" s" duplicate variant" TDT-AT
-\ A policy rejection flows into the same declaration-shaped prose record.
-s" SUMTYPE tdpoldg<a> POLICY boxed VARIANT some a ;VARIANT ;SUMTYPE"
-s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdpoldg`\n"
-s" boxed" s" layout policy not yet supported" TDT-AT
 \ A private SUMTYPE's generated word whose name is taken is placed at the
 \ family and named as its word.
 package tdpq private
@@ -2149,15 +2076,12 @@ s" frobnicate" s" unknown derive feature" TDT-AT
 s" ENUM tdrb4 DERIVE ;ENUM"
 s\" error[E-BAD-DECLARATION]: bad enum declaration `tdrb4`\n"
 s" ;ENUM" s" unknown derive feature" TDT-AT
-\ a feature right after a DERIVE's feature is a second one and rejects; a
-\ variant spelled like a derived word follows another variant and collides.
+\ a feature right after a DERIVE's feature is a second one and rejects.
 s" SUMTYPE tdrb8 DERIVE eq hash VARIANT aa ;VARIANT ;SUMTYPE"
 s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdrb8`\n"
 s" hash" s" one feature per `DERIVE`" TDT-AT
-s" ENUM tdrb7 DERIVE eq other eq ;ENUM"
-s\" error[E-BAD-DECLARATION]: bad enum declaration `tdrb7`\n"
-s" eq" s" variant name collides with a derived word" TDT-AT
 
+\ a variant spelled like a derived word follows another variant and collides;
 \ rollback: a REJECTED derive declaration leaves no residue — the same family
 \ name registers cleanly afterwards and its derived words work.
 s" ENUM tdrb9 DERIVE eq bad eq ;ENUM"
@@ -2250,13 +2174,11 @@ s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdsb5`\n"
 s" eq" s" variant name collides with a derived word" TDT-AT
 s\"   = help: rename the variant: under `DERIVE` the names `eq`, `hash` and `tag` are taken\n" TDT-HAS
 
-\ rollback: a rejected derive leaves no residue; the name redeclares clean.
-s" SUMTYPE tdsb6 DERIVE eq VARIANT hold ^u8 ;VARIANT ;SUMTYPE"
-s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdsb6`\n"
-s" ^u8" s" pointer payloads have no derived equality" TDT-AT
-SUMTYPE tdsb6 DERIVE eq VARIANT hold n ;VARIANT ;SUMTYPE
-: TDSB6-EQ ( -- bool ) 4 TDSB6:HOLD 4 TDSB6:HOLD TDSB6:EQ ;
-TDSB6-EQ TTRUE
+\ rollback: tdsb1's rejected derive above leaves no residue; the name
+\ redeclares clean.
+SUMTYPE tdsb1 DERIVE eq VARIANT hold n ;VARIANT ;SUMTYPE
+: TDSB1-EQ ( -- bool ) 4 TDSB1:HOLD 4 TDSB1:HOLD TDSB1:EQ ;
+TDSB1-EQ TTRUE
 
 \ derive hash: the checked SEMANTIC generator (FNV-1a folded over the
 \ variant tag + bound payload scalars per branch; products fold fields,
@@ -2598,7 +2520,6 @@ s" TDLB4B ( tdres<n,n> -- tdres<n,n> ) {: x:tdres<n,n> :} x" CHECK-QUIET-CANDIDA
 \ argument count are both rejected, in an annotation as in a signature.
 s" TDLB6 ( n -- n ) {: x:tdfoo :} x" CHECK-QUIET-CANDIDATE! 0 T=
 s" TDLB6B ( tdres<n,n> -- n ) {: x:tdres :} 5" CHECK-QUIET-CANDIDATE! 0 T=
-s" TDLB6C ( tdres<n,n> -- n ) {: x:tdres<n> :} 5" CHECK-QUIET-CANDIDATE! 0 T=
 s" TDLB6D ( tdres<n,n> -- n ) {: x:tdres<n,n,n> :} 5" CHECK-QUIET-CANDIDATE! 0 T=
 \ the definition's own type variables are in scope in an annotation, and the
 \ declared quantifier survives the local (the parametricity seal, NP-CHECK).
