@@ -39,6 +39,7 @@ require src/lib/adt/result.f
 require src/lib/ffi-abi.f
 require src/lib/native-compaction.f
 require src/lib/net/tcp4.f
+require src/lib/net/unix.f
 require src/lib/aio.f
 require src/lib/span.f
 
@@ -52,10 +53,12 @@ public
 -10325 s" bulk build requires an empty tree, strictly increasing keys and a count from 0 to MAX-PAGES" ERROR:CODE E-BULK
 -10326 s" a body range starts before the body or ends past it; give an offset and length within the body" ERROR:CODE E-RANGE
 -10327 s" the store's own file work failed or met one of the store's limits, its stated reason saying which and why: the store or its host failed, not what the caller gave" ERROR:FAULT E-STORE-FILE
--10328 s" the served store's session ended: its connection failed, or one side broke the protocol or runs another protocol or page version, its stated reason saying which; the connection or a side failed, not what the caller gave" ERROR:FAULT E-SESSION
+-10328 s" the served store's session ended or could not begin: its connection failed, or one side broke the protocol or runs another protocol or page version, its stated reason saying which; the connection, the socket's server or a side failed" ERROR:FAULT E-SESSION
 -10329 s" a store name is 1 to 255 lowercase letters, digits and '-', and names a store that exists to attach, drop or copy it, or none that exists to create it or copy onto it: give such a name" ERROR:CODE E-STORE-NAME
 -10350 s" a store that holds bodies reads a value above 0 at a key above 0 as a body's position, so it holds no plain value there: give a plain value a key below 0, or write a body with PUT-BODY" ERROR:CODE E-PLAIN-VALUE
 -10351 s" the served store's route refused the bearer token, answering the upgrade 401 or 403: admit this client to the route, or give a token it accepts" ERROR:CODE E-DENIED
+-10352 s" a served store's route states an absolute socket path a unix address can hold and an HTTP path that is '/' then printable ASCII with no space: give the socket the server binds and the HTTP path it routes, such as /client-store" ERROR:CODE E-ROUTE
+-10353 s" the served store's socket is served by another uid than the route states: state the uid the server runs as, or stop the process that bound the socket" ERROR:CODE E-PEER
 \ Whether a throw is the store's rather than the work's that met it: the
 \ store's own codes only, E-STORE-FILE among them, which DB throws for every
 \ failure of its own files (FILE-CALL). A file code (E-FS-IO, E-FS-OPEN and
@@ -94,15 +97,17 @@ private
 \ E-STORE-FILE (FILE-FAULT).
 : FILE-CALL ( R [ R -- S ] -- S ) {: body :}
    body catch {: code:n :} code 0<> if code FILE-THROW then ;
-\ Throws code, stating the rule, then errno n's text and number (none for 0):
-\ `the rule` and `Input/output error (errno 5)` on the next line.
-: STATED-STOP ( n str n -- ) {: cause:n rule:str code:n :}
-   REASON:OPEN rule REASON:APPEND
+\ Appends to the open reason errno n's text and number on the next line,
+\ `Input/output error (errno 5)`; nothing for 0.
+: ERRNO+ ( n -- ) {: cause:n :}
    cause 0<> if
       S\" \n" REASON:APPEND cause FS:ERRNO$ REASON:APPEND
       s"  (errno " REASON:APPEND cause FMT:INT$ REASON:APPEND s" )" REASON:APPEND
-   then
-   code REASON:STOP ;
+   then ;
+\ Throws code, stating the rule, then errno n's text and number (none for 0):
+\ `the rule` and `Input/output error (errno 5)` on the next line.
+: STATED-STOP ( n str n -- ) {: cause:n rule:str code:n :}
+   REASON:OPEN rule REASON:APPEND  cause ERRNO+  code REASON:STOP ;
 \ Throws E-STORE-FILE for a rule of the store's own file work, or one of the
 \ store's limits, that failed, errno n as FS:ERRNO (0 for none), as
 \ STATED-STOP states it.
@@ -400,7 +405,7 @@ private
 18 constant HELLO-FIXED    \ HELLO's body before the name's bytes
 HELLO-FIXED 511 + constant HELLO-MOST \ a copy's, with two names of 255
 \ A client's FETCH asks for the aligned block of FETCH-PAGES pages around an
-\ absent page, 4 KiB, which one loopback round trip carries; its SYNC-PAGES
+\ absent page, 4 KiB, which one local round trip carries; its SYNC-PAGES
 \ sends PAGES of as many. A FETCH of more is a violation, so a FETCHED sends at
 \ most 4 KiB under the send gate, where a halt waits; a client that stops
 \ reading with its socket full holds that send, and a server's stop behind it,
@@ -417,8 +422,9 @@ ANSWER-CAP HEAD-BYTES + constant SEND-CAP
 \ The client's session machine, one per attached database, in its served
 \ record's state (spec/DbServe.tla's client lane):
 \   connecting --WELCOME read; the reader task started--> live
-\   connecting --REFUSED and the server's end of stream read, a failed
-\     handshake, no 101 within UPGRADE-MS or a halt in a handshake read's
+\   connecting --REFUSED and the server's end of stream read, a socket
+\     served by another uid than the route's, a failed handshake, no 101
+\     within UPGRADE-MS or a halt in a handshake read's
 \     wait: ATTACH's false, throw or halt; the record freed--> closed
 \   connecting --WELCOME read, the reader task failing to start: the
 \     database detached, its paths empty; the record freed--> closed
@@ -4405,6 +4411,13 @@ public
    [: [: c SESSION ;] catch c CLIENT-CODE ! ;] [: c SETTLE ;] finally ;
 
 \ ---- the served store's client: ATTACH, DETACH, CREATE-SERVED, DROP-SERVED, COPY-SERVED ----
+\ Where a DB:SERVE is reached: the unix socket at the path socket, bound
+\ by a process running as uid, and path, the HTTP path of the upgrade's GET.
+STRUCTURE route DERIVE addr
+   FIELD socket str
+   FIELD uid n
+   FIELD path str
+;STRUCTURE
 private
 \ The reader task, n bytes read into p: false, the session lost, at the
 \ end of stream or a failed read.
@@ -4465,36 +4478,6 @@ private
       NULL-PTR r REMOTE-READER !  task TASK:KILL  task TASK:FREE  code throw
    then ;
 
-\ The route URL's address, port, path and host:port: E-SESSION for any
-\ other URL than http://127.a.b.c:port/path, as the protocol is plaintext.
-: BAD-ROUTE ( -- )
-   0 s" a served store's route is http://127.a.b.c:port/path, on this host's loopback, as the protocol is plaintext: give such a URL" E-SESSION STATED-STOP ;
-\ The decimal number s spells, 1 to 5 digits, at most max; -1 for none.
-: NUMBER-UPTO ( str n -- n ) {: s:str max:n :}
-   s STR:LEN 0= s STR:LEN 5 > or if -1 exit then
-   s STR:DIGITS? 0= if -1 exit then
-   s STR:PARSE-POS MATCH option none OF -1 ENDOF some OF ENDOF ;MATCH
-   dup max > if drop -1 then ;
-\ The octet before the first '.' of s, or of all of s; -1 for none; and
-\ the bytes after that '.'.
-: OCTET ( str -- n str ) {: s:str :}
-   s [char] . STR:CUT drop {: part:str rest:str :}
-   part 255 NUMBER-UPTO rest ;
-\ The address the dotted quad spells, its first octet 127; -1 for any other.
-: LOOPBACK ( str -- n ) {: s:str :}
-   s OCTET {: a:n r1:str :}  r1 OCTET {: b:n r2:str :}
-   r2 OCTET {: c:n r3:str :}  r3 255 NUMBER-UPTO {: d:n :}
-   a 127 <> b 0< or c 0< or d 0< or if -1 exit then
-   a 24 lshift b 16 lshift or c 8 lshift or d or ;
-: ROUTE ( str -- n n str str ) {: url:str :}
-   url s" http://" STR:STARTS-WITH? 0= if BAD-ROUTE then
-   url 7 url STR:LEN 7 - STR:SLICE [char] / STR:CUT 0= if BAD-ROUTE then
-   {: where:str after:str :}
-   where [char] : STR:CUT 0= if BAD-ROUTE then {: host:str port$:str :}
-   host LOOPBACK {: address:n :}  port$ 65535 NUMBER-UPTO {: port:n :}
-   address 0< port 1 < or if BAD-ROUTE then
-   address port after STR:DATA 1- after STR:LEN 1+ >str where ;
-
 \ In connecting: bytes written; E-SESSION on a failure.
 : HANDSHAKE-WRITE ( str ^remote -- ) {: bytes:str r:^remote :}
    r REMOTE-CONN @ bytes TCP4:WRITE MATCH TCP4:status
@@ -4503,7 +4486,7 @@ private
    ;MATCH ;
 \ The longest wait for the upgrade's 101, ms. DB:SERVE writes the 101
 \ before any store work, behind only the route's own check of the bearer
-\ token, so a server on this host's loopback answers it at once; a 101
+\ token, so a server behind this host's unix socket answers it at once; a 101
 \ later than this means a server that accepted the connection and
 \ stalled. The waits after the 101 have no
 \ deadline: HELLO's answer follows the server's work for it, a whole copy
@@ -4543,26 +4526,41 @@ private
          failed OF TCP4:ERRNO>N s" the served store's connection failed a read" E-SESSION STATED-STOP ENDOF
       ;MATCH
    repeat drop ;
-\ The connection made to address and port, with NODELAY, and the 101's
-\ deadline set UPGRADE-MS from now.
-: DIAL ( n n ^remote -- ) {: address:n port:n r:^remote :}
-   address TCP4:ADDRESS port TCP4:PORT TCP4:CONNECT MATCH TCP4:connect-result
+\ In connecting: E-PEER, nothing sent, unless found is the route's uid.
+: OWNED ( n ^route -- ) {: found:n at:^route :}
+   found at DB-ROUTE:UID @ = if exit then
+   REASON:OPEN s" the served store's socket " REASON:APPEND
+   at DB-ROUTE:SOCKET @ REASON:APPEND
+   s"  is served by uid " REASON:APPEND  found FMT:INT$ REASON:APPEND
+   s" , not the route's uid " REASON:APPEND
+   at DB-ROUTE:UID @ FMT:INT$ REASON:APPEND
+   s" : nothing was sent; state the uid the server runs as, or stop the process that bound the socket"
+   REASON:APPEND
+   E-PEER REASON:STOP ;
+\ In connecting: the route's socket connected and marked dialed, so the
+\ record closes it, its listener's uid checked before any byte is sent.
+: DIAL ( ^route ^remote -- ) {: at:^route r:^remote :}
+   at DB-ROUTE:SOCKET @ UNIX:CONNECT MATCH TCP4:connect-result
       connected OF r REMOTE-CONN ! ENDOF
-      failed OF TCP4:ERRNO>N s" the served store's route could not be connected" E-SESSION STATED-STOP ENDOF
+      failed OF
+         TCP4:ERRNO>N {: e:n :}
+         REASON:OPEN s" the served store's socket " REASON:APPEND
+         at DB-ROUTE:SOCKET @ REASON:APPEND s"  could not be connected" REASON:APPEND
+         e ERRNO+ E-SESSION REASON:STOP
+      ENDOF
    ;MATCH
    1 r REMOTE-DIALED !
-   UPGRADE-MS >MS TIME:DEADLINE r REMOTE-UPGRADE-BY !
-   r REMOTE-CONN @ true TCP4:NODELAY! MATCH TCP4:status
-      ok OF ENDOF
-      failed OF TCP4:ERRNO>N s" the served store's connection's TCP_NODELAY could not be set" E-SESSION STATED-STOP ENDOF
-   ;MATCH ;
-\ The upgrade's request: GET path with Host, the bearer token, Upgrade:
-\ habu-db and Connection: Upgrade.
-: UPGRADE-HEAD ( str str str ^VEC:vector<u8> -- )
-   {: path:str where:str token:str v:^VEC:vector<u8> :}
+   r REMOTE-CONN @ UNIX:PEER-UID MATCH UNIX:uid-result
+      uid OF at OWNED ENDOF
+      failed OF TCP4:ERRNO>N s" the uid of the process serving the served store's socket could not be read: nothing was sent" E-SESSION STATED-STOP ENDOF
+   ;MATCH
+   UPGRADE-MS >MS TIME:DEADLINE r REMOTE-UPGRADE-BY ! ;
+\ The upgrade's request: GET path with Host: localhost, the bearer token,
+\ Upgrade: habu-db and Connection: Upgrade.
+: UPGRADE-HEAD ( str str ^VEC:vector<u8> -- )
+   {: path:str token:str v:^VEC:vector<u8> :}
    s" GET " v VEC:APPEND  path v VEC:APPEND
-   S\"  HTTP/1.1\r\nHost: " v VEC:APPEND  where v VEC:APPEND
-   S\" \r\nAuthorization: Bearer " v VEC:APPEND  token v VEC:APPEND
+   S\"  HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer " v VEC:APPEND  token v VEC:APPEND
    S\" \r\nUpgrade: habu-db\r\nConnection: Upgrade\r\n\r\n" v VEC:APPEND ;
 \ The response's head read a byte at a time, so no byte after it is
 \ taken, into the in buffer through its blank line, by DIAL's deadline:
@@ -4585,9 +4583,9 @@ private
 \ The upgrade asked for and answered 101; else E-DENIED for 401 or 403,
 \ the token not admitted, and E-SESSION for any other answer, each naming
 \ the status line.
-: UPGRADE ( str str str ^remote -- ) {: path:str where:str token:str r:^remote :}
+: UPGRADE ( str str ^remote -- ) {: path:str token:str r:^remote :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^VEC:vector<u8> :}
-   [: path where token v UPGRADE-HEAD  v VEC:BYTES r HANDSHAKE-WRITE ;]
+   [: path token v UPGRADE-HEAD  v VEC:BYTES r HANDSHAKE-WRITE ;]
    [: v VEC:DELETE ;] finally
    r RESPONSE-HEAD {: line:str :}
    line s" HTTP/1.1 101" STATUS? 0= if
@@ -4681,6 +4679,33 @@ private
    name NAME? name STR:LEN 255 <= and if exit then
    REASON:OPEN s" a store name is 1 to 255 lowercase letters, digits and '-', not " REASON:APPEND
    name REASON:APPEND E-STORE-NAME REASON:STOP ;
+\ Whether path is '/' and bytes 33 to 126 only, so it cannot split the
+\ upgrade's request line.
+: PATH-OK? ( str -- bool ) {: path:str :}
+   path STR:LEN 0= if false exit then
+   path STR:DATA c@ [char] / <> if false exit then
+   path STR:LEN 0 ?do
+      path STR:DATA i + c@ dup 33 < swap 126 > or if unloop false exit then
+   loop true ;
+\ E-ROUTE unless the route's socket is absolute, a unix address can hold
+\ it (UNIX:PATH-ERRNO 0) and its path is PATH-OK?; nothing is connected.
+: CHECK-ROUTE ( ^route -- ) {: at:^route :}
+   at DB-ROUTE:SOCKET @ s" /" STR:STARTS-WITH? 0= if
+      REASON:OPEN s" the served store's socket path must be absolute, not " REASON:APPEND
+      at DB-ROUTE:SOCKET @ REASON:APPEND
+      s" : give the absolute path of the socket the server binds" REASON:APPEND
+      E-ROUTE REASON:STOP
+   then
+   at DB-ROUTE:SOCKET @ UNIX:PATH-ERRNO {: e:n :}
+   e 0<> if
+      REASON:OPEN s" the served store's socket " REASON:APPEND
+      at DB-ROUTE:SOCKET @ REASON:APPEND
+      s"  is no path a unix address can hold: give the absolute path of the socket the server binds"
+      REASON:APPEND  e ERRNO+ E-ROUTE REASON:STOP
+   then
+   at DB-ROUTE:PATH @ PATH-OK? if exit then
+   REASON:OPEN s" a served store's route path is '/' then printable ASCII with no space, not " REASON:APPEND
+   at DB-ROUTE:PATH @ REASON:APPEND  E-ROUTE REASON:STOP ;
 \ A served record, connecting.
 : REMOTE-NEW ( -- ^remote )
    HEAP:ALLOCATOR [type] remote ALLOC:NEW {: r:^remote :}
@@ -4707,9 +4732,9 @@ private
       dir s" pages" r PAGES-AT$ JOINED r REMOTE-PAGES-LEN ! ;] FILE-CALL
    dir ['] FS-LOCK:OPEN-DIR FILE-CALL FD>N 1+ r REMOTE-DIR ! ;
 \ ATTACH's steps from connecting: the connection, the upgrade, HELLO.
-: ATTACHED ( n n str str str str ^remote -- bool )
-   {: address:n port:n path:str where:str name:str token:str r:^remote :}
-   address port r DIAL  path where token r UPGRADE
+: ATTACHED ( ^route str str ^remote -- bool )
+   {: at:^route name:str token:str r:^remote :}
+   at r DIAL  at DB-ROUTE:PATH @ token r UPGRADE
    ATTACH-OP name s" " r GREETED ;
 : ROOT-NAME$ ( ^remote -- str ) dup ROOT-AT$ swap REMOTE-ROOT-LEN @ >str ;
 : PAGES-NAME$ ( ^remote -- str ) dup PAGES-AT$ swap REMOTE-PAGES-LEN @ >str ;
@@ -4755,19 +4780,25 @@ private
 
 public
 \ Attaches db, unconfigured or detached, to the store named name that the
-\ DB:SERVE behind the route url serves, its caches in the directory dir,
-\ the bearer token admitting it: true once attached; false when another
-\ session holds the store. The url is http://127.a.b.c:port/path. The
-\ client writes the upgrade's GET itself and takes only a 101; then HELLO
+\ DB:SERVE behind the route serves, its caches in the directory dir, the
+\ bearer token admitting it: true once attached; false when another
+\ session holds the store. The client connects to the route's socket,
+\ reads the uid of the process listening on it, writes the upgrade's GET
+\ of the route's path itself and takes only a 101; then HELLO
 \ (the session machine's connecting, above). Once attached, WITH-SESSION,
 \ SNAPSHOT, UPDATE, WRITE and the verbs work on db as on a local store;
 \ START-GC on it is E-STATE, its collector the server's; CONFIGURE and the
 \ handle words are a local store's. Each token's
 \ cache is an unnamed file in dir, as large as its pair at most: dir must
 \ not be memory. E-SESSION for a failed connection or handshake, another
-\ protocol or page version (naming both sides' numbers), a server that
-\ sends no 101 within UPGRADE-MS (saying it did not answer), or a URL of
-\ another form; E-DENIED for an upgrade answered 401 or 403, the token not
+\ protocol or page version (naming both sides' numbers), or a server that
+\ sends no 101 within UPGRADE-MS (saying it did not answer).
+\ Windows has no peer credentials, so there every route is E-SESSION, nothing sent.
+\ E-PEER for a socket served by another uid than the route's (naming both,
+\ nothing sent); E-ROUTE, nothing connected, for a route socket that is
+\ relative or a unix address cannot hold (UNIX:PATH-ERRNO) or a route path
+\ that is not '/' then printable ASCII;
+\ E-DENIED for an upgrade answered 401 or 403, the token not
 \ admitted; E-STORE-NAME for a bad name or one no store has; E-STATE
 \ for a db already attached. Every wait of the handshake serves a halt,
 \ which ends ATTACH with the connection closed; the wait for HELLO's
@@ -4776,14 +4807,13 @@ public
 \ empty, as DETACH does. A refusal's false or throw comes once the
 \ server's end of stream is read, so a CREATE-SERVED, DROP-SERVED or
 \ ATTACH right after is not refused busy by the refused session.
-: ATTACH ( str str str str ^database -- bool )
-   {: url:str name:str dir:str token:str db:^database :}
+: ATTACH ( ^route str str str ^database -- bool )
+   {: at:^route name:str dir:str token:str db:^database :}
    db DATABASE-SERVED @ NULL-PTR <> if E-STATE throw then
-   name CHECK-NAME
-   url ROUTE {: address:n port:n path:str where:str :}
+   name CHECK-NAME  at CHECK-ROUTE
    REMOTE-NEW {: r:^remote :}  name r STORE-NAME!
    \ A finally, not a catch, as a halt passes every catch.
-   [: dir r CACHE-DIR!  address port path where name token r ATTACHED
+   [: dir r CACHE-DIR!  at name token r ATTACHED
       dup if C-LIVE r REMOTE-STATE atomic! then ;]
    [: r REMOTE-STATE @ C-CONNECTING = if r FREE-REMOTE then ;] finally
    0= if false exit then
@@ -4830,50 +4860,49 @@ private
 \ its own, as ATTACH connects, and answered, the server's end read after
 \ either answer (AWAIT-END): true for WELCOME; false for REFUSED busy;
 \ GREETED's throws for the rest. The connection is closed however it ends.
-: GREETED-ONCE ( str str str str u8 -- bool )
-   {: url:str name:str target:str token:str op:u8 :}
-   name CHECK-NAME  op COPY-OP = if target CHECK-NAME then
-   url ROUTE {: address:n port:n path:str where:str :}
+: GREETED-ONCE ( ^route str str str u8 -- bool )
+   {: at:^route name:str target:str token:str op:u8 :}
+   name CHECK-NAME  at CHECK-ROUTE  op COPY-OP = if target CHECK-NAME then
    REMOTE-NEW {: r:^remote :}
-   [: address port r DIAL  path where token r UPGRADE  op name target r GREETED
+   [: at r DIAL  at DB-ROUTE:PATH @ token r UPGRADE  op name target r GREETED
       dup if r AWAIT-END then ;]
    [: r FREE-REMOTE ;] finally ;
 
 public
-\ Makes an empty store named name in the DB:SERVE behind the route url,
+\ Makes an empty store named name in the DB:SERVE behind the route,
 \ the bearer token admitting it, as ATTACH connects; after WELCOME or
 \ REFUSED it waits, serving a halt, for the server's end of stream, so an
 \ ATTACH right after is not refused busy by this session. E-STORE-NAME for
-\ a bad name, one a store has, or one another session holds; E-SESSION and
-\ E-DENIED as ATTACH's.
-: CREATE-SERVED ( str str str -- ) {: url:str name:str token:str :}
-   url name s" " token CREATE-OP GREETED-ONCE 0= if name EXISTS-REASON MISNAMED then ;
+\ a bad name, one a store has, or one another session holds; E-ROUTE,
+\ E-SESSION, E-PEER and E-DENIED as ATTACH's.
+: CREATE-SERVED ( ^route str str -- ) {: at:^route name:str token:str :}
+   at name s" " token CREATE-OP GREETED-ONCE 0= if name EXISTS-REASON MISNAMED then ;
 \ Removes the store named name, its files and its directory, from the
-\ DB:SERVE behind the route url, the bearer token admitting it, as ATTACH
+\ DB:SERVE behind the route, the bearer token admitting it, as ATTACH
 \ connects; after WELCOME or REFUSED it waits, serving a halt, for the
 \ server's end of stream, as CREATE-SERVED does, so a CREATE-SERVED of the
 \ name right after is not refused busy by this session. The server waits
 \ for a session of its own that is releasing the store, as an attach does,
 \ so a drop right after a DETACH is not refused busy. E-BUSY while another
 \ session holds the store, which is left whole; E-STORE-NAME for a bad name
-\ or one no store has; E-SESSION and E-DENIED as ATTACH's.
-: DROP-SERVED ( str str str -- ) {: url:str name:str token:str :}
-   url name s" " token DROP-OP GREETED-ONCE if exit then
+\ or one no store has; E-ROUTE, E-SESSION, E-PEER and E-DENIED as ATTACH's.
+: DROP-SERVED ( ^route str str -- ) {: at:^route name:str token:str :}
+   at name s" " token DROP-OP GREETED-ONCE if exit then
    REASON:OPEN s" another session holds the store named " REASON:APPEND
    name REASON:APPEND s" : drop it once that session ends" REASON:APPEND
    E-BUSY REASON:STOP ;
 \ Copies the store named name to a new store named target in the DB:SERVE
-\ behind the route url, the bearer token admitting it, as ATTACH connects.
+\ behind the route, the bearer token admitting it, as ATTACH connects.
 \ The server pins name's last commit as a snapshot does, taking no turn,
 \ so a session writing name writes on, and target holds that commit whole
 \ once WELCOME comes; after WELCOME or REFUSED, the wait for the server's
 \ end is CREATE-SERVED's. A copy cut short leaves a target no attach opens
 \ and a DROP-SERVED removes. E-STORE-NAME for a bad name, a name no store
 \ has, or a target a store has or another session holds, as
-\ CREATE-SERVED's; E-SESSION and E-DENIED as ATTACH's.
-: COPY-SERVED ( str str str str -- )
-   {: url:str name:str target:str token:str :}
-   url name target token COPY-OP GREETED-ONCE 0= if
+\ CREATE-SERVED's; E-ROUTE, E-SESSION, E-PEER and E-DENIED as ATTACH's.
+: COPY-SERVED ( ^route str str str -- )
+   {: at:^route name:str target:str token:str :}
+   at name target token COPY-OP GREETED-ONCE 0= if
       target EXISTS-REASON MISNAMED
    then ;
 

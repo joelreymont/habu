@@ -1,4 +1,5 @@
-\ db-serve-test.f - DB:SERVE over loopback, each session on a task of the
+\ db-serve-test.f - DB:SERVE over a unix socket in TEST-SOCKET:DIR, each
+\ session on a task of the
 \ test's that accepts one connection, driven by a raw-frame client of the
 \ test's own that speaks protocol 1 over page version 1: a create, its HELLO
 \ partly in the early bytes, over a pages file a create cut short left with
@@ -41,9 +42,16 @@
 \ once after a create's WELCOME, or after a REFUSED that held the store's
 \ lock, its end read, is granted, ROUNDS rounds.
 \ Then the client, DB:ATTACH and its kin, against DB:SERVE behind a task
-\ that reads the upgrade's request as Zen's route does: CREATE-SERVED makes
-\ beta, its request bearing the token, and a second is E-STORE-NAME, as a
-\ bad name is, and a route off the loopback E-SESSION; db-property-test's
+\ that reads the upgrade's request as Zen's route does, each route stating
+\ the socket and this process's uid: CREATE-SERVED makes beta, its request
+\ bearing Host: localhost and the token, and a second is E-STORE-NAME, as a
+\ bad name is; a route stating another uid makes ATTACH, CREATE-SERVED and
+\ DROP-SERVED each E-PEER, saying whose the socket is, and its server,
+\ which reads to the end, reads no byte; a route to an absent socket is
+\ E-SESSION naming it, and one whose path holds a CR or lacks its leading
+\ '/', or whose socket is relative, 200 bytes or empty, E-ROUTE before
+\ connecting;
+\ db-property-test's
 \ random operations and their oracle, with bodies and a collection under a
 \ pinned snapshot, run through sessions on a local store and on beta
 \ attached, both agreeing with the oracle and every answer the same;
@@ -96,14 +104,24 @@
 \ leaves its source whole. A create, and a copy, onto a directory a drop
 \ cut short left, a pages file and a collection's pair's pages file in it
 \ and no root, leave none of its files; the store attaches, takes writes
-\ and is collected with no collector warning.
+\ and is collected with no collector warning. Last, as Zen serves it: a
+\ store made, attached, written and read, detached and dropped through
+\ DB:SERVE in the route of the HTTP server's own unix listener, which the
+\ route reads the request came over.
 \ Descriptors and maps are counted on Linux only.
 \ Run: bin/hb --load src/lib/db-serve-test.f
 require src/core/exit-status.f
 require src/lib/test/assert.f
+require src/lib/test/socket.f
 require src/lib/adt/result.f
 require src/lib/db.f
 require src/lib/net/tcp4.f
+require src/lib/net/unix.f
+require src/lib/net/http-arena.f
+require src/lib/net/http.f
+require src/lib/net/http-request.f
+require src/lib/net/http-router.f
+require src/lib/process.f
 require src/lib/task.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -171,13 +189,16 @@ $5A4250524F4F5431 constant ROOT-MAGIC
 1048576 constant FILE-CAP
 
 variable LISTENER
-variable PORT
 variable CLIENT       \ the client's connection
 variable HELD         \ the first attach's connection while another runs
 variable FOUND        \ descriptors found on the pages file
 variable STOP-ASKED   \ what SERVE-STOPPABLE's stopping test answers
 create DIR PATH-CAP allot
 variable DIR-U
+create SOCK-DIR PATH-CAP allot
+variable SOCK-DIR-U
+create SOCK-AT PATH-CAP allot
+variable SOCK-U
 create STORE-AT PATH-CAP allot
 variable STORE-U
 create PAGES-AT PATH-CAP allot
@@ -208,16 +229,23 @@ TYPED-VARIABLE STORE DB:database
 1048576 TASK:TASK LOCK-TASK
 
 : DIR$ ( -- str ) DIR DIR-U @ >str ;
+: SOCK-DIR$ ( -- str ) SOCK-DIR SOCK-DIR-U @ >str ;
+\ The socket the test's sessions are accepted from.
+: SOCK$ ( -- str ) SOCK-AT SOCK-U @ >str ;
 : PAGES$ ( -- str ) PAGES-AT PAGES-U @ >str ;
 : ROOT$ ( -- str ) ROOT-AT ROOT-U @ >str ;
 : STOP ( str -- ) EXIT-STATUS:FAILURE die ;
-\ A fresh private directory of stores, and the paths of its store alpha.
+\ A fresh private directory of stores, the paths of its store alpha, and
+\ TEST-SOCKET:DIR kept with the path of the socket in it.
 : SETUP ( -- )
    s" hb-db-serve" FS:MKTEMP-DIR {: made:str :}
    made STR:DATA DIR made STR:LEN BYTE-COPY made STR:LEN DIR-U !
    DIR$ s" alpha" STORE-AT FS:JOIN-PATH STORE-U !
    STORE-AT STORE-U @ >str s" pages" PAGES-AT FS:JOIN-PATH PAGES-U !
-   STORE-AT STORE-U @ >str s" root" ROOT-AT FS:JOIN-PATH ROOT-U ! ;
+   STORE-AT STORE-U @ >str s" root" ROOT-AT FS:JOIN-PATH ROOT-U !
+   TEST-SOCKET:DIR {: sock:str :}
+   sock STR:DATA SOCK-DIR sock STR:LEN BYTE-COPY sock STR:LEN SOCK-DIR-U !
+   SOCK-DIR$ s" s" SOCK-AT FS:JOIN-PATH SOCK-U ! ;
 
 : OK? ( TCP4:status -- )
    MATCH TCP4:status
@@ -226,23 +254,16 @@ TYPED-VARIABLE STORE DB:database
    ;MATCH ;
 \ The listener each session's task accepts its connection from.
 : LISTEN ( -- )
-   LOOPBACK TCP4:ADDRESS 0 TCP4:PORT TCP4:BIND MATCH TCP4:bind-result
+   SOCK$ UNIX:BIND MATCH TCP4:bind-result
       bound OF TCP4:LISTENER>N LISTENER ! ENDOF
       failed OF drop s" bind failed" STOP ENDOF
    ;MATCH
-   LISTENER @ TCP4:>LISTENER 4 TCP4:LISTEN OK?
-   LISTENER @ TCP4:>LISTENER TCP4:LOCAL MATCH TCP4:endpoint-result
-      endpoint OF TCP4:PORT>N PORT ! drop ENDOF
-      failed OF drop s" the listener's port is unknown" STOP ENDOF
-   ;MATCH ;
-\ A connection accepted, NODELAY set on it as HTTP's ACCEPTED sets it on a
-\ TCP connection: DB:SERVE sets none.
+   LISTENER @ TCP4:>LISTENER 4 TCP4:LISTEN OK? ;
 : ACCEPTED ( -- TCP4:connection )
    LISTENER @ TCP4:>LISTENER TCP4:ACCEPT MATCH TCP4:accept-result
       accepted OF drop drop ENDOF
       failed OF drop s" accept failed" STOP ENDOF
-   ;MATCH
-   dup true TCP4:NODELAY! OK? ;
+   ;MATCH ;
 \ A session's task: one connection accepted and served.
 : SERVE-ONE ( -- ) ACCEPTED s" " DIR$ [: false ;] DB:SERVE 0 TASK:RETURN ;
 \ As SERVE-ONE, its stopping test answering STOP-ASKED.
@@ -267,8 +288,7 @@ TYPED-VARIABLE STORE DB:database
 
 : CONN ( -- TCP4:connection ) CLIENT @ TCP4:>CONNECTION ;
 : CONNECT ( -- )
-   LOOPBACK TCP4:ADDRESS PORT @ TCP4:PORT TCP4:CONNECT
-   MATCH TCP4:connect-result
+   SOCK$ UNIX:CONNECT MATCH TCP4:connect-result
       connected OF TCP4:CONNECTION>N CLIENT ! ENDOF
       failed OF drop s" connect failed" STOP ENDOF
    ;MATCH ;
@@ -727,8 +747,7 @@ create ROUND-AT 16 allot
 
 \ ---- DB:ATTACH, DB:DETACH and DB:CREATE-SERVED against DB:SERVE ----
 \ The client's route, cache directory and bearer token, and its stores.
-create URL 64 allot
-variable URL-U
+TYPED-VARIABLE ROUTE DB:route
 create CACHE-DIR PATH-CAP allot
 variable CACHE-DIR-U
 create BETA-DIR PATH-CAP allot
@@ -748,19 +767,22 @@ TYPED-VARIABLE OTHER DB:database
 TYPED-VARIABLE LOCAL DB:database
 TYPED-VARIABLE HOLDER DB:database
 1048576 TASK:TASK CLIENT-TASK
-: URL$ ( -- str ) URL URL-U @ >str ;
 : CACHE-DIR$ ( -- str ) CACHE-DIR CACHE-DIR-U @ >str ;
 : BETA-PAGES$ ( -- str ) BETA-PAGES BETA-PAGES-U @ >str ;
 : BETA-ROOT$ ( -- str ) BETA-ROOT BETA-ROOT-U @ >str ;
 : LOCAL-PAGES$ ( -- str ) LOCAL-PAGES LOCAL-PAGES-U @ >str ;
 : LOCAL-ROOT$ ( -- str ) LOCAL-ROOT LOCAL-ROOT-U @ >str ;
 : TOKEN$ ( -- str ) s" test-token-1" ;
-: URL+ ( str -- ) {: s:str :}
-   s STR:DATA URL URL-U @ + s STR:LEN BYTE-COPY s STR:LEN URL-U +! ;
-\ The route on the listener's port, the cache directory and the paths of
+HB-TARGET-WINDOWS? 0= [if] : OWN-UID ( -- n ) PROCESS:EUID ; [then]
+\ Windows has no user ids, so CASES runs no client case there.
+HB-TARGET-WINDOWS? [if] : OWN-UID ( -- n ) 0 ; [then]
+\ The route at path on the socket named, served by uid.
+: ROUTE! ( str n str ^DB:route -- ) {: socket:str uid:n path:str at:^DB:route :}
+   socket at DB-ROUTE:SOCKET !  uid at DB-ROUTE:UID !  path at DB-ROUTE:PATH ! ;
+\ The route to the listener's socket, the cache directory and the paths of
 \ store beta and of the local store the oracle runs on beside it.
 : CLIENT-SETUP ( -- )
-   0 URL-U ! s" http://127.0.0.1:" URL+ PORT @ FMT:INT$ URL+ s" /client-store" URL+
+   SOCK$ OWN-UID s" /client-store" ROUTE ROUTE!
    DIR$ s" cache" CACHE-DIR FS:JOIN-PATH CACHE-DIR-U !  CACHE-DIR$ FS:MAKE-DIR
    DIR$ s" beta" BETA-DIR FS:JOIN-PATH {: n:n :}
    BETA-DIR n >str s" pages" BETA-PAGES FS:JOIN-PATH BETA-PAGES-U !
@@ -812,6 +834,41 @@ TYPED-VARIABLE HOLDER DB:database
    2 READ-OUT 6 + LE:U64!  1 READ-OUT 14 + LE:U64!
    conn READ-OUT 22 >str WRITE-ALL
    conn TCP4:CLOSE OK? 0 TASK:RETURN ;
+
+\ A server that accepts and reads its connection to the end, counting the
+\ bytes in COUNTED.
+variable COUNTED
+: SERVE-COUNTED ( -- )
+   ACCEPTED {: conn:TCP4:connection :}
+   0 COUNTED !
+   begin
+      conn READ-OUT 1 TCP4:TRANSFER-BYTES TCP4:READ-EXACT
+      MATCH TCP4:read-result
+         data OF drop 1 COUNTED +! false ENDOF
+         closed OF drop true ENDOF
+         failed OF drop s" the counted read failed" STOP ENDOF
+      ;MATCH
+   until
+   conn TCP4:CLOSE OK? 0 TASK:RETURN ;
+\ The route to the listener's socket stating a uid other than this
+\ process's, and the rejection it meets, built in SAID.
+TYPED-VARIABLE STRANGER DB:route
+create SAID 512 allot
+variable SAID-U
+: SAID+ ( str -- ) {: s:str :}
+   s STR:DATA SAID SAID-U @ + s STR:LEN BYTE-COPY s STR:LEN SAID-U +! ;
+\ The code is E-PEER stating that the socket is this process's, not
+\ the stated uid's, and the server read no byte before the end.
+: STRANGER-SAID ( n -- ) {: code:n :}
+   code REASON:TEXT$ {: text:str :}
+   0 SAID-U !
+   s" the served store's socket " SAID+  SOCK$ SAID+
+   s"  is served by uid " SAID+  OWN-UID FMT:INT$ SAID+
+   s" , not the route's uid " SAID+  OWN-UID 1+ FMT:INT$ SAID+
+   s" : nothing was sent; state the uid the server runs as, or stop the process that bound the socket"
+   SAID+
+   code DB:E-PEER T=  text SAID SAID-U @ >str T$=
+   FIRST-TASK JOINED  COUNTED @ 0 T= ;
 
 \ ---- the oracle: db-property-test's random operations, through sessions --
 384 constant HALF
@@ -983,26 +1040,68 @@ CAST: MODEL-CELL ( ^u8 -- ^n )
 \ This process's descriptors on files of the cache directory.
 : CACHE-FDS ( -- n )
    0 FOUND ! s" /proc/self/fd" [: CACHE-ENTRY ;] FS-LIST:EACH FOUND @ ;
+\ Routes no server is reached by: to a socket absent from the test's
+\ directory, with paths that would split the upgrade's request line, and
+\ with sockets no unix address holds.
+TYPED-VARIABLE ABSENT DB:route
+create ABSENT-AT PATH-CAP allot
+variable ABSENT-U
+: ABSENT$ ( -- str ) ABSENT-AT ABSENT-U @ >str ;
+\ 200 bytes, past every target's sun_path.
+create LONG-AT 200 allot
+: LONG$ ( -- str )
+   200 0 ?do [char] a LONG-AT i + c! loop  [char] / LONG-AT c!  LONG-AT 200 >str ;
+: ROUTE-CASES ( -- )
+   SOCK-DIR$ s" absent" ABSENT-AT FS:JOIN-PATH ABSENT-U !
+   s" a route to an absent socket is E-SESSION naming the socket" T-LABEL
+   ABSENT$ OWN-UID s" /client-store" ABSENT ROUTE!
+   [: ABSENT s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch {: code:n :}
+   code DB:E-SESSION T=
+   0 SAID-U !  s" the served store's socket " SAID+  ABSENT$ SAID+
+   s"  could not be connected" SAID+
+   code REASON:TEXT$ SAID SAID-U @ >str STR:COUNT-SUB 1 T=
+   s" an ATTACH whose route path holds a CR is E-ROUTE, nothing connected" T-LABEL
+   ABSENT$ OWN-UID S\" /client-store\r" ABSENT ROUTE!
+   [: ABSENT s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] DB:E-ROUTE TTHROWSQ
+   s" a CREATE-SERVED whose route path lacks its leading '/' is E-ROUTE" T-LABEL
+   ABSENT$ OWN-UID s" client-store" ABSENT ROUTE!
+   [: ABSENT s" beta" TOKEN$ DB:CREATE-SERVED ;] DB:E-ROUTE TTHROWSQ
+   s" an ATTACH whose route socket is relative is E-ROUTE, nothing connected" T-LABEL
+   s" zen.sock" OWN-UID s" /client-store" ABSENT ROUTE!
+   [: ABSENT s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] DB:E-ROUTE TTHROWSQ
+   s" an ATTACH whose route socket is 200 bytes is E-ROUTE, nothing connected" T-LABEL
+   LONG$ OWN-UID s" /client-store" ABSENT ROUTE!
+   [: ABSENT s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] DB:E-ROUTE TTHROWSQ
+   s" a CREATE-SERVED whose route socket is empty is E-ROUTE, nothing connected" T-LABEL
+   s" " OWN-UID s" /client-store" ABSENT ROUTE!
+   [: ABSENT s" beta" TOKEN$ DB:CREATE-SERVED ;] DB:E-ROUTE TTHROWSQ ;
 : ATTACH-AS ( ^n ^DB:database -- bool ) {: task:^n db:^DB:database :}
    ['] SERVE-HTTP task TASK:ACTIVATE
-   URL$ s" beta" CACHE-DIR$ TOKEN$ db DB:ATTACH ;
+   ROUTE s" beta" CACHE-DIR$ TOKEN$ db DB:ATTACH ;
 : CREATE-SERVED-CASE ( -- )
    s" CREATE-SERVED makes beta, its upgrade bearing the token" T-LABEL
    ['] SERVE-HTTP FIRST-TASK TASK:ACTIVATE
-   URL$ s" beta" TOKEN$ DB:CREATE-SERVED FIRST-TASK JOINED
+   ROUTE s" beta" TOKEN$ DB:CREATE-SERVED FIRST-TASK JOINED
    BETA-ROOT$ FS:EXISTS? TTRUE
    REQUEST$ s" GET /client-store HTTP/1.1" STR:STARTS-WITH? TTRUE
+   REQUEST$ S\" \r\nHost: localhost\r\n" STR:COUNT-SUB 1 T=
    REQUEST$ S\" \r\nAuthorization: Bearer test-token-1\r\n" STR:COUNT-SUB 1 T=
    REQUEST$ S\" \r\nUpgrade: habu-db\r\n" STR:COUNT-SUB 1 T=
    s" a second CREATE-SERVED of beta" T-LABEL
    ['] SERVE-HTTP FIRST-TASK TASK:ACTIVATE
-   [: URL$ s" beta" TOKEN$ DB:CREATE-SERVED ;] DB:E-STORE-NAME TTHROWSQ
+   [: ROUTE s" beta" TOKEN$ DB:CREATE-SERVED ;] DB:E-STORE-NAME TTHROWSQ
    FIRST-TASK JOINED
    s" a bad name, rejected before connecting" T-LABEL
-   [: URL$ s" Beta" TOKEN$ DB:CREATE-SERVED ;] DB:E-STORE-NAME TTHROWSQ
-   s" a route off the loopback" T-LABEL
-   [: s" http://10.0.0.1:80/client-store" s" beta" TOKEN$ DB:CREATE-SERVED ;]
-   DB:E-SESSION TTHROWSQ ;
+   [: ROUTE s" Beta" TOKEN$ DB:CREATE-SERVED ;] DB:E-STORE-NAME TTHROWSQ
+   s" an ATTACH whose route states another uid" T-LABEL
+   ['] SERVE-COUNTED FIRST-TASK TASK:ACTIVATE
+   [: STRANGER s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch STRANGER-SAID
+   s" a CREATE-SERVED whose route states another uid" T-LABEL
+   ['] SERVE-COUNTED FIRST-TASK TASK:ACTIVATE
+   [: STRANGER s" beta" TOKEN$ DB:CREATE-SERVED ;] catch STRANGER-SAID
+   s" a DROP-SERVED whose route states another uid" T-LABEL
+   ['] SERVE-COUNTED FIRST-TASK TASK:ACTIVATE
+   [: STRANGER s" beta" TOKEN$ DB:DROP-SERVED ;] catch STRANGER-SAID ;
 \ The oracle's run on a local store and on beta through DB:ATTACH: both
 \ agree with the oracle, and the digests of every answer are equal.
 : ORACLE-CASE ( -- )
@@ -1227,18 +1326,18 @@ variable UPDATES-DONE
 : REFUSED-ATTACH-CASES ( -- )
    s" an upgrade answered 403 is E-DENIED naming its status line" T-LABEL
    ['] SERVE-FORBIDDEN FIRST-TASK TASK:ACTIVATE
-   [: URL$ s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch {: code:n :}
+   [: ROUTE s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch {: code:n :}
    code REASON:TEXT$ s" HTTP/1.1 403 Forbidden" STR:COUNT-SUB 1 T=
    code DB:E-DENIED T=  code DB:FAULT? TFALSE
    FIRST-TASK JOINED
    s" an upgrade the route closes unanswered is E-SESSION" T-LABEL
    ['] SERVE-CLOSED FIRST-TASK TASK:ACTIVATE
-   [: URL$ s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch {: closed:n :}
+   [: ROUTE s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch {: closed:n :}
    closed DB:E-SESSION T=
    FIRST-TASK JOINED
    s" a version mismatch is E-SESSION naming both numbers" T-LABEL
    ['] SERVE-MISMATCH FIRST-TASK TASK:ACTIVATE
-   [: URL$ s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch {: refused:n :}
+   [: ROUTE s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch {: refused:n :}
    refused REASON:TEXT$
    s" protocol 2 on page version 1, this client protocol 1 on page version 1"
    STR:COUNT-SUB 1 T=
@@ -1266,7 +1365,7 @@ variable UPDATES-DONE
    LOCAL DB:LOST? TFALSE
    s" LOST? of a live session, then of one the server's stop ended" T-LABEL
    0 STOP-ASKED !  ['] SERVE-HTTP-STOPPABLE FIRST-TASK TASK:ACTIVATE
-   URL$ s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH TTRUE
+   ROUTE s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH TTRUE
    OTHER DB:LOST? TFALSE
    s" lost.log" LOG$ STDERR:CAPTURE
    [: STOPPED-SOON LOST-SOON OTHER DB:DETACH ;] [: STDERR:;CAPTURE ;] finally
@@ -1308,12 +1407,12 @@ variable SILENT-READ
    READ-OUT c@ HELLO-KIND T=
    conn SILENT-END ;
 : SILENT-ATTACHER ( -- )
-   URL$ s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop 0 TASK:RETURN ;
+   ROUTE s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop 0 TASK:RETURN ;
 : SILENT-CASES ( -- )
    s" a server that answers no upgrade: E-SESSION once UPGRADE-MS has passed" T-LABEL
    0 SILENT-READ !  ['] SERVE-SILENT FIRST-TASK TASK:ACTIVATE
    mono-ns {: t0:n :}
-   [: URL$ s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch {: code:n :}
+   [: ROUTE s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH drop ;] catch {: code:n :}
    mono-ns t0 - TIME:NS-PER-MS / {: took:n :}
    code DB:E-SESSION T=
    code REASON:TEXT$ s" did not answer" STR:COUNT-SUB 1 T=
@@ -1333,7 +1432,7 @@ TYPED-VARIABLE REATTACHED DB:database
 \ REATTACHED attached to gamma through a session on task: whether it is.
 : GAMMA-ON ( ^n -- bool ) {: task:^n :}
    ['] SERVE-HTTP task TASK:ACTIVATE
-   URL$ s" gamma" CACHE-DIR$ TOKEN$ REATTACHED DB:ATTACH ;
+   ROUTE s" gamma" CACHE-DIR$ TOKEN$ REATTACHED DB:ATTACH ;
 \ REATTACHED detached from the session on prev, then attached again at once on
 \ task; prev joined once it answers. One refused busy is counted in BUSY-N
 \ and attached again once both sessions have ended.
@@ -1350,7 +1449,7 @@ TYPED-VARIABLE REATTACHED DB:database
 : DETACH-ATTACH-CASE ( -- )
    s" an ATTACH at once after a DETACH is granted" T-LABEL
    ['] SERVE-HTTP FIRST-TASK TASK:ACTIVATE
-   URL$ s" gamma" TOKEN$ DB:CREATE-SERVED FIRST-TASK JOINED
+   ROUTE s" gamma" TOKEN$ DB:CREATE-SERVED FIRST-TASK JOINED
    0 BUSY-N !
    [: FIRST-TASK GAMMA-ON TTRUE
       ROUNDS 0 ?do
@@ -1367,12 +1466,12 @@ create GONE-AT PATH-CAP 2 * allot
 \ REATTACHED attached to store name through a session on task: whether it is.
 : ATTACHED-ON ( ^n str -- bool ) {: task:^n name:str :}
    ['] SERVE-HTTP task TASK:ACTIVATE
-   URL$ name CACHE-DIR$ TOKEN$ REATTACHED DB:ATTACH ;
+   ROUTE name CACHE-DIR$ TOKEN$ REATTACHED DB:ATTACH ;
 \ CREATE-SERVED and DROP-SERVED of name through a session on task, joined.
 : CREATED-ON ( ^n str -- ) {: task:^n name:str :}
-   ['] SERVE-HTTP task TASK:ACTIVATE  URL$ name TOKEN$ DB:CREATE-SERVED  task JOINED ;
+   ['] SERVE-HTTP task TASK:ACTIVATE  ROUTE name TOKEN$ DB:CREATE-SERVED  task JOINED ;
 : DROPPED-ON ( ^n str -- ) {: task:^n name:str :}
-   ['] SERVE-HTTP task TASK:ACTIVATE  URL$ name TOKEN$ DB:DROP-SERVED  task JOINED ;
+   ['] SERVE-HTTP task TASK:ACTIVATE  ROUTE name TOKEN$ DB:DROP-SERVED  task JOINED ;
 : REATTACHED-PUT ( n n -- ) {: key:n value:n :}
    REATTACHED [: [: key value DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION ;
 : REATTACHED-GET ( n -- n bool ) {: key:n :}
@@ -1397,7 +1496,7 @@ create GONE-AT PATH-CAP 2 * allot
    s" a drop while another session holds the store is E-BUSY" T-LABEL
    702 2 REATTACHED-PUT
    ['] SERVE-HTTP SECOND-TASK TASK:ACTIVATE
-   [: URL$ s" delta" TOKEN$ DB:DROP-SERVED ;] DB:E-BUSY TTHROWSQ
+   [: ROUTE s" delta" TOKEN$ DB:DROP-SERVED ;] DB:E-BUSY TTHROWSQ
    SECOND-TASK JOINED
    s" and leaves it whole" T-LABEL
    s" delta" STORE-DIR$ s" root" GONE-AT PATH-CAP + FS:JOIN-PATH
@@ -1409,7 +1508,7 @@ create GONE-AT PATH-CAP 2 * allot
    REATTACHED DB:DETACH FIRST-TASK JOINED
    s" a drop of a name no store has is E-STORE-NAME" T-LABEL
    ['] SERVE-HTTP FIRST-TASK TASK:ACTIVATE
-   [: URL$ s" epsilon" TOKEN$ DB:DROP-SERVED ;] catch {: code:n :}
+   [: ROUTE s" epsilon" TOKEN$ DB:DROP-SERVED ;] catch {: code:n :}
    FIRST-TASK JOINED
    code DB:E-STORE-NAME T=
    code REASON:TEXT$ s" no store is named epsilon" STR:COUNT-SUB 1 T= ;
@@ -1423,7 +1522,7 @@ create GONE-AT PATH-CAP 2 * allot
    task name ATTACHED-ON TTRUE
    REATTACHED DB:DETACH
    ['] SERVE-HTTP other TASK:ACTIVATE
-   [: URL$ name TOKEN$ DB:DROP-SERVED ;] catch {: code:n :}
+   [: ROUTE name TOKEN$ DB:DROP-SERVED ;] catch {: code:n :}
    other JOINED task JOINED
    code DB:E-BUSY = if 1 BUSY-N +!  other name DROPPED-ON else code 0 T= then
    name STORE-DIR$ FS:EXISTS? TFALSE ;
@@ -1500,7 +1599,7 @@ variable DROP-CODE
       COPYING? TTRUE
       REATTACHED DB:DETACH
       ['] SERVE-HTTP SECOND-TASK TASK:ACTIVATE
-      [: URL$ s" zeta" TOKEN$ DB:DROP-SERVED ;] catch DROP-CODE !
+      [: ROUTE s" zeta" TOKEN$ DB:DROP-SERVED ;] catch DROP-CODE !
       SECOND-TASK JOINED FIRST-TASK JOINED ;] [: STDERR:;CAPTURE ;] finally
    DROP-CODE @ 0 T=
    s" copy-drop.log" LOG$ s" warn native-gc" LOGGED 0 T=
@@ -1671,7 +1770,7 @@ TYPED-VARIABLE COPIED DB:database
 \ own, and 901 absent.
 : AS-PINNED ( ^n -- ) {: task:^n :}
    ['] SERVE-HTTP task TASK:ACTIVATE
-   URL$ s" eta-copy" CACHE-DIR$ TOKEN$ COPIED DB:ATTACH TTRUE
+   ROUTE s" eta-copy" CACHE-DIR$ TOKEN$ COPIED DB:ATTACH TTRUE
    COPIED 900 DB-READ TFALSE TTRUE 0 T=
    COPIED DB:DETACH task JOINED ;
 \ eta, attached as REATTACHED, as its writer left it.
@@ -1679,7 +1778,7 @@ TYPED-VARIABLE COPIED DB:database
 \ COPY-SERVED of name to target through a session on task: its throw.
 : COPIED-ON ( ^n str str -- n ) {: task:^n name:str target:str :}
    ['] SERVE-HTTP task TASK:ACTIVATE
-   [: URL$ name target TOKEN$ DB:COPY-SERVED ;] catch  task JOINED ;
+   [: ROUTE name target TOKEN$ DB:COPY-SERVED ;] catch  task JOINED ;
 \ eta written and attached as REATTACHED, then copied while the writer's
 \ task holds its turn with 900 and 901 put and not committed: the copy
 \ takes no turn, so it ends while the turn is held; the copy reads eta as
@@ -1760,13 +1859,45 @@ variable LEFT-ROOT-U
    s" a copy onto a directory a drop cut short left" T-LABEL
    s" lambda" LEFTOVER  SECOND-TASK s" eta" s" lambda" COPIED-ON 0 T=
    s" lambda" s" leftover-copy.log" LEFTOVER-USED ;
+\ ---- DB:SERVE in the route of the HTTP server's unix listener ----
+TYPED-VARIABLE HTTP-CFG HTTP:config
+TYPED-VARIABLE HTTP-ROUTE DB:route
+create HTTP-SOCK PATH-CAP allot
+variable HTTP-SOCK-U
+variable VIA-UNIX     \ 1 when the route's request came over the unix socket
+: HTTP-SOCK$ ( -- str ) HTTP-SOCK HTTP-SOCK-U @ >str ;
+\ GET /client-store as Zen's route runs it: the connection taken over and
+\ served, the bytes read past the request handed on.
+: CLIENT-STORE ( HTTP:request HTTP:response -- )
+   drop {: asked:HTTP:request :}
+   asked HTTP:UNIX? if 1 else 0 then VIA-UNIX !
+   asked HTTP:TAKE-OVER {: conn:TCP4:connection early:str :}
+   conn early DIR$ ['] HTTP:STOPPING? DB:SERVE ;
+: HTTP-CASE ( -- )
+   s" a store made, attached, written, detached and dropped over HTTP's unix listener" T-LABEL
+   SOCK-DIR$ s" h" HTTP-SOCK FS:JOIN-PATH HTTP-SOCK-U !
+   HTTP-SOCK$ OWN-UID s" /client-store" HTTP-ROUTE ROUTE!
+   LOOPBACK HTTP-CFG HTTP-CONFIG:ADDRESS !  0 HTTP-CFG HTTP-CONFIG:PORT !
+   10000 >MS HTTP-CFG HTTP-CONFIG:IDLE !  HTTP-SOCK$ HTTP-CFG HTTP-CONFIG:UNIX !
+   HTTP:ROUTES-RESET  s" GET" s" /client-store" [: CLIENT-STORE ;] HTTP:ROUTE
+   0 VIA-UNIX !
+   HTTP-CFG HTTP:START
+   [: HTTP-ROUTE s" theta" TOKEN$ DB:CREATE-SERVED
+      HTTP-ROUTE s" theta" CACHE-DIR$ TOKEN$ REATTACHED DB:ATTACH TTRUE
+      REATTACHED [: [: 7 70 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION
+      REATTACHED [: [: 7 DB:GET ;] DB:SNAPSHOT ;] DB:WITH-SESSION TTRUE 70 T=
+      REATTACHED DB:DETACH
+      HTTP-ROUTE s" theta" TOKEN$ DB:DROP-SERVED ;] [: HTTP:STOP ;] finally
+   VIA-UNIX @ 1 T=  HTTP:KILLED-TASKS 0 T=
+   s" theta" STORE-DIR$ FS:EXISTS? TFALSE ;
 : ATTACH-CASES ( -- )
-   CLIENT-SETUP CREATE-SERVED-CASE ORACLE-CASE BUSY-ATTACH-CASE
+   CLIENT-SETUP SOCK$ OWN-UID 1+ s" /client-store" STRANGER ROUTE!
+   CREATE-SERVED-CASE ROUTE-CASES ORACLE-CASE BUSY-ATTACH-CASE
    EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES SILENT-CASES
    LOST-CASE
    DETACH-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE COPY-HALT-CASE COPY-DROP-CASE
    COPY-WRITTEN-CASE COPY-ONTO-CASE COPY-GONE-CASE
-   LEFTOVER-CREATE-CASE LEFTOVER-COPY-CASE ;
+   LEFTOVER-CREATE-CASE LEFTOVER-COPY-CASE HTTP-CASE ;
 
 : CASES ( -- )
    LISTEN CREATE-CASE
@@ -1776,7 +1907,7 @@ variable LEFT-ROOT-U
    COMMIT-CASE ABORT-CASE JOIN-CASE WAIT-CASE CHECK-CASES HOLD-DROP-CASE PAGES-THROW-CASE
    HALT-CASE STOP-CASE HOLD-STOP-CASE STOP-FRAME-CASE
    REFUSALS RELEASE-CASE
-   ATTACH-CASES
+   HB-TARGET-WINDOWS? 0= if ATTACH-CASES then
    LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER OK? ;
 : RUN ( -- )
    T-RESET SETUP

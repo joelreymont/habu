@@ -32,18 +32,22 @@
 \    pages stay cached, so the session ends having fetched once.
 \ db-serve-test.f holds, in one process, a halt in a TURN's wait, a second
 \ attach, a mismatch of numbers and the protocol violations.
-\ This file is its own children. `-- server DIR` serves DIR's stores on a
-\ loopback port, one session at a time, after writing `ready PORT PID`;
-\ `-- client URL CACHE hold|commit|pin` attaches alpha and acts. Each child
+\ This file is its own children. `-- server DIR SOCKET` serves DIR's stores
+\ on the unix socket SOCKET, in TEST-SOCKET:DIR, one
+\ session at a time, after writing `ready PID`; `-- client SOCKET CACHE
+\ hold|commit|pin` attaches alpha, its route stating its own uid, and
+\ acts. Each child
 \ ends when its standard input does, and the test kills every process group
 \ it started however it ends. Linux only (strace, /proc): with no strace on
 \ PATH the run says so and fails.
 \ Run: bin/hb --load src/lib/db-serve-kill-test.f
 require src/core/exit-status.f
 require src/lib/test/assert.f
+require src/lib/test/socket.f
 require src/lib/adt/result.f
 require src/lib/db.f
 require src/lib/net/tcp4.f
+require src/lib/net/unix.f
 require src/lib/task.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -62,7 +66,6 @@ require src/os/script-argv.f
 
 package DB-SERVE-KILL-TEST
 
-$7F000001 constant LOOPBACK
 \ The keys a commit writes, over more than one PAGES frame; a seeded key
 \ holds itself, a committed one itself plus NEW-OFFSET.
 400 constant KEYS
@@ -94,8 +97,8 @@ create TRACE PATH-CAP allot
 variable TRACE-U
 create STRACE-AT PATH-CAP allot
 variable STRACE-U
-create URL 64 allot
-variable URL-U
+create SOCK-AT PATH-CAP allot
+variable SOCK-U
 create SPEC 128 allot
 variable SPEC-U
 create PROC-AT PATH-CAP allot
@@ -111,8 +114,8 @@ create ONE 1 allot
 create RAW DB:HANDLE-BYTES allot
 TYPED-VARIABLE LOCAL DB:database
 TYPED-VARIABLE SERVED DB:database
+TYPED-VARIABLE ROUTE DB:route
 variable LISTENER
-variable PORT
 variable FOUND
 variable SERVER-GROUP  \ the server's group leader, strace or the engine
 variable SERVER-PID    \ the serving engine, from its ready line
@@ -130,13 +133,12 @@ variable CLIENT-LIFE
 : CACHE$ ( -- str ) CACHE CACHE-U @ >str ;
 : TRACE$ ( -- str ) TRACE TRACE-U @ >str ;
 : STRACE$ ( -- str ) STRACE-AT STRACE-U @ >str ;
-: URL$ ( -- str ) URL URL-U @ >str ;
+: SOCK$ ( -- str ) SOCK-AT SOCK-U @ >str ;
 : SPEC$ ( -- str ) SPEC SPEC-U @ >str ;
 : TOKEN$ ( -- str ) s" kill-test-token" ;
 : SELF$ ( -- str ) s" src/lib/db-serve-kill-test.f" ;
 : APPEND ( str ^u8 ^n -- ) {: s:str buf:^u8 u:^n :}
    s STR:DATA buf u @ + s STR:LEN BYTE-COPY s STR:LEN u +! ;
-: URL+ ( str -- ) URL URL-U APPEND ;
 : SPEC+ ( str -- ) SPEC SPEC-U APPEND ;
 \ A case's check failed past going on: its text named, then the case
 \ thrown out to RUN, which cleans up.
@@ -152,24 +154,20 @@ variable CLIENT-LIFE
       ok OF ENDOF
       failed OF drop s" a socket call failed" EXIT-STATUS:FAILURE die ENDOF
    ;MATCH ;
-: LISTEN ( -- )
-   LOOPBACK TCP4:ADDRESS 0 TCP4:PORT TCP4:BIND MATCH TCP4:bind-result
+\ The listener at path, the socket a killed server left there removed
+\ first: closing a listener leaves its file.
+: LISTEN ( str -- ) {: path:str :}
+   path FS:EXISTS? if path FS:REMOVE-FILE then
+   path UNIX:BIND MATCH TCP4:bind-result
       bound OF TCP4:LISTENER>N LISTENER ! ENDOF
       failed OF drop s" bind failed" EXIT-STATUS:FAILURE die ENDOF
    ;MATCH
-   LISTENER @ TCP4:>LISTENER 4 TCP4:LISTEN OK?
-   LISTENER @ TCP4:>LISTENER TCP4:LOCAL MATCH TCP4:endpoint-result
-      endpoint OF TCP4:PORT>N PORT ! drop ENDOF
-      failed OF drop s" the listener's port is unknown" EXIT-STATUS:FAILURE die ENDOF
-   ;MATCH ;
-\ A connection accepted, NODELAY set on it as HTTP's ACCEPTED sets it on a
-\ TCP connection: DB:SERVE sets none.
+   LISTENER @ TCP4:>LISTENER 4 TCP4:LISTEN OK? ;
 : ACCEPTED ( -- TCP4:connection )
    LISTENER @ TCP4:>LISTENER TCP4:ACCEPT MATCH TCP4:accept-result
       accepted OF drop drop ENDOF
       failed OF drop s" accept failed" EXIT-STATUS:FAILURE die ENDOF
-   ;MATCH
-   dup true TCP4:NODELAY! OK? ;
+   ;MATCH ;
 \ The upgrade's request head read a byte at a time through its blank line,
 \ as Zen's HTTP server reads it before it hands the connection over.
 : READ-REQUEST ( TCP4:connection -- ) {: conn:TCP4:connection :}
@@ -192,10 +190,10 @@ variable CLIENT-LIFE
 : SERVE-NEXT ( -- )
    ACCEPTED {: conn:TCP4:connection :}
    conn READ-REQUEST conn s" " 1 SCRIPT-ARGV$ [: false ;] DB:SERVE ;
-\ The server: ready PORT PID written, then one session at a time.
+\ The server: ready PID written, then one session at a time.
 : SERVER-MAIN ( -- )
    ['] LINGER LIFE-TASK TASK:ACTIVATE
-   LISTEN s" ready " SAY PORT @ FMT:INT$ SAY s"  " SAY
+   2 SCRIPT-ARGV$ LISTEN s" ready " SAY
    getpid FMT:INT$ SAY S\" \n" SAY
    begin SERVE-NEXT again ;
 
@@ -215,8 +213,13 @@ variable CLIENT-LIFE
 : PIN ( -- )
    SERVED [: [: 0 DB:GET 2drop CHURN S\" churned\n" SAY LINGER ;] DB:SNAPSHOT ;]
    DB:WITH-SESSION ;
+\ The route to the socket at path, served by this process's uid.
+: ROUTE! ( str -- ) {: path:str :}
+   path ROUTE DB-ROUTE:SOCKET !  PROCESS:EUID ROUTE DB-ROUTE:UID !
+   s" /client-store" ROUTE DB-ROUTE:PATH ! ;
 : CLIENT-MAIN ( -- )
-   1 SCRIPT-ARGV$ s" alpha" 2 SCRIPT-ARGV$ TOKEN$ SERVED DB:ATTACH 0= if
+   1 SCRIPT-ARGV$ ROUTE!
+   ROUTE s" alpha" 2 SCRIPT-ARGV$ TOKEN$ SERVED DB:ATTACH 0= if
       s" db-serve-kill-test client: the attach answered false" EXIT-STATUS:FAILURE die
    then
    3 SCRIPT-ARGV$ {: what:str :}
@@ -296,14 +299,12 @@ CAST: CELL-AT ( ^u8 -- ^n )
       none OF s" a child's line lacks a number" FAILED ENDOF
       some OF ENDOF
    ;MATCH ;
-\ The ready line's port and pid kept, and the route built on the port.
+\ The ready line's pid kept.
 : READY ( str -- ) {: line:str :}
-   line 6 line STR:LEN 6 - STR:SLICE 32 STR:CUT drop {: port:str pid:str :}
-   port NUMBER PORT ! pid NUMBER SERVER-PID !
-   0 URL-U ! s" http://127.0.0.1:" URL+ PORT @ FMT:INT$ URL+ s" /client-store" URL+ ;
+   line 6 line STR:LEN 6 - STR:SLICE NUMBER SERVER-PID ! ;
 \ The server the request runs, serving STORES, started and ready.
 : SERVER ( PROCESS:request -- )
-   s" server" PROCESS:ARG STORES$ PROCESS:ARG
+   s" server" PROCESS:ARG STORES$ PROCESS:ARG SOCK$ PROCESS:ARG
    FD:PIPE {: life-r:fd life-w:fd :}
    FD:PIPE {: out-r:fd out-w:fd :}
    FD:PIPE {: err-r:fd err-w:fd :}
@@ -316,7 +317,7 @@ CAST: CELL-AT ( ^u8 -- ^n )
 \ The client the request runs, acting what, started; its standard error
 \ is the test's.
 : CLIENT ( PROCESS:request str -- ) {: what:str :}
-   s" client" PROCESS:ARG URL$ PROCESS:ARG CACHE$ PROCESS:ARG what PROCESS:ARG
+   s" client" PROCESS:ARG SOCK$ PROCESS:ARG CACHE$ PROCESS:ARG what PROCESS:ARG
    FD:PIPE {: life-r:fd life-w:fd :}
    FD:PIPE {: out-r:fd out-w:fd :}
    FD:STDIN life-r PROCESS:FD FD:STDOUT out-w PROCESS:FD
@@ -352,14 +353,15 @@ CAST: CELL-AT ( ^u8 -- ^n )
    ALPHA$ s" pages" PAGES-AT FS:JOIN-PATH PAGES-U !
    ALPHA$ s" root" ROOT-AT FS:JOIN-PATH ROOT-U !
    DIR$ s" cache" CACHE FS:JOIN-PATH CACHE-U !  CACHE$ FS:MAKE-DIR
-   DIR$ s" trace" TRACE FS:JOIN-PATH TRACE-U ! ;
+   DIR$ s" trace" TRACE FS:JOIN-PATH TRACE-U !
+   TEST-SOCKET:DIR s" s" SOCK-AT FS:JOIN-PATH SOCK-U !  SOCK$ ROUTE! ;
 \ alpha made anew, its keys below count each holding itself.
 : FRESH ( n -- ) {: count:n :}
    ALPHA$ FS:EXISTS? if ALPHA$ FS:REMOVE-TREE then ALPHA$ FS:MAKE-DIR
    RAW [: PAGES$ ROOT$ DB:CREATE-STORE DB:CLOSE ;] DB:WITH-HANDLE
    PAGES$ ROOT$ LOCAL DB:CONFIGURE
    LOCAL [: [: count 0 ?do i i DB:PUT loop ;] DB:UPDATE ;] DB:WITH-SESSION ;
-: ATTACHED ( -- ) URL$ s" alpha" CACHE$ TOKEN$ SERVED DB:ATTACH TTRUE ;
+: ATTACHED ( -- ) ROUTE s" alpha" CACHE$ TOKEN$ SERVED DB:ATTACH TTRUE ;
 \ How many keys below count hold themselves plus offset.
 : HOLDING ( n n -- n ) {: count:n offset:n :}
    0 count 0 ?do i DB:GET if i offset + = if 1+ then else drop then loop ;
@@ -613,6 +615,6 @@ variable RESUME-U     \ the thread whose killed COMMIT strace cut, else 0
    SCRIPT-ARGC 0= if RUN exit then
    0 SCRIPT-ARGV$ s" server" STR:= if SERVER-MAIN then
    0 SCRIPT-ARGV$ s" client" STR:= if CLIENT-MAIN exit then
-   s" db-serve-kill-test: no argument, server DIR or client URL CACHE ACT" EXIT-STATUS:USAGE die ;
+   s" db-serve-kill-test: no argument, server DIR SOCKET or client SOCKET CACHE ACT" EXIT-STATUS:USAGE die ;
 MAIN
 ;package
