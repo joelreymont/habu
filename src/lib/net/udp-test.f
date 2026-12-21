@@ -17,11 +17,12 @@ require src/lib/fs-mutate.f
 require src/lib/fmt.f
 require src/os/env-base.f
 require src/lib/net/udp.f
+require src/lib/net/unix.f
 require src/core/exit-status.f
 
 package UDP-TEST
 private
-EXPORT UDP:SOCKADDR-BYTES
+EXPORT UNIX:SOCKADDR-BYTES
 
 CAST: BLEN>N ( NUM:byte-len -- n )
 

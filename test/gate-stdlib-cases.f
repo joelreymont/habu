@@ -1584,6 +1584,11 @@ SUITE udp
    src/lib/net/udp-test.f
 ;SUITE
 
+\ Unix streams: one task binds, connects, accepts and reads its own peer's uid.
+SUITE unix
+   src/lib/net/unix-test.f
+;SUITE
+
 \ The RFC 6455 frame codec: bytes in and bytes out, no socket.
 SUITE websocket-frame
    src/lib/net/ws-frame-test.f

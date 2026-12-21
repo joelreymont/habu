@@ -3,8 +3,8 @@
 \ datagram socket, so OPEN there fails. CLOSE does not remove a path's
 \ socket file.
 \ A name sun_path cannot hold throws E-SPAN-CAPACITY.
-\ STORAGE CLASS. TASK-LOCAL: the socket address is one TASK:+USERS slot; the
-\ payload and the vector are caller-owned.
+\ STORAGE CLASS. TASK-LOCAL: the socket address is UNIX's TASK:+USERS slot;
+\ the payload and the vector are caller-owned.
 require src/lib/ffi-abi.f
 require src/lib/span.f
 require src/lib/type/deftype.f
@@ -13,6 +13,7 @@ require src/lib/task.f
 require src/lib/vector.f
 require src/lib/net/datagram.f
 require src/lib/os-socket.f
+require src/lib/net/unix.f
 
 package UDP
 public
@@ -39,36 +40,13 @@ SUMTYPE receive-result
 
 private
 
-1 constant AF-UNIX
+EXPORT UNIX:AF-UNIX
+EXPORT UNIX:HEADER!
+EXPORT UNIX:SOCKADDR
+EXPORT UNIX:PATH-SPAN
+EXPORT UNIX:PATH!
+
 $40 constant AT-SIGN
-
-
-HB-TARGET-MACOS? 0= [if]
-\ sockaddr_un: a u16 sun_family, then sun_path, on Linux and Windows.
-110 constant SOCKADDR-BYTES
-[then]
-
-
-HB-TARGET-MACOS? [if]
-\ sockaddr_un: a u8 sun_len, a u8 sun_family, then sun_path.
-106 constant SOCKADDR-BYTES
-[then]
-
-: HEADER! ( n ^u8 -- ) AF-UNIX -rot OS-SOCKET:FAMILY! ;
-
-
-SOCKADDR-BYTES TASK:+USERS ADDRESS-SLOT u8
-: SOCKADDR ( -- ^u8 ) 0 ADDRESS-SLOT ;
-
-
-\ sun_path from byte skip on.
-: PATH-SPAN ( n -- SPAN:span<u8> ) {: skip:n :}
-   SOCKADDR 2 + skip + SOCKADDR-BYTES 2 - skip - SPAN:MAKE ;
-
-
-\ A C string; the length counts its NUL.
-: PATH! ( str -- n ) {: name:str :}
-   name 0 PATH-SPAN FFI:CSTR drop name STR:LEN 3 + ;
 
 
 \ A NUL, then the name after its @, and no NUL that the length counts: Linux
