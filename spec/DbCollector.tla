@@ -21,21 +21,28 @@
 \*
 \* GC-SIGNAL stores 1 into the flag (atomic!), then TASK:WAKEs the
 \* collector: two steps, between which anything may run. STOP-GC stores its
-\* flag, then TASK:HALT (the CAS that marks the task, then the post of its
+\* flag, then TASK:HALT (the CAS that marks the task, then the hint of its
 \* park), then TASK:WAKE.
 \*
-\* The park is TASK:WAIT/WAKE's counted semaphore (task.f's TASK-STOP and
-\* TASK-WAKE), as in DbTurn.tla: a WAKE posts one hint to a task that runs
-\* and nothing to one that does not run yet or has ended; a WAIT takes one
-\* hint whoever posted it, blocking while there is none. So a hint posted before the collector
-\* parks is kept; a hint may be a stray (GRANT's wake that AWAIT left, a
-\* skipped wait's); and a TASK:WAIT elsewhere in the task, AWAIT's in the
-\* callback's or the collection's write, may take a hint, GC-SIGNAL's
-\* included. AWAIT calls 0 TASK:HALT-UNWIND before every wait, so a halted
-\* collector's write takes at most the one hint that ends the wait the halt
-\* found it in, then unwinds: Unwind stands for both, since no hint is read
-\* after it. A halt ends the pass at the first TASK:PAUSE or TASK:HALT-UNWIND
-\* the callback or a write reaches, and MAINTAIN's catch never resumes it.
+\* The park holds at most one hint (TaskPark.tla; task.f's PARK-HINT,
+\* TASK-STOP and TASK-WAKE): a WAKE sets the hint of a task that runs, and
+\* changes nothing while it is set or for a task that does not run yet or
+\* has ended; a WAIT takes the hint whoever set it, blocking while there is
+\* none. Its take and its clear are one step here: a WAKE between them
+\* changes nothing, as it would just before the take, and its state change
+\* is read after the clear either way. A WAKE's CAS and its post are one
+\* step too: while the post is in flight a WAIT blocks and another WAKE
+\* changes nothing, as after it, and the waker goes on to post (TaskPark's
+\* Spec). So a hint set before the collector parks is kept, and two WAKEs
+\* before a WAIT leave one hint; a hint may be a stray (GRANT's wake that
+\* AWAIT left, a skipped wait's); and a TASK:WAIT elsewhere in the task,
+\* AWAIT's in the callback's or the collection's write, may take the hint,
+\* GC-SIGNAL's included. AWAIT calls 0 TASK:HALT-UNWIND before every wait,
+\* so a halted collector's write takes at most the one hint that ends the
+\* wait the halt found it in, then unwinds: Unwind stands for both, since
+\* no hint is read after it. A halt ends the pass at the first TASK:PAUSE
+\* or TASK:HALT-UNWIND the callback or a write reaches, and MAINTAIN's
+\* catch never resumes it.
 \*
 \* Left out: the store, the turn (DbTurn.tla) and what a collection does;
 \* GC-SIGNAL's throttle (GC-NEXT), which decides only whether a write
@@ -44,7 +51,7 @@
 \* task.
 EXTENDS Naturals
 
-\* Signals: the GC-SIGNALs writers send. Strays: the stray hints posted.
+\* Signals: the GC-SIGNALs writers send. Strays: the stray WAKEs sent.
 \* Skip and ReadStop are TRUE in the code, ByWake FALSE; each other value is
 \* a control (see DbCollector-*.cfg).
 CONSTANTS Signals, Strays, Skip, ByWake, ReadStop
@@ -58,21 +65,21 @@ CONSTANTS Signals, Strays, Skip, ByWake, ReadStop
 \* answer. woke: the last park took a hint (read only by the ByWake control).
 \* unset, posting: signals not yet sent, and sent with their wake not yet
 \* posted. spc: STOP-GC's place: "idle" before it, "flagged" after its
-\* store, "marked" after TASK:HALT's CAS, "halted" after its post, "done"
+\* store, "marked" after TASK:HALT's CAS, "halted" after its hint, "done"
 \* after its TASK:WAKE. halted: the CAS found the task running.
 \* owed: a signal was sent since the last collection began (a ghost).
-VARIABLES cpc, scheduled, flag, retry, more, woke, hints, unset, posting,
+VARIABLES cpc, scheduled, flag, retry, more, woke, hint, unset, posting,
           strays, spc, halted, owed
-vars == <<cpc, scheduled, flag, retry, more, woke, hints, unset, posting,
+vars == <<cpc, scheduled, flag, retry, more, woke, hint, unset, posting,
           strays, spc, halted, owed>>
 
 Places == {"new", "head", "maint", "take", "attempt", "check", "park", "ended"}
 
 stop == spc # "idle"
 
-\* A WAKE posts a hint to a task that runs, nothing to one that does not run
-\* yet or has ended.
-Wake(h) == IF cpc \in {"new", "ended"} THEN h ELSE h + 1
+\* A WAKE sets the hint of a task that runs, and leaves the hint of one that
+\* does not run yet or has ended.
+Wake(h) == IF cpc \in {"new", "ended"} THEN h ELSE 1
 
 TypeOK ==
     /\ cpc \in Places
@@ -81,7 +88,7 @@ TypeOK ==
     /\ retry \in BOOLEAN
     /\ more \in BOOLEAN
     /\ woke \in BOOLEAN
-    /\ hints \in 0..(Signals + Strays + 2)
+    /\ hint \in 0..1
     /\ unset \in 0..Signals
     /\ posting \in 0..Signals
     /\ unset + posting <= Signals
@@ -97,7 +104,7 @@ Init ==
     /\ retry = TRUE
     /\ more = FALSE
     /\ woke = FALSE
-    /\ hints = 0
+    /\ hint = 0
     /\ unset = Signals
     /\ posting = 0
     /\ strays = Strays
@@ -111,7 +118,7 @@ Init ==
 Start ==
     /\ cpc = "new"
     /\ cpc' = "head"
-    /\ UNCHANGED <<scheduled, flag, retry, more, woke, hints, unset, posting,
+    /\ UNCHANGED <<scheduled, flag, retry, more, woke, hint, unset, posting,
                    strays, spc, halted, owed>>
 
 \* The head: the stop flag ends the task (ReadStop FALSE never reads it);
@@ -124,7 +131,7 @@ Head ==
        ELSE IF scheduled
             THEN cpc' \in IF more THEN {"maint"} ELSE {"maint", "take"}
             ELSE cpc' = "take"
-    /\ UNCHANGED <<scheduled, flag, retry, more, woke, hints, unset, posting,
+    /\ UNCHANGED <<scheduled, flag, retry, more, woke, hint, unset, posting,
                    strays, spc, halted, owed>>
 
 \* MAINTAIN returns the callback's answer, or false when it threw.
@@ -132,7 +139,7 @@ MaintEnd ==
     /\ cpc = "maint"
     /\ cpc' = "take"
     /\ more' \in BOOLEAN
-    /\ UNCHANGED <<scheduled, flag, retry, woke, hints, unset, posting,
+    /\ UNCHANGED <<scheduled, flag, retry, woke, hint, unset, posting,
                    strays, spc, halted, owed>>
 
 \* GC-DUE? takes the flag in one atomic-cas; the pass collects on the first
@@ -146,7 +153,7 @@ Take ==
     /\ IF retry \/ flag = 1 \/ (ByWake /\ woke)
        THEN cpc' = "attempt" /\ owed' = FALSE
        ELSE cpc' = "check" /\ UNCHANGED owed
-    /\ UNCHANGED <<scheduled, retry, more, hints, unset, posting, strays,
+    /\ UNCHANGED <<scheduled, retry, more, hint, unset, posting, strays,
                    spc, halted>>
 
 \* GC-ATTEMPT answers whether the attempt was stale.
@@ -154,7 +161,7 @@ AttemptEnd ==
     /\ cpc = "attempt"
     /\ cpc' = "check"
     /\ retry' \in BOOLEAN
-    /\ UNCHANGED <<scheduled, flag, more, woke, hints, unset, posting,
+    /\ UNCHANGED <<scheduled, flag, more, woke, hint, unset, posting,
                    strays, spc, halted, owed>>
 
 \* A set flag skips the wait (Skip FALSE always parks). A pass that did not
@@ -162,13 +169,13 @@ AttemptEnd ==
 Check ==
     /\ cpc = "check"
     /\ cpc' = IF flag = 1 /\ Skip THEN "head" ELSE "park"
-    /\ UNCHANGED <<scheduled, flag, retry, more, woke, hints, unset, posting,
+    /\ UNCHANGED <<scheduled, flag, retry, more, woke, hint, unset, posting,
                    strays, spc, halted, owed>>
 
-\* The park takes one hint, whoever posted it.
+\* The park takes the hint, whoever set it.
 ParkHint ==
-    /\ cpc = "park" /\ hints > 0
-    /\ hints' = hints - 1
+    /\ cpc = "park" /\ hint = 1
+    /\ hint' = 0
     /\ cpc' = "head"
     /\ woke' = ByWake
     /\ UNCHANGED <<scheduled, flag, retry, more, unset, posting, strays,
@@ -178,7 +185,7 @@ ParkHint ==
 ParkShort ==
     /\ cpc = "park" /\ (retry \/ more)
     /\ cpc' = "head"
-    /\ UNCHANGED <<scheduled, flag, retry, more, woke, hints, unset, posting,
+    /\ UNCHANGED <<scheduled, flag, retry, more, woke, hint, unset, posting,
                    strays, spc, halted, owed>>
 
 \* The wait for the next UTC day times out; it is not fair, so no property
@@ -186,7 +193,7 @@ ParkShort ==
 ParkDay ==
     /\ cpc = "park" /\ ~(retry \/ more) /\ scheduled
     /\ cpc' = "head"
-    /\ UNCHANGED <<scheduled, flag, retry, more, woke, hints, unset, posting,
+    /\ UNCHANGED <<scheduled, flag, retry, more, woke, hint, unset, posting,
                    strays, spc, halted, owed>>
 
 \* A halt unwinds the callback or the collection at its first TASK:PAUSE or
@@ -194,15 +201,15 @@ ParkDay ==
 Unwind ==
     /\ cpc \in {"maint", "attempt"} /\ halted
     /\ cpc' = "ended"
-    /\ UNCHANGED <<scheduled, flag, retry, more, woke, hints, unset, posting,
+    /\ UNCHANGED <<scheduled, flag, retry, more, woke, hint, unset, posting,
                    strays, spc, halted, owed>>
 
 \* A TASK:WAIT elsewhere in the task, AWAIT's in a write of the callback or
-\* the collection, takes a hint. A halted collector's AWAIT takes at most the
+\* the collection, takes the hint. A halted collector's AWAIT takes at most the
 \* hint that ends its current wait, then unwinds, which Unwind stands for.
 Elsewhere ==
-    /\ cpc \in {"maint", "attempt"} /\ ~halted /\ hints > 0
-    /\ hints' = hints - 1
+    /\ cpc \in {"maint", "attempt"} /\ ~halted /\ hint = 1
+    /\ hint' = 0
     /\ UNCHANGED <<cpc, scheduled, flag, retry, more, woke, unset, posting,
                    strays, spc, halted, owed>>
 
@@ -213,14 +220,14 @@ Signal ==
     /\ unset' = unset - 1 /\ posting' = posting + 1
     /\ flag' = 1
     /\ owed' = TRUE
-    /\ UNCHANGED <<cpc, scheduled, retry, more, woke, hints, strays, spc,
+    /\ UNCHANGED <<cpc, scheduled, retry, more, woke, hint, strays, spc,
                    halted>>
 
 \* GC-SIGNAL's TASK:WAKE, after its store.
 Post ==
     /\ posting > 0
     /\ posting' = posting - 1
-    /\ hints' = Wake(hints)
+    /\ hint' = Wake(hint)
     /\ UNCHANGED <<cpc, scheduled, flag, retry, more, woke, unset, strays,
                    spc, halted, owed>>
 
@@ -228,33 +235,33 @@ Post ==
 Stray ==
     /\ strays > 0 /\ cpc \notin {"new", "ended"}
     /\ strays' = strays - 1
-    /\ hints' = hints + 1
+    /\ hint' = 1
     /\ UNCHANGED <<cpc, scheduled, flag, retry, more, woke, unset, posting,
                    spc, halted, owed>>
 
 \* STOP-GC: its flag; TASK:HALT's CAS, which marks a task that runs; the
-\* halt's post, made only after a CAS that marked; its TASK:WAKE. STOP-GC is
+\* halt's hint, set only after a CAS that marked; its TASK:WAKE. STOP-GC is
 \* called after START-GC-ON returns.
 Flag ==
     /\ spc = "idle" /\ cpc # "new" /\ spc' = "flagged"
-    /\ UNCHANGED <<cpc, scheduled, flag, retry, more, woke, hints, unset,
+    /\ UNCHANGED <<cpc, scheduled, flag, retry, more, woke, hint, unset,
                    posting, strays, halted, owed>>
 
 Mark ==
     /\ spc = "flagged" /\ spc' = "marked"
     /\ halted' = (cpc # "ended")
-    /\ UNCHANGED <<cpc, scheduled, flag, retry, more, woke, hints, unset,
+    /\ UNCHANGED <<cpc, scheduled, flag, retry, more, woke, hint, unset,
                    posting, strays, owed>>
 
 HaltPost ==
     /\ spc = "marked" /\ spc' = "halted"
-    /\ hints' = IF halted THEN Wake(hints) ELSE hints
+    /\ hint' = IF halted THEN Wake(hint) ELSE hint
     /\ UNCHANGED <<cpc, scheduled, flag, retry, more, woke, unset, posting,
                    strays, halted, owed>>
 
 StopWake ==
     /\ spc = "halted" /\ spc' = "done"
-    /\ hints' = Wake(hints)
+    /\ hint' = Wake(hint)
     /\ UNCHANGED <<cpc, scheduled, flag, retry, more, woke, unset, posting,
                    strays, halted, owed>>
 

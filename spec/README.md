@@ -2877,13 +2877,18 @@ maintenance has more, until the next UTC day in scheduled mode, with no timeout
 otherwise. WAIT-MS's answer is dropped, so a wake starts no collection. A
 writer's GC-SIGNAL stores 1 into the flag, then wakes the collector, two steps
 that may land anywhere in its run. STOP-GC stores its flag, then halts the
-collector (TASK:HALT's CAS that marks it, then the post of its park), then
-wakes it. The park counts hints as DbTurn's does: a wake posted before the
-collector parks is kept, one to a task that has ended is dropped, a stray may
-wake it with nothing to do, and a TASK:WAIT elsewhere in the task, AWAIT's in
-a write of the callback or the collection, may take a hint, GC-SIGNAL's
-included. A halt ends a pass in the callback or the collection at its first
-TASK:PAUSE or TASK:HALT-UNWIND.
+collector (TASK:HALT's CAS that marks it, then the hint of its park), then
+wakes it. The park holds at most one hint, as `TaskPark.tla` states: a wake
+sets it and changes nothing while it is set, so a hint set before the
+collector parks is kept and two wakes before a wait leave one; a wake to a
+task that has ended changes nothing, a stray may wake it with nothing to do,
+and a TASK:WAIT elsewhere in the task, AWAIT's in a write of the callback or
+the collection, may take the hint, GC-SIGNAL's included. A wait's take and
+its clear are one step in the model: a wake between them changes nothing, as
+it would just before the take. A wake's CAS and its post are one step as
+well: while the post is in flight a wait blocks and another wake changes
+nothing, as after it. A halt ends a pass in the callback or the collection
+at its first TASK:PAUSE or TASK:HALT-UNWIND.
 
 It proves that a collection begins only on the first pass, after a stale
 attempt or for a signal sent since the last collection began, so no signal
@@ -2902,12 +2907,12 @@ not fair, so neither liveness property rests on a day passing.
 | Take | GC-DUE? (DATABASE-GC-DUE's atomic-cas) and the choice to call GC-ATTEMPT |
 | AttemptEnd | GC-ATTEMPT: whether the attempt was stale |
 | Check | the flag's atomic@ before the wait |
-| ParkHint, ParkShort, ParkDay | TASK:WAIT-MS or TASK:WAIT (TASK-STOP, TASK-STOP-UNTIL) taking a hint or timing out |
+| ParkHint, ParkShort, ParkDay | TASK:WAIT-MS or TASK:WAIT (TASK-STOP, TASK-STOP-UNTIL) taking the hint (PARK-TAKE clears it) or timing out |
 | Unwind | a pending halt served by TASK:PAUSE or TASK:HALT-UNWIND in the callback or AWAIT, through GC-WORK |
 | Elsewhere | AWAIT's TASK:WAIT in a write the callback or GC-ON-HANDLE makes |
 | Signal, Post | GC-SIGNAL: `1 DATABASE-GC-DUE atomic!`, then TASK:WAKE (TASK-WAKE) |
 | Stray | another WAKE of the task, such as GRANT's that AWAIT left |
-| Flag, Mark, HaltPost, StopWake | STOP-GC: its flag's store, TASK:HALT (HALT-REQUEST?'s CAS, then the post), TASK:WAKE |
+| Flag, Mark, HaltPost, StopWake | STOP-GC: its flag's store, TASK:HALT (HALT-REQUEST?'s CAS, then PARK-HINT), TASK:WAKE |
 
 Assumptions: a TASK:WAIT elsewhere in the collector's task serves a pending
 halt before it waits, as AWAIT's `0 TASK:HALT-UNWIND` does, so a halted
@@ -2926,7 +2931,7 @@ The bounds are two signals and one stray wake, in both modes (Init picks
 scheduled), with STOP-GC called at any point or never: two signals are the
 fewest where one's store lands between another's store and wake; one stray the
 fewest where a wake no signal sent comes before STOP-GC. Every control below
-already fails with one signal and no stray (1,493 states).
+already fails with one signal and no stray (1,340 states).
 `DbCollector.cfg` checks TypeOK and Once, `DbCollector-live.cfg` Delivered and
 Stops. Check them from the repository root:
 
@@ -2936,7 +2941,7 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/DbCollector-live.cfg spec/
 ```
 
 A pass ends "Model checking completed. No error has been found."
-`DbCollector.cfg` and `DbCollector-live.cfg` each find 10,553 distinct states, depth 21.
+`DbCollector.cfg` and `DbCollector-live.cfg` each find 7,158 distinct states, depth 18.
 
 Three controls, each a cfg with one constant flipped, must fail:
 `DbCollector-noskip.cfg` (Skip FALSE), a wait that is never skipped, parks with
@@ -2945,8 +2950,8 @@ Delivered; `DbCollector-bywake.cfg` (ByWake TRUE), a park that took a hint also
 collects, as the code before the flag did, so the signal's wake left in the
 park after its request was taken starts a second collection, and violates
 Once; `DbCollector-nostop.cfg` (ReadStop FALSE), a head that never reads the
-stop flag, lets the parks take STOP-GC's two posts and parks for good, and
-violates Stops:
+stop flag, lets the parks take the hints STOP-GC's halt and wake set and
+parks for good, and violates Stops:
 
 ```sh
 for m in noskip bywake nostop; do
@@ -2957,8 +2962,8 @@ done
 Three more mutants, each a copy with one change, must fail: a copy whose take
 reads the flag and stores 0 in two steps, so a signal stored between them is
 erased with no collection after it, violates Delivered. A copy whose Elsewhere
-drops `~halted`, so a halted collector takes hints outside its park and goes
-on, violates Stops. A copy that publishes after activation, whose signal before
+drops `~halted`, so a halted collector takes the hint outside its park and
+goes on, violates Stops. A copy that publishes after activation, whose signal before
 the publish stores nothing, violates Delivered.
 
 ## DbCommitWake
