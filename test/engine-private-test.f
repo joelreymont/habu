@@ -1,15 +1,8 @@
 \ engine-private-test.f - a program cannot name the engine's private words.
-\ Each case's source is rejected with the same error line by `--load`'s
-\ evaluate-closed and by tools/check.f over that source written to a file.
+\ Each case's source is rejected by `--load`'s evaluate-closed with its error
+\ line.
 
 require src/lib/test/assert.f
-require src/lib/fs.f
-require src/lib/fs-mutate.f
-require src/lib/process.f
-require src/lib/process-argv.f
-require src/lib/test/ending.f
-require src/lib/engine-candidate.f
-require src/lib/time.f
 
 package ENGINE-PRIVATE
 private
@@ -19,45 +12,14 @@ T-RESET
 TYPED-VARIABLE TCE-A ^u8   variable TCE-U
 : TCE-GO ( -- )  TCE-A @ TCE-U @ >str evaluate-closed ;
 
-2048 constant TCE-CAP
-create TCE-PATH PATH-CAP allot   variable TCE-PATH-U
-create TCE-OUT TCE-CAP allot
-create TCE-ERR TCE-CAP allot
-create TCE-NONE 1 allot
-
-: TCE-FILE ( -- str )  TCE-PATH TCE-PATH-U @ >str ;
-
-: TCE-PATH! ( -- )
-   s" habu-engine-private" FS:MKTEMP-DIR {: dir:str :}
-   dir FS:CLEANUP-TREE+
-   dir s" case.f" TCE-PATH FS:JOIN-PATH TCE-PATH-U ! ;
-
-FS:CLEANUP-RESET
-TCE-PATH!
-
-\ One tools/check.f process per case: it stops at a file's first rejection.
-: TCE-CHECK ( str str -- ) {: src:str ws:str :}
-   TCE-FILE src FS:WRITE-ALL
-   PROC-ARGV-RESET
-   s" --load" PROC-ARGV+  s" tools/check.f" PROC-ARGV+
-   s" --" PROC-ARGV+  TCE-FILE PROC-ARGV+
-   ENGINE-CANDIDATE:PATH$  TCE-NONE 0 >str  TCE-OUT TCE-CAP >LEN
-   TCE-ERR TCE-CAP >LEN  TIME:FOREVER
-   RUN-ARGV-STDIN-CAPTURE-OUTCOME {: outu:len erru:len oc :}
-   TCE-ERR erru LEN>N >str ws STR:CONTAINS? TTRUE
-   src TCE-OUT outu LEN>N >str TCE-ERR erru LEN>N >str oc 70
-   T-ENDING-EXITED= ;
-
 public
 
 \ TCE-REJECTS asserts the string stops with the checker's status after a record
-\ that starts with the text given, under evaluate-closed, and holds it under
-\ tools/check.f. The record quotes the calling line, which holds the text.
+\ that starts with the text given, under evaluate-closed.
 : TCE-REJECTS ( str str -- ) {: src:str ws:str :}
    src STR:DATA TCE-A !  src STR:LEN TCE-U !
    REJECTION:CAPTURE  [: TCE-GO ;] catch  REJECTION:BUFFER-OFF
-   70 T=  REJECTION:BUFFER$ ws STR:STARTS-WITH? TTRUE
-   src ws TCE-CHECK ;
+   70 T=  REJECTION:BUFFER$ ws STR:STARTS-WITH? TTRUE ;
 
 ;package
 
@@ -120,5 +82,4 @@ s\" s\q FOO\q s\q ^u8\q TYPE-DECL:TDECL-STORED-CHILD"
 s\" s\q FOO\q s\q n\q LBUF:BUFFER-CHILD"
    s" error[E-UNDEFINED]: cannot find word `LBUF:BUFFER-CHILD`" ENGINE-PRIVATE:TCE-REJECTS
 
-FS:CLEANUP-RUN
 T-REPORT

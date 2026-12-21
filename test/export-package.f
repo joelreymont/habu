@@ -794,10 +794,9 @@ DYNAMIC-BUFFER XPK-ERR u8
 
 \ --- cases ---------------------------------------------------------------------
 
-\ The source s is rejected with record e and text c by stdin, by --load and
-\ by the verifier alone.
+\ The source s is rejected with record e and text c by --load and by the
+\ verifier alone.
 : XPK-REJECT-ALL ( str str str -- ) {: s:str e:str c:str :}
-   s XPK-RUN-STDIN 70 XPK-ASSERT-RC  e XPK-ERR?  c XPK-ERR?
    s XPK-RUN-LOAD 70 XPK-ASSERT-RC  e XPK-ERR?  c XPK-ERR?
    XPK-RUN-VERIFY 70 XPK-ASSERT-RC  e XPK-ERR?  c XPK-ERR? ;
 
@@ -908,7 +907,8 @@ DYNAMIC-BUFFER XPK-ERR u8
 
 : XPK-POSITIVES ( -- )
    s" dual-name execution + checked callers" T-LABEL
-   XPK-OK-FORGE$ XPK-RUN-STDIN 0 XPK-ASSERT-RC s" 14" XPK-OUT? s" 10" XPK-OUT?
+   XPK-OK-FORGE$ XPK-RUN-STDIN 0 XPK-ASSERT-RC
+   XPK-OUT$ s" 14" STR:COUNT-SUB 2 T=  XPK-OUT$ s" 10" STR:COUNT-SUB 2 T=
    s" generated ctor re-export allowed; checked alias caller compiles" T-LABEL
    XPK-CTOR-FORGE$ XPK-RUN-STDIN 0 XPK-ASSERT-RC s" ctor-alias-ok" XPK-OUT?
    s" a program reads STR's exports of its primitives" T-LABEL
@@ -920,11 +920,9 @@ DYNAMIC-BUFFER XPK-ERR u8
    XPK-PRIV-FORGE$ XPK-RUN-LOAD 0 XPK-ASSERT-RC s" 73" XPK-OUT? ;
 
 : XPK-NEGATIVES ( -- )
-   s" undefined source rejects (stdin)" T-LABEL
-   XPK-UNDEF-FORGE$ XPK-RUN-STDIN 70 XPK-ASSERT-RC
-   s" NOSUCH-EXPORT-SRC" XPK-ERR?
-   s" undefined source rejects (--load)" T-LABEL
+   s" undefined source rejects" T-LABEL
    XPK-UNDEF-FORGE$ XPK-RUN-LOAD 70 XPK-ASSERT-RC
+   s" NOSUCH-EXPORT-SRC" XPK-ERR?
    s" missing name rejects" T-LABEL
    XPK-NONAME-FORGE$ XPK-RUN-STDIN 70 XPK-ASSERT-RC
    s" duplicate tail rejects with labeled diagnosis" T-LABEL

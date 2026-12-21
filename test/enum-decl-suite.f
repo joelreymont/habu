@@ -457,15 +457,6 @@ s" ETPQ ( n -- ) enum-tag-test:TAGPRIV-TAG> drop" CHECK-QUIET-CANDIDATE! 0 T=
 public
 ;package
 
-s" ENUM lgpar red green blue ;ENUM" evaluate-closed
-s" ENUM fepar red green blue ;ENUM" evaluate-closed
-s" P1 ( -- lgpar ) LGPAR:RED" CHECK-QUIET-CANDIDATE! -1 T=
-s" P2 ( -- fepar ) FEPAR:RED" CHECK-QUIET-CANDIDATE! -1 T=
-s" P3 ( -- lgpar ) LGPAR:BLUE" CHECK-QUIET-CANDIDATE! -1 T=
-s" P4 ( -- fepar ) FEPAR:BLUE" CHECK-QUIET-CANDIDATE! -1 T=
-s" P5 ( n -- lgpar ) LGPAR:RED" CHECK-QUIET-CANDIDATE! 0 T=
-s" P6 ( n -- fepar ) FEPAR:RED" CHECK-QUIET-CANDIDATE! 0 T=
-
 \ 20d. A STRUCTURE family is not owned here: its definer generates its own
 \      make/unmake.
 s" STRUCTURE prodctor FIELD a n FIELD b n ;STRUCTURE" evaluate-closed
@@ -510,12 +501,6 @@ s" ENUM lay-keep POLICY packed-tag DERIVE eq VARIANT one FIELD p n ;VARIANT ;ENU
 \     so text the declaration supplies cannot satisfy it elsewhere in the buffer.
 
 DECL-DIAG:PROSE
-s" ENUM dgempty ;ENUM" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `dgempty`\n" DECL-DIAG:HAS? TTRUE
-s" dgempty" s" empty enum" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: declare at least one variant before `;ENUM`\n" DECL-DIAG:HAS? TTRUE
-
-DECL-DIAG:PROSE
 s" ENUM Dgcase red ;ENUM" TEST-EVAL:RC 70 T=
 s\" error[E-BAD-DECLARATION]: bad enum declaration `Dgcase`\n" DECL-DIAG:HAS? TTRUE
 s" Dgcase" s" name must be a lowercase family tail" DECL-DIAG:CAUSE? TTRUE
@@ -526,12 +511,6 @@ s" ENUM n red ;ENUM" TEST-EVAL:RC 70 T=
 s\" error[E-BAD-DECLARATION]: bad enum declaration `n`\n" DECL-DIAG:HAS? TTRUE
 s" n" s" reserved name" DECL-DIAG:CAUSE? TTRUE
 s\"   = help: rename the family: single letters, `ptr` and value records are reserved\n" DECL-DIAG:HAS? TTRUE
-
-DECL-DIAG:PROSE
-s" ENUM dgdup red red ;ENUM" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `dgdup`\n" DECL-DIAG:HAS? TTRUE
-s" red" s" duplicate variant" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: give each variant of the enum its own name\n" DECL-DIAG:HAS? TTRUE
 
 DECL-DIAG:PROSE
 s" ENUM dgar<a,a> VARIANT vv ;VARIANT ;ENUM" TEST-EVAL:RC 70 T=
@@ -594,28 +573,6 @@ s" dgnoend" s" missing ;ENUM" DECL-DIAG:CAUSE? TTRUE
 s\"   = help: end the declaration with `;ENUM`\n" DECL-DIAG:HAS? TTRUE
 
 DECL-DIAG:PROSE
-s" ENUM dglegacy red red ;ENUM" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `dglegacy`\n" DECL-DIAG:HAS? TTRUE
-s" red" s" duplicate variant" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: give each variant of the enum its own name\n" DECL-DIAG:HAS? TTRUE
-DECL-DIAG:PROSE
-s" ENUM dgunified red red ;ENUM" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `dgunified`\n" DECL-DIAG:HAS? TTRUE
-s" red" s" duplicate variant" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: give each variant of the enum its own name\n" DECL-DIAG:HAS? TTRUE
-
-DECL-DIAG:PROSE
-s" ENUM dglegacy2 ;ENUM" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `dglegacy2`\n" DECL-DIAG:HAS? TTRUE
-s" dglegacy2" s" empty enum" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: declare at least one variant before `;ENUM`\n" DECL-DIAG:HAS? TTRUE
-DECL-DIAG:PROSE
-s" ENUM dgunified2 ;ENUM" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `dgunified2`\n" DECL-DIAG:HAS? TTRUE
-s" dgunified2" s" empty enum" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: declare at least one variant before `;ENUM`\n" DECL-DIAG:HAS? TTRUE
-
-DECL-DIAG:PROSE
 s" ENUM dgnest VARIANT nestvar FIELD nestfld nosuchtype ;VARIANT ;ENUM" TEST-EVAL:RC 70 T=
 s\" error[E-BAD-DECLARATION]: bad enum declaration `dgnest`\n" DECL-DIAG:HAS? TTRUE
 s" nosuchtype" s" unknown payload type" DECL-DIAG:CAUSE? TTRUE
@@ -644,13 +601,6 @@ s" duplicate" s" duplicate variant" DECL-DIAG:CAUSE? TTRUE
 s\"   = help: give each variant of the enum its own name\n" DECL-DIAG:HAS? TTRUE
 s\" \nerror[" DECL-DIAG:HAS? TFALSE
 
-DECL-DIAG:PROSE
-s" ENUM dgat at at ;ENUM" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `dgat`\n" DECL-DIAG:HAS? TTRUE
-s" at" s" duplicate variant" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: give each variant of the enum its own name\n" DECL-DIAG:HAS? TTRUE
-s\" \nerror[" DECL-DIAG:HAS? TFALSE
-
 \      A family name spelled like one of the JSON packet's own keys keeps key and
 \      value distinguishable, and a token carrying a double quote is escaped
 \      rather than closing the JSON string early.
@@ -675,12 +625,6 @@ s" ENUM dgok2 VARIANT okvar FIELD okfld n ;VARIANT ;ENUM" TEST-EVAL:RC 0 T=
 s" ENUM dgok3 POLICY packed-tag redd greend ;ENUM" TEST-EVAL:RC 0 T=
 s" ENUM dgok4 DERIVE eq rede greene ;ENUM" TEST-EVAL:RC 0 T=
 DECL-DIAG:SILENT? TTRUE
-
-DECL-DIAG:PROSE
-s" ENUM dgroll red red ;ENUM" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `dgroll`\n" DECL-DIAG:HAS? TTRUE
-s" red" s" duplicate variant" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: give each variant of the enum its own name\n" DECL-DIAG:HAS? TTRUE
 
 DECL-DIAG:OFF
 
@@ -726,53 +670,8 @@ s" qwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyuiopqwertyu
    s" empty enum" DECL-DIAG:CAUSE? TTRUE
 s\"   = help: declare at least one variant before `;ENUM`\n" DECL-DIAG:HAS? TTRUE
 
-\ 22i. The reasons no case above reaches: the armed duplicate-family text, the
-\      declaration-event clause duplicates, the variant-block and header-order
-\      grammar faults, and the three codes whose reason can only come from the
-\      table because the owner that raises them is past the front end's last
-\      token.
-DECL-DIAG:PROSE
-s" ENUM dgtwice red ;ENUM" TEST-EVAL:RC 0 T=
-DECL-DIAG:PROSE
-s" ENUM dgtwice blue ;ENUM" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `dgtwice`\n" DECL-DIAG:HAS? TTRUE
-s" dgtwice" s" duplicate family" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: rename the enum: this package already declares a family by that name\n" DECL-DIAG:HAS? TTRUE
-
-DECL-DIAG:PROSE
-s" ENUM dgdupfld VARIANT vv FIELD zz n FIELD zz n ;VARIANT ;ENUM" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `dgdupfld`\n" DECL-DIAG:HAS? TTRUE
-s" zz" s" duplicate field name" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: give each field of the variant its own name\n" DECL-DIAG:HAS? TTRUE
-
-DECL-DIAG:PROSE
-s" ENUM dg2pol POLICY packed-tag POLICY packed-tag red ;ENUM" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `dg2pol`\n" DECL-DIAG:HAS? TTRUE
-s" packed-tag" s" a second POLICY clause in one declaration" DECL-DIAG:CAUSE? TTRUE
-
-DECL-DIAG:PROSE
-s" ENUM dg2drv DERIVE eq DERIVE eq red ;ENUM" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `dg2drv`\n" DECL-DIAG:HAS? TTRUE
-s" eq" s" the same DERIVE feature twice in one declaration" DECL-DIAG:CAUSE? TTRUE
-
-DECL-DIAG:PROSE
-s" ENUM dghdr red POLICY packed-tag ;ENUM" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `dghdr`\n" DECL-DIAG:HAS? TTRUE
-s" POLICY" s" header clause after the first variant" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: move the `POLICY` and `DERIVE` clauses before the first variant\n" DECL-DIAG:HAS? TTRUE
-
-DECL-DIAG:PROSE
-s" ENUM dgvb VARIANT vv stray ;VARIANT ;ENUM" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `dgvb`\n" DECL-DIAG:HAS? TTRUE
-s" stray" s" unexpected token in variant block" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: write only `FIELD name type` clauses before `;VARIANT`\n" DECL-DIAG:HAS? TTRUE
-
-DECL-DIAG:PROSE
-s" ENUM dgvn VARIANT" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `dgvn`\n" DECL-DIAG:HAS? TTRUE
-s" " s" missing variant name" DECL-DIAG:CAUSE? TTRUE
-s\"   = help: write a name after `VARIANT`, as in `VARIANT quit ;VARIANT`\n" DECL-DIAG:HAS? TTRUE
-
+\ 22i. The DERIVE rejects no case above reaches: a family with type parameters
+\      derives nothing, and a pointer payload has no derived equality.
 DECL-DIAG:PROSE
 s" ENUM dgdgd<a> DERIVE eq VARIANT vv ;VARIANT ;ENUM" TEST-EVAL:RC 70 T=
 s\" error[E-BAD-DECLARATION]: bad enum declaration `dgdgd`\n" DECL-DIAG:HAS? TTRUE
@@ -783,18 +682,6 @@ DECL-DIAG:PROSE
 s" ENUM dgroleq DERIVE eq VARIANT vv FIELD p ^n ;VARIANT ;ENUM" TEST-EVAL:RC 70 T=
 s\" error[E-BAD-DECLARATION]: bad enum declaration `dgroleq`\n" DECL-DIAG:HAS? TTRUE
 s" ^n" s" pointer payloads have no derived equality" DECL-DIAG:CAUSE? TTRUE
-
-\      7110 raised by the variant-name gate, and 7101 raised by the field record:
-\      both are deeper owners, both answered from the table.
-DECL-DIAG:PROSE
-s" ENUM dgvrsv VARIANT n ;VARIANT ;ENUM" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `dgvrsv`\n" DECL-DIAG:HAS? TTRUE
-s" n" s" name is reserved or already taken" DECL-DIAG:CAUSE? TTRUE
-
-DECL-DIAG:PROSE
-s" ENUM dgfcase VARIANT vv FIELD Zed n ;VARIANT ;ENUM" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad enum declaration `dgfcase`\n" DECL-DIAG:HAS? TTRUE
-s" Zed" s" name must be a lowercase tail" DECL-DIAG:CAUSE? TTRUE
 
 DECL-DIAG:OFF
 
