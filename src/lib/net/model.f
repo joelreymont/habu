@@ -1144,10 +1144,9 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    es buf ru >str xs CONFIG-REJECT ;
 
 \ CONFIG-REJECT, the found URL's bytes past its scheme to its last `@` and from
-\ its first `?` or `#` written `<redacted>`; a negative length found as itself.
+\ its first `?` or `#` written `<redacted>`.
 : URL-REJECT ( str str str -- )
    {: es:str fs:str xs:str :}
-   fs STR:LEN 0< if es fs STR:LEN FMT:INT$ xs CONFIG-REJECT then
    fs AUTHORITY-AT {: at:n :}
    fs USERINFO-END {: end:n :}
    fs QUERY-AT {: q0:n :}
@@ -1429,7 +1428,6 @@ public
 
 : BASE-URL? ( str -- bool )
    {: s:str :}
-   s STR:LEN 0< if false exit then
    s SCHEME-LEN {: scheme-u:n :}
    scheme-u 0= s STR:LEN scheme-u <= or if false exit then
    s STR:DATA s STR:LEN + 1- c@ [char] / = if false exit then

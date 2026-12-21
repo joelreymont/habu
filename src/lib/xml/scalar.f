@@ -10,7 +10,7 @@ public
 \ XML scalar/parser errors: -9201..-9208, -9212..-9214, -9216 and -9217.
 -9201 s" an output would pass the largest size"
    ERROR:CODE E-CAPACITY
--9202 s" a length, start or count is negative, past its input, or names bytes at a null address"
+-9202 s" a length, start or count is negative or past its input"
    ERROR:CODE E-RANGE
 -9203 s" the document is not well-formed XML" ERROR:CODE E-MALFORMED
 -9204 s" the input ended inside a construct or with an element still open" ERROR:CODE E-TRUNCATED
@@ -36,10 +36,8 @@ $7FFFFFFFFFFFFFFF constant MAX-SIZE
 
 : SPAN-CHECK ( str -- )
    {: source:str :}
-   source STR:LEN 0 < if E-RANGE throw then
    source STR:DATA BYTE-ADDRESS {: start:n :}
    start 0 < if E-RANGE throw then
-   source STR:LEN 0 > start 0= and if E-RANGE throw then
    source STR:LEN MAX-SIZE start - > if E-RANGE throw then ;
 
 \ Each helper below rejects at the failing byte of the span it is given, an entity

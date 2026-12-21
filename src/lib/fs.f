@@ -225,19 +225,12 @@ private
    s"  bytes, past the " REASON:APPEND  cap APPEND-INT
    s" -byte cap" REASON:APPEND  code REASON:STOP ;
 
-\ Throws E-FS-PATH, FS:ERRNO 0, stating "WHAT is empty" when n is 0 or
-\ "WHAT's length N is negative" when n is.
+\ Throws E-FS-PATH, FS:ERRNO 0, stating "WHAT is empty" when n is 0.
 : EMPTY-CHECK ( str n -- )
    {: what:str k:n :}
-   k 0 > if exit then
+   k 0<> if exit then
    CAUSE-CLEAR  REASON:OPEN  what REASON:APPEND
-   k 0= if
-      s"  is empty" REASON:APPEND
-   else
-      s" 's length " REASON:APPEND  k APPEND-INT
-      s"  is negative" REASON:APPEND
-   then
-   E-FS-PATH REASON:STOP ;
+   s"  is empty" REASON:APPEND  E-FS-PATH REASON:STOP ;
 
 \ The answer slot of each public word that answers a path: its answer lasts
 \ until this task's next call of that word, as no other word writes the slot.
@@ -486,10 +479,9 @@ FRAME-DIR-OFF DIR-CAP + constant FRAME-BYTES
    ctx cap grown FDS-CLEAR
    old MEM:FREE-SPAN ;
 
-\ E-FS-PATH, FS:ERRNO 0, for a path of a negative length or past PATH-CAP.
+\ E-FS-PATH, FS:ERRNO 0, for a path past PATH-CAP.
 : PATH-CHECK ( str -- )
    {: s:str :}
-   s" the path's length" s STR:LEN E-FS-PATH LEN-CHECK
    s" the path" s STR:LEN PATH-CAP E-FS-PATH CAP-CHECK ;
 
 public
@@ -1091,7 +1083,6 @@ private
    off k + ;
 
 : WRITE-BY-FLAGS ( str str n -- ) {: ps:str src:str flags :}
-   s" the data's length" src STR:LEN E-FS-CAPACITY LEN-CHECK
    ps EXISTS? if ps FILE? 0= if ps NOT-FILE-FAIL then then
    ps >CALL-PATHZ flags MODE-0644 OS-FILE:OPEN {: file :}
    file 0 < if ps OPEN-FAIL then

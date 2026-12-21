@@ -165,8 +165,6 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    [: ANCHOR @ >FD s" ./child" READ$ drop ;] E-FS-PATH TTHROWSQ
    [: ANCHOR @ >FD s" child/../file" READ$ drop ;] E-FS-PATH TTHROWSQ
    E-FS-PATH DOTS-TEXT STATED
-   [: ANCHOR @ >FD s" child" STR:DATA -1 >str READ$ drop ;] E-FS-PATH TTHROWSQ
-   E-FS-PATH s" the path's length -1 is negative" STATED
    [: ANCHOR @ >FD s\" bad\zname" READ$ drop ;] E-FFI-NUL TTHROWSQ
    [: ANCHOR @ >FD LONG PATH-CAP 1 + >str READ$ drop ;] E-FS-PATH TTHROWSQ
    s" a read appends after the bytes the vector holds" T-LABEL

@@ -91,8 +91,6 @@ public
 \ length meets dst's on its own first, so a huge one cannot wrap the sum.
 : SUFFIX-PATH ( str str SPAN:span<u8> -- n ) {: path:str sfx:str dst :}
    CAUSE-CLEAR
-   s" the path's length" path STR:LEN E-FS-PATH LEN-CHECK
-   s" the suffix's length" sfx STR:LEN E-FS-PATH LEN-CHECK
    dst SPAN:LEN {: cap :}
    s" the path" path STR:LEN cap E-FS-CAPACITY CAP-CHECK
    s" the suffix" sfx STR:LEN cap E-FS-CAPACITY CAP-CHECK
@@ -978,7 +976,6 @@ private
 \ 0600, else the old regular mode or umasked 0644; false if claimed and taken.
 : ATOMIC-WRITE-SEED ( str str n bool bool bool -- bool )
    {: path:str src:str seed private?:bool claim?:bool strict?:bool :}
-   s" the data's length" src STR:LEN E-FS-CAPACITY LEN-CHECK
    path ATOMIC-REAL {: dst:str :}
    dst STR:LEN PATHZ2-BUF OS-FILE:CSTR! drop
    claim? if dst TRY-LSTAT if false exit then then
@@ -1020,7 +1017,6 @@ private
 \ RESERVE-SIBLING's file created with mode, before the umask, its path in
 \ answer slot n2.
 : RESERVE-MODE ( str n n -- str n ) {: path:str mode slot:n :}
-   s" the path's length" path STR:LEN E-FS-PATH LEN-CHECK
    path mode slot KEY-ROOM MEM:BYTES-ALLOC-LEN [: SIBLING-RESERVE ;]
    MEM:WITH-BYTES ;
 
@@ -1141,7 +1137,6 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
    idx body execute {: name:str src:str :}
    s" the name" name STR:LEN EMPTY-CHECK
    s" the name" name STR:LEN NAME-MAX E-FS-CAPACITY CAP-CHECK
-   s" the data's length" src STR:LEN E-FS-CAPACITY LEN-CHECK
    dir name LSTAT-AT? if held? exit then
    name pub PUB-KEY NAME-KEY {: key:str :}
    dir path key pub slots idx held? SLOT-RESERVE {: sibu fd :}
