@@ -1092,10 +1092,17 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    conn SEND-RESPONSE ;
 
 
-\ HELLO$ after LATE-MS. A client whose limit ended it has gone by then, and a
-\ write it fails is its departure, not a fault of this server.
+\ HELLO$ after LATE-MS. A client whose limit ended it closes its side, which
+\ ends the wait with no answer, since the serial server holds every later
+\ request until this one ends; a write that fails is a departure past the wait,
+\ not a fault of this server.
 : SERVE-LATE ( TCP4:connection -- ) {: conn:TCP4:connection :}
-   LATE-MS >MS TASK:SLEEP
+   conn LATE-MS >MS TCP4:READABLE-WITHIN?
+   MATCH TCP4:ready-result
+      ready OF conn TCP4:CLOSE PEER-STATUS exit ENDOF
+      idle OF ENDOF
+      failed OF SERVER-FAILED conn TCP4:CLOSE PEER-STATUS exit ENDOF
+   ;MATCH
    s" 200 OK" HELLO$ RESPOND
    conn RES-BUF RES-U @ >str TCP4:WRITE PEER-STATUS
    conn TCP4:SENDING TCP4:SHUTDOWN PEER-STATUS
