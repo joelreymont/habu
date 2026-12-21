@@ -12,6 +12,9 @@ require src/lib/os-file.f
 require src/lib/memory.f
 require src/habu/layout.f
 require src/habu/task-abi.f
+require src/core/exit-status.f
+require src/lib/string-option.f
+require src/lib/fmt.f
 
 package OS-TASK
 EXPORT BOOT:data-base
@@ -72,6 +75,14 @@ private
    data-base FS-ABI:ERRNO-OFF + !
    E-TASK-THREAD throw ;
 
+public
+\ For a call that fails only when its primitive is broken, which no caller
+\ can recover from: the process ends, naming the call and its cause n.
+: DIE-ERRNO ( n str -- ) {: rc:n why:str :}
+   SB-RESET why SB-APPEND s" : errno " SB-APPEND rc FMT:SB-INT
+   SB$ EXIT-STATUS:SYSTEM die ;
+private
+
 \ ns as a wait's milliseconds, rounded up and capped at MS-MAX.
 : NS>MS ( n -- n )
    {: ns:n :}
@@ -131,8 +142,8 @@ public
    h CLOSE-HANDLE BOOL-RC ;
 
 \ SwitchToThread answers whether another thread ran; neither is a failure.
-: YIELD ( -- n )
-   SWITCH-THREAD drop 0 ;
+: YIELD ( -- )
+   SWITCH-THREAD drop ;
 
 : UNMAP ( str -- n )
    STR:DATA 0 MEM-RELEASE VIRTUAL-FREE BOOL-RC ;
@@ -187,12 +198,13 @@ public
    0 ;
 
 private
-\ True when the wait took a count, false when it timed out.
+\ True on a count, false on a timeout. A semaphore is never abandoned, so any
+\ other answer is WAIT_FAILED, a broken handle: the process ends.
 : WAIT-MS ( n ^u8 -- bool )
    HANDLE@ swap WAIT-ONE
    dup 0= if drop true exit then
    WAIT-TIMEOUT = if false exit then
-   WIN-ERR FAIL ;
+   WIN-ERR s" os-task: a semaphore wait failed" DIE-ERRNO ;
 
 public
 \ True when it took a count.
@@ -211,8 +223,12 @@ private
 \ made; the only place in this file a bare address becomes a pointer.
 CAST: MAPPED>PTR ( n -- ^u8 )
 
+\ VirtualFree of a whole reservation fails only on a broken address: the
+\ process ends.
 : RELEASE-AT ( ^u8 -- )
-   0 MEM-RELEASE VIRTUAL-FREE 0= if E-MEM-UNMAP throw then ;
+   0 MEM-RELEASE VIRTUAL-FREE BOOL-RC
+   dup 0= if drop exit then
+   s" os-task: releasing a guarded stack failed" DIE-ERRNO ;
 
 public
 

@@ -221,11 +221,11 @@ CAST: TASK-CELL>ARG-SLOT ( ^n -- ^[ ^x -- ] )
    dup 0= if drop exit then
    0 max TASK-CAUSE! E-TASK-THREAD throw ;
 
-\ For an OS-TASK:LOCK or UNLOCK answer: a mutex fails only when broken, which
-\ no caller can recover from, so the process ends.
-: MUTEX-RC0 ( n -- )
-   0= if exit then
-   s" task: an OS mutex failed to lock or unlock" EXIT-STATUS:SYSTEM die ;
+\ For an OS-TASK answer that fails only when its primitive is broken, which no
+\ caller can recover from: the process ends, naming what failed.
+: DIE-RC0 ( n str -- ) {: rc:n why:str :}
+   rc 0= if exit then
+   rc why OS-TASK:DIE-ERRNO ;
 
 : TASK-CHECK-SIZE ( n -- )
    dup TASK-MIN-STACK < if E-TASK-SIZE throw then
@@ -320,14 +320,18 @@ host
 : SEM-DESTROY ( sem -- ) {: s:sem :}
    s SEM-LIVE? 0= if exit then
    0 s SEM-GUARD atomic!
-   s SEM-OBJ OS-TASK:SEM-DESTROY TASK-RC0 ;
+   s SEM-OBJ OS-TASK:SEM-DESTROY
+   s" task: destroying a semaphore failed" DIE-RC0 ;
 
 \ Observes no TASK:HALT until signalled.
 : SEM-WAIT ( sem -- )
-   SEM-OBJ OS-TASK:SEM-WAIT TASK-RC0 ;
+   SEM-OBJ OS-TASK:SEM-WAIT
+   s" task: waiting on a semaphore failed" DIE-RC0 ;
 
+\ A post past SEM_VALUE_MAX ends the process.
 : SEM-SIGNAL ( sem -- )
-   SEM-OBJ OS-TASK:SEM-POST TASK-RC0 ;
+   SEM-OBJ OS-TASK:SEM-POST
+   s" task: posting a semaphore failed" DIE-RC0 ;
 
 \ True when it took a count.
 : SEM-TRY-WAIT ( sem -- bool )
@@ -378,9 +382,8 @@ CAST: SEM>ENTRY ( sem -- ^sem-entry )
 : PARK-DRAIN ( ^n -- ) {: tcb:^ :}
    begin tcb TASK-PARK-SEM SEM-TRY-WAIT while repeat ;
 
-\ The main thread has no TCB, so a WAKE of the null TCB posts this record. It
-\ and READY are scratch, so a program starts with no park and its first wake
-\ makes one.
+\ The null TCB's park, scratch: none at start; the first WAKE of main or WAIT
+\ on main makes it. READY is 0 with none, 1 while one is made, 2 once made.
 create MAIN-PARK-REC SEMAPHORE-BYTES SCRATCH-ALLOT
 SCRATCH-VARIABLE MAIN-PARK-READY
 
@@ -390,31 +393,24 @@ SCRATCH-VARIABLE MAIN-PARK-READY
 \ The main thread's TCB.QUEUE, scratch, so a program starts with no queue.
 SCRATCH-VARIABLE MAIN-QUEUE
 
-\ The semaphore, Darwin's Mach port included, belongs to this process. A failed
-\ MAIN-PARK-CREATE gives it back here, so the next wake makes the park again.
-: MAIN-PARK-RESET ( -- )
-   MAIN-PARK SEM-DESTROY
-   0 MAIN-PARK-READY atomic! ;
-
-\ A process just forked forgets the park and never destroys it: a park another
-\ task was making holds MAIN-PARK-READY at 1 with no thread left to finish it,
-\ and a made one is the parent's - on Darwin a Mach port name, which fork does
-\ not copy, so the child's first wake would throw E-TASK-THREAD. The child's
-\ first wake makes a park of its own.
+\ A forked child forgets the parent's park, never destroying it (fork does not
+\ copy a Darwin port name), and resets a make no thread is left to finish.
 : MAIN-PARK-FORGET ( -- )
    0 MAIN-PARK SEM-GUARD atomic!
    0 MAIN-PARK-READY atomic! ;
 
+\ A waker on another task could not act on a failure to make main's park, so
+\ the process ends. At READY 0 the park is never live.
 : MAIN-PARK-CREATE ( -- )
-   0 MAIN-PARK SEM-INIT ;
+   MAIN-PARK SEM-OBJ 0 OS-TASK:SEM-INIT
+   s" task: making the main thread's park failed" DIE-RC0
+   MAIN-PARK SEM>N MAIN-PARK SEM-GUARD atomic! ;
 
 : MAIN-PARK-INIT ( -- )
    begin
       MAIN-PARK-READY atomic@ 2 = if exit then
       0 1 MAIN-PARK-READY atomic-cas 0= if
-         [: MAIN-PARK-CREATE ;] catch dup 0 <> if
-            MAIN-PARK-RESET throw
-         then drop
+         MAIN-PARK-CREATE
          2 MAIN-PARK-READY atomic! exit
       then
    again ;
@@ -474,6 +470,9 @@ SCRATCH-VARIABLE MAIN-QUEUE
    dup QUEUE-MADE? 0= if drop 0 exit then
    OS-TASK:QUEUE-WAKE ;
 
+: WAKE-RC0 ( n -- )
+   s" task: waking a queue failed" DIE-RC0 ;
+
 HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
 \ Only the owner leaves WOKEN while it runs, so the store after a CAS that met
 \ WOKEN finds WOKEN still there.
@@ -481,7 +480,7 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
    OS-TASK:QUEUE-OPEN {: q:n :}
    0 q c atomic-cas QUEUE-WOKEN = if
       q c atomic!
-      q OS-TASK:QUEUE-WAKE TASK-RC0
+      q OS-TASK:QUEUE-WAKE WAKE-RC0
    then q ;
 
 : CELL-WAKE ( ^n -- n )
@@ -510,11 +509,11 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if] public [then]
 \ thread. Counted in WAKERS from before its CAS of the cell until after its
 \ post, so QUEUE-RELEASE closes no queue a post may still reach.
 : QUEUE-WAKE ( ^n -- ) {: tcb:^ :}
-   tcb FFI:>CELL 0= if MAIN-QUEUE CELL-WAKE TASK-RC0 exit then
+   tcb FFI:>CELL 0= if MAIN-QUEUE CELL-WAKE WAKE-RC0 exit then
    1 tcb TCB.WAKERS atomic-add drop
    tcb TCB.QUEUE CELL-WAKE
    -1 tcb TCB.WAKERS atomic-add drop
-   TASK-RC0 ;
+   WAKE-RC0 ;
 
 HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if] private [then]
 
@@ -528,7 +527,7 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
    0 tcb TCB.QUEUE atomic!
    q QUEUE-WOKEN = if exit then
    begin tcb TCB.WAKERS atomic@ 0<> while
-      OS-TASK:YIELD TASK-RC0
+      OS-TASK:YIELD
    repeat
    q OS-TASK:QUEUE-CLOSE ;
 [then]
@@ -644,10 +643,12 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
 \ Registration, giving entries back, the owed marks and the scratch cell above:
 \ TASK-RUN-EXIT reads its chains under it and runs a cleanup outside it.
 : TASK-EXIT-LOCK-GET ( -- )
-   TASK-EXIT-LOCK BYTE-VIEW OS-TASK:LOCK MUTEX-RC0 ;
+   TASK-EXIT-LOCK BYTE-VIEW OS-TASK:LOCK
+   s" task: locking the exit lock failed" DIE-RC0 ;
 
 : TASK-EXIT-UNLOCK ( -- )
-   TASK-EXIT-LOCK BYTE-VIEW OS-TASK:UNLOCK MUTEX-RC0 ;
+   TASK-EXIT-LOCK BYTE-VIEW OS-TASK:UNLOCK
+   s" task: unlocking the exit lock failed" DIE-RC0 ;
 
 \ Never under the lock: a claim may map a chunk, which may block or throw.
 : EXIT-RUN-CLAIM ( -- n )
@@ -886,7 +887,7 @@ variable ENTRY-N
          exit
       then
       seen CB-BINDING-BUSY = if
-         OS-TASK:YIELD TASK-RC0
+         OS-TASK:YIELD
       else
          k reg seen ENTRY-INSIDE? if
             s" task: a callback slot naming the ending task is in flight"
@@ -918,7 +919,7 @@ variable ENTRY-N
    -1 MAIN-BASE TASKS-LIVE-CELL + atomic-add drop ;
 
 : TASK-MUNMAP-SPAN ( str -- )
-   OS-TASK:UNMAP TASK-RC0 ;
+   OS-TASK:UNMAP s" task: unmapping a task's memory failed" DIE-RC0 ;
 
 : DATA-STACK-UNMAP ( ^n -- ) {: tcb:^ :}
    tcb TCB.STACK-U @ 0 <> if
@@ -1404,7 +1405,7 @@ public
 \ around it, once per run; a catch between it and the task's root never resumes.
 : PAUSE ( -- )
    0 HALT-UNWIND
-   OS-TASK:YIELD TASK-RC0 ;
+   OS-TASK:YIELD ;
 
 private
 
@@ -1477,7 +1478,7 @@ private
       dup 0<>
    while
       CB-BINDING-BUSY <> if E-TASK-STATE throw then
-      OS-TASK:YIELD TASK-RC0
+      OS-TASK:YIELD
    repeat
    drop
    k ENTRY-AT ENTRY-REGION atomic@ 0 <> if
@@ -1555,7 +1556,7 @@ public
       seen from <>
    while
       seen CB-BINDING-BUSY = if
-         OS-TASK:YIELD TASK-RC0
+         OS-TASK:YIELD
          0
       else
          seen 0 <> seen CB-BINDING-CALLER <> and if E-TASK-STATE throw then
@@ -1611,7 +1612,7 @@ private
 \ the record.
 : TASK-JOIN ( ^n -- result<n,n> ) {: tcb:^ :}
    tcb TASK-JOIN-CHECK
-   tcb TASK-DONE-SEM SEM-OBJ OS-TASK:SEM-WAIT tcb RELEASE-RC0
+   tcb TASK-DONE-SEM SEM-WAIT
    tcb TASK-JOIN-ANSWER
    tcb TASK-JOIN-RELEASE ;
 
@@ -1797,14 +1798,16 @@ public
 : GET ( ^n -- ) {: f:^ :}
    TASK-OWNER {: owner:n :}
    f FACILITY-OWNER@ owner = if exit then
-   f FACILITY-MUTEX BYTE-VIEW OS-TASK:LOCK MUTEX-RC0
+   f FACILITY-MUTEX BYTE-VIEW OS-TASK:LOCK
+   s" task: locking a facility failed" DIE-RC0
    owner f FACILITY-OWNER! ;
 
 : RELEASE ( ^n -- ) {: f:^ :}
    TASK-OWNER {: owner:n :}
    f FACILITY-OWNER@ owner <> if exit then
    0 f FACILITY-OWNER!
-   f FACILITY-MUTEX BYTE-VIEW OS-TASK:UNLOCK MUTEX-RC0 ;
+   f FACILITY-MUTEX BYTE-VIEW OS-TASK:UNLOCK
+   s" task: unlocking a facility failed" DIE-RC0 ;
 
 \ Defines one counted semaphore, shared by every task:
 \    TASK:SEMAPHORE ITEMS       \ ITEMS ( -- TASK:sem )
@@ -1825,7 +1828,8 @@ private
 
 : TASK-SLEEP ( ms -- ) {: timeout:ms :}
    timeout MS>N 0 <= if exit then
-   timeout TIME:DEADLINE SLEEP-LEFT-NS OS-TASK:SLEEP-NS TASK-RC0 ;
+   timeout TIME:DEADLINE SLEEP-LEFT-NS OS-TASK:SLEEP-NS
+   s" task: sleeping failed" DIE-RC0 ;
 
 \ ---- parking until woken or a deadline ---------------------------------------
 \ One bounded wait on a semaphore: true when it took a count, false when the

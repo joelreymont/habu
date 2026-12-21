@@ -10,6 +10,9 @@ require src/lib/memory.f
 require src/habu/layout.f
 require src/habu/task-abi.f
 require src/lib/time.f
+require src/core/exit-status.f
+require src/lib/string-option.f
+require src/lib/fmt.f
 
 package OS-TASK
 EXPORT BOOT:data-base
@@ -95,6 +98,22 @@ private
    data-base FS-ABI:ERRNO-OFF + !
    E-TASK-THREAD throw ;
 
+public
+\ For a call that fails only when its primitive is broken, which no caller
+\ can recover from: the process ends, naming the call and its cause n.
+: DIE-ERRNO ( n str -- ) {: rc:n why:str :}
+   SB-RESET why SB-APPEND s" : errno " SB-APPEND rc FMT:SB-INT
+   SB$ EXIT-STATUS:SYSTEM die ;
+private
+
+\ Past a timeout, a zero count, a signal or a Mach abort, a wait fails only
+\ on a broken semaphore or clock, which no caller recovers from.
+: TIMED-WAIT$ ( -- str )
+   s" os-task: a timed semaphore wait failed" ;
+
+: TRY-WAIT$ ( -- str )
+   s" os-task: a semaphore try-wait failed" ;
+
 \ The task's timespecs, struct timespec on an LP64 host: a sleep's request
 \ and remainder; a timed wait's deadline in the request, since a task is in
 \ SLEEP-NS or SEM-WAIT-NS, never both.
@@ -152,8 +171,9 @@ $80 constant LOCK-BYTES
    tcb TASK-ABI:TCB.THREAD @ tcb TASK-ABI:TCB.RET BYTE-VIEW
    PTHREAD-JOIN-CALL ;
 
-: YIELD ( -- n )
-   SCHED-YIELD-CALL LIBC-RC ;
+\ sched_yield never fails on Linux or macOS.
+: YIELD ( -- )
+   SCHED-YIELD-CALL drop ;
 
 : UNMAP ( str -- n )
    dup STR:DATA swap STR:LEN MUNMAP-CALL LIBC-RC ;
@@ -215,6 +235,11 @@ private
       MACH-ABORTED <> if -1 exit then
    again ;
 
+\ Ends the process for a Mach call that failed, naming its kern_return_t.
+: MACH-DIE ( n str -- ) {: kr:n why:str :}
+   SB-RESET why SB-APPEND s" : kern_return " SB-APPEND kr FMT:SB-INT
+   SB$ EXIT-STATUS:SYSTEM die ;
+
 \ True when it took a count. A timeout means the count was zero; an aborted
 \ wait retries as MACH-WAIT does.
 : MACH-TRY-WAIT ( ^u8 -- bool ) {: obj:^ :}
@@ -222,7 +247,8 @@ private
       obj LE:U32@ 0 MACH-SEM-TIMEDWAIT
       dup 0= if drop true exit then
       dup MACH-TIMED-OUT = if drop false exit then
-      MACH-ABORTED <> if 0 FAIL then
+      dup MACH-ABORTED <> if TRY-WAIT$ MACH-DIE then
+      drop
    again ;
 
 \ A wait longer than tv_sec can hold asks for the most it can and leaves the
@@ -234,21 +260,23 @@ private
 : MACH-WAIT-NS ( n ^u8 -- bool ) {: ns:n obj:^ :}
    obj LE:U32@ ns MACH-SPEC MACH-SEM-TIMEDWAIT
    dup 0= if drop true exit then
-   dup MACH-TIMED-OUT = swap MACH-ABORTED = or if false exit then
-   0 FAIL ;
+   dup MACH-TIMED-OUT = over MACH-ABORTED = or if drop false exit then
+   TIMED-WAIT$ MACH-DIE ;
 
 \ The deadline is CLOCK_MONOTONIC's own now plus ns. The caller measured ns
 \ against its own mono-ns, so now plus ns may pass NS-MAX and is clamped
 \ there; the caller judges its deadline by mono-ns and waits again if the
 \ clamped wait ends before it.
 : POSIX-WAIT-NS ( n ^u8 -- bool ) {: ns:n obj:^ :}
-   CLOCK-MONOTONIC REQ BYTE-VIEW CLOCK-GETTIME-CALL 0<> if FFI:ERRNO FAIL then
+   CLOCK-MONOTONIC REQ BYTE-VIEW CLOCK-GETTIME-CALL 0<> if
+      LIBC-ERR s" os-task: reading CLOCK_MONOTONIC failed" DIE-ERRNO
+   then
    REQ SPEC@ {: now:n :}
    ns NS-MAX now - min now + REQ SPEC!
    obj CLOCK-MONOTONIC REQ BYTE-VIEW SEM-CLOCKWAIT-CALL
    0= if true exit then
    FFI:ERRNO dup ETIMEDOUT = swap EINTR = or if false exit then
-   FFI:ERRNO FAIL ;
+   LIBC-ERR TIMED-WAIT$ DIE-ERRNO ;
 
 public
 : SEM-WAIT ( ^u8 -- n ) {: obj:^ :}
@@ -264,7 +292,7 @@ public
    begin
       obj SEM-TRYWAIT-CALL 0= if true exit then
       FFI:ERRNO EAGAIN = if false exit then
-      FFI:ERRNO EINTR <> if FFI:ERRNO FAIL then
+      FFI:ERRNO EINTR <> if LIBC-ERR TRY-WAIT$ DIE-ERRNO then
    again ;
 
 \ One bounded wait: true when it took a count, false when the time ran out
@@ -380,8 +408,10 @@ public
    then
    base MAPPED>PTR cap ;
 
-\ Release a guarded stack: exactly the extent ALLOC-GUARDED kept, the
-\ capacity and its two guard pages.
+\ Unmaps exactly the extent ALLOC-GUARDED kept, never the inside of one
+\ mapping, so munmap fails only on a broken address: the process ends.
 : RELEASE-GUARDED ( ^u8 n -- ) {: base:^ cap:n :}
-   base STACK-ABI:PAGE-BYTES - cap STACK-ABI:PAGE-BYTES 2 * + munmap 0 <> if E-MEM-UNMAP throw then ;
+   base STACK-ABI:PAGE-BYTES - cap STACK-ABI:PAGE-BYTES 2 * + >str UNMAP
+   dup 0= if drop exit then
+   s" os-task: releasing a guarded stack failed" DIE-ERRNO ;
 ;package

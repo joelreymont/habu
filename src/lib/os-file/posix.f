@@ -360,12 +360,21 @@ SCRATCH-VARIABLE SIGPIPE-IGNORED
 \ included, so no ignore replaces an action set after its hold read the count.
 create SIGPIPE-LOCK OS-TASK:LOCK-BYTES SCRATCH-ALLOT
 
-\ q's answer, run under SIGPIPE-LOCK, or the lock's errno negated. Unlocking a
-\ default mutex the thread holds answers 0.
+\ For an OS-TASK:LOCK or UNLOCK answer: a mutex fails only when broken, which
+\ no caller can recover from, so the process ends, naming the call and errno.
+: DIE-RC0 ( n str -- ) {: rc:n why:str :}
+   rc 0= if exit then
+   rc why OS-TASK:DIE-ERRNO ;
+
+: SIGPIPE-UNLOCK ( -- )
+   SIGPIPE-LOCK BYTE-VIEW OS-TASK:UNLOCK
+   s" os-file: unlocking the SIGPIPE lock failed" DIE-RC0 ;
+
+\ q's answer, run under SIGPIPE-LOCK.
 : SIGPIPE-LOCKED ( [ -- n ] -- n ) {: q :}
-   SIGPIPE-LOCK BYTE-VIEW OS-TASK:LOCK {: rc:n :}
-   rc 0<> if rc negate exit then
-   q [: SIGPIPE-LOCK BYTE-VIEW OS-TASK:UNLOCK drop ;] finally ;
+   SIGPIPE-LOCK BYTE-VIEW OS-TASK:LOCK
+   s" os-file: locking the SIGPIPE lock failed" DIE-RC0
+   q [: SIGPIPE-UNLOCK ;] finally ;
 
 : IGNORE-LOCKED ( -- n )
    SIGPIPE-CHANGES atomic@ 1+ {: mark:n :}
@@ -390,14 +399,12 @@ create SIGPIPE-LOCK OS-TASK:LOCK-BYTES SCRATCH-ALLOT
 
 public
 \ Runs q, which sets SIGPIPE's action, under the lock every hold's ignore
-\ takes, and records the change, the flag true for the default: q's answer, or
-\ the lock's errno negated.
+\ takes, and records the change, the flag true for the default: q's answer.
 : CHANGE-SIGPIPE ( [ -- n ] bool -- n ) {: q dfl:bool :}
    [: q execute  dfl RECORD-CHANGE ;] SIGPIPE-LOCKED ;
 
-\ Runs the fork with SIGPIPE-LOCK held, so no child copies an action whose
-\ change is not yet counted; parent and child each unlock their own copy: the
-\ fork's answer, or the lock's errno negated.
+\ Runs the fork under SIGPIPE-LOCK, so no child copies an uncounted change;
+\ parent and child each unlock their own copy: the fork's answer.
 : ACROSS-FORK ( [ -- n ] -- n )
    SIGPIPE-LOCKED ;
 

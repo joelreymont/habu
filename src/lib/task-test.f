@@ -637,14 +637,34 @@ FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
    s" SPOIL F TASK:GET" SB-APPEND TASK-LF
    SB$ ;
 
+\ The source ends the process with EXIT-STATUS:SYSTEM, printing nothing and
+\ naming the failed call on stderr.
+: TASK-EXPECT-SYSTEM ( str str -- ) {: src:str why:str :}
+   src EXIT-STATUS:SYSTEM TASK-RUN-EXITS {: outu:len erru:len :}
+   outu LEN>N 0 T=
+   TASK-ERR erru LEN>N >str why STR:CONTAINS? TTRUE ;
+
 \ GET on a broken mutex ends the process: a caller's cleanup would free records
 \ still linked. A Windows SRW lock has no failure.
 : TASK-TEST-BROKEN-GET ( -- )
    HB-TARGET-WINDOWS? if exit then
-   TASK-BROKEN-GET$ EXIT-STATUS:SYSTEM TASK-RUN-EXITS {: outu:len erru:len :}
-   outu LEN>N 0 T=
-   TASK-ERR erru LEN>N >str s" task: an OS mutex failed to lock or unlock"
-   STR:CONTAINS? TTRUE ;
+   TASK-BROKEN-GET$ s" task: locking a facility failed" TASK-EXPECT-SYSTEM ;
+
+\ A program posting a semaphore already at SEM_VALUE_MAX.
+: TASK-SIGNAL-PAST-MAX$ ( -- str )
+   SB-RESET
+   s" require src/lib/task.f" SB-APPEND TASK-LF
+   s" TASK:SEMAPHORE S" SB-APPEND TASK-LF
+   s" $7FFFFFFF S TASK:SEMAPHORE-INIT" SB-APPEND TASK-LF
+   s" S TASK:SIGNAL-SEM" SB-APPEND TASK-LF
+   SB$ ;
+
+\ glibc and Windows reject a post past SEM_VALUE_MAX; a Mach semaphore's
+\ limit is not measured.
+: TASK-TEST-SIGNAL-PAST-MAX ( -- )
+   HB-TARGET-MACOS? if exit then
+   TASK-SIGNAL-PAST-MAX$ s" task: posting a semaphore failed"
+   TASK-EXPECT-SYSTEM ;
 
 : TASK-TEST-TASK-CREATES ( -- )
    TASK-CREATES$ s" --> <input>:6:15" TASK-EXPECT-KEPT ;
@@ -3155,6 +3175,7 @@ HB-TARGET-LINUX? 0= [if]
    TASK-TEST-TASK-COMPILES
    TASK-TEST-FRAMED-COMPILES
    TASK-TEST-BROKEN-GET
+   TASK-TEST-SIGNAL-PAST-MAX
    TASK-TEST-TASK-CREATES
    TASK-TEST-TASK-ALLOTS
    TASK-TEST-TYPES-WL
