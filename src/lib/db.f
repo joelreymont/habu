@@ -297,9 +297,8 @@ TYPED-VARIABLE MAPS ^map SCRATCH-ONLY \ the first map, NULL-PTR for none
 \ Runs body holding the TASK:FACILITY at f, halts deferred so none cuts it.
 \ Not reentrant: a GATE-HELD of f inside body gives f back as it returns.
 : GATE-HELD ( R ^n [ R -- S ] -- S ) {: f:^n body :}
-   TASK:DEFER-ENTER
-   [: f TASK:GET body execute ;]
-   [: [: f TASK:RELEASE ;] [: TASK:DEFER-LEAVE ;] finally ;] finally ;
+   TASK:DEFER-ENTER f TASK:GET
+   body [: f TASK:RELEASE TASK:DEFER-LEAVE ;] finally ;
 : GATED ( R [ R -- S ] -- S ) {: body :} MAP-GATE body GATE-HELD ;
 
 \ Pages of an extent for page id: twice id, past the file's end; on Windows,
@@ -2550,7 +2549,7 @@ private
    token  token st DB-SLOT drop FS:TRY-STAT 0= if false exit then
    FS:STAT-DEV@ m MAP-DEV @ = FS:STAT-INO@ m MAP-INO @ = and ;
 \ Ends db's shadow: kept as db's map when it is the selected pair's, else
-\ freed with its last pin. Its one throw is a gate's E-TASK-THREAD.
+\ freed with its last pin.
 : SETTLE-SHADOW ( ^session -- ) {: st:^ :}
    st SESSION-DB @ {: db:^database :}
    [: db DATABASE-SHADOW @ NULLABLE:NONE db DATABASE-SHADOW ! ;] GATED
