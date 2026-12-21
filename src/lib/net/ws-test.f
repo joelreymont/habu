@@ -9,8 +9,7 @@
 \ Each frame the client sends or reads one at a time is one transcript line:
 \ direction, opcode (`+` when more fragments follow), length, and the payload in
 \ hex or, past HEX-MAX bytes, as the sum of its bytes. Pushes log no frame. The
-\ transcript is written to a file under TMPDIR, read back and compared whole
-\ with WANT$.
+\ transcript is compared whole with WANT$.
 
 require src/lib/net/http-arena.f
 require src/lib/net/http-response.f
@@ -178,7 +177,6 @@ RAW-CAP SPAN-BUFFER: RAW-BUF
 SOCKADDR-N SPAN-BUFFER: PEER-SA  \ the server's address, for DIAL-SMALL's connect
 SCRIPT-CAP SPAN-BUFFER: SCRIPT-BUF  \ the transcript this run captured
 SCRIPT-CAP SPAN-BUFFER: WANT-BUF    \ the transcript this file expects
-SCRIPT-CAP SPAN-BUFFER: BACK-BUF    \ the transcript read back from its file
 ERR-CAP SPAN-BUFFER: ERR-BUF        \ what WS wrote to stderr, read back
 ERR-CAP SPAN-BUFFER: ERR-WANT       \ the lines this file expects there
 $20 constant ID-CAP               \ room for one request id
@@ -242,8 +240,6 @@ create STRAY-BUF PATH-CAP allot
 variable STRAY-U
 create ERR-PATH-BUF PATH-CAP allot
 variable ERR-PATH-U
-create SCRIPT-PATH-BUF PATH-CAP allot
-variable SCRIPT-PATH-U
 STRAYS TYPED-BUFFER STRAY-FD n    \ descriptors on one file, taking the numbers a stop gave back
 CROWD TYPED-BUFFER CONNS TCP4:connection    \ the client connections a case holds open at once
 TASK:SEMAPHORE ACCEPTED           \ the route has kept its outcome
@@ -1405,7 +1401,6 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 \ the socket's handle and the code.
 : THROW-CASE ( -- )
    s" a throwing handler" SECTION
-   s" build" FS:MAKE-DIRS
    0 ERR-WANT-U !
    ERR-PATH$ STDERR:CAPTURE
    [: THROWING ;] [: STDERR:;CAPTURE ;] finally
@@ -2254,17 +2249,12 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" < end of stream" W
    s" == the server's kill of a route that accepted" W ;
 
-: SCRIPT-PATH$ ( -- str )
-   SCRIPT-PATH-BUF SCRIPT-PATH-U @ >str ;
-
-\ The artifact as another reader will find it: read back from its file and
-\ compared whole with the transcript this file expects.
+\ The transcript this run captured, compared whole with the one this file
+\ expects.
 : TRANSCRIPT-CASE ( -- )
    s" the transcript" T-LABEL
-   SCRIPT-PATH$ SCRIPT$ FS:WRITE-ALL
-   SCRIPT-PATH$ BACK-BUF SPAN:$ str> FS:READ-ALL {: got:n :}
    WANT-TRANSCRIPT
-   BACK-BUF got SPAN:TAKE SPAN:$ WANT$ T$= ;
+   SCRIPT$ WANT$ T$= ;
 
 
 \ Each run's own files, so runs in one tree share none.
@@ -2272,8 +2262,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" ws-test" FS:MKTEMP-DIR {: dir:str :}
    dir FS:CLEANUP-TREE+
    dir s" stray.txt" STRAY-BUF FS:JOIN-PATH STRAY-U !
-   dir s" stderr.txt" ERR-PATH-BUF FS:JOIN-PATH ERR-PATH-U !
-   dir s" transcript.txt" SCRIPT-PATH-BUF FS:JOIN-PATH SCRIPT-PATH-U ! ;
+   dir s" stderr.txt" ERR-PATH-BUF FS:JOIN-PATH ERR-PATH-U ! ;
 
 : FILL-BUFFERS ( -- )
    BUF-CAP 0 ?do i 31 * 7 + >U8 PATTERN i SPAN:U8! loop

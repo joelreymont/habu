@@ -24,7 +24,7 @@ SUITE cross-engine-build
 ;SUITE
 
 \ RFC 6455 connections on the HTTP server, spoken to by a Habu client over
-\ TCP4; writes its transcript to a file and compares it whole.
+\ TCP4; compares its transcript whole.
 SUITE websocket
    src/lib/net/ws-test.f
 ;SUITE
