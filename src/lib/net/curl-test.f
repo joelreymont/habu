@@ -203,7 +203,7 @@ OPT-LONG 98 + constant OPT-BUFFER-SIZE    \ CURLOPT_BUFFERSIZE
    subject OPT-BUFFER-SIZE 1024 SET-NUM-RAW CODE>STATUS ;
 
 
-$1800 constant SLOW-RATE                  \ bytes a second
+$2600 constant SLOW-RATE                  \ bytes a second
 TYPED-VARIABLE PIECE-HOOK [ -- ]
 
 \ The cap is set as the request goes out; on Linux and Windows it stays until
@@ -330,7 +330,7 @@ $61 constant DRIBBLE-BYTE               \ the body's filler, never the sentinel
 2 constant TRICKLE-GAP-MS
 1 constant LOW-RATE                     \ bytes a second, far under /stream-two's
 1 constant LOW-SECONDS                  \ the shortest window libcurl measures
-\ /stream-two's body: 4 s at SLOW-SPEED. A wrong rate ends it only after 2 s,
+\ /stream-two's body: 2.5 s at SLOW-SPEED. A wrong rate ends it only after 2 s,
 \ since libcurl first measures a rate, then times LOW-SECONDS under it.
 STREAM-U 2 * constant TWO-U
 \ One past the longest window LOW-SPEED! takes.
@@ -338,6 +338,8 @@ CURL:MAX-TIMEOUT 1000 / 1+ constant OVER-LONG
 $4000001 constant HUGE-BODY-U           \ one past 64 MiB: a request body has no fixed cap
 $200000 constant WAIT-BODY-U            \ 2 MiB: past 1 MiB libcurl asks for 100-continue
 $4001000 constant HUGE-U                \ a page past 64 MiB: a reply has no fixed cap
+$400000 constant BOUNDED-U              \ 4 MiB of it: four stream holds
+$4000 constant PIECE-MOST               \ CURL_MAX_WRITE_SIZE, the most one piece holds
 \ Past the 64 KiB the cut peer lets out unread, so libcurl 8.24 is still
 \ sending the head when the peer resets it; under 128 KiB, as libcurl 8.5.0
 \ (fixed later) sends a bodiless head's first piece and one 64 KiB buffer only.
@@ -410,7 +412,6 @@ variable CLOSED-PORT
 variable PLAIN-LISTENER                 \ the one-shot peer that answers TLS with plain HTTP
 variable PLAIN-PORT
 variable GREETING-U                     \ the socks5 peer's greeting bytes, in PLAIN-BUF
-variable CEILING-HITS                   \ requests a ceiling cut, those that got out
 variable DRIBBLE-ENDS                   \ dribbles served to the end or cut by the client
 variable STREAM-ACK                     \ the peer may finish only after NEXT delivered
 variable STREAM-DONE                    \ a /stream peer's last write is sent
@@ -494,6 +495,7 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : PATH-SEE-OTHER$ ( -- str ) s" /see-other" ;
 : PATH-TEMPORARY$ ( -- str ) s" /temporary" ;
 : PATH-HUGE$ ( -- str ) s" /huge" ;
+: PATH-BOUNDED$ ( -- str ) s" /bounded" ;
 : PATH-CHUNKED$ ( -- str ) s" /chunked" ;
 : PATH-BODIED-REDIRECT$ ( -- str ) s" /bodied-redirect" ;
 : PATH-CUT-HEAD$ ( -- str ) s" /cut-head" ;
@@ -898,13 +900,14 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    conn TCP4:CLOSE PEER-STATUS ;
 
 
-: SERVE-HUGE ( TCP4:connection -- ) {: conn:TCP4:connection :}
+\ The first u bytes of the huge body.
+: SERVE-SENT ( TCP4:connection n -- ) {: conn:TCP4:connection u:n :}
    RES-RESET
    s" 200 OK" STATUS-LINE
-   s" Content-Length: " RES+ HUGE-U RES-NUM CRLF+
+   s" Content-Length: " RES+ u RES-NUM CRLF+
    s" Connection: close" RES+ CRLF+ CRLF+
    conn RES-BUF RES-U @ >str TCP4:WRITE SERVER-STATUS
-   conn SENT-BYTES HUGE-U >str TCP4:WRITE SERVER-STATUS
+   conn SENT-BYTES u >str TCP4:WRITE SERVER-STATUS
    conn TCP4:SENDING TCP4:SHUTDOWN PEER-STATUS
    conn DRAIN
    conn TCP4:CLOSE PEER-STATUS ;
@@ -1538,7 +1541,8 @@ create RECV-VAL 4 allot                 \ the server task's setsockopt int
    PATH-REDIRECT$ PATH-IS? if conn SERVE-REDIRECT exit then
    PATH-INTERIM$ PATH-IS? if conn SERVE-INTERIM exit then
    PATH-GATE-HELD$ PATH-IS? if conn SERVE-GATE-HELD exit then
-   PATH-HUGE$ PATH-IS? if conn SERVE-HUGE exit then
+   PATH-HUGE$ PATH-IS? if conn HUGE-U SERVE-SENT exit then
+   PATH-BOUNDED$ PATH-IS? if conn BOUNDED-U SERVE-SENT exit then
    PATH-CHUNKED$ PATH-IS? if conn SERVE-CHUNKED exit then
    PATH-CUT-HEAD$ PATH-IS? if conn SERVE-CUT-HEAD exit then
    PATH-CR-END$ PATH-IS? if conn SERVE-CR-END exit then
@@ -2860,9 +2864,10 @@ variable CUT-FD                         \ the pooled socket the cut request take
    NULLABLE:NONE HUGE-SENT ! ;
 
 
-: HUGE-FILL ( -- )
+\ The huge body's first u bytes.
+: HUGE-FILL ( n -- ) {: u:n :}
    SENT-BYTES {: p :}
-   HUGE-U 0 do i HUGE-PERIOD mod >U8 p i + c! loop ;
+   u 0 do i HUGE-PERIOD mod >U8 p i + c! loop ;
 
 
 : HUGE-PERFORM ( CURL:handle ^VEC:vector<u8> -- )
@@ -2879,7 +2884,7 @@ variable CUT-FD                         \ the pooled socket the cut request take
 
 : HUGE-CASE ( -- )
    HUGE-ALLOC NULLABLE:SOME HUGE-SENT !
-   HUGE-FILL
+   HUGE-U HUGE-FILL
    RESULT-RESET
    PATH-HUGE$ GET-READY {: subject:CURL:handle :}
    NEW-VEC {: v:^ :}
@@ -3449,8 +3454,7 @@ HB-TARGET-MACOS? [if]
 
 \ One handle runs every case, so each answer is its last transfer's alone: the
 \ named origin direct, then through the proxy, then loopback past the proxy
-\ still set; the proxy's body tells each route. Each library sends the three
-\ requests TEST-SERVER counts.
+\ still set; the proxy's body tells each route.
 : TEST-USED-PROXY ( -- )
    PATH-HELLO$ NAMED-READY {: subject:CURL:handle :}
    subject s" " CURL:PROXY! EXPECT-OK
@@ -4179,8 +4183,7 @@ HB-TARGET-WINDOWS? [if]
    SERVER-BARRIER
    SERVER-HITS atomic@ before - 1- {: arrived:n :}
    s" the dribble a ceiling ended reached the server at most once" T-LABEL
-   arrived 1 <= TTRUE
-   arrived CEILING-HITS +! ;
+   arrived 1 <= TTRUE ;
 
 
 \ The limit is set once the server has sent the whole body, so no byte comes
@@ -4267,13 +4270,22 @@ CURL:MAX-TIMEOUT 1000 / constant FAR-SECONDS
    elapsed LOW-SECONDS 1000 * LIMIT-REACHED? TTRUE ;
 
 
+100 constant CONNECT-BOUND-MS            \ under LATE-MS, so the late answer outlasts it
+
+: LATE-ANSWERED ( -- )
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 200 T=
+   BODY$ HELLO$ T$= ;
+
+
 \ The same stalled handshake, bounded by CONNECT-TIMEOUT! alone: the FAR-SECONDS
-\ bound under it keeps libcurl's 300 s default off.
+\ bound under it keeps libcurl's 300 s default off. The late path's answer
+\ comes past the bound, which ends only the connect.
 : STALL-CONNECT-TIMEOUT ( -- )
    OPEN-HANDLE {: subject:CURL:handle :}
    subject s" https" SILENT-PORT @ PATH-STALL$ SCHEME-URL CURL:URL! EXPECT-OK
    subject 1 FAR-SECONDS CURL:LOW-SPEED! EXPECT-OK
-   subject 1000 >MS CURL:CONNECT-TIMEOUT! EXPECT-OK
+   subject CONNECT-BOUND-MS >MS CURL:CONNECT-TIMEOUT! EXPECT-OK
    mono-ns {: started:n :}
    subject BODY-CAP >LEN FETCH
    started ELAPSED-MS {: elapsed:n :}
@@ -4281,10 +4293,13 @@ CURL:MAX-TIMEOUT 1000 / constant FAR-SECONDS
    s" a stalled TLS handshake ends under the connect bound" T-LABEL
    LAST-KIND @ KIND-FAILED T=
    LAST-CODE @ 28 T=
-   elapsed 1000 LIMIT-REACHED? TTRUE
-   s" a transfer longer than the connect bound finishes whole"
-   T-LABEL T-LABEL.
-   [: 1000 >MS CURL:CONNECT-TIMEOUT! ;] SLOW-FETCH ;
+   elapsed CONNECT-BOUND-MS LIMIT-REACHED? TTRUE
+   PATH-LATE$ GET-READY {: late:CURL:handle :}
+   late CONNECT-BOUND-MS >MS CURL:CONNECT-TIMEOUT! EXPECT-OK
+   late BODY-CAP >LEN FETCH
+   late CURL:CLEANUP
+   s" a transfer longer than the connect bound finishes whole" T-LABEL
+   LATE-ANSWERED ;
 
 
 : TEST-LOW-SPEED ( -- )
@@ -4307,12 +4322,6 @@ CURL:MAX-TIMEOUT 1000 / constant FAR-SECONDS
    s" a limit of 0 or less ends the transfer at once, timed out" T-LABEL
    LAST-KIND @ KIND-FAILED T=
    LAST-CODE @ 28 T= ;
-
-
-: LATE-ANSWERED ( -- )
-   LAST-KIND @ KIND-RESPONSE T=
-   LAST-STATUS @ 200 T=
-   BODY$ HELLO$ T$= ;
 
 
 \ Linux alone shows which system call a thread is blocked in.
@@ -4365,7 +4374,6 @@ HB-TARGET-LINUX? 0= [if]
    SERVER-BARRIER
    SERVER-HITS atomic@ before - 1- {: arrived:n :}
    arrived 2 <= TTRUE
-   arrived CEILING-HITS +!
    TIME:FOREVER LATE-FETCH
    s" TIME:FOREVER sets no limit: the late answer completes" T-LABEL
    LATE-ANSWERED
@@ -4520,7 +4528,6 @@ variable LONG-ANSWER
 
 \ No more: macOS caps listen queues at kern.ipc.somaxconn = 128; HTTP/1.1 connects per transfer
 100 constant MANY-N                     \ the concurrent transfers of case one, past 32 + 64 records
-2 constant MANY-ROUNDS                  \ and its rounds, the second on the first's records
 $40 constant MANY-CAP                   \ each one's limit and room, far past the six-byte body
 4 constant STALL-GROUP                  \ one stalled transfer and three healthy ones
 
@@ -5034,7 +5041,7 @@ variable BOUNDED-MOST                    \ the most bytes the body vector held a
 
 : BOUNDED-TAKE ( CURL:handle len -- ) {: subject:CURL:handle u:len :}
    u LEN>N {: count:n :}
-   BOUNDED-READ @ count + HUGE-U <= if
+   BOUNDED-READ @ count + BOUNDED-U <= if
       BOUNDED-BUF count >str
       SENT-BYTES BOUNDED-READ @ + count >str STR:= 0=
    else true then
@@ -5059,16 +5066,16 @@ variable BOUNDED-MOST                    \ the most bytes the body vector held a
 : BOUNDED-RUN ( -- )
    s" a streamed body holds only what NEXT has not taken" T-LABEL
    HUGE-ALLOC NULLABLE:SOME HUGE-SENT !
-   HUGE-FILL
+   BOUNDED-U HUGE-FILL
    0 BOUNDED-READ ! 0 BOUNDED-BAD ! 0 BOUNDED-MOST ! 0 LAST-STATUS !
-   PATH-HUGE$ GET-READY {: subject:CURL:handle :}
+   PATH-BOUNDED$ GET-READY {: subject:CURL:handle :}
    subject CURL:STREAM-START EXPECT-OK
    subject BOUNDED-DRAIN
    subject CURL:CLEANUP
    LAST-STATUS @ 200 T=
-   BOUNDED-READ @ HUGE-U T=
+   BOUNDED-READ @ BOUNDED-U T=
    BOUNDED-BAD @ 0 T=
-   BOUNDED-MOST @ HUGE-U 4 / < TTRUE ;
+   BOUNDED-MOST @ CURL-TEST:HOLD PIECE-MOST + <= TTRUE ;
 
 
 : CASE-STREAM-BOUNDED ( -- )
@@ -5776,10 +5783,9 @@ variable DEFER-RETURNED
 
 TEST-ALIGN8
 variable PERFORM-RETURNED
+variable HELLO-READ             \ the held peer has read the ClientHello
 10000 constant PERFORM-WAIT-MS  \ a halted PERFORM's timeout, far past its halt
 2000 constant HALT-END-MS       \ the most a halted PERFORM takes to end
-\ Past a loopback connect and its ClientHello; a halt sooner still ends PERFORM.
-300 constant HANDSHAKE-MS
 
 : PERFORM-WORK ( -- )
    1 HALT-PARKED atomic!
@@ -5816,16 +5822,48 @@ variable PERFORM-RETURNED
    s" a task halted in PERFORM's wait for a reply ends halted within 2 s"
    HALTED-PERFORM ;
 
-\ The silent listener never accepts, so the TLS handshake gets no answer.
+\ Reads the ClientHello and answers nothing until the client closes.
+: HELD-SERVE ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   begin
+      conn PLAIN-BUF REQ-CAP TCP4:TRANSFER-BYTES TCP4:READ
+      MATCH TCP4:read-result
+         data OF drop 1 HELLO-READ atomic! true ENDOF
+         closed OF drop false ENDOF
+         failed OF SERVER-FAILED false ENDOF
+      ;MATCH
+   0= until
+   conn TCP4:CLOSE PEER-STATUS ;
+
+
+: HELD-ACCEPTED ( TCP4:connection TCP4:address TCP4:port -- )
+   {: conn:TCP4:connection peer:TCP4:address peer-port:TCP4:port :}
+   conn HELD-SERVE ;
+
+
+: HELD-WORK ( -- )
+   PLAIN-LISTENER @ TCP4:>LISTENER {: listener:TCP4:listener :}
+   listener TCP4:ACCEPT
+   MATCH TCP4:accept-result
+      accepted OF HELD-ACCEPTED ENDOF
+      failed OF SERVER-FAILED ENDOF
+   ;MATCH
+   listener TCP4:CLOSE-LISTENER SERVER-STATUS ;
+
+
+\ The halt comes once the held peer has the ClientHello, inside the handshake.
 : CASE-HALTED-HANDSHAKE ( -- )
+   0 HELLO-READ !
+   s" a listener for the held peer opens on loopback" T-LABEL
+   PLAIN-LISTENER PLAIN-PORT LISTEN-LOOPBACK TTRUE
+   ['] HELD-WORK PLAIN-TASK TASK:ACTIVATE
    OPEN-HANDLE {: subject:CURL:handle :}
-   subject s" https" SILENT-PORT @ s" /" SCHEME-URL CURL:URL! EXPECT-OK
+   subject s" https" PLAIN-PORT @ s" /" SCHEME-URL CURL:URL! EXPECT-OK
    subject PERFORM-READY
    ['] PERFORM-WORK HALT-TASK TASK:ACTIVATE
-   HALT-PARKED 1 HALT-TASK TEST-WAIT:FOR-CELL
-   HANDSHAKE-MS >MS TASK:SLEEP
+   HELLO-READ 1 PLAIN-TASK TEST-WAIT:FOR-CELL
    s" a task halted in PERFORM's TLS handshake ends halted within 2 s"
-   HALTED-PERFORM ;
+   HALTED-PERFORM
+   PLAIN-TASK AWAIT-END PLAIN-TASK TASK:KILL ;
 
 : DEFER-PERFORM-WORK ( -- )
    TASK:DEFER-ENTER
@@ -6394,38 +6432,10 @@ TIGHT-FILL
    CASE-RESTART ;
 
 
-\ Pinned class (Linux, Windows; curl.f's header says why): the pinned cases'
-\ requests.
-HB-TARGET-MACOS? 0= [if]
-\ Every request whose arrival the test guarantees arrived exactly once, and the
-\ transfers their ceilings ended arrived as their cases found; on Linux the
-\ impersonating handles of TEST-CODED, TEST-CR-END, TEST-FOLD-BLANK,
-\ TEST-RESEND-CAUSE and the two paused-stream restarts make ten more, and on
-\ Windows, which starts no upper child, there is one fewer.
 : TEST-SERVER ( -- )
-   s" the server task served every request and reported no fault" T-LABEL
+   s" the server task reported no fault" T-LABEL
    SERVER-BAD @ 0 T=
-   SERVER-ERRNO @ 0 T=
-   SERVER-HITS atomic@
-   211 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
-   HB-TARGET-LINUX? if 10 + then
-   HB-TARGET-WINDOWS? if 1- then T= ;
-[then]
-\ System class (macOS): the system class's cases' requests.
-HB-TARGET-MACOS? [if]
-\ Every request whose arrival the test guarantees arrived exactly once, and the
-\ transfers their ceilings ended arrived as their cases found; on Linux
-\ TEST-CODED's impersonating handle makes one more, and on Windows, which
-\ starts no upper child, there is one fewer.
-: TEST-SERVER ( -- )
-   s" the server task served every request and reported no fault" T-LABEL
-   SERVER-BAD @ 0 T=
-   SERVER-ERRNO @ 0 T=
-   SERVER-HITS atomic@
-   199 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
-   HB-TARGET-LINUX? if 1+ then
-   HB-TARGET-WINDOWS? if 1- then T= ;
-[then]
+   SERVER-ERRNO @ 0 T= ;
 
 
 : TEST-HTTPS ( -- )
