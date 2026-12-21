@@ -2826,7 +2826,8 @@ Comparing a change's run time: [debugging.md](debugging.md#timing-a-change)
 - **`s" "` is empty**, not one space; emit byte `32` or a `*-SP` helper for a
   literal space.
 - **Query a wordlist with `s" WORD" get-current search-wl`**: the xt, or zero.
-  Built native images provide no `find-name`, `defined` or `[defined]`.
+  Habu has no `find-name`, `defined` or `[defined]`; `s" WORD" scope-find`
+  answers the name's binding through the search order.
 - **Fallible value-returning scanners validate first**: range and schema checks
   that `throw` go in a `--` helper, and the value-returning word's remaining
   path structurally returns its outputs; a final throw-only fallback in a `--
