@@ -10,8 +10,6 @@ require src/lib/db.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/string.f
-require src/lib/task.f
-require src/lib/time.f
 require src/lib/test/wait.f
 
 package DB-GC-TEST
@@ -101,10 +99,7 @@ variable COPY-ROOT-U
 : CHURN ( -- )
    STORE [: 513 0 do dup i STEP loop drop ;] DB:WITH-SESSION ;
 : WAIT-SWITCH ( -- )
-   400 0 do
-      ROOT$ FS:FILE-SIZE 32 = PAGES$ FS:EXISTS? 0= and if unloop exit then
-      10 >MS TASK:SLEEP
-   loop false CHECK ;
+   [: ROOT$ FS:FILE-SIZE 32 = PAGES$ FS:EXISTS? 0= and ;] TEST-WAIT:POLL ;
 : CURRENT ( -- ) STORE [: [: AFTER EXPECT ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;
 \ This process's mappings of path: /proc/self/maps names each one's file,
 \ with " (deleted)" after a removed one.

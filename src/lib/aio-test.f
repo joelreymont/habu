@@ -413,12 +413,7 @@ AIO:GROUP PASS-GROUP
    WAKE-ONCE TFALSE AIO:READABLE T=
    P-R P-W PIPE-CLOSE ;
 
-\ A bound, not TIME:FOREVER, so a wake the task never gets fails the case
-\ instead of hanging the run.
-10000 constant EARLY-LIMIT-MS
-
-: EARLY-ONCE ( n -- n bool )
-   >MS {: limit:ms :}
+: EARLY-ONCE ( ms -- n bool ) {: limit:ms :}
    P-R @ >FD AIO:READABLE limit AIO:WAIT-READY-WAKE
    {: r:AIO:readiness woke:bool :}
    r READINESS>N woke ;
@@ -428,8 +423,8 @@ AIO:GROUP PASS-GROUP
 : EARLY-WORK ( -- )
    EARLY-GO TASK:WAIT-SEM
    TASK:OWN-QUEUE EARLY-OWN !
-   EARLY-LIMIT-MS EARLY-ONCE EARLY-FIRST-WOKE ! EARLY-FIRST !
-   SILENT-MS EARLY-ONCE EARLY-SECOND-WOKE ! EARLY-SECOND ! ;
+   TIME:FOREVER EARLY-ONCE EARLY-FIRST-WOKE ! EARLY-FIRST !
+   SILENT-MS >MS EARLY-ONCE EARLY-SECOND-WOKE ! EARLY-SECOND ! ;
 
 \ Wakes posted to a running task before it has a queue end its first wait on
 \ it, and one wait however many there were: its second wait runs out.

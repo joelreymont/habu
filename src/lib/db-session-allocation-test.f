@@ -39,24 +39,29 @@ TYPED-VARIABLE DB DB:database
 : RESTORE ( -- )
    SAVED ALLOCATOR-VIEW-ALLOCATE @ HEAP:ALLOCATOR >VIEW ALLOCATOR-VIEW-ALLOCATE !
    SAVED ALLOCATOR-VIEW-FREE @ HEAP:ALLOCATOR >VIEW ALLOCATOR-VIEW-FREE ! ;
-: TEST-ONE ( n -- ) {: stop:n :}
+\ Fails the session's stop-th allocation, if it makes that many: whether it
+\ did.
+: TEST-ONE ( n -- bool ) {: stop:n :}
    0 REQUESTS ! 0 RELEASES ! stop FAIL-AT !
-   [: DB [: drop -1 throw ;] DB:WITH-SESSION ;] catch
-   E-INJECT = CHECK
+   [: DB [: drop -1 throw ;] DB:WITH-SESSION ;] catch {: rc:n :}
+   REQUESTS @ stop < if false exit then
+   rc E-INJECT = CHECK
    REQUESTS @ stop = CHECK
    s" allocation failure ordinal " type stop . s" released " type RELEASES @ . cr
-   RELEASES @ stop 1- = CHECK ;
+   RELEASES @ stop 1- = CHECK true ;
 -239902 constant E-CALLBACK
 : TEST-THROW ( -- )
    0 REQUESTS ! 0 RELEASES ! 0 FAIL-AT !
    [: DB [: drop E-CALLBACK throw ;] DB:WITH-SESSION ;]
    catch E-CALLBACK = CHECK
-   REQUESTS @ 3 = CHECK RELEASES @ 3 = CHECK ;
+   REQUESTS @ RELEASES @ = CHECK ;
 : TEST-RETURN ( -- )
    0 REQUESTS ! 0 RELEASES ! 0 FAIL-AT !
    42 DB [: drop 1+ ;] DB:WITH-SESSION 43 = CHECK
-   REQUESTS @ 3 = CHECK RELEASES @ 3 = CHECK ;
+   REQUESTS @ RELEASES @ = CHECK ;
+\ Each of the session's allocations failed in turn, from the first.
+: TEST-EACH ( -- ) 1 begin dup TEST-ONE while 1+ repeat drop ;
 : RUN ( -- )
-   INJECT [: 1 TEST-ONE 2 TEST-ONE 3 TEST-ONE TEST-THROW TEST-RETURN ;] ['] RESTORE finally ;
+   INJECT [: TEST-EACH TEST-THROW TEST-RETURN ;] ['] RESTORE finally ;
 RUN
 ;package

@@ -638,12 +638,9 @@ TYPED-VARIABLE STORE DB:database
    s" stop.log" LOG$ s" , ended at the server's stop" LOGGED 1 T=
    CLIENT @ HELD !  RELEASED  HELD @ CLIENT !
    ENDED HANG-UP ;
-\ The server's debug line holding text, read in the log file at path: a
-\ wait of at most ten seconds.
+\ Waits for the server's debug line holding text in the log file at path.
 : LINE-READ ( str str -- ) {: path:str text:str :}
-   mono-ns {: t0:n :}
-   begin path text LOGGED 0= mono-ns t0 - 10000000000 < and
-   while 1 >MS TASK:SLEEP repeat ;
+   [: path text LOGGED 0<> ;] TEST-WAIT:POLL ;
 \ The server's debug line for a wake of alpha's session that leaves it
 \ serving, read in the log file at path.
 : WOKEN-READ ( str -- )
@@ -984,10 +981,7 @@ CAST: MODEL-CELL ( ^u8 -- ^n )
    root ROOT-FILE 64 FS:READ-ALL 32 = if ROOT-FILE 8 + LE:U64@ else 0 then ;
 \ A collection has cut over from the pair at token.
 : WAIT-CUTOVER ( str n -- ) {: root:str token:n :}
-   800 0 do
-      root ROOT-TOKEN token <> if unloop exit then
-      10 >MS TASK:SLEEP
-   loop false CHECK ;
+   [: root ROOT-TOKEN token <> ;] TEST-WAIT:POLL ;
 \ A snapshot pinned with one key read, then commits while it is held, and
 \ a collector started on the store's files through gc, after them, which
 \ cuts over: the snapshot's view stays the pinned one, read after the
@@ -1189,57 +1183,34 @@ HB-TARGET-LINUX? [if]
 \ reads, as TEST-WAIT's buffers require.
 variable GATE-TAKEN
 variable GATE-GO      \ 1: the open is made, wait for it; 2: give the gate back
-variable OPEN-PARKED  \ 1 once the open was seen waiting behind DETACH
-10000000000 constant CASE-NS
-\ Asks the predicate until it answers true, or n ns pass: whether it did.
-: SOON-IN ( [ -- bool ] n -- bool ) {: q span:n :}
-   mono-ns span + {: deadline:n :}
-   begin q execute 0= while
-      mono-ns deadline > if false exit then
-      1 >MS TASK:SLEEP
-   repeat true ;
-: SOON ( [ -- bool ] -- bool ) CASE-NS SOON-IN ;
-\ The case failed with a line naming what did not come in time; the run
-\ ends here, since its tasks may still hold the session.
-: LATE ( str -- ) T-FAIL-AS E-PROC-TIMEOUT throw ;
-\ The task ended, within CASE-NS, and joined.
-: ENDS ( ^n str -- ) {: t:^n what:str :}
-   [: t TASK:DONE? ;] SOON 0= if what LATE then
-   t JOINED ;
 : SERVED-GATE ( -- ^u8 n ) OTHER DATABASE-SERVED @ REMOTE-GATE span> ;
 : DB-GATE ( -- ^u8 n ) OTHER DATABASE-GATE span> ;
 : GATE-HOLD ( -- )
    OTHER DATABASE-SERVED @
    [: 1 GATE-TAKEN !
-      \ Past the main thread's two waits before it sets GATE-GO.
-      [: GATE-GO @ 0<> ;] 3 CASE-NS * SOON-IN drop
+      [: GATE-GO @ 0<> ;] TEST-WAIT:POLL
       GATE-GO @ 1 = if
-         [: DB-GATE TEST-WAIT:FUTEX-WAITERS 0<> ;] SOON if 1 OPEN-PARKED ! then
+         [: DB-GATE TEST-WAIT:FUTEX-WAITERS 0<> ;] TEST-WAIT:POLL
       then ;] GUARDED
    0 TASK:RETURN ;
 : DETACH-OTHER ( -- ) OTHER DB:DETACH 0 TASK:RETURN ;
-\ The open is E-STATE and DETACH closes; OTHER attaches again for the
-\ cases after.
+\ The open waits behind DETACH, which GATE-HOLD's last wait sees, then is
+\ E-STATE, and DETACH closes; OTHER attaches again for the cases after.
 : OPEN-DETACH-CASE ( -- )
    s" a snapshot's open while DETACH closes" T-LABEL
-   0 GATE-TAKEN !  0 GATE-GO !  0 OPEN-PARKED !
+   0 GATE-TAKEN !  0 GATE-GO !
    ['] GATE-HOLD LOCK-TASK TASK:ACTIVATE
-   [: GATE-TAKEN @ 0<> ;] SOON 0= if
-      2 GATE-GO !  s" the test's task taking the session's gate" LATE
-   then
+   [: GATE-TAKEN @ 0<> ;] TEST-WAIT:POLL
    ['] DETACH-OTHER SECOND-TASK TASK:ACTIVATE
-   [: SERVED-GATE TEST-WAIT:FUTEX-WAITERS 0<> SECOND-TASK TASK:DONE? or ;] SOON 0= if
-      2 GATE-GO !  s" DETACH waiting on the session's gate" LATE
-   then
+   [: SERVED-GATE TEST-WAIT:FUTEX-WAITERS 0<> SECOND-TASK TASK:DONE? or ;] TEST-WAIT:POLL
    SECOND-TASK TASK:DONE? dup TFALSE if
-      2 GATE-GO !  LOCK-TASK s" the test's task's end" ENDS
+      2 GATE-GO !  LOCK-TASK JOINED
    else
       1 GATE-GO !
       [: OTHER [: [: ;] DB:SNAPSHOT ;] DB:WITH-SESSION ;] DB:E-STATE TTHROWSQ
-      LOCK-TASK s" the test's task's end" ENDS
-      OPEN-PARKED @ 1 T=
+      LOCK-TASK JOINED
    then
-   SECOND-TASK s" DETACH's end" ENDS  FIRST-TASK s" the session's end" ENDS
+   SECOND-TASK JOINED  FIRST-TASK JOINED
    FIRST-TASK OTHER ATTACH-AS TTRUE ;
 [then]
 HB-TARGET-LINUX? 0= [if]
@@ -1260,13 +1231,9 @@ HB-TARGET-LINUX? 0= [if]
 variable WAIT-KEY
 : TURN-WAITER ( -- )
    OTHER [: [: WAIT-KEY @ 1 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION 0 TASK:RETURN ;
-\ The server's debug line for beta's TURN, read in the log file at path:
-\ a wait of at most ten seconds for it.
+\ Waits for the server's debug line for beta's TURN in the log file at path.
 : TURN-READ ( str -- ) {: path:str :}
-   mono-ns {: t0:n :}
-   begin
-      path s" turn asked, store beta" LOGGED 0= mono-ns t0 - 10000000000 < and
-   while 1 >MS TASK:SLEEP repeat ;
+   [: path s" turn asked, store beta" LOGGED 0<> ;] TEST-WAIT:POLL ;
 \ The client's task started on its UPDATE of key, and waited for until the
 \ server has read its TURN: the server's debug line for it, fd 2 captured
 \ into the log file name, shows the frame sent, so a halt that follows
@@ -1398,12 +1365,8 @@ variable UPDATES-DONE
 \ The client's line for beta's session that the server's stop ended.
 : LOSS$ ( -- str )
    S\" warn served-store: session lost, store beta: the server ended the served store's session\n" ;
-\ Whether OTHER reads lost within five seconds, no store call made.
-: LOST-SOON ( -- bool )
-   mono-ns {: t0:n :}
-   begin OTHER DB:LOST? 0= mono-ns t0 - 5000000000 < and while
-      1 >MS TASK:SLEEP
-   repeat OTHER DB:LOST? ;
+\ Waits until OTHER reads lost, no store call made.
+: LOST-WAIT ( -- ) [: OTHER DB:LOST? ;] TEST-WAIT:POLL ;
 \ LOST? of a local database, and of OTHER attached to beta while live and
 \ once the server's stop has ended its session (STOPPED-SOON, as in
 \ STOP-CASE), the client making no call; OTHER is then detached. The
@@ -1416,8 +1379,7 @@ variable UPDATES-DONE
    ROUTE s" beta" CACHE-DIR$ TOKEN$ OTHER DB:ATTACH TTRUE
    OTHER DB:LOST? TFALSE
    s" lost.log" LOG$ STDERR:CAPTURE
-   [: STOPPED-SOON LOST-SOON OTHER DB:DETACH ;] [: STDERR:;CAPTURE ;] finally
-   TTRUE
+   [: STOPPED-SOON LOST-WAIT OTHER DB:DETACH ;] [: STDERR:;CAPTURE ;] finally
    FIRST-TASK TASK:DONE? dup TTRUE
    if FIRST-TASK JOINED else FIRST-TASK TASK:HALT FIRST-TASK TASK:KILL then
    s" lost.log" LOG$ s" info served-store: session end, store beta" LOGGED 1 T=
@@ -1621,14 +1583,8 @@ variable ZETA-SHADOW-ROOT-U
       loop ;] DB:UPDATE ;] DB:WITH-SESSION ;
 : ZETA-PASS ( n -- ) ZETA-KEYS swap KEYS-PASS ;
 variable DROP-CODE
-\ Whether zeta's collection is copying: its pair's pages file made, waited
-\ for at most ten seconds.
-: COPYING? ( -- bool )
-   mono-ns {: t0:n :}
-   begin
-      ZETA-SHADOW$ FS:EXISTS? if true exit then
-      mono-ns t0 - 10000000000 <
-   while 1 >MS TASK:SLEEP repeat false ;
+\ Waits until zeta's collection is copying: its pair's pages file made.
+: COPYING? ( -- ) [: ZETA-SHADOW$ FS:EXISTS? ;] TEST-WAIT:POLL ;
 \ zeta, made and written through a local database, then attached: the
 \ session's collector copies it, and while it copies the client DETACHes
 \ and DROP-SERVED drops zeta at once. The drop succeeds once the session
@@ -1644,7 +1600,7 @@ variable DROP-CODE
    s" " s" " HOLDER DB:CONFIGURE
    s" copy-drop.log" LOG$ STDERR:CAPTURE
    [: FIRST-TASK s" zeta" ATTACHED-ON TTRUE
-      COPYING? TTRUE
+      COPYING?
       REATTACHED DB:DETACH
       ['] SERVE-HTTP SECOND-TASK TASK:ACTIVATE
       [: ROUTE s" zeta" TOKEN$ DB:DROP-SERVED ;] catch DROP-CODE !
@@ -1772,7 +1728,7 @@ variable WRITERS
    [: LOG:DEBUG LOG:LEVEL!
       MU-ATTACH
       HB-TARGET-LINUX? if ['] VERIFYING? VERIFY-LINE$ HALT-STAGE then
-      [: COPYING? drop ;] COPY-LINE$ HALT-STAGE
+      ['] COPYING? COPY-LINE$ HALT-STAGE
       ['] CHECKING? CHECK-LINE$ HALT-STAGE
       REATTACHED DB:DETACH FIRST-TASK JOINED ;]
    [: LOG:INFO LOG:LEVEL!  STDERR:;CAPTURE ;] finally

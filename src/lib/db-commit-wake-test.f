@@ -1,6 +1,6 @@
 \ db-commit-wake-test.f - tasks in DB:WAKE-ON-COMMIT, on a store in a fresh
 \ private directory. A waiter parks with a 10 s bound, which only a failure
-\ waits out, and every handshake between tasks is bounded the same way.
+\ waits out; a handshake between tasks has no deadline.
 \ spec/DbCommitWake.tla models the mark these cases run.
 require src/lib/db.f
 require src/lib/adt/result.f
@@ -9,6 +9,7 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/task.f
 require src/lib/time.f
+require src/lib/test/wait.f
 
 package DB-COMMIT-WAKE-TEST
 private
@@ -53,9 +54,8 @@ variable SECOND-HINT
 : READ-VALUE ( ^DB:session -- n )
    [: KEY DB:GET CHECK ;] DB:SNAPSHOT ;
 : MAIN-PUT ( n -- ) STORE [: PUT-VALUE ;] DB:WITH-SESSION ;
-\ Until the cell is set: 10 s, then a failed check.
-: AWAIT ( ^n -- ) {: cell:^n :}
-   1000 0 do cell @ 0<> if unloop exit then 10 >MS TASK:SLEEP loop false CHECK ;
+\ Until the cell is set.
+: AWAIT ( ^n -- ) {: cell:^n :} [: cell @ 0<> ;] TEST-WAIT:POLL ;
 : STARTED ( [ -- ] -- ^n )
    1048576 TASK:NEW {: task:^n :} task TASK:ACTIVATE task ;
 : JOINED ( ^n -- ) {: task:^n :}
@@ -99,7 +99,7 @@ variable SECOND-HINT
    WOKEN @ CHECK MARKED @ CHECK SEEN @ 99 = CHECK A-HINT @ 0= CHECK
    s" a write wakes the waker still linked, not one whose scope ended" type cr ;
 
-\ Two writes while the waiter is busy (TASK:SLEEP takes no wake) set one
+\ Two writes while the waiter is busy (AWAIT's poll takes no wake) set one
 \ mark and post one wake.
 : BUSY ( ^DB:session ^DB:waker -- ) {: st:^ w:^ :}
    1 READY ! WRITTEN AWAIT
