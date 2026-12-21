@@ -616,11 +616,15 @@ variable RESUME-U     \ the thread whose killed COMMIT strace cut, else 0
       1 >MS TASK:SLEEP
    repeat
    CLIENT-TASK TASK:DONE? ;
-\ CLIENT-TASK halted, ending within HALT-NS; else the case fails and the
-\ server goes on, so the task ends. Answers the task's code.
+\ CLIENT-TASK halted, ending within HALT-NS: answers the task's code. Else
+\ the server is killed and reaped, which ends the task's wait on its
+\ connection, the task joined and the case failed, as HALTER does: the
+\ server going on would only fill the trace pipe nothing reads, and stop
+\ in strace's write of it (WRITE-STOP's writes of a commit's pages).
 : HALTED ( -- n )
    HALT-ENDED? 0= if
-      s" the halted task did not end within a second" T-FAIL-AS CONTINUE
+      SERVER-KILLED drop JOINED drop
+      s" the halted task did not end within a second" FAILED
    then JOINED ;
 \ HALTED with the test's standard error in its log, which a loss's warn
 \ line goes to.
