@@ -361,12 +361,6 @@ ENUM opening opened ended late broken stopped ;ENUM
    again ;
 
 
-: CONNECTION-RESET ( ^conn -- ) {: rec:^conn :}
-   0 rec IN-U!
-   0 rec IN-AT!
-   0 rec BODY-AT! ;
-
-
 \ A parsed method is never empty: an empty one was not given.
 : FIELD+ ( str -- ) {: bytes:str :}
    bytes STR:LEN 0= if s" -" LOG:TEXT+ exit then
