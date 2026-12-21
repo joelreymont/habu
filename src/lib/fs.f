@@ -736,8 +736,6 @@ public
 \ length meets dst's on its own first, so a huge one cannot wrap the sum.
 : JOIN-PATH-INTO ( str str SPAN:span<u8> -- n ) {: ps:str ns:str dst :}
    CAUSE-CLEAR
-   s" the parent path's length" ps STR:LEN E-FS-PATH LEN-CHECK
-   s" the name's length" ns STR:LEN E-FS-PATH LEN-CHECK
    dst SPAN:LEN {: cap :}
    s" the parent path" ps STR:LEN cap E-FS-CAPACITY CAP-CHECK
    s" the name" ns STR:LEN cap E-FS-CAPACITY CAP-CHECK

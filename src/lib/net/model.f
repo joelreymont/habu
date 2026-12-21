@@ -1157,19 +1157,10 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    fs STR:LEN REDACTED$ STR:LEN 1+ 2 * + MEM:BYTES-ALLOC-LEN
    [: REDACTED-SCOPE ;] MEM:WITH-BYTES ;
 
-\ Rejects a first text of negative length; the second names it as the
-\ rejection's expected text.
-: REQUIRE-LENGTH ( str str -- )
-   {: s:str ns:str :}
-   s STR:LEN 0< if
-      ns s STR:LEN FMT:INT$ s" pass the text with its length in bytes" CONFIG-REJECT
-   then ;
-
-\ Rejects a first text that is empty or of negative length; the second names
-\ it as the rejection's expected text.
+\ Rejects a first text that is empty; the second names it as the rejection's
+\ expected text.
 : REQUIRE-SOME ( str str -- )
    {: s:str ns:str :}
-   s ns REQUIRE-LENGTH
    s STR:LEN 0= if
       ns s STR:DATA 0 >str s" pass a text of 1 byte or more" CONFIG-REJECT
    then ;
@@ -1410,7 +1401,6 @@ public
 : PURPOSE! ( str ^call -- )
    {: s:str c :}
    c UNPREPARE drop
-   s s" PURPOSE!'s purpose" REQUIRE-LENGTH
    s PURPOSE? 0= if
       s" a purpose with a byte other than a blank or a control" s
       s" name what the call is for" CONFIG-REJECT
@@ -1431,11 +1421,10 @@ public
 \ Text naming the work the call does, as the caller names it, copied into the
 \ call and put into each of its failure lines; empty clears it. It changes no
 \ request, journal input, cache key or record. An idle or prepared call is
-\ required, else E-STATE; a negative length is E-CONFIG.
+\ required, else E-STATE.
 : LOG-NOTE! ( str ^call -- )
    {: s:str c :}
    c REQUIRE-REST
-   s s" LOG-NOTE!'s note" REQUIRE-LENGTH
    s c NOTE-BUF REPLACE$ ;
 
 : BASE-URL? ( str -- bool )
@@ -1490,7 +1479,6 @@ public
 : CACHE-MODE! ( str ^call -- )
    {: s:str c :}
    c UNPREPARE drop
-   s s" CACHE-MODE!'s mode" REQUIRE-LENGTH
    c CACHE-MODE-BYTES {: v:^ :}
    v 0 VEC:RESIZE
    s v VEC:APPEND ;
@@ -1591,14 +1579,11 @@ public
 : PURPOSE-MODEL! ( str str str str ^call -- )
    {: p:str m:str e:str t:str c :}
    c UNPREPARE drop
-   p s" PURPOSE-MODEL!'s purpose" REQUIRE-LENGTH
    p PURPOSE? 0= if
       s" PURPOSE-MODEL!'s purpose with a byte other than a blank or a control"
       p s" name what the purpose's calls are for" CONFIG-REJECT
    then
    m s" PURPOSE-MODEL!'s model" REQUIRE-SOME
-   e s" PURPOSE-MODEL!'s effort" REQUIRE-LENGTH
-   t s" PURPOSE-MODEL!'s service tier" REQUIRE-LENGTH
    p c FIND-PURPOSE 0<> if
       s" a purpose with no entry yet" p
       s" give each purpose one PURPOSE-MODEL! entry" CONFIG-REJECT
@@ -1641,7 +1626,6 @@ public
    c REQUIRE-REST
    c EMBED-MODEL$ STR:LEN 0=
    c MODEL-CALL:EMBEDDING-KIND @ OPENAI <> or if E-STATE throw then
-   s s" EMBEDDING-IDENTITY!'s identity" REQUIRE-LENGTH
    s c IDENTITY-BUF REPLACE$
    construct call-kind embed c REPLAYED? if
       OPTION:NONE c MODEL-CALL:REPLAY-KIND !
@@ -2026,12 +2010,11 @@ private
    0 c MODEL-CALL:PARTS-COUNT ! ;
 
 \ Adds a text part, the request's copy carrying the breakpoint member when the
-\ flag holds; the second text names the first in a rejection.
-: ADD-TEXT ( str bool str ^call -- )
-   {: s:str bp:bool ns:str c :}
+\ flag holds.
+: ADD-TEXT ( str bool ^call -- )
+   {: s:str bp:bool c :}
    c UNPREPARE drop
    c REQUIRE-BUILDING
-   s ns REQUIRE-LENGTH
    construct input-state broken c MODEL-CALL:CHAT-INPUT !
    c PART-COMMA
    s bp c PART-WRITER TEXT-PART
@@ -2051,13 +2034,13 @@ public
 
 : TEXT+ ( str ^call -- )
    {: s:str c :}
-   s false s" TEXT+'s text" c ADD-TEXT ;
+   s false c ADD-TEXT ;
 
 \ TEXT+, the part asking the provider to cache the prompt up to its end. It
 \ leaves the reply, so the journal input and replay, unchanged.
 : CACHE-TEXT+ ( str ^call -- )
    {: s:str c :}
-   s true s" CACHE-TEXT+'s text" c ADD-TEXT ;
+   s true c ADD-TEXT ;
 
 private
 
@@ -2101,8 +2084,6 @@ public
    {: mime:str data:str c :}
    c UNPREPARE drop
    c REQUIRE-BUILDING
-   mime s" IMAGE+'s media type" REQUIRE-LENGTH
-   data s" IMAGE+'s image data" REQUIRE-LENGTH
    mime IMAGE-MIME? 0= if
       s" IMAGE+'s media type image/png, image/jpeg, image/webp or image/gif"
       mime s" pass one of those media types" CONFIG-REJECT
@@ -2200,7 +2181,6 @@ public
    {: s:str c :}
    c UNPREPARE drop
    c REQUIRE-BUILDING
-   s s" ITEM+'s item" REQUIRE-LENGTH
    s s" ITEM+'s item" CHECK-OBJECT
    construct input-state broken c MODEL-CALL:CHAT-INPUT !
    s c ITEM-JOIN
@@ -7326,7 +7306,6 @@ public
 \ one that throws keeps the request as JOURNAL-INPUT$ says.
 : REPLAY ( str ^call -- str )
    {: s:str c :}
-   s s" REPLAY's record" REQUIRE-LENGTH
    c TAKE-PREPARED 0= if E-STATE throw then
    construct call-result none c MODEL-CALL:RESULT !
    c CLEAR-COUNTS

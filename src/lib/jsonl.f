@@ -12,7 +12,7 @@ public
 
 -9470 constant E-FIRST
 -9479 constant E-LAST
--9471 s" a negative length, a null nonempty span or a negative position" ERROR:CODE E-SOURCE
+-9471 s" a null nonempty span or a negative position" ERROR:CODE E-SOURCE
 
 private
 
@@ -25,7 +25,6 @@ public
 \ false.
 : SPLIT-LINE ( str n -- str n bool )
    {: s:str pos:n :}
-   s STR:LEN 0 < if E-SOURCE throw then
    s STR:LEN 0 > s STR:DATA 0= and if E-SOURCE throw then
    pos 0 < if E-SOURCE throw then
    pos s STR:LEN >= if s STR:DATA pos + 0 >str pos false exit then

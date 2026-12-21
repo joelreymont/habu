@@ -1916,16 +1916,6 @@ variable NOTE-U
 : STORE-KEY ( -- ) KEY-CASES FIXTURE-KEY ;
 
 
-\ A negative length is rejected before the setter touches the key, so the prior
-\ key stays in force.
-: NEGATIVE-ACCOUNT ( n -- n ) SERVICE$ s" account" STR:DATA -1 >str M MODEL:API-KEY! ;
-: NEGATIVE-KEY ( -- )
-   0 [: NEGATIVE-ACCOUNT ;]
-   s" expected API-KEY!'s account, found `-1`; pass the text with its length in bytes"
-   CONFIG-SAYS
-   CHAT ;
-
-
 \ Call 1 opened ready to chat, with no key item named.
 : KEYLESS-CALL ( -- ^MODEL:call )
    1 CALL {: c:^ :}
@@ -1961,8 +1951,6 @@ variable NOTE-U
 : EMPTY-IMAGE ( n -- n ) s" image/png" s" " M MODEL:IMAGE+ ;
 : TEXT-IMAGE ( n -- n ) s" text/plain" s" aGVsbG8=" M MODEL:IMAGE+ ;
 : HIDDEN-IMAGE ( n -- n ) S\" text/\xE2\x80\xAEplain" s" aGVsbG8=" M MODEL:IMAGE+ ;
-: NEGATIVE-MIME ( n -- n ) s" image/png" STR:DATA -50 >str s" aGVsbG8=" M MODEL:IMAGE+ ;
-: NEGATIVE-DATA ( n -- n ) s" image/png" s" aGVsbG8=" STR:DATA -8 >str M MODEL:IMAGE+ ;
 
 
 : INVALID-IMAGE ( -- )
@@ -1978,24 +1966,7 @@ variable NOTE-U
    CONFIG-SAYS
    0 [: HIDDEN-IMAGE ;]
    s" expected IMAGE+'s media type image/png, image/jpeg, image/webp or image/gif, found `text/U+202Eplain`; pass one of those media types"
-   CONFIG-SAYS
-   0 [: NEGATIVE-MIME ;]
-   s" expected IMAGE+'s media type, found `-50`; pass the text with its length in bytes"
-   CONFIG-SAYS
-   0 [: NEGATIVE-DATA ;]
-   s" expected IMAGE+'s image data, found `-8`; pass the text with its length in bytes"
    CONFIG-SAYS ;
-
-
-\ A text of negative length is rejected before the input changes, so a text
-\ added next still joins it.
-: NEGATIVE-TEXT ( n -- n ) s" x" STR:DATA -1 >str M MODEL:TEXT+ ;
-: INVALID-TEXT ( -- )
-   M MODEL:PARTS-RESET
-   0 [: NEGATIVE-TEXT ;]
-   s" expected TEXT+'s text, found `-1`; pass the text with its length in bytes"
-   CONFIG-SAYS
-   s" x" M MODEL:TEXT+ ;
 
 
 \ The content of a request of the TEXT+ part "valid" and the CACHE-TEXT+ part
@@ -2573,13 +2544,9 @@ variable KEPT-U
    s" " M MODEL:LOG-NOTE! ;
 
 
-\ A note of negative length is rejected; so is a negative resend wait.
-: NEGATIVE-NOTE ( n -- n ) s" x" STR:DATA -1 >str M MODEL:LOG-NOTE! ;
+\ A negative resend wait is rejected.
 : NEGATIVE-WAIT ( n -- n ) -1 M MODEL:RESEND-WAIT! ;
 : NEGATIVE-SETTINGS ( -- )
-   0 [: NEGATIVE-NOTE ;]
-   s" expected LOG-NOTE!'s note, found `-1`; pass the text with its length in bytes"
-   CONFIG-SAYS
    0 [: NEGATIVE-WAIT ;]
    s" expected RESEND-WAIT!'s ms of 0 or more, found `-1`; pass the ms to rest before a resend, or 0 for none"
    CONFIG-SAYS ;
@@ -2798,9 +2765,6 @@ variable LANDED
    0 [: INPUT-LEN ;]
    s" expected INPUT+'s input, found an empty text; pass a text of 1 byte or more"
    CONFIG-SAYS
-   -1 [: INPUT-LEN ;]
-   s" expected INPUT+'s input, found `-1`; pass the text with its length in bytes"
-   CONFIG-SAYS
    MODEL:INPUT-MAX 0 ?do 1 INPUT-LEN drop loop
    1 [: INPUT-LEN ;] CODE-OF MODEL:E-CAPACITY = ASSERT ;
 
@@ -2840,16 +2804,11 @@ variable LANDED
    3 DIMS drop ;
 
 
-\ An empty or negative-length generation model is rejected naming the
-\ setting.
+\ An empty generation model is rejected naming the setting.
 : EMPTY-GENERATION ( n -- n ) s" " M MODEL:GENERATION-MODEL! ;
-: NEGATIVE-GENERATION ( n -- n ) s" x" STR:DATA -1 >str M MODEL:GENERATION-MODEL! ;
 : GENERATION-REJECTED ( -- )
    0 [: EMPTY-GENERATION ;]
    s" expected GENERATION-MODEL!'s model, found an empty text; pass a text of 1 byte or more"
-   CONFIG-SAYS
-   0 [: NEGATIVE-GENERATION ;]
-   s" expected GENERATION-MODEL!'s model, found `-1`; pass the text with its length in bytes"
    CONFIG-SAYS ;
 
 
@@ -2977,7 +2936,6 @@ variable RECORDER-FAIL
 \ The value of the last record's member `key`.
 : RECORDED ( str -- JSON:value ) {: key:str :} RECORDER$ key MEMBER ;
 : BLANK-PURPOSE ( n -- n ) s"  " M MODEL:PURPOSE! ;
-: NEGATIVE-PURPOSE ( n -- n ) s" x" STR:DATA -1 >str M MODEL:PURPOSE! ;
 : PURPOSE ( -- ) s" assemble" M MODEL:PURPOSE! ;
 \ The first generation record's prefix hash, 64 hex digits.
 create HASH 64 allot
@@ -3265,9 +3223,6 @@ variable PAUSED-RECORDS
    0 RECORDS-MADE ! 0 REJECTED-ID ! false RECORDER-FAIL !
    0 [: BLANK-PURPOSE ;]
    s" expected a purpose with a byte other than a blank or a control, found ` `; name what the call is for"
-   CONFIG-SAYS
-   0 [: NEGATIVE-PURPOSE ;]
-   s" expected PURPOSE!'s purpose, found `-1`; pass the text with its length in bytes"
    CONFIG-SAYS
    MODEL-PEER:CALLS@ {: calls:n :}
    [: s" valid" MODEL:E-STATE FAILS ;] QUIET
@@ -3596,9 +3551,6 @@ variable KEYLESS-U
    MODEL-PEER:SENT$ JSON:PARSE OBJECT s" service_tier" HAS? 0= ASSERT ;
 
 
-: NEGATIVE-TIER ( n -- n ) s" y" s" m" s" " s" " STR:DATA -1 >str M MODEL:PURPOSE-MODEL! ;
-
-
 variable SENDS-AT    \ MODEL-PEER:CALLS@ at RESEND-MARK
 variable RECORDS-AT     \ RECORDS-MADE at RESEND-MARK
 : RESEND-MARK ( -- ) MODEL-PEER:CALLS@ SENDS-AT ! RECORDS-MADE @ RECORDS-AT ! ;
@@ -3925,9 +3877,9 @@ variable LOOKUPS    \ COUNT-GET's lookups
 \ empty or non-string reply tier is rejected. A tier with no room fails E-TIER
 \ and records tier_unavailable, at its error event even while the peer holds
 \ the stream open. A purpose's entry sets the tier of that
-\ purpose's calls in place of the call's, an empty one sending none; a
-\ negative tier length is rejected. The record names the model and creation
-\ time a reply names, and NULL for each after a reply that names neither.
+\ purpose's calls in place of the call's, an empty one sending none. The
+\ record names the model and creation time a reply names, and NULL for each
+\ after a reply that names neither.
 : TIERS ( -- )
    CAPTURE
    TEST-RECORDER
@@ -3994,8 +3946,7 @@ variable LOOKUPS    \ COUNT-GET's lookups
    s" requested_tier" RECORDED NULL-IS
    PURPOSE CHAT
    s" service_tier" SENT s" flex" STR-IS
-   s" requested_tier" RECORDED s" flex" STR-IS
-   0 [: NEGATIVE-TIER ;] CODE-OF MODEL:E-CONFIG = ASSERT ;
+   s" requested_tier" RECORDED s" flex" STR-IS ;
 
 
 : LONG-CHAT ( -- )
@@ -4088,7 +4039,6 @@ variable ASKED-U
 : REPLAYED ( ^MODEL:call -- ^MODEL:call ) {: c :} RECORD$ c MODEL:REPLAY drop c ;
 : REPLAY-CODE ( -- n ) M [: REPLAYED ;] catch {: code:n :} drop code ;
 : ADD-TEXT ( ^MODEL:call -- ^MODEL:call ) {: c :} s" x" c MODEL:TEXT+ c ;
-: NEGATIVE-REPLAY ( n -- n ) s" x" STR:DATA -1 >str M MODEL:REPLAY drop ;
 : OPEN-REPLAY ( ^MODEL:call -- ^MODEL:call )
    {: c :}
    s" [" c MODEL:REPLAY drop c ;
@@ -4130,8 +4080,7 @@ variable ASKED-U
 \ request with CHAT or restores a saved record with REPLAY, which sends and
 \ records nothing and restores the call id the record was saved from. The
 \ pending purpose's entry reaches that input. REPLAY needs a request
-\ JOURNAL-INPUT$ finished and not yet consumed or discarded by a builder; a
-\ record of negative length is rejected before it takes that request.
+\ JOURNAL-INPUT$ finished and not yet consumed or discarded by a builder.
 : CALLER-JOURNAL ( -- )
    CAPTURE
    TEST-RECORDER
@@ -4146,9 +4095,6 @@ variable ASKED-U
    RECORDS-MADE @ {: made:n :}
    MODEL-PEER:CALLS@ {: calls:n :}
    PURPOSE s" valid" ASK
-   0 [: NEGATIVE-REPLAY ;]
-   s" expected REPLAY's record, found `-1`; pass the text with its length in bytes"
-   CONFIG-SAYS
    RECORD$ M MODEL:REPLAY TRUE-CONTENT$ STR:= ASSERT
    MODEL-PEER:CALLS@ calls = ASSERT
    RECORDS-MADE @ made = ASSERT
@@ -5667,16 +5613,12 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
 
 
 : ARRAY-ITEM ( n -- n ) s" []" ITEM ;
-: NEGATIVE-ITEM ( n -- n ) s" {}" STR:DATA -1 >str ITEM ;
 \ An item that is not exactly one JSON object is E-CONFIG and adds nothing.
 : ITEM-REJECTIONS ( -- )
    s" valid" PREP CALLED$ ITEM
    s" " ITEM-CODE MODEL:E-CONFIG = ASSERT
    0 [: ARRAY-ITEM ;]
    s" ITEM+'s item 1:1: expected an object, found `[`; pass one JSON object"
-   CONFIG-SAYS
-   0 [: NEGATIVE-ITEM ;]
-   s" expected ITEM+'s item, found `-1`; pass the text with its length in bytes"
    CONFIG-SAYS
    S\" \qx\q" ITEM-CODE MODEL:E-CONFIG = ASSERT
    s" {}{}" ITEM-CODE MODEL:E-CONFIG = ASSERT
@@ -7001,7 +6943,7 @@ variable KEY-U
 : CASES ( -- )
    SETUP
    M MODEL:CANCEL 0= ASSERT
-   BASES CHAT-REQUEST IMAGE STORE-KEY NEGATIVE-KEY KEYLESS-CHAT KEYLESS-AWAIT INVALID-IMAGE INVALID-TEXT CACHE-TEXT
+   BASES CHAT-REQUEST IMAGE STORE-KEY KEYLESS-CHAT KEYLESS-AWAIT INVALID-IMAGE CACHE-TEXT
    CACHE-SYSTEM
    INVALID-SCHEMA
    REPLIES UNCOUNTED-REPLY EMPTY-USAGE EARLY-ENDS UNREADABLE REJECTED [: CANCELLATION ;] QUIET

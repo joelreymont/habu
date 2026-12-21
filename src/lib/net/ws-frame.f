@@ -173,7 +173,6 @@ public
 \ length with its high bit set or not in its shortest form E-WS-LENGTH (section
 \ 5.2's MUST), and a payload past the bound E-WS-TOO-BIG.
 : DECODE-HEADER ( str sender n -- decoded ) {: s:str who max:n :}
-   s STR:LEN 0 < if E-SPAN-LENGTH throw then
    s STR:LEN 1 < if 2 WS-DECODED:NEED exit then
    s STR:DATA c@ FIRST-BYTE {: fin:bool op :}
    s STR:LEN 2 < if 2 WS-DECODED:NEED exit then

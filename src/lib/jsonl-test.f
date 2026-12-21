@@ -13,7 +13,6 @@ package JSONL-TEST
 private
 
 : REJECTIONS ( -- )
-   [: s" a" STR:DATA -1 >str 0 JSONL:SPLIT-LINE drop drop drop ;] JSONL:E-SOURCE TTHROWSQ
    [: NULL-PTR 1 >str 0 JSONL:SPLIT-LINE drop drop drop ;] JSONL:E-SOURCE TTHROWSQ
    [: s" a" -1 JSONL:SPLIT-LINE drop drop drop ;] JSONL:E-SOURCE TTHROWSQ ;
 
