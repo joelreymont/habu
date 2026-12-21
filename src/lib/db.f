@@ -2560,7 +2560,7 @@ private
       db DATABASE-TURN @ 0= if me db DATABASE-TURN !  NULL-PTR exit then
       me db WAITER-NEW ;] GATE-HELD ;
 
-\ The wait loop's finally, the spec's Woke on a halt, under the gate: a
+\ The wait loop's finally, the spec's Leave, under the gate after a halt: a
 \ grant that raced the halt is passed on as give back does; a record not
 \ granted is unlinked. A loop that left holding the turn needs nothing.
 : ABANDON ( ^waiter ^database -- ) {: w:^ db:^ :}
@@ -2569,8 +2569,9 @@ private
    GATE-HELD ;
 
 \ The wait loop, the spec's Woke, Check and Park: the halt is served at its
-\ head, before every TASK:WAIT, and a halt sent after that test posts the
-\ hint that WAIT takes; a wake with nothing granted waits again.
+\ head, before every TASK:WAIT, and a halt sent after that test sets the
+\ hint that WAIT takes, posting it only to a live park (task.f's PARK-HINT);
+\ a wake with nothing granted waits again.
 : AWAIT ( ^waiter ^database -- ) {: w:^ db:^ :}
    [: begin
          0 TASK:HALT-UNWIND
