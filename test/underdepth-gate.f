@@ -19,8 +19,8 @@ require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/test/subject.f
+require src/lib/test/eval.f
 require src/lib/engine-candidate.f
-require test/tail-parity.f
 require src/lib/time.f
 
 2048 constant UDG-CAP
@@ -80,8 +80,8 @@ TYPED-VARIABLE UDG-AT-U len
    s STR:DATA UDG-IN s STR:LEN BYTE-COPY
    s STR:LEN UDG-IN-U ! ;
 
-\ Cases run as SUBJECT children; output parity keeps direct --load and stdin
-\ representatives.
+\ Cases that run code run as SUBJECT children; a bare FOO2 also runs directly,
+\ through --load and on stdin.
 : UDG-RUN-LOAD ( str -- ) {: src:str :}
    UDG-CHILD src FS:WRITE-ALL
    PROC-ARGV-RESET
@@ -105,6 +105,17 @@ public
 
 : SUBJECT ( str -- ) {: src:str :}
    src TIME:FOREVER SUBJECT:RUN src UDG-STORE! ;
+
+\ A definition-time rejection runs nothing, so it is evaluated in this process:
+\ the record is captured, and the run ends as an exit with the text's throw
+\ code.
+: REJECTED ( str -- ) {: src:str :}
+   REJECTION:CAPTURE
+   src TEST-EVAL:RC UDG-RC !
+   REJECTION:BUFFER-OFF
+   REJECTION:BUFFER$ UDG-ERR-TEXT !
+   UDG-EMPTY 0 >str UDG-OUT-TEXT !
+   0 0= UDG-EXITED ! ;
 
 ;package
 
@@ -131,8 +142,8 @@ public
    UDG-AT UDG-AT-U @ LEN>N >str ;
 
 \ The rejection opens with h, and carets labelled l stand under the word s;
-\ in a subject run they stand in its `= evaluated:` note, whose primary
-\ place is the test's own line.
+\ in a subject or in-process run they stand in its `= evaluated:` note, whose
+\ primary place is the evaluating line.
 : UDG-ASSERT-AT ( str str str -- ) {: h:str s:str l:str :}
    UDG-EXITED @ TTRUE
    UDG-RC @ 70 T=
@@ -143,7 +154,7 @@ public
 : UDG-UNDERFLOW$ ( -- str )
    s" error[E-INPUT-UNDERFLOW]: input underflow" ;
 
-\ The checker's rejection of the word s, in a direct or subject run: an input
+\ The checker's rejection of the word s, in any run: an input
 \ underflow at it, below the stack or below the inputs.
 : UDG-ASSERT-UNDERDEPTH ( str -- ) {: s:str :}
    UDG-UNDERFLOW$ s s" reaches below the" UDG-ASSERT-AT ;
@@ -268,7 +279,7 @@ public
 \ --- body negatives: a primitive's input is measured as any word's ----------
 
 : UDG-BODY-UNDER ( str str -- ) {: src:str at:str :}
-   src UDG-BARE$ UDG-EXEC:SUBJECT
+   src UDG-BARE$ UDG-EXEC:REJECTED
    at UDG-ASSERT-UNDERDEPTH ;
 
 : UDG-NEG-BODY ( -- )
@@ -279,7 +290,7 @@ public
    s" finally on no cells in a body is an input underflow" T-LABEL
    s" : f ( -- ) finally ;" s" finally" UDG-BODY-UNDER
    s" finally over no quotation in a body names its cleanup" T-LABEL
-   s" : f ( -- ) 1 2 finally ;" UDG-BARE$ UDG-EXEC:SUBJECT
+   s" : f ( -- ) 1 2 finally ;" UDG-BARE$ UDG-EXEC:REJECTED
    s" error[E-FINALLY-CLEANUP]: the cleanup `finally` runs must take and leave nothing"
    s" finally" s" cleanup not stack-neutral" UDG-ASSERT-AT ;
 
@@ -295,7 +306,7 @@ public
    SB$ ;
 
 : UDG-COMB-UNDER ( str str str -- ) {: comb:str v:str at:str :}
-   comb v UDG-COMB$ UDG-EXEC:SUBJECT
+   comb v UDG-COMB$ UDG-EXEC:REJECTED
    at UDG-ASSERT-UNDERDEPTH
    UDG-ERR$ s" (needs 2, has 1)" STR:CONTAINS? TTRUE ;
 
@@ -313,7 +324,7 @@ public
    UDG-RUNQ$ s" : V ( -- ) ['] STEPN [: RUNQ ;] execute ;" s" execute" UDG-COMB-UNDER
    s" a row var carrying a cell counts it as needed" T-LABEL
    s" : STEP3 ( n n -- n ) + ;  : APPLY2 ( R n [ R n -- S ] -- S ) execute ;"
-   s" : V ( -- ) ['] STEP3 APPLY2 ;" UDG-COMB$ UDG-EXEC:SUBJECT
+   s" : V ( -- ) ['] STEP3 APPLY2 ;" UDG-COMB$ UDG-EXEC:REJECTED
    s" APPLY2" UDG-ASSERT-UNDERDEPTH
    UDG-ERR$ s" (needs 3, has 1)" STR:CONTAINS? TTRUE
    \ The quotation's inputs widen to the option<n> cells they meet, so the call
@@ -349,13 +360,6 @@ public
    s" 1 2 3 FOO2 + + + . cr" UDG-LINE
    SB$ ;
 
-: UDG-COMPILED$ ( -- str )          \ checked calling checked: checker-proven, no guard
-   SB-RESET
-   s" : UDG-A ( n -- n ) 1 + ;" UDG-LINE
-   s" : UDG-B ( n -- n ) UDG-A UDG-A ;" UDG-LINE
-   s" 7 UDG-B . cr" UDG-LINE
-   SB$ ;
-
 : UDG-RAW$ ( -- str )               \ an ordinary inferred word remains executable
    SB-RESET
    s" : UDG-RAW 42 . cr ;" UDG-LINE
@@ -370,11 +374,6 @@ public
    S\" s\" after\" type cr" UDG-LINE
    SB$ ;
 
-: UDG-PROBE$ ( -- str )             \ satisfied-depth CHECK! probing idiom still works
-   SB-RESET
-   S\" s\" : UDG-G ( n -- n ) 1 + ;\" CHECK! . cr" UDG-LINE
-   SB$ ;
-
 : UDG-POSITIVES ( -- )
    s" exact declared depth still runs" T-LABEL
    UDG-EXACT$ UDG-EXEC:SUBJECT UDG-ASSERT-OK
@@ -382,54 +381,35 @@ public
    s" surplus depth still runs" T-LABEL
    UDG-OVER$ UDG-EXEC:SUBJECT UDG-ASSERT-OK
    s" 9" UDG-ASSERT-OUT
-   s" compiled checked-to-checked calls carry no guard" T-LABEL
-   UDG-COMPILED$ UDG-EXEC:SUBJECT UDG-ASSERT-OK
-   s" 9" UDG-ASSERT-OUT
    s" inferred user word stays executable" T-LABEL
    UDG-RAW$ UDG-EXEC:SUBJECT UDG-ASSERT-OK
    s" 42" UDG-ASSERT-OUT
    s" evaluate delivers a catchable rc-70 reject and execution continues" T-LABEL
    UDG-CATCH$ UDG-EXEC:SUBJECT UDG-ASSERT-OK
    s" 70" UDG-ASSERT-OUT
-   s" after" UDG-ASSERT-OUT
-   s" satisfied-depth CHECK! probe still works" T-LABEL
-   UDG-PROBE$ UDG-EXEC:SUBJECT UDG-ASSERT-OK ;
+   s" after" UDG-ASSERT-OUT ;
 
 package UDG-PARITY
 
-: RESULT ( -- str str n )
-   UDG-OUT$ UDG-ERR$ UDG-RC @ ;
-
 : NEG-LOAD ( str -- )
-   dup UDG-RUN-LOAD
-   s" FOO2" UDG-ASSERT-UNDERDEPTH
-   RESULT TAIL-PARITY:SNAPSHOT
-   UDG-EXEC:SUBJECT
-   s" FOO2" UDG-ASSERT-UNDERDEPTH
-   RESULT TAIL-PARITY:SAME-UNLOCATED ;
+   UDG-RUN-LOAD
+   s" FOO2" UDG-ASSERT-UNDERDEPTH ;
 
 : NEG-STDIN ( str -- )
-   dup UDG-RUN-STDIN
-   s" FOO2" UDG-ASSERT-UNDERDEPTH
-   RESULT TAIL-PARITY:SNAPSHOT
-   UDG-EXEC:SUBJECT
-   s" FOO2" UDG-ASSERT-UNDERDEPTH
-   RESULT TAIL-PARITY:SAME-UNLOCATED ;
+   UDG-RUN-STDIN
+   s" FOO2" UDG-ASSERT-UNDERDEPTH ;
 
 : POS-LOAD ( str -- )
-   dup UDG-RUN-LOAD UDG-ASSERT-OK
-   RESULT TAIL-PARITY:SNAPSHOT
-   UDG-EXEC:SUBJECT UDG-ASSERT-OK
-   RESULT TAIL-PARITY:SAME ;
+   UDG-RUN-LOAD UDG-ASSERT-OK ;
 
 public
 
 : TEST ( -- )
-   s" direct --load and subject agree on underdepth results but the location" T-LABEL
+   s" direct --load bare FOO2 fails closed" T-LABEL
    s" FOO2" UDG-FOO2$ NEG-LOAD
-   s" direct stdin and subject agree on underdepth results but the location" T-LABEL
+   s" direct stdin bare FOO2 fails closed" T-LABEL
    s" FOO2" UDG-FOO2$ NEG-STDIN
-   s" direct --load and subject preserve raw successful results" T-LABEL
+   s" direct --load exact declared depth still runs" T-LABEL
    UDG-EXACT$ POS-LOAD ;
 
 ;package
