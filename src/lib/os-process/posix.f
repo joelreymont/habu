@@ -120,7 +120,13 @@ public
 : USAGE-CPU ( ^u8 -- n ) {: use:^ :}
    use RU-UTIME + TIMEVAL-NS  use RU-STIME + TIMEVAL-NS + ;
 
-\ The peak resident memory, in bytes, of a usage record a reap wrote.
+\ The peak resident memory, in bytes, of a usage record a reap wrote. At exec
+\ Linux records the replaced memory's high-water resident size in the child's
+\ maxrss, and spawn-fds's child, cloned with CLONE_VM | CLONE_VFORK, replaces
+\ this process's memory: `sh -c :` reads 13,893,632 under a parent whose VmHWM
+\ is 14,096 kB, and a child touching 50 MiB reads 52,428,800, some 100 to 560
+\ KiB below its own /proc VmHWM. macOS's posix_spawn makes a new task, so there
+\ it is the program's own peak by Apple's documentation; no run has checked it.
 : USAGE-PEAK ( ^u8 -- n ) {: use:^ :}
    use RU-MAXRSS + LE:U64@
    HB-TARGET-MACOS? 0= if 1024 * then ;

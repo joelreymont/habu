@@ -664,9 +664,12 @@ public
 : CPU-NS@ ( CMD:command -- CMD:command ns )
    CTX CPU @ >NS ;
 
-\ The most memory the last run's child held in RAM at once (its peak resident
-\ set), in bytes, as its reap measured it, a deadline-killed child's included;
-\ 0 when no child was reaped.
+\ The last run's child's peak resident memory, in bytes, as its reap measured
+\ it, a deadline-killed child's included; 0 when no child was reaped. On Linux
+\ it is the larger of the program's own peak and the highest resident size
+\ this process has ever reached, so it shows a program's memory only above
+\ this process's own high-water mark; on Windows, and by its documentation on
+\ macOS, it is the program's own peak. OS-PROCESS:USAGE-PEAK says why.
 : PEAK-MEM@ ( CMD:command -- CMD:command n )
    CTX PEAK @ ;
 

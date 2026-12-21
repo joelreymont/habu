@@ -200,8 +200,8 @@ public
 : IN-OFF ( -- ^n ) CAPTURE CAPTURE-IN-OFF ;
 \ The reaped child's CPU time, user plus system, in ns, over it and the
 \ descendants it waited for, and the largest peak resident memory in bytes of
-\ any one of them (on Windows, each the child's alone); 0 until a capture
-\ reaps its child.
+\ any one of them as OS-PROCESS:USAGE-PEAK reads it (on Windows, each the
+\ child's alone); 0 until a capture reaps its child.
 : CPU ( -- ^n ) CAPTURE CAPTURE-CPU ;
 : PEAK ( -- ^n ) CAPTURE CAPTURE-PEAK ;
 private

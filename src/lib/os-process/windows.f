@@ -665,7 +665,8 @@ COUNTERS-AT COUNTERS-BYTES + constant USAGE-CAP   \ bytes of a usage record
 : USAGE-CPU ( ^u8 -- n ) {: use:^ :}
    use KERNEL-AT + LE:U64@  use USER-AT + LE:U64@ +  100 * ;
 
-\ The peak working set, in bytes, of a usage record a reap wrote.
+\ The peak working set, in bytes, of a usage record a reap wrote: the child's
+\ own address space's alone.
 : USAGE-PEAK ( ^u8 -- n ) {: use:^ :}
    use PEAK-AT + LE:U64@ ;
 
