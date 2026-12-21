@@ -95,6 +95,11 @@ package CURL
    REC-STATE@ STATE-FREE = ;
 
 
+\ Whether the record's halted owner waits in ABANDON for the loop to let go.
+: CURL-TEST:LEAVING? ( n -- bool )
+   REC-STATE@ STATE-LEAVING = ;
+
+
 : LISTED-HERE? ( n -- bool )
    REC RECORD-LIST LIST-SLOT @ MATCH nullable
       none OF false ENDOF
@@ -232,6 +237,12 @@ TYPED-VARIABLE PIECE-HOOK [ -- ]
 : CURL-TEST:FULL-SPEED ( -- )
    ['] PIECE-BODY PIECE-WRITE-BODY !
    ['] PREREQ-SEEN PREREQ-BODY ! ;
+
+\ Until FULL-SPEED, the hook runs on the transfer's task before each piece of
+\ a body libcurl takes at its own speed.
+: CURL-TEST:ON-PIECE ( [ -- ] -- )
+   PIECE-HOOK !
+   ['] HOOKED-PIECE PIECE-WRITE-BODY ! ;
 
 
 \ Takes the HTTPS limit off an HTTPS-DIRECT! or PUBLIC-ONLY! handle; the
@@ -4536,6 +4547,9 @@ variable DURING-THREADS
 variable HALT-PARKED
 variable HALT-RC
 variable HALT-PASSED
+variable HALT-IDX                       \ HALT-HANDLE's record, published by HALT-PARKED
+variable PIECE-HELD                     \ the loop is held inside a piece
+variable CLEANUP-HELD                   \ PIECE-HELD when the halted waiter's cleanup ran
 variable EARLY-MODE
 variable DONE-COLLECTED
 variable DONE-RC
@@ -5541,37 +5555,55 @@ variable EXIT-BEGUN
 : LEAVE-WAIT ( -- )
    HALT-HANDLE @ BODY-CAP >LEN BODY CURL:START
    MATCH CURL:status
-      ok OF ENDOF
+      ok OF HALT-HANDLE @ CURL-TEST:INDEX HALT-IDX ! ENDOF
       failed OF CURL:CODE>N HALT-RC ! ENDOF
    ;MATCH
    1 HALT-PARKED atomic!
    HALT-HANDLE @ CURL:AWAIT DROP-FETCH ;
 
 : LEAVE-WORK ( -- )
-   [: LEAVE-WAIT ;] [: BODY-EMPTY ;] finally ;
+   [: LEAVE-WAIT ;] [: PIECE-HELD atomic@ CLEANUP-HELD ! ;] finally ;
 
 
-\ The held trickle is in flight at the halt, and the wait for the server to see
-\ the client go outlasts every read the loop could still make.
-\ A loop that let go late appends after the cleanup emptied the vector only
-\ when it reads before the turn that answers the wake, so a regression fails
-\ this case on some runs and not on every one.
+\ On the loop task inside curl_multi_perform, before the transfer's first
+\ piece: holds the loop there until the halted owner waits for it in ABANDON,
+\ or has ended. Later pieces pass straight through.
+: HELD-PIECE ( -- )
+   CURL-TEST:FULL-SPEED
+   1 PIECE-HELD atomic!
+   [: HALT-TASK TASK:DONE?
+      HALT-PARKED atomic@ 0<> if HALT-IDX @ CURL-TEST:LEAVING? or then ;]
+   TEST-WAIT:POLL
+   0 PIECE-HELD atomic! ;
+
+
+\ The loop holds the held trickle's first piece while its waiter is halted, so
+\ the transfer is in flight, and lets it go only once the waiter waits for the
+\ loop or has ended. An ABANDON that returns before the loop lets go runs the
+\ cleanup while the loop still holds the piece; a loop that writes for an owner
+\ who gave the transfer up appends the piece. The wait for the server to see
+\ the client go outlasts every read the loop could still make and the hook's
+\ reads of HALT-TASK, so the kill comes after it.
 : CASE-HALTED-VECTOR ( -- )
    0 HALT-PARKED !
    0 HALT-RC !
+   0 PIECE-HELD !
+   -1 CLEANUP-HELD !
+   BODY-EMPTY
    PATH-HELD$ GET-READY HALT-HANDLE !
    DRIBBLE-ENDS atomic@ {: ends:n :}
-   SERVER-HITS atomic@ {: before:n :}
+   [: HELD-PIECE ;] CURL-TEST:ON-PIECE
    ['] LEAVE-WORK HALT-TASK TASK:ACTIVATE
    HALT-PARKED 1 HALT-TASK TEST-WAIT:FOR-CELL
-   before HALT-HIT
+   [: PIECE-HELD atomic@ 0<> ;] TEST-WAIT:POLL
    s" a halted waiter's vector is its own again before its cleanups run"
    T-LABEL T-LABEL.
    HALT-TASK TASK:HALT
    HALT-TASK AWAIT-END
-   HALT-TASK TASK:KILL
    DRIBBLE-ENDS ends 1+ SERVER-TASK TEST-WAIT:FOR-CELL
+   HALT-TASK TASK:KILL
    HALT-RC @ 0 T=
+   CLEANUP-HELD @ 0 T=
    UNTOUCHED? TTRUE
    HALT-HANDLE @ CURL:CLEANUP
    s" the loop carries a transfer after a halted waiter let go"
