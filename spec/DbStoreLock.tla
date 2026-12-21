@@ -54,16 +54,17 @@
 \*
 \* Left out: a copy's source; a symbolic link at the path whose target is
 \* absent, which MAKE-STORE-DIR finds and OPEN-STORE does not, so a create
-\* is refused missing there; a halted DETACH or AWAIT-END and a loss of the
-\* connection: after each the client's call returns without the server's
-\* end after RELEASING+, promising no follow-up; Zen's stop of a serving
-\* session, which ends it as End does, and the record's lost state, which
-\* only a stop, a writer task's failure or a loss reaches; another process's
-\* flock, which refuses busy as a holder outside its finally does; other
-\* stores, whose waiters an unlock also wakes and which try and wait again;
-\* the collector's copy, which Gc halts at its next page and then waits for
-\* (DbServe.tla's CHalt and FinGC); the frames a served session carries
-\* (DbServe.tla); the writer turn's FIFO (DbTurn.tla).
+\* is refused missing there; a DETACH halted before it or in its wait, a
+\* halted AWAIT-END and a loss of the connection: after each the client's
+\* call returns without the server's end after RELEASING+, promising no
+\* follow-up; Zen's stop of a serving session, which ends it as End does,
+\* and the record's lost state, which only a stop, a writer task's failure
+\* or a loss reaches; another process's flock, which refuses busy as a
+\* holder outside its finally does; other stores, whose waiters an unlock
+\* also wakes and which try and wait again; the collector's copy, which Gc
+\* halts at its next page and then waits for (DbServe.tla's CHalt and
+\* FinGC); the frames a served session carries (DbServe.tla); the writer
+\* turn's FIFO (DbTurn.tla).
 EXTENDS Naturals, FiniteSets
 
 \* Lead, Later: one client's session and its next. Others: other clients'

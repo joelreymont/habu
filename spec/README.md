@@ -2946,20 +2946,34 @@ Every word it names exists in `src/lib/db.f`: DB:SERVE, DB:ATTACH, the reader
 task, the served branches of WITH-STABLE-WRITER, OPEN-SNAPSHOT, FETCHED,
 SYNC-PAGES, PUBLISH-ROOT and UNPIN, and the collector's words. db.f's machines
 tie the actions to their code: the client's served writer's machine Ask, Halt,
-Commit and Release, its request machine (EXCHANGE) the waits and Recv, its
-session machine Eof; the server's session machine its dispatch, Violation,
-SEof and Stop, its end (SETTLE, RELEASE) the Fin actions, and its writer
-machine the connection's hand-overs and the writer task's W actions.
+Commit, PagesHalt and Release, its request machine (EXCHANGE) the waits, RHalt
+and Recv, its session machine Eof and HaltEnd; the server's session machine its
+dispatch, Violation, SEof and Stop, its end (SETTLE, RELEASE) the Fin actions,
+and its writer machine the connection's hand-overs and the writer task's W
+actions.
 The client's writers take the local turn, here a lock (DbTurn proves its FIFO),
 send TURN(id) and wait; the reader task matches GRANTED(id) to its waiter by id
 and drops one with no waiter, so a GRANTED for an abandoned TURN never reaches
 the next writer; a holder may send PAGES and then COMMIT once and wait for
-COMMITTED, and sends END when its body ends; a halt served in the TURN wait
-sends END and unwinds. Its readers send PIN, then FETCH for PINNED's token,
-then UNPIN. Each direction is one ordered channel, and every end of the
-connection clears both. The server's connection task serves PIN (it pins the
-selected token and opens that token's descriptor once), FETCH (its pin
-checked), UNPIN (the descriptor closes when no pin holds its token), TURN (it
+COMMITTED, and sends END when its body ends. Its readers send PIN, then FETCH
+for PINNED's token, then UNPIN. Every request's wait serves a halt that is due
+while it still waits, and an answer taken first returns, the halt served after
+it: a TURN's halt sends END, a PIN's UNPIN, a FETCH's nothing before the
+snapshot's close sends UNPIN, and an answer that comes after finds no waiter
+and is dropped; a COMMIT's halt loses the session, as END would meet the
+server's writer committing. A halt served before a PAGES frame or before COMMIT
+is sent ends the body, END following the PAGES sent, which aborts the
+transaction. A halted task's send slice the server takes no byte of loses the
+session; a frame it cuts ends the stream, which the server reads as the
+session's end. A halt's loss wakes every waiter and shuts the socket down both
+ways: the client reads and sends nothing more, and the server reads the frames
+sent before it, then the end of stream, or its next answer's write fails
+(EPIPE), ending the session as a dispatch throw (Stop) or the writer task's
+(WFail). Each direction is one ordered channel, and every end of the connection
+clears both. The server's
+connection task serves PIN (it pins the selected token and opens that token's
+descriptor once), FETCH (its pin checked), UNPIN (the descriptor closes when no
+pin holds its token), TURN (it
 starts or wakes the writer task), PAGES (handed over to a holding writer task;
 the connection waits until the chunk is written or the task has ended), COMMIT
 (handed over to a holding writer task) and END: a holding writer task gets END
@@ -2991,18 +3005,21 @@ It proves that every FETCH served names a token whose descriptor is open
 grant to its give back, the collector only during its copy, and a client
 writer has the local turn exactly while it asks, holds or commits
 (OneHolder); that a client writer holding or committing its id has the writer
-task holding the turn for that id, a writer task's throw kept, or a lost
-connection (GrantMatches); that
+task holding the turn for that id, a writer task's throw kept, or an ended
+session (GrantMatches); that
 the writer task holds the turn only for a client writer asking, holding or
-committing, or whose END is in flight or being served, or for a lost
-connection (NoTurnForNobody); that a writer id's pin lives only while the
-writer task holds the turn for it (OwnPin); that a client keeping the protocol
-meets no violation (NoViolation); and, under weak fairness of the server's
-connection and writer tasks, the collector's cutover and retirement, the
-client's reader task and each holder's end, that every end of the connection
-leads to the finally's end with no store turn, pin or descriptor (Released),
-and that every TURN is granted, cancelled or lost, and every COMMIT, PIN and
-FETCH answered or lost (Served). Asking,
+committing, or whose END is in flight or being served, or for an ended
+session (NoTurnForNobody); that a writer id's pin lives only while the
+writer task holds the turn for it (OwnPin); that a reader's pin lives only
+while its snapshot pins, fetches or holds it, its UNPIN is in flight, or the
+session has ended, so a halt leaves no pin behind (NoStrayPin); that a client
+keeping the protocol meets no violation (NoViolation); and, under weak fairness
+of the server's connection and writer tasks, the collector's cutover and
+retirement, the client's reader task and each holder's end, that every end of
+the session, the connection's or the client's after a halt, leads to the
+finally's end with no store turn, pin or descriptor (Released), and that every
+TURN, PIN and FETCH is answered, abandoned by a halt or lost, and every COMMIT
+answered or lost (Served). Asking,
 committing, pinning, fetching, unpinning, halts, losses, Zen's stop, a
 writer-task throw and the start of a collection are not fair, and no action
 times out. A client that stays connected but stalls holds the turn and its
@@ -3012,13 +3029,16 @@ holder's end assumes the stall away.
 
 | Model action | Code (src/lib/db.f) |
 | --- | --- |
-| Ask, Halt, Commit, Release | the served WITH-STABLE-WRITER: the local WITH-TURN, then TURN and its wait, which serves a halt by sending END; the served SYNC-PAGES's PAGES and the served PUBLISH-ROOT's COMMIT and its wait for COMMITTED; END at the body's end |
+| Ask, Halt, Commit, Release | the served WITH-STABLE-WRITER: the local WITH-TURN, then TURN and its wait (EXCHANGE), whose halt SERVED-WRITER's finally serves by sending END; the served SYNC-PAGES's PAGES and the served PUBLISH-ROOT's COMMIT and its wait for COMMITTED; END at the body's end |
+| PagesHalt | a halt served before a PAGES frame (SEND-PAGES) or at COMMIT-SERVED's start, once a PAGES frame is sent: SERVED-WRITER's finally sends END |
 | RPin, RFetch, RUnpin | OPEN-SNAPSHOT's PIN, FETCHED's FETCH, UNPIN's served branch |
-| Recv, Eof | the client's reader task: an answer to its waiter by id; the end of stream waking every waiter with E-SESSION |
+| RHalt | a halt served in a PIN's wait (PINNED-INTO's abandon sends UNPIN) or a FETCH's (FETCH-INTO's abandon sends nothing; the snapshot's close in the unwind sends UNPIN) |
+| HaltEnd | LOSE from a halt: COMMITTED-INTO's abandon in a COMMIT's wait, or PUT-OUT's send slice the server takes no byte of for a halted task; every waiter woken, the socket shut down both ways |
+| Recv, Eof | the client's reader task: an answer to its waiter by id (DELIVER), dropped when none waits for it; the end of stream waking every waiter with E-SESSION |
 | Loss | a kill, FIN or RST, a write error |
 | SPin, SFetch, SUnpin, STurn, SCommit, SPages, SEnd, Violation, Joined, Ended, Paged | DB:SERVE's connection task: its dispatch, the cancel (TASK:HALT, JOIN, FREE), PAGES', COMMIT's and END's hand-over, the waits for a PAGES chunk's write and END's give back |
 | Stop | Zen's HTTP:STOP halt of the connection task, a wake its stopping test answers true while nothing is in flight (the session's normal end at the server's stop, by the same finally), or a throw in its dispatch (PIN's E-BUSY or open, FETCH's pread): the finally's shutdown of the socket and its halt of the writer task |
-| SEof, FinJoin, FinClose, FinGC | DB:SERVE's finally: halt and join the writer task, close the pin descriptors, STOP-GC |
+| SEof, FinJoin, FinClose, FinGC | DB:SERVE's finally, at the end of stream (after the client's own shutdown, once the frames before it are read): halt and join the writer task, close the pin descriptors, STOP-GC |
 | SFail | the writer task's kept throw thrown by the connection: by AWAIT-READABLE at WRITER-FAIL's wake of its queue, or by SERVE-FRAMES at a frame's start; then the finally, whose shutdown of the socket comes after RELEASING+ |
 | WTake, WGrant, WCommit, WPages, WUnwind, WEnd, WGone | the writer task's `session [: ... ;] DB:WRITE`: WITH-TURN, the pin and GRANTED, the commit run and COMMITTED, a chunk's SEALED check and write, the finally, END, WRITER-TASK's catch of a throw before the body (WRITER-FAIL) |
 | WFail | a throw in the writer task (a failed COMMIT check, a PAGES write, TX-ABORT's resize at END, AWAIT-LOCK or OPEN before the body); one in the body kept by WRITER-FAIL, which wakes the connection's task on its queue, the socket left up |
@@ -3032,8 +3052,10 @@ channel even when a cancel's halt meets GRANTED's send; each request registers
 its waiter before it sends its frame; the writer task's waits (the turn's,
 AWAIT-LOCK, the next handed-over frame) serve a halt, and its take of a free
 turn (ARRIVE) and its grant serve none; PIN's open of the selected pair
-confirms its token (Db); a halt served at the TURN wait's head drops a grant
-that raced it, as one with no waiter. Left out: page contents, commits and
+confirms its token (Db); a request's wait decides under the gate DELIVER
+answers under, so an answered request is never abandoned and an abandoned one
+is unlinked first: an answer after an abandon is dropped as one with no waiter.
+Left out: page contents, commits and
 durability (Db); the turn's FIFO (DbTurn); the collector's loop and signals
 (DbCollector); chunking; the handshake; a second session, which the store's
 flock keeps out until the finally closes it after STOP-GC (FinGC), so it meets
@@ -3044,7 +3066,8 @@ collection, each the fewest that catches a mutant below: two writers are the
 fewest where w2's TURN follows w1's abandoned one, whose GRANTED may still
 come (AnyGrant passes with one); one reader the fewest that shares a token
 with a writer (EarlyClose passes with none, and needs no cutover); one halt
-the fewest for a cancel (NoHalt); one loss, which a loss, a writer-task throw
+the fewest for a cancel (NoHalt) and for each halt the client serves
+(RHalt, PagesHalt, HaltEnd); one loss, which a loss, a writer-task throw
 or Zen's stop spends, for the release (NoCleanup); one collection for
 STOP-GC's join of a running copy, its halt (HaltTurn) and OneHolder's
 collector half (FinGC without `cst # "copy"` fails OneHolder and Released).
@@ -3058,7 +3081,7 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/DbServe-live.cfg spec/DbSe
 ```
 
 A pass ends "Model checking completed. No error has been found." A
-transcription of the spec finds 94,268 distinct states, depth 46, for each.
+transcription of the spec finds 160,968 distinct states, depth 46, for each.
 
 Each mutant below is a copy of `DbServe.tla` with one edit, checked with
 `DbServe-live.cfg`'s constants and `DbServe.cfg`'s invariants; each fails the
@@ -3076,7 +3099,7 @@ trace).
 | NoWait | `SEnd`'s `conn' = "ending"` as `UNCHANGED conn`: END handed over without waiting | NoViolation, depth 9 |
 | KeepPin | `WUnwind`'s `Unpin(wfor)` as `UNCHANGED <<pin, desc>>` | OwnPin, depth 6 |
 | NoShut | `Stop`'s `live' = FALSE /\ c2s' = <<>> /\ s2c' = <<>>` as `UNCHANGED <<live, c2s, s2c>>`: the finally starts with the socket up | GrantMatches, depth 8; Served |
-| PagesWait | Paged's wtask \in {"holding", "gone"} as wtask = "holding" | Served |
+| PagesWait | Paged's wtask \in {"holding", "gone"} as wtask = "holding" | Released; Served |
 | NoCommitted | `WCommit`'s `s2c'` as `UNCHANGED s2c` | Served |
 | NoPinned | `SPin`'s `s2c'` as `UNCHANGED s2c` | Served |
 | NoFetched | `SFetch`'s `s2c'` as `UNCHANGED s2c` | Served |
@@ -3086,6 +3109,16 @@ trace).
 | EndGone | Expected's END arm without "gone": an END the client sent before it saw the end, met by a task a throw ended | NoViolation, depth 8 |
 | ServeAfterFail | `Reading`'s `(~wcode \/ Front.k = "END")` as `TRUE`: frames other than END served after a writer task's throw | NoViolation, depth 9 |
 | WGoneNoCode | `WGone`'s `wcode' = TRUE` as `UNCHANGED wcode`: a throw before the body ends the task but is never kept, so the connection never ends the session | Served |
+| PinnedAny | `Recv`'s PINNED arm without its `rst[m.id] = "pinning"` test: an abandoned PIN's answer revives the snapshot | NoViolation, depth 8 (a FETCH after its UNPIN) |
+| FetchedAny | `Recv`'s FETCHED arm without its `rst[m.id] = "fetching"` test | NoViolation, depth 11 (a second UNPIN) |
+| HaltNoUnpin | `RHalt`'s `c2s'` as `UNCHANGED c2s`: a halt in a PIN or FETCH wait sends no UNPIN | NoStrayPin, depth 4 |
+| PagedCommit | `PagesHalt` sends PAGES, COMMIT, END | NoViolation, depth 12 (END while the writer task commits); OneHolder, depth 13; GrantMatches, depth 15 |
+| CommitHalt | `Halt` from `wst[w] \in {"asking", "committing"}`: a COMMIT's halt sends END and keeps the session | NoViolation, depth 13; OneHolder, depth 14; GrantMatches, depth 16; Served |
+| HaltEndTurn | `HaltEnd`'s `lturn'` as `UNCHANGED lturn` | OneHolder, depth 3 |
+| HaltEndWake | `HaltEnd` leaves a committing writer and its local turn as they are (`{"asking", "committing"}` as `{"asking"}` in `wst'` and `lturn'`) | Served |
+| HaltEndReaders | `HaltEnd`'s `rst'` as `UNCHANGED rst`: a halt's loss leaves a PIN or FETCH waiting | Served |
+| EndUnseen | `SEof`'s `(~live \/ (seen /\ c2s = <<>>))` as `~live`: the server never reads the client's shutdown | Released |
+| SendSeen | `Send`'s `live /\ ~seen` as `live`: a COMMITTED after the client's own end revives a lost writer | OneHolder, depth 14 |
 
 ## DbStoreLock
 
@@ -3163,8 +3196,9 @@ sharing its open file description; LISTED is one lock over TRY-LOCK,
 RELEASING+ and UNLOCK; db's gate is one lock over HELD-SERVED and CLOSING.
 Left out: a copy's source; a symbolic link at the path whose target is absent,
 which MAKE-STORE-DIR finds and OPEN-STORE does not, so a create is refused
-missing there; a halted DETACH or AWAIT-END and a loss of the connection: after
-each the client's call returns without the server's end after RELEASING+,
+missing there; a DETACH halted before it or in its wait, a halted AWAIT-END and
+a loss of the connection: after each the client's call returns without the
+server's end after RELEASING+,
 promising no follow-up; Zen's stop of a serving session, which ends it as End
 does; DB:LOST?, which reads the record unguarded and which its caller keeps
 apart from DETACH; another process's flock, which refuses busy as a holder

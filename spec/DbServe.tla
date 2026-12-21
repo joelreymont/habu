@@ -2,17 +2,18 @@
 \* DB's served store (src/lib/db.f): one client process attached over one
 \* connection to DB:SERVE, which holds the store for it. Every word named
 \* here exists in src/lib/db.f: DB:SERVE, DB:ATTACH, the reader task, the
-\* served branches of WITH-STABLE-WRITER, OPEN-SNAPSHOT, FETCHED, SYNC-PAGES,
-\* PUBLISH-ROOT and UNPIN, and the collector's GC-ON-HANDLE, RETIRE-INACTIVE
-\* and RECLAIM-CURRENT. db.f's machines tie the actions to their code: the
-\* client's served writer's machine Ask, Halt, Commit and Release; its
-\* request machine (EXCHANGE) Ask's, RPin's, RFetch's and Commit's waits and
-\* Recv; its session machine Eof; UNPIN's served branch RUnpin. The server's
-\* session machine SPin, SFetch, SUnpin, Violation, SEof, SFail and Stop, its
-\* end (SETTLE, RELEASE) FinJoin, FinClose and FinGC; its writer machine
-\* STurn, SPages, SCommit, SEnd, Joined, Ended and Paged on the connection's
-\* side and WTake, WGrant, WCommit, WPages, WUnwind, WEnd, WGone and WFail on
-\* the writer task's; the collector's (spec/DbCollector.tla) CTake, CCut,
+\* served branches of WITH-STABLE-WRITER, OPEN-SNAPSHOT, FETCHED,
+\* SYNC-PAGES, PUBLISH-ROOT and UNPIN, and the collector's GC-ON-HANDLE,
+\* RETIRE-INACTIVE and RECLAIM-CURRENT. db.f's machines tie the actions to
+\* their code: the client's served writer's machine Ask, Halt, Commit,
+\* PagesHalt and Release; its request machine (EXCHANGE) Ask's, RPin's,
+\* RFetch's and Commit's waits, RHalt and Recv; its session machine Eof and
+\* HaltEnd; UNPIN's served branch RUnpin. The server's session machine SPin,
+\* SFetch, SUnpin, Violation, SEof, SFail and Stop, its end (SETTLE,
+\* RELEASE) FinJoin, FinClose and FinGC; its writer machine STurn, SPages,
+\* SCommit, SEnd, Joined, Ended and Paged on the connection's side and
+\* WTake, WGrant, WCommit, WPages, WUnwind, WEnd, WGone and WFail on the
+\* writer task's; the collector's (spec/DbCollector.tla) CTake, CCut,
 \* CRetire and CHalt.
 \*
 \* Client. Writers: the served WITH-STABLE-WRITER takes the local turn, here
@@ -20,14 +21,22 @@
 \* (asking); the reader task matches GRANTED(id) to its waiter by id and
 \* drops an answer with no waiter; the writer then holds, may send COMMIT and
 \* wait for COMMITTED (committing) once, and sends END when its body ends
-\* (released). A TURN wait serves a halt: the writer sends END and unwinds. A
-\* halt is served at the wait loop's head, before the record is read, so a
-\* grant that raced it is dropped as one with no waiter; Halt is one step.
-\* Readers: a snapshot sends PIN and takes PINNED's token, FETCHED sends
-\* FETCH for that token's pages, UNPIN sends UNPIN on close. The PIN, FETCH
-\* and COMMIT waits serve no halt. Sends go under a send gate, so each frame
-\* is whole and each direction is one ordered channel. Each request registers
-\* its waiter before it sends, so a request and its wait are one step.
+\* (released). Readers: a snapshot sends PIN and takes PINNED's token,
+\* FETCHED sends FETCH for that token's pages, UNPIN sends UNPIN on close.
+\* Every request's wait serves a halt that is due while it still waits; an
+\* answer taken first returns, the halt served after it. A TURN's halt sends
+\* END (Halt); a PIN's sends UNPIN, a FETCH's nothing, and the snapshot's
+\* close in the unwind UNPIN (RHalt); each is one step, and an answer that
+\* comes after it finds no waiter and is dropped. A COMMIT's halt loses the
+\* session (HaltEnd): its END would meet the server's writer committing. A
+\* halt served before a PAGES frame or before COMMIT is sent ends the body,
+\* END following the PAGES sent (PagesHalt, or Release before any). Sends go
+\* under a send gate, so each frame is whole and each direction is one
+\* ordered channel; a halted task's send slice the server takes no byte of
+\* loses the session (HaltEnd); a frame it cuts ends the stream, the server
+\* reading the frames before it, then a part frame and the end of stream.
+\* Each request registers its waiter before it sends, so a request and its
+\* wait are one step.
 \*
 \* Server. The connection task reads frames in order. PIN pins the selected
 \* token (OPEN-SELECTED-MODE on a scratch handle) and opens the token's
@@ -58,14 +67,19 @@
 \* The connection ends by a loss, a throw in the writer task, or Zen's stop
 \* or a throw in the dispatch; each clears both channels, a writer task's
 \* throw only once the finally shuts the socket down. The client's reader
-\* task sees the end of stream and wakes every waiter with E-SESSION. The
-\* server's finally halts and joins the writer task, closes every pin
-\* descriptor, runs STOP-GC (whose halt ends a running copy at its next
-\* page, the shadow pair discarded and the turn given back) and frees the
-\* database; it starts when the read sees the end of stream, at Zen's stop,
-\* at a dispatch throw or at a writer task's, and first lists the session as
-\* releasing (so the store's next attach waits for this release) and shuts
-\* the socket down, whichever way it started.
+\* task sees the end of stream and wakes every waiter with E-SESSION. A
+\* halt's loss of the session (HaltEnd) wakes every waiter as that end does
+\* and shuts the socket down both ways: the client reads and sends nothing
+\* more, and the server reads the frames sent before it, then the end of
+\* stream, or its next answer's write fails (EPIPE), ending the session as a
+\* dispatch throw (Stop) or the writer task's (WFail). The server's finally
+\* halts and joins the writer task, closes every pin descriptor, runs
+\* STOP-GC (whose halt ends a running copy at its next page, the shadow pair
+\* discarded and the turn given back) and frees the database; it starts
+\* when the read sees the end of stream, at Zen's stop, at a dispatch throw
+\* or at a writer task's, and first lists the session as releasing (so the
+\* store's next attach waits for this release) and shuts the socket down,
+\* whichever way it started.
 \*
 \* The store turn is shared with DB:SERVE's collector, which cuts over once
 \* per collection (RECLAIM-CURRENT: the copy and the new selection under the
@@ -82,7 +96,9 @@
 EXTENDS Naturals, Sequences
 
 \* Writers: the client's writer tasks, each asking once. Readers: its
-\* snapshots, each pinning once. Halts: halts of an asking writer. Losses:
+\* snapshots, each pinning once. Halts: halts of the client's tasks, served
+\* in a request's wait or before a commit's frame, or losing the session
+\* (a COMMIT's wait, a send slice the server takes nothing of). Losses:
 \* the connection's ends (a loss, a writer-task throw, Zen's stop or a
 \* dispatch throw). Collections: the collector's cutovers.
 CONSTANTS Writers, Readers, Halts, Losses, Collections
@@ -98,8 +114,8 @@ Tokens == 1..(Collections + 1)
 \* or a halt), "lost" (woken by E-SESSION). lturn: the local turn's holder.
 \* committed: the writers that sent COMMIT. rst: a reader's place, "idle",
 \* "pinning", "pinned", "fetching", "fetched", "done" (UNPIN sent), "lost".
-\* rtok: its PINNED token. halts: halts left. seen: the reader task saw the
-\* end of stream.
+\* rtok: its PINNED token. halts: halts left. seen: the client lost the
+\* session: its reader task saw the end of stream, or a halt lost it.
 \* Wire. c2s, s2c: the ordered channels. live: the connection is up.
 \* losses: losses left.
 \* Server. conn: the connection task, "serve", "cancel" (joining a halted
@@ -133,8 +149,12 @@ vars == <<cvars, c2s, s2c, live, losses, svars, store, ghost>>
 Msg(k, i, t) == [k |-> k, id |-> i, tok |-> t]
 Kinds == {"PIN", "FETCH", "UNPIN", "TURN", "PAGES", "COMMIT", "END",
           "PINNED", "FETCHED", "GRANTED", "COMMITTED"}
-\* A frame sent on a lost connection goes nowhere.
-Send(ch, m) == IF live THEN Append(ch, m) ELSE ch
+\* A frame sent on a lost connection, or once the client has lost the
+\* session, goes nowhere: PUT-OUT sends only while the session is live, and
+\* the client reads nothing after its own end.
+Send(ch, m) == IF live /\ ~seen THEN Append(ch, m) ELSE ch
+\* The session has ended, on the wire or on the client's side.
+Ending == ~live \/ seen
 InFlight(m) == \E i \in 1..Len(c2s) : c2s[i] = m
 
 TypeOK ==
@@ -227,8 +247,8 @@ Halt(w) ==
                    ghost>>
 
 \* The served SYNC-PAGES and PUBLISH-ROOT from a holding writer, once: PAGES,
-\* which wait for no answer, then COMMIT, whose wait for COMMITTED serves no
-\* halt.
+\* which wait for no answer, then COMMIT, whose wait for COMMITTED a halt
+\* ends only by losing the session (HaltEnd).
 Commit(w) ==
     /\ wst[w] = "holding" /\ w \notin committed /\ ~seen
     /\ committed' = committed \cup {w}
@@ -271,18 +291,63 @@ RUnpin(r) ==
     /\ UNCHANGED <<wst, lturn, committed, rtok, halts, seen, s2c, live, losses,
                    svars, store, ghost>>
 
-\* The reader task: the next answer goes to its waiter by id; GRANTED with
-\* no asking waiter of its id (an abandoned TURN) is dropped.
+\* A halt served in a PIN or FETCH wait: UNPIN, by PINNED-INTO's abandon or,
+\* the FETCH's abandon sending nothing, by the snapshot's close in the
+\* unwind. The server takes the PIN before it on the ordered channel.
+RHalt(r) ==
+    /\ rst[r] \in {"pinning", "fetching"} /\ halts > 0
+    /\ halts' = halts - 1
+    /\ rst' = [rst EXCEPT ![r] = "done"]
+    /\ c2s' = Send(c2s, Msg("UNPIN", r, 0))
+    /\ UNCHANGED <<wst, lturn, committed, rtok, seen, s2c, live, losses, svars,
+                   store, ghost>>
+
+\* A halt served before a PAGES frame of SEND-PAGES or at COMMIT-SERVED's
+\* start, once a PAGES frame is sent: the body unwinds and SERVED-WRITER's
+\* finally sends END after the PAGES sent, which aborts the transaction;
+\* the local turn given back. A halt before any PAGES frame is Release.
+PagesHalt(w) ==
+    /\ wst[w] = "holding" /\ w \notin committed /\ ~seen /\ halts > 0
+    /\ halts' = halts - 1
+    /\ wst' = [wst EXCEPT ![w] = "done"]
+    /\ lturn' = None
+    /\ c2s' = Send(Send(c2s, Msg("PAGES", w, 0)), Msg("END", w, 0))
+    /\ UNCHANGED <<committed, rst, rtok, seen, s2c, live, losses, svars, store,
+                   ghost>>
+
+\* A halt loses the session (LOSE): one served in a COMMIT's wait, or a
+\* halted task's send slice the server takes no byte of (PUT-OUT). Every
+\* waiter is woken with E-SESSION and the socket shut down both ways, so the
+\* client reads no more answers; the frames already sent stay for the
+\* server to read.
+HaltEnd ==
+    /\ halts > 0 /\ ~seen
+    /\ halts' = halts - 1
+    /\ seen' = TRUE
+    /\ wst' = [w \in Writers |->
+                 IF wst[w] \in {"asking", "committing"} THEN "lost" ELSE wst[w]]
+    /\ lturn' = IF lturn # None /\ wst[lturn] \in {"asking", "committing"}
+                THEN None ELSE lturn
+    /\ rst' = [r \in Readers |->
+                 IF rst[r] \in {"pinning", "fetching"} THEN "lost" ELSE rst[r]]
+    /\ s2c' = <<>>
+    /\ UNCHANGED <<committed, rtok, c2s, live, losses, svars, store, ghost>>
+
+\* The reader task: the next answer goes to its waiter by id; an answer
+\* with no waiter of its id (an abandoned TURN, PIN or FETCH) is dropped.
 Recv ==
     /\ s2c # <<>>
     /\ LET m == Head(s2c) IN
        /\ s2c' = Tail(s2c)
        /\ CASE m.k = "PINNED" ->
-                 /\ rst' = [rst EXCEPT ![m.id] = "pinned"]
-                 /\ rtok' = [rtok EXCEPT ![m.id] = m.tok]
+                 /\ IF rst[m.id] = "pinning"
+                    THEN /\ rst' = [rst EXCEPT ![m.id] = "pinned"]
+                         /\ rtok' = [rtok EXCEPT ![m.id] = m.tok]
+                    ELSE UNCHANGED <<rst, rtok>>
                  /\ UNCHANGED wst
             [] m.k = "FETCHED" ->
-                 /\ rst' = [rst EXCEPT ![m.id] = "fetched"]
+                 /\ rst' = IF rst[m.id] = "fetching"
+                           THEN [rst EXCEPT ![m.id] = "fetched"] ELSE rst
                  /\ UNCHANGED <<rtok, wst>>
             [] m.k = "GRANTED" ->
                  /\ wst' = IF wst[m.id] = "asking"
@@ -433,9 +498,11 @@ Paged ==
     /\ UNCHANGED <<cvars, c2s, s2c, live, losses, wtask, wfor, whalt, wcode,
                    store, ghost>>
 
-\* The read sees the end of stream: the finally halts the writer task.
+\* The read sees the end of stream: the connection's loss, or the client's
+\* shutdown after a halt lost the session, once the frames sent before it
+\* are read. The finally halts the writer task.
 SEof ==
-    /\ conn = "serve" /\ ~live
+    /\ conn = "serve" /\ (~live \/ (seen /\ c2s = <<>>))
     /\ conn' = "fin"
     /\ whalt' = TRUE
     /\ UNCHANGED <<cvars, c2s, s2c, live, losses, wtask, wfor, wcode, store,
@@ -623,8 +690,9 @@ WriterTask == WTake \/ WGrant \/ WCommit \/ WPages \/ WUnwind \/ WEnd
 Collector == CCut \/ CRetire \/ CHalt
 
 Next == \/ \E w \in Writers : Ask(w) \/ Halt(w) \/ Commit(w) \/ Release(w)
-        \/ \E r \in Readers : RPin(r) \/ RFetch(r) \/ RUnpin(r)
-        \/ ReaderTask \/ Loss \/ Stop \/ WFail
+                               \/ PagesHalt(w)
+        \/ \E r \in Readers : RPin(r) \/ RFetch(r) \/ RUnpin(r) \/ RHalt(r)
+        \/ HaltEnd \/ ReaderTask \/ Loss \/ Stop \/ WFail
         \/ Connection \/ WriterTask \/ CTake \/ Collector
 
 Spec == Init /\ [][Next]_vars
@@ -656,22 +724,22 @@ OneHolder ==
 \* A client writer holding or committing its id: the writer task holds the
 \* store turn for that id, or a throw has ended the task (its code kept, so
 \* the connection serves no frame but END before it ends the session), or the
-\* connection is lost.
+\* session has ended.
 GrantMatches ==
     \A w \in Writers :
         wst[w] \in {"holding", "committing"} =>
-            (turn = "writer" /\ wfor = w) \/ wcode \/ ~live
+            (turn = "writer" /\ wfor = w) \/ wcode \/ Ending
 
 \* The writer task holds the store turn only for a client writer asking,
 \* holding or committing, or whose END is in flight or being served, or for
-\* a lost connection the finally has yet to release.
+\* an ended session the finally has yet to release.
 NoTurnForNobody ==
     turn = "writer" =>
         \/ wst[wfor] \in {"asking", "holding", "committing"}
         \/ InFlight(Msg("END", wfor, 0))
         \/ whalt
         \/ wtask = "ending"
-        \/ ~live
+        \/ Ending
 
 \* A writer id's pin lives only while the writer task holds the store turn
 \* for it: END, a halt and a throw alike remove it, before the task ends.
@@ -681,26 +749,36 @@ OwnPin ==
             wfor = w /\ wtask \in {"granted", "holding", "committing", "paging",
                                  "ending"}
 
+\* A reader's pin lives only while its snapshot pins, fetches or holds it,
+\* or while its UNPIN is in flight, or until an ended session's finally
+\* closes it: a halt in a PIN or FETCH wait leaves no pin behind.
+NoStrayPin ==
+    \A r \in Readers :
+        pin[r] # 0 =>
+            \/ rst[r] \in {"pinning", "pinned", "fetching", "fetched"}
+            \/ InFlight(Msg("UNPIN", r, 0))
+            \/ Ending
+
 \* A client that keeps the protocol never meets a violation: each answer
 \* finds the state it promises stored, and the TURN after an END finds the
 \* writer task idle.
 NoViolation == ~violated
 
-\* Any end of the connection leads to the finally's end, with no store turn,
-\* pin or descriptor.
+\* Any end of the session, the connection's or the client's after a halt,
+\* leads to the finally's end, with no store turn, pin or descriptor.
 Released ==
-    ~live ~> /\ conn = "ended"
+    Ending ~> /\ conn = "ended"
              /\ turn = "free"
              /\ \A i \in Ids : pin[i] = 0
              /\ \A t \in Tokens : ~desc[t]
 
-\* Every TURN is granted, cancelled by a halt, or lost; every COMMIT, PIN
-\* and FETCH is answered or lost.
+\* Every TURN, PIN and FETCH is answered, abandoned by a halt, or lost;
+\* every COMMIT is answered or lost.
 Served ==
     /\ \A w \in Writers :
            /\ wst[w] = "asking" ~> wst[w] \in {"holding", "done", "lost"}
            /\ wst[w] = "committing" ~> wst[w] \in {"holding", "lost"}
     /\ \A r \in Readers :
-           /\ rst[r] = "pinning" ~> rst[r] \in {"pinned", "lost"}
-           /\ rst[r] = "fetching" ~> rst[r] \in {"fetched", "lost"}
+           /\ rst[r] = "pinning" ~> rst[r] \in {"pinned", "done", "lost"}
+           /\ rst[r] = "fetching" ~> rst[r] \in {"fetched", "done", "lost"}
 =============================================================================
