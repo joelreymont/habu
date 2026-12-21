@@ -5828,6 +5828,86 @@ variable DEFER-RETURNED
 
 
 TEST-ALIGN8
+variable PERFORM-RETURNED
+10000 constant PERFORM-WAIT-MS  \ a halted PERFORM's timeout, far past its halt
+2000 constant HALT-END-MS       \ the most a halted PERFORM takes to end
+\ Past a loopback connect and its ClientHello; a halt sooner still ends PERFORM.
+300 constant HANDSHAKE-MS
+
+: PERFORM-WORK ( -- )
+   1 HALT-PARKED atomic!
+   HALT-HANDLE @ BODY-CAP >LEN BODY CURL:PERFORM DROP-FETCH
+   1 PERFORM-RETURNED atomic!
+   1 TASK:RETURN ;
+
+: PERFORM-READY ( CURL:handle -- ) {: subject:CURL:handle :}
+   0 PERFORM-RETURNED ! 0 HALT-PARKED ! 0 HALT-RC ! 0 DEFER-RETURNED !
+   subject HALT-HANDLE !
+   subject PERFORM-WAIT-MS >MS CURL:TIMEOUT! EXPECT-OK ;
+
+\ Halts HALT-TASK in PERFORM-WORK: it ends halted within HALT-END-MS.
+: HALTED-PERFORM ( str -- ) {: what:str :}
+   mono-ns {: halted:n :}
+   HALT-TASK TASK:HALT
+   HALT-TASK TASK:JOIN
+   halted ELAPSED-MS {: took:n :}
+   what T-LABEL
+   MATCH result
+      ok OF drop false TTRUE ENDOF
+      err OF E-TASK-NO-RESULT T= ENDOF
+   ;MATCH
+   PERFORM-RETURNED atomic@ 0 T=
+   took HALT-END-MS < TTRUE
+   HALT-HANDLE @ CURL:CLEANUP ;
+
+\ The request is at the stall path, which never answers, when the halt comes.
+: CASE-HALTED-PERFORM ( -- )
+   PATH-STALL$ GET-READY PERFORM-READY
+   SERVER-HITS atomic@ {: before:n :}
+   ['] PERFORM-WORK HALT-TASK TASK:ACTIVATE
+   before HALT-HIT
+   s" a task halted in PERFORM's wait for a reply ends halted within 2 s"
+   HALTED-PERFORM ;
+
+\ The silent listener never accepts, so the TLS handshake gets no answer.
+: CASE-HALTED-HANDSHAKE ( -- )
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject s" https" SILENT-PORT @ s" /" SCHEME-URL CURL:URL! EXPECT-OK
+   subject PERFORM-READY
+   ['] PERFORM-WORK HALT-TASK TASK:ACTIVATE
+   HALT-PARKED 1 HALT-TASK TEST-WAIT:FOR-CELL
+   HANDSHAKE-MS >MS TASK:SLEEP
+   s" a task halted in PERFORM's TLS handshake ends halted within 2 s"
+   HALTED-PERFORM ;
+
+: DEFER-PERFORM-WORK ( -- )
+   TASK:DEFER-ENTER
+   1 HALT-PARKED atomic!
+   HALT-HANDLE @ BODY-CAP >LEN BODY CURL:PERFORM
+   MATCH CURL:fetch-result
+      response OF 2drop ENDOF
+      truncated OF 2drop ENDOF
+      failed OF CURL:CODE>N HALT-RC ! ENDOF
+   ;MATCH
+   1 DEFER-RETURNED atomic!
+   TASK:DEFER-LEAVE
+   TASK:PAUSE ;
+
+: CASE-DEFERRED-PERFORM-HALT ( -- )
+   PATH-STALL$ GET-READY PERFORM-READY
+   SERVER-HITS atomic@ {: before:n :}
+   ['] DEFER-PERFORM-WORK HALT-TASK TASK:ACTIVATE
+   before HALT-HIT
+   HALT-TASK TASK:HALT
+   HALT-TASK AWAIT-END
+   HALT-TASK TASK:KILL
+   s" a deferred halt ends PERFORM, which answers failed 42" T-LABEL
+   DEFER-RETURNED atomic@ 1 T=
+   HALT-RC @ 42 T=
+   HALT-HANDLE @ CURL:CLEANUP ;
+
+
+TEST-ALIGN8
 \ 1: the ending task left a record, 2: the other holds two, 3: it collects them.
 variable END-PHASE
 variable END-RC           \ a START the two tasks made that failed
@@ -6361,6 +6441,9 @@ TIGHT-FILL
    1 CASE-CLEANUP-OWNED
    CURL:LOOP-START
    CASE-HALTED-DONE
+   CASE-HALTED-PERFORM
+   CASE-HALTED-HANDSHAKE
+   CASE-DEFERRED-PERFORM-HALT
    CASE-OWNER-END
    CASE-RESTART ;
 
@@ -6378,7 +6461,7 @@ HB-TARGET-MACOS? 0= [if]
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   212 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   214 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
    HB-TARGET-LINUX? if 10 + then
    HB-TARGET-WINDOWS? if 1- then T= ;
 [then]
@@ -6393,7 +6476,7 @@ HB-TARGET-MACOS? [if]
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   200 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   202 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
    HB-TARGET-LINUX? if 1+ then
    HB-TARGET-WINDOWS? if 1- then T= ;
 [then]

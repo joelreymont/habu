@@ -332,6 +332,7 @@ $48 TASK:+USERS IO-STORAGE u8
 : STATUS-SEEN-CELL ( -- ^u8 ) $20 IO-STORAGE ;
 : OPTION-CELL ( -- ^u8 ) $28 IO-STORAGE ;
 : BLOB-CELL ( -- ^u8 ) $30 IO-STORAGE ;
+: RUNNING-CELL ( -- ^u8 ) $38 IO-STORAGE ;
 
 
 \ CURL* and curl_slist* are opaque and declared `n`, which every host ABI passes
@@ -352,7 +353,6 @@ FUNCTION: VERSION-INFO curl_version_info ( n -- ^u8 ) ;FUNCTION
 FUNCTION: EASY-INIT curl_easy_init ( -- n ) ;FUNCTION
 FUNCTION: EASY-CLEANUP curl_easy_cleanup ( n -- ) ;FUNCTION
 FUNCTION: EASY-RESET curl_easy_reset ( n -- ) ;FUNCTION
-FUNCTION: EASY-PERFORM curl_easy_perform ( n -- i32 ) ;FUNCTION
 FUNCTION: SETOPT-NUM curl_easy_setopt ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 FUNCTION: SETOPT-SPAN curl_easy_setopt ( n n ^u8 -- i32 ) 2 VARIADIC ;FUNCTION
 FUNCTION: SLIST-APPEND curl_slist_append ( n n -- n ) ;FUNCTION
@@ -372,6 +372,7 @@ FUNCTION: MULTI-PERFORM curl_multi_perform ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: MULTI-INFO-READ curl_multi_info_read ( n ^u8 -- n ) ;FUNCTION
 FUNCTION: MULTI-POLL curl_multi_poll ( n n n n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: MULTI-WAKEUP curl_multi_wakeup ( n -- i32 ) ;FUNCTION
+FUNCTION: MULTI-SETOPT curl_multi_setopt ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 ;package
 
 
@@ -393,7 +394,6 @@ FUNCTION: EASY-INIT curl_easy_init ( -- n ) ;FUNCTION
 FUNCTION: EASY-IMPERSONATE curl_easy_impersonate ( n ^u8 i32 -- i32 ) ;FUNCTION
 FUNCTION: EASY-CLEANUP curl_easy_cleanup ( n -- ) ;FUNCTION
 FUNCTION: EASY-RESET curl_easy_reset ( n -- ) ;FUNCTION
-FUNCTION: EASY-PERFORM curl_easy_perform ( n -- i32 ) ;FUNCTION
 FUNCTION: SETOPT-NUM curl_easy_setopt ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 FUNCTION: SETOPT-SPAN curl_easy_setopt ( n n ^u8 -- i32 ) 2 VARIADIC ;FUNCTION
 FUNCTION: SLIST-FREE curl_slist_free_all ( n -- ) ;FUNCTION
@@ -409,8 +409,10 @@ FUNCTION: MULTI-ADD curl_multi_add_handle ( n n -- i32 ) ;FUNCTION
 FUNCTION: MULTI-REMOVE curl_multi_remove_handle ( n n -- i32 ) ;FUNCTION
 FUNCTION: MULTI-PERFORM curl_multi_perform ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: MULTI-INFO-READ curl_multi_info_read ( n ^u8 -- n ) ;FUNCTION
+FUNCTION: MULTI-POLL curl_multi_poll ( n n n n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: MULTI-TIMEOUT curl_multi_timeout ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: MULTI-WAITFDS curl_multi_waitfds ( n n n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: MULTI-SETOPT curl_multi_setopt ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 ;package
 
 
@@ -428,10 +430,6 @@ FUNCTION: MULTI-WAITFDS curl_multi_waitfds ( n n n ^u8 -- i32 ) ;FUNCTION
 : EASY-RESET ( n -- )
    dup IMPERSONATING? if >EASY IMPERSONATE:EASY-RESET exit then
    LIBCURL:EASY-RESET ;
-
-: EASY-PERFORM ( n -- n )
-   dup IMPERSONATING? if >EASY IMPERSONATE:EASY-PERFORM exit then
-   LIBCURL:EASY-PERFORM ;
 
 : SETOPT-NUM ( n n n -- n ) {: easy:n option:n value:n :}
    easy IMPERSONATING? if
@@ -660,7 +658,8 @@ HB-TARGET-MACOS? 0= [if]
 120 constant S.GATED        \ 1 once the gate refused this transfer's reply
 128 constant S.PERFORM      \ PERFORM's record while its transfer runs, else 0
 136 constant S.BODY         \ 1 once BODY! or BORROW-BODY! set a body
-144 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
+144 constant S.MULTI        \ PERFORM's CURLM*, 0 before its first PERFORM
+152 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
 [then]
 \ System class (macOS): the record keeps the transfer's errno and its mark.
 HB-TARGET-MACOS? [if]
@@ -682,7 +681,8 @@ HB-TARGET-MACOS? [if]
 136 constant S.GATED        \ 1 once the gate refused this transfer's reply
 144 constant S.PERFORM      \ PERFORM's record while its transfer runs, else 0
 152 constant S.BODY         \ 1 once BODY! or BORROW-BODY! set a body
-160 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
+160 constant S.MULTI        \ PERFORM's CURLM*, 0 before its first PERFORM
+168 constant S.CAUSE        \ libcurl's message for the transfer, NUL-ended
 [then]
 256 constant CAUSE-BYTES    \ CURL_ERROR_SIZE
 S.CAUSE CAUSE-BYTES + constant STATE-BYTES
@@ -2127,11 +2127,106 @@ HB-TARGET-MACOS? [if]
 [then]
 
 
+43 constant CURLE-BAD-ARGUMENT            \ CURLE_BAD_FUNCTION_ARGUMENT
+6 constant MOPT-MAX-CONNECTS              \ CURLMOPT_MAXCONNECTS
+\ A handle's CURLOPT_MAXCONNECTS, its default, which no word here changes and
+\ no CURLINFO reads.
+5 constant HANDLE-CONNECTS
+
+\ PERFORM's multi handle, from the library that made the handle, lives in the
+\ handle's state across PERFORMs, keeping connections and caches as libcurl's own.
+: MULTI-OF ( n -- n )
+   IMPERSONATING? if IMPERSONATE:MULTI-INIT exit then
+   LIBCURL:MULTI-INIT ;
+
+\ curl_easy_perform gives its multi handle the handle's idle-connection limit
+\ and ignores that call's answer.
+: CONNECTS-SET ( n n -- ) {: easy:n multi:n :}
+   multi MOPT-MAX-CONNECTS HANDLE-CONNECTS
+   easy IMPERSONATING? if IMPERSONATE:MULTI-SETOPT drop exit then
+   LIBCURL:MULTI-SETOPT drop ;
+
+\ The handle's multi handle, made at its first PERFORM; 0 when none can be.
+: OWN-MULTI ( n n -- n ) {: easy:n state:n :}
+   state S.MULTI STATE-FIELD LE:U64@ dup 0<> if exit then drop
+   easy MULTI-OF {: multi:n :}
+   multi 0<> if easy multi CONNECTS-SET then
+   multi state S.MULTI STATE-FIELD LE:U64!
+   multi ;
+
+: OWN-ADD ( n n -- n ) {: easy:n multi:n :}
+   easy IMPERSONATING? if multi easy >EASY IMPERSONATE:MULTI-ADD exit then
+   multi easy LIBCURL:MULTI-ADD ;
+
+: OWN-REMOVE ( n n -- n ) {: easy:n multi:n :}
+   easy IMPERSONATING? if multi easy >EASY IMPERSONATE:MULTI-REMOVE exit then
+   multi easy LIBCURL:MULTI-REMOVE ;
+
+: OWN-POLL ( n n -- n ) {: easy:n multi:n :}
+   multi 0 0 TRANSFER-POLL-MS RUNNING-CELL
+   easy IMPERSONATING? if IMPERSONATE:MULTI-POLL exit then
+   LIBCURL:MULTI-POLL ;
+
+\ RUNNING-CELL holds the transfers still running after it.
+: OWN-RUN ( n n -- n ) {: easy:n multi:n :}
+   multi RUNNING-CELL
+   easy IMPERSONATING? if IMPERSONATE:MULTI-PERFORM exit then
+   LIBCURL:MULTI-PERFORM ;
+
+: OWN-MESSAGE ( n n -- n ) {: easy:n multi:n :}
+   multi RUNNING-CELL
+   easy IMPERSONATING? if IMPERSONATE:MULTI-INFO-READ exit then
+   LIBCURL:MULTI-INFO-READ ;
+
+\ The handle stays in its multi after a transfer: CURLINFO_ACTIVESOCKET finds
+\ its connection only there, and curl_easy_reset there keeps the old method.
+: OWN-DETACH ( n n -- ) {: easy:n state:n :}
+   state S.MULTI STATE-FIELD LE:U64@ {: multi:n :}
+   multi 0= if exit then
+   easy multi OWN-REMOVE drop ;
+
+: OWN-MULTI-FREE ( n n -- ) {: easy:n state:n :}
+   easy state OWN-DETACH
+   state S.MULTI STATE-FIELD LE:U64@ {: multi:n :}
+   multi 0= if exit then
+   easy IMPERSONATING? if multi IMPERSONATE:MULTI-CLEANUP drop exit then
+   multi LIBCURL:MULTI-CLEANUP drop ;
+
+\ A failed multi call's CURLcode, as curl_easy_perform answers it.
+: MULTI>CURLE ( n -- n )
+   CURLM-OUT-OF-MEMORY = if CURLE-OUT-OF-MEMORY else CURLE-BAD-ARGUMENT then ;
+
+\ curl_easy_perform's loop, which also ends at a halt pending after a poll of at
+\ most TRANSFER-POLL-MS (CURLE_ABORTED_BY_CALLBACK); true once the transfer ended.
+: OWN-LOOP ( n n -- n bool ) {: easy:n multi:n :}
+   begin
+      easy multi OWN-POLL dup CURLM-OK <> if MULTI>CURLE false exit then drop
+      TASK:HALT-PENDING? if CURLE-ABORTED false exit then
+      easy multi OWN-RUN dup CURLM-OK <> if MULTI>CURLE false exit then drop
+      RUNNING-CELL LE:U32@ 0= if
+         easy multi OWN-MESSAGE
+         dup 0<> if >BYTES MSG.RESULT + LE:U32@ true exit then
+         drop
+      then
+   again ;
+
+\ A transfer the loop left running leaves the multi handle, which ends it.
+: OWN-PERFORM ( n n -- n ) {: easy:n state:n :}
+   easy state OWN-MULTI {: multi:n :}
+   multi 0= if CURLE-OUT-OF-MEMORY exit then
+   easy state OWN-DETACH
+   easy multi OWN-ADD {: added:n :}
+   added CURLM-OUT-OF-MEMORY = if CURLE-OUT-OF-MEMORY exit then
+   added CURLM-OK <> if CURLE-FAILED-INIT exit then
+   easy multi OWN-LOOP {: rc:n ended:bool :}
+   ended 0= if easy multi OWN-REMOVE drop then
+   rc ;
+
 : TRANSFER ( n ^record n -- n ) {: easy:n r:^ state:n :}
    easy r BODY-SINK dup CURLE-OK <> if exit then drop
    easy state TRANSFER-SINK dup CURLE-OK <> if exit then drop
    easy state HEADERS-SEND dup CURLE-OK <> if exit then drop
-   easy EASY-PERFORM ;
+   easy state OWN-PERFORM ;
 
 
 \ Under CURL-LOCK: 0 and an entry the caller holds, CLAIMING, or the code the
@@ -2880,6 +2975,14 @@ HB-TARGET-MACOS? [if]
    TASK:PAUSE
    true ;
 
+\ With a halt pending, drops the text PERFORM's record kept and serves the halt;
+\ PAUSE returns only where termination is deferred.
+: PERFORM-HALTED? ( ^record -- bool ) {: r:^ :}
+   TASK:HALT-PENDING? 0= if false exit then
+   r TEXT-DROP
+   TASK:PAUSE
+   true ;
+
 : STOP-HEARD? ( -- bool )
    TASK:SELF-N 0=  STOP-LATCH atomic@ 0<> and ;
 
@@ -3080,6 +3183,7 @@ HB-TARGET-MACOS? 0= [if]
    easy STATE-GET {: state:n :}
    state GATE? if idx REC-RELEASE-LOCKED E-STATE throw then
    state STATE-BEGIN
+   easy state OWN-DETACH
    idx easy mode REC-FILL
    state idx REC RECORD-PRIVATE !
    idx sink execute
@@ -3111,6 +3215,7 @@ HB-TARGET-MACOS? [if]
    state GATE? if idx REC-RELEASE-LOCKED E-STATE throw then
    state STATE-BEGIN
    easy ERRNO-MARK
+   easy state OWN-DETACH
    idx easy mode REC-FILL
    state idx REC RECORD-PRIVATE !
    idx sink execute
@@ -3333,6 +3438,7 @@ public
    subject HANDLE-CELL {: easy:n :}
    easy HANDLE-BUSY? if E-STATE throw then
    easy STATE-GET {: state:n :}
+   easy state OWN-DETACH
    easy EASY-RESET
    0 state STATE-PUBLIC!
    0 state S.BODY STATE-FIELD LE:U64!
@@ -3817,6 +3923,7 @@ HB-TARGET-MACOS? 0= [if]
    easy state code REJECTED-RC {: rc:n :}
    state ENDED-NOW
    easy DATA-CLEAR {: clear-rc:n :}
+   r PERFORM-HALTED? if CURLE-ABORTED FETCH-FAILED exit then
    r RECORD-THROW @ {: fault:n :}
    fault 0<> if r TEXT-TAKE fault REASON:THROW-KEPT then
    rc r CLOSED? state STATE-GATED@ or BODY-RC clear-rc FIRST-ERROR
@@ -3830,7 +3937,9 @@ HB-TARGET-MACOS? 0= [if]
 public
 
 \ Runs the transfer on this task, appending at most len body bytes to the
-\ vector; a gate HEADER-GATE! set may end it at the reply's header block.
+\ vector; a gate HEADER-GATE! set may end it at the reply's header block. A
+\ TASK:HALT ends it within about a second, before its result: the task unwinds,
+\ or answers failed CURLE_ABORTED_BY_CALLBACK where termination is deferred.
 : PERFORM ( handle len ^VEC:vector<u8> -- fetch-result )
    {: subject:handle limit:len v:^ :}
    subject HANDLE-CELL {: easy:n :}
@@ -3857,6 +3966,7 @@ HB-TARGET-MACOS? [if]
    state code REJECTED-RC {: rc:n :}
    state ENDED-NOW
    easy DATA-CLEAR {: clear-rc:n :}
+   r PERFORM-HALTED? if CURLE-ABORTED FETCH-FAILED exit then
    r RECORD-THROW @ {: fault:n :}
    fault 0<> if r TEXT-TAKE fault REASON:THROW-KEPT then
    rc r CLOSED? state STATE-GATED@ or BODY-RC clear-rc FIRST-ERROR
@@ -3870,7 +3980,9 @@ HB-TARGET-MACOS? [if]
 public
 
 \ Runs the transfer on this task, appending at most len body bytes to the
-\ vector; a gate HEADER-GATE! set may end it at the reply's header block.
+\ vector; a gate HEADER-GATE! set may end it at the reply's header block. A
+\ TASK:HALT ends it within about a second, before its result: the task unwinds,
+\ or answers failed CURLE_ABORTED_BY_CALLBACK where termination is deferred.
 : PERFORM ( handle len ^VEC:vector<u8> -- fetch-result )
    {: subject:handle limit:len v:^ :}
    subject HANDLE-CELL {: easy:n :}
@@ -3888,6 +4000,7 @@ public
    subject HANDLE-CELL {: easy:n :}
    easy HANDLE-BUSY? if easy OWNED-INDEX ABANDON then
    easy STATE-GET {: state:n :}
+   easy state OWN-MULTI-FREE
    easy EASY-CLEANUP
    state STATE-DESTROY ;
 

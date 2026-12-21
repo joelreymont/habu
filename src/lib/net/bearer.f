@@ -532,9 +532,6 @@ TASK:+USER FROM n
    code MALFORMED? 0= if code throw then
    code FETCH-UNREAD false ;
 
-\ TRANSFER's answer in place of the second cell, the handle kept for catch.
-: TRANSFERRED ( CURL:handle n -- CURL:handle n ) drop dup TRANSFER ;
-
 \ FETCHED is made on the first fetch: a block made at load lives in the
 \ loading process, never in a program built from it.
 : FETCHED-READY ( -- )
@@ -548,10 +545,7 @@ TASK:+USER FROM n
    CURL:INIT
    MATCH CURL:init-result
       ready OF {: h:CURL:handle :}
-         h -1 [: TRANSFERRED ;] catch {: code:n :}
-         h CURL:CLEANUP
-         code 0<> if 2drop code throw then
-         nip ENDOF
+         [: h TRANSFER ;] [: h CURL:CLEANUP ;] finally ENDOF
       failed OF FETCH-FAULT -1 ENDOF
    ;MATCH 0< if exit then
    SET-READ? ACCEPTED ! ;
@@ -1576,19 +1570,33 @@ POOL-LOCK TASK:FACILITY-INIT
    [: h IDLED ;] catch {: code:n :}
    code 0<> if h CURL:CLEANUP code throw then ;
 
+\ Unless the exchange ended, setting done: the handle cleaned up and the
+\ vector emptied.
+: ABANDON-UNDONE ( ^n CURL:handle ^VEC:vector<u8> -- )
+   {: done:^ h:CURL:handle buf:^ :}
+   done @ 0<> if exit then
+   h CURL:CLEANUP buf 0 VEC:RESIZE ;
+
+\ A halt unwinds past every catch and runs only finally, so a thrown or
+\ halted exchange gives its handle up here.
+: EXCHANGE-ON ( ^n CURL:handle ^VEC:vector<u8> [ CURL:handle -- bool ]
+   [ CURL:http-status -- n ] -- option<CURL:http-status> )
+   {: done:^ h:CURL:handle buf:^ set map :}
+   0 done !
+   [: h set execute if h buf map RECEIVED else OPTION:NONE then
+      1 done ! ;]
+   [: done h buf ABANDON-UNDONE ;] finally ;
+
 \ A handle whose exchange got an answer goes back to the pool, keeping
 \ libcurl's connections, DNS and TLS caches and dropping every option and
-\ the body; a failed or thrown exchange's is cleaned up.
+\ the body; a failed, thrown or halted exchange's is cleaned up.
 : EXCHANGE ( ^VEC:vector<u8> [ CURL:handle -- bool ]
    [ CURL:http-status -- n ] -- option<CURL:http-status> )
    {: buf:^ set map :}
    TAKEN MATCH option
       some OF {: h:CURL:handle :}
-         [: h set execute
-            if h buf map RECEIVED else OPTION:NONE then ;] catch
-         {: got code:n :}
-         code 0<> if h CURL:CLEANUP buf 0 VEC:RESIZE code throw then
-         got MATCH option
+         [type] n [: h buf set map EXCHANGE-ON ;] MEM:WITH-RECORD
+         MATCH option
             some OF h GIVEN-BACK OPTION:SOME ENDOF
             none OF h CURL:CLEANUP OPTION:NONE ENDOF
          ;MATCH ENDOF
