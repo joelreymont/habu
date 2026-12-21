@@ -308,7 +308,7 @@ create HELD 3 allot
    b s" SELECT count(*) FROM u WHERE v = 22" COUNT 1 T=
    a SQLITE:CLOSE b SQLITE:CLOSE ;
 
-\ ---- 5: the three classes -------------------------------------------------
+\ ---- 5: the three classes; a held lock's E-SQL is in 3a and 6b -----------
 
 : QUERY-GARBAGE ( -- )
    s" garbage.db" SIDE-PATH AT SQLITE:OPEN {: c:SQLITE:connection :}
@@ -326,17 +326,6 @@ create HELD 3 allot
    SQLITE:E-FULL TTHROWSQ
    c SQLITE:CLOSE ;
 
-\ The insert that the lock rejected succeeds once the lock is gone.
-: LOCKED ( -- )
-   MAIN$ SQLITE:OPEN {: a:SQLITE:connection :}
-   MAIN$ SQLITE:OPEN {: b:SQLITE:connection :}
-   0 b SQLITE:BUSY-MS!
-   a s" BEGIN IMMEDIATE" SQLITE:EXEC
-   [: b s" INSERT INTO u VALUES (12)" SQLITE:EXEC ;] SQLITE:E-SQL TTHROWSQ
-   a s" ROLLBACK" SQLITE:EXEC
-   b s" INSERT INTO u VALUES (12)" SQLITE:EXEC
-   a SQLITE:CLOSE b SQLITE:CLOSE ;
-
 \ ---- 6, 6e: a symlink, and OPEN-READ ---------------------------------------
 
 : OPEN-LINK ( -- ) LINK$ SQLITE:OPEN-READ SQLITE:CLOSE ;
@@ -352,7 +341,7 @@ create HELD 3 allot
    c SQLITE:CLOSE ;
 
 : CASES ( -- )
-   ON-MAIN READ-TX FINALIZED BUSY-FINISH GARBAGE FULL LOCKED READ-ONLY ;
+   ON-MAIN READ-TX FINALIZED BUSY-FINISH GARBAGE FULL READ-ONLY ;
 
 : RUN ( -- )
    T-RESET SETUP
