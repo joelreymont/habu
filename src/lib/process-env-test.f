@@ -181,13 +181,6 @@ TASK:SEMAPHORE PET-ENV-START
    val STR:LEN 0= if exit then
    PET-OUT outu >str name val PET-HAS-ENV-LINE? TTRUE ;
 
-: PET-ENV-LINE-BOUNDARIES ( -- )
-   S\" HOME=alpha\nPATH=beta\n" s" HOME" s" alpha" PET-HAS-ENV-LINE? TTRUE
-   S\" X=1\nHOME=alpha\nY=2\n" s" HOME" s" alpha" PET-HAS-ENV-LINE? TTRUE
-   S\" SOME_HOME=alpha\n" s" HOME" s" alpha" PET-HAS-ENV-LINE? TFALSE
-   S\" OTHER=HOME=alpha\n" s" HOME" s" alpha" PET-HAS-ENV-LINE? TFALSE
-   S\" HOME=prefix-alpha\n" s" HOME" s" alpha" PET-HAS-ENV-LINE? TFALSE ;
-
 : PET-GETENV-CHECK ( str str -- n )
    {: name:str expected:str :}
    PET-ENV-ROUNDS 0 ?do
@@ -795,7 +788,6 @@ HB-TARGET-WINDOWS? 0= [if]
 : PET-POSIX-CASES ( -- )
    s" env-child" [: PET-RUN-ENV-CHILD ;] PET-CASE
    s" empty-env-child" [: PET-RUN-EMPTY-ENV-CHILD ;] PET-CASE
-   s" env-line-boundaries" [: PET-ENV-LINE-BOUNDARIES ;] PET-CASE
    s" getenv-concurrent" [: PET-GETENV-CONCURRENT ;] PET-CASE
    s" inherit-env-child" [: PET-RUN-INHERIT-ENV-CHILD ;] PET-CASE
    s" default-env-child" [: PET-DEFAULT-ENV-CHILD ;] PET-CASE

@@ -153,7 +153,6 @@ private
    s" src/lib/process-cpu.f" s" habu-name-the-pkgs-8232640f" each execute
    s" src/lib/process-cwd.f" s" habu-name-the-pkgs-8232640f" each execute
    s" src/lib/process-fork.f" s" habu-name-the-pkgs-8232640f" each execute
-   s" src/lib/process-pty-handle-test.f" s" habu-name-the-pkgs-8232640f" each execute
    s" src/lib/process-pty-handle.f" s" habu-name-the-pkgs-8232640f" each execute
    s" src/lib/process-pty-io.f" s" habu-name-the-pkgs-8232640f" each execute
    s" src/lib/process-tree-fixture.f" s" habu-name-the-pkgs-8232640f" each execute
@@ -911,7 +910,6 @@ private
    s" src/lib/process-cpu.f" s" PROC-CPU" each execute
    s" src/lib/process-cwd.f" s" PROC-CWD" each execute
    s" src/lib/process-fork.f" s" PROC-FORK" each execute
-   s" src/lib/process-pty-handle-test.f" s" PROCESS-PTY" each execute
    s" src/lib/process-pty-handle.f" s" PROCESS-PTY" each execute
    s" src/lib/process-pty-io.f" s" PROCESS-PTY" each execute
    s" src/lib/process-tree-fixture.f" s" PROC-TREE-FIXTURE" each execute

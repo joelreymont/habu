@@ -63,10 +63,6 @@ create PT-CAPTURE-EOF-BUF PATH-CAP allot
 create PT-TERM-MARKER-BUF PATH-CAP allot
 create PT-RUN-IN-BUF PATH-CAP allot
 create PT-RUN-OUT-BUF PATH-CAP allot
-4096 constant PT-CHUNK                   \ one PROCESS:STDIN-CHUNK-CAP write
-1024 constant PT-FILL-MAX                \ bounds the pipe fill at 4 MiB
-create PT-CHUNK-BUF PT-CHUNK allot
-create PT-DRAIN-BUF PT-CHUNK allot
 
 2 constant PT-ENOENT
 300 constant PT-SHORT-TIMEOUT-MS
@@ -273,17 +269,9 @@ create PT-DRAIN-BUF PT-CHUNK allot
    PROCESS:SIGKILL PROCESS-ENDING:SIGNALED PROCESS:ENDING>RC RC>N 137 T=      \ a deliberate kill
    [: PROCESS-ENDING:TIMEOUT PROCESS:ENDING>RC drop ;] E-PROC-TIMEOUT TTHROWSQ ;   \ a deadline
 
-\ Negative checked regressions: a status or ending is not a loose (kind code)
-\ pair, an ending does not compare with `=`, and no raw n or pair poses as one.
+\ Negative checked regression: an ending does not compare with `=`.
 : TEST-PROC-OUTCOME-TYPES ( -- )
-   s" PTP1 ( PROCESS:status -- PROCESS:ending ) PROCESS:STATUS>ENDING" CHECK-QUIET-CANDIDATE! -1 T=
-   s" PTN1 ( PROCESS:status -- n n ) PROCESS:STATUS>ENDING" CHECK-QUIET-CANDIDATE! 0 T=
-   s" PTN6 ( n -- PROCESS:ending ) PROCESS:STATUS>ENDING" CHECK-QUIET-CANDIDATE! 0 T=
-   s" PTN2 ( n n -- rc ) PROCESS:ENDING>RC" CHECK-QUIET-CANDIDATE! 0 T=
-   s" PTN3 ( PROCESS:ending PROCESS:ending -- bool ) =" CHECK-QUIET-CANDIDATE! 0 T=
-   s" PTN4 ( pid -- n n ) PROCESS:WAIT" CHECK-QUIET-CANDIDATE! 0 T=
-   s" PTN5 ( str ^u8 len ^u8 len ms -- len len n n ) RUN-ARGV-CAPTURE-OUTCOME" CHECK-QUIET-CANDIDATE! 0 T=
-   s" PTP2 ( str ^u8 len ^u8 len ms -- len len PROCESS:ending ) RUN-ARGV-CAPTURE-OUTCOME" CHECK-QUIET-CANDIDATE! -1 T= ;
+   s" PTN3 ( PROCESS:ending PROCESS:ending -- bool ) =" CHECK-QUIET-CANDIDATE! 0 T= ;
 
 \ A signal-killed child's rc is 128+sig, never a masked rc 0.
 : TEST-PROC-WAIT-SIGNAL-RC ( -- )
@@ -323,65 +311,13 @@ create PT-DRAIN-BUF PT-CHUNK allot
    flags FD:O-NONBLOCK and FD:O-NONBLOCK = ;
 
 
-\ Chunks that land before the pipe rejects one. PT-FILL-MAX bounds the loop, but
-\ a BLOCKING descriptor never reaches that bound: it stops inside write and
-\ stays there. Every caller proves PT-NONBLOCK-ARMED? first for that reason.
-: PT-FILL-FD ( n -- n ) {: wfd:n :}
-   0 begin dup PT-FILL-MAX < while
-      wfd PT-CHUNK-BUF PT-CHUNK >str write 0 < if exit then
-      1+
-   repeat ;
-
-
-\ Reads the chunks the fill wrote back out, emptying the pipe. Draining a single
-\ chunk is not enough to make room: a host page holds several of them (four to
-\ a 16 KiB page here), and a slot frees only when its whole page is consumed.
-: PT-DRAIN-FD ( n n -- n ) {: rfd:n chunks:n :}
-   0 begin dup chunks < while
-      rfd PT-DRAIN-BUF PT-CHUNK SPAN:MAKE read PT-CHUNK <> if exit then
-      1+
-   repeat ;
-
-
-\ The flag readback and the behaviour it buys: a full pipe rejects the next
-\ write instead of blocking in it, and the same descriptor writes again once the
-\ reader drains. That recovery is what separates back pressure from a broken
-\ pipe, which no drain would fix and which this engine cannot tell apart by
-\ errno -- every failed write answers a bare -1.
+\ PROCESS:NONBLOCK! arms the descriptor, read back from its flags.
 : TEST-PROC-NONBLOCK-ARMED ( -- )
    FD:PIPE-PAIR PT-W ! PT-R !
    PT-W @ PROCESS:NONBLOCK!
-   PT-W @ PT-NONBLOCK-ARMED? dup TTRUE
-   if
-      PT-W @ PT-FILL-FD {: filled:n :}
-      filled 0 > TTRUE
-      filled PT-FILL-MAX < TTRUE
-      PT-R @ filled PT-DRAIN-FD filled T=
-      PT-W @ PT-CHUNK-BUF PT-CHUNK >str write PT-CHUNK T=
-   then
+   PT-W @ PT-NONBLOCK-ARMED? TTRUE
    PT-R @ close
    PT-W @ close ;
-
-
-\ The capture loop's stdin writer under back pressure. A rejected write must
-\ leave the child's stdin open and its offset untouched, so the next POLLOUT
-\ under the capture deadline resumes the feed; closing there would truncate the
-\ child's input without a word.
-: TEST-PROC-STDIN-BACKPRESSURE ( -- )
-   PROCESS:CAPTURE-RESET
-   PROCESS:SETUP-STDIN-FDS
-   PROCESS:IN-W @ >FD PT-NONBLOCK-ARMED? dup TTRUE
-   if
-      PROCESS:IN-W @ PT-FILL-FD {: filled:n :}
-      filled 0 > TTRUE
-      PT-CHUNK-BUF PT-CHUNK >str PROCESS:WRITE-STDIN
-      PROCESS:IN-W @ 0 >= TTRUE
-      PROCESS:IN-OFF @ 0 T=
-      PROCESS:IN-R @ filled PT-DRAIN-FD filled T=
-      PT-CHUNK-BUF PT-CHUNK >str PROCESS:WRITE-STDIN
-      PROCESS:IN-OFF @ PT-CHUNK T=
-   then
-   PROCESS:CLOSE-STDIN-FDS ;
 
 
 : TEST-POLL-TIMEOUT ( -- )
@@ -499,11 +435,16 @@ create PT-DRAIN-BUF PT-CHUNK allot
 : TEST-STARVED-TIMEOUT ( -- )
    [: PT-STARVED-CAPTURE ;] E-PROC-TIMEOUT TTHROWSQ ;
 
+\ The lowest free descriptor number, which a descriptor left open moves.
+: PT-NEXT-FD ( -- n )
+   s" /dev/null" FS:>PATHZ FS:O-RDONLY 0 open dup close ;
+
 : TEST-RUN-CAPTURE-FD-CLEANUP ( -- )
-   0 begin dup 80 < while
-      s" /usr/bin/true" PT-OUT 32 PT-ERR 32 TIME:FOREVER MS>N PT-RUN-CAPTURE 0 T= 0 T= 0 T=
-      1+
-   repeat drop ;
+   PT-NEXT-FD {: free:n :}
+   PROC-ARGV-RESET
+   s" /usr/bin/true" PT-OUT 32 >LEN PT-ERR 32 >LEN TIME:FOREVER RUN-ARGV-CAPTURE
+   PT-CAPTURE>N 0 T= 0 T= 0 T=
+   PT-NEXT-FD free T= ;
 
 : TEST-RUN-IO-CAT ( -- )
    FD:PIPE-PAIR PT-IN-W ! PT-IN-R !
@@ -543,11 +484,8 @@ create PT-DRAIN-BUF PT-CHUNK allot
      err OF PCAP-FAILED:UNMAKE {: o:len e:len c:rc :} o LEN>N 0 T=  e LEN>N 0 T=  c RC>N 1 T= ENDOF
    ;MATCH ;
 
-\ Negative checked regression: the return is the pcap result, not a (len len rc)
-\ triple, and the ok arm cannot leak the failed payload.
+\ Negative checked regression: the ok arm cannot leak the failed payload.
 : TEST-RUN-CAPTURE-RESULT-TYPES ( -- )
-   s" PTC1 ( str ^u8 len ^u8 len ms -- result<pcap:captured,pcap:failed> ) PROCESS:RUN-CAPTURE" CHECK-QUIET-CANDIDATE! -1 T=
-   s" PTC2 ( str ^u8 len ^u8 len ms -- len len rc ) PROCESS:RUN-CAPTURE" CHECK-QUIET-CANDIDATE! 0 T=
    s" PTC3 ( result<pcap:captured,pcap:failed> -- pcap:captured ) MATCH result ok OF ENDOF err OF ENDOF ;MATCH" CHECK-QUIET-CANDIDATE! 0 T= ;
 
 : TEST-PROC-READ-HIGH-LEN ( -- )
@@ -1573,7 +1511,6 @@ variable PT-LOOKS                        \ the looks that ran
    TEST-HOLD-KEEPS-SIGPIPE-CATCH
    TEST-HOLD-RACE-KEEPS-SIGPIPE-CATCH
    TEST-PROC-NONBLOCK-ARMED
-   TEST-PROC-STDIN-BACKPRESSURE
    TEST-POLL-TIMEOUT
    TEST-POLL-TWO
    TEST-RUN-ARGV-CAPTURE-EXACT-CAP

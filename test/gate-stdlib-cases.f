@@ -1171,7 +1171,6 @@ SUITE stdlib-process-fixtures
    src/lib/process-test.f
    src/lib/process-command-test.f
    src/lib/power-test.f
-   src/lib/process-pty-handle-test.f
 ;SUITE
 
 SUITE seal

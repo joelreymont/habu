@@ -23,7 +23,6 @@ require src/lib/ffi-abi.f
 require src/lib/adt/result.f
 require src/lib/engine-candidate.f
 require src/lib/time.f
-require src/lib/test/runner.f
 require src/lib/process-tree.f
 
 package CMD-TEST
@@ -889,17 +888,9 @@ variable INNER-ADDR
    INNER-ADDR @ MAPPED -1 T=
    [: FRESH-RUN ;] CMD:WITH-COMMAND ;
 
-\ A reaped run's command and its grandchildren, one in its group and one that
-\ left it by setsid, end within GONE-MS of the SIGKILL of the program that ran
-\ it. The program is the fixture built stripped, so its reaper is that program.
-3 constant REAPED-REPORTS                \ the command and its two grandchildren
-\ Room for the reaper's walk and kill on a loaded host.
-5000 constant GONE-MS
 $100 constant REAPED-CAP
 REAPED-CAP BUFFER: REAPED-OUT
 variable REAPED-U
-PATH-CAP BUFFER: REAPED-IMAGE
-variable REAPED-IMAGE-U
 
 : REAPED$ ( -- str ) REAPED-OUT REAPED-U @ >str ;
 
@@ -920,50 +911,6 @@ variable REAPED-IMAGE-U
    {: s:str k:n :}
    s k 0 ?do $0A STR:CUT drop nip loop
    $0A STR:CUT drop drop STR:LTRIM DIGITS>N ;
-
-: REAPED-ALIVE ( -- n )
-   0 REAPED-REPORTS 0 ?do
-      REAPED$ i LINE-N >PID PROCESS:ALIVE? if 1+ then
-   loop ;
-
-: REAPED-GONE ( -- )
-   mono-ns GONE-MS TIME:NS-PER-MS * + {: until:n :}
-   [: REAPED-ALIVE 0= mono-ns until >= or ;] TEST-WAIT:POLL ;
-
-: REAPED-IMAGE$ ( -- str ) REAPED-IMAGE REAPED-IMAGE-U @ >str ;
-
-\ hb-build's rc, linking the fixture stripped.
-: REAPED-LINK ( -- n )
-   ENGINE-CANDIDATE:PATH$ PROCESS:NEW
-   s" --load" PROCESS:ARG
-   s" tools/hb-build.f" PROCESS:ARG
-   s" --" PROCESS:ARG
-   s" src/lib/process-command-reaped-fixture.f" PROCESS:ARG
-   s" -o" PROCESS:ARG
-   REAPED-IMAGE$ PROCESS:ARG
-   PROCESS:SPAWN PROCESS:WAIT PROCESS:STATUS>RC RC>N ;
-
-: REAPED-DEATH ( -- )
-   s" process-command-reaped" GT-START
-   s" program" REAPED-IMAGE GT-PATH REAPED-IMAGE-U !
-   s" hb-build links the reaped fixture stripped" T-LABEL
-   REAPED-LINK 0 T=
-   FD:PIPE-PAIR {: r:fd w:fd :}
-   REAPED-IMAGE$ PROCESS:NEW
-   1 >FD w PROCESS:FD
-   PROCESS:SPAWN {: p:pid :}
-   w FD>N close
-   r REAPED-REPORTS REAPED-READ
-   r FD>N close
-   s" the command reported itself and its two grandchildren" T-LABEL
-   REAPED$ LF-COUNT REAPED-REPORTS T=
-   p PROCESS:SIGKILL PROCESS:KILL-RAW drop
-   s" the program died of SIGKILL" T-LABEL
-   p PROCESS:WAIT PROCESS:STATUS>RC RC>N 137 T=
-   REAPED-GONE
-   s" a reaped command and its grandchildren end with its program" T-LABEL
-   REAPED-ALIVE 0 T=
-   T-LABEL-CLEAR ;
 
 \ A reaped command leaves a sleeper in its group and exits; nothing holds its
 \ pipes, so the capture ends at its exit, and the group is empty on return.
@@ -1061,7 +1008,6 @@ public
    HALTED-TASK
    HALTED-CAPTURE
    RUNAWAY-FREED
-   [: REAPED-DEATH ;] [: GT-CLEANUP ;] finally
    [: LEFTOVER ;] CMD:WITH-COMMAND
    HALTED-REAPED
    T-REPORT

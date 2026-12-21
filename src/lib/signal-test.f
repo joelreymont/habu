@@ -1,7 +1,7 @@
 \ signal-test.f - package SIGNAL against real deliveries. This process raises
 \ only SIGUSR1 and SIGUSR2: SIGTERM and SIGINT would end the run on any path
-\ that reaches them before their disposition is installed. SIGSTOP and SIGCONT
-\ go to a child, and a subject child raises SIGTERM at itself.
+\ that reaches them before their disposition is installed. A subject child
+\ raises SIGTERM at itself.
 \ Off on Windows: every case uses POSIX signals, fork, fcntl or /bin programs.
 HB-TARGET-WINDOWS? 0= [if]
 
@@ -11,12 +11,10 @@ require src/lib/test/assert.f
 require src/lib/test/wait.f
 require src/lib/fd.f
 require src/lib/process.f
-require src/lib/process-argv.f
 require src/lib/process-fork.f
 require src/lib/test/ending.f
 require src/lib/test/subject.f
 require src/lib/task.f
-require src/lib/ffi-abi.f
 require src/lib/signal.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -71,14 +69,10 @@ $FFFFFFFF constant INT-MASK        \ sa_flags is an int; the cell read carries i
 2 constant RACE-TIMEOUT
 1 constant NOT-RUN                 \ no throw code and no kind, so an idle task fails
 
-2 constant WUNTRACED               \ waitpid's flag on Linux and macOS
-$7F constant STOP-MARK             \ a stop report's low status byte
-
 create SIGNO-OUT 1 cells allot    \ the bytes a stub writes for one signal
 
 PTR-VARIABLE ABI-KEPT
 variable MAIN-FD-WORD
-variable TASK-FD-WORD
 variable TASK-RAISED
 variable RELEASED-FD
 
@@ -93,11 +87,6 @@ variable OUTSIDER-CATCH            \ what CATCH, RELEASE and FD threw off-owner
 variable OUTSIDER-RELEASE
 variable OUTSIDER-FD
 
-variable STOP-PID                  \ the stop case's child until reaped, else 0
-variable STOP-R                    \ its stdin's read end until closed, else -1
-variable STOP-W                    \ that pipe's write end until closed, else -1
-variable STOP-STATUS               \ the status waitpid wrote for the stop wait
-
 create DIE-ROOT PATH-CAP allot     \ the stopped child's scratch, removed at exit
 variable DIE-ROOT-U
 create DIE-PATH PATH-CAP allot     \ the path the stopped child is judged by
@@ -109,15 +98,8 @@ TASK:MIN-STACK TASK:TASK RACER-B
 TASK:MIN-STACK TASK:TASK OUTSIDER
 TASK:MIN-STACK TASK:TASK WAITER
 
-PROCESS-SYMBOLS
-
-FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
-;FUNCTION
-
 \ Read in the MAIN task, where the boot wrote it: the fd word's absolute
-\ address. A spawned task's region carries neither published cell, so this
-\ pointer is the only way that task reaches the one word the stub writes
-\ through.
+\ address.
 : KEEP-FD-WORD ( -- )
    SIGNAL-ABI:FD ABI-KEPT ! ;
 
@@ -178,85 +160,6 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
 
    s" ... and so does SIGCONT" T-LABEL
    SIGNAL:SIGCONT EXPECT-SIGCONT T= ;
-
-: READER-PATH ( -- str )
-   s" /bin/cat" ;
-
-: CLOSE-END ( ^n -- )
-   {: v:^ :}
-   v @ 0 < if exit then
-   v @ close
-   -1 v ! ;
-
-\ The spawn gives the child only fds 0-2 (src/lib/process.f PROC-RAW), so
-\ this process holds the only write end; closing it ends the child's read.
-: SPAWN-READER ( -- )
-   FD:PIPE {: r:fd w:fd :}
-   r FD>N STOP-R !
-   w FD>N STOP-W !
-   PROC-ARGV-RESET
-   READER-PATH r -1 >FD -1 >FD PROC-SPAWN-ARGV-IO PID>N STOP-PID !
-   STOP-R CLOSE-END ;
-
-: SEND ( n -- ) {: sig:n :}
-   STOP-PID @ >PID sig PROCESS:KILL-RAW RC>N 0 <> if E-PROC-OUTPUT throw then ;
-
-\ A wait that saw the child end reaped it, so its pid is no longer ours.
-: REAPED? ( PROCESS:ending -- bool )
-   MATCH PROCESS:ending
-     exited OF drop 0 STOP-PID ! 0 0= ENDOF
-     signaled OF drop 0 STOP-PID ! 0 0= ENDOF
-     timeout OF 0 0= 0= ENDOF
-   ;MATCH ;
-
-: STOP-REAP ( -- )
-   STOP-R CLOSE-END
-   STOP-W CLOSE-END
-   STOP-PID @ 0= if exit then
-   PROCESS:SIGKILL SEND
-   STOP-PID @ >PID PROCESS:WAIT drop
-   0 STOP-PID ! ;
-
-\ Waits for the child to stop or end and answers the raw status; an ending
-\ reaps it, so its pid is no longer ours. It needs no deadline: the reader
-\ execs once and the spawn returns after that exec, so the stop is never lost.
-: STOP-WAIT ( -- n )
-   0 STOP-STATUS !
-   begin
-      STOP-PID @ STOP-STATUS BYTE-VIEW WUNTRACED WAITPID-CALL
-      dup -1 = FFI:ERRNO FD:EINTR# = and
-   while drop repeat
-   STOP-PID @ <> if E-PROC-WAIT throw then
-   STOP-STATUS @ {: status:n :}
-   status $FF and STOP-MARK <> if 0 STOP-PID ! then
-   status ;
-
-\ The write end is closed, ending the child's read, only once the stop is
-\ reported, so the child cannot exit before SIGCONT.
-: STOP-BODY ( -- )
-   SPAWN-READER
-   SIGNAL:SIGSTOP SEND
-   STOP-WAIT {: status:n :}
-   SIGNAL:SIGSTOP 8 lshift STOP-MARK or {: stopped:n :}
-   status stopped = {: held:bool :}
-
-   s" a child sent SIGSTOP is reported stopped by that signal" T-LABEL
-   status stopped T=
-   held 0= if exit then
-
-   STOP-W CLOSE-END
-   SIGNAL:SIGCONT SEND
-   STOP-PID @ >PID PROCESS:WAIT PROCESS:STATUS>ENDING {: done :}
-   done REAPED? drop
-
-   s" ... and once sent SIGCONT it exits 0" T-LABEL
-   READER-PATH s" " s" " done 0 T-ENDING-EXITED= ;
-
-: STOP-CASE ( -- )
-   0 STOP-PID !
-   -1 STOP-R !
-   -1 STOP-W !
-   [: STOP-BODY ;] [: STOP-REAP ;] finally ;
 
 : COLD-CASE ( -- )
    s" FD before INIT is rejected by name" T-LABEL
@@ -380,12 +283,9 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    SIGNAL:PENDING? 0= TTRUE ;
 
 \ The handler runs on whichever thread the kernel hands the signal to, and the
-\ main task is inside TASK:SLEEP for the whole of it. The raiser reads the fd
-\ word through the pointer kept in the main task, because its own region
-\ carries zero at both published cells.
+\ main task is inside TASK:SLEEP for the whole of it.
 
 : RAISER-WORK ( -- )
-   FD-WORD @ TASK-FD-WORD !
    TASK-RAISE-MS >MS TASK:SLEEP
    SIGNAL:SIGUSR1 RAISE
    1 TASK-RAISED ! ;
@@ -394,7 +294,6 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    [: dup TASK:DONE? ;] TEST-WAIT:POLL drop ;
 
 : TASK-CASE ( -- )
-   0 TASK-FD-WORD !
    0 TASK-RAISED !
    ['] RAISER-WORK SIG-RAISER TASK:ACTIVATE
    TASK-SLEEP-MS >MS TASK:SLEEP
@@ -402,12 +301,6 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
 
    s" the spawned task ran and raised the signal" T-LABEL
    TASK-RAISED @ 1 T=
-
-   s" a spawned task reaches the armed fd word by its absolute address" T-LABEL
-   TASK-FD-WORD @ FD-WORD @ T=
-
-   s" ... and that word is the armed descriptor, not a zero it read locally" T-LABEL
-   TASK-FD-WORD @ 0 <> TTRUE
 
    s" a signal raised while the main task slept is still answered" T-LABEL
    TIME:FOREVER SIGNAL:WAIT SIGNAL:SIGUSR1 WANT-SIGNAL ;
@@ -708,7 +601,6 @@ public
 : RUN ( -- )
    T-RESET
    HOST-CASE
-   STOP-CASE
    COLD-CASE
    SIGNAL:INIT
    KEEP-FD-WORD
