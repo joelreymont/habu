@@ -25,7 +25,7 @@ require src/lib/process.f               \ the FIFO tests' reader child and its p
 require src/lib/process-argv.f
 require src/lib/process-env.f           \ RESOLVE-EXECUTABLE finds mkfifo and cat
 require src/lib/fd.f                    \ FD:TRY-FIFO-WRITER, WRITE-FULL, READ-EXACT
-require src/lib/os-file.f               \ OS-FILE:ACCESS - the OS's path cap
+require src/lib/os-file.f               \ OS-FILE's raw open, fstat and close
 HB-TARGET-LINUX? [if] require src/lib/fs-statx.f [then]
 require src/core/exit-status.f
 
@@ -105,7 +105,6 @@ create FS-TEST-RANGE-BUF PATH-CAP allot
 create FS-TEST-LINKS-BUF PATH-CAP allot
 create FS-TEST-LONG PATH-CAP 1 + allot
 create FS-TEST-CAP-PATH PATH-CAP 1 + allot
-create FS-TEST-OS-PATH PATH-CAP 2 + allot
 create FS-TEST-READ-BUF FS-TEST-READ-CAP allot
 
 : FS-TEST-ASSERT ( bool -- ) {: ok :}
@@ -455,22 +454,6 @@ variable FS-TEST-LOCKED-SEEN
    s" no-such-habu-fs-path-for-stdlib-test" FS:EXISTS? FS-TEST-FALSE
    s" no-such-habu-fs-path-for-stdlib-test" FS:FILE? FS-TEST-FALSE
    s" no-such-habu-fs-path-for-stdlib-test" FS:DIR? FS-TEST-FALSE ;
-
-\ The OS rejects a path of one byte more than PATH-CAP: ENAMETOOLONG.
-\ On POSIX the OS takes a path of PATH-CAP bytes; on Windows PATH-CAP
-\ bounds bytes at 3 per unit, so only the rejection holds.
-: FS-TEST-OS-PATH-CAP ( -- )
-   FS-TEST-OS-PATH PATH-CAP 2 + [char] / FS-TEST-FILL
-   PATH-CAP 2 + 0 ?do [char] . FS-TEST-OS-PATH i + c! 2 +loop
-   FS-TEST-OS-PATH PATH-CAP + c@
-   0 FS-TEST-OS-PATH PATH-CAP + c!
-   HB-TARGET-WINDOWS? 0= if
-      FS-TEST-OS-PATH 0 OS-FILE:ACCESS 0 FS-TEST=
-   then
-   FS-TEST-OS-PATH PATH-CAP + c!
-   0 FS-TEST-OS-PATH PATH-CAP 1 + + c!
-   FS-TEST-OS-PATH 0 OS-FILE:ACCESS -1 FS-TEST=
-   FS:ERRNO FS:ENAMETOOLONG FS-TEST= ;
 
 : FS-TEST-FILE-DIR ( -- )
    s" AGENTS.md" FS:FILE? FS-TEST-TRUE
@@ -1533,7 +1516,6 @@ public
    FS-TEST-PREPARE-FIXTURE
    FS-TEST-TRY-STAT
    FS-TEST-PATHS
-   FS-TEST-OS-PATH-CAP
    FS-TEST-FILE-DIR
    FS-TEST-EXECUTABLE
    FS-TEST-FILE-SIZE

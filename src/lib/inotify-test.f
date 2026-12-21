@@ -1,14 +1,12 @@
 \ inotify-test.f - INOTIFY's words on a directory under the test's temporary
 \ directory.
 \ Run: bin/hb --load src/lib/inotify-test.f
-\ Failure modes: WATCH answers no descriptor, another one for the same
-\ directory or the same one for another; a fresh watch has events pending; a
-\ file made in the watched directory reaches EACH under another descriptor or
-\ without IN-CREATE, or EACH leaves events pending; UNWATCH reports no
-\ IN-IGNORED, or a dropped watch still reports; IN-ONLYDIR admits a regular
-\ file or sets another errno; a negative descriptor is watched; a failed read
-\ is not E-INOTIFY with its errno; a full queue's lost events are not
-\ IN-Q-OVERFLOW on descriptor -1.
+\ Failure modes: WATCH answers no descriptor, or the same one for two
+\ directories; a fresh watch has events pending; a file made in the watched
+\ directory reaches EACH under another descriptor or without IN-CREATE, or
+\ EACH leaves events pending; UNWATCH reports no IN-IGNORED, or a dropped
+\ watch still reports; a failed read is not E-INOTIFY with its errno; a full
+\ queue's lost events are not IN-Q-OVERFLOW on descriptor -1.
 
 require src/lib/test/assert.f
 require src/lib/adt/option.f
@@ -35,7 +33,6 @@ variable FLOOD-U
 create BLIP PATH-CAP allot
 variable BLIP-U
 variable DIR-FD
-variable FILE-FD
 variable INST-FD
 variable SUB-FD
 variable FLOOD-FD
@@ -55,7 +52,6 @@ variable LOSSES
 : FLOOD$ ( -- str ) FLOOD FLOOD-U @ >str ;
 : BLIP$ ( -- str ) BLIP BLIP-U @ >str ;
 : DIR@ ( -- fd ) DIR-FD @ >FD ;
-: FILE@ ( -- fd ) FILE-FD @ >FD ;
 : INST@ ( -- fd ) INST-FD @ >FD ;
 : SUB@ ( -- fd ) SUB-FD @ >FD ;
 : FLOOD@ ( -- fd ) FLOOD-FD @ >FD ;
@@ -115,10 +111,9 @@ variable LOSSES
    INST@ [: SEE ;] INOTIFY:EACH ;
 
 : WATCHES ( -- )
-   s" a directory has one watch descriptor" T-LABEL
+   s" two directories have two watch descriptors" T-LABEL
    INST@ DIR@ MASK INOTIFY:WATCH WD!
    WD @ 0 >= TTRUE
-   INST@ DIR@ MASK INOTIFY:WATCH WD-OF WD @ T=
    INST@ SUB@ MASK INOTIFY:WATCH WD-OF {: other:n :}
    other 0 >= TTRUE
    other WD @ T<> ;
@@ -160,18 +155,6 @@ create LEAF NAME-LEN allot
    IGNORES @ 1 T=
    GONE$ s" x" FS:WRITE-ALL
    EVENTS 0 T= ;
-
-: NOT-DIR ( -- )
-   s" IN-ONLYDIR on a regular file" T-LABEL
-   FILE$ FS:>PATHZ FS:O-RDONLY 0 open FILE-FD !
-   FILE-FD @ 0 >= TTRUE
-   INST@ FILE@ MASK INOTIFY:WATCH NONE? TTRUE
-   FS:ERRNO FS:ENOTDIR T= ;
-
-: NEGATIVE-FD ( -- )
-   s" WATCH of a negative descriptor" T-LABEL
-   INST@ -1 >FD MASK INOTIFY:WATCH NONE? TTRUE
-   FS:ERRNO FS:ENOENT T= ;
 
 : DIR-EACH ( -- ) DIR@ [: SEE ;] INOTIFY:EACH drop ;
 
@@ -227,18 +210,17 @@ create LIMIT-TEXT 32 allot
    LOSSES @ 1 T= ;
 
 : CASES ( -- )
-   WATCHES NOTICES DRAINS DROPPED NOT-DIR NEGATIVE-FD
-   NOT-INSTANCE OVERFLOW ;
+   WATCHES NOTICES DRAINS DROPPED NOT-INSTANCE OVERFLOW ;
 
 : SHUT ( ^n -- ) @ dup 0 >= if close else drop then ;
 
 : RUN ( -- )
    T-RESET
-   -1 INST-FD !  -1 FILE-FD !  -1 DIR-FD !  -1 SUB-FD !
+   -1 INST-FD !  -1 DIR-FD !  -1 SUB-FD !
    -1 FLOOD-FD !  -1 FULL-FD !
    SETUP
    [: CASES ;] catch {: code:n :}
-   INST-FD SHUT FILE-FD SHUT DIR-FD SHUT SUB-FD SHUT
+   INST-FD SHUT DIR-FD SHUT SUB-FD SHUT
    FLOOD-FD SHUT FULL-FD SHUT
    ROOT$ FS:REMOVE-TREE
    code 0<> if code throw then

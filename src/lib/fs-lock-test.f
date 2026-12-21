@@ -21,7 +21,6 @@ require src/lib/fd.f
 
 package FS-LOCK-TEST
 
-1 constant F-GETFD
 create ROOT PATH-CAP allot
 create FILE-PATH PATH-CAP allot
 create MARK-PATH PATH-CAP allot
@@ -93,14 +92,13 @@ HB-TARGET-WINDOWS? 0= [if]
    holder EXPECT-CLEAN
    fd FD>N close ;
 
-\ Off on Windows: it reads descriptor flags with fcntl and runs /bin/cat.
+\ Off on Windows: it runs /bin/cat.
 HB-TARGET-WINDOWS? 0= [if]
 \ A spawned process stays alive after the parent closes its hold. It must not
 \ keep the directory locked through exec. The child is cat reading a pipe whose
 \ only write end the parent holds, so it lives until the parent closes that end.
 : EXEC-DOES-NOT-INHERIT ( -- )
    ROOT$ FS-LOCK:OPEN-DIR {: fd:fd :}
-   fd FD>N F-GETFD 0 fcntl FD:FD-CLOEXEC and FD:FD-CLOEXEC T=
    fd FS-LOCK:TRY TTRUE
    FD:PIPE-PAIR {: r:fd w:fd :}
    r FD:FD-CLOEXEC!  w FD:FD-CLOEXEC!

@@ -1,6 +1,6 @@
 \ fs-mutate-test.f - focused tests for src/lib/fs-mutate.f.
 \ Run: bin/hb --load src/lib/error.f src/lib/string.f src/lib/fs.f src/lib/fs-mutate.f src/lib/fs-mutate-test.f
-\ Real special-inode fixtures require mkfifo and socat on PATH.
+\ The real FIFO fixture requires mkfifo on PATH.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -32,6 +32,8 @@ require src/lib/vector.f
 require src/lib/fs-lock.f
 require src/lib/fs-list.f
 require src/lib/time.f
+require src/lib/net/tcp4.f                          \ the bound socket's listener
+require src/lib/net/unix.f                          \ the bound Unix socket
 
 variable FMT-ROOT-U
 variable FMT-REMOVE-U
@@ -2592,11 +2594,9 @@ create FMT-ROOT-PATH-BUF PATH-CAP allot
 
 package FMT-SPECIAL
 
-variable LISTENER          \ socat's pid, NO-PID once a probe has reaped it
+variable LISTENER          \ the bound socket's descriptor, -1 when none
 create MKFIFO-PATH PATH-CAP allot
-create SOCAT-PATH PATH-CAP allot
 variable MKFIFO-U
-variable SOCAT-U
 
 
 : TOOL ( str ^u8 -- n ) {: name:str dst:^ :}
@@ -2611,8 +2611,7 @@ variable SOCAT-U
 
 
 : FIND-TOOLS ( -- )
-   s" mkfifo" MKFIFO-PATH TOOL MKFIFO-U !
-   s" socat" SOCAT-PATH TOOL SOCAT-U ! ;
+   s" mkfifo" MKFIFO-PATH TOOL MKFIFO-U ! ;
 
 
 : MAKE-FIFO ( -- )
@@ -2626,47 +2625,26 @@ variable SOCAT-U
 
 
 \ A real filesystem socket stays bound until the tree has been removed.
-\ The peer must not unlink it during shutdown: FS:REMOVE-TREE owns that claim.
-: START-LISTENER ( -- )
-   SB-RESET s" UNIX-LISTEN:" SB-APPEND FMT-TREE-ROOT-FILE SB-APPEND
-   s" ,unlink-close=0" SB-APPEND
-   PROC-ARGV-RESET
-   SB$ PROC-ARGV+
-   s" /dev/null" PROC-ARGV+
-   SOCAT-PATH SOCAT-U @ >str -1 >FD -1 >FD -1 >FD PROC-SPAWN-ARGV-IO
-   LISTENER ! ;
-
-
-: STOP-LISTENER ( -- )
-   LISTENER @ 0 > if
-      LISTENER @ PROCESS:SIGKILL PROCESS:KILL-RAW drop
-      LISTENER @ PROCESS:WAIT drop
-   then ;
-
-
-\ A zero-window probe; it reaps a listener that has ended.
-: LISTENER-ENDED? ( -- bool )
-   LISTENER @ 0 >MS PROCESS:WAIT-BOUNDED MATCH PROCESS:ending
-      timeout OF false ENDOF
-      exited OF drop PROCESS:NO-PID LISTENER ! true ENDOF
-      signaled OF drop PROCESS:NO-PID LISTENER ! true ENDOF
+\ Closing it leaves its file: FS:REMOVE-TREE owns that claim.
+: BIND-SOCKET ( -- )
+   FMT-TREE-ROOT-FILE UNIX:BIND MATCH TCP4:bind-result
+      bound OF TCP4:LISTENER>N LISTENER ! ENDOF
+      failed OF drop E-FS-IO throw ENDOF
    ;MATCH ;
 
 
-\ A listener that ends without binding is E-FS-IO.
-: WAIT-LISTENER ( -- )
-   begin
-      FMT-TREE-ROOT-FILE FS:TRY-LSTAT if
-         FS:STAT-MODE@ FS:S-IFMT and $C000 = if exit then
-      then
-      LISTENER-ENDED? if E-FS-IO throw then
-      NULL-PTR 0 10 poll drop
-   again ;
+: UNBIND ( -- )
+   LISTENER @ 0 >= if
+      LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER MATCH TCP4:status
+         ok OF ENDOF
+         failed OF TCP4:ERRNO>N 0 T= ENDOF
+      ;MATCH
+   then ;
 
 
 : REMOVE-SPECIAL-TREE ( -- )
-   WAIT-LISTENER
-   s" the child bound a real Unix socket" T-LABEL
+   BIND-SOCKET
+   s" the path is a bound Unix socket" T-LABEL
    FMT-TREE-ROOT-FILE FS:STAT-MODE FS:S-IFMT and $C000 T=
    s" the nested inode is a FIFO" T-LABEL
    FMT-TREE-LEAF FS:STAT-MODE FS:S-IFMT and FMT-S-IFIFO T=
@@ -2679,9 +2657,9 @@ public
    FIND-TOOLS
    FMT-TREE-GRAND FS:MAKE-DIRS
    MAKE-FIFO
-   START-LISTENER
+   -1 LISTENER !
    [: REMOVE-SPECIAL-TREE ;] catch {: rc:n :}
-   STOP-LISTENER
+   UNBIND
    s" FS:REMOVE-TREE unlinks a bound Unix socket and a nested FIFO" T-LABEL
    rc 0 T=
    FMT-TREE FS:EXISTS? TFALSE

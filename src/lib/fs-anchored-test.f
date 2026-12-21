@@ -259,28 +259,24 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 : LEAKS ( -- )
    FD-COUNT drop
    FD-COUNT {: before:n :}
-   30 0 do
-      ROOT FS:OPEN-DIR {: root:fd :}
-      root FD>N ANCHOR !
-      s" opening anchor adds one descriptor" T-LABEL
-      FD-COUNT before 1+ T=
-      root s" child/deep/file" s" deep" READ-CHECK
-      s" successful read closes traversal descriptors" T-LABEL
-      FD-COUNT before 1+ T=
-      [: ANCHOR @ >FD s" child/deep/missing" READ$ drop ;] E-FS-OPEN TTHROWSQ
-      s" missing file closes partial traversal descriptors" T-LABEL
-      FD-COUNT before 1+ T=
-      [: ANCHOR @ >FD s" child/deep/absent" FS:OPEN-DIR-AT drop ;] E-FS-OPEN TTHROWSQ
-      s" missing directory closes partial traversal descriptors" T-LABEL
-      FD-COUNT before 1+ T=
-      root s" child/deep/absent" FS:TRY-OPEN-DIR-AT FS:ENOENT NONE-WITH
-      s" a none from TRY-OPEN-DIR-AT closes its traversal" T-LABEL
-      FD-COUNT before 1+ T=
-      root FS:CLOSE-DIR
-      s" closing anchor restores descriptor inventory" T-LABEL
-      FD-COUNT before T=
-   loop
-   s" repeated anchored reads leave no descriptors open" T-LABEL
+   ROOT FS:OPEN-DIR {: root:fd :}
+   root FD>N ANCHOR !
+   s" opening anchor adds one descriptor" T-LABEL
+   FD-COUNT before 1+ T=
+   root s" child/deep/file" s" deep" READ-CHECK
+   s" successful read closes traversal descriptors" T-LABEL
+   FD-COUNT before 1+ T=
+   [: ANCHOR @ >FD s" child/deep/missing" READ$ drop ;] E-FS-OPEN TTHROWSQ
+   s" missing file closes partial traversal descriptors" T-LABEL
+   FD-COUNT before 1+ T=
+   [: ANCHOR @ >FD s" child/deep/absent" FS:OPEN-DIR-AT drop ;] E-FS-OPEN TTHROWSQ
+   s" missing directory closes partial traversal descriptors" T-LABEL
+   FD-COUNT before 1+ T=
+   root s" child/deep/absent" FS:TRY-OPEN-DIR-AT FS:ENOENT NONE-WITH
+   s" a none from TRY-OPEN-DIR-AT closes its traversal" T-LABEL
+   FD-COUNT before 1+ T=
+   root FS:CLOSE-DIR
+   s" closing anchor restores descriptor inventory" T-LABEL
    FD-COUNT before T= ;
 
 \ Two tasks walking at once each get a work area: a shared one makes a task

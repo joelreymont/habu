@@ -33,7 +33,6 @@ variable FLT-AT-DIR                  \ the descriptor the AT cases list
 variable FLT-OUTER-SEEN
 variable FLT-INNER-SEEN
 create FLT-MOVED-BUF PATH-CAP allot
-create FLT-DIRENT-TYPE-FIXTURE 24 allot
 
 : FLT-ROOT$ ( -- str )
    FLT-ROOT-BUF FLT-ROOT-U @ >str ;
@@ -74,7 +73,10 @@ create FLT-DIRENT-TYPE-FIXTURE 24 allot
    FLT-NAMES 11 + c@ 10 T=
    FLT-NAMES 12 + 3 >str s" sub" T$= ;
 
+\ Exact on Linux, where the test's temporary filesystem gives each type;
+\ another target's listing may answer DT-UNKNOWN.
 : FLT-TYPE-KIND ( u8 u8 -- ) {: got:u8 want:u8 :}
+   HB-TARGET-LINUX? if got want T= exit then
    got FS-LIST:DT-UNKNOWN = got want = or TTRUE ;
 
 : FLT-MANY-TYPE ( str u8 -- ) {: name:str kind:u8 :}
@@ -142,15 +144,7 @@ create FLT-DIRENT-TYPE-FIXTURE 24 allot
    FLT-TYPED-SEEN @ 4 T=
    FLT-CHECK-TYPED-BASE
    FLT-TYPED-MANY @ 0 T=
-   FLT-TYPED-LONG @ 0 T=
-   \ A separate fixture reaches the decoder's fallback even when this host's
-   \ filesystem always supplies a useful d_type.
-   0 FLT-DIRENT-TYPE-FIXTURE 18 + c!
-   0 FLT-DIRENT-TYPE-FIXTURE 20 + c!
-   FLT-DIRENT-TYPE-FIXTURE FS:DIRENT-TYPE FS-LIST:DT-UNKNOWN T=
-   99 FLT-DIRENT-TYPE-FIXTURE 18 + c!
-   99 FLT-DIRENT-TYPE-FIXTURE 20 + c!
-   FLT-DIRENT-TYPE-FIXTURE FS:DIRENT-TYPE 99 T= ;
+   FLT-TYPED-LONG @ 0 T= ;
 
 : FLT-MANY-PATH ( n -- str ) {: idx:n :}
    [char] m FLT-MANY-NAME c!

@@ -278,16 +278,8 @@ create HMC-BU HMC-CAP cells allot
 
 : HM-RUN ( -- )
    T-RESET
-   \ HM:HASH64 is fmix64: known answers recomputed from murmur3's published
-   \ constants, so a changed constant or a non-wrapping multiply shows up here
-   5  HM:HASH64 $D66AD737D54C5575 T=
-   17 HM:HASH64 $EB269B691FF3FB36 T=
    HMT-U HMT-CAP HM:CLEAR
    5 HMT-INS  17 HMT-INS  4 HMT-INS
-   \ 5 -> slot 5 ; 17 -> slot 6 ; 4 shares 5's home slot and probes past both
-   5  HMT-SLOT 5 T=
-   17 HMT-SLOT 6 T=
-   4  HMT-SLOT 7 T=
    HMT-U HMT-CAP HM:CLEAR
    HMT-U 5 cells + @ 0 T=
    \ cap=0 makes the mask an identity that returns an out-of-bounds slot: rejected

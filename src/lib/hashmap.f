@@ -25,10 +25,9 @@ $C4CEB9FE1A85EC53 constant FMIX-MUL2
 
 public
 
-\ fmix64, murmur3's 64-bit finalizer, the more widely published one, so
-\ hashmap-test.f pins known answers from the spec. It is a bijection whose every
-\ output bit depends on every input bit; the multiplies must wrap to mix, and
-\ Habu's `*` wraps.
+\ fmix64, murmur3's 64-bit finalizer, the more widely published one. It is a
+\ bijection whose every output bit depends on every input bit; the multiplies
+\ must wrap to mix, and Habu's `*` wraps.
 : HASH64 ( n -- n ) XOR-FOLD FMIX-MUL1 *  XOR-FOLD FMIX-MUL2 *  XOR-FOLD ;
 
 : PROBE ( ^n ^n n n -- n )

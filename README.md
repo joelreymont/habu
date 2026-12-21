@@ -81,8 +81,8 @@ as well as the compiler:
   also use the documented fonts, image libraries and PDF tools.
 - **Network and HTML:** mbedTLS 4 and OpenSSL for the TLS/HTTP fixtures,
   curl-impersonate for the Linux curl tests, and libxml2 for HTML.
-- **Host tools:** the applicable tests use `jj`, a C compiler, `socat`,
-  Chrome, Bun, and `wasm-tools`. Some Linux tests also need working PTYs,
+- **Host tools:** the applicable tests use `jj`, a C compiler, Chrome,
+  Bun, and `wasm-tools`. Some Linux tests also need working PTYs,
   local sockets, and the D-Bus/keyring tools.
 
 See [the full test prerequisites](docs/bootstrap.md#requirements) for
