@@ -3689,6 +3689,7 @@ variable GUARD
 variable IF-DEPTH                    \ the `if`s open in the body recorded
 variable MOVED                       \ the `then`s moved to the body's end
 variable STEPS-N                     \ the steps recorded
+variable FUSED                       \ of them, the compares a literal counts for
 DYNAMIC-BUFFER STEP-OP n
 DYNAMIC-BUFFER STEP-VAL n            \ a literal's or address's value
 variable STEP-LOCALS                 \ the locals the steps bind so far
@@ -3697,7 +3698,7 @@ DYNAMIC-BUFFER LOCAL-NUM n           \ by the walk's bind sequence: the steps' n
 DYNAMIC-BUFFER CODED u8              \ the steps as the publisher takes them
 
 : RECORD-START ( -- )
-   0 STEPS-N !  0 STEP-LOCALS !
+   0 STEPS-N !  0 FUSED !  0 STEP-LOCALS !
    ARM-FIRST GUARD !  0 IF-DEPTH !  0 MOVED !
    NDEFINITION:M-DOES @ 0<>  data-base EFFECT-CELL + @ 0<>  or
    if LOST else RECORDING then RECORDER ! ;
@@ -3714,7 +3715,7 @@ DYNAMIC-BUFFER CODED u8              \ the steps as the publisher takes them
    RECORDER @ LOST = if exit then
    GUARD @ ARM-EXITED = if LOSE exit then
    op NDICT:STEP-CALL = if CALLING RECORDER ! then
-   STEPS-N @  RECORDER @ CALLING = if CALL-COPY-MAX else COPY-MAX then  >= if LOSE exit then
+   STEPS-N @ FUSED @ -  RECORDER @ CALLING = if CALL-COPY-MAX else COPY-MAX then  >= if LOSE exit then
    op v ADD-STEP ;
 
 \ An `exit` (THE EXITS).
@@ -3790,6 +3791,11 @@ DYNAMIC-BUFFER CODED u8              \ the steps as the publisher takes them
    STEPS-N @ k < if false exit then
    true  STEPS-N @ dup k - ?do i STEP-OP @ NDICT:STEP-LIT = and loop ;
 
+\ Before the step of a compare of two cells: right after a literal step, it
+\ goes uncounted, the two one step as `0=` is, and `0 =` lowers as `0=` does
+\ (CMP2, CMP0).
+: FUSE ( -- ) 1 LITS? if 1 FUSED +! then ;
+
 \ `/`, whose divisor a narrower emitter's replay may evict, `mod` and `fma`, which may
 \ lower to a call, and `2>r` `2r>` `2r@`, which use the return stack: the steps
 \ reach every target's image, where a word holding one would change.
@@ -3852,7 +3858,7 @@ DYNAMIC-BUFFER CODED u8              \ the steps as the publisher takes them
    c 0< if LOSE exit then
    c 5 = if at FETCH-STEP+ exit then
    code 6 =  at PLACED-FLAG? and if 29 0 STEP+ 87 0 STEP+ 29 0 STEP+ then
-   c 0 STEP+
+   k 2 = if FUSE then  c 0 STEP+
    code 5 =  at PLACED-FLAG? and if 87 0 STEP+ then ;
 
 \ A K-LOCAL-DECL token of bind sequence seq at text offset at, after DECLARE: a
@@ -4097,7 +4103,7 @@ variable RL-HOMES                    \ HOME-USE when the replay began
 : RE-STEP ( n n n -- ) {: op:n v:n off:n :}
    op NDICT:STEP-LOCAL = if op v off + STEP+ exit then
    op NDICT:STEP-BIND = if v NDICT:BIND-SPLIT drop STEP-LOCALS +! then
-   op v STEP+ ;
+   op COMPARED 2 = if FUSE then  op v STEP+ ;
 
 \ The given steps lowered for the mention at text offset at.
 : REPLAY ( n -- ) {: at:n :}

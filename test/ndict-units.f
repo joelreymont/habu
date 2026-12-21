@@ -54,6 +54,13 @@ ndict@ 1- constant WIDE-IDX
    NDU-K NDU-K NDU-K NDU-K NDU-K NDU-K NDU-K NDU-K NDU-K NDU-K ;
 ndict@ 1- constant W20-IDX
 
+\ CALL-COPY-MAX steps, a compare with a literal, or with a copy word's, one
+\ step as `0=` is.
+: NDU-NONE ( -- n ) 0 ;
+: NDU-CMP ( n n -- n bool ) {: t:n :}
+   NDU-K 1+ t 0=  t 0= and  t 0= and  t 0= and  t 0 = and  t NDU-NONE = and ;
+ndict@ 1- constant CMP-IDX
+
 TRUSTED: NDU-TRUSTED ( -- [ n -- n ] ) [: 1+ ;] ;
 ndict@ 1- constant TRUSTED-IDX
 
@@ -123,6 +130,11 @@ variable UNITS-SEEN
    W20-IDX XREF-REC COPY? TTRUE
    0 NDU-W20 20 T= ;
 
+: LIT-STEPS ( -- )
+   CMP-IDX XREF-REC COPY? TTRUE
+   5 0 NDU-CMP TTRUE 7 T=
+   5 1 NDU-CMP TFALSE 7 T= ;
+
 \ A word with an entry unit gives the same results however it is entered.
 : ENTRIES ( -- )
    FACT-IDX 1 1 SHAPE=
@@ -142,6 +154,7 @@ variable UNITS-SEEN
    s" a trailer records a word's register shape" T-LABEL SHAPE T-NEXT
    s" a word runs alike called, executed and deferred" T-LABEL ENTRIES T-NEXT
    s" a word of CALL-COPY-MAX call steps is a copy word" T-LABEL CALL-STEPS T-NEXT
+   s" a compare with a literal is one step, as `0=` is" T-LABEL LIT-STEPS T-NEXT
    T-REPORT ;
 
 ' RUN
