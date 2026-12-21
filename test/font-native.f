@@ -102,6 +102,10 @@ variable WANT-U
    \ An empty path is a font FIND-FONT did not find: its case has failed.
    path STR:LEN 0= if path STR:DATA 0 exit then
    path FS:FILE-SIZE {: size:n :}
+   \ An empty file holds no font: a case labelled with its path fails.
+   size 0= if
+      path T-LABEL false T-ASSERT T-LABEL-CLEAR path STR:DATA 0 exit
+   then
    size MEM-ALLOC-BYTES {: data:^ cap:n :}
    path data cap FS:READ-ALL cap T=
    data cap ;
