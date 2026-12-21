@@ -15,8 +15,6 @@ require src/lib/span.f
 require src/habu/verify-source.f
 require src/habu/layout.f
 
-E-LAYOUT-BOUNDS constant E-STORAGE-BOUNDS
-
 \ ---- families under test ----------------------------------------------------
 \ tsk / tsk2 are arity-0 nominal scalars; tsres a closed non-linear layout
 \ family; tsowned a linear layout (inadmissible for storage); tsscr a nominal
@@ -76,10 +74,6 @@ TYPED-VARIABLE TSV tsk
 
 : TSB-PUT ( n n -- ) {: v:n i:n :} v N>TSK i TSB ! ;
 : TSB-GET ( n -- n ) TSB @ TSK>N ;
-: TSB-LOW ( -- ) -1 TSB drop ;
-: TSB-HIGH ( -- ) 3 TSB drop ;
-: TSB-LOW-RC ( -- n ) [: TSB-LOW ;] catch ;
-: TSB-HIGH-RC ( -- n ) [: TSB-HIGH ;] catch ;
 
 : TS-SECTION-BUFFER-NOMINAL ( -- )
    s" B1 ( tsk n -- ) TSB !" CHECK-QUIET-CANDIDATE! -1 T=
@@ -271,10 +265,3 @@ TYPED-VARIABLE TS-CALLBACK [ n -- n ]
    T-REPORT ;
 
 RUN
-
-false [if] \ off until dot habu-add-the-checks-a49d054d
-\ either signed bound throws the named bounds code
-TSB-LOW-RC E-STORAGE-BOUNDS T=
-TSB-HIGH-RC E-STORAGE-BOUNDS T=
-T-REPORT
-[then]

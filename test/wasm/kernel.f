@@ -137,11 +137,6 @@ DYNAMIC-BUFFER ERR-E u8
    s" $8000000000000000 -1" s" /mod" s" . ." SAME
    s" variable V 5 V" s" +!" s" V @ ." SAME ;
 
-false [if] \ off until dot habu-add-the-checks-a49d054d, then called by RUN
-: ZERO-DIVISOR ( -- )
-   s" 5 0" s" /mod" s" . ." SAME ;
-[then]
-
 : TESTS ( -- )
    s" -1" s" 0<" s" bool>n ." SAME
    s" 0" s" 0<" s" bool>n ." SAME

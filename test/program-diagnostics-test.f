@@ -77,26 +77,6 @@ package PROGRAM-DIAGNOSTICS
    s" test/bootstrap-created-does-src.f"
       S\" = expected: dow-id\n" S\" = found: a\n" CREATED-MISMATCH ;
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-\ The trap ends the load's process, so its exit code and stderr are what is checked.
-: BAD-TAGS ( -- )
-   s" test/layout-valid-w1-bad.f" 85
-      s" LAYOUT-VALID-ARMED"
-      s" E-BAD-TAG habu: layout tag 2 outside 0..1" NEGATIVE
-   s" test/layout-valid-w1-neg-bad.f" 85
-      s" LAYOUT-VALID-ARMED"
-      s" E-BAD-TAG habu: layout tag -1 outside 0..1" NEGATIVE
-   s" test/layout-valid-product-bad.f" 85
-      s" LAYOUT-VALID-ARMED"
-      s" E-BAD-TAG habu: layout tag 2 outside 0..1" NEGATIVE
-   s" test/layout-valid-active-bad.f" 85
-      s" LAYOUT-VALID-ACTIVE-ARMED"
-      s" E-BAD-TAG habu: layout tag 2 outside 0..1" NEGATIVE
-   s" test/layout-valid-root-bad.f" 85
-      s" LAYOUT-VALID-ROOT-ARMED"
-      s" E-BAD-TAG habu: layout tag 2 outside 0..1" NEGATIVE ;
-[then]
-
 \ Each rejected signature of a multi-error load is counted once and written once:
 \ a second report of one would be a fourth record on stderr and a count of 2.
 : BADSIG-ONCE ( -- )

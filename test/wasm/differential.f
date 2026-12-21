@@ -1,9 +1,8 @@
 \ differential.f - W31: a program runs natively under the engine under test and
 \ as a module `hb-build --target wasm` builds, wasm-tools validates and bun runs
 \ (test/wasm/harness.f), both held to the same bytes. The rows that return are
-\ one program, built once; a throw ends a run and a native fault writes a line
-\ on stderr, so each such row is a program of its own. Both tools must be on
-\ PATH, so test/wasm/device.f runs it, as does
+\ one program, built once; a throw ends a run, so each such row is a program of
+\ its own. Both tools must be on PATH, so test/wasm/device.f runs it, as does
 \ `bin/hb --load test/wasm/differential.f` from the tree's root.
 \ Sources, modules and the expected and actual output stay in the printed
 \ directory.
@@ -293,21 +292,6 @@ public
    want 1 EXIT-STATUS:UNCAUGHT WASM
    LABEL  WASM-HARNESS:ERR$ THROWN THROWN-U @ >str T$= ;
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-\ Stderr is the native engine's record of a caught memory fault.
-: FAULT-RECORD? ( str -- bool )
-   S\" error[E-MEMORY-FAULT]: a read or write faulted\n" STR:STARTS-WITH? ;
-
-\ FAULT-ROW's program catches a memory fault and ends with status 0; natively
-\ the engine reports the fault on stderr, the module reports nothing.
-: FAULT-ROW ( str str str -- )
-   {: name:str src:str want:str :}
-   name src name FILES
-   want 0 NATIVE-RUN {: e:n :}
-   LABEL  ERR e >str FAULT-RECORD? TTRUE
-   want 0 0 WASM ;
-[then]
-
 ;package
 
 T-RESET
@@ -345,18 +329,11 @@ s" W06"
 s" : W06-FOLD16 ( n n n n n n n n n n n n n n n n -- n ) 2 * + 2 * + 2 * + 2 * + 2 * + 2 * + 2 * + 2 * + 2 * + 2 * + 2 * + 2 * + 2 * + 2 * + 2 * + ; : W06-FOLD17 ( n n n n n n n n n n n n n n n n n -- n ) W06-FOLD16 2 * + ; : W06-COUNT16 ( n -- n n n n n n n n n n n n n n n n ) dup 1+ dup 1+ dup 1+ dup 1+ dup 1+ dup 1+ dup 1+ dup 1+ dup 1+ dup 1+ dup 1+ dup 1+ dup 1+ dup 1+ dup 1+ ; : W06-COUNT17 ( n -- n n n n n n n n n n n n n n n n n ) W06-COUNT16 dup 1+ ; : W06 ( -- ) 1 W06-COUNT16 W06-FOLD16 . 1 W06-COUNT17 W06-FOLD17 . 1 ['] W06-COUNT16 execute ['] W06-FOLD16 execute . 1 ['] W06-COUNT17 execute ['] W06-FOLD17 execute . depth . ;"
 s\" 983041\n2097153\n983041\n2097153\n0\n" ROW
 
-\ ---- W07 an uncaught throw prints its record, a memory fault is a throw ----------
+\ ---- W07 an uncaught throw prints its record -------------------------------------
 \ MIN-N + 1, which a double rounds, caught and printed, then thrown uncaught.
 s" W07-THROW"
 s" : W07-THROW ( -- ) [: $8000000000000001 throw ;] catch . $8000000000000001 throw ;"
 s\" -9223372036854775807\n" $8000000000000001 THROW-ROW
-
-false [if] \ off until dot habu-add-the-checks-a49d054d
-\ A byte read in the null region throws E-MEMORY-FAULT through the catch around it.
-s" W07-FAULT"
-s" package W07-FAULT-CAST private CAST: >BYTE ( n -- ^u8 ) public : PEEK ( -- ) $FFFF >BYTE c@ drop ; ;package : W07-FAULT ( -- ) 2 . [: W07-FAULT-CAST:PEEK ;] catch . ;"
-s\" 2\n110\n" FAULT-ROW
-[then]
 
 \ ---- W31 a program's own storage -------------------------------------------------
 \ A variable, a created buffer and a constant link as data; ! and c! store

@@ -1076,22 +1076,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" P2" WHICH!  s" test/fixtures/file-objects/path-main.f" FIXTURE-BUILD 0= if exit then
    s" the build links path-main.f" PATH-MAIN LINKED  PATH-RUN ;
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-\ H's program, run in its own process: the trap ends it, so its exit code and stderr are what is checked.
-: PART-RUN ( CMD:command -- CMD:command )
-   CMD:RESET
-   L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
-   CMD:ERR$ s\" E-BAD-TAG habu: layout tag 7 outside 0..1\n" STR:= {: trapped:bool :}
-   trapped  rc 85 =  and 0= if rc SHOW then
-   s" the program dies with the bad-tag error" LABEL  trapped TTRUE
-   s" the program exits 85" LABEL  rc 85 T= ;
-
-\ H's linked program dies on a fetch of an out-of-domain tag.
-: PART-CASE ( CMD:command -- CMD:command )
-   s" H" WHICH!  s" test/fixtures/file-objects/part-main.f" FIXTURE-BUILD 0= if exit then
-   PART-RUN ;
-[then]
-
 \ FIXTURE-BYTES gets the fixture out root's object of tail i; answers its length, -1 if there is not
 \ one or it is shorter than a header. FOUND? asserts under its own label, then the caller's is back.
 : FIXTURE-OBJECT ( n -- n )

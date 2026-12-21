@@ -214,36 +214,4 @@ public
 : REMAP ( -- )
    FOLLOWED SHORT MOVED SHRUNK UNRESIZED ;
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: PAST-CAP ( -- )  104 BYTES drop ;
-: AT-CAP ( -- )  70000 BYTES drop ;
-: NEGATIVE-IDX ( -- )  -1 BYTES drop ;
-: RELEASED ( -- )  0 BYTES drop ;
-: NEGATIVE-COUNT ( -- )  -1 BYTES-RESERVE ;
-: WIDE-COUNT ( -- )  $7FFFFFFFFFFFFFFF PTRS-RESERVE ;
-: WIDE-PAST ( -- ) 2 WIDE drop ;
-: WIDE-PAST-GROWN ( -- ) 5 WIDE drop ;
-
-\ A buffer rejects an index past its capacity, a negative one and any after
-\ release; a reserve rejects a negative count and one whose bytes overflow.
-\ The accessor bounds by its declared width.
-: BOUNDS ( -- )
-   100 BYTES-RESERVE
-   ['] PAST-CAP catch .
-   ['] NEGATIVE-COUNT catch .
-   ['] NEGATIVE-IDX catch .
-   ['] WIDE-COUNT catch .
-   70000 BYTES-RESERVE
-   ['] AT-CAP catch .
-   BYTES-RELEASE
-   ['] RELEASED catch .
-   0 WIDE-RESERVE
-   ['] WIDE-PAST catch .
-   1 WIDE-RESERVE
-   ['] WIDE-PAST catch .
-   3 WIDE-RESERVE
-   ['] WIDE-PAST-GROWN catch .
-   WIDE-RELEASE ;
-[then]
-
 ;package

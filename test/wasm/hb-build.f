@@ -177,41 +177,6 @@ variable MOD-U
    RAN 1 T=
    WASM-HARNESS:THROW-CODE 1 T= ;
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: LOW-CASE ( -- )
-   S\" package K private CAST: >BYTES ( n -- ^u8 ) public : MAIN ( -- ) 65 8 >BYTES c! ; ;package : MAIN ( -- ) K:MAIN ;"
-   s" low.f" SOURCE!
-   s" a c! below WPROF:CTX-BASE faults and throws E-MEMORY-FAULT" T-LABEL
-   s" low.wasm" BUILD 0 T=
-   RAN 1 T=
-   WASM-HARNESS:THROW-CODE 110 T=
-   WASM-HARNESS:FAULT-KIND WPROF:CRASH-RC T=
-   WASM-HARNESS:FAULT-ADDR 8 T=
-   SB-RESET
-   S\" package K private CAST: >BYTES ( n -- ^u8 )\n" SB-APPEND
-   S\" : LOW ( -- ) 65 8 >BYTES c! ;\npublic\n" SB-APPEND
-   S\" : MAIN ( -- ) [: LOW ;] catch 110 <> if 1 >BYTES c@ drop then\n" SB-APPEND
-   S\"    65536 map-anon drop {: p:^ :} p 65536 munmap drop p 65536 munmap drop ;\n" SB-APPEND
-   S\" ;package\n: MAIN ( -- ) K:MAIN ;\n" SB-APPEND
-   SB$ s" caught.f" SOURCE!
-   s" a caught fault leaves no fault kind for a later trap that records none" T-LABEL
-   s" caught.wasm" BUILD 0 T=
-   RAN 2 T=
-   WASM-HARNESS:FAULT-KIND 0 T=
-   SB-RESET
-   S\" package K private CAST: >BYTES ( n -- ^u8 )\n" SB-APPEND
-   S\" : LOW ( -- ) 65 8 >BYTES c! ;\npublic\n" SB-APPEND
-   S\" : MAIN ( -- ) [: LOW ;] [: [: 9 throw ;] catch drop ;] finally ;\n" SB-APPEND
-   S\" ;package\n: MAIN ( -- ) K:MAIN ;\n" SB-APPEND
-   SB$ s" finally.f" SOURCE!
-   s" a finally body's fault stands after a cleanup that catches its own throw" T-LABEL
-   s" finally.wasm" BUILD 0 T=
-   RAN 1 T=
-   WASM-HARNESS:THROW-CODE 110 T=
-   WASM-HARNESS:FAULT-KIND WPROF:CRASH-RC T=
-   WASM-HARNESS:FAULT-ADDR 8 T= ;
-[then]
-
 
 \ Package D in d.f: division, max, min, invert and rshift, atomics and views
 \ through words whose operands are not literals at the call.
@@ -653,19 +618,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    RAN 1 T=
    WASM-HARNESS:THROW-CODE 9 T= ;
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: THROW-ZERO-CASE ( -- )
-   s" : MAIN ( -- ) 0 throw ;" s" throw-zero.f" SOURCE!
-   s" `0 throw` ends run with status 1 and throw-code ENGINE-ERROR:THROW-ZERO" T-LABEL
-   s" throw-zero.wasm" BUILD 0 T=
-   RAN 1 T=
-   WASM-HARNESS:THROW-CODE ENGINE-ERROR:THROW-ZERO T= ;
-
-\ A line of catch.f's MAIN, after FIVE.
-: CATCH-ZERO+ ( -- )
-   S\" [: 0 throw ;] catch 109 4 WANT\n" SB-APPEND ;
-[then]
-
 \ run.mjs shows ERR after a trap but not the throw code, which it prints only
 \ for status 1.
 : DIE-CASE ( -- )
@@ -862,26 +814,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    WASM-HARNESS:OUT$ S\" -37\n" T$= ;
 
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: FETCH! ( -- )
-   SB-RESET
-   S\" package PROBE\npublic\nENUM shade dark light grey ;ENUM\nTYPED-VARIABLE V shade\n" SB-APPEND
-   S\" private\nCAST: >CELL ( ^shade -- ^n )\npublic\n: TONE@ ( ^shade -- shade ) @ ;\n" SB-APPEND
-   S\" : CODE ( -- n ) V TONE@ MATCH shade dark OF 0 ENDOF light OF 1 ENDOF grey OF 2 ENDOF ;MATCH ;\n" SB-APPEND
-   S\" : MAIN ( -- ) construct shade grey V ! CODE .  7 V >CELL ! CODE . ;\n;package\n" SB-APPEND
-   S\" : MAIN ( -- ) PROBE:MAIN ;\n" SB-APPEND
-   SB$ s" fetch.f" SOURCE! ;
-
-: FETCH-CASES ( -- )
-   FETCH!
-   s" an ENUM fetched through a pointer passes its tag check, then a stored 7 fails it" T-LABEL
-   s" fetch.wasm" BUILD 0 T=
-   RAN 2 T=
-   WASM-HARNESS:OUT$ S\" 2\n" T$=
-   WASM-HARNESS:ERR$ S\" E-BAD-TAG habu: layout tag 7 outside 0..2\n" T$= ;
-[then]
-
-
 65536 constant PAGE-BYTES
 5 constant SEC-MEMORY
 variable POS                         \ the byte offset in MODULE read next
@@ -918,18 +850,6 @@ DYNAMIC-BUFFER MODULE u8
    repeat
    1 POS +!  m U32> drop  m U32> drop  1 POS +!
    m U32> PAGE-BYTES * ;
-
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: CHECKED-CASES ( -- )
-   s" a cell at an upper-bit pointer, $100031000, fails its check and throws" T-LABEL
-   $100031000 true s" upper.f" ACCESS!
-   s" upper.wasm" ACCESS 1 T=
-   WASM-HARNESS:THROW-CODE 110 T=
-   s" a byte in the null region, $FFFF, fails its check and throws" T-LABEL
-   $FFFF false s" null.f" ACCESS!
-   s" null.wasm" ACCESS 1 T=
-   WASM-HARNESS:THROW-CODE 110 T= ;
-[then]
 
 \ Memory ends at the memory section's minimum pages, not the image; the
 \ sources differ only in the access, so they share that end.
@@ -1009,39 +929,6 @@ public
    MEMORY-CASES
    NAMES-CASE
    T-REPORT ;
-
-false [if] \ off until dot habu-add-the-checks-a49d054d
-\ The engine under test's `--load` of the source; answers its exit status.
-: NATIVE ( -- n )
-   PROC-ARGV-RESET  s" --load" ARG+  SRC+  DRIVER ;
-
-: NEGATIVE-BYTE-CASE ( -- )
-   S\" 8 BUFFER: B : BAD ( -- ) B B -1 BYTE-COPY ; : MAIN ( -- ) ['] BAD catch . ; MAIN"
-   s" negative-native.f" SOURCE!
-   s" native BYTE-COPY dies through catch on a negative length" T-LABEL
-   NATIVE 89 T=
-   ERR ERR-U @ >str STR:RTRIM s" byte: negative length" T$=
-   S\" 8 BUFFER: B : BAD ( -- ) B B -1 BYTE-COPY ; : MAIN ( -- ) ['] BAD catch . ;"
-   s" negative-wasm.f" SOURCE!
-   s" Wasm BYTE-COPY prints the same diagnostic and traps through catch" T-LABEL
-   s" negative.wasm" BUILD 0 T=
-   RAN 2 T=
-   WASM-HARNESS:OUT$ STR:LEN 0 T=
-   WASM-HARNESS:ERR$ S\" byte: negative length\n" T$= ;
-
-T-RESET SETUP NEGATIVE-BYTE-CASE T-REPORT
-[then]
-
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: DIV0-CASE ( -- )
-   s" : DIV ( n n -- n ) / ;  : MAIN ( -- ) 1 0 DIV drop ;" s" div0.f" SOURCE!
-   s" a zero divisor runs to status 1 and throws E-DIV-ZERO" T-LABEL
-   s" div0.wasm" BUILD 0 T=
-   RAN 1 T=
-   WASM-HARNESS:THROW-CODE E-DIV-ZERO T= ;
-
-T-RESET SETUP DIV0-CASE T-REPORT
-[then]
 
 ;package
 

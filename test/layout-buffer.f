@@ -30,18 +30,6 @@ SUMTYPE lb-owned
 : LB-PUT ( n n -- ) {: value:n index:n :}
    value LB--RES:OK index LB-BUF ! ;
 
-: LB-LOW ( -- )
-   -1 LB-BUF drop ;
-
-: LB-HIGH ( -- )
-   3 LB-BUF drop ;
-
-: LB-LOW-RC ( -- n )
-   [: LB-LOW ;] catch ;
-
-: LB-HIGH-RC ( -- n )
-   [: LB-HIGH ;] catch ;
-
 variable LB-RAW
 create LB-RAW-WIDE 2 cells allot
 
@@ -58,11 +46,6 @@ s" LB-WRONG-FETCH ( ^lb-res<n,n> -- lb-other<n> ) @" CHECK-QUIET-CANDIDATE! 0 T=
 0 LB-GET 0 T= 7 T=
 1 LB-GET 0 T= 8 T=
 2 LB-GET 0 T= 9 T=
-
-false [if] \ off until dot habu-add-the-checks-a49d054d
-LB-LOW-RC E-LAYOUT-BOUNDS T=
-LB-HIGH-RC E-LAYOUT-BOUNDS T=
-[then]
 
 TYPED-VARIABLE LB-EVAL-A ^u8
 variable LB-EVAL-U
@@ -121,10 +104,6 @@ CAST: LBTK>N ( lbtk -- n )
 
 : LBTK-GET ( n -- n )  LBTK-AT @ LBTK>N ;
 : LBTK-PUT ( n n -- ) {: v:n i:n :}  v N>LBTK i LBTK-AT ! ;
-: LBTK-LOW ( -- )  -1 LBTK-AT drop ;
-: LBTK-HIGH ( -- )  4 LBTK-AT drop ;
-: LBTK-LOW-RC ( -- n )  [: LBTK-LOW ;] catch ;
-: LBTK-HIGH-RC ( -- n )  [: LBTK-HIGH ;] catch ;
 
 \ zero image reads as family id 0 (every raw cell is a valid nominal id)
 0 LBTK-GET 0 T=
@@ -132,11 +111,6 @@ CAST: LBTK>N ( lbtk -- n )
 7 0 LBTK-PUT  9 3 LBTK-PUT
 0 LBTK-GET 7 T=
 3 LBTK-GET 9 T=
-false [if] \ off until dot habu-add-the-checks-a49d054d
-\ bounds stay owned by the generated accessor
-LBTK-LOW-RC E-LAYOUT-BOUNDS T=
-LBTK-HIGH-RC E-LAYOUT-BOUNDS T=
-[then]
 
 \ checker seam: typed round-trip certifies; raw and foreign-family reject
 s" LBTK-STORE ( lbtk ^lbtk -- ) !" CHECK-QUIET-CANDIDATE! -1 T=

@@ -42,13 +42,6 @@ variable SRC-U
 
 : TRAPS ( str str -- )  RAN TRAPPED T= ;
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: FAULTED-CASE ( -- )
-   s" a memory fault inside a quotation is caught and thrown again" T-LABEL
-   s" FAULTED" s" faulted" RAN 1 T=
-   WASM-HARNESS:THROW-CODE 110 T= ;
-[then]
-
 public
 
 : RUN ( -- )

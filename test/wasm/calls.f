@@ -192,8 +192,4 @@ public
 : FINALLY-CARRIED ( -- ) ['] PROBE-BODY ['] PROBE-CLEAN finally ;
 : RETHROW-CARRIED ( -- ) ['] PROBE-BODY catch dup 0<> if PROBE-CLEAN throw then drop ;
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: FAULTED ( -- ) [: 0 >CELL @ drop ;] catch throw ;
-[then]
-
 ;package

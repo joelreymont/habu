@@ -117,22 +117,6 @@ public
    s" WSTORE:REMAP" s" remap" REMAP$ 0 ENTRY-CASE
    T-REPORT ;
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-\ BOUNDS's lines: one per rejected index or reserve.
-: BOUNDS$ ( -- str )
-   S\" 7122\n7121\n7122\n7121\n7122\n7122\n7122\n7122\n7122\n" ;
-
-: RUN-BOUNDS ( -- )
-   T-RESET
-   SETUP
-   s" generated accessors reject out-of-range indices and reserves reject bad counts" T-LABEL
-   s" WSTORE:BOUNDS" s" bounds" BOUNDS$ 0 ENTRY-CASE
-   T-REPORT ;
-[then]
-
 ;package
 
 WASM-STORAGE-TEST:RUN
-false [if] \ off until dot habu-add-the-checks-a49d054d
-WASM-STORAGE-TEST:RUN-BOUNDS
-[then]

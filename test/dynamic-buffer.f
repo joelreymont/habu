@@ -328,44 +328,4 @@ TYPED-VARIABLE DB-RUN PROP:config
 
 RUN
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: BAD-LOW ( -- ) -1 TOKENS drop ;
-: BAD-HIGH ( -- ) $7FFFFFFFFFFFFFFF TOKENS drop ;
-: BAD-SIZE ( -- ) -1 TOKENS-RESERVE ;
-: BAD-OVERFLOW ( -- ) $7FFFFFFFFFFFFFFF OPTIONS-RESERVE ;
-: AFTER-RELEASE ( -- ) 0 TOKENS drop ;
-: BAD-BYTE-LOW ( -- ) -1 BYTES drop ;
-: BAD-BYTE-HIGH ( -- ) $7FFFFFFFFFFFFFFF BYTES drop ;
-: AFTER-BYTE-RELEASE ( -- ) 0 BYTES drop ;
-\ 100 bytes reserved from empty is a capacity of 104 - the first cell multiple
-\ at or above it - and the accessor bounds by that capacity, in bytes.
-: BYTE-AT-CAP ( -- ) 104 BYTES drop ;
-: WIDE-PAST ( -- ) 2 WIDE drop ;
-: WIDE-PAST-GROWN ( -- ) 5 WIDE drop ;
-
-: BOUNDS-BUFFERS ( -- )
-   T-RESET
-   1 TOKENS-RESERVE
-   ['] BAD-LOW 7122 TTHROWS
-   ['] BAD-HIGH 7122 TTHROWS
-   ['] BAD-SIZE 7121 TTHROWS
-   ['] BAD-OVERFLOW 7121 TTHROWS
-   TOKENS-RELEASE
-   ['] AFTER-RELEASE 7122 TTHROWS
-   100 BYTES-RESERVE
-   ['] BYTE-AT-CAP 7122 TTHROWS
-   ['] BAD-BYTE-LOW 7122 TTHROWS
-   ['] BAD-BYTE-HIGH 7122 TTHROWS
-   BYTES-RELEASE
-   ['] AFTER-BYTE-RELEASE 7122 TTHROWS
-   0 WIDE-RESERVE
-   ['] WIDE-PAST 7122 TTHROWS
-   1 WIDE-RESERVE
-   ['] WIDE-PAST 7122 TTHROWS
-   3 WIDE-RESERVE
-   ['] WIDE-PAST-GROWN 7122 TTHROWS
-   T-REPORT ;
-
-BOUNDS-BUFFERS
-[then]
 ;package

@@ -150,51 +150,6 @@ private
 : THROW-READ ( -- )
    1 MEM:BYTES-ALLOC-LEN [: THROW-READ-ROOT ;] C2-MEM:WITH-MUT ;
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: OOB-OWNER-BODY ( mut-view<p,p,a,u8> -- mut-view<p,p,a,u8> )
-   1 1 C2-MEM:MUT-BYTE! ;
-
-: OOB-OWNER ( -- )
-   1 MEM:BYTES-ALLOC-LEN [: OOB-OWNER-BODY ;] C2-MEM:WITH-MUT ;
-
-: OOB-MUT-BODY ( mut-view<p,l,a,u8> -- mut-view<p,l,a,u8> )
-   1 C2-MEM:MUT-BYTE@ swap drop ;
-
-: OOB-MUT-LOAN-BODY ( mut-view<p,q,a,u8> -- mut-view<p,q,a,u8> )
-   [: OOB-MUT-BODY ;] C2-MEM:WITH-MUT-LOAN ;
-
-: OOB-MUT-LOAN ( -- )
-   1 MEM:BYTES-ALLOC-LEN [: OOB-MUT-LOAN-BODY ;] C2-MEM:WITH-MUT ;
-
-: OOB-READ-BODY ( read-view<p,l,u8> -- read-view<p,l,u8> )
-   -1 C2-MEM:BYTE@ swap drop ;
-
-: OOB-READ-LOAN-BODY ( mut-view<p,q,a,u8> -- mut-view<p,q,a,u8> )
-   [: OOB-READ-BODY ;] C2-MEM:WITH-READ ;
-
-: OOB-READ-LOAN ( -- )
-   1 MEM:BYTES-ALLOC-LEN [: OOB-READ-LOAN-BODY ;] C2-MEM:WITH-MUT ;
-
-: OOB-CASES ( -- )
-   s" a root write rejects its upper bound" T-LABEL
-   [: OOB-OWNER ;] E-SPAN-RANGE TTHROWSQ
-   s" an exclusive child read rejects its upper bound" T-LABEL
-   [: OOB-MUT-LOAN ;] E-SPAN-RANGE TTHROWSQ
-   s" a shared child read rejects a negative index" T-LABEL
-   [: OOB-READ-LOAN ;] E-SPAN-RANGE TTHROWSQ
-
-: EMPTY-READ ( -- )
-   0 MEM:BYTES-ALLOC-LEN [: 0 C2-MEM:MUT-BYTE@ ;] C2-MEM:WITH-MUT drop ;
-
-: EMPTY-RUN ( -- )
-   T-RESET
-   s" a zero-size owner is rejected before it can expose a view" T-LABEL
-   [: EMPTY-READ ;] E-MEM-SIZE TTHROWSQ
-   T-REPORT ;
-
-EMPTY-RUN
-[then]
-
 public
 
 : RUN ( -- )

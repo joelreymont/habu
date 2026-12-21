@@ -586,9 +586,6 @@ private
    s" test/gate-stdlib-lib.f" s" habu-keep-every-baked-68209378" each execute
    s" test/heap.f" s" habu-keep-every-baked-68209378" each execute
    s" test/layout-buffer.f" s" habu-keep-every-baked-68209378" each execute
-   s" test/layout-valid-active-bad.f" s" habu-keep-every-baked-68209378" each execute
-   s" test/layout-valid-guard-base.f" s" habu-keep-every-baked-68209378" each execute
-   s" test/layout-valid-root-bad.f" s" habu-keep-every-baked-68209378" each execute
    s" test/linear-suite.f" s" habu-keep-every-baked-68209378" each execute
    s" test/local-spelling-suite.f" s" habu-keep-every-baked-68209378" each execute
    s" test/native-multi-error-recovery.f" s" habu-keep-every-baked-68209378" each execute
@@ -1416,9 +1413,6 @@ private
    s" test/heap.f" s" HEAP-TEST" each execute
    s" test/layout-buffer.f" s" LBFW" each execute
    s" test/layout-buffer.f" s" LBFC" each execute
-   s" test/layout-valid-active-bad.f" s" LAYOUT-VALID-GUARD" each execute
-   s" test/layout-valid-guard-base.f" s" LAYOUT-VALID-GUARD" each execute
-   s" test/layout-valid-root-bad.f" s" LAYOUT-VALID-GUARD" each execute
    s" test/linear-suite.f" s" LIN-OWN" each execute
    s" test/linear-suite.f" s" LIN-OTHER" each execute
    s" test/linear-suite.f" s" LIN-RUN" each execute

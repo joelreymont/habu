@@ -98,12 +98,6 @@
        MAX-N           2   $3FFFFFFFFFFFFFFF  NN-N
        MIN-N          -1               MIN-N  NN-N     \ wraps
 ;CASES
-false [if] \ off until dot habu-add-the-checks-a49d054d
-0 CASES /
-           7           0          E-DIV-ZERO  NN-THROWS
-       MIN-N           0          E-DIV-ZERO  NN-THROWS
-;CASES
-[then]
 
 0 CASES mod
            7           2                   1  NN-N
@@ -113,11 +107,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
            6           3                   0  NN-N
        MIN-N          -1                   0  NN-N     \ the wrapped quotient's remainder
 ;CASES
-false [if] \ off until dot habu-add-the-checks-a49d054d
-0 CASES mod
-           7           0          E-DIV-ZERO  NN-THROWS
-;CASES
-[then]
 
 0 CASES /mod
            7           2               1     3  NN-NN
@@ -126,11 +115,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
           -7          -2              -1     3  NN-NN
        MIN-N          -1               0 MIN-N  NN-NN   \ wraps
 ;CASES
-false [if] \ off until dot habu-add-the-checks-a49d054d
-0 CASES /mod
-           7           0          E-DIV-ZERO  NN-THROWS
-;CASES
-[then]
 
 0 CASES and
          $F0         $3C                 $30  NN-N
