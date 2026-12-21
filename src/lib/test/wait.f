@@ -324,9 +324,10 @@ private
 : SLEEP-NR ( -- n )
    HB-TARGET-X86-64? if 230 else 115 then ;
 
-\ The syscall poll(3) enters; arm64 has only ppoll.
+\ The syscall the engine's poll primitive enters: ppoll on both targets
+\ (src/os/linux-x86-64/sys.f NR-POLL; arm64 has only ppoll).
 : POLL-NR ( -- n )
-   HB-TARGET-X86-64? if 7 else 73 then ;
+   HB-TARGET-X86-64? if 271 else 73 then ;
 
 \ Whether the main thread, its tid the pid, is blocked in the syscall n.
 : MAIN-IN? ( n -- bool )
