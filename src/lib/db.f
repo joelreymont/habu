@@ -398,8 +398,10 @@ private
 HELLO-FIXED 511 + constant HELLO-MOST \ a copy's, with two names of 255
 \ A client's FETCH asks for the aligned block of FETCH-PAGES pages around an
 \ absent page, 4 KiB, which one loopback round trip carries; its SYNC-PAGES
-\ sends PAGES of as many. A FETCH of more is a violation, so no client that
-\ stops reading holds a server's stop behind a long FETCHED.
+\ sends PAGES of as many. A FETCH of more is a violation, so a FETCHED sends at
+\ most 4 KiB under the send gate, where a halt waits; a client that stops
+\ reading with its socket full holds that send, and a server's stop behind it,
+\ until its socket ends.
 8 constant FETCH-PAGES
 \ The longest answer body a client takes, FETCHED's id and block, and the
 \ longest frame it sends, PAGES' head, first page id and block.
@@ -3507,9 +3509,17 @@ CAST: BLEN>N ( NUM:byte-len -- n )
       empty OF idle c AWAIT-READABLE if -1 else k then ENDOF
       failed OF s" the connection's read failed" LOST ENDOF
    ;MATCH ;
+\ A frame's head partly read from the connection, at debug: n of its bytes,
+\ the rest awaited with the session no longer at a frame's start.
+: PARTLY-LINE ( n ^client -- ) {: k:n c:^ :}
+   LOG:DEBUG s" served-store" LOG:LINE
+   s" frame head partly read, store " LOG:TEXT+ c NAME$ LOG:TEXT+
+   s" , " LOG:TEXT+ k LOG:INT+ s"  of " LOG:TEXT+ HEAD-BYTES LOG:INT+
+   s"  bytes" LOG:TEXT+ LOG:;LINE ;
 \ Fills n bytes at p from the early bytes, then the connection: true once
 \ filled; false once the session has ended, at the end of stream or, when
-\ idle (a frame's start) and no byte is read yet, at the server's stop.
+\ idle (a frame's start) and no byte is read yet, at the server's stop. A
+\ read that leaves a frame's head part read is logged (PARTLY-LINE).
 : FILL ( ^u8 n bool ^client -- bool ) {: p:^u8 len:n idle:bool c:^ :}
    c CLIENT-EARLY-LEN @ c CLIENT-EARLY-AT @ - len min {: k:n :}
    c CLIENT-EARLY @ c CLIENT-EARLY-AT @ + p k BYTE-COPY
@@ -3517,6 +3527,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    k begin dup len < while
       {: at:n :} p at len idle at 0= and c TAKE-SOME
       dup 0< if drop false exit then
+      idle over at > and over len < and if dup c PARTLY-LINE then
    repeat drop true ;
 \ FILL within a frame: false at the end of stream.
 : RECEIVE ( ^u8 n ^client -- bool ) {: p:^u8 len:n c:^ :} p len false c FILL ;
@@ -3622,7 +3633,6 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 TYPED-VARIABLE RELEASING ^client SCRATCH-ONLY
 TYPED-VARIABLE WAITING ^client SCRATCH-ONLY
 TASK:FACILITY RELEASES-LOCK
-RELEASES-LOCK TASK:FACILITY-INIT
 : LISTED ( R [ R -- S ] -- S ) {: body :} RELEASES-LOCK body GATE-HELD ;
 \ Under LISTED: c taken out of the list whose first is head, which holds
 \ it: the list's new first.

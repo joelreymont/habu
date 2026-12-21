@@ -32,8 +32,8 @@
 \ true, woken as HTTP:STOP's WAKE-LIVE wakes it, ends well within the
 \ stop's grace, releases everything and logs its end at info as at the
 \ server's stop; a session holding the turn, so woken, logs that it serves
-\ on, and does until halted, then logs the halt; a stop's wake taken while
-\ a frame is partly read leaves that frame served, then the idle session
+\ on, and does until halted, then logs the halt; a stop's wake that comes
+\ while a frame is partly read leaves that frame served, then the idle session
 \ asks its stopping test again and ends at the server's stop. The other
 \ cases' sessions pass a stopping test that answers false. An attach at
 \ once after a create's WELCOME, or after a REFUSED that held the store's
@@ -593,14 +593,16 @@ TYPED-VARIABLE STORE DB:database
    s" stop.log" LOG$ s" , ended at the server's stop" LOGGED 1 T=
    CLIENT @ HELD !  RELEASED  HELD @ CLIENT !
    ENDED HANG-UP ;
-\ The server's debug line for a wake of alpha's session that leaves it
-\ serving, read in the log file at path: a wait of at most ten seconds.
-: WOKEN-READ ( str -- ) {: path:str :}
+\ The server's debug line holding text, read in the log file at path: a
+\ wait of at most ten seconds.
+: LINE-READ ( str str -- ) {: path:str text:str :}
    mono-ns {: t0:n :}
-   begin
-      path s" woken with a writer in flight, store alpha" LOGGED 0=
-      mono-ns t0 - 10000000000 < and
+   begin path text LOGGED 0= mono-ns t0 - 10000000000 < and
    while 1 >MS TASK:SLEEP repeat ;
+\ The server's debug line for a wake of alpha's session that leaves it
+\ serving, read in the log file at path.
+: WOKEN-READ ( str -- )
+   s" woken with a writer in flight, store alpha" LINE-READ ;
 \ A session holding the turn, woken with its stopping test true, logs at
 \ debug that it serves on, once it has taken the wake with no frame in
 \ flight, and does (a PIN sent after that line is answered) until halted
@@ -618,22 +620,25 @@ TYPED-VARIABLE STORE DB:database
    s" hold-stop.log" LOG$ s" server's stop" LOGGED 0 T=
    CLIENT @ HELD !  RELEASED  HELD @ CLIENT !
    ENDED HANG-UP ;
-\ A stop's wake that comes while a frame is in flight, its first two bytes
-\ read and the rest sent after the wake, is taken with the session not
-\ idle, as AIO's WAKE-WAIT drops one that comes in the pass that finds a
-\ frame's bytes; once that PIN is answered the session, QUIET?, asks its
-\ stopping test again and ends within DONE-SOON's ceiling, at the server's
-\ stop, with no second wake; RELEASED holds.
+\ A stop's wake that comes while a frame is in flight, once the server's
+\ debug line says its first two bytes are read, and before the rest is
+\ sent, finds the session past a frame's start, so it ends none, whether
+\ taken while the rest is awaited or dropped as AIO's WAKE-WAIT drops one
+\ that comes in the pass that finds bytes; once that PIN is answered the
+\ session, QUIET?, asks its stopping test again and ends within
+\ DONE-SOON's ceiling, at the server's stop, with no second wake; RELEASED
+\ holds.
 : STOP-FRAME-CASE ( -- )
    s" a stop's wake during a frame ends the idle session once it is served" T-LABEL
    ATTACH-STOPPABLE 111 PINNED drop
    PIN-KIND 8 HEAD! 112 0 FIELD!
-   CONN OUT 2 >str TCP4:WRITE OK?
    s" stop-frame.log" LOG$ STDERR:CAPTURE
-   [: 20 >MS TASK:SLEEP  STOP-WAKE  20 >MS TASK:SLEEP
-      CONN OUT 2 + 11 >str TCP4:WRITE OK?
+   [: LOG:DEBUG LOG:LEVEL!  CONN OUT 2 >str TCP4:WRITE OK?
+      s" stop-frame.log" LOG$ s" frame head partly read, store alpha, 2 of 5" LINE-READ
+      s" stop-frame.log" LOG$ s" frame head partly read, store alpha, 2 of 5" LOGGED 1 T=
+      STOP-WAKE  CONN OUT 2 + 11 >str TCP4:WRITE OK?
       ANSWER 16 ROOT-BYTES + T= PINNED-KIND T= 0 BODY@ 112 T=
-      DONE-SOON ;] [: STDERR:;CAPTURE ;] finally
+      DONE-SOON ;] [: LOG:INFO LOG:LEVEL!  STDERR:;CAPTURE ;] finally
    FIRST-TASK TASK:DONE? dup TTRUE
    if FIRST-TASK JOINED else FIRST-TASK TASK:HALT FIRST-TASK TASK:KILL then
    s" stop-frame.log" LOG$ s" , ended at the server's stop" LOGGED 1 T=
