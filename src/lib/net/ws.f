@@ -156,13 +156,9 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 2 constant CALL-RUNNING
 
 \ Close statuses (section 7.4.1).
-1000 constant STATUS-NORMAL
 1001 constant STATUS-AWAY         \ WS is stopping
-1002 constant STATUS-PROTOCOL
 1005 constant STATUS-NONE         \ reported for a close frame that carried no status; never sent
 1006 constant STATUS-LOST         \ reported for a stream that ended with no close frame; never sent
-1007 constant STATUS-DATA
-1009 constant STATUS-TOO-BIG
 1011 constant STATUS-INTERNAL
 
 \ A handle is its slot's POOL handle: the slot's number in the low 32 bits
@@ -896,8 +892,8 @@ LOCK TASK:FACILITY-INIT
 \ message has MESSAGE-MAX bytes of room.
 : ORDER-STATUS ( n -- n ) {: idx:n :}
    idx CONTROL-FRAME? if 0 exit then
-   idx F-WIRE @ 0= idx MSG-WIRE @ 0 <> xor if STATUS-PROTOCOL exit then
-   idx MSG-U @ idx F-LEN @ + MESSAGE-MAX > if STATUS-TOO-BIG exit then
+   idx F-WIRE @ 0= idx MSG-WIRE @ 0 <> xor if CLOSE-PROTOCOL CLOSE-CODE>N exit then
+   idx MSG-U @ idx F-LEN @ + MESSAGE-MAX > if CLOSE-TOO-BIG CLOSE-CODE>N exit then
    0 ;
 
 
@@ -907,8 +903,8 @@ LOCK TASK:FACILITY-INIT
    idx [: DECODE-HELD ;] catch {: code:n :} drop
    code 0 <> if
       code FRAME-FAULT? 0= if code throw then
-      code E-WS-TOO-BIG = if STATUS-TOO-BIG exit then
-      STATUS-PROTOCOL exit
+      code E-WS-TOO-BIG = if CLOSE-TOO-BIG CLOSE-CODE>N exit then
+      CLOSE-PROTOCOL CLOSE-CODE>N exit
    then
    idx HEAD-DONE @ 0= if 0 exit then
    idx ORDER-STATUS ;
@@ -975,7 +971,7 @@ LOCK TASK:FACILITY-INIT
    idx F-WIRE @ 0 <> if idx F-WIRE @ idx MSG-WIRE ! then
    idx F-FIN @ 0= if exit then
    idx MSG-WIRE @ TEXT? if
-      idx MESSAGE$ UTF8:VALID? 0= if idx STATUS-DATA PHASE-CLOSED LOCKED-SHUT exit then
+      idx MESSAGE$ UTF8:VALID? 0= if idx CLOSE-INVALID-DATA CLOSE-CODE>N PHASE-CLOSED LOCKED-SHUT exit then
    then
    idx DELIVER ;
 
@@ -1002,10 +998,10 @@ LOCK TASK:FACILITY-INIT
 : CLOSE-STATUS ( n -- n ) {: idx:n :}
    idx F-LEN @ {: u:n :}
    u 0= if STATUS-NONE exit then
-   u CODE-BYTES < if STATUS-PROTOCOL exit then
+   u CODE-BYTES < if CLOSE-PROTOCOL CLOSE-CODE>N exit then
    idx CONTROL-BUF SPAN:$ STR:DATA CODE-BYTES >str BE@ {: code:n :}
-   code WIRE-STATUS? 0= if STATUS-PROTOCOL exit then
-   idx CONTROL-BUF CODE-BYTES u CODE-BYTES - SPAN:SUB SPAN:$ UTF8:VALID? 0= if STATUS-DATA exit then
+   code WIRE-STATUS? 0= if CLOSE-PROTOCOL CLOSE-CODE>N exit then
+   idx CONTROL-BUF CODE-BYTES u CODE-BYTES - SPAN:SUB SPAN:$ UTF8:VALID? 0= if CLOSE-INVALID-DATA CLOSE-CODE>N exit then
    code ;
 
 
