@@ -468,6 +468,13 @@ TYPED-VARIABLE HBB-RECORD nullable<VEC:vector<u8>>   \ the record as read
 TYPED-VARIABLE HBB-NEXT nullable<VEC:vector<u8>>     \ the record to write
 TYPED-VARIABLE HBB-CLAIMED bool                       \ HBB-CLAIMED?'s answer
 
+\ The bundle's text names, as FS-LIST:NAMES writes them. A target's bundle holds
+\ at most 11 texts today (windows-x86-64, docs/bootstrap.md "Bundle directory");
+\ 4096 bytes hold 16 names of 255 bytes, Linux's NAME_MAX, with their LFs,
+\ and a bundle past that is E-FS-LIST-CAPACITY.
+4096 constant HBB-TEXTS-CAP
+create HBB-TEXTS HBB-TEXTS-CAP allot
+
 \ <bundle>/<target>, in HBB-TDIR.
 : HBB-TDIR$ ( -- str ) HBB-BUNDLE$ HBB-TARGET-NAME$ HBB-TDIR HBB-JOIN ;
 
@@ -620,16 +627,22 @@ TYPED-VARIABLE HBB-CLAIMED bool                       \ HBB-CLAIMED?'s answer
    HBB-LICENSES$ name HBB-LIC HBB-JOIN HBB-PLACE ;
 
 \ Removes, rewrites the record, then copies, so a build cut short leaves
-\ recorded every text a build placed and has not removed.
+\ recorded every text a build placed and has not removed. The record keeps
+\ other targets' lines in its own order, then names this target's texts in
+\ byte order of name, the order they are copied in, so a build's record and
+\ copies never follow the directory's listing order, which differs between
+\ filesystems.
 : HBB-LICENSES-PLACE ( -- )
    HBB-LDIR$ FS:DIR? {: texts:bool :}
    texts HBB-RECORD$ STR:LEN 0<> or 0= if exit then
+   texts if HBB-LDIR$ HBB-TEXTS HBB-TEXTS-CAP FS-LIST:NAMES else 0 then {: len:n :}
+   HBB-TEXTS len >str {: names:str :}
    HBB-NEXT HBB-BUF 0 VEC:RESIZE
    [: HBB-RECORD-KEEP ;] HBB-EACH-LINE
-   texts if HBB-LDIR$ [: HBB-RECORD-TEXT ;] FS-LIST:EACH then
+   len 0<> if names HBB-LF [: HBB-RECORD-TEXT ;] STR:EACH-SPLIT then
    HBB-OUT-LDIR$ FS:MAKE-DIRS
    HBB-REC$ [: HBB-NEXT HBB-BUF VEC:BYTES FS:WRITE-ALL ;] HBB-REPLACE
-   texts if HBB-LDIR$ [: HBB-PLACE-LICENSE ;] FS-LIST:EACH then
+   len 0<> if names HBB-LF [: HBB-PLACE-LICENSE ;] STR:EACH-SPLIT then
    HBB-RECORD HBB-BUF-DELETE  HBB-NEXT HBB-BUF-DELETE ;
 
 : HBB-PLACE-ENTRY ( str -- ) {: name:str :}
