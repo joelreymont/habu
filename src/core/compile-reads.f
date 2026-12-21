@@ -191,22 +191,12 @@ public
 
 private
 
-\ Word w, which the program called, gave a span of length n.
-: NEGATIVE ( str n -- ) {: w:str n:n :}
-   s" E-PATH-RANGE" REJECTION:OPEN
-   96 REJECTION:EMIT1  w REJECTION:EMIT-STR
-   s" ` got a length of " REJECTION:EMIT-STR  n REJECTION:EMIT-N
-   REJECTION:HELP  s" pass the span's own length, 0 or more" REJECTION:EMIT-STR
-   EXIT-STATUS:REJECTED REJECTION:STOP ;
-
-\ w is the word the program called.
-: APPEND ( str n str str -- )
-   {: w:str kind:n as:str bs:str :}
+\ A read of kind with first bytes as and second bytes bs.
+: APPEND ( n str str -- )
+   {: kind:n as:str bs:str :}
    as STR:LEN bs STR:LEN {: u:n v:n :}
    OFF-MAIN? if MISS exit then
    STATUS @ ST-OFF = if exit then
-   u 0 < if w u NEGATIVE then
-   v 0 < if w v NEGATIVE then
    FILLED @ 1+ 2 * SLOTS @ > if GROW then
    kind as bs PROBE {: place:n :}
    place SLOT @ 0= 0= if exit then
@@ -253,35 +243,35 @@ public
 
 \ A root's absolute spelling and its canonical directory.
 : ROOT+ ( str str -- ) {: as:str bs:str :}
-   s" COMPILE-READS:ROOT+" ROOT-READ as bs APPEND ;
+   ROOT-READ as bs APPEND ;
 
 \ An environment variable's name, value and whether it is set.
 : ENV+ ( str str bool -- str str bool )
    {: as:str bs:str set:bool :}
    set if
-      s" COMPILE-READS:ENV+" ENV-READ as bs APPEND
+      ENV-READ as bs APPEND
    else
-      s" COMPILE-READS:ENV+" ENV-ABSENT as s" " APPEND
+      ENV-ABSENT as s" " APPEND
    then  as bs set ;
 
 \ A named root's name, its directory and whether `--root` gave it.
 : NAMED+ ( str str bool -- str str bool )
    {: as:str bs:str set:bool :}
    set if
-      s" COMPILE-READS:NAMED+" NAMED-READ as bs APPEND
+      NAMED-READ as bs APPEND
    else
-      s" COMPILE-READS:NAMED+" NAMED-ABSENT as s" " APPEND
+      NAMED-ABSENT as s" " APPEND
    then  as bs set ;
 
 \ The engine root, as a compile looked it up.
 : ENGINE+ ( str -- ) {: s:str :}
-   s" COMPILE-READS:ENGINE+" ENGINE-READ s s STR:DATA 0 >str APPEND ;
+   ENGINE-READ s s STR:DATA 0 >str APPEND ;
 
 \ A text whose names the part depends on as if its source spelled them. One of
 \ length 0 or less records nothing.
 : TEXT+ ( str -- ) {: s:str :}
    s STR:LEN 0 <= if exit then
-   s" COMPILE-READS:TEXT+" TEXT-READ s s STR:DATA 0 >str APPEND ;
+   TEXT-READ s s STR:DATA 0 >str APPEND ;
 
 \ A name looked up in a wordlist, which the part depends on as if its source
 \ spelled it; the wordlist cell is the second bytes, little-endian.
@@ -289,7 +279,7 @@ public
    OFF-MAIN? if MISS exit then
    STATUS @ ST-OFF = if exit then
    wid WID-BUF CELL-VIEW !
-   s" COMPILE-READS:NAME+" NAME-READ s WID-BUF CELL >str APPEND ;
+   NAME-READ s WID-BUF CELL >str APPEND ;
 
 \ The record at dictionary index idx, which the require check judged after
 \ asks requires were made; both cells little-endian.
@@ -297,8 +287,7 @@ public
    OFF-MAIN? if MISS exit then
    STATUS @ ST-OFF = if exit then
    idx CALL-BUF CELL-VIEW !  asks CALL-BUF CELL + CELL-VIEW !
-   s" COMPILE-READS:CALL+" CALL-READ
-   CALL-BUF CELL >str  CALL-BUF CELL + CELL >str APPEND ;
+   CALL-READ CALL-BUF CELL >str  CALL-BUF CELL + CELL >str APPEND ;
 
 private
 
@@ -349,12 +338,12 @@ public
 
 private
 
-: STAMP+ ( str n str n n n -- )
-   {: w:str kind:n s:str sec:n ns:n size:n :}
+: STAMP+ ( n str n n n -- )
+   {: kind:n s:str sec:n ns:n size:n :}
    sec STAMP-BUF CELL-VIEW !
    ns STAMP-BUF CELL + CELL-VIEW !
    size STAMP-BUF 2 cells + CELL-VIEW !
-   w kind s STAMP-BUF 3 cells >str APPEND ;
+   kind s STAMP-BUF 3 cells >str APPEND ;
 
 public
 
@@ -363,7 +352,7 @@ public
 : FILE+ ( ^u8 -- ^u8 ) {: z:^ :}
    OFF-MAIN? if MISS z exit then
    STATUS @ ST-OFF = if z exit then
-   s" COMPILE-READS:FILE+" FILE-READ z dup ZLEN >str
+   FILE-READ z dup ZLEN >str
    z STAT-BUF stat64 STAT-STAMP STAMP+  z ;
 
 \ FILE+ of a path a word reads without following a symlink at its end, which
@@ -371,7 +360,7 @@ public
 : LFILE+ ( ^u8 -- ^u8 ) {: z:^ :}
    OFF-MAIN? if MISS z exit then
    STATUS @ ST-OFF = if z exit then
-   s" COMPILE-READS:LFILE+" FILE-LREAD z dup ZLEN >str
+   FILE-LREAD z dup ZLEN >str
    z STAT-BUF lstat64 STAT-STAMP STAMP+  z ;
 
 ;package
