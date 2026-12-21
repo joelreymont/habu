@@ -1,8 +1,8 @@
 \ cast-negative-suite.f - reject contract for the CAST: checked retype declarer.
-\ Run by the engine over stdin:
-\     bin/hb < test/cast-negative-suite.f
-\ The native registry runs it as a positive case: every reject is asserted
-\ in-process, so the process exits 0 with clean stderr.
+\ Its cast-negative SUITE entry in test/gate-stdlib-cases.f runs it as a
+\ positive case:
+\     bin/hb --load test/cast-negative-suite.f
+\ every reject is asserted in-process, so the process exits 0 with clean stderr.
 
 require src/habu/verify-source.f
 require src/lib/string.f

@@ -1,8 +1,8 @@
 \ type-layout-lower-pending.f — width-aware lowering (docs/design.md "Families
 \ and layout policies"): generated constructors seed bundles that cross the
 \ stack, return stack, locals and typed storage before their values are checked.
-\ Run by the engine over stdin, standalone or through the native registry:
-\     bin/hb < test/type-layout-lower-pending.f
+\ Its type-layout-lower-pending SUITE entry in test/gate-stdlib-cases.f runs it:
+\     bin/hb --load test/type-layout-lower-pending.f
 
 require src/lib/test/assert.f
 
