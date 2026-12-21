@@ -162,11 +162,14 @@ variable CLIENT-LIFE
       endpoint OF TCP4:PORT>N PORT ! drop ENDOF
       failed OF drop s" the listener's port is unknown" EXIT-STATUS:FAILURE die ENDOF
    ;MATCH ;
+\ A connection accepted, NODELAY set on it as HTTP's ACCEPTED sets it on a
+\ TCP connection: DB:SERVE sets none.
 : ACCEPTED ( -- TCP4:connection )
    LISTENER @ TCP4:>LISTENER TCP4:ACCEPT MATCH TCP4:accept-result
       accepted OF drop drop ENDOF
       failed OF drop s" accept failed" EXIT-STATUS:FAILURE die ENDOF
-   ;MATCH ;
+   ;MATCH
+   dup true TCP4:NODELAY! OK? ;
 \ The upgrade's request head read a byte at a time through its blank line,
 \ as Zen's HTTP server reads it before it hands the connection over.
 : READ-REQUEST ( TCP4:connection -- ) {: conn:TCP4:connection :}

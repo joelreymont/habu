@@ -4279,10 +4279,6 @@ TASK:FACILITY RELEASES-LOCK
    c PARTS
    c [: S\" HTTP/1.1 101 Switching Protocols\r\nUpgrade: habu-db\r\nConnection: Upgrade\r\n\r\n"
       c TRANSMIT ;] SENDING
-   c CLIENT-CONN @ true TCP4:NODELAY! MATCH TCP4:status
-      ok OF ENDOF
-      failed OF s" the connection's TCP_NODELAY could not be set" LOST ENDOF
-   ;MATCH
    c GREET
    c CLIENT-STATE @ SERVING = if
       c CLIENT-DB @ [: c SERVE-FRAMES ;] WITH-SESSION

@@ -234,11 +234,14 @@ TYPED-VARIABLE STORE DB:database
       endpoint OF TCP4:PORT>N PORT ! drop ENDOF
       failed OF drop s" the listener's port is unknown" STOP ENDOF
    ;MATCH ;
+\ A connection accepted, NODELAY set on it as HTTP's ACCEPTED sets it on a
+\ TCP connection: DB:SERVE sets none.
 : ACCEPTED ( -- TCP4:connection )
    LISTENER @ TCP4:>LISTENER TCP4:ACCEPT MATCH TCP4:accept-result
       accepted OF drop drop ENDOF
       failed OF drop s" accept failed" STOP ENDOF
-   ;MATCH ;
+   ;MATCH
+   dup true TCP4:NODELAY! OK? ;
 \ A session's task: one connection accepted and served.
 : SERVE-ONE ( -- ) ACCEPTED s" " DIR$ [: false ;] DB:SERVE 0 TASK:RETURN ;
 \ As SERVE-ONE, its stopping test answering STOP-ASKED.
