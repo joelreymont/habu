@@ -7,34 +7,37 @@
 \* or copy, a copy locking its target as a create does (COPY-PINNED; its
 \* source, pinned without a lock, is left out). STORE-LOCKED takes the
 \* store's flock: a create makes the directory where absent
-\* (MAKE-STORE-DIR, Mkdir); the directory at the path is opened, refused
-\* missing when absent (OPEN-STORE, Open); its flock is tried under LISTED
-\* (TRY-LOCK, Try): taken; held by a session of this process in its
-\* finally, listed in RELEASING, which RELEASED-BY? matches by path, so the
-\* session is listed in WAITING and waits (AWAIT-RELEASE, Wake, Halt);
-\* otherwise refused busy. A directory a drop removed meanwhile, its link
-\* count 0, is closed, unlisted, and the path opened again (STORE-LOCKED's
-\* retry, Links). Holding the flock, the op runs (SERVE-ATTACH,
-\* SERVE-CREATE, SERVE-DROP, COPY-PINNED; Work): an attach is refused
-\* missing with no root, else welcomed and served with its database and
-\* collector until the client's end (End); a create is refused exists with
-\* a root, else makes one; a drop removes the root and the directory. A
-\* REFUSE, or a create's or drop's WELCOME, ends the session. The finally
-\* (SETTLE, RELEASE) lists the session in RELEASING when it holds its flock
-\* (RELEASING+, List), shuts the socket down (Shut), stops the writer task,
-\* closes the pairs and stops the collector (FREE-DB's STOP-GC, Gc), and
-\* last closes the directory, its flock with it, and under the same hold of
-\* LISTED takes the session out of RELEASING and frees, wakes and unlists
-\* every waiter (UNLOCK, Unlock).
+\* (MAKE-STORE-DIR, Mkdir); the directory at the path is opened, and when
+\* absent made again for a create and refused missing otherwise
+\* (OPEN-STORE, Open); its flock is tried under LISTED (TRY-LOCK, Try):
+\* taken; held by a session of this process in its finally, listed in
+\* RELEASING, which RELEASED-BY? matches by path, so the session is listed
+\* in WAITING and waits (AWAIT-RELEASE, Wake, Halt); otherwise refused
+\* busy. A directory a drop removed meanwhile, its link count 0, has its
+\* flock released and is closed (CLOSE-LOCK), unlisted, and the path opened
+\* again (STORE-LOCKED's retry, Links). Holding the flock, the op runs
+\* (SERVE-ATTACH, SERVE-CREATE, SERVE-DROP, COPY-PINNED; Work): an attach
+\* is refused missing with no root, else welcomed and served with its
+\* database and collector until the client's end (End); a create is
+\* refused exists with a root, else makes one; a drop removes the root and
+\* the directory. A REFUSE, or a create's or drop's WELCOME, ends the
+\* session. The finally (SETTLE, RELEASE) lists the session in RELEASING
+\* when it holds its flock (RELEASING+, List), shuts the socket down
+\* (Shut), stops the writer task, closes the pairs and stops the collector
+\* (FREE-DB's STOP-GC, Gc), and last releases its flock and closes the
+\* directory (CLOSE-LOCK), and under the same hold of LISTED takes the
+\* session out of RELEASING and frees, wakes and unlists every waiter
+\* (UNLOCK, Unlock).
 \*
 \* Client. Lead is one client's session; Later is the same client's next
 \* session, which greets once the client has seen Lead's end through the
-\* server's end of stream: DETACH's return for an attach (AWAIT-READER), a
-\* create's or drop's WELCOME and then AWAIT-END. Lead's client, attached,
-\* has one writer task, one snapshot and DETACH. The writer takes the local
-\* writer turn and reads DATABASE-SERVED under it (WITH-STABLE-WRITER):
-\* served, it uses the record until its end; detached, E-STATE. The snapshot
-\* reads DATABASE-SERVED unguarded to choose (OPEN-SNAPSHOT, OChoose), then
+\* server's end of stream: DETACH's return for an attach welcomed
+\* (AWAIT-READER), a REFUSED, or a create's or drop's WELCOME, and then
+\* AWAIT-END. Lead's client, attached, has one writer task, one snapshot
+\* and DETACH. The writer takes the local writer turn and reads
+\* DATABASE-SERVED under it (WITH-STABLE-WRITER): served, it uses the
+\* record until its end; detached, E-STATE. The snapshot reads
+\* DATABASE-SERVED unguarded to choose (OPEN-SNAPSHOT, OChoose), then
 \* under db's gate is E-STATE when detached or unserved, else, the gate
 \* still held, counts its handle on the record (HELD-SERVED's HANDLE+,
 \* OHold and OCount), E-SESSION unless the session is live (it is C-CLOSED
@@ -47,13 +50,15 @@
 \* at the server's end of stream (READER, REnd). Other sessions' clients end
 \* an attached session by shutting their sending side down (CEnd).
 \*
-\* Left out: a copy's source; a REFUSED's follow-up: REFUSE answers before
-\* RELEASING+ and GREETED returns at once, so the client's next session may
-\* be refused busy by the refused one (review A's L2), and Later greets only
-\* after an end of stream; a halted DETACH and a loss of the connection,
-\* after which DETACH returns without the server's end, promising no
+\* Left out: a copy's source; a symbolic link at the path whose target is
+\* absent, which MAKE-STORE-DIR finds and OPEN-STORE does not, so a create
+\* is refused missing there; a halted DETACH or AWAIT-END, a loss of the
+\* connection, and a writer task's failure, whose shutdown of the socket
+\* (WRITER-FAIL) comes before RELEASING+: after each the client's call
+\* returns without the server's end after RELEASING+, promising no
 \* follow-up; Zen's stop of a serving session, which ends it as End does,
-\* and the record's lost state, which only a stop or a loss reaches;
+\* and the record's lost state, which only a stop, a writer's failure or a
+\* loss reaches;
 \* another process's flock, which refuses busy as a holder outside its
 \* finally does; other stores, whose waiters an unlock also wakes and which
 \* try and wait again; the collector's copy, which Gc halts at its next
@@ -167,8 +172,8 @@ Answer(s, a) == ans' = [ans EXCEPT ![s] = a]
 \* The server's session (STORE-LOCKED, the ops, RELEASE).
 
 \* Lead's client has seen Lead's end through the server's end of stream.
-Seen == IF op[Lead] = "attach" THEN dst = "closed"
-        ELSE ans[Lead] = "welcome" /\ shut[Lead]
+Seen == IF op[Lead] = "attach" /\ ans[Lead] = "welcome" THEN dst = "closed"
+        ELSE ans[Lead] # None /\ shut[Lead]
 
 \* HELLO read: GREET's dispatch to the op.
 Greet(s, o) ==
@@ -187,12 +192,14 @@ Mkdir(s) ==
     /\ UNCHANGED <<op, fd, has, ans, releasing, waitq, freed, shut, db, halts,
                    client, ghost>>
 
-\* OPEN-STORE: the directory at the path opened; ENOENT refuses missing.
+\* OPEN-STORE: the directory at the path opened; ENOENT makes it again for
+\* a create (STORE-LOCKED's loop) and refuses an attach or a drop missing.
 Open(s) ==
     /\ pc[s] = "open"
-    /\ IF at = 0 THEN Go(s, "ending") /\ Answer(s, "missing") /\ UNCHANGED fd
-                 ELSE Go(s, "try") /\ fd' = [fd EXCEPT ![s] = at]
+    /\ IF at # 0 THEN Go(s, "try") /\ fd' = [fd EXCEPT ![s] = at]
                       /\ UNCHANGED ans
+       ELSE IF op[s] = "create" THEN Go(s, "mkdir") /\ UNCHANGED <<fd, ans>>
+       ELSE Go(s, "ending") /\ Answer(s, "missing") /\ UNCHANGED fd
     /\ UNCHANGED <<op, has, releasing, waitq, freed, shut, db, halts, dir,
                    client, ghost>>
 
@@ -231,8 +238,9 @@ Halt(s) ==
     /\ UNCHANGED <<op, fd, has, ans, releasing, freed, shut, db, dir, client,
                    ghost>>
 
-\* STORE-LOCKED's FD-LINKS: a directory a drop removed, link count 0,
-\* closed and unlisted, and the path made (a create) and opened again.
+\* STORE-LOCKED's FD-LINKS: a directory a drop removed, link count 0, its
+\* flock released and closed (CLOSE-LOCK), unlisted, and the path made (a
+\* create) and opened again.
 Links(s) ==
     /\ pc[s] = "links"
     /\ IF fd[s] # at
@@ -299,8 +307,9 @@ Gc(s) ==
     /\ UNCHANGED <<op, fd, has, ans, releasing, waitq, freed, shut, halts, dir,
                    client, ghost>>
 
-\* UNLOCK, under one hold of LISTED: the directory closed, its flock with
-\* it; a holder taken out of RELEASING and every waiter freed and unlisted.
+\* UNLOCK, under one hold of LISTED: its flock released and the directory
+\* closed (CLOSE-LOCK); a holder taken out of RELEASING and every waiter
+\* freed and unlisted.
 Unlock(s) ==
     /\ pc[s] = "gc"
     /\ fd' = [fd EXCEPT ![s] = 0] /\ has' = [has EXCEPT ![s] = FALSE]
@@ -454,8 +463,8 @@ NoLostWake ==
            pc[s] = "waiting" /\ ~freed[s] => s \in waitq /\ releasing # {}
 
 \* A client's next session after it has seen the end of its last, by
-\* DETACH or a WELCOME's end of stream, is never refused busy by that last
-\* session.
+\* DETACH or the end of stream after a WELCOME or a REFUSED, is never
+\* refused busy by that last session.
 NoSelfBusy == busyBy[Later] # Lead
 
 \* DETACH never frees the record under a writer, a counted handle or a
@@ -465,7 +474,8 @@ NoFreedUse ==
     /\ wr = "served" => rec # "freed"
     /\ opn = "open" => rec # "freed"
 
-\* Every lock attempt ends: taken, or refused, or halted.
+\* Every lock attempt ends: taken, or refused, or halted, a create Open
+\* sends back to Mkdir included.
 Answered ==
     \A s \in Sessions :
         pc[s] \in {"mkdir", "open", "try", "waiting", "links", "held"} ~>

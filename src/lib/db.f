@@ -417,9 +417,9 @@ ANSWER-CAP HEAD-BYTES + constant SEND-CAP
 \ The client's session machine, one per attached database, in its served
 \ record's state (spec/DbServe.tla's client lane):
 \   connecting --WELCOME read; the reader task started--> live
-\   connecting --REFUSED, a failed handshake, no 101 within UPGRADE-MS or
-\     a halt in a handshake read's wait: ATTACH's false, throw or halt;
-\     the record freed--> closed
+\   connecting --REFUSED and the server's end of stream read, a failed
+\     handshake, no 101 within UPGRADE-MS or a halt in a handshake read's
+\     wait: ATTACH's false, throw or halt; the record freed--> closed
 \   connecting --WELCOME read, the reader task failing to start: the
 \     database detached, its paths empty; the record freed--> closed
 \   live --the reader task meets the end of stream, a failed read or an
@@ -3666,13 +3666,21 @@ TASK:FACILITY RELEASES-LOCK
 : RELEASING+ ( ^client -- ) {: c:^ :}
    c CLIENT-HELD @ 0= if exit then
    [: RELEASING @ c CLIENT-NEXT !  c RELEASING ! ;] LISTED ;
-\ The store's directory closed, its flock with it; under the same hold of
-\ LISTED, c taken out of RELEASING and every waiting attach freed, taken
-\ out of WAITING and woken, so one that found c listed is woken. A waiter
-\ for another store's release tries its flock again and waits again.
+\ The store's flock released, then its directory closed: the close alone
+\ would leave the flock to another descriptor of its open file description
+\ (a forked child's copy). A failed release is left to the close, so this
+\ answers nothing and its callers go on whatever the release answers.
+: CLOSE-LOCK ( ^client -- ) {: c:^ :}
+   [: c CLIENT-LOCK @ 1- >FD FS-LOCK:RELEASE ;] catch drop
+   c CLIENT-LOCK @ 1- OS-FILE:CLOSE  0 c CLIENT-LOCK ! ;
+\ The store's flock released and its directory closed (CLOSE-LOCK); under
+\ the same hold of LISTED, c taken out of RELEASING and every waiting
+\ attach freed, taken out of WAITING and woken, so one that found c listed
+\ is woken. A waiter for another store's release tries its flock again and
+\ waits again.
 : UNLOCK ( ^client -- ) {: c:^ :}
    c CLIENT-LOCK @ 0= if exit then
-   [: c CLIENT-LOCK @ 1- OS-FILE:CLOSE  0 c CLIENT-LOCK !
+   [: c CLOSE-LOCK
       c CLIENT-HELD @ 0<> if
          RELEASING @ c CUT RELEASING !  0 c CLIENT-HELD !
          WAITING @ begin dup NULL-PTR <> while
@@ -3691,19 +3699,30 @@ TASK:FACILITY RELEASES-LOCK
 \ The store's directory, made first where make, opened and its flock taken
 \ (LOCK-STORE): LOCK-TAKEN; LOCK-BUSY while another holds it; LOCK-MISSING
 \ with no directory at its path. A directory a drop removed while this
-\ opened it or waited for its flock, its link count 0, is closed, unlisted
-\ (no waiter waits for this session's flock outside its finally), and the
-\ path opened again: a session holding a flock holds its path's directory,
-\ so no drop removes, and no attach serves, a store made at the path since.
+\ opened it or waited for its flock, its link count 0, has its flock
+\ released and is closed (CLOSE-LOCK), so another session that opened it
+\ meets no flock left to a forked child's copy, finds the link count 0 in
+\ turn and is not refused busy; it is unlisted (no waiter waits for this
+\ session's flock outside its finally), and the path opened again: a
+\ session holding a flock holds its path's directory, so no drop removes,
+\ and no attach serves, a store made at the path since.
+\ Where make, a path found absent is made again, as a drop may remove the
+\ directory MAKE-STORE-DIR found before OPEN-STORE opens it, so a create
+\ is never refused missing by a drop; only a symbolic link at the path
+\ whose target is absent, which MAKE-STORE-DIR finds and OPEN-STORE does
+\ not, answers LOCK-MISSING there.
 : STORE-LOCKED ( bool ^client -- n ) {: make:bool c:^ :}
    begin
       make if c MAKE-STORE-DIR then
-      c OPEN-STORE 0= if LOCK-MISSING exit then
-      c LOCK-STORE 0= if LOCK-BUSY exit then
-      c CLIENT-LOCK @ 1- >FD ['] FS:FD-LINKS FILE-CALL 0=
-   while
-      c CLIENT-LOCK @ 1- OS-FILE:CLOSE  0 c CLIENT-LOCK !  0 c CLIENT-HELD !
-   repeat LOCK-TAKEN ;
+      c OPEN-STORE if
+         c LOCK-STORE 0= if LOCK-BUSY exit then
+         c CLIENT-LOCK @ 1- >FD ['] FS:FD-LINKS FILE-CALL 0<> if LOCK-TAKEN exit then
+         c CLOSE-LOCK  0 c CLIENT-HELD !
+      else
+         make 0= if LOCK-MISSING exit then
+         c STORE$ ['] FS:SYMLINK? FILE-CALL if LOCK-MISSING exit then
+      then
+   again ;
 \ The REFUSED STORE-LOCKED's answer n gives, true; false for LOCK-TAKEN.
 : LOCK-REFUSED? ( n ^client -- bool ) {: found:n c:^ :}
    found LOCK-MISSING = if MISSING-REASON c REFUSE true exit then
@@ -4566,10 +4585,33 @@ private
       target STR:LEN >U8 q c!  target STR:DATA q 1+ target STR:LEN BYTE-COPY
    then
    HEAD-BYTES HELLO-FIXED + name STR:LEN + extra + ;
+\ After REFUSED, or WELCOME to a create, a drop or a copy: the sending side
+\ shut down and the server's end of stream awaited, serving a halt (AIO's
+\ wait), so the server has listed the session as releasing the store
+\ (DB:SERVE's RELEASE) and an ATTACH, create or drop right after is not
+\ refused busy by it; a failed read, the session lost, ends the wait too.
+\ E-SESSION for a byte the server sends instead.
+: AWAIT-END ( ^remote -- ) {: r:^remote :}
+   r REMOTE-CONN @ TCP4:SENDING TCP4:SHUTDOWN drop
+   begin
+      r REMOTE-CONN @ r IN-BUF 1 TCP4:TRANSFER-BYTES TCP4:TRY-READ
+      MATCH TCP4:try-read-result
+         data OF drop
+            0 s" the server broke the protocol: a frame after REFUSED, or after WELCOME to a create, a drop or a copy" E-SESSION STATED-STOP
+         ENDOF
+         closed OF drop true ENDOF
+         empty OF
+            r REMOTE-CONN @ TCP4:CONNECTION-FD AIO:READABLE TIME:FOREVER AIO:WAIT-READY
+            drop false
+         ENDOF
+         failed OF drop true ENDOF
+      ;MATCH
+   until ;
 \ HELLO for op on name, and for a copy target, sent and answered: true for
 \ WELCOME, false for REFUSED busy; E-SESSION or E-STORE-NAME for the
-\ other answers, a copy's exists naming its target. Its reads have no
-\ deadline (UPGRADE-MS's comment).
+\ other answers, a copy's exists naming its target. After REFUSED the
+\ server's end is read (AWAIT-END) before it answers or throws. Its reads
+\ have no deadline (UPGRADE-MS's comment).
 : GREETED ( u8 str str ^remote -- bool )
    {: op:u8 name:str target:str r:^remote :}
    r OUT-BUF op name target r OUT-BUF HELLO! >str r HANDSHAKE-WRITE
@@ -4580,6 +4622,7 @@ private
       0 s" the server broke the protocol: its answer to HELLO is neither WELCOME nor REFUSED" E-SESSION STATED-STOP
    then
    r IN-BUF len MEM-MAX-N r HANDSHAKE-READ
+   r AWAIT-END
    r IN-BUF c@ {: reason:n :}
    reason BUSY-REASON = if false exit then
    reason MISMATCH-REASON = if
@@ -4685,7 +4728,9 @@ public
 \ which ends ATTACH with the connection closed; the wait for HELLO's
 \ answer has no deadline, as the server may first wait for a release of
 \ the store. A throw once HELLO is welcomed leaves db detached, its paths
-\ empty, as DETACH does.
+\ empty, as DETACH does. A refusal's false or throw comes once the
+\ server's end of stream is read, so a CREATE-SERVED, DROP-SERVED or
+\ ATTACH right after is not refused busy by the refused session.
 : ATTACH ( str str str str ^database -- bool )
    {: url:str name:str dir:str token:str db:^database :}
    db DATABASE-SERVED @ NULL-PTR <> if E-STATE throw then
@@ -4736,32 +4781,10 @@ public
    r REMOTE-STATE atomic@ C-LOST = ;
 
 private
-\ After WELCOME to a create, a drop or a copy: the sending side shut down
-\ and the
-\ server's end of stream awaited, serving a halt (AIO's wait), so the server
-\ has listed the session as releasing the store (DB:SERVE's RELEASE) and an
-\ ATTACH right after is not refused busy; a failed read, the session
-\ lost, ends the wait too. E-SESSION for a byte the server sends instead.
-: AWAIT-END ( ^remote -- ) {: r:^remote :}
-   r REMOTE-CONN @ TCP4:SENDING TCP4:SHUTDOWN drop
-   begin
-      r REMOTE-CONN @ r IN-BUF 1 TCP4:TRANSFER-BYTES TCP4:TRY-READ
-      MATCH TCP4:try-read-result
-         data OF drop
-            0 s" the server broke the protocol: a frame after WELCOME to a create, a drop or a copy" E-SESSION STATED-STOP
-         ENDOF
-         closed OF drop true ENDOF
-         empty OF
-            r REMOTE-CONN @ TCP4:CONNECTION-FD AIO:READABLE TIME:FOREVER AIO:WAIT-READY
-            drop false
-         ENDOF
-         failed OF drop true ENDOF
-      ;MATCH
-   until ;
 \ HELLO for op on name, and for a copy target, sent over a connection of
-\ its own, as ATTACH connects, and answered: true for WELCOME, once the
-\ server's end is read (AWAIT-END); false for REFUSED busy; GREETED's
-\ throws for the rest. The connection is closed however it ends.
+\ its own, as ATTACH connects, and answered, the server's end read after
+\ either answer (AWAIT-END): true for WELCOME; false for REFUSED busy;
+\ GREETED's throws for the rest. The connection is closed however it ends.
 : GREETED-ONCE ( str str str str u8 -- bool )
    {: url:str name:str target:str token:str op:u8 :}
    name CHECK-NAME  op COPY-OP = if target CHECK-NAME then
@@ -4773,21 +4796,22 @@ private
 
 public
 \ Makes an empty store named name in the DB:SERVE behind the route url,
-\ the bearer token admitting it, as ATTACH connects; after WELCOME it waits,
-\ serving a halt, for the server's end of stream, so an ATTACH right after
-\ is not refused busy. E-STORE-NAME for a bad name or one a store has;
-\ E-SESSION and E-DENIED as ATTACH's.
+\ the bearer token admitting it, as ATTACH connects; after WELCOME or
+\ REFUSED it waits, serving a halt, for the server's end of stream, so an
+\ ATTACH right after is not refused busy by this session. E-STORE-NAME for
+\ a bad name, one a store has, or one another session holds; E-SESSION and
+\ E-DENIED as ATTACH's.
 : CREATE-SERVED ( str str str -- ) {: url:str name:str token:str :}
    url name s" " token CREATE-OP GREETED-ONCE 0= if name EXISTS-REASON MISNAMED then ;
 \ Removes the store named name, its files and its directory, from the
 \ DB:SERVE behind the route url, the bearer token admitting it, as ATTACH
-\ connects; after WELCOME it waits, serving a halt, for the server's end of
-\ stream, as CREATE-SERVED does, so a CREATE-SERVED of the name right after
-\ is not refused busy. The server waits for a session of its own that is
-\ releasing the store, as an attach does, so a drop right after a DETACH
-\ is not refused busy. E-BUSY while another session holds the store, which
-\ is left whole; E-STORE-NAME for a bad name or one no store has;
-\ E-SESSION and E-DENIED as ATTACH's.
+\ connects; after WELCOME or REFUSED it waits, serving a halt, for the
+\ server's end of stream, as CREATE-SERVED does, so a CREATE-SERVED of the
+\ name right after is not refused busy by this session. The server waits
+\ for a session of its own that is releasing the store, as an attach does,
+\ so a drop right after a DETACH is not refused busy. E-BUSY while another
+\ session holds the store, which is left whole; E-STORE-NAME for a bad name
+\ or one no store has; E-SESSION and E-DENIED as ATTACH's.
 : DROP-SERVED ( str str str -- ) {: url:str name:str token:str :}
    url name s" " token DROP-OP GREETED-ONCE if exit then
    REASON:OPEN s" another session holds the store named " REASON:APPEND
@@ -4797,11 +4821,11 @@ public
 \ behind the route url, the bearer token admitting it, as ATTACH connects.
 \ The server pins name's last commit as a snapshot does, taking no turn,
 \ so a session writing name writes on, and target holds that commit whole
-\ once WELCOME comes; after it, the wait for the server's end is
-\ CREATE-SERVED's. A copy cut short leaves a target no attach opens and a
-\ DROP-SERVED removes. E-STORE-NAME for a bad name, a name no store has, or
-\ a target a store has or another session holds, as CREATE-SERVED's;
-\ E-SESSION and E-DENIED as ATTACH's.
+\ once WELCOME comes; after WELCOME or REFUSED, the wait for the server's
+\ end is CREATE-SERVED's. A copy cut short leaves a target no attach opens
+\ and a DROP-SERVED removes. E-STORE-NAME for a bad name, a name no store
+\ has, or a target a store has or another session holds, as
+\ CREATE-SERVED's; E-SESSION and E-DENIED as ATTACH's.
 : COPY-SERVED ( str str str str -- )
    {: url:str name:str target:str token:str :}
    url name target token COPY-OP GREETED-ONCE 0= if
