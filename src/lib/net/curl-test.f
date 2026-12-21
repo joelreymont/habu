@@ -206,8 +206,8 @@ OPT-LONG 98 + constant OPT-BUFFER-SIZE    \ CURLOPT_BUFFERSIZE
 $2600 constant SLOW-RATE                  \ bytes a second
 TYPED-VARIABLE PIECE-HOOK [ -- ]
 
-\ The cap is set as the request goes out; on Linux and Windows it stays until
-\ CLEANUP, and on macOS each start clears it.
+\ macOS's TRANSFER-SINK clears the cap at each start, so there it is set again
+\ as the request goes out.
 : SLOW-PREREQ ( n n n n n -- n )
    2drop 2drop {: easy:n :}
    easy REQUEST-START
@@ -215,12 +215,19 @@ TYPED-VARIABLE PIECE-HOOK [ -- ]
 
 : HOOKED-PIECE ( ^u8 n n n -- n ) PIECE-HOOK @ execute PIECE-BODY ;
 
-\ Until FULL-SPEED, libcurl takes SLOW-RATE bytes of a body a second, and the
-\ hook runs on the transfer's task before each piece.
-: CURL-TEST:SLOW-SPEED ( [ -- ] -- )
-   PIECE-HOOK !
+\ Until FULL-SPEED, libcurl takes SLOW-RATE bytes of the handle's body a second,
+\ and the hook runs on the transfer's task before each piece. On Linux and
+\ Windows TRANSFER-SINK keeps the cap until CLEANUP, so it is set before the
+\ transfer: set once the transfer has started, libcurl holds the first bytes
+\ about a second although the server sent them at once.
+: CURL-TEST:SLOW-SPEED ( CURL:handle [ -- ] -- CURL:status )
+   PIECE-HOOK ! {: subject:CURL:handle :}
    ['] HOOKED-PIECE PIECE-WRITE-BODY !
-   ['] SLOW-PREREQ PREREQ-BODY ! ;
+   HB-TARGET-MACOS? if
+      ['] SLOW-PREREQ PREREQ-BODY !
+      CURL-STATUS:OK exit
+   then
+   subject OPT-MAX-RECV SLOW-RATE SET-NUM-RAW CODE>STATUS ;
 
 : CURL-TEST:FULL-SPEED ( -- )
    ['] PIECE-BODY PIECE-WRITE-BODY !
@@ -4210,7 +4217,7 @@ HB-TARGET-WINDOWS? [if]
    0 STREAM-ACK atomic! 0 STREAM-DONE atomic!
    PATH-STREAM-TWO$ GET-READY SLOW-HANDLE !
    SLOW-HANDLE @ CURL-TEST:SMALL-PIECES EXPECT-OK
-   [: SLOW-PIECE ;] CURL-TEST:SLOW-SPEED
+   SLOW-HANDLE @ [: SLOW-PIECE ;] CURL-TEST:SLOW-SPEED EXPECT-OK
    SLOW-HANDLE @ TWO-U >LEN FETCH
    CURL-TEST:FULL-SPEED
    SLOW-HANDLE @ CURL:CLEANUP
@@ -5390,7 +5397,7 @@ variable BOUNDED-MOST                    \ the most bytes the body vector held a
 : CASE-CANCEL-ENDED ( -- )
    PATH-HELLO$ GET-READY {: subject:CURL:handle :}
    subject OWNER-HANDLE !
-   [: OWNER-HANDLE @ CURL:CANCEL ;] CURL-TEST:SLOW-SPEED
+   subject [: OWNER-HANDLE @ CURL:CANCEL ;] CURL-TEST:SLOW-SPEED EXPECT-OK
    subject BODY-CAP >LEN MULTI-FETCH
    CURL-TEST:FULL-SPEED
    subject CURL:CLEANUP
