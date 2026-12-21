@@ -2,12 +2,10 @@
 \
 \ Run: TMPDIR=<root> bin/hb --load test/tmp-path-child.f -- <case>
 \ The case is the name's length: `exact` fills PATH-CAP with the root
-\ and its slash, `over` is one byte more, `negative` is -1 and `huge` is
-\ the maximum cell.
+\ and its slash, `over` is one byte more.
 
 require src/core/exit-status.f
 require src/lib/string.f
-require src/lib/memory.f
 
 package TMP-PATH-CHILD
 
@@ -24,8 +22,6 @@ create NAME PATH-CAP allot
 : NAME-U ( str -- n ) {: s:str :}
    s s" exact" STR:= if ROOM exit then
    s s" over" STR:= if ROOM 1 + exit then
-   s s" negative" STR:= if -1 exit then
-   s s" huge" STR:= if MEM-MAX-N exit then
    s" tmp-path-child: unknown case" EXIT-STATUS:USAGE die ;
 
 public

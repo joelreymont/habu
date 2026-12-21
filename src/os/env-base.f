@@ -86,11 +86,10 @@ SCRATCH-VARIABLE TPU
 : TPS! ( ^u8 -- )
    TPS ! ;
 
-\ The name has to fit the room the root and its slash leave. Its length is
-\ compared with that room, never added to the root's, so neither a negative
-\ length nor one that wraps the sum passes.
+\ The name has to fit the room the root and its slash leave; a root longer
+\ than PATH-CAP leaves less than none, so every name is rejected.
 : TMP-PATH-CHECK ( n -- )
-   dup 0 < swap PATH-CAP TPQ @ - 1 - > or
+   PATH-CAP TPQ @ - 1 - >
    if s" env: TMP-PATH exceeds buffer" EXIT-STATUS:FULL die then ;
 
 : TMP-PATH-COPY-SRC ( str -- )

@@ -1,9 +1,8 @@
-\ tmp-path-test.f - TMP-PATH holds a PATH-CAP path and no length wraps past it.
+\ tmp-path-test.f - TMP-PATH holds a PATH-CAP path and rejects one byte more.
 \ TMP-PATH (src/os/env-base.f) answers TMPDIR, a slash and the caller's name in
 \ one buffer of PATH-CAP bytes, and ends the process with exit 90 when they do
-\ not fit. It can fail four ways: an exact fill rejected, one byte too many
-\ admitted, a negative length taken as room, and a length whose sum with the
-\ root wraps back into range.
+\ not fit. It can fail two ways: an exact fill rejected, and one byte too many
+\ admitted.
 
 require src/lib/string.f
 require src/lib/test/assert.f
@@ -81,8 +80,6 @@ public
    SETUP
    EXACT-CASE
    s" over" s" one byte past PATH-CAP is rejected with exit 90" REJECTED
-   s" negative" s" a negative length is rejected, not taken as room" REJECTED
-   s" huge" s" the maximum cell is rejected, not wrapped into range" REJECTED
    FS:CLEANUP-RUN
    T-REPORT
    s" tmp-path-test: ok" type cr ;

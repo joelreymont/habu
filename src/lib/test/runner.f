@@ -304,7 +304,6 @@ create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
    mono-ns GT-PROGRESS-START-NS @ - TIME:NS-PER-MS / ;
 
 : GT-U-TYPE ( n -- ) {: n :}
-   n 0 < if E-TBL-FIELD throw then
    n 10 >= if n 10 / RECURSE then
    n 10 mod STR:ZERO + emit ;
 

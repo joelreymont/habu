@@ -268,9 +268,9 @@ public
    ENGINE-READ s s STR:DATA 0 >str APPEND ;
 
 \ A text whose names the part depends on as if its source spelled them. One of
-\ length 0 or less records nothing.
+\ length 0 records nothing.
 : TEXT+ ( str -- ) {: s:str :}
-   s STR:LEN 0 <= if exit then
+   s STR:LEN 0= if exit then
    TEXT-READ s s STR:DATA 0 >str APPEND ;
 
 \ A name looked up in a wordlist, which the part depends on as if its source

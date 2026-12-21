@@ -13,7 +13,6 @@ public
    {: source:str :}
    source STR:LEN {: size:n :}
    MUT-LENGTH swap {: cap:n :}
-   size 0 < if E-SPAN-RANGE throw then
    size cap > if E-SPAN-CAPACITY throw then
    size 0 ?do i source STR:DATA + c@ i swap C2-MEM:MUT-BYTE! loop
    size ;

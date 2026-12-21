@@ -594,11 +594,9 @@ public
 
 private
 
-\ A root whose length's sum with u wraps is a joined path too long. Built in
-\ WORK-BUF, so a root or name in JOIN-BUF is read first.
+\ Built in WORK-BUF, so a root or name in JOIN-BUF is read first.
 : JOIN! ( str str -- ) {: root:str s:str :}
    root STR:LEN s STR:LEN + 1+ {: n:n :}
-   n 0 < if root STR:DATA 0 >str E-PATH-RANGE 0 INCLUDE-TRUE PATH-CAP PATH-PASS then
    n WORK-FIT
    root STR:DATA WORK-BUF root STR:LEN BYTE-COPY
    47 WORK-BUF root STR:LEN + c!

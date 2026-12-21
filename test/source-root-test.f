@@ -494,10 +494,8 @@ create CHUNK LARGE-CHUNK allot
    s" up/sub/../abs.f" A-PATH required
    SOURCE-ROOT-COUNT:LOADED @ 1 T= RESTORED ;
 
-\ JOIN joins a root longer than PATH-CAP whole, and rejects a root length whose
-\ sum with the name's length wraps.
+\ JOIN joins a root longer than PATH-CAP whole.
 PATH-CAP 1+ 2 * constant JOIN-WORK
--1 1 rshift constant MAX-CELL
 create JOIN-SRC JOIN-WORK allot
 
 : JOIN-ROOT$ ( n -- str ) JOIN-SRC swap >str ;
@@ -506,9 +504,7 @@ create JOIN-SRC JOIN-WORK allot
    JOIN-WORK 0 ?do 97 JOIN-SRC i + c! loop
    47 JOIN-SRC c!
    s" a root twice PATH-CAP long joins whole" T-LABEL
-   JOIN-WORK 3 - JOIN-ROOT$ s" x" JOIN STR:LEN JOIN-WORK 1- T=
-   s" a root length of the maximum cell is rejected" T-LABEL
-   [: MAX-CELL JOIN-ROOT$ s" x" JOIN drop ;] E-PATH-RANGE TTHROWSQ ;
+   JOIN-WORK 3 - JOIN-ROOT$ s" x" JOIN STR:LEN JOIN-WORK 1- T= ;
 
 : DIRNAMES ( -- )
    s" a bare relative name's directory is the current directory" T-LABEL
