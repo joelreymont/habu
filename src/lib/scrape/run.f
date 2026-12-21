@@ -1087,10 +1087,12 @@ FSM:DEFINE REQUEST ( ^request ) ask-phase ask-event
    FINAL stopped      STOPPED
 ;DEFINE
 
-\ Noted first, so a deadline met pacing names the request, and its address
+\ A pending TASK:HALT is served first, so every request is a halt point. Then
+\ the request is noted, so a deadline met pacing names it, and its address
 \ escaped before its machine runs, so a refused one opens no handle.
 : ASK ( str n n n bool ^u8 NUM:alloc-byte-len -- n )
    drop >REQUEST {: a:^ u:n limit:n rate:n window:n once:bool r :}
+   0 TASK:HALT-UNWIND
    a u NOTE-REQUEST
    a u [: ESCAPE-URL ;] catch {: code:n :}
    code 0<> if HEAD-BUF 0 VEC:RESIZE code throw then

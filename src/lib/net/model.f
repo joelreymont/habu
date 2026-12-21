@@ -109,16 +109,19 @@ require src/lib/adt/result.f
 \ stop that cuts no transfer: no request of the call leaves after it, and
 \ one already out lands with its outcome, or E-CANCELLED where it would rest
 \ or go again at the standard tier.
-\ SERVE and AWAIT of a started call run on the task that started it; a
-\ halt pending at their take gives the transfer up, a ready answer included,
-\ and lands the call first, cut as a CANCEL cuts it: E-CANCELLED unless its
-\ reply was spoiled or had ended first, which keeps that outcome; one at a
-\ SERVE with nothing to take leaves it started; one served during a rest
-\ leaves it resting, and one served where a send that ended E-TIER is to be
-\ sent again lands the call with that send's outcome. A task that may be
-\ halted CANCELs, then AWAITs, each call still started in a finally, catching
-\ each AWAIT's fault: a call left started keeps its transfer and its window
-\ charge until its task ends.
+\ SERVE and AWAIT of a started call run on the task that started it. A halt
+\ pending at their take of an answer whose transfer has ended is served once
+\ they have taken it: the call lands as it would unhalted, then its recorder
+\ and put run, a halt point in either serving the halt as below. A halt
+\ pending at their take while the transfer runs gives the transfer up, a
+\ ready chunk included, and lands the call first, cut as a CANCEL cuts it:
+\ E-CANCELLED unless its reply was spoiled or had ended first, which keeps
+\ that outcome; one at a SERVE with nothing to take leaves it started; one
+\ served during a rest leaves it resting, and one served where a send that
+\ ended E-TIER is to be sent again lands the call with that send's outcome.
+\ A task that may be halted CANCELs, then AWAITs, each call still started in
+\ a finally, catching each AWAIT's fault: a call left started keeps its
+\ transfer and its window charge until its task ends.
 
 \ A journal's and a recorder's callbacks each get the caller's ctx unchanged.
 \ get fills the MODEL-owned buffer with one record on a hit, which restores
@@ -4418,7 +4421,7 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    {: status:CURL:http-status c :}
    status 0 0 c KEEP-ENDING c TRANSFER-ENDED ;
 
-\ NEXT-TAKE answers a transfer a pending halt gave up as failed CURL-ABORTED:
+\ A running transfer a pending halt gave up is answered failed CURL-ABORTED:
 \ the halt cuts the call as CANCEL-LOCKED does, so it lands E-CANCELLED as a
 \ CANCELled one does. A failure with any other code keeps it, a halt pending
 \ or not; a CURL-ABORTED one taken just before a halt came lands cut, as if

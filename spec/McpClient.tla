@@ -13,17 +13,21 @@
 (* whose failure RELEASEs the entry), asks (TOOLS, CALL, READ or REQUEST:  *)
 (* REJECT-STOPPED, then each exchange's PREPARE, QUEUE, TRANSFER and       *)
 (* SETTLE, TOOLS' next page straight from SETTLE to PREPARE), and CLOSEs.  *)
-(* A halt is served at CURL:NEXT, which gives the transfer up and leaves   *)
-(* the handle in the entry, or at the owner's own PAUSE between calls; the *)
-(* owner then CLOSEs in its finally, as mcp.f's CLOSE says a caller that   *)
-(* must survive a halt does, and ends. CURL:CANCEL ends a transfer in      *)
-(* flight unless it finished first, when NEXT still collects its reply. A  *)
-(* transfer with no limit may never end, so the loop's finish is not fair. *)
+(* A halt is served at CURL:NEXT while the transfer is in flight, which    *)
+(* gives the transfer up and leaves the handle in the entry, at PREPARE's  *)
+(* HALT-UNWIND before each exchange, or at the owner's own PAUSE between   *)
+(* calls; the owner then CLOSEs in its finally, as mcp.f's CLOSE says a    *)
+(* caller that must survive a halt does, and ends. NEXT takes the reply of *)
+(* a transfer that has ended, halted or not. CURL:CANCEL ends a transfer   *)
+(* in flight unless it finished first, when NEXT still collects its reply. *)
+(* A transfer with no limit may never end, so the loop's finish is not     *)
+(* fair.                                                                   *)
 (* Bounds: two owners and three OPENs.                                     *)
 EXTENDS Naturals
 
 Owners == {"o1", "o2"}
 Opens == 3
+PrepareIgnoresHalt == FALSE  \* Check: PREPARE serves no pending halt
 
 Pcs == {"out", "opening", "ready", "checked", "initing", "prepared",
         "receiving", "replied", "settling", "closing", "releasing",
@@ -106,12 +110,17 @@ Unwind(o) ==
     /\ halt[o]
     /\ UNCHANGED <<gen, drawn, run, handle, xfer, cut, mine, halt, gives>>
 
-(* PREPARE's RETIRE and STOP@.                                             *)
+(* PREPARE: a pending halt is served first (0 TASK:HALT-UNWIND), unwinding *)
+(* to the finally's CLOSE with the entry's handle left; else its RETIRE    *)
+(* and STOP@.                                                              *)
 Check(o) ==
     /\ pc[o] = "checked"
-    /\ Retire
-    /\ pc' = [pc EXCEPT ![o] = IF run = "stopped" THEN "settling"
-                                                  ELSE "initing"]
+    /\ IF halt[o] /\ ~PrepareIgnoresHalt
+          THEN /\ pc' = [pc EXCEPT ![o] = "closing"]
+               /\ UNCHANGED <<handle, xfer>>
+          ELSE /\ Retire
+               /\ pc' = [pc EXCEPT ![o] = IF run = "stopped" THEN "settling"
+                                                             ELSE "initing"]
     /\ UNCHANGED <<gen, drawn, run, cut, mine, halt, gives>>
 
 (* CURL:INIT and HANDLE!, or INIT's failure.                               *)
@@ -141,22 +150,23 @@ Queue(o) ==
                /\ cut' = FALSE
     /\ UNCHANGED <<gen, drawn, run, handle, mine, halt, gives>>
 
-(* CURL:NEXT: a pending halt first, which gives the transfer up and        *)
-(* unwinds to the finally's CLOSE, the handle left in the entry; else the  *)
-(* end of a finished transfer, a reply or a failure CURL-FAULT throws;     *)
-(* else a cancelled one's failure, which CURL-FAULT, finding the entry     *)
-(* stopped, throws as E-TRANSFER. Chunks before the end move nothing.      *)
+(* CURL:NEXT: a pending halt first while the record is not done, which     *)
+(* gives the transfer up and unwinds to the finally's CLOSE, the handle    *)
+(* left in the entry: a transfer in flight, or a cancelled one whose       *)
+(* cancel the loop has not yet run; else, halted or not, the end of a      *)
+(* finished transfer, a reply or a failure CURL-FAULT throws, or a         *)
+(* cancelled one's failure, which CURL-FAULT, finding the entry stopped,   *)
+(* throws as E-TRANSFER. Chunks before the end move nothing.               *)
 Take(o) ==
     /\ pc[o] = "receiving"
     /\ \/ /\ halt[o]
+          /\ xfer \in {"flight", "cancelled"}
           /\ pc' = [pc EXCEPT ![o] = "closing"]
           /\ xfer' = "none"
-       \/ /\ ~halt[o]
-          /\ xfer = "finished"
+       \/ /\ xfer = "finished"
           /\ \E t \in {"replied", "settling"} : pc' = [pc EXCEPT ![o] = t]
           /\ xfer' = "taken"
-       \/ /\ ~halt[o]
-          /\ xfer = "cancelled"
+       \/ /\ xfer = "cancelled"
           /\ pc' = [pc EXCEPT ![o] = "settling"]
           /\ xfer' = "taken"
     /\ UNCHANGED <<gen, drawn, run, handle, cut, mine, halt, gives>>

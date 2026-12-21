@@ -458,6 +458,36 @@ create CUT-TEXT 4096 allot        \ ... and its text, read back
    s" a request after RESUME is made" T-LABEL
    after 0 T= ;
 
+\ The task's body: at step 1 it waits, serving no halt, until TASK:HALTED,
+\ then makes one GET of the listener in ASK-RUN.
+: HALTED-ASKING ( -- )
+   1 STEP atomic!
+   begin TASK:HALTED? 0= while TASK:WAIT repeat
+   ASK-RUN @ [: HANG-READ ;] IN-RUN
+   0 TASK:RETURN ;
+
+\ A TASK:HALT pending as a request begins is served there: the task ends
+\ halted, the request unnoted and no connection made.
+: TASK-HALT-CASE ( -- )
+   0 STEP !  LISTENER {: lis:TCP4:listener :}
+   0 ASK-OPEN
+   [: HALTED-ASKING ;] ASK-TASK TASK:ACTIVATE
+   1 STEP-AT? {: began:bool :}
+   ASK-TASK TASK:HALT
+   ASK-TASK TASK:JOIN MATCH result
+      ok OF drop false ENDOF
+      err OF drop true ENDOF
+   ;MATCH {: halted:bool :}
+   ASK-RUN @ [: LAST-REQUEST$ STR:LEN ;] IN-RUN {: noted:n :}
+   lis 0 ARRIVED? {: made:bool :}
+   lis ASK-CLOSE
+   s" a TASK:HALT pending as a request begins ends its task" T-LABEL
+   began TTRUE  halted TTRUE
+   s" a request a TASK:HALT ends as it begins is not noted" T-LABEL
+   noted 0 T=
+   s" a request a TASK:HALT ends as it begins makes no connection" T-LABEL
+   made TFALSE ;
+
 
 \ ---- a stop lifted while HALT waits for the lock -----------------------------
 
@@ -531,6 +561,7 @@ public
    LATE-PACE-CASE
    STOP-PACE-CASE
    HALT-FIRST-CASE
+   TASK-HALT-CASE
    RESUME-WALK-CASE
    HTTP:STOP
    CURL:LOOP-STOP

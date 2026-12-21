@@ -212,6 +212,11 @@ variable RECEIVED-N
 \ Three mebibytes of content: a reply grows with its data, whatever its size.
 $300000 constant BIG-U
 : BIG$ ( -- str ) BIG @ ;
+\ Content of more than one 16 KiB read, all of which CURL holds once the
+\ stream ends; its journal record, which holds it twice, fits CAPTURE-PUT's.
+20000 constant MULTI-U
+create MULTI MULTI-U allot
+: MULTI$ ( -- str ) MULTI MULTI-U >str ;
 : ECHO$ ( -- str ) ECHO ECHO-U @ >str ;
 : RECEIVED$ ( -- str ) RECEIVED RECEIVED-U @ >str ;
 
@@ -559,12 +564,12 @@ $20 constant EPIPE
    S\" }}" JSON:WRITE-RAW ;
 
 
-\ The big content, a JSON object whose one string fills it.
-: BIG-FILL ( -- )
-   BIG @ STR:DATA {: a:^ :}
-   BIG-U 0 ?do [char] x a i + c! loop
-   S\" {\qpad\q:\q" a BIG-U SPAN:MAKE SPAN:COPY
-   S\" \q}" a BIG-U + 2 - 2 SPAN:MAKE SPAN:COPY ;
+\ A JSON object whose one string fills the n bytes at the address.
+: PAD-FILL ( ^u8 n -- )
+   {: a:^ u:n :}
+   u 0 ?do [char] x a i + c! loop
+   S\" {\qpad\q:\q" a u SPAN:MAKE SPAN:COPY
+   S\" \q}" a u + 2 - 2 SPAN:MAKE SPAN:COPY ;
 
 
 \ A 40-byte reason; the call names a reason of any length whole.
@@ -1116,6 +1121,7 @@ $20 constant EPIPE
    t s" too-large" STR:= if response TOO-LARGE exit then
    t s" oversized" STR:= if response 413 HTTP:STATUS! exit then
    t s" big" STR:= if response [: BIG$ COMPLETED ;] COMPLETED$ STREAMED exit then
+   t s" multi" STR:= if response [: MULTI$ COMPLETED ;] COMPLETED$ STREAMED exit then
    \ Every other scenario, the journal's long text included, starts "valid".
    t STR:DATA t STR:LEN 5 min >str s" valid" STR:= if
       response [: CHAT-RESPONSE ;] COMPLETED$ STREAMED exit
@@ -1474,6 +1480,7 @@ EXPORT REASONING$
 EXPORT FUNCTION-CALL$
 EXPORT COMPACTED$
 EXPORT BIG$
+EXPORT MULTI$
 EXPORT PLAIN$
 EXPORT BAD-TYPE$
 EXPORT FLAT-ERROR$
@@ -1510,7 +1517,8 @@ EXPORT WIDE-DIMS
 
 : START ( -- )
    BIG-U MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop BIG-U >str BIG !
-   BIG-FILL
+   BIG @ STR:DATA BIG-U PAD-FILL
+   MULTI MULTI-U PAD-FILL
    0 HELD TASK:SEMAPHORE-INIT
    1 TURN TASK:SEMAPHORE-INIT
    0 GO TASK:SEMAPHORE-INIT
@@ -3143,12 +3151,19 @@ variable PAUSED-RECORDS
    M MODEL:CLOSE ;
 
 
-\ A halt of the starter while it waits on the transfer cuts the call as a
-\ CANCEL does before the task ends: it lands E-CANCELLED with one cancelled
-\ record, and CASES checks it logs what CANCELLATION does; another task then
-\ ends and closes it.
+\ A journal that never hits and counts its puts in ARRIVED-PUTS.
+variable ARRIVED-PUTS
+: COUNTED-PUT ( n str str -- ) CAPTURE-PUT 1 ARRIVED-PUTS +! ;
+: COUNTED-JOURNAL ( -- )
+   0 ARRIVED-PUTS !
+   0 [: CAPTURE-GET ;] [: COUNTED-PUT ;] M MODEL:JOURNAL! ;
+
+
+\ A halt while the starter waits on the transfer cuts the call as CANCEL does:
+\ E-CANCELLED, one cancelled record, nothing journalled; another task closes it.
 : HALTED-STARTER ( -- )
    TEST-RECORDER false RECORDER-FAIL !
+   COUNTED-JOURNAL
    PURPOSE
    RECORDS-MADE @ {: before:n :}
    HOLD
@@ -3160,7 +3175,58 @@ variable PAUSED-RECORDS
    AWAIT-CODE MODEL:E-CANCELLED = ASSERT
    RECORDS-MADE @ before 1+ = ASSERT
    s" outcome" RECORDED s" cancelled" STR-IS
+   ARRIVED-PUTS @ 0= ASSERT
    M MODEL:CLOSE ;
+
+
+variable ARRIVED-SERVE
+variable ARRIVED-PHASE         \ 1 once the worker's transfer ended untaken
+: ENDED-UNTAKEN ( -- )
+   M MODEL-CALL:TRANSPORT @ MATCH option
+      none OF FAIL ENDOF
+      some OF {: h:CURL:handle :}
+         begin h CURL:ENDED? 0= while 1 >MS TASK:SLEEP repeat
+      ENDOF
+   ;MATCH ;
+\ Starts the chat and, serving no halt, sleeps until its transfer has ended
+\ untaken and it is halted; then takes it by SERVE or AWAIT (ARRIVED-SERVE).
+: ARRIVED-WORK ( -- )
+   M MODEL:START
+   ENDED-UNTAKEN 1 ARRIVED-PHASE atomic!
+   begin TASK:HALTED? 0= while 1 >MS TASK:SLEEP repeat
+   ARRIVED-SERVE @ if M MODEL:SERVE drop else M MODEL:AWAIT then
+   0 TASK:RETURN ;
+
+\ A halt pending at the take of a fully arrived answer is served after it: the
+\ call lands ok, recorded and journalled once, and its worker still ends halted.
+: ARRIVED-HALT ( str str bool -- )
+   {: text:str want:str serve:bool :}
+   TEST-RECORDER false RECORDER-FAIL !
+   COUNTED-JOURNAL
+   PURPOSE text PREP
+   serve ARRIVED-SERVE ! 0 ARRIVED-PHASE !
+   RECORDS-MADE @ {: before:n :}
+   ['] ARRIVED-WORK WORK-TASK TASK:ACTIVATE
+   ARRIVED-PHASE 1 WORK-TASK TEST-WAIT:FOR-CELL
+   WORK-TASK TASK:HALT
+   WORK-TASK TASK:JOIN MATCH result
+      ok OF drop FAIL ENDOF
+      err OF drop ENDOF
+   ;MATCH
+   ARRIVED-PUTS @ 1 = ASSERT
+   RECORDS-MADE @ before 1+ = ASSERT
+   s" outcome" RECORDED s" ok" STR-IS
+   s" input_tokens" RECORDED 11 INT-IS
+   s" output_tokens" RECORDED 6 INT-IS
+   M MODEL:AWAIT
+   M MODEL:CONTENT$ want STR:= ASSERT
+   M MODEL:CLOSE ;
+
+: ARRIVED-HALTS ( -- )
+   SETUP s" valid" TRUE-CONTENT$ false ARRIVED-HALT
+   SETUP s" valid" TRUE-CONTENT$ true ARRIVED-HALT
+   SETUP s" multi" MODEL-PEER:MULTI$ false ARRIVED-HALT
+   SETUP s" multi" MODEL-PEER:MULTI$ true ARRIVED-HALT ;
 
 
 \ A call asking the text records the time to its transfer's end, at most
@@ -6956,7 +7022,7 @@ variable KEY-U
    CHAT EMBEDDINGS PREPARED-CHAT
    [: STARTED-CALLS HELD-START ;] QUIET LANDED-START FAILED-START
    FAILED-RESENT NOTED-FAILURE NEGATIVE-SETTINGS
-   SERVED-CALL STARTER-ONLY SETUP [: HALTED-STARTER ;] QUIET
+   SERVED-CALL STARTER-ONLY SETUP [: HALTED-STARTER ;] QUIET ARRIVED-HALTS
    SETUP HELD-SERVE MANY-CALLS SPOILED-SERVE
    STOP-ACTIVE
    M MODEL:CLOSE

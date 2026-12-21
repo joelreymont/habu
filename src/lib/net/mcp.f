@@ -2455,9 +2455,11 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
 \ A fresh handle, held by the entry, posting the request vector to the URL with
 \ the method's Mcp-Method line; a handle a halt left is retired first.
 \ E-TRANSFER, sending nothing, once REQUEST-STOP stopped the entry or for a
-\ limit of 0, which has passed; a negative limit sets none.
+\ limit of 0, which has passed; a negative limit sets none. A pending halt is
+\ served first, before anything is sent, so every exchange is a halt point.
 : PREPARE ( n str ms -- CURL:handle )
    {: idx:n method:str limit:ms :}
+   0 TASK:HALT-UNWIND
    idx RETIRE
    idx STOP@ if E-TRANSFER throw then
    limit MS>N 0= if E-TRANSFER throw then
@@ -2520,9 +2522,7 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
 
 \ Starts the transfer and receives the whole reply into the reply buffer,
 \ which grows with it: NEXT writes each chunk into the room past the bytes
-\ received, and appending the chunk from where it lies keeps it. NEXT follows
-\ STREAM-START with no PAUSE between, so NEXT reads a pending halt and gives
-\ the transfer up.
+\ received, and appending the chunk from where it lies keeps it.
 : TRANSFER ( n CURL:handle -- )
    {: idx:n h:CURL:handle :}
    idx REPLY-BUF {: buf:^ :}

@@ -314,6 +314,13 @@ OPT-OBJECT 211 + constant OPT-DNS-SERVERS \ CURLOPT_DNS_SERVERS
 : CURL-TEST:DNS-SERVER! ( CURL:handle str -- CURL:status )
    OPT-DNS-SERVERS swap SET-TEXT ;
 
+
+\ The loop's end, run off the loop task. Safe only while every transfer has
+\ ended: FAIL-ALL sets STOP-FLAG so the loop task exits; LOOP-LOCKED is read
+\ only by callbacks on the loop task, and an ended stream is already out of the
+\ multi handle, so none runs.
+: CURL-TEST:FAIL-ALL ( -- ) FAIL-ALL ;
+
 ;package
 
 package CURL-TEST
@@ -4811,6 +4818,22 @@ TASK:MIN-STACK TASK:TASK DONE-TASK
    subject CURL:CLEANUP ;
 
 
+\ The loop ends with an ended stream untaken; NEXT still answers its body and
+\ then its response. The loop task has exited, so it is stopped and restarted.
+: CASE-STREAM-ENDED-FAIL ( -- )
+   s" a loop's end leaves an ended stream's body and response to NEXT" T-LABEL
+   0 STREAM-READ !
+   PATH-HELLO$ GET-READY {: subject:CURL:handle :}
+   subject CURL:STREAM-START EXPECT-OK
+   begin subject CURL:ENDED? 0= while TASK:WAIT repeat
+   CURL-TEST:FAIL-ALL
+   subject STREAM-REMAINING
+   STREAM-GOT STREAM-READ @ >str HELLO$ T$=
+   CURL:LOOP-STOP
+   subject CURL:CLEANUP
+   CURL:LOOP-START ;
+
+
 \ True once the loop holds all of /stream's body after its first three bytes.
 : REST-HELD? ( CURL:handle -- CURL:handle bool )
    dup CURL-TEST:HELD STREAM-U 3 - >= ;
@@ -5798,23 +5821,74 @@ variable DEFER-RETURNED
    1 DONE-SETTLED atomic!
    WAIT-HALT
    DONE-HANDLE @ AWAIT-ONE
-   1 DONE-COLLECTED atomic! ;
+   1 DONE-COLLECTED atomic!
+   TASK:PAUSE ;
 
 
 : CASE-HALTED-DONE ( -- )
-   0 DONE-SETTLED ! 0 DONE-COLLECTED ! 0 DONE-RC !
+   0 DONE-SETTLED ! 0 DONE-COLLECTED ! 0 DONE-RC ! 0 LAST-STATUS !
    PATH-HEADERS$ GET-READY DONE-HANDLE !
    ['] DONE-WORK DONE-TASK TASK:ACTIVATE
    DONE-SETTLED 1 DONE-TASK TEST-WAIT:FOR-CELL
    DONE-TASK TASK:HALT
    DONE-TASK AWAIT-END
    DONE-TASK TASK:KILL
-   s" a halted owner gives up a completed transfer" T-LABEL
+   s" a halted owner collects a completed transfer, then serves the halt" T-LABEL
    DONE-RC @ 0 T=
+   DONE-COLLECTED atomic@ 1 T=
+   LAST-STATUS @ 200 T=
    STOP-LOOP
-   DONE-COLLECTED atomic@ 0 T=
-   s" a completed transfer abandoned by its waiter has no headers" T-LABEL
-   DONE-HANDLE @ HEADER-REJECTED
+   DONE-HANDLE @ CURL:CLEANUP ;
+
+
+variable DONE-LATE                      \ a read of the ended stream not ready at once
+
+\ Reads the ended stream in 2-byte reads, each answered as NEXT-ARM returns.
+: DONE-READS ( -- )
+   begin
+      DONE-HANDLE @ STREAM-CHUNK 2 >LEN CURL:NEXT-ARM
+      DONE-HANDLE @ CURL:NEXT-READY? 0= if 1 DONE-LATE ! then
+      DONE-HANDLE @ CURL:NEXT-TAKE
+      MATCH CURL:chunk-result
+         chunk OF nip STREAM-APPEND false ENDOF
+         response OF CURL:HTTP-STATUS>N LAST-STATUS ! true ENDOF
+         failed OF CURL:CODE>N DONE-RC ! true ENDOF
+      ;MATCH
+   until ;
+
+\ The stream ends untaken before the halt; the halted owner then reads it
+\ whole and serves the halt after.
+: STREAM-DONE-WORK ( -- )
+   DONE-HANDLE @ CURL:STREAM-START
+   MATCH CURL:status
+      ok OF ENDOF
+      failed OF CURL:CODE>N DONE-RC ! ENDOF
+   ;MATCH
+   DONE-RC @ 0<> if 1 DONE-SETTLED atomic! exit then
+   begin DONE-HANDLE @ CURL:ENDED? 0= while 1 >MS TASK:SLEEP repeat
+   1 DONE-SETTLED atomic!
+   WAIT-HALT
+   DONE-READS
+   1 DONE-COLLECTED atomic!
+   TASK:PAUSE ;
+
+
+: CASE-HALTED-STREAM-DONE ( -- )
+   0 DONE-SETTLED ! 0 DONE-COLLECTED ! 0 DONE-RC ! 0 DONE-LATE !
+   0 STREAM-READ ! 0 LAST-STATUS !
+   PATH-HELLO$ GET-READY DONE-HANDLE !
+   ['] STREAM-DONE-WORK DONE-TASK TASK:ACTIVATE
+   DONE-SETTLED 1 DONE-TASK TEST-WAIT:FOR-CELL
+   DONE-TASK TASK:HALT
+   DONE-TASK AWAIT-END
+   DONE-TASK TASK:KILL
+   s" a halted owner reads an ended stream whole, each read ready at once" T-LABEL
+   DONE-RC @ 0 T=
+   DONE-COLLECTED atomic@ 1 T=
+   DONE-LATE @ 0 T=
+   LAST-STATUS @ 200 T=
+   STREAM-GOT STREAM-READ @ >str HELLO$ T$=
+   STOP-LOOP
    DONE-HANDLE @ CURL:CLEANUP ;
 
 
@@ -6480,6 +6554,7 @@ TIGHT-FILL
    CASE-VECTORS
    CASE-STREAM-HELD
    CASE-STREAM-END-WAKE
+   CASE-STREAM-ENDED-FAIL
    CASE-PIECE-NS
    CASE-STREAM-MODES
    CASE-STREAM-HTTP-ERROR
@@ -6522,6 +6597,8 @@ TIGHT-FILL
    1 CASE-CLEANUP-OWNED
    CURL:LOOP-START
    CASE-HALTED-DONE
+   CURL:LOOP-START
+   CASE-HALTED-STREAM-DONE
    CASE-HALTED-PERFORM
    CASE-HALTED-HANDSHAKE
    CASE-DEFERRED-PERFORM-HALT

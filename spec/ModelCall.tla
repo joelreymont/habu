@@ -48,6 +48,7 @@ HoldIgnoresHalt == FALSE     \* HoldStep: a held call is sent under a halt
 TimeoutRests == FALSE        \* Take: a silent call's failure rests
 ThrowLeavesLanded == FALSE   \* TailAt: AWAIT leaves a thrown call landed
 LeaveStopsAtEnd == FALSE     \* LeaveRun: no record is left once the owner ended
+ArmKeepsHeld == FALSE        \* HeldAfterArm: a done record's read keeps its piece
 
 (* Tiered is the calls whose sends may end E-TIER, which TIER-RESEND!      *)
 (* sends again: every call, unless a run's configuration sets this         *)
@@ -303,11 +304,18 @@ Marked(c) == IF rec[c] \in {"claimed", "running"} THEN "cancel" ELSE rec[c]
 
 CancelMark(c) == rec' = [rec EXCEPT ![c] = Marked(c)]
 
-(* NEXT-ARM: a done record with nothing held answers at once. *)
+(* NEXT-ARM: a done record answers at once, on the owner's task: with the  *)
+(* piece it holds, copied into the span as the read is armed, else with    *)
+(* its end.                                                                *)
 ArmFor(c, r) ==
-    IF r = "done" /\ ~held[c]
-    THEN IF ends[c] = "ok" THEN "response" ELSE "failed"
+    IF r = "done"
+    THEN IF held[c] THEN "chunk"
+         ELSE IF ends[c] = "ok" THEN "response" ELSE "failed"
     ELSE "waiting"
+
+(* What a record holds once NEXT-ARM armed its read: a done one's piece is *)
+(* copied out.                                                             *)
+HeldAfterArm(c, r) == held[c] /\ (ArmKeepsHeld \/ r /= "done")
 
 (* What a receive that throws leaves of the read and the record, as        *)
 (* <<request, record>>.                                                    *)
@@ -375,16 +383,18 @@ TakeFault(c) == \E t \in Throws(c) : FaultAs(c, t)
 (* send's journal put may fail; its fault becomes the outcome, which       *)
 (* REST-OUT? does not rest and TIER-OUT? does not send again (t => e =     *)
 (* "failed").                                                             *)
-Take(c) ==
+Take(c, throws) ==
     \/ /\ req[c] = "chunk"
        /\ Uncharged(c)
        /\ \/ /\ req' = [req EXCEPT ![c] = ArmFor(c, rec[c])]
+             /\ held' = [held EXCEPT ![c] = HeldAfterArm(c, rec[c])]
              /\ UNCHANGED <<rec, rest>>
           \/ /\ rest[c] = "reading"
              /\ rest' = [rest EXCEPT ![c] = "dropping"]
              /\ CancelMark(c)
              /\ req' = [req EXCEPT ![c] = ArmFor(c, rec'[c])]
-       /\ UNCHANGED <<lc, transport, held, tierOut, resend, ecan>>
+             /\ held' = [held EXCEPT ![c] = HeldAfterArm(c, rec'[c])]
+       /\ UNCHANGED <<lc, transport, tierOut, resend, ecan>>
     \/ /\ req[c] \in {"response", "failed"}
        /\ Uncharged(c)
        /\ rec' = [rec EXCEPT ![c] = "none"]
@@ -407,7 +417,7 @@ Take(c) ==
              /\ resend' = [resend EXCEPT ![c].out = o,
                                           ![c].timeout = timeout]
        /\ UNCHANGED <<rest, held>>
-    \/ TakeFault(c)
+    \/ throws /\ TakeFault(c)
 
 (* CANCEL-LOCKED under the gate (model.f): a started call is cut. A landed *)
 (* call is marked when its send, not yet sensed, is marked already         *)
@@ -533,19 +543,18 @@ PauseAfter(c, f) ==
                ELSE <<"await", c>>
     /\ UNCHANGED <<unwound, quiet>>
 
-(* NEXT-TAKE's ABANDON on a pending halt, for SERVE or AWAIT (f), as       *)
-(* CLEANUP's in FaultAs: a DONE record's call lands at once                *)
-(* (PauseAfter), any other's after the owner's wait (AbandonStep).         *)
+(* NEXT-TAKE's ABANDON on a pending halt, for SERVE or AWAIT (f), of a     *)
+(* record not done (a done one's answers NEXT-TAKE takes first): marked    *)
+(* leaving, the call lands after the owner's wait (AbandonStep). The spec  *)
+(* takes NEXT-TAKE's read of the record and ABANDON as one step: a loop    *)
+(* finish between the two has ABANDON free the record at once (LEAVE-DONE) *)
+(* and land the call as AbandonStep does, the halt coming just before the  *)
+(* end.                                                                    *)
 HaltAbandon(c, f) ==
-    IF rec[c] = "done"
-    THEN /\ rec' = [rec EXCEPT ![c] = "none"]
-         /\ req' = [req EXCEPT ![c] = "none"]
-         /\ held' = [held EXCEPT ![c] = FALSE]
-         /\ PauseAfter(c, f)
-    ELSE /\ rec' = [rec EXCEPT ![c] = "leaving"]
-         /\ opc' = <<"abandon", c, f>>
-         /\ UNCHANGED <<lc, cancelled, transport, unwound, req, held, ecan,
-                        resend, quiet, charged, tcut>>
+    /\ rec' = [rec EXCEPT ![c] = "leaving"]
+    /\ opc' = <<"abandon", c, f>>
+    /\ UNCHANGED <<lc, cancelled, transport, unwound, req, held, ecan,
+                   resend, quiet, charged, tcut>>
 
 (* UNBEGUN-RECORD of a send a stop or CANCEL kept from being sent again,   *)
 (* its outcome E-CANCELLED already, stored by the gate hold that decided   *)
@@ -823,25 +832,29 @@ Cut(c) ==
 (* SERVE's started arm (RECEIVE-STARTED) as one step: the receive only     *)
 (* polls, deferred; a take that throws may wait in CLEANUP's ABANDON; then *)
 (* DEFER-LEAVE, and a landed call's ACCOUNT, TIER-STEP and RESEND-STEP     *)
-(* before HALT-UNWIND. A halted owner's poll of an answered read may throw *)
-(* before the halt check (FaultAs), else gives the record up before        *)
-(* NEXT-TAKE takes it, waiting in ABANDON while the loop holds it          *)
-(* (HaltAbandon), and the call lands; a poll of a read with nothing leaves *)
-(* the call started: SERVE answers false, or a halted owner unwinds. A     *)
-(* read a REARM answered at once, the record done, is received in the same *)
-(* SERVE (opc serve), as RECEIVE-READY's machine reads until TAKE answers  *)
-(* none: SERVE answers false only with the call resting or its read        *)
-(* waiting.                                                                *)
+(* before HALT-UNWIND. A halted owner's poll of an answered read of a      *)
+(* record not done may throw before the halt check (FaultAs), else gives   *)
+(* the record up before NEXT-TAKE takes it, waiting in ABANDON while the   *)
+(* loop holds it (HaltAbandon), and the call lands; a done record's        *)
+(* answered read is taken, halted or not, and each read after it is        *)
+(* answered as NEXT-ARM arms it (ArmFor), so the call lands and its        *)
+(* ACCOUNT runs, a wait in its recorder or put serving the halt (PutCut),  *)
+(* else HALT-UNWIND after it. A poll of a read                             *)
+(* with nothing leaves the call started: SERVE answers false, or a halted  *)
+(* owner unwinds. A read a REARM answered at once, the record done, is     *)
+(* received in the same SERVE (opc serve), as RECEIVE-READY's machine      *)
+(* reads until TAKE answers none: SERVE answers false only with the call   *)
+(* resting or its read waiting.                                            *)
 (* REQUIRE-STARTER passes: the one owner starts every call.                *)
 (* OWNED-INDEX's rejection of a left owner's record never fires: no TCB is *)
 (* reused.                                                                 *)
-Serve(c) ==
+Serve(c, throws) ==
     /\ opc \in {<<"free">>, <<"serve", c>>}
     /\ lc[c] = "started"
     /\ \/ /\ \/ /\ req[c] \in Answered
-                /\ IF halted /\ ~unwound
-                      THEN FaultAs(c, <<req[c], rec[c]>>)
-                      ELSE Take(c)
+                /\ IF halted /\ ~unwound /\ rec[c] /= "done"
+                      THEN throws /\ FaultAs(c, <<req[c], rec[c]>>)
+                      ELSE Take(c, throws)
              \/ /\ req[c] = "waiting"
                 /\ UNCHANGED <<lc, rest, transport, rec, req, held, tierOut,
                                resend, ecan, charged>>
@@ -857,6 +870,7 @@ Serve(c) ==
                   ELSE ServeEnd(c, "started")
           /\ UNCHANGED <<cancelled, tcut>>
        \/ /\ halted /\ ~unwound
+          /\ rec[c] /= "done"
           /\ req[c] \in Answered
           /\ HaltAbandon(c, "serve")
           /\ UNCHANGED <<rest, hints, tierOut, begunIn>>
@@ -975,13 +989,15 @@ Await(c) ==
                    ecan, said, sent, hcut, tcut, begunIn, charged>>
 
 (* AWAIT's started arm, deferred, as NEXT-TAKE's loop runs it: a halt      *)
-(* whose unwind has not begun (TASK:HALT-PENDING?) gives the record up     *)
-(* (HaltAbandon) before an answered read is taken, though the receive may  *)
-(* throw before that check (FaultAs); else an answered read is taken; else *)
-(* TASK:WAIT takes a hint, the halt's post among them. In the unwind it    *)
-(* waits as an unhalted owner does. Once the call lands, DEFER-LEAVE, then *)
-(* ACCOUNT, TIER-STEP and RESEND-STEP (PutDone).                           *)
-AwaitStep(c) ==
+(* whose unwind has not begun (TASK:HALT-PENDING?) gives a record not done *)
+(* up (HaltAbandon) before an answered read is taken, though the receive   *)
+(* may throw before that check (FaultAs); a done record's answered read is *)
+(* taken, halted or not, so its call lands before the halt is served; else *)
+(* an answered read is taken; else TASK:WAIT takes a hint, the halt's post *)
+(* among them. In the unwind it waits as an unhalted owner does. Once the  *)
+(* call lands, DEFER-LEAVE, then ACCOUNT, TIER-STEP and RESEND-STEP        *)
+(* (PutDone).                                                              *)
+AwaitStep(c, throws) ==
     /\ opc = <<"await", c>>
     /\ \/ /\ lc[c] = "landed"
           /\ opc' = <<"account", c, "await", "receive">>
@@ -990,9 +1006,9 @@ AwaitStep(c) ==
                          cancelled, tcut>>
        \/ /\ lc[c] = "started"
           /\ req[c] \in Answered
-          /\ IF halted /\ ~unwound
-                THEN FaultAs(c, <<req[c], rec[c]>>)
-                ELSE Take(c)
+          /\ IF halted /\ ~unwound /\ rec[c] /= "done"
+                THEN throws /\ FaultAs(c, <<req[c], rec[c]>>)
+                ELSE Take(c, throws)
           /\ opc' = IF rec'[c] = "leaving" THEN <<"cleanup", c, "await">> ELSE opc
           /\ UNCHANGED <<hints, unwound, quiet, cancelled, tcut>>
        \/ /\ lc[c] = "started"
@@ -1004,6 +1020,7 @@ AwaitStep(c) ==
                          cancelled, tcut>>
        \/ /\ lc[c] = "started"
           /\ halted /\ ~unwound
+          /\ rec[c] /= "done"
           /\ req[c] \in {"waiting"} \cup Answered
           /\ HaltAbandon(c, "await")
           /\ UNCHANGED <<rest, hints, tierOut>>
@@ -1652,8 +1669,8 @@ Ended ==
 OwnerStep ==
     \/ \E c \in Calls :
           \/ Start(c) \/ Dispatch(c) \/ Resent(c) \/ Sense(c) \/ Publish(c)
-          \/ LandCut(c) \/ BegunSense(c) \/ Cut(c) \/ Serve(c) \/ Await(c)
-          \/ AwaitStep(c) \/ AwaitStop(c)
+          \/ LandCut(c) \/ BegunSense(c) \/ Cut(c) \/ Serve(c, TRUE) \/ Await(c)
+          \/ AwaitStep(c, TRUE) \/ AwaitStop(c)
           \/ AbandonStep(c) \/ CleanupStep(c) \/ PutDone(c) \/ PutCut(c)
           \/ TierStandard(c)
           \/ Close(c) \/ RestServe(c) \/ RestAwait(c) \/ HoldServe(c)
@@ -1686,6 +1703,9 @@ Next ==
 (* but RestStop, and TLC reads vars' in WF: the action alone leaves       *)
 (* thrown' unset. Each WF is written in place, since TLC cannot handle WF *)
 (* through an operator whose parameter is the action.                     *)
+(* A receive's throw (TakeFault, and FaultAs before a halted take's       *)
+(* check) is no step the code schedules: Serve and AwaitStep are fair     *)
+(* only without it, as AwaitStop is not fair.                             *)
 Fairness ==
     /\ \A c \in Calls :
           /\ WF_vars(Start(c) /\ ThrownKept)
@@ -1696,9 +1716,9 @@ Fairness ==
           /\ WF_vars(Publish(c) /\ ThrownKept)
           /\ WF_vars(BegunSense(c) /\ ThrownKept)
           /\ WF_vars(Cut(c) /\ ThrownKept)
-          /\ WF_vars(Serve(c) /\ ThrownKept)
+          /\ WF_vars(Serve(c, FALSE) /\ ThrownKept)
           /\ WF_vars(Await(c) /\ ThrownKept)
-          /\ WF_vars(AwaitStep(c) /\ ThrownKept)
+          /\ WF_vars(AwaitStep(c, FALSE) /\ ThrownKept)
           /\ WF_vars(AbandonStep(c) /\ ThrownKept)
           /\ WF_vars(CleanupStep(c) /\ ThrownKept)
           /\ WF_vars(PutDone(c) /\ ~Pending /\ ThrownKept)

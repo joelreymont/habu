@@ -2613,8 +2613,18 @@ HB-TARGET-MACOS? [if]
    VALID-EARLY state STATE-VALID! ;
 
 
-\ The copy holds CURL-LOCK until REQUEST-CHUNK, then the loop leaves the span
-\ until NEXT-ARM. An ended stream keeps RECORD-LEN bytes until BODY-DROP frees them.
+\ Under CURL-LOCK: the loop's STREAM-DELIVER and the owner's NEXT-ARM both copy.
+: CHUNK-COPY ( n n -- ) {: idx:n count:n :}
+   idx REC BODY@ VEC:BYTES STR:DATA idx REC RECORD-OFFSET @ +
+      idx REC-TARGET@ count BYTE-COPY
+   idx REC RECORD-OFFSET @ count + idx REC RECORD-OFFSET !
+   count idx REC RECORD-DELIVERED !
+   idx REC RECORD-PIECE-NS @ idx REC RECORD-CHUNK-NS !
+   REQUEST-CHUNK idx REC RECORD-REQUEST atomic! ;
+
+
+\ An ended stream keeps RECORD-LEN bytes until BODY-DROP; they are copied here
+\ only for a read armed before the end, as NEXT-ARM answers a later one.
 : STREAM-DELIVER ( n -- n ) {: idx:n :}
    idx REC-MODE@ MODE-STREAM <> if CURLM-OK exit then
    idx REC RECORD-REQUEST atomic@ REQUEST-WAITING <> if CURLM-OK exit then
@@ -2629,12 +2639,7 @@ HB-TARGET-MACOS? [if]
          idx REC-EASY@ STATUS-TRY 0= if drop E-RESULT throw then
       then
       idx REC RECORD-STATUS !
-      idx REC BODY@ VEC:BYTES STR:DATA idx REC RECORD-OFFSET @ +
-         idx REC-TARGET@ count BYTE-COPY
-      idx REC RECORD-OFFSET @ count + idx REC RECORD-OFFSET !
-      count idx REC RECORD-DELIVERED !
-      idx REC RECORD-PIECE-NS @ idx REC RECORD-CHUNK-NS !
-      REQUEST-CHUNK idx REC RECORD-REQUEST atomic!
+      idx count CHUNK-COPY
       idx REC-OWNER@ TASK:WAKE
       CURLM-OK exit
    then
@@ -2865,20 +2870,12 @@ HB-TARGET-MACOS? [if]
    again ;
 
 
+\ An ended transfer keeps its answers: a read armed before the end is answered
+\ as the loop would, and NEXT-ARM answers the rest.
 : FAIL-ONE ( n -- ) {: idx:n :}
    idx REC-STATE@ {: st:n :}
    st STATE-FREE = st STATE-CLAIMING = or st STATE-LEFT = or if exit then
-   st STATE-DONE = if
-      idx REC-MODE@ MODE-WHOLE = if exit then
-      idx BODY-DROP
-      idx REC RECORD-OFFSET @ idx REC RECORD-LEN !
-      idx CURLE-ABORTED FAILED-STORE
-      idx REC RECORD-REQUEST atomic@ REQUEST-WAITING = if
-         REQUEST-FAILED idx REC RECORD-REQUEST atomic!
-         idx REC-OWNER@ TASK:WAKE
-      then
-      exit
-   then
+   st STATE-DONE = if idx STREAM-DELIVER drop exit then
    idx REMOVE-ONE drop
    idx STREAM-DROP drop
    idx LEAVING? if idx LEAVE-DONE exit then
@@ -3327,8 +3324,8 @@ public
    subject MODE-STREAM [: STREAM-SINK ;] START-WITH ;
 
 
-\ Arms the next read into the span. The loop may write it until NEXT-TAKE
-\ answers or the task's exit, after its cleanups: none may free it.
+\ The loop may write the span until NEXT-TAKE answers or the task's cleanups
+\ end, so none may free it; a read of an ended transfer is answered here.
 : NEXT-ARM ( handle ^u8 len -- )
    {: subject:handle target capacity:len :}
    subject HANDLE-CELL OWNED-INDEX {: idx:n :}
@@ -3340,16 +3337,20 @@ public
    then
    target idx REC-TARGET!
    capacity LEN>N idx REC RECORD-CAP !
-   idx REC-STATE@ STATE-DONE =
-      idx REC RECORD-OFFSET @ idx REC RECORD-LEN @ >= and if
+   idx REC-STATE@ STATE-DONE <> if
+      REQUEST-WAITING idx REC RECORD-REQUEST atomic!
+      CURL-LOCK TASK:RELEASE
+      MULTI-CELL atomic@ LIBCURL:MULTI-WAKEUP drop
+      exit
+   then
+   idx REC RECORD-LEN @ idx REC RECORD-OFFSET @ - {: left:n :}
+   left 0 > if
+      idx idx REC-CAP@ left min CHUNK-COPY
+   else
       idx REC RECORD-KIND @ KIND-FAILED = if REQUEST-FAILED else REQUEST-RESPONSE then
-      true
-   else REQUEST-WAITING false then
-   {: request:n ready:bool :}
-   request idx REC RECORD-REQUEST atomic!
-   CURL-LOCK TASK:RELEASE
-   ready if exit then
-   MULTI-CELL atomic@ LIBCURL:MULTI-WAKEUP drop ;
+      idx REC RECORD-REQUEST atomic!
+   then
+   CURL-LOCK TASK:RELEASE ;
 
 
 \ Answers whether the armed read holds a chunk or the end; it never waits.
@@ -3368,16 +3369,17 @@ public
    subject HANDLE-CELL OWNED-INDEX REC-STATE@ STATE-DONE = ;
 
 
-\ Takes the armed read's answer, waiting for it if it has none yet. A pending
-\ halt comes first: the record is given up even when the answer is ready. Then
-\ STOP-ASK: what PROCESS:STOP throws is rethrown once the record is given up.
+\ Waits for the armed read's answer. A halt pending while the transfer runs
+\ gives the record up first; STOP-ASK's throw is rethrown once it is given up.
 : NEXT-TAKE ( handle -- chunk-result )
    {: subject:handle :}
    subject HANDLE-CELL OWNED-INDEX {: idx:n :}
    idx REC RECORD-REQUEST atomic@ {: request:n :}
    request REQUEST-NONE = if E-STATE throw then
    begin
-      idx HALT-LEFT? if CURLE-ABORTED >CODE CURL-CHUNK--RESULT:FAILED exit then
+      idx REC-STATE@ STATE-DONE <> if
+         idx HALT-LEFT? if CURLE-ABORTED >CODE CURL-CHUNK--RESULT:FAILED exit then
+      then
       idx STOP-ANSWER
       idx REC RECORD-REQUEST atomic@ REQUEST-WAITING <> if
          idx STREAM-RESULT-TAKE exit
@@ -3406,16 +3408,20 @@ public
 \ would have. It gives the record back, so every started transfer is awaited
 \ once, cancelled ones included, unless its owner's CLEANUP gives it up. A
 \ handle with no transfer in flight, and one another task started, are E-STATE.
-\ A pending halt comes before a ready result: the record is given up and the
-\ task ends, or answers failed CURLE-ABORTED where termination is deferred.
+\ A pending halt comes first while the transfer runs: the record is given up
+\ and the task ends, or answers failed CURLE-ABORTED where termination is
+\ deferred. The result of a transfer that has ended is taken, a halt pending
+\ or not, as NEXT-TAKE takes an ended stream's.
 \ The vector grows here, on this task; what its allocator or VEC throws is
 \ rethrown once the transfer is given up, and so is what PROCESS:STOP throws
-\ in STOP-ASK, which comes after a halt and before a ready result.
+\ in STOP-ASK, which comes before a ready result.
 : AWAIT ( handle -- fetch-result ) {: subject:handle :}
    subject HANDLE-CELL OWNED-INDEX {: idx:n :}
    idx REC-MODE@ MODE-WHOLE <> if E-STATE throw then
    begin
-      idx HALT-LEFT? if CURLE-ABORTED FETCH-FAILED exit then
+      idx REC-STATE@ STATE-DONE <> if
+         idx HALT-LEFT? if CURLE-ABORTED FETCH-FAILED exit then
+      then
       idx STOP-ANSWER
       idx REC-STATE@ STATE-DONE = if idx RESULT-TAKE exit then
       idx REC WINDOW@ WINDOW-FULL = if idx WINDOW-GROW else TASK:WAIT then
