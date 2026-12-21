@@ -1898,6 +1898,12 @@ TASK-MIN-STACK constant MIN-STACK
    TASK-SELF-N dup 0= if drop false exit then
    TASK-N>PTR TASK-STATE@ TASK-HALT-REQ = ;
 
+\ What TASK:HALTED? answers inside the task at tcb, read from any thread, a task
+\ blocked in TASK:GET included; false for main's null.
+: HALT-REQUESTED? ( ^n -- bool ) {: tcb:^ :}
+   tcb FFI:>CELL 0= if false exit then
+   tcb TASK-STATE@ TASK-HALT-REQ = ;
+
 \ True from a halt's request until its unwind starts or the body has ended, in
 \ a callback or a DEFER-ENTER section too.
 : HALT-PENDING? ( -- bool )

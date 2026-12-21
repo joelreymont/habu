@@ -1493,6 +1493,49 @@ TASK:MIN-STACK TASK:TASK EXIT-HALT-TASK
    EXIT-HALT-TASK TASK:HALT
    EXIT-HALT-FINISH ;
 
+variable HALTREQ-ASKED
+variable HALTREQ-IN
+variable HALTREQ-GO
+TASK:MIN-STACK TASK:TASK HALTREQ-TASK
+
+: HALTREQ-CLEAN ( -- )
+   1 HALTREQ-IN atomic!
+   begin HALTREQ-GO atomic@ 0= while TASK:PAUSE repeat ;
+
+: HALTREQ-BODY ( -- )
+   1 HALTREQ-ASKED atomic!
+   TASK-LOCK TASK:GET
+   TASK-LOCK TASK:RELEASE
+   begin TASK:PAUSE again ;
+
+: HALTREQ-WORK ( -- )
+   [: HALTREQ-BODY ;] [: HALTREQ-CLEAN ;] finally ;
+
+\ A task blocked in TASK:GET cannot read its own halt; another thread reads it
+\ with TASK:HALT-REQUESTED? from the request through the halted run's cleanup.
+: TASK-TEST-HALT-REQUESTED ( -- )
+   0 HALTREQ-ASKED atomic!
+   0 HALTREQ-IN atomic!
+   0 HALTREQ-GO atomic!
+   s" TASK:HALT-REQUESTED? is false for main's null" T-LABEL
+   TASK:SELF TASK:HALT-REQUESTED? TFALSE
+   TASK-LOCK TASK:GET
+   ['] HALTREQ-WORK HALTREQ-TASK TASK:ACTIVATE
+   HALTREQ-ASKED 1 HALTREQ-TASK TEST-WAIT:FOR-CELL
+   s" TASK:HALT-REQUESTED? is false for a blocked task not halted" T-LABEL
+   HALTREQ-TASK TASK:HALT-REQUESTED? TFALSE
+   HALTREQ-TASK TASK:HALT
+   s" TASK:HALT-REQUESTED? is true for a halted task blocked in TASK:GET" T-LABEL
+   HALTREQ-TASK TASK:HALT-REQUESTED? TTRUE
+   TASK-LOCK TASK:RELEASE
+   HALTREQ-IN 1 HALTREQ-TASK TEST-WAIT:FOR-CELL
+   s" TASK:HALT-REQUESTED? is true in the halted run's cleanup" T-LABEL
+   HALTREQ-TASK TASK:HALT-REQUESTED? TTRUE
+   1 HALTREQ-GO atomic!
+   HALTREQ-TASK APP-WAIT-DONE
+   T-LABEL-CLEAR
+   HALTREQ-TASK TASK:KILL ;
+
 \ A join needs a task that has been started: one that was never activated and one
 \ that was only prepared have nothing to wait for.
 : TASK-TEST-JOIN-REJECTED ( -- )
@@ -3217,6 +3260,7 @@ HB-TARGET-LINUX? 0= [if]
    TASK-TEST-HALT-IN-CLEANUP
    TASK-TEST-HALT-SWALLOWED
    TASK-TEST-EXIT-HALT
+   TASK-TEST-HALT-REQUESTED
    TASK-TEST-JOIN-REJECTED
    TASK-TEST-KILL-JOINED
    TASK-TEST-KILL-TWICE
