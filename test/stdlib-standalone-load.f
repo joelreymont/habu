@@ -1,6 +1,8 @@
 \ Every flat src/lib/<name>.f module bare-loads (`bin/hb --load` in a fresh
-\ child, empty stdin, exit 0): it requires its own dependency closure. A missing
-\ require is masked by the gate's resident load order and surfaces only here.
+\ child, empty stdin, exit 0): it requires its own dependency closure. The load
+\ checks two requires E-UNREQUIRED does not judge: a call in text a word
+\ evaluates, which is no file's, and an `[if]` whose flag asks whether a name
+\ is loaded, whose arm a resident load order can choose.
 \ Each module loads as the walk of src/lib finds it, with no list or exclusion
 \ table; nested src/lib/<sub>/ and *-test.f files are out of scope, covered by
 \ their own suites. A module whose own ?TARGET excludes this host ends in that
