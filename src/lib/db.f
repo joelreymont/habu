@@ -292,13 +292,15 @@ private
 : IDLE ( -- ) WRITER TX @ 0<> WALKING? @ 0<> or if E-STATE throw then ;
 \ MAP-GATE guards MAPS, every map's pins and extents and the database's map
 \ and shadow; halts wait while it is held, so none leaves a count half changed.
-\ The deferred section is entered inside the region that leaves it, so a GET
-\ that throws leaves it too; RELEASE of a gate GET did not take is a no-op.
 TASK:FACILITY MAP-GATE
 TYPED-VARIABLE MAPS ^map SCRATCH-ONLY \ the first map, NULL-PTR for none
-: GATED ( R [ R -- S ] -- S ) {: body :}
-   [: TASK:DEFER-ENTER MAP-GATE TASK:GET body execute ;]
-   [: MAP-GATE TASK:RELEASE TASK:DEFER-LEAVE ;] finally ;
+\ Runs body holding the TASK:FACILITY at f, halts deferred so none cuts it.
+\ Not reentrant: a GATE-HELD of f inside body gives f back as it returns.
+: GATE-HELD ( R ^n [ R -- S ] -- S ) {: f:^n body :}
+   TASK:DEFER-ENTER
+   [: f TASK:GET body execute ;]
+   [: [: f TASK:RELEASE ;] [: TASK:DEFER-LEAVE ;] finally ;] finally ;
+: GATED ( R [ R -- S ] -- S ) {: body :} MAP-GATE body GATE-HELD ;
 
 \ Pages of an extent for page id: twice id, past the file's end; on Windows,
 \ where a view stops at the end and bars a truncate, the committed pages held.
@@ -510,13 +512,6 @@ CAST: >REMOTE ( n -- ^remote )
 : GRANTED-BUF ( ^remote -- ^u8 ) REMOTE-GRANTED span> drop ;
 : ANSWER-BUF ( ^pending -- ^u8 ) PENDING-ANSWER span> drop ;
 
-\ Runs body holding the TASK:FACILITY at f, halts deferred, so none leaves
-\ it held. The deferred section is entered inside the region that leaves it,
-\ so a GET that throws leaves it too; RELEASE of a gate GET did not take is a
-\ no-op.
-: GATE-HELD ( R ^n [ R -- S ] -- S ) {: f:^n body :}
-   [: TASK:DEFER-ENTER f TASK:GET body execute ;]
-   [: f TASK:RELEASE TASK:DEFER-LEAVE ;] finally ;
 : GUARDED ( R ^remote [ R -- S ] -- S ) {: r:^remote body :}
    r REMOTE-GATE span> drop CELL-VIEW body GATE-HELD ;
 \ Runs body holding the send gate, which every task sending on the
@@ -581,10 +576,8 @@ CAST: >REMOTE ( n -- ^remote )
 \ Under the gate: one handle's hold on the cache given back.
 : DROP-CACHE ( ^cache ^remote -- ) {: c:^cache r:^remote :}
    -1 c CACHE-REFS +!  c r RETIRE-CACHE ;
-\ UNPIN's served branch (spec RUnpin): the handle's pin given back by
-\ UNPIN, which a lost session drops, the writer's sending none; its cache
-\ given back; the handle no longer counted. Throws nothing, as it runs
-\ from DROP-DATA.
+\ UNPIN's served branch (spec RUnpin): the pin given back (a lost session
+\ drops it, a writer has none), the cache given back, the handle uncounted.
 : RELEASE-SERVED ( -- )
    CACHE @ {: c:^cache :}  PIN-ID @ {: id:n :}
    0 14 SCRATCH !  0 PIN-ID !
@@ -592,8 +585,8 @@ CAST: >REMOTE ( n -- ^remote )
    id 0<> if UNPIN-KIND id r SEND-ID then
    r [: c r DROP-CACHE  -1 r REMOTE-HANDLES +! ;] GUARDED ;
 
-\ Gives back a served handle's pin and cache, else a writer's flock, which a
-\ map outliving DATA's close would hold; then the map pin. Never throws.
+\ Gives back a served handle's pin and cache, else the writer's flock a map
+\ outliving DATA's close would hold; then the map pin. Throws E-TASK-THREAD.
 : UNPIN ( -- )
    CACHED? if RELEASE-SERVED else
       READER? @ 0= if [: DATA FS-LOCK:RELEASE ;] catch drop then
@@ -2395,14 +2388,6 @@ private
 : TURN-OWNER ( -- n )
    TASK:SELF-N dup 0= if drop TASK:SELF-CONTEXT then ;
 
-\ No halt unwinds while the gate is held, which would keep it held. A GET
-\ that throws leaves the deferred section it entered.
-: GATE-ENTER ( ^database -- ) {: db:^ :}
-   TASK:DEFER-ENTER
-   [: db GATE TASK:GET ;] catch {: code:n :}
-   code 0<> if TASK:DEFER-LEAVE code throw then ;
-: GATE-EXIT ( ^database -- ) GATE TASK:RELEASE TASK:DEFER-LEAVE ;
-
 \ Links the record at the FIFO's tail.
 : ENQUEUE ( ^waiter ^database -- ) {: w:^ db:^ :}
    db DATABASE-LAST @ {: tail:^ :}
@@ -2435,35 +2420,28 @@ private
    GRANTED head WAITER-STATE atomic!
    head WAITER-TASK @ TASK:WAKE ;
 
-\ A waiter's record, made under the gate: a failed allocation leaves the
-\ gate free and changes nothing.
-: WAITER-NEW ( ^database -- ^waiter ) {: db:^ :}
-   [: HEAP:ALLOCATOR [type] waiter ALLOC:NEW ;] catch {: code:n :}
-   code 0<> if db GATE-EXIT code throw then ;
+\ Under the gate.
+: WAITER-NEW ( n ^database -- ^waiter ) {: me:n db:^ :}
+   HEAP:ALLOCATOR [type] waiter ALLOC:NEW {: w:^ :}
+   TASK:SELF w WAITER-TASK !  me w WAITER-OWNER !
+   QUEUED w WAITER-STATE !  w db ENQUEUE  w ;
 
 \ The spec's Arrive, under the gate: the holder's own arrival is E-BUSY
 \ and changes nothing; on a free turn the arriver holds it, answering
 \ NULL-PTR; else a record made for it joins the FIFO's tail, answered.
 : ARRIVE ( ^database -- ^waiter ) {: db:^ :}
    TURN-OWNER {: me:n :}
-   db GATE-ENTER
-   db DATABASE-TURN @ me = if db GATE-EXIT E-BUSY throw then
-   db DATABASE-TURN @ 0= if
-      me db DATABASE-TURN !  db GATE-EXIT  NULL-PTR exit
-   then
-   db WAITER-NEW {: w:^ :}
-   TASK:SELF w WAITER-TASK !  me w WAITER-OWNER !
-   QUEUED w WAITER-STATE !  w db ENQUEUE
-   db GATE-EXIT w ;
+   db GATE [: db DATABASE-TURN @ me = if E-BUSY throw then
+      db DATABASE-TURN @ 0= if me db DATABASE-TURN !  NULL-PTR exit then
+      me db WAITER-NEW ;] GATE-HELD ;
 
 \ The wait loop's finally, the spec's Woke on a halt, under the gate: a
 \ grant that raced the halt is passed on as give back does; a record not
 \ granted is unlinked. A loop that left holding the turn needs nothing.
 : ABANDON ( ^waiter ^database -- ) {: w:^ db:^ :}
    w WAITER-STATE atomic@ HOLDING = if exit then
-   db GATE-ENTER
-   w WAITER-STATE atomic@ GRANTED = if db GRANT else w db UNQUEUE then
-   db GATE-EXIT ;
+   db GATE [: w WAITER-STATE atomic@ GRANTED = if db GRANT else w db UNQUEUE then ;]
+   GATE-HELD ;
 
 \ The wait loop, the spec's Woke, Check and Park: the halt is served at its
 \ head, before every TASK:WAIT, and a halt sent after that test posts the
@@ -2478,7 +2456,7 @@ private
 
 \ The spec's GiveBack, after the body or a halt's unwind.
 : GIVE-BACK ( ^database -- ) {: db:^ :}
-   db GATE-ENTER  db GRANT  db GATE-EXIT ;
+   db GATE [: db GRANT ;] GATE-HELD ;
 
 : HOLD-CALL ( R ^database [ R -- S ] -- S ) {: db:^ body :}
    body [: db GIVE-BACK ;] finally ;
@@ -2506,9 +2484,8 @@ private
 \ changing nothing, while a task holds the turn, whose waiters queue only
 \ while it is held.
 : WITH-FREE-TURN ( R ^database [ R -- S ] -- S ) {: db:^ body :}
-   db GATE-ENTER
-   db DATABASE-TURN @ 0<> if db GATE-EXIT E-STATE throw then
-   TURN-OWNER db DATABASE-TURN !  db GATE-EXIT
+   db GATE [: db DATABASE-TURN @ 0<> if E-STATE throw then
+      TURN-OWNER db DATABASE-TURN ! ;] GATE-HELD
    db body HOLD-CALL ;
 
 : DB-ROOT ( ^session -- str ) SESSION-DB @ DATABASE-ROOT @ ;
@@ -2573,7 +2550,7 @@ private
    token  token st DB-SLOT drop FS:TRY-STAT 0= if false exit then
    FS:STAT-DEV@ m MAP-DEV @ = FS:STAT-INO@ m MAP-INO @ = and ;
 \ Ends db's shadow: kept as db's map when it is the selected pair's, else
-\ freed with its last pin. Throws nothing: GC-ON runs it in a finally.
+\ freed with its last pin. Its one throw is a gate's E-TASK-THREAD.
 : SETTLE-SHADOW ( ^session -- ) {: st:^ :}
    st SESSION-DB @ {: db:^database :}
    [: db DATABASE-SHADOW @ NULLABLE:NONE db DATABASE-SHADOW ! ;] GATED
@@ -4337,7 +4314,8 @@ TASK:FACILITY RELEASES-LOCK
 : SETTLE ( ^client -- ) {: c:^ :}
    TASK:DEFER-ENTER
    c CLIENT-ENDED @ 0= TASK:HALTED? and if BY-HALT c CLIENT-ENDED ! then
-   [: c CLIENT-CODE @ c RELEASE ;] [: c FREE-CLIENT TASK:DEFER-LEAVE ;] finally ;
+   [: c CLIENT-CODE @ c RELEASE ;]
+   [: [: c FREE-CLIENT ;] [: TASK:DEFER-LEAVE ;] finally ;] finally ;
 
 public
 \ Serves one client's session of the stores in dir, each a directory
