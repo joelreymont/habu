@@ -15,7 +15,7 @@
 \ A connection's task ends with its connection. HTTP's cleanup, the last the
 \ task runs, pushes its record on ENDED and wakes the listener, which joins
 \ the task and frees it and the record. spec/HttpServe.tla is the machine of
-\ START, STOP, the listener and the connection tasks.
+\ BIND, START, STOP, the listener and the connection tasks.
 \ Requires http-arena.f, http-request.f, http-response.f, http-router.f and
 \ http-static.f.
 \ STORAGE CLASS. PROCESS-WIDE: one server per image; its tables and the LOG
@@ -1072,6 +1072,8 @@ ENUM drained whole short ;ENUM
    address port MISPLACED ;
 
 
+\ Adopts the socket systemd passed, which must be on the address and port, or
+\ binds them when none was passed.
 : OPEN-LISTENER ( n n -- ) {: address:n port:n :}
    ADOPTED @ 0<> if address port SERVE-ADOPTED exit then
    PASSED-FD {: fd:n :}
@@ -1095,7 +1097,7 @@ ENUM drained whole short ;ENUM
 
 
 \ The listener's last acts however it leaves, a halt included; the kernel
-\ drops the connections still pending on a listening socket START bound.
+\ drops the connections still pending on a listening socket it closes.
 : LISTENER-EXIT ( -- )
    [: UNLISTEN ;] [: DROP-LISTENER LEAVING ;] finally ;
 
@@ -1190,6 +1192,14 @@ ENUM drained whole short ;ENUM
    DROP-LISTENER
    PIPE-CLOSE
    START-READY TASK:SEMAPHORE-DESTROY
+   STATIC-CLOSE
+   construct run idle RUN! ;
+
+
+\ STOP of a run BIND holds, claimed as stopping: no listener, waker or task was
+\ made, so the socket and the static tree are given back.
+: UNBIND ( -- )
+   DROP-LISTENER
    STATIC-CLOSE
    construct run idle RUN! ;
 
@@ -1420,11 +1430,65 @@ private
    0 ACCEPT-ARMED !
    0 WAKE-ARMED ! ;
 
+
+\ Opens the listening socket for a run claimed as starting, which goes back to
+\ idle when it fails.
+: OPEN-CLAIMED ( n n -- ) {: address:n port:n :}
+   [: address port OPEN-LISTENER ;] catch {: code:n :}
+   code 0 <> if construct run idle RUN! code throw then ;
+
+
+\ START's claim of the run: true for the socket BIND holds, false for an idle
+\ run, which has none.
+: CLAIM-START ( -- bool )
+   construct run bound construct run starting RUN-MOVE
+   construct run bound RUN-EQ if true exit then
+   construct run idle construct run starting RUN-MOVE
+   construct run idle RUN-EQ 0= if E-STATE throw then
+   false ;
+
+
+\ A START after BIND serves only the socket BIND holds: one whose config names
+\ another address, or a port neither 0 nor the bound one, puts the run back to
+\ bound.
+: UNFIT-HELD ( n n -- ) {: address:n port:n :}
+   address BOUND-ADDRESS @ =  port 0= port BOUND-PORT @ = or  and if exit then
+   construct run bound RUN!
+   REASON:OPEN s" HTTP:START after HTTP:BIND: " REASON:APPEND
+   REASON:EXPECTED s" the bound " REASON:APPEND
+   BOUND-ADDRESS @ BOUND-PORT @ ENDPOINT$ REASON:APPEND
+   s" , or its address with port 0" REASON:APPEND
+   REASON:FOUND address port ENDPOINT$ REASON:APPEND
+   REASON:FIX s" give START the address and port BIND took, or port 0"
+   REASON:APPEND
+   E-SOCKET REASON:STOP ;
+
+
+: BIND-REJECTED ( run -- ) {: found:run :}
+   REASON:OPEN s" HTTP:BIND: " REASON:APPEND
+   REASON:EXPECTED s" an idle server" REASON:APPEND
+   REASON:FOUND s" a " REASON:APPEND found RUN-NAME$ REASON:APPEND
+   s"  one" REASON:APPEND
+   found construct run bound RUN-EQ  found construct run running RUN-EQ  or if
+      REASON:FIX s" call HTTP:STOP before binding again" REASON:APPEND
+   then
+   E-STATE REASON:STOP ;
+
 public
 
 
-\ Serves on the socket systemd passed, which must be on the config's address and
-\ port, or binds them when none was passed; hooks and routes are set before it.
+\ Opens the config's listening socket and serves nothing, so settings that name
+\ the bound PORT come before START. E-STATE, naming the run, unless it is idle.
+: BIND ( ^config -- )
+   {: cfg:^config :}
+   construct run idle construct run starting RUN-MOVE {: found:run :}
+   found construct run idle RUN-EQ 0= if found BIND-REJECTED then
+   cfg HTTP-CONFIG:ADDRESS @ cfg HTTP-CONFIG:PORT @ OPEN-CLAIMED
+   construct run bound RUN! ;
+
+
+\ Serves the socket BIND holds, E-SOCKET unless the config names its address
+\ and its port or 0; without BIND, opens the config's listening socket first.
 : START ( ^config -- )
    {: cfg:^config :}
    cfg HTTP-CONFIG:ADDRESS @ {: address:n :}
@@ -1437,11 +1501,11 @@ public
       s" give how long a connection may stay silent, 1 ms or more" REASON:APPEND
       E-IDLE REASON:STOP
    then
-   construct run idle construct run starting RUN-MOVE 0= if E-STATE throw then
+   CLAIM-START {: held:bool :}
+   held if address port UNFIT-HELD then
    idle IDLE-MS !
    START-COUNTS
-   [: address port OPEN-LISTENER ;] catch {: bind:n :}
-   bind 0 <> if construct run idle RUN! bind throw then
+   held 0= if address port OPEN-CLAIMED then
    [: LAUNCH ;] catch {: launch:n :}
    launch 0 <> if UNLAUNCH launch throw then
    START-ERROR atomic@ {: arm:n :}
@@ -1449,6 +1513,7 @@ public
    construct run running RUN! ;
 
 
+\ The port the listener bound, from BIND or START on.
 : PORT ( -- n )
    BOUND-PORT @ ;
 
@@ -1467,11 +1532,15 @@ public
 
 
 
-\ Ends the run and gives back all but a passed socket: a request begun by the end of
-\ the stop's linger is answered and closed; a task busy past the bound is killed.
+\ Ends a bound or served run and gives back all but a passed socket: a request
+\ begun by the end of the stop's linger is answered and closed; a task busy past
+\ the bound is killed.
 : STOP ( -- )
+   construct run bound construct run stopping RUN-MOVE
+   construct run bound RUN-EQ if UNBIND exit then
    TASK:SELF 0 STOPPER-TCB !   \ before the run moves: a task that reads stopping hints it
-   construct run running construct run stopping RUN-MOVE 0= if E-STATE throw then
+   construct run running construct run stopping RUN-MOVE
+   construct run running RUN-EQ 0= if E-STATE throw then
    WAKER AIO:WAKE
    LISTENER-TASK TASK:KILL
    WAKE-LIVE

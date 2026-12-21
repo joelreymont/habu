@@ -26,7 +26,8 @@
 \ naming it, APP!'s
 \ rejections, CALLER-KEY outside a request, and CALLER?, PERSON? and
 \ CALLER-KEY for a person with no scope, a URI's and two stated, a listed app's
-\ v2 and v1 tokens, and tokens of neither.
+\ v2 and v1 tokens, and tokens of neither, and ISSUER! stated between
+\ HTTP:BIND and START, naming the bound port's key set.
 \ Run: bin/hb --load src/lib/net/bearer-test.f
 
 require src/lib/net/http-response.f
@@ -81,12 +82,14 @@ $7FFFFFFF constant IDLE-MS          \ 24 days: no request comes late
 
 TYPED-VARIABLE CFG HTTP:config
 
-: SERVE-ON ( n -- )
+: CONFIG! ( n -- )
    {: port:n :}
    LOOPBACK CFG HTTP-CONFIG:ADDRESS !
    port CFG HTTP-CONFIG:PORT !
-   IDLE-MS >MS CFG HTTP-CONFIG:IDLE !
-   CFG HTTP:START ;
+   IDLE-MS >MS CFG HTTP-CONFIG:IDLE ! ;
+
+: SERVE-ON ( n -- )
+   CONFIG! CFG HTTP:START ;
 
 $1000 constant CAP
 TYPED-VARIABLE BODY ^VEC:vector<u8>
@@ -1060,6 +1063,11 @@ $A constant LF
    s" GET" s" /.well-known/oauth-protected-resource/mcp" [: BEARER:RESOURCE-METADATA ;]
    HTTP:ROUTE ;
 
+\ KEYS-URL holds the URL of /keys on the port the server is bound to.
+: KEEP-KEYS-URL ( -- )
+   s" /keys" URL {: keys:str :}  keys STR:LEN {: u:n :}
+   keys STR:DATA KEYS-URL u BYTE-COPY u KEYS-URL-U ! ;
+
 : EARLY ( -- )
    0 SERVE-ON
    s" ADMIT? before ISSUER! throws E-HTTP-STATE" T-LABEL
@@ -1071,17 +1079,14 @@ $A constant LF
    [: METADATA$ SCOPE$ BEARER:METADATA! ;] E-HTTP-STATE TTHROWSQ
    s" APP! while HTTP serves throws E-HTTP-STATE" T-LABEL
    [: s" app-2" BEARER:APP! ;] E-HTTP-STATE TTHROWSQ
-   HTTP:PORT PORT !
-   s" /keys" URL {: keys:str :}  keys STR:LEN {: u:n :}
-   keys STR:DATA KEYS-URL u BYTE-COPY u KEYS-URL-U !
    HTTP:STOP ;
 
 : ISSUE ( -- )
    s" https://issuer.test" s" api://bearer-test" KEYS-URL KEYS-URL-U @ >str
    BEARER:ISSUER! ;
 
-\ The key set's URL names the port the first START's port 0 chose, and
-\ ISSUER! is rejected while serving: the server starts again on that port.
+\ BIND holds the port 0 chose before START, so ISSUER! names the server's own
+\ key set between the two, with no second bind; later starts reuse the port.
 : SERVE-CASES ( -- )
    TEST-BEARER:NO-BOUNDS
    VECTORS
@@ -1089,13 +1094,16 @@ $A constant LF
    SET-ONE-FILL SET-TWO-FILL SET-THREE-FILL LONG-FILL
    ROUTES
    EARLY
+   0 CONFIG! CFG HTTP:BIND
+   HTTP:PORT PORT !
+   KEEP-KEYS-URL
    ISSUE
    \ Empty texts after a stated URL and scope restore the plain challenges,
    \ which CHALLENGED and INVALID assert.
    METADATA$ SCOPE$ BEARER:METADATA!
    s" " s" " BEARER:METADATA!
    APP-CASES
-   PORT @ SERVE-ON
+   CFG HTTP:START
    UNAVAILABLE ADMITTED UNKNOWN-KID ROTATED NO-TOKEN MALFORMED SIGNATURES AUDIENCES
    TIMES STRINGS HOLDINGS EACHES STALE-CLAIM SPAWNED-CLAIM PRESENTED-TOKEN
    OVERLONG-SESSION

@@ -1,11 +1,16 @@
 ------------------------------ MODULE HttpServe ------------------------------
 (* The HTTP server of src/lib/net/http.f with a task per accepted          *)
-(* connection: START and STOP on the main thread, the listener task, one   *)
-(* task per connection, and the clients. The run cell is idle, starting,   *)
-(* running or stopping. START binds, or adopts the socket systemd passed,  *)
-(* which is bound already; it opens the waker and activates the listener,  *)
-(* which arms its polls; START goes running once it has, and rolls back to *)
-(* idle when the bind or the listener's start fails.                       *)
+(* connection: BIND, START and STOP on the main thread, the listener task, *)
+(* one task per connection, and the clients. The run cell is idle, bound,  *)
+(* starting, running or stopping. BIND moves idle to bound: it binds, or   *)
+(* adopts the socket systemd passed, which is bound already, and serves    *)
+(* nothing; STOP moves bound back to idle, closing the socket unless       *)
+(* systemd passed it. START moves idle or bound to starting; from idle it  *)
+(* binds or adopts as BIND does, from bound it serves the socket BIND      *)
+(* holds. It opens the waker and activates the listener, which arms its    *)
+(* polls; START goes running once it has, and rolls back to idle, its      *)
+(* socket closed unless passed, when the bind or the listener's start      *)
+(* fails.                                                                  *)
 (*                                                                         *)
 (* The listener waits on its accept poll and the waker. A pending          *)
 (* connection is accepted in one step, ACCEPTED: the record made, a task   *)
@@ -63,8 +68,8 @@
 (* leaving task gives the stopper is left out: its wait re-checks the      *)
 (* counts, and a lost hint would only make it wait to its bound. Bounds:   *)
 (* Clients clients, each connecting at most Visits times, and Runs STARTs. *)
-(* Passed: systemd passed the listening socket, which no START binds and   *)
-(* nothing closes.                                                         *)
+(* Passed: systemd passed the listening socket, which neither BIND nor     *)
+(* START binds and nothing closes.                                         *)
 EXTENDS Integers, FiniteSets
 
 CONSTANTS Clients, Runs, Visits, None, Passed
@@ -153,8 +158,11 @@ DropPending ==
 
 (* ---- START                                                              *)
 
+(* A START from bound whose config names another address, or a port        *)
+(* neither 0 nor the bound one, is rejected: its claim and its move back   *)
+(* to bound are one step, a stutter no action need show.                   *)
 StartCall ==
-    /\ run = "idle"
+    /\ run \in {"idle", "bound"}
     /\ runs < Runs
     /\ run' = "starting"
     /\ runs' = runs + 1
@@ -165,13 +173,19 @@ StartCall ==
     /\ UNCHANGED <<lisV, listV, stop, cur, snap, woke, connV>>
 
 (* The bind or adoption, the waker's open or the listener's thread start   *)
-(* throws.                                                                 *)
+(* throws. START closes the socket BIND or START bound unless systemd      *)
+(* passed it; Bind stands for START's own bind, so from idle none is open  *)
+(* here.                                                                   *)
 BindFails ==
     /\ run = "starting"
     /\ lis = "none"
     /\ run' = "idle"
     /\ fail' = TRUE
-    /\ UNCHANGED <<runs, lisV, listV, stopV, connV>>
+    /\ bound' = Passed
+    /\ DropPending
+    /\ UNCHANGED <<runs, lis, lstep, lhalt, wake, listV, stopV,
+                   serve, live, closes, joins, frees, recs, halt, took,
+                   starved, tdone, visits, qV>>
 
 Bind ==
     /\ run = "starting"
@@ -211,6 +225,34 @@ Rollback ==
     /\ wake' = FALSE
     /\ DropPending
     /\ UNCHANGED <<runs, fail, lstep, lhalt, listV, stopV,
+                   serve, live, closes, joins, frees, recs, halt, took,
+                   starved, tdone, visits, qV>>
+
+(* ---- BIND                                                               *)
+
+(* BIND's claim of the run, its bind or adoption and its move to bound are *)
+(* one step: no other actor reads the run but whether it is stopping, and  *)
+(* a BIND that fails leaves the run idle and no socket open, as before it. *)
+(* A BIND of a run not idle is rejected and changes nothing. BIND needs a  *)
+(* START left to call, so none follows the last START; a BIND and its STOP *)
+(* may repeat before any START.                                            *)
+BindCall ==
+    /\ run = "idle"
+    /\ runs < Runs
+    /\ run' = "bound"
+    /\ bound' = TRUE
+    /\ UNCHANGED <<runs, fail, lis, lstep, lhalt, wake, listV, stopV, connV>>
+
+(* STOP of a run BIND holds: no listener, waker or task was made, so it    *)
+(* closes the socket unless systemd passed it and goes idle. Its claim of  *)
+(* the run as stopping is in the same step: nothing that reads stopping    *)
+(* runs then.                                                              *)
+StopBound ==
+    /\ run = "bound"
+    /\ run' = "idle"
+    /\ bound' = Passed
+    /\ DropPending
+    /\ UNCHANGED <<runs, fail, lis, lstep, lhalt, wake, listV, stopV,
                    serve, live, closes, joins, frees, recs, halt, took,
                    starved, tdone, visits, qV>>
 
@@ -668,6 +710,7 @@ Rest ==
     /\ UNCHANGED vars
 
 Main ==
+    \/ BindCall \/ StopBound
     \/ StartCall \/ BindFails \/ Bind \/ Started \/ Rollback
     \/ StopCall \/ StopKill \/ StopJoin
     \/ \E r \in Clients : StopWake(r)
@@ -697,8 +740,8 @@ Next ==
 
 (* The code runs and time passes: START's and STOP's steps once called,    *)
 (* the listener's, a task's own steps, a wait's deadline, a halted task's  *)
-(* unwinding and a taker's close are weakly fair. The callers of START and *)
-(* STOP, the clients, the handlers and failures are not.                   *)
+(* unwinding and a taker's close are weakly fair. The callers of BIND,     *)
+(* START and STOP, the clients, the handlers and failures are not.         *)
 Fair ==
     /\ WF_vars(Bind) /\ WF_vars(Started) /\ WF_vars(Rollback)
     /\ WF_vars(StopKill) /\ WF_vars(StopJoin)
@@ -721,7 +764,7 @@ Fair ==
 Spec == Init /\ [][Next]_vars /\ Fair
 
 TypeOK ==
-    /\ run \in {"idle", "starting", "running", "stopping"}
+    /\ run \in {"idle", "bound", "starting", "running", "stopping"}
     /\ runs \in 0..Runs
     /\ fail \in BOOLEAN
     /\ lis \in {"none", "started", "armed", "listening", "left"}
@@ -788,9 +831,9 @@ Lists ==
         conn[c] = "ended" => c \in ENDED \cup batch \cup {reap}
     /\ lis \in {"none", "left"} => batch = {} /\ reap = None
 
-(* A STOP that returned left nothing: no list, listener, socket START      *)
-(* bound or signalled waker, and every record reaped; a connection on a    *)
-(* passed socket may still be pending.                                     *)
+(* A STOP that returned left nothing: no list, listener, socket BIND or    *)
+(* START bound or signalled waker, and every record reaped; a connection   *)
+(* on a passed socket may still be pending.                                *)
 StopIdle ==
     run = "idle" =>
         /\ LIVE = {}
@@ -824,6 +867,26 @@ KillCount ==
 
 (* Nothing closes a passed socket.                                         *)
 PassedOpen == Passed => bound
+
+(* A run BIND holds has its socket open and serves nothing: no listener,   *)
+(* waker, record or STOP under way; a connection waits on the socket.      *)
+BoundHeld ==
+    run = "bound" =>
+        /\ bound
+        /\ lis = "none"
+        /\ ~wake
+        /\ LIVE = {}
+        /\ ENDED = {}
+        /\ batch = {}
+        /\ stop = "none"
+        /\ \A c \in Clients : conn[c] \in {"none", "pending", "reaped"}
+
+(* The socket BIND opened stays open until the START that follows serves   *)
+(* it, unless a STOP or a failed START gives it back: no other process can *)
+(* take the port in between.                                               *)
+PortKept ==
+    [][(run \in {"bound", "starting"} /\ bound /\ run' # "idle")
+        => bound']_vars
 
 EndedReaped == \A c \in Clients : conn[c] = "ended" ~> conn[c] = "reaped"
 

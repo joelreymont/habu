@@ -102,10 +102,9 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    rec IN-BUF at len SPAN:SUB SPAN:$ ;
 
 
-\ The server's run (src/lib/net/http.f): START moves idle to starting, and to
-\ running once its listener has armed; STOP moves running to stopping, and to
-\ idle once it has given everything back. A failed START goes back to idle.
-ENUM run DERIVE eq DERIVE tag idle starting running stopping ;ENUM
+\ The server's run: BIND and START claim it from idle (START from bound too) as
+\ starting, STOP as stopping, by CAS; only the claimer moves it on.
+ENUM run DERIVE eq DERIVE tag DERIVE name idle bound starting running stopping ;ENUM
 SCRATCH-VARIABLE RUN                \ the run's tag, read and written atomically
 
 : RUN@ ( -- run )
@@ -116,9 +115,10 @@ SCRATCH-VARIABLE RUN                \ the run's tag, read and written atomically
    RUN-TAG RUN atomic! ;
 
 
-\ True when the run was the first and is now the second.
-: RUN-MOVE ( run run -- bool ) {: from:run to:run :}
-   from RUN-TAG to RUN-TAG RUN atomic-cas from RUN-TAG = ;
+\ Moves the run to the second when it is the first; the run it found, which
+\ is the first when it moved.
+: RUN-MOVE ( run run -- run ) {: from:run to:run :}
+   from RUN-TAG to RUN-TAG RUN atomic-cas RUN-TAG> ;
 
 public
 
@@ -128,9 +128,10 @@ public
    RUN@ construct run stopping RUN-EQ ;
 
 
-\ True from a START's claim until the STOP that follows it returns.
+\ False while idle or bound: a socket BIND holds serves nothing until START.
 : RUNNING? ( -- bool )
-   RUN@ construct run idle RUN-EQ 0= ;
+   RUN@ {: now:run :}
+   now construct run idle RUN-EQ  now construct run bound RUN-EQ  or 0= ;
 
 private
 

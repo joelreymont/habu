@@ -1682,11 +1682,15 @@ CLOSE gives the entry back without RETIRE violates GivenOnce in 11 states.
 ## HttpServe
 
 `HttpServe.tla` models the HTTP server of `src/lib/net/http.f` with a task per
-accepted connection: START and STOP on the main thread, the listener task, one
-task per connection and the clients. The run cell is idle, starting, running
-or stopping. START binds, or adopts the socket systemd passed, opens the
+accepted connection: BIND, START and STOP on the main thread, the listener
+task, one task per connection and the clients. The run cell is idle, bound,
+starting, running or stopping. BIND binds, or adopts the socket systemd
+passed, and moves idle to bound, serving nothing; STOP moves bound back to
+idle, closing the socket unless systemd passed it. START, from idle, binds or
+adopts as BIND does, and from bound serves the socket BIND holds; it opens the
 waker and activates the listener, goes running once the listener has armed its
-polls, and rolls back to idle when the bind or the listener's start fails. The
+polls, and rolls back to idle, closing the socket unless systemd passed it,
+when the bind or the listener's start fails. The
 listener accepts a pending connection in one step: it makes the record and the
 task, registers HTTP's cleanup first, links the record into LIVE and activates
 the task; a thread-start failure closes the connection, gives back what was
@@ -1730,10 +1734,12 @@ unless it never started, and its record freed after that and once off LIVE
 started tasks (NoAcceptAfterStop); that every ended record is reaped
 (EndedReaped); that LIVE holds exactly the records made and not yet unlinked,
 and ENDED only linked ones while a listener may swap it (Lists); that STOP
-ends idle with LIVE and ENDED empty, no listener, socket START bound or
+ends idle with LIVE and ENDED empty, no listener, socket BIND or START bound or
 signalled waker, and every record reaped, though a connection may still be
 pending on a passed socket (StopIdle, StopEnds); that nothing closes a passed
-socket (PassedOpen); that a START, after a STOP
+socket (PassedOpen); that a bound run holds its socket open and serves nothing
+(BoundHeld), and keeps it open until the START that follows serves it unless a
+STOP or a failed START gives it back (PortKept); that a START, after a STOP
 included, goes running unless it failed (StartWorks); that the kill count
 equals the tasks still in their body when STOP counts (KillCount); and that a
 task parked in a wait after STOP's walk woke it has a wake pending
@@ -1743,25 +1749,30 @@ Time is not modelled: a deadline and STOP's bound may pass at any step. A
 handler may run for ever, and a halted one reaches a pause. The spec takes as
 facts about the code, which it does not check, that nothing in the listener's
 accept pauses and that a batch of records is reaped whole before its next
-pause, since JOIN waits on a semaphore a halt does not end. It leaves out the
+pause, since JOIN waits on a semaphore a halt does not end; and that BIND, and
+STOP of a bound run, are each one step, since no listener or task is alive
+then to read the run. It leaves out the
 hint a leaving task gives STOP, whose wait re-checks the counts, so a lost
 hint would only make it wait to its bound; and what a taker does with the
-socket beyond closing it. The bounds are two clients, each connecting at most
-twice, and two STARTs, so one START follows a STOP; HttpServePassed.cfg has the
-same bounds with the listening socket systemd passed. Neither config has been
-checked by TLC with the draining state, so their distinct states and times are
-not yet known.
+socket beyond closing it. The bounds are two clients, each connecting once,
+and two STARTs, so one START follows a STOP; either START may follow a BIND,
+and a BIND may be stopped unserved; HttpServePassed.cfg has the same bounds
+with the listening socket systemd passed: 179,791 and 176,740 distinct states,
+depth 67, in 29 s each with `tlc-neubau -workers auto -lncheck final`. With
+each client connecting twice they are 1,367,331 and 1,354,004 distinct states,
+an explorer's count with every property holding; HttpServe's recorded rates put
+them past tlc-neubau's 300 s limit.
 
 Check it from the repository root:
 
 ```sh
-tlc -workers 4 -metadir /tmp/habu-tlc -config spec/HttpServe.cfg spec/HttpServe.tla
-tlc -workers 4 -metadir /tmp/habu-tlc -config spec/HttpServePassed.cfg spec/HttpServe.tla
+~/.agents/bin/tlc-neubau spec HttpServe.cfg HttpServe.tla -workers auto -lncheck final
+~/.agents/bin/tlc-neubau spec HttpServePassed.cfg HttpServe.tla -workers auto -lncheck final
 ```
 
 A pass ends "Model checking completed. No error has been found."
 
-Five mutants, each a change to one or two actions, must fail: Swap before
+Eight mutants, each a change to one or two actions, must fail: Swap before
 Drain, the listener swapping ENDED before it drains the waker, violates
 EndedReaped, a record pushed between the two waiting on ENDED with its wake
 drained; End and StopReap closing without the CAS on `live` violate
@@ -1769,7 +1780,12 @@ ClosedOnce; StopCall reading the count of started tasks, before the listener
 has left, violates NoAcceptAfterStop; the listener freeing a task before it
 joins it violates JoinFree; the task opening its queue after its first
 STOPPING? read, not before it, violates NoLostWake, STOP's wake dropped
-between the read and the park.
+between the read and the park. BindCall leaving the socket unopened violates
+BoundHeld, and BindCall enabled while stopping violates it in both configs, a
+STOP under way in a bound run; StartCall from bound giving back the socket,
+which Bind binds again, violates PortKept in HttpServe.cfg, and
+HttpServePassed.cfg cannot fail PortKept, since PassedOpen keeps the socket
+open.
 
 ## WsSocket
 

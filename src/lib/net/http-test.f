@@ -176,12 +176,14 @@ $2E constant DOT-BYTE
 
 TYPED-VARIABLE CFG HTTP:config
 
-: SERVE-ON ( n n n -- )
+: CONFIG! ( n n n -- )
    {: address:n port:n idle:n :}
    address CFG HTTP-CONFIG:ADDRESS !
    port CFG HTTP-CONFIG:PORT !
-   idle >MS CFG HTTP-CONFIG:IDLE !
-   CFG HTTP:START ;
+   idle >MS CFG HTTP-CONFIG:IDLE ! ;
+
+: SERVE-ON ( n n n -- )
+   CONFIG! CFG HTTP:START ;
 
 CAST: BLEN>N ( NUM:byte-len -- n )
 
@@ -3760,6 +3762,76 @@ TASK:MIN-STACK TASK:TASK FLOOD-TASK
    0 HTTP:BODY-TIMEOUT! ;
 
 
+: EADDRINUSE ( -- n ) HB-TARGET-MACOS? if 48 else 98 then ;
+
+
+\ True when a bind of the loopback port fails with EADDRINUSE; one that
+\ succeeds is closed.
+: PORT-HELD? ( n -- bool ) {: port:n :}
+   LOOPBACK TCP4:ADDRESS port TCP4:PORT TCP4:BIND
+   MATCH TCP4:bind-result
+      bound OF TCP4:CLOSE-LISTENER DROP-TCP-STATUS false ENDOF
+      failed OF TCP4:ERRNO>N EADDRINUSE = ENDOF
+   ;MATCH ;
+
+
+: STATE-SAID ( str -- ) HTTP:E-STATE REASON:TEXT$ swap T$= ;
+
+
+: SOCKET-SAID ( str -- ) HTTP:E-SOCKET REASON:TEXT$ swap T$= ;
+
+
+\ The rejection of a START after BIND whose config names port n + 1.
+: UNFIT-SAID ( n -- ) {: port:n :}
+   SB-RESET s" HTTP:START after HTTP:BIND: expected the bound 127.0.0.1:" SB-APPEND
+   port FMT:SB-U  s" , or its address with port 0, found 127.0.0.1:" SB-APPEND
+   port 1+ FMT:SB-U  s" ; give START the address and port BIND took, or port 0" SB-APPEND
+   SB$ SOCKET-SAID ;
+
+
+\ BIND holds the port 0 chose until START serves it or STOP closes it, and is
+\ rejected on a run that is not idle, naming that run.
+: BIND-CASES ( -- )
+   LOOPBACK 0 FAR-MS CONFIG!
+   CFG HTTP:BIND
+   HTTP:PORT {: chose:n :}
+   s" BIND chooses a port and serves nothing" T-LABEL
+   chose 0 > TTRUE
+   HTTP:RUNNING? TFALSE
+   s" a second BIND is rejected, naming the bound run" T-LABEL
+   [: CFG HTTP:BIND ;] HTTP:E-STATE TTHROWSQ
+   s" HTTP:BIND: expected an idle server, found a bound one; call HTTP:STOP before binding again"
+   STATE-SAID
+   s" another bind of the port BIND holds fails with EADDRINUSE" T-LABEL
+   chose PORT-HELD? TTRUE
+   s" START after BIND naming another port is rejected, and the run stays bound" T-LABEL
+   LOOPBACK chose 1+ FAR-MS CONFIG!
+   [: CFG HTTP:START ;] HTTP:E-SOCKET TTHROWSQ
+   chose UNFIT-SAID
+   HTTP:RUNNING? TFALSE
+   chose PORT-HELD? TTRUE
+   LOOPBACK 0 FAR-MS CONFIG!
+   CFG HTTP:START
+   s" START serves the port BIND chose" T-LABEL
+   HTTP:PORT chose T=
+   s" GET" s" /api/ping" FETCH 200 T=
+   s" BIND while serving is rejected, naming the running run" T-LABEL
+   [: CFG HTTP:BIND ;] HTTP:E-STATE TTHROWSQ
+   s" HTTP:BIND: expected an idle server, found a running one; call HTTP:STOP before binding again"
+   STATE-SAID
+   HTTP:STOP
+   HTTP:KILLED-TASKS 0 T=
+   ROOT$ HTTP:STATIC-ROOT
+   CFG HTTP:BIND
+   HTTP:PORT {: again:n :}
+   HTTP:STOP
+   s" STOP after BIND alone closes the socket and empties the static tree" T-LABEL
+   HTTP:RUNNING? TFALSE
+   again PORT-HELD? TFALSE
+   HTTP:STATIC-COUNT 0 T=
+   T-LABEL-CLEAR ;
+
+
 \ An idle bound past what a deadline's nanoseconds hold still lets STOP wait out
 \ a task held in its handler until the stop is raised.
 : SATURATED-STOP-CASE ( -- )
@@ -5320,6 +5392,7 @@ HB-TARGET-LINUX? 0= [if]
    HB-TARGET-LINUX? if BROKEN-LISTENER-CASE then
    REJECTED-LISTEN-CASE
    SETUP-REJECTION-CASE
+   BIND-CASES
    PASSED-CASES
    RES @ VEC:DELETE
    ROOT$ FS:REMOVE-TREE ;
