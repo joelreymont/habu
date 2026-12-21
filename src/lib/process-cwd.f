@@ -20,7 +20,7 @@ create PROC-CWDZ-BUF PROCESS:PATHZ-CAP SCRATCH-ALLOT
 public
 
 : CWDZ ( str -- ^u8 ) {: s:str :}
-   s STR:LEN 0 <= if E-PROC-OUTPUT throw then
+   s STR:LEN 0= if E-PROC-OUTPUT throw then
    s PROC-CWDZ-BUF PROCESS:PATHZ-CAP >LEN PROCESS:ZCOPY ;
 
 : ARGV-ENV-CWD-RESET ( -- )
@@ -54,7 +54,7 @@ public
 : RUN-ARGV-ENV-CWD-CAPTURE ( str str ^u8 len ^u8 len ms -- result<pcap:captured,pcap:failed> )
    {: path:str cwd:str out:^ outcap err:^ errcap timeout :}
    [: path PROC-ARGV-CHECK-PATH
-      cwd STR:LEN 0 <= if E-PROC-OUTPUT throw then
+      cwd STR:LEN 0= if E-PROC-OUTPUT throw then
       outcap errcap PROCESS:CAPTURE-CHECK-CAPS
       path PROC-ARGV-PREPARE PROC-ENV-PREPARE
       cwd CWDZ
@@ -67,7 +67,7 @@ public
 : RUN-ARGV-ENV-CWD-STDIN-CAPTURE ( str str str ^u8 len ^u8 len ms -- result<pcap:captured,pcap:failed> )
    {: path:str cwd:str in:str out:^ outcap err:^ errcap timeout :}
    [: path PROC-ARGV-CHECK-PATH
-      cwd STR:LEN 0 <= if E-PROC-OUTPUT throw then
+      cwd STR:LEN 0= if E-PROC-OUTPUT throw then
       in STR:LEN PROCESS:CAPTURE-CHECK-STDIN
       outcap errcap PROCESS:CAPTURE-CHECK-CAPS
       path PROC-ARGV-PREPARE PROC-ENV-PREPARE
@@ -81,7 +81,7 @@ public
 : RUN-ARGV-ENV-CWD-STDIN-CAPTURE-OUTCOME ( str str str ^u8 len ^u8 len ms -- len len PROCESS:ending )
    {: path:str cwd:str in:str out:^ outcap err:^ errcap timeout :}
    [: path PROC-ARGV-CHECK-PATH
-      cwd STR:LEN 0 <= if E-PROC-OUTPUT throw then
+      cwd STR:LEN 0= if E-PROC-OUTPUT throw then
       in STR:LEN PROCESS:CAPTURE-CHECK-STDIN
       outcap errcap PROCESS:CAPTURE-CHECK-CAPS
       path PROC-ARGV-PREPARE PROC-ENV-PREPARE

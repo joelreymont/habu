@@ -371,7 +371,7 @@ public
 \ so the fact can only reject a claim, never grant one wrongly.
 : WATCH+ ( str -- watch ) {: s:str :}
    WATCH-N @ WATCH-CAP >= if E-PTY-CAPACITY throw then
-   s STR:LEN 0 <= s STR:LEN NEEDLE-CAP > or if E-PTY-CAPACITY throw then
+   s STR:LEN 0= s STR:LEN NEEDLE-CAP > or if E-PTY-CAPACITY throw then
    WATCH-N @ {: w:n :}
    s STR:DATA  NEEDLE w NEEDLE-CAP * +  s STR:LEN BYTE-COPY
    s STR:LEN w NEEDLE-LEN-AT !

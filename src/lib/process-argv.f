@@ -86,7 +86,7 @@ public
    then ;
 
 : PROC-ARGV-PREPARE ( str -- ^u8 ^^u8 ) {: path:str :}
-   path STR:LEN 0 <= if E-PROC-OUTPUT throw then
+   path STR:LEN 0= if E-PROC-OUTPUT throw then
    path PROCESS:PATHZ {: pathz:^ :}
    pathz 0 >IDX PROC-ARGV-SLOT !
    NULL-PTR PROC-ARGV-N @ COUNT>N 1+ >IDX PROC-ARGV-SLOT !
@@ -100,7 +100,7 @@ public
    PROC-SPAWN-ARGV-IO PROCESS:WAIT PROCESS:STATUS>RC PROCESS:RC>RESULT ;
 
 : PROC-ARGV-CHECK-PATH ( str -- ) {: path:str :}
-   path STR:LEN 0 <= if E-PROC-OUTPUT throw then
+   path STR:LEN 0= if E-PROC-OUTPUT throw then
    path STR:LEN PROCESS:PATHZ-CAP >= if E-PROC-OUTPUT throw then ;
 
 : PROC-SPAWN-ARGV-CAPTURE ( ^u8 ^a -- ) {: pathz:^ argv:^ :}

@@ -138,7 +138,7 @@ public
 \ its first NUL, so a NUL would make a shorter name of it.
 : PROC-ENV-CHECK-NAME ( str -- )
    {: s:str :}
-   s STR:LEN 0 <= if E-PROC-ENV throw then
+   s STR:LEN 0= if E-PROC-ENV throw then
    0 begin dup s STR:LEN < while
       dup s STR:DATA + c@ dup PROC-ENV-EQUAL = swap 0= or if E-PROC-ENV throw then
       1+
@@ -146,7 +146,7 @@ public
 
 
 : PROC-ENV-CHECK-ENTRY ( str -- ) {: s:str :}
-   s STR:LEN 0 <= if E-PROC-ENV throw then
+   s STR:LEN 0= if E-PROC-ENV throw then
    s PROC-ENV-HAS-EQUAL? 0= if E-PROC-ENV throw then ;
 
 : PROC-ENV-STORE-Z ( str -- ^u8 ) {: s:str :}

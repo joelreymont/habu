@@ -317,7 +317,7 @@ private
 
 : CWD-CHECK ( str -- )
    {: s:str :}
-   s STR:LEN 0 <= if
+   s STR:LEN 0= if
       REASON:OPEN  s" the working directory path is empty" REASON:APPEND
       E-PROC-PATH REASON:STOP
    then

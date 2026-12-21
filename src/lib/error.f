@@ -685,7 +685,7 @@ generates: FAULT ( -- n )
 -2502 s" a child process or a wait on it ran past its deadline" ERROR:CODE E-PROC-TIMEOUT
 -2503 s" a child's pipe, descriptor or poll could not be set up or read, or a pid or copied argument is out of range" ERROR:CODE E-PROC-OUTPUT
 -2504 s" a child wrote more to its stdout than the capture holds" ERROR:CODE E-PROC-STDOUT-CAPACITY
--2505 s" an environment name, entry or index is malformed: negative, empty, a name holding `=` or a 0 byte, an entry with no `=` after its first byte, or too large to store" ERROR:CODE E-PROC-ENV
+-2505 s" an environment name, entry or index is malformed: a negative index, an empty name or entry, a name holding `=` or a 0 byte, an entry with no `=` after its first byte, or too large to store" ERROR:CODE E-PROC-ENV
 -2506 s" a program or directory path is empty, too long, or names no executable" ERROR:CODE E-PROC-PATH
 -2508 s" a pseudoterminal target scope's body handed back a handle other than the one it was given" ERROR:CODE E-PROC-PTY-HANDLE
 -2510 s" the caller's borrowed cancellation fd became ready" ERROR:CODE E-PROC-CANCELLED

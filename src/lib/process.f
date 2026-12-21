@@ -1082,7 +1082,7 @@ ENUM phase running draining ended ;ENUM
 \ drain takes the stdout and stderr limits; a throwing capture throws
 \ E-PROC-TIMEOUT at the deadline, any other records it.
 : RUN-MACHINE ( str [ n n -- ] bool -- ) {: in:str drain throws:bool :}
-   in STR:LEN 0 <= if IN-W CLOSE-CELL then
+   in STR:LEN 0= if IN-W CLOSE-CELL then
    WATCH-START
    TICK-START
    begin dup ENDED? 0= while

@@ -293,7 +293,7 @@ create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
 \ two sinks; a child's capture is GT-RUN.
 : GT-CAPTURE-ACTION ( [ -- ] str [ n -- ^u8 ] [ n -- ^u8 ] -- len len n )
    {: q dir:str out err :}
-   dir STR:LEN 0 <= if E-FS-PATH throw then
+   dir STR:LEN 0= if E-FS-PATH throw then
    GT-CAP-ENTER
    q dir out err [: GT-CAP-RUN ;] [: GT-CAP-LEAVE ;] finally ;
 

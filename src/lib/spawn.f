@@ -203,7 +203,7 @@ CAST: >CWD-CELL ( ^n -- ^nullable<u8> )
 
 : SET-CWD ( ^n str -- ^n str )
    {: h:^ dir:str :}
-   dir STR:LEN 0 <= if
+   dir STR:LEN 0= if
       REASON:OPEN  s" the child's working directory path is empty" REASON:APPEND
       E-PROC-PATH REASON:STOP
    then
