@@ -11,7 +11,11 @@ require src/lib/task.f
 require src/lib/time.f
 require src/lib/vector.f
 require src/lib/heap.f
+require src/lib/fs.f
+require src/lib/fs-mutate.f
+require src/lib/log.f
 require src/lib/test/assert.f
+require src/lib/test/stderr.f
 require src/lib/test-fsm.f
 require src/lib/net/curl.f
 require src/lib/net/http-arena.f
@@ -226,6 +230,7 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
 300 constant QUIET-MS               \ no attempt in it: under the first pause
 1000 constant PAUSE-MS              \ the request's first pause
 1000 constant LATE-MS               \ the run's deadline in the pace's late case
+3000 constant CUT-MS                \ ... and in the pause's: past a loaded connection
 600000 constant LONG-PAUSE-MS       \ a first pause or spacing far past it
 
 : STATUS-OK ( TCP4:status -- )
@@ -346,14 +351,14 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
    s" a request stopped in its pause makes no second attempt" T-LABEL
    again TFALSE ;
 
-\ ASK-RUN, with DEADLINE-MS for its deadline, asking a host that closes the
+\ ASK-RUN, with CUT-MS for its deadline, asking a host that closes the
 \ connection at once: the code its request ended with and whether a second
 \ attempt arrived. The deadline counts from before the attempt, which a loaded
-\ host may take over a second to connect, so it is DEADLINE-MS, not LATE-MS.
+\ host may take over a second to connect, so it is CUT-MS, not LATE-MS.
 : LATE-PAUSE ( -- n bool )
    LISTENER {: lis:TCP4:listener :}
    RUN-OPEN ASK-RUN !
-   ASK-RUN @ [: 0 PACING!  DEADLINE-MS DEADLINE! ;] IN-RUN
+   ASK-RUN @ [: 0 PACING!  CUT-MS DEADLINE! ;] IN-RUN
    [: ASKING ;] ASK-TASK TASK:ACTIVATE
    lis TAKEN TCP4:CLOSE STATUS-OK
    ASK-TASK JOINED {: code:n :}
@@ -361,13 +366,37 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
    lis ASK-CLOSE
    code again ;
 
+create CUT-LOG PATH-CAP allot     \ the file LATE-PAUSE-CASE's fd 2 goes to
+variable CUT-LOG-U
+create CUT-TEXT 4096 allot        \ ... and its text, read back
+
+: CUT-LOG$ ( -- str )   CUT-LOG CUT-LOG-U @ >str ;
+
+: CUT-LOG-MAKE ( -- )
+   s" scrape-cut" FS:MKTEMP-DIR {: dir:str :}
+   dir FS:CLEANUP-TREE+
+   dir s" stderr.txt" CUT-LOG FS:JOIN-PATH CUT-LOG-U ! ;
+
+\ How often run.f's debug line for a pause the deadline cuts short is in
+\ CUT-LOG.
+: CUT-LINES ( -- n )
+   CUT-LOG$ CUT-TEXT 4096 FS:READ-ALL {: len:n :}
+   CUT-TEXT len >str s" pausing until the run's deadline" STR:COUNT-SUB ;
+
 \ A host that closes the connection at once, under a first pause far past the
-\ run's deadline: the deadline ends the pause, and the request ends late.
+\ run's deadline: the deadline ends the pause, and the request ends late. The
+\ pause's debug line shows it was the pause the deadline cut short, not the
+\ attempt, which a loaded host may make outlast CUT-MS.
 : LATE-PAUSE-CASE ( -- )
    LONG-PAUSE-MS FIRST-PAUSE-MS !
-   [: LATE-PAUSE ;] [: PAUSE-MS FIRST-PAUSE-MS ! ;] finally {: code:n again:bool :}
+   CUT-LOG-MAKE  CUT-LOG$ STDERR:CAPTURE
+   [: LOG:DEBUG LOG:LEVEL!  LATE-PAUSE ;]
+   [: LOG:INFO LOG:LEVEL!  STDERR:;CAPTURE  PAUSE-MS FIRST-PAUSE-MS ! ;] finally
+   {: code:n again:bool :}
    s" a deadline ends a request in its pause late" T-LABEL
    code E-DEADLINE T=
+   s" the deadline cuts the request's pause short, not its attempt" T-LABEL
+   CUT-LINES 1 T=
    s" a request ended late in its pause makes no second attempt" T-LABEL
    again TFALSE ;
 

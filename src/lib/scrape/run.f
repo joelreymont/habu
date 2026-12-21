@@ -1019,13 +1019,20 @@ ENUM pause-end go stop ;ENUM
    r REQUEST-BUSY @ if construct try-end not-now exit then
    construct try-end answered ;
 
+\ A pause the run's deadline cuts short, at debug, before it waits.
+: CUT-PAUSE-LINE ( -- )
+   LOG:DEBUG s" fetch" LOG:LINE
+   s" request " LOG:TEXT+  LAST-REQUEST$ LOG:TEXT+
+   s"  pausing until the run's deadline" LOG:TEXT+  LOG:;LINE ;
+
 \ The pause waited out unless a HALT ends it, and never past the run's
-\ deadline: a pause the deadline cuts short goes on to the pace, whose
-\ deadline read (PACED) ends the request late.
+\ deadline: a pause the deadline cuts short is logged (CUT-PAUSE-LINE) and
+\ goes on to the pace, whose deadline read (PACED) ends the request late.
 : ONWARD ( ^request -- pause-end )
-   REQUEST-WAIT @ NS-PER-MS * TIME:MONO-NS + BY-DEADLINE HALTED-BEFORE? if
-      construct pause-end stop exit
-   then
+   REQUEST-WAIT @ NS-PER-MS * TIME:MONO-NS + {: end:n :}
+   end BY-DEADLINE {: at:n :}
+   at end < if CUT-PAUSE-LINE then
+   at HALTED-BEFORE? if construct pause-end stop exit then
    construct pause-end go ;
 
 : SPEND-TRY ( ^request -- )
