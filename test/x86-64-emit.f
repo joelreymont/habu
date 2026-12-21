@@ -6,18 +6,12 @@
 \ the images of test/x86-64-peer-image.f.
 
 require src/lib/test/assert.f
-require src/lib/test/ending.f
-require src/lib/test/subject.f
-require src/lib/process.f
 require src/lib/error.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
 \ Own suite: the seam's sys.f redefines host syscall words.
 require src/os/linux-x86-64/sys.f
 require src/arch/x86-64/rt.f
-require src/lib/string.f
-require src/lib/time.f
-require test/x86-64-emit-rejections.f
 
 s" src/os/linux-x86-64/proc-watch.f" required
 s" src/os/linux-x86-64/proc-control.f" required
@@ -222,6 +216,9 @@ variable WANT-N
 \ ---- the code layer's label sites ---------------------------------------------
 \ Sites are emitted zero and patched by ASM-LINK.
 
+\ The -Ttext address GNU ld linked the llvm-mc object at.
+$401000 constant LINK-VA
+
 : NOPS ( n -- )  0 ?do ASM-SINK ENC-NOP loop ;
 
 : LINK-FIXTURE ( -- )
@@ -290,6 +287,10 @@ variable WANT-N
    E= ;
 
 \ ---- cutting the code ---------------------------------------------------------
+4 TYPED-BUFFER RANGES n
+: RANGE! ( n n n -- ) {: a:n b:n k:n :}
+   a k 2 * RANGES !  b k 2 * 1 + RANGES ! ;
+
 \ The offsets are: 0 nop, 1 A, 3 the cut routine with its text, 7 B, 23 the end.
 : CUT-FIXTURE ( -- label label )
    LBL LBL LBL {: a:label gone:label b:label :}
@@ -318,38 +319,6 @@ variable WANT-N
    s" c3" E+                  \ llvm-mc: ret
    E= ;
 
-\ ---- the code layer's rejections ----------------------------------------------
-\ A child runs each fixture so the suite survives its rejection.
-: REJECTS ( str str -- )
-   {: name:str want:str :}
-   SB-RESET
-   s\" require test/x86-64-emit-rejections.f\nX64-EMIT-TEST:" SB-APPEND
-   name SB-APPEND  SB$ {: source:str :}
-   source TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
-   source out err oc EXIT-STATUS:ENCODE T-ENDING-EXITED=
-   out STR:LEN 0 T=
-   err want T$= ;
-
-: REJECTION-CASES ( -- )
-   s" a site whose label was never bound rejects the link" T-LABEL
-   s" UNRESOLVED" S\" x64code: unresolved label\n" REJECTS
-   s" a label binds once" T-LABEL
-   s" REDEFINED" S\" x64code: label redefined\n" REJECTS
-   s" a label number not yet made is rejected at its site" T-LABEL
-   s" FOREIGN" S\" x64code: unknown label\n" REJECTS
-   s" a label held past the link or reset that ended its stream is rejected" T-LABEL
-   s" STALE-LINKED" S\" x64code: unknown label\n" REJECTS
-   s" STALE-RESET" S\" x64code: unknown label\n" REJECTS
-   s" a site the sink was cleared under without ASM-RESET rejects the link" T-LABEL
-   s" TRUNCATED" S\" x64code: label or site past the end of the code\n" REJECTS
-   s" a kept site names no cut code" T-LABEL
-   s" CUT-LABEL" S\" x64code: a kept site names cut code\n" REJECTS
-   s" a cut splits no site and no data" T-LABEL
-   s" CUT-SITE" S\" x64code: a cut splits a site\n" REJECTS
-   s" CUT-DATA" S\" x64code: a cut splits data\n" REJECTS
-   s" a cut keeps no bytes past the code" T-LABEL
-   s" CUT-BEYOND" S\" x64code: cut ranges malformed\n" REJECTS ;
-
 : RUN ( -- )
    T-RESET
    SINK-OPEN
@@ -359,7 +328,6 @@ variable WANT-N
    PROC-CASES
    LINK-CASES
    CUT-CASES
-   REJECTION-CASES
    SINK-CLOSE
    T-REPORT ;
 

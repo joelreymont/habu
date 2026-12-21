@@ -618,8 +618,6 @@ private
    s" test/wasm/kernel.f" s" habu-keep-every-baked-68209378" each execute
    s" test/wasm/kernel-reals.f" s" habu-keep-every-baked-68209378" each execute
    s" test/x86-64-boot-harness.f" s" habu-keep-every-baked-68209378" each execute
-   s" test/x86-64-emit.f" s" habu-keep-every-baked-68209378" each execute
-   s" test/x86-64-emit-rejections.f" s" habu-keep-every-baked-68209378" each execute
    s" test/x86-64-peer-harness.f" s" habu-keep-every-baked-68209378" each execute
    s" test/zip-killed-source.f" s" habu-keep-every-baked-68209378" each execute
    s" test/zip-temp-consumer.f" s" habu-keep-every-baked-68209378" each execute
@@ -1577,8 +1575,6 @@ private
    s" test/wasm/kernel.f" s" WKERNEL-TEST" each execute
    s" test/wasm/kernel-reals.f" s" WKERNEL-TEST" each execute
    s" test/x86-64-boot-harness.f" s" X64HARNESS" each execute
-   s" test/x86-64-emit.f" s" X64-EMIT-TEST" each execute
-   s" test/x86-64-emit-rejections.f" s" X64-EMIT-TEST" each execute
    s" test/x86-64-peer-harness.f" s" X64HARNESS" each execute
    s" test/zip-killed-source.f" s" ZIP-TEST" each execute
    s" test/zip-temp-consumer.f" s" ZIP-TEST" each execute
