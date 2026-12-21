@@ -50,15 +50,18 @@
 (* waits for every handshake inside ACCEPT and, until the deadline, for    *)
 (* every call, and drops each call still queued (DROP-QUEUED).             *)
 (*                                                                         *)
-(* Bounds: two sockets, two messages each, one restart, and a halt of      *)
-(* the first socket's task only. A handler call that fails shuts the       *)
-(* socket under 1011, a phase change the peer's PeerEnd stands for.        *)
+(* Bounds: two sockets, Msgs messages each (two in WsSocket.cfg, one in    *)
+(* WsSocket-live.cfg), one restart, and a halt of the first socket's task  *)
+(* only. A handler call that fails shuts the socket under 1011, a phase    *)
+(* change the peer's PeerEnd stands for.                                   *)
 EXTENDS Naturals, Sequences, FiniteSets
 
 Socks == 1..2
 (* A slot for every socket: SLOTS holds no count.                          *)
 Slots == Socks
-Msgs == 2
+(* The most messages read from each socket, `opened` and `closed` not      *)
+(* counted.                                                                *)
+CONSTANT Msgs
 MaxStarts == 2
 (* The sockets whose task a halt may end.                                  *)
 Halts == {1}

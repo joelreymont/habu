@@ -1903,26 +1903,33 @@ call is run or its socket retired; that no wake goes to an ended task
 or retired or the I/O task has left (TaskEnds). A socket's task, the I/O
 task's own steps, a closing socket's timer and a claimed START or STOP are
 weakly fair; a connection's arrival, the peer, the sender, a halt and STOP's
-deadline are not. The bounds are two sockets, two messages each, one restart
-and a halt of the first socket's task: 1,473,080 distinct states of 6,352,721
-generated, depth 56.
+deadline are not. The bounds are two sockets, one restart and a halt of the
+first socket's task, with two messages each for the invariants
+(`WsSocket.cfg`: 1,473,080 distinct states of 6,352,721 generated, depth 56)
+and one each for ClosedTold, NoLostWake and TaskEnds (`WsSocket-live.cfg`:
+599,512 distinct states of 2,491,429 generated, depth 48); all of them at two
+messages come near `tlc-neubau`'s 300 s limit.
 
 Check it from the repository root:
 
 ```sh
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WsSocket.cfg spec/WsSocket.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WsSocket-live.cfg spec/WsSocket.tla
 ```
 
 A pass ends "Model checking completed. No error has been found."
 
-Four mutants must fail: the I/O task waking the socket's task before it queues
-the call violates NoLostWake, the task taking that wake, waiting again, and
-the call then staying queued; the task reading the call outside LOCK, before
-it takes the call, violates OpenedFirst, `opened` copied again for the message
-queued after it; Cleanup retiring a slot without waking its runner violates
-TaskEnds, the task waiting for ever on a retired slot; and a halted task
-ending with its slot left as it was violates NoWakeToEnded, the slot naming an
-ended task.
+Five mutants must fail, each at one message too: the I/O task waking the
+socket's task before it queues the call violates NoLostWake, the task taking
+that wake, waiting again, and the call then staying queued; the task reading
+the call outside LOCK, before it takes the call, violates OpenedFirst,
+`opened` copied again for the message queued after it; Cleanup retiring a
+slot without waking its runner violates TaskEnds, the task waiting for ever
+on a retired slot; a halted task ending with its slot left as it was violates
+NoWakeToEnded, the slot naming an ended task; and a take that leaves the hint
+for the next wait to clear, posts meanwhile absorbed, violates NoLostWake,
+ClosedTold and TaskEnds. The first, third and fifth also deadlock, and TLC
+stops at the deadlock (exit 11) unless `-deadlock` turns that check off.
 
 ## AioRecords
 
