@@ -3,8 +3,10 @@
 \ line cannot leave a spec pointing past it unseen. A citation is
 \ `WORD path:N` or `WORD path:N-M`, on one line of the spec: the path from the
 \ repository's root, WORD the token before it, one space apart, less a leading
-\ `(` or backquote, and a token on line N, the range's first, matched ignoring
-\ case and a `PKG:` prefix on either side; line M is in the file. One
+\ `(` or backquote, and a word of code on line N, the range's first: a token
+\ the source lexer (LINT-LEX) reads as a word there, never a comment's or a
+\ string literal's text, matched ignoring case, as the reader does, and a
+\ `PKG:` prefix on either side; line M is in the file. One
 \ citation per word: no bare `:N` and no comma list. A `:` before a digit
 \ starts a citation; its path is the bytes before it up to one no path holds.
 \ Zen's sources are cited by word and Zen path with no line (`OWN-JOINED in
@@ -27,6 +29,7 @@ require src/lib/vector.f
 require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
+require src/lib/source-lex.f
 require src/lib/test/assert.f
 require src/lib/test/runner.f
 
@@ -48,9 +51,8 @@ TYPED-VARIABLE BODY-LEN ^VEC:vector<n>  \ -1 for a path that names no file
 TYPED-VARIABLE WANT str              \ the word a walk looks for
 TYPED-VARIABLE PREV str              \ the token before the one a walk reads
 variable WANT#                       \ the line its citation names
-variable AT#                         \ the line the walk reads
-variable HIT                         \ that line holds WANT
-variable DEF                         \ ... right after a definer
+variable AT#                         \ the line of the walk's last hit, 0 for none
+variable DEF                         \ ... one right after a definer
 variable ON                          \ line WANT# holds WANT
 TYPED-VARIABLE DEFS ^VEC:vector<n>   \ the lines that define WANT
 TYPED-VARIABLE USES ^VEC:vector<n>   \ the other lines that hold WANT
@@ -111,31 +113,31 @@ TYPED-VARIABLE USES ^VEC:vector<n>   \ the other lines that hold WANT
    t s" +FIELD" STR:=CI or  t s" FSM:DEFINE" STR:=CI or
    t s" TYPED-VARIABLE" STR:=CI or ;
 
-: SEEN ( str -- ) {: t:str :}
-   t STR:LEN 0= if exit then
+\ The last hit's line, in DEFS or USES, and ON when it is line WANT#.
+: FLUSH ( -- )
+   AT# @ 0= if exit then
+   AT# @ WANT# @ = if true ON ! then
+   AT# @  DEF @ if DEFS else USES then @ VEC:PUSH !
+   0 AT# !  false DEF ! ;
+
+\ Token k: a hit on its line when it is a word spelling WANT, one right after
+\ a definer when the word before it is one.
+: SEEN ( n -- ) {: k:n :}
+   k LINT-LEX:KIND@ LINT-LEX:WORD <> if exit then
+   k LINT-LEX:TOKEN {: t:str :}
    t WANT @ SAME? if
-      true HIT !
+      k LINT-LEX:LINE@ AT# @ <> if FLUSH  k LINT-LEX:LINE@ AT# ! then
       PREV @ DEFINER? if true DEF ! then
    then
    t PREV ! ;
 
-\ Whether the line holds WANT as a token (HIT), right after a definer (DEF).
-: SCAN-LINE ( str -- )
-   false HIT !  false DEF !  s" " PREV !
-   STR:SPACE [: SEEN ;] STR:EACH-SPLIT ;
-
-: WEIGH ( str -- )
-   1 AT# +!
-   SCAN-LINE
-   HIT @ 0= if exit then
-   AT# @ WANT# @ = if true ON ! then
-   AT# @  DEF @ if DEFS else USES then @ VEC:PUSH ! ;
-
-\ Reads the file for the word: ON, DEFS and USES.
-: WALK ( str str n -- )
-   WANT# !  WANT !
-   0 AT# !  false ON !  DEFS @ 0 VEC:RESIZE  USES @ 0 VEC:RESIZE
-   10 [: WEIGH ;] STR:EACH-SPLIT ;
+\ Reads the file's words for the word: ON, DEFS and USES.
+: WALK ( str str n -- ) {: s:str w:str n:n :}
+   n WANT# !  w WANT !  s" " PREV !
+   0 AT# !  false DEF !  false ON !  DEFS @ 0 VEC:RESIZE  USES @ 0 VEC:RESIZE
+   s LINT-LEX:SOURCE
+   LINT-LEX:COUNT 0 ?do i SEEN loop
+   FLUSH ;
 
 \ ---- a citation --------------------------------------------------------------
 
@@ -339,7 +341,7 @@ public
    TEXT @ VEC:DELETE  MSG @ VEC:DELETE  KEYS @ VEC:DELETE  BODIES @ VEC:DELETE
    KEY-AT @ VEC:DELETE  KEY-LEN @ VEC:DELETE
    BODY-AT @ VEC:DELETE  BODY-LEN @ VEC:DELETE
-   DEFS @ VEC:DELETE  USES @ VEC:DELETE
+   DEFS @ VEC:DELETE  USES @ VEC:DELETE  LINT-LEX:RELEASE
    T-REPORT ;
 
 MAIN

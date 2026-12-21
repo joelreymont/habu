@@ -132,7 +132,7 @@ Reap ==
     /\ UNCHANGED <<parent, stopped, writers, r, g, orphan>>
 
 \* REAPER-STOP closes P's end at any step: the gate pool stops while C runs,
-\* after its end pipe closes or a step throws (ended test/gate-pool.f:38-50,
+\* after its end pipe closes or a step throws (ended test/gate-pool.f:532,
 \* GT-POOL-REAPER-END test/gate-pool.f:593-611). Its wait for R is Ends.
 Stop ==
     /\ parent = "live" /\ ~stopped
@@ -149,7 +149,7 @@ Die ==
     /\ UNCHANGED <<stopped, r, g, orphan>>
 
 \* DRAIN reads end of file. A read fails at no other time: every handler
-\* the engine installs restarts read (BPOLL src/habu/habu1.f:864-866).
+\* the engine installs restarts read (BPOLL src/habu/habu1.f:869).
 Eof ==
     /\ r = "waiting" /\ (writers = {} \/ Mutant = "readfail")
     /\ r' = "walking"
@@ -178,7 +178,7 @@ Next ==
 \* SIGHUP (BLOCK-HUP src/lib/process-reaper.f:82) and the stop signals
 \* (BLOCK-STOPS src/lib/process-reaper.f:87), so nothing holds it. P, G
 \* and C's own life owe nothing. An exec, or a member asleep uninterruptibly
-\* (asleep src/lib/process-tree.f:81-84), that never returns holds R.
+\* (asleep src/lib/process-tree.f:926), that never returns holds R.
 Fairness ==
     /\ WF_vars(Exec) /\ WF_vars(FailBeforeExec)
     /\ WF_vars(Eof) /\ WF_vars(Walk)

@@ -58,7 +58,7 @@
 \* MODEL:CHAT waits runs ASK's finally, which charges the counts START
 \* cleared, and leaves the call started (a SERVE with nothing to take) or
 \* landed E-CANCELLED (a take that gives the transfer up),
-\* SERVE src/lib/net/model.f:112-121. SETTLING's MARKED is
+\* SERVE src/lib/net/model.f:6997. SETTLING's MARKED is
 \* MODEL:CANCEL src/lib/net/model.f:6933
 \* (CANCEL-LOCKED src/lib/net/model.f:6795): an idle call is clear, a
 \* started one marked, a landed one either; AWAITED lands a marked call

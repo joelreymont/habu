@@ -1325,8 +1325,8 @@ between opening its queue and storing it, violates ReleaseEnds.
 ## TaskPark
 
 `TaskPark.tla` models one task's park, the hint cell beside it, its owner and
-the tasks that wake it (`park src/lib/task.f:375-490`, the park machine; the
-cell is `TCB.HINT src/habu/task-abi.f:64`, or `MAIN-HINT` for the main
+the tasks that wake it (`PARK-NONE src/lib/task.f:400-490`, the park machine;
+the cell is `TCB.HINT src/habu/task-abi.f:64`, or `MAIN-HINT` for the main
 thread). The cell is NONE (no park), OWED (no park, a hint owed), LIVE (the
 park, no hint) or HINTED (one hint outstanding). A waker
 (`TASK-WAKE src/lib/task.f:484-490`; `HALT src/lib/task.f:1526-1529`) changes
@@ -2156,8 +2156,8 @@ program started as habu-reaper
 `ROUTED src/habu/main.f:408-409`), reads the pipe until end of file
 (`DRAIN src/lib/process-reaper.f:55-56`), then kills every process in its
 group, each with its tree
-(`PROC-TREE:KILL-PEERS src/lib/process-tree.f:1532`, a peer
-`WALK src/lib/process-tree.f:19-21`), and exits. End of file comes once no
+(`PROC-TREE:KILL-PEERS src/lib/process-tree.f:1532`, a peer walk
+`WALK-PEERS src/lib/process-tree.f:1035`), and exits. End of file comes once no
 process holds the write end: the parent gives its end up by
 `REAPER-STOP src/lib/process-reaper.f:147-150` or by dying, SIGKILL included.
 On Linux the spawn is clone(CLONE_VM | CLONE_VFORK | SIGCHLD) with no
@@ -2175,7 +2175,7 @@ group with no copy, one step (`Fused`). The child forks, may call setsid and
 leave the group, and ends; the grandchild may call setsid and leave the
 group, and ends. The parent reaps an exited child while it lives, may stop
 the reaper at any step, as the gate pool does after its end pipe closes or a
-step throws while the child may run (`ended test/gate-pool.f:38-50`,
+step throws while the child may run (`ended test/gate-pool.f:532`,
 `GT-POOL-REAPER-END test/gate-pool.f:593-611`), and may die at any step;
 init, or the subreaper the child is handed to, reaps an exited child of a
 dead parent.
@@ -2190,7 +2190,7 @@ or stopped parent leads to the reaper done, so REAPER-STOP's wait ends (Ends).
 The child's exec or failure and the reaper's steps are weakly fair: the reaper
 blocks SIGHUP (`BLOCK-HUP src/lib/process-reaper.f:82`) and the stop signals
 (`BLOCK-STOPS src/lib/process-reaper.f:87`). An exec, or a member asleep
-uninterruptibly (`asleep src/lib/process-tree.f:81-84`), that never returns
+uninterruptibly (`asleep src/lib/process-tree.f:926`), that never returns
 holds the reaper. Left out are the walk itself, which `ProcTree.tla` models,
 and a walk cut off under Yama ptrace_scope 1; the reaper's own start; the reaper
 killed or stopped, as by a signal a member sends its own group, or exiting

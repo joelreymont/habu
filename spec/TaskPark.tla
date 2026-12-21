@@ -1,7 +1,7 @@
 ------------------------------ MODULE TaskPark ------------------------------
 (* A task's park, the hint cell beside it, its owner and the tasks that   *)
-(* wake it (park src/lib/task.f:375-490, the park machine). The park is a *)
-(* counting semaphore; the cell (TCB.HINT src/habu/task-abi.f:64, or      *)
+(* wake it (PARK-NONE src/lib/task.f:400-490, the park machine). The park *)
+(* is a counting semaphore; the cell (TCB.HINT src/habu/task-abi.f:64, or *)
 (* MAIN-HINT) is NONE (0), no park and no hint; OWED (1), no park and one *)
 (* hint owed to the owner's first wait; LIVE (2), the park live with no   *)
 (* hint; HINTED (3), one hint posted, its post in flight, or taken by a   *)

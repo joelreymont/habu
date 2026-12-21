@@ -826,7 +826,7 @@ RefusedFirst ==
 \* sessions, so it promises service only once crowding ends; that crowding
 \* ends is deployment's guarantee (on prod1 every service's role has a
 \* CONNECTION LIMIT within the server's max_connections), and otherwise the
-\* caller's deadline ends the wait (CONNECT-START src/lib/pg.f:29-30).
+\* caller's deadline ends the wait (CONNECT-START src/lib/pg.f:2079).
 Served == (<>[]~Crowding) =>
     \A b \in Borrowers : bst[b] = "waiting" ~> bst[b] # "waiting"
 
