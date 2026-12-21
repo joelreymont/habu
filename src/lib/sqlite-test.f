@@ -217,6 +217,12 @@ create HELD 3 allot
    other s" SELECT count(*) FROM u WHERE v = 10" COUNT 1 T=
    other SQLITE:CLOSE ;
 
+: IN-TX ( SQLITE:connection -- )
+   {: c:SQLITE:connection :}
+   c SQLITE:IN-TRANSACTION? TFALSE
+   c [: c SQLITE:IN-TRANSACTION? TTRUE ;] SQLITE:WITH-TRANSACTION
+   c SQLITE:IN-TRANSACTION? TFALSE ;
+
 \ ---- 3a: WITH-READ takes no write lock ------------------------------------
 
 : FAILING-READ ( SQLITE:connection -- )
@@ -275,7 +281,7 @@ create HELD 3 allot
 : ON-MAIN ( -- )
    MAIN$ SQLITE:OPEN {: c:SQLITE:connection :}
    c ROUND-TRIP c EMPTY-AND-COPY c TWO-STATEMENTS c WHOLE-TEXT
-   c REUSE c STATED c TX-ROLLBACK c TX-COMMIT
+   c REUSE c STATED c TX-ROLLBACK c TX-COMMIT c IN-TX
    [: c SWAPPED ;] SQLITE:E-HANDLE TTHROWSQ
    c SQLITE:CLOSE ;
 

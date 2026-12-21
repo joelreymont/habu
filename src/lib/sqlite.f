@@ -280,11 +280,14 @@ public
    s WHOLE
    s begin dup STR:LEN 0 > while c EXEC-NEXT repeat drop ;
 
-\ Rolls back the connection's transaction if one is open: SQLite may have
-\ rolled it back itself already, as it does on FULL.
+\ True while the connection has a transaction open, by SQLite's own answer: one
+\ SQLite rolled back itself, as it may on FULL, is no longer open.
+: IN-TRANSACTION? ( connection -- bool ) DB LIB-AUTOCOMMIT 0= ;
+
+\ Rolls back the connection's transaction if one is open.
 : ROLLBACK-OPEN ( connection -- )
    {: c:connection :}
-   c DB LIB-AUTOCOMMIT 0= if c s" ROLLBACK" EXEC then ;
+   c IN-TRANSACTION? if c s" ROLLBACK" EXEC then ;
 
 private
 
