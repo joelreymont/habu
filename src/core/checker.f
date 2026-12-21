@@ -2170,9 +2170,12 @@ variable FV   0 FV !   \ the next var id FRESH hands out
    s 2 * +    0 over !      \ 25 TVL
    s +        0 swap ! ;    \ 26 RVL
 
+SCRATCH{
+variable AGE-HW   \ one past the highest id FRESH minted since NEW, which a trial's restore of FV can sit below
+}SCRATCH
 : FRESH ( -- n )
    FV @ 1 + TV-ENSURE
-   FV @ dup TV-MINT  dup 1 + FV ! ;
+   FV @ dup TV-MINT  dup 1 + dup FV !  AGE-HW @ max AGE-HW ! ;
 
 \ Control-effect flags are append-only and later-wins. CTL-DEAD: a call has no
 \ normal continuation. CTL-THROW: a call may reach a catchable throw edge.
@@ -18480,11 +18483,16 @@ variable KEEP-PF     \ the highest proof handle it may hold
    TOP-ROW-AT @ ROW-KEPT <> IF EXIT THEN
    TOP-BASE-FRESH  KEEP-D @ 0 TOP-ROW-WRITE  ROW-BYTES TOP-ROW-AT ! ;
 
+\ An age is a value, not a stamp of a generation that moves on: one a check lowered would make
+\ the next check's var of that id look old, so BIND-OCC? would walk where it skips. NEW frees every id.
+: AGES-RESET ( -- )
+   AGE-P @ 0 AGE-HW @ ARENA-CELLS-ZERO  0 AGE-HW ! ;
+
 \ A kept row is written out before the pools it is in reset. The copy pairs and
 \ the window's tail name variables resetting FV releases, and dropping a pair
 \ reads its old term's link, so they go next.
 : NEW ( -- )
-   TOP-ROW-SPILL
+   TOP-ROW-SPILL  AGES-RESET
    0 CALL-FROM !  0 CALL-TO !
    0 COPIES-TO  0 WIN-TAIL !  0 FV ! 0 SPN ! 0 QEN ! 0 XEDGE-N ! 0 PTRN !  0 STLN !  0 FLOW-N !  0 FLOW-BASE !  LINKS-MOVED
    0 PLACES-N !  0 OPEN-RECS-N !
