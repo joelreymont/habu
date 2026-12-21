@@ -2723,7 +2723,7 @@ CAST: >FLAG ( ^n -- ^bool )
 : POLL-PASS ( ^u8 n n -- n bool ) {: fds:^ nfds deadline :}
    fds nfds ASSESS {: ready :}
    ready 0<> if ready true exit then
-   deadline TIME:LEFT MS>N MAX-POLL-MS min {: ms :}
+   deadline MAX-POLL-MS >MS TIME:DEADLINE min TIME:LEFT MS>N {: ms :}
    ms 0= if 0 true exit then
    fds nfds ARM-ALL {: e :}
    e 0= if ms WAIT-ARMED else e then {: why :}
@@ -2734,6 +2734,7 @@ CAST: >FLAG ( ^n -- ^bool )
 public
 \ poll(2) over n struct pollfd rows: a pipe end PIPE made waits for data or for its
 \ write in flight; a process HANDLE is ready once it ended; a file or device always is.
+\ A negative window waits without end, in passes of MAX-POLL-MS; 0 checks once.
 : POLL ( ^u8 n n -- n ) {: fds:^ nfds ms :}
    REAP
    ms >MS TIME:DEADLINE {: deadline :}

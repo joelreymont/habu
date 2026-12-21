@@ -377,13 +377,12 @@ TYPED-VARIABLE PFD pollfd
    count ;
 
 \ A window past MAX-POLL-MS, 2^32 ms, which Darwin's poll(2) int reads as 0,
-\ and TIME:FOREVER wait for a byte written later. A window of 0 or less checks
-\ once: an empty pipe answers 0, one holding a byte 1.
+\ and a negative one, TIME:FOREVER, wait for a byte written later. A window of
+\ 0 checks once: an empty pipe answers 0, one holding a byte 1.
 : POLL-WINDOWS ( -- )
    FD:PIPE-PAIR {: r:fd w:fd :}
    r w OS-FILE:MAX-POLL-MS 1+ 2 * POLL-LATE 1 T=
    r w TIME:FOREVER MS>N POLL-LATE 1 T=
-   r -1 POLL-FOR 0 T=
    r 0 POLL-FOR 0 T=
    w FD>N s" x" write 1 T=
    r -1 POLL-FOR 1 T=

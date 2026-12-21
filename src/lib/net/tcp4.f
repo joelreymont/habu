@@ -722,8 +722,8 @@ HB-TARGET-WINDOWS? 0= [if]
 
 
 \ Waits in the task's own AIO queue until the stream would answer a READ or
-\ the deadline passes, which is `idle`: at ms 0 or less it checks once, at
-\ TIME:FOREVER it waits with no deadline.
+\ the deadline passes, which is `idle`: at ms 0 it checks once, at a negative
+\ ms it waits with no deadline.
 : READABLE-WITHIN? ( connection ms -- ready-result )
    {: conn:connection timeout:ms :}
    conn CONNECTION>N timeout WAIT-READY ;
@@ -734,8 +734,8 @@ HB-TARGET-WINDOWS? 0= [if]
 
 
 \ The same wait for an arriving connection: `ready` means ACCEPT answers at
-\ once, `idle` that the deadline passed with the queue still empty; at ms 0 or
-\ less it checks once, at TIME:FOREVER it parks with no deadline.
+\ once, `idle` that the deadline passed with the queue still empty; at ms 0 it
+\ checks once, at a negative ms it parks with no deadline.
 : PENDING-WITHIN? ( listener ms -- ready-result )
    {: lis:listener timeout:ms :}
    lis LISTENER>N timeout WAIT-READY ;

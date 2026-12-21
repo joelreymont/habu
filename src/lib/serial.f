@@ -235,8 +235,8 @@ public
 
 \ Appends one available chunk of at most n bytes, possibly short; a zero-byte
 \ request transfers nothing at once. Any answer but `transferred` leaves COUNT
-\ as it was. Timeout is milliseconds: at 0 or less it checks once, at
-\ TIME:FOREVER it waits without end.
+\ as it was. Timeout is milliseconds: at 0 it checks once, at a negative one
+\ it waits without end.
 : READ ( handle ^VEC:vector<u8> NUM:byte-len ms -- io-result )
    {: handle:handle v:^ capacity:NUM:byte-len timeout:ms :}
    capacity BLEN>N 0= if capacity SERIAL-IO--RESULT:TRANSFERRED exit then

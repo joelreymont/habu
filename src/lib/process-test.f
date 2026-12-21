@@ -656,7 +656,7 @@ variable PT-WAIT-OVER                    \ true once the main thread's wait has 
 
 \ Rejected before any waitpid, while the held child lives: pids 0 and -1, a pid
 \ whose low 32 bits are the child's and one whose C int is minus the child's,
-\ its process group. A negative window has passed: it answers a timeout.
+\ its process group. A window of 0 has passed: it answers a timeout.
 \ Released, the child still exits 5 to us.
 : TEST-WAIT-BOUNDED-REJECTIONS ( -- )
    PT-HOLD
@@ -664,7 +664,7 @@ variable PT-WAIT-OVER                    \ true once the main thread's wait has 
    [: -1 PT-HOLD-MS PT-WAIT-AT drop ;] E-PROC-WAIT TTHROWSQ
    [: PT-HOLD-PID @ PT-PID-WRAP + PT-HOLD-MS PT-WAIT-AT drop ;] E-PROC-WAIT TTHROWSQ
    [: PT-PID-WRAP PT-HOLD-PID @ - PT-HOLD-MS PT-WAIT-AT drop ;] E-PROC-WAIT TTHROWSQ
-   -1 PT-WAIT-HOLD T-ENDING-TIMEOUT
+   0 PT-WAIT-HOLD T-ENDING-TIMEOUT
    PT-HOLD-RELEASE
    PT-LONGEST-MS PT-WAIT-HOLD {: done :}
    PT-HOLD-OUT @ close
@@ -708,9 +708,11 @@ HB-TARGET-LINUX? 0= [if]
 : TEST-WAIT-BOUNDED-EDGE ( -- )
    [: PT-NOT-A-CHILD PT-LONGEST-MS PT-WAIT-AT drop ;] E-PROC-WAIT TTHROWSQ ;
 
-\ The deadline every capture, poll and signal wait derives has no end for the
-\ first window past the cell, rather than wrapping to a deadline already gone.
+\ The deadline every capture, poll and signal wait derives has no end for a
+\ negative window and for the first window past the cell, rather than wrapping
+\ to a deadline already gone.
 : TEST-DEADLINE-PAST-CELL ( -- )
+   -1 >MS TIME:DEADLINE MEM-MAX-N T=
    PT-PAST-CELL-MS >MS TIME:DEADLINE MEM-MAX-N T= ;
 
 : PT-LEFT-NONE ( n -- ) TIME:LEFT MS>N 0 T= ;
@@ -723,7 +725,7 @@ HB-TARGET-LINUX? 0= [if]
    MEM-MAX-N negate 1- PT-LEFT-NONE ;
 
 : TEST-LEFT-FOREVER ( -- )
-   MEM-MAX-N TIME:LEFT MS>N MEM-MAX-N T=
+   MEM-MAX-N TIME:LEFT MS>N -1 T=
    MEM-MAX-N 1- TIME:LEFT MS>N {: left:n :}
    left 0 > left MEM-MAX-N < and TTRUE ;
 
@@ -749,14 +751,12 @@ HB-TARGET-LINUX? 0= [if]
    PROCESS:NO-FD >FD 0 PROCESS:PFD!
    0 10 0 ?do PT-LEFT-REACHED? 0= if 1+ then loop 0 T= ;
 
-\ A window of 0 or less has passed: POLL-IN polls once, ready only for a byte
-\ already in the pipe.
+\ A window of 0 has passed: POLL-IN polls once, ready only for a byte already
+\ in the pipe.
 : TEST-POLL-IN-PASSED ( -- )
    FD:PIPE-PAIR PT-W ! PT-R !
-   PT-R @ -1 >MS PROCESS:POLL-IN COUNT>N 0 T=
    PT-R @ 0 >MS PROCESS:POLL-IN COUNT>N 0 T=
    PT-W @ s" x" write 1 T=
-   PT-R @ -1 >MS PROCESS:POLL-IN COUNT>N 1 T=
    PT-R @ 0 >MS PROCESS:POLL-IN COUNT>N 1 T=
    PT-R @ close
    PT-W @ close ;

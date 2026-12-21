@@ -469,8 +469,8 @@ FUNCTION: MULTI-SETOPT curl_multi_setopt ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
    value minimum < if E-OPERAND throw then ;
 
 
-\ A window in libcurl's ms, 1 ms, its smallest bound, for one of 0 or less,
-\ which has passed.
+\ A window of 0 or more in libcurl's ms, 1 ms, its smallest bound, for 0, which
+\ has passed.
 : LIBCURL-MS ( ms -- n ) MS>N 1 max ;
 
 
@@ -1599,18 +1599,20 @@ public
    subject OPT-COOKIE-LIST line SET-TEXT ;
 
 
-\ The whole transfer's limit, not one read's; TIME:FOREVER sets none. A window
-\ longer than the linked libcurl holds ends at libcurl's own limit.
+\ The whole transfer's limit, not one read's; a negative window, or one whose
+\ deadline no cell holds, sets none. A window longer than the linked libcurl
+\ holds ends at libcurl's own limit.
 : TIMEOUT! ( handle ms -- status ) {: subject:handle limit:ms :}
    limit TIME:DEADLINE MEM-MAX-N = if 0 else limit LIBCURL-MS MAX-TIMEOUT min then
    {: raw:n :}
    subject OPT-TIMEOUT-MS raw SET-NUM-RAW CODE>STATUS ;
 
 
-\ Ends a connect (DNS, TCP, TLS) past ms. TIME:FOREVER sets MAX-TIMEOUT, since
-\ libcurl's 0 is its 300 s default.
+\ Ends a connect (DNS, TCP, TLS) past ms. A negative window sets MAX-TIMEOUT,
+\ since libcurl's 0 is its 300 s default.
 : CONNECT-TIMEOUT! ( handle ms -- status ) {: subject:handle limit:ms :}
-   limit LIBCURL-MS MAX-TIMEOUT min {: raw:n :}
+   limit MS>N 0 < if MAX-TIMEOUT else limit LIBCURL-MS MAX-TIMEOUT min then
+   {: raw:n :}
    subject OPT-CONNECT-MS raw SET-NUM-RAW CODE>STATUS ;
 
 

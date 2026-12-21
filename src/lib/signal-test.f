@@ -74,6 +74,7 @@ create SIGNO-OUT 1 cells allot    \ the bytes a stub writes for one signal
 PTR-VARIABLE ABI-KEPT
 variable MAIN-FD-WORD
 variable TASK-RAISED
+variable WORK-MS                   \ the window FOREVER-WORK's WAIT is given
 variable RELEASED-FD
 
 variable A-KIND                    \ what the first racing task's WAIT answered
@@ -250,18 +251,11 @@ TASK:MIN-STACK TASK:TASK WAITER
    started ELAPSED-MS QUIET-MS >= TTRUE ;
 
 : PASSED-CASE ( -- )
-   s" a negative window with nothing raised answers a timeout" T-LABEL
-   -1 >MS SIGNAL:WAIT WANT-TIMEOUT
-
-   s" ... and so does a window of 0" T-LABEL
+   s" a window of 0 with nothing raised answers a timeout" T-LABEL
    0 >MS SIGNAL:WAIT WANT-TIMEOUT
 
-   SIGNAL:SIGUSR1 RAISE
-   s" a negative window answers a signal already raised" T-LABEL
-   -1 >MS SIGNAL:WAIT SIGNAL:SIGUSR1 WANT-SIGNAL
-
    SIGNAL:SIGUSR2 RAISE
-   s" ... and so does a window of 0" T-LABEL
+   s" a window of 0 answers a signal already raised" T-LABEL
    0 >MS SIGNAL:WAIT SIGNAL:SIGUSR2 WANT-SIGNAL ;
 
 : PENDING-CASE ( -- )
@@ -305,9 +299,9 @@ TASK:MIN-STACK TASK:TASK WAITER
    s" a signal raised while the main task slept is still answered" T-LABEL
    TIME:FOREVER SIGNAL:WAIT SIGNAL:SIGUSR1 WANT-SIGNAL ;
 
-\ The signal TIME:FOREVER's WAIT answered, 0 for a timeout.
+\ The signal a WAIT of WORK-MS answered, 0 for a timeout.
 : FOREVER-WORK ( -- )
-   TIME:FOREVER SIGNAL:WAIT MATCH SIGNAL:signal-result
+   WORK-MS @ >MS SIGNAL:WAIT MATCH SIGNAL:signal-result
       signal OF ENDOF
       timeout OF 0 ENDOF
    ;MATCH TASK:RETURN ;
@@ -326,17 +320,23 @@ HB-TARGET-LINUX? 0= [if]
 : WAITER-BLOCKED ( n -- ) drop ;
 [then]
 
-: FOREVER-CASE ( -- )
+: RAISED-LATE ( ms -- ) {: window:ms :}
+   window MS>N WORK-MS !
    WAITER-BASE {: blocked:n :}
    ['] FOREVER-WORK WAITER TASK:ACTIVATE
    blocked WAITER-BLOCKED
    SIGNAL:SIGUSR1 RAISE
-
-   s" TIME:FOREVER waits for a signal raised after the wait began" T-LABEL
    WAITER TASK:JOIN MATCH result
       ok OF SIGNAL:SIGUSR1 T= ENDOF
       err OF throw ENDOF
    ;MATCH ;
+
+: FOREVER-CASE ( -- )
+   s" TIME:FOREVER waits for a signal raised after the wait began" T-LABEL
+   TIME:FOREVER RAISED-LATE
+
+   s" ... and so does a window of -1, poll(2)'s wait without end" T-LABEL
+   -1 >MS RAISED-LATE ;
 
 \ Both tasks are blocked in one WAIT window, each on its own task's queue, when
 \ the signal lands, so both waits may be answered with POLLIN while only one of

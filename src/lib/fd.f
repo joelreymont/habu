@@ -203,9 +203,9 @@ TASK:+USER POLL-SLOT pollfd
 
 public
 
-\ Whether fd turns readable within n ms, checked once at 0 or less; any revents
-\ counts, and the next read reports POLLERR/HUP/NVAL as a fault. A signal does
-\ not shorten the wait.
+\ Whether fd turns readable within n ms, checked once at 0, waited for without
+\ end at a negative n; any revents counts, and the next read reports
+\ POLLERR/HUP/NVAL as a fault. A signal does not shorten the wait.
 : READABLE-WITHIN ( fd n -- bool )
    {: f:fd ms:n :}
    ms >MS TIME:DEADLINE {: deadline:n :}

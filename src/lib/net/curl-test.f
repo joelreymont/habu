@@ -4346,9 +4346,9 @@ CURL:MAX-TIMEOUT 1000 / constant FAR-SECONDS
    subject CURL:CLEANUP ;
 
 
-: LATE-PASSED ( ms -- )
-   LATE-FETCH
-   s" a limit of 0 or less ends the transfer at once, timed out" T-LABEL
+: LATE-PASSED ( -- )
+   0 >MS LATE-FETCH
+   s" a limit of 0 ends the transfer at once, timed out" T-LABEL
    LAST-KIND @ KIND-FAILED T=
    LAST-CODE @ 28 T= ;
 
@@ -4370,41 +4370,36 @@ HB-TARGET-LINUX? [if]
    PLAIN-LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER SERVER-STATUS ;
 
 
-: CONNECT-PASSED ( ms -- ) {: limit:ms :}
+: TEST-CONNECT-WINDOW ( -- )
    s" a listener that holds a TLS handshake opens on loopback" T-LABEL
    PLAIN-LISTENER PLAIN-PORT LISTEN-LOOPBACK TTRUE
    OPEN-HANDLE {: subject:CURL:handle :}
    subject s" https" PLAIN-PORT @ s" /" SCHEME-URL CURL:URL! EXPECT-OK
-   subject limit CURL:CONNECT-TIMEOUT! EXPECT-OK
+   subject 0 >MS CURL:CONNECT-TIMEOUT! EXPECT-OK
    ['] CUT-HELD PLAIN-TASK TASK:ACTIVATE
    subject BODY-CAP >LEN FETCH
    PLAIN-TASK AWAIT-END PLAIN-TASK TASK:KILL
    subject CURL:CLEANUP
-   s" a connect bound of 0 or less ends an unfinished connect, timed out" T-LABEL
+   s" a connect bound of 0 ends an unfinished connect, timed out" T-LABEL
    LAST-KIND @ KIND-FAILED T=
    LAST-CODE @ 28 T= ;
 
-
-: TEST-CONNECT-WINDOW ( -- )
-   0 >MS CONNECT-PASSED
-   -1 >MS CONNECT-PASSED ;
 [then]
 HB-TARGET-LINUX? 0= [if]
 : TEST-CONNECT-WINDOW ( -- ) ;
 [then]
 
 
-\ The transfers 0 and -1 end may end before their requests are sent, so how
-\ many arrived is found after the barrier, as DRIBBLE-CEILING finds it.
+\ The transfer 0 ends may end before its request is sent, so how many arrived
+\ is found after the barrier, as DRIBBLE-CEILING finds it.
 : TEST-WINDOW ( -- )
    SERVER-HITS atomic@ {: before:n :}
-   0 >MS LATE-PASSED
-   -1 >MS LATE-PASSED
+   LATE-PASSED
    SERVER-BARRIER
    SERVER-HITS atomic@ before - 1- {: arrived:n :}
-   arrived 2 <= TTRUE
-   TIME:FOREVER LATE-FETCH
-   s" TIME:FOREVER sets no limit: the late answer completes" T-LABEL
+   arrived 1 <= TTRUE
+   -1 >MS LATE-FETCH
+   s" a negative limit sets none: the late answer completes" T-LABEL
    LATE-ANSWERED
    $80000000 >MS LATE-FETCH
    s" a window past $7FFFFFFF ms keeps its far limit" T-LABEL

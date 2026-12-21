@@ -1048,11 +1048,11 @@ variable END-TEXT-U
 \ operation expires; a wait for the reply would never end. The expiry's close
 \ comes before the backend may have read the statement, and the backend still
 \ ends.
-: PASSED-EXPIRY ( PG:connection n -- ) {: w bound:n :}
+: PASSED-EXPIRY ( PG:connection -- ) {: w :}
    OPEN {: c :}
    c BACKEND {: pid:n :}
-   c bound >MS DEADLINE!
-   c DEADLINE@ MS>N bound T=
+   c 0 >MS DEADLINE!
+   c DEADLINE@ MS>N 0 T=
    c [: ENDLESS-RESULT ;] catch {: stale code:n :}
    code E-DEADLINE T=
    c PG:LIVE? TFALSE
@@ -1126,9 +1126,8 @@ variable END-TEXT-U
    d DEADLINE@ MS>N $80000000 T=
    d s" select 1" EXEC-TAG TAG-ROWS T=
    d PG:CLOSE
-   s" a bound of 0 or less has passed: an operation polls once and expires" T-LABEL
-   w -1 PASSED-EXPIRY
-   w 0 PASSED-EXPIRY
+   s" a bound of 0 has passed: an operation polls once and expires" T-LABEL
+   w PASSED-EXPIRY
    w s" drop table pqtdeadline" EXEC-OK
    w PG:CLOSE ;
 
@@ -2307,8 +2306,7 @@ KEYED-LEN BUFFER: KEYED-BYTES
    [: c BOUND-MS >MS PG:CANCEL ;] E-DEADLINE TTHROWSQ
    started ELAPSED-MS BOUND-MS >= TTRUE
    c STILL-WAITING? TTRUE
-   s" a bound of 0 or less has passed: CANCEL polls once and expires" T-LABEL
-   [: c -1 >MS PG:CANCEL ;] E-DEADLINE TTHROWSQ
+   s" a bound of 0 has passed: CANCEL polls once and expires" T-LABEL
    [: c 0 >MS PG:CANCEL ;] E-DEADLINE TTHROWSQ
    c STILL-WAITING? TTRUE
    \ CLOSE's cancel would wait on the silent server.
@@ -2900,10 +2898,9 @@ variable PATH-U
    a 0 >MS NOTIFIED? TTRUE
    s" a wait of 0 ms with nothing sent answers false" T-LABEL
    a 0 >MS NOTIFIED? TFALSE
-   s" a negative wait reads only what has arrived, as 0 does" T-LABEL
+   s" a negative wait takes a notification already sent" T-LABEL
    a s" notify pqtnote, 'self'" EXEC-OK
    a -1 >MS NOTIFIED? TTRUE
-   a -1 >MS NOTIFIED? TFALSE
    s" a wait without end answers a notification committed later" T-LABEL
    mono-ns {: sent:n :}
    b s" select pg_notify('pqtnote', 'late') from pg_sleep(0.1)" SEND

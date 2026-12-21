@@ -413,8 +413,8 @@ public
    0 0= 0= ;
 
 \ pid must be a pid_t above zero (wait4's C int would narrow a wider one). A
-\ window of 0 or less reaps a child that has ended, else answers a timeout. A
-\ timeout, which TIME:FOREVER never gives, leaves the child for the caller.
+\ window of 0 reaps a child that has ended, else answers a timeout; a negative
+\ one waits without end. A timeout leaves the child for the caller.
 : WAIT-BOUNDED ( pid ms -- ending )
    {: pid:pid timeout:ms :}
    pid PID>N 0 <= if E-PROC-WAIT throw then
@@ -782,21 +782,14 @@ private
    NO-FD >FD 0 2 >IDX PFD-AT!
    WATCH @ >FD FD:POLLIN WATCH-SLOT >IDX PFD-AT! ;
 
-\ Where one poll ends: its own window, never past the capture deadline or the
-\ next tick, so a restart after a signal waits out what is left of the window.
-: POLL-END ( n -- n )
-   {: ms:n :}
-   ms REMAINING-MS MS>N >= if
-      DEADLINE @
-   else
-      ms >MS TIME:DEADLINE DEADLINE @ min
-   then
-   TICK-END min ;
+\ Where one capture poll ends: the capture deadline or the next tick, the
+\ earlier, so a restart after a signal waits out what is left.
+: POLL-END ( -- n ) DEADLINE @ TICK-END min ;
 
-: POLL-CAPTURE-RC ( n -- n ) {: ms:n :}
+: POLL-CAPTURE-RC ( -- n )
    ARM-STOP-PFD
    ARM-CANCEL-PFD
-   PFD-SLOTS ms POLL-END POLL-RESTART {: rc:n :}
+   PFD-SLOTS POLL-END POLL-RESTART {: rc:n :}
    rc 0 > if STOP-HEARD CANCEL-HEARD then
    rc ;
 
@@ -1025,7 +1018,7 @@ ENUM phase running draining ended ;ENUM
 : RUNNING-TURN ( str [ n n -- ] bool -- phase ) {: in:str drain throws:bool :}
    TICK-HEARD
    ARM-IO-PFD
-   REMAINING-MS MS>N POLL-CAPTURE-RC {: rc:n :}
+   POLL-CAPTURE-RC {: rc:n :}
    rc 0 < if E-PROC-OUTPUT THROW-CAPTURE then
    rc 0= if throws QUIET-TURN exit then
    EXIT-HEARD? {: heard:bool :}

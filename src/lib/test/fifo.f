@@ -96,7 +96,8 @@ public
    REQUEST PROCESS:SPAWN ;
 
 \ End of file within ms, past bytes still in it: 1 at end of file, 0 when ms
-\ ran out, a negative errno on failure; 0 ms or less is one read.
+\ ran out, a negative errno on failure; 0 ms is one read, a negative ms has
+\ no limit.
 : EOF-WITHIN ( fd n -- n ) {: rd:fd ms:n :}
    ms >MS TIME:DEADLINE {: deadline:n :}
    begin
@@ -105,10 +106,9 @@ public
       got 0 < if
          FFI:ERRNO {: cause:n :}
          cause FD:EAGAIN# <> cause FD:EINTR# <> and if cause negate exit then
-         deadline TIME:LEFT MS>N SLICE-MS min {: left:n :}
-         left 0= if 0 exit then
+         deadline TIME:LEFT MS>N 0= if 0 exit then
          rd FD:POLLIN PROCESS:PFD!
-         1 left >MS TIME:DEADLINE PROCESS:POLL-RESTART {: rc:n :}
+         1 SLICE-MS >MS TIME:DEADLINE deadline min PROCESS:POLL-RESTART {: rc:n :}
          rc 0 < if rc exit then
       then
    again ;

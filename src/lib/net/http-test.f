@@ -89,10 +89,14 @@ package HTTP
    HINT-STOPPER ;
 \ The calling task's record: a handler or its task's exit cleanup reads it.
 : HTTP-TEST:OWN-LATE-UNTAKEN? ( -- bool ) SELF-CONN LATE-LEFT@ UNTAKEN = ;
-\ Its request's deadline passed, and every body timeout from now on n ms.
-: HTTP-TEST:PART-DEADLINES ( n -- )
+\ Its request's deadline passed, and the body timeout from now on: none shares
+\ that deadline.
+: HTTP-TEST:PART-DEADLINES ( option<n> -- )
    0 SELF-CONN CONN-REQUEST-DEADLINE !
    BODY-TIMEOUT-MS ! ;
+\ No body timeout, as before any BODY-TIMEOUT!: a body shares START's deadline.
+: HTTP-TEST:BODY-TIMEOUT-RESET ( -- )
+   OPTION:NONE BODY-TIMEOUT-MS ! ;
 \ Its request's deadline, a mono-ns, which a body read with no body timeout takes.
 : HTTP-TEST:OWN-DEADLINE ( -- ^n ) SELF-CONN CONN-REQUEST-DEADLINE ;
 \ Whether its socket holds bytes it has not read.
@@ -645,12 +649,27 @@ variable UNWATCHED                \ nonzero: the client asks BODY-TAKEN no more
    code 0<> if code throw then ;
 
 
+\ Whether no body timeout is set, so a body shares START's deadline.
+: BODY-SHARED? ( -- bool )
+   HTTP:BODY-TIMEOUT MATCH option
+      none OF true ENDOF
+      some OF drop false ENDOF
+   ;MATCH ;
+
+\ The body timeout set; a failure, and 0, when none is.
+: BODY-MS ( -- n )
+   HTTP:BODY-TIMEOUT MATCH option
+      none OF T-FAIL 0 ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+
 \ Asks for its body past both the request's deadline and the body timeout the
 \ server started with, counted from the head, under a body timeout far off.
 : LATE-READ ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
-   mono-ns HTTP:BODY-TIMEOUT TIME:NS-PER-MS * + {: expiry:n :}
+   mono-ns BODY-MS TIME:NS-PER-MS * + {: expiry:n :}
    [: mono-ns expiry > ;] TEST-WAIT:POLL
-   FAR-MS HTTP-TEST:PART-DEADLINES
+   FAR-MS OPTION:SOME HTTP-TEST:PART-DEADLINES
    asked answer WATCHED-ECHO ;
 
 
@@ -912,7 +931,7 @@ variable BODY-UNTAKEN              \ nonzero: LATE-BODY's read took no late budg
    {: asked:HTTP:request answer:HTTP:response :}
    1 LATE-BODY-BEGUN !
    [: LATE-BODY-SENT @ 0<> ;] TEST-WAIT:POLL
-   0 HTTP-TEST:PART-DEADLINES
+   OPTION:NONE HTTP-TEST:PART-DEADLINES
    asked HTTP:BODY$ {: bytes:str :}
    HTTP-TEST:OWN-LATE-UNTAKEN? bool>n BODY-UNTAKEN !
    answer bytes HTTP:BODY!
@@ -2843,7 +2862,7 @@ variable V6-TARGET
    s" GET" s" /api/ping" FETCH 200 T=
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
-   0 HTTP:BODY-TIMEOUT!
+   HTTP-TEST:BODY-TIMEOUT-RESET
    T-LABEL-CLEAR ;
 
 
@@ -3169,7 +3188,7 @@ variable V6-TARGET
    1 HTTP:BODY-TIMEOUT!
    LOOPBACK 0 FAR-MS SERVE-ON
    [: -1 HTTP:BODY-TIMEOUT! ;] HTTP:E-STATE TTHROWSQ
-   HTTP:BODY-TIMEOUT 1 T=
+   BODY-MS 1 T=
    RAW-OPEN {: late:TCP4:connection :}
    late s\" POST /api/late-read HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" WATCH-READ
    late s" o" RAW-SEND
@@ -3181,6 +3200,46 @@ variable V6-TARGET
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
    S\" {\qbytes\q:2}" HAS? TTRUE
    HTTP:STOP
+   HTTP-TEST:BODY-TIMEOUT-RESET
+   T-LABEL-CLEAR ;
+
+
+\ A body timeout of -1 sets no body deadline: a body sent past the request's,
+\ SHARED-MS past the start of its head's read, is read whole.
+: ENDLESS-BODY-CASE ( -- )
+   s" a body timeout of -1 reads a body sent past the request's deadline" T-LABEL
+   -1 HTTP:BODY-TIMEOUT!
+   0 ECHO-HITS atomic!
+   LOOPBACK 0 FAR-MS SERVE-ON
+   mono-ns {: began:n :}
+   RAW-OPEN {: late:TCP4:connection :}
+   late s\" POST /api/shared-echo HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" RAW-SEND
+   [: mono-ns began - SHARED-MS 2 * TIME:NS-PER-MS * >= ;] TEST-WAIT:POLL
+   late s" ok" RAW-SEND
+   late RAW-DRAIN
+   late TCP4:CLOSE DROP-TCP-STATUS
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE
+   S\" {\qbytes\q:2}" HAS? TTRUE
+   ECHO-HITS atomic@ 1 T=
+   HTTP:STOP
+   HTTP-TEST:BODY-TIMEOUT-RESET
+   T-LABEL-CLEAR ;
+
+
+\ A body timeout of 0 sets the body's deadline where its read begins: a body
+\ whose second byte is not there then gets no answer.
+: NOW-BODY-CASE ( -- )
+   s" a body timeout of 0 reads only the bytes there as the read begins" T-LABEL
+   0 HTTP:BODY-TIMEOUT!
+   0 ECHO-HITS atomic!
+   LOOPBACK 0 FAR-MS SERVE-ON
+   RAW-OPEN {: part:TCP4:connection :}
+   part s\" POST /api/chat HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\no" RAW-SEND
+   part CLOSED-WITHIN? TTRUE
+   part TCP4:CLOSE DROP-TCP-STATUS
+   ECHO-HITS atomic@ 0 T=
+   HTTP:STOP
+   HTTP-TEST:BODY-TIMEOUT-RESET
    T-LABEL-CLEAR ;
 
 
@@ -3246,22 +3305,27 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
 
 : BODY-TIMEOUT-CASES ( -- )
    s" body timeout bounds" T-LABEL
-   HTTP:BODY-TIMEOUT 0 T=
-   [: -1 HTTP:BODY-TIMEOUT! ;] HTTP:E-CAPACITY TTHROWSQ
-   HTTP:BODY-TIMEOUT 0 T=
+   BODY-SHARED? TTRUE
+   s" a negative body timeout is accepted" T-LABEL
+   -1 HTTP:BODY-TIMEOUT!
+   BODY-MS -1 T=
+   s" body timeout bounds" T-LABEL
    FAR-MS 1+ HTTP:BODY-TIMEOUT!
-   HTTP:BODY-TIMEOUT FAR-MS 1+ T=
-   0 HTTP:BODY-TIMEOUT!
+   BODY-MS FAR-MS 1+ T=
+   HTTP-TEST:BODY-TIMEOUT-RESET
+   BODY-SHARED? TTRUE
    SHARED-DEADLINE-CASE
    OWN-DEADLINE-CASE
+   ENDLESS-BODY-CASE
+   NOW-BODY-CASE
    SLOW-MS HTTP:BODY-TIMEOUT!
    LOOPBACK 0 FAR-MS SERVE-ON
    SLOW-BODY-CASE
    IDLE-PEER-CASE
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
-   HTTP:BODY-TIMEOUT SLOW-MS T=
-   0 HTTP:BODY-TIMEOUT!
+   BODY-MS SLOW-MS T=
+   HTTP-TEST:BODY-TIMEOUT-RESET
    T-LABEL-CLEAR ;
 
 
@@ -3772,7 +3836,7 @@ TASK:MIN-STACK TASK:TASK FLOOD-TASK
    HTTP:TEST-PREOPEN
    [: START-ANY-PORT ;] E-TASK-SEM-STATE TTHROWSQ
    HTTP:RUNNING? TFALSE
-   HTTP:BODY-TIMEOUT 1000 T=
+   BODY-MS 1000 T=
    HTTP:STATIC-COUNT 0 T=
    HTTP:PORT FAILED-PORT !
    HTTP:TEST-UNINJECT
@@ -3782,8 +3846,8 @@ TASK:MIN-STACK TASK:TASK FLOOD-TASK
    s" GET" s" /api/ping" FETCH 200 T=
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
-   HTTP:BODY-TIMEOUT 1000 T=
-   0 HTTP:BODY-TIMEOUT! ;
+   BODY-MS 1000 T=
+   HTTP-TEST:BODY-TIMEOUT-RESET ;
 
 
 : EADDRINUSE ( -- n ) HB-TARGET-MACOS? if 48 else 98 then ;
@@ -4553,7 +4617,7 @@ $20 constant ID-CAP               \ room for one request id
    conn TCP4:CLOSE DROP-TCP-STATUS
    s\" GET /api/capped HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
    HTTP:STOP
-   0 HTTP:BODY-TIMEOUT!
+   HTTP-TEST:BODY-TIMEOUT-RESET
    T-LABEL-CLEAR ;
 
 

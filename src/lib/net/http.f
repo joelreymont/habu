@@ -50,6 +50,7 @@ require src/lib/reason.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/adt/nullable.f
+require src/lib/adt/option.f
 require src/lib/byte-buffer.f
 require src/lib/adt/result.f
 require src/os/env-base.f
@@ -1643,21 +1644,23 @@ public
    limit 1 < limit MEM-MAX-N 4 / > or if E-CAPACITY throw then
    limit HEAD-LIMIT ! ;
 
-\ Zero shares START's absolute deadline across head and body. A positive value
-\ grants the body a fresh absolute deadline when its read begins: the
-\ handler's first BODY$, or the server's own read of a body left unread, after
-\ the handler or before a 413. Progress renews neither. Past each deadline the
-\ task reads only the bytes the socket holds when its first read finds that
-\ deadline passed, however late that read comes. A handler's read those bytes
-\ leave incomplete gets no answer: its connection is closed plainly, so a peer
-\ still sending reads a reset. The server's own read sends its answer, then
-\ closes.
+\ Until a program calls BODY-TIMEOUT!, the body shares START's absolute
+\ deadline with the head. From then the body gets its own, n TIME:DEADLINE
+\ when its read begins: the handler's first BODY$, or the server's own read of
+\ a body left unread, after the handler or before a 413. A negative n sets
+\ none, 0 one already reached, so the read takes only the bytes the socket
+\ holds, and a positive n one n ms off. Progress renews neither deadline. Past
+\ each deadline the task reads only the bytes the socket holds when its first
+\ read finds that deadline passed, however late that read comes. A handler's
+\ read those bytes leave incomplete gets no answer: its connection is closed
+\ plainly, so a peer still sending reads a reset. The server's own read sends
+\ its answer, then closes. The setting persists across STOP.
 : BODY-TIMEOUT! ( n -- ) {: ms:n :}
    NOT-RUNNING
-   ms 0 < if E-CAPACITY throw then
-   ms BODY-TIMEOUT-MS ! ;
+   ms OPTION:SOME BODY-TIMEOUT-MS ! ;
 
-: BODY-TIMEOUT ( -- n )
+\ None until a program calls BODY-TIMEOUT!, then the n it last set.
+: BODY-TIMEOUT ( -- option<n> )
    BODY-TIMEOUT-MS @ ;
 
 

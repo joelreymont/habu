@@ -274,8 +274,8 @@ TERMIOS2-BYTES BUFFER: TERMIOS2
 \ write that reached the OS would answer closed.
 : NOTHING-CASE ( -- )
    s" a zero-byte read or write moves nothing at once" T-LABEL
-   PORT EMPTY 0 SERIAL:BYTES -1 >MS SERIAL:READ K-MOVED 0 WANT
-   PORT s" " -1 >MS SERIAL:WRITE K-MOVED 0 WANT ;
+   PORT EMPTY 0 SERIAL:BYTES 0 >MS SERIAL:READ K-MOVED 0 WANT
+   PORT s" " 0 >MS SERIAL:WRITE K-MOVED 0 WANT ;
 
 : IDLE-CASE ( -- )
    mono-ns {: started:n :}
@@ -312,14 +312,11 @@ TERMIOS2-BYTES BUFFER: TERMIOS2
    s" ... and one whose bytes are already there answers with them" T-LABEL
    PORT EMPTY 3 SERIAL:BYTES 0 >MS SERIAL:READ K-MOVED 3 WANT ;
 
-: PASSED-CASE ( -- )
-   s" a read of an idle port at a negative window answers a timeout" T-LABEL
-   PORT EMPTY 1 SERIAL:BYTES -1 >MS SERIAL:READ K-TIMEOUT 0 WANT
-
+: WAITING-CASE ( -- )
    PEER s" z" PTY:WRITE
    AWAIT-INPUT
 
-   s" ... and one whose byte is already there answers with it" T-LABEL
+   s" a read at a negative window whose byte is there answers with it" T-LABEL
    PORT EMPTY 1 SERIAL:BYTES -1 >MS SERIAL:READ K-MOVED 1 WANT
    BUF @ VEC:BYTES s" z" STR:= TTRUE ;
 
@@ -542,7 +539,7 @@ public
    NOTHING-CASE
    IDLE-CASE
    ZERO-CASE
-   PASSED-CASE
+   WAITING-CASE
    WRITE-CASE
    PARKED-CASE
    AFTER-CLOSE-CASE

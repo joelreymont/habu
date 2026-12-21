@@ -559,12 +559,13 @@ SINK-LEN SCRATCH-BUFFER: SINK
    0 v VEC:COUNT 0 ?do v i VEC:AT p SIFT loop
    v swap VEC:RESIZE-N ;
 
-\ When the oldest idle connection, the list's first, reaches the bound; with
-\ none idle, a deadline mono-ns never reaches.
+\ When the oldest idle connection, the list's first, reaches the bound, now
+\ once it is past it, since a negative window never ends; with none idle, a
+\ deadline mono-ns never reaches.
 : NEXT-DUE ( ^pool-rec -- n ) {: p:^ :}
    p IDLE-N 0= if TIME:FOREVER TIME:DEADLINE exit then
    p POOL-REC-IDLES @ 0 VEC:AT IDLER-SINCE @ TIME:ELAPSED-MS {: gone:n :}
-   p POOL-REC-IDLE-MS @ gone - >MS TIME:DEADLINE ;
+   p POOL-REC-IDLE-MS @ gone - 0 max >MS TIME:DEADLINE ;
 
 \ The reaper's body, the header's machine: a halt ends it. A wake GIVE-BACK
 \ posts between UNLOCK and WAIT-UNTIL is kept: TASK:WAKE leaves a hint that

@@ -183,10 +183,10 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    CMD:OUT$ STR:LEN 0 T=
    CMD:ERR$ STR:LEN 0 T= ;
 
-\ A negative window has passed: the run starts and answers the timeout.
+\ A window of 0 has passed: the run starts and answers the timeout.
 : PASSED ( CMD:command -- CMD:command )
    s" 5" CMD:ARG+
-   s" /bin/sleep" -1 >MS CMD:RUN-OUTCOME T-ENDING-TIMEOUT ;
+   s" /bin/sleep" 0 >MS CMD:RUN-OUTCOME T-ENDING-TIMEOUT ;
 
 \ Both usage words answer 0 before any run, and the reap of a child that
 \ touched a 64 MiB buffer answers its CPU time and at least 64 MiB of peak in

@@ -110,6 +110,7 @@ STRUCTURE state DERIVE addr
    FIELD verdict outcome
    FIELD limit ms       \ CLEAR's, from the navigation on
    FIELD deadline n
+   FIELD start n          \ the navigation's TIME:MONO-NS
    FIELD look n           \ when the next look is due, in mono-ns
    FIELD session ^VEC:vector<u8>  \ the page's
    FIELD frame ^VEC:vector<u8>    \ the page's main frame
@@ -521,8 +522,7 @@ HEAP STATES state
 
 \ The ms from the navigation to now.
 : SINCE ( ^state -- n )
-   {: s:^ :}
-   s STATE-LIMIT @ MS>N  s STATE-DEADLINE @ TIME:LEFT MS>N - ;
+   STATE-START @ TIME:ELAPSED-MS ;
 
 : CLICKED ( ^state -- )
    {: s:^ :}
@@ -1067,6 +1067,7 @@ FSM:DEFINE STAGES ( ^state ) stage cue
    s VERSION
    s PAGE
    s STATE-LIMIT @ TIME:DEADLINE s STATE-DEADLINE !
+   TIME:MONO-NS s STATE-START !
    LOOK-MS >MS TIME:DEADLINE s STATE-LOOK !
    s url NAVIGATE
    begin s construct stage done STAGE? 0= while s STEP repeat

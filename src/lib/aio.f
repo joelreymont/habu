@@ -596,12 +596,11 @@ TASK:+USER PASSES n
    r DISARM
    r OUT-CANCELLED 0 FINISH ;
 
-\ The deadline ms after start, mono-ns: start itself at a negative ms, which
-\ has passed, or -1 for none at one whose deadline would pass END-NEVER and
-\ wrap into the past, as TIME:FOREVER's does.
+\ The deadline ms after start, mono-ns: start itself at 0, or -1 for none at a
+\ negative ms or one whose deadline would pass END-NEVER and wrap into the past.
 : DEADLINE ( n n -- n )
    {: ms:n start:n :}
-   ms 0 < if start exit then
+   ms 0 < if -1 exit then
    ms END-NEVER start - TIME:NS-PER-MS / > if -1 exit then
    start ms TIME:NS-PER-MS * + ;
 
@@ -820,7 +819,7 @@ $18 constant EV-FAULT
    TASK:QUEUE drop fence
    0 TASK:HALT-UNWIND
    mono-ns {: start:n :}
-   SLEEP-END TIME:LEFT MS>N MAX-WAIT-MS min {: ms:n :}
+   SLEEP-END MAX-WAIT-MS >MS TIME:DEADLINE min TIME:LEFT MS>N {: ms:n :}
    PASSES @ 1 + PASSES !
    ms Q-WAIT {: count:n :}
    mono-ns {: end:n :}
@@ -992,8 +991,8 @@ public
 : WRITABLE ( -- n )
    EV-WRITABLE ;
 
-\ Waits up to ms from the call for one of the mask's events: at 0 or less it
-\ looks once, at TIME:FOREVER without end. A reader reads non-blocking: a
+\ Waits up to ms from the call for one of the mask's events: at 0 it looks
+\ once, at a negative ms without end. A reader reads non-blocking: a
 \ `ready` can be spurious. On Windows, one task per socket.
 : POLL ( fd n ms -- ticket ) {: f:fd events:n timeout:ms :}
    mono-ns {: start:n :}
@@ -1005,8 +1004,8 @@ public
    rc 0<> if r rc ARM-FAILED else r ARM-FD then
    r >TICKET ;
 
-\ Fires once, ms milliseconds after the call: in the first wait at 0 or less,
-\ never at TIME:FOREVER. The outcome is timed-out, or cancelled when a CANCEL
+\ Fires once, ms milliseconds after the call: in the first wait at 0, never at
+\ a negative ms. The outcome is timed-out, or cancelled when a CANCEL
 \ reached it first.
 : TIMEOUT ( ms -- ticket ) {: timeout:ms :}
    mono-ns {: start:n :}

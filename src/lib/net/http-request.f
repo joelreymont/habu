@@ -979,12 +979,14 @@ E-HTTP-BODY-READ constant E-BODY-READ
    CONN-BODY-STATE @ WHOLE <> ;
 
 
-\ With BODY-TIMEOUT-MS 0 the body shares the request's deadline; a positive
-\ value starts a fresh one now, as its read begins.
+\ With no BODY-TIMEOUT-MS the body shares the request's deadline; with some
+\ window it gets that window's own deadline from now, as its read begins: none
+\ for a negative one, now for 0.
 : BODY-DEADLINE ( ^conn -- n ) {: rec:^conn :}
-   BODY-TIMEOUT-MS @ {: ms:n :}
-   ms 0 > if rec ms READ-DEADLINE exit then
-   rec CONN-REQUEST-DEADLINE @ ;
+   BODY-TIMEOUT-MS @ MATCH option
+      some OF {: ms:n :} rec ms READ-DEADLINE ENDOF
+      none OF rec CONN-REQUEST-DEADLINE @ ENDOF
+   ;MATCH ;
 
 
 \ RFC 9110 10.1.1: answer 100-continue in HTTP/1.1, ignore it in HTTP/1.0.

@@ -296,20 +296,16 @@ AIO:GROUP PASS-GROUP
    rest AWAIT>N drop
    tag got ;
 
-\ A window of ms, 0 or less, has passed: a POLL looks once, timed-out on a
-\ silent pipe and ready on one holding a byte, and a TIMEOUT fires, each in the
-\ first wait, before the guard.
-: PASSED ( n -- ) {: ms:n :}
-   P-R P-W PIPE-OPEN
-   P-R @ >FD AIO:READABLE ms >MS AIO:POLL FIRST-OF MARK-TIMED-OUT T= PASS-TAG T=
-   P-W @ POKE
-   P-R @ >FD AIO:READABLE ms >MS AIO:POLL FIRST-OF AIO:READABLE T= PASS-TAG T=
-   ms >MS AIO:TIMEOUT FIRST-OF MARK-TIMED-OUT T= PASS-TAG T=
-   P-R P-W PIPE-CLOSE ;
-
+\ A window of 0 has passed: a POLL looks once, timed-out on a silent pipe and
+\ ready on one holding a byte, and a TIMEOUT fires, each in the first wait,
+\ before the guard.
 : CASE-PASSED-WINDOWS ( -- )
-   -1 PASSED
-   0 PASSED ;
+   P-R P-W PIPE-OPEN
+   P-R @ >FD AIO:READABLE 0 >MS AIO:POLL FIRST-OF MARK-TIMED-OUT T= PASS-TAG T=
+   P-W @ POKE
+   P-R @ >FD AIO:READABLE 0 >MS AIO:POLL FIRST-OF AIO:READABLE T= PASS-TAG T=
+   0 >MS AIO:TIMEOUT FIRST-OF MARK-TIMED-OUT T= PASS-TAG T=
+   P-R P-W PIPE-CLOSE ;
 
 : READINESS>N ( AIO:readiness -- n )
    MATCH AIO:readiness
@@ -1005,8 +1001,8 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    INTO-TASK TASK:KILL
    INTO-UNHOLD ;
 
-\ A byte waits, so the record ends ready at window ms; at 0 or less the
-\ holder adopts it after its kernel wait began and the next one looks once.
+\ A byte waits, so the record ends ready at window ms; at 0 the holder adopts
+\ it after its kernel wait began and the next one looks once.
 : INTO-READY ( n -- ) {: ms:n :}
    P-R P-W PIPE-OPEN
    P-W @ POKE
@@ -1017,8 +1013,7 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
 
 : CASE-INTO-READY ( -- )
    TIME:FOREVER MS>N INTO-READY
-   0 INTO-READY
-   -1 INTO-READY ;
+   0 INTO-READY ;
 
 \ The worker's arm fails, so the holder arms the record itself at adoption and
 \ ends it rejected. Nothing opens a descriptor between the close and the arm.

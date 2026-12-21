@@ -294,11 +294,13 @@ public
 : PIPE-TO-CHILD ( -- n n n ) pipe ;
 
 \ poll(2) over n struct pollfd records in its layout, waiting at most n ms: a
-\ window of 0 or less checks once, and a longer one than MAX-POLL-MS waits in
+\ negative window waits without end, as poll(2)'s -1 (the only negative one
+\ Darwin takes), 0 checks once, and a longer one than MAX-POLL-MS waits in
 \ parts. A count or an error, -EINTR included, ends it.
 : POLL ( ^u8 n n -- n )
    {: fds:^ nfds:n ms:n :}
-   ms 0 max begin {: left:n :}
+   ms 0 < if fds nfds -1 poll exit then
+   ms begin {: left:n :}
       fds nfds left MAX-POLL-MS min poll {: rc:n :}
       rc 0<> left MAX-POLL-MS <= or if rc exit then
       left MAX-POLL-MS -

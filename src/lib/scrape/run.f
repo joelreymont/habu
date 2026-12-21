@@ -883,21 +883,16 @@ private
 
 \ ---- the pace one run keeps ------------------------------------------------------
 
-: TIME-LEFT-MS ( -- n )
-   CUR RUN-DEADLINE-AT @ TIME:MONO-NS - NS-PER-MS / ;
-
 : OUT-OF-TIME? ( -- bool )
    CUR RUN-HAS-DEADLINE @ 0= if false exit then
-   TIME-LEFT-MS 0 <= ;
+   CUR RUN-DEADLINE-AT @ TIME:LEFT MS>N 0= ;
 
 \ A request's ceiling bounded by what the run has left; one with no ceiling of
-\ its own is given what is left, or none when the run has no deadline.
+\ its own is given what is left, or none when the run has no deadline. The two
+\ combine as deadlines, so a never one stays the latest.
 : WITHIN-DEADLINE ( n -- n ) {: limit:n :}
    CUR RUN-HAS-DEADLINE @ 0= if limit exit then
-   TIME-LEFT-MS {: left:n :}
-   limit NO-CEILING = if left exit then
-   left limit < if left exit then
-   limit ;
+   limit >MS TIME:DEADLINE CUR RUN-DEADLINE-AT @ min TIME:LEFT MS>N ;
 
 : MS-TO ( n -- n )
    TIME:MONO-NS - NS-PER-MS 1- + NS-PER-MS / ;
@@ -1265,9 +1260,10 @@ public
    BUSY-V 0 VEC:RESIZE
    false CUR RUN-HAS-DEADLINE ! ;
 
-\ The milliseconds from now by which the run stops asking, set after PACING!.
+\ The milliseconds from now by which the run stops asking, set after PACING!;
+\ a negative window sets a deadline that never passes.
 : DEADLINE! ( n -- ) {: ms:n :}
-   TIME:MONO-NS ms NS-PER-MS * + CUR RUN-DEADLINE-AT !
+   ms >MS TIME:DEADLINE CUR RUN-DEADLINE-AT !
    true CUR RUN-HAS-DEADLINE ! ;
 
 \ The seconds the site may stay silent before a document is stalled, 0 for

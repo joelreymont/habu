@@ -223,8 +223,8 @@ public
 : TARGET ( process-pty-handle -- process-pty-handle pid )
    HANDLE-TARGET@ ;
 
-\ Waits up to ms for the target's exit, once at 0 or less, without end at
-\ TIME:FOREVER; true once it has exited.
+\ Waits up to ms for the target's exit, once at 0, without end at a negative
+\ ms; true once it has exited.
 : AWAIT ( process-pty-handle n -- process-pty-handle bool ) {: ms:n :}
    HANDLE-REC PTY-TARGET-WATCH @ {: watch:fd :}
    watch FD>N 0 < if true exit then

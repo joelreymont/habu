@@ -1915,7 +1915,7 @@ private
    deadline now - ;
 
 : TASK-SLEEP ( ms -- ) {: timeout:ms :}
-   timeout MS>N 0 <= if exit then
+   timeout MS>N 0= if exit then
    timeout TIME:DEADLINE SLEEP-LEFT-NS OS-TASK:SLEEP-NS
    s" task: sleeping failed" DIE-RC0 ;
 
@@ -2001,8 +2001,8 @@ TASK-MIN-STACK constant MIN-STACK
 
 \ Parks the calling task in the kernel for at least ms milliseconds, holding
 \ nothing. It observes no TASK:HALT until it wakes, so TASK:KILL on one waits
-\ out the sleep. A window of zero or less returns at once, and one whose
-\ deadline would not fit a cell sleeps without end.
+\ out the sleep. A window of zero returns at once, and a negative one, or one
+\ whose deadline would not fit a cell, sleeps without end.
 : SLEEP ( ms -- )
    TASK-SLEEP ;
 
@@ -2033,9 +2033,9 @@ TASK-MIN-STACK constant MIN-STACK
 \ it, false at the deadline, never before it. It takes one hint as WAIT does,
 \ so the caller re-checks its own state either way, and a TASK:HALT wakes it
 \ as it wakes WAIT: it answers true and the halt ends the task at its next
-\ TASK:PAUSE. The main thread parks on its one record. A window of zero or
-\ less takes a pending hint without blocking, and one whose deadline would not
-\ fit a cell waits for a hint without end.
+\ TASK:PAUSE. The main thread parks on its one record. A window of zero takes
+\ a pending hint without blocking, and a negative one, or one whose deadline
+\ would not fit a cell, waits for a hint without end.
 : WAIT-MS ( ms -- bool )
    TIME:DEADLINE TASK-STOP-UNTIL ;
 

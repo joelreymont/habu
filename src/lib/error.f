@@ -858,7 +858,7 @@ generates: FAULT ( -- n )
 -9340 s" START on a running server, BIND on a bound or running server, STOP on a stopped one, a hook installed while one runs, a second STATIC-ROOT, a TAKE-OVER outside a running handler or a second one inside it, a BODY$ outside its running handler or after its TAKE-OVER, BEARER:ISSUER!, BEARER:METADATA!, BEARER:METADATA-ROUTES, BEARER:APP! or TEST-ISSUER:CLIENT+ while serving, BEARER:ADMIT? or BEARER:RESOURCE-METADATA before ISSUER!, BEARER:RESOURCE-METADATA or BEARER:METADATA-ROUTES with no METADATA! URL stated, BEARER:CALLER-KEY outside an admitted request of a person or a listed app, or BEARER:TOKEN or BEARER:REFRESH before CLIENT!" ERROR:CODE E-HTTP-STATE
 -9341 s" a request or response handle past its request or not the calling task's, or a request asked of a task that serves none" ERROR:CODE E-HTTP-HANDLE
 -9342 s" an idle deadline under 1 ms" ERROR:CODE E-HTTP-IDLE
--9343 s" more headers or bound segments than a table holds, or a negative body length or body timeout" ERROR:CODE E-HTTP-CAPACITY
+-9343 s" more headers or bound segments than a table holds, or a negative body length" ERROR:CODE E-HTTP-CAPACITY
 -9344 s" a method that is not a token, a pattern not starting with /, or a route an earlier route of its method covers" ERROR:CODE E-HTTP-ROUTE
 -9345 s" a bad or non-directory static root, a URL wider than PATH-CAP, or a directory cycle" ERROR:CODE E-HTTP-STATIC
 -9346 s" the listening socket could not be bound, put to listen, taken from systemd or asked its own address, or a START after BIND names another address or port, or the unix path is held, taken by another file, or unusable" ERROR:CODE E-HTTP-SOCKET

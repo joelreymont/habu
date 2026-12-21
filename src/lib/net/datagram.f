@@ -2,9 +2,8 @@
 \ Windows, through OS-SOCKET's calls. A socket is close-on-exec and, off
 \ Windows, blocking; a receive try never blocks, and RECEIVE waits between
 \ tries in AIO.
-\ RECEIVE's timeout: zero or a negative one makes one try and never reaches
-\ AIO; TIME:FOREVER waits without end; any other is the milliseconds the call
-\ may wait in all.
+\ RECEIVE's timeout: zero makes one try and never reaches AIO; a negative one
+\ waits without end; any other is the milliseconds the call may wait in all.
 \ STORAGE CLASS. TASK-LOCAL off Linux: two 4-byte TASK:+USERS slots hold
 \ getsockopt's answer and its length; none on Linux. The vector and the
 \ address buffers are caller-owned.

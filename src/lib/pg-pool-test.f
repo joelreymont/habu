@@ -40,6 +40,15 @@ global
 : PG-POOL-TEST-WAITERS ( pool -- n )
    REC dup LOCK dup ALL-WAITERS swap UNLOCK ;
 : PG-POOL-TEST-ROOM-MS ( -- n ) ROOM-MAX-MS ;
+
+\ The reaper's next due, read under the pool's lock once ms have passed in it,
+\ as a reaper whose SHED ran long reads it.
+: PG-POOL-TEST-DUE-AFTER ( pool n -- n ) {: pl:pool ms:n :}
+   pl REC {: p:^ :}
+   p LOCK
+   ms >MS TASK:SLEEP
+   p NEXT-DUE
+   p UNLOCK ;
 ;package
 
 package PG-POOL-TEST
@@ -572,9 +581,19 @@ $7FFFFFFF constant FAR-IDLE-MS            \ 24 days: nothing idle ages in a case
    AWAIT-GONE
    CASE-POOL @ POOL-CLOSE ;
 
+\ One that outlived the bound before the reaper read its due is due at once,
+\ never at a deadline that does not pass.
+: IDLE-OVERDUE-CASES ( -- )
+   s" a connection idle past the bound when the reaper looks is due at once" T-LABEL
+   IDLE-MS SUPER-POOL CASE-POOL !
+   LENT-PID FIRST-PID !
+   CASE-POOL @ IDLE-MS 2 * PG-POOL-TEST-DUE-AFTER mono-ns <= TTRUE
+   CASE-POOL @ POOL-CLOSE ;
+
 : IDLE-CASES ( -- )
    IDLE-KEPT-CASES
-   IDLE-CLOSED-CASES ;
+   IDLE-CLOSED-CASES
+   IDLE-OVERDUE-CASES ;
 
 
 \ Borrowers that ask at once with nothing idle: the pool connects one at a

@@ -5,7 +5,7 @@
 \ A capture ends on its child's exit while a process the child left holds its
 \ pipes, idle or writing, and the capture ends that holder. One that holds no
 \ pipe lives on, and a writer outside the child's tree ends once the capture
-\ closes the pipes.
+\ closes the pipes. A window of -1 on the report FIFO waits for its end of file.
 
 require src/lib/error.f
 require src/lib/fs.f
@@ -286,6 +286,28 @@ DYNAMIC-BUFFER HELD-ERR u8
    s" an outside writer: it is gone" T-LABEL
    GONE? TTRUE ;
 
+\ A writer holds the FIFO past many of EOF-WITHIN's slices: a window of -1
+\ waits for its end of file without end, a slice at a time.
+: SLICED-BODY ( -- )
+   OPEN-FIFO
+   FIFO$ FD:TRY-FIFO-WRITER MATCH option
+      none OF E-FS-OPEN throw ENDOF
+      some OF ENDOF
+   ;MATCH {: w:fd :}
+   mono-ns {: started:n :}
+   PROC-ARGV-ENV-RESET
+   s" -c" PROC-ARGV+
+   s" sleep 0.1" PROC-ARGV+
+   PROC-ENV-INHERIT-MISSING
+   s" /bin/sh" -1 >FD -1 >FD -1 >FD w TEST-FIFO:SPAWN {: pid:pid :}
+   w FD>N close
+   s" a window of -1 waits for the writer's end of file" T-LABEL
+   FIFO-RD @ >FD -1 TEST-FIFO:EOF-WITHIN 1 T=
+   s" ... which came only once the writer ended" T-LABEL
+   mono-ns started - 100 TIME:NS-PER-MS * >= TTRUE
+   pid PROCESS:WAIT drop
+   true FIFO-DONE ! ;
+
 : HELD-RELEASE ( -- )
    HELD-OUT-RELEASE HELD-ERR-RELEASE ;
 
@@ -319,6 +341,8 @@ public
    [: DETACHED-BODY ;] [: CASE-END ;] finally
    s" capture-tree: a writer outside the child's tree" type cr
    [: OUTSIDE-BODY ;] [: [: CASE-END ;] [: HELD-RELEASE ;] finally ;] finally
+   s" capture-tree: a window of -1 on the report FIFO" type cr
+   [: SLICED-BODY ;] [: CASE-END ;] finally
    GT-CLEANUP ;
 
 ;package

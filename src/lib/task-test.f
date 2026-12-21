@@ -1704,8 +1704,7 @@ HB-TARGET-WINDOWS? [if]
    until ;
 
 : TASK-TEST-SLEEP-EDGES ( -- )
-   [: 0 >MS TASK:SLEEP ;] UNTIL-SHORT
-   [: -1 >MS TASK:SLEEP ;] UNTIL-SHORT ;
+   [: 0 >MS TASK:SLEEP ;] UNTIL-SHORT ;
 
 : SLEEP-SLEEPER-BODY ( -- )
    begin
@@ -1985,10 +1984,10 @@ variable STOP-FOR-SEEN
 : STOP-FOR-DRAIN ( -- )
    begin 0 >MS TASK:WAIT-MS 0= until ;
 
-\ A window of 0 or less has passed: it answers at once, taking a pending hint.
+\ A window of 0 has passed: it answers at once, taking a pending hint; a
+\ window without end takes a pending hint at once too.
 : STOP-FOR-PASSED ( -- )
    [: 0 >MS TASK:WAIT-MS TFALSE ;] UNTIL-SHORT
-   [: -1 >MS TASK:WAIT-MS TFALSE ;] UNTIL-SHORT
    TASK:SELF TASK:WAKE  0 >MS TASK:WAIT-MS TTRUE
    TASK:SELF TASK:WAKE  -1 >MS TASK:WAIT-MS TTRUE ;
 

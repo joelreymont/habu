@@ -2437,12 +2437,12 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
 \ A fresh handle, held by the entry, posting the request vector to the URL with
 \ the method's Mcp-Method line; a handle a halt left is retired first.
 \ E-TRANSFER, sending nothing, once REQUEST-STOP stopped the entry or for a
-\ limit of 0 or less, which has passed.
+\ limit of 0, which has passed; a negative limit sets none.
 : PREPARE ( n str ms -- CURL:handle )
    {: idx:n method:str limit:ms :}
    idx RETIRE
    idx STOP@ if E-TRANSFER throw then
-   limit MS>N 0 <= if E-TRANSFER throw then
+   limit MS>N 0= if E-TRANSFER throw then
    CURL:INIT
    MATCH CURL:init-result
       ready OF ENDOF
@@ -2854,7 +2854,7 @@ public
 
 
 \ Every tool the server lists, following nextCursor to the last page, as one JSON
-\ array in order, the whole call within ms (TIME:FOREVER: no limit); E-TRANSFER
+\ array in order, the whole call within ms (negative: no limit); E-TRANSFER
 \ past ms.
 : TOOLS ( client ms -- str )
    {: who:client limit:ms :}
@@ -2870,7 +2870,7 @@ public
 
 
 \ tools/call of the named tool with the arguments' JSON object, within ms for the
-\ whole transfer (TIME:FOREVER: no limit): the result object's JSON text and its
+\ whole transfer (negative: no limit): the result object's JSON text and its
 \ isError.
 : CALL ( client str str ms -- str bool )
    {: who:client name:str args:str limit:ms :}
@@ -2909,7 +2909,7 @@ public
    then ;
 
 
-\ resources/read of the uri, within ms for the whole transfer (TIME:FOREVER: no
+\ resources/read of the uri, within ms for the whole transfer (negative: no
 \ limit): the result object's JSON text, borrowed as CALL's result is.
 : READ ( client str ms -- str )
    {: who:client uri:str limit:ms :}
@@ -2924,7 +2924,7 @@ public
 
 \ The JSON-RPC request of the method with the params' JSON object, which holds
 \ no _meta of its own since REQUEST adds the one every request carries, within
-\ ms for the whole transfer (TIME:FOREVER: no limit): the result's JSON text,
+\ ms for the whole transfer (negative: no limit): the result's JSON text,
 \ borrowed as CALL's result is. It sends Mcp-Method and no Mcp-Name, which a
 \ tools/call or resources/read needs: those are CALL's and READ's. A method
 \ holding CR or LF throws CURL:E-OPERAND.

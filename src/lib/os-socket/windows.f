@@ -270,16 +270,17 @@ private
    count 1 = if POLLFD REVENTS-OFF + LE:U16@ >REVENTS else 0 then count ;
 
 public
-\ WSAPoll of socket n for poll(2)'s events n, waiting at most n ms: a window
-\ of 0 or less checks once, and a longer one than MAX-POLL-MS waits in parts.
-\ A count or an error ends it. Its revents, 0 unless the count is 1, then the
-\ count, 0 on timeout, or -errno.
+\ WSAPoll of socket n for poll(2)'s events n, waiting at most n ms: a negative
+\ window waits without end, as WSAPoll's -1, 0 checks once, and a longer one
+\ than MAX-POLL-MS waits in parts. A count or an error ends it. Its revents, 0
+\ unless the count is 1, then the count, 0 on timeout, or -errno.
 : POLL ( n n n -- n n )
    {: sock:n events:n timeout:n :}
    sock POLLFD LE:U64!
    events >WSA-EVENTS POLLFD EVENTS-OFF + LE:U16!
    0 POLLFD REVENTS-OFF + LE:U16!
-   timeout 0 max begin {: left:n :}
+   timeout 0 < if POLLFD 1 -1 WSA-POLL POLLED exit then
+   timeout begin {: left:n :}
       POLLFD 1 left MAX-POLL-MS min WSA-POLL {: count:n :}
       count 0<> left MAX-POLL-MS <= or if count POLLED exit then
       left MAX-POLL-MS -

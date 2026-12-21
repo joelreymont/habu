@@ -25,6 +25,7 @@ require src/lib/byte-buffer.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/adt/nullable.f
+require src/lib/adt/option.f
 require src/core/exit-status.f
 require src/lib/net/tcp4.f
 require src/lib/json/write.f
@@ -170,7 +171,8 @@ DEFAULT-BODY-CAP BODY-LIMIT !
 $1C00 constant DEFAULT-HEAD-CAP
 variable HEAD-LIMIT
 DEFAULT-HEAD-CAP HEAD-LIMIT !
-variable BODY-TIMEOUT-MS             \ 0 shares START's deadline with the head
+TYPED-VARIABLE BODY-TIMEOUT-MS option<n>  \ none shares START's deadline with the head
+OPTION:NONE BODY-TIMEOUT-MS !
 SCRATCH-VARIABLE IDLE-MS            \ how long a kept connection may stay silent; START sets it
 SCRATCH-VARIABLE SERIALS            \ the serials minted so far, process-wide
 

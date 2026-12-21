@@ -2,7 +2,7 @@
 \ names.
 \
 \ A unix datagram is queued before sendto returns, so every receive is one
-\ try at a window of 0 or less and AIO never starts.
+\ try at a window of 0 and AIO never starts.
 \ Run: bin/hb --load src/lib/net/udp-test.f
 \ Off on Windows: it has no unix-domain datagram socket.
 HB-TARGET-WINDOWS? 0= [if]
@@ -159,7 +159,7 @@ variable SOCK-S
 
 : RECEIVE-PASSED ( ^VEC:vector<u8> -- UDP:receive-result )
    {: v:^ :}
-   SOCK-R @ UDP:>SOCKET v BUF-CAP CAP-LEN -1 >MS UDP:RECEIVE ;
+   SOCK-R @ UDP:>SOCKET v BUF-CAP CAP-LEN 0 >MS UDP:RECEIVE ;
 
 
 \ ---- cases -------------------------------------------------------------------
@@ -212,7 +212,7 @@ variable SOCK-S
 
 
 : T-PASSED ( -- )
-   s" a receive at a negative window on an empty socket times out" T-LABEL
+   s" a receive at a window of 0 on an empty socket times out" T-LABEL
    PAT-FILL
    s" passed" PATH!
    PATH$ BIND-RECEIVER OPEN-SENDER

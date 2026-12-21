@@ -297,7 +297,7 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 : AWAIT-BY ( ^conn n n fault -- bool ) {: c events:n deadline:n why:fault :}
    c MAY-WAIT? 0= if false exit then
    begin
-      deadline TIME:LEFT MS>N MAX-TIMEOUT min {: ms:n :}
+      deadline MAX-TIMEOUT >MS TIME:DEADLINE min TIME:LEFT MS>N {: ms:n :}
       c events ms POLL-ONCE {: rc:n :}
       rc 0 > if c SOCKET-READY? exit then
       rc 0 <> rc negate EINTR <> and if c why rc negate FAIL false exit then
@@ -1127,7 +1127,7 @@ public
    c s APPEND  c CRLF+ ;
 
 \ Total ms for the whole exchange, from SEND to the last NEXT, and stall ms for
-\ any single wait: 0 or less checks once, TIME:FOREVER waits without end.
+\ any single wait: 0 checks once, a negative one waits without end.
 : DEADLINES! ( ^conn n n -- ) {: c total:n stall:n :}
    total c CONN-TOTAL !  stall c CONN-STALL ! ;
 

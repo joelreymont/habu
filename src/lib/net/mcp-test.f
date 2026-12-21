@@ -1892,29 +1892,26 @@ $A constant LF
    s" REQUEST-STOP rejects a closed client" T-LABEL
    [: STALL-CLIENT @ MCP:REQUEST-STOP ;] MCP:E-STATE TTHROWSQ ;
 
-: PASSED-CALL ( ms -- )
-   {: limit:ms :}
-   [: STALL-CLIENT @ s" echo" s" {}" limit MCP:CALL drop drop ;]
+: PASSED-CALL ( -- )
+   [: STALL-CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL drop drop ;]
    MCP:E-TRANSFER TTHROWSQ ;
 
-: PASSED-TOOLS ( ms -- )
-   {: limit:ms :}
-   [: STALL-CLIENT @ limit MCP:TOOLS drop ;] MCP:E-TRANSFER TTHROWSQ ;
+: PASSED-TOOLS ( -- )
+   [: STALL-CLIENT @ 0 >MS MCP:TOOLS drop ;] MCP:E-TRANSFER TTHROWSQ ;
 
-: PASSED-READ ( ms -- )
-   {: limit:ms :}
-   [: STALL-CLIENT @ s" ui://test/widget.html" limit MCP:READ drop ;]
+: PASSED-READ ( -- )
+   [: STALL-CLIENT @ s" ui://test/widget.html" 0 >MS MCP:READ drop ;]
    MCP:E-TRANSFER TTHROWSQ ;
 
-\ A limit of 0 or less has passed: CALL, TOOLS and READ throw, and /counted
-\ has had no request; TIME:FOREVER is no limit.
+\ A limit of 0 has passed: CALL, TOOLS and READ throw, and /counted has had
+\ no request; a negative one, TIME:FOREVER, is no limit.
 : CLIENT-PASSED ( -- )
-   s" a limit of 0 or less is E-TRANSFER, sending nothing" T-LABEL
+   s" a limit of 0 is E-TRANSFER, sending nothing" T-LABEL
    0 HITS atomic!
    s" /counted" URL MCP:OPEN STALL-CLIENT !
-   0 >MS PASSED-CALL -1 >MS PASSED-CALL
-   0 >MS PASSED-TOOLS -1 >MS PASSED-TOOLS
-   0 >MS PASSED-READ -1 >MS PASSED-READ
+   PASSED-CALL
+   PASSED-TOOLS
+   PASSED-READ
    HITS atomic@ 0 T=
    s" a CALL with no limit, TIME:FOREVER, completes" T-LABEL
    STALL-CLIENT @ s" echo" s" {}" TIME:FOREVER MCP:CALL TFALSE drop
