@@ -4423,13 +4423,6 @@ HB-TARGET-LINUX? 0= [if]
    subject CURL:CLEANUP ;
 
 
-\ libcurl reads a body length of -1 as "use strlen", which a NUL would cut.
-: NEGATIVE-BODY ( -- )
-   OPEN-HANDLE {: subject:CURL:handle :}
-   subject s" a" STR:DATA -1 >str CURL:BODY! EXPECT-OK
-   subject CURL:CLEANUP ;
-
-
 : LOW-SPEED-RATE ( -- )
    OPEN-HANDLE {: subject:CURL:handle :}
    subject -1 LOW-SECONDS CURL:LOW-SPEED! EXPECT-OK
@@ -4461,8 +4454,6 @@ HB-TARGET-LINUX? 0= [if]
    [: S\" X-A: 1\rX-B: 2" SPLIT-HEADER ;] CURL:E-OPERAND TTHROWSQ
    s" an LF inside a header line is rejected, never sent as a line of its own" T-LABEL
    [: S\" X-A: 1\nX-B: 2" SPLIT-HEADER ;] CURL:E-OPERAND TTHROWSQ
-   s" a negative body length is rejected" T-LABEL
-   [: NEGATIVE-BODY ;] CURL:E-OPERAND TTHROWSQ
    s" a low-speed rate below zero is rejected" T-LABEL
    [: LOW-SPEED-RATE ;] CURL:E-OPERAND TTHROWSQ
    s" a low-speed window past the longest is rejected" T-LABEL

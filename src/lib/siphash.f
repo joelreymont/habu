@@ -158,7 +158,6 @@ public
 
 : BYTES ( n n str -- n )
    {: k0:n k1:n s:str :}
-   s STR:LEN 0 < if E-SPAN-LENGTH throw then
    s STR:LEN BLOCK-MASK invert and {: whole:n :}
    s STR:DATA whole +  s STR:LEN whole -  >str PARTIAL@
    s STR:LEN LEN-SHIFT lshift or {: last:n :}

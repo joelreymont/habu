@@ -131,10 +131,7 @@ TYPED-VARIABLE TEST-OUT ^VEC:vector<u8>
    [: TEST-SERVICE$ s" " SECRET:ERASE drop ;] SECRET:E-CONFIG TTHROWSQ
    [: s\" a\x00b" s" first" SECRET:ERASE drop ;] SECRET:E-CONFIG TTHROWSQ
    [: TEST-SERVICE$ s\" a\x00b" SECRET:ERASE drop ;] SECRET:E-CONFIG TTHROWSQ
-   [: TEST-SERVICE$ s\" a\xFFb" SECRET:ERASE drop ;] SECRET:E-CONFIG TTHROWSQ
-   s" write rejects a negative value length and keeps the item" T-LABEL
-   [: TEST-SERVICE$ s" first" s" x" STR:DATA -1 >str SECRET:WRITE ;] SECRET:E-CONFIG TTHROWSQ
-   TEST-SERVICE$ s" first" s" " TEST-FOUND ;
+   [: TEST-SERVICE$ s\" a\xFFb" SECRET:ERASE drop ;] SECRET:E-CONFIG TTHROWSQ ;
 
 
 : TEST-RUN ( -- )

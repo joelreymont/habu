@@ -174,10 +174,10 @@ public
 
 \ Creates the item or replaces an existing item's value in place, without a
 \ duplicate (on macOS its access control stays). The value may be empty or hold
-\ NULs; a negative length or a null address throws E-CONFIG. The caller keeps the bytes.
+\ NULs; a null address throws E-CONFIG. The caller keeps the bytes.
 : WRITE ( str str str -- )
    {: service:str account:str value:str :}
-   value STR:LEN 0 < value STR:DATA 0= or if E-CONFIG throw then
+   value STR:DATA 0= if E-CONFIG throw then
    service INPUT account INPUT
    service account value STORE-WRITE @ execute ;
 

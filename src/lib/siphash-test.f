@@ -88,7 +88,6 @@ TYPED-VARIABLE SIPT-STATE SIPHASH:state
    SIPT-LONG-COUNT 0 ?do
       SIPT-LONG i +  i cells SIPT-LONG-VEC + @  SIPT-CHECK
    loop
-   [: SIPT-K0 SIPT-K1 SIPT-MSG -1 >str SIPHASH:BYTES drop ;] E-SPAN-LENGTH TTHROWSQ
    \ a false failure has chance 2^-64
    ENTROPY:RANDOM ENTROPY:RANDOM T<> ;
 

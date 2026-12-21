@@ -343,7 +343,6 @@ public
 \ retransmission interval.
 : INIT ( SERIAL:handle ms ms ^session -- )
    {: handle:SERIAL:handle control-wait:ms receive-wait:ms session:^ :}
-   handle SERIAL:HANDLE>N dup 0 < swap $7FFFFFFF > or if E-OPERAND throw then
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW session SESSION-PACKET !
    session PACKET 1029 VEC:RESERVE
    handle session SESSION-HANDLE !

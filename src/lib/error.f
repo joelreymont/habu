@@ -808,7 +808,7 @@ generates: FAULT ( -- n )
 -9110 s" a serial argument out of range: a negative length, or a baud outside 1 to 4294967295" ERROR:CODE E-SERIAL-OPERAND
 -9120 s" an XMODEM argument out of range: a sequence past 255, a block other than 128 or 1024 bytes, an unknown check kind, or a payload longer than its block" ERROR:CODE E-XMODEM-OPERAND
 -9121 s" a received XMODEM frame is malformed: a bad header byte, length, sequence complement or check value" ERROR:CODE E-XMODEM-FRAME
--9122 s" an XMODEM transfer argument out of range: a negative length or a bad serial handle" ERROR:CODE E-SXMODEM-OPERAND
+-9122 s" an XMODEM transfer argument out of range: a negative length" ERROR:CODE E-SXMODEM-OPERAND
 -9123 s" the XMODEM transfer ran past its deadline" ERROR:CODE E-SXMODEM-TIMEOUT
 -9124 s" the serial port closed during the XMODEM transfer" ERROR:CODE E-SXMODEM-CLOSED
 -9125 s" a serial read or write failed during the XMODEM transfer" ERROR:CODE E-SXMODEM-IO

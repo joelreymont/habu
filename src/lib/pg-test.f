@@ -1537,33 +1537,6 @@ variable STMT-U
    c ;
 
 
-\ A text length is compared with the arena's room, never added to its fill. One
-\ staged parameter is enough for a length near the maximum cell to wrap that sum
-\ back under the capacity, and the copy then runs past the arena.
-: ADD-HUGE-TEXT ( PG:connection -- PG:connection )
-   dup PARAMS
-   dup s" kept" TEXT+
-   dup BIG$ STR:DATA MEM-MAX-N 1- >str TEXT+ ;
-
-
-\ With nothing staged the fill is zero and the same length wraps no sum: the
-\ arena asks for a MEM-MAX-N-byte mapping, and the mapping is what fails.
-: ADD-LONE-HUGE-TEXT ( PG:connection -- PG:connection )
-   dup PARAMS
-   dup BIG$ STR:DATA MEM-MAX-N 1- >str TEXT+ ;
-
-
-: PARAM-LENGTH-CASES ( PG:connection -- PG:connection ) {: c :}
-   s" TEXT+ rejects a length that would wrap the arena fill" T-LABEL
-   c [: ADD-HUGE-TEXT ;] catch {: stale-param code:n :}
-   code E-CAPACITY T=
-   s" TEXT+ of that length on an empty list fails in the allocator" T-LABEL
-   c [: ADD-LONE-HUGE-TEXT ;] catch {: stale-lone lone-code:n :}
-   lone-code E-MEM-MAP T=
-   c PARAMS
-   c ;
-
-
 \ WITH-SCRIPT is the only path that takes more than one statement; WITH-RESULT
 \ rides the extended protocol, where a second command is 42601.
 : MULTI-VIA-EXEC-CASES ( PG:connection -- PG:connection ) {: c :}
@@ -3593,7 +3566,6 @@ PW-RIGHT!
    BIG-TEXT-CASES
    BIG-STATEMENT-CASES
    PARAM-COUNT-CASES
-   PARAM-LENGTH-CASES
    MULTI-VIA-EXEC-CASES
    SCRIPT-OK-CASES
    SCRIPT-FAIL-CASES

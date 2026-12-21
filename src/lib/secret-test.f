@@ -165,12 +165,11 @@ variable HOST-CALLS
 
 
 : TEST-HOST-CHECKS ( -- )
-   s" identifier and value checks reject before the host store is called" T-LABEL
+   s" identifier checks reject before the host store is called" T-LABEL
    0 HOST-CALLS !
    [: s" " s" key" OUT SECRET:READ drop ;] SECRET:E-CONFIG TTHROWSQ
    [: s" host" s\" a\x00b" OUT SECRET:READ drop ;] SECRET:E-CONFIG TTHROWSQ
    [: s" host" s" " s" x" SECRET:WRITE ;] SECRET:E-CONFIG TTHROWSQ
-   [: s" host" s" key" s" x" STR:DATA -1 >str SECRET:WRITE ;] SECRET:E-CONFIG TTHROWSQ
    [: s\" a\x00b" s" key" SECRET:ERASE drop ;] SECRET:E-CONFIG TTHROWSQ
    [: s\" a\xFFb" s" key" OUT SECRET:READ drop ;] SECRET:E-CONFIG TTHROWSQ
    [: s" host" s\" a\xFFb" OUT SECRET:READ drop ;] SECRET:E-CONFIG TTHROWSQ

@@ -19,6 +19,7 @@ public
 -9459 constant E-LAST
 -9450 s" a decoder was used out of turn: FEED or FINISH of one not live, CLOSE of one not open, or OPEN of storage still open"
    ERROR:FAULT E-STATE
+\ Nothing in Habu throws this code; it stays public for programs that do.
 -9452 s" FEED was given a negative length, or bytes at a null address" ERROR:CODE E-SOURCE
 -9453 s" an event's type or data is not valid UTF-8" ERROR:CODE E-UTF8
 
@@ -240,8 +241,6 @@ public
    {: d:decoder src:str ctx:a cb :}
    d DECODER-UNMAKE {: state:^ :}
    state CHECK-LIVE
-   src STR:LEN 0 < if E-SOURCE throw then
-   src STR:LEN 0 > src STR:DATA 0= and if E-SOURCE throw then
    0 begin dup src STR:LEN < while
       {: at:n :} state
       src STR:DATA at + src STR:LEN at - >str
