@@ -87,8 +87,9 @@ variable CLEANUP-LOCK
    PATHZ2-BUF PATHZ-INTO ;
 
 public
-\ A path that does not fit dst is E-FS-CAPACITY, with nothing written: each
-\ length meets dst's on its own first, so a huge one cannot wrap the sum.
+\ A path that does not fit dst is E-FS-CAPACITY, with nothing written. Its
+\ reason names the first of the path, the suffix and the suffixed path that
+\ passes dst's length.
 : SUFFIX-PATH ( str str SPAN:span<u8> -- n ) {: path:str sfx:str dst :}
    CAUSE-CLEAR
    dst SPAN:LEN {: cap :}

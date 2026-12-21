@@ -65,7 +65,6 @@ private
 
 : ESCAPE-INTO ( str bool ^VEC:vector<u8> -- )
    {: source:str attr:bool v:^ :}
-   source SPAN-CHECK
    source attr ESCAPED-SIZE {: needed:n :}
    v VEC:COUNT {: at:n :}
    v at needed + source STR:DATA VEC:MAKE-ROOM-N {: src:^ :}

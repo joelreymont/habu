@@ -31,15 +31,6 @@ $7FFFFFFFFFFFFFFF constant MAX-SIZE
 1 constant DECODE-ATTR
 2 constant DECODE-RAW
 
-\ A numeric address view is needed solely for extent checks.
-: BYTE-ADDRESS ( ^u8 -- n ) PTR>N ;
-
-: SPAN-CHECK ( str -- )
-   {: source:str :}
-   source STR:DATA BYTE-ADDRESS {: start:n :}
-   start 0 < if E-RANGE throw then
-   source STR:LEN MAX-SIZE start - > if E-RANGE throw then ;
-
 \ Each helper below rejects at the failing byte of the span it is given, an entity
 \ reference at its `&`, counted from at, the place of the span's first byte.
 : BYTE@ ( str place n -- n )
@@ -223,7 +214,6 @@ $7FFFFFFFFFFFFFFF constant MAX-SIZE
 
 : DECODED-SIZE ( str n -- n )
    {: source:str mode:n :}
-   source SPAN-CHECK
    0 0
    begin dup source STR:LEN < while
       {: total:n cursor:n :}

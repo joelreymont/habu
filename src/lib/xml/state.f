@@ -625,7 +625,6 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
 public
 : INIT ( ^cursor ^ALLOC:allocator str -- XML:reader )
    {: record al:^ source:str :}
-   source SPAN-CHECK
    record INIT-STATE
    al NULLABLE:SOME record CURSOR-ALLOCATOR !
    record source ['] INIT-BODY catch

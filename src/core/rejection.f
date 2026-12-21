@@ -1618,26 +1618,18 @@ public
    HELP  s" `char` and `[char]` take one byte: a quote is " EMIT-STR
    S\" `char \"` or `[char] \"`, and a backslash `char \\` or `[char] \\`" EMIT-STR ;
 
-\ Writes the record of word w given a path len bytes long, empty, below 0 or
-\ past cap, the longest length the failing test allows, through its message:
-\ the caller may write one AT, then writes the help and ends the record. A w of
-\ length 0 names no word: the message's subject is the path.
+\ Writes the record of word w given a path len bytes long, empty or past cap,
+\ the longest length the failing test allows, through its message: the caller
+\ may write one AT, then writes the help and ends the record. A w of length 0
+\ names no word: the message's subject is the path.
 : PATH-RANGE ( str n n -- ) {: w:str len:n cap:n :}
    s" E-PATH-RANGE" OPEN
    w STR:LEN 0= IF
       len 0= IF s" a path is empty" EMIT-STR  EXIT THEN
-      len 0 < IF
-         s" a path's length is " EMIT-STR  len EMIT-N  s" , below 0" EMIT-STR
-         EXIT
-      THEN
       s" a path is " EMIT-STR
    ELSE
       96 EMIT1  w EMIT-STR
       len 0= IF s" ` got an empty path" EMIT-STR  EXIT THEN
-      len 0 < IF
-         s" ` got a path whose length is " EMIT-STR  len EMIT-N
-         s" , below 0" EMIT-STR  EXIT
-      THEN
       s" ` got a path " EMIT-STR
    THEN
    len EMIT-U  s"  bytes long, more than the " EMIT-STR

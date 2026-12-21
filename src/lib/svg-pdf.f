@@ -110,7 +110,6 @@ TASK:+USER VIEW rect
 
 : OPEN-SVG ( str -- ^u8 )
    {: data:str :}
-   data STR:LEN 0 < if E-OPEN throw then
    data ERROR-CELL BYTE-VIEW SVG-OPEN dup SVG-CELL !
    MATCH nullable
       none OF E-OPEN throw ENDOF

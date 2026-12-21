@@ -86,7 +86,6 @@ variable GT-PROGRESS-START-NS
    GT-ROOT-U @ 0 <= if E-FS-PATH throw then ;
 
 : GT-COPY-ROOT! ( str -- ) {: s:str :}
-   s STR:LEN 0 < if E-FS-PATH throw then
    s STR:LEN PATH-CAP > if E-FS-PATH throw then
    s STR:DATA GT-ROOT-BUF s STR:LEN BYTE-COPY
    s STR:LEN GT-ROOT-U ! ;
@@ -109,7 +108,6 @@ variable GT-PROGRESS-START-NS
    end idx GT-FAIL-ENDS ! ;
 
 : GT-FAIL+ ( str -- ) {: name:str :}
-   name STR:LEN 0 < if E-TBL-FIELD throw then
    name STR:LEN GT-FAIL-NAME-CAP > if E-TBL-FIELD throw then
    name GT-FAIL-NAME!
    GT-FAIL# @ 1+ GT-FAIL# !

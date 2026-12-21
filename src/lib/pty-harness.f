@@ -177,10 +177,8 @@ public
    begin f READ-CHUNK 0 > while repeat ;
 
 
-\ A short write is an error, never a silent truncation. A negative length is
-\ rejected before the write, whose -1 error answer would equal a length of -1.
+\ A short write is an error, never a silent truncation.
 : WRITE-ALL ( fd str -- ) {: f:fd s:str :}
-   s STR:LEN 0 < if E-PTY-CAPACITY throw then
    f FD>N s write s STR:LEN <> if E-PTY-IO throw then ;
 
 
@@ -240,7 +238,7 @@ private
 \ The transaction below cannot read a local, so the path it execs travels
 \ through storage.
 : STORE-PATH ( str -- ) {: s:str :}
-   s STR:LEN 0 < s STR:LEN PATH-CAP > or if E-PTY-CAPACITY throw then
+   s STR:LEN PATH-CAP > if E-PTY-CAPACITY throw then
    s STR:DATA PATH-BUF s STR:LEN BYTE-COPY
    s STR:LEN PATH-U ! ;
 

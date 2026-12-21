@@ -818,7 +818,7 @@ generates: FAULT ( -- n )
 -9160 s" a pseudoterminal could not be opened" ERROR:FAULT E-PTY-OPEN
 -9161 s" an ioctl on a new pseudoterminal failed" ERROR:FAULT E-PTY-IOCTL
 -9162 s" a pseudoterminal write fell short, a child could not be spawned on it, or the pair is already open or has no child" ERROR:CODE E-PTY-IO
--9163 s" a pseudoterminal read, write, path or watch does not fit its buffer or table, or names no watch" ERROR:CODE E-PTY-CAPACITY
+-9163 s" a pseudoterminal read, path or watch does not fit its buffer or table, or names no watch" ERROR:CODE E-PTY-CAPACITY
 -9170 s" a directory could not be opened for listing" ERROR:CODE E-FS-LIST-OPEN
 -9171 s" reading a directory's entries failed" ERROR:CODE E-FS-LIST-READ
 -9172 s" a directory entry is malformed, or its name holds a newline" ERROR:CODE E-FS-LIST-ENTRY

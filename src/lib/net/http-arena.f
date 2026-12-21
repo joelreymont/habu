@@ -402,7 +402,6 @@ private
 
 
 : RESPONSE-BODY! ( str ^conn -- ) {: bytes:str rec:^conn :}
-   bytes STR:LEN 0 < if E-CAPACITY throw then
    bytes STR:DATA rec CONN-BODY-PTR !
    bytes STR:LEN rec CONN-BODY-LEN ! ;
 

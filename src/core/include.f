@@ -237,11 +237,7 @@ package LOADER
          resolved if
             s" is too long once resolved"
          else
-            len 0= if
-               s" is empty"
-            else
-               len 0 < if s" has a length below 0" else s" is too long" then
-            then
+            len 0= if s" is empty" else s" is too long" then
          then
       then REJECTION:EMIT-STR
    then
@@ -262,7 +258,7 @@ public
 \ Whether a loader or ROOT! can take the path a u before resolving it: 0 0, else
 \ the kind and len LOADER-PATH-STOP takes. Length is the resolver's to judge.
 : PATH-FAULT ( str -- n n ) {: s:str :}
-   s STR:LEN 0 <= if E-PATH-RANGE s STR:LEN exit then
+   s STR:LEN 0 = if E-PATH-RANGE s STR:LEN exit then
    0 begin dup s STR:LEN < while
       dup s STR:DATA + c@ 0= if drop E-PATH-NUL 0 exit then
       1 +
@@ -416,7 +412,7 @@ variable SLOT-BASE
 
 : CHECK ( str -- )
    {: s:str :}
-   s STR:LEN 0 <= if s E-PATH-RANGE s STR:LEN INCLUDE-FALSE PATH-CAP PATH-PASS then ;
+   s STR:LEN 0 = if s E-PATH-RANGE s STR:LEN INCLUDE-FALSE PATH-CAP PATH-PASS then ;
 
 
 \ realpath of a path of any written length into CANON-BUF: its length, below 0

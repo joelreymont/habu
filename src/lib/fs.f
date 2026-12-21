@@ -724,8 +724,9 @@ public
    ps JOIN-SEPARATED? if ps STR:LEN nu + exit then
    ps STR:LEN 1 + nu + ;
 
-\ A join that does not fit dst is E-FS-CAPACITY, with nothing written. Each
-\ length meets dst's on its own first, so a huge one cannot wrap the sum.
+\ A join that does not fit dst is E-FS-CAPACITY, with nothing written. Its
+\ reason names the first of the parent path, the name and the joined path that
+\ passes dst's length.
 : JOIN-PATH-INTO ( str str SPAN:span<u8> -- n ) {: ps:str ns:str dst :}
    CAUSE-CLEAR
    dst SPAN:LEN {: cap :}

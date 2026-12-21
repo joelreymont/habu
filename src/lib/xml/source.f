@@ -303,7 +303,6 @@ LINEAR: SRC-ERASE ( XML:source -- ^header )
 \ Answers the encoding, the BOM's bytes and the lexical length.
 : SRC-VALIDATE ( str -- encoding n n )
    {: source:str :}
-   source SPAN-CHECK
    source SRC-DETECT {: encoding:encoding bom:n :}
    source bom encoding SRC-SCAN {: lexical:n :}
    encoding bom lexical ;
@@ -476,7 +475,6 @@ public
 private
 : SRC-ENCODE-SIZE ( ^header str -- n )
    {: state input:str :}
-   input SPAN-CHECK
    state SRC-ENCODING XML-ENCODING:US-ASCII XML-ENCODING:EQ if
       input ASCII-WIRE
       input STR:LEN 0 ?do

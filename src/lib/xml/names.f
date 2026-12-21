@@ -458,7 +458,6 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
    {: state prefix:str v:^ :}
    state LIVE
    state CURSOR-OPEN-DEPTH @ 0= if E-STATE throw then
-   prefix SPAN-CHECK
    state prefix BOUND-URI if
       state -rot URI$ v URI-INTO true
    else
