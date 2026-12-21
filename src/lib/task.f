@@ -1890,6 +1890,10 @@ TASK-MIN-STACK constant MIN-STACK
    TASK-SELF-N dup 0= if drop false exit then
    TASK-N>PTR TCB-HALT-PENDING? ;
 
+\ True once a halt's unwind has begun: halted, and the halt no longer pending.
+: HALT-UNWINDING? ( -- bool )
+   HALTED? HALT-PENDING? 0= and ;
+
 \ True where TASK:HALT-UNWIND would serve this task's pending TASK:HALT: a halt
 \ whose unwind has not begun, outside a callback and outside DEFER-ENTER.
 : HALT-DUE? ( -- bool )

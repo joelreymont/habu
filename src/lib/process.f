@@ -571,11 +571,8 @@ private
 \ so a word that ends the capture on a caught throw catches the caller's code
 \ run under HALT-ENDS, which ends it as a halt unwinds through; a halt
 \ requested but not yet unwinding leaves it running.
-: HALT-UNWINDING? ( -- bool )
-   TASK:HALTED? TASK:HALT-PENDING? 0= and ;
-
 : HALT-ENDS ( R [ R -- S ] -- S )
-   [: HALT-UNWINDING? if END-CAPTURE then ;] finally ;
+   [: TASK:HALT-UNWINDING? if END-CAPTURE then ;] finally ;
 
 public
 : REAP-CAPTURE-TIMEOUT ( -- )
