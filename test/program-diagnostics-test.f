@@ -95,7 +95,7 @@ package PROGRAM-DIAGNOSTICS
    s" test/program-diagnostic-quiet-count.f" {: path:str :}
    path RUN-LOAD
    path GE-EXPECT-OK
-   GT-OUT$ S\" 0\n1\n1\nok\n" STR:= 0= if s" quiet count" GE-FAIL then
+   GT-OUT$ S\" 1\n1\nok\n" STR:= 0= if s" quiet count" GE-FAIL then
    RECORDS 1 <> if s" quiet count reports" GE-FAIL then
    s" error[E-INPUT-UNDERFLOW]" path GE-EXPECT-ERR-HAS
    s" (needs 1, has 0)" path GE-EXPECT-ERR-HAS ;

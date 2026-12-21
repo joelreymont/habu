@@ -1,7 +1,7 @@
 \ program-diagnostic-quiet-count.f - a multi-error load counts only the rejections
-\ it renders, for test/program-diagnostics-test.f QUIET-COUNT-ONCE. A quiet scan
-\ (CHECK-QUIET-CANDIDATE!, a `TRUSTED:` body's) adds nothing; a rejected colon
-\ definition prints its diagnostic and adds 1.
+\ it renders, for test/program-diagnostics-test.f QUIET-COUNT-ONCE. A `TRUSTED:`
+\ body's quiet scan adds nothing; a rejected colon definition prints its
+\ diagnostic and adds 1.
 package PROGRAM-DIAG-QUIET-COUNT
 public
 : START ( -- ) CHECK:MULTI-ERR-BEGIN ;
@@ -10,7 +10,6 @@ public
 ;package
 
 PROGRAM-DIAG-QUIET-COUNT:START
-s" QC ( -- ) drop" CHECK-QUIET-CANDIDATE! .
 s" TRUSTED: PV2 ( a b -- b a ) ;" evaluate
 s" PV2" PROGRAM-DIAG-QUIET-COUNT:FOUND .
 s" : BADC ( -- ) drop ;" evaluate

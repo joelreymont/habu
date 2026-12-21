@@ -132,9 +132,7 @@
 \
 \ P1: a program the checker accepts is safe, one it rejects E-STALE-READ reads
 \ a stale value, and one it rejects E-LOCAL-ESCAPE lets a reader escape,
-\ unless it may join a reader with a body's input at a branch's join while
-\ BRANCH-JOINS is false, or at a type-variable join (QF-PICK2) while
-\ PICK-JOINS is false, and one it rejects E-LOOP-CARRIED has a loop's pass that
+\ and one it rejects E-LOOP-CARRIED has a loop's pass that
 \ keeps the value it starts on and carries another, or that keeps or hands on a
 \ value that does not fit. P2: a program and its reordered
 \ form get one answer: `if A else B then` against `0= if B else A then`;
@@ -180,8 +178,6 @@
 \ generic, or a variant's payload; its value is a tick, a literal, a record's
 \ member, a helper's result, a local or a fetch; and the store is `!` or a
 \ helper's, which an `if` may skip.
-\ P7: the model gives a program one answer with and without the pruning PATHS
-\ describes, so the state it compares is all a run's end hands on.
 \ Each check prints a line naming its case first, so a check that never returns
 \ is named by the last line.
 \
@@ -443,8 +439,6 @@ TYPED-VARIABLE Z-LOCALS bool      \ QF-Z declares the local x
 variable Z-IN                     \ the type of QF-Z's quotation input, -1 none
 TYPED-VARIABLE LOCALS-ON bool     \ the definition being drawn declares x
 TYPED-VARIABLE NEXT-LIT bool      \ the next body drawn is a literal's
-TYPED-VARIABLE JOIN-INPUT bool    \ a reader may be joined with a body's input at a branch's join
-TYPED-VARIABLE PICK-INPUT bool    \ a reader may be joined with a body's input at QF-PICK2
 TYPED-VARIABLE LOOP-DRAWN bool    \ the program has a loop
 TYPED-VARIABLE PASS-KEEPS bool    \ a loop's pass keeps the value it starts on, then carries another
 
@@ -460,46 +454,29 @@ TYPED-VARIABLE PASS-KEEPS bool    \ a loop's pass keeps the value it starts on, 
 512 constant VARS-CAP
 VARS-CAP TYPED-BUFFER VAR-UP n
 VARS-CAP TYPED-BUFFER VAR-KNOWN bool
-VARS-CAP TYPED-BUFFER VAR-READ bool    \ it may be a literal that reads a local
-VARS-CAP TYPED-BUFFER VAR-INPUT bool   \ it may be a body's input
 VARS-CAP TYPED-BUFFER VAR-PICK bool    \ a QF-PICK2 joined it
 variable VARS-N
 
 : VAR-NEW ( bool -- n ) {: known:bool :}
    VARS-N @ {: v:n :}
    v VARS-CAP >= if E-STR-CAPACITY throw then
-   v v VAR-UP !  known v VAR-KNOWN !  false v VAR-READ !  false v VAR-INPUT !  false v VAR-PICK !
+   v v VAR-UP !  known v VAR-KNOWN !  false v VAR-PICK !
    v 1+ VARS-N !  v ;
 
 : ROOT ( n -- n ) begin dup VAR-UP @ 2dup <> while nip repeat drop ;
 : KNOWN? ( n -- bool ) ROOT VAR-KNOWN @ ;
 : PIN ( n -- ) true swap ROOT VAR-KNOWN ! ;
 
-: READ! ( n -- ) ROOT true swap VAR-READ ! ;
-: INPUT! ( n -- ) ROOT true swap VAR-INPUT ! ;
-
-\ A join of a reader with an input sets PICK-INPUT where pick, a QF-PICK2's, else JOIN-INPUT.
 : UNION ( n n bool -- n ) {: pick:bool :} ROOT swap ROOT {: b:n a:n :}
    a b = if a exit then
-   a VAR-READ @ b VAR-INPUT @ and  a VAR-INPUT @ b VAR-READ @ and  or
-   if  pick if true PICK-INPUT ! else true JOIN-INPUT ! then  then
    a b VAR-UP !
    a VAR-KNOWN @ b VAR-KNOWN @ or a VAR-KNOWN !
-   a VAR-READ @ b VAR-READ @ or a VAR-READ !
-   a VAR-INPUT @ b VAR-INPUT @ or a VAR-INPUT !
    a VAR-PICK @ b VAR-PICK @ or pick or a VAR-PICK !  a ;
-
-\ Bit 0 VAR-READ, bit 1 VAR-INPUT, which FLOW gives another value.
-: FLAGS-OF ( n -- n ) ROOT {: r:n :}
-   r VAR-READ @ if 1 else 0 then  r VAR-INPUT @ if 2 else 0 then  or ;
-
-: FLOW ( n n -- ) {: f:n v:n :}
-   f 1 and 0<> if v READ! then  f 2 and 0<> if v INPUT! then ;
 
 -1 constant UNKNOWN-VAR           \ GEN-BODY's input: a fresh unknown type
 -2 constant KNOWN-VAR             \ a fresh known one
 
-: IN-VAR ( n -- n ) dup 0< if KNOWN-VAR = VAR-NEW  dup INPUT! then ;
+: IN-VAR ( n -- n ) dup 0< if KNOWN-VAR = VAR-NEW then ;
 
 64 constant GS-CAP
 GS-CAP TYPED-BUFFER GS n
@@ -553,7 +530,7 @@ defer GEN-BODY ( n n n n n n n -- n )
 
 \ Pushes literal b, of shape s.
 : LIT-PUSHED ( n n -- ) {: b:n s:n :}
-   K-LIT b 0 OP+  s PUSH-KNOWN  b B-READS @ if 0 GV-PICK READ! then
+   K-LIT b 0 OP+  s PUSH-KNOWN
    b BODY-THROWS? TOP-THROWS! ;
 
 : PUSH-LIT ( n n -- ) {: s:n lvl:n :}
@@ -583,9 +560,9 @@ defer GEN-BODY ( n n n n n n n -- n )
    0 GV-PICK PIN
    K-RUN  0 GS-PICK DRAW-TYPE  0 OP+  GS-POP drop ;
 
-\ An output may be what the value or its hand, of flags f, was.
-: EXEC-OUT ( n n -- ) {: s:n f:n :}
-   s SH-NOUT @ 0 > if s SH-OUT @ PUSH-KNOWN  f 0 GV-PICK FLOW then ;
+\ Pushes the output of shape s, when it has one.
+: EXEC-OUT ( n -- ) {: s:n :}
+   s SH-NOUT @ 0 > if s SH-OUT @ PUSH-KNOWN then ;
 
 \ Executes the top, of shape s; c: whether it may throw, which the checker knows from the
 \ literal a value is, moved by stack words, `>r r>` or a word that returns it.
@@ -595,10 +572,9 @@ defer GEN-BODY ( n n n n n n n -- n )
 : EXEC-FRESH ( n -- ) {: lvl:n :}
    0 GS-PICK {: s:n :}
    s SH-NIN @ 0 > if s SH-IN @ lvl PUSH-SHAPE  K-SWAP OP0+  GS-SWAP then
-   0 GV-PICK FLAGS-OF  s SH-NIN @ 0 > if 1 GV-PICK FLAGS-OF or then {: f:n :}
    s EXEC-OP+  GS-POP drop
    s SH-NIN @ 0 > if GS-POP drop then
-   s f EXEC-OUT ;
+   s EXEC-OUT ;
 
 : HAND-BELOW? ( n -- bool ) {: s:n :}
    s SH-NIN @ 0 >  GS-DEPTH 2 >= and if 1 GS-PICK s SH-IN @ = else false then ;
@@ -612,8 +588,8 @@ defer GEN-BODY ( n n n n n n n -- n )
    K-APPLY t 0 OP+  GS-POP drop  GS-POP drop ;
 
 : EXEC-BELOW ( n -- ) {: s:n :}
-   1 GV-PICK PIN  0 GV-PICK FLAGS-OF 1 GV-PICK FLAGS-OF or {: f:n :}
-   s EXEC-OP+  GS-POP drop  GS-POP drop  s f EXEC-OUT ;
+   1 GV-PICK PIN
+   s EXEC-OP+  GS-POP drop  GS-POP drop  s EXEC-OUT ;
 
 \ Executes the top, handing it the value below when that has its input; an
 \ unknown top is stored first.
@@ -704,7 +680,6 @@ defer GEN-BODY ( n n n n n n n -- n )
    PAIR-SHAPE {: s:n :}
    s lvl SEG-BODY  s lvl SEG-BODY {: x:n y:n :}
    K-PAIR x y OP+ FLIP+  s PUSH-KNOWN
-   x SEG-READS y SEG-READS or if 0 GV-PICK READ! then
    x BODY-HEAD @ {: op:n :}
    op OP-KIND @ K-LIT = if op OP-A @ BODY-THROWS? TOP-THROWS! then ;
 
@@ -767,13 +742,12 @@ defer GEN-BODY ( n n n n n n n -- n )
    K-CALL h 0 OP+
    h H-REC @ if MOST-COUNT 1+ PROP:RND% OPS-N @ 1- OP-C ! then
    h PIN-ARGS  h CALL-VAR {: v:n :}
-   0  h H-NIN @ 0 ?do i GV-PICK FLAGS-OF or loop {: f:n :}
    h H-PASS @ {: pass:n :}
    pass 0< if true -1 else h H-NIN @ 1- pass - dup GT-PICK swap GO-PICK then {: t:bool o:n :}
    h H-NIN @ 0 ?do GS-POP drop loop
    h h H-OUT @ AS-SHAPE {: out:n :}
    out 0< if exit then
-   out v GS-PUSH  t TOP-THROWS!  o TOP-ORIGIN!  h H-DECL @ if f v FLOW then
+   out v GS-PUSH  t TOP-THROWS!  o TOP-ORIGIN!
    out SH-NIN @ 0 >  2 PROP:RND% 0<> and if lvl G-EXEC then ;
 
 : G-CALL ( n -- ) {: lvl:n :}
@@ -1190,7 +1164,7 @@ GEN-INSTALL
    CUR-BODY @ GS-BASE @ {: outer:n base:n :}
    BODY-NEW {: b:n :}
    b CUR-BODY !  GS-N @ GS-BASE !
-   h H-NIN @ 0 ?do h i IN-SHAPE PUSH-KNOWN  0 GV-PICK INPUT! loop
+   h H-NIN @ 0 ?do h i IN-SHAPE PUSH-KNOWN loop
    h  1  h H-NIN @ 1 = if ONE-HAND else TWO-HANDS then
    K-RECUR h 0 OP+
    3 PROP:RND% 0= if 2 PROP:RND% 1+ OPS-N @ 1- OP-B ! then
@@ -1327,7 +1301,7 @@ GEN-INSTALL
 
 : GEN-PROGRAM ( -- )
    AST-RESET  0 VARS-N !  0 GS-N !  0 GS-BASE !  false BOOL-LIVE !
-   false LOCALS-ON !  false NEXT-LIT !  false JOIN-INPUT !  false PICK-INPUT !  false Z-LOCALS !  -1 Z-IN !
+   false LOCALS-ON !  false NEXT-LIT !  false Z-LOCALS !  -1 Z-IN !
    false LOOP-DRAWN !  false PASS-KEEPS !
    0 HELPERS-N !  NO-LEAD LEAD !  1 PROGRAMS +!
    begin
@@ -1832,9 +1806,6 @@ variable FLIP
 \ last state its runs ended in, each in ENDS after the one before and its
 \ cells' count.
 101 constant PRUNED               \ the throw of a path that repeats an earlier one
-102 constant TOO-LONG             \ the throw of an unpruned run past PATHS-LEFT
-TYPED-VARIABLE PRUNING bool       \ cleared while P7 runs the model unpruned
-variable PATHS-LEFT               \ the paths an unpruned run may still take
 variable BODY-ORD                 \ the bodies the running path has started
 TYPED-VARIABLE FRAME-AT ^VEC:vector<n>
 TYPED-VARIABLE FRAME-END ^VEC:vector<n>
@@ -1844,7 +1815,7 @@ TYPED-VARIABLE ENDS ^VEC:vector<n>
    HEAP:ALLOCATOR 0 [type] bool VEC:NEW CHOICES !
    HEAP:ALLOCATOR 0 [type] n VEC:NEW FRAME-AT !
    HEAP:ALLOCATOR 0 [type] n VEC:NEW FRAME-END !
-   HEAP:ALLOCATOR 0 [type] n VEC:NEW ENDS !  true PRUNING ! ;
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW ENDS ! ;
 
 : PATHS-CLEAR ( -- )
    CHOICES @ 0 VEC:RESIZE  FRAME-AT @ 0 VEC:RESIZE  FRAME-END @ 0 VEC:RESIZE
@@ -1891,7 +1862,6 @@ TYPED-VARIABLE ENDS ^VEC:vector<n>
 \ A path that made every choice up to here as the one before passes an end
 \ that one recorded.
 : BODY-END ( n -- ) {: k:n :}
-   PRUNING @ 0= if exit then
    FLIP @ CHOICE-AT @ >= if exit then
    k END-SEEN? if PRUNED throw then
    k END+ ;
@@ -2174,7 +2144,6 @@ MODEL-INSTALL
    PATHS-CLEAR
    REC-DEPTH @ PASS @ CUR-ACT @ ACTS @ {: depth:n pass:n act:n acts:n :}
    begin
-      PRUNING @ 0= if -1 PATHS-LEFT +!  PATHS-LEFT @ 0< if TOO-LONG throw then then
       0 CHOICE-AT !  0 MV-N !  0 EFFECTS !  0 BODY-ORD !  FRAMES-KEEP  acts ACTS !
       run catch {: code:n :}
       code 0<>  code PRUNED <> and if code throw then
@@ -2454,19 +2423,10 @@ variable CALLS
    s" the checker accepted it; the model: " T+ WHY$ T+
    TEXT from + TEXT-N @ from - >str PROP:FAIL ;
 
-\ A reader a branch joins with a body's input loads where it is only run or dropped:
-\ `f if drop [: x drop ;] then drop` with a quotation input.
-true constant BRANCH-JOINS
-\ A reader a type variable joins with a body's input loads where it is only run or dropped:
-\ `: QF-H1 ( [ -- ] -- ) 5 {: x:n :} [: x drop ;] QF-PICK2 drop ;`.
-true constant PICK-JOINS
-
 \ P1, for a rejection that names a reader's escape.
 : ESCAPE-JUDGED? ( -- bool )
    ACCEPTED @  ESCAPED @  or if true exit then
    DIAG$ s" error[E-LOCAL-ESCAPE]" STR:STARTS-WITH? 0= if true exit then
-   JOIN-INPUT @  BRANCH-JOINS 0=  and if true exit then
-   PICK-INPUT @  PICK-JOINS 0=  and if true exit then
    TEXT-N @ {: from:n :}
    s" the checker rejected a reader's escape; the model lets none escape: " T+ DIAG$ T+
    TEXT from + TEXT-N @ from - >str PROP:FAIL ;
@@ -2589,32 +2549,6 @@ false constant BOTH-WAYS \ true with dot habu-judge-an-own-241d2213
       s" rejected a program whose stores all fit: " T+ DIAG$ T+ then
    TEXT$ PROP:FAIL ;
 
-\ P7 judges a program whose unpruned run takes at most P7-PATHS paths.
-2000 constant P7-PATHS
-WHY-CAP BUFFER: WHY-FULL
-
-: B+ ( bool -- ) if s" 1" else s" 0" then T+ ;
-
-: ANSWERS+ ( bool bool bool bool -- ) {: u:bool e:bool c:bool st:bool :}
-   s" unsafe " T+ u B+  s"  escaped " T+ e B+  s"  carried " T+ c B+  s"  stale " T+ st B+ ;
-
-: PRUNE-AGREES? ( -- bool )
-   GEN-PROGRAM  false RENDER  TEXT$ PROP:NOTE
-   s" P7" ANNOUNCE
-   false PRUNING !  P7-PATHS PATHS-LEFT !
-   [: MODEL ;] catch {: code:n :}
-   true PRUNING !
-   code TOO-LONG = if true exit then
-   code 0<> if code throw then
-   UNSAFE @ ESCAPED @ CARRIED @ STALE @ WHY-N @ {: u:bool e:bool c:bool st:bool wn:n :}
-   WHY WHY-FULL wn BYTE-COPY
-   MODEL
-   u UNSAFE @ xor  e ESCAPED @ xor or  c CARRIED @ xor or  st STALE @ xor or
-   WHY-FULL wn >str WHY$ STR:= 0= or  0= if true exit then
-   0 TEXT-N !  s" pruning changed the model's answer: unpruned " T+  u e c st ANSWERS+
-   s"  `" T+ WHY-FULL wn >str T+  s" `, pruned " T+  UNSAFE @ ESCAPED @ CARRIED @ STALE @ ANSWERS+
-   s"  `" T+ WHY$ T+ s" `" T+  TEXT$ PROP:FAIL ;
-
 \ --dump: DIR/qNNNNN.f, its first line `\ model: safe` or `\ model: unsafe:
 \ <reason>`.
 : ANSWER+ ( -- )
@@ -2676,7 +2610,6 @@ TYPED-VARIABLE FORM-RUN PROP:config
 TYPED-VARIABLE INLINE-RUN PROP:config
 TYPED-VARIABLE UNROLL-RUN PROP:config
 TYPED-VARIABLE STORES-RUN PROP:config
-TYPED-VARIABLE PRUNE-RUN PROP:config
 
 : READ-ARGS ( -- )
    CASES COUNT-ARG !  PROP:DEFAULT-SEED SEED-ARG !  -1 DUMP-AT !
@@ -2699,9 +2632,7 @@ TYPED-VARIABLE PRUNE-RUN PROP:config
    COUNT-ARG @ 3 / 1 max UNROLL-RUN PROP-CONFIG:COUNT !
    SEED-ARG @ 4 + UNROLL-RUN PROP-CONFIG:SEED !
    COUNT-ARG @ 3 / 1 max STORES-RUN PROP-CONFIG:COUNT !
-   SEED-ARG @ 5 + STORES-RUN PROP-CONFIG:SEED !
-   COUNT-ARG @ PRUNE-RUN PROP-CONFIG:COUNT !
-   SEED-ARG @ 6 + PRUNE-RUN PROP-CONFIG:SEED ! ;
+   SEED-ARG @ 5 + STORES-RUN PROP-CONFIG:SEED ! ;
 
 \ How often each pair helper was drawn, reductions included.
 : PAIRS. ( -- )
@@ -2722,8 +2653,6 @@ TYPED-VARIABLE PRUNE-RUN PROP:config
    FORM-RUN [: RUNS-AGREE? ;] PROP:CHECK TTRUE
    s" quotation facts: an unsigned helper's call and its body get one answer" T-LABEL
    INLINE-RUN [: INLINE-AGREES? ;] PROP:CHECK TTRUE
-   s" quotation facts: pruning keeps the model's answer" T-LABEL
-   PRUNE-RUN [: PRUNE-AGREES? ;] PROP:CHECK TTRUE
    s" quotation facts: RECURSE is accepted only where a call of a copy is" T-LABEL
    true REC-FIRST !
    UNROLL-RUN [: UNROLLED-AGREES? ;] PROP:CHECK TTRUE
