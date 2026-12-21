@@ -8,4 +8,4 @@ closed-at: "2026-10-28T17:13:32.345979+02:00"
 close-reason: landed 8c8256d2
 ---
 
-Design /home/joel/.cache/tmp/carl-file/design-runs.md lane 2. Worker in .jj-ws.noindex/carl-indir on stack tip zoqvzolv.
+Worker in .jj-ws.noindex/carl-indir on stack tip zoqvzolv.
