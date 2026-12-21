@@ -68,6 +68,13 @@ NEWTYPE tdzero
 s" TDOK-ZERO ( tdzero -- tdzero )" CHECK-QUIET-CANDIDATE! -1 T=
 s" TDBAD-ZERO-N ( tdzero -- n )" CHECK-QUIET-CANDIDATE! 0 T=
 
+\ `0=` and `0<>` take one cell alike: an opaque family's, never one with a field.
+NEWTYPE tdzbase n
+s" TDZ-EQ ( bool ^n tdzero -- bool bool bool ) 0= rot 0= rot 0= rot" CHECK-QUIET-CANDIDATE! -1 T=
+s" TDZ-NE ( bool ^n tdzero -- bool bool bool ) 0<> rot 0<> rot 0<> rot" CHECK-QUIET-CANDIDATE! -1 T=
+s" TDZ-EQ-BASE ( tdzbase -- bool ) 0=" CHECK-QUIET-CANDIDATE! 0 T=
+s" TDZ-NE-BASE ( tdzbase -- bool ) 0<>" CHECK-QUIET-CANDIDATE! 0 T=
+
 \ A family takes no `SCRATCH-ONLY` clause: the word after its base is undefined.
 s" NEWTYPE tdscrx ^n SCRATCH-ONLY" s\" error[E-UNDEFINED]: cannot find word `SCRATCH-ONLY`\n" s" not found" TDT-REJ
 

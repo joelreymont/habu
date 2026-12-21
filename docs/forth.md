@@ -596,7 +596,8 @@ multi-cell type rationale is `docs/design.md` "Types".
   STRUCTURE), and compare their cells, so one over `r` compares bits
   (`: SAME? ( ticket ticket -- bool ) = ;`); two families, a family and its
   base, ENUM and SUMTYPE values, linear values and wider ones are
-  `E-MISMATCH`.
+  `E-MISMATCH`. `0=` and `0<>` take the same values: any one cell, an opaque
+  family's included, but no family of one field and no `nullable<a>`.
   `NEWTYPE name<a,b>` declares two type parameters and takes no base. `SUMTYPE`,
   `STRUCTURE`, and full `ENUM` use the same header syntax. The count
   stays internal; payload types bind the listed names by declaration order.
@@ -2723,7 +2724,7 @@ runtime or analysis layer.
   `within`, `s>number?`, `move`, `fill`, `erase`, `bl`, `*/`, `0>`, `0>=`,
   `2*`, `hex`, `.r`, `value`, `to`, `cmove` and `bye`; each is
   `E-UNDEFINED` in a checked body (`: W ( -- ) bl ;`). Use cells, explicit
-  increments and comparisons, and the checked byte and string helpers. `0<>`,
+  increments and comparisons, and the checked byte and string helpers.
   `true`, `false`, `bool>n`, `U<`, `fdup`, `fover` and `fdrop` come from
   `src/lib/prelude.f`, which the engine already provides: writing `require
   src/lib/prelude.f` documents the dependency but is not load-bearing.

@@ -182,9 +182,11 @@ TYPED-VARIABLE CS-RENDER [ -- renders ]
    \ a typed local is itself the read
    s" R5 ( ^u8 -- n ) [: WBOOM ;] catch {: v:n code:n :} code" CS-CODE<
    CS-STALE?  CS-CODE-END
-   \ `0=` takes any one cell and still reads it
+   \ `0=` and `0<>` take any one cell and still read it
    s" R6 ( n -- bool ) {: k:n :} [: k WBOOL ;] catch {: rc:n :} 0=" CS-CODE<
    CS-STALE?  s\" \"token\":\"0=\"" CS-CODE?  CS-CODE-END
+   s" R6NE ( n -- bool ) {: k:n :} [: k WBOOL ;] catch {: rc:n :} 0<>" CS-CODE<
+   CS-STALE?  s\" \"token\":\"0<>\"" CS-CODE?  CS-CODE-END
    s" R7 ( n -- bool ) {: k:n :} [: k WBOOL ;] catch {: rc:n :} rc 0<> if rc throw then 0="
       CHECK-QUIET-CANDIDATE! -1 T= ;
 
