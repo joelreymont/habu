@@ -627,6 +627,25 @@ FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
 : TASK-TEST-FRAMED-COMPILES ( -- )
    TASK-FRAMED-COMPILES$ s" --> <input>:4:23" TASK-EXPECT-KEPT ;
 
+\ A facility whose cells are all ones, which no host takes for a mutex.
+: TASK-BROKEN-GET$ ( -- str )
+   SB-RESET
+   s" require src/lib/task.f" SB-APPEND TASK-LF
+   s" TASK:FACILITY F" SB-APPEND TASK-LF
+   s" : SPOIL ( -- ) F {: m:^ :}" SB-APPEND TASK-LF
+   s"    1 cells OS-TASK:LOCK-BYTES + 1 cells / 0 ?do -1 m i cells + ! loop ;" SB-APPEND TASK-LF
+   s" SPOIL F TASK:GET" SB-APPEND TASK-LF
+   SB$ ;
+
+\ GET on a broken mutex ends the process: a caller's cleanup would free records
+\ still linked. A Windows SRW lock has no failure.
+: TASK-TEST-BROKEN-GET ( -- )
+   HB-TARGET-WINDOWS? if exit then
+   TASK-BROKEN-GET$ EXIT-STATUS:SYSTEM TASK-RUN-EXITS {: outu:len erru:len :}
+   outu LEN>N 0 T=
+   TASK-ERR erru LEN>N >str s" task: an OS mutex failed to lock or unlock"
+   STR:CONTAINS? TTRUE ;
+
 : TASK-TEST-TASK-CREATES ( -- )
    TASK-CREATES$ s" --> <input>:6:15" TASK-EXPECT-KEPT ;
 
@@ -3135,6 +3154,7 @@ HB-TARGET-LINUX? 0= [if]
    TASK-TEST-MAIN-COMPILES
    TASK-TEST-TASK-COMPILES
    TASK-TEST-FRAMED-COMPILES
+   TASK-TEST-BROKEN-GET
    TASK-TEST-TASK-CREATES
    TASK-TEST-TASK-ALLOTS
    TASK-TEST-TYPES-WL

@@ -221,6 +221,12 @@ CAST: TASK-CELL>ARG-SLOT ( ^n -- ^[ ^x -- ] )
    dup 0= if drop exit then
    0 max TASK-CAUSE! E-TASK-THREAD throw ;
 
+\ For an OS-TASK:LOCK or UNLOCK answer: a mutex fails only when broken, which
+\ no caller can recover from, so the process ends.
+: MUTEX-RC0 ( n -- )
+   0= if exit then
+   s" task: an OS mutex failed to lock or unlock" EXIT-STATUS:SYSTEM die ;
+
 : TASK-CHECK-SIZE ( n -- )
    dup TASK-MIN-STACK < if E-TASK-SIZE throw then
    drop ;
@@ -638,10 +644,10 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
 \ Registration, giving entries back, the owed marks and the scratch cell above:
 \ TASK-RUN-EXIT reads its chains under it and runs a cleanup outside it.
 : TASK-EXIT-LOCK-GET ( -- )
-   TASK-EXIT-LOCK BYTE-VIEW OS-TASK:LOCK TASK-RC0 ;
+   TASK-EXIT-LOCK BYTE-VIEW OS-TASK:LOCK MUTEX-RC0 ;
 
 : TASK-EXIT-UNLOCK ( -- )
-   TASK-EXIT-LOCK BYTE-VIEW OS-TASK:UNLOCK TASK-RC0 ;
+   TASK-EXIT-LOCK BYTE-VIEW OS-TASK:UNLOCK MUTEX-RC0 ;
 
 \ Never under the lock: a claim may map a chunk, which may block or throw.
 : EXIT-RUN-CLAIM ( -- n )
@@ -1791,14 +1797,14 @@ public
 : GET ( ^n -- ) {: f:^ :}
    TASK-OWNER {: owner:n :}
    f FACILITY-OWNER@ owner = if exit then
-   f FACILITY-MUTEX BYTE-VIEW OS-TASK:LOCK TASK-RC0
+   f FACILITY-MUTEX BYTE-VIEW OS-TASK:LOCK MUTEX-RC0
    owner f FACILITY-OWNER! ;
 
 : RELEASE ( ^n -- ) {: f:^ :}
    TASK-OWNER {: owner:n :}
    f FACILITY-OWNER@ owner <> if exit then
    0 f FACILITY-OWNER!
-   f FACILITY-MUTEX BYTE-VIEW OS-TASK:UNLOCK TASK-RC0 ;
+   f FACILITY-MUTEX BYTE-VIEW OS-TASK:UNLOCK MUTEX-RC0 ;
 
 \ Defines one counted semaphore, shared by every task:
 \    TASK:SEMAPHORE ITEMS       \ ITEMS ( -- TASK:sem )
