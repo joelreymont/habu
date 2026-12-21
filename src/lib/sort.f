@@ -1,15 +1,17 @@
 \ sort.f - package SORT: sorts of cell arrays, and binary search. Both sorts
 \ take a less-than comparator ([: f< ;] for floats, [: < ;] for ints, the
 \ reversed test for descending). SORT! is an in-place heapsort, O(n log n)
-\ with no scratch buffer, and reorders equal items. STABLE-SORT! keeps equal
-\ items in their order: a bottom-up merge sort, O(n log n), that copies the
-\ array into the first half of a scratch of 2n cells, merges runs of width 1,
-\ 2, 4, ... back and forth between the halves, taking the right run's head
-\ only when it sorts before the left's, and copies the result back. A
-\ comparator's throw leaves SORT!'s array a permutation of its items and
-\ STABLE-SORT!'s as it was. Raw indexed access stays in bounds by
-\ construction. STORAGE CLASS. CALLER-OWNED: the array; STABLE-SORT!'s
-\ scratch is one MEM:WITH-BYTES scope, freed on every path.
+\ with no scratch buffer, and reorders equal items. HEAPIFY! and HEAP-POP! are
+\ its heap, for a caller that takes items one at a time: HEAPIFY! costs n
+\ compares, each HEAP-POP! log n. STABLE-SORT! keeps equal items in their
+\ order: a bottom-up merge sort, O(n log n), that copies the array into the
+\ first half of a scratch of 2n cells, merges runs of width 1, 2, 4, ... back
+\ and forth between the halves, taking the right run's head only when it sorts
+\ before the left's, and copies the result back. A comparator's throw leaves
+\ SORT!'s array a permutation of its items and STABLE-SORT!'s as it was. Raw
+\ indexed access stays in bounds by construction. STORAGE CLASS. CALLER-OWNED:
+\ the array; STABLE-SORT!'s scratch is one MEM:WITH-BYTES scope, freed on
+\ every path.
 
 require src/lib/memory.f
 
@@ -99,10 +101,20 @@ CAST: >CELLS ( ^u8 -- ^a )
 
 public
 
-: SORT! ( ^a n [ a a -- bool ] -- ) {: a:^ len q :}
-   len 1 <= if exit then
+\ Makes a's len items a heap: no item sorts after its parent by q, so a[0]
+\ sorts last.
+: HEAPIFY! ( ^a n [ a a -- bool ] -- ) {: a:^ len q :}
    len 2 / 1 -
-   begin dup 0 >= while {: root :} a len root q HS-SIFT root 1 - repeat drop
+   begin dup 0 >= while {: root :} a len root q HS-SIFT root 1 - repeat drop ;
+
+\ The item of a heap of len items that sorts last by q, left in a[len - 1];
+\ a's first len - 1 items are then a heap.
+: HEAP-POP! ( ^a n [ a a -- bool ] -- a ) {: a:^ len q :}
+   a 0 FX@  a 0 len 1 - FX-SWAP  a len 1 - 0 q HS-SIFT ;
+
+\ Pops inline: HEAP-POP! would cost a call per item.
+: SORT! ( ^a n [ a a -- bool ] -- ) {: a:^ len q :}
+   a len q HEAPIFY!
    len 1 -
    begin dup 1 >= while {: tail :}
       a 0 tail FX-SWAP a tail 0 q HS-SIFT tail 1 -

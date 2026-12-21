@@ -1,6 +1,7 @@
 \ sort-test.f - SORT:STABLE-SORT! orders records by key and keeps equal keys
 \ in their first order; below two items it moves none, and a comparator's
-\ throw leaves the array as it was.
+\ throw leaves the array as it was. SORT:HEAP-POP! on a SORT:HEAPIFY! heap
+\ takes the largest key first.
 \ Run: bin/hb --load src/lib/sort-test.f
 
 require src/lib/test/assert.f
@@ -65,11 +66,25 @@ VARIABLE CALLS
    2 SLOTS 1 [: KEY< ;] SORT:STABLE-SORT!
    ITEM-COUNT ORDER$ s" 0123456789" T$= ;
 
+\ Keys 0 to 9 in order; each pop leaves the heap one item shorter.
+: POPS ( -- )
+   s" HEAP-POP! takes the largest key left" T-LABEL
+   ITEM-COUNT 0 ?do
+      i i ITEMS ITEM-KEY !  i i ITEMS ITEM-POS !  i ITEMS i SLOTS !
+   loop
+   0 SLOTS ITEM-COUNT [: KEY< ;] SORT:HEAPIFY!
+   ITEM-COUNT 0 ?do
+      0 SLOTS ITEM-COUNT i - [: KEY< ;] SORT:HEAP-POP!
+      ITEM-POS @ [char] 0 + >U8  ORDER-BUF i + c!
+   loop
+   ORDER-BUF ITEM-COUNT >str s" 9876543210" T$= ;
+
 : MAIN ( -- )
    T-RESET
    TIES
    THROWN
    SHORT
+   POPS
    T-REPORT ;
 
 MAIN
