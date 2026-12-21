@@ -11,8 +11,10 @@
 \ Zen's src/native-chain.f`): a line on a path after `Zen's` is rejected. The
 \ test fails on a citation with no word, a bare `:N`, a missing file, a Zen
 \ line, a bare number after it (`path:N, M`, `path:N and M`), a word not on
-\ line N or a range past the file's end, and a stale one names the line it
-\ should: the word's definition nearest N, else its occurrence nearest N.
+\ line N or a range past the file's end. A stale one names every line that
+\ holds the word now, its definitions apart from its other occurrences: the
+\ check cannot tell a definition's cite from a use's, as either passes on any
+\ line that holds the word.
 \ Each cited file is read once. The tracked files are the ones `jj file list`
 \ names.
 
@@ -50,8 +52,8 @@ variable AT#                         \ the line the walk reads
 variable HIT                         \ that line holds WANT
 variable DEF                         \ ... right after a definer
 variable ON                          \ line WANT# holds WANT
-variable NEAR-DEF                    \ the definition nearest WANT#, 0 none
-variable NEAR-USE                    \ the occurrence nearest WANT#, 0 none
+TYPED-VARIABLE DEFS ^VEC:vector<n>   \ the lines that define WANT
+TYPED-VARIABLE USES ^VEC:vector<n>   \ the other lines that hold WANT
 
 : +$ ( str -- ) MSG @ VEC:APPEND ;
 : LINE+ ( n -- ) FMT:INT$ +$ ;
@@ -122,24 +124,17 @@ variable NEAR-USE                    \ the occurrence nearest WANT#, 0 none
    false HIT !  false DEF !  s" " PREV !
    STR:SPACE [: SEEN ;] STR:EACH-SPLIT ;
 
-\ Line a is nearer WANT# than line b, which is 0 for none.
-: NEARER? ( n n -- bool ) {: a:n b:n :}
-   b 0= if true exit then
-   a WANT# @ - abs  b WANT# @ - abs < ;
-
 : WEIGH ( str -- )
    1 AT# +!
    SCAN-LINE
    HIT @ 0= if exit then
    AT# @ WANT# @ = if true ON ! then
-   AT# @ NEAR-USE @ NEARER? if AT# @ NEAR-USE ! then
-   DEF @ 0= if exit then
-   AT# @ NEAR-DEF @ NEARER? if AT# @ NEAR-DEF ! then ;
+   AT# @  DEF @ if DEFS else USES then @ VEC:PUSH ! ;
 
-\ Reads the file for the word: ON, NEAR-DEF and NEAR-USE.
+\ Reads the file for the word: ON, DEFS and USES.
 : WALK ( str str n -- )
    WANT# !  WANT !
-   0 AT# !  false ON !  0 NEAR-DEF !  0 NEAR-USE !
+   0 AT# !  false ON !  DEFS @ 0 VEC:RESIZE  USES @ 0 VEC:RESIZE
    10 [: WEIGH ;] STR:EACH-SPLIT ;
 
 \ ---- a citation --------------------------------------------------------------
@@ -213,11 +208,23 @@ variable NEAR-USE                    \ the occurrence nearest WANT#, 0 none
    PLACE+ +$ s"  names no file: write the path from the repository's" +$
    s"  root" +$ FAIL ;
 
+\ The lines of v as `path:L`, a comma apart.
+: AT-LINES ( ^VEC:vector<n> str -- ) {: v:^VEC:vector<n> p:str :}
+   v VEC:COUNT 0 ?do
+      i 0<> if s" , " +$ then
+      p +$ s" :" +$ v i VEC:AT @ LINE+
+   loop ;
+
 : STALE ( str str str -- ) {: c:str w:str p:str :}
    PLACE+ c +$ s"  is stale; " +$ w +$
-   NEAR-DEF @ dup 0= if drop NEAR-USE @ then {: m:n :}
-   m 0= if s"  is not in the file" +$ FAIL exit then
-   s"  is at " +$ p +$ s" :" +$ m LINE+ FAIL ;
+   DEFS @ VEC:COUNT 0= USES @ VEC:COUNT 0= and if
+      s"  is not in the file" +$ FAIL exit
+   then
+   DEFS @ VEC:COUNT 0<> if
+      s"  is defined at " +$ DEFS @ p AT-LINES
+      USES @ VEC:COUNT 0<> if s"  and also occurs at " +$ USES @ p AT-LINES then
+   else s"  occurs at " +$ USES @ p AT-LINES then
+   FAIL ;
 
 \ The file's lines: its newlines, and one more when it ends without one.
 : LINES ( str -- n ) {: s:str :}
@@ -325,13 +332,14 @@ public
 
 : MAIN ( -- )
    T-RESET
-   U8S TEXT !  U8S MSG !  U8S KEYS !  U8S BODIES !
+   U8S TEXT !  U8S MSG !  U8S KEYS !  U8S BODIES !  NS DEFS !  NS USES !
    NS KEY-AT !  NS KEY-LEN !  NS BODY-AT !  NS BODY-LEN !
    TRACKED-LIST
    OUT @ 10 [: SPEC-FILE ;] STR:EACH-SPLIT
    TEXT @ VEC:DELETE  MSG @ VEC:DELETE  KEYS @ VEC:DELETE  BODIES @ VEC:DELETE
    KEY-AT @ VEC:DELETE  KEY-LEN @ VEC:DELETE
    BODY-AT @ VEC:DELETE  BODY-LEN @ VEC:DELETE
+   DEFS @ VEC:DELETE  USES @ VEC:DELETE
    T-REPORT ;
 
 MAIN
