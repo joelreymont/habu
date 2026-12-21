@@ -14,6 +14,7 @@ require test/host-threads.f
 require src/lib/os-socket.f
 require src/lib/os-file.f
 require src/lib/fd.f
+require src/lib/le.f
 require src/lib/net/tcp4.f
 require src/lib/time.f
 
@@ -82,6 +83,8 @@ variable WRITER-ARMED
 variable WRITER-ENDED
 variable SIPPED
 variable SIP-STOP
+variable PAIR-PEER
+variable FRAME-TAKEN
 PTR-VARIABLE FLOOD-PTR
 
 TASK:MIN-STACK TASK:TASK ECHO-TASK
@@ -923,6 +926,66 @@ HB-TARGET-WINDOWS? [if]
    CLOSE-PAIR ;
 
 
+\ poll(2) reports room on a Linux unix stream socket only once three quarters of
+\ its send buffer is free, while a send finds room once the peer has taken one
+\ frame: a slice whose peer takes a frame during its wait for room still moves
+\ it, with the send that ends the slice.
+HB-TARGET-LINUX? [if]
+PROCESS-SYMBOLS
+FUNCTION: SOCKET-PAIR socketpair ( n n n ^u8 -- i32 ) ;FUNCTION
+
+1 constant AF-UNIX
+4109 constant FRAME-BYTES          \ the frame the slice is handed and the peer takes
+create PAIR-BUF 8 allot
+
+\ Both ends of a unix stream pair: the sender's, non-blocking, and the peer's.
+: UNIX-PAIR ( -- n n )
+   AF-UNIX OS-SOCKET:STREAM-TYPE 0 PAIR-BUF SOCKET-PAIR 0 T=
+   PAIR-BUF LE:S32@ dup OS-SOCKET:NONBLOCK
+   PAIR-BUF 4 + LE:S32@ ;
+
+\ Frames sent until one finds no room: the bytes they moved.
+: FILL-FRAMES ( n -- n ) {: fd:n :}
+   0
+   begin {: sent:n :}
+      fd TCP4:>CONNECTION FLOOD FRAME-BYTES >str TCP4:TRY-SEND
+      MATCH TCP4:slice-result
+         moved OF BLEN>N sent + ENDOF
+         empty OF sent exit ENDOF
+         failed OF TCP4:ERRNO>N drop s" fill: failed" T-FAIL-AS sent exit ENDOF
+      ;MATCH
+   again ;
+
+\ Once the main thread waits in its slice's poll, takes one frame: FRAME-TAKEN
+\ holds the bytes read, or -1.
+: FRAME-WORK ( -- )
+   [: TEST-WAIT:MAIN-POLLING? ;] TEST-WAIT:POLL
+   PAIR-PEER @ TCP4:>CONNECTION DRAIN-BUF FRAME-BYTES TCP4:TRANSFER-BYTES TCP4:READ-EXACT
+   MATCH TCP4:read-result
+      data OF BLEN>N ENDOF
+      closed OF drop -1 ENDOF
+      failed OF drop -1 ENDOF
+   ;MATCH FRAME-TAKEN !
+   1 DRAIN-DONE atomic-add drop ;
+
+: T-SLICE-WATERMARK ( -- )
+   s" a send slice moves a frame the peer takes while it waits for room" T-LABEL
+   UNIX-PAIR {: fd:n peer:n :}
+   fd FILL-FRAMES 0 > TTRUE
+   peer PAIR-PEER !  0 FRAME-TAKEN !  0 DRAIN-DONE !
+   ['] FRAME-WORK DRAIN-TASK TASK:ACTIVATE
+   fd TCP4:>CONNECTION FLOOD FRAME-BYTES >str TCP4:SEND-SLICE MOVED-BYTES
+      FRAME-BYTES T=
+   DRAIN-DONE 1 DRAIN-TASK TEST-WAIT:FOR-CELL
+   FRAME-TAKEN @ FRAME-BYTES T=
+   fd TCP4:>CONNECTION TCP4:CLOSE STATUS-ERRNO 0 T=
+   peer TCP4:>CONNECTION TCP4:CLOSE STATUS-ERRNO 0 T= ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: T-SLICE-WATERMARK ( -- ) ;
+[then]
+
+
 \ Up to SIP-SLICES slices of the flood to the sipping reader, starting after the
 \ bytes already sent, each handed the rest and at least LEAST-SPAN: each moves
 \ less than it was handed.
@@ -1124,6 +1187,7 @@ HB-TARGET-WINDOWS? [if]
    T-WRITE-HALTED
    T-SLICE-MOVED
    T-SLICE-EMPTY
+   T-SLICE-WATERMARK
    T-SLICE-SIPPED
    T-WRITE-SIPPED
    T-TRY-SEND

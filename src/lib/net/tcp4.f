@@ -436,7 +436,7 @@ HB-TARGET-WINDOWS? [if]
    fd deadline ROOM-BY
    MATCH ready-result
       ready OF fd bytes deadline SEND-BY ENDOF
-      idle OF TCP4-SLICE--RESULT:EMPTY ENDOF
+      idle OF fd bytes deadline SEND-BY ENDOF
       failed OF TCP4-SLICE--RESULT:FAILED ENDOF
    ;MATCH ;
 
@@ -622,9 +622,11 @@ public
 
 \ Part of the span, within SEND-SLICE-MS and two sends that never wait, whatever
 \ the peer does: a send; when it finds no room, a wait of SEND-SLICE-MS at most
-\ for some, then one more send. `moved` carries the bytes the OS took, at most
-\ what one call moves of a longer span; `empty` says the last send found no room
-\ or the wait ended with none; `failed` carries the errno. An interrupt retries
+\ for some, then one more send, made whether or not the wait saw room, as
+\ poll(2) reports room later than a send finds it (a Linux unix stream socket
+\ only once three quarters of its send buffer is free). `moved` carries the
+\ bytes the OS took, at most what one call moves of a longer span; `empty` says
+\ the last send found no room; `failed` carries the errno. An interrupt retries
 \ a send or the rest of the wait, never past the slice. The bound holds on every
 \ connection this module makes (ACCEPT, CONNECT, SOCKET), each non-blocking.
 \ >CONNECTION sets no flag, so on a descriptor made elsewhere it holds once the
