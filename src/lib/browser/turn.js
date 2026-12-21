@@ -443,6 +443,17 @@ function jsonValue(record, bytes) {
   }
 }
 
+// A request field's bytes as strict UTF-8 text, leading BOM bytes kept. A
+// rejection names the field as jsonValue names a record: "<field> UTF-8 is
+// invalid".
+function requestText(field, bytes) {
+  try {
+    return requestUtf8.decode(bytes);
+  } catch (e) {
+    throw new Error(`${field} UTF-8 is invalid`, { cause: e });
+  }
+}
+
 // A record's JSON value by jsonValue, which must be an array: else "<record>
 // JSON must be an array". Its entries are for the caller to check.
 function jsonEntries(record, bytes) {
@@ -865,10 +876,10 @@ export class Module {
     if (pathLen === 0n) throw new RangeError("request needs a nonempty path");
     const methodEnd = 16 + Number(methodLen);
     const pathEnd = methodEnd + Number(pathLen);
-    const method = requestUtf8.decode(s.subarray(16, methodEnd));
+    const method = requestText("request method", s.subarray(16, methodEnd));
     if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(method))
       throw new Error("request method is not an HTTP method token");
-    const path = requestUtf8.decode(s.subarray(methodEnd, pathEnd));
+    const path = requestText("request path", s.subarray(methodEnd, pathEnd));
     const body = s.slice(pathEnd);
     if ((method.toUpperCase() === "GET" || method.toUpperCase() === "HEAD") && body.length)
       throw new TypeError(`${method} ${path}: a request body is not allowed`);
@@ -885,8 +896,8 @@ export class Module {
     if (methodLen === 0n || methodLen > b - 8n)
       throw new RangeError(`an rpc's method of ${methodLen} bytes in its span of ${b}`);
     const methodEnd = 8 + Number(methodLen);
-    const method = requestUtf8.decode(s.subarray(8, methodEnd));
-    const params = requestUtf8.decode(s.subarray(methodEnd));
+    const method = requestText("rpc method", s.subarray(8, methodEnd));
+    const params = requestText("rpc params", s.subarray(methodEnd));
     let value;
     try {
       value = JSON.parse(params);

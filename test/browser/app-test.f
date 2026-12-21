@@ -310,11 +310,7 @@ variable BEFORE-U
    s" inflate zero id" s" an inflate needs a positive id" REJECT
    s" read past" s" outside file 1's 10" REJECT-READ
    s" read unknown" s" which no file event delivered" REJECT-READ
-   \ TextDecoder's wording is the engine's.
-   HOST-OPEN  s" bad utf8" s\" hello\n" REJECTED
-   s" bad utf8" s" the failure names the reason" MALFORMED
-   ERR$ s" Invalid byte sequence" STR:CONTAINS?
-   ERR$ s" encoded data was not valid" STR:CONTAINS?  or TTRUE ;
+   s" bad utf8" s" rpc method UTF-8 is invalid" REJECT ;
 
 : CHROME-ASKED? ( -- bool )
    SCRIPT-ARGC 0 ?do

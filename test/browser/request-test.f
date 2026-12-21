@@ -379,11 +379,7 @@ PATH-CAP BUFFER: FILE
    s" get body" s" request body is not allowed" REJECT
    s" bom method" s" HTTP method token" REJECT
    s" bom only method" s" HTTP method token" REJECT
-   \ TextDecoder's wording is the engine's.
-   s" bad utf8" REJECTED
-   s" bad utf8" s" the failure names the reason" MALFORMED
-   ERR$ s" Invalid byte sequence" STR:CONTAINS?
-   ERR$ s" encoded data was not valid" STR:CONTAINS?  or TTRUE ;
+   s" bad utf8" s" request path UTF-8 is invalid" REJECT ;
 
 public
 
