@@ -10,6 +10,7 @@ require src/lib/test/assert.f
 require src/lib/memory.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/fs-list.f
 require src/lib/process.f
 require src/lib/process-tree.f
 require src/lib/os-process.f
@@ -435,16 +436,38 @@ create PT-RUN-OUT-BUF PATH-CAP allot
 : TEST-STARVED-TIMEOUT ( -- )
    [: PT-STARVED-CAPTURE ;] E-PROC-TIMEOUT TTHROWSQ ;
 
-\ The lowest free descriptor number, which a descriptor left open moves.
-: PT-NEXT-FD ( -- n )
-   s" /dev/null" FS:>PATHZ FS:O-RDONLY 0 open dup close ;
+\ This process's open descriptors, one name each in byte order: /dev/fd lists
+\ them on Linux and macOS, and its own listing's descriptor shows in every list.
+1024 constant PT-FDS-CAP
+create PT-FDS-BEFORE PT-FDS-CAP allot
+create PT-FDS-AFTER PT-FDS-CAP allot
+
+: PT-FDS ( ^u8 -- str ) {: buf:^ :}
+   buf s" /dev/fd" buf PT-FDS-CAP FS-LIST:NAMES >str ;
+
+\ More input than a pipe holds (64 KiB): /bin/sleep never reads it, so the
+\ capture's stdin stays open with its stdout, stderr and exit watch until the
+\ deadline kills the child. The deadline races nothing: sleep never ends first.
+262144 constant PT-FD-IN-CAP
+create PT-FD-IN PT-FD-IN-CAP allot
+
+: PT-FD-KILLED ( -- )
+   PROC-ARGV-RESET
+   s" 30" PROC-ARGV+
+   s" /bin/sleep" PT-FD-IN PT-FD-IN-CAP >str PT-OUT 32 >LEN PT-ERR 32 >LEN 10 >MS
+   RUN-ARGV-STDIN-CAPTURE-OUTCOME T-ENDING-TIMEOUT 2drop ;
 
 : TEST-RUN-CAPTURE-FD-CLEANUP ( -- )
-   PT-NEXT-FD {: free:n :}
+   s" capture: a capture that ends closes every descriptor it opened" T-LABEL
+   PT-FDS-BEFORE PT-FDS {: before:str :}
    PROC-ARGV-RESET
    s" /usr/bin/true" PT-OUT 32 >LEN PT-ERR 32 >LEN TIME:FOREVER RUN-ARGV-CAPTURE
    PT-CAPTURE>N 0 T= 0 T= 0 T=
-   PT-NEXT-FD free T= ;
+   PT-FDS-AFTER PT-FDS before T$=
+   s" capture: a killed capture closes every descriptor it opened" T-LABEL
+   PT-FD-KILLED
+   PT-FDS-AFTER PT-FDS before T$=
+   T-LABEL-CLEAR ;
 
 : TEST-RUN-IO-CAT ( -- )
    FD:PIPE-PAIR PT-IN-W ! PT-IN-R !
