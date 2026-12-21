@@ -4837,23 +4837,27 @@ HB-TARGET-LINUX? 0= [if]
    0 s" nosuchword" 1 1 0 10 AT
    s" E-UNDEFINED" s" :1:1" 70 LOADED-AT ;
 
-\ A listed file that does not exist is met in its place, so the undefined word
-\ in the file listed before it comes first, in the check as in the load.
+\ A listed file that does not exist is reported before any file is loaded or
+\ checked, in the check as in the load, so the undefined word in the file
+\ listed before it is never reached.
 : TEST-UNDEFINED-LISTED-MISSING ( -- )
-   s" an undefined word in a file listed before a missing one" T-LABEL
+   s" a missing file listed after one with an undefined word" T-LABEL
    s" nosuchword" s" undefined-listed.f" LINE-FIXTURE
    BASE$ s" undefined-listed-absent.f" DEP-P PATH-CAP SPAN:MAKE FS:JOIN-PATH-INTO DEP-PU !
    LSP-CHECK:RESET
    s" json-errors" LSP-CHECK:OPT  s" source-list" LSP-CHECK:OPT
    FX-PATH$ LSP-CHECK:FILE  DEP-PATH$ LSP-CHECK:FILE
    70 CHECK-CAPTURE
-   s" E-UNDEFINED" REJECTED-AS
-   0 s" nosuchword" 1 1 0 10 AT
+   s" E-MISSING-SOURCE" REJECTED-AS
+   SB-RESET  s" cannot open `" SB-APPEND  DEP-PATH$ SB-APPEND  s" `" SB-APPEND
+   0 s" message" SB$ FIELD=
+   UNPLACED
    PROC-ARGV-RESET
    s" --load" PROC-ARGV+  FX-PATH$ PROC-ARGV+  DEP-PATH$ PROC-ARGV+
-   s" error[E-UNDEFINED]" 70 LAUNCHED
-   SB-RESET s" --> " SB-APPEND FX-PATH$ SB-APPEND s" :1:1" SB-APPEND
-   GT-ERR$ SB$ STR:CONTAINS? TTRUE ;
+   SB-RESET  s" error[E-MISSING-SOURCE]: cannot open `" SB-APPEND
+   DEP-PATH$ SB-APPEND  s" `" SB-APPEND
+   SB$ 70 LAUNCHED
+   GT-ERR$ s" E-UNDEFINED" STR:CONTAINS? TFALSE ;
 
 \ The load rejects a malformed qualified name at its `:`, as the check does.
 : TEST-MALFORMED-LOAD ( -- )

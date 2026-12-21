@@ -196,6 +196,15 @@ $10000 constant READ-SIZE
 : PROGRAM-ARG ( -- ^^u8 )
    data-base PROGRAM-FILE-CELL + 0 ptr-field ;
 
+\ Files [first, end) each resolve before any runs, else the first that does not
+\ is rejected as its own load would reject it and none runs; a file the engine
+\ knows resolves.
+: RESOLVES ( ^^u8 n n -- ) {: argv:^ first:n end:n :}
+   end first ?do
+      s" " argv i ARG [: drop SOURCE-ROOT:ENTRY-RESOLVE ;] LOADER:RESOLVE
+      drop drop
+   loop ;
+
 \ The stream for files [first, end): one line per file, a newline between.
 : STREAM ( ^^u8 n n -- str ) {: argv:^ first:n end:n :}
    START-STREAM
@@ -235,7 +244,10 @@ CAST: APP-ACTION ( n -- [ -- ] )
 
 : LOAD-FILES ( ^^u8 route n n -- ) {: argv:^ r:route first:n end:n :}
    r MATCH route
-      load OF argv first end STREAM false RUN-ROOT ENDOF
+      load OF
+         argv first end RESOLVES
+         argv first end STREAM false RUN-ROOT
+      ENDOF
       plain OF argv first ARG RUN-FILE ENDOF
    ;MATCH ;
 

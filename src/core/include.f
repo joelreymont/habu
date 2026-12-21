@@ -1977,12 +1977,10 @@ HB-TARGET-WINDOWS? [if]
    s" `; else ask its owner to let you search it" REJECTION:EMIT-STR
    EXIT-STATUS:IOERR REJECTION:STOP ;
 
-public
-
-\ Rejects request s, which no root holds, at place p, unplaced when p is empty;
-\ as unreadable where a denied lookup hides it. An entry is searched for and
-\ helped as a command-line path. Public for check.f's and the verifier's walks.
-: MISSING-SOURCE ( str str bool -- )
+\ The record of request s, which no root holds, at place p, unplaced when p is
+\ empty, through its help; as unreadable where a denied lookup hides it. An
+\ entry is searched for and helped as a command-line path.
+: MISSING-RECORD ( str str bool -- )
    {: s:str p:str entry:bool :}
    entry  s PATH-ABSOLUTE?  or if
       p CWD$ s JOIN UNSEARCHABLE-SOURCE
@@ -2021,8 +2019,22 @@ public
       ENGINE-CMD @ 0= if
          s" , then the directory hb runs in" REJECTION:EMIT-STR
       then
-   then
-   EXIT-STATUS:REJECTED REJECTION:STOP ;
+   then ;
+
+\ A missing command-line entry spelled as a flag is likely an argument for the
+\ program, given before the `--` that starts them.
+: FLAG-HINT ( str -- ) {: s:str :}
+   s STR:LEN 0= if exit then
+   s STR:DATA c@ 45 <> if exit then
+   s" ; to pass `" REJECTION:EMIT-STR  s REJECTION:EMIT-STR
+   s" ` to the program, give it after `--`" REJECTION:EMIT-STR ;
+
+public
+
+\ Rejects request s with MISSING-RECORD's record. Public for check.f's and the
+\ verifier's walks.
+: MISSING-SOURCE ( str str bool -- )
+   MISSING-RECORD  EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 \ RESOLVE of a u whose rejection stands at t tu, unplaced when tu is 0. SELECT
 \ and CANONICAL may reuse the buffer a u lies in, so a rejection names
@@ -2050,7 +2062,10 @@ public
    s REQUEST!
    CWD$ REQUIRE-BASE @ CANDIDATE
    {: path:str known:bool found:bool :}
-   found 0= if s s" " INCLUDE-TRUE MISSING-SOURCE then
+   found 0= if
+      s s" " INCLUDE-TRUE MISSING-RECORD  s FLAG-HINT
+      EXIT-STATUS:REJECTED REJECTION:STOP
+   then
    path DIRNAME OWNER!
    path CONFINE known ;
 

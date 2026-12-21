@@ -620,7 +620,7 @@ private
    drop CANONICAL ;
 
 \ Position idx becomes its canonical path when it exists. A missing one stays
-\ as written, so the composition meets it in its place, as the load does.
+\ as written, so its entry's resolution rejects it as the load does.
 : CHK-RESOLVE-POS ( n -- bool ) {: idx:n :}
    idx CHK-POS$ {: pos:str :}
    s" " pos [: CHK-CANON-PATH ;] LOADER:RESOLVE {: path:str exists:bool :}
@@ -673,9 +673,17 @@ private
    CHK-CHECK-LABEL
    CHK-MATERIALIZE-BYTES ;
 
+\ Every listed file resolves before any is checked, as `--load` resolves its
+\ files before any runs.
+: CHK-LIST-RESOLVES ( -- )
+   CHK-POS-N @ 0 ?do
+      s" " i CHK-POS$ [: drop ENTRY-RESOLVE ;] LOADER:RESOLVE drop drop
+   loop ;
+
 : CHK-MATERIALIZE-LIST ( -- )
    CHK-POS-N @ 0= if s" " s" --source-list" s"  names no file" CHK-REJECT-ARG then
    CHK-CHECK-INPUTS
+   CHK-LIST-RESOLVES
    s" <source-list>" CHK-LABEL!
    0 CHK-EXP-OUT-U !
    0 begin dup CHK-POS-N @ < while

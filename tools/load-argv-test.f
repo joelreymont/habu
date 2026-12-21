@@ -145,6 +145,34 @@ variable LA-DANGLING-LINK-U
    erru LA-ERR$ LA-MISS$ STR:CONTAINS? TTRUE
    erru LA-ERR$ s" cannot open" STR:CONTAINS? TTRUE ;
 
+\ Every listed path resolves before any file runs: the probe listed first
+\ prints nothing when a later one is missing.
+: LA-MISSING-RUNS-NOTHING ( -- )
+   LA-ARGV0  LA-PROBE$ LA-ARG  LA-MISS$ LA-ARG
+   LA-RUN {: outu:n erru:n rc:n :}
+   s" a missing later --load file exits 70" T-LABEL
+   rc 70 T=
+   s" a missing later --load file runs no listed file" T-LABEL
+   outu LA-OUT$ s" load-argv: reached" STR:CONTAINS? TFALSE
+   s" a missing later --load file is named on stderr" T-LABEL
+   erru LA-ERR$ LA-MISS$ STR:CONTAINS? TTRUE
+   s" a missing --load file not spelled as a flag gets no `--` hint" T-LABEL
+   erru LA-ERR$ s" after `--`" STR:CONTAINS? TFALSE ;
+
+\ A flag meant for the program, given before `--`, is a missing file whose
+\ help says where the program's arguments go.
+: LA-FLAG-NAMED-SOURCE ( -- )
+   LA-ARGV0  LA-PROBE$ LA-ARG  s" --print-prefix" LA-ARG
+   LA-RUN {: outu:n erru:n rc:n :}
+   s" a flag before `--` exits 70" T-LABEL
+   rc 70 T=
+   s" a flag before `--` runs no listed file" T-LABEL
+   outu LA-OUT$ s" load-argv: reached" STR:CONTAINS? TFALSE
+   s" a flag before `--` is helped to go after it" T-LABEL
+   erru LA-ERR$
+   s" to pass `--print-prefix` to the program, give it after `--`"
+   STR:CONTAINS? TTRUE ;
+
 \ A path below a dangling directory symlink is rejected naming the exact requested
 \ path, not while canonicalizing the invocation root.
 : LA-DANGLING-PATH-NAMED ( -- )
@@ -176,6 +204,8 @@ public
    LA-REPEATED-PATH-OK
    LA-UNSEEDED-PATH-LOADS
    LA-MISSING-PATH-NAMED
+   LA-MISSING-RUNS-NOTHING
+   LA-FLAG-NAMED-SOURCE
    LA-DANGLING-PATH-NAMED
    LA-THROW-SHAPE
    FS:CLEANUP-RUN
