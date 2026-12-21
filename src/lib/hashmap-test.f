@@ -33,6 +33,22 @@ create HMT-KB HMT-CAP cells allot
    key HMT-SLOT {: s:n :}
    HMT-U s cells + @ 0= if key HMT-K s cells + ! -1 HMT-U s cells + ! then ;
 
+\ CLEAR checked through probes and a count of used slots, never a slot read by
+\ index, so the case owes the hash nothing.
+: HMT-HIT? ( n -- bool ) {: key:n :} HMT-U key HMT-SLOT cells + @ 0<> ;
+: HMT-COUNT ( -- n ) 0  HMT-CAP 0 ?do HMT-U i cells + @ 0<> if 1+ then loop ;
+: HMT-CLEARS ( -- )
+   HMT-U HMT-CAP HM:CLEAR
+   5 HMT-INS  17 HMT-INS  4 HMT-INS
+   HMT-U HMT-CAP HM:CLEAR
+   s" CLEAR leaves no slot used" T-LABEL
+   HMT-COUNT 0 T=
+   s" a key inserted before CLEAR misses after it" T-LABEL
+   5 HMT-HIT? TFALSE  17 HMT-HIT? TFALSE  4 HMT-HIT? TFALSE
+   s" a key inserted after CLEAR is found" T-LABEL
+   17 HMT-INS  17 HMT-HIT? TTRUE  HMT-COUNT 1 T=
+   T-LABEL-CLEAR ;
+
 \ ---- property ----------------------------------------------------------------
 \ Model: distinct keys drawn into a 2^k table each land in an empty slot and
 \ probe to it afterwards; an absent key answers an empty slot, or throws
@@ -278,10 +294,7 @@ create HMC-BU HMC-CAP cells allot
 
 : HM-RUN ( -- )
    T-RESET
-   HMT-U HMT-CAP HM:CLEAR
-   5 HMT-INS  17 HMT-INS  4 HMT-INS
-   HMT-U HMT-CAP HM:CLEAR
-   HMT-U 5 cells + @ 0 T=
+   HMT-CLEARS
    \ cap=0 makes the mask an identity that returns an out-of-bounds slot: rejected
    [: HMT-K HMT-U 0 12345 HM:PROBE drop ;] E-HM-CAP TTHROWSQ
    \ cap=3 is not a power of two, so the mask probes only a subset: rejected
