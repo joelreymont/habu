@@ -10,10 +10,13 @@
 \ an omitted optional argument; an array's type, count or
 \ elements wrong, or its copy not the variant's own; an
 \ element read or stored through a VARIANT of another type,
-\ value or position, or read from a records array; a
-\ position outside a LONG or a null array not rejected; an
-\ array of more than one dimension not rejected by
-\ ELEMENT>VARIANT, VARIANT>ELEMENT or ARRAY-COUNT;
+\ value or position, or read from a records array; a null
+\ array not rejected;
+\ ARRAY-COUNT of a 2-D or 3-D array other than its elements'
+\ count, or ELEMENT>VARIANT's or VARIANT>ELEMENT's positions
+\ in such an array, from 0 or other lower bounds, not in
+\ .NET's enumeration order, or one past the last not
+\ rejected;
 \ ARRAY-DIMS miscounting a null, one- or two-dimensional
 \ array's dimensions; ZERO-BASED? true of a null,
 \ two-dimensional or from-1 array, or false of one from 0
@@ -389,10 +392,7 @@ CAST: >ARRAY ( n -- COM:array )
    a 5 COM:VT-I4 NUMBER {: five:^ :}
    s" VARIANT>ELEMENT before position 0 throws E-COM"
    T-LABEL
-   [: five arr -1 COM:VARIANT>ELEMENT ;] COM:E-COM TTHROWSQ
-   s" a position outside a LONG throws E-COM" T-LABEL
-   [: arr $100000000 x COM:ELEMENT>VARIANT ;]
-   COM:E-COM TTHROWSQ ;
+   [: five arr -1 COM:VARIANT>ELEMENT ;] COM:E-COM TTHROWSQ ;
 
 \ The second dictionary's reference count while one VARIANT
 \ in an inner arena holds it.
@@ -646,40 +646,28 @@ CAST: >ARRAY ( n -- COM:array )
    s" INDEXED>VARIANT of a null array throws E-COM" T-LABEL
    [: none one x COM:INDEXED>VARIANT ;] COM:E-COM TTHROWSQ ;
 
+\ SafeArrayCreate's SAFEARRAYBOUND d, from 0, dimension 1's
+\ first: the count, then the lower bound.
+: BOUND! ( n n ^u8 n -- )
+   {: c:n lb:n p:^ d:n :}
+   c  p d 8 * + LE:U32!
+   lb  p d 8 * + 4 + LE:U32! ;
+
 \ An I4 array of two dimensions of two elements from 0,
-\ destroyed with the arena. A SAFEARRAYBOUND is cElements
-\ (u32), then lLbound (i32).
+\ destroyed with the arena.
 : SQUARE ( ^ARENA:arena -- COM:array )
    {: a:^ :}
    a 2 CELLS-IN BYTE-VIEW {: bounds:^ :}
-   2 bounds LE:U32!  0 bounds 4 + LE:U32!
-   2 bounds 8 + LE:U32!  0 bounds 12 + LE:U32!
+   2 0 bounds 0 BOUND!  2 0 bounds 1 BOUND!
    a COM:ARRAY-SLOT {: slot:^ :}
    COM:VT-I4 2 bounds CREATE-ARRAY >ARRAY slot !
    slot @ ;
 
-: TEST-DIMENSIONS ( ^ARENA:arena -- )
-   {: a:^ :}
-   a SQUARE {: arr:COM:array :}
-   a COM:VARIANT {: x:^ :}
-   s" ELEMENT>VARIANT of a 2-D array throws E-VARIANT"
-   T-LABEL
-   [: arr 0 x COM:ELEMENT>VARIANT ;] COM:E-VARIANT TTHROWSQ
-   a 5 COM:VT-I4 NUMBER {: five:^ :}
-   s" VARIANT>ELEMENT into a 2-D array throws E-VARIANT"
-   T-LABEL
-   [: five arr 0 COM:VARIANT>ELEMENT ;]
-   COM:E-VARIANT TTHROWSQ
-   s" ARRAY-COUNT of a 2-D array throws E-VARIANT" T-LABEL
-   [: arr COM:ARRAY-COUNT drop ;] COM:E-VARIANT TTHROWSQ ;
-
-\ A 2x3 array from 1 and from -1, destroyed with the arena;
-\ SafeArrayCreate takes dimension 1's SAFEARRAYBOUND first.
+\ A 2x3 array from 1 and from -1, destroyed with the arena.
 : GRID ( ^ARENA:arena n -- COM:array )
    {: a:^ vt:n :}
    a 2 CELLS-IN BYTE-VIEW {: bounds:^ :}
-   2 bounds LE:U32!  1 bounds 4 + LE:U32!
-   3 bounds 8 + LE:U32!  -1 bounds 12 + LE:U32!
+   2 1 bounds 0 BOUND!  3 -1 bounds 1 BOUND!
    a COM:ARRAY-SLOT {: slot:^ :}
    vt 2 bounds CREATE-ARRAY >ARRAY slot !
    slot @ ;
@@ -821,6 +809,106 @@ CAST: >ARRAY ( n -- COM:array )
    a texts 1 1 s" high" PUT-TEXT
    a texts 2 -1 s" low" CHECK-STR
    a texts 1 1 s" high" CHECK-STR ;
+
+\ 100 + k at each memory slot k of the k R8 elements.
+: FILL-SLOTS ( ^u8 n -- )
+   {: p:^ k:n :}
+   k 0 ?do
+      100 i + s>f IEEE754:F64>BITS  p i 8 * + LE:U64!
+   loop ;
+
+\ An R8 array of SafeArrayCreate's dims bounds, destroyed with
+\ the arena; its k elements hold FILL-SLOTS's values.
+: SHAPED ( ^ARENA:arena ^u8 n n -- COM:array )
+   {: a:^ bounds:^ dims:n k:n :}
+   a COM:ARRAY-SLOT {: slot:^ :}
+   COM:VT-R8 dims bounds CREATE-ARRAY >ARRAY slot !
+   slot @ {: arr:COM:array :}
+   arr [: k FILL-SLOTS ;] COM:WITH-DATA
+   arr ;
+
+\ A 2x3 R8 array, dimension 1 from lo1, dimension 2 from lo2.
+: R8-2X3 ( ^ARENA:arena n n -- COM:array )
+   {: a:^ lo1:n lo2:n :}
+   a 2 CELLS-IN BYTE-VIEW {: bounds:^ :}
+   2 lo1 bounds 0 BOUND!  3 lo2 bounds 1 BOUND!
+   a bounds 2 6 SHAPED ;
+
+\ A 2x3x2 R8 array from 0.
+: R8-2X3X2 ( ^ARENA:arena -- COM:array )
+   {: a:^ :}
+   a 3 CELLS-IN BYTE-VIEW {: bounds:^ :}
+   2 0 bounds 0 BOUND!  3 0 bounds 1 BOUND!
+   2 0 bounds 2 BOUND!
+   a bounds 3 12 SHAPED ;
+
+\ The hex digit of n, below 16.
+: HEX ( n -- n )
+   dup 10 < if [char] 0 + exit then
+   10 - [char] a + ;
+
+\ The memory slot of each element by ELEMENT>VARIANT, in
+\ position order, one hex digit each.
+: WALKED ( ^ARENA:arena COM:array -- str )
+   {: a:^ arr:COM:array :}
+   a COM:VARIANT {: x:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   arr COM:ARRAY-COUNT 0 ?do
+      arr i x COM:ELEMENT>VARIANT
+      x COM:VARIANT>R f>s 100 - HEX >U8  v VEC:PUSH c!
+   loop
+   v VEC:BYTES ;
+
+\ The walks are .NET's, observed on CLR 4.0.30319.42000: the
+\ enumerator of Marshal.GetObjectForNativeVariant's Array.
+: CHECK-2X3 ( ^ARENA:arena -- )
+   {: a:^ :}
+   a 0 0 R8-2X3 {: arr:COM:array :}
+   s" ARRAY-COUNT of a 2x3 array is 6" T-LABEL
+   arr COM:ARRAY-COUNT 6 T=
+   s" positions walk a 2x3 array in .NET's order" T-LABEL
+   a arr WALKED s" 024135" T$= ;
+
+: CHECK-2X3X2 ( ^ARENA:arena -- )
+   {: a:^ :}
+   a R8-2X3X2 {: arr:COM:array :}
+   s" ARRAY-COUNT of a 2x3x2 array is 12" T-LABEL
+   arr COM:ARRAY-COUNT 12 T=
+   s" positions walk a 2x3x2 array in .NET's order" T-LABEL
+   a arr WALKED s" 06284a17395b" T$=
+   a COM:VARIANT {: x:^ :}
+   s" ELEMENT>VARIANT at ARRAY-COUNT throws E-COM" T-LABEL
+   [: arr 12 x COM:ELEMENT>VARIANT ;] COM:E-COM TTHROWSQ
+   CHECK-BAD-INDEX
+   s" ELEMENT>VARIANT before position 0 throws E-COM" T-LABEL
+   [: arr -1 x COM:ELEMENT>VARIANT ;] COM:E-COM TTHROWSQ
+   CHECK-BAD-INDEX ;
+
+\ Position 1 of the 2x3 from 1 and 5 is element (1, 6),
+\ memory slot 2: .NET's second.
+: CHECK-FROM-1-5 ( ^ARENA:arena -- )
+   {: a:^ :}
+   a 1 5 R8-2X3 {: arr:COM:array :}
+   s" ARRAY-COUNT of a 2x3 array from 1 and 5 is 6" T-LABEL
+   arr COM:ARRAY-COUNT 6 T=
+   s" positions walk a 2x3 array from 1 and 5 in .NET's order"
+   T-LABEL
+   a arr WALKED s" 024135" T$=
+   a COM:VARIANT {: x:^ :}
+   7.5 COM:VT-R8 x COM:R>VARIANT
+   x arr 1 COM:VARIANT>ELEMENT
+   a COM:VARIANT {: y:^ :}
+   s" VARIANT>ELEMENT at position 1 stores element (1, 6)"
+   T-LABEL
+   a arr 1 6 y READ-RC 0 T=
+   y COM:VARIANT>R IEEE754:F64>BITS
+   7.5 IEEE754:F64>BITS T= ;
+
+: TEST-DIMENSIONS ( ^ARENA:arena -- )
+   {: a:^ :}
+   [: a CHECK-2X3 ;] T-CASE
+   [: a CHECK-2X3X2 ;] T-CASE
+   [: a CHECK-FROM-1-5 ;] T-CASE ;
 
 \ .NET reads an array as T[] only when it is one-dimensional
 \ and from 0.

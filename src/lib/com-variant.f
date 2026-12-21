@@ -9,9 +9,15 @@
 \ makes a by-reference argument pointing into another
 \ variant, its referent: the member a call passes it to
 \ writes the referent, which the getter of its type reads.
-\ The words read arrays of one dimension;
-\ ARRAY-DIMS, ARRAY-BOUND and ZERO-BASED? give any array's
-\ shape, and INDEXED>VARIANT reads an element of any.
+\ ARRAY-COUNT, ELEMENT>VARIANT and VARIANT>ELEMENT take
+\ arrays of any number of dimensions: a position counts the
+\ elements in the order .NET enumerates the Array its
+\ interop makes of the SAFEARRAY, as .NET 10's olevariant.cpp
+\ CreateArrayRefForSafeArray and TransposeArrayData build it,
+\ the last dimension varying fastest, each from its lower
+\ bound.
+\ ARRAY-DIMS, ARRAY-BOUND and ZERO-BASED? give an array's
+\ shape, and INDEXED>VARIANT reads an element by its indices.
 \ NEW-ARRAY and NEW-RECORDS make arrays of one dimension
 \ from 0, destroyed at their arena's release unless
 \ RELEASE-IF's gate refuses.
@@ -25,10 +31,10 @@
 \ >RECORDS copy a record array to and from a vector, a body
 \ copying each element's fields.
 \ STORAGE CLASS. TASK-LOCAL: the cell SafeArrayGetVartype,
-\ SafeArrayCopy and SafeArrayAccessData answer into, and the
-\ index ELEMENT>VARIANT and VARIANT>ELEMENT pass.
-\ CALLER-OWNED: INDEXED>VARIANT's indices, a heap block
-\ freed before it returns or throws.
+\ SafeArrayCopy and SafeArrayAccessData answer into.
+\ CALLER-OWNED: the indices INDEXED>VARIANT, ELEMENT>VARIANT
+\ and VARIANT>ELEMENT pass, a heap block freed before each
+\ returns or throws.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/adt/option.f
@@ -111,7 +117,6 @@ CAST: >UNKNOWN ( n -- unknown )
 CAST: >BYTES ( n -- ^u8 )
 
 TASK:+USER ANSWER n
-TASK:+USER POSITION n
 
 \ A VARIANT's action: one not VT_EMPTY is cleared unless
 \ RELEASE-IF's gate refuses, and then never.
@@ -396,20 +401,8 @@ private
    vt WIDTH 0<>  vt REAL? or  vt INTERFACE? or
    vt VT-BSTR = or  vt VT-VARIANT = or ;
 
-\ Throws E-VARIANT unless the SAFEARRAY has one dimension.
-: ONE-DIMENSION ( ^u8 -- )
-   DIMS-AT + LE:U16@ {: dims:n :}
-   dims 1 <> if
-      REASON:OPEN
-      REASON:EXPECTED
-      s" an array of one dimension" REASON:APPEND
-      REASON:FOUND dims FMT:INT$ REASON:APPEND
-      s"  dimensions" REASON:APPEND
-      REASON:FIX
-      s" COM:array words read one-dimensional arrays"
-      REASON:APPEND
-      E-VARIANT REASON:STOP
-   then ;
+\ rgsabound[k], the bound of dimension ARRAY-DIMS - k.
+: NTH-BOUND ( ^u8 n -- ^u8 ) BOUND-BYTES * + COUNT-AT + ;
 
 public
 
@@ -438,13 +431,16 @@ public
    VT-RECORD 0 count info UNKNOWN>N CREATE-VECTOR-EX
    out MADE ;
 
+\ The array's element count, its dimensions' counts
+\ multiplied, 0 for a null array: the count of .NET's Array.
 : ARRAY-COUNT ( array -- n )
    ARRAY>BYTES MATCH nullable
       none OF 0 exit ENDOF
       some OF ENDOF
    ;MATCH {: p:^ :}
-   p ONE-DIMENSION
-   p COUNT-AT + LE:U32@ ;
+   1  p DIMS-AT + LE:U16@ 0 ?do
+      p i NTH-BOUND LE:U32@ *
+   loop ;
 
 \ The array's dimension count, 0 for a null array.
 : ARRAY-DIMS ( array -- n )
@@ -538,18 +534,23 @@ $8002000B constant BAD-INDEX
    then
    i ;
 
-\ The index of position n, counted from 0 whatever the
-\ array's lower bound. A null array has no position, nor has
-\ an index outside a LONG.
-: ELEMENT-INDEX ( array n -- n )
-   {: arr:array n:n :}
-   FRESH
-   arr ARRAY>BYTES MATCH nullable
-      none OF BAD-INDEX FAIL ENDOF
-      some OF ENDOF
-   ;MATCH {: p:^ :}
-   p ONE-DIMENSION
-   p BOUND-AT + LE:S32@ n + IN-LONG ;
+\ rest's index in rgsabound[k], from its lower bound, into
+\ at; answers the rest for the dimensions before it.
+: PUT-DIGIT ( ^u8 n n ^u8 -- n )
+   {: p:^ k:n rest:n at:^ :}
+   p k NTH-BOUND {: q:^ :}
+   rest q LE:U32@ /mod {: digit:n higher:n :}
+   q BOUND-AT COUNT-AT - + LE:S32@ digit + IN-LONG
+   at  p DIMS-AT + LE:U16@ 1- k - 4 * +  LE:U32!
+   higher ;
+
+\ Position n's rgIndices into at, dimension 1's first as
+\ SafeArrayGetElement reads them.
+: PUT-POSITION ( ^u8 n ^u8 -- )
+   {: p:^ n:n at:^ :}
+   n  p DIMS-AT + LE:U16@ 0 ?do
+      p i rot at PUT-DIGIT
+   loop drop ;
 
 \ The array's element type, one a VARIANT holds by value.
 : ELEMENT-TYPE ( array -- n )
@@ -585,6 +586,36 @@ $8002000B constant BAD-INDEX
    then
    x VALUE-DATA BYTE-VIEW ;
 
+\ Runs the body with position n's rgIndices; n outside 0 to
+\ ARRAY-COUNT - 1, or of a null array, throws DISP_E_BADINDEX.
+: AT-POSITION ( array n [ ^u8 -- ] -- )
+   {: arr:array n:n body :}
+   FRESH
+   n 0<  n arr ARRAY-COUNT >= or if BAD-INDEX FAIL then
+   arr ARRAY>N >BYTES {: p:^ :}
+   HEAP:ALLOCATOR p DIMS-AT + LE:U16@ 4 * ALLOC:BYTES drop
+   {: at:^ :}
+   [: p n at PUT-POSITION  at body execute ;]
+   [: HEAP:ALLOCATOR at ALLOC:FREE ;] finally ;
+
+\ A copy of the element at rgIndices at into x.
+: GET-AT ( ^u8 array ^value -- )
+   {: at:^ arr:array x:^ :}
+   arr ELEMENT-TYPE {: vt:n :}
+   x vt EMPTIED {: dest:^ :}
+   FRESH
+   arr ARRAY>N at dest GET-ELEMENT CHECKED
+   vt VT-VARIANT <> if vt x VALUE-VT ! then ;
+
+\ Stores a copy of x at rgIndices at.
+: PUT-AT ( ^u8 ^value array -- )
+   {: at:^ x:^ arr:array :}
+   arr ELEMENT-TYPE {: vt:n :}
+   vt VT-VARIANT = if x BYTE-VIEW else x vt PUT-VALUE then
+   {: src:^ :}
+   FRESH
+   arr ARRAY>N at src PUT-ELEMENT CHECKED ;
+
 public
 
 \ A copy of the element at position n, the element VARIANT
@@ -592,26 +623,14 @@ public
 \ array copied is the variant's own.
 : ELEMENT>VARIANT ( array n ^value -- )
    {: arr:array n:n x:^ :}
-   arr n ELEMENT-INDEX {: i:n :}
-   arr ELEMENT-TYPE {: vt:n :}
-   x vt EMPTIED {: dest:^ :}
-   FRESH
-   i POSITION !
-   arr ARRAY>N POSITION BYTE-VIEW dest GET-ELEMENT CHECKED
-   vt VT-VARIANT <> if vt x VALUE-VT ! then ;
+   arr n [: arr x GET-AT ;] AT-POSITION ;
 
 \ Stores a copy at position n: the VARIANT itself in an
 \ array of VARIANT, else its value, of the element type. The
 \ variant keeps its own.
 : VARIANT>ELEMENT ( ^value array n -- )
    {: x:^ arr:array n:n :}
-   arr n ELEMENT-INDEX {: i:n :}
-   arr ELEMENT-TYPE {: vt:n :}
-   vt VT-VARIANT = if x BYTE-VIEW else x vt PUT-VALUE then
-   {: src:^ :}
-   FRESH
-   i POSITION !
-   arr ARRAY>N POSITION BYTE-VIEW src PUT-ELEMENT CHECKED ;
+   arr n [: x arr PUT-AT ;] AT-POSITION ;
 
 private
 
@@ -625,7 +644,7 @@ private
    ;MATCH {: p:^ :}
    p DIMS-AT + LE:U16@ {: dims:n :}
    d 1 < d dims > or if BAD-INDEX FAIL then
-   p COUNT-AT +  dims d - BOUND-BYTES * + ;
+   p  dims d -  NTH-BOUND ;
 
 \ Throws E-VARIANT for k indices into n dimensions.
 : INDEX-MISMATCH ( n n -- )
@@ -648,11 +667,7 @@ private
 : READ-AT ( array ^VEC:vector<n> ^u8 ^value -- )
    {: arr:array v:^ at:^ x:^ :}
    v at PUT-INDICES
-   arr ELEMENT-TYPE {: vt:n :}
-   x vt EMPTIED {: dest:^ :}
-   FRESH
-   arr ARRAY>N at dest GET-ELEMENT CHECKED
-   vt VT-VARIANT <> if vt x VALUE-VT ! then ;
+   at arr x GET-AT ;
 
 public
 
