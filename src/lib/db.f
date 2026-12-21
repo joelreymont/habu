@@ -2792,20 +2792,32 @@ HB-TARGET-LINUX? 0= [if]
 : SERVED-ROOT-NAME ( ^remote -- ) {: r:^remote :}
    r ROOT-AT$ ROOT-NAME r REMOTE-ROOT-LEN @ BYTE-COPY
    r REMOTE-ROOT-LEN @ ROOT-LENGTH ! ;
+\ Runs body; when body throws, runs undo, then throws on.
+: THROW-UNDONE ( R [ R -- S ] [ -- ] -- S ) {: body undo :}
+   body catch {: code:n :} code 0<> if undo execute code throw then ;
+\ Runs body; when body unwinds, by a throw or by a halt whose unwind began
+\ in it, runs undo once, and the throw or halt goes on as it came. A halt
+\ passes every catch: the catch undoes a throw, the finally a halt. A run
+\ that started body already unwinding a halt (a cleanup's) begins no other
+\ halt there. undo serves no halt, so none begins in it to run it twice.
+: ON-UNWIND ( R [ R -- S ] [ -- ] -- S ) {: body undo :}
+   TASK:HALT-UNWINDING? {: before:bool :}
+   [: body undo THROW-UNDONE ;]
+   [: before 0= TASK:HALT-UNWINDING? and if undo execute then ;] finally ;
 \ In the active handle, counted (HANDLE+), its root record in MANIFEST: the
 \ handle opened on token's cache, pin id kept, a snapshot's reader; DATA a
 \ duplicate of the cache's descriptor; then ADMIT-ROOT, whose root-page read
-\ fetches the page where the cache lacks it. A failure gives back what was
-\ taken: the pin and the count before the cache is held, then UNPIN, or
-\ DROP-DATA once open.
+\ fetches the page where the cache lacks it. Any unwind, a throw or a halt
+\ (ON-UNWIND), gives back what was taken, once: the pin and the count
+\ before the cache is held; then UNPIN, or DROP-DATA once open.
 : ADMIT-SERVED ( n n bool ^remote -- ) {: token:n id:n reader:bool r:^remote :}
-   [: token r TAKE-CACHE ;] catch {: code:n :}
-   code 0<> if id 0<> if UNPIN-KIND id r SEND-ID then r HANDLE- code throw then
+   [: token r TAKE-CACHE ;]
+   [: id 0<> if UNPIN-KIND id r SEND-ID then r HANDLE- ;] ON-UNWIND
    CACHE !  id PIN-ID !
    [: CACHE @ CACHE-FD @ >FD ['] FD:DUPLICATE FILE-CALL ADOPT
       reader if 1 READER? ! then
-      r SERVED-ROOT-NAME ADMIT-ROOT ;] catch {: failed:n :}
-   failed 0<> if LIVE? @ 0<> if DROP-DATA else UNPIN then failed throw then ;
+      r SERVED-ROOT-NAME ADMIT-ROOT ;]
+   [: LIVE? @ 0<> if DROP-DATA else UNPIN then ;] ON-UNWIND ;
 \ OPEN-SNAPSHOT's PIN answered into p (spec RPin, then Recv or Eof),
 \ serving no halt: its root record copied into MANIFEST; answers the pin's
 \ id and token.
@@ -2826,12 +2838,13 @@ HB-TARGET-LINUX? 0= [if]
    dup NULL-PTR = if E-STATE throw then ;
 \ The served OPEN-SNAPSHOT: counted (HELD-SERVED), the server's PIN asked,
 \ its token's cache held, admitted, then the cache file's map kept (PIN).
+\ Any unwind of the PIN, a throw or a halt (ON-UNWIND), uncounts the
+\ handle once; ADMIT-SERVED then gives back what it holds.
 : SERVED-SNAPSHOT ( ^session -- ) {: st:^session :}
    LIVE? @ 0<> if E-STATE throw then
    st SESSION-DB @ HELD-SERVED {: r:^remote :}
-   [: PINNED-KIND 16 ROOT-BYTES + [: r PINNED-INTO ;] WITH-PENDING ;] catch
-   {: code:n :}
-   code 0<> if r HANDLE- code throw then
+   [: PINNED-KIND 16 ROOT-BYTES + [: r PINNED-INTO ;] WITH-PENDING ;]
+   [: r HANDLE- ;] ON-UNWIND
    {: id:n token:n :}
    token id true r ADMIT-SERVED
    token st PIN ;
