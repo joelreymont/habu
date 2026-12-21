@@ -12,6 +12,8 @@
 \ running server's pid, stdin, port and the vector its output file was last
 \ read into; a test UNSERVEs before it serves again. CALLER-OWNED: the cells
 \ LISTEN writes.
+\ test-tls-peer.f is POSIX-only: it runs /bin/sh and openssl.
+HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/error.f
 require src/lib/test/assert.f
 require src/lib/string.f
