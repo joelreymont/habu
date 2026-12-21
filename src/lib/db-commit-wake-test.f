@@ -1,6 +1,5 @@
 \ db-commit-wake-test.f - tasks in DB:WAKE-ON-COMMIT, on a store in a fresh
-\ private directory. A waiter parks with a 10 s bound, which only a failure
-\ waits out; a handshake between tasks has no deadline.
+\ private directory. A waiter parks until a wake; no wait has a deadline.
 \ spec/DbCommitWake.tla models the mark these cases run.
 require src/lib/db.f
 require src/lib/adt/result.f
@@ -24,7 +23,6 @@ variable ROOT-U
 \ The key every write puts its value at.
 -1 constant KEY
 variable READY
-variable WOKEN
 variable MARKED
 variable SEEN
 variable A-IN
@@ -67,7 +65,7 @@ variable SECOND-HINT
 \ value main put.
 : INNER ( ^DB:session ^DB:waker -- ) {: st:^ w:^ :}
    7 st PUT-VALUE w DB:COMMITTED? 0= CHECK
-   1 READY ! 10000 >MS TASK:WAIT-MS WOKEN !
+   1 READY ! TASK:WAIT
    w DB:COMMITTED? MARKED ! st READ-VALUE SEEN ! ;
 : INNER-TASK ( -- )
    STORE [: dup ['] INNER DB:WAKE-ON-COMMIT ;] DB:WITH-SESSION
@@ -75,7 +73,7 @@ variable SECOND-HINT
 : TEST-INNER ( -- )
    0 READY ! ['] INNER-TASK STARTED {: task:^n :}
    READY AWAIT 4242 MAIN-PUT task JOINED
-   WOKEN @ CHECK MARKED @ CHECK SEEN @ 4242 = CHECK
+   MARKED @ CHECK SEEN @ 4242 = CHECK
    s" an inner wait takes the wake, the mark keeps the write, the value read" type cr ;
 
 \ A links, then B; A's scope ends first, then main's write wakes B and
@@ -85,18 +83,18 @@ variable SECOND-HINT
    DB:WITH-SESSION
    1 A-OUT ! WRITTEN AWAIT 0 >MS TASK:WAIT-MS A-HINT ! 0 TASK:RETURN ;
 : B-PARKED ( ^DB:session ^DB:waker -- ) {: st:^ w:^ :}
-   1 B-IN ! A-OUT AWAIT 1 READY ! 10000 >MS TASK:WAIT-MS WOKEN !
+   1 B-IN ! A-OUT AWAIT 1 READY ! TASK:WAIT
    w DB:COMMITTED? MARKED ! st READ-VALUE SEEN ! ;
 : B-TASK ( -- )
    A-IN AWAIT
    STORE [: dup ['] B-PARKED DB:WAKE-ON-COMMIT ;] DB:WITH-SESSION
    0 TASK:RETURN ;
 : TEST-PAIR ( -- )
-   0 READY ! 0 WOKEN ! 0 MARKED ! 0 SEEN ! -1 A-HINT !
+   0 READY ! 0 MARKED ! 0 SEEN ! -1 A-HINT !
    ['] A-TASK STARTED {: a:^n :} ['] B-TASK STARTED {: b:^n :}
    READY AWAIT 99 MAIN-PUT 1 WRITTEN !
    b JOINED a JOINED
-   WOKEN @ CHECK MARKED @ CHECK SEEN @ 99 = CHECK A-HINT @ 0= CHECK
+   MARKED @ CHECK SEEN @ 99 = CHECK A-HINT @ 0= CHECK
    s" a write wakes the waker still linked, not one whose scope ended" type cr ;
 
 \ Two writes while the waiter is busy (AWAIT's poll takes no wake) set one

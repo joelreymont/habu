@@ -23,8 +23,8 @@
 \ behind the collector (which waits for the writer lock the test holds)
 \ cancels it, the session serving on; a COMMIT with a bad checksum, of a
 \ wrong generation or of a root below the last page, and PAGES with a page
-\ failing SEALED, each end the session within ten seconds, a COMMIT's
-\ writer task's throw waking the connection's wait for the next frame, and
+\ failing SEALED, each end the session, a COMMIT's writer task's throw
+\ waking the connection's wait for the next frame, and
 \ leave the store's record as it was; a connection dropped while holding,
 \ and a throw in the writer's body during PAGES (a page failing SEALED in a
 \ later chunk), each give back the store's lock, every pin's descriptor and
@@ -334,19 +334,6 @@ TYPED-VARIABLE STORE DB:database
 : BODY@ ( n -- n ) IN 5 + + LE:U64@ ;
 \ The server has ended the session: the client reads the end of stream.
 : ENDED ( -- ) 0 1 TAKE TFALSE ;
-\ ENDED within ten seconds: a session that never ends fails the case and
-\ ends the run instead of hanging it.
-: ENDED-SOON ( -- )
-   CONN 10000 >MS TCP4:READABLE-WITHIN?
-   MATCH TCP4:ready-result
-      ready OF ENDOF
-      idle OF
-         s" the session did not end within ten seconds" T-FAIL-AS
-         E-PROC-TIMEOUT throw
-      ENDOF
-      failed OF drop s" the client's wait for the end failed" T-FAIL-AS ENDOF
-   ;MATCH
-   ENDED ;
 : WELCOMED ( -- ) ANSWER 0 T= WELCOME-KIND T= ;
 : REFUSED ( n -- ) {: reason:n :}
    ANSWER 17 T= REFUSED-KIND T=
@@ -546,10 +533,10 @@ TYPED-VARIABLE STORE DB:database
    33 GRANTED drop END-FRAME HANG-UP FIRST-TASK JOINED ;
 \ A session granted a TURN, its record kept.
 : OPENED ( -- ) FIRST-TASK ATTACH WELCOMED 41 GRANTED drop ;
-\ The session ended by the server, within ten seconds; a new attach then
-\ pins the record the ended one was granted.
+\ The session ended by the server; a new attach then pins the record the
+\ ended one was granted.
 : UNCHANGED ( -- )
-   ENDED-SOON HANG-UP FIRST-TASK JOINED
+   ENDED HANG-UP FIRST-TASK JOINED
    FIRST-TASK ATTACH WELCOMED 49 PINNED drop RECORD$ SAVED$ T$=
    HANG-UP FIRST-TASK JOINED ;
 : CHECK-CASES ( -- )

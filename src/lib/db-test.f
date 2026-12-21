@@ -19,7 +19,6 @@
 \ transaction reads the body pages it wrote unchecked, past its map's cap too.
 \ Run: bin/hb --load src/lib/db-test.f
 
-require src/core/exit-status.f
 require src/lib/test-fsm.f
 require src/lib/test/assert.f
 require src/lib/test/wait.f
