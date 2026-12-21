@@ -292,11 +292,13 @@ private
 : IDLE ( -- ) WRITER TX @ 0<> WALKING? @ 0<> or if E-STATE throw then ;
 \ MAP-GATE guards MAPS, every map's pins and extents and the database's map
 \ and shadow; halts wait while it is held, so none leaves a count half changed.
+\ The deferred section is entered inside the region that leaves it, so a GET
+\ that throws leaves it too; RELEASE of a gate GET did not take is a no-op.
 TASK:FACILITY MAP-GATE
 TYPED-VARIABLE MAPS ^map SCRATCH-ONLY \ the first map, NULL-PTR for none
 : GATED ( R [ R -- S ] -- S ) {: body :}
-   TASK:DEFER-ENTER MAP-GATE TASK:GET
-   body [: MAP-GATE TASK:RELEASE TASK:DEFER-LEAVE ;] finally ;
+   [: TASK:DEFER-ENTER MAP-GATE TASK:GET body execute ;]
+   [: MAP-GATE TASK:RELEASE TASK:DEFER-LEAVE ;] finally ;
 
 \ Pages of an extent for page id: twice id, past the file's end; on Windows,
 \ where a view stops at the end and bars a truncate, the committed pages held.
@@ -509,10 +511,12 @@ CAST: >REMOTE ( n -- ^remote )
 : ANSWER-BUF ( ^pending -- ^u8 ) PENDING-ANSWER span> drop ;
 
 \ Runs body holding the TASK:FACILITY at f, halts deferred, so none leaves
-\ it held.
+\ it held. The deferred section is entered inside the region that leaves it,
+\ so a GET that throws leaves it too; RELEASE of a gate GET did not take is a
+\ no-op.
 : GATE-HELD ( R ^n [ R -- S ] -- S ) {: f:^n body :}
-   TASK:DEFER-ENTER f TASK:GET
-   body [: f TASK:RELEASE TASK:DEFER-LEAVE ;] finally ;
+   [: TASK:DEFER-ENTER f TASK:GET body execute ;]
+   [: f TASK:RELEASE TASK:DEFER-LEAVE ;] finally ;
 : GUARDED ( R ^remote [ R -- S ] -- S ) {: r:^remote body :}
    r REMOTE-GATE span> drop CELL-VIEW body GATE-HELD ;
 \ Runs body holding the send gate, which every task sending on the
@@ -2391,8 +2395,12 @@ private
 : TURN-OWNER ( -- n )
    TASK:SELF-N dup 0= if drop TASK:SELF-CONTEXT then ;
 
-\ No halt unwinds while the gate is held, which would keep it held.
-: GATE-ENTER ( ^database -- ) TASK:DEFER-ENTER GATE TASK:GET ;
+\ No halt unwinds while the gate is held, which would keep it held. A GET
+\ that throws leaves the deferred section it entered.
+: GATE-ENTER ( ^database -- ) {: db:^ :}
+   TASK:DEFER-ENTER
+   [: db GATE TASK:GET ;] catch {: code:n :}
+   code 0<> if TASK:DEFER-LEAVE code throw then ;
 : GATE-EXIT ( ^database -- ) GATE TASK:RELEASE TASK:DEFER-LEAVE ;
 
 \ Links the record at the FIFO's tail.
