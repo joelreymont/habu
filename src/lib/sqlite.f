@@ -253,9 +253,12 @@ FUNCTION: LIB-AUTOCOMMIT sqlite3_get_autocommit ( ^u8 -- i32 ) ;FUNCTION
    stmt LIB-STMT-DB {: db:^ :}
    db LIB-EXTENDED PRIMARY-MASK and NOMEM = if NOMEM db FAIL then ;
 
+\ An empty value gets s" "'s base, as BASE gives one, so a caller that rejects
+\ a NULL base still takes it.
 : COL-BYTES ( ^u8 n ^u8 -- str )
    {: stmt:^ col:n p:^ :}
    p stmt BYTES-CHECK
+   p NULL-ADDR? if s" " exit then
    p stmt col LIB-COL-BYTES >str ;
 
 public

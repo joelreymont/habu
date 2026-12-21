@@ -12,12 +12,14 @@
 \ that fails as it finishes, a RETURNING insert's or a COMMIT's, is dropped;
 \ a body hands back another scope's statement unnoticed; a text with a NUL or
 \ two statements runs in part; OPEN follows a symlink; an empty bind reads
-\ back NULL, or a bound buffer is read when the statement steps.
+\ back NULL, an empty column reads back with a NULL base, or a bound buffer
+\ is read when the statement steps.
 
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/fs-mutate.f
 require src/lib/test/stderr.f
+require src/lib/ffi-abi.f
 require src/lib/sqlite.f
 require src/lib/fs.f
 
@@ -96,22 +98,31 @@ create HELD 3 allot
    NULL-PTR BYTE-VIEW 0 >str 1 SQLITE:BIND-TEXT
    s" abc" STR:DATA HELD 3 BYTE-COPY
    HELD$ 2 SQLITE:BIND-BLOB
+   NULL-PTR BYTE-VIEW 0 >str 3 SQLITE:BIND-BLOB
    s" xyz" STR:DATA HELD 3 BYTE-COPY
    SQLITE:STEP TFALSE ;
+
+\ SQLite answers a zero-length blob with a NULL base.
+: T-EMPTY ( str -- )
+   {: s:str :}
+   s STR:LEN 0 T=
+   s STR:DATA FFI:>CELL 0= TFALSE ;
 
 : READ-EMPTY ( SQLITE:statement -- SQLITE:statement )
    SQLITE:STEP TTRUE
    0 SQLITE:COL-NULL? TFALSE
-   0 SQLITE:COL-TEXT STR:LEN 0 T=
+   0 SQLITE:COL-TEXT T-EMPTY
    1 SQLITE:COL-BLOB s" abc" T$=
+   2 SQLITE:COL-NULL? TFALSE
+   2 SQLITE:COL-BLOB T-EMPTY
    SQLITE:STEP TFALSE ;
 
 : EMPTY-AND-COPY ( SQLITE:connection -- )
    {: c:SQLITE:connection :}
-   c s" CREATE TABLE e (s TEXT, b BLOB)" SQLITE:EXEC
-   c s" INSERT INTO e VALUES (?, ?)" [: BIND-EMPTY ;]
+   c s" CREATE TABLE e (s TEXT, b BLOB, z BLOB)" SQLITE:EXEC
+   c s" INSERT INTO e VALUES (?, ?, ?)" [: BIND-EMPTY ;]
    SQLITE:WITH-STATEMENT
-   c s" SELECT s, b FROM e" [: READ-EMPTY ;] SQLITE:WITH-STATEMENT ;
+   c s" SELECT s, b, z FROM e" [: READ-EMPTY ;] SQLITE:WITH-STATEMENT ;
 
 \ ---- 2: EXEC runs every statement -----------------------------------------
 
