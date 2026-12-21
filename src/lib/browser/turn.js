@@ -454,6 +454,17 @@ function requestText(field, bytes) {
   }
 }
 
+// A record's bytes as strict UTF-8 text, a leading BOM dropped as utf8 drops
+// it. A rejection names the record as jsonValue does: "<record> UTF-8 is
+// invalid".
+function recordText(record, bytes) {
+  try {
+    return utf8.decode(bytes);
+  } catch (e) {
+    throw new Error(`${record} UTF-8 is invalid`, { cause: e });
+  }
+}
+
 // A record's JSON value by jsonValue, which must be an array: else "<record>
 // JSON must be an array". Its entries are for the caller to check.
 function jsonEntries(record, bytes) {
@@ -813,7 +824,7 @@ export class Module {
     const requests = [];
     try {
       for (const [kind, a, b, c] of this.records()) {
-        if (kind === FETCH) requests.push({ kind, path: utf8.decode(this.span(a, b)) });
+        if (kind === FETCH) requests.push({ kind, path: recordText("fetch path", this.span(a, b)) });
         else if (kind === POST) requests.push(this.post(a, b, c));
         else if (kind === REQUEST) requests.push(this.request(a, b, c));
         else if (kind === RPC) requests.push(this.rpc(a, b, c));
@@ -859,7 +870,7 @@ export class Module {
   post(a, b, c) {
     if (c < 0n || c > b) throw new RangeError(`a post's path of ${c} bytes in its span of ${b}`);
     const s = this.span(a, b);
-    return { kind: POST, path: utf8.decode(s.subarray(0, Number(c))), body: s.slice(Number(c)) };
+    return { kind: POST, path: recordText("post path", s.subarray(0, Number(c))), body: s.slice(Number(c)) };
   }
 
   // A tagged HTTP request. The 16-byte header gives unsigned byte lengths;
@@ -996,7 +1007,7 @@ export class Module {
         this.draw(a, b, c);
         return;
       case TEXT:
-        this.host.text(utf8.decode(this.span(a, b)));
+        this.host.text(recordText("text", this.span(a, b)));
         return;
       case TREE:
         this.tree(a, b, c);
