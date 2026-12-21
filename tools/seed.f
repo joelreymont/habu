@@ -48,7 +48,7 @@ variable SEED-LAST
    0 <> if E-BUILD-STATUS throw then ;
 
 : SEED-EXPECT-FILE ( str -- ) {: s:str :}
-   s STR:LEN 0 <= if E-BUILD-PATH throw then
+   s STR:LEN 0= if E-BUILD-PATH throw then
    s FS:FILE? 0= if E-BUILD-PATH throw then ;
 
 : SEED-HEX-DIGIT? ( n -- bool ) {: c :}
@@ -115,7 +115,7 @@ variable SEED-LAST
 
 : SEED-INSTALL ( str str -- ) {: src:str dst:str :}
    src SEED-EXPECT-FILE
-   dst STR:LEN 0 <= if E-BUILD-PATH throw then
+   dst STR:LEN 0= if E-BUILD-PATH throw then
    dst SEED-MAKE-PARENT-DIRS
    src dst [: SEED-FILL ;] FS:REPLACE-STAGED drop
    dst CODESIGN:VERIFY ;
@@ -132,11 +132,11 @@ variable SEED-LAST
    0 <> if E-BUILD-STATUS throw then ;
 
 : SEED-OUT ( str -- )
-   dup STR:LEN 0 <= if drop exit then
+   dup STR:LEN 0= if drop exit then
    1 swap write drop ;
 
 : SEED-ERR ( str -- )
-   dup STR:LEN 0 <= if drop exit then
+   dup STR:LEN 0= if drop exit then
    2 swap write drop ;
 
 : SEED-REPLAY-BUILD-OUTPUT ( n n -- ) {: outu erru :}

@@ -383,7 +383,7 @@ public
 \ STOP and a START that fails past its bind empty the
 \ table. Rejected arguments/context and listener-open failures retain it.
 : STATIC-ROOT ( str -- ) {: root:str :}
-   root STR:LEN 0 <= if E-STATIC throw then
+   root STR:LEN 0= if E-STATIC throw then
    root STR:LEN PATH-CAP >= if E-STATIC throw then
    FILE-COUNT @ 0 <> if E-STATE throw then
    root FS:DIR? 0= if E-STATIC throw then

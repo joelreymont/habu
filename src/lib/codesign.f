@@ -72,7 +72,7 @@ private
    TOOL FS:FILE? 0= if E-BUILD-COMMAND throw then ;
 
 : CODESIGN-EXPECT-FILE ( str -- ) {: s:str :}
-   s STR:LEN 0 <= if E-BUILD-PATH throw then
+   s STR:LEN 0= if E-BUILD-PATH throw then
    s FS:FILE? 0= if E-BUILD-PATH throw then ;
 
 : CODESIGN-EXPECT-EXECUTABLE ( str -- ) {: s:str :}
@@ -323,7 +323,7 @@ SCRATCH-VARIABLE CODESIGN-MAGIC-FD
    CODESIGN-MAGIC-FD @ OS-FILE:CLOSE ;
 
 : CODESIGN-ELF-OR-PE? ( str -- bool ) {: s:str :}
-   s STR:LEN 0 <= if false exit then
+   s STR:LEN 0= if false exit then
    s FS:FILE? 0= if false exit then
    s FS:OPEN-SIZED {: f:fd size:n found:bool :}
    found 0= if false exit then

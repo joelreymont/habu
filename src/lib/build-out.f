@@ -220,7 +220,7 @@ public
 
 : OBJ$ ( str -- str )
    {: name:str :}
-   name STR:LEN 0 <= if E-FS-PATH throw then
+   name STR:LEN 0= if E-FS-PATH throw then
    STAGE-U @ 0= if ENTER then
    OWN$ name PATH-BUF FS:JOIN-PATH
    PATH-BUF swap >str ;

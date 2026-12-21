@@ -226,7 +226,7 @@ SCRATCH-VARIABLE ROUTE-COUNT
    {: method:str pattern:str cap:n handler :}
    NOT-RUNNING
    method TOKEN? 0= if E-ROUTE throw then
-   pattern STR:LEN 0 <= if E-ROUTE throw then
+   pattern STR:LEN 0= if E-ROUTE throw then
    pattern STR:DATA c@ SLASH <> if E-ROUTE throw then
    method pattern COVERED? if E-ROUTE throw then
    ROUTE-COUNT @ 1+ ROUTE-RESERVE

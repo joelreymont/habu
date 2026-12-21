@@ -48,7 +48,7 @@ BIG-AT FORMAT-LIMBS BIGNUM:BYTES + constant FORMAT-BYTES
    then then offset ;
 
 : GRAMMAR ( str -- n ) {: text:str :}
-   text STR:LEN 0 <= if 1 exit then
+   text STR:LEN 0= if 1 exit then
    text 0 SIGN-SKIP {: first:n :}
    text first DIGITS {: integer-end:n :}
    text integer-end FRACTION-END {: end:n :}

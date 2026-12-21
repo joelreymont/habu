@@ -347,7 +347,7 @@ public
 
 private
 : A-NAME? ( str -- bool ) {: name:str :}
-   name STR:LEN 0 <= name STR:LEN PATH-CAP > or if false exit then
+   name STR:LEN 0= name STR:LEN PATH-CAP > or if false exit then
    name 0 A-COMPONENT-END name STR:LEN <> if false exit then
    name NUL-AT name STR:LEN <> if false exit then
    name STR:DATA 0 name STR:LEN A-COMPONENT? ;

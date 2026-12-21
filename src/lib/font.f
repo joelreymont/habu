@@ -501,7 +501,7 @@ public
 \ OPEN copies the font bytes, so the caller may release its input on return.
 : OPEN ( str n -- font )
    {: data:str index:n :}
-   data STR:LEN 0 <= data STR:LEN MAX-FONT > or if E-OPEN throw then
+   data STR:LEN 0= data STR:LEN MAX-FONT > or if E-OPEN throw then
    index 0 < index MAX-FONT > or if E-OPEN throw then
    data index OPEN-BLOB dup NULLABLE:SOME OPEN-CELL !
    [: KEEP-OPEN ;] [: RELEASE-OPEN ;] finally ;
