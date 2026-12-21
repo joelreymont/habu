@@ -131,16 +131,16 @@ require src/lib/adt/result.f
 \ nothing. Neither get nor put runs with a transfer out. put and record run
 \ with the call landed, reject inside REJECTED; none of the three may CLOSE
 \ it. A get, put or reject failure propagates, as does a record failure from a
-\ call that otherwise succeeded; RECORD-FAULT keeps record's either way. A halt
-\ of the starter pending while put or record runs, one that came during the
-\ transfer included, ends it at its first TASK:PAUSE, the call landed
-\ E-CANCELLED and still owing it: the call's next AWAIT or CLOSE runs the cut
-\ record or put again first, with halts deferred, on the task that calls it,
-\ which need not be the starter once the starter no longer uses the call; a
-\ put cut after record returned runs alone. record or put may so run twice
-\ for one send, its first run perhaps having written before the halt, and
-\ each takes a record sent again once. CLOSE frees the call, then throws a
-\ failure of the record or put it ran.
+\ call that otherwise succeeded; RECORD-FAULT keeps record's either way, and
+\ RECORD-FAULT$ its text. A halt of the starter pending while put or record
+\ runs, one that came during the transfer included, ends it at its first
+\ TASK:PAUSE, the call landed E-CANCELLED and still owing it: the call's next
+\ AWAIT or CLOSE runs the cut record or put again first, with halts deferred,
+\ on the task that calls it, which need not be the starter once the starter no
+\ longer uses the call; a put cut after record returned runs alone. record or
+\ put may so run twice for one send, its first run perhaps having written
+\ before the halt, and each takes a record sent again once. CLOSE frees the
+\ call, then throws a failure of the record or put it ran.
 
 package MODEL
 
@@ -7353,6 +7353,10 @@ public
 \ The recorder's fault from the last call, 0 when recording succeeded or did
 \ not run. A caller that rethrows the call's own fault reports this one too.
 : RECORD-FAULT ( ^call -- n ) LEDGER LEDGER-FAULT @ ;
+\ The text the recorder's fault RECORD-FAULT reports was thrown with, empty
+\ for none or a plain throw; borrowed until the call's next CHAT, START,
+\ COUNT-INPUT, COMPACT, EMBED, START-EMBED, REPLAY, AWAIT, REJECTED or CLOSE.
+: RECORD-FAULT$ ( ^call -- str ) RECORD-TEXT-BUF BUFFER$ ;
 \ The library rejected the last call's reply: mark its record. A recorder
 \ fault is thrown, kept with its text for RECORD-FAULT unless one already is.
 : REJECTED ( ^call -- )
