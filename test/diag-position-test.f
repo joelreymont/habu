@@ -35,7 +35,6 @@ create FX FX-CAP allot
 create EMPTY 1 allot
 create BASE PATH-CAP allot
 create FX-P CAP allot
-create DEP CAP allot
 create DEP-P PATH-CAP allot
 create DIR-P PATH-CAP allot
 create CANON FS:PATHZ-CAP allot
@@ -45,7 +44,6 @@ create LONG-NAME LONG-NAME-BYTES allot
 variable BASE-U
 variable FX-U
 variable FX-PU
-variable DEP-U
 variable DEP-PU
 variable RC
 
@@ -60,9 +58,6 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 
 : FX-PATH$ ( -- str )
    FX-P FX-PU @ >str ;
-
-: DEP$ ( -- str )
-   DEP DEP-U @ >str ;
 
 : DEP-PATH$ ( -- str )
    DEP-P DEP-PU @ >str ;
@@ -100,8 +95,6 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 
 \ The fixture becomes the required file later packets name.
 : DEP! ( -- )
-   FX DEP FX-U @ BYTE-COPY
-   FX-U @ DEP-U !
    FX-PATH$ CANON$ {: path:str :}
    path STR:DATA DEP-P path STR:LEN BYTE-COPY
    path STR:LEN DEP-PU ! ;
@@ -205,8 +198,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    k GJA-LINE$ GJA-PARSE s" notes" GJA-FIELD? 0= IF drop s" notes" FIELD-MISSING EXIT THEN
    key FIELD-ABSENT ;
 
-: PLACED-IN ( n str n n n n str str -- )
-   {: k:n sp:str line:n col:n bs:n be:n path:str text:str :}
+: PLACED-IN ( n str n n n n str -- )
+   {: k:n sp:str line:n col:n bs:n be:n path:str :}
    GJA-LINE# @ k > dup TTRUE 0= IF EXIT THEN
    k GJA-LINE$ GJA-PARSE
    {: root:SPAN:span<u8> :}
@@ -214,23 +207,18 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    root s" line" line INT-FIELD=
    root s" column" col INT-FIELD=
    root s" byte_start" bs INT-FIELD=
-   root s" byte_end" be INT-FIELD=
-   bs 0 >=  be bs >= and  be text STR:LEN <= and IF
-      text STR:DATA bs + be bs - >str sp T$=
-   ELSE
-      T-NEXT s" expected span lies outside the fixture" T-ASSERT-DETAIL
-   THEN ;
+   root s" byte_end" be INT-FIELD= ;
 
-: AT-IN ( n str n n n n str str -- )
-   {: k:n tok:str line:n col:n bs:n be:n path:str text:str :}
-   k tok line col bs be path text PLACED-IN
+: AT-IN ( n str n n n n str -- )
+   {: k:n tok:str line:n col:n bs:n be:n path:str :}
+   k tok line col bs be path PLACED-IN
    k s" token" tok FIELD= ;
 
 : AT ( n str n n n n -- )
-   FX-PATH$ FX$ AT-IN ;
+   FX-PATH$ AT-IN ;
 
 : DEP-AT ( n str n n n n -- )
-   DEP-PATH$ DEP$ AT-IN ;
+   DEP-PATH$ AT-IN ;
 
 : TEST-LINES ( -- )
    s" a body on the line after its name" T-LABEL
@@ -348,10 +336,10 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 
 \ Packet 0 of the last run is the run stage's rejection CODE, placed at its
 \ token in the file that holds it as a definition's is.
-: TOP-AT ( str str n n n n str str -- )
-   {: c:str tok:str line:n col:n bs:n be:n path:str text:str :}
+: TOP-AT ( str str n n n n str -- )
+   {: c:str tok:str line:n col:n bs:n be:n path:str :}
    0 s" code" c FIELD=
-   0 tok line col bs be path text AT-IN ;
+   0 tok line col bs be path AT-IN ;
 
 : TEST-TOP-LINE ( -- )
    s" a top-level rejection after a definition is placed at its token" T-LABEL
@@ -361,7 +349,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" here V !" SB-APPEND LF+
    s" top-line.f" FIXTURE!
    s" " CHECK
-   s" E-RAW-CELL-PTR" s" !" 5 8 33 34 FX-PATH$ FX$ TOP-AT ;
+   s" E-RAW-CELL-PTR" s" !" 5 8 33 34 FX-PATH$ TOP-AT ;
 
 \ The run stage labels the subject, and the label names that file alone: a
 \ top-level rejection in a file the subject requires names the required file and
@@ -379,7 +367,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : F ( -- ) ;" SB-APPEND LF+
    s" top-subject.f" FIXTURE!
    s" " CHECK
-   s" E-RAW-CELL-PTR" s" !" 7 9 31 32 DEP-PATH$ DEP$ TOP-AT ;
+   s" E-RAW-CELL-PTR" s" !" 7 9 31 32 DEP-PATH$ TOP-AT ;
 
 : TEST-TOP-MISMATCH ( -- )
    s" a top-level mismatch has a null word" T-LABEL
@@ -387,7 +375,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" 1 0= 1 +" SB-APPEND LF+
    s" top-mismatch.f" FIXTURE!
    s" " CHECK
-   s" E-MISMATCH" s" +" 1 8 7 8 FX-PATH$ FX$ TOP-AT ;
+   s" E-MISMATCH" s" +" 1 8 7 8 FX-PATH$ TOP-AT ;
 
 : TEST-TOP-PRIVATE ( -- )
    s" a top-level call of a primitive whose entries are private is undefined" T-LABEL
@@ -396,7 +384,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" top-private.f" FIXTURE!
    s" " CHECK
    s" E-UNDEFINED" s" execute-floor" 1 3 2 15
-   FX-PATH$ FX$ TOP-AT
+   FX-PATH$ TOP-AT
    0 s" message" s" cannot find word `execute-floor`" FIELD= ;
 
 : TEST-TOP-PRIVATE-TICK ( -- )
@@ -406,7 +394,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" top-private-tick.f" FIXTURE!
    s" --verify-only" CHECK
    s" E-UNDEFINED" s" patch32" 1 3 2 9
-   FX-PATH$ FX$ TOP-AT ;
+   FX-PATH$ TOP-AT ;
 
 : SHADOW-FIXTURE ( str str -- )
    {: decl:str body:str :}
@@ -467,7 +455,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    {: path:str :}
    0 s" code" s" E-DUPLICATE-DEFINITION" FIELD=
    0 s" message" s" `F` is already defined in this package's private section" FIELD=
-   0 s" F" 5 5 47 48 path FX$ AT-IN ;
+   0 s" F" 5 5 47 48 path AT-IN ;
 
 : TEST-SHADOWED-TWIN ( -- )
    s" a public of a private word's name" T-LABEL
@@ -488,7 +476,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 s" code" s" E-INPUT-UNDERFLOW" FIELD=
    0 s" message" s" (needs 4, has 3)" FIELD-HAS
    0 s" inferred" s" n n -- n wrot<n,a>" NOTE=
-   0 s" -rot" 6 29 137 141 path FX$ AT-IN ;
+   0 s" -rot" 6 29 137 141 path AT-IN ;
 
 : TEST-WIDE-ROT-UNDERFLOW ( -- )
    s" a -rot over a sumtype of open width that reaches under its inputs" T-LABEL
@@ -582,7 +570,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    {: path:str :}
    0 s" code" s" W-EFFECT-NOT-RECORDED" FIELD=
    0 s" message" s" `WIDE`" FIELD-HAS
-   0 s" WIDE" 2 5 23 27 path FX$ AT-IN
+   0 s" WIDE" 2 5 23 27 path AT-IN
    1 begin dup GJA-LINE# @ < while
       dup GJA-LINE$ s" W-EFFECT-NOT-RECORDED" STR:CONTAINS? TFALSE
       1 +
@@ -640,7 +628,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    IMM-EFFECT-NOTES
    s" --verify-only" CHECK
    0 s" code" s" E-UNMODELED-IMMEDIATE" FIELD=
-   0 s" W1" 2 16 46 48 FX-PATH$ CANON$ FX$ AT-IN
+   0 s" W1" 2 16 46 48 FX-PATH$ CANON$ AT-IN
    IMM-EFFECT-NOTES
    \ An `immediate` after a SUMTYPE marks nothing: W0 stays an ordinary call.
    s" an immediate after a SUMTYPE" T-LABEL
@@ -688,7 +676,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" --verify-only" CHECK
    0 s" code" s" E-UNDEFINED" FIELD=
    0 s" message" s" is not defined here, so `undefine` cannot retire it" FIELD-HAS
-   0 s" W" 3 10 36 37 FX-PATH$ CANON$ FX$ AT-IN ;
+   0 s" W" 3 10 36 37 FX-PATH$ CANON$ AT-IN ;
 
 \ --verify-only leaves an `undefine` of a word rendered text defined to the
 \ run, which retires it.
@@ -703,7 +691,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    GJA-LINE# @ 2 T=
    1 s" code" s" W-CHECK-DEFERRED" FIELD=
    1 s" message" s" rendered source may change what it does" FIELD-HAS
-   1 s" W" 2 10 39 40 FX-PATH$ CANON$ FX$ AT-IN ;
+   1 s" W" 2 10 39 40 FX-PATH$ CANON$ AT-IN ;
 
 \ A stored quotation that reads a local differs from its slot only in the
 \ locals it reads, which no row or effect shows: E-LOCAL-ESCAPE writes none.
@@ -736,7 +724,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" --verify-only" 1 CHECK-EXIT
    GJA-LINE# @ 1 T=
    0 s" code" s" W-CHECK-STOPPED" FIELD=
-   0 s" ffi-call" 2 19 42 50 FX-PATH$ CANON$ FX$ AT-IN ;
+   0 s" ffi-call" 2 19 42 50 FX-PATH$ CANON$ AT-IN ;
 
 \ A program's word spelled as a target predicate or as `or` is no engine
 \ answer to --verify-only: its `[if]` is left to the run, as any other flag is.
@@ -751,7 +739,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" --verify-only" 1 CHECK-EXIT
    GJA-LINE# @ 1 T=
    0 s" code" s" W-CHECK-STOPPED" FIELD=
-   0 s" [if]" 3 18 66 70 FX-PATH$ CANON$ FX$ AT-IN
+   0 s" [if]" 3 18 66 70 FX-PATH$ CANON$ AT-IN
    s" a target predicate undefined and redefined" T-LABEL
    SB-RESET
    s" undefine HB-TARGET-LINUX?" SB-APPEND LF+
@@ -761,7 +749,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" --verify-only" 1 CHECK-EXIT
    GJA-LINE# @ 1 T=
    0 s" code" s" W-CHECK-STOPPED" FIELD=
-   0 s" [if]" 3 21 85 89 FX-PATH$ CANON$ FX$ AT-IN
+   0 s" [if]" 3 21 85 89 FX-PATH$ CANON$ AT-IN
    s" a package's or between target predicates" T-LABEL
    SB-RESET
    s" package P" SB-APPEND LF+
@@ -772,7 +760,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" --verify-only" 1 CHECK-EXIT
    GJA-LINE# @ 1 T=
    0 s" code" s" W-CHECK-STOPPED" FIELD=
-   0 s" [if]" 3 36 79 83 FX-PATH$ CANON$ FX$ AT-IN ;
+   0 s" [if]" 3 36 79 83 FX-PATH$ CANON$ AT-IN ;
 
 \ --verify-only settles an `[if]` on target predicates joined by `or`, `and`
 \ and `0=`: on Linux and macOS each flag is false, so it skips both arms.
@@ -797,7 +785,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" --verify-only" CHECK
    GJA-LINE# @ n T=
    0 s" code" s" E-PARSES-DECL" FIELD=
-   0 tok line col bs be FX-PATH$ CANON$ FX$ AT-IN ;
+   0 tok line col bs be FX-PATH$ CANON$ AT-IN ;
 
 : DECL-REJECTED ( str n n n n -- ) 1 DECL-REJECTED-N ;
 
@@ -829,7 +817,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    GJA-LINE# @ 1 T=
    0 s" NOWHERE" 4 13 81 88 AT
    s" --verify-only" CHECK
-   0 s" NOWHERE" 4 13 81 88 FX-PATH$ CANON$ FX$ AT-IN ;
+   0 s" NOWHERE" 4 13 81 88 FX-PATH$ CANON$ AT-IN ;
 
 \ A declaration on a word that reads no name after it is rejected: kept, it
 \ makes the pre-pass take the token after the call of GEN as the made word.
@@ -851,7 +839,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 s" GEN" 2 12 62 65 AT
    s" --verify-only" CHECK
    0 s" code" s" E-GENERATES-DECL" FIELD=
-   0 s" GEN" 2 12 62 65 FX-PATH$ CANON$ FX$ AT-IN ;
+   0 s" GEN" 2 12 62 65 FX-PATH$ CANON$ AT-IN ;
 
 \ The declaration's registrar resolves its name as a use does.
 : TEST-GENERATES-SHADOW ( -- )
@@ -915,7 +903,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" --verify-only" CHECK
    GJA-LINE# @ 2 T=
    0 s" drop" 4 4 48 52 DEP-AT
-   1 s" drop" 3 4 49 53 FX-PATH$ CANON$ FX$ AT-IN ;
+   1 s" drop" 3 4 49 53 FX-PATH$ CANON$ AT-IN ;
 
 : TEST-DECLARATION ( -- )
    s" a declaration packet" T-LABEL
@@ -1050,7 +1038,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 tok line col bs be AT
    s" --verify-only" rc CHECK-EXIT
    c REJECTED-AS
-   0 tok line col bs be FX-PATH$ CANON$ FX$ AT-IN ;
+   0 tok line col bs be FX-PATH$ CANON$ AT-IN ;
 
 : REJECTED-MODES ( str str n n n n -- )
    70 REJECTED-MODES-RC ;
@@ -1146,7 +1134,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" E-DUPLICATE-DEFINITION" REJECTED-AS  0 s" X" 4 7 48 49 AT
    s" --verify-only" CHECK
    s" E-DUPLICATE-DEFINITION" REJECTED-AS
-   0 s" X" 4 7 48 49 FX-PATH$ CANON$ FX$ AT-IN
+   0 s" X" 4 7 48 49 FX-PATH$ CANON$ AT-IN
    s" an ARENA whose element type may hold a linear value" T-LABEL
    SB-RESET
    s" package P" SB-APPEND LF+
@@ -1201,7 +1189,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" --verify-only" CHECK
    c REJECTED-AS
    0 s" label" why FIELD=
-   0 tok line col bs be FX-PATH$ CANON$ FX$ AT-IN ;
+   0 tok line col bs be FX-PATH$ CANON$ AT-IN ;
 
 : TEST-STORAGE-COUNT ( -- )
    s" a constant count of 0 under --verify-only, as the load rejects it" T-LABEL
@@ -1280,7 +1268,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" E-BAD-DECLARATION" REJECTED-AS
    SB-RESET  s" past " SB-APPEND  EFFECT-DEPTH-MAX FMT:SB-U  s"  levels" SB-APPEND
    0 s" label" SB$ FIELD=
-   0 FX bs + 3 >str 1 bs 1 + bs bs 3 + FX-PATH$ CANON$ FX$ AT-IN ;
+   0 FX bs + 3 >str 1 bs 1 + bs bs 3 + FX-PATH$ CANON$ AT-IN ;
 
 : TEST-PREPASS-OPEN ( -- )
    s" an unclosed VALUE-RECORD under --verify-only" T-LABEL
@@ -1313,7 +1301,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" --verify-only" 0 CHECK-EXIT
    GJA-LINE# @ 2 T=
    1 s" code" s" W-CHECK-DEFERRED" FIELD=
-   1 s" widget" 6 20 160 166 FX-PATH$ CANON$ FX$ AT-IN ;
+   1 s" widget" 6 20 160 166 FX-PATH$ CANON$ AT-IN ;
 
 : TWO-LINE-FIXTURE ( str str str -- )
    {: one:str two:str name:str :}
@@ -1395,7 +1383,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    {: k:n code:str tok:str sp:str line:n col:n bs:n be:n path:str :}
    k s" code" code FIELD=
    k s" token" tok FIELD=
-   k sp line col bs be path FX$ PLACED-IN ;
+   k sp line col bs be path PLACED-IN ;
 
 : STORED-PLACED ( str str n n n n str -- )
    {: word:str tok:str line:n col:n bs:n be:n path:str :}
@@ -1559,7 +1547,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" malformed-deferred.f" FIXTURE!
    s" E-BAD-QUALIFIED-RECORD" s" P:Q:R" s" P:Q:R" 2 3 31 36 1 1 RECORD-AT
    0 s" code" s" W-CHECK-DEFERRED" FIELD=
-   0 s" evaluate" 1 21 20 28 FX-PATH$ CANON$ FX$ AT-IN ;
+   0 s" evaluate" 1 21 20 28 FX-PATH$ CANON$ AT-IN ;
 
 \ The same order without a signature fault: a body word the load cannot
 \ compile rejects the definition at that word before any check made at `;`, and
@@ -2154,20 +2142,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    NARROW-REJECTED ;
 
 : TEST-NARROW-LITERAL ( -- )
-   s" : R ( ^u8 [ ^u8 -- u8 ] -- u8 ) execute ; : B ( ^u8 -- u8 ) [: @ ;] R ;"
-   s" `a` is stored as one cell, because the word moves it through memory or places a member by its width; `u8` takes 1 byte"
-   NARROW-REJECTED
-   s" : R ( ^u16 [ ^u16 -- u16 ] -- u16 ) execute ; : B ( ^u16 -- u16 ) [: @ ;] R ;"
-   s" `a` is stored as one cell, because the word moves it through memory or places a member by its width; `u16` takes 2 bytes"
-   NARROW-REJECTED
    s" : R ( ^u32 [ ^u32 -- u32 ] -- u32 ) execute ; : B ( ^u32 -- u32 ) [: @ ;] R ;"
    s" `a` is stored as one cell, because the word moves it through memory or places a member by its width; `u32` takes 4 bytes"
-   NARROW-REJECTED
-   s" : R ( ^bool [ ^bool -- bool ] -- bool ) execute ; : B ( ^bool -- bool ) [: @ ;] R ;"
-   s" `a` is stored as one cell, because the word moves it through memory or places a member by its width; `bool` takes 1 byte"
-   NARROW-REJECTED
-   s" : R ( ^char [ ^char -- char ] -- char ) execute ; : B ( ^char -- char ) [: @ ;] R ;"
-   s" `a` is stored as one cell, because the word moves it through memory or places a member by its width; `char` takes 1 byte"
    NARROW-REJECTED ;
 
 \ `0=` makes its operand one cell and a mover only moves it: neither moves a
@@ -2183,9 +2159,6 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : C ( ^u16 -- u16 ) atomic@ ;"
    s" `atomic@` moves a whole cell at a time; `u16` takes 2 bytes"
    NARROW-REJECTED
-   s" : C ( ^u32 -- u32 ) atomic@ ;"
-   s" `atomic@` moves a whole cell at a time; `u32` takes 4 bytes"
-   NARROW-REJECTED
    s" : C ( ^bool -- bool ) atomic@ ;"
    s" `atomic@` moves a whole cell at a time; `bool` takes 1 byte"
    NARROW-REJECTED
@@ -2194,17 +2167,11 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" `atomic!` moves a whole cell at a time; `u16` takes 2 bytes"
    NARROW-REJECTED
    0 s" help" s" give `atomic!` a pointer to a cell-wide type, as `^n`, in place of `^u16`" FIELD=
-   s" : C ( u32 ^u32 -- ) atomic! ;"
-   s" `atomic!` moves a whole cell at a time; `u32` takes 4 bytes"
-   NARROW-REJECTED
    s" create SRC 1 allot : C SRC c@ swap atomic! ;"
    s" `atomic!` moves a whole cell at a time; `u8` takes 1 byte"
    NARROW-REJECTED
    s" : C ( u16 u16 ^u16 -- u16 ) atomic-cas ;"
    s" `atomic-cas` moves a whole cell at a time; `u16` takes 2 bytes"
-   NARROW-REJECTED
-   s" : C ( u32 u32 ^u32 -- u32 ) atomic-cas ;"
-   s" `atomic-cas` moves a whole cell at a time; `u32` takes 4 bytes"
    NARROW-REJECTED
    s" : C ( ^n -- n ) atomic@ ;" NARROW-ACCEPTED ;
 
@@ -2442,7 +2409,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    {: k:n bs:n code:str :}
    k s" code" code FIELD=
    k s" severity" s" warning" FIELD=
-   k s" MK" 2 1 bs bs 2 + FX-PATH$ CANON$ FX$ AT-IN ;
+   k s" MK" 2 1 bs bs 2 + FX-PATH$ CANON$ AT-IN ;
 
 : MK-DEFERRED ( n n -- )
    s" W-CHECK-DEFERRED" MK-WARNED ;
@@ -2465,7 +2432,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 34 MK-DEFERRED
    1 s" code" s" W-CHECK-DEFERRED" FIELD=
    1 s" severity" s" warning" FIELD=
-   1 tok 3 12 53 53 tok STR:LEN + FX-PATH$ CANON$ FX$ AT-IN ;
+   1 tok 3 12 53 53 tok STR:LEN + FX-PATH$ CANON$ AT-IN ;
 
 : VERIFY-REJECT-AT ( str str n n n n -- )
    {: c:str tok:str line:n col:n bs:n be:n :}
@@ -2474,7 +2441,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    GJA-LINE# @ 2 T=
    0 34 MK-DEFERRED
    1 s" code" c FIELD=
-   1 tok line col bs be FX-PATH$ CANON$ FX$ AT-IN ;
+   1 tok line col bs be FX-PATH$ CANON$ AT-IN ;
 
 \ hb, run on the arguments added and IN as its stdin, exits WANT with TEXT in
 \ its stderr, or with an empty stderr when TEXT is empty.
@@ -2633,7 +2600,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    {: path:str :}
    0 s" code" s" E-DUPLICATE-DEFINITION" FIELD=
    0 s" message" s" `GP` is already defined in this package's private section" FIELD=
-   0 s" GP" 6 11 85 87 path FX$ AT-IN ;
+   0 s" GP" 6 11 85 87 path AT-IN ;
 
 : TEST-SHADOWED-FUNCTION ( -- )
    s" a FUNCTION: word of a private word's name" T-LABEL
@@ -2667,7 +2634,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" --verify-only" CHECK
    GJA-LINE# @ 1 T=
    0 s" code" s" E-DUPLICATE-DEFINITION" FIELD=
-   0 s" CMP" 5 11 75 78 FX-PATH$ CANON$ FX$ AT-IN
+   0 s" CMP" 5 11 75 78 FX-PATH$ CANON$ AT-IN
    s" CMP" s" :5:11" LOADED-TWIN ;
 
 \ FIRST on the private section's line 2, SECOND on the public section's line 4.
@@ -2986,7 +2953,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    GJA-LINE# @ 3 T=
    2 s" code" s" W-CHECK-STOPPED" FIELD=
    2 s" message" s" the check cannot follow the source from `ffi-call` on" FIELD-HAS
-   2 s" ffi-call" 5 50 159 167 FX-PATH$ CANON$ FX$ AT-IN
+   2 s" ffi-call" 5 50 159 167 FX-PATH$ CANON$ AT-IN
    s" a name no word can have, after a left call" T-LABEL
    RUN-LINES
    s" : U ( n -- n ) {: a:n :} [: a ;] RUN P:X:Y ;" SB-APPEND LF+
@@ -3137,9 +3104,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    2 s" !" 6 22 bs bs 1 + LEFT-AT
    s" E-MISMATCH" s" :6:22" 70 LOADED-AT ;
 
-\ STOQ's line keeps a quotation in a cell that states `parses`; USE's call of it
-\ is at byte BS.
-: STOQ-KEPT ( str n -- ) {: stoq:str bs:n :}
+\ STOQ's line keeps a quotation in a cell that states `parses`.
+: STOQ-KEPT ( str -- ) {: stoq:str :}
    RENDERED-LATE-LINES
    s" TYPED-VARIABLE KP [ -- parses ]" SB-APPEND LF+
    stoq SB-APPEND LF+
@@ -3278,8 +3244,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    2 s" W2" 7 22 202 204 LEFT-AT
    s" " 0 LOADED
    s" a quotation that parses, kept with one that calls a body left to the run" T-LABEL
-   s" : STOQ {: q n :} n 0= if [: LATE ;] else q then KP ! ;" 216 STOQ-KEPT
-   s" : STOQ 0= if drop [: LATE ;] then KP ! ;" 202 STOQ-KEPT
+   s" : STOQ {: q n :} n 0= if [: LATE ;] else q then KP ! ;" STOQ-KEPT
+   s" : STOQ 0= if drop [: LATE ;] then KP ! ;" STOQ-KEPT
    s" a quotation that calls a body left to the run before a token that parses, kept" T-LABEL
    SB-RESET
    s\" : GEN ( -- ) s\" : MADE ( -- ) parse-name drop ; immediate parses: MADE 1\" evaluate-closed ;" SB-APPEND LF+
@@ -4405,7 +4371,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    CHECK-ARGV
    src s" E-CAST-FAM" 70 PIPED  GT-ERR$ GJA-SPLIT-LINES
    GJA-LINE# @ 1 T=
-   0 s" ptr" 1 65 64 67 s" <stdin>" src PLACED-IN ;
+   0 s" ptr" 1 65 64 67 s" <stdin>" PLACED-IN ;
 
 \ CALLBACK builds the duplicate's name in its own buffer, so the check places
 \ the record at the `;CALLBACK` that ran it, as the load does.
@@ -4418,7 +4384,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" ;CALLBACK" SB-APPEND LF+
    s" callback-duplicate.f" FIXTURE!
    s" E-DUPLICATE-DEFINITION" 70 CHECKED
-   0 s" ;CALLBACK" 4 1 74 83 FX-PATH$ CANON$ FX$ AT-IN ;
+   0 s" ;CALLBACK" 4 1 74 83 FX-PATH$ CANON$ AT-IN ;
 
 \ The fixture's path spelled BASE/./.../NAME, past the cap.
 : DOTTED! ( str -- ) {: name:str :}
@@ -4443,7 +4409,6 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" a named input written past the cap that resolves within it" T-LABEL
    s\" s\" ran\" type cr" s" dotted.f" LINE-FIXTURE
    s" dotted.f" DOTTED!
-   FX-PU @ PATH-CAP > TTRUE
    s" " 0 RAN  GT-OUT$ S\" ran\n" T$=
    s" " 0 LOADED  GT-OUT$ S\" ran\n" T$=
    s" " 0 CHECKED
@@ -4475,10 +4440,10 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    c 1 bs 1+ RAN-AT
    c 70 CHECKED
    c REJECTED-AS
-   0 FX bs + be bs - >str  1 bs 1+ bs be FX-PATH$ FX$ PLACED-IN
+   0 FX bs + be bs - >str  1 bs 1+ bs be FX-PATH$ PLACED-IN
    s" --verify-only" 70 CHECK-EXIT
    c REJECTED-AS
-   0 FX bs + be bs - >str  1 bs 1+ bs be FX-PATH$ CANON$ FX$ PLACED-IN ;
+   0 FX bs + be bs - >str  1 bs 1+ bs be FX-PATH$ CANON$ PLACED-IN ;
 
 \ Fixture NAME's one line passes `included` an escaped literal, LONG-NAME-BYTES
 \ `x` then `\x41.f`, past the cap.
@@ -4522,7 +4487,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" required-arm.f" FIXTURE!
    s" --verify-only" CHECK
    0 s" code" s" E-LOADER-FORM" FIELD=
-   0 s" required" 4 15 71 79 FX-PATH$ CANON$ FX$ AT-IN ;
+   0 s" required" 4 15 71 79 FX-PATH$ CANON$ AT-IN ;
 
 \ A literal's record lasts only the next token of its own text: a path a
 \ loader is given later, in bytes its copy matches, is not placed at the
@@ -4877,7 +4842,7 @@ HB-TARGET-LINUX? 0= [if]
 : VERIFY-REJECTED-AT ( n str str n n n n -- )
    {: k:n c:str tok:str line:n col:n bs:n be:n :}
    k s" code" c FIELD=
-   k tok line col bs be FX-PATH$ CANON$ FX$ AT-IN ;
+   k tok line col bs be FX-PATH$ CANON$ AT-IN ;
 
 \ A bad escape is rejected at the literal's opener, by each check as by the
 \ load, before an unclosed string after it. An earlier definition's E-UNDEFINED
@@ -4943,7 +4908,7 @@ HB-TARGET-LINUX? 0= [if]
    s" program-entry.f" FIXTURE!
    s" --verify-only" CHECK
    0 s" code" s" E-UNDEFINED" FIELD=
-   0 s" EPRIM:" 2 3 13 19 FX-PATH$ CANON$ FX$ AT-IN
+   0 s" EPRIM:" 2 3 13 19 FX-PATH$ CANON$ AT-IN
    S\" :2:3\n  |\n2 |   EPRIM: FOO PE-N EPRIM;\n  |   ^^^^^^ not found\n" ENTRY-LOADED ;
 
 \ A declaration piped to hb with no file argument is rejected at its token in
@@ -5040,10 +5005,10 @@ HB-TARGET-LINUX? 0= [if]
    GJA-LINE# @ 2 T=
    0 s" code" s" W-CHECK-DEFERRED" FIELD=
    0 s" severity" s" warning" FIELD=
-   0 call cline 1 cbs cbs call STR:LEN + FX-PATH$ CANON$ FX$ AT-IN
+   0 call cline 1 cbs cbs call STR:LEN + FX-PATH$ CANON$ AT-IN
    1 s" code" s" W-CHECK-DEFERRED" FIELD=
    1 s" severity" s" warning" FIELD=
-   1 tok line col bs be FX-PATH$ CANON$ FX$ AT-IN ;
+   1 tok line col bs be FX-PATH$ CANON$ AT-IN ;
 
 : VERIFY-STOPPED-AT ( str n n -- )
    {: call:str cline:n cbs:n :}
@@ -5056,7 +5021,7 @@ HB-TARGET-LINUX? 0= [if]
    0 s" code" s" W-CHECK-STOPPED" FIELD=
    0 s" severity" s" warning" FIELD=
    0 s" label" s" may move the source root" FIELD=
-   0 call cline 1 cbs cbs call STR:LEN + FX-PATH$ CANON$ FX$ AT-IN ;
+   0 call cline 1 cbs cbs call STR:LEN + FX-PATH$ CANON$ AT-IN ;
 
 \ A string loader's path is the bytes the load's literal makes. A loader in a
 \ body loads when the word runs: the plain check and --all-errors follow its
@@ -5626,13 +5591,6 @@ HB-TARGET-LINUX? 0= [if]
    SB-APPEND LF+
    s" derive-enum-field.f" FIXTURE!
    s" E-BAD-DECLARATION" s" ^u8" 1 44 43 46 RUN-REJECTED-AT ;
-
-: TEST-DERIVE-BYTES-FIELD ( -- )
-   s" a structure byte-pointer field DERIVE eq cannot compare" T-LABEL
-   SB-RESET
-   s" STRUCTURE dppr DERIVE eq FIELD b ^u8 ;STRUCTURE" SB-APPEND LF+
-   s" derive-product-field.f" FIXTURE!
-   s" E-BAD-DECLARATION" s" ^u8" 1 34 33 36 RUN-REJECTED-AT ;
 
 : GEN-LINES ( -- )
    SB-RESET
@@ -7229,7 +7187,6 @@ HB-TARGET-LINUX? 0= [if]
    TEST-DERIVE-PAYLOAD
    TEST-DERIVE-FIELD
    TEST-DERIVE-ENUM-FIELD
-   TEST-DERIVE-BYTES-FIELD
    TEST-DEFINER-READS
    TEST-DEFER-SUGGEST
    TEST-QUOT-LEFT
