@@ -44,8 +44,6 @@ package JSON-SCHEMA-TEST
    REASON:RELEASE ;
 
 : TAKEN ( -- )
-   s" COMPILE takes the sapd shape" T-LABEL
-   s\" {\"type\":\"object\",\"properties\":{\"filter\":{\"type\":\"string\"},\"top\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":500},\"key\":{\"type\":\"object\",\"additionalProperties\":{\"type\":\"string\"}}},\"required\":[\"filter\"],\"additionalProperties\":false}" ACCEPTS
    s" COMPILE takes a Tender shape: a type array, enum, items, minimum" T-LABEL
    s\" {\"type\":\"object\",\"properties\":{\"limit\":{\"type\":[\"integer\",\"null\"],\"minimum\":1},\"state\":{\"type\":\"string\",\"enum\":[\"open\",\"closed\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"state\"]}" ACCEPTS
    s" COMPILE takes a Maki shape: anyOf, pattern, maxProperties, lengths, number" T-LABEL

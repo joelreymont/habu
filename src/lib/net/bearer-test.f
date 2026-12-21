@@ -67,6 +67,9 @@ package BEARER
    [: KEYS-AT @ mono-ns 60000 TIME:NS-PER-MS * + KEYS-AT ! ;] LOCKED
    {: was:n :}
    [: was [: KEYS-AT ! ;] LOCKED ;] finally ;
+\ Ages the last fetch by the refetch window, so the next lookup is due.
+: BEARER-TEST:PAST-WINDOW ( -- )
+   [: KEYS-AT @ REFETCH-MS TIME:NS-PER-MS * - KEYS-AT ! ;] LOCKED ;
 : BEARER-TEST:TOKEN-MOST ( -- n ) TOKEN-MOST ;
 : BEARER-TEST:INVALID-OUTCOME ( -- n ) INVALID ;
 ;package
@@ -139,8 +142,6 @@ variable SESSION-CODE               \ what SESSION-OUTCOME threw for LONG$
 variable SESSION-ANSWER             \ what SESSION-OUTCOME answered for LONG$
 variable SESSION-HELD               \ TOKEN$ answered true after it
 variable EARLY-CODE                 \ what ADMIT? threw before ISSUER!
-variable FETCHED-BY                 \ a mono-ns after the last fetch returned
-variable DUE                        \ when that fetch's window has passed, a mono-ns
 variable RELEASED                   \ the test lets the stalled /keys answer
 TYPED-VARIABLE PENDING CURL:handle  \ the request ASKER sends
 \ ASKER's body, apart from BODY, which the main task's requests fill while
@@ -506,7 +507,6 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 : KID-C ( -- str ) S\" {\"alg\":\"RS256\",\"kid\":\"c\"}" ;
 : KID-X ( -- str ) S\" {\"alg\":\"RS256\",\"kid\":\"x\"}" ;
 : KID-Y ( -- str ) S\" {\"alg\":\"RS256\",\"kid\":\"y\"}" ;
-: FETCHED ( -- ) mono-ns FETCHED-BY ! ;
 
 create LOG-PATH PATH-CAP allot      \ a case's stderr capture file
 variable LOG-PATH-U
@@ -568,11 +568,6 @@ $A constant LF
    {: run arm:str name:str :}
    run [: arm name CODED ;] ONE-LOGGED ;
 
-
-: WAIT-WINDOW ( -- )
-   FETCHED-BY @ REFETCH-MS TIME:NS-PER-MS * + DUE !
-   [: DUE @ mono-ns <= ;] TEST-WAIT:POLL ;
-
 : EMPTY-503 ( n -- )
    {: status:n :}
    BODY @ VEC:COUNT 0 T=
@@ -582,7 +577,6 @@ $A constant LF
    s" a key set that cannot be fetched answers an empty 503 and logs the fetch's status" T-LABEL
    0 MODE atomic!
    [: KID-A CURRENT MINT SEND EMPTY-503 ;] s"  answered 500" FETCH-LOGGED
-   FETCHED
    HITS atomic@ 1 T=
    s" an empty set inside the failed fetch's window answers 503 and fetches nothing" T-LABEL
    [: SEND 503 T= ;] BEARER-TEST:IN-WINDOW
@@ -593,8 +587,8 @@ $A constant LF
 : ADMITTED ( -- )
    s" the signing key among an EC, an encryption, a malformed and a rejected key admits a current token" T-LABEL
    1 MODE atomic!
-   WAIT-WINDOW
-   KID-A CURRENT MINT SEND WANT-WHO ANSWERED FETCHED
+   BEARER-TEST:PAST-WINDOW
+   KID-A CURRENT MINT SEND WANT-WHO ANSWERED
    HITS atomic@ 2 T=
    s" a token naming a key whose n is malformed answers 500" T-LABEL
    KID-X CURRENT MINT SEND 500 T=
@@ -613,17 +607,16 @@ $A constant LF
 : ROTATED ( -- )
    s" a kid the cached set lacks answers 503 once its refetch fails" T-LABEL
    0 MODE atomic!
-   WAIT-WINDOW
+   BEARER-TEST:PAST-WINDOW
    [: KID-B CURRENT MINT SEND 503 T= ;] s"  answered 500" FETCH-LOGGED
-   FETCHED
    HITS atomic@ 3 T=
    s" that kid inside the failed fetch's window answers 503 and fetches nothing" T-LABEL
    [: SEND 503 T= ;] BEARER-TEST:IN-WINDOW
    HITS atomic@ 3 T=
    s" a kid the cached set lacks is invalid once a refetch succeeds without it" T-LABEL
    1 MODE atomic!
-   WAIT-WINDOW
-   SEND INVALID FETCHED
+   BEARER-TEST:PAST-WINDOW
+   SEND INVALID
    HITS atomic@ 4 T= ;
 
 : NO-TOKEN ( -- )
@@ -827,7 +820,7 @@ $A constant LF
 
 : WINDOW ( -- )
    s" a fetch in flight does not delay a cached kid" T-LABEL
-   WAIT-WINDOW
+   BEARER-TEST:PAST-WINDOW
    3 MODE atomic!
    KID-B CURRENT MINT s" /claims" OPEN BEARING PENDING !
    ['] ASK ASKER TASK:ACTIVATE
@@ -855,11 +848,10 @@ $A constant LF
    WAITED
    HITS atomic@ 6 T= ;
 
-\ FRESH's fetch has returned, so the window runs from now at the latest.
 \ SERVE-CASES states MCP$ and SCOPE$ for this run: challenges name both.
 : REPEATED-SET ( -- )
    s" a fetched key set naming a member twice is not accepted, logged, and its kid answers 503" T-LABEL
-   FETCHED WAIT-WINDOW
+   BEARER-TEST:PAST-WINDOW
    4 MODE atomic!
    [: KID-C CURRENT MINT SEND 503 T= ;]
    s" : answer not read as JSON: " s" JSON:E-MEMBER" FETCH-CODED
@@ -872,7 +864,7 @@ $A constant LF
 : KEYS-ABSENT ( -- )
    s" a fetched answer holding no keys array is logged, and its kid answers 503"
    T-LABEL
-   FETCHED WAIT-WINDOW
+   BEARER-TEST:PAST-WINDOW
    5 MODE atomic!
    [: KID-C CURRENT MINT SEND 503 T= ;]
    S\" : answer holds no \"keys\" array" FETCH-LOGGED

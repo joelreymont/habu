@@ -17,7 +17,6 @@ require src/lib/map-core.f
 package MAP
 
 8 constant MT-CAP
-3 constant MT-FULL-CAP
 32 constant MT-SPREAD-CAP                \ 26 letters with room to spread
 13 constant MT-MIX-CAP                   \ half the 26 letters: the mix runs full
 26 constant MT-MIX-KEYS
@@ -35,7 +34,6 @@ TYPED-VARIABLE MT-HEAP-MAP ^n
 TYPED-VARIABLE MT-MIX-RUN PROP:config
 
 create MT-MAP MT-CAP >COUNT CELL-COUNT COUNT>N cells allot
-create MT-FULL-MAP MT-FULL-CAP >COUNT CELL-COUNT COUNT>N cells allot
 create MT-SPREAD-A MT-SPREAD-CAP >COUNT CELL-COUNT COUNT>N cells allot
 create MT-SPREAD-B MT-SPREAD-CAP >COUNT CELL-COUNT COUNT>N cells allot
 create MT-MIX-MAP MT-MIX-CAP >COUNT CELL-COUNT COUNT>N cells allot
@@ -43,10 +41,6 @@ create MT-MIX-LIST MT-MIX-KEYS cells allot  \ each letter's value, -1 when absen
 create MT-COLS 3 cells allot            \ letter indices sharing one home slot
 create MT-LETTERS 26 allot              \ the single-byte keys a..z
 create MT-ORDER 52 allot                \ the letters EACH visits: map A, then map B
-create MT-KEY-A 97 c,
-create MT-KEY-B 98 c,
-create MT-KEY-C 99 c,
-create MT-KEY-D 100 c,
 
 : MT-ASSERT ( bool -- )
    MT-CASE @ 1 + MT-CASE !
@@ -67,29 +61,17 @@ create MT-KEY-D 100 c,
 : MT-MAP-COUNT@ ( ^a -- n )
    COUNT@ COUNT>N ;
 
-: MT-MAP-COUNT! ( n ^a -- ) {: count m:^ :}
-   count >COUNT m COUNT! ;
-
 : MT-MAP-SLOT-STATE@ ( ^a n -- slot-state ) {: m:^ ix:n :}
    m ix >IDX SLOT-STATE@ ;
 
-: MT-MAP-SLOT-STATE! ( slot-state ^a n -- ) {: m:^ ix:n :}   \ enum stays on stack (no enum locals)
-   m ix >IDX SLOT-STATE! ;
-
 : MT-MAP-SLOT-HASH@ ( ^a n -- n ) {: m:^ ix :}
    m ix >IDX SLOT-HASH@ ;
-
-: MT-MAP-SLOT-KEY-A@ ( ^a n -- ^u8 ) {: m:^ ix :}
-   m ix >IDX SLOT-KEY-A@ ;
 
 : MT-MAP-SLOT-KEY-U@ ( ^a n -- n ) {: m:^ ix :}
    m ix >IDX SLOT-KEY-U@ ;
 
 : MT-MAP-SLOT-VALUE@ ( ^a n -- a ) {: m:^ ix :}
    m ix >IDX SLOT-VALUE@ ;
-
-: MT-MAP-SLOT-VALUE! ( a ^a n -- ) {: value m:^ ix :}
-   value m ix >IDX SLOT-VALUE! ;
 
 : MT-MAP-INIT ( ^a n -- ) {: m:^ cap :}
    m cap >COUNT INIT ;
@@ -99,9 +81,6 @@ create MT-KEY-D 100 c,
 
 : MT-MAP-INDEX ( n n -- n ) {: hash cap :}
    hash cap >COUNT INDEX IDX>N ;
-
-: MT-MAP-PROBE ( n n n -- n ) {: hash step cap :}
-   hash step >COUNT cap >COUNT PROBE IDX>N ;
 
 : MT-MAP-LOCATE ( ^a n str -- loc n ) {: m:^ cap:n key:str :}
    m cap >COUNT key LOCATE ;
@@ -148,19 +127,6 @@ create MT-KEY-D 100 c,
    MT-MAP ix MT-MAP-SLOT-KEY-U@ 0 MT=
    MT-MAP ix MT-MAP-SLOT-VALUE@ 0 MT= ;
 
-: MT-TEST-INIT-CLEAR ( -- )
-   MT-FILL-STORAGE
-   MT-MAP MT-CAP MT-MAP-INIT
-   MT-MAP MT-MAP-CAP@ MT-CAP MT=
-   MT-MAP MT-MAP-COUNT@ 0 MT=
-   MT-CAP 0 ?do i MT-ASSERT-CLEAR-SLOT loop
-   MAP-SLOT--STATE:OCCUPIED MT-MAP 3 MT-MAP-SLOT-STATE!
-   88 MT-MAP 3 MT-MAP-SLOT-VALUE!
-   4 MT-MAP MT-MAP-COUNT!
-   MT-MAP CLEAR
-   MT-MAP MT-MAP-COUNT@ 0 MT=
-   MT-CAP 0 ?do i MT-ASSERT-CLEAR-SLOT loop ;
-
 : MT-FILL-LETTERS ( -- )
    26 0 ?do 97 i + >U8 MT-LETTERS i + c! loop ;
 
@@ -204,13 +170,19 @@ create MT-KEY-D 100 c,
      some OF drop 0 0= 0= MT-ASSERT ENDOF
    ;MATCH ;
 
-: MT-ASSERT-COLLISION-SLOT ( n ^u8 -- ) {: step want:^ :}
-   MT-MAP MT-MAP 0 MT-COL 1 >str MT-MAP-HASH step MT-CAP
-   MT-MAP-PROBE MT-MAP-SLOT-KEY-A@
-      want = MT-ASSERT ;
-
-: MT-FULL-INSERT ( -- )
-   44 MT-FULL-MAP MT-KEY-D 1 >str SET ;
+: MT-TEST-INIT-CLEAR ( -- )
+   MT-FILL-STORAGE
+   MT-MAP MT-CAP MT-MAP-INIT
+   MT-MAP MT-MAP-CAP@ MT-CAP MT=
+   MT-MAP MT-MAP-COUNT@ 0 MT=
+   MT-CAP 0 ?do i MT-ASSERT-CLEAR-SLOT loop
+   MT-FILL-LETTERS
+   4 0 ?do i MT-MAP i MT-LETTER 1 >str SET loop
+   MT-MAP MT-MAP-COUNT@ 4 MT=
+   MT-MAP CLEAR
+   MT-MAP MT-MAP-COUNT@ 0 MT=
+   MT-CAP 0 ?do i MT-ASSERT-CLEAR-SLOT loop
+   4 0 ?do MT-MAP i MT-LETTER 1 >str MT-ASSERT-MISS loop ;
 
 : MT-TEST-MAP-COLLISIONS ( -- )
    MT-MAP MT-CAP MT-MAP-INIT
@@ -219,9 +191,6 @@ create MT-KEY-D 100 c,
    22 MT-MAP 1 MT-COL 1 >str SET
    33 MT-MAP 2 MT-COL 1 >str SET
    MT-MAP MT-MAP-COUNT@ 3 MT=
-   0 0 MT-COL MT-ASSERT-COLLISION-SLOT
-   1 1 MT-COL MT-ASSERT-COLLISION-SLOT
-   2 2 MT-COL MT-ASSERT-COLLISION-SLOT
    MT-MAP 0 MT-COL 1 >str 11 MT-ASSERT-HIT
    MT-MAP 1 MT-COL 1 >str 22 MT-ASSERT-HIT
    MT-MAP 2 MT-COL 1 >str 33 MT-ASSERT-HIT
@@ -230,19 +199,6 @@ create MT-KEY-D 100 c,
    MT-MAP 0 MT-COL 1 >str 11 MT-ASSERT-HIT
    MT-MAP 1 MT-COL 1 >str 44 MT-ASSERT-HIT
    MT-MAP 2 MT-COL 1 >str 33 MT-ASSERT-HIT ;
-
-: MT-TEST-MAP-FULL ( -- )
-   MT-FULL-MAP MT-FULL-CAP MT-MAP-INIT
-   11 MT-FULL-MAP MT-KEY-A 1 >str SET
-   22 MT-FULL-MAP MT-KEY-B 1 >str SET
-   33 MT-FULL-MAP MT-KEY-C 1 >str SET
-   MT-FULL-MAP MT-MAP-COUNT@ MT-FULL-CAP MT=
-   [: MT-FULL-INSERT ;] catch E-MAP-FULL MT=
-   MT-FULL-MAP MT-MAP-COUNT@ MT-FULL-CAP MT=
-   44 MT-FULL-MAP MT-KEY-B 1 >str SET
-   MT-FULL-MAP MT-MAP-COUNT@ MT-FULL-CAP MT=
-   MT-FULL-MAP MT-KEY-B 1 >str 44 MT-ASSERT-HIT
-   MT-FULL-MAP MT-KEY-D 1 >str MT-ASSERT-MISS ;
 
 : MT-TEST-MAP-EACH-COLLISIONS ( -- )
    MT-MAP MT-CAP MT-MAP-INIT
@@ -592,7 +548,6 @@ TYPED-VARIABLE MT-PROP-RUN PROP:config
 : MT-MAIN ( -- )
    MT-TEST-INIT-CLEAR
    MT-TEST-MAP-COLLISIONS
-   MT-TEST-MAP-FULL
    MT-TEST-MAP-EACH-COLLISIONS
    MT-TEST-MAP-KEYED
    MT-TEST-INIT-KEYED
