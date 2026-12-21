@@ -203,13 +203,16 @@ STRUCTURE bind DERIVE addr
 
 \ An enum or record to write and the first line whose member names it; a
 \ record's `into` is set when a member writes into it, which then gets
-\ converters into the native record, `taken` when a member takes an array
-\ of it, which then gets its GUID and a converter of a vector into an array,
-\ and `done` once it is ordered.
+\ converters into the native record, `cleared` when a member gives back a
+\ native record it wrote, which then gets the converter that gives back its
+\ fields, `taken` when a member takes an array of it, which then gets its
+\ GUID and a converter of a vector into an array, and `done` once it is
+\ ordered.
 STRUCTURE noted DERIVE addr
    FIELD name str
    FIELD from ^entry
    FIELD into bool
+   FIELD cleared bool
    FIELD taken bool
    FIELD done bool
 ;STRUCTURE
@@ -1836,8 +1839,9 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    +IN s"    ENDOF" +$
    +IN s" ;MATCH ;" +LINE ;
 
-\ The record's converters: `@` always, `!` and `-CLEAR!` when a member
-\ writes into it, and `S!` when a member takes an array of it.
+\ The record's converters: `@` always, `!` when a member writes into it,
+\ `-CLEAR!` when a member gives back a native record it wrote, and `S!`
+\ when a member takes an array of it.
 : +CONVERTERS ( ^noted -- )
    {: n:^ :}
    n NOTED-NAME @ {: s:str :}
@@ -1855,11 +1859,13 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    +IN s" {: x:^ p:^ :}" +$
    v VEC:COUNT 0 ?do s v i VEC:AT +WRITE-FIELD loop
    s"  ;" +LINE
-   s" " +LINE
-   s" : " +$ s s" -CLEAR!" +CONVERTER s"  ( ^u8 -- )" +$
-   +IN s" {: p:^ :}" +$
-   v VEC:COUNT 0 ?do v i VEC:AT +CLEAR-FIELD loop
-   s"  ;" +LINE
+   n NOTED-CLEARED @ if
+      s" " +LINE
+      s" : " +$ s s" -CLEAR!" +CONVERTER s"  ( ^u8 -- )" +$
+      +IN s" {: p:^ :}" +$
+      v VEC:COUNT 0 ?do v i VEC:AT +CLEAR-FIELD loop
+      s"  ;" +LINE
+   then
    n NOTED-TAKEN @ if n +ARRAY-WRITER then ;
 
 : EACH-ORDERED ( [ ^noted -- ] -- )
@@ -1933,6 +1939,21 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s MARK-INTO
    true  JOB @ JOB-RECORDS @ s RECORD-AT VEC:AT  NOTED-TAKEN ! ;
 
+\ Marks the record of the name, whose native record a member writes and
+\ gives back, and each it holds, written into and given back; SafeArrayDestroy
+\ gives back the records of an array a member takes.
+: MARK-CLEARED ( str -- )
+   {: s:str :}
+   s MARK-INTO
+   JOB @ JOB-RECORDS @ s RECORD-AT VEC:AT {: n:^ :}
+   n NOTED-CLEARED @ if exit then
+   true n NOTED-CLEARED !
+   n RECORD-FIELDS {: v:^ :}
+   v VEC:COUNT 0 ?do
+      v i VEC:AT FIELD-DESC {: d:^ :}
+      d RECORD? if d COM-DESC:NAME @ RECURSE then
+   loop ;
+
 \ Puts record k in the order after each record it holds.
 : ORDER-RECORD ( n -- )
    {: k:n :}
@@ -1946,15 +1967,15 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    loop
    k JOB @ JOB-ORDERED @ VEC:PUSH ! ;
 
-\ Marks the records the members write into or take arrays of, and orders
-\ the records.
+\ Marks the records the members write into, give back or take arrays of,
+\ and orders the records.
 : PLAN-RECORDS ( -- )
    JOB @ JOB-BINDS @ {: bv:^ :}
    bv VEC:COUNT 0 ?do
       bv i VEC:AT {: b:^ :}
       b PARAM-COUNT 0 ?do
          b i PARAM {: p:^ :}
-         p RECORD-REF? if p VALUE-DESC COM-DESC:NAME @ MARK-INTO then
+         p RECORD-REF? if p VALUE-DESC COM-DESC:NAME @ MARK-CLEARED then
          p RECORDS-IN? if p VALUE-DESC INNER-TYPE COM-DESC:NAME @ MARK-TAKEN then
       loop
    loop

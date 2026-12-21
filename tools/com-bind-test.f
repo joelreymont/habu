@@ -59,8 +59,9 @@
 \ as a nullable vector and passed as the array its slot holds, or an
 \ [in, out] one not passed as its slot and answered as an [out] one is, or
 \ their file not holding the library's LIBID and the record's GUID, not
-\ requiring com-typelib.f or not loading; an array going in of a record
-\ with no GUID not rejected naming the member and the record.
+\ requiring com-typelib.f or not loading, or holding a `-CLEAR!` of a
+\ record the array holds; an array going in of a record with no GUID not
+\ rejected naming the member and the record.
 \ COM's record words, on the probe library's ProbeRecord, fail it on: a
 \ record's BSTR, VARIANT, interface or nested record changed by >RECORDS
 \ then RECORDS>; a null array not answered none; an array of another
@@ -1726,8 +1727,9 @@ CAST: N>ARRAY ( n -- COM:array )
 \ one: each written taking a nullable vector into an array slot through
 \ ProbeRecord's `S!`, which finds its IRecordInfo by the probe library's
 \ LIBID and ProbeRecord's GUID, Swap answering the array the member left;
-\ each file loads. Bare, an [in] array of ProbeBare, which has no GUID, is
-\ rejected.
+\ Swap's file has no `-CLEAR!` of ProbeRecord or ProbeInner, whose records
+\ SafeArrayDestroy gives back; each file loads. Bare, an [in] array of
+\ ProbeBare, which has no GUID, is rejected.
 : TEST-RECORDS-IN ( CMD:command ^ARENA:arena -- CMD:command )
    {: a:^ :}
    a s" com-bind-case.f" TMP-PATH {: out:str :}
@@ -1749,6 +1751,8 @@ CAST: N>ARRAY ( n -- COM:array )
    s" ProbeRecord's S! finds its IRecordInfo by them and fills the slot through >RECORDS" T-LABEL
    text s\" PROBE-RECORD-RECORD# COM:REGISTERED-RECORD-INFO swap\n" STR:CONTAINS?
    text s\" [: PROBE-RECORD-RECORD! ;] out COM:>RECORDS\n" STR:CONTAINS? and TTRUE
+   s" no record an array going in holds gets a -CLEAR!, as SafeArrayDestroy gives back its records" T-LABEL
+   text s" -RECORD-CLEAR!" STR:CONTAINS? TFALSE
    s" the file with an [in, out] array of records loads" T-LABEL
    a out s" PROBE-RECORDS-SWAP" LOADS
    s" an array going in of a record with no GUID is rejected naming the member and the record" T-LABEL
