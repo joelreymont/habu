@@ -175,7 +175,7 @@ public
    s" a copied shared parent stays readable during its child loan" T-LABEL
    PARENT-COPIES-RESULT 130 T=
    s" recursive calls close their fresh owners" T-LABEL
-   3 RECURSE-RESULT 0 T=
+   40 RECURSE-RESULT 0 T=
    s" an owner callback preserves an ambient return stack cell" T-LABEL
    9 RETURN-RESULT 9 T=
    s" an exclusive callback failure propagates through loan cleanup" T-LABEL

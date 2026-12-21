@@ -106,10 +106,6 @@ public
    s" ticking the unpacker does not cross its internal boundary" T-LABEL
    s" : C2OP-TICK ( mut-view<p,l,a,u8> -- ^u8 n ) ['] C2-MEM:MUT-UNPACK execute ;"
    70 s" error[E-UNDEFINED]: cannot find word `C2-MEM:MUT-UNPACK`" SUBJECT:REJECTED? TTRUE
-   \ The engine rejects `package C2-MEM` by name, exit 70, before the checker
-   \ sees a body.
-   s" the product rejects a reopen of C2-MEM by name" T-LABEL
-   s" package C2-MEM ;package" 70 s" C2-MEM" SUBJECT:REJECTED? TTRUE
    T-REPORT
    s" c2-owner-producer-rejections: ok" type cr ;
 

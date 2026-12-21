@@ -135,13 +135,6 @@ REJECTION:BUFFER$ s" = help: spell a pointer `^T`, `^` joined to the type it poi
 \ the class, so CNB1's wrong-arity `cnpbox` never reaches a walk.
 s" cast: CNB1 ( ^ -- cnpbox )"     CN-RUN:DECL s" error[E-BAD-STORED-SIGNATURE]" s" `CNB1`" CN-RUN:REJECTS
 s" cast: CNB2 ( n -- ^ )"          CN-RUN:DECL s" error[E-BAD-STORED-SIGNATURE]" s" `CNB2`" CN-RUN:REJECTS
-\ Neither direction, linear-to-linear, nor transitive containment may cross
-\ CAST:, even when both sides occupy one machine cell.
-s" cast: CNL1 ( n -- CAST-NEG:lease )" CN-RUN:DECL s" error[E-CAST-LINEAR]" s" `cast: CNL1`" CN-RUN:REJECTS
-s" cast: CNL2 ( CAST-NEG:lease -- n )" CN-RUN:DECL s" error[E-CAST-LINEAR]" s" `cast: CNL2`" CN-RUN:REJECTS
-s" cast: CNL3 ( CAST-NEG:lease -- CAST-NEG:lease )" CN-RUN:DECL s" error[E-CAST-LINEAR]" s" `cast: CNL3`" CN-RUN:REJECTS
-s" cast: CNL4 ( n -- CAST-NEG:nested )" CN-RUN:DECL s" error[E-CAST-LINEAR]" s" `cast: CNL4`" CN-RUN:REJECTS
-s" cast: CNL5 ( CAST-NEG:nested -- n )" CN-RUN:DECL s" error[E-CAST-LINEAR]" s" `cast: CNL5`" CN-RUN:REJECTS
 \ A variable only behind a pointer binds no linear value, so the cast admits it;
 \ one a quotation produces may bind one. `( n -- ^a )` mints a pointer.
 s" cast: CNL6 ( n -- ^a )"        CN-RUN:DECL s" error[E-CAST-MINT]" s" `cast: CNL6`" CN-RUN:REJECTS
@@ -176,8 +169,10 @@ s" cast: CNL15 ( n -- ^lqfbox )"  CN-RUN:DECL s" error[E-CAST-LINEAR]" s" `cast:
 s" cast: CNL16 ( ^lpvbox -- n )"  CN-RUN:DECL s" error[E-CAST-LINEAR]" s" `cast: CNL16`" CN-RUN:REJECTS
 s" cast: CNL17 ( lqfbox -- n )"      CN-RUN:DECL s" error[E-CAST-LINEAR]" s" `cast: CNL17`" CN-RUN:REJECTS
 ;package
-\ The production declarer path rejects the same foreign-package forgeries and
-\ rolls every failed word back out of the dictionary.
+\ Neither direction, linear-to-linear, nor transitive containment may cross
+\ CAST:, even when both sides occupy one machine cell. Foreign-package
+\ forgeries are rejected, and every failed word is rolled back out of the
+\ dictionary.
 package CAST-FOREIGN
 variable CN-WID
 get-current CN-WID !

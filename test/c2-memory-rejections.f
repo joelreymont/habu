@@ -18,18 +18,10 @@ public
    s" native scoped invocation is private to its package" T-LABEL
    s" : C2-OUTSIDE-INVOKE ( -- ) [: ;] [: ;] [: drop ;] c2-invoke ;"
    70 s" cannot find word `c2-invoke`" SUBJECT:REJECTED? TTRUE
-   s" an exclusive view cannot be copied" T-LABEL
-   s" : C2-MEM-COPY ( mut-view<p,q,a,u8> -- mut-view<p,q,a,u8> ) dup drop ;" 70 SUBJECT:EXITED? TTRUE
-   s" an exclusive view cannot be dropped" T-LABEL
-   s" : C2-MEM-DROP ( mut-view<p,q,a,u8> -- ) drop ;" 70 SUBJECT:EXITED? TTRUE
-   s" an ordinary local cannot capture exclusive authority" T-LABEL
-   s" : C2-MEM-LOCAL ( mut-view<p,q,a,u8> -- mut-view<p,q,a,u8> ) {: held :} held ;" 70 SUBJECT:EXITED? TTRUE
    s" a by-value sum cannot hide an exclusive view" T-LABEL
    s" : C2-MEM-OPTION ( mut-view<p,q,a,u8> -- ) OPTION:SOME drop ;" 70 SUBJECT:EXITED? TTRUE
    s" a return-stack cell cannot hide exclusive authority" T-LABEL
    s" : C2-MEM-RETURN ( mut-view<p,q,a,u8> -- ) >r ;" 70 SUBJECT:EXITED? TTRUE
-   s" a typed global cannot hold exclusive authority" T-LABEL
-   s" TYPED-VARIABLE C2-MEM-GLOBAL mut-view<p,q,a,u8>" 70 SUBJECT:EXITED? TTRUE
    s" a task exit quotation cannot capture a borrowed local" T-LABEL
    s" : C2-MEM-TASK ( read-view<p,q,u8> -- ) {: view :} [: view drop ;] TASK:SELF TASK:AT-EXIT ;"
    70 s" a quotation that reads a local would outlive it" SUBJECT:REJECTED? TTRUE

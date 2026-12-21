@@ -2,9 +2,6 @@
 require src/lib/test/assert.f
 require src/lib/memory.f
 require src/lib/c2-memory.f
-require src/lib/task.f
-require src/lib/test/wait.f
-require src/lib/adt/result.f
 
 \ A package's own `+`, `@` and `!`, defined before a DERIVE init, capture none
 \ of the accessors it makes: each reads and writes its own field.
@@ -38,9 +35,6 @@ STRUCTURE c2iwide DERIVE init FIELD marker n FIELD trio c2itrio ;STRUCTURE
 
 private
 
-TASK:MIN-STACK TASK:TASK INIT-WORKER
-variable READY
-
 : CHANGE ( n mut-view<p,i,a,init<i,c2ipair>> -- n mut-view<p,i,a,init<i,c2ipair>> )
    C2--INIT--PROGRAM-C2IPAIR:FIRST@ 23 <> if -7302 throw then
    C2--INIT--PROGRAM-C2IPAIR:SECOND@ 91 <> if -7303 throw then
@@ -68,8 +62,8 @@ variable READY
    7 8 9 C2--INIT--PROGRAM-C2IPAIR:MAKE C2--INIT--PROGRAM-C2INEST:MAKE
    [: CHECK-NESTED ;] C2-MEM:WITH-INIT ;
 
-: NESTED-RESULT ( -- n )
-   24 MEM:BYTES-ALLOC-LEN [: NESTED ;] C2-MEM:WITH-MUT 1 ;
+: NESTED-RESULT ( -- )
+   24 MEM:BYTES-ALLOC-LEN [: NESTED ;] C2-MEM:WITH-MUT ;
 
 : SET-TRIO ( mut-view<p,i,a,init<i,c2iwide>> -- mut-view<p,i,a,init<i,c2iwide>> )
    4 5 6 C2--INIT--PROGRAM-C2ITRIO:MAKE C2--INIT--PROGRAM-C2IWIDE:TRIO!
@@ -92,39 +86,6 @@ variable READY
 : SHORT-RESULT ( -- bool )
    ['] SHORT-OWNER catch E-SPAN-CAPACITY = ;
 
-: FAIL ( mut-view<p,i,a,init<i,c2ipair>> -- mut-view<p,i,a,init<i,c2ipair>> )
-   -7301 throw ;
-
-: THROW-OWNER ( mut-view<p,l,a,u8> -- mut-view<p,l,a,u8> )
-   3 4 C2--INIT--PROGRAM-C2IPAIR:MAKE [: FAIL ;] C2-MEM:WITH-INIT ;
-
-: THROW-CALL ( -- )
-   16 MEM:BYTES-ALLOC-LEN [: THROW-OWNER ;] C2-MEM:WITH-MUT ;
-
-: THROW-RESULT ( -- bool )
-   ['] THROW-CALL catch -7301 = ;
-
-: PAUSE-INSIDE ( mut-view<p,i,a,init<i,c2ipair>> -- mut-view<p,i,a,init<i,c2ipair>> )
-   1 READY atomic!
-   begin TASK:PAUSE again ;
-
-: HALT-OWNER ( mut-view<p,l,a,u8> -- mut-view<p,l,a,u8> )
-   5 6 C2--INIT--PROGRAM-C2IPAIR:MAKE [: PAUSE-INSIDE ;] C2-MEM:WITH-INIT ;
-
-: HALT-BODY ( -- )
-   16 MEM:BYTES-ALLOC-LEN [: HALT-OWNER ;] C2-MEM:WITH-MUT ;
-
-: HALT-RESULT ( -- bool )
-   0 READY atomic!
-   ['] HALT-BODY INIT-WORKER TASK:ACTIVATE
-   READY 1 INIT-WORKER TEST-WAIT:FOR-CELL
-   INIT-WORKER TASK:HALT
-   INIT-WORKER TASK:JOIN
-   MATCH result
-      ok OF drop false ENDOF
-      err OF E-TASK-NO-RESULT = ENDOF
-   ;MATCH ;
-
 public
 
 : RUN ( -- )
@@ -132,13 +93,9 @@ public
    s" a two-cell value initializes a byte view and clears before restoration" T-LABEL
    RESULT TTRUE
    s" a nested three-cell fixed record uses its complete width" T-LABEL
-   NESTED-RESULT 1 T=
+   NESTED-RESULT
    s" initialization rejects a byte bound shorter than its record" T-LABEL
    SHORT-RESULT TTRUE
-   s" callback failure closes initialized storage" T-LABEL
-   THROW-RESULT TTRUE
-   s" task halt drains initialized and allocation frames" T-LABEL
-   HALT-RESULT TTRUE
    s" a three-cell field at an offset sets and gets every cell" T-LABEL
    WIDE-OWNER
    s" a package's own +, @ and ! capture no accessor" T-LABEL

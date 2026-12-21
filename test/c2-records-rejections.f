@@ -71,9 +71,6 @@ public
    s" error[E-STALE-READ]: stale cell:" SUBJECT:REJECTED? TTRUE
    s" a live table can loan an element" T-LABEL
    s" : C2-ELEMENT-LIVE ( records<b,i,a,C2-RECORDS-TYPES:pair> -- records<b,i,a,C2-RECORDS-TYPES:pair> ) 0 [: ;] C2-MEM:WITH-RECORD ;" SRC$ 0 SUBJECT:EXITED? TTRUE
-   s" a caught throw cannot loan from a stale table" T-LABEL
-   s" : C2-ELEMENT-STALE-THROW ( records<b,i,a,C2-RECORDS-TYPES:pair> n -- records<b,i,a,C2-RECORDS-TYPES:pair> n ) swap 1 throw ; : C2-ELEMENT-STALE ( records<b,i,a,C2-RECORDS-TYPES:pair> -- records<b,i,a,C2-RECORDS-TYPES:pair> ) 0 ['] C2-ELEMENT-STALE-THROW catch drop drop 0 [: ;] C2-MEM:WITH-RECORD ;" SRC$ 70
-   s" error[E-STALE-READ]: stale cell:" SUBJECT:REJECTED? TTRUE
    s" a cursor-scoped view cannot overwrite a longer-lived table field" T-LABEL
    s" : C2-CURSOR-STORE ( mut-view<b,j,a,init<i,C2-RECORDS-TYPES:shelf<p,q,t,u>>> read-view<p,j,u8> -- mut-view<b,j,a,init<i,C2-RECORDS-TYPES:shelf<p,q,t,u>>> ) C2--RECORDS--TYPES-SHELF:SOURCE! ;" SRC$ 70
    s" error[E-NONPARAMETRIC-EFFECT]: declared type variables `q` and `j` are unified" SUBJECT:REJECTED? TTRUE

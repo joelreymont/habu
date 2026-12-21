@@ -32,16 +32,12 @@ STRUCTURE box<a> FIELD value a ;STRUCTURE
 : RECORD ( box<read-view<p,q,u8>> -- box<read-view<p,q,u8>> ) ;
 
 TYPED-VARIABLE N-CALLBACK [ n -- n ]
-: INSTALL-N ( [ n -- n ] -- ) N-CALLBACK ! ;
 : APPLY-N ( read-view<p,q,u8> -- read-view<p,q,u8> )
    41 N-CALLBACK @ execute drop ;
 : APPLY-R ( read-view<p,q,u8> -- read-view<p,q,u8> )
    >r 41 N-CALLBACK @ execute drop r> ;
 
 public
-
-: CHECK-STORAGE ( -- )
-   [: 1+ ;] INSTALL-N 41 N-CALLBACK @ execute 42 T= ;
 
 : CHECK-REJECTIONS ( -- )
    s" a view cannot be erased into a raw pointer" T-LABEL
@@ -76,8 +72,6 @@ public
    s" a phantom wrapper cannot erase a scoped dependency" T-LABEL
    s" NEWTYPE c2-phantom<a> CAST: C2-ERASE ( c2-phantom<read-view<p,q,u8>> -- n )"
       70 s" error[E-CAST-SCOPE]: in `cast: C2-ERASE`, a scoped cast is not two cells on each side" SUBJECT:REJECTED? TTRUE
-   s" exclusive views remain inadmissible until loan accounting" T-LABEL
-   s" : C2-MUT ( mut-view<p,q,u8> -- ) drop ;" 70 SUBJECT:EXITED? TTRUE
    s" legacy value records cannot declare a scoped field" T-LABEL
    s" VALUE-RECORD c2-vrec value read-view<p,q,u8> END-VALUE-RECORD" 70 SUBJECT:EXITED? TTRUE
    s" legacy value records cannot hide a scoped field in a sum" T-LABEL
@@ -86,7 +80,6 @@ public
 ;package
 
 T-RESET
-C2-READ-EFFECTS:CHECK-STORAGE
 C2-READ-EFFECTS:CHECK-REJECTIONS
 T-REPORT
 s" c2-read-effects: ok" type cr
