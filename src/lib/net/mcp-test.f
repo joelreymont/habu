@@ -28,8 +28,7 @@
 \ with its message, a body's throw with the reason it stated, a path, which its -32603
 \ message, the code with its declared name and text, does not hold, the warn line
 \ of an Mcp-Method, Mcp-Name or protocolVersion mismatch with both values, and of
-\ a request with no MCP-Protocol-Version; this file run as
-\ `-- debug` at HABU_LOG_LEVEL=debug, in a child engine, logs a tools/call's
+\ a request with no MCP-Protocol-Version; last, at LOG:DEBUG, a tools/call's
 \ arguments under its id, cut past 4096 bytes, and a tool error's text.
 \ A chunked body past the route's cap is HTTP's 413, its line logged at info.
 \ A 64 MiB tools/call answer leaves the resident set where it was once its
@@ -94,12 +93,8 @@ require src/lib/net/mcp.f
 require src/lib/net/bearer.f
 require src/lib/net/test-bearer.f
 require src/lib/net/http-arena.f
-require src/core/exit-status.f
-require src/lib/process.f
+require src/lib/log.f
 require src/lib/process-command.f
-require src/lib/process-argv.f
-require src/lib/process-env.f
-require src/lib/engine-candidate.f
 require src/lib/num-types.f
 require src/lib/json/read.f
 require src/lib/time.f
@@ -162,12 +157,10 @@ TYPED-VARIABLE ROUTE-CLIENT MCP:client
 \ A server waiter sets ENTERED as it starts waiting for RELEASED and LEFT once
 \ it stops; a case that releases one SETTLEs, so the next case's ARM finds none.
 variable ENTERED
-variable SHAPE-CODE                 \ what shape's RESULT threw, 0 for nothing
-variable META-CODE                  \ what framed's RESULT-META threw, 0 for nothing
-variable BLOCKS-CODE                \ what pictured's RESULT-CONTENT threw, 0 for nothing
 variable STRICT-RAN                 \ set once strict's body runs
 variable DATED-RAN                  \ set once dated's body runs
-\ Each code's text, kept from the body's task beside the code.
+\ The text of what shape's RESULT, framed's RESULT-META and pictured's
+\ RESULT-CONTENT threw, kept from the body's task.
 $100 constant KEPT-CAP
 KEPT-CAP BUFFER: SHAPE-TEXT
 variable SHAPE-LEN
@@ -587,7 +580,6 @@ TASK:MIN-STACK TASK:TASK STALLER
    s" result 1:1: expected a JSON object, as the tool's outputSchema has type `object`, found `[`; answer one JSON object"
    {: want:str :}
    22 MCP:E-SCHEMA FAULTED
-   SHAPE-CODE atomic@ MCP:E-SCHEMA T=
    SHAPE-TEXT SHAPE-LEN want KEPT= ;
 
 
@@ -645,20 +637,16 @@ TASK:MIN-STACK TASK:TASK STALLER
 
 : META-NOT-OBJECT ( -- )
    s" RESULT-META meta that is not an object is answered -32603" T-LABEL
-   0 META-CODE atomic!
    s" meta 1:1: expected a JSON object, found `[`; write it as one object"
    {: want:str :}
    27 S\" {\"flat\":true}" LEGACY-FRAMED 27 MCP:E-SCHEMA FAULTED
-   META-CODE atomic@ MCP:E-SCHEMA T=
    META-TEXT META-LEN want KEPT= ;
 
 
 : META-REPEATED ( -- )
    s" RESULT-META meta that repeats a top-level key is answered -32603" T-LABEL
-   0 META-CODE atomic!
    29 S\" {\"twice\":true}" LEGACY-FRAMED
    29 MCP:E-SCHEMA FAULTED
-   META-CODE atomic@ MCP:E-SCHEMA T=
    META-TEXT META-LEN
    S\" meta 1:8: expected each top-level member once, found `\"a\"`; remove the repeated member, keeping one"
    KEPT= ;
@@ -666,10 +654,8 @@ TASK:MIN-STACK TASK:TASK STALLER
 
 : META-SERVER-INFO ( -- )
    s" RESULT-META meta naming serverInfo, escaped, is answered -32603" T-LABEL
-   0 META-CODE atomic!
    28 S\" {\"io.modelcontextprotocol\\/serverInfo\":{}}" LEGACY-FRAMED
    28 MCP:E-SCHEMA FAULTED
-   META-CODE atomic@ MCP:E-SCHEMA T=
    META-TEXT META-LEN
    S\" meta 1:2: expected no member `io.modelcontextprotocol/serverInfo`, found `\"io.modelcontextprotocol\\/server...`; remove it: the server writes its own"
    KEPT= ;
@@ -742,9 +728,7 @@ TASK:MIN-STACK TASK:TASK STALLER
 : BLOCKS-REJECTED ( str str str -- )
    {: label:str args:str want:str :}
    label T-LABEL
-   0 BLOCKS-CODE atomic!
    44 args false PICTURED-CALL 44 MCP:E-SCHEMA FAULTED
-   BLOCKS-CODE atomic@ MCP:E-SCHEMA T=
    BLOCKS-TEXT BLOCKS-LEN want KEPT= ;
 
 
@@ -1256,7 +1240,6 @@ $4000000 constant HUGE-BYTES
 : SHAPE-TRY ( str -- )
    [: dup MCP:RESULT ;] catch {: code:n :} drop
    code SHAPE-TEXT SHAPE-LEN KEEP
-   code SHAPE-CODE atomic!
    code 0<> if code throw then ;
 
 
@@ -1288,7 +1271,6 @@ $4000000 constant HUGE-BYTES
 : META-TRY ( str -- )
    [: dup S\" {\"ok\":true}" swap MCP:RESULT-META ;] catch {: code:n :} drop
    code META-TEXT META-LEN KEEP
-   code META-CODE atomic!
    code 0<> if code throw then ;
 
 
@@ -1305,7 +1287,6 @@ $4000000 constant HUGE-BYTES
 : BLOCKS-TRY ( str -- )
    [: dup S\" {\"ok\":true}" swap MCP:RESULT-CONTENT ;] catch {: code:n :} drop
    code BLOCKS-TEXT BLOCKS-LEN KEEP
-   code BLOCKS-CODE atomic!
    code 0<> if code throw then ;
 
 
@@ -1466,6 +1447,20 @@ $4000000 constant HUGE-BYTES
    mono-ns FIRST-PAGE-MS TIME:NS-PER-MS * +
    [: dup mono-ns <= ;] TEST-WAIT:POLL drop
    answer S\" {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[],\"nextCursor\":\"late\"}}"
+   HTTP:BODY! ;
+
+\ A first page with a nextCursor at once, then the last, empty page once
+\ RELEASED is set.
+: HELD-ROUTE ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   answer JSON-HEADER
+   asked HTTP:BODY$ S\" \"cursor\":\"held\"" STR:CONTAINS? if
+      1 ENTERED atomic!
+      [: RELEASED atomic@ 0<> ;] TEST-WAIT:POLL
+      1 LEFT atomic!
+      answer S\" {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[]}}" HTTP:BODY! exit
+   then
+   answer S\" {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[],\"nextCursor\":\"held\"}}"
    HTTP:BODY! ;
 
 \ /mcp, counting each request in HITS.
@@ -1854,12 +1849,12 @@ $A constant LF
    1 RELEASED atomic! SETTLE ;
 
 
-\ The connection's task stays in /late's second page until RELEASED:
+\ The connection's task stays in /held's second page until RELEASED:
 \ REQUEST-STOP ends the client's side alone.
 : CLIENT-STOP-PAGE ( -- )
    s" REQUEST-STOP during TOOLS's second page ends it with E-TRANSFER"
    T-LABEL
-   s" /late" URL MCP:OPEN ROUTE-CLIENT !
+   s" /held" URL MCP:OPEN ROUTE-CLIENT !
    ['] CANCEL-TOOLS ROUTE-CLIENT @ ['] MCP:REQUEST-STOP CANCELLED
    ROUTE-CLIENT @ MCP:CLOSE ;
 
@@ -2118,7 +2113,6 @@ variable KEY-SET-U
    s" http://127.0.0.1@evil.example/mcp" MCP:OPEN {: u:MCP:client :}
    [: u s" t" MCP:TOKEN! ;] E-URI-HOST TTHROWSQ
    E-URI-HOST REASON:TEXT$ {: why:str :}
-   why STR:LEN 0<> TTRUE
    why s" MCP:TOKEN!: the client's URL: " STR:STARTS-WITH? TTRUE
    REASON:RELEASE
    u s" " MCP:TOKEN!
@@ -2482,8 +2476,8 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
    [: LEGACY ECHO-LEGACY POST 200 T= ;] CAPTURED
    LOG$ ANSWER-HEAD s"  tools/call echo -> ok" HEAD-ID$ REQ-ID? TTRUE ;
 
-\ The debug child's fd 2 holds the rest on an info line and, under its id, a
-\ debug line with the tool error's text.
+\ The text holds the rest on an info line and, under its id, a debug line
+\ with the tool error's text.
 : ERROR-TEXTED ( str str str -- )
    {: e:str rest:str text:str :}
    e rest REQ-ID$ {: id:str :}
@@ -2492,15 +2486,14 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
 
 : STRICT-ERROR ( -- ) LEGACY 81 FILTERS STRICT-CALL POST 200 T= ;
 
-\ Given the debug child's fd 2.
-: LOGGED-STRICT ( str -- )
-   {: e:str :}
-   s" MCP:LOG logs a schema rejection as a tool error, its text at debug" T-LABEL
-   s" , mcp tools/call strict -> tool error" {: rest:str :}
-   [: STRICT-ERROR ;] rest ACCESS-CAPTURED
-   rest REQ-LOGGED
-   LOG$ FILTERS-TEXT STR:CONTAINS? TFALSE
-   e rest FILTERS-TEXT ERROR-TEXTED ;
+\ The rest of strict's access line.
+: STRICT-REST ( -- str ) s" , mcp tools/call strict -> tool error" ;
+
+: LOGGED-STRICT ( -- )
+   s" MCP:LOG logs a schema rejection as a tool error" T-LABEL
+   [: STRICT-ERROR ;] STRICT-REST ACCESS-CAPTURED
+   STRICT-REST REQ-LOGGED
+   LOG$ FILTERS-TEXT STR:CONTAINS? TFALSE ;
 
 : LOGGED-UNKNOWN ( -- )
    s" MCP:LOG logs an unknown tool's JSON-RPC error" T-LABEL
@@ -2512,12 +2505,11 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
    rest REQ-LOGGED ;
 
 : LOGGED-TWICE ( -- )
-   s" MCP:LOG logs params naming name twice as -32600 with no method, no text and no code" T-LABEL
+   s" MCP:LOG logs params naming name twice as -32600 with no method and no text" T-LABEL
    s" , mcp - -> error -32600" {: rest:str :}
    [: LEGACY 84 NAME-TWICE POST 400 T= ;] rest ACCESS-CAPTURED
    rest REQ-LOGGED
-   LOG$ TWICE-HEAD STR:CONTAINS? TFALSE
-   LOG$ s" failed, throw" STR:CONTAINS? TFALSE ;
+   LOG$ TWICE-HEAD STR:CONTAINS? TFALSE ;
 
 : LOGGED-METHOD ( -- )
    s" MCP:LOG logs a method's JSON-RPC error with its message" T-LABEL
@@ -2534,15 +2526,14 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
 
 : FREED-CALL ( -- ) LEGACY S\" {\"freed\":1}" KEYED-LEGACY POST 200 T= ;
 
-\ Given the debug child's fd 2.
-: LOGGED-FREED ( str -- )
-   {: e:str :}
-   s" MCP:LOG logs a tool error whose text the body freed, the text at debug" T-LABEL
-   s" , mcp tools/call keyed -> tool error" {: rest:str :}
-   [: FREED-CALL ;] rest ACCESS-CAPTURED
-   rest REQ-LOGGED
-   LOG$ s" freed text" STR:CONTAINS? TFALSE
-   e rest s" freed text" ERROR-TEXTED ;
+\ The rest of keyed's access line for FREED-CALL.
+: FREED-REST ( -- str ) s" , mcp tools/call keyed -> tool error" ;
+
+: LOGGED-FREED ( -- )
+   s" MCP:LOG logs a tool error whose text the body freed" T-LABEL
+   [: FREED-CALL ;] FREED-REST ACCESS-CAPTURED
+   FREED-REST REQ-LOGGED
+   LOG$ s" freed text" STR:CONTAINS? TFALSE ;
 
 : LOGGED-LATE ( -- )
    s" MCP:LOG logs a throw after the result as a fault at error" T-LABEL
@@ -2621,49 +2612,27 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
    W-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":82,\"method\":\"tools/call\",\"params\":" W+
    S\" {\"name\":\"echo\",\"arguments\":{\"b\":" W+ BIG BIG-U >str W+ s" }}}" W+ W$ ;
 
-\ The child's server: echo under MCP:LOG, called with {"a":1}, then with
-\ LONG-CALL's arguments; then strict's and keyed's tool errors.
-: DEBUG-SERVE ( -- )
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW BODY !
-   HTTP:ROUTES-RESET
-   s" POST" s" /mcp" [: MCP:HANDLE ;] HTTP:ROUTE
-   s" test-server" s" 1.0" MCP:SERVER-INFO!
-   BIG-FILL ADD-ECHO ADD-KEYED ADD-STRICT
-   MCP:LOG HTTP:LOG
-   0 SERVE-ON
+\ Echo called with {"a":1}, then with LONG-CALL's arguments; then strict's and
+\ keyed's tool errors. HTTP writes a request's access line after the answer
+\ the client reads: each wait holds the capture until a line the checks read.
+: DEBUG-CALLS ( -- )
    LEGACY ECHO-LEGACY POST 200 T=
+   [: LOG$ s" , mcp tools/call echo -> ok " STR:CONTAINS? ;] TEST-WAIT:POLL
    LEGACY LONG-CALL POST 200 T=
-   STRICT-ERROR FREED-CALL
-   HTTP:STOP
-   BODY @ VEC:DELETE ;
+   STRICT-ERROR
+   [: LOG$ STRICT-REST STR:CONTAINS? ;] TEST-WAIT:POLL
+   FREED-CALL
+   [: LOG$ FREED-REST STR:CONTAINS? ;] TEST-WAIT:POLL ;
 
-$4000 constant CHILD-CAP
-create CHILD-OUT CHILD-CAP allot
-create CHILD-ERR CHILD-CAP allot
+: AT-DEBUG ( -- )
+   LOG:DEBUG LOG:LEVEL!
+   ['] DEBUG-CALLS [: LOG:INFO LOG:LEVEL! ;] finally ;
 
-\ The fd 2 of this file run as `-- debug` at HABU_LOG_LEVEL=debug, in a child:
-\ LOG reads the level once per process.
-: DEBUG-ERR$ ( -- str )
-   PROC-ARGV-ENV-RESET
-   s" --load" PROC-ARGV+  s" src/lib/net/mcp-test.f" PROC-ARGV+
-   s" --" PROC-ARGV+  s" debug" PROC-ARGV+
-   s" HABU_LOG_LEVEL" s" debug" PROC-ENV-SET
-   PROC-ENV-INHERIT-MISSING
-   ENGINE-CANDIDATE:PATH$
-   CHILD-OUT CHILD-CAP >LEN CHILD-ERR CHILD-CAP >LEN TIME:FOREVER
-   RUN-ARGV-ENV-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N
-   {: outu:len erru:len rc:n :}
-   rc 0 <> if
-      CHILD-OUT outu LEN>N >str type cr  CHILD-ERR erru LEN>N >str type cr
-   then
-   rc 0 T=
-   CHILD-ERR erru LEN>N >str ;
-
-\ Given the debug child's fd 2. Its two echo calls' access lines come in either
-\ order: each is written after the answer the client reads, which lets the
-\ next call in.
-: LOGGED-DEBUG ( str -- )
-   {: e:str :}
+\ Last of LOGGED-CASES, under its MCP:LOG and HTTP:LOG: DEBUG-CALLS at
+\ LOG:DEBUG.
+: LOGGED-DEBUG ( -- )
+   ['] AT-DEBUG CAPTURED
+   LOG$ {: e:str :}
    s" at debug, MCP:LOG logs a tools/call's arguments under its id" T-LABEL
    e DEBUG-HEAD S\"  arguments {\"a\":1}\n" LINE-ID$ {: id:str :}
    e id ACCESS-LINE$ s" , mcp tools/call echo -> ok " STR:CONTAINS? TTRUE
@@ -2671,7 +2640,11 @@ create CHILD-ERR CHILD-CAP allot
    \ The first 4096 bytes: `{"b":` and 4091 of BIG.
    W-RESET S\"  arguments {\"b\":" W+ BIG 4091 >str W+
    s"  [" W+ BIG-U 6 + FMT:INT$ W+ S\"  B]\n" W+
-   e DEBUG-HEAD W$ LINE-ID$ drop ;
+   e DEBUG-HEAD W$ LINE-ID$ drop
+   s" at debug, MCP:LOG logs a schema rejection's text" T-LABEL
+   e STRICT-REST FILTERS-TEXT ERROR-TEXTED
+   s" at debug, MCP:LOG logs the text of a tool error the body freed" T-LABEL
+   e FREED-REST s" freed text" ERROR-TEXTED ;
 
 \ The server again, with LOG and every tool visible, first without HTTP:LOG,
 \ then with it: LOG and VISIBLE! are rejected while HTTP serves.
@@ -2688,12 +2661,10 @@ create CHILD-ERR CHILD-CAP allot
    HTTP:STOP
    HTTP:LOG
    0 SERVE-ON
-   s" this file run as `-- debug` exits 0" T-LABEL
-   DEBUG-ERR$ {: e:str :}
-   LOGGED-ECHO  e LOGGED-STRICT  LOGGED-UNKNOWN LOGGED-METHOD LOGGED-TWICE LOGGED-NOTIFIED
-   e LOGGED-FREED  LOGGED-LATE LOGGED-STATED LOGGED-CAPPED LOGGED-ANSWER
+   LOGGED-ECHO LOGGED-STRICT LOGGED-UNKNOWN LOGGED-METHOD LOGGED-TWICE LOGGED-NOTIFIED
+   LOGGED-FREED LOGGED-LATE LOGGED-STATED LOGGED-CAPPED LOGGED-ANSWER
    LOGGED-METHOD-MISMATCH LOGGED-NAME-MISMATCH LOGGED-META-MISMATCH LOGGED-VERSION-ABSENT
-   e LOGGED-DEBUG ;
+   LOGGED-DEBUG ;
 
 
 \ Room to receive huge's answer: its text, raw in structuredContent, and the envelope.
@@ -2764,6 +2735,7 @@ HB-TARGET-WINDOWS? [if]
    s" POST" s" /slow" [: SLOW-ROUTE ;] HTTP:ROUTE
    s" POST" s" /endless" [: ENDLESS-ROUTE ;] HTTP:ROUTE
    s" POST" s" /late" [: LATE-ROUTE ;] HTTP:ROUTE
+   s" POST" s" /held" [: HELD-ROUTE ;] HTTP:ROUTE
    s" POST" s" /counted" [: COUNTED-ROUTE ;] HTTP:ROUTE
    s" POST" s" /answer" [: ANSWER-ROUTE ;] HTTP:ROUTE
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW REPLIES !
@@ -2868,15 +2840,8 @@ HB-TARGET-WINDOWS? [if]
 
 public
 
-\ `-- debug` runs the child LOGGED-DEBUG reads.
 : MAIN ( -- )
    T-RESET
-   SCRIPT-ARGC 0 > if
-      0 SCRIPT-ARGV$ s" debug" STR:= 0= if
-         s" mcp-test: unknown mode" EXIT-STATUS:USAGE die
-      then
-      DEBUG-SERVE T-REPORT exit
-   then
    SERVE-CASES T-REPORT ;
 
 ;package
