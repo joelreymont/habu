@@ -17,7 +17,6 @@ $646F72616E646F6D constant INIT1
 $6C7967656E657261 constant INIT2
 $7465646279746573 constant INIT3
 $FF constant FINAL-MARK            \ xored into v2 before the finalization rounds
-4 constant D-ROUNDS                \ the 4 of SipHash-2-4: finalization rounds
 8 constant BLOCK-BYTES
 7 constant BLOCK-MASK
 56 constant LEN-SHIFT              \ the message length's low byte tops the last block
@@ -48,16 +47,15 @@ private
    swap rot ;
 
 
-: ROUNDS ( n n n n n -- n n n n ) 0 ?do ROUND loop ;
-
-
 \ One block m: the 2 of SipHash-2-4 is its two rounds.
 : MIX ( n n n n n -- n n n n )
-   dup >r xor  ROUND ROUND  2swap swap r> xor swap 2swap ;
+   {: m:n :}
+   m xor  ROUND ROUND  2swap swap m xor swap 2swap ;
 
 
+\ The last block m, then the 4 of SipHash-2-4: four finalization rounds.
 : FINAL ( n n n n n -- n )
-   MIX  swap FINAL-MARK xor swap  D-ROUNDS ROUNDS  xor xor xor ;
+   MIX  swap FINAL-MARK xor swap  ROUND ROUND ROUND ROUND  xor xor xor ;
 
 
 : KEYED ( n n -- n n n n )
@@ -75,9 +73,20 @@ private
    v0 s STATE-V0 !  v1 s STATE-V1 !  v2 s STATE-V2 !  v3 s STATE-V3 ! ;
 
 
+\ The bytes of a block's tail, fewer than eight, little-endian: one load of
+\ each width the length's bits name, widest first.
 : PARTIAL@ ( str -- n )
    {: s:str :}
-   0 s STR:LEN 0 ?do s STR:DATA i + c@ i 8 * lshift or loop ;
+   s STR:DATA {: at:^u8 :}  s STR:LEN {: len:n :}
+   len 4 and 0<> if at LE:U32@ else 0 then
+   len 2 and 0<> if at len 4 and + LE:U16@  len 4 and 8 * lshift or then
+   len 1 and 0<> if at len 6 and + c@  len 6 and 8 * lshift or then ;
+
+
+\ Mixes the n bytes' whole blocks, leaving the n mod 8 after them unread.
+: MIX-BLOCKS ( n n n n ^u8 n -- n n n n )
+   {: at:^u8 n:n :}
+   n BLOCK-BYTES / 0 ?do  at i BLOCK-BYTES * + LE:U64@ MIX  loop ;
 
 
 \ Ors bytes that fit the open block into the tail, low byte first, and mixes
@@ -97,7 +106,7 @@ private
 \ Mixes n bytes, whole blocks, into a state at a block boundary.
 : BLOCKS ( ^state ^u8 n -- )
    {: s:^ from:^ n:n :}
-   s V@  n 0 ?do from i + LE:U64@ MIX BLOCK-BYTES +loop  s V!
+   s V@  from n MIX-BLOCKS  s V!
    s STATE-LEN @ n + s STATE-LEN ! ;
 
 public
@@ -151,9 +160,8 @@ public
    {: k0:n k1:n s:str :}
    s STR:LEN 0 < if E-SPAN-LENGTH throw then
    s STR:LEN BLOCK-MASK invert and {: whole:n :}
-   k0 k1 KEYED
-   whole 0 ?do s STR:DATA i + LE:U64@ MIX BLOCK-BYTES +loop
    s STR:DATA whole +  s STR:LEN whole -  >str PARTIAL@
-   s STR:LEN LEN-SHIFT lshift or  FINAL ;
+   s STR:LEN LEN-SHIFT lshift or {: last:n :}
+   k0 k1 KEYED  s STR:DATA whole MIX-BLOCKS  last FINAL ;
 
 ;package
