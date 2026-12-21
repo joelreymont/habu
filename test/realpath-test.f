@@ -8,11 +8,9 @@ package REALPATH-TEST
 PATH-CAP 2 + constant CAP
 create OUT CAP allot
 create EXPECT CAP allot
-create TARGET PATH-CAP allot
-create LINK PATH-CAP allot
+create ABSENT PATH-CAP allot
 variable EXPECT-N
-variable TARGET-N
-variable LINK-N
+variable ABSENT-N
 
 
 : CLEAR ( -- )
@@ -47,16 +45,12 @@ variable LINK-N
    UNTOUCHED ;
 
 
-: SYMLINK ( -- )
+: MISSING ( -- )
    s" habu-realpath" FS:MKTEMP-DIR {: root:str :}
    root FS:CLEANUP-TREE+
-   root s" target.f" TARGET FS:JOIN-PATH TARGET-N !
-   root s" alias.f" LINK FS:JOIN-PATH LINK-N !
-   TARGET TARGET-N @ >str s" target" FS:WRITE-ALL
-   TARGET TARGET-N @ >str LINK LINK-N @ >str FS:MAKE-SYMLINK
-   LINK LINK-N @ >str FS:REMOVE-FILE
+   root s" absent.f" ABSENT FS:JOIN-PATH ABSENT-N !
    CLEAR
-   LINK LINK-N @ >str FS:>PATHZ OUT 1+ PATH-CAP SPAN:MAKE realpath -1 T=
+   ABSENT ABSENT-N @ >str FS:>PATHZ OUT 1+ PATH-CAP SPAN:MAKE realpath -1 T=
    UNTOUCHED ;
 
 
@@ -65,7 +59,7 @@ public
 : RUN ( -- )
    T-RESET FS:CLEANUP-RESET
    CAPACITY
-   SYMLINK
+   MISSING
    FS:CLEANUP-RUN
    T-REPORT ;
 
