@@ -1142,6 +1142,13 @@ public
    again ;
 
 
+\ True once the peer closed its sending side or the connection failed, bytes it
+\ sent before and the handler has not read notwithstanding; a client that shut
+\ only its sending side and still reads answers true too, and a peer that
+\ vanished without closing answers false. One poll that neither waits nor takes
+\ a byte; the server acts on nothing, so stopping is the handler's. E-HANDLE
+\ from another task or for a stale request, E-STATE outside its handler or after
+\ TAKE-OVER.
 : CLIENT-GONE? ( request -- bool )
    CONN-OF-REQUEST {: rec:^conn :}
    rec HOLDING

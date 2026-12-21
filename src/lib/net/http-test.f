@@ -5448,8 +5448,25 @@ variable BODY-SENT
    T-LABEL-CLEAR ;
 
 
+: CLIENT-HALF-CASE ( -- )
+   s" CLIENT-GONE? sees a client that shut its sending side and still reads" T-LABEL
+   0 WATCH-RESET
+   RAW-OPEN {: conn:TCP4:connection :}
+   conn s\" POST /api/watch HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n" RAW-SEND
+   [: WATCH-ENTERED @ 0<> ;] TEST-WAIT:POLL
+   conn s" ok" RAW-SEND
+   conn TCP4:SENDING TCP4:SHUTDOWN DROP-TCP-STATUS
+   1 BODY-SENT !
+   WATCH-AWAIT
+   WATCH-SEEN @ SAW-GONE T=
+   conn S\" {\qbytes\q:2}" RAW-COLLECT TTRUE
+   conn TCP4:CLOSE DROP-TCP-STATUS
+   T-LABEL-CLEAR ;
+
+
 : CLIENT-GONE-CASES ( -- )
    CLIENT-CLOSED-CASE
+   CLIENT-HALF-CASE
    CLIENT-THERE-CASE ;
 
 

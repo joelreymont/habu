@@ -12,6 +12,8 @@
 \ handler knows of the request joins its one line. They live in the request's
 \ record with its other per-request text and are emptied once the line is
 \ written.
+\ While a handler runs, its connection's task reads nothing: a handler that
+\ wants to stop work nobody waits for asks HTTP:CLIENT-GONE?.
 \ A connection's task ends with its connection. HTTP's cleanup, the last the
 \ task runs, pushes its record on ENDED and wakes the listener, which joins
 \ the task and frees it and the record. spec/HttpServe.tla is the machine of

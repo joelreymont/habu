@@ -67,6 +67,12 @@
 \ REQUEST and CLOSE, speaks the 2026-07-28 era to one server over CURL and takes a
 \ JSON or an event-stream reply. TOKEN! sets the bearer token a client sends,
 \ and REQUEST-STOP stops the client from another task.
+\ Cancellation. Under 2026-07-28 a client's disconnect is its request's cancellation
+\ ("The server MUST treat a client disconnect as cancellation of that request"), so a
+\ tool body that would stop asks HTTP:CLIENT-GONE? of the request its host's route was
+\ given. Under 2025-11-25 a notifications/cancelled is accepted (202) and stops nothing:
+\ it names only a request id, which collides across clients, and this server keeps no
+\ sessions to tell them apart.
 \ STORAGE CLASS. PROCESS-WIDE: the server info and instructions, tool, resource,
 \ method and capability registries, the input schemas each compiled into an arena of
 \ its own kept until RESET, the visibility hook and ORIGIN!'s origins, written
