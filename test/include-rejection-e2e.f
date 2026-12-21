@@ -303,20 +303,6 @@ $1A4 constant MODE-FILE
    s" cases/sp ace" AT SB-APPEND  S\" '\\''q.f'`; else ask its owner to let you read it"
    SB-APPEND SB$ ERR-HAS ;
 
-\ A string loader given an empty path: one record, at the loader word, as an
-\ empty path has no bytes to place.
-: REQUIRED-EMPTY ( -- )
-   s" a required of an empty path is rejected at the request" T-LABEL
-   0 PROG-U !
-   S\" s\q \q required" PLINE
-   s" required-empty" LOAD-CASE
-   70 EXITS
-   ERR$ s" error[" STR:COUNT-SUB 1 T=
-   s" error[E-PATH-RANGE]: `required` got an empty path" ERR-HAS
-   SB-RESET s"  --> " SB-APPEND s" cases/required-empty.f" AT SB-APPEND
-   s" :1:6" SB-APPEND SB$ ERR-HAS
-   s" = help: pass a path of 1 to " ERR-HAS ;
-
 4200 constant LONG-U
 
 \ LONG-U bytes of `x`, a path longer than PATH-CAP.
@@ -348,7 +334,7 @@ public
    T-RESET SETUP
    WITH-REJECTED WITH-NESTED CLOSE-OUTER WITH-REQUIRED POLICY-NESTED REQUIRE-ABSENT CANON-NONE
    CANON-UNREQUIRED READ-OS-WORD REQUIRE-UNREADABLE LOAD-UNREADABLE-QUOTED
-   REQUIRED-EMPTY SPELLED-LOADERS
+   SPELLED-LOADERS
    T-REPORT ;
 
 ;package

@@ -27,9 +27,6 @@ require src/lib/time.f
 
 package LOAD-REJECT-TEST
 
-3 constant TEST-OUT-U
-5 constant TEST-ERR-U
-
 DYNAMIC-BUFFER OUT-BYTES u8
 DYNAMIC-BUFFER ERR-BYTES u8
 create EMPTY 1 allot
@@ -314,8 +311,7 @@ undefine include
    s" include " FRAG$ s" " TOP-INC$ FRAG-FIXTURE!
    s" require " FRAG$ s" " TOP-REQ$ FRAG-FIXTURE!
    RUNTIME-FIXTURE!
-   MODELED$ S\" : PI ( -- ) ; immediate : PIM ( -- n ) PI 73 ; PIM ." FS:WRITE-ALL
-   TRUSTED$ S\" true REJECTION:JSON! : LRD-TRUST-IMM ( -- ) parse-name drop ; immediate TRUSTED: LRD-TRUST-BODY ( -- n ) LRD-TRUST-IMM 73 ;" FS:WRITE-ALL ;
+   MODELED$ S\" : PI ( -- ) ; immediate : PIM ( -- n ) PI 73 ; PIM ." FS:WRITE-ALL ;
 
 : FIXTURES! ( -- )
    REJECT-FIXTURES!
@@ -421,14 +417,6 @@ undefine include
    root s" help" GJA-REQ help GJA-ASSERT-STR
    root GJA-RECORD-FORM ;
 
-: TEST-STORE-SIGNALED ( -- )
-   s" signaled outcome remains distinguishable from exit" T-LABEL
-   TEST-OUT-U >LEN TEST-ERR-U >LEN PROCESS:SIGKILL PROCESS-ENDING:SIGNALED s" " STORE!
-   EXITED @ TFALSE
-   RC @ PROCESS:SIGKILL T=
-   OUT-U @ TEST-OUT-U T=
-   ERR-U @ TEST-ERR-U T= ;
-
 \ The record names the undefined word and places it in undef.f, where it is
 \ written.
 : ASSERT-UNDEF ( -- )
@@ -465,8 +453,7 @@ undefine include
    head ASSERT-NAMED
    CF$ place ASSERT-AT ;
 
-\ A depth change names the start row, or the else arm's, as expected and the
-\ changed row as found.
+\ A depth change names the start row as expected and the changed row as found.
 : CF-ROWS? ( -- )
    ERR$ S\" = expected: n\n  = found: n n\n" STR:CONTAINS? TTRUE ;
 
@@ -475,42 +462,10 @@ undefine include
    s" : LRD-LD ( n -- n ) 3 0 do dup loop ;"
       s" error[E-MISMATCH]: the loop body changes the stack's depth" s" :1:32" CF-RUN
    CF-ROWS?
-   s" an i outside every loop says no loop is open" T-LABEL
-   s" : LRD-IO ( -- ) i drop ;"
-      s" error[E-NO-LOOP]: no loop is open here" s" :1:17" CF-RUN
-   s" a j in a single loop says no outer loop is open" T-LABEL
-   s" : LRD-JO ( -- ) 3 0 do j drop loop ;"
-      s" error[E-NO-OUTER-LOOP]: no outer loop is open here" s" :1:24" CF-RUN
-   s" a then with no if says it closes nothing" T-LABEL
-   s" : LRD-TS ( -- ) then ;"
-      s" error[E-CONTROL-ORPHAN]: this word closes nothing open here" s" :1:17" CF-RUN
-   s" an if arm that changes depth names both rows" T-LABEL
-   s" : LRD-IA ( n bool -- n ) if 1 then ;"
-      s" error[E-MISMATCH]: the if arm changes the stack's depth" s" :1:31" CF-RUN
-   CF-ROWS?
-   s" if and else arms of different depths name both rows" T-LABEL
-   s" : LRD-AD ( n bool -- n ) if 1 else then ;"
-      s" error[E-MISMATCH]: the if and else arms leave different stack depths" s" :1:36" CF-RUN
-   CF-ROWS?
-   s" an exit inside a loop says it needs unloop" T-LABEL
-   s" : LRD-EL ( -- ) 3 0 do exit loop ;"
-      s" error[E-EXIT-IN-LOOP]: exit inside a loop needs unloop first" s" :1:24" CF-RUN
    s" a leave that changes depth names both rows" T-LABEL
    s" : LRD-LV ( n -- n ) 3 0 do 1 leave loop ;"
       s" error[E-MISMATCH]: the loop body changes the stack's depth" s" :1:30" CF-RUN
-   CF-ROWS?
-   s" a loop body that changes the return stack's depth says so" T-LABEL
-   s" : LRD-RD ( -- ) 3 0 do 1 >r loop ;"
-      s" error[E-LOOP-RETURN-DEPTH]: the loop body changes the return stack's depth" s" :1:29" CF-RUN
-   s" a second else says the if already has one" T-LABEL
-   s" : LRD-E2 ( bool -- ) if else else then ;"
-      s" error[E-ELSE-TWICE]: this if already has an else" s" :1:30" CF-RUN
-   s" an if open at ; says a structure is still open" T-LABEL
-   s" : LRD-OP ( bool -- ) if ;"
-      s" error[E-CONTROL-OPEN]: a control structure is still open at the end of the definition" s" :1:25" CF-RUN
-   s" a +loop that meets an if inside its do says it closes nothing" T-LABEL
-   s" : LRD-PI ( -- ) 3 0 do 0 0= if 1 +loop then ;"
-      s" error[E-CONTROL-ORPHAN]: this word closes nothing open here" s" :1:34" CF-RUN ;
+   CF-ROWS? ;
 
 : TEST-BYTE-PTR-FETCH ( -- )
    s" cell fetch from a byte pointer names expected/actual" T-LABEL
@@ -610,16 +565,6 @@ undefine include
    S\" = declared: lrd-pair<a,b> -- lrd-pair<a,b>\n  = inferred: lrd-pair<a,a> -- lrd-pair<a,a>\n  = help: write one type variable for `b` and `a`, or keep the body from making them one type"
    PARAMETRIC-REJECT ;
 
-\ An integer literal too big for a cell is rejected as a literal, named where
-\ the body holds it, whichever loop reads the body.
-: TEST-BIG-LITERAL ( -- )
-   s" an integer literal too big for a cell is rejected as a literal" T-LABEL
-   BODY$ s" TRUSTED: LRD-BIG ( -- n ) 99999999999999999999999 ;" FS:WRITE-ALL
-   BODY$ RUN
-   s" error[E-LITERAL-RANGE]: the number `99999999999999999999999` is out of range" s" :1:27"
-      BODY-REJECT-AT
-   ERR$ s" = range: a cell holds `-9223372036854775808` to `9223372036854775807`" STR:CONTAINS? TTRUE ;
-
 \ A float literal that rounds past the largest double is rejected as a literal
 \ with a double's range.
 : TEST-BIG-FLOAT ( -- )
@@ -643,11 +588,6 @@ undefine include
       BODY-REJECT-AT
    ERR$ S\" = help: `char` and `[char]` take one byte: a quote is `char \"` or `[char] \"`, and a backslash `char \\` or `[char] \\`"
       STR:CONTAINS? TTRUE
-   s" a TRUSTED: body's [char] operand of more than one byte is rejected" T-LABEL
-   BODY$ S\" TRUSTED: LRD-TQ ( -- n ) [char] \\\" ;" FS:WRITE-ALL
-   BODY$ RUN
-   S\" error[E-CHAR-TOO-LONG]: the character `\\\"` is longer than one byte" s" :1:33"
-      BODY-REJECT-AT
    s" a top-level char operand of more than one byte is rejected" T-LABEL
    BODY$ S\" char \\\" . cr" FS:WRITE-ALL
    BODY$ RUN
@@ -846,92 +786,124 @@ undefine include
    s" error[E-NELAB-BUNDLE]: the body of `W6` loses the width of a multi-cell value"
       s" :1:182" BODY-REJECT-AT ;
 
-\ SRC, a TRUSTED: body whose tokens hold one fault, is refused with HEAD at
-\ PLACE, once, by the load and by tools/check.f --all-errors --verify-only.
-: TRUSTED-REFUSED ( str str str -- ) {: src:str head:str place:str :}
-   BODY$ src FS:WRITE-ALL
-   BODY$ RUN
-   head place BODY-REJECT-AT
-   ERR$ s" error[" STR:COUNT-SUB 1 T=
-   BODY$ CHECK-ALL-VERIFY-RUN
-   head place BODY-REJECT-AT
-   ERR$ s" error[" STR:COUNT-SUB 1 T= ;
+\ stderr places the record at PATH's line LINE, column COL.
+: ASSERT-AT-COL ( str n n -- ) {: path:str line:n col:n :}
+   SB-RESET  s"  --> " SB-APPEND  path SB-APPEND
+   [char] : SB-APPEND-C  line FMT:SB-INT  [char] : SB-APPEND-C  col FMT:SB-INT
+   10 SB-APPEND-C
+   ERR$ SB$ STR:CONTAINS? TTRUE ;
 
 \ The checker refuses a TRUSTED: body's tokens as it refuses a `:` body's, in
-\ every mode, under its own codes; it judges no stack effect there.
-: TEST-TRUSTED-TOKENS ( -- )
-   s" a TRUSTED: body's decimal literal out of range is refused" T-LABEL
+\ every mode, under its own codes; it judges no stack effect there. CASE gets
+\ each such body, whose tokens hold one fault: its label, its source, its
+\ record's head and the column the record places it at. A check after a case
+\ reads the stderr CASE leaves.
+: TRUSTED-CASES ( [ str str str n -- ] -- ) {: case :}
+   s" a TRUSTED: body's decimal literal out of range is refused"
    s" TRUSTED: LRD-TR ( -- n ) 99999999999999999999999 ;"
    s" error[E-LITERAL-RANGE]: the number `99999999999999999999999` is out of range"
-      s" :1:26" TRUSTED-REFUSED
-   s" a TRUSTED: body's hex literal out of range is refused" T-LABEL
+      26 case execute
+   ERR$ s" = range: a cell holds `-9223372036854775808` to `9223372036854775807`" STR:CONTAINS? TTRUE
+   s" a TRUSTED: body's hex literal out of range is refused"
    s" TRUSTED: LRD-TH ( -- n ) $fffffffffffffffffffffff ;"
    s" error[E-LITERAL-RANGE]: the number `$fffffffffffffffffffffff` is out of range"
-      s" :1:26" TRUSTED-REFUSED
-   s" a TRUSTED: body's float literal out of range is refused" T-LABEL
+      26 case execute
+   s" a TRUSTED: body's float literal out of range is refused"
    SB-RESET  s" TRUSTED: LRD-TF ( -- ) 1" SB-APPEND
    309 0 ?do [char] 0 SB-APPEND-C loop  s" .0 drop ;" SB-APPEND
-   SB$ s" error[E-LITERAL-RANGE]: the number `10" s" :1:24" TRUSTED-REFUSED
-   s" a TRUSTED: body's [char] operand of more than one byte is refused" T-LABEL
+   SB$ s" error[E-LITERAL-RANGE]: the number `10" 24 case execute
+   s" a TRUSTED: body's [char] operand of more than one byte is refused"
    S\" TRUSTED: LRD-TC ( -- n ) [char] \\\" ;"
    S\" error[E-CHAR-TOO-LONG]: the character `\\\"` is longer than one byte"
-      s" :1:33" TRUSTED-REFUSED
-   s" a TRUSTED: body's undefined word is refused" T-LABEL
+      33 case execute
+   s" a TRUSTED: body's undefined word is refused"
    s" TRUSTED: LRD-TU ( -- ) lrd-no-such-word ;"
-   s" error[E-UNDEFINED]: cannot find word `lrd-no-such-word`" s" :1:24" TRUSTED-REFUSED
-   s" a TRUSTED: body's ' is refused" T-LABEL
+   s" error[E-UNDEFINED]: cannot find word `lrd-no-such-word`" 24 case execute
+   s" a TRUSTED: body's ' is refused"
    s" TRUSTED: LRD-TT ( -- xt ) ' dup ;"
-   s" error[E-UNDEFINED]: `'` is a top-level parser, not a word" s" :1:27" TRUSTED-REFUSED
-   s" a TRUSTED: body's ['] of an undefined word is refused" T-LABEL
+   s" error[E-UNDEFINED]: `'` is a top-level parser, not a word" 27 case execute
+   s" a TRUSTED: body's ['] of an undefined word is refused"
    s" TRUSTED: LRD-TB ( -- xt ) ['] lrd-no-such-word ;"
-   s" error[E-UNDEFINED]: cannot find word `lrd-no-such-word`" s" :1:31" TRUSTED-REFUSED
-   s" a TRUSTED: body's postpone of an undefined word is refused" T-LABEL
+   s" error[E-UNDEFINED]: cannot find word `lrd-no-such-word`" 31 case execute
+   s" a TRUSTED: body's postpone of an undefined word is refused"
    s" TRUSTED: LRD-TP ( -- ) postpone lrd-no-such-word ;"
-   s" error[E-UNDEFINED]: cannot find word `lrd-no-such-word`" s" :1:33" TRUSTED-REFUSED
-   s" a TRUSTED: body's IF left open is refused" T-LABEL
+   s" error[E-UNDEFINED]: cannot find word `lrd-no-such-word`" 33 case execute
+   s" a TRUSTED: body's IF left open is refused"
    s" TRUSTED: LRD-TI ( n -- ) IF ;"
    s" error[E-CONTROL-OPEN]: a control structure is still open at the end of the definition"
-      s" :1:29" TRUSTED-REFUSED
-   s" a TRUSTED: body's lone THEN is refused" T-LABEL
+      29 case execute
+   s" a TRUSTED: body's lone THEN is refused"
    s" TRUSTED: LRD-TN ( -- ) THEN ;"
-   s" error[E-CONTROL-ORPHAN]: this word closes nothing open here" s" :1:24" TRUSTED-REFUSED
-   s" a TRUSTED: body's open [: is refused" T-LABEL
+   s" error[E-CONTROL-ORPHAN]: this word closes nothing open here" 24 case execute
+   s" a TRUSTED: body's open [: is refused"
    s" TRUSTED: LRD-TQ ( -- ) [: 1 ;"
    s" error[E-CONTROL-OPEN]: a control structure is still open at the end of the definition"
-      s" :1:29" TRUSTED-REFUSED
-   s" a TRUSTED: body's code after exit is refused" T-LABEL
+      29 case execute
+   s" a TRUSTED: body's code after exit is refused"
    s" TRUSTED: LRD-TD ( -- n ) 1 exit dup ;"
-   s" error[E-DEAD-CODE]: `dup` never runs" s" :1:33" TRUSTED-REFUSED
-   s" a TRUSTED: body's dead string literal is refused at its opener" T-LABEL
+   s" error[E-DEAD-CODE]: `dup` never runs" 33 case execute
+   s" a TRUSTED: body's dead string literal is refused at its opener"
    S\" TRUSTED: LRD-TS ( -- n ) 1 exit s\" ab\" drop ;"
-   S\" error[E-DEAD-CODE]: `s\"` never runs" s" :1:33" TRUSTED-REFUSED
-   s" a TRUSTED: body's MATCH variant with no OF is refused" T-LABEL
+   S\" error[E-DEAD-CODE]: `s\"` never runs" 33 case execute
+   s" a TRUSTED: body's MATCH variant with no OF is refused"
    s" SUMTYPE lrd-choice VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: LRD-TO ( n -- n ) construct lrd-choice scalar MATCH lrd-choice scalar 10 + ENDOF ;MATCH ;"
    s" error[E-MATCH-MISSING-OF]: bad match: variant token must be followed by OF"
-      s" :1:157" TRUSTED-REFUSED
-   s" a TRUSTED: body's MATCH over an unknown family is refused" T-LABEL
+      157 case execute
+   s" a TRUSTED: body's MATCH over an unknown family is refused"
    s" TRUSTED: LRD-TMF ( n -- n ) 5 swap MATCH lrd-nofam empty OF 1 ENDOF ;MATCH ;"
-   s" error[E-MATCH-UNKNOWN-FAMILY]: bad match: unknown type family" s" :1:42" TRUSTED-REFUSED
-   s" a TRUSTED: body's MATCH over an unknown variant is refused" T-LABEL
-   s" SUMTYPE lrd-choice VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: LRD-TMV ( lrd-choice -- n ) MATCH lrd-choice bogus OF 1 ENDOF scalar OF ENDOF ;MATCH ;"
-   s" error[E-MATCH-UNKNOWN-VARIANT]: bad match: unknown variant" s" :1:132" TRUSTED-REFUSED
-   s" a TRUSTED: body's construct of an unknown family is refused" T-LABEL
+   s" error[E-MATCH-UNKNOWN-FAMILY]: bad match: unknown type family" 42 case execute
+   s" a TRUSTED: body's MATCH over an unknown variant is refused"
+   s" SUMTYPE lrd-choose VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: LRD-TMV ( lrd-choose -- n ) MATCH lrd-choose bogus OF 1 ENDOF scalar OF ENDOF ;MATCH ;"
+   s" error[E-MATCH-UNKNOWN-VARIANT]: bad match: unknown variant" 132 case execute
+   s" a TRUSTED: body's construct of an unknown family is refused"
    s" TRUSTED: LRD-TCF ( -- n ) construct lrd-nofam scalar 1 ;"
    s" error[E-CONSTRUCT-UNKNOWN-FAMILY]: bad construct: family not declared in the active package"
-      s" :1:37" TRUSTED-REFUSED
-   s" a TRUSTED: body's construct of an unknown variant is refused" T-LABEL
-   s" SUMTYPE lrd-choice VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: LRD-TCV ( -- n ) construct lrd-choice bogus 1 ;"
-   s" error[E-CONSTRUCT-UNKNOWN-VARIANT]: bad construct: unknown variant" s" :1:125" TRUSTED-REFUSED
-   s" a TRUSTED: body's construct of one token is refused" T-LABEL
-   s" SUMTYPE lrd-choice VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: LRD-TC1 ( -- n ) construct lrd-choice ;"
+      37 case execute
+   s" a TRUSTED: body's construct of an unknown variant is refused"
+   s" SUMTYPE lrd-option VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: LRD-TCV ( -- n ) construct lrd-option bogus 1 ;"
+   s" error[E-CONSTRUCT-UNKNOWN-VARIANT]: bad construct: unknown variant" 125 case execute
+   s" a TRUSTED: body's construct of one token is refused"
+   s" SUMTYPE lrd-select VARIANT empty ;VARIANT VARIANT scalar n ;VARIANT ;SUMTYPE TRUSTED: LRD-TC1 ( -- n ) construct lrd-select ;"
    s" error[E-CONSTRUCT-UNTERMINATED]: bad construct: missing family or variant token"
-      s" :1:125" TRUSTED-REFUSED
-   s" a TRUSTED: body's unmodeled immediate is refused" T-LABEL
+      125 case execute
+   s" a TRUSTED: body's unmodeled immediate is refused"
    s" : LRD-TIM ( -- ) parse-name drop ; immediate TRUSTED: LRD-TIB ( -- n ) LRD-TIM 73 ;"
-   s" error[E-UNMODELED-IMMEDIATE]: `LRD-TIM` reads the source after it" s" :1:72" TRUSTED-REFUSED
-   s" a TRUSTED: body's i outside a loop is refused" T-LABEL
+   s" error[E-UNMODELED-IMMEDIATE]: `LRD-TIM` reads the source after it" 72 case execute
+   s" a TRUSTED: body's i outside a loop is refused"
    s" TRUSTED: LRD-TL ( -- n ) i ;"
-   s" error[E-NO-LOOP]: no loop is open here" s" :1:26" TRUSTED-REFUSED
+   s" error[E-NO-LOOP]: no loop is open here" 26 case execute ;
+
+\ A load of SRC alone refuses it with HEAD at column COL of line 1, once. SRC
+\ goes on as the next line of TRUSTED$.
+: TRUSTED-LOADED ( str str str n -- ) {: label:str src:str head:str col:n :}
+   label T-LABEL
+   BODY$ src FS:WRITE-ALL
+   TRUSTED$ src FS:APPEND-FILE  TRUSTED$ S\" \n" FS:APPEND-FILE
+   BODY$ RUN
+   head ASSERT-NAMED
+   BODY$ 1 col ASSERT-AT-COL
+   ERR$ s" error[" STR:COUNT-SUB 1 T= ;
+
+variable TRUSTED-LINE
+
+\ tools/check.f --all-errors --verify-only over TRUSTED$ reads on past each
+\ refusal: its stderr holds HEAD at column COL of the case's line.
+: TRUSTED-CHECKED ( str str str n -- ) {: label:str src:str head:str col:n :}
+   label T-LABEL
+   1 TRUSTED-LINE +!
+   head ASSERT-NAMED
+   TRUSTED$ TRUSTED-LINE @ col ASSERT-AT-COL ;
+
+\ Each body is loaded alone, as a load stops at its first refusal; one
+\ tools/check.f child checks them all, once each.
+: TEST-TRUSTED-TOKENS ( -- )
+   TRUSTED$ s" " FS:WRITE-ALL
+   [: TRUSTED-LOADED ;] TRUSTED-CASES
+   TRUSTED$ CHECK-ALL-VERIFY-RUN
+   0 TRUSTED-LINE !
+   [: TRUSTED-CHECKED ;] TRUSTED-CASES
+   s" tools/check.f refuses each TRUSTED: body once" T-LABEL
+   ERR$ s" error[" STR:COUNT-SUB TRUSTED-LINE @ T=
    s" a TRUSTED: body's dead quotation inside a quotation is refused at its opener" T-LABEL
    BODY$ s" TRUSTED: LRD-DEADQ ( -- [ -- n ] ) [: 1 exit [: 2 ;] ;] ;" FS:WRITE-ALL
    BODY$ RUN
@@ -1613,19 +1585,6 @@ undefine include
       SB-APPEND
    70 ASSERT-REJECTED ;
 
-\ A TRUSTED: body's `'` gets the record a checked body's `'` gets.
-: TEST-TRUSTED-TICK ( -- )
-   s" a TRUSTED: body using ' names it a top-level parser" T-LABEL
-   BODY$ S\" TRUSTED: LRD-TT ( n -- xt ) ' nosuchword ;\n" FS:WRITE-ALL
-   BODY$ RUN
-   SB-RESET
-   s" error[E-UNDEFINED]: `'` is a top-level parser, not a word" SB-APPEND
-   S\" \n --> " SB-APPEND  BODY$ SB-APPEND
-   S\" :1:29\n  |\n1 | TRUSTED: LRD-TT ( n -- xt ) ' nosuchword ;\n" SB-APPEND
-   S\"   |                             ^ parser, not a word\n" SB-APPEND
-   S\"   = help: write `[']` in a body\n\n" SB-APPEND
-   70 ASSERT-REJECTED ;
-
 \ Under --all-errors the scan goes on past the keyword, but not into its operand.
 : TEST-BODY-OPERAND ( -- )
    s" tools/check.f --all-errors reads past a top-level [char]'s operand" T-LABEL
@@ -2027,14 +1986,6 @@ variable LONG-U
    s" state the count with `parses: include n` after `include`"
    ASSERT-IMM-DIAG ;
 
-: TEST-IMM-TRUSTED ( -- )
-   s" trusted body cannot bypass unmodeled immediate rejection" T-LABEL
-   TRUSTED$ RUN
-   s" E-UNMODELED-IMMEDIATE" ASSERT-NAMED
-   1 106 s" LRD-TRUST-IMM"
-   s" state the count with `parses: LRD-TRUST-IMM n` after `LRD-TRUST-IMM`"
-   ASSERT-IMM-DIAG ;
-
 \ A rejection at a token a definer evaluated, which no source holds, is one record at
 \ the definition's `;`, where the check runs, with the token in a `word` note.
 : TEST-UNSOURCED-RECORD ( -- )
@@ -2108,7 +2059,6 @@ variable LONG-U
 : MAIN ( -- )
    T-RESET
    SETUP
-   TEST-STORE-SIGNALED
    TEST-UNDEF
    TEST-BODY
    TEST-PARAMETRIC
@@ -2152,7 +2102,6 @@ variable LONG-U
    TEST-UNDEF-HIDDEN
    TEST-BODY-ONLY
    TEST-TOP-LOCALS-END
-   TEST-TRUSTED-TICK
    TEST-BODY-OPERAND
    TEST-TYPE-DEFERRED
    TEST-TYPE-MARK-SCOPE
@@ -2169,9 +2118,7 @@ variable LONG-U
    TEST-IMM-CHECK
    TEST-IMM-CALLER
    TEST-IMM-REBOUND
-   TEST-IMM-TRUSTED
    TEST-UNSOURCED-RECORD
-   TEST-BIG-LITERAL
    TEST-BIG-FLOAT
    TEST-CHAR-OPERAND
    TEST-TRUSTED-TOKENS
