@@ -618,8 +618,6 @@ CAST: >REMOTE ( n -- ^remote )
    [: dev ino FILE-MAP dup NULL-PTR <> if
          dup COMMITTED-END @ GROW 1 over MAP-PINS +! dup MAP ! MAP-NEWEST @ EXTENT !
       else drop then ;] GATED ;
-\ TAKE-MAP for OPEN-READ's reader, which has no database to keep its map.
-: PIN-OWN ( -- ) TAKE-MAP ;
 \ Page id's kinds byte, NULL-PTR past COMMITTED-END or where no map covers
 \ it; the first call attaches the handle, and an id past EXTENT REACHes.
 : KIND-AT ( n -- ^u8 ) {: id:n :}
@@ -1869,11 +1867,6 @@ private
    [: OPEN-ROOT ;] catch {: code:n :}
    code 0<> if DROP-DATA code throw then ;
 \ END LEAN GENERATED OPEN-READ-MODE
-\ BEGIN LEAN GENERATED OPEN-READ
-: OPEN-READ ( str str -- ) OPEN-READ-MODE
-   ['] PIN-OWN catch {: code:n :}
-   code 0<> if DROP-DATA code throw then ;
-\ END LEAN GENERATED OPEN-READ
 
 public
 \ BEGIN LEAN GENERATED CLOSE
@@ -2129,7 +2122,7 @@ public
 \ BEGIN LEAN GENERATED WITH-READ
 : WITH-READ ( R ^u8 str str [ R -- S ] -- S )
    {: handle:^u8 pages:str root:str body :}
-   handle [: pages root OPEN-READ body ['] CLOSE finally ;] WITH-HANDLE ;
+   handle [: pages root OPEN-READ-MODE body ['] CLOSE finally ;] WITH-HANDLE ;
 \ END LEAN GENERATED WITH-READ
 \ BEGIN LEAN GENERATED WITH-WRITER
 : WITH-WRITER ( R ^u8 str str [ R -- S ] -- S )
