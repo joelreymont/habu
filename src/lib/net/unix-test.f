@@ -187,6 +187,7 @@ HB-TARGET-WINDOWS? [if]
 
 : T-EMPTY ( -- )
    s" an empty path answers ENOENT and binds no abstract name" T-LABEL
+   s" " UNIX:PATH-ERRNO ENOENT T=
    s" " UNIX:BIND BIND-ERRNO ENOENT T=
    s" " UNIX:CONNECT CONNECT-ERRNO ENOENT T= ;
 
@@ -232,10 +233,12 @@ HB-TARGET-WINDOWS? [if]
 : T-LONG ( -- )
    s" a path that fills sun_path binds" T-LABEL
    SOCKADDR-BYTES 3 - LONG-PATH!
+   PATH$ UNIX:PATH-ERRNO 0 T=
    PATH$ UNIX:BIND BIND-ERRNO 0 T=
    PATH$ FS:REMOVE-FILE
-   s" one byte longer answers ENAMETOOLONG to BIND and CONNECT" T-LABEL
+   s" one byte longer answers ENAMETOOLONG to PATH-ERRNO, BIND and CONNECT" T-LABEL
    SOCKADDR-BYTES 2 - LONG-PATH!
+   PATH$ UNIX:PATH-ERRNO ENAMETOOLONG T=
    PATH$ UNIX:BIND BIND-ERRNO ENAMETOOLONG T=
    PATH$ UNIX:CONNECT CONNECT-ERRNO ENAMETOOLONG T=
    s" and made no file" T-LABEL
@@ -243,7 +246,8 @@ HB-TARGET-WINDOWS? [if]
 
 
 : T-NUL ( -- )
-   s" a path holding a NUL answers EINVAL to BIND and CONNECT" T-LABEL
+   s" a path holding a NUL answers EINVAL to PATH-ERRNO, BIND and CONNECT" T-LABEL
+   s\" unix\znul" UNIX:PATH-ERRNO EINVAL T=
    s\" unix\znul" UNIX:BIND BIND-ERRNO EINVAL T=
    s\" unix\znul" UNIX:CONNECT CONNECT-ERRNO EINVAL T= ;
 

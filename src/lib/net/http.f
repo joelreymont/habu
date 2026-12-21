@@ -1145,7 +1145,6 @@ $180 constant LOCK-MODE
 EXPORT UNIX:ENOENT
 EXPORT UNIX:EADDRINUSE
 EXPORT UNIX:ECONNREFUSED
-EXPORT UNIX:PATH-ERRNO
 
 
 \ The socket's path with its parent resolved, which every call on the socket
@@ -1390,11 +1389,11 @@ HB-TARGET-WINDOWS? [if]
 \ A path PATH-ERRNO, DIRECTORY-NAME? or SAFE-DIRS rejects leaves no lock file;
 \ the lock, bind and chmod to 0666 before listen take the resolved path.
 : OPEN-UNIX ( str -- ) {: path:str :}
-   path PATH-ERRNO {: refused:n :}
+   path UNIX:PATH-ERRNO {: refused:n :}
    refused 0<> if refused path s" bind to" REPORT-UNIX then
    path DIRECTORY-NAME? if path NOT-NAMED then
    path RESOLVE-UNIX
-   REAL$ PATH-ERRNO {: long:n :}
+   REAL$ UNIX:PATH-ERRNO {: long:n :}
    long 0<> if
       long s" bind to"
       [: REAL$ LOG:TEXT+ s" , the resolved path of " LOG:TEXT+ path LOG:TEXT+ ;]

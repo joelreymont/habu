@@ -101,15 +101,6 @@ CRED-BYTES TASK:+USERS CRED-SLOT u8
    loop false ;
 
 
-\ The errno a path answers before any socket call, 0 for none. An empty
-\ path would be Linux's abstract name of no bytes.
-: PATH-ERRNO ( str -- n ) {: path:str :}
-   path STR:LEN 0= if ENOENT exit then
-   path FITS? 0= if ENAMETOOLONG exit then
-   path NUL? if EINVAL exit then
-   0 ;
-
-
 : SOCKET-RAW ( -- n )
    AF-UNIX OS-SOCKET:STREAM-TYPE 0 OS-SOCKET:SOCKET ;
 
@@ -158,6 +149,15 @@ CRED-BYTES TASK:+USERS CRED-SLOT u8
 
 
 public
+
+
+\ The errno a path answers before any socket call, 0 for none. An empty
+\ path would be Linux's abstract name of no bytes.
+: PATH-ERRNO ( str -- n ) {: path:str :}
+   path STR:LEN 0= if ENOENT exit then
+   path FITS? 0= if ENAMETOOLONG exit then
+   path NUL? if EINVAL exit then
+   0 ;
 
 
 \ A socket bound at the path, which TCP4:LISTEN makes a listener; the caller
