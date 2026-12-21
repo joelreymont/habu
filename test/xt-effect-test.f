@@ -211,11 +211,27 @@ create XE-EMPTY 1 allot
    XE-ERR$ s" XEU-NOSUCH" STR:CONTAINS? TTRUE ;
 
 \ ---- fact words in a quotation type -------------------------------------------
-\ Each program runs in its own child: a rejection ends its load.
+\ Each program is written to cand.f and loaded in this process under catch, its
+\ rejection captured, so the record names its place in cand.f as a child's did.
+\ It loads at top level, as a child's file does, which a load begun inside this
+\ package is not: XE-MAIN runs after ;package. A load that ends throws XE-LOADED,
+\ so the text that ran it fails either way and gives back every name the program
+\ made; the next program meets none.
+1 constant XE-LOADED
+public
+: XE-LOAD-FILE ( -- ) XE-CHILD included  XE-LOADED throw ;
+private
+
+: XE-LOAD-RUN ( -- ) s" XT-EFFECT-TEST:XE-LOAD-FILE" evaluate-closed ;
+
+\ The code loading src throws: XE-LOADED when it loads.
+: XE-LOAD ( str -- n )
+   XE-CHILD swap FS:WRITE-ALL
+   REJECTION:CAPTURE  ['] XE-LOAD-RUN catch  REJECTION:BUFFER-OFF ;
+
 : XE-FACT-REJECTED ( str str -- ) {: src:str want:str :}
-   src XE-RUN
-   XE-EXITED @ TTRUE  XE-RC @ 70 T=
-   XE-ERR$ want STR:CONTAINS? TTRUE ;
+   src XE-LOAD 70 T=
+   REJECTION:BUFFER$ want STR:CONTAINS? TTRUE ;
 
 : XE-FACT-WORDS ( -- )
    s" a fact word is stated once" T-LABEL
@@ -275,8 +291,7 @@ create XE-EMPTY 1 allot
    SB-RESET  s" defer DE ( -- renders | )" XE-LINE
    SB$ s" does not parse" XE-FACT-REJECTED ;
 
-: XE-FACT-ACCEPTED ( str -- )
-   XE-RUN  XE-EXITED @ TTRUE  XE-RC @ 0 T= ;
+: XE-FACT-ACCEPTED ( str -- ) XE-LOAD XE-LOADED T= ;
 
 \ A quotation kept in a slot has only the facts the slot's type states; one a
 \ callee only runs charges the caller.
@@ -286,7 +301,7 @@ create XE-EMPTY 1 allot
    S\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" XE-LINE
    s" TYPED-VARIABLE XV [ -- ]" XE-LINE  s" : S ( -- ) ['] EVC XV ! ;" XE-LINE
    SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
-   XE-ERR$ s" state `renders`" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" state `renders`" STR:CONTAINS? TTRUE
    s" a declared output keeps only a quotation its type states the facts of" T-LABEL
    SB-RESET
    S\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" XE-LINE
@@ -323,7 +338,7 @@ create XE-EMPTY 1 allot
    s" : W ( ^[ [ -- ] -- ] -- ) ['] KEEPD swap ! ;" XE-LINE
    s" : P ( -- ) C W ;" XE-LINE
    SB$ s" E-MISMATCH" XE-FACT-REJECTED
-   XE-ERR$ s" : P ( -- ) C W ;" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" : P ( -- ) C W ;" STR:CONTAINS? TTRUE
    s" a join meets its branches' quotation inputs: a quotation that does more than the kept input states is rejected where it is passed" T-LABEL
    SB-RESET
    S\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" XE-LINE
@@ -331,7 +346,7 @@ create XE-EMPTY 1 allot
    s" : K2 ( [ -- renders ] -- ) execute ;" XE-LINE
    s" : JN ( bool -- ) ['] EVC swap if ['] K2 else ['] K1 then execute ;" XE-LINE
    SB$ s" E-MISMATCH" XE-FACT-REJECTED
-   XE-ERR$ s" does more than the type that keeps it states" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" does more than the type that keeps it states" STR:CONTAINS? TTRUE
    s" a join meets its branches' quotation inputs in either branch order" T-LABEL
    SB-RESET
    S\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" XE-LINE
@@ -339,7 +354,7 @@ create XE-EMPTY 1 allot
    s" : K2 ( [ -- renders ] -- ) execute ;" XE-LINE
    s" : JN ( bool -- ) ['] EVC swap if ['] K1 else ['] K2 then execute ;" XE-LINE
    SB$ s" E-MISMATCH" XE-FACT-REJECTED
-   XE-ERR$ s" does more than the type that keeps it states" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" does more than the type that keeps it states" STR:CONTAINS? TTRUE
    s" a word compile, keeps states no facts" T-LABEL
    SB-RESET
    s" : V ( -- ) parse-name drop ;" XE-LINE  s" : C ( -- ) ['] V compile, ;" XE-LINE
@@ -348,17 +363,17 @@ create XE-EMPTY 1 allot
    SB-RESET
    S\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" XE-LINE
    s" TYPED-VARIABLE XR [ -- renders ]" XE-LINE  s" : S2 ( -- ) ['] EVC XR ! ;" XE-LINE
-   SB$ XE-RUN  XE-EXITED @ TTRUE  XE-RC @ 0 T=
+   SB$ XE-FACT-ACCEPTED
    s" a defer whose effect states the facts keeps the quotation" T-LABEL
    SB-RESET
    S\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" XE-LINE
    s" defer DR ( -- renders )" XE-LINE  s" : IR ( -- ) ['] EVC is DR ;" XE-LINE
-   SB$ XE-RUN  XE-EXITED @ TTRUE  XE-RC @ 0 T=
+   SB$ XE-FACT-ACCEPTED
    s" a parameter the callee only runs takes any quotation" T-LABEL
    SB-RESET
    S\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" XE-LINE
    s" : A ( [ -- ] -- ) execute ;" XE-LINE  s" : R ( -- ) ['] EVC A ;" XE-LINE
-   SB$ XE-RUN  XE-EXITED @ TTRUE  XE-RC @ 0 T=
+   SB$ XE-FACT-ACCEPTED
    s" an unsigned word that returns a throwing quotation loads" T-LABEL
    SB-RESET
    s" : T ( n -- n ) drop 7 throw ;" XE-LINE  s" : MK [: T ;] ;" XE-LINE
@@ -454,9 +469,9 @@ create XE-EMPTY 1 allot
    SB-RESET  s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
    s" : L ( n -- ) [: drop ;] begin dup XV ! drop [: create , ;] over 0 > until 2drop ;" XE-LINE
    SB$ s" E-LOOP-CARRIED" XE-FACT-REJECTED
-   XE-ERR$ s" does more than the one the loop started with" STR:CONTAINS? TTRUE
-   XE-ERR$ s" cand.f:2:69" STR:CONTAINS? TTRUE
-   XE-ERR$ s" whose type states `creates`" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" does more than the one the loop started with" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" cand.f:2:69" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" whose type states `creates`" STR:CONTAINS? TTRUE
    s" a loop that runs the quotation it carries does what that one does" T-LABEL
    SB-RESET  s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
    s" : L ( n -- ) [: drop ;] begin 5 over execute drop [: create , ;] over 0 > until 2drop ;" XE-LINE
@@ -479,7 +494,7 @@ create XE-EMPTY 1 allot
    s" : L ( n -- ) [: ;] swap 0 ?do dup execute drop [: 5 throw ;] loop drop ;" XE-LINE
    s" : M ( n -- n ) [: drop 2 L BUF ;] catch drop @ ;" XE-LINE
    SB$ s" E-STALE-READ" XE-FACT-REJECTED
-   XE-ERR$ s" cand.f:3:46" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" cand.f:3:46" STR:CONTAINS? TTRUE
    s" a loop carries on the return stack a quotation that returns one that may throw" T-LABEL
    SB-RESET  s" variable BUF  variable BUF2  variable FL" XE-LINE
    s" : L ( n -- ) [: [: dup @ drop ;] FL @ if 5 throw then ;] >r 0 ?do r@ execute BUF swap catch drop @ . r> drop [: [: drop BUF2 5 throw ;] FL @ if 5 throw then ;] >r loop r> drop ;" XE-LINE
@@ -489,7 +504,8 @@ create XE-EMPTY 1 allot
    s" : VISIT ( n [ n -- ] -- [ n -- ] ) tuck execute ;" XE-LINE
    s" : SUM ( n -- ) 0 TOTAL !  [: TOTAL +! ;] swap 0 ?do i swap VISIT loop drop ;" XE-LINE
    s" 5 SUM TOTAL @ ." XE-LINE
-   SB$ XE-FACT-ACCEPTED
+   \ A child runs this program: the case reads what it prints.
+   SB$ XE-RUN  XE-EXITED @ TTRUE  XE-RC @ 0 T=
    XE-OUT$ s" 10" STR:CONTAINS? TTRUE
    s" a loop carries a quotation that does no more than its start's" T-LABEL
    SB-RESET  s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
@@ -503,7 +519,7 @@ create XE-EMPTY 1 allot
    SB-RESET  s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
    s" : GT: ( n -- ) create 0 , [: drop ;] begin dup XV ! drop [: recurse ;] over 0 > until 2drop ;" XE-LINE
    SB$ s" E-LOOP-CARRIED" XE-FACT-REJECTED
-   XE-ERR$ s" cand.f:2:81" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" cand.f:2:81" STR:CONTAINS? TTRUE
    s" a loop whose start's type states the definition's facts carries a quotation that recurses" T-LABEL
    SB-RESET  s" TYPED-VARIABLE XV [ n -- parses creates ]" XE-LINE
    s" : GT: ( n -- ) create 0 , XV @ begin dup XV ! drop [: recurse ;] over 0 > until 2drop ;" XE-LINE
@@ -519,8 +535,8 @@ create XE-EMPTY 1 allot
    s" TYPED-VARIABLE FL bool" XE-LINE  s" defer RW ( -- renders )" XE-LINE
    s" : R ( -- ) [: T2 ;] begin FL @ while drop [: T1 ;] repeat ['] RW swap execute ;" XE-LINE
    SB$ s" E-MISMATCH" XE-FACT-REJECTED
-   XE-ERR$ s" does more than the type that keeps it states" STR:CONTAINS? TTRUE
-   XE-ERR$ s" cand.f:7:71" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" does more than the type that keeps it states" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" cand.f:7:71" STR:CONTAINS? TTRUE
    s" a loop's carried quotation takes no more than its head is handed" T-LABEL
    SB-RESET
    s" TYPED-VARIABLE K1 [ -- ]" XE-LINE  s" TYPED-VARIABLE K2 [ -- renders ]" XE-LINE
@@ -563,15 +579,15 @@ create XE-EMPTY 1 allot
    SB-RESET  s" TYPED-VARIABLE XJ [ -- ]" XE-LINE
    s" : Z ( n -- ) {: x:n :} [: drop ;] 3 0 do [: x drop ;] over execute drop [: XJ ! ;] loop drop ;" XE-LINE
    SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
-   XE-ERR$ s" cand.f:2:84" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" cand.f:2:84" STR:CONTAINS? TTRUE
    SB-RESET  s" TYPED-VARIABLE XJ [ -- ]" XE-LINE
    s" : Z ( n -- ) {: x:n :} [: drop ;] begin [: x drop ;] over execute drop [: XJ ! ;] x 0 > until drop ;" XE-LINE
    SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
-   XE-ERR$ s" cand.f:2:89" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" cand.f:2:89" STR:CONTAINS? TTRUE
    SB-RESET  s" TYPED-VARIABLE K0 [ -- ]" XE-LINE
    s" : Z ( -- ) [: drop ;] 3 0 do [: parse-name drop ;] over execute drop [: K0 ! ;] loop drop ;" XE-LINE
    SB$ s" the type the loop started with hands this quotation a quotation its input type does not allow" XE-FACT-REJECTED
-   XE-ERR$ s" cand.f:2:81" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" cand.f:2:81" STR:CONTAINS? TTRUE
    s" a pass hands its head a reader the carried quotation drops or runs" T-LABEL
    SB-RESET
    s" : Z ( n -- ) {: x:n :} [: drop ;] 3 0 do [: x drop ;] over execute drop [: drop ;] loop drop ;" XE-LINE
@@ -618,7 +634,7 @@ create XE-EMPTY 1 allot
    s" : F ( a [ a -- ] a -- ) {: x f y :} FL @ if x else y then f execute ;" XE-LINE
    line XE-LINE
    SB$ s" E-MISMATCH" XE-FACT-REJECTED
-   XE-ERR$ pos STR:CONTAINS? TTRUE ;
+   REJECTION:BUFFER$ pos STR:CONTAINS? TTRUE ;
 
 \ Where two paths or two arguments of one type meet, the value has the facts of
 \ both; each quotation met, and whatever else holds it, keeps its own.
@@ -872,7 +888,7 @@ create XE-EMPTY 1 allot
    s" variable BUF" XE-LINE
    s" : M ( n -- n ) [: drop T BUF ;] catch drop @ ;" XE-LINE
    SB$ s" E-STALE-READ" XE-FACT-REJECTED
-   XE-ERR$ s" cand.f:3:44" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" cand.f:3:44" STR:CONTAINS? TTRUE
    s" a callback is judged with no tail a finished join left instantiable" T-LABEL
    SB-RESET
    s" TYPED-VARIABLE KV [ -- ]" XE-LINE
@@ -979,7 +995,7 @@ create XE-EMPTY 1 allot
    s" : U ( [ [ -- renders ] -- ] -- ) dup X0 ! X1 ! ;" XE-LINE
    s" : Z ( -- ) [: WR ;] U ;" XE-LINE
    SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
-   XE-ERR$ s" : Z ( -- ) [: WR ;] U ;" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" : Z ( -- ) [: WR ;] U ;" STR:CONTAINS? TTRUE
    s" an unsigned word handing a callee that runs it a quotation on its own return rows loads" T-LABEL
    SB-RESET
    s" : STOW ( [ -- | U -- U ] | U -- [ -- | U -- U ] | U ) ;" XE-LINE
@@ -1006,7 +1022,7 @@ create XE-EMPTY 1 allot
    s" : S ( -- ) [: K0 ! ;] X0 ! ;  : W over X0 ! swap PICK2 ;" XE-LINE
    s" : Z ( -- ) [: drop ;] X0 @ W [: RW ;] swap execute ;" XE-LINE
    SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
-   XE-ERR$ s" : Z ( -- ) [: drop ;] X0 @ W [: RW ;] swap execute ;" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" : Z ( -- ) [: drop ;] X0 @ W [: RW ;] swap execute ;" STR:CONTAINS? TTRUE
    s" a runner handing a factless quotation to an input stating renders is kept by a cell stating it" T-LABEL
    SB-RESET
    s" TYPED-VARIABLE Y1 [ [ [ -- renders ] -- ] -- ]" XE-LINE
@@ -1019,7 +1035,7 @@ create XE-EMPTY 1 allot
    s" TYPED-VARIABLE X0 [ [ -- ] -- ]" XE-LINE
    s" : U ( [ [ -- ] -- ] -- ) dup X0 ! [: drop ;] RECURSE ['] EVC swap execute ;" XE-LINE
    SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
-   XE-ERR$ s" ['] EVC swap execute ;" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" ['] EVC swap execute ;" STR:CONTAINS? TTRUE
    s" a hand to an inferred word's result reaches the argument it may return" T-LABEL
    SB-RESET
    s" defer RW ( -- renders )  TYPED-VARIABLE X0 [ [ -- ] -- ]  TYPED-VARIABLE K0 [ -- ]" XE-LINE
@@ -1053,7 +1069,7 @@ create XE-EMPTY 1 allot
 : XE-KEEP-RUN-REJECTED ( str -- )
    XE-KEEP-LINES  s" : Z ( -- ) [: K0 ! ;] H ;" XE-LINE
    SB$ s" hands it a quotation its input type does not allow" XE-FACT-REJECTED
-   XE-ERR$ s" : Z ( -- ) [: K0 ! ;] H ;" STR:CONTAINS? TTRUE ;
+   REJECTION:BUFFER$ s" : Z ( -- ) [: K0 ! ;] H ;" STR:CONTAINS? TTRUE ;
 
 \ A kept quotation does what each quotation its slot hands it and it only runs
 \ does, so the slot's type states those facts too; installing it charges nobody.
@@ -1062,12 +1078,12 @@ create XE-EMPTY 1 allot
    SB-RESET  XE-RUN-LINE  s" defer DX ( [ -- renders ] -- )" XE-LINE
    s" : INST ( -- ) [: RUN ;] is DX ;" XE-LINE
    SB$ s" state `renders`" XE-FACT-REJECTED
-   XE-ERR$ s" = note: it may run the `[ -- renders ]` the type that keeps it hands it" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" = note: it may run the `[ -- renders ]` the type that keeps it hands it" STR:CONTAINS? TTRUE
    s" a defer keeps a ticked runner only if its effect states what it runs" T-LABEL
    SB-RESET  XE-RUN-LINE  s" defer DX ( [ -- renders ] -- )" XE-LINE
    s" : INST ( -- ) ['] RUN is DX ;" XE-LINE
    SB$ s" state `renders`" XE-FACT-REJECTED
-   XE-ERR$ s" = found: [ [ -- ] -- renders ]" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" = found: [ [ -- ] -- renders ]" STR:CONTAINS? TTRUE
    s" a defer whose effect states what the runner runs keeps it" T-LABEL
    SB-RESET  XE-RUN-LINE  s" defer DX ( [ -- renders ] -- renders )" XE-LINE
    s" : INST ( -- ) [: RUN ;] is DX ;" XE-LINE
@@ -1142,7 +1158,7 @@ create XE-EMPTY 1 allot
    s" : RUNR ( [ -- renders ] -- ) execute ;" XE-LINE
    s" : Z ( -- ) [: ['] RUNR dup KT ! ['] RW swap execute ;] K0 ! ;" XE-LINE
    SB$ s" state `renders`" XE-FACT-REJECTED
-   XE-ERR$ s" : Z ( -- ) [: ['] RUNR dup KT ! ['] RW swap execute ;] K0 ! ;" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" : Z ( -- ) [: ['] RUNR dup KT ! ['] RW swap execute ;] K0 ! ;" STR:CONTAINS? TTRUE
    s" a quotation type inside a quotation type keeps what it is handed" T-LABEL
    SB-RESET
    S\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" XE-LINE
@@ -1150,7 +1166,7 @@ create XE-EMPTY 1 allot
    s" : W2R ( [ [ -- ] -- ] [ -- ] -- ) swap execute ;" XE-LINE
    s" : C7 ( -- ) [: KV ! ;] [: EVC ;] W2R ;" XE-LINE
    SB$ s" E-MISMATCH" XE-FACT-REJECTED
-   XE-ERR$ s" : C7 ( -- ) [: KV ! ;] [: EVC ;] W2R ;" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" : C7 ( -- ) [: KV ! ;] [: EVC ;] W2R ;" STR:CONTAINS? TTRUE
    s" a literal a cell keeps is handed what its own body takes, in any order" T-LABEL
    SB-RESET  s" TYPED-VARIABLE XK [ [ -- ] -- ]" XE-LINE
    s" : Z1 ( -- ) 5 {: x:n :} [: drop ;] dup XK ! [: x drop ;] swap execute ;" XE-LINE
@@ -1184,7 +1200,7 @@ create XE-EMPTY 1 allot
    s" TYPED-VARIABLE XN [ [ -- renders ] -- ]" XE-LINE
    s" : S ( -- ) [: RUN ;] dup SV ! XN ! ;" XE-LINE
    SB$ s" state `renders`" XE-FACT-REJECTED
-   XE-ERR$ s" : S ( -- ) [: RUN ;] dup SV ! XN ! ;" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" : S ( -- ) [: RUN ;] dup SV ! XN ! ;" STR:CONTAINS? TTRUE
    s" a keeping that hands its quotation more than its input type allows names that input" T-LABEL
    SB-RESET
    s" TYPED-VARIABLE KV [ -- ]" XE-LINE
@@ -1192,22 +1208,22 @@ create XE-EMPTY 1 allot
    s" : MKK2 ( -- [ [ -- ] -- ] ) [: KV ! ;] ;" XE-LINE
    s" : ST2 ( -- ) MKK2 SV ! ;" XE-LINE
    SB$ s" hands it a quotation its input type does not allow" XE-FACT-REJECTED
-   XE-ERR$ s" : ST2 ( -- ) MKK2 SV ! ;" STR:CONTAINS? TTRUE
-   XE-ERR$ s" state `renders` in the input `[ -- ]` of the quotation's type" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" : ST2 ( -- ) MKK2 SV ! ;" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" state `renders` in the input `[ -- ]` of the quotation's type" STR:CONTAINS? TTRUE
    s" a parameter kept with more than its input type allows is rejected in its own word" T-LABEL
    SB-RESET
    s" TYPED-VARIABLE KV [ -- ]" XE-LINE
    s" TYPED-VARIABLE SV [ [ -- renders ] -- renders ]" XE-LINE
    s" : ST3 ( [ [ -- ] -- ] -- ) SV ! ;" XE-LINE
    SB$ s" hands it a quotation its input type does not allow" XE-FACT-REJECTED
-   XE-ERR$ s" : ST3 ( [ [ -- ] -- ] -- ) SV ! ;" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" : ST3 ( [ [ -- ] -- ] -- ) SV ! ;" STR:CONTAINS? TTRUE
    s" a quotation that stores through the pointer it is handed does more than that pointer's type states" T-LABEL
    SB-RESET
    s" : PN ( -- ) parse-name drop ;" XE-LINE
    s" : W ( [ ^[ -- ] -- ] -- ) drop ;" XE-LINE
    s" : Z ( -- ) [: ['] PN swap ! ;] W ;" XE-LINE
    SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
-   XE-ERR$ s" : Z ( -- ) [: ['] PN swap ! ;] W ;" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" : Z ( -- ) [: ['] PN swap ! ;] W ;" STR:CONTAINS? TTRUE
    s" a signed word is saved with the facts its signature states" T-LABEL
    SB-RESET  XE-RUN-LINE
    S\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" XE-LINE
@@ -1215,7 +1231,7 @@ create XE-EMPTY 1 allot
    s" : K2 ( bool [ -- ] -- ) dup KV ! swap if drop [: EVC ;] then RUN ;" XE-LINE
    s" : C ( -- ) false ['] EVC K2 ;" XE-LINE
    SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
-   XE-ERR$ s" : C ( -- ) false ['] EVC K2 ;" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" : C ( -- ) false ['] EVC K2 ;" STR:CONTAINS? TTRUE
    s" a body's join still reaches its output" T-LABEL
    SB-RESET
    S\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" XE-LINE
@@ -1230,21 +1246,21 @@ create XE-EMPTY 1 allot
    s" : INST ( -- ) ['] MKK3 is DQ ;" XE-LINE
    s" : S1 ( -- ) DQ SV ! ;" XE-LINE
    SB$ s" hands it a quotation its input type does not allow" XE-FACT-REJECTED
-   XE-ERR$ s" : S1 ( -- ) DQ SV ! ;" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" : S1 ( -- ) DQ SV ! ;" STR:CONTAINS? TTRUE
    s" a quotation run where it is made hands on the facts of what it passes on" T-LABEL
    SB-RESET  XE-RUN-LINE
    S\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" XE-LINE
    s" TYPED-VARIABLE KV [ -- ]" XE-LINE
    s" : GO ( -- ) ['] EVC [: dup RUN ;] execute KV ! ;" XE-LINE
    SB$ s" E-MISMATCH" XE-FACT-REJECTED
-   XE-ERR$ s" : GO ( -- ) ['] EVC [: dup RUN ;] execute KV ! ;" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" : GO ( -- ) ['] EVC [: dup RUN ;] execute KV ! ;" STR:CONTAINS? TTRUE
    s" the note names only a handed quotation with a fact the keeping type lacks" T-LABEL
    SB-RESET
    s" : RUN2 ( [ -- ] [ -- ] -- ) execute execute ;" XE-LINE
    s" TYPED-VARIABLE SB [ [ -- parses ] [ -- renders ] -- parses ]" XE-LINE
    s" : B ( -- ) [: RUN2 ;] SB ! ;" XE-LINE
    SB$ s" it may run the `[ -- renders ]`" XE-FACT-REJECTED
-   XE-ERR$ s" it may run the `[ -- parses ]`" STR:CONTAINS? TFALSE
+   REJECTION:BUFFER$ s" it may run the `[ -- parses ]`" STR:CONTAINS? TFALSE
    s" the note names the hand the keeping type states, not what reaches the run" T-LABEL
    SB-RESET  s" defer RW ( -- renders )  defer RP ( -- parses )" XE-LINE
    s" TYPED-VARIABLE YB [ [ [ -- renders parses ] -- parses ] -- renders ]" XE-LINE
@@ -1266,7 +1282,7 @@ create XE-EMPTY 1 allot
    s" : W ( [ [ -- renders ] -- ] -- ) ['] EVC swap execute ;" XE-LINE
    s" : C ( -- ) [: KV ! ;] W ;" XE-LINE
    SB$ s" the type this quotation is passed as hands it" XE-FACT-REJECTED
-   XE-ERR$ s" pass it as a type whose input states no `renders`" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" pass it as a type whose input states no `renders`" STR:CONTAINS? TTRUE
    s" a word that keeps its input and runs it hands its caller's quotation what the run hands" T-LABEL
    s" : H dup X0 ! KR @ swap execute ;" XE-KEEP-RUN-REJECTED
    s" a word that runs its input from the return stack hands it what the run hands" T-LABEL
@@ -1759,10 +1775,10 @@ create XE-EMPTY 1 allot
    SB$ s" :3:42" XE-FACT-REJECTED
    s" a word that hands itself a parsing literal through `recurse` and runs it parses" T-LABEL
    s" : D ( [ -- parses ] n -- ) 0= IF dup KP ! execute ELSE drop [: parse-name drop ;] 0 recurse THEN ;" XE-REC-SELF
-   SB$ s" parses" XE-FACT-REJECTED
+   SB$ s" :3:45" XE-FACT-REJECTED
    s" a word that hands itself a parsing literal through `recurse` first and runs it parses" T-LABEL
    s" : D ( [ -- parses ] n -- ) 0= 0= IF drop [: parse-name drop ;] 0 recurse ELSE dup KP ! execute THEN ;" XE-REC-SELF
-   SB$ s" parses" XE-FACT-REJECTED
+   SB$ s" :3:45" XE-FACT-REJECTED
    s" a parsing literal handed through `recurse` to a later run then keep parses only where it runs" T-LABEL
    s" [ [ -- ] -- ]"
    s" : P ( [ -- ] n -- ) 0= IF drop [: parse-name drop ;] 1 recurse ELSE [: ( [ -- ] -- ) execute ;] dup >r execute r> X0 ! THEN ;"
@@ -1869,8 +1885,8 @@ false [if] \ off until dot habu-judge-an-own-241d2213, then called by XE-MAIN
 : XE-RECURSE-KEPT ( str str str -- ) {: cell:str line:str at:str :}
    SB-RESET  cell XE-LINE  line XE-LINE
    SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
-   XE-ERR$ at STR:CONTAINS? TTRUE
-   XE-ERR$ s" state `parses creates` in the type that keeps it" STR:CONTAINS? TTRUE ;
+   REJECTION:BUFFER$ at STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" state `parses creates` in the type that keeps it" STR:CONTAINS? TTRUE ;
 
 \ NP makes the pointer that line hands to keep's word.
 : XE-RECURSE-PTR ( str str -- ) {: keep:str line:str :}
@@ -1904,7 +1920,7 @@ false [if] \ off until dot habu-judge-an-own-241d2213, then called by XE-MAIN
    s" : WP ( ^[ n -- ] -- ) drop ;"
    s" : GT: ( n -- ) create 0 , [: recurse ;] NP WP drop ;" XE-RECURSE-PTR
    SB$ s" state `parses creates` in the type that keeps it" XE-FACT-REJECTED
-   XE-ERR$ s" :3:44" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" :3:44" STR:CONTAINS? TTRUE
    s" : WP ( ^[ n -- parses creates ] -- ) drop ;"
    s" : GT: ( n -- ) create 0 , [: recurse ;] NP WP drop ;" XE-RECURSE-PTR
    SB$ XE-FACT-ACCEPTED
@@ -1912,7 +1928,7 @@ false [if] \ off until dot habu-judge-an-own-241d2213, then called by XE-MAIN
    s" : SAME ( ^a ^a -- ) 2drop ;  TYPED-VARIABLE XV [ n -- ]"
    s" : GT: ( n -- ) create 0 , XV [: recurse ;] NP SAME drop ;" XE-RECURSE-PTR
    SB$ s" state `parses creates` in the type that keeps it" XE-FACT-REJECTED
-   XE-ERR$ s" :3:47" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" :3:47" STR:CONTAINS? TTRUE
    s" two pointers to quotations that recurse fit when each one's own facts are the definition's too" T-LABEL
    s" : SAME ( ^a ^a -- ) 2drop ;"
    s" : GT: ( n -- ) create 0 , [: create 0 , recurse ;] NP [: recurse ;] NP SAME drop ;" XE-RECURSE-PTR
@@ -1925,14 +1941,14 @@ false [if] \ off until dot habu-judge-an-own-241d2213, then called by XE-MAIN
    s" : WP ( ^[ n -- renders parses creates ] -- ) drop ;"
    s" : GT: ( n -- ) create 0 , [: recurse ;] NP WP drop ;" XE-RECURSE-PTR
    SB$ s" the type states `renders`, which this quotation does not have" XE-FACT-REJECTED
-   XE-ERR$ s" :3:44" STR:CONTAINS? TTRUE
-   XE-ERR$ s" drop `renders` from the type that keeps it, or keep a word that also has `renders`" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" :3:44" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" drop `renders` from the type that keeps it, or keep a word that also has `renders`" STR:CONTAINS? TTRUE
    s" a declared output that states a fact the definition lacks is the definition's" T-LABEL
    SB-RESET  s" defer NP ( a -- ^a )" XE-LINE
    s" : GT: ( n -- ^[ n -- renders ] ) create , [: recurse drop ;] NP ;" XE-LINE
    SB$ s" GT: declares a type that states `renders`, which this quotation does not have, but not `parses creates`, which it has"
       XE-FACT-REJECTED
-   XE-ERR$ s" state `parses creates` in place of `renders` in the type GT: declares" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" state `parses creates` in place of `renders` in the type GT: declares" STR:CONTAINS? TTRUE
    s" a declared output rejected for a fact the definition lacks infers the quotation's own facts" T-LABEL
    SB-RESET  s" defer NP ( a -- ^a )" XE-LINE
    s" : GT: ( n -- ^[ n -- renders parses creates ] ) create , [: recurse drop ;] NP ;" XE-LINE
@@ -1948,20 +1964,21 @@ false [if] \ off until dot habu-judge-an-own-241d2213, then called by XE-MAIN
    s" TYPED-VARIABLE FL bool  TYPED-VARIABLE KN [ n -- ]"
    s" : GT: ( n -- ) create 0 , drop FL @ if [: create 0 , recurse ;] NP else [: drop ;] NP then @ KN ! ;" XE-RECURSE-PTR
    SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
-   XE-ERR$ s" :3:97" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" :3:97" STR:CONTAINS? TTRUE
    s" pointers to quotations that meet at a back edge name no type that keeps them" T-LABEL
    s" TYPED-VARIABLE FL bool"
    s" : GT: ( n -- ) create 0 , drop [: drop ;] NP begin drop [: create 0 , recurse ;] NP FL @ until drop ;" XE-RECURSE-PTR
    SB$ s" `until` takes [ n -- ]; the stack holds [ n -- parses creates ]" XE-FACT-REJECTED
-   XE-ERR$ s" :3:90" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" :3:90" STR:CONTAINS? TTRUE
    s" where an `exit` meets the end, each is judged against the declared type" T-LABEL
    s" TYPED-VARIABLE FL bool  defer R0 ( -- renders )"
    s" : GT: ( n -- ^[ n -- parses creates ] ) create 0 , drop FL @ if [: recurse drop ;] NP exit then [: R0 create 0 , create 0 , drop ;] NP ;"
       XE-RECURSE-PTR
    SB$ s" = found: ^[ n -- renders parses creates ]" XE-FACT-REJECTED
-   XE-ERR$ s" :3:133" STR:CONTAINS? TTRUE ;
+   REJECTION:BUFFER$ s" :3:133" STR:CONTAINS? TTRUE ;
 
-\ The child states MAIN as the entry, as an app build does, and clears it after the case.
+\ The program states MAIN as the entry, as an app build does, and clears it at its
+\ end; a rejected program stops first, so each case clears it after.
 : XE-ENTRY-PROG ( str -- ) {: line:str :}
    SB-RESET  S\" : XE-ENTRY ( -- ) s\" MAIN\" CHECK:ENTRY! ;" XE-LINE  s" XE-ENTRY" XE-LINE
    s" defer NP ( a -- ^a )  : MAIN ( -- ) ;" XE-LINE  line XE-LINE
@@ -1973,12 +1990,14 @@ false [if] \ off until dot habu-judge-an-own-241d2213, then called by XE-MAIN
    s" : WP ( ^[ n -- ] -- ) drop ;  : W ( n -- ) drop [: 0 > drop MAIN ;] NP WP ;" XE-ENTRY-PROG
    SB$ s" this quotation may run the entry `MAIN`, which the type it must match cannot state"
       XE-FACT-REJECTED
-   XE-ERR$ s" help: keep only quotations that do not run `MAIN` here, or call `MAIN` outside them"
+   REJECTION:BUFFER$ s" help: keep only quotations that do not run `MAIN` here, or call `MAIN` outside them"
       STR:CONTAINS? TTRUE
+   s" " CHECK:ENTRY!
    s" pointers to quotations that one call's type makes the same agree on running the entry" T-LABEL
    s" : SAMEP ( ^a ^a -- ) 2drop ;  : W ( -- ) [: ;] NP [: MAIN ;] NP SAMEP ;" XE-ENTRY-PROG
    SB$ s" the quotation this one must match may run the entry `MAIN`, which this one does not"
-      XE-FACT-REJECTED ;
+      XE-FACT-REJECTED
+   s" " CHECK:ENTRY! ;
 
 : XE-PREPARE ( -- )
    FS:CLEANUP-RESET
@@ -1991,6 +2010,8 @@ false [if] \ off until dot habu-judge-an-own-241d2213, then called by XE-MAIN
    FS:CLEANUP-RUN
    XE-ROOT FS:EXISTS? TFALSE ;
 
+public
+\ Called after ;package, as XE-LOAD needs.
 : XE-MAIN ( -- )
    T-RESET
    XE-PREPARE
@@ -2026,6 +2047,6 @@ false [if] \ off until dot habu-judge-an-own-241d2213, then called by XE-MAIN
    T-REPORT
    s" xt-effect: ok" type cr ;
 
-XE-MAIN
-
 ;package
+
+XT-EFFECT-TEST:XE-MAIN
