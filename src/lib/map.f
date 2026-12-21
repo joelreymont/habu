@@ -53,8 +53,28 @@ public
 
 private
 
-: SET-INTO ( str n ^n -- ) {: key:str value:n m:^ :}
-   value m key SET ;
+\ m must have a free slot: the walk ends only at one.
+: FREE-SLOT ( ^a n -- idx )
+   {: m:^ hash:n :}
+   m CAP@ {: cap:count :}
+   hash cap INDEX IDX>N
+   begin m over >IDX SLOT-STATE@ OCCUPIED? while
+      1+ cap COUNT>N mod
+   repeat >IDX ;
+
+\ Puts old's entry at ix in new by the hash its slot stores: the
+\ keys are distinct, so it takes the free slot a SET would.
+: PLACE ( ^a ^a idx -- )
+   {: new:^ old:^ ix:idx :}
+   old ix SLOT-HASH@ {: hash:n :}
+   old ix SLOT-VALUE@  new  new hash FREE-SLOT  hash
+   old ix SLOT-KEY-A@ old ix SLOT-KEY-U@ >str  SLOT-INSERT ;
+
+: PLACE-ALL ( ^a ^a -- )
+   {: new:^ old:^ :}
+   old CAP@ COUNT>N 0 ?do
+      old i >IDX SLOT-STATE@ OCCUPIED? if new old i >IDX PLACE then
+   loop ;
 
 public
 
@@ -71,7 +91,7 @@ public
    al cap 2 * >COUNT
       old HASH-K0-OFF HEADER-FIELD @  old HASH-K1-OFF HEADER-FIELD @
       IN-KEYED {: new:^ :}
-   old [: new SET-INTO ;] EACH
+   new old PLACE-ALL
    new mp !
    al old BYTE-VIEW ALLOC:FREE ;
 
