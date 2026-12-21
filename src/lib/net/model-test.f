@@ -1712,10 +1712,20 @@ variable NOTE-U
 
 \ How long a start of the text the pattern matches, -1 for none: a # in it
 \ matches one or more digits, an @ one or more digits counting at most the ms
-\ since CHAT-NS, any other byte itself.
+\ since CHAT-NS, a * any text then the rest of the pattern where the rest
+\ first fits, any other byte itself. A * stands for libcurl's message between
+\ parentheses, whose wording is libcurl's; the rest starts with `)`, which no
+\ libcurl message holds, so the first fit is the only one.
 : PATTERN-LEN ( str str -- n )
    {: text:str want:str :}
    0 want STR:LEN 0 ?do
+      want STR:DATA i + c@ [char] * = if
+         want STR:DATA i 1+ + want STR:LEN i 1+ - >str
+         text STR:LEN 1+ rot ?do
+            text STR:DATA i + text STR:LEN i - >str over RECURSE
+            dup 0< 0= if i + nip unloop unloop exit then drop
+         loop drop -1 unloop exit
+      then
       want STR:DATA i + c@ [char] # = if
          text over DIGITS-PAST tuck = if drop -1 unloop exit then
       else want STR:DATA i + c@ [char] @ = if
@@ -1770,10 +1780,9 @@ variable NOTE-U
    s" new" CONNECTION-HEAD+ MODEL-PEER:RAW-SENT@ FMT:SB-INT CONNECTION-TAIL+ ;
 
 
-\ Curl 18's text and libcurl's message for a chunked reply cut short.
-: CUT+ ( -- )
-   18 CURL:>CODE CURL:ERROR$ SB-APPEND
-   s"  (transfer closed with outstanding read data remaining)" SB-APPEND ;
+\ Curl 18's text, then libcurl's message for a chunked reply cut short,
+\ unchecked.
+: CUT+ ( -- ) 18 CURL:>CODE CURL:ERROR$ SB-APPEND s"  (*)" SB-APPEND ;
 
 
 \ The line of a sent chat at the level, its code and reply, then its ms and
@@ -2219,40 +2228,6 @@ variable NOTE-U
    fd fd PORT-OF ;
 
 
-\ How long a start of the pattern HEAD-TAIL-LINE? matches at a line's start;
-\ it matches the rest at the line's end.
-variable HEAD-U
-
-\ Whether the pattern matches the text from the index to its end.
-: TAIL-AT? ( str n str -- bool )
-   {: text:str at:n tail:str :}
-   text STR:DATA at + text STR:LEN at - >str {: rest:str :}
-   rest tail PATTERN-LEN rest STR:LEN = ;
-
-\ Whether a captured line, after its stamp, starts with the pattern's first
-\ HEAD-U bytes and ends with the rest, any text between them.
-: HEAD-TAIL-LINE? ( str str -- bool )
-   {: line:str want:str :}
-   line STR:LEN DATE:TIME-LEN < if false exit then
-   line UNSTAMPED {: text:str :}
-   want STR:DATA HEAD-U @ >str {: head:str :}
-   want STR:DATA HEAD-U @ + want STR:LEN HEAD-U @ - >str {: tail:str :}
-   text head PATTERN-LEN {: from:n :}
-   from 0 < if false exit then
-   text STR:LEN 1+ from ?do
-      text i tail TAIL-AT? if true unloop exit then
-   loop false ;
-
-\ Whether REJECTED's line was captured: MODEL's part, with libcurl's message
-\ between the parentheses unchecked, since its wording is libcurl's.
-: REJECTED-LOGGED? ( -- bool )
-   s" warn" s" chat test-generation" REJECTED-BASE$ s" /responses" SB-LINE
-   s" MODEL:E-TRANSPORT in # ms curl 7: " SB-APPEND 7 CURL:>CODE CURL:ERROR$ SB-APPEND
-   s"  (" SB-APPEND SB$ STR:LEN HEAD-U !
-   s" ); connection #, request never sent" SB-APPEND PLACE+
-   SB$ [: HEAD-TAIL-LINE? ;] LOGGED-BY? ;
-
-
 \ A rejected connection is the transport's failure, logged with libcurl's code
 \ 7, its text and libcurl's message.
 : REJECTED ( -- )
@@ -2263,7 +2238,9 @@ variable HEAD-U
    REJECTED-BASE$ M MODEL:BASE-URL!
    s" valid" MODEL:E-TRANSPORT FAILS
    MODEL-PEER:BASE-URL$ M MODEL:BASE-URL!
-   REJECTED-LOGGED? dup 0= if SB$ type cr LOG$ type then ASSERT ;
+   s" warn" s" chat test-generation" REJECTED-BASE$ s" /responses" SB-LINE
+   s" MODEL:E-TRANSPORT in # ms curl 7: " SB-APPEND 7 CURL:>CODE CURL:ERROR$ SB-APPEND
+   s"  (*); connection #, request never sent" SB-APPEND PLACE+ SB-LOGGED ;
 
 
 : CHAT-WORK ( -- )
