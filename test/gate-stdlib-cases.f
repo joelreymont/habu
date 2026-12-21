@@ -586,8 +586,7 @@ SUITE ffi-cabi
    src/lib/ffi-test.f
 ;SUITE
 
-\ Raw DEFLATE and CRC-32 through libz; keeps its 10 MiB original, compressed and
-\ decoded payloads.
+\ Raw DEFLATE and CRC-32 through libz, up to a 10 MiB payload.
 SUITE zlib
    test/zlib-source.f
 ;SUITE

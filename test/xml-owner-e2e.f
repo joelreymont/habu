@@ -1,76 +1,50 @@
-\ Run one public XML owner consumer from source; its deterministic edited XML
-\ artifacts go in a temporary tree the process removes at exit.
+\ Run one public XML owner consumer in this process; its deterministic edited
+\ XML artifacts go in a temporary tree the process removes at exit.
 require src/lib/test/assert.f
 require src/lib/test/eval.f
 require src/lib/string.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
-require src/lib/process-argv.f
-require src/lib/process-env.f
-require src/lib/process-cwd.f
-require src/lib/engine-candidate.f
-require src/lib/process.f
-require test/pcap-result.f
 require src/lib/xml.f
-require src/lib/time.f
+require test/xml-owner-consumer.f
 
 package XML-OWNER-E2E
 private
 
-$8000 constant IO-CAP
 512 constant FILE-CAP
 create ROOT PATH-CAP allot variable ROOT-U
 create PATH PATH-CAP allot
-create OUT IO-CAP allot variable OUT-U
-create ERR IO-CAP allot variable ERR-U
 create FILE-BYTES FILE-CAP allot
 create EXPECTED FILE-CAP allot
-variable RC
 
 : ROOT$ ( -- str ) ROOT ROOT-U @ >str ;
 : FILE$ ( str -- str ) {: rel:str :}
    ROOT$ rel PATH FS:JOIN-PATH PATH swap >str ;
 
-: RUN-INPUT ( str str -- )
-   {: program:str input:str :}
-   PROC-ENV-INHERIT-MISSING
-   program SOURCE-ROOT:CWD$ input
-   OUT IO-CAP >LEN ERR IO-CAP >LEN TIME:FOREVER
-   PROC-CWD:RUN-ARGV-ENV-CWD-STDIN-CAPTURE
-   PCAP-RESULT:>N RC ! ERR-U ! OUT-U ! ;
+\ The source is rejected with a record that holds head.
+: REJECTED ( str str -- ) {: src:str head:str :}
+   REJECTION:CAPTURE
+   src TEST-EVAL:RC 70 T=
+   REJECTION:BUFFER$ head STR:CONTAINS? TTRUE
+   REJECTION:BUFFER-OFF ;
 
-: NEED-OK ( -- )
-   RC @ 0<> if OUT OUT-U @ >str type ERR ERR-U @ >str type then
-   RC @ 0 T= ;
-
-: MARKER ( str -- ) {: marker:str :}
-   OUT OUT-U @ >str marker STR:CONTAINS? TTRUE ;
-
-: ENTRY$ ( -- str ) s" source-run.f" FILE$ ;
-
-: SOURCE-ARGS ( -- )
-   PROC-CWD:ARGV-ENV-CWD-RESET
-   ENTRY$ PROC-ARGV+
-   ROOT$ PROC-ARGV+ ;
-
-: SOURCE-RUN ( -- )
-   ENTRY$ S\" require test/xml-owner-consumer.f\nMAIN\n" FS:WRITE-ALL
-   SOURCE-ARGS
-   ENGINE-CANDIDATE:PATH$ s" " RUN-INPUT
-   s" public source load opens, edits and cleans multiple parts" T-LABEL
-   NEED-OK s" xml-owner-consumer: ok" MARKER ;
-
+\ Outside its package a private word is E-UNDEFINED, as a missing word is.
 : REJECTIONS ( -- )
    s" a linear source cannot be saved in a dynamic record" T-LABEL
-   s" DYNAMIC-BUFFER BAD XML:source" TEST-EVAL:RC 70 T=
+   s" DYNAMIC-BUFFER BAD XML:source"
+   s" error[E-BAD-STORAGE]: the type of `BAD` may hold a linear value" REJECTED
    s" the owner constructor stays private" T-LABEL
-   s" : BAD ( ^n -- XML:source-owner ) XML:SOURCE-OWNER-MAKE ;" TEST-EVAL:RC 70 T=
+   s" : BAD ( ^n -- XML:source-owner ) XML:SOURCE-OWNER-MAKE ;"
+   s" error[E-UNDEFINED]: cannot find word `XML:SOURCE-OWNER-MAKE`" REJECTED
    s" the owner unpacker stays private" T-LABEL
-   s" : BAD ( XML:source-owner -- ^n ) XML:SOURCE-OWNER-UNMAKE ;" TEST-EVAL:RC 70 T=
+   s" : BAD ( XML:source-owner -- ^n ) XML:SOURCE-OWNER-UNMAKE ;"
+   s" error[E-UNDEFINED]: cannot find word `XML:SOURCE-OWNER-UNMAKE`" REJECTED
    s" the source token eraser stays private" T-LABEL
-   s" : BAD ( XML:source -- ^n ) XML:SRC-ERASE ;" TEST-EVAL:RC 70 T=
+   s" : BAD ( XML:source -- ^n ) XML:SRC-ERASE ;"
+   s" error[E-UNDEFINED]: cannot find word `XML:SRC-ERASE`" REJECTED
    s" the source token mint stays private" T-LABEL
-   s" : BAD ( ^n -- XML:source ) XML:SRC-MINT ;" TEST-EVAL:RC 70 T= ;
+   s" : BAD ( ^n -- XML:source ) XML:SRC-MINT ;"
+   s" error[E-UNDEFINED]: cannot find word `XML:SRC-MINT`" REJECTED ;
 
 : FILE-READ ( str -- n )
    FILE$ FILE-BYTES FILE-CAP FS:READ-ALL ;
@@ -121,7 +95,8 @@ public
    root FS:CLEANUP-TREE+
    root STR:DATA ROOT root STR:LEN BYTE-COPY root STR:LEN ROOT-U !
 
-   SOURCE-RUN REJECTIONS
+   ROOT$ XML-OWNER-CONSUMER:MAIN
+   REJECTIONS
    UTF8-ARTIFACT true UTF16-ARTIFACT false UTF16-ARTIFACT
    T-REPORT ;
 ;package

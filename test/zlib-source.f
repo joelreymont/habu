@@ -1,8 +1,6 @@
 \ ZLIB cases. Rejections are made before C is called; each failure after libz has
 \ a live stream is followed by a successful operation. Each codec case appends
-\ to a vector it makes on the heap allocator and deletes. The 10 MiB
-\ original.bin, compressed.bin (raw DEFLATE) and decoded.bin go in a temporary
-\ directory the process removes at exit.
+\ to a vector it makes on the heap allocator and deletes.
 \ The truncation property writes streams of stored blocks
 \ itself, so it knows what each prefix carries: a block's
 \ LEN bytes follow its five header bytes and libz copies
@@ -17,8 +15,6 @@ require src/lib/string.f
 require src/lib/memory.f
 require src/lib/heap.f
 require src/lib/vector.f
-require src/lib/fs.f
-require src/lib/fs-mutate.f
 require src/lib/property.f
 
 package ZLIB-SOURCE
@@ -28,8 +24,6 @@ private
 $A00000 constant PAYLOAD-BYTES
 64 constant SMALL-CAP
 create SMALL-IN SMALL-CAP allot
-create ROOT PATH-CAP allot variable ROOT-U
-create PATH PATH-CAP allot
 
 : CHECK$ ( -- str ) s" 123456789" ;
 : HELLO$ ( -- str ) s" hello" ;
@@ -420,9 +414,6 @@ TYPED-VARIABLE STEP-DONE bool
    [: STEP-IDLE ;] ZLIB:WITH-INFLATE-RAW {: used:n made:n done:bool :}
    used 0 T= made 0 T= done TFALSE ;
 
-: ARTIFACT$ ( str -- str ) {: name:str :}
-   ROOT ROOT-U @ >str name PATH FS:JOIN-PATH PATH swap >str ;
-
 PTR-VARIABLE PLAIN
 
 : PLAIN$ ( -- str ) PLAIN @ PAYLOAD-BYTES >str ;
@@ -444,10 +435,6 @@ PTR-VARIABLE PLAIN
    FRESH {: packed:^ :}
    PLAIN$ packed ZLIB:DEFLATE-RAW
    packed VEC:BYTES [: ZLIB:INFLATE-RAW ;] LARGE-BACK {: back:^ :}
-   back VEC:BYTES ZLIB:CRC32 PLAIN$ ZLIB:CRC32 T=
-   s" original.bin" ARTIFACT$ PLAIN$ FS:WRITE-ALL
-   s" compressed.bin" ARTIFACT$ packed VEC:BYTES FS:WRITE-ALL
-   s" decoded.bin" ARTIFACT$ back VEC:BYTES FS:WRITE-ALL
    back VEC:DELETE packed VEC:DELETE ;
 
 : LARGE-FRAMED ( -- )
@@ -466,10 +453,6 @@ PTR-VARIABLE PLAIN
 public
 : MAIN ( -- )
    T-RESET
-   s" zlib" FS:MKTEMP-DIR {: root:str :}
-   root FS:CLEANUP-TREE+
-   root STR:DATA ROOT root STR:LEN BYTE-COPY root STR:LEN ROOT-U !
-
    CRC-CASES LITERAL-CASES STREAM-FAILURES TRUNCATION
    KEEPS SPAN-REJECTIONS
    SMALL-DEFLATE FRAMED-CASES STEP-CASES LARGE

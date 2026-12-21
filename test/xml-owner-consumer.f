@@ -1,5 +1,6 @@
 \ A document opens a runtime-sized set of wire parts, retains only owners and
 \ lexical ranges, closes its parsing cursors, then edits those parts later.
+\ MAIN writes each edited part into the directory it is given.
 require src/lib/test/assert.f
 require src/lib/xml/read.f
 require src/lib/xml/scalar.f
@@ -13,7 +14,6 @@ require src/lib/xml.f
 require src/lib/arena.f
 require src/lib/byte-edit.f
 require src/lib/fs.f
-require src/os/script-argv.f
 
 package XML-OWNER-CONSUMER
 private
@@ -24,6 +24,7 @@ create WIRE WIRE-CAP allot
 create INPUT WIRE-CAP allot
 create WRITTEN OUTPUT-CAP allot
 TYPED-VARIABLE DECODED ^VEC:vector<u8>
+TYPED-VARIABLE ART-DIR str
 variable STREAM-POS
 
 DYNAMIC-BUFFER OWNERS XML:source-owner
@@ -232,7 +233,7 @@ variable INVALID-LAST
    index 3 mod 0= if s" part-utf8.xml" else
       index 3 mod 1 = if s" part-utf16le.xml" else s" part-utf16be.xml" then
    then
-   0 SCRIPT-ARGV$ swap INPUT FS:JOIN-PATH INPUT swap >str
+   ART-DIR @ swap INPUT FS:JOIN-PATH INPUT swap >str
    WRITTEN written >str FS:WRITE-ALL ;
 
 : LIFETIME ( -- )
@@ -274,26 +275,22 @@ variable INVALID-LAST
 : BAD-WIRE ( -- ) true INVALID-LAST ! 4 false OPEN ;
 
 public
-: MAIN ( -- )
-   T-RESET
+: MAIN ( str -- )
+   ART-DIR !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW DECODED !
-   s" bounded callback XML survives source and native capture" T-LABEL
+   s" XML a callback feeds one byte at a time reads names, namespaces and text" T-LABEL
    STREAM-READ
    s" runtime-sized owners survive parser scratch reuse and later edits" T-LABEL
    DOCUMENT
    s" an owner on an arena's allocator ends with the arena" T-LABEL
    ARENA-OWNER
-   s" a malformed later part preserves the parser error and frees prior parts" T-LABEL
+   s" a malformed later part preserves the parser error" T-LABEL
    ['] BAD-OPEN catch XML:E-MALFORMED T=
-   s" a failed source initialization publishes no owner" T-LABEL
+   s" a failed source initialization preserves its UTF-8 error" T-LABEL
    ['] BAD-WIRE catch XML:E-UTF8 T=
    false INVALID-LAST !
    2 false OPEN
    2 0 ?do i CHECK-OWNER loop
    CLOSE-PARTS
-   DECODED @ VEC:DELETE
-   T-REPORT
-   s" xml-owner-consumer: ok" type cr ;
+   DECODED @ VEC:DELETE ;
 ;package
-
-: MAIN ( -- ) XML-OWNER-CONSUMER:MAIN ;

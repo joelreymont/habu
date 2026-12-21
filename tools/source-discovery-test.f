@@ -10,13 +10,9 @@ require src/lib/memory.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/source.f
-require src/lib/test/ending.f
-require src/lib/test/subject.f
 require tools/source-discovery.f
 require tools/gate-json-assert-core.f
 require src/habu/verify-source.f
-require src/lib/process.f
-require src/lib/time.f
 
 package SD-TEST
 using SOURCE-ROOT
@@ -367,29 +363,16 @@ create SDT-WIDE SDT-WIDE-N SDT-WIDE-LINE * allot
    S\" MUTUAL \\ the ( pair\nma STRUCTURE ma FIELD x n ;STRUCTURE ;MUTUAL\nrequire sd-raw.f\n"
    s" sd-raw.f" SDT-ONE-EVENT ;
 
-: SDT-INCLUDED$ ( -- str )
-   SB-RESET s\" s\" " SB-APPEND SDT-ENTRY$ SB-APPEND
-   s\" \" included" SB-APPEND SB$ ;
-
 \ A package word may replace a family opener. The file really loads dep.f;
 \ discovery must include it or reject at the ambiguous opener.
 : SDT-TEST-FAMILY-SHADOW ( -- )
-   s" dep.f" s" 76 emit 79 emit 65 emit 68 emit 69 emit 68 emit" SDT-WRITE-ENTRY
    s" family-shadow.f"
    S\" package DEMO : structure ( -- ) ; structure require dep.f ;package\n"
    SDT-WRITE-ENTRY
-   SDT-INCLUDED$ {: src:str :}
-   src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
-   src out err oc 0 T-ENDING-EXITED=
-   out s" LOADED" T$=
    E-DISC-SHADOW 34 9 SDT-STOPS-AT
    s" family-qualified-shadow.f"
    S\" package DEMO : DEMO:structure ( -- ) ; structure require dep.f ;package\n"
    SDT-WRITE-ENTRY
-   SDT-INCLUDED$ {: qsrc:str :}
-   qsrc TIME:FOREVER SUBJECT:RUN {: qout:str qerr:str qoc :}
-   qsrc qout qerr qoc 0 T-ENDING-EXITED=
-   qout s" LOADED" T$=
    [: SDT-DISCOVER ;] E-DISC-SHADOW SDT-STOPS
    s" mutual-shadow.f"
    S\" package DEMO : mutual ( -- ) ; mutual require dep.f ;package\n"

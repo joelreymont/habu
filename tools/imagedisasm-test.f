@@ -19,15 +19,13 @@ create IMDT-OUT IMDT-CAP allot
 create IMDT-ERR IMDT-CAP allot
 create IMDT-ROOT PATH-CAP allot
 create IMDT-RET PATH-CAP allot
-create IMDT-LDRB PATH-CAP allot
 create IMDT-FORMS PATH-CAP allot
 create IMDT-BYTES 4 allot
-17 constant IMDT-FORM-N
+19 constant IMDT-FORM-N
 create IMDT-FORM-BYTES IMDT-FORM-N 4 * allot
 
 variable IMDT-ROOT-U
 variable IMDT-RET-U
-variable IMDT-LDRB-U
 variable IMDT-FORMS-U
 
 : IMDT-COPY! ( str ^u8 ^n -- )
@@ -41,9 +39,6 @@ variable IMDT-FORMS-U
 : IMDT-RET$ ( -- str )
    IMDT-RET IMDT-RET-U @ >str ;
 
-: IMDT-LDRB$ ( -- str )
-   IMDT-LDRB IMDT-LDRB-U @ >str ;
-
 : IMDT-FORMS$ ( -- str )
    IMDT-FORMS IMDT-FORMS-U @ >str ;
 
@@ -56,13 +51,6 @@ variable IMDT-FORMS-U
    $5F IMDT-BYTES 2 + c!
    $D6 IMDT-BYTES 3 + c!
    IMDT-RET$ IMDT-BYTES 4 >str FS:WRITE-ALL ;
-
-: IMDT-WRITE-LDRB ( -- )
-   $69 IMDT-BYTES c!
-   $01 IMDT-BYTES 1 + c!
-   $40 IMDT-BYTES 2 + c!
-   $39 IMDT-BYTES 3 + c!
-   IMDT-LDRB$ IMDT-BYTES 4 >str FS:WRITE-ALL ;
 
 : IMDT-FORM! ( n n -- )
    {: w idx :}
@@ -88,6 +76,8 @@ variable IMDT-FORMS-U
    $91400420 14 IMDT-FORM!
    $F1400D3F 15 IMDT-FORM!
    $1F410800 16 IMDT-FORM!
+   $D65F03C0 17 IMDT-FORM!
+   $39400169 18 IMDT-FORM!
    IMDT-FORMS$ IMDT-FORM-BYTES IMDT-FORM-N 4 * >str FS:WRITE-ALL ;
 
 : IMDT-PREPARE ( -- )
@@ -95,10 +85,8 @@ variable IMDT-FORMS-U
    s" habu-imagedisasm-test" FS:MKTEMP-DIR IMDT-ROOT IMDT-ROOT-U IMDT-COPY!
    IMDT-ROOT$ FS:CLEANUP-TREE+
    IMDT-ROOT$ s" ret.bin" IMDT-RET FS:JOIN-PATH IMDT-RET-U !
-   IMDT-ROOT$ s" ldrb.bin" IMDT-LDRB FS:JOIN-PATH IMDT-LDRB-U !
    IMDT-ROOT$ s" forms.bin" IMDT-FORMS FS:JOIN-PATH IMDT-FORMS-U !
    IMDT-WRITE-RET
-   IMDT-WRITE-LDRB
    IMDT-WRITE-FORMS ;
 
 : IMDT-ARGV-BASE ( -- )
@@ -127,25 +115,10 @@ variable IMDT-FORMS-U
    T-ENDING-EXITED=
    outu LEN>N erru LEN>N ;
 
-: IMDT-TEST-RET ( -- )
-   IMDT-RET$ s" 0" s" 1" IMDT-RUN 0 IMDT-EXPECT-EXIT {: outu erru :}
-   erru 0 T=
-   IMDT-OUT outu >str s" ret" STR:CONTAINS? TTRUE ;
-
-: IMDT-TEST-HEX-OFFSET ( -- )
-   IMDT-RET$ s" $0" s" 1" IMDT-RUN 0 IMDT-EXPECT-EXIT {: outu erru :}
-   erru 0 T=
-   IMDT-OUT outu >str s" ret" STR:CONTAINS? TTRUE ;
-
-: IMDT-TEST-LDRB ( -- )
-   IMDT-LDRB$ s" 0" s" 1" IMDT-RUN 0 IMDT-EXPECT-EXIT {: outu erru :}
-   erru 0 T=
-   IMDT-OUT outu >str s" ldrb" STR:CONTAINS? TTRUE ;
-
 : IMDT-TEST-FORMS ( -- )
-   IMDT-FORMS$ s" 0" s" 17" IMDT-RUN 0 IMDT-EXPECT-EXIT {: outu erru :}
+   IMDT-FORMS$ s" $0" s" 19" IMDT-RUN 0 IMDT-EXPECT-EXIT {: outu erru :}
    erru 0 T=
-   outu 281 T=
+   outu 300 T=
    IMDT-OUT outu >str s\" str x5, [x19], #8\n" STR:CONTAINS? TTRUE
    IMDT-OUT outu >str s\" ldr x11, [x19, #-8]!\n" STR:CONTAINS? TTRUE
    IMDT-OUT outu >str s\" blr x9\n" STR:CONTAINS? TTRUE
@@ -162,7 +135,9 @@ variable IMDT-FORMS-U
    IMDT-OUT outu >str s\" movk x1, #0x2, lsl #48\n" STR:CONTAINS? TTRUE
    IMDT-OUT outu >str s\" add x0, x1, #0x1, lsl #12\n" STR:CONTAINS? TTRUE
    IMDT-OUT outu >str s\" cmp x9, #0x3, lsl #12\n" STR:CONTAINS? TTRUE
-   IMDT-OUT outu >str s\" fmadd d0, d0, d1, d2\n" STR:CONTAINS? TTRUE ;
+   IMDT-OUT outu >str s\" fmadd d0, d0, d1, d2\n" STR:CONTAINS? TTRUE
+   IMDT-OUT outu >str s\" ret\n" STR:CONTAINS? TTRUE
+   IMDT-OUT outu >str s\" ldrb w9, [x11]\n" STR:CONTAINS? TTRUE ;
 
 : IMDT-TEST-RANGE ( -- )
    IMDT-RET$ s" 4" s" 1" IMDT-RUN 64 IMDT-EXPECT-EXIT {: outu erru :}
@@ -184,9 +159,6 @@ variable IMDT-FORMS-U
    T-RESET
    IMDT-PREPARE
    IMDT-TEST-PARSERS
-   IMDT-TEST-RET
-   IMDT-TEST-HEX-OFFSET
-   IMDT-TEST-LDRB
    IMDT-TEST-FORMS
    IMDT-TEST-RANGE
    FS:CLEANUP-RUN
