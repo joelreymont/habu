@@ -828,15 +828,27 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
 : PT-REJECTED-SPAWN ( -- pid )
    E-PROC-PATH throw ;
 
-: PT-THROWING-CAPTURE ( -- )
+\ Rejected once CAPTURE-NULL-INPUT has opened the child's stdin, as the
+\ RUN-CAPTURE spawns' requests are.
+: PT-NULL-THROWING-CAPTURE ( -- )
    TIME:FOREVER PROCESS:CAPTURE-BEGIN
+   [: PROCESS:CAPTURE-NULL-INPUT drop PT-REJECTED-SPAWN ;]
+   PROCESS:CAPTURE-ADOPT-SPAWN ;
+
+\ Rejected with STDIN-CAPTURE-BEGIN's stdin pipe open at both ends.
+: PT-STDIN-THROWING-CAPTURE ( -- )
+   TIME:FOREVER PROCESS:STDIN-CAPTURE-BEGIN
    [: PT-REJECTED-SPAWN ;] PROCESS:CAPTURE-ADOPT-SPAWN ;
 
 : TEST-CAPTURE-SPAWN-THROWS ( -- )
-   [: PT-THROWING-CAPTURE ;] E-PROC-PATH TTHROWSQ
-   PROCESS:IN-R @ PROCESS:NO-FD T=  PROCESS:IN-W @ PROCESS:NO-FD T=
-   PROCESS:OUT-R @ PROCESS:NO-FD T=  PROCESS:OUT-W @ PROCESS:NO-FD T=
-   PROCESS:ERR-R @ PROCESS:NO-FD T=  PROCESS:ERR-W @ PROCESS:NO-FD T= ;
+   PT-FDS-BEFORE PT-FDS {: before:str :}
+   s" capture: a rejected spawn closes its null stdin and output pipes" T-LABEL
+   [: PT-NULL-THROWING-CAPTURE ;] E-PROC-PATH TTHROWSQ
+   PT-FDS-AFTER PT-FDS before T$=
+   s" capture: a rejected spawn closes its stdin and output pipes" T-LABEL
+   [: PT-STDIN-THROWING-CAPTURE ;] E-PROC-PATH TTHROWSQ
+   PT-FDS-AFTER PT-FDS before T$=
+   T-LABEL-CLEAR ;
 
 \ Stands in for PROC-FORK:RAW when the host has no process to give.
 : PT-FORKLESS-CAPTURE ( -- )
