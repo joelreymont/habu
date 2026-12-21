@@ -1,28 +1,30 @@
 ------------------------------ MODULE TaskPark ------------------------------
 (* A task's park, the hint cell beside it, its owner and the tasks that   *)
-(* wake it (src/lib/task.f:375-490, the park machine). The park is a      *)
-(* counting semaphore; the cell (TCB.HINT, src/habu/task-abi.f:64, or     *)
+(* wake it (park src/lib/task.f:375-490, the park machine). The park is a *)
+(* counting semaphore; the cell (TCB.HINT src/habu/task-abi.f:64, or      *)
 (* MAIN-HINT) is NONE (0), no park and no hint; OWED (1), no park and one *)
 (* hint owed to the owner's first wait; LIVE (2), the park live with no   *)
 (* hint; HINTED (3), one hint posted, its post in flight, or taken by a   *)
 (* wait that has not cleared it. A waker changes the owner's state, then  *)
-(* sets the hint bit by one CAS that succeeds whatever it met (PARK-HINT, *)
-(* task.f:413-420): NONE becomes OWED, LIVE becomes HINTED and the waker  *)
-(* posts the park, OWED and HINTED stay. The owner re-checks its state,   *)
-(* then waits: its first wait makes the park when the cell holds none     *)
-(* (PARK-SELF, task.f:467-473; MAIN-PARK-CREATE, task.f:459-463;          *)
-(* PARK-MAKE, task.f:427-431), moving NONE to LIVE, or OWED to HINTED and *)
-(* posting its own new park; a host that refuses main's semaphore ends    *)
-(* the process there. A wait that takes the count moves HINTED to LIVE    *)
-(* (PARK-TAKE, task.f:433-434) before the caller re-checks; a timed wait  *)
-(* may end at its deadline having taken nothing and leave the cell. A     *)
-(* task's run may end and the next one start, whose activation takes a   *)
-(* posted count and clears the cell as a wait does, else changes nothing  *)
-(* (PARK-DRAIN, task.f:445-446). For a task the maker is PREPARE's        *)
-(* PARK-CREATE (task.f:438-441), before any waker can find the task       *)
-(* running, so a waker never meets NONE there, and a task whose PREPARE   *)
-(* fails never runs; the model lets wakers come first, as they do for the *)
-(* main thread.                                                           *)
+(* sets the hint bit by one CAS that succeeds whatever it met             *)
+(* (PARK-HINT src/lib/task.f:418-420, by                                  *)
+(* HINT-TRY src/lib/task.f:413-416): NONE becomes OWED, LIVE becomes      *)
+(* HINTED and the waker posts the park, OWED and HINTED stay. The owner   *)
+(* re-checks its state, then waits: its first wait makes the park when    *)
+(* the cell holds none (PARK-SELF src/lib/task.f:467-473;                 *)
+(* MAIN-PARK-CREATE src/lib/task.f:459-463;                               *)
+(* PARK-MAKE src/lib/task.f:427-431), moving NONE to LIVE, or OWED to     *)
+(* HINTED and posting its own new park; a host that refuses main's        *)
+(* semaphore ends the process there. A wait that takes the count moves    *)
+(* HINTED to LIVE (PARK-TAKE src/lib/task.f:433-434) before the caller    *)
+(* re-checks; a timed wait may end at its deadline having taken nothing   *)
+(* and leave the cell. A task's run may end and the next one start, whose *)
+(* activation takes a posted count and clears the cell as a wait does,    *)
+(* else changes nothing (PARK-DRAIN src/lib/task.f:445-446). For a task   *)
+(* the maker is PREPARE's PARK-CREATE src/lib/task.f:438-441, before any  *)
+(* waker can find the task running, so a waker never meets NONE there,    *)
+(* and a task whose PREPARE fails never runs; the model lets wakers come  *)
+(* first, as they do for the main thread.                                 *)
 (*                                                                         *)
 (* Each step is one atomic step of an interleaving. On arm64 atomic@ is   *)
 (* LDAR, atomic! STLR and atomic-cas CASAL; on x86-64 atomic! is xchg and *)
@@ -76,8 +78,9 @@ Init ==
 
 (* ---- the owner -------------------------------------------------------- *)
 (* The caller's re-check of its state, then WAIT, WAIT-MS or WAIT-UNTIL   *)
-(* (task.f:477-480, 1937-1939): PARK-SELF makes the park when the cell's  *)
-(* park bit is clear.                                                     *)
+(* (TASK-STOP src/lib/task.f:477-480,                                     *)
+(* TASK-STOP-UNTIL src/lib/task.f:1937-1939): PARK-SELF makes the park    *)
+(* when the cell's park bit is clear.                                     *)
 Check ==
     /\ opc = "check"
     /\ seen' = gen
@@ -121,7 +124,8 @@ Clear ==
     /\ opc' = "check"
     /\ UNCHANGED <<sem, gen, seen, wpc, wn>>
 
-(* A task's run ends and TASK-START opens the next (task.f:1412).          *)
+(* A task's run ends and TASK-START opens the next                        *)
+(* (PARK-DRAIN src/lib/task.f:1412).                                      *)
 Restart ==
     /\ opc = "check" /\ cell \in {Live, Hinted}
     /\ opc' = "drain"
@@ -140,7 +144,8 @@ Drain ==
 Owner == Check \/ Make \/ SelfPost \/ Take \/ TimeOut \/ Clear
          \/ Restart \/ Drain
 
-(* ---- a waker: TASK-WAKE or HALT (task.f:484-490, 1526-1529) ----------- *)
+(* ---- a waker: TASK-WAKE or HALT --------------------------------------- *)
+(* TASK-WAKE src/lib/task.f:484-490 or HALT src/lib/task.f:1526-1529.     *)
 Change(w) ==
     /\ wpc[w] = "idle" /\ wn[w] < Wakes
     /\ gen' = gen + 1

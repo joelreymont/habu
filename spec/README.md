@@ -3,7 +3,8 @@
 This directory holds TLA+ specs of Habu's state machines. Each spec is checked
 through a `.cfg` in this directory before a change to the code it models lands.
 They are plain TLA+ with standard modules only, checked by TLC from TLA+
-tools 1.8.0.
+tools 1.8.0. A citation of a source line is `WORD path:N`, as
+`test/spec-cite-test.f` states and checks.
 
 ## Httpc
 
@@ -1324,25 +1325,28 @@ between opening its queue and storing it, violates ReleaseEnds.
 ## TaskPark
 
 `TaskPark.tla` models one task's park, the hint cell beside it, its owner and
-the tasks that wake it (`src/lib/task.f:375-490`, the park machine; the cell
-is `TCB.HINT`, `src/habu/task-abi.f:64`, or `MAIN-HINT` for the main thread).
-The cell is NONE (no park), OWED (no park, a hint owed), LIVE (the park, no
-hint) or HINTED (one hint outstanding). A waker (TASK-WAKE, `task.f:484-490`;
-HALT, `task.f:1526-1529`) changes the owner's state, then sets the hint bit by
-one CAS that always stores (PARK-HINT, `task.f:413-420`), posting the park
-only when it met LIVE. The owner re-checks its state, then waits (TASK-STOP,
-`task.f:477-480`; TASK-STOP-UNTIL, `task.f:1937-1939`); its first wait makes
-the park when the cell holds none (PARK-SELF, `task.f:467-473`;
-MAIN-PARK-CREATE, `task.f:459-463`; PARK-MAKE, `task.f:427-431`), moving NONE
-to LIVE or OWED to HINTED with one post of its own, and a host that refuses
-main's semaphore ends the process there. A wait that takes the count moves
-HINTED to LIVE (PARK-TAKE, `task.f:433-434`) before the caller re-checks; a
-timed wait may end at its deadline having taken nothing. A task's run may end
-and the next one start, whose activation takes a posted count and clears the
-cell (PARK-DRAIN, `task.f:445-446`, from TASK-START, `task.f:1412`). A task's
-park is made by PREPARE's PARK-CREATE (`task.f:438-441`) before any waker can
-find the task running, and a task whose PREPARE fails never runs; the model
-lets wakers come first, as they do for the main thread. It proves that the
+the tasks that wake it (`park src/lib/task.f:375-490`, the park machine; the
+cell is `TCB.HINT src/habu/task-abi.f:64`, or `MAIN-HINT` for the main
+thread). The cell is NONE (no park), OWED (no park, a hint owed), LIVE (the
+park, no hint) or HINTED (one hint outstanding). A waker
+(`TASK-WAKE src/lib/task.f:484-490`; `HALT src/lib/task.f:1526-1529`) changes
+the owner's state, then sets the hint bit by one CAS that always stores
+(`PARK-HINT src/lib/task.f:418-420`, by `HINT-TRY src/lib/task.f:413-416`),
+posting the park only when it met LIVE. The owner re-checks its state, then
+waits (`TASK-STOP src/lib/task.f:477-480`;
+`TASK-STOP-UNTIL src/lib/task.f:1937-1939`); its first wait makes the park
+when the cell holds none (`PARK-SELF src/lib/task.f:467-473`;
+`MAIN-PARK-CREATE src/lib/task.f:459-463`; `PARK-MAKE src/lib/task.f:427-431`),
+moving NONE to LIVE or OWED to HINTED with one post of its own, and a host
+that refuses main's semaphore ends the process there. A wait that takes the
+count moves HINTED to LIVE (`PARK-TAKE src/lib/task.f:433-434`) before the
+caller re-checks; a timed wait may end at its deadline having taken nothing.
+A task's run may end and the next one start, whose activation takes a posted
+count and clears the cell (`PARK-DRAIN src/lib/task.f:445-446`, from
+TASK-START's `PARK-DRAIN src/lib/task.f:1412`). A task's park is made by
+PREPARE's `PARK-CREATE src/lib/task.f:438-441` before any waker can find the
+task running, and a task whose PREPARE fails never runs; the model lets
+wakers come first, as they do for the main thread. It proves that the
 posts made, in flight and taken but not cleared number one exactly while the
 cell holds HINTED and none otherwise, so the park's count never passes one
 (OnePost); that an owner about to block on an empty park has read every
@@ -1356,15 +1360,19 @@ MAIN-PARK-CREATE, which main's PARK-SELF calls only where TASK-SELF-N is 0;
 only the main thread runs main-region code, since another thread entering a
 callback bound to the main region dies in the thunk, on the owner another
 thread holds (CB-OWNER-BUSY) or on a region with no foreign call open
-(CB-NO-FRAME) (`src/habu/habu1.f:2200-2228`, `:2486-2501`, `:2573-2575`; the
-ffi-callback suite's `sleeping` and `outside` cases,
-`test/ffi-callback-child.f:34-44`, show both). The header says why one atomic
-step per CAS, store or load is sound on arm64 and x86-64. Left out: a forked
-child, which forgets main's park and its hint and, except on macOS, where fork
-copies no Mach port, sets each task's cell to LIVE where its park holds no
-count, before any other thread runs: no post of the parent's lands there
-(HINTS-SETTLE, `task.f:1132-1153`, from CHILD-RESET, `task.f:2130-2134`). The
-bounds are two wakers, each changing the state twice: 912 distinct states.
+(CB-NO-FRAME) (`BCB-ENTER src/habu/habu1.f:2200-2228`,
+`region-found src/habu/habu1.f:2488-2501`,
+`CB-OWNER-BUSY$ src/habu/habu1.f:2573-2575`; the ffi-callback suite's
+`SLEEPING test/ffi-callback-child.f:40-44` and
+`OUTSIDE test/ffi-callback-child.f:34-38` cases show both). The header says
+why one atomic step per CAS, store or load is sound on arm64 and x86-64. Left
+out: a forked child, which forgets main's park and its hint and, except on
+macOS, where fork copies no Mach port, sets each task's cell to LIVE where its
+park holds no count, before any other thread runs: no post of the parent's
+lands there (`HINTS-SETTLE src/lib/task.f:1148-1153`, with
+`HINT-SETTLE src/lib/task.f:1132-1137`, from
+`CHILD-RESET src/lib/task.f:2130-2134`). The bounds are two wakers, each
+changing the state twice: 912 distinct states.
 
 Check it from the repository root:
 
@@ -2132,28 +2140,38 @@ goes on to `holding` without the budget test (`Go(next)` in place of
 ## Reaper
 
 `Reaper.tla` models a reaper's lifeline (`src/lib/process-reaper.f`): one
-parent that started a reaper (PROCESS:REAPER-START, :106-112) and holds the
-write end of its pipe, one child it spawns REAPED (:116-121) and one
-grandchild the child forks into the reaper's group. The reaper, this program
-started as habu-reaper (REAPER-ENTRY, :99-103, called first by ROUTED,
-`src/habu/main.f:396-397`), reads the pipe until end of file (DRAIN, :46-47),
-then kills every process in its group, each with its tree
-(PROC-TREE:KILL-PEERS, `src/lib/process-tree.f:19-21`, :1532), and exits.
-End of file comes once no process holds the write end: the parent gives its
-end up by REAPER-STOP (:125-128) or by dying, SIGKILL included. On Linux the
-spawn is clone(CLONE_VM | CLONE_VFORK | SIGCHLD) with no CLONE_FILES
-(`src/habu/habu1.f:567`, :618), so the child holds a copy of the write end,
-close-on-exec since FD:PIPE (`src/lib/fd.f:298-302`), from its clone until
-its exec: it calls setpgid into the reaper's group (:669), marks every
-descriptor close-on-exec (:674-675) and execs, or fails and exits. On macOS
-posix_spawn with POSIX_SPAWN_SETPGROUP and POSIX_SPAWN_CLOEXEC_DEFAULT
-(habu1.f:1363) makes the child exec'd in the group with no copy, one step
-(`Fused`). The child forks, may call setsid and leave the group, and ends;
-the grandchild may call setsid and leave the group, and ends. The parent
-reaps an exited child while it lives, may stop the reaper at any step, as the
-gate pool does after its end pipe closes or a step throws while the child may
-run (`test/gate-pool.f:40-50`, :593-611), and may die at any step; init, or
-the subreaper the child is handed to, reaps an exited child of a dead parent.
+parent that started a reaper
+(`PROCESS:REAPER-START src/lib/process-reaper.f:126-134`) and holds the write
+end of its pipe, one child it spawns `REAPED src/lib/process-reaper.f:138-143`
+and one grandchild the child forks into the reaper's group. The reaper, this
+program started as habu-reaper
+(`REAPER-ENTRY src/lib/process-reaper.f:118-122`, called first by
+`ROUTED src/habu/main.f:408-409`), reads the pipe until end of file
+(`DRAIN src/lib/process-reaper.f:55-56`), then kills every process in its
+group, each with its tree
+(`PROC-TREE:KILL-PEERS src/lib/process-tree.f:1532`, a peer
+`WALK src/lib/process-tree.f:19-21`), and exits. End of file comes once no
+process holds the write end: the parent gives its end up by
+`REAPER-STOP src/lib/process-reaper.f:147-150` or by dying, SIGKILL included.
+On Linux the spawn is clone(CLONE_VM | CLONE_VFORK | SIGCHLD) with no
+CLONE_FILES (`LINUX-CLONE-VFORK src/habu/habu1.f:569`, the clone's
+`LINUX-CLONE-VFORK src/habu/habu1.f:620`), so the child holds a copy of the
+write end, close-on-exec since `FD:PIPE src/lib/fd.f:397`
+(`HOLD-ENDS src/lib/fd.f:298-302`), from its clone until its exec: it calls
+setpgid into the reaper's group (`NR-SETPGID src/habu/habu1.f:685`), marks
+every descriptor close-on-exec
+(`LINUX-CLOSE-RANGE-CLOEXEC src/habu/habu1.f:690-691`) and execs, or fails
+and exits. On macOS posix_spawn with POSIX_SPAWN_SETPGROUP and
+POSIX_SPAWN_CLOEXEC_DEFAULT
+(`POSIX-SPAWN-SETPGROUP src/habu/habu1.f:1382`) makes the child exec'd in the
+group with no copy, one step (`Fused`). The child forks, may call setsid and
+leave the group, and ends; the grandchild may call setsid and leave the
+group, and ends. The parent reaps an exited child while it lives, may stop
+the reaper at any step, as the gate pool does after its end pipe closes or a
+step throws while the child may run (`ended test/gate-pool.f:38-50`,
+`GT-POOL-REAPER-END test/gate-pool.f:593-611`), and may die at any step;
+init, or the subreaper the child is handed to, reaps an exited child of a
+dead parent.
 The walk kills the child when it is in the group, and the grandchild when it
 is in the group or left it while the child is still a member, reached through
 the child's tree. It proves that the reaper walks only once the parent is
@@ -2163,10 +2181,11 @@ into the group and the grandchild has ended, been killed, or left with its
 parent outside the tree, ended or gone from the group (Reach); and that a dead
 or stopped parent leads to the reaper done, so REAPER-STOP's wait ends (Ends).
 The child's exec or failure and the reaper's steps are weakly fair: the reaper
-blocks SIGHUP and the stop signals (:71-87). An exec, or a member asleep
-uninterruptibly (`src/lib/process-tree.f:81-84`), that never returns holds
-the reaper. Left out are the walk itself, which `ProcTree.tla` models, and a
-walk cut off under Yama ptrace_scope 1; the reaper's own start; the reaper
+blocks SIGHUP (`BLOCK-HUP src/lib/process-reaper.f:82`) and the stop signals
+(`BLOCK-STOPS src/lib/process-reaper.f:87`). An exec, or a member asleep
+uninterruptibly (`asleep src/lib/process-tree.f:81-84`), that never returns
+holds the reaper. Left out are the walk itself, which `ProcTree.tla` models,
+and a walk cut off under Yama ptrace_scope 1; the reaper's own start; the reaper
 killed or stopped, as by a signal a member sends its own group, or exiting
 non-zero; a child the parent forks without exec (PROC-FORK), which holds a
 copy of the write end until it exits or execs; the parent's other spawns,
@@ -2966,20 +2985,23 @@ that parks on it, Zen's native worker: the worker's loop (Zen's
 src/jobs/native-reader.f `LOOP-MACHINE`: `TURN-SENSE` as `TurnBegin`,
 `TurnHalt`, `TurnMore` and `TurnIdle`, `CHECK-SENSE` as `Check`,
 `WAIT-SENSE` as `Wake`), another task's write (src/lib/db.f `WRITE` as
-`Commit`, then its `COMMIT-WAKE`'s `MARK` (:2805) split into the
-atomic-cas, `Mark`, and the post, `Post`), `COMMITTED?` (:3003) taking the
-mark, the worker's other notifiers posting a hint (`Foreign`: Zen's
-src/native-chain.f:218, src/jobs/turns.f:367 and the render pool's
-`POOL-WAKE`, src/document/read.f:620, src/lib/net/model.f:6881
-`WAKE-STARTER`, and curl's transfer loop waking a transfer's owner in
-src/lib/net/curl.f), a wait inside a turn that takes a hint (`InnerTake`:
-Zen's src/native-chain.f:563 and :661, src/native-model-step.f:282,
-src/jobs/turns.f:380 and src/document/read.f:653, src/lib/net/curl.f:2965,
-:3362 and :3398 and src/lib/net/model.f:6876) and the worker's stop,
-`TASK:HALT` (`Halt`). The worker's park holds at most one hint, as
-`TaskPark.tla` states: `TASK:WAKE` (src/lib/task.f:2049) leaves one, a
-wake while it holds one changes nothing, and `TASK:WAIT-MS` (:2039) takes
-it, then clears it. The model takes and clears in one step: a wake between
+`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:2805` split into the
+atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3003`
+taking the mark, the worker's other notifiers posting a hint (`Foreign`:
+`COUNT` in Zen's src/native-chain.f, `WOKEN` in Zen's src/jobs/turns.f and
+the render pool's `POOL-WAKE` in Zen's src/document/read.f,
+`WAKE-STARTER src/lib/net/model.f:6881`, and curl's transfer loop waking a
+transfer's owner in src/lib/net/curl.f), a wait inside a turn that takes a
+hint (`InnerTake`: `OWN-JOINED` in Zen's src/native-chain.f, `JOIN` in Zen's
+src/native-chain.f, `TURN` in Zen's src/native-model-step.f, `AWAITED` in
+Zen's src/jobs/turns.f and `POOL-TAKE` in Zen's src/document/read.f, and
+`TASK:WAIT src/lib/net/curl.f:2965`, `TASK:WAIT src/lib/net/curl.f:3362`,
+`TASK:WAIT src/lib/net/curl.f:3398` and
+`TASK:WAIT-MS src/lib/net/model.f:6876`) and the worker's stop, `TASK:HALT`
+(`Halt`). The worker's park holds at most one hint, as `TaskPark.tla`
+states: `TASK:WAKE src/lib/task.f:2049` leaves one, a wake while it holds one
+changes nothing, and `TASK:WAIT-MS src/lib/task.f:2039` takes it, then
+clears it. The model takes and clears in one step: a wake between
 the two, which the code drops, is the one that met the hint just before the
 take, since the worker reads the mark and the halt only after the clear. A
 counted park would hold hints the code does not: a foreign hint and a halt

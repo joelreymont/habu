@@ -1918,6 +1918,10 @@ SUITE one-package
    test/one-package-test.f
 ;SUITE
 
+SUITE spec-cites
+   test/spec-cite-test.f
+;SUITE
+
 RUN
 
 ;using
