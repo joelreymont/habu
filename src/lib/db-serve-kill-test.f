@@ -24,12 +24,20 @@
 \    before the rename and the new after it.
 \ 6. EIO on the server's pages sync: its native-store line, exit 74, the
 \    client's E-SESSION, and the old keys after a restart.
-\ 11. A client task halted while its COMMIT waits (the server stopped after
-\    its pages sync), and one halted while its FETCH waits (the server
-\    stopped at the FETCHED's send, which fails EINTR and is sent again):
-\    each request finishes. The commit reads, the session commits again
-\    and ends at the client's end of stream with two commits; the fetch's
-\    pages stay cached, so the session ends having fetched once.
+\ 11. A client task halted while the server is stopped ends within a
+\    second, the server still stopped: halted while its COMMIT waits (the
+\    server stopped after its pages sync), the session is lost, its warn
+\    line naming the halt, and once the server goes on the keys read old
+\    or new, whole; halted while its FETCH waits (the server stopped at the
+\    FETCHED's send, which fails EINTR and is sent again), the session
+\    serves on and ends at the client's end of stream having fetched once;
+\    halted while its PIN waits (stopped at the PINNED's send), the server
+\    reads UNPIN once it goes on, before the session's end, and the session
+\    serves on; a task halted while its FETCH waits that runs DETACH in its
+\    cleanup is detached, DETACH awaiting no server's end; halted while a
+\    commit's pages fill the socket (the server stopped at its first write
+\    of the pages file), the session is lost, its warn line naming the cut
+\    frame, and the store keeps its last commit.
 \ db-serve-test.f holds, in one process, a halt in a TURN's wait, a second
 \ attach, a mismatch of numbers and the protocol violations.
 \ This file is its own children. `-- server DIR SOCKET` serves DIR's stores
@@ -44,6 +52,7 @@
 require src/core/exit-status.f
 require src/lib/test/assert.f
 require src/lib/test/socket.f
+require src/lib/test/stderr.f
 require src/lib/adt/result.f
 require src/lib/db.f
 require src/lib/net/tcp4.f
@@ -95,6 +104,8 @@ create CACHE PATH-CAP allot
 variable CACHE-U
 create TRACE PATH-CAP allot
 variable TRACE-U
+create LOG-AT PATH-CAP allot
+variable LOG-U
 create STRACE-AT PATH-CAP allot
 variable STRACE-U
 create SOCK-AT PATH-CAP allot
@@ -132,6 +143,7 @@ variable CLIENT-LIFE
 : ROOT$ ( -- str ) ROOT-AT ROOT-U @ >str ;
 : CACHE$ ( -- str ) CACHE CACHE-U @ >str ;
 : TRACE$ ( -- str ) TRACE TRACE-U @ >str ;
+: LOG$ ( -- str ) LOG-AT LOG-U @ >str ;
 : STRACE$ ( -- str ) STRACE-AT STRACE-U @ >str ;
 : SOCK$ ( -- str ) SOCK-AT SOCK-U @ >str ;
 : SPEC$ ( -- str ) SPEC SPEC-U @ >str ;
@@ -286,13 +298,21 @@ CAST: CELL-AT ( ^u8 -- ^n )
    PROCESS:OWN-PATH PROCESS:ARG ENGINE-ARGS ;
 \ A server under strace, the trace in its standard error.
 : TRACED-SERVER ( str str -- PROCESS:request ) s" /dev/fd/2" STRACE ;
-\ A server stopped after the first sync of alpha's pages file.
-: PAGES-STOP ( -- PROCESS:request )
+\ A server whose calls on alpha's pages file the -e options given trace
+\ and inject into, the trace in its standard error.
+: PAGES-TRACED ( str str -- PROCESS:request ) {: traced:str inject:str :}
    STRACE$ PROCESS:NEW s" -f" PROCESS:ARG s" -qq" PROCESS:ARG s" -yy" PROCESS:ARG
-   s" -e" PROCESS:ARG s" trace=fsync" PROCESS:ARG s" -P" PROCESS:ARG PAGES$ PROCESS:ARG
-   s" -e" PROCESS:ARG s" inject=fsync:signal=SIGSTOP:when=1" PROCESS:ARG
+   s" -e" PROCESS:ARG traced PROCESS:ARG s" -P" PROCESS:ARG PAGES$ PROCESS:ARG
+   s" -e" PROCESS:ARG inject PROCESS:ARG
    s" -o" PROCESS:ARG s" /dev/fd/2" PROCESS:ARG
    PROCESS:OWN-PATH PROCESS:ARG ENGINE-ARGS ;
+\ A server stopped after the first sync of alpha's pages file.
+: PAGES-STOP ( -- PROCESS:request )
+   s" trace=fsync" s" inject=fsync:signal=SIGSTOP:when=1" PAGES-TRACED ;
+\ A server stopped at its first write of alpha's pages file, a commit's
+\ first PAGES.
+: WRITE-STOP ( -- PROCESS:request )
+   s" trace=pwrite64" s" inject=pwrite64:signal=SIGSTOP:when=1" PAGES-TRACED ;
 : CLOSE-FD ( fd -- ) FD>N OS-FILE:CLOSE ;
 : NUMBER ( str -- n )
    STR:PARSE-POS MATCH option
@@ -354,6 +374,7 @@ CAST: CELL-AT ( ^u8 -- ^n )
    ALPHA$ s" root" ROOT-AT FS:JOIN-PATH ROOT-U !
    DIR$ s" cache" CACHE FS:JOIN-PATH CACHE-U !  CACHE$ FS:MAKE-DIR
    DIR$ s" trace" TRACE FS:JOIN-PATH TRACE-U !
+   DIR$ s" client.log" LOG-AT FS:JOIN-PATH LOG-U !
    TEST-SOCKET:DIR s" s" SOCK-AT FS:JOIN-PATH SOCK-U !  SOCK$ ROUTE! ;
 \ alpha made anew, its keys below count each holding itself.
 : FRESH ( n -- ) {: count:n :}
@@ -575,36 +596,106 @@ variable RESUME-U     \ the thread whose killed COMMIT strace cut, else 0
    SERVER-REAPED EXIT-STATUS:IOERR T=
    KEYS 0 READS ;
 
-\ CLIENT-TASK halted while the server is stopped, then the server goes on.
-: HALTED ( -- n ) CLIENT-TASK TASK:HALT CONTINUE JOINED ;
+\ How long a halted task may take to end while the server is stopped,
+\ which the halt cases expect.
+1000000000 constant HALT-NS
+\ CLIENT-TASK halted while the server is stopped, ending within HALT-NS;
+\ else the case fails and the server goes on, so the task ends. Answers
+\ the task's code.
+: HALTED ( -- n )
+   CLIENT-TASK TASK:HALT  mono-ns {: t0:n :}
+   begin CLIENT-TASK TASK:DONE? 0= mono-ns t0 - HALT-NS < and while
+      1 >MS TASK:SLEEP
+   repeat
+   CLIENT-TASK TASK:DONE? 0= if
+      s" the halted task did not end within a second" T-FAIL-AS CONTINUE
+   then JOINED ;
+\ HALTED with the test's standard error in its log, which a loss's warn
+\ line goes to.
+: HALTED-LOGGED ( -- )
+   LOG$ STDERR:CAPTURE [: HALTED drop ;] [: STDERR:;CAPTURE ;] finally ;
+\ How often text occurs in the log.
+: LOGGED ( str -- n ) {: text:str :}
+   LOG$ FILE FILE-CAP FS:READ-ALL {: len:n :} FILE len >str text STR:COUNT-SUB ;
+\ The server stopped by the injected send whose trace line holds at.
+: SEND-STOPPED ( str -- ) {: at:str :}
+   at s" (INJECTED)" INJECTED
+   SERVER-ERR s" stopped by SIGSTOP" s" the server's stop" AWAIT-LINE drop ;
+\ The session lost by the halt; once the server goes on, its session's
+\ end, then alpha detached and attached again.
+: LOST-AGAIN ( -- )
+   SERVED DB:LOST? TTRUE CONTINUE SESSION-END drop SERVED DB:DETACH ATTACHED ;
 : HALT-COMMIT-CASE ( -- )
-   s" a halt while COMMIT waits finishes it; the session serves on" T-LABEL
+   s" a halt while COMMIT waits loses the session at once; old or new" T-LABEL
    KEYS FRESH PAGES-STOP SERVER
    ATTACHED ['] COMMITTER CLIENT-TASK TASK:ACTIVATE
-   STOPPED HALTED drop
-   KEYS STATE 1 T=
-   SERVED [: [: LATER-KEY 1 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION
-   LATER@ TTRUE 1 T=
-   DETACHED {: line:str :} line s" commits 2," HAS line END-CLEAN
-   SERVER-KILLED BY-KILL T= ;
+   STOPPED HALTED-LOGGED
+   s" session lost, store alpha: a halt ended a COMMIT the server had not answered"
+   LOGGED 1 T=
+   LOST-AGAIN KEYS STATE WHOLE DETACHED END-CLEAN SERVER-KILLED BY-KILL T= ;
 : HALT-FETCH-CASE ( -- )
-   s" a halt while FETCH waits finishes it; its pages stay cached" T-LABEL
+   s" a halt while FETCH waits ends it at once; the session serves on" T-LABEL
    FEW-KEYS FRESH
    s" trace=sendto" s" inject=sendto:error=EINTR:signal=SIGSTOP:when=4" TRACED-SERVER SERVER
    ATTACHED ['] READER CLIENT-TASK TASK:ACTIVATE
-   S\" \"\\10" s" (INJECTED)" INJECTED
-   SERVER-ERR s" stopped by SIGSTOP" s" the server's stop" AWAIT-LINE drop
-   HALTED drop
-   FEW-KEYS STATE 0 T=
+   S\" \"\\10" SEND-STOPPED
+   HALTED drop SERVED DB:LOST? TFALSE CONTINUE
    DETACHED {: line:str :} line s" fetches 1," HAS line END-CLEAN
    SERVER-KILLED BY-KILL T= ;
+\ The server's trace lines read up to its read of UNPIN's head (kind 6,
+\ body 8 bytes); the session's end first fails the case.
+: UNPIN-READ ( -- )
+   begin SERVER-ERR NEXT-LINE while
+      {: line:str :}
+      line S\" \"\\6\\10\\0\\0\\0\"" STR:COUNT-SUB 0<> if exit then
+      line s" session end, store alpha" STR:COUNT-SUB 0<> if
+         s" the session ended before the server read UNPIN" FAILED
+      then
+   repeat drop
+   s" the server's read of UNPIN" FAILED ;
+: HALT-PIN-CASE ( -- )
+   s" a halt while PIN waits sends UNPIN; the session serves on" T-LABEL
+   KEYS FRESH
+   s" trace=sendto,recvfrom" s" inject=sendto:error=EINTR:signal=SIGSTOP:when=3"
+   TRACED-SERVER SERVER
+   ATTACHED ['] READER CLIENT-TASK TASK:ACTIVATE
+   S\" \"\\5@" SEND-STOPPED
+   HALTED drop SERVED DB:LOST? TFALSE CONTINUE
+   UNPIN-READ KEYS STATE 0 T=
+   DETACHED END-CLEAN SERVER-KILLED BY-KILL T= ;
+\ The test's read on CLIENT-TASK, DETACH in its cleanup, as a task's
+\ cleanup closes its store.
+: READ-DETACH ( -- )
+   ['] READER [: SERVED DB:DETACH ;] finally ;
+\ The halted task's end includes its DETACH, which leaves alpha detached:
+\ once the server goes on and ends the session, alpha attaches again.
+: HALT-DETACH-CASE ( -- )
+   s" a halted task's DETACH returns at once while the server is stopped" T-LABEL
+   FEW-KEYS FRESH
+   s" trace=sendto" s" inject=sendto:error=EINTR:signal=SIGSTOP:when=4" TRACED-SERVER SERVER
+   ATTACHED ['] READ-DETACH CLIENT-TASK TASK:ACTIVATE
+   S\" \"\\10" SEND-STOPPED
+   HALTED drop CONTINUE SESSION-END drop
+   ATTACHED DETACHED END-CLEAN SERVER-KILLED BY-KILL T= ;
+\ A commit of more pages than the connection holds while the server is
+\ stopped.
+60000 constant MANY-KEYS
+: MANY-COMMITTER ( -- ) MANY-KEYS NEW-OFFSET VALUES 0 TASK:RETURN ;
+: HALT-CUT-CASE ( -- )
+   s" a halt while a commit's pages fill the socket loses the session" T-LABEL
+   KEYS FRESH WRITE-STOP SERVER
+   ATTACHED ['] MANY-COMMITTER CLIENT-TASK TASK:ACTIVATE
+   STOPPED HALTED-LOGGED
+   s" session lost, store alpha: a halted task's send slice the server took no byte of"
+   LOGGED 1 T=
+   LOST-AGAIN KEYS STATE 0 T= DETACHED END-CLEAN SERVER-KILLED BY-KILL T= ;
 
 : CASES ( -- )
    STRACE? 0= if
       s" strace is not on PATH: the kill and failure cases inject through it" FAILED
    then
    HOLD-CASE PAGES-CASE COMMITTED-CASE PIN-CASE STEP-CASES EIO-CASE
-   HALT-COMMIT-CASE HALT-FETCH-CASE ;
+   HALT-COMMIT-CASE HALT-FETCH-CASE HALT-PIN-CASE HALT-DETACH-CASE HALT-CUT-CASE ;
 : RUN ( -- )
    T-RESET SETUP
    ['] CASES catch {: code:n :}

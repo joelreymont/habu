@@ -71,7 +71,9 @@
 \ and DETACH closes (Linux only: the case reads the threads blocked on
 \ each gate); a halt in a TURN's wait (the writer lock held by the test's
 \ own writer), once the server's debug line shows the TURN read, sends END,
-\ and the next TURN is granted; the server's task halted and killed while
+\ and the next TURN is granted; a halt first due as an UPDATE's commit
+\ sends its pages sends END and no COMMIT: the session serves on and the
+\ store keeps its last commit; the server's task halted and killed while
 \ a TURN so waits makes that call and every later one E-SESSION, a store
 \ fault; a 403 answer to the upgrade is E-DENIED naming the status line,
 \ no store fault, while a connection the route closes unanswered and a
@@ -1286,6 +1288,30 @@ variable WAIT-KEY
    FREE-LOCK
    OTHER [: [: -502 2 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION
    -501 OTHER-GET TFALSE drop  -502 OTHER-GET TTRUE 2 T= ;
+\ The client's task: an UPDATE putting key -505 whose body, halts
+\ deferred, waits for the test's halt, so the halt is first due as the
+\ commit sends its pages.
+variable IN-BODY
+: BODY-HALTED ( -- )
+   TASK:DEFER-ENTER
+   [: 1 IN-BODY !  [: TASK:HALT-PENDING? ;] TEST-WAIT:POLL ;]
+   [: TASK:DEFER-LEAVE ;] finally ;
+: PAGES-HALTER ( -- )
+   OTHER [: [: -505 5 DB:PUT BODY-HALTED ;] DB:UPDATE ;] DB:WITH-SESSION
+   0 TASK:RETURN ;
+\ A halt served as the commit's pages go out ends the UPDATE before its
+\ COMMIT: the writer's END aborts the transaction, the session serves on,
+\ and the store keeps its last commit, as the next UPDATE finds.
+: HALT-PAGES-CASE ( -- )
+   s" a halt before COMMIT sends END; the session serves on" T-LABEL
+   0 IN-BODY !  ['] PAGES-HALTER CLIENT-TASK TASK:ACTIVATE
+   IN-BODY 1 CLIENT-TASK TEST-WAIT:FOR-CELL
+   CLIENT-TASK TASK:HALT
+   CLIENT-TASK TASK:JOIN MATCH result ok OF drop 0 ENDOF err OF ENDOF ;MATCH
+   0<> TTRUE  OTHER DB:LOST? TFALSE
+   -505 OTHER-GET TFALSE drop
+   OTHER [: [: -506 6 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION
+   -506 OTHER-GET TTRUE 6 T= ;
 \ The server's task halted and killed while the client's task waits in its
 \ TURN: the wait and every later call throw E-SESSION, a store fault.
 : KILLED-CASE ( -- )
@@ -1893,7 +1919,7 @@ variable VIA-UNIX     \ 1 when the route's request came over the unix socket
 : ATTACH-CASES ( -- )
    CLIENT-SETUP SOCK$ OWN-UID 1+ s" /client-store" STRANGER ROUTE!
    CREATE-SERVED-CASE ROUTE-CASES ORACLE-CASE BUSY-ATTACH-CASE
-   EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE KILLED-CASE REFUSED-ATTACH-CASES SILENT-CASES
+   EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE HALT-PAGES-CASE KILLED-CASE REFUSED-ATTACH-CASES SILENT-CASES
    LOST-CASE
    DETACH-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE COPY-HALT-CASE COPY-DROP-CASE
    COPY-WRITTEN-CASE COPY-ONTO-CASE COPY-GONE-CASE
