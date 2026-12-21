@@ -585,7 +585,7 @@ CAST: >REMOTE ( n -- ^remote )
    r [: c r DROP-CACHE  -1 r REMOTE-HANDLES +! ;] GUARDED ;
 
 \ Gives back a served handle's pin and cache, else the writer's flock a map
-\ outliving DATA's close would hold; then the map pin. Throws E-TASK-THREAD.
+\ outliving DATA's close would hold; then the map pin. Throws nothing.
 : UNPIN ( -- )
    CACHED? if RELEASE-SERVED else
       READER? @ 0= if [: DATA FS-LOCK:RELEASE ;] catch drop then
