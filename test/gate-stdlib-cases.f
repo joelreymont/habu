@@ -1501,8 +1501,8 @@ SUITE fs-lock
 ;SUITE
 
 \ Library DB, the copy-on-write store: its commit table against spec/Db.tla's,
-\ Zen's tests of it, DB:BODY-RANGE's and DB:SERVE's, each on its own private
-\ directory.
+\ Zen's tests of it, DB:BODY-RANGE's and DB:SERVE's, and each E-PATH's
+\ stated issue, each on its own private directory.
 SUITE db
    src/lib/db-test.f
    src/lib/db-session-allocation-test.f
@@ -1515,13 +1515,16 @@ SUITE db
    src/lib/db-compaction-test.f
    src/lib/db-pinned-point-test.f
    src/lib/db-serve-test.f
+   src/lib/db-path-reason-test.f
 ;SUITE
 
 \ DB:SERVE's and DB:ATTACH's processes killed and failed by strace's
-\ injection, apart from the db suite as strace and /proc are Linux's.
+\ injection, and a writer's wait for another process's lock read by strace
+\ and /proc, apart from the db suite as strace and /proc are Linux's.
 HB-TARGET-LINUX? [if]
 SUITE db-serve-kill
    src/lib/db-serve-kill-test.f
+   src/lib/db-lock-wait-test.f
 ;SUITE
 [then]
 

@@ -2,11 +2,12 @@
 \* DB's in-process writer turn: one per DB:database (src/lib/db.f),
 \* which WITH-STABLE-WRITER takes around its existing body, so
 \* WRITE, UPDATE and both collector steps queue in the process and one task
-\* at a time tries the cross-process flock (STABLE-LOCK, AWAIT-LOCK,
-\* unchanged and not modelled). The database holds a gate (a
-\* TASK:FACILITY taken only across field updates), the task holding the
-\* turn and a FIFO of waiter records, each owned by its waiting task's
-\* WITH-TURN call. Each step that takes the gate is one atomic step here.
+\* at a time tries the cross-process flock (STABLE-LOCK, AWAIT-LOCK and
+\* WAIT-LOCK, which blocks in the kernel's lock queue; not modelled). The
+\* database holds a gate (a TASK:FACILITY taken only across field updates),
+\* the task holding the turn and a FIFO of waiter records, each owned by its
+\* waiting task's WITH-TURN call. Each step that takes the gate is one atomic
+\* step here.
 \*
 \* WITH-TURN: the turn's holder fails at once with E-BUSY, which changes no
 \* state here; on a free turn the arriver holds it; else it links its record

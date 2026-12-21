@@ -2903,7 +2903,7 @@ record only after it takes the gate again (ABANDON or GIVE-BACK), so the
 record and the task it names are live for the wake; the loop's cleanup runs
 only when the loop throws, never on the exit that holds the turn. Left out:
 the group commit (followers, outcomes), which is not built; the flock,
-STABLE-LOCK and AWAIT-LOCK, unchanged, which another process holds; a second
+STABLE-LOCK, AWAIT-LOCK and WAIT-LOCK, which another process holds; a second
 arrival by one task, for which a stray before its arrival stands. It does not
 prove a latency, fairness between processes, or anything about two `database`
 records on one store, which meet only at the flock.
@@ -3006,8 +3006,8 @@ halt before it waits, as AWAIT's `0 TASK:HALT-UNWIND` does, so a halted
 collector takes at most the one hint that ends the wait the halt found it in
 and then unwinds; Unwind stands for both, since no hint is read after it; a
 callback or a collection that is not halted returns: its turn waits end, as
-DbTurn's Served gives once every holder's body ends, and so does AWAIT-LOCK's
-poll for another process's flock; a collection that begins sees every write whose
+DbTurn's Served gives once every holder's body ends, and so does WAIT-LOCK's
+wait for another process's flock; a collection that begins sees every write whose
 signal came before it, since GC-SIGNAL runs inside the writer's turn. Left
 out: the store, the turn (DbTurn) and what a collection does; GC-SIGNAL's
 throttle (GC-NEXT), which decides only whether a write signals; which day it
@@ -3060,8 +3060,8 @@ that parks on it, Zen's native worker: the worker's loop (Zen's
 src/jobs/native-reader.f `LOOP-MACHINE`: `TURN-SENSE` as `TurnBegin`,
 `TurnHalt`, `TurnMore` and `TurnIdle`, `CHECK-SENSE` as `Check`,
 `WAIT-SENSE` as `Wake`), another task's write (src/lib/db.f `WRITE` as
-`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:2815` split into the
-atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3057`
+`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:2922` split into the
+atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3166`
 taking the mark, the worker's other notifiers posting a hint (`Foreign`:
 `COUNT` in Zen's src/native-chain.f, `WOKEN` in Zen's src/jobs/turns.f and
 the render pool's `POOL-WAKE` in Zen's src/document/read.f,
@@ -3123,33 +3123,33 @@ waiter that loops on it: each turn reads the store as it stands
 (`TurnBegin`, `TurnHalt`, `TurnMore`, `TurnIdle`: a caller's loop, which
 no Habu code runs; `WAITS src/lib/db-commit-notice-test.f:129` calls
 AWAIT-COMMIT at single points of it), and an idle one calls
-`AWAIT-COMMIT src/lib/db.f:3140`. The scope's first call opens the notice,
-`NOTICE-OPEN src/lib/db.f:3019` with the watch
-`WATCH-STORE src/lib/db.f:3004` adds, and answers true at once (`Open`);
-the scope (`WAKE-ON-COMMIT src/lib/db.f:3046`) opens nothing itself, so
+`AWAIT-COMMIT src/lib/db.f:3249`. The scope's first call opens the notice,
+`NOTICE-OPEN src/lib/db.f:3128` with the watch
+`WATCH-STORE src/lib/db.f:3113` adds, and answers true at once (`Open`);
+the scope (`WAKE-ON-COMMIT src/lib/db.f:3155`) opens nothing itself, so
 `Init` has no watch. The queue's capacity is the host's
 `max_queued_events` when the notice opens, 0 among its values. A commit by
 any process, the waiter's own included, renames its root file into the
-store's directory (`PUBLISH-ROOT src/lib/db.f:2155`, `Publish`; the other
+store's directory (`PUBLISH-ROOT src/lib/db.f:2202`, `Publish`; the other
 process is `COMMIT-MAIN src/lib/db-commit-notice-test.f:258` in the test),
 which queues an IN-MOVED-TO event while the watch lives, or at a full
 queue the overflow marker, once. The kernel drops the watch once the
 directory is removed or unmounted and nothing holds it, and a database
 that has read keeps its pages file mapped, which holds it: `Gone` is that
 moment, not the removal. IN-IGNORED goes through the same queue, so at a
-full queue the marker stands in its place. `DRAIN src/lib/db.f:3092`
+full queue the marker stands in its place. `DRAIN src/lib/db.f:3201`
 reads every queued event, the marker among them (`Drain`), setting the
 waker's gone state on IN-IGNORED; at the marker it watches the directory
-again (`REWATCH src/lib/db.f:3075`), and a failed watch or a descriptor
+again (`REWATCH src/lib/db.f:3184`), and a failed watch or a descriptor
 other than the kept one means the watch ended, which also sets it.
 `AWAIT-COMMIT`'s branch on its answer is `Decide`: gone is E-STORE-FILE
-(`failed`), an event answers true, none parks; `PARK src/lib/db.f:3108`
+(`failed`), an event answers true, none parks; `PARK src/lib/db.f:3217`
 waits with `AIO:WAIT-READY` for the descriptor, readable while the queue
 holds an event (`Wake`) or spuriously (`Spurious`, after which it drains
 again), and a halt unwinds it (`ParkHalt`). Every throw but gone's, a
 failed open, read or wait, ends the waiter as failed (`Fault`). The
 deadline is left out, so a wake lost here is a wait that never ends. A
-served database's wait, `AWAIT-MARK src/lib/db.f:3064`, takes the
+served database's wait, `AWAIT-MARK src/lib/db.f:3173`, takes the
 in-process mark `DbCommitWake.tla` models.
 
 `DbCommitNotice.cfg` checks, under weak fairness of the waiter's steps,
@@ -3296,7 +3296,7 @@ holder's end assumes the stall away.
 | SFail | the writer task's kept throw thrown by the connection: by AWAIT-READABLE at WRITER-FAIL's wake of its queue, or by SERVE-FRAMES at a frame's start; then the finally, whose shutdown of the socket comes after RELEASING+ |
 | WTake, WGrant, WCommit, WPages, WUnwind, WEnd, WGone | the writer task's `session [: ... ;] DB:WRITE`: WITH-TURN, the pin and GRANTED, the commit run and COMMITTED, a chunk's SEALED check and write, the finally, END, WRITER-TASK's catch of a throw before the body (WRITER-FAIL) |
 | WFail | a throw in the writer task (a failed COMMIT check, a PAGES write, TX-ABORT's resize at END, AWAIT-LOCK or OPEN before the body); one in the body kept by WRITER-FAIL, which wakes the connection's task on its queue, the socket left up |
-| CTake, CCut, CRetire, CHalt | GC-ON-HANDLE's RECLAIM-CURRENT and RETIRE-INACTIVE under WITH-STABLE-WRITER; STOP-GC's halt served under the turn at AWAIT-LOCK's poll, a page of the pass's verifies or copy, or COPY-TREE's next step, the shadow pair discarded and the turn given back |
+| CTake, CCut, CRetire, CHalt | GC-ON-HANDLE's RECLAIM-CURRENT and RETIRE-INACTIVE under WITH-STABLE-WRITER; STOP-GC's halt served under the turn once WAIT-LOCK's wait is granted, a page of the pass's verifies or copy, or COPY-TREE's next step, the shadow pair discarded and the turn given back |
 
 Assumptions: the local turn and the store turn are locks whose waits serve a
 halt and pass a raced grant on (DbTurn); the client sends each frame whole

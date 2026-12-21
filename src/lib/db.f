@@ -114,6 +114,20 @@ private
 \ STATED-STOP states it.
 : STORE-FAULT ( n str -- ) {: cause:n rule:str :}
    cause FS:CAUSE! cause rule E-STORE-FILE STATED-STOP ;
+\ Throws E-PATH stating its issue, the path between two parts of it:
+\ `the root record <path> exists already: ...`.
+: PATH-STOP ( str str str -- ) {: before:str path:str after:str :}
+   REASON:OPEN before REASON:APPEND path REASON:APPEND after REASON:APPEND
+   E-PATH REASON:STOP ;
+\ Throws E-PATH stating its issue, two paths between three parts of it.
+: PATHS-STOP ( str str str str str -- )
+   {: before:str one:str mid:str two:str after:str :}
+   REASON:OPEN before REASON:APPEND one REASON:APPEND mid REASON:APPEND
+   two REASON:APPEND after REASON:APPEND E-PATH REASON:STOP ;
+\ Throws E-PATH for a pages file and a root record in different directories.
+: APART-STOP ( str str -- ) {: pages:str root:str :}
+   s" the pages file " pages s"  and the root record " root
+   s"  are in different directories: a store's files are siblings, so give both one directory" PATHS-STOP ;
 \ Per-process opt-in counters. IDs are stable within telemetry v1.
 private
 0 constant STAT-READ-BYTES
@@ -762,11 +776,22 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 
 : PATHS ( str str -- ) {: pages:str root:str :}
    LIVE? @ 0<> if E-STATE throw then
-   pages STR:LEN 0= root STR:LEN 0= or root STR:LEN PATH-CAP > or
-   pages root STR:= or if E-PATH throw then
+   pages STR:LEN 0= root STR:LEN 0= or if
+      s" a store's pages and root paths are both set: give each a path" E-PATH REASON:THROW
+   then
+   root STR:LEN PATH-CAP > if
+      REASON:OPEN s" the root path " REASON:APPEND root REASON:APPEND
+      s"  is longer than the " REASON:APPEND PATH-CAP FMT:INT$ REASON:APPEND
+      s"  bytes a store's root path may be: give a shorter one" REASON:APPEND
+      E-PATH REASON:STOP
+   then
+   pages root STR:= if
+      s" the pages file and the root record are both " pages
+      s" : give the store's two files different names" PATH-STOP
+   then
    pages PARENT-LEN {: at:n :}
-   root PARENT-LEN at <> if E-PATH throw then
-   pages STR:DATA at >str root STR:DATA at >str STR:= 0= if E-PATH throw then
+   root PARENT-LEN at <> if pages root APART-STOP then
+   pages STR:DATA at >str root STR:DATA at >str STR:= 0= if pages root APART-STOP then
    root STR:DATA ROOT-NAME root STR:LEN BYTE-COPY
    root STR:LEN ROOT-LENGTH ! ;
 
@@ -1211,15 +1236,19 @@ HB-TARGET-LINUX? 0= [if]
    ADMIT-ROOT ;
 \ END LEAN GENERATED OPEN-ROOT
 
-\ BEGIN LEAN GENERATED OPEN-WRITER
-: OPEN-WRITER ( -- )
-   TAKE-LOCK OPEN-ROOT
+\ BEGIN LEAN GENERATED OPEN-HELD
+: OPEN-HELD ( -- )
+   OPEN-ROOT
    COMMITTED-END @ PAGE-BYTES * {: end:n :}
    DATA ['] FS:FD-STAMP FILE-CALL nip nip end - {: suffix:n :}
    0 suffix < if
       DATA end ['] FD:RESIZE FILE-CALL
       1 STAT-RECOVERY-TRIMS STAT+ suffix STAT-RECOVERY-BYTES STAT+
    then ;
+\ END LEAN GENERATED OPEN-HELD
+
+\ BEGIN LEAN GENERATED OPEN-WRITER
+: OPEN-WRITER ( -- ) TAKE-LOCK OPEN-HELD ;
 \ END LEAN GENERATED OPEN-WRITER
 
 \ A failed write or sync of the store's files ends the process, never a
@@ -1285,7 +1314,10 @@ HB-TARGET-LINUX? 0= [if]
    false [: drop path bytes FS:ATOMIC-CREATE-PRIVATE-SYNCED ;] catch {: code:n :}
    code WROTE? if code what FAULT then
    code 0<> if code FILE-THROW then
-   0= if E-PATH throw then ;
+   0= if
+      s" the shadow root " path
+      s"  exists already: the collector makes a shadow pair's root only where none is, and never replaces one" PATH-STOP
+   then ;
 
 : PUBLISHED ( -- )
    1 STAT-ROOT-PUBLISHES STAT+ ROOT-BYTES STAT-WRITE-BYTES STAT+ ;
@@ -1339,7 +1371,10 @@ HB-TARGET-LINUX? 0= [if]
       pages root DROP-CREATED STOP
    then
    code 0<> if code FILE-THROW then
-   0= if E-PATH throw then
+   0= if
+      s" the root record " root
+      s"  was made by another process while this one created the store: create a store at paths no other process uses" PATH-STOP
+   then
    PUBLISHED WORK-ROOT @ dup COMMITTED-ROOT ! COMMITTED-END ! ;
 \ END LEAN GENERATED INITIAL-ROOT
 
@@ -1940,11 +1975,20 @@ public
 \ BEGIN LEAN GENERATED COMPACT-TO
 : COMPACT-TO ( str str [ n -- ] -- ) {: pages:str root:str hook :}
    IDLE
-   pages STR:LEN 0= root STR:LEN 0= or
-   pages root STR:= or root ['] FS:EXISTS? FILE-CALL or if E-PATH throw then
+   pages STR:LEN 0= root STR:LEN 0= or if
+      s" a compaction's pages and root paths are both set: give each a path" E-PATH REASON:THROW
+   then
+   pages root STR:= if
+      s" a compaction's pages file and root record are both " pages
+      s" : give them different names" PATH-STOP
+   then
+   root ['] FS:EXISTS? FILE-CALL if
+      s" the compaction's root record " root
+      s"  exists already: a compaction writes only to new paths" PATH-STOP
+   then
    pages PARENT-LEN {: n:n :}
-   root PARENT-LEN n <> if E-PATH throw then
-   pages STR:DATA n >str root STR:DATA n >str STR:= 0= if E-PATH throw then
+   root PARENT-LEN n <> if pages root APART-STOP then
+   pages STR:DATA n >str root STR:DATA n >str STR:= 0= if pages root APART-STOP then
    0 NATIVE-COMPACTION:SHADOW {: verify:n beforeOpen:n :}
    verify 1 <> if E-STATE throw then
    COMMITTED-ROOT @ COMMITTED-END @ 0 0 -1 0 false VERIFY-NODE
@@ -1965,7 +2009,10 @@ public
 \ BEGIN LEAN GENERATED CREATE-STORE
 : CREATE-STORE ( str str -- ) {: pages:str root:str :}
    pages root PATHS
-   root ['] FS:EXISTS? FILE-CALL if E-PATH throw then
+   root ['] FS:EXISTS? FILE-CALL if
+      s" the root record " root
+      s"  exists already: CREATE-STORE makes a store only where none is; open that store, or give new paths" PATH-STOP
+   then
    pages CREATE-STORE-DATA ADOPT
    [: TAKE-LOCK pages root INITIAL-ROOT ;] catch {: code:n :}
    code 0<> if DROP-DATA pages root DROP-CREATED code throw then ;
@@ -2260,19 +2307,52 @@ public
 
 
 private
+\ ---- a lock's wait ----
+\ Waits until f, a descriptor of the file at path, holds that file's
+\ exclusive flock, which another holder had when the caller's try found it
+\ held, and returns; f is the caller's again. FS-LOCK:WAIT blocks the
+\ calling task in the kernel's lock queue, which grants the lock at the
+\ holder's release, close or death. A task blocked in a host call cannot be
+\ halted, so a halt during the wait is served once the lock is granted: f
+\ closed, which gives the lock back at once, then the halt's unwind. The
+\ kernel's grant is neither FIFO nor fair: a releasing holder was measured
+\ retaking it 29 times before a woken waiter. A failed wait closes f and
+\ throws E-STORE-FILE naming path and stating its errno.
+: WAIT-LOCK ( fd str -- ) {: f:fd path:str :}
+   [: f FS-LOCK:WAIT ;] catch {: failed:n :}
+   failed 0<> if
+      FS:ERRNO {: cause:n :}
+      f FD>N OS-FILE:CLOSE
+      failed E-FS-IO = if
+         cause FS:CAUSE!
+         REASON:OPEN s" the wait for the flock of " REASON:APPEND path REASON:APPEND
+         s"  failed" REASON:APPEND cause ERRNO+ E-STORE-FILE REASON:STOP
+      then
+      failed FILE-THROW
+   then
+   TASK:HALT-DUE? if f FD>N OS-FILE:CLOSE  0 TASK:HALT-UNWIND then ;
+
+\ OPEN, its pages file's flock waited for (WAIT-LOCK) while another writer
+\ holds it, and that descriptor adopted. The writer's open past its lock
+\ (OPEN-HELD) takes no second flock: on Windows a handle that holds the lock
+\ and locks again is refused.
 : OPEN-COOPERATING ( str str -- )
    {: pages:str root:str :}
-   begin [: pages root OPEN ;] catch dup E-BUSY = while
-      drop
-      TASK:HALTED? if E-BUSY throw then
-      10 >MS TASK:SLEEP
-   repeat
-   dup 0<> if throw then drop ;
+   pages root PATHS
+   pages ['] FS:OPEN-RDWR-NOFOLLOW FILE-CALL {: f:fd :}
+   false [: drop f FS-LOCK:TRY ;] catch
+   dup 0<> if f FD>N OS-FILE:CLOSE FILE-THROW then drop
+   0= if f pages WAIT-LOCK then
+   f ADOPT
+   ['] OPEN-HELD catch {: failed:n :}
+   failed 0<> if DROP-DATA failed throw then ;
 
 public
-\ Cooperating workers wait before their short write turn without retaining
-\ a descriptor or treating a busy writer as a failed durable attempt.
-\ Administrative callers still have the original fail-fast WITH-WRITER.
+\ Cooperating workers wait for the pages file's lock before their short
+\ write turn, in the kernel's lock queue on the descriptor they then write
+\ through (WAIT-LOCK), rather than treating a busy writer as a failed
+\ durable attempt; a halt is served once the lock is granted. WITH-WRITER
+\ fails fast instead.
 : WITH-WRITER-WAIT ( R ^u8 str str [ R -- S ] -- S )
    {: handle:^u8 pages:str root:str body :}
    handle [: pages root OPEN-COOPERATING body ['] CLOSE finally ;] WITH-HANDLE ;
@@ -2292,7 +2372,12 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
 
 : SUFFIX ( str str ^u8 -- str ) {: stem:str ext:str p:^ :}
    stem STR:LEN ext STR:LEN + {: length:n :}
-   length PATH-CAP >= if E-PATH throw then
+   length PATH-CAP >= if
+      REASON:OPEN s" the root path " REASON:APPEND stem REASON:APPEND
+      s"  leaves no room for its sibling's suffix " REASON:APPEND ext REASON:APPEND
+      s" : a store's file paths are shorter than " REASON:APPEND PATH-CAP FMT:INT$ REASON:APPEND
+      s"  bytes, so give a shorter root path" REASON:APPEND E-PATH REASON:STOP
+   then
    stem STR:DATA p stem STR:LEN BYTE-COPY
    ext STR:DATA p stem STR:LEN + ext STR:LEN BYTE-COPY p length >str ;
 
@@ -2355,9 +2440,20 @@ $5A4250534C4F5431 constant SELECTOR-MAGIC
       [: f LOCK-TAG FD:WRITE-FULL f FD:SYNC ;] s" lock file creation failed" DURABLE
       exit
    then
-   held size <> if E-PATH throw then
+   held size <> if
+      REASON:OPEN s" the store's lock file holds " REASON:APPEND held FMT:INT$ REASON:APPEND
+      s"  bytes, not the " REASON:APPEND size FMT:INT$ REASON:APPEND
+      s"  of its tag " REASON:APPEND LOCK-TAG REASON:APPEND
+      s" , so it is not a store's lock file: move that file away and put back the store's own" REASON:APPEND
+      E-PATH REASON:STOP
+   then
    f 0 MANIFEST size READ-EXACT
-   MANIFEST size >str LOCK-TAG STR:= 0= if E-PATH throw then ;
+   MANIFEST size >str LOCK-TAG STR:= 0= if
+      REASON:OPEN s" the store's lock file holds other bytes than its tag " REASON:APPEND
+      LOCK-TAG REASON:APPEND
+      s" , so it is not a store's lock file: move that file away and put back the store's own" REASON:APPEND
+      E-PATH REASON:STOP
+   then ;
 \ END LEAN GENERATED CHECK-TAG
 
 \ BEGIN LEAN GENERATED STABLE-LOCK
@@ -2634,7 +2730,10 @@ private
    st SESSION-DB @ DATABASE-PAGES @ {: original:str :}
    3 1 do
       i st DB-SLOT {: pages:str root:str :}
-      original pages STR:= original root STR:= or if E-PATH throw then
+      original pages STR:= original root STR:= or if
+         s" the pages file " original
+         s"  has a name the store keeps for its shadow pairs: give the pages file another name" PATH-STOP
+      then
    loop ;
 \ END LEAN GENERATED CHECK-RESERVED
 
@@ -2648,8 +2747,13 @@ private
    name ['] FS:EXISTS? FILE-CALL if exit then
    \ Never adopt another application's files as a disposable shadow.
    3 1 do
-      i st DB-SLOT ['] FS:EXISTS? FILE-CALL swap ['] FS:EXISTS? FILE-CALL or if
-         name ['] FS:EXISTS? FILE-CALL if unloop exit then E-PATH throw
+      i st DB-SLOT {: pages:str root:str :}
+      root ['] FS:EXISTS? FILE-CALL {: rooted:bool :}
+      pages ['] FS:EXISTS? FILE-CALL rooted or if
+         name ['] FS:EXISTS? FILE-CALL if unloop exit then
+         s" the store's shadow pair file " rooted if root else pages then
+         s"  exists but its lock file " name
+         s"  does not: a store makes that file before its first shadow pair, so this store was copied without it, or the pair is another program's; copy the lock file from the store this one was copied from" PATHS-STOP
       then
    loop
    [: name 384 FS:CREATE-NEW FD>N OS-FILE:CLOSE ;] catch {: code:n :}
@@ -2716,24 +2820,22 @@ private
    loop E-BUSY throw ;
 \ END LEAN GENERATED OPEN-SELECTED-MODE
 
-\ Generated from lean-habu/StableWriter.lean. The successful poll lends
-\ its FD directly to LOCKED-WRITER's finally; even logging must run
-\ inside that scope.
+\ Generated from lean-habu/StableWriter.lean. Its own descriptor, which
+\ WAIT-LOCK holds the lock on, goes directly to LOCKED-WRITER's finally;
+\ even logging must run inside that scope.
 \ BEGIN LEAN GENERATED AWAIT-LOCK
-: AWAIT-LOCK ( str -- fd n ) {: name:str :}
-   0 begin
-      1+
-      0 TASK:HALT-UNWIND
-      10 >MS TASK:SLEEP
-      name STABLE-LOCK 0=
-   while drop repeat swap ;
+: AWAIT-LOCK ( str -- fd ) {: name:str :}
+   name ['] FS:OPEN-RDWR-NOFOLLOW FILE-CALL {: f:fd :}
+   f name WAIT-LOCK
+   [: f CHECK-TAG ;] catch
+   dup 0<> if f FD>N OS-FILE:CLOSE FILE-THROW then drop f ;
 \ END LEAN GENERATED AWAIT-LOCK
 
 \ BEGIN LEAN GENERATED REPORT-LOCK-WAIT
-: REPORT-LOCK-WAIT ( n n -- ) {: start:n polls:n :}
+: REPORT-LOCK-WAIT ( n -- ) {: start:n :}
    LOG:DEBUG s" native-store" LOG:LINE
-   s" writer lock taken after " LOG:TEXT+ polls LOG:INT+
-   s"  polls in " LOG:TEXT+ mono-ns start - 1000 / LOG:INT+ s"  us" LOG:TEXT+ LOG:;LINE ;
+   s" writer lock taken after a wait of " LOG:TEXT+
+   mono-ns start - 1000 / LOG:INT+ s"  us" LOG:TEXT+ LOG:;LINE ;
 \ END LEAN GENERATED REPORT-LOCK-WAIT
 
 \ The paths are checked set, E-PATH as CREATE-STORE's PATHS answers empty
@@ -2742,15 +2844,20 @@ private
 \ BEGIN LEAN GENERATED WITH-STABLE-WRITER
 : LOCKED-WRITER ( R ^session [ R -- S ] -- S )
    {: st:^ body :}
-   st SESSION-DB @ DATABASE-PAGES @ STR:LEN 0= st DB-ROOT STR:LEN 0= or if E-PATH throw then
+   st SESSION-DB @ DATABASE-PAGES @ STR:LEN 0= st DB-ROOT STR:LEN 0= or if
+      s" the database's pages and root paths are both set: configure it with a path for each" E-PATH REASON:THROW
+   then
    st CHECK-RESERVED
    st DB-ROOT s" .native-lock" st SESSION-PATHS @ PATH-CAP 2 * + SUFFIX {: name:str :}
-   st SESSION-DB @ DATABASE-PAGES @ name STR:= if E-PATH throw then
+   st SESSION-DB @ DATABASE-PAGES @ name STR:= if
+      s" the pages file " name
+      s"  has the name of the store's lock file: give the pages file another name" PATH-STOP
+   then
    st name ENSURE-LOCK
    mono-ns {: start:n :}
-   name STABLE-LOCK 0= if drop name AWAIT-LOCK true else 0 false then
-   {: lock:fd polls:n waited:bool :}
-   [: waited if start polls REPORT-LOCK-WAIT then body execute ;]
+   name STABLE-LOCK 0= if drop name AWAIT-LOCK true else false then
+   {: lock:fd waited:bool :}
+   [: waited if start REPORT-LOCK-WAIT then body execute ;]
    [: lock FD>N OS-FILE:CLOSE ;] finally ;
 \ END LEAN GENERATED WITH-STABLE-WRITER
 
@@ -2965,7 +3072,9 @@ HB-TARGET-LINUX? 0= [if]
 : OPEN-SNAPSHOT ( ^session -- ) {: st:^ :}
    st SESSION-DB @ DATABASE-SERVED @ NULL-PTR <> if st SERVED-SNAPSHOT exit then
    st SESSION-DB @ STORED
-   st SESSION-DB @ DATABASE-PAGES @ STR:LEN 0= st DB-ROOT STR:LEN 0= or if E-PATH throw then
+   st SESSION-DB @ DATABASE-PAGES @ STR:LEN 0= st DB-ROOT STR:LEN 0= or if
+      s" the database's pages and root paths are both set: configure it with a path for each" E-PATH REASON:THROW
+   then
    st OPEN-SELECTED-MODE drop ;
 : OPEN-WRITE ( ^session -- ) {: st:^ :}
    st SESSION-DB @ DATABASE-SERVED @ {: r:^remote :}
@@ -3652,9 +3761,10 @@ STRUCTURE pair DERIVE addr
 \ wait of the connection on the task, END's and a PAGES chunk's, ends at
 \ gone, and the connection then ends the session (THREW). The task removes
 \ its pin in a finally, whether it ends by END, a throw or a halt. Its take
-\ of the turn and its sends serve no halt; its waits (AWAIT, AWAIT-LOCK,
-\ its wait for the next request) do. The session's finally halts and joins
-\ it before it closes the pins, the lock and the database.
+\ of the turn and its sends serve no halt; its waits (AWAIT, AWAIT-LOCK once
+\ the lock is granted, its wait for the next request) do. The session's
+\ finally halts and joins it before it closes the pins, the lock and the
+\ database.
 0 constant W-NONE
 1 constant W-IDLE
 2 constant W-WAITING
