@@ -61,7 +61,10 @@
 \ string over a parameter's MaxLength, its own or its type definition's,
 \ among them, a rejected CALL-ARGS leaving its vector as it was; the entity type
 \ an SAP function import's sap:action-for names, over action-for.xml, shown
-\ by its key, and none for an import without one and for a V4 action; and a
+\ by its key, and none for an import without one and for a V4 action; a
+\ type's unqualified name, and whether it carries a V2 concurrency token:
+\ a Fixed property of its own, a key one among them, or of its base type,
+\ and none for a property declared ConcurrencyMode="None"; and a
 \ $batch request's body, a bodyless part and a boundary starting with `c`
 \ among them, and its rejections, and the responses read from a changeset,
 \ out of Content-ID order and a 204 among them, a part with no Content-ID
@@ -2376,6 +2379,22 @@ variable PARTS
    m4 s" Ship" m4 s" Items" BOUND OPERATION-NAMED ACTION-FOR$ s" none" T$=
    a ARENA:RELEASE ;
 
+\ Order's Stamp and Tag's key are Fixed, Rush derives from Order, and Line's
+\ one property is declared None.
+: TOKENED-V2$ ( -- str )
+   s\" <edmx:Edmx Version=\"1.0\" xmlns:edmx=\"http://schemas.microsoft.com/ado/2007/06/edmx\" xmlns:m=\"http://schemas.microsoft.com/ado/2007/08/dataservices/metadata\">\n<edmx:DataServices m:DataServiceVersion=\"2.0\">\n<Schema Namespace=\"N\" xmlns=\"http://schemas.microsoft.com/ado/2008/09/edm\">\n<EntityType Name=\"Order\"><Key><PropertyRef Name=\"ID\"/></Key><Property Name=\"ID\" Type=\"Edm.String\" Nullable=\"false\"/><Property Name=\"Stamp\" Type=\"Edm.DateTime\" ConcurrencyMode=\"Fixed\"/></EntityType>\n<EntityType Name=\"Rush\" BaseType=\"N.Order\"><Property Name=\"Due\" Type=\"Edm.DateTime\"/></EntityType>\n<EntityType Name=\"Tag\"><Key><PropertyRef Name=\"ETag\"/></Key><Property Name=\"ETag\" Type=\"Edm.String\" Nullable=\"false\" ConcurrencyMode=\"Fixed\"/></EntityType>\n<EntityType Name=\"Line\"><Key><PropertyRef Name=\"ID\"/></Key><Property Name=\"ID\" Type=\"Edm.String\" Nullable=\"false\" ConcurrencyMode=\"None\"/></EntityType>\n<EntityContainer Name=\"C\" m:IsDefaultEntityContainer=\"true\">\n<EntitySet Name=\"Orders\" EntityType=\"N.Order\"/>\n<EntitySet Name=\"Rushes\" EntityType=\"N.Rush\"/>\n<EntitySet Name=\"Tags\" EntityType=\"N.Tag\"/>\n<EntitySet Name=\"Lines\" EntityType=\"N.Line\"/>\n</EntityContainer>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n" ;
+
+: TEST-TYPE-FACTS ( -- )
+   ARENA:NEW {: a:^ :}
+   a TOKENED-V2$ ODATA:METADATA {: m:^ :}
+   m s" Orders" SET-TYPE ODATA:ENTITY-TYPE-NAME$ s" Order" T$=
+   m s" Rushes" SET-TYPE ODATA:ENTITY-TYPE-NAME$ s" Rush" T$=
+   m s" Orders" SET-TYPE ODATA:TOKENED? TTRUE
+   m s" Rushes" SET-TYPE ODATA:TOKENED? TTRUE
+   m s" Tags" SET-TYPE ODATA:TOKENED? TTRUE
+   m s" Lines" SET-TYPE ODATA:TOKENED? TFALSE
+   a ARENA:RELEASE ;
+
 : PART ( ^VEC:vector<ODATA:part> str str str str -- )
    {: v:^ m:str p:str b:str i:str :}
    m p b i ODATA-PART:MAKE v VEC:PUSH ! ;
@@ -2550,6 +2569,7 @@ variable PARTS
    TEST-MISSING-OVERRIDE
    TEST-OPERATIONS
    TEST-ACTION-FOR
+   TEST-TYPE-FACTS
    TEST-BATCH-BODY
    TEST-BATCH-RESPONSES
    OUT @ VEC:DELETE

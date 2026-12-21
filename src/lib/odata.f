@@ -254,6 +254,11 @@
 \ PARAMETER-NULLABLE? answer its Name, Type and Nullable; absent, Nullable is
 \ true in V4 and false in V2, whose CSDL gives a Parameter none and whose SAP
 \ services mark an optional one Nullable="true".
+\ ENTITY-TYPE-NAME$ answers an entity or complex type's Name, unqualified.
+\ TOKENED? answers whether a property of a type or of a base type, a key
+\ property included, is declared ConcurrencyMode="Fixed", V2's mark of a
+\ property its ETag covers; V4 marks those in a set's
+\ Core.OptimisticConcurrency, which is not read.
 \ CALL-ARGS appends a V2 function import's arguments as a query
 \ `Name=literal&...`, or a V4 function's as `(Name=literal,...)`, from an
 \ object of parameter names to plain values as WIRE-ENTITY takes them: each
@@ -317,7 +322,7 @@
 \ targets sized once by its bindings and association set Ends, and for each
 \ operation a complex type record no Schema declares, which owns its
 \ parameters' property records, and a V2 import's sap:action-for text;
-\ ACTION-FOR takes no scratch. The model is
+\ ACTION-FOR, ENTITY-TYPE-NAME$ and TOKENED? take no scratch. The model is
 \ read-only once METADATA returns, so tasks may read it together; the arena's
 \ one-task rule covers METADATA. The source bytes are not kept.
 \ PAGE and RECORD answer values of the caller's body, which borrow its text;

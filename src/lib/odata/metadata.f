@@ -173,7 +173,8 @@ STRUCTURE operation-import DERIVE addr
 \ `kind`: an Edm type's or a type definition's underlying Edm type's kind,
 \ `enumeration` with `enum-type` set, `undeclared` for a name the document
 \ does not declare, none for an entity type or an Edm type the version has
-\ no kind for.
+\ no kind for. A property's `fixed` is set when its ConcurrencyMode is
+\ `Fixed`, a parameter's never.
 \ An operation is a V2 FunctionImport or a V4 Action or Function; its
 \ `holder` is a complex type no Schema declares and no walk ranks, named
 \ after it, which owns its parameters' properties, so a parameter's value
@@ -249,6 +250,7 @@ STRUCTURE property OPAQUE DERIVE addr
    FIELD enum-type nullable<enum-type>
    FIELD owner ^entity-type
    FIELD parameter bool
+   FIELD fixed bool
    FIELD annotations nullable<annotation>
    FIELD offset n
    FIELD next nullable<property>
@@ -1558,6 +1560,8 @@ CAST: >RECORD ( n -- ^t )
    d s" Type" NEED p PROPERTY-TYPE !
    d NULLABLE p PROPERTY-NULLABLE !
    d MAX-LENGTH p PROPERTY-MAX-LENGTH !
+   d s" ConcurrencyMode" ATTR$ if s" Fixed" STR:= else drop false then
+   p PROPERTY-FIXED !
    d p PROPERTY-ANNOTATIONS ATTR-ANNOTATIONS
    d p ADD-PROPERTY
    p d DOC-PROPERTY !
@@ -4075,6 +4079,10 @@ CAST: >RECORD ( n -- ^t )
    {: v:str :}
    v STR:LEN 0= v s" true" STR:= or ;
 
+\ Whether a property of LIST is declared ConcurrencyMode="Fixed".
+: ANY-FIXED? ( nullable<property> -- bool )
+   false swap [: PROPERTY-FIXED @ or ;] WALK-PROPERTIES ;
+
 public
 
 : METADATA ( ^ARENA:arena str -- ^metadata )
@@ -4101,6 +4109,10 @@ public
 
 : ENTITY-TYPE ( ^entity-set -- ^entity-type ) ENTITY-SET-TYPE @ ;
 
+\ The type's Name as its Schema declares it, unqualified: the model's copy,
+\ which lives in METADATA's arena.
+: ENTITY-TYPE-NAME$ ( ^entity-type -- str ) ENTITY-TYPE-NAME @ ;
+
 \ The base type's properties first, then the type's own, in declared order.
 : EACH-PROPERTY ( ^entity-type [ ^property -- ] -- ) PROPERTIES-OF ;
 
@@ -4115,6 +4127,23 @@ public
 : PROPERTY-NAME$ ( ^property -- str ) PROPERTY-NAME @ ;
 : PROPERTY-TYPE$ ( ^property -- str ) PROPERTY-TYPE @ ;
 : NULLABLE? ( ^property -- bool ) PROPERTY-NULLABLE @ ;
+
+\ Whether a property of the type or a base type, a key property included,
+\ is declared ConcurrencyMode="Fixed": V2's mark of a property whose value
+\ the service checks for optimistic concurrency, through the entity's ETag.
+\ V4 CSDL has no such attribute and names those properties in
+\ its set's Core.OptimisticConcurrency annotation, which is not read here:
+\ a V4 type answers true only for a document that gives the attribute anyway.
+: TOKENED? ( ^entity-type -- bool )
+   NULLABLE:SOME false swap begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF
+            dup ENTITY-TYPE-PROPERTIES @ ANY-FIXED? rot or
+            swap ENTITY-TYPE-BASE @ true
+         ENDOF
+      ;MATCH
+   while repeat drop ;
 
 \ The base type's navigation properties first, then the type's own.
 : EACH-NAVIGATION ( ^entity-type [ ^navigation -- ] -- ) NAVIGATIONS-OF ;
