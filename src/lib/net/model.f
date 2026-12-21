@@ -1621,17 +1621,31 @@ public
    c EFFORT-BUF BUFFER$ ;
 
 \ The embedding model, its dimensions and the deadline in milliseconds that
-\ ends each embedding call, connect included.
+\ ends each embedding call, connect included. It clears the identity.
 : EMBEDDING-MODEL! ( str n n ^call -- )
    {: s:str dims:n deadline:n c :}
    c REQUIRE-REST
    dims DIMS?
    s s" EMBEDDING-MODEL!'s model" c EMBED-BUF REPLACE-SOME
+   s" " c IDENTITY-BUF REPLACE$
    dims deadline c DIMS-DEADLINE!
    construct call-kind embed c REPLAYED? if
       OPTION:NONE c MODEL-CALL:REPLAY-KIND !
    then
    OPENAI c MODEL-CALL:EMBEDDING-KIND ! ;
+
+\ The vector space an OpenAI embedding's configuration and journal input name
+\ in place of its base URL, set after EMBEDDING-MODEL!; empty names the URL.
+: EMBEDDING-IDENTITY! ( str ^call -- )
+   {: s:str c :}
+   c REQUIRE-REST
+   c EMBED-MODEL$ STR:LEN 0=
+   c MODEL-CALL:EMBEDDING-KIND @ OPENAI <> or if E-STATE throw then
+   s s" EMBEDDING-IDENTITY!'s identity" REQUIRE-LENGTH
+   s c IDENTITY-BUF REPLACE$
+   construct call-kind embed c REPLAYED? if
+      OPTION:NONE c MODEL-CALL:REPLAY-KIND !
+   then ;
 
 \ Names the native credential store's item, by service and account, holding
 \ the API key: the only source of a key. Each CHAT, COUNT-INPUT, COMPACT and
@@ -1883,6 +1897,13 @@ private
    JSON:WRITE-OBJECT-END drop
    c WRITER JSON:CLOSE ;
 
+\ Whether EMBEDDING-IDENTITY! or OLLAMA! set an identity.
+: IDENTITY? ( ^call -- bool ) IDENTITY$ STR:LEN 0<> ;
+
+: IDENTITY-FIELD ( ^JSON:writer ^call -- ^JSON:writer )
+   {: c :}
+   JSON:WRITE-COMMA s" identity" c IDENTITY$ JSON:WRITE-FIELD-S ;
+
 : BUILD-EMBED-CONFIG ( ^call -- )
    {: c :}
    c WRITER c EMBED-CONFIG-BYTES JSON:OPEN drop
@@ -1892,10 +1913,11 @@ private
    JSON:WRITE-COMMA s" model" c EMBED-MODEL$ JSON:WRITE-FIELD-S
    JSON:WRITE-COMMA s" dimensions" c MODEL-CALL:DIMS @ JSON:WRITE-FIELD-U
    c MODEL-CALL:EMBEDDING-KIND @ OLLAMA = if
-      JSON:WRITE-COMMA s" identity" c IDENTITY$ JSON:WRITE-FIELD-S
+      c IDENTITY-FIELD
       JSON:WRITE-COMMA s" truncate" false JSON:WRITE-FIELD-BOOL
    else
-      JSON:WRITE-COMMA s" base_url" c BASE$ JSON:WRITE-FIELD-S
+      c IDENTITY? if c IDENTITY-FIELD
+      else JSON:WRITE-COMMA s" base_url" c BASE$ JSON:WRITE-FIELD-S then
    then
    JSON:WRITE-OBJECT-END drop
    c WRITER JSON:CLOSE ;
@@ -2602,10 +2624,11 @@ private
    JSON:WRITE-COMMA s" model" c EMBED-MODEL$ JSON:WRITE-FIELD-S
    JSON:WRITE-COMMA s" dimensions" c MODEL-CALL:DIMS @ JSON:WRITE-FIELD-U
    c MODEL-CALL:EMBEDDING-KIND @ OLLAMA = if
-      JSON:WRITE-COMMA s" identity" c IDENTITY$ JSON:WRITE-FIELD-S
+      c IDENTITY-FIELD
       JSON:WRITE-COMMA s" truncate" false JSON:WRITE-FIELD-BOOL
       JSON:WRITE-COMMA s" endpoint" c ENDPOINT$ JSON:WRITE-FIELD-S
    else
+      c IDENTITY? if c IDENTITY-FIELD then
       JSON:WRITE-COMMA s" endpoint" c EMBED-URL$ JSON:WRITE-FIELD-S
    then
    JSON:WRITE-OBJECT-END

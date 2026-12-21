@@ -6434,6 +6434,89 @@ $2000000 constant STALL-U
    0 [: OLLAMA-DIMS ;] CODE-OF MODEL:E-CONFIG = ASSERT ;
 
 
+: SPACE-ID$ ( -- str ) s" text-embedding-3-small@openai" ;
+create KEY-TEXT 512 allot     \ the embedding key before an identity
+variable KEY-U
+
+: KEEP-KEY ( -- )
+   M MODEL:EMBEDDING-CONFIG$ {: s:str :}
+   s STR:LEN 512 <= ASSERT
+   s KEY-TEXT 512 SPAN:MAKE SPAN:COPY
+   s STR:LEN KEY-U ! ;
+
+: KEY-KEPT? ( -- bool )
+   M MODEL:EMBEDDING-CONFIG$ KEY-TEXT KEY-U @ >str STR:= ;
+
+: KEY-MEMBER ( str -- JSON:value )
+   {: k:str :} M MODEL:EMBEDDING-CONFIG$ k MEMBER ;
+
+: KEY-HAS? ( str -- bool )
+   {: k:str :} M MODEL:EMBEDDING-CONFIG$ JSON:PARSE OBJECT k HAS? ;
+
+
+\ An OpenAI embedding's key names the identity set in place of its base URL;
+\ an empty identity leaves the key as it was.
+: IDENTITY-KEY ( -- )
+   s" an embedding's key names its identity, not its base" T-LABEL
+   KEEP-KEY
+   SPACE-ID$ M MODEL:EMBEDDING-IDENTITY!
+   s" identity" KEY-MEMBER SPACE-ID$ STR-IS
+   s" base_url" KEY-HAS? 0= ASSERT
+   s" " M MODEL:EMBEDDING-IDENTITY!
+   KEY-KEPT? ASSERT
+   T-LABEL-CLEAR ;
+
+
+\ EMBEDDING-MODEL! clears the identity, OLLAMA!'s too: the key names the
+\ base URL again.
+: IDENTITY-CLEARED ( -- )
+   s" EMBEDDING-MODEL! clears an embedding's identity" T-LABEL
+   SPACE-ID$ M MODEL:EMBEDDING-IDENTITY!
+   3 DIMS drop
+   KEY-KEPT? ASSERT
+   3 OLLAMA-DIMS drop
+   3 DIMS drop
+   KEY-KEPT? ASSERT
+   T-LABEL-CLEAR ;
+
+
+: OLLAMA-IDENTITY ( n -- n ) SPACE-ID$ M MODEL:EMBEDDING-IDENTITY! ;
+: OLLAMA-UNIDENTIFIED ( n -- n ) s" " M MODEL:EMBEDDING-IDENTITY! ;
+: UNMODELLED-IDENTITY ( n -- n ) SPACE-ID$ 1 CALL MODEL:EMBEDDING-IDENTITY! ;
+
+\ EMBEDDING-IDENTITY! before EMBEDDING-MODEL!, or on a call OLLAMA!
+\ configured, is E-STATE; Ollama's identity stays.
+: IDENTITY-ORDER ( -- )
+   s" EMBEDDING-IDENTITY! is E-STATE unless EMBEDDING-MODEL! came first" T-LABEL
+   1 CALL MODEL:OPEN
+   0 [: UNMODELLED-IDENTITY ;] CODE-OF MODEL:E-STATE = ASSERT
+   1 CALL MODEL:CLOSE
+   3 OLLAMA-DIMS drop
+   0 [: OLLAMA-IDENTITY ;] CODE-OF MODEL:E-STATE = ASSERT
+   0 [: OLLAMA-UNIDENTIFIED ;] CODE-OF MODEL:E-STATE = ASSERT
+   s" identity" KEY-MEMBER IDENTITY$ STR-IS
+   3 DIMS drop
+   T-LABEL-CLEAR ;
+
+
+\ An embedding's journal input and record carry its identity, and a journal
+\ hit restores the key the live call had.
+: IDENTITY-JOURNAL ( -- )
+   s" an embedding's journal input and record carry its identity" T-LABEL
+   SPACE-ID$ M MODEL:EMBEDDING-IDENTITY!
+   false JOURNAL-READY !
+   0 [: JOURNAL-GET ;] [: JOURNAL-PUT ;] M MODEL:JOURNAL!
+   s" one" INPUTS s" two" M MODEL:INPUT+ M MODEL:EMBED
+   INPUT$ s" configuration" MEMBER s" identity" FOUND SPACE-ID$ STR-IS
+   RECORD$ s" configuration" MEMBER s" identity" FOUND SPACE-ID$ STR-IS
+   MODEL-PEER:CALLS@ {: calls:n :}
+   s" one" INPUTS s" two" M MODEL:INPUT+ M MODEL:EMBED
+   MODEL-PEER:CALLS@ calls = ASSERT
+   s" identity" KEY-MEMBER SPACE-ID$ STR-IS
+   s" base_url" KEY-HAS? 0= ASSERT
+   T-LABEL-CLEAR ;
+
+
 : ST ( -- ^MODEL:settings ) 0 SETS ;
 : SVC$ ( -- str ) SETTINGS-SERVICE$ ;
 : FILE ( str str -- ) {: a:str v:str :} SVC$ a v SECRET:WRITE ;
@@ -6947,6 +7030,8 @@ $2000000 constant STALL-U
    M MODEL:CLOSE
    SETUP OLLAMA-CASES
    M MODEL:CLOSE
+   SETUP IDENTITY-KEY IDENTITY-CLEARED IDENTITY-ORDER IDENTITY-JOURNAL
+   M MODEL:CLOSE
    SETTINGS UNNAMED-SETTINGS
    OWN-TIER ;
 
@@ -7142,7 +7227,8 @@ variable TERM-PARKING                 \ atomic: TERM-PARK took the signal
    label T-LABEL
    e TEST-STOP-CHILD:SIGNAL-OF SIGNAL:SIGTERM =
    dup TTRUE TEST-STOP-CHILD:SHOW
-   e TEST-STOP-CHILD:END ;
+   e TEST-STOP-CHILD:END
+   T-LABEL-CLEAR ;
 
 \ A child in mode, whose hook throws or returns, passes its own checks: its
 \ exit 0 is the claim, and the shutdown after them is timed by HANG-MS alone.
@@ -7151,7 +7237,8 @@ variable TERM-PARKING                 \ atomic: TERM-PARK took the signal
    TEST-STOP-CHILD:SEND-ENDS {: e:PROCESS:ending :}
    label T-LABEL
    e TEST-STOP-CHILD:EXIT-OF 0 = dup TTRUE TEST-STOP-CHILD:SHOW
-   e TEST-STOP-CHILD:END ;
+   e TEST-STOP-CHILD:END
+   T-LABEL-CLEAR ;
 
 \ Off on Windows, where CURL's loop takes no STOP-FD and no SIGTERM is sent.
 : TEST-TERM ( -- )
