@@ -262,6 +262,26 @@ s" CP2 ( n -- cnsec ) construct cnsec hide" CHECK-QUIET-CANDIDATE! -1 T=
 s" CB13 ( n -- cnpub:cnres ) construct cnres yes" CHECK-QUIET-CANDIDATE! 0 T=
 s" CB14 ( n -- cnpub:cnres ) construct cnpub:cnres yes" CHECK-QUIET-CANDIDATE! 0 T=
 s" CP3 ( n -- cnpub:cnres ) CNPUB-CNRES:YES" CHECK-QUIET-CANDIDATE! -1 T=   \ the public cross-package path
+\ A part is its package's code: cnpub's part cnin constructs both its families,
+\ and a part of another package neither.
+package cnpub
+package cnin
+s" CP4 ( n -- cnres ) construct cnres yes" CHECK-QUIET-CANDIDATE! -1 T=
+s" CP5 ( n -- cnsec ) construct cnsec hide" CHECK-QUIET-CANDIDATE! -1 T=
+public
+: HIDE ( n -- n ) construct cnsec hide MATCH cnsec hide OF ENDOF ;MATCH ;
+private
+;package
+public
+: PART-HIDE ( n -- n ) cnin:HIDE ;
+private
+;package
+5 cnpub:PART-HIDE 5 T=
+package zp8
+package cnin
+s" CB15 ( n -- cnpub:cnres ) construct cnres yes" CHECK-QUIET-CANDIDATE! 0 T=
+;package
+;package
 s" CONSTRUCT-OWN" type cr
 
 \ Product generated words: a PUBLIC product publishes empty-bodied PKG:MAKE and

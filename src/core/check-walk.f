@@ -1634,7 +1634,10 @@ variable TAGGED-FAM
       s" declare the linear type with `DEFLINEAR` inside a package, and write this declaration in that package's private section"
       E-LINEAR-OWNER CAST-ERROR:RAISE
    THEN
-   ps CHECKER-AUTH-PACKAGE$ STR:=CI 0= IF
+   \ Inside a part `A:B` A's linear type is the part's own: a part is A's code.
+   CHECKER-AUTH-PACKAGE$ {: au:str :}
+   ps au STR:=CI  au CHECKER-COLON-SCAN drop 0 <> IF ps au TOP$ STR:=CI or THEN
+   0= IF
       ps CAST-ERROR:TOKEN!
       s" the linear type belongs to package"
       s" write this declaration in the private section of the package that declared the linear type"

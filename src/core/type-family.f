@@ -5149,20 +5149,32 @@ EXPORT CHECK:OK
    id TFAM-SUM? id TFAM-ENUM? or 0= IF MD-CON-KIND MDIAG-COMPILE! 0 RES-FALSE EXIT THEN
    id RES-TRUE ;
 
+\ The active package's own family of folded tail ns, which construct may
+\ name: inside a part `A:B` the part's, then A's, since a part is A's code.
+: TFAM-OWN-FIND ( str -- n bool ) {: ns:str :}
+   TFAM-ACTIVE-PKG$ {: ps:str :}
+   ps ns TFAM-FIND IF RES-TRUE EXIT THEN
+   ps CHECKER-COLON-SCAN drop 0= IF RES-FALSE EXIT THEN
+   drop ps TOP$ ns TFAM-FIND ;
+
 \ The active package's family source token t names, ns its folded spelling,
 \ judged by the require check at t.
 : TFAM-CONSTRUCT-FAM ( str str -- n bool ) {: t:str ns:str :}
-   TFAM-ACTIVE-PKG$ ns TFAM-FIND 0= IF drop MD-CON-FAM MDIAG-COMPILE! 0 RES-FALSE EXIT THEN
+   ns TFAM-OWN-FIND 0= IF drop MD-CON-FAM MDIAG-COMPILE! 0 RES-FALSE EXIT THEN
    {: id:n :}
    t id TFAM-REQUIRE-CK
    id TFAM-CONSTRUCT-KIND ;
 
 \ A node's family under the owner rule a spelled one meets: the active
-\ package's own.
+\ package's own, or inside a part `A:B` A's.
 : TFAM-CONSTRUCT-NODE ( n -- n bool ) {: node:n :}
    node TFAM-NODE-FAM 0= IF drop MD-CON-FAM MDIAG-COMPILE! 0 RES-FALSE EXIT THEN
    {: id:n :}
-   TFAM-ACTIVE-PKG$ id TFAM-PKG-MATCH? 0= IF MD-CON-FAM MDIAG-COMPILE! 0 RES-FALSE EXIT THEN
+   TFAM-ACTIVE-PKG$ {: ps:str :}
+   ps id TFAM-PKG-MATCH? 0= IF
+      ps CHECKER-COLON-SCAN drop 0= IF MD-CON-FAM MDIAG-COMPILE! 0 RES-FALSE EXIT THEN
+      ps TOP$ id TFAM-PKG-MATCH? 0= IF MD-CON-FAM MDIAG-COMPILE! 0 RES-FALSE EXIT THEN
+   THEN
    id TFAM-CONSTRUCT-KIND ;
 
 \ Whether ROW's top cell is the unstale hidden slot SLOT of family FAM.
@@ -5574,7 +5586,7 @@ TFAM-BARE-MASK-INSTALL
    TOKFOLD drop TKF TKFU @ >str ;
 
 : TFL-CON-FAM? ( str -- n bool ) {: ns:str :}   \ owner-only scope
-   TFAM-ACTIVE-PKG$ ns TFL-FOLD$ TFAM-FIND 0= IF drop 0 RES-FALSE EXIT THEN
+   ns TFL-FOLD$ TFAM-OWN-FIND 0= IF drop 0 RES-FALSE EXIT THEN
    {: id:n :}
    id TFL-SUMKIND? 0= IF 0 RES-FALSE EXIT THEN
    id RES-TRUE ;

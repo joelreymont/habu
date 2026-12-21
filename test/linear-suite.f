@@ -114,6 +114,12 @@ s" LV1 ( LIN-OWN:tok -- ) ERASE drop"                CHECK-QUIET-CANDIDATE! -1 T
 s" LV2 ( LIN-OWN:tok -- ) dup ERASE drop ERASE drop" CHECK-QUIET-CANDIDATE! 0 T=
 s" LV3 ( LIN-OWN:tok -- ) ERASE drop ERASE drop"     CHECK-QUIET-CANDIDATE! 0 T=
 s" LV4 ( ^n -- ) MINT drop"                       CHECK-QUIET-CANDIDATE! 0 T=
+s" a part of the owner is its code: it mints and erases the owner's type" T-LABEL
+package LPART
+s" LINEAR: LPM ( ^n -- LIN-OWN:tok )"  LIN-RUN:DECL 0 T=
+s" LINEAR: LPE ( LIN-OWN:tok -- ^n )"  LIN-RUN:DECL 0 T=
+s" LV6 ( LIN-OWN:tok -- LIN-OWN:tok ) LPE LPM" CHECK-QUIET-CANDIDATE! -1 T=
+;package
 s" the declarer inside a checked body is unsafe" T-LABEL
 s" LV5 ( LIN-OWN:tok -- ) linear:"                   CHECK-QUIET-CANDIDATE! 0 T=
 s" exactly one side is linear and the other a payload" T-LABEL
@@ -260,6 +266,11 @@ s" LINEAR: LO2 ( LIN-OWN:tok -- n )"     LIN-RUN:DECL
    s" error[E-LINEAR-OWNER]" s" `linear: LO2`" s" declared outside the type's package" LIN-RUN:REJECTS-AT
 s" LINEAR: LO3 ( n -- lin-free )"        LIN-RUN:DECL
    s" error[E-LINEAR-OWNER]" s" `linear: LO3`" s" declared outside the type's package" LIN-RUN:REJECTS-AT
+s" nor does a part of another package" T-LABEL
+package LOPART
+s" LINEAR: LO4 ( n -- LIN-OWN:tok )"     LIN-RUN:DECL
+   s" error[E-LINEAR-OWNER]" s" `linear: LO4`" s" declared outside the type's package" LIN-RUN:REJECTS-AT
+;package
 ;package
 s" nor does the top level, for an owned type or an unowned one" T-LABEL
 s" LINEAR: LT1 ( n -- LIN-OWN:tok )"     LIN-RUN:DECL

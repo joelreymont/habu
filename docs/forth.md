@@ -734,14 +734,14 @@ multi-cell type rationale is `docs/design.md` "Types".
 - **`construct family variant` builds a variant inside the owning package.**
   Its two operands are read before locals and dictionary lookup, so they never
   resolve as either, and fold case like other body tokens. The family must
-  belong to the active package (top level owns the global one), public or
-  private, and be a sum or enum; a `PKG:family` operand and any other
-  package's family are rejected (`hb: construct: unknown family:
-  SHAPE:result`), so other packages use the generated words. The effect is the
-  generated constructor's. At run time a constructor leaves its payload cells,
-  pushes `M-p` zero cells (`M` the family's widest payload, `p` this
-  variant's), then the tag. A `niche-null` family pushes no tag: its value is
-  one cell, the pointer, or zero for the empty variant.
+  belong to the active package (top level owns the global one) or, inside a
+  part `A:B`, to A, public or private, and be a sum or enum; a `PKG:family`
+  operand and any other package's family are rejected (`hb: construct:
+  unknown family: SHAPE:result`), so other packages use the generated words.
+  The effect is the generated constructor's. At run time a constructor leaves
+  its payload cells, pushes `M-p` zero cells (`M` the family's widest payload,
+  `p` this variant's), then the tag. A `niche-null` family pushes no tag: its
+  value is one cell, the pointer, or zero for the empty variant.
 - **`MATCH family` is the only eliminator.** Each variant is named in exactly
   one `OF … ENDOF` arm, which starts with that variant's payload on the stack;
   there is no default arm (`E-MATCH-NONEXHAUSTIVE`, `bad match: missing
@@ -977,7 +977,8 @@ multi-cell type rationale is `docs/design.md` "Types".
     holds no linear value, quotation, type variable, atom or width
     (`E-LINEAR-PAYLOAD`): two tokens, no token, a type variable, a family by
     value or a non-record family, a quotation or an atom is rejected.
-  - The current package declared the linear type (`E-LINEAR-OWNER`).
+  - The current package declared the linear type (`E-LINEAR-OWNER`) or,
+    inside a part `A:B`, A did.
     `DEFLINEAR` records the package it runs in, and one declared at top level
     has no owner, so nothing mints it.
   - The declaration has an unqualified name in that package's private section
