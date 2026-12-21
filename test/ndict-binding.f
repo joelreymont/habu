@@ -1,6 +1,5 @@
 \ Indexed compiler lookup follows live scope and definition changes.
 require src/lib/test/assert.f
-require src/habu/fnv.f
 require src/habu/verify-source.f
 require src/lib/fmt.f
 require src/compiler/native/dict.f
@@ -12,7 +11,6 @@ package NDB-LEFT
 7 constant HIDDEN
 10 constant SHARED
 public
-get-current constant WID
 19 constant NDB-GLOBAL
 29 constant SOLO
 31 constant AMBIG
@@ -81,15 +79,10 @@ variable MADE-OCC
    s" using NDB-LEFT : NDB-USED ( -- n ) SOLO ; ;using NDB-USED 29 T=" EV ;
 
 
-: HASH-SLOT ( str n -- n )
-   {: name:str wid:n :}
-   FNV:BASIS
-   name STR:LEN 0 ?do name STR:DATA i + c@ STR:ASCII-LOWER FNV:STEP loop
-   wid xor HIDX-MIX *  64 HIDX-BITS - rshift ;
-
-
-4096 constant PAIR-CAP
-PAIR-CAP TYPED-BUFFER PAIRS n
+\ Thousands of names in one wordlist, so that many share a slot or a probe run
+\ in the dictionary's hash index; undefining every other one leaves kept names
+\ in chains past retired ones.
+4096 constant COLLIDE-N
 128 constant TEXT-CAP
 create TEXT-BUF TEXT-CAP allot
 variable TEXT-U
@@ -113,47 +106,36 @@ variable TEXT-U
    0 TEXT-U !  p TEXT+  k NUM+ ;
 
 
-: SLOT-OF ( n -- n )
+\ NDB-COLLIDE-k holds k.
+: DEFINE-NAME ( n -- )
    {: k:n :}
-   s" NDB-COLLIDE-" k SPELL TEXT$ NDB-LEFT:WID HASH-SLOT ;
-
-
-: EARLIER ( n -- n )                   \ an index below k on k's slot, or -1
-   {: k:n :}
-   k 0 ?do i PAIRS @ k PAIRS @ = if i unloop exit then loop
-   -1 ;
-
-
-\ The odds that no two of PAIR-CAP names share one of the 2^HIDX-BITS slots
-\ are e^-32.
-: FIND-PAIR ( -- n n bool )
-   PAIR-CAP 0 ?do
-      i SLOT-OF i PAIRS !
-      i EARLIER dup 0< 0= if i true unloop exit then drop
-   loop -1 -1 false ;
-
-
-: DEFINE-PAIR ( n n -- )
-   {: a:n b:n :}
-   s" package NDB-LEFT public 41 constant NDB-COLLIDE-"
-   a SPELL
-   s"  42 constant NDB-COLLIDE-" TEXT+ b NUM+ s"  ;package" TEXT+
+   s" package NDB-LEFT public " k SPELL
+   s"  constant NDB-COLLIDE-" TEXT+ k NUM+ s"  ;package" TEXT+
    TEXT$ EV ;
 
 
-: CHECK-PAIR ( n n -- )
-   {: a:n b:n :}
-   a b DEFINE-PAIR
-   s" NDB-LEFT:NDB-COLLIDE-" a SPELL TEXT$ str> FIXED-VALUE 41 T=
-   s" ndb-left:ndb-collide-" b SPELL TEXT$ str> FIXED-VALUE 42 T=
-   s" undefine NDB-LEFT:NDB-COLLIDE-" a SPELL TEXT$ EV
-   s" NDB-LEFT:NDB-COLLIDE-" a SPELL TEXT$ str> SPELL-START 0 T=
-   s" NDB-LEFT:NDB-COLLIDE-" b SPELL TEXT$ str> FIXED-VALUE 42 T= ;
+\ Whether NDB-COLLIDE-k, spelled in lower case, resolves to k.
+: RESOLVES? ( n -- bool )
+   {: k:n :}
+   s" ndb-left:ndb-collide-" k SPELL
+   TEXT$ str> SPELL-START 0= if false exit then
+   TEXT$ str> FIXED-VALUE k = ;
+
+
+: GONE? ( n -- bool )
+   {: k:n :}
+   s" NDB-LEFT:NDB-COLLIDE-" k SPELL TEXT$ str> SPELL-START 0= ;
+
+
+: KEPT-MISSES ( -- n ) 0 COLLIDE-N 0 ?do i RESOLVES? 0= if 1+ then 2 +loop ;
+: GONE-HITS ( -- n ) 0 COLLIDE-N 1 ?do i GONE? 0= if 1+ then 2 +loop ;
 
 
 : COLLISIONS ( -- )
-   FIND-PAIR dup TTRUE {: a:n b:n found:bool :}
-   found if a b CHECK-PAIR then ;
+   COLLIDE-N 0 ?do i DEFINE-NAME loop
+   COLLIDE-N 1 ?do s" undefine NDB-LEFT:NDB-COLLIDE-" i SPELL TEXT$ EV 2 +loop
+   KEPT-MISSES 0 T=
+   GONE-HITS 0 T= ;
 
 
 : REPLAY-PENDING ( -- )

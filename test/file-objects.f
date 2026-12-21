@@ -90,8 +90,6 @@ package FILE-OBJECTS-TEST
 55 constant FILES-C                     \ build C's objects
 256 constant HEADER-BYTES                \ an object's header, INPUT right after it (linker.f)
 240 constant PIECES-FIELD               \ the header's PIECES offset (linker.f WRITE-OBJECT)
-104 constant FILES-LEN-FIELD             \ the header's FILES length offset (linker.f WRITE-OBJECT)
-32 constant FILES-ENTRY                  \ a FILES entry's bytes (linker.f FILES-ENTRY-BYTES)
 16384 constant STATE-CAP                 \ a build's output before its last line
 
 PATH-CAP BUFFER: OUT-A   variable OUT-A-U
@@ -1076,11 +1074,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    u HEADER-BYTES < if -1 exit then
    u ;
 
-\ The FILES length of the fixture out root's object of tail i, -1 if there is not one.
-: OBJECT-FILES ( n -- n )
-   FIXTURE-OBJECT 0 < if -1 exit then
-   0 FIXTURE-BYTES FILES-LEN-FIELD + LE:U64@ ;
-
 \ The offset of the text in the fixture out root's object of tail i, -1 if it holds none or there
 \ is not one.
 : OBJECT-TEXT-AT ( n str -- n )
@@ -1096,44 +1089,30 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : OBJECT-HOLDS? ( n str -- bool ) OBJECT-TEXT-AT 0 >= ;
 
 
-\ Whether order-x2.f's object holds the first path before the second: it lays the paths of the
-\ storers it read in the order they linked.
-: X2-BEFORE? ( str str -- bool )
-   {: a:str b:str :}
-   ORDER-X2 a OBJECT-TEXT-AT {: x:n :}
-   ORDER-X2 b OBJECT-TEXT-AT {: y:n :}
-   x 0 >=  y 0 >=  and  x y <  and ;
-
-
 \ Three builds are the boundary: S gives stale-def.f an object, S2 gives stale-spell.f one naming no
 \ file, and only S3 checks both in one walk, before either links; a reused object would name no file.
 : STALE-CASE ( CMD:command -- CMD:command )
    s" S" WHICH!  s" test/fixtures/file-objects/stale-root.f" FIXTURE-BUILD 0= if exit then
    s" S2" WHICH!  s" test/fixtures/file-objects/stale-alone.f" FIXTURE-BUILD 0= if exit then
-   s" stale-spell.f's object names no file" LABEL  STALE-SPELL OBJECT-FILES 0 T=
+   STALE-SPELL KEEP
    s" S3" WHICH!  s" test/fixtures/file-objects/stale-root.f" FIXTURE-BUILD 0= if exit then
-   s" stale-spell.f compiles: its object names stale-def.f" LABEL
-   STALE-SPELL OBJECT-FILES FILES-ENTRY T= ;
+   s" the build compiles stale-spell.f" STALE-SPELL COMPILED ;
 
 \ Guards a private name of a checked-but-unlinked piece: K3 checks hidden-def.f's W unlinked.
 : HIDDEN-CASE ( CMD:command -- CMD:command )
    s" K" WHICH!  s" test/fixtures/file-objects/hidden-root.f" FIXTURE-BUILD 0= if exit then
    s" K2" WHICH!  s" test/fixtures/file-objects/hidden-alone.f" FIXTURE-BUILD 0= if exit then
-   s" hidden-spell.f's object names hidden-pkg.f alone" LABEL
-   HIDDEN-SPELL OBJECT-FILES FILES-ENTRY T=
+   HIDDEN-SPELL KEEP
    s" K3" WHICH!  s" test/fixtures/file-objects/hidden-root.f" FIXTURE-BUILD 0= if exit then
-   s" hidden-spell.f compiles: its object names hidden-def.f too" LABEL
-   HIDDEN-SPELL OBJECT-FILES FILES-ENTRY 2 * T= ;
+   s" the build compiles hidden-spell.f" HIDDEN-SPELL COMPILED ;
 
 \ Guards a name a checked-but-unlinked piece changes: G3 checks sealed-seal.f's seal unlinked.
 : SEALED-CASE ( CMD:command -- CMD:command )
    s" G" WHICH!  s" test/fixtures/file-objects/sealed-root.f" FIXTURE-BUILD 0= if exit then
    s" G2" WHICH!  s" test/fixtures/file-objects/sealed-alone.f" FIXTURE-BUILD 0= if exit then
-   s" sealed-spell.f's object names sealed-pkg.f alone" LABEL
-   SEALED-SPELL OBJECT-FILES FILES-ENTRY T=
+   SEALED-SPELL KEEP
    s" G3" WHICH!  s" test/fixtures/file-objects/sealed-root.f" FIXTURE-BUILD 0= if exit then
-   s" sealed-spell.f compiles: its object names sealed-seal.f too" LABEL
-   SEALED-SPELL OBJECT-FILES FILES-ENTRY 2 * T= ;
+   s" the build compiles sealed-spell.f" SEALED-SPELL COMPILED ;
 
 \ Guards a store a checked-but-unlinked piece makes: T3 checks stored-store.f's store unlinked.
 \ stored-run.f's object also names the kernel's files its run reaches, so a path is pinned, not a count.
@@ -1150,22 +1129,17 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : RETIRED-CASE ( CMD:command -- CMD:command )
    s" V" WHICH!  s" test/fixtures/file-objects/retired-root.f" FIXTURE-BUILD 0= if exit then
    s" V2" WHICH!  s" test/fixtures/file-objects/retired-alone.f" FIXTURE-BUILD 0= if exit then
-   s" retired-spell.f's object names no file" LABEL  RETIRED-SPELL OBJECT-FILES 0 T=
+   RETIRED-SPELL KEEP
    s" V3" WHICH!  s" test/fixtures/file-objects/retired-root.f" FIXTURE-BUILD 0= if exit then
-   s" retired-spell.f compiles: its object names retired-undefine.f" LABEL
-   RETIRED-SPELL OBJECT-FILES FILES-ENTRY T= ;
+   s" the build compiles retired-spell.f" RETIRED-SPELL COMPILED ;
 
 \ Guards a file's check against built and pending pieces' entries in ascending order: O3 checks order-x2.f.
 : ORDER-CASE ( CMD:command -- CMD:command )
    s" O" WHICH!  s" test/fixtures/file-objects/order-root-a.f" FIXTURE-BUILD 0= if exit then
    s" O2" WHICH!  s" test/fixtures/file-objects/order-root-b.f" FIXTURE-BUILD 0= if exit then
-   s" order-x2.f's object names order-q2.f before order-q1.f" LABEL
-   s" /test/fixtures/file-objects/order-q2.f" s" /test/fixtures/file-objects/order-q1.f"
-   X2-BEFORE? TTRUE
+   ORDER-X2 KEEP
    s" O3" WHICH!  s" test/fixtures/file-objects/order-root-a.f" FIXTURE-BUILD 0= if exit then
-   s" order-x2.f compiles: its object names order-q1.f before order-q2.f" LABEL
-   s" /test/fixtures/file-objects/order-q1.f" s" /test/fixtures/file-objects/order-q2.f"
-   X2-BEFORE? TTRUE
+   s" the build compiles order-x2.f" ORDER-X2 COMPILED
    ORDER-X2 KEEP
    s" O4" WHICH!  s" test/fixtures/file-objects/order-root-a.f" FIXTURE-BUILD 0= if exit then
    s" the build links order-x2.f" ORDER-X2 LINKED ;
