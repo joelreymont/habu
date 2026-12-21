@@ -14,4 +14,5 @@ require src/lib/test/runner.f
 require test/gate-pool.f
 require src/lib/content-key.f
 require test/gate-stdlib-lib.f
+require test/lookup-namespace.f
 include test/gate-stdlib-cases.f

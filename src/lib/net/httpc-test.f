@@ -1108,6 +1108,31 @@ variable TRUST-U
    w r SHUT-PIPE
    END-CASE ;
 
+\ ---- Looking the host up
+
+\ The origin `http://` HOST `:` the server's port.
+: NAMED-ORIGIN! ( str -- ) {: h:str :}
+   SB-RESET s" http://" SB-APPEND h SB-APPEND s" :" SB-APPEND
+   PORT-CELL @ FMT:SB-U SB$ {: s:str :}
+   s STR:DATA ORIGIN-BUF s STR:LEN BYTE-COPY  s STR:LEN ORIGIN-U ! ;
+
+: LOOKUP-BY ( str -- ) {: h:str :}
+   h NAMED-ORIGIN!
+   construct script sized BEGIN-CASE
+   ASK WIDE-SPAN READ-ALL
+   SB-RESET s" a SEND to " SB-APPEND h SB-APPEND
+   s"  dials an address the host resolves to" SB-APPEND SB$ T-LABEL
+   200 ALPHABET$ ANSWER-IS
+   END-CASE ;
+
+\ A SEND to localhost and one to 127.0.0.1 each answer. The name's lookup runs
+\ on a task, which SEND must release before TASK:FREE gives it back: a task not
+\ released makes TASK:FREE throw E-TASK-STATE out of SEND.
+: TEST-LOOKUP ( -- )
+   s" localhost" LOOKUP-BY
+   s" 127.0.0.1" LOOKUP-BY
+   PORT-CELL @ ORIGIN! ;
+
 \ ---- A trust path TLS cannot read
 
 3 constant UNREAD-SENDS
@@ -1361,6 +1386,7 @@ public
    TEST-CLOSE
    TEST-WOKEN
    TEST-UNWOKEN
+   TEST-LOOKUP
    TEST-HTTPS
    END-SERVER ;
 

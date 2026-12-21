@@ -42,6 +42,56 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/HttpcFollows.cfg spec/Http
 
 A pass ends "Model checking completed. No error has been found."
 
+## HttpcLookup
+
+`HttpcLookup.tla` models HTTPC's name lookup (`src/lib/net/httpc.f`): each
+SEND's RESOLVE first reaps ORPHANS, then makes a query, its eventfd and a
+task that runs getaddrinfo, and waits on the eventfd within the deadlines.
+The task and SEND each make one CAS on the query's stage; the task's from
+asked to answered is followed by its eventfd write, SEND's from asked to
+left by nothing more. Whichever side loses gives the query back: SEND
+releases the task that answered with KILL and frees the task, the eventfd
+and the query, the list going to the conn; a task that finds itself left
+frees the list, closes the eventfd, reaps ORPHANS and pushes its query
+there, for the next RESOLVE, or a later SEND's, to KILL and free. The wait
+ends when the eventfd is written or at the deadline, each followed by SEND's
+CAS. It proves that no query is touched once given up, nothing is given
+back twice, no eventfd is written once closed, and no query goes back both
+ways; that a KILL waits only on a task past its last shared step; that,
+under fairness of every step but getaddrinfo's return, a SEND past idle, in
+its REAP, its wait or its TAKE, comes back to idle, so RESOLVE ends by its
+deadline whatever getaddrinfo does (`HttpcLookup-bounded.cfg`); and, under
+fairness, that every query, task, eventfd and list is given back. The bound
+is two lookups, so the second's RESOLVE reaps the first. Left out: SENDs on
+other conns and tasks, each another taker and pusher of ORPHANS as the
+lookup tasks here are; a host that is an address, which RESOLVE answers
+after its REAP on the SEND's own task with no lookup task and so adds no
+coordination, as a later SEND's bare reap here; and a task that cannot
+start, which gives back what ASK made on the SEND's own task.
+
+`HttpcLookup.cfg` and `HttpcLookup-bounded.cfg` each find 1,014 distinct
+states, depth 25. Mutants must fail, each a copy with one change; the rows
+are an explorer's. A TAKE that frees the query without waiting for the
+task's end fails Safe (level 9: the task's write touches the freed query
+and writes the closed eventfd), and so does a REAP that leaves ORPHANS as
+it was (level 18: a second taker KILLs a task already given back). A SEND
+that takes the query without its CAS fails KillPast (level 5), as do an
+ORPHAN that pushes its query before it KILLs and frees what it took (level
+9) and a SEND that pushes the query it leaves onto ORPHANS itself (level
+6). Under `HttpcLookup-bounded.cfg` the first and last of these fail
+Bounded, as does a wait that cannot end while getaddrinfo runs, on which
+every property of `HttpcLookup.cfg` holds. An ORPHAN that leaves the
+eventfd open fails GivenBack and only it.
+
+Check it from the repository root:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/HttpcLookup.cfg spec/HttpcLookup.tla
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/HttpcLookup-bounded.cfg spec/HttpcLookup.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
 ## Pg
 
 `Pg.tla` models one PG connection's exchange (`src/lib/pg.f`) as its EXCHANGE

@@ -54,6 +54,7 @@ require src/lib/adt/nullable.f
 require src/core/exit-status.f
 require src/lib/test/stderr.f
 require src/lib/test/fd-limit.f
+require test/lookup-namespace.f
 require src/lib/adt/result.f
 require src/lib/time.f
 require src/lib/pool.f
@@ -5929,16 +5930,9 @@ variable HELLO-READ             \ the held peer has read the ClientHello
 
 
 \ ---- a halt during a name lookup ---------------------------------------------
-\ The lookup child, `-- lookup 0`, runs in user, network and mount namespaces
-\ of its own, where resolv.conf names only its quiet peer on 127.0.0.1:53,
-\ which hears each query and answers none, so the lookup waits out the
-\ resolver's 30 s; nsswitch.conf keeps it off any resolver but resolv.conf's,
-\ as the host's may send it to systemd-resolved over a socket.
-53 constant DNS-PORT
-PATH-CAP BUFFER: LOOKUP-BUF
-
-: RESOLV$ ( -- str ) s\" nameserver 127.0.0.1\noptions timeout:30 attempts:1\n" ;
-: NSSWITCH$ ( -- str ) s\" hosts: files dns\n" ;
+\ The lookup child, `-- lookup 0`, runs in LOOKUP-NAMESPACE's namespaces, where
+\ the only nameserver is its quiet peer on 127.0.0.1, which hears each query and
+\ answers none, so the lookup waits out the resolver's 30 s.
 
 \ PERFORM-WORK's, into HEADER: QUIET-READ fills BODY.
 : LOOKUP-WORK ( -- )
@@ -5952,7 +5946,7 @@ PATH-CAP BUFFER: LOOKUP-BUF
 \ of the resolver's 30 s.
 : LOOKUP-CHILD ( -- )
    NEW-VEC HEADER-VEC !
-   DNS-PORT OPEN-QUIET-AT
+   LOOKUP-NAMESPACE:DNS-PORT OPEN-QUIET-AT
    OPEN-HANDLE {: subject:CURL:handle :}
    subject s" http://lookup.example/" CURL:URL! EXPECT-OK
    subject PERFORM-READY
@@ -5971,38 +5965,22 @@ PATH-CAP BUFFER: LOOKUP-BUF
    HEADER VEC:DELETE ;
 
 HB-TARGET-LINUX? [if]
-\ Brings loopback up, binds the resolver files over /etc's and runs the child
-\ engine, all inside the namespaces.
-: LOOKUP-SCRIPT$ ( -- str )
-   s\" ip link set lo up && mount --bind \"$1/resolv.conf\" /etc/resolv.conf && mount --bind \"$1/nsswitch.conf\" /etc/nsswitch.conf && exec \"$2\" --load src/lib/net/curl-test.f -- lookup 0" ;
-
-: LOOKUP-FILE ( str str -- ) {: name:str text:str :}
-   name LOOKUP-BUF UNDER-ROOT {: u:n :}
-   LOOKUP-BUF u >str text FS:WRITE-ALL ;
+: LOOKUP-ARGS ( CMD:command -- CMD:command )
+   s" --load" CMD:ARG+  s" src/lib/net/curl-test.f" CMD:ARG+
+   s" --" CMD:ARG+  s" lookup" CMD:ARG+  s" 0" CMD:ARG+ ;
 
 : LOOKUP-NS ( CMD:command -- CMD:command )
-   s" -rnm" CMD:ARG+  s" /bin/sh" CMD:ARG+  s" -c" CMD:ARG+
-   LOOKUP-SCRIPT$ CMD:ARG+  s" sh" CMD:ARG+
-   ROOT$ CMD:ARG+  ENGINE-CANDIDATE:PATH$ CMD:ARG+
-   s" /usr/bin/unshare" TIME:FOREVER CMD:RUN-RC RESULT-CODE {: rc:n :}
+   ['] LOOKUP-ARGS LOOKUP-NAMESPACE:RUN {: rc:n :}
    rc 0<> if CMD:OUT$ type CMD:ERR$ type then
    s" a task halted in a name lookup ends, CLEANUP included, within 2 s" T-LABEL
+   CMD:OUT$ T-OK$ STR:CONTAINS? TTRUE
    rc 0 T= ;
 
-\ Where this reads 1, as on Ubuntu 24.04, AppArmor refuses an unprivileged
-\ user namespace, so the case cannot run.
-: USERNS-REFUSED? ( -- bool )
-   s" /proc/sys/kernel/apparmor_restrict_unprivileged_userns" {: p:str :}
-   p FS:EXISTS? 0= if false exit then
-   p LOOKUP-BUF 1 FS:READ-ALL 1 = LOOKUP-BUF c@ [char] 1 = and ;
-
 : TEST-LOOKUP-HALT ( -- )
-   USERNS-REFUSED? if
-      s" curl-test: the halted lookup case does not run: AppArmor refuses unprivileged user namespaces"
+   LOOKUP-NAMESPACE:AVAILABLE? 0= if
+      s" curl-test: the halted lookup case does not run: this host cannot make the namespaces (`unshare -rnm` fails)"
       type cr exit
    then
-   s" resolv.conf" RESOLV$ LOOKUP-FILE
-   s" nsswitch.conf" NSSWITCH$ LOOKUP-FILE
    [: LOOKUP-NS ;] CMD:WITH-COMMAND ;
 [then]
 HB-TARGET-LINUX? 0= [if]

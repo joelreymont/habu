@@ -4,10 +4,13 @@
 \ `http://` or `https://`. No redirects, cookies, content decoding or retries.
 \
 \ Contract. One task uses a conn at a time, and every wait is a poll(2) on the
-\ calling task, bounded by DEADLINES!. HTTP/1.1 only. A request's bytes are
-\ written at most once: HTTPC never resends, so a request lost on a reused
-\ connection is the caller's to classify. No proxy support: the proxy
-\ variables are ignored. No HEAD requests, whose answers would misframe.
+\ calling task, bounded by DEADLINES!: getaddrinfo of a host name runs on a
+\ lookup task of its own, whose answer SEND polls for, and a lookup that
+\ outlasts the deadlines fails `timeout` while its task runs on. HTTP/1.1
+\ only. A request's bytes are written at most once: HTTPC never resends, so a
+\ request lost on a reused connection is the caller's to classify. No proxy
+\ support: the proxy variables are ignored. No HEAD requests, whose answers
+\ would misframe.
 \ Linux only. A record is OPENed when fresh or for another origin; a CLOSEd
 \ conn keeps its origin, trust and room and dials again at its next SEND. Each
 \ exchange is REQUEST, HEADER+ and DEADLINES! as needed, one SEND, then NEXT
@@ -23,8 +26,13 @@
 \ spans OPEN borrows until the record is dropped or OPENed again, SEND's body
 \ until SEND returns and NEXT's span until NEXT returns. The record holds its
 \ TLS session inline, so it stays at one address while it holds a connection.
-\ HTTPC allocates nothing; mbedTLS allocates its own buffers from a session's
-\ START to its STOP.
+\ HTTPC allocates only a lookup's query, task and eventfd, which SEND gives
+\ back once it takes the answer. A lookup SEND left gives back its answer and
+\ eventfd when getaddrinfo returns, and its query and task go on ORPHANS, which
+\ the next lookup in the process takes and gives back (PROCESS-WIDE). A left
+\ lookup's ended task counts as a live task until the next RESOLVE or the next
+\ left lookup to end reaps it.
+\ mbedTLS allocates its own buffers from a session's START to its STOP.
 \
 \ The lifecycle is the LIFECYCLE table. SEND runs it from `starting`, NEXT from
 \ where the last run rested (`heading` after `sent`, `reading` after
@@ -77,9 +85,15 @@ require src/lib/le.f
 require src/lib/fd.f
 require src/lib/ffi-abi.f
 require src/lib/adt/option.f
+require src/lib/adt/nullable.f
+require src/lib/adt/result.f
 require src/lib/fsm.f
 require src/lib/net/tls.f
 require src/lib/time.f
+require src/lib/task.f
+require src/lib/fs.f
+require src/lib/allocator.f
+require src/lib/heap.f
 
 package HTTPC
 public
@@ -125,8 +139,8 @@ SUMTYPE take
 
 public
 
-\ found, opt and opt-len are raw bytes the OS reads or writes: getaddrinfo's
-\ result pointer, a socket option's value and getsockopt's length.
+\ opt and opt-len are raw bytes the OS reads or writes: a socket option's
+\ value and getsockopt's length.
 STRUCTURE conn OPAQUE DERIVE addr
    FIELD fd n
    FIELD held held
@@ -171,17 +185,30 @@ STRUCTURE conn OPAQUE DERIVE addr
    FIELD wake option<fd>          \ polled with the socket in one NEXT-UNLESS
    BUFFER node 256
    BUFFER service 8
-   BUFFER hints 48
    FIELD sock-poll FD:pollfd      \ poll(2) reads these two as one array
    FIELD wake-poll FD:pollfd
    FIELD byte u8
-   BUFFER found 8
    BUFFER opt 4
    BUFFER opt-len 4
    FIELD tls TLS:session
 ;STRUCTURE
 
 private
+
+\ One lookup, shared by its task and the SEND waiting for it, which may leave
+\ first; the side whose stage CAS fails gives it back, a task through ORPHANS
+\ (spec/HttpcLookup.tla).
+STRUCTURE query DERIVE addr
+   BUFFER node 256
+   BUFFER service 8
+   BUFFER hints 48
+   BUFFER found 8                 \ getaddrinfo's result pointer
+   FIELD rc n
+   FIELD stage n
+   FIELD efd n                    \ written once the task has answered
+   FIELD task ^n
+   FIELD next nullable<query>     \ ORPHANS's link
+;STRUCTURE
 
 253 constant HOST-MOST             \ RFC 1035's longest name text
 5 constant PORT-DIGITS
@@ -199,6 +226,7 @@ $04 constant POLLOUT
 4 constant EINTR
 115 constant EINPROGRESS
 \ glibc's struct addrinfo on a 64-bit Linux target.
+0 constant AI-FLAGS
 4 constant AI-FAMILY
 8 constant AI-SOCKTYPE
 12 constant AI-PROTOCOL
@@ -207,9 +235,20 @@ $04 constant POLLOUT
 40 constant AI-NEXT
 48 constant AI-BYTES
 1 constant SOCK-STREAM
+4 constant AI-NUMERICHOST
+$400 constant AI-NUMERICSERV
+-2 constant EAI-NONAME
 \ poll(2) takes an int of ms: a longer wait polls again for what is left.
 $7FFFFFFF constant MAX-TIMEOUT
 $7FFFFFFFFFFFFFFF constant NO-DEADLINE   \ a mono-ns deadline that never passes.
+0 constant ASKED                   \ a query's stages
+1 constant ANSWERED
+2 constant LEFT
+$80800 constant EFD-FLAGS          \ EFD_CLOEXEC | EFD_NONBLOCK
+
+\ The queries whose SEND left them and whose task has given back the rest,
+\ newest first through next: a lookup task pushes, the next lookup takes all.
+TYPED-VARIABLE ORPHANS nullable<query> SCRATCH-ONLY
 
 \ An addrinfo node's address, which getaddrinfo answers as a cell.
 CAST: N>BYTES ( n -- ^u8 )
@@ -227,11 +266,13 @@ FUNCTION: SET-OPTION-CALL setsockopt ( n n n str -- i32 ) ;FUNCTION
 FUNCTION: SEND-CALL send ( n str n -- n ) ;FUNCTION
 FUNCTION: RECEIVE-CALL recv ( n ^u8 n n -- n ) ;FUNCTION
 FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
+FUNCTION: EVENTFD-CALL eventfd ( n n -- i32 ) ;FUNCTION
+FUNCTION: EVENT-WRITE-CALL eventfd_write ( n n -- i32 ) ;FUNCTION
 
 
-: NODE ( ^conn -- ^u8 ) CONN-NODE SPAN:$ STR:DATA ;
-: SERVICE ( ^conn -- ^u8 ) CONN-SERVICE SPAN:$ STR:DATA ;
-: HINTS ( ^conn -- ^u8 ) CONN-HINTS SPAN:$ STR:DATA ;
+: BASE ( SPAN:span<u8> -- ^u8 ) SPAN:$ STR:DATA ;
+: NODE ( ^conn -- ^u8 ) CONN-NODE BASE ;
+: SERVICE ( ^conn -- ^u8 ) CONN-SERVICE BASE ;
 : ROOM ( ^conn -- ^u8 ) CONN-ROOM @ ;
 
 
@@ -273,10 +314,10 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
    if c TIMED-OUT false exit then
    true c CONN-WAITED !  true ;
 
-\ One poll(2) of the socket, and of the wake descriptor while one is set:
-\ how many are ready, 0 after the timeout, or the errno negated.
-: POLL-ONCE ( ^conn n n -- n ) {: c events:n ms:n :}
-   c CONN-FD @ >FD events FD:>POLLFD c CONN-SOCK-POLL !
+\ One poll(2) of the descriptor, and of the wake descriptor while one is
+\ set: how many are ready, 0 after the timeout, or the errno negated.
+: POLL-ONCE ( ^conn n n n -- n ) {: c fd:n events:n ms:n :}
+   fd >FD events FD:>POLLFD c CONN-SOCK-POLL !
    c CONN-WAKE @ MATCH option
       none OF c CONN-SOCK-POLL 1 ms poll ENDOF
       some OF
@@ -285,27 +326,28 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
       ENDOF
    ;MATCH ;
 
-\ After a poll that found a descriptor ready: true when the socket is, else
-\ false with the fault `woken`.
+\ After a poll that found a descriptor ready: true when the one polled for
+\ is, else false with the fault `woken`.
 : SOCKET-READY? ( ^conn -- bool ) {: c :}
    c CONN-SOCK-POLL @ FD:REVENTS 0<> if true exit then
    c construct fault woken 0 FAIL false ;
 
-\ True once the socket is ready, a signal or a poll that ended before the
-\ deadline restarting the wait with the time left; else false with the fault
-\ kept: woken, timeout or WHY with the errno.
-: AWAIT-BY ( ^conn n n fault -- bool ) {: c events:n deadline:n why:fault :}
+\ True once the descriptor is ready, a signal or a poll that ended before
+\ the deadline restarting the wait with the time left; else false with the
+\ fault kept: woken, timeout or WHY with the errno.
+: AWAIT-BY ( ^conn n n n fault -- bool )
+   {: c fd:n events:n deadline:n why:fault :}
    c MAY-WAIT? 0= if false exit then
    begin
       deadline MAX-TIMEOUT >MS TIME:DEADLINE min TIME:LEFT MS>N {: ms:n :}
-      c events ms POLL-ONCE {: rc:n :}
+      c fd events ms POLL-ONCE {: rc:n :}
       rc 0 > if c SOCKET-READY? exit then
       rc 0 <> rc negate EINTR <> and if c why rc negate FAIL false exit then
       deadline mono-ns <= if c TIMED-OUT false exit then
    again ;
 
 : AWAIT ( ^conn n fault -- bool ) {: c events:n why:fault :}
-   c events c WAIT-END why AWAIT-BY ;
+   c c CONN-FD @ events c WAIT-END why AWAIT-BY ;
 
 
 \ ---- Moving bytes
@@ -548,24 +590,146 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
    c CONN-FD @ c CONN-BYTE 1 PEEK-FLAGS RECEIVE-CALL 0 < FFI:ERRNO FD:EAGAIN# = and
    if construct probe quiet else construct probe stale then ;
 
-: HINTS! ( ^conn -- ) {: c :}
-   AI-BYTES 0 do 0 c HINTS i + c! loop
-   SOCK-STREAM c HINTS AI-SOCKTYPE + LE:U32! ;
+\ The bytes of one inline buffer into another of its width.
+: COPY ( SPAN:span<u8> SPAN:span<u8> -- )
+   {: from:SPAN:span<u8> to:SPAN:span<u8> :}
+   from SPAN:$ {: s:str :}
+   s STR:DATA to BASE s STR:LEN BYTE-COPY ;
 
 : COUNT-ADDRS ( n -- n )
    0 swap begin dup 0<> while
       swap 1+ swap N>BYTES AI-NEXT + LE:U64@
    repeat drop ;
 
-\ Every address of the host, of either family, for a stream socket.
-: RESOLVE ( ^conn -- lookup ) {: c :}
-   c HINTS!
-   c NODE c SERVICE c HINTS c CONN-FOUND SPAN:$ STR:DATA LOOKUP-CALL {: rc:n :}
+
+\ ---- Looking the host up
+
+\ A zeroed query of the conn's host and port, for a stream socket of either
+\ family.
+: NEW-QUERY ( ^conn -- ^query ) {: c :}
+   HEAP:ALLOCATOR [type] query ALLOC:NEW {: q:^query :}
+   c CONN-NODE q QUERY-NODE COPY
+   c CONN-SERVICE q QUERY-SERVICE COPY
+   SOCK-STREAM q QUERY-HINTS BASE AI-SOCKTYPE + LE:U32!
+   q ;
+
+: FREE-QUERY ( ^query -- ) HEAP:ALLOCATOR swap ALLOC:DELETE ;
+
+\ The first address getaddrinfo answered, the list's head.
+: FIRST ( ^query -- n ) QUERY-FOUND BASE LE:U64@ ;
+
+: CLOSE-EVENT ( ^query -- ) QUERY-EFD @ CLOSE-CALL drop ;
+
+: REAP-ONE ( ^query -- ) {: q:^query :}
+   q QUERY-TASK @ TASK:KILL  q QUERY-TASK @ TASK:FREE  q FREE-QUERY ;
+
+\ All of ORPHANS, newest first; a CAS loop, as no word exchanges a cell.
+: TAKE-ORPHANS ( -- nullable<query> )
+   ORPHANS atomic@
+   begin
+      dup NULLABLE:NONE ORPHANS atomic-cas
+      2dup <> while nip
+   repeat drop ;
+
+\ A task pushes its query as its last step, so each KILL here waits at
+\ most for that task's return.
+: REAP ( -- )
+   TAKE-ORPHANS begin MATCH nullable
+      none OF exit ENDOF
+      some OF dup QUERY-NEXT @ swap REAP-ONE ENDOF
+   ;MATCH again ;
+
+: ORPHANS-PUSH ( ^query -- ) {: q:^query :}
+   ORPHANS atomic@
+   begin
+      dup q QUERY-NEXT !
+      dup q NULLABLE:SOME ORPHANS atomic-cas
+      2dup <> while nip
+   repeat 2drop ;
+
+\ After SEND left the query: the task gives back the answer and the
+\ eventfd, and leaves the query and itself to the next lookup.
+: ORPHAN ( ^query -- ) {: q:^query :}
+   q QUERY-RC @ 0= if q FIRST FREE-CALL then
+   q CLOSE-EVENT  REAP  q ORPHANS-PUSH ;
+
+\ The lookup task's body. SEND frees the query only once it has released
+\ this task.
+: LOOKUP-RUN ( ^query -- ) {: q:^query :}
+   q QUERY-NODE BASE q QUERY-SERVICE BASE q QUERY-HINTS BASE
+   q QUERY-FOUND BASE LOOKUP-CALL q QUERY-RC !
+   ASKED ANSWERED q QUERY-STAGE atomic-cas ASKED = if
+      q QUERY-EFD @ 1 EVENT-WRITE-CALL drop exit
+   then
+   q ORPHAN ;
+
+\ The query's task started on LOOKUP-RUN: 0 0, else the code that stopped it
+\ and its errno or 0, with no task left. A failed start leaves the task prepared
+\ or empty; KILL releases either, and FREE gives it back.
+: START ( ^query -- n n ) {: q:^query :}
+   [: TASK:MIN-STACK TASK:NEW q QUERY-TASK ! ;] catch {: made:n :}
+   made 0<> if made 0 exit then
+   [: q [: LOOKUP-RUN ;] q QUERY-TASK @ TASK:ACTIVATE-WITH ;] catch
+   dup E-TASK-THREAD = if FS:ERRNO else 0 then {: code:n e:n :}
+   code 0<> if q QUERY-TASK @ TASK:KILL  q QUERY-TASK @ TASK:FREE then
+   code e ;
+
+\ The query's eventfd made and its task started; false, with the query freed
+\ and the fault kept, when either fails: the errno as CAUSE, 0 when the
+\ failure gave none.
+: ASK ( ^conn ^query -- bool ) {: c q:^query :}
+   0 EFD-FLAGS EVENTFD-CALL {: efd:n :}
+   efd 0 < if
+      FFI:ERRNO {: e:n :}
+      q FREE-QUERY  c construct fault resolve e FAIL  false exit
+   then
+   efd q QUERY-EFD !
+   q START {: code:n e:n :}
+   code 0= if true exit then
+   q CLOSE-EVENT  q FREE-QUERY  c construct fault resolve e FAIL  false ;
+
+\ Whether SEND's CAS left the query to its task; false once the task has
+\ answered, and the query is SEND's.
+: LEAVE? ( ^query -- bool ) ASKED LEFT rot QUERY-STAGE atomic-cas ASKED = ;
+
+\ The query's answer, the query freed: the list kept in the conn when
+\ getaddrinfo found the host, else the fault kept with its code as CAUSE.
+: OUTCOME ( ^conn ^query -- lookup ) {: c q:^query :}
+   q QUERY-RC @ {: rc:n :}
+   q FIRST {: first:n :}
+   q FREE-QUERY
    rc 0<> if c construct fault resolve rc FAIL construct lookup failed exit then
-   c CONN-FOUND SPAN:$ STR:DATA LE:U64@ {: first:n :}
    first c CONN-LIST !  first c CONN-ADDR !
    first COUNT-ADDRS c CONN-ADDRS-LEFT !
    construct lookup found ;
+
+\ The answered query given back, its task released first.
+: TAKE ( ^conn ^query -- lookup ) {: c q:^query :}
+   q QUERY-TASK @ TASK:KILL  q QUERY-TASK @ TASK:FREE  q CLOSE-EVENT
+   c q OUTCOME ;
+
+\ getaddrinfo on the calling task for a host that is an address, with the
+\ service's digits: EAI-NONAME when the host is a name, which only the
+\ lookup task may look up.
+: NUMERIC ( ^query -- n ) {: q:^query :}
+   q QUERY-HINTS BASE AI-FLAGS + {: flags:^ :}
+   AI-NUMERICHOST AI-NUMERICSERV or flags LE:U32!
+   q QUERY-NODE BASE q QUERY-SERVICE BASE q QUERY-HINTS BASE
+   q QUERY-FOUND BASE LOOKUP-CALL
+   0 flags LE:U32! ;
+
+\ Every address of the host, of either family, for a stream socket. A wait that
+\ ends unanswered leaves the query to its task, with the wait's fault kept. A
+\ host that is an address is answered at once, with no task.
+: RESOLVE ( ^conn -- lookup ) {: c :}
+   REAP
+   c NEW-QUERY {: q:^query :}
+   q NUMERIC {: rc:n :}
+   rc EAI-NONAME <> if rc q QUERY-RC !  c q OUTCOME exit then
+   c q ASK 0= if construct lookup failed exit then
+   c q QUERY-EFD @ POLLIN c WAIT-END construct fault resolve AWAIT-BY drop
+   q LEAVE? if construct lookup failed exit then
+   c q TAKE ;
 
 : UNLIST ( ^conn -- ) {: c :}
    c CONN-LIST @ 0<> if c CONN-LIST @ FREE-CALL then
@@ -594,7 +758,8 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
    e EINPROGRESS <> e EINTR <> and if
       c construct fault connect e FAIL false exit
    then
-   c POLLOUT deadline construct fault connect AWAIT-BY 0= if false exit then
+   c c CONN-FD @ POLLOUT deadline construct fault connect AWAIT-BY
+   0= if false exit then
    c SOCKET-ERROR {: err:n :}
    err 0= if true exit then
    c construct fault connect err FAIL false ;

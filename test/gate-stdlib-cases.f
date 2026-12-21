@@ -683,6 +683,15 @@ SUITE httpc
 ;SUITE
 [then]
 
+\ HTTPC's name lookup bounded by its deadline, against a nameserver that
+\ answers only when told, in namespaces of its own: off on a host that
+\ refuses unprivileged user namespaces, where `unshare -rnm` fails.
+HB-TARGET-LINUX? [if] LOOKUP-NAMESPACE:AVAILABLE? [if]
+SUITE httpc-lookup
+   test/httpc-lookup-test.f
+;SUITE
+[then] [then]
+
 \ TLS client sessions over mbedTLS against openssl s_server on loopback, with
 \ certificates made at test time. mbedTLS 4 and openssl are a gate requirement
 \ (docs/bootstrap.md "Requirements").
