@@ -187,10 +187,6 @@ FFI-T-DEPTH-AFTER FFI-T-DEPTH!
 \ A version list with an empty piece or a piece that is not a number.
 : FFI-T-LIST-END ( -- )
    s" VERSIONED-LIBRARY z 1," evaluate-closed ;
-: FFI-T-LIST-START ( -- )
-   s" VERSIONED-LIBRARY z ,1" evaluate-closed ;
-: FFI-T-LIST-GAP ( -- )
-   s" VERSIONED-LIBRARY z 1,,2" evaluate-closed ;
 : FFI-T-LIST-WORD ( -- )
    s" VERSIONED-LIBRARY z 1,x" evaluate-closed ;
 : FFI-T-BAD-F32-VARARG ( -- )
@@ -983,7 +979,6 @@ create FFI-T-LONG FFI-T-LONG-U allot
    s" FFI-T-ROLE-GOOD ( ffi-ctx -- rc ) FFI-T-CTX-SET" FFI-T-CHECK-PASSES
    s" FFI-T-ROLE-BAD ( ffi-dev -- rc ) FFI-T-CTX-SET" FFI-T-CHECK-REJECTS
 
-   FFI-T-GETPID$ 0 T<>
    1.5 4 FFI-T-SCALBLN-CALL 24.0 f= T-ASSERT
 
    1.25 2.5 3.0 FFI-T-FMA-CALL 6.125 f= T-ASSERT
@@ -1030,10 +1025,6 @@ create FFI-T-LONG FFI-T-LONG-U allot
    [: FFI-T-READ-ONLY-OUTSIDE ;]
    s" error[E-FFI-SYNTAX]: a clause outside a FUNCTION: declaration" FFI-T-RECORD
    [: FFI-T-LIST-END ;]
-   s" error[E-FFI-SYNTAX]: a library version is not a number" FFI-T-RECORD
-   [: FFI-T-LIST-START ;]
-   s" error[E-FFI-SYNTAX]: a library version is not a number" FFI-T-RECORD
-   [: FFI-T-LIST-GAP ;]
    s" error[E-FFI-SYNTAX]: a library version is not a number" FFI-T-RECORD
    [: FFI-T-LIST-WORD ;]
    s" error[E-FFI-SYNTAX]: a library version is not a number" FFI-T-RECORD

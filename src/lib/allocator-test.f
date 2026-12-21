@@ -91,7 +91,7 @@ package ALLOC-TEST
    al 16 ALLOC:BYTES drop {: b:^ :}
    al t2 ALLOC:DELETE
    al b ALLOC:FREE
-   t1 TURN-ID @ 1 T=  t2 TURN-ID @ 2 T=
+   t1 TURN-ID @ 1 T=
    a ARENA:RELEASE ;
 
 

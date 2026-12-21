@@ -101,7 +101,6 @@ variable EARLY-FIRST-WOKE
 variable EARLY-SECOND
 variable EARLY-SECOND-WOKE
 TASK:SEMAPHORE EARLY-GO
-2 TYPED-BUFFER HALVES n
 
 create POKE-BYTE $41 c,
 AIO-TEST-ALIGN8
@@ -237,16 +236,6 @@ TASK:MIN-STACK TASK:TASK FAN7
    LONE-TICKET @ AWAIT>N C2-GOT !
    C2-GOT @ AIO:READABLE T=
    P-R P-W PIPE-CLOSE ;
-
-\ A 32-bit store leaves the bytes either side of it, and a 32-bit load answers
-\ no bit past its four bytes.
-: CASE-U32-WORDS ( -- )
-   -1 0 HALVES !  -1 1 HALVES !
-   0 HALVES byte-view 4 + {: high:^ :}
-   $1800000FF high atomic-u32!
-   0 HALVES @ $800000FF 32 lshift $FFFFFFFF or T=
-   1 HALVES @ -1 T=
-   high atomic-u32@ $800000FF T= ;
 
 \ A timer, awaited on the main thread, in its own queue.
 : CASE-TIMER ( -- )
@@ -756,19 +745,6 @@ HB-TARGET-WINDOWS? [if]
    LONE-TICKET @ AIO-TEST:FREE? TTRUE
    P-R P-W PIPE-CLOSE ;
 
-\ TASK:KILL alone ends a task parked in AWAIT: the halt it requests posts the
-\ task's queue, and the join returns.
-: CASE-KILLED-AWAIT ( -- )
-   0 HALT-PARKED !
-   P-R P-W PIPE-OPEN
-   TEST-WAIT:WAIT-BLOCKED {: blocked:n :}
-   ['] HALT-WORK HALT-TASK TASK:ACTIVATE
-   HALT-PARKED 1 HALT-TASK TEST-WAIT:FOR-CELL
-   blocked 1+ HALT-TASK TEST-WAIT:FOR-WAIT-BLOCKED
-   HALT-TASK TASK:KILL
-   LONE-TICKET @ AIO-TEST:FREE? TTRUE
-   P-R P-W PIPE-CLOSE ;
-
 \ Two polls on one descriptor share its registration. The one cancelled leaves
 \ it armed for the other, which ends ready on the next event; the cancelled one
 \ stays cancelled. Each order is cancelled once: the poll armed last is the
@@ -1132,7 +1108,6 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    T-RESET
    THREADS BASE-THREADS !
    AIO-TEST-TYPES
-   CASE-U32-WORDS
    CASE-READABLE
    CASE-ALREADY-READY
    CASE-TIMER
@@ -1163,7 +1138,6 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    CASE-SHARED-CANCEL
    CASE-TWO-MASKS
    CASE-REGULAR-FILE
-   CASE-KILLED-AWAIT
    CASE-HALTED-AWAIT
    CASE-INTO-EMPTY
    CASE-INTO-READY

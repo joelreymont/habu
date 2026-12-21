@@ -2203,4 +2203,17 @@ align here NULL-PTR - CELL 1- and 0 T=
 s" align: leaves an aligned data pointer in place" T-LABEL
 align here align here - 0 T=
 
+\ A 32-bit store leaves the bytes either side of it, and a 32-bit load answers
+\ no bit past its four bytes.
+2 TYPED-BUFFER ES-HALVES n
+: ES-U32-WORDS ( -- )
+   -1 0 ES-HALVES !  -1 1 ES-HALVES !
+   0 ES-HALVES byte-view 4 + {: high:^ :}
+   $1800000FF high atomic-u32!
+   0 ES-HALVES @ $800000FF 32 lshift $FFFFFFFF or T=
+   1 ES-HALVES @ -1 T=
+   high atomic-u32@ $800000FF T= ;
+s" atomic-u32! and atomic-u32@ touch only their four bytes" T-LABEL
+ES-U32-WORDS
+
 T-REPORT

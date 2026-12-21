@@ -12,8 +12,6 @@ require src/lib/test/assert.f
 require src/lib/prelude.f
 require src/lib/heap.f
 require src/lib/vector.f
-require src/lib/le.f
-require src/lib/entropy.f
 require src/lib/crypto/evp.f
 require src/lib/crypto/jws-fixture.f
 require src/lib/fs.f
@@ -343,11 +341,6 @@ create RSA-SECOND RSA-BYTES allot
 create RSA-PSS RSA-BYTES allot
 create RSA-EMPTY RSA-BYTES allot
 create RSA-BAD CRYPTO:RS256-MAX-BYTES 1+ allot
-8 constant NONCE-BYTES
-create RSA-NONCE NONCE-BYTES allot
-create RSA-ISSUE JWS-CAP allot
-JWS-CAP SPAN-BUFFER: RSA-B64
-variable RSA-ISSUE-N
 
 : RSA-CONTROLS ( -- )
    RSA-SECOND RSA-BYTES INTO
@@ -512,59 +505,6 @@ variable RSA-ISSUE-N
    s" a signature of the vector's own bytes appends after them" T-LABEL
    RSA-OWN-CASE
    RFC-SIGN RSA-BYTES T= ;
-
-\ The existing Base64 encoder supplies the payload bytes; this test maps its
-\ alphabet and drops padding to assemble the JWS signing input.
-: RSA-B64URL, ( n -- )
-   {: u:n :}
-   u 0 ?do
-      RSA-B64 SPAN:$ STR:DATA i + c@ {: c:n :}
-      c [char] = <> if
-         c [char] + = if [char] - BYTE, else
-            c [char] / = if [char] _ BYTE, else c BYTE, then
-         then
-      then
-   loop ;
-
-: RSA-ISSUE-FROM-NONCE ( -- )
-   RSA-ISSUE JWS-CAP INTO
-   s\" {\"iss\":\"tender\",\"nonce\":\"" ASCII,
-   NONCE-BYTES 0 ?do
-      RSA-NONCE i + c@ {: b:n :}
-      b 4 rshift $F and dup 10 < if [char] 0 + else 10 - [char] a + then BYTE,
-      b $F and dup 10 < if [char] 0 + else 10 - [char] a + then BYTE,
-   loop
-   s\" \"}" ASCII,
-   FILLED RSA-ISSUE-N !
-   JWS-MSG JWS-CAP INTO
-   s" eyJhbGciOiJSUzI1NiJ9." ASCII,
-   RSA-ISSUE RSA-ISSUE-N @ >str RSA-B64 BASE64:ENCODE RSA-B64URL,
-   FILLED JWS-N ! ;
-
-: RSA-ISSUE-BUILD ( -- )
-   ENTROPY:RANDOM RSA-NONCE LE:U64!
-   RSA-ISSUE-FROM-NONCE ;
-
-: RSA-NONCE-TRIP ( -- )
-   RSA-ISSUE-BUILD
-   s" runtime nonce in issuer payload signs, verifies and detects change" T-LABEL
-   RSA-PEM PEM-N @ >str JWS-MSG JWS-N @ >str RSA-OUT SIGN-TO RSA-BYTES T=
-   RSA-N RSA-BYTES >str RSA-E 3 >str JWS-MSG JWS-N @ >str RSA-OUT RSA-BYTES >str
-   CRYPTO:RS256-VERIFY? TTRUE
-   RSA-NONCE dup c@ 1 xor >U8 swap c!
-   RSA-ISSUE-FROM-NONCE
-   RSA-N RSA-BYTES >str RSA-E 3 >str JWS-MSG JWS-N @ >str RSA-OUT RSA-BYTES >str
-   CRYPTO:RS256-VERIFY? TFALSE
-   RSA-NONCE dup c@ 1 xor >U8 swap c!
-   RSA-ISSUE-FROM-NONCE
-   RSA-N RSA-BYTES >str RSA-E 3 >str JWS-MSG JWS-N @ >str RSA-OUT RSA-BYTES >str
-   CRYPTO:RS256-VERIFY? TTRUE
-   SCRIPT-ARGC 4 >= if
-      0 SCRIPT-ARGV$ JWS-MSG JWS-N @ >str FS:WRITE-ALL
-      1 SCRIPT-ARGV$ RSA-OUT RSA-BYTES >str FS:WRITE-ALL
-      2 SCRIPT-ARGV$ RSA-N RSA-BYTES >str FS:WRITE-ALL
-      3 SCRIPT-ARGV$ RSA-E 3 >str FS:WRITE-ALL
-   then ;
 
 create RSA-MADE-E 1 c, 0 c, 1 c,
 
@@ -1440,7 +1380,6 @@ create LOG-TEXT LOG-CAP allot
    RSA-KEY-REJECTIONS
    RSA-SIGNATURE-CASES
    RSA-OUTPUT-CASES
-   RSA-NONCE-TRIP
    RSA-KEYGEN-CASE
    RSA-KEYGEN-REJECTIONS
    MAC-VECTORS

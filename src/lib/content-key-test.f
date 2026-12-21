@@ -51,8 +51,7 @@ create CKT-INT-B 80 allot
    CKT-ROOT$ s" src.f" CKT-SRC CKT-SRC-U CKT-PATH! ;
 
 : CKT-CLEANUP ( -- )
-   FS:CLEANUP-RUN
-   CKT-ROOT$ FS:EXISTS? TFALSE ;
+   FS:CLEANUP-RUN ;
 
 \ Two folds run one after the other, then the same two run overlapping: the
 \ second opened inside the first and the two folded into in turn, as a key

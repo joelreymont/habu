@@ -52,9 +52,10 @@
 \ The cases that time CLEAR run it in a Chrome they open and close themselves
 \ and time it from the page's request to its answer, without Chrome's close,
 \ which a loaded host stretches past any bound. Before the limit is before
-\ LIMIT-MS. At the limit is nearer LIMIT-MS than COMMAND-MS, when a wait the
-\ limit did not end would answer: the half between is the time left for hb's
-\ own steps after the limit on a starved host.
+\ LIMIT-MS. A case held to its limit waits HELD-MS instead, and at the limit
+\ is nearer HELD-MS than COMMAND-MS, when a wait the limit did not end would
+\ answer: the half between is the time left for hb's own steps after the limit
+\ on a starved host.
 \ Chrome is a suite requirement (docs/bootstrap.md "Requirements"); it runs
 \ sandboxed, which a host restricting user namespaces must allow it.
 \ Run: bin/hb --load src/lib/browser/clearance-test.f
@@ -95,6 +96,7 @@ EXPORT CLEARANCE:COMMAND-MS
 $7F000001 constant LOOPBACK
 500 constant IDLE-MS
 20000 constant LIMIT-MS                 \ far past a local challenge's reload, well short of COMMAND-MS
+10000 constant HELD-MS                  \ past a frame's load, BOX-MS and its click or kill on a loaded host
 \ LATE's window. Chrome sleeps SLOW-S before it starts, past LATE-MS, so a
 \ limit started before the launch ends before the navigation; the navigation
 \ of /open must end within LATE-MS; and the sleep and Chrome's start after it
@@ -614,12 +616,12 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    SEEN SEEN-U @ >str s" HeadlessChrome" STR:CONTAINS? TFALSE ;
 
 : HELD ( -- )
-   s" /held" URL LIMIT-MS >MS TIMED drop  OUT-N @ {: o:n :}
+   s" /held" URL HELD-MS >MS TIMED drop  OUT-N @ {: o:n :}
    ANSWERED-AT @ HELD-AT @ - 1000000 / {: took:n :}
    s" a challenge that stands to the limit is held" T-LABEL
    o 2 T=
    s" held answers at the limit of its request" T-LABEL
-   took LIMIT-MS COMMAND-MS + 2 / < TTRUE
+   took HELD-MS COMMAND-MS + 2 / < TTRUE
    s" held writes no cookie or header line" T-LABEL
    JAR @ VEC:COUNT 0 T=
    HEADS @ VEC:COUNT 0 T= ;
@@ -638,18 +640,18 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
 
 : STANDS ( -- )
    0 CLICK-N !
-   s" /box-stands" URL LIMIT-MS >MS TIMED drop  OUT-N @ {: o:n :}
+   s" /box-stands" URL HELD-MS >MS TIMED drop  OUT-N @ {: o:n :}
    ANSWERED-AT @ STANDS-AT @ - 1000000 / {: took:n :}
    s" a challenge that stands after its checkbox is ticked is held" T-LABEL
    o 2 T=
    s" held answers at the limit of its request" T-LABEL
-   took LIMIT-MS COMMAND-MS + 2 / < TTRUE
+   took HELD-MS COMMAND-MS + 2 / < TTRUE
    s" the checkbox was clicked once" T-LABEL
    CLICK-N @ 1 T= ;
 
 : QUIET ( -- )
    0 QUIET-AT !
-   s" /quiet" URL LIMIT-MS >MS TIMED {: code:n :}
+   s" /quiet" URL HELD-MS >MS TIMED {: code:n :}
    ANSWERED-AT @ QUIET-AT @ - 1000000 / {: took:n :}
    HUSH TASK:SIGNAL-SEM
    s" a site that answers nothing throws E-SILENT" T-LABEL
@@ -657,7 +659,7 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" its text names Page.navigate" T-LABEL
    WHY @ VEC:BYTES s" Page.navigate" STR:CONTAINS? TTRUE
    s" E-SILENT answers at the limit of its request" T-LABEL
-   took LIMIT-MS COMMAND-MS + 2 / < TTRUE ;
+   took HELD-MS COMMAND-MS + 2 / < TTRUE ;
 
 : CRASH ( -- )
    0 CRASHING-AT !
@@ -672,7 +674,7 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
 
 : FELL ( -- )
    0 FALLING-AT !  0 SHOT-N !
-   s" /frame-crashing" URL LIMIT-MS >MS TIMED {: code:n :}
+   s" /frame-crashing" URL HELD-MS >MS TIMED {: code:n :}
    ANSWERED-AT @ FALLING-AT @ - 1000000 / {: took:n :}
    s" the frame's renderer, and it alone, was killed" T-LABEL
    SHOT-N @ 1 T=
@@ -681,7 +683,7 @@ FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
    s" it is held" T-LABEL
    OUT-N @ 2 T=
    s" held answers at the limit of its request" T-LABEL
-   took LIMIT-MS COMMAND-MS + 2 / < TTRUE ;
+   took HELD-MS COMMAND-MS + 2 / < TTRUE ;
 
 : REVIVED ( -- )
    0 SHOT-N !  0 CLICK-N !

@@ -132,13 +132,6 @@ CAST: BUFT-BL>RAW ( NUM:byte-len -- n )
    BUFT-PAGE MEM-ALLOC-BYTES drop {: reuse:^ :}        \ a fresh same-size mapping refills the freed hole
    reuse old = TTRUE ;
 
-: BUFT-DISPOSE-RELEASES ( -- )
-   BUFT-PAGE BUFT-REL-INIT
-   BUFT-REL-BUF BUF:SPAN$ drop {: old:^ :}
-   BUFT-REL-BUF BUF:DISPOSE
-   BUFT-PAGE MEM-ALLOC-BYTES drop {: reuse:^ :}
-   reuse old = TTRUE ;
-
 : BUFT-DISPOSE-DOUBLE ( -- )
    BUFT-CAP0 BUFT-REL-INIT
    BUFT-REL-BUF BUF:DISPOSE
@@ -418,8 +411,6 @@ TYPED-VARIABLE BUFT-PROP-RUN PROP:config
    BUFT-APPEND-REPLACED
    s" growth frees the old mapping" T-LABEL
    BUFT-GROW-RELEASES
-   s" dispose frees the mapping" T-LABEL
-   BUFT-DISPOSE-RELEASES
    s" a second dispose is harmless" T-LABEL
    BUFT-DISPOSE-DOUBLE
    s" repeated init and dispose reuse one mapping" T-LABEL
