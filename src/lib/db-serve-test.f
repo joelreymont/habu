@@ -39,8 +39,8 @@
 \ while a frame is partly read leaves that frame served, then the idle session
 \ asks its stopping test again and ends at the server's stop. The other
 \ cases' sessions pass a stopping test that answers false. An attach at
-\ once after a create's WELCOME, or after a REFUSED that held the store's
-\ lock, its end read, is granted, ROUNDS rounds.
+\ once after a session's end, its end read and its release held open
+\ (the test holds DB's MAP-GATE), waits for that release and is granted.
 \ Then the client, DB:ATTACH and its kin, against DB:SERVE behind a task
 \ that reads the upgrade's request as Zen's route does, each route stating
 \ the socket and this process's uid: CREATE-SERVED makes beta, its request
@@ -89,11 +89,12 @@
 \ while its session is live and true soon after the server's stop ends
 \ it, its client making no call and logging the loss once at warn, with
 \ the store's name and why, which its DETACH adds nothing to; an ATTACH at
-\ once after a DETACH is granted, ROUNDS rounds. DROP-SERVED of a store
+\ once after a DETACH, the DETACHed session held until DETACH waits for
+\ its end, is granted. DROP-SERVED of a store
 \ written and detached removes its directory and a CREATE-SERVED of the
 \ name makes it anew, empty; one while another session holds the store is
 \ E-BUSY and leaves it whole; one of a name no store has is E-STORE-NAME;
-\ one at once after a DETACH of the store succeeds, ROUNDS rounds. A
+\ one at once after a DETACH of the store, its session so held, succeeds. A
 \ DETACH while the session's collector verifies the store (Linux), copies
 \ it or checks the new tree ends that step: its files as they were, no
 \ pair left, nothing published, no warning.
@@ -150,6 +151,10 @@ EXPORT DB:DATABASE-SERVED
 EXPORT DB:DATABASE-GATE
 EXPORT DB:REMOTE-GATE
 EXPORT DB:UPGRADE-MS
+\ The lock a session's release takes as it drops its database's map, while
+\ listed as releasing and holding the store's flock: tests hold it to keep
+\ a release open.
+EXPORT DB:MAP-GATE
 
 $7F000001 constant LOOPBACK
 \ The wire this client speaks.
@@ -691,47 +696,43 @@ TYPED-VARIABLE STORE DB:database
    s" a bad name refused" T-LABEL
    PROTOCOL PAGE-VERSION ATTACH-OP s" Bad_Name" NAME-REASON REFUSED-CASE ;
 
-\ The rounds of each release case, and the attaches in them refused busy.
-300 constant ROUNDS
-variable BUSY-N
-\ Runs body with the server's lines, two a session and a REFUSED's at
-\ warn, left out; BUSY-N counts the refusals the cases look for.
-: QUIETLY ( [ -- ] -- ) {: body :}
-   LOG:ERROR LOG:LEVEL!  body [: LOG:INFO LOG:LEVEL! ;] finally ;
-create ROUND-AT 16 allot
-\ The name <ch><i> of round i's store, held in ROUND-AT.
-: ROUND$ ( n u8 -- str ) {: i:n ch:u8 :}
-   ch ROUND-AT c!  i FMT:INT$ {: s:str :}
-   s STR:DATA ROUND-AT 1 + s STR:LEN BYTE-COPY  ROUND-AT s STR:LEN 1 + >str ;
-\ An attach of name on task opened at once after a session the server
-\ ended, whose task, ended, may still be releasing the store: WELCOME, or
-\ REFUSED busy counted in BUSY-N. The ended task is joined once it is
-\ answered; then the client ends the attach's session and it is joined.
-: ATTACH-AFTER ( ^n ^n str -- ) {: task:^n ended:^n name:str :}
-   task PROTOCOL PAGE-VERSION ATTACH-OP name OPEN
-   ANSWER {: kind:n len:n :}
-   kind REFUSED-KIND = if IN 5 + c@ BUSY-REASON T= 1 BUSY-N +!
-   else kind WELCOME-KIND T= len 0 T= then
-   ended JOINED HANG-UP task JOINED ;
-\ Round i: a create of r<i> welcomed, its end read, then an attach of it;
-\ a second create of r<i> refused as existing, its end read, then an
-\ attach of it. Each session the server ends held the store's lock.
-: RELEASE-ROUND ( n -- ) {: i:n :}
-   i [char] r >U8 ROUND$ {: name:str :}
-   FIRST-TASK PROTOCOL PAGE-VERSION CREATE-OP name OPEN WELCOMED ENDED HANG-UP
-   SECOND-TASK FIRST-TASK name ATTACH-AFTER
-   FIRST-TASK PROTOCOL PAGE-VERSION CREATE-OP name OPEN
-   EXISTS-REASON REFUSED ENDED HANG-UP
-   SECOND-TASK FIRST-TASK name ATTACH-AFTER ;
-\ A client that has read the end of a session the server ended attaches at
-\ once, its store's lock still held by that session's release: every
-\ attach granted. With the server's RELEASING wait taken out (TRY-LOCK
-\ refusing busy whoever holds the flock), 9 of 40 runs alone failed and 10
-\ of 80 run 8 at once, 26 of 72,000 attaches refused busy: the release's
-\ window from the end it sends to the flock's close is short.
+variable MAPS-TAKEN   \ the test's task holds MAP-GATE
+variable ANSWERED     \ the request a hold waits for is answered
+\ The server's line for a session's wait for another's release (DB's
+\ LOCK-STORE), of store rho.
+: RELEASE-WAIT$ ( -- str ) s" waiting for a release, store rho" ;
+\ LOCK-TASK's body: MAP-GATE held until release.log holds RELEASE-WAIT$
+\ or ANSWERED is set.
+: MAPS-HOLD ( -- )
+   MAP-GATE TASK:GET  1 MAPS-TAKEN !
+   [: s" release.log" LOG$ RELEASE-WAIT$ LOGGED 0<> ANSWERED @ 0<> or ;]
+   TEST-WAIT:POLL
+   MAP-GATE TASK:RELEASE  0 TASK:RETURN ;
+\ An attach session of rho ended by its client's end of stream, which then
+\ reads the server's end, while the test holds MAP-GATE: the release,
+\ listed as releasing, waits for MAP-GATE with the store's flock held. An
+\ attach of rho made then waits for that release, logging the wait, and is
+\ granted once the hold ends at that line. A server that refused it busy
+\ instead would end the hold by its answer and fail the case.
 : RELEASE-CASE ( -- )
-   s" an attach at once after a create's WELCOME or a REFUSED is granted" T-LABEL
-   0 BUSY-N !  [: ROUNDS 0 ?do i RELEASE-ROUND loop ;] QUIETLY  BUSY-N @ 0 T= ;
+   s" an attach at once after a session's end waits for its release" T-LABEL
+   FIRST-TASK PROTOCOL PAGE-VERSION CREATE-OP s" rho" OPEN WELCOMED ENDED HANG-UP
+   FIRST-TASK JOINED
+   FIRST-TASK PROTOCOL PAGE-VERSION ATTACH-OP s" rho" OPEN WELCOMED
+   0 MAPS-TAKEN !  0 ANSWERED !
+   s" release.log" LOG$ STDERR:CAPTURE
+   [: LOG:DEBUG LOG:LEVEL!
+      ['] MAPS-HOLD LOCK-TASK TASK:ACTIVATE
+      MAPS-TAKEN 1 LOCK-TASK TEST-WAIT:FOR-CELL
+      CONN TCP4:SENDING TCP4:SHUTDOWN OK?  ENDED HANG-UP
+      SECOND-TASK PROTOCOL PAGE-VERSION ATTACH-OP s" rho" OPEN
+      ANSWER ;]
+   [: 1 ANSWERED !  LOG:INFO LOG:LEVEL!  STDERR:;CAPTURE ;] finally
+   {: kind:n len:n :}
+   LOCK-TASK JOINED  FIRST-TASK JOINED
+   kind WELCOME-KIND T= len 0 T=
+   s" release.log" LOG$ RELEASE-WAIT$ LOGGED 1 T=
+   HANG-UP SECOND-TASK JOINED ;
 
 \ ---- DB:ATTACH, DB:DETACH and DB:CREATE-SERVED against DB:SERVE ----
 \ The client's route, cache directory and bearer token, and its stores.
@@ -796,6 +797,18 @@ HB-TARGET-WINDOWS? [if] : OWN-UID ( -- n ) 0 ; [then]
 : SERVE-HTTP ( -- )
    ACCEPTED {: conn:TCP4:connection :} conn READ-REQUEST
    conn s" " DIR$ [: false ;] DB:SERVE 0 TASK:RETURN ;
+\ The client's line for DETACH's wait for the server's end (DB's
+\ AWAIT-READER).
+: END-WAIT$ ( -- str ) s" awaiting the server's end, store " ;
+\ As SERVE-HTTP, its stopping test holding the session at each frame's
+\ start until held.log holds END-WAIT$ or ANSWERED is set: the session
+\ reads its client's end of stream only once DETACH waits for it, or once
+\ the request made after DETACH is answered.
+: SERVE-HTTP-HELD ( -- )
+   ACCEPTED {: conn:TCP4:connection :} conn READ-REQUEST
+   conn s" " DIR$
+   [: [: s" held.log" LOG$ END-WAIT$ LOGGED 0<> ANSWERED @ 0<> or ;] TEST-WAIT:POLL
+      false ;] DB:SERVE 0 TASK:RETURN ;
 : WRITE-ALL ( TCP4:connection str -- ) TCP4:WRITE OK? ;
 \ A server of another kind: its answer to the upgrade a 403.
 : SERVE-FORBIDDEN ( -- )
@@ -1430,32 +1443,26 @@ TYPED-VARIABLE REATTACHED DB:database
 : GAMMA-ON ( ^n -- bool ) {: task:^n :}
    ['] SERVE-HTTP task TASK:ACTIVATE
    ROUTE s" gamma" CACHE-DIR$ TOKEN$ REATTACHED DB:ATTACH ;
-\ REATTACHED detached from the session on prev, then attached again at once on
-\ task; prev joined once it answers. One refused busy is counted in BUSY-N
-\ and attached again once both sessions have ended.
-: DETACH-ROUND ( ^n ^n -- ) {: task:^n prev:^n :}
-   REATTACHED DB:DETACH
-   task GAMMA-ON {: ok:bool :}
-   prev JOINED
-   ok 0= if 1 BUSY-N +!  task JOINED  task GAMMA-ON TTRUE then ;
-\ DETACH, then an ATTACH of the same store at once, ROUNDS times: each
-\ granted. With DETACH's wait for the server's end taken out (CLOSE-SERVED
-\ shutting the socket down both ways and freeing the record at once), 1 of
-\ 40 runs alone failed and 65 of 80 run 8 at once, 169 of 36,000 attaches
-\ refused busy: the server has not yet read the end of stream.
+\ An ATTACH of gamma at once after a DETACH, the DETACHed session held
+\ (SERVE-HTTP-HELD): DETACH returns only once the server has read its end
+\ and listed the session as releasing, so the ATTACH is granted. A DETACH
+\ that did not wait would return with the session held and holding the
+\ store, and the ATTACH, refused busy, would end the hold and fail the
+\ case.
 : DETACH-ATTACH-CASE ( -- )
    s" an ATTACH at once after a DETACH is granted" T-LABEL
    ['] SERVE-HTTP FIRST-TASK TASK:ACTIVATE
    ROUTE s" gamma" TOKEN$ DB:CREATE-SERVED FIRST-TASK JOINED
-   0 BUSY-N !
-   [: FIRST-TASK GAMMA-ON TTRUE
-      ROUNDS 0 ?do
-         i 1 and 0= if SECOND-TASK FIRST-TASK else FIRST-TASK SECOND-TASK then
-         DETACH-ROUND
-      loop
-      REATTACHED DB:DETACH
-      ROUNDS 1 and 0= if FIRST-TASK else SECOND-TASK then JOINED ;] QUIETLY
-   BUSY-N @ 0 T= ;
+   0 ANSWERED !
+   s" held.log" LOG$ STDERR:CAPTURE
+   [: LOG:DEBUG LOG:LEVEL!
+      ['] SERVE-HTTP-HELD FIRST-TASK TASK:ACTIVATE
+      ROUTE s" gamma" CACHE-DIR$ TOKEN$ REATTACHED DB:ATTACH TTRUE
+      REATTACHED DB:DETACH  SECOND-TASK GAMMA-ON ;]
+   [: 1 ANSWERED !  LOG:INFO LOG:LEVEL!  STDERR:;CAPTURE ;] finally {: ok:bool :}
+   FIRST-TASK JOINED
+   ok TTRUE  s" held.log" LOG$ END-WAIT$ LOGGED 1 T=
+   ok if REATTACHED DB:DETACH then SECOND-TASK JOINED ;
 \ ---- DB:DROP-SERVED against DB:SERVE ----
 create GONE-AT PATH-CAP 2 * allot
 \ The directory of store name in DIR, held in GONE-AT's first PATH-CAP bytes.
@@ -1509,31 +1516,26 @@ create GONE-AT PATH-CAP 2 * allot
    FIRST-TASK JOINED
    code DB:E-STORE-NAME T=
    code REASON:TEXT$ s" no store is named epsilon" STR:COUNT-SUB 1 T= ;
-\ Round i: d<i> created and attached on task, then DETACHed and dropped at
-\ once on other: the drop waits for the session's release, and the
-\ directory is gone. One refused busy is counted in BUSY-N and dropped again
-\ once both sessions have ended.
-: DROP-ROUND ( n ^n ^n -- ) {: i:n task:^n other:^n :}
-   i [char] d >U8 ROUND$ {: name:str :}
-   task name CREATED-ON
-   task name ATTACHED-ON TTRUE
-   REATTACHED DB:DETACH
-   ['] SERVE-HTTP other TASK:ACTIVATE
-   [: ROUTE name TOKEN$ DB:DROP-SERVED ;] catch {: code:n :}
-   other JOINED task JOINED
-   code DB:E-BUSY = if 1 BUSY-N +!  other name DROPPED-ON else code 0 T= then
-   name STORE-DIR$ FS:EXISTS? TFALSE ;
-\ DETACH, then a DROP-SERVED of the same store at once, ROUNDS times: each
-\ succeeds, none refused busy. With the drop's wait for that release taken
-\ out (TRY-LOCK refusing a drop busy whoever holds the flock), 40 of 40 runs
-\ alone failed and 80 of 80 run 8 at once, 35,560 of 36,000 drops refused
-\ busy: the release's window from the end it sends to the flock's close
-\ outlasts the drop's connect and HELLO.
+\ A DROP-SERVED of nu at once after a DETACH, the DETACHed session held as
+\ in DETACH-ATTACH-CASE: the drop succeeds, waiting for the session's
+\ release when it finds the store's flock still held by it, and the
+\ directory is gone.
 : DETACH-DROP-CASE ( -- )
    s" a DROP-SERVED at once after a DETACH succeeds" T-LABEL
-   0 BUSY-N !
-   [: ROUNDS 0 ?do i FIRST-TASK SECOND-TASK DROP-ROUND loop ;] QUIETLY
-   BUSY-N @ 0 T= ;
+   FIRST-TASK s" nu" CREATED-ON
+   0 ANSWERED !
+   s" held.log" LOG$ STDERR:CAPTURE
+   [: LOG:DEBUG LOG:LEVEL!
+      ['] SERVE-HTTP-HELD FIRST-TASK TASK:ACTIVATE
+      ROUTE s" nu" CACHE-DIR$ TOKEN$ REATTACHED DB:ATTACH TTRUE
+      REATTACHED DB:DETACH
+      ['] SERVE-HTTP SECOND-TASK TASK:ACTIVATE
+      [: ROUTE s" nu" TOKEN$ DB:DROP-SERVED ;] catch ;]
+   [: 1 ANSWERED !  LOG:INFO LOG:LEVEL!  STDERR:;CAPTURE ;] finally {: code:n :}
+   FIRST-TASK JOINED  SECOND-TASK JOINED
+   code 0 T=  s" held.log" LOG$ END-WAIT$ LOGGED 1 T=
+   code 0<> if FIRST-TASK s" nu" DROPPED-ON then
+   s" nu" STORE-DIR$ FS:EXISTS? TFALSE ;
 \ zeta's (or mu's) pages and root, and the pages file and the root file
 \ of its first collection's pair.
 create ZETA-PAGES PATH-CAP allot

@@ -3815,12 +3815,17 @@ TASK:FACILITY RELEASES-LOCK
    [: begin 0 TASK:HALT-UNWIND c CLIENT-FREED atomic@ 0= while TASK:WAIT repeat ;]
    [: [: c CLIENT-FREED @ 0= if WAITING @ c CUT WAITING ! then ;] LISTED ;]
    finally ;
+\ A wait for a release of the store's flock, at debug, before it waits.
+: RELEASE-WAIT-LINE ( ^client -- ) {: c:^ :}
+   LOG:DEBUG s" served-store" LOG:LINE
+   s" waiting for a release, store " LOG:TEXT+ c NAME$ LOG:TEXT+ LOG:;LINE ;
 \ The store directory's flock taken: false while another session holds it
 \ outside its finally, or another process. One this process's session
-\ holds from its finally is waited for (AWAIT-RELEASE), then tried again.
+\ holds from its finally is waited for (AWAIT-RELEASE), each wait logged
+\ (RELEASE-WAIT-LINE), then tried again.
 : LOCK-STORE ( ^client -- bool ) {: c:^ :}
    begin [: c TRY-LOCK ;] LISTED dup LOCK-RELEASING = while
-      drop c AWAIT-RELEASE
+      drop c RELEASE-WAIT-LINE c AWAIT-RELEASE
    repeat LOCK-TAKEN = ;
 \ c, when it holds its store's flock, listed in RELEASING: its finally has
 \ started.
@@ -4854,13 +4859,19 @@ private
 : CLOSING ( ^remote -- bool ) {: r:^remote :}
    r REMOTE-HANDLES @ 0<> if false exit then
    C-CLOSED r REMOTE-STATE atomic!  true ;
+\ A wait for the server's end, at debug, before it waits.
+: END-WAIT-LINE ( ^remote -- ) {: r:^remote :}
+   LOG:DEBUG s" served-store" LOG:LINE
+   s" awaiting the server's end, store " LOG:TEXT+ r STORE-NAME$ LOG:TEXT+ LOG:;LINE ;
 \ Waits until the reader task's loop has ended: at the server's end of
-\ stream, or at once for a session already lost. A task for which
-\ TASK:HALTED? holds, its halt coming before or in the wait, waits for
-\ nothing, its halt served after: the server's end only serves an attach
-\ after it, which a halt does not promise.
+\ stream, or at once for a session already lost; the wait logged first
+\ (END-WAIT-LINE). A task for which TASK:HALTED? holds, its halt coming
+\ before or in the wait, waits for nothing, its halt served after: the
+\ server's end only serves an attach after it, which a halt does not
+\ promise.
 : AWAIT-READER ( ^remote -- ) {: r:^remote :}
    TASK:SELF r REMOTE-CLOSER !  1 r REMOTE-CLOSING atomic!
+   TASK:HALTED? 0= if r END-WAIT-LINE then
    begin TASK:HALTED? 0= r REMOTE-READ-END atomic@ 0= and while TASK:WAIT repeat ;
 \ The session's end, the reader gone: the socket shut down, which ends a
 \ reader a halt left reading, the reader joined, db unattached, its map
