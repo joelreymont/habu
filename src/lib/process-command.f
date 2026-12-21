@@ -269,12 +269,10 @@ public
 
 : ARG+ ( CMD:command str -- CMD:command ) {: s:str :}
    CTX {: h:^ :}
-   s STR:LEN 0 < if E-PROC-OUTPUT throw then
    h ARG-BYTES @ h ARG-OFF @ [: s h ARG-BYTES @ CSTR+ ;] ENTRY ;
 
 : ENV-ENTRY+ ( CMD:command str -- CMD:command ) {: s:str :}
    CTX {: h:^ :}
-   s STR:LEN 0 < if E-PROC-ENV throw then
    s PROC-ENV-CHECK-ENTRY
    h ENV-BYTES @ h ENV-OFF @ [: s h ENV-BYTES @ CSTR+ ;] ENTRY ;
 
@@ -347,7 +345,6 @@ public
 
 : IN! ( CMD:command str -- CMD:command ) {: s:str :}
    CTX {: h:^ :}
-   s STR:LEN 0 < if E-PROC-OUTPUT throw then
    h IN-BYTES @ 0 VEC:RESIZE
    s h IN-BYTES @ VEC:APPEND ;
 

@@ -813,7 +813,6 @@ private
 
 public
 : READ-STREAM ( ^n ^u8 len ^n -- ) {: fdp:^ buf:^ cap lenp:^ :}
-   lenp @ 0 < if E-PROC-OUTPUT THROW-CAPTURE then
    lenp @ cap LEN>N > if E-PROC-OUTPUT THROW-CAPTURE then
    cap LEN>N lenp @ - 0 <= if E-PROC-OUTPUT THROW-CAPTURE then
    fdp buf cap LEN>N lenp @ - lenp READ-UPTO ;
@@ -1196,7 +1195,6 @@ public
 \ ms bounds the child from its start, as CAPTURE-BEGIN's.
 : RUN-CAPTURE ( str ^u8 len ^u8 len ms -- result<pcap:captured,pcap:failed> )
    {: path:str out:^ outcap err:^ errcap timeout :}
-   path STR:LEN 0 < if E-PROC-OUTPUT throw then
    outcap errcap CAPTURE-CHECK-CAPS
    path PATHZ {: pathz:^ :}
    timeout CAPTURE-BEGIN
@@ -1207,7 +1205,6 @@ public
 private
 : RUN-CAPTURE-ENDING ( str ^u8 len ^u8 len ms -- len len ending )
    {: path:str out:^ outcap err:^ errcap timeout :}
-   path STR:LEN 0 < if E-PROC-OUTPUT throw then
    outcap errcap CAPTURE-CHECK-CAPS
    path PATHZ {: pathz:^ :}
    timeout CAPTURE-BEGIN

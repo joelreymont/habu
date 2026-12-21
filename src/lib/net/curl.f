@@ -1574,7 +1574,6 @@ public
 \ No copy: each transfer the handle runs before RESET or a new body reads these
 \ bytes, so none changes or frees them in flight, not even a task's cleanup.
 : BORROW-BODY! ( handle str -- status ) {: subject:handle bytes:str :}
-   bytes STR:LEN 0 AT-LEAST
    subject bytes STR:LEN BODY-LEN! dup CURLE-OK <> if CODE>STATUS exit then drop
    subject true BODY-SET!
    subject HANDLE-CELL OPT-BODY bytes STR:DATA SETOPT-SPAN CODE>STATUS ;

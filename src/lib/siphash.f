@@ -6,7 +6,6 @@
 \ FINISH answers BYTES's hash and spends the state.
 \ STORAGE CLASS. CALLER-OWNED: distinct `state` records serve concurrent Tasks.
 
-require src/lib/error.f
 require src/lib/le.f
 
 package SIPHASH
