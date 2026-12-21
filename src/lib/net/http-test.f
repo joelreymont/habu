@@ -3880,16 +3880,23 @@ create LONG-SOCK PATH-CAP allot   variable LONG-SOCK-U
 
 create OPEN-DIR PATH-CAP allot   variable OPEN-DIR-U
 create OPEN-SOCK PATH-CAP allot   variable OPEN-SOCK-U
+create INNER-DIR PATH-CAP allot   variable INNER-DIR-U
+create INNER-SOCK PATH-CAP allot   variable INNER-SOCK-U
 
-\ A directory in the socket directory whose mode the case sets, and a socket
-\ path in it.
+\ open/s and open/in/s in the socket directory, each directory's mode the
+\ case sets.
 : OPEN-DIR$ ( -- str ) OPEN-DIR OPEN-DIR-U @ >str ;
 : OPEN-SOCK$ ( -- str ) OPEN-SOCK OPEN-SOCK-U @ >str ;
 : OPEN-LOCK$ ( -- str ) SB-RESET OPEN-SOCK$ SB-APPEND s" .lock" SB-APPEND SB$ ;
+: INNER-DIR$ ( -- str ) INNER-DIR INNER-DIR-U @ >str ;
+: INNER-SOCK$ ( -- str ) INNER-SOCK INNER-SOCK-U @ >str ;
+: INNER-LOCK$ ( -- str ) SB-RESET INNER-SOCK$ SB-APPEND s" .lock" SB-APPEND SB$ ;
 
 : OPEN-DIR! ( -- )
    SOCK-DIR SOCK-DIR-U @ >str s" open" OPEN-DIR FS:JOIN-PATH OPEN-DIR-U !
-   OPEN-DIR$ s" s" OPEN-SOCK FS:JOIN-PATH OPEN-SOCK-U ! ;
+   OPEN-DIR$ s" s" OPEN-SOCK FS:JOIN-PATH OPEN-SOCK-U !
+   OPEN-DIR$ s" in" INNER-DIR FS:JOIN-PATH INNER-DIR-U !
+   INNER-DIR$ s" s" INNER-SOCK FS:JOIN-PATH INNER-SOCK-U ! ;
 
 
 : WRITABLE-SAID ( -- )
@@ -3900,28 +3907,63 @@ create OPEN-SOCK PATH-CAP allot   variable OPEN-SOCK-U
    SB$ SOCKET-SAID ;
 
 
-\ A unix path under a directory others may write is rejected before its lock
-\ file is made; one under a sticky directory is served.
-: OPEN-DIR-CASES ( -- )
-   OPEN-DIR!
-   OPEN-DIR$ FS:MAKE-DIR
-   OPEN-DIR$ $1FF FS:CHMOD-MODE
-   s" a unix path under a directory others can write is rejected" T-LABEL
-   LOOPBACK 0 FAR-MS CONFIG!
-   OPEN-SOCK$ CFG HTTP-CONFIG:UNIX !
+: OWN-SAID ( -- )
+   OPEN-DIR$ FS:ATOMIC-TARGET {: real:str :}
+   SB-RESET s" the directory `" SB-APPEND  real SB-APPEND
+   s" ` holding the unix socket is writable by its group or others; make it writable only by its owner, as 0750 or 0700"
+   SB-APPEND
+   SB$ SOCKET-SAID ;
+
+
+\ START on the path in the config is rejected before it makes a socket or lock
+\ file.
+: OPEN-REJECTED ( str str -- ) {: sock:str lock:str :}
    [: CFG HTTP:START ;] HTTP:E-SOCKET TTHROWSQ
-   WRITABLE-SAID
    HTTP:RUNNING? TFALSE
-   OPEN-SOCK$ FS:EXISTS? TFALSE
-   OPEN-LOCK$ FS:EXISTS? TFALSE
-   s" a unix path under a sticky directory others can write is served" T-LABEL
-   OPEN-DIR$ $3FF FS:CHMOD-MODE
+   sock FS:EXISTS? TFALSE
+   lock FS:EXISTS? TFALSE ;
+
+
+: OPEN-SERVED ( str str -- ) {: sock:str lock:str :}
    CFG HTTP:START
    HTTP:RUNNING? TTRUE
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
-   OPEN-SOCK$ FS:REMOVE-FILE
-   OPEN-LOCK$ FS:REMOVE-FILE
+   sock FS:REMOVE-FILE
+   lock FS:REMOVE-FILE ;
+
+
+\ The socket's own directory is rejected when its group or others may write
+\ it, sticky or not, and served when they may only read and search it; a
+\ directory above it others may write is served only when sticky.
+: OPEN-DIR-CASES ( -- )
+   OPEN-DIR!
+   OPEN-DIR$ FS:MAKE-DIR
+   LOOPBACK 0 FAR-MS CONFIG!
+   OPEN-SOCK$ CFG HTTP-CONFIG:UNIX !
+   s" a unix socket's own sticky directory others can write is rejected, and makes no lock file"
+   T-LABEL
+   OPEN-DIR$ $3FF FS:CHMOD-MODE
+   OPEN-SOCK$ OPEN-LOCK$ OPEN-REJECTED
+   OWN-SAID
+   s" a unix socket's own directory its group can write is rejected" T-LABEL
+   OPEN-DIR$ $1F8 FS:CHMOD-MODE
+   OPEN-SOCK$ OPEN-LOCK$ OPEN-REJECTED
+   OWN-SAID
+   s" a unix socket's own directory its group can read and search is served" T-LABEL
+   OPEN-DIR$ $1E8 FS:CHMOD-MODE
+   OPEN-SOCK$ OPEN-LOCK$ OPEN-SERVED
+   INNER-DIR$ FS:MAKE-DIR
+   INNER-DIR$ $1C0 FS:CHMOD-MODE
+   INNER-SOCK$ CFG HTTP-CONFIG:UNIX !
+   s" a unix path under a directory others can write is rejected" T-LABEL
+   OPEN-DIR$ $1FF FS:CHMOD-MODE
+   INNER-SOCK$ INNER-LOCK$ OPEN-REJECTED
+   WRITABLE-SAID
+   s" a unix path in a 0700 directory under a sticky one others can write is served" T-LABEL
+   OPEN-DIR$ $3FF FS:CHMOD-MODE
+   INNER-SOCK$ INNER-LOCK$ OPEN-SERVED
+   INNER-DIR$ FS:REMOVE-DIR
    OPEN-DIR$ FS:REMOVE-DIR ;
 
 

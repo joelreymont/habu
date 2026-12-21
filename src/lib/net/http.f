@@ -1192,34 +1192,6 @@ SCRATCH-VARIABLE UNIX-REAL-U
 
 
 HB-TARGET-WINDOWS? 0= [if]
-: FOREIGN-LOCK ( str n -- ) {: lock:str owner:n :}
-   REASON:OPEN REASON:EXPECTED s" a lock file this server's user owns at " REASON:APPEND
-   lock false REASON:QUOTE
-   REASON:FOUND s" one user " REASON:APPEND  owner FMT:INT$ REASON:APPEND
-   s"  owns" REASON:APPEND
-   REASON:FIX s" remove that file, or give the server another unix path" REASON:APPEND
-   E-SOCKET REASON:STOP ;
-
-
-\ The lock file found at the path, closed unless this process's user owns
-\ it: another's would let that user hold the lock and keep the server out.
-: OWNED-LOCK ( fd str -- fd ) {: fd:fd lock:str :}
-   0 [: drop fd FS:FD-OWNER ;] catch {: code:n :}
-   code 0<> if
-      drop FS:ERRNO  fd FD>N FS:CLOSE-FD drop  lock s" reading the owner of" REPORT-UNIX
-   then
-   {: owner:n :}
-   owner PROCESS:EUID = if fd exit then
-   fd FD>N FS:CLOSE-FD drop  lock owner FOREIGN-LOCK ;
-[then]
-
-HB-TARGET-WINDOWS? [if]
-\ Windows has no user id to compare.
-: OWNED-LOCK ( fd str -- fd ) drop ;
-[then]
-
-
-HB-TARGET-WINDOWS? 0= [if]
 $12 constant OTHERS-WRITE          \ 0022: group and other write
 $200 constant STICKY               \ 01000
 
@@ -1241,6 +1213,13 @@ $200 constant STICKY               \ 01000
    E-SOCKET REASON:STOP ;
 
 
+: SOCKET-DIR-WRITABLE ( str -- ) {: dir:str :}
+   REASON:OPEN s" the directory " REASON:APPEND  dir false REASON:QUOTE
+   s"  holding the unix socket is writable by its group or others" REASON:APPEND
+   REASON:FIX s" make it writable only by its owner, as 0750 or 0700" REASON:APPEND
+   E-SOCKET REASON:STOP ;
+
+
 \ The directory's owner and mode, from one open descriptor.
 : DIR-STAT ( str -- n n ) {: dir:str :}
    -1 >FD [: drop dir FS:OPEN-DIR-FOLLOW ;] catch {: code:n :}
@@ -1254,20 +1233,30 @@ $200 constant STICKY               \ 01000
    fd FD>N FS:CLOSE-FD drop ;
 
 
-: SAFE-DIR ( str -- ) {: dir:str :}
+: DIR-MODE ( str -- n ) {: dir:str :}
    dir DIR-STAT {: owner:n mode:n :}
    owner 0<> owner PROCESS:EUID <> and if dir owner DIR-OWNED then
+   mode ;
+
+
+: SAFE-DIR ( str -- ) {: dir:str :}
+   dir DIR-MODE {: mode:n :}
    mode OTHERS-WRITE and 0<>  mode STICKY and 0=  and if dir DIR-WRITABLE then ;
 
 
-\ Every directory from / to the resolved parent is root's or this user's, and
-\ sticky if others may write it: no other user can then swap one or the socket.
+: SOCKET-DIR ( str -- ) {: dir:str :}
+   dir DIR-MODE OTHERS-WRITE and 0<> if dir SOCKET-DIR-WRITABLE then ;
+
+
+\ Every directory from / to the resolved parent is root's or this user's, one
+\ above it sticky if others may write it, and the parent writable by its owner
+\ only: no other user can swap a directory, the socket or its lock file.
 : SAFE-DIRS ( str -- ) {: real:str :}
    real STR:LEN 1 ?do
       real STR:DATA i + c@ [char] / = if real STR:DATA i >str SAFE-DIR then
    loop
-   s" /" SAFE-DIR
-   real STR:LEN 1 > if real SAFE-DIR then ;
+   real STR:LEN 1 > if s" /" SAFE-DIR then
+   real SOCKET-DIR ;
 
 
 \ The directory the path names its socket in, as given: `.` for none.
@@ -1319,15 +1308,16 @@ HB-TARGET-WINDOWS? [if]
    E-SOCKET REASON:STOP ;
 
 
-\ The lock file, made with LOCK-MODE when missing; close-on-exec, so no
-\ child keeps the lock, and a link at the path is never followed.
+\ The lock file, made with LOCK-MODE when missing, and on Unix else made by this
+\ user or root, the only ones SAFE-DIRS lets write its directory; close-on-exec,
+\ so no child keeps the lock, and a link at the path is never followed.
 : LOCK-OPEN ( str -- fd ) {: lock:str :}
    -1 >FD [: drop lock LOCK-MODE FS:CREATE-NEW ;] catch {: code:n :}
    code 0= if exit then
    drop
    FS:ERRNO FS:EEXIST <> if FS:ERRNO lock s" making the lock" REPORT-UNIX then
    -1 >FD [: drop lock FS:OPEN-RDWR-NOFOLLOW ;] catch {: again:n :}
-   again 0= if lock OWNED-LOCK exit then
+   again 0= if exit then
    drop
    FS:ERRNO lock s" opening the lock" REPORT-UNIX ;
 
