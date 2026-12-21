@@ -127,6 +127,32 @@ the sources. Compare `sha256sum
 curl-8.24.0_2-win64-mingw-noh3/bin/libcurl-x64.dll` with the digest; the build is
 reproducible: a clean build in another directory gives the same digest.
 
+On Windows a program that requires src/lib/zlib.f opens `zlib1.dll` from its
+own directory: upstream zlib built by its own `win32/Makefile.gcc` with the
+toolchain curl's DLL pins, and pinned by its digest. A consumer ships the DLL
+beside its .exe with the licence texts the
+[bundle directory](#bundle-directory) keeps for it. The pinned build:
+
+| Item | Value |
+|---|---|
+| zlib | 1.4 |
+| Source | https://zlib.net/zlib-1.4.tar.xz, sha256 `4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c`; check its signature, `zlib-1.4.tar.xz.asc`, against the zlib release key (https://madler.net/madler/pgp.html), fingerprint `5ED46A6721D365587791E2AA783FCD8E58BCAFBA` |
+| Toolchain | `llvm-mingw-20261215-ucrt-ubuntu-22.04-aarch64` (clang 23.1.8, mingw-w64 15.0.0), whose release archive's sha256 is `8285046ceb5fb848bcdb8db2bdaef075725453b128ab339f8d4498140dd62eb5` |
+| Linked in | the mingw-w64 runtime's DLL startup and compiler-rt's `___chkstk_ms` (its link map) |
+| File | `zlib1.dll`, 99,328 bytes |
+| SHA-256 | `c5daa0b34923fddade6fc858ac203c8812f2cfd5e8cd639ddc0ec93a004f547e` |
+
+To rebuild it on an aarch64 Linux host, unpack the toolchain and the checked
+source and, from the source's root with the toolchain's `bin/` first on PATH,
+run
+
+    make -f win32/Makefile.gcc PREFIX=x86_64-w64-mingw32- LDFLAGS=-Wl,--no-insert-timestamp zlib1.dll
+
+and compare `sha256sum zlib1.dll` with the digest. Without
+`--no-insert-timestamp` the linker stamps the build's time into the PE and
+export headers; with it the build is reproducible: a clean build in another
+directory gives the same digest.
+
 On Linux a program that requires src/lib/net/curl.f opens `libcurl.so.4`
 from its own directory: upstream curl 8.24.0 built against OpenSSL once, on
 one host, and copied, byte-identical, to every host that builds Habu for that
@@ -233,6 +259,7 @@ checked against its digest before it goes in:
 |---|---|---|
 | `libcurl-x64.dll` | `windows-x86-64` | the curl-for-win build under [Requirements](#requirements), its SHA-256 compared |
 | `libcurl.so.4` | `linux-aarch64`, `linux-x86-64` | the upstream curl build under [Requirements](#requirements), its source's SHA-256 and signature checked |
+| `zlib1.dll` | `windows-x86-64` | the upstream zlib build under [Requirements](#requirements), its source's SHA-256 and signature checked and its SHA-256 compared |
 
 `<bundle>/<target>/LICENSES/` holds the licence texts of exactly the code its
 files contain, one file per text, named `<project>-<file>`; hb-build places
@@ -242,7 +269,7 @@ them beside each program it builds with a bundle file, and a consumer ships
 | Target | Texts |
 |---|---|
 | `linux-aarch64`, `linux-x86-64` | curl's `COPYING` from the 8.24.0 source: `libcurl.so.4` links its other libraries from the host |
-| `windows-x86-64` | curl's `COPYING`, and those of the code the build links into the DLL statically (its link map): zlib-ng's `LICENSE.md`, brotli's `LICENSE`, zstd's `LICENSE` and `COPYING` (it is dual-licensed), nghttp2's `COPYING`, libpsl's `COPYING`, the Public Suffix List's `LICENSE`, the mingw-w64 runtime's `COPYING.MinGW-w64-runtime.txt`, named `mingw-w64-runtime-COPYING.txt` there, and LLVM's `LICENSE.TXT` for compiler-rt's builtins, the last two from the build's llvm-mingw toolchain |
+| `windows-x86-64` | curl's `COPYING`, and those of the code the build links into the DLL statically (its link map): zlib-ng's `LICENSE.md`, brotli's `LICENSE`, zstd's `LICENSE` and `COPYING` (it is dual-licensed), nghttp2's `COPYING`, libpsl's `COPYING`, the Public Suffix List's `LICENSE`, the mingw-w64 runtime's `COPYING.MinGW-w64-runtime.txt`, named `mingw-w64-runtime-COPYING.txt` there, and LLVM's `LICENSE.TXT` for compiler-rt's builtins, the last two from the build's llvm-mingw toolchain; and zlib's `LICENSE` from the 1.4 source, named `zlib-LICENSE`, for `zlib1.dll`, whose link map adds only those last two |
 
 ## Convergence check
 

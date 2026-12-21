@@ -93,7 +93,7 @@ TASK:+USER PROBE u8
 : NEXT-OUT! ( ^u8 ^zstream -- ) NEXT-OUT-AT PTR! ;
 
 \ The only asserted effects are exact C entry points; Habu owns every check.
-HB-TARGET-WINDOWS? [if] LIBRARY zlib1.dll [then]
+HB-TARGET-WINDOWS? [if] LIBRARY $ORIGIN/zlib1.dll [then]
 HB-TARGET-WINDOWS? 0= [if] VERSIONED-LIBRARY z 1 [then]
 FUNCTION: C-VERSION zlibVersion ( -- ^u8 ) ;FUNCTION
 FUNCTION: C-CRC32 crc32 ( n str -- n ) ;FUNCTION

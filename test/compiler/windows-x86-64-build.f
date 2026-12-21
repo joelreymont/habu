@@ -5,12 +5,12 @@
 \ registry reader, the COM bindings tools/com-bind.f wrote for its test and
 \ that tool's code builds cold, then warm into the same output directory with a
 \ size report, writing byte-identical files whose header is a console x64 PE at
-\ its fixed base, and, though the bundle holds a licence text, no LICENSES/
-\ beside them. A program under VERSIONED-LIBRARY png16 16 that requires
-\ src/lib/net/curl.f holds the names libpng16-16.dll and
-\ $ORIGIN/libcurl-x64.dll, the DLL docs/bootstrap.md pins, opened beside the
-\ program, and gets the bundle's licence text in LICENSES/ there, whose record
-\ keeps another target's line; its build with a directory where that DLL goes
+\ its fixed base; the ZIP edit reaches src/lib/zlib.f's $ORIGIN/zlib1.dll, so
+\ the bundle's zlib1.dll and its licence text sit beside them. A program under
+\ VERSIONED-LIBRARY png16 16 that requires src/lib/net/curl.f holds the names
+\ libpng16-16.dll and $ORIGIN/libcurl-x64.dll, the DLL docs/bootstrap.md pins,
+\ opened beside the program, and gets the bundle's licence texts in LICENSES/
+\ there, whose record keeps another target's line; its build with a directory where that DLL goes
 \ is refused, naming the path, before it writes the program. A program that
 \ calls fork, a primitive the Windows kernel lacks, is rejected at the link by
 \ name; one that calls thread-self, another, finds no such word, as on Linux; a
@@ -18,7 +18,8 @@
 \ not defined there: each is rejected.
 \ Each rejection is its own build, because a build stops at its first. The
 \ program cut at its headers' page is rejected by the size report as an extent
-\ past the file's end. src/lib/ffi-callback-win-test.f builds. The Windows
+\ past the file's end. src/lib/ffi-callback-win-test.f, which declares no
+\ $ORIGIN/ library, builds with no LICENSES/ beside it. The Windows
 \ engine cross-builds and links, and each kernel row the program keeps is as
 \ long in its map as in the engine's. The program's top level, run on the build
 \ host, takes 32 chunks from MEM:ALLOC-ALIGNED and fails the build unless each
@@ -85,26 +86,46 @@ HEADERS-PAGE BUFFER: IMAGE
    exe EXE!
    SOURCE$ text FS:WRITE-ALL ;
 
-\ The stand-in licence text's bytes.
+\ The stand-in licence texts' and zlib1.dll's bytes.
 : COPYING$ ( -- str ) s" stand-in licence" ;
+: ZLIB-LICENSE$ ( -- str ) s" stand-in zlib licence" ;
+: ZLIB-DLL$ ( -- str ) s" stand-in zlib1.dll" ;
 
-\ A bundle under the case's root whose libcurl-x64.dll and licence text stand
-\ in for the pinned ones: the build copies both beside the program and never
-\ loads the DLL.
+\ Writes the bytes to the file under the stand-in bundle.
+: BUNDLE-FILE! ( str str -- )
+   {: name:str bytes:str :}
+   BUNDLE$ name DLL FS:JOIN-PATH DLL-U !
+   DLL$ bytes FS:WRITE-ALL ;
+
+\ A bundle under the case's root whose libcurl-x64.dll, zlib1.dll and licence
+\ texts stand in for the pinned ones: the build copies them beside the program
+\ and never loads a DLL.
 : STAND-IN ( -- )
    ROOT$ s" bundle" BUNDLE FS:JOIN-PATH BUNDLE-U !
    BUNDLE$ s" windows-x86-64/LICENSES" DLL FS:JOIN-PATH DLL-U !
    DLL$ FS:MAKE-DIRS
-   BUNDLE$ s" windows-x86-64/LICENSES/stand-in-COPYING" DLL FS:JOIN-PATH DLL-U !
-   DLL$ COPYING$ FS:WRITE-ALL
-   BUNDLE$ s" windows-x86-64/libcurl-x64.dll" DLL FS:JOIN-PATH DLL-U !
-   DLL$ s" stand-in" FS:WRITE-ALL ;
+   s" windows-x86-64/LICENSES/stand-in-COPYING" COPYING$ BUNDLE-FILE!
+   s" windows-x86-64/LICENSES/zlib-LICENSE" ZLIB-LICENSE$ BUNDLE-FILE!
+   s" windows-x86-64/libcurl-x64.dll" s" stand-in" BUNDLE-FILE!
+   s" windows-x86-64/zlib1.dll" ZLIB-DLL$ BUNDLE-FILE! ;
 
 \ The path under the case's root.
 : PLACED$ ( str -- str )
    {: name:str :}
    ROOT$ name PLACED FS:JOIN-PATH PLACED-U !
    PLACED PLACED-U @ >str ;
+
+\ The bytes of the file at the path, in storage its size makes.
+: FILE-BYTES ( str -- str )
+   {: p:str :}
+   p FS:FILE-SIZE MEM-ALLOC-BYTES {: b:^ bu:n :}
+   b  p b bu FS:READ-ALL >str ;
+
+\ The bytes of the file under the case's root, empty when it is no file.
+: PLACED-BYTES ( str -- str )
+   PLACED$ {: p:str :}
+   p FS:FILE? 0= if s" " exit then
+   p FILE-BYTES ;
 
 \ hb-build's command line for windows-x86-64, with the stand-in bundle, up to
 \ its source.
@@ -163,8 +184,10 @@ HEADERS-PAGE BUFFER: IMAGE
    ROOT$ s" program.exe.map" MAP FS:JOIN-PATH MAP-U !
    BUILD BUILT COLD DIGESTS
    SIZED-BUILD BUILT WARM DIGESTS
-   s" a program with no $ORIGIN/ library has no LICENSES/ beside it" T-LABEL
-   s" LICENSES" PLACED$ FS:EXISTS? TFALSE
+   s" the build places the bundle's zlib1.dll beside the ZIP program" T-LABEL
+   s" zlib1.dll" PLACED-BYTES ZLIB-DLL$ T$=
+   s" and zlib's licence text in LICENSES/ there" T-LABEL
+   s" LICENSES/zlib-LICENSE" PLACED-BYTES ZLIB-LICENSE$ T$=
    s" the size report prints its total" T-LABEL
    CMD:OUT$ s\" \ntotal\t" STR:CONTAINS? TTRUE
    s" cold and warm builds write byte-identical files" T-LABEL
@@ -202,18 +225,6 @@ HEADERS-PAGE BUFFER: IMAGE
    s" a cut program's size report exits DATAERR" T-LABEL
    rc EXIT-STATUS:DATAERR T= ;
 
-\ The bytes of the file at the path, in storage its size makes.
-: FILE-BYTES ( str -- str )
-   {: p:str :}
-   p FS:FILE-SIZE MEM-ALLOC-BYTES {: b:^ bu:n :}
-   b  p b bu FS:READ-ALL >str ;
-
-\ The bytes of the file under the case's root, empty when it is no file.
-: PLACED-BYTES ( str -- str )
-   PLACED$ {: p:str :}
-   p FS:FILE? 0= if s" " exit then
-   p FILE-BYTES ;
-
 : VERSIONED-SRC ( -- str )
    s\" require src/lib/ffi-abi.f\nrequire src/lib/net/curl.f\nVERSIONED-LIBRARY png16 16\nFUNCTION: PNG-VERSION png_access_version_number ( -- u32 ) ;FUNCTION\n: MAIN ( -- ) PNG-VERSION . CURL:INIT MATCH CURL:init-result ready OF CURL:CLEANUP ENDOF failed OF drop ENDOF ;MATCH ;" ;
 
@@ -231,7 +242,7 @@ HEADERS-PAGE BUFFER: IMAGE
    s" LICENSES/stand-in-COPYING" PLACED-BYTES COPYING$ T$=
    s" the record beside the program keeps another target's line and names the text it placed" T-LABEL
    s" LICENSES/.habu-bundle" PLACED-BYTES
-   S\" linux-x86-64 other-COPYING\nwindows-x86-64 stand-in-COPYING\n" T$= ;
+   S\" linux-x86-64 other-COPYING\nwindows-x86-64 stand-in-COPYING\nwindows-x86-64 zlib-LICENSE\n" T$= ;
 
 \ The build is refused, naming the path, for a directory where it places the
 \ bundle's libcurl-x64.dll beside -o, before it writes the program.
@@ -286,10 +297,14 @@ HEADERS-PAGE BUFFER: IMAGE
    s" a program calling a primitive the Windows kernel lacks finds no such word" T-LABEL
    s" error[E-UNDEFINED]: cannot find word `thread-self`" REJECTED ;
 
-\ A Windows test program, built here and run on Windows by hand.
+\ A Windows test program, built here and run on Windows by hand, in a directory
+\ of its own so no other case's LICENSES/ stands beside it.
 : CALLBACK-TEST ( CMD:command -- CMD:command )
-   s" callback.exe" EXE!
-   HB-BUILD s" src/lib/ffi-callback-win-test.f" CMD:ARG+ OUTCOME BUILT ;
+   s" bare" PLACED$ FS:MAKE-DIRS
+   s" bare/callback.exe" EXE!
+   HB-BUILD s" src/lib/ffi-callback-win-test.f" CMD:ARG+ OUTCOME BUILT
+   s" a program with no $ORIGIN/ library has no LICENSES/ beside it" T-LABEL
+   s" bare/LICENSES" PLACED$ FS:EXISTS? TFALSE ;
 
 : ENGINE ( CMD:command -- CMD:command )
    s" hb.exe" EXE!
