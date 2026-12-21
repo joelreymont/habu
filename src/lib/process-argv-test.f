@@ -3,7 +3,6 @@
 
 require src/lib/error.f
 require src/lib/test/assert.f
-require src/lib/memory.f
 require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
@@ -246,21 +245,13 @@ HB-TARGET-WINDOWS? [if]
 : PAT-LONG-ARGS ( -- ) ;
 [then]
 
-: PAT-NEG-ARG ( -- )
-   PROC-ARGV-RESET PAT-LONG -1 >str PROC-ARGV+ ;
-
-: PAT-HUGE-ARG ( -- )
-   PROC-ARGV-RESET PAT-LONG MEM-MAX-N >str PROC-ARGV+ ;
-
 : PAT-NUL-ARG ( -- )
    PROC-ARGV-RESET s\" a\zb" PROC-ARGV+ ;
 
 : PAT-PATH-BOUNDS ( -- )
    s" a path fits when its bytes and NUL fit PROCESS:PATHZ-CAP" T-LABEL
    [: PAT-LONG PROCESS:PATHZ-CAP 1- >str PROC-ARGV-CHECK-PATH ;] catch 0 T=
-   [: PAT-LONG PROCESS:PATHZ-CAP >str PROC-ARGV-CHECK-PATH ;] E-PROC-OUTPUT TTHROWSQ
-   [: PAT-LONG -1 >str PROC-ARGV-CHECK-PATH ;] E-PROC-OUTPUT TTHROWSQ
-   [: PAT-LONG MEM-MAX-N >str PROC-ARGV-CHECK-PATH ;] E-PROC-OUTPUT TTHROWSQ ;
+   [: PAT-LONG PROCESS:PATHZ-CAP >str PROC-ARGV-CHECK-PATH ;] E-PROC-OUTPUT TTHROWSQ ;
 
 : PAT-RUN-ARGV-CAPTURE ( -- )
    PROC-ARGV-RESET
@@ -460,8 +451,6 @@ HB-TARGET-WINDOWS? [if]
    PAT-LONG-ARGS
    \ Again after long arguments, so later arguments land in storage a reset kept.
    PAT-MANY-ARGS
-   [: PAT-NEG-ARG ;] E-PROC-OUTPUT TTHROWSQ
-   [: PAT-HUGE-ARG ;] E-PROC-OUTPUT TTHROWSQ
    PAT-REJECTED-RESETS
    [: PAT-NUL-ARG ;] E-FFI-NUL TTHROWSQ
    PAT-PATH-BOUNDS

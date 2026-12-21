@@ -264,7 +264,6 @@ public
    E-PROC-OUTPUT throw ;
 
 : ZCOPY ( str ^u8 len -- ^u8 ) {: s:str dst:^ cap :}
-   s STR:LEN 0 < if E-PROC-OUTPUT throw then
    s STR:LEN cap LEN>N >= if E-PROC-OUTPUT throw then
    s dst cap LEN>N SPAN:MAKE FFI:CSTR ;
 

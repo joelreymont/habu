@@ -9,7 +9,6 @@
 \ touches none of it.
 
 s" src/lib/error.f" required
-s" src/lib/memory.f" required
 s" src/lib/process.f" required
 require src/lib/process-chunks.f
 require src/lib/string.f
@@ -64,11 +63,8 @@ public
 : PROC-ARGV-SLOT ( idx -- ^^u8 )
    PROC-ARGV-TABLE:SLOT ;
 
-\ A length below zero or one whose NUL would not fit a cell is rejected.
 : PROC-ARGV+ ( str -- )
    {: s:str :}
-   s STR:LEN 0 < if E-PROC-OUTPUT throw then
-   s STR:LEN MEM-MAX-N >= if E-PROC-OUTPUT throw then
    s STR:LEN 1+ {: need:n :}
    s need PROC-ARGV-TABLE:BYTES need >LEN PROCESS:ZCOPY
    PROC-ARGV-N @ COUNT>N 1+ >IDX PROC-ARGV-SLOT !

@@ -119,9 +119,6 @@ public
 
 : SOURCE-APPEND-BYTES ( str ^u8 len ^len -- )
    {: src:str dst:^ cap lenp:^ :}
-   src STR:LEN 0 < if E-FS-CAPACITY throw then
-   lenp @ LEN>N 0 < if E-FS-CAPACITY throw then
-   lenp @ LEN>N cap LEN>N > if E-FS-CAPACITY throw then
    src STR:LEN cap LEN>N lenp @ LEN>N - > if E-FS-CAPACITY throw then
    src STR:DATA dst lenp @ LEN>N + src STR:LEN BYTE-COPY
    lenp @ LEN>N src STR:LEN + >LEN lenp ! ;

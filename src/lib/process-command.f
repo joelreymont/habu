@@ -308,7 +308,7 @@ public
 \ unless a caller entry names it. A caller entry with the same name (ENV+,
 \ ENV-ENTRY+) still reaches the child: explicit beats unset. Under
 \ ENV-HERMETIC nothing is inherited, so UNSETENV changes nothing.
-\ An empty name, a name holding `=` or NUL, or a negative length: E-PROC-ENV.
+\ An empty name or a name holding `=` or NUL: E-PROC-ENV.
 : UNSETENV ( CMD:command str -- CMD:command )
    {: s:str :}
    CTX {: h:^ :}

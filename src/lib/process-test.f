@@ -568,13 +568,6 @@ create PT-Z PT-Z-CAP allot
 : TEST-ZCOPY-FULL ( -- )
    s" 12345678" PT-Z PT-Z-CAP >LEN PROCESS:ZCOPY drop ;
 
-: TEST-ZCOPY-NEG-LEN ( -- )
-   PT-BUF -1 >str PT-Z PT-Z-CAP >LEN PROCESS:ZCOPY drop ;
-
-\ A length whose NUL wraps the sum must not reach the copy loop.
-: TEST-ZCOPY-HUGE-LEN ( -- )
-   PT-BUF MEM-MAX-N >str PT-Z PT-Z-CAP >LEN PROCESS:ZCOPY drop ;
-
 100 constant PT-HOLD-MS                  \ a window the held child outlasts
 $100000000 constant PT-PID-WRAP          \ 2^32: what a C int pid_t drops
 1000 constant PT-LONGEST-SLACK-MS        \ room for the later mono-ns read the wait makes
@@ -1639,8 +1632,6 @@ variable PT-LOOKS                        \ the looks that ran
    TEST-EUID
    TEST-ZCOPY-EXACT
    [: TEST-ZCOPY-FULL ;] E-PROC-OUTPUT TTHROWSQ
-   [: TEST-ZCOPY-NEG-LEN ;] E-PROC-OUTPUT TTHROWSQ
-   [: TEST-ZCOPY-HUGE-LEN ;] E-PROC-OUTPUT TTHROWSQ
    PT-CLEANUP
    T-REPORT
    s" process-test: ok" type cr ;

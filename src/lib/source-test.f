@@ -15,20 +15,11 @@ using SOURCE
 2048 constant ST-CAP
 92 constant ST-BACKSLASH
 
-variable ST-APPEND-LEN
 variable ST-QP-U
 
 create ST-BUF ST-CAP allot
 create ST-QP-BUF ST-CAP allot
 create ST-PATH PATH-CAP allot
-
-: TEST-SOURCE-APPEND-NEG-LEN ( -- )
-   -1 ST-APPEND-LEN !
-   s" x" ST-BUF 4 >LEN ST-APPEND-LEN SOURCE-APPEND-BYTES ;
-
-: TEST-SOURCE-APPEND-HIGH-LEN ( -- )
-   5 ST-APPEND-LEN !
-   s" x" ST-BUF 4 >LEN ST-APPEND-LEN SOURCE-APPEND-BYTES ;
 
 : ST-QP$ ( -- str )
    ST-QP-BUF ST-QP-U @ LEN>N >str ;
@@ -103,8 +94,6 @@ create ST-PATH PATH-CAP allot
    TEST-QPATH-CR
    TEST-QPATH-NUL
    TEST-MISSING-OPEN
-   [: TEST-SOURCE-APPEND-NEG-LEN ;] E-FS-CAPACITY TTHROWSQ
-   [: TEST-SOURCE-APPEND-HIGH-LEN ;] E-FS-CAPACITY TTHROWSQ
    T-REPORT
    s" source-test: ok" type cr ;
 

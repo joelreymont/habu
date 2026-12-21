@@ -11,7 +11,6 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/spawn.f
 require src/lib/test/ending.f
-require src/lib/test/guard-page.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/process-env.f
@@ -697,36 +696,6 @@ public
    0 T= 0 T= {: outu:n :}
    PET-OUT outu >str S\" /bin/sh\n" T$= ;
 
-\ A length is checked before a byte of the caller's text is read. The text holds
-\ no `=` and ends at an inaccessible page, so a scan that runs first reads past
-\ it; a negative length, or one whose entry would not fit a cell, is rejected unread.
-7 constant PET-READABLE                  \ bytes of `x` before the inaccessible page
-
-: PET-UNREAD ( -- ^u8 )
-   PET-READABLE [char] x GUARD-PAGE:TAIL ;
-
-: PET-ENTRY-UNREAD ( n -- ) {: u:n :}
-   PET-RESET PET-UNREAD u >str PROC-ENV-ENTRY+ ;
-
-: PET-APPEND-UNREAD ( n -- ) {: nameu:n :}
-   PET-RESET PET-UNREAD nameu >str s" " PROC-ENV+ ;
-
-: PET-SET-UNREAD ( n -- ) {: nameu:n :}
-   PET-RESET PET-UNREAD nameu >str s" " PROC-ENV-SET ;
-
-: PET-DEF-UNREAD ( n -- ) {: nameu:n :}
-   PET-RESET PET-UNREAD nameu >str s" " PROC-ENV-DEFAULT+ ;
-
-\ The same rejections for a value after the readable name AB.
-: PET-VAL-APPEND-UNREAD ( n -- ) {: valu:n :}
-   PET-RESET s" AB" PET-UNREAD valu >str PROC-ENV+ ;
-
-: PET-VAL-SET-UNREAD ( n -- ) {: valu:n :}
-   PET-RESET s" AB" PET-UNREAD valu >str PROC-ENV-SET ;
-
-: PET-VAL-DEF-UNREAD ( n -- ) {: valu:n :}
-   PET-RESET s" AB" PET-UNREAD valu >str PROC-ENV-DEFAULT+ ;
-
 \ A rejected entry leaves nothing staged in either table.
 : PET-NONE-STAGED ( -- )
    PROC-ENV-N @ COUNT>N 0 T=
@@ -741,33 +710,6 @@ public
 : PET-NUL-ENV-THROWS ( -- )
    [: PET-NUL-ENV-VALUE ;] E-FFI-NUL TTHROWSQ PET-NONE-STAGED
    [: PET-NUL-ENV-ENTRY ;] E-FFI-NUL TTHROWSQ PET-NONE-STAGED
-   PET-RESET ;
-
-: PET-ENV-BOUND-BEFORE-SCAN ( -- )
-   s" an entry's length is checked before it is read" T-LABEL
-   [: MEM-MAX-N PET-ENTRY-UNREAD ;] E-PROC-ENV TTHROWSQ
-   [: -1 PET-ENTRY-UNREAD ;] E-PROC-ENV TTHROWSQ
-   [: STR:MIN-I64 PET-ENTRY-UNREAD ;] E-PROC-ENV TTHROWSQ
-   s" and so is an entry's name, appended, set or defaulted" T-LABEL
-   [: MEM-MAX-N PET-APPEND-UNREAD ;] E-PROC-ENV TTHROWSQ
-   [: -1 PET-APPEND-UNREAD ;] E-PROC-ENV TTHROWSQ
-   [: STR:MIN-I64 PET-APPEND-UNREAD ;] E-PROC-ENV TTHROWSQ
-   [: MEM-MAX-N PET-SET-UNREAD ;] E-PROC-ENV TTHROWSQ
-   [: -1 PET-SET-UNREAD ;] E-PROC-ENV TTHROWSQ
-   [: STR:MIN-I64 PET-SET-UNREAD ;] E-PROC-ENV TTHROWSQ
-   [: MEM-MAX-N PET-DEF-UNREAD ;] E-PROC-ENV TTHROWSQ
-   [: -1 PET-DEF-UNREAD ;] E-PROC-ENV TTHROWSQ
-   [: STR:MIN-I64 PET-DEF-UNREAD ;] E-PROC-ENV TTHROWSQ
-   s" and so is an entry's value, appended, set or defaulted" T-LABEL
-   [: -1 PET-VAL-APPEND-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
-   [: MEM-MAX-N PET-VAL-APPEND-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
-   [: STR:MIN-I64 PET-VAL-APPEND-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
-   [: -1 PET-VAL-SET-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
-   [: MEM-MAX-N PET-VAL-SET-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
-   [: STR:MIN-I64 PET-VAL-SET-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
-   [: -1 PET-VAL-DEF-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
-   [: MEM-MAX-N PET-VAL-DEF-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
-   [: STR:MIN-I64 PET-VAL-DEF-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
    PET-RESET ;
 
 \ More entries and bytes than a fixed table holds reach /usr/bin/env whole and in
@@ -880,7 +822,6 @@ HB-TARGET-WINDOWS? 0= [if]
    s" bad-env-entry" [: PET-BAD-ENV-ENTRY-THROWS ;] PET-CASE
    s" bad-env-empty" [: PET-BAD-ENV-EMPTY-THROWS ;] PET-CASE
    s" nul-env" [: PET-NUL-ENV-THROWS ;] PET-CASE
-   s" env-bound-before-scan" [: PET-ENV-BOUND-BEFORE-SCAN ;] PET-CASE
    s" path-find-hb" [: PET-PATH-FIND-HB ;] PET-CASE
    s" path-skips-long" [: PET-PATH-SKIPS-LONG ;] PET-CASE
    s" path-direct-hb" [: PET-PATH-DIRECT-HB ;] PET-CASE

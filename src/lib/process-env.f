@@ -19,7 +19,6 @@
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/string-option.f
-require src/lib/memory.f
 require src/lib/span.f
 require src/lib/vector.f
 require src/lib/ffi-abi.f
@@ -118,22 +117,13 @@ public
 : PROC-ENV-DEF-SLOT ( idx -- ^^u8 )
    PROC-ENV-TABLES:DEF-SLOT ;
 
-\ Held at the maximum cell instead of wrapping: nothing bounds a string's
-\ length, and a plain sum near that maximum would come back small. Both
-\ operands are nonnegative.
+\ used bytes, then u more and the byte after them: an entry's `=` or its NUL.
 : PROC-ENV-NEED ( n n -- n ) {: used:n u :}
-   u MEM-MAX-N used - >= if MEM-MAX-N exit then
    used u + 1 + ;
 
-\ The size of one name=value entry and its terminator, each length rejected when
-\ negative before it is summed and the sum rejected when it would not fit a
-\ cell. Every entry writer checks it before a byte of the name is read.
+\ The size of one name=value entry and its terminator.
 : PROC-ENV-ENTRY-NEED ( n n -- n ) {: nameu valu :}
-   nameu 0 < if E-PROC-ENV throw then
-   valu 0 < if E-PROC-ENV throw then
-   0 nameu PROC-ENV-NEED valu PROC-ENV-NEED {: need:n :}
-   need MEM-MAX-N >= if E-PROC-ENV throw then
-   need ;
+   0 nameu PROC-ENV-NEED valu PROC-ENV-NEED ;
 
 \ An entry's name runs to its first `=` after byte 0, as Windows reads it: its
 \ hidden entries such as `=C:=C:\dir` name a drive's directory.
@@ -159,12 +149,8 @@ public
    s STR:LEN 0 <= if E-PROC-ENV throw then
    s PROC-ENV-HAS-EQUAL? 0= if E-PROC-ENV throw then ;
 
-\ The size is checked before the entry is read: a length past it is rejected
-\ unread, never scanned for its `=`.
 : PROC-ENV-STORE-Z ( str -- ^u8 ) {: s:str :}
-   s STR:LEN 0 < if E-PROC-ENV throw then
    0 s STR:LEN PROC-ENV-NEED {: need:n :}
-   need MEM-MAX-N >= if E-PROC-ENV throw then
    s PROC-ENV-CHECK-ENTRY
    s need PROC-ENV-TABLES:BYTES need >LEN PROCESS:ZCOPY ;
 
@@ -246,7 +232,6 @@ public
 \ PROC-ENV-INHERIT-MISSING, say) is overwritten in place. PROC-ENV+ appends and
 \ leaves duplicate keys to the child's getenv.
 : PROC-ENV-SET ( str str -- ) {: name:str val:str :}
-   name STR:LEN val STR:LEN PROC-ENV-ENTRY-NEED drop
    name PROC-ENV-NAME-IDX {: i:n :}
    i 0 < if name val PROC-ENV+ exit then
    name val PROC-ENV-ENTRY-Z i >IDX PROC-ENV-SLOT ! ;
