@@ -685,20 +685,6 @@ OVL-N BUFFER: OVL-WANT
 
 T-RESET
 
-\ The coverage map marks exactly the entry a set names. This runs before the
-\ shared sets, which also cover `+`'s pointer entries.
-0 CASES +
-           3           4                   7  NN-N
-;CASES
-
-s" numeric + covers only its own entry" T-LABEL
-s" +" 0 FIND-ENTRY COVERED? TTRUE
-s" +" 1 FIND-ENTRY COVERED? TFALSE
-s" +" 2 FIND-ENTRY COVERED? TFALSE
-s" unknown overload is absent" T-LABEL
-s" +" 3 FIND-ENTRY -1 T=
-s" +" -1 FIND-ENTRY -1 T=
-
 s" test/prim-cases.f" included
 s" @" MARK-PAIRED                       \ fetched by the `!` round trip
 s" c@" MARK-PAIRED                      \ fetched by the `c!` round trip

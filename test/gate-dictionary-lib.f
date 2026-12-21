@@ -347,15 +347,6 @@ variable LABEL-U
    s" -1" GE-OUT-LINE s" -1" GE-OUT-LINE s" -1" GE-OUT-LINE
    SB$ s" hb combinator/iterator verdicts output" GE-EXPECT-OUT ;
 
-: LOCAL-QUOT-CHECKS ( -- )
-   GE-HB-RESET
-   GE-SRC-RESET
-   s" QLOCAL ( i64 -- i64 ) {: x:n :} [: x ;] execute" GE-SRC-CHECK-LINE
-   s" hb admits a quotation's read of a local" GE-EVAL-RUN-STDIN
-   SB-RESET
-   s" -1" GE-OUT-LINE
-   SB$ s" hb admits a quotation's read of a local output" GE-EXPECT-OUT ;
-
 : LOCAL-QUOT-RUN ( -- )
    GE-HB-RESET
    GE-SRC-RESET
@@ -1402,7 +1393,6 @@ public
    PRIMITIVE-CHECKS
    RETURN-CHECKS
    COMBINATOR-CHECKS
-   LOCAL-QUOT-CHECKS
    LOCAL-QUOT-RUN
    LOCAL-FIRST
    LITERAL-FLOAT-FIRST

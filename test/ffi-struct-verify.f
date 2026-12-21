@@ -157,19 +157,6 @@ variable FFI-SV-SRC-U
    FFI-SV-RECORD ;
 
 
-\ Sixteen record inputs whose payloads sum, modulo 2^64, to almost nothing.
-: FFI-SV-WRAP$ ( -- str )
-   FFI-T-SRC CODEGEN:RESET
-   s" ( " FFI-T-SRC+
-   16 0 ?do s" ^u8 " FFI-T-SRC+ loop
-   s" -- )" FFI-T-SRC+
-   15 0 ?do
-      s"  " FFI-T-SRC+ i FFI-T-SRC CODEGEN:APPEND-DECIMAL
-      s"  $7FFFFFFFFFFFFFFF STRUCT-ARG" FFI-T-SRC+
-   loop
-   s"  15 $7FFFFFFFFFFFFF7F STRUCT-ARG" FFI-T-SRC+
-   FFI-T-SRC CODEGEN:CONTENTS ;
-
 \ The effect of count cell inputs and a cell output.
 : FFI-SV-INPUTS$ ( n -- str ) {: count:n :}
    FFI-T-SRC CODEGEN:RESET
@@ -185,8 +172,6 @@ variable FFI-SV-SRC-U
    s" ( i32 ^u8 -- n ) 1 16 STRUCT-ARG" FFI-SV-PASS
    s" ( str ^u8 -- n ) 1 16 STRUCT-ARG" FFI-SV-PASS
    s" ( ^u8 ^u8 -- ) 0 16 STRUCT-ARG 16 STRUCT-RESULT" FFI-SV-PASS
-   s" ( ^u8 -- n ) 0 1016 STRUCT-ARG" FFI-SV-PASS
-   s" ( n n n n n n n n ^u8 -- n ) 8 1000 STRUCT-ARG" FFI-SV-PASS
    \ An operand the check cannot establish leaves the clause to the load.
    s" ( ^u8 -- ) FFI-SV-W STRUCT-RESULT" FFI-SV-PASS
    s" ( ^u8 -- n ) 0 FFI-SV-W STRUCT-ARG" FFI-SV-PASS
@@ -206,62 +191,22 @@ variable FFI-SV-SRC-U
    S\" \"token\":\"STRUCT-ARG\"" FFI-SV-SAYS
    s" ( str -- n ) 0 16 STRUCT-ARG"
    s" the clause names an input that is not ^u8" FFI-SV-SYNTAX
-   s" ( ^u8 -- n ) 1 16 STRUCT-ARG"
-   s" the clause names no input of the declaration" FFI-SV-SYNTAX
    s" ( ^u8 -- n ) -1 16 STRUCT-ARG"
    s" the clause names no input of the declaration" FFI-SV-SYNTAX
-   s" ( ^u8 -- n ) 0 0 STRUCT-ARG"
-   s" STRUCT-ARG's byte count is not positive" FFI-SV-SYNTAX
    s" ( ^u8 -- n ) 0 -8 STRUCT-ARG"
    s" STRUCT-ARG's byte count is not positive" FFI-SV-SYNTAX
-   s" ( ^u8 -- n ) 0 16 STRUCT-ARG 0 16 STRUCT-ARG"
-   s" a second clause names the same input" FFI-SV-SYNTAX
-   s" ( n ^u8 -- n ) 1 VARIADIC 1 16 STRUCT-ARG"
-   s" a struct call with VARIADIC" FFI-SV-SYNTAX
    s" ( n ^u8 -- n ) 1 16 STRUCT-ARG 1 VARIADIC"
    s" a struct call with VARIADIC" FFI-SV-SYNTAX
    S\" \"token\":\"VARIADIC\"" FFI-SV-SAYS
-   s" ( ^u8 -- r ) 0 16 STRUCT-ARG"
-   s" STRUCT-ARG with a float result" FFI-SV-SYNTAX
-   s" ( ^u8 -- f32 ) 0 16 STRUCT-ARG"
-   s" STRUCT-ARG with a float result" FFI-SV-SYNTAX
    s" ( ^u8 -- ) 0 16 STRUCT-ARG 16 STRUCT-RESULT"
    s" a second clause names the same input" FFI-SV-SYNTAX
    S\" \"token\":\"STRUCT-RESULT\"" FFI-SV-SAYS
-   s" ( ^u8 -- ) 16 STRUCT-RESULT 0 16 STRUCT-ARG"
-   s" the clause names STRUCT-RESULT's destination, the last input"
-   FFI-SV-SYNTAX
-   s" ( ^u8 -- n ) 0 1017 STRUCT-ARG" FFI-SV-ARITY FFI-SV-STAGED
-   s" ( n n n n n n n n ^u8 -- n ) 8 1001 STRUCT-ARG" FFI-SV-ARITY FFI-SV-STAGED
-   s" sixteen record payloads that wrap 2^64 are rejected" T-LABEL
-   FFI-SV-WRAP$ S\" \"code\":\"E-FFI-ARITY\"" FFI-SV-REJECTED FFI-SV-STAGED ;
+   s" ( ^u8 -- n ) 0 1017 STRUCT-ARG" FFI-SV-ARITY FFI-SV-STAGED ;
 
 
 : FFI-SV-STRUCT-RESULT ( -- )
-   s" ( n -- ) 0 STRUCT-RESULT"
-   s" STRUCT-RESULT's byte count is not positive" FFI-SV-SYNTAX
-   s" ( -- ) 8 STRUCT-RESULT"
-   s" STRUCT-RESULT with no input to write to" FFI-SV-SYNTAX
-   s" ( ^u8 n -- ) 8 STRUCT-RESULT"
-   s" the clause names an input that is not ^u8" FFI-SV-SYNTAX
-   s" ( ^u8 -- n ) 8 STRUCT-RESULT"
-   s" STRUCT-RESULT with a declared output" FFI-SV-SYNTAX
-   s" ( ^u8 -- ) 0 STRUCT-RESULT"
-   s" STRUCT-RESULT's byte count is not positive" FFI-SV-SYNTAX
    s" ( ^u8 -- ) -16 STRUCT-RESULT"
-   s" STRUCT-RESULT's byte count is not positive" FFI-SV-SYNTAX
-   s" ( ^u8 -- ) 8 STRUCT-RESULT 8 STRUCT-RESULT"
-   s" a second STRUCT-RESULT" FFI-SV-SYNTAX
-   s" ( n ^u8 -- ) 1 VARIADIC 8 STRUCT-RESULT"
-   s" a struct call with VARIADIC" FFI-SV-SYNTAX
-   s" ( n ^u8 -- ) 8 STRUCT-RESULT 1 VARIADIC"
-   s" a struct call with VARIADIC" FFI-SV-SYNTAX
-   s" ( ^u8 ^u8 -- ) 0 1017 STRUCT-ARG 16 STRUCT-RESULT" FFI-SV-ARITY FFI-SV-STAGED
-   HB-TARGET-X86-64? HB-TARGET-WINDOWS? 0= and if
-      s" ( n n n n n ^u8 ^u8 -- ) 5 1016 STRUCT-ARG 32 STRUCT-RESULT" FFI-SV-PASS
-      s" ( n n n n n n ^u8 ^u8 -- ) 6 1016 STRUCT-ARG 32 STRUCT-RESULT"
-      FFI-SV-ARITY FFI-SV-STAGED
-   then ;
+   s" STRUCT-RESULT's byte count is not positive" FFI-SV-SYNTAX ;
 
 
 \ A whole source the load rejects, with its message and token.

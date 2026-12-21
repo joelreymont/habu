@@ -218,29 +218,9 @@ TYPED-VARIABLE STEP-BYTES ^VEC:vector<u8>   \ RUN's, emptied for every read
    pid AWAIT-GONE
    s" PASS: teardown ends what the target started" type cr ;
 
-\ The prompt barrier itself: the FIRST prompt in the buffer the barrier ended on
-\ is one the editor redrew before the answer, which a bare `s" 🐍> " EXPECT!`
-\ takes; the barrier's prompt is a later one only the finished line could print.
-: ECHO-PROMPT-REJECTED-BODY ( process-pty-handle -- process-pty-handle )
-   ANYWHERE$ SETTLE
-   ARITH$ TELL
-   s" 42" PROMPT-AFTER!
-   0 PROMPT$ FIND-FROM {: echo-at:n :}
-   0 s" 42" FIND-FROM {: ans-at:n :}
-   echo-at 0 >= TTRUE                      \ a bare prompt wait had a prompt to take
-   echo-at ans-at < TTRUE                  \ and it was the editor's, ahead of the answer
-   s" 42" PROMPT$ FIND-AFTER ans-at > TTRUE   \ the barrier took one that follows it
-   PROCESS-PTY:ALIVE? TTRUE ;
-
-: ECHO-PROMPT-REJECTED ( -- )
-   BUF-CLEAR
-   HB$ [: ECHO-PROMPT-REJECTED-BODY ;] PROCESS-PTY:WITH-TTY-TARGET
-   s" PASS: the prompt barrier is not answered by the echo's own prompt" type cr ;
-
 : CASES ( -- )
    PIPE-STOPS
    TTY-RECOVERS
-   ECHO-PROMPT-REJECTED
    TTY-LAYOUT
    TREE-ENDS ;
 

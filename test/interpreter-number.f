@@ -2,6 +2,7 @@
 \ reader reads or rejects for range, checks its range flag.
 require src/lib/test/assert.f
 require src/lib/test/runner.f
+require src/lib/test/eval.f
 require src/lib/fmt.f
 require src/lib/f64-text.f
 require test/gate-common.f
@@ -58,15 +59,20 @@ create DECIMAL-TEXT F64-TEXT:MAX-BYTES allot
    want if got TTRUE else got TFALSE then ;
 
 
-\ In a package, since `-` and `.` are global words.
+\ The definition's throw code, 0 when it loaded, with its rejection record in
+\ prose in REJECTION:BUFFER$. In a package, since `-` and `.` are global words.
 : HOSTILE-EVAL ( str -- n ) {: s:str :}
    GE-SRC-RESET
    s" package NUMBER-NAME" GE-SRC-LINE
    s" : " GE-SRC+ s GE-SRC+ s"  ( -- n ) 42 ;" GE-SRC-LINE
    s GE-SRC+ s"  drop" GE-SRC-LINE
    s" ;package" GE-SRC-LINE
-   GE-EVAL-CAPTURE
-   GT-RC@ ;
+   REJECTION:CAPTURE
+   REJECTION:JSON@ {: was:bool :}
+   false REJECTION:JSON!
+   GE-SRC-BUF GE-SRC-U @ >str TEST-EVAL:RC
+   was REJECTION:JSON!
+   REJECTION:BUFFER-OFF ;
 
 
 : SAME-WALL ( str -- ) {: s:str :}
@@ -74,7 +80,7 @@ create DECIMAL-TEXT F64-TEXT:MAX-BYTES allot
    number if 1 REJECTIONS +! 70 else 0 then {: want:n :}
    s HOSTILE-EVAL {: rc:n :}
    s T-LABEL rc want T=
-   s T-LABEL GT-ERR$ s" error[E-NUMERIC-DEFINITION]" STR:CONTAINS? number FLAG= ;
+   s T-LABEL REJECTION:BUFFER$ s" error[E-NUMERIC-DEFINITION]" STR:CONTAINS? number FLAG= ;
 
 
 \ A spelling a definition may try to take.

@@ -470,7 +470,7 @@ create NEED-PATH PATH-CAP allot
    s" test/program-diagnostic-me.f" s" program-diagnostic-me.f:9:30" DIAGNOSTIC
    s" error[E-MISMATCH]" s" test/program-diagnostic-me.f" GE-EXPECT-ERR-HAS
    s" = evaluated: : MEA1 ( n -- n ) drop ;" s" test/program-diagnostic-me.f" GE-EXPECT-ERR-HAS
-   s" test/native-multi-error-recovery.f" s" native-multi-error-recovery.f:24:18" DIAGNOSTIC
+   s" test/native-multi-error-recovery.f" s" native-multi-error-recovery.f:23:18" DIAGNOSTIC
    s" error[E-MISMATCH]: `c@` takes ^u8; the stack holds n" s" test/native-multi-error-recovery.f" GE-EXPECT-ERR-HAS
    DEFINER-ONCE
    s" test/program-diagnostic-one-cell.f" s" program-diagnostic-one-cell.f:19:25" DIAGNOSTIC

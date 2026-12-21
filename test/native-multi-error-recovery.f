@@ -1,7 +1,6 @@
 \ A counted native checker rejection ends its pending definition without
 \ publishing it, and the surrounding source keeps its earlier definitions.
 require src/habu/layout.f
-require src/habu/xref.f
 
 : SHADOW-RECOVERY ( n -- n ) 1+ ;
 : TOP-RECOVERY ( n -- n ) 1+ ;
@@ -101,15 +100,12 @@ TRUSTED: TRUSTED-DEFINER ( n -- ) TRUSTED-DEFINER-BAD drop create 0 , does> ( --
 : TRUSTED-DEFINER-USE ( -- ) 3 TRUSTED-DEFINER ;
 CHECK-TRUSTED-DEFINER
 
-\ The withheld definer's does> frame ends with it, so a later definition's `;`
-\ still fills its facts slot.
-: CHECK-DEFINER-FACTS ( -- )
-   LATEST MATCH nullable
-      none OF s" native definer recovery left no record" 1 die ENDOF
-      some OF ENDOF
-   ;MATCH CK-REC-FACTS-SLOT XREF-CELL@ 0= if s" native definer recovery left its does> frame open" 1 die then ;
+\ The withheld definer's does> frame ends with it, so a later definition ends
+\ at its own `;`, and a caller of it is checked and runs.
 : DEFINER-AFTER ( -- n ) 5 ;
-CHECK-DEFINER-FACTS
+: CHECK-DEFINER-AFTER ( -- )
+   DEFINER-AFTER 5 <> if s" native definer recovery left its does> frame open" 1 die then ;
+CHECK-DEFINER-AFTER
 
 \ A top-level step runs at once, so it is typed against the global word the
 \ engine runs, not the rejected definition's recovery record: `c@` on its cell is

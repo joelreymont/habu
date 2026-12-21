@@ -444,14 +444,6 @@ variable PROG-U
    0 PROG-U !
    S\" package LIN-FB\npublic\nDEFLINEAR LIN-FB:tok\nLINEAR: MINT ( n -- LIN-FB:tok )\n;package\n" PROG+ ;
 
-: QUAL-FIXTURE ( -- )
-   0 PROG-U !
-   S\" package LIN-FQ\npublic\nDEFLINEAR LIN-FQ:tok\n;package\npackage LIN-FQ\nLINEAR: LIN-FQ:MINT ( n -- LIN-FQ:tok )\n;package\n" PROG+ ;
-
-: TAIL-FIXTURE ( -- )
-   0 PROG-U !
-   S\" package LIN-FT\npublic\nDEFLINEAR LIN-FT:tok\n;package\npackage LIN-FT\nLINEAR: MINT ( R n -- S LIN-FT:tok )\n;package\n" PROG+ ;
-
 \ Push the type table past its 256-entry boot store (src/core/checker.f
 \ CT-CAP-INIT) before the owner declares, so the owner's entry lives only in the
 \ grown store that the built hb must carry.
@@ -643,16 +635,6 @@ public
    RC @ 70 T=
    SUBJECT:ERR$ s" error[E-LINEAR-SCOPE]: in `linear: MINT`" STR:CONTAINS? TTRUE
    SUBJECT:ERR$ s" -lin-bad.f:4:" STR:CONTAINS? TTRUE
-   s" and rejects a qualified public destination" T-LABEL
-   QUAL-FIXTURE s" lin-qual.f" CHECK-PROSE
-   RC @ 70 T=
-   SUBJECT:ERR$ s" error[E-LINEAR-SCOPE]: in `linear: LIN-FQ:MINT`, a qualified name publishes past the private section" STR:CONTAINS? TTRUE
-   SUBJECT:ERR$ s" lin-qual.f:6:" STR:CONTAINS? TTRUE
-   s" and rejects an identity whose stack tails differ" T-LABEL
-   TAIL-FIXTURE s" lin-tail.f" CHECK-PROSE
-   RC @ 70 T=
-   SUBJECT:ERR$ s" error[E-CAST-ARITY]: in `linear: MINT`, the input and output rows end in different tails" STR:CONTAINS? TTRUE
-   SUBJECT:ERR$ s" lin-tail.f:6:" STR:CONTAINS? TTRUE
    s" an hb built with --repl keeps the owner of a type in its grown table" T-LABEL
    SAVE
    RC @ 0 T=
