@@ -140,7 +140,6 @@ public
 : RUN-ARGV-STDIN-CAPTURE ( str str ^u8 len ^u8 len ms -- result<pcap:captured,pcap:failed> )
    {: path:str in:str out:^ outcap err:^ errcap timeout :}
    [: path PROC-ARGV-CHECK-PATH
-      in STR:LEN PROCESS:CAPTURE-CHECK-STDIN
       outcap errcap PROCESS:CAPTURE-CHECK-CAPS
       path PROC-ARGV-PREPARE
       timeout PROCESS:STDIN-CAPTURE-BEGIN
@@ -152,7 +151,6 @@ public
 : RUN-ARGV-STDIN-CAPTURE-OUTCOME ( str str ^u8 len ^u8 len ms -- len len PROCESS:ending )
    {: path:str in:str out:^ outcap err:^ errcap timeout :}
    [: path PROC-ARGV-CHECK-PATH
-      in STR:LEN PROCESS:CAPTURE-CHECK-STDIN
       outcap errcap PROCESS:CAPTURE-CHECK-CAPS
       path PROC-ARGV-PREPARE
       timeout PROCESS:STDIN-CAPTURE-BEGIN

@@ -68,7 +68,6 @@ defer RUNNER ( str -- )
    drop E-FS-OPEN throw ;
 
 : CAP-CHECK ( n n -- ) {: u:n cap:n :}
-   u 0 < if E-STR-BOUNDS throw then
    u cap > if E-STR-CAPACITY throw then ;
 
 \ A build leaves ITEMS, GROUPS and ARGS out, so the first use in a built

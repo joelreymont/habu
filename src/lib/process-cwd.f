@@ -68,7 +68,6 @@ public
    {: path:str cwd:str in:str out:^ outcap err:^ errcap timeout :}
    [: path PROC-ARGV-CHECK-PATH
       cwd STR:LEN 0= if E-PROC-OUTPUT throw then
-      in STR:LEN PROCESS:CAPTURE-CHECK-STDIN
       outcap errcap PROCESS:CAPTURE-CHECK-CAPS
       path PROC-ARGV-PREPARE PROC-ENV-PREPARE
       cwd CWDZ
@@ -82,7 +81,6 @@ public
    {: path:str cwd:str in:str out:^ outcap err:^ errcap timeout :}
    [: path PROC-ARGV-CHECK-PATH
       cwd STR:LEN 0= if E-PROC-OUTPUT throw then
-      in STR:LEN PROCESS:CAPTURE-CHECK-STDIN
       outcap errcap PROCESS:CAPTURE-CHECK-CAPS
       path PROC-ARGV-PREPARE PROC-ENV-PREPARE
       cwd CWDZ
