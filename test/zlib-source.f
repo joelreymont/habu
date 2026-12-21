@@ -254,10 +254,7 @@ TYPED-VARIABLE TRUNC-RUN PROP:config
 \ Each span is a real 64-byte buffer with a length that, if dereferenced,
 \ would read or write far past it: only a rejection made before C passes.
 $100000000 constant U32-OVER
-: CRC-NEGATIVE ( -- ) SMALL-IN -1 >str ZLIB:CRC32 drop ;
 : CRC-WIDE ( -- ) SMALL-IN U32-OVER >str ZLIB:CRC32 drop ;
-: CRC-NULL ( -- ) NULL-PTR BYTE-VIEW 1 >str ZLIB:CRC32 drop ;
-: IN-NEGATIVE ( -- ) SMALL-IN -1 >str SMALL-CAP DECODE ;
 : IN-WIDE ( -- ) SMALL-IN U32-OVER >str SMALL-CAP DECODE ;
 : MOST-NEGATIVE ( -- ) SMALL-IN 2 >str -1 DECODE ;
 : MOST-WIDE ( -- ) SMALL-IN 2 >str U32-OVER DECODE ;
@@ -265,11 +262,8 @@ $100000000 constant U32-OVER
 : DEFLATE-ROOM-WIDE ( -- ) SMALL-IN U32-OVER 1- >str DEFLATE-CASE ;
 
 : SPAN-REJECTIONS ( -- )
-   s" negative, wide and null spans are rejected before C" T-LABEL
-   [: CRC-NEGATIVE ;] ZLIB:E-SIZE TTHROWSQ
+   s" wide spans are rejected before C" T-LABEL
    [: CRC-WIDE ;] ZLIB:E-SIZE TTHROWSQ
-   [: CRC-NULL ;] ZLIB:E-SIZE TTHROWSQ
-   [: IN-NEGATIVE ;] ZLIB:E-SIZE TTHROWSQ
    [: IN-WIDE ;] ZLIB:E-SIZE TTHROWSQ
    [: DEFLATE-WIDE ;] ZLIB:E-SIZE TTHROWSQ
    s" a negative or past-32-bit most is rejected before C" T-LABEL

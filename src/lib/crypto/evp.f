@@ -188,7 +188,6 @@ MAC-BYTES TASK:+USERS MAC-SLOT u8
 
 \ RS256's task record owns all opaque handles and PEM's decoded private bytes.
 STRUCTURE signer DERIVE addr
-   FIELD active n
    FIELD modulus n
    FIELD exponent n
    FIELD bld n
@@ -265,15 +264,13 @@ CAST: RS>BYTES ( n -- ^u8 )
    0 PARAM-BLD-FREE 0 BN-FREE ;
 
 : RS-CLEAR ( -- )
-   0 0 0 0 0 0 0 0 0 0 0 0
+   0 0 0 0 0 0 0 0 0 0 0
    0 0 0 0 0 0 0 0 0 0 0 SIGNER-MAKE SIGNER ! ;
 
 : RS-OPEN ( -- )
-   SIGNER SIGNER-ACTIVE @ 0 <> if E-OPERAND throw then
    ERROR-CLEAR
    RS-RESOLVE-FREES
-   RS-CLEAR
-   1 SIGNER SIGNER-ACTIVE ! ;
+   RS-CLEAR ;
 
 : RS-CLOSE ( -- )
    SIGNER SIGNER-MD-CTX @ MD-CTX-FREE

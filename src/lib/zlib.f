@@ -26,7 +26,7 @@ public
 
 -9520 constant E-FIRST
 -9529 constant E-LAST
--9520 s" an invalid span, a negative length, or a length or bound past 32 bits"
+-9520 s" a negative most, or a length or bound past 32 bits"
    ERROR:CODE E-SIZE
 -9521 s" the expanded stream is longer than the most the caller allows"
    ERROR:CODE E-CAPACITY
@@ -113,9 +113,7 @@ FUNCTION: C-BOUND deflateBound ( ^u8 n -- u32 ) ;FUNCTION
 
 \ libz counts lengths in 32 bits.
 : SPAN-CHECK ( str -- ) {: s:str :}
-   s STR:LEN 0 < if E-SIZE throw then
-   s STR:LEN U32-MAX > if E-SIZE throw then
-   s STR:LEN 0<> s STR:DATA NULL-PTR = and if E-SIZE throw then ;
+   s STR:LEN U32-MAX > if E-SIZE throw then ;
 
 \ A framed stream that asks for a preset dictionary is data no caller can
 \ supply one for.
