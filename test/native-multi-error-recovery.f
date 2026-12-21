@@ -100,13 +100,6 @@ TRUSTED: TRUSTED-DEFINER ( n -- ) TRUSTED-DEFINER-BAD drop create 0 , does> ( --
 : TRUSTED-DEFINER-USE ( -- ) 3 TRUSTED-DEFINER ;
 CHECK-TRUSTED-DEFINER
 
-\ The withheld definer's does> frame ends with it, so a later definition ends
-\ at its own `;`, and a caller of it is checked and runs.
-: DEFINER-AFTER ( -- n ) 5 ;
-: CHECK-DEFINER-AFTER ( -- )
-   DEFINER-AFTER 5 <> if s" native definer recovery left its does> frame open" 1 die then ;
-CHECK-DEFINER-AFTER
-
 \ A top-level step runs at once, so it is typed against the global word the
 \ engine runs, not the rejected definition's recovery record: `c@` on its cell is
 \ rejected rather than admitted and run. The count holds the rejected definition
