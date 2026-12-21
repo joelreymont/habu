@@ -882,9 +882,6 @@ HB-TARGET-WINDOWS? [if]
    FMT-ATOMIC-PATH FS:REMOVE-FILE ;
 
 HB-TARGET-WINDOWS? 0= [if]
-PROCESS-SYMBOLS
-FUNCTION: FMT-GETEUID geteuid ( -- u32 ) ;FUNCTION
-
 create FMT-SUB-BUF PATH-CAP allot
 create FMT-SUB-X-BUF PATH-CAP allot
 create FMT-GONE-BUF PATH-CAP allot
@@ -915,7 +912,7 @@ variable FMT-KEPT-STAGE-U
 \ The fill's code, errno and text survive the stage's failed removal, whose
 \ REMOVE-TREE states a text of its own. Root removes x whatever sub's mode.
 : FMT-TEST-STAGED-KEPT ( -- )
-   FMT-GETEUID 0= if exit then
+   PROCESS:EUID 0= if exit then
    FMT-ATOMIC-PATH s" previous" FS:WRITE-ALL
    s" a staged fill's stated rejection keeps its text past a failed cleanup"
    T-LABEL

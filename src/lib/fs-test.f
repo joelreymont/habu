@@ -27,7 +27,6 @@ require src/lib/process-env.f           \ RESOLVE-EXECUTABLE finds mkfifo and ca
 require src/lib/fd.f                    \ FD:TRY-FIFO-WRITER, WRITE-FULL, READ-EXACT
 require src/lib/os-file.f               \ OS-FILE:ACCESS - the OS's path cap
 HB-TARGET-LINUX? [if] require src/lib/fs-statx.f [then]
-require src/lib/ffi-abi.f               \ geteuid, to tell whether the test runs as root
 require src/core/exit-status.f
 
 $4000 constant FS-TEST-S-IFDIR             \ S_IFDIR on both targets
@@ -1409,9 +1408,6 @@ variable VISITS
    FS-TEST-BASE FS:FIFO? FS-TEST-FALSE
    s" no-such-habu-fs-path-for-stdlib-test" FS:FIFO? FS-TEST-FALSE ;
 
-PROCESS-SYMBOLS
-FUNCTION: GETEUID geteuid ( -- u32 ) ;FUNCTION
-
 \ A sandbox root can belong to the non-root test user. On Linux compare
 \ the path predicate to the actual mount owner, read via statx.
 HB-TARGET-LINUX? [if]
@@ -1421,11 +1417,11 @@ HB-TARGET-LINUX? [if]
    file 0 < if exit then
    file >FD FS-STATX:PERMISSIONS {: _mode:n uid:n _attributes:n :}
    file OS-FILE:CLOSE
-   s" /" FS:OWN-DIR? uid GETEUID = if FS-TEST-TRUE else FS-TEST-FALSE then ;
+   s" /" FS:OWN-DIR? uid PROCESS:EUID = if FS-TEST-TRUE else FS-TEST-FALSE then ;
 [then]
 HB-TARGET-LINUX? 0= [if]
 : ROOT-CHECK ( -- )
-   GETEUID 0<> if s" /" FS:OWN-DIR? FS-TEST-FALSE then ;
+   PROCESS:EUID 0<> if s" /" FS:OWN-DIR? FS-TEST-FALSE then ;
 [then]
 
 \ FS:OWN-DIR? rejects symlinks, ordinary files and missing paths; the

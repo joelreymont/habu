@@ -1366,6 +1366,16 @@ public
 \ RUN-BOUNDED with no deadline, answering the status.
 : RUN ( PROCESS:request stdio stdio stdio -- len len status )
    TIME:FOREVER RUN-BOUNDED ENDING>STATUS ;
+
+HB-TARGET-WINDOWS? 0= [if]
+private
+EXPORT OS-FILE:GETEUID
+
+public
+\ This process's effective user id, geteuid(2). POSIX only: Windows has no
+\ user id, so a Windows build that calls it is rejected E-UNDEFINED.
+: EUID ( -- n ) GETEUID ;
+[then]
 ;package
 
 s" src/lib/process-reaper.f" required        \ PROCESS:REAPER-START, a pool's reaper, over WAIT

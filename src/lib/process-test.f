@@ -15,6 +15,7 @@ require src/lib/process-tree.f
 require src/lib/os-process.f
 require src/lib/process-fork.f
 require src/lib/process-argv.f
+require src/lib/process-command.f           \ CMD runs `id -u` for PROCESS:EUID
 require src/lib/signal.f
 require src/lib/task.f
 require src/lib/test/ending.f
@@ -1542,6 +1543,19 @@ variable PT-LOOKS                        \ the looks that ran
    PROCESS:PID @ PROCESS:NO-PID T=
    PROCESS:RC @ 128 PROCESS:SIGKILL + T= ;
 
+\ PROCESS:EUID is the id `id -u` prints; one that prints no number fails once.
+: PT-ID-U ( CMD:command -- CMD:command )
+   s" -u" CMD:ARG+
+   s" /usr/bin/id" TIME:FOREVER 1 CMD:RUN
+   CMD:OUT$ STR:TRIM STR:>NUMBER? MATCH option
+      some OF PROCESS:EUID T= ENDOF
+      none OF 1 0 T= ENDOF
+   ;MATCH ;
+
+: TEST-EUID ( -- )
+   s" euid: PROCESS:EUID is the id `id -u` prints" T-LABEL
+   [: PT-ID-U ;] CMD:WITH-COMMAND ;
+
 : PROCESS-TEST-MAIN ( -- )
    T-RESET
    PT-PREPARE
@@ -1629,6 +1643,7 @@ variable PT-LOOKS                        \ the looks that ran
    TEST-DEADLINE-LOOK-THROW
    [: TEST-PROC-READ-NEG-LEN ;] E-PROC-OUTPUT TTHROWSQ
    [: TEST-PROC-READ-HIGH-LEN ;] E-PROC-OUTPUT TTHROWSQ
+   TEST-EUID
    TEST-ZCOPY-EXACT
    [: TEST-ZCOPY-FULL ;] E-PROC-OUTPUT TTHROWSQ
    [: TEST-ZCOPY-NEG-LEN ;] E-PROC-OUTPUT TTHROWSQ
