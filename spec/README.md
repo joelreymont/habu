@@ -3043,8 +3043,8 @@ that parks on it, Zen's native worker: the worker's loop (Zen's
 src/jobs/native-reader.f `LOOP-MACHINE`: `TURN-SENSE` as `TurnBegin`,
 `TurnHalt`, `TurnMore` and `TurnIdle`, `CHECK-SENSE` as `Check`,
 `WAIT-SENSE` as `Wake`), another task's write (src/lib/db.f `WRITE` as
-`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:2805` split into the
-atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3003`
+`Commit`, then its `COMMIT-WAKE`'s `MARK src/lib/db.f:2815` split into the
+atomic-cas, `Mark`, and the post, `Post`), `COMMITTED? src/lib/db.f:3057`
 taking the mark, the worker's other notifiers posting a hint (`Foreign`:
 `COUNT` in Zen's src/native-chain.f, `WOKEN` in Zen's src/jobs/turns.f and
 the render pool's `POOL-WAKE` in Zen's src/document/read.f,
@@ -3098,6 +3098,81 @@ with `DbCommitWake.cfg`'s constants; each fails only the property it names.
 | 1 | `Mark`'s last `ELSE UNCHANGED <<mark, posting>>` as `ELSE posting' = posting + 1 /\ UNCHANGED mark` | `MARK` posting whatever its atomic-cas answers | `StaleBound`, exit 12, a trace of at least 17 states |
 | 2 | `TurnMore` and `TurnIdle` without `/\ ~halted` | `TURN-SENSE` without its second `TASK:HALTED?` | `HaltStops` by stuttering, exit 13 |
 | 3 | `Check`'s `mark' = 0` as `UNCHANGED mark` | `COMMITTED?` reading the mark without taking it, so the worker never waits | `TakenBound`, exit 12, a trace of at least 9 states |
+
+## DbCommitNotice
+
+`DbCommitNotice.tla` models DB's commit notice on a local store and a
+waiter that loops on it: each turn reads the store as it stands
+(`TurnBegin`, `TurnHalt`, `TurnMore`, `TurnIdle`: a caller's loop, which
+no Habu code runs; `WAITS src/lib/db-commit-notice-test.f:129` calls
+AWAIT-COMMIT at single points of it), and an idle one calls
+`AWAIT-COMMIT src/lib/db.f:3140`. The scope's first call opens the notice,
+`NOTICE-OPEN src/lib/db.f:3019` with the watch
+`WATCH-STORE src/lib/db.f:3004` adds, and answers true at once (`Open`);
+the scope (`WAKE-ON-COMMIT src/lib/db.f:3046`) opens nothing itself, so
+`Init` has no watch. The queue's capacity is the host's
+`max_queued_events` when the notice opens, 0 among its values. A commit by
+any process, the waiter's own included, renames its root file into the
+store's directory (`PUBLISH-ROOT src/lib/db.f:2155`, `Publish`; the other
+process is `COMMIT-MAIN src/lib/db-commit-notice-test.f:258` in the test),
+which queues an IN-MOVED-TO event while the watch lives, or at a full
+queue the overflow marker, once. The kernel drops the watch once the
+directory is removed or unmounted and nothing holds it, and a database
+that has read keeps its pages file mapped, which holds it: `Gone` is that
+moment, not the removal. IN-IGNORED goes through the same queue, so at a
+full queue the marker stands in its place. `DRAIN src/lib/db.f:3092`
+reads every queued event, the marker among them (`Drain`), setting the
+waker's gone state on IN-IGNORED; at the marker it watches the directory
+again (`REWATCH src/lib/db.f:3075`), and a failed watch or a descriptor
+other than the kept one means the watch ended, which also sets it.
+`AWAIT-COMMIT`'s branch on its answer is `Decide`: gone is E-STORE-FILE
+(`failed`), an event answers true, none parks; `PARK src/lib/db.f:3108`
+waits with `AIO:WAIT-READY` for the descriptor, readable while the queue
+holds an event (`Wake`) or spuriously (`Spurious`, after which it drains
+again), and a halt unwinds it (`ParkHalt`). Every throw but gone's, a
+failed open, read or wait, ends the waiter as failed (`Fault`). The
+deadline is left out, so a wake lost here is a wait that never ends. A
+served database's wait, `AWAIT-MARK src/lib/db.f:3064`, takes the
+in-process mark `DbCommitWake.tla` models.
+
+`DbCommitNotice.cfg` checks, under weak fairness of the waiter's steps,
+`Seen`, every publication while the watch lives is read by a turn that
+began after it unless the waiter stopped or failed; `HaltStops`; and
+`GoneFails`, that with the watch gone no park lasts. `Spurious` and
+`Fault` are not fair. Check it from the repository root; `-lncheck final`
+keeps the distinct state counts exact:
+
+```sh
+tlc -workers auto -lncheck final -metadir /tmp/habu-tlc -config spec/DbCommitNotice.cfg spec/DbCommitNotice.tla
+```
+
+Each mutant below is a copy of `DbCommitNotice.tla` with one edit, checked
+with `DbCommitNotice.cfg`; each fails only the property it names.
+
+| # | Edit | Code it breaks | Fails |
+| --- | --- | --- | --- |
+| 1 | `Open`'s `pc' = "turn"` as `pc' = "taking"` | AWAIT-COMMIT's first call waiting on the notice it opened | `Seen` |
+| 2 | `Publish` gains `/\ got' = (got \/ pc = "parked")`, dropping `got` from its `UNCHANGED`; `Wake`'s `queued > 0 \/ marker \/ ignored` as `got \/ watch = "gone"` | readiness only for a commit while the wait is armed (edge, not level), so an event between DRAIN and PARK is lost | `Seen` |
+| 3 | `Decide`'s `ELSE IF got THEN "turn" ELSE "parked"` as `ELSE "parked"` | parking without DRAIN's answer | `Seen` |
+| 4 | `Drain`'s `gone' = (gone \/ ignored \/ (marker /\ watch = "gone"))` as `gone' = (gone \/ (marker /\ watch = "gone"))` | DRAIN dropping IN-IGNORED | `GoneFails` |
+| 5 | `Drain`'s `got' = (queued > 0 \/ marker \/ ignored)` as `got' = (queued > 0 \/ ignored)` | DRAIN not counting the marker | `Seen` |
+| 6 | `\/ ParkHalt` dropped from `Waiter` | PARK not serving a halt | `HaltStops` by stuttering |
+| 7 | `Drain`'s `gone' = (gone \/ ignored \/ (marker /\ watch = "gone"))` as `gone' = (gone \/ ignored)` | DRAIN not re-watching at the marker, so a watch dropped at a full queue parks without end | `GoneFails` |
+
+TLC2 2026.12.16 with `-workers auto -lncheck final`, each run complete, so the
+distinct state counts are exact; which violation's trace TLC prints is a
+race among the workers, so its length is this run's.
+
+| run | result | distinct states | depth | trace |
+| --- | --- | --- | --- | --- |
+| `DbCommitNotice.cfg` | no error, exit 0 | 317 | 14 | |
+| mutant 1 | `Seen` violated, exit 13 | 242 | 12 | 7 states |
+| mutant 2 | `Seen` violated by stuttering, exit 13 | 350 | 14 | 10 states |
+| mutant 3 | `Seen` violated, exit 13 | 341 | 14 | 13 states |
+| mutant 4 | `GoneFails` violated, exit 13 | 373 | 16 | 17 states |
+| mutant 5 | `Seen` violated, exit 13 | 293 | 14 | 10 states |
+| mutant 6 | `HaltStops` violated by stuttering, exit 13 | 317 | 14 | 11 states |
+| mutant 7 | `GoneFails` violated, exit 13 | 390 | 16 | 16 states |
 
 ## DbServe
 

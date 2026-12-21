@@ -1525,6 +1525,14 @@ SUITE db-serve-kill
 ;SUITE
 [then]
 
+\ DB:AWAIT-COMMIT woken by another process's commit, through inotify, which
+\ is Linux's.
+HB-TARGET-LINUX? [if]
+SUITE db-commit-notice
+   src/lib/db-commit-notice-test.f
+;SUITE
+[then]
+
 SUITE os-cpu
    src/lib/os-cpu-test.f
 ;SUITE

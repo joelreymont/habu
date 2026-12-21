@@ -41,6 +41,7 @@ require src/lib/native-compaction.f
 require src/lib/net/tcp4.f
 require src/lib/net/unix.f
 require src/lib/aio.f
+HB-TARGET-LINUX? [if] require src/lib/inotify.f [then]
 require src/lib/span.f
 
 package DB
@@ -2405,11 +2406,20 @@ STRUCTURE waiter DERIVE addr
 public
 \ A task WAKE-ON-COMMIT marks and wakes, linked into its database's wakers
 \ under WAKE-LOCK while the scope runs; pending is its mark, set and taken
-\ with atomic-cas.
+\ with atomic-cas. notice, wd, lost, gone and dir are the scope task's
+\ alone: the inotify descriptor AWAIT-COMMIT waits on, -1 until its first
+\ call on Linux opens it; its watch's descriptor; whether DRAIN read the
+\ overflow marker; whether its watch ended; and the store's directory that
+\ call watches, empty for a served database.
 STRUCTURE waker OPAQUE DERIVE addr
    FIELD task ^n
    FIELD pending n
    FIELD next ^waker
+   FIELD notice n
+   FIELD wd n
+   FIELD lost bool
+   FIELD gone bool
+   FIELD dir str
 ;STRUCTURE
 \ Configuration borrows the paths, not a descriptor or a shared reader.
 \ Each request or worker leases its own session. Only a snapshot or write
@@ -2989,18 +2999,160 @@ public
 : UPDATE ( R ^session [ R -- S ] -- S ) {: body :}
    [: body WITH-TRANSACTION ;] WRITE ;
 \ END LEAN GENERATED UPDATE
+private
+HB-TARGET-LINUX? [if]
+: WATCH-STORE ( fd str -- n ) {: inst:fd path:str :}
+   path ['] FS-LOCK:OPEN-DIR FILE-CALL {: dir:fd :}
+   INOTIFY:IN-MOVED-TO INOTIFY:IN-MOVE-SELF or INOTIFY:IN-ONLYDIR or {: mask:n :}
+   [: inst dir mask INOTIFY:WATCH MATCH option
+         none OF FS:ERRNO s" the store's directory could not be watched for commits" STORE-FAULT ENDOF
+         some OF ENDOF
+      ;MATCH ;]
+   [: dir FD>N OS-FILE:CLOSE ;] finally ;
+\ The notice of a local store's commits, given its directory path, and its
+\ watch's descriptor: an inotify instance with one watch, IN-MOVED-TO and
+\ IN-MOVE-SELF on that directory, where every process's commit renames its
+\ root file into place (PUBLISH-ROOT).
+\ Each failure is E-STORE-FILE stating its errno (EMFILE: the user's inotify
+\ instances or the process's descriptors are used up; ENOSPC: the user's
+\ inotify watches are), and leaves no descriptor open.
+: NOTICE-OPEN ( str -- n n ) {: path:str :}
+   INOTIFY:OPEN MATCH option
+      none OF FS:ERRNO s" the store's commit notice could not be opened" STORE-FAULT ENDOF
+      some OF ENDOF
+   ;MATCH {: inst:fd :}
+   [: inst path WATCH-STORE ;] catch {: code:n :}
+   code 0<> if inst FD>N OS-FILE:CLOSE code throw then
+   inst FD>N swap ;
+\ Closes the notice, dropping its registration in the task's AIO queue first
+\ (AIO:FORGET), so the next descriptor of that number meets none.
+: NOTICE-CLOSE ( n -- ) {: notice:n :}
+   notice 0< if exit then
+   notice >FD AIO:FORGET notice OS-FILE:CLOSE ;
+[then]
+HB-TARGET-WINDOWS? [if]
+\ Windows has no inotify: a scope there opens no notice.
+: NOTICE-CLOSE ( n -- ) drop ;
+[then]
+
+public
 \ Runs body with the calling task's waker marked, and the task woken
 \ (TASK:WAKE) as the mark is set, after each write another task makes to
 \ session's database, once its writer lock is free. A wait inside body may
-\ take the wake; COMMITTED? takes the mark.
+\ take the wake; COMMITTED? takes the mark. For a local database on Linux
+\ the scope also holds the notice AWAIT-COMMIT waits on, which the scope's
+\ first AWAIT-COMMIT opens and the scope's end closes; a scope that never
+\ calls it opens none.
 : WAKE-ON-COMMIT ( R ^session [ R ^waker -- S ] -- S ) {: st:^ body :}
    st SESSION-DB @ {: db:^ :}
    HEAP:ALLOCATOR [type] waker ALLOC:NEW {: w:^ :}
    TASK:SELF w WAKER-TASK ! 0 w WAKER-PENDING !
+   -1 w WAKER-NOTICE ! false w WAKER-GONE !
+   db DATABASE-SERVED @ NULL-PTR = if st DB-ROOT PARENT else s" " then w WAKER-DIR !
    db w LINK-WAKER
-   w body [: db w UNLINK-WAKER HEAP:ALLOCATOR w ALLOC:DELETE ;] finally ;
+   w body
+   [: db w UNLINK-WAKER w WAKER-NOTICE @ NOTICE-CLOSE HEAP:ALLOCATOR w ALLOC:DELETE ;]
+   finally ;
 \ Whether a write marked w since the mark was last taken; takes it.
 : COMMITTED? ( ^waker -- bool ) 1 0 rot WAKER-PENDING atomic-cas 1 = ;
+
+private
+\ AWAIT-COMMIT where the scope opens no notice: w's mark taken (COMMITTED?),
+\ else a park to the deadline, which a wake or a halt ends early, and again.
+\ Only another task's write in this process marks w (MARK), and a served
+\ database's server sends no notice of another client's commit.
+: AWAIT-MARK ( ^waker ms -- bool ) {: w:^ window:ms :}
+   window TIME:DEADLINE {: deadline:n :}
+   begin
+      0 TASK:HALT-UNWIND
+      w COMMITTED? if true exit then
+      TIME:MONO-NS deadline >= if false exit then
+      deadline TASK:WAIT-UNTIL drop
+   again ;
+HB-TARGET-LINUX? [if]
+\ Watches w's directory again: a throw, or a descriptor other than w's
+\ watch's, means that watch ended.
+: REWATCH ( ^waker -- ) {: w:^ :}
+   [: w WAKER-NOTICE @ >FD w WAKER-DIR @ WATCH-STORE ;] catch {: code:n :}
+   code 0<> if drop true w WAKER-GONE ! exit then
+   w WAKER-WD @ <> if true w WAKER-GONE ! then ;
+\ Notes one event's mask in w: IN-IGNORED, IN-UNMOUNT or IN-MOVE-SELF ended
+\ the watch, and IN-Q-OVERFLOW is the overflow marker.
+: NOTE ( ^waker n -- ) {: w:^ mask:n :}
+   INOTIFY:IN-IGNORED INOTIFY:IN-UNMOUNT or INOTIFY:IN-MOVE-SELF or {: ends:n :}
+   mask ends and 0<> if true w WAKER-GONE ! then
+   mask INOTIFY:IN-Q-OVERFLOW and 0<> if true w WAKER-LOST ! then ;
+\ Reads every event w's notice holds and answers whether one came. One whose
+\ mask holds IN-IGNORED, IN-UNMOUNT or IN-MOVE-SELF ended the watch: the
+\ store's directory went, and this call and every later one is
+\ E-STORE-FILE. The overflow marker may stand for a lost IN-IGNORED: DRAIN
+\ then watches the directory again, and a failed watch or another
+\ descriptor ended the watch. A failed read is E-STORE-FILE stating its
+\ errno.
+: DRAIN ( ^waker -- bool ) {: w:^ :}
+   false w WAKER-LOST !
+   [: w WAKER-NOTICE @ >FD [: nip w swap NOTE ;] INOTIFY:EACH ;]
+   catch {: code:n :}
+   code 0<> if
+      code INOTIFY:E-INOTIFY = if FS:ERRNO s" the store's commit notice could not be read" STORE-FAULT then
+      code throw
+   then
+   w WAKER-LOST @ if w REWATCH then
+   w WAKER-GONE @ if
+      0 s" the store's directory was removed, moved or its filesystem unmounted, ending its commit notice" STORE-FAULT
+   then
+   0<> ;
+\ Waits until w's notice holds an event, answering true, or the deadline
+\ passes, answering false; a failed wait is E-STORE-FILE stating its errno.
+\ AIO:WAIT-READY serves a TASK:HALT, which unwinds it.
+: PARK ( ^waker n -- bool ) {: w:^ deadline:n :}
+   w WAKER-NOTICE @ >FD AIO:READABLE deadline TIME:LEFT AIO:WAIT-READY
+   MATCH AIO:readiness
+      ready OF drop true ENDOF
+      timed-out OF false ENDOF
+      rejected OF s" the wait for the store's commit notice failed" STORE-FAULT ENDOF
+   ;MATCH ;
+
+public
+\ Whether a commit to w's database was published since this word last
+\ answered true, or since the scope began before its first true; waits for
+\ one up to ms, a negative ms without end and 0 looking without waiting,
+\ and answers false when ms passed first. Many commits may answer one true,
+\ so the caller reads the store as it stands. Only the scope's task calls
+\ it; a TASK:HALT unwinds it. On a local database a commit by any process
+\ counts, the calling task's own included. The scope's first call opens
+\ the notice the later ones wait on and answers true at once, so the
+\ caller reads the store after the notice exists and misses no commit; a
+\ failed open is E-STORE-FILE stating the errno (NOTICE-OPEN), and the next
+\ call opens again. The store's directory removed or its filesystem
+\ unmounted is E-STORE-FILE, on this call and every later one, once the
+\ kernel drops the watch, which it does only when nothing holds the
+\ directory: no process has it or anything under it open, mapped or as its
+\ working directory. A database that has read keeps its pages file mapped,
+\ so until then it waits on. At a full queue the kernel may lose the
+\ drop's notice to its overflow marker, at which the call watches the
+\ directory again and learns the watch ended. The store's directory moved
+\ is E-STORE-FILE at once, on this call and every later one; a parent
+\ directory moved, or a store removed while held and made again, leaves
+\ the wait unable to hear that store. On a served database only another
+\ task's writes to w's database in this process count (AWAIT-MARK), never
+\ the calling task's own, and the first call waits as the later ones do.
+: AWAIT-COMMIT ( ^waker ms -- bool ) {: w:^ window:ms :}
+   w WAKER-DIR @ STR:LEN 0= if w window AWAIT-MARK exit then
+   w WAKER-NOTICE @ 0< if
+      w WAKER-DIR @ NOTICE-OPEN w WAKER-WD ! w WAKER-NOTICE ! true exit
+   then
+   window TIME:DEADLINE {: deadline:n :}
+   begin w DRAIN 0= while
+      w deadline PARK 0= if false exit then
+   repeat true ;
+[then]
+HB-TARGET-WINDOWS? [if]
+public
+\ AWAIT-COMMIT on Windows, where a scope opens no notice: it answers only
+\ another task's writes in this process (AWAIT-MARK).
+: AWAIT-COMMIT ( ^waker ms -- bool ) AWAIT-MARK ;
+[then]
 
 private
 : PICK-SHADOW ( ^session n -- str str ) {: st:^ token:n :}

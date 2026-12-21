@@ -63,7 +63,10 @@
 \ in the working directory among them; a snapshot opened during another
 \ task's UPDATE, so its PIN joins the pair the server's writer holds, held
 \ across that task's next UPDATE, which commits, and reading the store as
-\ it was before both; DETACH with a snapshot open is E-STATE, as
+\ it was before both; DB:AWAIT-COMMIT in a task's DB:WAKE-ON-COMMIT
+\ scope on an attached database answers false after that task's own
+\ UPDATE, and another task's UPDATE ends its wait with no deadline;
+\ DETACH with a snapshot open is E-STATE, as
 \ is DETACH while a task holds the local writer turn, as a writer does
 \ before it sends TURN, which closes once that task gives the turn back
 \ (DB's WITH-TURN, which the test exports), logging no loss; a snapshot's
@@ -1338,6 +1341,26 @@ variable UPDATES-DONE
    DB:WITH-SESSION
    SECOND-TASK JOINED
    -601 OTHER-GET TTRUE 1 T=  -602 OTHER-GET TTRUE 2 T= ;
+\ DB:AWAIT-COMMIT on an attached database, in SECOND-TASK's scope: its own
+\ UPDATE answers false, and another task's ends a wait with no deadline.
+variable MARK-IN      \ the waiter's own write is answered, and it waits
+variable MARK-OWN     \ what the waiter's call after its own write answered
+variable MARK-SEEN    \ what its wait answered
+: MARK-WAIT ( ^DB:session ^DB:waker -- ) {: st:^DB:session w:^DB:waker :}
+   st [: -603 3 DB:PUT ;] DB:UPDATE
+   w 0 >MS DB:AWAIT-COMMIT MARK-OWN !  1 MARK-IN !
+   w TIME:FOREVER DB:AWAIT-COMMIT MARK-SEEN ! ;
+: MARK-WAITER ( -- )
+   OTHER [: dup ['] MARK-WAIT DB:WAKE-ON-COMMIT ;] DB:WITH-SESSION
+   0 TASK:RETURN ;
+: AWAIT-MARK-CASE ( -- )
+   s" AWAIT-COMMIT on an attached database: its own write false, another task's true" T-LABEL
+   0 MARK-IN !  -1 MARK-OWN !  0 MARK-SEEN !
+   ['] MARK-WAITER SECOND-TASK TASK:ACTIVATE
+   MARK-IN 1 SECOND-TASK TEST-WAIT:FOR-CELL
+   OTHER [: [: -604 4 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION
+   SECOND-TASK JOINED
+   MARK-OWN @ TFALSE  MARK-SEEN @ TTRUE ;
 : REFUSED-ATTACH-CASES ( -- )
    s" an upgrade answered 403 is E-DENIED naming its status line" T-LABEL
    ['] SERVE-FORBIDDEN FIRST-TASK TASK:ACTIVATE
@@ -1886,7 +1909,7 @@ variable VIA-UNIX     \ 1 when the route's request came over the unix socket
 : ATTACH-CASES ( -- )
    CLIENT-SETUP SOCK$ OWN-UID 1+ s" /client-store" STRANGER ROUTE!
    CREATE-SERVED-CASE ROUTE-CASES ORACLE-CASE BUSY-ATTACH-CASE
-   EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE HALT-PAGES-CASE
+   EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE AWAIT-MARK-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE HALT-PAGES-CASE
    HALT-CLEANUP-CASE KILLED-CASE REFUSED-ATTACH-CASES SILENT-CASES
    LOST-CASE
    DETACH-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE COPY-HALT-CASE COPY-DROP-CASE
