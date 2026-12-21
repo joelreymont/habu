@@ -70,7 +70,9 @@
 \ out of Content-ID order and a 204 among them, a part with no Content-ID
 \ numbered 0, a failed changeset, and a malformed status line, header line
 \ and Content-ID, a Content-ID above the parts sent and one two parts share,
-\ each rejected before any call.
+\ each rejected before any call; and whether two values of a property are
+\ known to differ, a rule of OTHER-VALUE? to each case, over wire-v4.xml
+\ and keys-v2.xml.
 \ Run: bin/hb --load src/lib/odata-test.f
 
 require src/lib/string.f
@@ -116,8 +118,6 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
 : NL ( -- ) s\" \n" ADD ;
 : DESC$ ( -- str ) DESC DESC-LEN @ >str ;
 
-: SAP$ ( -- str ) s" http://www.sap.com/Protocols/SAPData" ;
-: COMMON$ ( -- str ) s" com.sap.vocabularies.Common.v1" ;
 : CORE$ ( -- str ) s" Org.OData.Core.V1" ;
 
 \ ` LABEL=text` when the annotation is there.
@@ -130,8 +130,8 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    s"  property " ADD p ODATA:PROPERTY-NAME$ ADD
    s"  " ADD p ODATA:PROPERTY-TYPE$ ADD
    p ODATA:NULLABLE? if s"  nullable" else s"  not-null" then ADD
-   p SAP$ s" label" ODATA:PROPERTY-ANNOTATION$ s" sap:label" SHOW
-   p COMMON$ s" Label" ODATA:PROPERTY-ANNOTATION$ s" Common.Label" SHOW
+   p ODATA:SAP-DATA$ s" label" ODATA:PROPERTY-ANNOTATION$ s" sap:label" SHOW
+   p ODATA:SAP-COMMON$ s" Label" ODATA:PROPERTY-ANNOTATION$ s" Common.Label" SHOW
    p CORE$ s" Computed" ODATA:PROPERTY-ANNOTATION$ s" Core.Computed" SHOW
    SET @ p ODATA:FILTERABLE? 0= if s"  unfilterable" ADD then
    SET @ p ODATA:SORTABLE? 0= if s"  unsortable" ADD then
@@ -160,8 +160,8 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    s ODATA:READABLE? 0= if s"  unreadable" ADD then
    s ODATA:FILTER-REQUIRED? if s"  filter-required" ADD then NL
    s"  type" ADD
-   t SAP$ s" label" ODATA:TYPE-ANNOTATION$ s" sap:label" SHOW
-   t COMMON$ s" Label" ODATA:TYPE-ANNOTATION$ s" Common.Label" SHOW NL
+   t ODATA:SAP-DATA$ s" label" ODATA:TYPE-ANNOTATION$ s" sap:label" SHOW
+   t ODATA:SAP-COMMON$ s" Label" ODATA:TYPE-ANNOTATION$ s" Common.Label" SHOW NL
    s"  key" ADD t [: SHOW-KEY ;] ODATA:EACH-KEY NL
    t [: SHOW-PROPERTY ;] ODATA:EACH-PROPERTY
    t [: SHOW-NAVIGATION ;] ODATA:EACH-NAVIGATION ;
@@ -402,7 +402,7 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
       none OF s" odata-test: no set Customers" 1 die ENDOF
       some OF ENDOF
    ;MATCH ODATA:ENTITY-TYPE
-   SAP$ s" value-list" ODATA:TYPE-ANNOTATION$ TTRUE s" true" T$=
+   ODATA:SAP-DATA$ s" value-list" ODATA:TYPE-ANNOTATION$ TTRUE s" true" T$=
    a ARENA:RELEASE ;
 
 \ A constant annotation whose term is named like a restriction is kept.
@@ -574,8 +574,8 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
       some OF ENDOF
    ;MATCH {: p:^ :}
    p CORE$ s" Computed" ODATA:PROPERTY-ANNOTATION$ TTRUE s" " T$=
-   p COMMON$ s" Label" ODATA:PROPERTY-ANNOTATION$ TTRUE s" Id" T$=
-   p COMMON$ s" ValueList" ODATA:PROPERTY-ANNOTATION$ TFALSE drop
+   p ODATA:SAP-COMMON$ s" Label" ODATA:PROPERTY-ANNOTATION$ TTRUE s" Id" T$=
+   p ODATA:SAP-COMMON$ s" ValueList" ODATA:PROPERTY-ANNOTATION$ TFALSE drop
    a ARENA:RELEASE ;
 
 \ `NAME`, then ` creatable` and ` updatable` where a write to SET may set it.
@@ -2517,6 +2517,62 @@ variable PARTS
    s" 2:1: expected a `boundary` parameter in the changeset's Content-Type, found `multipart/mixed`; give the changeset's Content-Type its boundary"
    RESPONSE-REJECTS ;
 
+\ OTHER-VALUE? of the JSON texts X and Y, values of the property P, is
+\ WANT.
+: COMPARES-AS ( ^ODATA:property str str bool -- )
+   {: p:^ x:str y:str want:bool :}
+   p x JSON:PARSE y JSON:PARSE ODATA:OTHER-VALUE?
+   want if TTRUE else TFALSE then ;
+
+\ COMPARES-AS of wire-v4.xml's Items' property NAME.
+: COMPARES ( ^ODATA:metadata str str str bool -- )
+   {: m:^ name:str x:str y:str want:bool :}
+   name T-LABEL
+   m s" Items" name TYPE-PROPERTY x y want COMPARES-AS ;
+
+\ COMPARES-AS of the key K of keys-v2.xml's set SET.
+: V2-COMPARES ( ^ODATA:metadata str str str bool -- )
+   {: m:^ set:str x:str y:str want:bool :}
+   set T-LABEL
+   m set s" K" TYPE-PROPERTY x y want COMPARES-AS ;
+
+\ Each case a rule of OTHER-VALUE?: Total is a type definition over
+\ Edm.Decimal, a Double is never compared, and V2's 1500-03-01 is Julian.
+: TEST-OTHER-VALUE ( -- )
+   ARENA:NEW {: a:^ :}
+   a WIRE-V4$ MODEL {: m:^ :}
+   m s" Price" s" 1" s" 1.000" false COMPARES
+   m s" Count" s" 12" s\" \"12\"" false COMPARES
+   m s" Total" s" 1" s" 2" true COMPARES
+   m s" Count" s" 9007199254740993" s" 9007199254740992" true COMPARES
+   m s" Ratio" s" 0.1" s" 0.10000000000000001" false COMPARES
+   m s" Flag" s" true" s" false" true COMPARES
+   m s" Name" s\" \"a\"" s\" \"A\"" true COMPARES
+   m s" Day" s\" \"2026-12-14\"" s\" \"/Date(1797206400000)/\"" false COMPARES
+   m s" Day" s\" \"2026-12-15\"" s\" \"/Date(1797206400000)/\"" true COMPARES
+   m s" At" s\" \"2026-12-14T10:00:00+01:00\"" s\" \"2026-12-14T09:00:00Z\""
+   false COMPARES
+   m s" Clock" s\" \"10:30\"" s\" \"10:30:00\"" false COMPARES
+   m s" Clock" s\" \"10:30:00\"" s\" \"10:30:01\"" true COMPARES
+   m s" Ref" s\" \"0050568D-393C-1ED4-9D97-E2A6E1C5E8A1\""
+   s\" \"0050568d-393c-1ed4-9d97-e2a6e1c5e8a1\"" false COMPARES
+   m s" At" s\" \"2026-12-14T10:00:00Z\"" s\" \"2026-12-14T10:00:00.001Z\""
+   true COMPARES
+   m s" Ref" s\" \"0050568D-393C-1ED4-9D97-E2A6E1C5E8A1\""
+   s\" \"0050568d-393c-1ed4-9d97-e2a6e1c5e8a2\"" true COMPARES
+   m s" Name" s\" \"a\"" s" null" true COMPARES
+   m s" Name" s" null" s" null" false COMPARES
+   m s" Day" s\" \"2026-13-01\"" s\" \"2026-12-14\"" false COMPARES
+   a s" test/fixtures/odata/keys-v2.xml" MODEL {: k:^ :}
+   k s" DateTime" s\" \"1500-03-01T09:00:00.5Z\""
+   s\" \"/Date(-14825775599500+0000)/\"" false V2-COMPARES
+   k s" DateTime" s\" \"2026-12-14\"" s\" \"/Date(1797206400001)/\""
+   true V2-COMPARES
+   k s" Time" s\" \"PT9H\"" s\" \"09:00:00.5\"" false V2-COMPARES
+   k s" Time" s\" \"PT9H\"" s\" \"09:00:01\"" true V2-COMPARES
+   T-LABEL-CLEAR
+   a ARENA:RELEASE ;
+
 : TEST-MAIN ( -- )
    T-RESET
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW OUT !
@@ -2572,6 +2628,7 @@ variable PARTS
    TEST-TYPE-FACTS
    TEST-BATCH-BODY
    TEST-BATCH-RESPONSES
+   TEST-OTHER-VALUE
    OUT @ VEC:DELETE
    LINK @ VEC:DELETE
    T-REPORT

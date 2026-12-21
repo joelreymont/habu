@@ -1784,7 +1784,17 @@ CAST: >RECORD ( n -- ^t )
 : DATA-SERVICES-METADATA$ ( -- str )
    s" http://schemas.microsoft.com/ado/2007/08/dataservices/metadata" ;
 
+public
+
+\ The namespace URI of SAP's V2 attributes, such as sap:label, the
+\ namespace PROPERTY-ANNOTATION$ takes for them.
 : SAP-DATA$ ( -- str ) s" http://www.sap.com/Protocols/SAPData" ;
+
+\ The namespace of SAP's Common vocabulary, the namespace
+\ PROPERTY-ANNOTATION$ takes for its V4 terms, such as IsUpperCase.
+: SAP-COMMON$ ( -- str ) s" com.sap.vocabularies.Common.v1" ;
+
+private
 
 \ The V2 attribute LOCAL in the namespace URI, kept; empty when absent.
 : V2-ATTR ( XML:reader ^doc str str -- XML:reader str )

@@ -211,6 +211,24 @@
 \ `/Date(ms-mmmm)/`, the offset's minutes taken off, and none for any other
 \ text or a date outside the years 0 to 9999; MS>DATE-TIME appends
 \ `/Date(ms)/`, the text V2 reads for them.
+\ OTHER-VALUE? answers whether two JSON values of a property are known to
+\ differ as values of its type, false whenever that is not known. Two nulls
+\ are one, and a null and a value other. Edm.Byte, SByte, Int16, Int32 and
+\ Int64 compare as the integers WIRE-ENTITY reads, a JSON number or a string
+\ of one, so an Int32 1.0 is not known; Edm.Decimal by exact value, a JSON
+\ number or a string of one, so 1, 1.0 and "1.000" are one; Edm.Boolean
+\ exactly, Edm.String exactly once decoded and Edm.Guid in any ASCII case.
+\ Edm.Date, DateTime and DateTimeOffset compare by the instant to the
+\ millisecond, a digit past it dropped: `/Date(ms)/` as DATE-TIME>MS reads
+\ it, an ISO 8601 text in V2 as WIRE-ENTITY reads it, in the reform
+\ calendar, and in V4 a date at its midnight UTC or a timestamp with
+\ seconds, its offset applied, in the Gregorian; a V4 timestamp without
+\ seconds is not known. Edm.Time and TimeOfDay compare by the whole
+\ second: V2's duration as COPY-ENTITY reads it, or `hh:mm[:ss[.f]]`,
+\ `24:00:00` the end of the day. A text its type's reading rejects is not
+\ known, nor is a value of any other type: Edm.Double and Single, Duration,
+\ Binary, an enumeration, a complex type and a type the document does not
+\ declare. A type definition's values compare as its underlying type's.
 \ FILTER-PATHS runs a quotation on each property path a V2 or V4 $filter
 \ value, decoded, names, in text order, a path named twice given twice; it
 \ reads no model. A path is names joined by `/`, given as written: a segment
@@ -343,7 +361,10 @@
 \ quotation's throw included. BATCH-BODY takes no scratch.
 \ EACH-BATCH-RESPONSE takes a byte for each part sent from the heap, freed
 \ before it returns on every path, the quotation's throw included; the ETag
-\ and body it gives borrow its body's text. No module state.
+\ and body it gives borrow its body's text. OTHER-VALUE? takes from the heap
+\ each escaped string's decoded text, an Edm.Decimal's two numbers and a V2
+\ date's text written back, freed before it returns on every path. No
+\ module state.
 require src/lib/odata/metadata.f
 require src/lib/odata/response.f
 require src/lib/odata/key.f

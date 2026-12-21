@@ -1,7 +1,8 @@
 \ response.f - PAGE, COUNT-OPTION$, V2?, RECORD, COPY-ENTITY, WIRE-ENTITY,
 \ EACH-WIRED, EACH-MISSING, CALL-ARGS, CALL-BODY, EACH-EXPANDED, COPY-KEY,
-\ DATE-TIME>MS, MS>DATE-TIME, part, BATCH-BODY and EACH-BATCH-RESPONSE; part
-\ of package ODATA (src/lib/odata.f), which states the contract.
+\ DATE-TIME>MS, MS>DATE-TIME, OTHER-VALUE?, part, BATCH-BODY and
+\ EACH-BATCH-RESPONSE; part of package ODATA (src/lib/odata.f), which states
+\ the contract.
 \ COPY-ENTITY uses no recursion: JSON:WALK gives the record's events in text
 \ order, and each open container is a frame on a stack that starts in the
 \ call's scratch and doubles into a mapping. A name sets the innermost frame's
@@ -61,6 +62,7 @@ require src/lib/memory.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/date.f
+require src/lib/decimal.f
 require src/lib/fmt.f
 require src/lib/uuid.f
 require src/lib/base64.f
@@ -1698,6 +1700,161 @@ CAST: >WIRE ( ^u8 -- ^wire )
       v f WRONG-IN
    then
    f MEMBER-KEY JSON:WRITE-NULL ;
+
+\ Comparison.
+
+: TEXTS ( JSON:value JSON:value [ &str &str -- bool ] -- bool )
+   {: a b body :}
+   a [: b [: body execute ;] WITH-TEXT ;] WITH-TEXT ;
+
+\ Whether both options hold numbers, and other ones.
+: OTHER-SOME? ( option<n> option<n> -- bool )
+   {: a:option<n> b:option<n> :}
+   a MATCH option
+      none OF false ENDOF
+      some OF
+         {: x:n :}
+         b MATCH option
+            none OF false ENDOF
+            some OF x <> ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+
+: BOOLS-OTHER? ( JSON:value JSON:value -- bool )
+   {: a b :}
+   a JSON:BOOL? b JSON:BOOL? and 0= if false exit then
+   a JSON:>BOOL if b JSON:>BOOL 0= exit then
+   b JSON:>BOOL ;
+
+: STRINGS-OTHER? ( JSON:value JSON:value -- bool )
+   {: a b :}
+   a JSON:STRING? b JSON:STRING? and 0= if false exit then
+   a b [: STR:= 0= ;] TEXTS ;
+
+: GUIDS-OTHER? ( str str -- bool )
+   {: a:str b:str :}
+   a UUID:TEXT? b UUID:TEXT? and 0= if false exit then
+   a b STR:=CI 0= ;
+
+: RANGE-OTHER? ( str str n n -- bool )
+   {: a:str b:str lo:n hi:n :}
+   a lo hi IN-RANGE b lo hi IN-RANGE OTHER-SOME? ;
+
+\ Whether both are integers from LO to HI, and other ones.
+: INTEGERS-OTHER? ( JSON:value JSON:value n n -- bool )
+   {: a b lo:n hi:n :}
+   a b [: lo hi RANGE-OTHER? ;] TEXTS ;
+
+\ Whether text B's number differs from X's; a text DECIMAL:FROM rejects
+\ throws.
+: NUMBER-OTHER? ( ^DECIMAL:number str -- bool )
+   {: x:^ b:str :}
+   b HEAP:ALLOCATOR DECIMAL:FROM {: y:^ :}
+   x y DECIMAL:SAME? 0=  y DECIMAL:DELETE ;
+
+: NUMBERS-OTHER? ( str str -- bool )
+   {: a:str b:str :}
+   a HEAP:ALLOCATOR DECIMAL:FROM {: x:^ :}
+   [: x b NUMBER-OTHER? ;] [: x DECIMAL:DELETE ;] finally ;
+
+\ Whether both are Edm.Decimal numerals, and of other values; false for
+\ one DECIMAL:FROM rejects as E-TEXT.
+: DECIMALS-OTHER? ( str str -- bool )
+   {: a:str b:str :}
+   a [: DECIMAL ;] FITS? b [: DECIMAL ;] FITS? and 0= if
+      false exit
+   then
+   false [: drop a b NUMBERS-OTHER? ;] catch {: code:n :}
+   code 0= if exit then
+   drop code DECIMAL:E-TEXT <> if code throw then
+   false ;
+
+\ The UTC milliseconds of a date yyyy-mm-dd, at midnight, or of a
+\ timestamp DATE:PARSE-INSTANT-MS reads.
+: V4-INSTANT ( str -- option<n> )
+   {: s:str :}
+   s DATE:PARSE-YMD MATCH option
+      none OF s DATE:PARSE-INSTANT-MS ENDOF
+      some OF MS-DAY * OPTION:SOME ENDOF
+   ;MATCH ;
+
+: V2-INSTANT ( str -- option<n> )
+   {: s:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: out:^ :}
+   [: s out UTC-MS ;] [: out VEC:DELETE ;] finally ;
+
+\ The UTC milliseconds of `/Date(ms)/` or of an ISO 8601 text, V2's in
+\ the reform calendar WIRE-ENTITY writes it by, V4's in the Gregorian.
+: INSTANT ( str bool -- option<n> )
+   {: s:str v2:bool :}
+   s DATE-TIME>MS MATCH option
+      none OF v2 if s V2-INSTANT else s V4-INSTANT then ENDOF
+      some OF OPTION:SOME ENDOF
+   ;MATCH ;
+
+: INSTANTS-OTHER? ( str str bool -- bool )
+   {: a:str b:str v2:bool :}
+   a v2 INSTANT b v2 INSTANT OTHER-SOME? ;
+
+: STAMPS-OTHER? ( ^property JSON:value JSON:value -- bool )
+   {: p:^ a b :}
+   p PROPERTY-OWNER @ TYPE-V2? {: v2:bool :}
+   a b [: v2 INSTANTS-OTHER? ;] TEXTS ;
+
+\ The whole seconds into the day of V2's duration, or of `hh:mm[:ss[.f]]`
+\ V2-CLOCK? or V4-CLOCK? takes.
+: CLOCK-SECONDS ( str -- option<n> )
+   {: s:str :}
+   s s" PT" STR:STARTS-WITH? if s TIME-SECONDS exit then
+   s V2-CLOCK? s V4-CLOCK? or 0= if OPTION:NONE exit then
+   s 0 2 DIGITS@ 3600 *  s 3 2 DIGITS@ 60 * +
+   s STR:LEN 5 > if s 6 2 DIGITS@ + then OPTION:SOME ;
+
+: CLOCKS-OTHER? ( str str -- bool )
+   {: a:str b:str :}
+   a CLOCK-SECONDS b CLOCK-SECONDS OTHER-SOME? ;
+
+\ Whether A and B, neither null, are known to differ as values of kind K;
+\ a Double or Single held in binary need not read back as the decimal sent.
+: KIND-OTHER? ( ^property JSON:value JSON:value key-kind -- bool )
+   {: p:^ a b k:key-kind :}
+   k MATCH key-kind
+      string OF a b STRINGS-OTHER? ENDOF
+      boolean OF a b BOOLS-OTHER? ENDOF
+      guid OF a b [: GUIDS-OTHER? ;] TEXTS ENDOF
+      byte OF a b BYTE-RANGE INTEGERS-OTHER? ENDOF
+      sbyte OF a b SBYTE-RANGE INTEGERS-OTHER? ENDOF
+      int16 OF a b INT16-RANGE INTEGERS-OTHER? ENDOF
+      int32 OF a b INT32-RANGE INTEGERS-OTHER? ENDOF
+      int64 OF a b INT64-RANGE INTEGERS-OTHER? ENDOF
+      decimal OF a b [: DECIMALS-OTHER? ;] TEXTS ENDOF
+      date-time OF p a b STAMPS-OTHER? ENDOF
+      date-time-offset OF p a b STAMPS-OTHER? ENDOF
+      date OF p a b STAMPS-OTHER? ENDOF
+      time OF a b [: CLOCKS-OTHER? ;] TEXTS ENDOF
+      time-of-day OF a b [: CLOCKS-OTHER? ;] TEXTS ENDOF
+      double OF false ENDOF
+      single OF false ENDOF
+      binary OF false ENDOF
+      duration OF false ENDOF
+      enumeration OF false ENDOF
+      undeclared OF false ENDOF
+   ;MATCH ;
+
+public
+
+\ Whether A and B, values of P, are known to differ as values of its type.
+: OTHER-VALUE? ( ^property JSON:value JSON:value -- bool )
+   {: p:^ a b :}
+   a JSON:NULL? {: an:bool :}  b JSON:NULL? {: bn:bool :}
+   an bn or if an bn and 0= exit then
+   p PROPERTY-KIND @ MATCH option
+      none OF false ENDOF
+      some OF {: k:key-kind :} p a b k KIND-OTHER? ENDOF
+   ;MATCH ;
+
+private
 
 \ Members.
 
