@@ -1554,7 +1554,6 @@ private
    s" test/type-match-suite.f" s" MAMB-B" each execute
    s" test/underdepth-gate.f" s" UDG-EXEC" each execute
    s" test/underdepth-gate.f" s" UDG-MINIMUM" each execute
-   s" test/underdepth-gate.f" s" UDG-PARITY" each execute
    s" test/using-test.f" s" UA" each execute
    s" test/using-test.f" s" UB" each execute
    s" test/using-test.f" s" UC" each execute

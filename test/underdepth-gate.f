@@ -389,30 +389,24 @@ public
    s" 70" UDG-ASSERT-OUT
    s" after" UDG-ASSERT-OUT ;
 
-package UDG-PARITY
-
-: NEG-LOAD ( str -- )
+: UDG-NEG-LOAD ( str -- )
    UDG-RUN-LOAD
    s" FOO2" UDG-ASSERT-UNDERDEPTH ;
 
-: NEG-STDIN ( str -- )
+: UDG-NEG-STDIN ( str -- )
    UDG-RUN-STDIN
    s" FOO2" UDG-ASSERT-UNDERDEPTH ;
 
-: POS-LOAD ( str -- )
+: UDG-POS-LOAD ( str -- )
    UDG-RUN-LOAD UDG-ASSERT-OK ;
 
-public
-
-: TEST ( -- )
+: UDG-DIRECT ( -- )
    s" direct --load bare FOO2 fails closed" T-LABEL
-   s" FOO2" UDG-FOO2$ NEG-LOAD
+   s" FOO2" UDG-FOO2$ UDG-NEG-LOAD
    s" direct stdin bare FOO2 fails closed" T-LABEL
-   s" FOO2" UDG-FOO2$ NEG-STDIN
+   s" FOO2" UDG-FOO2$ UDG-NEG-STDIN
    s" direct --load exact declared depth still runs" T-LABEL
-   UDG-EXACT$ POS-LOAD ;
-
-;package
+   UDG-EXACT$ UDG-POS-LOAD ;
 
 : UDG-PREPARE ( -- )
    FS:CLEANUP-RESET
@@ -428,7 +422,7 @@ public
 : UDG-MAIN ( -- )
    T-RESET
    UDG-PREPARE
-   UDG-PARITY:TEST
+   UDG-DIRECT
    UDG-NEG-BARE
    UDG-NEG-SHAPES
    UDG-NEG-PRIMS
