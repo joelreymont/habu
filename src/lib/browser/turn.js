@@ -420,48 +420,33 @@ const LABEL_HEAD = 16; // a label's x, y, z and text length, before its text
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 // A request's leading BOM bytes are content, including at the start of a path.
+// A fetch's and a post's path are the same bytes as a request's: the module's
+// own path, which the host hands to its fetch, post or request unchanged.
 const requestUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const encoder = new TextEncoder();
 // Error text decodes a malformed byte as U+FFFD: a diagnostic never fails on
 // its own content.
 const lenient = new TextDecoder();
 
+// A record's bytes as text by decoder, utf8 or requestUtf8; a rejection names
+// the record or field: "<record> UTF-8 is invalid".
+function decode(decoder, record, bytes) {
+  try {
+    return decoder.decode(bytes);
+  } catch (e) {
+    throw new Error(`${record} UTF-8 is invalid`, { cause: e });
+  }
+}
+
 // A record's bytes as strict UTF-8 JSON, its value for the caller to check.
 // Each rejection names the record: "<record> UTF-8 is invalid" or "<record>
 // JSON is invalid".
 function jsonValue(record, bytes) {
-  let source;
-  try {
-    source = utf8.decode(bytes);
-  } catch (e) {
-    throw new Error(`${record} UTF-8 is invalid`, { cause: e });
-  }
+  const source = decode(utf8, record, bytes);
   try {
     return JSON.parse(source);
   } catch (e) {
     throw new Error(`${record} JSON is invalid`, { cause: e });
-  }
-}
-
-// A request field's bytes as strict UTF-8 text, leading BOM bytes kept. A
-// rejection names the field as jsonValue names a record: "<field> UTF-8 is
-// invalid".
-function requestText(field, bytes) {
-  try {
-    return requestUtf8.decode(bytes);
-  } catch (e) {
-    throw new Error(`${field} UTF-8 is invalid`, { cause: e });
-  }
-}
-
-// A record's bytes as strict UTF-8 text, a leading BOM dropped as utf8 drops
-// it. A rejection names the record as jsonValue does: "<record> UTF-8 is
-// invalid".
-function recordText(record, bytes) {
-  try {
-    return utf8.decode(bytes);
-  } catch (e) {
-    throw new Error(`${record} UTF-8 is invalid`, { cause: e });
   }
 }
 
@@ -824,7 +809,7 @@ export class Module {
     const requests = [];
     try {
       for (const [kind, a, b, c] of this.records()) {
-        if (kind === FETCH) requests.push({ kind, path: recordText("fetch path", this.span(a, b)) });
+        if (kind === FETCH) requests.push({ kind, path: decode(requestUtf8, "fetch path", this.span(a, b)) });
         else if (kind === POST) requests.push(this.post(a, b, c));
         else if (kind === REQUEST) requests.push(this.request(a, b, c));
         else if (kind === RPC) requests.push(this.rpc(a, b, c));
@@ -870,7 +855,7 @@ export class Module {
   post(a, b, c) {
     if (c < 0n || c > b) throw new RangeError(`a post's path of ${c} bytes in its span of ${b}`);
     const s = this.span(a, b);
-    return { kind: POST, path: recordText("post path", s.subarray(0, Number(c))), body: s.slice(Number(c)) };
+    return { kind: POST, path: decode(requestUtf8, "post path", s.subarray(0, Number(c))), body: s.slice(Number(c)) };
   }
 
   // A tagged HTTP request. The 16-byte header gives unsigned byte lengths;
@@ -887,10 +872,10 @@ export class Module {
     if (pathLen === 0n) throw new RangeError("request needs a nonempty path");
     const methodEnd = 16 + Number(methodLen);
     const pathEnd = methodEnd + Number(pathLen);
-    const method = requestText("request method", s.subarray(16, methodEnd));
+    const method = decode(requestUtf8, "request method", s.subarray(16, methodEnd));
     if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(method))
       throw new Error("request method is not an HTTP method token");
-    const path = requestText("request path", s.subarray(methodEnd, pathEnd));
+    const path = decode(requestUtf8, "request path", s.subarray(methodEnd, pathEnd));
     const body = s.slice(pathEnd);
     if ((method.toUpperCase() === "GET" || method.toUpperCase() === "HEAD") && body.length)
       throw new TypeError(`${method} ${path}: a request body is not allowed`);
@@ -907,8 +892,8 @@ export class Module {
     if (methodLen === 0n || methodLen > b - 8n)
       throw new RangeError(`an rpc's method of ${methodLen} bytes in its span of ${b}`);
     const methodEnd = 8 + Number(methodLen);
-    const method = requestText("rpc method", s.subarray(8, methodEnd));
-    const params = requestText("rpc params", s.subarray(methodEnd));
+    const method = decode(requestUtf8, "rpc method", s.subarray(8, methodEnd));
+    const params = decode(requestUtf8, "rpc params", s.subarray(methodEnd));
     let value;
     try {
       value = JSON.parse(params);
@@ -1007,7 +992,7 @@ export class Module {
         this.draw(a, b, c);
         return;
       case TEXT:
-        this.host.text(recordText("text", this.span(a, b)));
+        this.host.text(decode(utf8, "text", this.span(a, b)));
         return;
       case TREE:
         this.tree(a, b, c);
@@ -1263,12 +1248,8 @@ export class Module {
         throw new RangeError(`label ${entries.length} at ${x}, ${y}, ${z}, ` +
           "not all finite");
       const end = at + LABEL_HEAD + v.getUint32(at + 12, true);
-      let text;
-      try {
-        text = utf8.decode(span.subarray(at + LABEL_HEAD, end));
-      } catch (e) {
-        throw new Error(`label ${entries.length}'s UTF-8 is invalid`, { cause: e });
-      }
+      const text = decode(utf8, `label ${entries.length}`,
+        span.subarray(at + LABEL_HEAD, end));
       entries.push({ x, y, z, text });
       at = end;
     }

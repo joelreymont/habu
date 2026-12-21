@@ -240,7 +240,7 @@ PATH-CAP BUFFER: FILE
 
 : INVALID-CASES ( -- )
    s" json" s" tree JSON" REJECT
-   s" utf8" s" UTF-8" REJECT
+   s" utf8" s" tree UTF-8 is invalid" REJECT
    s" duplicate" s" duplicate tree key" REJECT
    s" depth" s" a safe depth of at least 0" REJECT
    s" dim" s" dim must be a boolean" REJECT
@@ -293,7 +293,7 @@ PATH-CAP BUFFER: FILE
    s" labels-span" s" a labels span of 35 bytes does not end on an entry"
       REJECT
    s" labels-infinite" s" label 0 at Infinity, 2, -0.5, not all finite" REJECT
-   s" labels-utf8" s" label 0's UTF-8 is invalid" REJECT
+   s" labels-utf8" s" label 0 UTF-8 is invalid" REJECT
    s" section-short" s" a section of 12 bytes, not 0 or 20" REJECT
    s" section-zero" s" a section's normal is zero" REJECT
    s" section-nan" s" a section of 0, 0, 1, NaN, not all finite" REJECT
