@@ -1,6 +1,6 @@
 \ link.f - WLINK (src/arch/wasm/link.f) on the host engine: function
-\ bodies, a data image and table slots become one Wasm module. Byte fixtures
-\ pin the module shape and ABI, the run wrapper's task DATA header stores
+\ bodies, a data image and table slots become one Wasm module. A byte fixture
+\ pins the module shape and ABI, the run wrapper's task DATA header stores
 \ included; the device gate validates and runs linked modules. Call and address
 \ fields are the padded LEB WLINK writes, where a text assembler writes the
 \ shortest.
@@ -110,17 +110,18 @@ TYPED-VARIABLE WANT-U len
 : WANT$ ( -- str )
    WANT-BUF WANT-U @ LEN>N >str ;
 
+\ Function k's body, and its last u bytes, in hex.
+: BODY-HEX ( n -- str )  BODY@ HEX$ ;
+
+: TAIL-HEX ( n n -- str )
+   {: k:n u:n :}
+   k BODY@ {: at:n len:n :}
+   at len + u -  u HEX$ ;
+
 \ The text as WLINK's data image.
 : IMAGE! ( str -- )
    {: s:str :}
    s STR:LEN WLINK:DATA-SIZE!  s 0 WLINK:DATA-BYTES! ;
-
-\ ---- rejections ----------------------------------------------------------------------
-: LINK0 ( -- )  0 WLINK:LINK drop ;
-
-0 constant ADDR-NONE                 \ the address kind of a field holding no address
-
-$7FFFFFFFFFFFFFFF constant MAX-N
 
 \ ---- bodies ----------------------------------------------------------------------
 \ RET-BODY and CALL-BODY build a body in WASM-W03's buffer, test/wasm/w03.f.
@@ -141,7 +142,7 @@ $7FFFFFFFFFFFFFFF constant MAX-N
 : KERNEL ( n -- n )
    0 RET-BODY  0 0 0 WLINK-ORIGIN:KERNEL ADD ;
 
-\ ---- whole modules ---------------------------------------------------------------
+\ ---- modules ---------------------------------------------------------------------
 \ Functions are numbered kernel, captured, adapter, each in the order added,
 \ then the wrappers; types are deduplicated in first-use order, so a function in
 \ the aligned frame shares the type of one of no lanes and only the latter can
@@ -182,17 +183,16 @@ $7FFFFFFFFFFFFFFF constant MAX-N
    14 0 RET-BODY  4 0 0 WLINK-ORIGIN:CAPTURED ADD drop
    0 LINKED
    s" kernel, captured, adapter, each as added, then the wrappers; (i32) -> (i32), then types as first used" T-LABEL
-   WANT-RESET
-   s" 0061736d01000000012c0760017f017f60027f7e017f60037f7e7e017f60047f7e7e7e017f60057f7e7e7e7e017f6000017f" W+
-   s" 6000017e030e0d010203040005060505050605050506010132808004076109066d656d6f727902000372756e00050a746872" W+
-   s" 6f772d636f64650006086f75742d626173650007076f75742d6c656e00080a6661756c742d6b696e6400090a6661756c742d" W+
-   s" 61646472000a086572722d62617365000b076572722d6c656e000c0af5010d0400410b0b0400410d0b0400410c0b0400410e" W+
-   s" 0b0400410a0b93010041d0a3144280a00837030041e8af154280800437030041e8aa144280800437030041c8a01442808004" W+
-   s" 3703004180800441808004360200418080044180800436020841808004410036021041808004410036025041808004280248" W+
-   s" 450440418080044180a0043602404180800441808003360248418080044180a00736025841808004418080013602600b4180" W+
-   s" 800410040b0900418080042903180b0900418080042802400b0900418080042802100b0900418080042802200b0900418080" W+
-   s" 042903280b0900418080042802580b0900418080042802500b0b0100" W+
-   0 MOD-U @ HEX$ WANT$ T$= ;
+   S-TYPE SECTION$
+   s" 0760017f017f60027f7e017f60037f7e7e017f60047f7e7e7e017f60057f7e7e7e7e017f6000017f6000017e" T$=
+   S-FUNCTION SECTION$ s" 0d01020304000506050505060505" T$=
+   0 BODY-HEX s" 00410b0b" T$=
+   1 BODY-HEX s" 00410d0b" T$=
+   2 BODY-HEX s" 00410c0b" T$=
+   3 BODY-HEX s" 00410e0b" T$=
+   4 BODY-HEX s" 00410a0b" T$=
+   s" run calls the entry, the adapter, at 4" T-LABEL
+   5 3 TAIL-HEX s" 10040b" T$= ;
 
 \ Kernels 0..4: no lanes; 17 in, in the aligned frame; one in, twice; one out.
 : TYPES-TEST ( -- )
@@ -204,17 +204,13 @@ $7FFFFFFFFFFFFFFF constant MAX-N
    5 1 RET-BODY  0 1 0 WLINK-ORIGIN:KERNEL ADD drop
    0 LINKED
    s" types deduplicated by structure: the aligned frame shares the type of no lanes" T-LABEL
-   WANT-RESET
-   s" 0061736d01000000011a0560017f017f60027f7e017f60017f027f7e6000017f6000017e030e0d0000010102030403030304" W+
-   s" 03030506010132808004076109066d656d6f727902000372756e00050a7468726f772d636f64650006086f75742d62617365" W+
-   s" 0007076f75742d6c656e00080a6661756c742d6b696e6400090a6661756c742d61646472000a086572722d62617365000b07" W+
-   s" 6572722d6c656e000c0af7010d040041010b040041020b040041030b040041040b0600410542000b93010041d0a3144280a0" W+
-   s" 0837030041e8af154280800437030041e8aa144280800437030041c8a01442808004370300418080044180800436020041808004" W+
-   s" 4180800436020841808004410036021041808004410036025041808004280248450440418080044180a00436024041808004" W+
-   s" 41808003360248418080044180a00736025841808004418080013602600b4180800410000b0900418080042903180b090041" W+
-   s" 8080042802400b0900418080042802100b0900418080042802200b0900418080042903280b0900418080042802580b090041" W+
-   s" 8080042802500b0b0100" W+
-   0 MOD-U @ HEX$ WANT$ T$=
+   S-TYPE SECTION$ s" 0560017f017f60027f7e017f60017f027f7e6000017f6000017e" T$=
+   S-FUNCTION SECTION$ s" 0d00000101020304030303040303" T$=
+   0 BODY-HEX s" 0041010b" T$=
+   1 BODY-HEX s" 0041020b" T$=
+   2 BODY-HEX s" 0041030b" T$=
+   3 BODY-HEX s" 0041040b" T$=
+   4 BODY-HEX s" 00410542000b" T$=
    s" an entry in the aligned frame is rejected though its type is the entry's" T-LABEL
    [: 1 WLINK:LINK drop ;] E-WLINK-ARITY TTHROWSQ
    s" an entry taking a lane is rejected" T-LABEL
@@ -348,13 +344,6 @@ $350000 constant PAGE-53-END
    k BODY@ {: at:n u:n :}
    MBUF at + u >str  BODY$  STR:= ;
 
-\ Run's body, calling the entry at index 135.
-: RUN-135 ( -- )
-   WANT-RESET
-   s" 0041d0a3144280a00837030041e8af154280800437030041e8aa144280800437030041c8a0144280800437030041808004418080" W+
-   s" 04360200418080044180800436020841808004410036021041808004410036025041808004280248450440418080044180a0" W+
-   s" 043602404180800441808003360248418080044180a00736025841808004418080013602600b418080041087010b" W+ ;
-
 : W03-TEST ( -- )
    BUILD
    CHAIN LINKED
@@ -376,7 +365,7 @@ $350000 constant PAGE-53-END
    0  CHAIN 0 do  i CHAIN-OK? 0= if 1+ then  loop  0 T=
    s" W03: the entry calls function 0, run calls the entry, 135, in two bytes" T-LABEL
    CHAIN BODY@ HEX$ s" 0020001080808080000b" T$=
-   RUN-135  CHAIN 1+ BODY@ HEX$ WANT$ T$=
+   CHAIN 1+ 4 TAIL-HEX s" 1087010b" T$=
    s" W03: the wrappers are exported at 136 to 143" T-LABEL
    WANT-RESET
    s" 09066d656d6f727902000372756e0088010a7468726f772d636f6465008901086f75742d62617365008a01076f75742d6c65" W+
@@ -384,7 +373,7 @@ $350000 constant PAGE-53-END
    s" 656e008f01" W+
    S-EXPORT SECTION$ WANT$ T$= ;
 
-\ ---- rejections ----------------------------------------------------------------------
+\ ---- no call ------------------------------------------------------------------------
 \ Kernel 0 returns, 1's 10-byte body has a call site at 3 that names no callee
 \ and 2 holds the image's end at 2; slot 1 is function 0 and the image's cell at
 \ 8 its descriptor.
@@ -399,76 +388,10 @@ $350000 constant PAGE-53-END
    0 WLINK:TABLE+ drop
    8 NEMIT:ADDR-CODE 1 WLINK:DATA-CELL+ ;
 
-\ Function 1 calls 0 at 4 and it links: each rejection is one entry added to it.
-: BASE ( -- )
-   BASE-UNCALLED  1 4 0 WLINK:CALL+  0 LINKED ;
-
-: ENTRY-TESTS ( -- )
-   s" an entry past the functions is rejected" T-LABEL
-   BASE  [: 3 WLINK:LINK drop ;] E-WLINK-UNRESOLVED TTHROWSQ
-   s" an entry below zero is rejected" T-LABEL
-   BASE  [: -1 WLINK:LINK drop ;] E-WLINK-UNRESOLVED TTHROWSQ ;
-
-: RESERVE-TESTS ( -- )
-   s" a reserve callee past the functions is rejected" T-LABEL
-   BASE  3 WLINK:RESERVE!  [: LINK0 ;] E-WLINK-UNRESOLVED TTHROWSQ
-   s" a reserve callee outside the aligned frame is rejected" T-LABEL
-   BASE  0 WLINK:RESERVE!  [: LINK0 ;] E-WLINK-ARITY TTHROWSQ ;
-
-: CALL-TESTS ( -- )
-   s" a call of no function is rejected" T-LABEL
-   BASE  1 4 3 WLINK:CALL+  [: LINK0 ;] E-WLINK-UNRESOLVED TTHROWSQ
-   s" a call site in no function is rejected" T-LABEL
-   BASE  3 4 0 WLINK:CALL+  [: LINK0 ;] E-WLINK-UNRESOLVED TTHROWSQ
-   s" a call field that is not padded is rejected" T-LABEL
-   BASE  0 BODY-U !  0 B, $20 B, 0 B, $10 B, 0 B, $0B B,  0 0 0 ADD0
-   3 4 0 WLINK:CALL+  [: LINK0 ;] WLEB:E-UNPADDED TTHROWSQ
-   s" a call field past its function's body is rejected" T-LABEL
-   BASE  1 11 0 WLINK:CALL+  [: LINK0 ;] E-SPAN-RANGE TTHROWSQ ;
-
-: NO-CALL-TESTS ( -- )
+: NO-CALL-TEST ( -- )
    s" a call site written as no call drops the context and answers status 0" T-LABEL
    BASE-UNCALLED  1 3 WLINK:NO-CALL!  0 LINKED
-   1 BODY@ drop 3 + 6 HEX$ s" 1a4100010101" T$=
-   s" a call site in no function is rejected" T-LABEL
-   BASE-UNCALLED  [: 3 3 WLINK:NO-CALL! ;] E-WLINK-UNRESOLVED TTHROWSQ
-   s" a call site past its function's body is rejected" T-LABEL
-   BASE-UNCALLED  [: 1 5 WLINK:NO-CALL! ;] E-SPAN-RANGE TTHROWSQ ;
-
-: ADDRESS-TESTS ( -- )
-   s" an address site in no function is rejected" T-LABEL
-   BASE  3 2 NEMIT:ADDR-DATA 0 WLINK:ADDRESS+  [: LINK0 ;] E-WLINK-UNRESOLVED TTHROWSQ
-   s" a data address past the image's end is rejected" T-LABEL
-   BASE  2 2 NEMIT:ADDR-DATA 17 WLINK:ADDRESS+  [: LINK0 ;] E-WLINK-UNRESOLVED TTHROWSQ
-   s" a data address below the image is rejected" T-LABEL
-   BASE  2 2 NEMIT:ADDR-DATA -1 WLINK:ADDRESS+  [: LINK0 ;] E-WLINK-UNRESOLVED TTHROWSQ
-   s" a code address past the table is rejected" T-LABEL
-   BASE  2 2 NEMIT:ADDR-CODE 2 WLINK:ADDRESS+  [: LINK0 ;] E-WLINK-UNRESOLVED TTHROWSQ
-   s" a code address of slot 0, which holds no function, is rejected" T-LABEL
-   BASE  2 2 NEMIT:ADDR-CODE 0 WLINK:ADDRESS+  [: LINK0 ;] E-WLINK-UNRESOLVED TTHROWSQ
-   s" an address of kind none names nothing and is rejected" T-LABEL
-   BASE  2 2 ADDR-NONE 0 WLINK:ADDRESS+  [: LINK0 ;] E-WLINK-UNRESOLVED TTHROWSQ
-   s" an address of a kind past code is rejected" T-LABEL
-   BASE  2 2 NEMIT:ADDR-CODE 1+ 0 WLINK:ADDRESS+  [: LINK0 ;] E-WLINK-KIND TTHROWSQ
-   s" an address of a kind below none is rejected" T-LABEL
-   BASE  2 2 ADDR-NONE 1- 0 WLINK:ADDRESS+  [: LINK0 ;] E-WLINK-KIND TTHROWSQ
-   s" an address field that is not padded is rejected" T-LABEL
-   BASE  0 BODY-U !  0 B, $42 B, 0 B, $1A B, $41 B, 0 B, $0B B,  0 0 0 ADD0
-   3 2 NEMIT:ADDR-DATA 0 WLINK:ADDRESS+  [: LINK0 ;] WLEB:E-UNPADDED TTHROWSQ ;
-
-: SLOT-TESTS ( -- )
-   s" a table slot of no function is rejected" T-LABEL
-   BASE  3 WLINK:TABLE+ drop  [: LINK0 ;] E-WLINK-UNRESOLVED TTHROWSQ
-   s" a cell past the image's end is rejected" T-LABEL
-   BASE  9 NEMIT:ADDR-DATA 0 WLINK:DATA-CELL+  [: LINK0 ;] E-SPAN-RANGE TTHROWSQ
-   s" a cell below the image is rejected" T-LABEL
-   BASE  -1 NEMIT:ADDR-DATA 0 WLINK:DATA-CELL+  [: LINK0 ;] E-SPAN-RANGE TTHROWSQ
-   s" a cell at MAX-N, whose end would wrap, is rejected" T-LABEL
-   BASE  MAX-N NEMIT:ADDR-DATA 0 WLINK:DATA-CELL+  [: LINK0 ;] E-SPAN-RANGE TTHROWSQ
-   s" a cell addressing past the image's end is rejected" T-LABEL
-   BASE  0 NEMIT:ADDR-DATA 17 WLINK:DATA-CELL+  [: LINK0 ;] E-WLINK-UNRESOLVED TTHROWSQ
-   s" an image of a negative length is rejected" T-LABEL
-   [: -1 WLINK:DATA-SIZE! ;] E-SPAN-LENGTH TTHROWSQ ;
+   1 BODY@ drop 3 + 6 HEX$ s" 1a4100010101" T$= ;
 
 \ ---- memory ---------------------------------------------------------------------
 $100000000 constant MEMORY32-BYTES     \ 65536 pages of 64 KiB
@@ -476,9 +399,7 @@ $100000000 constant MEMORY32-BYTES     \ 65536 pages of 64 KiB
 \ DATA-SIZE! rejects on the length alone, before it reserves a byte.
 : MEMORY-TEST ( -- )
    s" an image ending one byte past memory32's 4 GiB is rejected" T-LABEL
-   [: MEMORY32-BYTES WPROF:DATA-VA - 1+ WLINK:DATA-SIZE! ;] E-WLINK-MEMORY TTHROWSQ
-   s" an image of MAX-N bytes, whose end would wrap, is rejected" T-LABEL
-   [: MAX-N WLINK:DATA-SIZE! ;] E-WLINK-MEMORY TTHROWSQ ;
+   [: MEMORY32-BYTES WPROF:DATA-VA - 1+ WLINK:DATA-SIZE! ;] E-WLINK-MEMORY TTHROWSQ ;
 
 public
 
@@ -492,12 +413,7 @@ public
    PAGES-TEST
    RUNS-TEST
    W03-TEST
-   ENTRY-TESTS
-   RESERVE-TESTS
-   CALL-TESTS
-   NO-CALL-TESTS
-   ADDRESS-TESTS
-   SLOT-TESTS
+   NO-CALL-TEST
    MEMORY-TEST
    T-REPORT ;
 

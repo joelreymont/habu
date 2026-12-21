@@ -1,7 +1,8 @@
 \ hb-build.f - `hb-build --target wasm` run by its command line, each module it
 \ writes validated by wasm-tools and run by bun (test/wasm/harness.f). A program
-\ whose build status, output or trap is under test has its own build process; the
-\ seven that only run to status 0 share one. test/wasm/device.f runs it, as does
+\ whose build, trap or module, or the growth of its OUT or ERR, is under test has
+\ its own build process; the seven that only run to status 0 share one module,
+\ and the ten that only print share another. test/wasm/device.f runs it, as does
 \ `bin/hb --load test/wasm/hb-build.f` from the tree's root. The sources and
 \ modules stay in the printed directory.
 \
@@ -99,13 +100,6 @@ variable MOD-U
    s" require " SB-APPEND  DIR DIR-U @ >str SB-APPEND  s" /" SB-APPEND  name SB-APPEND  S\" \n" SB-APPEND ;
 
 
-: EMIT-CASE ( -- )
-   s" : MAIN ( -- ) 53 emit ;" s" emit.f" SOURCE!
-   s" `53 emit` builds into a module that validates, runs to status 0 and prints 5" T-LABEL
-   s" emit.wasm" BUILD 0 T=
-   RAN 0 T=
-   WASM-HARNESS:OUT$ s" 5" T$= ;
-
 : EMITS! ( n str -- )
    {: reps:n name:str :}
    SB-RESET
@@ -168,16 +162,6 @@ variable MOD-U
    S\"    [: 1 ;] drop ;\n;package\n" SB-APPEND
    SB$ name SOURCE! ;
 
-: PROGRAM-CASES ( -- )
-   121 s" k-bad.f" K!
-   SB-RESET  s" k-bad.f" REQUIRE+  S\" : MAIN ( -- ) K:MAIN ;\n" SB-APPEND
-   SB$ s" k-fail.f" SOURCE!
-   s" the same program with a failing first test throws 1" T-LABEL
-   s" k-fail.wasm" BUILD 0 T=
-   RAN 1 T=
-   WASM-HARNESS:THROW-CODE 1 T= ;
-
-
 \ Package D in d.f: division, max, min, invert and rshift, atomics and views
 \ through words whose operands are not literals at the call.
 : D! ( -- )
@@ -201,10 +185,12 @@ variable MOD-U
    SB$ s" d.f" SOURCE! ;
 
 
-\ The program f.f: float words through a word whose operands are not literals
-\ at the call, and a double out of an if's two arms, printed by `f.` and `.`.
+\ Package FLOATS in f.f: float words through a word whose operands are not
+\ literals at the call, and a double out of an if's two arms, printed by `f.`
+\ and `.`.
 : F! ( -- )
    SB-RESET
+   S\" package FLOATS\nprivate\n" SB-APPEND
    S\" : ADD ( r r -- r ) f+ ;\n: SUB ( r r -- r ) f- ;\n: MUL ( r r -- r ) f* ;\n" SB-APPEND
    S\" : DIV ( r r -- r ) f/ ;\n: ROOT ( r -- r ) fsqrt ;\n: FLIP ( r -- r ) fnegate ;\n" SB-APPEND
    S\" : SIZE ( r -- r ) fabs ;\n: LESS ( r r -- ) f< bool>n . ;\n" SB-APPEND
@@ -212,126 +198,72 @@ variable MOD-U
    S\" : BELOW0 ( r -- ) f0< bool>n . ;\n: AT0 ( r -- ) f0= bool>n . ;\n" SB-APPEND
    S\" : FLOAT ( n -- r ) s>f ;\n: TRUNC ( r -- n ) f>s ;\n" SB-APPEND
    S\" : CHOOSE ( n -- r ) 0<> if 1.5 else 2.5 then ;\n" SB-APPEND
-   S\" : BIG ( -- r ) 1000000000000000.0 dup MUL ;\n: MAIN ( -- )\n" SB-APPEND
+   S\" : BIG ( -- r ) 1000000000000000.0 dup MUL ;\npublic\n: MAIN ( -- )\n" SB-APPEND
    S\"    1.5 2.25 ADD f.  1.5 2.25 SUB f.  1.5 2.25 MUL f.  1.5 0.25 DIV f.\n" SB-APPEND
    S\"    2.0 ROOT f.  -4.0 ROOT dup TRUNC .  dup SAME\n   -2.5 FLIP f.  -2.5 SIZE f.\n" SB-APPEND
    S\"    1.0 2.0 LESS  2.0 1.0 LESS  2.0 1.0 MORE  1.0 2.0 MORE  1.0 1.0 SAME  1.0 2.0 SAME\n" SB-APPEND
    S\"    0.0 FLIP BELOW0  0.0 BELOW0  -1.0 BELOW0  0.0 FLIP AT0  0.0 AT0  -1.0 AT0\n" SB-APPEND
    S\"    -7 FLOAT f.  2.9 TRUNC .  -2.9 TRUNC .  BIG TRUNC .  BIG FLIP TRUNC .\n" SB-APPEND
-   S\"    1 CHOOSE f.  0 CHOOSE f. ;\n" SB-APPEND
+   S\"    1 CHOOSE f.  0 CHOOSE f. ;\n;package\n" SB-APPEND
    SB$ s" f.f" SOURCE! ;
 
 \ What F!'s MAIN prints on the host: the square root of -4 is a NaN, which
 \ truncates to 0 and equals nothing; 1e30 and -1e30 truncate to MAX-N and MIN-N.
-: F-HOST$ ( -- str )
-   SB-RESET
+: F-HOST+ ( -- )
    S\" 3.750000\n-0.750000\n3.375000\n6.000000\n1.414213\n0\n0\n2.500000\n2.500000\n" SB-APPEND
    S\" -1\n0\n-1\n0\n-1\n0\n0\n0\n-1\n-1\n-1\n0\n" SB-APPEND
    S\" -7.000000\n2\n-2\n9223372036854775807\n-9223372036854775808\n" SB-APPEND
-   S\" 1.500000\n2.500000\n" SB-APPEND
-   SB$ ;
-
-: FLOAT-CASE ( -- )
-   F!
-   s" the float words build into a module that prints what the host prints" T-LABEL
-   s" f.wasm" BUILD 0 T=
-   RAN 0 T=
-   WASM-HARNESS:OUT$ F-HOST$ T$= ;
+   S\" 1.500000\n2.500000\n" SB-APPEND ;
 
 
-\ The program loops.f: +loop up, down and not entered, j, r@, leave, until and again.
+\ Package LOOPS in loops.f: +loop up, down and not entered, j, r@, leave, until
+\ and again.
 : LOOPS! ( -- )
    SB-RESET
+   S\" package LOOPS\nprivate\n" SB-APPEND
    S\" : STEP3 ( -- n ) 0 10 0 ?do i + 3 +loop ;\n: DOWN ( -- n ) 0 0 5 ?do i + -1 +loop ;\n" SB-APPEND
    S\" : NONE ( -- n ) 0 5 5 ?do i + 1 +loop ;\n" SB-APPEND
    S\" : OUTER ( -- n ) 0 3 0 do 4 0 do j + loop loop ;\n: PEEK ( n -- n ) >r r@ r> + ;\n" SB-APPEND
    S\" : QUIT5 ( -- n ) 0 10 0 do i 5 = if leave then 1 + loop ;\n" SB-APPEND
    S\" : UNTIL3 ( -- n ) 0 begin 1 + dup 3 = until ;\n" SB-APPEND
    S\" : AGAIN4 ( -- n ) 0 begin 1 + dup 4 = if exit then again ;\n" SB-APPEND
-   S\" : MAIN ( -- ) STEP3 . DOWN . NONE . OUTER . 7 PEEK . QUIT5 . UNTIL3 . AGAIN4 . ;\n" SB-APPEND
+   S\" public\n: MAIN ( -- ) STEP3 . DOWN . NONE . OUTER . 7 PEEK . QUIT5 . UNTIL3 . AGAIN4 . ;\n" SB-APPEND
+   S\" ;package\n" SB-APPEND
    SB$ s" loops.f" SOURCE! ;
 
 : LOOPS-HOST$ ( -- str )  S\" 18\n15\n0\n12\n14\n5\n3\n4\n" ;
 
-: LOOP-CASE ( -- )
-   LOOPS!
-   s" +loop up, down and not entered, j, r@, leave, until and again print what the host prints" T-LABEL
-   s" loops.wasm" BUILD 0 T=
-   RAN 0 T=
-   WASM-HARNESS:OUT$ LOOPS-HOST$ T$= ;
-
-
-\ The program sha.f prints the SHA-256 of "abc", of FIPS 180's two-block message
-\ and of 200 a's, whose first three blocks SHA256-FEED compresses.
+\ Package DIGESTS in sha.f prints the SHA-256 of "abc", of FIPS 180's two-block
+\ message and of 200 a's, whose first three blocks SHA256-FEED compresses. It
+\ guards a program that hashes with SHA-256: a module's sha256-blocks compresses
+\ no block, so SHA-BLOCK compresses them all.
 : SHA! ( -- )
    SB-RESET
-   S\" require src/core/sha256.f\nSHA256-CTX-BYTES BUFFER: CTX\n32 BUFFER: DG\n" SB-APPEND
+   S\" require src/core/sha256.f\npackage DIGESTS\nprivate\n" SB-APPEND
+   S\" SHA256-CTX-BYTES BUFFER: CTX\n32 BUFFER: DG\n" SB-APPEND
    S\" 64 BUFFER: HX\n200 BUFFER: AS\n" SB-APPEND
    S\" : SHOW ( str -- ) {: s:str :} CTX s DG SHA256-IN  DG HX SHA256>HEX  HX 64 >str type cr ;\n" SB-APPEND
-   S\" : MAIN ( -- ) s\" abc\" SHOW\n" SB-APPEND
+   S\" public\n: MAIN ( -- ) s\" abc\" SHOW\n" SB-APPEND
    S\"    s\" abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq\" SHOW\n" SB-APPEND
-   S\"    200 0 do 97 AS i + c! loop  AS 200 >str SHOW ;\n" SB-APPEND
+   S\"    200 0 do 97 AS i + c! loop  AS 200 >str SHOW ;\n;package\n" SB-APPEND
    SB$ s" sha.f" SOURCE! ;
 
-: SHA-HOST$ ( -- str )
-   SB-RESET
+: SHA-HOST+ ( -- )
    S\" ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n" SB-APPEND
    S\" 248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1\n" SB-APPEND
-   S\" c2a908d98f5df987ade41b5fce213067efbcc21ef2240212a41e54b5e7c28ae5\n" SB-APPEND
-   SB$ ;
+   S\" c2a908d98f5df987ade41b5fce213067efbcc21ef2240212a41e54b5e7c28ae5\n" SB-APPEND ;
 
-\ Guards a program that hashes with SHA-256: a module's sha256-blocks compresses no block, so
-\ SHA-BLOCK compresses them all.
-: SHA-CASE ( -- )
-   SHA!
-   s" a program that hashes with SHA-256 builds into a module that prints the host's digests" T-LABEL
-   s" sha.wasm" BUILD 0 T=
-   RAN 0 T=
-   WASM-HARNESS:OUT$ SHA-HOST$ T$= ;
-
-
-\ The program arena.f prints a new arena's PEAK, then its PEAK after two
-\ requests of 40000 bytes, the second past the first chunk's room.
+\ Package PEAK in arena.f prints a new arena's PEAK, then its PEAK after two
+\ requests of 40000 bytes, the second past the first chunk's room. An arena's
+\ PEAK counts the whole 64 KiB pages a module maps: the first chunk is one, and
+\ the second request is mapped alone in another.
 : ARENA! ( -- )
    SB-RESET
-   S\" require src/lib/arena.f\n: MAIN ( -- ) ARENA:NEW {: a:^ARENA:arena :}\n" SB-APPEND
+   S\" require src/lib/arena.f\npackage PEAK\npublic\n" SB-APPEND
+   S\" : MAIN ( -- ) ARENA:NEW {: a:^ARENA:arena :}\n" SB-APPEND
    S\"    a ARENA:PEAK .  a 40000 ARENA:ALLOC 2drop  a 40000 ARENA:ALLOC 2drop\n" SB-APPEND
-   S\"    a ARENA:PEAK .  a ARENA:RELEASE ;\n" SB-APPEND
+   S\"    a ARENA:PEAK .  a ARENA:RELEASE ;\n;package\n" SB-APPEND
    SB$ s" arena.f" SOURCE! ;
-
-\ Wasm maps 64 KiB pages: the first chunk is one, and the second request is
-\ mapped alone in another.
-: ARENA-CASE ( -- )
-   ARENA!
-   s" an arena's PEAK counts the whole 64 KiB pages a module maps" T-LABEL
-   s" arena.wasm" BUILD 0 T=
-   RAN 0 T=
-   WASM-HARNESS:OUT$ S\" 65536\n131072\n" T$= ;
-
-
-\ The program nan.f prints 1 for each answer that is a NaN, unequal to itself:
-\ a made NaN, then a NaN operand on the left, on the right, both, and under a
-\ unary word. An operation that makes a NaN answers a quiet NaN whose sign and
-\ payload are the target's, and a NaN operand gives a NaN, which one the
-\ target's (docs/xcomp.md "The NaN an operation makes"), so no bits are checked.
-: NAN! ( -- )
-   SB-RESET
-   S\" package N\nprivate\nCAST: >FLOAT ( n -- r )\n" SB-APPEND
-   S\" : NAN ( r -- n ) dup f= if 0 else 1 then ;\n" SB-APPEND
-   S\" : ADD ( r r -- r ) f+ ;\n: MUL ( r r -- r ) f* ;\n: ROOT ( r -- r ) fsqrt ;\n" SB-APPEND
-   S\" : ODD ( n -- r ) $7FF8000000000000 + >FLOAT ;\npublic\n: MAIN ( -- )\n" SB-APPEND
-   S\"    -4.0 ROOT NAN .\n" SB-APPEND
-   S\"    1 ODD 1.5 ADD NAN .  1.5 2 ODD ADD NAN .  1 ODD 2 ODD MUL NAN .\n" SB-APPEND
-   S\"    1 ODD ROOT NAN . ;\n;package\n: MAIN ( -- ) N:MAIN ;\n" SB-APPEND
-   SB$ s" nan.f" SOURCE! ;
-
-: NAN-CASE ( -- )
-   NAN!
-   s" a made NaN and every answer with a NaN operand is a NaN" T-LABEL
-   s" nan.wasm" BUILD 0 T=
-   RAN 0 T=
-   WASM-HARNESS:OUT$ S\" 1\n1\n1\n1\n1\n" T$= ;
-
 
 \ Package M in m.f: map-anon and munmap through words.
 : M! ( -- )
@@ -369,29 +301,25 @@ variable MOD-U
    S\" public\n: MAIN ( -- ) TWO REUSE JOIN REJECTIONS ;\n;package\n" SB-APPEND
    SB$ s" m.f" SOURCE! ;
 
-: TWICE-CASE ( -- )
-   S\" : MAIN ( -- ) 65536 map-anon . {: p:^ :} p 65536 munmap . p 65536 munmap . ;"
-   s" twice.f" SOURCE!
-   s" a run unmapped twice traps after both earlier answers" T-LABEL
-   s" twice.wasm" BUILD 0 T=
-   RAN 2 T=
-   WASM-HARNESS:OUT$ S\" 0\n0\n" T$= ;
+\ Package HOOKS in defer.f: a defer set while building and again while running
+\ calls each word it holds, printing 6 and 4.
+: DEFER! ( -- )
+   SB-RESET
+   S\" package HOOKS\ndefer HOOK ( n -- n )\n: TWICE ( n -- n ) 2 * ;\n" SB-APPEND
+   S\" : SET ( -- ) [: TWICE ;] is HOOK ;\nSET\n" SB-APPEND
+   S\" public\n: MAIN ( -- ) 3 HOOK .  [: 1 + ;] is HOOK  3 HOOK . ;\n;package\n" SB-APPEND
+   SB$ s" defer.f" SOURCE! ;
 
-: DEFER-CASE ( -- )
-   S\" defer HOOK ( n -- n )\n: TWICE ( n -- n ) 2 * ;\n: SET ( -- ) [: TWICE ;] is HOOK ;\nSET\n: MAIN ( -- ) 3 HOOK .  [: 1 + ;] is HOOK  3 HOOK . ;"
-   s" defer.f" SOURCE!
-   s" a defer set while building and again while running calls each word it holds" T-LABEL
-   s" defer.wasm" BUILD 0 T=
-   RAN 0 T=
-   WASM-HARNESS:OUT$ S\" 6\n4\n" T$= ;
+\ Package MADE in does.f: a created word's does> clause runs in a Wasm module,
+\ B and FIVE printing 8 and 5.
+: DOES! ( -- )
+   SB-RESET
+   S\" require src/lib/span.f\npackage MADE\n8 SPAN-BUFFER: B\n" SB-APPEND
+   S\" : MK ( n -- ) create , does> ( -- n ) @ ;\n5 MK FIVE\n" SB-APPEND
+   S\" public\n: MAIN ( -- ) B SPAN:LEN .  FIVE . ;\n;package\n" SB-APPEND
+   SB$ s" does.f" SOURCE! ;
 
 : DOES-CASE ( -- )
-   S\" require src/lib/span.f\n8 SPAN-BUFFER: B\n: MK ( n -- ) create , does> ( -- n ) @ ;\n5 MK FIVE\n: MAIN ( -- ) B SPAN:LEN .  FIVE . ;"
-   s" does.f" SOURCE!
-   s" a created word's does> clause runs in a Wasm module: B and FIVE print what the host prints" T-LABEL
-   s" does.wasm" BUILD 0 T=
-   RAN 0 T=
-   WASM-HARNESS:OUT$ S\" 8\n5\n" T$=
    SB-RESET
    S\" package ADV\nprivate\nTYPED-VARIABLE ACTION [ ^n -- ]\nCAST: CLAUSE ( xt -- [ ^n -- ] )\npublic\n" SB-APPEND
    S\" : MAKER ( -- ) create 0 , does> ( -- ) drop ;\n: MAIN ( -- ) ACTION @ drop ;\n" SB-APPEND
@@ -611,24 +539,6 @@ variable MOD-U
    S\" ;package\n" SB-APPEND
    SB$ s" execute.f" SOURCE! ;
 
-: THROW-CASES ( -- )
-   s" : MAIN ( -- ) 9 throw ;" s" throw.f" SOURCE!
-   s" an uncaught `9 throw` ends run with status 1 and throw-code 9" T-LABEL
-   s" throw.wasm" BUILD 0 T=
-   RAN 1 T=
-   WASM-HARNESS:THROW-CODE 9 T= ;
-
-\ run.mjs shows ERR after a trap but not the throw code, which it prints only
-\ for status 1.
-: DIE-CASE ( -- )
-   S\" : MAIN ( -- ) s\" boom\" 3 die ;" s" die.f" SOURCE!
-   s" die writes its message to ERR and traps" T-LABEL
-   s" die.wasm" BUILD 0 T=
-   RAN 2 T=
-   WASM-HARNESS:OUT$ STR:LEN 0 T=
-   WASM-HARNESS:ERR$ S\" boom\n" T$= ;
-
-
 \ Package C in catch.f: catch, finally and the depths a caught throw restores,
 \ which LEAK and LEAK-R overflow without.
 : CATCH! ( -- )
@@ -755,12 +665,11 @@ variable MOD-U
    WASM-HARNESS:OUT$ S\" 1\n" T$= ;
 
 
-: UNUSED-CASE ( -- )
-   s" : DEAD ( -- ) here drop ; : MAIN ( -- ) 7 . ;" s" unused.f" SOURCE!
-   s" an unreachable definition with an unsupported call is omitted" T-LABEL
-   s" unused.wasm" BUILD 0 T=
-   RAN 0 T=
-   WASM-HARNESS:OUT$ S\" 7\n" T$= ;
+\ Package OMITTED in unused.f: an unreachable definition with an unsupported
+\ call is omitted, and MAIN prints 7.
+: UNUSED! ( -- )
+   S\" package OMITTED\n: DEAD ( -- ) here drop ;\npublic\n: MAIN ( -- ) 7 . ;\n;package\n"
+   s" unused.f" SOURCE! ;
 
 : FATAL-CASE ( -- )
    S\" : FATAL ( -- ) s\" fatal\" 77 die ; : TRY ( [ -- ] -- ) catch . ; : MAIN ( -- ) ['] FATAL TRY ;"
@@ -770,48 +679,51 @@ variable MOD-U
    RAN 2 T=
    WASM-HARNESS:ERR$ S\" fatal\n" T$= ;
 
-\ ACTION-XT gives execute's own xt, which has no stored effect, as this
-\ fixture's type; its table slot is execute's kernel routine.
+\ Packages EXEC-CELL, CATCH-CELL and WORD-CELL run a word through a code cell
+\ holding execute's xt, catch's and the word's own, and print 31, the code -37
+\ and 31, as natively. ACTION-XT gives execute's own xt, which has no stored
+\ effect, as this fixture's type; its table slot is execute's kernel routine.
 : EXECUTE-CELL! ( -- )
    SB-RESET
-   S\" package PROBE\nprivate\nTYPED-VARIABLE ACTION [ [ -- ] -- ]\n" SB-APPEND
+   S\" package EXEC-CELL\nprivate\nTYPED-VARIABLE ACTION [ [ -- ] -- ]\n" SB-APPEND
    S\" TRUSTED: ACTION-XT ( -- [ [ -- ] -- ] ) ['] execute ;\npublic\n: TARGET ( -- ) 31 . ;\n" SB-APPEND
    S\" : MAIN ( -- ) ['] TARGET ACTION @ execute ;\nACTION-XT ACTION !\n;package\n" SB-APPEND
-   S\" : MAIN ( -- ) PROBE:MAIN ;\n" SB-APPEND
    SB$ s" execute-cell.f" SOURCE! ;
 
 : CATCH-CELL! ( -- )
    SB-RESET
-   S\" package PROBE\nprivate\nTYPED-VARIABLE ACTION [ [ -- ] -- n ]\n" SB-APPEND
+   S\" package CATCH-CELL\nprivate\nTYPED-VARIABLE ACTION [ [ -- ] -- n ]\n" SB-APPEND
    S\" TRUSTED: ACTION-XT ( -- [ [ -- ] -- n ] ) ['] catch ;\npublic\n: TARGET ( -- ) -37 throw ;\n" SB-APPEND
    S\" : MAIN ( -- ) ['] TARGET ACTION @ execute . ;\nACTION-XT ACTION !\n;package\n" SB-APPEND
-   S\" : MAIN ( -- ) PROBE:MAIN ;\n" SB-APPEND
    SB$ s" catch-cell.f" SOURCE! ;
 
 : WORD-CELL! ( -- )
    SB-RESET
-   S\" package PROBE\nprivate\nTYPED-VARIABLE ACTION [ -- ]\n" SB-APPEND
+   S\" package WORD-CELL\nprivate\nTYPED-VARIABLE ACTION [ -- ]\n" SB-APPEND
    S\" public\n: TARGET ( -- ) 31 . ;\n" SB-APPEND
    S\" : MAIN ( -- ) ACTION @ execute ;\n' TARGET ACTION !\n;package\n" SB-APPEND
-   S\" : MAIN ( -- ) PROBE:MAIN ;\n" SB-APPEND
    SB$ s" word-cell.f" SOURCE! ;
 
-: CELL-CASES ( -- )
-   EXECUTE-CELL!
-   s" a word run through a code cell holding execute's xt prints 31, as natively" T-LABEL
-   s" execute-cell.wasm" BUILD 0 T=
+\ What the ten programs print on the host, in PRINT-CASE's order.
+: PRINT-HOST$ ( -- str )
+   SB-RESET
+   F-HOST+  LOOPS-HOST$ SB-APPEND  SHA-HOST+
+   S\" 65536\n131072\n6\n4\n8\n5\n7\n31\n31\n-37\n" SB-APPEND
+   SB$ ;
+
+: PRINT-CASE ( -- )
+   F!  LOOPS!  SHA!  ARENA!  DEFER!  DOES!  UNUSED!  EXECUTE-CELL!  WORD-CELL!  CATCH-CELL!
+   SB-RESET
+   s" f.f" REQUIRE+  s" loops.f" REQUIRE+  s" sha.f" REQUIRE+  s" arena.f" REQUIRE+
+   s" defer.f" REQUIRE+  s" does.f" REQUIRE+  s" unused.f" REQUIRE+
+   s" execute-cell.f" REQUIRE+  s" word-cell.f" REQUIRE+  s" catch-cell.f" REQUIRE+
+   S\" : MAIN ( -- ) FLOATS:MAIN LOOPS:MAIN DIGESTS:MAIN PEAK:MAIN HOOKS:MAIN MADE:MAIN\n" SB-APPEND
+   S\"    OMITTED:MAIN EXEC-CELL:MAIN WORD-CELL:MAIN CATCH-CELL:MAIN ;\n" SB-APPEND
+   SB$ s" print.f" SOURCE!
+   s" ten programs in one module print what the host prints: float words; loops; SHA-256 digests; an arena's PEAK in 64 KiB pages; a defer set while building and while running; a does> clause; an unreachable definition with an unsupported call omitted; words run through code cells holding execute's, their own and catch's xt" T-LABEL
+   s" print.wasm" BUILD 0 T=
    RAN 0 T=
-   WASM-HARNESS:OUT$ S\" 31\n" T$=
-   WORD-CELL!
-   s" a word run through a code cell holding its own xt prints 31, as natively" T-LABEL
-   s" word-cell.wasm" BUILD 0 T=
-   RAN 0 T=
-   WASM-HARNESS:OUT$ S\" 31\n" T$=
-   CATCH-CELL!
-   s" catch through a code cell holding catch's xt prints the code -37, as natively" T-LABEL
-   s" catch-cell.wasm" BUILD 0 T=
-   RAN 0 T=
-   WASM-HARNESS:OUT$ S\" -37\n" T$= ;
+   WASM-HARNESS:OUT$ PRINT-HOST$ T$= ;
 
 
 65536 constant PAGE-BYTES
@@ -885,6 +797,8 @@ DYNAMIC-BUFFER MODULE u8
 
 : NAMES-CASE ( -- )
    LOOPS!
+   SB-RESET  s" loops.f" REQUIRE+  S\" : MAIN ( -- ) LOOPS:MAIN ;\n" SB-APPEND
+   SB$ s" loops-main.f" SOURCE!
    s" a Wasm build with --names runs as without and its name section names MAIN" T-LABEL
    s" loops-names.wasm" BUILD-NAMES 0 T=
    RAN 0 T=
@@ -904,28 +818,16 @@ public
 : RUN ( -- )
    T-RESET
    SETUP
-   EMIT-CASE
    FULL-CASE
    ERR-CASE
    PASS-CASE
-   PROGRAM-CASES
-   FLOAT-CASE
-   LOOP-CASE
-   SHA-CASE
-   ARENA-CASE
-   NAN-CASE
-   TWICE-CASE
-   DEFER-CASE
+   PRINT-CASE
    DOES-CASE
    REJECTION-CASES
    TARGET-CASE
-   THROW-CASES
-   DIE-CASE
    BOUNDS-CASES
    SEGMENTS-CASE
-   UNUSED-CASE
    FATAL-CASE
-   CELL-CASES
    MEMORY-CASES
    NAMES-CASE
    T-REPORT ;

@@ -179,14 +179,16 @@ SUITE compiler-workspace
 ;SUITE
 
 \ WLEB, tier 0's Wasm LEB128: the shortest and padded forms at their
-\ edges, the call and address fields rewritten in place, and each rejection.
+\ edges, the call and address fields rewritten in place, and the forms Wasm
+\ admits.
 SUITE wasm-leb
    test/wasm/leb.f
 ;SUITE
 
-\ WLINK, tier 0's Wasm linker, src/arch/wasm/link.f: modules wasm-tools
+\ WLINK, tier 0's Wasm linker, src/arch/wasm/link.f: a module wasm-tools
 \ assembles byte for byte, index and type order, patched call and address
-\ fields, the table, data cells and memory pages, W03 and each rejection.
+\ fields, the table, data cells and memory pages, W03, an entry of the wrong
+\ type and an image past memory32.
 SUITE wasm-link
    test/wasm/link.f
 ;SUITE
