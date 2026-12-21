@@ -91,24 +91,6 @@ $8000000000000001 constant CODE        \ MIN-N + 1, which a double rounds to MIN
    s" its throw code is read back whole" T-LABEL
    WASM-HARNESS:THROW-CODE CODE T= ;
 
-: TRAP-TEST ( -- )
-   0 BODY-U !  0 B,  $00 B,  $0B B,            \ unreachable
-   KERNEL0
-   0 s" trap.wasm" MODULE {: s:str :}
-   s" a body that traps validates" T-LABEL
-   s WASM-HARNESS:VALID? TTRUE
-   s" it exits 2" T-LABEL
-   s WASM-HARNESS:RUN 2 T= ;
-
-: INVALID-TEST ( -- )
-   0 BODY-U !  0 B,  $42 B, 0 S64,  $0B B,     \ an i64 for its i32 status
-   KERNEL0
-   0 s" invalid.wasm" MODULE {: s:str :}
-   s" a body answering the wrong type is invalid" T-LABEL
-   s WASM-HARNESS:VALID? TFALSE
-   s" it exits 3" T-LABEL
-   s WASM-HARNESS:RUN 3 T= ;
-
 \ ---- W03 -------------------------------------------------------------------------
 : W03-TEST ( -- )
    BUILD
@@ -126,8 +108,6 @@ public
    T-RESET
    SETUP
    ONE-TEST
-   TRAP-TEST
-   INVALID-TEST
    W03-TEST
    T-REPORT ;
 

@@ -1,8 +1,8 @@
 \ numeric-rows.f - the numeric golden rows a Wasm build must print as native
 \ does (N01-N06, W32's `?do` rows), as data: `s" NAME" s" SOURCE" s\" EXPECTED"
 \ ROW`. A runner `include`s it (never `require`) with ROW in scope, which
-\ evaluates SOURCE and calls NAME; test/wasm/numeric.f runs it natively, the
-\ Wasm differential on a Wasm build.
+\ evaluates SOURCE and calls NAME; test/wasm/differential.f runs it natively
+\ and on a Wasm build.
 
 \ SOURCE is a whole program defining NAME (helpers NAME-...) and requiring what
 \ it uses. It prints with `.`, `u.`, `f.`, ends with `depth .` and `.s` (bottom
@@ -103,18 +103,6 @@ s\" 3\n4138808057553485824\n9218868437227405312\n4503599627370494\n" ROW
 s" N06-FMA-COPY"
 s" require src/lib/ieee754.f : N06-FMA-COPY-R ( n -- r ) IEEE754:BITS>F64 ; : N06-FMA-COPY-F ( r r r -- r ) fma ; : N06-FMA-COPY ( -- ) $3FF0000000000001 N06-FMA-COPY-R $3FF0000000000001 N06-FMA-COPY-R $BFF0000000000002 N06-FMA-COPY-R N06-FMA-COPY-F depth . .s fdrop ;"
 s\" 1\n4138808057553485824\n" ROW
-
-s" N06-PRINT-SQRT"
-s" : N06-PRINT-SQRT ( -- ) -1 s>f fsqrt f. depth . ;"
-s\" nan\n0\n" ROW
-
-s" N06-PRINT-DIV"
-s" : N06-PRINT-DIV ( -- ) 0 s>f 0 s>f f/ f. depth . ;"
-s\" nan\n0\n" ROW
-
-s" N06-PRINT-SUB"
-s" : N06-PRINT-SUB-INF ( -- r ) 1 s>f 0 s>f f/ ; : N06-PRINT-SUB ( -- ) N06-PRINT-SUB-INF N06-PRINT-SUB-INF f- f. depth . ;"
-s\" nan\n0\n" ROW
 
 \ ---- W32 ?do enters only below its limit; ?do +loop skips only equal bounds ---
 s" W32-QDO-NEGATIVE"

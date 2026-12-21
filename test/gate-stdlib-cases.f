@@ -178,12 +178,6 @@ SUITE compiler-workspace
    test/compiler/workspace.f
 ;SUITE
 
-\ The N01-N06 and W32 numeric rows of test/wasm/numeric-rows.f, each run in a child and
-\ its printed bytes compared.
-SUITE wasm-numeric
-   test/wasm/numeric.f
-;SUITE
-
 \ WLEB, tier 0's Wasm LEB128: the shortest and padded forms at their
 \ edges, the call and address fields rewritten in place, and each rejection.
 SUITE wasm-leb

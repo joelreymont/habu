@@ -1,5 +1,7 @@
 \ src/arch/wasm/kernel-words.f on the host: a SAME case runs an engine name and the word WKMAP
-\ (kernel-map.f) answers for it, each in a child of its own; both print and exit alike.
+\ (kernel-map.f) answers for it. Every case's engine spelling is one program and
+\ every map spelling another, each run in one child; both exit 0 with nothing on
+\ stderr and print each case's bytes alike, a case's record ended by a NUL.
 
 require src/lib/test/assert.f
 require src/lib/test/subject.f
@@ -12,8 +14,24 @@ require src/lib/time.f
 package WKERNEL-TEST
 private
 
+$4000 constant CAP
+create EPROG CAP allot                 \ the engine spellings' program
+TYPED-VARIABLE EPROG-U len
+create MPROG CAP allot                 \ the map spellings' program
+TYPED-VARIABLE MPROG-U len
+create LABELS CAP allot                \ the cases' labels, each ended by a NUL
+TYPED-VARIABLE LABELS-U len
+
 DYNAMIC-BUFFER OUT-E u8
 DYNAMIC-BUFFER ERR-E u8
+
+: EPROG+ ( str -- )  EPROG CAP EPROG-U BUF-APPEND ;
+: MPROG+ ( str -- )  MPROG CAP MPROG-U BUF-APPEND ;
+: LABEL+ ( str -- )  LABELS CAP LABELS-U BUF-APPEND  0 LABELS CAP LABELS-U BUF-APPEND-C ;
+
+: EPROG$ ( -- str )  EPROG EPROG-U BUF-LEN@ >str ;
+: MPROG$ ( -- str )  MPROG MPROG-U BUF-LEN@ >str ;
+: LABELS$ ( -- str )  LABELS LABELS-U BUF-LEN@ >str ;
 
 \ The word the map names for an engine name; an empty spelling is a failed case.
 : WORD$ ( str -- str )
@@ -21,15 +39,20 @@ DYNAMIC-BUFFER ERR-E u8
    w STR:LEN 0= if  s" the map answers a word" T-LABEL  false TTRUE  then
    w ;
 
-\ The text args, w and tail, run in a child that loads WKWORDS and BITS>REALS:
-\ its stdout and stderr, valid until the next CHILD, and its exit status.
-: CHILD ( str str str -- str str n )
+\ The program text args, w and tail, its record ended by a NUL.
+: CASE$ ( str str str -- str )
    {: a:str w:str t:str :}
+   SB-RESET  a SB-APPEND  s"  " SB-APPEND  w SB-APPEND
+   s"  " SB-APPEND  t SB-APPEND  S\"  0 emit\n" SB-APPEND  SB$ ;
+
+\ The program run in a child that loads WKWORDS and BITS>REALS: its stdout and
+\ stderr, valid until the next CHILD, and its exit status.
+: CHILD ( str -- str str n )
+   {: p:str :}
    SB-RESET
    s\" require src/arch/wasm/kernel-words.f\n" SB-APPEND
    s\" require test/wasm/kernel-reals.f\n" SB-APPEND
-   a SB-APPEND  s"  " SB-APPEND  w SB-APPEND
-   s"  " SB-APPEND  t SB-APPEND
+   p SB-APPEND
    SB$  TIME:FOREVER  SUBJECT:RUN
    PROCESS:ENDING>RC RC>N ;
 
@@ -39,29 +62,18 @@ DYNAMIC-BUFFER ERR-E u8
    dst s STR:LEN >str ;
 
 \ CHILD, its streams copied so they outlive the next CHILD.
-: ENGINE ( str str str -- str str n )
+: ENGINE ( str -- str str n )
    CHILD {: o:str e:str rc:n :}
    o STR:LEN OUT-E-RESERVE  e STR:LEN ERR-E-RESERVE
    o 0 OUT-E KEEP  e 0 ERR-E KEEP  rc ;
 
-\ A rejection's first line, its code and message: the place below it quotes the
-\ case's own spelling.
-: HEAD ( str -- str ) {: s:str :}
-   s 10 STR:INDEX-OF MATCH option
-      some OF IDX>N s STR:DATA swap >str ENDOF
-      none OF s ENDOF
-   ;MATCH ;
-
 \ The engine name on args, its results consumed by tail, against the word the
-\ map names for it; both exit 0, so two alike rejections fail the case.
+\ map names for it: one case of each program.
 : SAME ( str str str -- )
    {: a:str nm:str t:str :}
-   SB-RESET  a SB-APPEND  s"  " SB-APPEND  nm SB-APPEND  SB$ T-LABEL
-   a nm t ENGINE {: oe:str ee:str re:n :}
-   a  nm WORD$  t CHILD {: ok:str ek:str rk:n :}
-   ok oe T$=
-   ek HEAD ee HEAD T$=
-   re 0 T=  rk 0 T= ;
+   SB-RESET  a SB-APPEND  s"  " SB-APPEND  nm SB-APPEND  SB$ LABEL+
+   a nm t CASE$ EPROG+
+   a nm WORD$ t CASE$ MPROG+ ;
 
 : INTEGERS ( -- )
    s" 0" s" ." s" " SAME
@@ -146,6 +158,30 @@ DYNAMIC-BUFFER ERR-E u8
    s" " s" true" s" bool>n ." SAME
    s" " s" false" s" bool>n ." SAME ;
 
+variable LPOS
+variable EPOS
+variable MPOS
+
+\ The record of s from the position in p, ended by a NUL; p moves past it.
+: NEXT ( str ^n -- str ) {: s:str p:^ :}
+   s 0 p @ STR:SPLIT-NEXT drop p ! ;
+
+\ Both programs, each in one child: each case's records alike.
+: CHECK ( -- )
+   EPROG$ ENGINE {: oe:str ee:str re:n :}
+   MPROG$ CHILD {: om:str em:str rm:n :}
+   s" the engine spellings exit 0" T-LABEL  re 0 T=
+   s" the engine spellings write no stderr" T-LABEL  ee s" " T$=
+   s" the map spellings exit 0" T-LABEL  rm 0 T=
+   s" the map spellings write no stderr" T-LABEL  em s" " T$=
+   0 LPOS !  0 EPOS !  0 MPOS !
+   begin LPOS @ LABELS-U BUF-LEN@ < while
+      LABELS$ LPOS NEXT T-LABEL
+      om MPOS NEXT  oe EPOS NEXT  T$=
+   repeat
+   s" each program prints one record per case" T-LABEL
+   EPOS @ oe STR:LEN T=  MPOS @ om STR:LEN T= ;
+
 public
 
 : RUN ( -- )
@@ -156,6 +192,7 @@ public
    TEXT
    NUMBERS
    TESTS
+   CHECK
    T-REPORT ;
 
 ;package
