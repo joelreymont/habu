@@ -118,7 +118,8 @@ package HTTP
       none OF 0 ENDOF
       some OF dup CONN-NUMBER @ first >= if BODY-GOT else drop 0 then ENDOF
    ;MATCH ;
-\ Bytes the connection has read into its input since it began.
+\ The end of its input window: each read raises it, and COMPACT lowers it when
+\ it drops consumed bytes that follow the current head.
 : HTTP-TEST:HEAD-TAKEN ( -- n )
    LIVE @ MATCH nullable
       none OF 0 ENDOF
@@ -1232,15 +1233,17 @@ variable CAPPED-TAKEN
    conn TCP4:CLOSE DROP-TCP-STATUS ;
 
 
-$32 constant SPLIT-MS             \ long enough for the server to read the first write
-
-
-\ The pause makes the server read the request in two fills.
-: RAW-SPLIT ( str n -- )
-   {: bytes:str cut:n :}
+\ The server reads the request in two fills: the bytes past the cut go once the
+\ quotation answers true, which the caller chooses to show the server has read
+\ those before it and to stay true until the rest arrive. A connection's start
+\ counts once its record leads the live ones, so the quotation reads this one.
+: RAW-SPLIT ( str n [ -- bool ] -- )
+   {: bytes:str cut:n read? :}
+   HTTP-TEST:STARTED {: before:n :}
    RAW-OPEN {: conn:TCP4:connection :}
    conn bytes STR:DATA cut >str RAW-SEND
-   SPLIT-MS >MS TASK:SLEEP
+   [: HTTP-TEST:STARTED before > ;] TEST-WAIT:POLL
+   read? TEST-WAIT:POLL
    conn bytes STR:DATA cut + bytes STR:LEN cut - >str RAW-SEND
    conn RAW-DRAIN
    conn TCP4:CLOSE DROP-TCP-STATUS ;
@@ -2958,14 +2961,19 @@ variable V6-TARGET
 
 
 \ The second chunk's size line, cut between its CR and LF: the server drops the
-\ first chunk from its window before it reads the LF.
+\ first chunk from its window before it reads the LF. It has read to the cut
+\ once it holds the first chunk's byte and its window ends at "4\r", moved to
+\ just past the head, where it waits for the LF.
 : SPLIT-SIZE-LINE ( -- )
    REQ-RESET
    CHUNKED-HEAD$ REQ+
    s\" 1\r\na\r\n4\r" REQ+
    REQ-U @ {: cut:n :}
    s\" \nbcde\r\n0\r\n\r\n" REQ+
-   REQ$ cut RAW-SPLIT ;
+   REQ$ cut [:
+      HTTP-TEST:BODY-TAKEN 1 =
+      HTTP-TEST:HEAD-TAKEN CHUNKED-HEAD$ STR:LEN 2 + = and
+   ;] RAW-SPLIT ;
 
 
 : ECHOED-5 ( -- )
@@ -3342,7 +3350,10 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
 : SPLIT-PING ( n str -- )
    {: taken:n name:str :}
    s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" {: head:str :}
-   head head STR:LEN BLANK-LINE$ STR:LEN - taken + RAW-SPLIT
+   head STR:LEN BLANK-LINE$ STR:LEN - taken + {: cut:n :}
+   \ A head read short of its blank line is never compacted: the window only
+   \ grows until the rest arrive.
+   head cut [: HTTP-TEST:HEAD-TAKEN cut >= ;] RAW-SPLIT
    S\" {\qservice\q:\qhttp-test\q}" HAS? TTRUE
    name TRANSCRIBE ;
 
