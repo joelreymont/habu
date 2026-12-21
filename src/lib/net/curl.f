@@ -2130,11 +2130,34 @@ HB-TARGET-MACOS? [if]
 \ no CURLINFO reads.
 5 constant HANDLE-CONNECTS
 
+\ Pinned class (Linux, Windows): the plain library resolves on a pool of
+\ threads its multi handle owns. curl_multi_cleanup leaves a lookup still
+\ running to end on its thread instead of joining it, so a halted transfer's
+\ CLEANUP never waits out the lookup, and no lookup queues behind a stalled one:
+\ the pool's limit is the largest a long holds on Windows, where it is 32
+\ bits, as libcurl has no value for none. Both pinned builds take both
+\ options, so their answers are dropped. libcurl-impersonate resolves with
+\ c-ares, whose lookups end with their handle, and takes neither.
+HB-TARGET-MACOS? 0= [if]
+20 constant MOPT-RESOLVE-THREADS           \ CURLMOPT_RESOLVE_THREADS_MAX
+21 constant MOPT-QUICK-EXIT                \ CURLMOPT_QUICK_EXIT
+2147483647 constant RESOLVE-THREADS-MAX
+
+: RESOLVER-SET ( n -- ) {: multi:n :}
+   multi MOPT-QUICK-EXIT 1 LIBCURL:MULTI-SETOPT drop
+   multi MOPT-RESOLVE-THREADS RESOLVE-THREADS-MAX LIBCURL:MULTI-SETOPT drop ;
+[then]
+\ System class (macOS): the system's libcurl may predate 8.20, which added
+\ both options, and its cleanup joins a running lookup.
+HB-TARGET-MACOS? [if]
+: RESOLVER-SET ( n -- ) drop ;
+[then]
+
 \ PERFORM's multi handle, from the library that made the handle, lives in the
 \ handle's state across PERFORMs, keeping connections and caches as libcurl's own.
 : MULTI-OF ( n -- n )
    IMPERSONATING? if IMPERSONATE:MULTI-INIT exit then
-   LIBCURL:MULTI-INIT ;
+   LIBCURL:MULTI-INIT dup 0<> if dup RESOLVER-SET then ;
 
 \ curl_easy_perform gives its multi handle the handle's idle-connection limit
 \ and ignores that call's answer.
@@ -3112,6 +3135,7 @@ public
    LOOP-LIVE atomic@ 0 <> if E-STATE throw then
    GLOBAL-READY dup CURLE-OK <> if GLOBAL-FAILED then drop
    LIBCURL:MULTI-INIT dup 0= if drop MULTI-FAILED then
+   dup RESOLVER-SET
    MULTI-CELL atomic!
    MULTI-CELL atomic@ LIBCURL:MULTI-WAKEUP {: wrc:n :}
    wrc CURLM-OK <> if LOOP-RELEASE drop wrc WAKE-FAILED then

@@ -9,7 +9,8 @@
 \ a child engine of this file, `-- MODE PORT`, started with the environment it
 \ needs, against this process's server on PORT. A stop case's child, off
 \ Windows, waits in AWAIT on the listener that never answers until this
-\ process sends it SIGTERM.
+\ process sends it SIGTERM. On Linux the halted-lookup case's child runs in
+\ namespaces of its own, under a resolver that never answers.
 \ Run: bin/hb --load src/lib/net/curl-test.f
 \
 \ Failure hypotheses for incremental receive: the record's vector may move its
@@ -2602,9 +2603,10 @@ HB-TARGET-WINDOWS? [if]
    subject CURL:CLEANUP ;
 
 
-: OPEN-QUIET ( -- )
+\ On port n, or a free one for 0.
+: OPEN-QUIET-AT ( n -- ) {: port:n :}
    s" a quiet UDP peer binds on loopback" T-LABEL
-   LOOPBACK UDP4:ADDRESS 0 UDP4:PORT UDP4:BIND
+   LOOPBACK UDP4:ADDRESS port UDP4:PORT UDP4:BIND
    MATCH UDP4:open-result
       opened OF UDP4:SOCKET>N QUIET-SOCKET ! true ENDOF
       failed OF UDP4:ERRNO>N drop false ENDOF
@@ -2614,6 +2616,8 @@ HB-TARGET-WINDOWS? [if]
       endpoint OF UDP4:PORT>N QUIET-PORT ! UDP4:ADDRESS>N drop true ENDOF
       failed OF UDP4:ERRNO>N drop false ENDOF
    ;MATCH TTRUE ;
+
+: OPEN-QUIET ( -- ) 0 OPEN-QUIET-AT ;
 
 
 : CLOSE-QUIET ( -- )
@@ -5922,6 +5926,89 @@ variable HELLO-READ             \ the held peer has read the ClientHello
    HALT-HANDLE @ CURL:CLEANUP ;
 
 
+\ ---- a halt during a name lookup ---------------------------------------------
+\ The lookup child, `-- lookup 0`, runs in user, network and mount namespaces
+\ of its own, where resolv.conf names only its quiet peer on 127.0.0.1:53,
+\ which hears each query and answers none, so the lookup waits out the
+\ resolver's 30 s; nsswitch.conf keeps it off any resolver but resolv.conf's,
+\ as the host's may send it to systemd-resolved over a socket.
+53 constant DNS-PORT
+PATH-CAP BUFFER: LOOKUP-BUF
+
+: RESOLV$ ( -- str ) s\" nameserver 127.0.0.1\noptions timeout:30 attempts:1\n" ;
+: NSSWITCH$ ( -- str ) s\" hosts: files dns\n" ;
+
+\ PERFORM-WORK's, into HEADER: QUIET-READ fills BODY.
+: LOOKUP-WORK ( -- )
+   1 HALT-PARKED atomic!
+   HALT-HANDLE @ BODY-CAP >LEN HEADER CURL:PERFORM DROP-FETCH
+   1 PERFORM-RETURNED atomic!
+   1 TASK:RETURN ;
+
+\ The halt comes once the quiet peer has heard the query, inside the lookup.
+\ curl_multi_cleanup joining the lookup's thread would hold CLEANUP for the rest
+\ of the resolver's 30 s.
+: LOOKUP-CHILD ( -- )
+   NEW-VEC HEADER-VEC !
+   DNS-PORT OPEN-QUIET-AT
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject s" http://lookup.example/" CURL:URL! EXPECT-OK
+   subject PERFORM-READY
+   ['] LOOKUP-WORK HALT-TASK TASK:ACTIVATE
+   [: QUIET-READ HALT-TASK TASK:DONE? or ;] TEST-WAIT:POLL
+   HALT-TASK THROWN RETHROW
+   s" the lookup's query reaches the quiet peer before the task ends" T-LABEL
+   HALT-TASK TASK:DONE? TFALSE
+   mono-ns {: halted:n :}
+   s" a task halted in PERFORM's name lookup ends halted within 2 s"
+   HALTED-PERFORM
+   halted ELAPSED-MS {: took:n :}
+   s" ... and its CLEANUP returns within 2 s of the halt" T-LABEL
+   took HALT-END-MS < TTRUE
+   CLOSE-QUIET
+   HEADER VEC:DELETE ;
+
+HB-TARGET-LINUX? [if]
+\ Brings loopback up, binds the resolver files over /etc's and runs the child
+\ engine, all inside the namespaces.
+: LOOKUP-SCRIPT$ ( -- str )
+   s\" ip link set lo up && mount --bind \"$1/resolv.conf\" /etc/resolv.conf && mount --bind \"$1/nsswitch.conf\" /etc/nsswitch.conf && exec \"$2\" --load src/lib/net/curl-test.f -- lookup 0" ;
+
+: LOOKUP-FILE ( str str -- ) {: name:str text:str :}
+   name LOOKUP-BUF UNDER-ROOT {: u:n :}
+   LOOKUP-BUF u >str text FS:WRITE-ALL ;
+
+: LOOKUP-NS ( CMD:command -- CMD:command )
+   s" -rnm" CMD:ARG+  s" /bin/sh" CMD:ARG+  s" -c" CMD:ARG+
+   LOOKUP-SCRIPT$ CMD:ARG+  s" sh" CMD:ARG+
+   ROOT$ CMD:ARG+  ENGINE-CANDIDATE:PATH$ CMD:ARG+
+   s" /usr/bin/unshare" TIME:FOREVER CMD:RUN-RC RESULT-CODE {: rc:n :}
+   rc 0<> if CMD:OUT$ type CMD:ERR$ type then
+   s" a task halted in a name lookup ends, CLEANUP included, within 2 s" T-LABEL
+   rc 0 T= ;
+
+\ Where this reads 1, as on Ubuntu 24.04, AppArmor refuses an unprivileged
+\ user namespace, so the case cannot run.
+: USERNS-REFUSED? ( -- bool )
+   s" /proc/sys/kernel/apparmor_restrict_unprivileged_userns" {: p:str :}
+   p FS:EXISTS? 0= if false exit then
+   p LOOKUP-BUF 1 FS:READ-ALL 1 = LOOKUP-BUF c@ [char] 1 = and ;
+
+: TEST-LOOKUP-HALT ( -- )
+   USERNS-REFUSED? if
+      s" curl-test: the halted lookup case does not run: AppArmor refuses unprivileged user namespaces"
+      type cr exit
+   then
+   s" resolv.conf" RESOLV$ LOOKUP-FILE
+   s" nsswitch.conf" NSSWITCH$ LOOKUP-FILE
+   [: LOOKUP-NS ;] CMD:WITH-COMMAND ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+\ Namespaces are Linux's: elsewhere the case does not run.
+: TEST-LOOKUP-HALT ( -- ) ;
+[then]
+
+
 TEST-ALIGN8
 \ 1: the ending task left a record, 2: the other holds two, 3: it collects them.
 variable END-PHASE
@@ -6785,7 +6872,7 @@ HB-TARGET-WINDOWS? [if]
    0 SCRIPT-ARGV$ STOP-MODE? if 0 SCRIPT-ARGV$ STOP-CHILD exit then
    NEW-VEC BODY-VEC !
    MAKE-ROOT
-   0 SCRIPT-ARGV$ CHILD-CASES
+   0 SCRIPT-ARGV$ s" lookup" STR:= if LOOKUP-CHILD else 0 SCRIPT-ARGV$ CHILD-CASES then
    BODY VEC:DELETE
    ROOT$ FS:REMOVE-TREE ;
 
@@ -6801,6 +6888,7 @@ HB-TARGET-MACOS? 0= [if]
    PREPARE
    TEST-PROXY
    TEST-STOP
+   TEST-LOOKUP-HALT
    TEST-AGENT
    TEST-GET
    TEST-CONNECTION
