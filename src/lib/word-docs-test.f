@@ -229,12 +229,3 @@ public
 T-RESET
 WORD-DOCS-TEST:RUN
 T-REPORT
-
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: WDT-BOUNDS ( -- )
-   s" a record at or past COUNT, or any after RESET, is E-VEC-BOUNDS" T-LABEL
-   s" : ONE ( -- ) ;" WORD-DOCS:FILE
-   [: 1 WORD-DOCS:NAME$ drop ;] E-VEC-BOUNDS TTHROWSQ
-   WORD-DOCS:RESET
-   [: 0 WORD-DOCS:NAME$ drop ;] E-VEC-BOUNDS TTHROWSQ ;
-[then]

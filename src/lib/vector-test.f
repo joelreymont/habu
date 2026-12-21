@@ -117,16 +117,6 @@ STRUCTURE place<q> DERIVE addr FIELD x n FIELD y n ;STRUCTURE
    t VEC:SPAN SPAN:LEN  [type] turn width>n 2 *  T=
    e VEC:DELETE  v VEC:DELETE  t VEC:DELETE ;
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: BAD-LENGTHS ( ^ALLOC:allocator -- )
-   {: al:^ :}
-   s" VEC:APPEND rejects a negative length or one too big" T-LABEL
-   al 1 [type] u8 VEC:NEW {: w:^ :}
-   [: w 0 VEC:AT -1 >str w VEC:APPEND ;] E-VEC-CAPACITY TTHROWSQ
-   [: w 0 VEC:AT $7FFFFFFFFFFFFFF9 >str w VEC:APPEND ;] E-VEC-CAPACITY TTHROWSQ
-   w VEC:DELETE ;
-[then]
-
 TYPED-VARIABLE NO-VEC ^VEC:vector<n>
 
 : DELETE-NULL ( -- )
@@ -206,26 +196,6 @@ TYPED-VARIABLE AL ALLOC:allocator
    v VEC:COUNT 3 T=
    3 0 ?do v i VEC:AT @ i 1 + T= loop
    v VEC:DELETE ;
-
-false [if] \ off until dot habu-add-the-checks-a49d054d
-\ The ceiling is $7FFFFFFFFFFFFFF8 bytes. A count within it reaches POOL, which
-\ rejects it as E-MEM-SIZE; one past it never does.
-: EDGE ( ^VEC:vector<t> n -- )
-   {: v:^ k:n :}
-   [: v k VEC:RESERVE ;] E-MEM-SIZE TTHROWSQ
-   [: v k 1 + VEC:RESERVE ;] E-VEC-CAPACITY TTHROWSQ ;
-
-: CEILING ( -- )
-   s" VEC:RESERVE rejects a count exactly past the ceiling, for widths 1, 8 and 16" T-LABEL
-   [type] turn width>n 16 T=
-   AL 0 [type] u8 VEC:NEW {: b:^ :}
-   AL 0 [type] n VEC:NEW {: c:^ :}
-   AL 0 [type] turn VEC:NEW {: t:^ :}
-   b $7FFFFFFFFFFFFFF8 EDGE
-   c $0FFFFFFFFFFFFFFF EDGE
-   t $07FFFFFFFFFFFFFF EDGE
-   t VEC:DELETE  c VEC:DELETE  b VEC:DELETE ;
-[then]
 
 \ Last on POOL: growth that does not double fills it.
 : AMORTIZED ( -- )
@@ -524,17 +494,3 @@ public
    T-REPORT ;
 
 VECT-RUN
-
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: VECT-BOUNDS ( ^ALLOC:allocator -- )
-   {: al:^ :}
-   s" VEC:AT rejects an index outside 0 to COUNT - 1" T-LABEL
-   al 4 [type] n VEC:NEW {: v:^ :}
-   [: v 4 VEC:AT drop ;] E-VEC-BOUNDS TTHROWSQ
-   [: v -1 VEC:AT drop ;] E-VEC-BOUNDS TTHROWSQ
-   v 2 VEC:RESIZE
-   [: v 2 VEC:AT drop ;] E-VEC-BOUNDS TTHROWSQ
-   v 0 VEC:RESIZE
-   [: v 0 VEC:AT drop ;] E-VEC-BOUNDS TTHROWSQ
-   v VEC:DELETE ;
-[then]

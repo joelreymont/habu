@@ -103,39 +103,6 @@ MEMT-DATA-UNCHANGED
 MEMT-MANY-LIVE-SPANS
 T-REPORT
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: MEMT-ZERO-BYTES ( -- )
-   0 MEM-ALLOC-BYTES 2drop ;
-
-: MEMT-NEG-BYTES ( -- )
-   -1 MEM-ALLOC-BYTES 2drop ;
-
-: MEMT-ZERO-64K ( -- )
-   0 MEM-ALLOC-64K-BUFFERS drop ;
-
-: MEMT-TOO-MANY-64K ( -- )
-   MEM-MAX-64K-BUFFERS 1 + MEM-64K-BYTES drop ;
-
-: MEMT-TOO-LARGE-SPAN ( -- )
-   MEM-MAX-N MEM-ALLOC-64K-SPAN drop ;
-
-: MEMT-ZERO-CELLS ( -- )
-   0 >COUNT MEM-ALLOC-CELLS drop ;
-
-: MEMT-TOO-MANY-CELLS ( -- )
-   MEM-MAX-CELLS 1 + >COUNT MEM-CELLS>BYTES drop ;
-
-T-RESET
-' MEMT-ZERO-BYTES E-MEM-SIZE TTHROWS
-' MEMT-NEG-BYTES E-MEM-SIZE TTHROWS
-' MEMT-ZERO-64K E-MEM-SIZE TTHROWS
-' MEMT-TOO-MANY-64K E-MEM-SIZE TTHROWS
-' MEMT-TOO-LARGE-SPAN E-MEM-SIZE TTHROWS
-' MEMT-ZERO-CELLS E-MEM-SIZE TTHROWS
-' MEMT-TOO-MANY-CELLS E-MEM-SIZE TTHROWS
-T-REPORT
-[then]
-
 \ The returned alloc role's raw projection is MEM-private, so the tests touch
 \ memory over the KNOWN raw extent and drop the role.
 \ The body is a named word because a quotation cannot hold locals.
@@ -223,19 +190,6 @@ HB-TARGET-WINDOWS? [if]
    T-REPORT ;
 
 TEST-ALLOC-ROLES
-
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: TEST-ALLOC-SIZES ( -- )
-   T-RESET
-   [: 0 BYTES-ALLOC-LEN drop ;] E-MEM-SIZE TTHROWSQ
-   [: -1 BYTES-ALLOC-LEN drop ;] E-MEM-SIZE TTHROWSQ
-   [: 0 CELLS-ALLOC-COUNT drop ;] E-MEM-SIZE TTHROWSQ
-   [: -1 CELLS-ALLOC-COUNT drop ;] E-MEM-SIZE TTHROWSQ
-   [: MEM-MAX-CELLS 1 + CELLS-ALLOC-COUNT drop ;] E-MEM-SIZE TTHROWSQ
-   T-REPORT ;
-
-TEST-ALLOC-SIZES
-[then]
 
 RBT-ACTION
 
@@ -414,19 +368,6 @@ private
    b bu 8 - + CELL-VIEW @ 88 T=
    b bu OS-TASK:RELEASE-GUARDED
    T-REPORT ;
-
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: GUARDED-SIZE-REJECTION ( -- )
-   100 OS-TASK:ALLOC-GUARDED OS-TASK:RELEASE-GUARDED ;
-
-: GUARDED-SIZE ( -- )
-   T-RESET
-   s" a guarded stack needs a whole-page capacity" T-LABEL
-   ['] GUARDED-SIZE-REJECTION catch E-MEM-SIZE T=
-   T-REPORT ;
-
-GUARDED-SIZE
-[then]
 
 : STAT ( -- )
    T-RESET

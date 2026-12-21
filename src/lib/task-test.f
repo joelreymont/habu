@@ -3352,32 +3352,4 @@ HB-TARGET-LINUX? 0= [if]
 
 TASK-TEST-RUN
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-\ A wait or signal on a semaphore never initialized, or destroyed, is rejected.
-: TASK-TEST-SEM-DEAD ( -- )
-   [: SEM-COLD TASK:WAIT-SEM ;] E-TASK-SEM-STATE TTHROWSQ
-   [: SEM-COLD TASK:SIGNAL-SEM ;] E-TASK-SEM-STATE TTHROWSQ
-   0 SEM-COLD TASK:SEMAPHORE-INIT
-   SEM-COLD TASK:SEMAPHORE-DESTROY
-   [: SEM-COLD TASK:WAIT-SEM ;] E-TASK-SEM-STATE TTHROWSQ
-   [: SEM-COLD TASK:SIGNAL-SEM ;] E-TASK-SEM-STATE TTHROWSQ ;
-
-\ Freeing a pooled semaphore destroys it.
-: TASK-TEST-SEM-POOL-FREED ( -- )
-   TASK:NEW-SEMAPHORE {: s :}
-   1 s TASK:SEMAPHORE-INIT
-   s TASK:FREE-SEMAPHORE
-   s [: dup TASK:TRY-WAIT-SEM drop ;] catch {: rc:n :}
-   drop
-   rc E-TASK-SEM-STATE T= ;
-
-: TASK-TEST-CHECKS-RUN ( -- )
-   T-RESET
-   TASK-TEST-SEM-DEAD
-   TASK-TEST-SEM-POOL-FREED
-   T-REPORT ;
-
-TASK-TEST-CHECKS-RUN
-[then]
-
 ;package

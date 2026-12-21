@@ -161,13 +161,6 @@ TYPED-VARIABLE WIPED ALLOC:allocator
    FREES-MADE @ 2 T=  FREED-STATE @ 0 T=  FREED-AT @ b OFFSET T= ;
 
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: NEGATIVE-SIZE ( -- )
-   [: AL -1 ALLOC:BYTES drop drop ;] E-MEM-SIZE TTHROWSQ
-   ALLOCS @ 2 T= ;
-[then]
-
-
 : REFILLS ( -- )
    [: AL FILL ;] E-ALLOC-STATE TTHROWSQ
    ARENA:NEW {: a:^ :}
@@ -196,16 +189,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" and answers the block with no call when the count is unchanged" T-LABEL
    AL block 24 24 ALLOC:RESIZE 24 T= block = TTRUE
    RESIZES-MADE @ 1 T= ;
-
-
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: NEGATIVE ( ^u8 -- )
-   {: block:^ :}
-   s" and rejects a negative count" T-LABEL
-   [: AL block -1 8 ALLOC:RESIZE drop drop ;] E-MEM-SIZE TTHROWSQ
-   [: AL block 24 -1 ALLOC:RESIZE drop drop ;] E-MEM-SIZE TTHROWSQ
-   RESIZES-MADE @ 1 T= ;
-[then]
 
 
 : TO-ZERO ( ^u8 -- )

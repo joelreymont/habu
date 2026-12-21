@@ -2510,15 +2510,4 @@ public
 
 RUN
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-\ An arena that admits a zero, negative or overflowing size.
-: EDGE-SIZES ( -- )
-   s" edge sizes" T-LABEL
-   ARENA:NEW {: a:^ :}
-   [: a 0 ARENA:ALLOC 2drop ;] E-MEM-SIZE TTHROWSQ
-   [: a -1 ARENA:ALLOC 2drop ;] E-MEM-SIZE TTHROWSQ
-   [: a MEM-MAX-N ARENA:ALLOC 2drop ;] E-MEM-SIZE TTHROWSQ
-   a ARENA:RELEASE ;
-T-RESET EDGE-SIZES T-REPORT
-[then]
 ;package

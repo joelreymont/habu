@@ -167,20 +167,4 @@ COMPOSE-CASES
 FILE-CASES
 T-REPORT
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: NEGATIVE-LENGTH-CASE ( -- )
-   BYTES PAGE !
-   PREFIX$ PAGE @ VEC:APPEND
-   PAGE$ STR:LEN {: u:n :}
-   s" a negative module length is rejected" T-LABEL
-   [: MODULE$ STR:DATA -1 >str PAGE @ MCP-APP:CODE+ ;] E-STR-BOUNDS TTHROWSQ
-   s" a rejected length leaves the vector as it was" T-LABEL
-   PAGE$ STR:LEN u T=
-   PAGE @ VEC:DELETE ;
-
-T-RESET
-NEGATIVE-LENGTH-CASE
-T-REPORT
-[then]
-
 ;package

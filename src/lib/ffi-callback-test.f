@@ -266,13 +266,6 @@ variable WIDE-LIB
    WIDE-R @ 121 = s" an r past the float registers reads back" FACT
    WIDE-STR @ -1 = s" the str reads back whole" FACT ;
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: CASE-ACCESSOR ( -- )
-   s" == a frame accessor" SAY
-   [: 0 ARG@ drop ;] catch E-FFI-CALLBACK-STATE =
-      s" a frame accessor outside a callback is E-FFI-CALLBACK-STATE" FACT ;
-[then]
-
 \ Each rides evaluate-closed, so the rejection's stop is a throw this file
 \ catches.
 : DECL-BAD-TOKEN ( -- )
@@ -683,12 +676,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" ok   an i32 past them reads back -2" W
    s" ok   an r past the float registers reads back" W
    s" ok   the str reads back whole" W ;
-
-false [if] \ off until dot habu-add-the-checks-a49d054d
-: WANT-ACCESSOR ( -- )
-   s" == a frame accessor" W
-   s" ok   a frame accessor outside a callback is E-FFI-CALLBACK-STATE" W ;
-[then]
 
 : WANT-DECLARATIONS ( -- )
    s" == declarations rejected" W
