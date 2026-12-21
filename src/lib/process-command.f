@@ -86,8 +86,10 @@ CAST: >VECTORS ( ^n -- ^vectors )
 : OUT-CAP ( ^n -- ^n ) 11 cells + ;
 : ERR-BASE ( ^n -- ^^u8 ) 12 ptr-field ;
 : ERR-CAP ( ^n -- ^n ) 13 cells + ;
-: REAPS ( ^n -- ^n ) 14 cells + ;        \ 1: each run starts a reaper (REAPED)
-15 constant SCALARS
+: CPU ( ^n -- ^n ) 14 cells + ;
+: PEAK ( ^n -- ^n ) 15 cells + ;
+: REAPS ( ^n -- ^n ) 16 cells + ;        \ 1: each run starts a reaper (REAPED)
+17 constant SCALARS
 : VECS ( ^n -- ^vectors ) SCALARS cells + >VECTORS ;
 \ NUL-terminated arguments, back to back
 : ARG-BYTES ( ^n -- ^^VEC:vector<u8> )
@@ -150,7 +152,9 @@ LINEAR: ERASE ( CMD:command -- ^n )
    0 h FAILED !
    1 h EXITED !
    0 h TIMED-OUT !
-   0 h CODE ! ;
+   0 h CODE !
+   0 h CPU !
+   0 h PEAK ! ;
 
 : CLEAR-BUILD ( ^n -- )
    {: h:^ :}
@@ -622,6 +626,8 @@ HB-TARGET-WINDOWS? 0= [if]
    {: code:n :} drop 2drop
    PROCESS:OUT-LEN @ h OUT-LEN !
    PROCESS:ERR-LEN @ h ERR-LEN !
+   PROCESS:CPU @ h CPU !
+   PROCESS:PEAK @ h PEAK !
    code h RUN-DONE
    code 0<> if code throw then
    PROCESS:CAPTURE-FINISH-ENDING h STORE-OUTCOME 2drop ;
@@ -652,6 +658,17 @@ public
 
 : RUN-RC ( CMD:command str ms -- CMD:command result<n,n> )
    RUN-OUTCOME drop RC@ ;
+
+\ The last run's child's user plus system CPU time, as its reap measured it, a
+\ deadline-killed child's included; 0 when no child was reaped.
+: CPU-NS@ ( CMD:command -- CMD:command ns )
+   CTX CPU @ >NS ;
+
+\ The most memory the last run's child held in RAM at once (its peak resident
+\ set), in bytes, as its reap measured it, a deadline-killed child's included;
+\ 0 when no child was reaped.
+: PEAK-MEM@ ( CMD:command -- CMD:command n )
+   CTX PEAK @ ;
 
 \ OUT$ and ERR$ are borrowed until the next run, RESET or the end of the scope.
 : OUT$ ( CMD:command -- CMD:command str )

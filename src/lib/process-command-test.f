@@ -189,6 +189,23 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    s" 5" CMD:ARG+
    s" /bin/sleep" -1 >MS CMD:RUN-OUTCOME T-ENDING-TIMEOUT ;
 
+\ Both usage words answer 0 before any run, and the reap of a child that
+\ touched a 64 MiB buffer answers its CPU time and at least 64 MiB of peak in
+\ bytes. A forked child's peak already holds hb's own resident size, about 14
+\ MB, so only a bound above that shows the child's own peak was read; a peak
+\ counted in KiB stays far below it.
+: USAGE ( CMD:command -- CMD:command )
+   CMD:CPU-NS@ NS>N 0 T=
+   CMD:PEAK-MEM@ 0 T=
+   s" -c" CMD:ARG+
+   s" dd if=/dev/zero of=/dev/null bs=67108864 count=1" CMD:ARG+
+   s" /bin/sh" TIME:FOREVER MS>N RUN# 0 T=
+   s" the reap answers the child's CPU time" T-LABEL
+   CMD:CPU-NS@ NS>N 0 > TTRUE
+   s" the reap answers the child's peak in bytes" T-LABEL
+   CMD:PEAK-MEM@ 67108864 >= TTRUE
+   T-LABEL-CLEAR ;
+
 : DIGITS>N ( str -- n )
    {: s:str :}
    0 s STR:LEN 0 ?do
@@ -1014,6 +1031,7 @@ public
    [: INHERITED-ENV ;] CMD:WITH-COMMAND
    UNSET-ENV
    [: RC-ARMS ;] CMD:WITH-COMMAND
+   [: USAGE ;] CMD:WITH-COMMAND
    [: TIMEOUT ;] CMD:WITH-COMMAND
    [: PASSED ;] CMD:WITH-COMMAND
    [: [: TIMEOUT-RC@ ;] CMD:WITH-COMMAND ;] E-PROC-TIMEOUT TTHROWSQ

@@ -146,12 +146,13 @@ private
 \ them through CAPTURE-RESET before any word reads a descriptor, and every pid
 \ guard is `0 >`, treating 0 like NO-PID. KILL-CAPTURE also runs outside a
 \ capture (tools/check-core.f answering a stop), where they can read 0, and
-\ kill(0) or waitpid(0) would reach the caller's whole process group.
+\ kill(0) or wait4(0) would reach the caller's whole process group.
 6 constant PFD-SLOTS                     \ stdout, stderr, stdin, stop, per-call cancellation, exit watch
 
 PATHZ-CAP TASK:+USERS PATHZ-BYTES u8
 PFD-SLOTS TASK:+USERS PFD-TABLE FD:pollfd
 1 TASK:+USERS PROBE-BYTE u8
+OS-PROCESS:USAGE-CAP TASK:+USERS USAGE-BYTES u8
 
 STRUCTURE capture DERIVE addr
   FIELD pid n
@@ -172,6 +173,8 @@ STRUCTURE capture DERIVE addr
   FIELD timed-out n
   FIELD cancel-fd n
   FIELD watch n
+  FIELD cpu n
+  FIELD peak n
 ;STRUCTURE
 
 TASK:+USER CAPTURE capture
@@ -179,6 +182,7 @@ TASK:+USER CAPTURE capture
 : PATHZ-BUF ( -- ^u8 ) 0 PATHZ-BYTES ;
 : PFD ( -- ^FD:pollfd ) 0 PFD-TABLE ;
 : PROBE ( -- ^u8 ) 0 PROBE-BYTE ;
+: USAGE ( -- ^u8 ) 0 USAGE-BYTES ;
 
 public
 \ The record's cells are `^n`: the fd, pid, rc, len and off roles are converted
@@ -194,6 +198,12 @@ public
 : OUT-LEN ( -- ^n ) CAPTURE CAPTURE-OUT-LEN ;
 : ERR-LEN ( -- ^n ) CAPTURE CAPTURE-ERR-LEN ;
 : IN-OFF ( -- ^n ) CAPTURE CAPTURE-IN-OFF ;
+\ The reaped child's CPU time, user plus system, in ns, over it and the
+\ descendants it waited for, and the largest peak resident memory in bytes of
+\ any one of them (on Windows, each the child's alone); 0 until a capture
+\ reaps its child.
+: CPU ( -- ^n ) CAPTURE CAPTURE-CPU ;
+: PEAK ( -- ^n ) CAPTURE CAPTURE-PEAK ;
 private
 \ The ms the deadline allows from the child's start, and that deadline.
 : RUN-MS ( -- ^n ) CAPTURE CAPTURE-RUN-MS ;
@@ -382,7 +392,7 @@ public
    fd FD:POLLIN PFD!  1 ms POLL ;
 
 private
-\ waitpid's pid_t bound, the same on Linux and macOS.
+\ wait4's pid_t bound, the same on Linux and macOS.
 $7FFFFFFF constant PID-MAX    \ the largest signed 32-bit pid_t
 
 TASK:+USER BOUNDED-STATUS n
@@ -390,12 +400,12 @@ TASK:+USER BOUNDED-STATUS n
 public
 \ A zero return leaves the cleared cell unread; a stop (status low bits $7F,
 \ which only a traced child reports without WUNTRACED) ends nothing. EINTR
-\ collects nothing; any other failure, ECHILD included, is E-PROC-WAIT. waitpid
+\ collects nothing; any other failure, ECHILD included, is E-PROC-WAIT. wait4
 \ writes a C int, so the whole cell is cleared first.
 : WAIT-PROBE ( pid -- bool )
    {: pid:pid :}
    0 BOUNDED-STATUS !
-   pid PID>N BOUNDED-STATUS BYTE-VIEW OS-PROCESS:TRY-STATUS {: got:n :}
+   pid PID>N BOUNDED-STATUS BYTE-VIEW USAGE OS-PROCESS:TRY-STATUS {: got:n :}
    got pid PID>N = if
       BOUNDED-STATUS @ WAIT-TERM-MASK and WAIT-TERM-MASK <> exit
    then
@@ -403,7 +413,7 @@ public
    got negate FD:EINTR# <> if E-PROC-WAIT throw then
    0 0= 0= ;
 
-\ pid must be a pid_t above zero (waitpid's C int would narrow a wider one). A
+\ pid must be a pid_t above zero (wait4's C int would narrow a wider one). A
 \ window of 0 or less reaps a child that has ended, else answers a timeout. A
 \ timeout, which TIME:FOREVER never gives, leaves the child for the caller.
 : WAIT-BOUNDED ( pid ms -- ending )
@@ -433,6 +443,8 @@ public
    0 IN-OFF !
    0 STATUS !
    0 TIMED-OUT !
+   0 CPU !
+   0 PEAK !
    TIME:FOREVER MS>N RUN-MS !
    TIME:FOREVER TIME:DEADLINE DEADLINE ! ;
 
@@ -459,13 +471,22 @@ public
    CLOSE-CAPTURE-FDS
    WATCH CLOSE-CELL ;
 
+private
+\ Keeps the reaped capture child's usage and rc and forgets its pid. Its
+\ callers clear STATUS before the reap: wait4 writes four bytes of it.
+: CAPTURE-REAPED ( -- )
+   USAGE OS-PROCESS:USAGE-CPU CPU !
+   USAGE OS-PROCESS:USAGE-PEAK PEAK !
+   STATUS @ >STATUS STATUS>RC RC>N RC !
+   NO-PID PID ! ;
+
+public
 : REAP-CAPTURE ( -- )
-   PID @ dup 0 > if
-      >PID WAIT-RAW dup STATUS !
-      >STATUS STATUS>RC RC>N RC !
-      NO-PID PID !
-   else
-      drop
+   PID @ 0 > if
+      0 STATUS !
+      PID @ STATUS BYTE-VIEW USAGE OS-PROCESS:REAP-STATUS
+      0 < if E-PROC-WAIT throw then
+      CAPTURE-REAPED
    then ;
 
 \ A throw while a child is ended must neither replace its caller's reason nor

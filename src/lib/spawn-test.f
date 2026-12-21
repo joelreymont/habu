@@ -480,8 +480,9 @@ variable CAUGHT-CODE
 
 HB-TARGET-WINDOWS? 0= [if]
 create REAP-STATUS-BUF 8 allot
-\ waitpid(-1, WNOHANG): above 0 only for a child left unreaped.
-: UNREAPED? ( -- bool ) -1 REAP-STATUS-BUF OS-PROCESS:TRY-STATUS 0 > ;
+create REAP-USE OS-PROCESS:USAGE-CAP allot
+\ wait4(-1, WNOHANG): above 0 only for a child left unreaped.
+: UNREAPED? ( -- bool ) -1 REAP-STATUS-BUF REAP-USE OS-PROCESS:TRY-STATUS 0 > ;
 [then]
 HB-TARGET-WINDOWS? [if]
 : UNREAPED? ( -- bool ) false ;
