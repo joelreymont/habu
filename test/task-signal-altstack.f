@@ -63,15 +63,13 @@ TASK:MIN-STACK TASK:TASK WORKER
    0 TASK:RETURN ;
 
 : RUN ( -- )
-   HB-TARGET-LINUX? HB-TARGET-X86-64? and if
-      READ-SS  SS-BUF CELL-VIEW @ SS-MAIN !
-      ['] CHECK-WORKER WORKER TASK:ACTIVATE
-      WORKER TASK:JOIN MATCH result
-         ok OF drop ENDOF
-         err OF drop s" task-altstack: worker failed" EXIT-STATUS:FAILURE die ENDOF
-      ;MATCH
-      CHECK-PROF
-   then
+   READ-SS  SS-BUF CELL-VIEW @ SS-MAIN !
+   ['] CHECK-WORKER WORKER TASK:ACTIVATE
+   WORKER TASK:JOIN MATCH result
+      ok OF drop ENDOF
+      err OF drop s" task-altstack: worker failed" EXIT-STATUS:FAILURE die ENDOF
+   ;MATCH
+   CHECK-PROF
    s" test: ok" type cr ;
 
 RUN

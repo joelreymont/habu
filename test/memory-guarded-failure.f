@@ -78,19 +78,15 @@ FUNCTION: PAGE-SIZE getpagesize ( -- i32 ) ;FUNCTION
    STACK-ABI:PAGE-BYTES OS-TASK:ALLOC-GUARDED OS-TASK:RELEASE-GUARDED ;
 
 : RUN ( -- )
-   HB-TARGET-LINUX? HB-TARGET-X86-64? and if
-      T-RESET
-      VM-BYTES START-VM !
-      INSTALL-FILTER
-      ['] FAIL-REMAP catch {: rc:n :}
-      s" fixed writable mmap is rejected" T-LABEL
-      rc E-MEM-MAP T=
-      s" failed guarded allocation releases its reserved span" T-LABEL
-      VM-BYTES START-VM @ T=
-      T-REPORT
-   else
-      s" test: ok" type cr
-   then ;
+   T-RESET
+   VM-BYTES START-VM !
+   INSTALL-FILTER
+   ['] FAIL-REMAP catch {: rc:n :}
+   s" fixed writable mmap is rejected" T-LABEL
+   rc E-MEM-MAP T=
+   s" failed guarded allocation releases its reserved span" T-LABEL
+   VM-BYTES START-VM @ T=
+   T-REPORT ;
 
 RUN
 ;package

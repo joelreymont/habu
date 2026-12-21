@@ -104,9 +104,12 @@ SUITE signature-nesting
    test/signature-nesting.f
 ;SUITE
 
+\ Its seccomp filter names x86-64's mmap syscall number.
+HB-TARGET-LINUX? HB-TARGET-X86-64? and [if]
 SUITE memory-guarded-failure
    test/memory-guarded-failure.f
 ;SUITE
+[then]
 
 STDLIB-GATE:RUN-MEMORY-FAULT? [if]
 SUITE memory-fault
@@ -441,9 +444,12 @@ SUITE task-area
    test/task-area.f
 ;SUITE
 
+\ The x86-64 task entry registers each thread's signal stack.
+HB-TARGET-LINUX? HB-TARGET-X86-64? and [if]
 SUITE task-signal-altstack
    test/task-signal-altstack.f
 ;SUITE
+[then]
 
 SUITE task-prepare-failure
    test/task-prepare-failure.f
