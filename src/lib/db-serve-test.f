@@ -73,13 +73,15 @@
 \ own writer), once the server's debug line shows the TURN read, sends END,
 \ and the next TURN is granted; a halt first due as an UPDATE's commit
 \ sends its pages sends END and no COMMIT: the session serves on and the
-\ store keeps its last commit; the server's task halted and killed while
-\ a TURN so waits makes that call and every later one E-SESSION, a store
-\ fault; a 403 answer to the upgrade is E-DENIED naming the status line,
-\ no store fault, while a connection the route closes unanswered and a
-\ mismatch of protocol are E-SESSION, the mismatch naming both sides'
-\ numbers; a server that reads the upgrade's request and answers nothing
-\ makes ATTACH E-SESSION, saying it did not answer, once UPGRADE-MS has
+\ store keeps its last commit; a halted task's cleanup reads the store,
+\ its requests answered, not abandoned; the server's task halted and
+\ killed while a TURN so waits makes that call and every later one
+\ E-SESSION, a store fault; a 403 answer to the upgrade is E-DENIED
+\ naming the status line, no store fault, while a connection the route
+\ closes unanswered and a mismatch of protocol are E-SESSION, the
+\ mismatch naming both sides' numbers; a server that reads the upgrade's
+\ request and answers nothing makes ATTACH E-SESSION, saying it did not
+\ answer, once UPGRADE-MS has
 \ passed and well before UPGRADE-MS more, and a halt of the client's task
 \ while ATTACH waits for HELLO's answer from a server that sent the 101
 \ and answers nothing ends it within a second, the connection closed;
@@ -1312,6 +1314,26 @@ variable IN-BODY
    -505 OTHER-GET TFALSE drop
    OTHER [: [: -506 6 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION
    -506 OTHER-GET TTRUE 6 T= ;
+\ The client's task: once halted, its cleanup reads key -507 on beta and
+\ records what it read. The read's PIN is made where no halt is due, so it
+\ waits for the server's answer, never abandoned for the unwinding halt;
+\ abandoned, the read would record nothing.
+variable IN-WAIT
+variable CLEANUP-VALUE
+variable CLEANUP-FOUND
+: CLEANUP-READER ( -- )
+   [: 1 IN-WAIT !  [: false ;] TEST-WAIT:POLL ;]
+   [: -507 OTHER-GET CLEANUP-FOUND ! CLEANUP-VALUE ! ;] finally ;
+: HALT-CLEANUP-CASE ( -- )
+   s" a halted task's cleanup reads the store; its read is answered" T-LABEL
+   OTHER [: [: -507 7 DB:PUT ;] DB:UPDATE ;] DB:WITH-SESSION
+   0 IN-WAIT !  0 CLEANUP-VALUE !  0 CLEANUP-FOUND !
+   ['] CLEANUP-READER CLIENT-TASK TASK:ACTIVATE
+   IN-WAIT 1 CLIENT-TASK TEST-WAIT:FOR-CELL
+   CLIENT-TASK TASK:HALT
+   CLIENT-TASK TASK:JOIN MATCH result ok OF drop 0 ENDOF err OF ENDOF ;MATCH
+   0<> TTRUE  CLEANUP-FOUND @ 0<> TTRUE  CLEANUP-VALUE @ 7 T=
+   OTHER DB:LOST? TFALSE ;
 \ The server's task halted and killed while the client's task waits in its
 \ TURN: the wait and every later call throw E-SESSION, a store fault.
 : KILLED-CASE ( -- )
@@ -1919,7 +1941,8 @@ variable VIA-UNIX     \ 1 when the route's request came over the unix socket
 : ATTACH-CASES ( -- )
    CLIENT-SETUP SOCK$ OWN-UID 1+ s" /client-store" STRANGER ROUTE!
    CREATE-SERVED-CASE ROUTE-CASES ORACLE-CASE BUSY-ATTACH-CASE
-   EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE HALT-PAGES-CASE KILLED-CASE REFUSED-ATTACH-CASES SILENT-CASES
+   EMPTY-PATHS-CASE SNAPSHOT-UPDATES-CASE TURN-DETACH-CASE OPEN-DETACH-CASE HALT-TURN-CASE HALT-PAGES-CASE
+   HALT-CLEANUP-CASE KILLED-CASE REFUSED-ATTACH-CASES SILENT-CASES
    LOST-CASE
    DETACH-ATTACH-CASE DROP-SERVED-CASE DETACH-DROP-CASE COPY-HALT-CASE COPY-DROP-CASE
    COPY-WRITTEN-CASE COPY-ONTO-CASE COPY-GONE-CASE

@@ -34,9 +34,10 @@
 \    halted while its PIN waits (stopped at the PINNED's send), the server
 \    reads UNPIN once it goes on, before the session's end, and the session
 \    serves on; a task halted while its FETCH waits that runs DETACH in its
-\    cleanup is detached, DETACH awaiting no server's end; halted while a
-\    commit's pages fill the socket (the server stopped at its first write
-\    of the pages file), the session is lost, its warn line naming the cut
+\    cleanup is detached, DETACH awaiting no server's end; halted, its
+\    halts deferred, while a commit's pages fill the socket (the server
+\    stopped at its first write of the pages file), whenever the halt
+\    lands, the session is lost, its warn line naming the cut
 \    frame, and the store keeps its last commit.
 \ db-serve-test.f holds, in one process, a halt in a TURN's wait, a second
 \ attach, a mismatch of numbers and the protocol violations.
@@ -678,9 +679,16 @@ variable RESUME-U     \ the thread whose killed COMMIT strace cut, else 0
    HALTED drop CONTINUE SESSION-END drop
    ATTACHED DETACHED END-CLEAN SERVER-KILLED BY-KILL T= ;
 \ A commit of more pages than the connection holds while the server is
-\ stopped.
+\ stopped, its UPDATE run with halts deferred: SEND-PAGES' halt points
+\ pass, so a halt, whether it lands before the socket is full or after,
+\ ends the commit only by PUT-OUT's cut, which a halted task's send makes
+\ whether halts are deferred or not. The halt comes after the server's
+\ first write of pages, TURN answered, so no wait here needs it served.
 60000 constant MANY-KEYS
-: MANY-COMMITTER ( -- ) MANY-KEYS NEW-OFFSET VALUES 0 TASK:RETURN ;
+: MANY-COMMITTER ( -- )
+   TASK:DEFER-ENTER
+   [: MANY-KEYS NEW-OFFSET VALUES ;] [: TASK:DEFER-LEAVE ;] finally
+   0 TASK:RETURN ;
 : HALT-CUT-CASE ( -- )
    s" a halt while a commit's pages fill the socket loses the session" T-LABEL
    KEYS FRESH WRITE-STOP SERVER
