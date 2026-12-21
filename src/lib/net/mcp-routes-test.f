@@ -182,16 +182,18 @@ variable CALLS                      \ requests the quotation was given
    s" a token of neither kind of caller is 403 caller_rejected" T-LABEL
    FRESH NEITHER MCP-OPEN BEARING POST s" caller_rejected" FORBIDDEN ;
 
-\ The Origin headers the quotation adds, with a person's token and with none.
+\ The Origin headers the quotation adds, with a person's token.
 : ORIGIN-REJECTED ( [ CURL:handle -- CURL:handle ] -- )
    {: origins :}
    FRESH PERSON
-   MCP-OPEN BEARING origins execute POST s" origin_rejected" FORBIDDEN
-   MCP-OPEN origins execute POST s" origin_rejected" FORBIDDEN ;
+   MCP-OPEN BEARING origins execute POST s" origin_rejected" FORBIDDEN ;
 
 : ORIGIN-CASES ( -- )
    s" an unlisted Origin is 403 origin_rejected" T-LABEL
    [: s" Origin: https://evil.example" ADD ;] ORIGIN-REJECTED
+   s" an unlisted Origin with no token is 403 origin_rejected, not 401" T-LABEL
+   FRESH MCP-OPEN s" Origin: https://evil.example" ADD POST
+   s" origin_rejected" FORBIDDEN
    s" a null Origin is 403 origin_rejected" T-LABEL
    [: s" Origin: null" ADD ;] ORIGIN-REJECTED
    s" two listed Origins are 403 origin_rejected" T-LABEL

@@ -82,6 +82,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 : RAW ( -- )
    s\" attachment; filename=\"a\\\"b.pdf\"" s" filename"
       s\" a\\\"b.pdf" ASK-RAW
+   s" text/plain; charset=utf-8" s" charset" s" utf-8" ASK-RAW
    s" text/plain" s" charset" s" " ASK-RAW ;
 
 public
