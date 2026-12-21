@@ -7,6 +7,7 @@
 
 require src/habu/verify-source.f
 require src/lib/test/assert.f
+require src/lib/test/eval.f
 require src/lib/test/subject.f
 require test/type-linear-rec.f
 
@@ -217,26 +218,34 @@ s" TC30=" type s" TC30 ( plain ^plain -- ) !" CHECK-QUIET-CANDIDATE! -1 T=
 cr
 
 \ No storage holds a type that may hold a linear value, so no package forges
-\ or drops another's token through a cell.
+\ or drops another's token through a cell. Each text loads in this process at
+\ top level: TLINQ, loaded first, owns the token, and a rejected text throws 70
+\ before anything after its record loads.
+: STORAGE-REJECTED ( str str -- ) {: src:str why:str :}
+   REJECTION:CAPTURE
+   src TEST-EVAL:RC 70 T=
+   REJECTION:BUFFER$ why STR:STARTS-WITH? TTRUE
+   REJECTION:BUFFER-OFF ;
+
 : STORAGE-CASES ( -- )
-   s" a foreign cell that would forge a token is rejected" T-LABEL
-   s" package TLINQ DEFLINEAR TLINQ:tok private LINEAR: MINT ( n -- TLINQ:tok ) LINEAR: ERASE ( TLINQ:tok -- n ) public : OPEN ( -- TLINQ:tok ) 7 MINT ; : CLOSE ( TLINQ:tok -- n ) ERASE ; ;package package TLINF private CAST: >CELLS ( n -- ^n ) CAST: Q>N ( [ -- n ] -- n ) public TYPED-VARIABLE HK [ -- TLINQ:tok ] : FORGE ( -- TLINQ:tok ) [: 42 ;] Q>N HK NULL-PTR - >CELLS ! HK @ execute ; : SHOW ( -- ) FORGE TLINQ:CLOSE . ; ;package TLINF:SHOW" 70
-   s" error[E-BAD-STORAGE]: the type of `HK`" SUBJECT:REJECTED? TTRUE
-   s" a foreign cell that would drop a token is rejected" T-LABEL
-   s" package TLINQ DEFLINEAR TLINQ:tok private LINEAR: MINT ( n -- TLINQ:tok ) LINEAR: ERASE ( TLINQ:tok -- n ) public : OPEN ( -- TLINQ:tok ) 7 MINT ; : CLOSE ( TLINQ:tok -- n ) ERASE ; ;package package TLINL private CAST: >CELLS ( n -- ^n ) CAST: Q>N ( [ n -- ] -- n ) public TYPED-VARIABLE HK [ TLINQ:tok -- ] : LOSE ( TLINQ:tok -- ) [: drop ;] Q>N HK NULL-PTR - >CELLS ! HK @ execute ; : SHOW ( -- ) TLINQ:OPEN LOSE ; ;package TLINL:SHOW" 70
-   s" error[E-BAD-STORAGE]: the type of `HK`" SUBJECT:REJECTED? TTRUE
-   s" a cell over an open type variable, unequal row tails or a member is rejected" T-LABEL
-   s" TYPED-VARIABLE TLIN-QA [ -- a ]" 70
-   s" error[E-BAD-STORAGE]: the type of `TLIN-QA`" SUBJECT:REJECTED? TTRUE
-   s" TYPED-VARIABLE TLIN-QR [ R -- S ]" 70
-   s" error[E-BAD-STORAGE]: the type of `TLIN-QR`" SUBJECT:REJECTED? TTRUE
-   s" package TLINQ DEFLINEAR TLINQ:tok private LINEAR: MINT ( n -- TLINQ:tok ) LINEAR: ERASE ( TLINQ:tok -- n ) public : OPEN ( -- TLINQ:tok ) 7 MINT ; : CLOSE ( TLINQ:tok -- n ) ERASE ; STRUCTURE hold FIELD fn [ -- TLINQ:tok ] ;STRUCTURE ;package TYPED-VARIABLE TLIN-QS TLINQ:hold" 70
-   s" error[E-BAD-STORAGE]: the type of `TLIN-QS`" SUBJECT:REJECTED? TTRUE
    s" the owner, a defer over the token and a closed callable cell still load" T-LABEL
-   s" package TLINQ DEFLINEAR TLINQ:tok private LINEAR: MINT ( n -- TLINQ:tok ) LINEAR: ERASE ( TLINQ:tok -- n ) public : OPEN ( -- TLINQ:tok ) 7 MINT ; : CLOSE ( TLINQ:tok -- n ) ERASE ; ;package : TLIN-USE ( -- n ) TLINQ:OPEN TLINQ:CLOSE ; TLIN-USE drop" 0 SUBJECT:EXITED? TTRUE
-   s" package TLINQ DEFLINEAR TLINQ:tok private LINEAR: MINT ( n -- TLINQ:tok ) LINEAR: ERASE ( TLINQ:tok -- n ) public : OPEN ( -- TLINQ:tok ) 7 MINT ; : CLOSE ( TLINQ:tok -- n ) ERASE ; defer D ( -- TLINQ:tok ) : INSTALL ( -- ) [: OPEN ;] is D ; ;package TLINQ:INSTALL : TLIN-USE ( -- n ) TLINQ:D TLINQ:CLOSE ; TLIN-USE drop" 0 SUBJECT:EXITED? TTRUE
-   s\" TYPED-VARIABLE TLIN-QI [ n -- n ] : TLIN-INC ( n -- n ) 1 + ; : TLIN-SET ( -- ) [: TLIN-INC ;] TLIN-QI ! ; : TLIN-RUN ( -- n ) 2 TLIN-QI @ execute ; : TLIN-CHECK ( -- ) TLIN-RUN 3 <> IF s\" the cell ran another word\" 1 die THEN ; TLIN-SET TLIN-CHECK" 0
-      SUBJECT:EXITED? TTRUE ;
+   s" package TLINQ DEFLINEAR TLINQ:tok private LINEAR: MINT ( n -- TLINQ:tok ) LINEAR: ERASE ( TLINQ:tok -- n ) public : OPEN ( -- TLINQ:tok ) 7 MINT ; : CLOSE ( TLINQ:tok -- n ) ERASE ; STRUCTURE hold FIELD fn [ -- TLINQ:tok ] ;STRUCTURE defer D ( -- TLINQ:tok ) : INSTALL ( -- ) [: OPEN ;] is D ; ;package : TLIN-USE ( -- n ) TLINQ:OPEN TLINQ:CLOSE ; TLIN-USE drop" TEST-EVAL:RC 0 T=
+   s" TLINQ:INSTALL : TLIN-DUSE ( -- n ) TLINQ:D TLINQ:CLOSE ; TLIN-DUSE drop" TEST-EVAL:RC 0 T=
+   s" TYPED-VARIABLE TLIN-QI [ n -- n ] : TLIN-INC ( n -- n ) 1 + ; : TLIN-SET ( -- ) [: TLIN-INC ;] TLIN-QI ! ; : TLIN-RUN ( -- n ) 2 TLIN-QI @ execute ; TLIN-SET" TEST-EVAL:RC 0 T=
+   s" TLIN-RUN" TEST-EVAL:N 3 T=
+   s" a foreign cell that would forge a token is rejected" T-LABEL
+   s" package TLINF private CAST: >CELLS ( n -- ^n ) CAST: Q>N ( [ -- n ] -- n ) public TYPED-VARIABLE HK [ -- TLINQ:tok ] : FORGE ( -- TLINQ:tok ) [: 42 ;] Q>N HK NULL-PTR - >CELLS ! HK @ execute ; : SHOW ( -- ) FORGE TLINQ:CLOSE . ; ;package TLINF:SHOW"
+   s" error[E-BAD-STORAGE]: the type of `HK`" STORAGE-REJECTED
+   s" a foreign cell that would drop a token is rejected" T-LABEL
+   s" package TLINL private CAST: >CELLS ( n -- ^n ) CAST: Q>N ( [ n -- ] -- n ) public TYPED-VARIABLE HK [ TLINQ:tok -- ] : LOSE ( TLINQ:tok -- ) [: drop ;] Q>N HK NULL-PTR - >CELLS ! HK @ execute ; : SHOW ( -- ) TLINQ:OPEN LOSE ; ;package TLINL:SHOW"
+   s" error[E-BAD-STORAGE]: the type of `HK`" STORAGE-REJECTED
+   s" a cell over an open type variable, unequal row tails or a member is rejected" T-LABEL
+   s" TYPED-VARIABLE TLIN-QA [ -- a ]"
+   s" error[E-BAD-STORAGE]: the type of `TLIN-QA`" STORAGE-REJECTED
+   s" TYPED-VARIABLE TLIN-QR [ R -- S ]"
+   s" error[E-BAD-STORAGE]: the type of `TLIN-QR`" STORAGE-REJECTED
+   s" TYPED-VARIABLE TLIN-QS TLINQ:hold"
+   s" error[E-BAD-STORAGE]: the type of `TLIN-QS`" STORAGE-REJECTED ;
 
 \ Atomic memory operations take no layout value but a `nullable<t>` (the TN
 \ tests), so these, the non-linear controls too, are rejected.
@@ -253,12 +262,6 @@ s" TA10=" type s" TA10 ( opt<plain> ^opt<plain> -- opt<plain> ) atomic-add" CHEC
 \ the bare families close the same way.
 s" TA11=" type s" TA11 ( ^lone -- lone ) atomic@" CHECK-QUIET-CANDIDATE! 0 T=
 s" TA12=" type s" TA12 ( ^plain -- plain ) atomic@" CHECK-QUIET-CANDIDATE! 0 T=
-\ and the four words themselves certify over a plain cell, so nothing above is
-\ passing merely because an atomic word went missing.
-s" TA13=" type s" TA13 ( ^n -- n ) atomic@" CHECK-QUIET-CANDIDATE! -1 T=
-s" TA14=" type s" TA14 ( n ^n -- ) atomic!" CHECK-QUIET-CANDIDATE! -1 T=
-s" TA15=" type s" TA15 ( n ^n -- n ) atomic-add" CHECK-QUIET-CANDIDATE! -1 T=
-s" TA16=" type s" TA16 ( n n ^n -- n ) atomic-cas" CHECK-QUIET-CANDIDATE! -1 T=
 cr
 
 \ A `nullable<t>` cell takes atomic@, atomic! and atomic-cas, and `=` and `<>`

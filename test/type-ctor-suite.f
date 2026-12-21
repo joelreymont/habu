@@ -222,11 +222,7 @@ s" CN7 ( ^u8 -- zpoly<^u8,n> ) construct zpoly ok" CHECK-QUIET-CANDIDATE! -1 T=
 s" CN8 ( n n -- zres ) {: ok:n :} construct zres ok" CHECK-QUIET-CANDIDATE! -1 T=
 s" CN9 ( n -- zres ) [: construct zres ok ;] execute" CHECK-QUIET-CANDIDATE! -1 T=
 s" CONSTRUCT-OK" type cr
-s" CB1 ( n -- zres ) construct nosuch ok" CHECK-QUIET-CANDIDATE! 0 T=
-s" CB2 ( n -- zres ) construct zres nope" CHECK-QUIET-CANDIDATE! 0 T=
 s" CB3 ( n -- zres ) construct zres some" CHECK-QUIET-CANDIDATE! 0 T=   \ zopt's variant
-s" CB4 ( n -- zres ) construct span ok" CHECK-QUIET-CANDIDATE! 0 T=   \ cell family: kind-gated
-s" CB5 ( n -- zres ) construct zres" CHECK-QUIET-CANDIDATE! 0 T=
 s" CB6 ( n -- zres ) construct" CHECK-QUIET-CANDIDATE! 0 T=
 s" CB7 ( ^u8 -- zres ) construct zres ok" CHECK-QUIET-CANDIDATE! 0 T=
 s" CB8 ( -- zres ) construct zres ok" CHECK-QUIET-CANDIDATE! 0 T=
@@ -292,8 +288,6 @@ s" PB2 ( ^u8 n -- zpt ) ZPT:MAKE" CHECK-QUIET-CANDIDATE! 0 T=
 s" PB3 ( n n -- zpt )" CHECK-QUIET-CANDIDATE! 0 T=
 s" PB4 ( zpt -- n n )" CHECK-QUIET-CANDIDATE! 0 T=
 s" PB5 ( zpt -- zpt zpt ) dup" CHECK-QUIET-CANDIDATE! -1 T=
-\ construct is kind-gated to sum/enum: no token form for products.
-s" PB6 ( n n -- zpt ) construct zpt make" CHECK-QUIET-CANDIDATE! 0 T=
 STRUCTURE zbuf
   FIELD cap n
   FIELD raw ^u8

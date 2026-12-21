@@ -163,39 +163,26 @@ s" MEB2=" type s" BE2 ( mecolor -- n ) MATCH mecolor red OF 0 ENDOF red OF 1 END
 s" MEB3=" type s" BE3 ( n -- n ) MATCH mecolor red OF 0 ENDOF green OF 1 ENDOF blue OF 2 ENDOF ;MATCH" CHECK-QUIET-CANDIDATE! 0 T=
 s" MATCH-ENUM" type cr
 
-\ Rejected, a hard reject 0 and never uncheckable 1: exhaustiveness, duplicates,
-\ resolution, scrutinee shape, joins, truncation, strays.
-s" MB1=" type s" B1 ( mres -- n ) MATCH mres ok OF ENDOF ;MATCH" CHECK-QUIET-CANDIDATE! 0 T=
-s" MB2=" type s" B2 ( mres -- n ) MATCH mres ok OF ENDOF ok OF ENDOF err OF ENDOF ;MATCH" CHECK-QUIET-CANDIDATE! 0 T=
-s" MB3=" type s" B3 ( mres -- n ) MATCH mres small OF ENDOF ;MATCH" CHECK-QUIET-CANDIDATE! 0 T=
-s" MB4=" type s" B4 ( mres -- n ) MATCH nofam ok OF ENDOF ;MATCH" CHECK-QUIET-CANDIDATE! 0 T=
-s" MB5=" type s" B5 ( n -- n ) MATCH mres ok OF ENDOF err OF ENDOF ;MATCH" CHECK-QUIET-CANDIDATE! 0 T=
-s" MB6=" type s" B6 ( mmix -- n ) MATCH mres ok OF ENDOF err OF ENDOF ;MATCH" CHECK-QUIET-CANDIDATE! 0 T=
+\ Rejected, a hard reject 0 and never uncheckable 1: scrutinee position,
+\ return-stack joins, truncation, malformed heads and closers, dead code. The G
+\ block below rejects the other faults and checks their codes.
 s" MB7=" type s" B7 ( mres n -- n ) MATCH mres ok OF ENDOF err OF ENDOF ;MATCH" CHECK-QUIET-CANDIDATE! 0 T=   \ scrutinee not on top
-s" MB8=" type s" B8 ( span<g,n,n> -- n ) MATCH span ok OF ENDOF ;MATCH" CHECK-QUIET-CANDIDATE! 0 T=   \ cell family: kind-gated
-\ branch-output join mismatch (E-MATCH-BRANCH-JOIN, docs/forth.md
+\ G13 below: branch-output join mismatch (E-MATCH-BRANCH-JOIN, docs/forth.md
 \ "Structures And Enums").
 SUMTYPE mjoin
   VARIANT ok  ^u8 ;VARIANT
   VARIANT err n ;VARIANT
 ;SUMTYPE
-s" MB9=" type s" B9 ( mjoin -- n ) MATCH mjoin ok OF ENDOF err OF ENDOF ;MATCH" CHECK-QUIET-CANDIDATE! 0 T=
 \ return-stack mismatch across branches.
 s" MB10=" type s" B10 ( mres -- n ) MATCH mres ok OF >r ENDOF err OF ENDOF ;MATCH" CHECK-QUIET-CANDIDATE! 0 T=
-\ truncated forms: every prefix of the block rejects.
+\ truncated forms: every prefix of the block rejects (G10 below is the block
+\ without ;MATCH).
 s" MB11=" type s" B11 ( mres -- n ) MATCH" CHECK-QUIET-CANDIDATE! 0 T=
 s" MB12=" type s" B12 ( mres -- n ) MATCH mres" CHECK-QUIET-CANDIDATE! 0 T=
 s" MB13=" type s" B13 ( mres -- n ) MATCH mres ok" CHECK-QUIET-CANDIDATE! 0 T=
-s" MB14=" type s" B14 ( mres -- n ) MATCH mres ok OF ENDOF err OF ENDOF" CHECK-QUIET-CANDIDATE! 0 T=
-\ strays and malformed branch heads.
-s" MB15=" type s" B15 ( n -- n ) ;match" CHECK-QUIET-CANDIDATE! 0 T=
+\ malformed branch heads and closers.
 s" MB16=" type s" B16 ( mres -- n ) MATCH mres of OF ENDOF ;MATCH" CHECK-QUIET-CANDIDATE! 0 T=   \ missing variant token
-s" MB17=" type s" B17 ( mres -- n ) MATCH mres ok drop OF ENDOF ;MATCH" CHECK-QUIET-CANDIDATE! 0 T=   \ variant without OF
 s" MB18=" type s" B18 ( mres -- n ) MATCH mres ok OF ENDOF endcase" CHECK-QUIET-CANDIDATE! 0 T=   \ CASE closer cannot close a match
-\ open-arg parametric scrutinee (one conservative logical cell) rejects in v1.
-s" MB19=" type s" B19 ( mpoly<a,b> -- a ) MATCH mpoly ok OF ENDOF err OF ENDOF ;MATCH" CHECK-QUIET-CANDIDATE! 0 T=
-\ quotation rows are open (forward inference): a match inside [: ;] rejects.
-s" MB20=" type s" B20 ( mres -- n ) [: MATCH mres ok OF ENDOF err OF ENDOF ;MATCH ;] execute" CHECK-QUIET-CANDIDATE! 0 T=
 \ dead code after an all-exit match stays dead code.
 s" MB21=" type s" B21 ( mres -- n ) MATCH mres ok OF exit ENDOF err OF exit ENDOF ;MATCH 0" CHECK-QUIET-CANDIDATE! 0 T=
 s" MATCH-BAD" type cr
@@ -321,6 +308,7 @@ s" G9 ( n -- n ) ;match" MDG<
 s\" \"code\":\"E-MATCH-STRAY\"" MDG?
 s" G10 ( mres -- n ) MATCH mres ok OF ENDOF err OF ENDOF" MDG<
 s\" \"code\":\"E-MATCH-UNTERMINATED\"" MDG?
+\ open-arg parametric scrutinee (one conservative logical cell) rejects in v1.
 s" G11 ( mpoly<a,b> -- a ) MATCH mpoly ok OF ENDOF err OF ENDOF ;MATCH" MDG<
 s\" \"code\":\"E-MATCH-OPEN-ARGS\"" MDG?
 \ An argument under a pointer leaves the width closed: the match compiles.
@@ -331,6 +319,7 @@ TMREF-X MREF:HELD TMREF 1 T=
 : TMBX ( mbx<a> -- n ) MATCH mbx full OF nip ENDOF empty OF 0 ENDOF ;MATCH ;
 TMREF-X 7 MBX:FULL TMBX 7 T=
 MBX:EMPTY TMBX 0 T=
+\ quotation rows are open (forward inference): a match inside [: ;] rejects.
 s" G12 ( mres -- n ) [: MATCH mres ok OF ENDOF err OF ENDOF ;MATCH ;] execute" MDG<
 s\" \"code\":\"E-MATCH-QUOTATION\"" MDG?
 s" G13 ( mjoin -- n ) MATCH mjoin ok OF ENDOF err OF ENDOF ;MATCH" MDG<
