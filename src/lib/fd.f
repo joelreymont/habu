@@ -9,7 +9,7 @@
 \ modification time or seek, nanoseconds outside 0 to 999999999, a write that
 \ takes no byte and a count past the asked one are E-FS-IO, which
 \ TRY-WRITE-FULL answers as how far its write got; TRY-WRITE answers 0 for a
-\ full descriptor or a signal. A negative length or offset is E-SPAN-LENGTH.
+\ full descriptor or a signal. A negative offset is E-SPAN-LENGTH.
 \ A rejected PIPE-PAIR, FD-CLOEXEC!, FD-NOSIGPIPE!, WITH-NOSIGPIPE, DUPLICATE,
 \ STDOUT! or STDERR! is E-PROC-OUTPUT, as is OPEN-STANDARD's on Windows when the
 \ handle cannot be set; a null device it cannot open is E-FS-OPEN.
@@ -221,7 +221,6 @@ public
 \ One write to a descriptor the caller made non-blocking: the bytes it moved.
 : TRY-WRITE ( fd str -- n )
    {: f:fd src:str :}
-   src STR:LEN 0 < if E-SPAN-LENGTH throw then
    src STR:LEN 0= if 0 exit then
    f FD>N src OS-FILE:WRITE-ERRNO {: k:n :}
    k src STR:LEN > if
@@ -282,7 +281,6 @@ private
 \ 0 0 for `all`.
 : WRITE-LAST ( fd str -- wrote n n )
    {: f:fd src:str :}
-   src STR:LEN 0 < if E-SPAN-LENGTH throw then
    0 begin dup src STR:LEN < while
       {: done:n :}
       src STR:LEN done - {: ask:n :}
@@ -344,7 +342,6 @@ public
 \ whether to discard that conversation.
 : WRITE-FULL-UNTIL ( fd str n -- )
    {: f:fd src:str deadline:n :}
-   src STR:LEN 0 < if E-SPAN-LENGTH throw then
    src STR:LEN 0= if exit then
    f ARM {: changed:bool :}
    f src deadline [: SEND-KEEP ;] catch
@@ -361,7 +358,6 @@ public
 \ bytes. A descriptor opened for append writes next at the new end.
 : RESIZE ( fd n -- )
    {: f:fd len:n :}
-   len 0 < if E-SPAN-LENGTH throw then
    f FD>N len OS-FILE:FTRUNCATE 0<> if E-FS-IO ERRNO-FAIL then ;
 
 \ Sets the file's permission bits to n, as chmod(2) takes them; Windows keeps

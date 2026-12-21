@@ -68,12 +68,6 @@ create LONG-SRC 1048600 allot
    JSON:READ-NEXT JSON:T-END T=
    JSON:READ-CLOSE ;
 
-: BAD-DECIMAL-LEN ( -- )
-   s" 1" STR:DATA -1 >str DECIMAL:EXACT drop ;
-
-: BAD-DECIMAL-PTR ( -- )
-   NULL-PTR 1 >str DECIMAL:EXACT drop ;
-
 : LONG-CANCELLATION ( -- )
    48 LONG-SRC c!
    46 LONG-SRC 1+ c!
@@ -103,9 +97,7 @@ create LONG-SRC 1048600 allot
    s" -9223372036854775808" STR:MIN-I64 INTEGER=
    s" 9223372036854775808" INTEGER-NONE
    s\" \"1__2\"" 12 STRING=
-   s\" \"1.5e1\"" 15 STRING=
-   [: BAD-DECIMAL-LEN ;] DECIMAL:E-SOURCE TTHROWSQ
-   [: BAD-DECIMAL-PTR ;] DECIMAL:E-SOURCE TTHROWSQ ;
+   s\" \"1.5e1\"" 15 STRING= ;
 
 \ X's value is the text, as TEXT+ writes it.
 : X= ( str -- )

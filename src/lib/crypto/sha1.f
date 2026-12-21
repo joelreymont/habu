@@ -138,7 +138,6 @@ public
 
 : FEED ( SPAN:span<u8> str -- ) {: sp s:str :}
    sp CONTEXT {: ctx :}
-   s STR:LEN 0 < if E-SPAN-LENGTH throw then
    s begin dup STR:LEN 0 > while ctx swap ABSORB repeat drop ;
 
 \ Section 5.1.1's padding, built in PAD from a copy of the tail: the mark bit,

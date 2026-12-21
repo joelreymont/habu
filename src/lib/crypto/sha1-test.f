@@ -126,9 +126,6 @@ create SIZES 1 , 63 , 64 , 65 , 127 , 200 , 999 ,
    [: CTX-SHORT s" abc" SHA1:FEED ;] E-SPAN-CAPACITY TTHROWSQ
    s" FINISH rejects a context one byte short" T-LABEL
    [: CTX-SHORT SHA1:FINISH HEX$ drop ;] E-SPAN-CAPACITY TTHROWSQ
-   CTX-A SHA1:START
-   s" FEED rejects a negative length" T-LABEL
-   [: CTX-A 0 A$ STR:DATA -1 >str SHA1:FEED ;] E-SPAN-LENGTH TTHROWSQ
    CANARY DG-SHORT SPAN:FILL
    s" DIGEST! rejects a span one byte short" T-LABEL
    [: CTX-A s" abc" SHA1:HASH DG-SHORT SHA1:DIGEST! ;] E-SPAN-CAPACITY TTHROWSQ

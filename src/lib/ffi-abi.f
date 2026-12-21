@@ -752,7 +752,6 @@ private
 \ overflow as u+1 can.
 : CSTR-FIT ( n SPAN:span<u8> -- ^u8 )
    {: u s :}
-   u 0 < if E-SPAN-LENGTH throw then
    s SPAN:$ {: buf:str :}
    u buf STR:LEN >= if E-SPAN-CAPACITY throw then
    buf STR:DATA ;

@@ -36,6 +36,7 @@ package DECIMAL
 public
 -9460 constant E-FIRST
 -9469 constant E-LAST
+\ Nothing in Habu throws this code; it stays public for programs that do.
 -9460 s" a negative length, or a null address with a nonzero length" ERROR:CODE E-SOURCE
 -9461 s" a text that is not a decimal number within PostgreSQL numeric's limits"
    ERROR:CODE E-TEXT
@@ -74,11 +75,6 @@ private
 : AT ( str n -- n )
    {: s:str at:n :}
    at s STR:LEN < if s STR:DATA at BYTE else 0 then ;
-
-: SOURCE ( str -- )
-   {: s:str :}
-   s STR:LEN 0 < if E-SOURCE throw then
-   s STR:LEN 0 > s STR:DATA 0= and if E-SOURCE throw then ;
 
 \ An invalid separator remains unconsumed.
 : DIGITS ( str n bool -- n n n n )
@@ -197,7 +193,6 @@ private
 
 : CONVERT ( str bool -- option<i64> )
    {: s:str integer?:bool :}
-   s SOURCE
    s STR:LEN 0= if OPTION:NONE exit then
    s STR:DATA 0 BYTE MINUS = {: negative?:bool :}
    s STR:DATA 0 BYTE dup MINUS = swap PLUS = or if 1 else 0 then {: start:n :}
@@ -435,7 +430,6 @@ private
 \ The mantissa's bounds as MANTISSA answers them, and the exponent.
 : SHAPE ( str -- n n n n n )
    {: s:str :}
-   s SOURCE
    s MANTISSA {: start:n whole:n from:n to:n :}
    s to EXPONENT-OF {: end:n e:n :}
    end s STR:LEN <> if s end  whole from to end ENDING  SYNTAX then

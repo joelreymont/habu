@@ -150,9 +150,6 @@ HB-TARGET-WINDOWS? 0= [if]
 : UNTIL-BROKEN ( -- )
    ERR-FD @ >FD s" broken" UNTIL-AT @ WRITE-FULL-UNTIL ;
 
-: UNTIL-NEGATIVE ( -- )
-   ERR-FD @ >FD s" x" STR:DATA -1 >str UNTIL-AT @ WRITE-FULL-UNTIL ;
-
 : UNTIL-EXPIRED ( -- )
    ERR-FD @ >FD s" x" UNTIL-AT @ WRITE-FULL-UNTIL ;
 
@@ -169,7 +166,6 @@ HB-TARGET-WINDOWS? 0= [if]
    w FD>N ERR-FD !
    mono-ns 1- UNTIL-AT !
    [: UNTIL-EXPIRED ;] 0 TTHROWSQ
-   [: UNTIL-NEGATIVE ;] E-SPAN-LENGTH TTHROWSQ
    w s" " UNTIL-AT @ WRITE-FULL-UNTIL
    w FD>N 4 flags fcntl 0 T=
    w FD>N close
@@ -183,9 +179,6 @@ HB-TARGET-WINDOWS? [if]
 
 : NONBLOCK-BROKEN ( -- )
    ERR-FD @ >FD s" x" FD:TRY-WRITE drop ;
-
-: NONBLOCK-NEGATIVE ( -- )
-   ERR-FD @ >FD s" x" STR:DATA -1 >str FD:TRY-WRITE drop ;
 
 \ One write to a full non-blocking pipe answers 0 rather than waiting, and
 \ moves bytes again once the reader has taken what was there.
@@ -202,7 +195,6 @@ HB-TARGET-WINDOWS? [if]
    r FD>N close
    w FD>N ERR-FD !
    w [: [: NONBLOCK-BROKEN ;] E-FS-IO TTHROWSQ ;] WITH-NOSIGPIPE
-   [: NONBLOCK-NEGATIVE ;] E-SPAN-LENGTH TTHROWSQ
    w FD>N close ;
 
 \ Windows has no fcntl to read a descriptor's status flags.
@@ -642,14 +634,8 @@ HB-TARGET-WINDOWS? [if]
 : WRITE-NO-READER ( -- )
    ERR-FD @ >FD s" data" WRITE-FULL ;
 
-: WRITE-NEGATIVE ( -- )
-   ERR-FD @ >FD s" x" STR:DATA -1 >str WRITE-FULL ;
-
 : RESIZE-PIPE ( -- )
    ERR-FD @ >FD 0 RESIZE ;
-
-: RESIZE-NEGATIVE ( -- )
-   ERR-FD @ >FD -1 RESIZE ;
 
 \ Windows has no fcntl to read a descriptor's flags.
 HB-TARGET-WINDOWS? 0= [if]
@@ -673,7 +659,7 @@ HB-TARGET-WINDOWS? [if]
 [then]
 
 \ A closed descriptor, a pipe with no reader (SIGPIPE held off, as a server's
-\ must be), a resized pipe and a negative length are each rejected by name.
+\ must be) and a resized pipe are each rejected by name.
 : ERRORS ( -- )
    FD:PIPE-PAIR {: r:fd w:fd :}
    r FD>N close
@@ -683,9 +669,7 @@ HB-TARGET-WINDOWS? [if]
    w FD:FD-NOSIGPIPE!
    w FD>N ERR-FD !
    [: WRITE-NO-READER ;] E-FS-IO TTHROWSQ
-   [: WRITE-NEGATIVE ;] E-SPAN-LENGTH TTHROWSQ
    [: RESIZE-PIPE ;] E-FS-IO TTHROWSQ
-   [: RESIZE-NEGATIVE ;] E-SPAN-LENGTH TTHROWSQ
    w FD>N close ;
 
 : SEEK-PIPE ( -- )

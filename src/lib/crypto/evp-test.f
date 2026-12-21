@@ -513,9 +513,7 @@ variable RSA-ISSUE-N
    RSA-APPEND-CASE
    s" a signature of the vector's own bytes appends after them" T-LABEL
    RSA-OWN-CASE
-   s" a negative count and an address past the end are operands" T-LABEL
-   [: RSA-N RSA-BYTES >str RSA-E 3 >str JWS-MSG -1 >str RSA-SIG RSA-BYTES >str
-      CRYPTO:RS256-VERIFY? drop ;] CRYPTO:E-OPERAND TTHROWSQ
+   s" an address past the end is an operand" T-LABEL
    [: $7FFFFFFFFFFFFFF0 >RSA-U8 32 >str RSA-E 3 >str JWS-MSG JWS-N @ >str
       RSA-SIG RSA-BYTES >str CRYPTO:RS256-VERIFY? drop ;]
    CRYPTO:E-OPERAND TTHROWSQ

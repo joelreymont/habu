@@ -1075,15 +1075,9 @@ create FFI-T-LONG FFI-T-LONG-U allot
       [: s" /opt/build.so.cache/libx" FFI:SELECT-LIBRARY ;] 0 TTHROWSQ
       FFI:SELECT-PROCESS
    then
-   s" a negative or over-long length is rejected before a byte is copied or read" T-LABEL
-   [: FFI-T-CSTR-SRC -1 >str FFI-T-CSTR-DST FFI:CSTR drop ;]
-   E-SPAN-LENGTH TTHROWSQ
-   [: FFI-T-CSTR-SRC STR:MIN-I64 >str FFI-T-CSTR-DST FFI:CSTR drop ;]
-   E-SPAN-LENGTH TTHROWSQ
+   s" an over-long length is rejected before a byte is copied or read" T-LABEL
    [: s" abcdefgh" FFI-T-CSTR-DST FFI:CSTR drop ;] E-SPAN-CAPACITY TTHROWSQ
    REJECTION:QUIET@ 1 + REJECTION:QUIET!
-   [: FFI-T-CSTR-SRC -1 >str FFI:SELECT-LIBRARY ;] 70 TTHROWSQ
-   [: FFI-T-CSTR-SRC STR:MIN-I64 >str FFI:SELECT-LIBRARY ;] 70 TTHROWSQ
    [: FFI-T-GUARDED-PATH ;] 70 TTHROWSQ
    REJECTION:QUIET@ 1 - REJECTION:QUIET!
    s" a string holding a 0 byte is rejected before it reaches C" T-LABEL

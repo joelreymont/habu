@@ -164,12 +164,8 @@ MAC-BYTES TASK:+USERS MAC-SLOT u8
    MAC-LEN-BUF LE:U32@ ;
 
 
-: WITHIN-RANGE ( n n n -- ) {: value:n minimum:n maximum:n :}
-   value minimum < value maximum > or if E-OPERAND throw then ;
-
-
 : SPAN-LEN ( n -- ) {: u:n :}
-   u 0 MAX-SPAN WITHIN-RANGE ;
+   u MAX-SPAN > if E-OPERAND throw then ;
 
 
 : MAC-INTO ( n n str str -- )
