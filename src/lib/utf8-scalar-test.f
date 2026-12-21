@@ -129,9 +129,6 @@ variable STATE-B-CURSOR
    STATE-A-CURSOR @ 3 T=
    STATE-B-CURSOR @ 5 T= ;
 
-: BAD-NEGATIVE-LENGTH ( -- )
-   CASE-BUF 1+ -1 >str 0 UTF8:NEXT DISCARD-STEP ;
-
 : BAD-NEGATIVE-CURSOR ( -- )
    CASE-BUF 1+ 1 >str -1 UTF8:NEXT DISCARD-STEP ;
 
@@ -143,11 +140,9 @@ variable STATE-B-CURSOR
 
 : CURSOR-BOUNDS ( -- )
    $41 0 0 0 PREP4 drop
-   [: BAD-NEGATIVE-LENGTH ;] E-STR-BOUNDS TTHROWSQ
    [: BAD-NEGATIVE-CURSOR ;] E-STR-BOUNDS TTHROWSQ
    [: BAD-END-CURSOR ;] E-STR-BOUNDS TTHROWSQ
    [: BAD-PAST-CURSOR ;] E-STR-BOUNDS TTHROWSQ
-   [: CASE-BUF 1+ -1 >str UTF8:VALID? drop ;] E-STR-BOUNDS TTHROWSQ
    CANARIES ;
 
 \ The byte classes Table 3-7 tells apart, as least and most byte.
@@ -269,7 +264,6 @@ create CLASSES
    \ never reads it.
    S\" \xE2\x80\x80" STR:DATA 1+ 2 >str 1 UTF8:FIT 1 T=
    [: CASE-BUF 1+ 2 >str -1 UTF8:FIT drop ;] E-STR-BOUNDS TTHROWSQ
-   [: CASE-BUF 1+ -1 >str 2 UTF8:FIT drop ;] E-STR-BOUNDS TTHROWSQ
    CANARIES ;
 
 \ A lead and fewer continuations than its width are cut only when some ending
@@ -291,7 +285,6 @@ create CLASSES
    S\" A" 0 UTF8:CUT? TFALSE
    S\" A" 1 UTF8:CUT? TFALSE
    S\" A\xC3" 1 UTF8:CUT? TTRUE
-   [: CASE-BUF 1+ -1 >str -1 UTF8:CUT? drop ;] E-STR-BOUNDS TTHROWSQ
    [: CASE-BUF 1+ 1 >str 2 UTF8:CUT? drop ;] E-STR-BOUNDS TTHROWSQ ;
 
 \ Each end of the scalar range and of the surrogates, from either side.

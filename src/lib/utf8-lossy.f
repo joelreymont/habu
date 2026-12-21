@@ -2,8 +2,8 @@
 \ valid input itself, uncopied; otherwise a copy in the caller's arena with each
 \ maximal subpart of an ill-formed sequence (Unicode 3.9, Table 3-8) replaced by
 \ U+FFFD: the longest prefix of a well-formed sequence (Table 3-7), else one
-\ byte. A negative length is E-STR-BOUNDS. STORAGE CLASS. CALLER-OWNED: the
-\ answer is the input or lives in the arena given.
+\ byte. STORAGE CLASS. CALLER-OWNED: the answer is the input or lives in the
+\ arena given.
 
 require src/lib/error.f
 require src/lib/arena.f

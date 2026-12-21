@@ -1203,16 +1203,6 @@ public
    CAPTURE-FINISH-RC ;
 
 private
-: RUN-CAPTURE-ENDING ( str ^u8 len ^u8 len ms -- len len ending )
-   {: path:str out:^ outcap err:^ errcap timeout :}
-   outcap errcap CAPTURE-CHECK-CAPS
-   path PATHZ {: pathz:^ :}
-   timeout CAPTURE-BEGIN
-   pathz SPAWN-CAPTURE
-   out outcap err errcap RUN-CAPTURE-ENDING-LOOP
-   CAPTURE-FINISH-ENDING ;
-
-private
 
 \ The child's slot names the capture cell's fd.
 : SLOT! ( ^n n ^n -- ) {: h:^ slot cell:^ :}

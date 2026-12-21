@@ -47,7 +47,7 @@ package UNICODE
 
 public
 
--9150 s" a negative length or malformed UTF-8" ERROR:CODE E-UTF8
+-9150 s" malformed UTF-8" ERROR:CODE E-UTF8
 
 EXPORT UNICODE-CLASS:WHITE-SPACE?
 EXPORT UNICODE-CLASS:ALPHABETIC?
@@ -89,12 +89,8 @@ $11A7 constant TRAIL-BASE
 4 constant SIMPLE-LOWERING
 5 constant ORDINAL-UPPERING
 
-: VALID-LENGTH ( n -- )
-   0 < if E-UTF8 throw then ;
-
 : VALID-UTF8 ( str -- )
    {: source:str :}
-   source STR:LEN VALID-LENGTH
    source UTF8:VALID? 0= if E-UTF8 throw then ;
 
 \ The scalar at a cursor of valid UTF-8 and the cursor after it.

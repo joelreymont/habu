@@ -89,27 +89,15 @@ TYPED-VARIABLE LE-OUT nullable<VEC:vector<u8>>
    s\" \xF0\x9F\x98" 2 2 OFFSET=           \ a four-byte prefix cut by the end
    s\" \xF0\x9F\x98" 3 3 OFFSET= ;
 
-: NEGATIVE-LENGTH ( -- )
-   s" a" STR:DATA -1 >str UTF16:UNITS drop ;
-
-: OFFSET-NEGATIVE-LENGTH ( -- )
-   s" a" STR:DATA -1 >str 0 UTF16:OFFSET drop ;
-
 : OFFSET-NEGATIVE-INDEX ( -- )
    s" a" -1 UTF16:OFFSET drop ;
 
 : OFFSET-EMPTY-NEGATIVE ( -- )
    s" " -1 UTF16:OFFSET drop ;
 
-: COMPARE-NEGATIVE-LENGTH ( -- )
-   s" a" STR:DATA -1 >str s" a" UTF16:COMPARE drop ;
-
 : REJECTIONS ( -- )
-   [: NEGATIVE-LENGTH ;] E-STR-BOUNDS TTHROWSQ
-   [: OFFSET-NEGATIVE-LENGTH ;] E-STR-BOUNDS TTHROWSQ
    [: OFFSET-NEGATIVE-INDEX ;] E-STR-BOUNDS TTHROWSQ
-   [: OFFSET-EMPTY-NEGATIVE ;] E-STR-BOUNDS TTHROWSQ
-   [: COMPARE-NEGATIVE-LENGTH ;] E-STR-BOUNDS TTHROWSQ ;
+   [: OFFSET-EMPTY-NEGATIVE ;] E-STR-BOUNDS TTHROWSQ ;
 
 : LE>UTF8= ( str str -- )
    {: le:str want:str :}
@@ -162,8 +150,7 @@ TYPED-VARIABLE LE-OUT nullable<VEC:vector<u8>>
    [: s\" \x00\xDC" LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ          \ DC00 alone
    [: s\" \xFF\xDF" LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ          \ DFFF alone
    [: s\" \x00\xD8\x00\xE0" LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ  \ high, then E000
-   [: s\" \x00\xD8\x00\xDC" STR:DATA 2 >str LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ \ the span ends before its low
-   [: s" a" STR:DATA -2 >str LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] E-STR-BOUNDS TTHROWSQ ;
+   [: s\" \x00\xD8\x00\xDC" STR:DATA 2 >str LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ ; \ the span ends before its low
 
 
 : BE>UTF8= ( str str -- )
@@ -203,8 +190,7 @@ TYPED-VARIABLE LE-OUT nullable<VEC:vector<u8>>
    [: s\" \xED\xA0\x80" LE-BUF MADE UTF16:APPEND-UTF8>LE ;] UTF16:E-UTF8 TTHROWSQ       \ U+D800, a surrogate
    [: s\" \xF4\x90\x80\x80" LE-BUF MADE UTF16:APPEND-UTF8>LE ;] UTF16:E-UTF8 TTHROWSQ   \ past U+10FFFF
    [: s\" \xF0\x9F\x98" LE-BUF MADE UTF16:APPEND-UTF8>LE ;] UTF16:E-UTF8 TTHROWSQ       \ truncated at the end
-   [: s\" a\xF0\x9F\x98b" LE-BUF MADE UTF16:APPEND-UTF8>LE ;] UTF16:E-UTF8 TTHROWSQ     \ truncated by b
-   [: s" a" STR:DATA -1 >str LE-BUF MADE UTF16:APPEND-UTF8>LE ;] E-STR-BOUNDS TTHROWSQ ;
+   [: s\" a\xF0\x9F\x98b" LE-BUF MADE UTF16:APPEND-UTF8>LE ;] UTF16:E-UTF8 TTHROWSQ ;   \ truncated by b
 
 : CONVERSIONS ( -- )
    LE-BUF FRESH  LE-OUT FRESH
@@ -262,8 +248,6 @@ TYPED-VARIABLE LE-OUT nullable<VEC:vector<u8>>
    [: s\" \xED\x41\x80" WTF-OUT UTF16:WTF8>LE drop ;] UTF16:E-UTF8 TTHROWSQ                 \ ED cut by A
    [: s\" \xF0\xA0\x80" WTF-OUT UTF16:WTF8>LE drop ;] UTF16:E-UTF8 TTHROWSQ                 \ a four-byte prefix cut by the end
    [: s\" \xED\xA0\x80" STR:DATA 2 >str WTF-OUT UTF16:WTF8>LE drop ;] UTF16:E-UTF8 TTHROWSQ \ a surrogate cut by the span's end
-   [: s" a" STR:DATA -1 >str WTF-OUT UTF16:WTF8>LE drop ;] E-STR-BOUNDS TTHROWSQ
-   [: s" ab" STR:DATA -2 >str WTF-OUT UTF16:LE>WTF8 drop ;] E-STR-BOUNDS TTHROWSQ
    [: s\" a\x00b" WTF-OUT UTF16:LE>WTF8 drop ;] UTF16:E-UTF16 TTHROWSQ ;                \ an odd length
 
 \ The vector holds the first string's bytes, then the second's WTF-8.
@@ -293,7 +277,6 @@ TYPED-VARIABLE LE-OUT nullable<VEC:vector<u8>>
    s" " s\" \x00\xD8" s\" \xED\xA0\x80" APPEND-WTF8=                  \ a lone high surrogate
    s" xy" s\" a\x00\x00\xD8" s\" xya\xED\xA0\x80" APPEND-WTF8=         \ after bytes, which stay
    s\" a\x00b" UTF16:E-UTF16 APPEND-WTF8-REJECTS                         \ an odd length
-   s" ab" STR:DATA -2 >str E-STR-BOUNDS APPEND-WTF8-REJECTS              \ a negative length
    LE-BUF RELEASE ;
 
 : WTF ( -- )

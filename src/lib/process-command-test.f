@@ -522,9 +522,6 @@ create PIPE-BUF PIPE-CAP allot
    PIPE$ s" placed|parent" T$=
    PIPE4$ s" |parent" T$= ;
 
-: NEGATIVE-CHILD ( CMD:command -- CMD:command ) -1 >FD W CMD:FD+ ;
-: NEGATIVE-PARENT ( CMD:command -- CMD:command ) 3 >FD -1 >FD CMD:FD+ ;
-
 \ A closed parent fd at child fd 3, beside the open pipe at fd 4: the run is
 \ rejected before a capture pipe can take the closed number, so the child, which
 \ would write `ran` to fd 4, never runs.
@@ -545,8 +542,6 @@ create PIPE-BUF PIPE-CAP allot
    [: PLACED-NESTED ;] CMD:WITH-COMMAND
    [: PLACED-STDOUT ;] CMD:WITH-COMMAND
    [: PLACED-TWICE ;] CMD:WITH-COMMAND
-   [: [: NEGATIVE-CHILD ;] CMD:WITH-COMMAND ;] E-PROC-OUTPUT TTHROWSQ
-   [: [: NEGATIVE-PARENT ;] CMD:WITH-COMMAND ;] E-PROC-OUTPUT TTHROWSQ
    [: [: PLACED-CLOSED ;] CMD:WITH-COMMAND ;] E-PROC-SPAWN TTHROWSQ
    PROCESS:ERRNO EBADF T=
    PIPE4$ s" |parent" T$=

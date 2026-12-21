@@ -509,7 +509,6 @@ CAST: >BYTES ( n -- ^u8 )
 \ is a scope that lasts only for the call.
 : TEXT-ROOM ( n -- NUM:alloc-byte-len )
    {: u:n :}
-   u 0 AT-LEAST
    u FFI:CSTR-ROOM MEM:BYTES-ALLOC-LEN ;
 
 

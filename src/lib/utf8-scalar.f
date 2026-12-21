@@ -15,7 +15,7 @@
 \ U+10FFFF and no surrogate. SCALAR-WIDTH answers a scalar's UTF-8 byte count,
 \ SCALAR! writes that UTF-8 at an address and APPEND-SCALAR appends it to a
 \ vector.
-\ Negative lengths, caps and cursors are E-STR-BOUNDS. STORAGE CLASS. CALLER-OWNED.
+\ Negative caps and cursors are E-STR-BOUNDS. STORAGE CLASS. CALLER-OWNED.
 
 require src/lib/error.f
 require src/lib/vector.f
@@ -82,7 +82,6 @@ $8F constant F4-SECOND-MOST
    then ;
 
 : CURSOR-CHECK ( n n -- ) {: length:n cursor:n :}
-   length NONNEGATIVE
    cursor NONNEGATIVE
    cursor length >= if
       E-STR-BOUNDS throw
@@ -290,7 +289,6 @@ public
 
 : VALID? ( str -- bool )
    {: source:str :}
-   source STR:LEN NONNEGATIVE
    0 begin dup source STR:LEN < while
       dup source STR:DATA + c@ ASCII-LIMIT < if
          1+
@@ -311,7 +309,6 @@ public
    cursor at limit >str lead 1 SUBPART + ;
 
 : CUT? ( str n -- bool ) {: source:str cursor:n :}
-   source STR:LEN NONNEGATIVE
    cursor source STR:LEN = if NO exit then
    source cursor LEAD@ LEAD-WIDTH source STR:LEN cursor - > if
       source cursor SUBPART-END source STR:LEN =
@@ -322,7 +319,7 @@ public
 \ The start of the character SUBPART-END bounds that crosses the cap, else the
 \ cap. Only a non-continuation byte starts one, at most three bytes before it.
 : FIT ( str n -- n ) {: source:str cap:n :}
-   source STR:LEN NONNEGATIVE  cap NONNEGATIVE
+   cap NONNEGATIVE
    source STR:LEN cap <= if source STR:LEN exit then
    cap FOUR-WIDTH 1- - 0 max {: least:n :}
    cap 1- begin

@@ -510,10 +510,9 @@ public
 \ Writes `file://`, an empty authority, then the path with every byte but `/`
 \ and RFC 3986's unreserved ones (letters, digits, `-._~`) escaped as
 \ upper-case `%XX`, so FILE>PATH gives back any path. A relative path is
-\ E-URI-RELATIVE, a short span E-SPAN-CAPACITY, a negative length E-SPAN-LENGTH.
+\ E-URI-RELATIVE, a short span E-SPAN-CAPACITY.
 : PATH>FILE ( str SPAN:span<u8> -- n )
    {: p:str s :}
-   p STR:LEN 0 < if E-SPAN-LENGTH throw then
    p STR:LEN 0= if E-URI-RELATIVE throw then
    p STR:DATA c@ SLASH <> if E-URI-RELATIVE throw then
    PREFIX$ {: f:str :}
@@ -532,7 +531,6 @@ public
 \ and `*-._` as they are, a space as `+`, every other byte as upper-case `%XX`.
 : FORM-ENCODE ( str SPAN:span<u8> -- n )
    {: t:str s :}
-   t STR:LEN 0 < if E-SPAN-LENGTH throw then
    t FORM-LEN {: len:n :}
    s SPAN:$ dup STR:LEN len < if E-SPAN-CAPACITY throw then STR:DATA {: out:^ :}
    0 t STR:LEN 0 ?do t STR:DATA i + c@ out rot FORM-BYTE loop drop
@@ -591,7 +589,6 @@ public
 \ `%XX`.
 : PERCENT-ENCODE+ ( str [ n -- bool ] ^VEC:vector<u8> -- )
    {: s:str kept v:^ :}
-   s STR:LEN 0 < if E-SPAN-LENGTH throw then
    s kept ENCODED-LEN {: len:n :}
    v VEC:COUNT {: at:n :}
    v at len + s STR:DATA VEC:MAKE-ROOM-N {: src:^ :}
@@ -665,12 +662,10 @@ public
 \ 5.2.2, strict): a reference with a scheme must itself be an http(s) URL,
 \ and the target's path loses its dot segments; nothing else is normalised.
 \ A base or reference rejected as HTTP-AT rejects, but for a host's
-\ well-formed non-ASCII UTF-8, throws that, a span short
-\ of the target before dot-segment removal E-SPAN-CAPACITY, a negative
-\ reference length E-SPAN-LENGTH.
+\ well-formed non-ASCII UTF-8, throws that, and a span short
+\ of the target before dot-segment removal E-SPAN-CAPACITY.
 : RESOLVE ( str str SPAN:span<u8> -- n )
    {: b:str r:str s :}
-   r STR:LEN 0 < if E-SPAN-LENGTH throw then
    b r PIECES {: al:n ml:n from:n to:n :}
    al ml + r STR:LEN + {: len:n :}
    s SPAN:$ dup STR:LEN len < if E-SPAN-CAPACITY throw then STR:DATA {: out:^ :}
@@ -686,11 +681,9 @@ public
 \ rejected: RFC 8089 has no query or fragment, and a generic parser would split
 \ the path there and name a different file. Another scheme is E-URI-SCHEME,
 \ anything else before the path E-URI-AUTHORITY, a `%` without two hex digits
-\ or a bare `?` or `#` E-URI-ESCAPE, a short span E-SPAN-CAPACITY and a
-\ negative length E-SPAN-LENGTH.
+\ or a bare `?` or `#` E-URI-ESCAPE and a short span E-SPAN-CAPACITY.
 : FILE>PATH ( str SPAN:span<u8> -- n )
    {: t:str s :}
-   t STR:LEN 0 < if E-SPAN-LENGTH throw then
    t PATH-AT {: at:n :}
    t STR:DATA at + t STR:LEN at - >str {: p:str :}
    p MEASURE {: len:n :}

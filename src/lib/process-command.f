@@ -353,11 +353,10 @@ public
 \ scope's end, applied after the stdio slots as PROCESS:FD applies it
 \ (src/lib/spawn.f). Each scope holds its own placements. CMD never closes a
 \ placed fd: a run rejects a closed one (PROCESS:CHECK-FD: E-PROC-SPAWN, EBADF in
-\ PROCESS:ERRNO) and no child runs. Either negative: E-PROC-OUTPUT.
+\ PROCESS:ERRNO) and no child runs.
 : FD+ ( CMD:command fd fd -- CMD:command )
    {: child:fd parent:fd :}
    CTX {: h:^ :}
-   child FD>N 0 < parent FD>N 0 < or if E-PROC-OUTPUT throw then
    child FD>N h PLACED @ VEC:PUSH !
    parent FD>N h PLACED @ VEC:PUSH ! ;
 

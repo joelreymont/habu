@@ -111,7 +111,6 @@ TYPED-VARIABLE FOLD-RUN PROP:config
    CANARY!
    [: s\" x\xFF" OUT @ UNICODE:LOWER ;] E-UTF8 TTHROWSQ CANARY=
    [: s\" \xC0\xAF" LOWERED-BYTES drop ;] E-UTF8 TTHROWSQ
-   [: s" x" STR:DATA -1 >str LOWERED-BYTES drop ;] E-UTF8 TTHROWSQ
    s" Az" s" Az" LOWERS-TO? TFALSE
    s" STRASSE" s" straße" LOWERS-TO? TFALSE
    s" Straße" s" Straße" LOWERS-TO? TFALSE
@@ -177,7 +176,6 @@ TYPED-VARIABLE FOLD-RUN PROP:config
    drop ;
 
 : BAD-UTF8 ( -- )
-   s" x" STR:DATA -1 >str INVALID
    s\" \x80" INVALID
    s\" \xC0\xAF" INVALID
    s\" \xC2" INVALID

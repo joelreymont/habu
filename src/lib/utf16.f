@@ -9,9 +9,8 @@
 \ departing from Unicode's maximal-subpart practice (chapter 3, "U+FFFD
 \ Substitution of Maximal Subparts") only for a truncated sequence that starts
 \ well (E2 82 then `A`, or F0 9F 98 at the span's end), which that practice
-\ makes one U+FFFD. A negative length or unit index is E-STR-BOUNDS, thrown
-\ before a byte moves, except at WTF8>UTF8+, which takes a length of 0 or
-\ more. Every conversion is strict but for WTF8>UTF8+'s U+FFFD for a lone
+\ makes one U+FFFD. A negative unit index is E-STR-BOUNDS, thrown before a
+\ byte moves. Every conversion is strict but for WTF8>UTF8+'s U+FFFD for a lone
 \ surrogate: no replacement character, BOM, terminator or normalisation; NUL
 \ is ordinary; input may not overlap the destination. An APPEND- conversion
 \ and WTF8>UTF8+ append to a vector without clearing it, which may move its
@@ -76,13 +75,11 @@ $FFFD constant REPLACEMENT
 
 : UNITS-BY ( str [ str n -- n n ] -- n )
    {: s:str code :}
-   s STR:LEN 0 < if E-STR-BOUNDS throw then
    0 0 begin dup s STR:LEN < while s code STEP repeat
    drop ;
 
 : OFFSET-BY ( str n [ str n -- n n ] -- n )
    {: s:str unit:n code :}
-   s STR:LEN 0 < if E-STR-BOUNDS throw then
    unit 0 < if E-STR-BOUNDS throw then
    0 0 begin over unit < over s STR:LEN < and while s code STEP repeat
    nip ;
@@ -155,7 +152,6 @@ private
 
 : COMPARE-BY ( str str [ str n -- n n ] -- n )
    {: a:str b:str code :}
-   a STR:LEN 0 <  b STR:LEN 0 <  or if E-STR-BOUNDS throw then
    0 0 0 0 begin a b BOTH-LEFT? while
       a b code STEP-BOTH dup 0<> if nip nip nip nip exit then drop
    repeat
@@ -192,7 +188,6 @@ private
 
 : CHECK-LENGTH ( str -- )
    {: s:str :}
-   s STR:LEN 0 < if E-STR-BOUNDS throw then
    s STR:LEN UNIT-BYTES mod 0<> if E-UTF16 throw then ;
 
 : DECODE-UNITS ( str [ ^u8 -- n ] ^VEC:vector<u8> -- )
@@ -239,7 +234,6 @@ public
 \ E-UTF8.
 : APPEND-UTF8>LE ( str ^VEC:vector<u8> -- )
    {: s:str v:^ :}
-   s STR:LEN 0 < if E-STR-BOUNDS throw then
    0 begin dup s STR:LEN < while s v ENCODE-STEP repeat
    drop ;
 
@@ -312,7 +306,6 @@ public
 \ low one's, and every other byte APPEND-UTF8>LE rejects, are E-UTF8.
 : WTF8>LE ( str SPAN:span<u8> -- n )
    {: s:str dst :}
-   s STR:LEN 0 < if E-STR-BOUNDS throw then
    0 0 begin over s STR:LEN < over 0 >= and while s dst WTF8-STEP repeat
    nip ;
 
@@ -324,8 +317,8 @@ public
    0 0 begin over s STR:LEN < over 0 >= and while s dst LE-STEP repeat
    nip ;
 
-\ LE>WTF8's text, appended through room for three bytes a unit; an odd or
-\ negative byte length throws before the vector grows.
+\ LE>WTF8's text, appended through room for three bytes a unit; an odd byte
+\ length throws before the vector grows.
 : APPEND-LE>WTF8 ( str ^VEC:vector<u8> -- )
    {: s:str v:^ :}
    s CHECK-LENGTH

@@ -107,9 +107,6 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 : LATE-ESCAPE ( -- )
    s" file:///abcd%G" DECODE-DROP ;
 
-: NEGATIVE-LENGTH ( -- )
-   s" file:///x" STR:DATA -1 >str DECODE-DROP ;
-
 \ A rejection writes nothing: the whole URI is checked, and the path's length
 \ measured against the span, before the first byte lands. A span of exactly the
 \ path's length is enough.
@@ -119,7 +116,6 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    5 UNTOUCHED
    [: LATE-ESCAPE ;] E-URI-ESCAPE TTHROWSQ
    5 UNTOUCHED
-   [: NEGATIVE-LENGTH ;] E-SPAN-LENGTH TTHROWSQ
    s" file:///abcd" DST 5 TAKE URI:FILE>PATH 5 T=
    DST $ STR:DATA 5 >str s" /abcd" T$= ;
 
@@ -162,9 +158,6 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 : ENCODE-RELATIVE ( -- )
    s" a b" DST URI:PATH>FILE drop ;
 
-: ENCODE-NEGATIVE ( -- )
-   s" /x" STR:DATA -1 >str DST URI:PATH>FILE drop ;
-
 \ An encoding rejected writes nothing, and a span of exactly the URI's length
 \ is enough.
 : ENCODE-ALL-OR-NOTHING ( -- )
@@ -172,8 +165,6 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    [: ENCODE-SHORT ;] E-SPAN-CAPACITY TTHROWSQ
    13 UNTOUCHED
    [: ENCODE-RELATIVE ;] E-URI-RELATIVE TTHROWSQ
-   13 UNTOUCHED
-   [: ENCODE-NEGATIVE ;] E-SPAN-LENGTH TTHROWSQ
    13 UNTOUCHED
    s" /a b" DST 13 TAKE URI:PATH>FILE 13 T=
    DST $ STR:DATA 13 >str s" file:///a%20b" T$= ;
@@ -302,16 +293,11 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 : FORM-SHORT ( -- )   \ `a+%7E` is 5 bytes
    s" a ~" DST 4 TAKE URI:FORM-ENCODE drop ;
 
-: FORM-NEGATIVE ( -- )
-   s" a" STR:DATA -1 >str DST URI:FORM-ENCODE drop ;
-
 \ A form encoding rejected writes nothing, and a span of exactly its length
 \ is enough.
 : FORM-ALL-OR-NOTHING ( -- )
    CANARY DST FILL
    [: FORM-SHORT ;] E-SPAN-CAPACITY TTHROWSQ
-   5 UNTOUCHED
-   [: FORM-NEGATIVE ;] E-SPAN-LENGTH TTHROWSQ
    5 UNTOUCHED
    s" a ~" DST 5 TAKE URI:FORM-ENCODE 5 T=
    DST $ STR:DATA 5 >str s" a+%7E" T$= ;
