@@ -1,10 +1,11 @@
 \ db-serve-kill-test.f - DB:SERVE and DB:ATTACH in separate processes, each
 \ killed or failed at one point of a served session, the point reached by
-\ strace's fault and signal injection or by a line a child writes, never by
-\ a sleep; each outcome is read by attaching afresh. Every case runs on a
-\ fresh store alpha, seeded through a local database (which makes its lock
-\ file, so a served writer's fsyncs are the commit's alone: the pages file,
-\ the root's temporary file, the store's directory), and a fresh server.
+\ strace's fault and signal injection, by a line a child writes or by the
+\ test's own commit, never by a sleep; each outcome is read by attaching
+\ afresh. Every case runs on a fresh store alpha, seeded through a local
+\ database (which makes its lock file, so a served writer's fsyncs are the
+\ commit's alone: the pages file, the root's temporary file, the store's
+\ directory), and a fresh server.
 \ 1. A client killed holding the turn (its line `holding`): the session
 \    ends at its end of stream, and a new attach commits at once.
 \ 2. A client killed by strace at the send of its COMMIT, after its PAGES
@@ -40,10 +41,13 @@
 \    lands, the session is lost, its warn line naming the cut
 \    frame, and the store keeps its last commit; a task halted in its
 \    snapshot, whose close's UNPIN then waits for the send gate behind the
-\    main thread's commit stuck in the full socket (the server stopped
-\    likewise), ends: the commit's slice cut, the session lost, its warn
+\    main thread's commit stuck in the full socket (the server stopped,
+\    every thread, by that commit once it holds the turn, before its
+\    first PAGES), ends: the commit's slice cut, the session lost, its warn
 \    line naming the halted task's wait, and the store keeps its last
-\    commit.
+\    commit; so does a task halted once its snapshot's close already
+\    waits for that send gate (a thread blocked in futex(2) on a word of
+\    the gate's record).
 \ db-serve-test.f holds, in one process, a halt in a TURN's wait, a second
 \ attach, a mismatch of numbers and the protocol violations.
 \ This file is its own children. `-- server DIR SOCKET` serves DIR's stores
@@ -74,7 +78,6 @@ require src/lib/fmt.f
 require src/lib/le.f
 require src/lib/fd.f
 require src/lib/os-file.f
-require src/lib/os-socket.f
 require src/lib/process.f
 require src/lib/spawn.f
 require src/lib/process-env.f
@@ -82,6 +85,9 @@ require src/lib/signal.f
 require src/os/script-argv.f
 
 package DB-SERVE-KILL-TEST
+
+EXPORT DB:DATABASE-SERVED
+EXPORT DB:REMOTE-SEND-GATE
 
 \ The keys a commit writes, over more than one PAGES frame; a seeded key
 \ holds itself, a committed one itself plus NEW-OFFSET.
@@ -718,54 +724,83 @@ variable SNAPPED
 : SNAPSHOT-HELD ( -- )
    SERVED [: [: 1 SNAPPED atomic! begin TASK:WAIT 0 TASK:HALT-UNWIND again ;]
    DB:SNAPSHOT ;] DB:WITH-SESSION 0 TASK:RETURN ;
-\ The test process's one socket, its connection to alpha's server, from
-\ /proc/self/fd; any other count fails the case.
-variable SOCKETS
-variable SOCKET-FD
-: SOCKET-ENTRY ( str -- ) {: name:str :}
-   s" /proc/self/fd" name ENTRY-AT FS:JOIN-PATH {: n:n :}
-   0 [: drop ENTRY-AT n >str LINK PATH-CAP SPAN:MAKE FS:READ-LINK ;] catch {: code:n :}
-   code 0<> if drop exit then
-   LINK swap >str s" socket:" STR:STARTS-WITH? 0= if exit then
-   1 SOCKETS +!  name NUMBER SOCKET-FD ! ;
-: CLIENT-SOCKET ( -- n )
-   0 SOCKETS !  s" /proc/self/fd" [: SOCKET-ENTRY ;] FS-LIST:EACH
-   SOCKETS @ 1 <> if s" the test process holds other than one socket" FAILED then
-   SOCKET-FD @ ;
-\ Whether poll(2) finds room to send on fd: on a Linux unix stream socket,
-\ three quarters of its buffer free.
-: ROOM? ( n -- bool ) FD:POLLOUT 0 OS-SOCKET:POLL 1 = swap FD:POLLOUT and 0<> and ;
-\ HALTER-TASK's steps while the main thread commits: once the server is
-\ stopped and the socket shows no room, which the stopped server frees no
-\ more of, a poll(2) of the main thread's, which only PUT-OUT's wait for
-\ room makes there, never ends with room, so the main thread holds the
-\ send gate in that PUT-OUT; then CLIENT-TASK halted, the test's standard
-\ error in its log, and it must end within HALT-NS.
-: HALT-BEHIND ( -- )
-   STOPPED CLIENT-SOCKET {: fd:n :}
-   [: fd ROOM? 0= ;] TEST-WAIT:POLL
-   [: TEST-WAIT:MAIN-POLLING? ;] TEST-WAIT:POLL
+\ The server's threads not stopped, from each one's /proc stat, whose state
+\ follows its name's closing parenthesis; a thread gone since the listing
+\ is not counted.
+variable RUNNING
+: THREAD-STATE ( str -- ) {: name:str :}
+   s" task" PROC name ENTRY-AT FS:JOIN-PATH {: n:n :}
+   ENTRY-AT n >str s" stat" LINK FS:JOIN-PATH {: m:n :}
+   0 [: drop LINK m >str FILE FILE-CAP FS:READ-ALL ;] catch {: code:n :}
+   code 0<> if drop exit then {: len:n :}
+   FILE len >str s" ) T " STR:COUNT-SUB 0= if 1 RUNNING +! then ;
+: SERVER-STOPPED? ( -- bool )
+   0 RUNNING !  s" task" PROC [: THREAD-STATE ;] FS-LIST:EACH  RUNNING @ 0= ;
+\ Set once the main thread's commit holds the turn, its puts made, and has
+\ stopped the server, every thread of it, before its first PAGES: the
+\ server takes no byte of the commit's frames until it is continued.
+variable STALLED
+: STALL ( -- )
+   SERVER-PID @ SIGNAL:SIGSTOP kill drop
+   [: SERVER-STOPPED? ;] TEST-WAIT:POLL  1 STALLED atomic! ;
+: STALLED-COMMIT ( -- )
+   SERVED [: [: MANY-KEYS 0 ?do i i NEW-OFFSET + DB:PUT loop STALL ;] DB:UPDATE ;]
+   DB:WITH-SESSION ;
+\ CLIENT-TASK's snapshot, open (SNAPPED set) until GO is set, then
+\ closed, its close sending UNPIN.
+variable GO
+: SNAPSHOT-CLOSED ( -- )
+   SERVED [: [: 1 SNAPPED atomic! begin GO atomic@ 0= while TASK:WAIT repeat ;]
+   DB:SNAPSHOT ;] DB:WITH-SESSION 0 TASK:RETURN ;
+: SEND-GATE ( -- ^u8 n ) SERVED DATABASE-SERVED @ REMOTE-SEND-GATE span> ;
+\ Once STALLED is set, a poll(2) of the main thread's, which only PUT-OUT's
+\ wait for room makes there, follows a send the stopped server freed no
+\ room for and never ends with room, so the main thread holds the send
+\ gate in that PUT-OUT for good.
+: GATE-STUCK ( -- )
+   [: STALLED atomic@ 0<> ;] TEST-WAIT:POLL
+   [: TEST-WAIT:MAIN-POLLING? ;] TEST-WAIT:POLL ;
+\ CLIENT-TASK halted, the test's standard error in its log, and it must end
+\ within HALT-NS.
+: HALT-ENDS ( -- )
    LOG$ STDERR:CAPTURE [: HALT-ENDED? ;] [: STDERR:;CAPTURE ;] finally
    0= if s" the halted task did not end within a second" FAILED then
    JOINED drop ;
-\ HALT-BEHIND on HALTER-TASK. A throw kills the server, which ends the main
-\ thread's commit, as the server going on would only fill the trace pipe
-\ nothing reads with its writes of the commit's pages.
-: HALTER ( -- )
-   ['] HALT-BEHIND catch {: code:n :}
+\ HALTER-TASK's steps while the main thread commits.
+: HALT-BEHIND ( -- ) GATE-STUCK HALT-ENDS ;
+\ HALT-BEHIND, but CLIENT-TASK let close its snapshot first and halted
+\ only once its UNPIN waits for the send gate.
+: HALT-IN-GATE ( -- )
+   GATE-STUCK  1 GO atomic!  CLIENT-TASK TASK:WAKE
+   [: SEND-GATE TEST-WAIT:FUTEX-WAITERS 0<> ;] TEST-WAIT:POLL
+   HALT-ENDS ;
+\ The steps on HALTER-TASK. A throw kills the server, which ends the main
+\ thread's commit.
+: HALTING ( [ -- ] -- ) {: steps :}
+   steps catch {: code:n :}
    code 0<> if SERVER-KILLED drop code throw then 0 TASK:RETURN ;
-: HALT-BEHIND-CASE ( -- )
-   s" a halted task's frame behind a stuck commit's loses the session" T-LABEL
-   KEYS FRESH WRITE-STOP SERVER ATTACHED
-   0 SNAPPED !  ['] SNAPSHOT-HELD CLIENT-TASK TASK:ACTIVATE
+: HALTER ( -- ) ['] HALT-BEHIND HALTING ;
+: GATE-HALTER ( -- ) ['] HALT-IN-GATE HALTING ;
+\ CLIENT-TASK's client, once its snapshot is open, and HALTER-TASK's
+\ halter while the main thread's STALLED-COMMIT runs; the commit is lost
+\ for the halted task's wait behind it.
+: BEHIND ( [ -- ] [ -- ] -- ) {: client halter :}
+   KEYS FRESH DIRECT SERVER ATTACHED
+   0 SNAPPED !  0 STALLED !  client CLIENT-TASK TASK:ACTIVATE
    SNAPPED 1 CLIENT-TASK TEST-WAIT:FOR-CELL
-   ['] HALTER HALTER-TASK TASK:ACTIVATE
-   [: MANY-KEYS NEW-OFFSET VALUES ;] catch {: code:n :}
+   halter HALTER-TASK TASK:ACTIVATE
+   ['] STALLED-COMMIT catch {: code:n :}
    HALTER-TASK TASK:JOIN MATCH result ok OF drop ENDOF err OF throw ENDOF ;MATCH
    code DB:E-SESSION <> if s" the commit the halted task waited behind was not lost" FAILED then
    s" session lost, store alpha: a halted task's frame waited behind a send slice that ended with no room"
    LOGGED 1 T=
    LOST-AGAIN KEYS STATE 0 T= DETACHED END-CLEAN SERVER-KILLED BY-KILL T= ;
+: HALT-BEHIND-CASE ( -- )
+   s" a halted task's frame behind a stuck commit's loses the session" T-LABEL
+   ['] SNAPSHOT-HELD ['] HALTER BEHIND ;
+: HALT-IN-GATE-CASE ( -- )
+   s" a task halted in its wait for the send gate behind a stuck commit loses the session" T-LABEL
+   0 GO !  ['] SNAPSHOT-CLOSED ['] GATE-HALTER BEHIND ;
 
 : CASES ( -- )
    STRACE? 0= if
@@ -773,7 +808,7 @@ variable SOCKET-FD
    then
    HOLD-CASE PAGES-CASE COMMITTED-CASE PIN-CASE STEP-CASES EIO-CASE
    HALT-COMMIT-CASE HALT-FETCH-CASE HALT-PIN-CASE HALT-DETACH-CASE HALT-CUT-CASE
-   HALT-BEHIND-CASE ;
+   HALT-BEHIND-CASE HALT-IN-GATE-CASE ;
 : RUN ( -- )
    T-RESET SETUP
    ['] CASES catch {: code:n :}

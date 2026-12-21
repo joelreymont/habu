@@ -486,9 +486,17 @@ STRUCTURE pending DERIVE addr
    FIELD state n              \ Q-WAITING or Q-ANSWERED
    BUFFER answer ANSWER-CAP
 ;STRUCTURE
+\ A task waiting for a session's send gate (OUTGOING), held in its own
+\ OWN-SENDER slot: a task waits for one send gate at a time, and its slot
+\ is linked only while it does, so linking takes no allocation.
+STRUCTURE sender DERIVE addr
+   FIELD next ^sender
+   FIELD task ^n              \ TASK:SELF, NULL-PTR on main
+;STRUCTURE
+TASK:+USER OWN-SENDER sender
 \ An attached database's session (DATABASE-SERVED). The gate guards state,
-\ why, errno, next-id, first, handles, caches and latest; the send gate
-\ every frame sent, built in out; in is the reader task's.
+\ why, errno, next-id, first, senders, handles, caches and latest; the
+\ send gate every frame sent, built in out; in is the reader task's.
 STRUCTURE remote DERIVE addr
    FIELD conn TCP4:connection
    FIELD dialed n             \ 1 once the connection is made
@@ -510,7 +518,7 @@ STRUCTURE remote DERIVE addr
    FIELD pages-len n
    BUFFER gate TASK:FACILITY-BYTES
    BUFFER send-gate TASK:FACILITY-BYTES
-   FIELD halted-waits n       \ halted tasks waiting for the send gate
+   FIELD senders ^sender      \ the tasks waiting for the send gate
    FIELD out ^u8              \ SEND-CAP bytes
    FIELD in ^u8               \ ANSWER-CAP bytes
    FIELD names ^u8            \ <cache dir>/root, then /pages, PATH-CAP
@@ -531,17 +539,35 @@ CAST: >REMOTE ( n -- ^remote )
 
 : GUARDED ( R ^remote [ R -- S ] -- S ) {: r:^remote body :}
    r REMOTE-GATE span> drop CELL-VIEW body GATE-HELD ;
+\ Under the gate: the calling task's OWN-SENDER slot linked in senders.
+: LINK-SENDER ( ^remote -- ) {: r:^remote :}
+   OWN-SENDER {: w:^sender :}
+   TASK:SELF w SENDER-TASK !
+   r REMOTE-SENDERS @ w SENDER-NEXT !  w r REMOTE-SENDERS ! ;
+\ Under the gate: the calling task's OWN-SENDER slot unlinked from senders.
+: UNLINK-SENDER ( ^remote -- ) {: r:^remote :}
+   OWN-SENDER {: w:^sender :}
+   r REMOTE-SENDERS @ w = if w SENDER-NEXT @ r REMOTE-SENDERS ! exit then
+   r REMOTE-SENDERS @ begin dup SENDER-NEXT @ w <> while SENDER-NEXT @ repeat
+   w SENDER-NEXT @ swap SENDER-NEXT ! ;
+\ Under the gate: whether a task waiting for the send gate is halted.
+: HALTED-SENDER? ( ^remote -- bool ) {: r:^remote :}
+   r REMOTE-SENDERS @ begin dup NULL-PTR <> while
+      dup SENDER-TASK @ TASK:HALT-REQUESTED? if drop true exit then
+      SENDER-NEXT @
+   repeat drop false ;
 \ Runs body holding the send gate, which every task sending on the
 \ connection takes: frames stay whole and in order, and a halt cuts none
 \ but by losing the session (PUT-OUT). It is never taken under the gate.
-\ A task for which TASK:HALTED? holds counts in halted-waits until it holds
-\ the gate, so the sender ahead of it is cut (PUT-OUT) as it would be.
+\ The task is in senders from before it waits for the send gate until it
+\ holds it, so a halt that comes before or in that wait cuts the sender
+\ ahead of it (PUT-OUT). senders changes under the gate, taken alone or
+\ under the send gate, never the reverse, so neither waits on the other;
+\ nothing between the link and the unlink throws or serves a halt.
 : OUTGOING ( R ^remote [ R -- S ] -- S ) {: r:^remote body :}
-   TASK:HALTED? {: halted:bool :}
-   halted if 1 r REMOTE-HALTED-WAITS atomic-add drop then
+   r [: r LINK-SENDER ;] GUARDED
    r REMOTE-SEND-GATE span> drop CELL-VIEW
-   [: halted if -1 r REMOTE-HALTED-WAITS atomic-add drop then body execute ;]
-   GATE-HELD ;
+   [: r [: r UNLINK-SENDER ;] GUARDED body execute ;] GATE-HELD ;
 : C-GATED ( R ^cache [ R -- S ] -- S ) {: c:^cache body :}
    c CACHE-GATE span> drop CELL-VIEW body GATE-HELD ;
 
@@ -588,11 +614,11 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 \ connection), and a failed write loses it. After a slice that ends with
 \ no room in the socket, the server having freed none for SEND-SLICE-MS, a
 \ task for which TASK:HALTED? holds (its halt pending or unwinding, halts
-\ deferred or not), or any task while a halted one waits for the send gate
-\ (OUTGOING), loses the session, as a cut frame breaks the stream, so no
-\ frame, its own or one ahead of it, holds a halted task past
-\ SEND-SLICE-MS of a stalled server; a slice that moved some bytes is flow
-\ control, never cut.
+\ deferred or not), or any task while one in senders (OUTGOING) is halted,
+\ loses the session, as a cut frame breaks the stream, so no frame, its
+\ own or one ahead of it, holds a halted task past SEND-SLICE-MS of a
+\ stalled server; a slice that moved some bytes is flow control, never
+\ cut.
 : PUT-OUT ( n ^remote -- ) {: len:n r:^remote :}
    r REMOTE-STATE atomic@ C-LIVE <> if exit then
    0 begin {: sent:n :}
@@ -604,7 +630,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
                0 s" a halted task's send slice ended with no room in the socket, the server having freed none for SEND-SLICE-MS"
                r LOSE exit
             then
-            r REMOTE-HALTED-WAITS atomic@ 0<> if
+            r [: r HALTED-SENDER? ;] GUARDED if
                0 s" a halted task's frame waited behind a send slice that ended with no room in the socket, the server having freed none for SEND-SLICE-MS"
                r LOSE exit
             then sent ENDOF
@@ -4798,7 +4824,7 @@ private
    HEAP:ALLOCATOR ANSWER-CAP ALLOC:BYTES drop r REMOTE-IN !
    HEAP:ALLOCATOR PATH-CAP 2 * ALLOC:BYTES drop r REMOTE-NAMES !
    C-CONNECTING r REMOTE-STATE !  NULL-PTR r REMOTE-READER !
-   0 r REMOTE-READ-END !  0 r REMOTE-CLOSING !  0 r REMOTE-HALTED-WAITS !  r ;
+   0 r REMOTE-READ-END !  0 r REMOTE-CLOSING !  NULL-PTR r REMOTE-SENDERS !  r ;
 \ The record's connection, caches and cache directory closed and the
 \ record freed; nothing else holds them.
 : FREE-REMOTE ( ^remote -- ) {: r:^remote :}
