@@ -3,8 +3,9 @@
 \ a Scripting.FileSystemObject, then the tool spawned on manifests under
 \ TMPDIR naming members of scrrun.dll, ieframe.dll and a type library made
 \ there, IWebBrowser2.ClientToWindow's word called on a WebBrowser control
-\ and IProbeStep's Next and Bump and IProbeCell's Text words on com-object.f
-\ objects, Text's under tools/com-bind-spy.f's count. Windows only:
+\ and IProbeStep's Next and Bump, IProbeCell's Text and IProbeRecords'
+\ Records and Update words on com-object.f objects, Text's, Records' and
+\ Update's under tools/com-bind-spy.f's count. Windows only:
 \ run it with the Windows hb's --load from the tree's root with TMPDIR set;
 \ it needs COM, so it runs in no suite. Fails on: a vtable slot read
 \ from the wrong interface of the chain; a BSTR, bool or integer argument or
@@ -45,7 +46,16 @@
 \ the text and answered as the text the member left there, some, or none
 \ for a null BSTR, or not throwing E-COM when the member fails; a BSTR the
 \ member left in that cell, replacing the one it was given, not freed once
-\ the caller's arena is released, whether or not the member failed.
+\ the caller's arena is released, whether or not the member failed; an
+\ [out] array of records not answered none for a null array, or not as a
+\ vector of the records' structures holding each field as the native record
+\ held it, an integer of each width, enum, bool, R4, R8, DATE, BSTR, VARIANT,
+\ interface of a manifest interface or none and nested record each, a null
+\ BSTR none and a null interface null; an [in, out] record not taken from
+\ the caller's structure and copied back into it after a successful call,
+\ or copied back after a failed one; a BSTR, reference or VARIANT a record
+\ copy took not given back once its arena is released; a record's BSTR
+\ field not str without --bstr-option.
 \ COM's record words, on the probe library's ProbeRecord, fail it on: a
 \ record's BSTR, VARIANT, interface or nested record changed by >RECORDS
 \ then RECORDS>; a null array not answered none; an array of another
@@ -70,6 +80,7 @@ require src/lib/arena.f
 require src/lib/crypto/sha256.f
 require src/lib/engine-candidate.f
 require src/lib/ffi-abi.f
+require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/le.f
@@ -245,6 +256,7 @@ GUID: PROBE-LIBID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F40}
 GUID: PROBE-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F41}
 GUID: STEP-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F42}
 GUID: PROBE-CLSID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F43}
+GUID: RECORDS-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F44}
 GUID: INNER-GUID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F50}
 GUID: RECORD-GUID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F51}
 GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
@@ -405,8 +417,8 @@ GUID: MSCORLIB {BED7F4EA-1A96-11D2-8F08-00A0C9A6186D}
 \ interface IProbeCell : IUnknown. Get takes ProbeMode, whose And is
 \ written before the helpers' `and`; Compare scrrun's CompareMethod; Loop
 \ and Digit enums whose members Do and _1 no constant name can take; Text
-\ an [in, out] BSTR.
-: PROBE-IFACE ( ^ARENA:arena COM:unknown -- )
+\ an [in, out] BSTR. Answers its ITypeInfo.
+: PROBE-IFACE ( ^ARENA:arena COM:unknown -- COM:unknown )
    {: a:^ lib:COM:unknown :}
    a lib s" IProbeCell" PROBE-IID NEW-IFACE {: info:COM:unknown :}
    a info  a info lib s" ProbeMode" s" And" ENUM-REF  PROBE-GET
@@ -415,7 +427,8 @@ GUID: MSCORLIB {BED7F4EA-1A96-11D2-8F08-00A0C9A6186D}
    a info 2 s" Loop"  a info lib s" ProbeLoop" s" Do" ENUM-REF  PROBE-TAKES
    a info 3 s" Digit"  a info lib s" ProbeDigit" s" _1" ENUM-REF  PROBE-TAKES
    a info 4 PROBE-TEXT
-   a info LAY-OUT ;
+   a info LAY-OUT
+   a info TYPE-INFO-IID COM:QUERY ;
 
 \ A TYPEDESC of the VARTYPE, which a VT_PTR's points to.
 : POINTEE ( ^ARENA:arena n -- ^u8 )
@@ -482,17 +495,59 @@ GUID: MSCORLIB {BED7F4EA-1A96-11D2-8F08-00A0C9A6186D}
    a info LAY-OUT
    a info TYPE-INFO-IID COM:QUERY ;
 
+\ A TYPEDESC of the type `href` refers to, which a VT_PTR's points to.
+: REF-DESC ( ^ARENA:arena n -- ^u8 )
+   {: a:^ href:n :}
+   a 16 ZEROS {: d:^ :}
+   href d LE:U32!
+   COM:VT-USERDEFINED d 8 + LE:U16!
+   d ;
+
 \ struct ProbeRecord { BSTR Text; VARIANT Held; IUnknown* Object;
-\ ProbeInner Inner; }. A library keeps one spelling of a name, its first:
-\ a field named Value would read back as IProbeCell's parameter `value`.
-: RECORD-TYPE ( ^ARENA:arena COM:unknown -- )
-   {: a:^ lib:COM:unknown :}
+\ ProbeInner Inner; char Tiny; short Small; long Whole; ProbeTone Tone;
+\ VARIANT_BOOL Flag; float Ratio; double Scale; DATE Stamp;
+\ IProbeCell* Peer; }, a field of each kind a binding maps; `cell` is
+\ IProbeCell's ITypeInfo. A library keeps one spelling of a name, its
+\ first: a field named Value would read back as IProbeCell's parameter
+\ `value`. Answers its ITypeInfo.
+: RECORD-TYPE ( ^ARENA:arena COM:unknown COM:unknown -- COM:unknown )
+   {: a:^ lib:COM:unknown cell:COM:unknown :}
    a lib s" ProbeRecord" RECORD-GUID NEW-RECORD {: info:COM:unknown :}
    a info 0 s" Text" 0 COM:VT-BSTR PROBE-FIELD
    a info 1 s" Held" 0 COM:VT-VARIANT PROBE-FIELD
    a info 2 s" Object" 0 COM:VT-UNKNOWN PROBE-FIELD
    a info  a lib INNER-TYPE REF {: inner:n :}
    a info 3 s" Inner" inner COM:VT-USERDEFINED PROBE-FIELD
+   a info 4 s" Tiny" 0 COM:VT-I1 PROBE-FIELD
+   a info 5 s" Small" 0 COM:VT-I2 PROBE-FIELD
+   a info 6 s" Whole" 0 COM:VT-I4 PROBE-FIELD
+   a info lib s" ProbeTone" s" Dark" ENUM-REF {: tone:n :}
+   a info 7 s" Tone" tone COM:VT-USERDEFINED PROBE-FIELD
+   a info 8 s" Flag" 0 COM:VT-BOOL PROBE-FIELD
+   a info 9 s" Ratio" 0 COM:VT-R4 PROBE-FIELD
+   a info 10 s" Scale" 0 COM:VT-R8 PROBE-FIELD
+   a info 11 s" Stamp" 0 COM:VT-DATE PROBE-FIELD
+   a  a info cell REF REF-DESC {: peer:^ :}
+   a info 12 s" Peer" peer FFI:>CELL COM:VT-PTR PROBE-FIELD
+   a info LAY-OUT
+   a info TYPE-INFO-IID COM:QUERY ;
+
+\ interface IProbeRecords : IUnknown { HRESULT Records([out]
+\ SAFEARRAY(ProbeRecord)* list); HRESULT Update([in, out] ProbeRecord*
+\ item); }, `rec` ProbeRecord's ITypeInfo.
+: RECORDS-IFACE ( ^ARENA:arena COM:unknown COM:unknown -- )
+   {: a:^ lib:COM:unknown rec:COM:unknown :}
+   a lib s" IProbeRecords" RECORDS-IID NEW-IFACE {: info:COM:unknown :}
+   a info rec REF {: href:n :}
+   a 16 ZEROS {: arr:^ :}
+   a href REF-DESC FFI:>CELL arr CELL-VIEW !
+   COM:VT-SAFEARRAY arr 8 + LE:U16!
+   a 32 ZEROS {: ps:^ :}
+   arr FFI:>CELL COM:VT-PTR FLAG-OUT ps ELEM!
+   a info 0 ps 1 a s" Records" s" list" s" " NAMES ADD-FUNC
+   a 32 ZEROS {: qs:^ :}
+   a href REF-DESC FFI:>CELL COM:VT-PTR FLAG-IN FLAG-OUT or qs ELEM!
+   a info 1 qs 1 a s" Update" s" item" s" " NAMES ADD-FUNC
    a info LAY-OUT ;
 
 \ Names the library ComBindProbe, makes its types and saves it.
@@ -501,10 +556,10 @@ GUID: MSCORLIB {BED7F4EA-1A96-11D2-8F08-00A0C9A6186D}
    a lib LIB-NAME-SLOT 1 COM:METHOD a s" ComBindProbe" COM:>BSTR COM:PASS
    COM:DONE
    a lib LIB-GUID-SLOT 1 COM:METHOD PROBE-LIBID FFI:>CELL COM:PASS COM:DONE
-   a lib PROBE-IFACE
+   a lib PROBE-IFACE {: cell:COM:unknown :}
    a lib STEP-IFACE
    a lib PROBE-COCLASS
-   a lib RECORD-TYPE
+   a lib  a lib cell RECORD-TYPE  RECORDS-IFACE
    a lib SAVE-SLOT 0 COM:METHOD COM:DONE ;
 
 \ Writes the probe type library under TMPDIR; a failing HRESULT fails the
@@ -1260,6 +1315,229 @@ CAST: N>ARRAY ( n -- COM:array )
    v s\"    s\" revoke \" type COM-BIND-SPY:REVOKE FMT:INT$ type cr ;" LINE+
    v PROGRAM-END ;
 
+\ A line of the program: the offset of the type's field of the name as the
+\ constant AT-NAME.
+: OFFSET-LINE ( ^VEC:vector<u8> ^COM:type str -- )
+   {: v:^ t:^ name:str :}
+   t name OFFSET-OF FMT:INT$ v VEC:APPEND
+   s"  constant AT-" v VEC:APPEND  v name LINE+ ;
+
+\ The program's lines naming ProbeRecord's size, RECORD-SIZE, its and
+\ ProbeInner's fields' offsets, and the probe library's path, PROBE$.
+: LAYOUT-LINES ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: a:^ v:^ :}
+   a a PROBE-PATH COM:LOAD-TYPELIB {: lib:COM:unknown :}
+   a  a lib s" ProbeRecord" COM:FIND-TYPE drop  COM:READ-TYPE {: t:^ :}
+   a  a lib s" ProbeInner" COM:FIND-TYPE drop  COM:READ-TYPE {: u:^ :}
+   t COM-TYPE:SIZE @ FMT:INT$ v VEC:APPEND  v s"  constant RECORD-SIZE" LINE+
+   v t s" Text" OFFSET-LINE  v t s" Held" OFFSET-LINE
+   v t s" Object" OFFSET-LINE  v t s" Inner" OFFSET-LINE
+   v t s" Tiny" OFFSET-LINE  v t s" Small" OFFSET-LINE
+   v t s" Whole" OFFSET-LINE  v t s" Tone" OFFSET-LINE
+   v t s" Flag" OFFSET-LINE  v t s" Ratio" OFFSET-LINE
+   v t s" Scale" OFFSET-LINE  v t s" Stamp" OFFSET-LINE
+   v t s" Peer" OFFSET-LINE
+   v u s" Number" OFFSET-LINE  v u s" Note" OFFSET-LINE
+   s\" : PROBE$ ( -- str ) s\" " v VEC:APPEND  a PROBE-PATH v VEC:APPEND
+   v s\" \" ;" LINE+ ;
+
+\ The IProbeRecords objects' lines, after CELL-OBJECT's and LAYOUT-LINES':
+\ Records, by the object's data, answers a null array (0) or one of a record
+\ holding text, a VARIANT of PEER, PEER as its interfaces, a nested record
+\ and a number of each kind, and a zeroed record (1); Update adds one to
+\ Whole, "+" to Text and Inner's Note, empties Held and nulls Object, then
+\ succeeds (1) or fails E_FAIL (2).
+: RECORDS-OBJECT ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   v s" require src/lib/adt/nullable.f" LINE+
+   v s" require src/lib/adt/option.f" LINE+
+   v s" require src/lib/com-typelib.f" LINE+
+   v s" require src/lib/float32.f" LINE+
+   v s" CAST: ARRAY>N ( COM:array -- n )" LINE+
+   v s" CAST: N>ARRAY ( n -- COM:array )" LINE+
+   v s" CAST: N>UNKNOWN ( n -- COM:unknown )" LINE+
+   v s" variable PEER" LINE+
+   v s" variable RI" LINE+
+   v s" create RECS-VTBL 5 cells allot" LINE+
+   v s" : PEER@ ( -- COM:unknown ) PEER @ N>UNKNOWN ;" LINE+
+   v s" : FILL-NATIVE ( ^n ^u8 ^COM:value -- )" LINE+
+   v s"    {: k:^ p:^ x:^ :}" LINE+
+   v s"    k @ 0<> if exit then" LINE+
+   v s\"    s\" text\" p AT-TEXT + COM:STR>FIELD" LINE+
+   v s"    x NULLABLE:SOME p AT-HELD + COM:VARIANT>FIELD" LINE+
+   v s"    PEER@ p AT-OBJECT + COM:UNKNOWN>FIELD" LINE+
+   v s"    5 p AT-INNER + AT-NUMBER + LE:U32!" LINE+
+   v s\"    s\" inner\" p AT-INNER + AT-NOTE + COM:STR>FIELD" LINE+
+   v s"    -5 >U8 p AT-TINY + c!" LINE+
+   v s"    -300 p AT-SMALL + LE:U16!" LINE+
+   v s"    70000 p AT-WHOLE + LE:U32!" LINE+
+   v s"    1 p AT-TONE + LE:U32!" LINE+
+   v s"    -1 p AT-FLAG + LE:U16!" LINE+
+   v s"    0.5 F32:NARROW p AT-RATIO + LE:U32!" LINE+
+   v s"    2.25 IEEE754:F64>BITS p AT-SCALE + LE:U64!" LINE+
+   v s"    45000.5 IEEE754:F64>BITS p AT-STAMP + LE:U64!" LINE+
+   v s"    PEER@ p AT-PEER + COM:UNKNOWN>FIELD ;" LINE+
+   v s" : MAKE-RECORDS ( ^ARENA:arena ^u8 -- )" LINE+
+   v s"    {: a:^ out:^ :}" LINE+
+   v s"    a COM:VARIANT {: x:^ :}" LINE+
+   v s"    PEER@ COM:VT-UNKNOWN x COM:UNKNOWN>VARIANT" LINE+
+   v s"    a ARENA:ALLOCATOR 2 [type] n VEC:NEW-N {: v:^ :}" LINE+
+   v s"    1 v 1 VEC:AT !" LINE+
+   v s"    a COM:ARRAY-SLOT {: slot:^ :}" LINE+
+   v s"    RI @ N>UNKNOWN v RECORD-SIZE [: x FILL-NATIVE ;] slot COM:>RECORDS" LINE+
+   v s"    slot @ ARRAY>N out LE:U64!" LINE+
+   v s"    0 N>ARRAY slot ! ;" LINE+
+   v s" : RECORDS-IMPL ( n ^u8 -- n )" LINE+
+   v s"    {: this:n out:^ :}" LINE+
+   v s"    0 out LE:U64!" LINE+
+   v s"    this COM:OBJECT-DATA @ 0= if 0 exit then" LINE+
+   v s"    [: out MAKE-RECORDS ;] ARENA:WITH" LINE+
+   v s"    0 ;" LINE+
+   v s" CALLBACK: ON-RECORDS ( n ^u8 -- u32 ) $8000FFFF FALLBACK ;CALLBACK" LINE+
+   v s" ' RECORDS-IMPL ON-RECORDS-BODY !" LINE+
+   v s" : BUMP-RECORD ( ^ARENA:arena ^u8 -- )" LINE+
+   v s"    {: w:^ p:^ :}" LINE+
+   v s"    p AT-WHOLE + LE:S32@ 1+ p AT-WHOLE + LE:U32!" LINE+
+   v s"    w p AT-TEXT + PLUS" LINE+
+   v s"    w p AT-INNER + AT-NOTE + PLUS" LINE+
+   v s"    p AT-HELD + COM:CLEAR-VARIANT-FIELD" LINE+
+   v s"    p AT-OBJECT + COM:RELEASE-UNKNOWN-FIELD ;" LINE+
+   v s" : UPDATE-IMPL ( n ^u8 -- n )" LINE+
+   v s"    {: this:n p:^ :}" LINE+
+   v s"    [: p BUMP-RECORD ;] ARENA:WITH" LINE+
+   v s"    this COM:OBJECT-DATA @ 2 = if $80004005 else 0 then ;" LINE+
+   v s" CALLBACK: ON-UPDATE ( n ^u8 -- u32 ) $8000FFFF FALLBACK ;CALLBACK" LINE+
+   v s" ' UPDATE-IMPL ON-UPDATE-BODY !" LINE+
+   v s" : RECS-OBJ ( ^ARENA:arena n -- SCRIPTING:probe-records )" LINE+
+   v s"    {: a:^ mode:n :}" LINE+
+   v s"    a RECS-VTBL BYTE-VIEW SCRIPTING:PROBE-RECORDS-IID 1 COM:OBJECT {: u:COM:unknown :}" LINE+
+   v s"    mode u UNKNOWN>N COM:OBJECT-DATA !" LINE+
+   v s"    a u SCRIPTING:>PROBE-RECORDS ;" LINE+ ;
+
+\ The lines calling the Records and Update words of the file the program
+\ includes, each in an arena of its own: printing the records Records
+\ answers, or none, and the record Update was given, after E-COM and its
+\ HRESULT for a failure; then the spy's live blocks and PEER's references
+\ against their start once that arena is released.
+: RECORDS-CALLER ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   v s" : PEER-REFS ( ^ARENA:arena -- n )" LINE+
+   v s"    {: a:^ :}" LINE+
+   v s"    a PEER@ 8 0 COM:METHOD COM:DONE-N drop" LINE+
+   v s"    a PEER@ 16 0 COM:METHOD COM:DONE-N ;" LINE+
+   v s" : INT. ( n -- ) FMT:INT$ type space ;" LINE+
+   v s" : REAL. ( r -- ) 2 FMT:F.N space ;" LINE+
+   v s" : OPT. ( option<str> -- )" LINE+
+   v s"    MATCH option" LINE+
+   v s\"       none OF s\" none \" type ENDOF" LINE+
+   v s"       some OF type space ENDOF" LINE+
+   v s"    ;MATCH ;" LINE+
+   v s" : OBJ. ( COM:unknown -- )" LINE+
+   v s"    {: u:COM:unknown :}" LINE+
+   v s\"    u COM:NULL? if s\" null \" type exit then" LINE+
+   v s\"    u COM:IDENTITY PEER@ COM:IDENTITY = if s\" peer \" else s\" other \" then type ;" LINE+
+   v s" : HELD. ( ^ARENA:arena nullable<COM:value> -- )" LINE+
+   v s"    {: a:^ h:nullable<COM:value> :}" LINE+
+   v s"    h MATCH nullable" LINE+
+   v s\"       none OF s\" none \" type ENDOF" LINE+
+   v s"       some OF {: x:^ :} a x COM:VARIANT>UNKNOWN OBJ. ENDOF" LINE+
+   v s"    ;MATCH ;" LINE+
+   v s" : SHOW-RECORD ( ^ARENA:arena ^SCRIPTING:probe-record -- )" LINE+
+   v s"    {: a:^ r:^ :}" LINE+
+   v s"    r SCRIPTING-PROBE--RECORD:TINY @ INT." LINE+
+   v s"    r SCRIPTING-PROBE--RECORD:SMALL @ INT." LINE+
+   v s"    r SCRIPTING-PROBE--RECORD:WHOLE @ INT." LINE+
+   v s"    r SCRIPTING-PROBE--RECORD:TONE @ INT." LINE+
+   v s\"    r SCRIPTING-PROBE--RECORD:FLAG @ if s\" T \" else s\" F \" then type" LINE+
+   v s"    r SCRIPTING-PROBE--RECORD:RATIO @ REAL." LINE+
+   v s"    r SCRIPTING-PROBE--RECORD:SCALE @ REAL." LINE+
+   v s"    r SCRIPTING-PROBE--RECORD:STAMP @ REAL." LINE+
+   v s"    r SCRIPTING-PROBE--RECORD:TEXT @ OPT." LINE+
+   v s"    a r SCRIPTING-PROBE--RECORD:HELD @ HELD." LINE+
+   v s"    r SCRIPTING-PROBE--RECORD:OBJECT @ OBJ." LINE+
+   v s"    r SCRIPTING-PROBE--RECORD:PEER @ SCRIPTING:PROBE-CELL>UNKNOWN OBJ." LINE+
+   v s"    r SCRIPTING-PROBE--RECORD:INNER {: in:^ :}" LINE+
+   v s"    in SCRIPTING-PROBE--INNER:NUMBER @ INT." LINE+
+   v s"    in SCRIPTING-PROBE--INNER:NOTE @ OPT. ;" LINE+
+   v s" ARENA RECS SCRIPTING:probe-record" LINE+
+   v s" : FILL-RECORD ( ^ARENA:arena ^SCRIPTING:probe-record -- )" LINE+
+   v s"    {: a:^ r:^ :}" LINE+
+   v s"    -7 r SCRIPTING-PROBE--RECORD:TINY !" LINE+
+   v s"    1234 r SCRIPTING-PROBE--RECORD:SMALL !" LINE+
+   v s"    41 r SCRIPTING-PROBE--RECORD:WHOLE !" LINE+
+   v s"    1 r SCRIPTING-PROBE--RECORD:TONE !" LINE+
+   v s"    true r SCRIPTING-PROBE--RECORD:FLAG !" LINE+
+   v s"    1.5 r SCRIPTING-PROBE--RECORD:RATIO !" LINE+
+   v s"    -2.5 r SCRIPTING-PROBE--RECORD:SCALE !" LINE+
+   v s"    45001.25 r SCRIPTING-PROBE--RECORD:STAMP !" LINE+
+   v s\"    s\" in\" OPTION:SOME r SCRIPTING-PROBE--RECORD:TEXT !" LINE+
+   v s"    a COM:VARIANT {: x:^ :}" LINE+
+   v s"    PEER@ COM:VT-UNKNOWN x COM:UNKNOWN>VARIANT" LINE+
+   v s"    x NULLABLE:SOME r SCRIPTING-PROBE--RECORD:HELD !" LINE+
+   v s"    PEER@ r SCRIPTING-PROBE--RECORD:OBJECT !" LINE+
+   v s"    a PEER@ SCRIPTING:>PROBE-CELL r SCRIPTING-PROBE--RECORD:PEER !" LINE+
+   v s"    r SCRIPTING-PROBE--RECORD:INNER {: in:^ :}" LINE+
+   v s"    3 in SCRIPTING-PROBE--INNER:NUMBER !" LINE+
+   v s\"    s\" note\" OPTION:SOME in SCRIPTING-PROBE--INNER:NOTE ! ;" LINE+
+   v s" : RECORDS-SCENE ( ^ARENA:arena n -- )" LINE+
+   v s"    {: a:^ mode:n :}" LINE+
+   v s"    a  a mode RECS-OBJ SCRIPTING:PROBE-RECORDS-RECORDS MATCH nullable" LINE+
+   v s\"       none OF s\" none \" type ENDOF" LINE+
+   v s"       some OF {: v:^ :}" LINE+
+   v s"          v VEC:COUNT INT." LINE+
+   v s\"          v VEC:COUNT 0 ?do a v i VEC:AT SHOW-RECORD s\" | \" type loop" LINE+
+   v s"       ENDOF" LINE+
+   v s"    ;MATCH ;" LINE+
+   v s" : UPDATE-SCENE ( ^ARENA:arena n -- )" LINE+
+   v s"    {: a:^ mode:n :}" LINE+
+   v s"    a RECS-NEW {: r:^ :}" LINE+
+   v s"    a r FILL-RECORD" LINE+
+   v s"    [: a  a mode RECS-OBJ  r SCRIPTING:PROBE-RECORDS-UPDATE ;] catch {: code:n :}" LINE+
+   v s"    code 0<> if" LINE+
+   v s\"       code COM:E-COM = if s\" E-COM \" else s\" no E-COM \" then type" LINE+
+   v s"       COM:FAILURE drop 8 FMT:HEX-WIDTH$ type space" LINE+
+   v s"    then" LINE+
+   v s"    a r SHOW-RECORD ;" LINE+
+   v s" : SCENE ( ^ARENA:arena n -- )" LINE+
+   v s"    {: a:^ k:n :}" LINE+
+   v s"    k 2 < if a k RECORDS-SCENE else a k 1- UPDATE-SCENE then ;" LINE+
+   v s" : COUNTED ( ^ARENA:arena n -- )" LINE+
+   v s"    {: a:^ k:n :}" LINE+
+   v s"    COM-BIND-SPY:LIVE @ {: start:n :}" LINE+
+   v s"    a PEER-REFS {: refs:n :}" LINE+
+   v s"    [: k SCENE ;] ARENA:WITH" LINE+
+   v s\"    s\" live \" type COM-BIND-SPY:LIVE @ start - FMT:INT$ type" LINE+
+   v s\"    s\" , refs \" type a PEER-REFS refs - FMT:INT$ type s\" ; \" type ;" LINE+
+   v s" : CALL-MEMBER ( ^ARENA:arena -- )" LINE+
+   v s"    {: a:^ :}" LINE+
+   v s"    CELL-VTBL BYTE-VIEW COM:UNKNOWN-ENTRIES" LINE+
+   v s"    ON-TEXT TASK:CALLER-CONTEXT FFI-CB:ENTRY CELL-VTBL 7 cells + !" LINE+
+   v s"    RECS-VTBL BYTE-VIEW COM:UNKNOWN-ENTRIES" LINE+
+   v s"    ON-RECORDS TASK:CALLER-CONTEXT FFI-CB:ENTRY RECS-VTBL 3 cells + !" LINE+
+   v s"    ON-UPDATE TASK:CALLER-CONTEXT FFI-CB:ENTRY RECS-VTBL 4 cells + !" LINE+
+   v s"    a 0 CELL-OBJ SCRIPTING:PROBE-CELL>UNKNOWN UNKNOWN>N PEER !" LINE+
+   v s"    8 0 ?do a PEER@ COM:RETAIN drop loop" LINE+
+   v s"    a PROBE$ COM:LOAD-TYPELIB {: lib:COM:unknown :}" LINE+
+   v s\"    a lib s\" ProbeRecord\" COM:FIND-TYPE drop {: ti:COM:unknown :}" LINE+
+   v s"    a ti COM:RECORD-INFO UNKNOWN>N RI !" LINE+
+   v s\"    s\" spy \" type a COM-BIND-SPY:REGISTER FMT:INT$ type s\" ; \" type" LINE+
+   v s"    a 0 COUNTED a 1 COUNTED a 2 COUNTED a 3 COUNTED" LINE+
+   v s\"    s\" revoke \" type COM-BIND-SPY:REVOKE FMT:INT$ type cr ;" LINE+ ;
+
+\ A program printing, after the spy's registration's HRESULT, what
+\ RECORDS-CALLER prints for a null array, the records, an Update that
+\ succeeds and one that fails; then the spy's revocation's HRESULT.
+: RECORDS-CALLER$ ( ^ARENA:arena str -- str )
+   {: a:^ out:str :}
+   a out PROGRAM {: v:^ :}
+   v CELL-OBJECT
+   v s" require src/lib/ieee754.f" LINE+
+   v s" require src/lib/le.f" LINE+
+   a v LAYOUT-LINES
+   v RECORDS-OBJECT
+   v RECORDS-CALLER
+   v PROGRAM-END ;
+
 \ Binds the manifest's text from the library to `out`, stripping I, and
 \ checks the file holds `sig`.
 : BOUND ( CMD:command ^ARENA:arena str str str str -- CMD:command )
@@ -1390,6 +1668,33 @@ CAST: N>ARRAY ( n -- COM:array )
    s\" : PROBE-CELL-TEXT ( ^ARENA:arena probe-cell str -- str )\n   {: a:^ obj:probe-cell p1:str :}\n   a p1 BSTR-CELL {: c1:^ :}\n   a obj PROBE-CELL>UNKNOWN 56 1 COM:METHOD\n   c1 FFI:>CELL COM:PASS\n   PROBE-CELL-IID COM:DONE-OF\n   a c1 COM:FIELD>STR ;\n"
    WRITES
    a TEST-CELL-TEXT ;
+
+\ IProbeRecords' Records, an [out] array of ProbeRecord, and Update, an
+\ [in, out] ProbeRecord, bound with --bstr-option and called through
+\ RECORDS-CALLER$; without --bstr-option a record's BSTR field is str.
+: TEST-RECORD-MEMBERS ( CMD:command ^ARENA:arena -- CMD:command )
+   {: a:^ :}
+   a s" com-bind-case.members" TMP-PATH {: manifest:str :}
+   a s" com-bind-case.f" TMP-PATH {: out:str :}
+   s" without --bstr-option a record's BSTR field is str, and the file loads" T-LABEL
+   a a PROBE-PATH s\" IProbeRecords.Update\n" s" I"
+   s\" STRUCTURE probe-record DERIVE addr\n   FIELD text str\n" WRITES
+   manifest s\" IProbeCell.Text\nIProbeRecords.Records\nIProbeRecords.Update\n" FS:WRITE-ALL
+   a PROBE-PATH manifest s" I" out OPTION-RUN
+   s" the tool binds an [out] array of records and an [in, out] record" T-LABEL 0 T=
+   manifest FS:REMOVE-FILE
+   s" an [out] array of records is answered as a nullable vector of its structure" T-LABEL
+   a out FILE$
+   s" PROBE-RECORDS-RECORDS ( ^ARENA:arena probe-records -- nullable<VEC:vector<probe-record>> )"
+   STR:CONTAINS? TTRUE
+   s" an [in, out] record is taken as the caller's structure and not answered" T-LABEL
+   a out FILE$
+   s" PROBE-RECORDS-UPDATE ( ^ARENA:arena probe-records ^probe-record -- )"
+   STR:CONTAINS? TTRUE
+   s" Records answers none and each field of each record; Update writes the record back on success only; each BSTR and reference is given back" T-LABEL
+   a out  a out RECORDS-CALLER$
+   s" spy 0; none live 0, refs 0; 2 -5 -300 70000 1 T 0.50 2.25 45000.50 text peer peer peer 5 inner | 0 0 0 0 F 0.00 0.00 0.00 none none null null 0 none | live 0, refs 0; -7 1234 42 1 T 1.50 -2.50 45001.25 in+ none null peer 3 note+ live 0, refs 0; E-COM 80004005 -7 1234 41 1 T 1.50 -2.50 45001.25 in peer peer peer 3 note live 0, refs 0; revoke 0"
+   PRINTS ;
 
 \ IFileSystem stripped of IFile is the type `system`, and FileAttribute's
 \ System the constant SYSTEM.
@@ -1575,7 +1880,8 @@ CAST: N>ARRAY ( n -- COM:array )
 
 : TOOL ( ^ARENA:arena -- )
    {: a:^ :}
-   [: a TEST-FIXTURE a TEST-IN-OUT a TEST-VOUCHED a TEST-BSTR-OPTION
+   [: a TEST-FIXTURE a TEST-IN-OUT a TEST-RECORD-MEMBERS a TEST-VOUCHED
+      a TEST-BSTR-OPTION
       a TEST-REPEATS a TEST-PROBE
       a TEST-REJECTIONS a TEST-BREAKS a TEST-CAST a TEST-PACKAGE ;] CMD:WITH-COMMAND ;
 

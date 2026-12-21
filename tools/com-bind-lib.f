@@ -6,8 +6,9 @@
 \ to COM:unknown, STEM>UNKNOWN, and a public null pointer of its type,
 \ NULL-STEM, for an argument that names no object; each member a word per
 \ accessor, calling the vtable slot its FUNCDESC's oVft gives in the
-\ interface or the nearest base that declares it; the enums and records the
-\ signatures name get constants; each coclass its class ID, after the IIDs,
+\ interface or the nearest base that declares it; the enums the signatures
+\ name get constants, and the records they name, or a record's field does,
+\ structures; each coclass its class ID, after the IIDs,
 \ `GUID: NAME-CLSID` with the GUID of its own TYPEATTR, which
 \ COM:CREATE-INSTANCE takes with IUnknown's IID to create it as .NET's
 \ `new NameClass()` does. A line with no dot naming a type other than a
@@ -38,10 +39,26 @@
 \ str and answered as an [out] BSTR is: a new BSTR of the text crosses in a
 \ cell, and the word answers a copy of the text of the BSTR the member left
 \ there; the cell frees that BSTR, kept, replaced or null, when the arena is
-\ released, whether or not the call failed. A member
-\ whose signature holds a type no binding maps is rejected, and no file is
-\ written. Given --cast WORD FILE, each cast calls WORD in place of QUERY,
-\ with QUERY's arguments and then the interface's name in the library,
+\ released, whether or not the call failed. A record is a public STRUCTURE
+\ of its name, unstripped, with a FIELD per field of the library's: an
+\ integer or enum n, a VARIANT_BOOL bool, an R4, R8 or DATE r (a DATE the OLE
+\ date number), a BSTR as an answered BSTR is, a VARIANT nullable<COM:value>,
+\ none for VT_EMPTY, an interface pointer the manifest interface's type or
+\ else COM:unknown, a record that record's structure, embedded; any other
+\ field rejects the member. Private converters copy the fields between a
+\ native record, at the library's offsets, and its structure as .NET
+\ marshals them: a copy out takes no field's own BSTR, reference or VARIANT,
+\ a copy in gives the native record its own. An [out] SAFEARRAY of records is
+\ answered as nullable<VEC:vector<record>>, none for a null array, through
+\ COM:RECORDS>, and the file requires src/lib/vector.f. An [in, out] pointer
+\ to a record is taken as the caller's ^record and not answered: a zeroed
+\ native record, its fields given back when the arena is released, takes the
+\ caller's fields, and after a successful call the caller's record takes
+\ the native one's; a failed call leaves it untouched. A SAFEARRAY of records
+\ taken, [in] or [in, out], is rejected. A member whose signature holds a
+\ type no binding maps is rejected, and no file is written. Given --cast
+\ WORD FILE, each cast calls WORD in place of QUERY, with QUERY's arguments
+\ and then the interface's name in the library,
 \ ( ^ARENA:arena COM:unknown ^u8 str -- COM:unknown ), and the file requires
 \ FILE after its other requires. WORD, FILE and the --package NAME are each
 \ written as one token, so one empty or holding a byte Habu's reader ends a
@@ -98,9 +115,13 @@ private
 10 constant C-ENUM
 11 constant C-VARIANT-REF
 12 constant C-BYTES
+\ A SAFEARRAY of records; an [in, out] pointer to a record; a record field.
+13 constant C-RECORDS
+14 constant C-RECORD-REF
+15 constant C-RECORD
 
-\ The generated file's private helpers a member's code calls, in the order
-\ they are written; up to USE-ARRAY-AT each is one line.
+\ The generated file's private helpers a member's or converter's code calls,
+\ in the order they are written; up to USE-I2-FIELD each is one line.
 1 constant USE-UNKNOWN-N
 2 constant USE-ARRAY-N
 4 constant USE-PASS-BOOL
@@ -117,9 +138,15 @@ private
 8192 constant USE-R4-AT
 16384 constant USE-UNKNOWN-AT
 32768 constant USE-ARRAY-AT
-65536 constant USE-OUT-CELL
-131072 constant USE-COPY
-262144 constant USE-BSTR-CELL
+65536 constant USE-I1-FIELD
+131072 constant USE-I2-FIELD
+262144 constant USE-OUT-CELL
+524288 constant USE-COPY
+1048576 constant USE-BSTR-CELL
+2097152 constant USE-OPTION-FIELD
+4194304 constant USE-NATIVE-RECORD
+\ Not a helper: the file names VEC:vector, so requires src/lib/vector.f.
+8388608 constant USE-VECTOR
 
 \ The options given, a bit each.
 1 constant GIVEN-TYPELIB
@@ -161,10 +188,14 @@ STRUCTURE bind DERIVE addr
    FIELD from ^entry
 ;STRUCTURE
 
-\ An enum or record to write and the first line whose member names it.
+\ An enum or record to write and the first line whose member names it; a
+\ record's `into` is set when a member writes into it, which then gets
+\ converters into the native record, and `done` once it is ordered.
 STRUCTURE noted DERIVE addr
    FIELD name str
    FIELD from ^entry
+   FIELD into bool
+   FIELD done bool
 ;STRUCTURE
 
 \ A public name written: its bytes in the text and the line it is written for.
@@ -195,7 +226,9 @@ STRUCTURE job DERIVE addr
    FIELD binds ^VEC:vector<bind>
    FIELD enums ^VEC:vector<noted>
    FIELD records ^VEC:vector<noted>
+   FIELD ordered ^VEC:vector<n>
    FIELD names ^VEC:vector<named>
+   FIELD types ^VEC:vector<named>
    FIELD uses n
    FIELD text ^VEC:vector<u8>
 ;STRUCTURE
@@ -267,6 +300,24 @@ TYPED-VARIABLE JOB ^job
       JOB @ JOB-TEXT @ TEXT-COUNT 1- VEC:RESIZE-N
    then ;
 
+\ The name in kebab case, as +KEBAB writes it, copied into the arena.
+: KEBAB$ ( str bool -- str )
+   {: s:str up:bool :}
+   TEXT-COUNT {: at:n :}
+   s up +KEBAB
+   JOB @ JOB-TEXT @ VEC:BYTES at TEXT-COUNT at - STR:SLICE ARENA@ ARENA:COPY
+   JOB @ JOB-TEXT @ at VEC:RESIZE-N ;
+
+\ The text with each hyphen doubled, as a public family's words spell its
+\ package's and family's names.
+: +DOUBLED ( str -- )
+   {: s:str :}
+   s STR:LEN 0 ?do
+      s i BYTE-AT {: c:u8 :}
+      c +BYTE
+      c [char] - = if c +BYTE then
+   loop ;
+
 : STRIPPED ( str -- str )
    {: s:str :}
    JOB @ JOB-STRIP @ {: p:str :}
@@ -279,15 +330,22 @@ TYPED-VARIABLE JOB ^job
 
 : +STEM ( str -- ) STRIPPED true +KEBAB ;
 
-\ Runs q, which writes a public name, and records the name for the entry.
-: +NAMED ( ^entry [ -- ] -- )
-   {: e:^ q :}
+\ Runs q, which writes a name, and records the name for the entry in v.
+: +NAMED-IN ( ^entry [ -- ] ^VEC:vector<named> -- )
+   {: e:^ q v:^ :}
    TEXT-COUNT {: at:n :}
    q execute
-   JOB @ JOB-NAMES @ VEC:PUSH {: r:^ :}
+   v VEC:PUSH {: r:^ :}
    at r NAMED-START !
    TEXT-COUNT at - r NAMED-LEN !
    e r NAMED-FROM ! ;
+
+\ Runs q, which writes a public word's name, and records the name for the
+\ entry.
+: +NAMED ( ^entry [ -- ] -- ) JOB @ JOB-NAMES @ +NAMED-IN ;
+
+\ As +NAMED, for a type's name: Habu reads types apart from words.
+: +TYPE-NAMED ( ^entry [ -- ] -- ) JOB @ JOB-TYPES @ +NAMED-IN ;
 
 : USAGE ( -- )
    REJECTION:HELP
@@ -364,7 +422,7 @@ TYPED-VARIABLE JOB ^job
    ;MATCH ;
 
 : MAPPED-HELP ( -- )
-   s" the bindings map BSTR, the integer types, ERROR, BOOL, R8, R4, enums, interfaces, VARIANT and SAFEARRAY, and by reference, [in] or [in, out], only those but BSTR, interfaces and SAFEARRAY, and [in, out] BSTR; drop the member from the manifest"
+   s" the bindings map BSTR, the integer types, ERROR, BOOL, R8, R4, enums, interfaces, VARIANT and SAFEARRAY but one of records taken, and by reference, [in] or [in, out], only those but BSTR, interfaces and SAFEARRAY, and [in, out] BSTR and records; drop the member from the manifest"
    STOP-DATA ;
 
 : DIRECTION ( ^COM:param -- n ) COM-PARAM:FLAGS @ FLAG-IN FLAG-OUT or and ;
@@ -816,11 +874,20 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    in COM-DESC:NAME @ IFACE? if C-TYPED exit then
    C-UNKNOWN ;
 
+: RECORD? ( ^COM:desc -- bool ) COM:TKIND-RECORD USER-KIND? ;
+
+\ A SAFEARRAY whose elements are records.
+: RECORDS? ( ^COM:desc -- bool )
+   {: d:^ :}
+   d COM-DESC:VT @ COM:VT-SAFEARRAY <> if false exit then
+   d INNER-TYPE RECORD? ;
+
 \ How a value of the type crosses a call, C-NONE when no binding maps it.
 : CLASS ( ^COM:desc -- n )
    {: d:^ :}
    d COM-DESC:VT @ {: vt:n :}
    d POINTER? if d IFACE-CLASS exit then
+   d RECORDS? if C-RECORDS exit then
    d COM:TKIND-ENUM USER-KIND? if C-ENUM exit then
    vt INT-VT? if C-INT exit then
    vt case
@@ -856,18 +923,22 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    p CELLED? 0= if false exit then
    p COM-PARAM:DESC @ UNALIASED INNER-TYPE CLASS C-STR = ;
 
-\ A pointer taken crosses as CELLED?, as the caller's VARIANT, updated in
-\ place, or, [in] only, as the caller's bytes or an interface.
+\ A pointer taken crosses as CELLED?, as the caller's VARIANT or, [in, out],
+\ record, updated in place, or, [in] only, as the caller's bytes or an
+\ interface. A SAFEARRAY of records taken is not mapped.
 : IN-CLASS ( ^COM:param -- n )
    {: p:^ :}
    p COM-PARAM:DESC @ UNALIASED {: d:^ :}
    p CELLED? if d INNER-TYPE CLASS exit then
    d POINTER? if
       d INNER-TYPE COM-DESC:VT @ COM:VT-VARIANT = if C-VARIANT-REF exit then
+      p IN-OUT? d INNER-TYPE RECORD? and if C-RECORD-REF exit then
       p IN-OUT? if C-NONE exit then
       d INNER-TYPE CLASS CELL-CLASS? if C-BYTES exit then
    then
-   d CLASS ;
+   d CLASS {: c:n :}
+   c C-RECORDS = if C-NONE exit then
+   c ;
 
 : OUT-CLASS ( ^COM:desc -- n )
    UNALIASED {: d:^ :}
@@ -884,12 +955,14 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 \ An out-parameter, or an [in, out] number or BSTR, which is also taken.
 : ANSWERED? ( ^COM:param -- bool ) dup OUT? swap CELLED? or ;
 
+: RECORD-REF? ( ^COM:param -- bool ) PARAM-CLASS C-RECORD-REF = ;
+
 \ The type a value crosses as: the parameter's own, or an answered
-\ parameter's pointee.
+\ parameter's or an [in, out] record's pointee.
 : VALUE-DESC ( ^COM:param -- ^COM:desc )
    {: p:^ :}
    p COM-PARAM:DESC @ UNALIASED {: d:^ :}
-   p ANSWERED? if d INNER-TYPE exit then
+   p ANSWERED?  p RECORD-REF? or if d INNER-TYPE exit then
    d ;
 
 : SINK ( ^VEC:vector<noted> n -- )
@@ -936,17 +1009,77 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s KIND-IN-LIB d COM-DESC:KIND @ <> if e f i d REJECT-FOREIGN then
    s e v ADD-NOTED ;
 
+: USE ( n -- )
+   JOB @ JOB-USES {: u:^ :}
+   u @ or u ! ;
+
+: USES? ( n -- bool ) JOB @ JOB-USES @ and 0<> ;
+
+\ The library's type of the name, which the library declares.
+: TYPE-NAMED ( str -- ^COM:type )
+   {: s:str :}
+   ARENA@ JOB @ JOB-LIB @ s COM:FIND-TYPE drop {: ti:COM:unknown :}
+   ARENA@ ti COM:READ-TYPE ;
+
+\ How a record's field of the type is copied, C-NONE when no binding maps
+\ it: a DATE as an R8, the OLE date number.
+: FIELD-CLASS ( ^COM:desc -- n )
+   UNALIASED {: d:^ :}
+   d RECORD? if C-RECORD exit then
+   d COM-DESC:VT @ COM:VT-DATE = if C-R8 exit then
+   d CLASS {: c:n :}
+   c C-ARRAY =  c C-RECORDS = or if C-NONE exit then
+   c ;
+
+: FIELD-HELP ( -- )
+   s" the bindings map a record's integer, enum, BOOL, R4, R8, DATE, BSTR, VARIANT, interface and record fields; drop the member from the manifest"
+   STOP-DATA ;
+
+\ Rejects the member, whose parameter reaches record `r`'s field `x`, of a
+\ type no binding maps.
+: REJECT-FIELD ( ^entry str ^COM:var -- )
+   {: e:^ r:str x:^ :}
+   e ENTRY-OPEN
+   s" has a record field of a type no binding maps" REJECTION:EMIT-STR
+   s" field" REJECTION:NOTE
+   r REJECTION:EMIT-STR  s" ." REJECTION:EMIT-STR
+   x COM-VAR:NAME @ REJECTION:EMIT-STR
+   s" type" REJECTION:NOTE  x COM-VAR:DESC @ DESC-TEXT
+   FIELD-HELP ;
+
+\ The helper a field's reader calls, 0 for none.
+: FIELD-READER ( ^COM:desc -- n )
+   UNALIASED COM-DESC:VT @ case
+      COM:VT-I1 of USE-I1-FIELD endof
+      COM:VT-I2 of USE-I2-FIELD endof
+      0 swap
+   endcase ;
+
+\ Notes the record `d` parameter k reaches, then each record its fields
+\ hold; a field no binding maps rejects the member.
+: NOTE-RECORD ( ^entry ^COM:func n ^COM:desc -- )
+   {: e:^ f:^ k:n d:^ :}
+   JOB @ JOB-RECORDS @ {: v:^ :}
+   d COM-DESC:NAME @ {: s:str :}
+   s v NOTED? if exit then
+   e f k d v NOTE-TYPE
+   s TYPE-NAMED COM-TYPE:VARS @ {: vars:^ :}
+   vars VEC:COUNT 0 ?do
+      vars i VEC:AT {: x:^ :}
+      x COM-VAR:DESC @ {: t:^ :}
+      t FIELD-CLASS {: c:n :}
+      c C-NONE = if e s x REJECT-FIELD then
+      t FIELD-READER USE
+      c C-RECORD = if e f k t UNALIASED RECURSE then
+   loop ;
+
 \ The enum or record parameter i's value names, or its array's elements do.
 : NOTE-TYPES ( ^entry ^COM:func n ^COM:desc -- )
    {: e:^ f:^ i:n d:^ :}
    d UNALIASED {: t:^ :}
    t COM:TKIND-ENUM USER-KIND? if e f i t JOB @ JOB-ENUMS @ NOTE-TYPE then
-   t COM:TKIND-RECORD USER-KIND? if e f i t JOB @ JOB-RECORDS @ NOTE-TYPE then
+   t RECORD? if e f i t NOTE-RECORD then
    t COM-DESC:VT @ COM:VT-SAFEARRAY = if e f i t INNER-DESC RECURSE then ;
-
-: USE ( n -- )
-   JOB @ JOB-USES {: u:^ :}
-   u @ or u ! ;
 
 \ The helper reading an integer out-parameter's zeroed cell at its VARTYPE's
 \ width and sign.
@@ -977,6 +1110,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       C-UNKNOWN of USE-UNKNOWN-AT endof
       C-TYPED of USE-UNKNOWN-AT endof
       C-ARRAY of USE-ARRAY-AT endof
+      C-RECORDS of USE-ARRAY-AT endof
       0 swap
    endcase ;
 
@@ -985,13 +1119,15 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    p ANSWERED? if
       p BSTR-CELLED? if USE-BSTR-CELL USE exit then
       c C-STR = c CELL-CLASS? or if USE-OUT-CELL USE then
+      c C-RECORDS = if USE-VECTOR USE then
       p c READER USE
       exit
    then
    c C-BOOL = if USE-PASS-BOOL USE then
    c C-UNKNOWN = c C-TYPED = or if USE-UNKNOWN-N USE then
    c C-ARRAY = if USE-ARRAY-N USE then
-   c C-VARIANT = if USE-COPY USE then ;
+   c C-VARIANT = if USE-COPY USE then
+   c C-RECORD-REF = if USE-NATIVE-RECORD USE then ;
 
 : CHECK-PARAM ( ^entry ^COM:func n -- )
    {: e:^ f:^ i:n :}
@@ -1143,6 +1279,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s" require src/lib/float32.f" +LINE
    s" require src/lib/ieee754.f" +LINE
    s" require src/lib/le.f" +LINE
+   USE-VECTOR USES? if s" require src/lib/vector.f" +LINE then
    GIVEN-BSTR-OPTION GIVEN? if s" require src/lib/adt/option.f" +LINE then
    GIVEN-CAST GIVEN? if s" require " +$ JOB @ JOB-CAST-FILE @ +LINE then
    s" " +LINE
@@ -1188,7 +1325,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    f IFACE-FROM @ {: e:^ :}
    s" " +LINE
    s" NEWTYPE " +$ TEXT-COUNT {: at:n :}
-   s +TYPE-NAME e at REJECT-TYPE-NAME s" " +LINE
+   e [: s +TYPE-NAME ;] +TYPE-NAMED e at REJECT-TYPE-NAME s" " +LINE
    s" GUID: " +$ e [: s +STEM s" -IID" +$ ;] +NAMED s"  " +$
    f IFACE-TYPE @ COM-TYPE:GUID @ +GUID s" " +LINE ;
 
@@ -1239,8 +1376,6 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s"    dup COM:NULL? if 2drop NULL-" +$ s +STEM s"  exit then" +LINE
    s"    " +$ s +STEM s" -IID " +$ s +CASTER s" UNKNOWN>" +$ s +STEM s"  ;" +LINE ;
 
-: USES? ( n -- bool ) JOB @ JOB-USES @ and 0<> ;
-
 : HELPER-LINE ( n -- str )
    case
       USE-UNKNOWN-N of s" CAST: UNKNOWN>N ( COM:unknown -- n )" endof
@@ -1265,6 +1400,8 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       USE-R4-AT of s" : R4@ ( ^n -- r ) BYTE-VIEW LE:U32@ F32:WIDEN ;" endof
       USE-UNKNOWN-AT of s" : UNKNOWN@ ( ^COM:unknown -- COM:unknown ) @ ;" endof
       USE-ARRAY-AT of s" : ARRAY@ ( ^COM:array -- COM:array ) @ ;" endof
+      USE-I1-FIELD of s" : I1-FIELD@ ( ^u8 -- n ) c@ $80 xor $80 - ;" endof
+      USE-I2-FIELD of s" : I2-FIELD@ ( ^u8 -- n ) LE:U16@ $8000 xor $8000 - ;" endof
       s" " swap
    endcase ;
 
@@ -1272,7 +1409,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    HELPER-LINE [char] ( 2 STR:SPLIT-NEXT drop drop STR:TRIM ;
 
 : +LINES ( -- )
-   USE-ARRAY-AT 2 * 1 ?do
+   USE-I2-FIELD 2 * 1 ?do
       i USES? if i HELPER-LINE +LINE then
    i +loop ;
 
@@ -1306,6 +1443,28 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s"    0 c LE:U64!" +LINE
    s"    s c COM:STR>FIELD" +LINE
    s"    c ;" +LINE ;
+
+: +OPTION-FIELD ( -- )
+   USE-OPTION-FIELD USES? 0= if exit then
+   s" " +LINE
+   s" \ A new BSTR of the text into a zero field of a native record; none leaves" +LINE
+   s" \ it null." +LINE
+   s" : STR?>FIELD ( option<str> ^u8 -- )" +LINE
+   s"    {: s:option<str> p:^ :}" +LINE
+   s"    s MATCH option" +LINE
+   s"       none OF ENDOF" +LINE
+   s"       some OF p COM:STR>FIELD ENDOF" +LINE
+   s"    ;MATCH ;" +LINE ;
+
+: +NATIVE-RECORD ( -- )
+   USE-NATIVE-RECORD USES? 0= if exit then
+   s" " +LINE
+   s" \ A zeroed native record of n bytes for an [in, out] record, whose fields" +LINE
+   s" \ the quotation gives back when the arena is released." +LINE
+   s" : NATIVE-RECORD ( ^ARENA:arena n [ ^u8 -- ] -- ^u8 )" +LINE
+   s"    ARENA:ALLOC-DISPOSE {: p:^ len:n :}" +LINE
+   s"    0 >U8 p len SPAN:MAKE SPAN:FILL" +LINE
+   s"    p ;" +LINE ;
 
 \ The constant name no definition can take, and why.
 : UNDEFINABLE ( str -- )
@@ -1347,24 +1506,345 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       x COM-VAR:VALUE @ x COM-VAR:NAME @ s" " n NOTED-FROM @ +CONSTANT
    loop ;
 
-: +RECORD ( ^noted -- )
+\ A record's name as its structure's type: unstripped, lower case.
+: +RECORD-TYPE ( str -- ) false +KEBAB ;
+
+\ The name of the record's converter of the tail: `@` copies a native
+\ record's fields out, `!` into a zeroed one, `-CLEAR!` gives back what `!`
+\ gave. The tails hold bytes no enum constant or interface word does.
+: +CONVERTER ( str str -- ) swap true +KEBAB s" -RECORD" +$ +$ ;
+
+\ The accessor of the record's field: the package's and the record's names
+\ with each hyphen doubled, then the field's.
+: +ACCESSOR ( str ^COM:var -- )
+   {: r:str x:^ :}
+   JOB @ JOB-PACKAGE @ +DOUBLED s" -" +$
+   r true KEBAB$ +DOUBLED s" :" +$
+   x COM-VAR:NAME @ true +KEBAB ;
+
+\ The address of a field `off` bytes into the native record at `p`.
+: +AT ( n -- )
+   {: off:n :}
+   s" p" +$
+   off 0<> if s"  " +$ off +N s"  +" +$ then ;
+
+: FIELD-DESC ( ^COM:var -- ^COM:desc ) COM-VAR:DESC @ UNALIASED ;
+
+\ The FIELD's type, as the field class maps it.
+: +FIELD-TYPE ( ^COM:desc n -- )
+   {: d:^ c:n :}
+   c case
+      C-INT of s" n" +$ endof
+      C-ENUM of s" n" +$ endof
+      C-BOOL of s" bool" +$ endof
+      C-R8 of s" r" +$ endof
+      C-R4 of s" r" +$ endof
+      C-STR of GIVEN-BSTR-OPTION GIVEN? if s" option<str>" else s" str" then +$ endof
+      C-VARIANT of s" nullable<COM:value>" +$ endof
+      C-UNKNOWN of s" COM:unknown" +$ endof
+      C-TYPED of d INNER-TYPE COM-DESC:NAME @ +TYPE-NAME endof
+      C-RECORD of d COM-DESC:NAME @ +RECORD-TYPE endof
+   endcase ;
+
+\ The field names a STRUCTURE ... DERIVE addr rejects: a declaration word or
+\ a word a declaration generates (E-PF-NAME, E-BAD-DECLARATION). The checker
+\ keeps the list private, so it is spelt here.
+: RESERVED-FIELD? ( str -- bool )
+   {: s:str :}
+   s s" variant" STR:=  s s" newtype" STR:= or  s s" sumtype" STR:= or
+   s s" enum" STR:= or  s s" field" STR:= or  s s" buffer" STR:= or
+   s s" policy" STR:= or  s s" derive" STR:= or  s s" scratch-only" STR:= or
+   s s" make" STR:= or  s s" unmake" STR:= or  s s" tag" STR:= or
+   s s" eq" STR:= or  s s" hash" STR:= or  s s" order" STR:= or
+   s s" encode" STR:= or  s s" decode" STR:= or  s s" at" STR:= or
+   s s" bytes" STR:= or  s s" cells" STR:= or ;
+
+: FIELD-NAME-HELP ( -- )
+   s" the bindings name a structure and its fields after the record's; drop the member from the manifest"
+   STOP-DATA ;
+
+\ Rejects record `r`'s field `x`, whose name `s` no FIELD can take.
+: REJECT-FIELD-NAME ( ^entry str ^COM:var str -- )
+   {: e:^ r:str x:^ s:str :}
+   e ENTRY-OPEN
+   s" writes record field `" REJECTION:EMIT-STR  r REJECTION:EMIT-STR
+   s" ." REJECTION:EMIT-STR  x COM-VAR:NAME @ REJECTION:EMIT-STR
+   s" ` as " REJECTION:EMIT-STR
+   s RESERVED-FIELD? if
+      s" `" REJECTION:EMIT-STR  s REJECTION:EMIT-STR
+      s" `, a field name STRUCTURE reserves" REJECTION:EMIT-STR
+   else
+      s UNDEFINABLE
+   then
+   FIELD-NAME-HELP ;
+
+\ Rejects record `r`'s field `at`, whose name Habu reads as field
+\ `first`'s.
+: REJECT-FIELD-REPEAT ( ^entry str ^VEC:vector<COM:var> n n -- )
+   {: e:^ r:str v:^ at:n first:n :}
+   e ENTRY-OPEN
+   s" writes record field `" REJECTION:EMIT-STR  r REJECTION:EMIT-STR
+   s" ." REJECTION:EMIT-STR  v at VEC:AT COM-VAR:NAME @ REJECTION:EMIT-STR
+   s" `, a name Habu reads as field `" REJECTION:EMIT-STR
+   v first VEC:AT COM-VAR:NAME @ REJECTION:EMIT-STR  s" `" REJECTION:EMIT-STR
+   FIELD-NAME-HELP ;
+
+\ Rejects record `r`'s field k when no FIELD can take its name, or Habu
+\ reads it as an earlier field's.
+: CHECK-FIELD-NAME ( ^entry str ^VEC:vector<COM:var> n -- )
+   {: e:^ r:str v:^ k:n :}
+   v k VEC:AT {: x:^ :}
+   x COM-VAR:NAME @ false KEBAB$ {: s:str :}
+   s STR:LEN 0=  s CHECKER-RESOLVE:DEF-NAME-BAD? or  s RESERVED-FIELD? or if
+      e r x s REJECT-FIELD-NAME
+   then
+   k 0 ?do
+      v i VEC:AT COM-VAR:NAME @ false KEBAB$ s STR:=CI if
+         e r v k i REJECT-FIELD-REPEAT
+      then
+   loop ;
+
+\ Rejects record `r`, written as a type from `at`, when Habu cannot declare
+\ it.
+: REJECT-RECORD-NAME ( ^entry str n -- )
+   {: e:^ r:str at:n :}
+   at WRITTEN {: s:str :}
+   s DECLARABLE? if exit then
+   e ENTRY-OPEN
+   s" writes record `" REJECTION:EMIT-STR  r REJECTION:EMIT-STR
+   s" ` as " REJECTION:EMIT-STR  s STRIPS-TO
+   FIELD-NAME-HELP ;
+
+: RECORD-FIELDS ( ^noted -- ^VEC:vector<COM:var> )
+   NOTED-NAME @ TYPE-NAMED COM-TYPE:VARS @ ;
+
+\ The record's public structure.
+: +STRUCT ( ^noted -- )
    {: n:^ :}
    n NOTED-NAME @ {: s:str :}
    n NOTED-FROM @ {: e:^ :}
-   ARENA@ JOB @ JOB-LIB @ s COM:FIND-TYPE drop {: ti:COM:unknown :}
-   ARENA@ ti COM:READ-TYPE {: t:^ :}
-   t COM-TYPE:VARS @ {: v:^ :}
+   n RECORD-FIELDS {: v:^ :}
    s" " +LINE
    s" \ record " +$ s +LINE
-   t COM-TYPE:SIZE @ s s" Size" e +CONSTANT
+   s" STRUCTURE " +$ TEXT-COUNT {: at:n :}
+   e [: s +RECORD-TYPE ;] +TYPE-NAMED
+   e s at REJECT-RECORD-NAME
+   s"  DERIVE addr" +LINE
    v VEC:COUNT 0 ?do
+      e s v i CHECK-FIELD-NAME
       v i VEC:AT {: x:^ :}
-      x COM-VAR:OFFSET @ s x COM-VAR:NAME @ e +CONSTANT
-   loop ;
+      x FIELD-DESC {: d:^ :}
+      s"    FIELD " +$ x COM-VAR:NAME @ false +KEBAB s"  " +$
+      d d FIELD-CLASS +FIELD-TYPE s" " +LINE
+   loop
+   s" ;STRUCTURE" +LINE ;
+
+\ The bytes an integer field of the VARTYPE takes.
+: INT-WIDTH ( n -- n )
+   case
+      COM:VT-I1 of 1 endof
+      COM:VT-UI1 of 1 endof
+      COM:VT-I2 of 2 endof
+      COM:VT-UI2 of 2 endof
+      COM:VT-I8 of 8 endof
+      COM:VT-UI8 of 8 endof
+      4 swap
+   endcase ;
+
+\ The word reading an integer field of the VARTYPE at its width and sign.
+: INT-FIELD@ ( n -- str )
+   case
+      COM:VT-I1 of s" I1-FIELD@" endof
+      COM:VT-UI1 of s" c@" endof
+      COM:VT-I2 of s" I2-FIELD@" endof
+      COM:VT-UI2 of s" LE:U16@" endof
+      COM:VT-I4 of s" LE:S32@" endof
+      COM:VT-INT of s" LE:S32@" endof
+      COM:VT-I8 of s" LE:U64@" endof
+      COM:VT-UI8 of s" LE:U64@" endof
+      s" LE:U32@" swap
+   endcase ;
+
+\ The word writing an integer field of the VARTYPE, preceded by a blank.
+: +INT-FIELD! ( n -- )
+   INT-WIDTH case
+      1 of s"  c!" endof
+      2 of s"  LE:U16!" endof
+      8 of s"  LE:U64!" endof
+      s"  LE:U32!" swap
+   endcase +$ ;
+
+\ The copy of record `r`'s field `x` out of the native record into the
+\ structure: text, a reference and a VARIANT are the arena's own.
+: +READ-FIELD ( str ^COM:var -- )
+   {: r:str x:^ :}
+   x FIELD-DESC {: d:^ :}
+   x COM-VAR:OFFSET @ {: off:n :}
+   d FIELD-CLASS {: c:n :}
+   +IN
+   c C-RECORD = if
+      s" a " +$ off +AT s"  x " +$ r x +ACCESSOR s"  " +$
+      d COM-DESC:NAME @ s" @" +CONVERTER exit
+   then
+   c case
+      C-STR of
+         s" a " +$ off +AT
+         GIVEN-BSTR-OPTION GIVEN? if s"  COM:FIELD>STR?" else s"  COM:FIELD>STR" then +$
+      endof
+      C-VARIANT of s" a " +$ off +AT s"  COM:FIELD>VARIANT" +$ endof
+      C-UNKNOWN of s" a " +$ off +AT s"  COM:FIELD>UNKNOWN" +$ endof
+      C-TYPED of
+         s" a " +$ off +AT s"  COM:FIELD>UNKNOWN UNKNOWN>" +$
+         d INNER-TYPE COM-DESC:NAME @ +STEM
+      endof
+      C-BOOL of off +AT s"  LE:U16@ 0<>" +$ endof
+      C-R8 of off +AT s"  LE:U64@ IEEE754:BITS>F64" +$ endof
+      C-R4 of off +AT s"  LE:U32@ F32:WIDEN" +$ endof
+      C-ENUM of off +AT s"  LE:S32@" +$ endof
+      C-INT of off +AT s"  " +$ d COM-DESC:VT @ INT-FIELD@ +$ endof
+   endcase
+   s"  x " +$ r x +ACCESSOR s"  !" +$ ;
+
+\ The copy of record `r`'s field `x` out of the structure into the zeroed
+\ native record, which gets its own BSTR, reference and VARIANT.
+: +WRITE-FIELD ( str ^COM:var -- )
+   {: r:str x:^ :}
+   x FIELD-DESC {: d:^ :}
+   x COM-VAR:OFFSET @ {: off:n :}
+   d FIELD-CLASS {: c:n :}
+   +IN s" x " +$ r x +ACCESSOR s"  " +$
+   c C-RECORD = if off +AT s"  " +$ d COM-DESC:NAME @ s" !" +CONVERTER exit then
+   s" @ " +$
+   c case
+      C-STR of
+         off +AT
+         GIVEN-BSTR-OPTION GIVEN? if s"  STR?>FIELD" else s"  COM:STR>FIELD" then +$
+      endof
+      C-VARIANT of off +AT s"  COM:VARIANT>FIELD" +$ endof
+      C-UNKNOWN of off +AT s"  COM:UNKNOWN>FIELD" +$ endof
+      C-TYPED of
+         d INNER-TYPE COM-DESC:NAME @ +STEM s" >UNKNOWN " +$
+         off +AT s"  COM:UNKNOWN>FIELD" +$
+      endof
+      C-BOOL of s" bool>n " +$ off +AT s"  LE:U16!" +$ endof
+      C-R8 of s" IEEE754:F64>BITS " +$ off +AT s"  LE:U64!" +$ endof
+      C-R4 of s" F32:NARROW " +$ off +AT s"  LE:U32!" +$ endof
+      C-ENUM of off +AT s"  LE:U32!" +$ endof
+      C-INT of
+         d COM-DESC:VT @ INT-WIDTH 1 = if s" >U8 " +$ then
+         off +AT d COM-DESC:VT @ +INT-FIELD!
+      endof
+   endcase ;
+
+\ The giving back of the BSTR, reference or VARIANT +WRITE-FIELD gave a
+\ field, or of a nested record's.
+: +CLEAR-FIELD ( ^COM:var -- )
+   {: x:^ :}
+   x FIELD-DESC {: d:^ :}
+   x COM-VAR:OFFSET @ {: off:n :}
+   d FIELD-CLASS case
+      C-STR of +IN off +AT s"  COM:FREE-STR-FIELD" +$ endof
+      C-VARIANT of +IN off +AT s"  COM:CLEAR-VARIANT-FIELD" +$ endof
+      C-UNKNOWN of +IN off +AT s"  COM:RELEASE-UNKNOWN-FIELD" +$ endof
+      C-TYPED of +IN off +AT s"  COM:RELEASE-UNKNOWN-FIELD" +$ endof
+      C-RECORD of
+         +IN off +AT s"  " +$ d COM-DESC:NAME @ s" -CLEAR!" +CONVERTER
+      endof
+   endcase ;
+
+\ The record's converters: `@` always, `!` and `-CLEAR!` when a member
+\ writes into it.
+: +CONVERTERS ( ^noted -- )
+   {: n:^ :}
+   n NOTED-NAME @ {: s:str :}
+   n RECORD-FIELDS {: v:^ :}
+   s" " +LINE
+   s" : " +$ s s" @" +CONVERTER
+   s"  ( ^ARENA:arena ^u8 ^" +$ s +RECORD-TYPE s"  -- )" +$
+   +IN s" {: a:^ p:^ x:^ :}" +$
+   v VEC:COUNT 0 ?do s v i VEC:AT +READ-FIELD loop
+   s"  ;" +LINE
+   n NOTED-INTO @ 0= if exit then
+   s" " +LINE
+   s" : " +$ s s" !" +CONVERTER
+   s"  ( ^" +$ s +RECORD-TYPE s"  ^u8 -- )" +$
+   +IN s" {: x:^ p:^ :}" +$
+   v VEC:COUNT 0 ?do s v i VEC:AT +WRITE-FIELD loop
+   s"  ;" +LINE
+   s" " +LINE
+   s" : " +$ s s" -CLEAR!" +CONVERTER s"  ( ^u8 -- )" +$
+   +IN s" {: p:^ :}" +$
+   v VEC:COUNT 0 ?do v i VEC:AT +CLEAR-FIELD loop
+   s"  ;" +LINE ;
+
+: EACH-ORDERED ( [ ^noted -- ] -- )
+   {: q :}
+   JOB @ JOB-ORDERED @ {: o:^ :}
+   JOB @ JOB-RECORDS @ {: v:^ :}
+   o VEC:COUNT 0 ?do v o i VEC:AT @ VEC:AT q execute loop ;
+
+\ The records' structures, each after those it holds, then their private
+\ converters.
+: +RECORDS ( -- )
+   JOB @ JOB-RECORDS @ VEC:COUNT 0= if exit then
+   [: +STRUCT ;] EACH-ORDERED
+   s" " +LINE s" private" +LINE s" " +LINE
+   s" \ A record's `@` copies a native record's fields into its structure, taking" +LINE
+   s" \ none of the native record's own BSTRs, references or VARIANTs; `!` gives" +LINE
+   s" \ a zeroed native record its own copies, which `-CLEAR!` gives back." +LINE
+   [: +CONVERTERS ;] EACH-ORDERED
+   s" " +LINE s" public" +LINE ;
 
 : PARAM ( ^bind n -- ^COM:param ) swap BIND-FUNC @ COM-FUNC:PARAMS @ swap VEC:AT ;
 
 : PARAM-COUNT ( ^bind -- n ) BIND-FUNC @ COM-FUNC:PARAMS @ VEC:COUNT ;
+
+\ The index of the noted record of the name.
+: RECORD-AT ( str -- n )
+   {: s:str :}
+   JOB @ JOB-RECORDS @ {: v:^ :}
+   0 v VEC:COUNT 0 ?do
+      v i VEC:AT NOTED-NAME @ s STR:= if drop i then
+   loop ;
+
+\ Marks the record of the name, and each it holds, written into.
+: MARK-INTO ( str -- )
+   {: s:str :}
+   JOB @ JOB-RECORDS @ s RECORD-AT VEC:AT {: n:^ :}
+   n NOTED-INTO @ if exit then
+   true n NOTED-INTO !
+   n RECORD-FIELDS {: v:^ :}
+   v VEC:COUNT 0 ?do
+      v i VEC:AT FIELD-DESC {: d:^ :}
+      d FIELD-CLASS {: c:n :}
+      c C-STR =  GIVEN-BSTR-OPTION GIVEN? and if USE-OPTION-FIELD USE then
+      c C-RECORD = if d COM-DESC:NAME @ RECURSE then
+   loop ;
+
+\ Puts record k in the order after each record it holds.
+: ORDER-RECORD ( n -- )
+   {: k:n :}
+   JOB @ JOB-RECORDS @ k VEC:AT {: n:^ :}
+   n NOTED-DONE @ if exit then
+   true n NOTED-DONE !
+   n RECORD-FIELDS {: v:^ :}
+   v VEC:COUNT 0 ?do
+      v i VEC:AT FIELD-DESC {: d:^ :}
+      d RECORD? if d COM-DESC:NAME @ RECORD-AT RECURSE then
+   loop
+   k JOB @ JOB-ORDERED @ VEC:PUSH ! ;
+
+\ Marks the records the members write into and orders the records.
+: PLAN-RECORDS ( -- )
+   JOB @ JOB-BINDS @ {: bv:^ :}
+   bv VEC:COUNT 0 ?do
+      bv i VEC:AT {: b:^ :}
+      b PARAM-COUNT 0 ?do
+         b i PARAM {: p:^ :}
+         p RECORD-REF? if p VALUE-DESC COM-DESC:NAME @ MARK-INTO then
+      loop
+   loop
+   JOB @ JOB-RECORDS @ VEC:COUNT 0 ?do i ORDER-RECORD loop ;
 
 : +LOCAL ( n -- ) s" p" +$ 1+ +N ;
 
@@ -1388,6 +1868,11 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       C-VARIANT-REF of s" ^COM:value" +$ endof
       C-BYTES of s" ^u8" +$ endof
       C-ARRAY of s" COM:array" +$ endof
+      C-RECORDS of
+         s" nullable<VEC:vector<" +$
+         p VALUE-DESC INNER-TYPE COM-DESC:NAME @ +RECORD-TYPE s" >>" +$
+      endof
+      C-RECORD-REF of s" ^" +$ p VALUE-DESC COM-DESC:NAME @ +RECORD-TYPE endof
    endcase ;
 
 : PARAM-TOKEN ( ^COM:param bool -- )
@@ -1437,7 +1922,11 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       p OUT? 0= if
          s"  " +$ i +LOCAL s" :" +$
          p PARAM-CLASS {: c:n :}
-         c C-VARIANT = c C-VARIANT-REF = or if s" ^" +$ else p c false +TOKEN then
+         c C-VARIANT = c C-VARIANT-REF = or c C-RECORD-REF = or if
+            s" ^" +$
+         else
+            p c false +TOKEN
+         then
       then
    loop
    s"  :}" +$ ;
@@ -1470,9 +1959,20 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       C-TYPED of s" COM:OUT-SLOT" endof
       C-VARIANT of s" COM:VARIANT" endof
       C-ARRAY of s" COM:ARRAY-SLOT" endof
+      C-RECORDS of s" COM:ARRAY-SLOT" endof
       s" OUT-CELL" swap
    endcase +$
    s"  {: " +$ i +LOCAL s" :^ :}" +$ ;
+
+\ The zeroed native record an [in, out] record crosses in, its fields given
+\ back with the arena, then the caller's fields copied into it.
+: +RECORD-COPY ( ^COM:param n -- )
+   {: p:^ i:n :}
+   p VALUE-DESC COM-DESC:NAME @ {: s:str :}
+   +IN s" a " +$ s TYPE-NAMED COM-TYPE:SIZE @ +N
+   s"  [: " +$ s s" -CLEAR!" +CONVERTER s"  ;] NATIVE-RECORD {: " +$
+   i +CELL-LOCAL s" :^ :}" +$
+   +IN i +LOCAL s"  " +$ i +CELL-LOCAL s"  " +$ s s" !" +CONVERTER ;
 
 : +OUT-SLOTS ( ^bind -- )
    {: b:^ :}
@@ -1480,6 +1980,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       b i PARAM {: p:^ :}
       p OUT? if p i +OUT-SLOT then
       p CELLED? if p i +CELL then
+      p RECORD-REF? if p i +RECORD-COPY then
    loop ;
 
 : +METHOD ( ^bind -- )
@@ -1492,6 +1993,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    {: p:^ i:n :}
    +IN
    p PARAM-CLASS {: c:n :}
+   c C-RECORD-REF = if i +CELL-LOCAL s"  FFI:>CELL COM:PASS" +$ exit then
    c C-STR = if s" a " +$ i +LOCAL s"  COM:>BSTR COM:PASS" +$ exit then
    c C-VARIANT = if s" a " +$ i +LOCAL s"  VALUE-COPY COM:PASS" +$ exit then
    i +LOCAL
@@ -1528,6 +2030,13 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       exit
    then
    p PARAM-CLASS {: c:n :}
+   c C-RECORDS = if
+      p VALUE-DESC INNER-TYPE COM-DESC:NAME @ {: s:str :}
+      s" a " +$ i +LOCAL s"  ARRAY@ " +$ s TYPE-NAMED COM-TYPE:SIZE @ +N
+      s"  [type] " +$ s +RECORD-TYPE
+      s"  [: " +$ s s" @" +CONVERTER s"  ;] COM:RECORDS>" +$
+      exit
+   then
    c C-STR = if s" a " +$ then
    p CELLED? if i +CELL-LOCAL else i +LOCAL then
    p c READER {: r:n :}
@@ -1543,6 +2052,18 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    b PARAM-COUNT 0 ?do
       b i PARAM {: p:^ :}
       p ANSWERED?  p RETVAL? bool>n ret bool>n = and if p i +ANSWER then
+   loop ;
+
+\ The caller's [in, out] records take the native records' fields once the
+\ call succeeded.
+: +UPDATES ( ^bind -- )
+   {: b:^ :}
+   b PARAM-COUNT 0 ?do
+      b i PARAM {: p:^ :}
+      p RECORD-REF? if
+         +IN s" a " +$ i +CELL-LOCAL s"  " +$ i +LOCAL s"  " +$
+         p VALUE-DESC COM-DESC:NAME @ s" @" +CONVERTER
+      then
    loop ;
 
 : +COMMENT ( ^bind -- )
@@ -1563,6 +2084,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s"  " +$ b +SIGNATURE
    b +GROUP b +OUT-SLOTS b +METHOD b +PASSES
    +IN b BIND-IFACE @ +STEM s" -IID COM:DONE-OF" +$
+   b +UPDATES
    b true +ANSWERS b false +ANSWERS
    s"  ;" +LINE ;
 
@@ -1576,8 +2098,8 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 : +HELPERS ( -- )
    JOB @ JOB-USES @ 0= if exit then
    s" private" +LINE
-   USE-ARRAY-AT 2 * 1- USES? if s" " +LINE +LINES then
-   +OUT-CELL +COPY +BSTR-CELL
+   USE-I2-FIELD 2 * 1- USES? if s" " +LINE +LINES then
+   +OUT-CELL +COPY +BSTR-CELL +OPTION-FIELD +NATIVE-RECORD
    s" " +LINE ;
 
 : +BODY ( -- )
@@ -1598,8 +2120,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    [: +QUERY ;] EACH-IFACE
    j JOB-ENUMS @ {: ev:^ :}
    ev VEC:COUNT 0 ?do ev i VEC:AT +ENUM loop
-   j JOB-RECORDS @ {: rv:^ :}
-   rv VEC:COUNT 0 ?do rv i VEC:AT +RECORD loop
+   +RECORDS
    j JOB-BINDS @ {: bv:^ :}
    bv VEC:COUNT 0 ?do bv i VEC:AT +BIND loop
    s" " +LINE s" ;package" +LINE ;
@@ -1617,7 +2138,9 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    al 0 [type] bind VEC:NEW j JOB-BINDS !
    al 0 [type] noted VEC:NEW j JOB-ENUMS !
    al 0 [type] noted VEC:NEW j JOB-RECORDS !
+   al 0 [type] n VEC:NEW j JOB-ORDERED !
    al 0 [type] named VEC:NEW j JOB-NAMES !
+   al 0 [type] named VEC:NEW j JOB-TYPES !
    al VEC:NEW-BYTES j JOB-TEXT !
    j JOB ! ;
 
@@ -1641,19 +2164,22 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s" Habu names ignore case; drop one of the lines from the manifest or give another --strip"
    STOP-DATA ;
 
-\ Rejects the k-th name when an earlier one is the same in any case.
-: REPEAT-OF ( n -- )
-   {: k:n :}
-   JOB @ JOB-NAMES @ {: v:^ :}
+\ Rejects the k-th name of v when an earlier one is the same in any case.
+: REPEAT-OF ( ^VEC:vector<named> n -- )
+   {: v:^ k:n :}
    v k VEC:AT {: r:^ :}
    k 0 ?do
       v i VEC:AT {: q:^ :}
       q NAMED$ r NAMED$ STR:=CI if q r REJECT-REPEAT then
    loop ;
 
+: REPEATS ( ^VEC:vector<named> -- )
+   {: v:^ :}
+   v VEC:COUNT 0 ?do v i REPEAT-OF loop ;
+
 : CHECK-NAMES ( -- )
-   JOB @ JOB-NAMES @ {: v:^ :}
-   v VEC:COUNT 0 ?do i REPEAT-OF loop ;
+   JOB @ JOB-NAMES @ REPEATS
+   JOB @ JOB-TYPES @ REPEATS ;
 
 : RUN ( ^ARENA:arena -- )
    NEW-JOB
@@ -1663,6 +2189,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    OPEN-LIB
    ADD-TYPES
    BIND-ENTRIES
+   PLAN-RECORDS
    +BODY
    CHECK-NAMES
    JOB @ {: j:^ :}
