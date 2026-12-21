@@ -240,9 +240,6 @@ TYPED-VARIABLE GT-POOL-TABLE ^VEC:vector<^child>
 : GT-POOL-RED# ( -- n )
    GT-POOL-REDS-VEC VEC:COUNT ;
 
-: GT-POOL-RED-RESET ( -- )
-   GT-POOL-REDS-VEC 0 VEC:RESIZE ;
-
 \ ---- names -------------------------------------------------------------------
 
 \ Appends n's digits to the caller's buffer, as BUF-APPEND-C does.
@@ -331,12 +328,6 @@ TYPED-VARIABLE GT-POOL-TABLE ^VEC:vector<^child>
 : GT-POOL-SCRATCH$ ( ^child -- str ) {: c:^ :}
    c GT-POOL-TMP-PATH-AT GT-POOL-BYTES c CHILD:TMP-PATH-U @ >str ;
 
-\ The scratch directory this pool made for the child, empty when the
-\ caller chose the child's TMPDIR (GT-POOL-ENV-TMPDIR-OWN?) or the child retired.
-: GT-POOL-TMP$ ( idx -- str ) {: idx:idx :}
-   idx GT-POOL-FREE? if s" " exit then
-   idx GT-POOL-CHILD GT-POOL-SCRATCH$ ;
-
 : GT-POOL-SOCK-PATH-BUF ( ^child -- ^u8 )
    GT-POOL-SOCK-PATH-AT GT-POOL-BYTES ;
 
@@ -389,12 +380,6 @@ TYPED-VARIABLE GT-POOL-TABLE ^VEC:vector<^child>
    c CHILD:SCRATCH-CODE @ 0= if exit then
    c GT-POOL-SCRATCH$ c GT-POOL-DIR-LEFT.
    c CHILD:SOCK-MADE @ if c GT-POOL-SOCK$ c GT-POOL-DIR-LEFT. then ;
-
-\ A joined child's directories again, for a caller that found them left.
-: GT-POOL-CHILD-TMP-REMOVE ( idx -- ) {: idx:idx :}
-   idx GT-POOL-FREE? if exit then
-   idx GT-POOL-CHILD GT-POOL-DIRS-REMOVE
-   idx GT-POOL-CHILD GT-POOL-SCRATCH-NOTE ;
 
 \ The root this pool made; empty when it was given one or has made none yet.
 : GT-POOL-SOCK-ROOT$ ( -- str )

@@ -2,7 +2,7 @@
 \ 14.2+ (libharfbuzz and libharfbuzz-vector), in `package FONT`. FONT never
 \ searches for a font, replaces a missing glyph or splits a run. The font file
 \ and HarfBuzz version are inputs to the SVG bytes: pin both for byte-identical
-\ replay. Tests: test/font-native.f, test/font-image-subject.f. STORAGE CLASS.
+\ replay. Tests: test/font-native.f. STORAGE CLASS.
 \ TASK-LOCAL scratch slots; PROCESS-WIDE registries, which a build leaves out.
 require src/lib/error.f
 require src/lib/ffi-abi.f

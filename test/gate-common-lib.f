@@ -3,7 +3,6 @@
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/fs.f
-require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/spawn.f
 require src/lib/process-argv.f
@@ -261,12 +260,6 @@ variable GE-ARGV-U
    dup GE-ARGV+
    PROC-ARGV+ ;
 
-: GE-COPY! ( str ^u8 ^n -- ) {: s:str dst:^ up:^ :}
-   s STR:LEN 0 < if E-FS-PATH throw then
-   s STR:LEN PATH-CAP > if E-FS-PATH throw then
-   s STR:DATA dst s STR:LEN BYTE-COPY
-   s STR:LEN up ! ;
-
 : GE-HB-RESET ( -- )
    PROC-ARGV-ENV-RESET
    GE-ARGV-RESET ;
@@ -278,13 +271,6 @@ variable GE-ARGV-U
    GE-HB$ GE-SRC-BUF GE-SRC-U @ >str
    GE-RUN-STDIN
    label GE-EXPECT-OK
-   label GT-PROGRESS-PASS ;
-
-: GE-HB-RUN-STDIN-NZ ( str -- ) {: label:str :}
-   label GT-PROGRESS-RUN
-   GE-HB$ GE-SRC-BUF GE-SRC-U @ >str
-   GE-RUN-STDIN
-   label GE-EXPECT-NONZERO
    label GT-PROGRESS-PASS ;
 
 \ An in-process action's capture (src/lib/test/runner.f GT-CAPTURE-ACTION), stored
@@ -314,14 +300,3 @@ variable GE-ARGV-U
    GE-EVAL-CAPTURE
    label GE-EXPECT-OK
    label GT-PROGRESS-PASS ;
-
-: GE-BIN-HB? ( str -- bool )
-   s" bin/hb" STR:= ;
-
-: GE-REMOVE-BIN-OTHER ( str -- ) {: path:str :}
-   path FS:FILE? if
-      path GE-BIN-HB? 0= if path FS:REMOVE-FILE then
-   then ;
-
-: GE-CLEAN-BIN ( -- )
-   s" bin" [: GE-REMOVE-BIN-OTHER ;] FS:WALK-FILES ;

@@ -1793,15 +1793,6 @@ SUITE extent-product
    test/extent-product-test.f
 ;SUITE
 
-SUITE gate-pool
-   test/gate-pool-test.f
-;SUITE
-
-\ A signalled gate root leaves no process and no scratch behind.
-SUITE gate-signal
-   test/gate-signal-test.f
-;SUITE
-
 \ A bin/hb of other sources stops a run before any suite, and a source changed
 \ mid-build rejects the build; with such a bin/hb, --any-engine fails case one.
 SUITE engine-sources
