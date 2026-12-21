@@ -1,5 +1,8 @@
-\ The OS bridge copies only a complete canonical C string into caller storage.
+\ The OS bridge copies only a complete canonical C string into caller storage,
+\ and a failed OS-FILE:REALPATH answers its own errno through OS-FILE:ERRNO,
+\ not one an earlier failure left there.
 require src/lib/test/assert.f
+require src/lib/os-file.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 
@@ -51,7 +54,11 @@ variable ABSENT-N
    root s" absent.f" ABSENT FS:JOIN-PATH ABSENT-N !
    CLEAR
    ABSENT ABSENT-N @ >str FS:>PATHZ OUT 1+ PATH-CAP SPAN:MAKE realpath -1 T=
-   UNTOUCHED ;
+   UNTOUCHED
+   root FS:>PATHZ FS:O-WRONLY 0 OS-FILE:OPEN-ERRNO -1 T=
+   OS-FILE:ERRNO OS-FILE:ENOENT <> TTRUE
+   ABSENT ABSENT-N @ >str FS:>PATHZ OUT 1+ PATH-CAP SPAN:MAKE OS-FILE:REALPATH
+   -1 T=  OS-FILE:ERRNO OS-FILE:ENOENT T= ;
 
 
 public

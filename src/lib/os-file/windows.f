@@ -2075,7 +2075,10 @@ private
    n ;
 
 public
-: REALPATH ( ^u8 SPAN:span<u8> -- n ) realpath ;
+\ The realpath row's answer; a failure's errno also goes to ERRNO, where
+\ POSIX's row, a libc realpath call, leaves it.
+: REALPATH ( ^u8 SPAN:span<u8> -- n )
+   realpath data-base FS-ABI:ERRNO-OFF + @ LIBC ;
 
 \ GetTempPathW's directory, as WIDE-DIR answers it.
 : TEMP-DIR ( SPAN:span<u8> -- n ) SPAN:$ {: dst:str :}

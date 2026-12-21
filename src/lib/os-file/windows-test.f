@@ -20,9 +20,10 @@
 \ name of NAME-MAX letters or spaces not ENOENT from each path row, the
 \ open-rd, access, stat64, lstat64 and realpath rows, or one unit longer not
 \ ENAMETOOLONG from each, nor ENAMETOOLONG under a folder, ENOTDIR under a file
-\ and ENOENT under a missing folder, as Linux answers them; a link named 3
-\ spaces in the working directory, or 255 spaces in the scratch folder, not
-\ made, seen by FS:SYMLINK? and read back, the second a directory link to a
+\ and ENOENT under a missing folder, as Linux answers them; a missing path's
+\ REALPATH after an EACCES from OPEN-ERRNO not ENOENT in OS-FILE:ERRNO; a link
+\ named 3 spaces in the working directory, or 255 spaces in the scratch folder,
+\ not made, seen by FS:SYMLINK? and read back, the second a directory link to a
 \ folder; files named `a ` and `c.` not listed as given, or FS:EXISTS? not
 \ seeing `a ` or seeing `a`; a path ending in `..` not its parent; `a./b`
 \ made by FS:MAKE-DIRS not listed as `a.` holding `b`, or `a./b` and `c./.`
@@ -437,6 +438,16 @@ REAL-BYTES BUFFER: REAL-OUT
    path FS:>PATHZ REAL-OUT REAL-BYTES SPAN:MAKE OS-FILE:REALPATH -1 T=
    FS:ERRNO want T= ;
 
+\ A failed REALPATH answers its own errno through OS-FILE:ERRNO, as POSIX's
+\ does, not the one an earlier libc-named word left there.
+: TEST-REAL-CAUSE ( -- )
+   s" REALPATH of a missing file after an EACCES answers ENOENT in ERRNO"
+   T-LABEL
+   s" no-read" AT FS:>PATHZ FS:O-RDONLY 0 OS-FILE:OPEN-ERRNO -1 T=
+   OS-FILE:ERRNO OS-FILE:EACCES T=
+   s" absent" AT FS:>PATHZ REAL-OUT REAL-BYTES SPAN:MAKE OS-FILE:REALPATH -1 T=
+   OS-FILE:ERRNO OS-FILE:ENOENT T= ;
+
 \ A link to itself, which the prefix's open reaches only without its trailing
 \ separator: ELOOP, as Linux's walk answers.
 : LOOP-LONG ( -- )
@@ -727,6 +738,7 @@ EVIDENCE-BYTES BUFFER: EVIDENCE-BUF
 
 : TEST-RUN ( -- )
    TEST-MAKE TEST-PLAIN TEST-DENIED TEST-HELD TEST-OTHERS TEST-MISSING
+   TEST-REAL-CAUSE
    TEST-NT-LINK TEST-NEST TEST-FAR TEST-RELATIVE TEST-NAMES TEST-AS-GIVEN
    TEST-INNER TEST-NULL TEST-BUSY
    TEST-HELD-BUSY TEST-REMOVE-RELEASED TEST-REMOVE-HELD TEST-NOT-EMPTY ;
