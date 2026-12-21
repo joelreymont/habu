@@ -608,6 +608,13 @@ s" Variant" TFAM:FIELD-NAME-BAD? TTRUE
 s" width" TFAM:FIELD-NAME-BAD? TFALSE
 s" WIDTH" TFAM:FIELD-NAME-BAD? TFALSE
 
+\ TFAM:ADDR-FIELD-NAME-BAD? adds the tails DERIVE addr generates for any field.
+s" at" TFAM:ADDR-FIELD-NAME-BAD? TTRUE
+s" BYTES" TFAM:ADDR-FIELD-NAME-BAD? TTRUE
+s" cells" TFAM:ADDR-FIELD-NAME-BAD? TTRUE
+s" make" TFAM:ADDR-FIELD-NAME-BAD? TTRUE
+s" width" TFAM:ADDR-FIELD-NAME-BAD? TFALSE
+
 \ a terminator that never arrives anchors on the family.
 DECL-DIAG:PROSE
 s" STRUCTURE sdgnoend FIELD a n" TEST-EVAL:RC 70 T=

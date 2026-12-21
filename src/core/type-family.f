@@ -10,11 +10,12 @@
 \ i's size and 2*i+1 its alignment, and argument cells from the TFW frame at
 \ the same indices: a family that is no product takes its width in cells.
 
-\ TFAM's words are private except its error codes and FIELD-NAME-BAD?; an
-\ engine package takes one with `EXPORT TFAM:NAME`. The inner packages this
-\ file opens (TYPE-NAME, TYPE-FIELD, SCHEMA-REG) are top-level packages, not
-\ parts of TFAM, since a `package` inside an open one opens a part of it: each
-\ inner block closes TFAM, reopens it after, and EXPORTs what it calls.
+\ TFAM's words are private except its error codes, FIELD-NAME-BAD? and
+\ ADDR-FIELD-NAME-BAD?; an engine package takes one with `EXPORT TFAM:NAME`.
+\ The inner packages this file opens (TYPE-NAME, TYPE-FIELD, SCHEMA-REG) are
+\ top-level packages, not parts of TFAM, since a `package` inside an open one
+\ opens a part of it: each inner block closes TFAM, reopens it after, and
+\ EXPORTs what it calls.
 package TFAM
 private
 EXPORT SCHEMA-REG:SCH-APP
@@ -2441,6 +2442,20 @@ public
    s s" decode" STR:=CI ;
 private
 
+: TFAM-ADDR-FIXED-TAIL? ( str -- bool ) {: s:str :}   \ a fixed addr member tail
+   s s" at" STR:=CI IF RES-TRUE EXIT THEN
+   s s" bytes" STR:=CI IF RES-TRUE EXIT THEN
+   s s" cells" STR:=CI ;
+
+public
+
+\ Whether no field of a STRUCTURE that derives addr may be named s, in any case:
+\ FIELD-NAME-BAD? or a tail DERIVE addr generates for every field.
+: ADDR-FIELD-NAME-BAD? ( str -- bool ) {: s:str :}
+   s FIELD-NAME-BAD? IF RES-TRUE EXIT THEN
+   s TFAM-ADDR-FIXED-TAIL? ;
+private
+
 : PF-NAME-REQUIRE ( str -- ) {: s:str :}
    s TF-REQUIRE-CANON
    s FIELD-NAME-BAD? IF E-PF-NAME throw THEN ;
@@ -2740,11 +2755,6 @@ private
          id PF-NAME$ s STR:=CI IF RES-TRUE unloop EXIT THEN
       THEN
    loop RES-FALSE ;
-
-: TFAM-ADDR-FIXED-TAIL? ( str -- bool ) {: s:str :}   \ a fixed addr member tail
-   s s" at" STR:=CI IF RES-TRUE EXIT THEN
-   s s" bytes" STR:=CI IF RES-TRUE EXIT THEN
-   s s" cells" STR:=CI ;
 
 : TFAM-ADDR-TAIL? ( str n -- bool ) {: s:str fam:n :}   \ member tail the FAMILY generates
    fam TFAM-DERIVE-ADDR? 0= IF RES-FALSE EXIT THEN
