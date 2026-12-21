@@ -35,6 +35,8 @@
 \ its mark. Then a DATA-LIMIT other than 0 becomes its RLIMIT_DATA, soft and
 \ hard, through the frame's limit pair. Then an OPEN-FILES other than 0, at
 \ most the hard RLIMIT_NOFILE read and kept, unsigned, becomes its soft one.
+\ Then, where LISTEN-PID is not 0, getpid's decimal digits and a NUL are
+\ written there, so the environment the child execs with names its own pid.
 \
 \ On macOS, spawn-fds's POSIX_SPAWN_CLOEXEC_DEFAULT closes every fd no record
 \ targets: a -1 slot and every fd at or above NFDS. Each source is first
@@ -644,6 +646,19 @@ $4111 constant LINUX-CLONE-VFORK        \ CLONE_VM | CLONE_VFORK | SIGCHLD
    0 SP LINUX-SPAWN-MASK-OFF STR,
    LINUX-SPAWN-SET-MASK  C-CS fail BCOND, ;
 
+\ x0's decimal digits and a NUL, written at LISTEN-PID: the digits are counted
+\ first, then written from the last. Clobbers x0 and x9-x12.
+: LINUX-SPAWN-PID-DIGITS ( -- )
+   LBL {: count:label :}
+   LBL {: digit:label :}
+   9 SP SPAWN-ABI:LISTEN-PID LDR,  10 $A MOVZ,  11 0 0 ADDI,
+   count LBL,
+      11 11 10 UDIV,  9 9 1 ADDI,  11 count CBNZ,
+   31 9 0 STRB,
+   digit LBL,
+      11 0 10 UDIV,  12 11 10 MUL,  12 0 12 SUB,  12 12 $30 ADDI,
+      9 9 1 SUBI,  12 9 0 STRB,  0 11 0 ADDI,  0 digit CBNZ, ;
+
 \ The child, frame at SP, through the header's steps. A failing step stores its
 \ errno at ERR-OFF, on the stack's mapping the parent reads, and exits 127.
 : LINUX-SPAWN-FDS-CHILD ( -- )
@@ -659,6 +674,7 @@ $4111 constant LINUX-CLONE-VFORK        \ CLONE_VM | CLONE_VFORK | SIGCHLD
    LBL {: nofiles:label :}
    LBL {: group:label :}
    LBL {: joined:label :}
+   LBL {: nopid:label :}
    fail LINUX-SPAWN-DEFAULTS
    LINUX-SIGPIPE-DEFAULT  C-CS fail BCOND,
    fail LINUX-SPAWN-CHILD-MASK
@@ -708,6 +724,9 @@ $4111 constant LINUX-CLONE-VFORK        \ CLONE_VM | CLONE_VFORK | SIGCHLD
       0 0 MOVZ,  1 RLIMIT-NOFILE MOVZ,  2 SP LINUX-SPAWN-LIMIT-OFF ADDI,  3 0 MOVZ,
       NR-PRLIMIT64 SYS,  C-CS fail BCOND,
    nofiles LBL,
+   0 SP SPAWN-ABI:LISTEN-PID LDR,  0 nopid CBZ,
+      NR-GETPID SYS,  LINUX-SPAWN-PID-DIGITS
+   nopid LBL,
    0 SP SPAWN-ABI:PATH LDR,  1 SP SPAWN-ABI:ARGV LDR,  2 SP SPAWN-ABI:ENVP LDR,
    NR-EXECVE SYS,
    fail LBL,

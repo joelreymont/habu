@@ -14,7 +14,9 @@ public
 \ soft and hard, on Linux; 0 sets none. OPEN-FILES: the child's soft
 \ RLIMIT_NOFILE, at most its hard one, which it keeps, on Linux; 0 sets none.
 \ REPORT: -1 once spawn-fds returns: spawn-fds itself answers the -errno of a
-\ child that failed before its exec.
+\ child that failed before its exec. LISTEN-PID: 0, or on Linux room in an
+\ environment entry where the child writes its pid's decimal digits and a NUL
+\ before its exec (PROCESS:SOCKET-ACTIVATED).
 0 constant PATH
 8 constant ARGV
 16 constant ENVP
@@ -27,7 +29,8 @@ public
 72 constant DATA-LIMIT
 80 constant OPEN-FILES
 88 constant REPORT
-96 constant BYTES
+96 constant LISTEN-PID
+104 constant BYTES
 
 \ The bytes of the child's errno, a u32, that an engine before the CLONE_VFORK
 \ spawn wrote to the error pipe it handed back in REPORT (os-process/posix.f

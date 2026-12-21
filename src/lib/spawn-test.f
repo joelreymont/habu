@@ -781,6 +781,89 @@ HB-TARGET-LINUX? 0= [if]
 : TEST-UNSHARED ( -- ) ;
 [then]
 
+HB-TARGET-LINUX? [if]
+\ The shell prints its pid, which exec keeps, and env lists the entries: one
+\ LISTEN_PID, that pid and the one SPAWN answered, and one LISTEN_FDS, the two
+\ descriptors FD and PASS-FD map past 2.
+: ACTIVATED-SHOWS ( PROCESS:request -- )
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   FD:PIPE-PAIR {: a:fd b:fd :}
+   s" echo $$; exec /usr/bin/env" SH
+   PROCESS:SOCKET-ACTIVATED
+   3 >FD a PROCESS:FD
+   b PROCESS:PASS-FD drop
+   1 >FD w PROCESS:FD
+   PROCESS:SPAWN {: pid :}
+   w FD>N close  a FD>N close  b FD>N close
+   r DRAIN
+   pid PID>N FMT:INT$ {: own:str :}
+   0 own LINE-IS? TTRUE
+   s" LISTEN_PID" own ENTRY-LINES 1 T=
+   s" LISTEN_PID" NAME-LINES 1 T=
+   s" LISTEN_FDS" s" 2" ENTRY-LINES 1 T=
+   s" LISTEN_FDS" NAME-LINES 1 T=
+   pid WAIT 0 T= ;
+
+\ A closed slot at 3, by FD's gap fill or by CLOSED.
+: GAP-REJECTED ( [ -- ] -- )
+   CAUGHT$ {: t:str :}
+   t s" cannot pass sockets to the child: " OS-FILE:EINVAL STATES?
+   t s" without a gap, but slot 3 is closed" STR:CONTAINS? TTRUE
+   UNREAPED? TFALSE ;
+
+\ Writes the text a spawned hb runs: env twice, SOCKET-ACTIVATED, the second
+\ request setting LISTEN_FDNAMES itself.
+: FDNAMES-PROGRAM ( fd -- )
+   {: w:fd :}
+   w s\" require src/lib/spawn.f require src/lib/process.f\n" FD:WRITE-FULL
+   w s\" : RUN ( PROCESS:request -- ) PROCESS:SOCKET-ACTIVATED\n" FD:WRITE-FULL
+   w s\" PROCESS:SPAWN PROCESS:WAIT drop ;\n" FD:WRITE-FULL
+   w s\" : ENV-LIST ( -- PROCESS:request ) s\" /usr/bin/env\" PROCESS:NEW ;\n"
+   FD:WRITE-FULL
+   w s\" : GO ( -- ) ENV-LIST RUN\n" FD:WRITE-FULL
+   w s\" ENV-LIST s\" LISTEN_FDNAMES\" s\" own\" PROCESS:ENV RUN ; GO\n"
+   FD:WRITE-FULL ;
+
+\ Under test: an hb whose own environment holds LISTEN_FDNAMES.
+: FDNAMES-SHOWN ( -- )
+   FD:PIPE-PAIR {: pr:fd pw:fd :}
+   pw FDNAMES-PROGRAM
+   pw FD>N close
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   s" bin/hb" PROCESS:NEW
+   s" LISTEN_FDNAMES" s" parent" PROCESS:ENV
+   0 >FD pr PROCESS:FD
+   1 >FD w PROCESS:FD
+   PROCESS:SPAWN {: pid :}
+   w FD>N close
+   pr FD>N close
+   r DRAIN
+   s" LISTEN_PID" NAME-LINES 2 T=
+   s" LISTEN_FDNAMES" NAME-LINES 1 T=
+   s" LISTEN_FDNAMES" s" own" ENTRY-LINES 1 T=
+   pid WAIT 0 T= ;
+
+\ The second request's own LISTEN_PID and LISTEN_FDS are replaced.
+: TEST-SOCKET-ACTIVATED ( -- )
+   s" SOCKET-ACTIVATED gives the child its own pid and its fd count" T-LABEL
+   SHELL$ PROCESS:NEW ACTIVATED-SHOWS
+   SHELL$ PROCESS:NEW
+   s" LISTEN_PID" s" 1" PROCESS:ENV
+   s" LISTEN_FDS" s" 9" PROCESS:ENV
+   ACTIVATED-SHOWS
+   s" and rejects a closed descriptor between 3 and the map's end" T-LABEL
+   [: SHELL$ PROCESS:NEW PROCESS:SOCKET-ACTIVATED
+      4 >FD 1 >FD PROCESS:FD PROCESS:SPAWN drop ;] GAP-REJECTED
+   [: SHELL$ PROCESS:NEW PROCESS:SOCKET-ACTIVATED
+      3 >FD 1 >FD PROCESS:FD 4 >FD 1 >FD PROCESS:FD
+      3 >FD PROCESS:CLOSED PROCESS:SPAWN drop ;] GAP-REJECTED
+   s" and keeps this process's LISTEN_FDNAMES from it" T-LABEL
+   FDNAMES-SHOWN ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: TEST-SOCKET-ACTIVATED ( -- ) ;
+[then]
+
 10000 constant KILLED-MS                \ ms; SLEEPER runs 30 s, so only a kill ends it within the wait
 HB-TARGET-WINDOWS? 0= [if]
 : SLEEPER ( -- PROCESS:request ) s" /bin/sleep" PROCESS:NEW s" 30" PROCESS:ARG ;
@@ -864,6 +947,7 @@ public
    TEST-OPEN-FILES-LIMIT
    TEST-OPEN-FILES-START
    TEST-UNSHARED
+   TEST-SOCKET-ACTIVATED
    TARGET-TESTS
    T-REPORT
    s" spawn-test: ok" type cr ;

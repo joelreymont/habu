@@ -12,6 +12,8 @@ require src/lib/memory.f
 require src/lib/task.f
 require test/host-threads.f
 require src/lib/os-socket.f
+require src/lib/os-file.f
+require src/lib/fd.f
 require src/lib/net/tcp4.f
 require src/lib/time.f
 
@@ -1067,6 +1069,40 @@ HB-TARGET-WINDOWS? [if]
    PROBE-LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
 
 
+\ ADOPT of descriptor n answers it unfit with the text.
+: ADOPT-UNFIT ( n str -- ) {: fd:n want:str :}
+   fd TCP4:ADOPT
+   MATCH TCP4:adopt-result
+      adopted OF
+         TCP4:CLOSE-LISTENER STATUS-ERRNO drop
+         s" adopt: unexpectedly adopted" T-FAIL-AS
+      ENDOF
+      unfit OF want T$= ENDOF
+      failed OF TCP4:ERRNO>N drop s" adopt failed" T-FAIL-AS ENDOF
+   ;MATCH ;
+
+
+\ The closed descriptor is the bound socket's, before the pipe opens.
+: T-ADOPT ( -- )
+   s" ADOPT takes a listening socket as a listener" T-LABEL
+   NEW-LISTENER {: fd:n :}
+   fd TCP4:ADOPT
+   MATCH TCP4:adopt-result
+      adopted OF TCP4:LISTENER>N fd T= ENDOF
+      unfit OF drop s" adopt: unfit" T-FAIL-AS ENDOF
+      failed OF TCP4:ERRNO>N drop s" adopt failed" T-FAIL-AS ENDOF
+   ;MATCH
+   fd TCP4:>LISTENER TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T=
+   s" and names a bound socket, a closed fd and a pipe end unfit" T-LABEL
+   BIND-LISTENER {: bound:n :}
+   bound s" a socket that is not listening" ADOPT-UNFIT
+   bound TCP4:>LISTENER TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T=
+   bound s" a descriptor that is not open" ADOPT-UNFIT
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   r FD>N s" a descriptor that is not a socket" ADOPT-UNFIT
+   r FD>N OS-FILE:CLOSE  w FD>N OS-FILE:CLOSE ;
+
+
 : RUN ( -- )
    T-RESET
    T-OPERANDS
@@ -1095,6 +1131,7 @@ HB-TARGET-WINDOWS? [if]
    T-SLICE-FAILED
    T-QUEUES
    T-NODELAY
+   T-ADOPT
    T-REPORT
    s" tcp4-test: ok" type cr ;
 

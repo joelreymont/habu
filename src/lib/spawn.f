@@ -65,7 +65,9 @@ CHUNKS-AT PROC-CHUNKS:OWNED-CELLS + constant ARGS-AT
 ARGS-AT VECTORS-CELLS + constant SET-AT
 \ The HERMETIC flag, 0 for a request that inherits.
 SET-AT 1+ constant HERM-AT
-HERM-AT 1+ constant RECORD-CELLS
+\ The SOCKET-ACTIVATED flag, 0 for a request without.
+HERM-AT 1+ constant ACT-AT
+ACT-AT 1+ constant RECORD-CELLS
 
 : PATH-CELL ( ^n -- ^^u8 ) SPAWN-ABI:PATH 1 cells / ptr-field ;
 : ARGV-CELL ( ^n -- ^^a ) SPAWN-ABI:ARGV 1 cells / ptr-field ;
@@ -80,6 +82,7 @@ CAST: >CWD-CELL ( ^n -- ^nullable<u8> )
 : PLACE-CELL ( ^n -- ^n ) SPAWN-ABI:PLACE + ;
 : DATA-LIMIT-CELL ( ^n -- ^n ) SPAWN-ABI:DATA-LIMIT + ;
 : OPEN-FILES-CELL ( ^n -- ^n ) SPAWN-ABI:OPEN-FILES + ;
+: LISTEN-PID-CELL ( ^n -- ^^u8 ) SPAWN-ABI:LISTEN-PID 1 cells / ptr-field ;
 : CHUNKS ( ^n -- ^n ) CHUNKS-AT cells + ;
 : ARGS ( ^n -- ^^VEC:vector<^u8> )
    ARGS-AT cells + >VECTORS VECTORS-ARGS ;
@@ -92,6 +95,7 @@ CAST: >CWD-CELL ( ^n -- ^nullable<u8> )
    ARGS-AT cells + >VECTORS VECTORS-PASSED ;
 : SET ( ^n -- ^n ) SET-AT cells + ;
 : HERM ( ^n -- ^n ) HERM-AT cells + ;
+: ACT ( ^n -- ^n ) ACT-AT cells + ;
 
 : MAP-LEN ( ^n -- n ) MAP @ VEC:COUNT ;
 : MAP! ( n ^n n -- ) swap MAP @ swap VEC:AT ! ;
@@ -371,10 +375,17 @@ private
    h z HAS-NAME? if exit then
    z h ENVS @ VEC:PUSH ! ;
 
+\ A SOCKET-ACTIVATED child gets none of this process's sockets, so none of
+\ their names: sd_listen_fds(3) reads LISTEN_FDNAMES with LISTEN_FDS.
+: FDNAMES? ( ^n ^u8 -- bool )
+   {: h:^ z:^ :}
+   h ACT @ 0= if false exit then
+   s" LISTEN_FDNAMES" z SAME-NAME? ;
+
 : INHERIT-PARENT ( ^n -- )
    {: h:^ :}
    0 begin dup ENVP NULL-PTR <> while
-      h over ENVP INHERIT-ENTRY
+      h over ENVP FDNAMES? 0= if h over ENVP INHERIT-ENTRY then
       1+
    repeat drop ;
 
@@ -395,11 +406,60 @@ HB-TARGET-WINDOWS? 0= [if]
 : KEEP-ROOT ( ^n -- ) drop ;
 [then]
 
+HB-TARGET-LINUX? [if]
+\ Drops the request's entries that name s, keeping the others in order.
+: DROP-NAMED ( ^n str -- )
+   {: h:^ s:str :}
+   h ENVS @ {: v:^ :}
+   0 v VEC:COUNT 0 ?do
+      s v i VEC:AT @ SAME-NAME? 0= if
+         v i VEC:AT @ over v swap VEC:AT ! 1+
+      then
+   loop v swap VEC:RESIZE-N ;
+
+\ LISTEN_PID's value: room for a pid_t's most decimal digits, which the child
+\ writes over.
+: PID-ROOM ( -- str ) s" 0000000000" ;
+
+: GAP-STOP ( n -- )
+   {: slot:n :}
+   s" pass sockets to the child" OS-FILE:EINVAL CANNOT
+   REASON:FIX  s" a SOCKET-ACTIVATED child's descriptors run from 3" REASON:APPEND
+   s"  without a gap, but slot " REASON:APPEND  slot FMT:INT$ REASON:APPEND
+   s"  is closed" REASON:APPEND
+   E-PROC-SPAWN REASON:STOP ;
+
+\ Rejects a closed slot from 3 to the map's end: E-PROC-SPAWN, EINVAL in ERRNO.
+: CHECK-GAPS ( ^n -- )
+   {: h:^ :}
+   h MAP-LEN 3 ?do
+      h MAP @ i VEC:AT @ 0 < if i GAP-STOP then
+   loop ;
+
+\ A SOCKET-ACTIVATED request's LISTEN_FDS and LISTEN_PID entries take the
+\ place of any it holds, before INHERIT-PARENT skips the names, and
+\ LISTEN-PID names the room after LISTEN_PID's `=`.
+: ACTIVATE ( ^n -- )
+   {: h:^ :}
+   h ACT @ 0= if exit then
+   h CHECK-GAPS
+   h s" LISTEN_FDS" DROP-NAMED
+   h s" LISTEN_PID" DROP-NAMED
+   h s" LISTEN_FDS" h MAP-LEN 3 - FMT:INT$ ADD-ENV drop drop drop
+   h s" LISTEN_PID" PID-ROOM ADD-ENV drop drop drop
+   h ENVS @ dup VEC:COUNT 1- VEC:AT @ {: z:^ :}
+   s" LISTEN_PID" STR:LEN 1+ z + h LISTEN-PID-CELL ! ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: ACTIVATE ( ^n -- ) drop ;
+[then]
+
 
 : LAUNCH ( ^n -- n )
    {: h:^ :}
    h ARGS @ VEC:COUNT 0= if h PATH-CELL @ h ARGS @ VEC:PUSH ! then
    NULL-PTR h ARGS @ VEC:PUSH !
+   h ACTIVATE
    h HERM @ 0= if h INHERIT-PARENT else h KEEP-ROOT then
    NULL-PTR h ENVS @ VEC:PUSH !
    3 0 do h i INHERIT-SLOT loop
@@ -523,6 +583,17 @@ public
    ERASE {: h:^ :}
    SPAWN-ABI:DETACHED h PLACE-CELL !
    h MINT ;
+
+
+HB-TARGET-LINUX? [if]
+\ The child gets LISTEN_PID, its own pid, and LISTEN_FDS, its descriptors from 3
+\ up, each open, as sd_listen_fds(3) reads them, in place of any given; this
+\ process's LISTEN_FDNAMES does not reach it. Linux only: elsewhere E-UNDEFINED.
+: SOCKET-ACTIVATED ( PROCESS:request -- PROCESS:request )
+   ERASE {: h:^ :}
+   1 h ACT !
+   h MINT ;
+[then]
 
 
 \ Appends a copy of one argument; the first is argv[1], and a request with none

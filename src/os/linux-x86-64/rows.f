@@ -12,7 +12,8 @@
 \ with no flags places each one. Then a DATA-LIMIT other than 0 becomes its
 \ RLIMIT_DATA, soft and hard, through the frame's SPN-LIMIT pair. Then an
 \ OPEN-FILES other than 0, at most the hard RLIMIT_NOFILE read and kept,
-\ unsigned, becomes its soft one.
+\ unsigned, becomes its soft one. Then, where LISTEN-PID is not 0, getpid's
+\ decimal digits and a NUL are written there.
 HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/core/exit-status.f
 require src/habu/layout.f
@@ -521,6 +522,17 @@ $4111 constant CLONE-VFORK              \ CLONE_VM | CLONE_VFORK | SIGCHLD
    RAX SPN-MASK FRAME!,
    SPAWN-SET-MASK,  C-B fail JCC, ;
 
+\ rax's decimal digits and a NUL, written at LISTEN-PID: counted first, then
+\ written from the last. Clobbers rax rcx rdx rsi r8.
+: SPAWN-PID-DIGITS, ( -- )
+   X64CODE:LBL {: count:label :}
+   R8 RAX ASM-SINK ENC-MOV-RR  RSI SPAWN-ABI:LISTEN-PID FRAME@,  RCX 10 IMM32,
+   count X64CODE:LBL,
+   RDX ZERO-REG,  RCX ASM-SINK ENC-DIV  RSI ASM-SINK ENC-INC
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE count JCC,
+   RDX ZERO-REG,  RDX R64>N >R8 RSI MEM-AT ASM-SINK ENC-MOV8-MR
+   RAX R8 ASM-SINK ENC-MOV-RR  DIGITS, ;
+
 \ spawn-fds's child, through the header's steps. A failing step stores its
 \ errno at SPN-BYTE, on the stack's mapping the parent reads, and exits
 \ EXIT-STATUS:EXEC.
@@ -529,6 +541,7 @@ $4111 constant CLONE-VFORK              \ CLONE_VM | CLONE_VFORK | SIGCHLD
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: lifted:label place:label skip:label placed:label :}
    X64CODE:LBL X64CODE:LBL {: unlimited:label nofiles:label :}
    X64CODE:LBL X64CODE:LBL {: group:label joined:label :}
+   X64CODE:LBL {: nopid:label :}
    fail SPAWN-DEFAULTS,
    fail CHILD-SIGPIPE,
    fail SPAWN-CHILD-MASK,
@@ -579,6 +592,9 @@ $4111 constant CLONE-VFORK              \ CLONE_VM | CLONE_VFORK | SIGCHLD
    RDI ZERO-REG,  RSI RLIMIT-NOFILE IMM32,  RDX SPN-LIMIT FRAME-AT,  R10 ZERO-REG,
    NR-PRLIMIT64 SYS,  C-B fail JCC,
    nofiles X64CODE:LBL,
+   RAX SPAWN-ABI:LISTEN-PID FRAME@,  RAX RAX ASM-SINK ENC-TEST-RR  C-E nopid JCC,
+   NR-GETPID SYS,  SPAWN-PID-DIGITS,
+   nopid X64CODE:LBL,
    RDI SPAWN-ABI:PATH FRAME@,  RSI SPAWN-ABI:ARGV FRAME@,  RDX SPAWN-ABI:ENVP FRAME@,
    NR-EXECVE SYS,
    fail X64CODE:LBL,
