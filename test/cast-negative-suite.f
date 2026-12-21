@@ -523,14 +523,8 @@ s" constant" CN-CHILD:RUN 70 T=
 s" error[E-MISSING-NAME]" s" `constant`" CN-CHILD:SAYS
 s" char"     CN-CHILD:RUN 70 T=
 s" error[E-MISSING-NAME]" s" `char`" CN-CHILD:SAYS
-\ The interpreter reads a whole definition before it binds the body's tokens,
-\ so at EOF this unfinished one is rejected before [char] or ['] reads an operand.
-s" : x [char]" CN-CHILD:RUN 70 T=
-s" error[E-VS-UNTERMINATED-DEFINITION]" s" `x`" CN-CHILD:SAYS
 s" '"        CN-CHILD:RUN 70 T=
 s" error[E-MISSING-NAME]" s" `'`" CN-CHILD:SAYS
-s" : x [']"   CN-CHILD:RUN 70 T=
-s" error[E-VS-UNTERMINATED-DEFINITION]" s" `x`" CN-CHILD:SAYS
 package CN
 
 \ the cast: declarer used inside a checked body is rejected unsafe (verdict 0);

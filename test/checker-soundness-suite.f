@@ -68,8 +68,7 @@ public
    s" the rejection shows the callable's output keeping its input row" T-LABEL
    s" : CS-K10 ( -- n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s" error[E-MISMATCH]: callable row escape" SUBJECT:REJECTED? TTRUE
-   s" : CS-K10 ( -- n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
-   s\" = found: [ C -- C n ]\n" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" = found: [ C -- C n ]\n" STR:CONTAINS? TTRUE
    s" : CS-K11 ( -- n ) [: ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s\" = found: [ C -- C ]\n" SUBJECT:REJECTED? TTRUE
    s" a callable left under its own copy names the row that would contain itself" T-LABEL
@@ -109,13 +108,11 @@ public
    s" the rejection reads the same whatever the definition holds beneath it" T-LABEL
    s" : CS-K19 ( x -- x n n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s" error[E-MISMATCH]: callable row escape" SUBJECT:REJECTED? TTRUE
-   s" : CS-K19 ( x -- x n n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
-   s\" = found: [ C -- C n ]\n" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" = found: [ C -- C n ]\n" STR:CONTAINS? TTRUE
    s" its inferred effect is the body's up to the rejection, not the declared one" T-LABEL
    s" true REJECTION:JSON! : CS-K22 ( x -- x n n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s\" \"code\":\"E-MISMATCH\"" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON! : CS-K22 ( x -- x n n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
-   s\" \"inferred\":\"x -- x [ -- n ]\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"inferred\":\"x -- x [ -- n ]\"" STR:CONTAINS? TTRUE
    s" a capture past the render buffers' first sizes grows them and leaves later renders without row tails" T-LABEL
    CAPTURE-PAST$ CHECK-QUIET-CANDIDATE! 0 T=
    \ The subject grows its own buffers, then renders with them.
@@ -135,18 +132,14 @@ public
    s" the rejection shows the word's own row standing in for the callable's" T-LABEL
    s" : CS-K26 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s" error[E-MISMATCH]: callable row escape" SUBJECT:REJECTED? TTRUE
-   s" : CS-K26 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
-   s\" = held: A would escape into R\n" SUBJECT:REJECTED? TTRUE
-   s" : CS-K26 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
-   s\" = found: [ R -- B ]\n" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" = held: A would escape into R\n" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s\" = found: [ R -- B ]\n" STR:CONTAINS? TTRUE
    s" : CS-K27 ( R [ A -- A ] -- R ) CHECKER-SOUNDNESS:TAIL-KEEP ;" SRC$ 70
    s\" = held: B would escape into A\n" SUBJECT:REJECTED? TTRUE
-   s" : CS-K27 ( R [ A -- A ] -- R ) CHECKER-SOUNDNESS:TAIL-KEEP ;" SRC$ 70
-   s\" = found: [ A -- A ]\n" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" = found: [ A -- A ]\n" STR:CONTAINS? TTRUE
    s" true REJECTION:JSON! : CS-K28 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s\" \"help\":\"declare the callable `[ R -- S ]` from the word's input row" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON! : CS-K72 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
-   s\" ; held row A would escape into R\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" ; held row A would escape into R\"" STR:CONTAINS? TTRUE
    s" and the declarations it names certify" T-LABEL
    s" CS-K29 ( R [ -- ] -- R ) CHECKER-SOUNDNESS:TAIL-KEEP" CHECK-QUIET-CANDIDATE! -1 T=
    s" a callable's output callable is held the same way" T-LABEL
@@ -171,11 +164,9 @@ public
    s" a literal's run renames its tail inside its cells too" T-LABEL
    s" : CS-EXEC ( R [ R -- R ] -- R [ R -- R ] ) dup >r execute r> ; : CS-K125 ( R [ R -- R ] -- R ) 5 swap [: CS-EXEC ;] execute drop drop ;" 70
    s" error[E-MISMATCH]: `execute` takes [ R -- R ]; the stack holds n [ R -- R ]" SUBJECT:REJECTED? TTRUE
-   s" : CS-EXEC ( R [ R -- R ] -- R [ R -- R ] ) dup >r execute r> ; : CS-K125 ( R [ R -- R ] -- R ) 5 swap [: CS-EXEC ;] execute drop drop ;" 70
-   s\" = expected: [ R -- R ]\n" SUBJECT:REJECTED? TTRUE
-   s" : CS-EXEC ( R [ R -- R ] -- R [ R -- R ] ) dup >r execute r> ; : CS-K125 ( R [ R -- R ] -- R ) 5 swap [: CS-EXEC ;] execute drop drop ;" 70
-   s\" = help: give `execute` [ R -- R ]: convert or replace the value before it\n"
-      SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" = expected: [ R -- R ]\n" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s\" = help: give `execute` [ R -- R ]: convert or replace the value before it\n"
+      STR:CONTAINS? TTRUE
    s" and the copy of a literal's tail stays extensible to the caller's window" T-LABEL
    s" CS-K126 ( R [ R -- S ] -- S ) [: CHECKER-SOUNDNESS:TAIL-NAMED ;] execute" CHECK-QUIET-CANDIDATE! -1 T=
    s" and a stale tail a binding made a push is renamed with the push's tail" T-LABEL
@@ -245,8 +236,7 @@ public
    s" the rejection names the side whose row escaped, whichever branch holds it" T-LABEL
    s" : CS-K71 ( R [ R [ R -- R ] -- R ] [ R -- R ] f -- R ) swap >r IF drop [: CHECKER-SOUNDNESS:TAIL-UNDER ;] ELSE THEN r> CHECKER-SOUNDNESS:TAIL-APPLY ;" SRC$ 70
    s\" = held: A would escape into R\n" SUBJECT:REJECTED? TTRUE
-   s" : CS-K71 ( R [ R [ R -- R ] -- R ] [ R -- R ] f -- R ) swap >r IF drop [: CHECKER-SOUNDNESS:TAIL-UNDER ;] ELSE THEN r> CHECKER-SOUNDNESS:TAIL-APPLY ;" SRC$ 70
-   s\" = found: [ R -- R ]\n" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" = found: [ R -- R ]\n" STR:CONTAINS? TTRUE
    \ Joins of two values: neither may narrow the other's declared row.
    s" CS-K44 ( R [ -- S ] -- S ) [: 1 ;] swap CHECKER-SOUNDNESS:TAIL-PICK2 execute" CHECK-QUIET-CANDIDATE! 0 T=
    s" CS-K45 ( R [ -- S ] -- S ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-PICK2 execute" CHECK-QUIET-CANDIDATE! 0 T=
@@ -295,29 +285,23 @@ public
    s" an install with is names the escape" T-LABEL
    s" : CS-K40 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" SRC$ 70
    s" error[E-MISMATCH]: callable row escape: a callable declared with an implicit input row cannot keep or name the stack it runs on; held row A would escape into C" SUBJECT:REJECTED? TTRUE
-   s" : CS-K40 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" SRC$ 70
-   s\" = found: [ C -- D ]\n" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" = found: [ C -- D ]\n" STR:CONTAINS? TTRUE
    s" true REJECTION:JSON! : CS-K73 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" SRC$ 70
    s\" \"code\":\"E-MISMATCH\",\"message\":\"callable row escape: a callable declared with an implicit input row cannot keep or name the stack it runs on; held row A would escape into C\"" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON! : CS-K73 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" SRC$ 70
-   s\" \"token\":\"is\"" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON! : CS-K73 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" SRC$ 70
-   s\" \"inferred\":\"-- [ E [ A -- F ] -- F ]\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"is\"" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s\" \"inferred\":\"-- [ E [ A -- F ] -- F ]\"" STR:CONTAINS? TTRUE
    s" CS-K42 ( ^[ -- S ] -- ) [: ;] swap !" CHECK-QUIET-CANDIDATE! 0 T=
    s" CS-K43 ( R [ R -- S ] ^[ -- S ] -- R ) !" CHECK-QUIET-CANDIDATE! 0 T=
    s" a cell over a callable whose tails differ is rejected at its declaration" T-LABEL
    s" TYPED-VARIABLE CS-QB [ -- S ]" 70
    s" error[E-BAD-STORAGE]: the type of `CS-QB` may hold a linear value" SUBJECT:REJECTED? TTRUE
-   s" TYPED-VARIABLE CS-QB [ -- S ]" 70
-   s" = evaluated: TYPED-VARIABLE CS-QB [ -- S ]" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s" = evaluated: TYPED-VARIABLE CS-QB [ -- S ]" STR:CONTAINS? TTRUE
    s" TYPED-VARIABLE CS-QD [ [ -- S ] -- S ]" 70
    s" error[E-BAD-STORAGE]: the type of `CS-QD` may hold a linear value" SUBJECT:REJECTED? TTRUE
-   s" TYPED-VARIABLE CS-QD [ [ -- S ] -- S ]" 70
-   s" = evaluated: TYPED-VARIABLE CS-QD [ [ -- S ] -- S ]" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s" = evaluated: TYPED-VARIABLE CS-QD [ [ -- S ] -- S ]" STR:CONTAINS? TTRUE
    s" TYPED-VARIABLE CS-QN [ R [ R -- S ] -- S ]" 70
    s" error[E-BAD-STORAGE]: the type of `CS-QN` may hold a linear value" SUBJECT:REJECTED? TTRUE
-   s" TYPED-VARIABLE CS-QN [ R [ R -- S ] -- S ]" 70
-   s" = evaluated: TYPED-VARIABLE CS-QN [ R [ R -- S ] -- S ]" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s" = evaluated: TYPED-VARIABLE CS-QN [ R [ R -- S ] -- S ]" STR:CONTAINS? TTRUE
    s" TYPED-VARIABLE CS-QV CHECKER-SOUNDNESS:tailvals<[ -- S ]>" SRC$ 70
    s" error[E-BAD-STORAGE]: the type of `CS-QV` may hold a linear value" SUBJECT:REJECTED? TTRUE
    s" TYPED-VARIABLE CS-QVV CHECKER-SOUNDNESS:tailvals<CHECKER-SOUNDNESS:tailvals<[ -- S ]>>" SRC$ 70
@@ -654,8 +638,7 @@ public
       SUBJECT:EXITED? TTRUE
    s" true REJECTION:JSON! : CS-D4 ( -- option<n> ) 3 OPTION:SOME .s ;" 70
    s\" \"code\":\"E-DEPTH-WIDE\",\"message\":\"cannot count `option<n>`: it is one value held in 2 cells\"" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON! : CS-D4 ( -- option<n> ) 3 OPTION:SOME .s ;" 70
-   s\" \"token\":\".s\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\".s\"" STR:CONTAINS? TTRUE
    s" : CS-D8 ( option<a> -- option<a> n ) depth ;" 70
    s" error[E-DEPTH-WIDE]: cannot count `option<a>`: it is one value, and how many cells it holds is not known here" SUBJECT:REJECTED? TTRUE ;
 

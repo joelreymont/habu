@@ -112,14 +112,6 @@ variable TEXT-U
       s" POST" REQ+ BOM s" /state" REQ+
       $20000000000001 REQUEST exit
    then
-   at u s" legacy post" IS? if
-      0 REQ-U ! s" /state" REQ+ 0 REQ-C $FF REQ-C
-      4 REQ BYTES>N REQ-U @ 6 RECORD exit
-   then
-   at u s" legacy fetch" IS? if
-      s" /state" {: path:str :}
-      1 path STR:DATA BYTES>N path STR:LEN 0 RECORD exit
-   then
    at u s" legacy two" IS? if
       0 REQ-U ! s" /state" REQ+ 0 REQ-C $FF REQ-C
       4 REQ BYTES>N REQ-U @ 6 RECORD

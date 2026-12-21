@@ -104,7 +104,7 @@ s\" DP-B ( n n -- n ) 0 = if drop s\q x\q 3 die then" CHECK-QUIET-CANDIDATE! -1 
 s" so does an arm ending in a word the checker recorded as dead" T-LABEL
 s" DP-C ( n n -- n ) 0 = if drop 5 DEADPATH-FIX:BOOM then" CHECK-QUIET-CANDIDATE! -1 T=
 
-s" an arm ending in an ordinary call still has to reach the join" T-LABEL
+s" an arm ending in an ordinary call, even one named THROWN, still has to reach the join" T-LABEL
 s" DP-D ( n n -- n ) 0 = if drop 5 DEADPATH-FIX:THROWN then" CHECK-QUIET-CANDIDATE! 0 T=
 
 \ ---- 2. the reproducer: a package word named throw is not the axiom -----------
@@ -137,9 +137,6 @@ s\" DP-N ( n n -- n ) 0 = if drop s\q x\q DIE 5 then" CHECK-QUIET-CANDIDATE! 0 T
 ;package
 
 \ ---- 3. text that says throw where no call does -------------------------------
-s" a word whose NAME contains throw is not the axiom" T-LABEL
-s" DP-H ( n n -- n ) 0 = if drop 5 DEADPATH-FIX:THROWN then" CHECK-QUIET-CANDIDATE! 0 T=
-
 s" the spelling inside a string literal ends nothing" T-LABEL
 s\" DP-I ( n n -- n ) 0 = if drop s\q throw\q 2drop then" CHECK-QUIET-CANDIDATE! 0 T=
 

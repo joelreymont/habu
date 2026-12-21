@@ -1,9 +1,9 @@
 \ navigation-test.f - Wasm end-to-end browser input, tree, toolbar, highlight,
 \ pick, occlude, labels and section records.
 \ The printed directory keeps the module and expected/actual CLI output.
-\ Each kind of delivery navigation.f receives, typed, key, occluded and set, runs
-\ once and four times, and both runs end with the same memory: every run frees
-\ its delivery's page.
+\ A round of each kind of delivery navigation.f receives, typed, key, occluded
+\ and set, runs once and four times, and both runs end with the same memory:
+\ every run frees its delivery's page.
 
 require src/lib/string.f
 require src/lib/fmt.f
@@ -299,18 +299,12 @@ PATH-CAP BUFFER: FILE
    s" section-nan" s" a section of 0, 0, 1, NaN, not all finite" REJECT
    s" section-colour" s" a section's colour byte 3 is 1, not 0" REJECT ;
 
-: FREED-CASES ( -- )
-   s" four typed turns end with the memory one does"
-      MOD MOD-U @ >str [: s" redraw" TYPED+ ;] BROWSER-MEMORY-TEST:FREED
-   s" four key turns end with the memory one does"
-      MOD MOD-U @ >str [: s" --key" ARG+ s" Escape" ARG+ 8 N-ARG+ ;]
-      BROWSER-MEMORY-TEST:FREED
-   s" four occluded turns end with the memory one does"
-      MOD MOD-U @ >str
-      [: s" occlude" TYPED+ s" --occluded" ARG+ s" 0100" ARG+ ;]
-      BROWSER-MEMORY-TEST:FREED
-   s" four set turns end with the memory one does"
-      MOD MOD-U @ >str [: s" --set" ARG+ s" cut" ARG+ s" 12" ARG+ ;]
+: FREED-CASE ( -- )
+   s" four rounds of typed, key, occluded and set turns end with the memory one does"
+      MOD MOD-U @ >str [: s" redraw" TYPED+
+         s" --key" ARG+ s" Escape" ARG+ 8 N-ARG+
+         s" occlude" TYPED+ s" --occluded" ARG+ s" 0100" ARG+
+         s" --set" ARG+ s" cut" ARG+ s" 12" ARG+ ;]
       BROWSER-MEMORY-TEST:FREED ;
 
 public
@@ -325,7 +319,7 @@ public
    MOD MOD-U @ >str WASM-HARNESS:VALID? TTRUE
    INPUT-CASE ZERO-CASE REDRAW-CASE REMESH-CASE PICK-CASE
    OCCLUDE-CASE UNANSWERED-CASE TOOLBAR-CASE LABELS-CASE SECTION-CASE
-   INVALID-CASES FREED-CASES
+   INVALID-CASES FREED-CASE
    T-REPORT ;
 
 ;package
