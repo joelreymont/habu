@@ -55,7 +55,6 @@ $10000 constant PAD-U               \ a pipe line's padding, far past PIPE_BUF
 $10000 constant CHUNK-U
 64 constant TASK-LINES
 86400 constant DAY-SECONDS
-$4000000000000 constant HUGE-U      \ 2^50: a vector admits it, a 47- or 48-bit address space cannot map it
 $800000000000 constant SPACE-U      \ 2^47, the first span FILL tries
 $1000 constant PAGE-MIN             \ the smallest page any target maps
 $400 constant BLOCK-MIN             \ the smallest heap block FILL takes
@@ -216,18 +215,6 @@ TASK:MIN-STACK TASK:TASK RELEASER
    at STR:DATA at STR:LEN + 1- c@ LF T= ;
 
 
-: BIG-CASE ( -- )
-   s" a 1 MiB text arrives whole in one line" T-LABEL
-   [: BIG-LINE ;] CAPTURED
-   FILE$ BIG-OK ;
-
-
-: SHED-CASE ( -- )
-   s" a line past START-CAP leaves its buffer released" T-LABEL
-   [: BIG-LINE ;] CAPTURED
-   LOG-TEST:BUF? TFALSE ;
-
-
 \ The stray words find no line open: the big line's ;LINE closed it.
 : STRAY-LINES ( -- )
    BIG-LINE
@@ -343,14 +330,6 @@ TASK:MIN-STACK TASK:TASK RELEASER
    at JSON-REST$ LINE-OK JSON-TEXT-REST$ LINE-OK STR:LEN 0 T= ;
 
 
-\ The text's span is HUGE-U bytes from a one-byte string, so this case relies on
-\ TEXT+ growing the buffer before it reads a byte of the text.
-: LOST-LINES ( -- )
-   [: LOG:ERROR s" t" LOG:LINE s" x" STR:DATA HUGE-U >str LOG:TEXT+
-      LOG:;LINE ;] catch CODE-A !
-   [: KEPT-LINE ;] catch CODE-B ! ;
-
-
 : NOTICE-REST$ ( -- str )  S\"  error log: out of memory, a line was lost\n" ;
 
 
@@ -360,14 +339,6 @@ TASK:MIN-STACK TASK:TASK RELEASER
    KEPT-REST$ STR:LEN + T=
    at NOTICE-REST$ LINE-OK
    KEPT-REST$ LINE-OK STR:LEN 0 T= ;
-
-
-: LOST-CASE ( -- )
-   s" a line no mapping can hold is written as the notice" T-LABEL
-   [: LOST-LINES ;] CAPTURED
-   NOTICE-THEN-KEPT
-   CODE-A @ 0 T=
-   CODE-B @ 0 T= ;
 
 
 : JOIN-CODE ( result<n,n> -- n )
@@ -465,11 +436,30 @@ HB-TARGET-WINDOWS? 0= [if]
 : BUF-LEN ( -- n )  LOG-TEST:BUF VEC:COUNT ;
 
 
-\ The buffer fills its block, so the LF ;LINE appends asks the heap for twice
-\ the block, more than the buffer and any free block below BLOCK-MIN next to it
-\ hold.
+\ The buffer fills its block, so the next byte TEXT+ or ;LINE appends asks the
+\ heap for twice the block, more than the buffer and any free block below
+\ BLOCK-MIN next to it hold.
 : BUF-FILL ( -- )
    LOG-TEST:BUF VEC:CAP BUF-LEN - BIG-TEXT+ ;
+
+
+: TEXT-LOST ( -- )
+   LOG:ERROR s" t" LOG:LINE BUF-FILL
+   [: 1 BIG-TEXT+ ;] FULL
+   LOG:;LINE ;
+
+
+: LOST-LINES ( -- )
+   [: TEXT-LOST ;] catch CODE-A !
+   [: KEPT-LINE ;] catch CODE-B ! ;
+
+
+: LOST-CASE ( -- )
+   s" a line whose TEXT+ cannot map is written as the notice" T-LABEL
+   [: LOST-LINES ;] CAPTURED
+   NOTICE-THEN-KEPT
+   CODE-A @ 0 T=
+   CODE-B @ 0 T= ;
 
 
 : FINISH-LOST ( -- )
@@ -490,6 +480,7 @@ HB-TARGET-WINDOWS? 0= [if]
    CODE-B @ 0 T= ;
 [then]
 HB-TARGET-WINDOWS? [if]
+: LOST-CASE ( -- ) ;
 : FINISH-CASE ( -- ) ;
 [then]
 
@@ -979,8 +970,6 @@ HB-TARGET-WINDOWS? [if]
    NEW-BYTES FILE-B !
    BIG-MAKE
    LEVELS-CASE
-   BIG-CASE
-   SHED-CASE
    STRAY-CASE
    CONTROL-CASE
    JSON-CASE

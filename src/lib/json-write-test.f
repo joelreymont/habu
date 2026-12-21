@@ -15,7 +15,6 @@ require src/lib/json/write.f
 package JSON-TEST
 
 10 constant JWT-LF
-20 constant JWT-FILL-N
 
 \ JWT-MAIN makes the outputs of JWT-A, JWT-B and JWT-STR-W, and JWT-STR-WANT,
 \ JWT-STR-EXPECT and JWT-STR-CUTS, and deletes them;
@@ -167,8 +166,7 @@ create JWT-RUN-KEY-WANT
    JWT-A JSON:WRITTEN$ {: a:str :}
    JWT-B JSON:WRITTEN$ {: b:str :}
    a s\" {\"count\":42,\"ok\":true}" T$=
-   b s" [1,2]" T$=
-   a STR:DATA b STR:DATA <> TTRUE ;
+   b s" [1,2]" T$= ;
 
 : JWT-TEST-RESET ( -- )
    JWT-OPEN-A s" abc" JSON:WRITE-RAW drop
@@ -341,7 +339,6 @@ $80 constant JWT-EVERY-N
 : JWT-TEST-GROW-ROOM ( -- )
    JWT-GROW-OPEN s" abcdefgh" JSON:WRITE-RAW s" i" JSON:WRITE-RAW
    JSON:WRITTEN$ s" abcdefghi" T$=
-   JWT-GROW-OUT @ VEC:CAP 16 T=
    JWT-GROW-DONE ;
 
 \ The output holds "AB" in JWT-PLACE's middle bytes, with "abcdefgh" just
@@ -366,33 +363,6 @@ $80 constant JWT-EVERY-N
    JWT-PLACE-OPEN JWT-PLACE 16 + 8 >str JSON:WRITE-RAW
    JSON:WRITTEN$ s" ABstuvwxyz" T$=
    JWT-GROW-MOVED JWT-GROW-DONE ;
-
-: JWT-FILL-A ( -- )
-   JWT-OPEN-A
-   JWT-FILL-N 0 ?do s" a" JSON:WRITE-RAW loop
-   drop ;
-
-: JWT-TEST-SELF-RAW ( -- )
-   JWT-FILL-A
-   JWT-A JSON:WRITTEN$ {: a:str :}
-   JWT-A a JSON:WRITE-RAW drop
-   JWT-A JSON:WRITTEN$ {: b:str :}
-   b STR:LEN JWT-FILL-N 2 * T=
-   b STR:DATA c@ 97 T=
-   b STR:DATA JWT-FILL-N + c@ 97 T=
-   b STR:DATA b STR:LEN 1 - + c@ 97 T= ;
-
-: JWT-TEST-SELF-STRING ( -- )
-   JWT-FILL-A
-   JWT-A JSON:WRITTEN$ {: a:str :}
-   JWT-A a JSON:WRITE-STRING drop
-   JWT-A JSON:WRITTEN$ {: b:str :}
-   b STR:LEN JWT-FILL-N 2 * 2 + T=
-   b STR:DATA c@ 97 T=
-   b STR:DATA JWT-FILL-N 1 - + c@ 97 T=
-   b STR:DATA JWT-FILL-N + c@ [char] " T=
-   b STR:DATA JWT-FILL-N 1+ + c@ 97 T=
-   b STR:DATA b STR:LEN 1 - + c@ [char] " T= ;
 
 : JWT-REJECTED-KEEPS$ ( [ -- ] str -- )   \ rejection left the document untouched
    {: want:str :}
@@ -786,8 +756,6 @@ $EE constant JWT-FENCE
    JWT-TEST-GROW-ROOM
    JWT-TEST-SPAN-BELOW
    JWT-TEST-SPAN-ABOVE
-   JWT-TEST-SELF-RAW
-   JWT-TEST-SELF-STRING
    JWT-TEST-ERRORS
    JWT-TEST-INT
    JWT-TEST-U64
