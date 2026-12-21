@@ -3717,12 +3717,26 @@ TASK:+USER CHARGES nullable<charge>
    ;MATCH
    dup NONFINITE? if E-RESPONSE throw then ;
 
-\ Stores the next component of the vector at v.
+\ Throws E-RESPONSE with the text `expected a vector of <DIMS> components,
+\ found <n>`, or for base64 `expected a vector of <DIMS> components (<bytes>
+\ bytes), found <n> bytes`.
+: LENGTH-REJECT ( n bool ^call -- )
+   {: got:n bytes:bool c :}
+   REASON:OPEN REASON:EXPECTED s" a vector of " REASON:APPEND
+   c MODEL-CALL:DIMS @ FMT:INT$ REASON:APPEND s"  components" REASON:APPEND
+   bytes if
+      s"  (" REASON:APPEND c VECTOR-BYTES FMT:INT$ REASON:APPEND
+      s"  bytes)" REASON:APPEND
+   then
+   REASON:FOUND got FMT:INT$ REASON:APPEND
+   bytes if s"  bytes" REASON:APPEND then
+   E-RESPONSE REASON:STOP ;
+
+\ Stores the next component of the vector at v; one past DIMS is only counted.
 : READ-COMPONENT ( JSON:value ^u8 ^call -- )
    {: x v:^ c :}
    c MODEL-CALL:COMPONENT-COUNT @ {: idx:n :}
-   idx c MODEL-CALL:DIMS @ >= if E-RESPONSE throw then
-   x COMPONENT-BITS v idx 4 * + F32-BUF:STORE
+   idx c MODEL-CALL:DIMS @ < if x COMPONENT-BITS v idx 4 * + F32-BUF:STORE then
    idx 1+ c MODEL-CALL:COMPONENT-COUNT ! ;
 
 \ A JSON array of DIMS numbers, each narrowed to binary32.
@@ -3732,9 +3746,8 @@ TASK:+USER CHARGES nullable<charge>
    0 c MODEL-CALL:COMPONENT-COUNT !
    c VECTOR-ROOM {: v:^ :}
    a [: v c READ-COMPONENT ;] JSON:EACH
-   c MODEL-CALL:COMPONENT-COUNT @ c MODEL-CALL:DIMS @ <> if
-      E-RESPONSE throw
-   then ;
+   c MODEL-CALL:COMPONENT-COUNT @ {: got:n :}
+   got c MODEL-CALL:DIMS @ <> if got false c LENGTH-REJECT then ;
 
 
 \ Decodes the base64 text into the vector's room, answering the decoded
@@ -3745,10 +3758,29 @@ TASK:+USER CHARGES nullable<charge>
    s c VECTORS-BUF BUF:SPAN c MODEL-CALL:VECTOR-AT @ c VECTOR-BYTES SPAN:SUB
    BASE64:DECODE s c ;
 
+\ Decodes the base64 text into the vector, answering its length in place of
+\ the n under it, so a catch keeps the shape.
+: DECODE-INTO ( n str ^VEC:vector<u8> -- n str ^VEC:vector<u8> )
+   {: s:str v:^ :}
+   drop
+   s v BASE64:DECODE+ v VEC:BYTES STR:LEN s v ;
+
+\ The decoded length of base64 text too long for a vector's room, counted in a
+\ vector of its own; text that is not base64 is E-RESPONSE.
+: OVERSIZE-LEN ( str -- n )
+   {: s:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v :}
+   0 s v [: DECODE-INTO ;] catch {: code:n :}
+   code 0<> if drop drop drop v VEC:DELETE E-RESPONSE throw then
+   drop drop {: len:n :}
+   v VEC:DELETE
+   len ;
+
 \ The decoded length of base64 text; text that is not base64 is E-RESPONSE.
 : DECODE-LENT ( str ^call -- n )
    {: s:str c :}
    0 s c [: DECODE-VECTOR ;] catch {: code:n :}
+   code E-SPAN-CAPACITY = if drop drop drop s OVERSIZE-LEN exit then
    code 0<> if drop drop drop E-RESPONSE throw then
    drop drop ;
 
@@ -3756,8 +3788,8 @@ TASK:+USER CHARGES nullable<charge>
 : READ-BASE64 ( JSON:value ^call -- )
    {: s c :}
    c VECTOR-ROOM {: v:^ :}
-   s [: c DECODE-LENT ;] JSON:WITH-STRING
-   c VECTOR-BYTES <> if E-RESPONSE throw then
+   s [: c DECODE-LENT ;] JSON:WITH-STRING {: got:n :}
+   got c VECTOR-BYTES <> if got true c LENGTH-REJECT then
    c MODEL-CALL:DIMS @ 0 ?do
       v i 4 * + F32-BUF:LOAD NONFINITE? if E-RESPONSE throw then
    loop ;

@@ -1367,6 +1367,11 @@ variable KEPT-U
       response [: S\" {\qobject\q:\qlist\q,\qdata\q:[{\qembedding\q:[0.1,0.2],\qindex\q:0}]}" JSON:WRITE-RAW ;] HTTP:JSON!
       exit
    then
+   \ One component past the three asked for.
+   i s" long-dims" STR:= if
+      response [: S\" {\qobject\q:\qlist\q,\qdata\q:[{\qembedding\q:[0.1,0.2,0.3,0.4],\qindex\q:0}]}" JSON:WRITE-RAW ;] HTTP:JSON!
+      exit
+   then
    i s" bad-data" STR:= if
       response [: S\" {\qobject\q:\qlist\q,\qdata\q:\qx\q,\qusage\q:{\qprompt_tokens\q:2,\qtotal_tokens\q:2}}" JSON:WRITE-RAW ;] HTTP:JSON!
       exit
@@ -2709,26 +2714,42 @@ variable LANDED
    EMBED-CODE MODEL:E-RESPONSE = ASSERT
    VECTOR-CODE MODEL:E-STATE = ASSERT ;
 
+\ EMBED-ERROR, the call's E-RESPONSE stated with the text want.
+: EMBED-SAYS ( str str -- )
+   {: s:str want:str :}
+   s INPUTS
+   M [: dup MODEL:EMBED ;] catch {: code:n :}
+   code REASON:TEXT$ {: said:str :}
+   drop
+   code MODEL:E-RESPONSE = ASSERT
+   said want T$=
+   VECTOR-CODE MODEL:E-STATE = ASSERT ;
+
 
 \ An escaped base64 vector reads as the plain one; a short, long, malformed,
-\ NaN or infinite one fails the call.
+\ NaN or infinite one fails the call, a short or long one stating its length.
 : BASE64-CASES ( -- )
    s" escaped" INPUTS
    M MODEL:EMBED
    0 M MODEL:VECTOR@ $3DCCCCCD $3E4CCCCD $3E99999A VECTOR-IS
-   s" b64-short" EMBED-ERROR
-   s" b64-long" EMBED-ERROR
+   s" b64-short"
+   s" expected a vector of 3 components (12 bytes), found 8 bytes" EMBED-SAYS
+   s" b64-long"
+   s" expected a vector of 3 components (12 bytes), found 16 bytes" EMBED-SAYS
    s" b64-bad" EMBED-ERROR
    s" b64-nan" EMBED-ERROR
    s" b64-inf" EMBED-ERROR ;
 
 
+\ A short or long vector fails the call stating both lengths, which its line
+\ names too.
+: SHORT-SAYS$ ( -- str ) s" expected a vector of 3 components, found 2" ;
 : BAD-VECTORS ( -- )
-   s" wrong-dims" INPUTS
-   EMBED-CODE MODEL:E-RESPONSE = ASSERT
+   s" wrong-dims" SHORT-SAYS$ EMBED-SAYS
    s" error" EMBED-LINE s" MODEL:E-RESPONSE status 200" SB-APPEND
    S\" {\qobject\q:\qlist\q,\qdata\q:[{\qembedding\q:[0.1,0.2],\qindex\q:0}]}" BODY+
-   s"  in # ms" SB-APPEND PLACE+ SB-LOGGED
+   s"  in # ms " SB-APPEND SHORT-SAYS$ SB-APPEND PLACE+ SB-LOGGED
+   s" long-dims" s" expected a vector of 3 components, found 4" EMBED-SAYS
    s" wrong-index" INPUTS
    EMBED-CODE MODEL:E-RESPONSE = ASSERT ;
 
