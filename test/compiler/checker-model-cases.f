@@ -12,29 +12,29 @@ package CHECKER-MODEL-CASES
 using CHECKER-MODEL-PROOF
 public
 
-\ The model's `wStep1` .. `wKeepAny` word effects and its `ltok` linear con, one
-\ certifying word per effect; the vectors pin them to the model. `deflinear`
-\ writes the one global concrete type table, so the name is reachable
-\ unqualified however the declaration is scoped and is spelled distinctly.
+\ The vectors' linear type and, below, one certifying word per word effect they
+\ call. `deflinear` writes the one global concrete type table, so the name is
+\ reachable unqualified however the declaration is scoped and is spelled
+\ distinctly.
 deflinear cmltok
 
-\ The model's `fmres`: two variants in declaration order, one `n` payload each.
+\ Two variants in declaration order, one `n` payload each.
 \ Families live in one global registry like linear types: spelled distinctly.
 SUMTYPE cmres
   VARIANT cmok  n ;VARIANT
   VARIANT cmerr n ;VARIANT
 ;SUMTYPE
 
-\ The model's `fmbool`: variants with different payloads, so a construct step
-\ that read the family instead of the variant would answer the same for both.
+\ Variants with different payloads, so a construct step that read the family
+\ instead of the variant would answer the same for both.
 SUMTYPE cmbres
   VARIANT cmbf bool ;VARIANT
   VARIANT cmbn n ;VARIANT
 ;SUMTYPE
 
-\ The model's `fmwide` and `fmtwin`, for the scrutinee-pop vectors: each variant
-\ carries two cells, a three-cell bundle; `cmtwin` repeats `cmwide`, so only the
-\ family identity distinguishes them.
+\ For the scrutinee-pop vectors: each variant carries two cells, a three-cell
+\ bundle; `cmtwin` repeats `cmwide`, so only the family identity distinguishes
+\ them.
 SUMTYPE cmwide
   VARIANT cmwa n n ;VARIANT
   VARIANT cmwb n n ;VARIANT
@@ -60,7 +60,6 @@ SUMTYPE cmtwin
 \ call site, so checked Habu cannot produce one: the producers are `defer`
 \ declarations, never set or run. `MK-REGION-PAIR` names one slot twice (one
 \ identity); `MK-REGION` and `MK-GEN` each name one slot in a different domain.
-\ They are the model's `wMkRegionPair`, `wMkRegion`, `wMkGen` and `wSameId`.
 defer MK-REGION ( -- fresh-region-a )
 defer MK-GEN ( -- fresh-gen-a )
 defer MK-REGION-PAIR ( -- fresh-region-a fresh-region-a )

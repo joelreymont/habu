@@ -53,8 +53,8 @@ variable VEC-N
    col i cells + @ ;
 
 \ One verdict per vector, written once. `V-CERT`, `V-UNCK` and `V-REJECT` are
-\ the model's three outcomes; the cases file maps the checker's -1 / 1 / 0 into
-\ them, so an uncheckable definition is never read as a rejection.
+\ the three outcomes; the cases file maps the checker's -1 / 1 / 0 into them,
+\ so an uncheckable definition is never read as a rejection.
 
 public
 
@@ -92,44 +92,27 @@ private
       s" CMV12 ( idx -- len )"
       V-REJECT VEC+ ;
 
-\ Eight vectors about `construct`, a three-token form and a small state machine:
-\ the rules are the capture, the truncation test at the definition boundary, and
-\ the inline step that turns a variant payload into the family's bundle.
-\ The first pair is the step: certifies with its payload on the row, rejected
-\ without it. The second pair is the capture: `construct` takes its two operands
-\ whatever they spell (`CONSTRUCT-TOK`, src/core/check-walk.f), so an operand naming
-\ no variant is rejected as E-CONSTRUCT-UNKNOWN-VARIANT, and the same token outside
-\ the form as an undefined word. Both are rejections, so these vectors cannot see an
-\ operand that fell through to word lookup; test/type-match-suite.f G16 pins the
-\ capture by its code.
-\ The third pair is the payload's owner: two variants of one family differing
-\ only in what they carry. The last vector round-trips through `MATCH`, the
-\ inverse of `construct`.
+\ Five vectors about `construct`'s inline step, which turns a variant payload
+\ into the family's bundle (`CONSTRUCT-TOK`, src/core/check-walk.f). The first
+\ pair certifies with its payload on the row and is rejected without it. The
+\ second pair is the payload's owner: two variants of one family differing only
+\ in what they carry. The last vector round-trips through `MATCH`, the inverse
+\ of `construct`. test/type-match-suite.f G16 and G17 reject an operand naming
+\ no variant and an unterminated form by their codes.
 \
 \ Measured by mutating the checker, rebuilding the fixpoint and rerunning this
-\ gate: dropping the `CONM` clause from `CHECK`'s open-form test turns only the
-\ unterminated vector red; deleting the inline step from `CONSTRUCT-TOK` turns
-\ the first, captured, payload-owner and round-trip vectors red.
+\ gate: deleting the inline step from `CONSTRUCT-TOK` turns the first,
+\ payload-owner and round-trip vectors red.
 \
 \ `TFAM-CONSTRUCT-FAM` (src/core/type-family.f) resolves a construct family in
-\ the active package only: checker-model-manifest.f supplies that scope, and
-\ checker-model-cases.f asserts CHECKER-AUTH-PACKAGE$ before asking the checker,
-\ so a missing family cannot make a rejection case pass.
+\ the active package only: checker-model-manifest.f supplies that scope. Asked
+\ in another, the certifying vectors are rejected, so a wrong scope fails them.
 : BUILD-CONSTRUCT-VECTORS ( -- )
    s" construct_builds_the_bundle_from_the_variant_payload"
       s" CMV19 ( n -- cmres ) construct cmres cmok"
       V-CERT VEC+
    s" construct_without_its_payload_underflows"
       s" CMV20 ( -- cmres ) construct cmres cmok"
-      V-REJECT VEC+
-   s" an_unterminated_construct_is_rejected_at_the_boundary"
-      s" CMV21 ( cmres -- cmres ) construct cmres"
-      V-REJECT VEC+
-   s" a_construct_operand_is_captured_whatever_it_spells"
-      s" CMV22 ( cmres -- cmres ) construct cmres CMNOVAR"
-      V-REJECT VEC+
-   s" the_same_operand_outside_the_form_is_an_undefined_word"
-      s" CMV23 ( cmres -- cmres ) CMNOVAR"
       V-REJECT VEC+
    s" the_payload_is_the_variants_and_not_the_familys"
       s" CMV24 ( n -- cmbres ) construct cmbres cmbn"
@@ -210,9 +193,9 @@ private
       V-REJECT VEC+ ;
 
 \ Loop resources are independent of the typed data/return rows. These vectors
-\ bind each discharge, scope, live join and reachable loop-exit decision to
-\ both the source checker and Control.v. Dead paths contribute no latch or
-\ branch obligation; live paths must agree on the exact enclosing frames.
+\ pin each discharge, scope, live join and reachable loop-exit decision of the
+\ checker. Dead paths contribute no latch or branch obligation; live paths must
+\ agree on the exact enclosing frames.
 : BUILD-DISCHARGE-VECTORS ( -- )
    s" exit_requires_the_loop_resource_discharged"
       s" CMV35 ( -- ) 3 0 do exit loop"

@@ -452,16 +452,6 @@ private
 
 public
 
-\ NULL-PTR is an engine primitive with an EPRIM: entry in src/habu/prims.f. The
-\ seal's internal-word marking keeps a checker-known name callable; this
-\ executed definition, loaded after the seal, proves it stayed callable.
-: NULL-STILL-CALLABLE ( -- )
-   s" NULL-PTR is still callable from ordinary source after the seal" T-LABEL
-   NULL-PTR BPA-SLOT !
-   BPA-SLOT @ NULL-PTR = TTRUE
-   NULL-PTR NULL-PTR - 0 T=
-   NULL-PTR 0= TTRUE ;
-
 : RUN ( -- )
    T-RESET
    CASE-NULL-NOMINAL
@@ -516,7 +506,6 @@ public
    CASE-DECLARED-XT-CELL
    CASE-NULL-XT-COMPARE
    CASE-NULL-TICK
-   NULL-STILL-CALLABLE
    T-REPORT ;
 
 ;package

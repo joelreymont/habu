@@ -13,8 +13,8 @@ public
 
 ;package
 
-\ Construct families resolve in their declaring package; the cases assert that
-\ authority so a wrong scope cannot turn a negative case into a false pass.
+\ Construct families resolve in their declaring package; asked in another, the
+\ certifying construct cases are rejected, so a wrong scope fails the run.
 package CHECKER-MODEL-CASES
 CHECKER-MODEL-MANIFEST-TEST:RUN
 ;package

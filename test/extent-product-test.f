@@ -30,13 +30,11 @@ s" XO  ( xidx<extprod<xpb,xpt>> -- xidx<extprod<xpt,xpb>> )"  CHECK-QUIET-CANDID
 \ factor index.
 s" XS  ( xidx<extprod<xpb,xpt>> -- xidx<xpb> )"               CHECK-QUIET-CANDIDATE!  0 T=
 
-\ redx<E> is well-formed at signature parse only when E is an inner extent, so
-\ an identity over redx<E> isolates the rule. A flat folded-rows extent is
-\ freely contractable.
+\ redx<E> is ill-formed at signature parse when E is a whole extprod<..>
+\ (checker.f EXT-REDX-BAD-ARG?), so an identity over redx<E> isolates the rule.
+\ A flat folded-rows extent is freely contractable.
 s" XCFLAT ( redx<xpflat> -- redx<xpflat> )"                   CHECK-QUIET-CANDIDATE! -1 T=
-\ positive: the in-block (inner) extent is contractable.
-s" XCI ( redx<xpt> -- redx<xpt> )"                            CHECK-QUIET-CANDIDATE! -1 T=
-\ positive: another inner extent (a head dim #K) is contractable too.
-s" XCK ( redx<xpk> -- redx<xpk> )"                            CHECK-QUIET-CANDIDATE! -1 T=
+\ Summing a folded row's free factor is the cross-sequence leak.
+s" XCP ( redx<extprod<xpb,xpt>> -- redx<extprod<xpb,xpt>> )"  CHECK-QUIET-CANDIDATE!  0 T=
 
 T-REPORT

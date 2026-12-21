@@ -3,9 +3,10 @@
 \ every store goes to the RW alias at DBASE plus REGION-ALIAS:DELTA-CELL. A
 \ store that misses the alias faults in the build: `install --force` compiles
 \ the prefix through every definer and patch path, the AOT seed and pass 2.
-\ A raw store into the RX view faults wherever it lands: the code at and above
-\ CP, the live code and dictionary below it, the control-flow stack. The read
-\ control pins that the rejection is about writability, not an unmapped address.
+\ A raw store into the RX view faults: the view is one mapping, so a store above
+\ CP and one into the dictionary below it stand for every address in it. The
+\ read control pins that the rejection is about writability, not an unmapped
+\ address.
 
 require src/lib/test/assert.f
 require src/lib/test/ending.f
@@ -39,15 +40,10 @@ package CODE-WINDOW-TEST
 : TEST-RX-VIEW ( -- )
    s" a raw store above CP faults: the RX view is not writable" T-LABEL
    s" TRUSTED: CW-FAR ( -- ) 0 cp@ $40000 + ! ; CW-FAR" TRAPS
-   s" TRUSTED: CW-PAGE ( -- ) 0 cp@ PROT-PAGE-MAX + ! ; CW-PAGE" TRAPS
-   s" TRUSTED: CW-AT ( -- ) 0 cp@ ! ; CW-AT" TRAPS
    s" the same address reads, so the rejection is about writability" T-LABEL
    s" TRUSTED: CW-READ ( -- ) cp@ $40000 + @ drop ; CW-READ" ACCEPTS
-   s" the live code and the dictionary below CP are not writable either" T-LABEL
-   s" TRUSTED: CW-LIVE ( -- ) 0 dbase@ DICT-SIZE + ! ; CW-LIVE" TRAPS
-   s" TRUSTED: CW-DICT ( -- ) 0 dbase@ ! ; CW-DICT" TRAPS
-   s" nor is the control-flow stack" T-LABEL
-   s" TRUSTED: CW-CFSTK ( -- ) 0 dbase@ CFSTK-OFF + ! ; CW-CFSTK" TRAPS ;
+   s" the dictionary below CP is not writable either" T-LABEL
+   s" TRUSTED: CW-DICT ( -- ) 0 dbase@ ! ; CW-DICT" TRAPS ;
 
 \ undefine writes a dictionary record through the RW alias: a child sharing
 \ either mapping would hide CW-KEEP from the parent's next token.

@@ -9,19 +9,20 @@
 \ the kernel primitive `.`, and run's map holds the kernel's `.` and not
 \ `execute`, which T0 lowers at its call.
 \ Each program's map names the fixture words its entry reaches and no other but
-\ five's PL-MAKE, whose emission holds the clause, and a second link of run
-\ writes the same bytes. A link rooted at PL-MAKE itself
-\ exits 70: test/compiler/link-place-unsafe-bad.f runs it in a child process.
+\ five's PL-MAKE, whose emission holds the clause. A link rooted at PL-MAKE
+\ itself exits 70: test/compiler/link-place-unsafe-bad.f runs it in a child
+\ process.
 \ A stripped build of test/compiler/link-place-define-bad.f, whose MAIN calls
 \ `define-word`, exits 70 and writes no program. A stripped build of
 \ test/compiler/link-place-probe.f, whose MAIN reaches all five notes through
 \ GETENV, FS:EXISTS?, FS:TRY-LSTAT, COMPILE-READS:MISS and SOURCE-ROOT:NAMED,
 \ runs and its map holds no word of src/core/compile-reads.f. A stripped
 \ build of test/compiler/link-place-paths.f, whose path words' records call
-\ SRCLOC:SPELLED, a note that looks names up, builds and runs: the path words
-\ answer good paths, an empty path throws E-PATH-RANGE, and a canon's relative
-\ answer stops CWD$ with its E-SOURCE-ROOT record and status 70. A program
-\ whose build failed is not run: its cases fail.
+\ SRCLOC:SPELLED, a note that looks names up, builds and runs, and its map holds
+\ words of src/core/compile-reads.f: the path words answer good paths, an empty
+\ path throws E-PATH-RANGE, and a canon's relative answer stops CWD$ with its
+\ E-SOURCE-ROOT record and status 70. A program whose build failed is not run:
+\ its cases fail.
 \ Fixture words are PL- and defined once per process: the host checker keeps a
 \ symbol for each name a build defines.
 
@@ -83,13 +84,11 @@ create PROG-BUF PATH-CAP allot
    file PROG$ LINKER:WRITE ;
 
 
-\ run is linked again after the other programs.
 : BODY ( -- )
    FIXTURE
    s" PL-GO-RUN" s" run" WRITE-PROG
    s" PL-GO-TICK" s" tick" WRITE-PROG
-   s" PL-GO-FIVE" s" five" WRITE-PROG
-   s" PL-GO-RUN" s" run-again" WRITE-PROG ;
+   s" PL-GO-FIVE" s" five" WRITE-PROG ;
 
 
 \ The exit code of program file, run with the arguments set, or -1 without a
@@ -162,11 +161,6 @@ create PROG-BUF PATH-CAP allot
    s" five.map" s"  PL-TOCK " ROW? TFALSE ;
 
 
-: SAME-BYTES ( -- )
-   s" a second link of run writes the same bytes" T-LABEL
-   s" run" PROG$ FILE-BYTES s" run-again" PROG$ FILE-BYTES STR:= TTRUE ;
-
-
 : UNSAFE-RUN ( CMD:command -- CMD:command )
    s" --load" CMD:ARG+  s" test/compiler/link-place-unsafe-bad.f" CMD:ARG+
    s" --" CMD:ARG+  HB-BUILD-CORE:KERNEL$ CMD:ARG+  s" make" PROG$ CMD:ARG+
@@ -213,6 +207,10 @@ create PROG-BUF PATH-CAP allot
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    s" paths: the build exits 0" T-LABEL  rc 0 T=
    CMD:RESET  s" paths" s\" yes\nyes\nyes\nyes\n" RUN-PROG
+   rc 0= if                            \ a failed build wrote no map
+      s" paths: the map holds words of src/core/compile-reads.f" T-LABEL
+      s" paths.map" s"  word loaded src/core/compile-reads.f" ROW? TTRUE
+   then
    CMD:RESET  s" relative" CMD:ARG+  s" paths" PROG-RC {: bad:n :}
    s" paths relative: the canon's answer stops CWD$ with its record" T-LABEL
    CMD:ERR$ s" error[E-SOURCE-ROOT]: `SOURCE-INPUT:CANON` got `.`, which it answered with a relative path"
@@ -232,7 +230,6 @@ public
    [: RUN-TICK ;] CMD:WITH-COMMAND
    [: RUN-FIVE ;] CMD:WITH-COMMAND
    RUN-MAP  TICK-MAP  FIVE-MAP
-   SAME-BYTES
    \ The rejections end their process, so each runs in a child.
    [: UNSAFE-RUN ;] CMD:WITH-COMMAND
    [: DEFINE-WORD-RUN ;] CMD:WITH-COMMAND

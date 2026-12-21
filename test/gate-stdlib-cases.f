@@ -210,8 +210,8 @@ SUITE compiler-x86-64-asm
 ;SUITE
 
 \ link-place.f writes stripped programs from one build and runs them, checks
-\ that each map names only the words its entry reaches and that a second link
-\ gives the same bytes, and rejects a reached word a stripped program cannot run.
+\ that each map names only the words its entry reaches, and rejects a reached
+\ word a stripped program cannot run.
 SUITE link-place
    test/compiler/link-place.f
 ;SUITE
