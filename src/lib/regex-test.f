@@ -2,7 +2,8 @@
 \ REGEX:WHOLE?: the ones consumers state, written as their JSON strings
 \ decode, the dialect's parts beyond ASCII, case ignored under `(?i:`, drawn
 \ patterns against a model, the time bound, a nesting too deep to recurse
-\ through, each rejected construct's text and matches of a whole text.
+\ through, each rejected construct's text, matches of a whole text and a
+\ halt that ends a task inside a search.
 \ Run: bin/hb --load src/lib/regex-test.f
 
 require src/lib/error.f
@@ -15,6 +16,9 @@ require src/lib/span.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/property.f
+require src/lib/task.f
+require src/lib/adt/result.f
+require src/lib/test/wait.f
 
 package REGEX-TEST
 
@@ -428,10 +432,47 @@ NESTED-LEN BUFFER: NESTED
    s" (a|ab)(z)?" ['] CHECK-SPANS ARENA:WITH
    ['] SEARCH-BOUNDARIES ARENA:WITH ;
 
+\ 256 KiB of `ab  `, over which `(?:[a-z]+ +){200}x` with no deadline runs
+\ for seconds.
+262144 constant LONG-LEN
+LONG-LEN BUFFER: LONG
+TYPED-VARIABLE LONG-RE REGEX:regex
+variable SEARCH-STARTED
+variable SEARCH-ENDED
+
+: FILL-LONG ( -- )
+   LONG-LEN 0 ?do
+      s" ab  " STR:DATA i 3 and + c@ LONG i + c!
+   loop ;
+
+: SEARCH-LONG ( -- )
+   1 SEARCH-STARTED atomic!
+   LONG LONG-LEN >str LONG-RE @ 0 FOUND 0 REGEX:FIND-FROM drop
+   1 SEARCH-ENDED atomic! ;
+
+: HALT-SEARCH ( ^ARENA:arena -- )
+   {: ar:^ :}
+   s" (?:[a-z]+ +){200}x" ar REGEX:COMPILE LONG-RE !
+   FILL-LONG  0 SEARCH-STARTED !  0 SEARCH-ENDED !
+   1048576 TASK:NEW {: task:^n :}
+   ['] SEARCH-LONG task TASK:ACTIVATE
+   SEARCH-STARTED 1 task TEST-WAIT:FOR-CELL
+   task TASK:HALT
+   task TASK:JOIN MATCH result
+      ok OF drop false ENDOF
+      err OF E-TASK-NO-RESULT = ENDOF
+   ;MATCH TTRUE
+   SEARCH-ENDED @ 0 T=
+   task TASK:FREE ;
+
+: HALTED ( -- )
+   s" a halt ends a task inside a search with no deadline" T-LABEL
+   ['] HALT-SEARCH ARENA:WITH ;
+
 : RUN ( -- )
    T-RESET
    MAKI MAKI-NAME ZEN DIALECT IGNORING-CASE NESTED-CASE MODEL LINEAR DEEP EMPTY-COUNT REJECTED
-   WHOLE MATCH-SPANS
+   WHOLE MATCH-SPANS HALTED
    T-REPORT ;
 
 RUN

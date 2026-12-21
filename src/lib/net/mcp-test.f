@@ -25,7 +25,8 @@
 \ tools/call and a resources/read log, without arguments, and, after MCP:LOG and
 \ HTTP:LOG, each message's note on its request's access line with its outcome and no
 \ arguments, and no line of its own, without HTTP:LOG its own line, ANSWER's line under the id its host gives, a method's error
-\ with its message, a body's throw with the reason it stated, a path, which its -32603
+\ with its message, a tool error given once the client left as client gone,
+\ a body's throw with the reason it stated, a path, which its -32603
 \ message, the code with its declared name and text, does not hold, the warn line
 \ of an Mcp-Method, Mcp-Name or protocolVersion mismatch with both values, and of
 \ a request with no MCP-Protocol-Version; last, at LOG:DEBUG, a tools/call's
@@ -88,6 +89,7 @@ require src/lib/base64.f
 require src/lib/crypto/evp.f
 require src/lib/crypto/jws-fixture.f
 require src/lib/net/curl.f
+require src/lib/net/tcp4.f
 require src/lib/net/http.f
 require src/lib/net/mcp.f
 require src/lib/net/bearer.f
@@ -2266,12 +2268,23 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
 
 : KEYED-RESULT ( -- ) S\" {\"done\":true}" S\" {\"m\":1}" MCP:RESULT-META ;
 
-\ "freed" gives FREED-ERROR, "stated" throws with STATED-PATH as its reason, a "late"
-\ key (quoted: "later" holds late) throws after its result, "now" answers at
-\ once.
+TYPED-VARIABLE GONE-ASKED HTTP:request   \ /gone's request, which keyed's "gone" watches
+variable GONE-ENTERED
+
+\ A tool error once /gone's client has left, as a body that stops for a
+\ departed client gives one.
+: GONE-ERROR ( -- )
+   1 GONE-ENTERED atomic!
+   [: GONE-ASKED @ HTTP:CLIENT-GONE? ;] TEST-WAIT:POLL
+   s" the client left" MCP:RESULT-ERROR ;
+
+\ "freed" gives FREED-ERROR, "gone" GONE-ERROR, "stated" throws with STATED-PATH as
+\ its reason, a "late" key (quoted: "later" holds late) throws after its result,
+\ "now" answers at once.
 : KEYED-BODY ( str -- )
    {: args:str :}
    args s" freed" STR:CONTAINS? if FREED-ERROR exit then
+   args s" gone" STR:CONTAINS? if GONE-ERROR exit then
    args s" stated" STR:CONTAINS? if
       REASON:OPEN STATED-PATH REASON:APPEND MCP:E-STATE REASON:STOP
    then
@@ -2532,6 +2545,44 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
    FREED-REST REQ-LOGGED
    LOG$ s" freed text" STR:CONTAINS? TFALSE ;
 
+\ /mcp, its request kept in GONE-ASKED for keyed's "gone".
+: GONE-ROUTE ( HTTP:request HTTP:response -- )
+   over GONE-ASKED !  MCP:HANDLE ;
+
+\ A TCP4 call's status, which must be ok.
+: OK-TCP ( TCP4:status -- )
+   MATCH TCP4:status
+      ok OF ENDOF
+      failed OF drop s" a TCP4 call failed" T-FAIL-AS ENDOF
+   ;MATCH ;
+
+\ keyed's "gone" posted to /gone over a bare connection, closed once the body
+\ runs.
+: GONE-CALL ( -- )
+   0 GONE-ENTERED !
+   S\" {\"gone\":1}" KEYED-LEGACY {: msg:str :}
+   W-RESET S\" POST /gone HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n" W+
+   S\" Accept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-11-25\r\n" W+
+   s" Content-Length: " W+  msg STR:LEN FMT:INT$ W+  S\" \r\n\r\n" W+  msg W+
+   LOOPBACK TCP4:ADDRESS HTTP:PORT TCP4:PORT TCP4:CONNECT
+   MATCH TCP4:connect-result
+      connected OF ENDOF
+      failed OF drop s" GONE-CALL connects" T-FAIL-AS exit ENDOF
+   ;MATCH {: conn:TCP4:connection :}
+   conn W$ TCP4:WRITE OK-TCP
+   [: GONE-ENTERED atomic@ 0<> ;] TEST-WAIT:POLL
+   conn TCP4:CLOSE OK-TCP ;
+
+\ The rest of keyed's access line for GONE-CALL, and its start, which the
+\ capture waits for so that any other outcome fails.
+: GONE-REST ( -- str ) s" , mcp tools/call keyed -> client gone" ;
+: KEYED-HEAD ( -- str ) s" , mcp tools/call keyed -> " ;
+
+: LOGGED-GONE ( -- )
+   s" MCP:LOG logs a call whose client left as client gone, not its tool error" T-LABEL
+   [: GONE-CALL ;] KEYED-HEAD ACCESS-CAPTURED
+   GONE-REST REQ-LOGGED ;
+
 : LOGGED-LATE ( -- )
    s" MCP:LOG logs a throw after the result as a fault at error" T-LABEL
    [: LEGACY S\" {\"late\":1}" KEYED-LEGACY POST 60 MCP:E-STATE FAULTED ;]
@@ -2651,6 +2702,7 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
    s" POST" s" /mcp" [: MCP:HANDLE ;] HTTP:ROUTE
    s" POST" s" /answer" [: ANSWER-ROUTE ;] HTTP:ROUTE
    s" POST" s" /capped" 16 [: MCP:HANDLE ;] HTTP:ROUTE-CAPPED
+   s" POST" s" /gone" [: GONE-ROUTE ;] HTTP:ROUTE
    [: drop true ;] MCP:VISIBLE!
    MCP:LOG
    0 SERVE-ON
@@ -2659,7 +2711,7 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
    HTTP:LOG
    0 SERVE-ON
    LOGGED-ECHO LOGGED-STRICT LOGGED-UNKNOWN LOGGED-METHOD LOGGED-TWICE LOGGED-NOTIFIED
-   LOGGED-FREED LOGGED-LATE LOGGED-STATED LOGGED-CAPPED LOGGED-ANSWER
+   LOGGED-FREED LOGGED-GONE LOGGED-LATE LOGGED-STATED LOGGED-CAPPED LOGGED-ANSWER
    LOGGED-METHOD-MISMATCH LOGGED-NAME-MISMATCH LOGGED-META-MISMATCH LOGGED-VERSION-ABSENT
    LOGGED-DEBUG ;
 

@@ -47,7 +47,8 @@
 \ starts no valid UTF-8 sequence reads as U+FFFD. A counted repetition
 \ repeats its operand's code, so a program's size is the product of its
 \ nested counts; memory COMPILE, MATCH? or WHOLE? cannot have throws its
-\ code.
+\ code. MATCH?, WHOLE? and FIND-FROM serve a pending TASK:HALT at each text
+\ offset, so a halted task's match ends within one offset's step.
 \ STORAGE CLASS. CALLER-OWNED: a program lives in the arena COMPILE was
 \ given, read-only after COMPILE. MATCH? and WHOLE? keep no state; the
 \ scratch of each is one MEM:WITH-BYTES scope, freed on every path.
@@ -63,6 +64,7 @@ require src/lib/utf8-scalar.f
 require src/lib/utf16.f
 require src/lib/reason.f
 require src/lib/sort.f
+require src/lib/task.f
 require src/lib/unicode/table.f
 require src/lib/unicode/simple-fold-data.f
 require src/lib/unicode/case-data.f
@@ -1481,9 +1483,13 @@ CAST: >VM ( ^u8 -- ^vm )
    v VM-OFFSET @ v VM-LAST-START @ > and ;
 
 \ One offset: a new thread may start, then the threads step over its code
-\ point. Answers whether the run is done, then the answer.
+\ point. Answers whether the run is done, then the answer. Each offset serves
+\ a pending TASK:HALT, with a deadline or without, then tests FIND-FROM's
+\ deadline: the offsets are the only loop the text's length bounds; the
+\ closure and the step within one offset are bounded by the program's size.
 : VISIT ( ^vm -- bool bool ) {: v:^ :}
    v VM-OFFSET @ {: at:n :}
+   0 TASK:HALT-UNWIND
    v VM-WIDTH @ 0<> if v VM-DEADLINE @ dup 0<> if mono-ns <= if E-TIME throw then else drop then then
    v at START? if true true exit then
    at v VM-LEN @ >= if true false exit then

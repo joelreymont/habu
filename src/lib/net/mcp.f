@@ -22,7 +22,9 @@
 \ method was read; n is whole microseconds from the request's start or ANSWER's
 \ entry. outcome is `ok`, `tool error` (a schema rejection's included), `error <code>:
 \ <message>` for a JSON-RPC error (UNKNOWN-TOOL's included), `error <code>` alone for a
-\ body JSON-RPC does not read as a message, `notified` for a notification, `rejected
+\ body JSON-RPC does not read as a message, `client gone` in place of any of these
+\ for HANDLE's reply to a client that left before it (HTTP:CLIENT-GONE?),
+\ `notified` for a notification, `rejected
 \ <status>` for a body read HTTP answers with its rejection, `unanswered` for one HTTP answers not at all,
 \ or `fault <code> <name>: <text>` for a throw answered -32603: text is the reason
 \ the throw stated, else the code's declared text; `<code>: <text>` with no declared
@@ -1573,9 +1575,18 @@ TASK:+USER OWN nullable<exchange>
 : READ-REJECTED? ( n -- bool )
    E-HTTP-BODY-READ = STAGE-IDLE STAGE? and ;
 
+\ Whether HANDLE's client left before the reply could reach it; ANSWER's
+\ message has no client to leave.
+: GONE? ( -- bool )
+   RECORD EXCHANGE-REPLY-TO @ MATCH sink
+      response OF RECORD EXCHANGE-FROM @ HTTP:CLIENT-GONE? ENDOF
+      vector OF false ENDOF
+   ;MATCH ;
+
 \ The record's outcome through the sink, given the reason the throw stated and
 \ the message's fault or 0. A rejected body read is the status HTTP answers it
-\ with, never a fault, and `unanswered` when HTTP answers nothing.
+\ with, never a fault, and `unanswered` when HTTP answers nothing. A reply
+\ whose client left is `client gone`, whatever the reply was.
 : OUTCOME+ ( str n [ str -- ] -- )
    {: why:str code:n out :}
    code READ-REJECTED? if
@@ -1588,6 +1599,7 @@ TASK:+USER OWN nullable<exchange>
       why code STATED$ code FAULT$ out CUT-TO exit
    then
    STAGE-SENT STAGE? if
+      GONE? if s" client gone" out execute exit then
       out REPLY+  ERROR? QUOTES? 0= and if out WHY+ then exit
    then
    s" notified" out execute ;
