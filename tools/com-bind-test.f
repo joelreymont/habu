@@ -55,7 +55,12 @@
 \ the caller's structure and copied back into it after a successful call,
 \ or copied back after a failed one; a BSTR, reference or VARIANT a record
 \ copy took not given back once its arena is released; a record's BSTR
-\ field not str without --bstr-option.
+\ field not str without --bstr-option; an [in] array of records not taken
+\ as a nullable vector and passed as the array its slot holds, or an
+\ [in, out] one not passed as its slot and answered as an [out] one is, or
+\ their file not holding the library's LIBID and the record's GUID, not
+\ requiring com-typelib.f or not loading; an array going in of a record
+\ with no GUID not rejected naming the member and the record.
 \ COM's record words, on the probe library's ProbeRecord, fail it on: a
 \ record's BSTR, VARIANT, interface or nested record changed by >RECORDS
 \ then RECORDS>; a null array not answered none; an array of another
@@ -532,9 +537,20 @@ GUID: MSCORLIB {BED7F4EA-1A96-11D2-8F08-00A0C9A6186D}
    a info LAY-OUT
    a info TYPE-INFO-IID COM:QUERY ;
 
+\ struct ProbeBare { long Number; }, laid out with no GUID, as EPDM's
+\ EdmGetVarData has none.
+: BARE-TYPE ( ^ARENA:arena COM:unknown -- COM:unknown )
+   {: a:^ lib:COM:unknown :}
+   a lib s" ProbeBare" COM:TKIND-RECORD NEW-INFO {: info:COM:unknown :}
+   a info 0 s" Number" 0 COM:VT-I4 PROBE-FIELD
+   a info LAY-OUT
+   a info TYPE-INFO-IID COM:QUERY ;
+
 \ interface IProbeRecords : IUnknown { HRESULT Records([out]
 \ SAFEARRAY(ProbeRecord)* list); HRESULT Update([in, out] ProbeRecord*
-\ item); }, `rec` ProbeRecord's ITypeInfo.
+\ item); HRESULT Take([in] SAFEARRAY(ProbeRecord) list); HRESULT
+\ Swap([in, out] SAFEARRAY(ProbeRecord)* list); HRESULT Bare([in]
+\ SAFEARRAY(ProbeBare) list); }, `rec` ProbeRecord's ITypeInfo.
 : RECORDS-IFACE ( ^ARENA:arena COM:unknown COM:unknown -- )
    {: a:^ lib:COM:unknown rec:COM:unknown :}
    a lib s" IProbeRecords" RECORDS-IID NEW-IFACE {: info:COM:unknown :}
@@ -548,6 +564,16 @@ GUID: MSCORLIB {BED7F4EA-1A96-11D2-8F08-00A0C9A6186D}
    a 32 ZEROS {: qs:^ :}
    a href REF-DESC FFI:>CELL COM:VT-PTR FLAG-IN FLAG-OUT or qs ELEM!
    a info 1 qs 1 a s" Update" s" item" s" " NAMES ADD-FUNC
+   a 32 ZEROS {: ts:^ :}
+   a href REF-DESC FFI:>CELL COM:VT-SAFEARRAY FLAG-IN ts ELEM!
+   a info 2 ts 1 a s" Take" s" list" s" " NAMES ADD-FUNC
+   a 32 ZEROS {: ss:^ :}
+   arr FFI:>CELL COM:VT-PTR FLAG-IN FLAG-OUT or ss ELEM!
+   a info 3 ss 1 a s" Swap" s" list" s" " NAMES ADD-FUNC
+   a info  a lib BARE-TYPE REF {: bare:n :}
+   a 32 ZEROS {: bs:^ :}
+   a bare REF-DESC FFI:>CELL COM:VT-SAFEARRAY FLAG-IN bs ELEM!
+   a info 4 bs 1 a s" Bare" s" list" s" " NAMES ADD-FUNC
    a info LAY-OUT ;
 
 \ Names the library ComBindProbe, makes its types and saves it.
@@ -1696,6 +1722,39 @@ CAST: N>ARRAY ( n -- COM:array )
    s" spy 0; none live 0, refs 0; 2 -5 -300 70000 1 T 0.50 2.25 45000.50 text peer peer peer 5 inner | 0 0 0 0 F 0.00 0.00 0.00 none none null null 0 none | live 0, refs 0; -7 1234 42 1 T 1.50 -2.50 45001.25 in+ none null peer 3 note+ live 0, refs 0; E-COM 80004005 -7 1234 41 1 T 1.50 -2.50 45001.25 in peer peer peer 3 note live 0, refs 0; revoke 0"
    PRINTS ;
 
+\ IProbeRecords' Take, an [in] array of ProbeRecord, and Swap, an [in, out]
+\ one: each written taking a nullable vector into an array slot through
+\ ProbeRecord's `S!`, which finds its IRecordInfo by the probe library's
+\ LIBID and ProbeRecord's GUID, Swap answering the array the member left;
+\ each file loads. Bare, an [in] array of ProbeBare, which has no GUID, is
+\ rejected.
+: TEST-RECORDS-IN ( CMD:command ^ARENA:arena -- CMD:command )
+   {: a:^ :}
+   a s" com-bind-case.f" TMP-PATH {: out:str :}
+   s" an [in] array of records is taken as a nullable vector and passed as the array its slot holds, and the file loads" T-LABEL
+   a a PROBE-PATH s\" IProbeRecords.Take\n" s" I"
+   s\" : PROBE-RECORDS-TAKE ( ^ARENA:arena probe-records nullable<VEC:vector<probe-record>> -- )\n   {: a:^ obj:probe-records p1:nullable<VEC:vector<probe-record>> :}\n   a COM:ARRAY-SLOT {: c1:^ :}\n   a p1 c1 PROBE-RECORD-RECORDS!\n   a obj PROBE-RECORDS>UNKNOWN 40 1 COM:METHOD\n   c1 ARRAY@ ARRAY>N COM:PASS\n   PROBE-RECORDS-IID COM:DONE-OF ;\n"
+   WRITES
+   s" an [in, out] array of records is taken and answered as a nullable vector" T-LABEL
+   a a PROBE-PATH s\" IProbeRecords.Swap\n" out
+   s\" : PROBE-RECORDS-SWAP ( ^ARENA:arena probe-records nullable<VEC:vector<probe-record>> -- nullable<VEC:vector<probe-record>> )\n   {: a:^ obj:probe-records p1:nullable<VEC:vector<probe-record>> :}\n   a COM:ARRAY-SLOT {: c1:^ :}\n   a p1 c1 PROBE-RECORD-RECORDS!\n   a obj PROBE-RECORDS>UNKNOWN 48 1 COM:METHOD\n   c1 FFI:>CELL COM:PASS\n   PROBE-RECORDS-IID COM:DONE-OF\n   a c1 ARRAY@ "
+   BOUND
+   a out FILE$ {: text:str :}
+   s" Swap answers the array its slot holds through RECORDS>" T-LABEL
+   text s\" [type] probe-record [: PROBE-RECORD-RECORD@ ;] COM:RECORDS> ;\n" STR:CONTAINS? TTRUE
+   s" the file requires com-typelib.f and holds the library's LIBID and ProbeRecord's GUID" T-LABEL
+   text s\" require src/lib/com-variant.f\nrequire src/lib/com-typelib.f\n" STR:CONTAINS?
+   text s\" GUID: LIBID# {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F40}\nGUID: PROBE-RECORD-RECORD# {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F51}\n" STR:CONTAINS? and
+   TTRUE
+   s" ProbeRecord's S! finds its IRecordInfo by them and fills the slot through >RECORDS" T-LABEL
+   text s\" PROBE-RECORD-RECORD# COM:REGISTERED-RECORD-INFO swap\n" STR:CONTAINS?
+   text s\" [: PROBE-RECORD-RECORD! ;] out COM:>RECORDS\n" STR:CONTAINS? and TTRUE
+   s" the file with an [in, out] array of records loads" T-LABEL
+   a out s" PROBE-RECORDS-SWAP" LOADS
+   s" an array going in of a record with no GUID is rejected naming the member and the record" T-LABEL
+   a a PROBE-PATH s\" IProbeRecords.Bare\n" s" I" 65
+   s" :1: `IProbeRecords.Bare` takes an array of record ProbeBare, which has no GUID" REJECTS ;
+
 \ IFileSystem stripped of IFile is the type `system`, and FileAttribute's
 \ System the constant SYSTEM.
 : TEST-REPEATS ( CMD:command ^ARENA:arena -- CMD:command )
@@ -1880,7 +1939,8 @@ CAST: N>ARRAY ( n -- COM:array )
 
 : TOOL ( ^ARENA:arena -- )
    {: a:^ :}
-   [: a TEST-FIXTURE a TEST-IN-OUT a TEST-RECORD-MEMBERS a TEST-VOUCHED
+   [: a TEST-FIXTURE a TEST-IN-OUT a TEST-RECORD-MEMBERS a TEST-RECORDS-IN
+      a TEST-VOUCHED
       a TEST-BSTR-OPTION
       a TEST-REPEATS a TEST-PROBE
       a TEST-REJECTIONS a TEST-BREAKS a TEST-CAST a TEST-PACKAGE ;] CMD:WITH-COMMAND ;

@@ -54,9 +54,19 @@
 \ to a record is taken as the caller's ^record and not answered: a zeroed
 \ native record, its fields given back when the arena is released, takes the
 \ caller's fields, and after a successful call the caller's record takes
-\ the native one's; a failed call leaves it untouched. A SAFEARRAY of records
-\ taken, [in] or [in, out], is rejected. A member whose signature holds a
-\ type no binding maps is rejected, and no file is written. Given --cast
+\ the native one's; a failed call leaves it untouched. An [in] SAFEARRAY of
+\ records, or an [in, out] pointer to one, is taken as
+\ nullable<VEC:vector<record>>: none crosses as a null array, a vector as a
+\ new VT_RECORD array of one dimension from 0 through COM:>RECORDS, made with
+\ the IRecordInfo COM:REGISTERED-RECORD-INFO finds by the library's LIBID and
+\ version and the record's GUID, which the file holds, and the file requires
+\ src/lib/com-typelib.f; a member taking an array of a record with no GUID
+\ is rejected, naming the record. An [in, out] one is answered as an [out]
+\ one is, from the array the member left; the arena destroys that array,
+\ whether the member kept or replaced the one it was given. The caller's
+\ vector is never written, so a failed call leaves it as it was. A member
+\ whose signature holds a type no binding maps is rejected, and no file is
+\ written. Given --cast
 \ WORD FILE, each cast calls WORD in place of QUERY, with QUERY's arguments
 \ and then the interface's name in the library,
 \ ( ^ARENA:arena COM:unknown ^u8 str -- COM:unknown ), and the file requires
@@ -147,6 +157,9 @@ private
 4194304 constant USE-NATIVE-RECORD
 \ Not a helper: the file names VEC:vector, so requires src/lib/vector.f.
 8388608 constant USE-VECTOR
+\ Not a helper: the file calls COM:REGISTERED-RECORD-INFO, so requires
+\ src/lib/com-typelib.f.
+16777216 constant USE-RECORDS-IN
 
 \ The options given, a bit each.
 1 constant GIVEN-TYPELIB
@@ -190,11 +203,14 @@ STRUCTURE bind DERIVE addr
 
 \ An enum or record to write and the first line whose member names it; a
 \ record's `into` is set when a member writes into it, which then gets
-\ converters into the native record, and `done` once it is ordered.
+\ converters into the native record, `taken` when a member takes an array
+\ of it, which then gets its GUID and a converter of a vector into an array,
+\ and `done` once it is ordered.
 STRUCTURE noted DERIVE addr
    FIELD name str
    FIELD from ^entry
    FIELD into bool
+   FIELD taken bool
    FIELD done bool
 ;STRUCTURE
 
@@ -422,7 +438,7 @@ TYPED-VARIABLE JOB ^job
    ;MATCH ;
 
 : MAPPED-HELP ( -- )
-   s" the bindings map BSTR, the integer types, ERROR, BOOL, R8, R4, enums, interfaces, VARIANT and SAFEARRAY but one of records taken, and by reference, [in] or [in, out], only those but BSTR, interfaces and SAFEARRAY, and [in, out] BSTR and records; drop the member from the manifest"
+   s" the bindings map BSTR, the integer types, ERROR, BOOL, R8, R4, enums, interfaces, VARIANT and SAFEARRAY, and by reference, [in] or [in, out], only those but BSTR, interfaces and SAFEARRAY, and [in, out] BSTR, records and SAFEARRAYs of records; drop the member from the manifest"
    STOP-DATA ;
 
 : DIRECTION ( ^COM:param -- n ) COM-PARAM:FLAGS @ FLAG-IN FLAG-OUT or and ;
@@ -694,10 +710,14 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 
 : +GUID ( ^u8 -- ) ARENA@ swap COM:GUID>TEXT +$ ;
 
+\ The library's LIBID's 16 bytes and its major and minor version.
+: LIB-ID ( -- ^u8 n n )
+   ARENA@ 16 ARENA:ALLOC drop {: g:^ :}
+   g  JOB @ JOB-LIB @ g COM:TYPELIB-ID ;
+
 \ The library's LIBID and version.
 : +LIB-ID ( -- )
-   ARENA@ 16 ARENA:ALLOC drop {: g:^ :}
-   JOB @ JOB-LIB @ g COM:TYPELIB-ID {: major:n minor:n :}
+   LIB-ID {: g:^ major:n minor:n :}
    g +GUID s"  " +$ major +N s" ." +$ minor +N ;
 
 : NEW-ENTRY ( str str n -- )
@@ -923,22 +943,30 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    p CELLED? 0= if false exit then
    p COM-PARAM:DESC @ UNALIASED INNER-TYPE CLASS C-STR = ;
 
+\ An [in, out] pointer to a SAFEARRAY of records, whose slot the member
+\ reads and may replace.
+: RECORDS-REF? ( ^COM:param -- bool )
+   {: p:^ :}
+   p IN-OUT? 0= if false exit then
+   p COM-PARAM:DESC @ UNALIASED {: d:^ :}
+   d POINTER? 0= if false exit then
+   d INNER-TYPE RECORDS? ;
+
 \ A pointer taken crosses as CELLED?, as the caller's VARIANT or, [in, out],
-\ record, updated in place, or, [in] only, as the caller's bytes or an
-\ interface. A SAFEARRAY of records taken is not mapped.
+\ record, updated in place, or SAFEARRAY of records, or, [in] only, as the
+\ caller's bytes or an interface.
 : IN-CLASS ( ^COM:param -- n )
    {: p:^ :}
    p COM-PARAM:DESC @ UNALIASED {: d:^ :}
    p CELLED? if d INNER-TYPE CLASS exit then
+   p RECORDS-REF? if C-RECORDS exit then
    d POINTER? if
       d INNER-TYPE COM-DESC:VT @ COM:VT-VARIANT = if C-VARIANT-REF exit then
       p IN-OUT? d INNER-TYPE RECORD? and if C-RECORD-REF exit then
       p IN-OUT? if C-NONE exit then
       d INNER-TYPE CLASS CELL-CLASS? if C-BYTES exit then
    then
-   d CLASS {: c:n :}
-   c C-RECORDS = if C-NONE exit then
-   c ;
+   d CLASS ;
 
 : OUT-CLASS ( ^COM:desc -- n )
    UNALIASED {: d:^ :}
@@ -952,10 +980,18 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    p OUT? if p COM-PARAM:DESC @ OUT-CLASS exit then
    p IN-CLASS ;
 
-\ An out-parameter, or an [in, out] number or BSTR, which is also taken.
-: ANSWERED? ( ^COM:param -- bool ) dup OUT? swap CELLED? or ;
+\ An out-parameter, or an [in, out] number, BSTR or SAFEARRAY of records,
+\ which is also taken.
+: ANSWERED? ( ^COM:param -- bool )
+   {: p:^ :}
+   p OUT?  p CELLED? or  p RECORDS-REF? or ;
 
 : RECORD-REF? ( ^COM:param -- bool ) PARAM-CLASS C-RECORD-REF = ;
+
+\ A SAFEARRAY of records taken, [in] or [in, out].
+: RECORDS-IN? ( ^COM:param -- bool )
+   {: p:^ :}
+   p OUT? 0=  p PARAM-CLASS C-RECORDS = and ;
 
 \ The type a value crosses as: the parameter's own, or an answered
 \ parameter's or an [in, out] record's pointee.
@@ -1116,6 +1152,9 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 
 : NOTE-USES ( ^COM:param n -- )
    {: p:^ c:n :}
+   p RECORDS-IN? if
+      USE-RECORDS-IN USE  USE-VECTOR USE  USE-ARRAY-AT USE
+   then
    p ANSWERED? if
       p BSTR-CELLED? if USE-BSTR-CELL USE exit then
       c C-STR = c CELL-CLASS? or if USE-OUT-CELL USE then
@@ -1125,9 +1164,28 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    then
    c C-BOOL = if USE-PASS-BOOL USE then
    c C-UNKNOWN = c C-TYPED = or if USE-UNKNOWN-N USE then
-   c C-ARRAY = if USE-ARRAY-N USE then
+   c C-ARRAY =  c C-RECORDS = or if USE-ARRAY-N USE then
    c C-VARIANT = if USE-COPY USE then
    c C-RECORD-REF = if USE-NATIVE-RECORD USE then ;
+
+\ Whether the GUID's 16 bytes are all 0, GUID_NULL, the GUID of a record
+\ the library gives none.
+: NULL-GUID? ( ^u8 -- bool )
+   {: g:^ :}
+   16 0 ?do g i + c@ 0<> if false unloop exit then loop
+   true ;
+
+\ Rejects parameter i of the member, an array going in of record `r`, which
+\ has no GUID to find its IRecordInfo by.
+: CHECK-GUID ( ^entry ^COM:func n str -- )
+   {: e:^ f:^ i:n r:str :}
+   r TYPE-NAMED COM-TYPE:GUID @ NULL-GUID? 0= if exit then
+   e ENTRY-OPEN
+   s" takes an array of record " REJECTION:EMIT-STR  r REJECTION:EMIT-STR
+   s" , which has no GUID" REJECTION:EMIT-STR
+   f i PARAM-NOTE
+   s" an array going in is made with its record's IRecordInfo, which COM finds by the record's GUID; drop the member from the manifest"
+   STOP-DATA ;
 
 : CHECK-PARAM ( ^entry ^COM:func n -- )
    {: e:^ f:^ i:n :}
@@ -1135,7 +1193,8 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    p PARAM-CLASS {: c:n :}
    c C-NONE = if e f i REJECT-PARAM then
    p c NOTE-USES
-   e f i p VALUE-DESC NOTE-TYPES ;
+   e f i p VALUE-DESC NOTE-TYPES
+   p RECORDS-IN? if e f i p VALUE-DESC INNER-TYPE COM-DESC:NAME @ CHECK-GUID then ;
 
 : CHECK-FUNC ( ^entry ^COM:func -- )
    {: e:^ f:^ :}
@@ -1274,6 +1333,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s" HB-TARGET-WINDOWS? ?TARGET" +LINE
    s" require src/lib/com.f" +LINE
    s" require src/lib/com-variant.f" +LINE
+   USE-RECORDS-IN USES? if s" require src/lib/com-typelib.f" +LINE then
    s" require src/lib/arena.f" +LINE
    s" require src/lib/ffi-abi.f" +LINE
    s" require src/lib/float32.f" +LINE
@@ -1511,7 +1571,9 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 
 \ The name of the record's converter of the tail: `@` copies a native
 \ record's fields out, `!` into a zeroed one, `-CLEAR!` gives back what `!`
-\ gave. The tails hold bytes no enum constant or interface word does.
+\ gave, `S!` puts a vector of the records in a new array, and `#` is the
+\ record's GUID. The tails hold bytes no enum constant or interface word
+\ does.
 : +CONVERTER ( str str -- ) swap true +KEBAB s" -RECORD" +$ +$ ;
 
 \ The accessor of the record's field: the package's and the record's names
@@ -1752,8 +1814,30 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       endof
    endcase ;
 
+\ The record's `S!`: none leaves the slot null; a vector becomes a new array
+\ in the slot, made with the IRecordInfo of the record's GUID in the library
+\ registered at its LIBID and version, each element copied in by `!`.
+: +ARRAY-WRITER ( ^noted -- )
+   {: n:^ :}
+   n NOTED-NAME @ {: s:str :}
+   LIB-ID rot drop {: major:n minor:n :}
+   s" " +LINE
+   s" : " +$ s s" S!" +CONVERTER
+   s"  ( ^ARENA:arena nullable<VEC:vector<" +$ s +RECORD-TYPE
+   s" >> ^COM:array -- )" +$
+   +IN s" {: a:^ v:nullable<VEC:vector<" +$ s +RECORD-TYPE s" >> out:^COM:array :}" +$
+   +IN s" v MATCH nullable" +$
+   +IN s"    none OF ENDOF" +$
+   +IN s"    some OF" +$
+   +IN s"       a LIBID# " +$ major +N s"  " +$ minor +N s"  " +$
+   s s" #" +CONVERTER s"  COM:REGISTERED-RECORD-INFO swap" +$
+   +IN s"       " +$ s TYPE-NAMED COM-TYPE:SIZE @ +N
+   s"  [: " +$ s s" !" +CONVERTER s"  ;] out COM:>RECORDS" +$
+   +IN s"    ENDOF" +$
+   +IN s" ;MATCH ;" +LINE ;
+
 \ The record's converters: `@` always, `!` and `-CLEAR!` when a member
-\ writes into it.
+\ writes into it, and `S!` when a member takes an array of it.
 : +CONVERTERS ( ^noted -- )
    {: n:^ :}
    n NOTED-NAME @ {: s:str :}
@@ -1775,7 +1859,8 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    s" : " +$ s s" -CLEAR!" +CONVERTER s"  ( ^u8 -- )" +$
    +IN s" {: p:^ :}" +$
    v VEC:COUNT 0 ?do v i VEC:AT +CLEAR-FIELD loop
-   s"  ;" +LINE ;
+   s"  ;" +LINE
+   n NOTED-TAKEN @ if n +ARRAY-WRITER then ;
 
 : EACH-ORDERED ( [ ^noted -- ] -- )
    {: q :}
@@ -1783,12 +1868,32 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    JOB @ JOB-RECORDS @ {: v:^ :}
    o VEC:COUNT 0 ?do v o i VEC:AT @ VEC:AT q execute loop ;
 
+\ The library's LIBID and the GUID of each record a member takes an array
+\ of, when one does.
+: +RECORD-GUIDS ( -- )
+   JOB @ JOB-RECORDS @ {: v:^ :}
+   false v VEC:COUNT 0 ?do v i VEC:AT NOTED-TAKEN @ or loop
+   0= if exit then
+   s" \ The library's LIBID and the GUIDs of the records whose arrays members" +LINE
+   s" \ take, by which COM:REGISTERED-RECORD-INFO finds a record's IRecordInfo." +LINE
+   s" GUID: LIBID# " +$ LIB-ID 2drop +GUID s" " +LINE
+   v VEC:COUNT 0 ?do
+      v i VEC:AT {: n:^ :}
+      n NOTED-NAME @ {: s:str :}
+      n NOTED-TAKEN @ if
+         s" GUID: " +$ s s" #" +CONVERTER s"  " +$
+         s TYPE-NAMED COM-TYPE:GUID @ +GUID s" " +LINE
+      then
+   loop
+   s" " +LINE ;
+
 \ The records' structures, each after those it holds, then their private
-\ converters.
+\ GUIDs and converters.
 : +RECORDS ( -- )
    JOB @ JOB-RECORDS @ VEC:COUNT 0= if exit then
    [: +STRUCT ;] EACH-ORDERED
    s" " +LINE s" private" +LINE s" " +LINE
+   +RECORD-GUIDS
    s" \ A record's `@` copies a native record's fields into its structure, taking" +LINE
    s" \ none of the native record's own BSTRs, references or VARIANTs; `!` gives" +LINE
    s" \ a zeroed native record its own copies, which `-CLEAR!` gives back." +LINE
@@ -1821,6 +1926,13 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       c C-RECORD = if d COM-DESC:NAME @ RECURSE then
    loop ;
 
+\ Marks the record of the name, whose array a member takes, and each it
+\ holds, written into.
+: MARK-TAKEN ( str -- )
+   {: s:str :}
+   s MARK-INTO
+   true  JOB @ JOB-RECORDS @ s RECORD-AT VEC:AT  NOTED-TAKEN ! ;
+
 \ Puts record k in the order after each record it holds.
 : ORDER-RECORD ( n -- )
    {: k:n :}
@@ -1834,7 +1946,8 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    loop
    k JOB @ JOB-ORDERED @ VEC:PUSH ! ;
 
-\ Marks the records the members write into and orders the records.
+\ Marks the records the members write into or take arrays of, and orders
+\ the records.
 : PLAN-RECORDS ( -- )
    JOB @ JOB-BINDS @ {: bv:^ :}
    bv VEC:COUNT 0 ?do
@@ -1842,6 +1955,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       b PARAM-COUNT 0 ?do
          b i PARAM {: p:^ :}
          p RECORD-REF? if p VALUE-DESC COM-DESC:NAME @ MARK-INTO then
+         p RECORDS-IN? if p VALUE-DESC INNER-TYPE COM-DESC:NAME @ MARK-TAKEN then
       loop
    loop
    JOB @ JOB-RECORDS @ VEC:COUNT 0 ?do i ORDER-RECORD loop ;
@@ -1974,6 +2088,15 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    i +CELL-LOCAL s" :^ :}" +$
    +IN i +LOCAL s"  " +$ i +CELL-LOCAL s"  " +$ s s" !" +CONVERTER ;
 
+\ The slot an array of records taken crosses in, destroying the array it
+\ holds with the arena, given a new array of the caller's vector unless
+\ none.
+: +ARRAY-IN ( ^COM:param n -- )
+   {: p:^ i:n :}
+   p VALUE-DESC INNER-TYPE COM-DESC:NAME @ {: s:str :}
+   +IN s" a COM:ARRAY-SLOT {: " +$ i +CELL-LOCAL s" :^ :}" +$
+   +IN s" a " +$ i +LOCAL s"  " +$ i +CELL-LOCAL s"  " +$ s s" S!" +CONVERTER ;
+
 : +OUT-SLOTS ( ^bind -- )
    {: b:^ :}
    b PARAM-COUNT 0 ?do
@@ -1981,6 +2104,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
       p OUT? if p i +OUT-SLOT then
       p CELLED? if p i +CELL then
       p RECORD-REF? if p i +RECORD-COPY then
+      p RECORDS-IN? if p i +ARRAY-IN then
    loop ;
 
 : +METHOD ( ^bind -- )
@@ -1994,6 +2118,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    +IN
    p PARAM-CLASS {: c:n :}
    c C-RECORD-REF = if i +CELL-LOCAL s"  FFI:>CELL COM:PASS" +$ exit then
+   c C-RECORDS = if i +CELL-LOCAL s"  ARRAY@ ARRAY>N COM:PASS" +$ exit then
    c C-STR = if s" a " +$ i +LOCAL s"  COM:>BSTR COM:PASS" +$ exit then
    c C-VARIANT = if s" a " +$ i +LOCAL s"  VALUE-COPY COM:PASS" +$ exit then
    i +LOCAL
@@ -2017,7 +2142,7 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    b PARAM-COUNT 0 ?do
       b i PARAM {: p:^ :}
       p OUT? if +IN i +LOCAL s"  FFI:>CELL COM:PASS" +$ then
-      p CELLED? if +IN i +CELL-LOCAL s"  FFI:>CELL COM:PASS" +$ then
+      p CELLED?  p RECORDS-REF? or if +IN i +CELL-LOCAL s"  FFI:>CELL COM:PASS" +$ then
       p ANSWERED? 0= if p i +PASS-IN then
    loop ;
 
@@ -2032,7 +2157,8 @@ FUNCTION: FULL-PATH GetFullPathNameW ( n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
    p PARAM-CLASS {: c:n :}
    c C-RECORDS = if
       p VALUE-DESC INNER-TYPE COM-DESC:NAME @ {: s:str :}
-      s" a " +$ i +LOCAL s"  ARRAY@ " +$ s TYPE-NAMED COM-TYPE:SIZE @ +N
+      s" a " +$ p RECORDS-REF? if i +CELL-LOCAL else i +LOCAL then
+      s"  ARRAY@ " +$ s TYPE-NAMED COM-TYPE:SIZE @ +N
       s"  [type] " +$ s +RECORD-TYPE
       s"  [: " +$ s s" @" +CONVERTER s"  ;] COM:RECORDS>" +$
       exit
